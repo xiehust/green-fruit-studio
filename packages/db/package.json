@@ -1,0 +1,11 @@
+{
+  "name": "@green-fruit/db",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@green-fruit/shared": "*",
+    "kysely": "0.29.10",
+    "pg": "8.23.1"
+  }
+}

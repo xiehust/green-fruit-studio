@@ -1,0 +1,127 @@
+import type { NewWorkInput, Work } from '@green-fruit/shared';
+import { afterAll, beforeAll, expect, test } from 'vitest';
+import { type Studio, startStudio } from '../../../test/support/studio.ts';
+
+let studio: Studio;
+let admin: Awaited<ReturnType<Studio['signedIn']>>;
+let member: Awaited<ReturnType<Studio['signedIn']>>;
+
+beforeAll(async () => {
+  studio = await startStudio();
+  admin = await studio.signedIn('admin', 'admin');
+  member = await studio.signedIn('member', 'member');
+});
+afterAll(() => studio.stop());
+
+const input: NewWorkInput = {
+  name: '青果',
+  aspectRatio: '9:16',
+  styleType: 'anime',
+  styleDescription: '清爽的赛璐璐上色',
+};
+
+async function newWork(overrides: Partial<NewWorkInput> = {}): Promise<Work> {
+  const response = await admin.send('POST', '/api/works', { body: { ...input, ...overrides } });
+  expect(response.statusCode).toBe(201);
+  return response.json();
+}
+const read = async (id: string): Promise<Work> =>
+  (await member.send('GET', `/api/works/${id}`)).json();
+
+test('成员可以新建、查看、列出和修改作品', async () => {
+  const created = await member.send('POST', '/api/works', { body: input });
+  expect(created.statusCode).toBe(201);
+  const work: Work = created.json();
+  expect(work).toMatchObject({ ...input, budgetLimitCents: null, version: 1 });
+  expect(await read(work.id)).toEqual(work);
+  expect((await member.send('GET', '/api/works')).json()).toContainEqual(work);
+
+  const changed = await member.send('PATCH', `/api/works/${work.id}`, {
+    body: { version: 1, name: '青果 第二稿' },
+  });
+  expect(changed.json()).toMatchObject({ ...input, name: '青果 第二稿', version: 2 });
+  expect(await read(work.id)).toEqual(changed.json());
+});
+
+test('两人同时修改同一版本，只有一个成功，另一个得到冲突和最新内容', async () => {
+  const work = await newWork();
+  const responses = await Promise.all([
+    admin.send('PATCH', `/api/works/${work.id}`, { body: { version: 1, name: '甲的名称' } }),
+    member.send('PATCH', `/api/works/${work.id}`, { body: { version: 1, name: '乙的名称' } }),
+  ]);
+  expect(responses.map((response) => response.statusCode).sort()).toEqual([200, 409]);
+  const saved = responses.find((response) => response.statusCode === 200)?.json();
+  const conflict = responses.find((response) => response.statusCode === 409)?.json();
+  expect(conflict).toMatchObject({ error: 'version_conflict', latest: saved });
+  expect(await read(work.id)).toEqual(saved);
+});
+
+test('修改时必须带版本号', async () => {
+  const work = await newWork();
+  const response = await admin.send('PATCH', `/api/works/${work.id}`, { body: { name: '无版本' } });
+  expect(response.statusCode).toBe(400);
+  expect(await read(work.id)).toEqual(work);
+});
+
+test('画幅建好后不能改，管理员也不行', async () => {
+  const work = await newWork();
+  const response = await admin.send('PATCH', `/api/works/${work.id}`, {
+    body: { version: 1, name: '改画幅', aspectRatio: '16:9' },
+  });
+  expect(response.statusCode).toBe(400);
+  expect(await read(work.id)).toEqual(work);
+});
+
+test('只有管理员能设置、修改和清除预算上限', async () => {
+  const created = await member.send('POST', '/api/works', {
+    body: { ...input, budgetLimitCents: 100 },
+  });
+  expect(created.statusCode).toBe(403);
+
+  const work = await newWork({ budgetLimitCents: 37_500 });
+  expect(work.budgetLimitCents).toBe(37_500);
+  for (const budgetLimitCents of [99_999, null]) {
+    const response = await member.send('PATCH', `/api/works/${work.id}`, {
+      body: { version: 1, name: '顺便改名', budgetLimitCents },
+    });
+    expect([response.statusCode, response.json().error]).toEqual([403, 'forbidden']);
+  }
+  expect(await read(work.id)).toEqual(work);
+
+  const raised = await admin.send('PATCH', `/api/works/${work.id}`, {
+    body: { version: 1, budgetLimitCents: 40_000 },
+  });
+  expect(raised.json()).toMatchObject({ budgetLimitCents: 40_000, version: 2 });
+  const cleared = await admin.send('PATCH', `/api/works/${work.id}`, {
+    body: { version: 2, budgetLimitCents: null },
+  });
+  expect(cleared.json()).toMatchObject({ budgetLimitCents: null, version: 3 });
+});
+
+test('成员改其他内容时，已有的预算上限不变', async () => {
+  const work = await newWork({ budgetLimitCents: 37_500 });
+  const response = await member.send('PATCH', `/api/works/${work.id}`, {
+    body: { version: 1, styleDescription: '厚涂' },
+  });
+  expect(response.json()).toMatchObject({ styleDescription: '厚涂', budgetLimitCents: 37_500 });
+});
+
+test.each([
+  ['名称为空', { name: '  ' }],
+  ['画幅不在范围内', { aspectRatio: '1:1' }],
+  ['画风类型不在范围内', { styleType: 'pixel' }],
+  ['预算不是整数', { budgetLimitCents: 10.5 }],
+  ['预算为负', { budgetLimitCents: -1 }],
+  ['预算超出数据库范围', { budgetLimitCents: 2 ** 31 }],
+  ['多出未知字段', { version: 5 }],
+])('新建时拒绝无效内容：%s', async (_name, change) => {
+  const response = await admin.send('POST', '/api/works', { body: { ...input, ...change } });
+  expect([response.statusCode, response.json().error]).toEqual([400, 'invalid_input']);
+});
+
+test('作品不存在时返回 404', async () => {
+  const url = `/api/works/${crypto.randomUUID()}`;
+  expect((await admin.send('GET', url)).statusCode).toBe(404);
+  const response = await admin.send('PATCH', url, { body: { version: 1, name: '没有' } });
+  expect(response.statusCode).toBe(404);
+});

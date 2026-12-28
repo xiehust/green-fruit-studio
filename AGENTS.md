@@ -1,0 +1,36 @@
+# 给开发者和 agent 的说明
+
+先读 [GLOSSARY.md](GLOSSARY.md)（用词以它为准）、[docs/design.md](docs/design.md) 和 [docs/adr/](docs/adr/)。启动方法见 [README.md](README.md)。
+
+## 结构
+
+| 目录              | 内容                                                |
+| ----------------- | --------------------------------------------------- |
+| `packages/shared` | 界面和服务共用的输入规则（Zod）、数据类型和中文名称 |
+| `packages/db`     | 数据库连接、表的类型、迁移                          |
+| `apps/api`        | Fastify 接口服务，也提供构建好的界面                |
+| `apps/worker`     | 后台任务进程，目前只连接数据库并等待退出            |
+| `apps/web`        | React 界面                                          |
+| `test/support`    | 测试用的临时 PostgreSQL 和接口服务                  |
+| `e2e`             | 浏览器端到端测试                                    |
+
+## 提交前检查
+
+```sh
+npm run typecheck && npm run lint && npm test && npm run test:e2e
+```
+
+## 约定
+
+- Node.js 直接运行 TypeScript：导入要写 `.ts` 后缀，不能用 `enum` 等需要转换的语法。
+- 所有接口默认要求登录。公开路由只在 `apps/api/src/access.ts` 的 `PUBLIC_ROUTES` 里列出；只有管理员能用的路由加 `config: { adminOnly: true }`。媒体文件的路由也一样，不能放进公开列表。
+- 修改数据用 PATCH 或 POST，不用 GET：跨站请求防护只检查写操作。
+- 会被人修改的数据带 `version`，更新时用 `where version = …`；不匹配时返回 409 和最新内容。界面要保留用户的输入。
+- 界面读取数据用 `useLoad` 和 `LoadedView`，分开显示“没有数据”和“读取失败”，读取失败时不显示表单。
+- 金额一律是以分为单位的整数，字段名以 `Cents` 结尾。
+- 迁移只能追加，已合并的不改；同时更新 `packages/db/src/schema.ts`。
+- 密钥只从环境变量读取，新变量写进 `.env.example`（不含真实值）。日志和错误信息里不能出现密钥、密码和它们的哈希。
+- 服务和容器端口默认只监听 `127.0.0.1`。
+- 测试写行为，用真实 PostgreSQL，不用内存替代品，也不模拟数据库。
+- 依赖写固定版本，提交 `package-lock.json`。
+- 不查看、不复制 moyin-creator 的代码和提示词（[ADR 0001](docs/adr/0001-independent-implementation.md)）。

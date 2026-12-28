@@ -1,0 +1,9 @@
+{
+  "name": "@green-fruit/worker",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@green-fruit/db": "*",
+    "kysely": "0.29.10"
+  }
+}
