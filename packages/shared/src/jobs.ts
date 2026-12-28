@@ -213,6 +213,7 @@ export interface Selection extends Decision {
 export interface Candidate extends Freshness {
   jobId: string;
   result: JobResult;
+  aspectRatio: AspectRatio;
   simulated: boolean;
   costCents: number;
   createdAt: string;

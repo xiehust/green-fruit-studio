@@ -92,6 +92,7 @@ export async function readCandidates(
         contentType: row.content_type,
         durationMs: row.duration_ms ?? 0,
       },
+      aspectRatio: then.aspectRatio,
       simulated: row.simulated,
       costCents: row.cost_cents,
       createdAt: row.created_at.toISOString(),

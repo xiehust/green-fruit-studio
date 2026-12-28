@@ -28,7 +28,7 @@ export function Candidates({
               ? '可以随时换。换掉或取消都不会删除候选；新的候选生成后，也不会自动替换选用的。'
               : '比较之后选用一个。没有选用的也会一直保留。'}
           </p>
-          <div className="candidates">
+          <div className={`candidates ${candidates[0]?.aspectRatio === '16:9' ? 'landscape' : ''}`}>
             {candidates.map((candidate, index) => (
               <CandidateCard
                 key={candidate.jobId}

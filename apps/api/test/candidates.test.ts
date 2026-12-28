@@ -135,7 +135,23 @@ test('选用、换一个、取消，都记下是谁在什么时候，候选一�
 test('两处同时选用不同的候选，后到的要重新看；重复点同一个没有影响', async () => {
   const { shot, first } = await newDialogue();
   const second = await generate(shot);
-  const responses = await Promise.all([select(shot, first), select(shot, second)]);
+  // 先占住这个镜头，等两个请求都到了再放开，保证它们真的同时在处理。
+  const holder = await studio.pool.connect();
+  await holder.query('begin');
+  await holder.query('select from segments where id = $1 for no key update', [shot.segment.id]);
+  const requests = [select(shot, first), select(shot, second)];
+  await expect
+    .poll(async () => {
+      const { rows } = await holder.query(
+        `select count(*)::int as count from pg_stat_activity
+         where wait_event_type = 'Lock' and datname = current_database()`,
+      );
+      return rows[0].count;
+    })
+    .toBe(2);
+  await holder.query('rollback');
+  holder.release();
+  const responses = await Promise.all(requests);
   expect(responses.map((response) => response.statusCode).sort()).toEqual([204, 409]);
   const chosen = (await me.shotJobs(shot.id)).selection?.jobId ?? '';
   expect((await select(shot, chosen)).statusCode).toBe(204);
@@ -257,6 +273,16 @@ const EXPIRING: [
     '有人不出场了',
     ({ shot }) => edit(shot, { cast: [shot.cast[0]] }),
     { what: '出场角色变了', before: '阿栀、陆沉', after: '阿栀' },
+    ({ shot }) => edit(shot, { cast: shot.cast }),
+  ],
+  [
+    '前面多了一个人，其他人的身份编号跟着变',
+    async ({ shot, work }) => {
+      const extra = await me.newCharacter(work.id, '老周');
+      const look = await me.approve(await me.readyLook(extra.id, '雨衣'));
+      await edit(shot, { cast: [{ characterId: extra.id, lookId: look.id }, ...shot.cast] });
+    },
+    { what: '出场角色变了', before: '阿栀、陆沉', after: '老周、阿栀、陆沉' },
     ({ shot }) => edit(shot, { cast: shot.cast }),
   ],
   [
@@ -533,6 +559,17 @@ test('改动只影响用到它的镜头', async () => {
   expect(await stages()).toEqual(['expired', 'expired']);
 });
 
+test('排在前面的人不出场了，后面的人编号跟着变，但只算这一处改动', async () => {
+  const { shot } = await newDialogue();
+  const [, second] = shot.cast;
+  const saved = await edit(shot, { action: '陆沉抬头', lines: [] });
+  const jobId = await generate(saved);
+  await edit(shot, { cast: [second] });
+  expect((await candidateOf(shot, jobId)).changes).toEqual([
+    { what: '出场角色变了', before: '阿栀、陆沉', after: '陆沉' },
+  ]);
+});
+
 test('确认改动不影响后不再提示；再次改动又会提示；改回确认时的样子仍然有效', async () => {
   const { shot, first, episode } = await newDialogue();
   await select(shot, first);
@@ -629,6 +666,19 @@ test('配音过期后不能直接拿去生成；确认继续用之后可以，�
   expect((await speech())?.take).toBeNull();
 });
 
+test('没有选用时，自动用最新的、没有过期的，不一定是最新的一次', async () => {
+  const { shot } = await newDialogue();
+  const [line, other] = shot.lines;
+  const speech = async () => (await me.shotJobs(shot.id)).lines[0];
+  const original = (await speech())?.currentId;
+  await edit(shot, { lines: [{ ...line, text: '你骗我。' }, other] });
+  await me.speak(shot.id);
+  await completeJobs(studio);
+  expect((await speech())?.currentId).not.toBe(original);
+  await edit(shot, { lines: shot.lines });
+  expect(await speech()).toMatchObject({ currentId: original, take: expect.anything() });
+});
+
 test('选用的配音过期时仍然是它，不会悄悄换成别的', async () => {
   const { shot, character } = await newDialogue();
   const lineId = shot.lines[0]?.id ?? '';
@@ -699,7 +749,7 @@ test('集的总览：每一步都分得清，花费是这一集现有镜头的�
 });
 
 test('一段里有几个镜头时，原因写明是哪个镜头', async () => {
-  const { scene, shot } = await me.newReadyShot();
+  const { scene, shot, episode } = await me.newReadyShot();
   const second = await me.saveShot(await me.newShot(scene.id), { action: '灯灭了' });
   await studio.db
     .updateTable('shots')
@@ -707,6 +757,9 @@ test('一段里有几个镜头时，原因写明是哪个镜头', async () => {
     .where('id', '=', second.id)
     .execute();
   const jobId = await generate(shot);
+  // 两个镜头合成一段，视频的钱只算一次。
+  const { spending } = await progressOf(episode.id);
+  expect(spending.simulated).toEqual({ reservedCents: 0, settledCents: 500 });
   await edit(second, { action: '灯亮了' });
   expect((await candidateOf(shot, jobId)).changes.map((one) => one.what)).toEqual([
     '镜头 2 的动作改了',
