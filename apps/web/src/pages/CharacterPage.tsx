@@ -49,6 +49,12 @@ const splitAliases = (text: string) => [
   ),
 ];
 
+/** 在写在一起的别名里加上或去掉一个。 */
+function withAlias(text: string, alias: string, included: boolean): string {
+  const others = splitAliases(text).filter((one) => one !== alias);
+  return (included ? [...others, alias] : others).join('、');
+}
+
 /** 只提交改过的字段。 */
 function toChanges(form: CharacterForm, saved: Character) {
   const next = {
@@ -73,6 +79,14 @@ function CharacterEditor({ loaded, voices }: { loaded: Character; voices: Voice[
     send: (body) => api('PATCH', url, { body }),
   });
   const { form, edit, saved } = editor;
+  const renamed = form.name.trim() !== saved.name;
+  /** 称呼刚改动时，把旧称呼加进别名，镜头里原来的写法就不用改；改回原样时去掉。 */
+  function editFields(fields: SettingForm) {
+    const renaming = fields.name.trim() !== saved.name;
+    const aliases =
+      renaming === renamed ? form.aliases : withAlias(form.aliases, saved.name, renaming);
+    edit({ ...form, ...fields, aliases });
+  }
   const voiceName = (id: string | null) => {
     if (!id) return '暂不选';
     return voices.find((voice) => voice.id === id)?.name ?? '原来的音色已不在列表里，请重新选择';
@@ -120,11 +134,22 @@ function CharacterEditor({ loaded, voices }: { loaded: Character; voices: Voice[
           void editor.save();
         }}
       >
-        <SettingFields
-          kind="character"
-          form={form}
-          onChange={(fields) => edit({ ...form, ...fields })}
-        />
+        <SettingFields kind="character" form={form} onChange={editFields} />
+        {renamed && (
+          <label className="choice">
+            <input
+              type="checkbox"
+              checked={splitAliases(form.aliases).includes(saved.name)}
+              onChange={(event) =>
+                edit({
+                  ...form,
+                  aliases: withAlias(form.aliases, saved.name, event.target.checked),
+                })
+              }
+            />
+            把旧称呼“{saved.name}”留作别名（“女孩”这样的普通词语建议不留）
+          </label>
+        )}
         <p className="muted">修改称呼或外貌后，这个角色的造型需要重新定稿。改别名和音色不用。</p>
         <label>
           别名（可以不填，几个之间用顿号隔开）
