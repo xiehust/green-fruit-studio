@@ -318,7 +318,7 @@ function Takes({
   const others = takes.filter((take) => take !== current && take !== fresh);
   /** 觉得有影响时怎么办。 */
   const affected = (take: Take) => {
-    if (take !== current) return <span className="muted">有影响的话不用管它，用没过期的配音</span>;
+    if (take !== current) return <span className="muted">有影响的话，不选用它就行</span>;
     if (fresh) return <span className="muted">有影响的话，选用上面新的配音</span>;
     if (speech.pending) return <span className="muted">正在重做，或等你处理，见下面的记录</span>;
     return (

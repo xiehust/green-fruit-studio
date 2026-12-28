@@ -98,7 +98,7 @@ function CandidateCard({
         {isCurrent ? (
           <JumpButton to="next">有影响，重做</JumpButton>
         ) : (
-          <span className="muted">有影响的话不用管它，用没过期的候选</span>
+          <span className="muted">有影响的话，不选用它就行</span>
         )}
       </FreshnessNotice>
       <div className="actions small">
