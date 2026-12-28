@@ -40,7 +40,7 @@ async function newScene(page: Page, time: string) {
 const addShot = (page: Page) => page.getByRole('button', { name: '新建镜头' }).click();
 const status = (page: Page) => page.getByRole('status');
 
-test('从定稿到镜头：写画面和台词，检查通过，看到拼好的提示词', async ({ page }) => {
+test('从定稿到镜头：写画面和台词，说明还缺配音，看到拼好的提示词', async ({ page }) => {
   await signIn(page);
   await createLook(page, '镜头流程');
   await uploadLookImages(page);
@@ -83,8 +83,8 @@ test('从定稿到镜头：写画面和台词，检查通过，看到拼好的�
 
   await page.goto(shotPage);
   await expect(page.getByLabel('台词原文')).toHaveValue('你说过会等我的。');
-  await expect(page.getByText('内容齐全，提示词检查通过')).toBeVisible();
-  await page.getByText('查看将要发给 MiniMax H3 的内容').click();
+  await expect(page.getByText('镜头 1 有 1 句台词还没有配音')).toBeVisible();
+  await page.getByText('查看将要发给 模拟 MiniMax H3 的内容').click();
   const prompt = page.locator('.prompt');
   await expect(prompt).toContainText('人物1开口说：“你说过会等我的。”语气：克制。');
   await expect(prompt).toContainText('近景。焦距和景深：85mm，浅景深。');
@@ -140,10 +140,10 @@ test('双人对白：台词轮换说话人，站位自动展开，列出换掉�
     await expect(speakers.nth(index).locator('option:checked')).toHaveText(name);
   }
   // 没保存时，说明检查的不是现在看到的内容。
-  await expect(page.getByText('这里检查的是上次保存的内容')).toBeVisible();
+  await expect(page.getByText('下面检查和生成的都是上次保存的内容')).toBeVisible();
   await page.getByLabel('时长（秒）').fill('4.5');
   await page.getByRole('button', { name: '保存' }).first().click();
-  await expect(page.getByText('这里检查的是上次保存的内容')).toBeHidden();
+  await expect(page.getByText('下面检查和生成的都是上次保存的内容')).toBeHidden();
   await expect(page.getByText('请把时长改成 5')).toBeVisible();
   const replaced = page.getByRole('region', { name: '角色名的替换' });
   await expect(replaced).toContainText('小雨 → 人物2，共 2 处');

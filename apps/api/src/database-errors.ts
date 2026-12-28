@@ -43,3 +43,6 @@ export const violatesForeignKey = (error: unknown): error is pg.DatabaseError =>
 /** 删除被拒绝时，引用它的是场、镜头或台词，而不是定稿。 */
 export const isUsedInShots = (error: pg.DatabaseError) =>
   ['scenes', 'shot_cast', 'lines'].includes(error.table ?? '');
+
+export const violatesUnique = (error: unknown, constraint: string) =>
+  violates(error, '23505') && error.constraint === constraint;

@@ -1,5 +1,6 @@
 import { type FileHandle, open, readdir, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
+import { transitions } from '@green-fruit/jobs';
 import { IMAGE_LIMITS } from '@green-fruit/shared';
 import sharp from 'sharp';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -281,4 +282,123 @@ test('清理时保留正在用的图、历史定稿里的图和一天以内的�
     [first.images[0]?.id, current.images[0]?.id].sort(),
   );
   expect(await me.read(location)).toEqual(current);
+});
+
+test('清理到任何一步时，人确认留下的结果能用：刚完成的文件都不会删', async () => {
+  me = settingsClient(await studio.signedIn('owner', 'admin'));
+  const { db, media } = studio;
+  const later = { now: new Date(Date.now() + 25 * 60 * 60 * 1000) };
+  let step = 0;
+  let reached = true;
+  while (reached) {
+    // 一句配音，收到了但没有通过检查，文件留着。
+    const { shot } = await me.newReadyShot({ texts: ['好。'] });
+    const [job] = (await me.speak(shot.id)).jobs;
+    const id = job?.id ?? '';
+    const mediaId = crypto.randomUUID();
+    const bytes = Buffer.from('假的声音');
+    const info = { contentType: 'audio/wav', durationMs: 800, width: null, height: null } as const;
+    const sent = { id, status: 'downloading', provider_job_id: null } as const;
+    await media.write(mediaId, bytes);
+    await transitions.startSubmitting(db, id);
+    await transitions.receiveResult(db, id, bytes, 1);
+    await transitions.keepRejected(db, sent, {
+      mediaId,
+      info: { ...info, byteSize: bytes.length, intact: true },
+      problem: '时长不对',
+    });
+    await transitions.failDownload(db, sent, '时长不对');
+
+    // 清理每做完一次查询就停一下，在第 step 次之后确认。
+    let queries = 0;
+    const paused = db.withPlugin({
+      transformQuery: ({ node }) => node,
+      transformResult: async ({ result }) => {
+        if (queries === step) {
+          expect(await transitions.acceptReceived(db, id, mediaId, me.account.id)).toBe(true);
+        }
+        queries += 1;
+        return result;
+      },
+    });
+    await cleanMedia(paused, media, { remove: true, ...later });
+    reached = queries > step;
+    step += 1;
+    if (reached) expect((await me.readJob(id)).result?.mediaId).toBe(mediaId);
+    expect([step, await readdir(studio.mediaDirectory)]).toEqual([
+      step,
+      expect.arrayContaining([mediaId]),
+    ]);
+  }
+  // 每一步都试过。
+  expect(step).toBeGreaterThan(2);
+});
+
+test('列出没有记录的文件之后，才有记录引用它：删之前再核对一次，不删', async () => {
+  const { db, media } = studio;
+  const id = crypto.randomUUID();
+  const bytes = await makeImage();
+  await media.write(id, bytes);
+  let added = false;
+  const slow = db.withPlugin({
+    transformQuery: ({ node }) => node,
+    transformResult: async ({ result }) => {
+      if (!added && result.rows.some((row) => row.id === id)) {
+        added = true;
+        await db
+          .insertInto('media_files')
+          .values({
+            id,
+            request_id: crypto.randomUUID(),
+            work_id: location.work.id,
+            content_type: 'image/png',
+            byte_size: bytes.length,
+            width: 8,
+            height: 8,
+          })
+          .execute();
+      }
+      return result;
+    },
+  });
+  const now = new Date(Date.now() + 25 * 60 * 60 * 1000);
+  expect(await cleanMedia(slow, media, { remove: true, now })).toMatchObject({ withoutRecord: 0 });
+  expect(added).toBe(true);
+  expect(await readdir(studio.mediaDirectory)).toEqual([id]);
+});
+
+test('可以只读取一段；范围不合适时按标准处理', async () => {
+  const bytes = await makeImage();
+  const { images } = await me.upload(location, 'wide', { bytes });
+  const read = (range: string) =>
+    me.send('GET', `/api/media/${images[0]?.id}`, { headers: { range } });
+  const size = bytes.length;
+  for (const [range, start, end] of [
+    ['bytes=0-9', 0, 9],
+    ['bytes=10-', 10, size - 1],
+    ['bytes=-5', size - 5, size - 1],
+    [`bytes=${size - 1}-${size + 100}`, size - 1, size - 1],
+  ] as const) {
+    const response = await read(range);
+    expect([range, response.statusCode]).toEqual([range, 206]);
+    expect(response.headers['content-range']).toBe(`bytes ${start}-${end}/${size}`);
+    expect(response.headers['content-length']).toBe(String(end - start + 1));
+    expect(response.rawPayload.equals(bytes.subarray(start, end + 1))).toBe(true);
+  }
+  for (const range of [`bytes=${size}-`, 'bytes=-0']) {
+    const response = await read(range);
+    expect([range, response.statusCode]).toEqual([range, 416]);
+    expect(response.headers['content-range']).toBe(`bytes */${size}`);
+  }
+  // 不认识的写法、多段和写反的，都返回整个文件。
+  for (const range of ['items=0-1', 'bytes=0-1,4-5', 'bytes=9-3', 'bytes=-']) {
+    const response = await read(range);
+    expect([range, response.statusCode, response.rawPayload.length]).toEqual([range, 200, size]);
+  }
+  const whole = await me.send('GET', `/api/media/${images[0]?.id}`);
+  expect([whole.statusCode, whole.headers['accept-ranges']]).toEqual([200, 'bytes']);
+  const stranger = await studio.browser().send('GET', `/api/media/${images[0]?.id}`, {
+    headers: { range: 'bytes=0-9' },
+  });
+  expect(stranger.statusCode).toBe(401);
 });

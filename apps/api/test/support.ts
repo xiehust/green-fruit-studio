@@ -3,11 +3,14 @@ import type {
   Character,
   Episode,
   ImagePurpose,
+  Job,
   Reference,
   ReferenceKind,
+  Scenario,
   Scene,
   SegmentPreview,
   Shot,
+  ShotJobs,
   Work,
   WorkSettings,
 } from '@green-fruit/shared';
@@ -117,6 +120,90 @@ export function settingsClient(client: Client) {
   const preview = async (shot: Shot): Promise<SegmentPreview> =>
     (await client.send('GET', `/api/segments/${shot.segment.id}/preview`)).json();
 
+  const post = async <T>(url: string, body: object = {}): Promise<T> => {
+    const response = await client.send('POST', url, { body });
+    expect([response.statusCode, response.body]).toEqual([
+      expect.toBeOneOf([200, 201]),
+      expect.anything(),
+    ]);
+    return response.json();
+  };
+  const shotJobs = async (shotId: string): Promise<ShotJobs> =>
+    (await client.send('GET', `/api/shots/${shotId}/jobs`)).json();
+  const readJob = async (id: string): Promise<Job> =>
+    (await client.send('GET', `/api/jobs/${id}`)).json();
+
+  /** 为这个镜头的全部台词提交配音。 */
+  async function trySpeak(shotId: string, scenario: Scenario = 'success') {
+    const { lines } = await shotJobs(shotId);
+    return client.send('POST', `/api/shots/${shotId}/speech`, {
+      body: {
+        requestId: crypto.randomUUID(),
+        lines: lines.map(({ lineId, fingerprint }) => ({ lineId, fingerprint })),
+        scenario,
+      },
+    });
+  }
+  async function speak(...args: Parameters<typeof trySpeak>): Promise<ShotJobs> {
+    const response = await trySpeak(...args);
+    expect([response.statusCode, response.body]).toEqual([201, expect.anything()]);
+    return response.json();
+  }
+  /** 按现在的报价提交视频。 */
+  async function trySubmitVideo(shot: Shot, scenario: Scenario = 'success') {
+    const { quote } = await preview(shot);
+    return client.send('POST', `/api/segments/${shot.segment.id}/videos`, {
+      body: {
+        requestId: crypto.randomUUID(),
+        fingerprint: quote?.fingerprint ?? '0'.repeat(64),
+        scenario,
+      },
+    });
+  }
+  async function submitVideo(...args: Parameters<typeof trySubmitVideo>): Promise<Job> {
+    const response = await trySubmitVideo(...args);
+    expect([response.statusCode, response.body]).toEqual([201, expect.anything()]);
+    return response.json();
+  }
+
+  /** 角色和地点都已定稿、选好音色、设好预算的镜头，可以直接提交。默认没有台词。 */
+  async function newReadyShot({
+    budgetCents = 100_000,
+    texts = [],
+  }: {
+    budgetCents?: number | null;
+    texts?: string[];
+  } = {}) {
+    const story = await newStory();
+    if (budgetCents !== null) await setBudget(story.work.id, budgetCents);
+    const character = await newCharacter(story.work.id);
+    await client.send('PATCH', `/api/characters/${character.id}`, {
+      body: change(1, { voiceId: 'simulated:young-woman-calm' }),
+    });
+    const look = await approve(await readyLook(character.id));
+    const location = await approve(await upload(story.location, 'wide'));
+    const shot = await saveShot(story.shot, {
+      cast: [{ characterId: character.id, lookId: look.id }],
+      action: '抬头',
+      lines: texts.map((text) => ({
+        id: crypto.randomUUID(),
+        characterId: character.id,
+        text,
+        tone: '',
+        offscreen: false,
+      })),
+    });
+    return { ...story, character, look, location, shot };
+  }
+  /** 只有管理员能改预算，所以要用管理员登录的客户端。 */
+  async function setBudget(workId: string, budgetLimitCents: number | null) {
+    const { version } = (await client.send('GET', `/api/works/${workId}`)).json<Work>();
+    const response = await client.send('PATCH', `/api/works/${workId}`, {
+      body: change(version, { budgetLimitCents }),
+    });
+    expect([response.statusCode, response.body]).toEqual([200, expect.anything()]);
+  }
+
   /** 一部作品，里面有一集、一场和一个空镜头。 */
   async function newStory() {
     const work = await newWork();
@@ -152,12 +239,25 @@ export function settingsClient(client: Client) {
     trySaveShot,
     saveShot,
     preview,
+    post,
+    shotJobs,
+    readJob,
+    trySpeak,
+    speak,
+    trySubmitVideo,
+    submitVideo,
+    newReadyShot,
+    setBudget,
   };
 }
 
+/** 媒体目录里的文件，不包括临时目录。 */
+export const mediaFiles = async (studio: Studio) =>
+  (await readdir(studio.mediaDirectory)).filter((name) => name !== '.tmp');
+
 /** 有记录的文件必须都在磁盘上，而且大小一致。返回记录和文件的数量。 */
 export async function expectRecordsHaveFiles(studio: Studio) {
-  const files = new Set(await readdir(studio.mediaDirectory));
+  const files = new Set(await mediaFiles(studio));
   const records = await studio.db.selectFrom('media_files').select(['id', 'byte_size']).execute();
   for (const record of records) {
     expect(files).toContain(record.id);

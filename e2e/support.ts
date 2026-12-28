@@ -86,3 +86,82 @@ export async function uploadLookImages(page: Page) {
 }
 
 export const approveButton = (page: Page) => page.getByRole('button', { name: '确认定稿' });
+
+/**
+ * 直接用接口建好一个可以生成视频的镜头：定稿、音色和预算都有，停在镜头页。
+ * 界面上怎么一步步建，由 jobs.test.ts 的第一条测。
+ */
+export async function openReadyShot(
+  page: Page,
+  {
+    name,
+    budgetYuan = '300',
+    durationMs = 5000,
+  }: { name: string; budgetYuan?: string; durationMs?: number },
+) {
+  await signIn(page);
+  const headers = { origin: new URL(page.url()).origin };
+  const send = async (method: 'post' | 'patch', url: string, data: object | Buffer) => {
+    const response = await page.request[method](url, {
+      headers: Buffer.isBuffer(data)
+        ? { ...headers, 'content-type': 'application/octet-stream' }
+        : headers,
+      data,
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+    return response.json();
+  };
+  const create = (url: string, data: object) =>
+    send('post', url, { requestId: crypto.randomUUID(), ...data });
+  const change = (url: string, version: number, data: object) =>
+    send('patch', url, { version, saveId: crypto.randomUUID(), ...data });
+  const approve = async (url: string, purposes: string[], characterVersion?: number) => {
+    let item = { version: 1, images: [] as { id: string }[] };
+    for (const purpose of purposes) {
+      const query = new URLSearchParams({ requestId: crypto.randomUUID(), purpose });
+      item = await send('post', `${url}/images?${query}`, await makeImage());
+    }
+    const imageIds = item.images.map((image) => image.id);
+    await send('post', `${url}/approvals`, {
+      version: item.version,
+      imageIds,
+      ...(characterVersion ? { characterVersion } : {}),
+    });
+  };
+
+  const work = await create('/api/works', {
+    name,
+    aspectRatio: '9:16',
+    styleType: 'anime',
+    styleDescription: '二维赛璐璐',
+    budgetLimitCents: Math.round(Number(budgetYuan) * 100),
+  });
+  const character = await create(`/api/works/${work.id}/characters`, {
+    name: '阿栀',
+    appearance: '黑色长发',
+  });
+  await change(`/api/characters/${character.id}`, 1, { voiceId: 'simulated:young-woman-calm' });
+  const look = await create(`/api/characters/${character.id}/looks`, {
+    name: '校服',
+    description: '白衬衫',
+  });
+  await approve(`/api/looks/${look.id}`, ['front', 'side', 'face'], 2);
+  const location = await create(`/api/works/${work.id}/locations`, {
+    name: '旧站台',
+    description: '雨后',
+  });
+  await approve(`/api/locations/${location.id}`, ['wide']);
+  const episode = await create(`/api/works/${work.id}/episodes`, { title: '重逢' });
+  const scene = await create(`/api/episodes/${episode.id}/scenes`, {
+    locationId: location.id,
+    time: '雨夜',
+  });
+  const shot = await create(`/api/scenes/${scene.id}/shots`, {});
+  await change(`/api/shots/${shot.id}`, 1, {
+    action: '抬起伞沿',
+    cast: [{ characterId: character.id, lookId: look.id }],
+    durationMs,
+  });
+  await page.goto(`/shots/${shot.id}`);
+  await expect(page.getByRole('heading', { name: '镜头 1' })).toBeVisible();
+}

@@ -1,4 +1,5 @@
 import type { Database } from '@green-fruit/db';
+import { findUnreferenced, removeIfUnreferenced } from '@green-fruit/jobs';
 import type { MediaStore } from '@green-fruit/media';
 import type { Kysely } from 'kysely';
 import { violatesForeignKey } from './database-errors.ts';
@@ -7,7 +8,7 @@ import { violatesForeignKey } from './database-errors.ts';
 const MIN_AGE_MS = 24 * 60 * 60 * 1000;
 
 /**
- * 清理两种没用的媒体文件：换下来后不再使用、也没有进过定稿的图片；上传中断后留下的没有记录的文件。
+ * 清理两种没用的媒体文件：不再使用、也没有进过定稿或任务的；写入中断后留下的没有记录的文件。
  * 先删记录再删文件，中断后再执行一次即可。
  */
 export async function cleanMedia(
@@ -41,19 +42,36 @@ export async function cleanMedia(
         ),
       ),
     )
+    // 任务用过的素材，以及生成的配音和视频，都是花了钱的，一直保留。
+    .where(({ not, exists, selectFrom }) =>
+      not(
+        exists(
+          selectFrom('job_files as file')
+            .select('file.media_id')
+            .whereRef('file.media_id', '=', 'media.id'),
+        ),
+      ),
+    )
     .execute();
   let unused = 0;
   for (const { id } of candidates) {
     if (remove && !(await deleteRecord(db, id))) continue;
-    if (remove) await media.remove(id);
+    if (remove) await removeIfUnreferenced(db, media, id);
     unused += 1;
   }
 
-  const records = await db.selectFrom('media_files').select('id').execute();
-  const known = new Set([...records, ...candidates].map(({ id }) => id));
-  const withoutRecord = files.filter((id) => !known.has(id));
-  if (remove) for (const id of withoutRecord) await media.remove(id);
-  return { unused, withoutRecord: withoutRecord.length };
+  // 没有通过检查、先留下的文件也有记录，对应的结果可能已经取不回来了，不能删。
+  const counted = new Set(candidates.map(({ id }) => id));
+  const unreferenced = await findUnreferenced(
+    db,
+    files.filter((id) => !counted.has(id)),
+  );
+  let withoutRecord = 0;
+  for (const id of unreferenced) {
+    if (remove && !(await removeIfUnreferenced(db, media, id))) continue;
+    withoutRecord += 1;
+  }
+  return { unused, withoutRecord };
 }
 
 /** 上面没有查到、但仍有外键引用的记录，由数据库拦住，保留不删。 */

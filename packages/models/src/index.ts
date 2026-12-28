@@ -1,4 +1,9 @@
-export { MINIMAX_H3, prepareMinimaxH3 } from './minimax-h3.ts';
+export {
+  SPEECH_MODEL,
+  type SpeechInput,
+  VIDEO_MODEL,
+  type VideoInput,
+} from './registry.ts';
 export { estimateSpeechMs, scheduleLines } from './schedule.ts';
 export type {
   ApprovedSnapshot,
@@ -8,4 +13,19 @@ export type {
   SegmentSnapshot,
   ShotSnapshot,
 } from './snapshot.ts';
-export type { VideoCapabilities } from './video.ts';
+export type { SpeechModel, SpeechRequest, SpeechVendor } from './speech.ts';
+export {
+  checkMaterials,
+  type Download,
+  LinkExpiredError,
+  type Material,
+  type MaterialFile,
+  RejectedError,
+  type VendorIdentity,
+  type VideoCapabilities,
+  type VideoModel,
+  type VideoStatus,
+  type VideoSubmission,
+  type VideoUsage,
+  type VideoVendor,
+} from './video.ts';

@@ -1,8 +1,8 @@
 import type { VideoRequest } from '@green-fruit/shared';
 import { expect, test } from 'vitest';
-import { type CharacterSnapshot, prepareMinimaxH3, type SegmentSnapshot } from '../src/index.ts';
+import type { CharacterSnapshot, SegmentSnapshot } from '../src/index.ts';
 import { checkPrompt } from '../src/minimax-h3.ts';
-import { line, person, picture, segment, shot } from './fixtures.ts';
+import { line, person, picture, prepare, segment, shot } from './fixtures.ts';
 
 const imagesOf = (request: VideoRequest) =>
   request.materials.flatMap((item) => (item.kind === 'image' ? item.mediaId : []));
@@ -32,16 +32,16 @@ const dialogue = segment({
 });
 
 test('只填最少内容也能生成；空的字段不会留下空的说明', () => {
-  const { request, problems, notes } = prepareMinimaxH3(segment());
+  const { request, problems, notes } = prepare(segment());
   expect({ problems, notes }).toEqual({ problems: [], notes: [] });
-  expect(request).toMatchObject({ model: 'MiniMax-H3', durationSeconds: 5 });
+  expect(request).toMatchObject({ durationSeconds: 5 });
   expect(request.prompt).toContain('一镜到底');
   expect(request.prompt).toContain('没有对白');
   expect(request.prompt).not.toMatch(/@音频|机位|构图：|语气|：。|。。|undefined|null/);
 });
 
 test('双人两个镜头：台词逐字保留，角色名换成固定身份，时间首尾相接', () => {
-  const { request, problems } = prepareMinimaxH3(dialogue);
+  const { request, problems } = prepare(dialogue);
   expect(problems).toEqual([]);
   expect(request.durationSeconds).toBe(8);
   const process = request.prompt.slice(request.prompt.indexOf('【画面过程说明】')).split('\n');
@@ -58,7 +58,7 @@ test('双人两个镜头：台词逐字保留，角色名换成固定身份，�
 });
 
 test('长的名字先认，不会换错；同一个名字里的字不会再换一次', () => {
-  const { request, problems } = prepareMinimaxH3(
+  const { request, problems } = prepare(
     segment({
       characters: [person('阿栀'), person('阿栀娘')],
       names: ['阿栀', '阿栀娘'].map((name) => ({ name, characterId: name, current: true })),
@@ -70,7 +70,7 @@ test('长的名字先认，不会换错；同一个名字里的字不会再换�
 });
 
 test('图片编号和发送顺序一致，同一个人的图连在一起', () => {
-  const { request } = prepareMinimaxH3(dialogue);
+  const { request } = prepare(dialogue);
   expect(imagesOf(request)).toEqual([
     ...['阿栀正面', '阿栀脸部', '阿栀侧面'],
     ...['陆沉正面', '陆沉脸部', '陆沉侧面'],
@@ -81,7 +81,7 @@ test('图片编号和发送顺序一致，同一个人的图连在一起', () =>
 });
 
 test('图片超过 9 张时先少带侧面，并说明少了哪些；每个人都有正面和脸部', () => {
-  const { request, problems, notes } = prepareMinimaxH3(
+  const { request, problems, notes } = prepare(
     segment({
       characters: [person('阿栀'), person('陆沉'), person('林晚')],
       shots: [shot(1, { cast: ['阿栀', '陆沉', '林晚'], action: '阿栀、陆沉和林晚并排站着' })],
@@ -95,7 +95,7 @@ test('图片超过 9 张时先少带侧面，并说明少了哪些；每个人�
 
 test('连正面图都放不下时不能提交', () => {
   const names = ['甲', '乙', '丙', '丁', '戊', '己', '庚', '辛', '壬'];
-  const { problems } = prepareMinimaxH3(
+  const { problems } = prepare(
     segment({
       characters: names.map(person),
       shots: [shot(1, { cast: names })],
@@ -113,7 +113,7 @@ test('地点的其他角度只在免费的 5 张以内带上', () => {
   ];
   const withPeople = (characters: CharacterSnapshot[]) =>
     imagesOf(
-      prepareMinimaxH3(
+      prepare(
         segment({
           location: { ...location, images },
           characters,
@@ -190,12 +190,12 @@ test.each<[string, SegmentSnapshot, string]>([
     '镜头 1 的动作里写了“@图片9”：参考 @图片9 的姿势。素材编号由系统填写，这一次没有这个编号，请删掉',
   ],
 ])('有问题时不能提交，并说明原因：%s', (_name, input, reason) => {
-  expect(prepareMinimaxH3(input).problems.join('\n')).toContain(reason);
+  expect(prepare(input).problems.join('\n')).toContain(reason);
 });
 
 test('时长不对、又装不下台词时，只给一个够用的时长', () => {
   const problemsOf = (...shots: { durationMs: number; needs: number }[]) =>
-    prepareMinimaxH3(
+    prepare(
       segment({
         characters: [person('阿栀')],
         shots: shots.map(({ durationMs, needs }, index) =>
@@ -230,7 +230,7 @@ test('时长不对、又装不下台词时，只给一个够用的时长', () =>
 });
 
 test('台词刚好装得下时没有问题', () => {
-  const { problems } = prepareMinimaxH3(
+  const { problems } = prepare(
     segment({
       characters: [person('阿栀')],
       shots: [shot(1, { cast: ['阿栀'], lines: [line('阿栀', '好', { durationMs: 4500 })] })],
@@ -240,7 +240,7 @@ test('台词刚好装得下时没有问题', () => {
 });
 
 test('检查只看拼好的文字：台词、时间、编号被改动都能查出来', () => {
-  const { request } = prepareMinimaxH3(dialogue);
+  const { request } = prepare(dialogue);
   expect(checkPrompt(dialogue, request)).toEqual([]);
   const tamper = (from: string, to: string) => {
     expect(request.prompt).toContain(from);

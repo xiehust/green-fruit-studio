@@ -16,6 +16,8 @@ RUN npm run build
 
 # 接口服务、后台任务进程和迁移共用这个镜像。Node.js 直接运行 TypeScript，不需要编译。
 FROM manifests
+# 后台任务进程用它混音和检查音视频。Alpine 只保留最新的包，写死版本以后会装不上，所以跟着基础镜像走。
+RUN apk add --no-cache ffmpeg
 RUN npm ci --omit=dev && npm cache clean --force
 COPY apps/api apps/api
 COPY apps/worker apps/worker

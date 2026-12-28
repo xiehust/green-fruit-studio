@@ -1,28 +1,69 @@
-import { setTimeout as sleep } from 'node:timers/promises';
 import { createDatabase, createPool, postgresConfigFromEnv } from '@green-fruit/db';
+import { createDiskMediaStore, mediaDirectoryFromEnv, requireFfmpeg } from '@green-fruit/media';
+import {
+  createSimulatedSpeechVendor,
+  createSimulatedVideoVendor,
+} from '@green-fruit/models/simulated';
 import { sql } from 'kysely';
+import { unsaved } from './context.ts';
+import { runWorker } from './worker.ts';
 
-const CHECK_INTERVAL_MS = 30_000;
+/** 模拟厂商排队和生成各要多久。 */
+const stepMs = Number(process.env.SIMULATED_STEP_MS || 3000);
+if (!(stepMs > 0)) throw new Error('SIMULATED_STEP_MS 必须是大于 0 的毫秒数');
 
-const db = createDatabase(
-  createPool(postgresConfigFromEnv(), (error) => console.error('数据库连接断开', error.message)),
+const pool = createPool(postgresConfigFromEnv(), (error) =>
+  console.error('数据库连接断开', error.message),
 );
+const db = createDatabase(pool);
 const stop = new AbortController();
-for (const signal of ['SIGTERM', 'SIGINT'] as const) {
-  process.once(signal, () => stop.abort());
+const waiting = { count: 0 };
+// 按一次 Ctrl+C，终端、npm 和 concurrently 会各发一次信号，所以要一直接住，不能只接第一次。
+// 关掉终端（SIGHUP）也一样。
+for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.on(signal, requestStop);
+// 终端或上级进程先退出时，输出没有地方去。不能因为写不出日志就丢掉正在等的结果。
+for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
+
+let explainedAt = 0;
+function requestStop() {
+  stop.abort();
+  // 同一次按键的几个信号只说明一次。
+  if (waiting.count + unsaved.size === 0 || Date.now() - explainedAt < 1000) return;
+  // 已经拿到结果、在等数据库的，也还算在 waiting 里。
+  const asking = waiting.count - unsaved.size;
+  const reasons = [
+    ...(asking > 0 ? [`还有 ${asking} 个请求在等厂商的结果，拿到后会自动退出`] : []),
+    ...(unsaved.size > 0
+      ? [`有 ${unsaved.size} 个结果已经拿到，但数据库连不上，存好后会自动退出，请先恢复数据库`]
+      : []),
+  ].join('；');
+  console.log(
+    explainedAt === 0
+      ? `正在停止。${reasons}`
+      : `${reasons}。再按也不会更快。如果一定要立刻退出，请执行 kill -9 ${process.pid}，这几个任务会变成“状态不明”，要你来处理`,
+  );
+  explainedAt = Date.now();
 }
 
 try {
-  // 启动时连不上就退出，由进程管理器重启；运行中断开则等它恢复。
+  // 启动时缺了什么就直接退出，由进程管理器重启；运行中数据库断开则等它恢复。
   await sql`select 1`.execute(db);
+  await requireFfmpeg();
+  const media = await createDiskMediaStore(mediaDirectoryFromEnv());
   console.log('后台任务进程已启动');
-  while (!stop.signal.aborted) {
-    await sleep(CHECK_INTERVAL_MS, undefined, { signal: stop.signal }).catch(() => {});
-    if (stop.signal.aborted) break;
-    await sql`select 1`.execute(db).catch((error: Error) => {
-      console.error('数据库暂时不可用', error.message);
-    });
-  }
+  const vendor = { db, media, stepMs };
+  await runWorker(
+    {
+      db,
+      media,
+      video: createSimulatedVideoVendor(vendor),
+      speech: createSimulatedSpeechVendor(vendor),
+    },
+    pool,
+    stop.signal,
+    Math.min(500, stepMs),
+    waiting,
+  );
 } finally {
   await db.destroy();
 }

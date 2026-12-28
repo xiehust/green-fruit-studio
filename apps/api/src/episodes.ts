@@ -1,4 +1,5 @@
 import type { Database } from '@green-fruit/db';
+import { readSpendingByShot } from '@green-fruit/jobs';
 import {
   type Episode,
   episodeLabel,
@@ -6,6 +7,7 @@ import {
   type Scene,
   type Shot,
   type ShotLink,
+  type SpendingByMode,
   sceneLabel,
   type WorkEpisodes,
 } from '@green-fruit/shared';
@@ -76,7 +78,7 @@ async function readScenes(
   const locations = await readReferences(db, 'location', { workId: episode.work_id });
   const shots = await db
     .selectFrom('shots')
-    .select(['id', 'scene_id', 'number', 'duration_ms', 'size', 'action'])
+    .select(['id', 'scene_id', 'segment_id', 'number', 'duration_ms', 'size', 'action'])
     .select(
       sql<number>`(select count(*)::int from lines where lines.shot_id = shots.id)`.as(
         'line_count',
@@ -96,6 +98,10 @@ async function readScenes(
     )
     .orderBy('position')
     .execute();
+  const spending = await readSpendingByShot(
+    db,
+    shots.map((shot) => ({ id: shot.id, segmentId: shot.segment_id })),
+  );
   return rows.map((row) => {
     const location = locations.find(({ id }) => id === row.location_id);
     if (!location) throw new Error('场引用的地点不存在');
@@ -120,6 +126,7 @@ async function readScenes(
           action: shot.action,
           cast: shot.cast,
           lineCount: shot.line_count,
+          spending: spending.get(shot.id) as SpendingByMode,
         })),
     };
   });

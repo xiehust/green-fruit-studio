@@ -1,0 +1,316 @@
+import type { Database } from '@green-fruit/db';
+import {
+  isWorkerRunning,
+  type ReceivedInfo,
+  readBudget,
+  readJobs,
+  readSpendingByShot,
+  SubmissionError,
+  submitJobs,
+  transitions,
+} from '@green-fruit/jobs';
+import type { MediaStore } from '@green-fruit/media';
+import { SPEECH_MODEL, VIDEO_MODEL, type VideoInput } from '@green-fruit/models';
+import { listSimulatedVideos } from '@green-fruit/models/simulated';
+import {
+  type Job,
+  receivedDecisionSchema,
+  resolutionSchema,
+  type ShotJobs,
+  SPEECH_SCENARIOS,
+  type SpendingByMode,
+  speechSubmissionSchema,
+  type VendorClue,
+  videoSubmissionSchema,
+  type WorkJobs,
+} from '@green-fruit/shared';
+import type { FastifyInstance } from 'fastify';
+import type { Kysely } from 'kysely';
+import { z } from 'zod';
+import { currentUser } from '../access.ts';
+import { readConsistently } from '../consistent-read.ts';
+import { violatesForeignKey, violatesUnique } from '../database-errors.ts';
+import { findShot } from '../episodes.ts';
+import { ApiError } from '../errors.ts';
+import { quoteSpeech, quoteVideo } from '../quotes.ts';
+import { sendMedia } from './media.ts';
+import { findWork, idParamsSchema } from './settings.ts';
+
+/** 配音和视频的提交、查看和人工处理。实际执行在后台任务进程里。 */
+export function jobRoutes(
+  app: FastifyInstance,
+  { db, media }: { db: Kysely<Database>; media: MediaStore },
+) {
+  app.get('/api/shots/:id/jobs', async (request): Promise<ShotJobs> => {
+    return readShotJobs(db, idParamsSchema.parse(request.params).id);
+  });
+
+  app.get('/api/works/:id/jobs', async (request): Promise<WorkJobs> => {
+    const { id } = idParamsSchema.parse(request.params);
+    return readConsistently(db, async (snapshot) => ({
+      work: await findWork(snapshot, id),
+      budget: await readBudget(snapshot, id),
+      jobs: await readJobs(snapshot, { workId: id }),
+      workerRunning: await isWorkerRunning(snapshot),
+    }));
+  });
+
+  app.post('/api/shots/:id/speech', async (request, reply): Promise<ShotJobs> => {
+    const { id } = idParamsSchema.parse(request.params);
+    const { requestId, lines, scenario } = speechSubmissionSchema.parse(request.body);
+    if (!SPEECH_SCENARIOS.includes(scenario)) {
+      throw new ApiError(400, 'invalid_input', '配音不能模拟这种情况');
+    }
+    // 重复的请求返回第一次的结果。这时内容可能又变了，所以先看有没有，再核对报价。
+    if (await isSubmitted(db, requestId)) return readShotJobs(db, id);
+
+    const shot = await findShot(db, id);
+    const quotes = await quoteSpeech(db, shot);
+    const jobs = lines.map(({ lineId, fingerprint }) => {
+      const quote = quotes.find((one) => one.lineId === lineId);
+      if (quote?.fingerprint !== fingerprint) throw quoteChanged();
+      if (quote.pending) throw speechPending();
+      if (!quote.job) throw new ApiError(409, 'not_ready', quote.problem ?? '现在不能生成');
+      return { ...quote.job, input: { ...quote.job.input, scenario } };
+    });
+    await submit(db, {
+      requestId,
+      workId: shot.work.id,
+      userId: currentUser(request).id,
+      model: SPEECH_MODEL,
+      jobs,
+    });
+    reply.code(201);
+    return readShotJobs(db, id);
+  });
+
+  app.post('/api/segments/:id/videos', async (request, reply): Promise<Job> => {
+    const { id } = idParamsSchema.parse(request.params);
+    const { requestId, fingerprint, scenario } = videoSubmissionSchema.parse(request.body);
+    if (!(await isSubmitted(db, requestId))) {
+      const { workId, preview, job } = await quoteVideo(db, id);
+      if (!job) {
+        throw new ApiError(409, 'not_ready', `现在不能生成：${preview.problems.join('；')}`);
+      }
+      if (preview.quote?.fingerprint !== fingerprint) throw quoteChanged();
+      await submit(db, {
+        requestId,
+        workId,
+        userId: currentUser(request).id,
+        model: VIDEO_MODEL,
+        jobs: [
+          {
+            item: '',
+            kind: 'video',
+            segmentId: id,
+            shotId: job.shot.id,
+            lineId: null,
+            shotNumber: job.shot.number,
+            input: { ...job.input, scenario },
+            estimatedCents: job.cents,
+          },
+        ],
+      });
+      reply.code(201);
+    }
+    const { id: jobId } = await db
+      .selectFrom('jobs')
+      .select('id')
+      .where('request_id', '=', requestId)
+      .executeTakeFirstOrThrow();
+    return findJob(db, jobId);
+  });
+
+  app.get('/api/jobs/:id', async (request): Promise<Job> => {
+    return findJob(db, idParamsSchema.parse(request.params).id);
+  });
+
+  app.post('/api/jobs/:id/cancel', async (request): Promise<Job> => {
+    const job = await findJob(db, idParamsSchema.parse(request.params).id);
+    const userId = currentUser(request).id;
+    const accepted =
+      job.status === 'cancelled' ||
+      job.cancelRequested ||
+      (await transitions.cancelQueued(db, job.id, userId)) ||
+      (await transitions.requestCancel(db, job.id, userId));
+    const latest = await findJob(db, job.id);
+    // 只有还在排队的能取消。正在提交时不行，因为不知道厂商收到没有。
+    if (!accepted && !latest.cancelRequested) throw movedOn(latest, '不能取消');
+    return latest;
+  });
+
+  app.post('/api/jobs/:id/retry-download', async (request): Promise<Job> => {
+    const job = await findJob(db, idParamsSchema.parse(request.params).id);
+    const retried =
+      job.status === 'downloading' ||
+      (await transitions.retryDownload(db, job.id, currentUser(request).id));
+    const latest = await findJob(db, job.id);
+    if (!retried) throw movedOn(latest, '不需要重新下载');
+    return latest;
+  });
+
+  /** 播放收到了、但没有通过检查的文件，决定能不能用。它还不是正式的媒体文件，没有 media_files 记录。 */
+  app.get('/api/jobs/:id/received/:mediaId', async (request, reply) => {
+    const { id, mediaId } = receivedParamsSchema.parse(request.params);
+    const row = await db
+      .selectFrom('received_results')
+      .select('info')
+      .where('job_id', '=', id)
+      .where('media_id', '=', mediaId)
+      .executeTakeFirst();
+    if (!row?.info) throw new ApiError(404, 'not_found', '没有这个文件');
+    return sendMedia(request, reply, media, { ...(row.info as ReceivedInfo), id: mediaId });
+  });
+
+  app.post('/api/jobs/:id/received', async (request): Promise<Job> => {
+    const job = await findJob(db, idParamsSchema.parse(request.params).id);
+    const decision = receivedDecisionSchema.parse(request.body);
+    const userId = currentUser(request).id;
+    const decided =
+      decision.action === 'accept'
+        ? job.result?.mediaId === decision.mediaId ||
+          (await transitions.acceptReceived(db, job.id, decision.mediaId, userId))
+        : await transitions.giveUpResult(db, job, userId);
+    const latest = await findJob(db, job.id);
+    if (!decided) throw movedOn(latest, '没有处理。请看过最新的情况再决定');
+    return latest;
+  });
+
+  app.post('/api/jobs/:id/resolve', async (request): Promise<Job> => {
+    const job = await findJob(db, idParamsSchema.parse(request.params).id);
+    const resolution = resolutionSchema.parse(request.body);
+    if (resolution.action === 'provider_id' && job.kind !== 'video') {
+      throw new ApiError(400, 'invalid_input', '配音没有厂商编号，不能接着查');
+    }
+    if (resolution.action === 'provider_id') {
+      // 正在提交的任务也还没有编号。这时填的编号可能是它的，填错就会取走它的结果。
+      const [waiting] = await readSubmitting(db, job.id);
+      if (waiting) {
+        const message = `镜头 ${waiting.shot_number} 正在等厂商给编号，你填的可能是它的。请等它有了结果再填，一般不到一分钟`;
+        throw new ApiError(409, 'not_ready', message);
+      }
+    }
+    const resolved = await transitions
+      .resolveUnknown(db, job, resolution, currentUser(request).id)
+      .catch((error) => {
+        if (!violatesUnique(error, 'jobs_provider_job_unique')) throw error;
+        throw new ApiError(409, 'invalid_input', '这个厂商编号已经属于另一个任务，请核对');
+      });
+    const latest = await findJob(db, job.id);
+    if (!resolved) throw movedOn(latest, '不用再处理');
+    return latest;
+  });
+
+  /**
+   * 厂商可能对应的请求，供人对照：在这个任务提交途中收到，时长和画幅相同，还不属于任何任务。
+   * 仍然可能不止一个，所以不自动认领。
+   */
+  app.get('/api/jobs/:id/clues', async (request): Promise<VendorClue[]> => {
+    const { id } = idParamsSchema.parse(request.params);
+    const row = await db
+      .selectFrom('jobs')
+      .select(['kind', 'simulated', 'input'])
+      .where('id', '=', id)
+      .executeTakeFirst();
+    if (!row) throw noJob();
+    if (row.kind !== 'video' || !row.simulated) return [];
+    const { from, to } = await db
+      .selectFrom('job_events')
+      .select((eb) => [
+        eb.fn.min('created_at').filterWhere('status', '=', 'submitting').as('from'),
+        eb.fn.min('created_at').filterWhere('status', '=', 'unknown').as('to'),
+      ])
+      .where('job_id', '=', id)
+      .executeTakeFirstOrThrow();
+    if (!from || !to) return [];
+    // 别的任务正在等编号时，从它开始提交之后收到的，可能就是它的，不列。
+    const waiting = await readSubmitting(db, id);
+    const isWaitedFor = (clue: VendorClue) =>
+      waiting.some(({ since }) => since !== null && Date.parse(clue.receivedAt) >= since.getTime());
+    const { durationSeconds, aspectRatio } = (row.input as VideoInput).request;
+    const clues = (await listSimulatedVideos(db, { from, to })).filter(
+      (clue) =>
+        clue.durationSeconds === durationSeconds &&
+        clue.aspectRatio === aspectRatio &&
+        !isWaitedFor(clue),
+    );
+    if (clues.length === 0) return [];
+    const known = await db
+      .selectFrom('jobs')
+      .select('provider_job_id')
+      .where('simulated', '=', true)
+      .where(
+        'provider_job_id',
+        'in',
+        clues.map((clue) => clue.providerJobId),
+      )
+      .execute();
+    return clues.filter((clue) => !known.some((job) => job.provider_job_id === clue.providerJobId));
+  });
+}
+
+const receivedParamsSchema = idParamsSchema.extend({ mediaId: z.uuid() });
+
+/** 正在提交、还没有拿到编号的其他视频任务，以及从什么时候开始的。 */
+const readSubmitting = (db: Kysely<Database>, except: string) =>
+  db
+    .selectFrom('jobs')
+    .innerJoin('job_events as event', (join) =>
+      join.onRef('event.job_id', '=', 'jobs.id').on('event.status', '=', 'submitting'),
+    )
+    .select((eb) => ['jobs.id', 'jobs.shot_number', eb.fn.min('event.created_at').as('since')])
+    .where('jobs.status', '=', 'submitting')
+    .where('jobs.kind', '=', 'video')
+    .where('jobs.id', '<>', except)
+    .groupBy('jobs.id')
+    .execute();
+
+const readShotJobs = (db: Kysely<Database>, shotId: string): Promise<ShotJobs> =>
+  readConsistently(db, async (snapshot) => {
+    const shot = await findShot(snapshot, shotId);
+    const segmentId = shot.segment.id;
+    const spending = await readSpendingByShot(snapshot, [{ id: shot.id, segmentId }]);
+    const quotes = await quoteSpeech(snapshot, shot);
+    return {
+      lines: quotes.map(({ job, ...line }) => line),
+      jobs: await readJobs(snapshot, { shotId: shot.id, segmentId }),
+      spending: spending.get(shot.id) as SpendingByMode,
+      budget: await readBudget(snapshot, shot.work.id),
+      workerRunning: await isWorkerRunning(snapshot),
+    };
+  });
+
+async function findJob(db: Kysely<Database>, id: string): Promise<Job> {
+  const [job] = await readJobs(db, { id });
+  if (!job) throw noJob();
+  return job;
+}
+
+async function isSubmitted(db: Kysely<Database>, requestId: string): Promise<boolean> {
+  const row = await db
+    .selectFrom('jobs')
+    .select('id')
+    .where('request_id', '=', requestId)
+    .executeTakeFirst();
+  return row !== undefined;
+}
+
+const submit = (...args: Parameters<typeof submitJobs>) =>
+  submitJobs(...args).catch((error) => {
+    if (error instanceof SubmissionError) throw new ApiError(409, error.code, error.message);
+    if (violatesUnique(error, 'jobs_one_pending_speech_per_line')) throw speechPending();
+    // 报价之后、写入之前，镜头或台词刚好被删掉了。
+    if (violatesForeignKey(error)) throw quoteChanged();
+    throw error;
+  });
+
+const speechPending = () =>
+  new ApiError(409, 'not_ready', '有台词正在生成，或状态不明还没有处理，没有提交');
+
+const noJob = () => new ApiError(404, 'not_found', '没有这个任务');
+
+const quoteChanged = () =>
+  new ApiError(409, 'quote_changed', '内容或价格刚刚变了，没有提交。请看过最新的报价再确认');
+
+const movedOn = (latest: Job, what: string) =>
+  new ApiError(409, 'job_moved_on', `任务的状态已经变了，${what}`, { latest });

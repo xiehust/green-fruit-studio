@@ -1,0 +1,118 @@
+import type { Database } from '@green-fruit/db';
+import type { SpeechInput, VideoInput } from '@green-fruit/models';
+import { type JobKind, spentCents } from '@green-fruit/shared';
+import type { Kysely } from 'kysely';
+import { readSpending } from './budget.ts';
+import { recordEvent } from './events.ts';
+
+export interface NewJob {
+  /** 同一次提交里的哪一项。 */
+  item: string;
+  kind: JobKind;
+  segmentId: string | null;
+  shotId: string;
+  lineId: string | null;
+  shotNumber: number;
+  /** 完整的快照。提交之后镜头、定稿怎么改，任务都不受影响。 */
+  input: VideoInput | SpeechInput;
+  estimatedCents: number;
+}
+
+/** 因为预算不能提交。message 可以直接显示。 */
+export class SubmissionError extends Error {
+  readonly code: 'no_budget' | 'over_budget';
+  constructor(code: SubmissionError['code'], message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+const yuan = (cents: number) => `${(cents / 100).toFixed(2)} 元`;
+
+/**
+ * 在一次事务里检查预算、占用预算并保存任务。先锁住作品，所以同时提交时一个一个来，
+ * 合起来也不会超过上限。只锁不改，不动作品的 version。同一个请求编号重复提交时什么都不做。
+ *
+ * 模拟的任务只和模拟的花费一起算，不占用真实预算，反过来也一样。
+ */
+export async function submitJobs(
+  db: Kysely<Database>,
+  {
+    requestId,
+    workId,
+    userId,
+    model,
+    jobs,
+  }: {
+    requestId: string;
+    workId: string;
+    userId: string;
+    model: { model: string; label: string; simulated: boolean };
+    jobs: NewJob[];
+  },
+): Promise<void> {
+  await db.transaction().execute(async (trx) => {
+    const { budget_limit_cents: limit } = await trx
+      .selectFrom('works')
+      .select('budget_limit_cents')
+      .where('id', '=', workId)
+      .forNoKeyUpdate()
+      .executeTakeFirstOrThrow();
+    const existing = await trx
+      .selectFrom('jobs')
+      .select('id')
+      .where('request_id', '=', requestId)
+      .execute();
+    if (existing.length > 0) return;
+
+    if (limit === null) {
+      throw new SubmissionError(
+        'no_budget',
+        '这部作品还没有设置预算上限，不能生成。请先在作品设置里填写',
+      );
+    }
+    const spending = await readSpending(trx, workId);
+    const used = spentCents(model.simulated ? spending.simulated : spending.real);
+    const wanted = jobs.reduce((sum, job) => sum + job.estimatedCents, 0);
+    if (used + wanted > limit) {
+      const kind = model.simulated ? '模拟' : '';
+      throw new SubmissionError(
+        'over_budget',
+        `超过预算，没有提交：${kind}预算上限 ${yuan(limit)}，已用和占用 ${yuan(used)}，这次要 ${yuan(wanted)}`,
+      );
+    }
+
+    for (const job of jobs) {
+      const { id } = await trx
+        .insertInto('jobs')
+        .values({
+          request_id: requestId,
+          request_item: job.item,
+          work_id: workId,
+          kind: job.kind,
+          model: model.model,
+          model_label: model.label,
+          simulated: model.simulated,
+          segment_id: job.segmentId,
+          shot_id: job.shotId,
+          line_id: job.lineId,
+          shot_number: job.shotNumber,
+          input: JSON.stringify(job.input),
+          estimated_cents: job.estimatedCents,
+          cost_cents: job.estimatedCents,
+          cost_state: 'reserved',
+          status: 'queued',
+          created_by: userId,
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      await recordEvent(trx, {
+        id,
+        workId,
+        status: 'queued',
+        message: `已提交，占用预算 ${yuan(job.estimatedCents)}`,
+        userId,
+      });
+    }
+  });
+}

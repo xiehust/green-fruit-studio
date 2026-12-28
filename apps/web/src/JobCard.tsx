@@ -1,0 +1,328 @@
+import {
+  JOB_KIND_LABELS,
+  type Job,
+  type JobStatus,
+  jobStatusLabel,
+  PROVIDER_JOB_ID_MAX_LENGTH,
+  type ReceivedDecision,
+  type Resolution,
+  receivedUrl,
+  type VendorClue,
+} from '@green-fruit/shared';
+import { type FormEvent, useState } from 'react';
+import { Link } from 'react-router';
+import { api } from './api.ts';
+import { LoadedView } from './LoadedView.tsx';
+import { MediaPlayer } from './MediaPlayer.tsx';
+import { describeCost, formatYuan } from './money.ts';
+import { useAction } from './useAction.ts';
+import { useLoad } from './useLoad.ts';
+
+const TONES: Partial<Record<JobStatus, string>> = {
+  succeeded: 'approved',
+  unknown: 'changed',
+  download_failed: 'changed',
+  failed: 'failed',
+};
+
+/** 用一句话说明现在在做什么，或者为什么停下、接下来怎么办。 */
+function explain(job: Job, workerRunning: boolean): string {
+  switch (job.status) {
+    case 'queued':
+      return workerRunning
+        ? '在后台排队，还没有发给厂商。前面的提交完就轮到它。'
+        : '后台任务进程没有在运行，还没有发给厂商。启动后会自动继续。';
+    case 'submitting':
+      return job.kind === 'speech' ? '厂商正在合成。' : '正在发给厂商。';
+    case 'submitted':
+      if (job.cancelRequested) return '正在请厂商取消。';
+      if (job.providerStatus === 'queued') return '厂商已收到，正在排队。关掉页面不影响。';
+      if (job.providerStatus === 'running') return '厂商正在生成。关掉页面不影响。';
+      return '厂商已收到，正在查询进展。';
+    case 'downloading':
+      return job.kind === 'speech' ? '已经合成好，正在保存。' : '已经生成好，正在下载保存。';
+    case 'unknown':
+      return `${job.problem}。为了不重复花钱，系统不会自动重交，请你决定怎么处理。`;
+    case 'download_failed':
+      return job.kind === 'speech'
+        ? `配音已经合成，但没有保存下来：${job.problem}。收到的内容还留着，再试一次不会再花钱。`
+        : `视频已经生成，但没有下载下来：${job.problem}。重新下载不会再花钱。`;
+    case 'failed':
+      return `${job.problem}。${job.costState === 'released' ? '没有花钱，修改后可以再提交。' : ''}`;
+    case 'cancelled':
+      return '已经取消。';
+    case 'succeeded':
+      return '';
+  }
+}
+
+/** 一个生成任务：进展、费用、结果，以及需要人做的事。 */
+export function JobCard({
+  job,
+  workerRunning,
+  showShot = false,
+  onChanged,
+}: {
+  job: Job;
+  workerRunning: boolean;
+  /** 在作品的总表里，要说明是哪个镜头。 */
+  showShot?: boolean;
+  onChanged: () => Promise<void>;
+}) {
+  const { run, busy, problem } = useAction();
+  const title = `${JOB_KIND_LABELS[job.kind]}${job.text && `“${job.text}”`}`;
+  const act = (what: string, path: string) =>
+    run(what, async () => {
+      try {
+        await api('POST', `/api/jobs/${job.id}/${path}`);
+      } finally {
+        await onChanged();
+      }
+    });
+  const cancellable =
+    job.status === 'queued' || (job.status === 'submitted' && !job.cancelRequested);
+  // 查询和下载暂时失败时，状态不变，但要说明。
+  const hiccup = (job.status === 'submitted' || job.status === 'downloading') && job.problem;
+
+  return (
+    <article className="job" aria-label={title}>
+      <header className="actions">
+        <span className={`badge ${TONES[job.status] ?? ''}`}>{jobStatusLabel(job)}</span>
+        <strong>{title}</strong>
+        {showShot &&
+          (job.shotId ? (
+            <Link to={`/shots/${job.shotId}`}>镜头 {job.shotNumber}</Link>
+          ) : (
+            <span className="muted">镜头 {job.shotNumber}（已删除）</span>
+          ))}
+        <span className="muted">{new Date(job.createdAt).toLocaleString('zh-CN')}</span>
+      </header>
+      <p className="muted">
+        {job.modelLabel}，{describeCost(job)}
+      </p>
+      {explain(job, workerRunning) && <p>{explain(job, workerRunning)}</p>}
+      {hiccup && <p className="warning-text">{job.problem}</p>}
+      {job.result && <MediaPlayer result={job.result} label={title} />}
+      {job.status === 'download_failed' && <DecideReceived job={job} onChanged={onChanged} />}
+      {job.status === 'unknown' && <ResolveUnknown job={job} onChanged={onChanged} />}
+      {problem && (
+        <p className="notice error" role="alert">
+          {problem}
+        </p>
+      )}
+      <div className="actions small">
+        {cancellable && (
+          <button type="button" disabled={busy} onClick={() => void act('取消', 'cancel')}>
+            取消
+          </button>
+        )}
+        {job.status === 'download_failed' && (
+          <button type="button" disabled={busy} onClick={() => void act('重试', 'retry-download')}>
+            {job.kind === 'speech' ? '再试一次' : '重新下载'}
+          </button>
+        )}
+      </div>
+      <details>
+        <summary>经过的步骤</summary>
+        <ol className="events">
+          {job.events.map((event, index) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: 记录只会在末尾增加
+            <li key={index}>
+              <span className="muted">{new Date(event.at).toLocaleTimeString('zh-CN')}</span>{' '}
+              {event.message}
+              {event.by && <span className="muted">（{event.by}）</span>}
+            </li>
+          ))}
+        </ol>
+      </details>
+    </article>
+  );
+}
+
+/** 反复检查都不通过时，由人看过或听过再决定。没有这一步，花了钱的结果会一直卡在这里。 */
+function DecideReceived({ job, onChanged }: { job: Job; onChanged: () => Promise<void> }) {
+  const { run, busy, problem } = useAction();
+  const decide = (question: string, decision: ReceivedDecision) => {
+    if (!window.confirm(question)) return;
+    void run('处理', async () => {
+      try {
+        await api('POST', `/api/jobs/${job.id}/received`, { body: decision });
+      } finally {
+        await onChanged();
+      }
+    });
+  };
+  const { received } = job;
+  const [played, verb] = job.kind === 'speech' ? ['听过', '听'] : ['看过', '看'];
+  const cost = `花费 ${formatYuan(job.costCents)}${job.simulated ? '（模拟，没有花钱）' : ''}照记`;
+
+  return (
+    <section className="notice warning" aria-label="处理没有保存好的结果">
+      {received ? (
+        <>
+          <p>
+            <strong>收到的内容还在，也可能其实是好的。</strong>请从头到尾{verb}一遍，再决定：
+          </p>
+          <MediaPlayer
+            result={received}
+            label="没有通过检查的内容"
+            src={receivedUrl(job.id, received.mediaId)}
+          />
+        </>
+      ) : (
+        <p>没有能播放的内容。可以再试一次，也可以结束这个任务，之后重新生成。</p>
+      )}
+      <div className="actions">
+        {received && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              decide(`确认${played}，内容是好的？会照常完成，${cost}。`, {
+                action: 'accept',
+                mediaId: received.mediaId,
+              })
+            }
+          >
+            确认能用，照常完成
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() =>
+            decide(`确认不要这次的结果？${cost}，不能再改。之后可以重新生成，会另外算一次花费。`, {
+              action: 'give_up',
+            })
+          }
+        >
+          {received ? '不能用，结束这个任务' : '不等了，结束这个任务'}
+        </button>
+      </div>
+      {problem && (
+        <p className="notice error" role="alert">
+          {problem}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** “状态不明”只能由人决定。先说明怎么判断，再给出几种处理，每种都写明后果。 */
+function ResolveUnknown({ job, onChanged }: { job: Job; onChanged: () => Promise<void> }) {
+  const { run, busy, problem } = useAction();
+  const [providerJobId, setProviderJobId] = useState('');
+  const resolve = (what: string, resolution: Resolution) =>
+    run(what, async () => {
+      try {
+        await api('POST', `/api/jobs/${job.id}/resolve`, { body: resolution });
+      } finally {
+        await onChanged();
+      }
+    });
+  const confirmed = (question: string, what: string, resolution: Resolution) => {
+    if (window.confirm(question)) void resolve(what, resolution);
+  };
+  const amount = formatYuan(job.estimatedCents);
+
+  return (
+    <section className="notice warning" aria-label="处理状态不明">
+      <p>
+        <strong>这次提交有没有成功，系统判断不了。</strong>处理之前，会一直占用预算 {amount}。
+      </p>
+      {job.kind === 'video' && (
+        <>
+          <p>如果厂商其实已经收到，填上它的编号，系统会接着查询并取回结果，不会再花一次钱：</p>
+          <Clues job={job} onChoose={setProviderJobId} />
+          <form
+            className="actions"
+            onSubmit={(event: FormEvent) => {
+              event.preventDefault();
+              void resolve('接着查询', { action: 'provider_id', providerJobId });
+            }}
+          >
+            <input
+              aria-label="厂商编号"
+              value={providerJobId}
+              onChange={(event) => setProviderJobId(event.target.value)}
+              maxLength={PROVIDER_JOB_ID_MAX_LENGTH}
+              placeholder="厂商编号"
+              required
+            />
+            <button type="submit" disabled={busy} className="nowrap">
+              按编号接着查
+            </button>
+          </form>
+        </>
+      )}
+      <p>
+        {job.kind === 'video'
+          ? '如果厂商那里没有：'
+          : '配音没有编号，取不回这一次的结果。请按厂商的账单选择：'}
+      </p>
+      <div className="actions">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() =>
+            confirmed(
+              `确认厂商没有收到这次提交？会释放预算 ${amount}。如果其实已经收到，花费会漏记。`,
+              '释放预算',
+              { action: 'not_submitted' },
+            )
+          }
+        >
+          确认没有提交，释放预算
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() =>
+            confirmed(`确认厂商已经扣费，但结果找不回来？会按 ${amount} 记账，不能再改。`, '记账', {
+              action: 'charged',
+            })
+          }
+        >
+          已经扣费但找不回，照记费用
+        </button>
+      </div>
+      {problem && (
+        <p className="notice error" role="alert">
+          {problem}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** 厂商那边可能对应的请求。只给线索，不替人认领。 */
+function Clues({ job, onChoose }: { job: Job; onChoose: (providerJobId: string) => void }) {
+  const { state, reload } = useLoad<VendorClue[]>(`/api/jobs/${job.id}/clues`);
+  return (
+    <LoadedView state={state} reload={reload}>
+      {(clues) =>
+        clues.length === 0 ? (
+          <p>在厂商的任务列表里，没有找到可能对应的请求。</p>
+        ) : (
+          <>
+            <p>
+              厂商在这次提交途中收到、时长和画幅相同、还没有归属的请求
+              {clues.length > 1 && '（不止一个，请核对时间，填错会取回别的视频）'}：
+            </p>
+            <ul>
+              {clues.map((clue) => (
+                <li key={clue.providerJobId}>
+                  {new Date(clue.receivedAt).toLocaleTimeString('zh-CN')} 收到，
+                  {clue.durationSeconds} 秒，{clue.aspectRatio}，编号 {clue.providerJobId}{' '}
+                  <button type="button" onClick={() => onChoose(clue.providerJobId)}>
+                    填入这个编号
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        )
+      }
+    </LoadedView>
+  );
+}

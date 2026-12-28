@@ -30,7 +30,7 @@ export async function startStudio({
   /** 在真实的磁盘存储外面加一层，用来制造写入中断。 */
   wrapMedia?: (media: MediaStore) => MediaStore;
 } = {}) {
-  const { pool, setAvailable } = await createTestDatabase();
+  const { pool, connection, setAvailable } = await createTestDatabase();
   const db = createDatabase(pool);
   const logs: string[] = [];
   const mediaDirectory = await mkdtemp(join(tmpdir(), 'green-fruit-media-'));
@@ -86,6 +86,8 @@ export async function startStudio({
   return {
     app,
     db,
+    pool,
+    connection,
     logs,
     media,
     mediaDirectory,

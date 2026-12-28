@@ -37,8 +37,10 @@ export interface LineSnapshot {
   text: string;
   tone: string;
   offscreen: boolean;
-  /** 说完这句要多久。 */
+  /** 说完这句要多久。有配音时是真实时长，没有时按字数估计。 */
   durationMs: number;
+  /** 用哪一次配音。还没有配音时为 null。 */
+  speech: { jobId: string; mediaId: string } | null;
 }
 
 export interface ShotSnapshot extends Omit<ShotContent, 'cast' | 'lines'> {

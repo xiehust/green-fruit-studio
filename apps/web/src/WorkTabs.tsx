@@ -9,6 +9,7 @@ export function WorkTabs({ workId }: { workId: string }) {
       </NavLink>
       <NavLink to={`/works/${workId}/settings`}>角色和地点</NavLink>
       <NavLink to={`/works/${workId}/episodes`}>集和镜头</NavLink>
+      <NavLink to={`/works/${workId}/jobs`}>生成记录</NavLink>
     </nav>
   );
 }

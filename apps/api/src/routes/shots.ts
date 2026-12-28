@@ -1,5 +1,4 @@
 import type { Database } from '@green-fruit/db';
-import { prepareMinimaxH3 } from '@green-fruit/models';
 import {
   type CastMember,
   DEFAULT_SHOT_DURATION_MS,
@@ -19,7 +18,8 @@ import { violatesForeignKey } from '../database-errors.ts';
 import { findShot } from '../episodes.ts';
 import { ApiError } from '../errors.ts';
 import { moveAfter, nextPosition } from '../ordering.ts';
-import { findSegment, readSegmentSnapshot } from '../segments.ts';
+import { quoteVideo } from '../quotes.ts';
+import { findSegment } from '../segments.ts';
 import { changedByOthers } from './episodes.ts';
 import { idParamsSchema } from './settings.ts';
 
@@ -91,6 +91,7 @@ export function shotRoutes(app: FastifyInstance, { db }: { db: Kysely<Database> 
     return reply.code(204).send();
   });
 
+  // 有过生成记录的也可以删。任务、花费和结果都留着，在作品的“生成记录”里看。
   app.delete('/api/shots/:id', async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params);
     await db.transaction().execute(async (trx) => {
@@ -128,11 +129,7 @@ export function shotRoutes(app: FastifyInstance, { db }: { db: Kysely<Database> 
   });
 
   app.get('/api/segments/:id/preview', async (request): Promise<SegmentPreview> => {
-    const { id } = idParamsSchema.parse(request.params);
-    const { snapshot, problems, notes } = await readSegmentSnapshot(db, id);
-    if (!snapshot) return { request: null, problems, notes, replacements: [] };
-    const prepared = prepareMinimaxH3(snapshot);
-    return { ...prepared, notes: [...notes, ...prepared.notes] };
+    return (await quoteVideo(db, idParamsSchema.parse(request.params).id)).preview;
   });
 }
 

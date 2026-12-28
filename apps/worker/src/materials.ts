@@ -1,0 +1,126 @@
+import { createReadStream } from 'node:fs';
+import { rm, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fitImage, inspectAudioVideo, inspectImage, mixSpeech } from '@green-fruit/media';
+import {
+  type MaterialFile,
+  scheduleLines,
+  VIDEO_MODEL,
+  type VideoInput,
+} from '@green-fruit/models';
+import type { Context, JobRow } from './context.ts';
+
+/**
+ * 准备要发给厂商的文件，并记下实际用了哪些、什么顺序。中断后再来时，已经准备好的直接用。
+ * 参考图按模型的要求转正和缩小，整段配音按时间排好；都另存为新文件，原文件不变。
+ */
+export async function prepareMaterials(context: Context, job: JobRow): Promise<MaterialFile[]> {
+  const ready = await readMaterials(context, job);
+  if (ready.length > 0) return ready;
+
+  const { request } = job.input as VideoInput;
+  const mediaIds: string[] = [];
+  for (const id of request.imageIds) mediaIds.push(await fitForModel(context, job.work_id, id));
+  if (request.audio) mediaIds.push(await mixDialogue(context, job));
+  await context.db
+    .insertInto('job_files')
+    .values(
+      mediaIds.map((media_id, index) => ({
+        job_id: job.id,
+        work_id: job.work_id,
+        role: 'material' as const,
+        position: index + 1,
+        media_id,
+      })),
+    )
+    .execute();
+  return readMaterials(context, job);
+}
+
+async function readMaterials({ db }: Context, job: JobRow): Promise<MaterialFile[]> {
+  const rows = await db
+    .selectFrom('job_files as file')
+    .innerJoin('media_files as media', 'media.id', 'file.media_id')
+    .select(['media.id', 'media.content_type', 'media.duration_ms'])
+    .where('file.job_id', '=', job.id)
+    .where('file.role', '=', 'material')
+    .orderBy('file.position')
+    .execute();
+  return rows.map((row) => ({
+    role: row.content_type.startsWith('image/') ? 'reference_image' : 'reference_audio',
+    mediaId: row.id,
+    contentType: row.content_type,
+    ...(row.duration_ms === null ? {} : { seconds: row.duration_ms / 1000 }),
+  }));
+}
+
+/** 返回能直接发送的图片：原图合适就是原图，否则是转正、缩小后的那一份，同一张图只处理一次。 */
+async function fitForModel({ db, media, signal }: Context, workId: string, sourceId: string) {
+  signal.throwIfAborted();
+  const { maxSide } = VIDEO_MODEL.capabilities.image;
+  const derivedAs = `upright-max-${maxSide}`;
+  const findFitted = () =>
+    db
+      .selectFrom('media_files')
+      .select('id')
+      .where('derived_from', '=', sourceId)
+      .where('derived_as', '=', derivedAs)
+      .executeTakeFirst();
+  const existing = await findFitted();
+  if (existing) return existing.id;
+
+  const bytes = await fitImage(media.localPath(sourceId), maxSide);
+  if (!bytes) return sourceId;
+  const info = await inspectImage(bytes);
+  const id = crypto.randomUUID();
+  await media.write(id, bytes);
+  await db
+    .insertInto('media_files')
+    .values({
+      id,
+      request_id: crypto.randomUUID(),
+      work_id: workId,
+      content_type: info.contentType,
+      byte_size: info.byteSize,
+      width: info.width,
+      height: info.height,
+      derived_from: sourceId,
+      derived_as: derivedAs,
+    })
+    .onConflict((conflict) => conflict.constraint('media_files_derived_unique').doNothing())
+    .execute();
+  return (await findFitted())?.id ?? id;
+}
+
+/** 把这一段的台词按时间排成一条和视频等长的音轨，两句之间是静音。 */
+async function mixDialogue({ db, media, signal }: Context, job: JobRow): Promise<string> {
+  const { snapshot, request } = job.input as VideoInput;
+  const clips = scheduleLines(snapshot.shots)
+    .flatMap(({ lines }) => lines)
+    .map(({ speech, startMs, text }) => {
+      if (!speech) throw new Error(`这句台词没有配音：${text}`);
+      return { path: media.localPath(speech.mediaId), startMs };
+    });
+  const directory = await media.createTemporary();
+  try {
+    const path = join(directory, 'dialogue.wav');
+    await mixSpeech(clips, request.durationSeconds * 1000, path, signal);
+    const info = await inspectAudioVideo(path);
+    const id = crypto.randomUUID();
+    await media.write(id, createReadStream(path));
+    await db
+      .insertInto('media_files')
+      .values({
+        id,
+        request_id: crypto.randomUUID(),
+        work_id: job.work_id,
+        content_type: info.contentType,
+        byte_size: (await stat(path)).size,
+        duration_ms: info.durationMs,
+      })
+      .execute();
+    return id;
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}

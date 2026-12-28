@@ -1,11 +1,11 @@
 import { expect, test } from 'vitest';
-import { prepareMinimaxH3 } from '../src/index.ts';
-import { line, person, segment, shot } from './fixtures.ts';
+
+import { line, person, prepare, segment, shot } from './fixtures.ts';
 
 /** 出场的人，加上作品里没有出场的人。 */
 function story(cast: string[], others: string[], action: string, changes = {}) {
   const people = cast.map(person);
-  return prepareMinimaxH3(
+  return prepare(
     segment({
       characters: people,
       names: [...cast, ...others].map((name) => ({ name, characterId: name, current: true })),
@@ -70,7 +70,7 @@ test('第 4 条：现在的名字优先于定稿时的旧名，和出场先后�
     [old, young],
     [young, old],
   ]) {
-    const { request, problems } = prepareMinimaxH3(
+    const { request, problems } = prepare(
       segment({
         characters,
         names,
@@ -86,10 +86,10 @@ test('第 4 条：现在的名字优先于定稿时的旧名，和出场先后�
 
 test('第 5 条：动作和台词都空时拦住，有一样就可以', () => {
   const empty = shot(3, { action: '', size: 'close' });
-  expect(prepareMinimaxH3(segment({ shots: [empty] })).problems).toEqual([
+  expect(prepare(segment({ shots: [empty] })).problems).toEqual([
     '镜头 3 的动作和台词都是空的，请至少写一样',
   ]);
-  const spoken = prepareMinimaxH3(
+  const spoken = prepare(
     segment({
       characters: [person('阿栀')],
       shots: [shot(1, { action: '', cast: ['阿栀'], lines: [line('阿栀', '你来了。')] })],
@@ -133,9 +133,7 @@ test.each([
     'MiniMax H3 只能生成 4 到 15 的整数秒，镜头 1 现在是 16 秒。请把时长改成 15，或者拆成几个镜头',
   ],
 ])('第 9 条：时长不合适时只给一条提示，并说清怎么改：%d 毫秒', (durationMs, message) => {
-  expect(prepareMinimaxH3(segment({ shots: [shot(1, { durationMs })] })).problems).toEqual([
-    message,
-  ]);
+  expect(prepare(segment({ shots: [shot(1, { durationMs })] })).problems).toEqual([message]);
 });
 
 test('第 10 条：列出替换了哪几处，带上所在的句子', () => {
@@ -157,7 +155,7 @@ test('第 10 条：列出替换了哪几处，带上所在的句子', () => {
 
 test('第 12 条：台词里有引号时，外层换一种，原文不变', () => {
   const texts = ['他说“走吧”，我没走', '“走”还是「留」？', '普通的一句。'];
-  const { request, problems } = prepareMinimaxH3(
+  const { request, problems } = prepare(
     segment({
       characters: [person('阿栀')],
       shots: [
@@ -176,7 +174,7 @@ test('第 12 条：台词里有引号时，外层换一种，原文不变', () =
 });
 
 test('只有声音、没有出场的人写进动作时提醒', () => {
-  const { problems, notes } = prepareMinimaxH3(
+  const { problems, notes } = prepare(
     segment({
       characters: [person('阿栀'), { ...person('陆沉'), look: null }],
       shots: [
@@ -242,7 +240,7 @@ test('每个用户能填写的画面字段都会替换角色名，漏了哪个�
   const text = '阿栀在左';
   const base = person('阿栀');
   const { location } = segment();
-  const { request, problems, replacements } = prepareMinimaxH3(
+  const { request, problems, replacements } = prepare(
     segment({
       style: { type: 'anime', description: `二维，${text}` },
       time: text,

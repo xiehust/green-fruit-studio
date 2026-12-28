@@ -8,6 +8,7 @@
     "@fastify/session": "11.2.2",
     "@fastify/static": "11.0.0",
     "@green-fruit/db": "*",
+    "@green-fruit/jobs": "*",
     "@green-fruit/media": "*",
     "@green-fruit/models": "*",
     "@green-fruit/shared": "*",

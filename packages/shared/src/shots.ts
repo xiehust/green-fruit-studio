@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { SpendingByMode } from './jobs.ts';
 import type { ApprovalStatus } from './settings.ts';
 import { saveIdSchema, textSchema, versionSchema } from './text.ts';
 
@@ -229,6 +230,7 @@ export interface Segment extends Versioned {
 export type ShotSummary = Pick<Shot, 'id' | 'number' | 'durationMs' | 'size' | 'action'> & {
   cast: string[];
   lineCount: number;
+  spending: SpendingByMode;
 };
 
 export interface Scene extends Versioned {
@@ -269,14 +271,12 @@ export const sceneLabel = (order: number, location: string, time: string) =>
 /** 毫秒写成秒，例如 4500 写成 4.5。 */
 export const seconds = (ms: number) => String(Math.round(ms / 100) / 10);
 
-/** 发给视频模型的一份参考素材，按发送的顺序。配音在提交时才合成，所以没有编号。 */
+/** 发给视频模型的一份参考素材，按发送的顺序。整段配音在提交时才合成，所以没有编号。 */
 export type RequestMaterial =
   { kind: 'image'; mediaId: string; label: string } | { kind: 'audio'; label: string };
 
 /** 由程序拼好的一次视频请求。 */
 export interface VideoRequest {
-  model: string;
-  modelLabel: string;
   durationSeconds: number;
   prompt: string;
   materials: RequestMaterial[];
@@ -294,9 +294,14 @@ export interface NameReplacement {
 /** 生成段现在会发出什么。缺定稿之类的问题没有解决时，拼不出请求，request 为 null。 */
 export interface SegmentPreview {
   request: VideoRequest | null;
+  modelLabel: string;
   /** 不解决就不能提交的问题。 */
   problems: string[];
   /** 不影响提交，但要让人知道的事。 */
   notes: string[];
   replacements: NameReplacement[];
+  /** 有没有哪句台词还没有配音，时长是按字数估计的。 */
+  estimated: boolean;
+  /** 没有问题时的报价。提交时带上指纹，证明提交的就是看到的。 */
+  quote: { cents: number; fingerprint: string; simulated: boolean } | null;
 }

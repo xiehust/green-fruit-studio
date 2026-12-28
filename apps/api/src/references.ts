@@ -32,6 +32,7 @@ export async function readReferences(
     .selectFrom('reference_images as image')
     .innerJoin('media_files as media', 'media.id', 'image.media_id')
     .select([`image.${owner} as owner_id`, 'image.purpose', ...MEDIA_COLUMNS])
+    .$narrowType<ImageMedia>()
     .where(`image.${owner}`, 'in', ids)
     .orderBy('media.created_at')
     .execute();
@@ -48,6 +49,7 @@ export async function readReferences(
     .innerJoin('approved_references as approved', 'approved.id', 'image.approved_id')
     .innerJoin('media_files as media', 'media.id', 'image.media_id')
     .select(['image.approved_id', 'image.purpose', ...MEDIA_COLUMNS])
+    .$narrowType<ImageMedia>()
     .where(`approved.${owner}`, 'in', ids)
     .orderBy('media.created_at')
     .execute();
@@ -130,13 +132,17 @@ const MEDIA_COLUMNS = [
   'media.height',
 ] as const;
 
-interface ImageRow {
-  id: string;
-  purpose: ImagePurpose;
+/** 参考图一定是图片，所以有画面尺寸。 */
+interface ImageMedia {
   content_type: ImageContentType;
-  byte_size: number;
   width: number;
   height: number;
+}
+
+interface ImageRow extends ImageMedia {
+  id: string;
+  purpose: ImagePurpose;
+  byte_size: number;
 }
 
 /** 按用途排列，同一用途里先上传的在前。 */

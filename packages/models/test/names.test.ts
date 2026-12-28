@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
-import { type NameEntry, prepareMinimaxH3, type SegmentSnapshot } from '../src/index.ts';
-import { line, person, segment, shot } from './fixtures.ts';
+import type { NameEntry, SegmentSnapshot } from '../src/index.ts';
+import { line, person, prepare, segment, shot } from './fixtures.ts';
 
 const now = (name: string, characterId = name): NameEntry => ({ name, characterId, current: true });
 const alias = (name: string, characterId: string): NameEntry => ({
@@ -19,7 +19,7 @@ const story = (
   action: string,
   changes: Partial<SegmentSnapshot> = {},
 ) =>
-  prepareMinimaxH3(
+  prepare(
     segment({
       characters: cast.map(person),
       names,
@@ -123,7 +123,7 @@ test('出场的人在文字和台词里都没提到时提醒', () => {
   const names = [now('林小雨'), alias('小雨', '林小雨'), now('陆沉'), now('阿栀')];
   const cast = ['林小雨', '陆沉', '阿栀'];
   const notesOf = (changes: object, blocking = '') =>
-    prepareMinimaxH3(
+    prepare(
       segment({
         characters: cast.map(person),
         names,
@@ -147,7 +147,7 @@ test('定稿里写着自己当时的称呼，后来给了别人，仍然指自�
     look: base.look && { ...base.look, characterName: '甲子', appearance: '甲子左眼有疤' },
   };
   const young = { ...person('新'), name: '甲子' };
-  const { request, problems } = prepareMinimaxH3(
+  const { request, problems } = prepare(
     segment({
       characters: [elder, young],
       names: [now('林甲子', '老'), old('甲子', '老'), now('甲子', '新')],

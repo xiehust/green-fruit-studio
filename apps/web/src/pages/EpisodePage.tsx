@@ -9,6 +9,7 @@ import {
   type Shot,
   sceneLabel,
   seconds,
+  spentCents,
   type WorkSettings,
 } from '@green-fruit/shared';
 import { type FormEvent, useState } from 'react';
@@ -17,6 +18,7 @@ import { ApprovalBadge } from '../ApprovalBadge.tsx';
 import { api } from '../api.ts';
 import { CreateProblems } from '../CreateProblems.tsx';
 import { LoadedView } from '../LoadedView.tsx';
+import { formatYuan } from '../money.ts';
 import { OrderActions } from '../OrderActions.tsx';
 import { RefreshProblem } from '../RefreshProblem.tsx';
 import { SaveSection } from '../SaveSection.tsx';
@@ -187,6 +189,7 @@ function SceneSection({
               <th>出场</th>
               <th>台词</th>
               <th>动作</th>
+              <th>花费</th>
               <th>顺序</th>
             </tr>
           </thead>
@@ -203,13 +206,18 @@ function SceneSection({
                 <td>{shot.cast.join('、') || '—'}</td>
                 <td className="nowrap">{shot.lineCount > 0 ? `${shot.lineCount} 句` : '—'}</td>
                 <td>{shot.action || <span className="muted">还没有填写</span>}</td>
+                <td className="nowrap">
+                  {spentCents(shot.spending.simulated) > 0
+                    ? `${formatYuan(spentCents(shot.spending.simulated))}（模拟）`
+                    : '—'}
+                </td>
                 <td>
                   <OrderActions
                     url={`/api/shots/${shot.id}`}
                     name={`镜头 ${shot.number}`}
                     index={position}
                     siblings={scene.shots.map((one) => one.id)}
-                    warning="它的台词也会一起删除，不能恢复。"
+                    warning="它的台词也会一起删除，不能恢复。生成过的配音、视频和花费仍然保留在“生成记录”里。"
                     onChanged={onChanged}
                   />
                 </td>

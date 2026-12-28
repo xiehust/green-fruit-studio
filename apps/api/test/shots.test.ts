@@ -73,6 +73,10 @@ test('新建集、场和空镜头，填写内容后能完整读回来', async ()
       action: '她微抬伞沿',
       cast: ['阿栀'],
       lineCount: 2,
+      spending: {
+        simulated: { reservedCents: 0, settledCents: 0 },
+        real: { reservedCents: 0, settledCents: 0 },
+      },
     },
   ]);
   const overview = (await me.send('GET', `/api/works/${work.id}/episodes`)).json<WorkEpisodes>();
@@ -380,7 +384,7 @@ test.each([
   expect([response.statusCode, response.json().error]).toEqual([400, 'invalid_input']);
 });
 
-/** 可以生成视频的镜头：角色和地点都已定稿。 */
+/** 可以生成视频的镜头：角色和地点都已定稿，没有台词。 */
 async function readyShot() {
   const story = await me.newStory();
   const character = await me.newCharacter(story.work.id);
@@ -389,7 +393,6 @@ async function readyShot() {
   const shot = await me.saveShot(story.shot, {
     cast: [{ characterId: character.id, lookId: look.id }],
     action: '阿栀抬起头',
-    lines: [lineOf(character.id)],
   });
   return { ...story, character, look, shot };
 }
@@ -402,11 +405,12 @@ test('没有定稿的列为问题，不给提示词；定稿后给出提示词�
     cast: [{ characterId: character.id, lookId: look.id }],
     action: '抬头',
   });
-  expect(await me.preview(saved)).toEqual({
+  expect(await me.preview(saved)).toMatchObject({
     request: null,
     problems: ['造型“阿栀·校服”还没有定稿', '地点“旧站台”还没有定稿'],
     notes: [],
     replacements: [],
+    quote: null,
   });
 
   const approvedLook = await me.approve(await me.read(look));
@@ -533,7 +537,7 @@ test('镜头里用了停用的造型、角色和地点时说明，但不拦', as
     await me.send('POST', `${url}/disable`);
   }
   const { problems, notes } = await me.preview(saved);
-  expect(problems).toEqual([]);
+  expect(problems).toEqual(['镜头 1 有 1 句台词还没有配音']);
   expect(notes).toEqual([
     '造型“阿栀·校服”已停用。这个镜头仍然可以用它，用的是第 1 版定稿',
     '角色“陆沉”已停用，这个镜头里仍然有它的台词',

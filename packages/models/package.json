@@ -2,8 +2,14 @@
   "name": "@green-fruit/models",
   "private": true,
   "type": "module",
-  "exports": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./simulated": "./src/simulated.ts"
+  },
   "dependencies": {
-    "@green-fruit/shared": "*"
+    "@green-fruit/db": "*",
+    "@green-fruit/media": "*",
+    "@green-fruit/shared": "*",
+    "kysely": "0.29.10"
   }
 }

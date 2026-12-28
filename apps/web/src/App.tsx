@@ -13,6 +13,7 @@ import { ReferencePage } from './pages/ReferencePage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
 import { ShotPage } from './pages/ShotPage.tsx';
 import { SignInPage } from './pages/SignInPage.tsx';
+import { WorkJobsPage } from './pages/WorkJobsPage.tsx';
 import { WorksPage } from './pages/WorksPage.tsx';
 import { SessionContext } from './session.tsx';
 import { confirmLeave, useLeaveGuard } from './unsaved.ts';
@@ -84,6 +85,7 @@ function Studio({ user, onSignedOut }: { user: CurrentUser; onSignedOut: () => v
           <Route path="/works/:id" element={<EditWorkPage />} />
           <Route path="/works/:id/settings" element={<SettingsPage />} />
           <Route path="/works/:id/episodes" element={<EpisodesPage />} />
+          <Route path="/works/:id/jobs" element={<WorkJobsPage />} />
           <Route path="/episodes/:id" element={<EpisodePage />} />
           <Route path="/shots/:id" element={<ShotPage />} />
           <Route path="/works/:id/characters/new" element={<NewSettingPage kind="character" />} />

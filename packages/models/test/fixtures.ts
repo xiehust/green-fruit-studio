@@ -1,9 +1,12 @@
-import type {
-  ApprovedSnapshot,
-  CharacterSnapshot,
-  SegmentSnapshot,
-  ShotSnapshot,
+import {
+  type ApprovedSnapshot,
+  type CharacterSnapshot,
+  type SegmentSnapshot,
+  type ShotSnapshot,
+  VIDEO_MODEL,
 } from '../src/index.ts';
+
+export const { prepare } = VIDEO_MODEL;
 
 export const picture = (id: string, purpose: ApprovedSnapshot['images'][number]['purpose']) => ({
   id,
@@ -35,6 +38,7 @@ export const line = (characterId: string, text: string, changes = {}) => ({
   tone: '',
   offscreen: false,
   durationMs: 1500,
+  speech: { jobId: `${text}配音`, mediaId: `${text}音频` },
   ...changes,
 });
 

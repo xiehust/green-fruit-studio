@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { postgresEnv, startPostgres } from '../test/support/postgres.ts';
 
 /**
- * 端到端测试用的 studio：临时数据库、临时媒体目录，加真实的服务进程。
+ * 端到端测试用的 studio：临时数据库、临时媒体目录，加真实的接口服务和后台任务进程。
  * 迁移和创建管理员用的就是 README 里的命令，界面用 npm run build 的产物。
  */
 const stopRequested = new Promise<void>((resolve) => {
@@ -22,6 +22,8 @@ const env = {
   PORT: process.env.E2E_PORT,
   SESSION_SECRET: randomBytes(32).toString('hex'),
   MEDIA_DIR: mediaDirectory,
+  // 让模拟厂商快一点，但仍然看得到中间的状态。
+  SIMULATED_STEP_MS: '1000',
 };
 
 async function runCommand(args: string[], input = '') {
@@ -37,14 +39,16 @@ try {
     ['apps/api/src/cli/create-admin.ts', '--username', 'admin'],
     process.env.E2E_ADMIN_PASSWORD,
   );
-  const api = spawn(process.execPath, ['apps/api/src/main.ts'], {
-    env,
-    stdio: ['ignore', 'ignore', 'inherit'],
+  const services = ['apps/api/src/main.ts', 'apps/worker/src/main.ts'].map((script) => {
+    const service = spawn(process.execPath, [script], {
+      env,
+      stdio: ['ignore', 'ignore', 'inherit'],
+    });
+    return { service, exited: once(service, 'close') };
   });
-  const exited = once(api, 'close');
-  await Promise.race([stopRequested, exited]);
-  api.kill('SIGTERM');
-  await exited;
+  await Promise.race([stopRequested, ...services.map(({ exited }) => exited)]);
+  for (const { service } of services) service.kill('SIGTERM');
+  await Promise.all(services.map(({ exited }) => exited));
 } finally {
   await stop();
   await rm(mediaDirectory, { recursive: true });

@@ -1,12 +1,14 @@
 import type { Database } from '@green-fruit/db';
+import { currentTakes } from '@green-fruit/jobs';
 import {
   type ApprovedSnapshot,
   estimateSpeechMs,
   type NameEntry,
   type SegmentSnapshot,
 } from '@green-fruit/models';
-import type { Reference, Segment } from '@green-fruit/shared';
+import type { Reference, Segment, Shot } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
+import { readConsistently } from './consistent-read.ts';
 import { findShot } from './episodes.ts';
 import { ApiError } from './errors.ts';
 import { findReference } from './routes/settings.ts';
@@ -21,14 +23,26 @@ export async function findSegment(db: Kysely<Database>, id: string): Promise<Seg
   return segment;
 }
 
+interface SegmentContent {
+  workId: string;
+  /** 这一段的镜头，按顺序。 */
+  shots: Shot[];
+  snapshot: SegmentSnapshot | null;
+  problems: string[];
+  notes: string[];
+}
+
+export const readSegment = (db: Kysely<Database>, segmentId: string) =>
+  readConsistently(db, (snapshot) => readSegmentSnapshot(snapshot, segmentId));
+
 /**
  * 收集生成一段视频所依据的全部内容。造型和地点只读当前定稿，不读正在改的内容。
  * 有 problems 时 snapshot 为 null。
  */
-export async function readSegmentSnapshot(
+async function readSegmentSnapshot(
   db: Kysely<Database>,
   segmentId: string,
-): Promise<{ snapshot: SegmentSnapshot | null; problems: string[]; notes: string[] }> {
+): Promise<SegmentContent> {
   const source = await db
     .selectFrom('segments')
     .innerJoin('scenes', 'scenes.id', 'segments.scene_id')
@@ -81,7 +95,7 @@ export async function readSegmentSnapshot(
 
   const allCharacters = await db
     .selectFrom('characters')
-    .select(['id', 'name', 'disabled_at'])
+    .select(['id', 'name', 'voice_id', 'disabled_at'])
     .where('work_id', '=', source.work_id)
     .execute();
   const nameOf = (id: string) => allCharacters.find((one) => one.id === id)?.name ?? '';
@@ -121,8 +135,18 @@ export async function readSegmentSnapshot(
 
   const place = await findReference(db, 'location', source.location_id);
   const location = approvedOf(place, `地点“${place.name}”`);
-  if (problems.length > 0 || !location) return { snapshot: null, problems, notes };
+  const base = { workId: source.work_id, shots, problems, notes };
+  if (problems.length > 0 || !location) return { ...base, snapshot: null };
+
+  const voiceOf = (id: string) => allCharacters.find((one) => one.id === id)?.voice_id ?? null;
+  const takes = await currentTakes(
+    db,
+    shots.flatMap((shot) =>
+      shot.lines.map(({ id, text, characterId }) => ({ id, text, voiceId: voiceOf(characterId) })),
+    ),
+  );
   return {
+    ...base,
     snapshot: {
       aspectRatio: source.aspect_ratio,
       style: { type: source.style_type, description: source.style_description },
@@ -143,13 +167,18 @@ export async function readSegmentSnapshot(
         eyeline: shot.eyeline,
         focus: shot.focus,
         cast: shot.cast.map((member) => member.characterId),
-        // 还没有配音，时长按字数估计。
-        lines: shot.lines.map((line) => ({ ...line, durationMs: estimateSpeechMs(line.text) })),
+        lines: shot.lines.map((line) => {
+          const take = takes.get(line.id);
+          return {
+            ...line,
+            // 还没有配音时，时长按字数估计。
+            durationMs: take?.durationMs ?? estimateSpeechMs(line.text),
+            speech: take ? { jobId: take.jobId, mediaId: take.mediaId } : null,
+          };
+        }),
       })),
       names: await readNames(db, source.work_id),
     },
-    problems,
-    notes,
   };
 }
 

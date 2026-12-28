@@ -1,9 +1,13 @@
 import type {
   AspectRatio,
   CameraMove,
-  ImageContentType,
+  CostState,
   ImagePurpose,
+  JobKind,
+  JobStatus,
+  MediaContentType,
   Role,
+  Scenario,
   ShotSize,
   StyleType,
 } from '@green-fruit/shared';
@@ -96,10 +100,16 @@ export interface MediaFilesTable {
   id: Fixed<string>;
   request_id: Fixed<string>;
   work_id: Fixed<string>;
-  content_type: Fixed<ImageContentType>;
+  content_type: Fixed<MediaContentType>;
   byte_size: Fixed<number>;
-  width: Fixed<number>;
-  height: Fixed<number>;
+  /** 图片和视频才有。 */
+  width: FixedNullable<number>;
+  height: FixedNullable<number>;
+  /** 音频和视频才有。 */
+  duration_ms: FixedNullable<number>;
+  /** 由哪个文件处理得到，做了什么处理。 */
+  derived_from: FixedNullable<string>;
+  derived_as: FixedNullable<string>;
   created_at: CreatedAt;
 }
 
@@ -211,6 +221,78 @@ export interface LinesTable {
   created_at: CreatedAt;
 }
 
+export interface JobsTable {
+  id: Generated<string>;
+  request_id: Fixed<string>;
+  /** 同一次提交里的哪一项：配音是台词的编号，视频是空字符串。 */
+  request_item: Fixed<string>;
+  work_id: Fixed<string>;
+  kind: Fixed<JobKind>;
+  model: Fixed<string>;
+  model_label: Fixed<string>;
+  simulated: Fixed<boolean>;
+  segment_id: FixedNullable<string>;
+  shot_id: FixedNullable<string>;
+  line_id: FixedNullable<string>;
+  shot_number: Fixed<number>;
+  /** 提交时的完整快照，类型见 @green-fruit/models 的 VideoInput 和 SpeechInput。 */
+  input: JSONColumnType<object, string, never>;
+  estimated_cents: Fixed<number>;
+  cost_cents: number;
+  cost_state: CostState;
+  status: JobStatus;
+  problem: Generated<string>;
+  provider_job_id: string | null;
+  provider_status: 'queued' | 'running' | null;
+  cancel_requested_at: Date | null;
+  attempts: Generated<number>;
+  next_attempt_at: ColumnType<Date, Date | undefined, Date>;
+  created_by: Fixed<string>;
+  created_at: CreatedAt;
+}
+
+export interface JobEventsTable {
+  id: Generated<string>;
+  work_id: Fixed<string>;
+  job_id: Fixed<string>;
+  status: Fixed<JobStatus>;
+  message: Fixed<string>;
+  user_id: FixedNullable<string>;
+  created_at: CreatedAt;
+}
+
+export interface JobFilesTable {
+  work_id: Fixed<string>;
+  job_id: Fixed<string>;
+  role: Fixed<'material' | 'result'>;
+  position: Fixed<number>;
+  media_id: Fixed<string>;
+}
+
+/** 已经收到、还没有保存好的结果。content 是原始内容，media_id 是没有通过检查的文件，至少有一个。 */
+export interface ReceivedResultsTable {
+  job_id: Fixed<string>;
+  work_id: Fixed<string>;
+  content: Buffer | null;
+  expected_ms: number | null;
+  media_id: string | null;
+  info: ColumnType<unknown, string | null, string | null>;
+  problem: Generated<string>;
+  created_at: CreatedAt;
+}
+
+/** 模拟厂商自己的记录。 */
+export interface SimulatedRequestsTable {
+  id: Fixed<string>;
+  kind: Fixed<JobKind>;
+  scenario: Fixed<Scenario>;
+  payload: JSONColumnType<object, string, never>;
+  queries: Generated<number>;
+  downloads: Generated<number>;
+  cancelled_at: ColumnType<Date | null, never, Date>;
+  received_at: CreatedAt;
+}
+
 export interface Database {
   users: UsersTable;
   sessions: SessionsTable;
@@ -230,4 +312,9 @@ export interface Database {
   shots: ShotsTable;
   shot_cast: ShotCastTable;
   lines: LinesTable;
+  jobs: JobsTable;
+  job_events: JobEventsTable;
+  job_files: JobFilesTable;
+  received_results: ReceivedResultsTable;
+  simulated_requests: SimulatedRequestsTable;
 }
