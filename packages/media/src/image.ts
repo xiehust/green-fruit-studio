@@ -70,3 +70,20 @@ function isAnimatedPng(bytes: Uint8Array): boolean {
   }
   return false;
 }
+
+/**
+ * 按方向信息转正，边长超过上限时等比缩小。本来就合适的返回 null，直接用原图。
+ * 原图不改，结果另存一份。
+ */
+export async function fitImage(path: string, maxSide: number): Promise<Buffer | null> {
+  const source = sharp(path, { failOn: 'error', limitInputPixels: IMAGE_LIMITS.maxPixels });
+  const { width, height, orientation = 1, format } = await source.metadata();
+  if (orientation === 1 && Math.max(width, height) <= maxSide) return null;
+  const fitted = source
+    .autoOrient()
+    .resize({ width: maxSide, height: maxSide, fit: 'inside', withoutEnlargement: true });
+  // 有损格式用高质量重新编码，尽量不损失细节。
+  if (format === 'jpeg') return fitted.jpeg({ quality: 95 }).toBuffer();
+  if (format === 'webp') return fitted.webp({ quality: 95 }).toBuffer();
+  return fitted.png().toBuffer();
+}

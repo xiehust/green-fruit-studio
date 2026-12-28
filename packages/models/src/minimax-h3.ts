@@ -1,9 +1,9 @@
 import {
   type CameraMove,
+  H3_IMAGE_LIMITS,
   IMAGE_PURPOSE_LABELS,
   type ImagePurpose,
   type RequestMaterial,
-  type SegmentPreview,
   SHOT_SIZE_LABELS,
   SHOT_TEXT_LABELS,
   type StyleType,
@@ -12,22 +12,43 @@ import {
 } from '@green-fruit/shared';
 import { type ScheduledLine, type ScheduledShot, scheduleLines } from './schedule.ts';
 import type { ApprovedSnapshot, SegmentSnapshot } from './snapshot.ts';
-import type { VideoCapabilities } from './video.ts';
+import {
+  checkMaterials,
+  type PreparedVideo,
+  type VideoCapabilities,
+  type VideoModel,
+} from './video.ts';
 
 /** 数字和写法的依据见 docs/research/minimax-api.md。 */
-export const MINIMAX_H3: VideoCapabilities = {
-  model: 'MiniMax-H3',
-  label: 'MiniMax H3',
+const CAPABILITIES: VideoCapabilities = {
   minSeconds: 4,
   maxSeconds: 15,
   maxPromptLength: 7000,
   maxImages: 9,
-  maxFiles: 12,
-  freeImages: 5,
-  minAudioSeconds: 2,
+  maxVideos: 3,
+  maxVideoSeconds: 15,
+  maxAudios: 3,
+  minClipSeconds: 2,
   maxAudioSeconds: 15,
-  image: { minSide: 256, maxRatio: 2.5 },
+  maxFiles: 12,
+  audioNeedsPicture: true,
+  framesExcludeReferences: true,
+  image: H3_IMAGE_LIMITS,
 };
+
+/** 768P 每秒 0.5 元；参考图前 5 张免费，之后每张 0.2 元；参考音频免费。 */
+const PRICE = { centsPerSecond: 50, freeImages: 5, centsPerImage: 20 };
+
+export const MINIMAX_H3: Omit<VideoModel, 'simulated'> = {
+  model: 'MiniMax-H3',
+  label: 'MiniMax H3',
+  capabilities: CAPABILITIES,
+  prepare: prepareMinimaxH3,
+  cents: ({ seconds: length, images }) =>
+    Math.ceil(length * PRICE.centsPerSecond) +
+    Math.max(0, images - PRICE.freeImages) * PRICE.centsPerImage,
+};
+const LABEL = MINIMAX_H3.label;
 
 const STYLES: Record<StyleType, string> = {
   anime: '二维动画，清晰线稿，不要三维渲染和真人质感',
@@ -60,9 +81,7 @@ const CAMERA_PHRASES: Record<CameraMove, string> = {
  * 把生成段翻译成 MiniMax H3 的请求。提示词用官方手册的三段式，全部由程序拼出，拼好后逐项检查。
  * problems 不为空时不能提交。
  */
-export function prepareMinimaxH3(
-  segment: SegmentSnapshot,
-): SegmentPreview & { request: VideoRequest } {
+function prepareMinimaxH3(segment: SegmentSnapshot): PreparedVideo {
   const timeline = scheduleLines(segment.shots);
   const { images, omitted } = chooseImages(segment);
   const hasLines = segment.shots.some((shot) => shot.lines.length > 0);
@@ -73,8 +92,6 @@ export function prepareMinimaxH3(
   const prompt = writePrompt(segment, timeline, images, hasLines);
   const totalMs = timeline.at(-1)?.endMs ?? 0;
   const request = {
-    model: MINIMAX_H3.model,
-    modelLabel: MINIMAX_H3.label,
     durationSeconds: totalMs / 1000,
     prompt,
     materials,
@@ -84,12 +101,13 @@ export function prepareMinimaxH3(
     problems: [
       ...checkLimits(segment, request),
       ...checkSpeakers(segment),
+      ...checkSpeech(segment),
       ...checkLinesFit(timeline),
       ...checkPrompt(segment, request),
     ],
     notes:
       omitted.length > 0
-        ? [`参考图最多 ${MINIMAX_H3.maxImages} 张，这次没有带：${omitted.join('、')}`]
+        ? [`参考图最多 ${CAPABILITIES.maxImages} 张，这次没有带：${omitted.join('、')}`]
         : [],
   };
 }
@@ -135,17 +153,17 @@ function chooseImages(segment: SegmentSnapshot): { images: ChosenImage[]; omitte
     ...ofPeople('face'),
     ...ofPeople('side'),
   ];
-  const chosen = wanted.slice(0, MINIMAX_H3.maxImages);
+  const chosen = wanted.slice(0, CAPABILITIES.maxImages);
   const extra = of(location, 'other', null, location.name).slice(
     0,
-    Math.max(0, MINIMAX_H3.freeImages - chosen.length),
+    Math.max(0, PRICE.freeImages - chosen.length),
   );
   chosen.push(...extra);
   return {
     images: [...people.map(({ characterId }) => characterId), null].flatMap((owner) =>
       chosen.filter((image) => image.characterId === owner),
     ),
-    omitted: wanted.slice(MINIMAX_H3.maxImages).map((image) => image.label),
+    omitted: wanted.slice(CAPABILITIES.maxImages).map((image) => image.label),
   };
 }
 
@@ -286,30 +304,29 @@ function describeLine(
 // ---- 提交前的检查 ----
 
 function checkLimits(segment: SegmentSnapshot, request: VideoRequest): string[] {
-  const { label, minSeconds, maxSeconds, image, ...limits } = MINIMAX_H3;
+  const { minSeconds, maxSeconds, maxPromptLength, image } = CAPABILITIES;
   const problems: string[] = [];
   const { durationSeconds, prompt, materials } = request;
   if (!Number.isInteger(durationSeconds)) {
-    problems.push(`${label} 只能生成整数秒，现在是 ${durationSeconds} 秒`);
+    problems.push(`${LABEL} 只能生成整数秒，现在是 ${durationSeconds} 秒`);
   }
   if (durationSeconds < minSeconds || durationSeconds > maxSeconds) {
     problems.push(
-      `${label} 每次只能生成 ${minSeconds} 到 ${maxSeconds} 秒，现在是 ${durationSeconds} 秒`,
+      `${LABEL} 每次只能生成 ${minSeconds} 到 ${maxSeconds} 秒，现在是 ${durationSeconds} 秒`,
     );
   }
-  if (prompt.length > limits.maxPromptLength) {
+  if (prompt.length > maxPromptLength) {
     problems.push(
-      `提示词有 ${prompt.length} 个字符，${label} 最多 ${limits.maxPromptLength} 个。请缩短描述`,
+      `提示词有 ${prompt.length} 个字符，${LABEL} 最多 ${maxPromptLength} 个。请缩短描述`,
     );
   }
-  const audio = materials.some((material) => material.kind === 'audio');
   // 整段配音和视频等长。
-  if (audio && durationSeconds > limits.maxAudioSeconds) {
-    problems.push(`${label} 的参考音频合计最多 ${limits.maxAudioSeconds} 秒`);
-  }
-  if (materials.length > limits.maxFiles) {
-    problems.push(`${label} 最多用 ${limits.maxFiles} 个参考文件，现在是 ${materials.length} 个`);
-  }
+  const roles = materials.map(({ kind }) =>
+    kind === 'image'
+      ? ({ role: 'reference_image' } as const)
+      : ({ role: 'reference_audio', seconds: durationSeconds } as const),
+  );
+  problems.push(...checkMaterials(LABEL, CAPABILITIES, roles));
 
   const used = new Set(materials.map((material) => material.kind === 'image' && material.mediaId));
   const people = segment.characters.flatMap(({ name, look }) => (look ? [{ name, look }] : []));
@@ -329,7 +346,7 @@ function checkLimits(segment: SegmentSnapshot, request: VideoRequest): string[] 
         ? `宽和高都至少要 ${image.minSide} 像素`
         : `长边不能超过短边的 ${image.maxRatio} 倍`;
       problems.push(
-        `“${source.name}”的${IMAGE_PURPOSE_LABELS[purpose]}图是 ${width}×${height}，${label} 要求${rule}。请换图后重新定稿`,
+        `“${source.name}”的${IMAGE_PURPOSE_LABELS[purpose]}图是 ${width}×${height}，${LABEL} 要求${rule}。请换图后重新定稿`,
       );
     }
   }
@@ -345,6 +362,13 @@ function checkSpeakers({ shots, characters }: SegmentSnapshot): string[] {
         return `镜头 ${number} 里，${name}有台词但没有出场。请加进出场角色，或把台词改成画外音`;
       }),
   );
+}
+
+function checkSpeech({ shots }: SegmentSnapshot): string[] {
+  return shots.flatMap(({ number, lines }) => {
+    const missing = lines.filter((line) => line.speech === null).length;
+    return missing > 0 ? [`镜头 ${number} 有 ${missing} 句台词还没有配音`] : [];
+  });
 }
 
 function checkLinesFit(timeline: ScheduledShot[]): string[] {

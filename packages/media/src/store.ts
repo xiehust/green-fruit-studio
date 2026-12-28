@@ -11,13 +11,23 @@ const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
  * 换成对象存储时，只需要另写一个实现。
  */
 export interface MediaStore {
-  /** 返回时文件已经完整落盘；失败时不留下残片，空间不够时抛出 StorageFullError。先写文件再写数据库，记录就不会指向不存在的文件。 */
-  write(id: string, bytes: Uint8Array): Promise<void>;
-  /** 文件不存在时返回 null。 */
-  read(id: string): Promise<Readable | null>;
+  /**
+   * 返回时文件已经完整落盘；失败时不留下残片，空间不够时抛出 StorageFullError。先写文件再写数据库，
+   * 记录就不会指向不存在的文件。视频之类的大文件传流，边收边写，不会整个放进内存。
+   */
+  write(id: string, content: Uint8Array | AsyncIterable<Uint8Array>): Promise<void>;
+  /** 读取整个文件，或者其中一段（包括两端的字节）。文件不存在时返回 null。 */
+  read(id: string, range?: ByteRange): Promise<Readable | null>;
+  /** 给 FFmpeg 用的本地路径，只能读。 */
+  localPath(id: string): string;
   remove(id: string): Promise<void>;
   /** 列出这个时间之前写入的文件。 */
   listOlderThan(time: Date): Promise<string[]>;
+}
+
+export interface ByteRange {
+  start: number;
+  end: number;
 }
 
 /** 存储空间不够，文件确定没有保存。 */
@@ -43,12 +53,12 @@ export async function createDiskMediaStore(directory: string): Promise<MediaStor
   };
 
   return {
-    async write(id, bytes) {
+    async write(id, content) {
       // wx：同名文件已存在时报错，不会覆盖。
       const file = await open(pathOf(id), 'wx', 0o600);
       try {
         try {
-          await file.writeFile(bytes);
+          await file.writeFile(content);
           await file.sync();
         } finally {
           await file.close();
@@ -67,15 +77,17 @@ export async function createDiskMediaStore(directory: string): Promise<MediaStor
       }
     },
 
-    async read(id) {
+    async read(id, range) {
       try {
         const file = await open(pathOf(id), 'r');
-        return file.createReadStream();
+        return file.createReadStream(range);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
         throw error;
       }
     },
+
+    localPath: pathOf,
 
     remove: (id) => rm(pathOf(id), { force: true }),
 

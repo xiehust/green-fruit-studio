@@ -1,5 +1,14 @@
-export { inspectImage, UnsuitableImageError } from './image.ts';
 export {
+  type AudioVideoInfo,
+  inspectAudioVideo,
+  mixSpeech,
+  requireFfmpeg,
+  runFfmpeg,
+  UnsuitableMediaError,
+} from './audio-video.ts';
+export { fitImage, inspectImage, UnsuitableImageError } from './image.ts';
+export {
+  type ByteRange,
   createDiskMediaStore,
   type MediaStore,
   mediaDirectoryFromEnv,
