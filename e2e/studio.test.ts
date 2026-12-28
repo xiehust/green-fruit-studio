@@ -502,3 +502,77 @@ test('版本前进了不止一次时，就算保存编号是自己的，也提�
   await save(page);
   await expect(page.getByRole('alert')).toContainText('名称：别处改的名称');
 });
+
+test('没收到回答后，同事把我的修改改回原样，冲突提示列出这一处', async ({ page, browser }) => {
+  await signIn(page);
+  await createWork(page, '被改回');
+  await loseNextResponse(page, '**/api/works/*', 'PATCH');
+  await page.getByLabel('名称').fill('我改的名称');
+  await page.getByLabel('画风描述').fill('我写的描述');
+  await save(page);
+  await expect(page.getByRole('alert')).toContainText('不确定有没有保存成功');
+  await saveAsColleague(browser, page.url(), async (other) => {
+    await other.getByLabel('画风描述').fill('清爽的赛璐璐上色');
+  });
+
+  await save(page);
+  await expect(page.getByRole('alert')).toContainText('还没有保存');
+  // 名称已经保存，和表单一样，不用再列出来。
+  await expect(page.getByRole('alert').getByRole('listitem')).toHaveText([
+    '画风描述：清爽的赛璐璐上色',
+  ]);
+});
+
+test('冲突后填写有误时，仍列出服务器上的最新内容', async ({ page, browser }) => {
+  await signIn(page);
+  await createWork(page, '填错时冲突');
+  await saveAsColleague(browser, page.url(), async (other) => {
+    await other.getByLabel('画风描述').fill('同事写的描述');
+  });
+  await page.getByLabel('名称').fill('我改的名称');
+  await save(page);
+  await expect(page.getByRole('alert')).toContainText('还没有保存');
+  await page.getByLabel('预算上限').fill('不是数字');
+  await expect(page.getByRole('alert')).toContainText('画风描述：同事写的描述');
+});
+
+test('保存途中改回原值，保留后换成别人的内容时，不说包含了自己的修改', async ({
+  page,
+  browser,
+}) => {
+  await signIn(page);
+  await createWork(page, '途中改回');
+  await saveAsColleague(browser, page.url(), async (other) => {
+    await other.getByLabel('画风描述').fill('同事写的描述');
+  });
+  await page.getByLabel('画风描述').fill('我写的描述');
+  await saveWhileTyping(page, async () => {
+    await page.getByLabel('画风描述').fill('清爽的赛璐璐上色');
+  });
+  await expect(page.getByRole('alert')).toContainText('画风描述：同事写的描述');
+  await page.getByRole('button', { name: '保留我的修改' }).click();
+  await expect(page.getByLabel('画风描述')).toHaveValue('同事写的描述');
+  await expect(page.getByRole('status')).toHaveText('没有需要再保存的修改');
+});
+
+test('网关返回 JSON 格式的 504 时，也按不确定有没有保存处理', async ({ page }) => {
+  await signIn(page);
+  await createWork(page, '网关超时');
+  let failed = false;
+  await page.route('**/api/works/*', async (route) => {
+    if (failed || route.request().method() !== 'PATCH') return route.continue();
+    failed = true;
+    await route.fetch(); // 服务器已经保存，只是网关先放弃了等待。
+    await route.fulfill({ status: 504, json: { error: 'Gateway Timeout', status: 504 } });
+  });
+  await page.getByLabel('画风描述').fill('不想要的');
+  await save(page);
+  await expect(page.getByRole('alert')).toContainText('不确定有没有保存成功');
+  await expect(page.getByRole('alert')).not.toContainText('undefined');
+
+  await page.getByLabel('画风描述').fill('清爽的赛璐璐上色');
+  await save(page);
+  await expect(page.getByRole('status')).toHaveText('已保存');
+  await page.reload();
+  await expect(page.getByLabel('画风描述')).toHaveValue('清爽的赛璐璐上色');
+});
