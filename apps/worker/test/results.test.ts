@@ -370,20 +370,33 @@ test('为别的模型提交的任务不发给现在的厂商：没提交的结�
 async function takeWrongNumber(changes: Partial<VideoVendor> = {}) {
   const { shot } = await me.newReadyShot();
   const waiting = Promise.withResolvers<void>();
-  unblock = waiting.resolve;
-  // 先后排好再启动，第二个就会在第一个还没超时的时候送到厂商。
-  const timedOut = await me.submitVideo(shot, 'submit_timeout');
-  const { id: secondId } = await me.submitVideo(shot);
+  const secondReceived = Promise.withResolvers<void>();
+  unblock = () => {
+    waiting.resolve();
+    secondReceived.resolve();
+  };
+  // 固定先后：厂商先收到第一个，第二个才开始提交；第二个也收到了，第一个才超时。
   start({
     video: (real) => ({
       submit: async (submission) => {
+        if (submission.scenario === 'submit_timeout') {
+          try {
+            return await real.submit(submission);
+          } finally {
+            await secondReceived.promise;
+          }
+        }
         const result = await real.submit(submission);
-        if (submission.jobId === secondId) await waiting.promise;
+        secondReceived.resolve();
+        await waiting.promise;
         return result;
       },
       ...changes,
     }),
   });
+  const timedOut = await me.submitVideo(shot, 'submit_timeout');
+  await expect.poll(requests, { timeout: 10_000 }).toBe(1);
+  const { id: secondId } = await me.submitVideo(shot);
   const first = await wait(timedOut, 'unknown');
   const second = await me.readJob(secondId);
   expect(second.status).toBe('submitting');
