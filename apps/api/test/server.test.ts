@@ -1,7 +1,11 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { type AddressInfo, connect, createServer, type Socket } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createPool } from '@green-fruit/db';
+import { createDiskMediaStore } from '@green-fruit/media';
 import { afterEach, expect, test } from 'vitest';
 import { createTestDatabase } from '../../../test/support/database.ts';
 import { postgresEnv } from '../../../test/support/postgres.ts';
@@ -38,18 +42,21 @@ test('服务进程默认只在 127.0.0.1 上监听，收到 SIGTERM 后正常退
   const { connection, pool } = await createTestDatabase();
   await pool.end();
   const port = await freePort();
+  const mediaDirectory = await mkdtemp(join(tmpdir(), 'green-fruit-media-'));
   const server = spawn(process.execPath, ['apps/api/src/main.ts'], {
     env: {
       PATH: process.env.PATH,
       ...postgresEnv(connection),
       PORT: String(port),
       SESSION_SECRET: 's'.repeat(32),
+      MEDIA_DIR: mediaDirectory,
     },
   });
   const exited = once(server, 'close');
   cleanups.push(async () => {
     server.kill('SIGKILL');
     await exited;
+    await rm(mediaDirectory, { recursive: true });
   });
   let output = '';
   const listening = new Promise<void>((resolve) => {
@@ -102,8 +109,10 @@ test('数据库卡住、连接没有回应时，健康检查约 3 秒内返回 5
     { host: '127.0.0.1', port, user: 'x', password: 'x', database: 'x' },
     () => {},
   );
+  const mediaDirectory = await mkdtemp(join(tmpdir(), 'green-fruit-media-'));
   const app = await buildApp({
     pool,
+    media: await createDiskMediaStore(mediaDirectory),
     webRoot: '/nonexistent',
     config: { sessionSecret: 's'.repeat(32), appOrigin: ORIGIN, trustedProxies: [] },
     logStream: { write: () => {} },
@@ -113,6 +122,7 @@ test('数据库卡住、连接没有回应时，健康检查约 3 秒内返回 5
     stuck.close();
     await app.close();
     await pool.end();
+    await rm(mediaDirectory, { recursive: true });
   });
 
   const start = performance.now();

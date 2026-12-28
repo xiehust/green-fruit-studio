@@ -20,6 +20,7 @@
     "start:worker": "node --env-file-if-exists=.env apps/worker/src/main.ts",
     "db:migrate": "node --env-file-if-exists=.env packages/db/src/migrate-cli.ts",
     "admin:create": "node --env-file-if-exists=.env apps/api/src/cli/create-admin.ts",
+    "media:clean": "node --env-file-if-exists=.env apps/api/src/cli/clean-media.ts",
     "typecheck": "tsc -p tsconfig.json && tsc -p apps/web/tsconfig.json",
     "lint": "biome ci .",
     "format": "biome check --write .",
@@ -35,6 +36,7 @@
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.4.0",
     "concurrently": "10.1.0",
+    "sharp": "0.35.6",
     "typescript": "7.1.2",
     "vite": "8.4.6",
     "vitest": "5.1.2"

@@ -1,0 +1,63 @@
+import { DESCRIPTION_MAX_LENGTH, SETTING_NAME_MAX_LENGTH } from '@green-fruit/shared';
+
+export type SettingKind = 'character' | 'look' | 'location';
+
+export interface SettingForm {
+  name: string;
+  /** 角色的关键外貌，或造型、地点的描述。 */
+  description: string;
+}
+
+const TEXT = {
+  character: {
+    name: '固定称呼',
+    description: '关键外貌描述（对所有造型都适用）',
+    placeholder: '例如：十七岁，黑色长发及腰，左眼下有一颗痣',
+  },
+  look: {
+    name: '造型名称',
+    description: '外观描述',
+    placeholder: '例如：白衬衫校服，袖口挽起，背旧帆布包',
+  },
+  location: {
+    name: '地点名称',
+    description: '描述',
+    placeholder: '例如：废弃的旧站台，雨后积水，长椅生锈',
+  },
+} as const;
+
+/** 角色、造型和地点的名称和描述，新建和修改共用。 */
+export function SettingFields({
+  kind,
+  form,
+  onChange,
+}: {
+  kind: SettingKind;
+  form: SettingForm;
+  onChange: (form: SettingForm) => void;
+}) {
+  const text = TEXT[kind];
+  return (
+    <>
+      <label>
+        {text.name}
+        <input
+          value={form.name}
+          onChange={(event) => onChange({ ...form, name: event.target.value })}
+          maxLength={SETTING_NAME_MAX_LENGTH}
+          required
+        />
+      </label>
+      <label>
+        {text.description}
+        <textarea
+          value={form.description}
+          onChange={(event) => onChange({ ...form, description: event.target.value })}
+          maxLength={DESCRIPTION_MAX_LENGTH}
+          rows={4}
+          placeholder={text.placeholder}
+        />
+      </label>
+    </>
+  );
+}

@@ -8,7 +8,10 @@ afterAll(() => db.destroy());
 
 test('同时执行和重复执行迁移都安全，已有数据保留', async () => {
   const [first, second] = await Promise.all([migrateToLatest(db), migrateToLatest(db)]);
-  expect([...first, ...second]).toEqual(['0001_accounts_and_works']);
+  expect([...first, ...second]).toEqual([
+    '0001_accounts_and_works',
+    '0002_characters_and_locations',
+  ]);
 
   await db
     .insertInto('works')

@@ -5,6 +5,7 @@ COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
 COPY apps/worker/package.json apps/worker/
 COPY packages/db/package.json packages/db/
+COPY packages/media/package.json packages/media/
 COPY packages/shared/package.json packages/shared/
 
 FROM manifests AS build
@@ -19,5 +20,8 @@ COPY apps/api apps/api
 COPY apps/worker apps/worker
 COPY packages packages
 COPY --from=build /app/apps/web/dist apps/web/dist
+# 媒体文件的存放目录。先建好，挂上去的卷才会归 node 用户所有。
+RUN mkdir -p /data/media && chown node:node /data/media
+ENV MEDIA_DIR=/data/media
 USER node
 CMD ["node", "apps/api/src/main.ts"]

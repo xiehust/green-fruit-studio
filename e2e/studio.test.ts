@@ -1,27 +1,5 @@
 import { type Browser, expect, type Page, type Request, test } from '@playwright/test';
-
-const ADMIN_PASSWORD = process.env.E2E_ADMIN_PASSWORD ?? '';
-
-async function signIn(page: Page, username = 'admin', password = ADMIN_PASSWORD) {
-  await page.goto('/');
-  await page.getByLabel('用户名').fill(username);
-  await page.getByLabel('密码').fill(password);
-  await page.getByRole('button', { name: '登录' }).click();
-  await expect(page.getByRole('heading', { name: '作品' })).toBeVisible();
-}
-
-/** 新建一部竖屏动漫作品，停在它的编辑页。 */
-async function createWork(page: Page, name: string) {
-  await page.getByRole('link', { name: '新建作品' }).click();
-  await page.getByLabel('名称').fill(name);
-  await page.getByLabel('竖屏 9:16').check();
-  await page.getByLabel('动漫').check();
-  await page.getByLabel('画风描述').fill('清爽的赛璐璐上色');
-  await page.getByRole('button', { name: '新建' }).click();
-  await expect(page.getByRole('heading', { name })).toBeVisible();
-}
-
-const save = (page: Page) => page.getByRole('button', { name: '保存' }).click();
+import { createWork, loseNextResponse, save, signIn } from './support.ts';
 
 test('登录，新建一部竖屏动漫作品，修改，刷新后仍在', async ({ page }) => {
   await signIn(page);
@@ -139,17 +117,6 @@ test('管理员新增成员；成员不能改预算；停用后成员回到登�
   await member.reload();
   await expect(member.getByRole('button', { name: '登录' })).toBeVisible();
 });
-
-/** 服务器收到并处理了请求，但浏览器没有收到回答。只影响下一次写请求。 */
-async function loseNextResponse(page: Page, url: string, method: 'POST' | 'PATCH') {
-  let lost = false;
-  await page.route(url, async (route) => {
-    if (lost || route.request().method() !== method) return route.continue();
-    lost = true;
-    await route.fetch();
-    await route.abort();
-  });
-}
 
 /** 下一次保存没有送到服务器。返回的函数让它晚一点再送到。 */
 async function dropNextSave(page: Page) {

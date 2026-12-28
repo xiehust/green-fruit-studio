@@ -1,4 +1,5 @@
 import { postgresConfigFromEnv } from '@green-fruit/db';
+import { mediaDirectoryFromEnv } from '@green-fruit/media';
 import { z } from 'zod';
 import { parseTrustedProxies } from './proxy.ts';
 
@@ -50,5 +51,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     appOrigin: origin.origin,
     trustedProxies,
   };
-  return { host: HOST, port: PORT, app, postgres: postgresConfigFromEnv(env) };
+  return {
+    host: HOST,
+    port: PORT,
+    app,
+    mediaDirectory: mediaDirectoryFromEnv(env),
+    postgres: postgresConfigFromEnv(env),
+  };
 }

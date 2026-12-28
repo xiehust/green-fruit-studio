@@ -4,14 +4,18 @@ import helmet from '@fastify/helmet';
 import session from '@fastify/session';
 import fastifyStatic from '@fastify/static';
 import { createDatabase } from '@green-fruit/db';
+import type { MediaStore } from '@green-fruit/media';
 import Fastify, { type FastifyServerOptions } from 'fastify';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { addAccessControl } from './access.ts';
 import type { AppConfig } from './config.ts';
 import { ApiError, handleError } from './errors.ts';
+import { mediaRoutes } from './routes/media.ts';
 import { memberRoutes } from './routes/members.ts';
+import { referenceRoutes } from './routes/references.ts';
 import { sessionRoutes } from './routes/session.ts';
+import { settingRoutes } from './routes/settings.ts';
 import { workRoutes } from './routes/works.ts';
 import { createSessionStore } from './session-store.ts';
 
@@ -24,13 +28,14 @@ z.config(z.locales.zhCN());
 
 export interface AppOptions {
   pool: Pool;
+  media: MediaStore;
   config: AppConfig;
   /** 构建好的界面目录。不存在时只提供接口，开发时界面由 Vite 提供。 */
   webRoot: string;
   logStream?: { write(line: string): void };
 }
 
-export async function buildApp({ pool, config, webRoot, logStream }: AppOptions) {
+export async function buildApp({ pool, media, config, webRoot, logStream }: AppOptions) {
   const db = createDatabase(pool);
   const https = config.appOrigin.startsWith('https:');
 
@@ -45,7 +50,7 @@ export async function buildApp({ pool, config, webRoot, logStream }: AppOptions)
     routerOptions: { ignoreTrailingSlash: true },
     exposeHeadRoutes: false,
   });
-  // 只接受 JSON。浏览器跨站表单能发出的类型都会被拒绝。
+  // 只接受 JSON，上传图片的路由另外接受 application/octet-stream。浏览器跨站表单能发出的类型都会被拒绝。
   app.removeContentTypeParser('text/plain');
   app.setErrorHandler(handleError);
 
@@ -99,6 +104,9 @@ export async function buildApp({ pool, config, webRoot, logStream }: AppOptions)
   sessionRoutes(app, { db, pool, appOrigin: config.appOrigin });
   memberRoutes(app, { db });
   workRoutes(app, { db });
+  settingRoutes(app, { db });
+  referenceRoutes(app, { db, media });
+  mediaRoutes(app, { db, media });
   // 未知接口也要先登录，并且不会落到下面的界面文件上。
   app.all('/api/*', async () => {
     throw new ApiError(404, 'not_found', '没有这个接口');

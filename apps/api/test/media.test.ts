@@ -1,0 +1,255 @@
+import { readdir, utimes } from 'node:fs/promises';
+import { join } from 'node:path';
+import { IMAGE_LIMITS } from '@green-fruit/shared';
+import sharp from 'sharp';
+import { afterEach, beforeEach, expect, test } from 'vitest';
+import { makeImage, makePngBomb } from '../../../test/support/images.ts';
+import { type Studio, startStudio } from '../../../test/support/studio.ts';
+import { cleanMedia } from '../src/clean-media.ts';
+import { expectRecordsHaveFiles, settingsClient } from './support.ts';
+
+let studio: Studio;
+let me: ReturnType<typeof settingsClient>;
+let location: Awaited<ReturnType<typeof me.newLocation>>;
+
+async function start(options: Parameters<typeof startStudio>[0] = {}) {
+  studio = await startStudio(options);
+  me = settingsClient(await studio.signedIn('member', 'member'));
+  location = await me.newLocation((await me.newWork()).id);
+}
+beforeEach(() => start());
+afterEach(() => studio.stop());
+
+test.each(['png', 'jpeg', 'webp'] as const)('上传 %s 后，读到的内容和原图一致', async (format) => {
+  const bytes = await makeImage({ format });
+  const { images } = await me.upload(location, 'wide', { bytes });
+  const response = await me.send('GET', `/api/media/${images[0]?.id}`);
+  expect(response.statusCode).toBe(200);
+  expect(response.rawPayload.equals(bytes)).toBe(true);
+  expect(response.headers).toMatchObject({
+    'content-type': `image/${format}`,
+    'x-content-type-options': 'nosniff',
+    'content-disposition': 'inline',
+    'cache-control': 'no-store',
+    'cross-origin-resource-policy': 'same-origin',
+  });
+  const policy = String(response.headers['content-security-policy']);
+  expect(policy).toContain("default-src 'none'");
+  expect(policy).toContain('sandbox');
+});
+
+test('未登录、会话已退出时不能读取媒体文件，也不能上传', async () => {
+  const { images } = await me.upload(location, 'wide');
+  const url = `/api/media/${images[0]?.id}`;
+  const stranger = studio.browser();
+  const upload = `/api/locations/${location.id}/images?requestId=${crypto.randomUUID()}&purpose=other`;
+  for (const response of [
+    await stranger.send('GET', url),
+    await stranger.send('POST', upload, {
+      body: await makeImage(),
+      headers: { 'content-type': 'application/octet-stream' },
+    }),
+  ]) {
+    expect([response.statusCode, response.json().error]).toEqual([401, 'not_signed_in']);
+  }
+
+  const cookies = Object.fromEntries(me.cookies);
+  await me.send('DELETE', '/api/session');
+  expect((await studio.app.inject({ url, cookies })).statusCode).toBe(401);
+  expect(await expectRecordsHaveFiles(studio)).toEqual({ records: 1, files: 1 });
+});
+
+const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800"><script/></svg>';
+const pngStart = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+test.each([
+  ['网页', () => Buffer.from('<!doctype html><script>alert(1)</script>')],
+  ['SVG', () => Buffer.from(svg)],
+  ['带 XML 声明的 SVG', () => Buffer.from(`<?xml version="1.0"?>\n${svg}`)],
+  ['开头像 PNG 的网页', () => Buffer.concat([pngStart, Buffer.from('<script>alert(1)</script>')])],
+  ['GIF', () => makeImage({ format: 'gif' })],
+  ['TIFF', () => makeImage({ format: 'tiff' })],
+  ['AVIF', () => makeImage({ format: 'avif' })],
+  ['PDF', () => Buffer.from('%PDF-1.7\n')],
+  ['传了一半的 PNG', async () => (await makeNoise('png')).subarray(0, 20_000)],
+  ['传了一半的 JPEG', async () => (await makeNoise('jpeg')).subarray(0, 20_000)],
+  ['动图', makeAnimation],
+])('拒绝不能用的文件：%s', async (_name, make) => {
+  const response = await me.tryUpload(location, 'wide', { bytes: await make() });
+  expect([response.statusCode, response.json().error]).toEqual([400, 'unsuitable_image']);
+  expect(await expectRecordsHaveFiles(studio)).toEqual({ records: 0, files: 0 });
+});
+
+test('服务进程里关掉了其他格式的解码器，SVG 不会被解析', async () => {
+  await expect(sharp(Buffer.from(svg)).metadata()).rejects.toThrow('unsupported image format');
+});
+
+const makeNoise = (format: 'png' | 'jpeg') =>
+  sharp({
+    create: {
+      width: 600,
+      height: 600,
+      channels: 3,
+      background: '#888',
+      noise: { type: 'gaussian', mean: 128, sigma: 40 },
+    },
+  })
+    .toFormat(format)
+    .toBuffer();
+
+async function makeAnimation() {
+  const frames = await Promise.all(['#f00', '#0f0'].map((color) => makeImage({ color })));
+  return sharp(frames, { join: { animated: true } })
+    .webp()
+    .toBuffer();
+}
+
+test.each([
+  ['太小', 239, 800, '至少要 240 像素'],
+  ['边长太大', 8001, 300, '不能超过 8000 像素'],
+  ['太窄长', 3000, 300, '8 倍'],
+  ['总像素太多', 5100, 5000, '2500 万像素'],
+])('拒绝尺寸不合适的图，并说明要求：%s', async (_name, width, height, reason) => {
+  const bytes = await makeImage({ width, height });
+  const response = await me.tryUpload(location, 'wide', { bytes });
+  expect([response.statusCode, response.json().error]).toEqual([400, 'unsuitable_image']);
+  expect(response.json().message).toContain(`${width}×${height}`);
+  expect(response.json().message).toContain(reason);
+});
+
+test('刚好在尺寸边界上的图可以用', async () => {
+  for (const [width, height] of [
+    [240, 1920],
+    [8000, 3125],
+  ]) {
+    await me.upload(location, 'other', { bytes: await makeImage({ width, height } as object) });
+  }
+});
+
+test('很小的文件解压后有几亿像素，不解码就拒绝', async () => {
+  const bytes = makePngBomb(30_000, 30_000);
+  expect(bytes.length).toBeLessThan(1_000_000);
+  const before = process.memoryUsage().rss;
+  const response = await me.tryUpload(location, 'wide', { bytes });
+  expect(response.json()).toMatchObject({ error: 'unsuitable_image' });
+  expect(response.json().message).toContain('30000×30000');
+  expect(process.memoryUsage().rss - before).toBeLessThan(100_000_000);
+});
+
+test('超过文件大小上限时拒绝，上限以内的大文件可以上传', async () => {
+  const image = await makeImage({ format: 'jpeg' });
+  // JPEG 结尾之后的内容会被忽略，用来凑出想要的大小。
+  const padded = (size: number) => Buffer.concat([image, Buffer.alloc(size - image.length)]);
+  const response = await me.tryUpload(location, 'wide', {
+    bytes: padded(IMAGE_LIMITS.maxBytes + 1),
+  });
+  expect([response.statusCode, response.json().error]).toEqual([413, 'file_too_large']);
+  await me.upload(location, 'wide', { bytes: padded(IMAGE_LIMITS.maxBytes) });
+});
+
+test('手机照片按转正后的尺寸记录', async () => {
+  const bytes = await sharp(await makeImage({ width: 800, height: 600 }))
+    .jpeg()
+    .withMetadata({ orientation: 6 })
+    .toBuffer();
+  const { images } = await me.upload(location, 'wide', { bytes });
+  expect(images[0]).toMatchObject({ width: 600, height: 800 });
+});
+
+test('存储名由系统生成；地址里不能带路径', async () => {
+  const { images } = await me.upload(location, 'wide');
+  expect(await readdir(studio.mediaDirectory)).toEqual([images[0]?.id]);
+  for (const id of ['..%2F..%2Fpackage.json', '%2Fetc%2Fpasswd', 'a.png']) {
+    expect((await me.send('GET', `/api/media/${id}`)).statusCode).toBe(400);
+  }
+  expect((await me.send('GET', `/api/media/${crypto.randomUUID()}`)).statusCode).toBe(404);
+  await expect(studio.media.read('../package.json')).rejects.toThrow('uuid');
+});
+
+test('写文件中途失败时没有记录，原来的图还在，可以重试', async () => {
+  await studio.stop();
+  let broken = false;
+  await start({
+    wrapMedia: (media) => ({
+      ...media,
+      write: async (id, bytes) => {
+        if (!broken) return media.write(id, bytes);
+        await media.write(id, bytes.subarray(0, 100));
+        throw new Error('磁盘已满');
+      },
+    }),
+  });
+  const before = await me.upload(location, 'wide');
+  broken = true;
+  const replaces = before.images[0]?.id;
+  const requestId = crypto.randomUUID();
+  const failed = await me.tryUpload(location, 'wide', { replaces, requestId });
+  expect(failed.statusCode).toBe(500);
+  expect(await me.read(location)).toEqual(before);
+  expect(await expectRecordsHaveFiles(studio)).toEqual({ records: 1, files: 2 });
+
+  broken = false;
+  const after = await me.upload(location, 'wide', { replaces, requestId });
+  expect(after.images[0]?.id).not.toBe(replaces);
+  await expectRecordsHaveFiles(studio);
+});
+
+test('写好文件后数据库断开，没有记录也没有换图，孤立文件之后能清理掉', async () => {
+  await studio.stop();
+  let disconnect = false;
+  await start({
+    wrapMedia: (media) => ({
+      ...media,
+      write: async (id, bytes) => {
+        await media.write(id, bytes);
+        if (disconnect) await studio.setDatabaseAvailable(false);
+      },
+    }),
+  });
+  const before = await me.upload(location, 'wide');
+  disconnect = true;
+  const failed = await me.tryUpload(location, 'wide', { replaces: before.images[0]?.id });
+  expect(failed.statusCode).toBe(500);
+  await studio.setDatabaseAvailable(true);
+  expect(await me.read(location)).toEqual(before);
+  expect(await expectRecordsHaveFiles(studio)).toEqual({ records: 1, files: 2 });
+
+  await makeOld();
+  await cleanMedia(studio.db, studio.media, { remove: true });
+  expect(await expectRecordsHaveFiles(studio)).toEqual({ records: 1, files: 1 });
+});
+
+/** 让现有的文件看起来是两天前写的。记录的时间由 cleanMedia 的 now 参数控制。 */
+async function makeOld() {
+  const time = new Date(Date.now() - 48 * 60 * 60 * 1000);
+  for (const name of await readdir(studio.mediaDirectory)) {
+    await utimes(join(studio.mediaDirectory, name), time, time);
+  }
+}
+
+test('清理时保留正在用的图、历史定稿里的图和一天以内的文件', async () => {
+  const first = await me.approve(await me.upload(location, 'wide'));
+  const unused = await me.upload(location, 'wide', { replaces: first.images[0]?.id });
+  const current = await me.upload(location, 'wide', { replaces: unused.images[0]?.id });
+  await studio.media.write(crypto.randomUUID(), Buffer.from('上传中断留下的'));
+  const later = { now: new Date(Date.now() + 25 * 60 * 60 * 1000) };
+
+  expect(await cleanMedia(studio.db, studio.media, { remove: true })).toEqual({
+    unused: 0,
+    withoutRecord: 0,
+  });
+  expect(await cleanMedia(studio.db, studio.media, { remove: false, ...later })).toEqual({
+    unused: 1,
+    withoutRecord: 1,
+  });
+  expect(await expectRecordsHaveFiles(studio)).toEqual({ records: 3, files: 4 });
+
+  expect(await cleanMedia(studio.db, studio.media, { remove: true, ...later })).toEqual({
+    unused: 1,
+    withoutRecord: 1,
+  });
+  expect((await readdir(studio.mediaDirectory)).sort()).toEqual(
+    [first.images[0]?.id, current.images[0]?.id].sort(),
+  );
+  expect(await me.read(location)).toEqual(current);
+});

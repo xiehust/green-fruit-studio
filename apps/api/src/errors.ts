@@ -33,6 +33,9 @@ export function handleError(error: unknown, request: FastifyRequest, reply: Fast
     return send(400, { error: 'invalid_input', message });
   }
   const status = (error as FastifyError).statusCode;
+  if (status === 413) {
+    return send(413, { error: 'file_too_large', message: '内容太大，超过了上限' });
+  }
   if (status && status >= 400 && status < 500) {
     return send(status, { error: 'request_failed', message: '请求格式不正确' });
   }

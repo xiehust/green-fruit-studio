@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { createPool } from '@green-fruit/db';
+import { createDiskMediaStore } from '@green-fruit/media';
 import { buildApp } from './app.ts';
 import { loadConfig } from './config.ts';
 
@@ -9,6 +10,7 @@ const pool = createPool(config.postgres, (error) => {
 });
 const app = await buildApp({
   pool,
+  media: await createDiskMediaStore(config.mediaDirectory),
   config: config.app,
   webRoot: fileURLToPath(new URL('../../web/dist', import.meta.url)),
 });

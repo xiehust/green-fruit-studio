@@ -7,6 +7,7 @@ import { SaveSection } from '../SaveSection.tsx';
 import { useLoad } from '../useLoad.ts';
 import { useVersionedForm } from '../useVersionedForm.ts';
 import { WorkFields, type WorkForm } from '../WorkFields.tsx';
+import { WorkTabs } from '../WorkTabs.tsx';
 
 export function EditWorkPage() {
   const { id = '' } = useParams();
@@ -63,6 +64,7 @@ function WorkEditor({ loaded }: { loaded: Work }) {
   return (
     <>
       <h1>{editor.saved.name}</h1>
+      <WorkTabs workId={loaded.id} />
       <form
         className="card"
         onSubmit={(event) => {

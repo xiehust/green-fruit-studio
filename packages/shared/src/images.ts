@@ -1,0 +1,51 @@
+export const IMAGE_CONTENT_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
+export type ImageContentType = (typeof IMAGE_CONTENT_TYPES)[number];
+
+export interface ImageInfo {
+  contentType: ImageContentType;
+  byteSize: number;
+  /** 按照片方向信息转正之后的尺寸。 */
+  width: number;
+  height: number;
+}
+
+export const mediaUrl = (id: string) => `/api/media/${id}`;
+
+const MB = 1024 * 1024;
+
+/**
+ * 能上传的图片。前三项取自第一选择 HappyWan 对参考图的要求，见 docs/research/video-model-apis.md；
+ * 总像素是我们自己的限制，防止很小的文件解压后占满内存，足够放下 5000×5000。
+ */
+export const IMAGE_LIMITS = {
+  maxBytes: 30 * MB,
+  minSide: 240,
+  maxSide: 8000,
+  maxRatio: 8,
+  maxPixels: 25_000_000,
+};
+
+/** 图片不能用的原因，可以直接显示给用户。没有问题时返回 null。 */
+export function imageProblem({ width, height }: Pick<ImageInfo, 'width' | 'height'>) {
+  const size = `这张图是 ${width}×${height} 像素`;
+  const { minSide, maxSide, maxRatio, maxPixels } = IMAGE_LIMITS;
+  if (Math.min(width, height) < minSide) return `${size}，太小。宽和高都至少要 ${minSide} 像素`;
+  if (Math.max(width, height) > maxSide) return `${size}，太大。宽和高都不能超过 ${maxSide} 像素`;
+  if (width * height > maxPixels) {
+    return `${size}，太大。总共不能超过 ${maxPixels / 10_000} 万像素，例如 5000×5000`;
+  }
+  if (Math.max(width, height) / Math.min(width, height) > maxRatio) {
+    return `${size}，太窄长。长边不能超过短边的 ${maxRatio} 倍`;
+  }
+  return null;
+}
+
+/** 其他备选视频模型的要求。不满足时仍然可以上传，但要告诉用户。 */
+export function imageWarnings({ contentType, width, height }: ImageInfo): string[] {
+  const reasons = [
+    contentType === 'image/webp' && '只收 PNG 和 JPEG',
+    Math.min(width, height) < 300 && '宽和高都至少要 300 像素',
+    Math.max(width, height) / Math.min(width, height) > 2.5 && '长边不能超过短边的 2.5 倍',
+  ].filter((reason) => reason !== false);
+  return reasons.length > 0 ? [`不能直接用于可灵 4.0：${reasons.join('，')}`] : [];
+}

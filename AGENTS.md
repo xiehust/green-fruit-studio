@@ -8,6 +8,7 @@
 | ----------------- | --------------------------------------------------- |
 | `packages/shared` | 界面和服务共用的输入规则（Zod）、数据类型和中文名称 |
 | `packages/db`     | 数据库连接、表的类型、迁移                          |
+| `packages/media`  | 媒体文件的存取，图片检查                            |
 | `apps/api`        | Fastify 接口服务，也提供构建好的界面                |
 | `apps/worker`     | 后台任务进程，目前只连接数据库并等待退出            |
 | `apps/web`        | React 界面                                          |
@@ -30,8 +31,12 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 更新时用 `where version = …`，`version` 加 1，同时写入这次的 `saveId`。任何地方改了内容，包括后台任务，都要两个一起更新：漏了 `version` 会覆盖别人，漏了 `saveId` 会多提示冲突。
   - 版本不匹配时返回 409 和最新内容 `latest`，里面要有这两项。
 - 编辑页用 `useVersionedForm` 和 `SaveSection`，照着 `EditWorkPage.tsx` 写，`send` 把收到的 `body` 原样发出去。`toChanges` 只返回和 `saved` 不同的字段，字段名与数据类型一致。遇到冲突时只有保存编号能证明是自己存的，不要比较内容去猜；宁可多提示一次，也不能悄悄覆盖。
-- 新建和其他不能重复执行的请求，由界面带上 `requestId`，重试时不变；数据库用唯一约束保证只执行一次，重复请求返回第一次的结果。照着新建作品写（`NewWorkPage.tsx`、`routes/works.ts`）。没收到回答时，提示“不确定有没有成功”，不能说失败。
+- 新建和其他不能重复执行的请求，由界面带上 `requestId`，重试时不变；数据库用唯一约束保证只执行一次，重复请求返回第一次的结果。照着新建作品写（`NewWorkPage.tsx`、`useCreate.ts`、`routes/works.ts`）。没收到回答时，提示“不确定有没有成功”，不能说失败。
 - 界面读取数据用 `useLoad` 和 `LoadedView`，分开显示“没有数据”和“读取失败”，读取失败时不显示表单。
+- 属于某部作品的表都带 `work_id`，并放进外键：`foreign key (work_id, xxx_id)`，由数据库拒绝跨作品引用。照着 `0002_characters_and_locations.ts` 写。
+- `version` 和 `saveId` 只管文字。参考图每次更换都是新的编号，换图时用 `replaces`、定稿时用 `imageIds` 核对，不改 `version`，所以换图不会和正在编辑的文字冲突。
+- 镜头和候选引用定稿（`approved_references`），不引用造型或地点当前的内容。定稿写入后，数据库拒绝修改和删除。
+- 媒体文件只通过 `@green-fruit/media` 读写：先 `write` 写好文件，再在事务里加 `media_files` 记录；写库出错时不删文件。来自外部的图片（包括 AI 生成的）都先过 `inspectImage`。
 - 金额一律是以分为单位的整数，字段名以 `Cents` 结尾。
 - 用户输入的文字用 `textSchema()`，整数要有上限，否则会在写库时才出错。
 - 迁移只能追加，已合并的不改；同时更新 `packages/db/src/schema.ts`。

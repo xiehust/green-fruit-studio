@@ -15,5 +15,12 @@ export type ApiErrorCode =
   | 'username_taken'
   | 'cannot_disable_self'
   | 'version_conflict'
+  | 'name_taken'
+  | 'has_approved'
+  | 'disabled'
+  | 'images_missing'
+  | 'too_many_images'
+  | 'unsuitable_image'
+  | 'file_too_large'
   | 'request_failed'
   | 'internal';
