@@ -1,12 +1,12 @@
 import { useEffect, useId } from 'react';
 import { useBlocker } from 'react-router';
 
-/** 正在显示的、有未保存内容的编辑表单。 */
+/** 正在显示的、有未保存内容的表单。 */
 const unsavedForms = new Set<string>();
 
 /**
- * 登记一个编辑表单有没有未保存的内容。有的话，离开页面前会先确认。
- * useVersionedForm 已经调用，用它的编辑页不用再接。
+ * 登记一个表单有没有未保存的内容。有的话，离开页面前会先确认。
+ * useVersionedForm 和 useCreate 已经调用，用它们的页面不用再接。
  */
 export function useUnsaved(unsaved: boolean) {
   const id = useId();

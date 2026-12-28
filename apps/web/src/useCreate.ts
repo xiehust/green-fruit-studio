@@ -1,22 +1,47 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { ApiFailure, api } from './api.ts';
-import { contains } from './useVersionedForm.ts';
+import { useUnsaved } from './unsaved.ts';
+import { contains, sameContent } from './useVersionedForm.ts';
 
-/** 新建一项内容。同一页始终用同一个请求编号，没收到回答时再点一次也不会重复建。 */
-export function useCreate<T extends object>(url: string) {
+/**
+ * 新建一项内容。同一页始终用同一个请求编号，没收到回答时再点一次也不会重复建。
+ *
+ * form 是表单里现在的全部内容。和刚打开时不同，就算写到一半，离开前会先确认；建好后不再问。
+ * 没有表单、点一下就新建的，传 null。
+ */
+export function useCreate<T extends object>(url: string, form: unknown) {
+  /** 不需要确认就能丢掉的内容：刚打开时的，或者已经建好的。 */
+  const [settled, setSettled] = useState(form);
+  useUnsaved(!sameContent(form, settled));
+  const left = useRef(false);
+  useEffect(() => {
+    left.current = false;
+    return () => {
+      left.current = true;
+    };
+  }, []);
   const [requestId] = useState(() => crypto.randomUUID());
   const [problem, setProblem] = useState('');
   /** 之前那次其实已经建好，但内容和现在填的不同。 */
   const [earlier, setEarlier] = useState<T | null>(null);
   const [busy, setBusy] = useState(false);
 
-  /** 建好后返回它；没建成，或建好的内容和这次填的不同，返回 null，原因由 CreateProblems 显示。 */
+  /**
+   * 建好后返回它。没建成，或建好的内容和这次填的不同，返回 null，原因由 CreateProblems 显示。
+   * 等待时用户已经离开这一页，也返回 null，不再把人带走。
+   */
   async function create(content: object): Promise<T | null> {
     setBusy(true);
     setProblem('');
     try {
       const created = await api<T>('POST', url, { body: { requestId, ...content } });
-      if (contains(created, content)) return created;
+      if (left.current) return null;
+      if (contains(created, content)) {
+        // 调用的页面接着就会跳转，要立即生效，否则会被当成还没保存而拦住。
+        flushSync(() => setSettled(form));
+        return created;
+      }
       setEarlier(created);
     } catch (error) {
       if (!(error instanceof ApiFailure)) throw error;

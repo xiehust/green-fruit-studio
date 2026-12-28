@@ -33,8 +33,11 @@ export interface ByteRange {
 /** 存储空间不够，文件确定没有保存。 */
 export class StorageFullError extends Error {}
 
-const isDiskFull = (error: unknown) =>
-  ['ENOSPC', 'EDQUOT'].includes((error as NodeJS.ErrnoException).code ?? '');
+/** 空间或文件数量用完时换成 StorageFullError，其他错误原样返回。 */
+function explain(error: unknown): unknown {
+  const full = ['ENOSPC', 'EDQUOT'].includes((error as NodeJS.ErrnoException).code ?? '');
+  return full ? new StorageFullError('存储空间不够', { cause: error }) : error;
+}
 
 /** 从 MEDIA_DIR 读取存放目录，不设置时用仓库里的 media。 */
 export function mediaDirectoryFromEnv(env: NodeJS.ProcessEnv = process.env): string {
@@ -55,7 +58,9 @@ export async function createDiskMediaStore(directory: string): Promise<MediaStor
   return {
     async write(id, content) {
       // wx：同名文件已存在时报错，不会覆盖。
-      const file = await open(pathOf(id), 'wx', 0o600);
+      const file = await open(pathOf(id), 'wx', 0o600).catch((error) => {
+        throw explain(error);
+      });
       try {
         try {
           await file.writeFile(content);
@@ -66,7 +71,7 @@ export async function createDiskMediaStore(directory: string): Promise<MediaStor
       } catch (error) {
         // 这时还没有写数据库，不会有记录指向它，可以当场删掉没写完的文件。
         await rm(pathOf(id), { force: true }).catch(() => {});
-        throw isDiskFull(error) ? new StorageFullError('存储空间不够', { cause: error }) : error;
+        throw explain(error);
       }
       // 目录也要落盘，否则断电后可能找不到刚建的文件。
       const parent = await open(root, 'r');

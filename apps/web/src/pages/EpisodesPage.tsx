@@ -11,7 +11,6 @@ import { CreateProblems } from '../CreateProblems.tsx';
 import { LoadedView } from '../LoadedView.tsx';
 import { OrderActions } from '../OrderActions.tsx';
 import { RefreshProblem } from '../RefreshProblem.tsx';
-import { discardUnsaved, useUnsaved } from '../unsaved.ts';
 import { useCreate } from '../useCreate.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
@@ -90,15 +89,12 @@ function Episodes({ loaded, url }: { loaded: WorkEpisodes; url: string }) {
 function NewEpisode({ url }: { url: string }) {
   const navigate = useNavigate();
   const [title, setTitle] = useState('');
-  const { create, busy, problem, earlier } = useCreate<Episode>(url);
-  useUnsaved(title.trim() !== '');
+  const { create, busy, problem, earlier } = useCreate<Episode>(url, title);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     const created = await create({ title: title.trim() });
-    if (!created) return;
-    discardUnsaved();
-    await navigate(`/episodes/${created.id}`);
+    if (created) await navigate(`/episodes/${created.id}`);
   }
   return (
     <form className="card below" onSubmit={submit} inert={busy}>
