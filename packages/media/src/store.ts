@@ -120,7 +120,12 @@ export async function createDiskMediaStore(directory: string): Promise<MediaStor
       const names = (await readdir(root)).filter((name) => ID.test(name));
       const old: string[] = [];
       for (const name of names) {
-        if ((await stat(join(root, name))).mtime < time) old.push(name);
+        // 列出之后，后台可能刚好删掉了它。已经没有的不用管，其他错误照样报。
+        const info = await stat(join(root, name)).catch((error: NodeJS.ErrnoException) => {
+          if (error.code === 'ENOENT') return null;
+          throw error;
+        });
+        if (info && info.mtime < time) old.push(name);
       }
       return old;
     },

@@ -1,4 +1,11 @@
-import type { Candidate, EpisodeProgress, Freshness, Reference, Shot } from '@green-fruit/shared';
+import type {
+  Candidate,
+  EpisodeProgress,
+  Freshness,
+  Reference,
+  Shot,
+  Take,
+} from '@green-fruit/shared';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { makeImage } from '../../../test/support/images.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
@@ -698,6 +705,65 @@ const AGAIN: [
     },
   ],
   [
+    '加的一句台词又挪到最前',
+    async ({ shot }) => {
+      const added = { ...shot.lines[0], id: crypto.randomUUID(), text: '走吧。' };
+      await edit(shot, { lines: [...shot.lines, added] });
+      return {
+        later: () => edit(shot, { lines: [added, ...shot.lines] }),
+        since: [
+          {
+            what: '台词的先后改了',
+            before: '阿栀：你说过会等我的。\n陆沉：我等了三年。\n阿栀：走吧。',
+            after: '阿栀：走吧。\n阿栀：你说过会等我的。\n陆沉：我等了三年。',
+          },
+        ],
+        undo: () => edit(shot, { lines: [...shot.lines, added] }),
+      };
+    },
+  ],
+  [
+    '加了和原来一样的一句台词，又删掉原来那句',
+    async ({ shot }) => {
+      const added = { ...shot.lines[0], id: crypto.randomUUID() };
+      await edit(shot, { lines: [...shot.lines, added] });
+      return {
+        later: () => edit(shot, { lines: [shot.lines[1], added] }),
+        since: [{ what: '台词少了一句', before: '阿栀：你说过会等我的。', after: '（已删除）' }],
+      };
+    },
+  ],
+  [
+    '加的一句台词之后又加一句',
+    async ({ shot }) => {
+      const added = { ...shot.lines[0], id: crypto.randomUUID(), text: '走吧。' };
+      const more = { ...added, id: crypto.randomUUID(), text: '快点。' };
+      await edit(shot, { lines: [...shot.lines, added] });
+      return {
+        later: () => edit(shot, { lines: [more, ...shot.lines, added] }),
+        // 原来几句的先后没有变，不另外说先后。
+        since: [{ what: '台词多了一句', after: '阿栀：快点。' }],
+        undo: () => edit(shot, { lines: [...shot.lines, added] }),
+      };
+    },
+  ],
+  [
+    '台词改了、配音也确认了，再换音色',
+    async ({ shot, character }) => {
+      await edit(shot, { lines: [{ ...shot.lines[0], text: '你骗我。' }, shot.lines[1]] });
+      const [line] = (await me.shotJobs(shot.id)).lines;
+      const take = line?.takes[0] as Take;
+      await accept(take.jobId, take);
+      const speakAs = (voiceId: string) => patch(`/api/characters/${character.id}`, { voiceId });
+      return {
+        later: () => speakAs('simulated:elder'),
+        // 配音还是那一次，只说音色。
+        since: [{ what: '阿栀的音色换了', before: '青年女声·沉静', after: '老年声' }],
+        undo: () => speakAs('simulated:young-woman-calm'),
+      };
+    },
+  ],
+  [
     '台词改了之后又换音色',
     async ({ shot, character }) => {
       await edit(shot, { lines: [{ ...shot.lines[0], text: '你骗我。' }, shot.lines[1]] });
@@ -853,6 +919,38 @@ test.each(SPOKEN.flatMap(([name, apply]) => ORDERS.map((order) => [name, order, 
   },
 );
 
+test('三人同场，原来就在场的人换图、改描述后重新定稿：确认之后只换出场先后，不重新提示', async () => {
+  const { shot, work, otherLook } = await newDialogue();
+  const extra = await me.newCharacter(work.id, '老周');
+  const coat = await me.approve(await me.readyLook(extra.id, '雨衣'));
+  const cast = [...shot.cast, { characterId: extra.id, lookId: coat.id }];
+  await edit(shot, { cast });
+  const jobId = await generate(shot);
+  const change = async (look: Reference, description: string) => {
+    for (const purpose of ['side', 'front'] as const) {
+      const old = (await me.read(look)).images.find((image) => image.purpose === purpose);
+      await me.upload(look, purpose, { replaces: old?.id });
+    }
+    await describeAgain(look, 'looks', description);
+  };
+  for (const look of [coat, otherLook]) await change(look, '新外套');
+  await accept(jobId, await candidateOf(shot, jobId));
+  // 换了先后，舍去的侧面图就不是同一个人的。
+  for (const order of [[...cast].reverse(), [cast[1], cast[2], cast[0]], cast]) {
+    await edit(shot, { cast: order });
+    expect(await candidateOf(shot, jobId)).toMatchObject({ expired: false, since: null });
+  }
+  await change(coat, '旧外套');
+  const { since } = await candidateOf(shot, jobId);
+  expect(since?.changes).toEqual([
+    expect.objectContaining({
+      what: '老周的造型“雨衣”重新定稿到第 3 版',
+      before: '描述：新外套',
+      after: '描述：旧外套',
+    }),
+  ]);
+});
+
 test('加了第三个人，图太多要舍去一张：确认之后换出场先后、换舍去的那张图，都不重新提示', async () => {
   const { shot, first, work } = await newDialogue();
   const extra = await me.newCharacter(work.id, '老周');
@@ -926,6 +1024,16 @@ test('删掉一句台词再原样加回来：写明内容相同，不当成一�
       before: '阿栀：你说过会等我的。',
       after: '阿栀：你说过会等我的。（算新的一句，还没有配音）',
     },
+  ]);
+});
+
+test('删掉一句台词再加回来，但放到了别处：同时写明先后改了', async () => {
+  const { shot, first } = await newDialogue();
+  const [line, other] = shot.lines;
+  await edit(shot, { lines: [other, { ...line, id: crypto.randomUUID() }] });
+  expect((await candidateOf(shot, first)).changes.map(({ what }) => what)).toEqual([
+    '台词删掉后又重新加了一句，内容相同',
+    '台词的先后改了',
   ]);
 });
 

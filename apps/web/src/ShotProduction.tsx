@@ -136,7 +136,12 @@ function Production({
           上面有没保存的改动。下面检查和生成的都是上次保存的内容，请先保存。
         </p>
       )}
-      <NextSteps jobs={jobs.latest} generating={generating} unsettled={unsettled} />
+      <NextSteps
+        jobs={jobs.latest}
+        generating={generating}
+        unsettled={unsettled}
+        workId={shot.work.id}
+      />
       {shot.lines.length > 0 && (
         <SpeechCard
           shot={shot}

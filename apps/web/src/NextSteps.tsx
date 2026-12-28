@@ -1,4 +1,5 @@
 import type { Candidate, Job, ShotJobs } from '@green-fruit/shared';
+import { Link } from 'react-router';
 import { summarizeChanges } from './FreshnessNotice.tsx';
 import { JumpButton } from './JumpButton.tsx';
 
@@ -18,17 +19,20 @@ export function NextSteps({
   jobs,
   generating,
   unsettled,
+  workId,
 }: {
   jobs: ShotJobs;
   generating: boolean;
   /** 上一次生成还等人处理，先处理它，免得付两次钱。 */
   unsettled: Job | undefined;
+  workId: string;
 }) {
-  const { candidates, selection, lines } = jobs;
+  const { candidates, selection, lines, budget } = jobs;
   const expired = expiredCandidate(jobs);
   if (!expired) return null;
   const name = candidateName(candidates, expired);
   const fresh = candidates.find((one) => !one.expired);
+  const noBudget = budget.limitCents === null;
   const speaking = lines.some((line) => !line.take);
   const steps = [
     ...(lines.length > 0
@@ -41,18 +45,22 @@ export function NextSteps({
           },
         ]
       : []),
-    unsettled
+    unsettled && !fresh
       ? {
           what: '处理上一次生成',
           how: '它可能已经花了钱，处理好再决定要不要重新生成',
           to: `job-${unsettled.id}`,
-          done: fresh !== undefined,
+          done: false,
         }
       : {
           what: '生成视频',
-          how: generating ? '正在生成，好了会多一个候选' : '按现在的内容再生成一个候选',
-          // 正在生成时不用过去，等着就行。
-          to: generating ? '' : 'generate',
+          how: generating
+            ? '正在生成，好了会多一个候选'
+            : noBudget
+              ? '还没有设置预算上限，设好之后才能生成'
+              : '按现在的内容再生成一个候选',
+          // 正在生成时等着就行；没有预算时过去也不能点。
+          to: generating || noBudget ? '' : 'generate',
           done: fresh !== undefined,
         },
     {
@@ -85,9 +93,18 @@ export function NextSteps({
               <span className={index === current ? '' : 'muted'}>{how}</span>
             )}
             {index === current && to && <JumpButton to={to}>去{what}</JumpButton>}
+            {index === current && what === '生成视频' && noBudget && !generating && (
+              <Link to={`/works/${workId}`}>去作品设置里填写</Link>
+            )}
           </li>
         ))}
       </ol>
+      {unsettled && fresh && (
+        <p>
+          另外，还有一次生成没有处理，它可能已经花了钱。不影响选用新的候选，但别忘了处理。{' '}
+          <JumpButton to={`job-${unsettled.id}`}>去处理那一次生成</JumpButton>
+        </p>
+      )}
       {lines.length > 0 && (
         <p className="muted">
           配音和视频是分开的：配音的“继续用”只表示可以拿它去生成视频；视频候选的“继续用”只管这一个视频。

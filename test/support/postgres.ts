@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import pg from 'pg';
+import { NAME_PREFIX, OWNER_LABEL, ownerOf, removeLeftovers } from './leftovers.ts';
 
 const run = promisify(execFile);
 
@@ -21,14 +22,18 @@ export interface TestPostgres {
 
 /**
  * 启动一个临时的真实 PostgreSQL 容器：名字和端口随机，只监听本机，数据放在内存里，停止后自动删除。
+ * 以前的测试被强行中断时留下的，先清掉。
  */
 export async function startPostgres() {
-  const name = `green-fruit-test-${randomBytes(4).toString('hex')}`;
+  await removeLeftovers();
+  const name = `${NAME_PREFIX}${randomBytes(4).toString('hex')}`;
+  const owner = await ownerOf(process.pid);
   const password = randomBytes(16).toString('hex');
   await run(
     'docker',
     [
       ...['run', '--detach', '--rm', '--name', name],
+      ...(owner ? ['--label', `${OWNER_LABEL}=${owner}`] : []),
       ...['--publish', '127.0.0.1::5432', '--tmpfs', '/var/lib/postgresql'],
       ...['--env', 'POSTGRES_PASSWORD', IMAGE],
       // 测试数据不需要落盘。

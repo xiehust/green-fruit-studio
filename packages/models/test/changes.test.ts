@@ -2,6 +2,7 @@ import { expect, test } from 'vitest';
 import {
   type CharacterSnapshot,
   type ComparedSegment,
+  changesSince,
   compareSegments,
   type DetectedChange,
   type LineSnapshot,
@@ -23,7 +24,8 @@ function randomFrom(seed: number) {
 /** 各处内容各取第几种写法。 */
 type Choice = Record<string, number>;
 const PEOPLE = ['阿栀', '陆沉', '林晚'];
-const LINES = ['一', '二'];
+const LINES = ['一', '二', '三'];
+const ORDERS = ['一二三', '三一二', '二三一', '三二一'];
 const TEXTS = ['走吧', '别走'];
 const VOICES = ['女声', '男声'];
 const OPTIONS: Choice = {
@@ -34,6 +36,8 @@ const OPTIONS: Choice = {
   placeImage: 2,
   /** 出场的先后反过来。不算改动，但图太多时，会影响带哪几张。 */
   reversed: 2,
+  /** 台词按哪种先后。 */
+  order: ORDERS.length,
   ...Object.fromEntries(
     PEOPLE.flatMap((name) => [
       [`${name}出场`, 2],
@@ -60,36 +64,40 @@ const takeOf = (id: string, index: number) => ({
   jobId: `${id}${index}`,
   text: TEXTS[index % 2],
   voice: VOICES[index >> 1] ?? '',
+  // 每一次的时长都不同，这样看说明就分得出是哪一次。
+  durationMs: 1000 + LINES.indexOf(id) * 1000 + index * 100,
 });
 /** 确认过“继续用”的配音：哪一次，对着什么文字和音色确认的。 */
 type Confirmed = ReadonlySet<string>;
 const confirmationOf = (choice: Choice, id: string) =>
   [id, choice[`${id}配音`], choice[`${id}文字`], choice[`${id}音色`]].join();
 
-/** 按写法拼出一份内容。台词的先后固定，因为换先后有单独的规则。 */
+/** 按写法拼出一份内容。 */
 function build(choice: Choice, confirmed: Confirmed): ComparedSegment {
   const pick = (key: string) => choice[key] ?? 0;
   const cast = PEOPLE.filter((name) => pick(`${name}出场`) === 1);
   if (pick('reversed')) cast.reverse();
   const speech = new Map<string, LineSpeechState>();
-  const lines = LINES.filter((id) => pick(`${id}有`) === 1).map((id): LineSnapshot => {
-    const text = TEXTS[pick(`${id}文字`)] ?? '';
-    const voice = VOICES[pick(`${id}音色`)] ?? '';
-    const take = takeOf(id, pick(`${id}配音`));
-    const usable =
-      (take.text === text && take.voice === voice) || confirmed.has(confirmationOf(choice, id));
-    speech.set(id, {
-      voice,
-      take: { jobId: take.jobId, voice: take.voice, durationMs: 1500, usable },
+  const lines = [...(ORDERS[pick('order')] ?? '')]
+    .filter((id) => pick(`${id}有`) === 1)
+    .map((id): LineSnapshot => {
+      const text = TEXTS[pick(`${id}文字`)] ?? '';
+      const voice = VOICES[pick(`${id}音色`)] ?? '';
+      const take = takeOf(id, pick(`${id}配音`));
+      const usable =
+        (take.text === text && take.voice === voice) || confirmed.has(confirmationOf(choice, id));
+      speech.set(id, {
+        voice,
+        take: { jobId: take.jobId, voice: take.voice, durationMs: take.durationMs, usable },
+      });
+      return {
+        ...line(PEOPLE[pick(`${id}说话人`)] ?? '', text),
+        id,
+        tone: ['', '哽咽'][pick(`${id}语气`)] ?? '',
+        offscreen: pick(`${id}画外`) === 1,
+        speech: usable ? { jobId: take.jobId, mediaId: take.jobId } : null,
+      };
     });
-    return {
-      ...line(PEOPLE[pick(`${id}说话人`)] ?? '', text),
-      id,
-      tone: ['', '哽咽'][pick(`${id}语气`)] ?? '',
-      offscreen: pick(`${id}画外`) === 1,
-      speech: usable ? { jobId: take.jobId, mediaId: take.jobId } : null,
-    };
-  });
   const looks = new Map<string, Origin>();
   const order = pick('reversed') ? [...PEOPLE].reverse() : PEOPLE;
   const characters = order.flatMap((name): CharacterSnapshot[] => {
@@ -164,7 +172,7 @@ function promptOf(choice: Choice): string {
   return prepare(build({ ...choice, reversed: 0 }, all).segment).request.prompt;
 }
 const takesOf = ({ speech }: ComparedSegment) =>
-  JSON.stringify([...speech].map(([id, { take }]) => [id, take?.jobId]));
+  JSON.stringify([...speech].map(([id, { take }]) => [id, take?.jobId]).sort());
 /** 每个造型和地点：定稿的图没变，或者实际发送的没变，都算图没变。 */
 function sameImages(one: ComparedSegment, other: ComparedSegment): boolean {
   const imagesOf = ({ segment: { location, characters }, imageIds }: ComparedSegment) =>
@@ -189,6 +197,17 @@ const keyOf = (changes: readonly DetectedChange[]) =>
   JSON.stringify(changes.map((one) => [one.key, one.value]).sort());
 const withoutOrder = (choice: Choice) => JSON.stringify({ ...choice, reversed: 0 });
 
+interface Accepted {
+  choice: Choice;
+  changes: DetectedChange[];
+  at: ComparedSegment;
+  prompt: string;
+}
+/** 要比几十万次，所以失败时才拼说明。 */
+function check(ok: boolean, problem: string, where: () => string) {
+  if (!ok) expect.fail(`${problem}：${where()}`);
+}
+
 test('随便怎么改、按什么顺序确认：内容变了一定提示，只确认配音或换出场先后一定不提示', () => {
   const random = randomFrom(20261228);
   const keys = Object.keys(OPTIONS);
@@ -198,7 +217,8 @@ test('随便怎么改、按什么顺序确认：内容变了一定提示，只�
     const before = generatedFrom(original);
     const choice = { ...original };
     const confirmed = new Set(LINES.map((id) => confirmationOf(choice, id)));
-    const acceptances: { choice: Choice; changes: DetectedChange[]; at: ComparedSegment }[] = [];
+    const acceptances: Accepted[] = [];
+    const originalPrompt = promptOf(original);
     for (let step = 0; step < 60; step += 1) {
       if (random(4) === 0) {
         const id = LINES[random(LINES.length)] ?? '';
@@ -210,38 +230,52 @@ test('随便怎么改、按什么顺序确认：内容变了一定提示，只�
       const now = build(choice, confirmed);
       const changes = compareSegments(before, now);
       const usable = [...now.speech.values()].every(({ take }) => take?.usable);
+      const prompt = promptOf(choice);
       const isSame =
-        promptOf(choice) === promptOf(original) &&
-        takesOf(now) === takesOf(before) &&
-        sameImages(before, now);
+        prompt === originalPrompt && takesOf(now) === takesOf(before) && sameImages(before, now);
       // 和生成时比。配音都能用时，有没有提示和内容有没有变完全一致。
-      if (!isSame) expect(changes, JSON.stringify(choice)).not.toEqual([]);
+      const where = () => JSON.stringify([original, choice]);
+      check(isSame || changes.length > 0, '内容变了却没有提示', where);
       // 配音过期、还没有确认时，也要提示：重新生成时声音还没有定。
-      if (!usable) expect(changes, JSON.stringify(choice)).not.toEqual([]);
-      if (isSame && usable) expect(changes, JSON.stringify(choice)).toEqual([]);
+      check(usable || changes.length > 0, '配音没有确认却没有提示', where);
+      check(!(isSame && usable) || changes.length === 0, '没有变却提示了', where);
 
       for (const accepted of acceptances) {
         const settled = withoutSettled(accepted.changes, changes, before, now);
         const matches = keyOf(settled) === keyOf(changes);
-        const where = JSON.stringify([original, accepted.choice, choice]);
-        if (withoutOrder(accepted.choice) === withoutOrder(choice)) {
-          if (changes.length > 0) expect(matches, where).toBe(true);
+        const whereAccepted = () => JSON.stringify([original, accepted.choice, choice]);
+        // 说明里写的，确认时和现在一定不一样，不能写着“新外套 → 新外套”。
+        for (const change of changesSince(settled, changes)) {
+          // 两句同时互换说话人和先后，拼出来的文字可能恰好一样。
+          if (change.what.includes('先后')) continue;
+          const images = [change.beforeImages, change.afterImages].map((ids) => ids?.join());
+          const isDifferent = change.after !== change.before || images[1] !== images[0];
+          check(isDifferent, `说明的前后一样：${change.what}`, whereAccepted);
+        }
+        // 换先后之后，第一次发送了重新定稿时换上的图，这张图还没有人看过，要提示。
+        const isNewlySent = changes.some(
+          ({ key }) => key.endsWith('.images') && !accepted.changes.some((one) => one.key === key),
+        );
+        if (withoutOrder(accepted.choice) === withoutOrder(choice) && !isNewlySent) {
+          check(matches || changes.length === 0, '没有变却重新提示了', whereAccepted);
           seen.onlyConfirmed += 1;
         }
         if (matches) {
-          expect(promptOf(choice), where).toBe(promptOf(accepted.choice));
-          expect(takesOf(now), where).toBe(takesOf(accepted.at));
-          expect(sameImages(accepted.at, now), where).toBe(true);
+          const isStillSame =
+            prompt === accepted.prompt &&
+            takesOf(now) === takesOf(accepted.at) &&
+            sameImages(accepted.at, now);
+          check(isStillSame, '确认之后又变了，却没有重新提示', whereAccepted);
           seen.stillAccepted += 1;
         } else {
           seen.promptedAgain += 1;
         }
       }
       if (changes.length > 0 && random(3) === 0) {
-        acceptances.push({ choice: { ...choice }, changes, at: now });
+        acceptances.push({ choice: { ...choice }, changes, at: now, prompt });
       }
     }
   }
   // 三种情况都真的出现过很多次。
   expect(Math.min(...Object.values(seen)), JSON.stringify(seen)).toBeGreaterThan(300);
-});
+}, 60_000);
