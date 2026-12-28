@@ -126,6 +126,43 @@ test('调整镜头顺序和删除后，编号不变；没写完的内容还在',
   await expect(page.getByRole('heading', { name: '镜头 4' })).toBeVisible();
 });
 
+test('新建一集或一场写到一半时，离开前先确认，不同意就不离开也不新建', async ({ page }) => {
+  await signIn(page);
+  await createScene(page, '离开确认');
+  const episode = page.url();
+  let accept = false;
+  const asked: string[] = [];
+  page.on('dialog', async (dialog) => {
+    asked.push(dialog.message());
+    await (accept ? dialog.accept() : dialog.dismiss());
+  });
+  const draft = page.locator('form').filter({ hasText: '新建一场' }).getByLabel('时间和光线');
+  await draft.fill('写到一半');
+  await addShot(page);
+  await expect.poll(() => asked.length).toBe(1);
+  await expect(page).toHaveURL(episode);
+  await expect(draft).toHaveValue('写到一半');
+  await expect(page.getByText('还没有镜头')).toBeVisible();
+
+  accept = true;
+  await addShot(page);
+  await expect(page.getByRole('heading', { name: '镜头 1' })).toBeVisible();
+  // 只问一次。
+  expect(asked).toHaveLength(2);
+
+  await page.goto(episode);
+  await page.getByRole('link', { name: '← 离开确认：集和镜头' }).click();
+  accept = false;
+  await page.getByLabel('标题（可以不填）').fill('写到一半');
+  await page.getByRole('link', { name: '角色和地点' }).click();
+  await expect.poll(() => asked.length).toBe(3);
+  await expect(page.getByLabel('标题（可以不填）')).toHaveValue('写到一半');
+  // 建好以后离开，不用再确认。
+  await page.getByRole('button', { name: '新建' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('写到一半');
+  expect(asked).toHaveLength(3);
+});
+
 test('新建镜头没收到回答，再点一次不会多建', async ({ page }) => {
   await signIn(page);
   await createScene(page, '镜头重试');

@@ -20,6 +20,7 @@ import { LoadedView } from '../LoadedView.tsx';
 import { OrderActions } from '../OrderActions.tsx';
 import { RefreshProblem } from '../RefreshProblem.tsx';
 import { SaveSection } from '../SaveSection.tsx';
+import { confirmLeave, discardUnsaved, useUnsaved } from '../unsaved.ts';
 import { useCreate } from '../useCreate.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
@@ -148,8 +149,12 @@ function SceneSection({
   const total = scene.shots.reduce((sum, shot) => sum + shot.durationMs, 0);
 
   async function addShot() {
+    // 建好后会离开这一页，所以先确认，不要建好了才问。
+    if (!confirmLeave()) return;
     const shot = await create({});
-    if (shot) await navigate(`/shots/${shot.id}`);
+    if (!shot) return;
+    discardUnsaved();
+    await navigate(`/shots/${shot.id}`);
   }
   return (
     <section className="block" aria-label={label}>
@@ -340,6 +345,7 @@ function NewScene({
 }) {
   const [form, setForm] = useState<SceneForm>({ locationId: '', time: '' });
   const { create, busy, problem, earlier } = useCreate<Scene>(`${url}/scenes`);
+  useUnsaved(form.locationId !== '' || form.time.trim() !== '');
 
   async function submit(event: FormEvent) {
     event.preventDefault();
