@@ -290,7 +290,7 @@ export interface AcceptedChangesTable {
   created_at: CreatedAt;
 }
 
-/** 已经收到、还没有保存好的结果。content 和 media_id 只有一个。 */
+/** 已经收到、还没有保存好的结果。content 是原始内容，media_id 是没有通过检查的文件，至少有一个。 */
 export interface ReceivedResultsTable {
   job_id: Fixed<string>;
   work_id: Fixed<string>;
