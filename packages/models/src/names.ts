@@ -7,6 +7,8 @@ interface Place {
   where: string;
   /** 来自定稿，改了要重新定稿才生效。 */
   approved: boolean;
+  /** 角色的定稿里写的是他当时的称呼。这个称呼后来给了别人，在这里也仍然指他。 */
+  nameThen: NameEntry | null;
 }
 
 /**
@@ -17,9 +19,14 @@ export function mapTexts(
   segment: SegmentSnapshot,
   change: (text: string, place: Place) => string,
 ): SegmentSnapshot {
-  const map = (text: string, where: string, approved = false) => {
+  const map = (
+    text: string,
+    where: string,
+    approved = false,
+    nameThen: NameEntry | null = null,
+  ) => {
     const clean = text.replace(/\s+/g, ' ').trim();
-    return clean && change(clean, { where, approved });
+    return clean && change(clean, { where, approved, nameThen });
   };
   const { location } = segment;
   return {
@@ -31,14 +38,21 @@ export function mapTexts(
       ...location,
       description: map(location.description, `地点“${location.name}”的描述`, true),
     },
-    characters: segment.characters.map(({ look, ...character }) => ({
-      ...character,
-      look: look && {
-        ...look,
-        appearance: map(look.appearance, `角色“${character.name}”的关键外貌`, true),
-        description: map(look.description, `造型“${character.name}·${look.name}”的描述`, true),
-      },
-    })),
+    characters: segment.characters.map(({ look, ...character }) => {
+      if (!look) return { ...character, look };
+      const { characterId, name } = character;
+      const { characterName } = look;
+      const nameThen = characterName ? { name: characterName, characterId, current: true } : null;
+      const { appearance, description } = look;
+      return {
+        ...character,
+        look: {
+          ...look,
+          appearance: map(appearance, `角色“${name}”的关键外貌`, true, nameThen),
+          description: map(description, `造型“${name}·${look.name}”的描述`, true, nameThen),
+        },
+      };
+    }),
     shots: segment.shots.map((shot) => ({
       ...shot,
       ...Object.fromEntries(
@@ -62,16 +76,23 @@ export interface Mention {
   name: string;
   /** 指谁。分不清时为 null。 */
   characterId: string | null;
+  /** 可能指的全部角色。 */
+  owners: string[];
   /** 分不清时，可能是哪几个名字。 */
   candidates: string[];
+  /** 涉及现在的称呼或别名。false 表示只是用过的旧名。 */
+  current: boolean;
 }
+
+/** 比较名字时，连续的空白当作一个空格。 */
+const normalize = (name: string) => name.replace(/\s+/g, ' ');
 
 /**
  * 找出文字里的全部角色名。认作品里所有角色，不只是出场的，长的优先，
  * 所以“小雨点”不会被当成“小雨”加一个“点”。替换和检查都用它，两边不会各认各的。
  */
 export function findNames(text: string, entries: readonly NameEntry[]): Mention[] {
-  const names = [...new Set(entries.map(({ name }) => name.replace(/\s+/g, ' ')))].sort(
+  const names = [...new Set(entries.map(({ name }) => normalize(name)))].sort(
     (a, b) => b.length - a.length,
   );
   const mentions: Mention[] = [];
@@ -82,25 +103,30 @@ export function findNames(text: string, entries: readonly NameEntry[]): Mention[
       from += 1;
       continue;
     }
-    // 另一个名字从中间开始、伸到后面，例如“小雨点头”里的“小雨”和“雨点”，不能猜。连在一起的都算上。
     let end = from + name.length;
     const candidates = [name];
+    const first = ownersOf(text.slice(from, end), entries).owners;
+    const owners = new Set(first);
+    // 另一个名字从中间开始、伸到后面，例如“小雨点头”里的“小雨”和“雨点”，不能猜。连在一起的都算上。
+    // 两个都是同一个人的名字时，指的是谁没有疑问，不用算。
     for (let start = from + 1; start < end; start += 1) {
       for (const other of names) {
         if (start + other.length <= end || !isNameAt(text, other, start)) continue;
+        const others = ownersOf(text.slice(start, start + other.length), entries).owners;
+        if (owners.size === 1 && others.length === 1 && owners.has(others[0] ?? '')) continue;
         candidates.push(other);
+        for (const one of others) owners.add(one);
         end = start + other.length;
       }
     }
-    const written = text.slice(from, end);
-    // 交叉时，连起来的字不是任何人的名字，结果就是认不出来。
-    const owners = ownersOf(written, entries);
     mentions.push({
       start: from,
       end,
-      name: written,
-      characterId: owners.length === 1 ? (owners[0] ?? null) : null,
+      name: text.slice(from, end),
+      characterId: candidates.length === 1 && first.length === 1 ? (first[0] ?? null) : null,
+      owners: [...owners],
       candidates,
+      current: candidates.some((one) => ownersOf(one, entries).current),
     });
     from = end;
   }
@@ -119,15 +145,22 @@ function isNameAt(text: string, name: string, start: number): boolean {
   );
 }
 
-/** 现在的名字优先于用过的旧名；还分不清时，大小写完全一样的优先。 */
-function ownersOf(written: string, entries: readonly NameEntry[]): string[] {
+/** 写着这个名字的是谁。现在的名字优先于用过的旧名；还分不清时，大小写完全一样的优先。 */
+function ownersOf(
+  written: string,
+  entries: readonly NameEntry[],
+): { owners: string[]; current: boolean } {
   const same = entries.filter(
-    ({ name }) => name.replace(/\s+/g, ' ').toLowerCase() === written.toLowerCase(),
+    ({ name }) => normalize(name).toLowerCase() === written.toLowerCase(),
   );
   const current = same.filter((entry) => entry.current);
   const preferred = current.length > 0 ? current : same;
-  const exact = preferred.filter(({ name }) => name.replace(/\s+/g, ' ') === written);
-  return [...new Set((exact.length > 0 ? exact : preferred).map((entry) => entry.characterId))];
+  const exact = preferred.filter(({ name }) => normalize(name) === written);
+  const chosen = exact.length > 0 ? exact : preferred;
+  return {
+    owners: [...new Set(chosen.map((entry) => entry.characterId))],
+    current: current.length > 0,
+  };
 }
 
 /** 每个出场或说话的角色在提示词里的身份。 */
@@ -137,42 +170,123 @@ export function identitiesOf(segment: SegmentSnapshot): Map<string, string> {
   );
 }
 
-/** 把用户填写的文字里的角色名换成身份。没有出场的、分不清的保持原样，列为问题。 */
+/**
+ * 把用户填写的文字里的角色名换成身份，换不了的保持原样：
+ * - problems 要先解决：提到了没出场的角色，或者分不清是谁。
+ * - notes 只提醒：旧名和一个字的名字很可能只是普通词语，拦下来会让人没法写。
+ */
 export function hideNames(segment: SegmentSnapshot): {
   segment: SegmentSnapshot;
   replacements: NameReplacement[];
   problems: string[];
+  notes: string[];
 } {
   const identities = identitiesOf(segment);
   const replacements = new Map<string, NameReplacement>();
   const problems = new Set<string>();
+  const doubts = new Map<string, { places: Set<string>; approved: boolean; advice: string }>();
+  const describe = nameDescriber(segment);
 
-  const hidden = mapTexts(segment, (text, { where, approved }) => {
+  const hidden = mapTexts(segment, (text, { where, approved, nameThen }) => {
+    const entries = nameThen
+      ? [nameThen, ...segment.names.filter(({ name }) => name !== nameThen.name)]
+      : segment.names;
     let result = '';
     let from = 0;
-    for (const mention of findNames(text, segment.names)) {
-      const { start, end, name, characterId, candidates } = mention;
+    for (const mention of findNames(text, entries)) {
+      const { start, end, name, characterId, owners, current } = mention;
       const identity = characterId && identities.get(characterId);
       const { sentence, at } = sentenceAt(text, start);
+      const ordinary = [...name].length === 1 && !owners.some((one) => identities.has(one));
       if (identity) {
         record(replacements, { name, identity }, { where, sentence }, start - at);
-      } else {
+      } else if (current && !ordinary) {
         const place = `：${sentence.replace(/[。！？!?]$/, '')}。`;
         const again = approved ? '，改完要重新定稿' : '';
-        problems.add(
-          characterId
-            ? `${where}提到了没有出场的角色“${name}”${place}请加进出场角色，或改写这一处${again}`
-            : candidates.length > 1
-              ? `${where}里分不清是${candidates.map((one) => `“${one}”`).join('还是')}${place}请换个写法${again}`
-              : `${where}里的“${name}”是几个角色用过的名字，分不清是谁${place}请改用现在的名字${again}`,
-        );
+        problems.add(`${where}${describe.problem(mention, place)}${again}`);
+      } else {
+        const { reason, advice } = describe.doubt(mention);
+        const doubt = doubts.get(reason) ?? { places: new Set(), approved: false, advice };
+        doubts.set(reason, doubt);
+        doubt.places.add(`${where}“${sentence}”`);
+        doubt.approved ||= approved;
       }
       result += text.slice(from, start) + (identity || name);
       from = end;
     }
     return result + text.slice(from);
   });
-  return { segment: hidden, replacements: [...replacements.values()], problems: [...problems] };
+  const notes = [...doubts].map(
+    ([reason, { places, approved, advice }]) =>
+      `${reason}，没有替换：${[...places].join('、')}。${advice}；如果只是普通词语，不用改${approved ? '。定稿里的文字改完要重新定稿' : ''}`,
+  );
+  return {
+    segment: hidden,
+    replacements: [...replacements.values()],
+    problems: [...problems],
+    notes,
+  };
+}
+
+/** 把一处名字是谁的、该怎么改写成文字。 */
+function nameDescriber({ names, characters }: SegmentSnapshot) {
+  const nameOf = (id: string) =>
+    names.find((entry) => entry.characterId === id && entry.current && !entry.alias)?.name ??
+    characters.find(({ characterId }) => characterId === id)?.name ??
+    '';
+  const isAlias = (written: string, owner: string) =>
+    !names.some((entry) => entry.characterId === owner && !entry.alias && isSame(entry, written)) &&
+    names.some((entry) => entry.characterId === owner && entry.alias && isSame(entry, written));
+  const isSame = ({ name }: NameEntry, written: string) =>
+    normalize(name).toLowerCase() === written.toLowerCase();
+  /** 交叉的几个名字各是谁的。固定称呼不用说明。 */
+  const choices = (candidates: string[]) =>
+    candidates
+      .map((one) => {
+        const { owners, current } = ownersOf(one, names);
+        const people = owners.map(nameOf).join('、');
+        if (!current) return `“${one}”（${people}用过的名字）`;
+        return owners.some((owner) => isAlias(one, owner))
+          ? `“${one}”（${people}的别名）`
+          : `“${one}”`;
+      })
+      .join('还是');
+
+  return {
+    problem({ name, characterId, owners, candidates }: Mention, place: string): string {
+      if (candidates.length > 1) return `里分不清是${choices(candidates)}${place}请换个写法`;
+      if (!characterId) {
+        const people = owners.map((one) => `“${nameOf(one)}”`).join('还是');
+        return `里的“${name}”分不清是${people}${place}请改成和称呼完全一样的写法`;
+      }
+      const who = isAlias(name, characterId)
+        ? `“${nameOf(characterId)}”（别名“${name}”）`
+        : `“${name}”`;
+      return `提到了没有出场的角色${who}${place}请加进出场角色，或改写这一处`;
+    },
+
+    doubt({ name, characterId, owners, candidates, current }: Mention) {
+      if (candidates.length > 1) {
+        return {
+          reason: `“${name}”分不清是${choices(candidates)}`,
+          advice: '如果指的是其中一个，请换个写法',
+        };
+      }
+      const people = owners.map(nameOf);
+      if (!characterId) {
+        return {
+          reason: `“${name}”是${people.join('和')}${current ? '' : '都用过'}的名字，分不清是谁`,
+          advice: '如果指的是其中一个，请改用现在的名字',
+        };
+      }
+      const who = people[0] ?? '';
+      const what = isAlias(name, characterId) ? '别名' : '称呼';
+      return {
+        reason: `“${name}”是${current ? `角色“${who}”的${what}` : `${who}用过的名字`}，但${who}没有出场`,
+        advice: `如果指的是${who}，请加进出场角色`,
+      };
+    },
+  };
 }
 
 function record(

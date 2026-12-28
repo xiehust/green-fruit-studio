@@ -121,7 +121,11 @@ async function readSegmentSnapshot(
     characters.push({
       characterId,
       name: nameOf(characterId),
-      look: { ...approved, appearance: reference.approved[0]?.characterAppearance ?? '' },
+      look: {
+        ...approved,
+        appearance: reference.approved[0]?.characterAppearance ?? '',
+        characterName: reference.approved[0]?.characterName ?? nameOf(characterId),
+      },
     });
   }
   const speakers = new Set(shots.flatMap((shot) => shot.lines.map((line) => line.characterId)));
@@ -182,11 +186,11 @@ async function readSegmentSnapshot(
   };
 }
 
-/** 作品里全部角色现在的称呼，以及历次定稿时用过的旧名：镜头里可能还写着旧名。 */
+/** 作品里全部角色现在的称呼和别名，以及历次定稿时用过的旧名：镜头里可能还写着旧名。 */
 async function readNames(db: Kysely<Database>, workId: string): Promise<NameEntry[]> {
   const current = await db
     .selectFrom('characters')
-    .select(['id', 'name'])
+    .select(['id', 'name', 'aliases'])
     .where('work_id', '=', workId)
     .orderBy('id')
     .execute();
@@ -200,10 +204,14 @@ async function readNames(db: Kysely<Database>, workId: string): Promise<NameEntr
     .orderBy('approved.character_name')
     .execute();
   const old = approved.flatMap(({ character_id, character_name }) => {
-    const isOld = current.some(({ id, name }) => id === character_id && name !== character_name);
-    return isOld && character_name
-      ? [{ name: character_name, characterId: character_id, current: false }]
-      : [];
+    if (!character_name) return [];
+    const owner = current.find(({ id }) => id === character_id);
+    const isOld = owner && ![owner.name, ...owner.aliases].includes(character_name);
+    return isOld ? [{ name: character_name, characterId: character_id, current: false }] : [];
   });
-  return [...current.map(({ id, name }) => ({ name, characterId: id, current: true })), ...old];
+  const names = current.flatMap(({ id, name, aliases }) => [
+    { name, characterId: id, current: true },
+    ...aliases.map((alias) => ({ name: alias, characterId: id, current: true, alias: true })),
+  ]);
+  return [...names, ...old];
 }

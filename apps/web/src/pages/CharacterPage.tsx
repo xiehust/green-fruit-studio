@@ -1,4 +1,4 @@
-import type { Character, Voice } from '@green-fruit/shared';
+import { ALIAS_SEPARATORS, type Character, type Voice } from '@green-fruit/shared';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { ReferenceState } from '../ApprovalBadge.tsx';
@@ -6,9 +6,9 @@ import { api } from '../api.ts';
 import { ItemActions } from '../ItemActions.tsx';
 import { LoadedView } from '../LoadedView.tsx';
 import { SaveSection } from '../SaveSection.tsx';
-import { SettingFields, type SettingForm } from '../SettingFields.tsx';
+import { SettingFields, type SettingForm, ShortNameHint } from '../SettingFields.tsx';
 import { useLoad } from '../useLoad.ts';
-import { useVersionedForm } from '../useVersionedForm.ts';
+import { sameContent, useVersionedForm } from '../useVersionedForm.ts';
 
 export function CharacterPage() {
   const { id = '' } = useParams();
@@ -26,6 +26,8 @@ export function CharacterPage() {
 }
 
 interface CharacterForm extends SettingForm {
+  /** 几个别名写在一起，用顿号隔开。 */
+  aliases: string;
   /** 空字符串表示暂不选。 */
   voiceId: string;
 }
@@ -33,18 +35,30 @@ interface CharacterForm extends SettingForm {
 const toForm = (character: Character): CharacterForm => ({
   name: character.name,
   description: character.appearance,
+  aliases: character.aliases.join('、'),
   voiceId: character.voiceId ?? '',
 });
+
+/** 拆开写在一起的别名，去掉空的和重复的。 */
+const splitAliases = (text: string) => [
+  ...new Set(
+    text
+      .split(new RegExp(ALIAS_SEPARATORS, 'g'))
+      .map((alias) => alias.trim())
+      .filter((alias) => alias !== ''),
+  ),
+];
 
 /** 只提交改过的字段。 */
 function toChanges(form: CharacterForm, saved: Character) {
   const next = {
     name: form.name.trim(),
+    aliases: splitAliases(form.aliases),
     appearance: form.description.trim(),
     voiceId: form.voiceId || null,
   };
   const changed = Object.entries(next).filter(
-    ([field, value]) => value !== saved[field as keyof Character],
+    ([field, value]) => !sameContent(value, saved[field as keyof Character]),
   );
   return { changes: Object.fromEntries(changed) };
 }
@@ -111,7 +125,17 @@ function CharacterEditor({ loaded, voices }: { loaded: Character; voices: Voice[
           form={form}
           onChange={(fields) => edit({ ...form, ...fields })}
         />
-        <p className="muted">修改称呼或外貌后，这个角色的造型需要重新定稿。</p>
+        <p className="muted">修改称呼或外貌后，这个角色的造型需要重新定稿。改别名和音色不用。</p>
+        <label>
+          别名（可以不填，几个之间用顿号隔开）
+          <input
+            value={form.aliases}
+            onChange={(event) => edit({ ...form, aliases: event.target.value })}
+            placeholder="例如林小雨的别名：小雨、小林"
+          />
+        </label>
+        <ShortNameHint names={splitAliases(form.aliases)} />
+        <p className="muted">写镜头时，别名和称呼一样会认成这个角色。</p>
         <label>
           音色
           <select
@@ -139,6 +163,7 @@ function CharacterEditor({ loaded, voices }: { loaded: Character; voices: Voice[
           editor={editor}
           describe={(character) => [
             { label: '固定称呼', value: character.name },
+            { label: '别名', value: character.aliases.join('、') },
             { label: '关键外貌描述', value: character.appearance },
             { label: '音色', value: voiceName(character.voiceId) },
           ]}

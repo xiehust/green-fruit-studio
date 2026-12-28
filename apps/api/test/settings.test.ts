@@ -70,6 +70,86 @@ test('名称在同一范围内不能重复，不同范围可以', async () => {
   await me.newLook(second.id, '西装');
 });
 
+test('别名和别的角色的称呼、别名都不能重复，提示撞上了谁的哪一个；不同作品可以', async () => {
+  const [work, other] = [await me.newWork(), await me.newWork()];
+  const rain = await me.newCharacter(work.id, '林小雨');
+  const calm = await me.newCharacter(work.id, '陆沉');
+  const save = (id: string, version: number, changes: object) =>
+    me.send('PATCH', `/api/characters/${id}`, { body: change(version, changes) });
+  expect((await save(rain.id, 1, { aliases: ['小雨', '小林'] })).json()).toMatchObject({
+    aliases: ['小雨', '小林'],
+    version: 2,
+  });
+
+  const newOne = { requestId: crypto.randomUUID(), name: '小雨', appearance: '' };
+  const attempts = [
+    [await save(calm.id, 1, { aliases: ['阿沉', '小雨'] }), '“小雨”已经是角色“林小雨”的别名'],
+    [await save(calm.id, 1, { aliases: ['林小雨'] }), '“林小雨”已经是角色“林小雨”的称呼'],
+    [await save(calm.id, 1, { name: '小林' }), '“小林”已经是角色“林小雨”的别名'],
+    [await save(rain.id, 2, { aliases: ['陆沉'] }), '“陆沉”已经是角色“陆沉”的称呼'],
+    [
+      await me.send('POST', `/api/works/${work.id}/characters`, { body: newOne }),
+      '“小雨”已经是角色“林小雨”的别名',
+    ],
+  ] as const;
+  for (const [response, reason] of attempts) {
+    expect([response.statusCode, response.json().error]).toEqual([409, 'name_taken']);
+    expect(response.json().message).toContain(reason);
+  }
+  // 失败的修改没有留下一半。
+  expect((await me.overview(work.id)).characters).toMatchObject([
+    { name: '林小雨', aliases: ['小雨', '小林'], version: 2 },
+    { name: '陆沉', aliases: [], version: 1 },
+  ]);
+
+  await me.newCharacter(other.id, '小雨');
+  // 不再用的别名可以给别人；自己的别名可以改成称呼。
+  expect((await save(rain.id, 2, { aliases: ['小雨'] })).statusCode).toBe(200);
+  expect((await save(calm.id, 1, { aliases: ['小林'] })).statusCode).toBe(200);
+  expect((await save(rain.id, 3, { name: '小雨' })).json()).toMatchObject({ name: '小雨' });
+  await me.send('DELETE', `/api/characters/${rain.id}`);
+  await me.newCharacter(work.id, '小雨');
+});
+
+test('两人同时把同一个别名给不同的角色，只有一个成功', async () => {
+  const work = await me.newWork();
+  for (const alias of ['甲', '乙', '丙', '丁']) {
+    const pair = [
+      await me.newCharacter(work.id, `${alias}一`),
+      await me.newCharacter(work.id, `${alias}二`),
+    ];
+    const responses = await Promise.all(
+      pair.map(({ id }) =>
+        me.send('PATCH', `/api/characters/${id}`, { body: change(1, { aliases: [alias] }) }),
+      ),
+    );
+    expect(responses.map((response) => response.statusCode).sort()).toEqual([200, 409]);
+  }
+});
+
+test('改别名不影响定稿', async () => {
+  const character = await me.newCharacter((await me.newWork()).id);
+  const look = await me.approve(await me.readyLook(character.id));
+  await me.send('PATCH', `/api/characters/${character.id}`, {
+    body: change(1, { aliases: ['小栀'] }),
+  });
+  expect(await me.read(look)).toMatchObject({ status: 'approved', approved: look.approved });
+});
+
+test.each([
+  ['空的', ['']],
+  ['重复', ['小雨', ' 小雨 ']],
+  ['含有分隔符', ['小雨、小林']],
+  ['太多', Array.from({ length: 11 }, (_, index) => `别名${index}`)],
+  ['太长', ['长'.repeat(51)]],
+])('拒绝无效的别名：%s', async (_name, aliases) => {
+  const character = await me.newCharacter((await me.newWork()).id);
+  const response = await me.send('PATCH', `/api/characters/${character.id}`, {
+    body: change(1, { aliases }),
+  });
+  expect([response.statusCode, response.json().error]).toEqual([400, 'invalid_input']);
+});
+
 test('同一个请求编号只建一个，同时重试也一样', async () => {
   const work = await me.newWork();
   const character = await me.newCharacter(work.id);

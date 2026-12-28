@@ -84,7 +84,7 @@ test('图片超过 9 张时先少带侧面，并说明少了哪些；每个人�
   const { request, problems, notes } = prepare(
     segment({
       characters: [person('阿栀'), person('陆沉'), person('林晚')],
-      shots: [shot(1, { cast: ['阿栀', '陆沉', '林晚'] })],
+      shots: [shot(1, { cast: ['阿栀', '陆沉', '林晚'], action: '阿栀、陆沉和林晚并排站着' })],
     }),
   );
   expect(problems).toEqual([]);
@@ -187,10 +187,42 @@ test.each<[string, SegmentSnapshot, string]>([
   [
     '用户自己写了素材编号',
     segment({ shots: [shot(1, { action: '参考 @图片9 的姿势' })] }),
-    '图片编号和实际发送的对不上',
+    '镜头 1 的动作里写了“@图片9”：参考 @图片9 的姿势。素材编号由系统填写，这一次没有这个编号，请删掉',
   ],
 ])('有问题时不能提交，并说明原因：%s', (_name, input, reason) => {
   expect(prepare(input).problems.join('\n')).toContain(reason);
+});
+
+test('时长不对、又装不下台词时，只给一个够用的时长', () => {
+  const problemsOf = (...shots: { durationMs: number; needs: number }[]) =>
+    prepare(
+      segment({
+        characters: [person('阿栀')],
+        shots: shots.map(({ durationMs, needs }, index) =>
+          shot(index + 1, {
+            durationMs,
+            cast: ['阿栀'],
+            // 开口前和说完后另外要留 0.5 秒。
+            lines: [line('阿栀', `第 ${index + 1} 句`, { durationMs: needs - 500 })],
+          }),
+        ),
+      }),
+    ).problems;
+  expect(problemsOf({ durationMs: 4500, needs: 8200 })).toEqual([
+    '镜头 1 的台词要 8.2 秒才说得完，镜头只有 4.5 秒。请把时长改成 9，或减少台词',
+  ]);
+  expect(problemsOf({ durationMs: 2000, needs: 2600 })).toEqual([
+    '镜头 1 的台词要 2.6 秒才说得完，镜头只有 2 秒。请把时长改成 4，或减少台词',
+  ]);
+  // 几个带小数的时长加起来正好是整数。
+  expect(
+    problemsOf(...[1100, 2200, 1700].map((durationMs) => ({ durationMs, needs: 1000 }))),
+  ).toEqual([]);
+  // 照第一条改好镜头 1，合起来仍不是整数秒，所以第二条按改好之后算。
+  expect(problemsOf({ durationMs: 2000, needs: 6100 }, { durationMs: 2500, needs: 1000 })).toEqual([
+    'MiniMax H3 只能生成 4 到 15 的整数秒，镜头 1、2 合起来现在是 4.5 秒。请把总时长改成 10',
+    '镜头 1 的台词要 6.1 秒才说得完，镜头只有 2 秒。请把时长改成 7，或减少台词',
+  ]);
 });
 
 test('台词刚好装得下时没有问题', () => {

@@ -143,6 +143,27 @@ test('看过报价之后内容变了就不提交，要看过新的报价', async
   expect((await me.shotJobs(shot.id)).jobs).toEqual([]);
 });
 
+test('看过报价之后只改了别名：提示词没变就照常提交，变了就要重新看', async () => {
+  const { shot, character } = await me.newReadyShot();
+  const submitWith = (fingerprint: string | undefined) =>
+    me.send('POST', `/api/segments/${shot.segment.id}/videos`, {
+      body: { requestId: crypto.randomUUID(), fingerprint },
+    });
+  const alias = (version: number, aliases: string[]) =>
+    me.send('PATCH', `/api/characters/${character.id}`, { body: change(version, { aliases }) });
+  const { quote } = await me.preview(shot);
+  expect((await alias(2, ['小栀'])).statusCode).toBe(200);
+  expect((await submitWith(quote?.fingerprint)).statusCode).toBe(201);
+
+  await me.saveShot(shot, { action: '栀子抬头' });
+  const before = await me.preview(shot);
+  await alias(3, ['小栀', '栀子']);
+  const after = await me.preview(shot);
+  expect(after.request?.prompt).not.toBe(before.request?.prompt);
+  expect((await submitWith(before.quote?.fingerprint)).json().error).toBe('quote_changed');
+  expect((await submitWith(after.quote?.fingerprint)).statusCode).toBe(201);
+});
+
 test('不能生成时不提交，并说明缺什么', async () => {
   const { shot, character } = await me.newReadyShot({ texts: ['好。'] });
   const video = await me.trySubmitVideo(shot);

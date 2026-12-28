@@ -57,7 +57,9 @@ export async function quoteVideo(db: Kysely<Database>, segmentId: string): Promi
   };
   const cents = VIDEO_MODEL.cents({ seconds: durationSeconds, images: imageIds.length });
   const ready = prepared.problems.length === 0;
-  const fingerprint = fingerprintOf([VIDEO_MODEL.model, simulated, input, cents]);
+  // 称呼和别名只影响提示词，提示词已经算在里面。只改了别名、提示词没有变时，报价仍然有效。
+  const { names, ...content } = snapshot;
+  const fingerprint = fingerprintOf([VIDEO_MODEL.model, simulated, content, input.request, cents]);
   return {
     workId,
     job: ready ? { input, shot, cents } : null,

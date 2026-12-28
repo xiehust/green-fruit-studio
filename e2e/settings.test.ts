@@ -143,3 +143,38 @@ test('选音色；没定稿的地点可以删除，有定稿的只能停用', as
   await page.getByRole('button', { name: '恢复使用' }).click();
   await expect(page.getByRole('heading', { level: 1 })).not.toContainText('已停用');
 });
+
+test('给角色加别名：几种分隔符都行，和别人重复时说明是谁；一个字的称呼提醒但能保存', async ({
+  page,
+}) => {
+  await signIn(page);
+  await createWork(page, '别名');
+  await page.getByRole('link', { name: '角色和地点' }).click();
+  await createItem(page, '新建角色', '林小雨', '');
+  const rain = page.url();
+  const alias = page.getByLabel('别名');
+  await alias.fill('小雨， 小林、小雨');
+  await save(page);
+  await expect(page.getByRole('status')).toHaveText('已保存');
+  await expect(alias).toHaveValue('小雨、小林');
+  await expect(page.getByText('有未保存的修改')).toBeHidden();
+  await page.reload();
+  await expect(alias).toHaveValue('小雨、小林');
+
+  await page.getByRole('link', { name: '← 别名' }).click();
+  await page.getByRole('link', { name: '新建角色' }).click();
+  await page.getByLabel('固定称呼').fill('小林');
+  await page.getByRole('button', { name: '新建' }).click();
+  await expect(page.getByRole('alert')).toContainText('“小林”已经是角色“林小雨”的别名');
+  await expect(page.getByText('只有一个字')).toBeHidden();
+  await page.getByLabel('固定称呼').fill('明');
+  await expect(page.getByText('“明”只有一个字')).toBeVisible();
+  await page.getByRole('button', { name: '新建' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('明');
+
+  await page.goto(rain);
+  await alias.fill('小雨、雨');
+  await expect(page.getByText('“雨”只有一个字')).toBeVisible();
+  await save(page);
+  await expect(page.getByRole('status')).toHaveText('已保存');
+});
