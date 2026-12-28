@@ -22,6 +22,9 @@ export function createPool(config: pg.PoolConfig, onIdleError: (error: Error) =>
   const pool = new pg.Pool({ connectionTimeoutMillis: 10_000, ...config });
   // 空闲连接断开时 pg 会发出 error 事件，没有监听会让整个进程退出。连接池会自动重建连接。
   pool.on('error', onIdleError);
+  // 正在使用的连接断开时，错误会发给连接自己，没有监听也会让整个进程退出。正在执行的查询会收到
+  // 同样的错误，由调用的地方处理，所以这里不用再报告。
+  pool.on('connect', (client) => client.on('error', () => {}));
   return pool;
 }
 

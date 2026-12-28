@@ -12,9 +12,9 @@ export const JOB_KIND_LABELS: Record<JobKind, string> = { video: '视频', speec
  *
  *   queued → submitting → submitted → downloading → succeeded
  *
- * - 配音一次请求就有结果，从 submitting 直接到 succeeded。
+ * - 配音一次请求就有结果，从 submitting 直接到 downloading，也就是保存。
  * - submitting 途中断开，不知道厂商有没有收到，就是 unknown，由人决定。
- * - downloading 之前已经按实际用量结算，下载失败不退费，只重试下载。
+ * - downloading 之前已经按实际用量结算，下载或保存失败不退费，只重试这一步。
  */
 export const JOB_STATUSES = [
   'queued',
@@ -39,6 +39,12 @@ export const JOB_STATUS_LABELS: Record<JobStatus, string> = {
   failed: '失败',
   cancelled: '已取消',
 };
+/** 配音没有下载，结果已经收到，只是保存。 */
+export function jobStatusLabel({ kind, status }: { kind: JobKind; status: JobStatus }): string {
+  if (kind === 'speech' && status === 'downloading') return '保存中';
+  if (kind === 'speech' && status === 'download_failed') return '保存失败';
+  return JOB_STATUS_LABELS[status];
+}
 /** 后台还会继续处理，界面要接着刷新。 */
 export const ACTIVE_STATUSES: readonly JobStatus[] = [
   'queued',
@@ -62,6 +68,7 @@ export const SCENARIOS = [
   'link_expired',
   'slow_download',
   'download_broken',
+  'download_truncated',
 ] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 export const SCENARIO_LABELS: Record<Scenario, string> = {
@@ -74,6 +81,7 @@ export const SCENARIO_LABELS: Record<Scenario, string> = {
   link_expired: '结果链接过期一次',
   slow_download: '下载很慢',
   download_broken: '第一次下载不下来，要手动重试',
+  download_truncated: '第一次只下载到一半',
 };
 /** 配音没有查询和下载，只有这几种。 */
 export const SPEECH_SCENARIOS: readonly Scenario[] = [
@@ -263,6 +271,8 @@ export interface ShotJobs {
   jobs: Job[];
   spending: SpendingByMode;
   budget: Budget;
+  /** 有没有后台任务进程在工作。没有的话，排队的任务不会开始。 */
+  workerRunning: boolean;
 }
 
 /** 选用一个候选，或者取消。replaces 是看到的当前选用，对不上说明刚被别处改过。 */
@@ -318,6 +328,7 @@ export interface WorkJobs {
   work: { id: string; name: string };
   budget: Budget;
   jobs: Job[];
+  workerRunning: boolean;
 }
 
 export const spentCents = ({ reservedCents, settledCents }: Spending) =>

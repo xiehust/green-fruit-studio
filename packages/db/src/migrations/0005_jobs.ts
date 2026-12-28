@@ -73,7 +73,8 @@ export async function up(db: Kysely<unknown>): Promise<void> {
           else cost_state in ('settled', 'released')
         end
       ),
-      check (status not in ('submitted', 'downloading', 'download_failed')
+      -- 视频要靠编号查询和下载。配音没有编号，结果直接存在 received_results 里。
+      check (kind <> 'video' or status not in ('submitted', 'downloading', 'download_failed')
         or provider_job_id is not null),
       foreign key (work_id, segment_id) references segments (work_id, id)
         on delete set null (segment_id),
@@ -83,10 +84,12 @@ export async function up(db: Kysely<unknown>): Promise<void> {
   await sql`create index jobs_shot on jobs (shot_id)`.execute(db);
   await sql`create index jobs_segment on jobs (segment_id)`.execute(db);
   await sql`create index jobs_line on jobs (line_id)`.execute(db);
-  // 一句台词同时只能有一次还没有结果的配音，避免两个页面各点一次就花两份钱。
+  // 一句台词同时只能有一次还没有结束的配音，避免两个页面各点一次就花两份钱。
+  // 已经付了钱、还没保存好的也算。
   await sql`
     create unique index jobs_one_pending_speech_per_line on jobs (line_id)
-      where kind = 'speech' and status in ('queued', 'submitting', 'unknown')`.execute(db);
+      where kind = 'speech' and status in
+        ('queued', 'submitting', 'unknown', 'downloading', 'download_failed')`.execute(db);
   await sql`
     create index jobs_unfinished on jobs (next_attempt_at)
       where status in ('queued', 'submitting', 'submitted', 'downloading')`.execute(db);
@@ -119,6 +122,20 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       foreign key (work_id, media_id) references media_files (work_id, id)
     )`.execute(db);
   await sql`create index job_files_media on job_files (media_id)`.execute(db);
+
+  // 已经付了钱、还没有保存好的结果，先原样留在这里，保存成功后删掉。没有编号、不能再向厂商取的，
+  // 内容直接存进数据库；能重新下载的，留下没有通过检查的那个文件，media_id 是它的存储名。
+  await sql`
+    create table received_results (
+      job_id uuid primary key,
+      work_id uuid not null,
+      content bytea,
+      media_id uuid,
+      problem text not null default '',
+      created_at timestamptz not null default now(),
+      check ((content is null) <> (media_id is null)),
+      foreign key (work_id, job_id) references jobs (work_id, id)
+    )`.execute(db);
 
   // 任务不能删除。提交时的内容和报价、经过的步骤、用过的文件，写入后都不能改。
   await sql`

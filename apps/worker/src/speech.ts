@@ -1,13 +1,17 @@
 import { transitions } from '@green-fruit/jobs';
-import { inspectAudioVideo } from '@green-fruit/media';
 import { RejectedError, SPEECH_MODEL, type SpeechInput } from '@green-fruit/models';
 import { type Context, type JobRow, messageOf, persist } from './context.ts';
+import { findReceived, saveResult } from './results.ts';
 
-/** 合成一句配音。一次请求就有结果，没有编号，所以途中断开就是状态不明。 */
-export async function synthesize({ db, media, speech }: Context, job: JobRow): Promise<void> {
+/**
+ * 合成一句配音。一次请求就有结果，没有编号，所以途中断开就是状态不明，拿到的结果也只有这一份：
+ * 先结算并原样存进数据库，再写文件和检查。以后的图片接口也没有编号，照这样写。
+ */
+export async function synthesize(context: Context, job: JobRow): Promise<void> {
+  const { db, speech } = context;
   if (!(await transitions.startSubmitting(db, job.id))) return;
   const { text, voiceId, scenario } = job.input as SpeechInput;
-  let result: { audio: Uint8Array; characters: number };
+  let result: Awaited<ReturnType<typeof speech.synthesize>>;
   try {
     result = await speech.synthesize({ jobId: job.id, text, voiceId, scenario });
   } catch (error) {
@@ -20,15 +24,26 @@ export async function synthesize({ db, media, speech }: Context, job: JobRow): P
     return;
   }
 
-  const cents = SPEECH_MODEL.cents(result.characters);
-  const mediaId = crypto.randomUUID();
-  try {
-    await media.write(mediaId, result.audio);
-    const info = await inspectAudioVideo(media.localPath(mediaId));
-    const file = { ...info, mediaId, byteSize: result.audio.byteLength };
-    await persist(`任务 ${job.id} 的配音`, () => transitions.saveSpeech(db, job.id, file, cents));
-  } catch (error) {
-    const reason = `配音没有保存下来：${messageOf(error)}`;
-    await persist(`任务 ${job.id} 的费用`, () => transitions.loseResult(db, job.id, reason, cents));
-  }
+  // 厂商没有给用量时按提交的文字算，计费规则是公开的，不能因此丢掉结果。
+  const characters = result.characters > 0 ? result.characters : SPEECH_MODEL.characters(text);
+  const received = await persist(`任务 ${job.id} 的配音`, () =>
+    transitions.receiveResult(db, job.id, result.audio, SPEECH_MODEL.cents(characters)),
+  );
+  if (!received) return;
+  await saveResult(
+    context,
+    { ...job, attempts: 0 },
+    {
+      open: async () => ({ content: result.audio, bytes: null }),
+      expectedMs: result.durationMs,
+      stored: true,
+    },
+  );
+}
+
+/** 上次没有保存好的配音，用数据库里留着的内容接着保存。 */
+export async function resumeSpeech(context: Context, job: JobRow): Promise<void> {
+  const received = await findReceived(context, job);
+  if (received) return saveResult(context, job, received);
+  await transitions.failDownload(context.db, job.id, '收到的内容找不到了');
 }

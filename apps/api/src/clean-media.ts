@@ -60,7 +60,16 @@ export async function cleanMedia(
   }
 
   const records = await db.selectFrom('media_files').select('id').execute();
-  const known = new Set([...records, ...candidates].map(({ id }) => id));
+  // 没有通过检查、先留下的文件，对应的结果可能已经取不回来了。
+  const received = await db
+    .selectFrom('received_results')
+    .select('media_id')
+    .where('media_id', 'is not', null)
+    .execute();
+  const known = new Set([
+    ...[...records, ...candidates].map(({ id }) => id),
+    ...received.map(({ media_id }) => media_id),
+  ]);
   const withoutRecord = files.filter((id) => !known.has(id));
   if (remove) for (const id of withoutRecord) await media.remove(id);
   return { unused, withoutRecord: withoutRecord.length };

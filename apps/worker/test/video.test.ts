@@ -27,7 +27,7 @@ test.each<[Scenario, string]>([
   expect([await received(), await received('speech')]).toEqual([1, 2]);
 });
 
-test.each<Scenario>(['query_errors', 'link_expired', 'slow_download'])(
+test.each<Scenario>(['query_errors', 'link_expired', 'slow_download', 'download_truncated'])(
   '%s：最后成功，只提交一次，费用只算一次',
   async (scenario) => {
     const { shot } = await context.me.newReadyShot();

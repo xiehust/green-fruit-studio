@@ -28,7 +28,7 @@ export function WorkJobsPage() {
 
 function Jobs({ loaded, url }: { loaded: WorkJobs; url: string }) {
   const { latest, refresh, problem } = useLatest(loaded, url);
-  const { work, budget, jobs } = latest;
+  const { work, budget, jobs, workerRunning } = latest;
   usePolling(
     jobs.some((job) => ACTIVE_STATUSES.includes(job.status)),
     refresh,
@@ -48,7 +48,13 @@ function Jobs({ loaded, url }: { loaded: WorkJobs; url: string }) {
         <section className="card wide block" aria-label="等你处理">
           <h2>等你处理（{waiting.length}）</h2>
           {waiting.map((job) => (
-            <JobCard key={job.id} job={job} showShot onChanged={refresh} />
+            <JobCard
+              key={job.id}
+              job={job}
+              workerRunning={workerRunning}
+              showShot
+              onChanged={refresh}
+            />
           ))}
         </section>
       )}
@@ -58,7 +64,13 @@ function Jobs({ loaded, url }: { loaded: WorkJobs; url: string }) {
           <p className="muted">还没有生成过。在镜头页面生成配音和视频后，会显示在这里。</p>
         )}
         {rest.map((job) => (
-          <JobCard key={job.id} job={job} showShot onChanged={refresh} />
+          <JobCard
+            key={job.id}
+            job={job}
+            workerRunning={workerRunning}
+            showShot
+            onChanged={refresh}
+          />
         ))}
       </section>
     </>

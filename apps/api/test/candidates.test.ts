@@ -682,6 +682,24 @@ test('没有选用时，自动用最新的、没有过期的，不一定是最�
   expect(await speech()).toMatchObject({ currentId: original, take: expect.anything() });
 });
 
+test('选用了一次之后，别的页面重做过，没刷新的页面不会再花一次钱', async () => {
+  const { shot } = await newDialogue();
+  const [line] = (await me.shotJobs(shot.id)).lines;
+  await me.send('POST', `/api/lines/${line?.lineId}/selection`, {
+    body: { jobId: line?.takes[0]?.jobId, replaces: null },
+  });
+  const redo = () =>
+    me.send('POST', `/api/shots/${shot.id}/speech`, {
+      body: {
+        requestId: crypto.randomUUID(),
+        lines: [{ lineId: line?.lineId, fingerprint: line?.fingerprint }],
+      },
+    });
+  expect((await redo()).statusCode).toBe(201);
+  await completeJobs(studio);
+  expect((await redo()).json().error).toBe('quote_changed');
+});
+
 test('选用的配音过期时仍然是它，不会悄悄换成别的', async () => {
   const { shot, character } = await newDialogue();
   const lineId = shot.lines[0]?.id ?? '';

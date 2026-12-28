@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -139,4 +139,28 @@ test('写到一半来源断开时报错，不留下残片', async () => {
   }
   await expect(media.write(id, content())).rejects.toThrow('连接断开');
   expect(await media.read(id)).toBeNull();
+});
+
+test('只有一部分的文件都查得出来，哪怕开头写的时长是完整的', async () => {
+  await runFfmpeg(
+    [
+      ...['-f', 'lavfi', '-i', 'testsrc=s=320x240:d=6', '-f', 'lavfi', '-i', 'sine=d=6'],
+      ...['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart'],
+    ],
+    at('whole.mp4'),
+  );
+  await tone('whole.wav', 6);
+  await tone('whole.mp3', 6);
+  for (const name of ['whole.mp4', 'whole.wav', 'whole.mp3']) {
+    const info = await inspectAudioVideo(at(name), 6000);
+    expect(Math.abs(info.durationMs - 6000), name).toBeLessThan(100);
+    const bytes = await readFile(at(name));
+    for (const part of [0.9, 0.5, 0.2]) {
+      await writeFile(at(`part-${name}`), bytes.subarray(0, bytes.length * part));
+      await expect(inspectAudioVideo(at(`part-${name}`), 6000), `${name} ${part}`).rejects.toThrow(
+        UnsuitableMediaError,
+      );
+    }
+    await expect(inspectAudioVideo(at(name), 9000), name).rejects.toThrow('厂商说的是 9 秒');
+  }
 });

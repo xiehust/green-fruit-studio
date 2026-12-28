@@ -114,7 +114,7 @@ export async function quoteSpeech(db: Kysely<Database>, shot: Shot): Promise<Spe
       'in',
       lines.map(({ id }) => id),
     )
-    .where('status', 'in', ['queued', 'submitting', 'unknown'])
+    .where('status', 'in', ['queued', 'submitting', 'unknown', 'downloading', 'download_failed'])
     .execute();
 
   return lines.map(({ id, text, name, voiceId, characterId }) => {
@@ -145,6 +145,9 @@ export async function quoteSpeech(db: Kysely<Database>, shot: Shot): Promise<Spe
         text,
         voiceId,
         cents,
+        // 看到的时候最新的是哪一次。别的页面刚配好时，旧页面不会再花一次钱。不能看“现在用的”，
+        // 因为选用之后再重做，用的还是原来那次。
+        candidates[0]?.jobId ?? null,
       ]),
       job:
         voiceId && !problem

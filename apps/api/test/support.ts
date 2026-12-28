@@ -253,9 +253,13 @@ export function settingsClient(client: Client) {
   };
 }
 
+/** 媒体目录里的文件，不包括临时目录。 */
+export const mediaFiles = async (studio: Studio) =>
+  (await readdir(studio.mediaDirectory)).filter((name) => name !== '.tmp');
+
 /** 有记录的文件必须都在磁盘上，而且大小一致。返回记录和文件的数量。 */
 export async function expectRecordsHaveFiles(studio: Studio) {
-  const files = new Set(await readdir(studio.mediaDirectory));
+  const files = new Set(await mediaFiles(studio));
   const records = await studio.db.selectFrom('media_files').select(['id', 'byte_size']).execute();
   for (const record of records) {
     expect(files).toContain(record.id);
@@ -286,12 +290,13 @@ export async function completeJobs({ db, media }: Studio) {
     if (kind === 'speech') {
       const durationMs = estimateSpeechMs((input as { text: string }).text);
       const audio = { contentType: 'audio/wav', durationMs, width: null, height: null } as const;
-      await transitions.saveSpeech(db, id, { ...file, ...audio }, cents);
+      await transitions.receiveResult(db, id, bytes, cents);
+      await transitions.saveResult(db, id, { ...file, ...audio });
       continue;
     }
     const video = { contentType: 'video/mp4', durationMs: 5000, width: 768, height: 1366 } as const;
     await transitions.saveProviderJobId(db, id, `test-${id}`);
     await transitions.startDownloading(db, id, cents);
-    await transitions.saveDownloaded(db, id, { ...file, ...video });
+    await transitions.saveResult(db, id, { ...file, ...video });
   }
 }

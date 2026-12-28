@@ -123,13 +123,26 @@ export type VideoStatus =
   | { status: 'succeeded'; resultUrl: string; usage: VideoUsage }
   | { status: 'failed'; reason: string };
 
+/** 是哪个模型、是不是模拟的。只处理为它提交的任务，免得模拟的任务发给真实的厂商。 */
+export interface VendorIdentity {
+  model: string;
+  simulated: boolean;
+}
+
+/** 下载到的内容。 */
+export interface Download {
+  content: Readable;
+  /** 厂商说的文件大小，例如 Content-Length。没有说时为 null。 */
+  bytes: number | null;
+}
+
 /**
  * 和厂商通信，只有后台任务进程使用。每个方法自己规定最多等多久，到时间就抛出错误。
  * submit 不能从外面中断，因为中断了也不知道厂商有没有收到。submit 的错误要分清：
  * - RejectedError：厂商明确拒绝，确定没有生成、没有扣费。
  * - 其他任何错误，包括超时和断线：不知道有没有收到。
  */
-export interface VideoVendor {
+export interface VideoVendor extends VendorIdentity {
   /** 隔多久查询一次。 */
   pollIntervalMs: number;
   submit(submission: VideoSubmission): Promise<{ providerJobId: string }>;
@@ -137,7 +150,7 @@ export interface VideoVendor {
   /** 只能取消还在排队的。不能取消时抛出 RejectedError。 */
   cancel(providerJobId: string, signal: AbortSignal): Promise<void>;
   /** 链接过期时抛出 LinkExpiredError，重新查询能拿到新的。 */
-  download(resultUrl: string, signal: AbortSignal): Promise<Readable>;
+  download(resultUrl: string, signal: AbortSignal): Promise<Download>;
 }
 
 /** 厂商明确拒绝，确定没有执行。message 可以直接显示。 */

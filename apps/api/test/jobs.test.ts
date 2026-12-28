@@ -1,7 +1,7 @@
 import type { Job, Shot } from '@green-fruit/shared';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
-import { change, settingsClient } from './support.ts';
+import { change, completeJobs, settingsClient } from './support.ts';
 
 /** 只测提交、预算和取消，不启动后台进程，所以任务都停在排队中。 */
 let studio: Studio;
@@ -162,6 +162,22 @@ test('看过报价之后只改了别名：提示词没变就照常提交，变�
   expect(after.request?.prompt).not.toBe(before.request?.prompt);
   expect((await submitWith(before.quote?.fingerprint)).json().error).toBe('quote_changed');
   expect((await submitWith(after.quote?.fingerprint)).statusCode).toBe(201);
+});
+
+test('别的页面刚配好音，没刷新的页面不会再花一次钱', async () => {
+  const { shot } = await me.newReadyShot({ texts: ['好。'] });
+  const { lines } = await me.shotJobs(shot.id);
+  await me.speak(shot.id);
+  await completeJobs(studio);
+  const stale = await me.send('POST', `/api/shots/${shot.id}/speech`, {
+    body: {
+      requestId: crypto.randomUUID(),
+      lines: lines.map(({ lineId, fingerprint }) => ({ lineId, fingerprint })),
+    },
+  });
+  expect([stale.statusCode, stale.json().error]).toEqual([409, 'quote_changed']);
+  // 看到已经有配音、仍然要重做的，照常可以。
+  await me.speak(shot.id);
 });
 
 test('不能生成时不提交，并说明缺什么', async () => {

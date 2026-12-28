@@ -1,5 +1,5 @@
 import { constants } from 'node:fs';
-import { access, mkdir, open, readdir, rm, stat } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, open, readdir, rm, stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
@@ -21,6 +21,10 @@ export interface MediaStore {
   /** 给 FFmpeg 用的本地路径，只能读。 */
   localPath(id: string): string;
   remove(id: string): Promise<void>;
+  /** 新建一个临时目录，用完由调用的人删除。放在媒体目录里，不占系统的临时空间。 */
+  createTemporary(): Promise<string>;
+  /** 删除这个时间之前留下的临时目录，都是进程被强行结束时没来得及删的。 */
+  clearTemporary(before: Date): Promise<void>;
   /** 列出这个时间之前写入的文件。 */
   listOlderThan(time: Date): Promise<string[]>;
 }
@@ -50,6 +54,8 @@ export async function createDiskMediaStore(directory: string): Promise<MediaStor
   await mkdir(root, { recursive: true, mode: 0o700 });
   await access(root, constants.R_OK | constants.W_OK | constants.X_OK);
 
+  /** 文件名不是编号，所以不会和媒体文件混在一起。 */
+  const temporary = join(root, '.tmp');
   const pathOf = (id: string) => {
     if (!ID.test(id)) throw new Error('媒体文件的编号必须是小写的 uuid');
     return join(root, id);
@@ -93,6 +99,20 @@ export async function createDiskMediaStore(directory: string): Promise<MediaStor
     },
 
     localPath: pathOf,
+
+    async createTemporary() {
+      await mkdir(temporary, { recursive: true, mode: 0o700 });
+      return mkdtemp(join(temporary, 'work-'));
+    },
+
+    async clearTemporary(before) {
+      const names = await readdir(temporary).catch(() => []);
+      for (const name of names) {
+        const path = join(temporary, name);
+        const info = await stat(path).catch(() => null);
+        if (info && info.mtime < before) await rm(path, { recursive: true, force: true });
+      }
+    },
 
     remove: (id) => rm(pathOf(id), { force: true }),
 

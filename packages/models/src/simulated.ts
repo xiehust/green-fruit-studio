@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -71,6 +70,8 @@ export function createSimulatedVideoVendor({ db, media, stepMs }: SimulatedOptio
     scenario === 'long_queue' ? stepMs * LONG_QUEUE_STEPS : stepMs;
 
   return {
+    model: VIDEO_MODEL.model,
+    simulated: true,
     pollIntervalMs: Math.min(2000, stepMs),
 
     async submit({ scenario, files, ...request }) {
@@ -160,15 +161,24 @@ export function createSimulatedVideoVendor({ db, media, stepMs }: SimulatedOptio
       if (request.scenario === 'download_broken' && downloads <= BROKEN_DOWNLOADS) {
         throw new Error('模拟厂商的下载地址连不上');
       }
-      const slow = request.scenario === 'slow_download' ? stepMs : 0;
-      return Readable.from(renderVideo(request.payload, media, slow, signal));
+      const slowMs = request.scenario === 'slow_download' ? stepMs : 0;
+      // 断开时没有报错，也没有说总大小，只有检查内容才能发现。
+      const truncated = request.scenario === 'download_truncated' && downloads === 1;
+      const { path, size, remove } = await renderVideo(request.payload, media, signal);
+      const end = truncated ? Math.floor(size * 0.45) : size - 1;
+      return {
+        content: Readable.from(readFileSlowly(path, end, slowMs, remove, signal)),
+        bytes: truncated ? null : size,
+      };
     },
   };
 }
 
 /** 模拟的配音：真实时长、能听到声音，但只是起伏的单音，不是说话。 */
-export function createSimulatedSpeechVendor({ db, stepMs }: SimulatedOptions): SpeechVendor {
+export function createSimulatedSpeechVendor({ db, media, stepMs }: SimulatedOptions): SpeechVendor {
   return {
+    model: SPEECH_MODEL.model,
+    simulated: true,
     async synthesize({ jobId, text, voiceId, scenario }) {
       const id = `sim-${randomUUID()}`;
       const payload = { jobId, text, voiceId };
@@ -180,8 +190,9 @@ export function createSimulatedSpeechVendor({ db, stepMs }: SimulatedOptions): S
         throw new RejectedError('内容审核不通过：输入涉敏（1026）');
       }
       return {
-        audio: await renderSpeech(text, voiceId),
+        audio: await renderSpeech(text, voiceId, media),
         characters: SPEECH_MODEL.characters(text),
+        durationMs: estimateSpeechMs(text),
       };
     },
   };
@@ -232,12 +243,11 @@ async function neverAnswer(stepMs: number): Promise<never> {
 }
 
 /** 深色背景上放第一张参考图和“模拟画面”的字样，底部有进度块，声音就是送来的整段配音。 */
-async function* renderVideo(
+async function renderVideo(
   { jobId, durationSeconds, aspectRatio, images, audio }: VideoPayload,
   media: MediaStore,
-  slowMs: number,
   signal: AbortSignal,
-): AsyncGenerator<Buffer> {
+): Promise<{ path: string; size: number; remove: () => Promise<void> }> {
   const { width, height } = SIZES[aspectRatio];
   const local = (id: string) => ['-protocol_whitelist', 'file', '-i', media.localPath(id)];
   const picture = images[0];
@@ -267,7 +277,8 @@ async function* renderVideo(
     '[scene][label]overlay=(W-w)/2:H*0.06[labelled]',
     `[labelled][1:v]overlay=x='(W-w)*t/${durationSeconds}':y=H-40,format=yuv420p[out]`,
   ];
-  const directory = await mkdtemp(join(tmpdir(), 'green-fruit-simulated-'));
+  const directory = await media.createTemporary();
+  const remove = () => rm(directory, { recursive: true, force: true });
   try {
     const path = join(directory, 'video.mp4');
     await runFfmpeg(
@@ -280,20 +291,35 @@ async function* renderVideo(
       path,
       signal,
     );
-    for await (const chunk of createReadStream(path, { highWaterMark: 32 * 1024 })) {
+    return { path, size: (await stat(path)).size, remove };
+  } catch (error) {
+    await remove();
+    throw error;
+  }
+}
+
+async function* readFileSlowly(
+  path: string,
+  end: number,
+  slowMs: number,
+  remove: () => Promise<void>,
+  signal: AbortSignal,
+): AsyncGenerator<Buffer> {
+  try {
+    for await (const chunk of createReadStream(path, { end, highWaterMark: 32 * 1024 })) {
       yield chunk as Buffer;
       if (slowMs > 0) await sleep(slowMs, undefined, { signal });
     }
   } finally {
-    await rm(directory, { recursive: true, force: true });
+    await remove();
   }
 }
 
-async function renderSpeech(text: string, voiceId: string): Promise<Buffer> {
+async function renderSpeech(text: string, voiceId: string, media: MediaStore): Promise<Buffer> {
   // 每个音色一个音高，听得出是谁。
   const pitch = 140 + ([...voiceId].reduce((sum, one) => sum + one.charCodeAt(0), 0) % 12) * 22;
   const duration = estimateSpeechMs(text) / 1000;
-  const directory = await mkdtemp(join(tmpdir(), 'green-fruit-simulated-'));
+  const directory = await media.createTemporary();
   try {
     const path = join(directory, 'speech.wav');
     await runFfmpeg(

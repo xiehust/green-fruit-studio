@@ -1,6 +1,5 @@
 import { createReadStream } from 'node:fs';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fitImage, inspectAudioVideo, inspectImage, mixSpeech } from '@green-fruit/media';
 import {
@@ -102,7 +101,7 @@ async function mixDialogue({ db, media, signal }: Context, job: JobRow): Promise
       if (!speech) throw new Error(`这句台词没有配音：${text}`);
       return { path: media.localPath(speech.mediaId), startMs };
     });
-  const directory = await mkdtemp(join(tmpdir(), 'green-fruit-mix-'));
+  const directory = await media.createTemporary();
   try {
     const path = join(directory, 'dialogue.wav');
     await mixSpeech(clips, request.durationSeconds * 1000, path, signal);

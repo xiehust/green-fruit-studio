@@ -1,10 +1,9 @@
-import { readdir } from 'node:fs/promises';
 import type { Job, JobStatus } from '@green-fruit/shared';
 import type pg from 'pg';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { startWorker, type Worker, waitForJob } from '../../../test/support/worker.ts';
-import { expectRecordsHaveFiles, settingsClient } from '../../api/test/support.ts';
+import { expectRecordsHaveFiles, mediaFiles, settingsClient } from '../../api/test/support.ts';
 
 /**
  * 在各个时刻强行结束后台进程，再启动，确认不重复提交、不丢结果、账目正确。
@@ -158,12 +157,12 @@ test('查询途中中断：重启后接着查，不重新提交', async () => {
 test('下载到一半时中断：费用已结算，重启后重新下载，残片不会当成结果', async () => {
   const { shot } = await me.newReadyShot();
   await restart({ stepMs: 1000 });
-  const before = (await readdir(studio.mediaDirectory)).length;
+  const before = (await mediaFiles(studio)).length;
   const job = await me.submitVideo(shot, 'slow_download');
   await wait(job, 'downloading');
   // 文件已经开始写，但还没有写完，也没有记录。
   await expect
-    .poll(async () => (await readdir(studio.mediaDirectory)).length, { timeout: 10_000 })
+    .poll(async () => (await mediaFiles(studio)).length, { timeout: 10_000 })
     .toBeGreaterThan(before);
   await crash();
   const interrupted = await me.readJob(job.id);
@@ -252,4 +251,50 @@ test('收到 SIGTERM 时等已经发出的提交有了结果再退出，不会�
   expect(await worker?.stop()).toEqual([0, null]);
   worker = null;
   expect((await me.readJob(job.id)).status).toBe('succeeded');
+});
+
+test('配音已经付费、文件还没保存好时中断：重启后用留下的内容接着保存，不重新合成', async () => {
+  const { shot } = await me.newReadyShot({ texts: ['你好。'] });
+  const release = await lockTable('media_files', 'share');
+  await restart();
+  const [job] = (await me.speak(shot.id)).jobs as [Job];
+  await blocked('media_files');
+  expect(await me.readJob(job.id)).toMatchObject({
+    status: 'downloading',
+    costCents: 1,
+    costState: 'settled',
+  });
+  await crash();
+  await release();
+  await restart();
+  const done = await wait(job, 'succeeded');
+  expect(done.costCents).toBe(1);
+  expect(await requests()).toHaveLength(1);
+  expect(await studio.db.selectFrom('received_results').selectAll().execute()).toEqual([]);
+});
+
+test('忙的时候数据库连接反复断开：后台进程不退出，任务都正常完成，只提交一次', async () => {
+  const { shot } = await me.newReadyShot({ texts: ['一。', '二。', '三。'] });
+  const { shot: silent } = await me.newReadyShot();
+  await restart({ stepMs: 500 });
+  const speeches = (await me.speak(shot.id)).jobs;
+  const video = await me.submitVideo(silent);
+  const disconnect = () =>
+    studio.pool.query(
+      `select pg_terminate_backend(pid) from pg_stat_activity
+       where datname = current_database() and pid <> pg_backend_pid()`,
+    );
+  for (let count = 0; count < 15; count += 1) {
+    await disconnect().catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  for (const job of [...speeches, video]) {
+    const latest = await me.readJob(job.id);
+    // 断开时如果正在记“提交中”，会变成状态不明，那时还没有联系厂商。其余都要完成。
+    if (latest.status !== 'unknown') await wait(job, 'succeeded');
+  }
+  expect(worker?.output()).not.toContain('Unhandled');
+  expect((await requests()).length).toBeLessThanOrEqual(4);
+  expect(await worker?.stop()).toEqual([0, null]);
+  worker = null;
 });
