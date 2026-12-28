@@ -52,7 +52,12 @@ services:
     image: green-fruit-studio
     restart: unless-stopped
     command: ["node", "apps/worker/src/main.ts"]
-    environment: *postgres-env
+    environment:
+      <<: *postgres-env
+      SIMULATED_STEP_MS: ${SIMULATED_STEP_MS:-}
+    volumes: ["media:/data/media"]
+    # 停止时等已经发给厂商的请求有了结果。强行结束的话，那个任务会变成“状态不明”。
+    stop_grace_period: 3m
     depends_on:
       migrate: { condition: service_completed_successfully }
 
