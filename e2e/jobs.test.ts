@@ -218,3 +218,55 @@ test('删除有生成记录的镜头后，记录和花费仍在作品的生成�
   await expect(page.getByRole('article').locator('video')).toHaveJSProperty('videoWidth', 768);
   await expect(page.getByText('已花 2.50 元')).toBeVisible();
 });
+
+test('视频通不过检查：看过后确认能用，照常完成；先问清楚，不同意就不处理', async ({ page }) => {
+  await openReadyShot(page, { name: '确认能用' });
+  await scenario(page, '内容完整，但通不过检查');
+  await generate(page).click();
+  const job = records(page).getByRole('article', { name: '视频' });
+  await expect(job.locator('.badge')).toHaveText('下载失败', SLOW);
+  await expect(job).toContainText('厂商说有');
+  await expect(job).toContainText('请从头到尾看一遍');
+  await expectPlays(page, '视频');
+
+  let accept = false;
+  let question = '';
+  page.on('dialog', (dialog) => {
+    question = dialog.message();
+    return accept ? dialog.accept() : dialog.dismiss();
+  });
+  const usable = job.getByRole('button', { name: '确认能用，照常完成' });
+  await usable.click();
+  expect(question).toContain('花费 2.50 元（模拟，没有花钱）照记');
+  await expect(job.locator('.badge')).toHaveText('下载失败');
+  accept = true;
+  await usable.click();
+  await expect(job.locator('.badge')).toHaveText('完成');
+  await expectPlays(page, '视频');
+  await expect(job).toContainText('花费 2.50 元');
+  await job.getByText('经过的步骤').click();
+  await expect(job).toContainText(/由人播放后确认能用，照常完成（admin）/);
+});
+
+test('配音通不过检查：听过后结束，花费照记，这句台词可以重新生成', async ({ page }) => {
+  await openReadyShot(page, { name: '结束配音' });
+  await page.getByRole('button', { name: '加一句台词' }).click();
+  await page.getByLabel('台词原文').fill('你来了。');
+  await save(page);
+  await speechCard(page).getByLabel('模拟哪种情况').selectOption('内容完整，但通不过检查');
+  const speak = speechCard(page).getByRole('button', { name: /^生成 1 句配音/ });
+  await speak.click();
+  const first = records(page).getByRole('article', { name: '配音“你来了。”' }).last();
+  await expect(first.locator('.badge')).toHaveText('保存失败', SLOW);
+  await expect(first.locator('audio')).toHaveJSProperty('readyState', 4);
+  await expect(speak).toBeHidden();
+
+  page.on('dialog', (dialog) => dialog.accept());
+  await first.getByRole('button', { name: '不能用，结束这个任务' }).click();
+  await expect(first.locator('.badge')).toHaveText('失败');
+  await expect(first).toContainText('结果不能用，已经结束，花费照记');
+  await speechCard(page).getByLabel('模拟哪种情况').selectOption('成功');
+  await speak.click();
+  await expect(speechCard(page).locator('audio')).toBeVisible(SLOW);
+  await expect(records(page)).toContainText('一共花费 0.02 元');
+});

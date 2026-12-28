@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import {
   createDiskMediaStore,
+  describeAudioVideo,
   fitImage,
   inspectAudioVideo,
   mixSpeech,
@@ -163,4 +164,39 @@ test('只有一部分的文件都查得出来，哪怕开头写的时长是完�
     }
     await expect(inspectAudioVideo(at(name), 9000), name).rejects.toThrow('厂商说的是 9 秒');
   }
+});
+
+test('声音比画面短的视频能用；画面比声音短的不能', async () => {
+  const make = (name: string, picture: number, sound: number) =>
+    runFfmpeg(
+      [
+        ...['-f', 'lavfi', '-i', `testsrc=s=320x240:d=${picture}`],
+        ...['-f', 'lavfi', '-i', `sine=d=${sound}`, '-pix_fmt', 'yuv420p'],
+      ],
+      at(name),
+    );
+  await make('quiet-end.mp4', 4, 2);
+  await make('no-picture.mp4', 2, 4);
+  expect((await inspectAudioVideo(at('quiet-end.mp4'), 4000)).durationMs).toBe(4000);
+  await expect(inspectAudioVideo(at('no-picture.mp4'), 4000)).rejects.toThrow('能播放 2 秒');
+});
+
+test('没有通过检查的文件，说得出还能播放多久；打不开的没有', async () => {
+  // 一边生成一边传的 WAV，开头写不出总长，检查太严会拒绝，其实是完整的。
+  const { stdout } = await run('ffmpeg', ['-f', 'lavfi', '-i', 'sine=d=3', '-f', 'wav', '-'], {
+    encoding: 'buffer',
+  });
+  await writeFile(at('streamed.wav'), stdout);
+  await expect(inspectAudioVideo(at('streamed.wav'))).rejects.toThrow(UnsuitableMediaError);
+  expect(await describeAudioVideo(at('streamed.wav'))).toMatchObject({
+    contentType: 'audio/wav',
+    durationMs: 3000,
+  });
+  await tone('long.wav', 6);
+  const bytes = await readFile(at('long.wav'));
+  await writeFile(at('half.wav'), bytes.subarray(0, bytes.length / 2));
+  const half = await describeAudioVideo(at('half.wav'));
+  expect(Math.abs((half?.durationMs ?? 0) - 3000)).toBeLessThan(100);
+  await writeFile(at('page.wav'), '<html>');
+  expect(await describeAudioVideo(at('page.wav'))).toBeNull();
 });

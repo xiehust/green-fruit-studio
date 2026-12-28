@@ -10,6 +10,7 @@ import { findReceived, saveResult } from './results.ts';
 export async function synthesize(context: Context, job: JobRow): Promise<void> {
   const { db, speech } = context;
   if (!(await transitions.startSubmitting(db, job.id))) return;
+  const sent = { ...job, status: 'submitting' as const };
   const { text, voiceId, scenario } = job.input as SpeechInput;
   let result: Awaited<ReturnType<typeof speech.synthesize>>;
   try {
@@ -18,7 +19,7 @@ export async function synthesize(context: Context, job: JobRow): Promise<void> {
     const reason = messageOf(error);
     await persist(`任务 ${job.id} 的提交结果`, () =>
       error instanceof RejectedError
-        ? transitions.fail(db, job.id, reason)
+        ? transitions.fail(db, sent, reason)
         : transitions.markUnknown(db, job.id, reason),
     );
     return;
@@ -27,16 +28,21 @@ export async function synthesize(context: Context, job: JobRow): Promise<void> {
   // 厂商没有给用量时按提交的文字算，计费规则是公开的，不能因此丢掉结果。
   const characters = result.characters > 0 ? result.characters : SPEECH_MODEL.characters(text);
   const received = await persist(`任务 ${job.id} 的配音`, () =>
-    transitions.receiveResult(db, job.id, result.audio, SPEECH_MODEL.cents(characters)),
+    transitions.receiveResult(
+      db,
+      job.id,
+      result.audio,
+      SPEECH_MODEL.cents(characters),
+      result.durationMs,
+    ),
   );
   if (!received) return;
   await saveResult(
     context,
-    { ...job, attempts: 0 },
+    { ...job, status: 'downloading', attempts: 0 },
     {
       open: async () => ({ content: result.audio, bytes: null }),
       expectedMs: result.durationMs,
-      stored: true,
     },
   );
 }
@@ -45,5 +51,5 @@ export async function synthesize(context: Context, job: JobRow): Promise<void> {
 export async function resumeSpeech(context: Context, job: JobRow): Promise<void> {
   const received = await findReceived(context, job);
   if (received) return saveResult(context, job, received);
-  await transitions.failDownload(context.db, job.id, '收到的内容找不到了');
+  await transitions.failDownload(context.db, job, '收到的内容找不到了');
 }

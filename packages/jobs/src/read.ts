@@ -2,6 +2,7 @@ import type { Database } from '@green-fruit/db';
 import type { SpeechInput } from '@green-fruit/models';
 import type { Job, JobResult } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
+import type { ReceivedInfo } from './transitions.ts';
 
 /** 按条件读取任务，新的在前，附带全部步骤和结果。 */
 export async function readJobs(
@@ -38,6 +39,17 @@ export async function readJobs(
     .orderBy('event.id')
     .execute();
   const results = await readResults(db, ids);
+  const received = await db
+    .selectFrom('received_results')
+    .select(['job_id', 'media_id', 'info'])
+    .where('job_id', 'in', ids)
+    .execute();
+  const receivedOf = (id: string): JobResult | null => {
+    const row = received.find(({ job_id }) => job_id === id);
+    if (!row?.media_id || !row.info) return null;
+    const { contentType, durationMs } = row.info as ReceivedInfo;
+    return { mediaId: row.media_id, contentType, durationMs };
+  };
 
   return rows.map((row) => ({
     id: row.id,
@@ -59,6 +71,7 @@ export async function readJobs(
     createdAt: row.created_at.toISOString(),
     createdBy: row.username,
     result: results.get(row.id) ?? null,
+    received: receivedOf(row.id),
     events: events
       .filter((event) => event.job_id === row.id)
       .map((event) => ({

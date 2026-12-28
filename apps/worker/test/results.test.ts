@@ -1,8 +1,8 @@
-import { mkdir, utimes } from 'node:fs/promises';
+import { mkdir, readFile, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { transitions } from '@green-fruit/jobs';
-import { type MediaStore, StorageFullError } from '@green-fruit/media';
+import { type MediaStore, runFfmpeg, StorageFullError } from '@green-fruit/media';
 import type { SpeechVendor, VideoStatus, VideoVendor } from '@green-fruit/models';
 import {
   createSimulatedSpeechVendor,
@@ -229,9 +229,9 @@ test('配音内容不完整：不当成完成，原样留着，写明原因', as
   expect(failed.problem).toContain('不完整');
   expect([failed.costCents, failed.costState]).toEqual([1, 'settled']);
   expect(await received()).toHaveLength(1);
-  // 媒体目录里没有留下多余的文件，内容在数据库里。
+  // 试了三次，除了留给人听的那一份，没有多余的文件。
   const records = await studio.db.selectFrom('media_files').selectAll().execute();
-  expect(await mediaFiles(studio)).toHaveLength(records.length);
+  expect(await mediaFiles(studio)).toHaveLength(records.length + 1);
 });
 
 test('入库失败时结果也留着，之后能重试', async () => {
@@ -459,6 +459,164 @@ test('等厂商回答的时间再长，只要还在等，就不会标为状态�
   answer();
   const done = await wait(second, 'succeeded');
   expect(done.events.some((event) => event.status === 'unknown')).toBe(false);
+});
+
+/** 厂商说的大小或时长不对，其实是完整的。 */
+async function rejectedBy(kind: Job['kind']) {
+  if (kind === 'video') {
+    const { shot } = await me.newReadyShot();
+    return { shot, job: await wait(await me.submitVideo(shot, 'check_fails'), 'download_failed') };
+  }
+  const { shot } = await me.newReadyShot({ texts: ['你来了。'] });
+  const [job] = (await me.speak(shot.id, 'check_fails')).jobs as [Job];
+  return { shot, job: await wait(job, 'download_failed') };
+}
+const decide = (job: Job, body: object) =>
+  me.send('POST', `/api/jobs/${job.id}/received`, { body });
+const receivedOf = (job: Job) => job.received ?? expect.fail('没有留下能播放的内容');
+
+test.each([
+  ['video', 'video/mp4', 250],
+  ['speech', 'audio/wav', 1],
+] as const)(
+  '%s 完整却通不过检查：人能播放，确认能用后照常完成，花费不变',
+  async (kind, type, cents) => {
+    start();
+    const { shot, job } = await rejectedBy(kind);
+    const { mediaId, contentType, durationMs } = receivedOf(job);
+    expect(contentType).toBe(type);
+    expect(durationMs).toBeGreaterThan(500);
+    // 播放器按需要一段一段地读。
+    const played = await me.send('GET', `/api/jobs/${job.id}/received/${mediaId}`);
+    expect([played.statusCode, played.headers['content-type']]).toEqual([200, type]);
+    // 还不是正式的结果。
+    expect((await me.send('GET', `/api/media/${mediaId}`)).statusCode).toBe(404);
+
+    // 清理时不删；确认的必须是播放过的那一份。
+    const later = new Date(Date.now() + 48 * 60 * 60 * 1000);
+    await cleanMedia(studio.db, studio.media, { remove: true, now: later });
+    const other = await decide(job, { action: 'accept', mediaId: crypto.randomUUID() });
+    expect([other.statusCode, other.json().error]).toEqual([409, 'job_moved_on']);
+    expect((await me.readJob(job.id)).status).toBe('download_failed');
+
+    const done = (await decide(job, { action: 'accept', mediaId })).json() as Job;
+    expect(done).toMatchObject({ status: 'succeeded', costCents: cents, costState: 'settled' });
+    expect(done).toMatchObject({ problem: '', received: null, result: { mediaId, durationMs } });
+    expect(done.events.at(-1)).toMatchObject({ by: 'owner' });
+    expect(done.events.at(-1)?.message).toContain('确认能用');
+    expect((await me.send('GET', `/api/media/${mediaId}`)).statusCode).toBe(200);
+    expect(await received()).toEqual([]);
+    if (kind === 'speech') {
+      expect((await me.shotJobs(shot.id)).lines[0]).toMatchObject({
+        pending: false,
+        take: { mediaId },
+      });
+    }
+    // 没收到回答时再点一次，不算出错。
+    expect((await decide(job, { action: 'accept', mediaId })).statusCode).toBe(200);
+    expect((await decide(job, { action: 'give_up' })).statusCode).toBe(409);
+  },
+);
+
+test.each([
+  ['video', 250],
+  ['speech', 1],
+] as const)('%s 确认不能用：结束，花费照记，留下记录和内容，可以重新生成', async (kind, cents) => {
+  start();
+  const { shot, job } = await rejectedBy(kind);
+  const { mediaId } = receivedOf(job);
+  const ended = (await decide(job, { action: 'give_up' })).json() as Job;
+  expect(ended).toMatchObject({ status: 'failed', costCents: cents, costState: 'settled' });
+  expect(ended.events.at(-1)).toMatchObject({ by: 'owner' });
+  expect(ended.events.at(-1)?.message).toContain('照记');
+  expect(await received()).toHaveLength(1);
+  expect((await decide(job, { action: 'accept', mediaId })).statusCode).toBe(409);
+
+  const again =
+    kind === 'video'
+      ? await me.submitVideo(shot)
+      : ((await me.speak(shot.id)).jobs.find(({ status }) => status !== 'failed') as Job);
+  await wait(again, 'succeeded');
+  expect((await me.shotJobs(shot.id)).spending.simulated.settledCents).toBe(cents * 2);
+});
+
+test('重新下载后留下的是另一份：先前看过的那一份不能再确认', async () => {
+  start();
+  const { job } = await rejectedBy('video');
+  const { mediaId } = receivedOf(job);
+  await me.post(`/api/jobs/${job.id}/retry-download`);
+  expect((await decide(job, { action: 'accept', mediaId })).statusCode).toBe(409);
+  const latest = await wait(job, 'download_failed');
+  expect(receivedOf(latest).mediaId).not.toBe(mediaId);
+  expect((await decide(job, { action: 'accept', mediaId })).statusCode).toBe(409);
+  expect(
+    (await decide(job, { action: 'accept', mediaId: receivedOf(latest).mediaId })).statusCode,
+  ).toBe(200);
+});
+
+test('收到的打不开，或者什么都没收到：不能确认能用，但能结束', async () => {
+  const { shot } = await me.newReadyShot();
+  let broken = true;
+  start({
+    video: () => ({
+      download: async () => {
+        if (broken) return { content: Readable.from([Buffer.from('<html>')]), bytes: null };
+        throw new Error('连不上');
+      },
+    }),
+  });
+  for (const isBroken of [true, false]) {
+    broken = isBroken;
+    const job = await wait(await me.submitVideo(shot), 'download_failed');
+    expect(job.received).toBeNull();
+    const [row] = await studio.db
+      .selectFrom('received_results')
+      .select('media_id')
+      .where('job_id', '=', job.id)
+      .execute();
+    if (isBroken) {
+      const mediaId = row?.media_id ?? '';
+      expect((await decide(job, { action: 'accept', mediaId })).statusCode).toBe(409);
+      expect((await me.send('GET', `/api/jobs/${job.id}/received/${mediaId}`)).statusCode).toBe(
+        404,
+      );
+    }
+    expect((await decide(job, { action: 'give_up' })).json()).toMatchObject({ status: 'failed' });
+  }
+});
+
+test('没有写总时长的 MP3 只收到一半：重试时仍然和厂商说的时长核对，不会变成完成', async () => {
+  const { job } = await speakOne();
+  const directory = await studio.media.createTemporary();
+  const path = join(directory, 'a.mp3');
+  const sine = ['-f', 'lavfi', '-i', 'sine=d=6'];
+  await runFfmpeg([...sine, '-write_xing', '0', '-id3v2_version', '0'], path);
+  const whole = await readFile(path);
+  start({
+    speech: () => ({
+      synthesize: async () => ({
+        audio: whole.subarray(0, whole.length / 2),
+        characters: 8,
+        durationMs: 6000,
+      }),
+    }),
+  });
+  const failed = await wait(job, 'download_failed');
+  expect(failed.problem).toContain('厂商说的是 6 秒');
+  expect(Math.abs(receivedOf(failed).durationMs - 3000)).toBeLessThan(200);
+});
+
+test('撞号时那一个已经失败：说明里写的是它真正的状态', async () => {
+  const { shot } = await me.newReadyShot();
+  start({
+    video: () => ({
+      submit: async () => ({ providerJobId: 'same' }),
+      query: async () => ({ status: 'failed', reason: '生成失败' }),
+    }),
+  });
+  await wait(await me.submitVideo(shot), 'failed');
+  const second = await wait(await me.submitVideo(shot), 'unknown');
+  expect(second.problem).toContain('已经记在另一个任务上（失败）');
 });
 
 test('撞号时那一个已经完成：两边都记下编号，后一个标为状态不明，不会卡住', async () => {

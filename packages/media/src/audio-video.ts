@@ -59,26 +59,61 @@ export async function inspectAudioVideo(
   path: string,
   expectedMs?: number,
 ): Promise<AudioVideoInfo> {
-  const info = await readInfo(path);
-  const playableMs = await decode(path);
+  const { info, tracks } = await readInfo(path);
+  if (!(info.durationMs > 0)) throw new UnsuitableMediaError('读不出音频或视频的时长');
+  const played = await Promise.all(tracks.map(({ type }) => decode(path, type, true)));
+  // 视频看画面，声音可以先结束。但每一条都要放到它自己写的长度。
+  const playableMs = played[0] ?? 0;
   for (const [name, duration] of [
     ['文件自己写的', info.durationMs],
     ['厂商说的', expectedMs ?? playableMs],
   ] as const) {
     if (Math.abs(duration - playableMs) > DURATION_TOLERANCE_MS) {
-      throw new UnsuitableMediaError(
-        `文件不完整：能播放 ${playableMs / 1000} 秒，${name}是 ${duration / 1000} 秒`,
-      );
+      throw incomplete(name, duration, playableMs);
+    }
+  }
+  for (const [index, { type, durationMs }] of tracks.entries()) {
+    const playable = played[index] ?? 0;
+    if (durationMs - playable > DURATION_TOLERANCE_MS) {
+      throw incomplete(type === 'v' ? '写明的画面' : '写明的声音', durationMs, playable);
     }
   }
   return info;
 }
 
-/** 完整解码一遍，返回真正能播放多久。中间有任何损坏都报错。 */
-async function decode(path: string): Promise<number> {
+const incomplete = (name: string, duration: number, playable: number) =>
+  new UnsuitableMediaError(
+    `文件不完整：能播放 ${playable / 1000} 秒，${name}是 ${duration / 1000} 秒`,
+  );
+
+/**
+ * 没有通过检查的文件，还能播放多少。只用来给人看或听，由人决定能不能用。
+ * 完全打不开时返回 null。
+ */
+export async function describeAudioVideo(path: string): Promise<AudioVideoInfo | null> {
+  try {
+    const { info, tracks } = await readInfo(path);
+    const played = await Promise.all(tracks.map(({ type }) => decode(path, type, false)));
+    const durationMs = Math.max(...played);
+    return durationMs > 0 ? { ...info, durationMs } : null;
+  } catch (error) {
+    if (error instanceof UnsuitableMediaError) return null;
+    throw error;
+  }
+}
+
+interface Track {
+  type: 'v' | 'a';
+  /** 文件写的这一条的时长，没有写时为 0。 */
+  durationMs: number;
+}
+
+/** 完整解码画面或声音，返回真正能播放多久。strict 时中间有任何损坏都报错。 */
+async function decode(path: string, type: Track['type'], strict: boolean): Promise<number> {
   const output = await run('ffmpeg', [
-    ...['-hide_banner', '-nostdin', '-v', 'error', '-xerror', '-err_detect', 'explode'],
-    ...['-protocol_whitelist', 'file', '-i', path, '-map', '0:v?', '-map', '0:a?'],
+    ...['-hide_banner', '-nostdin', '-v', 'error'],
+    ...(strict ? ['-xerror', '-err_detect', 'explode'] : []),
+    ...['-protocol_whitelist', 'file', '-i', path, '-map', `0:${type}:0`],
     ...['-f', 'null', '-progress', 'pipe:1', '-'],
   ]).catch((error) => {
     throw new UnsuitableMediaError('文件不完整或已损坏，不能从头播放到尾', { cause: error });
@@ -87,33 +122,40 @@ async function decode(path: string): Promise<number> {
   return Math.round(Number(last?.[1] ?? 0) / 1000);
 }
 
-async function readInfo(path: string): Promise<AudioVideoInfo> {
+/** 只读文件开头写的内容，时长可能不对，也可能没有。 */
+async function readInfo(path: string): Promise<{ info: AudioVideoInfo; tracks: Track[] }> {
   const output = await run('ffprobe', [
     ...['-v', 'error', '-protocol_whitelist', 'file', '-of', 'json'],
-    ...['-show_entries', 'format=format_name,duration:stream=codec_type,width,height'],
+    ...['-show_entries', 'format=format_name,duration:stream=codec_type,width,height,duration'],
     ...['-i', path],
   ]).catch((error) => {
     throw new UnsuitableMediaError('文件不完整，或者不是能识别的音频、视频', { cause: error });
   });
   const { format, streams = [] } = JSON.parse(output) as {
     format?: { format_name?: string; duration?: string };
-    streams?: { codec_type?: string; width?: number; height?: number }[];
+    streams?: { codec_type?: string; width?: number; height?: number; duration?: string }[];
   };
   const names = (format?.format_name ?? '').split(',');
-  const durationMs = Math.round(Number(format?.duration) * 1000);
-  if (!(durationMs > 0)) throw new UnsuitableMediaError('读不出音频或视频的时长');
+  const toMs = (seconds: string | undefined) => Math.round(Number(seconds ?? 0) * 1000) || 0;
+  const durationMs = toMs(format?.duration);
 
   const video = streams.find((stream) => stream.codec_type === 'video');
+  const audio = streams.find((stream) => stream.codec_type === 'audio');
+  const sound: Track[] = audio ? [{ type: 'a', durationMs: toMs(audio.duration) }] : [];
   if (names.includes('mp4') && video?.width && video.height) {
     const { width, height } = video;
-    return { contentType: 'video/mp4', durationMs, width, height };
+    return {
+      info: { contentType: 'video/mp4', durationMs, width, height },
+      tracks: [{ type: 'v', durationMs: toMs(video.duration) }, ...sound],
+    };
   }
-  const audio = streams.some((stream) => stream.codec_type === 'audio');
-  if (audio && names.includes('wav')) {
-    return { contentType: 'audio/wav', durationMs, width: null, height: null };
-  }
-  if (audio && names.includes('mp3')) {
-    return { contentType: 'audio/mpeg', durationMs, width: null, height: null };
+  for (const [name, contentType] of [
+    ['wav', 'audio/wav'],
+    ['mp3', 'audio/mpeg'],
+  ] as const) {
+    if (audio && names.includes(name)) {
+      return { info: { contentType, durationMs, width: null, height: null }, tracks: sound };
+    }
   }
   throw new UnsuitableMediaError('只支持 MP4 视频，以及 WAV 和 MP3 音频');
 }

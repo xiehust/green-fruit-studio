@@ -20,11 +20,12 @@ export async function submitVideo(context: Context, job: JobRow): Promise<void> 
   } catch (error) {
     // 停止，或数据库暂时不可用：任务还在排队，之后再来。
     if (signal.aborted || isDatabaseError(error)) throw error;
-    await transitions.fail(db, job.id, `素材准备不了：${messageOf(error)}`);
+    await transitions.fail(db, job, `素材准备不了：${messageOf(error)}`);
     return;
   }
   if (signal.aborted) return;
   if (!(await transitions.startSubmitting(db, job.id))) return;
+  const sent = { ...job, status: 'submitting' as const };
 
   const { request, scenario } = job.input as VideoInput;
   let providerJobId: string;
@@ -41,7 +42,7 @@ export async function submitVideo(context: Context, job: JobRow): Promise<void> 
     const reason = messageOf(error);
     await persist(`任务 ${job.id} 的提交结果`, () =>
       error instanceof RejectedError
-        ? transitions.fail(db, job.id, reason)
+        ? transitions.fail(db, sent, reason)
         : transitions.markUnknown(db, job.id, reason),
     );
     return;
@@ -60,26 +61,26 @@ export async function pollVideo(context: Context, job: JobRow): Promise<void> {
     case 'queued':
     case 'running':
       if (job.cancel_requested_at) return cancelAtVendor(context, job, status.status);
-      return transitions.updateProgress(db, job.id, status.status, video.pollIntervalMs);
+      return transitions.updateProgress(db, job, status.status, video.pollIntervalMs);
     case 'cancelled':
-      await transitions.confirmCancelled(db, job.id);
+      await transitions.confirmCancelled(db, job);
       return;
     case 'not_found':
-      await transitions.loseTrack(db, job.id);
+      await transitions.loseTrack(db, job);
       return;
     case 'failed':
-      await transitions.fail(db, job.id, status.reason);
+      await transitions.fail(db, job, status.reason);
       return;
     case 'succeeded': {
       if (!isUsage(status.usage)) {
         const problem = '厂商说已经生成好，但没有给用量，还不能结算，会继续查';
-        await transitions.postpone(db, job.id, problem, backoff(context, job.attempts));
+        await transitions.postpone(db, job, problem, backoff(context, job.attempts));
         return;
       }
       const cents = VIDEO_MODEL.cents(status.usage);
-      const started = await transitions.startDownloading(db, job.id, cents);
+      const started = await transitions.startDownloading(db, job, cents);
       if (started && !signal.aborted) {
-        await download(context, { ...job, attempts: 0 }, status);
+        await download(context, { ...job, status: 'downloading', attempts: 0 }, status);
       }
     }
   }
@@ -104,7 +105,7 @@ export async function downloadVideo(context: Context, job: JobRow): Promise<void
     status.status === 'not_found'
       ? '厂商那里已经找不到这个任务，可能过了保存期限'
       : `厂商返回的状态不对：${status.status}`;
-  await transitions.failDownload(context.db, job.id, reason);
+  await transitions.failDownload(context.db, job, reason);
 }
 
 const download = (
@@ -115,7 +116,6 @@ const download = (
   saveResult(context, job, {
     open: () => context.video.download(resultUrl, context.signal),
     expectedMs: isUsage(usage) ? usage.seconds * 1000 : undefined,
-    stored: false,
   });
 
 /** 用量来自厂商，可能缺失。缺了就不能结算，不能当成 0。 */
@@ -129,7 +129,7 @@ async function queryOrPostpone(context: Context, job: JobRow): Promise<VideoStat
   } catch (error) {
     if (signal.aborted) return null;
     const problem = `查询暂时失败，会继续查：${messageOf(error)}`;
-    await transitions.postpone(db, job.id, problem, backoff(context, job.attempts));
+    await transitions.postpone(db, job, problem, backoff(context, job.attempts));
     return null;
   }
 }
@@ -137,7 +137,7 @@ async function queryOrPostpone(context: Context, job: JobRow): Promise<VideoStat
 async function cancelAtVendor(context: Context, job: JobRow, status: 'queued' | 'running') {
   const { db, video, signal } = context;
   if (status === 'running') {
-    await transitions.refuseCancel(db, job.id, '厂商已经开始生成');
+    await transitions.refuseCancel(db, job, '厂商已经开始生成');
     return;
   }
   try {
@@ -145,13 +145,13 @@ async function cancelAtVendor(context: Context, job: JobRow, status: 'queued' | 
   } catch (error) {
     if (signal.aborted) return;
     if (error instanceof RejectedError) {
-      await transitions.refuseCancel(db, job.id, messageOf(error));
+      await transitions.refuseCancel(db, job, messageOf(error));
       return;
     }
     // 不知道取消成没成功，下一次查询就能知道。
     const problem = `取消暂时失败，会再试：${messageOf(error)}`;
-    await transitions.postpone(db, job.id, problem, video.pollIntervalMs);
+    await transitions.postpone(db, job, problem, video.pollIntervalMs);
     return;
   }
-  await transitions.confirmCancelled(db, job.id);
+  await transitions.confirmCancelled(db, job);
 }

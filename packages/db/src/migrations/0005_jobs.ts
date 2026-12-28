@@ -124,16 +124,20 @@ export async function up(db: Kysely<unknown>): Promise<void> {
   await sql`create index job_files_media on job_files (media_id)`.execute(db);
 
   // 已经付了钱、还没有保存好的结果，先原样留在这里，保存成功后删掉。没有编号、不能再向厂商取的，
-  // 内容直接存进数据库；能重新下载的，留下没有通过检查的那个文件，media_id 是它的存储名。
+  // 内容直接存进数据库，连同厂商说的时长。没有通过检查的文件也留着给人看，media_id 是它的存储名，
+  // info 是类型、尺寸和能播放的时长，打不开时为空。
   await sql`
     create table received_results (
       job_id uuid primary key,
       work_id uuid not null,
       content bytea,
+      expected_ms integer,
       media_id uuid,
+      info jsonb,
       problem text not null default '',
       created_at timestamptz not null default now(),
-      check ((content is null) <> (media_id is null)),
+      check (content is not null or media_id is not null),
+      check (info is null or media_id is not null),
       foreign key (work_id, job_id) references jobs (work_id, id)
     )`.execute(db);
 

@@ -166,7 +166,8 @@ export function createSimulatedVideoVendor({ db, media, stepMs }: SimulatedOptio
       const end = truncated ? Math.floor(size * 0.45) : size - 1;
       return {
         content: Readable.from(readFileSlowly(path, end, slowMs, remove, signal)),
-        bytes: truncated ? null : size,
+        // “通不过检查”：内容是完整的，只是厂商说的大小不对。
+        bytes: truncated ? null : request.scenario === 'check_fails' ? size + 1 : size,
       };
     },
   };
@@ -190,7 +191,8 @@ export function createSimulatedSpeechVendor({ db, media, stepMs }: SimulatedOpti
       return {
         audio: await renderSpeech(text, voiceId, media),
         characters: SPEECH_MODEL.characters(text),
-        durationMs: estimateSpeechMs(text),
+        // “通不过检查”：内容是完整的，只是厂商说的时长不对。
+        durationMs: estimateSpeechMs(text) + (scenario === 'check_fails' ? 2000 : 0),
       };
     },
   };

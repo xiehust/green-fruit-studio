@@ -5,6 +5,7 @@ import {
   createSimulatedVideoVendor,
 } from '@green-fruit/models/simulated';
 import { sql } from 'kysely';
+import { unsaved } from './context.ts';
 import { runWorker } from './worker.ts';
 
 /** 模拟厂商排队和生成各要多久。 */
@@ -27,11 +28,19 @@ let explainedAt = 0;
 function requestStop() {
   stop.abort();
   // 同一次按键的几个信号只说明一次。
-  if (waiting.count === 0 || Date.now() - explainedAt < 1000) return;
+  if (waiting.count + unsaved.size === 0 || Date.now() - explainedAt < 1000) return;
+  // 已经拿到结果、在等数据库的，也还算在 waiting 里。
+  const asking = waiting.count - unsaved.size;
+  const reasons = [
+    ...(asking > 0 ? [`还有 ${asking} 个请求在等厂商的结果，拿到后会自动退出`] : []),
+    ...(unsaved.size > 0
+      ? [`有 ${unsaved.size} 个结果已经拿到，但数据库连不上，存好后会自动退出，请先恢复数据库`]
+      : []),
+  ].join('；');
   console.log(
     explainedAt === 0
-      ? `正在停止。还有 ${waiting.count} 个请求在等厂商的结果，拿到后会自动退出`
-      : `还在等 ${waiting.count} 个请求的结果，再按也不会更快。如果一定要立刻退出，请执行 kill -9 ${process.pid}，这几个任务会变成“状态不明”，要你来处理`,
+      ? `正在停止。${reasons}`
+      : `${reasons}。再按也不会更快。如果一定要立刻退出，请执行 kill -9 ${process.pid}，这几个任务会变成“状态不明”，要你来处理`,
   );
   explainedAt = Date.now();
 }

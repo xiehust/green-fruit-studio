@@ -1,6 +1,7 @@
 import type { Database } from '@green-fruit/db';
 import {
   isWorkerRunning,
+  type ReceivedInfo,
   readBudget,
   readJobs,
   readSpendingByShot,
@@ -8,10 +9,12 @@ import {
   submitJobs,
   transitions,
 } from '@green-fruit/jobs';
+import type { MediaStore } from '@green-fruit/media';
 import { SPEECH_MODEL, VIDEO_MODEL, type VideoInput } from '@green-fruit/models';
 import { listSimulatedVideos } from '@green-fruit/models/simulated';
 import {
   type Job,
+  receivedDecisionSchema,
   resolutionSchema,
   type ShotJobs,
   SPEECH_SCENARIOS,
@@ -23,16 +26,21 @@ import {
 } from '@green-fruit/shared';
 import type { FastifyInstance } from 'fastify';
 import type { Kysely } from 'kysely';
+import { z } from 'zod';
 import { currentUser } from '../access.ts';
 import { readConsistently } from '../consistent-read.ts';
 import { violatesForeignKey, violatesUnique } from '../database-errors.ts';
 import { findShot } from '../episodes.ts';
 import { ApiError } from '../errors.ts';
 import { quoteSpeech, quoteVideo } from '../quotes.ts';
+import { sendMedia } from './media.ts';
 import { findWork, idParamsSchema } from './settings.ts';
 
 /** 配音和视频的提交、查看和人工处理。实际执行在后台任务进程里。 */
-export function jobRoutes(app: FastifyInstance, { db }: { db: Kysely<Database> }) {
+export function jobRoutes(
+  app: FastifyInstance,
+  { db, media }: { db: Kysely<Database>; media: MediaStore },
+) {
   app.get('/api/shots/:id/jobs', async (request): Promise<ShotJobs> => {
     return readShotJobs(db, idParamsSchema.parse(request.params).id);
   });
@@ -141,6 +149,33 @@ export function jobRoutes(app: FastifyInstance, { db }: { db: Kysely<Database> }
     return latest;
   });
 
+  /** 播放收到了、但没有通过检查的文件，决定能不能用。它还不是正式的媒体文件，没有 media_files 记录。 */
+  app.get('/api/jobs/:id/received/:mediaId', async (request, reply) => {
+    const { id, mediaId } = receivedParamsSchema.parse(request.params);
+    const row = await db
+      .selectFrom('received_results')
+      .select('info')
+      .where('job_id', '=', id)
+      .where('media_id', '=', mediaId)
+      .executeTakeFirst();
+    if (!row?.info) throw new ApiError(404, 'not_found', '没有这个文件');
+    return sendMedia(request, reply, media, { ...(row.info as ReceivedInfo), id: mediaId });
+  });
+
+  app.post('/api/jobs/:id/received', async (request): Promise<Job> => {
+    const job = await findJob(db, idParamsSchema.parse(request.params).id);
+    const decision = receivedDecisionSchema.parse(request.body);
+    const userId = currentUser(request).id;
+    const decided =
+      decision.action === 'accept'
+        ? job.result?.mediaId === decision.mediaId ||
+          (await transitions.acceptReceived(db, job.id, decision.mediaId, userId))
+        : await transitions.giveUpResult(db, job, userId);
+    const latest = await findJob(db, job.id);
+    if (!decided) throw movedOn(latest, '没有处理。请看过最新的情况再决定');
+    return latest;
+  });
+
   app.post('/api/jobs/:id/resolve', async (request): Promise<Job> => {
     const job = await findJob(db, idParamsSchema.parse(request.params).id);
     const resolution = resolutionSchema.parse(request.body);
@@ -213,6 +248,8 @@ export function jobRoutes(app: FastifyInstance, { db }: { db: Kysely<Database> }
     return clues.filter((clue) => !known.some((job) => job.provider_job_id === clue.providerJobId));
   });
 }
+
+const receivedParamsSchema = idParamsSchema.extend({ mediaId: z.uuid() });
 
 /** 正在提交、还没有拿到编号的其他视频任务，以及从什么时候开始的。 */
 const readSubmitting = (db: Kysely<Database>, except: string) =>

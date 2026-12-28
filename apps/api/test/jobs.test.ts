@@ -282,7 +282,8 @@ async function completeSpeech({ db, media }: Studio) {
     await media.write(mediaId, content);
     await transitions.startSubmitting(db, id);
     await transitions.receiveResult(db, id, content, 1);
+    const sent = { id, status: 'downloading', provider_job_id: null } as const;
     const info = { contentType: 'audio/wav', durationMs: 800, width: null, height: null } as const;
-    await transitions.saveResult(db, id, { ...info, mediaId, byteSize: content.length });
+    await transitions.saveResult(db, sent, { ...info, mediaId, byteSize: content.length });
   }
 }

@@ -4,7 +4,9 @@ import {
   type JobStatus,
   jobStatusLabel,
   PROVIDER_JOB_ID_MAX_LENGTH,
+  type ReceivedDecision,
   type Resolution,
+  receivedUrl,
   type VendorClue,
 } from '@green-fruit/shared';
 import { type FormEvent, useState } from 'react';
@@ -101,6 +103,7 @@ export function JobCard({
       {explain(job, workerRunning) && <p>{explain(job, workerRunning)}</p>}
       {hiccup && <p className="warning-text">{job.problem}</p>}
       {job.result && <MediaPlayer result={job.result} label={title} />}
+      {job.status === 'download_failed' && <DecideReceived job={job} onChanged={onChanged} />}
       {job.status === 'unknown' && <ResolveUnknown job={job} onChanged={onChanged} />}
       {problem && (
         <p className="notice error" role="alert">
@@ -133,6 +136,75 @@ export function JobCard({
         </ol>
       </details>
     </article>
+  );
+}
+
+/** 反复检查都不通过时，由人看过或听过再决定。没有这一步，花了钱的结果会一直卡在这里。 */
+function DecideReceived({ job, onChanged }: { job: Job; onChanged: () => Promise<void> }) {
+  const { run, busy, problem } = useAction();
+  const decide = (question: string, decision: ReceivedDecision) => {
+    if (!window.confirm(question)) return;
+    void run('处理', async () => {
+      try {
+        await api('POST', `/api/jobs/${job.id}/received`, { body: decision });
+      } finally {
+        await onChanged();
+      }
+    });
+  };
+  const { received } = job;
+  const [played, verb] = job.kind === 'speech' ? ['听过', '听'] : ['看过', '看'];
+  const cost = `花费 ${formatYuan(job.costCents)}${job.simulated ? '（模拟，没有花钱）' : ''}照记`;
+
+  return (
+    <section className="notice warning" aria-label="处理没有保存好的结果">
+      {received ? (
+        <>
+          <p>
+            <strong>收到的内容还在，也可能其实是好的。</strong>请从头到尾{verb}一遍，再决定：
+          </p>
+          <MediaPlayer
+            result={received}
+            label="没有通过检查的内容"
+            src={receivedUrl(job.id, received.mediaId)}
+          />
+        </>
+      ) : (
+        <p>没有能播放的内容。可以再试一次，也可以结束这个任务，之后重新生成。</p>
+      )}
+      <div className="actions">
+        {received && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              decide(`确认${played}，内容是好的？会照常完成，${cost}。`, {
+                action: 'accept',
+                mediaId: received.mediaId,
+              })
+            }
+          >
+            确认能用，照常完成
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() =>
+            decide(`确认不要这次的结果？${cost}，不能再改。之后可以重新生成，会另外算一次花费。`, {
+              action: 'give_up',
+            })
+          }
+        >
+          {received ? '不能用，结束这个任务' : '不等了，结束这个任务'}
+        </button>
+      </div>
+      {problem && (
+        <p className="notice error" role="alert">
+          {problem}
+        </p>
+      )}
+    </section>
   );
 }
 

@@ -274,7 +274,9 @@ export interface ReceivedResultsTable {
   job_id: Fixed<string>;
   work_id: Fixed<string>;
   content: Buffer | null;
+  expected_ms: number | null;
   media_id: string | null;
+  info: ColumnType<unknown, string | null, string | null>;
   problem: Generated<string>;
   created_at: CreatedAt;
 }
