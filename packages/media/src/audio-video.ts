@@ -46,8 +46,48 @@ export type AudioVideoInfo =
 /** 音频或视频不能用。message 可以直接显示给用户。 */
 export class UnsuitableMediaError extends Error {}
 
-/** 按内容判断是不是能用的音频或视频，读出真实时长和画面尺寸。不看文件名和厂商说的类型。 */
-export async function inspectAudioVideo(path: string): Promise<AudioVideoInfo> {
+/** 文件自己写的时长、厂商说的时长和真正能播放的时长，相差不能超过这么多。 */
+const DURATION_TOLERANCE_MS = 500;
+
+/**
+ * 按内容判断是不是能用的音频或视频，读出真实时长和画面尺寸。不看文件名和厂商说的类型。
+ *
+ * 会从头到尾解码一遍：只下载了一半的文件，开头写的时长仍然是完整的，不解码看不出来。
+ * expectedMs 是厂商说的时长，给了就一起核对。
+ */
+export async function inspectAudioVideo(
+  path: string,
+  expectedMs?: number,
+): Promise<AudioVideoInfo> {
+  const info = await readInfo(path);
+  const playableMs = await decode(path);
+  for (const [name, duration] of [
+    ['文件自己写的', info.durationMs],
+    ['厂商说的', expectedMs ?? playableMs],
+  ] as const) {
+    if (Math.abs(duration - playableMs) > DURATION_TOLERANCE_MS) {
+      throw new UnsuitableMediaError(
+        `文件不完整：能播放 ${playableMs / 1000} 秒，${name}是 ${duration / 1000} 秒`,
+      );
+    }
+  }
+  return info;
+}
+
+/** 完整解码一遍，返回真正能播放多久。中间有任何损坏都报错。 */
+async function decode(path: string): Promise<number> {
+  const output = await run('ffmpeg', [
+    ...['-hide_banner', '-nostdin', '-v', 'error', '-xerror', '-err_detect', 'explode'],
+    ...['-protocol_whitelist', 'file', '-i', path, '-map', '0:v?', '-map', '0:a?'],
+    ...['-f', 'null', '-progress', 'pipe:1', '-'],
+  ]).catch((error) => {
+    throw new UnsuitableMediaError('文件不完整或已损坏，不能从头播放到尾', { cause: error });
+  });
+  const last = [...output.matchAll(/^out_time_us=(\d+)$/gm)].at(-1);
+  return Math.round(Number(last?.[1] ?? 0) / 1000);
+}
+
+async function readInfo(path: string): Promise<AudioVideoInfo> {
   const output = await run('ffprobe', [
     ...['-v', 'error', '-protocol_whitelist', 'file', '-of', 'json'],
     ...['-show_entries', 'format=format_name,duration:stream=codec_type,width,height'],

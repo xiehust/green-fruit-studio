@@ -8,6 +8,7 @@ import {
 } from '@green-fruit/models';
 import type { Reference, Segment, Shot } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
+import { readConsistently } from './consistent-read.ts';
 import { findShot } from './episodes.ts';
 import { ApiError } from './errors.ts';
 import { findReference } from './routes/settings.ts';
@@ -31,13 +32,8 @@ interface SegmentContent {
   notes: string[];
 }
 
-/** 在同一个时间点上读取，读的过程中有人保存也不会一半新一半旧。 */
 export const readSegment = (db: Kysely<Database>, segmentId: string) =>
-  db
-    .transaction()
-    .setIsolationLevel('repeatable read')
-    .setAccessMode('read only')
-    .execute((trx) => readSegmentSnapshot(trx, segmentId));
+  readConsistently(db, (snapshot) => readSegmentSnapshot(snapshot, segmentId));
 
 /**
  * 收集生成一段视频所依据的全部内容。造型和地点只读当前定稿，不读正在改的内容。

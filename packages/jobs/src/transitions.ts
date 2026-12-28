@@ -57,12 +57,59 @@ async function move(db: Db, id: string, step: Step): Promise<boolean> {
 export const startSubmitting = (db: Db, id: string) =>
   move(db, id, { from: ['queued'], to: 'submitting', message: '正在提交给厂商' });
 
-/** 拿到厂商编号，立即保存。已经被标成状态不明时也接受：编号就是证据。 */
+/**
+ * 拿到厂商编号，立即保存。已经被标成状态不明时也接受：编号就是证据。
+ *
+ * 编号已经被人填给了别的任务时，以厂商的回答为准，还给这个任务，那一个回到状态不明。
+ * 那一个已经完成了就不动它，把这个任务标为状态不明。两边都留下记录。
+ */
 export async function saveProviderJobId(
   db: Db,
   id: string,
   providerJobId: string,
 ): Promise<boolean> {
+  const holder = await db
+    .selectFrom('jobs')
+    .innerJoin('jobs as mine', (join) =>
+      join
+        .onRef('mine.model', '=', 'jobs.model')
+        .onRef('mine.simulated', '=', 'jobs.simulated')
+        .on('mine.id', '=', id),
+    )
+    .select(['jobs.id', 'jobs.estimated_cents'])
+    .where('jobs.provider_job_id', '=', providerJobId)
+    .where('jobs.id', '<>', id)
+    .executeTakeFirst();
+  if (holder) {
+    const problem = `编号 ${providerJobId} 其实是另一个任务的，已经还给它`;
+    const returned = await move(db, holder.id, {
+      from: ['submitted', 'downloading', 'download_failed'],
+      to: 'unknown',
+      message: problem,
+      set: {
+        problem,
+        provider_job_id: null,
+        provider_status: null,
+        cancel_requested_at: null,
+        cost_cents: holder.estimated_cents,
+        cost_state: 'reserved',
+      },
+      attach: (trx, job) => forgetReceived(trx, job.id),
+    });
+    if (!returned) {
+      const conflict = `厂商给的编号 ${providerJobId} 已经被另一个完成的任务用了，请核对两边的结果`;
+      await note(db, holder.id, `这个编号和另一个任务的相同：${providerJobId}，请核对结果`);
+      return markUnknown(db, id, conflict);
+    }
+  }
+  // 上一次其实已经保存了，只是确认没有传回来。
+  const mine = await db
+    .selectFrom('jobs')
+    .select('id')
+    .where('id', '=', id)
+    .where('provider_job_id', '=', providerJobId)
+    .executeTakeFirst();
+  if (mine) return true;
   const saved = await move(db, id, {
     from: ['submitting', 'unknown'],
     to: 'submitted',
@@ -83,15 +130,22 @@ export const markUnknown = (db: Db, id: string, reason: string) =>
     set: { problem: reason },
   });
 
-/** 后台进程启动时，上一次停在“提交中”的都不知道结果。 */
-export async function recoverInterrupted(db: Db): Promise<number> {
+/**
+ * 停在“提交中”、却没有人在处理的，都不知道结果。except 是正在处理的任务。启动时、以及之后每隔
+ * 一会儿检查一次：记下“提交中”之后，如果确认没有传回来，任务就会停在那里。
+ */
+export async function recoverInterrupted(
+  db: Db,
+  except: ReadonlySet<string> = new Set(),
+): Promise<number> {
   const rows = await db
     .selectFrom('jobs')
     .select('id')
     .where('status', '=', 'submitting')
     .execute();
-  for (const { id } of rows) await markUnknown(db, id, '提交途中后台进程中断了');
-  return rows.length;
+  const stuck = rows.filter(({ id }) => !except.has(id));
+  for (const { id } of stuck) await markUnknown(db, id, '提交途中后台中断了');
+  return stuck.length;
 }
 
 /** 确定没有结果，也没有扣费：厂商拒绝、生成失败、审核不通过，或者素材准备不了。 */
@@ -170,42 +224,99 @@ export const startDownloading = (db: Db, id: string, cents: number) =>
 
 // ---- 保存结果 ----
 
+/**
+ * 收到了没有编号、不能再取的结果，例如配音。钱已经花了，所以先在一个事务里结算并把内容原样存下，
+ * 之后写文件、检查、入库哪一步出错都能重来。
+ */
+export async function receiveResult(
+  db: Db,
+  id: string,
+  content: Uint8Array,
+  cents: number,
+): Promise<boolean> {
+  const keep = (trx: Kysely<Database>, job: { id: string; workId: string }) =>
+    trx
+      .insertInto('received_results')
+      .values({
+        job_id: job.id,
+        work_id: job.workId,
+        content: Buffer.from(content),
+        media_id: null,
+      })
+      .onConflict((conflict) => conflict.column('job_id').doNothing())
+      .execute();
+  const received = await move(db, id, {
+    from: ['submitting', 'unknown'],
+    to: 'downloading',
+    message: `已生成，按实际用量结算 ${yuan(cents)}，正在保存`,
+    set: { cost_cents: cents, cost_state: 'settled', ...FRESH },
+    attach: async (trx, job) => {
+      await keep(trx, job);
+    },
+  });
+  if (received) return true;
+  // 重复执行时已经存过。如果是等待时有人先处理了，内容也留下，不悄悄丢掉。
+  const job = await db
+    .selectFrom('jobs')
+    .select(['work_id', 'status'])
+    .where('id', '=', id)
+    .executeTakeFirstOrThrow();
+  if (job.status === 'downloading' || job.status === 'succeeded') return true;
+  await keep(db, { id, workId: job.work_id });
+  await note(db, id, '结果到得太晚，没有采用，内容还留着');
+  return false;
+}
+
+/** 能重新下载、但没有通过检查的文件。只留一份，换下来的返回给调用的人删除。 */
+export async function keepRejected(
+  db: Db,
+  job: { id: string; workId: string },
+  mediaId: string,
+  problem: string,
+): Promise<string | null> {
+  return db.transaction().execute(async (trx) => {
+    const previous = await trx
+      .selectFrom('received_results')
+      .select('media_id')
+      .where('job_id', '=', job.id)
+      .forUpdate()
+      .executeTakeFirst();
+    await forgetReceived(trx, job.id);
+    await trx
+      .insertInto('received_results')
+      .values({ job_id: job.id, work_id: job.workId, content: null, media_id: mediaId, problem })
+      .execute();
+    return previous?.media_id === mediaId ? null : (previous?.media_id ?? null);
+  });
+}
+
+async function forgetReceived(trx: Kysely<Database>, id: string) {
+  await trx.deleteFrom('received_results').where('job_id', '=', id).execute();
+}
+
 export type ResultFile = AudioVideoInfo & { mediaId: string; byteSize: number };
 
-/** 文件已经写好。加上记录、挂到任务上并标为完成，三件事在同一个事务里。 */
-export const saveDownloaded = (db: Db, id: string, file: ResultFile) =>
+/**
+ * 文件已经写好，也通过了检查。加上记录、挂到任务上、标为完成、删掉先前留下的内容，
+ * 都在同一个事务里。视频、配音和以后的图片都走这里。
+ */
+export const saveResult = (db: Db, id: string, file: ResultFile) =>
   move(db, id, {
     from: ['downloading'],
     to: 'succeeded',
-    message: '已下载保存',
+    message: '已检查并保存',
     set: { problem: '' },
-    attach: (trx, job) => attachResult(trx, job, file),
-  });
-
-/** 配音没有下载这一步：结算和保存一起完成。 */
-export const saveSpeech = (db: Db, id: string, file: ResultFile, cents: number) =>
-  move(db, id, {
-    from: ['submitting', 'unknown'],
-    to: 'succeeded',
-    message: `已生成并保存，按实际用量结算 ${yuan(cents)}`,
-    set: { cost_cents: cents, cost_state: 'settled', problem: '' },
-    attach: (trx, job) => attachResult(trx, job, file),
-  });
-
-/** 已经扣费，但结果没能保存下来，也没有办法再取。 */
-export const loseResult = (db: Db, id: string, reason: string, cents: number) =>
-  move(db, id, {
-    from: ['submitting'],
-    to: 'failed',
-    message: `${reason}。厂商已经生成，费用照记 ${yuan(cents)}`,
-    set: { problem: reason, cost_cents: cents, cost_state: 'settled' },
+    attach: async (trx, job) => {
+      await attachResult(trx, job, file);
+      await forgetReceived(trx, job.id);
+    },
   });
 
 export const failDownload = (db: Db, id: string, reason: string) =>
   move(db, id, {
     from: ['downloading'],
     to: 'download_failed',
-    message: `下载失败：${reason}`,
+    message: `没有保存下来：${reason}`,
     set: { problem: reason },
   });
 
@@ -300,7 +411,7 @@ export const retryDownload = (db: Db, id: string, userId: string) =>
   move(db, id, {
     from: ['download_failed'],
     to: 'downloading',
-    message: '重新下载',
+    message: '再试一次',
     set: FRESH,
     userId,
   });

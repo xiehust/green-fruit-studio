@@ -1,5 +1,6 @@
 import type { Database } from '@green-fruit/db';
 import {
+  isWorkerRunning,
   readBudget,
   readJobs,
   readSpendingByShot,
@@ -23,6 +24,7 @@ import {
 import type { FastifyInstance } from 'fastify';
 import type { Kysely } from 'kysely';
 import { currentUser } from '../access.ts';
+import { readConsistently } from '../consistent-read.ts';
 import { violatesForeignKey, violatesUnique } from '../database-errors.ts';
 import { findShot } from '../episodes.ts';
 import { ApiError } from '../errors.ts';
@@ -36,12 +38,13 @@ export function jobRoutes(app: FastifyInstance, { db }: { db: Kysely<Database> }
   });
 
   app.get('/api/works/:id/jobs', async (request): Promise<WorkJobs> => {
-    const work = await findWork(db, idParamsSchema.parse(request.params).id);
-    return {
-      work,
-      budget: await readBudget(db, work.id),
-      jobs: await readJobs(db, { workId: work.id }),
-    };
+    const { id } = idParamsSchema.parse(request.params);
+    return readConsistently(db, async (snapshot) => ({
+      work: await findWork(snapshot, id),
+      budget: await readBudget(snapshot, id),
+      jobs: await readJobs(snapshot, { workId: id }),
+      workerRunning: await isWorkerRunning(snapshot),
+    }));
   });
 
   app.post('/api/shots/:id/speech', async (request, reply): Promise<ShotJobs> => {
@@ -144,6 +147,14 @@ export function jobRoutes(app: FastifyInstance, { db }: { db: Kysely<Database> }
     if (resolution.action === 'provider_id' && job.kind !== 'video') {
       throw new ApiError(400, 'invalid_input', '配音没有厂商编号，不能接着查');
     }
+    if (resolution.action === 'provider_id') {
+      // 正在提交的任务也还没有编号。这时填的编号可能是它的，填错就会取走它的结果。
+      const [waiting] = await readSubmitting(db, job.id);
+      if (waiting) {
+        const message = `镜头 ${waiting.shot_number} 正在等厂商给编号，你填的可能是它的。请等它有了结果再填，一般不到一分钟`;
+        throw new ApiError(409, 'not_ready', message);
+      }
+    }
     const resolved = await transitions
       .resolveUnknown(db, job, resolution, currentUser(request).id)
       .catch((error) => {
@@ -177,9 +188,16 @@ export function jobRoutes(app: FastifyInstance, { db }: { db: Kysely<Database> }
       .where('job_id', '=', id)
       .executeTakeFirstOrThrow();
     if (!from || !to) return [];
+    // 别的任务正在等编号时，从它开始提交之后收到的，可能就是它的，不列。
+    const waiting = await readSubmitting(db, id);
+    const isWaitedFor = (clue: VendorClue) =>
+      waiting.some(({ since }) => since !== null && Date.parse(clue.receivedAt) >= since.getTime());
     const { durationSeconds, aspectRatio } = (row.input as VideoInput).request;
     const clues = (await listSimulatedVideos(db, { from, to })).filter(
-      (clue) => clue.durationSeconds === durationSeconds && clue.aspectRatio === aspectRatio,
+      (clue) =>
+        clue.durationSeconds === durationSeconds &&
+        clue.aspectRatio === aspectRatio &&
+        !isWaitedFor(clue),
     );
     if (clues.length === 0) return [];
     const known = await db
@@ -196,17 +214,34 @@ export function jobRoutes(app: FastifyInstance, { db }: { db: Kysely<Database> }
   });
 }
 
-async function readShotJobs(db: Kysely<Database>, shotId: string): Promise<ShotJobs> {
-  const shot = await findShot(db, shotId);
-  const spending = await readSpendingByShot(db, [{ id: shot.id, segmentId: shot.segment.id }]);
-  const quotes = await quoteSpeech(db, shot);
-  return {
-    lines: quotes.map(({ job, ...line }) => line),
-    jobs: await readJobs(db, { shotId: shot.id, segmentId: shot.segment.id }),
-    spending: spending.get(shot.id) as SpendingByMode,
-    budget: await readBudget(db, shot.work.id),
-  };
-}
+/** 正在提交、还没有拿到编号的其他视频任务，以及从什么时候开始的。 */
+const readSubmitting = (db: Kysely<Database>, except: string) =>
+  db
+    .selectFrom('jobs')
+    .innerJoin('job_events as event', (join) =>
+      join.onRef('event.job_id', '=', 'jobs.id').on('event.status', '=', 'submitting'),
+    )
+    .select((eb) => ['jobs.id', 'jobs.shot_number', eb.fn.min('event.created_at').as('since')])
+    .where('jobs.status', '=', 'submitting')
+    .where('jobs.kind', '=', 'video')
+    .where('jobs.id', '<>', except)
+    .groupBy('jobs.id')
+    .execute();
+
+const readShotJobs = (db: Kysely<Database>, shotId: string): Promise<ShotJobs> =>
+  readConsistently(db, async (snapshot) => {
+    const shot = await findShot(snapshot, shotId);
+    const segmentId = shot.segment.id;
+    const spending = await readSpendingByShot(snapshot, [{ id: shot.id, segmentId }]);
+    const quotes = await quoteSpeech(snapshot, shot);
+    return {
+      lines: quotes.map(({ job, ...line }) => line),
+      jobs: await readJobs(snapshot, { shotId: shot.id, segmentId }),
+      spending: spending.get(shot.id) as SpendingByMode,
+      budget: await readBudget(snapshot, shot.work.id),
+      workerRunning: await isWorkerRunning(snapshot),
+    };
+  });
 
 async function findJob(db: Kysely<Database>, id: string): Promise<Job> {
   const [job] = await readJobs(db, { id });

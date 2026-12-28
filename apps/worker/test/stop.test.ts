@@ -1,0 +1,106 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:net';
+import { setTimeout as sleep } from 'node:timers/promises';
+import type { Job } from '@green-fruit/shared';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { postgresEnv } from '../../../test/support/postgres.ts';
+import { type Studio, startStudio } from '../../../test/support/studio.ts';
+import { settingsClient } from '../../api/test/support.ts';
+
+vi.setConfig({ testTimeout: 90_000 });
+let studio: Studio;
+let me: ReturnType<typeof settingsClient>;
+beforeEach(async () => {
+  studio = await startStudio();
+  me = settingsClient(await studio.signedIn('owner', 'admin'));
+});
+afterEach(() => studio.stop());
+
+async function freePort(): Promise<string> {
+  const server = createServer().listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address() as { port: number };
+  server.close();
+  return String(port);
+}
+
+/** 像在终端里一样启动：全部进程在同一组，按 Ctrl+C 时每个进程都会收到信号。 */
+async function startServices(script: 'start' | 'dev', stepMs: number) {
+  const child = spawn('npm', script === 'start' ? ['start'] : ['run', 'dev'], {
+    detached: true,
+    env: {
+      PATH: process.env.PATH,
+      HOME: process.env.HOME,
+      ...postgresEnv(studio.connection),
+      SESSION_SECRET: 's'.repeat(32),
+      PORT: await freePort(),
+      WEB_PORT: await freePort(),
+      MEDIA_DIR: studio.mediaDirectory,
+      SIMULATED_STEP_MS: String(stepMs),
+    },
+  });
+  let output = '';
+  for (const stream of [child.stdout, child.stderr]) {
+    stream.on('data', (chunk: Buffer) => {
+      output += chunk;
+    });
+  }
+  const group = -(child.pid as number);
+  return {
+    output: () => output,
+    pressCtrlC: () => process.kill(group, 'SIGINT'),
+    /** 整组进程都退出了。 */
+    stopped: async () => {
+      try {
+        process.kill(group, 0);
+        return false;
+      } catch {
+        return true;
+      }
+    },
+    forceStop: () => {
+      try {
+        process.kill(group, 'SIGKILL');
+      } catch {}
+    },
+  };
+}
+
+test.each([
+  ['start', 1],
+  ['start', 3],
+  ['dev', 1],
+  ['dev', 3],
+] as const)(
+  'npm run %s 时按 %d 次 Ctrl+C：等到厂商的结果再退出，不会变成状态不明',
+  async (script, presses) => {
+    const { shot } = await me.newReadyShot({ texts: ['好。'] });
+    const services = await startServices(script, 4000);
+    try {
+      await expect.poll(services.output, { timeout: 30_000 }).toMatch(/开始处理任务|another Vite/);
+      // Vite 不允许同一个目录里开两个。
+      expect(services.output(), '请先关掉这个目录里正在运行的 npm run dev').not.toContain(
+        'another Vite',
+      );
+      const [job] = (await me.speak(shot.id)).jobs as [Job];
+      // 已经发给厂商，正在等回答。
+      await expect
+        .poll(
+          async () =>
+            (await studio.db.selectFrom('simulated_requests').selectAll().execute()).length,
+          { timeout: 15_000 },
+        )
+        .toBe(1);
+      for (let count = 0; count < presses; count += 1) {
+        services.pressCtrlC();
+        await sleep(300);
+      }
+      await expect.poll(services.stopped, { timeout: 30_000 }).toBe(true);
+      const done = await me.readJob(job.id);
+      expect([done.status, done.costState]).toEqual(['succeeded', 'settled']);
+    } finally {
+      services.forceStop();
+    }
+  },
+);

@@ -1,24 +1,15 @@
-import { stat } from 'node:fs/promises';
 import { transitions } from '@green-fruit/jobs';
-import { inspectAudioVideo, StorageFullError, UnsuitableMediaError } from '@green-fruit/media';
 import {
   type MaterialFile,
   RejectedError,
   VIDEO_MODEL,
   type VideoInput,
   type VideoStatus,
+  type VideoUsage,
 } from '@green-fruit/models';
 import { type Context, isDatabaseError, type JobRow, messageOf, persist } from './context.ts';
 import { prepareMaterials } from './materials.ts';
-
-/** 自动下载这么多次还不行，就等人手动重试。 */
-const MAX_DOWNLOADS = 3;
-const MAX_BACKOFF_MS = 60_000;
-/** 只防止意外写满磁盘，15 秒的 2K 视频远小于它。 */
-const MAX_VIDEO_BYTES = 2 * 1024 ** 3;
-
-const backoff = ({ video }: Context, attempts: number) =>
-  Math.min(MAX_BACKOFF_MS, video.pollIntervalMs * 2 ** Math.min(attempts, 10));
+import { backoff, findReceived, saveResult } from './results.ts';
 
 /** 准备素材，然后提交。只有 submitting 这一步保存成功之后，才会联系厂商。 */
 export async function submitVideo(context: Context, job: JobRow): Promise<void> {
@@ -80,26 +71,56 @@ export async function pollVideo(context: Context, job: JobRow): Promise<void> {
       await transitions.fail(db, job.id, status.reason);
       return;
     case 'succeeded': {
+      if (!isUsage(status.usage)) {
+        const problem = '厂商说已经生成好，但没有给用量，还不能结算，会继续查';
+        await transitions.postpone(db, job.id, problem, backoff(context, job.attempts));
+        return;
+      }
       const cents = VIDEO_MODEL.cents(status.usage);
       const started = await transitions.startDownloading(db, job.id, cents);
       if (started && !signal.aborted) {
-        await download(context, { ...job, attempts: 0 }, status.resultUrl);
+        await download(context, { ...job, attempts: 0 }, status);
       }
     }
   }
 }
 
-/** 重新查询得到新的链接，再下载。中断后、下载失败后都从这里接着来。 */
+/**
+ * 重新查询得到新的链接，再下载。中断后、下载失败后都从这里接着来。厂商那里已经没有了，
+ * 就用先前留下的文件再检查一次。
+ */
 export async function downloadVideo(context: Context, job: JobRow): Promise<void> {
   const status = await queryOrPostpone(context, job);
   if (!status) return;
-  if (status.status === 'succeeded') return download(context, job, status.resultUrl);
+  if (status.status === 'succeeded') return download(context, job, status);
+  if (status.status === 'not_found') {
+    const received = await findReceived(context, job);
+    if (received) {
+      const { durationSeconds } = (job.input as VideoInput).request;
+      return saveResult(context, job, { ...received, expectedMs: durationSeconds * 1000 });
+    }
+  }
   const reason =
     status.status === 'not_found'
       ? '厂商那里已经找不到这个任务，可能过了保存期限'
       : `厂商返回的状态不对：${status.status}`;
   await transitions.failDownload(context.db, job.id, reason);
 }
+
+const download = (
+  context: Context,
+  job: JobRow,
+  { resultUrl, usage }: { resultUrl: string; usage: VideoUsage },
+) =>
+  saveResult(context, job, {
+    open: () => context.video.download(resultUrl, context.signal),
+    expectedMs: isUsage(usage) ? usage.seconds * 1000 : undefined,
+    stored: false,
+  });
+
+/** 用量来自厂商，可能缺失。缺了就不能结算，不能当成 0。 */
+const isUsage = (usage: Partial<VideoUsage> | undefined): usage is VideoUsage =>
+  Number(usage?.seconds) > 0 && Number.isInteger(usage?.images) && Number(usage?.images) >= 0;
 
 async function queryOrPostpone(context: Context, job: JobRow): Promise<VideoStatus | null> {
   const { db, video, signal } = context;
@@ -133,37 +154,4 @@ async function cancelAtVendor(context: Context, job: JobRow, status: 'queued' | 
     return;
   }
   await transitions.confirmCancelled(db, job.id);
-}
-
-async function download(context: Context, job: JobRow, resultUrl: string): Promise<void> {
-  const { db, media, video, signal } = context;
-  const mediaId = crypto.randomUUID();
-  const path = media.localPath(mediaId);
-  try {
-    const content = await video.download(resultUrl, signal);
-    await media.write(mediaId, limit(content, MAX_VIDEO_BYTES));
-    const info = await inspectAudioVideo(path);
-    if (info.contentType !== 'video/mp4') throw new UnsuitableMediaError('下载到的不是视频');
-    const file = { ...info, mediaId, byteSize: (await stat(path)).size };
-    // 保存出错不代表没有保存，所以之后不删文件。多余的由 media:clean 清理。
-    await persist(`任务 ${job.id} 的视频`, () => transitions.saveDownloaded(db, job.id, file));
-  } catch (error) {
-    if (signal.aborted) throw error;
-    const reason = messageOf(error);
-    if (job.attempts + 1 >= MAX_DOWNLOADS || error instanceof StorageFullError) {
-      await transitions.failDownload(db, job.id, reason);
-      return;
-    }
-    const problem = `下载暂时失败，会再试：${reason}`;
-    await transitions.postpone(db, job.id, problem, backoff(context, job.attempts));
-  }
-}
-
-async function* limit(content: AsyncIterable<Uint8Array>, max: number) {
-  let total = 0;
-  for await (const chunk of content) {
-    total += chunk.byteLength;
-    if (total > max) throw new Error('视频文件过大');
-    yield chunk;
-  }
 }

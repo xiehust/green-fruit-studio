@@ -102,7 +102,7 @@ export async function quoteSpeech(db: Kysely<Database>, shot: Shot): Promise<Spe
       'in',
       lines.map(({ id }) => id),
     )
-    .where('status', 'in', ['queued', 'submitting', 'unknown'])
+    .where('status', 'in', ['queued', 'submitting', 'unknown', 'downloading', 'download_failed'])
     .execute();
 
   return lines.map(({ id, text, name, voiceId, characterId }) => {
@@ -132,6 +132,8 @@ export async function quoteSpeech(db: Kysely<Database>, shot: Shot): Promise<Spe
         text,
         voiceId,
         cents,
+        // 看到的时候有没有配音。别的页面刚配好时，旧页面不会再花一次钱。
+        take?.jobId ?? null,
       ]),
       job:
         voiceId && !problem

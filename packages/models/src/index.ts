@@ -16,13 +16,16 @@ export type {
 export type { SpeechModel, SpeechRequest, SpeechVendor } from './speech.ts';
 export {
   checkMaterials,
+  type Download,
   LinkExpiredError,
   type Material,
   type MaterialFile,
   RejectedError,
+  type VendorIdentity,
   type VideoCapabilities,
   type VideoModel,
   type VideoStatus,
   type VideoSubmission,
+  type VideoUsage,
   type VideoVendor,
 } from './video.ts';

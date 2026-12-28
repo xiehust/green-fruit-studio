@@ -1,15 +1,24 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { transitions } from '@green-fruit/jobs';
+import { transitions, WORKER_LOCK } from '@green-fruit/jobs';
+import type { VendorIdentity } from '@green-fruit/models';
 import type pg from 'pg';
 import { type Context, type JobRow, messageOf } from './context.ts';
-import { synthesize } from './speech.ts';
+import { backoff } from './results.ts';
+import { resumeSpeech, synthesize } from './speech.ts';
 import { downloadVideo, pollVideo, submitVideo } from './video.ts';
 
-/** 任意一个固定的数，所有后台任务进程用同一个。 */
-const LOCK_KEY = 4_100_001;
 /** 同时准备和提交的任务。MiniMax 允许更多，一个人用不需要。 */
 const MAX_SUBMISSIONS = 4;
 const LOCK_RETRY_MS = 1000;
+/** 隔多久找一次没有人在处理的“提交中”。 */
+const RECOVER_INTERVAL_MS = 5000;
+/** 比这更早的临时目录，都是进程被强行结束时留下的。 */
+const TEMPORARY_AGE_MS = 60 * 60 * 1000;
+
+/** 正在等厂商回答的提交有几个。停止时要等它们，也要告诉用户还在等什么。 */
+export interface Waiting {
+  count: number;
+}
 
 /**
  * 不断处理任务，直到 stop。同一时间只有拿到锁的进程在工作，所以不会有两个进程提交同一个任务，
@@ -21,6 +30,7 @@ export async function runWorker(
   stop: AbortSignal,
   /** 隔多久看一次有没有要处理的任务。 */
   tickMs: number,
+  waitingForVendor: Waiting = { count: 0 },
 ): Promise<void> {
   let waiting = false;
   while (!stop.aborted) {
@@ -40,7 +50,8 @@ export async function runWorker(
       const interrupted = await transitions.recoverInterrupted(context.db);
       if (interrupted > 0) console.log(`${interrupted} 个任务上次在提交途中中断，已标为状态不明`);
       console.log('开始处理任务');
-      await processJobs({ ...context, signal }, tickMs);
+      await context.media.clearTemporary(new Date(Date.now() - TEMPORARY_AGE_MS));
+      await processJobs({ ...context, signal }, tickMs, waitingForVendor);
     } catch (error) {
       console.error('处理任务时出错，稍后重新开始', messageOf(error));
       await sleep(LOCK_RETRY_MS, undefined, { signal: stop }).catch(() => {});
@@ -51,20 +62,26 @@ export async function runWorker(
 }
 
 /** 直到 signal 中断。返回前等手上的任务都告一段落，包括已经发给厂商、还没有回答的。 */
-async function processJobs(context: Context, tickMs: number): Promise<void> {
+async function processJobs(context: Context, tickMs: number, waiting: Waiting): Promise<void> {
   const { signal } = context;
   const running = new Map<string, Promise<void>>();
-  let submissions = 0;
+  let recoverAt = Date.now() + RECOVER_INTERVAL_MS;
 
   const start = (job: JobRow) => {
     const submitting = job.status === 'queued';
-    if (submitting) submissions += 1;
+    if (submitting) waiting.count += 1;
     const work = handle(context, job)
-      .catch((error) => {
-        if (!signal.aborted) console.error(`任务 ${job.id} 出错，稍后再试`, messageOf(error));
+      .catch(async (error) => {
+        if (signal.aborted) return;
+        console.error(`任务 ${job.id} 出错，稍后再试`, messageOf(error));
+        // 放慢，不要因为同一个错误不停地查。
+        const problem = `处理时出错，会再试：${messageOf(error)}`;
+        await transitions
+          .postpone(context.db, job.id, problem, backoff(context, job.attempts))
+          .catch(() => {});
       })
       .finally(() => {
-        if (submitting) submissions -= 1;
+        if (submitting) waiting.count -= 1;
         running.delete(job.id);
       });
     running.set(job.id, work);
@@ -77,8 +94,12 @@ async function processJobs(context: Context, tickMs: number): Promise<void> {
           if (!running.has(job.id)) start(job);
         }
         for (const job of await findDue(context, 'queued', MAX_SUBMISSIONS * 2)) {
-          if (submissions >= MAX_SUBMISSIONS) break;
+          if (waiting.count >= MAX_SUBMISSIONS) break;
           if (!running.has(job.id)) start(job);
+        }
+        if (Date.now() >= recoverAt) {
+          recoverAt = Date.now() + RECOVER_INTERVAL_MS;
+          await transitions.recoverInterrupted(context.db, new Set(running.keys()));
         }
       } catch (error) {
         console.error('读取任务失败，稍后再试', messageOf(error));
@@ -102,11 +123,31 @@ function findDue({ db }: Context, which: 'queued' | 'started', limit: number): P
     .execute();
 }
 
-function handle(context: Context, job: JobRow): Promise<void> {
+async function handle(context: Context, job: JobRow): Promise<void> {
+  const vendor = context[job.kind];
+  if (!isFor(vendor, job)) return refuse(context, job, vendor);
   if (job.status === 'queued') {
     return job.kind === 'video' ? submitVideo(context, job) : synthesize(context, job);
   }
+  if (job.kind === 'speech') return resumeSpeech(context, job);
   return job.status === 'submitted' ? pollVideo(context, job) : downloadVideo(context, job);
+}
+
+const isFor = (vendor: VendorIdentity, job: JobRow) =>
+  vendor.model === job.model && vendor.simulated === job.simulated;
+
+/**
+ * 任务是为别的模型提交的，例如接上真实模型之后，还有排队的模拟任务。不能发给现在的厂商：
+ * 会真的花钱，却记成模拟。还没有提交的直接结束，已经提交的等接回原来的厂商。
+ */
+async function refuse({ db }: Context, job: JobRow, vendor: VendorIdentity) {
+  const nameOf = ({ model, simulated }: VendorIdentity) => `${simulated ? '模拟 ' : ''}${model}`;
+  const reason = `这个任务要用 ${nameOf(job)}，现在接的是 ${nameOf(vendor)}`;
+  if (job.status === 'queued') {
+    await transitions.fail(db, job.id, `${reason}，没有提交`);
+    return;
+  }
+  await transitions.postpone(db, job.id, `${reason}，暂时不能继续`, 60_000);
 }
 
 /** 锁跟着这一条数据库连接。连接断了锁就没了，lost 会中断，要重新拿。 */
@@ -119,7 +160,7 @@ async function acquireLock(pool: pg.Pool) {
   try {
     const { rows } = await client.query<{ locked: boolean }>(
       'select pg_try_advisory_lock($1) as locked',
-      [LOCK_KEY],
+      [WORKER_LOCK],
     );
     if (rows[0]?.locked) {
       // 关掉连接，锁也随之放开。

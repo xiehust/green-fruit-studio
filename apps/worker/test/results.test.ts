@@ -1,0 +1,480 @@
+import { mkdir, utimes } from 'node:fs/promises';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import { transitions } from '@green-fruit/jobs';
+import { type MediaStore, StorageFullError } from '@green-fruit/media';
+import type { SpeechVendor, VideoStatus, VideoVendor } from '@green-fruit/models';
+import {
+  createSimulatedSpeechVendor,
+  createSimulatedVideoVendor,
+} from '@green-fruit/models/simulated';
+import type { Job } from '@green-fruit/shared';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { type Studio, startStudio } from '../../../test/support/studio.ts';
+import { waitForJob } from '../../../test/support/worker.ts';
+import { cleanMedia } from '../../api/src/clean-media.ts';
+import { mediaFiles, settingsClient } from '../../api/test/support.ts';
+import { runWorker } from '../src/worker.ts';
+
+/**
+ * 在同一个进程里运行后台循环，把厂商或磁盘换成会出问题的，测拿到结果之后的每一步。
+ * 其余都是真实的：数据库、文件和 FFmpeg。
+ */
+vi.setConfig({ testTimeout: 60_000 });
+let studio: Studio;
+let me: ReturnType<typeof settingsClient>;
+let stop: () => Promise<void> = async () => {};
+
+beforeEach(async () => {
+  studio = await startStudio();
+  me = settingsClient(await studio.signedIn('owner', 'admin'));
+});
+afterEach(async () => {
+  await stop();
+  await studio.stop();
+});
+
+interface Changes {
+  video?: (real: VideoVendor) => Partial<VideoVendor>;
+  speech?: (real: SpeechVendor) => Partial<SpeechVendor>;
+  media?: (real: MediaStore) => Partial<MediaStore>;
+}
+function start(changes: Changes = {}) {
+  const { db, pool, media } = studio;
+  const options = { db, media, stepMs: 50 };
+  const video = createSimulatedVideoVendor(options);
+  const speech = createSimulatedSpeechVendor(options);
+  const controller = new AbortController();
+  const running = runWorker(
+    {
+      db,
+      media: { ...media, ...changes.media?.(media) },
+      video: { ...video, ...changes.video?.(video) },
+      speech: { ...speech, ...changes.speech?.(speech) },
+    },
+    pool,
+    controller.signal,
+    20,
+  );
+  stop = async () => {
+    controller.abort();
+    await running;
+    stop = async () => {};
+  };
+}
+const wait = (job: Pick<Job, 'id'>, status: Job['status']) =>
+  waitForJob(me.readJob, job.id, status);
+const received = () => studio.db.selectFrom('received_results').selectAll().execute();
+const requests = async () =>
+  (await studio.db.selectFrom('simulated_requests').selectAll().execute()).length;
+const speakOne = async () => {
+  const { shot } = await me.newReadyShot({ texts: ['你来了。'] });
+  const [job] = (await me.speak(shot.id)).jobs as [Job];
+  return { shot, job };
+};
+/** 只给出前面一部分，不报错。 */
+const cut = (content: Readable, part: number) =>
+  Readable.from(
+    (async function* () {
+      const all = Buffer.concat(await content.toArray());
+      yield all.subarray(0, Math.floor(all.length * part));
+    })(),
+  );
+
+test.each([0.9, 0.5, 0.2])(
+  '视频只下载到 %d，没有报错：不当成完成，之后重新下载到完整的',
+  async (part) => {
+    const { shot } = await me.newReadyShot();
+    let downloads = 0;
+    start({
+      video: (real) => ({
+        download: async (...args) => {
+          const { content } = await real.download(...args);
+          downloads += 1;
+          return { content: downloads === 1 ? cut(content, part) : content, bytes: null };
+        },
+      }),
+    });
+    const done = await wait(await me.submitVideo(shot), 'succeeded');
+    expect(downloads).toBe(2);
+    expect(done.costCents).toBe(250);
+    expect(Math.abs((done.result?.durationMs ?? 0) - 5000)).toBeLessThan(100);
+    // 不完整的那份已经用不着，删掉了。
+    expect(await received()).toEqual([]);
+  },
+);
+
+test('大小或时长和厂商说的不同，也不当成完成', async () => {
+  const { shot } = await me.newReadyShot();
+  let round = 0;
+  start({
+    video: (real) => ({
+      download: async (...args) => {
+        const { content, bytes } = await real.download(...args);
+        return { content, bytes: round === 0 ? (bytes ?? 0) + 1 : bytes };
+      },
+      query: async (...args) => {
+        const status = await real.query(...args);
+        if (round !== 1 || status.status !== 'succeeded') return status;
+        return { ...status, usage: { ...status.usage, seconds: 9 } };
+      },
+    }),
+  });
+  const job = await me.submitVideo(shot);
+  expect((await wait(job, 'download_failed')).problem).toContain('厂商说有');
+  round = 1;
+  await me.post(`/api/jobs/${job.id}/retry-download`);
+  await expect
+    .poll(async () => (await me.readJob(job.id)).problem, { timeout: 15_000 })
+    .toMatch(/厂商说的是 9 秒$/);
+  expect((await wait(job, 'download_failed')).result).toBeNull();
+  round = 2;
+  await me.post(`/api/jobs/${job.id}/retry-download`);
+  await wait(job, 'succeeded');
+});
+
+test('没通过检查的文件先留着，清理时也不删；厂商那里没有了，还能用它再检查', async () => {
+  const { shot } = await me.newReadyShot();
+  let expired = false;
+  start({
+    video: (real) => ({
+      // 内容其实完整，只是厂商说的大小不对。
+      download: async (...args) => ({ ...(await real.download(...args)), bytes: 1 }),
+      query: async (...args) =>
+        expired ? ({ status: 'not_found' } as VideoStatus) : real.query(...args),
+    }),
+  });
+  const job = await me.submitVideo(shot);
+  await wait(job, 'download_failed');
+  const [kept] = await received();
+  expect(kept).toMatchObject({ job_id: job.id, content: null });
+  // 试了三次，只留一份。
+  expect(await mediaFiles(studio)).toContain(kept?.media_id);
+  const later = new Date(Date.now() + 48 * 60 * 60 * 1000);
+  await cleanMedia(studio.db, studio.media, { remove: true, now: later });
+  expect(await mediaFiles(studio)).toContain(kept?.media_id);
+
+  expired = true;
+  await me.post(`/api/jobs/${job.id}/retry-download`);
+  const done = await wait(job, 'succeeded');
+  expect(done.costCents).toBe(250);
+  expect(await received()).toEqual([]);
+});
+
+test('配音写文件失败：费用照记，内容留在数据库里，恢复后自动保存，不重新合成', async () => {
+  const { job } = await speakOne();
+  let broken = true;
+  start({
+    media: (real) => ({
+      write: async (...args) => {
+        if (broken) throw new Error('EACCES: 没有写入权限');
+        return real.write(...args);
+      },
+    }),
+  });
+  await expect
+    .poll(async () => (await me.readJob(job.id)).problem, { timeout: 10_000 })
+    .toContain('没有写入权限');
+  expect(await me.readJob(job.id)).toMatchObject({
+    status: 'downloading',
+    costCents: 1,
+    costState: 'settled',
+  });
+  expect((await received())[0]?.content?.length).toBeGreaterThan(1000);
+  broken = false;
+  const done = await wait(job, 'succeeded');
+  expect(done.result?.contentType).toBe('audio/wav');
+  expect([await requests(), await received()]).toEqual([1, []]);
+});
+
+test('磁盘写满时等人处理，不能再花钱重做；腾出空间后手动再试，用的是原来的内容', async () => {
+  const { shot, job } = await speakOne();
+  let full = true;
+  start({
+    media: (real) => ({
+      write: async (...args) => {
+        if (full) throw new StorageFullError('存储空间不够');
+        return real.write(...args);
+      },
+    }),
+  });
+  await wait(job, 'download_failed');
+  const again = await me.trySpeak(shot.id);
+  expect([again.statusCode, again.json().error]).toEqual([409, 'not_ready']);
+  full = false;
+  await me.post(`/api/jobs/${job.id}/retry-download`);
+  await wait(job, 'succeeded');
+  expect(await requests()).toBe(1);
+});
+
+test('配音内容不完整：不当成完成，原样留着，写明原因', async () => {
+  const { job } = await speakOne();
+  start({
+    speech: (real) => ({
+      synthesize: async (request) => {
+        const result = await real.synthesize(request);
+        return { ...result, audio: result.audio.subarray(0, result.audio.length / 3) };
+      },
+    }),
+  });
+  const failed = await wait(job, 'download_failed');
+  expect(failed.problem).toContain('不完整');
+  expect([failed.costCents, failed.costState]).toEqual([1, 'settled']);
+  expect(await received()).toHaveLength(1);
+  // 媒体目录里没有留下多余的文件，内容在数据库里。
+  const records = await studio.db.selectFrom('media_files').selectAll().execute();
+  expect(await mediaFiles(studio)).toHaveLength(records.length);
+});
+
+test('入库失败时结果也留着，之后能重试', async () => {
+  const { shot } = await me.newReadyShot();
+  const { shot: other } = await me.newReadyShot({ texts: ['好。'] });
+  // 让数据库明确拒绝这条记录。
+  await studio.pool.query(
+    `alter table media_files add constraint broken check (duration_ms is null) not valid`,
+  );
+  start();
+  const video = await wait(await me.submitVideo(shot), 'download_failed');
+  const [speech] = (await me.speak(other.id)).jobs as [Job];
+  await wait(speech, 'download_failed');
+  expect(await received()).toHaveLength(2);
+  await studio.pool.query('alter table media_files drop constraint broken');
+  for (const job of [video, speech]) {
+    await me.post(`/api/jobs/${job.id}/retry-download`);
+    await wait(job, 'succeeded');
+  }
+  expect([await requests(), await received()]).toEqual([2, []]);
+});
+
+test('按实际用量结算，不是按预计：少了、多了都照厂商给的算', async () => {
+  const { shot } = await me.newReadyShot();
+  const { shot: speaking } = await me.newReadyShot({ texts: ['好。'] });
+  const usages = [
+    // 4 秒，图片没有超过 5 张。
+    { usage: { seconds: 4, images: 4 }, cents: 200 },
+    // 5 秒，7 张图，超出 2 张。
+    { usage: { seconds: 5, images: 7 }, cents: 290 },
+  ];
+  let current = usages[0];
+  start({
+    video: (real) => ({
+      query: async (...args) => {
+        const status = await real.query(...args);
+        return status.status === 'succeeded' && current
+          ? { ...status, usage: current.usage }
+          : status;
+      },
+      // 时长由上一条测试核对，这里只看钱。
+      download: async () => {
+        throw new Error('先不下载');
+      },
+    }),
+    speech: (real) => ({
+      synthesize: async (request) => ({ ...(await real.synthesize(request)), characters: 100 }),
+    }),
+  });
+  for (const one of usages) {
+    current = one;
+    const before = (await me.shotJobs(shot.id)).spending.simulated.settledCents;
+    const job = await me.submitVideo(shot);
+    expect(job.estimatedCents).toBe(250);
+    const settled = await wait(job, 'download_failed');
+    expect([settled.costCents, settled.costState]).toEqual([one.cents, 'settled']);
+    expect((await me.shotJobs(shot.id)).spending.simulated).toEqual({
+      reservedCents: 0,
+      settledCents: before + one.cents,
+    });
+  }
+  // 100 个字符是 3.5 分，按 4 分算；预计是 1 分。
+  const [speech] = (await me.speak(speaking.id)).jobs as [Job];
+  expect(speech.estimatedCents).toBe(1);
+  expect((await wait(speech, 'succeeded')).costCents).toBe(4);
+});
+
+test.each([undefined, {}, { seconds: 0, images: 4 }, { seconds: 5 }])(
+  '厂商说成功但用量是 %j：放慢再查并说明，不结算；给了之后正常完成',
+  async (usage) => {
+    const { shot } = await me.newReadyShot();
+    let missing = true;
+    let queries = 0;
+    start({
+      video: (real) => ({
+        query: async (...args) => {
+          const status = await real.query(...args);
+          if (status.status !== 'succeeded') return status;
+          queries += 1;
+          return missing ? ({ ...status, usage } as VideoStatus) : status;
+        },
+      }),
+    });
+    const job = await me.submitVideo(shot);
+    await expect
+      .poll(async () => (await me.readJob(job.id)).problem, { timeout: 10_000 })
+      .toContain('没有给用量');
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(queries).toBeLessThan(10);
+    expect(await me.readJob(job.id)).toMatchObject({ status: 'submitted', costState: 'reserved' });
+    missing = false;
+    expect((await wait(job, 'succeeded')).costCents).toBe(250);
+  },
+);
+
+test('为别的模型提交的任务不发给现在的厂商：没提交的结束并释放，已提交的等着', async () => {
+  const { shot } = await me.newReadyShot();
+  const { shot: speaking } = await me.newReadyShot({ texts: ['好。'] });
+  const queued = await me.submitVideo(shot);
+  const waiting = await me.submitVideo(shot);
+  const [speech] = (await me.speak(speaking.id)).jobs as [Job];
+  await transitions.startSubmitting(studio.db, waiting.id);
+  await transitions.saveProviderJobId(studio.db, waiting.id, 'earlier');
+  let contacted = 0;
+  const other = () => ({
+    simulated: false,
+    submit: async () => {
+      contacted += 1;
+      return { providerJobId: 'x' };
+    },
+    query: async () => {
+      contacted += 1;
+      return { status: 'queued' } as VideoStatus;
+    },
+  });
+  start({
+    video: other,
+    speech: () => ({
+      model: 'other-model',
+      synthesize: async () => {
+        contacted += 1;
+        return { audio: Buffer.alloc(0), characters: 1 };
+      },
+    }),
+  });
+  for (const job of [queued, speech]) {
+    const failed = await wait(job, 'failed');
+    expect(failed.problem).toMatch(/^这个任务要用 模拟 .*，现在接的是 .*，没有提交$/);
+    expect([failed.costCents, failed.costState]).toEqual([0, 'released']);
+  }
+  await expect.poll(async () => (await me.readJob(waiting.id)).problem).toContain('暂时不能继续');
+  expect(contacted).toBe(0);
+});
+
+test('编号填给了别的任务：厂商把它给了谁就是谁的，填错的回到状态不明', async () => {
+  const { shot } = await me.newReadyShot();
+  let answer = () => {};
+  let hold = false;
+  start({
+    video: (real) => ({
+      submit: async (submission) => {
+        const result = await real.submit(submission);
+        if (hold) {
+          await new Promise<void>((resolve) => {
+            answer = resolve;
+          });
+        }
+        return result;
+      },
+    }),
+  });
+  const first = await wait(await me.submitVideo(shot, 'submit_timeout'), 'unknown');
+  hold = true;
+  const second = await me.submitVideo(shot);
+  await expect.poll(requests).toBe(2);
+  const [, latest] = await studio.db
+    .selectFrom('simulated_requests')
+    .select('id')
+    .orderBy('received_at')
+    .execute();
+  const providerJobId = latest?.id ?? '';
+  // 还在等编号的那个不列为线索，也不能这时候填。
+  const clues = (await me.send('GET', `/api/jobs/${first.id}/clues`)).json();
+  expect(clues.map((clue: { providerJobId: string }) => clue.providerJobId)).not.toContain(
+    providerJobId,
+  );
+  const refused = await me.send('POST', `/api/jobs/${first.id}/resolve`, {
+    body: { action: 'provider_id', providerJobId },
+  });
+  expect([refused.statusCode, refused.json().error]).toEqual([409, 'not_ready']);
+  expect(refused.json().message).toContain('正在等厂商给编号');
+
+  // 就算绕过了界面，也不会让第一个拿走第二个的结果。
+  const { account } = me;
+  const taken = { action: 'provider_id', providerJobId } as const;
+  await transitions.resolveUnknown(studio.db, first, taken, account.id);
+  answer();
+  const done = await wait(second, 'succeeded');
+  expect(done.providerJobId).toBe(providerJobId);
+  const returned = await wait(first, 'unknown');
+  expect(returned).toMatchObject({
+    providerJobId: null,
+    costCents: 250,
+    costState: 'reserved',
+    result: null,
+  });
+  expect(returned.problem).toContain('其实是另一个任务的');
+});
+
+test('撞号时那一个已经完成：两边都记下编号，后一个标为状态不明，不会卡住', async () => {
+  const { shot } = await me.newReadyShot();
+  start({ video: () => ({ submit: async () => ({ providerJobId: done.providerJobId ?? '' }) }) });
+  await stop();
+  start();
+  const done = await wait(await me.submitVideo(shot), 'succeeded');
+  await stop();
+  start({ video: () => ({ submit: async () => ({ providerJobId: done.providerJobId ?? '' }) }) });
+  const second = await wait(await me.submitVideo(shot), 'unknown');
+  expect(second.problem).toContain(done.providerJobId);
+  expect((await me.readJob(done.id)).events.at(-1)?.message).toContain('请核对结果');
+});
+
+test('停在“提交中”却没有人在处理的，过几秒标为状态不明，不用重启', async () => {
+  start();
+  const { shot } = await me.newReadyShot();
+  await stop();
+  const job = await me.submitVideo(shot);
+  start();
+  await wait(job, 'succeeded');
+  // 就像确认没有传回来：数据库记下了“提交中”，但没有人在处理。
+  const stuck = await me.submitVideo(shot);
+  await studio.db
+    .updateTable('jobs')
+    .set({ status: 'submitting', next_attempt_at: new Date(Date.now() + 60_000) })
+    .where('id', '=', stuck.id)
+    .where('status', '=', 'queued')
+    .execute();
+  const latest = await me.readJob(stuck.id);
+  if (latest.status === 'submitting') await wait(stuck, 'unknown');
+});
+
+test('启动时清掉很久以前留下的临时目录，刚建的不动', async () => {
+  const temporary = join(studio.mediaDirectory, '.tmp');
+  const old = join(temporary, 'work-old');
+  await mkdir(old, { recursive: true });
+  const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  await utimes(old, yesterday, yesterday);
+  const recent = await studio.media.createTemporary();
+  start();
+  const { readdir } = await import('node:fs/promises');
+  await expect.poll(async () => await readdir(temporary)).toEqual([recent.split('/').at(-1)]);
+});
+
+test('能看出有没有后台进程在工作；花费和任务总是同一时刻的', async () => {
+  const { shot, work } = await me.newReadyShot();
+  expect((await me.shotJobs(shot.id)).workerRunning).toBe(false);
+  start();
+  await expect.poll(async () => (await me.shotJobs(shot.id)).workerRunning).toBe(true);
+  const jobs = await Promise.all(Array.from({ length: 6 }, () => me.submitVideo(shot)));
+  let checked = 0;
+  while ((await me.readJob(jobs.at(-1)?.id ?? '')).status !== 'succeeded') {
+    const { budget, jobs: listed } = (await me.send('GET', `/api/works/${work.id}/jobs`)).json();
+    const { reservedCents, settledCents } = budget.spending.simulated;
+    const sum = (state: string) =>
+      listed
+        .filter((job: Job) => job.costState === state)
+        .reduce((total: number, job: Job) => total + job.costCents, 0);
+    expect([reservedCents, settledCents]).toEqual([sum('reserved'), sum('settled')]);
+    checked += 1;
+  }
+  expect(checked).toBeGreaterThan(3);
+  await stop();
+  await expect.poll(async () => (await me.shotJobs(shot.id)).workerRunning).toBe(false);
+});

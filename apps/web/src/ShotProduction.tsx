@@ -120,7 +120,14 @@ function Production({
         {jobs.latest.jobs.length === 0 ? (
           <p className="muted">还没有生成过。</p>
         ) : (
-          jobs.latest.jobs.map((job) => <JobCard key={job.id} job={job} onChanged={refresh} />)
+          jobs.latest.jobs.map((job) => (
+            <JobCard
+              key={job.id}
+              job={job}
+              workerRunning={jobs.latest.workerRunning}
+              onChanged={refresh}
+            />
+          ))
         )}
       </section>
     </>

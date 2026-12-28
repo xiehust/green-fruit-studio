@@ -269,6 +269,16 @@ export interface JobFilesTable {
   media_id: Fixed<string>;
 }
 
+/** 已经收到、还没有保存好的结果。content 和 media_id 只有一个。 */
+export interface ReceivedResultsTable {
+  job_id: Fixed<string>;
+  work_id: Fixed<string>;
+  content: Buffer | null;
+  media_id: string | null;
+  problem: Generated<string>;
+  created_at: CreatedAt;
+}
+
 /** 模拟厂商自己的记录。 */
 export interface SimulatedRequestsTable {
   id: Fixed<string>;
@@ -303,5 +313,6 @@ export interface Database {
   jobs: JobsTable;
   job_events: JobEventsTable;
   job_files: JobFilesTable;
+  received_results: ReceivedResultsTable;
   simulated_requests: SimulatedRequestsTable;
 }

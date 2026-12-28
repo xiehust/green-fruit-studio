@@ -1,8 +1,8 @@
 import {
   JOB_KIND_LABELS,
-  JOB_STATUS_LABELS,
   type Job,
   type JobStatus,
+  jobStatusLabel,
   PROVIDER_JOB_ID_MAX_LENGTH,
   type Resolution,
   type VendorClue,
@@ -16,9 +16,6 @@ import { describeCost, formatYuan } from './money.ts';
 import { useAction } from './useAction.ts';
 import { useLoad } from './useLoad.ts';
 
-/** 排队超过这么久，多半是后台任务进程没有启动。 */
-const STUCK_AFTER_MS = 30_000;
-
 const TONES: Partial<Record<JobStatus, string>> = {
   succeeded: 'approved',
   unknown: 'changed',
@@ -27,12 +24,12 @@ const TONES: Partial<Record<JobStatus, string>> = {
 };
 
 /** 用一句话说明现在在做什么，或者为什么停下、接下来怎么办。 */
-function explain(job: Job): string {
+function explain(job: Job, workerRunning: boolean): string {
   switch (job.status) {
     case 'queued':
-      return Date.now() - Date.parse(job.createdAt) > STUCK_AFTER_MS
-        ? '等了很久还没有开始。后台任务进程可能没有启动，启动后会自动继续。'
-        : '等后台处理，还没有发给厂商。';
+      return workerRunning
+        ? '在后台排队，还没有发给厂商。前面的提交完就轮到它。'
+        : '后台任务进程没有在运行，还没有发给厂商。启动后会自动继续。';
     case 'submitting':
       return job.kind === 'speech' ? '厂商正在合成。' : '正在发给厂商。';
     case 'submitted':
@@ -41,11 +38,13 @@ function explain(job: Job): string {
       if (job.providerStatus === 'running') return '厂商正在生成。关掉页面不影响。';
       return '厂商已收到，正在查询进展。';
     case 'downloading':
-      return '已经生成好，正在下载保存。';
+      return job.kind === 'speech' ? '已经合成好，正在保存。' : '已经生成好，正在下载保存。';
     case 'unknown':
       return `${job.problem}。为了不重复花钱，系统不会自动重交，请你决定怎么处理。`;
     case 'download_failed':
-      return `视频已经生成，但没有下载下来：${job.problem}。重新下载不会再花钱。`;
+      return job.kind === 'speech'
+        ? `配音已经合成，但没有保存下来：${job.problem}。收到的内容还留着，再试一次不会再花钱。`
+        : `视频已经生成，但没有下载下来：${job.problem}。重新下载不会再花钱。`;
     case 'failed':
       return `${job.problem}。${job.costState === 'released' ? '没有花钱，修改后可以再提交。' : ''}`;
     case 'cancelled':
@@ -58,10 +57,12 @@ function explain(job: Job): string {
 /** 一个生成任务：进展、费用、结果，以及需要人做的事。 */
 export function JobCard({
   job,
+  workerRunning,
   showShot = false,
   onChanged,
 }: {
   job: Job;
+  workerRunning: boolean;
   /** 在作品的总表里，要说明是哪个镜头。 */
   showShot?: boolean;
   onChanged: () => Promise<void>;
@@ -84,7 +85,7 @@ export function JobCard({
   return (
     <article className="job" aria-label={title}>
       <header className="actions">
-        <span className={`badge ${TONES[job.status] ?? ''}`}>{JOB_STATUS_LABELS[job.status]}</span>
+        <span className={`badge ${TONES[job.status] ?? ''}`}>{jobStatusLabel(job)}</span>
         <strong>{title}</strong>
         {showShot &&
           (job.shotId ? (
@@ -97,7 +98,7 @@ export function JobCard({
       <p className="muted">
         {job.modelLabel}，{describeCost(job)}
       </p>
-      {explain(job) && <p>{explain(job)}</p>}
+      {explain(job, workerRunning) && <p>{explain(job, workerRunning)}</p>}
       {hiccup && <p className="warning-text">{job.problem}</p>}
       {job.result && <MediaPlayer result={job.result} label={title} />}
       {job.status === 'unknown' && <ResolveUnknown job={job} onChanged={onChanged} />}
@@ -113,12 +114,8 @@ export function JobCard({
           </button>
         )}
         {job.status === 'download_failed' && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void act('重新下载', 'retry-download')}
-          >
-            重新下载
+          <button type="button" disabled={busy} onClick={() => void act('重试', 'retry-download')}>
+            {job.kind === 'speech' ? '再试一次' : '重新下载'}
           </button>
         )}
       </div>
