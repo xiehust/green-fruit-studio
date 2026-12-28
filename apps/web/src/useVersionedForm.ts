@@ -190,7 +190,7 @@ export function contains(data: object, submitted: object): boolean {
   );
 }
 
-function sameContent(a: unknown, b: unknown): boolean {
+export function sameContent(a: unknown, b: unknown): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
