@@ -1,4 +1,8 @@
-import { DESCRIPTION_MAX_LENGTH, SETTING_NAME_MAX_LENGTH } from '@green-fruit/shared';
+import {
+  DESCRIPTION_MAX_LENGTH,
+  isSingleCharacter,
+  SETTING_NAME_MAX_LENGTH,
+} from '@green-fruit/shared';
 
 export type SettingKind = 'character' | 'look' | 'location';
 
@@ -48,6 +52,7 @@ export function SettingFields({
           required
         />
       </label>
+      {kind === 'character' && <ShortNameHint names={[form.name]} />}
       <label>
         {text.description}
         <textarea
@@ -59,5 +64,17 @@ export function SettingFields({
         />
       </label>
     </>
+  );
+}
+
+/** 只有一个字的称呼和别名可以用，但要提醒容易认错。 */
+export function ShortNameHint({ names }: { names: string[] }) {
+  const short = names.filter(isSingleCharacter);
+  if (short.length === 0) return null;
+  return (
+    <p className="notice warning">
+      {short.map((name) => `“${name.trim()}”`).join('、')}
+      只有一个字，写镜头时容易和普通词语混淆，例如“明”会和“说明”“天明”混在一起。建议用更长的称呼，也可以照样保存。
+    </p>
   );
 }

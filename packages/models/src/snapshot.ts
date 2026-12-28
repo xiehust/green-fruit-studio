@@ -14,13 +14,21 @@ export interface NameEntry {
   characterId: string;
   /** false 表示是定稿时的旧名，现在已经改了。 */
   current: boolean;
+  /** true 表示是别名，不是固定称呼。 */
+  alias?: boolean;
 }
 
 export interface CharacterSnapshot {
   characterId: string;
   name: string;
   /** 只在画外说话、不出场的角色没有定稿。 */
-  look: (ApprovedSnapshot & { appearance: string }) | null;
+  look:
+    | (ApprovedSnapshot & {
+        appearance: string;
+        /** 定稿时的称呼，和现在的可能不同。定稿的文字里写的是它。 */
+        characterName?: string;
+      })
+    | null;
 }
 
 export interface LineSnapshot {

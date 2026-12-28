@@ -4,6 +4,7 @@ import {
   type ImagePurpose,
   type SegmentPreview,
   SHOT_SIZE_LABELS,
+  SHOT_TEXT_FIELDS,
   SHOT_TEXT_LABELS,
   type StyleType,
   seconds,
@@ -64,7 +65,7 @@ const CAMERA_PHRASES: Record<CameraMove, string> = {
 export function prepareMinimaxH3(
   segment: SegmentSnapshot,
 ): SegmentPreview & { request: VideoRequest } {
-  const { segment: hidden, replacements, problems: nameProblems } = hideNames(segment);
+  const { segment: hidden, replacements, ...names } = hideNames(segment);
   const timeline = scheduleLines(hidden.shots);
   const { images, omitted } = chooseImages(segment);
   const hasLines = segment.shots.some((shot) => shot.lines.length > 0);
@@ -82,14 +83,16 @@ export function prepareMinimaxH3(
     request,
     problems: [
       ...checkContent(segment),
-      ...nameProblems,
+      ...names.problems,
       ...checkSpeakers(segment),
-      ...checkDuration(segment),
+      ...checkDuration(segment, timeline),
       ...checkLimits(segment, request),
       ...checkLinesFit(timeline),
       ...checkPrompt(segment, request),
     ],
     notes: [
+      ...names.notes,
+      ...remindOfForgottenCast(segment),
       ...remindOfSpeechInAction(segment),
       ...remindOfVoicesInAction(segment),
       ...remindOfStyle(segment),
@@ -334,16 +337,39 @@ function checkContent({ shots }: SegmentSnapshot): string[] {
     .map(({ number }) => `镜头 ${number} 的动作和台词都是空的，请至少写一样`);
 }
 
-/** 只给一条提示，直接说该改成多少。 */
-function checkDuration({ shots }: SegmentSnapshot): string[] {
+/** 总时长是模型能生成的整数秒。 */
+function isAllowedLength(total: number): boolean {
+  return (
+    Number.isInteger(total) && total >= MINIMAX_H3.minSeconds && total <= MINIMAX_H3.maxSeconds
+  );
+}
+
+/**
+ * 台词装不下时，这个镜头该改成几秒。只有一个镜头时，连同模型的最短时长一起算。
+ * 装得下，或者加长也没用时为 null。
+ */
+function neededSeconds({ shot, neededMs }: ScheduledShot, alone: boolean): number | null {
+  if (neededMs <= shot.durationMs) return null;
+  const target = Math.max(Math.ceil(neededMs / 1000), alone ? MINIMAX_H3.minSeconds : 0);
+  return target <= MINIMAX_H3.maxSeconds ? target : null;
+}
+
+/** 只给一条提示，直接说该改成多少。台词也装不下时，按改好台词那一条之后算，不给两个不同的数字。 */
+function checkDuration({ shots }: SegmentSnapshot, timeline: ScheduledShot[]): string[] {
   const { label, minSeconds, maxSeconds } = MINIMAX_H3;
   const total = shots.reduce((sum, shot) => sum + shot.durationMs, 0) / 1000;
-  if (Number.isInteger(total) && total >= minSeconds && total <= maxSeconds) return [];
+  // 先按毫秒加，避免小数误差。
+  const fixed =
+    timeline.reduce((sum, one) => {
+      const needed = neededSeconds(one, shots.length === 1);
+      return sum + (needed === null ? one.shot.durationMs : needed * 1000);
+    }, 0) / 1000;
+  if (isAllowedLength(total) || isAllowedLength(fixed)) return [];
   const numbers = shots.map((shot) => shot.number).join('、');
   const what = shots.length === 1 ? `镜头 ${numbers} ` : `镜头 ${numbers} 合起来`;
-  const target = Math.min(maxSeconds, Math.max(minSeconds, Math.ceil(total)));
+  const target = Math.min(maxSeconds, Math.max(minSeconds, Math.ceil(fixed)));
   const extra =
-    total < minSeconds ? '，多出的部分以后裁掉' : total > maxSeconds ? '，或者拆成几个镜头' : '';
+    fixed < minSeconds ? '，多出的部分以后裁掉' : fixed > maxSeconds ? '，或者拆成几个镜头' : '';
   return [
     `${label} 只能生成 ${minSeconds} 到 ${maxSeconds} 的整数秒，${what}现在是 ${total} 秒。请把${shots.length === 1 ? '' : '总'}时长改成 ${target}${extra}`,
   ];
@@ -352,12 +378,12 @@ function checkDuration({ shots }: SegmentSnapshot): string[] {
 function checkLinesFit(timeline: ScheduledShot[]): string[] {
   return timeline
     .filter(({ neededMs, shot }) => neededMs > shot.durationMs)
-    .map(({ neededMs, shot }) => {
-      const target = Math.ceil(neededMs / 1000);
-      const advice =
-        target <= MINIMAX_H3.maxSeconds
-          ? `请把时长改成 ${target}，或减少台词`
-          : '请减少台词，或把它们分到几个镜头里';
+    .map((scheduled) => {
+      const { neededMs, shot } = scheduled;
+      const target = neededSeconds(scheduled, timeline.length === 1);
+      const advice = target
+        ? `请把时长改成 ${target}，或减少台词`
+        : '请减少台词，或把它们分到几个镜头里';
       return `镜头 ${shot.number} 的台词要 ${seconds(neededMs)} 秒才说得完，镜头只有 ${seconds(shot.durationMs)} 秒。${advice}`;
     });
 }
@@ -387,6 +413,28 @@ function remindOfVoicesInAction({ shots, characters, names }: SegmentSnapshot): 
       (name) =>
         `镜头 ${number} 的动作提到了“${name}”，但这个角色只有声音，没有出场。如果要出现在画面里，请加进出场角色`,
     );
+  });
+}
+
+/** 出场的人在这个镜头的文字和台词里都没提到，也没有说话，可能是写了别的称呼。 */
+function remindOfForgottenCast({ shots, characters, names, blocking }: SegmentSnapshot): string[] {
+  return shots.flatMap((shot) => {
+    const texts = [
+      blocking,
+      ...SHOT_TEXT_FIELDS.map((field) => shot[field]),
+      ...shot.lines.flatMap(({ text, tone }) => [text, tone]),
+    ];
+    const mentioned = new Set([
+      ...texts.flatMap((text) => findNames(text, names).flatMap(({ owners }) => owners)),
+      ...shot.lines.map((line) => line.characterId),
+    ]);
+    const forgotten = characters
+      .filter(({ characterId }) => shot.cast.includes(characterId) && !mentioned.has(characterId))
+      .map(({ name }) => name);
+    if (forgotten.length === 0) return [];
+    return [
+      `镜头 ${shot.number} 里${forgotten.join('、')}出场了，但文字和台词都没有提到，模型可能不知道要做什么。如果写的是别的称呼，可以在角色页加成别名`,
+    ];
   });
 }
 
@@ -434,7 +482,12 @@ export function checkPrompt(segment: SegmentSnapshot, request: VideoRequest): st
       ),
     );
     const expected = Array.from({ length: count }, (_, index) => index + 1);
-    if (mentioned.size !== count || !expected.every((number) => mentioned.has(number))) {
+    const unknown = [...mentioned].filter((number) => !expected.includes(number));
+    const written = unknown.flatMap((number) => findWritten(segment, `@${label}${number}`));
+    problems.push(...written);
+    // 多出来的编号都是用户写的，上面已经说明在哪里，不用再笼统地说一遍。
+    const explained = unknown.length > 0 && written.length >= unknown.length;
+    if (!expected.every((number) => mentioned.has(number)) || (unknown.length > 0 && !explained)) {
       problems.push(`提示词里的${label}编号和实际发送的对不上`);
     }
   }
@@ -444,6 +497,18 @@ export function checkPrompt(segment: SegmentSnapshot, request: VideoRequest): st
   return problems;
 }
 
+/** 用户在哪些文字里自己写了这个素材编号。 */
+function findWritten(segment: SegmentSnapshot, ref: string): string[] {
+  const found: string[] = [];
+  mapTexts(segment, (text, { where }) => {
+    if (new RegExp(`${ref}(?!\\d)`).test(text)) {
+      found.push(`${where}里写了“${ref}”：${text}。素材编号由系统填写，这一次没有这个编号，请删掉`);
+    }
+    return text;
+  });
+  return found;
+}
+
 /** 台词原文里可以有角色名，检查其他文字时先去掉。 */
 const removeLines = ({ shots }: SegmentSnapshot, prompt: string) =>
   shots
@@ -451,7 +516,7 @@ const removeLines = ({ shots }: SegmentSnapshot, prompt: string) =>
     .reduce((rest, line) => rest.replaceAll(quote(line.text), ''), prompt);
 
 /**
- * 出场角色的名字有没有漏进提示词。名字可能恰好是模板里的字，例如“明”，所以要和模板比较：
+ * 出场角色的名字有没有漏进提示词。身份换成换行再找，免得前后的字连成一个名字。名字可能恰好是模板里的字，例如“明”，所以要和模板比较：
  * 把用户填写的文字都换成占位符再拼一次，得到的就是模板。
  */
 function findLeakedNames(segment: SegmentSnapshot, prompt: string): string[] {
@@ -463,7 +528,7 @@ function findLeakedNames(segment: SegmentSnapshot, prompt: string): string[] {
   const present = new Set(segment.characters.map(({ characterId }) => characterId));
   const count = (text: string) => {
     const counts = new Map<string, number>();
-    for (const { name, characterId } of findNames(text.replace(/人物\d+/g, ''), segment.names)) {
+    for (const { name, characterId } of findNames(text.replace(/人物\d+/g, '\n'), segment.names)) {
       if (!characterId || !present.has(characterId)) continue;
       counts.set(name, (counts.get(name) ?? 0) + 1);
     }

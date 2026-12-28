@@ -1,4 +1,5 @@
 import { isNameTaken, nameTaken } from './database-errors.ts';
+import type { ApiError } from './errors.ts';
 
 /**
  * 按请求编号新建，重试时返回第一次建好的那一个。
@@ -8,6 +9,7 @@ export async function createOnce<Row>(
   what: string,
   insert: () => Promise<Row | undefined>,
   findExisting: () => Promise<Row | undefined>,
+  explainNameTaken: () => Promise<ApiError> = async () => nameTaken(what),
 ): Promise<{ row: Row; created: boolean }> {
   let nameProblem: unknown;
   const inserted = await insert().catch((error) => {
@@ -19,6 +21,6 @@ export async function createOnce<Row>(
   if (inserted) return { row: inserted, created: true };
   const existing = await findExisting();
   if (existing) return { row: existing, created: false };
-  if (nameProblem) throw nameTaken(what);
+  if (nameProblem) throw await explainNameTaken();
   throw new Error(`新建${what}没有写入，也找不到已有的记录`);
 }

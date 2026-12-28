@@ -14,7 +14,13 @@ import type { FastifyInstance } from 'fastify';
 import { type Kysely, sql } from 'kysely';
 import { z } from 'zod';
 import { createOnce } from '../create-once.ts';
-import { isNameTaken, isUsedInShots, nameTaken, violatesForeignKey } from '../database-errors.ts';
+import {
+  characterNameTaken,
+  isNameTaken,
+  isUsedInShots,
+  nameTaken,
+  violatesForeignKey,
+} from '../database-errors.ts';
 import { ApiError } from '../errors.ts';
 import { readReferences, toSummary } from '../references.ts';
 import { VOICES } from '../voices.ts';
@@ -54,6 +60,7 @@ export function settingRoutes(app: FastifyInstance, { db }: { db: Kysely<Databas
           .returning('id')
           .executeTakeFirst(),
       () => findByRequestId(db, 'characters', input.requestId),
+      () => characterNameTaken(db, { workId: work.id, names: [input.name] }),
     );
     if (created) reply.code(201);
     return findCharacter(db, row.id);
@@ -125,6 +132,12 @@ export function settingRoutes(app: FastifyInstance, { db }: { db: Kysely<Databas
       }
       return { version, saveId, columns: { ...changes, voice_id: voiceId } };
     },
+    explainNameTaken: async (id, body) => {
+      const { name, aliases = [] } = characterChangesSchema.parse(body);
+      const { work } = await findCharacter(db, id);
+      const names = name === undefined ? aliases : [name, ...aliases];
+      return characterNameTaken(db, { workId: work.id, names, except: id });
+    },
   });
   for (const kind of ['look', 'location'] as const) {
     existingItemRoutes(app, db, {
@@ -149,13 +162,21 @@ interface ItemRoutes<T> {
     saveId: string;
     columns: Record<string, unknown>;
   };
+  /** 名称已被使用时，说明撞上了什么。 */
+  explainNameTaken?: (id: string, body: unknown) => Promise<ApiError>;
 }
 
 /** 角色、造型和地点共用的规则，地址是 /api/表名/:id。 */
 function existingItemRoutes<T>(
   app: FastifyInstance,
   db: Kysely<Database>,
-  { table, label, find, parseChanges }: ItemRoutes<T>,
+  {
+    table,
+    label,
+    find,
+    parseChanges,
+    explainNameTaken = async () => nameTaken(label),
+  }: ItemRoutes<T>,
 ) {
   const url = `/api/${table}/:id`;
 
@@ -171,8 +192,8 @@ function existingItemRoutes<T>(
       .where('id', '=', id)
       .where('version', '=', version)
       .executeTakeFirst()
-      .catch((error) => {
-        throw isNameTaken(error) ? nameTaken(label) : error;
+      .catch(async (error) => {
+        throw isNameTaken(error) ? await explainNameTaken(id, request.body) : error;
       });
     const latest = await find(id);
     if (result.numUpdatedRows === 0n) {
@@ -268,6 +289,7 @@ async function readCharacters(
     id: row.id,
     work: { id: row.work_id, name: row.work_name },
     name: row.name,
+    aliases: row.aliases,
     appearance: row.appearance,
     voiceId: row.voice_id,
     version: row.version,

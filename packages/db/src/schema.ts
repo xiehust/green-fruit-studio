@@ -59,12 +59,20 @@ export interface CharactersTable {
   request_id: Fixed<string>;
   work_id: Fixed<string>;
   name: string;
+  aliases: ColumnType<string[], string[] | undefined, string[]>;
   appearance: string;
   voice_id: string | null;
   disabled_at: ColumnType<Date | null, never, Date | null>;
   version: Generated<number>;
   save_id: string;
   created_at: CreatedAt;
+}
+
+/** 每个角色的称呼和全部别名。由触发器维护，只读取，不写入。 */
+export interface CharacterNamesTable {
+  work_id: ColumnType<string, never, never>;
+  character_id: ColumnType<string, never, never>;
+  name: ColumnType<string, never, never>;
 }
 
 export interface LocationsTable {
@@ -209,6 +217,7 @@ export interface Database {
   sign_in_attempts: SignInAttemptsTable;
   works: WorksTable;
   characters: CharactersTable;
+  character_names: CharacterNamesTable;
   looks: LooksTable;
   locations: LocationsTable;
   media_files: MediaFilesTable;

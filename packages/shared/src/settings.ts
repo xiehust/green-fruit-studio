@@ -4,6 +4,11 @@ import { saveIdSchema, textSchema, versionSchema } from './text.ts';
 
 export const SETTING_NAME_MAX_LENGTH = 50;
 export const DESCRIPTION_MAX_LENGTH = 2000;
+export const ALIASES_MAX = 10;
+/** 界面上用这些符号隔开几个别名，所以别名里不能有。 */
+export const ALIAS_SEPARATORS = /[、，,；;\n]/;
+/** 只有一个字的名字容易和“说明”“月光”这样的普通词语混淆。 */
+export const isSingleCharacter = (name: string) => [...name.trim()].length === 1;
 
 /** 参考图的归属：造型或地点。两者的参考图和定稿走同一套流程。 */
 export const REFERENCE_KINDS = ['look', 'location'] as const;
@@ -46,11 +51,21 @@ const descriptionSchema = textSchema().max(
 );
 const hasChanges = (input: object) => Object.keys(input).length > 2;
 
+const aliasSchema = nameSchema.refine(
+  (alias) => !ALIAS_SEPARATORS.test(alias),
+  '别名里不能有顿号、逗号、分号或换行',
+);
+
 const characterFields = {
   /** 固定称呼。 */
   name: nameSchema,
   /** 关键外貌描述，对这个角色的所有造型都适用。 */
   appearance: descriptionSchema,
+  /** 别的叫法，例如林小雨的“小雨”。写进镜头时和称呼一样认。 */
+  aliases: z
+    .array(aliasSchema)
+    .max(ALIASES_MAX, `别名最多 ${ALIASES_MAX} 个`)
+    .refine((aliases) => new Set(aliases).size === aliases.length, '别名重复了'),
   /** 音色列表里的编号。null 表示暂不选。 */
   voiceId: z.string().min(1).max(200).nullable(),
 };
@@ -150,6 +165,7 @@ export interface Character {
   id: string;
   work: { id: string; name: string };
   name: string;
+  aliases: string[];
   appearance: string;
   voiceId: string | null;
   version: number;
