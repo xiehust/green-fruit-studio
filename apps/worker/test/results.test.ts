@@ -190,15 +190,20 @@ test('配音写文件失败：费用照记，内容留在数据库里，恢复�
 test('磁盘写满时等人处理，不能再花钱重做；腾出空间后手动再试，用的是原来的内容', async () => {
   const { shot, job } = await speakOne();
   let full = true;
+  let attempts = 0;
   start({
     media: (real) => ({
       write: async (...args) => {
+        attempts += 1;
         if (full) throw new StorageFullError('存储空间不够');
         return real.write(...args);
       },
     }),
   });
   await wait(job, 'download_failed');
+  // 空间不会自己变出来，不用反复试。
+  expect(attempts).toBe(1);
+  expect((await me.shotJobs(shot.id)).lines[0]).toMatchObject({ pending: true, take: null });
   const again = await me.trySpeak(shot.id);
   expect([again.statusCode, again.json().error]).toEqual([409, 'not_ready']);
   full = false;
@@ -358,33 +363,34 @@ test('为别的模型提交的任务不发给现在的厂商：没提交的结�
   expect(contacted).toBe(0);
 });
 
-test('编号填给了别的任务：厂商把它给了谁就是谁的，填错的回到状态不明', async () => {
+/** 第一个提交后超时，变成状态不明；第二个和它同时提交，一直在等厂商给编号。 */
+async function takeWrongNumber(changes: Partial<VideoVendor> = {}) {
   const { shot } = await me.newReadyShot();
-  let answer = () => {};
-  let hold = false;
+  const waiting = Promise.withResolvers<void>();
+  const { id: secondId } = await me.submitVideo(shot);
   start({
     video: (real) => ({
       submit: async (submission) => {
         const result = await real.submit(submission);
-        if (hold) {
-          await new Promise<void>((resolve) => {
-            answer = resolve;
-          });
-        }
+        if (submission.jobId === secondId) await waiting.promise;
         return result;
       },
+      ...changes,
     }),
   });
   const first = await wait(await me.submitVideo(shot, 'submit_timeout'), 'unknown');
-  hold = true;
-  const second = await me.submitVideo(shot);
-  await expect.poll(requests).toBe(2);
-  const [, latest] = await studio.db
+  const second = await me.readJob(secondId);
+  expect(second.status).toBe('submitting');
+  const { id: providerJobId } = await studio.db
     .selectFrom('simulated_requests')
     .select('id')
-    .orderBy('received_at')
-    .execute();
-  const providerJobId = latest?.id ?? '';
+    .where((eb) => eb(eb.ref('payload', '->>').key('jobId' as never), '=', secondId as never))
+    .executeTakeFirstOrThrow();
+  return { shot, first, second, providerJobId, answer: waiting.resolve };
+}
+
+test('编号填给了别的任务：厂商把它给了谁就是谁的，填错的回到状态不明', async () => {
+  const { first, second, providerJobId, answer } = await takeWrongNumber();
   // 还在等编号的那个不列为线索，也不能这时候填。
   const clues = (await me.send('GET', `/api/jobs/${first.id}/clues`)).json();
   expect(clues.map((clue: { providerJobId: string }) => clue.providerJobId)).not.toContain(
@@ -397,9 +403,8 @@ test('编号填给了别的任务：厂商把它给了谁就是谁的，填错�
   expect(refused.json().message).toContain('正在等厂商给编号');
 
   // 就算绕过了界面，也不会让第一个拿走第二个的结果。
-  const { account } = me;
   const taken = { action: 'provider_id', providerJobId } as const;
-  await transitions.resolveUnknown(studio.db, first, taken, account.id);
+  await transitions.resolveUnknown(studio.db, first, taken, me.account.id);
   answer();
   const done = await wait(second, 'succeeded');
   expect(done.providerJobId).toBe(providerJobId);
@@ -411,6 +416,43 @@ test('编号填给了别的任务：厂商把它给了谁就是谁的，填错�
     result: null,
   });
   expect(returned.problem).toContain('其实是另一个任务的');
+});
+
+test('归还编号时，那一个已经结算过的，恢复成占用预计费用', async () => {
+  const { shot, first, second, providerJobId, answer } = await takeWrongNumber({
+    download: async () => {
+      throw new Error('先不下载');
+    },
+    query: async () => ({
+      status: 'succeeded',
+      resultUrl: 'simulated://x/1',
+      usage: { seconds: 4, images: 4 },
+    }),
+  });
+  const taken = { action: 'provider_id', providerJobId } as const;
+  await transitions.resolveUnknown(studio.db, first, taken, me.account.id);
+  expect((await wait(first, 'download_failed')).costCents).toBe(200);
+  answer();
+  await wait(second, 'download_failed');
+  expect(await me.readJob(first.id)).toMatchObject({
+    status: 'unknown',
+    costCents: 250,
+    costState: 'reserved',
+  });
+  // 实际只生成了一次，只结算一次。
+  expect((await me.shotJobs(shot.id)).spending.simulated).toEqual({
+    reservedCents: 250,
+    settledCents: 200,
+  });
+});
+
+test('等厂商回答的时间再长，只要还在等，就不会标为状态不明', async () => {
+  const { second, answer } = await takeWrongNumber();
+  await new Promise((resolve) => setTimeout(resolve, 6000));
+  expect((await me.readJob(second.id)).status).toBe('submitting');
+  answer();
+  const done = await wait(second, 'succeeded');
+  expect(done.events.some((event) => event.status === 'unknown')).toBe(false);
 });
 
 test('撞号时那一个已经完成：两边都记下编号，后一个标为状态不明，不会卡住', async () => {

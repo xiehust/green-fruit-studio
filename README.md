@@ -52,7 +52,7 @@
 
    请用上面的地址打开，不要换成 `localhost`：为了防止跨站请求，服务只接受来自这个地址的写操作。
 
-   停止按 Ctrl+C。它会等已经发给厂商的请求有了结果再退出，不要连按。数据留在数据库容器的 `green-fruit-db` 卷和 `media/` 目录里，下次启动还在。停止数据库用 `docker stop green-fruit-db`，再启动用 `docker start green-fruit-db`（用 Compose 启动的是 `docker compose stop db` 和 `docker compose up -d db`）。
+   停止按一次 Ctrl+C。有请求正在等厂商的结果时，后台进程会等到结果再退出；这时再按也不会丢结果，但也不会更快。终端先回到命令行时，后台进程可能还在收尾。如果一定要立刻结束，用它提示的 `kill -9` 命令，那几个任务会变成“状态不明”，要你来处理。数据留在数据库容器的 `green-fruit-db` 卷和 `media/` 目录里，下次启动还在。停止数据库用 `docker stop green-fruit-db`，再启动用 `docker start green-fruit-db`（用 Compose 启动的是 `docker compose stop db` 和 `docker compose up -d db`）。
 
 更新代码后，再执行一次 `npm ci` 和 `npm run db:migrate`。
 

@@ -76,7 +76,7 @@ test.each([
   'npm run %s 时按 %d 次 Ctrl+C：等到厂商的结果再退出，不会变成状态不明',
   async (script, presses) => {
     const { shot } = await me.newReadyShot({ texts: ['好。'] });
-    const services = await startServices(script, 4000);
+    const services = await startServices(script, 10_000);
     try {
       await expect.poll(services.output, { timeout: 30_000 }).toMatch(/开始处理任务|another Vite/);
       // Vite 不允许同一个目录里开两个。
@@ -94,8 +94,11 @@ test.each([
         .toBe(1);
       for (let count = 0; count < presses; count += 1) {
         services.pressCtrlC();
-        await sleep(300);
+        await sleep(1100);
       }
+      // 说明在等什么；再按时，说明怎样立刻退出、后果是什么。
+      expect(services.output()).toContain('还有 1 个请求在等厂商的结果');
+      if (presses > 1) expect(services.output()).toMatch(/kill -9 \d+，这几个任务会变成“状态不明”/);
       await expect.poll(services.stopped, { timeout: 30_000 }).toBe(true);
       const done = await me.readJob(job.id);
       expect([done.status, done.costState]).toEqual(['succeeded', 'settled']);
