@@ -1,0 +1,75 @@
+import type { Database } from '@green-fruit/db';
+import type { CurrentUser } from '@green-fruit/shared';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { Kysely } from 'kysely';
+import { ApiError } from './errors.ts';
+
+/**
+ * 不登录就能访问的路由，全部列在这里。其余一律要求登录。
+ * 界面文件里没有任何数据，数据都要通过登录后的接口读取。
+ */
+export const PUBLIC_ROUTES: ReadonlySet<string> = new Set([
+  'GET /api/health', // 健康检查，只返回是否可用
+  'POST /api/session', // 登录
+  'GET /*', // 界面的静态文件，登录页也在其中
+]);
+
+/** 登录满这么久后必须重新登录，即使一直在用。 */
+export const SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    /** 当前登录的人。公开路由上为 null，其他地方用 currentUser() 读取。 */
+    user: CurrentUser | null;
+  }
+  interface FastifyContextConfig {
+    /** 只有管理员能访问。不写就是登录的人都能访问。 */
+    adminOnly?: boolean;
+  }
+  interface Session {
+    userId?: string;
+    signedInAt?: number;
+  }
+}
+
+export function currentUser(request: FastifyRequest): CurrentUser {
+  if (!request.user) throw new Error('这个路由没有经过登录检查');
+  return request.user;
+}
+
+export function addAccessControl(
+  app: FastifyInstance,
+  { db, appOrigin }: { db: Kysely<Database>; appOrigin: string },
+) {
+  app.decorateRequest('user', null);
+
+  app.addHook('onRequest', async (request) => {
+    // 跨站请求防护：浏览器发出的写请求一定带 Origin，对不上或没有都拒绝。登录也包括在内。
+    if (!SAFE_METHODS.has(request.method) && request.headers.origin !== appOrigin) {
+      throw new ApiError(403, 'bad_origin', '请求来源不正确，请从 studio 页面操作');
+    }
+
+    if (PUBLIC_ROUTES.has(`${request.method} ${request.routeOptions.url}`)) return;
+
+    request.user = await findSignedInUser(db, request);
+    if (!request.user) throw new ApiError(401, 'not_signed_in', '请先登录');
+    if (request.routeOptions.config.adminOnly && request.user.role !== 'admin') {
+      throw new ApiError(403, 'forbidden', '只有管理员可以这样做');
+    }
+  });
+}
+
+/** 每次请求都查账号，所以停用和角色变化立即生效。 */
+async function findSignedInUser(db: Kysely<Database>, request: FastifyRequest) {
+  const { userId, signedInAt } = request.session;
+  if (!userId || !signedInAt || Date.now() - signedInAt > SESSION_MAX_AGE_MS) return null;
+  const user = await db
+    .selectFrom('users')
+    .select(['id', 'username', 'role'])
+    .where('id', '=', userId)
+    .where('disabled_at', 'is', null)
+    .executeTakeFirst();
+  return user ?? null;
+}

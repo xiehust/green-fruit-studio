@@ -1,0 +1,20 @@
+# 依赖和构建产物
+node_modules/
+dist/
+*.tsbuildinfo
+
+# 密钥：只提交不含真实值的 .env.example
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# 媒体文件存在服务器磁盘上，不进仓库
+/media/
+
+# 测试产物
+/test-results/
+/playwright-report/
+/screenshots/
+*.log

@@ -1,0 +1,73 @@
+import { z } from 'zod';
+import { INTEGER_MAX, saveIdSchema, textSchema, versionSchema } from './text.ts';
+
+/** 画幅，建好后不能改。 */
+export const ASPECT_RATIOS = ['16:9', '9:16'] as const;
+export type AspectRatio = (typeof ASPECT_RATIOS)[number];
+export const ASPECT_RATIO_LABELS: Record<AspectRatio, string> = {
+  '16:9': '横屏 16:9',
+  '9:16': '竖屏 9:16',
+};
+
+/** 画风类型。 */
+export const STYLE_TYPES = ['anime', 'realistic'] as const;
+export type StyleType = (typeof STYLE_TYPES)[number];
+export const STYLE_TYPE_LABELS: Record<StyleType, string> = {
+  anime: '动漫',
+  realistic: '真人风格',
+};
+
+export const WORK_NAME_MAX_LENGTH = 100;
+export const STYLE_DESCRIPTION_MAX_LENGTH = 2000;
+export const BUDGET_LIMIT_MAX_CENTS = INTEGER_MAX;
+
+const editableFields = {
+  name: textSchema()
+    .min(1, '请填写作品名称')
+    .max(WORK_NAME_MAX_LENGTH, `作品名称最多 ${WORK_NAME_MAX_LENGTH} 个字符`),
+  styleType: z.enum(STYLE_TYPES, '请选择画风类型'),
+  styleDescription: textSchema().max(
+    STYLE_DESCRIPTION_MAX_LENGTH,
+    `画风描述最多 ${STYLE_DESCRIPTION_MAX_LENGTH} 个字符`,
+  ),
+  /** 预算上限，单位是分。null 表示暂不设置。 */
+  budgetLimitCents: z
+    .int('预算上限必须是以分为单位的整数')
+    .min(0, '预算上限不能小于 0')
+    .max(BUDGET_LIMIT_MAX_CENTS, '预算上限过大')
+    .nullable(),
+};
+
+export const newWorkInputSchema = z.strictObject({
+  /** 由界面生成，重试时不变。同一个编号只会建一部作品。 */
+  requestId: z.uuid(),
+  ...editableFields,
+  aspectRatio: z.enum(ASPECT_RATIOS, '请选择画幅'),
+  budgetLimitCents: editableFields.budgetLimitCents.optional(),
+});
+export type NewWorkInput = z.input<typeof newWorkInputSchema>;
+
+/** 只传要改的字段。没有 aspectRatio，因此传了画幅会被当作无效输入拒绝。 */
+export const workChangesSchema = z
+  .strictObject({
+    version: versionSchema,
+    saveId: saveIdSchema,
+    ...z.object(editableFields).partial().shape,
+  })
+  .refine((input) => Object.keys(input).length > 2, '没有要修改的内容');
+export type WorkChanges = z.input<typeof workChangesSchema>;
+
+export interface Work {
+  id: string;
+  name: string;
+  aspectRatio: AspectRatio;
+  styleType: StyleType;
+  styleDescription: string;
+  budgetLimitCents: number | null;
+  /** 每次修改加 1。修改时要带上读到的版本号。 */
+  version: number;
+  /** 产生当前版本的那次保存的编号。新建时就是 requestId。 */
+  saveId: string;
+  createdAt: string;
+  updatedAt: string;
+}

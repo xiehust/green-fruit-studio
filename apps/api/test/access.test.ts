@@ -1,0 +1,82 @@
+import { afterAll, beforeAll, expect, test } from 'vitest';
+import { ORIGIN, type Studio, startStudio } from '../../../test/support/studio.ts';
+import { PUBLIC_ROUTES } from '../src/access.ts';
+
+let studio: Studio;
+
+beforeAll(async () => {
+  studio = await startStudio({ webRoot: import.meta.dirname });
+  studio.app.get('/api/added-without-any-config', async () => 'secret');
+});
+afterAll(() => studio.stop());
+
+test('公开路由只有健康检查、登录和界面文件', () => {
+  expect([...PUBLIC_ROUTES].sort()).toEqual(['GET /*', 'GET /api/health', 'POST /api/session']);
+});
+
+test('未登录时，其他接口都返回 401，包括忘记配置权限的新接口和未知地址', async () => {
+  const id = crypto.randomUUID();
+  const checks = [
+    ['GET', '/api/session'],
+    ['DELETE', '/api/session'],
+    ['GET', '/api/members'],
+    ['POST', '/api/members'],
+    ['POST', `/api/members/${id}/disable`],
+    ['GET', '/api/works'],
+    ['POST', '/api/works'],
+    ['GET', `/api/works/${id}`],
+    ['PATCH', `/api/works/${id}`],
+    ['GET', '/api/added-without-any-config'],
+    ['GET', '/api/unknown'],
+    ['POST', '/not-an-api'],
+  ] as const;
+  for (const [method, url] of checks) {
+    const response = await studio.app.inject({ method, url, headers: { origin: ORIGIN } });
+    expect([method, url, response.statusCode]).toEqual([method, url, 401]);
+    expect(response.json().error).toBe('not_signed_in');
+  }
+});
+
+test('伪造或篡改的会话 Cookie 不能通过', async () => {
+  const member = await studio.signedIn('tamper', 'member');
+  const real = member.cookies.get('studio') ?? '';
+  for (const value of ['anything', real.slice(0, -4), `x${real}`]) {
+    const response = await studio.app.inject({ url: '/api/works', cookies: { studio: value } });
+    expect(response.statusCode).toBe(401);
+  }
+});
+
+test('写操作的来源不对或缺失时被拒绝，登录也一样', async () => {
+  const admin = await studio.signedIn('origin-admin', 'admin');
+  const work = { name: '跨站', aspectRatio: '9:16', styleType: 'anime', styleDescription: '' };
+  const cookies = Object.fromEntries(admin.cookies);
+
+  for (const headers of [{}, { origin: 'null' }, { origin: 'https://evil.example' }]) {
+    for (const url of ['/api/works', '/api/session']) {
+      const response = await studio.app.inject({
+        method: 'POST',
+        url,
+        headers,
+        cookies,
+        payload: work,
+      });
+      expect(response.statusCode).toBe(403);
+      expect(response.json().error).toBe('bad_origin');
+    }
+  }
+  expect((await admin.send('GET', '/api/works')).json()).toEqual([]);
+});
+
+test('表单和纯文本格式的写操作被拒绝', async () => {
+  const admin = await studio.signedIn('content-type-admin', 'admin');
+  for (const type of ['text/plain', 'application/x-www-form-urlencoded']) {
+    const response = await studio.app.inject({
+      method: 'POST',
+      url: '/api/works',
+      headers: { origin: ORIGIN, 'content-type': type },
+      cookies: Object.fromEntries(admin.cookies),
+      payload: '{}',
+    });
+    expect(response.statusCode).toBe(415);
+  }
+});

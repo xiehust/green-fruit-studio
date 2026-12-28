@@ -1,0 +1,20 @@
+{
+  "name": "@green-fruit/api",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@fastify/cookie": "11.1.6",
+    "@fastify/helmet": "13.2.1",
+    "@fastify/session": "11.2.2",
+    "@fastify/static": "11.0.0",
+    "@green-fruit/db": "*",
+    "@green-fruit/shared": "*",
+    "@node-rs/argon2": "2.2.2",
+    "fastify": "5.12.10",
+    "ipaddr.js": "2.5.0",
+    "kysely": "0.29.10",
+    "pg": "8.23.1",
+    "rate-limiter-flexible": "11.10.0",
+    "zod": "4.6.7"
+  }
+}

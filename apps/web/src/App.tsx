@@ -1,0 +1,81 @@
+import { type CurrentUser, ROLE_LABELS } from '@green-fruit/shared';
+import { useCallback, useMemo, useState } from 'react';
+import { Link, Navigate, NavLink, Route, Routes } from 'react-router';
+import { ApiFailure, api } from './api.ts';
+import { EditWorkPage } from './pages/EditWorkPage.tsx';
+import { MembersPage } from './pages/MembersPage.tsx';
+import { NewWorkPage } from './pages/NewWorkPage.tsx';
+import { SignInPage } from './pages/SignInPage.tsx';
+import { WorksPage } from './pages/WorksPage.tsx';
+import { SessionContext } from './session.tsx';
+import { useLoad } from './useLoad.ts';
+
+/** 先确认是谁在用，再决定显示登录页还是 studio。登录后留在原来的地址。 */
+export function App() {
+  const { state, reload } = useLoad<CurrentUser>('/api/session');
+
+  if (state.status === 'loading') return <p className="page muted">正在读取…</p>;
+  if (state.status === 'ready') return <Studio user={state.data} onSignedOut={reload} />;
+  if (state.failure.code === 'not_signed_in') return <SignInPage onSignedIn={reload} />;
+  return (
+    <div className="page">
+      <div className="notice error" role="alert">
+        <p>读取失败：{state.failure.message}</p>
+        <button type="button" onClick={reload}>
+          重试
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function Studio({ user, onSignedOut }: { user: CurrentUser; onSignedOut: () => void }) {
+  const [problem, setProblem] = useState('');
+  const expire = useCallback(() => onSignedOut(), [onSignedOut]);
+  const session = useMemo(() => ({ user, expire }), [user, expire]);
+
+  async function signOut() {
+    try {
+      await api('DELETE', '/api/session');
+    } catch (error) {
+      if (!(error instanceof ApiFailure)) throw error;
+      if (error.code !== 'not_signed_in') return setProblem(`退出失败：${error.message}`);
+    }
+    onSignedOut();
+  }
+
+  return (
+    <SessionContext value={session}>
+      <header className="topbar">
+        <Link to="/works" className="brand">
+          漫剧创作
+        </Link>
+        <nav>
+          <NavLink to="/works">作品</NavLink>
+          {user.role === 'admin' && <NavLink to="/members">成员</NavLink>}
+        </nav>
+        <span className="who">
+          {user.username}（{ROLE_LABELS[user.role]}）
+        </span>
+        <button type="button" onClick={signOut}>
+          退出
+        </button>
+      </header>
+      <main className="page">
+        {problem && (
+          <p className="notice error" role="alert">
+            {problem}
+          </p>
+        )}
+        <Routes>
+          <Route path="/" element={<Navigate to="/works" replace />} />
+          <Route path="/works" element={<WorksPage />} />
+          <Route path="/works/new" element={<NewWorkPage />} />
+          <Route path="/works/:id" element={<EditWorkPage />} />
+          {user.role === 'admin' && <Route path="/members" element={<MembersPage />} />}
+          <Route path="*" element={<p>没有这个页面。</p>} />
+        </Routes>
+      </main>
+    </SessionContext>
+  );
+}

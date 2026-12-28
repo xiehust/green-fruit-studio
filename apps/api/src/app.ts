@@ -1,0 +1,126 @@
+import { existsSync } from 'node:fs';
+import cookie from '@fastify/cookie';
+import helmet from '@fastify/helmet';
+import session from '@fastify/session';
+import fastifyStatic from '@fastify/static';
+import { createDatabase } from '@green-fruit/db';
+import Fastify, { type FastifyServerOptions } from 'fastify';
+import type { Pool } from 'pg';
+import { z } from 'zod';
+import { addAccessControl } from './access.ts';
+import type { AppConfig } from './config.ts';
+import { ApiError, handleError } from './errors.ts';
+import { memberRoutes } from './routes/members.ts';
+import { sessionRoutes } from './routes/session.ts';
+import { workRoutes } from './routes/works.ts';
+import { createSessionStore } from './session-store.ts';
+
+/** 这么久没有操作就要重新登录。 */
+const SESSION_IDLE_MS = 8 * 60 * 60 * 1000;
+
+const HEALTH_CHECK_TIMEOUT_MS = 3000;
+
+z.config(z.locales.zhCN());
+
+export interface AppOptions {
+  pool: Pool;
+  config: AppConfig;
+  /** 构建好的界面目录。不存在时只提供接口，开发时界面由 Vite 提供。 */
+  webRoot: string;
+  logStream?: { write(line: string): void };
+}
+
+export async function buildApp({ pool, config, webRoot, logStream }: AppOptions) {
+  const db = createDatabase(pool);
+  const https = config.appOrigin.startsWith('https:');
+
+  const logger: FastifyServerOptions['logger'] = {
+    // PostgreSQL 的错误详情可能带出整行数据，包括密码哈希。
+    redact: ['err.detail', 'err.where', 'err.parameters'],
+    ...(logStream ? { stream: logStream } : {}),
+  };
+  const app = Fastify({
+    logger,
+    trustProxy: config.trustedProxies.length > 0 ? config.trustedProxies : false,
+    routerOptions: { ignoreTrailingSlash: true },
+    exposeHeadRoutes: false,
+  });
+  // 只接受 JSON。浏览器跨站表单能发出的类型都会被拒绝。
+  app.removeContentTypeParser('text/plain');
+  app.setErrorHandler(handleError);
+
+  await app.register(helmet, {
+    contentSecurityPolicy: {
+      useDefaults: false,
+      directives: {
+        defaultSrc: ["'self'"],
+        imgSrc: ["'self'", 'data:'],
+        objectSrc: ["'none'"],
+        baseUri: ["'none'"],
+        formAction: ["'self'"],
+        frameAncestors: ["'none'"],
+      },
+    },
+    strictTransportSecurity: https,
+  });
+  await app.register(cookie);
+  await app.register(session, {
+    secret: config.sessionSecret,
+    store: createSessionStore(db),
+    // __Host- 前缀要求 Secure，只能在 https 下使用。
+    cookieName: https ? '__Host-studio' : 'studio',
+    saveUninitialized: false,
+    rolling: true,
+    cookie: {
+      httpOnly: true,
+      sameSite: 'strict',
+      secure: https,
+      path: '/',
+      maxAge: SESSION_IDLE_MS,
+    },
+  });
+
+  addAccessControl(app, { db, appOrigin: config.appOrigin });
+  app.addHook('onSend', async (request, reply) => {
+    if (request.url.startsWith('/api/')) reply.header('cache-control', 'no-store');
+  });
+
+  app.get('/api/health', async (request, reply) => {
+    try {
+      // 总时间都算在内，包括等待连接。
+      await withTimeout(pool.query('select 1'), HEALTH_CHECK_TIMEOUT_MS);
+      return { status: 'ok' };
+    } catch (error) {
+      // 不登录就能访问，所以只说不可用，原因写在日志里。
+      request.log.error({ err: error }, '健康检查：数据库不可用');
+      return reply.code(503).send({ status: 'unavailable' });
+    }
+  });
+  sessionRoutes(app, { db, pool, appOrigin: config.appOrigin });
+  memberRoutes(app, { db });
+  workRoutes(app, { db });
+  // 未知接口也要先登录，并且不会落到下面的界面文件上。
+  app.all('/api/*', async () => {
+    throw new ApiError(404, 'not_found', '没有这个接口');
+  });
+
+  const hasWeb = existsSync(webRoot);
+  if (hasWeb) await app.register(fastifyStatic, { root: webRoot });
+  app.setNotFoundHandler((request, reply) => {
+    // 界面的地址由浏览器端路由处理，刷新时都返回同一个页面。
+    if (hasWeb && request.method === 'GET') return reply.sendFile('index.html');
+    throw new ApiError(404, 'not_found', '没有这个地址');
+  });
+
+  return app;
+}
+
+async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  const timeout = Promise.withResolvers<never>();
+  const timer = setTimeout(() => timeout.reject(new Error(`超过 ${ms} 毫秒没有回应`)), ms);
+  try {
+    return await Promise.race([work, timeout.promise]);
+  } finally {
+    clearTimeout(timer);
+  }
+}

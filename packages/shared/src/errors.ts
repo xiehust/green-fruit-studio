@@ -1,0 +1,19 @@
+/** 接口出错时返回的内容。message 是可以直接显示给用户的中文。 */
+export interface ApiErrorBody {
+  error: ApiErrorCode;
+  message: string;
+}
+
+export type ApiErrorCode =
+  | 'invalid_input'
+  | 'bad_origin'
+  | 'not_signed_in'
+  | 'sign_in_failed'
+  | 'too_many_attempts'
+  | 'forbidden'
+  | 'not_found'
+  | 'username_taken'
+  | 'cannot_disable_self'
+  | 'version_conflict'
+  | 'request_failed'
+  | 'internal';

@@ -1,0 +1,20 @@
+import type { Kysely } from 'kysely';
+import { type Migration, Migrator } from 'kysely/migration';
+import * as accountsAndWorks from './migrations/0001_accounts_and_works.ts';
+import type { Database } from './schema.ts';
+
+// 只能在末尾追加。已经合并的迁移不要改，要调整就写新的一条。
+const migrations: Record<string, Migration> = {
+  '0001_accounts_and_works': accountsAndWorks,
+};
+
+/**
+ * 执行还没执行过的迁移，返回它们的名字。可以重复执行，也可以同时执行：
+ * Kysely 用数据库锁保证同一时间只有一个在跑，并把全部迁移放在一次事务里。
+ */
+export async function migrateToLatest(db: Kysely<Database>): Promise<string[]> {
+  const migrator = new Migrator({ db, provider: { getMigrations: async () => migrations } });
+  const { error, results } = await migrator.migrateToLatest();
+  if (error) throw error;
+  return (results ?? []).map((result) => result.migrationName);
+}

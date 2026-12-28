@@ -1,0 +1,59 @@
+# 变量从同目录的 .env 读取，见 .env.example。
+name: green-fruit-studio
+
+x-postgres-env: &postgres-env
+  PGHOST: db
+  PGPORT: 5432
+  PGUSER: ${PGUSER:-green_fruit}
+  PGDATABASE: ${PGDATABASE:-green_fruit}
+  PGPASSWORD: ${PGPASSWORD:?请在 .env 里设置}
+
+services:
+  db:
+    image: postgres:18.7-alpine3.25
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${PGUSER:-green_fruit}
+      POSTGRES_DB: ${PGDATABASE:-green_fruit}
+      POSTGRES_PASSWORD: ${PGPASSWORD:?请在 .env 里设置}
+    # 只发布到本机，供在本机直接运行服务时使用。
+    ports: ["127.0.0.1:${PGPORT:-5432}:5432"]
+    volumes: ["db-data:/var/lib/postgresql"]
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 3s
+      retries: 20
+
+  migrate:
+    build: .
+    image: green-fruit-studio
+    command: ["node", "packages/db/src/migrate-cli.ts"]
+    environment: *postgres-env
+    depends_on:
+      db: { condition: service_healthy }
+
+  api:
+    image: green-fruit-studio
+    restart: unless-stopped
+    environment:
+      <<: *postgres-env
+      # 容器内必须监听所有网卡，端口映射才能连上；下面只发布到本机。
+      HOST: 0.0.0.0
+      PORT: 4100
+      SESSION_SECRET: ${SESSION_SECRET:?请在 .env 里设置}
+      APP_ORIGIN: ${APP_ORIGIN:-http://127.0.0.1:${PORT:-4100}}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+    ports: ["127.0.0.1:${PORT:-4100}:4100"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  worker:
+    image: green-fruit-studio
+    restart: unless-stopped
+    command: ["node", "apps/worker/src/main.ts"]
+    environment: *postgres-env
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+volumes:
+  db-data:
