@@ -1,5 +1,6 @@
 export {
   type AudioVideoInfo,
+  DURATION_TOLERANCE_MS,
   describeAudioVideo,
   inspectAudioVideo,
   mixSpeech,

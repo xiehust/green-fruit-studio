@@ -1,5 +1,5 @@
 import { stat } from 'node:fs/promises';
-import { transitions } from '@green-fruit/jobs';
+import { removeIfUnreferenced, transitions } from '@green-fruit/jobs';
 import {
   describeAudioVideo,
   inspectAudioVideo,
@@ -52,17 +52,11 @@ export async function saveResult(
     }
     const info = await inspectAudioVideo(path, source.expectedMs);
     requireKind(job.kind, info.contentType);
-    const recorded = await persist(`任务 ${job.id} 的结果`, async () => {
-      if (await transitions.saveResult(db, job, { ...info, mediaId, byteSize: size })) return true;
-      // 没有写成。可能是任务已经变了，也可能上一次其实写好了、只是确认没有传回来，以记录为准。
-      const record = await db
-        .selectFrom('media_files')
-        .select('id')
-        .where('id', '=', mediaId)
-        .executeTakeFirst();
-      return record !== undefined;
-    });
-    if (!recorded) await media.remove(mediaId);
+    const saved = await persist(`任务 ${job.id} 的结果`, () =>
+      transitions.saveResult(db, job, { ...info, mediaId, byteSize: size }),
+    );
+    // 没有写成。可能是任务已经变了，也可能上一次其实写好了、只是确认没有传回来，以记录为准。
+    if (!saved) await discard(context, mediaId);
   } catch (error) {
     // 停止时中断的，下次启动接着来，不算失败。
     if (signal.aborted && !written) throw error;
@@ -77,17 +71,32 @@ export async function saveResult(
   }
 }
 
-/** 没有通过检查的文件先留着，给人看或听。每个任务只留最近的一份。 */
-async function keep({ db, media }: Context, job: JobRow, mediaId: string, problem: string) {
+/** 用不上的文件。删不掉就先留着，以后由 media:clean 清理。 */
+async function discard({ db, media }: Context, mediaId: string) {
+  await removeIfUnreferenced(db, media, mediaId).catch((error) =>
+    console.warn(`用不上的文件 ${mediaId} 先留着：${messageOf(error)}`),
+  );
+}
+
+/** 没有通过检查的文件先留着，给人看或听。每个任务只留最好的一份。 */
+async function keep(context: Context, job: JobRow, mediaId: string, problem: string) {
+  const { db, media } = context;
   const path = media.localPath(mediaId);
   const playable = await describeAudioVideo(path);
   const info = playable?.contentType.startsWith(TYPES[job.kind])
-    ? { ...playable, byteSize: (await stat(path)).size }
+    ? {
+        ...playable,
+        byteSize: (await stat(path)).size,
+        intact: await inspectAudioVideo(path).then(
+          () => true,
+          () => false,
+        ),
+      }
     : null;
   const unwanted = await persist(`任务 ${job.id} 没有通过检查的文件`, () =>
     transitions.keepRejected(db, job, { mediaId, info, problem }),
   );
-  if (unwanted) await media.remove(unwanted);
+  if (unwanted) await discard(context, unwanted);
 }
 
 /** 先前留下的内容：数据库里的，或者没有通过检查的文件。 */

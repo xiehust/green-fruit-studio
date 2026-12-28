@@ -47,7 +47,7 @@ export type AudioVideoInfo =
 export class UnsuitableMediaError extends Error {}
 
 /** 文件自己写的时长、厂商说的时长和真正能播放的时长，相差不能超过这么多。 */
-const DURATION_TOLERANCE_MS = 500;
+export const DURATION_TOLERANCE_MS = 500;
 
 /**
  * 按内容判断是不是能用的音频或视频，读出真实时长和画面尺寸。不看文件名和厂商说的类型。
