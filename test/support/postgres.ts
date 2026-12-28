@@ -10,6 +10,8 @@ const run = promisify(execFile);
 const IMAGE = 'postgres:18.7-alpine3.25';
 
 export interface TestPostgres {
+  /** 容器的名字，用来直接控制里面的进程。 */
+  container: string;
   host: string;
   port: number;
   user: string;
@@ -42,6 +44,7 @@ export async function startPostgres() {
     const { stdout } = await run('docker', ['port', name, '5432/tcp']);
     const port = Number(stdout.trim().split(':').at(-1));
     const connection: TestPostgres = {
+      container: name,
       host: '127.0.0.1',
       port,
       user: 'postgres',
@@ -73,6 +76,14 @@ async function waitUntilReady(connection: TestPostgres) {
       await client.end().catch(() => {});
     }
   }
+}
+
+/**
+ * 让一些连接不再有回应，或恢复。暂停的是 PostgreSQL 里处理这些连接的进程，新连接不受影响。
+ */
+export async function setBackendsFrozen(container: string, pids: number[], frozen: boolean) {
+  const signal = frozen ? '-STOP' : '-CONT';
+  await run('docker', ['exec', container, 'kill', signal, ...pids.map(String)]);
 }
 
 /** 传给子进程的连接参数。 */

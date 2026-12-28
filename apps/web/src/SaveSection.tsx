@@ -6,11 +6,16 @@ export function SaveSection<T extends Versioned, F extends object>({
   describe,
 }: {
   editor: ReturnType<typeof useVersionedForm<T, F>>;
-  /** 按显示的样子列出每个字段，用来说明别人改了什么。 */
+  /** 按显示的样子列出每个字段，用来说明最新内容和表单有什么不同。 */
   describe: (data: T) => { label: string; value: string }[];
 }) {
-  const { saved, conflict, resolveConflict, message, saving, changed, uncertain } = editor;
-  const before = describe(saved);
+  const { conflict, conflictInput, resolveConflict, message, saving, changed, uncertain } = editor;
+  // 和表单比较，不和上次读到的比较：别人可能正好把我已保存的修改改了回去。
+  // 填写有误、没法比较时，列出最新内容的全部字段。
+  const input = conflictInput && describe(conflictInput);
+  const differences = conflict
+    ? describe(conflict).filter(({ value }, index) => value !== input?.[index]?.value)
+    : [];
   return (
     <>
       {conflict && (
@@ -18,16 +23,20 @@ export function SaveSection<T extends Versioned, F extends object>({
           <p>
             <strong>别人刚改过，你的修改还没有保存。</strong>你的输入还在上面的表单里。
           </p>
-          <p>最新内容里与你看到的不同的地方：</p>
-          <ul>
-            {describe(conflict)
-              .filter(({ value }, index) => value !== before[index]?.value)
-              .map(({ label, value }) => (
-                <li key={label}>
-                  {label}：{value || '（空）'}
-                </li>
-              ))}
-          </ul>
+          {differences.length === 0 ? (
+            <p>最新内容和你现在填的一样。</p>
+          ) : (
+            <>
+              <p>最新内容里和你现在填的不同的地方：</p>
+              <ul>
+                {differences.map(({ label, value }) => (
+                  <li key={label}>
+                    {label}：{value || '（空）'}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           <div className="actions">
             <button type="button" onClick={() => resolveConflict(true)}>
               保留我的修改，继续编辑
