@@ -390,6 +390,11 @@ function checkDuration({ shots }: SegmentSnapshot, timeline: ScheduledShot[]): s
       return sum + (needed === null ? one.shot.durationMs : needed * 1000);
     }, 0) / 1000;
   if (isAllowedLength(total) || isAllowedLength(fixed)) return [];
+  // 加长也装不下台词时，先减台词，减完再看时长。
+  const hopeless = timeline.some(
+    (one) => one.neededMs > one.shot.durationMs && neededSeconds(one, shots.length === 1) === null,
+  );
+  if (hopeless) return [];
   const numbers = shots.map((shot) => shot.number).join('、');
   const what = shots.length === 1 ? `镜头 ${numbers} ` : `镜头 ${numbers} 合起来`;
   const target = Math.min(maxSeconds, Math.max(minSeconds, Math.ceil(fixed)));
@@ -441,14 +446,19 @@ function remindOfVoicesInAction({ shots, characters, names }: SegmentSnapshot): 
   });
 }
 
-/** 出场的人在这个镜头的文字和台词里都没提到，也没有说话，可能是写了别的称呼。 */
+/** 用代词或统称指人。“其他”“吉他”“第三人称”不是。 */
+const REFERS_TO_PEOPLE =
+  /她|(?<![其吉])他|俩|(?<!第)[两二三四五六七八九十几]个?人|众人|大家|所有人|每个人|彼此|对方|双方/;
+
+/**
+ * 出场的人在这个镜头的文字和台词里都没提到，也没有说话，可能是写了别的称呼。
+ * 画面文字用了“她”“两人”之类的词时不提醒：这种写法很常见，提醒多了，真正有用的反而没人看。
+ */
 function remindOfForgottenCast({ shots, characters, names, blocking }: SegmentSnapshot): string[] {
   return shots.flatMap((shot) => {
-    const texts = [
-      blocking,
-      ...SHOT_TEXT_FIELDS.map((field) => shot[field]),
-      ...shot.lines.flatMap(({ text, tone }) => [text, tone]),
-    ];
+    const picture = [blocking, ...SHOT_TEXT_FIELDS.map((field) => shot[field])];
+    if (picture.some((text) => REFERS_TO_PEOPLE.test(text))) return [];
+    const texts = [...picture, ...shot.lines.flatMap(({ text, tone }) => [text, tone])];
     const mentioned = new Set([
       ...texts.flatMap((text) => findNames(text, names).flatMap(({ owners }) => owners)),
       ...shot.lines.map((line) => line.characterId),

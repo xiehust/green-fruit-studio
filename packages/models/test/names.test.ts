@@ -164,3 +164,70 @@ test('英文名字是另一个词的一部分时不算，左右两边都一样',
   expect(problems).toEqual([]);
   expect(request.prompt).toContain('Joann 和 Annie 看着 人物1');
 });
+
+test('旧名里包含别人现在的称呼或别名时不猜，要求改写；包含自己的不算', () => {
+  const names = [
+    now('阿满'),
+    old('小雨点', '阿满'),
+    now('小雨'),
+    now('陆沉'),
+    alias('阿沉', '陆沉'),
+    old('老阿沉头', '阿满'),
+  ];
+  const doubt = '镜头 1 的动作里分不清是“小雨点”（阿满用过的名字）还是“小雨”：小雨点头。请换个写法';
+  expect(story(['小雨', '阿满'], names, '小雨点头').problems).toEqual([doubt]);
+  expect(story(['小雨'], names, '小雨点头').problems).toEqual([doubt]);
+  expect(story(['阿满'], names, '老阿沉头来了').problems.join()).toContain(
+    '分不清是“老阿沉头”（阿满用过的名字）还是“阿沉”（陆沉的别名）',
+  );
+
+  // “林小雨”改名“小雨”，旧名里包含的是自己。
+  const renamed = [now('小雨'), old('林小雨', '小雨'), now('陆沉')];
+  const { request, problems } = story(['小雨', '陆沉'], renamed, '林小雨看着陆沉');
+  expect(problems).toEqual([]);
+  expect(request.prompt).toContain('人物1看着人物2');
+  // 现在的称呼里包含别人的旧名或称呼，照旧按长的认。
+  const longer = [now('小雨点'), now('小雨'), old('雨点', '小雨')];
+  expect(story(['小雨点', '小雨'], longer, '小雨点回头').request.prompt).toContain('人物1回头');
+});
+
+/** 常见的镜头写法。只有真的看不出在写谁时才提醒。 */
+test.each([
+  ['她低头，攥紧伞柄', false],
+  ['他推门进来，抖落肩上的雨水', false],
+  ['两人对望，谁也不说话', false],
+  ['众人鼓掌', false],
+  ['大家一起举杯', false],
+  ['他们沿着铁轨慢慢往前走', false],
+  ['三个人围着火堆坐下', false],
+  ['双方隔着长桌对峙', false],
+  // 登记的是“林小雨”，没有加别名。
+  ['小雨撑伞走来', true],
+  ['站台上的灯忽明忽暗', true],
+  // 这些字不是在指人。
+  ['小雨抱着吉他走来', true],
+  ['小雨看着其他方向', true],
+])('出场的人没写名字，只在也没有用“她”“众人”之类的词指代时提醒：%s', (action, reminded) => {
+  const cast = ['林小雨', '陆沉'];
+  const { notes } = story(
+    cast,
+    cast.map((name) => now(name)),
+    action,
+  );
+  expect(notes.some((note) => note.includes('出场了，但文字和台词都没有提到'))).toBe(reminded);
+});
+
+test('指代可以写在站位或别的画面字段里；写在台词里、或“第三人称”不算', () => {
+  const cast = ['林小雨', '陆沉'];
+  const names = cast.map((name) => now(name));
+  const reminded = (changes: object, blocking = '') =>
+    story(cast, names, '', {
+      blocking,
+      shots: [shot(1, { cast, action: '起风了', ...changes })],
+    }).notes.some((note) => note.includes('出场了，但文字和台词都没有提到'));
+  expect(reminded({})).toBe(true);
+  expect(reminded({}, '两人并肩站着')).toBe(false);
+  expect(reminded({ composition: '他在画面左侧' })).toBe(false);
+  expect(reminded({ cameraPosition: '第三人称视角' })).toBe(true);
+  expect(reminded({ lines: [line('陆沉', '她走了。')] })).toBe(true);
+});

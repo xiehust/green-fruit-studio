@@ -214,6 +214,10 @@ test('时长不对、又装不下台词时，只给一个够用的时长', () =>
   expect(problemsOf({ durationMs: 2000, needs: 2600 })).toEqual([
     '镜头 1 的台词要 2.6 秒才说得完，镜头只有 2 秒。请把时长改成 4，或减少台词',
   ]);
+  // 加长到模型的上限也装不下，先减台词，不让人白改一次时长。
+  expect(problemsOf({ durationMs: 4500, needs: 16_000 })).toEqual([
+    '镜头 1 的台词要 16 秒才说得完，镜头只有 4.5 秒。请减少台词，或把它们分到几个镜头里',
+  ]);
   // 几个带小数的时长加起来正好是整数。
   expect(
     problemsOf(...[1100, 2200, 1700].map((durationMs) => ({ durationMs, needs: 1000 }))),
