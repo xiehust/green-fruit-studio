@@ -20,7 +20,7 @@ import { LoadedView } from '../LoadedView.tsx';
 import { OrderActions } from '../OrderActions.tsx';
 import { RefreshProblem } from '../RefreshProblem.tsx';
 import { SaveSection } from '../SaveSection.tsx';
-import { confirmLeave, discardUnsaved, useUnsaved } from '../unsaved.ts';
+import { confirmLeave, discardUnsaved } from '../unsaved.ts';
 import { useCreate } from '../useCreate.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
@@ -144,7 +144,7 @@ function SceneSection({
   onChanged: () => Promise<void>;
 }) {
   const navigate = useNavigate();
-  const { create, busy, problem } = useCreate<Shot>(`/api/scenes/${scene.id}/shots`);
+  const { create, busy, problem } = useCreate<Shot>(`/api/scenes/${scene.id}/shots`, null);
   const label = sceneLabel(index + 1, scene.location.name, scene.time);
   const total = scene.shots.reduce((sum, shot) => sum + shot.durationMs, 0);
 
@@ -344,8 +344,7 @@ function NewScene({
   onCreated: () => Promise<void>;
 }) {
   const [form, setForm] = useState<SceneForm>({ locationId: '', time: '' });
-  const { create, busy, problem, earlier } = useCreate<Scene>(`${url}/scenes`);
-  useUnsaved(form.locationId !== '' || form.time.trim() !== '');
+  const { create, busy, problem, earlier } = useCreate<Scene>(`${url}/scenes`, form);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
