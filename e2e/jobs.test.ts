@@ -22,8 +22,8 @@ const scenario = (page: Page, label: string) =>
 const SLOW = { timeout: 30_000 };
 
 /** 真的能播放：读到画面尺寸和时长，播放后时间会前进。 */
-async function expectPlays(page: Page, name: string) {
-  const video = records(page).getByLabel(name).locator('video');
+async function expectPlays(page: Page) {
+  const video = page.getByRole('region', { name: '候选' }).locator('video');
   await expect(video).toHaveJSProperty('videoWidth', 768);
   await video.evaluate(async (element: HTMLVideoElement) => {
     element.muted = true;
@@ -94,7 +94,7 @@ test('从建镜头到播放视频：定稿、写台词、配音、看报价、�
   await expect(job).toContainText('厂商处理中');
   await expect(job).toContainText('花费 2.50 元（模拟，没有花钱）', SLOW);
   await expect(job.locator('.badge')).toHaveText('完成', SLOW);
-  await expectPlays(page, '视频');
+  await expectPlays(page);
   await expect(records(page)).toContainText('一共花费 2.51 元（模拟，没有花钱）');
 
   await page.getByRole('link', { name: '← 第 1 集 · 重逢' }).click();
@@ -146,7 +146,7 @@ test('状态不明：说明情况，找到厂商编号接着查，最后播放',
   await expect(job.getByLabel('厂商编号')).toHaveValue(/^sim-/);
   await job.getByRole('button', { name: '按编号接着查' }).click();
   await expect(job.locator('.badge')).toHaveText('完成', SLOW);
-  await expectPlays(page, '视频');
+  await expectPlays(page);
   await job.getByText('经过的步骤').click();
   await expect(job).toContainText(/填写厂商编号 sim-.*接着查询（admin）/);
 });

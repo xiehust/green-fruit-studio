@@ -1,15 +1,19 @@
 import {
   ACTIVE_STATUSES,
   type Character,
+  type LineSpeech,
   SCENARIOS,
   type Scenario,
   type SegmentPreview,
   type Shot,
   type ShotJobs,
   SPEECH_SCENARIOS,
+  type Take,
 } from '@green-fruit/shared';
 import { useEffect, useState } from 'react';
 import { BudgetSummary } from './BudgetSummary.tsx';
+import { Candidates } from './Candidates.tsx';
+import { FreshnessNotice } from './FreshnessNotice.tsx';
 import { JobCard } from './JobCard.tsx';
 import { LoadedView } from './LoadedView.tsx';
 import { MediaPlayer } from './MediaPlayer.tsx';
@@ -17,6 +21,7 @@ import { describeSpending, formatPrice, formatYuan } from './money.ts';
 import { PreviewDetails } from './PreviewDetails.tsx';
 import { RefreshProblem } from './RefreshProblem.tsx';
 import { ScenarioSelect } from './ScenarioSelect.tsx';
+import { describeSelection, SelectButton } from './SelectButton.tsx';
 import { useLatest } from './useLatest.ts';
 import { useLoad } from './useLoad.ts';
 import { usePolling } from './usePolling.ts';
@@ -70,7 +75,7 @@ function Production({
   const { refresh: refreshJobs } = jobs;
   const { refresh: refreshPreview } = preview;
   // 保存后，或者有了新的配音，报价和检查都会变。
-  const takes = jobs.latest.lines.map((line) => line.take?.mediaId).join();
+  const takes = jobs.latest.lines.map((line) => line.take?.mediaId ?? '').join();
   // biome-ignore lint/correctness/useExhaustiveDependencies: revision 和 takes 变化表示要重新读取
   useEffect(() => {
     void refreshPreview();
@@ -112,6 +117,12 @@ function Production({
         unsaved={unsaved}
         onSubmitted={refresh}
       />
+      <Candidates
+        candidates={jobs.latest.candidates}
+        selection={jobs.latest.selection}
+        segmentId={shot.segment.id}
+        onChanged={refresh}
+      />
       <section className="card wide block" aria-label="这个镜头的生成记录">
         <h2>生成记录</h2>
         <p className="muted">
@@ -120,7 +131,9 @@ function Production({
         {jobs.latest.jobs.length === 0 ? (
           <p className="muted">还没有生成过。</p>
         ) : (
-          jobs.latest.jobs.map((job) => <JobCard key={job.id} job={job} onChanged={refresh} />)
+          jobs.latest.jobs.map((job) => (
+            <JobCard key={job.id} job={job} showResult={false} onChanged={refresh} />
+          ))
         )}
       </section>
     </>
@@ -147,7 +160,10 @@ function SpeechCard({
     const name = characters.find((one) => one.id === line.characterId)?.name ?? '';
     return speech ? [{ line, speech, name }] : [];
   });
-  const missing = rows.filter(({ speech }) => !speech.take && !speech.pending && !speech.problem);
+  // 没有能用的配音的，包括过期了还没有确认的。选用过的不算：重做了也不会自动换上。
+  const missing = rows.filter(
+    ({ speech }) => !speech.take && !speech.selection && !speech.pending && !speech.problem,
+  );
   const total = missing.reduce((sum, { speech }) => sum + speech.cents, 0);
   const speak = (chosen: typeof rows) =>
     submit({
@@ -169,14 +185,10 @@ function SpeechCard({
               <span>
                 {name}：{line.text}
               </span>
-              {speech.take ? (
-                <MediaPlayer result={speech.take} label={`${name}：${line.text}`} />
-              ) : (
-                <span className="muted">还没有配音</span>
-              )}
               {speech.problem && <span className="warning-text">{speech.problem}</span>}
               {speech.pending && <span className="muted">正在生成，或等你处理，见下面的记录</span>}
-              {speech.take && !speech.pending && !speech.problem && (
+              <Takes speech={speech} text={line.text} onChanged={onSubmitted} />
+              {speech.takes.length > 0 && !speech.pending && !speech.problem && (
                 <button type="button" disabled={busy || unsaved} onClick={() => void speak([row])}>
                   重做（{formatYuan(speech.cents)}）
                 </button>
@@ -204,6 +216,61 @@ function SpeechCard({
         <ScenarioSelect options={SPEECH_SCENARIOS} value={scenario} onChange={setScenario} />
       </div>
     </section>
+  );
+}
+
+/** 一句台词的配音候选：先显示现在用的，其余收起来，可以选回更早的。 */
+function Takes({
+  speech,
+  text,
+  onChanged,
+}: {
+  speech: LineSpeech;
+  text: string;
+  onChanged: () => Promise<void>;
+}) {
+  const { takes, selection, currentId, lineId } = speech;
+  const nameOf = (take: Take) => `配音候选 ${takes.length - takes.indexOf(take)}`;
+  const current = takes.find((take) => take.jobId === currentId);
+  if (!current) return <span className="muted">还没有配音</span>;
+  const others = takes.filter((take) => take !== current);
+  const show = (take: Take) => (
+    <article key={take.jobId} className="stack" aria-label={`${nameOf(take)}：${text}`}>
+      <div className="take">
+        <span className="muted">{nameOf(take)}</span>
+        {take === current && (
+          <span className="badge approved">{selection ? '已选用' : '自动用最新的'}</span>
+        )}
+        {take.expired && <span className="badge changed">可能过期</span>}
+        <MediaPlayer result={take.result} label={`${nameOf(take)}：${text}`} />
+        <span className="muted">
+          {take.voice}，{new Date(take.createdAt).toLocaleString('zh-CN')}，
+          {formatPrice(take.costCents, take.simulated)}
+          {take === current && selection && `，${describeSelection(selection)}`}
+        </span>
+        {(others.length > 0 || selection) && (
+          <SelectButton
+            url={`/api/lines/${lineId}/selection`}
+            jobId={take.jobId}
+            selection={selection}
+            name={nameOf(take)}
+            onChanged={onChanged}
+          />
+        )}
+      </div>
+      <FreshnessNotice jobId={take.jobId} freshness={take} onChanged={onChanged} />
+    </article>
+  );
+  return (
+    <div className="stack full">
+      {show(current)}
+      {others.length > 0 && (
+        <details>
+          <summary>其他 {others.length} 个配音候选</summary>
+          <div className="stack below">{others.map(show)}</div>
+        </details>
+      )}
+    </div>
   );
 }
 
@@ -246,7 +313,7 @@ function VideoCard({
         </button>
         <ScenarioSelect options={SCENARIOS} value={scenario} onChange={setScenario} />
       </div>
-      <p className="muted">可以多次生成，每次都是新的一个任务，费用分别计算。</p>
+      <p className="muted">可以多次生成，每次成功都多一个候选，费用分别计算。</p>
     </section>
   );
 }

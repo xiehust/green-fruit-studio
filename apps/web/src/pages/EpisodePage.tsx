@@ -1,24 +1,29 @@
 import {
   EPISODE_TITLE_MAX_LENGTH,
   type Episode,
+  type EpisodeProgress,
   episodeLabel,
   type ReferenceSummary,
   SCENE_TIME_MAX_LENGTH,
   type Scene,
   SHOT_SIZE_LABELS,
+  SHOT_STAGE_LABELS,
+  SHOT_STAGES,
   type Shot,
+  type ShotProgress,
+  type ShotStage,
   sceneLabel,
   seconds,
   spentCents,
   type WorkSettings,
 } from '@green-fruit/shared';
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { ApprovalBadge } from '../ApprovalBadge.tsx';
 import { api } from '../api.ts';
 import { CreateProblems } from '../CreateProblems.tsx';
 import { LoadedView } from '../LoadedView.tsx';
-import { formatYuan } from '../money.ts';
+import { describeSpending, formatYuan } from '../money.ts';
 import { OrderActions } from '../OrderActions.tsx';
 import { RefreshProblem } from '../RefreshProblem.tsx';
 import { SaveSection } from '../SaveSection.tsx';
@@ -26,6 +31,7 @@ import { confirmLeave, discardUnsaved } from '../unsaved.ts';
 import { useCreate } from '../useCreate.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
+import { usePolling } from '../usePolling.ts';
 import { useVersionedForm } from '../useVersionedForm.ts';
 
 /** 一集里的场和镜头。 */
@@ -63,7 +69,16 @@ function EpisodeEditor({
   locations: ReferenceSummary[];
 }) {
   // 标题以表单为准，场和镜头以这里为准。
-  const { latest, refresh, problem } = useLatest(loaded, url);
+  const { latest, refresh: refreshEpisode, problem } = useLatest(loaded, url);
+  const progress = useLatest<EpisodeProgress | null>(null, `${url}/progress`);
+  const { refresh: refreshProgress } = progress;
+  useEffect(() => {
+    void refreshProgress();
+  }, [refreshProgress]);
+  usePolling(progress.latest?.shots.some((shot) => shot.active) ?? false, refreshProgress);
+  const refresh = async () => {
+    await Promise.all([refreshEpisode(), refreshProgress()]);
+  };
   const [round, setRound] = useState(0);
   const editor = useVersionedForm<Episode, TitleForm>({
     loaded,
@@ -80,7 +95,10 @@ function EpisodeEditor({
         <Link to={`/works/${latest.work.id}/episodes`}>← {latest.work.name}：集和镜头</Link>
       </p>
       <h1>{episodeLabel(latest.order, editor.saved.title)}</h1>
-      <RefreshProblem problem={problem} refresh={refresh} />
+      <RefreshProblem problem={problem || progress.problem} refresh={refresh} />
+      {progress.latest && progress.latest.shots.length > 0 && (
+        <ProgressSummary progress={progress.latest} />
+      )}
       <details className="block">
         <summary>修改标题</summary>
         <form
@@ -112,6 +130,7 @@ function EpisodeEditor({
         <SceneSection
           key={scene.id}
           scene={scene}
+          progress={progress.latest}
           index={index}
           siblings={latest.scenes.map((one) => one.id)}
           locations={locations}
@@ -132,14 +151,69 @@ function EpisodeEditor({
   );
 }
 
+/** 这一集的镜头各做到哪一步，一共花了多少。 */
+function ProgressSummary({ progress }: { progress: EpisodeProgress }) {
+  const counts = SHOT_STAGES.map((stage) => ({
+    stage,
+    count: progress.shots.filter((shot) => shot.stage === stage).length,
+  })).filter(({ count }) => count > 0);
+  const { simulated, real } = progress.spending;
+  return (
+    <section className="card wide block" aria-label="这一集的进展">
+      <p>
+        共 {progress.shots.length} 个镜头：
+        {counts.map(({ stage, count }) => (
+          <span key={stage} className={`badge ${STAGE_TONES[stage]}`}>
+            {SHOT_STAGE_LABELS[stage]} {count}
+          </span>
+        ))}
+      </p>
+      <p>
+        花费 {describeSpending(simulated, true)}
+        {spentCents(real) > 0 && `；真实花费 ${describeSpending(real, false)}`}
+        <span className="muted">。已删除镜头的花费在作品的“生成记录”里</span>
+      </p>
+    </section>
+  );
+}
+
+const STAGE_TONES: Record<ShotStage, string> = {
+  incomplete: '',
+  no_speech: '',
+  not_generated: '',
+  to_select: 'none',
+  selected: 'approved',
+  expired: 'changed',
+};
+
+function StageCell({ progress }: { progress: ShotProgress | undefined }) {
+  if (!progress) return <span className="muted">…</span>;
+  const { stage, reasons, active, attention } = progress;
+  return (
+    <>
+      <span className={`badge ${STAGE_TONES[stage]}`}>{SHOT_STAGE_LABELS[stage]}</span>
+      {active && <span className="muted">正在生成</span>}
+      {attention && <span className="warning-text">有任务等你处理</span>}
+      {reasons.map((reason) => (
+        <span key={reason} className="muted reason">
+          {reason}
+        </span>
+      ))}
+    </>
+  );
+}
+
 function SceneSection({
   scene,
+  progress,
   index,
   siblings,
   locations,
   onChanged,
 }: {
   scene: Scene;
+  /** 还没有读到时为 null。 */
+  progress: EpisodeProgress | null;
   index: number;
   siblings: string[];
   locations: ReferenceSummary[];
@@ -189,6 +263,7 @@ function SceneSection({
               <th>出场</th>
               <th>台词</th>
               <th>动作</th>
+              <th>进展</th>
               <th>花费</th>
               <th>顺序</th>
             </tr>
@@ -206,6 +281,9 @@ function SceneSection({
                 <td>{shot.cast.join('、') || '—'}</td>
                 <td className="nowrap">{shot.lineCount > 0 ? `${shot.lineCount} 句` : '—'}</td>
                 <td>{shot.action || <span className="muted">还没有填写</span>}</td>
+                <td>
+                  <StageCell progress={progress?.shots.find((one) => one.shotId === shot.id)} />
+                </td>
                 <td className="nowrap">
                   {spentCents(shot.spending.simulated) > 0
                     ? `${formatYuan(spentCents(shot.spending.simulated))}（模拟）`

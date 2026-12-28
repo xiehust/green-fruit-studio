@@ -59,11 +59,14 @@ function explain(job: Job): string {
 export function JobCard({
   job,
   showShot = false,
+  showResult = true,
   onChanged,
 }: {
   job: Job;
   /** 在作品的总表里，要说明是哪个镜头。 */
   showShot?: boolean;
+  /** 镜头页的结果在候选里看，这里不重复。 */
+  showResult?: boolean;
   onChanged: () => Promise<void>;
 }) {
   const { run, busy, problem } = useAction();
@@ -99,7 +102,7 @@ export function JobCard({
       </p>
       {explain(job) && <p>{explain(job)}</p>}
       {hiccup && <p className="warning-text">{job.problem}</p>}
-      {job.result && <MediaPlayer result={job.result} label={title} />}
+      {job.result && showResult && <MediaPlayer result={job.result} label={title} />}
       {job.status === 'unknown' && <ResolveUnknown job={job} onChanged={onChanged} />}
       {problem && (
         <p className="notice error" role="alert">
