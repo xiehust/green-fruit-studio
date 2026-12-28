@@ -141,9 +141,16 @@ export function useVersionedForm<T extends Versioned, F extends object>({
     setConflict(null);
     setMessage(
       keepInput && sameContent(merged, latest)
-        ? { kind: 'success', text: '最新内容里已经包含你的修改，没有需要再保存的' }
+        ? { kind: 'success', text: '没有需要再保存的修改' }
         : null,
     );
+  }
+
+  /** 把表单里的内容写成和 conflict 一样的格式，方便逐项比较。填写有误时为 null。 */
+  function inputOverConflict(): T | null {
+    if (!conflict) return null;
+    const result = toChanges(form, conflict);
+    return 'problem' in result ? null : { ...conflict, ...result.changes };
   }
 
   const uncertain = unconfirmed.length > 0;
@@ -160,6 +167,7 @@ export function useVersionedForm<T extends Versioned, F extends object>({
     changed,
     uncertain,
     conflict,
+    conflictInput: inputOverConflict(),
     resolveConflict,
     message,
   };
