@@ -3,8 +3,10 @@ export {
   changesSince,
   compareSegments,
   type DetectedChange,
+  type LineSpeechState,
   type Origin,
   toContentChange,
+  withoutSettled,
 } from './changes.ts';
 export {
   SPEECH_MODEL,

@@ -8,6 +8,7 @@ import {
   type SpeechInput,
   VIDEO_MODEL,
   type VideoInput,
+  withoutSettled,
 } from '@green-fruit/models';
 import {
   CAMERA_MOVE_LABELS,
@@ -72,7 +73,7 @@ export async function readCandidates(
     location,
     looks,
     imageIds: imagesOf(VIDEO_MODEL.prepare(snapshot).request.materials),
-    voices: content.voices,
+    speech: content.speech,
   };
 
   const candidates = rows.map((row): Candidate => {
@@ -86,9 +87,14 @@ export async function readCandidates(
         ),
       ),
       imageIds: new Set(request.imageIds),
-      voices: new Map(
+      speech: new Map(
         then.shots.flatMap((shot) =>
-          shot.lines.map((line) => [line.id, voices.get(line.speech?.jobId ?? '') ?? '']),
+          shot.lines.flatMap(({ id, speech, durationMs }) => {
+            const voice = voices.get(speech?.jobId ?? '') ?? '';
+            return speech
+              ? [[id, { voice, take: { jobId: speech.jobId, voice, durationMs, usable: true } }]]
+              : [];
+          }),
         ),
       ),
     };
@@ -108,7 +114,9 @@ export async function readCandidates(
       approvals: describeApprovals(before),
       content: describeContent(then),
       prompt: request.prompt,
-      ...toFreshness(changes, acceptances.get(row.id)),
+      ...toFreshness(changes, acceptances.get(row.id), (accepted) =>
+        withoutSettled(accepted, changes, before, now),
+      ),
     };
   });
   return { candidates, selection, detected };

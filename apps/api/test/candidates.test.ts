@@ -706,9 +706,9 @@ const AGAIN: [
         later: () => speakAs('simulated:elder'),
         since: [
           {
-            what: '台词的配音换了',
-            before: '青年女声·沉静，还没有能用的配音',
-            after: '老年声，还没有能用的配音',
+            what: '阿栀的音色换了',
+            before: '青年女声·沉静',
+            after: '老年声',
           },
         ],
         undo: () => speakAs('simulated:young-woman-calm'),
@@ -761,6 +761,146 @@ test.each(AGAIN)(
     expect(await candidateOf(shot, first)).toMatchObject({ expired: false, since: null });
   },
 );
+
+/** 改动之后，视频和配音各确认一次“没影响，继续用”。先后不同，结果应当一样。 */
+const SPOKEN: [string, (story: Dialogue) => Promise<unknown>][] = [
+  [
+    '台词改了',
+    ({ shot }) => edit(shot, { lines: [{ ...shot.lines[0], text: '你骗我。' }, shot.lines[1]] }),
+  ],
+  [
+    '音色和动作改了',
+    async ({ shot, character }) => {
+      await patch(`/api/characters/${character.id}`, { voiceId: 'simulated:elder' });
+      await edit(shot, { action: '阿栀转身' });
+    },
+  ],
+  [
+    '台词和音色都改了',
+    async ({ shot, character }) => {
+      await patch(`/api/characters/${character.id}`, { voiceId: 'simulated:elder' });
+      await edit(shot, { lines: [{ ...shot.lines[0], text: '你骗我。' }, shot.lines[1]] });
+    },
+  ],
+  [
+    '台词换了人说',
+    ({ shot, other }) =>
+      edit(shot, { lines: [{ ...shot.lines[0], characterId: other.id }, shot.lines[1]] }),
+  ],
+  [
+    '改选了更早的一次，又改了台词和音色',
+    async ({ shot, character }) => {
+      const lineId = shot.lines[0]?.id;
+      const [oldest] = (await me.shotJobs(shot.id)).lines[0]?.takes ?? [];
+      await respeak(shot);
+      // 候选用的是最早的一次，现在选用的是后来的另一次。
+      const [newest] = (await me.shotJobs(shot.id)).lines[0]?.takes ?? [];
+      expect(newest?.jobId).not.toBe(oldest?.jobId);
+      await me.send('POST', `/api/lines/${lineId}/selection`, {
+        body: { jobId: newest?.jobId, replaces: null },
+      });
+      await patch(`/api/characters/${character.id}`, { voiceId: 'simulated:elder' });
+      await edit(shot, { lines: [{ ...shot.lines[0], text: '你骗我。' }, shot.lines[1]] });
+    },
+  ],
+  [
+    '新加的一句配好音，又改了它的语气和音色',
+    async ({ shot, character }) => {
+      const added = { ...shot.lines[0], id: crypto.randomUUID(), text: '走吧。' };
+      const lines = [added, ...shot.lines];
+      await edit(shot, { lines });
+      await respeak(shot);
+      await patch(`/api/characters/${character.id}`, { voiceId: 'simulated:elder' });
+      await edit(shot, { lines: [{ ...added, tone: '哽咽' }, ...shot.lines] });
+    },
+  ],
+];
+const ORDERS = ['视频、配音', '配音、视频', '视频、配音、视频', '配音、视频、配音'] as const;
+test.each(SPOKEN.flatMap(([name, apply]) => ORDERS.map((order) => [name, order, apply] as const)))(
+  '%s，按“%s”的顺序确认：都不再提示，换成另一次配音才重新提示',
+  async (_name, order, apply) => {
+    const story = await newDialogue();
+    const { shot, first } = story;
+    await select(shot, first);
+    await apply(story);
+    const confirmTakes = async () => {
+      for (const { takes, currentId } of (await me.shotJobs(shot.id)).lines) {
+        const take = takes.find(({ jobId }) => jobId === currentId);
+        if (take?.expired) expect((await accept(take.jobId, take)).statusCode).toBe(204);
+      }
+    };
+    const confirmVideo = async () => {
+      const candidate = await candidateOf(shot, first);
+      if (candidate.expired) expect((await accept(first, candidate)).statusCode).toBe(204);
+    };
+    for (const step of order.split('、')) await (step === '视频' ? confirmVideo() : confirmTakes());
+    // 该确认的都确认过一次，就不会再冒出别的提示。
+    expect(await candidateOf(shot, first)).toMatchObject({ expired: false, since: null });
+    const { lines } = await me.shotJobs(shot.id);
+    expect(lines.every((line) => line.take)).toBe(true);
+
+    // 真的换了另一次，就要提示。
+    await respeak(shot);
+    const [line] = (await me.shotJobs(shot.id)).lines;
+    if (line?.currentId !== line?.takes[0]?.jobId) {
+      await me.send('POST', `/api/lines/${line?.lineId}/selection`, {
+        body: { jobId: line?.takes[0]?.jobId, replaces: line?.selection?.jobId ?? null },
+      });
+    }
+    const again = await candidateOf(shot, first);
+    expect(again.expired).toBe(true);
+    expect(again.since?.changes.map(({ what }) => what).join()).toMatch(/的(配音|音色)换了/);
+  },
+);
+
+test('加了第三个人，图太多要舍去一张：确认之后换出场先后、换舍去的那张图，都不重新提示', async () => {
+  const { shot, first, work } = await newDialogue();
+  const extra = await me.newCharacter(work.id, '老周');
+  const coat = await me.approve(await me.readyLook(extra.id, '雨衣'));
+  const cast = [...shot.cast, { characterId: extra.id, lookId: coat.id }];
+  await edit(shot, { cast });
+  // 舍去的是最后一个人的侧面。
+  const omitted = async () => (await me.preview(shot)).notes.join();
+  expect(await omitted()).toMatch(/最多 9 张，这次没有带：老周·雨衣.*侧面/);
+  await accept(first, await candidateOf(shot, first));
+
+  await edit(shot, { cast: [...cast].reverse() });
+  expect(await omitted()).toMatch(/这次没有带：阿栀·校服.*侧面/);
+  expect(await candidateOf(shot, first)).toMatchObject({ expired: false, since: null });
+  await edit(shot, { cast });
+
+  const replace = async (purpose: 'side' | 'front', color: string) => {
+    const old = (await me.read(coat)).images.find((image) => image.purpose === purpose);
+    await me.upload(coat, purpose, { replaces: old?.id, bytes: await makeImage({ color }) });
+    await reapprove(coat);
+  };
+  await replace('side', '#a00');
+  expect(await candidateOf(shot, first)).toMatchObject({ expired: false, since: null });
+  // 换了真的会发送的图，才重新提示。
+  await replace('front', '#0a0');
+  expect(await candidateOf(shot, first)).toMatchObject({
+    expired: true,
+    since: { changes: [{ what: '老周的参考图换了' }] },
+  });
+});
+
+test('配音还没有确认时重做、但没有换上：视频的确认仍然有效，换上之后才重新提示', async () => {
+  const { shot, first } = await newDialogue();
+  const [line] = (await me.shotJobs(shot.id)).lines;
+  const choose = (jobId = '', replaces: string | null = null) =>
+    me.send('POST', `/api/lines/${line?.lineId}/selection`, { body: { jobId, replaces } });
+  await choose(line?.takes[0]?.jobId);
+  await edit(shot, { lines: [{ ...shot.lines[0], text: '你骗我。' }, shot.lines[1]] });
+  await accept(first, await candidateOf(shot, first));
+  await respeak(shot);
+  expect(await candidateOf(shot, first)).toMatchObject({ expired: false });
+  const [now] = (await me.shotJobs(shot.id)).lines;
+  await choose(now?.takes[0]?.jobId, now?.selection?.jobId);
+  expect(await candidateOf(shot, first)).toMatchObject({
+    expired: true,
+    since: { changes: [{ what: '台词的配音换了' }] },
+  });
+});
 
 test('换到同名的新地点：标为可能过期，说明是另一个地点', async () => {
   const { work, scene, location, shot, first } = await newDialogue();

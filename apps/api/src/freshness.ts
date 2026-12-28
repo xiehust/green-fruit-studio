@@ -8,7 +8,12 @@ import type { Kysely } from 'kysely';
 export const fingerprintOf = (content: unknown) =>
   createHash('sha256').update(JSON.stringify(content)).digest('hex');
 
-type Acceptance = Decision & { fingerprint: string; changes: DetectedChange[] };
+const fingerprintOfChanges = (changes: DetectedChange[]) =>
+  fingerprintOf(
+    changes.map(({ key, value }) => [key, value]).sort(([a = ''], [b = '']) => (a < b ? -1 : 1)),
+  );
+
+type Acceptance = Decision & { changes: DetectedChange[] };
 
 /** 每个候选确认过“没影响，继续用”的记录。 */
 export async function readAcceptances(
@@ -19,13 +24,7 @@ export async function readAcceptances(
   const rows = await db
     .selectFrom('accepted_changes as accepted')
     .innerJoin('users', 'users.id', 'accepted.accepted_by')
-    .select([
-      'accepted.job_id',
-      'accepted.fingerprint',
-      'accepted.changes',
-      'accepted.created_at',
-      'users.username',
-    ])
+    .select(['accepted.job_id', 'accepted.changes', 'accepted.created_at', 'users.username'])
     .where('accepted.job_id', 'in', jobIds)
     .orderBy('accepted.created_at')
     .execute();
@@ -34,7 +33,6 @@ export async function readAcceptances(
     [...byJob].map(([jobId, accepted]) => [
       jobId,
       accepted.map((row) => ({
-        fingerprint: row.fingerprint,
         changes: row.changes as DetectedChange[],
         by: row.username,
         at: row.created_at.toISOString(),
@@ -46,12 +44,18 @@ export async function readAcceptances(
 /**
  * 有没有过期。确认只对当时看到的那些改动有效：指纹由每处改动改成了什么算出，
  * 之后再改别的，指纹不同，又会提示；改回确认时的样子，确认仍然有效。
+ *
+ * settle 去掉确认时记下的、现在不用再比较的改动。
  */
-export function toFreshness(detected: DetectedChange[], acceptances: Acceptance[] = []): Freshness {
-  const changesFingerprint = fingerprintOf(
-    detected.map(({ key, value }) => [key, value]).sort(([a = ''], [b = '']) => (a < b ? -1 : 1)),
+export function toFreshness(
+  detected: DetectedChange[],
+  acceptances: Acceptance[] = [],
+  settle = (changes: DetectedChange[]) => changes,
+): Freshness {
+  const changesFingerprint = fingerprintOfChanges(detected);
+  const accepted = acceptances.find(
+    ({ changes }) => fingerprintOfChanges(settle(changes)) === changesFingerprint,
   );
-  const accepted = acceptances.find((one) => one.fingerprint === changesFingerprint);
   const last = acceptances.at(-1);
   const expired = detected.length > 0 && !accepted;
   return {
@@ -60,7 +64,7 @@ export function toFreshness(detected: DetectedChange[], acceptances: Acceptance[
     accepted: detected.length > 0 && accepted ? { by: accepted.by, at: accepted.at } : null,
     since:
       expired && last
-        ? { by: last.by, at: last.at, changes: changesSince(last.changes, detected) }
+        ? { by: last.by, at: last.at, changes: changesSince(settle(last.changes), detected) }
         : null,
     expired,
   };

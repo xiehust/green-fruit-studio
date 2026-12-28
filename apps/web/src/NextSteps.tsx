@@ -1,4 +1,4 @@
-import type { Candidate, ShotJobs } from '@green-fruit/shared';
+import type { Candidate, Job, ShotJobs } from '@green-fruit/shared';
 import { summarizeChanges } from './FreshnessNotice.tsx';
 import { JumpButton } from './JumpButton.tsx';
 
@@ -14,7 +14,16 @@ export function expiredCandidate({ candidates, selection }: ShotJobs): Candidate
 }
 
 /** 视频过期之后怎么办：先看有没有影响，有影响时按配音、生成、选用的顺序做，写明现在到哪一步。 */
-export function NextSteps({ jobs, generating }: { jobs: ShotJobs; generating: boolean }) {
+export function NextSteps({
+  jobs,
+  generating,
+  unsettled,
+}: {
+  jobs: ShotJobs;
+  generating: boolean;
+  /** 上一次生成还等人处理，先处理它，免得付两次钱。 */
+  unsettled: Job | undefined;
+}) {
   const { candidates, selection, lines } = jobs;
   const expired = expiredCandidate(jobs);
   if (!expired) return null;
@@ -32,12 +41,20 @@ export function NextSteps({ jobs, generating }: { jobs: ShotJobs; generating: bo
           },
         ]
       : []),
-    {
-      what: '生成视频',
-      how: generating ? '正在生成，好了会多一个候选' : '按现在的内容再生成一个候选',
-      to: 'generate',
-      done: fresh !== undefined,
-    },
+    unsettled
+      ? {
+          what: '处理上一次生成',
+          how: '它可能已经花了钱，处理好再决定要不要重新生成',
+          to: `job-${unsettled.id}`,
+          done: fresh !== undefined,
+        }
+      : {
+          what: '生成视频',
+          how: generating ? '正在生成，好了会多一个候选' : '按现在的内容再生成一个候选',
+          // 正在生成时不用过去，等着就行。
+          to: generating ? '' : 'generate',
+          done: fresh !== undefined,
+        },
     {
       what: '选用新的候选',
       how: fresh ? `看过${candidateName(candidates, fresh)}，满意就选用它` : '新候选不会自动换上',
@@ -60,14 +77,14 @@ export function NextSteps({ jobs, generating }: { jobs: ShotJobs; generating: bo
       </p>
       <ol className="steps">
         {steps.map(({ what, how, to, done }, index) => (
-          <li key={to} aria-current={index === current ? 'step' : undefined}>
+          <li key={what} aria-current={index === current ? 'step' : undefined}>
             <strong>{what}</strong>
             {done ? (
               <span className="badge approved">已完成</span>
             ) : (
               <span className={index === current ? '' : 'muted'}>{how}</span>
             )}
-            {index === current && <JumpButton to={to}>去{what}</JumpButton>}
+            {index === current && to && <JumpButton to={to}>去{what}</JumpButton>}
           </li>
         ))}
       </ol>

@@ -65,9 +65,10 @@ test('从建镜头到播放视频：定稿、写台词、配音、看报价、�
   await expect(speechCard(page)).toContainText('阿栀还没有选音色');
   await expect(videoCard(page)).toContainText('还没有设置预算上限，不能生成');
   await expect(generate(page)).toBeDisabled();
+  await expect(speechCard(page)).toContainText('还没有设置预算上限，不能生成');
   const shotPage = page.url();
 
-  await page.getByRole('link', { name: '去作品设置里填写' }).click();
+  await videoCard(page).getByRole('link', { name: '去作品设置里填写' }).click();
   await page.getByLabel(/预算上限/).fill('10');
   await save(page);
   await expect(page.getByRole('status')).toHaveText('已保存');
@@ -133,6 +134,11 @@ test('状态不明：说明情况，找到厂商编号接着查，最后播放',
   await expect(job.locator('.badge')).toHaveText('状态不明', SLOW);
   await expect(job).toContainText('系统不会自动重交，请你决定怎么处理');
   await expect(job).toContainText('会一直占用预算 3.50 元');
+  // 生成按钮旁边提醒可能付两次钱，先带去处理上一次。
+  await expect(videoCard(page)).toContainText('可能会付两次钱');
+  await expect(generate(page)).not.toHaveClass(/primary/);
+  await videoCard(page).getByRole('button', { name: '去处理上一次生成' }).click();
+  await expect(job).toBeFocused();
 
   // 在作品的总表里也能看到，提醒要处理。
   const shotPage = page.url();
@@ -146,6 +152,7 @@ test('状态不明：说明情况，找到厂商编号接着查，最后播放',
   await expect(job.getByLabel('厂商编号')).toHaveValue(/^sim-/);
   await job.getByRole('button', { name: '按编号接着查' }).click();
   await expect(job.locator('.badge')).toHaveText('完成', SLOW);
+  await expect(videoCard(page)).not.toContainText('付两次钱');
   await expectPlays(page);
   await job.getByText('经过的步骤').click();
   await expect(job).toContainText(/填写厂商编号 sim-.*接着查询（admin）/);

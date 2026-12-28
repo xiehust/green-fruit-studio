@@ -2,6 +2,7 @@ import type { Database } from '@green-fruit/db';
 import {
   type ApprovedSnapshot,
   estimateSpeechMs,
+  type LineSpeechState,
   type NameEntry,
   type Origin,
   type SegmentSnapshot,
@@ -38,8 +39,8 @@ export interface SegmentContent {
   looks: Map<string, Origin>;
   /** 每句台词的配音候选。 */
   takes: Map<string, LineTakes>;
-  /** 每句台词现在用的配音是什么音色；没有能用的配音时，是角色现在选的音色。 */
-  voices: Map<string, string>;
+  /** 每句台词现在用哪次配音，能不能用，以及角色现在选的音色。 */
+  speech: Map<string, LineSpeechState>;
   problems: string[];
   /** 还缺能用的配音。和 problems 分开，因为镜头本身已经填完了。 */
   speechProblems: string[];
@@ -205,11 +206,17 @@ export async function readSegmentIn(
     location: originOf(place),
     looks: origins,
     takes,
-    voices: new Map(
-      lines.map((line) => [
-        line.id,
-        usable(line.id)?.voice ?? voiceName(voiceOf(line.characterId)),
-      ]),
+    speech: new Map(
+      lines.map(({ id, characterId }) => {
+        const current = takes.get(id)?.current;
+        const take = current && {
+          jobId: current.jobId,
+          voice: current.voice,
+          durationMs: current.result.durationMs,
+          usable: !current.expired,
+        };
+        return [id, { voice: voiceName(voiceOf(characterId)), take: take ?? null }];
+      }),
     ),
     snapshot: {
       aspectRatio: source.aspect_ratio,

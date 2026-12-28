@@ -2,6 +2,7 @@ import {
   ACTIVE_STATUSES,
   ATTENTION_STATUSES,
   type Character,
+  type Job,
   type LineSpeech,
   SCENARIOS,
   type Scenario,
@@ -13,10 +14,11 @@ import {
 } from '@green-fruit/shared';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Link } from 'react-router';
-import { BudgetSummary } from './BudgetSummary.tsx';
+import { BudgetMissing, BudgetSummary } from './BudgetSummary.tsx';
 import { Candidates } from './Candidates.tsx';
 import { FreshnessNotice } from './FreshnessNotice.tsx';
 import { JobCard } from './JobCard.tsx';
+import { JumpButton } from './JumpButton.tsx';
 import { LoadedView } from './LoadedView.tsx';
 import { MediaPlayer } from './MediaPlayer.tsx';
 import { describeSpending, formatPrice, formatYuan } from './money.ts';
@@ -120,6 +122,9 @@ function Production({
   const generating = jobs.latest.jobs.some(
     (job) => job.kind === 'video' && ACTIVE_STATUSES.includes(job.status),
   );
+  const unsettled = jobs.latest.jobs.find(
+    (job) => job.kind === 'video' && ATTENTION_STATUSES.includes(job.status),
+  );
   const refresh = async () => {
     await Promise.all([refreshJobs(), refreshPreview()]);
   };
@@ -131,7 +136,7 @@ function Production({
           上面有没保存的改动。下面检查和生成的都是上次保存的内容，请先保存。
         </p>
       )}
-      <NextSteps jobs={jobs.latest} generating={generating} />
+      <NextSteps jobs={jobs.latest} generating={generating} unsettled={unsettled} />
       {shot.lines.length > 0 && (
         <SpeechCard
           shot={shot}
@@ -147,6 +152,7 @@ function Production({
         preview={preview.latest}
         jobs={jobs.latest}
         generating={generating}
+        unsettled={unsettled}
         unsaved={unsaved}
         onSubmitted={refresh}
       />
@@ -195,6 +201,8 @@ function SpeechCard({
 }) {
   const [scenario, setScenario] = useState<Scenario>('success');
   const { submit, busy, problem } = useSubmission(`/api/shots/${shot.id}/speech`, onSubmitted);
+  const noBudget = jobs.budget.limitCents === null;
+  const blocked = busy || unsaved || noBudget;
   const rows = shot.lines.flatMap((line) => {
     const speech = jobs.lines.find((one) => one.lineId === line.id);
     const name = characters.find((one) => one.id === line.characterId)?.name ?? '';
@@ -225,6 +233,7 @@ function SpeechCard({
       <p className="muted">
         现在是模拟配音：时长按字数算，声音是起伏的单音，不是说话。语气只写进视频提示词，不影响配音。
       </p>
+      {noBudget && <BudgetMissing workId={shot.work.id} />}
       {settled && rows.some(({ speech }) => speech.takes.length > 0 && !speech.take) && (
         <p>现在的视频不受影响。要重新生成视频时，才需要处理下面过期的配音。</p>
       )}
@@ -252,11 +261,7 @@ function SpeechCard({
                 redo={(label) =>
                   !speech.pending &&
                   !speech.problem && (
-                    <button
-                      type="button"
-                      disabled={busy || unsaved}
-                      onClick={() => void speak([row])}
-                    >
+                    <button type="button" disabled={blocked} onClick={() => void speak([row])}>
                       {label}（{formatYuan(speech.cents)}）
                     </button>
                   )
@@ -276,14 +281,14 @@ function SpeechCard({
           <button
             type="button"
             className="primary"
-            disabled={busy || unsaved}
+            disabled={blocked}
             onClick={() => void speak(missing)}
           >
             生成 {missing.length} 句配音，预计 {priceOf(missing)}
           </button>
         )}
         {outdated.length > 1 && (
-          <button type="button" disabled={busy || unsaved} onClick={() => void speak(outdated)}>
+          <button type="button" disabled={blocked} onClick={() => void speak(outdated)}>
             都有影响，{outdated.length} 句一起重做，预计 {priceOf(outdated)}
           </button>
         )}
@@ -383,6 +388,7 @@ function VideoCard({
   preview,
   jobs,
   generating,
+  unsettled,
   unsaved,
   onSubmitted,
 }: {
@@ -391,6 +397,7 @@ function VideoCard({
   preview: SegmentPreview;
   jobs: ShotJobs;
   generating: boolean;
+  unsettled: Job | undefined;
   unsaved: boolean;
   onSubmitted: () => Promise<void>;
 }) {
@@ -407,10 +414,19 @@ function VideoCard({
           {problem}
         </p>
       )}
+      {unsettled && (
+        <p className="notice warning">
+          {unsettled.status === 'unknown'
+            ? '上一次生成有没有成功还不知道，厂商可能已经收了钱。请先处理它；现在再生成一个，可能会付两次钱。'
+            : '上一次的视频已经生成，也花了钱，只是还没有保存好。请先处理它，不用再花一次钱。'}{' '}
+          <JumpButton to={`job-${unsettled.id}`}>去处理上一次生成</JumpButton>
+        </p>
+      )}
       <div className="actions">
         <button
           type="button"
-          className="primary"
+          // 上一次还没有结果时，再生成一个不是该先做的事。
+          className={unsettled || generating ? '' : 'primary'}
           disabled={busy || unsaved || !quote || jobs.budget.limitCents === null}
           onClick={() => void submit({ scenario, fingerprint: quote?.fingerprint })}
         >
@@ -418,7 +434,9 @@ function VideoCard({
         </button>
         <ScenarioSelect options={SCENARIOS} value={scenario} onChange={setScenario} />
       </div>
-      {generating && <p role="status">正在生成，好了会出现在下面的“候选”里，不用再点。</p>}
+      {generating && (
+        <p role="status">正在生成，好了会出现在下面的“候选”里。再点会另外生成一个，费用另算。</p>
+      )}
       <p className="muted">可以多次生成，每次成功都多一个候选，费用分别计算。</p>
     </section>
   );

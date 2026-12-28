@@ -30,8 +30,15 @@ export interface ComparedSegment {
   looks: ReadonlyMap<string, Origin>;
   /** 实际会发送的参考图。没有发送的图换了，不影响结果。 */
   imageIds: ReadonlySet<string>;
-  /** 每句台词现在用的配音是什么音色，或者还没有能用的配音时，角色现在选的音色。 */
-  voices: ReadonlyMap<string, string>;
+  /** 每句台词的配音，按台词编号。 */
+  speech: ReadonlyMap<string, LineSpeechState>;
+}
+
+export interface LineSpeechState {
+  /** 角色选的音色。对生成时的内容，是当时那次配音的音色。 */
+  voice: string;
+  /** 用的是哪一次。usable 为 false 表示它过期了，还没有人确认继续用。 */
+  take: { jobId: string; voice: string; durationMs: number; usable: boolean } | null;
 }
 
 /** 一处改动。key 和 value 用来判断是不是同一处、改成了同样的内容，不给人看。 */
@@ -43,6 +50,8 @@ export interface DetectedChange extends ContentChange {
    * 所以要算进确认的内容。确认之后它又变了，才单独说明。
    */
   within?: string;
+  /** 只有参考图的那一处有：定稿的全部图，包括这次没有发送的。value 只记发送的。 */
+  approvedImages?: string[];
 }
 
 /**
@@ -77,8 +86,14 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
     changes.push({ key, value: values[1], what, before: values[0], after: values[1] });
   };
   /** 一处改动里，确认时看到的具体内容。 */
-  const within = (parent: string, key: string, what: string, value: unknown, after: string) =>
-    changes.push({ key, within: parent, value: JSON.stringify(value), what, before: '', after });
+  const within = (
+    parent: string,
+    key: string,
+    what: string,
+    value: unknown,
+    after: string,
+    before = '',
+  ) => changes.push({ key, within: parent, value: JSON.stringify(value), what, before, after });
   const [a, b] = [before.segment, after.segment];
   const nameOf = (id: string) =>
     [...b.characters, ...a.characters].find((one) => one.characterId === id)?.name ??
@@ -176,7 +191,8 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
   }
 
   function withinImages(parent: string, what: string, { images }: ApprovedSnapshot) {
-    const sent = images.flatMap(({ id }) => (after.imageIds.has(id) ? id : [])).sort();
+    const approved = images.map(({ id }) => id).sort();
+    const sent = approved.filter((id) => after.imageIds.has(id));
     changes.push({
       key: `${parent}.images`,
       within: parent,
@@ -185,6 +201,7 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
       before: '',
       after: '',
       afterImages: sent,
+      approvedImages: approved,
     });
   }
 
@@ -278,10 +295,16 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
       for (const [index, shot] of b.shots.entries()) {
         if (oldIds.includes(shot.id)) continue;
         const hidden = now.segment.shots[index];
-        const content = { ...hidden, number: undefined, cast: [...shot.cast].sort() };
+        const content = {
+          ...hidden,
+          number: undefined,
+          cast: [...shot.cast].sort(),
+          lines: hidden?.lines.map(({ durationMs, speech, ...line }) => line),
+        };
         const what = `镜头 ${shot.number} 的内容改了`;
         within('shots', `shots.${shot.id}`, what, content, describeShot(shot));
         describeNewcomers(`shots.${shot.id}`, shot.cast);
+        for (const line of shot.lines) withinSpeech(`shots.${shot.id}`, line, `“${line.text}”`);
       }
     }
     const several = a.shots.length > 1 || b.shots.length > 1;
@@ -420,7 +443,7 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
         line.offscreen,
         line.offscreen ? '画外音' : '画面里说',
       );
-      withinSpeech(`${key}.content`, key, line, it);
+      withinSpeech(`${key}.content`, line, it);
     }
     const common = (from: LineSnapshot[], other: LineSnapshot[]) =>
       from.filter(({ id }) => other.some((one) => one.id === id));
@@ -441,63 +464,117 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
     }
   }
 
-  /** 一句台词现在用哪次配音，是什么音色。 */
-  function withinSpeech(parent: string, lineKey: string, line: LineSnapshot, it: string) {
-    const voice = after.voices.get(line.id) || '没有选音色';
+  /**
+   * 一句台词现在用哪次配音，角色选的是什么音色。只记这两样，不记那次配音有没有过期、有没有确认过：
+   * 确认配音“继续用”只是允许用它，声音没有变，不能让视频的确认失效。
+   */
+  function withinSpeech(parent: string, line: LineSnapshot, it: string) {
+    const { take, voice } = after.speech.get(line.id) ?? NO_SPEECH;
+    const then = before.speech.get(line.id);
     within(
       parent,
-      `${lineKey}.speech`,
+      `line:${line.id}.speech.take`,
       `${it}的配音换了`,
-      [voice, line.speech?.jobId ?? ''],
-      `${voice}，${line.speech ? `${seconds(line.durationMs)} 秒` : '还没有能用的配音'}`,
+      take?.jobId ?? '',
+      take ? describeTake(take) : '还没有配音',
+      then?.take ? describeTake(then.take) : '',
+    );
+    // 有能用的配音时，声音已经定了，和角色现在选的音色无关。
+    if (take?.usable) return;
+    within(
+      parent,
+      `line:${line.id}.speech.voice`,
+      `${nameOf(line.characterId)}的音色换了`,
+      voice,
+      voice,
+      then?.voice,
     );
   }
 
   function compareSpeech(line: LineSnapshot, next: LineSnapshot, prefix: string) {
-    // 原文或说话人改了，配音自然要换，上面已经说明，不重复。
-    const [textChanged, speakerChanged] = [
-      line.text !== next.text,
-      line.characterId !== next.characterId,
+    const [then, today] = [before, after].map(({ speech }) => speech.get(line.id) ?? NO_SPEECH) as [
+      LineSpeechState,
+      LineSpeechState,
     ];
-    const lineKey = `line:${line.id}`;
-    if (textChanged || speakerChanged) {
-      withinSpeech(
-        `${lineKey}.${textChanged ? 'text' : 'speaker'}`,
-        lineKey,
-        next,
-        `${prefix}台词`,
-      );
-      return;
+    // 能用的就是生成时的那一次，声音完全一样。
+    if (today.take?.usable && today.take.jobId === then.take?.jobId) return;
+    const it = `${prefix}台词`;
+    // 原文或说话人改了，配音自然要换，上面已经说明，不重复。
+    if (line.text !== next.text) return withinSpeech(`line:${line.id}.text`, next, it);
+    if (line.characterId !== next.characterId) {
+      return withinSpeech(`line:${line.id}.speaker`, next, it);
     }
-    if (line.speech?.jobId === next.speech?.jobId) return;
-    const key = `${lineKey}.speech`;
-    const voices = [before.voices.get(line.id) ?? '', after.voices.get(line.id) ?? ''] as const;
-    if (voices[0] !== voices[1]) {
-      const voiceKey = `${lineKey}.voice`;
+    const key = `line:${line.id}.speech`;
+    const voice = today.take?.usable ? today.take.voice : today.voice;
+    if (then.voice !== voice) {
       changes.push({
-        key: voiceKey,
-        value: voices[1],
+        key,
+        value: '',
         what: `${nameOf(line.characterId)}的音色换了`,
-        before: voices[0] || '没有选',
-        after: voices[1] || '没有选',
+        before: then.voice,
+        after: voice,
       });
-      withinSpeech(voiceKey, lineKey, next, `${prefix}台词`);
-      return;
+    } else {
+      changes.push({
+        key,
+        value: '',
+        what: `${it}的配音换了`,
+        before: `生成候选时用的那次，${seconds(line.durationMs)} 秒`,
+        after: today.take?.usable
+          ? `现在用的另一次，${seconds(next.durationMs)} 秒`
+          : '现在没有能用的配音',
+      });
     }
-    const length = ({ durationMs }: LineSnapshot) => `${seconds(durationMs)} 秒`;
-    changes.push({
-      key,
-      value: next.speech?.jobId ?? '',
-      what: `${prefix}台词的配音换了`,
-      before: `生成候选时用的那次，${length(line)}`,
-      after: next.speech ? `现在用的另一次，${length(next)}` : '现在没有能用的配音',
-    });
+    withinSpeech(key, next, it);
   }
 }
 
+const NO_SPEECH: LineSpeechState = { voice: '没有选音色', take: null };
+const describeTake = ({ voice, durationMs }: { voice: string; durationMs: number }) =>
+  `${voice}，${seconds(durationMs)} 秒`;
+
+/**
+ * 确认时记下的改动里，有些现在不用再比较：
+ *
+ * - 现在有能用的配音，声音就定了，角色当时选了什么音色不再算。是不是换了一次，另外比较。
+ * - 当时那次配音过期、还没有确认，现在确认可以用了，而且就是生成时的那一次：声音完全没有变。
+ * - 定稿的图没变，只是这次挑了别的几张发送，例如图太多时，出场的人换了先后。
+ */
+export function withoutSettled(
+  accepted: readonly DetectedChange[],
+  now: readonly DetectedChange[],
+  before: ComparedSegment,
+  after: ComparedSegment,
+): DetectedChange[] {
+  const dropped = new Set<string>();
+  for (const [lineId, { take }] of after.speech) {
+    const key = `line:${lineId}.speech`;
+    const seen = accepted.find((change) => change.key === `${key}.take`);
+    if (!take?.usable) continue;
+    dropped.add(`${key}.voice`);
+    const isOriginal = before.speech.get(lineId)?.take?.jobId === take.jobId;
+    if (isOriginal && seen?.value === JSON.stringify(take.jobId)) {
+      dropped.add(key).add(`${key}.take`);
+    }
+  }
+  return accepted.flatMap((change) => {
+    if (dropped.has(change.key)) return [];
+    const current = now.find(({ key }) => key === change.key);
+    const [then, today] = [change.approvedImages, current?.approvedImages];
+    return current && then && today && same(then, today)
+      ? [{ ...change, value: current.value }]
+      : [change];
+  });
+}
+
 /** 给人看的部分。 */
-export const toContentChange = ({ key, value, within, ...change }: DetectedChange): ContentChange =>
-  change;
+export const toContentChange = ({
+  key,
+  value,
+  within,
+  approvedImages,
+  ...change
+}: DetectedChange): ContentChange => change;
 
 /** 上次确认不影响之后，又改了什么。before 是确认时的样子。 */
 export function changesSince(
