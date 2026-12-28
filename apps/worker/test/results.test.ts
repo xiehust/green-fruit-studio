@@ -24,12 +24,15 @@ vi.setConfig({ testTimeout: 60_000 });
 let studio: Studio;
 let me: ReturnType<typeof settingsClient>;
 let stop: () => Promise<void> = async () => {};
+/** 放开正在等的厂商。用例中途失败时也要放开，否则停止时会一直等它。 */
+let unblock = () => {};
 
 beforeEach(async () => {
   studio = await startStudio();
   me = settingsClient(await studio.signedIn('owner', 'admin'));
 });
 afterEach(async () => {
+  unblock();
   await stop();
   await studio.stop();
 });
@@ -367,6 +370,9 @@ test('为别的模型提交的任务不发给现在的厂商：没提交的结�
 async function takeWrongNumber(changes: Partial<VideoVendor> = {}) {
   const { shot } = await me.newReadyShot();
   const waiting = Promise.withResolvers<void>();
+  unblock = waiting.resolve;
+  // 先后排好再启动，第二个就会在第一个还没超时的时候送到厂商。
+  const timedOut = await me.submitVideo(shot, 'submit_timeout');
   const { id: secondId } = await me.submitVideo(shot);
   start({
     video: (real) => ({
@@ -378,7 +384,7 @@ async function takeWrongNumber(changes: Partial<VideoVendor> = {}) {
       ...changes,
     }),
   });
-  const first = await wait(await me.submitVideo(shot, 'submit_timeout'), 'unknown');
+  const first = await wait(timedOut, 'unknown');
   const second = await me.readJob(secondId);
   expect(second.status).toBe('submitting');
   const { id: providerJobId } = await studio.db
@@ -391,11 +397,11 @@ async function takeWrongNumber(changes: Partial<VideoVendor> = {}) {
 
 test('编号填给了别的任务：厂商把它给了谁就是谁的，填错的回到状态不明', async () => {
   const { first, second, providerJobId, answer } = await takeWrongNumber();
-  // 还在等编号的那个不列为线索，也不能这时候填。
+  // 还在等编号的那个不列为线索，只列真正属于第一个的；也不能这时候填。
   const clues = (await me.send('GET', `/api/jobs/${first.id}/clues`)).json();
-  expect(clues.map((clue: { providerJobId: string }) => clue.providerJobId)).not.toContain(
-    providerJobId,
-  );
+  const listed = clues.map((clue: { providerJobId: string }) => clue.providerJobId);
+  expect(listed).toHaveLength(1);
+  expect(listed).not.toContain(providerJobId);
   const refused = await me.send('POST', `/api/jobs/${first.id}/resolve`, {
     body: { action: 'provider_id', providerJobId },
   });
