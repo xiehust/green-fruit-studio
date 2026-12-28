@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { INTEGER_MAX, textSchema, versionSchema } from './text.ts';
+import { INTEGER_MAX, saveIdSchema, textSchema, versionSchema } from './text.ts';
 
 /** 画幅，建好后不能改。 */
 export const ASPECT_RATIOS = ['16:9', '9:16'] as const;
@@ -49,8 +49,12 @@ export type NewWorkInput = z.input<typeof newWorkInputSchema>;
 
 /** 只传要改的字段。没有 aspectRatio，因此传了画幅会被当作无效输入拒绝。 */
 export const workChangesSchema = z
-  .strictObject({ version: versionSchema, ...z.object(editableFields).partial().shape })
-  .refine((input) => Object.keys(input).length > 1, '没有要修改的内容');
+  .strictObject({
+    version: versionSchema,
+    saveId: saveIdSchema,
+    ...z.object(editableFields).partial().shape,
+  })
+  .refine((input) => Object.keys(input).length > 2, '没有要修改的内容');
 export type WorkChanges = z.input<typeof workChangesSchema>;
 
 export interface Work {
@@ -62,6 +66,8 @@ export interface Work {
   budgetLimitCents: number | null;
   /** 每次修改加 1。修改时要带上读到的版本号。 */
   version: number;
+  /** 产生当前版本的那次保存的编号。新建时就是 requestId。 */
+  saveId: string;
   createdAt: string;
   updatedAt: string;
 }

@@ -28,7 +28,9 @@ export function parseTrustedProxies(value: string): string[] {
  * 登录限速时，哪些地址算同一个来源。
  * 一个 IPv6 用户通常能随意使用整个 /64 网段，所以按 /64 计数；IPv4 按单个地址。
  */
-export function sourceNetwork(ip: string): string {
+export function sourceNetwork(source: string): string {
+  // 有些代理会带上端口：1.2.3.4:5678 或 [2001:db8::1]:5678。
+  const ip = source.replace(/^\[(.+)\](:\d+)?$|^(\d+(?:\.\d+){3}):\d+$/, '$1$3');
   if (!ipaddr.isValid(ip)) return ip;
   const address = ipaddr.process(ip); // ::ffff:1.2.3.4 会还原成 IPv4
   if (address.kind() === 'ipv4') return address.toString();

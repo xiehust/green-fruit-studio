@@ -1,4 +1,4 @@
-import { expect, type Page, test } from '@playwright/test';
+import { type Browser, expect, type Page, type Request, test } from '@playwright/test';
 
 const ADMIN_PASSWORD = process.env.E2E_ADMIN_PASSWORD ?? '';
 
@@ -151,6 +151,49 @@ async function loseNextResponse(page: Page, url: string, method: 'POST' | 'PATCH
   });
 }
 
+/** 下一次保存没有送到服务器。返回的函数让它晚一点再送到。 */
+async function dropNextSave(page: Page) {
+  let dropped: Request | undefined;
+  await page.route('**/api/works/*', async (route) => {
+    if (dropped || route.request().method() !== 'PATCH') return route.continue();
+    dropped = route.request();
+    await route.abort();
+  });
+  return () => {
+    if (!dropped) throw new Error('还没有保存过');
+    return page.request.patch(dropped.url(), {
+      data: dropped.postDataJSON(),
+      headers: { origin: new URL(dropped.url()).origin },
+    });
+  };
+}
+
+/** 点保存，在服务器收到之前继续输入。 */
+async function saveWhileTyping(page: Page, type: () => Promise<void>) {
+  const release = Promise.withResolvers<void>();
+  await page.route('**/api/works/*', async (route) => {
+    await release.promise;
+    await route.continue();
+  });
+  const sent = page.waitForRequest((request) => request.method() === 'PATCH');
+  await save(page);
+  await sent;
+  await type();
+  release.resolve();
+}
+
+/** 同事在另一个浏览器里打开同一页，修改并保存。 */
+async function saveAsColleague(browser: Browser, url: string, edit: (page: Page) => Promise<void>) {
+  const context = await browser.newContext();
+  const other = await context.newPage();
+  await signIn(other);
+  await other.goto(url);
+  await edit(other);
+  await save(other);
+  await expect(other.getByRole('status')).toHaveText('已保存');
+  await context.close();
+}
+
 test('保存途中继续输入，新输入不会丢，可以再次保存', async ({ page }) => {
   await signIn(page);
   await createWork(page, '慢速保存');
@@ -275,24 +318,187 @@ test('保存没收到回答后，别人和自己都改了另一处，不会覆�
   await expect(page.getByLabel('名称')).toHaveValue('自己改的名称');
 });
 
-test('保存没收到回答后，别人改了另一处，再保存时两边的内容都在', async ({ page, browser }) => {
+test('保存没收到回答后，别人改了另一处，也提示冲突；保留后两边的内容都在', async ({
+  page,
+  browser,
+}) => {
   await signIn(page);
   await createWork(page, '各改各的');
   await loseNextResponse(page, '**/api/works/*', 'PATCH');
   await page.getByLabel('画风描述').fill('自己写的');
   await save(page);
   await expect(page.getByRole('alert')).toContainText('不确定有没有保存成功');
+  await saveAsColleague(browser, page.url(), async (other) => {
+    await other.getByLabel('名称').fill('别人改的名称');
+  });
 
-  const other = await (await browser.newContext()).newPage();
-  await signIn(other);
-  await other.goto(page.url());
-  await other.getByLabel('名称').fill('别人改的名称');
-  await save(other);
-  await expect(other.getByRole('status')).toHaveText('已保存');
-
-  // 自己的修改已经在服务器上，没有需要用户决定的冲突。
   await save(page);
-  await expect(page.getByRole('status')).toHaveText('已保存');
+  await expect(page.getByRole('alert')).toContainText('名称：别人改的名称');
+  await expect(page.getByLabel('画风描述')).toHaveValue('自己写的');
+  await page.getByRole('button', { name: '保留我的修改' }).click();
   await expect(page.getByLabel('名称')).toHaveValue('别人改的名称');
   await expect(page.getByLabel('画风描述')).toHaveValue('自己写的');
+  await page.reload();
+  await expect(page.getByLabel('名称')).toHaveValue('别人改的名称');
+  await expect(page.getByLabel('画风描述')).toHaveValue('自己写的');
+});
+
+test('没送到的修改恰好和别人的一样时，不会把别人改的其他内容改回去', async ({ page, browser }) => {
+  await signIn(page);
+  await createWork(page, '情况甲');
+  await dropNextSave(page);
+  await page.getByLabel('真人风格').check();
+  await save(page);
+  await expect(page.getByRole('alert')).toContainText('不确定有没有保存成功');
+  await saveAsColleague(browser, page.url(), async (other) => {
+    await other.getByLabel('真人风格').check();
+    await other.getByLabel('画风描述').fill('同事写的描述');
+  });
+
+  await page.getByLabel('名称').fill('我改的名称');
+  await save(page);
+  await expect(page.getByRole('alert')).toContainText('画风描述：同事写的描述');
+  await page.getByRole('button', { name: '保留我的修改' }).click();
+  await save(page);
+  await expect(page.getByRole('status')).toHaveText('已保存');
+  await page.reload();
+  await expect(page.getByLabel('名称')).toHaveValue('我改的名称');
+  await expect(page.getByLabel('画风描述')).toHaveValue('同事写的描述');
+});
+
+test('没收到回答后再保存，等待时改了别人刚改过的内容，提示冲突', async ({ page, browser }) => {
+  await signIn(page);
+  await createWork(page, '情况乙');
+  await loseNextResponse(page, '**/api/works/*', 'PATCH');
+  await page.getByLabel('名称').fill('我改的名称');
+  await save(page);
+  await expect(page.getByRole('alert')).toContainText('不确定有没有保存成功');
+  await saveAsColleague(browser, page.url(), async (other) => {
+    await other.getByLabel('画风描述').fill('同事写的描述');
+  });
+
+  await page.unroute('**/api/works/*');
+  await saveWhileTyping(page, async () => {
+    await page.getByLabel('画风描述').fill('等待时写的描述');
+  });
+  await expect(page.getByRole('alert')).toContainText('画风描述：同事写的描述');
+  await expect(page.getByLabel('画风描述')).toHaveValue('等待时写的描述');
+});
+
+test('两人改成同一画风类型，等待时又改了别人刚改过的内容，提示冲突', async ({ page, browser }) => {
+  await signIn(page);
+  await createWork(page, '情况乙，没丢回答');
+  await saveAsColleague(browser, page.url(), async (other) => {
+    await other.getByLabel('真人风格').check();
+    await other.getByLabel('画风描述').fill('同事写的描述');
+  });
+
+  await page.getByLabel('真人风格').check();
+  await saveWhileTyping(page, async () => {
+    await page.getByLabel('画风描述').fill('等待时写的描述');
+  });
+  await expect(page.getByRole('alert')).toContainText('画风描述：同事写的描述');
+  await expect(page.getByLabel('画风描述')).toHaveValue('等待时写的描述');
+});
+
+test('没收到回答后改回原样，仍提示不确定，再保存后服务器上也是原样', async ({ page }) => {
+  await signIn(page);
+  await createWork(page, '改回原样');
+  await loseNextResponse(page, '**/api/works/*', 'PATCH');
+  await page.getByLabel('画风描述').fill('不想要的');
+  await save(page);
+  await expect(page.getByRole('alert')).toContainText('不确定有没有保存成功');
+  await page.getByLabel('画风描述').fill('清爽的赛璐璐上色');
+  await expect(page.getByRole('alert')).toContainText('不确定有没有保存成功');
+
+  await save(page);
+  await expect(page.getByRole('status')).toHaveText('已保存');
+  await page.reload();
+  await expect(page.getByLabel('画风描述')).toHaveValue('清爽的赛璐璐上色');
+});
+
+test('没收到回答后改回原样再保存，之前那次请求晚到也不会生效', async ({ page }) => {
+  await signIn(page);
+  await createWork(page, '晚到的请求');
+  const dropped = await dropNextSave(page);
+  await page.getByLabel('画风描述').fill('不想要的');
+  await save(page);
+  await expect(page.getByRole('alert')).toContainText('不确定有没有保存成功');
+  await page.getByLabel('画风描述').fill('清爽的赛璐璐上色');
+  await save(page);
+  await expect(page.getByRole('status')).toHaveText('已保存');
+
+  const late = await dropped();
+  expect(late.status()).toBe(409);
+  await page.reload();
+  await expect(page.getByLabel('画风描述')).toHaveValue('清爽的赛璐璐上色');
+});
+
+test('没收到回答后改回原样，别人又改了别处，保留时不丢掉改回的内容', async ({ page, browser }) => {
+  await signIn(page);
+  await createWork(page, '改回后冲突');
+  await loseNextResponse(page, '**/api/works/*', 'PATCH');
+  await page.getByLabel('画风描述').fill('不想要的');
+  await save(page);
+  await expect(page.getByRole('alert')).toContainText('不确定有没有保存成功');
+  await saveAsColleague(browser, page.url(), async (other) => {
+    await other.getByLabel('名称').fill('同事改的名称');
+  });
+  await page.getByLabel('画风描述').fill('清爽的赛璐璐上色');
+
+  await save(page);
+  await expect(page.getByRole('alert')).toContainText('名称：同事改的名称');
+  await page.getByRole('button', { name: '保留我的修改' }).click();
+  await expect(page.getByLabel('画风描述')).toHaveValue('清爽的赛璐璐上色');
+  await save(page);
+  await expect(page.getByRole('status')).toHaveText('已保存');
+  await page.reload();
+  await expect(page.getByLabel('名称')).toHaveValue('同事改的名称');
+  await expect(page.getByLabel('画风描述')).toHaveValue('清爽的赛璐璐上色');
+});
+
+test('连续两次没收到回答，不会把自己的修改说成别人改的', async ({ page }) => {
+  await signIn(page);
+  await createWork(page, '连续丢失');
+  await loseNextResponse(page, '**/api/works/*', 'PATCH');
+  await page.getByLabel('画风描述').fill('第一次');
+  await save(page);
+  await expect(page.getByRole('alert')).toContainText('不确定有没有保存成功');
+
+  // 第二次：先核对出第一次已保存，接着保存后来的输入，这个请求没有送到。
+  await page.unroute('**/api/works/*');
+  let saves = 0;
+  await page.route('**/api/works/*', async (route) => {
+    saves += 1;
+    await (saves === 2 ? route.abort() : route.continue());
+  });
+  await page.getByLabel('画风描述').fill('第二次');
+  await save(page);
+  await expect.poll(() => saves).toBe(2);
+  await expect(page.getByRole('alert')).toContainText('不确定有没有保存成功');
+
+  await save(page);
+  await expect(page.getByRole('status')).toHaveText('已保存');
+  await page.reload();
+  await expect(page.getByLabel('画风描述')).toHaveValue('第二次');
+});
+
+test('版本前进了不止一次时，就算保存编号是自己的，也提示冲突', async ({ page }) => {
+  await signIn(page);
+  await createWork(page, '编号没更新');
+  await loseNextResponse(page, '**/api/works/*', 'PATCH');
+  await page.getByLabel('画风描述').fill('自己写的');
+  await save(page);
+  await expect(page.getByRole('alert')).toContainText('不确定有没有保存成功');
+
+  // 模拟服务器上有别的改动，却没有更新保存编号。
+  await page.unroute('**/api/works/*');
+  await page.route('**/api/works/*', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    const latest = { ...body.latest, version: body.latest.version + 1, name: '别处改的名称' };
+    await route.fulfill({ response, json: { ...body, latest } });
+  });
+  await save(page);
+  await expect(page.getByRole('alert')).toContainText('名称：别处改的名称');
 });

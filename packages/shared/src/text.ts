@@ -12,3 +12,6 @@ export const INTEGER_MAX = 2_147_483_647;
 
 /** 修改数据时带上的版本号。 */
 export const versionSchema = z.int().positive().max(INTEGER_MAX);
+
+/** 每次保存的唯一编号，由界面生成，和内容一起保存、一起返回。界面靠它认出自己的保存。 */
+export const saveIdSchema = z.uuid();

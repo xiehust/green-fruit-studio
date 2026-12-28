@@ -17,6 +17,7 @@ function toWork(row: Selectable<WorksTable>): Work {
     styleDescription: row.style_description,
     budgetLimitCents: row.budget_limit_cents,
     version: row.version,
+    saveId: row.save_id,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
   };
@@ -53,6 +54,7 @@ export function workRoutes(app: FastifyInstance, { db }: { db: Kysely<Database> 
         style_type: input.styleType,
         style_description: input.styleDescription,
         budget_limit_cents: input.budgetLimitCents ?? null,
+        save_id: input.requestId,
       })
       .onConflict((conflict) => conflict.column('request_id').doNothing())
       .returningAll()
@@ -75,7 +77,7 @@ export function workRoutes(app: FastifyInstance, { db }: { db: Kysely<Database> 
 
   app.patch('/api/works/:id', async (request): Promise<Work> => {
     const { id } = paramsSchema.parse(request.params);
-    const { version, ...changes } = workChangesSchema.parse(request.body);
+    const { version, saveId, ...changes } = workChangesSchema.parse(request.body);
     if (changes.budgetLimitCents !== undefined) requireBudgetPermission(request);
 
     // 值为 undefined 的字段 Kysely 会跳过，不会改动。
@@ -86,6 +88,7 @@ export function workRoutes(app: FastifyInstance, { db }: { db: Kysely<Database> 
         style_type: changes.styleType,
         style_description: changes.styleDescription,
         budget_limit_cents: changes.budgetLimitCents,
+        save_id: saveId,
         updated_at: sql<Date>`now()`,
       })
       .set((eb) => ({ version: eb('version', '+', 1) }))

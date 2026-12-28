@@ -38,6 +38,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       style_description text not null,
       budget_limit_cents integer check (budget_limit_cents >= 0),
       version integer not null default 1,
+      save_id uuid not null,
       created_at timestamptz not null default now(),
       updated_at timestamptz not null default now()
     )`.execute(db);

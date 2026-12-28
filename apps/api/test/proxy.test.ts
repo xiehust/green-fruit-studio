@@ -50,6 +50,23 @@ test('只相信可信代理传来的地址，经过代理的人分开计数', as
   expect((await signIn('colleague', '10.0.0.9', '203.0.113.250')).statusCode).toBe(429);
 });
 
+test('代理传来的地址带端口时，换端口绕不过限速', async () => {
+  const signIn = await start({ appOrigin: PUBLIC_ORIGIN, trustedProxies: ['10.0.0.1'] });
+  for (let i = 0; i < MAX_FAILURES_PER_IP; i++) {
+    await signIn(`v4-${i}`, '10.0.0.1', `203.0.113.7:${1000 + i}`);
+    await signIn(`v6-${i}`, '10.0.0.1', `[2001:db8:0:1::${i.toString(16)}]:${1000 + i}`);
+  }
+  for (const source of [
+    '203.0.113.7:9999',
+    '203.0.113.7',
+    '[2001:db8:0:1::ff]:9',
+    '2001:db8:0:1::ff',
+  ]) {
+    expect((await signIn('colleague', '10.0.0.1', source)).statusCode).toBe(429);
+  }
+  expect((await signIn('colleague', '10.0.0.1', '203.0.113.8:1000')).statusCode).toBe(200);
+});
+
 test('代理不在 TRUSTED_PROXIES 里时，日志写明该加哪个地址，且不刷屏', async () => {
   const signIn = await start({ appOrigin: PUBLIC_ORIGIN, trustedProxies: ['127.0.0.1'] });
   await signIn('colleague', '172.18.0.1', '203.0.113.1');

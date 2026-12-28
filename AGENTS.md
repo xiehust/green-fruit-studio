@@ -25,7 +25,11 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - Node.js 直接运行 TypeScript：导入要写 `.ts` 后缀，不能用 `enum` 等需要转换的语法。
 - 所有接口默认要求登录。公开路由只在 `apps/api/src/access.ts` 的 `PUBLIC_ROUTES` 里列出；只有管理员能用的路由加 `config: { adminOnly: true }`。媒体文件的路由也一样，不能放进公开列表。
 - 修改数据用 PATCH 或 POST，不用 GET：跨站请求防护只检查写操作。
-- 会被人修改的数据带 `version`，更新时用 `where version = …`；不匹配时返回 409 和最新内容。编辑页用 `useVersionedForm` 和 `SaveSection`，它们负责保留用户的输入，照着 `EditWorkPage.tsx` 写。
+- 会被人修改的数据带 `version` 和 `saveId`（产生当前版本的那次保存的编号）。照着作品写：
+  - 表里加 `save_id uuid not null`，返回的数据里有 `saveId`，修改的输入用 `versionSchema` 和 `saveIdSchema`。新建时 `save_id` 用 `requestId`。
+  - 更新时用 `where version = …`，`version` 加 1，同时写入这次的 `saveId`。任何地方改了内容，包括后台任务，都要两个一起更新：漏了 `version` 会覆盖别人，漏了 `saveId` 会多提示冲突。
+  - 版本不匹配时返回 409 和最新内容 `latest`，里面要有这两项。
+- 编辑页用 `useVersionedForm` 和 `SaveSection`，照着 `EditWorkPage.tsx` 写，`send` 把收到的 `body` 原样发出去。`toChanges` 只返回和 `saved` 不同的字段，字段名与数据类型一致。遇到冲突时只有保存编号能证明是自己存的，不要比较内容去猜；宁可多提示一次，也不能悄悄覆盖。
 - 新建和其他不能重复执行的请求，由界面带上 `requestId`，重试时不变；数据库用唯一约束保证只执行一次，重复请求返回第一次的结果。照着新建作品写（`NewWorkPage.tsx`、`routes/works.ts`）。没收到回答时，提示“不确定有没有成功”，不能说失败。
 - 界面读取数据用 `useLoad` 和 `LoadedView`，分开显示“没有数据”和“读取失败”，读取失败时不显示表单。
 - 金额一律是以分为单位的整数，字段名以 `Cents` 结尾。

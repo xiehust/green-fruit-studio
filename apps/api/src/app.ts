@@ -5,7 +5,7 @@ import session from '@fastify/session';
 import fastifyStatic from '@fastify/static';
 import { createDatabase } from '@green-fruit/db';
 import Fastify, { type FastifyServerOptions } from 'fastify';
-import type { Pool, QueryConfig } from 'pg';
+import type { Pool } from 'pg';
 import { z } from 'zod';
 import { addAccessControl } from './access.ts';
 import type { AppConfig } from './config.ts';
@@ -17,6 +17,8 @@ import { createSessionStore } from './session-store.ts';
 
 /** 这么久没有操作就要重新登录。 */
 const SESSION_IDLE_MS = 8 * 60 * 60 * 1000;
+
+const HEALTH_CHECK_TIMEOUT_MS = 3000;
 
 z.config(z.locales.zhCN());
 
@@ -85,7 +87,8 @@ export async function buildApp({ pool, config, webRoot, logStream }: AppOptions)
 
   app.get('/api/health', async (request, reply) => {
     try {
-      await pool.query({ text: 'select 1', query_timeout: 3000 } as QueryConfig);
+      // 总时间都算在内，包括等待连接。
+      await withTimeout(pool.query('select 1'), HEALTH_CHECK_TIMEOUT_MS);
       return { status: 'ok' };
     } catch (error) {
       // 不登录就能访问，所以只说不可用，原因写在日志里。
@@ -110,4 +113,14 @@ export async function buildApp({ pool, config, webRoot, logStream }: AppOptions)
   });
 
   return app;
+}
+
+async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  const timeout = Promise.withResolvers<never>();
+  const timer = setTimeout(() => timeout.reject(new Error(`超过 ${ms} 毫秒没有回应`)), ms);
+  try {
+    return await Promise.race([work, timeout.promise]);
+  } finally {
+    clearTimeout(timer);
+  }
 }

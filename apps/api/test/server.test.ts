@@ -1,10 +1,12 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { type AddressInfo, connect, createServer } from 'node:net';
+import { type AddressInfo, connect, createServer, type Socket } from 'node:net';
+import { createPool } from '@green-fruit/db';
 import { afterEach, expect, test } from 'vitest';
 import { createTestDatabase } from '../../../test/support/database.ts';
 import { postgresEnv } from '../../../test/support/postgres.ts';
-import { startStudio } from '../../../test/support/studio.ts';
+import { ORIGIN, startStudio } from '../../../test/support/studio.ts';
+import { buildApp } from '../src/app.ts';
 
 const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -85,6 +87,38 @@ test('健康检查反映数据库是否可用，不透露原因', async () => {
   await studio.setDatabaseAvailable(true);
   expect(await check()).toEqual([200, { status: 'ok' }]);
   expect(studio.logs.join('')).toContain('数据库不可用');
+});
+
+test('数据库卡住、连接没有回应时，健康检查约 3 秒内返回 503', async () => {
+  // 能连上，但从不回答，和数据库卡住时一样。
+  const sockets: Socket[] = [];
+  const stuck = createServer((socket) => {
+    socket.on('error', () => {});
+    sockets.push(socket);
+  }).listen(0, '127.0.0.1');
+  await once(stuck, 'listening');
+  const { port } = stuck.address() as AddressInfo;
+  const pool = createPool(
+    { host: '127.0.0.1', port, user: 'x', password: 'x', database: 'x' },
+    () => {},
+  );
+  const app = await buildApp({
+    pool,
+    webRoot: '/nonexistent',
+    config: { sessionSecret: 's'.repeat(32), appOrigin: ORIGIN, trustedProxies: [] },
+    logStream: { write: () => {} },
+  });
+  cleanups.push(async () => {
+    for (const socket of sockets) socket.destroy();
+    stuck.close();
+    await app.close();
+    await pool.end();
+  });
+
+  const start = performance.now();
+  const response = await app.inject('/api/health');
+  expect(response.statusCode).toBe(503);
+  expect(performance.now() - start).toBeLessThan(4000);
 });
 
 test('出错时不把细节返回给用户，日志里也没有数据库错误带出的整行数据', async () => {

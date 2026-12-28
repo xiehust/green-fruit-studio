@@ -7,6 +7,8 @@ process.env.E2E_ADMIN_PASSWORD ??= randomBytes(16).toString('hex');
 
 export default defineConfig({
   testDir: 'e2e',
+  // 每条测试用自己新建的作品，互不影响。
+  fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
   reporter: [['list'], ['html', { open: 'never' }]],
   use: {

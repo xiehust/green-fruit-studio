@@ -19,6 +19,7 @@ test('同时执行和重复执行迁移都安全，已有数据保留', async ()
       style_type: 'anime',
       style_description: '',
       budget_limit_cents: null,
+      save_id: crypto.randomUUID(),
     })
     .execute();
   expect(await migrateToLatest(db)).toEqual([]);

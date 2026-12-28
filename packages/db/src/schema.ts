@@ -35,6 +35,8 @@ export interface WorksTable {
   style_description: string;
   budget_limit_cents: number | null;
   version: Generated<number>;
+  /** 产生当前版本的那次保存的编号，每次修改 version 时一起更新。 */
+  save_id: string;
   created_at: CreatedAt;
   updated_at: ColumnType<Date, never, Date>;
 }
