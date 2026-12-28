@@ -9,7 +9,7 @@ const db = createDatabase(createPool(postgresConfigFromEnv(), (error) => console
 try {
   const media = await createDiskMediaStore(mediaDirectoryFromEnv());
   const { unused, withoutRecord } = await cleanMedia(db, media, { remove: values.delete });
-  console.log(`不再使用的图片：${unused} 张`);
+  console.log(`不再使用的文件：${unused} 个`);
   console.log(`没有记录的文件：${withoutRecord} 个`);
   console.log(values.delete ? '已删除' : '只是列出，没有删除。确认后加上 --delete 再执行一次');
 } finally {

@@ -4,6 +4,10 @@
   "type": "module",
   "dependencies": {
     "@green-fruit/db": "*",
-    "kysely": "0.29.10"
+    "@green-fruit/jobs": "*",
+    "@green-fruit/media": "*",
+    "@green-fruit/models": "*",
+    "kysely": "0.29.10",
+    "pg": "8.23.1"
   }
 }

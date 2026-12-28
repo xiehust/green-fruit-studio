@@ -7,7 +7,7 @@ import { violatesForeignKey } from './database-errors.ts';
 const MIN_AGE_MS = 24 * 60 * 60 * 1000;
 
 /**
- * 清理两种没用的媒体文件：换下来后不再使用、也没有进过定稿的图片；上传中断后留下的没有记录的文件。
+ * 清理两种没用的媒体文件：不再使用、也没有进过定稿或任务的；写入中断后留下的没有记录的文件。
  * 先删记录再删文件，中断后再执行一次即可。
  */
 export async function cleanMedia(
@@ -38,6 +38,26 @@ export async function cleanMedia(
           selectFrom('approved_reference_images as image')
             .select('image.media_id')
             .whereRef('image.media_id', '=', 'media.id'),
+        ),
+      ),
+    )
+    // 任务用过的素材，以及生成的配音和视频，都是花了钱的，一直保留。
+    .where(({ not, exists, selectFrom }) =>
+      not(
+        exists(
+          selectFrom('job_files as file')
+            .select('file.media_id')
+            .whereRef('file.media_id', '=', 'media.id'),
+        ),
+      ),
+    )
+    // 由它处理得到的文件还在时，原图也要留着。
+    .where(({ not, exists, selectFrom }) =>
+      not(
+        exists(
+          selectFrom('media_files as derived')
+            .select('derived.id')
+            .whereRef('derived.derived_from', '=', 'media.id'),
         ),
       ),
     )

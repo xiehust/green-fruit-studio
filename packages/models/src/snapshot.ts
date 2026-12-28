@@ -9,11 +9,16 @@ export interface ApprovedSnapshot {
   images: Pick<ReferenceImage, 'id' | 'purpose' | 'width' | 'height'>[];
 }
 
+export interface NameEntry {
+  name: string;
+  characterId: string;
+  /** false 表示是定稿时的旧名，现在已经改了。 */
+  current: boolean;
+}
+
 export interface CharacterSnapshot {
   characterId: string;
   name: string;
-  /** 镜头里可能用到的全部称呼：现在的，以及定稿时的。 */
-  names: string[];
   /** 只在画外说话、不出场的角色没有定稿。 */
   look: (ApprovedSnapshot & { appearance: string }) | null;
 }
@@ -48,6 +53,6 @@ export interface SegmentSnapshot {
   /** 出场和说话的全部角色。先后决定提示词里的“人物1”“人物2”。 */
   characters: CharacterSnapshot[];
   shots: ShotSnapshot[];
-  /** 作品里全部角色的称呼，用来确认没有漏进提示词。 */
-  allNames: string[];
+  /** 作品里全部角色的称呼，包括没有出场的，以及定稿时用过的旧名。 */
+  names: NameEntry[];
 }

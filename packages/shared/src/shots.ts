@@ -213,8 +213,13 @@ export interface Shot extends ShotContent, Versioned {
   work: { id: string; name: string };
   episode: { id: string; label: string };
   scene: { id: string; label: string };
+  /** 同一集里的上一个和下一个镜头，可以在别的场。 */
+  previous: ShotLink | null;
+  next: ShotLink | null;
   segment: Segment;
 }
+
+export type ShotLink = Pick<Shot, 'id' | 'number'>;
 
 /** 生成段：一次视频请求覆盖的连续镜头。每个镜头都属于一个生成段，新建时各自一段。 */
 export interface Segment extends Versioned {
@@ -277,6 +282,15 @@ export interface VideoRequest {
   materials: RequestMaterial[];
 }
 
+/** 提示词里把一个角色名换成了什么，以及换在哪几处，供人核对。 */
+export interface NameReplacement {
+  name: string;
+  identity: string;
+  count: number;
+  /** 同一句里换了几次只列一次，positions 是名字在这句里的各个开始位置。 */
+  places: { where: string; sentence: string; positions: number[] }[];
+}
+
 /** 生成段现在会发出什么。缺定稿之类的问题没有解决时，拼不出请求，request 为 null。 */
 export interface SegmentPreview {
   request: VideoRequest | null;
@@ -285,6 +299,7 @@ export interface SegmentPreview {
   problems: string[];
   /** 不影响提交，但要让人知道的事。 */
   notes: string[];
+  replacements: NameReplacement[];
   /** 有没有哪句台词还没有配音，时长是按字数估计的。 */
   estimated: boolean;
   /** 没有问题时的报价。提交时带上指纹，证明提交的就是看到的。 */

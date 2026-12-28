@@ -18,10 +18,7 @@ export interface SpeechRequest {
 
 /** 配音是一次长请求，没有任务编号。错误的分法和 VideoVendor.submit 一样。 */
 export interface SpeechVendor {
-  synthesize(
-    request: SpeechRequest,
-    signal: AbortSignal,
-  ): Promise<{ audio: Uint8Array; characters: number }>;
+  synthesize(request: SpeechRequest): Promise<{ audio: Uint8Array; characters: number }>;
 }
 
 /** speech-2.8-hd：每万字符 3.5 元，1 个汉字算 2 个字符。见 docs/research/minimax-api.md。 */

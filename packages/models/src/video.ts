@@ -96,7 +96,9 @@ export interface VideoModel {
   /** 以分为单位，不足一分按一分算。 */
   cents(usage: VideoUsage): number;
 }
-export type PreparedVideo = Pick<SegmentPreview, 'problems' | 'notes'> & { request: VideoRequest };
+export type PreparedVideo = Pick<SegmentPreview, 'problems' | 'notes' | 'replacements'> & {
+  request: VideoRequest;
+};
 
 /** 已经处理好、要发给厂商的一份文件。 */
 export interface MaterialFile {
@@ -122,14 +124,15 @@ export type VideoStatus =
   | { status: 'failed'; reason: string };
 
 /**
- * 和厂商通信，只有后台任务进程使用。submit 的错误要分清：
+ * 和厂商通信，只有后台任务进程使用。每个方法自己规定最多等多久，到时间就抛出错误。
+ * submit 不能从外面中断，因为中断了也不知道厂商有没有收到。submit 的错误要分清：
  * - RejectedError：厂商明确拒绝，确定没有生成、没有扣费。
  * - 其他任何错误，包括超时和断线：不知道有没有收到。
  */
 export interface VideoVendor {
   /** 隔多久查询一次。 */
   pollIntervalMs: number;
-  submit(submission: VideoSubmission, signal: AbortSignal): Promise<{ providerJobId: string }>;
+  submit(submission: VideoSubmission): Promise<{ providerJobId: string }>;
   query(providerJobId: string, signal: AbortSignal): Promise<VideoStatus>;
   /** 只能取消还在排队的。不能取消时抛出 RejectedError。 */
   cancel(providerJobId: string, signal: AbortSignal): Promise<void>;

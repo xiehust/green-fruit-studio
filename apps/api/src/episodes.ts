@@ -1,10 +1,13 @@
 import type { Database } from '@green-fruit/db';
+import { readSpendingByShot } from '@green-fruit/jobs';
 import {
   type Episode,
   episodeLabel,
   type Line,
   type Scene,
   type Shot,
+  type ShotLink,
+  type SpendingByMode,
   sceneLabel,
   type WorkEpisodes,
 } from '@green-fruit/shared';
@@ -75,7 +78,7 @@ async function readScenes(
   const locations = await readReferences(db, 'location', { workId: episode.work_id });
   const shots = await db
     .selectFrom('shots')
-    .select(['id', 'scene_id', 'number', 'duration_ms', 'size', 'action'])
+    .select(['id', 'scene_id', 'segment_id', 'number', 'duration_ms', 'size', 'action'])
     .select(
       sql<number>`(select count(*)::int from lines where lines.shot_id = shots.id)`.as(
         'line_count',
@@ -95,6 +98,10 @@ async function readScenes(
     )
     .orderBy('position')
     .execute();
+  const spending = await readSpendingByShot(
+    db,
+    shots.map((shot) => ({ id: shot.id, segmentId: shot.segment_id })),
+  );
   return rows.map((row) => {
     const location = locations.find(({ id }) => id === row.location_id);
     if (!location) throw new Error('场引用的地点不存在');
@@ -119,6 +126,7 @@ async function readScenes(
           action: shot.action,
           cast: shot.cast,
           lineCount: shot.line_count,
+          spending: spending.get(shot.id) as SpendingByMode,
         })),
     };
   });
@@ -155,6 +163,10 @@ export async function findShot(db: Kysely<Database>, id: string): Promise<Shot> 
   const index = episode.scenes.findIndex((scene) => scene.id === row.scene_id);
   const scene = episode.scenes[index];
   if (!scene) throw new ApiError(404, 'not_found', '没有这个镜头');
+  const order = episode.scenes.flatMap((one) => one.shots);
+  const at = order.findIndex((shot) => shot.id === id);
+  const linkTo = (shot: ShotLink | undefined) =>
+    shot ? { id: shot.id, number: shot.number } : null;
   const cast = await db
     .selectFrom('shot_cast')
     .select(['character_id as characterId', 'look_id as lookId'])
@@ -167,6 +179,8 @@ export async function findShot(db: Kysely<Database>, id: string): Promise<Shot> 
     work: episode.work,
     episode: { id: episode.id, label: episodeLabel(episode.order, episode.title) },
     scene: { id: scene.id, label: sceneLabel(index + 1, scene.location.name, scene.time) },
+    previous: linkTo(order[at - 1]),
+    next: linkTo(order[at + 1]),
     segment: {
       id: row.segment_id,
       blocking: row.blocking,

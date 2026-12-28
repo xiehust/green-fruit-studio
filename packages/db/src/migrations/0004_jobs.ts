@@ -83,6 +83,10 @@ export async function up(db: Kysely<unknown>): Promise<void> {
   await sql`create index jobs_shot on jobs (shot_id)`.execute(db);
   await sql`create index jobs_segment on jobs (segment_id)`.execute(db);
   await sql`create index jobs_line on jobs (line_id)`.execute(db);
+  // 一句台词同时只能有一次还没有结果的配音，避免两个页面各点一次就花两份钱。
+  await sql`
+    create unique index jobs_one_pending_speech_per_line on jobs (line_id)
+      where kind = 'speech' and status in ('queued', 'submitting', 'unknown')`.execute(db);
   await sql`
     create index jobs_unfinished on jobs (next_attempt_at)
       where status in ('queued', 'submitting', 'submitted', 'downloading')`.execute(db);

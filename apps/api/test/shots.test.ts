@@ -22,6 +22,8 @@ const lineOf = (characterId: string, changes: Partial<Line> = {}): Line => ({
 });
 const numbersOf = (episode: Episode) =>
   episode.scenes.map((scene) => scene.shots.map((shot) => shot.number));
+/** 除了前后是哪个镜头以外的内容。调序和增删镜头会改变前后，不改变镜头自己。 */
+const contentOf = ({ previous, next, ...content }: Shot) => content;
 const move = (table: string, id: string, after: string | null) =>
   me.send('POST', `/api/${table}/${id}/move`, { body: { after } });
 const remove = (table: string, id: string) => me.send('DELETE', `/api/${table}/${id}`);
@@ -71,6 +73,10 @@ test('新建集、场和空镜头，填写内容后能完整读回来', async ()
       action: '她微抬伞沿',
       cast: ['阿栀'],
       lineCount: 2,
+      spending: {
+        simulated: { reservedCents: 0, settledCents: 0 },
+        real: { reservedCents: 0, settledCents: 0 },
+      },
     },
   ]);
   const overview = (await me.send('GET', `/api/works/${work.id}/episodes`)).json<WorkEpisodes>();
@@ -108,14 +114,14 @@ test('调序和删除后，编号不变也不再用，内容和版本不受影�
   await move('shots', third.id, first.id);
   await move('shots', third.id, first.id);
   expect(numbersOf(await me.readEpisode(episode.id))).toEqual([[1, 3, 2]]);
-  expect(await me.readShot(third.id)).toEqual(third);
+  expect(contentOf(await me.readShot(third.id))).toEqual(contentOf(third));
 
   expect((await remove('shots', third.id)).statusCode).toBe(204);
   expect((await remove('shots', third.id)).statusCode).toBe(404);
   const fourth = await me.newShot(scene.id);
   expect(fourth.number).toBe(4);
   expect(numbersOf(await me.readEpisode(episode.id))).toEqual([[1, 2, 4]]);
-  expect(await me.readShot(second.id)).toEqual(second);
+  expect(contentOf(await me.readShot(second.id))).toEqual(contentOf(second));
   // 删掉镜头后，它的生成段也没有留下。
   const segments = await studio.db
     .selectFrom('segments')
@@ -123,6 +129,44 @@ test('调序和删除后，编号不变也不再用，内容和版本不受影�
     .where('scene_id', '=', scene.id)
     .execute();
   expect(segments).toHaveLength(3);
+});
+
+test('同时调整很多镜头的顺序，都能成功，位置仍然连续不重复', async () => {
+  const { scene, episode, shot } = await me.newStory();
+  const shots = [shot];
+  for (let count = 1; count < 8; count += 1) shots.push(await me.newShot(scene.id));
+  const moves = shots.flatMap((one, index) => [
+    move('shots', one.id, null),
+    move('shots', one.id, shots[(index + 3) % shots.length]?.id ?? null),
+  ]);
+  const responses = await Promise.all(moves);
+  expect(responses.map((response) => response.statusCode)).toEqual(moves.map(() => 204));
+  const rows = await studio.db
+    .selectFrom('shots')
+    .select('position')
+    .where('scene_id', '=', scene.id)
+    .orderBy('position')
+    .execute();
+  expect(rows.map((row) => row.position)).toEqual(shots.map((_, index) => index + 1));
+  expect(numbersOf(await me.readEpisode(episode.id))[0]?.toSorted((a, b) => a - b)).toEqual(
+    shots.map((one) => one.number),
+  );
+});
+
+test('镜头给出同一集里的上一个和下一个，可以跨场，按现在的顺序', async () => {
+  const { episode, location, scene, shot: first } = await me.newStory();
+  const second = await me.newShot(scene.id);
+  const later = await me.newScene(episode.id, location.id, '清晨');
+  const third = await me.newShot(later.id);
+  const around = async (shot: Shot) => {
+    const { previous, next } = await me.readShot(shot.id);
+    return [previous?.number, next?.number];
+  };
+  expect(await around(first)).toEqual([undefined, 2]);
+  expect(await around(second)).toEqual([1, 3]);
+  expect(await around(third)).toEqual([2, undefined]);
+  await move('shots', second.id, null);
+  expect(await around(first)).toEqual([2, 3]);
 });
 
 test('集和场也能调序；同时调序不会丢内容；参照的内容已删除时不移动', async () => {
@@ -232,7 +276,7 @@ test('不能借台词编号改到别的镜头', async () => {
   const other = await me.newShot(scene.id);
   const response = await me.trySaveShot(other, { lines: [{ ...line, text: '被改了' }] });
   expect(response.statusCode).toBe(400);
-  expect(await me.readShot(shot.id)).toEqual(before);
+  expect(contentOf(await me.readShot(shot.id))).toEqual(contentOf(before));
   expect(await me.readShot(other.id)).toEqual(other);
 });
 
@@ -340,7 +384,7 @@ test.each([
   expect([response.statusCode, response.json().error]).toEqual([400, 'invalid_input']);
 });
 
-/** 可以生成视频的镜头：角色和地点都已定稿。 */
+/** 可以生成视频的镜头：角色和地点都已定稿，没有台词。 */
 async function readyShot() {
   const story = await me.newStory();
   const character = await me.newCharacter(story.work.id);
@@ -349,7 +393,6 @@ async function readyShot() {
   const shot = await me.saveShot(story.shot, {
     cast: [{ characterId: character.id, lookId: look.id }],
     action: '阿栀抬起头',
-    lines: [lineOf(character.id)],
   });
   return { ...story, character, look, shot };
 }
@@ -360,11 +403,14 @@ test('没有定稿的列为问题，不给提示词；定稿后给出提示词�
   const look = await me.readyLook(character.id);
   const saved: Shot = await me.saveShot(shot, {
     cast: [{ characterId: character.id, lookId: look.id }],
+    action: '抬头',
   });
-  expect(await me.preview(saved)).toEqual({
+  expect(await me.preview(saved)).toMatchObject({
     request: null,
     problems: ['造型“阿栀·校服”还没有定稿', '地点“旧站台”还没有定稿'],
     notes: [],
+    replacements: [],
+    quote: null,
   });
 
   const approvedLook = await me.approve(await me.read(look));
@@ -392,9 +438,9 @@ test('提示词只用定稿的内容，不用定稿之后的改动，并说明�
   expect(problems).toEqual([]);
   expect(request?.prompt).toContain('左眼下有一颗痣');
   // 图片和文字都和改动之前一样，只有给人看的称呼换成了新的。
-  const imagesOf = (preview: typeof before) =>
-    preview.request?.materials.map((item) => item.kind === 'image' && item.mediaId);
-  expect(imagesOf({ request, problems, notes })).toEqual(imagesOf(before));
+  const imagesOf = (from: typeof request) =>
+    from?.materials.map((item) => item.kind === 'image' && item.mediaId);
+  expect(imagesOf(request)).toEqual(imagesOf(before.request));
   expect(request?.prompt).toBe(before.request?.prompt);
   expect(notes).toEqual([
     '造型“小栀·校服”有改动，还没有重新定稿，用的是第 1 版定稿',
@@ -406,9 +452,61 @@ test('提示词只用定稿的内容，不用定稿之后的改动，并说明�
   expect(next?.prompt).toContain('人物1抬起头，人物1笑了');
 });
 
+test('改名后把旧名给了新角色，写新名和旧名都指对人', async () => {
+  const { work, character, shot } = await readyShot();
+  await me.send('PATCH', `/api/characters/${character.id}`, {
+    body: change(1, { name: '林阿栀' }),
+  });
+  const other = await me.newCharacter(work.id, '阿栀');
+  const look = await me.approve(await me.readyLook(other.id));
+  const saved = await me.saveShot(shot, {
+    cast: [...shot.cast, { characterId: other.id, lookId: look.id }],
+    action: '阿栀看向林阿栀',
+  });
+  const { request, problems, replacements } = await me.preview(saved);
+  expect(problems).toEqual([]);
+  expect(request?.prompt).toContain('人物2看向人物1');
+  expect(replacements.map(({ name, identity }) => [name, identity])).toEqual([
+    ['阿栀', '人物2'],
+    ['林阿栀', '人物1'],
+  ]);
+});
+
+test('没出场的角色改过名，镜头里写它的旧名也会被拦下', async () => {
+  const { work, shot } = await readyShot();
+  const other = await me.newCharacter(work.id, '陆沉');
+  await me.approve(await me.readyLook(other.id));
+  await me.send('PATCH', `/api/characters/${other.id}`, { body: change(1, { name: '陆先生' }) });
+  const saved = await me.saveShot(shot, { action: '阿栀等着陆沉' });
+  expect((await me.preview(saved)).problems.join()).toContain('没有出场的角色“陆沉”');
+});
+
+test('镜头里用了停用的造型、角色和地点时说明，但不拦', async () => {
+  const { work, character, location, shot } = await readyShot();
+  const speaker = await me.newCharacter(work.id, '陆沉');
+  const saved = await me.saveShot(shot, {
+    lines: [lineOf(speaker.id, { offscreen: true })],
+  });
+  for (const url of [
+    `/api/characters/${character.id}`,
+    `/api/characters/${speaker.id}`,
+    `/api/locations/${location.id}`,
+  ]) {
+    await me.send('POST', `${url}/disable`);
+  }
+  const { problems, notes } = await me.preview(saved);
+  expect(problems).toEqual(['镜头 1 有 1 句台词还没有配音']);
+  expect(notes).toEqual([
+    '造型“阿栀·校服”已停用。这个镜头仍然可以用它，用的是第 1 版定稿',
+    '角色“陆沉”已停用，这个镜头里仍然有它的台词',
+    '地点“旧站台”已停用。这个镜头仍然可以用它，用的是第 1 版定稿',
+  ]);
+});
+
 test('生成段可以覆盖多个连续镜头；中间隔着别的镜头时列为问题', async () => {
   const { scene, shot } = await readyShot();
-  const [second, third] = [await me.newShot(scene.id), await me.newShot(scene.id)];
+  const second = await me.saveShot(await me.newShot(scene.id), { action: '起风' });
+  const third = await me.saveShot(await me.newShot(scene.id), { action: '灯灭了' });
   // 第 1 步的界面不能合并，直接写库。
   const join = (id: string) =>
     studio.db

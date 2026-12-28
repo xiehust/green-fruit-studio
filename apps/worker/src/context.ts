@@ -1,0 +1,43 @@
+import { setTimeout as sleep } from 'node:timers/promises';
+import type { Database } from '@green-fruit/db';
+import type { MediaStore } from '@green-fruit/media';
+import type { SpeechVendor, VideoVendor } from '@green-fruit/models';
+import type { Kysely, Selectable } from 'kysely';
+import pg from 'pg';
+
+export interface Context {
+  db: Kysely<Database>;
+  media: MediaStore;
+  video: VideoVendor;
+  speech: SpeechVendor;
+  /** 停止时中断查询、下载和准备素材，它们之后都能重新来。已经发给厂商的请求不受它影响。 */
+  signal: AbortSignal;
+}
+
+export type JobRow = Selectable<Database['jobs']>;
+
+export const messageOf = (error: unknown) =>
+  error instanceof Error ? error.message : String(error);
+
+export const isDatabaseError = (error: unknown) =>
+  error instanceof pg.DatabaseError || /connection|connect|ECONN|terminat/i.test(messageOf(error));
+
+/** 数据库拒绝了这条内容，重试也没有用。其余的都是暂时连不上。 */
+const isPermanent = (error: unknown) =>
+  error instanceof pg.DatabaseError && /^(22|23|42)/.test(error.code ?? '');
+
+/**
+ * 保存已经花了钱的结果。数据库暂时连不上时一直重试，因为放弃就意味着丢掉它。
+ * 可以重复执行：每一步都会先核对状态。
+ */
+export async function persist<T>(what: string, action: () => Promise<T>): Promise<T> {
+  while (true) {
+    try {
+      return await action();
+    } catch (error) {
+      if (isPermanent(error)) throw error;
+      console.error(`${what}还没有保存，1 秒后重试：${messageOf(error)}`);
+      await sleep(1000);
+    }
+  }
+}

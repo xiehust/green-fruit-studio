@@ -1,6 +1,12 @@
 import type { Database } from '@green-fruit/db';
-import { type ApprovedSnapshot, estimateSpeechMs, type SegmentSnapshot } from '@green-fruit/models';
-import type { Reference, Segment } from '@green-fruit/shared';
+import { currentTakes } from '@green-fruit/jobs';
+import {
+  type ApprovedSnapshot,
+  estimateSpeechMs,
+  type NameEntry,
+  type SegmentSnapshot,
+} from '@green-fruit/models';
+import type { Reference, Segment, Shot } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
 import { findShot } from './episodes.ts';
 import { ApiError } from './errors.ts';
@@ -16,14 +22,31 @@ export async function findSegment(db: Kysely<Database>, id: string): Promise<Seg
   return segment;
 }
 
+interface SegmentContent {
+  workId: string;
+  /** 这一段的镜头，按顺序。 */
+  shots: Shot[];
+  snapshot: SegmentSnapshot | null;
+  problems: string[];
+  notes: string[];
+}
+
+/** 在同一个时间点上读取，读的过程中有人保存也不会一半新一半旧。 */
+export const readSegment = (db: Kysely<Database>, segmentId: string) =>
+  db
+    .transaction()
+    .setIsolationLevel('repeatable read')
+    .setAccessMode('read only')
+    .execute((trx) => readSegmentSnapshot(trx, segmentId));
+
 /**
  * 收集生成一段视频所依据的全部内容。造型和地点只读当前定稿，不读正在改的内容。
  * 有 problems 时 snapshot 为 null。
  */
-export async function readSegmentSnapshot(
+async function readSegmentSnapshot(
   db: Kysely<Database>,
   segmentId: string,
-): Promise<{ snapshot: SegmentSnapshot | null; problems: string[]; notes: string[] }> {
+): Promise<SegmentContent> {
   const source = await db
     .selectFrom('segments')
     .innerJoin('scenes', 'scenes.id', 'segments.scene_id')
@@ -51,6 +74,9 @@ export async function readSegmentSnapshot(
       problems.push(`${label}还没有定稿`);
       return null;
     }
+    if (reference.disabledAt || reference.character?.disabledAt) {
+      notes.push(`${label}已停用。这个镜头仍然可以用它，用的是第 ${current.number} 版定稿`);
+    }
     if (reference.status === 'changed') {
       notes.push(`${label}有改动，还没有重新定稿，用的是第 ${current.number} 版定稿`);
     }
@@ -73,7 +99,7 @@ export async function readSegmentSnapshot(
 
   const allCharacters = await db
     .selectFrom('characters')
-    .select(['id', 'name'])
+    .select(['id', 'name', 'voice_id', 'disabled_at'])
     .where('work_id', '=', source.work_id)
     .execute();
   const nameOf = (id: string) => allCharacters.find((one) => one.id === id)?.name ?? '';
@@ -92,26 +118,35 @@ export async function readSegmentSnapshot(
     const reference = await findReference(db, 'look', lookId);
     const approved = approvedOf(reference, `造型“${reference.characterName}·${reference.name}”`);
     if (!approved) continue;
-    const { characterName, characterAppearance } = reference.approved[0] ?? {};
-    const name = nameOf(characterId);
     characters.push({
       characterId,
-      name,
-      names: [...new Set([name, characterName ?? name])],
-      look: { ...approved, appearance: characterAppearance ?? '' },
+      name: nameOf(characterId),
+      look: { ...approved, appearance: reference.approved[0]?.characterAppearance ?? '' },
     });
   }
   const speakers = new Set(shots.flatMap((shot) => shot.lines.map((line) => line.characterId)));
   for (const characterId of speakers) {
     if (looks.has(characterId)) continue;
-    const name = nameOf(characterId);
-    characters.push({ characterId, name, names: [name], look: null });
+    if (allCharacters.find(({ id }) => id === characterId)?.disabled_at) {
+      notes.push(`角色“${nameOf(characterId)}”已停用，这个镜头里仍然有它的台词`);
+    }
+    characters.push({ characterId, name: nameOf(characterId), look: null });
   }
 
   const place = await findReference(db, 'location', source.location_id);
   const location = approvedOf(place, `地点“${place.name}”`);
-  if (problems.length > 0 || !location) return { snapshot: null, problems, notes };
+  const base = { workId: source.work_id, shots, problems, notes };
+  if (problems.length > 0 || !location) return { ...base, snapshot: null };
+
+  const voiceOf = (id: string) => allCharacters.find((one) => one.id === id)?.voice_id ?? null;
+  const takes = await currentTakes(
+    db,
+    shots.flatMap((shot) =>
+      shot.lines.map(({ id, text, characterId }) => ({ id, text, voiceId: voiceOf(characterId) })),
+    ),
+  );
   return {
+    ...base,
     snapshot: {
       aspectRatio: source.aspect_ratio,
       style: { type: source.style_type, description: source.style_description },
@@ -132,17 +167,43 @@ export async function readSegmentSnapshot(
         eyeline: shot.eyeline,
         focus: shot.focus,
         cast: shot.cast.map((member) => member.characterId),
-        // 还没有配音，时长按字数估计。
-        lines: shot.lines.map((line) => ({ ...line, durationMs: estimateSpeechMs(line.text) })),
+        lines: shot.lines.map((line) => {
+          const take = takes.get(line.id);
+          return {
+            ...line,
+            // 还没有配音时，时长按字数估计。
+            durationMs: take?.durationMs ?? estimateSpeechMs(line.text),
+            speech: take ? { jobId: take.jobId, mediaId: take.mediaId } : null,
+          };
+        }),
       })),
-      allNames: [
-        ...new Set([
-          ...allCharacters.map(({ name }) => name),
-          ...characters.flatMap(({ names }) => names),
-        ]),
-      ],
+      names: await readNames(db, source.work_id),
     },
-    problems,
-    notes,
   };
+}
+
+/** 作品里全部角色现在的称呼，以及历次定稿时用过的旧名：镜头里可能还写着旧名。 */
+async function readNames(db: Kysely<Database>, workId: string): Promise<NameEntry[]> {
+  const current = await db
+    .selectFrom('characters')
+    .select(['id', 'name'])
+    .where('work_id', '=', workId)
+    .orderBy('id')
+    .execute();
+  const approved = await db
+    .selectFrom('approved_references as approved')
+    .innerJoin('looks', 'looks.id', 'approved.look_id')
+    .select(['looks.character_id', 'approved.character_name'])
+    .distinct()
+    .where('approved.work_id', '=', workId)
+    .orderBy('looks.character_id')
+    .orderBy('approved.character_name')
+    .execute();
+  const old = approved.flatMap(({ character_id, character_name }) => {
+    const isOld = current.some(({ id, name }) => id === character_id && name !== character_name);
+    return isOld && character_name
+      ? [{ name: character_name, characterId: character_id, current: false }]
+      : [];
+  });
+  return [...current.map(({ id, name }) => ({ name, characterId: id, current: true })), ...old];
 }

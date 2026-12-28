@@ -71,7 +71,7 @@ export function createSimulatedVideoVendor({ db, media, stepMs }: SimulatedOptio
   return {
     pollIntervalMs: Math.min(2000, stepMs),
 
-    async submit({ scenario, files, ...request }, signal) {
+    async submit({ scenario, files, ...request }) {
       const { label, capabilities } = VIDEO_MODEL;
       const problems = checkMaterials(label, capabilities, files);
       const { durationSeconds, prompt } = request;
@@ -93,7 +93,7 @@ export function createSimulatedVideoVendor({ db, media, stepMs }: SimulatedOptio
         audio: of('reference_audio')[0]?.mediaId ?? null,
       };
       await receive(db, { id, kind: 'video', scenario: scenario as Scenario, payload });
-      if (scenario === 'submit_timeout') await neverAnswer(stepMs, signal);
+      if (scenario === 'submit_timeout') await neverAnswer(stepMs);
       return { providerJobId: id };
     },
 
@@ -167,18 +167,18 @@ export function createSimulatedVideoVendor({ db, media, stepMs }: SimulatedOptio
 /** 模拟的配音：真实时长、能听到声音，但只是起伏的单音，不是说话。 */
 export function createSimulatedSpeechVendor({ db, stepMs }: SimulatedOptions): SpeechVendor {
   return {
-    async synthesize({ jobId, text, voiceId, scenario }, signal) {
+    async synthesize({ jobId, text, voiceId, scenario }) {
       const id = `sim-${randomUUID()}`;
       const payload = { jobId, text, voiceId };
       await receive(db, { id, kind: 'speech', scenario: scenario as Scenario, payload });
-      if (scenario === 'submit_timeout') await neverAnswer(stepMs, signal);
-      await sleep(stepMs / 2, undefined, { signal });
+      if (scenario === 'submit_timeout') await neverAnswer(stepMs);
+      await sleep(stepMs / 2);
       if (scenario === 'failed') throw new RejectedError('模拟厂商合成失败（1000）');
       if (scenario === 'moderation') {
         throw new RejectedError('内容审核不通过：输入涉敏（1026）');
       }
       return {
-        audio: await renderSpeech(text, voiceId, signal),
+        audio: await renderSpeech(text, voiceId),
         characters: SPEECH_MODEL.characters(text),
       };
     },
@@ -223,8 +223,8 @@ async function receive(
 }
 
 /** 已经收到，但一直不回答，直到我们这边不再等。 */
-async function neverAnswer(stepMs: number, signal: AbortSignal): Promise<never> {
-  await sleep(stepMs * 3, undefined, { signal });
+async function neverAnswer(stepMs: number): Promise<never> {
+  await sleep(stepMs * 3);
   throw new Error('等待厂商回答超时');
 }
 
@@ -279,7 +279,7 @@ async function* renderVideo(
   }
 }
 
-async function renderSpeech(text: string, voiceId: string, signal: AbortSignal): Promise<Buffer> {
+async function renderSpeech(text: string, voiceId: string): Promise<Buffer> {
   // 每个音色一个音高，听得出是谁。
   const pitch = 140 + ([...voiceId].reduce((sum, one) => sum + one.charCodeAt(0), 0) % 12) * 22;
   const duration = estimateSpeechMs(text) / 1000;
@@ -292,7 +292,6 @@ async function renderSpeech(text: string, voiceId: string, signal: AbortSignal):
         ...['-af', 'tremolo=f=4.5:d=0.9,volume=3', '-ac', '1', '-c:a', 'pcm_s16le'],
       ],
       path,
-      signal,
     );
     return await readFile(path);
   } finally {

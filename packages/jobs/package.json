@@ -1,0 +1,13 @@
+{
+  "name": "@green-fruit/jobs",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@green-fruit/db": "*",
+    "@green-fruit/media": "*",
+    "@green-fruit/models": "*",
+    "@green-fruit/shared": "*",
+    "kysely": "0.29.10"
+  }
+}
