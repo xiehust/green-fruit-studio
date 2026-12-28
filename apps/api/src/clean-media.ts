@@ -51,16 +51,6 @@ export async function cleanMedia(
         ),
       ),
     )
-    // 由它处理得到的文件还在时，原图也要留着。
-    .where(({ not, exists, selectFrom }) =>
-      not(
-        exists(
-          selectFrom('media_files as derived')
-            .select('derived.id')
-            .whereRef('derived.derived_from', '=', 'media.id'),
-        ),
-      ),
-    )
     .execute();
   let unused = 0;
   for (const { id } of candidates) {

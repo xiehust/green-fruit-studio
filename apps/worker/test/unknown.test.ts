@@ -13,11 +13,20 @@ async function unknownVideo() {
 }
 
 test('状态不明：填写厂商编号后接着查，不重新提交，结果和费用都正确', async () => {
-  const { shot, job } = await unknownVideo();
-  // 之后才收到的、时长不同的，都不是它。
-  const other = await context.me.newReadyShot();
-  await wait(await context.me.submitVideo(other.shot, 'submit_timeout'), 'unknown');
-  const clues = (await context.me.send('GET', `/api/jobs/${job.id}/clues`)).json();
+  const { me } = context;
+  const { shot } = await me.newReadyShot();
+  const other = await me.newReadyShot();
+  const longer = await me.saveShot(other.shot, { durationMs: 6000 });
+  // 两个一起提交、一起超时。时长不同的不会列为线索。
+  const [job, second] = [
+    await me.submitVideo(shot, 'submit_timeout'),
+    await me.submitVideo(longer, 'submit_timeout'),
+  ];
+  await wait(job, 'unknown');
+  await wait(second, 'unknown');
+  // 之后才收到的也不是。
+  await wait(await me.submitVideo(shot, 'submit_timeout'), 'unknown');
+  const clues = (await me.send('GET', `/api/jobs/${job.id}/clues`)).json();
   expect(clues).toEqual([expect.objectContaining({ durationSeconds: 5, aspectRatio: '9:16' })]);
   const { providerJobId } = clues[0];
   await context.me.post(`/api/jobs/${job.id}/resolve`, { action: 'provider_id', providerJobId });
@@ -26,8 +35,8 @@ test('状态不明：填写厂商编号后接着查，不重新提交，结果�
   expect(
     done.events.find((event) => event.by === 'owner' && event.message.includes('填写厂商编号')),
   ).toBeDefined();
-  expect(await received()).toBe(2);
-  expect(await spendingOf(shot.id)).toEqual({ reservedCents: 0, settledCents: 250 });
+  expect(await received()).toBe(3);
+  expect(await spendingOf(shot.id)).toEqual({ reservedCents: 250, settledCents: 250 });
   // 已经有了归属，不再列为线索。
   expect((await context.me.send('GET', `/api/jobs/${job.id}/clues`)).json()).toEqual([]);
 });

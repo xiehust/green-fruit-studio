@@ -14,7 +14,7 @@ export function BudgetSummary({ budget, workId }: { budget: Budget; workId: stri
   }
   const { simulated, real } = spending;
   const rows = [
-    { label: `模拟花费（${SIMULATED_NOTE}）`, spent: simulated },
+    { label: `花费（${SIMULATED_NOTE}）`, spent: simulated },
     // 还没有接真实的模型，花过才显示。
     ...(spentCents(real) > 0 ? [{ label: '真实花费', spent: real }] : []),
   ];

@@ -4,6 +4,7 @@ import { expect, test } from 'vitest';
 import { makeImage } from '../../../test/support/images.ts';
 import { startWorker } from '../../../test/support/worker.ts';
 import { cleanMedia } from '../../api/src/clean-media.ts';
+import { expectRecordsHaveFiles } from '../../api/test/support.ts';
 import { costOf, studioForEachTest } from './support.ts';
 
 const { context, wait, received, spendingOf } = studioForEachTest();
@@ -73,7 +74,7 @@ test('厂商还在排队时可以取消并释放预算；已经开始生成就�
     .toBe('running');
   await context.me.post(`/api/jobs/${started.id}/cancel`);
   const done = await wait(started, 'succeeded');
-  expect(done.events.map((event) => event.message).join()).toContain('没有取消');
+  expect(done.events.map((event) => event.message).join()).toContain('没有取消：厂商已经开始生成');
   expect(costOf(done)).toEqual({ costCents: 250, costState: 'settled' });
 });
 
@@ -99,8 +100,13 @@ test('参考图发送前转正，另存一份并重复使用，原图不变；�
   const originalId = replaced.images[0]?.id ?? '';
   await me.approve(replaced);
 
-  const jobs = [await me.submitVideo(shot), await me.submitVideo(shot)];
-  for (const job of jobs) await wait(job, 'succeeded');
+  const jobs = [];
+  for (let count = 0; count < 2; count += 1) {
+    jobs.push(await wait(await me.submitVideo(shot), 'succeeded'));
+  }
+  // 第二次直接用处理好的，没有再处理一遍留下多余的文件。
+  const { records, files } = await expectRecordsHaveFiles(studio);
+  expect(files).toBe(records);
   const derived = await studio.db
     .selectFrom('media_files')
     .selectAll()
@@ -118,9 +124,14 @@ test('参考图发送前转正，另存一份并重复使用，原图不变；�
   const original = await me.send('GET', `/api/media/${originalId}`);
   expect(original.rawPayload.equals(bytes)).toBe(true);
 
-  // 过了很久再清理：换下来没用过的图可以清，任务的素材、结果和它们的原图都要留着。
+  // 过了很久再清理：任务的素材、结果和它们的原图都要留着，也不能算作多余的。
   const later = new Date(Date.now() + 48 * 60 * 60 * 1000);
-  await cleanMedia(studio.db, studio.media, { remove: true, now: later });
+  for (const remove of [false, true]) {
+    expect(await cleanMedia(studio.db, studio.media, { remove, now: later })).toEqual({
+      unused: 0,
+      withoutRecord: 0,
+    });
+  }
   for (const job of jobs) {
     const files = await studio.db
       .selectFrom('job_files')
