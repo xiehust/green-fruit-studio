@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Database } from '@green-fruit/db';
-import type { DetectedChange } from '@green-fruit/models';
+import { changesSince, type DetectedChange, toContentChange } from '@green-fruit/models';
 import type { Decision, Freshness, Selection } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
 
@@ -8,9 +8,9 @@ import type { Kysely } from 'kysely';
 export const fingerprintOf = (content: unknown) =>
   createHash('sha256').update(JSON.stringify(content)).digest('hex');
 
-type Acceptance = Decision & { fingerprint: string };
+type Acceptance = Decision & { fingerprint: string; changes: DetectedChange[] };
 
-/** 每个候选确认过“改动不影响，继续用”的记录。 */
+/** 每个候选确认过“没影响，继续用”的记录。 */
 export async function readAcceptances(
   db: Kysely<Database>,
   jobIds: string[],
@@ -19,8 +19,15 @@ export async function readAcceptances(
   const rows = await db
     .selectFrom('accepted_changes as accepted')
     .innerJoin('users', 'users.id', 'accepted.accepted_by')
-    .select(['accepted.job_id', 'accepted.fingerprint', 'accepted.created_at', 'users.username'])
+    .select([
+      'accepted.job_id',
+      'accepted.fingerprint',
+      'accepted.changes',
+      'accepted.created_at',
+      'users.username',
+    ])
     .where('accepted.job_id', 'in', jobIds)
+    .orderBy('accepted.created_at')
     .execute();
   const byJob = Map.groupBy(rows, (row) => row.job_id);
   return new Map(
@@ -28,6 +35,7 @@ export async function readAcceptances(
       jobId,
       accepted.map((row) => ({
         fingerprint: row.fingerprint,
+        changes: row.changes as DetectedChange[],
         by: row.username,
         at: row.created_at.toISOString(),
       })),
@@ -44,11 +52,17 @@ export function toFreshness(detected: DetectedChange[], acceptances: Acceptance[
     detected.map(({ key, value }) => [key, value]).sort(([a = ''], [b = '']) => (a < b ? -1 : 1)),
   );
   const accepted = acceptances.find((one) => one.fingerprint === changesFingerprint);
+  const last = acceptances.at(-1);
+  const expired = detected.length > 0 && !accepted;
   return {
-    changes: detected.map(({ key, value, ...change }) => change),
+    changes: detected.filter(({ within }) => within === undefined).map(toContentChange),
     changesFingerprint,
     accepted: detected.length > 0 && accepted ? { by: accepted.by, at: accepted.at } : null,
-    expired: detected.length > 0 && !accepted,
+    since:
+      expired && last
+        ? { by: last.by, at: last.at, changes: changesSince(last.changes, detected) }
+        : null,
+    expired,
   };
 }
 

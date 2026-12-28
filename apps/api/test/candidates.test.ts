@@ -599,6 +599,196 @@ test('确认改动不影响后不再提示；再次改动又会提示；改回�
   expect(await candidateOf(shot, first)).toMatchObject({ expired: true });
 });
 
+/** 重做第一句配音，等它完成。 */
+const respeak = async (shot: Shot) => {
+  const [line] = (await me.shotJobs(shot.id)).lines;
+  await me.post(`/api/shots/${shot.id}/speech`, {
+    requestId: crypto.randomUUID(),
+    lines: [{ lineId: line?.lineId, fingerprint: line?.fingerprint }],
+  });
+  await completeJobs(studio);
+};
+const describeAgain = async (target: Reference, path: string, description: string) => {
+  await patch(`/api/${path}/${target.id}`, { description });
+  await reapprove(target);
+};
+
+/** 先做的改动，确认不影响；之后又做的改动，应当怎样说明；最后怎样改回确认时的样子。 */
+const AGAIN: [
+  string,
+  (story: Dialogue) => Promise<{
+    later: () => Promise<unknown>;
+    since: { what: string; before?: string; after?: string }[];
+    undo?: () => Promise<unknown>;
+  }>,
+][] = [
+  [
+    '换上的地点又重新定稿',
+    async ({ work, scene }) => {
+      const pier = await me.newLocation(work.id, '码头');
+      await me.upload(pier, 'wide');
+      await describeAgain(pier, 'locations', '清晨的码头');
+      await patchScene(scene.id, { locationId: pier.id });
+      return {
+        later: () => describeAgain(pier, 'locations', '着火了'),
+        since: [{ what: '“码头”的描述改了', before: '清晨的码头', after: '着火了' }],
+        undo: () => describeAgain(pier, 'locations', '清晨的码头'),
+      };
+    },
+  ],
+  [
+    '换上的地点又换了图',
+    async ({ work, scene }) => {
+      const pier = await me.newLocation(work.id, '码头');
+      await me.upload(pier, 'wide');
+      await reapprove(pier);
+      await patchScene(scene.id, { locationId: pier.id });
+      return {
+        later: async () => {
+          await me.upload(pier, 'wide', { replaces: (await me.read(pier)).images[0]?.id });
+          await reapprove(pier);
+        },
+        since: [{ what: '“码头”的参考图换了' }],
+      };
+    },
+  ],
+  [
+    '换上的造型又重新定稿',
+    async ({ shot, character }) => {
+      const dress = await me.approve(await me.readyLook(character.id, '礼服'));
+      const { description } = dress;
+      await edit(shot, { cast: [{ characterId: character.id, lookId: dress.id }, shot.cast[1]] });
+      return {
+        later: () => describeAgain(dress, 'looks', '黑裙'),
+        since: [{ what: '阿栀的造型描述改了', before: description, after: '黑裙' }],
+        undo: () => describeAgain(dress, 'looks', description),
+      };
+    },
+  ],
+  [
+    '加进来的人又换了造型',
+    async ({ shot, work }) => {
+      const extra = await me.newCharacter(work.id, '老周');
+      const coat = await me.approve(await me.readyLook(extra.id, '雨衣'));
+      const suit = await me.approve(await me.readyLook(extra.id, '西装'));
+      const wear = (look: Reference) =>
+        edit(shot, { cast: [...shot.cast, { characterId: extra.id, lookId: look.id }] });
+      await wear(coat);
+      return {
+        later: () => wear(suit),
+        since: [{ what: '老周的造型换了', before: '雨衣', after: '西装' }],
+        undo: () => wear(coat),
+      };
+    },
+  ],
+  [
+    '加的一句台词又改语气和画外音',
+    async ({ shot }) => {
+      const added = { ...shot.lines[0], id: crypto.randomUUID(), text: '走吧。' };
+      await edit(shot, { lines: [...shot.lines, added] });
+      return {
+        later: () =>
+          edit(shot, { lines: [...shot.lines, { ...added, tone: '哽咽', offscreen: true }] }),
+        since: [
+          { what: '“走吧。”的语气改了', before: '', after: '哽咽' },
+          { what: '“走吧。”的画外音设置改了', before: '画面里说', after: '画外音' },
+        ],
+        undo: () => edit(shot, { lines: [...shot.lines, added] }),
+      };
+    },
+  ],
+  [
+    '台词改了之后又换音色',
+    async ({ shot, character }) => {
+      await edit(shot, { lines: [{ ...shot.lines[0], text: '你骗我。' }, shot.lines[1]] });
+      const speakAs = (voiceId: string) => patch(`/api/characters/${character.id}`, { voiceId });
+      return {
+        later: () => speakAs('simulated:elder'),
+        since: [
+          {
+            what: '台词的配音换了',
+            before: '青年女声·沉静，还没有能用的配音',
+            after: '老年声，还没有能用的配音',
+          },
+        ],
+        undo: () => speakAs('simulated:young-woman-calm'),
+      };
+    },
+  ],
+  [
+    '音色换了之后又用同一音色重做',
+    async ({ shot, character }) => {
+      await patch(`/api/characters/${character.id}`, { voiceId: 'simulated:elder' });
+      await respeak(shot);
+      return {
+        later: () => respeak(shot),
+        since: [{ what: '台词的配音换了' }],
+      };
+    },
+  ],
+  [
+    '确认过的又改成别的，另一处改回去了',
+    async ({ shot }) => {
+      await edit(shot, { action: '阿栀转身', size: 'close' });
+      return {
+        later: () => edit(shot, { action: '阿栀跑开', size: null }),
+        since: [
+          { what: '动作改了', before: '阿栀转身', after: '阿栀跑开' },
+          { what: '景别改了，后来又改回去了', before: '特写', after: '不指定' },
+        ],
+        undo: () => edit(shot, { action: '阿栀转身', size: 'close' }),
+      };
+    },
+  ],
+];
+test.each(AGAIN)(
+  '确认不影响之后，%s：重新提示，写清确认之后又改了什么；改回去仍然有效',
+  async (_name, prepare) => {
+    const story = await newDialogue();
+    const { shot, first } = story;
+    const { later, since, undo } = await prepare(story);
+    const seen = await candidateOf(shot, first);
+    expect(seen).toMatchObject({ expired: true, since: null });
+    expect((await accept(first, seen)).statusCode).toBe(204);
+    expect(await candidateOf(shot, first)).toMatchObject({ expired: false, since: null });
+    await later();
+    const again = await candidateOf(shot, first);
+    expect(again).toMatchObject({ expired: true, accepted: null, since: { by: 'owner' } });
+    expect(again.since?.changes).toHaveLength(since.length);
+    expect(again.since?.changes).toEqual(since.map((one) => expect.objectContaining(one)));
+    if (!undo) return;
+    await undo();
+    expect(await candidateOf(shot, first)).toMatchObject({ expired: false, since: null });
+  },
+);
+
+test('换到同名的新地点：标为可能过期，说明是另一个地点', async () => {
+  const { work, scene, location, shot, first } = await newDialogue();
+  await patch(`/api/locations/${location.id}`, { name: '旧站台（旧）' });
+  const same = await me.newLocation(work.id, '旧站台');
+  await me.upload(same, 'wide');
+  await reapprove(same);
+  await patchScene(scene.id, { locationId: same.id });
+  expect(await candidateOf(shot, first)).toMatchObject({
+    expired: true,
+    changes: [{ what: '地点换了', before: '旧站台', after: '旧站台（同名的另一个地点）' }],
+  });
+});
+
+test('删掉一句台词再原样加回来：写明内容相同，不当成一句少了、一句多了', async () => {
+  const { shot, first } = await newDialogue();
+  const [line, other] = shot.lines;
+  await edit(shot, { lines: [other] });
+  await edit(shot, { lines: [{ ...line, id: crypto.randomUUID() }, other] });
+  expect((await candidateOf(shot, first)).changes).toEqual([
+    {
+      what: '台词删掉后又重新加了一句，内容相同',
+      before: '阿栀：你说过会等我的。',
+      after: '阿栀：你说过会等我的。（算新的一句，还没有配音）',
+    },
+  ]);
+});
+
 test('确认只对这一个候选有效', async () => {
   const { shot, first } = await newDialogue();
   const second = await generate(shot);
@@ -658,7 +848,7 @@ test('配音过期后不能直接拿去生成；确认继续用之后可以，�
     changes: [{ what: '台词改了', before: '你说过会等我的。', after: '你说过会等我的！' }],
   });
   expect((await me.preview(changed)).problems).toEqual([
-    '镜头 1 有 1 句台词的配音可能过期，请重做、换一个候选，或确认继续用',
+    '镜头 1 有 1 句台词的配音可能过期，请在“配音”里确认继续用，或者重做',
   ]);
   const take = expired?.takes[0];
   if (!take) throw new Error('没有配音');
@@ -712,6 +902,11 @@ test('选用的配音过期时仍然是它，不会悄悄换成别的', async ()
   await me.speak(shot.id);
   await completeJobs(studio);
   expect(await speech()).toMatchObject({ currentId: first, take: null });
+  // 再重做也没有用，所以改成提示选用新的。
+  const { problems, links } = await me.preview(shot);
+  const text = '镜头 1 有 1 句台词已经有新的配音，请在“配音”里选用它';
+  expect(problems).toEqual([text]);
+  expect(links).toEqual([{ text, kind: 'speech', id: null }]);
   expect((await speech())?.takes.map((take) => [take.voice, take.expired])).toEqual([
     ['老年声', false],
     ['青年女声·沉静', true],
@@ -732,22 +927,22 @@ test('集的总览：每一步都分得清，花费是这一集现有镜头的�
   const ready = await me.saveShot(await me.newShot(scene.id), { cast, action: '抬头' });
   const progress = await progressOf(episode.id);
   expect(progress.shots).toEqual([
-    { shotId: shot.id, stage: 'to_select', reasons: [], active: false, attention: false },
+    { shotId: shot.id, stage: 'to_select', reasons: [], active: false, attentionJobId: null },
     {
       shotId: empty.id,
       stage: 'incomplete',
       reasons: ['镜头 2 的动作和台词都是空的，请至少写一样'],
       active: false,
-      attention: false,
+      attentionJobId: null,
     },
     {
       shotId: silent.id,
       stage: 'no_speech',
       reasons: ['镜头 3 有 1 句台词还没有配音'],
       active: false,
-      attention: false,
+      attentionJobId: null,
     },
-    { shotId: ready.id, stage: 'not_generated', reasons: [], active: false, attention: false },
+    { shotId: ready.id, stage: 'not_generated', reasons: [], active: false, attentionJobId: null },
   ]);
   expect(progress.spending.simulated).toEqual({ reservedCents: 0, settledCents: 442 });
 
@@ -762,7 +957,10 @@ test('集的总览：每一步都分得清，花费是这一集现有镜头的�
   ]);
   const { db } = studio;
   await db.updateTable('jobs').set({ status: 'unknown' }).where('id', '=', waiting.id).execute();
-  expect((await progressOf(episode.id)).shots[3]).toMatchObject({ active: false, attention: true });
+  expect((await progressOf(episode.id)).shots[3]).toMatchObject({
+    active: false,
+    attentionJobId: waiting.id,
+  });
   // 全部候选都过期、也没有选用时，同样标出来。
   await select(shot, null, first);
   await edit(shot, { action: '转身' });
@@ -823,4 +1021,41 @@ test('一集有很多镜头时，总览也很快', async () => {
   const took = performance.now() - started;
   console.info(`20 个镜头的总览用了 ${Math.round(took)} 毫秒`);
   expect(took).toBeLessThan(3000);
+});
+
+test('还没定稿、改了没有重新定稿时，提示里带着去哪里处理；没有预算时总览里看得到', async () => {
+  const { shot, scene, character, look, work, episode } = await newDialogue();
+  const dress = await me.newLook(character.id, '礼服');
+  const roof = await me.newLocation(work.id, '天台');
+  await patch(`/api/looks/${look.id}`, { description: '米色毛衣' });
+  const { notes, links } = await me.preview(shot);
+  expect(links).toEqual([{ text: notes[0], kind: 'look', id: look.id }]);
+  expect(notes[0]).toContain('仍用第 1 版定稿，重新定稿后才会提示可能过期');
+  await patchScene(scene.id, { locationId: roof.id });
+  await edit(shot, { cast: [{ characterId: character.id, lookId: dress.id }, shot.cast[1]] });
+  expect((await me.preview(shot)).links).toEqual([
+    { text: '造型“阿栀·礼服”还没有定稿', kind: 'look', id: dress.id },
+    { text: '地点“天台”还没有定稿', kind: 'location', id: roof.id },
+  ]);
+  expect((await progressOf(episode.id)).budgetLimitCents).toBe(100_000);
+  await patch(`/api/works/${work.id}`, { budgetLimitCents: null });
+  expect((await progressOf(episode.id)).budgetLimitCents).toBeNull();
+});
+
+test('段里加进来的镜头，确认之后内容又改了，也会重新提示', async () => {
+  const { scene, shot } = await me.newReadyShot();
+  const jobId = await generate(shot);
+  const second = await me.saveShot(await me.newShot(scene.id), { action: '灯灭了' });
+  await studio.db
+    .updateTable('shots')
+    .set({ segment_id: shot.segment.id })
+    .where('id', '=', second.id)
+    .execute();
+  await accept(jobId, await candidateOf(shot, jobId));
+  expect((await candidateOf(shot, jobId)).expired).toBe(false);
+  await edit(second, { action: '灯亮了' });
+  expect(await candidateOf(shot, jobId)).toMatchObject({
+    expired: true,
+    since: { changes: [{ what: '镜头 2 的内容改了', before: '灯灭了', after: '灯亮了' }] },
+  });
 });

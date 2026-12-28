@@ -2,6 +2,7 @@ import type { Database } from '@green-fruit/db';
 import {
   type ComparedSegment,
   compareSegments,
+  type DetectedChange,
   type Origin,
   type SegmentSnapshot,
   type SpeechInput,
@@ -28,7 +29,13 @@ export async function readCandidates(
   db: Kysely<Database>,
   segmentId: string,
   content: SegmentContent,
-): Promise<{ candidates: Candidate[]; selection: Selection | null }> {
+): Promise<{
+  candidates: Candidate[];
+  selection: Selection | null;
+  /** 每个候选的改动，包括不给人看的部分，确认时存下来。 */
+  detected: Map<string, DetectedChange[]>;
+}> {
+  const detected = new Map<string, DetectedChange[]>();
   const rows = await db
     .selectFrom('jobs')
     .innerJoin('job_files as file', (join) =>
@@ -52,7 +59,7 @@ export async function readCandidates(
     .orderBy('jobs.id', 'desc')
     .execute();
   const selection = (await readSelections(db, 'segment_id', [segmentId])).get(segmentId) ?? null;
-  if (rows.length === 0) return { candidates: [], selection };
+  if (rows.length === 0) return { candidates: [], selection, detected };
 
   const inputs = new Map(rows.map((row) => [row.id, row.input as VideoInput]));
   const snapshots = [...inputs.values()].map((input) => input.snapshot);
@@ -85,6 +92,8 @@ export async function readCandidates(
         ),
       ),
     };
+    const changes = compareSegments(before, now);
+    detected.set(row.id, changes);
     return {
       jobId: row.id,
       result: {
@@ -99,10 +108,10 @@ export async function readCandidates(
       approvals: describeApprovals(before),
       content: describeContent(then),
       prompt: request.prompt,
-      ...toFreshness(compareSegments(before, now), acceptances.get(row.id)),
+      ...toFreshness(changes, acceptances.get(row.id)),
     };
   });
-  return { candidates, selection };
+  return { candidates, selection, detected };
 }
 
 /** 定稿不能删除，所以正常不会用到。 */

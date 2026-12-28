@@ -111,6 +111,12 @@ function ReferenceEditor({
         </p>
       )}
       <RefreshProblem problem={refreshProblem} refresh={refresh} />
+      {latest.status === 'changed' && (
+        <p className="notice warning">
+          有改动，还没有重新定稿。镜头仍用原来的定稿（第 {latest.approved[0]?.number}{' '}
+          版），重新定稿后，用到它的镜头才会提示可能过期。
+        </p>
+      )}
 
       <form
         className="card wide block"
@@ -226,9 +232,7 @@ function Approval({
       {status === 'none' && <p>还没有定稿，镜头还不能使用。</p>}
       {status === 'approved' && <p>当前内容就是第 {current?.number} 版定稿。</p>}
       {status === 'changed' && (
-        <p className="notice warning">
-          有改动，还没有重新定稿。镜头用的仍然是第 {current?.number} 版定稿。
-        </p>
+        <p>有改动，还没有重新定稿。镜头用的仍然是第 {current?.number} 版定稿。</p>
       )}
       {status !== 'approved' && (
         <>

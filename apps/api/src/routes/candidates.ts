@@ -1,4 +1,5 @@
 import type { Database } from '@green-fruit/db';
+import type { DetectedChange } from '@green-fruit/models';
 import {
   acceptanceInputSchema,
   type EpisodeProgress,
@@ -12,11 +13,10 @@ import { readCandidates } from '../candidates.ts';
 import { findShot } from '../episodes.ts';
 import { ApiError } from '../errors.ts';
 import { readEpisodeProgress } from '../progress.ts';
-import { quoteSpeech } from '../quotes.ts';
 import { readSegment } from '../segments.ts';
 import { idParamsSchema } from './settings.ts';
 
-/** 候选的选用，以及“改动不影响，继续用”。都不删除候选，也不会重新生成。 */
+/** 候选的选用，以及“没影响，继续用”。都不删除候选，也不会重新生成。 */
 export function candidateRoutes(app: FastifyInstance, { db }: { db: Kysely<Database> }) {
   for (const { url, table, column, kind, label } of [
     {
@@ -89,7 +89,7 @@ export function candidateRoutes(app: FastifyInstance, { db }: { db: Kysely<Datab
     const { fingerprint } = acceptanceInputSchema.parse(request.body);
     const job = await db
       .selectFrom('jobs')
-      .select(['work_id', 'segment_id', 'shot_id', 'kind', 'status'])
+      .select(['work_id', 'segment_id', 'shot_id', 'line_id', 'kind', 'status'])
       .where('id', '=', id)
       .executeTakeFirst();
     if (job?.status !== 'succeeded') throw new ApiError(404, 'not_found', '没有这个候选');
@@ -99,13 +99,14 @@ export function candidateRoutes(app: FastifyInstance, { db }: { db: Kysely<Datab
       throw new ApiError(409, 'version_conflict', '内容刚又改过，没有确认。请看过最新的改动再决定');
     }
     // 没有改动时不用确认。
-    if (latest.changes.length > 0) {
+    if (latest.detected.length > 0) {
       await db
         .insertInto('accepted_changes')
         .values({
           work_id: job.work_id,
           job_id: id,
           fingerprint,
+          changes: JSON.stringify(latest.detected),
           accepted_by: currentUser(request).id,
         })
         .onConflict((conflict) => conflict.constraint('accepted_changes_unique').doNothing())
@@ -122,15 +123,23 @@ export function candidateRoutes(app: FastifyInstance, { db }: { db: Kysely<Datab
 async function readFreshness(
   db: Kysely<Database>,
   jobId: string,
-  job: { kind: string; segment_id: string | null; shot_id: string | null },
-): Promise<Freshness | undefined> {
-  if (job.kind === 'video') {
-    if (!job.segment_id) return undefined;
+  job: { segment_id: string | null; shot_id: string | null; line_id: string | null },
+): Promise<(Freshness & { detected: DetectedChange[] }) | undefined> {
+  if (job.segment_id) {
     const content = await readSegment(db, job.segment_id);
-    const { candidates } = await readCandidates(db, job.segment_id, content);
-    return candidates.find((one) => one.jobId === jobId);
+    const { candidates, detected } = await readCandidates(db, job.segment_id, content);
+    return withDetected(candidates, detected);
   }
-  if (!job.shot_id) return undefined;
-  const lines = await quoteSpeech(db, await findShot(db, job.shot_id));
-  return lines.flatMap(({ takes }) => takes).find((one) => one.jobId === jobId);
+  if (!job.shot_id || !job.line_id) return undefined;
+  const { segment } = await findShot(db, job.shot_id);
+  const line = (await readSegment(db, segment.id)).takes.get(job.line_id);
+  return line && withDetected(line.takes, line.detected);
+
+  function withDetected(
+    list: (Freshness & { jobId: string })[],
+    detected: Map<string, DetectedChange[]>,
+  ) {
+    const found = list.find((one) => one.jobId === jobId);
+    return found && { ...found, detected: detected.get(jobId) ?? [] };
+  }
 }

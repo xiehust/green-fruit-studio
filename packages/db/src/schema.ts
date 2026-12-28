@@ -286,6 +286,7 @@ export interface AcceptedChangesTable {
   work_id: Fixed<string>;
   job_id: Fixed<string>;
   fingerprint: Fixed<string>;
+  changes: ColumnType<unknown, string, never>;
   accepted_by: Fixed<string>;
   created_at: CreatedAt;
 }

@@ -21,6 +21,7 @@ import { type FormEvent, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { ApprovalBadge } from '../ApprovalBadge.tsx';
 import { api } from '../api.ts';
+import { BudgetMissing } from '../BudgetSummary.tsx';
 import { CreateProblems } from '../CreateProblems.tsx';
 import { LoadedView } from '../LoadedView.tsx';
 import { describeSpending, formatYuan } from '../money.ts';
@@ -96,6 +97,7 @@ function EpisodeEditor({
       </p>
       <h1>{episodeLabel(latest.order, editor.saved.title)}</h1>
       <RefreshProblem problem={problem || progress.problem} refresh={refresh} />
+      {progress.latest?.budgetLimitCents === null && <BudgetMissing workId={latest.work.id} />}
       {progress.latest && progress.latest.shots.length > 0 && (
         <ProgressSummary progress={progress.latest} />
       )}
@@ -188,12 +190,12 @@ const STAGE_TONES: Record<ShotStage, string> = {
 
 function StageCell({ progress }: { progress: ShotProgress | undefined }) {
   if (!progress) return <span className="muted">…</span>;
-  const { stage, reasons, active, attention } = progress;
+  const { shotId, stage, reasons, active, attentionJobId } = progress;
   return (
     <>
       <span className={`badge ${STAGE_TONES[stage]}`}>{SHOT_STAGE_LABELS[stage]}</span>
       {active && <span className="muted">正在生成</span>}
-      {attention && <span className="warning-text">有任务等你处理</span>}
+      {attentionJobId && <Link to={`/shots/${shotId}#job-${attentionJobId}`}>有任务等你处理</Link>}
       {reasons.map((reason) => (
         <span key={reason} className="muted reason">
           {reason}

@@ -64,7 +64,9 @@ async function main() {
       });
     // 先检查，再做任何改动。
     if (await db.selectFrom('works').select('id').limit(1).executeTakeFirst()) {
-      throw new Error('数据库里已经有作品，为了不混在一起，没有写入任何内容。请换一个空的数据库');
+      throw new Error(
+        '数据库里已经有作品，为了不混在一起，没有写入任何内容。\n如果是上次建到一半中断了，或者想重新开始，请照 README 的“想清空重来时”做，再执行一次',
+      );
     }
     const exists = users.some((user) => user.username === username.data);
     if (!exists && users.length > 0) {

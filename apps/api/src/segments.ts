@@ -6,7 +6,7 @@ import {
   type Origin,
   type SegmentSnapshot,
 } from '@green-fruit/models';
-import type { Reference, Segment, Shot } from '@green-fruit/shared';
+import type { ProblemLink, Reference, Segment, Shot } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
 import { readConsistently } from './consistent-read.ts';
 import { findShot } from './episodes.ts';
@@ -44,6 +44,7 @@ export interface SegmentContent {
   /** 还缺能用的配音。和 problems 分开，因为镜头本身已经填完了。 */
   speechProblems: string[];
   notes: string[];
+  links: ProblemLink[];
 }
 
 export const readSegment = (db: Kysely<Database>, segmentId: string) =>
@@ -77,18 +78,27 @@ export async function readSegmentIn(
 
   const problems: string[] = [];
   const notes: string[] = [];
+  const links: ProblemLink[] = [];
   /** 当前定稿。没有时记下问题，返回空的一份。 */
   const approvedOf = (reference: Reference, label: string): ApprovedSnapshot => {
     const current = reference.approved[0];
+    const { id: referenceId, kind } = reference;
+    const add = (list: string[], text: string) => {
+      list.push(text);
+      links.push({ text, kind, id: referenceId });
+    };
     if (!current) {
-      problems.push(`${label}还没有定稿`);
+      add(problems, `${label}还没有定稿`);
       return { approvedId: '', name: reference.name, description: '', images: [] };
     }
     if (reference.disabledAt || reference.character?.disabledAt) {
-      notes.push(`${label}已停用。这个镜头仍然可以用它，用的是第 ${current.number} 版定稿`);
+      add(notes, `${label}已停用。这个镜头仍然可以用它，用的是第 ${current.number} 版定稿`);
     }
     if (reference.status === 'changed') {
-      notes.push(`${label}有改动，还没有重新定稿，用的是第 ${current.number} 版定稿`);
+      add(
+        notes,
+        `${label}有改动，还没有重新定稿。这个镜头仍用第 ${current.number} 版定稿，重新定稿后才会提示可能过期`,
+      );
     }
     const { id, name, description, images } = current;
     return { approvedId: id, name, description, images };
@@ -167,15 +177,22 @@ export async function readSegmentIn(
   };
   const speechProblems = shots.flatMap(({ number, lines: own }) => {
     const waiting = own.filter((line) => !usable(line.id));
-    const expired = waiting.filter((line) => takes.get(line.id)?.current).length;
-    const missing = waiting.length - expired;
+    const made = waiting.filter((line) => takes.get(line.id)?.current);
+    // 选用的过期了，但已经有新的：重做没有用，要换上新的。
+    const remade = made.filter((line) => takes.get(line.id)?.takes.some((take) => !take.expired));
+    const expired = made.length - remade.length;
+    const missing = waiting.length - made.length;
     return [
       ...(missing > 0 ? [`镜头 ${number} 有 ${missing} 句台词还没有配音`] : []),
       ...(expired > 0
-        ? [`镜头 ${number} 有 ${expired} 句台词的配音可能过期，请重做、换一个候选，或确认继续用`]
+        ? [`镜头 ${number} 有 ${expired} 句台词的配音可能过期，请在“配音”里确认继续用，或者重做`]
+        : []),
+      ...(remade.length > 0
+        ? [`镜头 ${number} 有 ${remade.length} 句台词已经有新的配音，请在“配音”里选用它`]
         : []),
     ];
   });
+  for (const text of speechProblems) links.push({ text, kind: 'speech', id: null });
 
   return {
     workId: source.work_id,
@@ -183,6 +200,7 @@ export async function readSegmentIn(
     problems,
     speechProblems,
     notes,
+    links,
     ready: problems.length === 0,
     location: originOf(place),
     looks: origins,

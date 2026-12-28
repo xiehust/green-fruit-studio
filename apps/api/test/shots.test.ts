@@ -443,8 +443,8 @@ test('提示词只用定稿的内容，不用定稿之后的改动，并说明�
   expect(imagesOf(request)).toEqual(imagesOf(before.request));
   expect(request?.prompt).toBe(before.request?.prompt);
   expect(notes).toEqual([
-    '造型“小栀·校服”有改动，还没有重新定稿，用的是第 1 版定稿',
-    '地点“旧站台”有改动，还没有重新定稿，用的是第 1 版定稿',
+    '造型“小栀·校服”有改动，还没有重新定稿。这个镜头仍用第 1 版定稿，重新定稿后才会提示可能过期',
+    '地点“旧站台”有改动，还没有重新定稿。这个镜头仍用第 1 版定稿，重新定稿后才会提示可能过期',
   ]);
   // 镜头里写的旧称呼和新称呼都不会漏进提示词。
   const both = await me.saveShot(shot, { action: '阿栀抬起头，小栀笑了' });

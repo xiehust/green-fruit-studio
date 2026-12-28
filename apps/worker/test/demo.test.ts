@@ -56,7 +56,7 @@ test('在空的数据库里建好两部示例作品，各个镜头停在不同�
   const progressOf = async (work: Work | undefined) => {
     const { episodes } = await read<WorkEpisodes>(`/api/works/${work?.id}/episodes`);
     const { shots } = await read<EpisodeProgress>(`/api/episodes/${episodes[0]?.id}/progress`);
-    return shots.map((shot) => [shot.stage, shot.attention]);
+    return shots.map((shot) => [shot.stage, shot.attentionJobId !== null]);
   };
   expect(await progressOf(works[0])).toEqual([
     ['selected', false],

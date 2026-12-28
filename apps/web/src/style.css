@@ -578,3 +578,21 @@ fieldset.line {
   display: block;
   font-size: 13px;
 }
+
+.steps {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+}
+
+.steps li > * {
+  margin-right: 10px;
+}
+
+.job.wanted {
+  border: 2px solid var(--accent);
+}
+
+.notice details + .actions {
+  margin-top: 10px;
+}

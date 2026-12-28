@@ -1,8 +1,10 @@
 export {
   type ComparedSegment,
+  changesSince,
   compareSegments,
   type DetectedChange,
   type Origin,
+  toContentChange,
 } from './changes.ts';
 export {
   SPEECH_MODEL,

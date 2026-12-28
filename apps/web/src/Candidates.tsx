@@ -1,7 +1,9 @@
 import type { Candidate, Selection } from '@green-fruit/shared';
 import { FreshnessNotice } from './FreshnessNotice.tsx';
+import { JumpButton } from './JumpButton.tsx';
 import { MediaPlayer } from './MediaPlayer.tsx';
 import { formatPrice } from './money.ts';
+import { candidateName } from './NextSteps.tsx';
 import { describeSelection, SelectButton } from './SelectButton.tsx';
 
 /** 一个镜头的全部视频候选，并排比较，选用其中一个。 */
@@ -9,15 +11,18 @@ export function Candidates({
   candidates,
   selection,
   segmentId,
+  expired,
   onChanged,
 }: {
   candidates: Candidate[];
   selection: Selection | null;
+  /** 需要处理的过期候选，“下一步”里说明怎么做。 */
+  expired: Candidate | undefined;
   segmentId: string;
   onChanged: () => Promise<void>;
 }) {
   return (
-    <section className="card wide block" aria-label="候选">
+    <section id="candidates" tabIndex={-1} className="card wide block" aria-label="候选">
       <h2>候选（{candidates.length}）</h2>
       {candidates.length === 0 ? (
         <p className="muted">还没有候选。每次成功生成的视频都是一个候选。</p>
@@ -29,12 +34,12 @@ export function Candidates({
               : '比较之后选用一个。没有选用的也会一直保留。'}
           </p>
           <div className={`candidates ${candidates[0]?.aspectRatio === '16:9' ? 'landscape' : ''}`}>
-            {candidates.map((candidate, index) => (
+            {candidates.map((candidate) => (
               <CandidateCard
                 key={candidate.jobId}
                 candidate={candidate}
-                // 先生成的是候选 1，之后再生成也不会变。
-                name={`候选 ${candidates.length - index}`}
+                name={candidateName(candidates, candidate)}
+                isCurrent={candidate === expired}
                 selection={selection}
                 segmentId={segmentId}
                 onChanged={onChanged}
@@ -50,12 +55,15 @@ export function Candidates({
 function CandidateCard({
   candidate,
   name,
+  isCurrent,
   selection,
   segmentId,
   onChanged,
 }: {
   candidate: Candidate;
   name: string;
+  /** 就是“下一步”里说的那个。 */
+  isCurrent: boolean;
   selection: Selection | null;
   segmentId: string;
   onChanged: () => Promise<void>;
@@ -63,7 +71,12 @@ function CandidateCard({
   const { jobId, result, createdAt, costCents, simulated, approvals, content, prompt } = candidate;
   const selected = selection?.jobId === jobId;
   return (
-    <article className={`candidate ${selected ? 'selected' : ''}`} aria-label={name}>
+    <article
+      id={`candidate-${jobId}`}
+      tabIndex={-1}
+      className={`candidate ${selected ? 'selected' : ''}`}
+      aria-label={name}
+    >
       <header className="actions">
         <strong>{name}</strong>
         {selected && <span className="badge approved">已选用</span>}
@@ -81,7 +94,13 @@ function CandidateCard({
           </>
         )}
       </p>
-      <FreshnessNotice jobId={jobId} freshness={candidate} onChanged={onChanged} />
+      <FreshnessNotice jobId={jobId} freshness={candidate} onChanged={onChanged}>
+        {isCurrent ? (
+          <JumpButton to="next">有影响，重做</JumpButton>
+        ) : (
+          <span className="muted">有影响的话不用管它，用没过期的候选</span>
+        )}
+      </FreshnessNotice>
       <div className="actions small">
         <SelectButton
           url={`/api/segments/${segmentId}/selection`}

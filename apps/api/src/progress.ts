@@ -2,8 +2,10 @@ import type { Database } from '@green-fruit/db';
 import { readSpendingOfShots } from '@green-fruit/jobs';
 import {
   ACTIVE_STATUSES,
+  ATTENTION_STATUSES,
   type Candidate,
   type EpisodeProgress,
+  type JobStatus,
   type Selection,
   type ShotProgress,
   type ShotStage,
@@ -31,6 +33,12 @@ export async function readEpisodeProgress(
     shots.map((shot) => ({ id: shot.id, segmentId: shot.segment_id })),
   );
   const unfinished = await readUnfinished(db, shots);
+  const work = await db
+    .selectFrom('episodes')
+    .innerJoin('works', 'works.id', 'episodes.work_id')
+    .select('works.budget_limit_cents')
+    .where('episodes.id', '=', episodeId)
+    .executeTakeFirst();
 
   // 同一段里的镜头一起生成，进展也相同，每段只算一次。
   const segments = [...new Set(shots.map((shot) => shot.segment_id))];
@@ -44,15 +52,17 @@ export async function readEpisodeProgress(
   );
   return {
     spending,
+    budgetLimitCents: work?.budget_limit_cents ?? null,
     shots: shots.map((shot): ShotProgress => {
-      const statuses = unfinished
-        .filter((job) => job.shot_id === shot.id || job.segment_id === shot.segment_id)
-        .map((job) => job.status);
+      const jobs = unfinished.filter(
+        (job) => job.shot_id === shot.id || job.segment_id === shot.segment_id,
+      );
+      const isActive = ({ status }: { status: JobStatus }) => ACTIVE_STATUSES.includes(status);
       return {
         shotId: shot.id,
         ...(stages.get(shot.segment_id) as Pick<ShotProgress, 'stage' | 'reasons'>),
-        active: statuses.some((status) => ACTIVE_STATUSES.includes(status)),
-        attention: statuses.some((status) => !ACTIVE_STATUSES.includes(status)),
+        active: jobs.some(isActive),
+        attentionJobId: jobs.find((job) => !isActive(job))?.id ?? null,
       };
     }),
   };
@@ -80,8 +90,8 @@ async function readUnfinished(db: Kysely<Database>, shots: { id: string; segment
   if (shots.length === 0) return [];
   return db
     .selectFrom('jobs')
-    .select(['shot_id', 'segment_id', 'status'])
-    .where('status', 'in', [...ACTIVE_STATUSES, 'unknown', 'download_failed'])
+    .select(['id', 'shot_id', 'segment_id', 'status'])
+    .where('status', 'in', [...ACTIVE_STATUSES, ...ATTENTION_STATUSES])
     .where((eb) =>
       eb.or([
         eb(
@@ -96,5 +106,6 @@ async function readUnfinished(db: Kysely<Database>, shots: { id: string; segment
         ),
       ]),
     )
+    .orderBy('created_at')
     .execute();
 }

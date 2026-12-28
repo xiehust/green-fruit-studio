@@ -38,6 +38,11 @@ export interface ComparedSegment {
 export interface DetectedChange extends ContentChange {
   key: string;
   value: string;
+  /**
+   * 属于哪一处改动（它的 key）。例如换上的地点现在是什么样子：平时不用单独说，但人确认的时候看的就是它，
+   * 所以要算进确认的内容。确认之后它又变了，才单独说明。
+   */
+  within?: string;
 }
 
 /**
@@ -71,11 +76,16 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
     if (values[0] === values[1]) return;
     changes.push({ key, value: values[1], what, before: values[0], after: values[1] });
   };
+  /** 一处改动里，确认时看到的具体内容。 */
+  const within = (parent: string, key: string, what: string, value: unknown, after: string) =>
+    changes.push({ key, within: parent, value: JSON.stringify(value), what, before: '', after });
   const [a, b] = [before.segment, after.segment];
   const nameOf = (id: string) =>
     [...b.characters, ...a.characters].find((one) => one.characterId === id)?.name ??
     b.names.find((one) => one.characterId === id && one.current && !one.alias)?.name ??
     '';
+
+  const spoken = ({ characterId, text: words }: LineSnapshot) => `${nameOf(characterId)}：${words}`;
 
   plain('style', '作品的画风类型改了', [
     STYLE_TYPE_LABELS[a.style.type],
@@ -102,11 +112,21 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
 
   function comparePlaces() {
     if (before.location.ownerId !== after.location.ownerId) {
-      plain('location', '地点换了', [a.location.name, b.location.name]);
+      changes.push({
+        key: 'location',
+        value: after.location.ownerId,
+        what: '地点换了',
+        before: a.location.name,
+        after: another(a.location.name, b.location.name, '地点'),
+      });
+      const { name, description } = b.location;
+      const hidden = now.segment.location.description;
+      within('location', 'location.description', `“${name}”的描述改了`, hidden, description);
+      withinImages('location', `“${name}”的参考图换了`, b.location);
       return;
     }
     compareApproved(
-      'location',
+      'location.approved',
       `地点“${b.location.name}”`,
       after.location,
       [a.location, b.location],
@@ -128,8 +148,9 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
           value: today.ownerId,
           what: `${name}换了造型`,
           before: look.name,
-          after: current.look.name,
+          after: another(look.name, current.look.name, '造型'),
         });
+        describeLook(key, characterId);
         continue;
       }
       const textsOf = (one: CharacterSnapshot | undefined) => ({
@@ -139,13 +160,66 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
       const hiddenOf = (side: SegmentSnapshot) =>
         textsOf(side.characters.find((one) => one.characterId === characterId));
       compareApproved(
-        `look:${characterId}`,
+        `look:${characterId}.approved`,
         `${name}的造型“${current.look.name}”`,
         today,
         [look, current.look],
         [textsOf({ characterId, name, look }), textsOf(current)],
         [hiddenOf(old.segment), hiddenOf(now.segment)],
       );
+    }
+  }
+
+  /** 名称相同，但不是同一个。 */
+  function another(old: string, name: string, kind: string): string {
+    return old === name ? `${name}（同名的另一个${kind}）` : name;
+  }
+
+  function withinImages(parent: string, what: string, { images }: ApprovedSnapshot) {
+    const sent = images.flatMap(({ id }) => (after.imageIds.has(id) ? id : [])).sort();
+    changes.push({
+      key: `${parent}.images`,
+      within: parent,
+      value: sent.join(),
+      what,
+      before: '',
+      after: '',
+      afterImages: sent,
+    });
+  }
+
+  /** 一个人现在的造型是什么样子。 */
+  function describeLook(parent: string, characterId: string) {
+    const look = b.characters.find((one) => one.characterId === characterId)?.look;
+    const hidden = now.segment.characters.find((one) => one.characterId === characterId)?.look;
+    if (!look) return;
+    const name = nameOf(characterId);
+    within(
+      parent,
+      `${parent}.appearance`,
+      `${name}的关键外貌改了`,
+      hidden?.appearance,
+      look.appearance,
+    );
+    within(
+      parent,
+      `${parent}.description`,
+      `${name}的造型描述改了`,
+      hidden?.description,
+      look.description,
+    );
+    withinImages(parent, `${name}的参考图换了`, look);
+  }
+
+  /** 原来没有画面的人，现在穿哪个造型、是什么样子。原来就有的，造型的改动已经单独比较过。 */
+  function describeNewcomers(parent: string, cast: string[]) {
+    for (const characterId of [...cast].sort()) {
+      if (a.characters.some((one) => one.characterId === characterId && one.look)) continue;
+      const look = b.characters.find((one) => one.characterId === characterId)?.look;
+      const key = `${parent}.look:${characterId}`;
+      const { ownerId = '' } = after.looks.get(characterId) ?? {};
+      within(parent, key, `${nameOf(characterId)}的造型换了`, ownerId, look?.name ?? '');
+      describeLook(key, characterId);
     }
   }
 
@@ -173,7 +247,10 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
       fields.map((field) => `${field}：${texts[field] || '（空）'}`).join('\n');
     changes.push({
       key,
-      value: JSON.stringify([fields.map((field) => hiddenAfter[field]), newSent]),
+      value: JSON.stringify([
+        fields.map((field) => [field, hiddenAfter[field]]),
+        imagesChanged ? newSent : null,
+      ]),
       what: `${label}重新定稿到第 ${number} 版`,
       before: show(rawBefore),
       after: show(rawAfter),
@@ -198,6 +275,14 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
         before: numbers(a.shots),
         after: numbers(b.shots),
       });
+      for (const [index, shot] of b.shots.entries()) {
+        if (oldIds.includes(shot.id)) continue;
+        const hidden = now.segment.shots[index];
+        const content = { ...hidden, number: undefined, cast: [...shot.cast].sort() };
+        const what = `镜头 ${shot.number} 的内容改了`;
+        within('shots', `shots.${shot.id}`, what, content, describeShot(shot));
+        describeNewcomers(`shots.${shot.id}`, shot.cast);
+      }
     }
     const several = a.shots.length > 1 || b.shots.length > 1;
     for (const shot of a.shots) {
@@ -210,6 +295,10 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
       if (!current || !hidden[0] || !hidden[1]) continue;
       compareShot(shot, current, [hidden[0], hidden[1]], several ? `镜头 ${shot.number} 的` : '');
     }
+  }
+
+  function describeShot(shot: ShotSnapshot): string {
+    return [shot.action, ...shot.lines.map(spoken)].filter(Boolean).join('\n');
   }
 
   function compareShot(
@@ -248,6 +337,8 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
         before: castOf(shot.cast),
         after: castOf(current.cast),
       });
+      const added = current.cast.filter((id) => !shot.cast.includes(id));
+      describeNewcomers(`${key}.cast`, added);
     }
     compareLines(shot.lines, current.lines, hidden, prefix, key);
   }
@@ -259,21 +350,42 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
     prefix: string,
     shotKey: string,
   ) {
-    const spoken = ({ characterId, text: words }: LineSnapshot) =>
-      `${nameOf(characterId)}：${words}`;
+    const toneOf = (side: ShotSnapshot, lineId: string) =>
+      side.lines.find(({ id }) => id === lineId)?.tone ?? '';
+    // 删掉之后又原样加回来的，算新的一句，但要说明内容相同，不然看不懂。
+    const removed = lines.filter((line) => !current.some(({ id }) => id === line.id));
+    const again = new Map<string, LineSnapshot>();
+    for (const next of current) {
+      if (lines.some(({ id }) => id === next.id)) continue;
+      const contentOf = (line: LineSnapshot, side: ShotSnapshot) =>
+        JSON.stringify([line.characterId, line.text, toneOf(side, line.id), line.offscreen]);
+      const twin = removed.find(
+        (line) =>
+          ![...again.values()].includes(line) &&
+          contentOf(line, hidden[0]) === contentOf(next, hidden[1]),
+      );
+      if (twin) again.set(next.id, twin);
+    }
     for (const line of lines) {
       const next = current.find(({ id }) => id === line.id);
       const key = `line:${line.id}`;
       if (!next) {
+        if ([...again.values()].includes(line)) continue;
         plain(key, `${prefix}台词少了一句`, [spoken(line), '（已删除）']);
         continue;
       }
-      const tones = hidden.map((side) => side.lines.find(({ id }) => id === line.id)?.tone ?? '');
+      const tones = hidden.map((side) => toneOf(side, line.id));
       plain(`${key}.text`, `${prefix}台词改了`, [line.text, next.text]);
-      plain(`${key}.speaker`, `${prefix}台词换了人说`, [
-        nameOf(line.characterId),
-        nameOf(next.characterId),
-      ]);
+      if (line.characterId !== next.characterId) {
+        changes.push({
+          key: `${key}.speaker`,
+          // 不用称呼：以后改了称呼，不算又换了人。
+          value: next.characterId,
+          what: `${prefix}台词换了人说`,
+          before: nameOf(line.characterId),
+          after: nameOf(next.characterId),
+        });
+      }
       text(
         `${key}.tone`,
         `${prefix}台词的语气`,
@@ -288,7 +400,27 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
     }
     for (const line of current) {
       if (lines.some(({ id }) => id === line.id)) continue;
-      plain(`line:${line.id}`, `${prefix}台词多了一句`, ['（没有这一句）', spoken(line)]);
+      const key = `line:${line.id}`;
+      const twin = again.get(line.id);
+      const note = `（算新的一句${line.speech ? '' : '，还没有配音'}）`;
+      changes.push({
+        key,
+        value: '',
+        what: twin ? `${prefix}台词删掉后又重新加了一句，内容相同` : `${prefix}台词多了一句`,
+        before: twin ? spoken(twin) : '（没有这一句）',
+        after: twin ? `${spoken(line)}${note}` : spoken(line),
+      });
+      const it = `${prefix}“${line.text}”`;
+      within(key, `${key}.content`, `${it}改了`, [line.characterId, line.text], spoken(line));
+      within(key, `${key}.tone`, `${it}的语气改了`, toneOf(hidden[1], line.id), line.tone);
+      within(
+        key,
+        `${key}.offscreen`,
+        `${it}的画外音设置改了`,
+        line.offscreen,
+        line.offscreen ? '画外音' : '画面里说',
+      );
+      withinSpeech(`${key}.content`, key, line, it);
     }
     const common = (from: LineSnapshot[], other: LineSnapshot[]) =>
       from.filter(({ id }) => other.some((one) => one.id === id));
@@ -309,20 +441,47 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
     }
   }
 
+  /** 一句台词现在用哪次配音，是什么音色。 */
+  function withinSpeech(parent: string, lineKey: string, line: LineSnapshot, it: string) {
+    const voice = after.voices.get(line.id) || '没有选音色';
+    within(
+      parent,
+      `${lineKey}.speech`,
+      `${it}的配音换了`,
+      [voice, line.speech?.jobId ?? ''],
+      `${voice}，${line.speech ? `${seconds(line.durationMs)} 秒` : '还没有能用的配音'}`,
+    );
+  }
+
   function compareSpeech(line: LineSnapshot, next: LineSnapshot, prefix: string) {
-    if (line.speech?.jobId === next.speech?.jobId) return;
     // 原文或说话人改了，配音自然要换，上面已经说明，不重复。
-    if (line.text !== next.text || line.characterId !== next.characterId) return;
-    const key = `line:${line.id}.speech`;
+    const [textChanged, speakerChanged] = [
+      line.text !== next.text,
+      line.characterId !== next.characterId,
+    ];
+    const lineKey = `line:${line.id}`;
+    if (textChanged || speakerChanged) {
+      withinSpeech(
+        `${lineKey}.${textChanged ? 'text' : 'speaker'}`,
+        lineKey,
+        next,
+        `${prefix}台词`,
+      );
+      return;
+    }
+    if (line.speech?.jobId === next.speech?.jobId) return;
+    const key = `${lineKey}.speech`;
     const voices = [before.voices.get(line.id) ?? '', after.voices.get(line.id) ?? ''] as const;
     if (voices[0] !== voices[1]) {
+      const voiceKey = `${lineKey}.voice`;
       changes.push({
-        key,
+        key: voiceKey,
         value: voices[1],
         what: `${nameOf(line.characterId)}的音色换了`,
         before: voices[0] || '没有选',
         after: voices[1] || '没有选',
       });
+      withinSpeech(voiceKey, lineKey, next, `${prefix}台词`);
       return;
     }
     const length = ({ durationMs }: LineSnapshot) => `${seconds(durationMs)} 秒`;
@@ -335,6 +494,52 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
     });
   }
 }
+
+/** 给人看的部分。 */
+export const toContentChange = ({ key, value, within, ...change }: DetectedChange): ContentChange =>
+  change;
+
+/** 上次确认不影响之后，又改了什么。before 是确认时的样子。 */
+export function changesSince(
+  accepted: readonly DetectedChange[],
+  now: readonly DetectedChange[],
+): ContentChange[] {
+  const [then, current] = [accepted, now].map(
+    (list) => new Map(list.map((change) => [change.key, change])),
+  ) as [Map<string, DetectedChange>, Map<string, DetectedChange>];
+  const differs = (key: string) => then.get(key)?.value !== current.get(key)?.value;
+  /** 它所属的那一处已经变了，会一起说明。 */
+  const covered = ({ within }: DetectedChange): boolean => {
+    if (within === undefined) return false;
+    const parent = current.get(within) ?? then.get(within);
+    return differs(within) || (parent !== undefined && covered(parent));
+  };
+  const again = now.flatMap((change): ContentChange[] => {
+    if (!differs(change.key) || covered(change)) return [];
+    const seen = then.get(change.key);
+    if (!seen) return [toContentChange(change)];
+    const { what, after } = change;
+    return [{ what, before: seen.after, after, ...swap(seen.afterImages, change.afterImages) }];
+  });
+  const undone = accepted.flatMap((change): ContentChange[] => {
+    if (current.has(change.key) || covered(change)) return [];
+    const { what, before, after, beforeImages, afterImages } = change;
+    return [
+      {
+        what: `${what}，后来又改回去了`,
+        before: after,
+        after: before,
+        ...swap(afterImages, beforeImages),
+      },
+    ];
+  });
+  return [...again, ...undone];
+}
+
+const swap = (beforeImages?: string[], afterImages?: string[]) =>
+  beforeImages || afterImages
+    ? { beforeImages: beforeImages ?? [], afterImages: afterImages ?? [] }
+    : {};
 
 const same = (one: readonly string[], other: readonly string[]) =>
   JSON.stringify(one) === JSON.stringify(other);

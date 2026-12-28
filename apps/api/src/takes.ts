@@ -14,6 +14,8 @@ export interface LineTakes {
   takes: Take[];
   selection: Selection | null;
   current: Take | null;
+  /** 每个候选的改动，包括不给人看的部分，确认时存下来。 */
+  detected: Map<string, DetectedChange[]>;
 }
 
 /**
@@ -57,10 +59,13 @@ export async function readLineTakes(
 
   return new Map(
     lines.map((line) => {
+      const detected = new Map<string, DetectedChange[]>();
       const takes = rows
         .filter((row) => row.line_id === line.id)
         .map((row): Take => {
           const input = row.input as SpeechInput;
+          const changes = changesOfTake(input, line);
+          detected.set(row.id, changes);
           return {
             jobId: row.id,
             result: {
@@ -73,14 +78,14 @@ export async function readLineTakes(
             createdAt: row.created_at.toISOString(),
             text: input.text,
             voice: voiceName(input.voiceId),
-            ...toFreshness(changesOfTake(input, line), acceptances.get(row.id)),
+            ...toFreshness(changes, acceptances.get(row.id)),
           };
         });
       const selection = selections.get(line.id) ?? null;
       const current = selection
         ? takes.find((take) => take.jobId === selection.jobId)
         : (takes.find((take) => !take.expired) ?? takes[0]);
-      return [line.id, { takes, selection, current: current ?? null }];
+      return [line.id, { takes, selection, current: current ?? null, detected }];
     }),
   );
 }

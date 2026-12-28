@@ -65,6 +65,11 @@ function WorkEditor({ loaded }: { loaded: Work }) {
     <>
       <h1>{editor.saved.name}</h1>
       <WorkTabs workId={loaded.id} />
+      {editor.saved.budgetLimitCents === null && (
+        <p className="notice warning">
+          还没有设置预算上限。现在可以先写内容，但要设置之后才能生成配音和视频。请在下面的“预算上限”里填写。
+        </p>
+      )}
       <form
         className="card"
         onSubmit={(event) => {

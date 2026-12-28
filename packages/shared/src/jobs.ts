@@ -53,6 +53,9 @@ export const ACTIVE_STATUSES: readonly JobStatus[] = [
   'downloading',
 ];
 
+/** 停下来等人处理。 */
+export const ATTENTION_STATUSES: readonly JobStatus[] = ['unknown', 'download_failed'];
+
 /** 费用的状态：占用预算、按实际用量结算、已经释放。 */
 export const COST_STATES = ['reserved', 'settled', 'released'] as const;
 export type CostState = (typeof COST_STATES)[number];
@@ -224,6 +227,8 @@ export interface Freshness {
   changesFingerprint: string;
   /** 有人看过现在的这些改动，确认不影响。 */
   accepted: Decision | null;
+  /** 以前确认过不影响，之后又改了：上次是谁确认的，确认之后又改了什么。没有确认过时为 null。 */
+  since: (Decision & { changes: ContentChange[] }) | null;
   /** 有改动，还没有人确认。界面显示“可能过期”。 */
   expired: boolean;
 }
@@ -324,12 +329,14 @@ export interface ShotProgress {
   reasons: string[];
   /** 有任务正在进行。 */
   active: boolean;
-  /** 有任务等人处理：状态不明，或下载失败。 */
-  attention: boolean;
+  /** 等人处理的任务：状态不明，或下载失败。没有时为 null。 */
+  attentionJobId: string | null;
 }
 
 export interface EpisodeProgress {
   shots: ShotProgress[];
+  /** 作品的预算上限。没有设置时不能生成，要早点提醒。 */
+  budgetLimitCents: number | null;
   /** 这一集现有镜头的花费。 */
   spending: SpendingByMode;
 }

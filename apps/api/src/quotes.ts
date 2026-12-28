@@ -31,6 +31,7 @@ export function quoteVideo({
   problems,
   speechProblems,
   notes,
+  links,
 }: SegmentContent): VideoQuote {
   const { label: modelLabel, simulated } = VIDEO_MODEL;
   const [shot] = shots;
@@ -44,6 +45,7 @@ export function quoteVideo({
         modelLabel,
         problems,
         notes,
+        links,
         replacements: [],
         estimated: false,
         quote: null,
@@ -77,6 +79,7 @@ export function quoteVideo({
     preview: {
       ...prepared,
       problems: allProblems,
+      links,
       modelLabel,
       notes: [...notes, ...prepared.notes],
       estimated: snapshot.shots.some((one) => one.lines.some((line) => line.speech === null)),
