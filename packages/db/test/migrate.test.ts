@@ -18,6 +18,7 @@ test('同时执行和重复执行迁移都安全，已有数据保留', async ()
     '0003_episodes_and_shots',
     '0004_character_aliases',
     '0005_jobs',
+    '0006_selections',
   ]);
 
   await db

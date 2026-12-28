@@ -2,16 +2,19 @@ import { type Budget, spentCents } from '@green-fruit/shared';
 import { Link } from 'react-router';
 import { formatYuan, SIMULATED_NOTE } from './money.ts';
 
+/** 没有预算就不能生成。在作品、集和镜头里都提醒，不要做到最后才发现。 */
+export function BudgetMissing({ workId }: { workId: string }) {
+  return (
+    <p className="notice warning">
+      这部作品还没有设置预算上限，不能生成。<Link to={`/works/${workId}`}>去作品设置里填写</Link>
+    </p>
+  );
+}
+
 /** 预算用了多少、还剩多少。模拟和真实分开显示，互不占用。 */
 export function BudgetSummary({ budget, workId }: { budget: Budget; workId: string }) {
   const { limitCents, spending } = budget;
-  if (limitCents === null) {
-    return (
-      <p className="notice warning">
-        这部作品还没有设置预算上限，不能生成。<Link to={`/works/${workId}`}>去作品设置里填写</Link>
-      </p>
-    );
-  }
+  if (limitCents === null) return <BudgetMissing workId={workId} />;
   const { simulated, real } = spending;
   const rows = [
     { label: `花费（${SIMULATED_NOTE}）`, spent: simulated },

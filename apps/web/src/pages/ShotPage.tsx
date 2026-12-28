@@ -8,6 +8,7 @@ import {
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { api } from '../api.ts';
+import { JumpButton } from '../JumpButton.tsx';
 import { LoadedView } from '../LoadedView.tsx';
 import { SaveSection } from '../SaveSection.tsx';
 import {
@@ -20,7 +21,7 @@ import {
   toShotChanges,
   toShotForm,
 } from '../ShotFields.tsx';
-import { ShotProduction } from '../ShotProduction.tsx';
+import { type Reminder, ShotProduction } from '../ShotProduction.tsx';
 import { useLoad } from '../useLoad.ts';
 import { useVersionedForm } from '../useVersionedForm.ts';
 
@@ -47,6 +48,7 @@ function WithCharacters({ shot }: { shot: Shot }) {
 function ShotView({ shot, characters }: { shot: Shot; characters: Character[] }) {
   /** 每次保存后加 1，重新检查。 */
   const [saves, setSaves] = useState(0);
+  const [reminders, setReminders] = useState<Reminder[]>([]);
   const save = async <T,>(url: string, body: object): Promise<T> => {
     try {
       return await api<T>('PATCH', url, { body });
@@ -83,6 +85,11 @@ function ShotView({ shot, characters }: { shot: Shot; characters: Character[] })
       </div>
       <h1>镜头 {shot.number}</h1>
       <p className="muted">{shot.scene.label}</p>
+      {reminders.map(({ text, action, to }) => (
+        <p key={to} className="notice warning">
+          {text} <JumpButton to={to}>{action}</JumpButton>
+        </p>
+      ))}
       <ShotFields editor={editor} characters={characters} />
       <BlockingFields editor={blocking} crowded={editor.form.cast.length >= 2} />
       <ShotProduction
@@ -90,6 +97,7 @@ function ShotView({ shot, characters }: { shot: Shot; characters: Character[] })
         characters={characters}
         unsaved={editor.changed || blocking.changed}
         revision={saves}
+        onReminders={setReminders}
       />
     </>
   );

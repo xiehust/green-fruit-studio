@@ -1,8 +1,7 @@
-import { transitions } from '@green-fruit/jobs';
 import type { Job, Shot } from '@green-fruit/shared';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
-import { change, settingsClient } from './support.ts';
+import { change, completeJobs, settingsClient } from './support.ts';
 
 /** 只测提交、预算和取消，不启动后台进程，所以任务都停在排队中。 */
 let studio: Studio;
@@ -169,7 +168,7 @@ test('别的页面刚配好音，没刷新的页面不会再花一次钱', async
   const { shot } = await me.newReadyShot({ texts: ['好。'] });
   const { lines } = await me.shotJobs(shot.id);
   await me.speak(shot.id);
-  await completeSpeech(studio);
+  await completeJobs(studio);
   const stale = await me.send('POST', `/api/shots/${shot.id}/speech`, {
     body: {
       requestId: crypto.randomUUID(),
@@ -271,19 +270,3 @@ test('不能替别的镜头的台词提交配音', async () => {
   expect(response.statusCode).toBe(409);
   expect((await me.shotJobs(theirs.shot.id)).jobs).toEqual([]);
 });
-
-/** 让排队中的配音成功，不启动后台进程。 */
-async function completeSpeech({ db, media }: Studio) {
-  const jobs = await db.selectFrom('jobs').selectAll().where('status', '=', 'queued').execute();
-  for (const { id, kind } of jobs) {
-    if (kind !== 'speech') continue;
-    const mediaId = crypto.randomUUID();
-    const content = Buffer.from('假的声音');
-    await media.write(mediaId, content);
-    await transitions.startSubmitting(db, id);
-    await transitions.receiveResult(db, id, content, 1);
-    const sent = { id, status: 'downloading', provider_job_id: null } as const;
-    const info = { contentType: 'audio/wav', durationMs: 800, width: null, height: null } as const;
-    await transitions.saveResult(db, sent, { ...info, mediaId, byteSize: content.length });
-  }
-}

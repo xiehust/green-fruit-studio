@@ -28,11 +28,13 @@ import type { FastifyInstance } from 'fastify';
 import type { Kysely } from 'kysely';
 import { z } from 'zod';
 import { currentUser } from '../access.ts';
+import { readCandidates } from '../candidates.ts';
 import { readConsistently } from '../consistent-read.ts';
 import { violatesForeignKey, violatesUnique } from '../database-errors.ts';
 import { findShot } from '../episodes.ts';
 import { ApiError } from '../errors.ts';
 import { quoteSpeech, quoteVideo } from '../quotes.ts';
+import { readSegment, readSegmentIn } from '../segments.ts';
 import { sendMedia } from './media.ts';
 import { findWork, idParamsSchema } from './settings.ts';
 
@@ -88,14 +90,15 @@ export function jobRoutes(
     const { id } = idParamsSchema.parse(request.params);
     const { requestId, fingerprint, scenario } = videoSubmissionSchema.parse(request.body);
     if (!(await isSubmitted(db, requestId))) {
-      const { workId, preview, job } = await quoteVideo(db, id);
+      const content = await readSegment(db, id);
+      const { preview, job } = quoteVideo(content);
       if (!job) {
         throw new ApiError(409, 'not_ready', `现在不能生成：${preview.problems.join('；')}`);
       }
       if (preview.quote?.fingerprint !== fingerprint) throw quoteChanged();
       await submit(db, {
         requestId,
-        workId,
+        workId: content.workId,
         userId: currentUser(request).id,
         model: VIDEO_MODEL,
         jobs: [
@@ -271,7 +274,9 @@ const readShotJobs = (db: Kysely<Database>, shotId: string): Promise<ShotJobs> =
     const segmentId = shot.segment.id;
     const spending = await readSpendingByShot(snapshot, [{ id: shot.id, segmentId }]);
     const quotes = await quoteSpeech(snapshot, shot);
+    const content = await readSegmentIn(snapshot, segmentId);
     return {
+      ...(await readCandidates(snapshot, segmentId, content)),
       lines: quotes.map(({ job, ...line }) => line),
       jobs: await readJobs(snapshot, { shotId: shot.id, segmentId }),
       spending: spending.get(shot.id) as SpendingByMode,

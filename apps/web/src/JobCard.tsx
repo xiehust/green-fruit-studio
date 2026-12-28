@@ -9,8 +9,8 @@ import {
   receivedUrl,
   type VendorClue,
 } from '@green-fruit/shared';
-import { type FormEvent, useState } from 'react';
-import { Link } from 'react-router';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { Link, useLocation } from 'react-router';
 import { api } from './api.ts';
 import { LoadedView } from './LoadedView.tsx';
 import { MediaPlayer } from './MediaPlayer.tsx';
@@ -61,15 +61,27 @@ export function JobCard({
   job,
   workerRunning,
   showShot = false,
+  showResult = true,
   onChanged,
 }: {
   job: Job;
   workerRunning: boolean;
   /** 在作品的总表里，要说明是哪个镜头。 */
   showShot?: boolean;
+  /** 镜头页的结果在候选里看，这里不重复。 */
+  showResult?: boolean;
   onChanged: () => Promise<void>;
 }) {
   const { run, busy, problem } = useAction();
+  // 从集的总览点“有任务等你处理”过来时，直接移到这一个。
+  const id = `job-${job.id}`;
+  const wanted = useLocation().hash === `#${id}`;
+  const card = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!wanted) return;
+    card.current?.scrollIntoView({ block: 'start' });
+    card.current?.focus({ preventScroll: true });
+  }, [wanted]);
   const title = `${JOB_KIND_LABELS[job.kind]}${job.text && `“${job.text}”`}`;
   const act = (what: string, path: string) =>
     run(what, async () => {
@@ -85,7 +97,13 @@ export function JobCard({
   const hiccup = (job.status === 'submitted' || job.status === 'downloading') && job.problem;
 
   return (
-    <article className="job" aria-label={title}>
+    <article
+      ref={card}
+      id={id}
+      tabIndex={-1}
+      className={`job ${wanted ? 'wanted' : ''}`}
+      aria-label={title}
+    >
       <header className="actions">
         <span className={`badge ${TONES[job.status] ?? ''}`}>{jobStatusLabel(job)}</span>
         <strong>{title}</strong>
@@ -102,7 +120,10 @@ export function JobCard({
       </p>
       {explain(job, workerRunning) && <p>{explain(job, workerRunning)}</p>}
       {hiccup && <p className="warning-text">{job.problem}</p>}
-      {job.result && <MediaPlayer result={job.result} label={title} />}
+      {job.result && !showResult && (
+        <p className="muted">结果在上面的“{job.kind === 'video' ? '候选' : '配音'}”里。</p>
+      )}
+      {job.result && showResult && <MediaPlayer result={job.result} label={title} />}
       {job.status === 'download_failed' && <DecideReceived job={job} onChanged={onChanged} />}
       {job.status === 'unknown' && <ResolveUnknown job={job} onChanged={onChanged} />}
       {problem && (

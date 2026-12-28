@@ -39,7 +39,7 @@ export interface LineSnapshot {
   offscreen: boolean;
   /** 说完这句要多久。有配音时是真实时长，没有时按字数估计。 */
   durationMs: number;
-  /** 用哪一次配音。还没有配音时为 null。 */
+  /** 用哪一次配音。还没有能用的配音时为 null。 */
   speech: { jobId: string; mediaId: string } | null;
 }
 

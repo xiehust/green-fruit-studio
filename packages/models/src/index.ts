@@ -1,4 +1,14 @@
 export {
+  type ComparedSegment,
+  changesSince,
+  compareSegments,
+  type DetectedChange,
+  type LineSpeechState,
+  type Origin,
+  toContentChange,
+  withoutSettled,
+} from './changes.ts';
+export {
   SPEECH_MODEL,
   type SpeechInput,
   VIDEO_MODEL,

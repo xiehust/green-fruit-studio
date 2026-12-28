@@ -291,6 +291,13 @@ export interface NameReplacement {
   places: { where: string; sentence: string; positions: number[] }[];
 }
 
+/** 一条问题或提醒要去哪里处理。speech 是同一页的配音。 */
+export interface ProblemLink {
+  text: string;
+  kind: 'look' | 'location' | 'speech';
+  id: string | null;
+}
+
 /** 生成段现在会发出什么。缺定稿之类的问题没有解决时，拼不出请求，request 为 null。 */
 export interface SegmentPreview {
   request: VideoRequest | null;
@@ -299,6 +306,8 @@ export interface SegmentPreview {
   problems: string[];
   /** 不影响提交，但要让人知道的事。 */
   notes: string[];
+  /** 上面的问题和提醒里，要去别处处理的。 */
+  links: ProblemLink[];
   replacements: NameReplacement[];
   /** 有没有哪句台词还没有配音，时长是按字数估计的。 */
   estimated: boolean;

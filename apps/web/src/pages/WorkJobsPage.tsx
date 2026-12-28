@@ -1,4 +1,4 @@
-import { ACTIVE_STATUSES, type WorkJobs } from '@green-fruit/shared';
+import { ACTIVE_STATUSES, ATTENTION_STATUSES, type WorkJobs } from '@green-fruit/shared';
 import { Link, useParams } from 'react-router';
 import { BudgetSummary } from '../BudgetSummary.tsx';
 import { JobCard } from '../JobCard.tsx';
@@ -33,7 +33,7 @@ function Jobs({ loaded, url }: { loaded: WorkJobs; url: string }) {
     jobs.some((job) => ACTIVE_STATUSES.includes(job.status)),
     refresh,
   );
-  const waiting = jobs.filter((job) => ['unknown', 'download_failed'].includes(job.status));
+  const waiting = jobs.filter((job) => ATTENTION_STATUSES.includes(job.status));
   const rest = jobs.filter((job) => !waiting.includes(job));
   return (
     <>

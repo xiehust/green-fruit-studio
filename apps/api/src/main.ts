@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { createPool } from '@green-fruit/db';
+import { createPool, waitForDatabase } from '@green-fruit/db';
 import { createDiskMediaStore } from '@green-fruit/media';
 import { buildApp } from './app.ts';
 import { loadConfig } from './config.ts';
@@ -25,5 +25,9 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   });
 }
 
-await pool.query('select 1');
+// 刚启动数据库就启动服务时，等它准备好。
+await waitForDatabase(pool, {
+  timeoutMs: 30_000,
+  onWait: () => console.log('数据库还没有准备好，正在等它启动'),
+});
 await app.listen({ host: config.host, port: config.port });

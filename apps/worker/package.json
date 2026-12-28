@@ -7,7 +7,9 @@
     "@green-fruit/jobs": "*",
     "@green-fruit/media": "*",
     "@green-fruit/models": "*",
+    "@green-fruit/shared": "*",
     "kysely": "0.29.10",
-    "pg": "8.23.1"
+    "pg": "8.23.1",
+    "sharp": "0.35.6"
   }
 }

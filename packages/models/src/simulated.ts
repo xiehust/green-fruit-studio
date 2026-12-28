@@ -28,6 +28,8 @@ const SIZES: Record<AspectRatio, { width: number; height: number }> = {
   '9:16': { width: 768, height: 1366 },
 };
 
+const BACKGROUNDS = ['0x24303a', '0x3a2a24', '0x2a3a28', '0x352640', '0x3a3520', '0x1f3a3a'];
+
 /** “排队很久”是平时的多少倍。 */
 const LONG_QUEUE_STEPS = 20;
 /** 后台任务进程自动重试下载的次数比它少，所以会先变成“下载失败”，等人手动重试。 */
@@ -242,23 +244,30 @@ async function neverAnswer(stepMs: number): Promise<never> {
   throw new Error('等待厂商回答超时');
 }
 
-/** 纯色背景上放第一张参考图和“模拟画面”的字样，底部有进度块，声音就是送来的整段配音。 */
+/** 深色背景上放第一张参考图和“模拟画面”的字样，底部有进度块，声音就是送来的整段配音。 */
 async function renderVideo(
-  { durationSeconds, aspectRatio, images, audio }: VideoPayload,
+  { jobId, durationSeconds, aspectRatio, images, audio }: VideoPayload,
   media: MediaStore,
   signal: AbortSignal,
 ): Promise<{ path: string; size: number; remove: () => Promise<void> }> {
   const { width, height } = SIZES[aspectRatio];
   const local = (id: string) => ['-protocol_whitelist', 'file', '-i', media.localPath(id)];
   const picture = images[0];
+  // 每个任务一种底色，并排比较时分得清。
+  const background = BACKGROUNDS[Number.parseInt(jobId.slice(-6), 16) % BACKGROUNDS.length];
   const inputs = [
-    ...['-f', 'lavfi', '-i', `color=c=0x24303a:s=${width}x${height}:r=24:d=${durationSeconds}`],
+    ...[
+      '-f',
+      'lavfi',
+      '-i',
+      `color=c=${background}:s=${width}x${height}:r=24:d=${durationSeconds}`,
+    ],
     ...['-f', 'lavfi', '-i', `color=c=0xf2c14e:s=48x16:r=24:d=${durationSeconds}`],
     ...['-i', LABEL_IMAGE],
     ...(audio ? local(audio) : ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=mono']),
     ...(picture ? local(picture) : []),
   ];
-  const label = Math.round(width * 0.6);
+  const label = Math.round(Math.min(width, height) * 0.6);
   const filters = [
     `[2:v]scale=${label}:-2[label]`,
     ...(picture

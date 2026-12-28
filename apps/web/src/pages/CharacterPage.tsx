@@ -150,7 +150,9 @@ function CharacterEditor({ loaded, voices }: { loaded: Character; voices: Voice[
             把旧称呼“{saved.name}”留作别名（“女孩”这样的普通词语建议不留）
           </label>
         )}
-        <p className="muted">修改称呼或外貌后，这个角色的造型需要重新定稿。改别名和音色不用。</p>
+        <p className="muted">
+          修改称呼或外貌后，这个角色的造型需要重新定稿；在那之前，镜头仍用原来的定稿，也不会提示可能过期。改别名和音色不用。
+        </p>
         <label>
           别名（可以不填，几个之间用顿号隔开）
           <input

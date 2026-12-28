@@ -68,7 +68,7 @@ export function WorkFields({
       </label>
       {isAdmin ? (
         <label>
-          预算上限（元，可以暂不设置）
+          预算上限（元，可以暂不设置，但设置后才能生成配音和视频）
           <input
             value={form.budgetYuan}
             onChange={(event) => set({ budgetYuan: event.target.value })}

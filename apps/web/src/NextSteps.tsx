@@ -1,0 +1,98 @@
+import type { Candidate, Job, ShotJobs } from '@green-fruit/shared';
+import { summarizeChanges } from './FreshnessNotice.tsx';
+import { JumpButton } from './JumpButton.tsx';
+
+/** 候选的名字。先生成的是候选 1，之后再生成也不会变。 */
+export const candidateName = (candidates: Candidate[], candidate: Candidate) =>
+  `候选 ${candidates.length - candidates.indexOf(candidate)}`;
+
+/** 需要人处理的过期候选：选用的那个；没有选用时，全部都过期了才算，取最新的。 */
+export function expiredCandidate({ candidates, selection }: ShotJobs): Candidate | undefined {
+  const selected = candidates.find(({ jobId }) => jobId === selection?.jobId);
+  const current = selected ?? (candidates.every((one) => one.expired) ? candidates[0] : undefined);
+  return current?.expired ? current : undefined;
+}
+
+/** 视频过期之后怎么办：先看有没有影响，有影响时按配音、生成、选用的顺序做，写明现在到哪一步。 */
+export function NextSteps({
+  jobs,
+  generating,
+  unsettled,
+}: {
+  jobs: ShotJobs;
+  generating: boolean;
+  /** 上一次生成还等人处理，先处理它，免得付两次钱。 */
+  unsettled: Job | undefined;
+}) {
+  const { candidates, selection, lines } = jobs;
+  const expired = expiredCandidate(jobs);
+  if (!expired) return null;
+  const name = candidateName(candidates, expired);
+  const fresh = candidates.find((one) => !one.expired);
+  const speaking = lines.some((line) => !line.take);
+  const steps = [
+    ...(lines.length > 0
+      ? [
+          {
+            what: '处理配音',
+            how: '每句过期的配音，选“没影响，继续用”或者“有影响，重做”',
+            to: 'speech',
+            done: !speaking,
+          },
+        ]
+      : []),
+    unsettled
+      ? {
+          what: '处理上一次生成',
+          how: '它可能已经花了钱，处理好再决定要不要重新生成',
+          to: `job-${unsettled.id}`,
+          done: fresh !== undefined,
+        }
+      : {
+          what: '生成视频',
+          how: generating ? '正在生成，好了会多一个候选' : '按现在的内容再生成一个候选',
+          // 正在生成时不用过去，等着就行。
+          to: generating ? '' : 'generate',
+          done: fresh !== undefined,
+        },
+    {
+      what: '选用新的候选',
+      how: fresh ? `看过${candidateName(candidates, fresh)}，满意就选用它` : '新候选不会自动换上',
+      to: 'candidates',
+      done: false,
+    },
+  ];
+  // 已经有没过期的候选时，配音不用再管。
+  const current = fresh ? steps.length - 1 : steps.findIndex((step) => !step.done);
+  return (
+    <section id="next" tabIndex={-1} className="card wide block" aria-label="下一步">
+      <h2>{selection ? `选用的${name} 可能过期了` : '候选都可能过期了'}</h2>
+      <p>改动：{summarizeChanges(expired)}。先想一想，改动对画面和声音有没有影响：</p>
+      <p>
+        <strong>没影响</strong>：在{name} 里点“没影响，继续用”就行，下面几步都不用做。{' '}
+        <JumpButton to={`candidate-${expired.jobId}`}>去看{name}</JumpButton>
+      </p>
+      <p>
+        <strong>有影响</strong>：按顺序做。
+      </p>
+      <ol className="steps">
+        {steps.map(({ what, how, to, done }, index) => (
+          <li key={what} aria-current={index === current ? 'step' : undefined}>
+            <strong>{what}</strong>
+            {done ? (
+              <span className="badge approved">已完成</span>
+            ) : (
+              <span className={index === current ? '' : 'muted'}>{how}</span>
+            )}
+            {index === current && to && <JumpButton to={to}>去{what}</JumpButton>}
+          </li>
+        ))}
+      </ol>
+      {lines.length > 0 && (
+        <p className="muted">
+          配音和视频是分开的：配音的“继续用”只表示可以拿它去生成视频；视频候选的“继续用”只管这一个视频。
+        </p>
+      )}
+    </section>
+  );
+}

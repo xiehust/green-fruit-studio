@@ -1,8 +1,27 @@
 import type { NameReplacement, SegmentPreview, VideoRequest } from '@green-fruit/shared';
+import { Link } from 'react-router';
+import { JumpButton } from './JumpButton.tsx';
 
 /** 还要解决的问题、提醒、换掉的角色名，以及将要发给视频模型的提示词和素材。 */
 export function PreviewDetails({ preview }: { preview: SegmentPreview }) {
-  const { request, modelLabel, problems, notes, replacements, estimated } = preview;
+  const { request, modelLabel, problems, notes, links, replacements, estimated } = preview;
+  /** 要去别处处理的，后面带上去那里的入口。 */
+  const withLink = (text: string) => {
+    const link = links.find((one) => one.text === text);
+    if (!link) return text;
+    return (
+      <>
+        {text}{' '}
+        {link.kind === 'speech' ? (
+          <JumpButton to="speech">去看配音</JumpButton>
+        ) : (
+          <Link to={`/${link.kind === 'look' ? 'looks' : 'locations'}/${link.id}`}>
+            {link.kind === 'look' ? '去看造型' : '去看地点'}
+          </Link>
+        )}
+      </>
+    );
+  };
   return (
     <>
       {problems.length > 0 ? (
@@ -10,7 +29,7 @@ export function PreviewDetails({ preview }: { preview: SegmentPreview }) {
           <p>还不能生成视频：</p>
           <ul>
             {problems.map((problem) => (
-              <li key={problem}>{problem}</li>
+              <li key={problem}>{withLink(problem)}</li>
             ))}
           </ul>
         </div>
@@ -20,7 +39,7 @@ export function PreviewDetails({ preview }: { preview: SegmentPreview }) {
       {notes.length > 0 && (
         <ul className="notes">
           {notes.map((note) => (
-            <li key={note}>{note}</li>
+            <li key={note}>{withLink(note)}</li>
           ))}
         </ul>
       )}
