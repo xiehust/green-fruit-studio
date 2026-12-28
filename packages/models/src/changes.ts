@@ -268,7 +268,8 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
       fields.map((field) => `${field}：${texts[field] || '（空）'}`).join('\n');
     changes.push({
       key,
-      value: JSON.stringify(fields.map((field) => [field, hiddenAfter[field]])),
+      // 第二项以前记图，现在另外记。保留它，已经确认过的才不会失效。
+      value: JSON.stringify([fields.map((field) => [field, hiddenAfter[field]]), null]),
       what: `${label}重新定稿到第 ${number} 版`,
       before: show(rawBefore),
       after: show(rawAfter),
@@ -400,7 +401,7 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
         changes.push({
           key,
           ...(replacement ? { within: `line:${replacement}` } : {}),
-          value: '',
+          value: '（已删除）',
           what: `${prefix}台词少了一句`,
           before: spoken(line),
           after: '（已删除）',
@@ -579,7 +580,7 @@ export function withoutSettled(
     }
     // 重新定稿只换了图，而现在带的几张和生成时一样，这一处就没有了。
     const images = accepted.find(({ key }) => key === `${change.key}.images`);
-    const onlyImages = change.value === '[]' && !current;
+    const onlyImages = change.value === '[[],null]' && !current;
     return onlyImages && same(images?.approvedImages ?? [], imagesNow(`${change.key}.images`) ?? [])
       ? []
       : [change];
