@@ -468,13 +468,55 @@ test('改名后把旧名给了新角色，写新名和旧名都指对人', async
   ]);
 });
 
-test('没出场的角色改过名，镜头里写它的旧名也会被拦下', async () => {
+test('没出场的角色改过名，镜头里写它的旧名只提醒，说明是谁用过的', async () => {
   const { work, shot } = await readyShot();
   const other = await me.newCharacter(work.id, '陆沉');
   await me.approve(await me.readyLook(other.id));
   await me.send('PATCH', `/api/characters/${other.id}`, { body: change(1, { name: '陆先生' }) });
   const saved = await me.saveShot(shot, { action: '阿栀等着陆沉' });
-  expect((await me.preview(saved)).problems.join()).toContain('没有出场的角色“陆沉”');
+  const { problems, notes } = await me.preview(saved);
+  expect(problems).toEqual([]);
+  expect(notes.join()).toContain('“陆沉”是陆先生用过的名字，但陆先生没有出场');
+  expect(notes.join()).toContain('镜头 1 的动作“阿栀等着陆沉”');
+});
+
+test('镜头里写别名，换成同一个身份并列出来；没出场的人的别名也拦', async () => {
+  const { work, character, shot } = await readyShot();
+  const other = await me.newCharacter(work.id, '陆沉');
+  for (const [id, aliases] of [
+    [character.id, ['小栀', '栀栀']],
+    [other.id, ['阿沉']],
+  ] as const) {
+    await me.send('PATCH', `/api/characters/${id}`, { body: change(1, { aliases }) });
+  }
+  const mine = await me.saveShot(shot, { action: '小栀抬头，栀栀笑了' });
+  const { request, problems, replacements } = await me.preview(mine);
+  expect(problems).toEqual([]);
+  expect(request?.prompt).toContain('人物1抬头，人物1笑了');
+  expect(replacements.map(({ name, identity }) => `${name}→${identity}`)).toEqual([
+    '小栀→人物1',
+    '栀栀→人物1',
+  ]);
+  const theirs = await me.saveShot(mine, { action: '小栀等着阿沉' });
+  expect((await me.preview(theirs)).problems.join()).toContain(
+    '没有出场的角色“陆沉”（别名“阿沉”）',
+  );
+});
+
+test('定稿外貌里写着当时的称呼，这个称呼后来给了别人，仍然指自己', async () => {
+  const { work, character, shot } = await readyShot();
+  await me.send('PATCH', `/api/characters/${character.id}`, {
+    body: change(1, { appearance: '阿栀左眼下有痣' }),
+  });
+  await me.approve(await me.read({ ...shot, kind: 'look', id: shot.cast[0]?.lookId } as never));
+  await me.send('PATCH', `/api/characters/${character.id}`, {
+    body: change(2, { name: '林阿栀' }),
+  });
+  await me.newCharacter(work.id, '阿栀');
+  const saved = await me.saveShot(shot, { action: '林阿栀抬头' });
+  const { request, problems } = await me.preview(saved);
+  expect(problems).toEqual([]);
+  expect(request?.prompt).toContain('人物1左眼下有痣');
 });
 
 test('镜头里用了停用的造型、角色和地点时说明，但不拦', async () => {
