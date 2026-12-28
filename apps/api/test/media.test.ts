@@ -334,6 +334,39 @@ test('清理到任何一步时，人确认留下的结果能用：刚完成的�
   expect(step).toBeGreaterThan(2);
 });
 
+test('列出没有记录的文件之后，才有记录引用它：删之前再核对一次，不删', async () => {
+  const { db, media } = studio;
+  const id = crypto.randomUUID();
+  const bytes = await makeImage();
+  await media.write(id, bytes);
+  let added = false;
+  const slow = db.withPlugin({
+    transformQuery: ({ node }) => node,
+    transformResult: async ({ result }) => {
+      if (!added && result.rows.some((row) => row.id === id)) {
+        added = true;
+        await db
+          .insertInto('media_files')
+          .values({
+            id,
+            request_id: crypto.randomUUID(),
+            work_id: location.work.id,
+            content_type: 'image/png',
+            byte_size: bytes.length,
+            width: 8,
+            height: 8,
+          })
+          .execute();
+      }
+      return result;
+    },
+  });
+  const now = new Date(Date.now() + 25 * 60 * 60 * 1000);
+  expect(await cleanMedia(slow, media, { remove: true, now })).toMatchObject({ withoutRecord: 0 });
+  expect(added).toBe(true);
+  expect(await readdir(studio.mediaDirectory)).toEqual([id]);
+});
+
 test('可以只读取一段；范围不合适时按标准处理', async () => {
   const bytes = await makeImage();
   const { images } = await me.upload(location, 'wide', { bytes });
