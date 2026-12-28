@@ -1,0 +1,220 @@
+/// <reference lib="dom" />
+import { expect, type Page, test } from '@playwright/test';
+import {
+  approveButton,
+  createItem,
+  createLook,
+  loseNextResponse,
+  openReadyShot,
+  save,
+  signIn,
+  uploadImage,
+  uploadLookImages,
+} from './support.ts';
+
+const videoCard = (page: Page) => page.getByRole('region', { name: '生成视频' });
+const speechCard = (page: Page) => page.getByRole('region', { name: '配音', exact: true });
+const records = (page: Page) => page.getByRole('region', { name: '这个镜头的生成记录' });
+const generate = (page: Page) => videoCard(page).getByRole('button', { name: /^生成视频/ });
+const scenario = (page: Page, label: string) =>
+  videoCard(page).getByLabel('模拟哪种情况').selectOption(label);
+/** 等模拟厂商排队、生成和下载。 */
+const SLOW = { timeout: 30_000 };
+
+/** 真的能播放：读到画面尺寸和时长，播放后时间会前进。 */
+async function expectPlays(page: Page, name: string) {
+  const video = records(page).getByLabel(name).locator('video');
+  await expect(video).toHaveJSProperty('videoWidth', 768);
+  await video.evaluate(async (element: HTMLVideoElement) => {
+    element.muted = true;
+    await element.play();
+  });
+  await expect
+    .poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime))
+    .toBeGreaterThan(0.2);
+}
+
+test('从建镜头到播放视频：定稿、写台词、配音、看报价、提交、看进度、播放', async ({ page }) => {
+  test.slow();
+  await signIn(page);
+  await createLook(page, '完整流程');
+  await uploadLookImages(page);
+  await approveButton(page).click();
+  await expect(page.getByText('当前内容就是第 1 版定稿')).toBeVisible();
+  await page.getByRole('link', { name: '← 阿栀' }).click();
+  await page.getByRole('link', { name: '← 完整流程' }).click();
+  await createItem(page, '新建地点', '旧站台', '雨后积水');
+  await uploadImage(page, '上传全景');
+  await approveButton(page).click();
+  await expect(page.getByText('当前内容就是第 1 版定稿')).toBeVisible();
+  await page.getByRole('link', { name: '← 完整流程' }).click();
+  await page.getByRole('link', { name: '集和镜头' }).click();
+  await page.getByLabel('标题（可以不填）').fill('重逢');
+  await page.getByRole('button', { name: '新建' }).click();
+  const form = page.locator('form').filter({ hasText: '新建一场' });
+  await form.getByLabel('地点').selectOption({ index: 1 });
+  await form.getByRole('button', { name: '新建' }).click();
+  await page.getByRole('button', { name: '新建镜头' }).click();
+
+  await page.getByLabel('动作').fill('阿栀抬起伞沿');
+  await page.getByLabel('添加出场角色').selectOption('阿栀 · 校服');
+  await page.getByRole('button', { name: '加一句台词' }).click();
+  await page.getByLabel('台词原文').fill('你说过会等我的。');
+  await save(page);
+  // 缺什么，一样一样说清楚。
+  await expect(speechCard(page)).toContainText('阿栀还没有选音色');
+  await expect(videoCard(page)).toContainText('还没有设置预算上限，不能生成');
+  await expect(generate(page)).toBeDisabled();
+  const shotPage = page.url();
+
+  await page.getByRole('link', { name: '去作品设置里填写' }).click();
+  await page.getByLabel(/预算上限/).fill('10');
+  await save(page);
+  await expect(page.getByRole('status')).toHaveText('已保存');
+  await page.getByRole('link', { name: '角色和地点' }).click();
+  await page.getByRole('link', { name: '阿栀' }).click();
+  await page.getByLabel('音色').selectOption({ index: 1 });
+  await save(page);
+  await expect(page.getByRole('status')).toHaveText('已保存');
+
+  await page.goto(shotPage);
+  await speechCard(page)
+    .getByRole('button', { name: '生成 1 句配音，预计 0.01 元（模拟，没有花钱）' })
+    .click();
+  const audio = speechCard(page).locator('audio');
+  await expect(audio).toBeVisible(SLOW);
+  await expect(audio).toHaveJSProperty('readyState', 4);
+
+  await expect(videoCard(page)).toContainText('内容齐全，提示词检查通过');
+  await expect(generate(page)).toHaveText('生成视频，预计 2.50 元（模拟，没有花钱）');
+  await generate(page).click();
+  const job = records(page).getByRole('article', { name: '视频' });
+  await expect(job).toContainText('占用预算 2.50 元（模拟，没有花钱）');
+  await expect(videoCard(page)).toContainText('占用 2.50 元，上限 10.00 元，还能用 7.49 元');
+  await expect(job).toContainText('厂商处理中');
+  await expect(job).toContainText('花费 2.50 元（模拟，没有花钱）', SLOW);
+  await expect(job.locator('.badge')).toHaveText('完成', SLOW);
+  await expectPlays(page, '视频');
+  await expect(records(page)).toContainText('一共花费 2.51 元（模拟，没有花钱）');
+
+  await page.getByRole('link', { name: '← 第 1 集 · 重逢' }).click();
+  await expect(page.getByRole('row', { name: /镜头 1/ })).toContainText('2.51 元（模拟）');
+});
+
+test('刷新进度时，正在填写的内容还在；没保存的改动不能生成', async ({ page }) => {
+  await openReadyShot(page, { name: '进度刷新' });
+  await scenario(page, '排队很久');
+  await generate(page).click();
+  const job = records(page).getByRole('article', { name: '视频' });
+  await expect(job).toContainText('厂商已收到，正在排队');
+  const action = page.getByLabel('动作');
+  await action.fill('写到一半的动作');
+  await expect(page.getByText('请先保存')).toBeVisible();
+  await expect(generate(page)).toBeDisabled();
+  const refreshed = () => page.waitForResponse((response) => response.url().endsWith('/jobs'));
+  await refreshed();
+  await refreshed();
+  await expect(action).toHaveValue('写到一半的动作');
+  await expect(action).toBeFocused();
+  await expect(videoCard(page).getByLabel('模拟哪种情况')).toHaveValue('long_queue');
+
+  await job.getByRole('button', { name: '取消' }).click();
+  await expect(job.locator('.badge')).toHaveText('已取消', SLOW);
+  await expect(job).toContainText('没有花费，预算已释放');
+  await expect(action).toHaveValue('写到一半的动作');
+});
+
+test('状态不明：说明情况，找到厂商编号接着查，最后播放', async ({ page }) => {
+  // 时长和别的用例不同，厂商的任务列表里就只有这一个对得上。
+  await openReadyShot(page, { name: '状态不明', durationMs: 7000 });
+  await scenario(page, '提交超时，但其实已经收到');
+  await generate(page).click();
+  const job = records(page).getByRole('article', { name: '视频' });
+  await expect(job.locator('.badge')).toHaveText('状态不明', SLOW);
+  await expect(job).toContainText('系统不会自动重交，请你决定怎么处理');
+  await expect(job).toContainText('会一直占用预算 3.50 元');
+
+  // 在作品的总表里也能看到，提醒要处理。
+  const shotPage = page.url();
+  await page.goto('/works');
+  await page.getByRole('link', { name: '状态不明' }).click();
+  await page.getByRole('link', { name: '生成记录' }).click();
+  await expect(page.getByRole('region', { name: '等你处理' })).toContainText('镜头 1');
+  await page.goto(shotPage);
+
+  await job.getByRole('button', { name: '填入这个编号' }).click();
+  await expect(job.getByLabel('厂商编号')).toHaveValue(/^sim-/);
+  await job.getByRole('button', { name: '按编号接着查' }).click();
+  await expect(job.locator('.badge')).toHaveText('完成', SLOW);
+  await expectPlays(page, '视频');
+  await job.getByText('经过的步骤').click();
+  await expect(job).toContainText(/填写厂商编号 sim-.*接着查询（admin）/);
+});
+
+test('状态不明：确认没有提交，释放预算；先问清楚，不同意就不处理', async ({ page }) => {
+  await openReadyShot(page, { name: '释放预算', budgetYuan: '2.5' });
+  await scenario(page, '提交超时，但其实已经收到');
+  await generate(page).click();
+  const job = records(page).getByRole('article', { name: '视频' });
+  await expect(job.locator('.badge')).toHaveText('状态不明', SLOW);
+  // 预算被占住，不能再提交。
+  await generate(page).click();
+  await expect(videoCard(page).getByRole('alert')).toContainText('超过预算，没有提交');
+
+  let accept = false;
+  page.on('dialog', (dialog) => (accept ? dialog.accept() : dialog.dismiss()));
+  const release = job.getByRole('button', { name: '确认没有提交，释放预算' });
+  await release.click();
+  await expect(job.locator('.badge')).toHaveText('状态不明');
+  accept = true;
+  await release.click();
+  await expect(job.locator('.badge')).toHaveText('已取消');
+  await expect(videoCard(page)).toContainText('还能用 2.50 元');
+});
+
+test('失败和下载失败：说明原因和花费，下载失败可以手动重试', async ({ page }) => {
+  test.slow();
+  await openReadyShot(page, { name: '失败处理' });
+  await scenario(page, '审核不通过');
+  await generate(page).click();
+  const first = records(page).getByRole('article', { name: '视频' }).last();
+  await expect(first.locator('.badge')).toHaveText('失败', SLOW);
+  await expect(first).toContainText('内容审核不通过：输出涉敏（1027）。没有花钱，修改后可以再提交');
+
+  await scenario(page, '第一次下载不下来，要手动重试');
+  await generate(page).click();
+  const second = records(page).getByRole('article', { name: '视频' }).first();
+  await expect(second.locator('.badge')).toHaveText('下载失败', SLOW);
+  await expect(second).toContainText('重新下载不会再花钱');
+  await second.getByRole('button', { name: '重新下载' }).click();
+  await expect(second.locator('.badge')).toHaveText('完成', SLOW);
+  await expect(records(page)).toContainText('一共花费 2.50 元');
+});
+
+test('提交后没收到回答，再点一次不会提交两个', async ({ page }) => {
+  await openReadyShot(page, { name: '提交重试' });
+  await loseNextResponse(page, '**/api/segments/*/videos', 'POST');
+  await generate(page).click();
+  await expect(videoCard(page).getByRole('alert')).toContainText('不确定有没有提交成功');
+  await generate(page).click();
+  await expect(videoCard(page).getByRole('alert')).toBeHidden();
+  await expect(records(page).getByRole('article')).toHaveCount(1);
+  // 得到回答后再点，就是新的一个。
+  await generate(page).click();
+  await expect(records(page).getByRole('article')).toHaveCount(2);
+});
+
+test('删除有生成记录的镜头后，记录和花费仍在作品的生成记录里', async ({ page }) => {
+  await openReadyShot(page, { name: '删除镜头' });
+  await generate(page).click();
+  await expect(records(page).locator('.badge')).toHaveText('完成', SLOW);
+  await page.getByRole('link', { name: '← 第 1 集 · 重逢' }).click();
+  page.on('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: '删除镜头 1' }).click();
+  await expect(page.getByText('还没有镜头')).toBeVisible();
+  await page.getByRole('link', { name: '← 删除镜头：集和镜头' }).click();
+  await page.getByRole('link', { name: '生成记录' }).click();
+  await expect(page.getByRole('article')).toContainText('镜头 1（已删除）');
+  await expect(page.getByRole('article').locator('video')).toHaveJSProperty('videoWidth', 768);
+  await expect(page.getByText('已花 2.50 元')).toBeVisible();
+});

@@ -467,3 +467,55 @@ fieldset.line {
   margin: 0;
   color: var(--warning);
 }
+
+.inline {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.badge.failed {
+  color: var(--error);
+}
+
+.job {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.job header,
+.take {
+  flex-wrap: wrap;
+}
+
+.take {
+  display: flex;
+  gap: 8px 16px;
+  align-items: center;
+}
+
+.player {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.player video {
+  max-width: 100%;
+  height: 420px;
+  background: #000;
+  border-radius: 6px;
+}
+
+.player audio {
+  height: 36px;
+}
+
+.events {
+  margin: 8px 0 0;
+}

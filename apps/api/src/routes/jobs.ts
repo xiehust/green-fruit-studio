@@ -7,7 +7,7 @@ import {
   submitJobs,
   transitions,
 } from '@green-fruit/jobs';
-import { SPEECH_MODEL, VIDEO_MODEL } from '@green-fruit/models';
+import { SPEECH_MODEL, VIDEO_MODEL, type VideoInput } from '@green-fruit/models';
 import { listSimulatedVideos } from '@green-fruit/models/simulated';
 import {
   type Job,
@@ -155,17 +155,32 @@ export function jobRoutes(app: FastifyInstance, { db }: { db: Kysely<Database> }
     return latest;
   });
 
-  /** 厂商在这个任务提交之后收到的、还不属于任何任务的请求，供人对照。不自动认领。 */
+  /**
+   * 厂商可能对应的请求，供人对照：在这个任务提交途中收到，时长和画幅相同，还不属于任何任务。
+   * 仍然可能不止一个，所以不自动认领。
+   */
   app.get('/api/jobs/:id/clues', async (request): Promise<VendorClue[]> => {
     const { id } = idParamsSchema.parse(request.params);
     const row = await db
       .selectFrom('jobs')
-      .select(['created_at', 'kind', 'simulated'])
+      .select(['kind', 'simulated', 'input'])
       .where('id', '=', id)
       .executeTakeFirst();
     if (!row) throw noJob();
     if (row.kind !== 'video' || !row.simulated) return [];
-    const clues = await listSimulatedVideos(db, row.created_at);
+    const { from, to } = await db
+      .selectFrom('job_events')
+      .select((eb) => [
+        eb.fn.min('created_at').filterWhere('status', '=', 'submitting').as('from'),
+        eb.fn.min('created_at').filterWhere('status', '=', 'unknown').as('to'),
+      ])
+      .where('job_id', '=', id)
+      .executeTakeFirstOrThrow();
+    if (!from || !to) return [];
+    const { durationSeconds, aspectRatio } = (row.input as VideoInput).request;
+    const clues = (await listSimulatedVideos(db, { from, to })).filter(
+      (clue) => clue.durationSeconds === durationSeconds && clue.aspectRatio === aspectRatio,
+    );
     if (clues.length === 0) return [];
     const known = await db
       .selectFrom('jobs')

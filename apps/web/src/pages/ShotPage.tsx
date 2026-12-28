@@ -10,7 +10,6 @@ import { Link, useParams } from 'react-router';
 import { api } from '../api.ts';
 import { LoadedView } from '../LoadedView.tsx';
 import { SaveSection } from '../SaveSection.tsx';
-import { SegmentPreviewCard } from '../SegmentPreviewCard.tsx';
 import {
   CastFields,
   DetailFields,
@@ -21,10 +20,11 @@ import {
   toShotChanges,
   toShotForm,
 } from '../ShotFields.tsx';
+import { ShotProduction } from '../ShotProduction.tsx';
 import { useLoad } from '../useLoad.ts';
 import { useVersionedForm } from '../useVersionedForm.ts';
 
-/** 一个镜头：画面、出场角色、台词和开场站位。 */
+/** 一个镜头：画面、出场角色、台词和开场站位，以及配音和视频。 */
 export function ShotPage() {
   const { id = '' } = useParams();
   const { state, reload } = useLoad<Shot>(`/api/shots/${encodeURIComponent(id)}`);
@@ -85,10 +85,11 @@ function ShotView({ shot, characters }: { shot: Shot; characters: Character[] })
       <p className="muted">{shot.scene.label}</p>
       <ShotFields editor={editor} characters={characters} />
       <BlockingFields editor={blocking} crowded={editor.form.cast.length >= 2} />
-      <SegmentPreviewCard
-        key={saves}
-        segmentId={shot.segment.id}
+      <ShotProduction
+        shot={editor.saved}
+        characters={characters}
         unsaved={editor.changed || blocking.changed}
+        revision={saves}
       />
     </>
   );

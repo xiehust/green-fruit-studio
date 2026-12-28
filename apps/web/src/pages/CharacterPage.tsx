@@ -131,7 +131,9 @@ function CharacterEditor({ loaded, voices }: { loaded: Character; voices: Voice[
           </select>
         </label>
         {voices.some((voice) => voice.simulated) && (
-          <p className="muted">标有“模拟”的音色只用来走通流程，没有真实声音，还不能试听。</p>
+          <p className="muted">
+            标有“模拟”的音色只用来走通流程：能听出是不同的人，但只是起伏的单音，不是说话。换音色后，已有的配音要重做。
+          </p>
         )}
         <SaveSection
           editor={editor}

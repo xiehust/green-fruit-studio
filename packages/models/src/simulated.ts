@@ -186,18 +186,19 @@ export function createSimulatedSpeechVendor({ db, stepMs }: SimulatedOptions): S
 }
 
 /**
- * 模拟厂商在这个时间之后收到的视频请求，用来帮人找回没有记下编号的任务。
+ * 模拟厂商在这段时间里收到的视频请求，用来帮人找回没有记下编号的任务。
  * 和真的厂商一样，只有编号、时间和参数，没有提示词。
  */
 export async function listSimulatedVideos(
   db: Kysely<Database>,
-  since: Date,
+  { from, to }: { from: Date; to: Date },
 ): Promise<VendorClue[]> {
   const rows = await db
     .selectFrom('simulated_requests')
     .select(['id', 'received_at', 'payload'])
     .where('kind', '=', 'video')
-    .where('received_at', '>=', since)
+    .where('received_at', '>=', from)
+    .where('received_at', '<=', to)
     .orderBy('received_at')
     .limit(50)
     .execute();

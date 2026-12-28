@@ -1,56 +1,33 @@
 import type { NameReplacement, SegmentPreview, VideoRequest } from '@green-fruit/shared';
-import { LoadedView } from './LoadedView.tsx';
-import { useLoad } from './useLoad.ts';
 
-/** 按已保存的内容，显示将要发给视频模型的提示词和素材，以及还要解决的问题。 */
-export function SegmentPreviewCard({
-  segmentId,
-  unsaved,
-}: {
-  segmentId: string;
-  /** 上面的表单里有没有还没保存的改动。 */
-  unsaved: boolean;
-}) {
-  const { state, reload } = useLoad<SegmentPreview>(`/api/segments/${segmentId}/preview`);
+/** 还要解决的问题、提醒、换掉的角色名，以及将要发给视频模型的提示词和素材。 */
+export function PreviewDetails({ preview }: { preview: SegmentPreview }) {
+  const { request, modelLabel, problems, notes, replacements, estimated } = preview;
   return (
-    <section className="card wide block">
-      <h2>生成前检查</h2>
-      {unsaved && (
-        <p className="notice warning">
-          上面有没保存的改动。这里检查的是上次保存的内容，保存后会重新检查。
-        </p>
+    <>
+      {problems.length > 0 ? (
+        <div className="notice warning">
+          <p>还不能生成视频：</p>
+          <ul>
+            {problems.map((problem) => (
+              <li key={problem}>{problem}</li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <p className="notice success">内容齐全，提示词检查通过。</p>
       )}
-      <LoadedView state={state} reload={reload}>
-        {({ request, problems, notes, replacements }) => (
-          <>
-            {problems.length > 0 ? (
-              <div className="notice warning">
-                <p>还不能生成视频：</p>
-                <ul>
-                  {problems.map((problem) => (
-                    <li key={problem}>{problem}</li>
-                  ))}
-                </ul>
-              </div>
-            ) : (
-              <p className="notice success">内容齐全，提示词检查通过。生成视频的功能还没有做好。</p>
-            )}
-            {notes.length > 0 && (
-              <ul className="notes">
-                {notes.map((note) => (
-                  <li key={note}>{note}</li>
-                ))}
-              </ul>
-            )}
-            {replacements.length > 0 && <Replacements replacements={replacements} />}
-            {request?.materials.some((material) => material.kind === 'audio') && (
-              <p className="muted">还没有配音，台词的时间按每秒约 4.5 个字估计。</p>
-            )}
-            {request && <RequestDetails request={request} />}
-          </>
-        )}
-      </LoadedView>
-    </section>
+      {notes.length > 0 && (
+        <ul className="notes">
+          {notes.map((note) => (
+            <li key={note}>{note}</li>
+          ))}
+        </ul>
+      )}
+      {replacements.length > 0 && <Replacements replacements={replacements} />}
+      {estimated && <p className="muted">还没有配音的台词，时间按每秒约 4.5 个字估计。</p>}
+      {request && <RequestDetails request={request} modelLabel={modelLabel} />}
+    </>
   );
 }
 
@@ -102,7 +79,7 @@ function Marked({
   );
 }
 
-function RequestDetails({ request }: { request: VideoRequest }) {
+function RequestDetails({ request, modelLabel }: { request: VideoRequest; modelLabel: string }) {
   const counts = { image: 0, audio: 0 };
   const materials = request.materials.map((material) => {
     counts[material.kind] += 1;
@@ -111,7 +88,7 @@ function RequestDetails({ request }: { request: VideoRequest }) {
   });
   return (
     <details>
-      <summary>查看将要发给 {request.modelLabel} 的内容</summary>
+      <summary>查看将要发给 {modelLabel} 的内容</summary>
       <p className="muted">
         由系统根据上面的字段拼出，不能直接修改。共 {request.durationSeconds} 秒，
         {request.prompt.length} 个字符。角色名换成了“人物1”这样的固定身份。
