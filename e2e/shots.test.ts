@@ -1,0 +1,164 @@
+import { expect, type Page, test } from '@playwright/test';
+import {
+  approveButton,
+  createItem,
+  createLook,
+  createWork,
+  loseNextResponse,
+  save,
+  signIn,
+  uploadImage,
+  uploadLookImages,
+} from './support.ts';
+
+/** 作品里有一个地点，建好一集和一场，停在这一集的页面。 */
+async function createScene(page: Page, work: string) {
+  await createWork(page, work);
+  await page.getByRole('link', { name: '角色和地点' }).click();
+  await createItem(page, '新建地点', '旧站台', '雨后积水');
+  await page.getByRole('link', { name: `← ${work}` }).click();
+  await openEpisodes(page);
+  await newEpisode(page, '重逢');
+  await newScene(page, '雨夜');
+}
+const openEpisodes = (page: Page) => page.getByRole('link', { name: '集和镜头' }).click();
+
+async function newEpisode(page: Page, title: string) {
+  await page.getByLabel('标题（可以不填）').fill(title);
+  await page.getByRole('button', { name: '新建' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toContainText(title);
+}
+
+async function newScene(page: Page, time: string) {
+  const form = page.locator('form').filter({ hasText: '新建一场' });
+  await form.getByLabel('地点').selectOption({ index: 1 });
+  await form.getByLabel('时间和光线').fill(time);
+  await form.getByRole('button', { name: '新建' }).click();
+  await expect(page.getByRole('region', { name: time })).toBeVisible();
+}
+
+const addShot = (page: Page) => page.getByRole('button', { name: '新建镜头' }).click();
+const status = (page: Page) => page.getByRole('status');
+
+test('从定稿到镜头：写画面和台词，检查通过，看到拼好的提示词', async ({ page }) => {
+  await signIn(page);
+  await createLook(page, '镜头流程');
+  await uploadLookImages(page);
+  await approveButton(page).click();
+  await expect(page.getByText('当前内容就是第 1 版定稿')).toBeVisible();
+  await page.getByRole('link', { name: '← 阿栀' }).click();
+  await page.getByRole('link', { name: '← 镜头流程' }).click();
+  await createItem(page, '新建地点', '旧站台', '雨后积水');
+  await page.getByRole('link', { name: '← 镜头流程' }).click();
+
+  await openEpisodes(page);
+  await newEpisode(page, '重逢');
+  await newScene(page, '雨夜');
+  await addShot(page);
+  await expect(page.getByRole('heading', { name: '镜头 1' })).toBeVisible();
+  // 不常用的字段默认收起。
+  await expect(page.getByLabel('焦距和景深')).toBeHidden();
+  await expect(page.getByText('地点“旧站台”还没有定稿')).toBeVisible();
+
+  await page.getByLabel('景别').selectOption('近景');
+  await page.getByLabel('运镜').selectOption('推近');
+  await page.getByLabel('动作').fill('阿栀微抬伞沿');
+  await page.getByLabel('添加出场角色').selectOption('阿栀 · 校服');
+  await page.getByRole('button', { name: '加一句台词' }).click();
+  await page.getByLabel('台词原文').fill('你说过会等我的。');
+  await page.getByLabel('语气').fill('克制');
+  await page.getByText('更多画面设置').click();
+  await page.getByLabel('焦距和景深').fill('85mm，浅景深');
+  await save(page);
+  await expect(status(page)).toHaveText('已保存');
+
+  const shotPage = page.url();
+  await page.goto(shotPage.replace(/shots.*/, 'works'));
+  await page.getByRole('link', { name: '镜头流程' }).click();
+  await page.getByRole('link', { name: '角色和地点' }).click();
+  await page.getByRole('link', { name: '旧站台' }).click();
+  await uploadImage(page, '上传全景');
+  await approveButton(page).click();
+  await expect(page.getByText('当前内容就是第 1 版定稿')).toBeVisible();
+
+  await page.goto(shotPage);
+  await expect(page.getByLabel('台词原文')).toHaveValue('你说过会等我的。');
+  await expect(page.getByText('内容齐全，提示词检查通过')).toBeVisible();
+  await page.getByText('查看将要发给 MiniMax H3 的内容').click();
+  const prompt = page.locator('.prompt');
+  await expect(prompt).toContainText('人物1开口说：“你说过会等我的。”语气：克制。');
+  await expect(prompt).toContainText('近景。焦距和景深：85mm，浅景深。');
+  await expect(prompt).not.toContainText('阿栀');
+  await expect(page.getByRole('definition').first()).toHaveText('阿栀·校服 正面');
+
+  // 台词加长到说不完时，保存后马上提示。
+  await page
+    .getByLabel('台词原文')
+    .fill('你说过会等我的，可是我等了整整三年，你一次也没有回来过。');
+  await save(page);
+  await expect(page.getByText('镜头 1 的台词要')).toBeVisible();
+});
+
+test('调整镜头顺序和删除后，编号不变；没写完的内容还在', async ({ page }) => {
+  await signIn(page);
+  await createScene(page, '镜头顺序');
+  for (const number of [1, 2, 3]) {
+    await addShot(page);
+    await expect(page.getByRole('heading', { name: `镜头 ${number}` })).toBeVisible();
+    await page.getByRole('link', { name: '← 第 1 集 · 重逢' }).click();
+  }
+  const numbers = () => page.getByRole('link', { name: /^镜头 \d$/ }).allTextContents();
+  const draft = page.locator('form').filter({ hasText: '新建一场' }).getByLabel('时间和光线');
+  await draft.fill('写到一半');
+
+  await page.getByRole('button', { name: '上移镜头 3' }).click();
+  await expect.poll(numbers).toEqual(['镜头 1', '镜头 3', '镜头 2']);
+  await page.getByRole('button', { name: '下移镜头 1' }).click();
+  await expect.poll(numbers).toEqual(['镜头 3', '镜头 1', '镜头 2']);
+  page.on('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: '删除镜头 1' }).click();
+  await expect.poll(numbers).toEqual(['镜头 3', '镜头 2']);
+  await expect(draft).toHaveValue('写到一半');
+
+  await page.getByRole('button', { name: '删除第 1 场' }).click();
+  await expect(page.getByRole('alert')).toContainText('这一场里还有镜头，请先删除它们');
+  await addShot(page);
+  await expect(page.getByRole('heading', { name: '镜头 4' })).toBeVisible();
+});
+
+test('新建镜头没收到回答，再点一次不会多建', async ({ page }) => {
+  await signIn(page);
+  await createScene(page, '镜头重试');
+  await loseNextResponse(page, '**/api/scenes/*/shots', 'POST');
+  await addShot(page);
+  await expect(page.getByRole('alert')).toContainText('不确定有没有建好');
+  await addShot(page);
+  await expect(page.getByRole('heading', { name: '镜头 1' })).toBeVisible();
+  await page.getByRole('link', { name: '← 第 1 集 · 重逢' }).click();
+  await expect(page.getByRole('link', { name: /^镜头 \d$/ })).toHaveCount(1);
+});
+
+test('两个页面改同一个镜头，提示冲突，不会互相覆盖；站位分开保存', async ({ page, context }) => {
+  await signIn(page);
+  await createScene(page, '镜头冲突');
+  await addShot(page);
+  await expect(page.getByRole('heading', { name: '镜头 1' })).toBeVisible();
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await other.getByLabel('动作').fill('另一页写的动作');
+  await save(other);
+  await expect(status(other)).toHaveText('已保存');
+
+  await page.getByLabel('动作').fill('这一页写的动作');
+  await page.getByText('开场站位（可以留空').click();
+  await page.getByLabel('开场站位', { exact: true }).fill('阿栀在左');
+  const blocking = page.locator('form').filter({ has: page.getByLabel('开场站位') });
+  await blocking.getByRole('button', { name: '保存' }).click();
+  await expect(blocking.getByRole('status')).toHaveText('已保存');
+  // 保存站位不影响还没保存的镜头内容，也不会让它冲突。
+  await expect(page.getByLabel('动作')).toHaveValue('这一页写的动作');
+
+  await page.getByRole('button', { name: '保存' }).first().click();
+  await expect(page.getByRole('alert')).toContainText('动作：另一页写的动作');
+  await expect(page.getByLabel('动作')).toHaveValue('这一页写的动作');
+});

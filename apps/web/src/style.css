@@ -147,7 +147,7 @@ label {
   font-weight: 600;
 }
 
-input:not([type="radio"], [type="file"]),
+input:not([type="radio"], [type="checkbox"], [type="file"]),
 select,
 textarea {
   width: 100%;
@@ -406,4 +406,59 @@ dd {
   margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.below {
+  margin-top: 16px;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.actions.small {
+  gap: 6px;
+}
+
+.actions.small button {
+  padding: 3px 10px;
+  white-space: nowrap;
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 16px;
+}
+
+.fields,
+.stack {
+  display: grid;
+  gap: 12px;
+}
+
+.fields {
+  margin-top: 12px;
+}
+
+fieldset.line {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.pair {
+  display: contents;
+}
+
+.prompt {
+  padding: 14px;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--background);
+  border: 1px solid var(--line);
+  border-radius: 6px;
 }

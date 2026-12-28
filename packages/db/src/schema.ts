@@ -1,8 +1,10 @@
 import type {
   AspectRatio,
+  CameraMove,
   ImageContentType,
   ImagePurpose,
   Role,
+  ShotSize,
   StyleType,
 } from '@green-fruit/shared';
 import type { ColumnType, Generated, JSONColumnType } from 'kysely';
@@ -43,6 +45,8 @@ export interface WorksTable {
   style_type: StyleType;
   style_description: string;
   budget_limit_cents: number | null;
+  /** 最近一次分给镜头的编号。 */
+  last_shot_number: Generated<number>;
   version: Generated<number>;
   /** 产生当前版本的那次保存的编号，每次修改 version 时一起更新。 */
   save_id: string;
@@ -121,6 +125,84 @@ export interface ApprovedReferenceImagesTable {
   purpose: Fixed<ImagePurpose>;
 }
 
+export interface EpisodesTable {
+  id: Generated<string>;
+  request_id: Fixed<string>;
+  work_id: Fixed<string>;
+  /** 从小到大排列，中间可以有空号。 */
+  position: number;
+  title: string;
+  version: Generated<number>;
+  save_id: string;
+  created_at: CreatedAt;
+}
+
+export interface ScenesTable {
+  id: Generated<string>;
+  request_id: Fixed<string>;
+  work_id: Fixed<string>;
+  episode_id: Fixed<string>;
+  location_id: string;
+  position: number;
+  time: string;
+  version: Generated<number>;
+  save_id: string;
+  created_at: CreatedAt;
+}
+
+export interface SegmentsTable {
+  id: Generated<string>;
+  work_id: Fixed<string>;
+  scene_id: Fixed<string>;
+  blocking: Generated<string>;
+  version: Generated<number>;
+  save_id: string;
+  created_at: CreatedAt;
+}
+
+export interface ShotsTable {
+  id: Generated<string>;
+  request_id: Fixed<string>;
+  work_id: Fixed<string>;
+  scene_id: Fixed<string>;
+  segment_id: string;
+  number: Fixed<number>;
+  position: number;
+  duration_ms: number;
+  size: ShotSize | null;
+  camera_move: CameraMove | null;
+  action: Generated<string>;
+  camera_position: Generated<string>;
+  lens: Generated<string>;
+  composition: Generated<string>;
+  eyeline: Generated<string>;
+  focus: Generated<string>;
+  version: Generated<number>;
+  save_id: string;
+  created_at: CreatedAt;
+}
+
+export interface ShotCastTable {
+  shot_id: Fixed<string>;
+  work_id: Fixed<string>;
+  character_id: Fixed<string>;
+  look_id: Fixed<string>;
+  position: Fixed<number>;
+}
+
+export interface LinesTable {
+  /** 由界面生成。 */
+  id: Fixed<string>;
+  work_id: Fixed<string>;
+  shot_id: Fixed<string>;
+  character_id: string;
+  position: number;
+  text: string;
+  tone: string;
+  offscreen: boolean;
+  created_at: CreatedAt;
+}
+
 export interface Database {
   users: UsersTable;
   sessions: SessionsTable;
@@ -133,4 +215,10 @@ export interface Database {
   reference_images: ReferenceImagesTable;
   approved_references: ApprovedReferencesTable;
   approved_reference_images: ApprovedReferenceImagesTable;
+  episodes: EpisodesTable;
+  scenes: ScenesTable;
+  segments: SegmentsTable;
+  shots: ShotsTable;
+  shot_cast: ShotCastTable;
+  lines: LinesTable;
 }

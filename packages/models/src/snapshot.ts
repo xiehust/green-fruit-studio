@@ -1,0 +1,51 @@
+import type { AspectRatio, ReferenceImage, ShotContent, StyleType } from '@green-fruit/shared';
+
+/** 用到的那一版定稿。 */
+export interface ApprovedSnapshot {
+  /** 定稿的编号。 */
+  approvedId: string;
+  name: string;
+  description: string;
+  images: Pick<ReferenceImage, 'id' | 'purpose' | 'width' | 'height'>[];
+}
+
+export interface CharacterSnapshot {
+  characterId: string;
+  name: string;
+  /** 镜头里可能用到的全部称呼：现在的，以及定稿时的。 */
+  names: string[];
+  /** 只在画外说话、不出场的角色没有定稿。 */
+  look: (ApprovedSnapshot & { appearance: string }) | null;
+}
+
+export interface LineSnapshot {
+  id: string;
+  characterId: string;
+  text: string;
+  tone: string;
+  offscreen: boolean;
+  /** 说完这句要多久。 */
+  durationMs: number;
+}
+
+export interface ShotSnapshot extends Omit<ShotContent, 'cast' | 'lines'> {
+  id: string;
+  number: number;
+  /** 出场角色的编号。 */
+  cast: string[];
+  lines: LineSnapshot[];
+}
+
+/** 生成一段视频所依据的全部内容，不依赖具体厂商。只取自定稿和已保存的镜头。 */
+export interface SegmentSnapshot {
+  aspectRatio: AspectRatio;
+  style: { type: StyleType; description: string };
+  time: string;
+  blocking: string;
+  location: ApprovedSnapshot;
+  /** 出场和说话的全部角色。先后决定提示词里的“人物1”“人物2”。 */
+  characters: CharacterSnapshot[];
+  shots: ShotSnapshot[];
+  /** 作品里全部角色的称呼，用来确认没有漏进提示词。 */
+  allNames: string[];
+}

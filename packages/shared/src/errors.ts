@@ -17,6 +17,8 @@ export type ApiErrorCode =
   | 'version_conflict'
   | 'name_taken'
   | 'has_approved'
+  | 'in_use'
+  | 'not_empty'
   | 'disabled'
   | 'images_missing'
   | 'too_many_images'

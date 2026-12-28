@@ -48,6 +48,22 @@ test('未登录时，其他接口都返回 401，包括忘记配置权限的新�
           ['POST', `/api/${table}/${id}/approvals`],
         ] as const,
     ),
+    ['GET', `/api/works/${id}/episodes`],
+    ['POST', `/api/works/${id}/episodes`],
+    ['POST', `/api/episodes/${id}/scenes`],
+    ['POST', `/api/scenes/${id}/shots`],
+    ['GET', `/api/episodes/${id}`],
+    ['GET', `/api/shots/${id}`],
+    ...['episodes', 'scenes', 'shots'].flatMap(
+      (table) =>
+        [
+          ['PATCH', `/api/${table}/${id}`],
+          ['DELETE', `/api/${table}/${id}`],
+          ['POST', `/api/${table}/${id}/move`],
+        ] as const,
+    ),
+    ['PATCH', `/api/segments/${id}`],
+    ['GET', `/api/segments/${id}/preview`],
     ['GET', '/api/voices'],
     ['GET', `/api/media/${id}`],
     ['GET', '/api/added-without-any-config'],

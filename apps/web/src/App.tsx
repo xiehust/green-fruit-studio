@@ -4,11 +4,14 @@ import { Link, Navigate, NavLink, Route, Routes } from 'react-router';
 import { ApiFailure, api } from './api.ts';
 import { CharacterPage } from './pages/CharacterPage.tsx';
 import { EditWorkPage } from './pages/EditWorkPage.tsx';
+import { EpisodePage } from './pages/EpisodePage.tsx';
+import { EpisodesPage } from './pages/EpisodesPage.tsx';
 import { MembersPage } from './pages/MembersPage.tsx';
 import { NewSettingPage } from './pages/NewSettingPage.tsx';
 import { NewWorkPage } from './pages/NewWorkPage.tsx';
 import { ReferencePage } from './pages/ReferencePage.tsx';
 import { SettingsPage } from './pages/SettingsPage.tsx';
+import { ShotPage } from './pages/ShotPage.tsx';
 import { SignInPage } from './pages/SignInPage.tsx';
 import { WorksPage } from './pages/WorksPage.tsx';
 import { SessionContext } from './session.tsx';
@@ -77,6 +80,9 @@ function Studio({ user, onSignedOut }: { user: CurrentUser; onSignedOut: () => v
           <Route path="/works/new" element={<NewWorkPage />} />
           <Route path="/works/:id" element={<EditWorkPage />} />
           <Route path="/works/:id/settings" element={<SettingsPage />} />
+          <Route path="/works/:id/episodes" element={<EpisodesPage />} />
+          <Route path="/episodes/:id" element={<EpisodePage />} />
+          <Route path="/shots/:id" element={<ShotPage />} />
           <Route path="/works/:id/characters/new" element={<NewSettingPage kind="character" />} />
           <Route path="/works/:id/locations/new" element={<NewSettingPage kind="location" />} />
           <Route path="/characters/:id" element={<CharacterPage />} />

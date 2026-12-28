@@ -1,9 +1,13 @@
 import { readdir } from 'node:fs/promises';
 import type {
   Character,
+  Episode,
   ImagePurpose,
   Reference,
   ReferenceKind,
+  Scene,
+  SegmentPreview,
+  Shot,
   Work,
   WorkSettings,
 } from '@green-fruit/shared';
@@ -21,7 +25,7 @@ export const change = (version: number, changes: object) => ({
   ...changes,
 });
 
-/** 像界面一样操作角色和地点。默认每一步都要成功；要看失败的结果，用 try 开头的。 */
+/** 像界面一样操作角色、地点和镜头。默认每一步都要成功；要看失败的结果，用 try 开头的。 */
 export function settingsClient(client: Client) {
   async function create<T>(url: string, body: object): Promise<T> {
     const response = await client.send('POST', url, {
@@ -94,6 +98,34 @@ export function settingsClient(client: Client) {
     return upload(look, 'face');
   }
 
+  const newEpisode = (workId: string, title = '') =>
+    create<Episode>(`/api/works/${workId}/episodes`, { title });
+  const newScene = (episodeId: string, locationId: string, time = '') =>
+    create<Scene>(`/api/episodes/${episodeId}/scenes`, { locationId, time });
+  const newShot = (sceneId: string) => create<Shot>(`/api/scenes/${sceneId}/shots`, {});
+  const readShot = async (id: string): Promise<Shot> =>
+    (await client.send('GET', `/api/shots/${id}`)).json();
+  const readEpisode = async (id: string): Promise<Episode> =>
+    (await client.send('GET', `/api/episodes/${id}`)).json();
+  const trySaveShot = (seen: Shot, changes: object) =>
+    client.send('PATCH', `/api/shots/${seen.id}`, { body: change(seen.version, changes) });
+  async function saveShot(seen: Shot, changes: object): Promise<Shot> {
+    const response = await trySaveShot(seen, changes);
+    expect([response.statusCode, response.body]).toEqual([200, expect.anything()]);
+    return response.json();
+  }
+  const preview = async (shot: Shot): Promise<SegmentPreview> =>
+    (await client.send('GET', `/api/segments/${shot.segment.id}/preview`)).json();
+
+  /** 一部作品，里面有一集、一场和一个空镜头。 */
+  async function newStory() {
+    const work = await newWork();
+    const location = await newLocation(work.id);
+    const episode = await newEpisode(work.id, '重逢');
+    const scene = await newScene(episode.id, location.id, '雨夜');
+    return { work, location, episode, scene, shot: await newShot(scene.id) };
+  }
+
   const overview = async (workId: string): Promise<WorkSettings> =>
     (await client.send('GET', `/api/works/${workId}/settings`)).json();
 
@@ -111,6 +143,15 @@ export function settingsClient(client: Client) {
     tryApprove,
     approve,
     overview,
+    newEpisode,
+    newScene,
+    newShot,
+    newStory,
+    readShot,
+    readEpisode,
+    trySaveShot,
+    saveShot,
+    preview,
   };
 }
 

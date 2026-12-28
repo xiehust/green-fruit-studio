@@ -1,6 +1,6 @@
-import { useState } from 'react';
 import { useNavigate } from 'react-router';
-import { ApiFailure, api } from './api.ts';
+import { api } from './api.ts';
+import { ignoreNotFound, useAction } from './useAction.ts';
 
 /** 角色、造型和地点的停用、恢复和删除，并说明规则。 */
 export function ItemActions({
@@ -23,25 +23,7 @@ export function ItemActions({
   onChanged: () => void;
 }) {
   const navigate = useNavigate();
-  const [problem, setProblem] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  async function run(what: string, action: () => Promise<unknown>) {
-    setBusy(true);
-    setProblem('');
-    try {
-      await action();
-    } catch (error) {
-      if (!(error instanceof ApiFailure)) throw error;
-      setProblem(
-        error.uncertain
-          ? `不确定有没有${what}，请再试一次：${error.message}`
-          : `没有${what}：${error.message}`,
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
+  const { run, busy, problem } = useAction();
 
   const setDisabled = (disable: boolean) =>
     run(disable ? '停用' : '恢复', async () => {
@@ -53,10 +35,7 @@ export function ItemActions({
     const extra = label === '角色' ? '它的造型和参考图也会一起删除，' : '它的参考图也会一起删除，';
     if (!window.confirm(`删除${label}“${name}”？${extra}不能恢复。`)) return;
     void run('删除', async () => {
-      await api('DELETE', url).catch((error) => {
-        // 上次其实已经删掉了，只是没收到回答。
-        if (!(error instanceof ApiFailure && error.code === 'not_found')) throw error;
-      });
+      await api('DELETE', url).catch(ignoreNotFound);
       await navigate(parentPath);
     });
   }
@@ -68,7 +47,7 @@ export function ItemActions({
         停用后不能定稿，也不能用于新的镜头；已有的定稿会保留，随时可以恢复。
         {hasApproved
           ? `这个${label}有过定稿，可能已被引用，所以不能删除，只能停用。`
-          : `还没有定稿过的${label}可以删除；有过定稿就只能停用。`}
+          : `没有定稿过、也没有用在场和镜头里的${label}可以删除，其余只能停用。`}
       </p>
       {problem && (
         <p className="notice error" role="alert">

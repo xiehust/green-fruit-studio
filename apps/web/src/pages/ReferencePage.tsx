@@ -6,15 +6,17 @@ import {
   type Reference,
   type ReferenceKind,
 } from '@green-fruit/shared';
-import { useCallback, useRef, useState } from 'react';
+import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { ApprovalBadge } from '../ApprovalBadge.tsx';
 import { ApiFailure, api } from '../api.ts';
 import { ItemActions } from '../ItemActions.tsx';
 import { LoadedView } from '../LoadedView.tsx';
 import { Picture, ReferenceImages } from '../ReferenceImages.tsx';
+import { RefreshProblem } from '../RefreshProblem.tsx';
 import { SaveSection } from '../SaveSection.tsx';
 import { SettingFields, type SettingForm } from '../SettingFields.tsx';
+import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { useVersionedForm } from '../useVersionedForm.ts';
 
@@ -108,14 +110,7 @@ function ReferenceEditor({
           {notice}
         </p>
       )}
-      {refreshProblem && (
-        <div className="notice error" role="alert">
-          <p>没有读到最新内容，下面显示的可能不是最新的：{refreshProblem}</p>
-          <button type="button" onClick={() => void refresh()}>
-            重新读取
-          </button>
-        </div>
-      )}
+      <RefreshProblem problem={refreshProblem} refresh={refresh} />
 
       <form
         className="card wide block"
@@ -160,29 +155,6 @@ function ReferenceEditor({
       />
     </div>
   );
-}
-
-/** 每次操作后重新读取。只采用最后一次读取的结果，先发后到的不会盖掉新的。 */
-function useLatest(loaded: Reference, url: string) {
-  const [latest, setLatest] = useState(loaded);
-  const [problem, setProblem] = useState('');
-  const current = useRef<AbortController | null>(null);
-
-  const refresh = useCallback(async () => {
-    current.current?.abort();
-    const controller = new AbortController();
-    current.current = controller;
-    try {
-      const reference = await api<Reference>('GET', url, { signal: controller.signal });
-      if (controller.signal.aborted) return;
-      setLatest(reference);
-      setProblem('');
-    } catch (error) {
-      if (!(error instanceof ApiFailure)) throw error;
-      if (!controller.signal.aborted) setProblem(error.message);
-    }
-  }, [url]);
-  return { latest, refresh, problem };
 }
 
 function Approval({

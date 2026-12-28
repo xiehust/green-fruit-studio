@@ -1,0 +1,148 @@
+import type { Database } from '@green-fruit/db';
+import { type ApprovedSnapshot, estimateSpeechMs, type SegmentSnapshot } from '@green-fruit/models';
+import type { Reference, Segment } from '@green-fruit/shared';
+import type { Kysely } from 'kysely';
+import { findShot } from './episodes.ts';
+import { ApiError } from './errors.ts';
+import { findReference } from './routes/settings.ts';
+
+export async function findSegment(db: Kysely<Database>, id: string): Promise<Segment> {
+  const segment = await db
+    .selectFrom('segments')
+    .select(['id', 'blocking', 'version', 'save_id as saveId'])
+    .where('id', '=', id)
+    .executeTakeFirst();
+  if (!segment) throw new ApiError(404, 'not_found', '没有这个生成段');
+  return segment;
+}
+
+/**
+ * 收集生成一段视频所依据的全部内容。造型和地点只读当前定稿，不读正在改的内容。
+ * 有 problems 时 snapshot 为 null。
+ */
+export async function readSegmentSnapshot(
+  db: Kysely<Database>,
+  segmentId: string,
+): Promise<{ snapshot: SegmentSnapshot | null; problems: string[]; notes: string[] }> {
+  const source = await db
+    .selectFrom('segments')
+    .innerJoin('scenes', 'scenes.id', 'segments.scene_id')
+    .innerJoin('works', 'works.id', 'segments.work_id')
+    .select([
+      'segments.scene_id',
+      'segments.blocking',
+      'scenes.time',
+      'scenes.location_id',
+      'works.id as work_id',
+      'works.aspect_ratio',
+      'works.style_type',
+      'works.style_description',
+    ])
+    .where('segments.id', '=', segmentId)
+    .executeTakeFirst();
+  if (!source) throw new ApiError(404, 'not_found', '没有这个生成段');
+
+  const problems: string[] = [];
+  const notes: string[] = [];
+  /** 当前定稿。没有时记下问题。 */
+  const approvedOf = (reference: Reference, label: string): ApprovedSnapshot | null => {
+    const current = reference.approved[0];
+    if (!current) {
+      problems.push(`${label}还没有定稿`);
+      return null;
+    }
+    if (reference.status === 'changed') {
+      notes.push(`${label}有改动，还没有重新定稿，用的是第 ${current.number} 版定稿`);
+    }
+    const { id, name, description, images } = current;
+    return { approvedId: id, name, description, images };
+  };
+
+  const sceneShots = await db
+    .selectFrom('shots')
+    .select(['id', 'segment_id'])
+    .where('scene_id', '=', source.scene_id)
+    .orderBy('position')
+    .execute();
+  const indexes = sceneShots.flatMap((shot, index) => (shot.segment_id === segmentId ? index : []));
+  if (indexes.some((value, index) => index > 0 && value !== (indexes[index - 1] ?? 0) + 1)) {
+    problems.push('同一个生成段里的镜头必须前后相连，现在中间隔着别的镜头');
+  }
+  const shots = [];
+  for (const index of indexes) shots.push(await findShot(db, sceneShots[index]?.id ?? ''));
+
+  const allCharacters = await db
+    .selectFrom('characters')
+    .select(['id', 'name'])
+    .where('work_id', '=', source.work_id)
+    .execute();
+  const nameOf = (id: string) => allCharacters.find((one) => one.id === id)?.name ?? '';
+
+  // 先出场的排在前面，只在画外说话的排在最后。
+  const looks = new Map<string, string>();
+  for (const { characterId, lookId } of shots.flatMap((shot) => shot.cast)) {
+    const chosen = looks.get(characterId);
+    if (chosen && chosen !== lookId) {
+      problems.push(`${nameOf(characterId)}在同一个生成段里有两个造型，请分成两段`);
+    }
+    looks.set(characterId, chosen ?? lookId);
+  }
+  const characters: SegmentSnapshot['characters'] = [];
+  for (const [characterId, lookId] of looks) {
+    const reference = await findReference(db, 'look', lookId);
+    const approved = approvedOf(reference, `造型“${reference.characterName}·${reference.name}”`);
+    if (!approved) continue;
+    const { characterName, characterAppearance } = reference.approved[0] ?? {};
+    const name = nameOf(characterId);
+    characters.push({
+      characterId,
+      name,
+      names: [...new Set([name, characterName ?? name])],
+      look: { ...approved, appearance: characterAppearance ?? '' },
+    });
+  }
+  const speakers = new Set(shots.flatMap((shot) => shot.lines.map((line) => line.characterId)));
+  for (const characterId of speakers) {
+    if (looks.has(characterId)) continue;
+    const name = nameOf(characterId);
+    characters.push({ characterId, name, names: [name], look: null });
+  }
+
+  const place = await findReference(db, 'location', source.location_id);
+  const location = approvedOf(place, `地点“${place.name}”`);
+  if (problems.length > 0 || !location) return { snapshot: null, problems, notes };
+  return {
+    snapshot: {
+      aspectRatio: source.aspect_ratio,
+      style: { type: source.style_type, description: source.style_description },
+      time: source.time,
+      blocking: source.blocking,
+      location,
+      characters,
+      shots: shots.map((shot) => ({
+        id: shot.id,
+        number: shot.number,
+        durationMs: shot.durationMs,
+        size: shot.size,
+        cameraMove: shot.cameraMove,
+        action: shot.action,
+        cameraPosition: shot.cameraPosition,
+        lens: shot.lens,
+        composition: shot.composition,
+        eyeline: shot.eyeline,
+        focus: shot.focus,
+        cast: shot.cast.map((member) => member.characterId),
+        // 还没有配音，时长按字数估计。
+        lines: shot.lines.map((line) => ({ ...line, durationMs: estimateSpeechMs(line.text) })),
+      })),
+      allNames: [
+        ...new Set([
+          ...allCharacters.map(({ name }) => name),
+          ...characters.flatMap(({ names }) => names),
+        ]),
+      ],
+    },
+    problems,
+    notes,
+  };
+}
