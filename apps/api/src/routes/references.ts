@@ -1,5 +1,10 @@
 import type { Database } from '@green-fruit/db';
-import { inspectImage, type MediaStore, UnsuitableImageError } from '@green-fruit/media';
+import {
+  inspectImage,
+  type MediaStore,
+  StorageFullError,
+  UnsuitableImageError,
+} from '@green-fruit/media';
 import {
   approvalInputSchema,
   EXTRA_IMAGES_MAX,
@@ -56,7 +61,13 @@ export function referenceRoutes(
         const mediaId = crypto.randomUUID();
         // 先写文件。之后无论在哪里中断，最多多出一个没有记录的文件，由 media:clean 清理。
         // 写库出错时也不在这里删文件，因为出错不代表没有提交。
-        await media.write(mediaId, request.body);
+        await media.write(mediaId, request.body).catch((error) => {
+          if (!(error instanceof StorageFullError)) throw error;
+          request.log.error({ err: error }, '存储空间不够，图片没有保存');
+          // 用 413，不用 5xx：界面把 5xx 当作“不确定有没有成功”，而这里确定没有保存。
+          const message = '服务器的存储空间不够，请联系管理员';
+          throw new ApiError(413, 'storage_full', message);
+        });
         await db.transaction().execute(async (trx) => {
           await lockReference(trx, kind, id);
           const added = await trx

@@ -123,7 +123,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       approved_id uuid not null,
       media_id uuid not null,
       work_id uuid not null,
-      purpose text not null,
+      purpose text not null check (purpose in ('front', 'side', 'face', 'wide', 'other')),
       primary key (approved_id, media_id),
       foreign key (work_id, approved_id) references approved_references (work_id, id),
       foreign key (work_id, media_id) references media_files (work_id, id)
@@ -153,7 +153,31 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     await sql`
       create trigger refuse_change before update or delete on ${sql.table(table)}
         for each row execute function refuse_change()`.execute(db);
+    await sql`
+      create trigger refuse_truncate before truncate on ${sql.table(table)}
+        for each statement execute function refuse_change()`.execute(db);
   }
+  // 提交时检查图片是否齐全：造型正好是正面、侧面和脸部特写各一张；地点有一张全景，其余只能是
+  // 其他角度。推迟到提交时，因为定稿和它的图片是先后写入的。
+  await sql`
+    create function require_complete_approval() returns trigger language plpgsql as $$
+    declare
+      purposes text[] := array(
+        select purpose from approved_reference_images where approved_id = new.id order by purpose
+      );
+    begin
+      if (case when new.look_id is not null
+        then purposes = array['face', 'front', 'side']
+        else array_remove(purposes, 'other') = array['wide']
+      end) then
+        return null;
+      end if;
+      raise exception '定稿的图片不齐全，或用途不对' using errcode = 'check_violation';
+    end $$`.execute(db);
+  await sql`
+    create constraint trigger require_complete_approval after insert on approved_references
+      deferrable initially deferred
+      for each row execute function require_complete_approval()`.execute(db);
   await sql`
     create trigger refuse_change before update on media_files
       for each row execute function refuse_change()`.execute(db);

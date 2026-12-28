@@ -22,5 +22,6 @@ export type ApiErrorCode =
   | 'too_many_images'
   | 'unsuitable_image'
   | 'file_too_large'
+  | 'storage_full'
   | 'request_failed'
   | 'internal';

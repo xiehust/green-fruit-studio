@@ -23,15 +23,14 @@ export class UnsuitableImageError extends Error {}
 export async function inspectImage(bytes: Uint8Array): Promise<ImageInfo> {
   const notAnImage = () =>
     new UnsuitableImageError('这不是能识别的图片。请上传 PNG、JPEG 或 WebP 图片');
-  // 这一步只读文件头，所以不限制像素，尺寸由下面的 imageProblem 判断。
-  const metadata = await sharp(bytes, { limitInputPixels: false })
-    .metadata()
-    .catch(() => {
-      throw notAnImage();
-    });
+  const metadata = await readHeader(bytes).catch(() => {
+    throw notAnImage();
+  });
   const contentType = CONTENT_TYPES[metadata.format as keyof typeof CONTENT_TYPES];
   if (!contentType) throw notAnImage();
-  if ((metadata.pages ?? 1) > 1) throw new UnsuitableImageError('不能使用动图，请上传静态图片');
+  if ((metadata.pages ?? 1) > 1 || (metadata.format === 'png' && isAnimatedPng(bytes))) {
+    throw new UnsuitableImageError('不能使用动图，请上传静态图片');
+  }
 
   const { width, height } = metadata.autoOrient;
   const problem = imageProblem({ width, height });
@@ -50,4 +49,24 @@ export async function inspectImage(bytes: Uint8Array): Promise<ImageInfo> {
     throw new UnsuitableImageError('图片不完整或已损坏，请换一张');
   }
   return { contentType, byteSize: bytes.byteLength, width, height };
+}
+
+/**
+ * 只读文件头，所以不限制像素，尺寸由 imageProblem 判断。
+ * 写成 async，因为内容为空时 sharp() 会直接抛错，而不是返回失败的 Promise。
+ */
+async function readHeader(bytes: Uint8Array) {
+  return sharp(bytes, { limitInputPixels: false }).metadata();
+}
+
+/** 动态 PNG 在画面数据（IDAT）之前有一个 acTL 块。sharp 只读第一帧，不会说明它是动图。 */
+function isAnimatedPng(bytes: Uint8Array): boolean {
+  const png = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  // 前 8 个字节是文件标识。之后每块依次是长度、类型、内容和校验码。
+  for (let offset = 8; offset + 8 <= png.length; offset += png.readUInt32BE(offset) + 12) {
+    const type = png.toString('latin1', offset + 4, offset + 8);
+    if (type === 'acTL') return true;
+    if (type === 'IDAT') return false;
+  }
+  return false;
 }

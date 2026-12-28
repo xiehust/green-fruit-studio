@@ -1,8 +1,8 @@
 import { type Browser, expect, type Page, type Request, test } from '@playwright/test';
-import { createWork, loseNextResponse, save, signIn } from './support.ts';
+import { createWork, loseNextResponse, save, signIn, signInWithPassword } from './support.ts';
 
 test('登录，新建一部竖屏动漫作品，修改，刷新后仍在', async ({ page }) => {
-  await signIn(page);
+  await signInWithPassword(page);
   await createWork(page, '青果 初稿');
 
   await page.getByLabel('名称').fill('青果 定名');

@@ -2,7 +2,23 @@ import { expect, type Page } from '@playwright/test';
 
 const ADMIN_PASSWORD = process.env.E2E_ADMIN_PASSWORD ?? '';
 
-export async function signIn(page: Page, username = 'admin', password = ADMIN_PASSWORD) {
+/**
+ * 打开作品列表。默认是管理员，用 sign-in.setup.ts 里登录好的会话，不再填一次密码：
+ * 登录限速在核对密码之前就计数，很多用例同时用同一个账号登录会被拒绝。
+ */
+export async function signIn(page: Page, username?: string, password = '') {
+  if (username) return signInWithPassword(page, username, password);
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: '作品' })).toBeVisible();
+}
+
+/** 在登录页填用户名和密码。先去掉已有的会话。 */
+export async function signInWithPassword(
+  page: Page,
+  username = 'admin',
+  password = ADMIN_PASSWORD,
+) {
+  await page.context().clearCookies();
   await page.goto('/');
   await page.getByLabel('用户名').fill(username);
   await page.getByLabel('密码').fill(password);
@@ -19,6 +35,16 @@ export async function createWork(page: Page, name: string) {
   await page.getByLabel('画风描述').fill('清爽的赛璐璐上色');
   await page.getByRole('button', { name: '新建' }).click();
   await expect(page.getByRole('heading', { name })).toBeVisible();
+}
+
+/** 填好名称和描述并新建，停在新建好的那一页。 */
+export async function createItem(page: Page, link: string, name: string, description: string) {
+  await page.getByRole('link', { name: link }).click();
+  const label = { 新建角色: '固定称呼', 新建造型: '造型名称', 新建地点: '地点名称' }[link] ?? '';
+  await page.getByLabel(label).fill(name);
+  await page.getByLabel(/描述/).fill(description);
+  await page.getByRole('button', { name: '新建' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toContainText(name);
 }
 
 export const save = (page: Page) => page.getByRole('button', { name: '保存' }).click();

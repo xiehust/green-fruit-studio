@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ApiFailure } from './api.ts';
+import { useUnsaved } from './unsaved.ts';
 
 /** 会被人修改的内容。 */
 export interface Versioned {
@@ -146,14 +147,17 @@ export function useVersionedForm<T extends Versioned, F extends object>({
   }
 
   const uncertain = unconfirmed.length > 0;
+  /** 有没有需要保存的内容。上次结果不明时也算有，即使表单已经改回原样。 */
+  const changed = uncertain || !sameContent(form, toForm(saved));
+  useUnsaved(changed);
+
   return {
     saved,
     form,
     edit,
     save,
     saving,
-    /** 有没有需要保存的内容。上次结果不明时也算有，即使表单已经改回原样。 */
-    changed: uncertain || !sameContent(form, toForm(saved)),
+    changed,
     uncertain,
     conflict,
     resolveConflict,

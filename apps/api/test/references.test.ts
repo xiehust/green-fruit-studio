@@ -1,3 +1,4 @@
+import type { Reference } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { makeImage } from '../../../test/support/images.ts';
@@ -104,6 +105,120 @@ test('数据库拒绝修改、删除定稿和它的图片，也不能事后再�
     sql`delete from media_files where id = ${look.images[0]?.id}`.execute(db),
   ).rejects.toMatchObject({ code: '23503' });
   expect(await me.read(look)).toEqual(look);
+});
+
+test('数据库拒绝清空定稿，连带清空也不行', async () => {
+  const look = await me.approve(await me.readyLook((await newCharacter()).id));
+  const db = studio.db as unknown as Kysely<unknown>;
+  for (const statement of [
+    sql`truncate approved_reference_images`,
+    sql`truncate approved_references cascade`,
+    sql`truncate characters cascade`,
+    sql`truncate media_files cascade`,
+  ]) {
+    await expect(statement.execute(db)).rejects.toMatchObject({ code: '23001' });
+  }
+  expect(await me.read(look)).toEqual(look);
+});
+
+test('绕过接口直接写数据库时，图片不齐或用途不对的定稿不能提交', async () => {
+  const look = await me.readyLook((await newCharacter()).id);
+  const location = await me.upload(await me.upload(await newLocation(), 'wide'), 'other');
+  const [front, side, face] = look.images.map((image) => image.id);
+  const [wide, other] = location.images.map((image) => image.id);
+
+  /** 在一次事务里写入一版定稿和它的图片。 */
+  const write = (target: Reference, images: [string | undefined, string][]) =>
+    studio.db.transaction().execute(async (trx) => {
+      const isLook = target.kind === 'look';
+      const { id } = await trx
+        .insertInto('approved_references')
+        .values({
+          work_id: workId,
+          [isLook ? 'look_id' : 'location_id']: target.id,
+          number: 1,
+          name: target.name,
+          description: '',
+          character_name: isLook ? '' : null,
+          character_appearance: isLook ? '' : null,
+          approved_by: me.account.id,
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      for (const [mediaId, purpose] of images) {
+        await sql`insert into approved_reference_images (approved_id, media_id, work_id, purpose)
+          values (${id}, ${mediaId}, ${workId}, ${purpose})`.execute(trx);
+      }
+    });
+
+  const incomplete: [Reference, [string | undefined, string][]][] = [
+    [look, []],
+    [
+      look,
+      [
+        [front, 'front'],
+        [side, 'side'],
+      ],
+    ],
+    [
+      look,
+      [
+        [front, 'front'],
+        [side, 'side'],
+        [face, 'side'],
+      ],
+    ],
+    [
+      look,
+      [
+        [front, 'front'],
+        [side, 'side'],
+        [face, 'face'],
+        [wide, 'wide'],
+      ],
+    ],
+    [
+      look,
+      [
+        [front, 'front'],
+        [side, 'side'],
+        [face, '随便写'],
+      ],
+    ],
+    [location, []],
+    [location, [[other, 'other']]],
+    [
+      location,
+      [
+        [wide, 'wide'],
+        [other, 'wide'],
+      ],
+    ],
+    [
+      location,
+      [
+        [wide, 'wide'],
+        [front, 'front'],
+      ],
+    ],
+  ];
+  for (const [target, images] of incomplete) {
+    await expect(write(target, images)).rejects.toMatchObject({ code: '23514' });
+  }
+  expect((await me.read(look)).approved).toEqual([]);
+  expect((await me.read(location)).approved).toEqual([]);
+
+  await write(look, [
+    [front, 'front'],
+    [side, 'side'],
+    [face, 'face'],
+  ]);
+  await write(location, [
+    [wide, 'wide'],
+    [other, 'other'],
+  ]);
+  expect((await me.read(look)).approved).toHaveLength(1);
+  expect((await me.read(location)).approved).toHaveLength(1);
 });
 
 test('缺少必需图片时不能定稿，并说明缺哪些', async () => {

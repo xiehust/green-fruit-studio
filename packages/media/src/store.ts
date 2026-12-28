@@ -11,7 +11,7 @@ const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
  * 换成对象存储时，只需要另写一个实现。
  */
 export interface MediaStore {
-  /** 返回时文件已经完整落盘。先写文件再写数据库，记录就不会指向不存在的文件。 */
+  /** 返回时文件已经完整落盘；失败时不留下残片，空间不够时抛出 StorageFullError。先写文件再写数据库，记录就不会指向不存在的文件。 */
   write(id: string, bytes: Uint8Array): Promise<void>;
   /** 文件不存在时返回 null。 */
   read(id: string): Promise<Readable | null>;
@@ -19,6 +19,12 @@ export interface MediaStore {
   /** 列出这个时间之前写入的文件。 */
   listOlderThan(time: Date): Promise<string[]>;
 }
+
+/** 存储空间不够，文件确定没有保存。 */
+export class StorageFullError extends Error {}
+
+const isDiskFull = (error: unknown) =>
+  ['ENOSPC', 'EDQUOT'].includes((error as NodeJS.ErrnoException).code ?? '');
 
 /** 从 MEDIA_DIR 读取存放目录，不设置时用仓库里的 media。 */
 export function mediaDirectoryFromEnv(env: NodeJS.ProcessEnv = process.env): string {
@@ -41,10 +47,16 @@ export async function createDiskMediaStore(directory: string): Promise<MediaStor
       // wx：同名文件已存在时报错，不会覆盖。
       const file = await open(pathOf(id), 'wx', 0o600);
       try {
-        await file.writeFile(bytes);
-        await file.sync();
-      } finally {
-        await file.close();
+        try {
+          await file.writeFile(bytes);
+          await file.sync();
+        } finally {
+          await file.close();
+        }
+      } catch (error) {
+        // 这时还没有写数据库，不会有记录指向它，可以当场删掉没写完的文件。
+        await rm(pathOf(id), { force: true }).catch(() => {});
+        throw isDiskFull(error) ? new StorageFullError('存储空间不够', { cause: error }) : error;
       }
       // 目录也要落盘，否则断电后可能找不到刚建的文件。
       const parent = await open(root, 'r');

@@ -1,9 +1,14 @@
-import { readdir, utimes } from 'node:fs/promises';
+import { type FileHandle, open, readdir, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
 import { IMAGE_LIMITS } from '@green-fruit/shared';
 import sharp from 'sharp';
-import { afterEach, beforeEach, expect, test } from 'vitest';
-import { makeImage, makePngBomb } from '../../../test/support/images.ts';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import {
+  makeAnimatedPng,
+  makeImage,
+  makePngBomb,
+  makePngWithText,
+} from '../../../test/support/images.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { cleanMedia } from '../src/clean-media.ts';
 import { expectRecordsHaveFiles, settingsClient } from './support.ts';
@@ -63,6 +68,7 @@ const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="800"><s
 const pngStart = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 test.each([
+  ['空文件', () => Buffer.alloc(0)],
   ['网页', () => Buffer.from('<!doctype html><script>alert(1)</script>')],
   ['SVG', () => Buffer.from(svg)],
   ['带 XML 声明的 SVG', () => Buffer.from(`<?xml version="1.0"?>\n${svg}`)],
@@ -73,11 +79,20 @@ test.each([
   ['PDF', () => Buffer.from('%PDF-1.7\n')],
   ['传了一半的 PNG', async () => (await makeNoise('png')).subarray(0, 20_000)],
   ['传了一半的 JPEG', async () => (await makeNoise('jpeg')).subarray(0, 20_000)],
-  ['动图', makeAnimation],
+  ['动态 WebP', makeAnimatedWebp],
+  ['动态 PNG', makeAnimatedPng],
 ])('拒绝不能用的文件：%s', async (_name, make) => {
   const response = await me.tryUpload(location, 'wide', { bytes: await make() });
   expect([response.statusCode, response.json().error]).toEqual([400, 'unsuitable_image']);
   expect(await expectRecordsHaveFiles(studio)).toEqual({ records: 0, files: 0 });
+});
+
+test('动图说明是动图；静态 PNG 里碰巧有同样的字样时可以用', async () => {
+  for (const bytes of [await makeAnimatedWebp(), await makeAnimatedPng()]) {
+    const response = await me.tryUpload(location, 'wide', { bytes });
+    expect(response.json().message).toContain('不能使用动图');
+  }
+  await me.upload(location, 'wide', { bytes: await makePngWithText('acTL') });
 });
 
 test('服务进程里关掉了其他格式的解码器，SVG 不会被解析', async () => {
@@ -97,7 +112,7 @@ const makeNoise = (format: 'png' | 'jpeg') =>
     .toFormat(format)
     .toBuffer();
 
-async function makeAnimation() {
+async function makeAnimatedWebp() {
   const frames = await Promise.all(['#f00', '#0f0'].map((color) => makeImage({ color })));
   return sharp(frames, { join: { animated: true } })
     .webp()
@@ -166,32 +181,46 @@ test('存储名由系统生成；地址里不能带路径', async () => {
   await expect(studio.media.read('../package.json')).rejects.toThrow('uuid');
 });
 
-test('写文件中途失败时没有记录，原来的图还在，可以重试', async () => {
-  await studio.stop();
-  let broken = false;
-  await start({
-    wrapMedia: (media) => ({
-      ...media,
-      write: async (id, bytes) => {
-        if (!broken) return media.write(id, bytes);
-        await media.write(id, bytes.subarray(0, 100));
-        throw new Error('磁盘已满');
-      },
-    }),
+/** 之后每次写文件都只写进去一部分，然后像真的磁盘那样报错。返回的函数让它恢复正常。 */
+async function breakDisk(code: string) {
+  const file = await open(import.meta.filename);
+  const prototype: FileHandle = Object.getPrototypeOf(file);
+  await file.close();
+  const spy = vi.spyOn(prototype, 'writeFile').mockImplementation(async function (
+    this: FileHandle,
+    bytes,
+  ) {
+    await this.write((bytes as Buffer).subarray(0, 100));
+    throw Object.assign(new Error(code), { code });
   });
+  return () => spy.mockRestore();
+}
+
+test('磁盘写满时说明原因，不留残片也没有记录，原来的图还在，腾出空间后可以重试', async () => {
   const before = await me.upload(location, 'wide');
-  broken = true;
   const replaces = before.images[0]?.id;
   const requestId = crypto.randomUUID();
+  const repair = await breakDisk('ENOSPC');
   const failed = await me.tryUpload(location, 'wide', { replaces, requestId });
-  expect(failed.statusCode).toBe(500);
+  repair();
+  // 界面把 5xx 当作“不确定有没有成功”，而这里确定没有保存。
+  expect([failed.statusCode, failed.json().error]).toEqual([413, 'storage_full']);
+  expect(failed.json().message).toContain('服务器的存储空间不够');
+  expect(studio.logs.join('')).toContain('存储空间不够');
   expect(await me.read(location)).toEqual(before);
-  expect(await expectRecordsHaveFiles(studio)).toEqual({ records: 1, files: 2 });
+  expect(await expectRecordsHaveFiles(studio)).toEqual({ records: 1, files: 1 });
 
-  broken = false;
   const after = await me.upload(location, 'wide', { replaces, requestId });
   expect(after.images[0]?.id).not.toBe(replaces);
   await expectRecordsHaveFiles(studio);
+});
+
+test('写文件遇到其他错误时，同样不留残片和记录', async () => {
+  const repair = await breakDisk('EIO');
+  const failed = await me.tryUpload(location, 'wide');
+  repair();
+  expect(failed.statusCode).toBe(500);
+  expect(await expectRecordsHaveFiles(studio)).toEqual({ records: 0, files: 0 });
 });
 
 test('写好文件后数据库断开，没有记录也没有换图，孤立文件之后能清理掉', async () => {

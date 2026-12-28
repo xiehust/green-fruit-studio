@@ -1,16 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import { makeImage } from '../test/support/images.ts';
-import { createWork, loseNextResponse, save, signIn } from './support.ts';
-
-/** 填好名称和描述并新建，停在新建好的那一页。 */
-async function createItem(page: Page, link: string, name: string, description: string) {
-  await page.getByRole('link', { name: link }).click();
-  const label = { 新建角色: '固定称呼', 新建造型: '造型名称', 新建地点: '地点名称' }[link] ?? '';
-  await page.getByLabel(label).fill(name);
-  await page.getByLabel(/描述/).fill(description);
-  await page.getByRole('button', { name: '新建' }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toContainText(name);
-}
+import { createItem, createWork, loseNextResponse, save, signIn } from './support.ts';
 
 async function uploadImage(page: Page, button: string, color = '#3f7a28') {
   const buffer = await makeImage({ color });

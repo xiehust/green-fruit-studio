@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { ApiFailure, api } from './api.ts';
+import { discardUnsaved } from './unsaved.ts';
 
 /** 角色、造型和地点的停用、恢复和删除，并说明规则。 */
 export function ItemActions({
@@ -57,7 +58,9 @@ export function ItemActions({
         // 上次其实已经删掉了，只是没收到回答。
         if (!(error instanceof ApiFailure && error.code === 'not_found')) throw error;
       });
-      await navigate(parentPath);
+      // 已经确认过删除，写到一半的内容也不要了。
+      discardUnsaved();
+      await navigate(parentPath, { replace: true });
     });
   }
 

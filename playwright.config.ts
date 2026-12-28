@@ -5,6 +5,9 @@ const port = Number(process.env.E2E_PORT || 4199);
 // 管理员密码每次随机生成，通过环境变量传给测试服务和测试用例。
 process.env.E2E_ADMIN_PASSWORD ??= randomBytes(16).toString('hex');
 
+/** 管理员登录后的会话。只对这次测试的临时服务有效，不进仓库。 */
+export const ADMIN_SESSION = 'test-results/admin-session.json';
+
 export default defineConfig({
   testDir: 'e2e',
   // 每条测试用自己新建的作品，互不影响。
@@ -17,6 +20,10 @@ export default defineConfig({
     locale: 'zh-CN',
     trace: 'retain-on-failure',
   },
+  projects: [
+    { name: '登录', testMatch: 'sign-in.setup.ts' },
+    { name: '用例', dependencies: ['登录'], use: { storageState: ADMIN_SESSION } },
+  ],
   webServer: {
     command: 'node e2e/server.ts',
     env: { E2E_PORT: String(port) },
