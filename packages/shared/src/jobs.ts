@@ -69,6 +69,7 @@ export const SCENARIOS = [
   'slow_download',
   'download_broken',
   'download_truncated',
+  'check_fails',
 ] as const;
 export type Scenario = (typeof SCENARIOS)[number];
 export const SCENARIO_LABELS: Record<Scenario, string> = {
@@ -82,6 +83,7 @@ export const SCENARIO_LABELS: Record<Scenario, string> = {
   slow_download: '下载很慢',
   download_broken: '第一次下载不下来，要手动重试',
   download_truncated: '第一次只下载到一半',
+  check_fails: '内容完整，但通不过检查',
 };
 /** 配音没有查询和下载，只有这几种。 */
 export const SPEECH_SCENARIOS: readonly Scenario[] = [
@@ -89,6 +91,7 @@ export const SPEECH_SCENARIOS: readonly Scenario[] = [
   'failed',
   'moderation',
   'submit_timeout',
+  'check_fails',
 ];
 
 const scenarioSchema = z.enum(SCENARIOS).default('success');
@@ -128,6 +131,15 @@ export const resolutionSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('charged') }),
 ]);
 export type Resolution = z.input<typeof resolutionSchema>;
+
+/** 人看过或听过没有通过检查的结果后做的决定。花费都照记。 */
+export const receivedDecisionSchema = z.discriminatedUnion('action', [
+  /** 能用，照常完成。带上播放过的那个文件，之后又换了就不算。 */
+  z.strictObject({ action: z.literal('accept'), mediaId: z.uuid() }),
+  /** 不能用，或者取不回来，结束这个任务。 */
+  z.strictObject({ action: z.literal('give_up') }),
+]);
+export type ReceivedDecision = z.input<typeof receivedDecisionSchema>;
 
 export interface JobEvent {
   at: string;
@@ -169,8 +181,12 @@ export interface Job {
   createdAt: string;
   createdBy: string;
   result: JobResult | null;
+  /** 收到了、能播放，但没有通过检查的文件，等人决定能不能用。从 receivedUrl 读取。 */
+  received: JobResult | null;
   events: JobEvent[];
 }
+export const receivedUrl = (jobId: string, mediaId: string) =>
+  `/api/jobs/${jobId}/received/${mediaId}`;
 
 /** 一类任务的花费。模拟和真实分开计算。 */
 export interface Spending {

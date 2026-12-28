@@ -1,12 +1,15 @@
 import type { Database } from '@green-fruit/db';
 import type { AudioVideoInfo } from '@green-fruit/media';
-import type { JobStatus, Resolution } from '@green-fruit/shared';
-import { type Kysely, sql, type Transaction, type UpdateObject } from 'kysely';
+import { type JobStatus, jobStatusLabel, type Resolution } from '@green-fruit/shared';
+import { type Kysely, type Selectable, sql, type Transaction, type UpdateObject } from 'kysely';
 import { recordEvent } from './events.ts';
 
 /**
  * 任务状态只在这个文件里改。每次都先核对现在的状态，对不上就不改并返回 false，
  * 所以同一步重复执行、或者人和后台同时操作，都只有一个生效。每一步都留下记录。
+ *
+ * 联系厂商要等，等的时候编号可能已经还给了别的任务，人也可能填了新的。所以先联系厂商、再写回来的
+ * 每一步，都要传入发出请求时的任务（Sent），状态和编号都没有变才写，否则丢弃并记日志。
  */
 
 type Db = Kysely<Database>;
@@ -19,12 +22,17 @@ const FRESH = { attempts: 0, next_attempt_at: NOW, problem: '' } as const;
 
 const yuan = (cents: number) => `${(cents / 100).toFixed(2)} 元`;
 
+/** 发出请求时的任务。厂商的回答说的是那时的编号，不一定是现在的。 */
+export type Sent = Pick<Selectable<Database['jobs']>, 'id' | 'status' | 'provider_job_id'>;
+
 interface Step {
   from: JobStatus[];
   to: JobStatus;
   message: string;
   set?: Changes;
   userId?: string;
+  /** 编号也必须还是这个。 */
+  providerJobId?: string | null;
   /** 在同一个事务里，状态改好之后执行。 */
   attach?: (trx: Transaction<Database>, job: { id: string; workId: string }) => Promise<void>;
 }
@@ -36,6 +44,9 @@ async function move(db: Db, id: string, step: Step): Promise<boolean> {
       .set({ ...step.set, status: step.to })
       .where('id', '=', id)
       .where('status', 'in', step.from)
+      .$if(step.providerJobId !== undefined, (query) =>
+        query.where('provider_job_id', 'is not distinct from', step.providerJobId ?? null),
+      )
       .returning('work_id')
       .executeTakeFirst();
     if (!row) return false;
@@ -49,6 +60,41 @@ async function move(db: Db, id: string, step: Step): Promise<boolean> {
     });
     return true;
   });
+}
+
+/** 按厂商的回答改状态。任务已经不是发出请求时的样子，就丢弃。 */
+async function writeBack(
+  db: Db,
+  sent: Sent,
+  { from, ...step }: Omit<Step, 'providerJobId'>,
+): Promise<boolean> {
+  const written = await move(db, sent.id, {
+    ...step,
+    from: from.filter((status) => status === sent.status),
+    providerJobId: sent.provider_job_id,
+  });
+  if (!written) await logDiscarded(db, sent, step.message, step.to);
+  return written;
+}
+
+/** 状态和编号都还是发出请求时的样子。 */
+const unchanged = (sent: Sent) =>
+  sql<boolean>`id = ${sent.id} and status = ${sent.status}
+    and provider_job_id is not distinct from ${sent.provider_job_id}`;
+
+async function logDiscarded(db: Db, sent: Sent, what: string, to?: JobStatus) {
+  const now = await db
+    .selectFrom('jobs')
+    .select(['status', 'provider_job_id'])
+    .where('id', '=', sent.id)
+    .executeTakeFirst();
+  // 上一次其实已经写好了，只是确认没有传回来。
+  if (now && now.status === to && now.provider_job_id === sent.provider_job_id) return;
+  const describe = (job?: Omit<Sent, 'id'>) =>
+    `${job?.status}，编号 ${job?.provider_job_id ?? '无'}`;
+  console.warn(
+    `任务 ${sent.id} 的写回已丢弃（${what}）：发出请求时是 ${describe(sent)}，现在是 ${describe(now)}`,
+  );
 }
 
 // ---- 提交 ----
@@ -68,22 +114,12 @@ export async function saveProviderJobId(
   id: string,
   providerJobId: string,
 ): Promise<boolean> {
-  const holder = await db
-    .selectFrom('jobs')
-    .innerJoin('jobs as mine', (join) =>
-      join
-        .onRef('mine.model', '=', 'jobs.model')
-        .onRef('mine.simulated', '=', 'jobs.simulated')
-        .on('mine.id', '=', id),
-    )
-    .select(['jobs.id', 'jobs.estimated_cents'])
-    .where('jobs.provider_job_id', '=', providerJobId)
-    .where('jobs.id', '<>', id)
-    .executeTakeFirst();
+  const holder = await findHolder(db, id, providerJobId);
   if (holder) {
     const problem = `编号 ${providerJobId} 其实是另一个任务的，已经还给它`;
-    const returned = await move(db, holder.id, {
+    await move(db, holder.id, {
       from: ['submitted', 'downloading', 'download_failed'],
+      providerJobId,
       to: 'unknown',
       message: problem,
       set: {
@@ -96,9 +132,10 @@ export async function saveProviderJobId(
       },
       attach: (trx, job) => forgetReceived(trx, job.id),
     });
-    if (!returned) {
-      const conflict = `厂商给的编号 ${providerJobId} 已经被另一个完成的任务用了，请核对两边的结果`;
-      await note(db, holder.id, `这个编号和另一个任务的相同：${providerJobId}，请核对结果`);
+    const still = await findHolder(db, id, providerJobId);
+    if (still) {
+      const conflict = `厂商给的编号 ${providerJobId} 已经记在另一个任务上（${jobStatusLabel(still)}），请核对两边的结果`;
+      await note(db, still.id, `这个编号和另一个任务的相同：${providerJobId}，请核对结果`);
       return markUnknown(db, id, conflict);
     }
   }
@@ -120,6 +157,21 @@ export async function saveProviderJobId(
   if (!saved) await note(db, id, `厂商编号到得太晚，没有采用：${providerJobId}`);
   return saved;
 }
+
+/** 用着这个编号的另一个任务。 */
+const findHolder = (db: Db, id: string, providerJobId: string) =>
+  db
+    .selectFrom('jobs')
+    .innerJoin('jobs as mine', (join) =>
+      join
+        .onRef('mine.model', '=', 'jobs.model')
+        .onRef('mine.simulated', '=', 'jobs.simulated')
+        .on('mine.id', '=', id),
+    )
+    .select(['jobs.id', 'jobs.kind', 'jobs.status', 'jobs.estimated_cents'])
+    .where('jobs.provider_job_id', '=', providerJobId)
+    .where('jobs.id', '<>', id)
+    .executeTakeFirst();
 
 /** 不知道厂商有没有收到，继续占用预算，等人决定，不自动重交。 */
 export const markUnknown = (db: Db, id: string, reason: string) =>
@@ -149,8 +201,8 @@ export async function recoverInterrupted(
 }
 
 /** 确定没有结果，也没有扣费：厂商拒绝、生成失败、审核不通过，或者素材准备不了。 */
-export const fail = (db: Db, id: string, reason: string) =>
-  move(db, id, {
+export const fail = (db: Db, sent: Sent, reason: string) =>
+  writeBack(db, sent, {
     from: ['queued', 'submitting', 'submitted'],
     to: 'failed',
     message: `${reason}。已释放预算`,
@@ -162,11 +214,11 @@ export const fail = (db: Db, id: string, reason: string) =>
 /** 厂商那边的进展。查询成功了，之前的失败说明也不再需要。 */
 export async function updateProgress(
   db: Db,
-  id: string,
+  sent: Sent,
   providerStatus: 'queued' | 'running',
   delayMs: number,
 ) {
-  await db
+  const { numUpdatedRows } = await db
     .updateTable('jobs')
     .set({
       provider_status: providerStatus,
@@ -174,28 +226,30 @@ export async function updateProgress(
       attempts: 0,
       next_attempt_at: after(delayMs),
     })
-    .where('id', '=', id)
+    .where(unchanged(sent))
     .where('status', '=', 'submitted')
-    .execute();
+    .executeTakeFirstOrThrow();
+  if (numUpdatedRows === 0n) await logDiscarded(db, sent, '厂商那边的进展');
 }
 
 /** 查询或下载暂时失败，过一会儿再试。只是推迟，不改状态。 */
-export async function postpone(db: Db, id: string, problem: string, delayMs: number) {
-  await db
+export async function postpone(db: Db, sent: Sent, problem: string, delayMs: number) {
+  const { numUpdatedRows } = await db
     .updateTable('jobs')
     .set((eb) => ({
       problem,
       attempts: eb('attempts', '+', 1),
       next_attempt_at: after(delayMs),
     }))
-    .where('id', '=', id)
+    .where(unchanged(sent))
     .where('status', 'in', ['submitted', 'downloading'])
-    .execute();
+    .executeTakeFirstOrThrow();
+  if (numUpdatedRows === 0n) await logDiscarded(db, sent, problem);
 }
 
 /** 厂商那边没有这个编号。可能是填错了，也可能已经过了 7 天，还是由人决定。 */
-export const loseTrack = (db: Db, id: string) =>
-  move(db, id, {
+export const loseTrack = (db: Db, sent: Sent) =>
+  writeBack(db, sent, {
     from: ['submitted'],
     to: 'unknown',
     message: '厂商那里查不到这个编号',
@@ -208,8 +262,8 @@ export const loseTrack = (db: Db, id: string) =>
   });
 
 /** 厂商已经生成好，按实际用量结算，接着下载。钱在这时已经花了，下载失败也不退。 */
-export const startDownloading = (db: Db, id: string, cents: number) =>
-  move(db, id, {
+export const startDownloading = (db: Db, sent: Sent, cents: number) =>
+  writeBack(db, sent, {
     from: ['submitted'],
     to: 'downloading',
     message: `已生成，按实际用量结算 ${yuan(cents)}，开始下载`,
@@ -233,6 +287,8 @@ export async function receiveResult(
   id: string,
   content: Uint8Array,
   cents: number,
+  /** 厂商说的时长。之后每次重新检查都要用，不然只有一半的 MP3 查不出来。 */
+  expectedMs?: number,
 ): Promise<boolean> {
   const keep = (trx: Kysely<Database>, job: { id: string; workId: string }) =>
     trx
@@ -241,7 +297,9 @@ export async function receiveResult(
         job_id: job.id,
         work_id: job.workId,
         content: Buffer.from(content),
+        expected_ms: expectedMs ?? null,
         media_id: null,
+        info: null,
       })
       .onConflict((conflict) => conflict.column('job_id').doNothing())
       .execute();
@@ -267,41 +325,66 @@ export async function receiveResult(
   return false;
 }
 
-/** 能重新下载、但没有通过检查的文件。只留一份，换下来的返回给调用的人删除。 */
+/**
+ * 没有通过检查的文件，留给人看或听，再决定用不用。info 是能播放的部分，完全打不开时为 null。
+ * 每个任务只留最近的一份。不再需要的文件返回给调用的人删除。
+ */
 export async function keepRejected(
   db: Db,
-  job: { id: string; workId: string },
-  mediaId: string,
-  problem: string,
+  sent: Sent,
+  file: { mediaId: string; info: ReceivedInfo | null; problem: string },
 ): Promise<string | null> {
-  return db.transaction().execute(async (trx) => {
+  const { mediaId, problem } = file;
+  const info = file.info && JSON.stringify(file.info);
+  const kept = await db.transaction().execute(async (trx) => {
+    const job = await trx
+      .selectFrom('jobs')
+      .select('work_id')
+      .where(unchanged(sent))
+      .forUpdate()
+      .executeTakeFirst();
+    if (!job) return null;
     const previous = await trx
       .selectFrom('received_results')
       .select('media_id')
-      .where('job_id', '=', job.id)
-      .forUpdate()
+      .where('job_id', '=', sent.id)
       .executeTakeFirst();
-    await forgetReceived(trx, job.id);
     await trx
       .insertInto('received_results')
-      .values({ job_id: job.id, work_id: job.workId, content: null, media_id: mediaId, problem })
+      .values({
+        job_id: sent.id,
+        work_id: job.work_id,
+        content: null,
+        expected_ms: null,
+        media_id: mediaId,
+        info,
+        problem,
+      })
+      .onConflict((conflict) =>
+        conflict.column('job_id').doUpdateSet({ media_id: mediaId, info, problem }),
+      )
       .execute();
-    return previous?.media_id === mediaId ? null : (previous?.media_id ?? null);
+    return { unwanted: previous?.media_id === mediaId ? null : (previous?.media_id ?? null) };
   });
+  if (kept) return kept.unwanted;
+  // 这是旧编号的文件，不能留在这个任务名下。
+  await logDiscarded(db, sent, '没有通过检查的文件');
+  return mediaId;
 }
 
 async function forgetReceived(trx: Kysely<Database>, id: string) {
   await trx.deleteFrom('received_results').where('job_id', '=', id).execute();
 }
 
-export type ResultFile = AudioVideoInfo & { mediaId: string; byteSize: number };
+export type ReceivedInfo = AudioVideoInfo & { byteSize: number };
+export type ResultFile = ReceivedInfo & { mediaId: string };
 
 /**
  * 文件已经写好，也通过了检查。加上记录、挂到任务上、标为完成、删掉先前留下的内容，
  * 都在同一个事务里。视频、配音和以后的图片都走这里。
  */
-export const saveResult = (db: Db, id: string, file: ResultFile) =>
-  move(db, id, {
+export const saveResult = (db: Db, sent: Sent, file: ResultFile) =>
+  writeBack(db, sent, {
     from: ['downloading'],
     to: 'succeeded',
     message: '已检查并保存',
@@ -312,8 +395,8 @@ export const saveResult = (db: Db, id: string, file: ResultFile) =>
     },
   });
 
-export const failDownload = (db: Db, id: string, reason: string) =>
-  move(db, id, {
+export const failDownload = (db: Db, sent: Sent, reason: string) =>
+  writeBack(db, sent, {
     from: ['downloading'],
     to: 'download_failed',
     message: `没有保存下来：${reason}`,
@@ -389,18 +472,16 @@ export async function requestCancel(db: Db, id: string, userId: string): Promise
   });
 }
 
-export async function refuseCancel(db: Db, id: string, reason: string) {
-  await db
-    .updateTable('jobs')
-    .set({ cancel_requested_at: null })
-    .where('id', '=', id)
-    .where('status', '=', 'submitted')
-    .execute();
-  await note(db, id, `没有取消：${reason}`);
-}
+export const refuseCancel = (db: Db, sent: Sent, reason: string) =>
+  writeBack(db, sent, {
+    from: ['submitted'],
+    to: 'submitted',
+    message: `没有取消：${reason}`,
+    set: { cancel_requested_at: null },
+  });
 
-export const confirmCancelled = (db: Db, id: string) =>
-  move(db, id, {
+export const confirmCancelled = (db: Db, sent: Sent) =>
+  writeBack(db, sent, {
     from: ['submitted'],
     to: 'cancelled',
     message: '厂商已取消，没有扣费，已释放预算',
@@ -413,6 +494,50 @@ export const retryDownload = (db: Db, id: string, userId: string) =>
     to: 'downloading',
     message: '再试一次',
     set: FRESH,
+    userId,
+  });
+
+/** 要确认的文件已经不是留着的那一份。 */
+class FileChangedError extends Error {}
+
+/** 人看过或听过没有通过检查的文件，确认能用。只能确认看过的那一份，之后又重新下载过就不算。 */
+export async function acceptReceived(
+  db: Db,
+  id: string,
+  mediaId: string,
+  userId: string,
+): Promise<boolean> {
+  try {
+    return await move(db, id, {
+      from: ['download_failed'],
+      to: 'succeeded',
+      message: '没有通过检查，由人播放后确认能用，照常完成',
+      set: { problem: '' },
+      userId,
+      attach: async (trx, job) => {
+        const row = await trx
+          .deleteFrom('received_results')
+          .where('job_id', '=', id)
+          .where('media_id', '=', mediaId)
+          .returning('info')
+          .executeTakeFirst();
+        if (!row?.info) throw new FileChangedError();
+        await attachResult(trx, job, { ...(row.info as ReceivedInfo), mediaId });
+      },
+    });
+  } catch (error) {
+    if (error instanceof FileChangedError) return false;
+    throw error;
+  }
+}
+
+/** 人确认结果不能用。钱已经花了，所以费用照记；收到的内容还留着，不删。 */
+export const giveUpResult = (db: Db, job: { id: string; costCents: number }, userId: string) =>
+  move(db, job.id, {
+    from: ['download_failed'],
+    to: 'failed',
+    message: `确认结果不能用，结束这个任务，花费 ${yuan(job.costCents)} 照记`,
+    set: { problem: '结果不能用，已经结束，花费照记' },
     userId,
   });
 

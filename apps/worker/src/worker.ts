@@ -74,10 +74,11 @@ async function processJobs(context: Context, tickMs: number, waiting: Waiting): 
       .catch(async (error) => {
         if (signal.aborted) return;
         console.error(`任务 ${job.id} 出错，稍后再试`, messageOf(error));
-        // 放慢，不要因为同一个错误不停地查。
+        // 还没有提交的下次重新来。已经提交的放慢，不要因为同一个错误不停地查。
+        if (submitting) return;
         const problem = `处理时出错，会再试：${messageOf(error)}`;
         await transitions
-          .postpone(context.db, job.id, problem, backoff(context, job.attempts))
+          .postpone(context.db, job, problem, backoff(context, job.attempts))
           .catch(() => {});
       })
       .finally(() => {
@@ -144,10 +145,10 @@ async function refuse({ db }: Context, job: JobRow, vendor: VendorIdentity) {
   const nameOf = ({ model, simulated }: VendorIdentity) => `${simulated ? '模拟 ' : ''}${model}`;
   const reason = `这个任务要用 ${nameOf(job)}，现在接的是 ${nameOf(vendor)}`;
   if (job.status === 'queued') {
-    await transitions.fail(db, job.id, `${reason}，没有提交`);
+    await transitions.fail(db, job, `${reason}，没有提交`);
     return;
   }
-  await transitions.postpone(db, job.id, `${reason}，暂时不能继续`, 60_000);
+  await transitions.postpone(db, job, `${reason}，暂时不能继续`, 60_000);
 }
 
 /** 锁跟着这一条数据库连接。连接断了锁就没了，lost 会中断，要重新拿。 */

@@ -77,6 +77,8 @@ test('未登录时，其他接口都返回 401，包括忘记配置权限的新�
     ['POST', `/api/jobs/${id}/cancel`],
     ['POST', `/api/jobs/${id}/retry-download`],
     ['POST', `/api/jobs/${id}/resolve`],
+    ['GET', `/api/jobs/${id}/received/${id}`],
+    ['POST', `/api/jobs/${id}/received`],
     ['GET', '/api/voices'],
     ['GET', `/api/media/${id}`],
     ['GET', '/api/added-without-any-config'],

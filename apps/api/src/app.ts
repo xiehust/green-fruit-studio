@@ -114,7 +114,7 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
   referenceRoutes(app, { db, media });
   episodeRoutes(app, { db });
   shotRoutes(app, { db });
-  jobRoutes(app, { db });
+  jobRoutes(app, { db, media });
   candidateRoutes(app, { db });
   mediaRoutes(app, { db, media });
   // 未知接口也要先登录，并且不会落到下面的界面文件上。

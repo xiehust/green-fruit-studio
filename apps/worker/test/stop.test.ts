@@ -107,3 +107,28 @@ test.each([
     }
   },
 );
+
+test('拿到结果却连不上数据库时停止：说明在等数据库，恢复后存好再退出', async () => {
+  const { shot } = await me.newReadyShot({ texts: ['好。'] });
+  const services = await startServices('start', 1000);
+  const { pool } = studio;
+  try {
+    await expect.poll(services.output, { timeout: 30_000 }).toContain('开始处理任务');
+    // 57P03 就是数据库正在重启时给的错误。
+    await pool.query(`create function unavailable() returns trigger language plpgsql as
+      $$ begin raise exception 'the database system is starting up' using errcode = '57P03'; end $$`);
+    await pool.query(`create trigger unavailable before insert on received_results
+      for each row execute function unavailable()`);
+    const [job] = (await me.speak(shot.id)).jobs as [Job];
+    await expect.poll(services.output, { timeout: 15_000 }).toContain('还没有保存，1 秒后重试');
+    services.pressCtrlC();
+    await expect.poll(services.output).toContain('有 1 个结果已经拿到，但数据库连不上');
+    expect(services.output()).not.toContain('在等厂商的结果');
+    await pool.query('drop trigger unavailable on received_results');
+    await expect.poll(services.stopped, { timeout: 30_000 }).toBe(true);
+    expect((await me.readJob(job.id)).costState).toBe('settled');
+    expect(['succeeded', 'downloading']).toContain((await me.readJob(job.id)).status);
+  } finally {
+    services.forceStop();
+  }
+});

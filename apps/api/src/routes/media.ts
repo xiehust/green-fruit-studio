@@ -1,6 +1,6 @@
 import type { Database } from '@green-fruit/db';
 import type { ByteRange, MediaStore } from '@green-fruit/media';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import { ApiError } from '../errors.ts';
 import { idParamsSchema } from './settings.ts';
@@ -19,34 +19,46 @@ export function mediaRoutes(
       .executeTakeFirst();
     if (!file) throw new ApiError(404, 'not_found', '没有这个文件');
 
-    const range = parseRange(request.headers.range, file.byte_size);
-    if (range === 'unsatisfiable') {
-      reply.header('content-range', `bytes */${file.byte_size}`);
-      throw new ApiError(416, 'request_failed', '请求的范围超出了文件');
-    }
-    const content = await media.read(file.id, range ?? undefined);
-    if (!content) {
-      request.log.error({ mediaId: file.id }, '媒体文件有记录，但在磁盘上找不到');
-      throw new ApiError(404, 'not_found', '这个文件在服务器上找不到了，请联系管理员');
-    }
-    if (range) {
-      reply
-        .code(206)
-        .header('content-range', `bytes ${range.start}-${range.end}/${file.byte_size}`);
-    }
-    return (
-      reply
-        .header('content-type', file.content_type)
-        .header('content-length', range ? range.end - range.start + 1 : file.byte_size)
-        // 浏览器播放视频时按需要一段一段地读，拖动进度条也靠它。
-        .header('accept-ranges', 'bytes')
-        .header('content-disposition', 'inline')
-        // 类型只能是检查过的图片、音频和视频。即使有人想办法让浏览器把它当成网页，也不能执行脚本或读取数据。
-        .header('x-content-type-options', 'nosniff')
-        .header('content-security-policy', "default-src 'none'; frame-ancestors 'none'; sandbox")
-        .send(content)
-    );
+    return sendMedia(request, reply, media, {
+      id: file.id,
+      contentType: file.content_type,
+      byteSize: file.byte_size,
+    });
   });
+}
+
+/** 传出一个文件，支持只读其中一段。contentType 必须是检查内容得到的，不能用厂商或用户说的。 */
+export async function sendMedia(
+  request: FastifyRequest,
+  reply: FastifyReply,
+  media: MediaStore,
+  file: { id: string; contentType: string; byteSize: number },
+) {
+  const range = parseRange(request.headers.range, file.byteSize);
+  if (range === 'unsatisfiable') {
+    reply.header('content-range', `bytes */${file.byteSize}`);
+    throw new ApiError(416, 'request_failed', '请求的范围超出了文件');
+  }
+  const content = await media.read(file.id, range ?? undefined);
+  if (!content) {
+    request.log.error({ mediaId: file.id }, '媒体文件有记录，但在磁盘上找不到');
+    throw new ApiError(404, 'not_found', '这个文件在服务器上找不到了，请联系管理员');
+  }
+  if (range) {
+    reply.code(206).header('content-range', `bytes ${range.start}-${range.end}/${file.byteSize}`);
+  }
+  return (
+    reply
+      .header('content-type', file.contentType)
+      .header('content-length', range ? range.end - range.start + 1 : file.byteSize)
+      // 浏览器播放视频时按需要一段一段地读，拖动进度条也靠它。
+      .header('accept-ranges', 'bytes')
+      .header('content-disposition', 'inline')
+      // 类型只能是检查过的图片、音频和视频。即使有人想办法让浏览器把它当成网页，也不能执行脚本或读取数据。
+      .header('x-content-type-options', 'nosniff')
+      .header('content-security-policy', "default-src 'none'; frame-ancestors 'none'; sandbox")
+      .send(content)
+  );
 }
 
 /**

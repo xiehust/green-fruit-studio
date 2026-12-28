@@ -1,6 +1,11 @@
 import { stat } from 'node:fs/promises';
 import { transitions } from '@green-fruit/jobs';
-import { inspectAudioVideo, StorageFullError, UnsuitableMediaError } from '@green-fruit/media';
+import {
+  describeAudioVideo,
+  inspectAudioVideo,
+  StorageFullError,
+  UnsuitableMediaError,
+} from '@green-fruit/media';
 import type { JobKind } from '@green-fruit/shared';
 import { type Context, type JobRow, messageOf, persist } from './context.ts';
 
@@ -22,8 +27,6 @@ export interface ResultSource {
   }>;
   /** 厂商说的时长，没有说时不填。 */
   expectedMs?: number | undefined;
-  /** 内容已经在数据库里。不是的话，没通过检查的文件要另外留下。 */
-  stored: boolean;
 }
 
 /**
@@ -50,35 +53,32 @@ export async function saveResult(
     const info = await inspectAudioVideo(path, source.expectedMs);
     requireKind(job.kind, info.contentType);
     await persist(`任务 ${job.id} 的结果`, () =>
-      transitions.saveResult(db, job.id, { ...info, mediaId, byteSize: size }),
+      transitions.saveResult(db, job, { ...info, mediaId, byteSize: size }),
     );
   } catch (error) {
     // 停止时中断的，下次启动接着来，不算失败。
     if (signal.aborted && !written) throw error;
-    if (written) await keep(context, job, mediaId, messageOf(error), source.stored);
+    if (written) await keep(context, job, mediaId, messageOf(error));
     const reason = messageOf(error);
     if (job.attempts + 1 >= MAX_ATTEMPTS || error instanceof StorageFullError) {
-      await transitions.failDownload(db, job.id, reason);
+      await transitions.failDownload(db, job, reason);
       return;
     }
     const problem = `还没有保存好，会再试：${reason}`;
-    await transitions.postpone(db, job.id, problem, backoff(context, job.attempts));
+    await transitions.postpone(db, job, problem, backoff(context, job.attempts));
   }
 }
 
-/** 没有通过检查的文件先留着，每个任务只留最近的一份。原始内容在数据库里的不用再留文件。 */
-async function keep(
-  { db, media }: Context,
-  job: JobRow,
-  mediaId: string,
-  problem: string,
-  stored: boolean,
-) {
-  const unwanted = stored
-    ? mediaId
-    : await persist(`任务 ${job.id} 没有通过检查的文件`, () =>
-        transitions.keepRejected(db, { id: job.id, workId: job.work_id }, mediaId, problem),
-      );
+/** 没有通过检查的文件先留着，给人看或听。每个任务只留最近的一份。 */
+async function keep({ db, media }: Context, job: JobRow, mediaId: string, problem: string) {
+  const path = media.localPath(mediaId);
+  const playable = await describeAudioVideo(path);
+  const info = playable?.contentType.startsWith(TYPES[job.kind])
+    ? { ...playable, byteSize: (await stat(path)).size }
+    : null;
+  const unwanted = await persist(`任务 ${job.id} 没有通过检查的文件`, () =>
+    transitions.keepRejected(db, job, { mediaId, info, problem }),
+  );
   if (unwanted) await media.remove(unwanted);
 }
 
@@ -86,17 +86,19 @@ async function keep(
 export async function findReceived({ db, media }: Context, job: JobRow) {
   const row = await db
     .selectFrom('received_results')
-    .select(['content', 'media_id'])
+    .select(['content', 'expected_ms', 'media_id'])
     .where('job_id', '=', job.id)
     .executeTakeFirst();
   if (row?.content) {
-    const { content } = row;
-    return { stored: true, open: async () => ({ content, bytes: null }) } satisfies ResultSource;
+    const { content, expected_ms } = row;
+    return {
+      expectedMs: expected_ms ?? undefined,
+      open: async () => ({ content, bytes: null }),
+    } satisfies ResultSource;
   }
   if (!row?.media_id) return null;
   const { media_id } = row;
   return {
-    stored: false,
     open: async () => {
       const content = await media.read(media_id);
       if (!content) throw new Error('留下的文件找不到了');

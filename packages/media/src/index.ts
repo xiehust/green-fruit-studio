@@ -1,5 +1,6 @@
 export {
   type AudioVideoInfo,
+  describeAudioVideo,
   inspectAudioVideo,
   mixSpeech,
   requireFfmpeg,

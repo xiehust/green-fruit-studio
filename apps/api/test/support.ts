@@ -6,6 +6,7 @@ import type {
   Episode,
   ImagePurpose,
   Job,
+  JobStatus,
   Reference,
   ReferenceKind,
   Scenario,
@@ -286,17 +287,23 @@ export async function completeJobs({ db, media }: Studio) {
     const bytes = Buffer.from(`假的${kind}`);
     await media.write(mediaId, bytes);
     const file = { mediaId, byteSize: bytes.length };
+    const at = (status: JobStatus, provider_job_id: string | null) => ({
+      id,
+      status,
+      provider_job_id,
+    });
     await transitions.startSubmitting(db, id);
     if (kind === 'speech') {
       const durationMs = estimateSpeechMs((input as { text: string }).text);
       const audio = { contentType: 'audio/wav', durationMs, width: null, height: null } as const;
       await transitions.receiveResult(db, id, bytes, cents);
-      await transitions.saveResult(db, id, { ...file, ...audio });
+      await transitions.saveResult(db, at('downloading', null), { ...file, ...audio });
       continue;
     }
     const video = { contentType: 'video/mp4', durationMs: 5000, width: 768, height: 1366 } as const;
-    await transitions.saveProviderJobId(db, id, `test-${id}`);
-    await transitions.startDownloading(db, id, cents);
-    await transitions.saveResult(db, id, { ...file, ...video });
+    const number = `test-${id}`;
+    await transitions.saveProviderJobId(db, id, number);
+    await transitions.startDownloading(db, at('submitted', number), cents);
+    await transitions.saveResult(db, at('downloading', number), { ...file, ...video });
   }
 }

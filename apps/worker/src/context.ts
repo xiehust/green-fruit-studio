@@ -26,18 +26,26 @@ export const isDatabaseError = (error: unknown) =>
 const isPermanent = (error: unknown) =>
   error instanceof pg.DatabaseError && /^(22|23|42)/.test(error.code ?? '');
 
+/** 已经拿到、正在等数据库恢复才能保存的结果。停止时要告诉用户在等什么。 */
+export const unsaved = new Set<string>();
+
 /**
  * 保存已经花了钱的结果。数据库暂时连不上时一直重试，因为放弃就意味着丢掉它。
  * 可以重复执行：每一步都会先核对状态。
  */
 export async function persist<T>(what: string, action: () => Promise<T>): Promise<T> {
-  while (true) {
-    try {
-      return await action();
-    } catch (error) {
-      if (isPermanent(error)) throw error;
-      console.error(`${what}还没有保存，1 秒后重试：${messageOf(error)}`);
-      await sleep(1000);
+  try {
+    while (true) {
+      try {
+        return await action();
+      } catch (error) {
+        if (isPermanent(error)) throw error;
+        unsaved.add(what);
+        console.error(`${what}还没有保存，1 秒后重试：${messageOf(error)}`);
+        await sleep(1000);
+      }
     }
+  } finally {
+    unsaved.delete(what);
   }
 }
