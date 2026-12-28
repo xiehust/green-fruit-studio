@@ -7,7 +7,6 @@ import { downloadVideo, pollVideo, submitVideo } from './video.ts';
 
 /** 任意一个固定的数，所有后台任务进程用同一个。 */
 const LOCK_KEY = 4_100_001;
-const TICK_MS = 500;
 /** 同时准备和提交的任务。MiniMax 允许更多，一个人用不需要。 */
 const MAX_SUBMISSIONS = 4;
 const LOCK_RETRY_MS = 1000;
@@ -20,6 +19,8 @@ export async function runWorker(
   context: Omit<Context, 'signal'>,
   pool: pg.Pool,
   stop: AbortSignal,
+  /** 隔多久看一次有没有要处理的任务。 */
+  tickMs: number,
 ): Promise<void> {
   let waiting = false;
   while (!stop.aborted) {
@@ -39,7 +40,7 @@ export async function runWorker(
       const interrupted = await transitions.recoverInterrupted(context.db);
       if (interrupted > 0) console.log(`${interrupted} 个任务上次在提交途中中断，已标为状态不明`);
       console.log('开始处理任务');
-      await processJobs({ ...context, signal });
+      await processJobs({ ...context, signal }, tickMs);
     } catch (error) {
       console.error('处理任务时出错，稍后重新开始', messageOf(error));
       await sleep(LOCK_RETRY_MS, undefined, { signal: stop }).catch(() => {});
@@ -50,7 +51,7 @@ export async function runWorker(
 }
 
 /** 直到 signal 中断。返回前等手上的任务都告一段落，包括已经发给厂商、还没有回答的。 */
-async function processJobs(context: Context): Promise<void> {
+async function processJobs(context: Context, tickMs: number): Promise<void> {
   const { signal } = context;
   const running = new Map<string, Promise<void>>();
   let submissions = 0;
@@ -82,7 +83,7 @@ async function processJobs(context: Context): Promise<void> {
       } catch (error) {
         console.error('读取任务失败，稍后再试', messageOf(error));
       }
-      await sleep(TICK_MS, undefined, { signal }).catch(() => {});
+      await sleep(tickMs, undefined, { signal }).catch(() => {});
     }
   } finally {
     await Promise.all(running.values());

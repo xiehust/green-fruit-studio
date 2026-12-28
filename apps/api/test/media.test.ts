@@ -282,3 +282,39 @@ test('清理时保留正在用的图、历史定稿里的图和一天以内的�
   );
   expect(await me.read(location)).toEqual(current);
 });
+
+test('可以只读取一段；范围不合适时按标准处理', async () => {
+  const bytes = await makeImage();
+  const { images } = await me.upload(location, 'wide', { bytes });
+  const read = (range: string) =>
+    me.send('GET', `/api/media/${images[0]?.id}`, { headers: { range } });
+  const size = bytes.length;
+  for (const [range, start, end] of [
+    ['bytes=0-9', 0, 9],
+    ['bytes=10-', 10, size - 1],
+    ['bytes=-5', size - 5, size - 1],
+    [`bytes=${size - 1}-${size + 100}`, size - 1, size - 1],
+  ] as const) {
+    const response = await read(range);
+    expect([range, response.statusCode]).toEqual([range, 206]);
+    expect(response.headers['content-range']).toBe(`bytes ${start}-${end}/${size}`);
+    expect(response.headers['content-length']).toBe(String(end - start + 1));
+    expect(response.rawPayload.equals(bytes.subarray(start, end + 1))).toBe(true);
+  }
+  for (const range of [`bytes=${size}-`, 'bytes=-0']) {
+    const response = await read(range);
+    expect([range, response.statusCode]).toEqual([range, 416]);
+    expect(response.headers['content-range']).toBe(`bytes */${size}`);
+  }
+  // 不认识的写法、多段和写反的，都返回整个文件。
+  for (const range of ['items=0-1', 'bytes=0-1,4-5', 'bytes=9-3', 'bytes=-']) {
+    const response = await read(range);
+    expect([range, response.statusCode, response.rawPayload.length]).toEqual([range, 200, size]);
+  }
+  const whole = await me.send('GET', `/api/media/${images[0]?.id}`);
+  expect([whole.statusCode, whole.headers['accept-ranges']]).toEqual([200, 'bytes']);
+  const stranger = await studio.browser().send('GET', `/api/media/${images[0]?.id}`, {
+    headers: { range: 'bytes=0-9' },
+  });
+  expect(stranger.statusCode).toBe(401);
+});

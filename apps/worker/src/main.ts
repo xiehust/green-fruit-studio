@@ -36,6 +36,7 @@ try {
     },
     pool,
     stop.signal,
+    Math.min(500, stepMs),
   );
 } finally {
   await db.destroy();
