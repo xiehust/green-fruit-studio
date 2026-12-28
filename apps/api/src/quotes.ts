@@ -1,34 +1,43 @@
-import { createHash } from 'node:crypto';
 import type { Database } from '@green-fruit/db';
-import { currentTakes, type NewJob } from '@green-fruit/jobs';
+import type { NewJob } from '@green-fruit/jobs';
 import { SPEECH_MODEL, VIDEO_MODEL, type VideoInput } from '@green-fruit/models';
 import type { LineSpeech, SegmentPreview, Shot } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
-import { readSegment } from './segments.ts';
+import { fingerprintOf } from './freshness.ts';
+import type { SegmentContent } from './segments.ts';
+import { readLineTakes } from './takes.ts';
 import { VOICES } from './voices.ts';
 
-/**
- * 报价的指纹：由要提交的全部内容和价格算出。界面提交时带回来，和重新算的对不上，
- * 说明看过报价之后内容或价格又变了，就不提交。
- */
-const fingerprintOf = (content: unknown) =>
-  createHash('sha256').update(JSON.stringify(content)).digest('hex');
-
 export interface VideoQuote {
-  workId: string;
   preview: SegmentPreview;
+  /** 镜头本身还没填好的地方。 */
+  unfilled: string[];
+  /** 还缺能用的配音。 */
+  unspoken: string[];
   /** 能提交时才有。 */
   job: { input: Omit<VideoInput, 'scenario'>; shot: Shot; cents: number } | null;
 }
 
-/** 按现在已保存的内容，算出会发什么、要多少钱、还缺什么。 */
-export async function quoteVideo(db: Kysely<Database>, segmentId: string): Promise<VideoQuote> {
-  const { workId, shots, snapshot, problems, notes } = await readSegment(db, segmentId);
+/**
+ * 按现在已保存的内容，算出会发什么、要多少钱、还缺什么。
+ *
+ * 报价的指纹由要提交的全部内容和价格算出。界面提交时带回来，和重新算的对不上，
+ * 说明看过报价之后内容或价格又变了，就不提交。
+ */
+export function quoteVideo({
+  shots,
+  snapshot,
+  ready: approved,
+  problems,
+  speechProblems,
+  notes,
+}: SegmentContent): VideoQuote {
   const { label: modelLabel, simulated } = VIDEO_MODEL;
   const [shot] = shots;
-  if (!snapshot || !shot) {
+  if (!approved || !shot) {
     return {
-      workId,
+      unfilled: problems,
+      unspoken: speechProblems,
       job: null,
       preview: {
         request: null,
@@ -56,15 +65,18 @@ export async function quoteVideo(db: Kysely<Database>, segmentId: string): Promi
     },
   };
   const cents = VIDEO_MODEL.cents({ seconds: durationSeconds, images: imageIds.length });
-  const ready = prepared.problems.length === 0;
+  const allProblems = [...prepared.problems, ...speechProblems];
+  const ready = allProblems.length === 0;
   // 称呼和别名只影响提示词，提示词已经算在里面。只改了别名、提示词没有变时，报价仍然有效。
   const { names, ...content } = snapshot;
   const fingerprint = fingerprintOf([VIDEO_MODEL.model, simulated, content, input.request, cents]);
   return {
-    workId,
+    unfilled: prepared.problems,
+    unspoken: speechProblems,
     job: ready ? { input, shot, cents } : null,
     preview: {
       ...prepared,
+      problems: allProblems,
       modelLabel,
       notes: [...notes, ...prepared.notes],
       estimated: snapshot.shots.some((one) => one.lines.some((line) => line.speech === null)),
@@ -93,7 +105,7 @@ export async function quoteSpeech(db: Kysely<Database>, shot: Shot): Promise<Spe
     const character = characters.find(({ id }) => id === line.characterId);
     return { ...line, name: character?.name ?? '', voiceId: character?.voice_id ?? null };
   });
-  const takes = await currentTakes(db, lines);
+  const takes = await readLineTakes(db, lines);
   const pending = await db
     .selectFrom('jobs')
     .select('line_id')
@@ -117,12 +129,13 @@ export async function quoteSpeech(db: Kysely<Database>, shot: Shot): Promise<Spe
         : characterCount > SPEECH_MODEL.maxCharacters
           ? '台词太长'
           : null;
-    const take = takes.get(id);
+    const { takes: candidates = [], selection = null, current = null } = takes.get(id) ?? {};
     return {
       lineId: id,
-      take: take
-        ? { mediaId: take.mediaId, contentType: take.contentType, durationMs: take.durationMs }
-        : null,
+      takes: candidates,
+      selection,
+      currentId: current?.jobId ?? null,
+      take: current && !current.expired ? current.result : null,
       pending: isPending,
       cents,
       problem,

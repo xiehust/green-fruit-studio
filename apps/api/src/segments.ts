@@ -1,9 +1,9 @@
 import type { Database } from '@green-fruit/db';
-import { currentTakes } from '@green-fruit/jobs';
 import {
   type ApprovedSnapshot,
   estimateSpeechMs,
   type NameEntry,
+  type Origin,
   type SegmentSnapshot,
 } from '@green-fruit/models';
 import type { Reference, Segment, Shot } from '@green-fruit/shared';
@@ -11,6 +11,7 @@ import type { Kysely } from 'kysely';
 import { findShot } from './episodes.ts';
 import { ApiError } from './errors.ts';
 import { findReference } from './routes/settings.ts';
+import { type LineTakes, readLineTakes, voiceName } from './takes.ts';
 
 export async function findSegment(db: Kysely<Database>, id: string): Promise<Segment> {
   const segment = await db
@@ -22,12 +23,25 @@ export async function findSegment(db: Kysely<Database>, id: string): Promise<Seg
   return segment;
 }
 
-interface SegmentContent {
+export interface SegmentContent {
   workId: string;
   /** 这一段的镜头，按顺序。 */
   shots: Shot[];
-  snapshot: SegmentSnapshot | null;
+  /**
+   * 现在的内容，用来和候选生成时的比较。还没有定稿的造型和地点是空的，所以 ready 为 false 时
+   * 不能拿去生成。
+   */
+  snapshot: SegmentSnapshot;
+  ready: boolean;
+  location: Origin;
+  looks: Map<string, Origin>;
+  /** 每句台词的配音候选。 */
+  takes: Map<string, LineTakes>;
+  /** 每句台词现在用的配音是什么音色；没有能用的配音时，是角色现在选的音色。 */
+  voices: Map<string, string>;
   problems: string[];
+  /** 还缺能用的配音。和 problems 分开，因为镜头本身已经填完了。 */
+  speechProblems: string[];
   notes: string[];
 }
 
@@ -41,7 +55,6 @@ export const readSegment = (db: Kysely<Database>, segmentId: string) =>
 
 /**
  * 收集生成一段视频所依据的全部内容。造型和地点只读当前定稿，不读正在改的内容。
- * 有 problems 时 snapshot 为 null。
  */
 async function readSegmentSnapshot(
   db: Kysely<Database>,
@@ -67,12 +80,12 @@ async function readSegmentSnapshot(
 
   const problems: string[] = [];
   const notes: string[] = [];
-  /** 当前定稿。没有时记下问题。 */
-  const approvedOf = (reference: Reference, label: string): ApprovedSnapshot | null => {
+  /** 当前定稿。没有时记下问题，返回空的一份。 */
+  const approvedOf = (reference: Reference, label: string): ApprovedSnapshot => {
     const current = reference.approved[0];
     if (!current) {
       problems.push(`${label}还没有定稿`);
-      return null;
+      return { approvedId: '', name: reference.name, description: '', images: [] };
     }
     if (reference.disabledAt || reference.character?.disabledAt) {
       notes.push(`${label}已停用。这个镜头仍然可以用它，用的是第 ${current.number} 版定稿`);
@@ -114,10 +127,15 @@ async function readSegmentSnapshot(
     looks.set(characterId, chosen ?? lookId);
   }
   const characters: SegmentSnapshot['characters'] = [];
+  const origins = new Map<string, Origin>();
+  const originOf = ({ id, approved }: Reference): Origin => ({
+    ownerId: id,
+    number: approved[0]?.number ?? null,
+  });
   for (const [characterId, lookId] of looks) {
     const reference = await findReference(db, 'look', lookId);
     const approved = approvedOf(reference, `造型“${reference.characterName}·${reference.name}”`);
-    if (!approved) continue;
+    origins.set(characterId, originOf(reference));
     characters.push({
       characterId,
       name: nameOf(characterId),
@@ -139,18 +157,45 @@ async function readSegmentSnapshot(
 
   const place = await findReference(db, 'location', source.location_id);
   const location = approvedOf(place, `地点“${place.name}”`);
-  const base = { workId: source.work_id, shots, problems, notes };
-  if (problems.length > 0 || !location) return { ...base, snapshot: null };
-
   const voiceOf = (id: string) => allCharacters.find((one) => one.id === id)?.voice_id ?? null;
-  const takes = await currentTakes(
+  const lines = shots.flatMap((shot) => shot.lines);
+  const takes = await readLineTakes(
     db,
-    shots.flatMap((shot) =>
-      shot.lines.map(({ id, text, characterId }) => ({ id, text, voiceId: voiceOf(characterId) })),
-    ),
+    lines.map(({ id, text, characterId }) => ({ id, text, voiceId: voiceOf(characterId) })),
   );
+  /** 过期又没有确认的不能用：声音和提示词里的原文会对不上。 */
+  const usable = (lineId: string) => {
+    const current = takes.get(lineId)?.current;
+    return current && !current.expired ? current : null;
+  };
+  const speechProblems = shots.flatMap(({ number, lines: own }) => {
+    const waiting = own.filter((line) => !usable(line.id));
+    const expired = waiting.filter((line) => takes.get(line.id)?.current).length;
+    const missing = waiting.length - expired;
+    return [
+      ...(missing > 0 ? [`镜头 ${number} 有 ${missing} 句台词还没有配音`] : []),
+      ...(expired > 0
+        ? [`镜头 ${number} 有 ${expired} 句台词的配音可能过期，请重做、换一个候选，或确认继续用`]
+        : []),
+    ];
+  });
+
   return {
-    ...base,
+    workId: source.work_id,
+    shots,
+    problems,
+    speechProblems,
+    notes,
+    ready: problems.length === 0,
+    location: originOf(place),
+    looks: origins,
+    takes,
+    voices: new Map(
+      lines.map((line) => [
+        line.id,
+        usable(line.id)?.voice ?? voiceName(voiceOf(line.characterId)),
+      ]),
+    ),
     snapshot: {
       aspectRatio: source.aspect_ratio,
       style: { type: source.style_type, description: source.style_description },
@@ -172,12 +217,12 @@ async function readSegmentSnapshot(
         focus: shot.focus,
         cast: shot.cast.map((member) => member.characterId),
         lines: shot.lines.map((line) => {
-          const take = takes.get(line.id);
+          const take = usable(line.id);
           return {
             ...line,
-            // 还没有配音时，时长按字数估计。
-            durationMs: take?.durationMs ?? estimateSpeechMs(line.text),
-            speech: take ? { jobId: take.jobId, mediaId: take.mediaId } : null,
+            // 还没有能用的配音时，时长按字数估计。
+            durationMs: take?.result.durationMs ?? estimateSpeechMs(line.text),
+            speech: take ? { jobId: take.jobId, mediaId: take.result.mediaId } : null,
           };
         }),
       })),

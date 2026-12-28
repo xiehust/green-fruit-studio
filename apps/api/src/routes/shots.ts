@@ -19,7 +19,7 @@ import { findShot } from '../episodes.ts';
 import { ApiError } from '../errors.ts';
 import { moveAfter, nextPosition } from '../ordering.ts';
 import { quoteVideo } from '../quotes.ts';
-import { findSegment } from '../segments.ts';
+import { findSegment, readSegment } from '../segments.ts';
 import { changedByOthers } from './episodes.ts';
 import { idParamsSchema } from './settings.ts';
 
@@ -129,7 +129,8 @@ export function shotRoutes(app: FastifyInstance, { db }: { db: Kysely<Database> 
   });
 
   app.get('/api/segments/:id/preview', async (request): Promise<SegmentPreview> => {
-    return (await quoteVideo(db, idParamsSchema.parse(request.params).id)).preview;
+    const { id } = idParamsSchema.parse(request.params);
+    return quoteVideo(await readSegment(db, id)).preview;
   });
 }
 

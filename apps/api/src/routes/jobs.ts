@@ -23,10 +23,12 @@ import {
 import type { FastifyInstance } from 'fastify';
 import type { Kysely } from 'kysely';
 import { currentUser } from '../access.ts';
+import { readCandidates } from '../candidates.ts';
 import { violatesForeignKey, violatesUnique } from '../database-errors.ts';
 import { findShot } from '../episodes.ts';
 import { ApiError } from '../errors.ts';
 import { quoteSpeech, quoteVideo } from '../quotes.ts';
+import { readSegment } from '../segments.ts';
 import { findWork, idParamsSchema } from './settings.ts';
 
 /** 配音和视频的提交、查看和人工处理。实际执行在后台任务进程里。 */
@@ -77,14 +79,15 @@ export function jobRoutes(app: FastifyInstance, { db }: { db: Kysely<Database> }
     const { id } = idParamsSchema.parse(request.params);
     const { requestId, fingerprint, scenario } = videoSubmissionSchema.parse(request.body);
     if (!(await isSubmitted(db, requestId))) {
-      const { workId, preview, job } = await quoteVideo(db, id);
+      const content = await readSegment(db, id);
+      const { preview, job } = quoteVideo(content);
       if (!job) {
         throw new ApiError(409, 'not_ready', `现在不能生成：${preview.problems.join('；')}`);
       }
       if (preview.quote?.fingerprint !== fingerprint) throw quoteChanged();
       await submit(db, {
         requestId,
-        workId,
+        workId: content.workId,
         userId: currentUser(request).id,
         model: VIDEO_MODEL,
         jobs: [
@@ -200,7 +203,9 @@ async function readShotJobs(db: Kysely<Database>, shotId: string): Promise<ShotJ
   const shot = await findShot(db, shotId);
   const spending = await readSpendingByShot(db, [{ id: shot.id, segmentId: shot.segment.id }]);
   const quotes = await quoteSpeech(db, shot);
+  const content = await readSegment(db, shot.segment.id);
   return {
+    ...(await readCandidates(db, shot.segment.id, content)),
     lines: quotes.map(({ job, ...line }) => line),
     jobs: await readJobs(db, { shotId: shot.id, segmentId: shot.segment.id }),
     spending: spending.get(shot.id) as SpendingByMode,

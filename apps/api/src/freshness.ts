@@ -1,0 +1,84 @@
+import { createHash } from 'node:crypto';
+import type { Database } from '@green-fruit/db';
+import type { DetectedChange } from '@green-fruit/models';
+import type { Decision, Freshness, Selection } from '@green-fruit/shared';
+import type { Kysely } from 'kysely';
+
+/** 对内容取指纹。内容相同，指纹就相同。 */
+export const fingerprintOf = (content: unknown) =>
+  createHash('sha256').update(JSON.stringify(content)).digest('hex');
+
+type Acceptance = Decision & { fingerprint: string };
+
+/** 每个候选确认过“改动不影响，继续用”的记录。 */
+export async function readAcceptances(
+  db: Kysely<Database>,
+  jobIds: string[],
+): Promise<Map<string, Acceptance[]>> {
+  if (jobIds.length === 0) return new Map();
+  const rows = await db
+    .selectFrom('accepted_changes as accepted')
+    .innerJoin('users', 'users.id', 'accepted.accepted_by')
+    .select(['accepted.job_id', 'accepted.fingerprint', 'accepted.created_at', 'users.username'])
+    .where('accepted.job_id', 'in', jobIds)
+    .execute();
+  const byJob = Map.groupBy(rows, (row) => row.job_id);
+  return new Map(
+    [...byJob].map(([jobId, accepted]) => [
+      jobId,
+      accepted.map((row) => ({
+        fingerprint: row.fingerprint,
+        by: row.username,
+        at: row.created_at.toISOString(),
+      })),
+    ]),
+  );
+}
+
+/**
+ * 有没有过期。确认只对当时看到的那些改动有效：指纹由每处改动改成了什么算出，
+ * 之后再改别的，指纹不同，又会提示；改回确认时的样子，确认仍然有效。
+ */
+export function toFreshness(detected: DetectedChange[], acceptances: Acceptance[] = []): Freshness {
+  const changesFingerprint = fingerprintOf(
+    detected.map(({ key, value }) => [key, value]).sort(([a = ''], [b = '']) => (a < b ? -1 : 1)),
+  );
+  const accepted = acceptances.find((one) => one.fingerprint === changesFingerprint);
+  return {
+    changes: detected.map(({ key, value, ...change }) => change),
+    changesFingerprint,
+    accepted: detected.length > 0 && accepted ? { by: accepted.by, at: accepted.at } : null,
+    expired: detected.length > 0 && !accepted,
+  };
+}
+
+/** 每个生成段或每句台词现在的选用。取消过的没有。 */
+export async function readSelections(
+  db: Kysely<Database>,
+  column: 'segment_id' | 'line_id',
+  ids: string[],
+): Promise<Map<string, Selection>> {
+  if (ids.length === 0) return new Map();
+  const rows = await db
+    .selectFrom('selections as selection')
+    .innerJoin('users', 'users.id', 'selection.selected_by')
+    .select([
+      `selection.${column} as owner_id`,
+      'selection.job_id',
+      'selection.created_at',
+      'users.username',
+    ])
+    .distinctOn(`selection.${column}`)
+    .where(`selection.${column}`, 'in', ids)
+    .orderBy(`selection.${column}`)
+    .orderBy('selection.created_at', 'desc')
+    .orderBy('selection.id', 'desc')
+    .execute();
+  return new Map(
+    rows.flatMap(({ owner_id, job_id, created_at, username }) =>
+      owner_id && job_id
+        ? [[owner_id, { jobId: job_id, by: username, at: created_at.toISOString() }]]
+        : [],
+    ),
+  );
+}

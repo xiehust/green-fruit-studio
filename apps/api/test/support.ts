@@ -1,4 +1,6 @@
 import { readdir } from 'node:fs/promises';
+import { transitions } from '@green-fruit/jobs';
+import { estimateSpeechMs } from '@green-fruit/models';
 import type {
   Character,
   Episode,
@@ -262,4 +264,34 @@ export async function expectRecordsHaveFiles(studio: Studio) {
     expect(Buffer.concat(chunks ?? [])).toHaveLength(record.byte_size);
   }
   return { records: records.length, files: files.size };
+}
+
+/**
+ * 让排队中的任务都成功，不启动后台进程。走的是真实的状态变化，只有文件内容是假的，
+ * 真实的执行由 apps/worker 的测试负责。
+ */
+export async function completeJobs({ db, media }: Studio) {
+  const jobs = await db
+    .selectFrom('jobs')
+    .selectAll()
+    .where('status', '=', 'queued')
+    .orderBy('created_at')
+    .execute();
+  for (const { id, kind, input, estimated_cents: cents } of jobs) {
+    const mediaId = crypto.randomUUID();
+    const bytes = Buffer.from(`假的${kind}`);
+    await media.write(mediaId, bytes);
+    const file = { mediaId, byteSize: bytes.length };
+    await transitions.startSubmitting(db, id);
+    if (kind === 'speech') {
+      const durationMs = estimateSpeechMs((input as { text: string }).text);
+      const audio = { contentType: 'audio/wav', durationMs, width: null, height: null } as const;
+      await transitions.saveSpeech(db, id, { ...file, ...audio }, cents);
+      continue;
+    }
+    const video = { contentType: 'video/mp4', durationMs: 5000, width: 768, height: 1366 } as const;
+    await transitions.saveProviderJobId(db, id, `test-${id}`);
+    await transitions.startDownloading(db, id, cents);
+    await transitions.saveDownloaded(db, id, { ...file, ...video });
+  }
 }

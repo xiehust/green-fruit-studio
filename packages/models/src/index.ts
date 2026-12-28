@@ -1,4 +1,10 @@
 export {
+  type ComparedSegment,
+  compareSegments,
+  type DetectedChange,
+  type Origin,
+} from './changes.ts';
+export {
   SPEECH_MODEL,
   type SpeechInput,
   VIDEO_MODEL,

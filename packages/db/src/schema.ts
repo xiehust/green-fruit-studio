@@ -269,6 +269,27 @@ export interface JobFilesTable {
   media_id: Fixed<string>;
 }
 
+/** 只增不改，最新的一条就是现在的选用。 */
+export interface SelectionsTable {
+  id: Generated<string>;
+  work_id: Fixed<string>;
+  segment_id: FixedNullable<string>;
+  line_id: FixedNullable<string>;
+  /** 为空表示取消选用。 */
+  job_id: Fixed<string | null>;
+  selected_by: Fixed<string>;
+  created_at: CreatedAt;
+}
+
+export interface AcceptedChangesTable {
+  id: Generated<string>;
+  work_id: Fixed<string>;
+  job_id: Fixed<string>;
+  fingerprint: Fixed<string>;
+  accepted_by: Fixed<string>;
+  created_at: CreatedAt;
+}
+
 /** 模拟厂商自己的记录。 */
 export interface SimulatedRequestsTable {
   id: Fixed<string>;
@@ -303,5 +324,7 @@ export interface Database {
   jobs: JobsTable;
   job_events: JobEventsTable;
   job_files: JobFilesTable;
+  selections: SelectionsTable;
+  accepted_changes: AcceptedChangesTable;
   simulated_requests: SimulatedRequestsTable;
 }

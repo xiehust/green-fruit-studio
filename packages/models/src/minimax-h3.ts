@@ -102,7 +102,6 @@ function prepareMinimaxH3(segment: SegmentSnapshot): PreparedVideo {
       ...checkContent(segment),
       ...names.problems,
       ...checkSpeakers(segment),
-      ...checkSpeech(segment),
       ...checkDuration(segment, timeline),
       ...checkLimits(segment, request),
       ...checkLinesFit(timeline),
@@ -347,13 +346,6 @@ function checkSpeakers({ shots, characters }: SegmentSnapshot): string[] {
         return `镜头 ${number} 里，${name}有台词但没有出场。请加进出场角色，或把台词改成画外音`;
       }),
   );
-}
-
-function checkSpeech({ shots }: SegmentSnapshot): string[] {
-  return shots.flatMap(({ number, lines }) => {
-    const missing = lines.filter((line) => line.speech === null).length;
-    return missing > 0 ? [`镜头 ${number} 有 ${missing} 句台词还没有配音`] : [];
-  });
 }
 
 function checkContent({ shots }: SegmentSnapshot): string[] {

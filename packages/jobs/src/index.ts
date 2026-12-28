@@ -1,4 +1,4 @@
-export { readBudget, readSpending, readSpendingByShot } from './budget.ts';
-export { type AudioVideoFile, currentTakes, readJobs } from './read.ts';
+export { readBudget, readSpending, readSpendingByShot, readSpendingOfShots } from './budget.ts';
+export { readJobs } from './read.ts';
 export { type NewJob, SubmissionError, submitJobs } from './submit.ts';
 export * as transitions from './transitions.ts';

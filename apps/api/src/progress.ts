@@ -1,0 +1,100 @@
+import type { Database } from '@green-fruit/db';
+import { readSpendingOfShots } from '@green-fruit/jobs';
+import {
+  ACTIVE_STATUSES,
+  type Candidate,
+  type EpisodeProgress,
+  type Selection,
+  type ShotProgress,
+  type ShotStage,
+} from '@green-fruit/shared';
+import type { Kysely } from 'kysely';
+import { readCandidates } from './candidates.ts';
+import { quoteVideo } from './quotes.ts';
+import { readSegment } from './segments.ts';
+
+/** 一集里每个镜头做到了哪一步，以及一共花了多少。 */
+export async function readEpisodeProgress(
+  db: Kysely<Database>,
+  episodeId: string,
+): Promise<EpisodeProgress> {
+  const shots = await db
+    .selectFrom('shots')
+    .innerJoin('scenes', 'scenes.id', 'shots.scene_id')
+    .select(['shots.id', 'shots.segment_id'])
+    .where('scenes.episode_id', '=', episodeId)
+    .orderBy('scenes.position')
+    .orderBy('shots.position')
+    .execute();
+  const spending = await readSpendingOfShots(
+    db,
+    shots.map((shot) => ({ id: shot.id, segmentId: shot.segment_id })),
+  );
+  const unfinished = await readUnfinished(db, shots);
+
+  // 同一段里的镜头一起生成，进展也相同，每段只算一次。
+  const segments = [...new Set(shots.map((shot) => shot.segment_id))];
+  const stages = new Map(
+    await Promise.all(
+      segments.map(async (id) => {
+        const content = await readSegment(db, id);
+        return [id, stageOf(quoteVideo(content), await readCandidates(db, id, content))] as const;
+      }),
+    ),
+  );
+  return {
+    spending,
+    shots: shots.map((shot): ShotProgress => {
+      const statuses = unfinished
+        .filter((job) => job.shot_id === shot.id || job.segment_id === shot.segment_id)
+        .map((job) => job.status);
+      return {
+        shotId: shot.id,
+        ...(stages.get(shot.segment_id) as Pick<ShotProgress, 'stage' | 'reasons'>),
+        active: statuses.some((status) => ACTIVE_STATUSES.includes(status)),
+        attention: statuses.some((status) => !ACTIVE_STATUSES.includes(status)),
+      };
+    }),
+  };
+}
+
+/** 选用了的看它有没有过期；还没有选用的，看差哪一步。 */
+function stageOf(
+  { preview, unfilled, unspoken }: ReturnType<typeof quoteVideo>,
+  { candidates, selection }: { candidates: Candidate[]; selection: Selection | null },
+): Pick<ShotProgress, 'stage' | 'reasons'> {
+  const changesOf = (candidate: Candidate | undefined) => [
+    ...new Set(candidate?.changes.map((change) => change.what)),
+  ];
+  const at = (stage: ShotStage, reasons: string[] = []) => ({ stage, reasons });
+  const selected = candidates.find((one) => one.jobId === selection?.jobId);
+  if (selected) return selected.expired ? at('expired', changesOf(selected)) : at('selected');
+  if (candidates.some((one) => !one.expired)) return at('to_select');
+  if (candidates.length > 0) return at('expired', changesOf(candidates[0]));
+  if (unfilled.length > 0) return at('incomplete', unfilled);
+  if (unspoken.length > 0) return at('no_speech', unspoken);
+  return preview.quote ? at('not_generated') : at('incomplete', preview.problems);
+}
+
+async function readUnfinished(db: Kysely<Database>, shots: { id: string; segment_id: string }[]) {
+  if (shots.length === 0) return [];
+  return db
+    .selectFrom('jobs')
+    .select(['shot_id', 'segment_id', 'status'])
+    .where('status', 'in', [...ACTIVE_STATUSES, 'unknown', 'download_failed'])
+    .where((eb) =>
+      eb.or([
+        eb(
+          'shot_id',
+          'in',
+          shots.map((shot) => shot.id),
+        ),
+        eb(
+          'segment_id',
+          'in',
+          shots.map((shot) => shot.segment_id),
+        ),
+      ]),
+    )
+    .execute();
+}

@@ -175,10 +175,74 @@ export interface SpendingByMode {
   real: Spending;
 }
 
+/** 候选生成之后的一处改动。 */
+export interface ContentChange {
+  /** 例如“台词改了”“阿栀的造型“校服”重新定稿到第 3 版”。 */
+  what: string;
+  before: string;
+  after: string;
+  /** 换掉的和换上的参考图。 */
+  beforeImages?: string[];
+  afterImages?: string[];
+}
+
+/** 是谁在什么时候做的。 */
+export interface Decision {
+  by: string;
+  at: string;
+}
+
+/** 生成之后内容有没有再改动。 */
+export interface Freshness {
+  /** 会影响结果的全部改动。为空就是没有过期。 */
+  changes: ContentChange[];
+  /** 确认“继续用”时带上，证明看到的就是这些改动。 */
+  changesFingerprint: string;
+  /** 有人看过现在的这些改动，确认不影响。 */
+  accepted: Decision | null;
+  /** 有改动，还没有人确认。界面显示“可能过期”。 */
+  expired: boolean;
+}
+
+/** 现在选用的是哪个候选，由谁选的。 */
+export interface Selection extends Decision {
+  jobId: string;
+}
+
+/** 视频候选：一次成功的视频任务。 */
+export interface Candidate extends Freshness {
+  jobId: string;
+  result: JobResult;
+  simulated: boolean;
+  costCents: number;
+  createdAt: string;
+  /** 用的是哪几版定稿，例如“阿栀·校服 第 2 版”。 */
+  approvals: string[];
+  /** 生成时的镜头内容。 */
+  content: { label: string; value: string }[];
+  prompt: string;
+}
+
+/** 配音候选：一句台词的一次成功的配音。 */
+export interface Take extends Freshness {
+  jobId: string;
+  result: JobResult;
+  simulated: boolean;
+  costCents: number;
+  createdAt: string;
+  text: string;
+  voice: string;
+}
+
 /** 一句台词的配音情况。 */
 export interface LineSpeech {
   lineId: string;
-  /** 和现在的原文、音色一致的最新一次配音。 */
+  /** 全部候选，新的在前。 */
+  takes: Take[];
+  selection: Selection | null;
+  /** 现在用的候选：选用的那个；没有选用时，自动用最新的、没有过期的。 */
+  currentId: string | null;
+  /** 现在能用来生成视频的配音。过期又没有确认时为 null。 */
   take: JobResult | null;
   /** 有配音正在生成，或状态不明还没有处理。 */
   pending: boolean;
@@ -188,13 +252,59 @@ export interface LineSpeech {
   fingerprint: string;
 }
 
-/** 一个镜头的配音、任务和花费。 */
+/** 一个镜头的配音、候选、任务和花费。 */
 export interface ShotJobs {
   lines: LineSpeech[];
+  /** 视频候选，新的在前。 */
+  candidates: Candidate[];
+  selection: Selection | null;
   /** 新的在前。 */
   jobs: Job[];
   spending: SpendingByMode;
   budget: Budget;
+}
+
+/** 选用一个候选，或者取消。replaces 是看到的当前选用，对不上说明刚被别处改过。 */
+export const selectionInputSchema = z.strictObject({
+  jobId: z.uuid().nullable(),
+  replaces: z.uuid().nullable(),
+});
+export const acceptanceInputSchema = z.strictObject({ fingerprint: fingerprintSchema });
+
+/** 镜头做到哪一步。 */
+export const SHOT_STAGES = [
+  'incomplete',
+  'no_speech',
+  'not_generated',
+  'to_select',
+  'selected',
+  'expired',
+] as const;
+export type ShotStage = (typeof SHOT_STAGES)[number];
+export const SHOT_STAGE_LABELS: Record<ShotStage, string> = {
+  incomplete: '没填完',
+  no_speech: '没配音',
+  not_generated: '没生成',
+  to_select: '待选用',
+  selected: '已选用',
+  expired: '可能过期',
+};
+
+export interface ShotProgress {
+  shotId: string;
+  stage: ShotStage;
+  /** 具体的原因，例如还缺什么、哪里改了。 */
+  reasons: string[];
+  /** 有任务正在进行。 */
+  active: boolean;
+  /** 有任务等人处理：状态不明，或下载失败。 */
+  attention: boolean;
+}
+
+export interface EpisodeProgress {
+  shots: ShotProgress[];
+  /** 这一集现有镜头的花费。 */
+  spending: SpendingByMode;
 }
 
 export interface Budget {

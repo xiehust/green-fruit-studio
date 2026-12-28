@@ -1,0 +1,368 @@
+import {
+  CAMERA_MOVE_LABELS,
+  type ContentChange,
+  SHOT_SIZE_LABELS,
+  SHOT_TEXT_FIELDS,
+  SHOT_TEXT_LABELS,
+  STYLE_TYPE_LABELS,
+  seconds,
+} from '@green-fruit/shared';
+import { hideNames } from './names.ts';
+import type {
+  ApprovedSnapshot,
+  CharacterSnapshot,
+  LineSnapshot,
+  SegmentSnapshot,
+  ShotSnapshot,
+} from './snapshot.ts';
+
+/** 一版定稿是哪个造型或地点的第几版。number 为 null 表示还没有定稿。 */
+export interface Origin {
+  ownerId: string;
+  number: number | null;
+}
+
+/** 参加比较的一份内容：生成时的，或者现在的。 */
+export interface ComparedSegment {
+  segment: SegmentSnapshot;
+  location: Origin;
+  /** 出场角色的造型，按角色编号。 */
+  looks: ReadonlyMap<string, Origin>;
+  /** 实际会发送的参考图。没有发送的图换了，不影响结果。 */
+  imageIds: ReadonlySet<string>;
+  /** 每句台词现在用的配音是什么音色，或者还没有能用的配音时，角色现在选的音色。 */
+  voices: ReadonlyMap<string, string>;
+}
+
+/** 一处改动。key 和 value 用来判断是不是同一处、改成了同样的内容，不给人看。 */
+export interface DetectedChange extends ContentChange {
+  key: string;
+  value: string;
+}
+
+/**
+ * 找出会影响结果的改动。只看会写进提示词、会作为素材发送的内容，所以这些都不算：
+ * 集、场和镜头的顺序，改了还没有重新定稿的草稿，没有写进提示词的名称和别名，
+ * 重新定稿但内容相同，出场角色的先后（只影响“人物1”“人物2”是谁）。
+ */
+export function compareSegments(before: ComparedSegment, after: ComparedSegment): DetectedChange[] {
+  const changes: DetectedChange[] = [];
+  const [old, now] = hideTogether(before.segment, after.segment);
+  /** 比较换掉称呼之后的文字，显示时用原来的。 */
+  const text = (
+    key: string,
+    where: string,
+    raw: [string, string],
+    hidden: [string, string],
+    suffix = '改了',
+  ) => {
+    if (hidden[0] === hidden[1]) return;
+    // 文字没动，但别名或称呼变了，认出来的人不同。
+    const sameText = raw[0].trim() === raw[1].trim();
+    changes.push({
+      key,
+      value: hidden[1],
+      what: sameText ? `${where}里，称呼指的人变了` : `${where}${suffix}`,
+      before: sameText ? now.reveal(hidden[0]) : raw[0],
+      after: sameText ? now.reveal(hidden[1]) : raw[1],
+    });
+  };
+  const plain = (key: string, what: string, values: [string, string]) => {
+    if (values[0] === values[1]) return;
+    changes.push({ key, value: values[1], what, before: values[0], after: values[1] });
+  };
+  const [a, b] = [before.segment, after.segment];
+  const nameOf = (id: string) =>
+    [...b.characters, ...a.characters].find((one) => one.characterId === id)?.name ??
+    b.names.find((one) => one.characterId === id && one.current && !one.alias)?.name ??
+    '';
+
+  plain('style', '作品的画风类型改了', [
+    STYLE_TYPE_LABELS[a.style.type],
+    STYLE_TYPE_LABELS[b.style.type],
+  ]);
+  text(
+    'style.description',
+    '作品的画风描述',
+    [a.style.description, b.style.description],
+    [old.segment.style.description, now.segment.style.description],
+  );
+  text('time', '这一场的时间和光线', [a.time, b.time], [old.segment.time, now.segment.time]);
+  text(
+    'blocking',
+    '开场站位',
+    [a.blocking, b.blocking],
+    [old.segment.blocking, now.segment.blocking],
+  );
+
+  comparePlaces();
+  compareLooks();
+  compareShots();
+  return changes;
+
+  function comparePlaces() {
+    if (before.location.ownerId !== after.location.ownerId) {
+      plain('location', '地点换了', [a.location.name, b.location.name]);
+      return;
+    }
+    compareApproved(
+      'location',
+      `地点“${b.location.name}”`,
+      after.location,
+      [a.location, b.location],
+      [{ 描述: a.location.description }, { 描述: b.location.description }],
+      [{ 描述: old.segment.location.description }, { 描述: now.segment.location.description }],
+    );
+  }
+
+  function compareLooks() {
+    for (const { characterId, look } of a.characters) {
+      const current = b.characters.find((one) => one.characterId === characterId);
+      const [then, today] = [before.looks.get(characterId), after.looks.get(characterId)];
+      if (!look || !current?.look || !then || !today) continue;
+      const name = nameOf(characterId);
+      if (then.ownerId !== today.ownerId) {
+        const key = `look:${characterId}`;
+        changes.push({
+          key,
+          value: today.ownerId,
+          what: `${name}换了造型`,
+          before: look.name,
+          after: current.look.name,
+        });
+        continue;
+      }
+      const textsOf = (one: CharacterSnapshot | undefined) => ({
+        关键外貌: one?.look?.appearance ?? '',
+        描述: one?.look?.description ?? '',
+      });
+      const hiddenOf = (side: SegmentSnapshot) =>
+        textsOf(side.characters.find((one) => one.characterId === characterId));
+      compareApproved(
+        `look:${characterId}`,
+        `${name}的造型“${current.look.name}”`,
+        today,
+        [look, current.look],
+        [textsOf({ characterId, name, look }), textsOf(current)],
+        [hiddenOf(old.segment), hiddenOf(now.segment)],
+      );
+    }
+  }
+
+  /** 同一个造型或地点的两版定稿。内容相同就不算，哪怕编号不同。 */
+  function compareApproved(
+    key: string,
+    label: string,
+    { number }: Origin,
+    [first, second]: [ApprovedSnapshot, ApprovedSnapshot],
+    [rawBefore, rawAfter]: [Record<string, string>, Record<string, string>],
+    [hiddenBefore, hiddenAfter]: [Record<string, string>, Record<string, string>],
+  ) {
+    const fields = Object.keys(rawBefore).filter(
+      (field) => hiddenBefore[field] !== hiddenAfter[field],
+    );
+    const idsOf = ({ images }: ApprovedSnapshot) => images.map((image) => image.id).sort();
+    const sent = (ids: string[], side: ComparedSegment) =>
+      ids.filter((id) => side.imageIds.has(id));
+    const [oldIds, newIds] = [idsOf(first), idsOf(second)];
+    const [oldSent, newSent] = [sent(oldIds, before), sent(newIds, after)];
+    // 定稿的图没变，只是这次挑了别的几张发送，是出场人数变了引起的，在那里说明。
+    const imagesChanged = !same(oldIds, newIds) && !same(oldSent, newSent);
+    if (fields.length === 0 && !imagesChanged) return;
+    const show = (texts: Record<string, string>) =>
+      fields.map((field) => `${field}：${texts[field] || '（空）'}`).join('\n');
+    changes.push({
+      key,
+      value: JSON.stringify([fields.map((field) => hiddenAfter[field]), newSent]),
+      what: `${label}重新定稿到第 ${number} 版`,
+      before: show(rawBefore),
+      after: show(rawAfter),
+      ...(imagesChanged
+        ? {
+            beforeImages: oldSent.filter((id) => !newSent.includes(id)),
+            afterImages: newSent.filter((id) => !oldSent.includes(id)),
+          }
+        : {}),
+    });
+  }
+
+  function compareShots() {
+    const [oldIds, newIds] = [a.shots.map(({ id }) => id), b.shots.map(({ id }) => id)];
+    const numbers = (shots: ShotSnapshot[]) =>
+      shots.map(({ number }) => `镜头 ${number}`).join('、');
+    if (!same(oldIds, newIds)) {
+      changes.push({
+        key: 'shots',
+        value: newIds.join(),
+        what: '这一段包含的镜头变了',
+        before: numbers(a.shots),
+        after: numbers(b.shots),
+      });
+    }
+    const several = a.shots.length > 1 || b.shots.length > 1;
+    for (const shot of a.shots) {
+      const index = b.shots.findIndex(({ id }) => id === shot.id);
+      const current = b.shots[index];
+      const hidden = [
+        old.segment.shots.find(({ id }) => id === shot.id),
+        now.segment.shots[index],
+      ] as const;
+      if (!current || !hidden[0] || !hidden[1]) continue;
+      compareShot(shot, current, [hidden[0], hidden[1]], several ? `镜头 ${shot.number} 的` : '');
+    }
+  }
+
+  function compareShot(
+    shot: ShotSnapshot,
+    current: ShotSnapshot,
+    hidden: [ShotSnapshot, ShotSnapshot],
+    prefix: string,
+  ) {
+    const key = `shot:${shot.id}`;
+    plain(`${key}.duration`, `${prefix}时长改了`, [
+      `${seconds(shot.durationMs)} 秒`,
+      `${seconds(current.durationMs)} 秒`,
+    ]);
+    plain(`${key}.size`, `${prefix}景别改了`, [
+      shot.size ? SHOT_SIZE_LABELS[shot.size] : '不指定',
+      current.size ? SHOT_SIZE_LABELS[current.size] : '不指定',
+    ]);
+    plain(`${key}.camera`, `${prefix}运镜改了`, [
+      shot.cameraMove ? CAMERA_MOVE_LABELS[shot.cameraMove] : '不指定',
+      current.cameraMove ? CAMERA_MOVE_LABELS[current.cameraMove] : '不指定',
+    ]);
+    for (const field of SHOT_TEXT_FIELDS) {
+      text(
+        `${key}.${field}`,
+        `${prefix}${SHOT_TEXT_LABELS[field]}`,
+        [shot[field], current[field]],
+        [hidden[0][field], hidden[1][field]],
+      );
+    }
+    const castOf = (cast: string[]) => cast.map(nameOf).join('、') || '没有人';
+    if (!same([...shot.cast].sort(), [...current.cast].sort())) {
+      changes.push({
+        key: `${key}.cast`,
+        value: [...current.cast].sort().join(),
+        what: `${prefix}出场角色变了`,
+        before: castOf(shot.cast),
+        after: castOf(current.cast),
+      });
+    }
+    compareLines(shot.lines, current.lines, hidden, prefix, key);
+  }
+
+  function compareLines(
+    lines: LineSnapshot[],
+    current: LineSnapshot[],
+    hidden: [ShotSnapshot, ShotSnapshot],
+    prefix: string,
+    shotKey: string,
+  ) {
+    const spoken = ({ characterId, text: words }: LineSnapshot) =>
+      `${nameOf(characterId)}：${words}`;
+    for (const line of lines) {
+      const next = current.find(({ id }) => id === line.id);
+      const key = `line:${line.id}`;
+      if (!next) {
+        plain(key, `${prefix}台词少了一句`, [spoken(line), '（已删除）']);
+        continue;
+      }
+      const tones = hidden.map((side) => side.lines.find(({ id }) => id === line.id)?.tone ?? '');
+      plain(`${key}.text`, `${prefix}台词改了`, [line.text, next.text]);
+      plain(`${key}.speaker`, `${prefix}台词换了人说`, [
+        nameOf(line.characterId),
+        nameOf(next.characterId),
+      ]);
+      text(
+        `${key}.tone`,
+        `${prefix}台词的语气`,
+        [line.tone, next.tone],
+        [tones[0] ?? '', tones[1] ?? ''],
+      );
+      plain(`${key}.offscreen`, `${prefix}台词的画外音设置改了`, [
+        line.offscreen ? '画外音' : '画面里说',
+        next.offscreen ? '画外音' : '画面里说',
+      ]);
+      compareSpeech(line, next, prefix);
+    }
+    for (const line of current) {
+      if (lines.some(({ id }) => id === line.id)) continue;
+      plain(`line:${line.id}`, `${prefix}台词多了一句`, ['（没有这一句）', spoken(line)]);
+    }
+    const common = (from: LineSnapshot[], other: LineSnapshot[]) =>
+      from.filter(({ id }) => other.some((one) => one.id === id));
+    const [oldOrder, newOrder] = [common(lines, current), common(current, lines)];
+    if (
+      !same(
+        oldOrder.map(({ id }) => id),
+        newOrder.map(({ id }) => id),
+      )
+    ) {
+      changes.push({
+        key: `${shotKey}.order`,
+        value: newOrder.map(({ id }) => id).join(),
+        what: `${prefix}台词的先后改了`,
+        before: oldOrder.map(spoken).join('\n'),
+        after: newOrder.map(spoken).join('\n'),
+      });
+    }
+  }
+
+  function compareSpeech(line: LineSnapshot, next: LineSnapshot, prefix: string) {
+    if (line.speech?.jobId === next.speech?.jobId) return;
+    // 原文或说话人改了，配音自然要换，上面已经说明，不重复。
+    if (line.text !== next.text || line.characterId !== next.characterId) return;
+    const key = `line:${line.id}.speech`;
+    const voices = [before.voices.get(line.id) ?? '', after.voices.get(line.id) ?? ''] as const;
+    if (voices[0] !== voices[1]) {
+      changes.push({
+        key,
+        value: voices[1],
+        what: `${nameOf(line.characterId)}的音色换了`,
+        before: voices[0] || '没有选',
+        after: voices[1] || '没有选',
+      });
+      return;
+    }
+    const length = ({ durationMs }: LineSnapshot) => `${seconds(durationMs)} 秒`;
+    changes.push({
+      key,
+      value: next.speech?.jobId ?? '',
+      what: `${prefix}台词的配音换了`,
+      before: `生成候选时用的那次，${length(line)}`,
+      after: next.speech ? `现在用的另一次，${length(next)}` : '现在没有能用的配音',
+    });
+  }
+}
+
+const same = (one: readonly string[], other: readonly string[]) =>
+  JSON.stringify(one) === JSON.stringify(other);
+
+/**
+ * 把两份内容里的称呼换成同一套身份，这样只要指的是同一个人，写哪个称呼都算相同。
+ * 两边出场的人不一样时，先合成同一份名单，身份才不会错开。
+ */
+function hideTogether(before: SegmentSnapshot, after: SegmentSnapshot) {
+  const ids = [
+    ...new Set([...before.characters, ...after.characters].map((one) => one.characterId)),
+  ];
+  const hide = (segment: SegmentSnapshot, other: SegmentSnapshot) => {
+    const characters = ids.flatMap((id): CharacterSnapshot[] => {
+      const own = segment.characters.find((one) => one.characterId === id);
+      if (own) return [own];
+      const absent = other.characters.find((one) => one.characterId === id);
+      return absent ? [{ ...absent, look: null }] : [];
+    });
+    return {
+      segment: hideNames({ ...segment, characters }).segment,
+      /** 把身份换回名字，给人看。 */
+      reveal: (hidden: string) =>
+        hidden.replace(/人物(\d+)/g, (identity, number) => {
+          const name = characters[Number(number) - 1]?.name;
+          return name ? `【${name}】` : identity;
+        }),
+    };
+  };
+  return [hide(before, after), hide(after, before)] as const;
+}

@@ -37,7 +37,27 @@ export async function readSpendingByShot(
 ): Promise<Map<string, SpendingByMode>> {
   const result = new Map(shots.map(({ id }) => [id, noSpending()]));
   if (shots.length === 0) return result;
-  const rows = await db
+  const rows = await readCosts(db, shots);
+  for (const { id, segmentId } of shots) {
+    for (const row of rows) {
+      const mine = row.kind === 'video' ? row.segment_id === segmentId : row.shot_id === id;
+      if (mine) add(result.get(id) ?? noSpending(), row);
+    }
+  }
+  return result;
+}
+
+/** 几个镜头一共花了多少。合成一段的视频只算一次。 */
+export async function readSpendingOfShots(
+  db: Kysely<Database>,
+  shots: readonly { id: string; segmentId: string }[],
+): Promise<SpendingByMode> {
+  if (shots.length === 0) return noSpending();
+  return (await readCosts(db, shots)).reduce(add, noSpending());
+}
+
+function readCosts(db: Kysely<Database>, shots: readonly { id: string; segmentId: string }[]) {
+  return db
     .selectFrom('jobs')
     .select(['kind', 'shot_id', 'segment_id', 'simulated', 'cost_state', 'cost_cents as cents'])
     .where((eb) =>
@@ -55,13 +75,6 @@ export async function readSpendingByShot(
       ]),
     )
     .execute();
-  for (const { id, segmentId } of shots) {
-    for (const row of rows) {
-      const mine = row.kind === 'video' ? row.segment_id === segmentId : row.shot_id === id;
-      if (mine) add(result.get(id) ?? noSpending(), row);
-    }
-  }
-  return result;
 }
 
 function add(

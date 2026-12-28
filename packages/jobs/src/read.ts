@@ -70,13 +70,10 @@ export async function readJobs(
   }));
 }
 
-/** 任务下载回来的音频或视频。 */
-export type AudioVideoFile = JobResult;
-
 async function readResults(
   db: Kysely<Database>,
   jobIds: string[],
-): Promise<Map<string, AudioVideoFile>> {
+): Promise<Map<string, JobResult>> {
   const rows = await db
     .selectFrom('job_files as file')
     .innerJoin('media_files as media', 'media.id', 'file.media_id')
@@ -90,46 +87,4 @@ async function readResults(
       { mediaId: row.id, contentType: row.content_type, durationMs: row.duration_ms ?? 0 },
     ]),
   );
-}
-
-/**
- * 每句台词现在能用的配音：原文和音色都和现在一致的最新一次。改了原文或换了音色，旧的就不再用，
- * 改回去又能用。
- */
-export async function currentTakes(
-  db: Kysely<Database>,
-  lines: readonly { id: string; text: string; voiceId: string | null }[],
-): Promise<Map<string, AudioVideoFile & { jobId: string }>> {
-  const takes = new Map<string, AudioVideoFile & { jobId: string }>();
-  if (lines.length === 0) return takes;
-  const rows = await db
-    .selectFrom('jobs')
-    .select(['id', 'line_id', 'input'])
-    .where('kind', '=', 'speech')
-    .where('status', '=', 'succeeded')
-    .where(
-      'line_id',
-      'in',
-      lines.map((line) => line.id),
-    )
-    .orderBy('created_at', 'desc')
-    .orderBy('id', 'desc')
-    .execute();
-  const chosen = lines.flatMap((line) => {
-    const row = rows.find(({ line_id, input }) => {
-      const { text, voiceId } = input as SpeechInput;
-      return line_id === line.id && text === line.text && voiceId === line.voiceId;
-    });
-    return row ? [{ lineId: line.id, jobId: row.id }] : [];
-  });
-  if (chosen.length === 0) return takes;
-  const results = await readResults(
-    db,
-    chosen.map(({ jobId }) => jobId),
-  );
-  for (const { lineId, jobId } of chosen) {
-    const result = results.get(jobId);
-    if (result) takes.set(lineId, { ...result, jobId });
-  }
-  return takes;
 }
