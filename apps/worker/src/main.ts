@@ -1,10 +1,14 @@
-import { createDatabase, createPool, postgresConfigFromEnv } from '@green-fruit/db';
+import {
+  createDatabase,
+  createPool,
+  postgresConfigFromEnv,
+  waitForDatabase,
+} from '@green-fruit/db';
 import { createDiskMediaStore, mediaDirectoryFromEnv, requireFfmpeg } from '@green-fruit/media';
 import {
   createSimulatedSpeechVendor,
   createSimulatedVideoVendor,
 } from '@green-fruit/models/simulated';
-import { sql } from 'kysely';
 import { runWorker } from './worker.ts';
 
 /** 模拟厂商排队和生成各要多久。 */
@@ -38,7 +42,10 @@ function requestStop() {
 
 try {
   // 启动时缺了什么就直接退出，由进程管理器重启；运行中数据库断开则等它恢复。
-  await sql`select 1`.execute(db);
+  await waitForDatabase(pool, {
+    timeoutMs: 30_000,
+    onWait: () => console.log('数据库还没有准备好，正在等它启动'),
+  });
   await requireFfmpeg();
   const media = await createDiskMediaStore(mediaDirectoryFromEnv());
   console.log('后台任务进程已启动');

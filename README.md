@@ -40,7 +40,7 @@
 
    本机 5432 端口已被占用时，改 `.env` 里的 `PGPORT`。
 
-3. 建表，创建首个管理员。密码至少 15 个字符，按提示输入，不会显示，也不会写进日志：
+3. 建表，创建首个管理员。数据库刚启动时，建表的命令会等它准备好。密码至少 15 个字符，按提示输入，不会显示，也不会写进日志：
 
    ```sh
    npm run db:migrate
@@ -64,6 +64,8 @@
 docker rm -f green-fruit-db && docker volume rm green-fruit-db
 rm -rf media
 ```
+
+用 Docker Compose 启动的，改用 `docker compose down --volumes`。
 
 更新代码后，再执行一次 `npm ci` 和 `npm run db:migrate`。
 
