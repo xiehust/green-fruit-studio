@@ -9,7 +9,7 @@ import {
 import type { Job } from '@green-fruit/shared';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
-import { settingsClient } from '../../api/test/support.ts';
+import { mediaFiles, settingsClient } from '../../api/test/support.ts';
 import { runWorker } from '../src/worker.ts';
 
 /**
@@ -197,7 +197,7 @@ test.each<[string, Buffer]>([
   ['不完整', Buffer.from('不是视频')],
   ['存不下', Buffer.alloc(0)],
 ])('等下载时编号换了，旧编号的文件%s：不当成它的结果，也不留在它名下', async (kind, broken) => {
-  const { a, correct } = await twoJobs();
+  const { a, b, correct } = await twoJobs();
   const hold = holdFirst();
   const { db, media } = studio;
   const real = createSimulatedVideoVendor({ db, media, stepMs: 1 });
@@ -241,6 +241,18 @@ test.each<[string, Buffer]>([
   // B 自己也会下载，不完整的留在 B 名下是对的。
   const kept = db.selectFrom('received_results').selectAll().where('job_id', '=', a.id);
   expect(await kept.execute()).toEqual([]);
+  if (kind === '完整') {
+    // 用不上的文件也不留在磁盘上。B 的是它自己下载的。
+    await expect
+      .poll(async () => (await me.readJob(b.id)).status, { timeout: 15_000 })
+      .toBe('succeeded');
+    // 两边谁先做完不一定，所以等到对上为止。
+    const extra = async () => {
+      const records = await db.selectFrom('media_files').selectAll().execute();
+      return (await mediaFiles(studio)).length - records.length;
+    };
+    await expect.poll(extra, { timeout: 15_000 }).toBe(0);
+  }
 });
 
 test.each<[string, Error]>([

@@ -13,7 +13,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { waitForJob } from '../../../test/support/worker.ts';
 import { cleanMedia } from '../../api/src/clean-media.ts';
-import { mediaFiles, settingsClient } from '../../api/test/support.ts';
+import { expectRecordsHaveFiles, mediaFiles, settingsClient } from '../../api/test/support.ts';
 import { runWorker } from '../src/worker.ts';
 
 /**
@@ -41,6 +41,7 @@ interface Changes {
   video?: (real: VideoVendor) => Partial<VideoVendor>;
   speech?: (real: SpeechVendor) => Partial<SpeechVendor>;
   media?: (real: MediaStore) => Partial<MediaStore>;
+  db?: Studio['db'];
 }
 function start(changes: Changes = {}) {
   const { db, pool, media } = studio;
@@ -50,7 +51,7 @@ function start(changes: Changes = {}) {
   const controller = new AbortController();
   const running = runWorker(
     {
-      db,
+      db: changes.db ?? db,
       media: { ...media, ...changes.media?.(media) },
       video: { ...video, ...changes.video?.(video) },
       speech: { ...speech, ...changes.speech?.(speech) },
@@ -213,6 +214,47 @@ test('磁盘写满时等人处理，不能再花钱重做；腾出空间后手�
   await me.post(`/api/jobs/${job.id}/retry-download`);
   await wait(job, 'succeeded');
   expect(await requests()).toBe(1);
+});
+
+test('读到任务时它刚好处理完：不会拿着旧的记录再下载一遍', async () => {
+  const { shot } = await me.newReadyShot();
+  const job = await me.submitVideo(shot);
+  let downloads = 0;
+  let held = false;
+  const seen = Promise.withResolvers<void>();
+  unblock = seen.resolve;
+  // 后台读到“下载中”之后停住，等手上这次处理完，再把读到的旧记录交给它。
+  const db = studio.db.withPlugin({
+    transformQuery: ({ node }) => node,
+    transformResult: async ({ result }) => {
+      const isDue = result.rows.some((row) => row.status === 'downloading' && 'input' in row);
+      if (isDue && !held) {
+        held = true;
+        seen.resolve();
+        await wait(job, 'succeeded');
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+      return result;
+    },
+  });
+  start({
+    db,
+    video: (real) => ({
+      download: async (...args) => {
+        downloads += 1;
+        const result = await real.download(...args);
+        await seen.promise;
+        return result;
+      },
+    }),
+  });
+  await seen.promise;
+  await wait(job, 'succeeded');
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  expect([held, downloads]).toEqual([true, 1]);
+  await expectRecordsHaveFiles(studio);
+  const records = await studio.db.selectFrom('media_files').selectAll().execute();
+  expect(await mediaFiles(studio)).toHaveLength(records.length);
 });
 
 test('配音内容不完整：不当成完成，原样留着，写明原因', async () => {

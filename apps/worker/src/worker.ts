@@ -65,6 +65,8 @@ export async function runWorker(
 async function processJobs(context: Context, tickMs: number, waiting: Waiting): Promise<void> {
   const { signal } = context;
   const running = new Map<string, Promise<void>>();
+  /** 读取任务的时候刚好处理完的。读到的可能是处理之前的样子，这一轮先跳过。 */
+  const justFinished = new Set<string>();
   let recoverAt = Date.now() + RECOVER_INTERVAL_MS;
 
   const start = (job: JobRow) => {
@@ -84,19 +86,24 @@ async function processJobs(context: Context, tickMs: number, waiting: Waiting): 
       .finally(() => {
         if (submitting) waiting.count -= 1;
         running.delete(job.id);
+        justFinished.add(job.id);
       });
     running.set(job.id, work);
+  };
+
+  const readDue = async (which: 'queued' | 'started', limit: number) => {
+    justFinished.clear();
+    const jobs = await findDue(context, which, limit);
+    return jobs.filter(({ id }) => !running.has(id) && !justFinished.has(id));
   };
 
   try {
     while (!signal.aborted) {
       try {
-        for (const job of await findDue(context, 'started', 50)) {
-          if (!running.has(job.id)) start(job);
-        }
-        for (const job of await findDue(context, 'queued', MAX_SUBMISSIONS * 2)) {
+        for (const job of await readDue('started', 50)) start(job);
+        for (const job of await readDue('queued', MAX_SUBMISSIONS * 2)) {
           if (waiting.count >= MAX_SUBMISSIONS) break;
-          if (!running.has(job.id)) start(job);
+          start(job);
         }
         if (Date.now() >= recoverAt) {
           recoverAt = Date.now() + RECOVER_INTERVAL_MS;

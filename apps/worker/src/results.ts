@@ -52,9 +52,17 @@ export async function saveResult(
     }
     const info = await inspectAudioVideo(path, source.expectedMs);
     requireKind(job.kind, info.contentType);
-    await persist(`任务 ${job.id} 的结果`, () =>
-      transitions.saveResult(db, job, { ...info, mediaId, byteSize: size }),
-    );
+    const recorded = await persist(`任务 ${job.id} 的结果`, async () => {
+      if (await transitions.saveResult(db, job, { ...info, mediaId, byteSize: size })) return true;
+      // 没有写成。可能是任务已经变了，也可能上一次其实写好了、只是确认没有传回来，以记录为准。
+      const record = await db
+        .selectFrom('media_files')
+        .select('id')
+        .where('id', '=', mediaId)
+        .executeTakeFirst();
+      return record !== undefined;
+    });
+    if (!recorded) await media.remove(mediaId);
   } catch (error) {
     // 停止时中断的，下次启动接着来，不算失败。
     if (signal.aborted && !written) throw error;
