@@ -12,7 +12,7 @@ import {
 import type { FastifyInstance } from 'fastify';
 import type { Kysely } from 'kysely';
 import { createOnce } from '../create-once.ts';
-import { isStillReferenced } from '../database-errors.ts';
+import { violatesForeignKey } from '../database-errors.ts';
 import { findEpisode, findScene, readWorkEpisodes } from '../episodes.ts';
 import { ApiError } from '../errors.ts';
 import { moveAfter, nextPosition } from '../ordering.ts';
@@ -80,7 +80,8 @@ export function episodeRoutes(app: FastifyInstance, { db }: { db: Kysely<Databas
             })
             .onConflict((conflict) => conflict.column('request_id').doNothing())
             .returning('id')
-            .executeTakeFirst();
+            .executeTakeFirst()
+            .catch(locationGone);
         }),
       () => findExisting(db),
     );
@@ -125,7 +126,8 @@ export function episodeRoutes(app: FastifyInstance, { db }: { db: Kysely<Databas
         .set((eb) => ({ version: eb('version', '+', 1) }))
         .where('id', '=', id)
         .where('version', '=', version)
-        .executeTakeFirst();
+        .executeTakeFirst()
+        .catch(locationGone);
       return numUpdatedRows > 0n;
     });
     const latest = await findScene(db, id);
@@ -150,7 +152,7 @@ export function episodeRoutes(app: FastifyInstance, { db }: { db: Kysely<Databas
         .where('id', '=', id)
         .executeTakeFirst()
         .catch((error) => {
-          if (!isStillReferenced(error)) throw error;
+          if (!violatesForeignKey(error)) throw error;
           throw new ApiError(409, 'not_empty', `${label}里还有${child}，请先删除它们`);
         });
       if (numDeletedRows === 0n) throw new ApiError(404, 'not_found', `没有${label}`);
@@ -165,8 +167,15 @@ export const changedByOthers = (what: string, latest: object) =>
 /** 只能用同一部作品里没有停用的地点。没有定稿也可以先用，生成视频前再检查。 */
 async function requireUsableLocation(db: Kysely<Database>, workId: string, locationId: string) {
   const location = await findReference(db, 'location', locationId);
-  if (location.work.id !== workId) throw new ApiError(404, 'not_found', '没有这个地点');
+  if (location.work.id !== workId) throw noLocation();
   if (location.disabledAt) {
     throw new ApiError(409, 'disabled', `地点“${location.name}”已停用，请先恢复或换一个`);
   }
+}
+
+const noLocation = () => new ApiError(404, 'not_found', '没有这个地点');
+
+/** 检查之后、写入之前，地点刚好被删掉了。 */
+function locationGone(error: unknown): never {
+  throw violatesForeignKey(error) ? noLocation() : error;
 }

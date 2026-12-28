@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ApiFailure } from './api.ts';
+import { useUnsaved } from './unsaved.ts';
 
 /** 会被人修改的内容。 */
 export interface Versioned {
@@ -140,22 +141,33 @@ export function useVersionedForm<T extends Versioned, F extends object>({
     setConflict(null);
     setMessage(
       keepInput && sameContent(merged, latest)
-        ? { kind: 'success', text: '最新内容里已经包含你的修改，没有需要再保存的' }
+        ? { kind: 'success', text: '没有需要再保存的修改' }
         : null,
     );
   }
 
+  /** 把表单里的内容写成和 conflict 一样的格式，方便逐项比较。填写有误时为 null。 */
+  function inputOverConflict(): T | null {
+    if (!conflict) return null;
+    const result = toChanges(form, conflict);
+    return 'problem' in result ? null : { ...conflict, ...result.changes };
+  }
+
   const uncertain = unconfirmed.length > 0;
+  /** 有没有需要保存的内容。上次结果不明时也算有，即使表单已经改回原样。 */
+  const changed = uncertain || !sameContent(form, toForm(saved));
+  useUnsaved(changed);
+
   return {
     saved,
     form,
     edit,
     save,
     saving,
-    /** 有没有需要保存的内容。上次结果不明时也算有，即使表单已经改回原样。 */
-    changed: uncertain || !sameContent(form, toForm(saved)),
+    changed,
     uncertain,
     conflict,
+    conflictInput: inputOverConflict(),
     resolveConflict,
     message,
   };

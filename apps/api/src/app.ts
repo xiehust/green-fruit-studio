@@ -25,6 +25,8 @@ import { createSessionStore } from './session-store.ts';
 const SESSION_IDLE_MS = 8 * 60 * 60 * 1000;
 
 const HEALTH_CHECK_TIMEOUT_MS = 3000;
+/** 查询超时后 pg 会丢掉这个连接。没有它，卡住的连接会一直占着连接池，数据库恢复后也用不了。 */
+const HEALTH_CHECK_QUERY = { text: 'select 1', query_timeout: HEALTH_CHECK_TIMEOUT_MS };
 
 z.config(z.locales.zhCN());
 
@@ -95,7 +97,7 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
   app.get('/api/health', async (request, reply) => {
     try {
       // 总时间都算在内，包括等待连接。
-      await withTimeout(pool.query('select 1'), HEALTH_CHECK_TIMEOUT_MS);
+      await withTimeout(pool.query(HEALTH_CHECK_QUERY), HEALTH_CHECK_TIMEOUT_MS);
       return { status: 'ok' };
     } catch (error) {
       // 不登录就能访问，所以只说不可用，原因写在日志里。

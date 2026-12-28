@@ -1,4 +1,5 @@
 import type { Character, Reference, Voice } from '@green-fruit/shared';
+import { sql } from 'kysely';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { change, settingsClient } from './support.ts';
@@ -204,6 +205,26 @@ test.each([
     body: { requestId: crypto.randomUUID(), ...input },
   });
   expect([response.statusCode, response.json().error]).toEqual([400, 'invalid_input']);
+});
+
+test('新建造型时角色刚好被删掉，返回 404', async () => {
+  const character = await me.newCharacter((await me.newWork()).id);
+  const body = { requestId: crypto.randomUUID(), name: '校服', description: '' };
+  const response = await studio.db.transaction().execute(async (trx) => {
+    // 已经删除但还没提交：这时读得到角色，写造型则要等这个事务结束。
+    await trx.deleteFrom('characters').where('id', '=', character.id).execute();
+    const pending = me.send('POST', `/api/characters/${character.id}/looks`, { body });
+    await expect
+      .poll(async () => {
+        const waiting = await sql`select 1 from pg_stat_activity
+          where datname = current_database() and wait_event_type = 'Lock'`.execute(studio.db);
+        return waiting.rows.length;
+      })
+      .toBe(1);
+    return { pending };
+  });
+  const created = await response.pending;
+  expect([created.statusCode, created.json().error]).toEqual([404, 'not_found']);
 });
 
 test('不存在时返回 404', async () => {

@@ -14,7 +14,7 @@ import type { FastifyInstance } from 'fastify';
 import { type Kysely, sql } from 'kysely';
 import { z } from 'zod';
 import { createOnce } from '../create-once.ts';
-import { isNameTaken, isStillReferenced, isUsedInShots, nameTaken } from '../database-errors.ts';
+import { isNameTaken, isUsedInShots, nameTaken, violatesForeignKey } from '../database-errors.ts';
 import { ApiError } from '../errors.ts';
 import { readReferences, toSummary } from '../references.ts';
 import { VOICES } from '../voices.ts';
@@ -78,7 +78,12 @@ export function settingRoutes(app: FastifyInstance, { db }: { db: Kysely<Databas
           })
           .onConflict((conflict) => conflict.column('request_id').doNothing())
           .returning('id')
-          .executeTakeFirst(),
+          .executeTakeFirst()
+          .catch((error) => {
+            // 读到角色之后、写入之前，角色刚好被删掉了。
+            if (!violatesForeignKey(error)) throw error;
+            throw new ApiError(404, 'not_found', '没有这个角色');
+          }),
       () => findByRequestId(db, 'looks', input.requestId),
     );
     if (created) reply.code(201);
@@ -197,7 +202,7 @@ function existingItemRoutes<T>(
       .where('id', '=', id)
       .executeTakeFirst()
       .catch((error) => {
-        if (!isStillReferenced(error)) throw error;
+        if (!violatesForeignKey(error)) throw error;
         if (isUsedInShots(error)) {
           const message = `这个${label}已经用在场或镜头里，不能删除，只能停用`;
           throw new ApiError(409, 'in_use', message);

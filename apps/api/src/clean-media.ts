@@ -1,7 +1,7 @@
 import type { Database } from '@green-fruit/db';
 import type { MediaStore } from '@green-fruit/media';
 import type { Kysely } from 'kysely';
-import { isStillReferenced } from './database-errors.ts';
+import { violatesForeignKey } from './database-errors.ts';
 
 /** 刚写好、还没来得及加记录的文件不能删，所以只处理一天以前的。 */
 const MIN_AGE_MS = 24 * 60 * 60 * 1000;
@@ -62,7 +62,7 @@ async function deleteRecord(db: Kysely<Database>, id: string): Promise<boolean> 
     await db.deleteFrom('media_files').where('id', '=', id).execute();
     return true;
   } catch (error) {
-    if (isStillReferenced(error)) return false;
+    if (violatesForeignKey(error)) return false;
     throw error;
   }
 }

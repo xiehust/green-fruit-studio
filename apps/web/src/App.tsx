@@ -15,6 +15,7 @@ import { ShotPage } from './pages/ShotPage.tsx';
 import { SignInPage } from './pages/SignInPage.tsx';
 import { WorksPage } from './pages/WorksPage.tsx';
 import { SessionContext } from './session.tsx';
+import { confirmLeave, useLeaveGuard } from './unsaved.ts';
 import { useLoad } from './useLoad.ts';
 
 /** 先确认是谁在用，再决定显示登录页还是 studio。登录后留在原来的地址。 */
@@ -38,10 +39,12 @@ export function App() {
 
 function Studio({ user, onSignedOut }: { user: CurrentUser; onSignedOut: () => void }) {
   const [problem, setProblem] = useState('');
+  useLeaveGuard();
   const expire = useCallback(() => onSignedOut(), [onSignedOut]);
   const session = useMemo(() => ({ user, expire }), [user, expire]);
 
   async function signOut() {
+    if (!confirmLeave()) return;
     try {
       await api('DELETE', '/api/session');
     } catch (error) {

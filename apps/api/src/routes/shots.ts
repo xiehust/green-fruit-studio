@@ -15,6 +15,7 @@ import {
 import type { FastifyInstance } from 'fastify';
 import type { Kysely, Transaction } from 'kysely';
 import { createOnce } from '../create-once.ts';
+import { violatesForeignKey } from '../database-errors.ts';
 import { findShot } from '../episodes.ts';
 import { ApiError } from '../errors.ts';
 import { moveAfter, nextPosition } from '../ordering.ts';
@@ -52,26 +53,33 @@ export function shotRoutes(app: FastifyInstance, { db }: { db: Kysely<Database> 
     const { id } = idParamsSchema.parse(request.params);
     const { version, saveId, cast, lines, durationMs, cameraMove, cameraPosition, ...fields } =
       shotChangesSchema.parse(request.body);
-    const updated = await db.transaction().execute(async (trx) => {
-      const row = await trx
-        .updateTable('shots')
-        .set({
-          ...fields,
-          duration_ms: durationMs,
-          camera_move: cameraMove,
-          camera_position: cameraPosition,
-          save_id: saveId,
-        })
-        .set((eb) => ({ version: eb('version', '+', 1) }))
-        .where('id', '=', id)
-        .where('version', '=', version)
-        .returning(['id', 'work_id'])
-        .executeTakeFirst();
-      if (!row) return false;
-      if (cast) await replaceCast(trx, row, cast);
-      if (lines) await replaceLines(trx, row, lines);
-      return true;
-    });
+    const updated = await db
+      .transaction()
+      .execute(async (trx) => {
+        const row = await trx
+          .updateTable('shots')
+          .set({
+            ...fields,
+            duration_ms: durationMs,
+            camera_move: cameraMove,
+            camera_position: cameraPosition,
+            save_id: saveId,
+          })
+          .set((eb) => ({ version: eb('version', '+', 1) }))
+          .where('id', '=', id)
+          .where('version', '=', version)
+          .returning(['id', 'work_id'])
+          .executeTakeFirst();
+        if (!row) return false;
+        if (cast) await replaceCast(trx, row, cast);
+        if (lines) await replaceLines(trx, row, lines);
+        return true;
+      })
+      .catch((error) => {
+        // 检查之后、写入之前，角色或造型刚好被删掉了。
+        if (!violatesForeignKey(error)) throw error;
+        throw new ApiError(400, 'invalid_input', '选择的角色或造型已经不在了，请重新选择');
+      });
     const latest = await findShot(db, id);
     if (!updated) throw changedByOthers('这个镜头', latest);
     return latest;

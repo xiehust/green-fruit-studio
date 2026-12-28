@@ -1,5 +1,6 @@
 import { useNavigate } from 'react-router';
 import { api } from './api.ts';
+import { discardUnsaved } from './unsaved.ts';
 import { ignoreNotFound, useAction } from './useAction.ts';
 
 /** 角色、造型和地点的停用、恢复和删除，并说明规则。 */
@@ -36,7 +37,9 @@ export function ItemActions({
     if (!window.confirm(`删除${label}“${name}”？${extra}不能恢复。`)) return;
     void run('删除', async () => {
       await api('DELETE', url).catch(ignoreNotFound);
-      await navigate(parentPath);
+      // 已经确认过删除，写到一半的内容也不要了。
+      discardUnsaved();
+      await navigate(parentPath, { replace: true });
     });
   }
 
