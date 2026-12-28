@@ -7,15 +7,14 @@ import {
 } from '@green-fruit/shared';
 import { type FormEvent, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { ApiFailure, api } from '../api.ts';
 import { parseBudget } from '../budget.ts';
-import { contains } from '../useVersionedForm.ts';
+import { CreateProblems } from '../CreateProblems.tsx';
+import { useCreate } from '../useCreate.ts';
 import { WorkFields, type WorkForm } from '../WorkFields.tsx';
 
 export function NewWorkPage() {
   const navigate = useNavigate();
-  // 这一页始终用同一个编号，没收到回答时再点一次也不会重复建。
-  const [requestId] = useState(() => crypto.randomUUID());
+  const { create, busy, problem, setProblem, earlier } = useCreate<Work>('/api/works');
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>('9:16');
   const [form, setForm] = useState<WorkForm>({
     name: '',
@@ -23,40 +22,20 @@ export function NewWorkPage() {
     styleDescription: '',
     budgetYuan: '',
   });
-  const [problem, setProblem] = useState('');
-  /** 之前那次其实已经建好，但内容和现在填的不同。 */
-  const [earlier, setEarlier] = useState<Work | null>(null);
-  const [busy, setBusy] = useState(false);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     const budget = parseBudget(form.budgetYuan);
     if ('problem' in budget) return setProblem(budget.problem);
-
-    setBusy(true);
-    setProblem('');
-    const content = {
+    const content: Omit<NewWorkInput, 'requestId'> = {
       name: form.name.trim(),
       aspectRatio,
       styleType: form.styleType,
       styleDescription: form.styleDescription.trim(),
       budgetLimitCents: budget.cents,
     };
-    const body: NewWorkInput = { requestId, ...content };
-    try {
-      const work = await api<Work>('POST', '/api/works', { body });
-      if (contains(work, content)) return await navigate(`/works/${work.id}`);
-      setEarlier(work);
-      setBusy(false);
-    } catch (error) {
-      if (!(error instanceof ApiFailure)) throw error;
-      setProblem(
-        error.uncertain
-          ? `不确定有没有建好，请再点一次“新建”，不会重复建：${error.message}`
-          : `没有新建成功：${error.message}`,
-      );
-      setBusy(false);
-    }
+    const work = await create(content);
+    if (work) await navigate(`/works/${work.id}`);
   }
 
   return (
@@ -79,21 +58,10 @@ export function NewWorkPage() {
           ))}
         </fieldset>
         <WorkFields form={form} onChange={setForm} />
-        {problem && (
-          <p className="notice error" role="alert">
-            {problem}
-          </p>
-        )}
-        {earlier && (
-          <div className="notice warning" role="alert">
-            <p>
-              之前那次其实已经建好了，但内容和你现在填的不同。现在填的还没有保存，请打开已建好的作品修改。
-            </p>
-            <a href={`/works/${earlier.id}`} target="_blank" rel="noreferrer">
-              打开“{earlier.name}”
-            </a>
-          </div>
-        )}
+        <CreateProblems
+          problem={problem}
+          earlier={earlier && { name: earlier.name, path: `/works/${earlier.id}` }}
+        />
         <div className="actions">
           <button type="submit" className="primary" disabled={busy}>
             新建

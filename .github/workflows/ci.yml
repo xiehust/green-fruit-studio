@@ -79,9 +79,11 @@ jobs:
           password=$(openssl rand -hex 16)
           echo "$password" | docker compose run --rm -T api node apps/api/src/cli/create-admin.ts --username admin
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$origin/api/works")" = 401
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$origin/api/media/00000000-0000-0000-0000-000000000000")" = 401
           curl --silent --show-error --fail --output /dev/null --header "origin: $origin" \
             --json "{\"username\":\"admin\",\"password\":\"$password\"}" "$origin/api/session"
           curl --silent --show-error --fail "$origin/" | grep --quiet '<div id="root">'
+          docker compose run --rm api node apps/api/src/cli/clean-media.ts
           docker compose logs worker | grep '后台任务进程已启动'
           docker compose ps --format '{{.Ports}}'
           ! docker compose ps --format '{{.Ports}}' | grep --extended-regexp '0\.0\.0\.0|\[::\]'

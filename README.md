@@ -2,7 +2,7 @@
 
 把剧本做成一集集可发布的漫剧。用词见 [GLOSSARY.md](GLOSSARY.md)，设计见 [docs/design.md](docs/design.md)。
 
-目前能做的：登录、管理成员、新建和修改作品。
+目前能做的：登录、管理成员、新建和修改作品；为作品建角色、造型和地点，上传参考图并定稿，为角色选音色（音色目前是模拟的）。
 
 ## 在本机启动
 
@@ -87,6 +87,20 @@ docker compose run --rm api node apps/api/src/cli/create-admin.ts --username 用
 监控用 `GET /api/health`：数据库不可用时返回 503。
 
 这部分还没有在正式服务器上验证过。
+
+## 媒体文件
+
+- 上传的图片存在 `MEDIA_DIR`（默认是仓库里的 `media/`，Compose 里是 `media` 卷），文件名是系统生成的编号，类型和尺寸记在数据库里。读取要先登录。
+- 上传时先写文件，再写数据库，所以有记录就一定有文件。上传中断可能留下没有记录的文件；换下来、又没有进过定稿的图片也会留着。它们不影响使用，想腾出空间时清理：
+
+  ```sh
+  npm run media:clean                # 只列出数量
+  npm run media:clean -- --delete    # 删除
+  # Compose：docker compose run --rm api node apps/api/src/cli/clean-media.ts
+  ```
+
+  只处理一天以前的文件，不会动正在使用的图片和任何一版定稿里的图片。没有记录的文件会被当作多余的，所以连错数据库、或数据库恢复到较早的备份后，不要加 `--delete`。
+- 备份时先备份数据库，再复制媒体目录，两份一起保存。
 
 ## 账号
 

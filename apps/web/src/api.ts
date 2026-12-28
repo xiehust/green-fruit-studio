@@ -20,6 +20,15 @@ export class ApiFailure extends Error {
 
 type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 
+function encodeBody(body: unknown): RequestInit {
+  if (body === undefined) return {};
+  // 文件原样发送。不用浏览器按扩展名猜的类型，由服务器按内容判断。
+  if (body instanceof Blob) {
+    return { headers: { 'content-type': 'application/octet-stream' }, body };
+  }
+  return { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) };
+}
+
 /** 调用接口。失败时抛出 ApiFailure，它的 message 可以直接显示。 */
 export async function api<T>(
   method: Method,
@@ -32,9 +41,7 @@ export async function api<T>(
     response = await fetch(path, {
       method,
       ...(signal ? { signal } : {}),
-      ...(body === undefined
-        ? {}
-        : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+      ...encodeBody(body),
     });
     content = response.status === 204 ? undefined : await response.json();
   } catch {

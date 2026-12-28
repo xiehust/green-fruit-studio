@@ -40,6 +40,25 @@ a {
   color: var(--accent);
 }
 
+.tabs {
+  display: flex;
+  gap: 24px;
+  margin-bottom: 24px;
+  border-bottom: 1px solid var(--line);
+}
+
+.tabs a {
+  padding: 8px 0;
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.tabs a.active {
+  color: var(--accent);
+  font-weight: 600;
+  border-bottom: 2px solid var(--accent);
+}
+
 .topbar {
   display: flex;
   align-items: center;
@@ -128,7 +147,8 @@ label {
   font-weight: 600;
 }
 
-input:not([type="radio"]),
+input:not([type="radio"], [type="file"]),
+select,
 textarea {
   width: 100%;
   padding: 8px 10px;
@@ -261,4 +281,129 @@ th {
 
 .notice.success {
   color: var(--accent);
+}
+
+.block {
+  margin-bottom: 32px;
+}
+
+.card.wide {
+  max-width: none;
+}
+
+.badge {
+  display: inline-block;
+  margin: 0 8px;
+  padding: 1px 10px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+  vertical-align: middle;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+}
+
+.badge:first-child {
+  margin-left: 0;
+}
+
+.badge.none,
+.badge.changed {
+  color: var(--warning);
+}
+
+.badge.approved {
+  color: var(--accent);
+}
+
+.plain {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.images {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 24px;
+}
+
+.images.small {
+  grid-template-columns: repeat(auto-fill, 140px);
+  gap: 16px;
+}
+
+figure {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  margin: 0;
+}
+
+figure img,
+.no-image {
+  display: block;
+  width: 100%;
+  height: 260px;
+  object-fit: contain;
+  background: var(--background);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.small figure img {
+  height: 140px;
+}
+
+.no-image {
+  display: grid;
+  color: var(--muted);
+  border-style: dashed;
+  place-items: center;
+}
+
+.warning-text {
+  display: block;
+  color: var(--warning);
+}
+
+/* 看不见，但键盘和读屏软件仍然能用。焦点显示在外面的按钮上。 */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+label.button {
+  position: relative;
+  font-weight: 400;
+}
+
+label.button:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+details summary {
+  cursor: pointer;
+}
+
+dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+}
+
+dt {
+  color: var(--muted);
+}
+
+dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

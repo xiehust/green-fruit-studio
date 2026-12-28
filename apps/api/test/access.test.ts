@@ -26,6 +26,30 @@ test('未登录时，其他接口都返回 401，包括忘记配置权限的新�
     ['POST', '/api/works'],
     ['GET', `/api/works/${id}`],
     ['PATCH', `/api/works/${id}`],
+    ['GET', `/api/works/${id}/settings`],
+    ['POST', `/api/works/${id}/characters`],
+    ['POST', `/api/works/${id}/locations`],
+    ['POST', `/api/characters/${id}/looks`],
+    ...['characters', 'looks', 'locations'].flatMap(
+      (table) =>
+        [
+          ['GET', `/api/${table}/${id}`],
+          ['PATCH', `/api/${table}/${id}`],
+          ['DELETE', `/api/${table}/${id}`],
+          ['POST', `/api/${table}/${id}/disable`],
+          ['POST', `/api/${table}/${id}/restore`],
+        ] as const,
+    ),
+    ...['looks', 'locations'].flatMap(
+      (table) =>
+        [
+          ['POST', `/api/${table}/${id}/images`],
+          ['DELETE', `/api/${table}/${id}/images/${id}`],
+          ['POST', `/api/${table}/${id}/approvals`],
+        ] as const,
+    ),
+    ['GET', '/api/voices'],
+    ['GET', `/api/media/${id}`],
     ['GET', '/api/added-without-any-config'],
     ['GET', '/api/unknown'],
     ['POST', '/not-an-api'],

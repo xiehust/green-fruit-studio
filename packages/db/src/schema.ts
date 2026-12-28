@@ -1,7 +1,16 @@
-import type { AspectRatio, Role, StyleType } from '@green-fruit/shared';
+import type {
+  AspectRatio,
+  ImageContentType,
+  ImagePurpose,
+  Role,
+  StyleType,
+} from '@green-fruit/shared';
 import type { ColumnType, Generated, JSONColumnType } from 'kysely';
 
 type CreatedAt = ColumnType<Date, never, never>;
+/** 写入后不能改的列。 */
+type Fixed<T> = ColumnType<T, T, never>;
+type FixedNullable<T> = ColumnType<T | null, T | null | undefined, never>;
 
 export interface UsersTable {
   id: Generated<string>;
@@ -28,9 +37,9 @@ export interface SignInAttemptsTable {
 
 export interface WorksTable {
   id: Generated<string>;
-  request_id: ColumnType<string, string, never>;
+  request_id: Fixed<string>;
   name: string;
-  aspect_ratio: ColumnType<AspectRatio, AspectRatio, never>;
+  aspect_ratio: Fixed<AspectRatio>;
   style_type: StyleType;
   style_description: string;
   budget_limit_cents: number | null;
@@ -41,9 +50,87 @@ export interface WorksTable {
   updated_at: ColumnType<Date, never, Date>;
 }
 
+export interface CharactersTable {
+  id: Generated<string>;
+  request_id: Fixed<string>;
+  work_id: Fixed<string>;
+  name: string;
+  appearance: string;
+  voice_id: string | null;
+  disabled_at: ColumnType<Date | null, never, Date | null>;
+  version: Generated<number>;
+  save_id: string;
+  created_at: CreatedAt;
+}
+
+export interface LocationsTable {
+  id: Generated<string>;
+  request_id: Fixed<string>;
+  work_id: Fixed<string>;
+  name: string;
+  description: string;
+  disabled_at: ColumnType<Date | null, never, Date | null>;
+  version: Generated<number>;
+  save_id: string;
+  created_at: CreatedAt;
+}
+
+export interface LooksTable extends LocationsTable {
+  character_id: Fixed<string>;
+}
+
+export interface MediaFilesTable {
+  /** 也是文件的存储名，由接口服务生成。 */
+  id: Fixed<string>;
+  request_id: Fixed<string>;
+  work_id: Fixed<string>;
+  content_type: Fixed<ImageContentType>;
+  byte_size: Fixed<number>;
+  width: Fixed<number>;
+  height: Fixed<number>;
+  created_at: CreatedAt;
+}
+
+export interface ReferenceImagesTable {
+  media_id: Fixed<string>;
+  work_id: Fixed<string>;
+  look_id: FixedNullable<string>;
+  location_id: FixedNullable<string>;
+  purpose: Fixed<ImagePurpose>;
+}
+
+/** 数据库触发器拒绝修改和删除。 */
+export interface ApprovedReferencesTable {
+  id: Generated<string>;
+  work_id: Fixed<string>;
+  look_id: FixedNullable<string>;
+  location_id: FixedNullable<string>;
+  number: Fixed<number>;
+  name: Fixed<string>;
+  description: Fixed<string>;
+  character_name: FixedNullable<string>;
+  character_appearance: FixedNullable<string>;
+  approved_by: Fixed<string>;
+  created_at: CreatedAt;
+}
+
+export interface ApprovedReferenceImagesTable {
+  approved_id: Fixed<string>;
+  media_id: Fixed<string>;
+  work_id: Fixed<string>;
+  purpose: Fixed<ImagePurpose>;
+}
+
 export interface Database {
   users: UsersTable;
   sessions: SessionsTable;
   sign_in_attempts: SignInAttemptsTable;
   works: WorksTable;
+  characters: CharactersTable;
+  looks: LooksTable;
+  locations: LocationsTable;
+  media_files: MediaFilesTable;
+  reference_images: ReferenceImagesTable;
+  approved_references: ApprovedReferencesTable;
+  approved_reference_images: ApprovedReferenceImagesTable;
 }

@@ -1,4 +1,8 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createDatabase } from '@green-fruit/db';
+import { createDiskMediaStore, type MediaStore } from '@green-fruit/media';
 import type { Role } from '@green-fruit/shared';
 import { createAccount } from '../../apps/api/src/accounts.ts';
 import { buildApp } from '../../apps/api/src/app.ts';
@@ -19,15 +23,21 @@ interface RequestOptions {
 export async function startStudio({
   config = {},
   webRoot = '/nonexistent',
+  wrapMedia = (media) => media,
 }: {
   config?: Partial<AppConfig>;
   webRoot?: string;
+  /** 在真实的磁盘存储外面加一层，用来制造写入中断。 */
+  wrapMedia?: (media: MediaStore) => MediaStore;
 } = {}) {
   const { pool, setAvailable } = await createTestDatabase();
   const db = createDatabase(pool);
   const logs: string[] = [];
+  const mediaDirectory = await mkdtemp(join(tmpdir(), 'green-fruit-media-'));
+  const media = await createDiskMediaStore(mediaDirectory);
   const app = await buildApp({
     pool,
+    media: wrapMedia(media),
     webRoot,
     config: { sessionSecret: 's'.repeat(32), appOrigin: ORIGIN, trustedProxies: [], ...config },
     logStream: { write: (line) => logs.push(line) },
@@ -77,6 +87,8 @@ export async function startStudio({
     app,
     db,
     logs,
+    media,
+    mediaDirectory,
     setDatabaseAvailable: setAvailable,
     browser,
     addAccount,
@@ -84,6 +96,7 @@ export async function startStudio({
     stop: async () => {
       await app.close();
       await pool.end();
+      await rm(mediaDirectory, { recursive: true });
     },
   };
 }
