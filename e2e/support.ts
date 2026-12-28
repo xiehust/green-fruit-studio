@@ -1,4 +1,5 @@
 import { expect, type Page } from '@playwright/test';
+import { makeImage } from '../test/support/images.ts';
 
 const ADMIN_PASSWORD = process.env.E2E_ADMIN_PASSWORD ?? '';
 
@@ -59,3 +60,29 @@ export async function loseNextResponse(page: Page, url: string, method: 'POST' |
     await route.abort();
   });
 }
+
+export async function uploadImage(page: Page, button: string, color = '#3f7a28') {
+  const buffer = await makeImage({ color });
+  await page
+    .getByLabel(button, { exact: true })
+    .setInputFiles({ name: '随便什么名字.txt', mimeType: 'text/plain', buffer });
+}
+
+/** 从作品页进入角色和地点，建好一个角色和它的造型，停在造型页。 */
+export async function createLook(page: Page, work: string) {
+  await createWork(page, work);
+  await page.getByRole('link', { name: '角色和地点' }).click();
+  await createItem(page, '新建角色', '阿栀', '黑色长发，左眼下有一颗痣');
+  await createItem(page, '新建造型', '校服', '白衬衫，袖口挽起');
+}
+
+export async function uploadLookImages(page: Page) {
+  await uploadImage(page, '上传正面', '#3f7a28');
+  await expect(page.getByRole('img', { name: '正面' })).toBeVisible();
+  await uploadImage(page, '上传侧面', '#28507a');
+  await expect(page.getByRole('img', { name: '侧面' })).toBeVisible();
+  await uploadImage(page, '上传脸部特写', '#7a2850');
+  await expect(page.getByRole('img', { name: '脸部特写' })).toBeVisible();
+}
+
+export const approveButton = (page: Page) => page.getByRole('button', { name: '确认定稿' });

@@ -14,7 +14,7 @@ import type { FastifyInstance } from 'fastify';
 import { type Kysely, sql } from 'kysely';
 import { z } from 'zod';
 import { createOnce } from '../create-once.ts';
-import { isNameTaken, nameTaken, violatesForeignKey } from '../database-errors.ts';
+import { isNameTaken, isUsedInShots, nameTaken, violatesForeignKey } from '../database-errors.ts';
 import { ApiError } from '../errors.ts';
 import { readReferences, toSummary } from '../references.ts';
 import { VOICES } from '../voices.ts';
@@ -194,7 +194,7 @@ function existingItemRoutes<T>(
     });
   }
 
-  // 没有定稿的连同参考图一起删除。有定稿的由外键拦住，只能停用。
+  // 没有定稿、也没用在镜头里的，连同参考图一起删除。其余由外键拦住，只能停用。
   app.delete(url, async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params);
     const result = await db
@@ -203,6 +203,10 @@ function existingItemRoutes<T>(
       .executeTakeFirst()
       .catch((error) => {
         if (!violatesForeignKey(error)) throw error;
+        if (isUsedInShots(error)) {
+          const message = `这个${label}已经用在场或镜头里，不能删除，只能停用`;
+          throw new ApiError(409, 'in_use', message);
+        }
         const reason = table === 'characters' ? '这个角色有已经定稿的造型' : `这个${label}已经定稿`;
         throw new ApiError(409, 'has_approved', `${reason}，不能删除，只能停用`);
       });
@@ -217,7 +221,7 @@ const findByRequestId = (
   requestId: string,
 ) => db.selectFrom(table).select('id').where('request_id', '=', requestId).executeTakeFirst();
 
-async function findWork(db: Kysely<Database>, id: string) {
+export async function findWork(db: Kysely<Database>, id: string) {
   const work = await db
     .selectFrom('works')
     .select(['id', 'name'])

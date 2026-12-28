@@ -6,6 +6,7 @@ COPY apps/web/package.json apps/web/
 COPY apps/worker/package.json apps/worker/
 COPY packages/db/package.json packages/db/
 COPY packages/media/package.json packages/media/
+COPY packages/models/package.json packages/models/
 COPY packages/shared/package.json packages/shared/
 
 FROM manifests AS build

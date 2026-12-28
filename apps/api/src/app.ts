@@ -11,11 +11,13 @@ import { z } from 'zod';
 import { addAccessControl } from './access.ts';
 import type { AppConfig } from './config.ts';
 import { ApiError, handleError } from './errors.ts';
+import { episodeRoutes } from './routes/episodes.ts';
 import { mediaRoutes } from './routes/media.ts';
 import { memberRoutes } from './routes/members.ts';
 import { referenceRoutes } from './routes/references.ts';
 import { sessionRoutes } from './routes/session.ts';
 import { settingRoutes } from './routes/settings.ts';
+import { shotRoutes } from './routes/shots.ts';
 import { workRoutes } from './routes/works.ts';
 import { createSessionStore } from './session-store.ts';
 
@@ -108,6 +110,8 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
   workRoutes(app, { db });
   settingRoutes(app, { db });
   referenceRoutes(app, { db, media });
+  episodeRoutes(app, { db });
+  shotRoutes(app, { db });
   mediaRoutes(app, { db, media });
   // 未知接口也要先登录，并且不会落到下面的界面文件上。
   app.all('/api/*', async () => {

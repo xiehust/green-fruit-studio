@@ -1,0 +1,280 @@
+import type { Database } from '@green-fruit/db';
+import { prepareMinimaxH3 } from '@green-fruit/models';
+import {
+  type CastMember,
+  DEFAULT_SHOT_DURATION_MS,
+  type Line,
+  moveInputSchema,
+  newShotInputSchema,
+  type Segment,
+  type SegmentPreview,
+  type Shot,
+  segmentChangesSchema,
+  shotChangesSchema,
+} from '@green-fruit/shared';
+import type { FastifyInstance } from 'fastify';
+import type { Kysely, Transaction } from 'kysely';
+import { createOnce } from '../create-once.ts';
+import { violatesForeignKey } from '../database-errors.ts';
+import { findShot } from '../episodes.ts';
+import { ApiError } from '../errors.ts';
+import { moveAfter, nextPosition } from '../ordering.ts';
+import { findSegment, readSegmentSnapshot } from '../segments.ts';
+import { changedByOthers } from './episodes.ts';
+import { idParamsSchema } from './settings.ts';
+
+/** 镜头、台词和生成段。 */
+export function shotRoutes(app: FastifyInstance, { db }: { db: Kysely<Database> }) {
+  app.post('/api/scenes/:id/shots', async (request, reply): Promise<Shot> => {
+    const { id: sceneId } = idParamsSchema.parse(request.params);
+    const { requestId } = newShotInputSchema.parse(request.body);
+    const findExisting = (from: Kysely<Database>) =>
+      from.selectFrom('shots').select('id').where('request_id', '=', requestId).executeTakeFirst();
+    const { row, created } = await createOnce(
+      '镜头',
+      () =>
+        db.transaction().execute(async (trx) => {
+          const position = await nextPosition(trx, 'shots', sceneId);
+          // 已经锁住这一场，同一个请求不会同时执行两次。先查，避免白占一个编号。
+          if (await findExisting(trx)) return undefined;
+          return insertShot(trx, { sceneId, requestId, position });
+        }),
+      () => findExisting(db),
+    );
+    if (created) reply.code(201);
+    return findShot(db, row.id);
+  });
+
+  app.get('/api/shots/:id', async (request): Promise<Shot> => {
+    return findShot(db, idParamsSchema.parse(request.params).id);
+  });
+
+  app.patch('/api/shots/:id', async (request): Promise<Shot> => {
+    const { id } = idParamsSchema.parse(request.params);
+    const { version, saveId, cast, lines, durationMs, cameraMove, cameraPosition, ...fields } =
+      shotChangesSchema.parse(request.body);
+    const updated = await db
+      .transaction()
+      .execute(async (trx) => {
+        const row = await trx
+          .updateTable('shots')
+          .set({
+            ...fields,
+            duration_ms: durationMs,
+            camera_move: cameraMove,
+            camera_position: cameraPosition,
+            save_id: saveId,
+          })
+          .set((eb) => ({ version: eb('version', '+', 1) }))
+          .where('id', '=', id)
+          .where('version', '=', version)
+          .returning(['id', 'work_id'])
+          .executeTakeFirst();
+        if (!row) return false;
+        if (cast) await replaceCast(trx, row, cast);
+        if (lines) await replaceLines(trx, row, lines);
+        return true;
+      })
+      .catch((error) => {
+        // 检查之后、写入之前，角色或造型刚好被删掉了。
+        if (!violatesForeignKey(error)) throw error;
+        throw new ApiError(400, 'invalid_input', '选择的角色或造型已经不在了，请重新选择');
+      });
+    const latest = await findShot(db, id);
+    if (!updated) throw changedByOthers('这个镜头', latest);
+    return latest;
+  });
+
+  app.post('/api/shots/:id/move', async (request, reply) => {
+    const { id } = idParamsSchema.parse(request.params);
+    await moveAfter(db, 'shots', id, moveInputSchema.parse(request.body).after);
+    return reply.code(204).send();
+  });
+
+  app.delete('/api/shots/:id', async (request, reply) => {
+    const { id } = idParamsSchema.parse(request.params);
+    await db.transaction().execute(async (trx) => {
+      const shot = await trx
+        .deleteFrom('shots')
+        .where('id', '=', id)
+        .returning('segment_id')
+        .executeTakeFirst();
+      if (!shot) throw new ApiError(404, 'not_found', '没有这个镜头');
+      // 生成段里没有镜头了，也一起删除。
+      await trx
+        .deleteFrom('segments')
+        .where('id', '=', shot.segment_id)
+        .where(({ not, exists, selectFrom }) =>
+          not(exists(selectFrom('shots').select('id').where('segment_id', '=', shot.segment_id))),
+        )
+        .execute();
+    });
+    return reply.code(204).send();
+  });
+
+  app.patch('/api/segments/:id', async (request): Promise<Segment> => {
+    const { id } = idParamsSchema.parse(request.params);
+    const { version, saveId, blocking } = segmentChangesSchema.parse(request.body);
+    const { numUpdatedRows } = await db
+      .updateTable('segments')
+      .set({ blocking, save_id: saveId })
+      .set((eb) => ({ version: eb('version', '+', 1) }))
+      .where('id', '=', id)
+      .where('version', '=', version)
+      .executeTakeFirst();
+    const latest = await findSegment(db, id);
+    if (numUpdatedRows === 0n) throw changedByOthers('开场站位', latest);
+    return latest;
+  });
+
+  app.get('/api/segments/:id/preview', async (request): Promise<SegmentPreview> => {
+    const { id } = idParamsSchema.parse(request.params);
+    const { snapshot, problems, notes } = await readSegmentSnapshot(db, id);
+    if (!snapshot) return { request: null, problems, notes, replacements: [] };
+    const prepared = prepareMinimaxH3(snapshot);
+    return { ...prepared, notes: [...notes, ...prepared.notes] };
+  });
+}
+
+async function insertShot(
+  trx: Transaction<Database>,
+  { sceneId, requestId, position }: { sceneId: string; requestId: string; position: number },
+) {
+  const { work_id } = await trx
+    .selectFrom('scenes')
+    .select('work_id')
+    .where('id', '=', sceneId)
+    .executeTakeFirstOrThrow();
+  const { last_shot_number } = await trx
+    .updateTable('works')
+    .set((eb) => ({ last_shot_number: eb('last_shot_number', '+', 1) }))
+    .where('id', '=', work_id)
+    .returning('last_shot_number')
+    .executeTakeFirstOrThrow();
+  const segment = await trx
+    .insertInto('segments')
+    .values({ work_id, scene_id: sceneId, save_id: requestId })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return trx
+    .insertInto('shots')
+    .values({
+      request_id: requestId,
+      save_id: requestId,
+      work_id,
+      scene_id: sceneId,
+      segment_id: segment.id,
+      number: last_shot_number,
+      position,
+      duration_ms: DEFAULT_SHOT_DURATION_MS,
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+}
+
+interface ShotRow {
+  id: string;
+  work_id: string;
+}
+
+async function replaceCast(trx: Transaction<Database>, shot: ShotRow, cast: CastMember[]) {
+  const before = await trx
+    .deleteFrom('shot_cast')
+    .where('shot_id', '=', shot.id)
+    .returning('look_id')
+    .execute();
+  if (cast.length === 0) return;
+
+  const looks = await trx
+    .selectFrom('looks')
+    .innerJoin('characters', 'characters.id', 'looks.character_id')
+    .select([
+      'looks.id',
+      'looks.character_id',
+      'looks.name',
+      'looks.disabled_at',
+      'characters.name as character_name',
+      'characters.disabled_at as character_disabled_at',
+    ])
+    .where('looks.work_id', '=', shot.work_id)
+    .where(
+      'looks.id',
+      'in',
+      cast.map((member) => member.lookId),
+    )
+    .execute();
+  for (const { characterId, lookId } of cast) {
+    const look = looks.find((one) => one.id === lookId && one.character_id === characterId);
+    if (!look) throw new ApiError(400, 'invalid_input', '选择的角色或造型已经不在了，请重新选择');
+    // 停用前就在用的可以留着，停用后不能新加。
+    const isNew = !before.some((one) => one.look_id === lookId);
+    if (isNew && (look.disabled_at || look.character_disabled_at)) {
+      const name = `${look.character_name}·${look.name}`;
+      throw new ApiError(409, 'disabled', `造型“${name}”已停用，请先恢复或换一个`);
+    }
+  }
+  await trx
+    .insertInto('shot_cast')
+    .values(
+      cast.map(({ characterId, lookId }, index) => ({
+        shot_id: shot.id,
+        work_id: shot.work_id,
+        character_id: characterId,
+        look_id: lookId,
+        position: index + 1,
+      })),
+    )
+    .execute();
+}
+
+/** 台词按编号更新，编号不变的仍是同一句，指向它的配音不会断开。 */
+async function replaceLines(trx: Transaction<Database>, shot: ShotRow, lines: Line[]) {
+  const ids = lines.map((line) => line.id);
+  await trx
+    .deleteFrom('lines')
+    .where('shot_id', '=', shot.id)
+    .$if(ids.length > 0, (query) => query.where('id', 'not in', ids))
+    .execute();
+  if (lines.length === 0) return;
+
+  const speakers = [...new Set(lines.map((line) => line.characterId))];
+  const known = await trx
+    .selectFrom('characters')
+    .select('id')
+    .where('work_id', '=', shot.work_id)
+    .where('id', 'in', speakers)
+    .execute();
+  if (known.length !== speakers.length) {
+    throw new ApiError(400, 'invalid_input', '说话的角色已经不在了，请重新选择');
+  }
+  const written = await trx
+    .insertInto('lines')
+    .values(
+      lines.map(({ id, characterId, ...line }, index) => ({
+        ...line,
+        id,
+        work_id: shot.work_id,
+        shot_id: shot.id,
+        character_id: characterId,
+        position: index + 1,
+      })),
+    )
+    .onConflict((conflict) =>
+      conflict
+        .column('id')
+        .doUpdateSet((eb) => ({
+          character_id: eb.ref('excluded.character_id'),
+          position: eb.ref('excluded.position'),
+          text: eb.ref('excluded.text'),
+          tone: eb.ref('excluded.tone'),
+          offscreen: eb.ref('excluded.offscreen'),
+        }))
+        // 编号由界面生成，不能借它改到别的镜头的台词。
+        .whereRef('lines.shot_id', '=', 'excluded.shot_id'),
+    )
+    .returning('id')
+    .execute();
+  if (written.length !== lines.length) {
+    throw new ApiError(400, 'invalid_input', '台词的编号已被别的镜头使用');
+  }
+}

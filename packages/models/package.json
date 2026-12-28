@@ -1,0 +1,9 @@
+{
+  "name": "@green-fruit/models",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@green-fruit/shared": "*"
+  }
+}

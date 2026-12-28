@@ -1,0 +1,302 @@
+import { z } from 'zod';
+import type { ApprovalStatus } from './settings.ts';
+import { saveIdSchema, textSchema, versionSchema } from './text.ts';
+
+/** 景别，从远到近。 */
+export const SHOT_SIZES = [
+  'extreme_wide',
+  'wide',
+  'medium',
+  'medium_close',
+  'close',
+  'extreme_close',
+] as const;
+export type ShotSize = (typeof SHOT_SIZES)[number];
+export const SHOT_SIZE_LABELS: Record<ShotSize, string> = {
+  extreme_wide: '大远景',
+  wide: '全景',
+  medium: '中景',
+  medium_close: '近景',
+  close: '特写',
+  extreme_close: '大特写',
+};
+
+/** 运镜。一个镜头只有一个，叠加的运镜模型只会照做其中一个。 */
+export const CAMERA_MOVES = [
+  'static',
+  'push_in',
+  'pull_out',
+  'zoom_in',
+  'zoom_out',
+  'pan_left',
+  'pan_right',
+  'tilt_up',
+  'tilt_down',
+  'truck_left',
+  'truck_right',
+  'pedestal_up',
+  'pedestal_down',
+  'tracking',
+  'arc_left',
+  'arc_right',
+  'handheld',
+] as const;
+export type CameraMove = (typeof CAMERA_MOVES)[number];
+export const CAMERA_MOVE_LABELS: Record<CameraMove, string> = {
+  static: '固定',
+  push_in: '推近',
+  pull_out: '拉远',
+  zoom_in: '变焦放大',
+  zoom_out: '变焦缩小',
+  pan_left: '左摇',
+  pan_right: '右摇',
+  tilt_up: '上摇',
+  tilt_down: '下摇',
+  truck_left: '左移',
+  truck_right: '右移',
+  pedestal_up: '升',
+  pedestal_down: '降',
+  tracking: '跟拍',
+  arc_left: '向左环绕',
+  arc_right: '向右环绕',
+  handheld: '手持微晃',
+};
+
+/** 镜头里用文字填写的画面字段，全部可以留空。 */
+export const SHOT_TEXT_FIELDS = [
+  'action',
+  'cameraPosition',
+  'lens',
+  'composition',
+  'eyeline',
+  'focus',
+] as const;
+export type ShotTextField = (typeof SHOT_TEXT_FIELDS)[number];
+export const SHOT_TEXT_LABELS: Record<ShotTextField, string> = {
+  action: '动作',
+  cameraPosition: '机位',
+  lens: '焦距和景深',
+  composition: '构图',
+  eyeline: '视线落点',
+  focus: '焦点',
+};
+
+export const EPISODE_TITLE_MAX_LENGTH = 100;
+export const SCENE_TIME_MAX_LENGTH = 100;
+export const SHOT_ACTION_MAX_LENGTH = 1000;
+/** 除动作外的画面字段。 */
+export const SHOT_DETAIL_MAX_LENGTH = 200;
+export const BLOCKING_MAX_LENGTH = 500;
+export const LINE_TEXT_MAX_LENGTH = 300;
+export const LINE_TONE_MAX_LENGTH = 100;
+export const SHOT_LINES_MAX = 20;
+export const SHOT_CAST_MAX = 20;
+export const DEFAULT_SHOT_DURATION_MS = 5000;
+/** 只防止误填。视频模型允许的时长写在各自的能力表里。 */
+export const SHOT_DURATION_MAX_MS = 10 * 60 * 1000;
+
+const text = (label: string, max: number) => textSchema().max(max, `${label}最多 ${max} 个字符`);
+const hasChanges = (input: object) => Object.keys(input).length > 2;
+/** 只传要改的字段，加上版本号和保存编号。 */
+const changesOf = <T extends z.ZodRawShape>(fields: T) =>
+  z
+    .strictObject({
+      version: versionSchema,
+      saveId: saveIdSchema,
+      ...z.object(fields).partial().shape,
+    })
+    .refine(hasChanges, '没有要修改的内容');
+
+const episodeFields = { title: text('标题', EPISODE_TITLE_MAX_LENGTH) };
+export const newEpisodeInputSchema = z.strictObject({ requestId: z.uuid(), ...episodeFields });
+export const episodeChangesSchema = changesOf(episodeFields);
+
+const sceneFields = {
+  locationId: z.uuid('请选择地点'),
+  /** 时间和光线，例如“雨夜，站灯昏黄”。 */
+  time: text('时间和光线', SCENE_TIME_MAX_LENGTH),
+};
+export const newSceneInputSchema = z.strictObject({ requestId: z.uuid(), ...sceneFields });
+export const sceneChangesSchema = changesOf(sceneFields);
+
+/** 新建时是空的镜头，内容在它自己的页面上填。 */
+export const newShotInputSchema = z.strictObject({ requestId: z.uuid() });
+
+const lineSchema = z.strictObject({
+  /** 由界面生成，永久不变。配音和字幕都指向它。 */
+  id: z.uuid(),
+  characterId: z.uuid('请选择说话的角色'),
+  /** 台词原文，会逐字写进提示词。 */
+  text: text('台词', LINE_TEXT_MAX_LENGTH)
+    .min(1, '台词不能为空')
+    .refine((value) => !/[\r\n]/.test(value), '一句台词不能换行，请拆成两句'),
+  tone: text('语气', LINE_TONE_MAX_LENGTH),
+  /** 画外音：说话时嘴不动，或者人不在画面里。 */
+  offscreen: z.boolean(),
+});
+const castSchema = z.strictObject({
+  characterId: z.uuid('请选择角色'),
+  lookId: z.uuid('请选择造型'),
+});
+const isUnique = (values: string[]) => new Set(values).size === values.length;
+
+const shotFields = {
+  durationMs: z
+    .int('时长必须是数字')
+    .min(100, '时长至少 0.1 秒')
+    .max(SHOT_DURATION_MAX_MS, '时长过长')
+    .multipleOf(100, '时长最多一位小数'),
+  size: z.enum(SHOT_SIZES).nullable(),
+  cameraMove: z.enum(CAMERA_MOVES).nullable(),
+  action: text(SHOT_TEXT_LABELS.action, SHOT_ACTION_MAX_LENGTH),
+  cameraPosition: text(SHOT_TEXT_LABELS.cameraPosition, SHOT_DETAIL_MAX_LENGTH),
+  lens: text(SHOT_TEXT_LABELS.lens, SHOT_DETAIL_MAX_LENGTH),
+  composition: text(SHOT_TEXT_LABELS.composition, SHOT_DETAIL_MAX_LENGTH),
+  eyeline: text(SHOT_TEXT_LABELS.eyeline, SHOT_DETAIL_MAX_LENGTH),
+  focus: text(SHOT_TEXT_LABELS.focus, SHOT_DETAIL_MAX_LENGTH),
+  /** 出场角色和各自的造型，按顺序。 */
+  cast: z
+    .array(castSchema)
+    .max(SHOT_CAST_MAX, `一个镜头最多 ${SHOT_CAST_MAX} 个角色`)
+    .refine(
+      (cast) => isUnique(cast.map((member) => member.characterId)),
+      '同一个角色在一个镜头里只能出场一次',
+    ),
+  /** 台词，按说话的先后。 */
+  lines: z
+    .array(lineSchema)
+    .max(SHOT_LINES_MAX, `一个镜头最多 ${SHOT_LINES_MAX} 句台词`)
+    .refine((lines) => isUnique(lines.map((line) => line.id)), '台词的编号重复'),
+};
+export const shotChangesSchema = changesOf(shotFields);
+
+export const segmentChangesSchema = changesOf({
+  /** 开场站位：谁在左、谁在右、朝向、间距。 */
+  blocking: text('开场站位', BLOCKING_MAX_LENGTH),
+});
+
+/** 移到同一级的哪一个后面。null 表示移到最前。重复执行结果不变。 */
+export const moveInputSchema = z.strictObject({ after: z.uuid().nullable() });
+
+interface Versioned {
+  version: number;
+  saveId: string;
+}
+
+export interface CastMember {
+  characterId: string;
+  lookId: string;
+}
+
+export interface Line {
+  id: string;
+  characterId: string;
+  text: string;
+  tone: string;
+  offscreen: boolean;
+}
+
+/** 镜头的画面内容。顺序和编号不在里面。 */
+export interface ShotContent extends Record<ShotTextField, string> {
+  durationMs: number;
+  size: ShotSize | null;
+  cameraMove: CameraMove | null;
+  cast: CastMember[];
+  lines: Line[];
+}
+
+export interface Shot extends ShotContent, Versioned {
+  id: string;
+  /** 给人看的编号，作品内唯一，永久不变，删除后也不会再用。先后顺序另外保存。 */
+  number: number;
+  work: { id: string; name: string };
+  episode: { id: string; label: string };
+  scene: { id: string; label: string };
+  /** 同一集里的上一个和下一个镜头，可以在别的场。 */
+  previous: ShotLink | null;
+  next: ShotLink | null;
+  segment: Segment;
+}
+
+export type ShotLink = Pick<Shot, 'id' | 'number'>;
+
+/** 生成段：一次视频请求覆盖的连续镜头。每个镜头都属于一个生成段，新建时各自一段。 */
+export interface Segment extends Versioned {
+  id: string;
+  blocking: string;
+}
+
+export type ShotSummary = Pick<Shot, 'id' | 'number' | 'durationMs' | 'size' | 'action'> & {
+  cast: string[];
+  lineCount: number;
+};
+
+export interface Scene extends Versioned {
+  id: string;
+  locationId: string;
+  location: { name: string; status: ApprovalStatus; disabledAt: string | null };
+  time: string;
+  shots: ShotSummary[];
+}
+
+export interface Episode extends Versioned {
+  id: string;
+  work: { id: string; name: string };
+  /** 第几集，随顺序变化。 */
+  order: number;
+  title: string;
+  scenes: Scene[];
+}
+
+export interface EpisodeSummary {
+  id: string;
+  title: string;
+  scenes: number;
+  shots: number;
+  durationMs: number;
+}
+
+export interface WorkEpisodes {
+  work: { id: string; name: string };
+  episodes: EpisodeSummary[];
+}
+
+export const episodeLabel = (order: number, title: string) =>
+  `第 ${order} 集${title ? ` · ${title}` : ''}`;
+export const sceneLabel = (order: number, location: string, time: string) =>
+  `第 ${order} 场 · ${location}${time ? ` · ${time}` : ''}`;
+
+/** 毫秒写成秒，例如 4500 写成 4.5。 */
+export const seconds = (ms: number) => String(Math.round(ms / 100) / 10);
+
+/** 发给视频模型的一份参考素材，按发送的顺序。配音在提交时才合成，所以没有编号。 */
+export type RequestMaterial =
+  { kind: 'image'; mediaId: string; label: string } | { kind: 'audio'; label: string };
+
+/** 由程序拼好的一次视频请求。 */
+export interface VideoRequest {
+  model: string;
+  modelLabel: string;
+  durationSeconds: number;
+  prompt: string;
+  materials: RequestMaterial[];
+}
+
+/** 提示词里把一个角色名换成了什么，以及换在哪几处，供人核对。 */
+export interface NameReplacement {
+  name: string;
+  identity: string;
+  count: number;
+  /** 同一句里换了几次只列一次，positions 是名字在这句里的各个开始位置。 */
+  places: { where: string; sentence: string; positions: number[] }[];
+}
+
+/** 生成段现在会发出什么。缺定稿之类的问题没有解决时，拼不出请求，request 为 null。 */
+export interface SegmentPreview {
+  request: VideoRequest | null;
+  /** 不解决就不能提交的问题。 */
+  problems: string[];
+  /** 不影响提交，但要让人知道的事。 */
+  notes: string[];
+  replacements: NameReplacement[];
+}

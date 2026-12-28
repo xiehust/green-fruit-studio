@@ -2,12 +2,14 @@ import type { Kysely } from 'kysely';
 import { type Migration, Migrator } from 'kysely/migration';
 import * as accountsAndWorks from './migrations/0001_accounts_and_works.ts';
 import * as charactersAndLocations from './migrations/0002_characters_and_locations.ts';
+import * as episodesAndShots from './migrations/0003_episodes_and_shots.ts';
 import type { Database } from './schema.ts';
 
 // 只能在末尾追加。已经合并的迁移不要改，要调整就写新的一条。
 const migrations: Record<string, Migration> = {
   '0001_accounts_and_works': accountsAndWorks,
   '0002_characters_and_locations': charactersAndLocations,
+  '0003_episodes_and_shots': episodesAndShots,
 };
 
 /**
