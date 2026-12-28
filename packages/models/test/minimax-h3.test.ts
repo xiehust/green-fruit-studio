@@ -1,81 +1,8 @@
 import type { VideoRequest } from '@green-fruit/shared';
 import { expect, test } from 'vitest';
-import {
-  type ApprovedSnapshot,
-  type CharacterSnapshot,
-  prepareMinimaxH3,
-  type SegmentSnapshot,
-  type ShotSnapshot,
-} from '../src/index.ts';
+import { type CharacterSnapshot, prepareMinimaxH3, type SegmentSnapshot } from '../src/index.ts';
 import { checkPrompt } from '../src/minimax-h3.ts';
-
-const picture = (id: string, purpose: ApprovedSnapshot['images'][number]['purpose']) => ({
-  id,
-  purpose,
-  width: 1536,
-  height: 2720,
-});
-
-const person = (name: string): CharacterSnapshot => ({
-  characterId: name,
-  name,
-  names: [name],
-  look: {
-    approvedId: `${name}定稿`,
-    name: '校服',
-    description: '白衬衫',
-    appearance: `${name}左眼下有一颗痣`,
-    images: [
-      picture(`${name}正面`, 'front'),
-      picture(`${name}侧面`, 'side'),
-      picture(`${name}脸部`, 'face'),
-    ],
-  },
-});
-
-const line = (characterId: string, text: string, changes = {}) => ({
-  id: text,
-  characterId,
-  text,
-  tone: '',
-  offscreen: false,
-  durationMs: 1500,
-  ...changes,
-});
-
-const shot = (number: number, changes: Partial<ShotSnapshot> = {}): ShotSnapshot => ({
-  id: `镜头${number}`,
-  number,
-  durationMs: 5000,
-  size: null,
-  cameraMove: null,
-  action: '',
-  cameraPosition: '',
-  lens: '',
-  composition: '',
-  eyeline: '',
-  focus: '',
-  cast: [],
-  lines: [],
-  ...changes,
-});
-
-const segment = (changes: Partial<SegmentSnapshot> = {}): SegmentSnapshot => ({
-  aspectRatio: '9:16',
-  style: { type: 'anime', description: '' },
-  time: '',
-  blocking: '',
-  location: {
-    approvedId: '站台定稿',
-    name: '旧站台',
-    description: '',
-    images: [picture('站台全景', 'wide')],
-  },
-  characters: [],
-  shots: [shot(1)],
-  allNames: ['阿栀', '陆沉', '林晚'],
-  ...changes,
-});
+import { line, person, picture, segment, shot } from './fixtures.ts';
 
 const imagesOf = (request: VideoRequest) =>
   request.materials.flatMap((item) => (item.kind === 'image' ? item.mediaId : []));
@@ -121,7 +48,7 @@ test('双人两个镜头：台词逐字保留，角色名换成固定身份，�
   expect(process.slice(1, 5)).toEqual([
     '0–4 秒：近景。画面里有人物1、人物2。人物1微抬伞沿，看着人物2。视线落点：人物2的脸。固定镜头，机位和画面范围都不动。',
     '0.3 秒到 1.8 秒，人物1开口说：“陆沉，你说过会等我的！”语气：克制。口型跟随 @音频1，嘴部没有遮挡。其他人闭着嘴听。',
-    '4–8 秒：切镜。画面里有人物2。镜头缓慢向左平移，同时向右摇。',
+    '4–8 秒：切镜。画面里有人物2。起风。镜头缓慢向左平移，同时向右摇。',
     '4.3 秒到 5.8 秒，人物2的画外音：“我等了，整整三年……”画面里的人都闭着嘴，不对口型。',
   ]);
   expect(request.prompt).toContain('开场站位：人物1在左，脸朝右；人物2在右，相距两步。');
@@ -134,7 +61,7 @@ test('长的名字先认，不会换错；同一个名字里的字不会再换�
   const { request, problems } = prepareMinimaxH3(
     segment({
       characters: [person('阿栀'), person('阿栀娘')],
-      allNames: ['阿栀', '阿栀娘'],
+      names: ['阿栀', '阿栀娘'].map((name) => ({ name, characterId: name, current: true })),
       shots: [shot(1, { cast: ['阿栀', '阿栀娘'], action: '阿栀娘拉住阿栀' })],
     }),
   );
@@ -169,7 +96,11 @@ test('图片超过 9 张时先少带侧面，并说明少了哪些；每个人�
 test('连正面图都放不下时不能提交', () => {
   const names = ['甲', '乙', '丙', '丁', '戊', '己', '庚', '辛', '壬'];
   const { problems } = prepareMinimaxH3(
-    segment({ characters: names.map(person), shots: [shot(1, { cast: names })], allNames: names }),
+    segment({
+      characters: names.map(person),
+      shots: [shot(1, { cast: names })],
+      names: names.map((name) => ({ name, characterId: name, current: true })),
+    }),
   );
   expect(problems).toEqual(['参考图放不下全部人物，壬没有图。请减少同场的角色']);
 });
@@ -196,20 +127,24 @@ test('地点的其他角度只在免费的 5 张以内带上', () => {
 });
 
 test.each<[string, SegmentSnapshot, string]>([
-  ['太短', segment({ shots: [shot(1, { durationMs: 3000 })] }), '只能生成 4 到 15 秒'],
+  [
+    '太短',
+    segment({ shots: [shot(1, { durationMs: 3000 })] }),
+    '现在是 3 秒。请把时长改成 4，多出的部分以后裁掉',
+  ],
   [
     '太长',
     segment({ shots: [shot(1, { durationMs: 8000 }), shot(2, { durationMs: 8000 })] }),
-    '现在是 16 秒',
+    '镜头 1、2 合起来现在是 16 秒。请把总时长改成 15，或者拆成几个镜头',
   ],
-  ['不是整数秒', segment({ shots: [shot(1, { durationMs: 4500 })] }), '只能生成整数秒'],
+  ['不是整数秒', segment({ shots: [shot(1, { durationMs: 4500 })] }), '请把时长改成 5'],
   [
     '台词装不下',
     segment({
       characters: [person('阿栀')],
       shots: [shot(3, { cast: ['阿栀'], lines: [line('阿栀', '很长的话', { durationMs: 4600 })] })],
     }),
-    '镜头 3 的台词要 5.1 秒才说得完，镜头只有 5 秒',
+    '镜头 3 的台词要 5.1 秒才说得完，镜头只有 5 秒。请把时长改成 6，或减少台词',
   ],
   [
     '在画面里说话却没有出场',
@@ -222,7 +157,7 @@ test.each<[string, SegmentSnapshot, string]>([
   [
     '提到了没有出场的角色',
     segment({ shots: [shot(1, { action: '桌上放着林晚的信' })] }),
-    '提到了没有出场的角色：林晚',
+    '提到了没有出场的角色“林晚”',
   ],
   [
     '提示词太长',
@@ -283,7 +218,7 @@ test('检查只看拼好的文字：台词、时间、编号被改动都能查�
   expect(tamper('4–8 秒：', '4–9 秒：')).toContain('总时长和请求的 8 秒不一致');
   expect(tamper('@图片7', '@图片8')).toContain('图片编号');
   expect(tamper('@音频1', '音频')).toContain('音频编号');
-  expect(tamper('人物1微抬伞沿', '阿栀微抬伞沿')).toContain('没有出场的角色：阿栀');
+  expect(tamper('人物1微抬伞沿', '阿栀微抬伞沿')).toContain('漏进了角色名：阿栀');
 
   const swapped = {
     ...dialogue,

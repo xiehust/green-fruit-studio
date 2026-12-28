@@ -39,7 +39,7 @@ export function settingsClient(client: Client) {
       name: '青果',
       aspectRatio: '9:16',
       styleType: 'anime',
-      styleDescription: '',
+      styleDescription: '二维赛璐璐',
     });
   const newCharacter = (workId: string, name = '阿栀') =>
     create<Character>(`/api/works/${workId}/characters`, { name, appearance: '左眼下有一颗痣' });

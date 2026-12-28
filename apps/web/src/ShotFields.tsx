@@ -42,7 +42,7 @@ export const toShotForm = (shot: Shot): ShotForm => ({
 /** 只提交改过的字段。 */
 export function toShotChanges(form: ShotForm, saved: Shot) {
   if (!/^\d{1,3}(\.\d)?$/.test(form.durationSeconds.trim())) {
-    return { problem: '时长请填写秒数，最多一位小数，例如 5 或 4.5' };
+    return { problem: '时长请填写秒数，例如 5' };
   }
   const next = {
     durationMs: Math.round(Number(form.durationSeconds) * 1000),
@@ -241,6 +241,16 @@ export function CastFields({ form, onChange, characters }: Props & { characters:
   );
 }
 
+/** 新加的一句默认由谁说：和上一句的人轮换，双人对白就不用每句都改。只有一个人时还是这个人。 */
+export function nextSpeaker({ lines, cast }: Pick<ShotForm, 'lines' | 'cast'>): string | undefined {
+  const last = lines.at(-1)?.characterId;
+  const others = [
+    ...lines.map((line) => line.characterId).reverse(),
+    ...cast.map((member) => member.characterId),
+  ];
+  return others.find((one) => one !== last) ?? last;
+}
+
 /** 台词，一句一条，按说话的先后。 */
 export function LineFields({ form, onChange, characters }: Props & { characters: Character[] }) {
   const { lines } = form;
@@ -252,7 +262,7 @@ export function LineFields({ form, onChange, characters }: Props & { characters:
     next.splice(index, 2, ...lines.slice(index, index + 2).reverse());
     setLines(next);
   };
-  const speaker = lines.at(-1)?.characterId ?? form.cast[0]?.characterId ?? characters[0]?.id;
+  const speaker = nextSpeaker(form) ?? characters[0]?.id;
 
   return (
     <fieldset className="stack">

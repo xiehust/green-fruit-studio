@@ -99,6 +99,67 @@ test('从定稿到镜头：写画面和台词，检查通过，看到拼好的�
   await expect(page.getByText('镜头 1 的台词要')).toBeVisible();
 });
 
+test('双人对白：台词轮换说话人，站位自动展开，列出换掉的名字，能去下一个镜头', async ({ page }) => {
+  await signIn(page);
+  await createLook(page, '双人对白');
+  await uploadLookImages(page);
+  await approveButton(page).click();
+  await expect(page.getByText('当前内容就是第 1 版定稿')).toBeVisible();
+  await page.getByRole('link', { name: '← 阿栀' }).click();
+  await page.getByRole('link', { name: '← 双人对白' }).click();
+  await createItem(page, '新建角色', '小雨', '');
+  await createItem(page, '新建造型', '雨衣', '');
+  await uploadLookImages(page);
+  await approveButton(page).click();
+  await expect(page.getByText('当前内容就是第 1 版定稿')).toBeVisible();
+  await page.getByRole('link', { name: '← 小雨' }).click();
+  await page.getByRole('link', { name: '← 双人对白' }).click();
+  await createItem(page, '新建地点', '旧站台', '');
+  await uploadImage(page, '上传全景');
+  await approveButton(page).click();
+  await expect(page.getByText('当前内容就是第 1 版定稿')).toBeVisible();
+  await page.getByRole('link', { name: '← 双人对白' }).click();
+  await openEpisodes(page);
+  await newEpisode(page, '重逢');
+  await newScene(page, '夜');
+  await addShot(page);
+  await expect(page.getByText('镜头 1 的动作和台词都是空的')).toBeVisible();
+  const blocking = page.getByLabel('开场站位', { exact: true });
+  await expect(blocking).toBeHidden();
+
+  await page.getByLabel('添加出场角色').selectOption('阿栀 · 校服');
+  await page.getByLabel('添加出场角色').selectOption('小雨 · 雨衣');
+  await expect(blocking).toBeVisible();
+  await page.getByLabel('动作').fill('夜里小雨撑伞走进小雨里');
+  for (const text of ['你来了。', '我来了。', '走吧。']) {
+    await page.getByRole('button', { name: '加一句台词' }).click();
+    await page.getByLabel('台词原文').last().fill(text);
+  }
+  const speakers = page.getByLabel('说话的角色');
+  for (const [index, name] of ['阿栀', '小雨', '阿栀'].entries()) {
+    await expect(speakers.nth(index).locator('option:checked')).toHaveText(name);
+  }
+  // 没保存时，说明检查的不是现在看到的内容。
+  await expect(page.getByText('这里检查的是上次保存的内容')).toBeVisible();
+  await page.getByLabel('时长（秒）').fill('4.5');
+  await page.getByRole('button', { name: '保存' }).first().click();
+  await expect(page.getByText('这里检查的是上次保存的内容')).toBeHidden();
+  await expect(page.getByText('请把时长改成 5')).toBeVisible();
+  const replaced = page.getByRole('region', { name: '角色名的替换' });
+  await expect(replaced).toContainText('小雨 → 人物2，共 2 处');
+  await expect(replaced).toContainText('镜头 1 的动作：夜里小雨撑伞走进小雨里');
+  await expect(replaced.locator('mark')).toHaveText(['小雨', '小雨']);
+
+  await page.getByRole('link', { name: '← 第 1 集 · 重逢' }).click();
+  await addShot(page);
+  await expect(page.getByRole('heading', { name: '镜头 2' })).toBeVisible();
+  await page.getByRole('link', { name: '上一个：镜头 1' }).click();
+  await expect(page.getByLabel('动作')).toHaveValue('夜里小雨撑伞走进小雨里');
+  await page.getByRole('link', { name: '下一个：镜头 2' }).click();
+  await expect(page.getByRole('heading', { name: '镜头 2' })).toBeVisible();
+  await expect(page.getByLabel('动作')).toHaveValue('');
+});
+
 test('调整镜头顺序和删除后，编号不变；没写完的内容还在', async ({ page }) => {
   await signIn(page);
   await createScene(page, '镜头顺序');

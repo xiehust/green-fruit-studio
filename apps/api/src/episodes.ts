@@ -5,6 +5,7 @@ import {
   type Line,
   type Scene,
   type Shot,
+  type ShotLink,
   sceneLabel,
   type WorkEpisodes,
 } from '@green-fruit/shared';
@@ -155,6 +156,10 @@ export async function findShot(db: Kysely<Database>, id: string): Promise<Shot> 
   const index = episode.scenes.findIndex((scene) => scene.id === row.scene_id);
   const scene = episode.scenes[index];
   if (!scene) throw new ApiError(404, 'not_found', '没有这个镜头');
+  const order = episode.scenes.flatMap((one) => one.shots);
+  const at = order.findIndex((shot) => shot.id === id);
+  const linkTo = (shot: ShotLink | undefined) =>
+    shot ? { id: shot.id, number: shot.number } : null;
   const cast = await db
     .selectFrom('shot_cast')
     .select(['character_id as characterId', 'look_id as lookId'])
@@ -167,6 +172,8 @@ export async function findShot(db: Kysely<Database>, id: string): Promise<Shot> 
     work: episode.work,
     episode: { id: episode.id, label: episodeLabel(episode.order, episode.title) },
     scene: { id: scene.id, label: sceneLabel(index + 1, scene.location.name, scene.time) },
+    previous: linkTo(order[at - 1]),
+    next: linkTo(order[at + 1]),
     segment: {
       id: row.segment_id,
       blocking: row.blocking,

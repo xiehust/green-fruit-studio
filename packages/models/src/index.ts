@@ -4,6 +4,7 @@ export type {
   ApprovedSnapshot,
   CharacterSnapshot,
   LineSnapshot,
+  NameEntry,
   SegmentSnapshot,
   ShotSnapshot,
 } from './snapshot.ts';

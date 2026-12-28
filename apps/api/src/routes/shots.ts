@@ -130,7 +130,7 @@ export function shotRoutes(app: FastifyInstance, { db }: { db: Kysely<Database> 
   app.get('/api/segments/:id/preview', async (request): Promise<SegmentPreview> => {
     const { id } = idParamsSchema.parse(request.params);
     const { snapshot, problems, notes } = await readSegmentSnapshot(db, id);
-    if (!snapshot) return { request: null, problems, notes };
+    if (!snapshot) return { request: null, problems, notes, replacements: [] };
     const prepared = prepareMinimaxH3(snapshot);
     return { ...prepared, notes: [...notes, ...prepared.notes] };
   });
