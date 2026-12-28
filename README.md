@@ -105,7 +105,7 @@ npx playwright install chromium   # 只需要第一次执行
 npm run test:e2e                  # 在浏览器里走完整流程
 ```
 
-测试会自己启动临时的 PostgreSQL 容器（名字以 `green-fruit-test-` 开头，端口随机），结束后自动删除，不会用到 `.env` 和开发数据库。
+测试会自己启动临时的 PostgreSQL 容器（名字以 `green-fruit-test-` 开头，端口随机），结束后自动删除，不会用到 `.env` 和开发数据库。测试被强行中断时会留下容器，下次运行测试时自动清掉；只清自己建的、而且建它的测试进程已经结束的，别的容器都不动（只在 Linux 上清）。
 
 ## 用 Docker Compose 运行全部服务
 

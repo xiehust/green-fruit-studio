@@ -126,6 +126,7 @@ test('刷新进度时，正在填写的内容还在；没保存的改动不能�
 });
 
 test('状态不明：说明情况，找到厂商编号接着查，最后播放', async ({ page }) => {
+  test.slow();
   // 时长和别的用例不同，厂商的任务列表里就只有这一个对得上。
   await openReadyShot(page, { name: '状态不明', durationMs: 7000 });
   await scenario(page, '提交超时，但其实已经收到');
@@ -150,7 +151,11 @@ test('状态不明：说明情况，找到厂商编号接着查，最后播放',
 
   await job.getByRole('button', { name: '填入这个编号' }).click();
   await expect(job.getByLabel('厂商编号')).toHaveValue(/^sim-/);
-  await job.getByRole('button', { name: '按编号接着查' }).click();
+  // 别的用例也在提交，还没有拿到编号时，系统不让填，提示过一会儿再点。
+  await expect(async () => {
+    await job.getByRole('button', { name: '按编号接着查' }).click({ timeout: 1000 });
+    await expect(job.locator('.badge')).not.toHaveText('状态不明', { timeout: 2000 });
+  }).toPass(SLOW);
   await expect(job.locator('.badge')).toHaveText('完成', SLOW);
   await expect(videoCard(page)).not.toContainText('付两次钱');
   await expectPlays(page);

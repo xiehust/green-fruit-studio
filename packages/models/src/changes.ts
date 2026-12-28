@@ -52,6 +52,10 @@ export interface DetectedChange extends ContentChange {
   within?: string;
   /** 只有参考图的那一处有：定稿的全部图，包括这次没有发送的。value 只记发送的。 */
   approvedImages?: string[];
+  /** 只有台词先后的那一处有：全部台词的编号，包括新加的。 */
+  lineOrder?: string[];
+  /** 和生成时一样，例如还是那一次配音。只记下来，不能写成换了。 */
+  asGenerated?: true;
 }
 
 /**
@@ -86,14 +90,8 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
     changes.push({ key, value: values[1], what, before: values[0], after: values[1] });
   };
   /** 一处改动里，确认时看到的具体内容。 */
-  const within = (
-    parent: string,
-    key: string,
-    what: string,
-    value: unknown,
-    after: string,
-    before = '',
-  ) => changes.push({ key, within: parent, value: JSON.stringify(value), what, before, after });
+  const within = (parent: string, key: string, what: string, value: unknown, after: string) =>
+    changes.push({ key, within: parent, value: JSON.stringify(value), what, before: '', after });
   const [a, b] = [before.segment, after.segment];
   const nameOf = (id: string) =>
     [...b.characters, ...a.characters].find((one) => one.characterId === id)?.name ??
@@ -190,7 +188,12 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
     return old === name ? `${name}（同名的另一个${kind}）` : name;
   }
 
-  function withinImages(parent: string, what: string, { images }: ApprovedSnapshot) {
+  function withinImages(
+    parent: string,
+    what: string,
+    { images }: ApprovedSnapshot,
+    beforeImages?: string[],
+  ) {
     const approved = images.map(({ id }) => id).sort();
     const sent = approved.filter((id) => after.imageIds.has(id));
     changes.push({
@@ -200,6 +203,7 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
       what,
       before: '',
       after: '',
+      ...(beforeImages ? { beforeImages } : {}),
       afterImages: sent,
       approvedImages: approved,
     });
@@ -264,10 +268,7 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
       fields.map((field) => `${field}：${texts[field] || '（空）'}`).join('\n');
     changes.push({
       key,
-      value: JSON.stringify([
-        fields.map((field) => [field, hiddenAfter[field]]),
-        imagesChanged ? newSent : null,
-      ]),
+      value: JSON.stringify(fields.map((field) => [field, hiddenAfter[field]])),
       what: `${label}重新定稿到第 ${number} 版`,
       before: show(rawBefore),
       after: show(rawAfter),
@@ -278,6 +279,7 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
           }
         : {}),
     });
+    if (imagesChanged) withinImages(key, `${label}的参考图换了`, second, oldSent);
   }
 
   function compareShots() {
@@ -393,8 +395,16 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
       const next = current.find(({ id }) => id === line.id);
       const key = `line:${line.id}`;
       if (!next) {
-        if ([...again.values()].includes(line)) continue;
-        plain(key, `${prefix}台词少了一句`, [spoken(line), '（已删除）']);
+        // 有一句一样的顶上时不单独说，但要记下：那一句如果是先加的，确认时还没有少。
+        const [replacement] = [...again].find(([, twin]) => twin === line) ?? [];
+        changes.push({
+          key,
+          ...(replacement ? { within: `line:${replacement}` } : {}),
+          value: '',
+          what: `${prefix}台词少了一句`,
+          before: spoken(line),
+          after: '（已删除）',
+        });
         continue;
       }
       const tones = hidden.map((side) => toneOf(side, line.id));
@@ -445,23 +455,23 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
       );
       withinSpeech(`${key}.content`, line, it);
     }
-    const common = (from: LineSnapshot[], other: LineSnapshot[]) =>
-      from.filter(({ id }) => other.some((one) => one.id === id));
-    const [oldOrder, newOrder] = [common(lines, current), common(current, lines)];
-    if (
-      !same(
-        oldOrder.map(({ id }) => id),
-        newOrder.map(({ id }) => id),
-      )
-    ) {
-      changes.push({
-        key: `${shotKey}.order`,
-        value: newOrder.map(({ id }) => id).join(),
-        what: `${prefix}台词的先后改了`,
-        before: oldOrder.map(spoken).join('\n'),
-        after: newOrder.map(spoken).join('\n'),
-      });
-    }
+    // 重新加的同一句，算作原来的那句，比较它有没有换地方。
+    const lineOrder = current.map(({ id }) => id);
+    const moved = !sameOrder(
+      lines.map(({ id }) => id),
+      lineOrder.map((id) => again.get(id)?.id ?? id),
+    );
+    if (!moved && lineOrder.every((id) => lines.some((line) => line.id === id))) return;
+    changes.push({
+      key: `${shotKey}.order`,
+      // 只加了新的一句时不单独说先后，但要记下：确认之后把它挪到别处，提示词就变了。
+      ...(moved ? {} : { within: NOT_SHOWN }),
+      value: lineOrder.join(),
+      what: `${prefix}台词的先后改了`,
+      before: lines.map(spoken).join('\n'),
+      after: current.map(spoken).join('\n'),
+      lineOrder,
+    });
   }
 
   /**
@@ -471,24 +481,26 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
   function withinSpeech(parent: string, line: LineSnapshot, it: string) {
     const { take, voice } = after.speech.get(line.id) ?? NO_SPEECH;
     const then = before.speech.get(line.id);
-    within(
-      parent,
-      `line:${line.id}.speech.take`,
-      `${it}的配音换了`,
-      take?.jobId ?? '',
-      take ? describeTake(take) : '还没有配音',
-      then?.take ? describeTake(then.take) : '',
-    );
+    changes.push({
+      key: `line:${line.id}.speech.take`,
+      within: parent,
+      value: JSON.stringify(take?.jobId ?? ''),
+      what: `${it}的配音换了`,
+      before: then?.take ? describeTake(then.take) : '',
+      after: take ? describeTake(take) : '还没有配音',
+      ...(take && take.jobId === then?.take?.jobId ? { asGenerated: true } : {}),
+    });
     // 有能用的配音时，声音已经定了，和角色现在选的音色无关。
     if (take?.usable) return;
-    within(
-      parent,
-      `line:${line.id}.speech.voice`,
-      `${nameOf(line.characterId)}的音色换了`,
-      voice,
-      voice,
-      then?.voice,
-    );
+    changes.push({
+      key: `line:${line.id}.speech.voice`,
+      within: parent,
+      value: JSON.stringify(voice),
+      what: `${nameOf(line.characterId)}的音色换了`,
+      before: then?.voice ?? '',
+      after: voice,
+      ...(voice === then?.voice ? { asGenerated: true } : {}),
+    });
   }
 
   function compareSpeech(line: LineSnapshot, next: LineSnapshot, prefix: string) {
@@ -529,6 +541,8 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
   }
 }
 
+/** 不属于哪一处看得见的改动，只记下来，确认之后又变了才说明。 */
+const NOT_SHOWN = 'not-shown';
 const NO_SPEECH: LineSpeechState = { voice: '没有选音色', take: null };
 const describeTake = ({ voice, durationMs }: { voice: string; durationMs: number }) =>
   `${voice}，${seconds(durationMs)} 秒`;
@@ -560,11 +574,25 @@ export function withoutSettled(
   return accepted.flatMap((change) => {
     if (dropped.has(change.key)) return [];
     const current = now.find(({ key }) => key === change.key);
-    const [then, today] = [change.approvedImages, current?.approvedImages];
-    return current && then && today && same(then, today)
-      ? [{ ...change, value: current.value }]
+    if (change.approvedImages && same(change.approvedImages, imagesNow(change.key) ?? [])) {
+      return current ? [{ ...change, value: current.value }] : [];
+    }
+    // 重新定稿只换了图，而现在带的几张和生成时一样，这一处就没有了。
+    const images = accepted.find(({ key }) => key === `${change.key}.images`);
+    const onlyImages = change.value === '[]' && !current;
+    return onlyImages && same(images?.approvedImages ?? [], imagesNow(`${change.key}.images`) ?? [])
+      ? []
       : [change];
   });
+
+  /** 这一处改动说的造型或地点，现在的定稿有哪些图。 */
+  function imagesNow(key: string): string[] | undefined {
+    const characterId = /look:([^.]+)/.exec(key)?.[1];
+    const approved = characterId
+      ? after.segment.characters.find((one) => one.characterId === characterId)?.look
+      : after.segment.location;
+    return approved?.images.map(({ id }) => id).sort();
+  }
 }
 
 /** 给人看的部分。 */
@@ -573,6 +601,8 @@ export const toContentChange = ({
   value,
   within,
   approvedImages,
+  lineOrder,
+  asGenerated,
   ...change
 }: DetectedChange): ContentChange => change;
 
@@ -594,12 +624,21 @@ export function changesSince(
   const again = now.flatMap((change): ContentChange[] => {
     if (!differs(change.key) || covered(change)) return [];
     const seen = then.get(change.key);
-    if (!seen) return [toContentChange(change)];
-    const { what, after } = change;
-    return [{ what, before: seen.after, after, ...swap(seen.afterImages, change.afterImages) }];
+    if (!seen) {
+      // 新加了一句，或者和生成时一样：别处已经说明，这里没有什么变了。
+      return change.within === NOT_SHOWN || change.asGenerated ? [] : [toContentChange(change)];
+    }
+    if (seen.lineOrder && change.lineOrder && sameOrder(seen.lineOrder, change.lineOrder))
+      return [];
+    const images = swap(seen.afterImages, change.afterImages);
+    // 换过两次，换上的名称都一样，但不是同一个。
+    const isOwner = change.key === 'location' || /look:[^.]+$/.test(change.key);
+    const name = change.after.replace(/（同名的另一个.*）$/, '');
+    const after = isOwner && seen.after === change.after ? `${name}（同名的另一个）` : change.after;
+    return [{ what: change.what, before: seen.after, after, ...images }];
   });
   const undone = accepted.flatMap((change): ContentChange[] => {
-    if (current.has(change.key) || covered(change)) return [];
+    if (current.has(change.key) || covered(change) || change.within === NOT_SHOWN) return [];
     const { what, before, after, beforeImages, afterImages } = change;
     return [
       {
@@ -620,6 +659,14 @@ const swap = (beforeImages?: string[], afterImages?: string[]) =>
 
 const same = (one: readonly string[], other: readonly string[]) =>
   JSON.stringify(one) === JSON.stringify(other);
+
+/** 两边都有的，先后是不是一样。只在一边有的不管。 */
+function sameOrder(one: readonly string[], other: readonly string[]): boolean {
+  return same(
+    one.filter((id) => other.includes(id)),
+    other.filter((id) => one.includes(id)),
+  );
+}
 
 /**
  * 把两份内容里的称呼换成同一套身份，这样只要指的是同一个人，写哪个称呼都算相同。

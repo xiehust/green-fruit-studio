@@ -180,6 +180,50 @@ test('改了台词，先确认视频、再确认配音：视频不会又变成�
   await expect(page.getByText('再点会另外生成一个，费用另算')).toBeVisible();
 });
 
+test('过期后的引导：没有预算时指向作品设置；有新候选、还有一次状态不明时，不说它已完成', async ({
+  page,
+}) => {
+  test.slow();
+  await openReadyShot(page, { name: '引导写对' });
+  const shotPage = page.url();
+  const setBudget = async (yuan: string) => {
+    await page.getByRole('link', { name: /^← 第 1 集/ }).click();
+    await page.getByRole('link', { name: /^← 引导写对/ }).click();
+    await page.getByRole('link', { name: '作品设置' }).click();
+    await page.getByLabel(/预算上限/).fill(yuan);
+    await save(page);
+    await expect(page.getByRole('status')).toHaveText('已保存');
+    await page.goto(shotPage);
+  };
+  await generate(page, 1);
+  await page.getByRole('button', { name: '选用候选 1', exact: true }).click();
+  await page.getByLabel('动作').fill('放下伞');
+  await save(page);
+  const next = page.getByRole('region', { name: '下一步' });
+  const step = next.locator('[aria-current=step]');
+  await expect(step).toContainText('按现在的内容再生成一个候选');
+
+  await setBudget('');
+  await expect(step).toContainText('还没有设置预算上限，设好之后才能生成');
+  await expect(step.getByRole('button')).toHaveCount(0);
+  await step.getByRole('link', { name: '去作品设置里填写' }).click();
+  await expect(page.getByLabel(/预算上限/)).toBeVisible();
+  await page.goto(shotPage);
+  await setBudget('300');
+
+  const scenario = page.getByRole('region', { name: '生成视频' }).getByLabel('模拟哪种情况');
+  await scenario.selectOption('提交超时，但其实已经收到');
+  await page.getByRole('button', { name: /^生成视频，/ }).click();
+  await expect(step).toContainText('处理上一次生成', SLOW);
+  await scenario.selectOption('成功');
+  await generate(page, 2);
+  await expect(step).toContainText('看过候选 2，满意就选用它');
+  await expect(next.getByRole('listitem').filter({ hasText: '已完成' })).toHaveText(/^生成视频/);
+  await expect(next).toContainText('还有一次生成没有处理，它可能已经花了钱');
+  await next.getByRole('button', { name: '去处理那一次生成' }).click();
+  await expect(page.locator('article.job:focus')).toContainText('状态不明');
+});
+
 test('集页的“有任务等你处理”直接到那一个；没有预算时早早提醒；改了没定稿时说明', async ({
   page,
 }) => {

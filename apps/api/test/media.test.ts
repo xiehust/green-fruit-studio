@@ -1,4 +1,4 @@
-import { type FileHandle, open, readdir, utimes } from 'node:fs/promises';
+import { type FileHandle, open, readdir, symlink, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
 import { transitions } from '@green-fruit/jobs';
 import { IMAGE_LIMITS } from '@green-fruit/shared';
@@ -332,6 +332,19 @@ test('清理到任何一步时，人确认留下的结果能用：刚完成的�
   }
   // 每一步都试过。
   expect(step).toBeGreaterThan(2);
+});
+
+test('列出文件之后，其中一个刚好被后台删掉：清理照常做完', async () => {
+  const [gone, left] = [crypto.randomUUID(), crypto.randomUUID()].sort() as [string, string];
+  await studio.media.write(left, Buffer.from('没有记录的'));
+  // 指向不存在的文件：目录里列得出来，读它的时间时已经没有了。
+  await symlink('/nonexistent', join(studio.mediaDirectory, gone));
+  const later = { now: new Date(Date.now() + 25 * 60 * 60 * 1000) };
+  expect(await cleanMedia(studio.db, studio.media, { remove: true, ...later })).toEqual({
+    unused: 0,
+    withoutRecord: 1,
+  });
+  expect(await readdir(studio.mediaDirectory)).toEqual([gone]);
 });
 
 test('列出没有记录的文件之后，才有记录引用它：删之前再核对一次，不删', async () => {
