@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest';
-import { PASSWORD, type Studio, startStudio } from '../../../test/support/studio.ts';
+import { ORIGIN, PASSWORD, type Studio, startStudio } from '../../../test/support/studio.ts';
 import { MAX_FAILURES_PER_ACCOUNT, MAX_FAILURES_PER_IP } from '../src/sign-in-limit.ts';
 
 const HOUR = 60 * 60 * 1000;
@@ -108,6 +108,93 @@ test('同一地址轮流试不同账号也会被限速，成功的登录不计�
     expect(response.statusCode).toBe(401);
   }
   expect((await studio.browser().signIn('regular', PASSWORD, { ip })).statusCode).toBe(429);
+});
+
+test('穿插着登录自己的账号，不能清掉这个地址之前的失败次数', async () => {
+  const ip = '10.2.0.2';
+  await studio.addAccount('insider', 'member');
+  const guess = (i: number) => studio.browser().signIn(`victim-${i}`, PASSWORD, { ip });
+  for (let i = 0; i < MAX_FAILURES_PER_IP - 1; i++) await guess(i);
+  expect((await studio.browser().signIn('insider', PASSWORD, { ip })).statusCode).toBe(200);
+  expect((await guess(100)).statusCode).toBe(401);
+  expect((await guess(101)).statusCode).toBe(429);
+});
+
+test('在同一个 IPv6 /64 网段里换地址绕不过限速，别的网段不受影响', async () => {
+  const guess = (i: number, ip: string) => studio.browser().signIn(`v6-${i}`, PASSWORD, { ip });
+  for (let i = 0; i < MAX_FAILURES_PER_IP; i++) {
+    expect((await guess(i, `2001:db8:0:1:${i.toString(16)}::1`)).statusCode).toBe(401);
+  }
+  expect((await guess(100, '2001:db8:0:1:ffff::9')).statusCode).toBe(429);
+  expect((await guess(101, '2001:db8:0:2::1')).statusCode).toBe(401);
+});
+
+test('账号存不存在，登录失败花的时间差不多', async () => {
+  await studio.addAccount('timed', 'member');
+  const time = async (username: string, i: number) => {
+    const start = performance.now();
+    await studio.browser().signIn(username, 'wrong password here', { ip: `10.3.0.${i}` });
+    return performance.now() - start;
+  };
+  // 取最快的一次，减少其他测试同时运行的影响。跳过哈希时只需要几分之一的时间。
+  const existing: number[] = [];
+  const missing: number[] = [];
+  for (let i = 0; i < 6; i++) {
+    existing.push(await time('timed', i));
+    missing.push(await time('no-such-account', i));
+  }
+  expect(Math.min(...missing)).toBeGreaterThan(Math.min(...existing) / 3);
+});
+
+test('用旧会话同时登录两次都成功，两个新会话都能用，旧的失效', async () => {
+  const member = await studio.signedIn('double', 'member');
+  const old = Object.fromEntries(member.cookies);
+  const signIn = () =>
+    studio.app.inject({
+      method: 'POST',
+      url: '/api/session',
+      headers: { origin: ORIGIN },
+      cookies: old,
+      payload: { username: 'double', password: PASSWORD },
+    });
+  const status = async (cookies: Record<string, string>) =>
+    (await studio.app.inject({ url: '/api/session', cookies })).statusCode;
+
+  for (const response of await Promise.all([signIn(), signIn()])) {
+    expect(response.statusCode).toBe(200);
+    expect(await status({ studio: response.cookies[0]?.value ?? '' })).toBe(200);
+  }
+  expect(await status(old)).toBe(401);
+});
+
+test('退出时还有没结束的请求，它结束后不会让会话复活', async () => {
+  const own = await startStudio();
+  try {
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    own.app.get('/api/slow', async () => {
+      entered.resolve();
+      await release.promise;
+      return {};
+    });
+    const member = await own.signedIn('slow-reader', 'member');
+    const cookies = Object.fromEntries(member.cookies);
+    const slow = own.app.inject({ url: '/api/slow', cookies });
+    await entered.promise;
+    expect((await member.send('DELETE', '/api/session')).statusCode).toBe(204);
+    release.resolve();
+    expect((await slow).statusCode).toBe(200);
+
+    expect((await own.app.inject({ url: '/api/session', cookies })).statusCode).toBe(401);
+    expect(await own.db.selectFrom('sessions').select('id').execute()).toEqual([]);
+  } finally {
+    await own.stop();
+  }
+});
+
+test('用户名含空字符时返回 400', async () => {
+  const response = await studio.browser().signIn('a\0b');
+  expect([response.statusCode, response.json().error]).toEqual([400, 'invalid_input']);
 });
 
 test('8 小时没有操作要重新登录，期间有操作则顺延', async () => {

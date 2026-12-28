@@ -13,15 +13,22 @@ beforeAll(async () => {
 });
 afterAll(() => studio.stop());
 
-const input: NewWorkInput = {
+const content: Omit<NewWorkInput, 'requestId'> = {
   name: '青果',
   aspectRatio: '9:16',
   styleType: 'anime',
   styleDescription: '清爽的赛璐璐上色',
 };
 
+/** 每次调用都是一次新的新建请求。 */
+const newInput = (overrides: object = {}) => ({
+  requestId: crypto.randomUUID(),
+  ...content,
+  ...overrides,
+});
+
 async function newWork(overrides: Partial<NewWorkInput> = {}): Promise<Work> {
-  const response = await admin.send('POST', '/api/works', { body: { ...input, ...overrides } });
+  const response = await admin.send('POST', '/api/works', { body: newInput(overrides) });
   expect(response.statusCode).toBe(201);
   return response.json();
 }
@@ -29,17 +36,17 @@ const read = async (id: string): Promise<Work> =>
   (await member.send('GET', `/api/works/${id}`)).json();
 
 test('成员可以新建、查看、列出和修改作品', async () => {
-  const created = await member.send('POST', '/api/works', { body: input });
+  const created = await member.send('POST', '/api/works', { body: newInput() });
   expect(created.statusCode).toBe(201);
   const work: Work = created.json();
-  expect(work).toMatchObject({ ...input, budgetLimitCents: null, version: 1 });
+  expect(work).toMatchObject({ ...content, budgetLimitCents: null, version: 1 });
   expect(await read(work.id)).toEqual(work);
   expect((await member.send('GET', '/api/works')).json()).toContainEqual(work);
 
   const changed = await member.send('PATCH', `/api/works/${work.id}`, {
     body: { version: 1, name: '青果 第二稿' },
   });
-  expect(changed.json()).toMatchObject({ ...input, name: '青果 第二稿', version: 2 });
+  expect(changed.json()).toMatchObject({ ...content, name: '青果 第二稿', version: 2 });
   expect(await read(work.id)).toEqual(changed.json());
 });
 
@@ -74,7 +81,7 @@ test('画幅建好后不能改，管理员也不行', async () => {
 
 test('只有管理员能设置、修改和清除预算上限', async () => {
   const created = await member.send('POST', '/api/works', {
-    body: { ...input, budgetLimitCents: 100 },
+    body: newInput({ budgetLimitCents: 100 }),
   });
   expect(created.statusCode).toBe(403);
 
@@ -107,7 +114,10 @@ test('成员改其他内容时，已有的预算上限不变', async () => {
 });
 
 test.each([
+  ['没有请求编号', { requestId: undefined }],
   ['名称为空', { name: '  ' }],
+  ['名称含空字符', { name: '青\0果' }],
+  ['画风描述含空字符', { styleDescription: '\0' }],
   ['画幅不在范围内', { aspectRatio: '1:1' }],
   ['画风类型不在范围内', { styleType: 'pixel' }],
   ['预算不是整数', { budgetLimitCents: 10.5 }],
@@ -115,8 +125,36 @@ test.each([
   ['预算超出数据库范围', { budgetLimitCents: 2 ** 31 }],
   ['多出未知字段', { version: 5 }],
 ])('新建时拒绝无效内容：%s', async (_name, change) => {
-  const response = await admin.send('POST', '/api/works', { body: { ...input, ...change } });
+  const response = await admin.send('POST', '/api/works', { body: newInput(change) });
   expect([response.statusCode, response.json().error]).toEqual([400, 'invalid_input']);
+});
+
+test.each([
+  ['只有版本号，没有要改的内容', { version: 1 }],
+  ['版本号超出数据库范围', { version: 2 ** 40, name: '改名' }],
+  ['名称含空字符', { version: 1, name: '\0' }],
+])('修改时拒绝无效内容，版本号不变：%s', async (_name, body) => {
+  const work = await newWork();
+  const response = await admin.send('PATCH', `/api/works/${work.id}`, { body });
+  expect([response.statusCode, response.json().error]).toEqual([400, 'invalid_input']);
+  expect(await read(work.id)).toEqual(work);
+});
+
+test('同一个请求编号只建一部作品，同时重试也一样', async () => {
+  const body = newInput({ name: '只建一部' });
+  const responses = await Promise.all(
+    Array.from({ length: 5 }, () => member.send('POST', '/api/works', { body })),
+  );
+  expect(responses.map((response) => response.statusCode).sort()).toEqual([
+    200, 200, 200, 200, 201,
+  ]);
+  expect(new Set(responses.map((response) => response.json().id)).size).toBe(1);
+
+  // 重试时返回已经建好的那一部，不用后来的内容覆盖它。
+  const retried = await member.send('POST', '/api/works', { body: { ...body, name: '后来改的' } });
+  expect([retried.statusCode, retried.json().name]).toEqual([200, '只建一部']);
+  const works: Work[] = (await member.send('GET', '/api/works')).json();
+  expect(works.filter(({ name }) => name === '只建一部' || name === '后来改的')).toHaveLength(1);
 });
 
 test('作品不存在时返回 404', async () => {

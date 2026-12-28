@@ -25,9 +25,11 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - Node.js 直接运行 TypeScript：导入要写 `.ts` 后缀，不能用 `enum` 等需要转换的语法。
 - 所有接口默认要求登录。公开路由只在 `apps/api/src/access.ts` 的 `PUBLIC_ROUTES` 里列出；只有管理员能用的路由加 `config: { adminOnly: true }`。媒体文件的路由也一样，不能放进公开列表。
 - 修改数据用 PATCH 或 POST，不用 GET：跨站请求防护只检查写操作。
-- 会被人修改的数据带 `version`，更新时用 `where version = …`；不匹配时返回 409 和最新内容。界面要保留用户的输入。
+- 会被人修改的数据带 `version`，更新时用 `where version = …`；不匹配时返回 409 和最新内容。编辑页用 `useVersionedForm` 和 `SaveSection`，它们负责保留用户的输入，照着 `EditWorkPage.tsx` 写。
+- 新建和其他不能重复执行的请求，由界面带上 `requestId`，重试时不变；数据库用唯一约束保证只执行一次，重复请求返回第一次的结果。照着新建作品写（`NewWorkPage.tsx`、`routes/works.ts`）。没收到回答时，提示“不确定有没有成功”，不能说失败。
 - 界面读取数据用 `useLoad` 和 `LoadedView`，分开显示“没有数据”和“读取失败”，读取失败时不显示表单。
 - 金额一律是以分为单位的整数，字段名以 `Cents` 结尾。
+- 用户输入的文字用 `textSchema()`，整数要有上限，否则会在写库时才出错。
 - 迁移只能追加，已合并的不改；同时更新 `packages/db/src/schema.ts`。
 - 密钥只从环境变量读取，新变量写进 `.env.example`（不含真实值）。日志和错误信息里不能出现密钥、密码和它们的哈希。
 - 服务和容器端口默认只监听 `127.0.0.1`。

@@ -17,5 +17,18 @@ export async function createTestDatabase({ migrated = true } = {}) {
   await admin.end();
 
   const connection: TestPostgres = { ...server, database };
-  return { connection, pool: createPool(connection, () => {}) };
+  /** 让数据库断开并拒绝连接，或恢复正常。 */
+  async function setAvailable(available: boolean) {
+    const client = new pg.Client(server);
+    await client.connect();
+    await client.query(`alter database ${database} with allow_connections ${available}`);
+    if (!available) {
+      await client.query(
+        'select pg_terminate_backend(pid, 5000) from pg_stat_activity where datname = $1',
+        [database],
+      );
+    }
+    await client.end();
+  }
+  return { connection, pool: createPool(connection, () => {}), setAvailable };
 }

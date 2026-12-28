@@ -1,5 +1,6 @@
 import { postgresConfigFromEnv } from '@green-fruit/db';
 import { z } from 'zod';
+import { parseTrustedProxies } from './proxy.ts';
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]']);
 
@@ -35,10 +36,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   const { HOST, PORT, SESSION_SECRET, APP_ORIGIN, TRUSTED_PROXIES } = parsed.data;
 
   const origin = new URL(APP_ORIGIN ?? `http://127.0.0.1:${PORT}`);
-  const trustedProxies = (TRUSTED_PROXIES ?? '')
-    .split(',')
-    .map((part) => part.trim())
-    .filter(Boolean);
+  const trustedProxies = parseTrustedProxies(TRUSTED_PROXIES ?? '');
 
   if (origin.protocol === 'http:' && !LOOPBACK_HOSTS.has(origin.hostname)) {
     throw new Error('APP_ORIGIN 不是本机地址时必须使用 https，否则密码和会话会明文传输');

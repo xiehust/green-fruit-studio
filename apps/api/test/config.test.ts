@@ -35,3 +35,17 @@ test('对外地址必须用 https，并指明反向代理', () => {
     trustedProxies: ['127.0.0.1', '172.18.0.0/16'],
   });
 });
+
+test.each([
+  '10.0.0',
+  'proxy.internal',
+  '172.18.0.0/33',
+  '172.18.0.0/',
+  '127.0.0.1/8/8',
+  '0.0.0.0/0',
+  '::/0',
+  '127.0.0.1, x',
+])('TRUSTED_PROXIES 无效或会相信所有人时拒绝启动：%s', (TRUSTED_PROXIES) => {
+  const load = () => loadConfig({ ...env, APP_ORIGIN: 'https://studio.example', TRUSTED_PROXIES });
+  expect(load).toThrow('TRUSTED_PROXIES');
+});

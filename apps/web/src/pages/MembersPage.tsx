@@ -82,7 +82,7 @@ export function MembersPage() {
         )}
       </LoadedView>
 
-      <form className="card" onSubmit={add}>
+      <form className="card" onSubmit={add} inert={busy}>
         <h2>新增成员</h2>
         <label>
           用户名

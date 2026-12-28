@@ -26,10 +26,22 @@ export function memberRoutes(app: FastifyInstance, { db }: { db: Kysely<Database
 
   app.post('/api/members/:id/disable', adminOnly, async (request): Promise<Account> => {
     const { id } = paramsSchema.parse(request.params);
-    if (id === currentUser(request).id) {
-      throw new ApiError(409, 'cannot_disable_self', '不能停用自己的账号');
-    }
     return db.transaction().execute(async (trx) => {
+      // 锁住所有启用的管理员，让同时进行的停用一个一个来。发起的人自己必须还在其中，
+      // 而且不能停用自己，所以总会留下至少一个管理员。
+      const admins = await trx
+        .selectFrom('users')
+        .select('id')
+        .where('role', '=', 'admin')
+        .where('disabled_at', 'is', null)
+        .orderBy('id')
+        .forNoKeyUpdate()
+        .execute();
+      const self = currentUser(request).id;
+      if (!admins.some((admin) => admin.id === self)) {
+        throw new ApiError(401, 'not_signed_in', '你的账号刚被停用');
+      }
+
       const user = await trx
         .updateTable('users')
         // 重复停用时保留第一次的时间。
@@ -38,7 +50,11 @@ export function memberRoutes(app: FastifyInstance, { db }: { db: Kysely<Database
         .returningAll()
         .executeTakeFirst();
       if (!user) throw new ApiError(404, 'not_found', '没有这个账号');
-      await trx.deleteFrom('sessions').where('user_id', '=', id).execute();
+      // 用数据库返回的编号比较，因为同一个 uuid 可以有大小写不同的写法。抛出后整个事务撤销。
+      if (user.id === self) {
+        throw new ApiError(409, 'cannot_disable_self', '不能停用自己的账号');
+      }
+      await trx.deleteFrom('sessions').where('user_id', '=', user.id).execute();
       return toAccount(user);
     });
   });

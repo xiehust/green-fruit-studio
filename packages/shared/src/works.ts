@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { INTEGER_MAX, textSchema, versionSchema } from './text.ts';
 
 /** 画幅，建好后不能改。 */
 export const ASPECT_RATIOS = ['16:9', '9:16'] as const;
@@ -18,20 +19,17 @@ export const STYLE_TYPE_LABELS: Record<StyleType, string> = {
 
 export const WORK_NAME_MAX_LENGTH = 100;
 export const STYLE_DESCRIPTION_MAX_LENGTH = 2000;
-/** 数据库用 integer 保存分，这是它的上限。 */
-export const BUDGET_LIMIT_MAX_CENTS = 2_147_483_647;
+export const BUDGET_LIMIT_MAX_CENTS = INTEGER_MAX;
 
 const editableFields = {
-  name: z
-    .string()
-    .trim()
+  name: textSchema()
     .min(1, '请填写作品名称')
     .max(WORK_NAME_MAX_LENGTH, `作品名称最多 ${WORK_NAME_MAX_LENGTH} 个字符`),
   styleType: z.enum(STYLE_TYPES, '请选择画风类型'),
-  styleDescription: z
-    .string()
-    .trim()
-    .max(STYLE_DESCRIPTION_MAX_LENGTH, `画风描述最多 ${STYLE_DESCRIPTION_MAX_LENGTH} 个字符`),
+  styleDescription: textSchema().max(
+    STYLE_DESCRIPTION_MAX_LENGTH,
+    `画风描述最多 ${STYLE_DESCRIPTION_MAX_LENGTH} 个字符`,
+  ),
   /** 预算上限，单位是分。null 表示暂不设置。 */
   budgetLimitCents: z
     .int('预算上限必须是以分为单位的整数')
@@ -41,6 +39,8 @@ const editableFields = {
 };
 
 export const newWorkInputSchema = z.strictObject({
+  /** 由界面生成，重试时不变。同一个编号只会建一部作品。 */
+  requestId: z.uuid(),
   ...editableFields,
   aspectRatio: z.enum(ASPECT_RATIOS, '请选择画幅'),
   budgetLimitCents: editableFields.budgetLimitCents.optional(),
@@ -48,10 +48,9 @@ export const newWorkInputSchema = z.strictObject({
 export type NewWorkInput = z.input<typeof newWorkInputSchema>;
 
 /** 只传要改的字段。没有 aspectRatio，因此传了画幅会被当作无效输入拒绝。 */
-export const workChangesSchema = z.strictObject({
-  version: z.int().positive(),
-  ...z.object(editableFields).partial().shape,
-});
+export const workChangesSchema = z
+  .strictObject({ version: versionSchema, ...z.object(editableFields).partial().shape })
+  .refine((input) => Object.keys(input).length > 1, '没有要修改的内容');
 export type WorkChanges = z.input<typeof workChangesSchema>;
 
 export interface Work {

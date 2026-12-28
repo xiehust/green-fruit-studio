@@ -23,7 +23,7 @@ export async function startStudio({
   config?: Partial<AppConfig>;
   webRoot?: string;
 } = {}) {
-  const { pool } = await createTestDatabase();
+  const { pool, setAvailable } = await createTestDatabase();
   const db = createDatabase(pool);
   const logs: string[] = [];
   const app = await buildApp({
@@ -77,6 +77,7 @@ export async function startStudio({
     app,
     db,
     logs,
+    setDatabaseAvailable: setAvailable,
     browser,
     addAccount,
     signedIn,

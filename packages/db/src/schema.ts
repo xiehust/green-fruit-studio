@@ -28,6 +28,7 @@ export interface SignInAttemptsTable {
 
 export interface WorksTable {
   id: Generated<string>;
+  request_id: ColumnType<string, string, never>;
   name: string;
   aspect_ratio: ColumnType<AspectRatio, AspectRatio, never>;
   style_type: StyleType;

@@ -5,7 +5,7 @@ import session from '@fastify/session';
 import fastifyStatic from '@fastify/static';
 import { createDatabase } from '@green-fruit/db';
 import Fastify, { type FastifyServerOptions } from 'fastify';
-import type { Pool } from 'pg';
+import type { Pool, QueryConfig } from 'pg';
 import { z } from 'zod';
 import { addAccessControl } from './access.ts';
 import type { AppConfig } from './config.ts';
@@ -83,8 +83,17 @@ export async function buildApp({ pool, config, webRoot, logStream }: AppOptions)
     if (request.url.startsWith('/api/')) reply.header('cache-control', 'no-store');
   });
 
-  app.get('/api/health', async () => ({ status: 'ok' }));
-  sessionRoutes(app, { db, pool });
+  app.get('/api/health', async (request, reply) => {
+    try {
+      await pool.query({ text: 'select 1', query_timeout: 3000 } as QueryConfig);
+      return { status: 'ok' };
+    } catch (error) {
+      // 不登录就能访问，所以只说不可用，原因写在日志里。
+      request.log.error({ err: error }, '健康检查：数据库不可用');
+      return reply.code(503).send({ status: 'unavailable' });
+    }
+  });
+  sessionRoutes(app, { db, pool, appOrigin: config.appOrigin });
   memberRoutes(app, { db });
   workRoutes(app, { db });
   // 未知接口也要先登录，并且不会落到下面的界面文件上。

@@ -1,15 +1,20 @@
-import type { ApiErrorBody, ApiErrorCode, Work } from '@green-fruit/shared';
+import type { ApiErrorBody, ApiErrorCode } from '@green-fruit/shared';
 
 export class ApiFailure extends Error {
   /** 没有收到服务器的回答时为 'network'。 */
   readonly code: ApiErrorCode | 'network';
-  /** 版本冲突时，服务器上的最新内容。 */
-  readonly latest: Work | undefined;
+  /** 版本冲突时，服务器上的最新内容，类型和正在修改的内容相同。 */
+  readonly latest: unknown;
 
-  constructor(code: ApiErrorCode | 'network', message: string, latest?: Work) {
+  constructor(code: ApiErrorCode | 'network', message: string, latest?: unknown) {
     super(message);
     this.code = code;
     this.latest = latest;
+  }
+
+  /** 请求可能已经生效，只是没有收到结果。重试前要保证不会重复执行。 */
+  get uncertain(): boolean {
+    return this.code === 'network' || this.code === 'internal';
   }
 }
 
@@ -36,6 +41,6 @@ export async function api<T>(
     throw new ApiFailure('network', '连不上服务器，请检查网络后重试');
   }
   if (response.ok) return content as T;
-  const failure = content as ApiErrorBody & { latest?: Work };
+  const failure = content as ApiErrorBody & { latest?: unknown };
   throw new ApiFailure(failure.error, failure.message, failure.latest);
 }

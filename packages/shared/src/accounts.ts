@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { textSchema } from './text.ts';
 
 export const ROLES = ['admin', 'member'] as const;
 export type Role = (typeof ROLES)[number];
@@ -20,7 +21,7 @@ export const newPasswordSchema = z
 
 export const signInInputSchema = z.strictObject({
   // 登录时不提示格式问题，只限制长度，避免透露账号规则。
-  username: z.string().trim().toLowerCase().min(1).max(100),
+  username: textSchema().toLowerCase().min(1).max(100),
   password: z.string().min(1).max(PASSWORD_MAX_LENGTH),
 });
 export type SignInInput = z.input<typeof signInInputSchema>;

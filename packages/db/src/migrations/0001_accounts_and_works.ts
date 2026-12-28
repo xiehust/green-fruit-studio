@@ -31,6 +31,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
   await sql`
     create table works (
       id uuid primary key default uuidv7(),
+      request_id uuid not null unique,
       name text not null check (name <> ''),
       aspect_ratio text not null check (aspect_ratio in ('16:9', '9:16')),
       style_type text not null check (style_type in ('anime', 'realistic')),

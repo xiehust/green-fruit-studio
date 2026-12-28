@@ -1,6 +1,7 @@
 import type { Pool } from 'pg';
 import { RateLimiterPostgres, RateLimiterRes } from 'rate-limiter-flexible';
 import { ApiError } from './errors.ts';
+import { sourceNetwork } from './proxy.ts';
 
 const WINDOW_SECONDS = 15 * 60;
 export const MAX_FAILURES_PER_ACCOUNT = 10;
@@ -25,7 +26,7 @@ export function createSignInLimit(pool: Pool) {
     /** 核对密码之前先计一次，这样同时发出大量请求也绕不过去。账号不存在时同样计数。 */
     async count(username: string, ip: string) {
       try {
-        await perIp.consume(ip);
+        await perIp.consume(sourceNetwork(ip));
         await perAccount.consume(username);
       } catch (error) {
         if (!(error instanceof RateLimiterRes)) throw error;
@@ -38,10 +39,13 @@ export function createSignInLimit(pool: Pool) {
         );
       }
     },
-    /** 登录成功后，把刚才计的那次撤回，只限制失败的次数。 */
+    /**
+     * 登录成功后，把刚才计的那次撤回，只限制失败的次数。
+     * 地址的计数不清零，否则有账号的人可以穿插着登录自己的账号，无限次地试别人的。
+     */
     async forgive(username: string, ip: string) {
       await perAccount.delete(username);
-      await perIp.reward(ip);
+      await perIp.reward(sourceNetwork(ip));
     },
   };
 }

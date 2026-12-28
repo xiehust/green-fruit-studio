@@ -43,19 +43,30 @@ export function workRoutes(app: FastifyInstance, { db }: { db: Kysely<Database> 
   app.post('/api/works', async (request, reply): Promise<Work> => {
     const input = newWorkInputSchema.parse(request.body);
     if (input.budgetLimitCents != null) requireBudgetPermission(request);
-    const row = await db
+    // 响应丢失后，界面会用同一个编号重试。已经建过就返回那一部，不再新建。
+    const created = await db
       .insertInto('works')
       .values({
+        request_id: input.requestId,
         name: input.name,
         aspect_ratio: input.aspectRatio,
         style_type: input.styleType,
         style_description: input.styleDescription,
         budget_limit_cents: input.budgetLimitCents ?? null,
       })
+      .onConflict((conflict) => conflict.column('request_id').doNothing())
       .returningAll()
+      .executeTakeFirst();
+    if (created) {
+      reply.code(201);
+      return toWork(created);
+    }
+    const existing = await db
+      .selectFrom('works')
+      .selectAll()
+      .where('request_id', '=', input.requestId)
       .executeTakeFirstOrThrow();
-    reply.code(201);
-    return toWork(row);
+    return toWork(existing);
   });
 
   app.get('/api/works/:id', async (request): Promise<Work> => {

@@ -1,21 +1,33 @@
 import type { Database } from '@green-fruit/db';
 import { type CurrentUser, signInInputSchema } from '@green-fruit/shared';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import type { Pool } from 'pg';
 import { currentUser } from '../access.ts';
 import { ApiError } from '../errors.ts';
 import { checkPassword } from '../passwords.ts';
+import { createProxyCheck } from '../proxy.ts';
 import { createSignInLimit } from '../sign-in-limit.ts';
 
 export function sessionRoutes(
   app: FastifyInstance,
-  { db, pool }: { db: Kysely<Database>; pool: Pool },
+  { db, pool, appOrigin }: { db: Kysely<Database>; pool: Pool; appOrigin: string },
 ) {
   const limit = createSignInLimit(pool);
+  const checkProxy = createProxyCheck(appOrigin);
+
+  /** 删掉请求带来的旧会话，换成一个全新编号的会话。防止会话固定攻击，同时登录两次也互不影响。 */
+  async function replaceSession(request: FastifyRequest) {
+    if (request.session.isPersisted()) await request.session.destroy();
+    // 空的 Cookie 不会通过签名检查，插件因此新建一个会话。
+    await new Promise<void>((resolve, reject) => {
+      app.decryptSession('', request, (error) => (error ? reject(error) : resolve()));
+    });
+  }
 
   app.post('/api/session', async (request): Promise<CurrentUser> => {
     const { username, password } = signInInputSchema.parse(request.body);
+    checkProxy(request);
     await limit.count(username, request.ip);
 
     const user = await db
@@ -31,10 +43,10 @@ export function sessionRoutes(
     }
     await limit.forgive(username, request.ip);
 
+    await replaceSession(request);
     request.session.userId = user.id;
     request.session.signedInAt = Date.now();
-    // 登录后换一个新的会话编号，防止会话固定攻击。
-    await request.session.regenerate(['userId', 'signedInAt']);
+    await request.session.save();
     return { id: user.id, username: user.username, role: user.role };
   });
 

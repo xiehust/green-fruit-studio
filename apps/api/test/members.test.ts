@@ -83,11 +83,42 @@ test('就算会话记录还在，账号已停用也不能访问', async () => {
   expect((await member.send('GET', '/api/works')).statusCode).toBe(401);
 });
 
-test('不能停用自己，停用不存在的账号返回 404', async () => {
+test('不能停用自己，把编号换成大写也不行；停用不存在的账号返回 404', async () => {
   const admin = await studio.signedIn('self', 'admin');
-  const self = await admin.send('POST', `/api/members/${admin.account.id}/disable`);
-  expect([self.statusCode, self.json().error]).toEqual([409, 'cannot_disable_self']);
+  for (const id of [admin.account.id, admin.account.id.toUpperCase()]) {
+    const self = await admin.send('POST', `/api/members/${id}/disable`);
+    expect([self.statusCode, self.json().error]).toEqual([409, 'cannot_disable_self']);
+  }
   expect((await admin.send('GET', '/api/session')).statusCode).toBe(200);
   const missing = await admin.send('POST', `/api/members/${crypto.randomUUID()}/disable`);
   expect(missing.statusCode).toBe(404);
+});
+
+test('几个管理员同时互相停用，总会留下一个', async () => {
+  const own = await startStudio();
+  try {
+    for (let round = 0; round < 5; round++) {
+      // 上一轮留下的管理员不参与，先停用，保证只有这一轮的人是管理员。
+      await own.db.updateTable('users').set({ disabled_at: new Date() }).execute();
+      const admins = await Promise.all(
+        ['a', 'b', 'c'].map((name) => own.signedIn(`round-${round}-${name}`, 'admin')),
+      );
+      // 每个人停用下一个人，三个请求同时发出。
+      await Promise.all(
+        admins.map((admin, index) => {
+          const target = admins[(index + 1) % admins.length];
+          return admin.send('POST', `/api/members/${target?.account.id}/disable`);
+        }),
+      );
+      const left = await own.db
+        .selectFrom('users')
+        .select('id')
+        .where('role', '=', 'admin')
+        .where('disabled_at', 'is', null)
+        .execute();
+      expect(left.length).toBeGreaterThan(0);
+    }
+  } finally {
+    await own.stop();
+  }
 });

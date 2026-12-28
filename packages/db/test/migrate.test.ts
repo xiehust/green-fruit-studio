@@ -13,6 +13,7 @@ test('同时执行和重复执行迁移都安全，已有数据保留', async ()
   await db
     .insertInto('works')
     .values({
+      request_id: crypto.randomUUID(),
       name: '青果',
       aspect_ratio: '9:16',
       style_type: 'anime',
