@@ -140,17 +140,20 @@ test('两处同时选用不同的候选，后到的要重新看；重复点同�
   await holder.query('begin');
   await holder.query('select from segments where id = $1 for no key update', [shot.segment.id]);
   const requests = [select(shot, first), select(shot, second)];
-  await expect
-    .poll(async () => {
-      const { rows } = await holder.query(
+  try {
+    // 在另一条连接上查，因为一个事务里看到的活动连接是不变的。
+    const waiting = async () => {
+      const { rows } = await studio.pool.query(
         `select count(*)::int as count from pg_stat_activity
          where wait_event_type = 'Lock' and datname = current_database()`,
       );
       return rows[0].count;
-    })
-    .toBe(2);
-  await holder.query('rollback');
-  holder.release();
+    };
+    await expect.poll(waiting, { timeout: 10_000 }).toBe(2);
+  } finally {
+    await holder.query('rollback');
+    holder.release();
+  }
   const responses = await Promise.all(requests);
   expect(responses.map((response) => response.statusCode).sort()).toEqual([204, 409]);
   const chosen = (await me.shotJobs(shot.id)).selection?.jobId ?? '';
