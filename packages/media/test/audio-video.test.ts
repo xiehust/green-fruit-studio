@@ -200,3 +200,24 @@ test('没有通过检查的文件，说得出还能播放多久；打不开的�
   await writeFile(at('page.wav'), '<html>');
   expect(await describeAudioVideo(at('page.wav'))).toBeNull();
 });
+
+test('画面完整、只缺声音结尾的视频也查得出来', async () => {
+  // 每秒一帧，最后一帧之后的内容全是声音。
+  await runFfmpeg(
+    [
+      ...['-f', 'lavfi', '-i', 'testsrc=s=320x240:r=1:d=6', '-f', 'lavfi', '-i', 'anoisesrc=d=6'],
+      ...['-pix_fmt', 'yuv420p', '-bf', '0', '-b:a', '128k', '-movflags', '+faststart'],
+    ],
+    at('sound-last.mp4'),
+  );
+  expect((await inspectAudioVideo(at('sound-last.mp4'), 6000)).durationMs).toBe(6000);
+  const bytes = await readFile(at('sound-last.mp4'));
+  // 正好断在两个声音包之间，解码时不会报错，只有和写明的长度核对才知道。
+  const { stdout } = await run('ffprobe', [
+    ...['-v', 'error', '-select_streams', 'a', '-show_entries', 'packet=pos', '-of', 'csv=p=0'],
+    at('sound-last.mp4'),
+  ]);
+  const end = Number(stdout.trim().split('\n').at(-35));
+  await writeFile(at('sound-cut.mp4'), bytes.subarray(0, end));
+  await expect(inspectAudioVideo(at('sound-cut.mp4'), 6000)).rejects.toThrow('写明的声音');
+});

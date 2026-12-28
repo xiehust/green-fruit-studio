@@ -1,5 +1,6 @@
 import { Readable } from 'node:stream';
 import { transitions } from '@green-fruit/jobs';
+import { StorageFullError } from '@green-fruit/media';
 import { RejectedError, type VideoStatus, type VideoVendor } from '@green-fruit/models';
 import {
   createSimulatedSpeechVendor,
@@ -194,6 +195,7 @@ test.each<[string, () => Promise<void>]>([
 test.each<[string, Buffer]>([
   ['完整', Buffer.alloc(0)],
   ['不完整', Buffer.from('不是视频')],
+  ['存不下', Buffer.alloc(0)],
 ])('等下载时编号换了，旧编号的文件%s：不当成它的结果，也不留在它名下', async (kind, broken) => {
   const { a, correct } = await twoJobs();
   const hold = holdFirst();
@@ -211,6 +213,8 @@ test.each<[string, Buffer]>([
     query: async (id) => (id === OLD ? succeeded : running),
     download: async (_url, signal) => {
       await hold.wait();
+      // 空间不够时不再重试，直接标为下载失败。
+      if (kind === '存不下') throw new StorageFullError('存储空间不够');
       return kind === '完整'
         ? real.download(`simulated://${providerJobId}/1`, signal)
         : { content: Readable.from([broken]), bytes: null };
@@ -264,4 +268,15 @@ test.each<[string, Error]>([
   hold.release();
   await settle();
   expect(await me.readJob(job.id)).toMatchObject(untouched);
+});
+
+test('准备素材时别的进程已经提交了，这边才说素材准备不了：不释放预算', async () => {
+  const { shot } = await me.newReadyShot();
+  const { id } = await me.submitVideo(shot);
+  const { db } = studio;
+  const sent = { id, status: 'queued', provider_job_id: null } as const;
+  await transitions.startSubmitting(db, id);
+  expect(await transitions.fail(db, sent, '素材准备不了')).toBe(false);
+  expect(await me.readJob(id)).toMatchObject({ status: 'submitting', costState: 'reserved' });
+  expect(logs.join()).toContain('丢弃');
 });
