@@ -1,5 +1,5 @@
-import type { SegmentPreview, VideoRequest } from '@green-fruit/shared';
 import type { Readable } from 'node:stream';
+import type { SegmentPreview, VideoRequest } from '@green-fruit/shared';
 import type { SegmentSnapshot } from './snapshot.ts';
 
 /** 一个视频模型能接受什么。写成数据，镜头和生成段的规则里不出现这些数字。 */

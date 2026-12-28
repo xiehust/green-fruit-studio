@@ -1,0 +1,301 @@
+import { randomUUID } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import type { Database } from '@green-fruit/db';
+import { type MediaStore, runFfmpeg } from '@green-fruit/media';
+import type { AspectRatio, Scenario, VendorClue } from '@green-fruit/shared';
+import { type Kysely, sql } from 'kysely';
+import { SPEECH_MODEL, VIDEO_MODEL } from './registry.ts';
+import { estimateSpeechMs } from './schedule.ts';
+import type { SpeechVendor } from './speech.ts';
+import {
+  checkMaterials,
+  LinkExpiredError,
+  RejectedError,
+  type VideoStatus,
+  type VideoVendor,
+} from './video.ts';
+
+const LABEL_IMAGE = fileURLToPath(new URL('../assets/simulated-label.png', import.meta.url));
+
+/** 768P 的画面。官方没有写明具体像素，按短边 768 取偶数。 */
+const SIZES: Record<AspectRatio, { width: number; height: number }> = {
+  '16:9': { width: 1366, height: 768 },
+  '9:16': { width: 768, height: 1366 },
+};
+
+/** “排队很久”是平时的多少倍。 */
+const LONG_QUEUE_STEPS = 20;
+/** 后台任务进程自动重试下载的次数比它少，所以会先变成“下载失败”，等人手动重试。 */
+const BROKEN_DOWNLOADS = 3;
+
+interface VideoPayload {
+  jobId: string;
+  prompt: string;
+  durationSeconds: number;
+  aspectRatio: AspectRatio;
+  images: string[];
+  audio: string | null;
+}
+
+export interface SimulatedOptions {
+  db: Kysely<Database>;
+  media: MediaStore;
+  /** 排队和生成各要多久。 */
+  stepMs: number;
+}
+
+/**
+ * 模拟的视频厂商：按官方文档的规则接收、排队、生成和返回，不联网，也不花钱。
+ * 收到的请求记在 simulated_requests 里，和真的厂商一样，不受我们的进程重启影响。
+ */
+export function createSimulatedVideoVendor({ db, media, stepMs }: SimulatedOptions): VideoVendor {
+  const find = async (id: string) => {
+    const row = await db
+      .selectFrom('simulated_requests')
+      .selectAll()
+      .select(sql<number>`extract(epoch from clock_timestamp() - received_at) * 1000`.as('age_ms'))
+      .where('id', '=', id)
+      .where('kind', '=', 'video')
+      .executeTakeFirst();
+    return row && { ...row, payload: row.payload as VideoPayload, age_ms: Number(row.age_ms) };
+  };
+  const queueMs = (scenario: Scenario) =>
+    scenario === 'long_queue' ? stepMs * LONG_QUEUE_STEPS : stepMs;
+
+  return {
+    pollIntervalMs: Math.min(2000, stepMs),
+
+    async submit({ scenario, files, ...request }, signal) {
+      const { label, capabilities } = VIDEO_MODEL;
+      const problems = checkMaterials(label, capabilities, files);
+      const { durationSeconds, prompt } = request;
+      if (
+        !Number.isInteger(durationSeconds) ||
+        durationSeconds < capabilities.minSeconds ||
+        durationSeconds > capabilities.maxSeconds ||
+        prompt.length > capabilities.maxPromptLength
+      ) {
+        problems.push('时长或提示词长度不符合要求');
+      }
+      if (problems.length > 0) throw new RejectedError(`参数错误（2013）：${problems.join('；')}`);
+
+      const id = `sim-${randomUUID()}`;
+      const of = (role: string) => files.filter((file) => file.role === role);
+      const payload: VideoPayload = {
+        ...request,
+        images: of('reference_image').map((file) => file.mediaId),
+        audio: of('reference_audio')[0]?.mediaId ?? null,
+      };
+      await receive(db, { id, kind: 'video', scenario: scenario as Scenario, payload });
+      if (scenario === 'submit_timeout') await neverAnswer(stepMs, signal);
+      return { providerJobId: id };
+    },
+
+    async query(id): Promise<VideoStatus> {
+      const request = await find(id);
+      if (!request) return { status: 'not_found' };
+      const { queries } = await db
+        .updateTable('simulated_requests')
+        .set((eb) => ({ queries: eb('queries', '+', 1) }))
+        .where('id', '=', id)
+        .returning('queries')
+        .executeTakeFirstOrThrow();
+      if (request.cancelled_at) return { status: 'cancelled' };
+      if (request.scenario === 'query_errors' && queries <= 3) {
+        throw new Error('模拟厂商暂时没有回应（503）');
+      }
+      const queued = queueMs(request.scenario);
+      if (request.age_ms < queued) return { status: 'queued' };
+      if (request.age_ms < queued + stepMs) return { status: 'running' };
+      if (request.scenario === 'failed') {
+        return { status: 'failed', reason: '模拟厂商生成失败（1000）' };
+      }
+      if (request.scenario === 'moderation') {
+        return { status: 'failed', reason: '内容审核不通过：输出涉敏（1027）' };
+      }
+      return {
+        status: 'succeeded',
+        // 每次查询都给新的链接。
+        resultUrl: `simulated://${id}/${queries}`,
+        usage: {
+          seconds: request.payload.durationSeconds,
+          images: request.payload.images.length,
+        },
+      };
+    },
+
+    async cancel(id) {
+      const request = await find(id);
+      if (!request || request.age_ms >= queueMs(request.scenario)) {
+        throw new RejectedError('已经开始生成，不能取消');
+      }
+      await db
+        .updateTable('simulated_requests')
+        .set({ cancelled_at: new Date() })
+        .where('id', '=', id)
+        .where('cancelled_at', 'is', null)
+        .execute();
+    },
+
+    async download(resultUrl, signal) {
+      const request = await find(new URL(resultUrl).host);
+      if (!request) throw new LinkExpiredError('链接无效');
+      const { downloads } = await db
+        .updateTable('simulated_requests')
+        .set((eb) => ({ downloads: eb('downloads', '+', 1) }))
+        .where('id', '=', request.id)
+        .returning('downloads')
+        .executeTakeFirstOrThrow();
+      if (request.scenario === 'link_expired' && downloads === 1) {
+        throw new LinkExpiredError('链接已经过期（403）');
+      }
+      if (request.scenario === 'download_broken' && downloads <= BROKEN_DOWNLOADS) {
+        throw new Error('模拟厂商的下载地址连不上');
+      }
+      const slow = request.scenario === 'slow_download' ? stepMs : 0;
+      return Readable.from(renderVideo(request.payload, media, slow, signal));
+    },
+  };
+}
+
+/** 模拟的配音：真实时长、能听到声音，但只是起伏的单音，不是说话。 */
+export function createSimulatedSpeechVendor({ db, stepMs }: SimulatedOptions): SpeechVendor {
+  return {
+    async synthesize({ jobId, text, voiceId, scenario }, signal) {
+      const id = `sim-${randomUUID()}`;
+      const payload = { jobId, text, voiceId };
+      await receive(db, { id, kind: 'speech', scenario: scenario as Scenario, payload });
+      if (scenario === 'submit_timeout') await neverAnswer(stepMs, signal);
+      await sleep(stepMs / 2, undefined, { signal });
+      if (scenario === 'failed') throw new RejectedError('模拟厂商合成失败（1000）');
+      if (scenario === 'moderation') {
+        throw new RejectedError('内容审核不通过：输入涉敏（1026）');
+      }
+      return {
+        audio: await renderSpeech(text, voiceId, signal),
+        characters: SPEECH_MODEL.characters(text),
+      };
+    },
+  };
+}
+
+/**
+ * 模拟厂商在这个时间之后收到的视频请求，用来帮人找回没有记下编号的任务。
+ * 和真的厂商一样，只有编号、时间和参数，没有提示词。
+ */
+export async function listSimulatedVideos(
+  db: Kysely<Database>,
+  since: Date,
+): Promise<VendorClue[]> {
+  const rows = await db
+    .selectFrom('simulated_requests')
+    .select(['id', 'received_at', 'payload'])
+    .where('kind', '=', 'video')
+    .where('received_at', '>=', since)
+    .orderBy('received_at')
+    .limit(50)
+    .execute();
+  return rows.map((row) => {
+    const { durationSeconds, aspectRatio } = row.payload as VideoPayload;
+    return {
+      providerJobId: row.id,
+      receivedAt: row.received_at.toISOString(),
+      durationSeconds,
+      aspectRatio,
+    };
+  });
+}
+
+async function receive(
+  db: Kysely<Database>,
+  request: { id: string; kind: 'video' | 'speech'; scenario: Scenario; payload: object },
+) {
+  await db
+    .insertInto('simulated_requests')
+    .values({ ...request, payload: JSON.stringify(request.payload) })
+    .execute();
+}
+
+/** 已经收到，但一直不回答，直到我们这边不再等。 */
+async function neverAnswer(stepMs: number, signal: AbortSignal): Promise<never> {
+  await sleep(stepMs * 3, undefined, { signal });
+  throw new Error('等待厂商回答超时');
+}
+
+/** 纯色背景上放第一张参考图和“模拟画面”的字样，底部有进度块，声音就是送来的整段配音。 */
+async function* renderVideo(
+  { durationSeconds, aspectRatio, images, audio }: VideoPayload,
+  media: MediaStore,
+  slowMs: number,
+  signal: AbortSignal,
+): AsyncGenerator<Buffer> {
+  const { width, height } = SIZES[aspectRatio];
+  const local = (id: string) => ['-protocol_whitelist', 'file', '-i', media.localPath(id)];
+  const picture = images[0];
+  const inputs = [
+    ...['-f', 'lavfi', '-i', `color=c=0x24303a:s=${width}x${height}:r=24:d=${durationSeconds}`],
+    ...['-f', 'lavfi', '-i', `color=c=0xf2c14e:s=48x16:r=24:d=${durationSeconds}`],
+    ...['-i', LABEL_IMAGE],
+    ...(audio ? local(audio) : ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=mono']),
+    ...(picture ? local(picture) : []),
+  ];
+  const label = Math.round(width * 0.6);
+  const filters = [
+    `[2:v]scale=${label}:-2[label]`,
+    ...(picture
+      ? [
+          `[4:v]scale=${Math.round(width * 0.8)}:${Math.round(height * 0.6)}:force_original_aspect_ratio=decrease[picture]`,
+          '[0:v][picture]overlay=(W-w)/2:H*0.3[scene]',
+        ]
+      : ['[0:v]null[scene]']),
+    '[scene][label]overlay=(W-w)/2:H*0.06[labelled]',
+    `[labelled][1:v]overlay=x='(W-w)*t/${durationSeconds}':y=H-40,format=yuv420p[out]`,
+  ];
+  const directory = await mkdtemp(join(tmpdir(), 'green-fruit-simulated-'));
+  try {
+    const path = join(directory, 'video.mp4');
+    await runFfmpeg(
+      [
+        ...inputs,
+        ...['-filter_complex', filters.join(';'), '-map', '[out]', '-map', '3:a'],
+        ...['-t', String(durationSeconds), '-c:v', 'libx264', '-preset', 'veryfast'],
+        ...['-c:a', 'aac', '-ac', '2', '-movflags', '+faststart'],
+      ],
+      path,
+      signal,
+    );
+    for await (const chunk of createReadStream(path, { highWaterMark: 32 * 1024 })) {
+      yield chunk as Buffer;
+      if (slowMs > 0) await sleep(slowMs, undefined, { signal });
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+async function renderSpeech(text: string, voiceId: string, signal: AbortSignal): Promise<Buffer> {
+  // 每个音色一个音高，听得出是谁。
+  const pitch = 140 + ([...voiceId].reduce((sum, one) => sum + one.charCodeAt(0), 0) % 12) * 22;
+  const duration = estimateSpeechMs(text) / 1000;
+  const directory = await mkdtemp(join(tmpdir(), 'green-fruit-simulated-'));
+  try {
+    const path = join(directory, 'speech.wav');
+    await runFfmpeg(
+      [
+        ...['-f', 'lavfi', '-i', `sine=frequency=${pitch}:sample_rate=48000:duration=${duration}`],
+        ...['-af', 'tremolo=f=4.5:d=0.9,volume=3', '-ac', '1', '-c:a', 'pcm_s16le'],
+      ],
+      path,
+      signal,
+    );
+    return await readFile(path);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}

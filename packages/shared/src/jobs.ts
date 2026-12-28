@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { textSchema } from './text.ts';
+import type { AspectRatio } from './works.ts';
 
 /** 生成任务的种类。 */
 export const JOB_KINDS = ['video', 'speech'] as const;
@@ -210,3 +211,11 @@ export interface WorkJobs {
 
 export const spentCents = ({ reservedCents, settledCents }: Spending) =>
   reservedCents + settledCents;
+
+/** 厂商任务列表里的一条，帮人判断“状态不明”的任务是不是它。没有提示词，所以不自动认领。 */
+export interface VendorClue {
+  providerJobId: string;
+  receivedAt: string;
+  durationSeconds: number;
+  aspectRatio: AspectRatio;
+}
