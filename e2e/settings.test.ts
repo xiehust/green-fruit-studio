@@ -178,3 +178,38 @@ test('给角色加别名：几种分隔符都行，和别人重复时说明是�
   await save(page);
   await expect(page.getByRole('status')).toHaveText('已保存');
 });
+
+test('改称呼时默认把旧称呼留作别名，可以取消；改回去就不加', async ({ page }) => {
+  await signIn(page);
+  await createWork(page, '改称呼');
+  await page.getByRole('link', { name: '角色和地点' }).click();
+  await createItem(page, '新建角色', '小雨', '');
+  const name = page.getByLabel('固定称呼');
+  const alias = page.getByRole('textbox', { name: '别名' });
+  const keep = page.getByLabel('把旧称呼“小雨”留作别名');
+  await expect(keep).toBeHidden();
+
+  await name.fill('林小雨');
+  await expect(keep).toBeChecked();
+  await expect(alias).toHaveValue('小雨');
+  await name.fill('小雨');
+  await expect(keep).toBeHidden();
+  await expect(alias).toHaveValue('');
+  await expect(page.getByText('有未保存的修改')).toBeHidden();
+
+  await alias.fill('雨儿');
+  await name.fill('小雨点');
+  await keep.uncheck();
+  await expect(alias).toHaveValue('雨儿');
+  // 取消以后接着改，不会又加回来。
+  await name.fill('小雨点点');
+  await expect(keep).not.toBeChecked();
+  await keep.check();
+  await expect(alias).toHaveValue('雨儿、小雨');
+  await save(page);
+  await expect(page.getByRole('status')).toHaveText('已保存');
+  await expect(keep).toBeHidden();
+  await page.reload();
+  await expect(name).toHaveValue('小雨点点');
+  await expect(alias).toHaveValue('雨儿、小雨');
+});

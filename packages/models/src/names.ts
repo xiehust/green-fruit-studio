@@ -107,6 +107,17 @@ export function findNames(text: string, entries: readonly NameEntry[]): Mention[
     const candidates = [name];
     const first = ownersOf(text.slice(from, end), entries).owners;
     const owners = new Set(first);
+    // 旧名里包含别人现在的称呼或别名，例如“小雨点头”里的旧名“小雨点”和现在的“小雨”，也不能猜。
+    if (!ownersOf(name, entries).current) {
+      for (const other of names) {
+        const at = findInside(text, other, from, end);
+        if (at === -1) continue;
+        const inside = ownersOf(text.slice(at, at + other.length), entries);
+        if (!inside.current || inside.owners.every((one) => owners.has(one))) continue;
+        candidates.push(other);
+        for (const one of inside.owners) owners.add(one);
+      }
+    }
     // 另一个名字从中间开始、伸到后面，例如“小雨点头”里的“小雨”和“雨点”，不能猜。连在一起的都算上。
     // 两个都是同一个人的名字时，指的是谁没有疑问，不用算。
     for (let start = from + 1; start < end; start += 1) {
@@ -131,6 +142,14 @@ export function findNames(text: string, entries: readonly NameEntry[]): Mention[
     from = end;
   }
   return mentions;
+}
+
+/** 名字在这一段文字里第一次出现的位置，没有时为 -1。 */
+function findInside(text: string, name: string, from: number, end: number): number {
+  for (let start = from; start + name.length <= end; start += 1) {
+    if (isNameAt(text, name, start)) return start;
+  }
+  return -1;
 }
 
 /** 英文名字前后不能还是字母或数字，所以“Annie”里没有“Ann”。不分大小写。 */
