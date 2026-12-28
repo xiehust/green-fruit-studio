@@ -14,13 +14,16 @@ import { WorkFields, type WorkForm } from '../WorkFields.tsx';
 
 export function NewWorkPage() {
   const navigate = useNavigate();
-  const { create, busy, problem, setProblem, earlier } = useCreate<Work>('/api/works');
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>('9:16');
   const [form, setForm] = useState<WorkForm>({
     name: '',
     styleType: 'anime',
     styleDescription: '',
     budgetYuan: '',
+  });
+  const { create, busy, problem, setProblem, earlier } = useCreate<Work>('/api/works', {
+    ...form,
+    aspectRatio,
   });
 
   async function submit(event: FormEvent) {

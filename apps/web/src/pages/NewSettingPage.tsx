@@ -50,6 +50,7 @@ function NewSettingForm({
   const [form, setForm] = useState<SettingForm>({ name: '', description: '' });
   const { create, busy, problem, earlier } = useCreate<{ id: string; name: string }>(
     `/api${parentPath}/${path}`,
+    form,
   );
 
   async function submit(event: FormEvent) {
