@@ -595,18 +595,101 @@ test.each([
   expect((await me.shotJobs(shot.id)).spending.simulated.settledCents).toBe(cents * 2);
 });
 
-test('重新下载后留下的是另一份：先前看过的那一份不能再确认', async () => {
-  start();
-  const { job } = await rejectedBy('video');
-  const { mediaId } = receivedOf(job);
+/** 时长和大小都不变，但中间有一处坏了。 */
+async function damage(content: Readable) {
+  const all = Buffer.concat(await content.toArray());
+  const at = Math.floor(all.length * 0.6);
+  all.fill(0xff, at, at + 40);
+  return Readable.from([all]);
+}
+const VERSIONS: Record<string, (content: Readable) => Readable | Promise<Readable>> = {
+  完整: (content) => content,
+  缺一截: (content) => cut(content, 0.85),
+  坏了一处: damage,
+  打不开: () => Readable.from([Buffer.from('<html>链接已过期</html>')]),
+};
+
+test.each([
+  ['完整', '缺一截', '完整'],
+  ['缺一截', '完整', '完整'],
+  ['完整', '打不开', '完整'],
+  ['打不开', '完整', '完整'],
+  ['完整', '坏了一处', '完整'],
+  ['坏了一处', '完整', '完整'],
+  ['坏了一处', '缺一截', '坏了一处'],
+  ['缺一截', '打不开', '缺一截'],
+])('先收到%s的、再收到%s的：留下%s的，另一份删掉', async (first, second, better) => {
+  const { shot } = await me.newReadyShot();
+  let version = first;
+  const sizes = new Map<string, number>();
+  start({
+    video: (real) => ({
+      download: async (...args) => {
+        const { content } = await real.download(...args);
+        const bytes = Buffer.concat(
+          await (await (VERSIONS[version] as (typeof VERSIONS)[string])(content)).toArray(),
+        );
+        sizes.set(version, bytes.length);
+        // 厂商说的大小总是不对，所以完整的也通不过检查。
+        return { content: Readable.from([bytes]), bytes: bytes.length + 1 };
+      },
+    }),
+  });
+  const job = await wait(await me.submitVideo(shot), 'download_failed');
+  const [before] = await received();
+  version = second;
   await me.post(`/api/jobs/${job.id}/retry-download`);
-  expect((await decide(job, { action: 'accept', mediaId })).statusCode).toBe(409);
   const latest = await wait(job, 'download_failed');
-  expect(receivedOf(latest).mediaId).not.toBe(mediaId);
-  expect((await decide(job, { action: 'accept', mediaId })).statusCode).toBe(409);
-  expect(
-    (await decide(job, { action: 'accept', mediaId: receivedOf(latest).mediaId })).statusCode,
-  ).toBe(200);
+  const [kept, ...more] = await received();
+  expect(more).toEqual([]);
+  expect(kept?.media_id === before?.media_id).toBe(better === first);
+  // 留下的那份还在磁盘上、能播放，没留下的已经删掉。
+  const records = await studio.db.selectFrom('media_files').select('id').execute();
+  expect((await mediaFiles(studio)).sort()).toEqual(
+    [...records.map(({ id }) => id), kept?.media_id].sort(),
+  );
+  const { mediaId } = receivedOf(latest);
+  const played = await me.send('GET', `/api/jobs/${job.id}/received/${mediaId}`);
+  expect(played.rawPayload).toHaveLength(sizes.get(better) ?? 0);
+  // 换成了更好的之后，先前看过的那一份不能再确认。
+  if (better !== first && first !== '打不开') {
+    const stale = await decide(job, { action: 'accept', mediaId: before?.media_id });
+    expect(stale.statusCode).toBe(409);
+  }
+  expect((await decide(job, { action: 'accept', mediaId })).statusCode).toBe(200);
+});
+
+test('结果其实已经入库、只是确认没有传回来：文件不能删', async () => {
+  const { shot } = await me.newReadyShot();
+  const job = await me.submitVideo(shot);
+  let lost = 0;
+  // 事务已经提交，之后连接断开，后台只知道出错了。
+  const db = new Proxy(studio.db, {
+    get(target, key) {
+      if (key !== 'transaction') {
+        const value = Reflect.get(target, key);
+        return typeof value === 'function' ? value.bind(target) : value;
+      }
+      return () => ({
+        execute: async (run: Parameters<ReturnType<typeof target.transaction>['execute']>[0]) => {
+          const result = await target.transaction().execute(run);
+          if (lost === 0 && (await me.readJob(job.id)).status === 'succeeded') {
+            lost += 1;
+            throw new Error('Connection terminated unexpectedly');
+          }
+          return result;
+        },
+      });
+    },
+  });
+  start({ db });
+  const done = await wait(job, 'succeeded');
+  // 等它重试过一次，确认没有把文件当成用不上的。
+  await new Promise((resolve) => setTimeout(resolve, 2500));
+  expect(lost).toBe(1);
+  await expectRecordsHaveFiles(studio);
+  const played = await me.send('GET', `/api/media/${done.result?.mediaId}`);
+  expect(played.statusCode).toBe(200);
 });
 
 test('收到的打不开，或者什么都没收到：不能确认能用，但能结束', async () => {

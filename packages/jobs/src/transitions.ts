@@ -1,5 +1,5 @@
 import type { Database } from '@green-fruit/db';
-import type { AudioVideoInfo } from '@green-fruit/media';
+import { type AudioVideoInfo, DURATION_TOLERANCE_MS } from '@green-fruit/media';
 import { type JobStatus, jobStatusLabel, type Resolution } from '@green-fruit/shared';
 import { type Kysely, type Selectable, sql, type Transaction, type UpdateObject } from 'kysely';
 import { recordEvent } from './events.ts';
@@ -327,7 +327,8 @@ export async function receiveResult(
 
 /**
  * 没有通过检查的文件，留给人看或听，再决定用不用。info 是能播放的部分，完全打不开时为 null。
- * 每个任务只留最近的一份。不再需要的文件返回给调用的人删除。
+ * 每个任务只留一份，新的更好才换：重新下载可能只收到一半，或者是“链接已过期”的网页，不能把先前
+ * 好的换掉。用不上的那一份返回给调用的人删除。
  */
 export async function keepRejected(
   db: Db,
@@ -346,9 +347,12 @@ export async function keepRejected(
     if (!job) return null;
     const previous = await trx
       .selectFrom('received_results')
-      .select('media_id')
+      .select(['media_id', 'info'])
       .where('job_id', '=', sent.id)
       .executeTakeFirst();
+    if (previous?.media_id && previous.media_id !== mediaId) {
+      if (!isBetter(file.info, previous.info as ReceivedInfo | null)) return { unwanted: mediaId };
+    }
     await trx
       .insertInto('received_results')
       .values({
@@ -372,12 +376,21 @@ export async function keepRejected(
   return mediaId;
 }
 
+/** 能播放的更长才算更好；一样长时，中间没有损坏的更好。分不出来就不换。 */
+function isBetter(next: ReceivedInfo | null, previous: ReceivedInfo | null): boolean {
+  if (!next || !previous) return next !== null;
+  const longer = next.durationMs - previous.durationMs;
+  if (Math.abs(longer) > DURATION_TOLERANCE_MS) return longer > 0;
+  return next.intact && !previous.intact;
+}
+
 async function forgetReceived(trx: Kysely<Database>, id: string) {
   await trx.deleteFrom('received_results').where('job_id', '=', id).execute();
 }
 
-export type ReceivedInfo = AudioVideoInfo & { byteSize: number };
-export type ResultFile = ReceivedInfo & { mediaId: string };
+/** intact：从头到尾解码没有出错，只是和厂商说的对不上。 */
+export type ReceivedInfo = AudioVideoInfo & { byteSize: number; intact: boolean };
+export type ResultFile = AudioVideoInfo & { byteSize: number; mediaId: string };
 
 /**
  * 文件已经写好，也通过了检查。加上记录、挂到任务上、标为完成、删掉先前留下的内容，
