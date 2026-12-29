@@ -167,6 +167,7 @@ async function readChangedAt(db: Kysely<Database>): Promise<Map<string, Date>> {
       union all
         select work_id, max(placed_at) from reference_images group by work_id
       union all select work_id, max(created_at) from approved_references group by work_id
+      union all select work_id, max(created_at) from withdrawn_approvals group by work_id
       union all select work_id, max(updated_at) from episodes group by work_id
       union all select work_id, max(updated_at) from scenes group by work_id
       union all select work_id, max(updated_at) from segments group by work_id
@@ -314,7 +315,7 @@ async function readMonth(db: Kysely<Database>, monthStart: Date): Promise<Home['
 async function readCovers(db: Kysely<Database>): Promise<Map<string, string>> {
   const rows = await db
     .selectFrom('approved_reference_images as image')
-    .innerJoin('approved_references as approved', 'approved.id', 'image.approved_id')
+    .innerJoin('standing_approvals as approved', 'approved.id', 'image.approved_id')
     .distinctOn('approved.work_id')
     .select(['approved.work_id', 'image.media_id'])
     .where('image.purpose', '=', 'wide')
@@ -692,13 +693,13 @@ async function readUnapproved(db: Kysely<Database>): Promise<Map<string, Blockin
     from shot_cast as shot
     join looks on looks.id = shot.look_id
     join characters on characters.id = looks.character_id
-    where not exists (select from approved_references where look_id = looks.id)
+    where not exists (select from standing_approvals where look_id = looks.id)
     union all
     select shots.work_id, shots.id, 'location', locations.id, locations.name
     from shots
     join scenes on scenes.id = shots.scene_id
     join locations on locations.id = scenes.location_id
-    where not exists (select from approved_references where location_id = locations.id)
+    where not exists (select from standing_approvals where location_id = locations.id)
     order by kind, id`.execute(db);
   return new Map(
     [...Map.groupBy(rows, (row) => row.work_id)].map(([workId, own]) => [

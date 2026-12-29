@@ -163,6 +163,7 @@ export function scriptRoutes(
       requestId,
       workId: work.id,
       userId: currentUser(request).id,
+      agentActivityId: request.agent?.activityId ?? null,
       jobs: episodes.map((episode) => {
         const { input, cents } = toInput(episode, known, model);
         return {

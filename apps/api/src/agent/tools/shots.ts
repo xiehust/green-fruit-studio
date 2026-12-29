@@ -1,0 +1,622 @@
+import {
+  CAMERA_MOVE_LABELS,
+  type Episode,
+  type EpisodeProgress,
+  type Regrouped,
+  type RegroupPreview,
+  type Scene,
+  type SegmentPreview,
+  SHOT_SIZE_LABELS,
+  SHOT_STAGE_LABELS,
+  SHOT_TEXT_LABELS,
+  type Shot,
+  type ShotJobs,
+  sceneLabel,
+  shotChangesSchema,
+  type WorkSettings,
+} from '@green-fruit/shared';
+import { z } from 'zod';
+import { numbered } from '../../candidate-numbers.ts';
+import { ApiError } from '../../errors.ts';
+import type { Call } from '../call.ts';
+import { readSpokenLines, type UndoDraft } from '../undo.ts';
+import { edit } from './edit.ts';
+import {
+  cut,
+  describeChanges,
+  fromSchema,
+  pageOf,
+  readTool,
+  type Tool,
+  writeTool,
+} from './tool.ts';
+
+const SHOT_LABELS = {
+  ...SHOT_TEXT_LABELS,
+  durationMs: '时长（毫秒）',
+  size: '景别',
+  cameraMove: '运镜',
+};
+const fields = shotChangesSchema.shape;
+const choices = (labels: Record<string, string>) =>
+  Object.entries(labels)
+    .map(([value, label]) => `${value} ${label}`)
+    .join('、');
+
+const versionSchema = z.int().positive();
+const afterSchema = z.uuid().nullable().describe('放在哪一个后面，null 是最前面');
+const actionSchema = z.discriminatedUnion('do', [
+  z.strictObject({ do: z.literal('add_episode'), workId: z.uuid(), title: z.string().default('') }),
+  z.strictObject({
+    do: z.literal('edit_episode'),
+    episodeId: z.uuid(),
+    version: versionSchema,
+    title: z.string(),
+  }),
+  z.strictObject({
+    do: z.literal('add_scene'),
+    episodeId: z.uuid(),
+    locationId: z.uuid(),
+    time: z.string().default(''),
+    after: afterSchema.optional(),
+  }),
+  z.strictObject({
+    do: z.literal('edit_scene'),
+    episodeId: z.uuid(),
+    sceneId: z.uuid(),
+    version: versionSchema,
+    locationId: z.uuid().optional(),
+    time: z.string().optional(),
+  }),
+  z.strictObject({
+    do: z.literal('move_scene'),
+    episodeId: z.uuid(),
+    sceneId: z.uuid(),
+    after: afterSchema,
+  }),
+  z.strictObject({
+    do: z.literal('add_shot'),
+    sceneId: z.uuid(),
+    after: afterSchema.optional(),
+  }),
+  z.strictObject({ do: z.literal('move_shot'), shotId: z.uuid(), after: afterSchema }),
+  z.strictObject({ do: z.literal('merge'), shotIds: z.array(z.uuid()).min(2).max(20) }),
+  z.strictObject({ do: z.literal('split'), shotId: z.uuid() }),
+]);
+type Action = z.infer<typeof actionSchema>;
+
+export const shotTools: Tool[] = [
+  readTool({
+    name: 'read_episode',
+    title: '看一集',
+    description:
+      '按先后列出一集的场和镜头：编号、动作、出场的人、做到哪一步、为什么还不能生成。主人说的“镜头 3”是 number，调用别的工具要用 shotId。',
+    input: z.strictObject({ episodeId: z.uuid(), from: fromSchema }),
+    run: async ({ call }, { episodeId, from }) => {
+      const episode = await call<Episode>('GET', `/api/episodes/${episodeId}`);
+      const progress = await call<EpisodeProgress>('GET', `/api/episodes/${episodeId}/progress`);
+      const stages = new Map(progress.shots.map((shot) => [shot.shotId, shot]));
+      const shots = episode.scenes.flatMap((scene) => scene.shots);
+      const mates = Map.groupBy(shots, (shot) => shot.segmentId);
+      const all = episode.scenes.flatMap((scene, index) => [
+        {
+          sceneId: scene.id,
+          version: scene.version,
+          scene: sceneLabel(index + 1, scene.location.name, scene.time),
+          locationId: scene.locationId,
+        },
+        ...scene.shots.map((shot) => {
+          const stage = stages.get(shot.id);
+          const together = mates.get(shot.segmentId) ?? [];
+          return {
+            shotId: shot.id,
+            number: shot.number,
+            seconds: shot.durationMs / 1000,
+            size: shot.size && SHOT_SIZE_LABELS[shot.size],
+            action: cut(shot.action, 80),
+            cast: shot.cast,
+            lines: shot.lineCount,
+            state: stage ? SHOT_STAGE_LABELS[stage.stage] : '',
+            ...(stage && stage.reasons.length > 0
+              ? { why: stage.reasons.slice(0, 3).map((reason) => cut(reason, 80)) }
+              : {}),
+            candidates: stage?.candidates ?? 0,
+            ...(together.length > 1 ? { mergedWith: together.map(({ number }) => number) } : {}),
+          };
+        }),
+      ]);
+      const { items, next } = pageOf(all, from);
+      const count = (stage: string) => progress.shots.filter((one) => one.stage === stage).length;
+      return {
+        text: [
+          next && `后面还有，接着用 from: ${next} 读。`,
+          progress.budgetLimitCents === null &&
+            '还没有预算上限，不能生成：用 show_owner 带主人去作品设置填。',
+          count('to_select') > 0 &&
+            `${count('to_select')} 个镜头有候选等着选：用 view_candidates 看，推荐一个，主人同意之后用 choose_candidate。`,
+          '看一个镜头用 read_shot，生成之前先用 quote 报价。',
+        ]
+          .filter(Boolean)
+          .join(''),
+        data: {
+          workId: episode.work.id,
+          episodeId,
+          title: episode.title,
+          version: episode.version,
+          shots: shots.length,
+          selected: progress.shots.filter((shot) => shot.hasSelection).length,
+          items,
+          next,
+        },
+      };
+    },
+  }),
+
+  readTool({
+    name: 'read_shot',
+    title: '看一个镜头',
+    description:
+      '看一个镜头的全部内容和 version、每句台词的配音、有哪些候选和它们过期没有、现在会发出去的提示词，以及不能生成的原因。改镜头和选候选之前先读。',
+    input: z.strictObject({ shotId: z.uuid() }),
+    run: async ({ call }, { shotId }) => {
+      const shot = await call<Shot>('GET', `/api/shots/${shotId}`);
+      const jobs = await call<ShotJobs>('GET', `/api/shots/${shotId}/jobs`);
+      const preview = await call<SegmentPreview>('GET', `/api/segments/${shot.segment.id}/preview`);
+      const names = await readNames(call, shot.work.id);
+      const speech = new Map(jobs.lines.map((line) => [line.lineId, line]));
+      return {
+        text:
+          preview.problems.length > 0
+            ? '还不能生成，见 problems。改镜头用 edit_shot，补角色和地点用 save_character、save_location，定稿用 approve_reference。'
+            : jobs.candidates.length > 0
+              ? '用 view_candidates 看候选的画面，再推荐给主人。要改内容用 edit_shot。'
+              : '可以生成了，先用 quote 报价。要改内容用 edit_shot。',
+        data: {
+          shotId,
+          number: shot.number,
+          workId: shot.work.id,
+          episodeId: shot.episode.id,
+          scene: shot.scene.label,
+          version: shot.version,
+          seconds: shot.durationMs / 1000,
+          size: shot.size,
+          cameraMove: shot.cameraMove,
+          ...Object.fromEntries(
+            Object.keys(SHOT_TEXT_LABELS).map((field) => [field, shot[field as 'action']]),
+          ),
+          cast: shot.cast.map((member) => ({
+            ...member,
+            name: names.get(member.characterId),
+            look: names.get(member.lookId),
+          })),
+          lines: shot.lines.map(({ id, characterId, text, tone, offscreen }) => {
+            const own = speech.get(id);
+            return {
+              lineId: id,
+              characterId,
+              speaker: names.get(characterId),
+              text,
+              tone,
+              offscreen,
+              speech: own?.pending
+                ? '正在生成'
+                : own?.take
+                  ? '有配音'
+                  : (own?.problem ?? '还没有配音'),
+              takes: numbered(own?.takes ?? [])
+                .slice(0, 4)
+                .map(([number, take]) => ({
+                  number,
+                  jobId: take.jobId,
+                  voice: take.voice,
+                  inUse: take.jobId === own?.currentId,
+                  expired: take.expired,
+                })),
+            };
+          }),
+          segment: {
+            segmentId: shot.segment.id,
+            version: shot.segment.version,
+            blocking: shot.segment.blocking,
+            shots: shot.segment.shots.map(({ number }) => number),
+          },
+          candidates: numbered(jobs.candidates)
+            .slice(0, 8)
+            .map(([number, candidate]) => ({
+              number,
+              jobId: candidate.jobId,
+              model: candidate.modelLabel,
+              simulated: candidate.simulated,
+              selected: candidate.jobId === jobs.selection?.jobId,
+              ...(candidate.expired
+                ? { expiredBecause: candidate.changes.slice(0, 4).map(({ what }) => cut(what, 80)) }
+                : {}),
+            })),
+          moreCandidates: Math.max(0, jobs.candidates.length - 8),
+          problems: preview.problems.map((problem) => cut(problem, 200)),
+          videoModel: preview.modelLabel,
+          prompt: preview.request && cut(preview.request.prompt, 1500),
+        },
+      };
+    },
+  }),
+
+  writeTool({
+    name: 'edit_shot',
+    title: '改一个镜头',
+    description: `改画面、出场的人、台词和站位，只填要改的，没有填的不变。动作写看得见的，用角色的称呼。改台词的字、加台词要主人说过，并填 owner_words；已经有配音的台词不能去掉，请主人在网页上删。景别：${choices(SHOT_SIZE_LABELS)}。运镜：${choices(CAMERA_MOVE_LABELS)}。`,
+    input: z.strictObject({
+      shotId: z.uuid(),
+      version: versionSchema.optional().describe('read_shot 读到的，改下面这些时必填'),
+      durationMs: fields.durationMs,
+      size: fields.size,
+      cameraMove: fields.cameraMove,
+      action: fields.action,
+      cameraPosition: fields.cameraPosition,
+      lens: fields.lens,
+      composition: fields.composition,
+      eyeline: fields.eyeline,
+      focus: fields.focus,
+      cast: fields.cast.describe('完整的一份'),
+      lines: z
+        .array(
+          z.strictObject({
+            lineId: z.uuid().optional().describe('新加的不填'),
+            characterId: z.uuid(),
+            text: z.string(),
+            tone: z.string().default(''),
+            offscreen: z.boolean().default(false),
+          }),
+        )
+        .optional()
+        .describe('完整的一份，按说话的先后'),
+      blocking: z
+        .strictObject({ version: versionSchema.describe('segment 里的 version'), text: z.string() })
+        .optional()
+        .describe('这一段开头谁在左、谁在右、朝向和间距'),
+    }),
+    destructive: true,
+    run: async ({ call, quote }, { shotId, version, blocking, lines, ...rest }) => {
+      const before = await call<Shot>('GET', `/api/shots/${shotId}`);
+      const newLines = lines?.map(({ lineId = crypto.randomUUID(), ...line }) => ({
+        id: lineId,
+        ...line,
+      }));
+      if (newLines) await requireLineRules(call, before, newLines, quote);
+      const content = { ...rest, lines: newLines };
+      const undo: UndoDraft[] = [];
+      const names = await readNames(call, before.work.id);
+      let changes: ReturnType<typeof describeChanges> = [];
+      if (Object.values(content).some((value) => value !== undefined)) {
+        const edited = await edit<Shot>(call, 'shots', shotId, version, content);
+        undo.push(edited.undo);
+        changes = describeChanges(
+          { ...SHOT_LABELS, cast: '出场', lines: '台词' },
+          toWords(edited.before, names),
+          toWords(edited.after, names),
+        );
+      }
+      if (blocking) {
+        const { segment } = before;
+        const saveId = crypto.randomUUID();
+        await call('PATCH', `/api/segments/${segment.id}`, {
+          version: blocking.version,
+          saveId,
+          blocking: blocking.text,
+        });
+        undo.push({
+          kind: 'edit',
+          what: 'segments',
+          id: segment.id,
+          saveId,
+          before: { blocking: segment.blocking },
+          beforeSaveId: segment.saveId,
+        });
+        changes.push(
+          ...describeChanges(
+            { blocking: '开场站位' },
+            { blocking: segment.blocking },
+            { blocking: blocking.text },
+          ),
+        );
+      }
+      if (undo.length === 0) throw new ApiError(400, 'invalid_input', '没有要修改的内容');
+      const after = await call<Shot>('GET', `/api/shots/${shotId}`);
+      return {
+        text: '改好了。原来的候选可能过期了，用 read_shot 看；要重新生成先用 quote 报价。',
+        data: { shotId, version: after.version, segmentVersion: after.segment.version },
+        activity: {
+          workId: after.work.id,
+          episodeId: after.episode.id,
+          summary: `改了镜头 ${after.number} 的${[...new Set(changes.map(({ label }) => label.replace('（毫秒）', '')))].join('、') || '内容'}`,
+          target: { page: 'shot', shotId },
+          changes,
+          undo,
+        },
+      };
+    },
+  }),
+
+  writeTool({
+    name: 'arrange_shots',
+    title: '加、挪、合、拆',
+    description: `一次可以做几件，按先后执行，一起成功或者一起不做。actions 里每一项是 {"do": …, 其余字段}：
+add_episode workId title；edit_episode episodeId version title；
+add_scene episodeId locationId time after；edit_scene episodeId sceneId version locationId time；move_scene episodeId sceneId after；
+add_shot sceneId after（新的是空的，再用 edit_shot 填）；move_shot shotId after（只能在同一场里挪）；
+merge shotIds（挨着的几个镜头合成一段，一起生成，更便宜、更连贯，但一处不满意要整段重做）；split shotId（把它所在的一段拆开）。
+after 是放在哪一个后面，null 是最前面，不写就加在最后。不能删除，要删请主人在网页上删。`,
+    input: z.strictObject({ actions: z.array(z.unknown()).min(1).max(20) }),
+    destructive: true,
+    run: async ({ call }, { actions }) => {
+      const parsed = actions.map((action, index): Action => {
+        const result = actionSchema.safeParse(action);
+        if (result.success) return result.data;
+        throw new ApiError(400, 'invalid_input', describeActionProblem(result.error, index));
+      });
+      const done: Done[] = [];
+      for (const action of parsed) done.push(await perform(call, action));
+      const [first] = done;
+      return {
+        text: `做好了。${done.flatMap(({ notes = [] }) => notes).join('；')}`,
+        data: { results: done.map(({ data }) => data) },
+        activity: {
+          workId: first?.workId ?? null,
+          episodeId: done.find((one) => one.episodeId)?.episodeId ?? null,
+          summary: [...new Set(done.map(({ summary }) => summary))].join('；'),
+          ...(first?.episodeId ? { target: { page: 'episode', episodeId: first.episodeId } } : {}),
+          undo: done.flatMap(({ undo }) => undo),
+        },
+      };
+    },
+  }),
+];
+
+const describeActionProblem = (error: z.ZodError, index: number) =>
+  `actions[${index}]：${error.issues.map(({ path, message }) => [path.join('.'), message].filter(Boolean).join(' ')).join('；')}`;
+
+/** 角色和造型的编号对应的名字。 */
+export async function readNames(call: Call, workId: string): Promise<Map<string, string>> {
+  const { characters, locations } = await call<WorkSettings>(
+    'GET',
+    `/api/works/${workId}/settings`,
+  );
+  return new Map([
+    ...characters.flatMap((character) => [
+      [character.id, character.name] as const,
+      ...character.looks.map((look) => [look.id, look.name] as const),
+    ]),
+    ...locations.map((location) => [location.id, location.name] as const),
+  ]);
+}
+
+/** 台词是主人的，字不能由 agent 自己改；录好的配音跟着台词走，删了接不回来。 */
+async function requireLineRules(
+  call: Call,
+  before: Shot,
+  lines: readonly { id: string; text: string }[],
+  quote: string,
+): Promise<void> {
+  const removed = before.lines.filter(({ id }) => lines.every((line) => line.id !== id));
+  if (removed.length > 0) {
+    const spoken = await readSpokenLines(call, before.id);
+    const recorded = removed.filter(({ id }) => spoken.includes(id));
+    if (recorded.length > 0) {
+      const which = recorded.map(({ text }) => `“${cut(text, 20)}”`).join('、');
+      throw new ApiError(
+        409,
+        'in_use',
+        `${which}已经有配音或者正在生成，删了就接不回来，请主人在网页上删`,
+      );
+    }
+  }
+  const rewritten = lines.some(
+    ({ id, text }) => before.lines.find((line) => line.id === id)?.text !== text,
+  );
+  if ((rewritten || removed.length > 0) && quote === '') {
+    const message = '改、加、去掉台词要主人说过才行。先问主人，再把他的原话填进 owner_words';
+    throw new ApiError(400, 'invalid_input', message);
+  }
+}
+
+const toWords = (shot: Shot, names: Map<string, string>): Record<string, unknown> => ({
+  ...shot,
+  size: shot.size && SHOT_SIZE_LABELS[shot.size],
+  cameraMove: shot.cameraMove && CAMERA_MOVE_LABELS[shot.cameraMove],
+  cast: shot.cast.map(
+    ({ characterId, lookId }) => `${names.get(characterId) ?? ''}·${names.get(lookId) ?? ''}`,
+  ),
+  lines: shot.lines
+    .map(({ characterId, tone, text, offscreen }) => {
+      const notes = [tone, offscreen && '画外音'].filter(Boolean).join('，');
+      return `${names.get(characterId) ?? ''}${notes && `（${notes}）`}：${text}`;
+    })
+    .join('\n'),
+});
+
+// ---- 加、挪、合、拆 ----
+
+interface Done {
+  workId: string;
+  episodeId: string | null;
+  summary: string;
+  data: object;
+  notes?: string[];
+  undo: UndoDraft[];
+}
+
+async function perform(call: Call, action: Action): Promise<Done> {
+  const requestId = crypto.randomUUID();
+  switch (action.do) {
+    case 'add_episode': {
+      const { workId, title } = action;
+      const episode = await call<Episode>('POST', `/api/works/${workId}/episodes`, {
+        requestId,
+        title,
+      });
+      return {
+        workId,
+        episodeId: episode.id,
+        summary: `加了第 ${episode.order} 集`,
+        data: { episodeId: episode.id },
+        undo: [{ kind: 'create', what: 'episodes', id: episode.id }],
+      };
+    }
+    case 'edit_episode': {
+      const { episodeId, version, title } = action;
+      const { after, undo } = await edit<Episode>(call, 'episodes', episodeId, version, { title });
+      return {
+        workId: after.work.id,
+        episodeId,
+        summary: `把第 ${after.order} 集的标题改成“${title}”`,
+        data: { episodeId, version: after.version },
+        undo: [undo],
+      };
+    }
+    case 'add_scene': {
+      const { episodeId, locationId, time, after } = action;
+      const episode = await call<Episode>('GET', `/api/episodes/${episodeId}`);
+      const scene = await call<Scene>('POST', `/api/episodes/${episodeId}/scenes`, {
+        requestId,
+        locationId,
+        time,
+      });
+      if (after !== undefined) await call('POST', `/api/scenes/${scene.id}/move`, { after });
+      return {
+        workId: episode.work.id,
+        episodeId,
+        summary: `在第 ${episode.order} 集加了一场“${scene.location.name}”`,
+        data: { sceneId: scene.id, version: scene.version },
+        undo: [{ kind: 'create', what: 'scenes', id: scene.id }],
+      };
+    }
+    case 'edit_scene': {
+      const { episodeId, sceneId, version, locationId, time } = action;
+      const { episode, scene: before } = await findSceneIn(call, episodeId, sceneId);
+      const saveId = crypto.randomUUID();
+      const changes = {
+        ...(locationId === undefined ? {} : { locationId }),
+        ...(time === undefined ? {} : { time }),
+      };
+      const scene = await call<Scene>('PATCH', `/api/scenes/${sceneId}`, {
+        version,
+        saveId,
+        ...changes,
+      });
+      const old = { locationId: before.locationId, time: before.time };
+      return {
+        workId: episode.work.id,
+        episodeId: episode.id,
+        summary: `改了场“${scene.location.name}”`,
+        data: { sceneId, version: scene.version },
+        undo: [
+          {
+            kind: 'edit',
+            what: 'scenes',
+            id: sceneId,
+            saveId,
+            before: Object.fromEntries(Object.entries(old).filter(([field]) => field in changes)),
+            beforeSaveId: before.saveId,
+          },
+        ],
+      };
+    }
+    case 'move_scene': {
+      const { episodeId, sceneId, after } = action;
+      const { episode } = await findSceneIn(call, episodeId, sceneId);
+      const back = previousOf(episode.scenes, sceneId);
+      await call('POST', `/api/scenes/${sceneId}/move`, { after });
+      return {
+        workId: episode.work.id,
+        episodeId: episode.id,
+        summary: '挪了一场的先后',
+        data: { sceneId, after },
+        undo: [{ kind: 'move', what: 'scenes', id: sceneId, after, back }],
+      };
+    }
+    case 'add_shot': {
+      const { sceneId, after } = action;
+      const shot = await call<Shot>('POST', `/api/scenes/${sceneId}/shots`, { requestId });
+      if (after !== undefined) await call('POST', `/api/shots/${shot.id}/move`, { after });
+      return {
+        workId: shot.work.id,
+        episodeId: shot.episode.id,
+        summary: `加了镜头 ${shot.number}`,
+        data: { shotId: shot.id, number: shot.number, version: shot.version },
+        undo: [{ kind: 'create', what: 'shots', id: shot.id }],
+      };
+    }
+    case 'move_shot': {
+      const { shotId, after } = action;
+      const shot = await call<Shot>('GET', `/api/shots/${shotId}`);
+      const { scene } = await findSceneIn(call, shot.episode.id, shot.scene.id);
+      const back = previousOf(scene.shots, shotId);
+      await call('POST', `/api/shots/${shotId}/move`, { after });
+      return {
+        workId: shot.work.id,
+        episodeId: shot.episode.id,
+        summary: `挪了镜头 ${shot.number} 的先后`,
+        data: { shotId, after },
+        undo: [{ kind: 'move', what: 'shots', id: shotId, after, back }],
+      };
+    }
+    case 'merge':
+    case 'split':
+      return regroup(call, action);
+  }
+}
+
+const previousOf = (list: readonly { id: string }[], id: string): string | null =>
+  list[list.findIndex((one) => one.id === id) - 1]?.id ?? null;
+
+/** 场没有单独读取的接口，从它所在的一集里找。 */
+async function findSceneIn(
+  call: Call,
+  episodeId: string,
+  sceneId: string,
+): Promise<{ episode: Episode; scene: Scene }> {
+  const episode = await call<Episode>('GET', `/api/episodes/${episodeId}`);
+  const scene = episode.scenes.find((one) => one.id === sceneId);
+  if (!scene) throw new ApiError(404, 'not_found', '这一集里没有这一场');
+  return { episode, scene };
+}
+
+async function regroup(
+  call: Call,
+  action: Extract<Action, { do: 'merge' | 'split' }>,
+): Promise<Done> {
+  const wanted = action.do === 'merge' ? action.shotIds : [action.shotId];
+  const shot = await call<Shot>('GET', `/api/shots/${wanted[0]}`);
+  const { episode, scene } = await findSceneIn(call, shot.episode.id, shot.scene.id);
+  if (wanted.some((id) => scene.shots.every((one) => one.id !== id))) {
+    throw new ApiError(400, 'invalid_input', '只能合并同一场里的镜头');
+  }
+  const segments = [
+    ...new Set(scene.shots.filter(({ id }) => wanted.includes(id)).map((one) => one.segmentId)),
+  ];
+  const before = segments.map((segment) =>
+    scene.shots.filter(({ segmentId }) => segmentId === segment).map(({ id }) => id),
+  );
+  const groups = action.do === 'merge' ? [before.flat()] : before.flat().map((id) => [id]);
+  const input = { segments, groups };
+  const preview = await call<RegroupPreview>('POST', '/api/segments/regroup/preview', input);
+  if (preview.problems.length > 0) {
+    const reasons = preview.problems.map(({ text }) => text).join('；');
+    throw new ApiError(409, 'not_ready', `不能这样分：${reasons}`);
+  }
+  const result = await call<Regrouped>('POST', '/api/segments/regroup', input);
+  const numbers = scene.shots
+    .filter(({ id }) => before.flat().includes(id))
+    .map((one) => one.number);
+  return {
+    workId: episode.work.id,
+    episodeId: episode.id,
+    summary:
+      action.do === 'merge'
+        ? `把镜头 ${numbers.join('、')} 合成一段`
+        : `把镜头 ${numbers.join('、')} 拆开`,
+    data: { segments: result.segments.map(({ shots }) => shots.map(({ number }) => number)) },
+    notes: [...preview.costs, ...preview.gains],
+    undo: [{ kind: 'regroup', segments: result.segments.map(({ id }) => id), groups: before }],
+  };
+}
