@@ -1,10 +1,13 @@
-import type { EpisodeProgress, WorkSummary } from '@green-fruit/shared';
-import { Clapperboard, type LucideIcon, UsersRound } from 'lucide-react';
+import type { EpisodeProgress, ScriptStep, WorkSummary } from '@green-fruit/shared';
+import { Clapperboard, FileText, type LucideIcon, UsersRound } from 'lucide-react';
+import { scriptPath } from '../script/links.ts';
 
 export interface StepContext {
   workId: string;
   episodeId: string | null;
   summary: WorkSummary | null;
+  /** 这一集的剧本。手工建的集没有，为 null。 */
+  script: ScriptStep | null;
   progress: EpisodeProgress | null;
 }
 
@@ -18,15 +21,37 @@ interface Step {
   /** 哪些页面属于这一步。 */
   owns: RegExp;
   mark: (context: StepContext) => StepMark | null;
+  /** 前面还没做完、不能进去的原因。能进去时为 null。 */
+  locked?: (context: StepContext) => string | null;
 }
+
+/** 剧本还没确认时，后面的步骤都没有内容可做。手工建的集没有剧本，不受影响。 */
+const needsConfirm = ({ script }: StepContext): string | null =>
+  script && script.state !== 'confirmed' ? '先在“剧本”里确认场和镜头' : null;
+
+const SCRIPT_MARKS: Record<ScriptStep['state'], StepMark | null> = {
+  new: { kind: 'todo', text: '还没有拆' },
+  splitting: { kind: 'todo', text: '正在拆' },
+  failed: { kind: 'todo', text: '没有拆成' },
+  draft: { kind: 'todo', text: '还没确认' },
+  confirmed: { kind: 'done', text: '已经确认' },
+};
 
 /** 一集的步骤，按先后。只列做好了的；新的一步做好后，在这里加一项，顶栏就会显示。 */
 export const STEPS: readonly Step[] = [
+  {
+    label: '剧本',
+    icon: FileText,
+    to: ({ workId, script }) => scriptPath(workId, script?.id),
+    owns: /^\/works\/[^/]+\/script(\/|$)/,
+    mark: ({ script }) => script && SCRIPT_MARKS[script.state],
+  },
   {
     label: '设定',
     icon: UsersRound,
     to: ({ workId }) => `/works/${workId}/settings`,
     owns: /^\/(works\/[^/]+\/(settings|characters|locations)|characters|looks|locations)(\/|$)/,
+    locked: needsConfirm,
     mark: ({ summary }) => {
       if (!summary || summary.references.total === 0) return null;
       const { approved, total } = summary.references;
@@ -41,6 +66,7 @@ export const STEPS: readonly Step[] = [
     to: ({ workId, episodeId }) =>
       episodeId ? `/episodes/${episodeId}` : `/works/${workId}/episodes`,
     owns: /^\/(episodes|shots)(\/|$)/,
+    locked: needsConfirm,
     mark: ({ progress }) => {
       if (!progress || progress.shots.length === 0) return null;
       const selected = progress.shots.filter(({ stage }) => stage === 'selected').length;

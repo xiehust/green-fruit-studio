@@ -210,6 +210,13 @@ a.crumb:hover {
   text-decoration: none;
 }
 
+.step.locked {
+  color: var(--text-3);
+  background: none;
+  border: 0;
+  cursor: not-allowed;
+}
+
 .step.active {
   color: var(--text);
   background: var(--bg-control);

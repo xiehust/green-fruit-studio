@@ -48,6 +48,7 @@ export function Workspace({
   inspectorLabel,
   footer,
   inert = false,
+  className,
   children,
 }: {
   title: string;
@@ -57,11 +58,13 @@ export function Workspace({
   footer?: ReactNode;
   /** 正在提交，整页不接受操作。 */
   inert?: boolean;
+  /** 栏宽不同的页面。 */
+  className?: string;
   children: ReactNode;
 }) {
   useTitle(title);
   return (
-    <div className="workspace" inert={inert}>
+    <div className={classes('workspace', className)} inert={inert}>
       {side}
       <div className="workspace-main">{children}</div>
       <section className="inspector" aria-label={inspectorLabel}>

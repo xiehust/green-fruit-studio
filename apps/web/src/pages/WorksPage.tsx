@@ -4,30 +4,38 @@ import {
   STYLE_TYPE_LABELS,
   type WorkListItem,
 } from '@green-fruit/shared';
-import { Film, Plus } from 'lucide-react';
+import { Film, Plus, Upload } from 'lucide-react';
+import { useState } from 'react';
 import { Link } from 'react-router';
 import { formatBudget } from '../budget.ts';
 import { LoadedView } from '../LoadedView.tsx';
+import { ImportDialog } from '../script/ImportDialog.tsx';
 import { Page } from '../shell/Page.tsx';
-import { ButtonLink } from '../ui/Button.tsx';
+import { Button, ButtonLink } from '../ui/Button.tsx';
 import { EmptyState } from '../ui/EmptyState.tsx';
 import { useLoad } from '../useLoad.ts';
 
 export function WorksPage() {
   const { state, reload } = useLoad<WorkListItem[]>('/api/works');
+  const [importing, setImporting] = useState(false);
   return (
     <Page
       title="作品"
       actions={
-        <ButtonLink to="/works/new" variant="primary" icon={Plus}>
-          新建作品
-        </ButtonLink>
+        <>
+          <ButtonLink to="/works/new" icon={Plus}>
+            新建作品
+          </ButtonLink>
+          <Button variant="primary" icon={Upload} onClick={() => setImporting(true)}>
+            导入剧本
+          </Button>
+        </>
       }
     >
       <LoadedView state={state} reload={reload}>
         {(works) =>
           works.length === 0 ? (
-            <EmptyState icon={Film}>还没有作品，先新建一部。</EmptyState>
+            <EmptyState icon={Film}>还没有作品。导入写好的剧本，或者先新建一部。</EmptyState>
           ) : (
             <ul className="works">
               {works.map((work) => (
@@ -37,6 +45,13 @@ export function WorksPage() {
           )
         }
       </LoadedView>
+      <ImportDialog
+        open={importing}
+        onClose={() => {
+          setImporting(false);
+          reload();
+        }}
+      />
     </Page>
   );
 }

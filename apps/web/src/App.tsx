@@ -16,6 +16,7 @@ import { ShotPage } from './pages/ShotPage.tsx';
 import { SignInPage } from './pages/SignInPage.tsx';
 import { WorkJobsPage } from './pages/WorkJobsPage.tsx';
 import { WorksPage } from './pages/WorksPage.tsx';
+import { ScriptPage } from './script/ScriptPage.tsx';
 import { SessionContext } from './session.tsx';
 import { Page } from './shell/Page.tsx';
 import { PlaceProvider, usePlace } from './shell/place.tsx';
@@ -27,6 +28,7 @@ import { LeaveGuard, useConfirmLeave } from './unsaved.tsx';
 import { useLoad } from './useLoad.ts';
 import './shell/shell.css';
 import './pages.css';
+import './script/script.css';
 
 export function App() {
   return (
@@ -94,6 +96,7 @@ function Frame({ user, onSignOut }: { user: CurrentUser; onSignOut: () => void }
             <Route path="/works" element={<WorksPage />} />
             <Route path="/works/new" element={<NewWorkPage />} />
             <Route path="/works/:id" element={<EditWorkPage />} />
+            <Route path="/works/:id/script" element={<ScriptPage />} />
             <Route path="/works/:id/settings" element={<SettingsPage />} />
             <Route path="/works/:id/episodes" element={<EpisodesPage />} />
             <Route path="/works/:id/jobs" element={<WorkJobsPage />} />
