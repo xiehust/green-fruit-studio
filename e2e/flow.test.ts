@@ -4,6 +4,7 @@ import {
   choose,
   createItem,
   openStep,
+  openTab,
   save,
   signIn,
   uploadImage,
@@ -60,7 +61,9 @@ const STORIES: Story[] = [
 ];
 
 const SLOW = { timeout: 40_000 };
-const region = (page: Page, name: string) => page.getByRole('region', { name, exact: true });
+/** 没打开的标签里的也找得到。 */
+const region = (page: Page, name: string) =>
+  page.getByRole('region', { name, exact: true, includeHidden: true });
 const back = (page: Page, name: string) =>
   page.getByRole('link', { name: `← ${name}`, exact: true }).click();
 
@@ -70,6 +73,7 @@ async function approve(page: Page) {
 }
 /** 生成一个候选，等它出现。 */
 async function generate(page: Page, count: number) {
+  await openTab(page, '生成');
   await region(page, '生成视频')
     .getByRole('button', { name: /^生成视频，预计 .*（模拟，没有花钱）$/ })
     .click();
@@ -187,6 +191,7 @@ for (const story of STORIES) {
 
     // 改镜头 1 的一句台词，只有它过期。
     await page.getByRole('link', { name: '镜头 1' }).click();
+    await openTab(page, '画面和台词');
     await page.getByLabel('台词原文').first().fill(story.changed);
     await page.getByRole('button', { name: '保存' }).first().click();
     const selected = candidate(page, 2);

@@ -679,12 +679,17 @@ body:has(.modal) .layer {
   cursor: pointer;
 }
 
+.tab:focus-visible {
+  outline-offset: -3px;
+}
+
 .tab:hover {
   color: var(--text);
   text-decoration: none;
 }
 
-.tab.active {
+.tab.active,
+.tab[data-active] {
   color: var(--text);
   border-bottom-color: var(--accent);
 }
