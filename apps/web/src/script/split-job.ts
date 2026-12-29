@@ -1,6 +1,12 @@
 import type { Job, ScriptEpisodeSummary, TextModelQuote } from '@green-fruit/shared';
 import { formatYuan, SIMULATED_NOTE } from '../money.ts';
 
+/** 提交时写明看到的是哪一次拆分：别处又拆过的话，服务器不会再拆一次。 */
+export const seenEpisode = ({ id, job }: Pick<ScriptEpisodeSummary, 'id' | 'job'>) => ({
+  id,
+  lastJobId: job?.id ?? null,
+});
+
 /** 开始拆之前写明要花多少，以及最多可能要多少。没有填单价时金额是 null。 */
 export function describeEstimate(
   model: TextModelQuote,

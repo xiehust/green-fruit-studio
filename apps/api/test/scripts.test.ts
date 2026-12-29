@@ -226,12 +226,57 @@ test('没有预算上限也能拆，每集一个任务；重复提交只执行�
   expect(jobs).toHaveLength(3);
 });
 
+test('在别处又拆过一次的不提交：没有刷新的页面，和晚到的那一份', async () => {
+  const work = await me.newWork();
+  const { episodes } = await me.paste(work.id, SCRIPTS.多集 ?? '');
+  const [one = '', two = ''] = episodes.map((episode) => episode.id);
+  const send = async (body: object) => {
+    const response = await me.send('POST', `/api/works/${work.id}/breakdowns`, { body });
+    return [response.statusCode, response.json().error];
+  };
+  const count = async () => (await me.readEpisode(one)).jobs.length;
+  const refused = [409, 'quote_changed'];
+
+  // 两个窗口都还没有拆过，同时点：只拆一次。
+  const [first, second] = await Promise.all([
+    me.draftSubmission(work.id, [one]),
+    me.draftSubmission(work.id, [one]),
+  ]);
+  const both = await Promise.all([send(first), send(second)]);
+  expect(both.map(([code]) => code).sort()).toEqual([201, 409]);
+  await runBreakdowns(studio);
+  // 拆完之后，没有刷新的窗口再点，或者那一份晚到，都不会再拆；和别的集一起提交也一样。
+  const late = await me.draftSubmission(work.id, [one]);
+  const stale = { ...first, requestId: crypto.randomUUID() };
+  expect(await send(stale)).toEqual(refused);
+  const together = await me.draftSubmission(work.id, [one, two]);
+  const [, other] = together.scriptEpisodes;
+  expect(await send({ ...together, scriptEpisodes: [...first.scriptEpisodes, other] })).toEqual(
+    refused,
+  );
+  expect((await me.readEpisode(two)).jobs).toEqual([]);
+  expect(await count()).toBe(1);
+
+  // 看过最新的，正常重新拆；没有拆成的也算一次，再试不受影响。
+  await me.submit(work.id, [one]);
+  await studio.db
+    .updateTable('jobs')
+    .set({ status: 'failed', cost_state: 'released', cost_cents: 0, problem: '测试' })
+    .where('script_episode_id', '=', one)
+    .where('status', '=', 'queued')
+    .execute();
+  expect(await send(late)).toEqual(refused);
+  await me.submit(work.id, [one]);
+  await runBreakdowns(studio);
+  expect(await count()).toBe(3);
+});
+
 test('模型变了、集不属于这部作品时，不提交', async () => {
   const [one, other] = [await me.newWork(), await me.newWork()];
   const { episodes } = await me.paste(one.id, '雨。');
   const ids = episodes.map((episode) => episode.id);
   const changed = await me.send('POST', `/api/works/${one.id}/breakdowns`, {
-    body: { requestId: crypto.randomUUID(), fingerprint: '0'.repeat(64), scriptEpisodeIds: ids },
+    body: { ...(await me.draftSubmission(one.id, ids)), fingerprint: '0'.repeat(64) },
   });
   expect([changed.statusCode, changed.json().error]).toEqual([409, 'quote_changed']);
   expect((await me.trySubmit(other.id, ids)).statusCode).toBe(404);

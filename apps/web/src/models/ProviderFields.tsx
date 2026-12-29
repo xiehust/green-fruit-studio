@@ -80,7 +80,7 @@ export function ProviderFields({
       <TextField
         label="名称"
         value={form.name}
-        placeholder={guide.name}
+        placeholder={`例如 ${guide.name}`}
         maxLength={50}
         autoComplete="off"
         required

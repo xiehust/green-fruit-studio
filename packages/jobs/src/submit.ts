@@ -10,7 +10,7 @@ import { spentCents, type VideoMode } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
 import { readSpending } from './budget.ts';
 import { recordEvent } from './events.ts';
-import { readPendingVideos } from './pending.ts';
+import { readLastBreakdowns, readPendingVideos } from './pending.ts';
 import { attachResult, type ResultFile } from './transitions.ts';
 
 interface JobBase {
@@ -33,13 +33,15 @@ export interface NewShotJob extends JobBase {
 export interface NewBreakdownJob extends JobBase {
   kind: 'breakdown';
   scriptEpisodeId: string;
+  /** 提交的人看到的这一集最近一次拆分，没有拆过为 null。锁住作品之后再核对，见 submitJobs。 */
+  lastJobId: string | null;
   /** text_models 的编号。模拟的为 null。 */
   textModelId: string | null;
   input: BreakdownInput;
 }
 export type NewJob = NewShotJob | NewBreakdownJob;
 
-/** 因为预算不能提交。message 可以直接显示。 */
+/** 因为预算，或者刚刚又提交过，不能提交。message 可以直接显示。 */
 export class SubmissionError extends Error {
   readonly code: 'no_budget' | 'over_budget' | 'quote_changed';
   constructor(code: SubmissionError['code'], message: string) {
@@ -99,6 +101,18 @@ export async function submitJobs(
       const { seen } = await readPendingVideos(trx, pending.segmentId);
       if (seen.join() !== pending.seen.join()) {
         throw new SubmissionError('quote_changed', '这一段刚刚又提交过一个任务');
+      }
+    }
+    const breakdowns = jobs.filter((job) => job.kind === 'breakdown');
+    if (breakdowns.length > 0) {
+      const last = await readLastBreakdowns(
+        trx,
+        breakdowns.map((job) => job.scriptEpisodeId),
+      );
+      if (breakdowns.some((job) => job.lastJobId !== (last.get(job.scriptEpisodeId) ?? null))) {
+        const which = breakdowns.length > 1 ? '有一集' : '这一集';
+        const message = `${which}刚刚在别处又拆过一次，没有提交。请看过最新的再决定`;
+        throw new SubmissionError('quote_changed', message);
       }
     }
     // 拆剧本只花一毛钱左右，没有预算上限也能提交，否则刚导入就卡住。设了上限就照样检查。

@@ -16,7 +16,7 @@ async function addSandAi(page: Page) {
   );
   await expect(page.getByText('会真的花钱', { exact: false }).first()).toBeVisible();
   await expect(page.getByLabel('接口地址')).toHaveCount(0);
-  await page.getByLabel('名称').fill('Sand.ai');
+  await expect(page.getByLabel('名称')).toHaveValue('Sand.ai');
   await page.getByLabel('密钥').fill('sk-sand-wrong-0bad');
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toContainText('Sand.ai');

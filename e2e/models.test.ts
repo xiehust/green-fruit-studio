@@ -538,6 +538,27 @@ test('只是地址的写法不同，不用重填密钥；接口类型切走再�
   await expect(page.getByText('会删除已经保存的密钥')).toBeHidden();
 });
 
+test('新建时名称先填好，能改；没填好时写明差什么，并停在那一格', async ({ page }) => {
+  await signIn(page);
+  await openNew(page, 'Sand.ai（MAGI-2 视频）');
+  const name = page.getByLabel('名称');
+  const submit = page.getByRole('button', { name: '保存', exact: true });
+  await expect(name).toHaveValue('Sand.ai');
+  await submit.click();
+  await expect(page.getByText('还没有填：密钥', { exact: true })).toBeInViewport();
+  await expect(keyInput(page)).toBeFocused();
+  await name.fill(' ');
+  await submit.click();
+  await expect(page.getByText('还没有填：名称、密钥', { exact: true })).toBeInViewport();
+  await expect(name).toBeFocused();
+  await name.fill('Sand.ai');
+
+  await openNew(page, 'OpenAI 兼容');
+  await expect(name).toHaveValue(/^OpenAI 兼容/);
+  await submit.or(page.getByRole('button', { name: /^保存，/ })).click();
+  await expect(page.getByText('还没有填：接口地址、密钥', { exact: true })).toBeInViewport();
+});
+
 test('新建时，写法特别的地址也能一次建好', async ({ page }) => {
   await signIn(page);
   await openNew(page, 'OpenAI 兼容');

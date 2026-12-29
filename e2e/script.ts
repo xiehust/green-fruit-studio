@@ -63,7 +63,7 @@ export async function openScript(
   await send(`/api/works/${work.id}/breakdowns`, {
     requestId: id(),
     fingerprint: model.fingerprint,
-    scriptEpisodeIds: episodes.map((episode) => episode.id),
+    scriptEpisodes: episodes.map(({ id: one }) => ({ id: one, lastJobId: null })),
   });
   await expect
     .poll(async () => {

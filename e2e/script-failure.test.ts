@@ -186,6 +186,73 @@ test('首页收起拆分稿之后，重新拆没有成功、又改了它，都�
   await putAway();
 });
 
+test('两个窗口开着同一集：在一个里拆完，另一个没有刷新也不会再花一次', async ({
+  page,
+  context,
+}) => {
+  test.slow();
+  await chooseModel(page, true);
+  const dialog = await importSample(page, '两个窗口');
+  await dialog.getByRole('button', { name: '先看原文' }).click();
+  const start = page.getByRole('button', { name: '开始拆' });
+  await expect(start).toBeEnabled();
+  const other = await context.newPage();
+  await other.goto(page.url());
+  const otherStart = other.getByRole('button', { name: '开始拆' });
+  await expect(otherStart).toBeEnabled();
+
+  provider.respondWith({ text: await goodAnswer() });
+  const sent = provider.requests.length;
+  await start.click();
+  await expect(heading(page)).toBeVisible(SLOW);
+  expect(provider.requests.length).toBe(sent + 1);
+  const refused = other.waitForResponse('**/api/works/*/breakdowns');
+  await otherStart.click();
+  expect((await refused).status()).toBe(409);
+  // 没有再拆，直接换成拆好的那一份。
+  await expect(heading(other)).toBeVisible();
+
+  // 重新拆也一样：先说明，看过最新的再点才会拆。
+  await page.getByRole('button', { name: '重新拆' }).click();
+  await answer(page, '重新拆这一集？', '重新拆');
+  await expect(page.getByText('有更新的一份拆分稿')).toBeVisible(SLOW);
+  expect(provider.requests.length).toBe(sent + 2);
+  await other.getByRole('button', { name: '重新拆' }).click();
+  await answer(other, '重新拆这一集？', '重新拆');
+  await expect(other.getByText('这一集刚刚在别处又拆过一次，没有提交')).toBeInViewport();
+  await expect(other.getByText('有更新的一份拆分稿')).toBeVisible();
+  expect(provider.requests.length).toBe(sent + 2);
+  await other.getByRole('button', { name: '重新拆' }).click();
+  await answer(other, '重新拆这一集？', '重新拆');
+  await expect(other.getByRole('button', { name: /，共 3 份$/ })).toBeVisible(SLOW);
+  expect(provider.requests.length).toBe(sent + 3);
+});
+
+test('导入的对话框还开着时，在别处拆完了：不会再花一次，写明在别处拆过', async ({
+  page,
+  context,
+}) => {
+  test.slow();
+  await chooseModel(page, true);
+  const dialog = await importSample(page, '对话框还开着');
+  const start = dialog.getByRole('button', { name: '开始拆' });
+  await expect(start).toBeEnabled();
+  provider.respondWith({ text: await goodAnswer() });
+  const sent = provider.requests.length;
+  const other = await context.newPage();
+  await other.goto('/works');
+  await other.getByRole('link', { name: '对话框还开着', exact: true }).click();
+  await other.getByRole('button', { name: '开始拆' }).click();
+  await expect(heading(other)).toBeVisible(SLOW);
+
+  await start.click();
+  await expect(dialog).toContainText('这一集刚刚在别处又拆过一次，没有提交');
+  await expect(dialog.getByRole('listitem').first()).toContainText('在别处拆过');
+  expect(provider.requests.length).toBe(sent + 1);
+  await dialog.getByRole('button', { name: '先看原文' }).click();
+  await expect(heading(page)).toBeVisible();
+});
+
 test('没有填单价时写明只记用量', async ({ page }) => {
   await chooseModel(page, false);
   provider.respondWith({ text: await goodAnswer() });

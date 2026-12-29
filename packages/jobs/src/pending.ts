@@ -30,3 +30,21 @@ export async function readPendingVideos(db: Kysely<Database>, segmentId: string)
     seen: [...waiting, ...paid, ...rows.slice(-1)].map(({ id }) => id),
   };
 }
+
+/** 每一集最近一次拆分，不管拆成没有。没有拆过的不在里面。先后和 readJobs 一样。 */
+export async function readLastBreakdowns(
+  db: Kysely<Database>,
+  scriptEpisodeIds: readonly string[],
+): Promise<Map<string | null, string>> {
+  const rows = await db
+    .selectFrom('jobs')
+    .distinctOn('script_episode_id')
+    .select(['id', 'script_episode_id'])
+    .where('kind', '=', 'breakdown')
+    .where('script_episode_id', 'in', scriptEpisodeIds)
+    .orderBy('script_episode_id')
+    .orderBy('created_at', 'desc')
+    .orderBy('id', 'desc')
+    .execute();
+  return new Map(rows.map((row) => [row.script_episode_id, row.id]));
+}
