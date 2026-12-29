@@ -6,9 +6,9 @@ import { FirstImport, ImportZone } from '../home/ImportZone.tsx';
 import { ActiveJobs, MonthSpending, Todos } from '../home/SidePanels.tsx';
 import { WorkList } from '../home/WorkList.tsx';
 import { LoadedView } from '../LoadedView.tsx';
-import { Problem } from '../Problems.tsx';
 import { RefreshProblem } from '../RefreshProblem.tsx';
 import { ImportDialog } from '../script/ImportDialog.tsx';
+import { LateImportProblem } from '../script/LateImportProblem.tsx';
 import { Page } from '../shell/Page.tsx';
 import { Button, ButtonLink } from '../ui/Button.tsx';
 import { useFileDrop } from '../useFileDrop.ts';
@@ -44,16 +44,10 @@ export function HomePage() {
   const [importing, setImporting] = useState<Importing | null>(null);
   /** 关掉导入的对话框，或者关掉之后才导入好，都加 1：可能多了一部作品或一份剧本，要重新读。 */
   const [changes, setChanges] = useState(0);
-  /** 关掉对话框之后才知道没有导入成。 */
-  const [importProblem, setImportProblem] = useState('');
   const onChanged = useCallback(() => setChanges((count) => count + 1), []);
-  const start = (next: Importing) => {
-    setImportProblem('');
-    setImporting(next);
-  };
   // 对话框开着时由它自己收，不然会忘了是要导入到哪部作品。
   const isDragging = useFileDrop((file) => {
-    if (!importing) start({ file });
+    if (!importing) setImporting({ file });
   });
   const isOver = isDragging && !importing;
   return (
@@ -66,17 +60,23 @@ export function HomePage() {
             <ButtonLink to="/works/new" icon={FilePlus2}>
               新建空白作品
             </ButtonLink>
-            <Button variant="primary" icon={Upload} onClick={() => start({})}>
+            <Button variant="primary" icon={Upload} onClick={() => setImporting({})}>
               导入剧本
             </Button>
           </>
         )
       }
     >
-      <Problem text={importProblem} />
+      <LateImportProblem />
       <LoadedView state={state} reload={reload}>
         {(loaded) => (
-          <Content loaded={loaded} url={url} isOver={isOver} changes={changes} onImport={start} />
+          <Content
+            loaded={loaded}
+            url={url}
+            isOver={isOver}
+            changes={changes}
+            onImport={setImporting}
+          />
         )}
       </LoadedView>
       <ImportDialog
@@ -85,10 +85,7 @@ export function HomePage() {
           setImporting(null);
           onChanged();
         }}
-        onImported={(problem) => {
-          setImportProblem(problem);
-          onChanged();
-        }}
+        onImported={onChanged}
         file={importing?.file ?? null}
         {...(importing?.workId ? { workId: importing.workId } : {})}
       />

@@ -11,7 +11,6 @@ import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router';
 import { LoadedView } from '../LoadedView.tsx';
 import { scriptPath } from '../links.ts';
-import { Problem } from '../Problems.tsx';
 import { RefreshProblem } from '../RefreshProblem.tsx';
 import { Page } from '../shell/Page.tsx';
 import { useEnterScript } from '../shell/place.tsx';
@@ -23,6 +22,7 @@ import { useLoad } from '../useLoad.ts';
 import { usePolling } from '../usePolling.ts';
 import { BreakdownView } from './BreakdownView.tsx';
 import { ImportDialog } from './ImportDialog.tsx';
+import { LateImportProblem } from './LateImportProblem.tsx';
 import { ScriptWorkspace } from './ScriptWorkspace.tsx';
 import { SourcePane } from './SourcePane.tsx';
 import { isSplitting, SplitState } from './SplitState.tsx';
@@ -53,12 +53,6 @@ function Scripts({ loaded, url }: { loaded: WorkScripts; url: string }) {
   const { latest, refresh, problem } = useLatest(loaded, url);
   const [params] = useSearchParams();
   const [importing, setImporting] = useState<'file' | 'paste' | null>(null);
-  /** 关掉对话框之后才知道没有导入成。 */
-  const [importProblem, setImportProblem] = useState('');
-  const startImport = (way: 'file' | 'paste') => {
-    setImportProblem('');
-    setImporting(way);
-  };
   const { work, scripts } = latest;
   const episodes = scripts.flatMap((script) => script.episodes);
   const wanted = params.get('episode');
@@ -75,10 +69,7 @@ function Scripts({ loaded, url }: { loaded: WorkScripts; url: string }) {
         setImporting(null);
         void refresh();
       }}
-      onImported={(problem) => {
-        setImportProblem(problem);
-        void refresh();
-      }}
+      onImported={() => void refresh()}
     />
   );
   if (!episodeId) {
@@ -87,14 +78,14 @@ function Scripts({ loaded, url }: { loaded: WorkScripts; url: string }) {
         <EmptyState
           icon={ScrollText}
           action={
-            <Button variant="primary" icon={Upload} onClick={() => startImport('file')}>
+            <Button variant="primary" icon={Upload} onClick={() => setImporting('file')}>
               导入剧本
             </Button>
           }
         >
           还没有剧本。导入一份写好的，自动拆成场和镜头；也可以不用剧本，直接在“分镜”里一集集建。
         </EmptyState>
-        <Problem text={importProblem} />
+        <LateImportProblem />
         {dialog}
       </Page>
     );
@@ -106,9 +97,8 @@ function Scripts({ loaded, url }: { loaded: WorkScripts; url: string }) {
         id={episodeId}
         scripts={latest}
         listProblem={problem}
-        importProblem={importProblem}
         onListChanged={refresh}
-        onImport={startImport}
+        onImport={setImporting}
       />
       {dialog}
     </>
@@ -118,7 +108,6 @@ function Scripts({ loaded, url }: { loaded: WorkScripts; url: string }) {
 interface EpisodeProps {
   scripts: WorkScripts;
   listProblem: string;
-  importProblem: string;
   onListChanged: () => Promise<void>;
   onImport: (way: 'file' | 'paste') => void;
 }
@@ -138,7 +127,6 @@ function EpisodeView({
   url,
   scripts,
   listProblem,
-  importProblem,
   onListChanged,
   onImport,
 }: EpisodeProps & { loaded: ScriptEpisode; url: string }) {
@@ -168,7 +156,7 @@ function EpisodeView({
   );
   const trouble = (
     <>
-      <Problem text={importProblem} />
+      <LateImportProblem />
       <RefreshProblem problem={problem || listProblem} refresh={refresh} />
     </>
   );

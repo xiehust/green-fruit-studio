@@ -28,7 +28,7 @@ import { scriptPath } from '../links.ts';
 import { Problem } from '../Problems.tsx';
 import { Button } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
-import { useConfirm } from '../ui/Dialog.tsx';
+import { useCancelConfirm, useConfirm } from '../ui/Dialog.tsx';
 import { Segmented, TextArea, TextField } from '../ui/Field.tsx';
 import { Modal } from '../ui/Modal.tsx';
 import { Notice } from '../ui/Notice.tsx';
@@ -36,6 +36,7 @@ import { ProgressBar } from '../ui/Progress.tsx';
 import { notify } from '../ui/Toast.tsx';
 import { useUnsaved } from '../unsaved.tsx';
 import { useFileDrop } from '../useFileDrop.ts';
+import { clearLateImport, reportLateImport } from './LateImportProblem.tsx';
 import { ModelNotice, SplitCost } from './ModelNotice.tsx';
 
 const ACCEPT = '.docx,.txt,.md,.markdown';
@@ -55,8 +56,8 @@ export function ImportDialog({
 }: {
   open: boolean;
   onClose: () => void;
-  /** 正在导入时关掉了，之后才有结果：页面要重新读取；problem 不为空时要显示出来。 */
-  onImported: (problem: string) => void;
+  /** 正在导入时关掉了，之后才有结果，页面要重新读取。没有导入成的由 LateImportProblem 显示。 */
+  onImported: () => void;
   /** 有值时导入到这部作品；没有时先新建作品。 */
   workId?: string;
   /** 从首页拖进来的文件。 */
@@ -69,8 +70,22 @@ export function ImportDialog({
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   useUnsaved(open && dirty);
+  useEffect(() => {
+    if (open) clearLateImport();
+  }, [open]);
+  const cancelQuestion = useCancelConfirm();
+  const isAskingWhileBusy = useRef(false);
+  // 还没回答就有结果了：收起问题，把结果给人看，粘贴的字也还在。
+  useEffect(() => {
+    if (!busy && isAskingWhileBusy.current) cancelQuestion();
+  }, [busy, cancelQuestion]);
   async function close() {
-    if (dirty && !(await ask(busy ? CLOSE_WHILE_BUSY : DISCARD))) return;
+    if (dirty) {
+      isAskingWhileBusy.current = busy;
+      const confirmed = await ask(busy ? CLOSE_WHILE_BUSY : DISCARD);
+      isAskingWhileBusy.current = false;
+      if (!confirmed) return;
+    }
     setDirty(false);
     onClose();
   }
@@ -117,7 +132,7 @@ interface ChooseProps {
   onDirty: (dirty: boolean) => void;
   onBusy: (busy: boolean) => void;
   /** 对话框已经关掉，之后才有结果。 */
-  onImportedLater: (problem: string) => void;
+  onImportedLater: () => void;
 }
 
 function ImportFlow({
@@ -253,17 +268,19 @@ function Choose({
       const script = await send(target, chosen, requests.current.script);
       if (isClosed.current) {
         notify('剧本导入好了，可以开始拆');
-        return onImportedLater('');
+        return onImportedLater();
       }
       onImported(target, script);
     } catch (error) {
       if (!(error instanceof ApiFailure)) throw error;
       const prefix = target && !workId ? '作品已经建好，剧本还没有导入：' : '';
       if (isClosed.current) {
+        const what = chosen.kind === 'file' ? `“${chosen.file.name}”` : '刚才的剧本';
         const result = error.uncertain
-          ? '不确定刚才的剧本有没有导入，请看看作品里有没有'
-          : '刚才的剧本没有导入';
-        return onImportedLater(`${result}：${error.message}`);
+          ? `不确定${what}有没有导入，请看看作品里有没有`
+          : `${what}没有导入`;
+        reportLateImport(`${result}：${error.message}`);
+        return onImportedLater();
       }
       setProblem(
         error.uncertain

@@ -152,7 +152,10 @@ function apply(source: ScriptSource, content: BreakdownContent, operation: Break
       setLeftover(
         shot,
         left.filter(
-          (one) => !shot.paragraphs.includes(one) || spokenInAction(source, shot, one).length > 0,
+          (one) =>
+            !shot.paragraphs.includes(one) ||
+            spokenInAction(source, shot, one).length > 0 ||
+            unsureLabels(source, content, shot, one).length > 0,
         ),
       );
       return;
@@ -227,7 +230,8 @@ function apply(source: ScriptSource, content: BreakdownContent, operation: Break
       const isNarrated = after.some((one) => one !== '' && shot.action.includes(one));
       const words = text.slice(span.start, span.end);
       const isLeft = spokenInAction(source, shot, paragraph).includes(words);
-      if (isLeft && !(isNarrated && after.some((one) => one.includes(words)))) {
+      const isUnsure = unsureLabels(source, content, shot, paragraph).length > 0;
+      if (isUnsure || (isLeft && !(isNarrated && after.some((one) => one.includes(words))))) {
         setLeftover(shot, [...(shot.leftover ?? []), paragraph]);
       }
       return;
@@ -251,7 +255,11 @@ function apply(source: ScriptSource, content: BreakdownContent, operation: Break
     }
     case 'remove_line': {
       const { shot, line } = findLine(content, operation.lineId);
+      const before = writtenOf(source, content, line.paragraph);
       shot.lines.splice(shot.lines.indexOf(line), 1);
+      // 标成台词时从动作里去掉的字，现在又是叙述了，放回原来的地方。
+      const after = writtenOf(source, content, line.paragraph);
+      before.some((one, index) => replaceCopied(content, shot, one, after[index] ?? ''));
       return;
     }
 
@@ -555,15 +563,40 @@ function describeSpeech(
   return { characterId: character?.id ?? null, tone, offscreen };
 }
 
-/** 冒号前面除了称呼，还写着动作。不知道是谁说的时，分不出来，不是现成的称呼就当作动作留下。 */
+/**
+ * 冒号前面除了称呼，还写着动作。不知道是谁说的，或者不是以他的称呼开头（“有人喊：开门！”是陆沉说的），
+ * 就分不出来：不是现成的称呼就当作动作留下。
+ */
 function isActionLabel(content: BreakdownContent, characterId: string | null, label: string) {
-  if (characterId === null) {
-    return hasWord(label) && !findWritten(content, label) && !OFFSCREEN.test(label);
-  }
   const speaker = content.characters.find((one) => one.id === characterId);
   const name = speaker && writtenNamesOf(speaker).find((one) => label.startsWith(one));
-  const rest = name ? label.slice(name.length) : '';
+  if (name === undefined) {
+    return hasWord(label) && !findWritten(content, label) && !OFFSCREEN.test(label);
+  }
+  const rest = label.slice(name.length);
   return [...rest].length >= 2 && !OFFSCREEN.test(rest.normalize('NFKC'));
+}
+
+/** 台词前面、不是以说话人的称呼开头的几个字，动作里留着。可能是动作，也可能是没有记下来的称呼。 */
+export function unsureLabels(
+  source: ScriptSource,
+  content: BreakdownContent,
+  shot: DraftShot,
+  paragraph: number,
+): string[] {
+  const text = source.paragraphs[paragraph - 1] ?? '';
+  let previous = 0;
+  return linesIn(content, paragraph).flatMap((line) => {
+    const label = labelBefore(text, previous, line.start)?.label;
+    previous = line.end;
+    const isUnsure =
+      label !== undefined &&
+      line.characterId !== null &&
+      shot.lines.includes(line) &&
+      !isNamed(content, line.characterId)(label) &&
+      isActionLabel(content, line.characterId, label);
+    return isUnsure && shot.action.includes(label) ? [label] : [];
+  });
 }
 
 const wordCount = (text: string) => text.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
@@ -735,9 +768,14 @@ function unplace(
   written = writtenOf(source, content, paragraph),
 ) {
   if (!shot.paragraphs.includes(paragraph)) return;
+  const spoken = spokenInAction(source, shot, paragraph);
   shot.paragraphs = shot.paragraphs.filter((one) => one !== paragraph);
   shot.lines = shot.lines.filter((line) => line.paragraph !== paragraph);
   takeOut(source, content, shot, paragraph, written);
+  // 台词也写进了动作的，跟着这一段走了，动作里却还有。
+  if (spoken.some((words) => shot.action.includes(words))) {
+    setLeftover(shot, [...(shot.leftover ?? []), paragraph]);
+  }
 }
 
 /** 一句到这里结束。省略号和引号后面常常还接着同一句，分不清，不算。 */

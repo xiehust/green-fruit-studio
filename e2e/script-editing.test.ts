@@ -570,8 +570,61 @@ test('正在导入时关掉对话框：做完后首页自己更新；没有导�
   await close('关掉之后失败');
   fail();
   const problem = page.getByRole('main').getByRole('alert');
-  await expect(problem).toContainText('刚才的剧本没有导入：读不出来');
+  await expect(problem).toContainText('“关掉之后失败.txt”没有导入：读不出来');
   await expect(problem).toBeInViewport();
+});
+
+/** 让导入停在半路，由测试决定什么时候失败。 */
+async function holdImport(page: Page, url: string) {
+  let fail = () => {};
+  const waiting = new Promise<void>((resolve) => {
+    fail = resolve;
+  });
+  await page.route(url, async (route) => {
+    await waiting;
+    await route.fulfill({ status: 400, json: { error: 'unreadable_file', message: '读不出来' } });
+  });
+  return fail;
+}
+
+test('关掉导入之后去了别的页面才失败：先说一声，回到首页写明原因，看过才收起', async ({ page }) => {
+  const { dialog, choose } = await openImport(page);
+  const fail = await holdImport(page, '**/scripts/file?*');
+  await choose('走开之后.txt');
+  const sent = page.waitForRequest('**/scripts/file?*');
+  await dialog.getByRole('button', { name: '新建作品并导入' }).click();
+  await sent;
+  await page.keyboard.press('Escape');
+  await page.getByRole('link', { name: '成员', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: '成员' })).toBeVisible();
+  fail();
+  await expect(page.getByRole('region', { name: '通知' })).toContainText(
+    '刚才的剧本可能没有导入，回到首页看原因',
+  );
+  await page.getByRole('link', { name: '作品', exact: true }).click();
+  const problem = page.getByRole('main').getByRole('alert');
+  await expect(problem).toContainText('“走开之后.txt”没有导入：读不出来');
+  await expect(problem).toBeInViewport();
+  await problem.getByRole('button', { name: '知道了' }).click();
+  await expect(problem).toHaveCount(0);
+});
+
+test('问要不要关掉的时候就失败了：收起问题，写明原因，粘贴的字还在', async ({ page }) => {
+  const { dialog } = await openImport(page);
+  const fail = await holdImport(page, '**/api/works/*/scripts');
+  await dialog.getByRole('button', { name: '粘贴文字' }).click();
+  await dialog.getByLabel('剧本', { exact: true }).fill(FISH);
+  await dialog.getByLabel('作品名称').fill('问的时候失败');
+  const sent = page.waitForRequest(/\/works\/[^/]+\/scripts$/);
+  await dialog.getByRole('button', { name: '新建作品并导入' }).click();
+  await sent;
+  await page.keyboard.press('Escape');
+  const question = page.getByRole('alertdialog');
+  await expect(question).toContainText('正在导入，要关掉吗？');
+  fail();
+  await expect(question).toBeHidden();
+  await expect(dialog.getByRole('alert')).toContainText('剧本还没有导入：读不出来');
+  await expect(dialog.getByLabel('剧本', { exact: true })).toHaveValue(FISH);
 });
 
 test('网络慢时点作品，马上写明正在读取', async ({ page }) => {

@@ -608,6 +608,46 @@ test('去掉中间一句之后，不留下“。；”；只剩一个称呼的�
   expect(named.after(line, named.takeOut(2))).toEqual([['陆沉站在灯下。'], []]);
 });
 
+test('选了说话的人，冒号前面又不是以他的称呼开头：前面的字留在动作里，提醒主人看', () => {
+  for (const [text, words, kept, asked] of [
+    ['门外传来敲门声，有人喊：开门！', '开门！', '门外传来敲门声，有人喊', [1]],
+    ['他把信拍在桌上：你自己看。', '你自己看。', '他把信拍在桌上', [1]],
+    ['陆沉把信拍在桌上：你自己看。', '你自己看。', '陆沉把信拍在桌上', []],
+    ['陆沉：你自己看。', '你自己看。', '', []],
+  ] as const) {
+    const source = readSource([text, '灯灭了。']);
+    const { content } = readAnswer(source, '', {
+      characters: [{ name: '陆沉', aliases: [] }],
+      scenes: [{ location: '屋里', shots: [{ paragraphs: [1, 2], action: `${text}灯灭了。` }] }],
+    });
+    const shotId = shotsOf(content)[0]?.id ?? '';
+    const characterId = content.characters[0]?.id ?? '';
+    const start = text.indexOf(words);
+    const end = start + words.length;
+    const added = applyOperations(source, content, [
+      { type: 'add_line', shotId, paragraph: 1, start, end, characterId },
+    ]);
+    expect(shotsOf(added)[0]?.action).toBe(kept ? `${kept}；灯灭了。` : '灯灭了。');
+    const issues = check(source, added).filter((one) => one.code === 'left_in_action');
+    expect([text, issues.flatMap((one) => one.paragraphs)]).toEqual([text, [...asked]]);
+    if (asked.length > 0) expect(issues[0]?.detail).toContain('台词前面的“');
+  }
+});
+
+test('标错台词再取消：去掉的字回到动作里；台词也写进动作的，拿走那一段时提醒', () => {
+  const text = '林晚推门说走吧。';
+  const { source, content, shotId } = oneShot([text, '雨。'], `${text}雨。`);
+  const added = applyOperations(source, content, [
+    { type: 'add_line', shotId, paragraph: 2, start: 5, end: 7, characterId: null },
+  ]);
+  const [line] = linesOf(added);
+  const removed = applyOperations(source, added, [{ type: 'remove_line', lineId: line?.id ?? '' }]);
+  expect(shotsOf(removed)[0]?.action).toBe(`${text}雨。`);
+
+  const written = oneShot(['林晚：快跟我走吧！', '雨。'], '林晚喊着快跟我走吧！雨。');
+  expect(written.after(written.takeOut(2))).toEqual([['林晚喊着快跟我走吧！雨。'], [2]]);
+});
+
 test('主人改写过的动作，一个字都不去掉；改写、放回去或者说不用改，提醒就没有了', () => {
   const own = '雨越下越大。灯灭了。';
   const { source, content, shotId, after, takeOut, split, rewrite } = oneShot(
