@@ -183,6 +183,8 @@ export function jobRoutes(
       throw new ApiError(400, 'invalid_input', '请填写供应商编号');
     }
     const isNew = providerJobId !== undefined && providerJobId !== job.providerJobId;
+    // 已经在查这个编号，没有要改的。
+    if (!isNew && job.status === 'submitted') return job;
     if (isNew) await requireNobodyWaiting(db, job.id);
     const claim = isNew ? { providerJobId, account: await readAccount(db, job.id) } : null;
     const resumed = await transitions

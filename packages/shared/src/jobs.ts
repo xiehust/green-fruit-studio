@@ -201,7 +201,10 @@ export interface Job {
    * 只能按“已经扣费”；以后有了结果，接着查时会按实际用量重新结算。
    */
   mayStillCharge: boolean;
-  /** 由人结束的任务，之后又可能有结果，可以接着查，见 resumeSchema。 */
+  /**
+   * 由人结束的任务，之后又可能有结果，可以接着查，见 resumeSchema。
+   * 编号是人填的，还在等的时候也能改填。
+   */
   canResume: boolean;
   /** 没有供应商编号时，人到哪里去找。配音为空。 */
   whereToFindId: string;

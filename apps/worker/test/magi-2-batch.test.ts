@@ -441,6 +441,61 @@ test('成片被下架、不知道有没有扣费：不用再等，核对之后�
   expect(costOf(await context.me.readJob(job.id)).costState).toBe('released');
 });
 
+test('已经结算、准备下载时成片被下架：说清楚是怎么回事', async () => {
+  const { fake } = context;
+  fake.state.batchProgress = ['finished', 'failed'];
+  fake.state.failure = 'result_unavailable';
+  fake.next('download', ({ reply }) => reply(404, {}));
+  fake.next('query', ({ reply }) => reply(404, sandAiError('generation_not_found')), 1000);
+  await start();
+  const stopped = await wait(await submit(), 'download_failed');
+  expect(stopped.problem).toContain('成片已经被供应商删除或下架');
+  expect(stopped.problem).not.toContain('unavailable');
+  expect(costOf(stopped)).toEqual({ costCents: CENTS, costState: 'settled' });
+});
+
+test('填成还在做的别的批次：不用等它结束，马上能改填；它的期限不算到自己头上', async () => {
+  const { fake, me, studio } = context;
+  fake.state.batchProgress = ['running'];
+  await start();
+  const job = await lost();
+  fake.recover();
+  // studio 以外的批次，早就过了最晚的时间。
+  const [own] = batches();
+  if (!own) throw new Error('没有批次');
+  const outside = { ...own, id: '777', key: 'outside', customId: 'outside' };
+  fake.batches.set('777', { ...outside, expiresAt: '2026-01-01T00:00:00.000Z' });
+  await act(job, 'resolve', { action: 'provider_id', providerJobId: '777' });
+  const waiting = await until(job, ({ expiresAt }) => expiresAt !== null);
+  expect(waiting).toMatchObject({ status: 'submitted', canResume: true });
+  // 供应商自己给的编号不能改。
+  const direct = await submit();
+  await until(direct, ({ providerStatus }) => providerStatus === 'running');
+  expect((await act(direct, 'resume', { providerJobId: '888' })).statusCode).toBe(409);
+  const claim = { providerJobId: '888', account: null };
+  const latest = await me.readJob(direct.id);
+  expect(await transitions.resumeWaiting(studio.db, latest, claim, me.account.id)).toBe(false);
+
+  await stop();
+  // 填同一个，没有变化；另一个任务的，数据库会拦下。
+  const same = await act(job, 'resume', { providerJobId: '777' });
+  expect([same.statusCode, same.json().events.length]).toEqual([200, waiting.events.length]);
+  expect((await act(job, 'resume', { providerJobId: latest.providerJobId })).statusCode).toBe(409);
+  const changed = await act(job, 'resume', { providerJobId: own.id });
+  expect(changed.json()).toMatchObject({
+    status: 'submitted',
+    providerJobId: own.id,
+    expiresAt: null,
+    mayStillCharge: true,
+    costCents: CENTS,
+    costState: 'reserved',
+  });
+  fake.state.batchProgress = ['finished'];
+  await start();
+  const done = await wait(job, 'succeeded');
+  expect(costOf(done)).toEqual({ costCents: CENTS, costState: 'settled' });
+});
+
 test('没有给时长，文件又比请求的短很多：不直接算完成，让人看过再决定', async () => {
   const { fake, me } = context;
   fake.state.outputDuration = null;

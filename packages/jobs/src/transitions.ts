@@ -360,8 +360,17 @@ const overdueAt = (expiresAt: Date | null, from: 'now()' | 'created_at' = 'now()
     ? new Date(expiresAt.getTime() + GRACE_MS)
     : sql<Date>`${sql.raw(from)} + case when video_mode = 'batch' then interval '169 hours'
         else interval '24 hours' end`;
+/**
+ * 人填的编号可能是别的批次的，查询时记下的期限也就是那一批的。改填或者发现填错时要去掉，
+ * 否则别的批次早就过期，会让人以为自己的也不会再扣费。
+ */
+const OWN_LIMITS = {
+  expires_at: sql<Date | null>`case when claimed then null else expires_at end`,
+  overdue_at: sql<Date | null>`case when claimed then null else overdue_at end`,
+};
 /** 由人接着查时，时限仍按原来的算；没有记过的，按这个任务是什么时候提交的算，不重新等一遍。 */
 const KEEP_OVERDUE = sql<Date>`coalesce(overdue_at, ${overdueAt(null, 'created_at')})`;
+const OWN_OVERDUE = sql<Date>`coalesce(${OWN_LIMITS.overdue_at}, ${overdueAt(null, 'created_at')})`;
 
 type Waiting = Pick<Selectable<Database['jobs']>, 'status' | 'attempts' | 'overdue_at'>;
 /** 早就该有结果了。在这之前供应商都可能还在做，做完就会扣费。 */
@@ -400,6 +409,7 @@ export const loseTrack = (db: Db, sent: Sent, reason = '供应商那里查不到
       provider_job_id: null,
       provider_status: null,
       cancel_requested_at: null,
+      ...OWN_LIMITS,
     },
   });
 
@@ -731,7 +741,7 @@ export const stopWaiting = (
   });
 
 /**
- * 由人结束的视频任务，接着查。钱可能已经花了，所以重新占用预计费用，不检查上限；有了结果再按实际
+ * 由人结束的视频任务，接着查。人填的编号可能填错，所以还在等的时候也能改填。钱可能已经花了，所以重新占用预计费用，不检查上限；有了结果再按实际
  * 用量结算。没有编号的要填一个。
  */
 export const resumeWaiting = (
@@ -742,19 +752,25 @@ export const resumeWaiting = (
   userId: string,
 ) =>
   move(db, job.id, {
-    from: ['failed', 'cancelled'],
+    from: ['failed', 'cancelled', ...(claim ? (['submitted'] as const) : [])],
     onlyIf: sql<boolean>`(stopped_at is not null or claimed)`,
     providerJobId: job.providerJobId,
     to: 'submitted',
     message: `接着查询编号 ${claim?.providerJobId ?? job.providerJobId}，重新占用预算 ${yuan(job.estimatedCents)}`,
     set: {
       ...(claim
-        ? { provider_job_id: claim.providerJobId, claimed: true, vendor_account: claim.account }
+        ? {
+            provider_job_id: claim.providerJobId,
+            claimed: true,
+            vendor_account: claim.account,
+            provider_status: null,
+            expires_at: OWN_LIMITS.expires_at,
+          }
         : {}),
       cost_cents: job.estimatedCents,
       cost_state: 'reserved',
       stopped_at: null,
-      overdue_at: KEEP_OVERDUE,
+      overdue_at: claim ? OWN_OVERDUE : KEEP_OVERDUE,
       ...FRESH,
     },
     userId,

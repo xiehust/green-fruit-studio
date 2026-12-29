@@ -194,7 +194,9 @@ export async function downloadVideo(
       ? isOtherAccount(job, vendor)
         ? OTHER_ACCOUNT
         : '供应商那里已经找不到这个任务，可能过了保存期限'
-      : `供应商返回的状态不对：${status.status}`;
+      : status.status === 'unavailable'
+        ? status.reason
+        : `供应商返回的状态不对：${status.status}`;
   await transitions.failDownload(context.db, job, reason);
 }
 

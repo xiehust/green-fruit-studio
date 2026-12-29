@@ -69,7 +69,10 @@ export async function readJobs(
     canResume:
       row.kind === 'video' &&
       (row.stopped_at !== null || row.claimed) &&
-      (row.status === 'failed' || row.status === 'cancelled'),
+      (row.status === 'failed' ||
+        row.status === 'cancelled' ||
+        // 编号是人填的，可能填错，不用等查完才能改。
+        row.status === 'submitted'),
     whereToFindId: whereToFindId(row),
     shotNumber: row.shot_number,
     shotId: row.shot_id,

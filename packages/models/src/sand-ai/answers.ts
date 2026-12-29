@@ -132,22 +132,32 @@ export function uploadError(answer: Answer): Error {
   return isTemporary ? new RetryLaterError(describe(answer)) : new RejectedError(describe(answer));
 }
 
+/** 标识对不上的任务，每个只记一次日志，不然每次查询都会记。 */
+const warned = new Set<string>();
+
 /**
- * 单个任务的查询结果是不是这个任务的，不是时返回原因。不管成功、失败还是取消都要先核对：
+ * 人填的编号查到的是不是这个任务，不是时返回原因。不管成功、失败还是取消都要先核对：
  * 同一晚提交的几个视频很像，人看错一行就会填成别的，把别人的视频和费用记过来。
+ *
+ * 供应商自己给的编号不会错，所以总是通过。标识对不上，只能说明接口和文档写的不一样，
+ * 不能因此丢掉已经付费的结果。
  */
 export function notOurs(
   { safetyIdentifier }: Record<string, unknown>,
   { jobId, isClaimed }: QueryContext,
 ): string | null {
   if (safetyIdentifier === jobId) return null;
-  if (typeof safetyIdentifier === 'string' && safetyIdentifier !== '') {
-    return '这是另一个视频的编号';
+  const isWritten = typeof safetyIdentifier === 'string' && safetyIdentifier !== '';
+  if (!isClaimed) {
+    if (isWritten && !warned.has(jobId)) {
+      warned.add(jobId);
+      console.warn(`任务 ${jobId} 的标识和供应商返回的不一样，编号是供应商给的，照常使用`);
+    }
+    return null;
   }
-  // 供应商自己给的编号不会错。人填的就要有证明，例如在官方网页上生成的视频不会带着它。
-  return isClaimed
-    ? '供应商那里没有写明这个编号属于哪个任务，证明不了是同一个视频，没有取回'
-    : null;
+  if (isWritten) return '这是另一个视频的编号';
+  // 例如在官方网页上生成的视频，不会带着我们的标识。
+  return '供应商那里没有写明这个编号属于哪个任务，证明不了是同一个视频，没有取回';
 }
 
 /** 查询失败，只是这一次没有查到。 */

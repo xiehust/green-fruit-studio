@@ -10,7 +10,7 @@ import {
   type SandAiLimits,
 } from '@green-fruit/models/sand-ai';
 import type { VideoMode } from '@green-fruit/shared';
-import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { makeImage } from '../../../test/support/images.ts';
 import { type SandAi, sandAiError, startSandAi } from '../../../test/support/sand-ai.ts';
 import {
@@ -596,7 +596,16 @@ test('批量也能用单个任务的编号查，靠任务编号证明是同一�
 test('实时：人填的编号同样要证明；供应商自己给的编号没有写明时照样用', async () => {
   const { providerJobId } = await submit();
   const query = (context = {}) => vendor().query(providerJobId, signal, { ...CONTEXT, ...context });
-  expect(await query({ jobId: 'other' })).toMatchObject({ status: 'not_found' });
+  expect(await query({ jobId: 'other', isClaimed: true })).toMatchObject({ status: 'not_found' });
+  // 标识对不上只说明接口和文档不一样，编号是供应商给的，已经付费的结果不能丢。只记一次日志。
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  for (const status of ['queued', 'processing']) {
+    fake.next('query', ({ reply }) => reply(200, { status, safetyIdentifier: 'JOB' }));
+    expect((await query({ jobId: 'changed' })).status).not.toBe('not_found');
+  }
+  expect(warn).toHaveBeenCalledTimes(1);
+  expect(String(warn.mock.calls[0])).not.toContain('JOB');
+  warn.mockRestore();
   const silent: Parameters<SandAi['next']>[1] = ({ reply }) => reply(200, { status: 'processing' });
   fake.next('query', silent);
   expect(await query()).toEqual({ status: 'running' });
