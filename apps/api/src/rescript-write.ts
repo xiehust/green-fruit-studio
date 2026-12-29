@@ -28,7 +28,7 @@ export interface WrittenShot {
   edits: ShotEdit[];
 }
 export interface Written {
-  scenes: { id: string; isNew: boolean; isChanged: boolean }[];
+  scenes: { id: string; location: string; isNew: boolean; isChanged: boolean }[];
   shots: WrittenShot[];
   removed: RescriptShot[];
   /** 标题删掉了、镜头也都走了，去掉的场。 */
@@ -119,7 +119,7 @@ export async function writeTarget(
           .where('id', '=', old.id)
           .execute();
       }
-      written.scenes.push({ id: old.id, isNew: false, isChanged });
+      written.scenes.push({ id: old.id, location: scene.location, isNew: false, isChanged });
       continue;
     }
     position += 1;
@@ -135,7 +135,7 @@ export async function writeTarget(
       })
       .returning('id')
       .executeTakeFirstOrThrow();
-    written.scenes.push({ id, isNew: true, isChanged: true });
+    written.scenes.push({ id, location: scene.location, isNew: true, isChanged: true });
   }
   await reorder(
     trx,

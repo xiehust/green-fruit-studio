@@ -21,6 +21,10 @@ export const episodeShotsPath = (episodeId: string) => `/episodes/${episodeId}/s
 export const scriptPath = (workId: string, scriptEpisodeId?: string | null) =>
   `/works/${workId}/script${scriptEpisodeId ? `?episode=${scriptEpisodeId}` : ''}`;
 
+/** 换剧本：逐处对照。不写 to 时，看以前换过的，或者选一份新的。 */
+export const comparePath = (workId: string, episodeId: string, to?: string) =>
+  `/works/${workId}/script/compare?of=${episodeId}${to ? `&to=${to}` : ''}`;
+
 /** 去设置某一类模型，设置好之后能回到 from。只有管理员能打开。能回哪些页面见 returnPath。 */
 export const modelSettingsPath = (kind: ModelKind, from: string) => `/models/${kind}?from=${from}`;
 

@@ -1,5 +1,6 @@
 import type { Job, Shot } from '@green-fruit/shared';
 import { afterAll, beforeAll, expect, test } from 'vitest';
+import { overlap, slowly } from '../../../test/support/overlap.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { change, completeJobs, settingsClient } from './support.ts';
 
@@ -270,4 +271,65 @@ test('不能替别的镜头的台词提交配音', async () => {
   });
   expect(response.statusCode).toBe(409);
   expect((await me.shotJobs(theirs.shot.id)).jobs).toEqual([]);
+});
+
+test('正好在改的时候提交：等改完再看，内容变了就不提交', async () => {
+  const { shot, scene } = await me.newReadyShot({ budgetCents: 10_000, texts: ['好。'] });
+  await me.speak(shot.id);
+  await completeJobs(studio);
+  const spent = async () => (await me.shotJobs(shot.id)).jobs.length;
+  const before = await spent();
+  let quoted = await me.preview(shot);
+  const submitVideo = () =>
+    me.send('POST', `/api/segments/${shot.segment.id}/videos`, {
+      body: {
+        requestId: crypto.randomUUID(),
+        fingerprint: quoted.quote?.fingerprint,
+        scenario: 'success',
+      },
+    });
+  const refused = [409, 'quote_changed'];
+  const [saved, late] = await slowly(studio.pool, 'update of action on shots', () =>
+    overlap(() => me.trySaveShot(shot, { action: '低头' }), submitVideo),
+  );
+  expect([saved.statusCode, late.statusCode, late.json().error]).toEqual([200, ...refused]);
+
+  // 改了这一场的时间，提示词也变。
+  quoted = await me.preview(shot);
+  const [moved, lateAgain] = await slowly(studio.pool, 'update of time on scenes', () =>
+    overlap(
+      () =>
+        me.send('PATCH', `/api/scenes/${scene.id}`, {
+          body: change(scene.version, { time: '清晨' }),
+        }),
+      submitVideo,
+    ),
+  );
+  expect([moved.statusCode, lateAgain.json().error]).toEqual([200, 'quote_changed']);
+
+  // 配音也一样，看的是台词。
+  const [reworded, unspoken] = await slowly(studio.pool, 'update of version on shots', () =>
+    overlap(
+      async () => {
+        const now = await me.readShot(shot.id);
+        const lines = now.lines.map((line) => ({ ...line, text: '不好。' }));
+        return me.trySaveShot(now, { lines });
+      },
+      () => me.trySpeak(shot.id),
+    ),
+  );
+  expect([reworded.statusCode, unspoken.json().error]).toEqual([200, 'quote_changed']);
+  expect(await spent()).toBe(before);
+
+  // 反过来，先在提交的，保存等它提交完，两边都成。
+  await me.speak(shot.id);
+  await completeJobs(studio);
+  const now = await me.readShot(shot.id);
+  const [submitted, after] = await slowly(studio.pool, 'insert on jobs', () =>
+    overlap(
+      () => me.trySubmitVideo(now),
+      () => me.trySaveShot(now, { action: '抬头' }),
+    ),
+  );
+  expect([submitted.statusCode, after.statusCode]).toEqual([201, 200]);
 });

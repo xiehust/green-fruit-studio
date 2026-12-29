@@ -370,7 +370,12 @@ export async function findBusy(
     if (waiting.length + paid.length === 0) return [];
     const paused = waiting.filter((row) => row.provider_status === 'paused');
     // 停着的等不到结果，要先说怎么办。
-    if (paused.some(({ status }) => status === 'queued')) {
+    const held = paused.filter(({ status }) => status === 'queued');
+    if (held.some((row) => row.confirm_reasons !== null)) {
+      const text = `${label}有视频停着，还没有交给供应商，等你确认要不要接着交。先确认或取消它，再${action}`;
+      return { text, place: 'held' };
+    }
+    if (held.length > 0) {
       const text = `${label}有视频因为余额不足停着，还没有交给供应商，等是等不到的。先取消它，或者充值、确认之后等它做好，再${action}`;
       return { text, place: 'held' };
     }

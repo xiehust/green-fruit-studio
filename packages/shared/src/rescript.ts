@@ -361,8 +361,8 @@ const decisionsSchema = z.array(rescriptDecisionSchema).max(RESCRIPT_DECISIONS_M
 export const rescriptPreviewSchema = z.strictObject({
   scriptEpisodeId: z.uuid(),
   decisions: decisionsSchema,
-  /** 决定时看的那份对照。决定对不上时，用它分清是漏了，还是别处改过。 */
-  seen: fingerprintSchema.optional(),
+  /** 决定时看的那份对照。之后别处又改过这一集就对不上，免得盖掉刚存好的。 */
+  seen: fingerprintSchema,
 });
 export const rescriptConfirmSchema = z.strictObject({
   requestId: z.uuid(),

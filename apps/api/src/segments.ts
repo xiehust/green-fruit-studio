@@ -146,8 +146,39 @@ export async function readRegrouped(
   );
 }
 
-/** 读出这几段用到的全部内容，和把一组镜头拼成一段的办法。 */
-async function loadSegments(db: Kysely<Database>, segmentIds: readonly string[]) {
+export interface Joining {
+  key: string;
+  segmentId: string;
+  shotId: string;
+  member: { characterId: string; lookId: string };
+}
+/** 假如镜头里多一个人出场，那一段会是什么样子。每一处单独看，互不影响。 */
+export async function readJoining(
+  db: Kysely<Database>,
+  joining: readonly Joining[],
+): Promise<Map<string, SegmentContent>> {
+  if (joining.length === 0) return new Map();
+  const loaded = await loadSegments(
+    db,
+    [...new Set(joining.map((one) => one.segmentId))],
+    joining.map(({ member }) => member.lookId),
+  );
+  return new Map(
+    joining.flatMap((one) => {
+      const source = loaded?.sources.find(({ id }) => id === one.segmentId);
+      if (!loaded || !source) return [];
+      const isOwn = (shot: { segment_id: string }) => shot.segment_id === one.segmentId;
+      return [[one.key, loaded.assemble(source, isOwn, one)] as const];
+    }),
+  );
+}
+
+/** 读出这几段用到的全部内容，和把一组镜头拼成一段的办法。lookIds 是另外还要用的造型。 */
+async function loadSegments(
+  db: Kysely<Database>,
+  segmentIds: readonly string[],
+  lookIds: readonly string[] = [],
+) {
   const sources = await db
     .selectFrom('segments')
     .innerJoin('scenes', 'scenes.id', 'segments.scene_id')
@@ -201,7 +232,7 @@ async function loadSegments(db: Kysely<Database>, segmentIds: readonly string[])
     .execute();
   const characterOf = new Map(characters.map((character) => [character.id, character]));
   const looks = await readReferences(db, 'look', {
-    ids: unique(cast.map((member) => member.lookId)),
+    ids: unique([...cast.map((member) => member.lookId), ...lookIds]),
   });
   const locations = await readReferences(db, 'location', {
     ids: unique(sources.map((source) => source.location_id)),
@@ -239,17 +270,21 @@ async function loadSegments(db: Kysely<Database>, segmentIds: readonly string[])
     takes,
     names: await readNames(db, workIds, characters),
   };
-  /** isOwn 决定哪些镜头属于这一段。 */
+  /** isOwn 决定哪些镜头属于这一段。joining 是假如再多一个人出场。 */
   const assemble = (
     source: (typeof sources)[number],
     isOwn: (shot: { id: string; segment_id: string }) => boolean,
+    joining?: Joining,
   ) => {
     const around = shotsOf.get(source.scene_id) ?? [];
     const indexes = around.flatMap((shot, index) => (isOwn(shot) ? index : []));
     const isBroken = indexes.some(
       (value, index) => index > 0 && value !== (indexes[index - 1] ?? 0) + 1,
     );
-    return assembleSegment({ ...source, shots: around.filter(isOwn).map(toShot), isBroken }, rows);
+    const shots = around.filter(isOwn).map(toShot);
+    const joined = shots.find((shot) => shot.id === joining?.shotId);
+    if (joined && joining) joined.cast.push(joining.member);
+    return assembleSegment({ ...source, shots, isBroken }, rows);
   };
   return { sources, assemble };
 }

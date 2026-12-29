@@ -3,6 +3,7 @@ import { readImageAsset } from '@green-fruit/models';
 import type { ImageGeneration, ModelSettings, Reference } from '@green-fruit/shared';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { chooseImages, imageClient, MANUAL } from '../../../test/support/image-settings.ts';
+import { overlap, slowly } from '../../../test/support/overlap.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { chooseTextModel } from '../../../test/support/text-settings.ts';
 import { cleanMedia } from '../src/clean-media.ts';
@@ -122,6 +123,32 @@ test('同时提交两次，只有一次成功', async () => {
   ]);
   expect(both.map(({ statusCode }) => statusCode).sort()).toEqual([201, 409]);
   expect((await images.read()).jobs).toHaveLength(1);
+});
+
+test('正好在改描述的时候出图：等改完再看，内容变了就不提交', async () => {
+  const { look, images } = await newLook();
+  await chooseTextModel(me, { baseUrl: 'https://models.example.com/v1' });
+  await chooseImages(me);
+  const { targets, writer } = await images.read();
+  const submissions = [
+    () => images.tryGenerate({ fingerprint: targets[0]?.fingerprint }),
+    () => images.tryWrite({ fingerprint: writer?.fingerprint }),
+  ];
+  for (const [index, submit] of submissions.entries()) {
+    const { version } = (await me.send('GET', `/api/looks/${look.id}`)).json<Reference>();
+    const [saved, late] = await slowly(studio.pool, 'update of description on looks', () =>
+      overlap(
+        () =>
+          me.send('PATCH', `/api/looks/${look.id}`, {
+            body: { version, saveId: crypto.randomUUID(), description: `灰色大衣 ${index}` },
+          }),
+        submit,
+      ),
+    );
+    expect([saved.statusCode, late.statusCode]).toEqual([200, 409]);
+    expect(late.json().error).toBe('quote_changed');
+  }
+  expect((await images.read()).jobs).toEqual([]);
 });
 
 test('提示词里有中文、称呼，或者描述要求像真人，都不提交', async () => {

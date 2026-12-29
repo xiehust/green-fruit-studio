@@ -17,6 +17,7 @@ import {
   NewWorkPage,
   preloadPages,
   ReferencePage,
+  RescriptPage,
   ScriptPage,
   SettingsPage,
   ShotPage,
@@ -125,6 +126,7 @@ function Frame({ user, onSignOut }: { user: CurrentUser; onSignOut: () => void }
               <Route path="/works/new" element={<NewWorkPage />} />
               <Route path="/works/:id" element={<EditWorkPage />} />
               <Route path="/works/:id/script" element={<ScriptPage />} />
+              <Route path="/works/:id/script/compare" element={<RescriptPage />} />
               <Route path="/works/:id/settings" element={<SettingsPage />} />
               <Route path="/works/:id/episodes" element={<EpisodesPage />} />
               <Route path="/works/:id/jobs" element={<WorkJobsPage />} />

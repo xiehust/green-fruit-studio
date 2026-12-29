@@ -47,7 +47,7 @@ import {
   TARGETS_OF,
 } from '@green-fruit/shared';
 import type { FastifyInstance } from 'fastify';
-import type { Kysely } from 'kysely';
+import type { Kysely, Transaction } from 'kysely';
 import { currentUser } from '../access.ts';
 import { readConsistently } from '../consistent-read.ts';
 import { violatesUnique } from '../database-errors.ts';
@@ -69,6 +69,9 @@ import { quoteChanged, submit, submitOnce } from '../submission.ts';
 import { lockReference, placeImage } from './references.ts';
 import { findReference, idParamsSchema } from './settings.ts';
 
+/** recheck 锁住作品之后再报一次价：描述或模型刚好被改掉的，不照旧的出。 */
+type ImageSubmitting = Pick<Parameters<typeof submit>[1], 'requestId' | 'recheck'>;
+
 /** 给造型和地点出图：整理提示词，提交，换颜色，把候选放进图位。实际出图在后台任务进程里。 */
 export function imageRoutes(
   app: FastifyInstance,
@@ -86,8 +89,13 @@ export function imageRoutes(
       readConsistently(db, async (snapshot) =>
         readImageGeneration(snapshot, runtime, await findReference(snapshot, kind, id)),
       );
-    const readContext = async (id: string) =>
-      readImageContext(db, runtime, await findReference(db, kind, id));
+    const readContext = async (id: string, from: Kysely<Database> = db) =>
+      readImageContext(from, runtime, await findReference(from, kind, id));
+    /** 正在保存的，等它存完再读；之后才来保存的，等这一次提交完。 */
+    const readLocked = async (trx: Transaction<Database>, id: string) => {
+      await lockReference(trx, kind, id);
+      return readContext(id, trx);
+    };
 
     app.get(`${url}/image-generation`, async (request): Promise<ImageGeneration> => {
       return readState(idParamsSchema.parse(request.params).id);
@@ -102,9 +110,16 @@ export function imageRoutes(
         const quote = quoteWriter(context);
         if (!quote) throw noWriter();
         if (quote.fingerprint !== input.fingerprint) throw quoteChanged();
-        await submitFor(request, context, input.requestId, [
-          promptJob(context, { current: currentOf(context) }),
-        ]);
+        await submitFor(
+          request,
+          context,
+          {
+            requestId: input.requestId,
+            recheck: async (trx) =>
+              quoteWriter(await readLocked(trx, id))?.fingerprint === input.fingerprint,
+          },
+          [promptJob(context, { current: currentOf(context) })],
+        );
       });
       reply.code(isNew ? 201 : 200);
       return readState(id);
@@ -127,6 +142,12 @@ export function imageRoutes(
         if (quote.problem) throw notReady(quote.problem);
         if (quote.fingerprint !== input.fingerprint) throw quoteChanged();
         const { recipe, endpoint, based } = quote;
+        const submission: ImageSubmitting = {
+          requestId: input.requestId,
+          recheck: async (trx) =>
+            (await quoteTarget(trx, await readLocked(trx, id), target)).fingerprint ===
+            input.fingerprint,
+        };
         if (!endpoint || (target !== 'sheet' && !based)) throw notReady('还缺要照着画的图');
         const { auto, requested, basis, chosen } = context;
         if (carry && carry !== requested?.jobId) throw quoteChanged();
@@ -187,7 +208,7 @@ export function imageRoutes(
                 : currentOf(context),
           });
           const images = imageJobs(context, { target, count, endpoint }, waiting, from?.input.seed);
-          return submitFor(request, context, input.requestId, [writing, ...images]);
+          return submitFor(request, context, submission, [writing, ...images]);
         }
         if (manual) {
           const { description, layout, finish, avoid } = manual;
@@ -214,7 +235,7 @@ export function imageRoutes(
           ...(based ?? sheetBase(chosenSheet as SheetChoice)),
         };
         const images = imageJobs(context, { target, count, endpoint }, complete);
-        return submitFor(request, context, input.requestId, images);
+        return submitFor(request, context, submission, images);
       });
       reply.code(isNew ? 201 : 200);
       return readState(id);
@@ -255,7 +276,16 @@ export function imageRoutes(
             scenario,
           },
         );
-        await submitFor(request, context, input.requestId, images);
+        await submitFor(
+          request,
+          context,
+          {
+            requestId: input.requestId,
+            recheck: async (trx) =>
+              quoteRecolor(await readLocked(trx, id))?.fingerprint === input.fingerprint,
+          },
+          images,
+        );
       });
       reply.code(isNew ? 201 : 200);
       return readState(id);
@@ -288,11 +318,11 @@ export function imageRoutes(
   const submitFor = (
     request: Parameters<typeof currentUser>[0],
     { reference }: ImageContext,
-    requestId: string,
+    submission: ImageSubmitting,
     jobs: NewJob[],
   ) =>
     submit(db, {
-      requestId,
+      ...submission,
       workId: reference.work.id,
       userId: currentUser(request).id,
       jobs,

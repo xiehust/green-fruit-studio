@@ -24,7 +24,7 @@ import {
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { ApiFailure, api } from '../api.ts';
-import { scriptPath } from '../links.ts';
+import { comparePath, scriptPath } from '../links.ts';
 import { PriceHold } from '../PriceHold.tsx';
 import { Problem } from '../Problems.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -35,7 +35,7 @@ import { Modal } from '../ui/Modal.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { ProgressBar } from '../ui/Progress.tsx';
 import { notify } from '../ui/Toast.tsx';
-import { useUnsaved } from '../unsaved.tsx';
+import { discardUnsaved, useUnsaved } from '../unsaved.tsx';
 import { useFileDrop } from '../useFileDrop.ts';
 import { clearLateImport, reportLateImport } from './LateImportProblem.tsx';
 import { ModelNotice, SplitCost } from './ModelNotice.tsx';
@@ -47,12 +47,21 @@ const RATIO_ICONS = { '9:16': RectangleVertical, '16:9': RectangleHorizontal };
 /** 要导入的内容：一份文件，或者一段文字。 */
 type Content = { kind: 'file'; file: File } | { kind: 'text'; name: string; text: string };
 
+/** 用新的剧本更新哪一集。 */
+export interface Replaced {
+  id: string;
+  label: string;
+  order: number;
+  title: string;
+}
+
 /** 导入剧本。没有 workId 时先新建一部作品。 */
 export function ImportDialog({
   open,
   onClose,
   onImported,
   workId,
+  replaces,
   file = null,
   paste = false,
 }: {
@@ -62,6 +71,8 @@ export function ImportDialog({
   onImported: () => void;
   /** 有值时导入到这部作品；没有时先新建作品。 */
   workId?: string;
+  /** 换剧本：导入之后去和这一集现在的剧本对照，不拆成新的一集。 */
+  replaces?: Replaced | undefined;
   /** 从首页拖进来的文件。 */
   file?: File | null;
   /** 打开时直接停在粘贴。 */
@@ -92,11 +103,17 @@ export function ImportDialog({
     onClose();
   }
   return (
-    <Modal open={open} onClose={() => void close()} title="导入剧本" wide>
+    <Modal
+      open={open}
+      onClose={() => void close()}
+      title={replaces ? `换剧本 · ${replaces.label}` : '导入剧本'}
+      wide
+    >
       {/* 关掉再打开时重新开始。 */}
       {open && (
         <ImportFlow
           workId={workId}
+          replaces={replaces}
           file={file}
           paste={paste}
           onDirty={setDirty}
@@ -128,6 +145,7 @@ const CLOSE_WHILE_BUSY = {
 
 interface ChooseProps {
   workId: string | undefined;
+  replaces: Replaced | undefined;
   /** 从首页拖进来的。 */
   file: File | null;
   paste: boolean;
@@ -144,23 +162,38 @@ function ImportFlow({
   onDone: () => void;
 }) {
   const [imported, setImported] = useState<{ workId: string; script: Script } | null>(null);
+  const navigate = useNavigate();
   if (imported) return <Imported {...imported} onDone={onDone} />;
   return (
     <Choose
       {...props}
       onImported={(work, script) => {
         props.onDirty(false);
-        setImported({ workId: work, script });
+        const { replaces } = props;
+        if (!replaces) return setImported({ workId: work, script });
+        onDone();
+        // 粘贴的内容已经导入，离开时不用再问。
+        discardUnsaved();
+        void navigate(comparePath(work, replaces.id, matchEpisode(script, replaces)));
       }}
     />
   );
 }
+
+/** 新剧本里有几集时，先挑标题一样的，再挑第几集一样的。对照页里还能换。 */
+const matchEpisode = ({ episodes }: Script, { order, title }: Replaced) =>
+  (
+    episodes.find((one) => title !== '' && one.title === title) ??
+    episodes.find((one) => one.order === order) ??
+    episodes[0]
+  )?.id;
 
 const bareName = (fileName: string) => fileName.replace(/\.[a-z0-9]+$/i, '');
 
 /** 第一步：选文件、粘贴或用示例；没有作品时一起填名称、画幅和画风。 */
 function Choose({
   workId,
+  replaces,
   file,
   paste,
   onDirty,
@@ -269,7 +302,7 @@ function Choose({
       }
       const script = await send(target, chosen, requests.current.script);
       if (isClosed.current) {
-        notify('剧本导入好了，可以开始拆');
+        notify(replaces ? '剧本导入好了，可以在“换剧本”里选它对照' : '剧本导入好了，可以开始拆');
         return onImportedLater();
       }
       onImported(target, script);
@@ -297,6 +330,11 @@ function Choose({
   const locked = created !== null;
   return (
     <form onSubmit={submit} inert={busy} aria-busy={busy}>
+      {replaces && (
+        <p className="import-note">
+          导入改好的剧本，和现在的逐处对照，由你决定哪些镜头要改。对照时不会动任何镜头，也不花钱。
+        </p>
+      )}
       {pasting ? (
         <TextArea
           label="剧本"
@@ -322,13 +360,15 @@ function Choose({
             粘贴文字
           </Button>
         )}
-        <Button
-          size="small"
-          icon={Sparkles}
-          onClick={() => choose({ kind: 'text', ...SAMPLE_SCRIPT })}
-        >
-          用示例剧本试试
-        </Button>
+        {!replaces && (
+          <Button
+            size="small"
+            icon={Sparkles}
+            onClick={() => choose({ kind: 'text', ...SAMPLE_SCRIPT })}
+          >
+            用示例剧本试试
+          </Button>
+        )}
         <span className="muted">有几集时，每集前面写“第 1 集”这样的标题</span>
       </div>
       {!workId && (
@@ -366,7 +406,7 @@ function Choose({
       {busy && <ProgressBar label="正在导入" value={null} />}
       <div className="dialog-actions">
         <Button type="submit" variant="primary" disabled={!chosen || busy}>
-          {workId ? '导入' : '新建作品并导入'}
+          {replaces ? '导入并对照' : workId ? '导入' : '新建作品并导入'}
         </Button>
       </div>
     </form>

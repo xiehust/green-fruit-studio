@@ -15,7 +15,7 @@ import {
   spentCents,
   type VideoMode,
 } from '@green-fruit/shared';
-import { type Kysely, sql } from 'kysely';
+import { type Kysely, sql, type Transaction } from 'kysely';
 import { readSpending } from './budget.ts';
 import { recordEvents } from './events.ts';
 import {
@@ -100,6 +100,7 @@ export async function submitJobs(
     userId,
     pending = [],
     pendingScope = 'real',
+    recheck,
     jobs,
   }: {
     requestId: string;
@@ -112,6 +113,11 @@ export async function submitJobs(
     pending?: readonly { segmentId: string; seen: string[] }[];
     /** 核对时只看真实的，还是模拟的也看。要和报价时一样。 */
     pendingScope?: PendingScope;
+    /**
+     * 锁住作品之后再报一次价，返回还是不是看过的那份。报价和提交之间内容可能刚好被改掉，照旧的交，
+     * 做好就已经过期，钱白花。
+     */
+    recheck?: (trx: Transaction<Database>) => Promise<boolean>;
     /** 可以用不同的模型。一起成功，或者一个都不提交。 */
     jobs: NewJob[];
   },
@@ -141,6 +147,9 @@ export async function submitJobs(
       }
     }
     await requireSegmentsInUse(trx, jobs);
+    if (recheck && !(await recheck(trx))) {
+      throw new SubmissionError('quote_changed', '内容或价格刚刚变了');
+    }
     const breakdowns = jobs.filter((job) => job.kind === 'breakdown');
     if (breakdowns.length > 0) {
       const last = await readLastBreakdowns(

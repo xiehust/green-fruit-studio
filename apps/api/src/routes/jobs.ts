@@ -17,6 +17,7 @@ import {
   receivedDecisionSchema,
   resolutionSchema,
   resumeSchema,
+  type SegmentPreview,
   type ShotJobs,
   SPEECH_SCENARIOS,
   type SpendingByMode,
@@ -83,6 +84,12 @@ export function jobRoutes(
         requestId,
         workId: shot.work.id,
         userId: currentUser(request).id,
+        recheck: async (trx) => {
+          const now = await quoteSpeech(trx, await findShot(trx, id));
+          return lines.every(({ lineId, fingerprint }) =>
+            now.some((one) => one.lineId === lineId && one.fingerprint === fingerprint),
+          );
+        },
         jobs,
       });
     });
@@ -99,7 +106,9 @@ export function jobRoutes(
       if (!job) {
         throw new ApiError(409, 'not_ready', `现在不能生成：${preview.problems.join('；')}`);
       }
-      const offer = mode ? preview.offers.find((one) => one.mode === mode) : preview.offers[0];
+      const choose = ({ offers }: SegmentPreview) =>
+        mode ? offers.find((one) => one.mode === mode) : offers[0];
+      const offer = choose(preview);
       if (!offer) {
         const message = `${preview.modelLabel} 没有这种生成方式，请重新选择`;
         throw new ApiError(400, 'invalid_input', message);
@@ -110,6 +119,10 @@ export function jobRoutes(
         workId: content.workId,
         userId: currentUser(request).id,
         pending: content.videoModel.simulated ? [] : [{ segmentId: id, seen: job.seenIds }],
+        recheck: async (trx) => {
+          const now = await quoteVideo(trx, runtime, await readSegmentIn(trx, id));
+          return choose(now.preview)?.fingerprint === fingerprint;
+        },
         jobs: [
           {
             item: '',

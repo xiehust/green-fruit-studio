@@ -11,6 +11,7 @@ import {
   ArrowUp,
   Combine,
   Ellipsis,
+  FileUp,
   Link2,
   ListChecks,
   ListFilter,
@@ -28,7 +29,7 @@ import { BudgetMissing } from '../BudgetSummary.tsx';
 import { BatchDialog, type BatchDialogProps } from '../batch/BatchDialog.tsx';
 import { shotsLabel } from '../batch/words.ts';
 import { planMove } from '../canvas/moving.ts';
-import { canvasPath, episodeShotsPath } from '../links.ts';
+import { canvasPath, comparePath, episodeShotsPath } from '../links.ts';
 import { VideoThumb } from '../MediaPlayer.tsx';
 import { describeBoth, describeBriefly } from '../money.ts';
 import { Problem } from '../Problems.tsx';
@@ -37,11 +38,12 @@ import { RecordsLink } from '../RecordsLink.tsx';
 import { RegroupDialog } from '../segment/RegroupDialog.tsx';
 import { mergeInput } from '../segment/regroup.ts';
 import { NotLoaded } from '../shell/NotLoaded.tsx';
+import { usePlace } from '../shell/place.tsx';
 import { lookOfShot } from '../stages.ts';
 import { Button, IconButton } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { useConfirm } from '../ui/Dialog.tsx';
-import { Menu, MenuItem } from '../ui/Menu.tsx';
+import { Menu, MenuItem, MenuLink } from '../ui/Menu.tsx';
 import { scrollByPage } from '../ui/movement.ts';
 import { notify } from '../ui/Toast.tsx';
 import { discardUnsaved, useConfirmLeave } from '../unsaved.tsx';
@@ -75,6 +77,7 @@ export function ShotList() {
   const [merge, setMerge] = useState<ListedShot[] | null>(null);
   const confirmLeave = useConfirmLeave();
   const { run, busy, problem, place } = useAction();
+  const { workId, script } = usePlace();
   /** 合成之后，正在看的镜头要重新读取，所以写到一半的先问。 */
   const askMerge = async (next: ListedShot[]) => {
     if (await confirmLeave()) setMerge(next);
@@ -136,6 +139,11 @@ export function ShotList() {
           <MenuItem icon={PencilLine} onSelect={() => setDialog({ kind: 'episode' })}>
             改这一集的标题…
           </MenuItem>
+          {workId && episodeId && script?.episodeId === episodeId && (
+            <MenuLink icon={FileUp} to={comparePath(workId, episodeId)}>
+              换剧本
+            </MenuLink>
+          )}
         </Menu>
       </header>
       {failed && <NotLoaded what={episode ? '最新的列表' : '列表'} onRetry={retry} />}

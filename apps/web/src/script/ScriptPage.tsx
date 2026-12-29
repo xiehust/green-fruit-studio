@@ -1,4 +1,9 @@
-import { readSource, type ScriptEpisode, type WorkScripts } from '@green-fruit/shared';
+import {
+  readSource,
+  type ScriptEpisode,
+  type ScriptEpisodeSummary,
+  type WorkScripts,
+} from '@green-fruit/shared';
 import {
   ChevronDown,
   ClipboardPaste,
@@ -10,13 +15,14 @@ import {
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router';
 import { LoadedView } from '../LoadedView.tsx';
-import { scriptPath } from '../links.ts';
+import { comparePath, scriptPath } from '../links.ts';
 import { RefreshProblem } from '../RefreshProblem.tsx';
 import { Page } from '../shell/Page.tsx';
 import { useEnterScript } from '../shell/place.tsx';
-import { Button } from '../ui/Button.tsx';
+import { Button, ButtonLink } from '../ui/Button.tsx';
 import { EmptyState } from '../ui/EmptyState.tsx';
 import { Menu, MenuHeading, MenuLink } from '../ui/Menu.tsx';
+import { Notice } from '../ui/Notice.tsx';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { usePolling } from '../usePolling.ts';
@@ -44,8 +50,8 @@ export function ScriptPage() {
 /** 不写是哪一集时：最近导入的那份里，第一个还没确认的。 */
 function firstOpen({ scripts }: WorkScripts): string | null {
   const [latest] = scripts;
-  const isConfirmed = ({ breakdowns }: { breakdowns: { episodeId: string | null }[] }) =>
-    breakdowns.some((draft) => draft.episodeId !== null);
+  const isConfirmed = ({ breakdowns, usedBy }: ScriptEpisodeSummary) =>
+    usedBy !== null || breakdowns.some((draft) => draft.episodeId !== null);
   const open = latest?.episodes.find((episode) => !isConfirmed(episode)) ?? latest?.episodes[0];
   return open?.id ?? null;
 }
@@ -187,7 +193,14 @@ function EpisodeView({
   return (
     <SourceOnly episode={episode} header={header}>
       {trouble}
-      <SplitState episode={episode} reader={reader} />
+      {episode.usedBy ? (
+        <InUse episode={episode} episodeId={episode.usedBy} />
+      ) : (
+        <>
+          <SplitState episode={episode} reader={reader} />
+          <UpdateOffer scripts={scripts} episode={episode} />
+        </>
+      )}
     </SourceOnly>
   );
 }
@@ -196,16 +209,64 @@ function EpisodeView({
  * 这部作品的另一份剧本里，已经确认过的同一集。标题一样就是同一集；有一边没有标题时，看是第几集。
  * 每集一个文件分开导入的，都是第 1 集，靠标题分开。
  */
-function confirmedElsewhere({ scripts }: WorkScripts, { id, order, title }: ScriptEpisode): string {
-  const same = scripts
+function confirmedElsewhere(scripts: WorkScripts, episode: ScriptEpisode): string {
+  const same = findSame(scripts, episode, (one) =>
+    one.breakdowns.some((draft) => draft.episodeId !== null),
+  );
+  return same ? nameOf(same) : '';
+}
+const nameOf = ({ order, title }: ScriptEpisodeSummary) => `第 ${order} 集${title && `“${title}”`}`;
+const findSame = (
+  { scripts }: WorkScripts,
+  { id, order, title }: ScriptEpisode,
+  isDone: (one: ScriptEpisodeSummary) => boolean,
+) =>
+  scripts
     .flatMap((script) => script.episodes)
     .find(
       (one) =>
         one.id !== id &&
-        one.breakdowns.some((draft) => draft.episodeId !== null) &&
+        isDone(one) &&
         (one.title && title ? one.title === title : one.order === order),
     );
-  return same ? `第 ${same.order} 集${same.title && `“${same.title}”`}` : '';
+
+/** 换剧本时导入的，镜头已经对应到它，不用再拆。 */
+function InUse({ episode, episodeId }: { episode: ScriptEpisode; episodeId: string }) {
+  return (
+    <div className="script-start">
+      <h1>已经用它换过剧本</h1>
+      <p>镜头现在对应的就是这份剧本，不用再拆。</p>
+      <div className="actions">
+        <ButtonLink variant="primary" size="large" to={`/episodes/${episodeId}`}>
+          去看镜头
+        </ButtonLink>
+        <ButtonLink size="large" to={comparePath(episode.work.id, episodeId)}>
+          看换了什么
+        </ButtonLink>
+      </div>
+    </div>
+  );
+}
+
+/** 同一集已经确认过：多半是剧本改了再导入的，可以更新原来的，不用再建一集。 */
+function UpdateOffer({ scripts, episode }: { scripts: WorkScripts; episode: ScriptEpisode }) {
+  const same = findSame(scripts, episode, (one) => one.usedBy !== null);
+  if (!same?.usedBy || isSplitting(episode)) return null;
+  return (
+    <div className="script-start">
+      <Notice tone="info">
+        <p>
+          {nameOf(same)}
+          已经确认过。如果这是改过的剧本，可以和原来的逐处对照，只改要改的镜头，不用重新拆。
+        </p>
+        <div className="actions">
+          <ButtonLink size="small" to={comparePath(episode.work.id, same.usedBy, episode.id)}>
+            和原来的对照
+          </ButtonLink>
+        </div>
+      </Notice>
+    </div>
+  );
 }
 
 /** 还没有拆分稿：左边先看原文，中间写现在能做什么。 */
@@ -333,7 +394,8 @@ const HeaderButton = ({
 );
 
 function stateOf(episode: WorkScripts['scripts'][number]['episodes'][number]): string {
-  if (episode.breakdowns.some((draft) => draft.episodeId !== null)) return '已确认';
+  if (episode.usedBy) return '已确认';
+  if (episode.breakdowns.some((draft) => draft.episodeId !== null)) return '换成别的了';
   if (isSplitting(episode)) return '正在拆';
   const [draft] = episode.breakdowns;
   if (draft) return draft.blocking > 0 ? `${draft.blocking} 处要处理` : '等你确认';

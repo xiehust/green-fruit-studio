@@ -1,4 +1,5 @@
 import type { RescriptProblem } from './rescript.ts';
+import { isBeside, type SpeakerName } from './rescript-names.ts';
 import {
   asidesIn,
   hasWord,
@@ -18,7 +19,7 @@ import { align, similarity, spanMapper, withoutSpaces } from './script-diff.ts';
  * 一段改过之后，原来的每句台词到了哪里，还有哪些字像在说话、没有人念。
  *
  * 一段里不止一处在说话时，只看符号：每一句从哪里开始、到哪里结束，要么由成对的引号定，要么从“称呼：”
- * 到下一个“称呼：”之前。这样一句一句地对，不按字对，否则会把别人的名字也带进来。有一句定不下来，整段都
+ * 到下一个“称呼：”之前。原来就用破折号之类代替冒号的，也一样看。这样一句一句地对，不按字对，否则会把别人的名字也带进来。有一句定不下来，整段都
  * 不替主人改。只有一处在说话时才按字对。
  */
 
@@ -26,9 +27,11 @@ export interface PlacedLine {
   span: Span;
   problem: RescriptProblem | null;
 }
-interface Paragraph {
+export interface Paragraph {
   text: string;
   shape: ParagraphShape;
+  /** 没有写冒号的称呼。 */
+  names: readonly SpeakerName[];
 }
 const textOf = (text: string, { start, end }: Span) => text.slice(start, end);
 const isInside = (inner: Span, outer: Span) => outer.start <= inner.start && inner.end <= outer.end;
@@ -50,7 +53,10 @@ interface Reading {
 /** 引号里是一整句话：最后有标点。没有的多半只是一个词，例如招牌上的“归鸟”。 */
 const isSentence = (words: string) => /[。！？!?…~～—，,；;][\s’'』」]*$/.test(words);
 
-function readSpeech({ text, shape }: Paragraph, isName: (label: string) => boolean): Reading {
+function readSpeech(
+  { text, shape, names }: Paragraph,
+  isName: (label: string) => boolean,
+): Reading {
   const { colons, quotes, asides } = shape;
   const all: Speech[] = [];
   let isSure = true;
@@ -66,10 +72,13 @@ function readSpeech({ text, shape }: Paragraph, isName: (label: string) => boole
   };
   const used = new Set<Span>();
   const marks = [
-    ...colons.map((at) => ({ at, quote: null })),
-    ...quotes.map((quote) => ({ at: quote.start, quote })),
+    ...colons
+      .filter((at) => !names.some((name) => name.start < at && at <= name.end))
+      .map((at) => ({ at, quote: null, name: null })),
+    ...names.map((name) => ({ at: name.end, quote: null, name })),
+    ...quotes.map((quote) => ({ at: quote.start, quote, name: null })),
   ].sort((a, b) => a.at - b.at || (a.quote ? 1 : -1));
-  for (const { at, quote } of marks) {
+  for (const { at, quote, name } of marks) {
     if (quote) {
       if (used.has(quote)) continue;
       const words = textOf(text, quote);
@@ -80,7 +89,7 @@ function readSpeech({ text, shape }: Paragraph, isName: (label: string) => boole
       from = Math.max(from, quote.end);
       continue;
     }
-    const lead = labelBefore(text, from, at);
+    const lead = name ?? labelBefore(text, from, at);
     if (open !== null) {
       // 前一处到下一个称呼为止。不是认识的称呼时，说不准称呼从哪个字开始。
       if (!lead || !isName(lead.label)) isSure = false;
@@ -100,8 +109,9 @@ function readSpeech({ text, shape }: Paragraph, isName: (label: string) => boole
     from = direct.end;
     // “好”是什么意思？这样的，引号后面可能还在说。
     if (!isSentence(textOf(text, direct))) {
-      const next = marks.find((one) => one.at > direct.end)?.at ?? text.length;
-      const until = labelBefore(text, direct.end, next)?.start ?? next;
+      const next = marks.find((one) => one.at > direct.end);
+      const end = next?.at ?? text.length;
+      const until = (next?.name ?? labelBefore(text, direct.end, end))?.start ?? end;
       if (hasWord(text.slice(direct.end, until))) isSure = false;
     }
   }
@@ -302,7 +312,10 @@ function matchSpeech(old: readonly Speech[], next: readonly Speech[]): Map<Speec
 /** 新的位置里多带进来的引号、括号和引号外面的字，去掉；分不清的写明。 */
 function refine(old: Paragraph, line: Span, next: Paragraph, mapped: Span): PlacedLine | null {
   const isWhole = wholeSpeech(next.text, next.shape);
-  const trimmed = trimSpan(next.text, mapped);
+  // 从称呼中间开始的，是称呼和第一个字一起变了，按字对时连在了一起。
+  const label = next.names.find((one) => one.start <= mapped.start && mapped.start < one.end);
+  const start = label && label.end < mapped.end ? label.end : mapped.start;
+  const trimmed = trimSpan(next.text, { start, end: mapped.end });
   if (!trimmed) return null;
   let span =
     isWhole && trimmed.start === isWhole.start - 1 && trimmed.end === isWhole.end + 1
@@ -319,21 +332,26 @@ function refine(old: Paragraph, line: Span, next: Paragraph, mapped: Span): Plac
   const [was, now] = [textOf(old.text, line), textOf(next.text, span)];
   if (!hasWord(now) && hasWord(was)) return null;
   // 前面的称呼没有了，字也不像，是整句换成了叙述，不是台词改了字。
-  const isLabeled = (text: string, at: number) => labelBefore(text, 0, at) !== null;
-  const isLost = isLabeled(old.text, line.start) && !isLabeled(next.text, span.start);
+  const isLabeled = ({ text, shape, names }: Paragraph, at: number) =>
+    labelBefore(text, 0, at) !== null ||
+    names.some((name) => name.end <= at && isBeside(text, shape, name.end, at));
+  const isLost = isLabeled(old, line.start) && !isLabeled(next, span.start);
   if (isLost && similarity(was, now) < SIMILAR) return null;
   if (isLost) problem ??= 'mixed';
-  const colonsIn = (shape: ParagraphShape, one: Span) =>
-    shape.colons.filter((at) => at > one.start && at <= one.end).length;
-  if (colonsIn(next.shape, span) > colonsIn(old.shape, line)) {
+  const colonsIn = ({ shape, names }: Paragraph, one: Span) =>
+    [...shape.colons, ...names.map((name) => name.end)].filter(
+      (at) => at > one.start && at <= one.end,
+    ).length;
+  if (colonsIn(next, span) > colonsIn(old, line)) {
     // 换了人、又整句重写的，会把前面的称呼也带进来。
-    const colon = next.shape.colons.find((at) => at > span.start) ?? 0;
-    const lead = labelBefore(next.text, 0, colon);
+    const name = next.names.find((one) => one.start === span.start);
+    const colon = name?.end ?? next.shape.colons.find((at) => at > span.start) ?? 0;
+    const lead = name ?? labelBefore(next.text, 0, colon);
     const words = trimSpan(next.text, { start: colon, end: span.end });
     if (lead && lead.start === span.start && words && !crossesQuote(next.shape, words)) {
       span = words;
     }
-    if (colonsIn(next.shape, span) > colonsIn(old.shape, line)) problem ??= 'colon';
+    if (colonsIn(next, span) > colonsIn(old, line)) problem ??= 'colon';
   }
   if (crossesQuote(next.shape, span) && !crossesQuote(old.shape, line)) problem ??= 'mixed';
   // 句子最后的标点跟着它。
@@ -351,15 +369,17 @@ const crossesQuote = ({ quotes }: ParagraphShape, span: Span) =>
 
 /** 像在说话、还没有人念的字。speech 是由符号定下来的每一处话，不为空时只看它们，其余的是叙述。 */
 export function looseSpeech(
-  { text, shape }: Paragraph,
+  { text, shape, names }: Paragraph,
   spoken: readonly SpokenSpan[],
   speech: readonly Span[] | null,
 ): Span[] {
   if (speech) return trimAll(text, without(speech, [...spoken, ...shape.asides].sort(byStart)));
-  return trimAll(
-    text,
-    spoken.length > 0 ? unspokenSpans(text, shape, spoken) : possibleSpeech(text, shape),
-  );
+  // 称呼后面才开始说话，前面的是叙述，和冒号一样。
+  const colons = [...shape.colons, ...names.map((name) => name.end)].sort((a, b) => a - b);
+  const marked = { ...shape, colons };
+  const loose =
+    spoken.length > 0 ? unspokenSpans(text, marked, spoken) : possibleSpeech(text, marked);
+  return trimAll(text, without(loose, names));
 }
 const byStart = (a: Span, b: Span) => a.start - b.start;
 const trimAll = (text: string, spans: readonly Span[]) =>
