@@ -93,7 +93,7 @@ for (const color of THEMES) {
     await checkAccessibility(color)(page, '余额不足停下的');
     await page.goto(`/shots/${story.shotId}`);
     await openTab(page, '记录');
-    await page.getByRole('link', { name: '看这部作品停下的全部视频' }).click();
+    await page.getByRole('link', { name: '去确认，或者取消' }).click(SLOW);
     await expect(asking(page)).toBeInViewport();
     await asking(page).getByRole('button', { name: '都不要了，取消 1 个' }).focus();
     await page.keyboard.press('Enter');

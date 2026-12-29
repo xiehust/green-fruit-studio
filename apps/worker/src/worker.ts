@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { readHeldReasons } from '@green-fruit/api/held';
+import { findHeldToAsk, readHeldReasons } from '@green-fruit/api/held';
 import { recoverInterrupted, transitions, WORKER_LOCK } from '@green-fruit/jobs';
 import { TextModelError } from '@green-fruit/models';
 import type { JobKind } from '@green-fruit/shared';
@@ -130,6 +130,7 @@ async function processJobs(context: Context, tickMs: number, waiting: Waiting): 
         if (Date.now() >= recoverAt) {
           recoverAt = Date.now() + RECOVER_INTERVAL_MS;
           await recoverInterrupted(context.db, new Set(running.keys()));
+          await askAboutHeld(context);
         }
       } catch (error) {
         console.error('读取任务失败，稍后再试', messageOf(error));
@@ -194,6 +195,16 @@ async function handle(context: Context, job: JobRow): Promise<void> {
   return job.status === 'submitted'
     ? pollVideo(context, job, vendor)
     : downloadVideo(context, job, vendor);
+}
+
+/**
+ * 停下之后变了的，马上标出来，首页才会提醒。不能等轮到它再交的时候：一直没有充值时，前面的每试一次，后面的
+ * 就再推迟一次，可能很久都轮不到。
+ */
+async function askAboutHeld({ db }: Context) {
+  for (const { id, reasons } of await findHeldToAsk(db)) {
+    await transitions.askToConfirm(db, id, reasons);
+  }
 }
 
 /**

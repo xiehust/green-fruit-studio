@@ -77,6 +77,26 @@ export async function readHeldStates(
   );
 }
 
+/** 还没有标出来、但已经要人确认的，和各自的原因。 */
+export async function findHeldToAsk(
+  db: Kysely<Database>,
+): Promise<{ id: string; reasons: ConfirmReason[] }[]> {
+  return readConsistently(db, async (snapshot) => {
+    const jobs = await snapshot
+      .selectFrom('jobs')
+      .selectAll()
+      .where('kind', '=', 'video')
+      .where('status', '=', 'queued')
+      .where('paused_at', 'is not', null)
+      .where('confirm_reasons', 'is', null)
+      .execute();
+    const states = jobs.length > 0 ? await readHeldStates(snapshot, jobs) : new Map();
+    return [...states]
+      .map(([id, { reasons }]) => ({ id, reasons }))
+      .filter(({ reasons }) => reasons.length > 0);
+  });
+}
+
 /** 一个停下的任务为什么不能自动接着交。为空就可以。 */
 export async function readHeldReasons(db: Kysely<Database>, job: JobRow): Promise<ConfirmReason[]> {
   const states = await readConsistently(db, (snapshot) => readHeldStates(snapshot, [job]));
