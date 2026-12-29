@@ -1,4 +1,5 @@
 import type {
+  BatchQuote,
   CanvasReference,
   EpisodeCanvas,
   EpisodeProgress,
@@ -11,6 +12,7 @@ import { useRef } from 'react';
 import { lookOfShot } from '../stages.ts';
 import type { Tone } from '../ui/Badge.tsx';
 import { type CanvasLayout, referenceKey } from './layout.ts';
+import { type FillPrice, priceOf } from './prices.ts';
 import {
   countScene,
   findSelection,
@@ -51,23 +53,32 @@ export type SceneNode = Node<
     totalMs: number;
     counts: SceneCounts;
     episodeId: string;
+    /** 补齐这一场要多少钱。还没有算出来时为 null。 */
+    fill: FillPrice | null;
   },
   'scene'
 >;
 export type ShotNode = Node<
   {
     shot: ShotSummary;
+    /** 和它合成一段的别的镜头的编号。 */
+    together: number[];
     progress: ShotProgress | undefined;
     selected: boolean;
     emphasis: Emphasis;
     /** 用 Tab 键走到镜头时停在哪一个。整个画布只有一个，其余用方向键走。 */
     tabbable: boolean;
     landscape: boolean;
+    /** 整集预演正在放它。 */
+    playing: boolean;
   },
   'shot'
 >;
+/** 展开的制作过程。内容由右边一栏放进来，这里只留位置。 */
+export type ProcessNode = Node<{ shotId: string; pointerX: number }, 'process'>;
 export type SegmentNode = Node<{ label: string | null }, 'segment'>;
-export type BoardNode = ScriptNode | ReferenceNode | SceneNode | ShotNode | SegmentNode;
+export type BoardNode =
+  ScriptNode | ReferenceNode | SceneNode | ShotNode | SegmentNode | ProcessNode;
 
 /** 剧本、造型和地点各用一种颜色，连线和图标一样。造型依次轮着用。 */
 const LOOK_MARKS = [4, 3, 5, 9, 7, 8, 13, 10, 14, 11];
@@ -88,12 +99,16 @@ export function buildNodes({
   layout,
   target,
   drag,
+  playingShotId,
+  quote,
 }: {
   canvas: EpisodeCanvas;
   progress: EpisodeProgress;
   layout: CanvasLayout;
   target: Target;
   drag: { shotId: string; position: { x: number; y: number } } | null;
+  playingShotId: string | null;
+  quote: BatchQuote | null;
 }): BoardNode[] {
   const { episode, references, script } = canvas;
   const { scenes } = episode;
@@ -165,6 +180,7 @@ export function buildNodes({
         totalMs: totalOf(shots),
         counts: countScene(shots.flatMap(({ id }) => progressOf.get(id) ?? [])),
         episodeId: episode.id,
+        fill: quote && priceOf(quote, scene.id),
       },
     });
     for (const segment of layout.segments) {
@@ -206,12 +222,27 @@ export function buildNodes({
         zIndex: isDragged ? 4 : 2,
         data: {
           shot,
+          together: shots.flatMap(({ id, segmentId, number }) =>
+            segmentId === shot.segmentId && id !== shot.id ? number : [],
+          ),
           progress: own,
           selected: isSelected,
           emphasis: emphasize(lit, shot.id),
           tabbable: shot.id === stop,
           landscape,
+          playing: shot.id === playingShotId,
         },
+      });
+      // 紧跟在镜头后面，按 Tab 就能从镜头走进来。
+      if (layout.process?.shotId !== shot.id) continue;
+      const { box: around, pointerX } = layout.process;
+      nodes.push({
+        ...place(around),
+        id: 'process',
+        type: 'process',
+        className: 'node-process',
+        zIndex: 1,
+        data: { shotId: shot.id, pointerX },
       });
     }
   }

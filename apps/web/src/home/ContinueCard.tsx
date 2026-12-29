@@ -78,7 +78,7 @@ export function ContinueCard({ latest }: { latest: LatestEpisode }) {
                     aria-label={name}
                     title={name}
                   >
-                    <VideoThumb videoId={found?.videoId} />
+                    <VideoThumb videoId={found?.videoId} atMs={found?.videoAtMs} />
                     <span className="strip-number" aria-hidden="true">
                       {shot.number}
                     </span>

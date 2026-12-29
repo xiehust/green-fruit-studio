@@ -20,6 +20,7 @@ const SLOW_FILES: Record<string, number> = {
   'batch.test.ts': 5,
   'shots.test.ts': 4.5,
   'home.test.ts': 4,
+  'canvas.test.ts': 6,
   'settings.test.ts': 3,
 };
 const OTHER_SECONDS = 2;

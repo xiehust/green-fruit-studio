@@ -5,32 +5,50 @@ import {
   SHOT_SIZE_LABELS,
   seconds,
 } from '@green-fruit/shared';
-import { Clapperboard, MapPin, PanelRightClose, PanelRightOpen } from 'lucide-react';
+import {
+  Clapperboard,
+  MapPin,
+  Maximize2,
+  PanelRightClose,
+  PanelRightOpen,
+  Scissors,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router';
+import { createPortal, flushSync } from 'react-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { api, onWrite } from '../api.ts';
+import { BatchDialog } from '../batch/BatchDialog.tsx';
+import { shotsLabel } from '../batch/words.ts';
+import { moveTo } from '../jump.ts';
 import { LoadedView } from '../LoadedView.tsx';
-import { episodeShotsPath } from '../links.ts';
+import { canvasPath, episodeShotsPath } from '../links.ts';
 import { Problem } from '../Problems.tsx';
+import { usePlayingShot } from '../preview/usePreviewPlayer.ts';
 import { RefreshProblem } from '../RefreshProblem.tsx';
+import { SEGMENT_BOX } from '../segment/regroup.ts';
 import { useTitle } from '../shell/Page.tsx';
 import { useEnterWork, usePlace } from '../shell/place.tsx';
-import { ButtonLink, IconButton } from '../ui/Button.tsx';
+import { ShotTabs } from '../shot/ShotInspector.tsx';
+import { ShotProvider, type ShotTab } from '../shot/ShotProvider.tsx';
+import { Button, ButtonLink, IconButton } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { useConfirm } from '../ui/Dialog.tsx';
 import { EmptyState } from '../ui/EmptyState.tsx';
+import { Notice } from '../ui/Notice.tsx';
 import { notify } from '../ui/Toast.tsx';
+import { Tooltip } from '../ui/Tooltip.tsx';
 import { useAction } from '../useAction.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { useRefreshOnReturn } from '../useRefreshOnReturn.ts';
 import { Board } from './Board.tsx';
-import { planMove } from './moving.ts';
+import { Drawer } from './Drawer.tsx';
+import { type MovePlan, planMove } from './moving.ts';
 import { Overview } from './Overview.tsx';
+import { useFillPrices } from './prices.ts';
 import { ReferencePeek } from './ReferencePeek.tsx';
-import { ShotPeek } from './ShotPeek.tsx';
+import { ShotProcess } from './ShotProcess.tsx';
 import { findSelection, readTarget, type Selection, type Target } from './state.ts';
-import { TaskDrawer } from './TaskDrawer.tsx';
 import { useRemembered } from './useRemembered.ts';
 import './canvas.css';
 
@@ -60,13 +78,35 @@ function Canvas({ loaded, url }: { loaded: EpisodeCanvas; url: string }) {
   const target = readTarget(params);
   const selection = findSelection(latest, target);
   const select = useCallback(
-    (next: Target) => void setParams(next ? { [next.kind]: next.id } : {}, { replace: true }),
+    (next: Target, expand = false) => {
+      setExpanded(expand);
+      void setParams(next ? { [next.kind]: next.id } : {}, { replace: true });
+    },
     [setParams],
   );
+  /** 选中的镜头下面，制作过程有没有展开。从别的页面带着镜头过来时，直接展开。 */
+  const [isExpanded, setExpanded] = useState(target?.kind === 'shot');
+  const selectedShotId = selection?.kind === 'shot' ? selection.shot.id : null;
+  /** 画布上给制作过程留的位置，内容由右边一栏放进去，两边是同一份。 */
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+
+  /** 预演正放到哪个镜头。只在画布上标出来，选中的和右边一栏都不变：那里有付费按钮。 */
+  const playingShotId = usePlayingShot();
+
+  const quote = useFillPrices(latest, progress);
+  const [filling, setFilling] = useState<Filling>(null);
+  const openFill = useCallback((scope: string) => setFilling(scope), []);
   const navigate = useNavigate();
   const open = useCallback((shotId: string) => void navigate(`/shots/${shotId}`), [navigate]);
-  const { move, problem: moveProblem } = useMove(latest);
+  const { move, problem: moveProblem, blocked, clear } = useMove(latest);
   const [isPanelOpen, setPanelOpen] = useRemembered('canvas-panel', true);
+  /** 去右边的“和谁一起生成”拆开。那里有没保存的内容时，会请人先保存。 */
+  const goSplit = (shotId: string) => {
+    clear();
+    flushSync(() => setPanelOpen(true));
+    if (shotId === selectedShotId) moveTo(document.getElementById(SEGMENT_BOX));
+    void navigate(`${canvasPath(episode.id, shotId)}#${SEGMENT_BOX}`, { replace: true });
+  };
   const isEmpty = episode.scenes.length === 0;
   return (
     <div className={classes('canvas-page', !isPanelOpen && 'wide')}>
@@ -88,14 +128,20 @@ function Canvas({ loaded, url }: { loaded: EpisodeCanvas; url: string }) {
             canvas={latest}
             progress={progress}
             target={target}
+            isExpanded={isExpanded}
+            playingShotId={playingShotId}
+            quote={quote}
             onSelect={select}
             onOpen={open}
             onMove={move}
+            onFill={openFill}
+            onSlot={setSlot}
           />
         )}
         <div className="canvas-notices">
           <RefreshProblem problem={problem} refresh={refresh} />
           <Problem text={moveProblem} />
+          {blocked && <Blocked plan={blocked} onSplit={goSplit} />}
         </div>
         {!isPanelOpen && (
           <div className="canvas-reopen">
@@ -108,16 +154,28 @@ function Canvas({ loaded, url }: { loaded: EpisodeCanvas; url: string }) {
           </div>
         )}
       </section>
-      {isPanelOpen && (
-        <Side
-          canvas={latest}
-          progress={progress}
-          selection={selection}
-          onSelect={select}
-          onClose={() => setPanelOpen(false)}
-        />
-      )}
-      <TaskDrawer episodeId={episode.id} progress={progress} />
+      <Side
+        isOpen={isPanelOpen}
+        canvas={latest}
+        progress={progress}
+        selection={selection}
+        slot={isExpanded ? slot : null}
+        onSelect={select}
+        onCollapseProcess={() => setExpanded(false)}
+        onOpenChange={setPanelOpen}
+      />
+      <Drawer
+        episodeId={episode.id}
+        progress={progress}
+        currentShotId={selectedShotId}
+        onShotChange={(shotId) => select({ kind: 'shot', id: shotId })}
+      />
+      <FillDialogs
+        episode={episode}
+        filling={filling}
+        onClose={() => setFilling(null)}
+        onChanged={refresh}
+      />
     </div>
   );
 }
@@ -146,11 +204,11 @@ function useProgress(episodeId: string, loaded: EpisodeProgress): EpisodeProgres
 function useMove({ episode }: EpisodeCanvas) {
   const confirm = useConfirm();
   const { run, problem } = useAction();
-  const [blocked, setBlocked] = useState('');
+  const [blocked, setBlocked] = useState<BlockedPlan | null>(null);
   const move = async (shotId: string, to: number) => {
     const scene = episode.scenes.find(({ shots }) => shots.some(({ id }) => id === shotId));
     const plan = scene && planMove(scene.shots, shotId, to);
-    setBlocked(plan?.kind === 'blocked' ? plan.reason : '');
+    setBlocked(plan?.kind === 'blocked' ? plan : null);
     if (plan?.kind !== 'move') return;
     if (!(await confirm(plan.question))) return;
     await run('移动', async () => {
@@ -158,45 +216,175 @@ function useMove({ episode }: EpisodeCanvas) {
       notify(plan.done);
     });
   };
-  return { move, problem: blocked || problem };
+  return { move, problem, blocked, clear: () => setBlocked(null) };
+}
+type BlockedPlan = Extract<MovePlan, { kind: 'blocked' }>;
+
+/** 合成一段的镜头不能隔开。写明怎么办，可以直接去拆开。 */
+function Blocked({
+  plan: { reason, together },
+  onSplit,
+}: {
+  plan: BlockedPlan;
+  onSplit: (shotId: string) => void;
+}) {
+  const [first] = together;
+  return (
+    <Notice tone="error">
+      <p>{reason}。</p>
+      {first && (
+        <div className="actions">
+          <Button size="small" icon={Scissors} onClick={() => onSplit(first.id)}>
+            去拆开{shotsLabel(together)}
+          </Button>
+        </div>
+      )}
+    </Notice>
+  );
+}
+
+/** 打开了哪一处的报价框：整集，或者一场的编号。 */
+type Filling = string | null;
+const WHOLE = 'episode';
+
+/**
+ * 每一处各有一个报价框，一直放在页面里：没收到回答时关掉再打开，仍然记得那一份还没有弄清。
+ * 打开之前什么都不读。
+ */
+function FillDialogs({
+  episode,
+  filling,
+  onClose,
+  onChanged,
+}: {
+  episode: EpisodeCanvas['episode'];
+  filling: Filling;
+  onClose: () => void;
+  onChanged: () => Promise<void>;
+}) {
+  const changed = useCallback(() => void onChanged(), [onChanged]);
+  return (
+    <>
+      <BatchDialog
+        open={filling === WHOLE}
+        onClose={onClose}
+        title="补齐整集"
+        scope={{ kind: 'episode', id: episode.id }}
+        onChanged={changed}
+      />
+      {episode.scenes.map(({ id }, index) => (
+        <BatchDialog
+          key={id}
+          open={filling === id}
+          onClose={onClose}
+          title={`补齐第 ${index + 1} 场`}
+          scope={{ kind: 'scene', id }}
+          onChanged={changed}
+        />
+      ))}
+    </>
+  );
 }
 
 /** 右边一栏：选中的镜头或定稿；都没有选时，写这一集做到哪里、下一步做什么。 */
 function Side({
+  isOpen,
   canvas,
   progress,
   selection,
+  slot,
   onSelect,
-  onClose,
+  onCollapseProcess,
+  onOpenChange,
 }: {
+  isOpen: boolean;
   canvas: EpisodeCanvas;
   progress: EpisodeProgress;
   selection: Selection | null;
+  /** 画布上放制作过程的位置。没有展开时为 null。 */
+  slot: HTMLElement | null;
   onSelect: (target: Target) => void;
-  onClose: () => void;
+  onCollapseProcess: () => void;
+  onOpenChange: (isOpen: boolean) => void;
 }) {
   const { title, note } = useMemo(() => describe(canvas, selection), [canvas, selection]);
+  const shotId = selection?.kind === 'shot' ? selection.shot.id : null;
+  // 收起时只是看不见：画布上的制作过程还要用它的内容，写到一半的也不会丢。
   return (
-    <section className="inspector canvas-side" aria-label={title}>
+    <section className="inspector canvas-side" aria-label={title} hidden={!isOpen}>
       <header className="canvas-side-header">
         <h2 className="cut">{title}</h2>
         <span className="muted cut">{note}</span>
-        <IconButton icon={PanelRightClose} label="收起右边一栏" size="small" onClick={onClose} />
-      </header>
-      {selection?.kind === 'shot' ? (
-        <ShotPeek
-          key={selection.shot.id}
-          canvas={canvas}
-          selection={selection}
-          progress={progress.shots.find(({ shotId }) => shotId === selection.shot.id)}
-          onSelect={onSelect}
+        {shotId && (
+          <Tooltip text="去分镜页，放大比较候选">
+            <Link
+              to={`/shots/${shotId}`}
+              className="button quiet small icon-only"
+              aria-label="去分镜页打开这个镜头"
+            >
+              <Maximize2 size={14} aria-hidden />
+            </Link>
+          </Tooltip>
+        )}
+        <IconButton
+          icon={PanelRightClose}
+          label="收起右边一栏"
+          size="small"
+          onClick={() => onOpenChange(false)}
         />
-      ) : selection ? (
-        <ReferencePeek canvas={canvas} reference={selection.reference} onSelect={onSelect} />
-      ) : (
-        <Overview canvas={canvas} progress={progress} onSelect={onSelect} />
-      )}
+      </header>
+      <div className="canvas-side-body">
+        {shotId ? (
+          <ShotSide
+            shotId={shotId}
+            landscape={canvas.aspectRatio === '16:9'}
+            slot={slot}
+            onCollapse={onCollapseProcess}
+            onShow={() => onOpenChange(true)}
+          />
+        ) : selection?.kind === 'reference' ? (
+          <ReferencePeek canvas={canvas} reference={selection.reference} onSelect={onSelect} />
+        ) : (
+          <Overview canvas={canvas} progress={progress} onSelect={onSelect} />
+        )}
+      </div>
     </section>
+  );
+}
+
+/** 停在一个镜头上这么久才去读它。按住方向键走过的不用读。 */
+const SETTLE_MS = 120;
+
+function ShotSide({
+  shotId,
+  landscape,
+  slot,
+  onCollapse,
+  onShow,
+}: {
+  shotId: string;
+  landscape: boolean;
+  slot: HTMLElement | null;
+  onCollapse: () => void;
+  /** 右边收起着的话，先展开。 */
+  onShow: () => void;
+}) {
+  const [settled, setSettled] = useState(shotId);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(shotId), SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [shotId]);
+  const [tab, setTab] = useState<ShotTab>('content');
+  if (settled !== shotId) return <p className="loading">正在读取…</p>;
+  return (
+    <ShotProvider shotId={shotId} tab={tab} onTab={setTab}>
+      <ShotTabs />
+      {slot &&
+        createPortal(
+          <ShotProcess landscape={landscape} onShowPanel={onShow} onClose={onCollapse} />,
+          slot,
+        )}
+    </ShotProvider>
   );
 }
 

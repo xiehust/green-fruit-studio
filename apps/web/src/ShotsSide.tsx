@@ -71,7 +71,7 @@ function Item({
   const tone = progress?.attentionJobId ? 'warn' : progress?.active ? 'run' : look?.tone;
   return (
     <SideLink to={`/shots/${shot.id}`} className="side-item">
-      <VideoThumb videoId={progress?.videoId} />
+      <VideoThumb videoId={progress?.videoId} atMs={progress?.videoAtMs} />
       <span className="side-text">
         <span className="side-row">
           <span className="side-name">

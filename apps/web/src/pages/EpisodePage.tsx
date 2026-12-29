@@ -420,7 +420,7 @@ function ShotRow({
     <tr>
       <td>
         <div className="shot-cell">
-          <VideoThumb videoId={progress?.videoId} />
+          <VideoThumb videoId={progress?.videoId} atMs={progress?.videoAtMs} />
           <Link to={`/shots/${shot.id}`} className="strong-link">
             镜头 {shot.number}
           </Link>

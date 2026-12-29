@@ -462,6 +462,8 @@ export interface ShotProgress {
   speech: { lines: number; ready: number };
   /** 列表里显示的画面：选用的候选，还没有选用时是最新的。没有视频时为 null。 */
   videoId: string | null;
+  /** 这个镜头在上面那个视频里从哪里开始。几个镜头合成一段时，后面的不是 0。 */
+  videoAtMs: number;
   /** 有任务正在进行。 */
   active: Activity | null;
   /** 等人处理的任务：状态不明，或下载失败。没有时为 null。 */

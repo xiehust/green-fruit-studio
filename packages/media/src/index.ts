@@ -18,5 +18,6 @@ export {
   type MediaStore,
   mediaDirectoryFromEnv,
   StorageFullError,
+  type ThumbnailFrame,
 } from './store.ts';
 export { createThumbnails, NoPictureError } from './thumbnail.ts';

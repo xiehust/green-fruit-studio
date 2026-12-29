@@ -2,8 +2,12 @@
 .canvas-page {
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
-  grid-template-columns: minmax(0, 1fr) 340px;
+  grid-template-columns: minmax(0, 1fr) 356px;
   height: 100%;
+}
+
+.canvas-side[hidden] {
+  display: none;
 }
 
 .canvas-page.wide {
@@ -31,8 +35,17 @@
 }
 
 .canvas-side {
+  display: flex;
+  flex-direction: column;
   grid-row: 1 / 3;
   grid-column: 2;
+  overflow: hidden;
+}
+
+.canvas-side-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .canvas-notices {
@@ -66,7 +79,7 @@
   --xy-minimap-mask-background-color: color-mix(in srgb, var(--bg-page) 62%, transparent);
   --xy-minimap-mask-stroke-color: var(--accent);
   --xy-minimap-mask-stroke-width: 6;
-  --xy-attribution-background-color: transparent;
+  --xy-attribution-background-color: var(--bg-page);
 }
 
 .canvas-board .react-flow__attribution {
@@ -102,7 +115,7 @@
   opacity: 1;
 }
 
-.react-flow__minimap-node.node-segment {
+.react-flow__minimap-node:is(.node-segment, .node-process) {
   display: none;
 }
 
@@ -253,13 +266,17 @@
   font-size: 11px;
 }
 
+.canvas-excerpt + .muted {
+  margin-top: auto;
+}
+
 .canvas-script-icon {
   color: var(--mark-1);
 }
 
 .canvas-excerpt {
   display: -webkit-box;
-  flex: 1;
+  flex: none;
   overflow: hidden;
   color: var(--text-2);
   -webkit-box-orient: vertical;
@@ -316,6 +333,23 @@
   background: color-mix(in srgb, var(--bg-panel) 76%, transparent);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-panel);
+  container-type: inline-size;
+}
+
+/* 一行只放四个镜头时，先让出不要紧的，名字和按钮要看得全。 */
+@container (max-width: 700px) {
+  .canvas-scene-size,
+  .canvas-scene-counts .badge:not(.ok, .warn, .run) {
+    display: none;
+  }
+
+  /* 读屏软件仍然念得出是哪一场。 */
+  .canvas-scene-number {
+    position: absolute;
+    width: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 
 .canvas-scene > header {
@@ -529,10 +563,8 @@
 
 /* 右边一栏 */
 .canvas-side-header {
-  position: sticky;
-  top: 0;
-  z-index: 1;
   display: flex;
+  flex: none;
   gap: 8px;
   align-items: center;
   padding: 12px 12px 12px 18px;
@@ -547,6 +579,15 @@
 .canvas-side-header .muted {
   flex: 1;
   font-size: var(--size-small);
+}
+
+/* 右边很窄，写着金额的大按钮占满一行，写不下就换行。 */
+.canvas-side .button.large {
+  width: 100%;
+  height: auto;
+  min-height: 42px;
+  padding: 6px 8px;
+  white-space: normal;
 }
 
 .canvas-steps {
@@ -705,6 +746,278 @@
 
 @media (max-width: 1360px) {
   .canvas-page {
-    grid-template-columns: minmax(0, 1fr) 320px;
+    grid-template-columns: minmax(0, 1fr) 324px;
   }
+}
+
+/* 展开的制作过程 */
+.canvas-process {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  padding: 10px 14px 12px;
+  background: var(--bg-control);
+  border: 1px solid var(--accent-line);
+  border-radius: 13px;
+  pointer-events: auto;
+}
+
+.canvas-process-pointer {
+  position: absolute;
+  top: -7px;
+  width: 12px;
+  height: 12px;
+  background: var(--bg-control);
+  border: solid var(--accent-line);
+  border-width: 1px 0 0 1px;
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.canvas-process-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.canvas-process-content:empty {
+  display: none;
+}
+
+.canvas-process-content:not(:empty) + .canvas-process-waiting {
+  display: none;
+}
+
+.canvas-process-waiting {
+  margin: auto;
+  color: var(--text-2);
+}
+
+.canvas-process-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 24px;
+}
+
+.canvas-process-header h3 {
+  font-size: var(--size-small);
+}
+
+.canvas-process .muted {
+  color: var(--text-2);
+}
+
+.canvas-process-steps {
+  display: flex;
+  flex: 1;
+  gap: 10px;
+  min-height: 0;
+}
+
+.canvas-process-arrow {
+  align-self: center;
+  color: var(--text-3);
+}
+
+.canvas-process-step {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.canvas-process-step:first-child:not(:last-child) {
+  flex: none;
+  width: 208px;
+}
+
+.canvas-process-step:last-child {
+  flex: 1;
+}
+
+.canvas-process-step h4 {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 0;
+  font-weight: 600;
+  font-size: var(--size-small);
+}
+
+.canvas-process-step h4 .muted {
+  font-weight: 400;
+}
+
+.canvas-lines {
+  display: grid;
+  flex: 1;
+  gap: 6px;
+  align-content: start;
+  min-height: 0;
+  padding: 8px;
+  overflow-y: auto;
+  font-size: var(--size-small);
+  line-height: 1.45;
+  list-style: none;
+  background: var(--bg-card);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+}
+
+.canvas-lines li {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: 6px;
+  align-items: center;
+}
+
+.canvas-lines li > span > span {
+  display: block;
+}
+
+.canvas-line-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canvas-line-none {
+  display: grid;
+  height: 28px;
+  color: var(--text-3);
+  place-items: center;
+}
+
+.canvas-candidates {
+  display: flex;
+  flex: 1;
+  gap: 10px;
+  min-height: 0;
+  padding: 2px;
+  overflow-x: auto;
+  list-style: none;
+}
+
+.canvas-candidates > li {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 5px;
+  width: 96px;
+  font-size: 11px;
+  text-align: center;
+}
+
+.canvas-candidates.landscape > li {
+  width: 188px;
+}
+
+.canvas-candidate-picture {
+  position: relative;
+  height: 110px;
+  overflow: hidden;
+  background: var(--bg-card);
+  border-radius: 9px;
+  outline: 1px solid var(--line-strong);
+}
+
+.canvas-candidate.selected .canvas-candidate-picture {
+  outline: 2px solid var(--accent);
+}
+
+.canvas-candidate-picture > :is(img, video, .blank) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.canvas-candidate-name {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  padding: 1px 6px;
+  color: var(--on-media);
+  font-weight: 600;
+  background: var(--media-shade);
+  border-radius: 5px;
+}
+
+.canvas-candidate-name svg {
+  color: var(--on-media-warn);
+}
+
+.canvas-play {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  display: grid;
+  width: 26px;
+  height: 26px;
+  color: var(--on-media);
+  background: var(--media-shade);
+  border: 1px solid var(--on-media);
+  border-radius: 50%;
+  cursor: pointer;
+  place-items: center;
+}
+
+.canvas-more {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  height: 110px;
+  color: var(--text-2);
+  background: none;
+  border: 1.5px dashed var(--line-strong);
+  border-radius: 9px;
+  cursor: pointer;
+  place-content: center;
+  place-items: center;
+}
+
+.canvas-more:hover {
+  color: var(--text);
+  border-color: var(--text-3);
+}
+
+.canvas-shot-playing {
+  position: absolute;
+  top: 28px;
+  left: 6px;
+  z-index: 1;
+  display: flex;
+  gap: 3px;
+  align-items: center;
+  padding: 0 6px;
+  color: var(--on-media);
+  font-size: 11px;
+  line-height: 18px;
+  background: var(--media-shade);
+  border-radius: 5px;
+}
+
+.canvas-fill {
+  margin: 0 0 14px;
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.canvas-drawer-tabs {
+  gap: 18px;
+  align-self: stretch;
+  border-bottom: 0;
+}
+
+.canvas-drawer-tabs .tab {
+  margin-bottom: 0;
 }
