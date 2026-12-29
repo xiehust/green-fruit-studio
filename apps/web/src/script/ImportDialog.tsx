@@ -421,10 +421,17 @@ function Imported({
           <p>文件里的{notes.join('、')}没有导入。请对照原文看看有没有少什么。</p>
         </Notice>
       )}
-      {model && <ModelNotice model={model} workId={workId} />}
+      {model && <ModelNotice model={model} workId={workId} scriptEpisodeId={first?.id} />}
       <Problem text={problem} />
       <div className="dialog-actions">
-        {model && !model.problem && <SplitCost model={model} workId={workId} episodes={episodes} />}
+        {model && !model.problem && (
+          <SplitCost
+            model={model}
+            workId={workId}
+            scriptEpisodeId={first?.id}
+            episodes={episodes}
+          />
+        )}
         <Button onClick={() => void open()}>先看原文</Button>
         <Button
           variant="primary"

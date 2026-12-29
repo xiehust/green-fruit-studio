@@ -10,8 +10,8 @@ import {
 } from '@green-fruit/shared';
 import { expect, type Page, test } from '@playwright/test';
 import { startTextProvider, type TextProvider } from '../test/support/text-provider.ts';
-import { answer, signInWithPassword } from './support.ts';
-import { FAKE_PROVIDER_PORT, TEXT_MODEL_STUDIO } from './text-model-studio.ts';
+import { inStudio, SPLITTING, SPLITTING_PROVIDER_PORT } from './studios.ts';
+import { answer, signIn } from './support.ts';
 
 /** 用主人设置的文字模型拆：写明价格，没有拆成时说清有没有花钱，再试一次。连的是本机的假供应商。 */
 
@@ -19,10 +19,10 @@ import { FAKE_PROVIDER_PORT, TEXT_MODEL_STUDIO } from './text-model-studio.ts';
 test.describe.configure({ mode: 'serial' });
 let provider: TextProvider;
 test.beforeAll(async () => {
-  provider = await startTextProvider('openai', FAKE_PROVIDER_PORT);
+  provider = await startTextProvider('openai', SPLITTING_PROVIDER_PORT);
 });
 test.afterAll(() => provider.stop());
-test.use({ storageState: undefined, baseURL: TEXT_MODEL_STUDIO.url });
+test.use(inStudio(SPLITTING));
 
 const SLOW = { timeout: 30_000 };
 const heading = (page: Page) => page.getByRole('heading', { name: /^拆成 \d+ 场、\d+ 个镜头$/ });
@@ -40,10 +40,10 @@ async function goodAnswer(): Promise<string> {
 
 /** 登录并选好拆剧本用的模型。priced 为 false 时不填单价。 */
 async function chooseModel(page: Page, priced: boolean) {
-  await signInWithPassword(page);
+  await signIn(page);
   const send = async <T>(method: 'get' | 'post' | 'patch', url: string, data?: object) => {
     const response = await page.request[method](url, {
-      headers: { origin: TEXT_MODEL_STUDIO.url },
+      headers: { origin: SPLITTING.url },
       ...(data ? { data } : {}),
     });
     expect([url, response.ok()]).toEqual([url, true]);

@@ -5,14 +5,21 @@ import { Notice } from '../ui/Notice.tsx';
 import { modelSettingsPath } from './links.ts';
 import { describeEstimate } from './split-job.ts';
 
-function useModelSettings(workId: string) {
+/** 设置好之后要回到哪部作品的哪一集。 */
+export interface ReturnTo {
+  workId: string;
+  scriptEpisodeId?: string | undefined;
+}
+
+/** 只有管理员能设置，别人看不到链接。 */
+function useModelSettings({ workId, scriptEpisodeId }: ReturnTo) {
   const { user } = useSession();
-  return modelSettingsPath(workId, user.role === 'admin');
+  return user.role === 'admin' ? modelSettingsPath(workId, scriptEpisodeId) : null;
 }
 
 /** 没有设置文字模型，或者设置了但用不了时的说明。都正常时不显示。 */
-export function ModelNotice({ model, workId }: { model: TextModelQuote; workId: string }) {
-  const settings = useModelSettings(workId);
+export function ModelNotice({ model, ...from }: { model: TextModelQuote } & ReturnTo) {
+  const settings = useModelSettings(from);
   const link = settings && (
     <p>
       <Link to={settings}>去设置文字模型</Link>
@@ -43,14 +50,13 @@ export function ModelNotice({ model, workId }: { model: TextModelQuote; workId: 
 /** 开始拆的按钮旁边：用哪个模型、大约和最多要花多少。没有填单价时，可以去填。 */
 export function SplitCost({
   model,
-  workId,
   episodes,
+  ...from
 }: {
   model: TextModelQuote;
-  workId: string;
   episodes: readonly Pick<ScriptEpisodeSummary, 'estimatedCents' | 'maxCents'>[];
-}) {
-  const settings = useModelSettings(workId);
+} & ReturnTo) {
+  const settings = useModelSettings(from);
   return (
     <span className="muted script-cost">
       用 {model.modelLabel}，{describeEstimate(model, episodes)}

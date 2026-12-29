@@ -1,4 +1,4 @@
-import type { DraftShot, ScriptSource } from '@green-fruit/shared';
+import { type DraftShot, hasWord, labelBefore, type ScriptSource } from '@green-fruit/shared';
 
 export interface SplitPlace {
   paragraph: number;
@@ -8,18 +8,18 @@ export interface SplitPlace {
 }
 
 /** 一个镜头可以从哪里拆开：每一段的开头，和每一小句的开头。第一个不算，前面没有内容。 */
-export function splitPlaces({ paragraphs, infos }: ScriptSource, shot: DraftShot): SplitPlace[] {
+export function splitPlaces({ paragraphs, shapes }: ScriptSource, shot: DraftShot): SplitPlace[] {
   const places = shot.paragraphs.flatMap((paragraph) => {
     const text = paragraphs[paragraph - 1] ?? '';
-    const { speech = [], maybe = [] } = infos[paragraph - 1] ?? {};
+    const after = shapes[paragraph - 1]?.after ?? 0;
     const pieces: SplitPlace[] = [];
     for (const match of text.matchAll(/[^。！？；!?;…，,]+[。！？；!?;…，,”"」』）)]*/g)) {
       const at = pieces.length === 0 ? 0 : match.index;
       // 只有标点和空白的不单独算一句。
-      if (/[\p{L}\p{N}]/u.test(match[0])) pieces.push({ paragraph, at, text: match[0].trim() });
+      if (hasWord(match[0])) pieces.push({ paragraph, at, text: match[0].trim() });
     }
     // “陆沉：”不能单独留在前一个镜头里。
-    const spokenFrom = [...speech, ...maybe].find((span) => span.label !== '')?.start ?? 0;
+    const spokenFrom = labelBefore(text, 0, after) ? after : 0;
     return pieces.filter(({ at }) => at === 0 || at > spokenFrom);
   });
   return places.slice(1);

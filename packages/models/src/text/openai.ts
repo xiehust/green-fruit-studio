@@ -1,7 +1,7 @@
 import type { FormatLevel } from '@green-fruit/shared';
 import type { TextUsage } from '../text.ts';
 import { type ConnectionOptions, withConnection } from './connection.ts';
-import { ReportedError } from './failures.ts';
+import { ReportedError, TooLargeError } from './failures.ts';
 import { isStrict, portableSchema } from './json.ts';
 import { type Call, count, type Protocol, type Reply } from './protocol.ts';
 
@@ -37,6 +37,8 @@ export function openaiProtocol(
       // 有的服务不理会 stream，或者出错时仍然返回 200，内容是普通的 JSON。
       if (/^application\/json\b/i.test(response.headers.get('content-type') ?? '')) {
         readChunk((await readJson(response)) ?? {}, call);
+        // 收到的是完整的 JSON，没有说明原因也不会是只收到一半。
+        if (call.reply.started) call.reply.finish ??= 'complete';
         return;
       }
       if (!response.body) return;
@@ -117,7 +119,8 @@ function readChunk(chunk: Json, call: Call): void {
   if (typeof delta.content === 'string' && delta.content !== '') call.onText(delta.content);
   else if (delta.reasoning_content || delta.reasoning || delta.reasoning_details) call.onContent();
   if (typeof delta.refusal === 'string' && delta.refusal !== '') reply.finish = 'refused';
-  if (typeof choice.finish_reason === 'string') {
+  // 空字符串等于没有说明，有的服务每一段都带着它。
+  if (typeof choice.finish_reason === 'string' && choice.finish_reason !== '') {
     reply.finish = reply.finish === 'refused' ? 'refused' : readFinish(choice.finish_reason);
   }
 }
@@ -126,7 +129,8 @@ function readFinish(reason: string): Reply['finish'] {
   if (reason === 'length') return 'truncated';
   if (reason === 'content_filter') return 'refused';
   // 其他的都不算写完，例如 DeepSeek 用 insufficient_system_resource 和 aborted 表示中途被中断。
-  return reason === 'stop' ? 'complete' : 'stopped';
+  // eos 是 Together 等服务的写法，意思和 stop 一样。
+  return reason === 'stop' || reason === 'eos' ? 'complete' : 'stopped';
 }
 
 function readUsage(value: unknown): TextUsage | null {
@@ -206,7 +210,7 @@ async function* readLines(body: ReadableStream<Uint8Array>): AsyncGenerator<stri
     }
     unfinished.push(last);
     length += last.length;
-    if (length > MAX_LINE_LENGTH) throw new Error('一行太长');
+    if (length > MAX_LINE_LENGTH) throw new TooLargeError('一行太长');
   }
   if (length > 0) yield unfinished.join('');
 }

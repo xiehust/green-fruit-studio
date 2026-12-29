@@ -2,7 +2,13 @@ import {
   type BreakdownContent,
   type BreakdownIssue,
   type BreakdownOperation,
-  type ParagraphInfo,
+  comparePlaces,
+  labelBefore,
+  linesOf,
+  OMIT_REASON_LABELS,
+  parseEpisodeHeading,
+  possibleSpeech,
+  readStandardHeading,
   type ScriptSource,
   shotsOf,
 } from '@green-fruit/shared';
@@ -58,6 +64,40 @@ export function SourcePane({
       new Set(issues.filter((one) => one.code === 'uncovered').flatMap((one) => one.paragraphs)),
     [issues],
   );
+  /** 模型说不用拍的段落，和是什么。 */
+  const omitted = useMemo(
+    () => new Map(content?.withoutShot.map(({ paragraph, why }) => [paragraph, why])),
+    [content?.withoutShot],
+  );
+  /** 每一段里的台词在哪里，写成“开始-结束”。拆之前按冒号和引号大致标一下，只是为了好读。 */
+  const speech = useMemo(() => {
+    const map = new Map<number, string>();
+    if (!content) {
+      for (const [index, text] of source.paragraphs.entries()) {
+        const shape = source.shapes[index];
+        if (!shape || isHeadingLike(text)) continue;
+        const spans = possibleSpeech(text, shape);
+        map.set(index + 1, spans.map(({ start, end }) => `${start}-${end}`).join(','));
+      }
+      return map;
+    }
+    for (const { paragraph, start, end } of linesOf(content).sort(comparePlaces)) {
+      const before = map.get(paragraph);
+      map.set(paragraph, `${before ? `${before},` : ''}${start}-${end}`);
+    }
+    return map;
+  }, [content, source]);
+  /** 还没有去处的字，和提醒里写的一样。 */
+  const asked = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const { code, paragraphs, words = [] } of issues) {
+      const [paragraph] = paragraphs;
+      if ((code === 'missing_line' || code === 'possible_line') && paragraph !== undefined) {
+        map.set(paragraph, words.join('\n'));
+      }
+    }
+    return map;
+  }, [issues]);
   const names = useMemo(() => [...new Set(issues.flatMap((issue) => issue.names))], [issues]);
   const shots = useMemo(() => (content ? shotsOf(content) : []), [content]);
 
@@ -80,8 +120,7 @@ export function SourcePane({
   const selected = shots.find((shot) => shot.id === selection.shotId);
   const selectedNumber = selected ? shots.indexOf(selected) + 1 : 0;
   const menuFor = (number: number) => {
-    const info = source.infos[number - 1];
-    if (!content || readOnly || (info?.kind !== 'dialogue' && info?.kind !== 'text')) return null;
+    if (!content || readOnly) return null;
     const isSkipped = content.skipped.includes(number);
     const isInside = selected?.paragraphs.includes(number) ?? false;
     const owner = isInside ? selected : shots[placed.get(number)?.[0] ?? -1];
@@ -134,14 +173,18 @@ export function SourcePane({
     <ol className="source" ref={list} onKeyDown={onKeyDown}>
       {source.paragraphs.map((text, index) => {
         const number = index + 1;
-        const info = source.infos[index] as ParagraphInfo;
+        const why = placed.has(number) ? undefined : omitted.get(number);
+        const isHeading = content ? why === 'title' || why === 'heading' : isHeadingLike(text);
         return (
           <Paragraph
             // biome-ignore lint/suspicious/noArrayIndexKey: 原文不会变，段落的编号就是它的位置
             key={index}
             number={number}
             text={text}
-            info={info}
+            look={isHeading ? 'heading' : why ? 'omitted' : 'plain'}
+            why={why ? OMIT_REASON_LABELS[why] : ''}
+            speech={speech.get(number) ?? ''}
+            asked={asked.get(number) ?? ''}
             shots={placed.get(number)?.join(',') ?? ''}
             isFirst={isFirstOf(placed, number)}
             selected={selection.paragraphs.includes(number)}
@@ -161,6 +204,10 @@ export function SourcePane({
   );
 }
 
+/** 还没有拆的时候，把看得出是标题的写重一些。只影响显示。 */
+const isHeadingLike = (text: string) =>
+  parseEpisodeHeading(text) !== null || readStandardHeading(text) !== null;
+
 /** 和上一段不是同一个镜头，才写镜头的编号。中间隔着标题时，标题不算。 */
 function isFirstOf(placed: Map<number, number[]>, number: number): boolean {
   const own = placed.get(number)?.[0];
@@ -172,7 +219,10 @@ const Paragraph = memo(
   function Paragraph({
     number,
     text,
-    info,
+    look,
+    why,
+    speech,
+    asked,
     shots,
     isFirst,
     selected,
@@ -185,7 +235,13 @@ const Paragraph = memo(
   }: {
     number: number;
     text: string;
-    info: ParagraphInfo;
+    look: 'plain' | 'heading' | 'omitted';
+    /** 模型说不用拍时，是什么。 */
+    why: string;
+    /** 台词在哪里，例如“3-10,13-20”。 */
+    speech: string;
+    /** 还没有去处的字，一处一行。 */
+    asked: string;
     /** 属于第几个镜头，从 0 开始，用逗号隔开。 */
     shots: string;
     isFirst: boolean;
@@ -197,14 +253,6 @@ const Paragraph = memo(
     onSelect: (number: number) => void;
     menu: ReactNode;
   }) {
-    if (info.kind !== 'dialogue' && info.kind !== 'text') {
-      const isHeading = info.kind === 'heading' || info.kind === 'title';
-      return (
-        <li className={classes('source-note', isHeading && 'heading')} data-paragraph={number}>
-          {text.trim()}
-        </li>
-      );
-    }
     const indexes = shots === '' ? [] : shots.split(',').map(Number);
     const where = skipped
       ? '不要'
@@ -212,11 +260,12 @@ const Paragraph = memo(
         ? '没有镜头'
         : indexes.length > 0
           ? `镜头 ${indexes.map((index) => index + 1).join('、')}`
-          : '';
+          : why && `不用拍，${why}`;
     return (
       <li
         className={classes(
           'source-row',
+          look !== 'plain' && look,
           selected && 'selected',
           uncovered && 'uncovered',
           skipped && 'skipped',
@@ -236,7 +285,12 @@ const Paragraph = memo(
           onClick={() => onSelect(number)}
         >
           {where && <span className="visually-hidden">{where}：</span>}
-          <Words text={text} info={info} names={names} />
+          <Words
+            text={text}
+            speech={speech}
+            names={asked === '' ? names : [...names, ...asked.split('\n')]}
+          />
+          {look === 'omitted' && !skipped && <span className="source-skipped">{why}</span>}
           {skipped && <span className="source-skipped">不要</span>}
         </button>
         {menu}
@@ -250,46 +304,48 @@ const Paragraph = memo(
     ),
 );
 
-/** 台词把说话的人写重一些；要主人确认的叫法画上线。 */
+/** 台词和说话的人写重一些；要主人确认的叫法和还没有人念的字画上线。 */
 function Words({
   text,
-  info,
+  speech,
   names,
 }: {
   text: string;
-  info: ParagraphInfo;
+  speech: string;
   names: readonly string[];
 }) {
-  const spans = [...info.speech, ...info.maybe].filter((span) => span.label !== '');
-  if (spans.length === 0) return <Marked text={text.trim()} names={names} />;
+  if (speech === '') return <Marked text={text.trim()} names={names} />;
   const parts: ReactNode[] = [];
   let from = 0;
-  for (const span of spans.sort((one, other) => one.start - other.start)) {
-    // “阿栀（心声）：”里名字写重，其余写淡。一行里有几个人时，每个人都这样。
-    const lead = text.slice(from, span.start);
-    const at = lead.lastIndexOf(span.label);
+  for (const span of speech.split(',')) {
+    const [start = 0, end = 0] = span.split('-').map(Number);
+    // “阿栀（心声）：”里称呼写重，其余写淡。一行里有几个人时，每个人都这样。
+    const label = labelBefore(text, from, start)?.label ?? '';
+    const lead = text.slice(from, start);
+    const at = label === '' ? -1 : lead.lastIndexOf(label);
     parts.push(
-      <Fragment key={span.start}>
-        {at > 0 && <Marked text={lead.slice(0, at).trimStart()} names={names} />}
-        {at >= 0 && (
-          <strong>
-            <Marked text={span.label} names={names} />
-          </strong>
+      <Fragment key={start}>
+        {at === -1 ? (
+          <Marked text={parts.length === 0 ? lead.trimStart() : lead} names={names} />
+        ) : (
+          <>
+            <Marked text={lead.slice(0, at).trimStart()} names={names} />
+            <strong>
+              <Marked text={label} names={names} />
+            </strong>
+            <span className="source-label">
+              <Marked text={lead.slice(at + label.length)} names={names} />
+            </span>
+          </>
         )}
-        <span className="source-label">{at >= 0 ? lead.slice(at + span.label.length) : lead}</span>
         <span className="source-speech">
-          <Marked text={text.slice(span.start, span.end)} names={names} />
+          <Marked text={text.slice(start, end)} names={names} />
         </span>
       </Fragment>,
     );
-    from = span.end;
+    from = end;
   }
-  return [
-    ...parts,
-    <span key="rest" className="source-label">
-      {text.slice(from).trimEnd()}
-    </span>,
-  ];
+  return [...parts, <Marked key="rest" text={text.slice(from).trimEnd()} names={names} />];
 }
 
 function Marked({ text, names }: { text: string; names: readonly string[] }) {

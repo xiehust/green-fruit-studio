@@ -1,0 +1,29 @@
+/**
+ * 端到端测试用的几套 studio，各有自己的数据库、接口服务和后台进程。“拆剧本”用哪个模型，对整个
+ * studio 都有效，所以会改它的测试不能和别的共用，否则别人的拆分也会发给那个模型。端口跟着 E2E_PORT 变，
+ * 紧跟在后面的几个留给假的供应商（text-providers.ts）。
+ */
+const port = Number(process.env.E2E_PORT || 4199);
+const studioAt = (name: string, offset: number) => ({
+  name,
+  port: port + offset,
+  url: `http://127.0.0.1:${port + offset}`,
+  /** 管理员登录后的会话。只对这次测试的临时服务有效，不进仓库。 */
+  session: `test-results/${name}-session.json`,
+});
+
+/** 大多数测试用它。一直没有选文字模型，用模拟的拆。 */
+export const MAIN = studioAt('main', 0);
+/** 模型页的测试，会反复换默认模型。 */
+export const MODELS = studioAt('models', 10);
+/** 用选好的模型拆剧本，供应商在测试进程里，见 script-failure.test.ts。 */
+export const SPLITTING = studioAt('splitting', 20);
+export const STUDIOS = [MAIN, MODELS, SPLITTING];
+
+export const SPLITTING_PROVIDER_PORT = port + 30;
+
+/** 测试文件用 test.use(inStudio(MODELS)) 换到另一套。 */
+export const inStudio = ({ url, session }: (typeof STUDIOS)[number]) => ({
+  baseURL: url,
+  storageState: session,
+});

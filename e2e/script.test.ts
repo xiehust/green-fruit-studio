@@ -303,9 +303,8 @@ test('没有镜头的原文标出来，可以放回镜头里；台词可以重�
   const line = source(page).getByRole('button', { name: /这么晚，还有车吗/ });
   await expect(line).toHaveAccessibleName(/^没有镜头：/);
   await expect(source(page)).toContainText('没有对应镜头的原文');
-  await expect(issues(page)).toContainText('里面有台词');
   await issues(page)
-    .getByRole('button', { name: /^加进镜头 \d+$/ })
+    .getByRole('button', { name: /^放进镜头 \d+$/ })
     .click();
   await expect(line).toHaveAccessibleName(/^镜头 \d+：/);
 
@@ -324,6 +323,37 @@ test('没有镜头的原文标出来，可以放回镜头里；台词可以重�
   await dialog.getByRole('button', { name: '这是台词' }).click();
   await expect(page.locator('.script-shot.selected')).toContainText('“广播里”');
   await expect(issues(page)).toContainText('这句台词是谁说的？');
+});
+
+test('模型认为不用拍的合成一条，点原文就能看到是哪一段、为什么，可以单独放进镜头', async ({
+  page,
+}) => {
+  await openScript(page, '不用拍', `${FISH.split('第2集')[0]}《鱼摊》\n主演：待定\n`);
+  const issue = issues(page)
+    .getByRole('listitem')
+    .filter({ hasText: '模型认为有 1 段不用拍，对吗？' });
+  await expect(issue.getByText('第 9 段，集名或剧名')).toHaveCount(0);
+  await source(page)
+    .getByRole('button', { name: /《鱼摊》/ })
+    .click();
+  await expect(issue.getByText('第 9 段，集名或剧名')).toBeVisible();
+  await issue.getByRole('button', { name: '第 9 段：单独做一个镜头' }).click();
+  await expect(issue).toHaveCount(0);
+  await expect(source(page).getByRole('button', { name: /《鱼摊》/ })).toHaveAccessibleName(
+    /^镜头 \d+：/,
+  );
+});
+
+test('没有设置文字模型时，可以去设置，再回到剧本的这一集', async ({ page }) => {
+  const { episodes } = await openScript(page, '去设置', FISH, 2);
+  await page.getByRole('link', { name: '去设置文字模型' }).click();
+  await expect(page).toHaveURL(/\/models/);
+  await page
+    .getByRole('link', { name: /回到剧本/ })
+    .first()
+    .click();
+  await expect(page).toHaveURL(new RegExp(`/script\\?episode=${episodes[1]?.id}$`));
+  await expect(source(page)).toContainText('你走吧。');
 });
 
 test('只用键盘：在镜头之间走、调换先后、改写，走到问题和确认', async ({ page }) => {

@@ -163,10 +163,11 @@ function SplitForm({ content, source, shotId, onRun, onClose }: Props & { shotId
       </p>
       <ul className="script-split">
         {places.map(({ paragraph, at, text }) => {
-          const isLine = shot.lines.some((line) => line.paragraph === paragraph && at < line.end);
-          const speaker = source.infos[paragraph - 1]?.speech.find(
-            (span) => span.start < at && at < span.end,
-          )?.label;
+          // 从一句台词的中间开始时，写明是谁在说。
+          const line = shot.lines.find(
+            (one) => one.paragraph === paragraph && one.start < at && at < one.end,
+          );
+          const speaker = content.characters.find((one) => one.id === line?.characterId)?.name;
           return (
             <li key={`${paragraph}:${at}`}>
               <button
@@ -176,7 +177,7 @@ function SplitForm({ content, source, shotId, onRun, onClose }: Props & { shotId
                   onClose();
                 }}
               >
-                {isLine && speaker && at > 0 && <span className="muted">{speaker}：……</span>}
+                {speaker && <span className="muted">{speaker}：……</span>}
                 {text}
               </button>
             </li>

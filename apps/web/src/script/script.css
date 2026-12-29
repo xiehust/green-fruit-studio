@@ -130,20 +130,6 @@ button.script-file[data-popup-open] {
   list-style: none;
 }
 
-.source-note {
-  margin: 0 0 8px 46px;
-  padding-left: 12px;
-  color: var(--text-3);
-  font-size: var(--size-small);
-}
-
-.source-note.heading {
-  margin-top: 16px;
-  color: var(--text);
-  font-weight: 600;
-  font-size: var(--size);
-}
-
 .source-row {
   position: relative;
   display: flex;
@@ -212,6 +198,23 @@ button.script-file[data-popup-open] {
 
 .uncovered.selected .source-text {
   background: color-mix(in srgb, var(--warn-bar) 24%, transparent);
+}
+
+.source-row.heading {
+  margin-top: 14px;
+}
+
+.heading .source-text {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.omitted .source-text {
+  color: var(--text-3);
+}
+
+:is(.heading, .omitted) .source-text::before {
+  background: none;
 }
 
 .skipped .source-text {
@@ -910,6 +913,44 @@ button.script-issue-title::after {
 }
 
 .script-issue-options .button.quiet {
+  color: var(--text);
+  border-color: var(--line-strong);
+}
+
+.script-issue-items {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  gap: 10px;
+  max-height: 340px;
+  margin: 8px 0 0;
+  padding: 10px 0 0 23px;
+  overflow-y: auto;
+  font-size: var(--size-small);
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+
+.script-issue-item {
+  display: grid;
+  width: 100%;
+  padding: 0;
+  color: var(--text);
+  text-align: left;
+  overflow-wrap: anywhere;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.script-issue-item-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.script-issue-items .button.quiet {
   color: var(--text);
   border-color: var(--line-strong);
 }

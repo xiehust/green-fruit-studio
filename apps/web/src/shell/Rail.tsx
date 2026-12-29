@@ -1,5 +1,5 @@
 import { type CurrentUser, ROLE_LABELS } from '@green-fruit/shared';
-import { LayoutGrid, LogOut, type LucideIcon, Moon, Sun, UsersRound } from 'lucide-react';
+import { Boxes, LayoutGrid, LogOut, type LucideIcon, Moon, Sun, UsersRound } from 'lucide-react';
 import { Link, useLocation } from 'react-router';
 import { useTheme } from '../theme.ts';
 import { classes } from '../ui/classes.ts';
@@ -16,7 +16,7 @@ interface RailItem {
   adminOnly?: boolean;
 }
 
-/** 左边窄栏的入口。只列做好了的页面，“模型”等页面做好后在这里加一项。 */
+/** 左边窄栏的入口。只列做好了的页面，新的页面做好后在这里加一项。 */
 const TOP: readonly RailItem[] = [
   {
     to: '/works',
@@ -24,6 +24,7 @@ const TOP: readonly RailItem[] = [
     icon: LayoutGrid,
     owns: /^\/(works|episodes|shots|characters|looks|locations)(\/|$)/,
   },
+  { to: '/models', label: '模型', icon: Boxes, owns: /^\/models(\/|$)/, adminOnly: true },
 ];
 /** 靠下的入口，不常用。 */
 const BOTTOM: readonly RailItem[] = [

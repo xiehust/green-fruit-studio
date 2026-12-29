@@ -2,7 +2,9 @@ import {
   type BreakdownIssue,
   type BreakdownOperation,
   type IssueCode,
+  type IssueItem,
   type IssueOption,
+  OMIT_REASON_LABELS,
   OPERATIONS_MAX,
 } from '@green-fruit/shared';
 import {
@@ -25,17 +27,17 @@ import { reveal, type Selection } from './selection.ts';
 /** 每种问题的图标，以及很多个收在一起时的说法。 */
 const KINDS: Record<IssueCode, { icon: LucideIcon; many: string }> = {
   uncovered: { icon: TextAlignStart, many: '处原文没有镜头' },
-  missing_line: { icon: Mic, many: '句台词没有人念' },
+  without_shot: { icon: TextAlignStart, many: '处说明不用拍' },
+  missing_line: { icon: Mic, many: '处有字没有人念' },
   possible_line: { icon: Mic, many: '句可能是台词' },
+  aside_in_line: { icon: Mic, many: '句台词里有括号或引号外的字' },
   line_order: { icon: Mic, many: '句台词的先后和原文不同' },
   no_speaker: { icon: UserRound, many: '句台词不知道是谁说的' },
   speaker_differs: { icon: UserRound, many: '句台词的说话人和原文不同' },
-  mixed_speakers: { icon: UserRound, many: '段好像有几个人说话' },
   absent_in_action: { icon: UserRound, many: '个镜头写到了没出场的人' },
   shot_order: { icon: Clapperboard, many: '个镜头的先后和原文不同' },
   scene_spans_headings: { icon: MapPin, many: '场包括了原文的几场' },
   location_differs: { icon: MapPin, many: '场的地点和标题不同' },
-  format_in_shot: { icon: TextAlignStart, many: '个标题放进了镜头' },
   uneven_duration: { icon: Timer, many: '段不是整秒' },
   too_short: { icon: Timer, many: '段太短' },
   speaker_not_visible: { icon: UserRound, many: '句台词的说话人不在画面里' },
@@ -107,7 +109,7 @@ export function IssuesPane({
             <CircleAlert size={14} aria-hidden />
             必须先处理（{blocking.length}）
           </h3>
-          <Groups issues={blocking} selectedKey={issueKey} handlers={handlers} />
+          <Groups issues={blocking} selection={selection} handlers={handlers} />
         </>
       )}
       {others.length > 0 && (
@@ -115,7 +117,7 @@ export function IssuesPane({
           {blocking.length > 0 && (
             <h3 className="script-issue-heading">提醒（{others.length}），不处理也能继续</h3>
           )}
-          <Groups issues={others} selectedKey={issueKey} handlers={handlers} />
+          <Groups issues={others} selection={selection} handlers={handlers} />
         </>
       )}
     </section>
@@ -124,32 +126,21 @@ export function IssuesPane({
 
 function Groups({
   issues,
-  selectedKey,
+  selection,
   handlers,
 }: {
   issues: readonly BreakdownIssue[];
-  selectedKey: string | null;
+  selection: Selection;
   handlers: IssueHandlers;
 }) {
   const groups = [...Map.groupBy(issues, (issue) => issue.code)];
   return groups.map(([code, own]) =>
     own.length > FOLD_OVER ? (
-      <FoldedGroup
-        key={code}
-        code={code}
-        issues={own}
-        selectedKey={selectedKey}
-        handlers={handlers}
-      />
+      <FoldedGroup key={code} code={code} issues={own} selection={selection} handlers={handlers} />
     ) : (
       <ul key={code} className="script-issue-list">
         {own.map((issue) => (
-          <Issue
-            key={issue.key}
-            issue={issue}
-            selected={issue.key === selectedKey}
-            handlers={handlers}
-          />
+          <Issue key={issue.key} issue={issue} selection={selection} handlers={handlers} />
         ))}
       </ul>
     ),
@@ -159,18 +150,18 @@ function Groups({
 function FoldedGroup({
   code,
   issues,
-  selectedKey,
+  selection,
   handlers,
 }: {
   code: IssueCode;
   issues: readonly BreakdownIssue[];
-  selectedKey: string | null;
+  selection: Selection;
   handlers: IssueHandlers;
 }) {
   const { icon: Icon, many } = KINDS[code];
   const [open, setOpen] = useState(false);
   // 从原文或镜头点过来时自动展开。
-  const wanted = issues.some((issue) => issue.key === selectedKey);
+  const wanted = issues.some((issue) => issue.key === selection.issueKey);
   const isOpen = open || wanted;
   const all = dismissAll(issues);
   return (
@@ -194,12 +185,7 @@ function FoldedGroup({
       {isOpen && (
         <ul className="script-issue-list">
           {issues.map((issue) => (
-            <Issue
-              key={issue.key}
-              issue={issue}
-              selected={issue.key === selectedKey}
-              handlers={handlers}
-            />
+            <Issue key={issue.key} issue={issue} selection={selection} handlers={handlers} />
           ))}
         </ul>
       )}
@@ -229,14 +215,18 @@ function dismissAll(issues: readonly BreakdownIssue[]) {
 
 function Issue({
   issue,
-  selected,
+  selection,
   handlers,
 }: {
   issue: BreakdownIssue;
-  selected: boolean;
+  selection: Selection;
   handlers: IssueHandlers;
 }) {
   const { icon: Icon } = KINDS[issue.code];
+  const [opened, setOpen] = useState(false);
+  const selected = issue.key === selection.issueKey;
+  // 从原文点过来的，直接看得到那一段。
+  const isOpen = issue.items !== undefined && (opened || (selected && selection.from === 'source'));
   const choose = (option: IssueOption) => {
     handlers.onSelect(issue);
     if ('edit' in option) handlers.onEdit(option.edit);
@@ -262,13 +252,73 @@ function Issue({
           <Button
             key={option.label}
             size="small"
-            variant={index === 0 ? undefined : 'quiet'}
+            // 几种办法都可能对时，不突出第一个。
+            variant={index === 0 && !issue.undecided ? undefined : 'quiet'}
             onClick={() => choose(option)}
           >
             {option.label}
             {'edit' in option && '…'}
           </Button>
         ))}
+        {issue.items && issue.items.length > 0 && (
+          <Button
+            size="small"
+            variant="quiet"
+            aria-expanded={isOpen}
+            onClick={() => setOpen(!isOpen)}
+          >
+            {isOpen ? '收起' : '看是哪些'}
+          </Button>
+        )}
+      </div>
+      {isOpen && (
+        <ul className="script-issue-items">
+          {issue.items?.map((item) => (
+            <Item key={item.paragraph} issue={issue} item={item} handlers={handlers} />
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+/** 合在一起问的其中一段：写了什么、模型为什么不拍，可以单独放进镜头。 */
+function Item({
+  issue,
+  item: { paragraph, text, why, options },
+  handlers,
+}: {
+  issue: BreakdownIssue;
+  item: IssueItem;
+  handlers: IssueHandlers;
+}) {
+  const locate = () => handlers.onSelect({ ...issue, paragraphs: [paragraph], shotIds: [] });
+  return (
+    <li>
+      <button type="button" className="script-issue-item" onClick={locate}>
+        <span className="muted">
+          第 {paragraph} 段，{OMIT_REASON_LABELS[why]}
+        </span>
+        <span>{text.trim()}</span>
+      </button>
+      <div className="script-issue-item-options">
+        {options.map(
+          (option) =>
+            'operations' in option && (
+              <Button
+                key={option.label}
+                size="small"
+                variant="quiet"
+                aria-label={`第 ${paragraph} 段：${option.label}`}
+                onClick={() => {
+                  locate();
+                  handlers.onRun(option.operations);
+                }}
+              >
+                {option.label}
+              </Button>
+            ),
+        )}
       </div>
     </li>
   );

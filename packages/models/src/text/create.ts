@@ -19,6 +19,7 @@ import {
   HINTS,
   type ReportedContext,
   ReportedError,
+  TooLargeError,
 } from './failures.ts';
 import { extractJson, formatInstructions, portableSchema } from './json.ts';
 import { openaiProtocol } from './openai.ts';
@@ -56,7 +57,8 @@ export function createClient(connection: TextConnection, options: ClientOptions)
   const protocol = protocolFor(connection, options);
   const limits = { ...DEFAULT_LIMITS, ...options.limits };
   const { key } = connection;
-  const awsIdentity = connection.protocol === 'bedrock' && !key;
+  const isBedrock = connection.protocol === 'bedrock';
+  const awsIdentity = isBedrock && !key;
   const hideKey = (text: string) => (key ? text.replaceAll(key, '***') : text);
 
   return {
@@ -98,7 +100,7 @@ export function createClient(connection: TextConnection, options: ClientOptions)
       const cause = watch.cause();
       const problem = cause
         ? explainStop(cause, !(failed?.error instanceof NotConnectedError))
-        : failed && explainError(failed.error, { started: reply.started, awsIdentity });
+        : failed && explainError(failed.error, { started: reply.started, awsIdentity, isBedrock });
       reply.text = hideKey(reply.text);
       // 编号由对方给，只留下看起来正常的。
       if (
@@ -130,6 +132,7 @@ function protocolFor(connection: TextConnection, options: ClientOptions): Protoc
 
 function explainError(error: unknown, context: ReportedContext): Explained {
   if (error instanceof RefusedError) return explainRefusal(error.refusal);
+  if (error instanceof TooLargeError) return explainStop('too_large', true);
   if (error instanceof ReportedError) return explainReported(error, context);
   if (error instanceof NotConnectedError) return explainUnreachable(error.cause);
   return { code: 'interrupted', hint: HINTS.brokenOff };

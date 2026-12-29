@@ -61,7 +61,7 @@ export function SplitState({
       ) : (
         <p>模型会把这一集拆成场和镜头，写好景别、运镜和动作。台词原样保留，一个字都不改。</p>
       )}
-      <ModelNotice model={model} workId={episode.work.id} />
+      <ModelNotice model={model} workId={episode.work.id} scriptEpisodeId={episode.id} />
       <Problem text={problem} />
       <div className="actions">
         <Button
@@ -73,7 +73,12 @@ export function SplitState({
         >
           {failed ? '再试一次' : '开始拆'}
         </Button>
-        <SplitCost model={model} workId={episode.work.id} episodes={[episode]} />
+        <SplitCost
+          model={model}
+          workId={episode.work.id}
+          scriptEpisodeId={episode.id}
+          episodes={[episode]}
+        />
       </div>
     </div>
   );

@@ -196,7 +196,11 @@ function Editor({
           <EditTrouble editor={editor} />
           <ResplitNotice episode={episode} currentId={saved.id} onShow={onShowDraft} />
           {saved.simulated && episode.model.simulated && !readOnly && (
-            <ModelNotice model={episode.model} workId={episode.work.id} />
+            <ModelNotice
+              model={episode.model}
+              workId={episode.work.id}
+              scriptEpisodeId={episode.id}
+            />
           )}
           {shots.length > 0 && (
             <DurationBar
@@ -346,7 +350,9 @@ function EditorHeader({
       {(problem || model.problem) && (
         <div className="script-header-problem">
           <Problem text={problem} />
-          {model.problem && <ModelNotice model={model} workId={episode.work.id} />}
+          {model.problem && (
+            <ModelNotice model={model} workId={episode.work.id} scriptEpisodeId={episode.id} />
+          )}
         </div>
       )}
     </>

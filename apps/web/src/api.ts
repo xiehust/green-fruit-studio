@@ -62,7 +62,11 @@ async function send(path: string, init: RequestInit): Promise<Response> {
 export async function api<T>(
   method: Method,
   path: string,
-  { body, signal }: { body?: unknown; signal?: AbortSignal } = {},
+  {
+    body,
+    signal,
+    onStatus,
+  }: { body?: unknown; signal?: AbortSignal; onStatus?: (status: number) => void } = {},
 ): Promise<T> {
   let response: Response;
   let content: unknown;
@@ -78,6 +82,7 @@ export async function api<T>(
   } finally {
     if (method !== 'GET') writes.dispatchEvent(new Event('write'));
   }
+  onStatus?.(response.status);
   if (response.ok) return content as T;
   // 5xx 也可能来自中间的网关，这时服务器也许已经处理完了，内容的格式也不一定是我们的。
   if (response.status >= 500) throw new ApiFailure('internal', '服务器出错，请稍后再试');
