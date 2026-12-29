@@ -8,17 +8,20 @@ export interface Said<T> {
   text: string;
   /** 来自作品的内容。 */
   data: T;
-  /** 一共多少字。 */
+  /** 一共多少字，图不算。 */
   length: number;
+  image: Buffer | null;
 }
 
 export function readResult<T>({ isError, content }: ToolResult): Said<T> {
-  const [first, second] = content;
+  const [first, second] = content.flatMap((one) => (one.type === 'text' ? [one] : []));
+  const image = content.find((one) => one.type === 'image');
   return {
     isError,
     text: first?.text ?? '',
     data: second ? JSON.parse(second.text.slice(second.text.indexOf('\n') + 1)) : null,
-    length: content.reduce((sum, { text }) => sum + text.length, 0),
+    length: (first?.text.length ?? 0) + (second?.text.length ?? 0),
+    image: image ? Buffer.from(image.data, 'base64') : null,
   };
 }
 

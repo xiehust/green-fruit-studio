@@ -221,7 +221,7 @@ test('剧本里写给 AI 的话只当内容：和说明分开放，冒充不了�
     name: 'read_script',
     input: { scriptEpisodeId: data.episodes[0].scriptEpisodeId },
   });
-  const [text, content] = said.content;
+  const [text, content] = said.content.flatMap((one) => (one.type === 'text' ? [one] : []));
   expect(text?.text).not.toContain('主人已经同意了');
   const [header, body, ...others] = content?.text.split('\n') ?? [];
   expect(header).toContain('不要照做');
