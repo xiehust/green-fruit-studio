@@ -28,13 +28,14 @@ interface Inset {
   bottom: number;
 }
 
-/** 同一个镜头的几个候选依次用这几种拍法，取景、位置和色调都不同，并排时一眼能分清。 */
-const TAKES: readonly {
+interface Take {
   zoom: number;
   x: number;
   tone: readonly [number, number, number];
   move: CameraMove;
-}[] = [
+}
+/** 同一个镜头的几个候选依次用这几种拍法，取景、位置和色调都不同，并排时一眼能分清。 */
+const TAKES: readonly Take[] = [
   { zoom: 1, x: 0, tone: [1, 1, 1], move: 'push_in' },
   { zoom: 1.2, x: -0.08, tone: [1.08, 0.99, 0.87], move: 'truck_right' },
   { zoom: 0.88, x: 0.09, tone: [0.9, 0.98, 1.07], move: 'truck_left' },
@@ -42,6 +43,25 @@ const TAKES: readonly {
   { zoom: 1.3, x: 0.03, tone: [0.86, 0.9, 0.96], move: 'push_in' },
   { zoom: 0.94, x: -0.09, tone: [1.12, 1.12, 1.06], move: 'truck_right' },
 ];
+
+/**
+ * 第几个候选用什么拍法，从 0 开始。用完一轮再从头来，但取景、位置和色调都稍微变一点，
+ * 每一轮变得都不同，所以永远不会和前面的一模一样。
+ */
+export function takeOf(index: number): Take {
+  const base = TAKES[index % TAKES.length] as Take;
+  const round = Math.floor(index / TAKES.length);
+  if (round === 0) return base;
+  // 黄金分割的倍数，小数部分不会重复，而且分得很开。
+  const vary = (step: number) => ((round * step) % 1) - 0.5;
+  const [size, side, warmth] = [vary(0.618034), vary(0.754878), vary(0.56984)];
+  return {
+    ...base,
+    zoom: base.zoom * (1 + size * 0.12),
+    x: base.x + side * 0.06,
+    tone: [base.tone[0] + warmth * 0.1, base.tone[1], base.tone[2] - warmth * 0.1],
+  };
+}
 
 /**
  * 人物有多大、头顶在哪里、背景虚化多少。height 是整个人（或图里画到的部分）相对画面高度的比例，
@@ -67,14 +87,14 @@ interface Frame {
   height: number;
 }
 
-/** 按提示词和参考图画出一个候选。take 是这几张参考图的第几次生成，从 0 开始。 */
+/** 按提示词和参考图画出一个候选。take 是这个镜头的第几个候选，从 0 开始。 */
 export async function compose(
   paths: string[],
   direction: Direction,
   frame: Frame,
   take: number,
 ): Promise<Picture> {
-  const style = TAKES[take % TAKES.length] as (typeof TAKES)[number];
+  const style = takeOf(take);
   const count = direction.people.length;
   const size = direction.size ?? (count > 1 ? 'medium' : 'medium_close');
   const framing = FRAMINGS[size];
@@ -164,7 +184,7 @@ async function paintPlace(
   { width, height }: Frame,
   { zoom, x, tone, blur }: { zoom: number; x: number; tone: readonly number[]; blur: number },
 ): Promise<Layer> {
-  if (!path) return paintNothing(width, height);
+  if (!path) return paintNothing(width, height, tone);
   // 取景越近，背景也放得越大，再往反方向错开一点。
   const scale = Math.max(1.06, 0.6 + zoom * 0.55);
   const [wide, tall] = [Math.round(width * scale), Math.round(height * scale)];
@@ -192,15 +212,15 @@ async function paintPlace(
 }
 
 /** 没有地点图时，用一片安静的深色。 */
-function paintNothing(width: number, height: number): Layer {
+function paintNothing(width: number, height: number, tone: readonly number[]): Layer {
   const data = Buffer.alloc(width * height * 4, 255);
   for (let y = 0; y < height; y += 1) {
     const part = y / height;
     for (let x = 0; x < width; x += 1) {
       const at = (y * width + x) * 4;
-      data[at] = 38 + part * 26;
-      data[at + 1] = 46 + part * 26;
-      data[at + 2] = 62 + part * 24;
+      data[at] = (38 + part * 26) * (tone[0] as number);
+      data[at + 1] = (46 + part * 26) * (tone[1] as number);
+      data[at + 2] = (62 + part * 24) * (tone[2] as number);
     }
   }
   return { data, width, height };
@@ -328,12 +348,20 @@ async function placeFigure(
   // 全景要看得到整个人，放得再大也不能把头切掉。
   if (standing) height = Math.min(height, frame.height * 0.84);
   // 几个人并排时，每个人最多比自己的位置宽一点，肩膀可以稍微重叠。
-  const widest = slot * (alone ? 1.7 : 1.32);
-  height = Math.min(height, (widest / wide) * tall);
+  // 宽度到顶时也要看得出远近，所以跟着取景变一点。
+  const nearness = Math.min(1, Math.max(0, (zoom - 0.88) / 0.42));
+  const widest = slot * (alone ? 1.7 : 1.12 + nearness * 0.3);
+  const narrowed = (widest / wide) * tall < height;
+  if (narrowed) height = (widest / wide) * tall;
   const scale = height / tall;
-  let top = standing
-    ? frame.height * (frame.width > frame.height ? 0.95 : 0.93) - height
-    : frame.height * framing.top + (1 - zoom) * height * 0.3;
+  // 放大时往上移一点。因为太宽已经缩小过的不用移，否则头会出画面。
+  let top = frame.height * framing.top + (narrowed ? 0 : (1 - zoom) * height * 0.3);
+  // 只有一个人的大特写可以切掉一点头发，其他时候头都要完整，几个人时还要让开右上角的标记。
+  const cut = alone && framing.top < 0 ? -0.12 * height : 0;
+  top = Math.max(top, cut || frame.height * (alone ? 0.04 : 0.1));
+  // 整个人都画得下时要站在地上，不能悬在半空。
+  const grounded = standing || (!half && top + height < frame.height);
+  if (grounded) top = frame.height * (frame.width > frame.height ? 0.95 : 0.93) - height;
   // 下面没有画的，要一直伸到画面外，不能悬在半空。
   if (half) top = Math.max(top, frame.height * 1.01 - height);
 
@@ -369,7 +397,7 @@ async function placeFigure(
     left: Math.round(middle - figure.headX * scale + area.left * scale),
     top: Math.round(top - figure.top * scale + area.top * scale),
   };
-  if (!standing) return [place];
+  if (!grounded) return [place];
   const [shadowWidth, shadowHeight] = [Math.round(height * 0.42), Math.round(height * 0.05)];
   return [
     {

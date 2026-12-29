@@ -30,7 +30,7 @@ export interface VideoPayload {
 
 /**
  * 画一段模拟视频：地点图铺满画面，人物在前面，镜头缓慢移动，右上角标明是模拟的。声音就是送来的整段配音。
- * take 是第几次用这几张参考图生成，每次的取景、位置和色调不同。
+ * take 是这个镜头的第几个候选，每个的取景、位置和色调不同。
  */
 export async function renderVideo(
   { prompt, durationSeconds, aspectRatio, images, audio }: VideoPayload,

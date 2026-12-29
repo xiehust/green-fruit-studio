@@ -7,11 +7,13 @@ import {
   type MediaStore,
   runFfmpeg,
 } from '@green-fruit/media';
-import type { AspectRatio } from '@green-fruit/shared';
+import { type AspectRatio, SHOT_SIZES } from '@green-fruit/shared';
 import sharp from 'sharp';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { cutOut, type Layer } from '../src/simulated/cut-out.ts';
+import { compose } from '../src/simulated/picture.ts';
 import { renderVideo } from '../src/simulated/render.ts';
+import { limitConcurrency } from '../src/simulated.ts';
 
 // 每个用例都要运行几次 FFmpeg，机器忙的时候比较慢。
 vi.setConfig({ testTimeout: 60_000 });
@@ -230,4 +232,120 @@ test('抠图：背景有渐变也能去掉，和背景接近的浅色衣服、�
   expect(figure?.cropped).toBe(true);
   expect(opacityAt(0.5, 0.5)).toBe(255);
   expect([opacityAt(0.1, 0.5), opacityAt(0.9, 0.045), opacityAt(0.5, 0.05)]).toEqual([0, 0, 0]);
+});
+
+test('每个镜头的候选用完一轮拍法之后，也和前面的都不一样', async () => {
+  const paths = [await save(studio()), await save(place())].map((id) => media.localPath(id));
+  const direction = {
+    ...{ people: [{ front: 0 }], place: 1, size: 'wide' as const },
+    ...{ move: 'static' as const, rain: false },
+  };
+  const pictures = await Promise.all(
+    Array.from({ length: 30 }, async (_, take) => {
+      const { scene } = await compose(paths, direction, { width: 96, height: 170 }, take);
+      return scene.data.toString('base64');
+    }),
+  );
+  expect(new Set(pictures).size).toBe(30);
+});
+
+test('不管什么景别、几个人、取景远还是近，脸都在画面里，人不悬在半空', async () => {
+  const GREEN: Color = [30, 170, 40];
+  const YELLOW: Color = [230, 200, 20];
+  /** 绿色的头，中间一条黄色是眼睛，下面是红色的身体。head 是头占整个人的多少。 */
+  const person = (head: number, bottom: number) =>
+    draw(100, 150, (x, y) => {
+      const part = (y - 0.1) / (bottom - 0.1);
+      if (part < 0 || part > 1 || Math.abs(x - 0.5) > 0.15) return WALL;
+      if (part > head) return RED;
+      return Math.abs(part / head - 0.65) < 0.12 ? YELLOW : GREEN;
+    });
+  const paths = [
+    await save(person(0.17, 0.95)),
+    await save(person(0.5, 1)),
+    await save(place()),
+  ].map((id) => media.localPath(id));
+  const isGreen = ([r, g, b]: Color) => g > r * 1.6 && g > b * 1.6;
+  const isYellow = ([r, g, b]: Color) => r > b * 2 && g > b * 2;
+
+  const wrong: string[] = [];
+  for (const [width, height] of [
+    [192, 342],
+    [342, 192],
+  ] as const) {
+    for (const size of SHOT_SIZES) {
+      for (const count of [1, 2, 3, 6]) {
+        for (const take of [0, 2, 4, 7]) {
+          const { scene, people } = await compose(
+            paths,
+            {
+              people: Array.from({ length: count }, () => ({ front: 0, face: 1 })),
+              ...{ place: 2, size, move: null, rain: false },
+            },
+            { width, height },
+            take,
+          );
+          const { data } = people ?? scene;
+          const colorsAt = (x: number) =>
+            Array.from({ length: height }, (_, y) => {
+              const at = (y * width + Math.round(x)) * 4;
+              return [...data.subarray(at, at + 3)] as Color;
+            });
+          // 每个人的头中间那一列。人物可能左右错开一点，所以找眼睛最多的几列，取中间那列。
+          for (let index = 0; index < count; index += 1) {
+            const slot = width / count;
+            const columns = Array.from({ length: 21 }, (_, step) =>
+              colorsAt(Math.min(width - 1, slot * (index + 0.25 + step * 0.025))),
+            );
+            const counts = columns.map((column) => column.filter(isYellow).length);
+            const clear = columns.filter((_, at) => (counts[at] ?? 0) >= Math.max(...counts) - 1);
+            const best = clear[Math.floor(clear.length / 2)] as Color[];
+            const eyes = best.findIndex(isYellow);
+            const head = best.findIndex((color) => isGreen(color) || isYellow(color));
+            const feet = best.findLastIndex(isReddish);
+            const label = `${width}×${height} ${size} ${count} 人，第 ${take + 1} 个`;
+            // 镜头推近时四边最多切掉 6%。标记在右上角，占到 10%。
+            if (eyes < height * (height > width ? 0.1 : 0.06)) wrong.push(`${label}：看不到眼睛`);
+            const mayCut = size === 'extreme_close' && count === 1;
+            if (!mayCut && head < height * 0.025) wrong.push(`${label}：头不完整`);
+            if (feet < height * 0.88 && size !== 'extreme_close' && size !== 'close') {
+              wrong.push(`${label}：悬在半空`);
+            }
+          }
+        }
+      }
+    }
+  }
+  expect(wrong).toEqual([]);
+});
+
+test('同时只做这么多件，其余的按顺序等；等的时候中断就不再做', async () => {
+  const limit = limitConcurrency(2);
+  const done: number[] = [];
+  let [running, most] = [0, 0];
+  const work = (index: number) => async () => {
+    running += 1;
+    most = Math.max(most, running);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    running -= 1;
+    done.push(index);
+    if (index === 1) throw new Error('失败的也要让出名额');
+  };
+  const cancelled = new AbortController();
+  const keep = new AbortController().signal;
+  const all = Array.from({ length: 6 }, (_, index) =>
+    limit(work(index), index === 3 ? cancelled.signal : keep).catch((error) => error),
+  );
+  cancelled.abort(new Error('停止'));
+  const results = await Promise.all(all);
+  expect(most).toBe(2);
+  expect(done).toEqual([0, 1, 2, 4, 5]);
+  expect(results.map((result) => result?.message)).toEqual([
+    undefined,
+    '失败的也要让出名额',
+    undefined,
+    '停止',
+    undefined,
+    undefined,
+  ]);
 });

@@ -280,9 +280,11 @@ export function station(): string {
       ...ground,
       ...canopy,
       ...machine,
-      ...pillars,
+      ...pillars.slice(0, 2),
       ...sign,
       ...bench,
+      // 最近的柱子在长椅前面。
+      ...pillars.slice(2),
       ...lamp,
       ...puddles,
       rain(w, h, 210),

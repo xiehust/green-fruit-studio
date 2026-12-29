@@ -92,6 +92,26 @@ test('删除镜头后，任务继续做完，花费和结果都还在作品里',
   expect((await context.me.send('GET', `/api/media/${done.result?.mediaId}`)).statusCode).toBe(200);
 });
 
+test('一场里几个镜头用同样的人物和地点，轮流生成，每个镜头的候选仍然各不相同', async () => {
+  const { me } = context;
+  const { shot, scene, character, look } = await me.newReadyShot();
+  const other = await me.saveShot(await me.newShot(scene.id), {
+    cast: [{ characterId: character.id, lookId: look.id }],
+    action: '抬头',
+  });
+  const generate = async (target: typeof shot) => {
+    const { result } = await wait(await me.submitVideo(target), 'succeeded');
+    return (await me.send('GET', `/api/media/${result?.mediaId}`)).rawPayload;
+  };
+  const first = await generate(shot);
+  // 拍法有 6 种。中间隔着别的镜头的 5 次，正好轮回来。
+  await Promise.all(
+    Array.from({ length: 5 }, () => me.submitVideo(other).then((job) => wait(job, 'succeeded'))),
+  );
+  const second = await generate(shot);
+  expect(first.equals(second)).toBe(false);
+});
+
 test('同一个镜头再生成一次，拍法和上一个候选不同', async () => {
   const { me } = context;
   const { shot } = await me.newReadyShot();

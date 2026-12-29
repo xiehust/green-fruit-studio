@@ -67,7 +67,7 @@ export const STORIES: DemoStory[] = [
         appearance: '二十六岁，黑色短发，灰蓝色眼睛，右眉有一道浅疤，身形高瘦',
         voiceId: 'simulated:young-man-cool',
         look: '深灰风衣',
-        description: '深灰蓝色双排扣长风衣，领子立起，黑色高领毛衣',
+        description: '深灰蓝色双排扣长风衣，领子立起，黑色圆领毛衣',
         picture: 'lu',
       },
     ],

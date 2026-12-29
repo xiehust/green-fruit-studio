@@ -26,6 +26,11 @@ const BROKEN_DOWNLOADS = 3;
 const SLOW_CHUNKS = 3;
 /** 记住最近画好的几段视频。每段不到几 MB。 */
 const KEPT_VIDEOS = 8;
+/**
+ * 同时画几段。画的时候要逐个像素算，占着后台任务进程；很多段一起画，别的任务会停住几秒，
+ * 内存也会用到 1 GB 以上。排队的只是等着，不占别的任务的名额。
+ */
+const MAX_DRAWING = 2;
 
 export interface SimulatedOptions {
   db: Kysely<Database>;
@@ -50,6 +55,7 @@ export function createSimulatedVideoVendor({ db, media, stepMs }: SimulatedOptio
     return row && { ...row, payload: row.payload as VideoPayload, age_ms: Number(row.age_ms) };
   };
   const rendered = new Map<string, Buffer>();
+  const draw = limitConcurrency(MAX_DRAWING);
   /** 和真的供应商一样，一个请求只画一次，下载失败再来时给的是同一份。 */
   const render = async (
     { id, payload }: { id: string; payload: VideoPayload },
@@ -57,10 +63,8 @@ export function createSimulatedVideoVendor({ db, media, stepMs }: SimulatedOptio
   ) => {
     const ready = rendered.get(id);
     if (ready) return ready;
-    const video = await renderVideo(
-      payload,
-      await countEarlier(db, { id, payload }),
-      media,
+    const video = await draw(
+      async () => renderVideo(payload, await countEarlier(db, { id, payload }), media, signal),
       signal,
     );
     rendered.set(id, video);
@@ -241,7 +245,10 @@ async function receive(
     .execute();
 }
 
-/** 用同样几张参考图，在这一次之前生成过几次。同一个镜头的候选靠它拍得不一样，重新下载时又保持不变。 */
+/**
+ * 这一次之前，同一个镜头已经画过几个。候选的拍法按它选，所以同一个镜头的几个候选拍得都不一样，
+ * 重新下载时又保持不变。没有画面的失败不算。真的供应商不知道镜头，这里是为了演示才查任务表。
+ */
 async function countEarlier(
   db: Kysely<Database>,
   { id, payload }: { id: string; payload: VideoPayload },
@@ -250,12 +257,49 @@ async function countEarlier(
     .selectFrom('simulated_requests')
     .select((eb) => eb.fn.countAll<string>().as('count'))
     .where('kind', '=', 'video')
-    .where(sql<boolean>`payload -> 'images' = ${JSON.stringify(payload.images)}::jsonb`)
+    .where('scenario', 'not in', ['failed', 'moderation'])
+    .where(
+      sql<boolean>`payload ->> 'jobId' in (
+        select id::text from jobs where segment_id = (
+          select segment_id from jobs where id::text = ${payload.jobId}))`,
+    )
     .where(
       sql<boolean>`(received_at, id) < (select received_at, id from simulated_requests where id = ${id})`,
     )
     .executeTakeFirstOrThrow();
   return Number(count);
+}
+
+/** 最多同时做几件事，其余的排队。排队时中断就不再等。 */
+export function limitConcurrency(max: number) {
+  let running = 0;
+  const waiting: (() => void)[] = [];
+  return async <T>(run: () => Promise<T>, signal: AbortSignal): Promise<T> => {
+    signal.throwIfAborted();
+    if (running < max) running += 1;
+    else {
+      await new Promise<void>((resolve, reject) => {
+        const start = () => {
+          signal.removeEventListener('abort', stop);
+          resolve();
+        };
+        const stop = () => {
+          waiting.splice(waiting.indexOf(start), 1);
+          reject(signal.reason);
+        };
+        waiting.push(start);
+        signal.addEventListener('abort', stop, { once: true });
+      });
+    }
+    try {
+      return await run();
+    } finally {
+      // 有人在等时，名额直接让给他。
+      const next = waiting.shift();
+      if (next) next();
+      else running -= 1;
+    }
+  };
 }
 
 /** 已经收到，但一直不回答，直到我们这边不再等。 */
