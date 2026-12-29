@@ -1,7 +1,8 @@
 import type { AgentOverview, WorkSettings } from '@green-fruit/shared';
 import { SAMPLE_SCRIPT } from '@green-fruit/shared';
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest';
-import { type AgentClient, connectAgent, type Said } from '../../../test/support/agent.ts';
+import { type AgentClient, connectAgent } from '../../../test/support/agent.ts';
+import type { Said } from '../../../test/support/agent-result.ts';
 import { correctAnswer, MARKED_SCRIPTS } from '../../../test/support/marked-scripts.ts';
 import { type ScriptClient, scriptClient } from '../../../test/support/script-client.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';

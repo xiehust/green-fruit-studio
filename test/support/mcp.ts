@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { ToolResult, ToolSpec } from '../../apps/api/src/agent/index.ts';
-import { readResult } from './agent.ts';
+import { readResult } from './agent-result.ts';
 
 const MAIN = resolve(import.meta.dirname, '../../apps/cli/src/main.ts');
 

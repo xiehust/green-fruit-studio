@@ -28,6 +28,7 @@
     "lint": "biome ci .",
     "format": "biome check --write .",
     "package": "node packaging/package.ts",
+    "package:check": "node packaging/check/pack.ts",
     "test": "vitest run",
     "test:bundled": "TEST_POSTGRES=bundled vitest run",
     "test:agents": "vitest run --config test/agents/vitest.config.ts",
