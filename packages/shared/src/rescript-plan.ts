@@ -913,12 +913,17 @@ class Comparison {
       const scene = oldHeadings.get(old);
       return scene && (scene === homes.get(0) || replaced.some((one) => one.scene === scene));
     };
+    const asked = new Set(
+      this.scenes.strays.flatMap(({ from, home }) => (home === 'new' && from ? from : [])),
+    );
     for (const old of this.deleted) {
       if (listed.has(old)) continue;
-      this.unaffected.push({ old, next: null, reason: isKept(old) ? 'no_heading' : 'no_shot' });
+      const reason = asked.has(old) ? 'heading_asked' : isKept(old) ? 'no_heading' : 'no_shot';
+      this.unaffected.push({ old, next: null, reason });
     }
     for (const { old, next, moved } of this.pairs) {
-      if (moved && !listed.has(old)) this.unaffected.push({ old, next, reason: 'no_shot' });
+      if (!moved || listed.has(old)) continue;
+      this.unaffected.push({ old, next, reason: asked.has(old) ? 'heading_asked' : 'no_shot' });
     }
   }
 

@@ -158,6 +158,13 @@ test('新的一场里又有新镜头、又有挪进来的镜头，一起问，�
   expect(got).toEqual(want);
 });
 
+test('标题删掉、前面又加了一个：旧标题写明它后面的镜头在哪里问，不说成没有做成镜头', () => {
+  const { plan, got, want } = follow([...A, ...B], [headA, waiting, '1-2 小路 夜 外', rain, leave]);
+  expect(kindsOf(plan.changes)).toEqual(['added']);
+  expect(plan.unaffected).toEqual([{ old: 4, next: null, reason: 'heading_asked' }]);
+  expect(got).toEqual(want);
+});
+
 test('换了场又保持原样，再换回旧剧本，不用再问；照着合并之后换回来，要再问一次', () => {
   const old = [...A, ...B];
   const next = [headA, waiting, rain, leave];

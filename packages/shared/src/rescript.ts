@@ -237,7 +237,9 @@ export type UnaffectedReason =
   /** 只是一个镜头里面的先后，没有台词受影响。 */
   | 'inside_shot'
   /** 标题删掉了，前面也没有别的场，镜头留在原来的场。 */
-  | 'no_heading';
+  | 'no_heading'
+  /** 标题删掉或挪走了，它后面的镜头要进新的一场，在那里一起问。 */
+  | 'heading_asked';
 export interface Unaffected {
   old: number | null;
   next: number | null;
