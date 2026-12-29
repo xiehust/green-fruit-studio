@@ -91,7 +91,8 @@ export type IssueCode =
   | 'known_character'
   | 'known_conflict'
   | 'character_disabled'
-  | 'too_many_aliases';
+  | 'too_many_aliases'
+  | 'left_in_action';
 
 /**
  * 一种处理办法，界面照着显示成按钮。有 operations 的点了就执行；有 edit 的要主人自己填，
@@ -110,6 +111,8 @@ export interface BreakdownIssue {
   /** 在哪里。 */
   paragraphs: number[];
   shotIds: string[];
+  /** 问的是哪些叫法，在原文里标出来。 */
+  names: string[];
   /** true：不解决就不能确认。其余的不处理也能继续。 */
   blocking: boolean;
   options: IssueOption[];
@@ -168,6 +171,7 @@ const issue = (
   detail,
   paragraphs: [],
   shotIds: [],
+  names: [],
   blocking: false,
   options: [],
   ...rest,
@@ -200,7 +204,7 @@ function excerpt(text: string, max = 24): string {
 
 // ---- 场和镜头 ----
 
-function checkShape({ content }: CheckInput): BreakdownIssue[] {
+function checkShape({ source, content }: CheckInput): BreakdownIssue[] {
   if (shotsOf(content).length === 0) {
     return [
       issue('no_shots', 'no_shots', '还没有镜头', '至少要有一个镜头才能确认', { blocking: true }),
@@ -239,7 +243,31 @@ function checkShape({ content }: CheckInput): BreakdownIssue[] {
       },
     );
   });
-  return [...scenes, ...shots];
+  return [...scenes, ...shots, ...checkLeftover(source, content)];
+}
+
+/** 拿走原文时，动作里像是写着它、又拿不准，所以没有动的。 */
+function checkLeftover(source: ScriptSource, content: BreakdownContent): BreakdownIssue[] {
+  return shotsOf(content).flatMap((shot) => {
+    const { leftover = [] } = shot;
+    if (leftover.length === 0) return [];
+    const words = leftover.map((number) => source.paragraphs[number - 1] ?? '').join('');
+    const key = `left_in_action:${shot.id}:${digest(leftover.map(String))}`;
+    return issue(
+      key,
+      'left_in_action',
+      `镜头 ${numberOf(content, shot)} 的动作里可能还写着拿走的原文，请看一下`,
+      `第 ${leftover.join('、')} 段：“${excerpt(words)}”。分不清是照抄的还是你写的，所以没有去掉`,
+      {
+        shotIds: [shot.id],
+        paragraphs: leftover,
+        options: [
+          { label: '改写动作', edit: { kind: 'shot', id: shot.id } },
+          dismiss('不用改', key),
+        ],
+      },
+    );
+  });
 }
 
 // ---- 原文的去处 ----
@@ -284,15 +312,43 @@ function nearestShot(content: BreakdownContent, paragraph: number): DraftShot | 
     : (shots[0] ?? shotsOf(content)[0]);
 }
 
+/** 和前面的镜头之间隔着场次标题时，这一段是后一场的开头。返回后一场，没有隔着时返回 undefined。 */
+function nextScene(
+  source: ScriptSource,
+  content: BreakdownContent,
+  paragraph: number,
+): DraftScene | undefined {
+  const placed = new Set(shotsOf(content).flatMap((shot) => shot.paragraphs));
+  const titled = new Set(
+    content.withoutShot.filter(({ why }) => why === 'heading').map((one) => one.paragraph),
+  );
+  for (let number = paragraph - 1; number >= 1; number -= 1) {
+    if (placed.has(number)) return undefined;
+    if (!titled.has(number) && !readStandardHeading(source.paragraphs[number - 1] ?? '')) continue;
+    const scene = sceneFinder(content)(paragraph);
+    // 后一场是从这一段后面开始的，才轮到它放在最前。
+    const isBefore = scene?.shots.every((shot) => (shot.paragraphs[0] ?? 0) > paragraph);
+    return isBefore ? scene : undefined;
+  }
+  return undefined;
+}
+
 /** 把一段原文放进镜头的几种办法。 */
-function placements(content: BreakdownContent, paragraphs: number[]): IssueOption[] {
+function placements(
+  source: ScriptSource,
+  content: BreakdownContent,
+  paragraphs: number[],
+): IssueOption[] {
   const [first = 1] = paragraphs;
-  const shot = nearestShot(content, first);
+  const next = nextScene(source, content, first);
+  const shot = next?.shots[0] ?? nearestShot(content, first);
   const scene = content.scenes.find((one) => shot && one.shots.includes(shot));
   if (!shot || !scene) return [];
   // 单独的一个排在最后一个从更前面开始的镜头后面，先后才和原文一样。
   const places = content.scenes.flatMap((one) => one.shots.map((own) => ({ scene: one, own })));
-  const last = places.findLast(({ own }) => (own.paragraphs[0] ?? first) < first);
+  const last = next
+    ? { scene: next, own: null }
+    : places.findLast(({ own }) => (own.paragraphs[0] ?? first) < first);
   return [
     {
       label: `放进镜头 ${numberOf(content, shot)}`,
@@ -304,7 +360,7 @@ function placements(content: BreakdownContent, paragraphs: number[]): IssueOptio
         {
           type: 'add_shot',
           sceneId: last?.scene.id ?? scene.id,
-          after: last?.own.id ?? null,
+          after: last?.own?.id ?? null,
           paragraphs,
         },
       ],
@@ -341,7 +397,7 @@ function checkCoverage({ source, content }: CheckInput): BreakdownIssue[] {
         paragraphs,
         words,
         options: [
-          ...placements(content, paragraphs),
+          ...placements(source, content, paragraphs),
           {
             label: many ? '这几段都不要' : '不要这一段',
             operations: [{ type: 'skip_paragraphs', paragraphs, skipped: true }],
@@ -397,7 +453,7 @@ function askWithoutShot(source: ScriptSource, content: BreakdownContent): Breakd
           paragraph,
           text: source.paragraphs[paragraph - 1] ?? '',
           why: whyOf.get(paragraph) ?? 'note',
-          options: placements(content, [paragraph]),
+          options: placements(source, content, [paragraph]),
         })),
       },
     ),
@@ -1139,6 +1195,7 @@ function checkCharacters({ source, content, known }: CheckInput): BreakdownIssue
           `“${alias.name}”是不是${name}？`,
           `${describe(alias.name)}。${consequence}`,
           {
+            names: [alias.name],
             blocking,
             paragraphs: places.get(alias.name) ?? [],
             options: [
@@ -1181,6 +1238,7 @@ function checkCharacters({ source, content, known }: CheckInput): BreakdownIssue
           `“${extra.name}”是不是${main.name}？`,
           `${describe(extra.name)}。不处理的话，算两个角色`,
           {
+            names: [extra.name],
             paragraphs: places.get(extra.name) ?? [],
             options: [
               {
@@ -1225,6 +1283,7 @@ function findUnlistedNames(source: ScriptSource, content: BreakdownContent): Bre
         `“${name}”是不是${character.name}？`,
         `在原文第 ${paragraphs.slice(0, 5).join('、')} 段出现`,
         {
+          names: [name],
           paragraphs,
           options: [
             {

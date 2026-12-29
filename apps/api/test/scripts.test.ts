@@ -7,6 +7,7 @@ import {
   SAMPLE_SCRIPT,
   splitEpisodes,
   splitParagraphs,
+  type WorkSummary,
 } from '@green-fruit/shared';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { expectSound } from '../../../test/support/breakdowns.ts';
@@ -18,7 +19,9 @@ import {
   scriptClient,
 } from '../../../test/support/script-client.ts';
 import { SCRIPTS } from '../../../test/support/scripts.ts';
-import { type Studio, startStudio } from '../../../test/support/studio.ts';
+import { ORIGIN, type Studio, startStudio } from '../../../test/support/studio.ts';
+
+import { QUEUE_MAX } from '../src/script-file-thread.ts';
 
 let studio: Studio;
 let me: ScriptClient;
@@ -124,21 +127,70 @@ test('不能导入的说明原因，什么都不保存', async () => {
 test('读一份很费时间的 docx 时，别的请求照常回答', async () => {
   const work = await me.newWork();
   const body = '<a>'.repeat(90) + '<w:t/>'.repeat(900_000) + '</a>'.repeat(90);
+  const slow = docxOf(documentXml(body));
+  // 测试和接口服务在同一个进程里，只量请求要多久的话，服务停住时测试也停着，量不出来。
+  let [longest, last] = [0, performance.now()];
+  const timer = setInterval(() => {
+    longest = Math.max(longest, performance.now() - last);
+    last = performance.now();
+  }, 10);
   let isDone = false;
-  const uploading = me.tryUpload(work.id, docxOf(documentXml(body)), '剧本.docx').then((sent) => {
+  const uploading = me.tryUpload(work.id, slow, '剧本.docx').then((sent) => {
     isDone = true;
     return sent;
   });
-  let longest = 0;
   while (!isDone) {
-    const started = performance.now();
     expect((await me.send('GET', '/api/health')).statusCode).toBe(200);
-    longest = Math.max(longest, performance.now() - started);
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
+  clearInterval(timer);
   expect(longest).toBeLessThan(500);
   // 里面没有文字；机器很忙时也可能超过时间。
   expect((await uploading).json().message).toMatch(/里面没有文字|格式太复杂/);
+});
+
+test('同时上传太多时，多出来的马上说明现在太忙；断开的不再占着位置，之后照常导入', async () => {
+  const work = await me.newWork();
+  const address = await studio.app.listen({ host: '127.0.0.1', port: 0 });
+  const slow = docxOf(documentXml('<w:t/>'.repeat(900_000)));
+  const leaving = new AbortController();
+  const upload = (bytes: Buffer, signal?: AbortSignal) =>
+    fetch(
+      `${address}/api/works/${work.id}/scripts/file?${new URLSearchParams({
+        requestId: crypto.randomUUID(),
+        fileName: '剧本.docx',
+      })}`,
+      {
+        method: 'POST',
+        body: new Uint8Array(bytes),
+        headers: {
+          'content-type': 'application/octet-stream',
+          origin: ORIGIN,
+          cookie: [...me.cookies].map(([name, value]) => `${name}=${value}`).join('; '),
+        },
+        ...(signal ? { signal } : {}),
+      },
+    );
+  // 一起发来，比读的和排队的位置多几份。
+  const waiting = Array.from({ length: 2 + QUEUE_MAX + 5 }, () =>
+    upload(slow, leaving.signal).catch(() => null),
+  );
+  const refused = await Promise.any(
+    waiting.map(async (sending) => {
+      const sent = await sending;
+      if (sent?.status !== 429) throw new Error('没有被拒绝');
+      return sent.json();
+    }),
+  );
+  expect(refused).toMatchObject({ error: 'busy', message: expect.stringContaining('过一会儿') });
+  leaving.abort();
+  await Promise.all(waiting);
+  // 都断开了，不用等它们一份份读完。
+  const started = performance.now();
+  await expect
+    .poll(async () => (await upload(makeDocx('雨。'))).status, { timeout: 10_000 })
+    .toBe(201);
+  expect(performance.now() - started).toBeLessThan(2500);
 });
 
 // ---- 提交 ----
@@ -184,6 +236,40 @@ test('模型变了、集不属于这部作品时，不提交', async () => {
   expect([changed.statusCode, changed.json().error]).toEqual([409, 'quote_changed']);
   expect((await me.trySubmit(other.id, ids)).statusCode).toBe(404);
   expect((await me.readEpisode(ids[0] ?? '')).jobs).toEqual([]);
+});
+
+test('顶栏的摘要写明剧本每一集做到哪里', async () => {
+  const work = await me.newWork();
+  const summary = async () => {
+    const response = await me.send('GET', `/api/works/${work.id}/summary`);
+    return (response.json() as WorkSummary).scripts;
+  };
+  const states = async () => (await summary()).map(({ title, state }) => [title, state]);
+  const { episodes } = await me.paste(work.id, SCRIPTS.多集 ?? '');
+  const ids = episodes.map((episode) => episode.id);
+  expect(await summary()).toEqual([
+    { id: ids[0], order: 1, title: '离家', state: 'new', episodeId: null },
+    { id: ids[1], order: 2, title: '进城', state: 'new', episodeId: null },
+    { id: ids[2], order: 3, title: '重逢', state: 'new', episodeId: null },
+  ]);
+  await me.submit(work.id, ids.slice(0, 2));
+  expect((await states()).map(([, state]) => state)).toEqual(['splitting', 'splitting', 'new']);
+  await runBreakdowns(studio);
+  const episode = await me.confirm(await me.latest(ids[0] ?? ''));
+  expect((await summary()).slice(0, 2)).toMatchObject([
+    { state: 'confirmed', episodeId: episode.id },
+    { state: 'draft', episodeId: null },
+  ]);
+  // 确认过的再拆一次，仍然算确认过；新导入的一份排在前面。
+  await me.submit(work.id, ids.slice(0, 1));
+  await me.paste(work.id, '雨。');
+  expect(await states()).toEqual([
+    ['', 'new'],
+    ['离家', 'confirmed'],
+    ['进城', 'draft'],
+    ['重逢', 'new'],
+  ]);
+  await runBreakdowns(studio);
 });
 
 // ---- 改拆分稿 ----

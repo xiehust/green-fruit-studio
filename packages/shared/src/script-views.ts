@@ -31,6 +31,8 @@ export interface TextModelQuote {
 
 export interface BreakdownSummary {
   id: string;
+  /** 拆出它的任务，用量和花费记在上面。 */
+  jobId: string;
   createdAt: string;
   modelLabel: string;
   simulated: boolean;
@@ -97,6 +99,8 @@ export interface ScriptEpisode extends ScriptEpisodeSummary {
 
 export interface BreakdownVersion {
   version: number;
+  /** 没收到回答时，靠它查清楚那一次到底存了没有，不管后面又改过几次。 */
+  saveId: string;
   label: string;
   at: string;
   by: string;
@@ -110,6 +114,7 @@ export interface EpisodeEstimate {
 
 export interface Breakdown {
   id: string;
+  jobId: string;
   work: { id: string; name: string };
   scriptEpisode: { id: string; order: number; title: string; scriptName: string };
   modelLabel: string;

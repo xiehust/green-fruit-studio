@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router';
 import { api } from '../api.ts';
-import { HAS_SCRIPT_PAGE, jobPath, scriptPath, todoPath } from '../links.ts';
+import { jobPath, scriptPath, todoPath } from '../links.ts';
 import { formatYuan, SIMULATED_NOTE } from '../money.ts';
 import { Problem } from '../Problems.tsx';
 import { Badge } from '../ui/Badge.tsx';
@@ -200,7 +200,7 @@ export function ActiveJobs({
 }
 
 const activePath = (job: ActiveJob) =>
-  job.kind === 'breakdown' && HAS_SCRIPT_PAGE
+  job.kind === 'breakdown'
     ? scriptPath(job.work.id, job.scriptEpisodeId)
     : jobPath(job.work.id, job);
 

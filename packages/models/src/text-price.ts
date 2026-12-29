@@ -63,6 +63,18 @@ export function estimateUsage(request: StoredTextRequest): TextTokens {
   };
 }
 
+/**
+ * 供应商报告的用量合不合理。输出不会比要求的上限多很多，输入也不会比发出去的字多很多。离谱的不能拿来
+ * 记账：金额会占满这部作品的预算，之后什么都提交不了，又没有办法改。放得很宽，只挡明显错的。
+ */
+export function isPlausibleUsage(
+  { system, user, maxOutputTokens }: StoredTextRequest,
+  { inputTokens, outputTokens }: Pick<TextTokens, 'inputTokens' | 'outputTokens'>,
+): boolean {
+  const sent = system.length + user.length;
+  return inputTokens <= 10_000 + sent * 10 && outputTokens <= 10_000 + maxOutputTokens * 10;
+}
+
 /** 列给模型看的错误最多约这么多 token。 */
 const PROBLEMS_TOKENS = 5000;
 

@@ -1,27 +1,478 @@
-import { ConfirmDialog } from '../ui/Dialog.tsx';
+import {
+  ASPECT_RATIO_LABELS,
+  ASPECT_RATIOS,
+  type AspectRatio,
+  SAMPLE_SCRIPT,
+  SCRIPT_FILE_MAX_BYTES,
+  SCRIPT_MAX_LENGTH,
+  type Script,
+  STYLE_TYPE_LABELS,
+  STYLE_TYPES,
+  type StyleType,
+  WORK_NAME_MAX_LENGTH,
+  type Work,
+  type WorkScripts,
+} from '@green-fruit/shared';
+import {
+  ClipboardPaste,
+  FileText,
+  RectangleHorizontal,
+  RectangleVertical,
+  Sparkles,
+  Upload,
+} from 'lucide-react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router';
+import { ApiFailure, api } from '../api.ts';
+import { scriptPath } from '../links.ts';
+import { Problem } from '../Problems.tsx';
+import { Button } from '../ui/Button.tsx';
+import { classes } from '../ui/classes.ts';
+import { useConfirm } from '../ui/Dialog.tsx';
+import { Segmented, TextArea, TextField } from '../ui/Field.tsx';
+import { Modal } from '../ui/Modal.tsx';
+import { Notice } from '../ui/Notice.tsx';
+import { ProgressBar } from '../ui/Progress.tsx';
+import { useUnsaved } from '../unsaved.tsx';
+import { useFileDrop } from '../useFileDrop.ts';
+import { ModelNotice, SplitCost } from './ModelNotice.tsx';
 
-/** 占位：剧本页的分支合并时整个换成真的，参数不变。 */
+const ACCEPT = '.docx,.txt,.md,.markdown';
+const RATIO_ICONS = { '9:16': RectangleVertical, '16:9': RectangleHorizontal };
+
+/** 要导入的内容：一份文件，或者一段文字。 */
+type Content = { kind: 'file'; file: File } | { kind: 'text'; name: string; text: string };
+
+/** 导入剧本。没有 workId 时先新建一部作品。 */
 export function ImportDialog({
   open,
   onClose,
-  file,
+  workId,
+  file = null,
+  paste = false,
 }: {
   open: boolean;
-  onClose(): void;
+  onClose: () => void;
   /** 有值时导入到这部作品；没有时先新建作品。 */
   workId?: string;
   /** 从首页拖进来的文件。 */
   file?: File | null;
+  /** 打开时直接停在粘贴。 */
+  paste?: boolean;
 }) {
+  const ask = useConfirm();
+  /** 填了一半的内容，关掉前先问。 */
+  const [dirty, setDirty] = useState(false);
+  useUnsaved(open && dirty);
+  async function close() {
+    if (dirty && !(await ask(DISCARD))) return;
+    setDirty(false);
+    onClose();
+  }
   return (
-    <ConfirmDialog
-      open={open}
-      question={{
-        title: '导入剧本',
-        body: `导入的界面还没有合并进来。${file ? `收到的文件：${file.name}` : ''}`,
-        confirm: '知道了',
+    <Modal open={open} onClose={() => void close()} title="导入剧本" wide>
+      {/* 关掉再打开时重新开始。 */}
+      {open && (
+        <ImportFlow
+          workId={workId}
+          file={file}
+          paste={paste}
+          onDirty={setDirty}
+          onDone={() => {
+            setDirty(false);
+            onClose();
+          }}
+        />
+      )}
+    </Modal>
+  );
+}
+const DISCARD = {
+  title: '不导入了？',
+  body: '粘贴的内容还没有导入，关掉就没有了。',
+  confirm: '不要了',
+  cancel: '接着填',
+  danger: true,
+};
+
+function ImportFlow({
+  workId,
+  file,
+  paste,
+  onDirty,
+  onDone,
+}: {
+  workId: string | undefined;
+  file: File | null;
+  paste: boolean;
+  onDirty: (dirty: boolean) => void;
+  onDone: () => void;
+}) {
+  const [imported, setImported] = useState<{ workId: string; script: Script } | null>(null);
+  if (imported) return <Imported {...imported} onDone={onDone} />;
+  return (
+    <Choose
+      workId={workId}
+      file={file}
+      paste={paste}
+      onDirty={onDirty}
+      onImported={(work, script) => {
+        onDirty(false);
+        setImported({ workId: work, script });
       }}
-      onAnswer={onClose}
     />
+  );
+}
+
+const bareName = (fileName: string) => fileName.replace(/\.[a-z0-9]+$/i, '');
+
+/** 第一步：选文件、粘贴或用示例；没有作品时一起填名称、画幅和画风。 */
+function Choose({
+  workId,
+  file,
+  paste,
+  onDirty,
+  onImported,
+}: {
+  workId: string | undefined;
+  file: File | null;
+  paste: boolean;
+  onDirty: (dirty: boolean) => void;
+  onImported: (workId: string, script: Script) => void;
+}) {
+  const [content, setContent] = useState<Content | null>(null);
+  const [pasting, setPasting] = useState(paste);
+  const [text, setText] = useState('');
+  const [name, setName] = useState('');
+  /** 自己改过名称之后，换文件时不再跟着变。 */
+  const [named, setNamed] = useState(false);
+  const [aspectRatio, setAspectRatio] = useState<AspectRatio>('9:16');
+  const [styleType, setStyleType] = useState<StyleType>('anime');
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  /** 作品已经建好、剧本还没导入时，重试不会再建一部。 */
+  const [created, setCreated] = useState<string | null>(null);
+  // 没收到回答时编号不变，再点一次不会重复；内容换了就用新的。
+  const requests = useRef({ work: crypto.randomUUID(), script: crypto.randomUUID() });
+
+  const chosen: Content | null = pasting
+    ? text.trim()
+      ? { kind: 'text', name: '', text }
+      : null
+    : content;
+  useEffect(() => onDirty(pasting && text.trim() !== ''), [onDirty, pasting, text]);
+  const isDragging = useFileDrop((next) => {
+    if (!busy) void chooseFile(next);
+  });
+
+  /** 先看看读不读得了，不等建好作品才发现。读不了的不留着，免得导入的还是上一个。 */
+  async function chooseFile(next: File) {
+    const wrong = await findFileProblem(next);
+    if (!wrong) return choose({ kind: 'file', file: next });
+    setPasting(false);
+    setContent(null);
+    setProblem(wrong);
+  }
+
+  // 从首页拖进来的，和在这里选的一样检查。
+  const dropped = useRef(file);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 只在打开时看一次
+  useEffect(() => {
+    if (dropped.current) void chooseFile(dropped.current);
+    dropped.current = null;
+  }, []);
+
+  function choose(next: Content) {
+    setProblem('');
+    requests.current.script = crypto.randomUUID();
+    setPasting(false);
+    setContent(next);
+    if (!named) setName(next.kind === 'file' ? bareName(next.file.name) : next.name);
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!chosen) return;
+    if (chosen.kind === 'text' && chosen.text.length > SCRIPT_MAX_LENGTH) {
+      setProblem(`剧本太长，一次最多 ${SCRIPT_MAX_LENGTH / 10_000} 万字，请分几次导入`);
+      return;
+    }
+    setBusy(true);
+    setProblem('');
+    let target = workId ?? created;
+    try {
+      if (!target) {
+        const work = await api<Work>('POST', '/api/works', {
+          body: {
+            requestId: requests.current.work,
+            name: name.trim(),
+            aspectRatio,
+            styleType,
+            styleDescription: '',
+          },
+        });
+        target = work.id;
+        setCreated(work.id);
+      }
+      onImported(target, await send(target, chosen, requests.current.script));
+    } catch (error) {
+      if (!(error instanceof ApiFailure)) throw error;
+      const prefix = target && !workId ? '作品已经建好，剧本还没有导入：' : '';
+      setProblem(
+        error.uncertain
+          ? `不确定有没有导入，请再点一次“导入”，不会重复：${error.message}`
+          : `${prefix}${error.message}`,
+      );
+      if (!error.uncertain) requests.current.script = crypto.randomUUID();
+      setBusy(false);
+    }
+  }
+
+  const locked = created !== null;
+  return (
+    <form onSubmit={submit} inert={busy} aria-busy={busy}>
+      {pasting ? (
+        <TextArea
+          label="剧本"
+          value={text}
+          onChange={(next) => {
+            requests.current.script = crypto.randomUUID();
+            setText(next);
+          }}
+          rows={10}
+          data-first-focus
+          placeholder={'1-1　旧站台　夜　外\n陆沉：这么晚，还有车吗？'}
+        />
+      ) : (
+        <DropZone content={content} over={isDragging} onChoose={(next) => void chooseFile(next)} />
+      )}
+      <div className="import-ways">
+        {pasting ? (
+          <Button size="small" icon={Upload} onClick={() => setPasting(false)}>
+            改用文件
+          </Button>
+        ) : (
+          <Button size="small" icon={ClipboardPaste} onClick={() => setPasting(true)}>
+            粘贴文字
+          </Button>
+        )}
+        <Button
+          size="small"
+          icon={Sparkles}
+          onClick={() => choose({ kind: 'text', ...SAMPLE_SCRIPT })}
+        >
+          用示例剧本试试
+        </Button>
+        <span className="muted">有几集时，每集前面写“第 1 集”这样的标题</span>
+      </div>
+      {!workId && (
+        <div className="import-work" inert={locked}>
+          <TextField
+            label="作品名称"
+            value={name}
+            onChange={(next) => {
+              setNamed(true);
+              setName(next);
+            }}
+            maxLength={WORK_NAME_MAX_LENGTH}
+            required
+          />
+          <Segmented
+            label="画幅（建好后不能改）"
+            value={aspectRatio}
+            options={ASPECT_RATIOS.map((ratio) => ({
+              value: ratio,
+              label: ASPECT_RATIO_LABELS[ratio],
+              icon: RATIO_ICONS[ratio],
+            }))}
+            onChange={setAspectRatio}
+          />
+          <Segmented
+            label="画风"
+            value={styleType}
+            options={STYLE_TYPES.map((type) => ({ value: type, label: STYLE_TYPE_LABELS[type] }))}
+            onChange={setStyleType}
+          />
+          <p className="muted">预算以后再填，拆剧本不需要它。</p>
+        </div>
+      )}
+      <Problem text={problem} />
+      {busy && <ProgressBar label="正在导入" value={null} />}
+      <div className="dialog-actions">
+        <Button type="submit" variant="primary" disabled={!chosen || busy}>
+          {workId ? '导入' : '新建作品并导入'}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/** 界面上就能看出读不了的原因。里面的内容仍然由服务器检查。 */
+async function findFileProblem(file: File): Promise<string> {
+  if (!ACCEPT.split(',').some((one) => file.name.toLowerCase().endsWith(one))) {
+    return `读不了“${file.name}”。请用 .docx、.txt 或 .md，或者把文字复制出来，直接粘贴`;
+  }
+  if (file.size === 0) return `“${file.name}”是空的，请换一个文件`;
+  if (file.size > SCRIPT_FILE_MAX_BYTES) {
+    return `“${file.name}”太大，最多 ${SCRIPT_FILE_MAX_BYTES / 1024 / 1024} MB`;
+  }
+  if (!/\.docx$/i.test(file.name)) {
+    // 只有空格和换行。读不对的编码也不会变成空白，所以不会误报。
+    const isBlank = (await file.text()).trim() === '';
+    return isBlank ? `“${file.name}”里没有文字，请换一个文件` : '';
+  }
+  // docx 是 zip，开头是固定的。
+  const start = await file.slice(0, 2).text();
+  return start === 'PK'
+    ? ''
+    : `“${file.name}”不是能读的 Word 文件，请另存为 .docx 再试，或者直接粘贴`;
+}
+
+function send(workId: string, content: Content, requestId: string): Promise<Script> {
+  const url = `/api/works/${workId}/scripts`;
+  if (content.kind === 'text') {
+    const { name, text } = content;
+    return api<Script>('POST', url, { body: { requestId, name, text } });
+  }
+  const query = new URLSearchParams({ requestId, fileName: content.file.name.slice(-200) });
+  return api<Script>('POST', `${url}/file?${query}`, { body: content.file });
+}
+
+function DropZone({
+  content,
+  over,
+  onChoose,
+}: {
+  content: Content | null;
+  /** 正拖着文件。整个窗口都能放，这里只是标出来。 */
+  over: boolean;
+  onChoose: (file: File) => void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const name = content && (content.kind === 'file' ? content.file.name : `示例：${content.name}`);
+  return (
+    <div className={classes('import-drop', over && 'over', content !== null && 'chosen')}>
+      <FileText size={26} strokeWidth={1.6} aria-hidden />
+      {name ? <strong className="import-name">{name}</strong> : <strong>把剧本拖到这里</strong>}
+      <span className="muted">.docx、.txt 或 .md，最多 10 MB</span>
+      <Button size="small" data-first-focus onClick={() => input.current?.click()}>
+        {content ? '换一个文件' : '选择文件'}
+      </Button>
+      <input
+        ref={input}
+        type="file"
+        accept={ACCEPT}
+        className="visually-hidden"
+        tabIndex={-1}
+        aria-label="剧本文件"
+        onChange={({ target }) => {
+          const [file] = target.files ?? [];
+          // 选同一个文件也要能再选一次。
+          target.value = '';
+          if (file) onChoose(file);
+        }}
+      />
+    </div>
+  );
+}
+
+/** 第二步：显示分成几集，然后开始拆。 */
+function Imported({
+  workId,
+  script,
+  onDone,
+}: {
+  workId: string;
+  script: Script;
+  onDone: () => void;
+}) {
+  // 已经导入了，再拖进来的不收，但也不离开页面。
+  useFileDrop(() => {});
+  const navigate = useNavigate();
+  const [scripts, setScripts] = useState<WorkScripts | null>(null);
+  const [problem, setProblem] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    api<WorkScripts>('GET', `/api/works/${workId}/scripts`, { signal: controller.signal }).then(
+      setScripts,
+      (error) => {
+        if (controller.signal.aborted) return;
+        if (!(error instanceof ApiFailure)) throw error;
+        setProblem(`没有读到现在用的模型：${error.message}。剧本已经导入，可以先去看原文`);
+      },
+    );
+    return () => controller.abort();
+  }, [workId]);
+
+  const { episodes, notes } = script;
+  const [first] = episodes;
+  const open = async () => {
+    onDone();
+    await navigate(scriptPath(workId, first?.id));
+  };
+  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+  const [busy, setBusy] = useState(false);
+  async function split(fingerprint: string) {
+    setBusy(true);
+    setProblem('');
+    try {
+      const scriptEpisodeIds = episodes.map((episode) => episode.id);
+      await api('POST', `/api/works/${workId}/breakdowns`, {
+        body: { requestId, fingerprint, scriptEpisodeIds },
+      });
+      await open();
+    } catch (error) {
+      if (!(error instanceof ApiFailure)) throw error;
+      setProblem(
+        error.uncertain
+          ? `不确定有没有开始拆，请再点一次，不会重复：${error.message}`
+          : error.message,
+      );
+      if (!error.uncertain) setRequestId(crypto.randomUUID());
+      setBusy(false);
+    }
+  }
+  const model = scripts?.model;
+
+  return (
+    <div className="modal-body">
+      <p role="status">
+        {episodes.length > 1 ? `导入好了，分成 ${episodes.length} 集：` : '导入好了，这是一集：'}
+      </p>
+      <ol className="import-episodes">
+        {episodes.map((episode) => (
+          <li key={episode.id}>
+            <span>第 {episode.order} 集</span>
+            <strong>{episode.title || '没有标题'}</strong>
+            <span className="muted">{episode.characters.toLocaleString()} 字</span>
+          </li>
+        ))}
+      </ol>
+      {notes.length > 0 && (
+        <Notice tone="warning">
+          <p>文件里的{notes.join('、')}没有导入。请对照原文看看有没有少什么。</p>
+        </Notice>
+      )}
+      {model && <ModelNotice model={model} workId={workId} scriptEpisodeId={first?.id} />}
+      <Problem text={problem} />
+      <div className="dialog-actions">
+        {model && !model.problem && (
+          <SplitCost
+            model={model}
+            workId={workId}
+            scriptEpisodeId={first?.id}
+            episodes={episodes}
+          />
+        )}
+        <Button onClick={() => void open()}>先看原文</Button>
+        <Button
+          variant="primary"
+          disabled={!model || model.problem !== null || busy}
+          onClick={() => model && void split(model.fingerprint)}
+        >
+          {episodes.length > 1 ? `开始拆这 ${episodes.length} 集` : '开始拆'}
+        </Button>
+      </div>
+    </div>
   );
 }

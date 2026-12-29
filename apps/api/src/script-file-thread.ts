@@ -19,31 +19,70 @@ export interface ScriptFileRequest {
   fileName: string;
 }
 
-let running = 0;
-const queue: (() => void)[] = [];
+/** 最多排几个。每个排队的都占着整个文件的内存，后面的也要等很久，不如请人过一会儿再来。 */
+export const QUEUE_MAX = 10;
 
+/** 排队的太多，没有读。 */
+export class TooBusyError extends Error {}
+
+let running = 0;
+const queue = new Set<() => void>();
+
+/** 等一个名额。名额直接交给排在最前面的，所以被叫醒时不用再核对。 */
+async function takeTurn(signal: AbortSignal | undefined): Promise<void> {
+  if (running < THREADS_MAX) {
+    running += 1;
+    return;
+  }
+  if (queue.size >= QUEUE_MAX) throw new TooBusyError('排队的太多');
+  await new Promise<void>((resolve, reject) => {
+    const leave = () => {
+      queue.delete(start);
+      reject(signal?.reason);
+    };
+    const start = () => {
+      signal?.removeEventListener('abort', leave);
+      resolve();
+    };
+    queue.add(start);
+    // 对方已经断开，不再排队，马上放开文件占的内存。
+    signal?.addEventListener('abort', leave, { once: true });
+  });
+}
+function passTurn() {
+  const [next] = queue;
+  if (!next) {
+    running -= 1;
+    return;
+  }
+  queue.delete(next);
+  next();
+}
+
+/** signal：对方断开时中断，不再占着名额。 */
 export async function readUploadedScript(
   bytes: Buffer,
   fileName: string,
-  { timeoutMs = TIMEOUT_MS }: { timeoutMs?: number } = {},
+  { timeoutMs = TIMEOUT_MS, signal }: { timeoutMs?: number; signal?: AbortSignal } = {},
 ): Promise<ScriptFile> {
-  // 名额直接交给排在最前面的，所以被叫醒时不用再核对。
-  if (running < THREADS_MAX) running += 1;
-  else await new Promise<void>((resolve) => queue.push(resolve));
+  signal?.throwIfAborted();
+  await takeTurn(signal);
   try {
-    const reply = await run({ bytes, fileName }, timeoutMs);
+    const reply = await run({ bytes, fileName }, timeoutMs, signal);
     if ('problem' in reply) throw new ScriptFileError(reply.problem);
     return reply.file;
   } finally {
-    const next = queue.shift();
-    if (next) next();
-    else running -= 1;
+    passTurn();
   }
 }
 
 const TOO_COMPLEX = '这个文件的格式太复杂，读不完。请把文字复制出来，直接粘贴导入';
 
-async function run(request: ScriptFileRequest, timeoutMs: number): Promise<ScriptFileReply> {
+async function run(
+  request: ScriptFileRequest,
+  timeoutMs: number,
+  signal: AbortSignal | undefined,
+): Promise<ScriptFileReply> {
   const worker = new Worker(new URL('./script-file-worker.ts', import.meta.url), {
     workerData: request,
     // 里面处理的是外面来的内容，用不到主密钥和数据库密码。
@@ -52,8 +91,11 @@ async function run(request: ScriptFileRequest, timeoutMs: number): Promise<Scrip
     resourceLimits: { maxOldGenerationSizeMb: MEMORY_MAX_MB },
   });
   let timer: NodeJS.Timeout | undefined;
+  let leave = () => {};
   try {
     return await new Promise<ScriptFileReply>((resolve, reject) => {
+      leave = () => reject(signal?.reason);
+      signal?.addEventListener('abort', leave, { once: true });
       timer = setTimeout(() => resolve({ problem: TOO_COMPLEX }), timeoutMs);
       worker.once('message', resolve);
       worker.once('error', (error: NodeJS.ErrnoException) => {
@@ -64,6 +106,7 @@ async function run(request: ScriptFileRequest, timeoutMs: number): Promise<Scrip
     });
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', leave);
     await worker.terminate();
   }
 }

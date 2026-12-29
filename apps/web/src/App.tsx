@@ -16,6 +16,7 @@ import {
   NewWorkPage,
   preloadPages,
   ReferencePage,
+  ScriptPage,
   SettingsPage,
   ShotPage,
   WorkJobsPage,
@@ -35,6 +36,7 @@ import { LeaveGuard, useConfirmLeave } from './unsaved.tsx';
 import { useLoad } from './useLoad.ts';
 import './shell/shell.css';
 import './pages.css';
+import './script/script.css';
 
 export function App() {
   return (
@@ -112,6 +114,7 @@ function Frame({ user, onSignOut }: { user: CurrentUser; onSignOut: () => void }
               <Route path="/works" element={<HomePage />} />
               <Route path="/works/new" element={<NewWorkPage />} />
               <Route path="/works/:id" element={<EditWorkPage />} />
+              <Route path="/works/:id/script" element={<ScriptPage />} />
               <Route path="/works/:id/settings" element={<SettingsPage />} />
               <Route path="/works/:id/episodes" element={<EpisodesPage />} />
               <Route path="/works/:id/jobs" element={<WorkJobsPage />} />

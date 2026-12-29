@@ -9,7 +9,7 @@ import {
   type TextResult,
 } from '@green-fruit/models';
 import { modelRuntimeFromEnv } from '@green-fruit/models/sand-ai';
-import { INTEGER_MAX, readSource, SAMPLE_SCRIPT, shotsOf } from '@green-fruit/shared';
+import { readSource, SAMPLE_SCRIPT, shotsOf } from '@green-fruit/shared';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import { simulatedAnswer } from '../../../test/support/breakdowns.ts';
 import {
@@ -432,7 +432,7 @@ test.each<[string, (good: Answer) => Reply[], Cost]>([
   expect(job.costCents).toBe(costs(expected, estimatedCents));
   const missing = (await answersOf(job.id)).filter((answer) => answer.usage === null).length;
   const text = job.events.at(-1)?.message ?? '';
-  expect(/没有给用量，按预计的记/.test(text)).toBe(job.status === 'succeeded' && missing > 0);
+  expect(/没有给能用的用量，按预计的记/.test(text)).toBe(job.status === 'succeeded' && missing > 0);
 });
 
 test.each<[string, (good: Answer) => Partial<transitions.TextAnswer>[], object, Cost]>([
@@ -487,15 +487,28 @@ test('同一次回答重复保存：只存一次，用量不重复加', async ()
   });
 });
 
-test('供应商报告的用量离谱：金额封顶，照常拆好', async () => {
-  const { ids, good } = await submitReal();
-  const usage = { inputTokens: 3_000_000_000, outputTokens: 1, cachedInputTokens: 0 };
-  await runBreakdowns(
-    studio,
-    fakeModel({ value: without(good, 1), usage }, { value: good, usage }).model,
-  );
-  expect(await jobOf(ids[0])).toMatchObject({ status: 'succeeded', costCents: INTEGER_MAX });
-});
+test.each([
+  ['输入', { inputTokens: 3_000_000_000, outputTokens: 1, cachedInputTokens: 0 }],
+  ['输出', { inputTokens: 1, outputTokens: 3_000_000_000, cachedInputTokens: 0 }],
+])(
+  '供应商报告的%s离谱：当作没有给，按预计的记，照常拆好，报告的是多少写进记录',
+  async (_, usage) => {
+    const { ids, good } = await submitReal();
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await runBreakdowns(
+      studio,
+      fakeModel({ value: without(good, 1), usage }, { value: good, usage }).model,
+    );
+    const job = await jobOf(ids[0]);
+    expect(job).toMatchObject({ status: 'succeeded', usage: null });
+    expect(job.costCents).toBeGreaterThan(0);
+    // 两次都按预计的记，和占用的一样多，不会更离谱。
+    expect(job.costCents).toBe(2 * job.estimatedCents);
+    expect(job.events.filter(({ message }) => message.includes('3000000000'))).toHaveLength(2);
+    expect(logged).toHaveBeenCalledTimes(2);
+    logged.mockRestore();
+  },
+);
 
 test('有一个中断的任务处理不了：记下日志，其余的照常处理', async () => {
   const { ids, good } = await submitReal(SCRIPTS.多集);

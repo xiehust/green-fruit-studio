@@ -108,6 +108,7 @@ export function ContinueCard({ latest }: { latest: LatestEpisode }) {
                 workId: summary.work.id,
                 episodeId: episode.id,
                 summary,
+                script: summary.scripts.find((one) => one.episodeId === episode.id) ?? null,
                 progress,
               });
               const [Mark, tone] =
