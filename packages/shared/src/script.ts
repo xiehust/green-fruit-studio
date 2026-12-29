@@ -210,17 +210,25 @@ const isSentence = (text: string, { start, end }: Span) =>
 /** “小满　　哥，你真要走啊？”：用一段空白代替冒号。 */
 const SPACED = /^\s*[\p{L}\p{N}]{1,8}(?:\u3000|\t| {2})\s*(?=\S)/u;
 
+/** 从哪里开始可能在说话：每个冒号之后；没有冒号时，隔开称呼的那段空白之后。 */
+function speechStarts(text: string, { colons }: ParagraphShape): number[] {
+  if (colons.length > 0) return colons;
+  const spaced = SPACED.exec(text)?.[0].length;
+  return spaced ? [spaced] : [];
+}
+
 /** 可能在说话的范围：引号里面，和后面不是引号的那个冒号之后。都没有时返回空的。 */
 function speechRegions(text: string, shape: ParagraphShape): Span[] {
-  const { colons, quotes } = shape;
-  const free = colons.find((colon) => quoteAfter(text, shape, colon) === null);
+  const starts = speechStarts(text, shape);
+  const [first = 0] = starts;
+  // “陆沉指着“归鸟”的招牌：”冒号前面引号里的一个词是动作的一部分；一整句的（“走吧。”他说：）不是。
+  const quotes = shape.quotes.filter((quote) => quote.end >= first || isSentence(text, quote));
+  const free = starts.find((start) => quoteAfter(text, shape, start) === null);
   if (free !== undefined) {
     const before = quotes.filter((quote) => quote.end < free);
     return [...before, { start: free, end: text.length }];
   }
-  if (quotes.length > 0) return quotes;
-  const spaced = SPACED.exec(text)?.[0].length;
-  return spaced ? [{ start: spaced, end: text.length }] : [];
+  return quotes;
 }
 
 /** 一句台词都没有放的一段里，可能是台词的部分。 */
@@ -247,7 +255,7 @@ export function unspokenSpans(
     without([line], shape.quotes).some((span) => hasWord(textOf(text, span))),
   );
   const possible = speechRegions(text, shape);
-  const from = afterColon(shape) ?? (shape.quotes.length > 0 ? 0 : (possible[0]?.start ?? 0));
+  const [from = 0] = speechStarts(text, shape);
   const regions =
     isOutside || possible.length === 0 ? [{ start: from, end: text.length }] : possible;
   const left = regions.flatMap((region) => {

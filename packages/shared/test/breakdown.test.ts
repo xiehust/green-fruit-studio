@@ -367,6 +367,50 @@ test('当作叙述放进镜头、又加成台词的，动作里不再留着那�
   expect(shotsOf(added)[0]?.action).toContain('雨。');
 });
 
+test('加成台词时，冒号前面的动作留着，也不留下多余的分号', () => {
+  for (const [text, before, action] of [
+    ['林晚把信撕了，说：“我不信。”她转身就走。', '', '林晚把信撕了，说她转身就走。'],
+    ['林晚看着陆沉：别等我了。', '下雨', '下雨；林晚看着陆沉'],
+    ['林晚：别等我了。', '下雨', '下雨'],
+  ] as const) {
+    const source = readSource([text]);
+    // 当作叙述，整段写在动作里。
+    const shots = [{ paragraphs: [1], action: before ? `${before}；${text}` : text }];
+    const { content: plain } = readAnswer(source, '', {
+      characters: [{ name: '林晚', aliases: [] }],
+      scenes: [{ location: '站台', shots }],
+    });
+    const started = { source, content: plain, problems: [] };
+    const issue = check(started.source, plain).find((one) => one.code === 'possible_line');
+    const added = choose(started, issue, '是，加进镜头 1');
+    expect(shotsOf(added)[0]?.action).toBe(action);
+  }
+});
+
+test('漏了一场的第一段时，单独做的镜头放在后一场的开头，标题不标准也一样', () => {
+  for (const heading of ['1-2 走廊 夜 内', '第二场 走廊']) {
+    const source = readSource(['1-1 站台 夜 外', '雨。', heading, '风。', '雪。']);
+    const { content } = readAnswer(source, '', {
+      scenes: [
+        { location: '站台', shots: [{ paragraphs: [2], action: '下雨' }] },
+        { location: '走廊', shots: [{ paragraphs: [5], action: '下雪' }] },
+      ],
+      withoutShot: [
+        { paragraph: 1, why: 'heading' },
+        { paragraph: 3, why: 'heading' },
+      ],
+    });
+    const started = { source, content, problems: [] };
+    const issue = check(source, content).find((one) => one.code === 'uncovered');
+    expect(issue?.options[0]?.label).toBe('放进镜头 2');
+    const added = choose(started, issue, '单独做一个镜头');
+    expect(added.scenes.map(({ shots }) => shots.map((shot) => shot.paragraphs))).toEqual([
+      [[2]],
+      [[4], [5]],
+    ]);
+  }
+});
+
 test('单独做一个镜头：前面的镜头还对应更后面的段落时，先后也不会错', () => {
   const started = arrange(
     ['风。', '雨。', '雪。', '云。'],

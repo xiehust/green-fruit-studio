@@ -191,10 +191,16 @@ export function findLost(source: ScriptSource, content: BreakdownContent): strin
       ),
     );
     const hasMarks = colonPlaces.length > 0 || quoted.some(Boolean);
-    const start = hasMarks ? -1 : spaced - 1;
+    const start = spaced - 1;
     const from = isWide ? (colonPlaces[0] ?? start) : (free ?? text.length);
+    /** “陆沉指着“归鸟”的招牌：”冒号前面引号里的一个词，是动作的一部分。 */
+    const isNoun = (at: number) => {
+      if (!quoted[at] || at > (colonPlaces[0] ?? -1)) return false;
+      const end = quoted.indexOf(false, at);
+      return !/[。！？!?…~～—，,；;][\s’'』」]*$/.test(text.slice(at, end));
+    };
     return missing((at) => {
-      if (spoken(at) || aside[at] || isLead(at)) return true;
+      if (spoken(at) || aside[at] || isLead(at) || isNoun(at)) return true;
       if (quoted[at] || at > from) return false;
       // 没有冒号也没有引号：前面的称呼之外，念了一部分的就都要念。
       return hasMarks || at < spaced || (lines.length === 0 && spaced === 0);

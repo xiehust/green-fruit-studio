@@ -287,15 +287,43 @@ function nearestShot(content: BreakdownContent, paragraph: number): DraftShot | 
     : (shots[0] ?? shotsOf(content)[0]);
 }
 
+/** 和前面的镜头之间隔着场次标题时，这一段是后一场的开头。返回后一场，没有隔着时返回 undefined。 */
+function nextScene(
+  source: ScriptSource,
+  content: BreakdownContent,
+  paragraph: number,
+): DraftScene | undefined {
+  const placed = new Set(shotsOf(content).flatMap((shot) => shot.paragraphs));
+  const titled = new Set(
+    content.withoutShot.filter(({ why }) => why === 'heading').map((one) => one.paragraph),
+  );
+  for (let number = paragraph - 1; number >= 1; number -= 1) {
+    if (placed.has(number)) return undefined;
+    if (!titled.has(number) && !readStandardHeading(source.paragraphs[number - 1] ?? '')) continue;
+    const scene = sceneFinder(content)(paragraph);
+    // 后一场是从这一段后面开始的，才轮到它放在最前。
+    const isBefore = scene?.shots.every((shot) => (shot.paragraphs[0] ?? 0) > paragraph);
+    return isBefore ? scene : undefined;
+  }
+  return undefined;
+}
+
 /** 把一段原文放进镜头的几种办法。 */
-function placements(content: BreakdownContent, paragraphs: number[]): IssueOption[] {
+function placements(
+  source: ScriptSource,
+  content: BreakdownContent,
+  paragraphs: number[],
+): IssueOption[] {
   const [first = 1] = paragraphs;
-  const shot = nearestShot(content, first);
+  const next = nextScene(source, content, first);
+  const shot = next?.shots[0] ?? nearestShot(content, first);
   const scene = content.scenes.find((one) => shot && one.shots.includes(shot));
   if (!shot || !scene) return [];
   // 单独的一个排在最后一个从更前面开始的镜头后面，先后才和原文一样。
   const places = content.scenes.flatMap((one) => one.shots.map((own) => ({ scene: one, own })));
-  const last = places.findLast(({ own }) => (own.paragraphs[0] ?? first) < first);
+  const last = next
+    ? { scene: next, own: null }
+    : places.findLast(({ own }) => (own.paragraphs[0] ?? first) < first);
   return [
     {
       label: `放进镜头 ${numberOf(content, shot)}`,
@@ -307,7 +335,7 @@ function placements(content: BreakdownContent, paragraphs: number[]): IssueOptio
         {
           type: 'add_shot',
           sceneId: last?.scene.id ?? scene.id,
-          after: last?.own.id ?? null,
+          after: last?.own?.id ?? null,
           paragraphs,
         },
       ],
@@ -344,7 +372,7 @@ function checkCoverage({ source, content }: CheckInput): BreakdownIssue[] {
         paragraphs,
         words,
         options: [
-          ...placements(content, paragraphs),
+          ...placements(source, content, paragraphs),
           {
             label: many ? '这几段都不要' : '不要这一段',
             operations: [{ type: 'skip_paragraphs', paragraphs, skipped: true }],
@@ -400,7 +428,7 @@ function askWithoutShot(source: ScriptSource, content: BreakdownContent): Breakd
           paragraph,
           text: source.paragraphs[paragraph - 1] ?? '',
           why: whyOf.get(paragraph) ?? 'note',
-          options: placements(content, [paragraph]),
+          options: placements(source, content, [paragraph]),
         })),
       },
     ),

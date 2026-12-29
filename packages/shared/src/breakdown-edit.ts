@@ -206,9 +206,10 @@ function apply(source: ScriptSource, content: BreakdownContent, operation: Break
       });
       // 这一段原来当作叙述写进了动作，现在有一部分是台词，不再写在动作里。
       if (before !== '' && shot.action.includes(before)) {
+        const rest = shot.action.replace(before, () => narrationOf(source, content, paragraph));
+        // 去掉之后，不留下用来隔开的分号。
         shot.action =
-          shot.action.replace(before, () => narrationOf(source, content, paragraph)) ||
-          speakingAction(content, shot);
+          rest.replace(/^[；;]+|[；;]+(?=[；;]|$)/g, '') || speakingAction(content, shot);
       }
       return;
     }
@@ -535,8 +536,11 @@ function describeSpeech(
   return { characterId: character?.id ?? null, tone, offscreen };
 }
 
-/** 冒号前面除了称呼，还写着动作。 */
+/** 冒号前面除了称呼，还写着动作。不知道是谁说的时，分不出来，不是现成的称呼就当作动作留下。 */
 function isActionLabel(content: BreakdownContent, characterId: string | null, label: string) {
+  if (characterId === null) {
+    return hasWord(label) && !findWritten(content, label) && !OFFSCREEN.test(label);
+  }
   const speaker = content.characters.find((one) => one.id === characterId);
   const name = speaker && writtenNamesOf(speaker).find((one) => label.startsWith(one));
   const rest = name ? label.slice(name.length) : '';
