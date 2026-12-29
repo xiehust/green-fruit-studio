@@ -1,5 +1,6 @@
 import type { VideoModelOption } from '@green-fruit/shared';
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
+import { modelSettingsPath } from '../links.ts';
 import { useSession } from '../session.tsx';
 
 /** 选中的模型能做什么。 */
@@ -22,13 +23,14 @@ export const describeModel = ({
 /** 现在不能选的模型，各自写明原因和怎么办。 */
 export function UnavailableModels({ models }: { models: VideoModelOption[] }) {
   const isAdmin = useSession().user.role === 'admin';
+  const { pathname } = useLocation();
   const blocked = models.filter(({ available }) => !available);
   if (blocked.length === 0) return null;
   return (
     <ul className="plain-list">
       {blocked.map(({ id, problem }) => (
         <li key={id} className="muted">
-          {problem} {isAdmin && <Link to="/models">去“模型”页</Link>}
+          {problem} {isAdmin && <Link to={modelSettingsPath('video', pathname)}>去“模型”页</Link>}
         </li>
       ))}
     </ul>
