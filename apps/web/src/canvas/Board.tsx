@@ -299,6 +299,9 @@ function Flow({
   /** 选中着镜头、或者右边收起时，“下一步”看不见，所以按钮上也写。 */
   const second = secondStepOf(progress.shots, quotes.whole);
   const selectedBox = selectedShot ? boxOf(selectedShot) : undefined;
+  const attending = progress.shots.flatMap(({ shotId, attentionJobId }) =>
+    attentionJobId ? (boxOf(shotId) ?? []) : [],
+  );
   return (
     <BoardContext value={actions}>
       {/* biome-ignore lint/a11y/noStaticElementInteractions: 按键都来自里面的按钮，这里只是统一处理 */}
@@ -339,10 +342,10 @@ function Flow({
           <Background gap={20} size={1.5} />
           <Wires layout={layout} canvas={canvas} target={target} />
           {drag && <DropMark siblings={scene(drag.shotId)} drag={drag} />}
-          <Overall layout={layout} pane={pane} />
+          <Overall layout={layout} pane={pane} attending={attending} />
         </ReactFlow>
         <div className="canvas-dock">
-          {whole && (whole.text || !whole.isRead) && (
+          {whole && (whole.text || !whole.isRead || whole.expired > 0) && (
             <Button
               variant="primary"
               icon={Zap}
@@ -399,15 +402,18 @@ const MAP = { left: 184, right: 14, top: 132, bottom: 14 };
 const TITLE_ROW = 48;
 
 /**
- * 小地图。盖住展开的制作过程，或者某一场的标题时先让开：那里有要点的按钮和要看的字。移开了就回来。
+ * 小地图。盖住展开的制作过程、等人处理的镜头，或者某一场的标题时先让开：那里有要点的按钮和要看的字。移开了就回来。
  * 画布移动时只重画这一小块。
  */
 function Overall({
   layout,
   pane,
+  attending,
 }: {
   layout: CanvasLayout;
   pane: { width: number; height: number };
+  /** 上面有“去处理”的镜头。 */
+  attending: readonly Box[];
 }) {
   const { x, y, zoom } = useViewport();
   /** 正按着它移动画布，不能从手底下消失。 */
@@ -425,6 +431,7 @@ function Overall({
   const important = [
     ...(layout.process ? [layout.process.box] : []),
     ...layout.scenes.map(({ box }) => ({ ...box, height: TITLE_ROW })),
+    ...attending,
   ];
   const isInWay = important.some((box) => {
     const left = box.x * zoom + x;

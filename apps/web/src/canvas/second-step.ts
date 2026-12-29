@@ -21,22 +21,24 @@ export function secondStepOf(
   quote: FillQuote,
 ): SecondStep | null {
   if (!quote || quote === 'unread') return null;
+  const items = quote.items.filter(({ included }) => included);
   const silent = progress.filter(({ stage }) => stage === 'no_speech');
   if (silent.some(({ active }) => active === 'busy')) return null;
   const spoken = new Set(
     progress.filter(({ speech }) => speech.lines > 0).map(({ shotId }) => shotId),
   );
-  const isReady = quote.items.some(
+  const isReady = items.some(
     ({ speech, video, shots }) => video && !speech && shots.some(({ id }) => spoken.has(id)),
   );
   const price = priceOf(quote);
   if (!isReady || !price) return null;
-  // 有的没有配成，或者中途又加了有台词的，这一次还要接着配，不能说配音好了。
-  const isSpoken = silent.length === 0 && quote.items.every(({ speech }) => !speech);
+  // 有的没有配成，或者中途又加了有台词的，这一次还要接着配，不能说配音好了。第一次打开的作品也可能是
+  // 这样，所以也不说“接着”。
+  const isSpoken = silent.length === 0 && items.every(({ speech }) => !speech);
   return {
-    text: isSpoken ? '配音好了，接着生成视频' : '接着补齐',
+    text: isSpoken ? '配音好了，接着生成视频' : '补齐整集',
     count: describeCount(quote),
     price: price.text,
-    covered: new Set(quote.items.flatMap(({ shots }) => shots.map(({ id }) => id))),
+    covered: new Set(items.flatMap(({ shots }) => shots.map(({ id }) => id))),
   };
 }

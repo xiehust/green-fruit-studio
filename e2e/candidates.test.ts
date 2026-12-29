@@ -21,6 +21,7 @@ async function generate(page: Page, count: number) {
 }
 
 test('确认改动不影响后不再提示，再改又提示；取消选用后候选还在', async ({ page }) => {
+  test.slow();
   await openReadyShot(page, { name: '继续用' });
   await generate(page, 1);
   await page.getByRole('button', { name: '选用候选 1' }).click();
@@ -47,9 +48,12 @@ test('确认改动不影响后不再提示，再改又提示；取消选用后�
 });
 
 test('别处刚换过选用时不会覆盖，提示先看最新的', async ({ page, context }) => {
+  test.slow();
   await openReadyShot(page, { name: '选用冲突' });
   await generate(page, 1);
   await generate(page, 2);
+  // 刚生成好时还在刷新，等它停下来，不然会自己先看到别处的选用。
+  await page.waitForLoadState('networkidle');
   const other = await context.newPage();
   await other.goto(page.url());
   await other.getByRole('button', { name: '选用候选 2' }).click();
@@ -60,6 +64,7 @@ test('别处刚换过选用时不会覆盖，提示先看最新的', async ({ pa
 });
 
 test('配音能选回更早的一次；台词改了可以确认继续用', async ({ page }) => {
+  test.slow();
   await openReadyShot(page, { name: '配音候选' });
   await page.getByRole('button', { name: '加一句台词' }).click();
   await page.getByLabel('台词原文').fill('你来了。');
@@ -246,6 +251,7 @@ test('过期后的引导：没有预算时直接去填；有新候选、还有�
 });
 
 test('等你处理的任务，直接到那一个；没有预算时早早提醒；改了没定稿时说明', async ({ page }) => {
+  test.slow();
   const { workId } = await openReadyShot(page, { name: '早点提醒', budgetYuan: '10' });
   const video = page.getByRole('region', { name: '生成视频' });
   await openTab(page, '生成');

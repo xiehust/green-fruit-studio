@@ -393,6 +393,17 @@ a.crumb:hover {
   font-size: var(--size-small);
 }
 
+.crumbs .not-loaded {
+  /* 顶栏只有一行高：放不下时少写几个字，“现在再试”一直看得到。 */
+  flex: 1 1000 auto;
+  flex-wrap: nowrap;
+  min-width: 126px;
+}
+
+.crumbs .not-loaded > :is(svg, .button) {
+  flex: none;
+}
+
 .side .not-loaded {
   padding: 12px 16px;
 }

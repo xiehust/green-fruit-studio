@@ -141,7 +141,9 @@ function Steps({ context }: { context: Omit<StepContext, 'shotId'> }) {
                 to={to(own)}
                 className={classes('step', active && 'active')}
                 aria-current={active ? 'step' : undefined}
-                title={found ? `${label}：${found.text}` : label}
+                title={
+                  found ? `${label}：${found.kind === 'count' ? found.note : found.text}` : label
+                }
               >
                 <Icon size={15} aria-hidden />
                 {label}

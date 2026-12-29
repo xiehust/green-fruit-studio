@@ -57,6 +57,8 @@ interface Fact {
   value: string;
   /** 拿什么来比，和给人看的不一样时才写，例如名字没有变、连接换了的模型。 */
   basis?: string;
+  /** 换了另一种情形时怎么说，例如“和镜头 2 合成了一段”。key 没有变时仍写从多少变成多少。 */
+  turn?: { key: string; text: string };
   /** 现在的值正好是人在这里选的、填的。 */
   isPicked?: boolean;
   /** 人这次统一选了别的，它现在不起作用，先不比。 */
@@ -64,7 +66,7 @@ interface Fact {
 }
 
 /** 人看过、可以付的是哪一份。 */
-interface Agreed {
+export interface Agreed {
   text: string;
   key: string;
   isReal: boolean;
@@ -118,6 +120,7 @@ const findUnexplained = (before: Facts, now: Facts): string[] =>
   Object.entries(now).flatMap(([key, fact]) => {
     const old = before[key];
     if (!old || isExplained(old, fact)) return [];
+    if (old.turn && fact.turn && old.turn.key !== fact.turn.key) return [fact.turn.text];
     const gap = /[\w.]$/.test(old.value) ? ' ' : '';
     return [`${fact.name}从 ${old.value}${gap}变成了 ${fact.value}`];
   });
@@ -158,7 +161,16 @@ function remember(agreed: Agreed | null, { facts, basis = {} }: Offer, isShown: 
  * 按钮上的内容自己变了时，先停住：刷新、任务做完、别的窗口改动，都可能让按钮在原位换成另一个价格，正要点下去
  * 的人来不及看。这时在按钮上面说明，在另一个位置点一下才恢复。里面的付费按钮自己会停，不用另外写。
  */
-export function PriceHold({ offer, children }: { offer: Offer; children: ReactNode }) {
+export function PriceHold({
+  offer,
+  onSeen,
+  children,
+}: {
+  offer: Offer;
+  /** 看过、可以付的换了一份。关掉再打开还要记得的，存在外面。同一份可能多说几次。 */
+  onSeen?: ((seen: Agreed) => void) | undefined;
+  children: ReactNode;
+}) {
   const { text, isReal, isPicked, choice, facts, basis = {} } = offer;
   const key = keyOf(offer);
   const memory = useContext(PriceMemoryContext);
@@ -169,6 +181,9 @@ export function PriceHold({ offer, children }: { offer: Offer; children: ReactNo
   useEffect(() => {
     if (memory && agreed) memory.current = agreed;
   }, [memory, agreed]);
+  useEffect(() => {
+    if (agreed) onSeen?.(agreed);
+  }, [agreed, onSeen]);
 
   const isChanged = text !== null && agreed !== null && agreed.key !== key;
   const isChosen = agreed?.choice !== choice;
