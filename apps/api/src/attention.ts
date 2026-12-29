@@ -5,7 +5,7 @@ import type { Selectable } from 'kysely';
 
 type Row = Pick<
   Selectable<Database['jobs']>,
-  'status' | 'attempts' | 'overdue_at' | 'provider_status'
+  'status' | 'attempts' | 'overdue_at' | 'provider_status' | 'confirm_reasons'
 >;
 
 /**
@@ -16,7 +16,11 @@ export function attentionOf(job: Row): Attention | null {
   if (job.status === 'unknown') return 'unknown';
   if (ATTENTION_STATUSES.includes(job.status)) return 'undelivered';
   if (isStuck(job)) return 'stuck';
-  return job.status === 'submitted' && job.provider_status === 'paused' ? 'paused' : null;
+  if (job.confirm_reasons !== null) return 'confirm';
+  // 还在排队的也可能停着，例如余额不足时交不上去。
+  return ['queued', 'submitted'].includes(job.status) && job.provider_status === 'paused'
+    ? 'paused'
+    : null;
 }
 
 export const needsPerson = (job: Row): boolean => attentionOf(job) !== null;

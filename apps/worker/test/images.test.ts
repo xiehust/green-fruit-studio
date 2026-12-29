@@ -285,6 +285,23 @@ test('太频繁时回到排队，过一会儿自动再试，种子不变', async
   expect(bedrock.calls[0]?.body.seed).toBe(bedrock.calls[1]?.body.seed);
 });
 
+test('同一个供应商的视频因为余额不足停下时，图片不跟着停；正在提交时要求过取消的，没有交成就取消', async () => {
+  const provider = await chooseImages(me);
+  const { images } = await newLook();
+  const [job] = ofKind(await images.generate({ manual: MANUAL }), 'image');
+  const paused = { id: crypto.randomUUID(), provider_id: provider.id };
+  await transitions.holdQueue(studio.db, paused, 60_000, '余额不足');
+  const row = await studio.db.selectFrom('jobs').selectAll().executeTakeFirstOrThrow();
+  expect(row).toMatchObject({ paused_at: null, provider_status: null, problem: '' });
+  bedrock.respondWith(async () => {
+    await studio.db.updateTable('jobs').set({ cancel_requested_at: new Date() }).execute();
+    return { status: 503, type: 'ServiceUnavailableException' };
+  });
+  start();
+  expect(await wait(job, 'cancelled')).toMatchObject({ costState: 'released', costCents: 0 });
+  expect(bedrock.calls).toHaveLength(1);
+});
+
 test('收到的图坏了：内容留着，试几次还不行就等人，可以结束，花费照记', async () => {
   await chooseImages(me);
   const picture = await readImageAsset('sheets/woman-coat-long.png');

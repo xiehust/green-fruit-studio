@@ -842,3 +842,43 @@ body:has(.modal) .layer {
   gap: 16px;
   min-width: 0;
 }
+
+/* 按下去之后一直有效的按钮，例如字幕。 */
+.button.icon-only[aria-pressed="true"] {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+
+/* 横着拖的一条 */
+.slider-control {
+  display: flex;
+  align-items: center;
+  height: var(--control-small);
+  padding: 0 6px;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.slider-track {
+  width: 100%;
+  height: 4px;
+  background: var(--bg-active);
+  border-radius: 2px;
+}
+
+.slider-fill {
+  background: var(--text-2);
+  border-radius: 2px;
+}
+
+.slider-thumb {
+  width: 12px;
+  height: 12px;
+  background: var(--text);
+  border-radius: 50%;
+}
+
+.slider-thumb:has(:focus-visible) {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}

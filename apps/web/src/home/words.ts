@@ -31,11 +31,11 @@ export interface TodoWords {
 
 /** 停下来等人处理的任务。 */
 function describeWaiting(todo: Extract<HomeTodo, { kind: 'job' }>): TodoWords {
-  const { job, cents, why, problem } = todo;
-  const what =
-    job.shotNumber === null
-      ? `${job.text}的${JOB_KIND_LABELS[job.kind]}`
-      : `镜头 ${job.shotNumber} 的${JOB_KIND_LABELS[job.kind]}`;
+  const { job, jobs, cents, why, problem } = todo;
+  const kind = JOB_KIND_LABELS[job.kind];
+  // 出图的不属于哪个镜头。
+  const name = job.shotNumber === null ? job.text : `镜头 ${job.shotNumber} `;
+  const what = jobs > 1 ? `${name}等 ${jobs} 个${kind}` : `${name}的${kind}`;
   const price = formatPrice(cents, job.simulated);
   const at = (title: string, reason: string) => ({ title, reason, action: '处理' });
   switch (why) {
@@ -48,6 +48,12 @@ function describeWaiting(todo: Extract<HomeTodo, { kind: 'job' }>): TodoWords {
       );
     case 'stuck':
       return at(`${what}一直查不到结果`, `占用 ${price} · ${problem}`);
+    case 'confirm':
+      return {
+        title: `${what}要你确认才接着交`,
+        reason: `占用 ${price} · ${problem}`,
+        action: '去确认',
+      };
     case 'paused':
       return at(`${what}暂停了`, `占用 ${price} · ${problem}`);
   }

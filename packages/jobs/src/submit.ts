@@ -140,6 +140,7 @@ export async function submitJobs(
         throw new SubmissionError('quote_changed', '这一段刚刚又提交过一个任务');
       }
     }
+    await requireSegmentsInUse(trx, jobs);
     const breakdowns = jobs.filter((job) => job.kind === 'breakdown');
     if (breakdowns.length > 0) {
       const last = await readLastBreakdowns(
@@ -254,6 +255,99 @@ function columnsOf(job: NewJob) {
 }
 const ownerColumns = ({ kind, id }: ForReference['reference']) =>
   kind === 'look' ? { look_id: id } : { location_id: id };
+
+/**
+ * 主人看过之后，让余额不足停下的几个接着交，按现在的价格重新占用。交的仍是提交时的那份内容。
+ * 都还停着、预算也够才行，否则一个都不动。
+ */
+export async function confirmHeldJobs(
+  db: Kysely<Database>,
+  {
+    workId,
+    userId,
+    jobs,
+  }: {
+    workId: string;
+    userId: string;
+    /** key 是看到的现在的内容，之后没有再变就不再问。 */
+    jobs: readonly { id: string; cents: number; key: string }[];
+  },
+): Promise<void> {
+  await db.transaction().execute(async (trx) => {
+    const { budget_limit_cents: limit } = await trx
+      .selectFrom('works')
+      .select('budget_limit_cents')
+      .where('id', '=', workId)
+      .forNoKeyUpdate()
+      .executeTakeFirstOrThrow();
+    const rows = await trx
+      .selectFrom('jobs')
+      .select(['id', 'cost_cents'])
+      .where('work_id', '=', workId)
+      .where('id', '=', sql<string>`any(${jobs.map(({ id }) => id)}::uuid[])`)
+      .where('status', '=', 'queued')
+      .where('provider_status', '=', 'paused')
+      .where('simulated', '=', false)
+      .forNoKeyUpdate()
+      .execute();
+    if (rows.length !== jobs.length) {
+      throw new SubmissionError('quote_changed', '停下的任务刚刚变了');
+    }
+    // 已经占着的就在用掉的里面，所以只看多出来的。上限后来改小了的，也要先处理。
+    const reserved = rows.reduce((sum, row) => sum + row.cost_cents, 0);
+    const wanted = jobs.reduce((sum, job) => sum + job.cents, 0);
+    const used = spentCents((await readSpending(trx, workId)).real) - reserved;
+    if (limit === null) {
+      throw new SubmissionError('no_budget', '这部作品没有设置预算上限，没有接着交');
+    }
+    if (used + wanted > limit) {
+      throw new SubmissionError(
+        'over_budget',
+        `超过预算，没有接着交：预算上限 ${yuan(limit)}，别的已用和占用 ${yuan(used)}，这几个要 ${yuan(wanted)}，还差 ${yuan(used + wanted - limit)}`,
+      );
+    }
+    for (const { id, cents, key } of jobs) {
+      await trx
+        .updateTable('jobs')
+        .set({
+          cost_cents: cents,
+          confirm_reasons: null,
+          confirmed_key: key,
+          paused_at: null,
+          provider_status: null,
+          problem: '',
+          attempts: 0,
+          next_attempt_at: sql<Date>`now()`,
+        })
+        .where('id', '=', id)
+        .execute();
+    }
+    await recordEvents(
+      trx,
+      jobs.map(({ id, cents }) => ({
+        id,
+        workId,
+        status: 'queued',
+        message: `看过之后确认接着交，占用预算 ${yuan(cents)}`,
+        userId,
+      })),
+    );
+  });
+}
+
+/** 报价之后刚合成一段或拆开的，不能再为原来的段花钱：做好了也不能选用。 */
+async function requireSegmentsInUse(trx: Kysely<Database>, jobs: readonly NewJob[]) {
+  const ids = jobs.flatMap((job) => (job.kind === 'video' && job.segmentId) || []);
+  if (ids.length === 0) return;
+  const retired = await trx
+    .selectFrom('segments')
+    .select('id')
+    .where('id', '=', sql<string>`any(${ids}::uuid[])`)
+    .where('retired_shots', 'is not', null)
+    .limit(1)
+    .execute();
+  if (retired.length > 0) throw new SubmissionError('quote_changed', '镜头刚刚合成一段或拆开了');
+}
 
 /**
  * 人上传的录音，直接就是一个成功的配音任务：没有请模型生成，花费是 0，所以不检查预算。

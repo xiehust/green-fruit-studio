@@ -17,6 +17,7 @@ export {
 export { findUnreferenced, removeIfUnreferenced } from './remove-media.ts';
 export {
   addRecording,
+  confirmHeldJobs,
   type NewBreakdownJob,
   type NewImageJob,
   type NewImagePromptJob,

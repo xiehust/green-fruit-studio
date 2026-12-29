@@ -2,11 +2,17 @@ import type { EpisodeProgress, Home, Shot } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import { expect, onTestFinished, test } from 'vitest';
 import * as homeMigration from '../../../packages/db/src/migrations/0010_home.ts';
+import * as segmentsAndHeldJobs from '../../../packages/db/src/migrations/0011_segments_and_held_jobs.ts';
 import { startStudio } from '../../../test/support/studio.ts';
 import { completeJobs, settingsClient } from './support.ts';
 
 /** 退回到 0010 之前的样子，已有的数据都留着。 */
 async function revertHome(db: Kysely<never>) {
+  await sql`alter table segments drop column retired_shots, drop column model_from_merge`.execute(
+    db,
+  );
+  await sql`alter table jobs drop column paused_at, drop column confirm_reasons,
+    drop column confirmed_key`.execute(db);
   await sql`drop function set_updated_at() cascade`.execute(db);
   await sql`drop table dismissed_reminders`.execute(db);
   await sql`alter table jobs drop column snapshot_hash`.execute(db);
@@ -72,10 +78,10 @@ test('已有作品的旧数据库升级之后，首页和进度和升级之前�
 
   await revertHome(studio.db as unknown as Kysely<never>);
   expect((await me.send('GET', '/api/home?monthStart=2020-01-01T00:00:00Z')).statusCode).toBe(500);
-  // 之后的迁移都还在，所以只重做这一条。和真正执行时一样，放在一次事务里。
-  await studio.db
-    .transaction()
-    .execute((trx) => homeMigration.up(trx as unknown as Kysely<unknown>));
+  // 之后的迁移都还在，所以只重做这两条。和真正执行时一样，放在一次事务里。
+  for (const { up } of [homeMigration, segmentsAndHeldJobs]) {
+    await studio.db.transaction().execute((trx) => up(trx as unknown as Kysely<unknown>));
+  }
   expect(await read()).toEqual(before);
 
   // 升级之后照样能改、能记下时间。

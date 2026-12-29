@@ -3,6 +3,7 @@ import { DURATION_TOLERANCE_MS } from '@green-fruit/media';
 import {
   type MaterialFile,
   modeOf,
+  NeedsTopUpError,
   RateLimitedError,
   RejectedError,
   RetryLaterError,
@@ -18,6 +19,9 @@ import { backoff, findReceived, saveResult } from './results.ts';
 
 /** 已经结算、准备下载时，连续查询失败这么多次，就停下来等人处理。 */
 const MAX_FAILED_QUERIES = 8;
+/** 余额不足、太频繁时，隔几个 retryMs 再试。平常 retryMs 是 2 秒，所以分别是 5 分钟和 10 秒。 */
+const TOP_UP_RETRIES = 150;
+const SLOW_DOWN_RETRIES = 5;
 /** 查询次数的上限只用这么多，留一些给刚提交的和要下载的。 */
 const QUERY_SHARE = 0.8;
 
@@ -64,6 +68,7 @@ export async function submitVideo(
     } else {
       const problem = `素材还没有上传好，会自动再试：${messageOf(error)}`;
       await transitions.postpone(db, job, problem, retryMs);
+      if (error instanceof RateLimitedError) await slowDown(context, job);
     }
     return;
   }
@@ -93,7 +98,17 @@ export async function submitVideo(
     const isNotSent = error instanceof RetryLaterError;
     await persist(`任务 ${job.id} 的提交结果`, async () => {
       if (!isRepeat && isRefused) return transitions.fail(db, sent, reason);
-      if (!isRepeat && isNotSent) return transitions.returnToQueue(db, sent, reason, retryMs);
+      if (!isRepeat && error instanceof NeedsTopUpError) {
+        const delayMs = context.retryMs * TOP_UP_RETRIES;
+        await transitions.returnToQueue(db, sent, reason, delayMs, { paused: true });
+        await transitions.cancelUnsent(db, job.id);
+        return transitions.holdQueue(db, job, delayMs, reason);
+      }
+      if (!isRepeat && isNotSent) {
+        await transitions.returnToQueue(db, sent, reason, retryMs);
+        await transitions.cancelUnsent(db, job.id);
+        return error instanceof RateLimitedError ? slowDown(context, job) : undefined;
+      }
       if (!vendor.repeatable || isRefused) return transitions.markUnknown(db, job.id, reason);
       // 过了能放心再交的时间，会由 recoverInterrupted 标为状态不明。
       const problem = `还没有收到供应商的回答，会自动再交，不会重复扣费：${reason}`;
@@ -106,6 +121,10 @@ export async function submitVideo(
     transitions.saveProviderJobId(db, job.id, providerJobId, expiresAt),
   );
 }
+
+/** 太频繁时，其余排队的也歇一会儿再交，不要一个接一个地被拒绝。 */
+const slowDown = ({ db, retryMs }: Context, job: JobRow) =>
+  transitions.holdQueue(db, job, retryMs * SLOW_DOWN_RETRIES);
 
 /** 查询一次。查询失败只推迟下一次查询，不改变任务。 */
 export async function pollVideo(context: Context, job: JobRow, vendor: VideoVendor): Promise<void> {

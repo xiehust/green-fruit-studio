@@ -2,6 +2,7 @@ import { activityOf, type Job, needsPerson, type WorkJobs } from '@green-fruit/s
 import { ListChecks } from 'lucide-react';
 import { useParams } from 'react-router';
 import { BudgetSummary } from '../BudgetSummary.tsx';
+import { HeldJobsPanel } from '../generate/HeldJobsPanel.tsx';
 import { JobCard } from '../JobCard.tsx';
 import { LoadedView } from '../LoadedView.tsx';
 import { RefreshProblem } from '../RefreshProblem.tsx';
@@ -27,9 +28,11 @@ export function WorkJobsPage() {
 
 function Jobs({ loaded, url }: { loaded: WorkJobs; url: string }) {
   const { latest, refresh, problem } = useLatest(loaded, url);
-  const { work, budget, jobs, workerRunning } = latest;
+  const { work, budget, jobs, held, workerRunning } = latest;
   usePolling(activityOf(jobs), refresh);
-  const waiting = jobs.filter(needsPerson);
+  // 余额不足停下的在上面一起处理，不用一个一个来。
+  const heldIds = new Set(held?.jobs.map((job) => job.id));
+  const waiting = jobs.filter((job) => needsPerson(job) && !heldIds.has(job.id));
   const rest = jobs.filter((job) => !waiting.includes(job));
   const show = (job: Job) => (
     <JobCard key={job.id} job={job} workerRunning={workerRunning} showShot onChanged={refresh} />
@@ -41,6 +44,7 @@ function Jobs({ loaded, url }: { loaded: WorkJobs; url: string }) {
       <Panel title="预算">
         <BudgetSummary budget={budget} workId={work.id} />
       </Panel>
+      <HeldJobsPanel workId={work.id} held={held} onChanged={refresh} />
       {waiting.length > 0 && (
         <Panel title={`等你处理（${waiting.length}）`} aria-label="等你处理">
           {waiting.map(show)}

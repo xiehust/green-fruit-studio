@@ -22,6 +22,7 @@ import {
   History,
   Lock,
   type LucideIcon,
+  Wallet,
 } from 'lucide-react';
 import { Link } from 'react-router';
 import { api } from '../api.ts';
@@ -40,6 +41,7 @@ const JOB_ICONS: Record<Attention, LucideIcon> = {
   unknown: CircleHelp,
   undelivered: DownloadCloud,
   stuck: CloudAlert,
+  confirm: Wallet,
   paused: CirclePause,
 };
 

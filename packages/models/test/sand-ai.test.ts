@@ -17,6 +17,7 @@ import {
   LinkExpiredError,
   type MaterialFile,
   NeedsPersonError,
+  NeedsTopUpError,
   RateLimitedError,
   RejectedError,
   RetryLaterError,
@@ -134,7 +135,7 @@ test('素材在供应商那边清掉了：忘掉旧编号，过一会儿重新�
 });
 
 test.each([
-  [400, 'insufficient_credits', RejectedError, '余额不足'],
+  [400, 'insufficient_credits', NeedsTopUpError, '余额不足'],
   [400, 'content_policy_violation', RejectedError, '审核不通过'],
   [400, 'invalid_parameter', RejectedError, '参数不对'],
   [401, 'invalid_api_key', RejectedError, '密钥无效'],
@@ -154,7 +155,7 @@ test.each([
     kind === RejectedError ? kind : null,
   );
   expect(error instanceof RetryLaterError ? RetryLaterError : null).toBe(
-    kind === RetryLaterError ? kind : null,
+    kind === RetryLaterError || kind === NeedsTopUpError ? RetryLaterError : null,
   );
   expect(error.message).toContain(message);
   expect(fake.count('create')).toBe(1);
