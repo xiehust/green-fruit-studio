@@ -261,7 +261,7 @@ async function passkey(name) {
   let finish;
   const done = new Promise((resolve) => { finish = resolve; });
   const trial = await startPasskeyTrial({ label: name, onDone: finish });
-  const opened = onLinux ? await run(process.env.GFS_FAKE_OPEN, [name, trial.url], { timeout: 60_000 }) : await run('open', ['-a', name, trial.url], { timeout: 20_000 });
+  const opened = onLinux ? await run(process.env.GFS_FAKE_OPEN, [name, trial.url], { timeout: 60_000, env: { FAKE_CHROME: process.env.FAKE_CHROME, FAKE_PASSKEY: process.env.FAKE_PASSKEY ?? '' } }) : await run('open', ['-a', name, trial.url], { timeout: 20_000 });
   if (opened.code !== 0) { trial.stop(); return { status: 'skip', text: `打不开 ${name}，可能没有安装。` }; }
   console.log(`  请到 ${name} 里照网页做，按两次按钮。做好会自动接着往下；做不了就在网页上点“跳过”。最多等 5 分钟。`);
   const timer = setTimeout(() => finish(null), 5 * 60_000);
@@ -373,6 +373,8 @@ async function installAgent(name) {
   const cwd = at('agents', name);
   if (!existsSync(cwd)) cpSync(join(here, 'src/prototype/mac-check', name), cwd, { recursive: true });
   await npmCi(cwd);
+  // npm 不执行安装脚本，Claude Code 的程序要由它自己的这一个放好。
+  if (name === 'claude') await must(node, ['node_modules/@anthropic-ai/claude-code/install.cjs'], { cwd });
   return join(cwd, 'node_modules/.bin');
 }
 async function tryAgent(name, dir) {
@@ -380,7 +382,7 @@ async function tryAgent(name, dir) {
   rmSync(out, { force: true });
   mkdirSync(at('home/codex'), { recursive: true });
   const got = await run(node, ['prototype/try-agents.mjs', name], { cwd: src, env: { PATH: [dir, at('tools/node/bin'), process.env.PATH].join(delimiter), GFS_TRY_DIR: at('tmp'), GFS_TRY_OUT: out }, timeout: 4 * 60_000 });
-  return { shown: got.out.trim(), facts: existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : {} };
+  return { shown: got.out, facts: existsSync(out) ? JSON.parse(readFileSync(out, 'utf8')) : {} };
 }
 for (const [name, label] of [['codex', 'Codex'], ['claude', 'Claude Code']]) {
   await step(name, label, '用假的模型服务试：能不能连上 studio，能不能把它启动起来。不用你的登录。', ['source'], async () => {
@@ -393,8 +395,9 @@ for (const [name, label] of [['codex', 'Codex'], ['claude', 'Claude Code']]) {
       ({ shown, facts } = await tryAgent(name, await installAgent(name)));
     }
     const mcp = facts[`${name}Mcp`]; const picture = facts[`${name}Picture`]; const kept = facts[`${name}Alive`] && facts[`${name}Net`] === '能联网';
-    const details = [which, ...shown.split('\n').map((line) => line.trim()).filter(Boolean), ...(facts[`${name}Error`] ? [tail(facts[`${name}Error`])] : [])];
+    const details = [which, ...shown.split('\n').map((line) => line.trim()).filter((line) => line && !/^WARNING: proceeding|^没有 (codex|claude)，跳过/.test(line)).slice(0, 24).map((line) => line.slice(0, 220)), ...(facts[`${name}Error`] ? [tail(facts[`${name}Error`])] : [])];
     if (mcp && picture && kept) return { status: 'ok', text: '能连上 studio，能看到图片，启动之后会一直在，也有网络。', details };
+    if (mcp === undefined) return { status: 'bad', text: `${label} 自己没有跑起来。`, meaning: '还没有试到要试的东西，说明不了方案行不行。', details };
     const meaning = !mcp ? '最关键的一步没有成功，agent 和 studio 的连接方式要重新想。' : !kept ? 'studio 要改成在终端里启动，不能由 agent 启动。' : '图片要换一种给法，不影响别的。';
     return { status: 'bad', text: `连上 studio：${mcp ? '能' : '不能'}；看到图片：${picture ? '能' : '不能'}；启动后一直在、有网络：${kept ? '是' : '不是'}。`, meaning, details };
   });
