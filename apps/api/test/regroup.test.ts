@@ -183,6 +183,25 @@ test('不能合的说清楚：太长、造型不同、正在生成、不挨着�
   expect(await partsOf(shots)).toEqual(['1,2', '3']);
 });
 
+test('余额不足停着的，写明先充值、确认或取消，不说等它有结果', async () => {
+  const { shots } = await newShots([5, 5]);
+  const [first] = shots as [Shot, Shot];
+  const job = await me.submitVideo(first);
+  const problems = async (set: object) => {
+    await studio.db.updateTable('jobs').set(set).where('id', '=', job.id).execute();
+    return (await preview(shots, [2])).problems;
+  };
+  const now = new Date();
+  expect(await problems({ provider_status: 'paused', paused_at: now })).toEqual([
+    '镜头 1 有一次生成因为余额不足停着。先充值等它做好，或者到生成记录里取消，再改',
+  ]);
+  expect(await problems({ confirm_reasons: ['old'] })).toEqual([
+    '镜头 1 有一次生成停着，等你确认要不要接着交。先到生成记录里确认或取消，再改',
+  ]);
+  await me.post(`/api/jobs/${job.id}/cancel`);
+  expect((await preview(shots, [2])).problems).toEqual([]);
+});
+
 test('没收到回答时再试一次没有关系；别处改过的不会盖掉', async () => {
   const { shots } = await newShots([4, 4, 4]);
   const merge = await inputFor(shots, [2, 1]);

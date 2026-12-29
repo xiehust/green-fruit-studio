@@ -40,6 +40,8 @@ export function batchRoutes(
         userId: currentUser(request).id,
         pending,
         pendingScope: 'all',
+        recheck: async (trx) =>
+          (await planBatch(trx, runtime, options)).quote.fingerprint === fingerprint,
         jobs,
       });
     });

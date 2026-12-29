@@ -357,6 +357,18 @@ export async function findBusy(
   return segments.flatMap(({ id, label }) => {
     const { waiting = [], paid = [] } = pending.get(id) ?? {};
     if (waiting.length + paid.length === 0) return [];
+    const stopped = waiting.filter((row) => row.provider_status === 'paused');
+    if (stopped.some(({ status }) => status === 'submitted')) {
+      return `${label}上一次生成被供应商暂停了，先到生成记录里看怎么处理`;
+    }
+    // 停着的不会自己有结果，要人先处理。
+    const held = stopped.filter(({ status }) => status === 'queued');
+    if (held.some((row) => row.confirm_reasons !== null)) {
+      return `${label}有一次生成停着，等你确认要不要接着交。先到生成记录里确认或取消，再${action}`;
+    }
+    if (held.length > 0) {
+      return `${label}有一次生成因为余额不足停着。先充值等它做好，或者到生成记录里取消，再${action}`;
+    }
     if (waiting.some(({ status }) => ['queued', 'submitting', 'submitted'].includes(status))) {
       return `${label}正在生成视频，等它有了结果再${action}，不然做好了也不能选用`;
     }

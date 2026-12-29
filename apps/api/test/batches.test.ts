@@ -11,6 +11,7 @@ import type {
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'vitest';
 import { countQueries } from '../../../test/support/count-queries.ts';
 import { createManyWorks } from '../../../test/support/many-works.ts';
+import { overlap, slowly } from '../../../test/support/overlap.ts';
 import { makeRecording } from '../../../test/support/recordings.ts';
 import { type SandAi, startSandAi } from '../../../test/support/sand-ai.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
@@ -261,6 +262,26 @@ test('看过报价之后，内容、选项或勾选变了就不提交', async ()
   await me.saveShot(first, { action: '坐下' });
   expect(await submit(scope, less, { exclude })).toMatchObject({ jobs: 1, video: 1 });
   expect((await me.shotJobs(first.id)).jobs).toEqual([]);
+});
+
+test('正好在改其中一个镜头时提交一批：等它改完再看，一个都不提交', async () => {
+  const { shots, scope } = await newScene([[], [], []]);
+  const [, second] = shots as [Shot, Shot, Shot];
+  const quote = await readQuote(scope);
+  const [saved, late] = await slowly(studio.pool, 'update of action on shots', () =>
+    overlap(
+      () => me.trySaveShot(second, { action: '低头' }),
+      () => trySubmit(scope, quote),
+    ),
+  );
+  expect([saved.statusCode, late.statusCode, late.json().error]).toEqual([
+    200,
+    409,
+    'quote_changed',
+  ]);
+  expect(await jobCount()).toBe(0);
+  await submit(scope, await readQuote(scope));
+  expect(await jobCount()).toBe(3);
 });
 
 test('这一次统一换模型和方式，不改各段自己的选择', async () => {
