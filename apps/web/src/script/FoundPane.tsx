@@ -43,15 +43,17 @@ export function FoundPane({
       {content.characters.length === 0 && <p className="muted">没有识别到角色。</p>}
       <ul>
         {content.characters.map((character, index) => {
-          const { shots, lines, offscreenLines } = summaries[index] ?? {
+          const { shots, lines, innerLines, offscreenLines } = summaries[index] ?? {
             shots: 0,
             lines: 0,
+            innerLines: 0,
             offscreenLines: 0,
           };
           const facts = [
             `${shots} 个镜头`,
             [
               lines > 0 && `${lines} 句台词`,
+              innerLines > 0 && `${innerLines} 句心声`,
               offscreenLines > 0 && `${offscreenLines} 句画外音`,
             ]
               .filter(Boolean)

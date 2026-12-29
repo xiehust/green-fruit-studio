@@ -11,8 +11,8 @@ import {
   SCENE_SETTINGS,
   SCENE_TIME_MAX_LENGTH,
   type SceneSetting,
-  SETTING_NAME_MAX_LENGTH,
   type ScriptSource,
+  SETTING_NAME_MAX_LENGTH,
   shotsOf,
 } from '@green-fruit/shared';
 import { X } from 'lucide-react';
@@ -158,11 +158,15 @@ function SplitForm({ content, source, shotId, onRun, onClose }: Props & { shotId
   }
   return (
     <div className="modal-body">
-      <p className="muted">选第二个镜头从哪一句开始。它前面的留在镜头 {shots.indexOf(shot) + 1}。</p>
+      <p className="muted">
+        选第二个镜头从哪一句开始。它前面的留在镜头 {shots.indexOf(shot) + 1}。
+      </p>
       <ul className="script-split">
         {places.map(({ paragraph, at, text }) => {
           const isLine = shot.lines.some((line) => line.paragraph === paragraph && at < line.end);
-          const speaker = source.infos[paragraph - 1]?.speaker;
+          const speaker = source.infos[paragraph - 1]?.speech.find(
+            (span) => span.start < at && at < span.end,
+          )?.label;
           return (
             <li key={`${paragraph}:${at}`}>
               <button

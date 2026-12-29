@@ -28,17 +28,19 @@ export function anthropicProtocol(
     levels: ['json_schema', 'prompt'],
     send: (call) =>
       withConnection({ ...connection, onBytes: call.onBytes }, async (fetch) => {
+        const headers: Record<string, string> = {
+          'content-type': 'application/json',
+          accept: 'text/event-stream',
+          'anthropic-version': API_VERSION,
+          ...(key && auth === 'bearer' ? { authorization: `Bearer ${key}` } : {}),
+          ...(key && auth === 'x_api_key' ? { 'x-api-key': key } : {}),
+        };
         const client = new Anthropic({
-          // SDK 默认用 Authorization 发送密钥，所以 x-api-key 要自己写。明确传入 apiKey，
-          // 它才不会去读服务器上的环境变量和登录信息。
+          // 明确传入 apiKey，SDK 才不会去读服务器上的环境变量和登录信息。实际发送的是上面的请求头。
           apiKey: key ?? 'none',
           baseURL: baseUrl,
-          defaultHeaders: {
-            'anthropic-version': API_VERSION,
-            authorization: auth === 'bearer' ? `Bearer ${key}` : null,
-            'x-api-key': auth === 'x_api_key' ? key : null,
-          },
-          fetch,
+          // 请求头全部自己写，不用 SDK 拼的：它会带上服务器环境变量 ANTHROPIC_CUSTOM_HEADERS 里的内容。
+          fetch: (url, init) => fetch(url, { ...init, headers }),
           maxRetries: 0,
           // 等多久由 watch.ts 决定。
           timeout: 2 ** 31 - 1,
@@ -104,8 +106,11 @@ function readFinish(reason: string): Reply['finish'] {
       return 'refused';
     case 'schema_enforcement_failed':
       return 'schema_not_matched';
-    default:
+    case 'end_turn':
+    case 'stop_sequence':
       return 'complete';
+    default:
+      return 'stopped';
   }
 }
 

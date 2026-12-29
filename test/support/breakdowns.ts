@@ -17,11 +17,11 @@ import {
   splitEpisodes,
 } from '@green-fruit/shared';
 import { expect } from 'vitest';
-import { createRandom, type Random, randomScript } from './random.ts';
-import { SCRIPTS } from './scripts.ts';
+import { createRandom, isFormatLine, type Random, randomScript } from './random.ts';
+import { FORMAT_LINES, SCRIPTS } from './scripts.ts';
 
 export const NOTHING_KNOWN: KnownSettings = { characters: [], locations: [] };
-export const LIMITS = { minMs: 4000, maxMs: 15_000 };
+export const LIMITS = { minMs: 4000, maxMs: 15_000, stepMs: 1000 };
 
 /** 模拟模型对这一集的回答。 */
 export async function simulatedAnswer(source: ScriptSource): Promise<unknown> {
@@ -39,29 +39,39 @@ export const check = (source: ScriptSource, content: BreakdownContent, known = N
   checkBreakdown({ source, content, known, limits: LIMITS });
 
 /**
- * 找出没有交代去处的原文：每一段要么在镜头里，要么标成“不要”，要么被列出来；按格式认出的台词，
- * 要么有镜头念，要么被列出来，要么主人说过不是台词。应该总是空的。
+ * 找出没有交代去处的原文，应该总是空的。以原文本身为准，不看程序把它认成了什么：不是标题的
+ * 每一段，要么在镜头里，要么主人标成“不要”，要么被列出来；写成“称呼：”的，要么有人念，要么
+ * 被问过是不是台词。
  */
 export function findLost(source: ScriptSource, content: BreakdownContent): string[] {
-  const listed = new Set(check(source, content).flatMap((issue) => issue.paragraphs));
-  const dismissed = content.dismissed.flatMap((key) => key.match(/\d+/g)?.map(Number) ?? []);
+  const issues = check(source, content);
+  const listed = new Set(issues.flatMap((issue) => issue.paragraphs));
+  const dismissed = new Set(
+    content.dismissed.flatMap((key) => key.match(/^(?:missing|possible)_line:(\d+)/)?.[1] ?? []),
+  );
   const inShots = new Set(shotsOf(content).flatMap((shot) => shot.paragraphs));
-  return source.infos.flatMap(({ kind, speech }, index) => {
+  return source.paragraphs.flatMap((text, index) => {
     const number = index + 1;
-    if (kind !== 'dialogue' && kind !== 'text') return [];
-    if (content.skipped.includes(number) || listed.has(number) || dismissed.includes(number)) {
-      return [];
+    const line = text.trim();
+    if (isFormatLine(line) || FORMAT_LINES.has(line) || !/[\p{L}\p{N}]/u.test(line)) return [];
+    if (content.skipped.includes(number) || listed.has(number)) return [];
+    if (!inShots.has(number)) return [`第 ${number} 段没有去处：“${line}”`];
+    if (dismissed.has(String(number))) return [];
+
+    const spoken = linesOf(content).filter((one) => one.paragraph === number);
+    // 冒号后面的话。景别和字幕后面的不是。
+    const speech = /^[^：:。！？；，]{1,16}[：:](.*)$/.exec(line)?.[1] ?? '';
+    const words = speech.replace(/[（(【][^）)】]*[）)】]/g, '');
+    const isLabel = /^(?:特写|字幕|时间|地点)/.test(line);
+    if (!isLabel && /[\p{L}\p{N}]/u.test(words) && spoken.length === 0) {
+      return [`第 ${number} 段的台词没有人念：“${line}”`];
     }
-    if (!inShots.has(number)) return [`第 ${number} 段没有去处`];
-    const text = source.paragraphs[index] ?? '';
-    const spoken = linesOf(content).filter((line) => line.paragraph === number);
-    return speech.flatMap(({ start, end }) => {
-      const left = [...text].length
-        ? Array.from({ length: end - start }, (_, offset) => start + offset).filter(
-            (at) => !spoken.some((line) => line.start <= at && at < line.end),
-          )
-        : [];
-      const words = left.map((at) => text.charAt(at)).join('');
+    const { speech: sure = [] } = source.infos[index] ?? {};
+    return sure.flatMap(({ start, end }) => {
+      const words = Array.from({ length: end - start }, (_, offset) => start + offset)
+        .filter((at) => !spoken.some((one) => one.start <= at && at < one.end))
+        .map((at) => text.charAt(at))
+        .join('');
       return /[\p{L}\p{N}]/u.test(words) ? [`第 ${number} 段的台词少了“${words}”`] : [];
     });
   });

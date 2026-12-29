@@ -16,7 +16,7 @@ import {
 import { createRandom } from '../../../test/support/random.ts';
 
 // 只用 CPU，CI 上的机器慢几倍。
-vi.setConfig({ testTimeout: 60_000 });
+vi.setConfig({ testTimeout: 120_000 });
 
 test('随机连续执行编辑操作：原文都有去处，台词不变，不会改动之前的内容', async () => {
   const counts = new Map<string, number>();
@@ -59,6 +59,8 @@ test('没有镜头时，每一段原文都列出来', () => {
     characters: [],
     props: [],
     skipped: [],
+    withoutShot: [],
+    notDialogue: [],
     dismissed: [],
   };
   const [first, ...others] = check(source, content);

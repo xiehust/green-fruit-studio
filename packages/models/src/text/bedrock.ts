@@ -1,5 +1,6 @@
 import { Agent as HttpAgent } from 'node:http';
 import { Agent as HttpsAgent } from 'node:https';
+import type { LookupFunction } from 'node:net';
 import {
   BedrockRuntimeClient,
   type BedrockRuntimeClientConfig,
@@ -10,7 +11,7 @@ import {
   type ConverseStreamOutput,
 } from '@aws-sdk/client-bedrock-runtime';
 import { NodeHttpHandler } from '@smithy/node-http-handler';
-import { NotConnectedError } from './connection.ts';
+import { NotConnectedError, type Resolve } from './connection.ts';
 import { ReportedError } from './failures.ts';
 import { portableSchema } from './json.ts';
 import { type Call, count, type Protocol, type Reply } from './protocol.ts';
@@ -22,11 +23,13 @@ export type BedrockOverrides = Pick<BedrockRuntimeClientConfig, 'endpoint' | 'cr
 
 /**
  * Amazon Bedrock Runtime 的 ConverseStream：同一种写法能用上面的所有对话模型。
- * 地址由 SDK 按区域得出，只会是 AWS 的地址，所以不用另外检查。
+ * 地址由 SDK 按区域得出，只会是 AWS 的地址，所以不用另外检查。服务器环境变量里的 AWS_ENDPOINT_URL
+ * 之类的设置不起作用，否则密钥会发到别处。
  */
 export function bedrockProtocol(
   { region, model, key }: { region: string; model: string; key: string | null },
   overrides: BedrockOverrides = {},
+  resolve?: Resolve,
 ): Protocol {
   return {
     levels: ['json_schema', 'prompt'],
@@ -35,9 +38,10 @@ export function bedrockProtocol(
       const onConnected = () => {
         connected = true;
       };
-      const agents = trackedAgents(onConnected);
+      const agents = trackedAgents(onConnected, resolve);
       const client = new BedrockRuntimeClient({
         region,
+        ignoreConfiguredEndpointUrls: true,
         ...overrides,
         // 填了密钥就只用密钥，不再去找服务器的身份。
         ...(key ? { token: { token: key }, authSchemePreference: ['httpBearerAuth'] } : {}),
@@ -73,9 +77,10 @@ export function bedrockProtocol(
 }
 
 /** 记下有没有连上过。没有连上，就确定没有执行。 */
-function trackedAgents(onConnected: () => void) {
-  const httpAgent = new HttpAgent();
-  const httpsAgent = new HttpsAgent();
+function trackedAgents(onConnected: () => void, resolve?: Resolve) {
+  const options = resolve ? { lookup: resolve as LookupFunction } : {};
+  const httpAgent = new HttpAgent(options);
+  const httpsAgent = new HttpsAgent(options);
   const agents: [HttpAgent, string][] = [
     [httpAgent, 'connect'],
     [httpsAgent, 'secureConnect'],
@@ -155,8 +160,11 @@ function readFinish(reason: string): Reply['finish'] {
       return 'refused';
     case 'malformed_model_output':
       return 'schema_not_matched';
-    default:
+    case 'end_turn':
+    case 'stop_sequence':
       return 'complete';
+    default:
+      return 'stopped';
   }
 }
 

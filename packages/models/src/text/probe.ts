@@ -23,6 +23,15 @@ const PROBE_LIMITS = { silentMs: 150_000, stalledMs: 180_000 };
 /** 思考也算在输出里，太小会在思考时就用完。只是上限，实际只会用几十到几百。 */
 const PROBE_MAX_OUTPUT_TOKENS = 4096;
 
+/** 这些问题说明模型没有运行，不会扣费。 */
+const NOT_RUN: ReadonlySet<TextErrorCode> = new Set([
+  'unreachable',
+  'unauthorized',
+  'model_not_found',
+  'rate_limited',
+  'rejected',
+]);
+
 const MARK = 'green-fruit';
 const PROBE: Prompt = {
   system: '这是一次连接测试，请尽量简短。',
@@ -74,8 +83,21 @@ export async function probeTextModel(
     limits: { ...PROBE_LIMITS, ...options.limits },
   });
   let usage: TextUsage | null = null;
+  /** 模型已经运行、可能扣了费的有几次，其中几次没有给用量。 */
+  let ran = 0;
+  let withoutUsage = 0;
   const done = (result: Pick<ProbeResult, 'ok' | 'problem' | 'message' | 'formatLevel'>) => ({
     ...result,
+    message: [
+      result.message,
+      // 最后一次没有执行，不等于前面的也没有。
+      ...(result.problem && NOT_RUN.has(result.problem) && ran > 0
+        ? [`在这之前已经发过 ${ran} 次请求，可能已经扣费`]
+        : []),
+      ...(usage && withoutUsage > 0
+        ? [`有 ${withoutUsage} 次请求没有给用量，所以显示的用量偏少`]
+        : []),
+    ].join('。'),
     usage,
     durationMs: Math.round(performance.now() - startedAt),
   });
@@ -85,6 +107,10 @@ export async function probeTextModel(
     const { prompt, works } = CHECKS[level];
     const attempt = await client.attempt(level, prompt, signal ? { signal } : {});
     usage = add(usage, attempt.reply.usage);
+    if (attempt.ok || !NOT_RUN.has(attempt.explained.code)) {
+      ran++;
+      if (!attempt.reply.usage) withoutUsage++;
+    }
     if (attempt.ok && works(attempt.reply.text)) {
       return done({
         ok: true,
@@ -104,7 +130,7 @@ export async function probeTextModel(
       });
     }
     const { code, hint, tryLowerLevel } = attempt.explained;
-    if ((tryLowerLevel || code === 'invalid_json') && !isLast) continue;
+    if (tryLowerLevel && !isLast) continue;
     return done({ ok: false, problem: code, message: hint, formatLevel: null });
   }
   throw new Error('没有可用的格式约束');

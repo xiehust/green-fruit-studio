@@ -224,6 +224,83 @@ describe.each(['openai', 'anthropic', 'bedrock'] as const)('%s', (protocol) => {
     expect(provider.requests).toHaveLength(1);
   });
 
+  const AFTER_RUN: Record<Protocol, [number, string, string][]> = {
+    openai: [
+      [400, 'json_validate_failed', 'Failed to generate JSON'],
+      [400, 'invalid_request_error', 'Generated JSON does not match the expected schema'],
+      [
+        400,
+        'invalid_request_error',
+        'Could not finish the message because max_tokens or model output limit was reached',
+      ],
+      [424, 'failed_dependency', 'x'],
+      [409, 'conflict', 'x'],
+    ],
+    anthropic: [
+      [424, 'api_error', 'x'],
+      [409, 'conflict_error', 'x'],
+    ],
+    bedrock: [
+      [424, 'ModelErrorException', 'x'],
+      [408, 'ModelTimeoutException', 'x'],
+    ],
+  };
+  test.each(AFTER_RUN[protocol])(
+    '模型可能已经运行过的错误（HTTP %i %s）：只发一次，说明可能已经扣费',
+    async (status, type, message) => {
+      const body = { ...errorBody(protocol, type, message), __type: type };
+      provider.respondWith({ status, body });
+      const { ask, remembered } = openModel();
+      const error = await failure(ask());
+      expect(error.code).toBe('interrupted');
+      expect(error.hint).toContain('可能已经扣费');
+      expect(provider.requests).toHaveLength(1);
+      expect(remembered).toEqual([]);
+
+      provider.respondWith({ status, body });
+      expect(await probeTextModel(connection(), options())).toMatchObject({
+        ok: false,
+        problem: 'interrupted',
+      });
+      expect(provider.requests).toHaveLength(1);
+    },
+  );
+
+  test.each([405, 410, 413, 451])(
+    '没有执行、也和格式无关的 HTTP %i：不换一级再发',
+    async (status) => {
+      provider.respondWith({ status, body: errorBody(protocol, 'x', 'x') });
+      expect((await failure(openModel().ask())).code).toBe('rejected');
+      expect(provider.requests).toHaveLength(1);
+    },
+  );
+
+  const STOPPED: Record<Protocol, string[]> = {
+    openai: ['insufficient_system_resource', 'aborted', 'abort', 'tool_calls'],
+    anthropic: ['pause_turn', 'tool_use', 'something_new'],
+    bedrock: ['tool_use', 'malformed_tool_use', 'something_new'],
+  };
+  test.each(STOPPED[protocol])(
+    '停止原因是 %s：内容再完整也不当成写完了，保留内容和用量',
+    async (finish) => {
+      provider.respondWith({ text: JSON_TEXT, finish });
+      const { ask, remembered } = openModel();
+      const error = await failure(ask());
+      expect(error).toMatchObject({
+        code: 'interrupted',
+        partial: { raw: JSON_TEXT, usage: { outputTokens: 34 } },
+      });
+      expect(error.hint).toContain('可能已经扣费');
+      expect(remembered).toEqual([]);
+
+      provider.respondWith({ text: JSON_TEXT, finish });
+      expect(await probeTextModel(connection(), options())).toMatchObject({
+        problem: 'interrupted',
+      });
+      expect(provider.requests).toHaveLength(1);
+    },
+  );
+
   test('服务器内部出错：不知道有没有执行，不当成确定没有执行', async () => {
     provider.respondWith({ status: 500, body: errorBody(protocol, 'api_error', 'oops') });
     expect((await failure(openModel().ask())).code).toBe('interrupted');
@@ -298,6 +375,18 @@ describe.each(['openai', 'anthropic', 'bedrock'] as const)('%s', (protocol) => {
     }
   });
 
+  test('密钥像普通单词、又被当成错误编号写回来时，提示里也没有', async () => {
+    const key = 'my_local_key';
+    const model = createTextModel(
+      { ...connection(), key },
+      { ...options(), label: '测试', formatLevel: 'prompt' },
+    );
+    provider.respondWith({ status: 400, body: { ...errorBody(protocol, key, key), __type: key } });
+    const error = await failure(model.generateJson(REQUEST));
+    expect(error.code).toBe('rejected');
+    expect(`${error.message}${error.stack}${JSON.stringify(error)}`).not.toContain(key);
+  });
+
   test('模型把密钥原样说出来时，返回的原文里也没有', async () => {
     provider.respondWith({ text: JSON.stringify({ title: KEY }) });
     expect(JSON.stringify(await openModel().ask())).not.toContain(KEY);
@@ -338,6 +427,35 @@ describe.each(['openai', 'anthropic', 'bedrock'] as const)('%s', (protocol) => {
       const result = await probe();
       expect(result).toMatchObject({ ok: false, problem: 'invalid_json', formatLevel: null });
       expect(result.message).toContain('换一个模型');
+    });
+
+    test('前面的请求已经执行过，后面才失败时，不说成没有花钱；用量不全时注明', async () => {
+      let round = 0;
+      provider.respondWith(() =>
+        round++ === 0
+          ? { text: '准备好了！' }
+          : { status: 429, body: errorBody(protocol, 'x', 'x') },
+      );
+      const busy = await probe();
+      expect(busy).toMatchObject({ problem: 'rate_limited', usage: { outputTokens: 34 } });
+      expect(busy.message).toContain('已经发过 1 次请求，可能已经扣费');
+      expect(busy.message).not.toContain('偏少');
+
+      round = 0;
+      provider.respondWith((request) =>
+        round++ === 0
+          ? { text: '准备好了！', usage: null }
+          : { text: request.level === 'prompt' ? answerFor('prompt') : '不是 JSON' },
+      );
+      const partial = await probe();
+      expect(partial.ok).toBe(true);
+      expect(partial.message).toContain('有 1 次请求没有给用量');
+      expect(partial.message).not.toContain('扣费');
+    });
+
+    test('没有执行过的请求不提扣费', async () => {
+      provider.respondWith({ status: 429, body: errorBody(protocol, 'x', 'x') });
+      expect((await probe()).message).not.toContain('扣费');
     });
 
     test('密钥不对时只试一次', async () => {

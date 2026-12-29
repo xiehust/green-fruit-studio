@@ -4,9 +4,7 @@ import { formatYuan, SIMULATED_NOTE } from '../money.ts';
 /** 开始拆之前写明要花多少。cents 为 null 表示没有填单价。 */
 export function describeEstimate(model: TextModelQuote, cents: number | null): string {
   if (model.simulated) return SIMULATED_NOTE;
-  return model.priced && cents !== null
-    ? `大约 ${formatYuan(cents)}`
-    : '还没有填单价，只记用量';
+  return model.priced && cents !== null ? `大约 ${formatYuan(cents)}` : '还没有填单价，只记用量';
 }
 
 /** 这一次拆分花了多少。没有拆成时也要说清楚有没有花钱。 */
@@ -36,7 +34,8 @@ export function describeProgress(job: Job, workerRunning: boolean): string {
       ? '在后台排队，还没有发给模型。前面的做完就轮到它。'
       : '后台任务进程没有在运行，还没有发给模型。启动后会自动开始。';
   }
-  const received = job.receivedChars > 0 ? `，已经收到 ${job.receivedChars.toLocaleString()} 个字符` : '';
+  const received =
+    job.receivedChars > 0 ? `，已经收到 ${job.receivedChars.toLocaleString()} 个字符` : '';
   return splitStep(job) === 2
     ? `第一次的回答有几处不合格，正在请模型改正${received}。`
     : received

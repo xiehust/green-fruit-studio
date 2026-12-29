@@ -3,6 +3,7 @@ import {
   isNarrator,
   isPronoun,
   mentionedNames,
+  narrationOf,
   readSource,
   type SceneHeading,
   type ScriptSource,
@@ -59,11 +60,16 @@ export function createSimulatedTextModel({ delayMs }: { delayMs: number }): Text
 type Scene = BreakdownAnswer['scenes'][number];
 type Shot = Scene['shots'][number];
 
-/** 一个镜头的台词合计超过这么多字就换镜头。 */
-const SPEECH_PER_SHOT = 20;
+/** 5 秒念得完的字数：只有一句时，和有两句时合计。和提示词里要求真实模型的一样。 */
+const ONE_LINE_MAX = 20;
+const TWO_LINES_MAX = 17;
 
-function splitByFormat({ paragraphs, infos }: ScriptSource, known: string[]): BreakdownAnswer {
-  const listed = infos.flatMap(({ names, speaker }) => [...names, ...(speaker ? [speaker] : [])]);
+function splitByFormat(source: ScriptSource, known: string[]): BreakdownAnswer {
+  const { paragraphs, infos } = source;
+  const listed = infos.flatMap(({ names, speech, maybe }) => [
+    ...names,
+    ...[...speech, ...maybe].flatMap(({ speaker }) => speaker ?? []),
+  ]);
   const people = [...new Set([...listed, ...known])].filter((name) => !isPronoun(name));
   const scenes: Scene[] = [];
   let heading: SceneHeading = { location: '', time: '', setting: null };
@@ -102,41 +108,46 @@ function splitByFormat({ paragraphs, infos }: ScriptSource, known: string[]): Br
 
     const mentioned = [...mentionedNames(text, people)];
     const cast = mentioned.filter((name) => !isNarrator(name));
+    // 引号里的话当台词；冒号后面、又不知道是不是在说话的，留给主人决定。
+    const spoken = [
+      ...info.speech,
+      ...info.maybe.filter((span) => span.label === '' || span.speaker),
+    ].sort((a, b) => a.start - b.start);
     if (info.kind === 'text') {
-      const lines = info.quotes.map((span) => ({
+      const lines = spoken.map((span) => ({
         paragraph: number,
         quote: text.slice(span.start, span.end),
-        speaker: nearestName(text, span, cast),
+        speaker: span.speaker ?? nearestName(text, span, cast),
         tone: '',
         offscreen: false,
       }));
-      const action = info.quotes
-        .toReversed()
-        .reduce((rest, { start, end }) => rest.slice(0, start - 1) + rest.slice(end + 1), text)
-        .trim();
-      addShot(number, {
-        action: action || '画面里有人说话',
-        cast,
-        ...(lines.length > 0 ? { lines } : {}),
-      });
+      const action = narrationOf(source, number) || '画面里有人说话';
+      addShot(number, { action, cast, ...(lines.length > 0 ? { lines } : {}) });
       continue;
     }
 
-    const { speaker, offscreen } = info;
-    for (const quote of info.speech.flatMap((span) => cutLong(text, span))) {
-      const line = { paragraph: number, quote, speaker, tone: '', offscreen };
-      const shot = isNewScene ? undefined : lastShot();
-      const spoken = shot?.lines.reduce((sum, one) => sum + (one.quote?.length ?? 0), 0) ?? 0;
-      const visible = speaker && !offscreen && !isNarrator(speaker) ? [speaker] : [];
-      if (shot && spoken + quote.length <= SPEECH_PER_SHOT) {
-        shot.lines.push(line);
-        if (!shot.paragraphs.includes(number)) shot.paragraphs.push(number);
-        shot.cast = [...new Set([...shot.cast, ...visible])];
-      } else {
-        const action = speaker && visible.length > 0 ? `${speaker}说话` : '画面里没有人说话';
-        addShot(number, { action, cast: visible, lines: [line] });
+    for (const span of spoken) {
+      const { speaker, offscreen } = span;
+      for (const quote of cutLong(text, span)) {
+        const line = { paragraph: number, quote, speaker, tone: '', offscreen };
+        const shot = isNewScene ? undefined : lastShot();
+        const length = shot?.lines.reduce((sum, one) => sum + (one.quote?.length ?? 0), 0) ?? 0;
+        const visible = speaker && !offscreen && !isNarrator(speaker) ? [speaker] : [];
+        if (
+          shot &&
+          shot.lines.length < 2 &&
+          (length === 0 || length + quote.length <= TWO_LINES_MAX)
+        ) {
+          shot.lines.push(line);
+          if (!shot.paragraphs.includes(number)) shot.paragraphs.push(number);
+          shot.cast = [...new Set([...shot.cast, ...visible])];
+        } else {
+          const action = speaker && visible.length > 0 ? `${speaker}说话` : '画面里没有人说话';
+          addShot(number, { action, cast: visible, lines: [line] });
+        }
       }
     }
+    if (spoken.length === 0) addShot(number, { action: text.trim(), cast });
   }
   return {
     characters: people
@@ -163,10 +174,7 @@ function cutLong(text: string, { start, end }: Span): string[] {
     .matchAll(/[^，。！？；,.!?;]*[，。！？；,.!?;…—~～]*/g)) {
     const last = pieces.at(-1);
     if (part === '') continue;
-    if (
-      last !== undefined &&
-      (last.length + part.length <= SPEECH_PER_SHOT || !/\p{L}/u.test(part))
-    ) {
+    if (last !== undefined && (last.length + part.length <= ONE_LINE_MAX || !/\p{L}/u.test(part))) {
       pieces[pieces.length - 1] = last + part;
     } else {
       pieces.push(part);

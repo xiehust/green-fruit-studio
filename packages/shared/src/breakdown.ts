@@ -80,6 +80,11 @@ export interface DraftCharacter {
   id: string;
   name: string;
   aliases: DraftAlias[];
+  /**
+   * 原文里对他的写法，主人改过称呼之后留下的旧称呼。只用来认出原文说的是谁，不写成别名：
+   * 作品里可能另有一个人叫这个名字。
+   */
+  written: string[];
   /** 主人选定的、作品里已有的造型。没有选时自动决定。 */
   lookId: string | null;
 }
@@ -93,6 +98,9 @@ export interface BreakdownContent {
   props: string[];
   /** 主人标成“不要”的段落。 */
   skipped: number[];
+  /** 模型说明不用镜头的段落，和它认为不是台词的段落。只用来在提醒里写清楚，由主人决定。 */
+  withoutShot: number[];
+  notDialogue: number[];
   /** 主人看过、决定不用处理的问题。 */
   dismissed: string[];
 }
@@ -250,12 +258,23 @@ export const namesOf = ({ name, aliases }: DraftCharacter): string[] => [
 ];
 export const findByName = (content: BreakdownContent, name: string) =>
   content.characters.find((character) => namesOf(character).includes(name));
+/** 原文里写的这个称呼是谁。现在的称呼优先于改名前的。 */
+export const findWritten = (content: BreakdownContent, name: string) =>
+  findByName(content, name) ?? content.characters.find(({ written }) => written.includes(name));
+/** 在原文里可能怎么写他。 */
+export const writtenNamesOf = (character: DraftCharacter): string[] => [
+  ...namesOf(character),
+  ...character.written,
+];
 
 /** 念完这个镜头的台词至少要多长。 */
 export const neededMs = (source: ScriptSource, { lines }: Pick<DraftShot, 'lines'>) =>
   estimateNeededMs(lines.map((line) => lineText(source, line)));
 
-/** 按台词和动作的长短建议时长，在 2–5 秒之间。台词念不完时仍是 5 秒，由核对列出来。 */
+/**
+ * 按台词和动作的长短建议时长，在 2–5 秒之间。台词念不完时仍是 5 秒，由核对列出来。
+ * 取整秒，因为视频模型只能生成整秒，半秒的段确认之后还要再改。
+ */
 export function suggestDurationMs(
   source: ScriptSource,
   shot: Pick<DraftShot, 'lines' | 'action'>,
@@ -263,7 +282,7 @@ export function suggestDurationMs(
   const length = [...shot.action].length;
   const forAction =
     length === 0 ? DRAFT_SHOT_MIN_MS : length <= 12 ? 3000 : length <= 30 ? 4000 : 5000;
-  const wanted = Math.max(forAction, Math.ceil(neededMs(source, shot) / 500) * 500);
+  const wanted = Math.max(forAction, Math.ceil(neededMs(source, shot) / 1000) * 1000);
   return Math.min(DRAFT_SHOT_MAX_MS, Math.max(DRAFT_SHOT_MIN_MS, wanted));
 }
 
@@ -273,7 +292,7 @@ export function mentionedIn(
   source: ScriptSource,
   shot: DraftShot,
 ): Set<string> {
-  const all = content.characters.flatMap(namesOf);
+  const all = content.characters.flatMap(writtenNamesOf);
   return new Set(
     shot.paragraphs.flatMap((number) => [
       ...mentionedNames(source.paragraphs[number - 1] ?? '', all),
@@ -285,13 +304,18 @@ export function mentionedIn(
 export interface SegmentLimits {
   minMs: number;
   maxMs: number;
+  /** 总时长必须是它的整数倍。 */
+  stepMs: number;
 }
 
 /**
  * 把一场的镜头分成生成段。够长的各自一段；太短的和后面的合成一段，最后剩下的并进前一段。
  * 整场都不够长时只有一段，生成时会补足再裁掉。
  */
-export function groupSegments(shots: readonly DraftShot[], { minMs, maxMs }: SegmentLimits) {
+export function groupSegments(
+  shots: readonly DraftShot[],
+  { minMs, maxMs }: Pick<SegmentLimits, 'minMs' | 'maxMs'>,
+) {
   const lengthOf = (group: DraftShot[]) => group.reduce((sum, shot) => sum + shot.durationMs, 0);
   const groups: DraftShot[][] = [];
   for (const shot of shots) {
@@ -314,9 +338,12 @@ export interface CharacterSummary {
   name: string;
   shots: number;
   lines: number;
-  /** 画外音和心声。 */
+  /** 写明是心声的。 */
+  innerLines: number;
+  /** 其余不在画面里说的，例如画外音和旁白。 */
   offscreenLines: number;
 }
+const INNER_VOICE = /心声|心聲|内心|內心|心里|心裡|心想|(?:^|[^a-z])o\.?s(?:$|[^a-z])/i;
 
 /** “9 个镜头 · 3 句台词，1 句心声”。 */
 export function summarizeCharacters(content: BreakdownContent): CharacterSummary[] {
@@ -324,13 +351,15 @@ export function summarizeCharacters(content: BreakdownContent): CharacterSummary
   const lines = linesOf(content);
   return content.characters.map(({ id, name }) => {
     const own = lines.filter((line) => line.characterId === id);
-    const offscreenLines = own.filter((line) => line.offscreen).length;
+    const offscreen = own.filter((line) => line.offscreen);
+    const innerLines = offscreen.filter((line) => INNER_VOICE.test(line.tone)).length;
     return {
       characterId: id,
       name,
       shots: shots.filter((shot) => shot.cast.includes(id)).length,
-      lines: own.length - offscreenLines,
-      offscreenLines,
+      lines: own.length - offscreen.length,
+      innerLines,
+      offscreenLines: offscreen.length - innerLines,
     };
   });
 }

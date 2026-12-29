@@ -5,6 +5,7 @@ import {
   addLine,
   type BreakdownContent,
   CAMERA_MOVE_LABELS,
+  checkBreakdown,
   comparePlaces,
   DRAFT_CHARACTERS_MAX,
   DRAFT_PROPS_MAX,
@@ -16,12 +17,13 @@ import {
   emptyShot,
   findByName,
   findDamage,
+  groupSegments,
   isNarrator,
   isPronoun,
   LINE_TONE_MAX_LENGTH,
   linesOf,
   lineText,
-  needsShot,
+  namesOf,
   newId,
   SCENE_SETTINGS,
   SCENE_TIME_MAX_LENGTH,
@@ -32,13 +34,17 @@ import {
   SHOT_LINES_MAX,
   SHOT_SIZE_LABELS,
   type Span,
+  type SpeechSpan,
   shotsOf,
+  speaksAs,
   splitLongSpan,
+  spokenAt,
   suggestDurationMs,
   trimSpan,
   uncoveredParagraphs,
   unplacedSpeech,
 } from '@green-fruit/shared';
+import { SEGMENT_LIMITS } from './estimate.ts';
 
 /**
  * 把模型的回答变成拆分稿。模型的输出一律不可信：只取认得的字段，编号要存在，台词要能在原文里
@@ -99,6 +105,8 @@ class AnswerReader {
       characters: [],
       props: [],
       skipped: [],
+      withoutShot: [],
+      notDialogue: [],
       dismissed: [],
     };
   }
@@ -114,8 +122,29 @@ class AnswerReader {
     for (const shot of shotsOf(this.content)) {
       shot.durationMs = suggestDurationMs(this.source, shot);
     }
-    this.checkMissing(numbersIn(answer.withoutShot), numbersIn(answer.notDialogue));
+    this.fillShortSegments();
+    this.content.withoutShot = this.existing(answer.withoutShot);
+    this.content.notDialogue = this.existing(answer.notDialogue);
+    this.checkMissing();
     this.checkOrder();
+    this.checkScenes();
+  }
+
+  /** 模型写的段落编号里，真的有的那些。 */
+  private existing(value: unknown): number[] {
+    const numbers = asList(value).filter((one): one is number => this.infoOf(one) !== undefined);
+    return [...new Set(numbers)].sort((a, b) => a - b);
+  }
+
+  /** 最后剩下的一段太短时加长，否则确认之后不能生成。 */
+  private fillShortSegments() {
+    for (const { shots } of this.content.scenes) {
+      for (const group of groupSegments(shots, SEGMENT_LIMITS)) {
+        const total = group.reduce((sum, shot) => sum + shot.durationMs, 0);
+        const last = group.at(-1);
+        if (last) last.durationMs += Math.max(0, SEGMENT_LIMITS.minMs - total);
+      }
+    }
   }
 
   private isInScript(name: string) {
@@ -222,7 +251,8 @@ class AnswerReader {
       const info = this.infoOf(number);
       if (!info) {
         this.problems.push(`${where}的 paragraphs 里有 ${describe(number)}，原文没有这一段`);
-      } else if (needsShot(info) && !shot.paragraphs.includes(number as number)) {
+      } else if (info.kind !== 'divider' && !shot.paragraphs.includes(number as number)) {
+        // 程序认成标题的，模型放进了镜头也留着，由核对列出来问主人。
         shot.paragraphs.push(number as number);
       }
     }
@@ -294,19 +324,20 @@ class AnswerReader {
       this.problems.push(`${where}已经用过了，每句只能放一次`);
       return;
     }
-    const speaker = this.speakerOf(paragraph, fields.speaker, where);
-    const characterId = speaker?.id ?? null;
-    const tone = asText(fields.tone, LINE_TONE_MAX_LENGTH);
+    const answeredTone = asText(fields.tone, LINE_TONE_MAX_LENGTH);
     for (const span of spans) {
-      const speech = info.speech.find((one) => one.start < span.end && span.start < one.end);
+      const spoken = spokenAt(this.source, paragraph, span);
+      const speaker = this.speakerOf(spoken, fields.speaker, where, info.mixed);
       addLine(this.content, shot, {
         paragraph,
         ...span,
-        characterId,
+        characterId: speaker?.id ?? null,
         // 原文写明的语气优先。
-        tone: speech?.tone || tone,
+        tone: spoken?.tone || answeredTone,
         offscreen:
-          info.offscreen || fields.offscreen === true || (!!speaker && isNarrator(speaker.name)),
+          spoken?.offscreen ||
+          fields.offscreen === true ||
+          (speaker !== null && isNarrator(speaker.name)),
       });
     }
   }
@@ -314,12 +345,13 @@ class AnswerReader {
   /** 模型引用的是原文的哪几个字。逐字找不到就不接受，不猜。 */
   private findSpans(paragraph: number, value: unknown, where: string): Span[] | null {
     const text = this.source.paragraphs[paragraph - 1] ?? '';
-    const { speech = [], quotes = [] } = this.source.infos[paragraph - 1] ?? {};
+    const { speech = [], maybe = [] } = this.source.infos[paragraph - 1] ?? {};
     const quote = typeof value === 'string' ? value.trim() : '';
     if (quote === '') {
-      if (speech.length > 0) return speech;
-      const [only, ...others] = quotes;
-      if (only && others.length === 0) return [only];
+      if (speech.length > 0) return speech.map(toSpan);
+      const [only, ...others] = maybe;
+      // 有几处引号时，不知道说的是哪一处。“称呼：”后面的整行就是一句。
+      if (only && (others.length === 0 || only.label !== '')) return maybe.map(toSpan);
       this.problems.push(`${where}要用 quote 写明是哪几个字，它不是“角色：台词”`);
       return null;
     }
@@ -331,7 +363,7 @@ class AnswerReader {
       return null;
     }
     // 引用里带上了称呼、引号或者旁边的叙述时，只留下真正说出来的部分。
-    const spoken = [...speech, ...quotes];
+    const spoken = [...speech, ...maybe];
     const inside = spoken.flatMap((one) => {
       const start = Math.max(one.start, at.start);
       const end = Math.min(one.end, at.end);
@@ -386,47 +418,68 @@ class AnswerReader {
     return left;
   }
 
-  private speakerOf(paragraph: number, value: unknown, where: string): DraftCharacter | null {
-    const written = this.source.infos[paragraph - 1]?.speaker;
+  /**
+   * 这句是谁说的。原文写明、又有把握的，以原文为准；没有把握时听模型的，和原文写法不同的地方
+   * 由核对列出来，不悄悄改掉模型的回答。
+   */
+  private speakerOf(
+    spoken: SpeechSpan | undefined,
+    value: unknown,
+    where: string,
+    /** 一行里好像有几个人，从哪里分开只是猜的。 */
+    mixed: boolean,
+  ): DraftCharacter | null {
+    if (!spoken?.label) return this.person(value, `${where}，speaker `);
+    const { speaker: written, label, sure } = spoken;
+    const name = asText(value, SETTING_NAME_MAX_LENGTH);
+    const hasAnswer = name !== '' && !isPronoun(name);
+    const listed = hasAnswer ? (findByName(this.content, name) ?? null) : null;
+    // “林晚看着顾北辰”是林晚说的，不是另一个叫法。
+    if (listed && speaksAs(label, namesOf(listed))) return listed;
+    if (!listed && hasAnswer && label.startsWith(name)) return this.create(name);
     if (!written) return this.person(value, `${where}，speaker `);
-    // 原文写明了是谁说的，以原文为准。
-    const known = findByName(this.content, written);
-    const answered = findByName(this.content, asText(value, SETTING_NAME_MAX_LENGTH));
-    if (!known && answered) {
-      this.suspect(answered, written);
-      return findByName(this.content, written) ?? this.create(written);
+
+    const known = findByName(this.content, written) ?? null;
+    // 冒号前面正好是模型自己也列出来的角色，也算有把握。
+    const isCertain = sure || (known !== null && label === written && !mixed);
+    if (isCertain && (known || !listed)) {
+      if (hasAnswer) this.problems.push(`${where}，原文写明是${written}说的，不是${name}`);
+      return known ?? this.create(written);
     }
-    if (known && answered && known !== answered) {
-      this.problems.push(`${where}，原文写明是${written}说的，不是${answered.name}`);
-    }
-    return known ?? this.create(written);
+    if (!hasAnswer) return known ?? this.create(written);
+    // 模型没有列出原文的这个叫法，又说是另一个角色：多半是别名，由主人确认。
+    if (listed && !known && label === written) this.suspect(listed, written);
+    return listed ?? this.person(value, `${where}，speaker `);
   }
 
   // ---- 有没有遗漏 ----
 
-  private checkMissing(withoutShot: Set<number>, notDialogue: Set<number>) {
+  private checkMissing() {
     const { source, content, problems } = this;
+    const { withoutShot, notDialogue } = content;
     const textOf = (number: number) => source.paragraphs[number - 1] ?? '';
     const uncovered = uncoveredParagraphs(source, content);
     this.missing = uncovered.length;
-    for (const number of uncovered.filter((one) => !withoutShot.has(one))) {
+    for (const number of uncovered.filter((one) => !withoutShot.includes(one))) {
       problems.push(
         `第 ${number} 段没有放进任何镜头，也没有写进 withoutShot：“${excerpt(textOf(number))}”`,
       );
     }
     const covered = new Set(shotsOf(content).flatMap((shot) => shot.paragraphs));
-    for (const [index, { quotes }] of source.infos.entries()) {
+    for (const [index, { maybe }] of source.infos.entries()) {
       const number = index + 1;
       const say = (span: Span) => `“${excerpt(textOf(number).slice(span.start, span.end))}”`;
       const speech = unplacedSpeech(source, content, number);
       this.missing += speech.length;
-      if (notDialogue.has(number) || !covered.has(number)) continue;
+      if (notDialogue.includes(number) || !covered.has(number)) continue;
       for (const span of speech) problems.push(`第 ${number} 段的台词${say(span)}没有镜头念`);
-      for (const span of quotes) {
+      for (const span of maybe) {
         if (linesOf(content).some((line) => line.paragraph === number && overlaps(line, span))) {
           continue;
         }
-        problems.push(`第 ${number} 段引号里的${say(span)}没有放进 lines，也没有写进 notDialogue`);
+        problems.push(
+          `第 ${number} 段里的${say(span)}像是台词，没有放进 lines，也没有写进 notDialogue`,
+        );
       }
     }
   }
@@ -441,11 +494,26 @@ class AnswerReader {
       previous = line;
     }
   }
+
+  /** 场和原文的场次标题对不上，用和界面一样的核对。 */
+  private checkScenes() {
+    const issues = checkBreakdown({
+      source: this.source,
+      content: this.content,
+      known: { characters: [], locations: [] },
+      limits: SEGMENT_LIMITS,
+    });
+    for (const { code, title, detail } of issues) {
+      if (code === 'scene_spans_headings' || code === 'location_differs' || code === 'shot_order') {
+        this.problems.push(`${title}：${detail}`);
+      }
+      if (code === 'absent_in_action') this.problems.push(`${title}。出场的人都要写进 cast`);
+    }
+  }
 }
 
 const overlaps = (a: Span, b: Span) => a.start < b.end && b.start < a.end;
-const numbersIn = (value: unknown) =>
-  new Set(asList(value).filter((one): one is number => Number.isInteger(one)));
+const toSpan = ({ start, end }: Span): Span => ({ start, end });
 
 /** 写进错误说明的值，不能太长。 */
 const describe = (value: unknown) => excerpt(JSON.stringify(value) ?? '空的');

@@ -8,6 +8,7 @@ import {
 } from '@green-fruit/shared';
 import { Ellipsis, TriangleAlert } from 'lucide-react';
 import {
+  Fragment,
   type KeyboardEvent,
   memo,
   type ReactNode,
@@ -259,28 +260,36 @@ function Words({
   info: ParagraphInfo;
   names: readonly string[];
 }) {
-  const start = info.speech[0]?.start ?? 0;
-  if (info.kind !== 'dialogue') return <Marked text={text.trim()} names={names} />;
-  const prefix = text.slice(0, start);
-  const speaker = info.speaker ?? '';
-  const at = speaker ? prefix.indexOf(speaker) : -1;
-  return (
-    <>
-      {at === -1 ? (
-        <span className="source-label">{prefix}</span>
-      ) : (
-        <>
+  const spans = [...info.speech, ...info.maybe].filter((span) => span.label !== '');
+  if (spans.length === 0) return <Marked text={text.trim()} names={names} />;
+  const parts: ReactNode[] = [];
+  let from = 0;
+  for (const span of spans.sort((one, other) => one.start - other.start)) {
+    // “阿栀（心声）：”里名字写重，其余写淡。一行里有几个人时，每个人都这样。
+    const lead = text.slice(from, span.start);
+    const at = lead.lastIndexOf(span.label);
+    parts.push(
+      <Fragment key={span.start}>
+        {at > 0 && <Marked text={lead.slice(0, at).trimStart()} names={names} />}
+        {at >= 0 && (
           <strong>
-            <Marked text={speaker} names={names} />
+            <Marked text={span.label} names={names} />
           </strong>
-          <span className="source-label">{prefix.slice(at + speaker.length)}</span>
-        </>
-      )}
-      <span className="source-speech">
-        <Marked text={text.slice(start).trimEnd()} names={names} />
-      </span>
-    </>
-  );
+        )}
+        <span className="source-label">{at >= 0 ? lead.slice(at + span.label.length) : lead}</span>
+        <span className="source-speech">
+          <Marked text={text.slice(span.start, span.end)} names={names} />
+        </span>
+      </Fragment>,
+    );
+    from = span.end;
+  }
+  return [
+    ...parts,
+    <span key="rest" className="source-label">
+      {text.slice(from).trimEnd()}
+    </span>,
+  ];
 }
 
 function Marked({ text, names }: { text: string; names: readonly string[] }) {

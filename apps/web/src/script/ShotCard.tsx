@@ -88,7 +88,11 @@ export const ShotCard = memo(function ShotCard({
   const canEdit = selected && !readOnly;
   return (
     <li
-      className={classes('script-shot', selected && 'selected', dropEdge ? `drop-${dropEdge}` : undefined)}
+      className={classes(
+        'script-shot',
+        selected && 'selected',
+        dropEdge ? `drop-${dropEdge}` : undefined,
+      )}
       style={markStyle(number - 1)}
       data-shot={shot.id}
       onDragOver={(event) => actions.dragOver(event, shot.id)}

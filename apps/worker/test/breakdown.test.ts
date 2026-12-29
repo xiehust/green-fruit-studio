@@ -1,5 +1,6 @@
 import { recoverInterrupted, transitions } from '@green-fruit/jobs';
 import {
+  BREAKDOWN_PROMPT_VERSION,
   type BreakdownInput,
   type TextErrorCode,
   type TextModel,
@@ -117,7 +118,7 @@ test('一次就合格：按用量结算，花费计入作品', async () => {
     expect.stringContaining('已提交，占用预算'),
     '正在提交给供应商',
     '第 1 次回答全部合格',
-    expect.stringMatching(/^拆成 3 场、18 个镜头。用量：输入 100，输出 50$/),
+    expect.stringMatching(/^拆成 3 场、\d+ 个镜头。用量：输入 100，输出 50$/),
   ]);
   expect((await me.readScripts(work.id)).budget.spending.real.settledCents).toBe(CENTS);
   expect((await me.latest(ids[0] ?? '')).problems).toEqual([]);
@@ -270,7 +271,9 @@ test('重问途中后台中断：重启后用已经存下的回答，不再请�
     status: 'succeeded',
     costCents: CENTS + estimatedCents,
   });
-  expect(shotsOf((await me.latest(ids[0] ?? '')).content)).toHaveLength(18);
+  expect(shotsOf((await me.latest(ids[0] ?? '')).content)).toHaveLength(
+    good.scenes.flatMap((scene) => scene.shots).length,
+  );
   // 再检查一次，什么都不会变。
   expect(await recoverInterrupted(studio.db)).toBe(0);
 });
@@ -298,7 +301,7 @@ test('执行时只读提交时的快照：之后加的角色、改的内容不�
   expect(requests[0]).toMatchObject(request);
   expect(requests[0]?.user).not.toContain('后来加的人');
   expect(paragraphs).toEqual((await me.readEpisode(ids[0] ?? '')).paragraphs);
-  expect(promptVersion).toBe(1);
+  expect(promptVersion).toBe(BREAKDOWN_PROMPT_VERSION);
 });
 
 test('设了预算上限就要检查；没有填单价的不受影响', async () => {

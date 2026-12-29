@@ -17,6 +17,7 @@ import {
   explainStop,
   explainUnreachable,
   HINTS,
+  type ReportedContext,
   ReportedError,
 } from './failures.ts';
 import { extractJson, formatInstructions, portableSchema } from './json.ts';
@@ -55,6 +56,7 @@ export function createClient(connection: TextConnection, options: ClientOptions)
   const protocol = protocolFor(connection, options);
   const limits = { ...DEFAULT_LIMITS, ...options.limits };
   const { key } = connection;
+  const awsIdentity = connection.protocol === 'bedrock' && !key;
   const hideKey = (text: string) => (key ? text.replaceAll(key, '***') : text);
 
   return {
@@ -96,7 +98,7 @@ export function createClient(connection: TextConnection, options: ClientOptions)
       const cause = watch.cause();
       const problem = cause
         ? explainStop(cause, !(failed?.error instanceof NotConnectedError))
-        : failed && explainError(failed.error, reply.started);
+        : failed && explainError(failed.error, { started: reply.started, awsIdentity });
       reply.text = hideKey(reply.text);
       // 编号由对方给，只留下看起来正常的。
       if (
@@ -106,13 +108,10 @@ export function createClient(connection: TextConnection, options: ClientOptions)
         reply.requestId = null;
       }
       // 已经写明结束了，后面才断开，内容仍然是完整的，不丢掉。
-      const explained = explainFinish(reply.finish) ?? (reply.finish ? null : problem);
       if (reply.finish === 'complete') return { ok: true, reply };
-      return {
-        ok: false,
-        explained: explained ?? { code: 'interrupted', hint: HINTS.brokenOff },
-        reply,
-      };
+      const explained: Explained = explainFinish(reply.finish) ??
+        problem ?? { code: 'interrupted', hint: HINTS.brokenOff };
+      return { ok: false, explained: { ...explained, hint: hideKey(explained.hint) }, reply };
     },
   };
 }
@@ -125,13 +124,13 @@ function protocolFor(connection: TextConnection, options: ClientOptions): Protoc
     case 'anthropic':
       return anthropicProtocol(connection, guarded);
     case 'bedrock':
-      return bedrockProtocol(connection, options.bedrock);
+      return bedrockProtocol(connection, options.bedrock, options.resolve);
   }
 }
 
-function explainError(error: unknown, started: boolean): Explained {
+function explainError(error: unknown, context: ReportedContext): Explained {
   if (error instanceof RefusedError) return explainRefusal(error.refusal);
-  if (error instanceof ReportedError) return explainReported(error, started);
+  if (error instanceof ReportedError) return explainReported(error, context);
   if (error instanceof NotConnectedError) return explainUnreachable(error.cause);
   return { code: 'interrupted', hint: HINTS.brokenOff };
 }
@@ -144,6 +143,8 @@ function explainFinish(finish: Reply['finish']): Explained | null {
       return { code: 'refused', hint: HINTS.refused };
     case 'schema_not_matched':
       return { code: 'invalid_json', hint: HINTS.schemaNotMatched };
+    case 'stopped':
+      return { code: 'interrupted', hint: HINTS.stopped };
     default:
       return null;
   }

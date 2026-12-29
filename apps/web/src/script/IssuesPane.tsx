@@ -29,6 +29,14 @@ const KINDS: Record<IssueCode, { icon: LucideIcon; many: string }> = {
   line_order: { icon: Mic, many: '句台词的先后和原文不同' },
   no_speaker: { icon: UserRound, many: '句台词不知道是谁说的' },
   speaker_differs: { icon: UserRound, many: '句台词的说话人和原文不同' },
+  mixed_speakers: { icon: UserRound, many: '段好像有几个人说话' },
+  absent_in_action: { icon: UserRound, many: '个镜头写到了没出场的人' },
+  shot_order: { icon: Clapperboard, many: '个镜头的先后和原文不同' },
+  scene_spans_headings: { icon: MapPin, many: '场包括了原文的几场' },
+  location_differs: { icon: MapPin, many: '场的地点和标题不同' },
+  format_in_shot: { icon: TextAlignStart, many: '个标题放进了镜头' },
+  uneven_duration: { icon: Timer, many: '段不是整秒' },
+  too_short: { icon: Timer, many: '段太短' },
   speaker_not_visible: { icon: UserRound, many: '句台词的说话人不在画面里' },
   speech_too_long: { icon: Mic, many: '个镜头的台词念不完' },
   unusual_duration: { icon: Timer, many: '个镜头的时长不常见' },
@@ -46,7 +54,6 @@ const KINDS: Record<IssueCode, { icon: LucideIcon; many: string }> = {
   known_character: { icon: UserRound, many: '个角色作品里已经有' },
   known_conflict: { icon: UserRound, many: '个角色对上了两个人' },
   character_disabled: { icon: UserRound, many: '个角色已停用' },
-  choose_look: { icon: UserRound, many: '个角色要选造型' },
   too_many_aliases: { icon: UserRound, many: '个角色的别名太多' },
 };
 
@@ -203,7 +210,8 @@ function FoldedGroup({
 function dismissAll(issues: readonly BreakdownIssue[]) {
   const options = issues.map((issue) =>
     issue.options.find(
-      (option) => 'operations' in option && option.operations.every((one) => one.type === 'dismiss'),
+      (option) =>
+        'operations' in option && option.operations.every((one) => one.type === 'dismiss'),
     ),
   );
   const [first] = options;

@@ -15,8 +15,11 @@ export interface Reply {
   requestId: string | null;
   /** 对方已经开始回答，可能已经扣费。 */
   started: boolean;
-  /** 对方说明的结束原因。一直是 null 就是没有写完。 */
-  finish: 'complete' | 'truncated' | 'refused' | 'schema_not_matched' | null;
+  /**
+   * 对方说明的结束原因。stopped 是没写完就停下，或原因不认识；一直是 null 就是没有说明。
+   * 只有确实认识的原因才算 complete。
+   */
+  finish: 'complete' | 'truncated' | 'refused' | 'schema_not_matched' | 'stopped' | null;
 }
 
 export interface Call extends Prompt {

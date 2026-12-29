@@ -4,12 +4,14 @@ import {
   BREAKDOWN_PROMPT_VERSION,
   type BreakdownInput,
   estimateUsage,
+  SEGMENT_LIMITS,
   textCents,
   writeBreakdownRequest,
 } from '@green-fruit/models';
 import type { TextRuntime } from '@green-fruit/models/text';
 import {
   type BreakdownSummary,
+  checkBreakdown,
   type KnownSettings,
   parseEpisodeHeading,
   readSource,
@@ -205,18 +207,15 @@ async function readScripts(
     .orderBy('position')
     .execute();
   const jobs = await readJobs(db, { workId: first.work_id, kind: 'breakdown' });
-  const breakdowns = await readSummaries(
-    db,
-    episodes.map((episode) => episode.id),
-  );
-  const known = model.price ? await readKnown(db, first.work_id) : null;
+  const known = await readKnown(db, first.work_id);
+  const breakdowns = await readSummaries(db, episodes, known);
 
   const toSummary = (row: (typeof episodes)[number]): ScriptEpisodeSummary => ({
     id: row.id,
     order: row.position,
     title: row.title,
     characters: lengthOf(row.paragraphs),
-    estimatedCents: known && toInput(row, known, model).cents,
+    estimatedCents: model.price && toInput(row, known, model).cents,
     job: jobs.find((job) => job.scriptEpisodeId === row.id) ?? null,
     breakdowns: breakdowns.get(row.id) ?? [],
   });
@@ -233,7 +232,8 @@ async function readScripts(
 
 async function readSummaries(
   db: Kysely<Database>,
-  scriptEpisodeIds: string[],
+  episodes: readonly { id: string; paragraphs: string[] }[],
+  known: KnownSettings,
 ): Promise<Map<string, BreakdownSummary[]>> {
   const rows = await db
     .selectFrom('breakdowns as draft')
@@ -251,11 +251,22 @@ async function readSummaries(
       'draft.version',
     ])
     .select(['draft.episode_id', 'latest.content', 'jobs.model_label', 'jobs.simulated'])
-    .where('draft.script_episode_id', 'in', scriptEpisodeIds)
+    .where(
+      'draft.script_episode_id',
+      'in',
+      episodes.map((episode) => episode.id),
+    )
     .orderBy('draft.created_at', 'desc')
     .orderBy('draft.id', 'desc')
     .execute();
   const summaries = Map.groupBy(rows, (row) => row.script_episode_id);
+  const countBlocking = (row: (typeof rows)[number]) => {
+    const { paragraphs = [] } = episodes.find(({ id }) => id === row.script_episode_id) ?? {};
+    const { content } = row;
+    const source = readSource(paragraphs);
+    const issues = checkBreakdown({ source, content, known, limits: SEGMENT_LIMITS });
+    return issues.filter((issue) => issue.blocking).length;
+  };
   return new Map(
     [...summaries].map(([id, drafts]) => [
       id,
@@ -268,6 +279,7 @@ async function readSummaries(
         version: row.version,
         scenes: row.content.scenes.length,
         shots: shotsOf(row.content).length,
+        blocking: row.episode_id ? 0 : countBlocking(row),
         episodeId: row.episode_id,
       })),
     ]),

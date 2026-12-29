@@ -11,7 +11,7 @@ export interface SplitPlace {
 export function splitPlaces({ paragraphs, infos }: ScriptSource, shot: DraftShot): SplitPlace[] {
   const places = shot.paragraphs.flatMap((paragraph) => {
     const text = paragraphs[paragraph - 1] ?? '';
-    const speech = infos[paragraph - 1]?.speech ?? [];
+    const { speech = [], maybe = [] } = infos[paragraph - 1] ?? {};
     const pieces: SplitPlace[] = [];
     for (const match of text.matchAll(/[^。！？；!?;…，,]+[。！？；!?;…，,”"」』）)]*/g)) {
       const at = pieces.length === 0 ? 0 : match.index;
@@ -19,7 +19,7 @@ export function splitPlaces({ paragraphs, infos }: ScriptSource, shot: DraftShot
       if (/[\p{L}\p{N}]/u.test(match[0])) pieces.push({ paragraph, at, text: match[0].trim() });
     }
     // “陆沉：”不能单独留在前一个镜头里。
-    const spokenFrom = speech[0]?.start ?? 0;
+    const spokenFrom = [...speech, ...maybe].find((span) => span.label !== '')?.start ?? 0;
     return pieces.filter(({ at }) => at === 0 || at > spokenFrom);
   });
   return places.slice(1);

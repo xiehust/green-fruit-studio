@@ -10,11 +10,12 @@ import {
 import { describe, expect, test } from 'vitest';
 import {
   breakDown,
+  check,
   expectSound,
   RANDOM_EPISODES,
   simulatedAnswer,
 } from '../../../test/support/breakdowns.ts';
-import { createRandom, type Random } from '../../../test/support/random.ts';
+import { createRandom, type Random, TRICKY } from '../../../test/support/random.ts';
 import { isBetterAnswer, readAnswer } from '../src/index.ts';
 
 type Line = {
@@ -141,7 +142,7 @@ describe('不合格的地方写明位置，不影响其余的内容', () => {
       (answer) => {
         shotAt(answer, 1).lines = [];
       },
-      /第 3 段引号里的“末班车，还有七分钟。”没有放进 lines/,
+      /第 3 段里的“末班车，还有七分钟。”像是台词，没有放进 lines/,
       2,
     ],
     [
@@ -300,6 +301,111 @@ test('两次都不合格时，用丢得少的那次；一样时用问题少的',
   expect(isBetterAnswer(lost, best)).toBe(false);
   expect(isBetterAnswer(wrong, best)).toBe(false);
   expect(isBetterAnswer(best, best)).toBe(true);
+});
+
+// ---- 模型和程序说法不同 ----
+
+const speakers = (text: string[], answer: Partial<Answer>) => {
+  const source = readSource(text);
+  const result = readAnswer(source, '', { ...good(), ...answer });
+  expectSound(source, result.content, text);
+  const nameOf = (id: string | null) =>
+    result.content.characters.find((character) => character.id === id)?.name ?? null;
+  return {
+    ...result,
+    source,
+    said: linesOf(result.content).map((one) => [nameOf(one.characterId), lineText(source, one)]),
+    issues: check(source, result.content).map((issue) => issue.code),
+    names: result.content.characters.map(({ name, aliases }) => [
+      name,
+      ...aliases.map((one) => one.name),
+    ]),
+  };
+};
+const oneScene = (lines: Line[], paragraphs: number[], action = '说话') => [
+  { location: '菜市场', time: '', setting: null, shots: [shot({ paragraphs, lines, action })] },
+];
+const people = (...names: string[]) => names.map((name) => ({ name, aliases: [] }));
+
+test('一行里两个人说话：听模型的分法，不会都算成第一个人的，并请主人看一眼', () => {
+  const text = ['阿梅：鱼怎么卖？老周：十二一斤，不还价。'];
+  const { said, problems, issues } = speakers(text, {
+    characters: people('阿梅', '老周'),
+    scenes: oneScene([line(1, '鱼怎么卖？', '阿梅'), line(1, '十二一斤，不还价。', '老周')], [1]),
+    withoutShot: [],
+  });
+  expect(said).toEqual([
+    ['阿梅', '鱼怎么卖？'],
+    ['老周', '十二一斤，不还价。'],
+  ]);
+  expect(problems).toEqual([]);
+  expect(issues).toContain('mixed_speakers');
+  // 模型引用整行、只写了一个人时，也不会把“老周：”念出来。
+  const whole = speakers(text, {
+    characters: people('阿梅'),
+    scenes: oneScene([line(1, null, '阿梅')], [1]),
+    withoutShot: [],
+  });
+  expect(whole.said.map(([, words]) => words)).toEqual(['鱼怎么卖？', '十二一斤，不还价。']);
+  expect(whole.issues).toContain('mixed_speakers');
+});
+
+test('冒号前面带着动作：用模型说的名字，不记成别名', () => {
+  const { said, names, problems, issues } = speakers(['林晚看着顾北辰：你知道吗？'], {
+    characters: people('林晚', '顾北辰'),
+    scenes: oneScene([line(1, null, '林晚')], [1], '林晚看着窗外'),
+    withoutShot: [],
+  });
+  expect(said).toEqual([['林晚', '你知道吗？']]);
+  expect(names).toEqual([['林晚'], ['顾北辰']]);
+  expect(problems).toEqual([]);
+  expect(issues).not.toContain('name_not_in_script');
+});
+
+test('景别后面的不是台词，“特写”不会变成角色', () => {
+  const { said, names, problems } = speakers(['特写：沈清的手指抚过门上的刻痕。'], {
+    characters: people('沈清'),
+    scenes: oneScene([], [1]),
+    withoutShot: [],
+  });
+  expect([said, names, problems]).toEqual([[], [['沈清']], []]);
+});
+
+test('程序认成标题的，模型放进了镜头：留着，并且问主人', () => {
+  const { content, issues } = speakers(['第3集 他终于回来了', '雨。'], {
+    characters: [],
+    scenes: oneScene([], [1, 2]),
+    withoutShot: [],
+  });
+  expect(shotsOf(content)[0]?.paragraphs).toEqual([1, 2]);
+  expect(issues).toContain('format_in_shot');
+});
+
+test('把两个都说过话的人合成一个：必须先确认', () => {
+  const { source, content } = speakers(['陆沉：你来了。', '阿栀：嗯。'], {
+    characters: [{ name: '阿栀', aliases: ['陆沉'] }],
+    scenes: oneScene([line(1, null, '陆沉'), line(2, null, '阿栀')], [1, 2]),
+    withoutShot: [],
+  });
+  const issue = check(source, content).find((one) => one.code === 'alias_unconfirmed');
+  expect(issue).toMatchObject({ title: '“陆沉”是不是阿栀？', blocking: true });
+});
+
+test('写法少见的台词，模型漏了都会提醒', () => {
+  for (const text of TRICKY.filter(
+    (one) => /[：　]/.test(one) && !/^(?:特写|时间|地点)/.test(one),
+  )) {
+    const { problems, issues } = speakers([text], {
+      characters: [],
+      scenes: oneScene([], [1]),
+      withoutShot: [],
+    });
+    expect([text, problems.length > 0]).toEqual([text, true]);
+    expect([
+      text,
+      issues.some((code) => code === 'missing_line' || code === 'possible_line'),
+    ]).toEqual([text, true]);
+  }
 });
 
 // ---- 随机的坏输出 ----

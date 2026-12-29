@@ -43,10 +43,36 @@ const MODEL_MISSING =
 const NEEDS_PROFILE = /on-demand throughput isn.t supported/i;
 /** Bedrock 上的 Claude 写不出符合格式的内容时，用普通的参数错误返回，只能靠原文认出来。 */
 const SCHEMA_NOT_MATCHED = /could not be completed to match the schema/i;
+/**
+ * 模型已经运行、之后才失败的，也会用 400 之类的状态码返回。这时可能已经扣费，不能当成没有执行。
+ * 编号 json_validate_failed 和“不符合格式”的说法来自 Groq。
+ */
+const FAILED_AFTER_RUN_CODES =
+  /^(json_validate_failed|ModelErrorException|ModelTimeoutException|ModelStreamErrorException)$/;
+const FAILED_AFTER_RUN =
+  /does not match the expected schema|failed to (generate|validate) json|output limit was reached/i;
+/** 这些状态码表示请求没有通过检查，模型没有运行。其他的 4xx 说不准，当成可能已经执行。 */
+const NOT_RUN = new Set([
+  400, 404, 405, 406, 410, 411, 413, 414, 415, 417, 422, 426, 431, 451, 501,
+]);
+/** 其中可能是因为不支持这一级格式约束的，才换一级再发。 */
+const MAY_BE_FORMAT = new Set([400, 404, 415, 422, 501]);
+/** 有的网关用 404 表示后面没有哪个模型支持这种格式，而不是没有这个模型。 */
+const FORMAT_FIELD = /response_format|output_config|json_schema|structured output/i;
 const OUTPUT_LIMIT = /max_(completion_)?tokens|maximum tokens|maxTokens/i;
 
-/** 供应商明确回答的错误是哪一类。started 表示已经开始回答，可能已经扣费。 */
-export function explainReported(error: ReportedError, started: boolean): Explained {
+export interface ReportedContext {
+  /** 已经开始回答，可能已经扣费。 */
+  started: boolean;
+  /** 用的是服务器自己的 AWS 身份，没有密钥可以重新填。 */
+  awsIdentity: boolean;
+}
+
+/** 供应商明确回答的错误是哪一类。 */
+export function explainReported(
+  error: ReportedError,
+  { started, awsIdentity }: ReportedContext,
+): Explained {
   const { status, codes, text } = error;
   const is = (pattern: RegExp) => codes.some((code) => pattern.test(code));
 
@@ -54,13 +80,20 @@ export function explainReported(error: ReportedError, started: boolean): Explain
   if (is(REFUSED_CODES)) return { code: 'refused', hint: HINTS.refused };
   if (started)
     return { code: 'interrupted', hint: `供应商中途报错，没有写完${reason(error)}。${CHARGED}` };
+  if (status === 424 || is(FAILED_AFTER_RUN_CODES) || FAILED_AFTER_RUN.test(text)) {
+    return {
+      code: 'interrupted',
+      hint: `模型已经运行，但没有写出能用的内容${reason(error)}。${CHARGED}`,
+    };
+  }
   if (status === 402 || is(BALANCE_CODES)) return { code: 'rejected', hint: HINTS.balance };
   if (NEEDS_PROFILE.test(text)) return { code: 'model_not_found', hint: HINTS.needsProfile };
-  if (is(MODEL_CODES) || status === 404 || MODEL_MISSING.test(text)) {
+  const isFormat404 = status === 404 && !is(MODEL_CODES) && FORMAT_FIELD.test(text);
+  if (is(MODEL_CODES) || (status === 404 && !isFormat404) || MODEL_MISSING.test(text)) {
     return { code: 'model_not_found', hint: HINTS.modelNotFound };
   }
   if (status === 401 || status === 403 || is(AUTH_CODES)) {
-    return { code: 'unauthorized', hint: HINTS.unauthorized };
+    return { code: 'unauthorized', hint: awsIdentity ? awsHint(is) : HINTS.unauthorized };
   }
   if ((status !== null && [429, 503, 529].includes(status)) || is(BUSY_CODES)) {
     return { code: 'rate_limited', hint: HINTS.busy };
@@ -68,15 +101,22 @@ export function explainReported(error: ReportedError, started: boolean): Explain
   if (status === 413 || TOO_LONG.test([...codes, text].join('\n'))) {
     return { code: 'rejected', hint: HINTS.tooLong };
   }
-  if ((status !== null && status >= 400 && status < 500 && status !== 408) || status === 501) {
+  if (status !== null && NOT_RUN.has(status)) {
     const limit = OUTPUT_LIMIT.test([...codes, text].join('\n')) ? HINTS.outputLimit : '';
     return {
       code: 'rejected',
       hint: `供应商没有接受这个请求${reason(error)}。${limit}请核对接口类型、地址和模型名`,
-      tryLowerLevel: true,
+      tryLowerLevel: MAY_BE_FORMAT.has(status),
     };
   }
   return { code: 'interrupted', hint: `供应商内部出错${reason(error)}。${CHARGED}` };
+}
+
+/** 用服务器的 AWS 身份时，问题在服务器上，不在这里的设置。 */
+function awsHint(is: (pattern: RegExp) => boolean): string {
+  if (is(/^CredentialsProviderError$/)) return HINTS.awsMissing;
+  if (is(/^AccessDeniedException$/)) return HINTS.awsDenied;
+  return HINTS.awsInvalid;
 }
 
 /** 状态码，加上看起来确实是错误编号的那一个。对方的原文一律不显示。 */
@@ -94,6 +134,8 @@ export function explainRefusal(refusal: Refusal): Explained {
   switch (refusal) {
     case 'blocked_address':
       return { code: 'unreachable', hint: BLOCKED_HINT };
+    case 'insecure':
+      return { code: 'unreachable', hint: HINTS.insecure };
     case 'redirect':
       return { code: 'unreachable', hint: HINTS.redirect };
     case 'web_page':
@@ -142,9 +184,14 @@ function codesOf(error: unknown): string[] {
 }
 
 const CHARGED = '可能已经扣费，请看供应商的账单';
+const AWS_CHECK =
+  '在运行接口服务的机器上执行 aws sts get-caller-identity，能看到现在用的是哪个身份';
 export const HINTS = {
   unauthorized:
     '密钥不对、已经失效，或没有权限。请核对后重新填写；密钥没问题的话，再看鉴权方式选得对不对，以及账号有没有开通这个模型',
+  awsMissing: `服务器上没有可用的 AWS 身份，没有发出请求。${AWS_CHECK}。没有身份的话，给服务器绑定一个 IAM 角色，或改用 Bedrock API 密钥`,
+  awsInvalid: `服务器的 AWS 身份不对或已经过期。${AWS_CHECK}，更新之后再试`,
+  awsDenied: `服务器的 AWS 身份没有权限用这个模型。请在 AWS 的 IAM 控制台给它加上 bedrock:InvokeModelWithResponseStream 权限，范围要包括这个模型和它的推理配置，并确认账号能用这个模型。${AWS_CHECK}`,
   modelNotFound:
     '没有这个模型，或账号还没有开通它。请照供应商的文档核对模型名；模型名没问题的话，再检查接口地址有没有少写一段，例如 /v1',
   needsProfile: '这个模型不能直接用模型编号，请改填推理配置编号，例如以 global. 或 us. 开头的那种',
@@ -152,6 +199,8 @@ export const HINTS = {
   balance: '账户余额或额度不够，请到供应商那里充值或提高额度',
   tooLong: '内容太长，超过了这个模型一次能处理的长度。请换一个能处理更长内容的模型，或把内容分开',
   outputLimit: '一次最多输出的长度可能超过了这个模型的上限。',
+  insecure:
+    '这个地址用的是 http，密钥会明文传输，没有发出请求。请改用 https；本机或内网的模型，请在服务器的环境变量 MODEL_ALLOWED_HOSTS 里放行',
   redirect: '对方要求跳转到别的地址。为了不把密钥交给别人，没有跟过去。请直接填写最终的地址',
   webPage: '这个地址返回的是网页，不是模型接口。请检查有没有少写一段，例如 /v1',
   connectTimeout: '连不上这个地址。请检查地址和端口，以及服务器能不能访问它',
@@ -159,6 +208,7 @@ export const HINTS = {
   truncated: '内容太长，模型没有写完就到了输出上限。请换一个输出上限更高的模型，或把内容分开',
   invalidJson: '模型没有按要求只返回一份 JSON。可以再试一次；经常这样的话，请换一个模型',
   schemaNotMatched:
-    '模型没能写出符合格式的内容，这次不算。可以再试一次；经常这样的话，请换一个模型',
+    '模型没能写出符合格式的内容，这次的不能用，但可能已经扣费。可以再试一次；经常这样的话，请换一个模型',
+  stopped: `模型没有写完就停下了，内容不完整。${CHARGED}`,
   brokenOff: `连接中途断开，内容不完整。${CHARGED}`,
 };
