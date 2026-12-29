@@ -3,82 +3,110 @@ import {
   type ModelSettings,
   needsKey,
   PROTOCOL_LABELS,
+  PROTOCOLS,
   type Protocol,
   type Provider,
-  TEXT_PROTOCOLS,
-  VIDEO_PROTOCOLS,
 } from '@green-fruit/shared';
 import { ChevronRight } from 'lucide-react';
 import { type FormEvent, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { CreateProblems } from '../Problems.tsx';
 import { Button, ButtonLink } from '../ui/Button.tsx';
+import { Notice } from '../ui/Notice.tsx';
 import { useCreate } from '../useCreate.ts';
 import { contains } from '../useVersionedForm.ts';
 import { PROTOCOL_GUIDES, suggestName } from './describe.ts';
-import { connectionOf, emptyProvider, KeyFields, ProviderFields } from './ProviderFields.tsx';
+import { KIND_LABELS, kindsOf, type ModelKind } from './kinds.ts';
+import {
+  connectionOf,
+  emptyProvider,
+  KeyFields,
+  ProviderFields,
+  type ProviderForm,
+} from './ProviderFields.tsx';
 import { ProviderMark } from './ProviderMark.tsx';
 
-/** 先选接口类型。第一次打开、还没有供应商时，也从这里开始。 */
+const LEADS: Record<ModelKind, string> = {
+  text: '先选接口类型。不确定的话，看供应商的文档写的是兼容哪一种。',
+  image: '出图会真的花钱，按张收费。',
+  video: '生成视频会真的花钱，按秒收费。',
+};
+
+/** 这一类里先选接口类型。已经加过的列在前面，不要重复添加。 */
 export function ChooseProtocol({
-  first,
+  kind,
+  settings,
   search,
-  added,
 }: {
-  /** 还没有接入文字模型。 */
-  first: boolean;
+  kind: ModelKind;
+  settings: ModelSettings;
   search: string;
-  /** 已经加过的视频供应商，每种只能有一个。 */
-  added: readonly Protocol[];
 }) {
-  const videos = VIDEO_PROTOCOLS.filter((protocol) => !added.includes(protocol));
+  const label = KIND_LABELS[kind];
+  const existing = settings.providers.filter(({ protocol }) =>
+    kindsOf(protocol, settings).includes(kind),
+  );
+  // 视频供应商每种只能有一个。
+  const available = PROTOCOLS.filter(
+    (protocol) =>
+      kindsOf(protocol, settings).includes(kind) &&
+      !(isVideoProtocol(protocol) && existing.some((one) => one.protocol === protocol)),
+  );
   return (
     <div className="group new-provider">
       <header className="group">
-        <h1>{first ? '接入你自己的文字模型' : '添加供应商'}</h1>
-        {first ? (
-          <>
-            <p className="lead">
-              拆剧本需要一个文字模型。没有接入之前用模拟模型：它只认格式，不理解剧情，但不花钱，可以先试流程。
-            </p>
-            <ol className="start-steps">
-              <li>选接口类型，填地址和密钥</li>
-              <li>加一个模型</li>
-              <li>测试连接</li>
-              <li>让“拆剧本”用它</li>
-            </ol>
-          </>
-        ) : (
-          <p className="lead">先选接口类型。不确定的话，看供应商的文档写的是兼容哪一种。</p>
-        )}
+        <h2>添加{label}供应商</h2>
+        {available.length > 0 && <p className="lead">{LEADS[kind]}</p>}
       </header>
-      <section className="group" aria-labelledby="text-title">
-        <h2 id="text-title">文字模型</h2>
-        <Protocols protocols={TEXT_PROTOCOLS} search={search} />
-      </section>
-      {videos.length > 0 && (
-        <section className="group" aria-labelledby="video-title">
-          <h2 id="video-title">视频模型（会真的花钱）</h2>
-          <Protocols protocols={videos} search={search} />
+      {existing.length > 0 && (
+        <section className="group" aria-labelledby="existing-title">
+          <h3 id="existing-title">已经添加过的，直接用，不用再添加</h3>
+          <ul className="existing-providers">
+            {existing.map((provider) => (
+              <li key={provider.id}>
+                <ProviderMark kind={provider.protocol} name={provider.name} />
+                <Link to={{ pathname: `/models/${kind}/${provider.id}`, search }}>
+                  {provider.name}
+                </Link>
+                <span className="muted">
+                  {PROTOCOL_LABELS[provider.protocol]} · {provider.baseUrl ?? provider.region}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {available.length > 0 && (
+        <section className="group" aria-labelledby="new-title">
+          <h3 id="new-title">{existing.length > 0 ? '添加新的' : '选接口类型'}</h3>
+          <Protocols protocols={available} kind={kind} search={search} />
         </section>
       )}
     </div>
   );
 }
 
-function Protocols({ protocols, search }: { protocols: readonly Protocol[]; search: string }) {
+function Protocols({
+  protocols,
+  kind,
+  search,
+}: {
+  protocols: readonly Protocol[];
+  kind: ModelKind;
+  search: string;
+}) {
   return (
     <ul className="protocols">
       {protocols.map((protocol) => (
         <li key={protocol} className="protocol">
           <ProviderMark kind={protocol} name={PROTOCOL_LABELS[protocol]} size="large" />
           <div className="protocol-text">
-            <h3>
-              <Link to={{ pathname: `/models/new/${protocol}`, search }}>
+            <h4>
+              <Link to={{ pathname: `/models/${kind}/new/${protocol}`, search }}>
                 {PROTOCOL_LABELS[protocol]}
               </Link>
-            </h3>
-            <p>{PROTOCOL_GUIDES[protocol].fits}</p>
+            </h4>
+            <p>{fitsOf(protocol, kind)}</p>
             <p className="muted">要准备：{PROTOCOL_GUIDES[protocol].prepare}</p>
           </div>
           <ChevronRight size={18} aria-hidden />
@@ -88,12 +116,30 @@ function Protocols({ protocols, search }: { protocols: readonly Protocol[]; sear
   );
 }
 
+const fitsOf = (protocol: Protocol, kind: ModelKind) =>
+  kind === 'image' && protocol === 'bedrock'
+    ? '已经有 AWS 账号，用 Amazon Bedrock 上的图片模型。'
+    : PROTOCOL_GUIDES[protocol].fits;
+
+/** 正在填的和已经有的是同一家：地址或区域一样。 */
+function findSame(settings: ModelSettings, form: ProviderForm) {
+  const { protocol, ...connection } = connectionOf(form);
+  const { baseUrl, region } = { baseUrl: null, region: null, ...connection };
+  if (!baseUrl && !region) return undefined;
+  return settings.providers.find(
+    (one) => one.protocol === protocol && one.baseUrl === baseUrl && one.region === region,
+  );
+}
+
 export function NewProvider({
+  kind,
   protocol,
   settings,
   search,
   onCreated,
 }: {
+  /** 从哪一类里添加的，建好后回到那一类。 */
+  kind: ModelKind;
   protocol: Protocol;
   settings: ModelSettings;
   search: string;
@@ -112,6 +158,7 @@ export function NewProvider({
     form,
   );
   const withKey = needsKey(form.auth);
+  const same = findSame(settings, form);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -135,7 +182,7 @@ export function NewProvider({
     if (!provider) return;
     setKey('');
     await onCreated();
-    await navigate({ pathname: `/models/${provider.id}`, search });
+    await navigate({ pathname: `/models/${kind}/${provider.id}`, search });
   }
 
   return (
@@ -143,8 +190,8 @@ export function NewProvider({
       <header className="provider-header">
         <ProviderMark kind={protocol} name={PROTOCOL_LABELS[protocol]} size="large" />
         <div className="provider-title">
-          <h1>添加供应商：{PROTOCOL_LABELS[protocol]}</h1>
-          <p className="muted">{PROTOCOL_GUIDES[protocol].fits}</p>
+          <h2>添加供应商：{PROTOCOL_LABELS[protocol]}</h2>
+          <p className="muted">{fitsOf(protocol, kind)}</p>
         </div>
       </header>
       {protocol === 'sand_ai' && (
@@ -157,6 +204,17 @@ export function NewProvider({
         </p>
       )}
       <ProviderFields form={form} onChange={setForm} fixedProtocol />
+      {same && (
+        <Notice tone="warning" role="status">
+          <p>
+            <strong>“{same.name}”已经是这一家了，</strong>
+            {same.baseUrl ? '地址' : '区域'}一样。直接用它就行，除非这次要用另一个账户。
+          </p>
+          <p>
+            <Link to={{ pathname: `/models/${kind}/${same.id}`, search }}>用“{same.name}”</Link>
+          </p>
+        </Notice>
+      )}
       <KeyFields
         auth={form.auth}
         protocol={protocol}
@@ -171,7 +229,7 @@ export function NewProvider({
       />
       <CreateProblems
         problem={problem}
-        earlier={earlier && { name: earlier.name, path: `/models/${earlier.id}` }}
+        earlier={earlier && { name: earlier.name, path: `/models/${kind}/${earlier.id}` }}
       />
       <div className="actions">
         <Button
@@ -179,9 +237,9 @@ export function NewProvider({
           variant="primary"
           disabled={busy || (withKey && !settings.canSaveKeys)}
         >
-          {isVideoProtocol(protocol) ? '保存' : '保存，下一步加模型'}
+          {kind === 'text' ? '保存，下一步加模型' : '保存'}
         </Button>
-        <ButtonLink to={{ pathname: '/models/new', search }} variant="quiet">
+        <ButtonLink to={{ pathname: `/models/${kind}/new`, search }} variant="quiet">
           换一种接口
         </ButtonLink>
       </div>

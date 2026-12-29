@@ -4,6 +4,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { createDatabase, createPool, postgresConfigFromEnv } from '@green-fruit/db';
 import { createDiskMediaStore, mediaDirectoryFromEnv, requireFfmpeg } from '@green-fruit/media';
+import { DEFAULT_VIDEO_MODEL_ID } from '@green-fruit/models';
 import { modelRuntimeFromEnv } from '@green-fruit/models/sand-ai';
 import {
   createSimulatedSpeechVendor,
@@ -123,7 +124,9 @@ async function main() {
     // 作品按顺序建，列表里的先后才固定；里面的内容互不相关，同时建更快。
     const works: Work[] = [];
     for (const { work } of STORIES) {
-      works.push(await call('POST', '/api/works', { requestId: crypto.randomUUID(), ...work }));
+      // 写明用模拟的：主人可能已经把新作品的默认改成会花钱的。
+      const input = { requestId: crypto.randomUUID(), videoModel: DEFAULT_VIDEO_MODEL_ID, ...work };
+      works.push(await call('POST', '/api/works', input));
     }
     await Promise.all(
       STORIES.map((story, index) => createStory(call, works[index] as Work, story)),

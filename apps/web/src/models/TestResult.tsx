@@ -33,10 +33,13 @@ function describeNoUsage({ problem, steps }: ConnectionTest): string {
  * 说明文字始终是同一个元素，只换里面的字，读屏软件才会念出来，所以没有结果时也留着它。
  */
 export function TestResult({
+  provider,
   model,
   testing,
   now,
 }: {
+  /** 供应商的名称。 */
+  provider: string;
   model: TextModelSettings | null;
   testing: boolean;
   now: number;
@@ -52,7 +55,7 @@ export function TestResult({
     <section
       ref={box}
       className={isIdle ? 'visually-hidden' : 'test-result'}
-      aria-label={isIdle ? undefined : '测试结果'}
+      aria-label={isIdle ? undefined : `${provider} 的测试结果`}
     >
       <p role="status" className={test && !test.ok ? 'test-problem' : undefined}>
         {testing && `正在用 ${model?.name ?? '模型'} 测试，一般几秒，第一次用可能要一两分钟…`}
