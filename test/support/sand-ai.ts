@@ -37,8 +37,6 @@ export interface FakeBatch {
   key: string;
   window: string;
   customId: string;
-  /** 一共几行。 */
-  total: number;
   body: CreateBody;
   queries: number;
   expiresAt: string;
@@ -239,13 +237,8 @@ export async function startSandAi({
     }
     if (!(file instanceof File) || !/^\d{1,3}h$/.test(window)) return invalid;
     const lines = (await file.text()).split('\n').filter(Boolean);
-    const rows = lines.map((line) => JSON.parse(line) as { custom_id: string; body: CreateBody });
-    const [row] = rows;
-    // custom_id 不能重复。我们真的提交时只有一行。
-    const isValid =
-      new Set(rows.map((one) => one.custom_id)).size === rows.length &&
-      rows.every((one) => Object.keys(one).join() === 'custom_id,body');
-    if (!row || !isValid) return invalid;
+    const row = JSON.parse(lines[0] ?? '{}') as { custom_id: string; body: CreateBody };
+    if (lines.length !== 1 || Object.keys(row).join() !== 'custom_id,body') return invalid;
     return () => {
       // 同一个键返回原来那一批，不管这次的内容是什么。
       const same = [...batches.values()].find((batch) => batch.key === key);
@@ -253,7 +246,7 @@ export async function startSandAi({
       const { custom_id: customId, body } = row;
       const expiresAt = new Date(Date.now() + Number.parseInt(window, 10) * 3_600_000);
       const batch = same ?? {
-        ...{ id, key, window, customId, body, queries: 0, started: null, total: rows.length },
+        ...{ id, key, window, customId, body, queries: 0, started: null },
         expiresAt: expiresAt.toISOString(),
       };
       batches.set(id, batch);
@@ -262,7 +255,7 @@ export async function startSandAi({
         body: {
           id,
           status: 'running',
-          totalCount: batch.total,
+          totalCount: 1,
           completionWindow: batch.window,
           createdAt: new Date().toISOString(),
           expiresAt: batch.expiresAt,

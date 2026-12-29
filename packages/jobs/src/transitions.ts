@@ -343,7 +343,7 @@ export const retryBusy = (
 export async function markUnknown(db: Db, id: string, reason: string): Promise<boolean> {
   const mark = (isCancelled: boolean) => {
     // 取消过的写明，不然人会以为已经取消了，不去处理。
-    const problem = isCancelled ? `你取消过，可能已经扣费。${reason}` : reason;
+    const problem = isCancelled ? `你取消过，可能已经扣费，请到控制台核对。${reason}` : reason;
     return move(db, id, {
       from: ['submitting'],
       to: 'unknown',
@@ -366,16 +366,6 @@ export async function markUnknown(db: Db, id: string, reason: string): Promise<b
   // 最后一次是防两步中间刚好点了取消。
   return (await mark(true)) || (await mark(false)) || mark(true);
 }
-
-/** 取消过、又没有收到回答的，问过供应商，确定它没有收到。 */
-export const cancelNotReceived = (db: Db, sent: Sent) =>
-  writeBack(db, sent, {
-    from: ['submitting'],
-    to: 'cancelled',
-    onlyIf: sql<boolean>`cancel_requested_at is not null`,
-    message: '问过供应商，它没有收到这一次。按你的要求取消，已释放预算',
-    set: { ...CANCELLED, problem: '', resubmit_until: null },
-  });
 
 /** 正在提交的，人有没有要求取消。 */
 export async function isCancelRequested(db: Db, id: string): Promise<boolean> {
@@ -1111,7 +1101,7 @@ export interface CancelResult {
 
 /**
  * 还没有交给供应商的，一起取消。which 写明是哪些。正好在提交的，不知道供应商收到没有，所以先记下：没交成、
- * 要回到排队时就直接取消；交成了，能取消的再请供应商取消；没收到回答的，不再交，先问供应商收到没有，问不清的标为状态不明，等人决定。
+ * 要回到排队时就直接取消；交成了，能取消的再请供应商取消；没收到回答的，不再交，标为状态不明，等人决定。
  *
  * 先全部锁住再分开处理。不然刚看过还在排队的，可能在取消之前开始提交，两边都漏掉。
  */
