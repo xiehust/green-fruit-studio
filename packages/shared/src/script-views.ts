@@ -123,7 +123,7 @@ export interface ConfirmAdded {
   characters: string[];
   looks: string[];
   locations: string[];
-  aliases: { characterId: string; names: string[] }[];
+  aliases: { characterId: string; names: string[]; saveId: string; beforeSaveId: string }[];
 }
 export interface ConfirmedEpisode extends Episode {
   added: ConfirmAdded;

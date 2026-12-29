@@ -416,6 +416,61 @@ test('确认做到一半时，主人新建了角色、给已有的角色写了�
   ]);
 });
 
+test('改回去和上传图正好撞上：一个等另一个，不会互相等', async () => {
+  const workId = await newWork();
+  const { data } = await agent.use('save_location', { workId, name: '旧站台' });
+  const { id } = await last(workId);
+  const uploading = await studio.pool.connect();
+  try {
+    // 上传图时先锁地点，再写带作品外键的记录。
+    await uploading.query('begin');
+    await uploading.query('select from locations where id = $1 for update', [data.locationId]);
+    const undoing = undo(id);
+    await expect
+      .poll(async () => {
+        const { rows } = await studio.pool.query(
+          `select from pg_locks where not granted and locktype in ('transactionid', 'tuple')`,
+        );
+        return rows.length;
+      })
+      .toBeGreaterThan(0);
+    await uploading.query(
+      `insert into locations (request_id, save_id, work_id, name, description)
+        values (gen_random_uuid(), gen_random_uuid(), $1, '新站台', '')`,
+      [workId],
+    );
+    await uploading.query('commit');
+    expect((await undoing).statusCode).toBe(200);
+  } finally {
+    uploading.release();
+  }
+  expect((await settings(workId)).locations.map(({ name }) => name)).toEqual(['新站台']);
+});
+
+test('先新建角色，再确认剧本给它加了别名：从后往前都能改回去', async () => {
+  const workId = await newWork();
+  const [name = '', second = ''] = correctAnswer(marked).characters.map((one) => one.name);
+  await agent.use('save_character', { workId, name });
+  const created = await last(workId);
+  const draft = await newDraft(workId);
+  const read = await agent.use('read_breakdown', {
+    breakdownId: draft.breakdownId,
+    part: 'characters',
+  });
+  const idOf = (wanted: string) =>
+    read.data.characters.find((one: { name: string }) => one.name === wanted)?.characterId;
+  await agent.use('edit_breakdown', {
+    breakdownId: draft.breakdownId,
+    version: read.data.version,
+    operations: [{ type: 'merge_characters', from: idOf(second), into: idOf(name) }],
+  });
+  const version = await settle(draft.breakdownId);
+  await agent.use('confirm_breakdown', { breakdownId: draft.breakdownId, version, ...WORDS });
+  expect((await undoLast(workId)).statusCode).toBe(200);
+  expect((await undo(created.id)).statusCode).toBe(200);
+  expect((await settings(workId)).characters).toEqual([]);
+});
+
 test('正在改回去时别处刚好保存：要么存好、不改回去，要么改回去、保存的人知道', async () => {
   const { workId, episodeId } = await confirmed();
   const { id } = await last(workId);

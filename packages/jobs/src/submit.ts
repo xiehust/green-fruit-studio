@@ -130,7 +130,7 @@ export async function submitJobs(
 ): Promise<void> {
   // 接口的名单之外再拦一次：不管从哪个接口进来，agent 都花不了真钱。
   if (agentActivityId && jobs.some((job) => !job.model.simulated)) {
-    throw new SubmissionError('forbidden', '真实的模型会花钱，你还不能提交，请主人在网页上点');
+    throw new SubmissionError('forbidden', '真实的模型你还不能提交，请主人在网页上点');
   }
   await db.transaction().execute(async (trx) => {
     const { budget_limit_cents: limit } = await trx

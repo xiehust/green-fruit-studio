@@ -50,7 +50,14 @@ export type UndoStep =
       beforeSaveId: string;
     }
   | { kind: 'create' | 'create_if_untouched'; what: Creatable; id: string; seen: string }
-  | { kind: 'aliases'; characterId: string; names: string[] }
+  | {
+      kind: 'aliases';
+      characterId: string;
+      names: string[];
+      /** 加别名的那次保存和它前面的一次。 */
+      saveId?: string;
+      beforeSaveId?: string;
+    }
   | { kind: 'revert'; breakdownId: string; version: number; to: number }
   | {
       kind: 'move';
@@ -328,7 +335,9 @@ async function lockUndone(
       select distinct scene_id from ${sql.table(table)} where id = any(${ids}::uuid[])`.execute(db);
     return rows.map((row) => row.scene_id);
   };
-  await lock('works', 'id', workId ? [workId] : []);
+  // 上传图之类的先锁造型，再写带作品外键的记录，所以不能用 for update，不然会互相等。要删掉作品时才用。
+  await sql`select from works where id = ${workId} for no key update`.execute(db);
+  await lock('works', 'id', idsOf('works'));
   const episodes = await lock('episodes', 'id', idsOf('episodes'));
   const { rows: scenes } = await sql<{ id: string }>`
     select id from scenes where episode_id = any(${episodes}::uuid[])
@@ -364,7 +373,7 @@ export const readSpokenLines = async (call: Call, shotId: string): Promise<strin
 
 async function removeAliases(
   call: Call,
-  { characterId, names }: Extract<UndoStep, { kind: 'aliases' }>,
+  { characterId, names, saveId, beforeSaveId }: Extract<UndoStep, { kind: 'aliases' }>,
 ): Promise<void> {
   const url = `/api/characters/${characterId}`;
   const now = await call<Character>('GET', url).catch((error) => {
@@ -374,7 +383,13 @@ async function removeAliases(
   const aliases = now?.aliases.filter((name) => !names.includes(name));
   // 角色已经删掉，或者别名已经由主人去掉了。
   if (!now || aliases?.length === now.aliases.length) return;
-  await call('PATCH', url, { version: now.version, saveId: crypto.randomUUID(), aliases });
+  // 之后没有改过的，内容又是加别名之前的那一次了，所以前面的几步还能接着改回去。
+  const isSame = now.saveId === saveId && beforeSaveId;
+  await call('PATCH', url, {
+    version: now.version,
+    saveId: isSame ? beforeSaveId : crypto.randomUUID(),
+    aliases,
+  });
 }
 
 /** 改了又退回来的，版本不同，内容一样。 */

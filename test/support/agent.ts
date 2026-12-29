@@ -38,7 +38,7 @@ export async function connectAgent({ app }: Studio, client = 'claude-code') {
   // biome-ignore lint/suspicious/noExplicitAny: 同上。
   const use = async <T = any>(...args: Parameters<typeof tryUse>): Promise<Said<T>> => {
     const said = await tryUse<T>(...args);
-    expect([said.isError, said.text]).toEqual([false, expect.anything()]);
+    if (said.isError) throw new Error(`${args[0]} 没有做成：${said.text}`);
     // 一次的回答不能太长，否则会把对话占满。
     expect(said.length).toBeLessThan(8000);
     return said;

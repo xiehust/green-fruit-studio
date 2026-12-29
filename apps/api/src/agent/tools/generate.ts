@@ -41,7 +41,7 @@ type ShotOptions = z.output<z.ZodObject<typeof shotFields>>;
 type ImageOptions = z.output<z.ZodObject<typeof imageFields>>;
 
 const NEEDS_OWNER =
-  '现在选的是真实的模型，会花钱，你还不能提交。请主人在网页上点，可以先用 show_owner 带他过去';
+  '现在选的是真实的模型，不管收不收钱，你都还不能提交。请主人在网页上点，可以先用 show_owner 带他过去';
 
 export const generateTools: Tool[] = [
   readTool({
@@ -107,7 +107,8 @@ export const generateTools: Tool[] = [
           sheet: null,
           count,
         });
-        const jobs = after.jobs.filter((job) => job.requestId === requestId);
+        // 接口给的是新的在前，换成编号的先后。
+        const jobs = after.jobs.filter((job) => job.requestId === requestId).toReversed();
         return {
           text: `提交了 ${jobs.length} 张模拟的图。用 check_jobs 等结果，再用 view_candidates 看。`,
           data: { jobIds: jobs.map(({ id }) => id) },
@@ -217,7 +218,8 @@ function describeQuote(quote: BatchQuote): string {
   const { real, simulated } = quote;
   if (real.jobs + simulated.jobs === 0) return `没有能做的。${describeBlocked(quote)}`;
   if (real.jobs > 0) {
-    return `里面有 ${real.jobs} 个会真的花钱，共 ${yuan(real.cents)}。${NEEDS_OWNER}。`;
+    const cost = real.cents > 0 ? `会真的花钱，共 ${yuan(real.cents)}` : '用的是真实的模型';
+    return `里面有 ${real.jobs} 个${cost}。${NEEDS_OWNER}。`;
   }
   const short = simulated.leftCents !== null && simulated.leftCents < 0;
   return short
@@ -249,7 +251,9 @@ function summarize(quote: BatchQuote) {
       videos: item.video?.candidates ?? 0,
       model: item.video?.modelLabel,
       ...(item.videoLater ? { videoLater: true } : {}),
-      ...(item.warnings.length > 0 ? { warnings: item.warnings.map((one) => cut(one, 100)) } : {}),
+      ...(item.warnings.length > 0
+        ? { warnings: item.warnings.map(({ text }) => cut(text, 100)) }
+        : {}),
     })),
     1,
     3000,
