@@ -9,7 +9,6 @@ import {
   type Reference,
   type Scenario,
   type SheetChoice,
-  spentCents,
   TARGETS_OF,
 } from '@green-fruit/shared';
 import { Sparkles, Wallet } from 'lucide-react';
@@ -87,11 +86,6 @@ export function GenerateBar({
   const unit = unitOf(target);
   const kinds = TARGETS_OF[reference.kind];
   const basis = targets.find((one) => one.target === target)?.basis;
-  const { limitCents, spending } = budget;
-  const left = Math.max(
-    0,
-    (limitCents ?? 0) - spentCents(isReal ? spending.real : spending.simulated),
-  );
   return (
     <section className="image-bar" aria-label="出图">
       <header>
@@ -151,7 +145,7 @@ export function GenerateBar({
           : `出 ${count} ${unit}，预计 ${formatPrice(plan.cents, true)}`}
       </Button>
       {/* 点完之后就在按钮旁边看得到，免得以为没有点上，再花一次。 */}
-      <div role="status">
+      <div role="status" className="image-status">
         {(running.length > 0 || isWriting) && (
           <div className="image-progress">
             <p>
@@ -171,7 +165,7 @@ export function GenerateBar({
           </div>
         )}
       </div>
-      {limitCents === null ? (
+      {budget.limitCents === null ? (
         <BudgetMissing workId={reference.work.id} />
       ) : (
         plan.obstacle && (
@@ -191,10 +185,9 @@ export function GenerateBar({
           <>
             {plan.isToWrite &&
               (writer?.cents == null
-                ? '先把描述整理成英文，它没有填单价，花费另算；'
-                : `先把描述整理成英文，约 ${formatYuan(plan.writingCents)}；`)}
-            出图 {formatYuan(plan.imageCents)}。是真实花费，还能用 {formatYuan(left)}
-            。排队时能取消，发出去之后不能。
+                ? '先整理成英文，它没有填单价，花费另算；'
+                : `先整理成英文，约 ${formatYuan(plan.writingCents)}；`)}
+            出图 {formatYuan(plan.imageCents)}。真实花费，发出去之后不能取消。
           </>
         ) : (
           <>

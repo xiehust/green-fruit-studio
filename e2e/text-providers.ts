@@ -26,8 +26,10 @@ export const allowedHosts = () => PROTOCOLS.map(hostOf).join(',');
 export const WRONG_KEY = 'wrong-key-Zx81-0bad';
 
 const READY = '{"studio_ready":true,"studio_mark":"green-fruit"}';
+/** 描述里写着它，整理时就被认出来要像真人。 */
+export const REFUSED = '像刘某某';
 /** 整理提示词时的回答。 */
-export const ENGLISH = {
+const ENGLISH = {
   realPerson: null,
   description:
     'young woman aged 18, (long straight black hair:1.4), (white shirt:1.4), rolled up sleeves',
@@ -55,7 +57,14 @@ const answerAs =
     if (model.includes('prompt-only') && request.level !== 'prompt') {
       return refuse(400, 'invalid_request_error');
     }
-    if (model === 'prompt-writer') return { text: JSON.stringify(ENGLISH) };
+    if (model === 'prompt-writer') {
+      const asked = JSON.stringify(request.body);
+      // 地点没有底图。
+      const { figure, outfit, hair, ...place } = ENGLISH;
+      const answer = asked.includes('三视图') ? ENGLISH : place;
+      const refusal = asked.includes(REFUSED) ? { realPerson: REFUSED, description: '' } : {};
+      return { text: JSON.stringify({ ...answer, ...refusal }) };
+    }
     if (model.includes('very-slow')) return { text: READY, delayMs: 5000 };
     if (model.includes('slow')) return { text: READY, delayMs: 1500 };
     return { text: READY };

@@ -113,6 +113,9 @@ export function describeRetirement(
     ? `${label} 已经在 ${retiresOn} 停用，请换一个图片模型`
     : `${label} 会在 ${retiresOn} 停用，在那之前要换别家。超过半个月没有用过，也可能提前用不了`;
 }
+/** 还早的时候只写一行小字。 */
+export const briefRetirement = ({ retiresOn }: Pick<ImageModel, 'retiresOn'>) =>
+  `这个图片模型 ${retiresOn} 停用，之前要换一家`;
 /** 离停用已经很近，或者已经停用。 */
 export const isRetirementUrgent = ({ retiresOn }: Pick<ImageModel, 'retiresOn'>, now: Date) =>
   retiresOn !== null && Date.parse(retiresOn) - now.getTime() < URGENT_DAYS * DAY_MS;

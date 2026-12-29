@@ -76,12 +76,16 @@ export function Results({
   const { run, busy, problem } = useAction();
   const confirm = useConfirm();
   const [isRecoloring, setRecoloring] = useState(false);
+  /** 刚放好的那一张。确认框关掉之后，焦点还要回到按钮上，所以先不停用它；再点一次也没有影响。 */
+  const [justPlaced, setJustPlaced] = useState<string | null>(null);
   const inSlot = (purpose: ImagePurpose) =>
     REQUIRED_PURPOSES[reference.kind].includes(purpose)
       ? reference.images.find((image) => image.purpose === purpose)
       : undefined;
 
   async function place(candidate: ImageCandidate, purposes: readonly ImagePurpose[]) {
+    // 正在放的时候按钮不变灰：确认框关掉时，焦点要能回到它上面。
+    if (busy) return;
     // 出好的图换下来还在，自己上传的换下来就没有了，所以要问。
     const uploaded = purposes.filter(
       (purpose) =>
@@ -103,6 +107,7 @@ export function Results({
         return { purpose, ...(replaces ? { replaces } : {}) };
       }),
     };
+    setJustPlaced(candidate.jobId);
     await run('放进图位', async () => {
       try {
         await api('POST', `${url}/chosen-images`, { body });
@@ -153,79 +158,76 @@ export function Results({
           </div>
         )}
       </div>
-      <ul className={classes('image-thumbs', target)} aria-label="全部">
-        {running.map((job) => (
-          <li key={job.id} className="image-thumb running">
-            <span>{jobStatusLabel(job)}</span>
-            <ProgressBar label={`${job.text}：${jobStatusLabel(job)}`} value={null} />
-            {job.canCancel && (
-              <IconButton
-                icon={X}
-                size="small"
-                label={`取消这一${unit}`}
-                disabled={busy}
-                onClick={() => void cancel(job)}
-              />
-            )}
-          </li>
-        ))}
-        {candidates.map((candidate) => (
-          <li key={candidate.jobId}>
-            <button
-              type="button"
-              className="image-thumb"
-              aria-pressed={candidate === viewed}
-              onClick={() => onView(candidate.jobId)}
-            >
-              <img
-                src={mediaUrl(candidate.image.id)}
-                alt=""
-                width={candidate.image.width}
-                height={candidate.image.height}
-                loading="lazy"
-              />
-              <span className="image-thumb-label">
-                第 {numberOf(candidate)} {unit}
-                {candidate.placed.length > 0 && (
-                  <>
-                    <Check size={13} aria-hidden />
-                    <span className="visually-hidden">，正在用</span>
-                  </>
-                )}
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
-      {viewed && (
-        <div className="image-tools">
+      <div className="image-side">
+        <ul className={classes('image-thumbs', target)} aria-label="全部">
+          {running.map((job) => (
+            <li key={job.id} className="image-thumb running">
+              <span>{jobStatusLabel(job)}</span>
+              <ProgressBar label={`${job.text}：${jobStatusLabel(job)}`} value={null} />
+              {job.canCancel && (
+                <IconButton
+                  icon={X}
+                  size="small"
+                  label={`取消这一${unit}`}
+                  disabled={busy}
+                  onClick={() => void cancel(job)}
+                />
+              )}
+            </li>
+          ))}
+          {candidates.map((candidate) => (
+            <li key={candidate.jobId}>
+              <button
+                type="button"
+                className="image-thumb"
+                aria-pressed={candidate === viewed}
+                onClick={() => onView(candidate.jobId)}
+              >
+                <img
+                  src={mediaUrl(candidate.image.id)}
+                  alt=""
+                  width={candidate.image.width}
+                  height={candidate.image.height}
+                  loading="lazy"
+                />
+                <span className="image-thumb-label">
+                  第 {numberOf(candidate)} {unit}
+                  {candidate.placed.length > 0 && (
+                    <>
+                      <Check size={13} aria-hidden />
+                      <span className="visually-hidden">，正在用</span>
+                    </>
+                  )}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        {viewed && (
           <div className="image-actions">
-            <strong>
-              第 {numberOf(viewed)} {unit}
-            </strong>
-            {viewed.placed.length > 0 && (
-              <Badge tone="ok" icon={Check}>
-                {isWhole(viewed)
-                  ? '正在用'
-                  : `用在${viewed.placed.map((one) => IMAGE_PURPOSE_LABELS[one]).join('、')}`}
-              </Badge>
-            )}
+            <p>
+              <strong>
+                第 {numberOf(viewed)} {unit}
+              </strong>
+              {viewed.placed.length > 0 && (
+                <Badge tone="ok" icon={Check}>
+                  {isWhole(viewed)
+                    ? '正在用'
+                    : `用在${viewed.placed.map((one) => IMAGE_PURPOSE_LABELS[one]).join('、')}`}
+                </Badge>
+              )}
+            </p>
             <Button
               icon={ImagePlus}
               variant={isWhole(viewed) ? undefined : 'primary'}
-              disabled={busy || isWhole(viewed)}
+              disabled={isWhole(viewed) && justPlaced !== viewed.jobId}
+              onBlur={() => setJustPlaced(null)}
               onClick={() => void place(viewed, slots)}
             >
               放进图位
             </Button>
             {slots.length > 1 && (
-              <Menu
-                trigger={
-                  <Button icon={ChevronDown} disabled={busy}>
-                    只换一格
-                  </Button>
-                }
-              >
+              <Menu trigger={<Button icon={ChevronDown}>只换一格</Button>}>
                 {slots.map((purpose) => (
                   <MenuItem key={purpose} onSelect={() => void place(viewed, [purpose])}>
                     只换{IMAGE_PURPOSE_LABELS[purpose]}
@@ -243,6 +245,10 @@ export function Results({
               </Button>
             )}
           </div>
+        )}
+      </div>
+      {viewed && (
+        <div className="image-tools">
           <Problem text={problem} />
           {isReal ? (
             <div className="image-revise">

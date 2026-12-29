@@ -20,6 +20,7 @@ export { estimateEpisode, SEGMENT_LIMITS, segmentLimitsOf } from './estimate.ts'
 export {
   BASE_IMAGE_FIT,
   BASE_IMAGE_MAX_RATIO,
+  briefRetirement,
   completeImage,
   describeRetirement,
   describeSheet,

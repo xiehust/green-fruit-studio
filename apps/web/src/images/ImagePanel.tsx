@@ -291,7 +291,7 @@ function LastFailure({ jobs }: { jobs: readonly Job[] }) {
   const images = last.filter((job) => job.kind === 'image');
   if (prompt) {
     return (
-      <Notice tone="error" label="没有整理好">
+      <Notice tone="error">
         <p>
           <strong>没有把描述整理成英文{images.length > 0 && '，所以没有出图'}。</strong>
           {prompt.problem}。
@@ -307,7 +307,7 @@ function LastFailure({ jobs }: { jobs: readonly Job[] }) {
   }
   if (images.length === 0) return null;
   return (
-    <Notice tone="error" label="没有出成的">
+    <Notice tone="error">
       {[...new Set(images.map(({ problem }) => problem))].map((problem) => (
         <p key={problem}>{problem}。</p>
       ))}

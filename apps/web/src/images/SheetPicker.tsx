@@ -32,11 +32,8 @@ export function SheetPicker({
       <img src={sheetUrl(sheet)} alt="现在的底图" width={1800} height={1200} />
       <div>
         <p>
-          照着这张底图画
-          <span className="muted">
-            {[figure[sheet.figure], outfit[sheet.outfit], hair[sheet.hair]].join('，')}
-            {isPicked ? '，你选的' : '，自动选的'}
-          </span>
+          {[figure[sheet.figure], outfit[sheet.outfit], hair[sheet.hair]].join('，')}
+          <span className="muted">{isPicked ? '你选的底图' : '自动选的底图'}</span>
         </p>
         <Popover
           title="底图"

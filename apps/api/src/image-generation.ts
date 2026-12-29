@@ -2,6 +2,7 @@ import type { Database } from '@green-fruit/db';
 import { isWorkerRunning, readBudget, readJobs, readSeenImages } from '@green-fruit/jobs';
 import {
   BASE_IMAGE_MAX_RATIO,
+  briefRetirement,
   type CurrentPrompt,
   describeRetirement,
   estimateUsage,
@@ -476,5 +477,7 @@ export const imageInputOf = ({
 function noticeOf(model: ChosenImageModel['model']): ImageGeneration['model']['notice'] {
   const now = new Date();
   const text = describeRetirement(model, now);
-  return text === null ? null : { text, urgent: isRetirementUrgent(model, now) };
+  if (text === null) return null;
+  const urgent = isRetirementUrgent(model, now);
+  return { text: urgent ? text : briefRetirement(model), urgent };
 }
