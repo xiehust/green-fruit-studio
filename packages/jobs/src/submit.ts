@@ -214,15 +214,22 @@ export async function submitJobs(
           created_by: userId,
         })),
       )
-      .returning(['id', 'estimated_cents'])
+      .returning([
+        'id',
+        'estimated_cents',
+        sql<string | null>`input #>> '{request,seed}'`.as('seed'),
+      ])
       .execute();
     await recordEvents(
       trx,
-      rows.map(({ id, estimated_cents }) => ({
+      rows.map(({ id, estimated_cents, seed }) => ({
         id,
         workId,
         status: 'queued',
-        message: `已提交，占用预算 ${yuan(estimated_cents)}`,
+        message:
+          estimated_cents > 0
+            ? `已提交，占用预算 ${yuan(estimated_cents)}`
+            : `已提交，studio 不另外计费${seed === null ? '' : `。随机种子 ${seed}`}`,
         userId,
       })),
     );

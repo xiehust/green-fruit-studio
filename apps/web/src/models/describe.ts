@@ -39,6 +39,14 @@ export const PROTOCOL_GUIDES: Record<
     address: '',
     model: '',
   },
+  self_hosted_magi: {
+    fits: '自己在有 GPU 的机器上用 vLLM-Omni 部署的 MAGI-2。真的生成，studio 不另外计费。',
+    prepare: '机器的地址。经过隧道连的，填隧道在这台服务器上的地址',
+    name: '我的机器',
+    baseUrl: '',
+    address: '不带 /v1。127.0.0.1 和 localhost 可以直接用 http，例如 http://127.0.0.1:8000',
+    model: '',
+  },
   bedrock: {
     fits: '已经有 AWS 账号，想用 Amazon Bedrock 上的模型，不只是 Claude。',
     prepare: '区域、模型编号，以及服务器的 AWS 身份或 Bedrock API 密钥',
@@ -84,9 +92,9 @@ export function describeProvider(
   if (provider.key && !provider.key.usable) {
     return { tone: 'bad', text: '密钥解不开，要重新填' };
   }
-  // 视频供应商测试的是余额，每次现查，不留记录。
+  // 视频供应商每次现查，不留记录。
   if (isVideoProtocol(provider.protocol)) {
-    return { tone: undefined, text: '已填密钥' };
+    return { tone: undefined, text: provider.key ? '已填密钥' : '已填地址' };
   }
   const latest = latestTest(provider);
   if (!latest) return { tone: undefined, text: '还没有测试' };

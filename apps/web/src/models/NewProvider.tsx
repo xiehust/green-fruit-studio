@@ -29,7 +29,7 @@ import { ProviderMark } from './ProviderMark.tsx';
 const LEADS: Record<ModelKind, string> = {
   text: '先选接口类型。不确定的话，看供应商的文档写的是兼容哪一种。',
   image: '出图会真的花钱，按张收费。',
-  video: '生成视频会真的花钱，按秒收费。',
+  video: '官方的接口会真的花钱，按秒收费；自己部署的不另外收费。',
 };
 
 /** 这一类里先选接口类型。已经加过的列在前面，不要重复添加。 */

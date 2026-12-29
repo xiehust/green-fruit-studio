@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { findHeldToAsk, readHeldReasons } from '@green-fruit/api/held';
 import { recoverInterrupted, transitions, WORKER_LOCK } from '@green-fruit/jobs';
-import { TextModelError } from '@green-fruit/models';
+import { TextModelError, type VideoVendor } from '@green-fruit/models';
 import type { JobKind } from '@green-fruit/shared';
 import type pg from 'pg';
 import { splitScript } from './breakdown.ts';
@@ -11,7 +11,7 @@ import { generateImage, resumeImage } from './images.ts';
 import { backoff } from './results.ts';
 import { resumeSpeech, synthesize } from './speech.ts';
 import { pickVendor } from './vendors.ts';
-import { downloadVideo, pollVideo, postponeQuery, submitVideo } from './video.ts';
+import { downloadVideo, pollVideo, postponeQuery, submitVideo, waitForMachine } from './video.ts';
 
 /**
  * 同时准备和提交几个任务。MiniMax 允许更多，一个人用不需要。拆剧本要一两分钟才有回答，所以另外给
@@ -25,6 +25,8 @@ const LANES: readonly { kinds: JobKind[]; max: number }[] = [
 const LOCK_RETRY_MS = 1000;
 /** 供应商现在不能用时，隔多久再看一次。 */
 const REFUSED_RETRY_MS = 60_000;
+/** 自己部署的，隔几个 retryMs 再看，平常是 20 秒。 */
+const MACHINE_REFUSED_RETRIES = 10;
 /** 隔多久找一次没有人在处理的“提交中”。 */
 const RECOVER_INTERVAL_MS = 5000;
 /** 比这更早的临时目录，都是进程被强行结束时留下的。 */
@@ -216,7 +218,7 @@ async function handle(context: Context, job: JobRow): Promise<void> {
       : generateImage(context, job, vendor);
   }
   const vendor = await context.openVideo(job);
-  if ('problem' in vendor) return refuse(context, job, vendor.problem);
+  if ('problem' in vendor) return refuse(context, job, vendor.problem, vendor.giveUpAfterMs);
   if (isToSubmit(job) && (await isHeldBack(context, job))) return;
   if (isToSubmit(job)) return submitVideo(context, job, vendor);
   return job.status === 'submitted'
@@ -256,7 +258,12 @@ async function isHeldBack({ db }: Context, job: JobRow): Promise<boolean> {
  * 任务自己的供应商现在不能用，例如密钥已经删掉。还没有提交的直接结束，已经提交的过一会儿再看，
  * 重新填好密钥就能接着来。
  */
-async function refuse(context: Context, job: JobRow, problem: string) {
+async function refuse(
+  context: Context,
+  job: JobRow,
+  problem: string,
+  giveUpAfterMs?: VideoVendor['giveUpAfterMs'],
+) {
   if (job.status === 'queued') {
     await transitions.fail(context.db, job, `${problem}，没有提交`);
     return;
@@ -266,7 +273,19 @@ async function refuse(context: Context, job: JobRow, problem: string) {
     await transitions.markUnknown(context.db, job.id, problem);
     return;
   }
-  await postponeQuery(context, job, `${problem}，暂时不能继续`, REFUSED_RETRY_MS);
+  const what = `${problem}，暂时不能继续`;
+  if (giveUpAfterMs) {
+    // 有时限，所以看得勤一些，免得过了很久才停下。
+    const delayMs = context.retryMs * MACHINE_REFUSED_RETRIES;
+    await waitForMachine(
+      context,
+      job,
+      { giveUpAfterMs },
+      { stall: 'error', problem: what, delayMs },
+    );
+    return;
+  }
+  await postponeQuery(context, job, what, REFUSED_RETRY_MS);
 }
 
 /** 锁跟着这一条数据库连接。连接断了锁就没了，lost 会中断，要重新拿。 */

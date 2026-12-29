@@ -302,7 +302,12 @@ export const seconds = (ms: number) => String(Math.round(ms / 100) / 10);
 
 /** 发给视频模型的一份参考素材，按发送的顺序。整段配音在提交时才合成，所以没有编号。 */
 export type RequestMaterial =
-  { kind: 'image'; mediaId: string; label: string } | { kind: 'audio'; label: string };
+  | { kind: 'image'; mediaId: string; label: string }
+  /**
+   * clips：只参考一个人的音色时，用他的哪几句配音接成一段。没有写的是按时间排好的整段配音。locked：整段配音
+   * 原样留在视频里，不当作参考。
+   */
+  | { kind: 'audio'; label: string; clips?: string[]; locked?: true };
 
 /** 由程序拼好的一次视频请求。 */
 export interface VideoRequest {
@@ -347,6 +352,20 @@ export interface VideoOffer extends VideoModeOption {
   fingerprint: string;
 }
 
+/** 单个生成和补齐用同一句话。 */
+export function unrecordedWarning(lines: readonly UnrecordedLine[]): string {
+  const shown = lines.slice(0, 3).map(({ shotNumber, text }) => `镜头 ${shotNumber} 的“${text}”`);
+  const more = lines.length > shown.length ? ` 等 ${lines.length} 句` : '';
+  return `${shown.join('、')}${more}还没有录音，只有模拟的提示音。这样提交，这一段的台词全部由模型自己念，已经录好的也用不上；补齐录音才会照着录音对口型`;
+}
+
+/** 只有模拟的提示音、还没有录音的一句台词。 */
+export interface UnrecordedLine {
+  shotId: string;
+  shotNumber: number;
+  text: string;
+}
+
 export interface SegmentPreview {
   /** 这一段的镜头和各自的时长，和报价是同一时刻读的。 */
   shots: { id: string; number: number; durationMs: number }[];
@@ -371,11 +390,22 @@ export interface SegmentPreview {
   quote: (Pick<VideoOffer, 'mode' | 'cents' | 'fingerprint'> & { simulated: boolean }) | null;
   /**
    * 这一段的真实任务，免得再付一次。count 是还没有结果的，包括人不再等、但供应商可能还在做的；
-   * paid 是已经付费、还没有下载下来的。
+   * paid 是已经付费、还没有下载下来的。free 是两样里各有几个在
+   * 自己部署的机器上，它们不会扣费。
    */
-  pending: { count: number; modes: VideoMode[]; paid: number };
+  pending: {
+    count: number;
+    modes: VideoMode[];
+    paid: number;
+    free: { count: number; paid: number };
+  };
   /** 会真的花钱，但配音只是模拟的提示音，对白和口型都不能用。 */
   simulatedSpeech: boolean;
+  /**
+   * 有的台词是真的录音，有的只有模拟的提示音，而模型会自己念：整段都由它念，录音也用不上。写的是还没有录音的几句，
+   * 补齐了才会用录音。没有这种情况时为空。
+   */
+  unrecorded: UnrecordedLine[];
   /** 用着的录音里，有几乎听不到声音的，可能没有录上。 */
   quietSpeech: boolean;
   /** 没有问题时，每种生成方式的报价，默认的在前。quote 是其中默认的那个。 */

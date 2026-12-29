@@ -1,8 +1,10 @@
-import type {
-  RecordsPlace,
-  RegroupedPart,
-  RegroupInput,
-  RegroupPreview,
+import {
+  type Billing,
+  billingOf,
+  type RecordsPlace,
+  type RegroupedPart,
+  type RegroupInput,
+  type RegroupPreview,
 } from '@green-fruit/shared';
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
@@ -167,25 +169,33 @@ function RecordsLink({ place }: { place: RecordsPlace }) {
 
 const sumOf = (parts: readonly RegroupedPart[]) => parts.reduce((sum, { cents }) => sum + cents, 0);
 
-/** 模拟的和真实的分开写，不加在一起。 */
+const BILLINGS: readonly Billing[] = ['paid', 'free', 'simulated'];
+/** 花钱的、不另外计费的和模拟的分开写，不加在一起。 */
 const describeSum = (parts: readonly RegroupedPart[]) =>
-  [false, true]
-    .map((simulated) => ({ simulated, parts: parts.filter((one) => one.simulated === simulated) }))
-    .filter((one) => one.parts.length > 0)
-    .map((one) => formatPrice(sumOf(one.parts), one.simulated));
+  BILLINGS.flatMap((billing) => {
+    const own = parts.filter((one) => billingOf(one) === billing);
+    return own.length > 0
+      ? [formatPrice(sumOf(own), billing === 'simulated', billing === 'free')]
+      : [];
+  });
+
+/** 改了之后每轮省多少。算钱的办法不同的不能比。 */
+function compare({ before, after }: Pick<RegroupPreview, 'before' | 'after'>): string {
+  const billings = new Set([...before, ...after].map(billingOf));
+  if (billings.size > 1) {
+    return billings.has('free')
+      ? '有的不另外计费，有的按价格算，不能比较省不省。'
+      : '有的是模拟、有的真的花钱，不能比较省不省。';
+  }
+  if (billings.has('free')) return '用自己部署的模型，不另外计费。';
+  const saved = sumOf(before) - sumOf(after);
+  if (saved > 0) return `每轮省 ${formatYuan(saved)}。`;
+  return saved < 0 ? `每轮多花 ${formatYuan(-saved)}。` : '价格一样，不省钱。';
+}
 
 function Prices({ preview: { before, after } }: { preview: RegroupPreview }) {
   const all = [...before, ...after];
   const labels = new Set(all.map(({ modelLabel }) => modelLabel));
-  const isMixed = new Set(all.map(({ simulated }) => simulated)).size > 1;
-  const saved = sumOf(before) - sumOf(after);
-  const compared = isMixed
-    ? '有的是模拟、有的真的花钱，不能比较省不省。'
-    : saved > 0
-      ? `每轮省 ${formatYuan(saved)}。`
-      : saved < 0
-        ? `每轮多花 ${formatYuan(-saved)}。`
-        : '价格一样，不省钱。';
   return (
     <>
       <table className="table regroup-prices">
@@ -204,9 +214,9 @@ function Prices({ preview: { before, after } }: { preview: RegroupPreview }) {
             <tr key={label}>
               <td>{label}</td>
               <td>
-                {parts.map(({ shots, seconds, cents, modelLabel }) => (
+                {parts.map(({ shots, seconds, cents, modelLabel, free }) => (
                   <p key={shots[0]?.id}>
-                    {shotsLabel(shots)}：{seconds} 秒，{formatYuan(cents)}
+                    {shotsLabel(shots)}：{seconds} 秒，{free ? '不另外计费' : formatYuan(cents)}
                     {labels.size > 1 && <span className="muted">，{modelLabel}</span>}
                   </p>
                 ))}
@@ -221,7 +231,7 @@ function Prices({ preview: { before, after } }: { preview: RegroupPreview }) {
         </tbody>
       </table>
       <p>
-        <strong>{compared}</strong>
+        <strong>{compare({ before, after })}</strong>
         <span className="muted">
           {labels.size === 1 && `按 ${[...labels][0]} 算，`}这一步本身不花钱，也不会自动生成。
         </span>

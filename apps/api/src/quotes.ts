@@ -1,9 +1,16 @@
 import type { Database } from '@green-fruit/db';
 import { type NewShotJob, readPendingVideos } from '@green-fruit/jobs';
-import { modeOf, SPEECH_MODEL, type VideoInput, videoModelId } from '@green-fruit/models';
+import {
+  modeOf,
+  SPEECH_MODEL,
+  type VideoInput,
+  videoModelId,
+  videoModelOf,
+} from '@green-fruit/models';
 import { checkVideoModel, type ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   type LineSpeech,
+  type RequestMaterial,
   type SegmentPreview,
   type SegmentReference,
   type Shot,
@@ -107,13 +114,29 @@ export function assembleQuote(
         quote: null,
         pending: NOTHING_PENDING.summary,
         simulatedSpeech: false,
+        unrecorded: [],
         quietSpeech: false,
         offers: [],
       },
     };
   }
 
-  const prepared = videoModel.prepare(snapshot);
+  const inUse = [...takes.values()].flatMap(({ current }) =>
+    current && !current.expired ? [current] : [],
+  );
+  const hasSimulated = !simulated && inUse.some((take) => take.simulated);
+  // 模拟的提示音不能留在视频里，也听不出音色。自己会念台词的就不发给它。
+  const withoutSpeech = hasSimulated && videoModel.speaks;
+  const isMixed = withoutSpeech && inUse.some((take) => !take.simulated);
+  const unrecorded = shots.flatMap(({ id, number, lines }) =>
+    lines.flatMap((line) => {
+      const current = takes.get(line.id)?.current;
+      return isMixed && current?.simulated
+        ? [{ shotId: id, shotNumber: number, text: line.text }]
+        : [];
+    }),
+  );
+  const prepared = videoModel.prepare(snapshot, { withoutSpeech });
   const { prompt, durationSeconds, materials } = prepared.request;
   const imageIds = materials.flatMap((one) => (one.kind === 'image' ? [one.mediaId] : []));
   const input = {
@@ -123,7 +146,7 @@ export function assembleQuote(
       durationSeconds,
       aspectRatio: snapshot.aspectRatio,
       imageIds,
-      audio: materials.some((one) => one.kind === 'audio'),
+      ...describeAudio(materials),
     },
   };
   const allProblems = [
@@ -131,10 +154,6 @@ export function assembleQuote(
     ...speechProblems,
     ...('problem' in access ? [access.problem] : []),
   ];
-  const inUse = [...takes.values()].flatMap(({ current }) =>
-    current && !current.expired ? [current] : [],
-  );
-  const simulatedSpeech = !simulated && inUse.some((take) => take.simulated);
   // 称呼和别名只影响提示词，提示词已经算在里面。只改了别名、提示词没有变时，报价仍然有效。
   const { names, ...content } = snapshot;
   const offers = [usual, ...videoModel.modes.filter((mode) => mode !== usual)].map((spec) => {
@@ -164,14 +183,30 @@ export function assembleQuote(
       problems: allProblems,
       links,
       ...model,
-      notes: [...notes, ...prepared.notes],
+      notes: [...notes, ...(withoutSpeech && !isMixed ? [SPOKEN_BY_MODEL] : []), ...prepared.notes],
       estimated: snapshot.shots.some((one) => one.lines.some((line) => line.speech === null)),
       quote: isReady ? { mode, cents, fingerprint, simulated } : null,
       pending: pending.summary,
-      simulatedSpeech,
+      simulatedSpeech: hasSimulated && !withoutSpeech,
+      unrecorded,
       quietSpeech: inUse.some((take) => take.quiet),
       offers: isReady ? offers : [],
     },
+  };
+}
+
+/** 自己会念台词的模型，配音只有提示音时怎么办。 */
+export const SPOKEN_BY_MODEL =
+  '配音只是模拟的提示音，这次不发给模型。台词由它自己念，不是角色的音色；整集预演里仍然是提示音';
+
+/** 声音怎么发。voices 和 locked 只有用得到时才写，别的模型的报价不会因此变。 */
+function describeAudio(materials: readonly RequestMaterial[]) {
+  const audios = materials.flatMap((one) => (one.kind === 'audio' ? [one] : []));
+  const voices = audios.flatMap(({ clips }) => (clips ? [clips] : []));
+  return {
+    audio: audios.length > 0,
+    ...(voices.length > 0 ? { voices } : {}),
+    ...(audios.some(({ locked }) => locked) ? { locked: true as const } : {}),
   };
 }
 
@@ -202,20 +237,32 @@ export interface Pending {
   seen: string[];
   summary: SegmentPreview['pending'];
 }
-const NOTHING_PENDING: Pending = { seen: [], summary: { count: 0, modes: [], paid: 0 } };
+const NOTHING_PENDING: Pending = {
+  seen: [],
+  summary: { count: 0, modes: [], paid: 0, free: { count: 0, paid: 0 } },
+};
 
 /** 同一段里已经花了钱、或者以后可能花钱的真实任务。批量可能要等几天，容易忘记已经交过一次。 */
 async function readPending(db: Kysely<Database>, segmentId: string): Promise<Pending> {
-  const { waiting, paid, seen } = await readPendingVideos(db, segmentId);
-  return {
-    seen,
-    summary: {
-      count: waiting.length,
-      modes: VIDEO_MODES.filter((mode) => waiting.some((row) => row.video_mode === mode)),
-      paid: paid.length,
-    },
-  };
+  return summarizePending(await readPendingVideos(db, segmentId));
 }
+
+const isFree = (row: Pick<NewShotJob['model'], 'model' | 'simulated'>) =>
+  videoModelOf(row)?.free === true;
+
+export const summarizePending = ({
+  waiting,
+  paid,
+  seen,
+}: Awaited<ReturnType<typeof readPendingVideos>>): Pending => ({
+  seen,
+  summary: {
+    count: waiting.length,
+    modes: VIDEO_MODES.filter((mode) => waiting.some((row) => row.video_mode === mode)),
+    paid: paid.length,
+    free: { count: waiting.filter(isFree).length, paid: paid.filter(isFree).length },
+  },
+});
 
 export interface SpeechQuote extends LineSpeech {
   /** 能生成时才有。 */

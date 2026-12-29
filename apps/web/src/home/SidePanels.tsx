@@ -186,7 +186,7 @@ export function ActiveJobs({
                 </Link>
                 <span className="muted">{describeActive(job)}</span>
               </div>
-              {!isWaitingBatch(job) && (
+              {!isWaitingBatch(job) && !job.stall && (
                 <ProgressBar label={`${describeJob(job)}：${describeActive(job)}`} value={null} />
               )}
               <span className="muted">

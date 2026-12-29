@@ -35,7 +35,14 @@ export interface VideoCapabilities {
 
 /** 一份素材在请求里的作用。seconds 只有视频和音频才有。 */
 export interface Material {
-  role: 'first_frame' | 'last_frame' | 'reference_image' | 'reference_video' | 'reference_audio';
+  role:
+    | 'first_frame'
+    | 'last_frame'
+    | 'reference_image'
+    | 'reference_video'
+    | 'reference_audio'
+    /** 原样留在成片里的声音，模型只画画面。 */
+    | 'source_audio';
   seconds?: number;
 }
 
@@ -113,9 +120,17 @@ export interface VideoModel {
   submitsPerMinute: number | null;
   /** 供应商的控制台：充值、看用量和生成记录。模拟的没有。 */
   consoleUrl: string | null;
-  prepare(segment: SegmentSnapshot): PreparedVideo;
+  /** 会真的生成，但不收钱，例如自部署的。价格都是 0，不用付费的确认，但同样要防止重复提交。 */
+  free: boolean;
+  /** 没有配音也能照提示词自己念台词。这样的模型，配音只是模拟的提示音时就不发。 */
+  speaks: boolean;
+  prepare(segment: SegmentSnapshot, options?: PrepareOptions): PreparedVideo;
   /** 能用哪些生成方式，第一个是默认的。 */
   modes: readonly [VideoModeSpec, ...VideoModeSpec[]];
+}
+export interface PrepareOptions {
+  /** 不把配音发给模型，例如只是模拟的提示音。只有自己会念台词的模型才能这样，见 VideoModel.speaks。 */
+  withoutSpeech?: boolean;
 }
 /** 一种生成方式的价格和等待情况。 */
 export interface VideoModeSpec {
@@ -124,7 +139,7 @@ export interface VideoModeSpec {
   priceNote: string;
   /** 要等多久，给人看。 */
   waitNote: string;
-  /** 不确定供应商有没有收到时，人到哪里去找什么编号。 */
+  /** 不确定供应商有没有收到时，人到哪里去找什么编号。没有地方能找时为空。 */
   whereToFindId: string;
   /** 以分为单位，不足一分按一分算。 */
   cents(usage: VideoUsage): number;
@@ -153,6 +168,8 @@ export interface VideoSubmission {
   /** 按提示词里的编号排列。 */
   files: MaterialFile[];
   scenario: string;
+  /** 随机种子。只有自己选种子的模型才有，见 withSeed。 */
+  seed?: number;
   /** upload 返回的引用，和 files 一一对应。供应商不用先上传时没有。 */
   uploads?: string[];
 }
@@ -222,19 +239,37 @@ export interface VideoVendor extends VendorIdentity {
   upload?(files: readonly MaterialFile[], signal: AbortSignal): Promise<string[]>;
   /** 上传过的素材不能再用了，忘掉它们。 */
   forgetUploads?(mediaIds: readonly string[]): Promise<void>;
+  /**
+   * 查不到就是没有了，不用人去核对有没有扣费：不收钱，而且重新启动就会清空记录。写的是给人看的原因。连续几次都
+   * 查不到才算，免得把一时的差错当成没有了。没有这一项的，查不到时标为状态不明，由人决定。
+   */
+  lostReason?: string;
+  /**
+   * 一直没有进展时，等多久就不再等。submit：还没有交出去的。query：交出去之后一直查不到的，不管是连不上还是一直
+   * 出错。不填就一直等，由人决定。只有不收钱、随时可能关掉的才填，例如自部署的：再等也没有结果，结束了也不会再扣费。
+   */
+  giveUpAfterMs?: { submit: number; query: number };
+  /** 开始生成之后，这么久还没有结果就不正常了，让人决定还等不等。不填就按最晚时间算。 */
+  overdueAfterMs?: number;
   /** expiresAt：最晚到什么时候，过期不收费。没有期限时不填。 */
   submit(submission: VideoSubmission): Promise<{ providerJobId: string; expiresAt?: Date }>;
   query(providerJobId: string, signal: AbortSignal, context: QueryContext): Promise<VideoStatus>;
-  /** 只能取消还在排队的。不能取消时抛出 RejectedError。 */
+  /** 已经开始生成的也能取消。不填就只能取消还在排队的。 */
+  cancelsRunning?: boolean;
+  /** 不能取消时抛出 RejectedError。 */
   cancel(providerJobId: string, signal: AbortSignal): Promise<void>;
   /** 链接过期时抛出 LinkExpiredError，重新查询能拿到新的。 */
   download(resultUrl: string, signal: AbortSignal): Promise<Download>;
 }
 
+/** 查询时连不上，也就取消不了。message 可以直接显示。 */
+export class UnreachableError extends Error {}
 /** 供应商明确拒绝，确定没有执行。message 可以直接显示。 */
 export class RejectedError extends Error {}
 /** 这一次确定没有执行，过一会儿自动再试。message 可以直接显示。 */
 export class RetryLaterError extends Error {}
+/** 自己部署的机器没有开，或者还在启动，确定没有交出去。 */
+export class MachineOffError extends RetryLaterError {}
 /** 账户余额不足，确定没有执行。充值之前再交多少次都一样，所以同一个供应商其余的也先停下来。 */
 export class NeedsTopUpError extends RetryLaterError {}
 /** 太频繁。是我们问得太多，不能说明任务有问题。 */

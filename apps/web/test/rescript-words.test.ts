@@ -43,3 +43,16 @@ test('以前的记录里没有分开数停着的，照样能看', () => {
     '1 个停着的，接着做完之后也可能过期',
   ]);
 });
+
+test('用自己部署的模型重做：写明不另外计费，不写成 0 元，也不和花钱的混在一起', () => {
+  const again = (redo: ChangeEffect['redo']) => effect({ candidates: 1, redo })[0];
+  expect(again({ simulated: 0, real: 0, free: true })).toBe(
+    '1 个视频候选会变成可能过期，各重做一次不另外计费',
+  );
+  expect(again({ simulated: 0, real: 200, free: true })).toContain(
+    '约 2.00 元，用自己部署的模型的不另外计费',
+  );
+  expect(again({ simulated: 0, real: 200 })).toBe(
+    '1 个视频候选会变成可能过期，各重做一次约 2.00 元',
+  );
+});
