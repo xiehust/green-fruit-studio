@@ -1,0 +1,310 @@
+#!/bin/sh
+# 安装 studio：sh install.sh
+#
+# 全部装在一个目录里，默认是 ~/.green-fruit，要换就先设好 GREEN_FRUIT_HOME。不用 sudo，不改终端的设置，
+# 不动系统里的 Node、数据库和 FFmpeg。先说清楚要下载什么、占多少，同意之后才动手。中途断了，再执行一次会
+# 接着装。
+#
+# 这个文件由 npm run package 生成，里面的校验值和压缩包是一对。
+
+set -eu
+umask 077
+# 别的程序设的，可能让我们的 Node 先去执行别的东西。
+unset NODE_OPTIONS NODE_PATH CDPATH
+
+version='@VERSION@'
+node_version='@NODE_VERSION@'
+postgres_version='@POSTGRES_VERSION@'
+
+say() { printf '%s\n' "$*"; }
+stop() {
+  printf '\n%s\n' "$*" >&2
+  exit 1
+}
+
+usage() {
+  cat <<'HELP'
+用法：sh install.sh [选项]
+
+  --package 文件    程序的压缩包，不写就用和 install.sh 放在一起的那一个
+  --files 目录      已经下载好的 Node、PostgreSQL、FFmpeg 放在哪里，有的就不下载
+  --urls            只列出这台机器要下载哪些文件，不安装。可以在别的电脑上下载
+  --username 名字   登录网页用的用户名，不写就问
+  --yes             不再问，直接装。这时密码从标准输入读一行
+
+装在 ~/.green-fruit。要装在别处：export GREEN_FRUIT_HOME=/完整/路径
+HELP
+}
+
+package=''
+files=''
+yes=''
+username=''
+only_urls=''
+while [ $# -gt 0 ]; do
+  case $1 in
+    --package | --files | --username)
+      [ $# -ge 2 ] || stop "$1 后面要写内容"
+      case $1 in
+        --package) package=$2 ;;
+        --files) files=$2 ;;
+        --username) username=$2 ;;
+      esac
+      shift 2
+      ;;
+    --yes | -y) yes=1 && shift ;;
+    --urls) only_urls=1 && shift ;;
+    --help | -h) usage && exit 0 ;;
+    *) usage >&2 && stop "不认识 $1" ;;
+  esac
+done
+
+# ── 这台机器能不能装 ─────────────────────────────────────────────
+
+if [ "$(id -u)" = 0 ]; then
+  stop '请不要用 root 或 sudo 执行。数据库程序不允许用 root 运行，而且 studio 只要放在自己的家目录里，不需要管理员权限。请换成平时用的账号，再执行一次。'
+fi
+
+machine=$(uname -m)
+case $(uname -s) in
+  Linux)
+    system=linux
+    glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null | sed 's/^glibc //') || glibc=''
+    major=${glibc%%.*}
+    minor=${glibc#*.}
+    minor=${minor%%.*}
+    case $major$minor in
+      '' | *[!0-9]*) stop '这个 Linux 不是用 glibc 的，例如 Alpine，studio 用的程序在上面不能运行。' ;;
+    esac
+    if [ "$major" -lt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -lt 28 ]; }; then
+      stop "这个 Linux 太旧：glibc 是 $glibc，至少要 2.28（例如 Ubuntu 20.04、Debian 10、Amazon Linux 2023）。"
+    fi
+    ;;
+  Darwin)
+    system=darwin
+    # 在 Apple 芯片上用转译的终端时，看起来会像 Intel 的。
+    [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ] && machine=arm64
+    macos=$(sw_vers -productVersion)
+    major=${macos%%.*}
+    minor=${macos#*.}
+    minor=${minor%%.*}
+    if [ "$major" -lt 13 ] || { [ "$major" -eq 13 ] && [ "$minor" -lt 5 ]; }; then
+      stop "macOS 太旧：现在是 $macos，至少要 13.5。"
+    fi
+    ;;
+  *) stop "studio 只支持 Mac 和 Linux，这台机器是 $(uname -s)。" ;;
+esac
+case $machine in
+  arm64 | aarch64) platform=$system-arm64 ;;
+  x86_64 | amd64) platform=$system-x64 ;;
+  *) stop "studio 不支持这种处理器：$machine。" ;;
+esac
+
+package_file=''
+case $platform in
+    @PLATFORMS@) ;;
+esac
+[ -n "$package_file" ] || stop "这一份是给别的系统用的，没有 $platform 的。请找给你的人要一份。"
+
+if [ -n "$only_urls" ]; then
+  for url in "$node_url" "$postgres_url" $ffmpeg_urls; do say "$url"; done
+  exit 0
+fi
+
+for command in tar sed df; do
+  command -v "$command" >/dev/null 2>&1 || stop "这台机器上没有 $command，请先装好它。"
+done
+if [ $system = linux ] && ! command -v xz >/dev/null 2>&1; then
+  stop '这台机器上没有 xz，解不开压缩包。请先装好它，例如 sudo apt install xz-utils 或 sudo dnf install xz。'
+fi
+if command -v sha256sum >/dev/null 2>&1; then
+  sha256_of() { sha256sum <"$1" | cut -d' ' -f1; }
+elif command -v shasum >/dev/null 2>&1; then
+  sha256_of() { shasum -a 256 <"$1" | cut -d' ' -f1; }
+else
+  stop '这台机器上没有 sha256sum，也没有 shasum，核对不了下载的内容。'
+fi
+
+# ── 装在哪里 ─────────────────────────────────────────────────────
+
+home=${GREEN_FRUIT_HOME:-${HOME:?}/.green-fruit}
+case $home in
+  /*) ;;
+  *) stop 'GREEN_FRUIT_HOME 要写完整的路径，以 / 开头。' ;;
+esac
+# 数据库要在里面放一个文件，系统规定了它的路径最多多长。
+limit=107
+[ $system = darwin ] && limit=103
+length=$(printf %s "$home/run/.s.PGSQL.5432" | wc -c | tr -d ' ')
+if [ "$length" -gt $limit ]; then
+  stop "安装目录的路径太长：$home
+数据库要在里面放一个文件，系统规定它的完整路径最多 $limit 个字节（一个汉字算 3 个），现在是 $length 个。请换一个短一些的，例如先执行 export GREEN_FRUIT_HOME=\"\$HOME/gf\"，再装一次。"
+fi
+if [ -e "$home/programs/current" ]; then
+  say "$home 里已经装好了。"
+  say "启动：\"$home/bin/gfs\" start"
+  exit 0
+fi
+if [ -d "$home" ] && [ ! -e "$home/.green-fruit-home" ] && [ -n "$(ls -A "$home")" ]; then
+  stop "$home 里已经有别的东西，不像是 studio 的。请换一个目录，例如先执行 export GREEN_FRUIT_HOME=\"\$HOME/green-fruit\"，再装一次。"
+fi
+
+if [ -z "$package" ]; then
+  package=$(dirname -- "$0")/$package_file
+  [ -f "$package" ] || package=./$package_file
+fi
+[ -f "$package" ] || stop "找不到程序的压缩包 $package_file。请把它和 install.sh 放在同一个目录，或者用 --package 写明在哪里。"
+[ -z "$files" ] || [ -d "$files" ] || stop "没有 $files 这个目录。"
+
+# ── 要做什么 ─────────────────────────────────────────────────────
+
+node_home=$home/tools/node-$node_version
+program=$home/programs/$version
+download=0
+space=0
+megabytes() { say "$((($1 + 1048575) / 1048576)) MB"; }
+# 名字、来源、文件的地址、一共多大、解开后占多少 KB、装好之后的位置。
+plan() {
+  if [ -e "$6" ]; then
+    printf '  %-20s 已经有了\n' "$1"
+    return
+  fi
+  space=$((space + $5))
+  for url in $3; do
+    [ -n "$files" ] && [ -f "$files/${url##*/}" ] || {
+      download=$((download + $4))
+      printf '  %-20s 下载 %-8s 来自 %s\n' "$1" "$(megabytes "$4")" "$2"
+      return
+    }
+  done
+  printf '  %-20s 用 %s 里下载好的\n' "$1" "$files"
+}
+
+say "要把 studio 装到 $home"
+say '不用管理员权限，不改终端的设置，不动系统里的 Node、数据库和 FFmpeg。'
+say ''
+printf '  %-20s 用 %s\n' studio "$package"
+[ -e "$program" ] || space=$((space + package_kb))
+plan "Node $node_version" nodejs.org "$node_url" "$node_bytes" "$node_kb" "$node_home"
+plan "PostgreSQL $postgres_version" 'Maven 中央仓库' "$postgres_url" "$postgres_bytes" "$postgres_kb" \
+  "$home/tools/postgres-$postgres_version"
+if command -v ffprobe >/dev/null 2>&1 &&
+  ffmpeg -nostdin -hide_banner -encoders 2>/dev/null | grep libx264 >/dev/null; then
+  has_ffmpeg=1
+  printf '  %-20s 用机器上已有的 %s\n' FFmpeg "$(command -v ffmpeg)"
+else
+  has_ffmpeg=''
+  plan FFmpeg 'GitHub 等，见 --urls' "$ffmpeg_urls" "$ffmpeg_bytes" "$ffmpeg_kb" "$home/tools/ffmpeg"
+fi
+# 空的数据库，加上它写日志要用的。
+space=$((space + 102400))
+say ''
+say "一共下载 $(megabytes $download)，装好之后占 $(megabytes $((space * 1024)))。你的作品以后也放在这个目录里。"
+
+parent=$home
+while [ ! -d "$parent" ]; do parent=$(dirname -- "$parent"); done
+free=$(df -Pk "$parent" | sed -n '2s/.* \([0-9][0-9]*\)  *[0-9]*%.*/\1/p')
+if [ -n "$free" ] && [ "$free" -lt $((space + download / 1024 + 204800)) ]; then
+  stop "磁盘空间不够：$parent 所在的磁盘只剩 $(megabytes $((free * 1024)))。请先腾出一些，或者换一个目录。"
+fi
+
+# 用 curl … | sh 执行时，标准输入是这个脚本自己，要从终端读。
+ask() {
+  printf '%s' "$1"
+  if [ -t 0 ]; then
+    read -r answer || answer=''
+  elif (: </dev/tty) 2>/dev/null; then
+    read -r answer </dev/tty || answer=''
+  else
+    say ''
+    stop '这里没有可以输入的终端。确定要装的话，加上 --yes 再执行一次。'
+  fi
+}
+if [ -z "$yes" ]; then
+  ask '开始装吗？[y/N] '
+  case $answer in
+    [yY]*) ;;
+    *) stop '没有装，什么都没有改。' ;;
+  esac
+fi
+
+# ── 动手 ─────────────────────────────────────────────────────────
+
+mkdir -p "$home"
+chmod 700 "$home"
+[ -e "$home/.green-fruit-home" ] ||
+  say '这个目录是 studio 建的。data 里是你的作品和密钥，不要删。' >"$home/.green-fruit-home"
+mkdir -p "$home/downloads" "$home/tools" "$home/programs"
+
+say ''
+say '核对程序的压缩包'
+[ "$(sha256_of "$package")" = "$package_sha256" ] ||
+  stop "$package 的校验值不对，没有用它。可能没有下载完，或者和这个 install.sh 不是一对。请重新下载这两个文件。"
+
+# 下载到 .part，接着上次的下。核对之后才改成正式的名字。
+fetch() {
+  failed=''
+  target=$home/downloads/${1##*/}
+  if [ -n "$files" ] && [ -f "$files/${1##*/}" ]; then
+    cp "$files/${1##*/}" "$target.part"
+  else
+    say "下载 ${1##*/}（$(megabytes "$3")）"
+    if command -v curl >/dev/null 2>&1; then
+      curl -fL --proto '=https' --retry 3 --connect-timeout 30 --speed-time 60 --speed-limit 1 \
+        --progress-bar -C - -o "$target.part" "$1" || failed=1
+    elif command -v wget >/dev/null 2>&1; then
+      wget --https-only -c -T 60 -O "$target.part" "$1" || failed=1
+    else
+      stop '这台机器上没有 curl，也没有 wget，下载不了。'
+    fi
+    # 上次已经下完、只差核对时，有的网站会回答没有更多内容，所以以校验值为准。
+    if [ -n "$failed" ] && [ "$(sha256_of "$target.part" 2>/dev/null)" != "$2" ]; then
+      stop "下载 ${1##*/} 时断了。已经下载的留着，再执行一次会接着下。
+一直连不上时，可以在别的电脑上下载好，放进一个目录，用 --files 指给它：$1"
+    fi
+  fi
+  if [ "$(sha256_of "$target.part")" != "$2" ]; then
+    rm -f "$target.part"
+    stop "${1##*/} 的内容不对，已经删掉，没有用它。请换个网络再试一次。"
+  fi
+  mv "$target.part" "$target"
+}
+
+# 先解到旁边，全部做好才改成正式的名字，中途断了不会把一半当成好的。
+if [ ! -e "$node_home" ]; then
+  fetch "$node_url" "$node_sha256" "$node_bytes"
+  rm -rf "$node_home.unfinished"
+  mkdir -p "$node_home.unfinished"
+  top=${node_url##*/}
+  top=${top%.tar.xz}
+  tar -xf "$target" -C "$node_home.unfinished" --strip-components 1 "$top/bin/node" "$top/LICENSE" ||
+    stop '解不开 Node 的压缩包，可能是磁盘满了。'
+  mv "$node_home.unfinished" "$node_home"
+  rm -f "$target"
+fi
+if [ ! -e "$program" ]; then
+  say "解开 studio $version"
+  rm -rf "$program.unfinished"
+  mkdir -p "$program.unfinished"
+  tar -xf "$package" -C "$program.unfinished" --strip-components 1 ||
+    stop '解不开程序的压缩包，可能是磁盘满了。'
+  mv "$program.unfinished" "$program"
+fi
+
+set -- setup
+[ -z "$username" ] || set -- "$@" --username "$username"
+if [ -n "$files" ]; then
+  # 后面要换目录执行，所以写成完整的路径。
+  set -- "$@" --files "$(cd -- "$files" && pwd)"
+fi
+# 上面已经说过要下载 FFmpeg 的，不再问一次。原来以为不用下载的，还是要问。
+if [ -n "$yes" ] || [ -z "$has_ffmpeg" ]; then set -- "$@" --yes; fi
+GREEN_FRUIT_HOME=$home
+# 公司的网络常常要经过代理。
+NODE_USE_ENV_PROXY=1
+export GREEN_FRUIT_HOME NODE_USE_ENV_PROXY
+main=$program/apps/cli/src/main.ts
+if [ -z "$yes" ] && [ ! -t 0 ]; then
+  exec "$node_home/bin/node" "$main" "$@" </dev/tty
+fi
+exec "$node_home/bin/node" "$main" "$@"
