@@ -100,14 +100,17 @@ try {
     const server = await fake([{ tool: `${p}studio_status`, input: {} }, { tool: `${p}studio_look`, input: {} }, { tool: `${p}studio_start`, input: {} }, { tool: 'Bash', input: { command: probes.map(([name, script]) => `(${script}) >/dev/null 2>&1 && echo '${name} ✓' || echo '${name} ✗'`).join('; ') } }]);
     writeFileSync(join(root, 'claude', 'settings.json'), JSON.stringify({ sandbox: { enabled: true, autoAllowBashIfSandboxed: true, failIfUnavailable: false } }));
     writeFileSync(join(root, 'mcp-start.sh'), `exec /bin/sh '${join(root, 'beat.sh')}' '${join(work, 'claude')}'\n`);
-    await run('claude', ['-p', '启动 studio', '--model', 'claude-sonnet-5-6', '--plugin-dir', join(here, 'skeleton/plugins/green-fruit'), '--allowedTools', `${p}*`, 'Bash(*)'], { ...env, ANTHROPIC_BASE_URL: server.url });
+    const done = await run('claude', ['-p', '启动 studio', '--model', 'claude-sonnet-5-6', '--plugin-dir', join(here, 'skeleton/plugins/green-fruit'), '--allowedTools', `${p}*`, 'Bash(*)'], { ...env, ANTHROPIC_BASE_URL: server.url });
     const text = server.last();
+    if (!text) console.log(`  claude 没有跑起来（公司内部的版本要换成公开版再试）：\n${done.out.trim().slice(-600)}`);
+    else {
     report(text);
     const results = JSON.parse(text).body.messages.flatMap((one) => (Array.isArray(one.content) ? one.content : [])).filter((one) => one.type === 'tool_result');
     console.log(`  开了沙盒的命令行：${String(results.at(-1)?.content).split('\n').filter((line) => /[✓✗]$/.test(line)).join('，')}`);
     console.log('  经 MCP 启动、会话已经结束：');
     await sleep(1000);
     await alive('claude');
+    }
     server.stop();
   } else console.log('\n没有 claude，跳过');
 } finally {
