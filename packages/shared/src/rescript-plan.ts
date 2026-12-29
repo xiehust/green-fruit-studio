@@ -2,6 +2,7 @@ import { sceneTimeOf, suggestDurationMs } from './breakdown.ts';
 import { saysOffscreen, splitLongSpan } from './breakdown-edit.ts';
 import type {
   ActionChange,
+  ActionEdit,
   AddedChange,
   LineWords,
   MovedChange,
@@ -17,6 +18,15 @@ import type {
   ShotPlace,
   Unaffected,
 } from './rescript.ts';
+import { editAction } from './rescript-action.ts';
+import { isHeading, mapScenes, type PlacedShot, type SceneMap } from './rescript-scenes.ts';
+import {
+  isAllQuoted,
+  type LooseSpeech,
+  looseSpeech,
+  type PlacedLine,
+  placeLines,
+} from './rescript-speech.ts';
 import { readHeadingParts, readStandardHeading } from './scene-heading.ts';
 import {
   asidesIn,
@@ -31,16 +41,14 @@ import {
   type Span,
   type SpokenSpan,
   trimSpan,
-  unspokenSpans,
-  wholeSpeech,
   without,
 } from './script.ts';
 import {
   align,
   diffParagraphs,
   diffText,
-  mapSpans,
   type ParagraphPair,
+  spanMapper,
   withoutSpaces,
 } from './script-diff.ts';
 import {
@@ -68,21 +76,22 @@ export interface Part {
   /** 由哪几处决定。 */
   keys: string[];
 }
-/** 动作里要换掉的一处，位置按现在的动作算。 */
-export interface ActionEdit extends Span {
-  text: string;
-}
-export interface PlannedAction {
-  shotId: string;
-  edits: ActionEdit[] | null;
-}
 export interface Planned extends RescriptPlan {
   parts: Part[];
-  actions: Map<string, PlannedAction>;
   /** 每一处新加的台词在新剧本的哪里。 */
   addedLines: Map<string, Span & { paragraph: number }>;
   /** 旧剧本里没有做成镜头的段落。 */
   omitted: number[];
+  /** 有出处的镜头在新剧本的第几段，按新的先后。 */
+  placed: PlacedShot[];
+  /** 标题删掉了的场。里面的镜头都走了之后，这一场也去掉。 */
+  homeless: ReadonlySet<string>;
+}
+
+type ChangeOf<K extends RescriptChange['kind']> = Extract<RescriptChange, { kind: K }>;
+interface Paragraph {
+  text: string;
+  shape: ParagraphShape;
 }
 
 const ALL: RescriptChoice[] = ['follow', 'keep', 'own'];
@@ -95,6 +104,7 @@ export function planRescript(input: RescriptInput): RescriptPlan {
   return { rows, changes, unaffected };
 }
 
+/** 比 planRescript 多了照着改要用的。接着要 applyRescript 时传给它，不用再比一遍。 */
 export function compareScripts(input: RescriptInput): Planned {
   return new Comparison(input).run();
 }
@@ -109,13 +119,28 @@ class Comparison {
   readonly sceneOf = new Map<string, RescriptScene>();
   /** 旧的第几段对上哪一段。 */
   readonly pairOf: Map<number, ParagraphPair>;
+  readonly pairByNext: Map<number, ParagraphPair>;
   readonly pairs: ParagraphPair[];
   added: number[];
   readonly deleted: number[];
   readonly parts: Part[] = [];
+  readonly partsByOld = new Map<number, Part[]>();
+  readonly partsByNext = new Map<number, Part[]>();
+  readonly partsByShot = new Map<string, Part[]>();
+  readonly shotById: Map<string, RescriptShot>;
+  /** 镜头现在排第几。 */
+  readonly orderOf: Map<string, number>;
+  readonly mappers = new Map<string, ReturnType<typeof spanMapper>>();
+  placed: PlacedShot[] = [];
+  scenes!: SceneMap;
+  /** 新的一场的标题在第几段，后面已有的哪些镜头要挪进去。 */
+  readonly joins = new Map<number, PlacedShot[]>();
+  /** 几段到了不同的场的镜头。 */
+  readonly torn = new Set<string>();
+  /** 一段里的先后变了的镜头。 */
+  readonly reordered = new Map<string, { old: number; next: number }>();
   readonly changes: RescriptChange[] = [];
   readonly unaffected: Unaffected[] = [];
-  readonly actions = new Map<string, PlannedAction>();
   readonly addedLines: Planned['addedLines'] = new Map();
   readonly people: Map<string, string>;
   readonly omitted: ReadonlySet<string>;
@@ -129,6 +154,8 @@ class Comparison {
     for (const scene of input.episode.scenes) {
       for (const shot of scene.shots) this.sceneOf.set(shot.id, scene);
     }
+    this.shotById = new Map(this.shots.map((shot) => [shot.id, shot]));
+    this.orderOf = new Map(this.shots.map((shot, index) => [shot.id, index]));
     const kept = this.shots.flatMap((shot) => shot.source?.former ?? []);
     const { pairs, added, deleted } = diffParagraphs(this.old, this.next, {
       former: new Map(
@@ -138,6 +165,7 @@ class Comparison {
     });
     this.pairs = pairs;
     this.pairOf = new Map(pairs.map((pair) => [pair.old, pair]));
+    this.pairByNext = new Map(pairs.map((pair) => [pair.next, pair]));
     this.added = added;
     this.deleted = deleted;
     this.omitted = new Set(input.omitted.map(withoutSpaces));
@@ -152,18 +180,23 @@ class Comparison {
 
   run(): Planned {
     this.readParts();
+    this.readScenes();
     this.compareTitle();
+    this.compareReplaced();
     this.compareEdited();
     this.compareDeleted();
     this.compareUnfilmed();
     this.compareOrder();
     this.readAdded();
+    this.listRest();
     this.changes.sort((a, b) => this.placeOf(a) - this.placeOf(b));
-    const { parts, changes, unaffected, actions, addedLines } = this;
+    const { parts, changes, unaffected, addedLines, placed } = this;
     const omitted = this.old.flatMap((_, index) =>
       this.partsOf(index + 1).length === 0 ? index + 1 : [],
     );
-    return { rows: this.toRows(), parts, changes, unaffected, actions, addedLines, omitted };
+    const { homeless } = this.scenes;
+    const rows = this.toRows();
+    return { rows, parts, changes, unaffected, addedLines, omitted, placed, homeless };
   }
 
   private isOmitted = (next: number) => this.omitted.has(withoutSpaces(this.textOf(next)));
@@ -174,7 +207,7 @@ class Comparison {
     return this.source.shapes[next - 1] ?? { colons: [], quotes: [], asides: [] };
   }
   private shot(id: string): RescriptShot {
-    const shot = this.shots.find((one) => one.id === id);
+    const shot = this.shotById.get(id);
     if (!shot) throw new Error('没有这个镜头');
     return shot;
   }
@@ -197,7 +230,7 @@ class Comparison {
 
   private toRows(): RescriptPlan['rows'] {
     const rows: RescriptPlan['rows'] = this.next.map((text, index) => {
-      const pair = this.pairs.find((one) => one.next === index + 1);
+      const pair = this.pairByNext.get(index + 1);
       return {
         old: pair?.old ?? null,
         next: index + 1,
@@ -253,17 +286,89 @@ class Comparison {
     const { next, text, lines } = part;
     const words = next === null ? null : this.textOf(next);
     const places = new Map<string, Span>();
-    if (words !== null) {
-      const spans = words === text ? lines : mapSpans(text, words, lines);
+    if (words !== null && lines.length > 0) {
+      const spans = words === text ? lines : this.mapperOf(text, words)(lines);
       for (const [index, line] of lines.entries()) {
         const span = spans[index];
         if (span) places.set(line.lineId, { start: span.start, end: span.end });
       }
     }
-    this.parts.push({ ...part, places, keys: [] });
+    const added: Part = { ...part, places, keys: [] };
+    this.parts.push(added);
+    const put = <K>(map: Map<K, Part[]>, key: K) => {
+      const own = map.get(key);
+      if (own) own.push(added);
+      else map.set(key, [added]);
+    };
+    if (part.old !== null) put(this.partsByOld, part.old);
+    if (next !== null) put(this.partsByNext, next);
+    put(this.partsByShot, part.shotId);
   }
 
-  private partsOf = (old: number) => this.parts.filter((part) => part.old === old);
+  /** 一段拆给了很多镜头时，不用每个镜头都逐字比一遍。 */
+  private mapperOf(text: string, words: string) {
+    const key = `${text}\0${words}`;
+    const mapper = this.mappers.get(key) ?? spanMapper(text, words);
+    this.mappers.set(key, mapper);
+    return mapper;
+  }
+
+  private partsOf = (old: number): readonly Part[] => this.partsByOld.get(old) ?? [];
+  private partsOfShot = (shotId: string): readonly Part[] => this.partsByShot.get(shotId) ?? [];
+
+  // ---- 标题和场 ----
+
+  private readScenes() {
+    const filmed = new Map<number, RescriptScene>();
+    for (const [old, [part]] of this.partsByOld) {
+      const scene = part && this.sceneOf.get(part.shotId);
+      if (scene) filmed.set(old, scene);
+    }
+    const firstOf = new Map<string, number>();
+    for (const shot of this.shots) {
+      const own = this.partsOfShot(shot.id);
+      const numbers = own.flatMap((part) => part.old ?? []);
+      if (numbers.length > 0) firstOf.set(shot.id, Math.min(...numbers));
+      const [first] = own
+        .filter((part) => part.next !== null)
+        .sort((a, b) => (a.next ?? 0) - (b.next ?? 0));
+      const scene = this.sceneOf.get(shot.id);
+      if (first?.next && scene) {
+        this.placed.push({ shotId: shot.id, scene, old: first.old, next: first.next });
+      }
+    }
+    this.placed.sort((a, b) => a.next - b.next);
+    this.scenes = mapScenes({
+      old: this.old,
+      next: this.next,
+      scenes: this.input.episode.scenes,
+      filmed,
+      firstOf,
+      placed: this.placed,
+      isFilmed: (next) => this.partsByNext.has(next),
+      nextOf: (old) => this.pairOf.get(old)?.next ?? null,
+    });
+    // 一个镜头的几段到了不同的场，整个挪过去也不对，程序不替主人挪。
+    const { headingBefore } = this.scenes;
+    for (const [shotId, own] of this.partsByShot) {
+      const headings = new Set(own.flatMap(({ next }) => (next ? headingBefore(next) : [])));
+      const wasOne = this.scenes.wasTogether(own.flatMap((part) => part.old ?? []));
+      if (headings.size > 1 && wasOne) this.torn.add(shotId);
+    }
+    this.scenes.strays = this.scenes.strays.filter(({ shot }) => !this.torn.has(shot.shotId));
+    for (const { shot, heading, home } of this.scenes.strays) {
+      if (home !== 'new') continue;
+      this.joins.set(heading, [...(this.joins.get(heading) ?? []), shot]);
+    }
+  }
+
+  /** 标题整个换掉了，场里的镜头还是那些：问地点和时间，不当成新的一场。 */
+  private compareReplaced() {
+    for (const { scene, old, next } of this.scenes.replaced) {
+      this.compareScene(scene, old, next);
+      this.added = this.added.filter((one) => one !== next);
+    }
+  }
 
   private add<T extends RescriptChange>(change: T, parts: readonly Part[] = []): T {
     this.changes.push(change);
@@ -275,15 +380,15 @@ class Comparison {
 
   private compareTitle() {
     const { old, next, episode } = this.input;
-    if (old.title === next.title || next.title === '') return;
-    if (episode.title === next.title) return;
+    if (old.title === next.title || episode.title === next.title) return;
     this.add({
       kind: 'title',
       key: 'title',
       old: [],
       next: [],
       choices: ALL,
-      preset: null,
+      // 新剧本里没有写集名，多半不是要去掉它。
+      preset: next.title === '' ? 'keep' : null,
       problems: [],
       before: episode.title,
       after: next.title,
@@ -308,14 +413,25 @@ class Comparison {
       }
       if (this.changes.length > before || this.unaffected.length > removed) continue;
       const isDone = restored.length > 0 || this.isAlready(rest, next);
-      const isMarks = wordsOf(this.old[old - 1] ?? '') === wordsOf(this.textOf(next));
+      const [was, now] = [wordsOf(this.old[old - 1] ?? ''), wordsOf(this.textOf(next))];
+      const isShuffled = [...was].sort().join('') === [...now].sort().join('');
+      if (isShuffled && was !== now && this.wasReordered(old)) continue;
       this.unaffected.push({
         old,
         next,
-        reason: isMarks ? 'marks' : isDone ? 'already' : 'unspoken',
+        reason:
+          was === now ? 'marks' : isDone ? 'already' : isShuffled ? 'inside_shot' : 'unspoken',
       });
     }
+    for (const [shotId, { old, next }] of this.reordered) {
+      const shot = this.shot(shotId);
+      const own = this.partsOfShot(shotId).filter((part) => part.next !== null);
+      if (this.askLineOrder(shot, own, [old], [next])) continue;
+      this.unaffected.push({ old, next, reason: 'inside_shot' });
+    }
   }
+  private wasReordered = (old: number) =>
+    [...this.reordered.values()].some((one) => one.old === old);
 
   /** 台词都已经和新的一样，例如主人先在镜头里改过了。 */
   private isAlready(parts: readonly Part[], next: number): boolean {
@@ -331,104 +447,133 @@ class Comparison {
   private compareParagraph(old: number, next: number, parts: Part[]) {
     const [{ text: before } = { text: '' }] = parts;
     const after = this.textOf(next);
-    const oldShape = readSource([before]).shapes[0] ?? this.shapeOf(0);
-    const newShape = this.shapeOf(next);
+    const was = { text: before, shape: readSource([before]).shapes[0] ?? this.shapeOf(0) };
+    const now = { text: after, shape: this.shapeOf(next) };
     const owned = parts
       .flatMap((part) => part.lines.map((line) => ({ part, line })))
       .sort((a, b) => a.line.start - b.line.start);
-    const spans = mapSpans(
-      before,
-      after,
-      owned.map(({ line }) => line),
-    );
-    const places = spans.map((span, index) => {
-      const line = owned[index]?.line;
-      return span && line ? refine(before, line, oldShape, after, span, newShape) : null;
-    });
-
-    const oldLeads = leadsOf(
-      before,
-      oldShape,
-      owned.map(({ line }) => line),
-    );
-    const newLeads = leadsOf(
-      after,
-      newShape,
-      places.map((place) => place?.span ?? null),
-    );
-    const isExact = (label: string | null) => label !== null && this.people.has(label);
-    /** 不认识的人，已经问过是谁，不再当作动作问一遍。 */
-    const asLabel = new Set<string | null>();
+    const lines = owned.map(({ line }) => line);
+    const places = placeLines(was, now, lines);
+    const isQuoted = isAllQuoted(was, now, lines);
     for (const [index, { part, line }] of owned.entries()) {
       const place = places[index];
       if (place) part.places.set(line.lineId, place.span);
       else part.places.delete(line.lineId);
-      const lead = { old: oldLeads[index], new: newLeads[index] };
-      const asks = this.compareLine({
-        old,
-        next,
-        part,
-        line,
-        before,
-        after,
-        place: place ?? null,
-        lead,
-      });
+    }
+    this.noteOrder(old, next, owned, places);
+
+    const isExact = (label: string | null) => label !== null && this.people.has(label);
+    const isNamed = (label: string) => this.people.has(label);
+    const loose = this.findLoose({ was, now, lines, places, isQuoted, isNamed });
+    const oldUnits = toUnits(lines, loose.old);
+    const newUnits = toUnits(
+      places.map((place) => place?.span ?? null),
+      loose.new,
+    );
+    const oldLeads = leadsOf(before, was.shape, oldUnits);
+    const newLeads = leadsOf(after, now.shape, newUnits);
+    const leadAt = (units: readonly Unit[], leads: readonly Lead[], index: number) =>
+      leads[units.findIndex((unit) => unit.line === index)];
+
+    /** 不认识的人，已经问过是谁，不再当作动作问一遍。 */
+    const asLabel = new Set<string | null>();
+    for (const [index, { part, line }] of owned.entries()) {
+      const lead = {
+        old: leadAt(oldUnits, oldLeads, index),
+        new: leadAt(newUnits, newLeads, index),
+      };
+      const place = places[index] ?? null;
+      const asks = this.compareLine({ old, next, part, line, before, after, place, lead });
       if (asks) asLabel.add(lead.new?.own ?? null);
     }
-
-    const spoken = places.flatMap((place): SpokenSpan[] =>
-      place ? [{ ...place.span, isNamed: isExact }] : [],
-    );
-    const asked = this.compareUnclaimed({ old, next, parts, before, oldShape, spoken });
+    const isSure = this.askLoose({ old, next, parts, now, newUnits, newLeads, asLabel });
 
     // 台词之外的字。正好是称呼的不算，它们已经在台词里比过。
-    const holes = (
-      text: string,
-      shape: ParagraphShape,
-      lines: readonly (Span | null)[],
-      leads: readonly Lead[],
-      more: readonly Span[],
-    ) =>
-      [
-        ...lines.flatMap((span, index) => {
-          if (!span) return [];
-          const lead = leads[index];
-          const isLabel = isExact(lead?.own ?? null) || asLabel.has(lead?.own ?? null);
-          const from = lead?.start !== undefined && isLabel ? lead.start : span.start;
-          const asides = (lead?.asides ?? []).filter((one) => one.end <= span.start);
-          return [...asides, { start: from, end: span.end }];
-        }),
-        ...more,
-      ]
-        .map((span) => withQuotes(text, shape, span))
-        .sort((a, b) => a.start - b.start);
-    const oldNarration = cut(
-      before,
-      holes(
-        before,
-        oldShape,
-        owned.map(({ line }) => line),
-        oldLeads,
-        asked.old,
-      ),
-    );
-    const newNarration = cut(
-      after,
-      holes(
-        after,
-        newShape,
-        places.map((place) => place?.span ?? null),
-        newLeads,
-        asked.new,
-      ),
-    );
+    const narrationOf = ({ text, shape }: typeof was, units: readonly Unit[], leads: Lead[]) =>
+      cut(
+        text,
+        units
+          .flatMap((unit, index) => {
+            const lead = leads[index];
+            const isLabel = isExact(lead?.own ?? null) || asLabel.has(lead?.own ?? null);
+            const start = lead?.start !== undefined && isLabel ? lead.start : unit.start;
+            return [...(lead?.asides ?? []), { start, end: unit.end }];
+          })
+          .map((span) => withQuotes(text, shape, span))
+          .sort((a, b) => a.start - b.start),
+      );
+    const [narration, changed] = [
+      narrationOf(was, oldUnits, oldLeads),
+      narrationOf(now, newUnits, newLeads),
+    ];
     this.compareNarration({
       old: [old],
       next: [next],
       parts,
-      before: oldNarration,
-      after: newNarration,
+      before: narration,
+      after: changed,
+      isMixed: !isSure || this.hasSpeech(changed, narration),
+    });
+  }
+
+  /** 剩下的叙述里多了引号，或者多了“某人：”，说明台词没有分干净，不能写进动作。 */
+  private hasSpeech(after: string, before: string): boolean {
+    const quotes = (text: string) => (text.match(/[“”"「」『』＂]/g) ?? []).length;
+    const labels = (text: string) =>
+      (readSource([text]).shapes[0]?.colons ?? []).filter((colon) =>
+        this.people.has(labelBefore(text, 0, colon)?.label ?? ''),
+      ).length;
+    return quotes(after) > quotes(before) || labels(after) > labels(before);
+  }
+
+  /** 一段里几句台词的先后变了，记下来，最后问。这一段拆给了几个镜头时，程序不替主人挪。 */
+  private noteOrder(
+    old: number,
+    next: number,
+    owned: readonly { part: Part }[],
+    places: readonly (PlacedLine | null)[],
+  ) {
+    let last: { part: Part; start: number } | null = null;
+    for (const [index, { part }] of owned.entries()) {
+      const start = places[index]?.span.start;
+      if (start === undefined) continue;
+      if (last && start < last.start) {
+        if (last.part === part) this.reordered.set(part.shotId, { old, next });
+        else {
+          const key = `within:${part.shotId}:${old}`;
+          if (!this.changes.some((change) => change.key === key)) {
+            this.addHeld({ key, old: [old], next: [next], shotId: part.shotId, why: 'within' });
+          }
+        }
+      }
+      last = { part, start };
+    }
+  }
+
+  /** 挪了地方，但是程序没有办法替主人挪的，只列出来。 */
+  private addHeld({
+    key,
+    old,
+    next,
+    shotId,
+    why,
+  }: Pick<ChangeOf<'moved'>, 'key' | 'old' | 'next'> & {
+    shotId: string;
+    why: 'partial' | 'within';
+  }) {
+    this.add({
+      kind: 'moved',
+      cause: 'moved',
+      key,
+      old,
+      next,
+      choices: ['keep'],
+      preset: null,
+      problems: [why],
+      shotIds: [shotId],
+      sceneId: null,
+      to: this.placeAt(next[0] ?? 1, new Set([shotId])),
+      splits: [],
     });
   }
 
@@ -449,7 +594,7 @@ class Comparison {
     line: Span & { lineId: string };
     before: string;
     after: string;
-    place: { span: Span; problem: RescriptProblem | null } | null;
+    place: PlacedLine | null;
     lead: { old: Lead | undefined; new: Lead | undefined };
   }): boolean {
     const shot = this.shot(part.shotId);
@@ -541,65 +686,101 @@ class Comparison {
     );
   }
 
-  /** 新的一段里可能在说话、还没有人念的字，原来没有的才问。返回新旧两边这样的字，它们不算叙述。 */
-  private compareUnclaimed({
+  /** 新旧两边像在说话、没有人念的字。原来就有的 isKnown 为真，不用问。 */
+  private findLoose({
+    was,
+    now,
+    lines,
+    places,
+    isQuoted,
+    isNamed,
+  }: {
+    was: Paragraph;
+    now: Paragraph;
+    lines: readonly Span[];
+    places: readonly (PlacedLine | null)[];
+    isQuoted: boolean;
+    isNamed: (label: string) => boolean;
+  }): { old: LooseSpeech[]; new: (LooseSpeech & { isKnown: boolean })[] } {
+    const toSpoken = (span: Span): SpokenSpan => ({ start: span.start, end: span.end, isNamed });
+    const spoken = places.flatMap((place) => (place ? toSpoken(place.span) : [])).sort(byStart);
+    const old = looseSpeech(was, lines.map(toSpoken), isQuoted);
+    // 原来就写着冒号或引号、但没有人说的（“特写：……”），整段都算叙述。
+    if (lines.length === 0 && old.length > 0) return { old: [], new: [] };
+    const wordsIn = (text: string, span: Span) => withoutSpaces(text.slice(span.start, span.end));
+    const known = new Set(old.map((span) => wordsIn(was.text, span)));
+    // 原来就是叙述的，一字不差，不当成新加的话。
+    const narration = new Set(
+      sentencesOf(cut(was.text, [...lines, ...old].sort(byStart))).map((one) => wordsOf(one)),
+    );
+    const found = looseSpeech(now, spoken, isQuoted).flatMap((span) => {
+      const words = now.text.slice(span.start, span.end);
+      const isKnown = known.has(wordsIn(now.text, span));
+      const isNarration = sentencesOf(words).every((one) => narration.has(wordsOf(one)));
+      return !isKnown && isNarration ? [] : [{ ...span, isKnown }];
+    });
+    return { old, new: found };
+  }
+
+  /** 问新加的话是谁说的。返回是不是每一处都认得出来。 */
+  private askLoose({
     old,
     next,
     parts,
-    before,
-    oldShape,
-    spoken,
+    now: { text: after, shape },
+    newUnits,
+    newLeads,
+    asLabel,
   }: {
     old: number;
     next: number;
-    parts: Part[];
-    before: string;
-    oldShape: ParagraphShape;
-    spoken: SpokenSpan[];
-  }): { old: Span[]; new: Span[] } {
-    const after = this.textOf(next);
-    const shape = this.shapeOf(next);
-    const isNamed = (label: string) => this.people.has(label);
-    const owned = parts
-      .flatMap((part) => part.lines)
-      .sort((a, b) => a.start - b.start)
-      .map(({ start, end }): SpokenSpan => ({ start, end, isNamed }));
-    const find = (text: string, one: ParagraphShape, lines: SpokenSpan[]) =>
-      lines.length > 0 ? unspokenSpans(text, one, lines) : possibleSpeech(text, one);
-    const asked = find(before, oldShape, owned);
-    // 原来就写着冒号或引号、但没有人说的（“特写：……”），整段都算叙述。
-    if (owned.length === 0 && asked.length > 0) return { old: [], new: [] };
-    const known = new Set(asked.map((span) => withoutSpaces(before.slice(span.start, span.end))));
-    const fresh = find(after, shape, spoken).flatMap((span) => {
-      const words = trimSpan(after, span);
-      if (!words || known.has(withoutSpaces(after.slice(words.start, words.end)))) return [];
-      return words;
-    });
-    for (const span of fresh) {
-      const previous = spoken.filter((line) => line.end <= span.start).at(-1);
-      const lead = labelBefore(after, previous?.end ?? 0, span.start);
-      const owner = parts.find((part) =>
-        [...part.places.values()].some((place) => place.end === previous?.end),
-      );
-      const part = owner ?? parts[0];
-      if (!part) continue;
+    parts: readonly Part[];
+    now: Paragraph;
+    newUnits: readonly Unit[];
+    newLeads: readonly Lead[];
+    asLabel: Set<string | null>;
+  }): boolean {
+    let isSure = true;
+    let lineId: string | undefined;
+    let part = parts[0];
+    for (const [index, unit] of newUnits.entries()) {
+      const lead = newLeads[index];
+      if (unit.line !== null) {
+        part = parts.find((one) => [...one.places.values()].some((span) => span.end === unit.end));
+        lineId = [...(part?.places ?? [])].find(([, span]) => span.end === unit.end)?.[0];
+      }
+      if (unit.line !== null || unit.isKnown || !part || !lead) continue;
       const shot = this.shot(part.shotId);
-      const lineId = [...part.places].find(([, place]) => place.end === previous?.end)?.[0];
       const like = shot.lines.find((line) => line.id === lineId);
-      const characterId = lead
-        ? (this.people.get(lead.label) ?? '')
-        : previous
-          ? (like?.characterId ?? '')
-          : '';
-      const text = after.slice(span.start, span.end);
-      const inner = asidesIn(after, shape, span);
+      // 前面没有称呼、又隔着叙述的，说不准还是不是同一个人。
+      const previous = newUnits[index - 1];
+      const isJoined =
+        previous !== undefined &&
+        !hasWord(
+          cut(
+            after.slice(previous.end, unit.start),
+            lead.asides.map(({ start, end }) => ({
+              start: start - previous.end,
+              end: end - previous.end,
+            })),
+          ),
+        );
+      const known = lead.label === null ? undefined : this.people.get(lead.label);
+      const guess = known ?? (lead.label === null ? (like?.characterId ?? '') : '');
+      const isSpeakerSure = guess !== '' && (lead.own !== null || isJoined);
+      const text = after.slice(unit.start, unit.end);
       const problems: RescriptProblem[] = [
-        ...(characterId === '' ? (['speaker'] as const) : []),
-        ...(inner ? (['aside'] as const) : []),
+        ...(isSpeakerSure ? [] : (['speaker'] as const)),
+        ...(unit.isLoose ? (['mixed'] as const) : []),
+        ...(asidesIn(after, shape, unit) ? (['aside'] as const) : []),
         ...(text.length > LINE_TEXT_MAX_LENGTH ? (['long'] as const) : []),
       ];
-      const key = `words:${shot.id}:${old}:${span.start}`;
-      this.addedLines.set(key, { ...span, paragraph: next });
+      if (problems.length > 0) isSure = false;
+      if (lead.own !== null && known === undefined && lead.own.length <= LABEL_MAX) {
+        asLabel.add(lead.own);
+      }
+      const key = `words:${shot.id}:${old}:${unit.start}`;
+      this.addedLines.set(key, { start: unit.start, end: unit.end, paragraph: next });
       this.add(
         {
           kind: 'line_added',
@@ -612,16 +793,16 @@ class Comparison {
           shotId: shot.id,
           paragraph: next,
           after: {
-            characterId,
+            characterId: guess,
             text,
-            tone: '',
-            offscreen: saysOffscreen(lead?.label ?? '') || (!lead && (like?.offscreen ?? false)),
+            tone: lead.tone.length <= LINE_TONE_MAX_LENGTH ? lead.tone : '',
+            offscreen: lead.label === null ? (like?.offscreen ?? false) : saysOffscreen(lead.label),
           },
         },
         [part],
       );
     }
-    return { old: asked, new: find(after, shape, spoken) };
+    return isSure;
   }
 
   // ---- 叙述 ----
@@ -633,6 +814,7 @@ class Comparison {
     before,
     after,
     preset = null,
+    isMixed = false,
   }: {
     old: number[];
     next: number[];
@@ -640,21 +822,27 @@ class Comparison {
     before: string;
     after: string;
     preset?: RescriptChoice | null;
+    isMixed?: boolean;
   }) {
     if (wordsOf(before) === wordsOf(after)) return;
     const sentences = changedSentences(before, after);
     const planned = parts.map((part) => {
       const shot = this.shot(part.shotId);
       const own = shot.source?.action;
-      const isOurs = typeof own === 'string' && own === shot.action;
-      const edits = isOurs ? findEdits(shot.action, sentences) : null;
-      return { part, shot, isOurs, edits: edits && this.withoutOverlap(shot.id, edits) };
+      return { part, shot, isOurs: typeof own === 'string' && own === shot.action };
     });
-    // 一段拆给了几个镜头时，照抄了这几个字的那个镜头要改，别的不用。
-    const found = planned.filter(({ edits }) => edits !== null);
-    for (const { part, shot, isOurs, edits } of found.length > 0 ? found : planned) {
+    // 一段拆给了几个镜头时，照抄了这一句的那个镜头要改，别的不用。每一句都要正好在一个镜头里。
+    const owners = sentences.map((sentence) =>
+      planned.filter(({ shot, isOurs }) => isOurs && findEdits(shot.action, [sentence])),
+    );
+    const isClear = !isMixed && owners.every((own) => own.length === 1);
+    const found = new Set(owners.flat());
+    for (const one of isClear || (found.size > 0 && !isMixed) ? found : planned) {
+      const { part, shot, isOurs } = one;
+      const own = sentences.filter((_, index) => owners[index]?.includes(one));
+      const all = isClear ? findEdits(shot.action, own) : null;
+      const edits = all && this.withoutOverlap(shot.id, all);
       const key = `action:${shot.id}:${old.join('-')}`;
-      this.actions.set(key, { shotId: shot.id, edits });
       const change: ActionChange = {
         kind: 'action',
         key,
@@ -662,10 +850,11 @@ class Comparison {
         next,
         choices: edits ? ALL : NOT_FOLLOW,
         preset,
-        problems: edits ? [] : [isOurs ? 'paraphrased' : 'rewritten'],
+        problems: edits ? [] : [!isOurs ? 'rewritten' : isMixed ? 'mixed' : 'paraphrased'],
         shotId: shot.id,
         before: shot.action,
         after: edits && editAction(shot.action, edits),
+        edits,
       };
       this.add(change, [part]);
     }
@@ -673,8 +862,8 @@ class Comparison {
 
   /** 和这个镜头别处要换的字重叠时，不能都照着改。 */
   private withoutOverlap(shotId: string, edits: ActionEdit[]): ActionEdit[] | null {
-    const others = [...this.actions.values()].flatMap((one) =>
-      one.shotId === shotId ? (one.edits ?? []) : [],
+    const others = this.changes.flatMap((one) =>
+      one.kind === 'action' && one.shotId === shotId ? (one.edits ?? []) : [],
     );
     const overlaps = edits.some((a) => others.some((b) => a.start < b.end && b.start < a.end));
     return overlaps ? null : edits;
@@ -684,12 +873,12 @@ class Comparison {
 
   private compareDeleted() {
     for (const shot of this.shots) {
-      const parts = this.parts.filter((part) => part.shotId === shot.id && part.old !== null);
+      const parts = this.partsOfShot(shot.id).filter((part) => part.old !== null);
       const gone = parts.filter((part) => part.next === null);
       if (gone.length === 0) continue;
       const old = gone.flatMap((part) => part.old ?? []);
       if (gone.length === parts.length) {
-        const restored = this.parts.some((part) => part.shotId === shot.id && part.isRestored);
+        const restored = this.partsOfShot(shot.id).some((part) => part.isRestored);
         if (restored) {
           for (const one of old) this.unaffected.push({ old: one, next: null, reason: 'already' });
           continue;
@@ -711,11 +900,25 @@ class Comparison {
       }
       for (const part of gone) this.compareDeletedPart(shot, part);
     }
+  }
+
+  /** 还没有列出来的，都是原来就没有做成镜头的。标题删掉之后，镜头没有别的场可去的，写明留在原处。 */
+  private listRest() {
+    const listed = new Set([
+      ...this.changes.flatMap((change) => change.old),
+      ...this.unaffected.flatMap((one) => one.old ?? []),
+    ]);
+    const { oldHeadings, homes, replaced } = this.scenes;
+    const isKept = (old: number) => {
+      const scene = oldHeadings.get(old);
+      return scene && (scene === homes.get(0) || replaced.some((one) => one.scene === scene));
+    };
     for (const old of this.deleted) {
-      const isListed =
-        this.changes.some((change) => change.old.includes(old)) ||
-        this.unaffected.some((one) => one.old === old);
-      if (!isListed) this.unaffected.push({ old, next: null, reason: 'no_shot' });
+      if (listed.has(old)) continue;
+      this.unaffected.push({ old, next: null, reason: isKept(old) ? 'no_heading' : 'no_shot' });
+    }
+    for (const { old, next, moved } of this.pairs) {
+      if (moved && !listed.has(old)) this.unaffected.push({ old, next, reason: 'no_shot' });
     }
   }
 
@@ -749,15 +952,23 @@ class Comparison {
   // ---- 没有做成镜头的段落改了字 ----
 
   private compareUnfilmed() {
+    const { oldHeadings, homes, replaced } = this.scenes;
     for (const { old, next, same: isSame } of this.pairs) {
       if (isSame || this.partsOf(old).length > 0) continue;
+      if (replaced.some((one) => one.next === next)) continue;
       const [before, after] = [this.old[old - 1] ?? '', this.textOf(next)];
-      if (this.isOmitted(next)) {
+      const scene = oldHeadings.get(old);
+      const isNew = homes.get(next) === 'new';
+      if (this.joins.has(next)) this.addUnfilmed([old], [next], null);
+      else if (this.isOmitted(next)) {
         this.unaffected.push({ old, next, reason: 'no_shot' });
       } else if (parseEpisodeHeading(before) && parseEpisodeHeading(after)) {
         this.unaffected.push({ old, next, reason: 'title' });
-      } else if (isHeading(before) || isHeading(after)) {
-        this.compareHeading(old, next);
+      } else if (scene && homes.get(next) === scene) {
+        this.compareScene(scene, old, next);
+      } else if (isNew && isHeading(before)) {
+        // 这一场是空的。
+        this.unaffected.push({ old, next, reason: 'no_shot' });
       } else if (wordsOf(before) === wordsOf(after)) {
         this.unaffected.push({ old, next, reason: 'marks' });
       } else {
@@ -766,20 +977,9 @@ class Comparison {
     }
   }
 
-  private compareHeading(old: number, next: number) {
-    const scene = this.sceneAfter(old);
-    // 紧接着又是下一场的标题，说明这一场是空的。
-    const following = this.old.findIndex(
-      (text, index) => index >= old && isHeading(text) && readHeadingParts(text).numbered,
-    );
-    const isEmpty =
-      following !== -1 &&
-      !this.parts.some((part) => (part.old ?? 0) > old && (part.old ?? 0) <= following);
-    if (!scene || isEmpty) {
-      this.unaffected.push({ old, next, reason: 'no_shot' });
-      return;
-    }
-    const [from, to] = [this.old[old - 1] ?? '', this.textOf(next)];
+  /** 一场的标题改了。old 为 null 时，以前没有给这一场写标题。 */
+  private compareScene(scene: RescriptScene, old: number | null, next: number) {
+    const [from, to] = [old === null ? '' : (this.old[old - 1] ?? ''), this.textOf(next)];
     const [before, after] = [readStandardHeading(from), readStandardHeading(to)];
     const [loose, target] = [readHeadingParts(from), readHeadingParts(to)];
     const time = sceneTimeOf(target);
@@ -790,6 +990,7 @@ class Comparison {
     const isSame = suggested.location === scene.location && suggested.time === scene.time;
     const isAlready = target.location === scene.location && time === scene.time;
     if (isAlready || (isSame && before && after)) {
+      if (this.pairByNext.get(next)?.same) return;
       this.unaffected.push({
         old,
         next,
@@ -804,78 +1005,121 @@ class Comparison {
     const isCertain = before !== null && after !== null && isOurs && !isSame;
     this.add({
       kind: 'scene',
-      key: `scene:${scene.id}:${old}`,
-      old: [old],
+      key: `scene:${scene.id}:${old ?? `new-${next}`}`,
+      old: old === null ? [] : [old],
       next: [next],
       choices: isCertain ? ALL : NOT_FOLLOW,
       preset: null,
       problems: isCertain ? [] : ['heading'],
       sceneId: scene.id,
       before: { location: scene.location, time: scene.time },
-      after: suggested,
+      after: { ...suggested, location: suggested.location || scene.location },
     });
-  }
-
-  /** 旧的这一段后面，第一个有镜头的段落在哪一场。 */
-  private sceneAfter(old: number): RescriptScene | null {
-    for (let at = old; at <= this.old.length; at += 1) {
-      const [part] = this.partsOf(at);
-      if (part) return this.sceneOf.get(part.shotId) ?? null;
-    }
-    return null;
   }
 
   // ---- 换了先后 ----
 
   private compareOrder() {
+    const strays = new Map(
+      this.scenes.strays.map(({ shot, home }) => [shot.shotId, home] as const),
+    );
+    const handled = new Set<string>();
+    for (const shotId of this.torn) {
+      const own = this.partsOfShot(shotId).filter((part) => part.next !== null);
+      const old = own.flatMap((part) => part.old ?? []);
+      const next = own.flatMap((part) => part.next ?? []);
+      this.addHeld({ key: `moved:${shotId}:${old[0]}`, old, next, shotId, why: 'partial' });
+      handled.add(shotId);
+    }
+    const indexOf = new Map(this.placed.map((shot, index) => [shot.shotId, index]));
+    /** 和标题一起整场挪动的，和里面的段落。 */
+    const together = new Map<RescriptScene, ParagraphPair[]>();
+    const sceneAfter = (shot: RescriptShot) => strays.get(shot.id) ?? this.sceneOf.get(shot.id);
+    /** 新剧本里中间隔着别的镜头的，不是一起挪的。 */
+    const isNext = (a: string, b: string) => (indexOf.get(b) ?? 0) === (indexOf.get(a) ?? 0) + 1;
     for (const block of this.movedBlocks()) {
       const ids = new Set(block.map((pair) => pair.old));
-      const inside = (shot: RescriptShot) => {
-        const own = this.parts.filter((part) => part.shotId === shot.id && part.next !== null);
-        const moved = own.filter((part) => ids.has(part.old ?? 0));
-        return { some: moved.length > 0, all: moved.length > 0 && moved.length === own.length };
-      };
-      const touched = this.shots.filter((shot) => inside(shot).some);
-      const whole = touched.filter((shot) => inside(shot).all);
-      const [changes, others] = [this.changes.length, this.unaffected.length];
-      for (const shot of touched.filter((one) => !whole.includes(one))) {
-        this.compareInside(shot, block);
+      const inBlock = new Set(
+        block.flatMap((pair) => this.partsOf(pair.old).map((part) => part.shotId)),
+      );
+      const touched = this.shots.filter((shot) => inBlock.has(shot.id));
+      const isWhole = (shot: RescriptShot) =>
+        this.partsOfShot(shot.id).every((part) => part.next === null || ids.has(part.old ?? 0));
+      const whole = new Set(touched.filter(isWhole));
+      for (const shot of touched.filter((one) => !whole.has(one) && !this.torn.has(one.id))) {
+        if (this.compareInside(shot, block)) handled.add(shot.id);
       }
-      const scenes = this.input.episode.scenes.filter((scene) => {
+      const headed = new Set(block.flatMap((pair) => this.scenes.oldHeadings.get(pair.old) ?? []));
+      const scenes = [...headed].filter((scene) => {
         const sourced = scene.shots.filter((shot) => shot.source?.paragraphs.length);
-        const heading = block.some(
-          (pair) => this.partsOf(pair.old).length === 0 && this.sceneAfter(pair.old) === scene,
+        return (
+          sourced.length > 0 && sourced.every((shot) => whole.has(shot) && !strays.has(shot.id))
         );
-        return heading && sourced.length > 0 && sourced.every((shot) => whole.includes(shot));
       });
-      for (const scene of scenes) this.moveScene(scene, block);
-      const rest = whole.filter((shot) => !scenes.includes(this.sceneOf.get(shot.id) as never));
-      if (rest.length > 0) this.moveShots(rest, block);
-      const listed = new Set([
-        ...this.changes.slice(changes).flatMap((change) => change.old),
-        ...this.unaffected.slice(others).map((one) => one.old),
-      ]);
-      for (const { old, next } of block) {
-        if (!listed.has(old)) this.unaffected.push({ old, next, reason: 'no_shot' });
+      for (const scene of scenes) {
+        const isOwn = (part: Part) => this.sceneOf.get(part.shotId) === scene;
+        const own = block.filter((pair) => this.partsOf(pair.old).some(isOwn));
+        together.set(scene, own);
+        for (const shot of scene.shots) handled.add(shot.id);
+      }
+      const rest = this.placed.flatMap(({ shotId }) => {
+        const shot = this.shot(shotId);
+        return whole.has(shot) && !handled.has(shotId) ? shot : [];
+      });
+      // 挪到不同的场的，分开问。要建新的一场的，和新的标题一起问。
+      for (const run of runsOf(
+        rest,
+        (a, b) => sceneAfter(a) === sceneAfter(b) && isNext(a.id, b.id),
+      )) {
+        for (const shot of run) handled.add(shot.id);
+        const home = run[0] && sceneAfter(run[0]);
+        if (home && home !== 'new') this.moveShots(run, home, 'moved');
       }
     }
+    this.moveScenes(together, strays);
+    // 段落没有挪，但是标题删掉或挪动了的。
+    const left = this.scenes.strays.filter(
+      ({ shot, home }) => home !== 'new' && !handled.has(shot.shotId),
+    );
+    const isTogether = (a: Stray, b: Stray) =>
+      a.home === b.home && a.shot.scene === b.shot.scene && isNext(a.shot.shotId, b.shot.shotId);
+    for (const run of runsOf(left, isTogether)) {
+      const [first] = run;
+      if (!first || first.home === 'new') continue;
+      const { scene } = first.shot;
+      const own = new Set(run.map(({ shot }) => shot.shotId));
+      // 整场都走了，手工加的也一起走，不留在没有标题的场里。
+      const isAll =
+        this.scenes.homeless.has(scene.id) &&
+        scene.shots.every((shot) => own.has(shot.id) || this.partsOfShot(shot.id).length === 0);
+      const shots = isAll ? scene.shots : run.map(({ shot }) => this.shot(shot.shotId));
+      this.moveShots(shots, first.home, 'heading', this.headingsOf(run));
+    }
+  }
+
+  /** 这几个镜头换了场，是因为哪几个标题：删掉的、挪动了的。 */
+  private headingsOf(strays: SceneMap['strays']): number[] {
+    const found = strays.flatMap(({ from, heading }) => {
+      const [was, now] = [from ? this.pairOf.get(from) : undefined, this.pairByNext.get(heading)];
+      const isGone = from && (!was || was.moved || !this.scenes.homes.has(was.next));
+      return [...(isGone ? [from] : []), ...(now?.moved ? [now.old] : [])];
+    });
+    return [...new Set(found)];
   }
 
   /** 一起挪动的几段：在新旧两边都连着，中间没有别的对得上的段落。 */
   private movedBlocks(): ParagraphPair[][] {
     const blocks: ParagraphPair[][] = [];
-    const byNext = this.pairs;
     const byOld = [...this.pairs].sort((a, b) => a.old - b.old);
-    for (const [index, pair] of byNext.entries()) {
+    const beforeOld = new Map(byOld.map((pair, index) => [pair, byOld[index - 1]]));
+    const returned = this.parts.flatMap(({ old, next }) => (old === null ? (next ?? []) : []));
+    for (const [index, pair] of this.pairs.entries()) {
       if (!pair.moved) continue;
-      const previous = byNext[index - 1];
+      const previous = this.pairs[index - 1];
       const isJoined =
         previous?.moved &&
-        byOld[byOld.indexOf(pair) - 1] === previous &&
-        !this.parts.some(
-          ({ old, next }) =>
-            old === null && next !== null && next > previous.next && next < pair.next,
-        );
+        beforeOld.get(pair) === previous &&
+        !returned.some((next) => next > previous.next && next < pair.next);
       const last = blocks.at(-1);
       if (isJoined && last) last.push(pair);
       else blocks.push([pair]);
@@ -883,119 +1127,171 @@ class Comparison {
     return blocks;
   }
 
-  /** 挪到了同一个镜头的别的段落旁边时，只是台词的先后变了。 */
-  private compareInside(shot: RescriptShot, block: readonly ParagraphPair[]) {
-    const old = block.map((pair) => pair.old);
-    const next = block.map((pair) => pair.next);
-    const own = this.parts.filter((part) => part.shotId === shot.id && part.next !== null);
+  /** 挪到了同一个镜头的别的段落旁边时，只是台词的先后变了。返回是不是已经列出来了。 */
+  private compareInside(shot: RescriptShot, block: readonly ParagraphPair[]): boolean {
+    const inBlock = block.filter((pair) =>
+      this.partsOf(pair.old).some((part) => part.shotId === shot.id),
+    );
+    const old = inBlock.map((pair) => pair.old);
+    const next = inBlock.map((pair) => pair.next);
+    const own = this.partsOfShot(shot.id).filter((part) => part.next !== null);
     const numbers = own.map((part) => part.next ?? 0).sort((a, b) => a - b);
     const isTogether = this.pairs
       .filter((pair) => pair.next > (numbers[0] ?? 0) && pair.next < (numbers.at(-1) ?? 0))
       .every((pair) => numbers.includes(pair.next) || this.partsOf(pair.old).length === 0);
     if (!isTogether) {
-      this.add({
-        kind: 'moved',
-        key: `moved:${shot.id}:${old[0]}`,
+      const key = `moved:${shot.id}:${old[0]}`;
+      this.addHeld({ key, old, next, shotId: shot.id, why: 'partial' });
+      return true;
+    }
+    if (!this.askLineOrder(shot, own, old, next)) {
+      for (const pair of inBlock) {
+        this.unaffected.push({ old: pair.old, next: pair.next, reason: 'inside_shot' });
+      }
+    }
+    return false;
+  }
+
+  private askLineOrder(shot: RescriptShot, own: readonly Part[], old: number[], next: number[]) {
+    const lineIds = sortLines(shot, own);
+    if (lineIds.join() === shot.lines.map((line) => line.id).join()) return false;
+    const key = `order:${shot.id}`;
+    const known = this.changes.find((change) => change.key === key);
+    if (known) {
+      known.old = [...new Set([...known.old, ...old])];
+      known.next = [...new Set([...known.next, ...next])];
+      return true;
+    }
+    this.add(
+      {
+        kind: 'line_order',
+        key,
         old,
         next,
-        choices: ['keep'],
+        choices: ['follow', 'keep'],
         preset: null,
-        problems: ['partial'],
-        shotIds: [shot.id],
-        sceneId: null,
-        to: this.placeAt(next[0] ?? 1, new Set([shot.id])),
+        problems: [],
+        shotId: shot.id,
+        lineIds,
+      },
+      own.filter((part) => old.includes(part.old ?? 0) && !this.pairOf.get(part.old ?? 0)?.same),
+    );
+    return true;
+  }
+
+  /** 场的先后只看标题。标题挪动了、现在的先后又不对的才问。 */
+  private moveScenes(
+    together: ReadonlyMap<RescriptScene, readonly ParagraphPair[]>,
+    strays: ReadonlyMap<string, unknown>,
+  ) {
+    const { scenes } = this.input.episode;
+    const { homes, replaced } = this.scenes;
+    /** 新剧本里有标题的场，按新的先后。 */
+    const ordered = new Map<RescriptScene, number>();
+    for (const [head, home] of [...homes].sort(([a], [b]) => a - b)) {
+      if (home && home !== 'new' && !ordered.has(home)) ordered.set(home, head);
+    }
+    const isMoved = (head: number) =>
+      this.pairByNext.get(head)?.moved || replaced.some((one) => one.next === head);
+    for (const [scene, head] of ordered) {
+      if (!isMoved(head)) continue;
+      const at = scenes.indexOf(scene);
+      const isSame = [...ordered].every(
+        ([other, place]) => other === scene || place < head === scenes.indexOf(other) < at,
+      );
+      const heading = this.pairByNext.get(head);
+      const own = [...(heading?.moved ? [heading] : []), ...(together.get(scene) ?? [])];
+      if (isSame && !together.has(scene)) continue;
+      const before = [...ordered].findLast(([, place]) => place < head);
+      this.addMove(own, {
+        isSame,
+        cause: 'moved',
+        key: `moved:${scene.id}`,
+        shotIds: scene.shots.flatMap((shot) => (strays.has(shot.id) ? [] : shot.id)),
+        sceneId: scene.id,
+        to: { afterSceneId: before?.[0].id ?? null },
         splits: [],
       });
-      return;
     }
-    const lineIds = sortLines(shot, own);
-    if (lineIds.join() === shot.lines.map((line) => line.id).join()) {
-      this.unaffected.push({ old: old[0] ?? null, next: next[0] ?? null, reason: 'inside_shot' });
-      return;
-    }
-    if (this.changes.some((change) => change.key === `order:${shot.id}`)) return;
-    this.add({
-      kind: 'line_order',
-      key: `order:${shot.id}`,
-      old,
-      next,
-      choices: ['follow', 'keep'],
-      preset: null,
-      problems: [],
-      shotId: shot.id,
-      lineIds,
-    });
   }
 
-  private moveScene(scene: RescriptScene, block: readonly ParagraphPair[]) {
-    const own = block.filter(
-      (pair) =>
-        this.partsOf(pair.old).some((part) => this.sceneOf.get(part.shotId) === scene) ||
-        this.sceneAfter(pair.old) === scene,
-    );
-    const { scenes } = this.input.episode;
-    const others = scenes.filter((one) => one !== scene);
-    let after: string | null = null;
-    for (let next = (own[0]?.next ?? 1) - 1; next > 0 && after === null; next -= 1) {
-      const found = this.shotAt(next, new Set(scene.shots.map((shot) => shot.id)));
-      if (found) after = this.sceneOf.get(found)?.id ?? null;
-    }
-    const order = others.flatMap((one) => (one.id === after ? [one, scene] : [one]));
-    if (after === null) order.unshift(scene);
-    this.addMove(own, {
-      isSame: order.every((one, index) => one === scenes[index]) || this.isInOrder(scene.shots),
-      key: `moved:${scene.id}`,
-      shotIds: scene.shots.map((shot) => shot.id),
-      sceneId: scene.id,
-      to: { afterSceneId: after },
-      splits: [],
-    });
-  }
-
-  private moveShots(shots: RescriptShot[], block: readonly ParagraphPair[]) {
+  /** home：照新剧本在哪一场。没有换场的就是现在的那一场，只看先后。 */
+  private moveShots(
+    shots: readonly RescriptShot[],
+    home: RescriptScene,
+    cause: MovedChange['cause'],
+    headings: readonly number[] = [],
+  ) {
     const ids = new Set(shots.map((shot) => shot.id));
-    const own = block.filter((pair) => this.partsOf(pair.old).some((part) => ids.has(part.shotId)));
-    const next = own[0]?.next ?? 1;
-    const to = this.placeAt(next, ids);
-    const target = this.input.episode.scenes.find((scene) => scene.id === to?.sceneId);
-    const order = moveShots(target?.shots ?? [], shots, to?.after ?? null);
-    const splits = shots.filter((shot) => {
-      const mates = this.shots.filter((one) => one.segmentId === shot.segmentId);
-      return mates.some((mate) => !ids.has(mate.id));
-    });
+    const own = this.pairs.filter(
+      (pair) =>
+        headings.includes(pair.old) || this.partsOf(pair.old).some((part) => ids.has(part.shotId)),
+    );
+    const next = Math.min(
+      ...shots.flatMap((shot) => this.partsOfShot(shot.id).flatMap((part) => part.next ?? [])),
+    );
+    const to = this.placeIn(home, next, ids);
+    // 前面的那个也要挪进来或者挪走时，先看留在这一场的。
+    const leaving = new Set(this.scenes.strays.map(({ shot }) => shot.shotId));
+    const beside = this.placed.findLast(
+      (shot) =>
+        shot.next < next &&
+        !ids.has(shot.shotId) &&
+        shot.scene === home &&
+        !leaving.has(shot.shotId),
+    );
+    const order = moveShots(home.shots, shots, beside?.shotId ?? null);
+    // 前面的那个自己也要挪时，挨着它不算位置对了。
+    const isSettled = !this.pairByNext.get(beside?.next ?? 0)?.moved;
+    const splits = shots.filter((shot) =>
+      this.shots.some((mate) => mate.segmentId === shot.segmentId && !ids.has(mate.id)),
+    );
     this.addMove(own, {
       isSame:
-        // 中间隔着一个标题，又不知道它是哪一场的，就说不准换了场，只看先后。
-        (shots.every((shot) => this.sceneOf.get(shot.id) === target) ||
-          this.isUnderUnknown(next, ids)) &&
-        (order.every((shot, index) => shot === target?.shots[index]) || this.isInOrder(shots)),
+        shots.every((shot) => this.sceneOf.get(shot.id) === home) &&
+        ((isSettled && order.every((shot, index) => shot === home.shots[index])) ||
+          this.isInOrder(ids)),
+      cause,
       key: `moved:${shots[0]?.id}`,
       shotIds: shots.map((shot) => shot.id),
       sceneId: null,
       to,
       splits: splits.map((shot) => shot.id),
+      gone: headings.filter((old) => !this.pairOf.has(old)),
     });
   }
 
   /** 这几个镜头和别的有出处的镜头，现在的先后已经和新剧本一样。 */
-  private isInOrder(shots: readonly RescriptShot[]): boolean {
-    const places = this.shots.flatMap((shot) => {
-      const next = this.parts.flatMap((part) => (part.shotId === shot.id ? (part.next ?? []) : []));
-      return next.length > 0 ? [{ isMoving: shots.includes(shot), next: Math.min(...next) }] : [];
-    });
-    return places.every((one, index) =>
-      places
-        .slice(index + 1)
-        .every((later) => one.isMoving === later.isMoving || one.next <= later.next),
+  private isInOrder(moving: ReadonlySet<string>): boolean {
+    this.current ??= [...this.placed].sort(
+      (a, b) => (this.orderOf.get(a.shotId) ?? 0) - (this.orderOf.get(b.shotId) ?? 0),
     );
+    // 只看挪动的和没有挪动的之间。
+    let [last, lastMoving] = [0, 0];
+    for (const { shotId, next } of this.current) {
+      if (moving.has(shotId)) {
+        if (next < last) return false;
+        lastMoving = Math.max(lastMoving, next);
+      } else {
+        if (next < lastMoving) return false;
+        last = Math.max(last, next);
+      }
+    }
+    return true;
   }
+  /** 有出处的镜头，按现在的先后。 */
+  private current: PlacedShot[] | null = null;
 
   private addMove(
     pairs: readonly ParagraphPair[],
     {
       isSame,
+      gone = [],
       ...change
-    }: Pick<MovedChange, 'key' | 'shotIds' | 'sceneId' | 'to' | 'splits'> & { isSame: boolean },
+    }: Pick<MovedChange, 'cause' | 'key' | 'shotIds' | 'sceneId' | 'to' | 'splits'> & {
+      isSame: boolean;
+      gone?: number[];
+    },
   ) {
     if (isSame) {
       for (const { old, next } of pairs) this.unaffected.push({ old, next, reason: 'already' });
@@ -1003,7 +1299,7 @@ class Comparison {
     }
     this.add({
       kind: 'moved',
-      old: pairs.map((pair) => pair.old),
+      old: [...gone, ...pairs.map((pair) => pair.old)],
       next: pairs.map((pair) => pair.next),
       choices: ['follow', 'keep'],
       preset: null,
@@ -1014,8 +1310,12 @@ class Comparison {
 
   /** 新的这一段对应的最后一个镜头，except 里的不算。 */
   private shotAt(next: number, except: ReadonlySet<string>): string | null {
-    const ids = new Set(this.parts.flatMap((part) => (part.next === next ? part.shotId : [])));
-    return this.shots.findLast((shot) => ids.has(shot.id) && !except.has(shot.id))?.id ?? null;
+    let found: string | null = null;
+    for (const { shotId } of this.partsByNext.get(next) ?? []) {
+      const isLater = (this.orderOf.get(shotId) ?? 0) > (this.orderOf.get(found ?? '') ?? -1);
+      if (!except.has(shotId) && isLater) found = shotId;
+    }
+    return found;
   }
 
   /** 新的这一段该放在哪个镜头后面：看它前面的段落。前面是场次标题时，放在那一场的最前。 */
@@ -1024,42 +1324,56 @@ class Comparison {
       const after = this.shotAt(at, except);
       const scene = after && this.sceneOf.get(after);
       if (after && scene) return { sceneId: scene.id, after };
-      const pair = this.pairs.find((one) => one.next === at);
-      const under = pair && isHeading(this.textOf(at)) ? this.sceneAfter(pair.old) : null;
-      if (under) return { sceneId: under.id, after: null };
+      const home = this.scenes.homes.get(at);
+      if (home && home !== 'new') return { sceneId: home.id, after: null };
     }
     const [first] = this.input.episode.scenes;
     return first ? { sceneId: first.id, after: null } : null;
   }
 
-  /** 新的这一段前面最近的标题，不知道是哪一场的，例如那一场还没有镜头。 */
-  private isUnderUnknown(next: number, except: ReadonlySet<string>): boolean {
-    for (let at = next - 1; at > 0; at -= 1) {
-      if (this.shotAt(at, except)) return false;
-      if (!isHeading(this.textOf(at))) continue;
-      const pair = this.pairs.find((one) => one.next === at);
-      if (!pair || !this.sceneAfter(pair.old)) return true;
-    }
-    return false;
+  /** 放在这一场的哪里：前面最近的、也在这一场的镜头后面。 */
+  private placeIn(scene: RescriptScene, next: number, except: ReadonlySet<string>): ShotPlace {
+    const homes = new Map(this.scenes.strays.map(({ shot, home }) => [shot.shotId, home]));
+    const before = this.placed.findLast(
+      (shot) =>
+        shot.next < next &&
+        !except.has(shot.shotId) &&
+        (homes.get(shot.shotId) ?? shot.scene) === scene,
+    );
+    return { sceneId: scene.id, after: before?.shotId ?? null };
   }
 
   // ---- 新加的 ----
 
   private readAdded() {
+    const { homes } = this.scenes;
+    // 要建新的一场时，它的标题放在一起问，哪怕标题以前就有、或者以前没有做成镜头。
+    const following = new Set(this.added.filter((next) => hasWord(this.textOf(next))));
+    const isAsked = (next: number) =>
+      homes.get(next) === 'new' &&
+      (this.joins.has(next) || (following.has(next + 1) && !this.isOmitted(next + 1)));
+    const asked = this.next.flatMap((_, index) => {
+      const next = index + 1;
+      const isListed = this.changes.some((change) => change.next.includes(next));
+      return isAsked(next) && !isListed ? next : [];
+    });
     const isKnown = (next: number) => this.isOmitted(next) || !hasWord(this.textOf(next));
-    for (const next of this.added.filter(isKnown)) {
+    for (const next of this.added.filter((one) => isKnown(one) && !asked.includes(one))) {
       this.unaffected.push({ old: null, next, reason: 'no_shot' });
     }
-    this.added = this.added.filter((next) => !isKnown(next));
+    const all = [...new Set([...this.added.filter((next) => !isKnown(next)), ...asked])];
     let block: number[] = [];
     const flush = () => {
       if (block.length === 0) return;
-      if (block.every((next) => parseEpisodeHeading(this.textOf(next)))) {
-        for (const next of block) this.unaffected.push({ old: null, next, reason: 'title' });
+      const isTitle = block.every((next) => parseEpisodeHeading(this.textOf(next)));
+      const isEmpty = block.every((next) => homes.has(next) && !this.joins.has(next));
+      if (isTitle || isEmpty) {
+        const reason = isTitle ? 'title' : 'no_shot';
+        for (const next of block) this.unaffected.push({ old: null, next, reason });
       } else this.addUnfilmed([], block, null);
       block = [];
     };
-    for (const next of this.added) {
+    for (const next of all.sort((a, b) => a - b)) {
       if (block.length > 0 && next !== (block.at(-1) ?? 0) + 1) flush();
       block.push(next);
     }
@@ -1068,16 +1382,25 @@ class Comparison {
 
   private addUnfilmed(old: number[], next: number[], preset: RescriptChoice | null) {
     const place = this.placeAt(next[0] ?? 1, new Set());
+    const heading = next.findLast((one) => this.scenes.homes.has(one));
+    const joined = this.joins.get(heading ?? 0) ?? [];
+    const draft = draftShots(this.source, this.people, next, place, joined.length > 0);
+    // 只有标题时没有要主人写的，标题又认得准，就可以照着建一场。
+    const isReady =
+      joined.length > 0 &&
+      draft.groups.every(({ shots }) => shots.length === 0) &&
+      next.every((one) => readStandardHeading(this.textOf(one)) !== null);
     const change: AddedChange = {
       kind: 'added',
       key: old.length > 0 ? `unfilmed:${old[0]}` : `added:${next[0]}-${next.at(-1)}`,
-      old,
+      old: [...old, ...joined.flatMap((shot) => shot.old ?? [])],
       next,
-      choices: NOT_FOLLOW,
+      choices: isReady ? ALL : NOT_FOLLOW,
       preset,
       problems: [],
       place,
-      draft: draftShots(this.source, this.people, next, place),
+      draft,
+      joins: joined.map((shot) => shot.shotId),
     };
     this.add(change);
   }
@@ -1097,54 +1420,62 @@ interface Lead {
   asides: Span[];
 }
 
-function leadsOf(text: string, shape: ParagraphShape, lines: readonly (Span | null)[]): Lead[] {
+function leadsOf(text: string, shape: ParagraphShape, lines: readonly Span[]): Lead[] {
   let label: string | null = null;
   let from = 0;
   return lines.map((line) => {
-    if (!line) return { label, own: null, start: undefined, tone: '', asides: [] };
     const own = labelBefore(text, from, line.start);
     label = own?.label ?? label;
-    const asides = shape.asides.filter((one) => one.start >= from && one.end <= line.start);
+    const before = shape.asides.filter((one) => one.start >= from && one.end <= line.start);
+    // 前面没有称呼、又隔着叙述的，括号是叙述里的。
+    const isBeside = !hasWord(
+      cut(
+        text.slice(from, line.start),
+        before.map(({ start, end }) => ({
+          start: start - from,
+          end: end - from,
+        })),
+      ),
+    );
+    const asides = own ? before.filter((one) => one.start >= own.start) : isBeside ? before : [];
     const tone = asides.map((one) => text.slice(one.start + 1, one.end - 1).trim()).join('，');
     from = line.end;
     return { label, own: own?.label ?? null, start: own?.start, tone, asides };
   });
 }
 
-/** 新的位置里多带进来的引号、括号和引号外面的字，去掉；分不清的写明。 */
-function refine(
-  oldText: string,
-  oldLine: Span,
-  oldShape: ParagraphShape,
-  newText: string,
-  mapped: Span,
-  newShape: ParagraphShape,
-): { span: Span; problem: RescriptProblem | null } | null {
-  const isWhole = wholeSpeech(newText, newShape);
-  const trimmed = trimSpan(newText, mapped);
-  if (!trimmed) return null;
-  let span =
-    isWhole && trimmed.start === isWhole.start - 1 && trimmed.end === isWhole.end + 1
-      ? isWhole
-      : trimmed;
-  let problem: RescriptProblem | null = null;
-  const hadAside = asidesIn(oldText, oldShape, oldLine) !== null;
-  const inner = hadAside ? null : asidesIn(newText, newShape, span);
-  if (inner) {
-    const [only, ...others] = inner.spoken;
-    if (only && others.length === 0) span = only;
-    else problem = 'aside';
+/** 一段里的一句台词，或者一处还没有人念的话。 */
+interface Unit extends Span {
+  /** 第几句台词。不是台词的为 null。 */
+  line: number | null;
+  isLoose: boolean;
+  isKnown: boolean;
+}
+const toUnits = (
+  lines: readonly (Span | null)[],
+  loose: readonly (LooseSpeech & { isKnown?: boolean })[],
+): Unit[] =>
+  [
+    ...lines.flatMap((span, line) =>
+      span ? { start: span.start, end: span.end, line, isLoose: false, isKnown: true } : [],
+    ),
+    ...loose.map((span) => ({ ...span, line: null, isKnown: span.isKnown ?? true })),
+  ].sort(byStart);
+const byStart = (a: Span, b: Span) => a.start - b.start;
+
+/** 比这长的，冒号前面多半是一句叙述，不是称呼。 */
+const LABEL_MAX = 8;
+
+type Stray = SceneMap['strays'][number];
+/** 前后两个连得上的放在一起。 */
+function runsOf<T>(all: readonly T[], isJoined: (previous: T, one: T) => boolean): T[][] {
+  const runs: T[][] = [];
+  for (const [index, one] of all.entries()) {
+    const previous = all[index - 1];
+    if (previous !== undefined && isJoined(previous, one)) runs.at(-1)?.push(one);
+    else runs.push([one]);
   }
-  if (
-    !hasWord(newText.slice(span.start, span.end)) &&
-    hasWord(oldText.slice(oldLine.start, oldLine.end))
-  ) {
-    return null;
-  }
-  const colonsIn = (shape: ParagraphShape, one: Span) =>
-    shape.colons.filter((at) => at > one.start && at <= one.end).length;
-  if (colonsIn(newShape, span) > colonsIn(oldShape, oldLine)) problem ??= 'colon';
-  return { span, problem };
+  return runs;
 }
 
 /** 镜头里的台词，按它们在新剧本里的先后。没有出处的跟着前面那一句。 */
@@ -1196,16 +1527,19 @@ const wordsOf = (text: string) => text.replace(/[^\p{L}\p{N}]+/gu, '');
 const SENTENCE = /[^。！？!?…；;\n]*(?:[。！？!?…；;]+[”」』"＂）)】]*|\n|$)/gu;
 const sentencesOf = (text: string) =>
   (text.match(SENTENCE) ?? []).map((one) => one.trim()).filter(hasWord);
-/** 句子最后的句号写不写都一样，问号和感叹号要留着。 */
-const bare = (sentence: string) => sentence.replace(/[。；;，,\s]+$/, '');
+/** 句子最后的句号写不写都一样，问号和感叹号要留着。不用正则，免得很长一串逗号时算很久。 */
+function bare(sentence: string): string {
+  let end = sentence.length;
+  while (end > 0 && /[。；;，,\s]/.test(sentence[end - 1] ?? '')) end -= 1;
+  return sentence.slice(0, end);
+}
 
 /** 哪几句换成了哪几句。只加了新的句子时，带上前面或后面的一句，才知道加在哪里。 */
 function changedSentences(before: string, after: string): { old: string; next: string }[] {
   const [a, b] = [sentencesOf(before), sentencesOf(after)];
   if (a.length * b.length > 1_000_000) return [{ old: before, next: after }];
-  const matches = align(a.length, b.length, (i, j) =>
-    bare(a[i] ?? '') === bare(b[j] ?? '') ? 1 : 0,
-  );
+  const [x, y] = [a.map(bare), b.map(bare)];
+  const matches = align(a.length, b.length, (i, j) => (x[i] === y[j] ? 1 : 0));
   const found: { old: string; next: string }[] = [];
   let [i, j] = [0, 0];
   for (const [toI, toJ] of [...matches, [a.length, b.length] as const]) {
@@ -1247,25 +1581,7 @@ function findEdits(
   }
   return edits;
 }
-export const editAction = (action: string, edits: readonly ActionEdit[]) =>
-  [...edits]
-    .sort((a, b) => b.start - a.start)
-    .reduce(
-      (text, { start, end, text: words }) => text.slice(0, start) + words + text.slice(end),
-      action,
-    )
-    .trim();
-
 // ---- 新镜头 ----
-
-/** 像场次标题：有编号，或者写着时间和内外景。只用来提醒和先摆好，都要主人看过。 */
-export function isHeading(text: string): boolean {
-  if (text.trim().length > 60 || /[。！？!?；;“”"「」…]/.test(text)) return false;
-  const { numbered, location, time, setting } = readHeadingParts(text);
-  return (
-    (numbered && location.length <= 20) || (location !== '' && time !== '' && setting !== null)
-  );
-}
 
 /** 按原文先摆好，一段一个镜头。冒号前面正好是认识的人时是台词，其余的放进动作。 */
 function draftShots(
@@ -1273,6 +1589,8 @@ function draftShots(
   people: ReadonlyMap<string, string>,
   numbers: readonly number[],
   place: ShotPlace | null,
+  /** 最后一场后面还有已有的镜头要挪进来，没有新镜头也留着。 */
+  isJoined: boolean,
 ): OwnShots {
   const mentioned = mentionFinder(people.keys());
   const skipped: number[] = [];
@@ -1294,36 +1612,65 @@ function draftShots(
       });
     } else groups.at(-1)?.shots.push(...draftParagraph(source, number, shape));
   }
-  return { place, skipped, groups: groups.filter(({ shots }) => shots.length > 0) };
+  const isKept = (group: OwnShots['groups'][number]) =>
+    group.shots.length > 0 || (isJoined && group.scene !== null && group === groups.at(-1));
+  return { place, skipped, groups: groups.filter(isKept) };
 
   function draftParagraph(from: ScriptSource, paragraph: number, shape: ParagraphShape): OwnShot[] {
     const text = from.paragraphs[paragraph - 1] ?? '';
-    const lead = labelBefore(text, 0, shape.colons[0] ?? 0);
-    const speaker = lead && people.get(lead.label);
-    const spans = speaker
-      ? without(possibleSpeech(text, shape), shape.asides).flatMap((span) => {
-          const words = trimSpan(text, span);
-          return words && hasWord(text.slice(words.start, words.end))
-            ? splitLongSpan(text, words)
-            : [];
-        })
-      : [];
-    const lines = spans.map((span, index) => ({
-      id: String(index),
-      paragraph,
-      ...span,
-      characterId: null,
-      tone: shape.asides
-        .filter((one) => one.end <= span.start && one.start >= (spans[index - 1]?.end ?? 0))
-        .map((one) => text.slice(one.start + 1, one.end - 1).trim())
-        .join('，')
-        .slice(0, LINE_TONE_MAX_LENGTH),
-      offscreen: saysOffscreen(lead?.label ?? ''),
-    }));
-    const action =
-      lines.length > 0 ? '' : text.trim().slice(0, SHOT_ACTION_MAX_LENGTH).toWellFormed();
+    // 称呼正好是认识的人，或者紧接着他前一句的，才当成台词，其余的留在动作里。
+    const speech = possibleSpeech(text, shape);
+    const leads = leadsOf(text, shape, speech);
+    const units = speech.flatMap((span, index) => {
+      const lead = leads[index];
+      const speaker = people.get(lead?.label ?? '');
+      const from = speech[index - 1]?.end ?? 0;
+      const isJoined = index > 0 && !hasWord(text.slice(from, span.start));
+      if (!lead || !speaker || (lead.own === null && !isJoined)) return [];
+      return [{ span, lead, speaker }];
+    });
+    const lines = units.flatMap(({ span, lead, speaker }) =>
+      without([span], shape.asides).flatMap((part) => {
+        const words = trimSpan(text, part);
+        if (!words || !hasWord(text.slice(words.start, words.end))) return [];
+        // 括号跟着它后面的那一句。
+        const inside = shape.asides.filter(
+          (one) => one.start >= span.start && one.end <= words.start,
+        );
+        const before = [...lead.asides, ...inside].at(-1);
+        return splitLongSpan(text, words).map((one, index) => ({
+          ...one,
+          id: `${one.start}`,
+          paragraph,
+          characterId: speaker,
+          tone:
+            before && index === 0
+              ? text
+                  .slice(before.start + 1, before.end - 1)
+                  .trim()
+                  .slice(0, LINE_TONE_MAX_LENGTH)
+                  .toWellFormed()
+              : '',
+          offscreen: saysOffscreen(lead.label ?? ''),
+        }));
+      }),
+    );
+    const narration =
+      lines.length === 0
+        ? text.trim()
+        : cut(
+            text,
+            units
+              .flatMap(({ span, lead }) => [
+                ...lead.asides,
+                { start: lead.start ?? span.start, end: span.end },
+              ])
+              .map((span) => withQuotes(text, shape, span))
+              .sort(byStart),
+          );
+    const action = narration.slice(0, SHOT_ACTION_MAX_LENGTH).toWellFormed();
     const cast = new Set([...mentioned(action)].flatMap((name) => people.get(name) ?? []));
-    if (speaker && lines.some((line) => !line.offscreen)) cast.add(speaker);
+    for (const line of lines) if (!line.offscreen) cast.add(line.characterId);
     return [
       {
         paragraphs: [paragraph],
@@ -1333,12 +1680,14 @@ function draftShots(
         isRewritten: false,
         action,
         cast: [...cast].slice(0, SHOT_CAST_MAX).map((id) => ({ id })),
-        lines: lines.slice(0, SHOT_LINES_MAX).map(({ start, end, tone, offscreen }) => ({
-          character: { id: speaker ?? '' },
-          text: text.slice(start, end),
-          tone,
-          offscreen,
-        })),
+        lines: lines
+          .slice(0, SHOT_LINES_MAX)
+          .map(({ start, end, characterId, tone, offscreen }) => ({
+            character: { id: characterId },
+            text: text.slice(start, end),
+            tone,
+            offscreen,
+          })),
       },
     ];
   }

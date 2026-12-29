@@ -13,18 +13,16 @@ import {
   type ShotSource,
   type SourceLine,
 } from './rescript.ts';
-import {
-  type ActionEdit,
-  compareScripts,
-  editAction,
-  moveShots,
-  type Part,
-  type Planned,
-  sortLines,
-} from './rescript-plan.ts';
+import { type ActionPart, combineActions } from './rescript-action.ts';
+import { compareScripts, moveShots, type Part, type Planned, sortLines } from './rescript-plan.ts';
 import type { Span } from './script.ts';
 import { withoutSpaces } from './script-diff.ts';
-import { SHOT_CAST_MAX, SHOT_LINES_MAX, type ShotContent } from './shots.ts';
+import {
+  SHOT_ACTION_MAX_LENGTH,
+  SHOT_CAST_MAX,
+  SHOT_LINES_MAX,
+  type ShotContent,
+} from './shots.ts';
 
 /** 改好的一句台词。原来就有的沿用编号，所以配音还在。 */
 export interface TargetLine extends Omit<OwnLine, 'character'> {
@@ -64,8 +62,9 @@ export interface RescriptTarget {
 export function applyRescript(
   input: RescriptInput,
   decisions: readonly RescriptDecision[],
+  plan: Planned = compareScripts(input),
 ): RescriptTarget {
-  return new Application(input, decisions).run();
+  return new Application(input, decisions, plan).run();
 }
 
 interface WorkingScene extends Omit<TargetScene, 'shots'> {
@@ -87,9 +86,9 @@ class Application {
   scenes: WorkingScene[] = [];
   created = 0;
 
-  constructor(input: RescriptInput, decisions: readonly RescriptDecision[]) {
+  constructor(input: RescriptInput, decisions: readonly RescriptDecision[], plan: Planned) {
     this.input = input;
-    this.plan = compareScripts(input);
+    this.plan = plan;
     this.title = input.episode.title;
     this.shots = new Map(
       input.episode.scenes.flatMap(({ shots }) => shots.map((shot) => [shot.id, shot] as const)),
@@ -306,17 +305,23 @@ class Application {
 
   private applyAction(target: WorkingShot) {
     const changes = this.changesOf('action', target.key);
-    const own = changes
-      .filter(({ key }) => this.choiceOf(key) === 'own')
-      .map((change) => this.ownOf(change, 'action'));
-    if (new Set(own).size > 1) throw new RescriptError('同一个镜头的动作写了两种，请写成一样的');
-    if (own[0] !== undefined) {
-      target.action = own[0];
-    } else {
-      const edits = changes.flatMap(({ key }): ActionEdit[] =>
-        this.choiceOf(key) === 'follow' ? (this.plan.actions.get(key)?.edits ?? []) : [],
-      );
-      if (edits.length > 0) target.action = editAction(target.action, edits);
+    const parts = changes.flatMap((change): ActionPart[] => {
+      const choice = this.choiceOf(change.key);
+      if (choice === 'own') return [{ own: this.ownOf(change, 'action') }];
+      return choice === 'follow' ? [{ edits: change.edits ?? [] }] : [];
+    });
+    if (parts.length > 0) {
+      const action = combineActions(target.action, parts);
+      if (action === null) {
+        const number = this.shots.get(target.key)?.number;
+        throw new RescriptError(
+          `镜头 ${number} 的动作有几处改到了同一个地方，合不起来。请把这几处都选“我自己来”，写成一样的`,
+        );
+      }
+      if (action.length > SHOT_ACTION_MAX_LENGTH) {
+        throw new RescriptError(`动作最多 ${SHOT_ACTION_MAX_LENGTH} 个字符`);
+      }
+      target.action = action;
     }
     // 换了人说话，他又在画面里，就要出场。
     for (const { character, offscreen } of this.newSpeakers(target)) {
@@ -348,34 +353,55 @@ class Application {
   // ---- 挪动、新加和删除 ----
 
   private move() {
-    const moves = this.changesOf('moved')
-      .filter(({ key }) => this.choiceOf(key) === 'follow')
+    const moves = this.changesOf('moved').filter(({ key }) => this.choiceOf(key) === 'follow');
+    const scenes = moves
+      .filter((change) => change.sceneId !== null)
       .sort((a, b) => (a.next[0] ?? 0) - (b.next[0] ?? 0));
-    for (const { sceneId, shotIds, to } of moves) {
-      if (to === null) continue;
-      if ('afterSceneId' in to) {
-        const scene = this.scenes.find((one) => one.id === sceneId);
-        if (!scene) continue;
-        const rest = this.scenes.filter((one) => one !== scene);
-        const index = rest.findIndex((one) => one.id === to.afterSceneId) + 1;
-        this.scenes = [...rest.slice(0, index), scene, ...rest.slice(index)];
-        continue;
-      }
-      const moving = this.scenes
-        .flatMap((scene) => scene.shots)
-        .filter((shot) => shotIds.includes(shot.key));
-      // 前面的可能已经挪到别的场去了。
-      const target =
-        this.scenes.find((scene) => scene.shots.some((shot) => shot.key === to.after)) ??
-        this.scenes.find((scene) => scene.id === to.sceneId);
-      for (const scene of this.scenes) {
-        if (scene !== target) scene.shots = scene.shots.filter((shot) => !moving.includes(shot));
-      }
-      if (!target) continue;
-      const wrapped = new Map(target.shots.concat(moving).map((shot) => [shot, byKey(shot)]));
-      const wrap = (shots: WorkingShot[]) => shots.flatMap((shot) => wrapped.get(shot) ?? []);
-      target.shots = moveShots(wrap(target.shots), wrap(moving), to.after).map(({ shot }) => shot);
+    for (const { sceneId, to } of scenes) {
+      const scene = this.scenes.find((one) => one.id === sceneId);
+      if (!scene || to === null || !('afterSceneId' in to)) continue;
+      const rest = this.scenes.filter((one) => one !== scene);
+      const index = rest.findIndex((one) => one.id === to.afterSceneId) + 1;
+      this.scenes = [...rest.slice(0, index), scene, ...rest.slice(index)];
     }
+    const shots = moves
+      .filter((change) => change.sceneId === null)
+      .sort((a, b) => this.nextOf(a.shotIds) - this.nextOf(b.shotIds));
+    for (const { shotIds, to } of shots) {
+      const target = this.scenes.find((one) => to && 'sceneId' in to && one.id === to.sceneId);
+      if (target) this.moveInto(target, shotIds);
+    }
+  }
+
+  /** 这几个镜头里最前面的，在新剧本的第几段。 */
+  private nextOf = (shotIds: readonly string[]) =>
+    this.plan.placed.find((shot) => shotIds.includes(shot.shotId))?.next ?? 0;
+
+  /** 放进这一场，跟在新剧本里前面最近的、也在这一场的镜头后面。前面的可能没有照着挪，所以现找。 */
+  private moveInto(target: WorkingScene, shotIds: readonly string[]) {
+    const ids = new Set(shotIds);
+    const moving = shotIds.flatMap(
+      (id) => this.scenes.flatMap((scene) => scene.shots).find((shot) => shot.key === id) ?? [],
+    );
+    for (const scene of this.scenes) {
+      if (scene !== target) scene.shots = scene.shots.filter((shot) => !ids.has(shot.key));
+    }
+    const next = this.nextOf(shotIds);
+    // 接着要挪进新的一场的，不能跟在它后面。
+    const leaving = new Set(
+      this.changesOf('added').flatMap(({ key, joins }) =>
+        this.choiceOf(key) === 'keep' ? [] : joins,
+      ),
+    );
+    const here = new Set(target.shots.map((shot) => shot.key));
+    const after = this.plan.placed.findLast(
+      ({ shotId, next: place }) =>
+        place < next && here.has(shotId) && !ids.has(shotId) && !leaving.has(shotId),
+    );
+    const wrapped = new Map(target.shots.concat(moving).map((shot) => [shot, byKey(shot)]));
+    const wrap = (shots: WorkingShot[]) => shots.flatMap((shot) => wrapped.get(shot) ?? []);
+    const at = after?.shotId ?? null;
+    target.shots = moveShots(wrap(target.shots), wrap(moving), at).map(({ shot }) => shot);
   }
 
   private addShots() {
@@ -385,8 +411,10 @@ class Application {
     for (const change of this.changesOf('added').sort(
       (a, b) => (a.next[0] ?? 0) - (b.next[0] ?? 0),
     )) {
-      if (this.choiceOf(change.key) !== 'own') continue;
-      const { place, skipped, groups } = this.ownOf(change, 'shots');
+      const choice = this.choiceOf(change.key);
+      if (choice === 'keep') continue;
+      const { place, skipped, groups } =
+        choice === 'follow' ? change.draft : this.ownOf(change, 'shots');
       this.checkCovered(
         change.next,
         skipped,
@@ -400,22 +428,37 @@ class Application {
       );
       if (!home && (place || groups.some(({ scene }) => scene === null)))
         throw new RescriptError('要放新镜头的地方已经不在了，请重新选择');
-      for (const { scene, shots } of groups) {
+      let created: WorkingScene | null = null;
+      for (const [index, { scene, shots }] of groups.entries()) {
+        const isLast = index === groups.length - 1;
+        if (shots.length === 0 && !(scene && isLast && change.joins.length > 0)) {
+          throw new RescriptError('新的一场里还没有镜头');
+        }
         const added = this.toNewShots(shots);
         if (scene === null && home && place) {
           const spot = `${place.sceneId}:${place.after}`;
           const after = tails.get(spot) ?? place.after;
-          const index = after === null ? 0 : home.shots.findIndex((shot) => shot.key === after) + 1;
-          home.shots.splice(index, 0, ...added);
+          const at = after === null ? 0 : home.shots.findIndex((shot) => shot.key === after) + 1;
+          home.shots.splice(at, 0, ...added);
           const last = added.at(-1);
           if (last) tails.set(spot, last.key);
           continue;
         }
         if (scene === null) continue;
-        const created: WorkingScene = { id: null, ...scene, shots: added };
+        created = { id: null, ...scene, shots: added };
         const before = home ? (lastScene.get(home) ?? home) : this.scenes.at(-1);
         this.scenes.splice(before ? this.scenes.indexOf(before) + 1 : 0, 0, created);
         if (home) lastScene.set(home, created);
+      }
+      // 新的标题后面已有的镜头，跟着进新的一场，排在新镜头后面。
+      if (created) {
+        const joined = new Set(change.joins);
+        const all = this.scenes.flatMap((scene) => scene.shots);
+        const moving = change.joins.flatMap((id) => all.find((shot) => shot.key === id) ?? []);
+        for (const scene of this.scenes) {
+          scene.shots = scene.shots.filter((shot) => !joined.has(shot.key));
+        }
+        created.shots.push(...moving);
       }
     }
   }
@@ -475,6 +518,10 @@ class Application {
     for (const scene of this.scenes) {
       scene.shots = scene.shots.filter((shot) => !gone.has(shot.key));
     }
+    // 标题删掉了，镜头也都走了的场，不留着空的。
+    this.scenes = this.scenes.filter(
+      ({ id, shots }) => id === null || shots.length > 0 || !this.plan.homeless.has(id),
+    );
   }
 
   /** 合成一段的镜头必须前后相连。被隔开的，前面的留在原来那一段，后面的单独成一段。 */

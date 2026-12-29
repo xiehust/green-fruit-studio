@@ -487,6 +487,235 @@ test('之后又改过就不能撤销；连着换两次的，从后往前一次�
   expect((await compare(story, oldId)).plan.changes.map((one) => one.kind)).toEqual(['line']);
 });
 
+const spoken =
+  '那只黑猫又回来了，它一直跟着他们，从城里跟到了这个没有人的旧站台上，一步也不肯离开。';
+
+test('新加的镜头生成过之后，不能再撤销，写明原因；花过钱的候选还在，选用也在', async () => {
+  const story = await newProduced();
+  const { episode } = story;
+  const nextId = await importNext(story, (text) => {
+    text.splice(4, 0, spoken);
+  });
+  const { plan } = await compare(story, nextId);
+  const [added] = plan.changes;
+  if (added?.kind !== 'added') throw new Error('应该是新加的一处');
+  const { records } = await rescript(episode.id, nextId, [
+    { key: added.key, choice: 'own', own: { shots: added.draft } },
+  ]);
+  const id = records[0]?.id ?? '';
+  expect(records[0]?.undo).toEqual({ can: true, why: '' });
+
+  const fresh = shotWith(await shotsOf(episode), '那只黑猫又回来了');
+  const job = await settings.submitVideo(fresh);
+  // 正在生成的也一样：钱已经占着了。
+  const why = expect.stringContaining(`在镜头 ${fresh.number} 里已经生成过`);
+  expect((await recordsOf(episode.id))[0]?.undo).toEqual({ can: false, why });
+  await completeJobs(studio);
+  const refused = await undo(id);
+  expect([refused.statusCode, refused.json().message]).toEqual([409, why]);
+  expect((await settings.shotJobs(fresh.id)).candidates.map((one) => one.jobId)).toEqual([job.id]);
+});
+
+test('从合成的一段里分出来的镜头生成过之后，也不能撤销', async () => {
+  const story = await newProduced();
+  const { episode } = story;
+  const shots = await shotsOf(episode);
+  const at = shots.findIndex((shot, index) => shot.segment.id === shots[index + 1]?.segment.id);
+  const [first, second] = at === -1 ? [shots[0], shots[1]] : [shots[at], shots[at + 1]];
+  if (!first || !second) throw new Error('镜头不够');
+  // 模拟的拆分不一定合成一段，直接在库里合起来。
+  await studio.pool.query('update shots set segment_id = $1 where id = $2', [
+    first.segment.id,
+    second.id,
+  ]);
+  const { paragraphs } = (
+    await studio.pool.query('select paragraphs from shot_sources where shot_id = $1', [second.id])
+  ).rows[0] as { paragraphs: number[] };
+  const nextId = await importNext(story, (text) => {
+    text.splice((paragraphs[0] ?? 0) - 1, 0, spoken);
+  });
+  const { plan } = await compare(story, nextId);
+  const { records } = await rescript(
+    episode.id,
+    nextId,
+    plan.changes.map((one) =>
+      one.kind === 'added'
+        ? { key: one.key, choice: 'own', own: { shots: one.draft } }
+        : { key: one.key, choice: 'keep' },
+    ),
+  );
+  const moved = await settings.readShot(second.id);
+  expect(moved.segment.id).not.toBe(first.segment.id);
+  expect(records[0]?.undo?.can).toBe(true);
+  await settings.submitVideo(moved);
+  await completeJobs(studio);
+  expect((await undo(records[0]?.id ?? '')).statusCode).toBe(409);
+  expect((await settings.shotJobs(second.id)).candidates).toHaveLength(1);
+});
+
+test('标题删掉：两场合成一场，空了的那一场去掉；撤销之后回来，和原来一样', async () => {
+  const story = await newProduced();
+  const { episode } = story;
+  const before = await readRows(studio.db, episode.id);
+  const nextId = await importNext(story, (text) => {
+    text.splice(6, 1);
+  });
+  const { plan, effects } = await compare(story, nextId);
+  expect(plan.changes).toMatchObject([{ kind: 'moved', cause: 'heading', old: [7, 8, 9, 10] }]);
+  const [moved] = plan.changes;
+  // 换了地点，这几段的候选都会过期。
+  expect(effects[moved?.key ?? '']?.candidates).toBeGreaterThan(0);
+  const { summary } = await preview(episode.id, nextId, follow(plan.changes));
+  expect(summary.scenes).toEqual([
+    { label: '第 2 场 · 末班车厢 · 夜，内景', what: ['标题删掉了，里面也没有镜头了，去掉'] },
+  ]);
+  const { records } = await rescript(episode.id, nextId, follow(plan.changes));
+  const { scenes } = await settings.readEpisode(episode.id);
+  expect(scenes.map((scene) => scene.location.name)).toEqual(['旧站台']);
+  expect(scenes[0]?.shots).toHaveLength(before.shots.length);
+
+  expect((await undo(records[0]?.id ?? '')).statusCode).toBe(200);
+  const plain = (rows: object[]) =>
+    rows.map((row) => ({ ...row, version: undefined, save_id: undefined }));
+  const after = await readRows(studio.db, episode.id);
+  expect(plain(after.scenes)).toEqual(plain(before.scenes));
+  expect(plain(after.shots)).toEqual(plain(before.shots));
+  expect((await stagesOf(episode)).every(([, stage]) => stage === 'selected')).toBe(true);
+});
+
+test('中间加了标题：建新的一场，后面的镜头挪进去', async () => {
+  const story = await newEpisode();
+  const { episode } = story;
+  const nextId = await importNext(story, (text) => {
+    text.splice(9, 0, '1-3 医院天台 清晨 外');
+  });
+  const { plan } = await compare(story, nextId);
+  expect(plan.changes).toMatchObject([{ kind: 'added', choices: ['follow', 'keep', 'own'] }]);
+  const shot = shotWith(await shotsOf(episode), '忽然全灭了');
+  await rescript(episode.id, nextId, follow(plan.changes));
+  const { scenes } = await settings.readEpisode(episode.id);
+  expect(scenes.map((scene) => scene.location.name)).toEqual(['旧站台', '末班车厢', '医院天台']);
+  expect(scenes[2]?.shots[0]?.id).toBe(shot.id);
+});
+
+test('两个窗口先后确认：后一个说明别处改过，不说主人漏了', async () => {
+  const story = await newEpisode();
+  const { episode } = story;
+  const [first, second] = [
+    await importNext(story, (text) => {
+      text[3] = '阿栀：你怎么还站在雨里，不进去躲一躲？';
+    }),
+    await importNext(story, (text) => {
+      text[4] = '陆沉：走吧。';
+    }),
+  ];
+  const mine = await compare(story, second);
+  const decisions = follow(mine.plan.changes);
+  const seen = await preview(episode.id, second, decisions);
+  await rescript(episode.id, first, follow((await compare(story, first)).plan.changes));
+
+  const late = await tryConfirm(episode.id, second, decisions, seen);
+  expect([late.statusCode, late.json().error]).toEqual([409, 'version_conflict']);
+  const again = (fingerprint?: string) =>
+    me.send('POST', `/api/episodes/${episode.id}/rescript/preview`, {
+      body: { scriptEpisodeId: second, decisions, ...(fingerprint && { seen: fingerprint }) },
+    });
+  expect((await again(mine.fingerprint)).statusCode).toBe(409);
+  // 看的就是最新的，真的漏了。
+  expect((await again((await compare(story, second)).fingerprint)).statusCode).toBe(400);
+});
+
+test('要删的镜头正在生成时，写明有几个，不会看不出来', async () => {
+  const story = await newProduced();
+  const { episode } = story;
+  const target = shotWith(await shotsOf(episode), '等最后一班车');
+  await settings.submitVideo(target);
+  const nextId = await importNext(story, (text) => {
+    text.splice(4, 1);
+  });
+  const { plan, effects } = await compare(story, nextId);
+  const decisions = plan.changes.map(
+    (one): RescriptDecision => ({ key: one.key, choice: 'follow' }),
+  );
+  expect(effects[`shot:${target.id}`]?.active).toBe(1);
+  expect((await preview(episode.id, nextId, decisions)).summary.expiring.active).toBe(1);
+  await completeJobs(studio);
+});
+
+test('一个镜头的动作有两处决定时，预览给出合起来的样子', async () => {
+  const story = await newEpisode();
+  const { episode } = story;
+  const shots = await shotsOf(episode);
+  const [first, other] = [shotWith(shots, '灯光忽明忽暗'), shotWith(shots, '远处传来汽笛声')];
+  // 让一个镜头照着两段。
+  expect((await me.send('DELETE', `/api/shots/${other.id}`)).statusCode).toBe(204);
+  const action = `${SCRIPT[2]}\n${SCRIPT[5]}`;
+  await studio.pool.query('update shots set action = $1 where id = $2', [action, first.id]);
+  await studio.pool.query('delete from shot_sources where shot_id = $1', [first.id]);
+  await studio.pool.query(
+    `insert into shot_sources (shot_id, work_id, paragraphs, lines, action)
+      select id, work_id, '{3,6}', '[]', $2 from shots where id = $1`,
+    [first.id, action],
+  );
+  const nextId = await importNext(story, (text) => {
+    text[2] = '雨水顺着生锈的站牌往下淌，灯全灭了。';
+    text[5] = '远处传来汽笛声，两个人同时站起来。';
+  });
+  const { plan } = await compare(story, nextId);
+  const own = plan.changes.filter((one) => one.kind === 'action' && one.shotId === first.id);
+  expect(own).toHaveLength(2);
+  const written = action.replace('灯光忽明忽暗', '灯光刺眼');
+  const decisions = plan.changes.map((one): RescriptDecision => {
+    if (one.key === own[0]?.key) return { key: one.key, choice: 'own', own: { action: written } };
+    return { key: one.key, choice: one.choices.includes('follow') ? 'follow' : 'keep' };
+  });
+  const after = '雨水顺着生锈的站牌往下淌，灯光刺眼。\n远处传来汽笛声，两个人同时站起来。';
+  const { actions } = await preview(episode.id, nextId, decisions);
+  expect(actions).toEqual([{ shotId: first.id, number: first.number, before: action, after }]);
+  await rescript(episode.id, nextId, decisions);
+  expect((await settings.readShot(first.id)).action).toBe(after);
+});
+
+test('studio 更新后表里加了列，以前换过的不能撤销，写明是因为更新', async () => {
+  const story = await newEpisode();
+  const { episode } = story;
+  const nextId = await importNext(story, (text) => {
+    text[4] = '陆沉：走吧。';
+  });
+  await rescript(episode.id, nextId, follow((await compare(story, nextId)).plan.changes));
+  await studio.pool.query('alter table shots add column added_later integer not null default 0');
+  const [record] = await recordsOf(episode.id);
+  await studio.pool.query('alter table shots drop column added_later');
+  expect(record?.undo).toEqual({ can: false, why: expect.stringContaining('studio 更新过') });
+});
+
+test('删镜头先等着场，不会和换剧本互相等', async () => {
+  const story = await newEpisode();
+  const [shot] = await shotsOf(story.episode);
+  if (!shot) throw new Error('没有镜头');
+  const holder = await studio.pool.connect();
+  try {
+    await holder.query('begin');
+    // 换剧本也是先锁场、再锁镜头。
+    await holder.query('select id from scenes where id = $1 for update', [shot.scene.id]);
+    const removing = me.send('DELETE', `/api/shots/${shot.id}`);
+    const isWaiting = async () => {
+      const { rows } = await studio.pool.query(
+        `select 1 from pg_stat_activity
+          where wait_event_type = 'Lock' and datname = current_database()`,
+      );
+      return rows.length > 0;
+    };
+    await expect.poll(isWaiting).toBe(true);
+    await holder.query('select id from shots where id = $1 for update nowait', [shot.id]);
+    await holder.query('commit');
+    expect((await removing).statusCode).toBe(204);
+  } finally {
+    await holder.query('rollback');
+    holder.release();
+  }
+});
+
 // ---- 剧本页、顶栏 ----
 
 test('换过之后，顶栏和剧本列表都认得现在用的是哪一份', async () => {

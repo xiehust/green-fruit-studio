@@ -11,6 +11,7 @@ import {
   ACTIVE_STATUSES,
   applyRescript,
   type ChangeEffect,
+  compareScripts,
   type EpisodeRescripts,
   episodeLabel,
   type ModeCents,
@@ -20,6 +21,7 @@ import {
   type RescriptChange,
   type RescriptDecision,
   RescriptError,
+  type RescriptPlan,
   type RescriptPreview,
   type RescriptShot,
   type RescriptSplit,
@@ -36,7 +38,15 @@ import { isNameTaken, violatesForeignKey, violatesUnique } from './database-erro
 import { ApiError } from './errors.ts';
 import { fingerprintOf } from './freshness.ts';
 import { lockEpisode, type RescriptState, readRescriptState } from './rescript-state.ts';
-import { type BeforeRescript, hashOf, readLinks, readRows, restoreRows } from './rescript-undo.ts';
+import {
+  type BeforeRescript,
+  type EpisodeRows,
+  hashOf,
+  readLinks,
+  readRows,
+  restoreRows,
+  whyNotUndo,
+} from './rescript-undo.ts';
 import { type Written, writeTarget } from './rescript-write.ts';
 import { readSegments, type SegmentContent } from './segments.ts';
 
@@ -61,6 +71,7 @@ export const readRescript = (
   readConsistently(db, async (snapshot) => {
     const state = await readRescriptState(snapshot, episodeId, scriptEpisodeId);
     const plan = planRescript(state.input);
+    const rows = await readRows(snapshot, episodeId);
     const { episode, known, limits } = state.input;
     const shots = episode.scenes.flatMap((scene) => scene.shots.map((shot) => ({ shot, scene })));
     const info = await readLabel(snapshot, episodeId);
@@ -74,6 +85,7 @@ export const readRescript = (
       old: toScript(state.old),
       next: toScript(state.next),
       plan,
+      fingerprint: seenOf(state, rows),
       effects: await readEffects(snapshot, state, plan.changes),
       scenes: episode.scenes.map(({ id, location, time }) => ({
         id,
@@ -95,6 +107,10 @@ export const readRescript = (
       workerRunning: await isWorkerRunning(snapshot),
     };
   });
+
+/** 对照时看到的内容：两份剧本，和这一集现在的样子。 */
+const seenOf = ({ old, next }: RescriptState, rows: EpisodeRows) =>
+  fingerprintOf([old.id, next.id, hashOf(rows)]);
 
 async function readLabel(db: Kysely<Database>, episodeId: string) {
   const row = await db
@@ -245,16 +261,29 @@ async function readEffects(
     ];
     switch (change.kind) {
       case 'title':
-      case 'added':
         return [];
+      case 'added':
+        return own(change.joins);
       case 'scene':
         return own(
           input.episode.scenes
             .filter((scene) => scene.id === change.sceneId)
             .flatMap((scene) => scene.shots.map((shot) => shot.id)),
         );
-      case 'moved':
-        return own(change.splits);
+      case 'moved': {
+        const { to } = change;
+        const target = input.episode.scenes.find(
+          (scene) => to && 'sceneId' in to && scene.id === to.sceneId,
+        );
+        // 地点和时间都会发给模型。
+        const isElsewhere = (id: string) => {
+          const from = input.episode.scenes.find((scene) =>
+            scene.shots.some((shot) => shot.id === id),
+          );
+          return target && (from?.locationId !== target.locationId || from.time !== target.time);
+        };
+        return own([...change.splits, ...change.shotIds.filter(isElsewhere)]);
+      }
       default:
         return own([change.shotId]);
     }
@@ -264,8 +293,15 @@ async function readEffects(
   const { candidates, takes, selected, contents } = await readFresh(db, segmentIds);
   const active = await readActive(db, {
     segmentIds,
-    lineIds: changes.flatMap((change) => (change.kind === 'line' ? change.lineId : [])),
+    lineIds: changes.flatMap((change) => {
+      if (change.kind === 'shot_gone') {
+        return shots.get(change.shotId)?.lines.map((line) => line.id) ?? [];
+      }
+      return change.kind === 'line' ? change.lineId : [];
+    }),
   });
+  const activeOf = (ids: readonly string[]) =>
+    ids.reduce((sum, id) => sum + (active.get(id) ?? 0), 0);
   const gone = changes.flatMap((change) =>
     change.kind === 'shot_gone' ? (shots.get(change.shotId) ?? []) : [],
   );
@@ -301,9 +337,13 @@ async function readEffects(
       takes: speeches.length,
       candidates: videos.length,
       selected: [...videos, ...speeches].filter((id) => selected.has(id)).length,
+      // 要删掉的镜头正在生成的也算上：钱已经占着，做完之后只在生成记录里。
       active:
-        segments.reduce((sum, id) => sum + (active.get(id) ?? 0), 0) +
-        (isRespoken ? (active.get(change.lineId) ?? 0) : 0),
+        activeOf(own) +
+        (isRespoken ? activeOf([change.lineId]) : 0) +
+        (change.kind === 'shot_gone'
+          ? activeOf(shots.get(change.shotId)?.lines.map((line) => line.id) ?? [])
+          : 0),
       redo,
       spent: change.kind === 'shot_gone' ? (spending.get(change.shotId) ?? noSpending()) : null,
     };
@@ -314,6 +354,13 @@ async function readEffects(
 
 // ---- 预览和确认 ----
 
+interface RescriptRequest {
+  episodeId: string;
+  scriptEpisodeId: string;
+  decisions: RescriptDecision[];
+  /** 决定时看的那份对照。 */
+  seen?: string | undefined;
+}
 interface Applied extends RescriptPreview {
   state: RescriptState;
   before: BeforeRescript;
@@ -325,19 +372,16 @@ interface Applied extends RescriptPreview {
  */
 async function apply(
   trx: Transaction<Database>,
-  {
-    episodeId,
-    scriptEpisodeId,
-    decisions,
-  }: { episodeId: string; scriptEpisodeId: string; decisions: RescriptDecision[] },
+  { episodeId, scriptEpisodeId, decisions, seen }: RescriptRequest,
 ): Promise<Applied> {
   await lockEpisode(trx, episodeId);
   const state = await readRescriptState(trx, episodeId, scriptEpisodeId);
   if (state.old.id === state.next.id) {
     throw new ApiError(409, 'not_ready', '这一集已经在用这份剧本');
   }
-  const target = applyRescript(state.input, decisions);
   const rows = await readRows(trx, episodeId);
+  const plan = compareScripts(state.input);
+  const target = tryApply();
   const segmentIds = rows.segments.map((segment) => segment.id);
   const fresh = await readFresh(trx, segmentIds);
   const active = await readActive(trx, {
@@ -367,14 +411,27 @@ async function apply(
   });
   const removed = await readSpendingOfShots(trx, withoutSharedSegments(removedShots, oldShots));
 
+  const actions = target.scenes.flatMap((scene) =>
+    scene.shots.flatMap(({ id, action: after }) => {
+      const own = plan.changes.filter((one) => one.kind === 'action' && one.shotId === id);
+      const made = own.filter((one) =>
+        decisions.some(({ key, choice }) => key === one.key && choice !== 'keep'),
+      );
+      const shot = oldShots.find((one) => one.id === id);
+      if (!shot || made.length < 2) return [];
+      return [{ shotId: shot.id, number: shot.number, before: shot.action, after }];
+    }),
+  );
   const written = await writeTarget(trx, state, target);
   const now = await readFresh(trx, [...new Set(written.shots.map((shot) => shot.segmentId))]);
-  const summary = summarize({ state, decisions, written, fresh, now, active, segmentOf, removed });
+  const seenShots = { fresh, now, active, segmentOf, removed };
+  const summary = summarize({ state, plan, decisions, written, ...seenShots });
   return {
     state,
     omitted: target.omitted,
     before: { ...rows, ...links },
     summary,
+    actions,
     fingerprint: fingerprintOf([
       state.old.id,
       state.next.id,
@@ -384,6 +441,16 @@ async function apply(
       { ...summary, shots: summary.shots.map(({ number, what }) => [number, what]) },
     ]),
   };
+
+  function tryApply() {
+    try {
+      return applyRescript(state.input, decisions, plan);
+    } catch (error) {
+      // 决定的时候是对的，是别处改过了，不是主人漏了。
+      const isStale = seen !== undefined && seen !== seenOf(state, rows);
+      throw error instanceof RescriptError && isStale ? changed() : error;
+    }
+  }
 }
 
 /** 视频的花费算在整段上。段里还有别的镜头留着时，那一段的不算进删掉的。 */
@@ -395,6 +462,7 @@ const withoutSharedSegments = (removed: readonly RescriptShot[], all: readonly R
 
 function summarize({
   state,
+  plan,
   decisions,
   written,
   fresh,
@@ -404,6 +472,7 @@ function summarize({
   removed,
 }: {
   state: RescriptState;
+  plan: RescriptPlan;
   decisions: readonly RescriptDecision[];
   written: Written;
   fresh: Fresh;
@@ -413,16 +482,17 @@ function summarize({
   removed: SpendingByMode;
 }): RescriptSummary {
   const { input } = state;
-  const plan = planRescript(input);
   const choiceOf = new Map(decisions.map((one) => [one.key, one.choice]));
   const choices = plan.changes.map(({ key, preset }) => choiceOf.get(key) ?? preset);
   const count = (choice: RescriptDecision['choice']) =>
     choices.filter((one) => one === choice).length;
 
   const moved = new Set(
-    plan.changes.flatMap((change) =>
-      change.kind === 'moved' && choiceOf.get(change.key) === 'follow' ? change.shotIds : [],
-    ),
+    plan.changes.flatMap((change) => {
+      const isMade = !['keep', undefined].includes(choiceOf.get(change.key));
+      if (change.kind === 'added') return isMade ? change.joins : [];
+      return change.kind === 'moved' && isMade ? change.shotIds : [];
+    }),
   );
   const shots = written.shots.flatMap(({ id, number, segmentId, edits }) => {
     const before = segmentOf.get(id);
@@ -472,22 +542,33 @@ function summarize({
       edits.length > 0 ? (segmentOf.get(id) ?? []) : [],
     ),
   ]);
+  // 删掉的镜头正在生成的，钱已经占着，也写出来。
+  const lostIds = written.removed.flatMap(({ segmentId, lines: own }) => [
+    segmentId,
+    ...own.map((line) => line.id),
+  ]);
   return {
     followed: count('follow'),
     written: count('own'),
     kept: count('keep'),
     title: titleChange(plan.changes, decisions),
-    scenes: written.scenes.flatMap((scene) => {
-      const old = input.episode.scenes.find((one) => one.id === scene.id);
-      const label = state.sceneLabels.get(scene.id) ?? '';
-      if (old && !scene.isChanged) return [];
-      return [
-        {
-          label: scene.isNew ? '新的一场' : label,
-          what: [scene.isNew ? '新加' : '改了地点或时间'],
-        },
-      ];
-    }),
+    scenes: [
+      ...written.scenes.flatMap((scene) => {
+        const old = input.episode.scenes.find((one) => one.id === scene.id);
+        const label = state.sceneLabels.get(scene.id) ?? '';
+        if (old && !scene.isChanged) return [];
+        return [
+          {
+            label: scene.isNew ? '新的一场' : label,
+            what: [scene.isNew ? '新加' : '改了地点或时间'],
+          },
+        ];
+      }),
+      ...written.removedScenes.map((scene) => ({
+        label: state.sceneLabels.get(scene.id) ?? '',
+        what: ['标题删掉了，里面也没有镜头了，去掉'],
+      })),
+    ],
     shots: [
       ...shots,
       ...written.removed.map(({ number }) => ({
@@ -502,7 +583,10 @@ function summarize({
       takes: speeches.length,
       candidates: videos.length,
       selected: [...videos, ...speeches].filter(([jobId]) => fresh.selected.has(jobId)).length,
-      active: [...touched].reduce((sum, id) => sum + (active.get(id) ?? 0), 0),
+      active: [...new Set([...touched, ...lostIds])].reduce(
+        (sum, id) => sum + (active.get(id) ?? 0),
+        0,
+      ),
     },
     redo,
     create,
@@ -524,16 +608,16 @@ function titleChange(
 /** 只用来撤回预览，不是错误。 */
 class Rollback extends Error {
   readonly preview: RescriptPreview;
-  constructor({ summary, fingerprint }: RescriptPreview) {
+  constructor({ summary, actions, fingerprint }: RescriptPreview) {
     super('撤回');
-    this.preview = { summary, fingerprint };
+    this.preview = { summary, actions, fingerprint };
   }
 }
 
 /** 按这些决定改，会改哪些、多少结果会过期、大约多少钱。什么都不会写下来。 */
 export async function previewRescript(
   db: Kysely<Database>,
-  request: { episodeId: string; scriptEpisodeId: string; decisions: RescriptDecision[] },
+  request: RescriptRequest,
 ): Promise<RescriptPreview> {
   return inTransaction(db, async (trx) => {
     throw new Rollback(await apply(trx, request));
@@ -590,6 +674,8 @@ export async function confirmRescript(
     // 同一个请求同时到了两次，前一次已经改好了，后一次看到的就不一样。
     if (await findDone(db, requestId, episodeId)) return { created: false };
     if (violatesUnique(error, 'rescripts_request_id_key')) return { created: false };
+    // 同样的决定预览过，那时是成立的。
+    if (error instanceof ApiError && error.code === 'invalid_input') throw changed();
     throw error;
   }
 }
@@ -648,7 +734,7 @@ export const readRescripts = (db: Kysely<Database>, episodeId: string): Promise<
       .innerJoin('scripts as from', 'from.id', 'old.script_id')
       .innerJoin('script_episodes as new', 'new.id', 'one.to_script_episode_id')
       .innerJoin('scripts as to', 'to.id', 'new.script_id')
-      .select(['one.id', 'one.request_id', 'one.summary', 'one.created_at', 'one.after_hash'])
+      .select(['one.id', 'one.request_id', 'one.summary', 'one.created_at'])
       .select(['one.from_script_episode_id', 'one.to_script_episode_id', 'one.undone_at'])
       .select(['users.username', 'undoer.username as undoer', 'from.name as from', 'to.name as to'])
       .where('one.episode_id', '=', episodeId)
@@ -656,7 +742,7 @@ export const readRescripts = (db: Kysely<Database>, episodeId: string): Promise<
       .orderBy('one.id', 'desc')
       .execute();
     const last = rows.find((row) => row.undone_at === null);
-    const now = last ? hashOf(await readRows(snapshot, episodeId)) : null;
+    const why = last && (await whyNotUndo(snapshot, episodeId, last.id));
     return {
       episode: { id: episodeId, label },
       records: rows.map((row) => ({
@@ -674,14 +760,12 @@ export const readRescripts = (db: Kysely<Database>, episodeId: string): Promise<
           ? null
           : row !== last
             ? { can: false, why: '之后又换过剧本，要先撤销后面的' }
-            : now === row.after_hash
-              ? { can: true, why: '' }
-              : { can: false, why: '之后又改过这一集，撤销会丢掉那些修改' },
+            : { can: !why, why: why ?? '' },
       })),
     };
   });
 
-/** 整个撤销。之后又改过这一集的不能撤销，免得丢掉后来的修改。重复提交没有影响。 */
+/** 整个撤销。之后又改过这一集、或者新镜头又生成过的不能撤销。重复提交没有影响。 */
 export async function undoRescript(
   db: Kysely<Database>,
   { id, userId }: { id: string; userId: string },
@@ -705,13 +789,8 @@ export async function undoRescript(
     const found = all.find((row) => row.id === id);
     if (!found || found.undone_at) return;
     const isLast = all.find((row) => row.undone_at === null) === found;
-    if (!isLast || hashOf(await readRows(trx, episodeId)) !== found.after_hash) {
-      throw new ApiError(
-        409,
-        'version_conflict',
-        '换剧本之后又改过这一集，没有撤销。撤销会丢掉后来的修改',
-      );
-    }
+    const why = isLast ? await whyNotUndo(trx, episodeId, id) : '之后又换过剧本，要先撤销后面的';
+    if (why) throw new ApiError(409, 'version_conflict', `没有撤销：${why}`);
     const { links, selections, ...before } = found.before as BeforeRescript;
     await restoreRows(trx, episodeId, { ...before, links, selections });
     // 前一次换剧本之后没有改过的，现在又回到了那时的样子，仍然能接着撤销。

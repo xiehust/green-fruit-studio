@@ -29,6 +29,8 @@ export interface Written {
   scenes: { id: string; isNew: boolean; isChanged: boolean }[];
   shots: WrittenShot[];
   removed: RescriptShot[];
+  /** 标题删掉了、镜头也都走了，去掉的场。 */
+  removedScenes: RescriptScene[];
   newCharacters: string[];
   newLocations: string[];
 }
@@ -78,6 +80,7 @@ export async function writeTarget(
     scenes: [],
     shots: [],
     removed: [],
+    removedScenes: [],
     newCharacters: people.created,
     newLocations,
   };
@@ -217,12 +220,18 @@ export async function writeTarget(
   // 里面的镜头都删掉、挪走了的段。
   await trx
     .deleteFrom('segments')
-    .where('scene_id', '=', anyOf(written.scenes.map((scene) => scene.id)))
+    .where('scene_id', '=', anyOf([...oldScenes.keys()]))
     .where(({ not, exists, selectFrom }) =>
       not(exists(selectFrom('shots').select('id').whereRef('segment_id', '=', 'segments.id'))),
     )
     .execute();
   await sql`set constraints shots_work_id_scene_id_segment_id_fkey immediate`.execute(trx);
+  const left = new Set(written.scenes.map((scene) => scene.id));
+  written.removedScenes = episode.scenes.filter((scene) => !left.has(scene.id));
+  await trx
+    .deleteFrom('scenes')
+    .where('id', '=', anyOf(written.removedScenes.map((scene) => scene.id)))
+    .execute();
   return written;
 }
 

@@ -54,6 +54,66 @@ export async function readRows(db: Kysely<Database>, episodeId: string): Promise
 
 export const hashOf = (rows: EpisodeRows) => fingerprintOf(rows);
 
+/**
+ * 为什么不能撤销，能撤销时为 null。撤销会删掉换剧本时新加的镜头、段和台词，花过钱的结果就再也选不回来，
+ * 所以它们生成过任何东西之后，就不能撤销。
+ */
+export async function whyNotUndo(
+  db: Kysely<Database>,
+  episodeId: string,
+  id: string,
+): Promise<string | null> {
+  const { before: all, after_hash } = await db
+    .selectFrom('rescripts')
+    .select(['before', 'after_hash'])
+    .where('id', '=', id)
+    .executeTakeFirstOrThrow();
+  const before = all as BeforeRescript;
+  const now = await readRows(db, episodeId);
+  if (hashOf(now) !== after_hash) {
+    return hasNewColumns(before, now)
+      ? 'studio 更新过，这一次是更新之前换的，内容对不上了'
+      : '之后又改过这一集，撤销会丢掉那些修改';
+  }
+  const added = (table: 'shots' | 'segments' | 'lines') => {
+    const old = new Set(before[table].map((row) => row.id));
+    return now[table].flatMap((row) => (old.has(row.id) ? [] : row.id));
+  };
+  const numbers = await db
+    .selectFrom('jobs')
+    .leftJoin('lines', 'lines.id', 'jobs.line_id')
+    .innerJoin('shots', (join) =>
+      join.on((eb) =>
+        eb.or([
+          eb('shots.id', '=', eb.ref('jobs.shot_id')),
+          eb('shots.id', '=', eb.ref('lines.shot_id')),
+          eb('shots.segment_id', '=', eb.ref('jobs.segment_id')),
+        ]),
+      ),
+    )
+    .select('shots.number')
+    .distinct()
+    .where((eb) =>
+      eb.or([
+        eb('jobs.segment_id', '=', anyOf(added('segments'))),
+        eb('jobs.shot_id', '=', anyOf(added('shots'))),
+        eb('jobs.line_id', '=', anyOf(added('lines'))),
+      ]),
+    )
+    .orderBy('shots.number')
+    .execute();
+  if (numbers.length === 0) return null;
+  const which = numbers.map(({ number }) => number).join('、');
+  return `换剧本时新加或分出来的内容，在镜头 ${which} 里已经生成过视频或配音，撤销之后就选不回来了`;
+}
+
+/** 表里后来加了列。 */
+const hasNewColumns = (before: EpisodeRows, now: EpisodeRows) =>
+  (['scenes', 'segments', 'shots', 'cast', 'lines', 'sources'] as const).some((table) => {
+    const [old, one] = [before[table][0], now[table][0]];
+    return old && one && Object.keys(one).some((column) => !(column in old));
+  });
+
 /** 这几个镜头、段和台词的生成任务和选用。删掉之后数据库会断开，撤销时照着接回去。 */
 export async function readLinks(
   db: Kysely<Database>,

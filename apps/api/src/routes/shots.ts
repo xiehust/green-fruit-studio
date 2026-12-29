@@ -101,18 +101,19 @@ export function shotRoutes(
   app.delete('/api/shots/:id', async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params);
     await db.transaction().execute(async (trx) => {
-      const shot = await trx
-        .deleteFrom('shots')
-        .where('id', '=', id)
-        .returning(['segment_id', 'scene_id'])
-        .executeTakeFirst();
-      if (!shot) throw new ApiError(404, 'not_found', '没有这个镜头');
-      // 镜头已经不在了，由所在的场记下这次改动，首页才知道刚才在做哪一集。
+      // 镜头删掉之后，由所在的场记下这次改动，首页才知道刚才在做哪一集。先改场、再删镜头，和换剧本锁住
+      // 它们的先后一样，免得互相等着。
       await trx
         .updateTable('scenes')
         .set({ updated_at: sql<Date>`now()` })
-        .where('id', '=', shot.scene_id)
+        .where('id', '=', (eb) => eb.selectFrom('shots').select('scene_id').where('id', '=', id))
         .execute();
+      const shot = await trx
+        .deleteFrom('shots')
+        .where('id', '=', id)
+        .returning('segment_id')
+        .executeTakeFirst();
+      if (!shot) throw new ApiError(404, 'not_found', '没有这个镜头');
       // 生成段里没有镜头了，也一起删除。
       await trx
         .deleteFrom('segments')

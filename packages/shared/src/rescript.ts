@@ -105,6 +105,8 @@ export type RescriptProblem =
   | 'aside'
   /** 可能多了另一个人的话。 */
   | 'colon'
+  /** 一段里混着叙述和几个人的话，分不清哪些字归哪里。 */
+  | 'mixed'
   | 'long'
   /** 括号里的说明变了，但是语气不是照着它写的。 */
   | 'tone'
@@ -115,7 +117,9 @@ export type RescriptProblem =
   /** 标题的写法认不准，或者时间、地点是主人改过的。 */
   | 'heading'
   /** 镜头里只有一部分挪了地方。 */
-  | 'partial';
+  | 'partial'
+  /** 一段拆给了几个镜头，段里的先后变了。 */
+  | 'within';
 
 interface ChangeBase {
   /** 由台词、镜头或段落的编号组成。镜头在别处改过之后也不变。 */
@@ -167,19 +171,29 @@ export type ActionChange = ChangeBase & {
   before: string;
   /** 不能照着改时为 null。 */
   after: string | null;
+  /** 照着改时换掉的几处。和同一个镜头别处的决定合起来时用，见 combineActions。 */
+  edits: ActionEdit[] | null;
 };
+/** 动作里要换掉的一处，位置按现在的动作算。 */
+export interface ActionEdit extends Span {
+  text: string;
+}
 /** 镜头对应的几段都删掉了。 */
 export type ShotGoneChange = ChangeBase & { kind: 'shot_gone'; shotId: string };
 export type AddedChange = ChangeBase & {
   kind: 'added';
   /** 建议放在哪里。这一集一场都没有时为 null。 */
   place: ShotPlace | null;
-  /** 程序按原文先摆好的，主人改过才用。 */
+  /** 程序按原文先摆好的，主人改过才用。只有一个标题时没有新镜头，可以直接照着改。 */
   draft: OwnShots;
+  /** 最后一个标题后面已有的镜头，照新剧本也在这新的一场里。建了新的一场，它们就挪进去。 */
+  joins: string[];
 };
-/** 换了先后。整场一起挪时 shotIds 是这一场的全部镜头。 */
+/** 换了先后，或者换了场。整场一起挪时 shotIds 是这一场的全部镜头。 */
 export type MovedChange = ChangeBase & {
   kind: 'moved';
+  /** heading：镜头的段落没有挪，是标题删掉或挪动了，照新剧本它在另一场。 */
+  cause: 'moved' | 'heading';
   shotIds: string[];
   sceneId: string | null;
   /** 挪到哪里。挪整场时是哪一场的后面，null 是最前。 */
@@ -221,7 +235,9 @@ export type UnaffectedReason =
   /** 只是原来就没有人念的字，例如招牌上的字。 */
   | 'unspoken'
   /** 只是一个镜头里面的先后，没有台词受影响。 */
-  | 'inside_shot';
+  | 'inside_shot'
+  /** 标题删掉了，前面也没有别的场，镜头留在原来的场。 */
+  | 'no_heading';
 export interface Unaffected {
   old: number | null;
   next: number | null;
@@ -304,7 +320,8 @@ const ownShotsSchema = z.strictObject({
             time: text('时间和光线', SCENE_TIME_MAX_LENGTH),
           })
           .nullable(),
-        shots: z.array(ownShotSchema).min(1, '新的一场里还没有镜头').max(100),
+        /** 只有后面已有的镜头要挪进来时可以是空的。 */
+        shots: z.array(ownShotSchema).max(100),
       }),
     )
     .max(50),
@@ -322,7 +339,7 @@ const ownSchema = z.union([
   }),
   /** 换成这几句。第一句沿用原来的编号，所以原来的配音还在；一句都没有就是删掉。 */
   z.strictObject({ lines: z.array(ownLineSchema).max(SHOT_LINES_MAX) }),
-  /** 整个动作。同一个镜头有几处动作要改时，几处要写得一样。 */
+  /** 整个动作。同一个镜头别处的动作也要改时，合在一起；改到了同一个地方就要写成一样的。 */
   z.strictObject({ action: text('动作', SHOT_ACTION_MAX_LENGTH) }),
   z.strictObject({ shots: ownShotsSchema }),
 ]);
@@ -340,6 +357,8 @@ const decisionsSchema = z.array(rescriptDecisionSchema).max(RESCRIPT_DECISIONS_M
 export const rescriptPreviewSchema = z.strictObject({
   scriptEpisodeId: z.uuid(),
   decisions: decisionsSchema,
+  /** 决定时看的那份对照。决定对不上时，用它分清是漏了，还是别处改过。 */
+  seen: fingerprintSchema.optional(),
 });
 export const rescriptConfirmSchema = z.strictObject({
   requestId: z.uuid(),

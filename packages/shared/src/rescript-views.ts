@@ -69,6 +69,8 @@ export interface Rescript {
   old: RescriptScriptView;
   next: RescriptScriptView;
   plan: RescriptPlan;
+  /** 预览时带回来，见 rescriptPreviewSchema。 */
+  fingerprint: string;
   /** 按 plan.changes 的 key。没有影响的不在里面。 */
   effects: Record<string, ChangeEffect>;
   scenes: { id: string; label: string; location: string; time: string }[];
@@ -129,6 +131,8 @@ export const SHOT_EDIT_LABELS: Record<ShotEdit, string> = {
 
 export interface RescriptPreview {
   summary: RescriptSummary;
+  /** 动作有几处决定、合成了一份的镜头，确认之前给人看合起来的样子。 */
+  actions: { shotId: string; number: number; before: string; after: string }[];
   /** 确认时带回来，对不上就一处都不改。 */
   fingerprint: string;
 }

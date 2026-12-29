@@ -141,9 +141,11 @@ function alignSimilar(
   const rows = toI - i;
   const columns = toJ - j;
   if (rows <= 0 || columns <= 0 || rows * columns > CELLS_MAX / 100) return [];
+  const [a, b] = [old.slice(i, toI).map(prepare), next.slice(j, toJ).map(prepare)];
   return align(rows, columns, (x, y) => {
-    if (!isFree(i + x, j + y)) return 0;
-    const score = similarity(old[i + x] ?? '', next[j + y] ?? '');
+    const [one, other] = [a[x], b[y]];
+    if (!one || !other || !isFree(i + x, j + y)) return 0;
+    const score = likeness(one, other);
     return score >= SIMILAR ? score : 0;
   }).map(([x, y]): Match => [i + x, j + y]);
 }
@@ -231,15 +233,17 @@ function findMovedAndEdited(
     next.flatMap((text, index) => (used.has(index) || !isLong(text) ? [] : index)),
   );
   if (left.length * free.size > CELLS_MAX / 100) return [];
+  const others = new Map([...free].map((y) => [y, prepare(next[y] ?? '')]));
   return left.flatMap((x): Match[] => {
+    const one = prepare(old[x] ?? '');
     let best = SIMILAR_MOVED;
     let place: number | undefined;
-    for (const y of free) {
-      const score = similarity(old[x] ?? '', next[y] ?? '', { labels: false });
+    for (const [y, other] of others) {
+      const score = likeness(one, other, { labels: false });
       if (score > best) [best, place] = [score, y];
     }
     if (place === undefined) return [];
-    free.delete(place);
+    others.delete(place);
     return [[x, place]];
   });
 }
@@ -251,16 +255,38 @@ function labelOf(text: string): string {
   return label.length <= 12 ? label : '';
 }
 
-/** 两段有多像，0 到 1。冒号前面是同一个人的，多半是同一句台词重写过。 */
-function similarity(a: string, b: string, { labels = true } = {}): number {
-  const [x, y] = [[...withoutSpaces(a)], [...withoutSpaces(b)]];
+/** 要和很多段比较的一段，先算好用得到的。 */
+interface Prepared {
+  characters: string[];
+  /** 每个字出现几次。 */
+  counts: Map<string, number>;
+  label: string;
+}
+function prepare(text: string): Prepared {
+  const characters = [...withoutSpaces(text)];
+  const counts = new Map<string, number>();
+  for (const one of characters) counts.set(one, (counts.get(one) ?? 0) + 1);
+  return { characters, counts, label: labelOf(text) };
+}
+
+/** 两段有多像，0 到 1。只看文字，不看是谁说的。 */
+export const similarity = (a: string, b: string) =>
+  likeness(prepare(a), prepare(b), { labels: false });
+
+/** 冒号前面是同一个人的，多半是同一句台词重写过。 */
+function likeness(a: Prepared, b: Prepared, { labels = true } = {}): number {
+  const [x, y] = [a.characters, b.characters];
   if (x.length === 0 || y.length === 0) return 0;
-  const label = labels ? labelOf(a) : '';
-  const least = label !== '' && label === labelOf(b) ? SIMILAR : 0;
+  const least = labels && a.label !== '' && a.label === b.label ? SIMILAR : 0;
+  const total = x.length + y.length;
   // 长短差太多的，不用细比。
-  const most = (2 * Math.min(x.length, y.length)) / (x.length + y.length);
-  if (most < SIMILAR || x.length * y.length > CELLS_MAX) return least;
-  return Math.max(least, (2 * commonLength(x, y)) / (x.length + y.length));
+  if ((2 * Math.min(x.length, y.length)) / total < SIMILAR) return least;
+  if (x.length * y.length > CELLS_MAX) return least;
+  // 相同的字，不管先后，都凑不够的也不用。
+  let shared = 0;
+  for (const [one, times] of a.counts) shared += Math.min(times, b.counts.get(one) ?? 0);
+  if ((2 * shared) / total < SIMILAR) return least;
+  return Math.max(least, (2 * commonLength(x, y)) / total);
 }
 
 function commonLength(x: readonly string[], y: readonly string[]): number {
@@ -343,7 +369,11 @@ function runsOf(matches: readonly Match[]) {
  * 旧文字里的几个部分，到了新文字里在哪里。正好加在一个部分的边上的字，算在它里面，除非边上紧挨着
  * 另一个部分。全部删掉了的为 null。spans 按先后排好，互不重叠。
  */
-export function mapSpans(old: string, next: string, spans: readonly Span[]): (Span | null)[] {
+export const mapSpans = (old: string, next: string, spans: readonly Span[]) =>
+  spanMapper(old, next)(spans);
+
+/** 同一段文字要对上好几次时用，只逐字比较一次。 */
+export function spanMapper(old: string, next: string): (spans: readonly Span[]) => (Span | null)[] {
   /** 没变的每一截，在新旧两边从哪里开始。 */
   const same: { old: number; next: number; length: number }[] = [];
   let [from, to] = [0, 0];
@@ -360,10 +390,11 @@ export function mapSpans(old: string, next: string, spans: readonly Span[]): (Sp
     const end = after ? after.next + Math.max(0, position - after.old) : next.length;
     return { start, end };
   };
-  return spans.map((span, index) => {
-    const before = spans[index - 1];
-    const start = before?.end === span.start ? gapAt(span.start).end : gapAt(span.start).start;
-    const { end } = gapAt(span.end);
-    return start < end ? { start, end } : null;
-  });
+  return (spans) =>
+    spans.map((span, index) => {
+      const before = spans[index - 1];
+      const start = before?.end === span.start ? gapAt(span.start).end : gapAt(span.start).start;
+      const { end } = gapAt(span.end);
+      return start < end ? { start, end } : null;
+    });
 }
