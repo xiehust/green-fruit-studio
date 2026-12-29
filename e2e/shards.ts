@@ -7,9 +7,11 @@ import type { Reporter, Suite, TestCase } from '@playwright/test/reporter';
  */
 const SLOW_FILES: Record<string, number> = {
   'flow.test.ts': 42,
+  'preview-playback.test.ts': 40,
   'magi-2.test.ts': 19,
   'candidates.test.ts': 15,
   'jobs.test.ts': 12,
+  'preview.test.ts': 9,
   'paid-button.test.ts': 12,
   'script-failure.test.ts': 8,
   'shell.test.ts': 6.5,
@@ -18,6 +20,7 @@ const SLOW_FILES: Record<string, number> = {
   'batch.test.ts': 5,
   'shots.test.ts': 4.5,
   'home.test.ts': 4,
+  'canvas.test.ts': 6,
   'settings.test.ts': 3,
 };
 const OTHER_SECONDS = 2;
