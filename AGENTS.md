@@ -41,6 +41,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 画布（`apps/web/src/canvas`）的位置全部由 `layout.ts` 算出，不保存。加了新的内容，先加进 `/api/episodes/:id/canvas` 和 `layout.ts`，再在 `nodes.tsx` 里画。节点的 `data` 里只放能写成 JSON 的内容，没有变的节点才不会重画；操作放在 `BoardContext`。不能拖的节点 React Flow 不让点，要在 `canvas.css` 里打开 `pointer-events`。进度只用顶栏已经在刷新的那一份（`usePlace`），整张画布只在写操作之后重新读。
 - 选中了哪个镜头写在地址里：`canvasPath(集, 镜头)`。集、镜头和画布的地址都用 `links.ts` 里的函数。一个镜头现在怎么样，用 `stages.ts` 的 `lookOfShot`，各处说法一致。
 - 点了会真的花钱的按钮用 `variant="paid"`，旁边写清金额和能不能取消；模拟的不能用它。生成视频用 `apps/web/src/generate/GeneratePanel.tsx`，不在页面里另写。
+- 一个镜头的画面和台词、生成、记录用 `apps/web/src/shot/ShotInspector.tsx`，只要镜头编号。同一页里还要候选的，外面放 `ShotProvider`，里面用 `ShotTabs` 和 `useShot`，两边看到的才是同一份。标签都一直在页面里，没打开的只是看不见；移到某一处用 `JumpButton` 或 `useJump`，会先打开那个标签。地址后面写 `#` 加编号，打开时也会直接到那里。
 - 按钮、输入框、下拉、菜单、确认框等用 `apps/web/src/ui/` 里的，不要在页面里另写。弹出层、下拉和确认框用的是 Base UI，焦点和键盘由它管。先问一句再做的事用 `useConfirm`，不用 `window.confirm`。`notify` 只说做好了，或者和当前页面无关的失败；要人处理的、不确定的和冲突，写在页面里。
 - 新页面在 `pages.ts` 里登记，用到时才下载它的脚本。首页的文字都在 `home/words.ts`，去哪里处理都在 `links.ts`；多了一种要主人处理的事，就加进 `HomeTodo` 和 `apps/api/src/home.ts` 的 `readTodos`；可以不管的，再加进 `dismissalOf`，让人能收起，和钱有关的不能收起。收起是所有成员共用的，收起之后又有新的失败或改动时要重新提醒。没有生成成功的由 `failures.ts` 列出，内容改过或又提交过就不再提。
 - 首页按 `updated_at` 和各种记录的时间找“上次做到哪里”。加了主人会改的新表，或者只删不改的操作，都要让 `readChangedAt` 和 `readEpisodes` 看得到。只是先后变了的不算，由 `moveAfter` 写明移动的是哪一个。

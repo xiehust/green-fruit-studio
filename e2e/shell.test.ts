@@ -11,6 +11,7 @@ import {
   openFromMenu,
   openReadyShot,
   openStep,
+  openTab,
   save,
   signIn,
 } from './support.ts';
@@ -184,6 +185,7 @@ test('顶栏跟着变：定稿进度、选用了几个、预算；换到别的�
   await expect(steps.getByRole('link', { name: '设定' })).toHaveAccessibleName('设定 都已定稿');
   await expect(steps.getByRole('link', { name: '分镜' })).toHaveText('分镜0 / 1');
   await expect(steps.getByRole('link', { name: '分镜' })).toHaveAttribute('aria-current', 'step');
+  await openTab(page, '生成');
   await page.getByRole('button', { name: /^生成视频，/ }).click();
   await page.getByRole('button', { name: '选用候选 1' }).click(SLOW);
   await expect(steps.getByRole('link', { name: '分镜' })).toHaveText('分镜1 / 1');
@@ -386,8 +388,11 @@ test('打开页面后，不用先点一下，按 PageDown 和空格就能滚动�
   page,
 }) => {
   await openReadyShot(page, { name: '滚动' });
+  await openTab(page, '生成');
+  await page.getByRole('button', { name: /^生成视频，/ }).click();
+  await page.getByRole('button', { name: '选用候选 1' }).click(SLOW);
   await page.reload();
-  await expect(page.getByRole('region', { name: '生成视频' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '取消选用候选 1' })).toBeVisible();
   const main = page.locator('.workspace-main');
   const top = () => main.evaluate((element) => element.scrollTop);
   await page.keyboard.press('PageDown');
@@ -682,18 +687,30 @@ for (const color of THEMES) {
       await check(page, '镜头，没保存');
       await save(page);
       const speech = page.getByRole('region', { name: '配音', exact: true });
+      await expect(speech).toBeVisible();
+      await check(page, '镜头，已保存');
       await speech.getByRole('button', { name: /^生成 1 句/ }).click();
       await expect(speech.getByText('自动用最新的')).toBeVisible(SLOW);
       const video = page.getByRole('region', { name: '生成视频' });
+      await openTab(page, '生成');
+      await check(page, '镜头，生成');
       await video.getByRole('button', { name: /^生成视频，/ }).click();
       await page.getByRole('button', { name: '选用候选 1' }).click(SLOW);
+      await openTab(page, '画面和台词');
       await page.getByLabel('台词原文').fill('你终于来了。');
-      await save(page);
+      await page.getByRole('tab', { name: '生成' }).click();
+      await expect(page.getByRole('alertdialog')).toBeVisible();
+      await check(page, '镜头，没保存就去看别的标签', { popup: true });
+      await answer(page, '画面和台词还没有保存', '保存并继续');
       await expect(page.getByRole('region', { name: '下一步' })).toBeVisible();
       await choose(video.getByLabel('模拟哪种情况'), '提交超时，但其实已经收到');
       // 过期的配音确认能用之后，才能再生成。
+      await openTab(page, '画面和台词');
+      await check(page, '镜头，配音可能过期');
       await speech.getByRole('button', { name: '没影响，继续用' }).click();
+      await openTab(page, '生成');
       await video.getByRole('button', { name: /^生成视频，/ }).click();
+      await video.getByRole('button', { name: '去处理上一次生成' }).click(SLOW);
       await expect(page.getByRole('region', { name: '处理状态不明' })).toBeVisible(SLOW);
       await page.getByText('看改动前后').first().click();
       await check(page, '镜头，可能过期，状态不明');
