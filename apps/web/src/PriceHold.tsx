@@ -122,7 +122,7 @@ function describeBasis(before: Basis, now: Basis): string[] {
     const old = before[id];
     if (!old || old.fingerprint === fingerprint) return [];
     const found = findUnexplained(old.details, details);
-    return found.length > 0 ? found : [`${name}改过`];
+    return found.length > 0 ? found : [`${name} 改过`];
   });
   return [
     ...list('多了', missingFrom(before, now)),
@@ -167,6 +167,8 @@ export function PriceHold({ offer, children }: { offer: Offer; children: ReactNo
   const agree = (before: string | null, changed: readonly string[] = []) => {
     if (text === null) return;
     const seen = remember(agreed, offer, isChanged || !agreed);
+    // 模拟的变了不停，所以别处改过什么先不算看过，换成真的时还要说。
+    if (agreed && !isReal) seen.basis = agreed.basis;
     setAgreed({ text, key, isReal, choice, ...seen, before, changes: changed });
   };
   if (text !== null && !isHeld && (!agreed || isChanged || isChosen)) agree(null);

@@ -536,6 +536,51 @@ for (const [index, { what, choice, isAdded, price, says }] of [
   });
 }
 
+test('批量里先全部勾掉、再只勾一个，途中别处改了它的时长：停住，写清楚', async ({ page }) => {
+  test.slow();
+  const { story, second, dialog, button } = await openRealBatch(page, '全勾掉再勾一个');
+  await magi(dialog);
+  await expect(button).toHaveText('花 3.00 元 做 2 个视频');
+  await expect(button).toBeEnabled();
+  await story.send('patch', `/api/shots/${second.id}`, {
+    ...{ version: 2, saveId: crypto.randomUUID() },
+    durationMs: 20_000,
+  });
+  await dialog.getByRole('checkbox', { name: /^第 1 场/ }).uncheck();
+  await expect(button).toBeDisabled();
+  await dialog.getByRole('checkbox', { name: '镜头 2' }).check();
+  await expect(button).toHaveText('花 6.00 元 做 1 个视频');
+  await expect(dialog).toContainText('除了你刚改的，别处还变了：镜头 2 的时长');
+  await expect(dialog).toContainText('刚才是 2 个视频，3.00 元');
+  await expect(button).toBeDisabled();
+  await accept(page).click();
+  await expect(button).toBeEnabled();
+});
+
+test('批量里关掉视频、再打开，途中别处新加了真的镜头：停住，写清楚', async ({ page }) => {
+  test.slow();
+  const { story, dialog, button } = await openRealBatch(page, '关掉视频再打开');
+  await magi(dialog);
+  await expect(button).toHaveText('花 3.00 元 做 2 个视频');
+  await expect(button).toBeEnabled();
+  for (let count = 0; count < 5; count++) {
+    const added = await story.addShot();
+    await pickElsewhere(page, story, added.id, 'magi-2');
+  }
+  const video = dialog.getByRole('checkbox', { name: '还没有的视频' });
+  await video.uncheck();
+  await expect(button).toBeDisabled();
+  await video.check();
+  await expect(button).toHaveText('花 10.50 元 做 7 个视频');
+  // 选项又和原来一样了，所以不说“你刚改的”。
+  await expect(dialog).toContainText(
+    '价格或要做的内容刚刚变了：刚才是 2 个视频，3.00 元；现在是 7 个视频，10.50 元',
+  );
+  await expect(button).toBeDisabled();
+  await accept(page).click();
+  await expect(button).toBeEnabled();
+});
+
 test('批量里只有自己改选项时，一次都不多停；别处只改了几个字也不停', async ({ page }) => {
   test.slow();
   const { story, dialog, button } = await openRealBatch(page, '只有自己改选项');

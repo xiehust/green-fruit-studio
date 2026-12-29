@@ -330,7 +330,8 @@ function Footer({
     .join('，另有 ');
   const chosen = quote.items.filter(({ included }) => included);
   const offer: Offer = {
-    text: isCurrent ? `${count}，${price}` : null,
+    // 没有要做的时，不算看过一个价格。
+    text: isCurrent && fingerprint ? `${count}，${price}` : null,
     items: chosen.map(({ segmentId, speech, video }) => [segmentId, speech, video]),
     isReal,
     choice: JSON.stringify(options),
