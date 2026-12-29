@@ -6,6 +6,7 @@ import { Candidates } from '../Candidates.tsx';
 import { JumpButton } from '../JumpButton.tsx';
 import { episodeShotsPath } from '../links.ts';
 import { expiredCandidate } from '../NextSteps.tsx';
+import { RetiredCandidates } from '../segment/RetiredCandidates.tsx';
 import { Workspace } from '../shell/Page.tsx';
 import { useEnterWork } from '../shell/place.tsx';
 import { ShotTabs } from '../shot/ShotInspector.tsx';
@@ -66,6 +67,7 @@ function ShotView() {
         running={running}
         onChanged={refresh}
       />
+      <RetiredCandidates candidates={jobs.retired} segment={shot.segment} />
     </Workspace>
   );
 }

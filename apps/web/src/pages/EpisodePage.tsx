@@ -26,6 +26,7 @@ import { ApprovalBadge } from '../ApprovalBadge.tsx';
 import { api } from '../api.ts';
 import { BudgetMissing } from '../BudgetSummary.tsx';
 import { BatchDialog } from '../batch/BatchDialog.tsx';
+import { shotsLabel } from '../batch/words.ts';
 import { LoadedView } from '../LoadedView.tsx';
 import { VideoThumb } from '../MediaPlayer.tsx';
 import { describeBoth, formatYuan } from '../money.ts';
@@ -354,6 +355,9 @@ function SceneSection({
                 key={shot.id}
                 shot={shot}
                 progress={progress?.shots.find((one) => one.shotId === shot.id)}
+                together={scene.shots.filter(
+                  (one) => one !== shot && one.segmentId === shot.segmentId,
+                )}
                 index={position}
                 siblings={scene.shots.map((one) => one.id)}
                 onChanged={onChanged}
@@ -387,12 +391,15 @@ function SceneSection({
 function ShotRow({
   shot,
   progress,
+  together,
   index,
   siblings,
   onChanged,
 }: {
   shot: ShotSummary;
   progress: ShotProgress | undefined;
+  /** 和它合成一段的别的镜头。 */
+  together: ShotSummary[];
   index: number;
   siblings: string[];
   onChanged: () => Promise<void>;
@@ -402,6 +409,7 @@ function ShotRow({
     `${seconds(shot.durationMs)} 秒`,
     ...shot.cast,
     shot.lineCount > 0 && `${shot.lineCount} 句台词`,
+    together.length > 0 && `和${shotsLabel(together)} 合成一段`,
   ];
   const { simulated, real } = shot.spending;
   const spent = [

@@ -133,6 +133,8 @@ function Loaded({ open, onClose, title, scope, initial, onChanged }: BatchDialog
               <section key={batch.requestId} className="batch-queued" aria-label="还在排队的一批">
                 <p>
                   {timeOf(batch.createdAt)} 提交的 {batch.jobs} 个任务：{describeProgress(batch)}
+                  。占用和花掉
+                  {formatPrice(batch.costCents, batch.simulated)}
                 </p>
                 <CancelBatch batch={batch} onChanged={readAll} />
               </section>
@@ -159,8 +161,16 @@ function Loaded({ open, onClose, title, scope, initial, onChanged }: BatchDialog
   );
 }
 
-const timeOf = (time: string) =>
-  new Date(time).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+/** 不是今天的要写日期，停在队里的可能是几天前交的。 */
+function timeOf(time: string): string {
+  const at = new Date(time);
+  const isToday = at.toDateString() === new Date().toDateString();
+  return at.toLocaleString('zh-CN', {
+    ...(isToday ? {} : { month: 'numeric', day: 'numeric' }),
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
 
 function Choices({
   choice,
@@ -286,7 +296,9 @@ function Footer({
   async function generate() {
     if (!fingerprint) return;
     const realItem = chosen.find(({ video }) => video && !video.simulated);
-    const warned = chosen.filter(({ video, warnings }) => !video?.simulated && warnings.length > 0);
+    const warned = chosen.filter(
+      ({ video, warnings }) => video && !video.simulated && warnings.length > 0,
+    );
     const [first] = warned;
     const risks = first
       ? `有 ${warned.length} 段要注意，例如镜头 ${first.shots[0]?.number}：${first.warnings[0]}。`
@@ -349,8 +361,7 @@ function Footer({
           {!fingerprint && <p className="muted">没有要做的。</p>}
           {submitMinutes !== null && (
             <p className="muted">
-              供应商限制每分钟提交几次，全部交上去大约要 {submitMinutes} 分钟，之前都可以取消；
-              交上去之后不能取消。
+              {`供应商限制每分钟提交几次，全部交上去大约要 ${submitMinutes} 分钟。还没交的可以取消，交上去之后不能取消。`}
             </p>
           )}
         </div>

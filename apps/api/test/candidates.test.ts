@@ -1154,7 +1154,7 @@ test('选用的配音过期时仍然是它，不会悄悄换成别的', async ()
   const { problems, links } = await me.preview(shot);
   const text = '镜头 1 有 1 句台词已经有新的配音，请在“配音”里选用它';
   expect(problems).toEqual([text]);
-  expect(links).toEqual([{ text, kind: 'speech', id: null }]);
+  expect(links).toEqual([{ text, kind: 'speech', id: shot.id }]);
   expect((await speech())?.takes.map((take) => [take.voice, take.expired])).toEqual([
     ['老年声', false],
     ['青年女声·沉静', true],
