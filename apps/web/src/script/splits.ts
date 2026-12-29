@@ -11,7 +11,7 @@ export interface SplitPlace {
 export function splitPlaces({ paragraphs, shapes }: ScriptSource, shot: DraftShot): SplitPlace[] {
   const places = shot.paragraphs.flatMap((paragraph) => {
     const text = paragraphs[paragraph - 1] ?? '';
-    const after = shapes[paragraph - 1]?.after ?? 0;
+    const after = shapes[paragraph - 1]?.colons[0] ?? 0;
     const pieces: SplitPlace[] = [];
     for (const match of text.matchAll(/[^。！？；!?;…，,]+[。！？；!?;…，,”"」』）)]*/g)) {
       const at = pieces.length === 0 ? 0 : match.index;

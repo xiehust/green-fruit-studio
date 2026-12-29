@@ -344,6 +344,18 @@ test('模型认为不用拍的合成一条，点原文就能看到是哪一段�
   );
 });
 
+test('模型说不是台词的字也看得到，可以单独加成台词，再选是谁说的', async ({ page }) => {
+  await openScript(page, '不是台词', FISH.replace('老周低头刮鳞。', '特写：老周的手。'));
+  const issue = issues(page)
+    .getByRole('listitem')
+    .filter({ hasText: '模型认为这几个字不是台词，对吗？' });
+  await expect(issue).toContainText('“老周的手。”');
+  await issue.getByRole('button', { name: '看是哪些' }).click();
+  await issue.getByRole('button', { name: /^第 6 段：加进镜头 \d+$/ }).click();
+  await expect(issue).toHaveCount(0);
+  await expect(issues(page).getByText('这句台词是谁说的？')).toHaveCount(2);
+});
+
 test('没有设置文字模型时，可以去设置，再回到剧本的这一集', async ({ page }) => {
   const { episodes } = await openScript(page, '去设置', FISH, 2);
   await page.getByRole('link', { name: '去设置文字模型' }).click();

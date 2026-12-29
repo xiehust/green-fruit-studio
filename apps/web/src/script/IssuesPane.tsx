@@ -30,7 +30,9 @@ const KINDS: Record<IssueCode, { icon: LucideIcon; many: string }> = {
   without_shot: { icon: TextAlignStart, many: '处说明不用拍' },
   missing_line: { icon: Mic, many: '处有字没有人念' },
   possible_line: { icon: Mic, many: '句可能是台词' },
-  aside_in_line: { icon: Mic, many: '句台词里有括号或引号外的字' },
+  not_dialogue: { icon: Mic, many: '处说明不是台词' },
+  aside_in_line: { icon: Mic, many: '句台词里有括号' },
+  outside_quotes: { icon: Mic, many: '句台词念了引号外的字' },
   line_order: { icon: Mic, many: '句台词的先后和原文不同' },
   no_speaker: { icon: UserRound, many: '句台词不知道是谁说的' },
   speaker_differs: { icon: UserRound, many: '句台词的说话人和原文不同' },
@@ -282,10 +284,10 @@ function Issue({
   );
 }
 
-/** 合在一起问的其中一段：写了什么、模型为什么不拍，可以单独放进镜头。 */
+/** 合在一起问的其中一段：写了什么、模型为什么不拍，可以单独放进镜头，或者加成台词。 */
 function Item({
   issue,
-  item: { paragraph, text, why, options },
+  item: { paragraph, text, words, why, options },
   handlers,
 }: {
   issue: BreakdownIssue;
@@ -297,14 +299,14 @@ function Item({
     <li>
       <button type="button" className="script-issue-item" onClick={locate}>
         <span className="muted">
-          第 {paragraph} 段，{OMIT_REASON_LABELS[why]}
+          第 {paragraph} 段{why && `，${OMIT_REASON_LABELS[why]}`}
         </span>
-        <span>{text.trim()}</span>
+        <span>{words ? words.map((one) => `“${one}”`).join('、') : text.trim()}</span>
       </button>
       <div className="script-issue-item-options">
         {options.map(
           (option) =>
-            'operations' in option && (
+            ('operations' in option || option.edit.kind === 'shot') && (
               <Button
                 key={option.label}
                 size="small"
@@ -312,7 +314,8 @@ function Item({
                 aria-label={`第 ${paragraph} 段：${option.label}`}
                 onClick={() => {
                   locate();
-                  handlers.onRun(option.operations);
+                  if ('operations' in option) handlers.onRun(option.operations);
+                  else handlers.onEdit(option.edit);
                 }}
               >
                 {option.label}

@@ -90,7 +90,8 @@ export function SourcePane({
   /** 还没有去处的字，和提醒里写的一样。 */
   const asked = useMemo(() => {
     const map = new Map<number, string>();
-    for (const { code, paragraphs, words = [] } of issues) {
+    for (const { code, paragraphs, words = [], items = [] } of issues) {
+      for (const item of items) if (item.words) map.set(item.paragraph, item.words.join('\n'));
       const [paragraph] = paragraphs;
       if ((code === 'missing_line' || code === 'possible_line') && paragraph !== undefined) {
         map.set(paragraph, words.join('\n'));

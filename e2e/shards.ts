@@ -11,6 +11,8 @@ const SLOW_FILES: Record<string, number> = {
   'jobs.test.ts': 12,
   'shell.test.ts': 8,
   'shots.test.ts': 5,
+  'script.test.ts': 5,
+  'script-failure.test.ts': 5,
 };
 const OTHER_SECONDS = 2;
 
