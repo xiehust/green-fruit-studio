@@ -162,11 +162,16 @@ test('没通过检查的文件先留着，清理时也不删；供应商那里�
 
 test('配音写文件失败：费用照记，内容留在数据库里，恢复后自动保存，不重新合成', async () => {
   const { job } = await speakOne();
-  let broken = true;
+  let attempts = 0;
+  // 几次重试一共才零点几秒，所以第二次等下面都看过了再写，不和它抢。
+  const { promise: checked, resolve } = Promise.withResolvers<void>();
+  unblock = resolve;
   start({
     media: (real) => ({
       write: async (...args) => {
-        if (broken) throw new Error('EACCES: 没有写入权限');
+        attempts += 1;
+        if (attempts === 1) throw new Error('EACCES: 没有写入权限');
+        await checked;
         return real.write(...args);
       },
     }),
@@ -180,7 +185,7 @@ test('配音写文件失败：费用照记，内容留在数据库里，恢复�
     costState: 'settled',
   });
   expect((await received())[0]?.content?.length).toBeGreaterThan(1000);
-  broken = false;
+  unblock();
   const done = await wait(job, 'succeeded');
   expect(done.result?.contentType).toBe('audio/wav');
   expect([await requests(), await received()]).toEqual([1, []]);
