@@ -1,5 +1,6 @@
 import type { Database } from '@green-fruit/db';
 import {
+  type AgentBreakdownInput,
   type BreakdownInput,
   type ImageInput,
   type ImagePromptInput,
@@ -10,6 +11,8 @@ import {
   type WaitingImageInput,
 } from '@green-fruit/models';
 import {
+  agentName,
+  type BreakdownContent,
   type ImageTarget,
   type ReferenceKind,
   spentCents,
@@ -24,7 +27,7 @@ import {
   readPendingVideosOf,
   readSeenImages,
 } from './pending.ts';
-import { attachResult, type ResultFile, retryBusy } from './transitions.ts';
+import { attachResult, insertBreakdown, type ResultFile, retryBusy } from './transitions.ts';
 
 interface JobBase {
   /** 同一次提交里的哪一项。 */
@@ -444,5 +447,65 @@ export async function addRecording(
     const message = '自己上传的录音，没有花费';
     await recordEvents(trx, [{ ...job, status: 'succeeded', message, userId }]);
     return true;
+  });
+}
+
+/**
+ * agent 自己读完剧本、拆好的一份，直接就是一个成功的拆分任务：没有请模型，花费是 0。拆得对不对，调用的人已经
+ * 核对过。返回拆分稿的编号；同一步重复提交时返回第一次的。
+ */
+export async function addAgentBreakdown(
+  db: Kysely<Database>,
+  draft: {
+    requestId: string;
+    activityId: string;
+    /** 它自己报的名字。 */
+    client: string;
+    workId: string;
+    scriptEpisodeId: string;
+    userId: string;
+    input: AgentBreakdownInput;
+    content: BreakdownContent;
+    problems: readonly string[];
+  },
+): Promise<{ id: string; created: boolean }> {
+  const { requestId, workId, scriptEpisodeId, userId } = draft;
+  return db.transaction().execute(async (trx) => {
+    const added = await trx
+      .insertInto('jobs')
+      .values({
+        request_id: requestId,
+        request_item: scriptEpisodeId,
+        work_id: workId,
+        kind: 'breakdown',
+        model: `agent:${draft.client}`,
+        model_label: agentName(draft.client),
+        simulated: false,
+        script_episode_id: scriptEpisodeId,
+        shot_number: null,
+        agent_activity_id: draft.activityId,
+        input: JSON.stringify(draft.input),
+        estimated_cents: 0,
+        cost_cents: 0,
+        cost_state: 'settled',
+        status: 'succeeded',
+        created_by: userId,
+      })
+      .onConflict((conflict) => conflict.constraint('jobs_request_unique').doNothing())
+      .returning('id')
+      .executeTakeFirst();
+    if (!added) {
+      const { id } = await trx
+        .selectFrom('breakdowns')
+        .innerJoin('jobs', 'jobs.id', 'breakdowns.job_id')
+        .select('breakdowns.id')
+        .where('jobs.request_id', '=', requestId)
+        .executeTakeFirstOrThrow();
+      return { id, created: false };
+    }
+    const id = await insertBreakdown(trx, { ...draft, jobId: added.id });
+    const message = `${agentName(draft.client)} 拆的，没有花费`;
+    await recordEvents(trx, [{ id: added.id, workId, status: 'succeeded', message, userId }]);
+    return { id, created: true };
   });
 }

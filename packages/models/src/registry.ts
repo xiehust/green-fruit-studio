@@ -87,3 +87,6 @@ export interface BreakdownInput {
   /** 只拆这一集剧本里的这几段，换剧本时用。paragraphs 里也只有它们。拆整集时没有。 */
   only?: number[];
 }
+
+/** 外面的 agent 自己拆的那一份保存的内容。没有请模型，所以没有提示词和单价。 */
+export type AgentBreakdownInput = Pick<BreakdownInput, 'title' | 'paragraphs' | 'known'>;

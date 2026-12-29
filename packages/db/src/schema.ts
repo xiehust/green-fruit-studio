@@ -1,4 +1,6 @@
 import type {
+  ActivityChange,
+  AgentTarget,
   AspectRatio,
   AuthMethod,
   BreakdownContent,
@@ -324,6 +326,8 @@ export interface JobsTable {
   confirm_reasons: ColumnType<ConfirmReason[] | null, string[] | null | undefined, string[] | null>;
   /** 人确认时，现在的内容是什么样。 */
   confirmed_key: string | null;
+  /** agent 的哪一步提交的。主人自己提交的为 null。 */
+  agent_activity_id: FixedNullable<string>;
 }
 
 export interface JobEventsTable {
@@ -342,6 +346,44 @@ export interface JobFilesTable {
   role: Fixed<'material' | 'result'>;
   position: Fixed<number>;
   media_id: Fixed<string>;
+}
+
+/** 外面的 agent 连上来一次。 */
+export interface AgentSessionsTable {
+  id: Generated<string>;
+  /** 它自己报的名字，只用来显示。 */
+  client: Fixed<string>;
+  client_version: Fixed<string>;
+  connected_at: CreatedAt;
+  ended_at: Date | null;
+}
+
+/** agent 做的一步。和这一步写的内容在同一个事务里写入。 */
+export interface AgentActivitiesTable {
+  id: Fixed<string>;
+  session_id: Fixed<string>;
+  work_id: string | null;
+  episode_id: string | null;
+  tool: Fixed<string>;
+  status: 'done' | 'failed' | 'refused';
+  summary: string;
+  quote: Fixed<string>;
+  target: ColumnType<AgentTarget | null, string | null | undefined, string | null>;
+  changes: JSONColumnType<ActivityChange[], string | undefined, string>;
+  /** 类型是 apps/api 的 UndoStep[]。 */
+  undo: ColumnType<unknown, string | null | undefined, string | null>;
+  undo_expired: Generated<boolean>;
+  undone_at: Date | null;
+  undone_by: string | null;
+  answer: string;
+  created_at: CreatedAt;
+}
+
+/** 只有一行：主人有没有让 agent 停下。 */
+export interface AgentControlTable {
+  only_row: Generated<boolean>;
+  stopped_at: Date | null;
+  stopped_by: string | null;
 }
 
 /** 只增不改，最新的一条就是现在的选用。 */
@@ -628,4 +670,7 @@ export interface Database {
   purpose_models: PurposeModelsTable;
   video_default: VideoDefaultTable;
   vendor_assets: VendorAssetsTable;
+  agent_sessions: AgentSessionsTable;
+  agent_activities: AgentActivitiesTable;
+  agent_control: AgentControlTable;
 }

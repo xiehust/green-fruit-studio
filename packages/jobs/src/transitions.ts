@@ -1047,35 +1047,58 @@ export const finishBreakdown = (
           .execute();
         return;
       }
-      const saveId = crypto.randomUUID();
-      const { id } = await trx
-        .insertInto('breakdowns')
-        .values({
-          work_id: workId,
-          script_episode_id: job.scriptEpisodeId,
-          job_id: job.id,
-          problems,
-          save_id: saveId,
-          episode_id: null,
-          confirm_request_id: null,
-          confirmed_by: null,
-        })
-        .returning('id')
-        .executeTakeFirstOrThrow();
-      await trx
-        .insertInto('breakdown_versions')
-        .values({
-          breakdown_id: id,
-          work_id: workId,
-          version: 1,
-          save_id: saveId,
-          label: '拆好时的样子',
-          content: JSON.stringify(draft.content),
-          created_by: job.createdBy,
-        })
-        .execute();
+      await insertBreakdown(trx, {
+        jobId: job.id,
+        workId,
+        scriptEpisodeId: job.scriptEpisodeId,
+        userId: job.createdBy,
+        content: draft.content,
+        problems: draft.problems,
+      });
     },
   });
+
+/** 任务的结果建成一份新的拆分稿，返回它的编号。 */
+export async function insertBreakdown(
+  trx: Transaction<Database>,
+  draft: {
+    jobId: string;
+    workId: string;
+    scriptEpisodeId: string;
+    userId: string;
+    content: BreakdownContent;
+    problems: readonly string[];
+  },
+): Promise<string> {
+  const saveId = crypto.randomUUID();
+  const { id } = await trx
+    .insertInto('breakdowns')
+    .values({
+      work_id: draft.workId,
+      script_episode_id: draft.scriptEpisodeId,
+      job_id: draft.jobId,
+      problems: JSON.stringify(draft.problems.map(toStorable)),
+      save_id: saveId,
+      episode_id: null,
+      confirm_request_id: null,
+      confirmed_by: null,
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  await trx
+    .insertInto('breakdown_versions')
+    .values({
+      breakdown_id: id,
+      work_id: draft.workId,
+      version: 1,
+      save_id: saveId,
+      label: '拆好时的样子',
+      content: JSON.stringify(draft.content),
+      created_by: draft.userId,
+    })
+    .execute();
+  return id;
+}
 
 /**
  * 图片提示词整理好了，按用量结算。写了什么在 job_answers 里。等着它的图片在同一个事务里补上实际要发的
