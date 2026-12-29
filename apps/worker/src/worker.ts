@@ -1,14 +1,22 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { transitions, WORKER_LOCK } from '@green-fruit/jobs';
-import type { VendorIdentity } from '@green-fruit/models';
+import { recoverInterrupted, transitions, WORKER_LOCK } from '@green-fruit/jobs';
+import { TextModelError, type VendorIdentity } from '@green-fruit/models';
+import type { JobKind } from '@green-fruit/shared';
 import type pg from 'pg';
+import { splitScript } from './breakdown.ts';
 import { type Context, type JobRow, messageOf } from './context.ts';
 import { backoff } from './results.ts';
 import { resumeSpeech, synthesize } from './speech.ts';
 import { downloadVideo, pollVideo, submitVideo } from './video.ts';
 
-/** 同时准备和提交的任务。MiniMax 允许更多，一个人用不需要。 */
-const MAX_SUBMISSIONS = 4;
+/**
+ * 同时准备和提交几个任务。MiniMax 允许更多，一个人用不需要。拆剧本要一两分钟才有回答，所以另外给
+ * 名额，否则一次拆很多集会挡住视频和配音。
+ */
+const LANES: readonly { kinds: JobKind[]; max: number }[] = [
+  { kinds: ['video', 'speech'], max: 4 },
+  { kinds: ['breakdown'], max: 4 },
+];
 const LOCK_RETRY_MS = 1000;
 /** 隔多久找一次没有人在处理的“提交中”。 */
 const RECOVER_INTERVAL_MS = 5000;
@@ -47,8 +55,8 @@ export async function runWorker(
     waiting = false;
     const signal = AbortSignal.any([stop, lock.lost]);
     try {
-      const interrupted = await transitions.recoverInterrupted(context.db);
-      if (interrupted > 0) console.log(`${interrupted} 个任务上次在提交途中中断，已标为状态不明`);
+      const interrupted = await recoverInterrupted(context.db);
+      if (interrupted > 0) console.log(`${interrupted} 个任务上次在提交途中中断，已标出来等人处理`);
       console.log('开始处理任务');
       await context.media.clearTemporary(new Date(Date.now() - TEMPORARY_AGE_MS));
       await processJobs({ ...context, signal }, tickMs, waitingForVendor);
@@ -65,13 +73,21 @@ export async function runWorker(
 async function processJobs(context: Context, tickMs: number, waiting: Waiting): Promise<void> {
   const { signal } = context;
   const running = new Map<string, Promise<void>>();
+  /** 每一类正在提交的有几个。 */
+  const submissions = LANES.map(() => 0);
   /** 读取任务的时候刚好处理完的。读到的可能是处理之前的样子，这一轮先跳过。 */
   const justFinished = new Set<string>();
   let recoverAt = Date.now() + RECOVER_INTERVAL_MS;
 
   const start = (job: JobRow) => {
     const submitting = job.status === 'queued';
-    if (submitting) waiting.count += 1;
+    const count = (change: 1 | -1) => {
+      if (!submitting) return;
+      const lane = LANES.findIndex(({ kinds }) => kinds.includes(job.kind));
+      submissions[lane] = (submissions[lane] ?? 0) + change;
+      waiting.count += change;
+    };
+    count(1);
     const work = handle(context, job)
       .catch(async (error) => {
         if (signal.aborted) return;
@@ -84,14 +100,14 @@ async function processJobs(context: Context, tickMs: number, waiting: Waiting): 
           .catch(() => {});
       })
       .finally(() => {
-        if (submitting) waiting.count -= 1;
+        count(-1);
         running.delete(job.id);
         justFinished.add(job.id);
       });
     running.set(job.id, work);
   };
 
-  const readDue = async (which: 'queued' | 'started', limit: number) => {
+  const readDue = async (which: Parameters<typeof findDue>[1], limit: number) => {
     justFinished.clear();
     const jobs = await findDue(context, which, limit);
     return jobs.filter(({ id }) => !running.has(id) && !justFinished.has(id));
@@ -101,13 +117,15 @@ async function processJobs(context: Context, tickMs: number, waiting: Waiting): 
     while (!signal.aborted) {
       try {
         for (const job of await readDue('started', 50)) start(job);
-        for (const job of await readDue('queued', MAX_SUBMISSIONS * 2)) {
-          if (waiting.count >= MAX_SUBMISSIONS) break;
-          start(job);
+        for (const [lane, { kinds, max }] of LANES.entries()) {
+          for (const job of await readDue({ queued: kinds }, max * 2)) {
+            if ((submissions[lane] ?? 0) >= max) break;
+            start(job);
+          }
         }
         if (Date.now() >= recoverAt) {
           recoverAt = Date.now() + RECOVER_INTERVAL_MS;
-          await transitions.recoverInterrupted(context.db, new Set(running.keys()));
+          await recoverInterrupted(context.db, new Set(running.keys()));
         }
       } catch (error) {
         console.error('读取任务失败，稍后再试', messageOf(error));
@@ -119,11 +137,18 @@ async function processJobs(context: Context, tickMs: number, waiting: Waiting): 
   }
 }
 
-function findDue({ db }: Context, which: 'queued' | 'started', limit: number): Promise<JobRow[]> {
-  return db
-    .selectFrom('jobs')
-    .selectAll()
-    .where('status', 'in', which === 'queued' ? ['queued'] : ['submitted', 'downloading'])
+/** 已经提交的，或者这几类里还在排队的。 */
+function findDue(
+  { db }: Context,
+  which: 'started' | { queued: JobKind[] },
+  limit: number,
+): Promise<JobRow[]> {
+  const query = db.selectFrom('jobs').selectAll();
+  const wanted =
+    which === 'started'
+      ? query.where('status', 'in', ['submitted', 'downloading'])
+      : query.where('status', '=', 'queued').where('kind', 'in', which.queued);
+  return wanted
     .where('next_attempt_at', '<=', (eb) => eb.fn<Date>('now'))
     .orderBy('next_attempt_at')
     .orderBy('id')
@@ -132,6 +157,15 @@ function findDue({ db }: Context, which: 'queued' | 'started', limit: number): P
 }
 
 async function handle(context: Context, job: JobRow): Promise<void> {
+  if (job.kind === 'breakdown') {
+    const model = await context.openTextModel(job).catch((error) => {
+      if (error instanceof TextModelError) return error;
+      throw error;
+    });
+    if (!(model instanceof TextModelError)) return splitScript(context, job, model);
+    await transitions.fail(context.db, job, `${model.hint}。没有提交`);
+    return;
+  }
   const vendor = context[job.kind];
   if (!isFor(vendor, job)) return refuse(context, job, vendor);
   if (job.status === 'queued') {

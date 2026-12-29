@@ -55,6 +55,7 @@ function start(changes: Changes = {}) {
       media: { ...media, ...changes.media?.(media) },
       video: { ...video, ...changes.video?.(video) },
       speech: { ...speech, ...changes.speech?.(speech) },
+      openTextModel: async () => expect.fail('没有拆分任务'),
     },
     pool,
     controller.signal,
