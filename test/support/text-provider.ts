@@ -1,6 +1,7 @@
 import { once } from 'node:events';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { crc32 } from 'node:zlib';
 import type { FormatLevel, TextProtocol } from '@green-fruit/shared';
 
@@ -17,7 +18,7 @@ export interface Tokens {
 
 /** 假的供应商怎样回答一次请求。 */
 export type Answer =
-  | { text: string; finish?: Finish; usage?: Tokens | null }
+  | { text: string; finish?: Finish; usage?: Tokens | null; delayMs?: number }
   /** 写到一半断开连接。 */
   | { text: string; after: 'break' }
   /** 写到一半不再有新内容，也不断开。keepAlive 为真时不停地发保持连接用的内容。 */
@@ -205,7 +206,7 @@ export function errorBody(protocol: TextProtocol, type: string, message: string)
 /**
  * 假的供应商，只监听本机。respond 决定怎样回答每一次请求，可以随时换。
  */
-export async function startTextProvider(protocol: TextProtocol) {
+export async function startTextProvider(protocol: TextProtocol, fixedPort = 0) {
   const encoding = ENCODINGS[protocol];
   const requests: ReceivedRequest[] = [];
   const state = {
@@ -224,6 +225,7 @@ export async function startTextProvider(protocol: TextProtocol) {
     };
     requests.push(received);
     const answer = await state.respond(received);
+    if ('delayMs' in answer) await sleep(answer.delayMs);
 
     if ('status' in answer) {
       const type = (answer.body as { __type?: string } | undefined)?.__type;
@@ -274,7 +276,7 @@ export async function startTextProvider(protocol: TextProtocol) {
   server.on('connection', () => {
     state.connections++;
   });
-  server.listen(0, '127.0.0.1');
+  server.listen(fixedPort, '127.0.0.1');
   await once(server, 'listening');
   const { port } = server.address() as AddressInfo;
 

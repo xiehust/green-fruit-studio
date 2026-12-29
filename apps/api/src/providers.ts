@@ -11,6 +11,7 @@ import {
 } from '@green-fruit/models/text';
 import {
   type AuthMethod,
+  completeConnectionTest,
   isVideoProtocol,
   type ModelSettings,
   needsKey,
@@ -80,7 +81,7 @@ export const toTextModel = (row: ModelRow): TextModelSettings => ({
   inputPerMillionCents: row.input_per_million_cents,
   outputPerMillionCents: row.output_per_million_cents,
   formatLevel: row.format_level,
-  lastTest: row.last_test,
+  lastTest: completeConnectionTest(row.last_test),
   disabledAt: row.disabled_at?.toISOString() ?? null,
   version: row.version,
   saveId: row.save_id,

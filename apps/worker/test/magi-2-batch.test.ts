@@ -398,7 +398,7 @@ test('接着查时，时限仍按原来的算；查询时编号已经变了就�
 });
 
 test('几个页面同时用同一份报价提交：只有一个成功', async () => {
-  const { me, shot } = context;
+  const { me, shot, studio } = context;
   const { offers } = await me.preview(shot);
   const post = (index: number) =>
     me.send('POST', `/api/segments/${shot.segment.id}/videos`, {
@@ -408,7 +408,23 @@ test('几个页面同时用同一份报价提交：只有一个成功', async ()
         mode: offers[index]?.mode,
       },
     });
-  const all = await Promise.all([0, 1, 0, 1].map(post));
+  // 先锁住作品，让它们都核对完报价，一起等在保存的地方。
+  const lock = await studio.pool.connect();
+  await lock.query('begin');
+  await lock.query('select from works for update');
+  const posting = [0, 1, 0, 1].map(post);
+  await expect
+    .poll(async () => {
+      const { rows } = await studio.pool.query(
+        `select count(*)::int as count from pg_stat_activity
+         where datname = current_database() and wait_event_type = 'Lock'`,
+      );
+      return rows[0].count;
+    })
+    .toBe(4);
+  await lock.query('rollback');
+  lock.release();
+  const all = await Promise.all(posting);
   expect(all.map(({ statusCode }) => statusCode).sort()).toEqual([201, 409, 409, 409]);
 });
 

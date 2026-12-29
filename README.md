@@ -2,7 +2,7 @@
 
 把剧本做成一集集可发布的漫剧。用词见 [GLOSSARY.md](GLOSSARY.md)，设计见 [docs/design.md](docs/design.md)。
 
-目前能做的：登录、管理成员、新建和修改作品；为作品建角色、造型和地点，上传参考图并定稿，为角色选音色（音色目前是模拟的）；建集、场和镜头，写画面和台词，查看拼好的视频提示词和生成前检查；用模拟模型生成配音和视频，看报价、进度和花费；比较候选、选用，改动后标出可能过期的。真实的 MAGI-2 视频模型已经接好后端，网页上还不能选。
+目前能做的：登录、管理成员、接入自己的文字模型（拆剧本还没有做好，先设置好、测试通过）、新建和修改作品；为作品建角色、造型和地点，上传参考图并定稿，为角色选音色（音色目前是模拟的）；建集、场和镜头，写画面和台词，查看拼好的视频提示词和生成前检查；用模拟模型生成配音和视频，看报价、进度和花费；比较候选、选用，改动后标出可能过期的。还没有接真实的模型。
 
 ## 在本机启动
 
@@ -108,13 +108,24 @@ npm run demo:create -- --username 用户名
 
 ## 文字模型
 
-拆剧本用你自己已有的文字模型。目前只做好了接口（`/api/model-settings`、`/api/providers`、`/api/text-models`、`/api/purposes`，只有管理员能用），网页还没有做。
+拆剧本用你自己已有的文字模型。用管理员登录，点左边的“模型”：添加供应商，加一个模型，测试连接，再让“拆剧本”用它。没有设置时用内置的模拟模型，它只认剧本的格式，不联网也不花钱。
 
-| 接口类型           | 填什么                                                                                                    |
-| ------------------ | --------------------------------------------------------------------------------------------------------- |
-| OpenAI 兼容        | 接口地址，例如 `https://api.openai.com/v1`，不带 `/chat/completions`；密钥                                |
-| Anthropic Messages | 接口地址，例如 `https://api.anthropic.com`；密钥，以及用 `x-api-key` 还是 `Authorization: Bearer` 发送    |
-| Amazon Bedrock     | 区域和模型编号（新模型要填推理配置编号，例如以 `global.` 开头的）；用服务器的 AWS 身份或 Bedrock API 密钥 |
+| 接口类型           | 适合什么情况                                                                        | 要填什么                                                     |
+| ------------------ | ----------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| OpenAI 兼容        | 大多数模型服务都支持，例如 OpenAI、DeepSeek、MiniMax，以及自己运行的 Ollama 和 vLLM | 接口地址（不带 `/chat/completions`）、密钥、模型名           |
+| Anthropic Messages | Claude 官方接口，以及兼容它的服务                                                   | 接口地址（不带 `/v1/messages`）、鉴权方式、密钥、模型名      |
+| Amazon Bedrock     | 已经有 AWS 账号，想用 Bedrock 上的模型                                              | 区域、模型编号；用服务器的 AWS 身份，或者填 Bedrock API 密钥 |
+
+填写的例子，模型名以供应商现在的文档为准：
+
+| 供应商              | 接口类型           | 接口地址或区域                        | 鉴权方式                | 模型名                             |
+| ------------------- | ------------------ | ------------------------------------- | ----------------------- | ---------------------------------- |
+| OpenAI              | OpenAI 兼容        | `https://api.openai.com/v1`           | `Authorization: Bearer` | 照它的模型列表填                   |
+| DeepSeek            | OpenAI 兼容        | `https://api.deepseek.com`            | `Authorization: Bearer` | `deepseek-flash`                   |
+| MiniMax             | Anthropic Messages | `https://api.minimax.cn/anthropic`    | `Authorization: Bearer` | `MiniMax-M4`                       |
+| Claude              | Anthropic Messages | `https://api.anthropic.com`           | `x-api-key`             | `claude-opus-5-6`                  |
+| 本机的 Ollama       | OpenAI 兼容        | `http://127.0.0.1:11434/v1`，要先放行 | 不需要密钥              | 执行 `ollama ls` 看到的名字        |
+| Bedrock 上的 Claude | Amazon Bedrock     | `us-east-1`                           | 服务器的 AWS 身份       | `global.anthropic.claude-opus-5-6` |
 
 - **密钥加密保存**，需要在 `.env` 里填 `SECRETS_KEY`。以前建好的 `.env` 没有这一项，加上 `SECRETS_KEY=` 再执行一次上面第 1 步的命令，然后重新启动。
 - **`SECRETS_KEY` 要单独保管，不要和数据库备份放在一起。** 丢了或换掉它，已经保存的密钥就解不开，要重新填写；作品和花费记录不受影响。

@@ -37,6 +37,31 @@ export const PROTOCOL_AUTH_METHODS: Record<Protocol, readonly AuthMethod[]> = {
 };
 export const needsKey = (auth: AuthMethod) => auth === 'bearer' || auth === 'x_api_key';
 
+/** 多粘贴的部分：程序会自己加上具体的接口路径。 */
+const EXTRA_PATHS = {
+  openai: /\/chat\/completions$/,
+  anthropic: /(\/v1)?(\/messages)?$/,
+};
+
+/**
+ * 把接口地址整理成保存时的写法。只是写法不同的地址，整理之后相同。写得不对时返回 null，
+ * 由接口服务说明原因。
+ */
+export function normalizeBaseUrl(
+  value: string,
+  protocol: Exclude<TextProtocol, 'bedrock'>,
+): string | null {
+  let url: URL;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    return null;
+  }
+  if (!/^https?:$/.test(url.protocol)) return null;
+  if (url.username || url.password || url.search || url.hash) return null;
+  return url.origin + url.pathname.replace(/\/+$/, '').replace(EXTRA_PATHS[protocol], '');
+}
+
 /** 流程里需要模型的一步。每个用途有一个默认模型。 */
 export const PURPOSES = ['split_script'] as const;
 export type Purpose = (typeof PURPOSES)[number];
@@ -135,6 +160,12 @@ export const purposeChangesSchema = z.strictObject({
 });
 export type PurposeChanges = z.input<typeof purposeChangesSchema>;
 
+/** 测试连接时依次核对的几件事。 */
+export const TEST_STEPS = ['connect', 'auth', 'model', 'format'] as const;
+export type TestStep = (typeof TEST_STEPS)[number];
+/** unknown 是还没有测到，或者从结果里看不出来。 */
+export type TestSteps = Record<TestStep, 'ok' | 'bad' | 'unknown'>;
+
 /** 一次测试连接的结果。 */
 export interface ConnectionTest {
   ok: boolean;
@@ -142,6 +173,7 @@ export interface ConnectionTest {
   problem: string | null;
   /** 给主人看的一句话：成功时说明能用到什么程度，失败时说明下一步怎么办。 */
   message: string;
+  steps: TestSteps;
   formatLevel: FormatLevel | null;
   usage: { inputTokens: number; outputTokens: number; cachedInputTokens: number } | null;
   durationMs: number;
@@ -154,6 +186,32 @@ export interface VideoProviderTest {
   message: string;
   /** 供应商账户里的余额，以分为单位。没有查到时为 null。 */
   balanceCents: number | null;
+}
+
+/**
+ * 补齐以前保存的测试结果里没有的字段。结果原样存在数据库里，后来加的字段，旧的里面不会有。
+ * 以后再加字段，也在这里写上没有时怎么办。
+ */
+export function completeConnectionTest(
+  test: Partial<ConnectionTest> | null | undefined,
+): ConnectionTest | null {
+  if (!test) return null;
+  return {
+    ok: test.ok ?? false,
+    problem: test.problem ?? null,
+    message: test.message ?? '这是以前的测试结果，没有记下详情，请再测试一次',
+    steps: {
+      connect: 'unknown',
+      auth: 'unknown',
+      model: 'unknown',
+      format: 'unknown',
+      ...test.steps,
+    },
+    formatLevel: test.formatLevel ?? null,
+    usage: test.usage ?? null,
+    durationMs: test.durationMs ?? 0,
+    testedAt: test.testedAt ?? new Date(0).toISOString(),
+  };
 }
 
 export interface TextModelSettings {
