@@ -9,7 +9,7 @@
 | `packages/shared` | 界面和服务共用的输入规则（Zod）、数据类型和中文名称 |
 | `packages/db`     | 数据库连接、表的类型、迁移                          |
 | `packages/media`  | 媒体文件的存取，图片检查                            |
-| `packages/models` | 模型的能力表、价格、提示词和检查，以及厂商接口      |
+| `packages/models` | 模型的能力表、价格、提示词和检查，以及供应商接口      |
 | `packages/jobs`   | 生成任务的提交、预算、状态变化和读取                |
 | `apps/api`        | Fastify 接口服务，也提供构建好的界面                |
 | `apps/worker`     | 后台任务进程：提交、查询、下载，准备素材            |
@@ -41,11 +41,11 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 镜头和场记录的是造型和地点的编号，生成时只读它们的当前定稿（`readSegmentSnapshot`），不读正在改的内容；生成任务和候选记录用到的那一版 `approved_references`。定稿写入后，数据库拒绝修改和删除。
 - 集、场、镜头的 `id` 和镜头的 `number` 永久不变，先后只存在 `position` 里，用 `ordering.ts` 改，不动 `version`。引用它们时不要用位置。
 - 每个镜头都属于一个生成段（`segments`），新建时各自一段。段内镜头的先后以 `shots.position` 为准。
-- 厂商的限制和写法只放在 `packages/models`，不写进镜头规则、数据库约束和界面。提示词只由它拼出，改了拼法也要让 `checkPrompt` 能查出错误。会写进提示词的文字字段都要加进 `mapTexts`，否则里面的角色名不会替换（[ADR 0009](docs/adr/0009-prompts-are-assembled-from-shot-fields.md)）。
+- 供应商的限制和写法只放在 `packages/models`，不写进镜头规则、数据库约束和界面。提示词只由它拼出，改了拼法也要让 `checkPrompt` 能查出错误。会写进提示词的文字字段都要加进 `mapTexts`，否则里面的角色名不会替换（[ADR 0009](docs/adr/0009-prompts-are-assembled-from-shot-fields.md)）。
 - 媒体文件只通过 `@green-fruit/media` 读写，视频之类的大文件传流，不整个读进内存。先 `write` 写好文件，再在事务里加 `media_files` 记录；写库出错时不删文件。来自外部的图片（包括 AI 生成的）都先过 `inspectImage`，音频和视频先过 `inspectAudioVideo`。引用媒体文件的新表要加进 `clean-media.ts`。
 - 删除媒体文件只用 `packages/jobs` 的 `removeIfUnreferenced`，不直接调用 `media.remove`。它在删之前马上用一条查询核对全部记录，有任何记录引用就不删；分几次读会漏掉正在移动的引用。查不出来、拿不准的都留下，以后由 `media:clean` 清理。不通过外键、直接记下文件编号的新表，要加进 `findUnreferenced`。换掉一个结果之前，先确认新的更好（`keepRejected`）。
-- 生成任务的状态只用 `packages/jobs` 的 `transitions` 改：先核对现在的状态，再在同一个事务里改状态、费用并留下记录。联系厂商之前必须先 `startSubmitting`；厂商的错误只有 `RejectedError` 表示确定没有执行，其他都当作不知道结果，标为状态不明，不自动重交。先联系厂商、再写回来的步骤，都传入发出请求时的任务（`Sent`），状态和编号变了就丢弃（[ADR 0006](docs/adr/0006-no-automatic-resubmission.md)、[ADR 0010](docs/adr/0010-jobs-are-the-only-ledger.md)）。
-- 拿到厂商结果之后，只能用 `apps/worker/src/results.ts` 的 `saveResult` 保存；没有编号的先 `receiveResult`。不要在别处写文件后直接入库，否则中途失败会丢掉已经付费的结果。接真实接口前先看[清单](docs/real-models.md)。
+- 生成任务的状态只用 `packages/jobs` 的 `transitions` 改：先核对现在的状态，再在同一个事务里改状态、费用并留下记录。联系供应商之前必须先 `startSubmitting`；供应商的错误只有 `RejectedError` 表示确定没有执行，其他都当作不知道结果，标为状态不明，不自动重交。先联系供应商、再写回来的步骤，都传入发出请求时的任务（`Sent`），状态和编号变了就丢弃（[ADR 0006](docs/adr/0006-no-automatic-resubmission.md)、[ADR 0010](docs/adr/0010-jobs-are-the-only-ledger.md)）。
+- 拿到供应商结果之后，只能用 `apps/worker/src/results.ts` 的 `saveResult` 保存；没有编号的先 `receiveResult`。不要在别处写文件后直接入库，否则中途失败会丢掉已经付费的结果。接真实接口前先看[清单](docs/real-models.md)。
 - 提交会花钱的请求都要经过 `submitJobs`，由它检查并占用预算。界面带上看过的报价的指纹，内容或价格变了就不提交。提交时把完整快照存进 `jobs.input`，执行时只读它，不读镜头现在的内容。
 - 候选就是成功的任务，不另存一份。选用（`selections`）和“继续用”的确认（`accepted_changes`）只增不改，都不影响 `version`。
 - 有没有过期每次现算，不存状态：`compareSegments` 比较任务快照和现在的内容。镜头、场、定稿或作品加了会写进提示词、或会发给模型的字段时，也要加进去；换上或加进来的东西，把它自己的内容用 `within` 记下，否则确认之后再改不会提示。并在 `candidates.test.ts` 的两张表里各加一条：会过期的，和不该过期的（[ADR 0011](docs/adr/0011-expiry-is-computed-from-snapshots.md)）。
