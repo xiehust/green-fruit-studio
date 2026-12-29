@@ -42,7 +42,9 @@
 
 .canvas-dock {
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  /* 按钮上的字长时往左让，不压住右边的。 */
+  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
+  gap: 12px;
   align-items: center;
   padding: 0 14px;
   background: var(--bg-panel);

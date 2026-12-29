@@ -23,7 +23,8 @@ import {
 } from './layout.ts';
 import { stepOver } from './moving.ts';
 import { BoardContext, NODE_TYPES } from './nodes.tsx';
-import { type FillQuote, priceOf } from './prices.ts';
+import { type FillQuotes, priceOf } from './prices.ts';
+import { secondStepOf } from './second-step.ts';
 import type { Target } from './state.ts';
 import { Toolbar } from './Toolbar.tsx';
 import { usePaneSize } from './usePaneSize.ts';
@@ -36,7 +37,7 @@ interface Props {
   /** 选中的镜头展开了制作过程。 */
   isExpanded: boolean;
   playingShotId: string | null;
-  quote: FillQuote;
+  quotes: FillQuotes;
   onSelect: (target: Target, expand?: boolean) => void;
   /** 打开一个镜头的页面。 */
   onOpen: (shotId: string) => void;
@@ -84,7 +85,7 @@ function Flow({
   target,
   isExpanded,
   playingShotId,
-  quote,
+  quotes,
   onSelect,
   onOpen,
   onMove,
@@ -112,8 +113,8 @@ function Flow({
   const [drag, setDrag] = useState<Drag | null>(null);
   const nodes = useStableNodes(
     useMemo(
-      () => buildNodes({ canvas, progress, layout, target, drag, playingShotId, quote }),
-      [canvas, progress, layout, target, drag, playingShotId, quote],
+      () => buildNodes({ canvas, progress, layout, target, drag, playingShotId, quotes }),
+      [canvas, progress, layout, target, drag, playingShotId, quotes],
     ),
   );
   const boxOf = (shotId: string) => layout.shots.find(({ id }) => id === shotId)?.box;
@@ -267,7 +268,9 @@ function Flow({
     }),
     [onSelect, onOpen, onFill, onSlot, onAttend],
   );
-  const whole = priceOf(quote);
+  const whole = priceOf(quotes.whole);
+  /** 选中着镜头、或者右边收起时，“下一步”看不见，所以按钮上也写。 */
+  const second = secondStepOf(progress.shots, quotes.whole);
   const selectedBox = selectedShot ? boxOf(selectedShot) : undefined;
   return (
     <BoardContext value={actions}>
@@ -319,7 +322,8 @@ function Flow({
               className="canvas-fill"
               onClick={() => onFill('episode')}
             >
-              补齐整集{whole.text && ` · ${whole.text}`}
+              {second ? second.text : '补齐整集'}
+              {whole.text && ` · ${whole.text}`}
             </Button>
           )}
           <Toolbar

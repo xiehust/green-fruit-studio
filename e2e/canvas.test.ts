@@ -307,8 +307,12 @@ test('平时只下载小图，鼠标停在镜头上才下载视频', async ({ pa
 });
 
 /** 给第一个镜头加一句台词。 */
-async function addLine(page: Page, { shots, send }: Awaited<ReturnType<typeof openCanvas>>) {
-  const url = `/api/shots/${shots[0].id}`;
+async function addLine(
+  page: Page,
+  { shots, send }: Awaited<ReturnType<typeof openCanvas>>,
+  index = 0,
+) {
+  const url = `/api/shots/${shots[index].id}`;
   const shot = await (await page.request.get(url)).json();
   await send('patch', url, {
     version: shot.version,
@@ -464,15 +468,17 @@ test('补齐一场和整集：按钮上写着多少钱，和报价框里的一�
   await expect(whole).toHaveCount(0);
 });
 
-test('有台词的分两步：先说明还有第二步；配音好了，下一步写着接着生成视频和多少钱，点了打开同一个报价框', async ({
+test('有台词的分两步：配音好了，选中着镜头、收起右边都看得到接着生成视频；第一步选的几个候选还在', async ({
   page,
 }) => {
   test.slow();
   const canvas = await openCanvas(page, '分两步', 1);
   await addLine(page, canvas);
   await page.reload();
+  await card(page, 1).click();
   await page.getByRole('button', { name: /^补齐整集/ }).click();
   const dialog = page.getByRole('dialog', { name: '补齐整集' });
+  await dialog.getByText('2 个', { exact: true }).click();
   await expect(dialog).toContainText('分两步：这次先配音');
   await expect(dialog).toContainText('出这 1 段的视频');
   // 另一个没有台词的，这次先不做。
@@ -480,14 +486,66 @@ test('有台词的分两步：先说明还有第二步；配音好了，下一�
   await dialog.getByRole('button', { name: /^做 1 句配音/ }).click();
   await expect(dialog).toContainText('还有第二步。配音好了之后不会自动出视频');
   await dialog.getByRole('button', { name: '关掉' }).click();
+  // 选中着镜头，右边不是“下一步”；收起右边、刷新之后也一样，下面的按钮上都看得到。
+  const fill = board(page).getByRole('button', {
+    name: '配音好了，接着生成视频 · 10.00 元（模拟）',
+  });
+  await expect(fill).toBeInViewport({ ratio: 1, ...SLOW });
+  await expect(selected(page)).toHaveAccessibleName(/^镜头 1\b/);
+  await page.getByRole('button', { name: '收起右边一栏' }).click();
+  await page.reload();
+  await expect(fill).toBeInViewport({ ratio: 1 });
+  await page.getByRole('button', { name: '展开右边一栏' }).click();
+  await card(page, 1).focus();
+  // 先收起制作过程，再不选。
+  await page.keyboard.press('Escape');
+  await expect(process(page)).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(selected(page)).toHaveCount(0);
   const next = page
     .getByRole('region', { name: '下一步' })
     .getByRole('button', { name: /^配音好了，接着生成视频/ });
-  await expect(next).toContainText('2 个视频 · 5.00 元（模拟）', SLOW);
+  await expect(next).toContainText('4 个视频 · 10.00 元（模拟）');
   await expect(next).toBeInViewport();
-  await next.click();
-  await expect(dialog.getByRole('button', { name: /^做 2 个视频，预计 5.00 元/ })).toBeEnabled();
+
+  // 只补齐这一场的，做法没有选过，还是默认的。
+  await board(page).getByRole('button', { name: '看全部' }).click();
+  await board(page)
+    .getByRole('button', { name: /^补齐\s*第 1 场.* 5\.00 元/ })
+    .click();
+  const scene = page.getByRole('dialog', { name: '补齐第 1 场' });
+  await expect(scene.getByRole('button', { name: /^做 2 个视频，预计 5\.00 元/ })).toBeEnabled();
+  await expect(scene).not.toContainText('第一步选的');
+  await scene.getByRole('button', { name: '关闭' }).click();
+
+  await fill.click();
+  await expect(dialog).toContainText('上面的做法是第一步选的，这次接着用，可以改');
   await expect(dialog).not.toContainText('分两步');
+  await expect(dialog.getByRole('button', { name: /^做 4 个视频，预计 10\.00 元/ })).toBeEnabled();
+  await dialog.getByRole('checkbox', { name: '镜头 2' }).uncheck();
+  await dialog.getByRole('button', { name: /^做 2 个视频，预计 5\.00 元/ }).click();
+  await dialog.getByRole('button', { name: '关掉' }).click();
+  // 用上了就不再记着，剩下的又是默认的 1 个。
+  await expect(
+    board(page).getByRole('button', { name: '补齐整集 · 2.50 元（模拟）' }),
+  ).toBeVisible();
+});
+
+test('配音好了之后又加了有台词的镜头：写接着补齐，同一件事只说一遍', async ({ page }) => {
+  test.slow();
+  const canvas = await openCanvas(page, '接着补齐', 2);
+  await produce(page, canvas, 0);
+  await addLine(page, canvas, 2);
+  await page.reload();
+  const steps = page.getByRole('region', { name: '下一步' });
+  await expect(steps.getByRole('button', { name: /^接着补齐/ })).toContainText(
+    '1 句配音、2 个视频 · 5.01 元（模拟）',
+  );
+  await expect(
+    board(page).getByRole('button', { name: '接着补齐 · 5.01 元（模拟）' }),
+  ).toBeInViewport({ ratio: 1 });
+  await expect(steps).not.toContainText('配音好了');
+  await expect(steps).not.toContainText('还没有配音');
 });
 
 test('1440×900 时，按钮不盖住画布；小地图盖住下一场的标题时让开，移开了就回来', async ({

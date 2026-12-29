@@ -96,7 +96,7 @@ function Canvas({ loaded, url }: { loaded: EpisodeCanvas; url: string }) {
   /** 预演正放到哪个镜头。只在画布上标出来，选中的和右边一栏都不变：那里有付费按钮。 */
   const playingShotId = usePlayingShot();
 
-  const quote = useFillPrices(latest, progress);
+  const quotes = useFillPrices(latest, progress);
   const [filling, setFilling] = useState<Filling>(null);
   const openFill = useCallback((scope: string) => setFilling(scope), []);
   const navigate = useNavigate();
@@ -134,7 +134,7 @@ function Canvas({ loaded, url }: { loaded: EpisodeCanvas; url: string }) {
             target={target}
             isExpanded={isExpanded}
             playingShotId={playingShotId}
-            quote={quote}
+            quotes={quotes}
             onSelect={select}
             onOpen={open}
             onMove={move}
@@ -165,7 +165,7 @@ function Canvas({ loaded, url }: { loaded: EpisodeCanvas; url: string }) {
         progress={progress}
         selection={selection}
         slot={isExpanded ? slot : null}
-        quote={quote}
+        quote={quotes.whole}
         onFill={openFill}
         onSelect={select}
         onAttend={(path) => void navigate(path, { replace: path.startsWith('/episodes/') })}

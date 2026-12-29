@@ -115,7 +115,7 @@ test('下一步：先处理停下来的，再选用，再补缺的；一个镜�
     ],
   } as unknown as EpisodeCanvas;
   const steps = nextSteps(canvas, shots);
-  expect(steps.map(({ key, which, target }) => [key, which, target.id])).toEqual([
+  expect(steps.map(({ key, which, target }) => [key, which, target?.id])).toEqual([
     ['waiting', '镜头 4', '4'],
     ['failed', '镜头 5', '5'],
     ['to_select', '镜头 2', '2'],
@@ -168,4 +168,15 @@ test('配音都好了，下一步换成接着生成视频，写着和报价框�
   ] as const) {
     expect(nextSteps(canvas, own, found).map(({ key }) => key)).toEqual(['not_generated']);
   }
+
+  // 有的没有配成，或者中途又加了有台词的：写接着补齐，不说配音好了，也不另写一行还没有配音。
+  const unspoken = progress('4', { stage: 'no_speech', speech: { lines: 1, ready: 0 } });
+  const speech = { ...item('4'), speech: { simulated: true, lines: 1, cents: 1 }, video: null };
+  const mixed = { items: [item('1'), speech], blocked: [] } as unknown as BatchQuote;
+  const [again, ...rest] = nextSteps(canvas, [shots[0] as ShotProgress, unspoken], mixed);
+  expect(again).toMatchObject({
+    text: '接着补齐',
+    which: '1 句配音、1 个视频 · 2.50 元，另有 0.01 元（模拟）',
+  });
+  expect(rest).toEqual([]);
 });
