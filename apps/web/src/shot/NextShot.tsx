@@ -1,4 +1,4 @@
-import { ArrowRight, CircleCheck } from 'lucide-react';
+import { ArrowRight, CircleCheck, History } from 'lucide-react';
 import { ButtonLink } from '../ui/Button.tsx';
 import { describeTodo, isTodo, nextShot, shotPath, useEpisodeShots } from './EpisodeShots.tsx';
 import { useJobs, useShot } from './ShotProvider.tsx';
@@ -13,13 +13,29 @@ export function NextShot() {
   const { shots } = useEpisodeShots();
   const next = nextShot(shots, shot.id);
   if (!next) {
-    return (
-      jobs.selection && (
-        <p className="next-shot done">
-          <CircleCheck size={15} aria-hidden />
-          这一集的镜头都选好了
+    const chosen = jobs.candidates.find(({ jobId }) => jobId === jobs.selection?.jobId);
+    if (!chosen) return null;
+    // 用刚读到的，不用列表里的进度：那边晚一点才知道刚选用了。
+    if (chosen.expired) {
+      return (
+        <p className="next-shot unfinished">
+          <History size={15} aria-hidden />
+          别的都处理完了，这一个可能过期，还要看一下
         </p>
-      )
+      );
+    }
+    // 合成一段的一起选，和这一个一样。
+    const others = shots.filter(
+      ({ segmentId, progress }) => segmentId !== shot.segment.id && progress,
+    );
+    if (others.some(({ progress }) => progress?.stage !== 'selected')) {
+      return <p className="next-shot muted">别的镜头还在做，做好了再选用</p>;
+    }
+    return (
+      <p className="next-shot done">
+        <CircleCheck size={15} aria-hidden />
+        这一集的镜头都选好了
+      </p>
     );
   }
   return (

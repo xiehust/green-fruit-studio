@@ -170,6 +170,14 @@ test('只用键盘：空格播放，左右逐帧，数字选用；写字时不�
   await expect(heading(page)).toHaveText('镜头 2');
   await page.keyboard.press('1');
   await expect(compare(page)).toContainText('这一集的镜头都选好了');
+
+  // 选用之后又改了，就还没有处理完。
+  await page.getByLabel('动作', { exact: true }).fill('选用之后又改了');
+  await save(page);
+  await expect(compare(page)).toContainText('这一个可能过期，还要看一下');
+  await expect(compare(page)).not.toContainText('都选好了');
+  await compare(page).getByRole('button', { name: '没影响，继续用' }).click();
+  await expect(compare(page)).toContainText('这一集的镜头都选好了');
 });
 
 test('候选多于 3 个：先放选用的和新的，其余点一下换进来；没放上来的，按数字先放上来看', async ({

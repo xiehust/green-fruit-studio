@@ -774,7 +774,7 @@
   max-width: 60%;
 }
 
-.next-shot.done,
+.next-shot:is(.done, .unfinished),
 .chosen-candidate {
   display: flex;
   gap: 7px;
@@ -784,6 +784,11 @@
 :is(.next-shot.done, .chosen-candidate) > svg {
   flex: none;
   color: var(--ok);
+}
+
+.next-shot.unfinished > svg {
+  flex: none;
+  color: var(--warn);
 }
 
 .nothing-yet {
