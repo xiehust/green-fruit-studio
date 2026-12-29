@@ -20,6 +20,7 @@ const SLOW_FILES: Record<string, number> = {
   'preview-full.test.ts': 7,
   'script-failure.test.ts': 8,
   'unsaved-batch.test.ts': 8,
+  'one-sound.test.ts': 9,
   'rescript.test.ts': 7,
   'shell.test.ts': 6.5,
   'script.test.ts': 5,

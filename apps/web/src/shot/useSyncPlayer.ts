@@ -6,8 +6,8 @@ import { SyncPlayer } from './sync-player.ts';
 export function useSyncPlayer(): SyncPlayer {
   const [player] = useState(() => new SyncPlayer());
   useEffect(() => () => player.pause(), [player]);
-  const { playing } = usePlayerState(player);
-  useOneSound(playing, player.pause);
+  const { playing, waiting } = usePlayerState(player);
+  useOneSound(playing || waiting, player.pause);
   return player;
 }
 

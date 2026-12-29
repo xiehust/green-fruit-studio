@@ -5,6 +5,7 @@ import {
   type TimelineShot,
   type TimeSpan,
 } from '@green-fruit/shared';
+import { releaseSound, takeSound } from '../one-sound.ts';
 import { type Clip, clipsOf } from './clips.ts';
 import { Slot } from './slot.ts';
 import { Sounds } from './sounds.ts';
@@ -53,17 +54,8 @@ export const IDLE: PreviewState = {
   loopSceneId: null,
 };
 
-/** 同时只有一处在放。 */
+/** 最近放过的是哪一个，正在放哪个镜头由它说。 */
 let active: PreviewPlayer | null = null;
-
-/** 页面里别处会出声的，例如候选和配音。预演自己的画面、列表里静音的都不算。 */
-const isOtherSound = (target: EventTarget | null): target is HTMLMediaElement =>
-  target instanceof HTMLMediaElement && !target.muted;
-function silenceOthers() {
-  for (const media of document.querySelectorAll('video, audio')) {
-    if (isOtherSound(media) && !media.paused) media.pause();
-  }
-}
 
 let playingShot: string | null = null;
 const playingListeners = new Set<() => void>();
@@ -105,6 +97,7 @@ export class PreviewPlayer {
   /** 正在等哪一层下载。等的是配音，或者没有在等时为 undefined。 */
   #awaited: Slot | undefined;
   #dragging: ReturnType<typeof setTimeout> | undefined;
+  readonly #sound = { stop: () => this.pause() };
   readonly #failedClips = new Set<string>();
   readonly #listeners = new Set<() => void>();
   readonly #tickListeners = new Set<(ms: number) => void>();
@@ -124,8 +117,6 @@ export class PreviewPlayer {
     this.#timeline = timeline;
     this.#clips = clipsOf(timeline.shots);
     document.addEventListener('visibilitychange', this.#onVisibility);
-    // 播放事件不会往外传，要在传下去的途中接住。
-    document.addEventListener('play', this.#onOtherPlay, true);
     this.#prepare();
     this.#report();
   }
@@ -153,9 +144,9 @@ export class PreviewPlayer {
 
   async play() {
     if (this.#state.isPlaying || this.#clips.length === 0) return;
-    if (active !== this) active?.pause();
+    // 先让别处停下，再说正在放的是自己。
+    takeSound(this.#sound);
     active = this;
-    silenceOthers();
     if (this.position >= this.#end) this.#position = this.#start;
     this.#set({ isPlaying: true });
     this.#context ??= this.#openSound();
@@ -256,7 +247,7 @@ export class PreviewPlayer {
     this.#halt(this.position);
     clearTimeout(this.#dragging);
     document.removeEventListener('visibilitychange', this.#onVisibility);
-    document.removeEventListener('play', this.#onOtherPlay, true);
+    releaseSound(this.#sound);
     for (const slot of this.#slots) slot.release();
     void this.#context?.close();
     if (active === this) {
@@ -569,11 +560,6 @@ export class PreviewPlayer {
     else this.#report();
   }
 
-  /** 页面里别的视频或配音开始出声时让给它，不两边一起响。 */
-  readonly #onOtherPlay = ({ target }: Event) => {
-    if (isOtherSound(target)) this.pause();
-  };
-
   readonly #onVisibility = () => {
     if (document.hidden) this.pause();
   };
@@ -605,6 +591,7 @@ export class PreviewPlayer {
     const next = { ...this.#state, ...changes };
     if (JSON.stringify(next) === JSON.stringify(this.#state)) return;
     this.#state = next;
+    if (!next.isPlaying) releaseSound(this.#sound);
     if (active === this) {
       announce(next.isPlaying ? (this.#timeline.shots[next.shotIndex]?.shotId ?? null) : null);
     }

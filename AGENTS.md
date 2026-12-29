@@ -55,7 +55,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 只有一个候选的一起选用（`shot/OnlyCandidates.tsx`、`apps/api/src/select-only.ts`）：哪些算，只由 `stages.ts` 的 `onlyCandidate` 决定，界面不另外判断；选用过又取消的不算，那是人看过不要的。服务器锁住这一集再核对，有一段对不上就一段都不选用。
 - 分镜页中间的画面有多大，由 `Compare.tsx` 按剩下的高度算：在画面上面加了一条，或者播放那一行变高了，都要算进 `above` 或那个固定的高度，不然“选用”和“下一个要处理的”会到屏幕外，`select-only.test.ts` 会检查。
 - 几个候选一起放用 `shot/sync-player.ts`，不依赖 React：以有声音的那个为准，别的稍微调快调慢跟上，差不能超过 40 毫秒。读不到的一个记在 `broken` 里，别的不等它。改了它，跑 `e2e/compare.test.ts` 的第一条，它从外面量。候选的编号按生成的先后，数字键和它一致；快捷键在 `useShotKeys.ts`，写字时、打开对话框时和焦点在整集预演里时都不起作用。
-- 一次只放一个声音：能播放出声音的地方都用 `one-sound.ts` 的 `useOneSound`，开始放时别处就停。
+- 一次只放一个声音，全部由 `one-sound.ts` 管，不要在别处另外去停。浏览器自己的 `<audio>` 和 `<video>` 会自动接住，不用写什么；要先下载才出声的、声音不从它们出来的，用 `useOneSound` 或 `takeSound` 在点的那一下就占住，它们的 `<audio>`、`<video>` 带上 `MANAGED`。
 - 开场站位只存文字。图上的位置由 `packages/shared/src/blocking.ts` 从文字读出，读出来再写回去一字不差才算看懂；读的时候给作品里全部角色的名字，出场的人增减之后，已经摆好的才不会重来；自己写的文字看不懂时照样保留，不能悄悄换掉。
 - 按钮、输入框、下拉、菜单、确认框等用 `apps/web/src/ui/` 里的，不要在页面里另写。弹出层、下拉和确认框用的是 Base UI，焦点和键盘由它管。先问一句再做的事用 `useConfirm`，不用 `window.confirm`。`notify` 只说做好了，或者和当前页面无关的失败；要人处理的、不确定的和冲突，写在页面里。
 - 新页面在 `pages.ts` 里登记，用到时才下载它的脚本。首页的文字都在 `home/words.ts`，去哪里处理都在 `links.ts`；多了一种要主人处理的事，就加进 `HomeTodo` 和 `apps/api/src/home.ts` 的 `readTodos`；可以不管的，再加进 `dismissalOf`，让人能收起，和钱有关的不能收起。收起是所有成员共用的，收起之后又有新的失败或改动时要重新提醒。没有生成成功的由 `failures.ts` 列出，内容改过或又提交过就不再提。

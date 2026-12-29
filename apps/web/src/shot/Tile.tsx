@@ -4,6 +4,7 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { FreshnessNotice } from '../FreshnessNotice.tsx';
 import { JumpButton } from '../JumpButton.tsx';
 import { formatPrice } from '../money.ts';
+import { MANAGED } from '../one-sound.ts';
 import { describeSelection, SelectButton } from '../SelectButton.tsx';
 import { Badge } from '../ui/Badge.tsx';
 import { Button, IconButton } from '../ui/Button.tsx';
@@ -93,7 +94,7 @@ export function SyncedVideo({
     [player, jobId],
   );
   const source = { src: mediaUrl(result.mediaId), preload: 'auto' as const, playsInline: true };
-  return <video ref={attach} {...source} aria-label={`候选 ${number}的视频`} />;
+  return <video ref={attach} {...source} {...MANAGED} aria-label={`候选 ${number}的视频`} />;
 }
 
 /** 这个候选的视频没有读到。别的照样能放。 */

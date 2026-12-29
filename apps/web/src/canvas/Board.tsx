@@ -117,11 +117,13 @@ function Flow({
     ),
   );
   const boxOf = (shotId: string) => layout.shots.find(({ id }) => id === shotId)?.box;
-  /** 选中的镜头，展开着的话连同下面的制作过程。 */
-  const openedBox = (): Box | undefined => {
+  /** 选中的镜头，展开着的话连同下面的制作过程。画布矮得放不下两样时，只要制作过程：要点的都在那里。 */
+  const openedBox = (zoom = 1): Box | undefined => {
     const box = selectedShot ? boxOf(selectedShot) : undefined;
     const process = layout.process?.box;
-    return box && process ? { ...box, height: process.y + process.height - box.y } : box;
+    if (!box || !process) return box;
+    const both = { ...box, height: process.y + process.height - box.y };
+    return both.height * zoom > pane.height - FOOT - 2 * EDGE ? process : both;
   };
 
   // 打开时按宽度放好，从上面开始；地址里写着镜头的，直接停在那个镜头。
@@ -151,10 +153,14 @@ function Flow({
     const go = () => void flow.setViewport({ x: next.x + dx, y: next.y + dy, zoom }, moving());
     if (!isClicked.current) return go();
     isClicked.current = false;
-    waiting.current = setTimeout(go, DOUBLE_CLICK_MS);
+    waiting.current = setTimeout(() => {
+      waiting.current = undefined;
+      go();
+    }, DOUBLE_CLICK_MS);
   };
   /** 刚用鼠标点了镜头。可能是双击的第一下，马上移走的话，第二下就点到别处去了。 */
   const isClicked = useRef(false);
+  /** 等着移过去的。没有时为 undefined。 */
   const waiting = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(waiting.current), []);
   const center = (box: Box, zoom: number) =>
@@ -175,10 +181,31 @@ function Flow({
   useLayoutEffect(() => {
     const old = before.current.shots.find(({ id }) => id === selectedShot)?.box;
     before.current = layout;
-    const now = openedBox();
+    const now = selectedShot ? boxOf(selectedShot) : undefined;
+    const box = openedBox(flow.getZoom());
     clearTimeout(waiting.current);
-    if (now) reveal(now, old ? now.y - old.y : 0);
+    waiting.current = undefined;
+    if (now && box) reveal(box, old ? now.y - old.y : 0);
   }, [selectedShot, openedShotId]);
+
+  // 打开下面的抽屉、窗口变矮时，正看着的会落到外面去，要点的按钮就没有了。原来就没在看它的，不替人移。
+  const paneBefore = useRef(pane);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 只在画布的大小变了时
+  useLayoutEffect(() => {
+    const { width, height } = paneBefore.current;
+    paneBefore.current = pane;
+    const { x, y, zoom } = flow.getViewport();
+    const box = openedBox(zoom);
+    if (!box || (width === pane.width && height === pane.height)) return;
+    const [left, top] = [box.x * zoom + x, box.y * zoom + y];
+    const wasSeen =
+      left < width && left + box.width * zoom > 0 && top < height && top + box.height * zoom > 0;
+    if (!wasSeen && waiting.current === undefined) return;
+    clearTimeout(waiting.current);
+    waiting.current = undefined;
+    isClicked.current = false;
+    reveal(box, 0);
+  }, [pane.width, pane.height]);
 
   const scene = (shotId: string) => {
     const sceneId = layout.shots.find(({ id }) => id === shotId)?.sceneId;

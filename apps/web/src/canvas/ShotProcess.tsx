@@ -25,7 +25,7 @@ import { useJump } from '../jump.ts';
 import { Picture } from '../MediaPlayer.tsx';
 import { formatYuan } from '../money.ts';
 import { candidateName } from '../NextSteps.tsx';
-import { useOneSound } from '../one-sound.ts';
+import { MANAGED, useOneSound } from '../one-sound.ts';
 import { Problem } from '../Problems.tsx';
 import { NotRead, useJobs, useShot } from '../shot/ShotProvider.tsx';
 import { Button, IconButton } from '../ui/Button.tsx';
@@ -149,6 +149,8 @@ function Steps({ landscape, onShowPanel }: { landscape: boolean; onShowPanel: ()
   );
 }
 
+/** 画布自己移一下、打开下面的抽屉时，会有一会儿看不见，不算。 */
+const UNSEEN_MS = 600;
 /**
  * 移到看不见的地方就停下：看不见的还在响，人找不到从哪里关。返回的 ref 放在正在放的那一个上。
  */
@@ -160,11 +162,18 @@ function useStopUnseen<E extends HTMLElement>(isPlaying: boolean, onStop: () => 
   });
   useEffect(() => {
     if (!isPlaying || !place.current) return;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (entry && !entry.isIntersecting) stop.current();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const observer = new IntersectionObserver((entries) => {
+      clearTimeout(timer);
+      if (entries.at(-1)?.isIntersecting === false) {
+        timer = setTimeout(() => stop.current(), UNSEEN_MS);
+      }
     });
     observer.observe(place.current);
-    return () => observer.disconnect();
+    return () => {
+      clearTimeout(timer);
+      observer.disconnect();
+    };
   }, [isPlaying]);
   return place;
 }
@@ -259,8 +268,8 @@ function Line({
         )}
       </span>
       {isPlaying && current && (
-        // biome-ignore lint/a11y/useMediaCaption: 上面就是这句台词的原文
         <audio
+          {...MANAGED}
           src={mediaUrl(current.result.mediaId)}
           autoPlay
           // 放完了，或者整集预演开始放、让它停下来。
@@ -301,8 +310,8 @@ function CandidateTile({
       <div className="canvas-candidate-picture">
         <Picture id={result.mediaId} width={320} />
         {isPlaying && (
-          // biome-ignore lint/a11y/useMediaCaption: 台词写在旁边的配音里
           <video
+            {...MANAGED}
             src={mediaUrl(result.mediaId)}
             autoPlay
             playsInline
