@@ -1,11 +1,8 @@
-import { SPEECH_GAP_MS, SPEECH_LEAD_MS, SPEECH_TAIL_MS } from '@green-fruit/shared';
+import { layOutLines, type TimeSpan } from '@green-fruit/shared';
 import type { LineSnapshot, ShotSnapshot } from './snapshot.ts';
 
-export interface ScheduledLine extends LineSnapshot {
-  /** 从生成段开头算起。 */
-  startMs: number;
-  endMs: number;
-}
+/** 时间从生成段开头算起。 */
+export interface ScheduledLine extends LineSnapshot, TimeSpan {}
 
 export interface ScheduledShot {
   shot: ShotSnapshot;
@@ -16,20 +13,20 @@ export interface ScheduledShot {
   neededMs: number;
 }
 
-/** 把镜头首尾相接，把每个镜头的台词从头依次排开。台词放不下时照样排，由检查报告。 */
+/**
+ * 把镜头首尾相接，把每个镜头的台词从头依次排开。台词放不下时照样排，由检查报告。台词怎么排和整集预演、成片
+ * 是同一份规则，所以画面里的口型对得上。
+ */
 export function scheduleLines(shots: ShotSnapshot[]): ScheduledShot[] {
   let shotStart = 0;
   return shots.map((shot) => {
     const startMs = shotStart;
     shotStart += shot.durationMs;
-    let next = startMs + SPEECH_LEAD_MS;
-    const lines = shot.lines.map((line) => {
-      const scheduled = { ...line, startMs: next, endMs: next + line.durationMs };
-      next = scheduled.endMs + SPEECH_GAP_MS;
-      return scheduled;
-    });
-    const last = lines.at(-1);
-    const neededMs = last ? last.endMs + SPEECH_TAIL_MS - startMs : 0;
+    const { lines: spans, neededMs } = layOutLines(
+      startMs,
+      shot.lines.map((line) => line.durationMs),
+    );
+    const lines = shot.lines.map((line, index) => ({ ...line, ...(spans[index] as TimeSpan) }));
     return { shot, startMs, endMs: shotStart, lines, neededMs };
   });
 }

@@ -1,4 +1,5 @@
 /// <reference lib="dom" />
+import type { PartialQuote } from '@green-fruit/shared';
 import { expect, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
 import { bar, change, decide, NEW, OLD, openCompare, openConfirmed, produce } from './rescript.ts';
@@ -274,6 +275,41 @@ test('交给模型只拆新加的几段：先写明不花钱，拆好给主人�
   // 生成记录里写明只拆了几段。
   await page.getByRole('button', { name: /^其余的都保持原样/ }).click();
   await expect(bar(page)).toContainText('都决定好了');
+});
+
+test('拆几段要花钱时，价格刚刚变了：先停住，看过现在的价格才能交', async ({ page }) => {
+  await openConfirmed(page, '拆几段的价格');
+  await openCompare(page);
+  let cents = 120;
+  await page.route('**/partial-quote', async (route) => {
+    const response = await route.fetch();
+    const quote: PartialQuote = await response.json();
+    const model = { ...quote.model, simulated: false, modelLabel: '语言模型甲' };
+    const fingerprint = String(cents).padStart(64, '0');
+    const json = { ...quote, model, estimatedCents: cents, maxCents: cents * 2, fingerprint };
+    await route.fulfill({ response, json });
+  });
+  let sent = 0;
+  await page.route('**/partial-split', (route) => {
+    sent += 1;
+    cents = 250;
+    return route.fulfill({
+      status: 409,
+      json: { error: 'quote_changed', message: '单价刚刚变了，没有提交。请看过最新的再确认' },
+    });
+  });
+  await change(page, /^新加的/)
+    .getByRole('button', { name: '交给模型拆' })
+    .click();
+  const dialog = page.getByRole('dialog', { name: '交给模型拆新加的几段' });
+  await dialog.getByRole('button', { name: '拆，约 1.20 元' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('单价刚刚变了，没有提交');
+  const pay = dialog.getByRole('button', { name: '拆，约 2.50 元' });
+  await expect(pay).toBeDisabled();
+  await expect(dialog).toContainText('价格或要做的内容刚刚变了');
+  await dialog.getByRole('button', { name: '按现在的价格' }).click();
+  await expect(pay).toBeEnabled();
+  expect(sent).toBe(1);
 });
 
 test('改过的剧本照常导入时，提醒可以和原来的对照', async ({ page }) => {

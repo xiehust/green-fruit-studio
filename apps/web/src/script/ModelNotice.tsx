@@ -1,6 +1,6 @@
 import type { ScriptEpisodeSummary, TextModelQuote } from '@green-fruit/shared';
 import { Link } from 'react-router';
-import { modelSettingsPath } from '../links.ts';
+import { modelSettingsPath, scriptPath } from '../links.ts';
 import { useSession } from '../session.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { describeEstimate } from './split-job.ts';
@@ -14,15 +14,17 @@ export interface ReturnTo {
 /** 只有管理员能设置，别人看不到链接。 */
 function useModelSettings({ workId, scriptEpisodeId }: ReturnTo) {
   const { user } = useSession();
-  return user.role === 'admin' ? modelSettingsPath(workId, scriptEpisodeId) : null;
+  return user.role === 'admin'
+    ? modelSettingsPath('text', scriptPath(workId, scriptEpisodeId))
+    : null;
 }
 
-/** 没有设置文字模型，或者设置了但用不了时的说明。都正常时不显示。 */
+/** 没有设置语言模型，或者设置了但用不了时的说明。都正常时不显示。 */
 export function ModelNotice({ model, ...from }: { model: TextModelQuote } & ReturnTo) {
   const settings = useModelSettings(from);
   const link = settings && (
     <p>
-      <Link to={settings}>去设置文字模型</Link>
+      <Link to={settings}>去设置语言模型</Link>
     </p>
   );
   if (model.problem) {
@@ -39,7 +41,7 @@ export function ModelNotice({ model, ...from }: { model: TextModelQuote } & Retu
   return (
     <Notice tone="info">
       <p>
-        还没有设置文字模型，现在用的是<strong>模拟的</strong>
+        还没有设置语言模型，现在用的是<strong>模拟的</strong>
         ：只按格式拆，不理解剧情，动作直接用原文，也不认道具。适合先走通流程，不花钱。
       </p>
       {link}

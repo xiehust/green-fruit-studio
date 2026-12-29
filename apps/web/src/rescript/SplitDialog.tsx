@@ -2,6 +2,7 @@ import type { PartialQuote, Rescript } from '@green-fruit/shared';
 import { useEffect, useState } from 'react';
 import { ApiFailure, api } from '../api.ts';
 import { formatYuan } from '../money.ts';
+import { PriceHoldNotice, usePriceHold } from '../PriceHold.tsx';
 import { Problem } from '../Problems.tsx';
 import { ModelNotice } from '../script/ModelNotice.tsx';
 import { describeEstimate } from '../script/split-job.ts';
@@ -50,6 +51,8 @@ function SplitForm({
   const [chosen, setChosen] = useState<string[]>([first]);
   const [quote, setQuote] = useState<PartialQuote | null>(null);
   const [problem, setProblem] = useState('');
+  /** 提交过几次。没有交成的，多半是价格或模型变了，要重新报价。 */
+  const [tries, setTries] = useState(0);
   const paragraphs = added
     .filter((change) => chosen.includes(change.key))
     .flatMap((change) => change.next)
@@ -80,17 +83,24 @@ function SplitForm({
       setProblem(`没有读到价钱：${error.message}`);
     });
     return () => controller.abort();
-  }, [wanted, id, lastJobId]);
+  }, [wanted, id, lastJobId, tries]);
 
   const estimate = quote ? describeEstimate(quote.model, [quote]) : '';
   const isPaid = quote !== null && !quote.model.simulated;
+  const hold = usePriceHold({
+    text: quote && `用 ${quote.model.modelLabel} 拆 ${paragraphs.length} 段，${estimate}`,
+    key: quote?.fingerprint ?? '',
+    isReal: isPaid,
+    choice: wanted,
+  });
   async function submit() {
-    if (!quote) return;
+    if (!quote || hold.isHeld) return;
     const { fingerprint, lastJobId: seen } = quote;
     await submission.submit(
       { fingerprint, lastJobId: seen, paragraphs },
       `拆第 ${paragraphs.join('、')} 段，${estimate}`,
     );
+    setTries((now) => now + 1);
   }
   return (
     <div className="modal-body">
@@ -131,11 +141,12 @@ function SplitForm({
       </p>
       <Problem text={problem || submission.problem} />
       <UnconfirmedNotice unconfirmed={unconfirmed} busy={busy} />
+      <PriceHoldNotice hold={hold} />
       <div className="dialog-actions">
         <Button onClick={onClose}>先不拆</Button>
         <Button
           variant={isPaid ? 'paid' : 'primary'}
-          disabled={!quote || quote.model.problem !== null || busy || blocked}
+          disabled={!quote || quote.model.problem !== null || hold.isHeld || busy || blocked}
           onClick={() => void submit()}
         >
           {isPaid && quote?.estimatedCents !== null && quote
