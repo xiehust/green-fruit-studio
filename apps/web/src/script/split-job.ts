@@ -1,0 +1,45 @@
+import type { Job, TextModelQuote } from '@green-fruit/shared';
+import { formatYuan, SIMULATED_NOTE } from '../money.ts';
+
+/** 开始拆之前写明要花多少。cents 为 null 表示没有填单价。 */
+export function describeEstimate(model: TextModelQuote, cents: number | null): string {
+  if (model.simulated) return SIMULATED_NOTE;
+  return model.priced && cents !== null
+    ? `大约 ${formatYuan(cents)}`
+    : '还没有填单价，只记用量';
+}
+
+/** 这一次拆分花了多少。没有拆成时也要说清楚有没有花钱。 */
+export function describeSplitCost(job: Job): string {
+  if (job.simulated) return SIMULATED_NOTE;
+  if (job.costState === 'released') return '没有花钱';
+  if (job.costState === 'reserved') return `占用预算 ${formatYuan(job.costCents)}`;
+  return job.costCents > 0 ? `花费 ${formatYuan(job.costCents)}` : '没有填单价，只记了用量';
+}
+
+export const describeTokens = ({ usage }: Job): string =>
+  usage
+    ? `输入 ${usage.inputTokens.toLocaleString()}，输出 ${usage.outputTokens.toLocaleString()} token`
+    : '供应商没有给用量';
+
+/** 拆分经过的几步，现在在第几步，从 0 开始。 */
+export const SPLIT_STEPS = ['排队', '模型在拆', '核对和改正', '存成拆分稿'] as const;
+export function splitStep(job: Job): number {
+  if (job.status === 'queued') return 0;
+  // 第一次回答不合格时，会带着错误再问一次。
+  return job.events.some(({ message }) => message.startsWith('第 1 次回答')) ? 2 : 1;
+}
+
+export function describeProgress(job: Job, workerRunning: boolean): string {
+  if (job.status === 'queued') {
+    return workerRunning
+      ? '在后台排队，还没有发给模型。前面的做完就轮到它。'
+      : '后台任务进程没有在运行，还没有发给模型。启动后会自动开始。';
+  }
+  const received = job.receivedChars > 0 ? `，已经收到 ${job.receivedChars.toLocaleString()} 个字符` : '';
+  return splitStep(job) === 2
+    ? `第一次的回答有几处不合格，正在请模型改正${received}。`
+    : received
+      ? `模型正在写场和镜头${received}。`
+      : '已经发给模型，正在等它开始回答。';
+}

@@ -1,0 +1,181 @@
+import { ACTIVE_STATUSES, type ScriptEpisode } from '@green-fruit/shared';
+import { Check, RotateCw, Sparkles, X } from 'lucide-react';
+import { api } from '../api.ts';
+import { Problem } from '../Problems.tsx';
+import { Button } from '../ui/Button.tsx';
+import { classes } from '../ui/classes.ts';
+import { Notice } from '../ui/Notice.tsx';
+import { ProgressBar } from '../ui/Progress.tsx';
+import { useAction } from '../useAction.ts';
+import { useSubmission } from '../useSubmission.ts';
+import { ModelNotice } from './ModelNotice.tsx';
+import {
+  describeEstimate,
+  describeProgress,
+  describeSplitCost,
+  describeTokens,
+  SPLIT_STEPS,
+  splitStep,
+} from './split-job.ts';
+
+export const isSplitting = ({ job }: Pick<ScriptEpisode, 'job'>) =>
+  job !== null && ACTIVE_STATUSES.includes(job.status);
+
+/** 提交一次拆分。重试和重新拆也用它，都是新的一次请求。 */
+export function useSplit(episode: ScriptEpisode, onChanged: () => Promise<void>) {
+  const { submit, busy, problem } = useSubmission(
+    `/api/works/${episode.work.id}/breakdowns`,
+    onChanged,
+  );
+  const split = () =>
+    submit({ fingerprint: episode.model.fingerprint, scriptEpisodeIds: [episode.id] });
+  return { split, busy, problem };
+}
+
+/** 还没有拆分稿时，中间显示的内容：开始拆、正在拆，或者没有拆成。 */
+export function SplitState({
+  episode,
+  onChanged,
+}: {
+  episode: ScriptEpisode;
+  onChanged: () => Promise<void>;
+}) {
+  const { split, busy, problem } = useSplit(episode, onChanged);
+  const { job, model } = episode;
+  if (isSplitting(episode)) return <Splitting episode={episode} onChanged={onChanged} />;
+  const failed = job?.status === 'failed' ? job : null;
+  return (
+    <div className="script-start">
+      <h1>{failed ? '这一集没有拆成' : '还没有拆成镜头'}</h1>
+      {failed ? (
+        <Notice tone="error" label="没有拆成的原因">
+          <p>
+            <strong>{failed.problem}</strong>
+          </p>
+          <p>
+            {describeSplitCost(failed)}
+            {failed.usage && `。${describeTokens(failed)}`}。用的是 {failed.modelLabel}。
+          </p>
+          <p>不会自动重试。可以再试一次，或者先改一改剧本再导入。</p>
+        </Notice>
+      ) : (
+        <p>模型会把这一集拆成场和镜头，写好景别、运镜和动作。台词原样保留，一个字都不改。</p>
+      )}
+      <ModelNotice model={model} />
+      <Problem text={problem} />
+      <div className="actions">
+        <Button
+          variant="primary"
+          size="large"
+          icon={failed ? RotateCw : Sparkles}
+          disabled={busy || model.problem !== null}
+          onClick={() => void split()}
+        >
+          {failed ? '再试一次' : '开始拆'}
+        </Button>
+        <span className="muted">
+          用 {model.modelLabel}，{describeEstimate(model, episode.estimatedCents)}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function Splitting({
+  episode,
+  onChanged,
+}: {
+  episode: ScriptEpisode;
+  onChanged: () => Promise<void>;
+}) {
+  const { run, busy, problem } = useAction();
+  const { job, workerRunning } = episode;
+  if (!job) return null;
+  const now = splitStep(job);
+  return (
+    <div className="script-start" aria-busy="true">
+      <h1>正在拆这一集</h1>
+      <ProgressBar label="正在拆这一集" value={null} />
+      <ol className="script-steps">
+        {SPLIT_STEPS.map((step, index) => (
+          <li
+            key={step}
+            className={classes(index < now && 'done', index === now && 'now')}
+            aria-current={index === now ? 'step' : undefined}
+          >
+            <span aria-hidden="true">{index < now ? <Check size={13} /> : index + 1}</span>
+            {step}
+          </li>
+        ))}
+      </ol>
+      <p role="status">{describeProgress(job, workerRunning)}</p>
+      <p className="muted">用 {job.modelLabel}。可以离开这一页，回来接着看。</p>
+      <Problem text={problem} />
+      {job.status === 'queued' && (
+        <div className="actions">
+          <Button
+            icon={X}
+            disabled={busy}
+            onClick={() =>
+              void run('取消', async () => {
+                try {
+                  await api('POST', `/api/jobs/${job.id}/cancel`);
+                } finally {
+                  await onChanged();
+                }
+              })
+            }
+          >
+            先不拆了
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 已经有拆分稿时，又拆了一次的进展，写在上面，不挡住现在这份。 */
+export function ResplitNotice({
+  episode,
+  currentId,
+  onShow,
+}: {
+  episode: ScriptEpisode;
+  currentId: string;
+  onShow: (breakdownId: string) => void;
+}) {
+  const { job, breakdowns } = episode;
+  const [newest] = breakdowns;
+  if (job && isSplitting(episode)) {
+    return (
+      <Notice tone="info" role="status">
+        <p>正在重新拆。{describeProgress(job, episode.workerRunning)}现在这份还能接着改。</p>
+        <ProgressBar label="正在重新拆" value={null} />
+      </Notice>
+    );
+  }
+  if (job?.status === 'failed') {
+    return (
+      <Notice tone="warning">
+        <p>
+          重新拆没有成功：{job.problem}。{describeSplitCost(job)}。现在这份没有变。
+        </p>
+      </Notice>
+    );
+  }
+  if (newest && newest.id !== currentId) {
+    return (
+      <Notice tone="info">
+        <p>
+          这不是最新的一份。最新的有 {newest.scenes} 场、{newest.shots} 个镜头。
+        </p>
+        <div className="actions">
+          <Button size="small" onClick={() => onShow(newest.id)}>
+            看最新的一份
+          </Button>
+        </div>
+      </Notice>
+    );
+  }
+  return null;
+}

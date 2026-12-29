@@ -243,7 +243,13 @@ async function readSummaries(
         .onRef('latest.version', '=', 'draft.version'),
     )
     .innerJoin('jobs', 'jobs.id', 'draft.job_id')
-    .select(['draft.id', 'draft.script_episode_id', 'draft.created_at', 'draft.version'])
+    .select([
+      'draft.id',
+      'draft.job_id',
+      'draft.script_episode_id',
+      'draft.created_at',
+      'draft.version',
+    ])
     .select(['draft.episode_id', 'latest.content', 'jobs.model_label', 'jobs.simulated'])
     .where('draft.script_episode_id', 'in', scriptEpisodeIds)
     .orderBy('draft.created_at', 'desc')
@@ -255,6 +261,7 @@ async function readSummaries(
       id,
       drafts.map((row) => ({
         id: row.id,
+        jobId: row.job_id,
         createdAt: row.created_at.toISOString(),
         modelLabel: row.model_label,
         simulated: row.simulated,

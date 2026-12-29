@@ -36,6 +36,22 @@
   --ok-bar: #58d68d;
   --warn-bar: #f7b955;
 
+  /* 剧本里用来对应镜头、区分角色的颜色，依次轮着用。当文字和竖线用。 */
+  --mark-1: #ab9cff;
+  --mark-2: #b8f04a;
+  --mark-3: #6cb2ff;
+  --mark-4: #f58ac0;
+  --mark-5: #f7b955;
+  --mark-6: #45d3c2;
+  --mark-7: #ff9d5c;
+  --mark-8: #8fd3ff;
+  --mark-9: #d6a2ff;
+  --mark-10: #9be08a;
+  --mark-11: #ffb3a1;
+  --mark-12: #7fe0d0;
+  --mark-13: #f2d66b;
+  --mark-14: #a9b8ff;
+
   /* 压在画面上的字和底，两种颜色下相同。 */
   --on-media: #fff;
   --media-shade: rgb(5 6 8 / 62%);
@@ -83,6 +99,21 @@
   --bad-soft: rgb(207 53 65 / 11%);
   --ok-bar: #1f9d55;
   --warn-bar: #dc9315;
+
+  --mark-1: #5a45cf;
+  --mark-2: #35700f;
+  --mark-3: #1a5bb0;
+  --mark-4: #a92a6e;
+  --mark-5: #7d5000;
+  --mark-6: #0a695f;
+  --mark-7: #a3430f;
+  --mark-8: #0d6288;
+  --mark-9: #7d36b2;
+  --mark-10: #346a28;
+  --mark-11: #983a30;
+  --mark-12: #136655;
+  --mark-13: #695800;
+  --mark-14: #4350a8;
 
   --backdrop: rgb(30 36 24 / 38%);
   --shadow: 0 12px 32px rgb(30 40 20 / 16%);

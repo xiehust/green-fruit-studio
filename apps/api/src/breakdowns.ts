@@ -61,6 +61,7 @@ async function readBreakdown(db: Kysely<Database>, id: string): Promise<Breakdow
   const known = await readKnown(db, row.work_id);
   return {
     id: row.id,
+    jobId: row.job_id,
     work: { id: row.work_id, name: row.work_name },
     scriptEpisode: {
       id: row.script_episode_id,

@@ -1,4 +1,10 @@
-import { readSource, SAMPLE_SCRIPT, splitEpisodes, splitParagraphs } from '@green-fruit/shared';
+import {
+  readSource,
+  SAMPLE_SCRIPT,
+  splitEpisodes,
+  splitParagraphs,
+  type WorkSummary,
+} from '@green-fruit/shared';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { makeDocx } from '../../../test/support/docx.ts';
 import {
@@ -141,6 +147,40 @@ test('模型变了、集不属于这部作品时，不提交', async () => {
   expect([changed.statusCode, changed.json().error]).toEqual([409, 'quote_changed']);
   expect((await me.trySubmit(other.id, ids)).statusCode).toBe(404);
   expect((await me.readEpisode(ids[0] ?? '')).jobs).toEqual([]);
+});
+
+test('顶栏的摘要写明剧本每一集做到哪里', async () => {
+  const work = await me.newWork();
+  const summary = async () => {
+    const response = await me.send('GET', `/api/works/${work.id}/summary`);
+    return (response.json() as WorkSummary).scripts;
+  };
+  const states = async () => (await summary()).map(({ title, state }) => [title, state]);
+  const { episodes } = await me.paste(work.id, SCRIPTS.多集 ?? '');
+  const ids = episodes.map((episode) => episode.id);
+  expect(await summary()).toEqual([
+    { id: ids[0], order: 1, title: '离家', state: 'new', episodeId: null },
+    { id: ids[1], order: 2, title: '进城', state: 'new', episodeId: null },
+    { id: ids[2], order: 3, title: '重逢', state: 'new', episodeId: null },
+  ]);
+  await me.submit(work.id, ids.slice(0, 2));
+  expect((await states()).map(([, state]) => state)).toEqual(['splitting', 'splitting', 'new']);
+  await runBreakdowns(studio);
+  const episode = await me.confirm(await me.latest(ids[0] ?? ''));
+  expect((await summary()).slice(0, 2)).toMatchObject([
+    { state: 'confirmed', episodeId: episode.id },
+    { state: 'draft', episodeId: null },
+  ]);
+  // 确认过的再拆一次，仍然算确认过；新导入的一份排在前面。
+  await me.submit(work.id, ids.slice(0, 1));
+  await me.paste(work.id, '雨。');
+  expect(await states()).toEqual([
+    ['', 'new'],
+    ['离家', 'confirmed'],
+    ['进城', 'draft'],
+    ['重逢', 'new'],
+  ]);
+  await runBreakdowns(studio);
 });
 
 // ---- 改拆分稿 ----

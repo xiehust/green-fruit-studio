@@ -79,6 +79,21 @@ export interface WorkListItem extends Work {
   coverId: string | null;
 }
 
+/** 剧本里的一集做到哪里了。 */
+export interface ScriptStep {
+  /** script_episodes 的编号。 */
+  id: string;
+  /** 在那份剧本里是第几集。 */
+  order: number;
+  title: string;
+  /**
+   * new：还没有拆；splitting：正在拆；failed：没有拆成；draft：拆好了，还没确认；
+   * confirmed：已经确认，建成了 episodeId 那一集。
+   */
+  state: 'new' | 'splitting' | 'failed' | 'draft' | 'confirmed';
+  episodeId: string | null;
+}
+
 /** 顶栏要显示的内容：在哪部作品的哪一集，每一步做到哪里，预算还剩多少。 */
 export interface WorkSummary {
   work: { id: string; name: string };
@@ -86,6 +101,8 @@ export interface WorkSummary {
   episodes: { id: string; title: string }[];
   /** 使用中的造型和地点里，有几个已经定稿。还没有造型的角色也算一个没做好的。 */
   references: { approved: number; total: number };
+  /** 导入的剧本里的每一集，新导入的在前，同一份里按先后。 */
+  scripts: ScriptStep[];
   budget: Budget;
   /** 有任务正在进行，花费还会变。 */
   active: boolean;

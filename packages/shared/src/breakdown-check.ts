@@ -81,6 +81,8 @@ export interface BreakdownIssue {
   /** 在哪里。 */
   paragraphs: number[];
   shotIds: string[];
+  /** 问的是哪些叫法，在原文里标出来。 */
+  names: string[];
   /** true：不解决就不能确认。其余的不处理也能继续。 */
   blocking: boolean;
   options: IssueOption[];
@@ -119,6 +121,7 @@ const issue = (
   detail,
   paragraphs: [],
   shotIds: [],
+  names: [],
   blocking: false,
   options: [],
   ...rest,
@@ -587,6 +590,7 @@ function checkCharacters({ source, content, known }: CheckInput): BreakdownIssue
           `“${alias.name}”是不是${name}？`,
           `${describe(alias.name)}。不处理的话，记成${name}的别名`,
           {
+            names: [alias.name],
             paragraphs: places.get(alias.name) ?? [],
             options: [
               {
@@ -627,6 +631,7 @@ function checkCharacters({ source, content, known }: CheckInput): BreakdownIssue
           `“${extra.name}”是不是${main.name}？`,
           `${describe(extra.name)}。不处理的话，算两个角色`,
           {
+            names: [extra.name],
             paragraphs: places.get(extra.name) ?? [],
             options: [
               {
@@ -664,6 +669,7 @@ function findUnlistedNames(source: ScriptSource, content: BreakdownContent): Bre
         `“${name}”是不是${character.name}？`,
         `在原文第 ${paragraphs.slice(0, 5).join('、')} 段出现`,
         {
+          names: [name],
           paragraphs,
           options: [
             {
