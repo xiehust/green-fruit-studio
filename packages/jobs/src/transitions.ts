@@ -7,6 +7,7 @@ import {
   jobStatusLabel,
   type Resolution,
   type TextTokens,
+  toStorable,
 } from '@green-fruit/shared';
 import { type Kysely, type Selectable, sql, type Transaction, type UpdateObject } from 'kysely';
 import { recordEvent } from './events.ts';
@@ -458,12 +459,18 @@ export interface TextAnswer {
   /** 不是合法 JSON 时为 undefined。 */
   value: unknown;
   problems: string[];
+  /** 不能再问的原因：没有正常写完，或者程序核对不了。只是不合格时为 null。 */
+  failure: string | null;
   usage: TextTokens | null;
 }
 
-/** 收到一次回答，先原样存下并记上用量，再决定用不用、要不要重问。 */
+/**
+ * 收到一次回答，先原样存下并记上用量，再决定用不用、要不要重问。问题说明里有模型写的引文，
+ * 和原文一样可能有数据库存不了的字符。
+ */
 export async function saveAnswer(db: Db, id: string, answer: TextAnswer): Promise<void> {
-  const { number, raw, value, problems, usage } = answer;
+  const { number, raw, value, failure, usage } = answer;
+  const problems = answer.problems.map(toStorable);
   await db.transaction().execute(async (trx) => {
     const job = await trx
       .selectFrom('jobs')
@@ -477,9 +484,11 @@ export async function saveAnswer(db: Db, id: string, answer: TextAnswer): Promis
         job_id: id,
         work_id: job.work_id,
         number,
-        raw: storable(raw),
+        raw: toStorable(raw),
         value: value === undefined ? null : JSON.stringify(value),
         problems: JSON.stringify(problems),
+        failure,
+        usage: usage && JSON.stringify(usage),
       })
       .onConflict((conflict) => conflict.columns(['job_id', 'number']).doNothing())
       .returning('number')
@@ -503,9 +512,6 @@ export async function saveAnswer(db: Db, id: string, answer: TextAnswer): Promis
   });
 }
 
-/** 数据库存不了空字符和不成对的代理项。 */
-const storable = (text: string) => text.replaceAll('\0', '').toWellFormed();
-
 /** 拆好了：按用量结算，同时建好拆分稿，都在一个事务里。 */
 export const finishBreakdown = (
   db: Db,
@@ -527,7 +533,7 @@ export const finishBreakdown = (
           work_id: workId,
           script_episode_id: job.scriptEpisodeId,
           job_id: job.id,
-          problems: JSON.stringify(draft.problems),
+          problems: JSON.stringify(draft.problems.map(toStorable)),
           save_id: saveId,
           episode_id: null,
           confirm_request_id: null,

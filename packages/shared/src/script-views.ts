@@ -48,8 +48,13 @@ export interface ScriptEpisodeSummary {
   title: string;
   /** 字数，不算空白。 */
   characters: number;
-  /** 拆这一集大约要多少分。没有填单价时为 null。 */
+  /** 拆这一集大约要多少分，按一次就合格算，提交时占用这么多。没有填单价时为 null。 */
   estimatedCents: number | null;
+  /**
+   * 最多可能要多少分：第一次不合格时会带着错误再问一次，而且两次都写到输出上限。
+   * 界面要和 estimatedCents 一起写明，因为实际花费可能超过占用的金额。没有填单价时为 null。
+   */
+  maxCents: number | null;
   /** 最近一次拆分任务。 */
   job: Job | null;
   /** 全部拆分稿，新的在前。 */

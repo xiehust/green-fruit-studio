@@ -75,6 +75,10 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       -- 解析出来的 JSON，写成文字，因为 jsonb 存不了空字符。不是合法 JSON 时为空。
       value text,
       problems jsonb not null,
+      -- 不能再问的原因：没有正常写完，或者程序核对不了。只是不合格时为空。
+      failure text,
+      -- 供应商给的这一次的用量，没有给就为空。
+      usage jsonb,
       created_at timestamptz not null default clock_timestamp(),
       primary key (job_id, number),
       foreign key (work_id, job_id) references jobs (work_id, id)
@@ -118,6 +122,11 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       primary key (breakdown_id, version),
       foreign key (work_id, breakdown_id) references breakdowns (work_id, id)
     )`.execute(db);
+  // 当前版本必须存在。推迟到提交时检查，因为拆分稿和它的第一版是先后写入的。
+  await sql`
+    alter table breakdowns add foreign key (id, version)
+      references breakdown_versions (breakdown_id, version) deferrable initially deferred
+  `.execute(db);
 
   await sql`
     create table shot_sources (
@@ -140,4 +149,12 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       create trigger refuse_truncate before truncate on ${sql.table(table)}
         for each statement execute function refuse_change()`.execute(db);
   }
+  // 出处跟着镜头一起删除，但不能改。拆分稿只有版本和确认的结果会变。
+  await sql`
+    create trigger refuse_change before update on shot_sources
+      for each row execute function refuse_change()`.execute(db);
+  await sql`
+    create trigger refuse_change
+      before delete or update of id, work_id, script_episode_id, job_id, problems, created_at
+      on breakdowns for each row execute function refuse_change()`.execute(db);
 }

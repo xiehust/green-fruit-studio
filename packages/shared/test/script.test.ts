@@ -165,10 +165,23 @@ test('叙述里像是在说话的引号，单独列出来', () => {
   expect(read('陆沉：“走吧。”他转身离开。')).toEqual({ kind: 'text', quotes: ['走吧。'] });
 });
 
+test.each(['EP3', 'EP 3', 'EP.3', 'EP . 3', 'Episode 3'])('认得英文的集名：%s', (line) => {
+  expect(parseEpisodeHeading(`${line} 重逢`)).toEqual({ number: '3', title: '重逢' });
+});
+
+test('有几个引号没有合上，也认得后面合上的', () => {
+  expect(read('「「她说：“走吧。”')).toEqual({ kind: 'text', quotes: ['走吧。'] });
+});
+
 test('特别长的空白和符号也很快认完，不会卡住服务', () => {
   const long = 300_000;
   const started = performance.now();
   for (const text of [
+    `EP${' '.repeat(long)}x`,
+    `EP.${' '.repeat(long)}x`,
+    // 一集最长就是这样，一次最多三十几集，每次打开剧本列表都要全部认一遍。
+    ...Array.from({ length: 37 }, () => '“'.repeat(8000)),
+    ...Array.from({ length: 37 }, () => `人物：${'（'.repeat(8000)}`),
     `阿${' '.repeat(long)}栀`,
     `阿栀${'*'.repeat(long)}`,
     `${'-'.repeat(long)}阿`,

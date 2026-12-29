@@ -4,6 +4,7 @@ import {
   BREAKDOWN_PROMPT_VERSION,
   type BreakdownInput,
   estimateUsage,
+  maxBreakdownCents,
   textCents,
   writeBreakdownRequest,
 } from '@green-fruit/models';
@@ -76,7 +77,13 @@ export async function importScript(
     const length = paragraphs.reduce((sum, text) => sum + text.length, 0);
     if (length <= SCRIPT_EPISODE_MAX_LENGTH) continue;
     const which = episodes.length > 1 ? `第 ${index + 1} 集` : '剧本';
-    const message = `${which}有 ${length} 字，一集最多 ${SCRIPT_EPISODE_MAX_LENGTH} 字。请加上“第 1 集”“第 2 集”这样的标题，分成几集`;
+    const blanks = paragraphs.reduce((sum, text) => sum + (text.match(/\s/g)?.length ?? 0), 0);
+    const counted = blanks > 0 ? `（空格也算，有 ${blanks} 个）` : '';
+    const advice =
+      length - blanks <= SCRIPT_EPISODE_MAX_LENGTH
+        ? '请删掉多余的空格'
+        : '请加上“第 1 集”“第 2 集”这样的标题，分成几集';
+    const message = `${which}有 ${length} 字${counted}，一集最多 ${SCRIPT_EPISODE_MAX_LENGTH} 字。${advice}`;
     throw new ApiError(400, 'invalid_input', message);
   }
 
@@ -211,15 +218,19 @@ async function readScripts(
   );
   const known = model.price ? await readKnown(db, first.work_id) : null;
 
-  const toSummary = (row: (typeof episodes)[number]): ScriptEpisodeSummary => ({
-    id: row.id,
-    order: row.position,
-    title: row.title,
-    characters: lengthOf(row.paragraphs),
-    estimatedCents: known && toInput(row, known, model).cents,
-    job: jobs.find((job) => job.scriptEpisodeId === row.id) ?? null,
-    breakdowns: breakdowns.get(row.id) ?? [],
-  });
+  const toSummary = (row: (typeof episodes)[number]): ScriptEpisodeSummary => {
+    const quote = known && toInput(row, known, model);
+    return {
+      id: row.id,
+      order: row.position,
+      title: row.title,
+      characters: lengthOf(row.paragraphs),
+      estimatedCents: quote?.cents ?? null,
+      maxCents: quote?.maxCents ?? null,
+      job: jobs.find((job) => job.scriptEpisodeId === row.id) ?? null,
+      breakdowns: breakdowns.get(row.id) ?? [],
+    };
+  };
   return scripts.map((script) => ({
     id: script.id,
     name: script.name,
@@ -319,15 +330,16 @@ export const toQuote = ({
   fingerprint: fingerprintOf([id, model, simulated, price, BREAKDOWN_PROMPT_VERSION]),
 });
 
-/** 提交时存进任务的完整快照，和预计的花费。 */
+/** 提交时存进任务的完整快照，预计的花费，以及最多可能花多少。 */
 export function toInput(
   { title, paragraphs }: { title: string; paragraphs: string[] },
   known: KnownSettings,
   { price }: Pick<ChosenTextModel, 'price'>,
-): { input: BreakdownInput; cents: number } {
+): { input: BreakdownInput; cents: number; maxCents: number } {
   const request = writeBreakdownRequest({ source: readSource(paragraphs), known });
   return {
     input: { title, paragraphs, known, promptVersion: BREAKDOWN_PROMPT_VERSION, request, price },
     cents: textCents(price, estimateUsage(request)),
+    maxCents: maxBreakdownCents(price, request),
   };
 }

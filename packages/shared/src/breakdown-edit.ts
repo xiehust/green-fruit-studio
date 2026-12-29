@@ -3,6 +3,7 @@ import {
   type BreakdownOperation,
   comparePlaces,
   DRAFT_CHARACTERS_MAX,
+  DRAFT_DISMISSED_MAX,
   DRAFT_SCENES_MAX,
   DRAFT_SHOTS_MAX,
   type DraftCharacter,
@@ -17,7 +18,7 @@ import {
   shotsOf,
   suggestDurationMs,
 } from './breakdown.ts';
-import { type ScriptSource, type Span, trimSpan } from './script.ts';
+import { nameFinder, type ScriptSource, type Span, trimSpan } from './script.ts';
 import { ALIAS_SEPARATORS, ALIASES_MAX, isSingleCharacter } from './settings.ts';
 import {
   LINE_TEXT_MAX_LENGTH,
@@ -642,8 +643,9 @@ function separateAlias(
       const speaker = source.infos[line.paragraph - 1]?.speaker;
       if (line.characterId === original.id && speaker === alias) line.characterId = other.id;
     }
+    if (!shot.cast.includes(original.id)) continue;
     const mentioned = mentionedIn(content, source, shot);
-    if (!mentioned.has(alias) || !shot.cast.includes(original.id)) continue;
+    if (!mentioned.has(alias)) continue;
     const isStillThere =
       namesOf(original).some((name) => mentioned.has(name)) ||
       shot.lines.some((line) => line.characterId === original.id);
@@ -654,11 +656,12 @@ function separateAlias(
 }
 
 function replaceName(text: string, from: string, to: string, all: readonly string[]): string {
-  const ordered = [...new Set(all)].sort((a, b) => b.length - a.length);
+  if (!text.includes(from)) return text;
+  const nameAt = nameFinder(all);
   let result = '';
   let index = 0;
   while (index < text.length) {
-    const name = ordered.find((one) => text.startsWith(one, index)) ?? text.charAt(index);
+    const name = nameAt(text, index) ?? text.charAt(index);
     result += name === from ? to : name;
     index += name.length;
   }
@@ -740,6 +743,10 @@ export function findDamage(source: ScriptSource, content: BreakdownContent): str
   }
   if (!content.skipped.every(exists) || !isSorted(content.skipped)) {
     problems.push('标成“不要”的原文不正确');
+  }
+
+  if (content.dismissed.length > DRAFT_DISMISSED_MAX) {
+    problems.push(`最多把 ${DRAFT_DISMISSED_MAX} 处标成“不用处理”`);
   }
 
   const names = content.characters.flatMap(namesOf);

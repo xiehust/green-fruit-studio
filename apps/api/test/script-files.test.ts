@@ -2,6 +2,7 @@ import { SAMPLE_SCRIPT, splitParagraphs } from '@green-fruit/shared';
 import { expect, test } from 'vitest';
 import { documentXml, docxOf, makeDocx, zip } from '../../../test/support/docx.ts';
 import { SCRIPTS } from '../../../test/support/scripts.ts';
+import { readUploadedScript } from '../src/script-file-thread.ts';
 import { readScriptFile } from '../src/script-files.ts';
 
 const contentOf = async (bytes: Buffer, name: string) =>
@@ -88,18 +89,29 @@ test('外部实体、自定义实体和 DOCTYPE 都不收', async () => {
 });
 
 test('压缩炸弹：不管有没有谎报大小，都在上限处停下', async () => {
-  const bomb = Buffer.alloc(200 * 1024 * 1024, 0x20);
-  for (const claimedSize of [bomb.length, 1000]) {
+  // 除了太大，别的都正确，所以只有大小的上限能挡住它。
+  const textOf = (megabytes: number) =>
+    documentXml(`<w:p><w:r><w:t>${'x'.repeat(megabytes * 1024 * 1024)}</w:t></w:r></w:p>`);
+  expect((await contentOf(docxOf(textOf(19)), '剧本.docx')).length).toBe(19 * 1024 * 1024);
+  await expect(readScriptFile(docxOf(textOf(20)), '剧本.docx')).rejects.toThrow('解压之后太大');
+
+  const bomb = Buffer.from(textOf(200));
+  for (const [claimedSize, message] of [
+    [bomb.length, '解压之后太大'],
+    [1000, '打不开'],
+  ] as const) {
     const file = zip([{ name: 'word/document.xml', content: bomb, claimedSize }]);
     expect(file.length).toBeLessThan(1024 * 1024);
     const before = process.memoryUsage().arrayBuffers;
-    await expect(readScriptFile(file, '剧本.docx')).rejects.toThrow(/太大|打不开/);
+    await expect(readScriptFile(file, '剧本.docx')).rejects.toThrow(message);
     expect(process.memoryUsage().arrayBuffers - before).toBeLessThan(100 * 1024 * 1024);
   }
   const crowded = zip(
     Array.from({ length: 6000 }, (_, index) => ({ name: `word/${index}.xml`, content: '' })),
   );
   await expect(readScriptFile(crowded, '剧本.docx')).rejects.toThrow('内容太多');
+  const same = zip(Array.from({ length: 6000 }, () => ({ name: 'a.xml', content: '' })));
+  await expect(readScriptFile(same, '剧本.docx')).rejects.toThrow('内容太多');
 });
 
 test('标签套得太深、属性太多的文件很快就被拒绝，不会卡住服务', async () => {
@@ -110,6 +122,47 @@ test('标签套得太深、属性太多的文件很快就被拒绝，不会卡�
     await expect(readScriptFile(file, '剧本.docx')).rejects.toThrow('不安全的内容');
   }
   expect(performance.now() - started).toBeLessThan(5000);
+});
+
+/** 几十 KB，层数和属性都没有超过上限，但是标签很多，每个都要逐层往上找命名空间。 */
+const manyTags = (tag: string, count: number, depth = 90) =>
+  docxOf(documentXml('<a>'.repeat(depth) + tag.repeat(count) + '</a>'.repeat(depth)));
+
+test('层数和属性都没有超、但标签或属性很多的文件，也很快被拒绝', async () => {
+  const started = performance.now();
+  for (const file of [
+    manyTags('<w:t/>', 3_000_000),
+    manyTags(`<a ${Array.from({ length: 400 }, (_, index) => `a${index}=""`).join(' ')}/>`, 3500),
+  ]) {
+    expect(file.length).toBeLessThan(100 * 1024);
+    await expect(readScriptFile(file, '剧本.docx')).rejects.toThrow('格式太多');
+  }
+  expect(performance.now() - started).toBeLessThan(15_000);
+});
+
+test('在单独的线程里读：结果一样，读的时候不挡住别的，超过时间就结束', async () => {
+  const text = SAMPLE_SCRIPT.text;
+  expect(await readUploadedScript(makeDocx(text), '剧本.docx')).toEqual(
+    await readScriptFile(makeDocx(text), '剧本.docx'),
+  );
+  await expect(readUploadedScript(Buffer.from('雨。'), '剧本.pdf')).rejects.toThrow('只能导入');
+
+  const slow = manyTags('<w:t/>', 900_000);
+  let [longest, last] = [0, performance.now()];
+  const timer = setInterval(() => {
+    longest = Math.max(longest, performance.now() - last);
+    last = performance.now();
+  }, 10);
+  await readUploadedScript(slow, '剧本.docx', { timeoutMs: 60_000 });
+  clearInterval(timer);
+  expect(longest).toBeLessThan(500);
+
+  // 比名额多的排队，前面的被结束之后轮到后面的，一个都不会卡住。
+  const stopped = Array.from({ length: 5 }, () =>
+    readUploadedScript(slow, '剧本.docx', { timeoutMs: 50 }).catch((error) => error.message),
+  );
+  for (const message of await Promise.all(stopped)) expect(message).toContain('格式太复杂');
+  expect((await readUploadedScript(makeDocx(text), '剧本.docx')).content).toBe(text);
 });
 
 test.each<[string, Buffer, string, string]>([

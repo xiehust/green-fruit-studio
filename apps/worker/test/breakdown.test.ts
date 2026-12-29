@@ -8,10 +8,12 @@ import {
   type TextResult,
 } from '@green-fruit/models';
 import { textRuntimeFromEnv } from '@green-fruit/models/text';
-import { readSource, SAMPLE_SCRIPT, shotsOf } from '@green-fruit/shared';
-import { afterAll, beforeAll, expect, test } from 'vitest';
+import { INTEGER_MAX, readSource, SAMPLE_SCRIPT, shotsOf } from '@green-fruit/shared';
+import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import { simulatedAnswer } from '../../../test/support/breakdowns.ts';
 import {
+  allowBreakdowns,
+  rejectBreakdownsOf,
   runBreakdowns,
   type ScriptClient,
   scriptClient,
@@ -205,30 +207,34 @@ test.each<TextErrorCode>([
   });
 });
 
-test.each<[string, Error]>([
-  ['太久没有内容', failure('timeout')],
-  ['中途断开', failure('interrupted')],
-  ['不认识的错误', new Error('socket hang up')],
-])('可能已经扣费（%s）：标成中断，按预计的记账，不自动重试；由人重试', async (_name, error) => {
-  const { work, ids } = await submitReal();
-  const { estimatedCents } = await jobOf(ids[0]);
-  const { model, requests } = fakeModel(error);
-  await runBreakdowns(studio, model);
-  expect(requests).toHaveLength(1);
-  const job = await jobOf(ids[0]);
-  expect(job).toMatchObject({
-    status: 'failed',
-    costState: 'settled',
-    costCents: estimatedCents,
-    problem: expect.stringMatching(/^中断了，可能已经花了一点钱/),
-  });
-  await runBreakdowns(studio, model);
-  expect(requests).toHaveLength(1);
+// 原因照供应商那一步给的写，例如 HTTP 500 是供应商出错，不能说成“中断了”。
+test.each<[string, Error, string]>([
+  ['太久没有内容', failure('timeout'), '提示：timeout'],
+  ['中途断开，或者供应商内部出错', failure('interrupted'), '提示：interrupted'],
+  ['不认识的错误', new Error('socket hang up'), '中断了，可能已经花了一点钱'],
+])(
+  '可能已经扣费（%s）：说明原因，按预计的记账，不自动重试；由人重试',
+  async (_name, error, problem) => {
+    const { work, ids } = await submitReal();
+    const { estimatedCents } = await jobOf(ids[0]);
+    const { model, requests } = fakeModel(error);
+    await runBreakdowns(studio, model);
+    expect(requests).toHaveLength(1);
+    const job = await jobOf(ids[0]);
+    expect(job).toMatchObject({
+      status: 'failed',
+      costState: 'settled',
+      costCents: estimatedCents,
+      problem,
+    });
+    await runBreakdowns(studio, model);
+    expect(requests).toHaveLength(1);
 
-  await me.submit(work.id, ids);
-  await runBreakdowns(studio);
-  expect(await jobOf(ids[0])).toMatchObject({ status: 'succeeded' });
-});
+    await me.submit(work.id, ids);
+    await runBreakdowns(studio);
+    expect(await jobOf(ids[0])).toMatchObject({ status: 'succeeded' });
+  },
+);
 
 test('断开时已经给了用量：按用量记账', async () => {
   const { ids } = await submitReal();
@@ -253,17 +259,26 @@ test('重问时出错：用已经付过钱的第一次回答', async () => {
   expect((await me.latest(ids[0] ?? '')).problems).toHaveLength(1);
 });
 
+/** 像后台进程那样存下这些回答，然后停在“拆分中”。 */
+async function stopAfter(id: string, ...answers: Partial<transitions.TextAnswer>[]) {
+  await transitions.startSubmitting(studio.db, id);
+  for (const [index, answer] of answers.entries()) {
+    await transitions.saveAnswer(studio.db, id, {
+      number: index + 1,
+      raw: 'raw',
+      value: undefined,
+      problems: [],
+      failure: null,
+      usage: USAGE,
+      ...answer,
+    });
+  }
+}
+
 test('重问途中后台中断：重启后用已经存下的回答，不再请求', async () => {
   const { ids, good } = await submitReal();
   const { id, estimatedCents } = await jobOf(ids[0]);
-  await transitions.startSubmitting(studio.db, id);
-  await transitions.saveAnswer(studio.db, id, {
-    number: 1,
-    raw: 'raw',
-    value: without(good, 1),
-    problems: ['少了一句'],
-    usage: USAGE,
-  });
+  await stopAfter(id, { value: without(good, 1), problems: ['少了一句'] });
   expect(await recoverInterrupted(studio.db, new Set([id]))).toBe(0);
   expect(await recoverInterrupted(studio.db)).toBe(1);
   expect(await jobOf(ids[0])).toMatchObject({
@@ -315,11 +330,189 @@ test('设了预算上限就要检查；没有填单价的不受影响', async ()
   await me.send('POST', `/api/jobs/${job.id}/cancel`);
 });
 
-test('回答里有数据库存不了的字符，也照样存下原文、拆好', async () => {
-  const { ids, good } = await submitReal();
-  const value = { ...good, extra: 'a\0b\ud800' };
-  await runBreakdowns(studio, fakeModel({ value, raw: 'a\0b\ud800c' }).model);
+test.each(['\0坏', '\ud83d坏'])(
+  '引用的台词里有数据库存不了的字符（%j）：原文、问题和花费都存下，其余的照常拆好',
+  async (quote) => {
+    const { ids, good } = await submitReal();
+    const value = structuredClone(good) as {
+      scenes: { shots: { lines: { quote: unknown }[] }[] }[];
+    };
+    const [line] = value.scenes.flatMap((scene) => scene.shots.flatMap((shot) => shot.lines));
+    if (!line) throw new Error('没有台词');
+    line.quote = quote;
+    const raw = `a\0b\ud800c`;
+    const { model, requests } = fakeModel({ value, raw }, { value, raw });
+    await runBreakdowns(studio, model);
+    // 重问时带着的说明里也没有，有的供应商会拒绝。
+    expect(requests[1]?.user.split('程序核对后发现这些问题')[1]).not.toMatch(/[\0\ud83d]坏/);
+    const job = await jobOf(ids[0]);
+    expect(job).toMatchObject({ status: 'succeeded', costCents: 2 * CENTS });
+    const answers = await answersOf(job.id);
+    expect(answers.map((answer) => answer.raw)).toEqual(['ab\ufffdc', 'ab\ufffdc']);
+    expect(answers[0]?.problems).toContainEqual(
+      expect.stringMatching(/“\ufffd?坏”，在这一段里找不到/),
+    );
+    const draft = await me.latest(ids[0] ?? '');
+    expect(draft.problems).toEqual(answers[0]?.problems);
+    expect(shotsOf(draft.content)).toHaveLength(18);
+  },
+);
+
+test('核对回答时程序出错：回答和花费已经存下，不重问，任务记为失败', async () => {
+  const { ids } = await submitReal();
+  const value = Object.defineProperty({}, 'scenes', {
+    get() {
+      throw new Error('没有想到的内容');
+    },
+  });
+  const { model, requests } = fakeModel({ value, raw: '付过钱的回答' });
+  await runBreakdowns(studio, model);
+  expect(requests).toHaveLength(1);
   const job = await jobOf(ids[0]);
-  expect(job.status).toBe('succeeded');
-  expect((await answersOf(job.id))[0]?.raw).toBe('ab\ufffdc');
+  expect(job).toMatchObject({
+    status: 'failed',
+    costCents: CENTS,
+    problem: '程序核对这次回答时出错了',
+  });
+  expect((await answersOf(job.id))[0]?.raw).toBe('付过钱的回答');
+});
+
+// ---- 花费逐次计算 ----
+
+/** 预计一次的花费用 'estimate'，按用量的用 'usage'。 */
+type Cost = ('usage' | 'estimate')[];
+const costs = (expected: Cost, estimatedCents: number) =>
+  expected.reduce((sum, one) => sum + (one === 'usage' ? CENTS : estimatedCents), 0);
+
+test.each<[string, (good: Answer) => Reply[], Cost]>([
+  [
+    '收到一部分后断开，没有给用量',
+    () => [failure('interrupted', { raw: '{"scenes":[', usage: null })],
+    ['estimate'],
+  ],
+  ['合格，但没有给用量', (good) => [{ value: good, usage: null }], ['estimate']],
+  [
+    '第一次给了用量，第二次没有给',
+    (good) => [{ value: without(good, 1) }, { value: good, usage: null }],
+    ['usage', 'estimate'],
+  ],
+  [
+    '第一次没有给用量，第二次给了',
+    (good) => [{ value: without(good, 1), usage: null }, { value: good }],
+    ['estimate', 'usage'],
+  ],
+  [
+    '重问时断开，什么都没有收到',
+    (good) => [{ value: without(good, 1) }, failure('interrupted')],
+    ['usage', 'estimate'],
+  ],
+  [
+    '重问时收到一部分后断开，没有给用量',
+    (good) => [{ value: without(good, 1) }, failure('interrupted', { raw: '{', usage: null })],
+    ['usage', 'estimate'],
+  ],
+  [
+    '不是 JSON，也没有内容和用量，仍然算执行过',
+    (good) => [failure('invalid_json'), { value: good }],
+    ['estimate', 'usage'],
+  ],
+])('花费逐次计算：%s', async (_name, replies, expected) => {
+  const { ids, good } = await submitReal();
+  const { estimatedCents } = await jobOf(ids[0]);
+  await runBreakdowns(studio, fakeModel(...replies(good)).model);
+  const job = await jobOf(ids[0]);
+  expect(job.costCents).toBe(costs(expected, estimatedCents));
+  const missing = (await answersOf(job.id)).filter((answer) => answer.usage === null).length;
+  const text = job.events.at(-1)?.message ?? '';
+  expect(/没有给用量，按预计的记/.test(text)).toBe(job.status === 'succeeded' && missing > 0);
+});
+
+test.each<[string, (good: Answer) => Partial<transitions.TextAnswer>[], object, Cost]>([
+  [
+    '合格的回答已经存好',
+    (good) => [{ value: good }],
+    { status: 'succeeded', problem: '' },
+    ['usage'],
+  ],
+  [
+    '已经问满两次',
+    (good) => [
+      { value: without(good, 1), problems: ['少了一句'] },
+      { value: without(good, 1), problems: ['少了一句'] },
+    ],
+    { status: 'succeeded', problem: '' },
+    ['usage', 'usage'],
+  ],
+  [
+    '写到一半就断开了，不会再问',
+    () => [{ problems: ['提示：断开'], failure: '提示：断开', usage: null }],
+    { status: 'failed', problem: '提示：断开' },
+    ['estimate'],
+  ],
+  [
+    '还没有收到任何回答',
+    () => [],
+    { status: 'failed', problem: '中断了，可能已经花了一点钱' },
+    ['estimate'],
+  ],
+])('存好回答之后、建拆分稿之前后台中断：%s，不多记一份', async (_name, answers, expected, cost) => {
+  const { ids, good } = await submitReal();
+  const { id, estimatedCents } = await jobOf(ids[0]);
+  await stopAfter(id, ...answers(good));
+  expect(await recoverInterrupted(studio.db)).toBe(1);
+  const job = await jobOf(ids[0]);
+  expect(job).toMatchObject({ ...expected, costCents: costs(cost, estimatedCents) });
+  if (job.status === 'succeeded') expect(job.events.at(-1)?.message).not.toContain('中断');
+});
+
+test('同一次回答重复保存：只存一次，用量不重复加', async () => {
+  const { ids, good } = await submitReal();
+  const { id } = await jobOf(ids[0]);
+  await stopAfter(id, { value: good }, { number: 1, value: good });
+  expect((await jobOf(ids[0])).usage).toEqual(USAGE);
+  expect(await answersOf(id)).toHaveLength(1);
+  await recoverInterrupted(studio.db);
+  expect(await jobOf(ids[0])).toMatchObject({
+    status: 'succeeded',
+    costCents: CENTS,
+    usage: USAGE,
+  });
+});
+
+test('供应商报告的用量离谱：金额封顶，照常拆好', async () => {
+  const { ids, good } = await submitReal();
+  const usage = { inputTokens: 3_000_000_000, outputTokens: 1, cachedInputTokens: 0 };
+  await runBreakdowns(
+    studio,
+    fakeModel({ value: without(good, 1), usage }, { value: good, usage }).model,
+  );
+  expect(await jobOf(ids[0])).toMatchObject({ status: 'succeeded', costCents: INTEGER_MAX });
+});
+
+test('有一个中断的任务处理不了：记下日志，其余的照常处理', async () => {
+  const { ids, good } = await submitReal(SCRIPTS.多集);
+  const jobs = [];
+  for (const id of ids) jobs.push(await jobOf(id));
+  const [broken] = jobs;
+  await rejectBreakdownsOf(studio, broken?.id ?? '');
+  for (const { id } of jobs) await stopAfter(id, { value: good });
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+  expect(await recoverInterrupted(studio.db)).toBe(ids.length - 1);
+  expect(logged).toHaveBeenCalledWith(expect.stringContaining(broken?.id ?? ''), expect.anything());
+  logged.mockRestore();
+  const statuses = [];
+  for (const id of ids) statuses.push((await jobOf(id)).status);
+  expect(statuses).toEqual(['submitting', 'succeeded', 'succeeded']);
+  await allowBreakdowns(studio);
+  expect(await recoverInterrupted(studio.db)).toBe(1);
+});
+
+test('报价分开写明大约要多少、最多可能要多少：最多的把重问也算进去', async () => {
+  const { work, ids } = await submitReal();
+  const [episode] = (await me.readScripts(work.id)).scripts[0]?.episodes ?? [];
+  const { estimatedCents } = await jobOf(ids[0]);
+  expect(episode?.estimatedCents).toBe(estimatedCents);
+  expect(episode?.maxCents).toBeGreaterThan(2 * estimatedCents);
+  expect(await me.readEpisode(ids[0] ?? '')).toMatchObject({ maxCents: episode?.maxCents });
+  await me.send('POST', `/api/jobs/${(await jobOf(ids[0])).id}/cancel`);
 });

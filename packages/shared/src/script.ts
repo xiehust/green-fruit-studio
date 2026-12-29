@@ -49,15 +49,20 @@ const NUMBER = '[\\d０-９零〇一二三四五六七八九十百两兩]+';
 export const splitParagraphs = (content: string): string[] =>
   content.split(LINE_BREAKS).filter((line) => line.trim() !== '');
 
+const EPISODE_HEADING_MAX_LENGTH = 60;
+/** 不写连着的两段 \s*：空格很多时要试遍所有分法，几十万个空格能让服务停几分钟。 */
 const EPISODE_HEADING = new RegExp(
-  `^[\\s#*【[《「]*(?:第\\s*(${NUMBER})\\s*集|(?:EP|Episode)\\s*\\.?\\s*(\\d+))(?=$|[\\s:：.．、·|（(【[《「“\\]】》」*—–-])[\\s:：.．、·|—–-]*(.*)$`,
+  `^[\\s#*【[《「]*(?:第\\s*(${NUMBER})\\s*集|(?:EP|Episode)\\s*(?:\\.\\s*)?(\\d+))(?=$|[\\s:：.．、·|（(【[《「“\\]】》」*—–-])[\\s:：.．、·|—–-]*(.*)$`,
   'iu',
 );
 
 /** “第 3 集 重逢”这样的标题。“第三集的票房”“第三集完”不是。 */
 export function parseEpisodeHeading(line: string): { number: string; title: string } | null {
-  const match = EPISODE_HEADING.exec(line.trim());
-  if (!match || line.trim().length > 60) return null;
+  const words = line.trim();
+  // 先看长度，再用正则。
+  if (words.length > EPISODE_HEADING_MAX_LENGTH) return null;
+  const match = EPISODE_HEADING.exec(words);
+  if (!match) return null;
   const title = (match[3] ?? '').replace(/^[\s【[《「“*]+|[\s】\]》」”*#]+$/g, '');
   if (/[。！？!?；;]/.test(title) || /^[（(]?(?:完|终|終|结束|結束|end)[）)]?$/i.test(title)) {
     return null;
@@ -255,7 +260,8 @@ const CAST_LIST =
 function readCastList(line: string): string[] | null {
   const match = CAST_LIST.exec(line);
   if (!match) return null;
-  const list = (match[1] ?? '').replace(/[（(][^）)]*[）)]/g, ' ');
+  // 括号里最多 200 个字：不限的话，一行几千个没有合上的括号要找很久。
+  const list = (match[1] ?? '').replace(/[（(][^）)]{0,200}[）)]/g, ' ');
   return list.split(/[\s、，,;；/。]+/).filter((name) => HAS_WORD.test(name));
 }
 
@@ -371,11 +377,14 @@ function unquote(text: string, span: Span): Span | null {
 /** 叙述里的引号，只留下像是在说话的：说完带标点，前面是冒号或逗号，或者整段就是它。 */
 function findQuotes(text: string): Span[] {
   const quotes: Span[] = [];
+  /** 后面已经没有的后引号，不再找，否则一行几千个没有合上的引号要找很久。 */
+  const missing = new Set<string>();
   let index = 0;
   while (index < text.length) {
     const close = QUOTE_PAIRS[text[index] ?? ''];
-    const end = close ? text.indexOf(close, index + 1) : -1;
+    const end = close && !missing.has(close) ? text.indexOf(close, index + 1) : -1;
     if (end === -1) {
+      if (close) missing.add(close);
       index += 1;
       continue;
     }
@@ -404,13 +413,34 @@ export function trimSpan(text: string, { start, end }: Span): Span | null {
   return { start: from, end: from + trimmed.length };
 }
 
-/** 文字里提到了哪些名字。长的优先，所以“小雨点”不会被认成“小雨”。 */
+/**
+ * 找出文字的某个位置上是哪个名字。长的优先，所以“小雨点”不会被认成“小雨”。按长度查表，不逐个
+ * 比较，否则名字和镜头都很多时要算几十秒。
+ */
+export function nameFinder(
+  names: Iterable<string>,
+): (text: string, index: number) => string | null {
+  const all = new Set(names);
+  all.delete('');
+  const lengths = [...new Set([...all].map((name) => name.length))].sort((a, b) => b - a);
+  const starts = new Set([...all].map((name) => name.charAt(0)));
+  return (text, index) => {
+    if (!starts.has(text.charAt(index))) return null;
+    for (const length of lengths) {
+      const name = text.slice(index, index + length);
+      if (all.has(name)) return name;
+    }
+    return null;
+  };
+}
+
+/** 文字里提到了哪些名字。 */
 export function mentionedNames(text: string, names: Iterable<string>): Set<string> {
-  const ordered = [...new Set(names)].filter(Boolean).sort((a, b) => b.length - a.length);
+  const nameAt = nameFinder(names);
   const found = new Set<string>();
   let index = 0;
   while (index < text.length) {
-    const name = ordered.find((one) => text.startsWith(one, index));
+    const name = nameAt(text, index);
     if (name) found.add(name);
     index += name?.length ?? 1;
   }

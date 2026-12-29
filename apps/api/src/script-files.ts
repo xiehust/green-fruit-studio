@@ -7,7 +7,10 @@ import { type Entry, fromBufferPromise, type ZipFile } from 'yauzl';
  *
  * - 压缩包只读需要的两个文件，边解压边数大小，超过上限立即停止，不相信它自己写的大小。
  * - XML 里不允许 DOCTYPE，所以没有自定义实体，也不会去读外部的内容。
- * - 标签套得太深、一个标签的属性太多时停下，否则很小的文件就能让服务卡住几分钟。
+ * - 标签和属性太多、套得太深时停下。每个标签都要逐层往上找命名空间，所以时间约等于“标签数 × 层数”，
+ *   几十 KB 的文件就能算几十秒。
+ *
+ * 上限只能挡住想到的写法，所以接口不直接调用这里，而是通过 script-file-thread.ts 在单独的线程里读。
  */
 export class ScriptFileError extends Error {}
 
@@ -22,8 +25,10 @@ export interface ScriptFile {
 const XML_MAX_BYTES = 20 * 1024 * 1024;
 const ENTRIES_MAX = 5000;
 /** Word 存出来的文件只有几十层，一个标签最多几十个属性。 */
-const DEPTH_MAX = 500;
+const DEPTH_MAX = 100;
 const ATTRIBUTES_MAX = 500;
+/** 标签和属性一共最多多少。真实的文件里，每个平均有二十来个字节，会先碰到大小的上限。 */
+const NODES_MAX = 1_000_000;
 
 export async function readScriptFile(bytes: Buffer, fileName: string): Promise<ScriptFile> {
   if (bytes.length > SCRIPT_FILE_MAX_BYTES) throw new ScriptFileError('文件太大');
@@ -100,8 +105,10 @@ async function readDocx(bytes: Buffer): Promise<Pick<ScriptFile, 'content' | 'no
   try {
     const zip = await fromBufferPromise(bytes, { lazyEntries: true });
     const entries = new Map<string, Entry>();
+    let count = 0;
     for await (const entry of zip.eachEntry()) {
-      if (entries.size >= ENTRIES_MAX) throw new ScriptFileError('这个文件里的内容太多，不能导入');
+      count += 1;
+      if (count > ENTRIES_MAX) throw new ScriptFileError('这个文件里的内容太多，不能导入');
       entries.set(entry.fileName, entry);
     }
     const relations = await readEntry(zip, entries.get('_rels/.rels'));
@@ -142,6 +149,11 @@ function parseXml(xml: string, { open, text = () => {}, close = () => {} }: Hand
   const unsafe = () => new ScriptFileError('这个文件里有不安全的内容，不能导入');
   let depth = 0;
   let attributes = 0;
+  let nodes = 0;
+  const countNode = () => {
+    nodes += 1;
+    if (nodes > NODES_MAX) throw new ScriptFileError('这个文件里的格式太多，不能导入');
+  };
   parser.on('error', (error) => {
     throw error;
   });
@@ -149,11 +161,13 @@ function parseXml(xml: string, { open, text = () => {}, close = () => {} }: Hand
     throw unsafe();
   });
   parser.on('opentagstart', () => {
+    countNode();
     depth += 1;
     attributes = 0;
     if (depth > DEPTH_MAX) throw unsafe();
   });
   parser.on('attribute', () => {
+    countNode();
     attributes += 1;
     if (attributes > ATTRIBUTES_MAX) throw unsafe();
   });
