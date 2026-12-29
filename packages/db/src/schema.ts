@@ -1,6 +1,7 @@
 import type {
   AspectRatio,
   AuthMethod,
+  BreakdownContent,
   CameraMove,
   ConnectionTest,
   CostState,
@@ -13,6 +14,7 @@ import type {
   Purpose,
   Role,
   Scenario,
+  ScriptFormat,
   ShotSize,
   StyleType,
   VideoMode,
@@ -246,8 +248,17 @@ export interface JobsTable {
   segment_id: FixedNullable<string>;
   shot_id: FixedNullable<string>;
   line_id: FixedNullable<string>;
-  shot_number: Fixed<number>;
-  /** 提交时的完整快照，类型见 @green-fruit/models 的 VideoInput 和 SpeechInput。 */
+  /** 拆分剧本的任务不属于任何镜头，为空。 */
+  shot_number: Fixed<number | null>;
+  /** 拆分的是哪一集剧本。 */
+  script_episode_id: FixedNullable<string>;
+  /** 用了主人设置的哪个文字模型。模拟的为空。 */
+  text_model_id: FixedNullable<string>;
+  /** 供应商给的用量，几次请求加在一起，只有文字模型才有。算花费要用 job_answers 里每一次的。 */
+  usage: ColumnType<unknown, string | null | undefined, string | null>;
+  /** 已经收到多少字，用来显示进度。 */
+  received_chars: Generated<number>;
+  /** 提交时的完整快照，类型见 @green-fruit/models 的 VideoInput、SpeechInput 和 BreakdownInput。 */
   input: JSONColumnType<object, string, never>;
   estimated_cents: Fixed<number>;
   cost_cents: number;
@@ -323,6 +334,95 @@ export interface ReceivedResultsTable {
   info: ColumnType<unknown, string | null, string | null>;
   problem: Generated<string>;
   created_at: CreatedAt;
+}
+
+/** 导入的剧本。原文写入后不能改。 */
+export interface ScriptsTable {
+  id: Generated<string>;
+  request_id: Fixed<string>;
+  work_id: Fixed<string>;
+  name: Fixed<string>;
+  format: Fixed<ScriptFormat>;
+  /** 完整的原文。 */
+  content: Fixed<string>;
+  /** 文件里没有导入的内容，例如图片和脚注。 */
+  notes: Fixed<string[]>;
+  created_by: Fixed<string>;
+  created_at: CreatedAt;
+}
+
+/** 剧本里的一集，按段落保存。第 n 段是 paragraphs 的第 n 个。 */
+export interface ScriptEpisodesTable {
+  id: Generated<string>;
+  work_id: Fixed<string>;
+  script_id: Fixed<string>;
+  position: Fixed<number>;
+  title: Fixed<string>;
+  paragraphs: JSONColumnType<string[], string, never>;
+}
+
+/** 模型的每一次回答，原样留着。只增不改。 */
+export interface JobAnswersTable {
+  job_id: Fixed<string>;
+  work_id: Fixed<string>;
+  /** 第几次请求，从 1 开始。 */
+  number: Fixed<number>;
+  raw: Fixed<string>;
+  /** 解析出来的 JSON 的文字。不是合法 JSON 时为空。 */
+  value: Fixed<string | null>;
+  /** 核对后发现的问题。 */
+  problems: ColumnType<string[], string, never>;
+  /** 不能再问的原因：没有正常写完，或者程序核对不了。只是不合格时为空。 */
+  failure: FixedNullable<string>;
+  /** 供应商给的这一次的用量，没有给就为空。 */
+  usage: ColumnType<unknown, string | null, never>;
+  created_at: CreatedAt;
+}
+
+/** 拆分稿。内容在 breakdown_versions 里，version 是当前版本。 */
+export interface BreakdownsTable {
+  id: Generated<string>;
+  work_id: Fixed<string>;
+  script_episode_id: Fixed<string>;
+  job_id: Fixed<string>;
+  /** 模型没有做好的地方。 */
+  problems: ColumnType<string[], string, never>;
+  version: Generated<number>;
+  save_id: string;
+  /** 确认之后建好的集。集被删除后变成空。 */
+  episode_id: string | null;
+  confirm_request_id: string | null;
+  confirmed_by: string | null;
+  confirmed_at: ColumnType<Date | null, never, Date>;
+  created_at: CreatedAt;
+}
+
+/** 拆分稿的每一版。只增不改，所以能退回到任何一版。 */
+export interface BreakdownVersionsTable {
+  breakdown_id: Fixed<string>;
+  work_id: Fixed<string>;
+  version: Fixed<number>;
+  save_id: Fixed<string>;
+  /** 这一版做了什么。 */
+  label: Fixed<string>;
+  content: JSONColumnType<BreakdownContent, string, never>;
+  created_by: Fixed<string>;
+  created_at: CreatedAt;
+}
+
+/** 镜头和台词对应剧本的哪几段，以后改剧本时用来对照。 */
+export interface ShotSourcesTable {
+  shot_id: Fixed<string>;
+  work_id: Fixed<string>;
+  breakdown_id: Fixed<string>;
+  paragraphs: Fixed<number[]>;
+  lines: JSONColumnType<ShotSourceLine[], string, never>;
+}
+export interface ShotSourceLine {
+  lineId: string;
+  paragraph: number;
+  start: number;
+  end: number;
 }
 
 /** 模拟供应商自己的记录。 */
@@ -415,6 +515,12 @@ export interface Database {
   accepted_changes: AcceptedChangesTable;
   received_results: ReceivedResultsTable;
   simulated_requests: SimulatedRequestsTable;
+  scripts: ScriptsTable;
+  script_episodes: ScriptEpisodesTable;
+  job_answers: JobAnswersTable;
+  breakdowns: BreakdownsTable;
+  breakdown_versions: BreakdownVersionsTable;
+  shot_sources: ShotSourcesTable;
   providers: ProvidersTable;
   text_models: TextModelsTable;
   purpose_models: PurposeModelsTable;

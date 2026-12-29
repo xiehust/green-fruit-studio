@@ -64,7 +64,7 @@ const STYLES: Record<StyleType, string> = {
 };
 
 /** 幅度和速度统一写成小而慢，要更快、更大时写在动作里。 */
-const CAMERA_PHRASES: Record<CameraMove, string> = {
+export const CAMERA_PHRASES: Record<CameraMove, string> = {
   static: '固定镜头，机位和画面范围都不动',
   push_in: '镜头小幅度缓慢推近',
   pull_out: '镜头小幅度缓慢拉远',

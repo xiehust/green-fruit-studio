@@ -50,6 +50,7 @@ function start(video: Partial<VideoVendor>) {
       openVideo: onlyVendors({ ...createSimulatedVideoVendor(options), ...video }),
       retryMs: 50,
       speech: createSimulatedSpeechVendor(options),
+      openTextModel: async () => expect.fail('没有拆分任务'),
     },
     pool,
     controller.signal,

@@ -1,13 +1,23 @@
 import type { Database } from '@green-fruit/db';
-import { modeOf, RECORDING_MODEL, type SpeechInput, videoModelOf } from '@green-fruit/models';
-import type { Job, JobResult } from '@green-fruit/shared';
+import {
+  type BreakdownInput,
+  modeOf,
+  RECORDING_MODEL,
+  type SpeechInput,
+  videoModelOf,
+} from '@green-fruit/models';
+import type { Job, JobKind, JobResult, TextTokens } from '@green-fruit/shared';
 import type { Kysely, Selectable } from 'kysely';
 import { isOverdue, isStuck, type ReceivedInfo } from './transitions.ts';
 
 /** 按条件读取任务，新的在前，附带全部步骤和结果。 */
 export async function readJobs(
   db: Kysely<Database>,
-  filter: { id: string } | { workId: string } | { shotId: string; segmentId: string },
+  filter:
+    | { id: string }
+    | { workId: string; kind?: JobKind }
+    | { scriptEpisodeId: string }
+    | { shotId: string; segmentId: string },
 ): Promise<Job[]> {
   const query = db
     .selectFrom('jobs')
@@ -19,13 +29,19 @@ export async function readJobs(
   const rows = await ('id' in filter
     ? query.where('jobs.id', '=', filter.id)
     : 'workId' in filter
-      ? query.where('jobs.work_id', '=', filter.workId)
-      : query.where((eb) =>
-          eb.or([
-            eb('jobs.shot_id', '=', filter.shotId),
-            eb('jobs.segment_id', '=', filter.segmentId),
-          ]),
-        )
+      ? query
+          .where('jobs.work_id', '=', filter.workId)
+          .$if(filter.kind !== undefined, (own) =>
+            own.where('jobs.kind', '=', filter.kind as JobKind),
+          )
+      : 'scriptEpisodeId' in filter
+        ? query.where('jobs.script_episode_id', '=', filter.scriptEpisodeId)
+        : query.where((eb) =>
+            eb.or([
+              eb('jobs.shot_id', '=', filter.shotId),
+              eb('jobs.segment_id', '=', filter.segmentId),
+            ]),
+          )
   ).execute();
   const ids = rows.map((row) => row.id);
   if (ids.length === 0) return [];
@@ -73,11 +89,17 @@ export async function readJobs(
     canResume:
       row.kind === 'video' &&
       (row.stopped_at !== null || row.claimed) &&
-      (row.status === 'failed' || row.status === 'cancelled'),
+      (row.status === 'failed' ||
+        row.status === 'cancelled' ||
+        // 编号是人填的，可能填错，不用等查完才能改。
+        row.status === 'submitted'),
     whereToFindId: whereToFindId(row),
     shotNumber: row.shot_number,
     shotId: row.shot_id,
-    text: row.kind === 'speech' ? (row.input as SpeechInput).text : '',
+    text: textOf(row),
+    scriptEpisodeId: row.script_episode_id,
+    usage: row.usage as TextTokens | null,
+    receivedChars: row.received_chars,
     lineId: row.line_id,
     estimatedCents: row.estimated_cents,
     costCents: row.cost_cents,
@@ -108,6 +130,12 @@ const canCancel = (row: Selectable<Database['jobs']>) =>
   (row.status === 'submitted' &&
     row.cancel_requested_at === null &&
     videoModelOf(row)?.canCancel === true);
+
+function textOf({ kind, input }: { kind: Job['kind']; input: object }): string {
+  if (kind === 'speech') return (input as SpeechInput).text;
+  if (kind === 'breakdown') return (input as BreakdownInput).title;
+  return '';
+}
 
 async function readResults(
   db: Kysely<Database>,

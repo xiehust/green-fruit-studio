@@ -147,6 +147,20 @@ test('建任务时断开、其实已经收到：状态不明，不自动重交�
   expect(context.fake.count('create')).toBe(1);
 });
 
+test('供应商返回的标识和我们写的不一样：编号是它给的，照常取回，不丢掉付过费的结果', async () => {
+  context.fake.next(
+    'query',
+    ({ reply, proceed }) => {
+      const { status, body } = proceed() as { status: number; body: object };
+      reply(status, { ...body, safetyIdentifier: 'CHANGED-BY-VENDOR' });
+    },
+    1000,
+  );
+  await start();
+  const done = await wait(await context.me.submitVideo(context.shot), 'succeeded');
+  expect(costOf(done)).toEqual({ costCents: CENTS, costState: 'settled' });
+});
+
 test('提交之后不能取消，说明原因', async () => {
   context.fake.state.progress = ['processing'];
   await start();
