@@ -75,6 +75,9 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 候选就是成功的任务，不另存一份。自己上传的录音也是一个成功的配音任务（`addRecording`），花费 0，`input.uploaded` 为真，和角色的音色没有关系。人上传的音频先用 `convertRecording` 转成 WAV，不直接保存原文件；同时转换几个、最多收几个都有上限，见 `routes/recordings.ts`。没有选用时，录音排在生成的配音前面。选用（`selections`）和“继续用”的确认（`accepted_changes`）只增不改，都不影响 `version`。
 - 有没有过期每次现算，不存状态：`compareSegments` 比较任务快照和现在的内容。镜头、场、定稿或作品加了会写进提示词、或会发给模型的字段时，也要加进去；换上或加进来的东西，把它自己的内容用 `within` 记下，否则确认之后再改不会提示。并在 `candidates.test.ts` 的两张表里各加一条：会过期的，和不该过期的（[ADR 0011](docs/adr/0011-expiry-is-computed-from-snapshots.md)）。
 - 一次要看很多镜头时，用 `readStages` 或 `readSegments` 一批读完，不要一个镜头一个镜头地查；查询次数不能随数量增加，`home-speed.test.ts` 会检查。`jobs.snapshot_hash` 只用来跳过没有改动的候选，不能拿它判断过期：不同时照样用 `compareSegments` 细看。
+- 出图（[ADR 0018](docs/adr/0018-character-views-come-from-one-sheet.md)）：做法、参数和提示词的检查都在 `packages/models/src/image.ts`，接新的一家时加进 `IMAGE_MODELS`，并实现 `ImageVendor`。供应商处理了但没有给图时抛 `NoImageError`，不能当成没有扣费。发出去的提示词必须是主人看到的那几段，不在后台再加。候选是整张图，只在 `apps/api/src/image-generation.ts` 放进图位时才裁，裁出来的文件用 `derived_from` 记住来自哪张。美元价格用 `usdCentsToCents` 折算。
+- 底图和自带的画风图也由程序画：改 `apps/worker/art/sheets.ts`，再执行 `npm run demo:draw -- sheets`。
+- 端到端测试里的 Bedrock 都是假的（`e2e/api.ts`、`e2e/worker.ts`），用真实图片模型的测试放在 `IMAGES` 这一套 studio。
 - 接新的模型时实现 `VideoVendor` 或 `SpeechVendor`，登记在 `packages/models/src/registry.ts`，`simulated` 填 `false`。视频按任务自己的模型、生成方式和供应商（`provider_id`）处理，用 `videoModelOf` 和 `modeOf` 找，不能假定只有一个模型。照着 `packages/models/src/sand-ai` 写，并在 `test/support` 加一个按官方文档写的假服务器。模拟的花费和真实的分开算，界面上凡是模拟的金额都要写明“模拟，没有花钱”。
 - 示例作品的插画和“模拟画面”的标记由 `apps/worker/art` 里的程序画出，画好的图片提交进仓库。不要直接改图片：改程序，再执行 `npm run demo:draw`（用 Playwright 的 Chromium），把图片一起提交。只用自己写的画法，不放第三方图片。
 - 模拟视频（`packages/models/src/simulated`）和真的供应商一样，只从提示词得知每张图是什么。改了提示词的拼法，`simulated-direction.test.ts` 会查出它看不懂的地方。
