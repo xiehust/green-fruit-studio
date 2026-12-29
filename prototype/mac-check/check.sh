@@ -45,7 +45,7 @@ fi
 # 已经有一个不是我们建的 gfs-mac 时，换一个名字，不动原来的。
 root=$HOME/gfs-mac
 if [ -e "$root" ] && [ ! -f "$root/.made-by-gfs-check" ]; then
-  root=$HOME/gfs-mac-check
+  root=$HOME/gfs-mac-2
   if [ -e "$root" ] && [ ! -f "$root/.made-by-gfs-check" ]; then
     stop "$HOME/gfs-mac 和 $root 都已经有别的东西了。请先挪开一个再执行。没有做任何事。"
   fi
