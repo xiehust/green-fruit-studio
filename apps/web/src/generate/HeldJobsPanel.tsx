@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { api } from '../api.ts';
 import { formatYuan } from '../money.ts';
+import { PriceHoldNotice, usePriceHold } from '../PriceHold.tsx';
 import { Problem } from '../Problems.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
@@ -56,11 +57,23 @@ export function HeldJobsPanel({
         await onChanged();
       }
     });
+  const deleted = held?.jobs.filter(({ deletedNumbers }) => deletedNumbers.length > 0) ?? [];
+  const left = held?.jobs.filter((job) => !deleted.includes(job)) ?? [];
+  const toConfirm = left.filter(({ reasons }) => reasons.length > 0);
+  const waiting = left.filter(({ reasons }) => reasons.length === 0);
+  // 又有几个变了、别处动过时，按钮上的个数和金额会自己变；原来没有要确认的，这一块也会突然冒出来。
+  const hold = usePriceHold({
+    text: held && (toConfirm.length > 0 ? describeOffer(held, toConfirm) : '没有要确认的'),
+    key: JSON.stringify(toConfirm.map(({ id, cents }) => [id, cents])),
+    isReal: toConfirm.length > 0,
+    choice: '',
+  });
   const url = `/api/works/${workId}/held-jobs`;
   const confirm = () =>
-    send('接着交', () =>
-      api('POST', `${url}/confirm`, { body: { fingerprint: held?.fingerprint } }),
-    );
+    send('接着交', () => {
+      hold.forget();
+      return api('POST', `${url}/confirm`, { body: { fingerprint: held?.fingerprint } });
+    });
   const cancel = (some: readonly HeldJob[]) =>
     send('取消', async () => {
       setDone(await api('POST', `${url}/cancel`, { body: { jobIds: some.map(({ id }) => id) } }));
@@ -74,10 +87,6 @@ export function HeldJobsPanel({
   );
   if (!held) return outcome;
   const { jobs, atVendor, confirmCents } = held;
-  const deleted = jobs.filter(({ deletedNumbers }) => deletedNumbers.length > 0);
-  const left = jobs.filter((job) => !deleted.includes(job));
-  const toConfirm = left.filter(({ reasons }) => reasons.length > 0);
-  const waiting = left.filter(({ reasons }) => reasons.length === 0);
   const isChanged = toConfirm.some(({ reasons }) => reasons.includes('content'));
   return (
     <div id="held" ref={panel} tabIndex={-1}>
@@ -106,8 +115,9 @@ export function HeldJobsPanel({
               一共 <strong>{formatYuan(confirmCents)}</strong>
               。确认之前请先给供应商充值，余额还不够的话会再停下。
             </p>
+            <PriceHoldNotice hold={hold} />
             <div className="actions">
-              <Button variant="paid" icon={Wallet} disabled={busy} onClick={confirm}>
+              <Button variant="paid" icon={Wallet} disabled={busy || hold.isHeld} onClick={confirm}>
                 花 {formatYuan(confirmCents)}，接着交 {toConfirm.length} 个
               </Button>
               <Button icon={X} disabled={busy} onClick={() => cancel(toConfirm)}>
@@ -149,6 +159,9 @@ export function HeldJobsPanel({
     </div>
   );
 }
+
+const describeOffer = ({ confirmCents }: HeldJobs, toConfirm: readonly HeldJob[]) =>
+  `${toConfirm.length} 个，${formatYuan(confirmCents)}`;
 
 /** 看到的时候还停着，点的时候可能已经在别处确认过，或者充值后交上去了，所以每一个都要有交代。 */
 function Cancelled({ done }: { done: HeldCancellation }) {

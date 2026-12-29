@@ -3,7 +3,7 @@ import { expect, type Page, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
 import { SAND_AI_KEY, setStep } from './sand-ai.ts';
 import { inStudio, SPLITTING } from './studios.ts';
-import { loseNextResponse, openReadyShot, openTab, signIn } from './support.ts';
+import { comeBack, loseNextResponse, openReadyShot, openTab, signIn } from './support.ts';
 
 /**
  * 余额不足停下的真实视频。停下会让同一个供应商的其余任务都等着，所以不用主要的那一套，也不同时跑。
@@ -31,8 +31,8 @@ async function holdThree(page: Page, action: string) {
     expect(added.ok(), await added.text()).toBe(true);
   }
   const story = await openReadyShot(page, { name: `余额不足 ${action}`, action });
-  await story.addShot({ action: `${action}，转身` });
-  await story.addShot({ action: `${action}，回头` });
+  const second = await story.addShot({ action: `${action}，转身` });
+  const third = await story.addShot({ action: `${action}，回头` });
   const scope = { kind: 'scene', id: story.sceneId };
   const options = { scope, videoModel: 'magi-2', mode: 'realtime' };
   const { fingerprint } = await story.send('post', '/api/batches/quote', options);
@@ -48,7 +48,7 @@ async function holdThree(page: Page, action: string) {
   });
   // 都停着时隔很久才刷新一次，不等它。
   await page.reload();
-  return story;
+  return { ...story, second, third };
 }
 
 test('内容变了的写明多少钱，确认一次才交；没有变的充值后自动交，也能一次取消', async ({ page }) => {
@@ -150,6 +150,52 @@ test('停着的时候，镜头页不说正在生成，合成一段也写明怎�
   await expect(waiting(page).getByRole('listitem')).toHaveCount(2);
   await waiting(page).getByRole('button', { name: '取消这 2 个' }).click();
   await expect(held(page)).toHaveCount(0);
+});
+
+test('又有一个变了，金额自己变：付费按钮先停住，鼠标不动点下去不会交；看过再点才交', async ({
+  page,
+}) => {
+  test.slow();
+  const action = '钱不够，金额自己变';
+  const story = await holdThree(page, action);
+  const pay = asking(page).getByRole('button', { name: /^花/ });
+  await expect(pay).toHaveText('花 2.50 元，接着交 1 个');
+  await expect(pay).toBeEnabled();
+  let confirmed = 0;
+  page.on('request', (request) => {
+    if (request.url().endsWith('/held-jobs/confirm')) confirmed += 1;
+  });
+  const change = async ({ id }: { id: string }) => {
+    const { version } = await (await page.request.get(`/api/shots/${id}`)).json();
+    const saveId = crypto.randomUUID();
+    await story.send('patch', `/api/shots/${id}`, { version, saveId, action: '也改了' });
+    await comeBack(page);
+  };
+  await change(story.second);
+  await expect(pay).toHaveText('花 5.00 元，接着交 2 个');
+  await expect(pay).toBeDisabled();
+  await expect(asking(page)).toContainText('刚才是 1 个，2.50 元；现在是 2 个，5.00 元');
+  await pay.click({ force: true });
+  const accept = asking(page).getByRole('button', { name: '按现在的价格' });
+  await accept.click();
+  await expect(pay).toBeEnabled();
+  expect(confirmed).toBe(0);
+
+  // 都取消之后又冒出来的，也先停住。
+  await asking(page).getByRole('button', { name: '都不要了，取消 2 个' }).click();
+  await expect(asking(page)).toHaveCount(0);
+  await expect(accept).toHaveCount(0);
+  await change(story.third);
+  await expect(pay).toHaveText('花 2.50 元，接着交 1 个');
+  await expect(pay).toBeDisabled();
+  await setStep(action, 'finished');
+  await accept.click();
+  await pay.click();
+  await expect(held(page)).toHaveCount(0);
+  expect(confirmed).toBe(1);
+  await expect(
+    page.getByRole('region', { name: '全部记录' }).getByText('花费 2.50 元'),
+  ).toBeVisible(SLOW);
 });
 
 for (const color of THEMES) {

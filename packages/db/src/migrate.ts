@@ -11,9 +11,11 @@ import * as scripts from './migrations/0008_scripts.ts';
 import * as videoModels from './migrations/0009_video_models.ts';
 import * as home from './migrations/0010_home.ts';
 import * as segmentsAndHeldJobs from './migrations/0011_segments_and_held_jobs.ts';
+import * as videoDefault from './migrations/0014_video_default.ts';
 import type { Database } from './schema.ts';
 
-// 只能在末尾追加。已经合并的迁移不要改，要调整就写新的一条。
+// 只能追加。已经合并的迁移不要改，要调整就写新的一条。几个分支同时在做时，编号先分好，合并的先后不一定
+// 和编号一样，所以同时在做的几条不能互相依赖。
 const migrations: Record<string, Migration> = {
   '0001_accounts_and_works': accountsAndWorks,
   '0002_characters_and_locations': charactersAndLocations,
@@ -26,6 +28,7 @@ const migrations: Record<string, Migration> = {
   '0009_video_models': videoModels,
   '0010_home': home,
   '0011_segments_and_held_jobs': segmentsAndHeldJobs,
+  '0014_video_default': videoDefault,
 };
 
 /**
@@ -33,7 +36,12 @@ const migrations: Record<string, Migration> = {
  * Kysely 用数据库锁保证同一时间只有一个在跑，并把全部迁移放在一次事务里。
  */
 export async function migrateToLatest(db: Kysely<Database>): Promise<string[]> {
-  const migrator = new Migrator({ db, provider: { getMigrations: async () => migrations } });
+  const migrator = new Migrator({
+    db,
+    provider: { getMigrations: async () => migrations },
+    // 编号小的后合并时，已经执行过后面几条的数据库也要能升级。
+    allowUnorderedMigrations: true,
+  });
   const { error, results } = await migrator.migrateToLatest();
   if (error) throw error;
   return (results ?? []).map((result) => result.migrationName);

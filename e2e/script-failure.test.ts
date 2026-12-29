@@ -12,7 +12,7 @@ import { expect, type Page, test } from '@playwright/test';
 import { startTextProvider, type TextProvider } from '../test/support/text-provider.ts';
 import { card, heading, SLOW, saved } from './script.ts';
 import { inStudio, SPLITTING, SPLITTING_PROVIDER_PORT } from './studios.ts';
-import { answer, signIn, workCard } from './support.ts';
+import { answer, comeBack, signIn, workCard } from './support.ts';
 
 /** 用主人设置的文字模型拆：写明价格，没有拆成时说清有没有花钱，再试一次。连的是本机的假供应商。 */
 
@@ -68,6 +68,17 @@ async function chooseModel(page: Page, priced: boolean) {
     saveId: crypto.randomUUID(),
     modelId: model.id,
   });
+  /** 在别处改单价。 */
+  let { version } = model;
+  return async (perMillionCents: number) => {
+    const changed = await send<TextModelSettings>('patch', `/api/text-models/${model.id}`, {
+      version,
+      saveId: crypto.randomUUID(),
+      inputPerMillionCents: perMillionCents,
+      outputPerMillionCents: perMillionCents,
+    });
+    version = changed.version;
+  };
 }
 
 /** 从作品列表导入示例剧本，停在“导入好了”。 */
@@ -251,6 +262,39 @@ test('导入的对话框还开着时，在别处拆完了：不会再花一次�
   expect(provider.requests.length).toBe(sent + 1);
   await dialog.getByRole('button', { name: '先看原文' }).click();
   await expect(heading(page)).toBeVisible();
+});
+
+test('在别处改了单价：开始拆先停住，看过现在的价格、在另一个位置点过才能拆', async ({ page }) => {
+  const setPrice = await chooseModel(page, true);
+  provider.respondWith({ text: await goodAnswer() });
+  const sent = provider.requests.length;
+  const dialog = await importSample(page, '单价变了');
+  const accept = page.getByRole('button', { name: '按现在的价格' });
+  const start = page.getByRole('button', { name: '开始拆' });
+  await expect(start).toBeEnabled();
+
+  // 导入的对话框不会自己刷新，点了才知道单价变了。双击的第二下不能按新的价格拆。
+  await setPrice(2_000_000);
+  await start.dblclick();
+  await expect(dialog).toContainText(/刚才是 .*fake-model，大约 .*；现在是 .*fake-model，大约/);
+  await expect(start).toBeDisabled();
+  await accept.dblclick();
+  await expect(start).toBeEnabled();
+  await dialog.getByRole('button', { name: '先看原文' }).click();
+
+  await expect(page.locator('.script-start')).toBeVisible();
+  await expect(start).toBeEnabled();
+  await setPrice(3_000_000);
+  await comeBack(page);
+  await expect(page.locator('.price-hold')).toContainText('价格或要做的内容刚刚变了');
+  await expect(accept).toBeInViewport();
+  await expect(start).toBeDisabled();
+  await accept.dblclick();
+  await expect(start).toBeEnabled();
+  expect(provider.requests.length).toBe(sent);
+  await start.click();
+  await expect(heading(page)).toBeVisible(SLOW);
+  expect(provider.requests.length).toBe(sent + 1);
 });
 
 test('没有填单价时写明只记用量', async ({ page }) => {
