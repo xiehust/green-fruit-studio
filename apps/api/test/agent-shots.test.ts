@@ -2,7 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AgentOverview, Episode, Reference, Shot, ShotJobs } from '@green-fruit/shared';
 import sharp from 'sharp';
-import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { type AgentClient, connectAgent } from '../../../test/support/agent.ts';
 import { chooseImages, MANUAL } from '../../../test/support/image-settings.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
@@ -30,6 +30,10 @@ afterAll(async () => {
   await worker?.stop();
   await studio.stop();
 });
+
+/** 机器忙的时候，模拟的视频也要十几秒。 */
+const SLOW = { timeout: 40_000 };
+vi.setConfig({ testTimeout: 100_000 });
 
 const WORDS = { owner_words: '可以，就这样' };
 const overview = async (workId: string): Promise<AgentOverview> =>
@@ -257,7 +261,7 @@ test('台词的字要主人说过才能改；有录音的台词不能去掉；�
 
   await me.speak(shot.id);
   await expect
-    .poll(async () => (await jobsOf(shot.id)).lines.every(({ take }) => take !== null))
+    .poll(async () => (await jobsOf(shot.id)).lines.every(({ take }) => take !== null), SLOW)
     .toBe(true);
   const { version } = await shotOf(shot.id);
   const removed = await agent.tryUse('edit_shot', {
@@ -273,7 +277,7 @@ test('台词的字要主人说过才能改；有录音的台词不能去掉；�
 test('可能过期的，主人说继续用才算；选用和继续用一起说，只有选用能改回去', async () => {
   const { work, shot } = await me.newReadyShot();
   await me.submitVideo(shot);
-  await expect.poll(async () => (await jobsOf(shot.id)).candidates.length).toBe(1);
+  await expect.poll(async () => (await jobsOf(shot.id)).candidates.length, SLOW).toBe(1);
   const { version } = await shotOf(shot.id);
   await agent.use('edit_shot', { shotId: shot.id, version, action: '低头' });
   const [candidate] = (await jobsOf(shot.id)).candidates;
@@ -318,7 +322,7 @@ test('加的台词，主人录了音或者配了音就不能改回去；没有�
   for (const wait of [false, true]) {
     if (wait) {
       await expect
-        .poll(async () => (await jobsOf(shot.id)).lines.every(({ take }) => take !== null))
+        .poll(async () => (await jobsOf(shot.id)).lines.every(({ take }) => take !== null), SLOW)
         .toBe(true);
     }
     const refused = await undo(step.id);
@@ -432,9 +436,9 @@ test('撤回定稿和提交视频同时来，只有一个成功', async () => {
 test('候选的编号和网页一样，按生成的先后；编号和候选对不上时不选', async () => {
   const { shot } = await me.newReadyShot();
   await me.submitVideo(shot);
-  await expect.poll(async () => (await jobsOf(shot.id)).candidates.length).toBe(1);
+  await expect.poll(async () => (await jobsOf(shot.id)).candidates.length, SLOW).toBe(1);
   await me.submitVideo(shot);
-  await expect.poll(async () => (await jobsOf(shot.id)).candidates.length).toBe(2);
+  await expect.poll(async () => (await jobsOf(shot.id)).candidates.length, SLOW).toBe(2);
   const [newer, older] = (await jobsOf(shot.id)).candidates;
   const { data } = await agent.use('read_shot', { shotId: shot.id });
   expect(
