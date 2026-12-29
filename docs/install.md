@@ -314,4 +314,4 @@ studio 的许可是 [PolyForm Strict 1.0.0](../LICENSE)：个人和其他非商�
 
 ## 用到的程序
 
-安装时从官方地址下载，不行时换镜像，都核对写死的校验值：[Node.js](https://nodejs.org)（MIT 等）、[PostgreSQL](https://www.postgresql.org)（PostgreSQL 许可证，由 [zonky](https://github.com/zonkyio/embedded-postgres-binaries) 编译）、FFmpeg（GPL 3；Linux 的来自 [FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds)，Mac 的来自 [Martin Riedl](https://ffmpeg.martin-riedl.de)，只在机器上没有合适的时候下载）。别的第三方程序和许可证写在 `programs/current/THIRD_PARTY_LICENSES`。
+安装时从官方地址下载，不行时换镜像，都核对写死的校验值：[Node.js](https://nodejs.org)（MIT 等）、[PostgreSQL](https://www.postgresql.org)（PostgreSQL 许可证，由 [zonky](https://github.com/zonkyio/embedded-postgres-binaries) 编译）、FFmpeg（GPL 3；Linux 的来自 [FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds)，Mac 的来自 [Martin Riedl](https://ffmpeg.martin-riedl.de)，只在机器上没有合适的时候下载）。别的第三方程序和许可证在网页的“关于”里能打开（左下角的账号菜单），也在 `programs/current/THIRD_PARTY_LICENSES`。

@@ -1,6 +1,7 @@
 import { type AgentOverview, type CurrentUser, ROLE_LABELS } from '@green-fruit/shared';
 import {
   Boxes,
+  Info,
   LayoutGrid,
   ListTodo,
   LogOut,
@@ -14,7 +15,7 @@ import { AgentButton } from '../agent/AgentButton.tsx';
 import { useAgent } from '../agent/AgentProvider.tsx';
 import { useTheme } from '../theme.ts';
 import { classes } from '../ui/classes.ts';
-import { Menu, MenuHeading, MenuItem } from '../ui/Menu.tsx';
+import { Menu, MenuHeading, MenuItem, MenuLink } from '../ui/Menu.tsx';
 import { Tooltip } from '../ui/Tooltip.tsx';
 import { Logo } from './Logo.tsx';
 
@@ -87,6 +88,9 @@ export function Rail({ user, onSignOut }: { user: CurrentUser; onSignOut: () => 
         <MenuHeading>
           {user.username}（{ROLE_LABELS[user.role]}）
         </MenuHeading>
+        <MenuLink icon={Info} to="/about">
+          关于
+        </MenuLink>
         <MenuItem icon={LogOut} onSelect={onSignOut}>
           退出
         </MenuItem>

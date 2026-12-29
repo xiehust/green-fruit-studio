@@ -152,6 +152,9 @@ test.concurrent('包里有许可证和迁移，没有测试、密钥和打包的
     'release.json',
     'apps/web/dist/index.html',
     'apps/web/dist/licenses/inter-OFL.txt',
+    'apps/web/dist/licenses/scripts.txt',
+    'apps/web/dist/licenses/studio.txt',
+    'apps/web/dist/licenses/third-party.txt',
     'packages/db/src/migrations/0001_accounts_and_works.ts',
   ]) {
     expect(names).toContain(`${VERSION}/${path}`);
@@ -168,7 +171,17 @@ test.concurrent('包里有许可证和迁移，没有测试、密钥和打包的
   for (const name of ['fastify 5', 'pg 8', '@node-rs/argon2 ', '@img/sharp-libvips-']) {
     expect(licenses).toContain(name);
   }
-  expect(licenses).toContain('GNU LESSER GENERAL PUBLIC LICENSE');
+  for (const text of [
+    'GNU LESSER GENERAL PUBLIC LICENSE',
+    'GNU GENERAL PUBLIC LICENSE',
+    // 包里没有附原文，从源码里找来的。
+    'Copyright (c) 2013-2016 Hannes Hörl',
+    // 编在 libvips 里的，和安装时下载的。
+    'Copyright (c) 2016, Alliance for Open Media',
+    'PostgreSQL Global Development Group',
+  ]) {
+    expect(licenses).toContain(text);
+  }
   // 词表是从 CLIP 拿来的，不是 npm 的包。
   expect(licenses).toContain('Copyright (c) 2021 OpenAI');
 });

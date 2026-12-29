@@ -1,0 +1,283 @@
+{
+  "npm": {
+    "standardwebhooks": {
+      "license": "MIT",
+      "texts": ["npm/standardwebhooks.txt"],
+      "from": "https://github.com/standard-webhooks/standard-webhooks/tree/main/libraries/javascript"
+    },
+    "saxes": {
+      "license": "ISC",
+      "texts": ["npm/saxes.txt"],
+      "from": "https://github.com/lddubeau/saxes"
+    },
+    "pgpass": {
+      "license": "MIT",
+      "texts": ["npm/pgpass.txt"],
+      "from": "https://github.com/hoegaarden/pgpass"
+    },
+    "pg-types": {
+      "license": "MIT",
+      "texts": ["npm/pg-types.txt"],
+      "from": "https://github.com/brianc/node-pg-types"
+    },
+    "abstract-logging": {
+      "license": "MIT",
+      "texts": ["npm/abstract-logging.txt"],
+      "from": "https://github.com/jsumners/abstract-logging"
+    },
+    "@node-rs/argon2-*": {
+      "license": "MIT",
+      "texts": ["npm/node-rs.txt"],
+      "from": "https://github.com/napi-rs/node-rs"
+    },
+    "@aws-sdk/*": {
+      "license": "Apache-2.0",
+      "texts": ["Apache-2.0.txt"],
+      "from": "https://github.com/aws/aws-sdk-js-v3"
+    },
+    "@img/sharp-libvips-*": {
+      "license": "LGPL-3.0-or-later",
+      "texts": ["LGPL-3.0.txt"],
+      "from": "https://github.com/lovell/sharp-libvips"
+    }
+  },
+  "libvips": {
+    "aom": {
+      "license": "BSD 2-Clause，另有专利许可",
+      "texts": ["libvips/aom.txt"],
+      "from": "https://aomedia.googlesource.com/aom"
+    },
+    "archive": {
+      "license": "BSD 2-Clause",
+      "texts": ["libvips/archive.txt"],
+      "from": "https://github.com/libarchive/libarchive"
+    },
+    "cairo": {
+      "license": "MPL 1.1",
+      "texts": ["libvips/cairo.txt"],
+      "from": "https://gitlab.freedesktop.org/cairo/cairo"
+    },
+    "cgif": {
+      "license": "MIT",
+      "texts": ["libvips/cgif.txt"],
+      "from": "https://github.com/dloebl/cgif"
+    },
+    "exif": {
+      "license": "LGPL 3",
+      "texts": [],
+      "from": "https://github.com/libexif/libexif"
+    },
+    "expat": {
+      "license": "MIT",
+      "texts": ["libvips/expat.txt"],
+      "from": "https://github.com/libexpat/libexpat"
+    },
+    "ffi": {
+      "license": "MIT",
+      "texts": ["libvips/ffi.txt"],
+      "from": "https://github.com/libffi/libffi"
+    },
+    "fontconfig": {
+      "license": "fontconfig 许可证",
+      "texts": ["libvips/fontconfig.txt"],
+      "from": "https://gitlab.freedesktop.org/fontconfig/fontconfig"
+    },
+    "freetype": {
+      "license": "FreeType 许可证",
+      "texts": ["libvips/freetype.txt"],
+      "from": "https://gitlab.freedesktop.org/freetype/freetype"
+    },
+    "fribidi": {
+      "license": "LGPL 3",
+      "texts": [],
+      "from": "https://github.com/fribidi/fribidi"
+    },
+    "glib": {
+      "license": "LGPL 3",
+      "texts": [],
+      "from": "https://gitlab.gnome.org/GNOME/glib"
+    },
+    "harfbuzz": {
+      "license": "MIT",
+      "texts": ["libvips/harfbuzz.txt"],
+      "from": "https://github.com/harfbuzz/harfbuzz"
+    },
+    "heif": {
+      "license": "LGPL 3",
+      "texts": [],
+      "from": "https://github.com/strukturag/libheif"
+    },
+    "highway": {
+      "license": "BSD 3-Clause",
+      "texts": ["libvips/highway.txt"],
+      "from": "https://github.com/google/highway"
+    },
+    "imagequant": {
+      "license": "BSD 2-Clause",
+      "texts": ["libvips/imagequant.txt"],
+      "from": "https://github.com/lovell/libimagequant"
+    },
+    "lcms": {
+      "license": "MIT",
+      "texts": ["libvips/lcms.txt"],
+      "from": "https://github.com/mm2/Little-CMS"
+    },
+    "mozjpeg": {
+      "license": "zlib、IJG 和 BSD 3-Clause",
+      "texts": ["libvips/mozjpeg.txt"],
+      "from": "https://github.com/mozilla/mozjpeg"
+    },
+    "pango": {
+      "license": "LGPL 3",
+      "texts": [],
+      "from": "https://gitlab.gnome.org/GNOME/pango"
+    },
+    "pixman": {
+      "license": "MIT",
+      "texts": ["libvips/pixman.txt"],
+      "from": "https://gitlab.freedesktop.org/pixman/pixman"
+    },
+    "png": {
+      "license": "libpng 许可证",
+      "texts": ["libvips/png.txt"],
+      "from": "https://github.com/pnggroup/libpng"
+    },
+    "proxy-libintl": {
+      "license": "LGPL 3",
+      "texts": [],
+      "from": "https://github.com/frida/proxy-libintl"
+    },
+    "rsvg": {
+      "license": "LGPL 3",
+      "texts": [],
+      "from": "https://gitlab.gnome.org/GNOME/librsvg",
+      "note": "里面还编进了一些 Rust 的库，名单在它源码的 Cargo.lock。"
+    },
+    "tiff": {
+      "license": "libtiff 许可证",
+      "texts": ["libvips/tiff.txt"],
+      "from": "https://gitlab.com/libtiff/libtiff"
+    },
+    "uhdr": {
+      "license": "MIT 或 Apache 2.0",
+      "texts": ["libvips/uhdr.txt"],
+      "from": "https://github.com/google/libultrahdr"
+    },
+    "vips": {
+      "license": "LGPL 3",
+      "texts": ["libvips/nsgif.txt"],
+      "from": "https://github.com/libvips/libvips",
+      "note": "里面带有 libnsgif（MIT），下面是它的许可证。"
+    },
+    "webp": {
+      "license": "BSD 3-Clause，另有专利许可",
+      "texts": ["libvips/webp.txt"],
+      "from": "https://github.com/webmproject/libwebp"
+    },
+    "xml2": {
+      "license": "MIT",
+      "texts": ["libvips/xml2.txt"],
+      "from": "https://gitlab.gnome.org/GNOME/libxml2"
+    },
+    "zlib-ng": {
+      "license": "zlib 许可证",
+      "texts": ["libvips/zlib-ng.txt"],
+      "from": "https://github.com/zlib-ng/zlib-ng"
+    }
+  },
+  "postgres": {
+    "PostgreSQL": {
+      "license": "PostgreSQL 许可证",
+      "texts": ["postgres/postgresql.txt"],
+      "from": "https://www.postgresql.org"
+    },
+    "OpenSSL 1.1.1": {
+      "os": "linux",
+      "license": "OpenSSL 许可证",
+      "texts": ["postgres/openssl-1.1.txt"],
+      "from": "https://github.com/openssl/openssl"
+    },
+    "OpenSSL 3": {
+      "os": "darwin",
+      "license": "Apache 2.0",
+      "texts": ["Apache-2.0.txt"],
+      "from": "https://github.com/openssl/openssl"
+    },
+    "ICU 60": {
+      "os": "linux",
+      "license": "Unicode 许可证",
+      "texts": ["postgres/icu-60.txt"],
+      "from": "https://github.com/unicode-org/icu"
+    },
+    "ICU 77": {
+      "os": "darwin",
+      "license": "Unicode 许可证",
+      "texts": ["postgres/icu-77.txt"],
+      "from": "https://github.com/unicode-org/icu"
+    },
+    "XZ Utils（liblzma）": {
+      "os": "linux",
+      "license": "公有领域",
+      "texts": ["postgres/xz.txt"],
+      "from": "https://github.com/tukaani-project/xz"
+    },
+    "OSSP uuid": {
+      "os": "linux",
+      "license": "MIT",
+      "texts": ["postgres/ossp-uuid.txt"],
+      "from": "http://www.ossp.org/pkg/lib/uuid/"
+    },
+    "libuuid": {
+      "os": "darwin",
+      "license": "BSD 3-Clause",
+      "texts": ["postgres/libuuid.txt"],
+      "from": "https://github.com/tytso/e2fsprogs"
+    },
+    "libxml2": {
+      "license": "MIT",
+      "texts": ["postgres/libxml2.txt"],
+      "from": "https://gitlab.gnome.org/GNOME/libxml2"
+    },
+    "libxslt": {
+      "os": "linux",
+      "license": "MIT",
+      "texts": ["postgres/libxslt.txt"],
+      "from": "https://gitlab.gnome.org/GNOME/libxslt"
+    },
+    "zlib": {
+      "license": "zlib 许可证",
+      "texts": ["postgres/zlib.txt"],
+      "from": "https://github.com/madler/zlib"
+    },
+    "MIT Kerberos": {
+      "os": "darwin",
+      "license": "MIT 等",
+      "texts": ["postgres/krb5.txt"],
+      "from": "https://github.com/krb5/krb5"
+    },
+    "libedit": {
+      "os": "darwin",
+      "license": "BSD 3-Clause",
+      "texts": ["postgres/libedit.txt"],
+      "from": "https://www.thrysoee.dk/editline/"
+    },
+    "GNU libiconv": {
+      "os": "darwin",
+      "license": "LGPL",
+      "texts": ["LGPL-3.0.txt"],
+      "from": "https://www.gnu.org/software/libiconv/"
+    },
+    "LZ4": {
+      "os": "darwin",
+      "license": "BSD 2-Clause",
+      "texts": ["postgres/lz4.txt"],
+      "from": "https://github.com/lz4/lz4"
+    },
+    "Zstandard": {
+      "os": "darwin",
+      "license": "BSD 3-Clause",
+      "texts": ["postgres/zstd.txt"],
+      "from": "https://github.com/facebook/zstd"
+    }
+  }
+}

@@ -597,6 +597,10 @@ for (const color of THEMES) {
       await page.goto('/members');
       await expect(page.getByRole('row', { name: /admin/ })).toBeVisible();
       await check(page, '成员');
+      await page.getByRole('button', { name: /^账号：/ }).click();
+      await page.getByRole('menuitem', { name: '关于' }).click();
+      await expect(page.getByRole('link', { name: '网页里用到的程序' })).toBeVisible();
+      await check(page, '关于');
       await page.goto('/no-such-page');
       await check(page, '没有这个页面');
       await page.route('**/api/home?*', (route) => route.fulfill({ json: {} }));
