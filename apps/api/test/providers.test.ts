@@ -104,6 +104,7 @@ test('只有管理员能用，读取也一样', async () => {
     ['PATCH', '/api/purposes/split_script'],
     ['PATCH', '/api/purposes/look_image'],
     ['PATCH', '/api/purposes/location_image'],
+    ['PATCH', '/api/video-default'],
   ] as const) {
     const response = await member.send(method, url, { body: {} });
     expect([method, url, response.statusCode]).toEqual([method, url, 403]);

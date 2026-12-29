@@ -65,7 +65,7 @@ const answerAs =
       const refusal = asked.includes(REFUSED) ? { realPerson: REFUSED, description: '' } : {};
       return { text: JSON.stringify({ ...answer, ...refusal }) };
     }
-    if (model.includes('very-slow')) return { text: READY, delayMs: 5000 };
+    if (model.includes('very-slow')) return { text: READY, delayMs: 8000 };
     if (model.includes('slow')) return { text: READY, delayMs: 1500 };
     return { text: READY };
   };

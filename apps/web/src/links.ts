@@ -1,4 +1,5 @@
 import type { BatchReason, HomeTodo, Job, Reference, WorkPosition } from '@green-fruit/shared';
+import type { ModelKind } from './models/kinds.ts';
 
 /** 一集的画布，可以直接选中一个镜头。 */
 export const canvasPath = (episodeId: string, shotId?: string) =>
@@ -13,18 +14,13 @@ export const episodeShotsPath = (episodeId: string) => `/episodes/${episodeId}/s
 export const scriptPath = (workId: string, scriptEpisodeId?: string | null) =>
   `/works/${workId}/script${scriptEpisodeId ? `?episode=${scriptEpisodeId}` : ''}`;
 
-/** 去设置文字模型，设置好之后能回到剧本的这一集。只有管理员能打开。 */
-export const modelSettingsPath = (workId: string, scriptEpisodeId?: string | null) =>
-  `/models?from=${scriptPath(workId, scriptEpisodeId)}`;
+/** 去设置某一类模型，设置好之后能回到 from。只有管理员能打开。能回哪些页面见 returnPath。 */
+export const modelSettingsPath = (kind: ModelKind, from: string) => `/models/${kind}?from=${from}`;
 
 type AnyReference = Pick<Reference, 'kind' | 'id'>;
 /** 造型页或地点页。 */
 export const referencePath = ({ kind, id }: AnyReference) =>
   `/${kind === 'look' ? 'looks' : 'locations'}/${id}`;
-/** 去选出图和整理提示词用的模型。只有管理员能打开。 */
-export const imageModelSettingsPath = (reference: AnyReference) =>
-  `/models?from=${referencePath(reference)}`;
-
 /** 上次停下的地方。为 null 时还没有剧本，要打开导入对话框。 */
 export function positionPath(workId: string, position: WorkPosition): string | null {
   if (position.kind === 'episode') return canvasPath(position.episode.id);

@@ -42,7 +42,7 @@ test('导入示例剧本，拆开，处理问题，确认一，接着做设定',
   // 先看分成几集，再开始拆；用的是模拟的，写明不花钱。
   await expect(dialog).toContainText('导入好了，这是一集');
   await expect(dialog).toContainText('重逢');
-  await expect(dialog).toContainText('还没有设置文字模型，现在用的是模拟的');
+  await expect(dialog).toContainText('还没有设置语言模型，现在用的是模拟的');
   await expect(dialog).toContainText('不花钱');
   await dialog.getByRole('button', { name: '开始拆' }).click();
 
@@ -342,10 +342,10 @@ test('模型说不是台词的字也看得到，可以单独加成台词，再�
   await expect(issues(page).getByText('这句台词是谁说的？')).toHaveCount(2);
 });
 
-test('没有设置文字模型时，可以去设置，再回到剧本的这一集', async ({ page }) => {
+test('没有设置语言模型时，可以去设置，再回到剧本的这一集', async ({ page }) => {
   const { episodes } = await openScript(page, '去设置', FISH, 2);
-  await page.getByRole('link', { name: '去设置文字模型' }).click();
-  await expect(page).toHaveURL(/\/models/);
+  await page.getByRole('link', { name: '去设置语言模型' }).click();
+  await expect(page).toHaveURL(/\/models\/text\?from=/);
   await page
     .getByRole('link', { name: /回到剧本/ })
     .first()

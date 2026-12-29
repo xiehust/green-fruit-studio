@@ -11,6 +11,7 @@ import * as scripts from './migrations/0008_scripts.ts';
 import * as videoModels from './migrations/0009_video_models.ts';
 import * as home from './migrations/0010_home.ts';
 import * as images from './migrations/0013_images.ts';
+import * as videoDefault from './migrations/0014_video_default.ts';
 import type { Database } from './schema.ts';
 
 // 只能追加。已经合并的迁移不要改，要调整就写新的一条。几个分支同时在做时，编号先分好，合并的先后不一定
@@ -27,6 +28,7 @@ const migrations: Record<string, Migration> = {
   '0009_video_models': videoModels,
   '0010_home': home,
   '0013_images': images,
+  '0014_video_default': videoDefault,
 };
 
 /**

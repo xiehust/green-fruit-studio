@@ -9,7 +9,14 @@ import { createPool } from '@green-fruit/db';
 import { postgresEnv, startPostgres } from '../test/support/postgres.ts';
 import { startImageProvider } from './image-provider.ts';
 import { startE2eSandAi } from './sand-ai.ts';
-import { IMAGE_PROVIDER_PORT, IMAGES, MAIN, SPLITTING_PROVIDER_PORT, STUDIOS } from './studios.ts';
+import {
+  IMAGE_PROVIDER_PORT,
+  IMAGES,
+  MAIN,
+  PICKING,
+  SPLITTING_PROVIDER_PORT,
+  STUDIOS,
+} from './studios.ts';
 import { allowedHosts, startTextProviders } from './text-providers.ts';
 
 /**
@@ -41,7 +48,9 @@ const envOf = ({ name, port }: Studio): NodeJS.ProcessEnv & { MEDIA_DIR: string 
   ...sandAi.env,
   MODEL_ALLOWED_HOSTS: `${allowedHosts()},127.0.0.1:${SPLITTING_PROVIDER_PORT},${sandAi.host}`,
   E2E_PORT: process.env.E2E_PORT,
-  ...(name === IMAGES.name ? { E2E_BEDROCK: `http://127.0.0.1:${IMAGE_PROVIDER_PORT}` } : {}),
+  ...([IMAGES.name, PICKING.name].includes(name)
+    ? { E2E_BEDROCK: `http://127.0.0.1:${IMAGE_PROVIDER_PORT}` }
+    : {}),
 });
 type Env = ReturnType<typeof envOf>;
 

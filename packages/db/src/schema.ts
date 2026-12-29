@@ -516,6 +516,14 @@ export interface PurposeModelsTable {
   save_id: string;
 }
 
+/** 整个 studio 默认的视频模型和生成方式，只有一行，由迁移建好。 */
+export interface VideoDefaultTable {
+  video_model: string;
+  video_mode: VideoMode;
+  version: Generated<number>;
+  save_id: string;
+}
+
 /** 已经上传给供应商的素材。只是缓存，供应商那边没有了就重新上传。 */
 export interface VendorAssetsTable {
   provider_id: Fixed<string>;
@@ -560,5 +568,6 @@ export interface Database {
   providers: ProvidersTable;
   text_models: TextModelsTable;
   purpose_models: PurposeModelsTable;
+  video_default: VideoDefaultTable;
   vendor_assets: VendorAssetsTable;
 }

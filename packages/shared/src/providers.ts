@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { INTEGER_MAX, saveIdSchema, textSchema, versionSchema } from './text.ts';
+import type { VideoDefault, VideoModelOption } from './video-models.ts';
+import type { Work } from './works.ts';
 
 /** 文字模型的接口。 */
 export const TEXT_PROTOCOLS = ['openai', 'anthropic', 'bedrock'] as const;
@@ -297,6 +299,12 @@ export interface ModelSettings {
   purposes: PurposeSettings[];
   /** 能选的真实图片模型，跟着供应商的接口类型走。 */
   imageModels: ImageModelOption[];
+  /** 全部视频模型，包括模拟的。 */
+  videoModels: VideoModelOption[];
+  /** 新建和导入的作品用哪个视频模型。 */
+  videoDefault: VideoDefault;
+  /** 已有的作品各自默认的视频模型，不跟着 videoDefault 变。最近改过的在前。 */
+  works: Pick<Work, 'id' | 'name' | 'videoModel' | 'videoMode'>[];
 }
 
 /** 一个图片模型：在哪种供应商下面能用，在哪里运行，多少钱。 */

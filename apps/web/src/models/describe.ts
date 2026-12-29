@@ -8,6 +8,7 @@ import {
 } from '@green-fruit/shared';
 import { useEffect, useState } from 'react';
 import type { Tone } from '../ui/Badge.tsx';
+import { purposeOf } from './kinds.ts';
 
 /** 每种接口适合什么情况，要准备什么，以及怎么填。name 是新建时先填好的名称，可以改。 */
 export const PROTOCOL_GUIDES: Record<
@@ -62,7 +63,7 @@ export const isOff = (provider: Provider, model: TextModelSettings) =>
   Boolean(provider.disabledAt || model.disabledAt);
 
 export const defaultModelId = (settings: ModelSettings) =>
-  settings.purposes.find(({ purpose }) => purpose === 'split_script')?.modelId ?? null;
+  purposeOf(settings, 'split_script')?.modelId ?? null;
 
 /** 主按钮“测试连接”用哪个模型：正在用作默认的优先，其次是第一个启用的。 */
 export function modelToTest(provider: Provider, defaultId: string | null) {
@@ -78,25 +79,25 @@ export function latestTest(provider: Provider) {
     .sort((a, b) => b.test.testedAt.localeCompare(a.test.testedAt))[0];
 }
 
-/** 供应商现在怎样，列表里用一个词，详情里说完整。 */
+/** 供应商现在怎样。 */
 export function describeProvider(
   provider: Provider,
   now: number,
-): { tone: Tone | undefined; short: string; full: string } {
-  if (provider.disabledAt) return { tone: undefined, short: '已停用', full: '已停用' };
+): { tone: Tone | undefined; text: string } {
+  if (provider.disabledAt) return { tone: undefined, text: '已停用' };
   if (provider.key && !provider.key.usable) {
-    return { tone: 'bad', short: '要重填密钥', full: '密钥解不开，要重新填' };
+    return { tone: 'bad', text: '密钥解不开，要重新填' };
   }
   // 视频供应商测试的是余额，每次现查，不留记录。
   if (isVideoProtocol(provider.protocol)) {
-    return { tone: undefined, short: '已填密钥', full: '已填密钥' };
+    return { tone: undefined, text: '已填密钥' };
   }
   const latest = latestTest(provider);
-  if (!latest) return { tone: undefined, short: '没测试', full: '还没有测试' };
+  if (!latest) return { tone: undefined, text: '还没有测试' };
   const when = ago(latest.test.testedAt, now);
   return latest.test.ok
-    ? { tone: 'ok', short: '已连接', full: `已连接，${when}测试正常` }
-    : { tone: 'bad', short: '有问题', full: `${when}测试没有通过` };
+    ? { tone: 'ok', text: `已连接，${when}测试正常` }
+    : { tone: 'bad', text: `${when}测试没有通过` };
 }
 
 export function ago(iso: string, now: number): string {
@@ -121,5 +122,16 @@ export function useNow() {
 /** 从哪一页过来的，设置好之后回去。只认自己网站里的页面，不能被链接带到别处；参数只认是哪一集。 */
 export function returnPath(search: string): string | null {
   const from = new URLSearchParams(search).get('from');
-  return from && /^\/(works|episodes)\/[\w/-]+(\?episode=[\w-]+)?$/.test(from) ? from : null;
+  return from &&
+    /^\/(works|episodes|shots|looks|locations|characters)\/[\w/-]+(\?episode=[\w-]+)?$/.test(from)
+    ? from
+    : null;
+}
+export function describeReturn(path: string): string {
+  if (/^\/works\/[\w-]+\/script/.test(path)) return '回到剧本';
+  if (/^\/works\/[\w-]+$/.test(path)) return '回到作品设置';
+  if (/^\/episodes\/[\w-]+$/.test(path)) return '回到画布';
+  if (path.startsWith('/shots/')) return '回到镜头';
+  if (/^\/(looks|locations|characters)\/|\/settings$/.test(path)) return '回到设定';
+  return '回到刚才的页面';
 }

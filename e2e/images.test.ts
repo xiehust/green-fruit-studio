@@ -2,7 +2,7 @@ import type { ModelSettings } from '@green-fruit/shared';
 import { expect, type Page, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
 import { DISCONNECTS, FILTERED } from './image-provider.ts';
-import { IMAGES, inStudio } from './studios.ts';
+import { IMAGES, inStudio, PICKING } from './studios.ts';
 import {
   answer,
   approveButton,
@@ -161,6 +161,55 @@ test('手工改过的英文：离开前先问，改回自动的也先问', async
   await expect(english(page)).toHaveValue('');
   await page.getByRole('link', { name: '← 阿栀' }).click();
   await expect(page.getByRole('heading', { level: 1, name: '阿栀' })).toBeVisible();
+});
+
+test.describe('从还没有选图片模型开始', () => {
+  test.use(inStudio(PICKING));
+
+  test('去模型页加好 Bedrock、选给角色定稿图，回到造型页就能出图；语言模型也能从这里去选', async ({
+    page,
+  }) => {
+    test.slow();
+    await signIn(page);
+    await createLook(page, '从头选');
+    await setBudget(page);
+    const look = page.url();
+    await expect(bar(page)).toContainText('现在是模拟的');
+    await page.getByRole('link', { name: '去选真实的图片模型' }).click();
+    await expect(page).toHaveURL(/\/models\/image\?from=\/looks\//);
+    const card = page.getByRole('region', { name: '角色定稿图' });
+    await expect(card).toContainText('现在是模拟的，不会真的画');
+    await card.getByRole('link', { name: '添加图片供应商' }).click();
+    const bedrock = page.getByRole('link', { name: /Amazon Bedrock/ });
+    await bedrock.click();
+    await page.getByLabel('名称').fill('我的 AWS');
+    await page.getByLabel('区域').fill('us-east-1');
+    await button(page, /^保存/).click();
+    await choose(card.getByRole('combobox'), '我的 AWS · Stability 图片服务');
+    await expect(card).toContainText('每张 0.56 元');
+    await expect(card).toContainText('2027-05-09');
+    const next = page.getByRole('region', { name: '下一步' });
+    await next.getByRole('link', { name: '回到设定' }).click();
+    await expect(page).toHaveURL(look);
+
+    // 图片能用了，还没有语言模型：能去选一个，也能自己写英文。
+    await expect(button(page, /^花 1\.12 元 出 2 套$/)).toBeDisabled();
+    await expect(bar(page)).toContainText('还没有选语言模型');
+    await expect(page.getByRole('link', { name: '或者去选一个' })).toHaveAttribute(
+      'href',
+      /^\/models\/text\?from=\/looks\//,
+    );
+    await writeEnglish(page, 'young woman, (long black hair:1.4)');
+    await button(page, '花 1.12 元 出 2 套').click();
+    await answer(page, '会真的花钱', '花 1.12 元 出图');
+    await expect(thumb(page, 2)).toBeVisible(SLOW);
+    await results(page).getByText('怎么画的').click();
+    await expect(results(page)).toContainText('Stability Control Structure');
+    // 地点的用途没有选，还是模拟的。
+    await openStep(page, '设定');
+    await createItem(page, '新建地点', '旧站台', '雨后');
+    await expect(bar(page)).toContainText('现在是模拟的');
+  });
 });
 
 test.describe('用真实的模型', () => {

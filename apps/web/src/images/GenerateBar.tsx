@@ -14,7 +14,8 @@ import {
 import { Sparkles, Wallet } from 'lucide-react';
 import { Link } from 'react-router';
 import { BudgetMissing } from '../BudgetSummary.tsx';
-import { imageModelSettingsPath } from '../links.ts';
+import { modelSettingsPath, referencePath } from '../links.ts';
+import type { ModelKind } from '../models/kinds.ts';
 import { formatPrice, formatYuan } from '../money.ts';
 import { ScenarioSelect } from '../ScenarioSelect.tsx';
 import { useSession } from '../session.tsx';
@@ -174,7 +175,9 @@ export function GenerateBar({
             {plan.isToWrite && !writer && (
               <>
                 可以打开下面的“提示词”自己写，
-                <SettingsLink reference={reference}>或者去选一个</SettingsLink>
+                <SettingsLink kind="text" reference={reference}>
+                  或者去选一个
+                </SettingsLink>
               </>
             )}
           </p>
@@ -192,7 +195,9 @@ export function GenerateBar({
         ) : (
           <>
             现在是模拟的，图只用来走通流程，不看描述。
-            <SettingsLink reference={reference}>去选真实的图片模型</SettingsLink>
+            <SettingsLink kind="image" reference={reference}>
+              去选真实的图片模型
+            </SettingsLink>
           </>
         )}
       </p>
@@ -209,8 +214,16 @@ export function GenerateBar({
 }
 
 /** 只有管理员能设置，别人看不到链接。 */
-export function SettingsLink({ reference, children }: { reference: Reference; children: string }) {
+function SettingsLink({
+  kind,
+  reference,
+  children,
+}: {
+  kind: ModelKind;
+  reference: Reference;
+  children: string;
+}) {
   const { user } = useSession();
   if (user.role !== 'admin') return null;
-  return <Link to={imageModelSettingsPath(reference)}>{children}</Link>;
+  return <Link to={modelSettingsPath(kind, referencePath(reference))}>{children}</Link>;
 }

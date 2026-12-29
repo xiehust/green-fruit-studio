@@ -26,15 +26,21 @@ import {
 } from '@green-fruit/shared';
 import type { Kysely, Selectable } from 'kysely';
 import { ApiError } from './errors.ts';
+import { readVideoDefault, readVideoModels } from './video-models.ts';
 
 export type ProviderRow = Selectable<ProvidersTable>;
 type ModelRow = Selectable<TextModelsTable>;
 
 export async function readModelSettings(
   db: Kysely<Database>,
-  runtime: TextRuntime,
+  runtime: ModelRuntime,
 ): Promise<ModelSettings> {
   const purposes = await db.selectFrom('purpose_models').selectAll().orderBy('purpose').execute();
+  const works = await db
+    .selectFrom('works')
+    .select(['id', 'name', 'video_model as videoModel', 'video_mode as videoMode'])
+    .orderBy('updated_at', 'desc')
+    .execute();
   return {
     canSaveKeys: runtime.secrets !== null,
     keyProblem: runtime.secrets ? null : NO_SECRETS_KEY,
@@ -44,6 +50,9 @@ export async function readModelSettings(
       .map(toPurpose)
       .sort((a, b) => PURPOSES.indexOf(a.purpose) - PURPOSES.indexOf(b.purpose)),
     imageModels: IMAGE_MODELS.map(toImageModel),
+    videoModels: await readVideoModels(db, runtime),
+    videoDefault: await readVideoDefault(db),
+    works,
   };
 }
 

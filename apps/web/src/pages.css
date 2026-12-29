@@ -1936,30 +1936,17 @@ details.inspector-section[open] > summary {
 }
 
 /* 模型 */
-.models {
-  display: grid;
-  grid-template-columns: 300px minmax(0, 1fr);
-  height: 100%;
-}
-
 .models-main {
   display: grid;
-  gap: 20px;
+  gap: 24px;
   align-content: start;
   max-width: 1320px;
   padding: 24px 32px 64px;
 }
 
-.providers-title {
+.models-header {
   display: grid;
-  gap: 2px;
-  padding: 20px 20px 4px;
-}
-
-.providers-name {
-  font-weight: 600;
-  font-size: var(--size-page);
-  line-height: 1.35;
+  gap: 8px;
 }
 
 .back-link {
@@ -1967,43 +1954,7 @@ details.inspector-section[open] > summary {
   gap: 5px;
   align-items: center;
   width: fit-content;
-  margin-bottom: 10px;
   font-weight: 500;
-}
-
-.providers {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-/* 供应商很多时只滚动这一段，“添加供应商”一直看得到。 */
-.providers-list {
-  flex: 0 1 auto;
-  min-height: 80px;
-  overflow-y: auto;
-}
-
-.providers > :not(.providers-list) {
-  flex: none;
-}
-
-.providers .side-heading {
-  margin-inline: 20px 10px;
-}
-
-.providers .side-item {
-  gap: 12px;
-  margin: 0 10px 6px;
-  padding: 11px;
-  border-radius: var(--radius-card);
-}
-
-.providers-line {
-  height: 1px;
-  margin: 10px 20px 14px;
-  background: var(--line-strong);
-  border: 0;
 }
 
 .provider-mark {
@@ -2062,13 +2013,39 @@ details.inspector-section[open] > summary {
   color: var(--bad);
 }
 
-.video-model h3 {
-  font-size: 14px;
+.panel.provider {
+  gap: 16px;
+  padding: 18px 20px;
+  scroll-margin: 16px;
 }
 
-.panel.provider {
-  gap: 18px;
-  padding: 20px 22px;
+.panel.provider.open {
+  border-color: var(--accent-line);
+}
+
+.panel.provider.off .provider-mark {
+  opacity: 0.5;
+}
+
+.provider-title h3 {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  align-items: center;
+  font-size: 15px;
+}
+
+.connection {
+  display: grid;
+  gap: 16px;
+  padding: 16px 18px;
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+
+[data-theme="light"] .connection {
+  background: var(--bg-control);
 }
 
 .provider-header {
@@ -2082,18 +2059,36 @@ details.inspector-section[open] > summary {
   min-width: 0;
 }
 
-.provider-title h1 {
-  font-size: 16px;
-}
-
 .provider-title .muted {
   overflow-wrap: anywhere;
 }
 
 /* 说明紧跟着上面的“测试连接”按钮。 */
 .test-note {
-  margin-top: -12px;
+  margin-top: -8px;
   text-align: right;
+}
+
+/* 一家供应商里的一类模型，表格伸到边上。 */
+.models-part {
+  display: grid;
+  gap: 10px;
+}
+
+.models-part .panel-header h4 {
+  font-size: 13px;
+}
+
+.models-part .table {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+}
+
+.models-table .model-note td {
+  height: auto;
+  padding-block: 0 12px;
+  border: 0;
 }
 
 .provider-fields {
@@ -2299,18 +2294,6 @@ code {
   background: var(--accent);
 }
 
-/* 供应商的模型 */
-.models-panel {
-  gap: 0;
-  padding: 0;
-  overflow: hidden;
-}
-
-.models-panel > .panel-header {
-  min-height: 52px;
-  padding: 10px 18px;
-}
-
 .models-table th {
   background: var(--bg-card);
   border-top: 1px solid var(--line);
@@ -2338,10 +2321,6 @@ code {
   gap: 2px;
 }
 
-.models-panel .empty {
-  margin: 0 18px 18px;
-}
-
 .model-form {
   display: grid;
   gap: 14px;
@@ -2359,11 +2338,15 @@ code {
   border: 0;
 }
 
-.model-fields {
-  display: grid;
-  align-items: start;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
+.price-fields {
+  display: flex;
+  flex-wrap: wrap;
   gap: 14px;
+  align-items: start;
+}
+
+.price-fields > .field:not(fieldset) {
+  flex: 1 1 180px;
 }
 
 /* 每一步用哪个模型 */
@@ -2385,8 +2368,9 @@ code {
 
 .purpose-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(420px, 640px));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+  align-items: start;
 }
 
 .purpose {
@@ -2396,6 +2380,57 @@ code {
   background: var(--bg-panel);
   border: 1px solid var(--line-strong);
   border-radius: 13px;
+}
+
+.purpose > header {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.price-line {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.other-works {
+  display: grid;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.other-works ul {
+  display: grid;
+  gap: 4px;
+  padding: 0;
+  list-style: none;
+}
+
+.other-works li {
+  display: flex;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+
+.section-actions {
+  margin-left: auto;
+}
+
+.existing-providers {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.existing-providers li {
+  display: flex;
+  gap: 12px;
+  align-items: center;
 }
 
 .purpose h3 {
@@ -2443,36 +2478,6 @@ code {
 .lead {
   max-width: 640px;
   color: var(--text-2);
-}
-
-.start-steps {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 28px;
-  padding: 0;
-  color: var(--text);
-  font-weight: 500;
-  list-style: none;
-  counter-reset: step;
-}
-
-.start-steps li {
-  display: flex;
-  gap: 9px;
-  align-items: center;
-  counter-increment: step;
-}
-
-.start-steps li::before {
-  display: grid;
-  width: 22px;
-  height: 22px;
-  color: var(--accent-text);
-  font-size: var(--size-small);
-  background: var(--accent-soft);
-  border-radius: 50%;
-  content: counter(step);
-  place-items: center;
 }
 
 .protocols {
