@@ -97,6 +97,8 @@ export const AGENT_ROUTES: ReadonlyMap<string, Guard> = new Map([
   ['GET /api/approvals/:id', ANY],
   ['POST /api/approvals/:id/withdraw', ANY],
   ['GET /api/works/:id/held-jobs', ANY],
+  // 只看还剩多少。给、改和收回的接口只有网页有。
+  ['GET /api/works/:id/allowance', ANY],
 
   ['POST /api/segments/:id/selection', ANY],
   ['POST /api/lines/:id/selection', ANY],

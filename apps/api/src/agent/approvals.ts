@@ -6,6 +6,7 @@ import {
   type ApprovalList,
   type ApprovalSummary,
   agentName,
+  type approveSchema,
   type BatchQuote,
   batchQuoteSchema,
   CONFIRM_REASON_LABELS,
@@ -33,6 +34,13 @@ import { fingerprintOf } from '../freshness.ts';
 import { readHeldJobs } from '../held-jobs.ts';
 import { readImageGeneration } from '../image-generation.ts';
 import { findReference } from '../routes/settings.ts';
+import {
+  addAllowance,
+  lockWork,
+  readAllowance,
+  requireGrantPermission,
+  whyNotCovered,
+} from './allowances.ts';
 import {
   describeWhat,
   type Entry,
@@ -132,6 +140,8 @@ export function createApprovals({
   async function propose(proposer: Proposer, input: Proposal): Promise<Proposed> {
     const proposal = proposalSchema.parse(input);
     const { workId, requests, toEntries } = await prepare(proposal);
+    // 额度还剩多少，要在别人花不了的时候看。
+    await lockWork(db, workId);
     const id = crypto.randomUUID();
     const row = {
       ...{ id, work_id: workId, activity_id: proposer.activityId, kind: proposal.kind },
@@ -182,8 +192,27 @@ export function createApprovals({
         fingerprint: fingerprintOf([requests, items]),
       })
       .execute();
+    const allowance = proposal.kind === 'submit' ? await readAllowance(db, workId) : null;
+    const saved = await find(id);
+    const why = allowance && whyNotCovered(allowance, items, saved.cents);
+    if (allowance && !why) {
+      const { granted_by: decidedBy } = await db
+        .selectFrom('agent_allowances')
+        .select('granted_by')
+        .where('id', '=', allowance.id)
+        .executeTakeFirstOrThrow();
+      await execute(saved, proposer.user, { decidedBy, allowanceId: allowance.id }).catch(
+        (error) => {
+          if (!(error instanceof OutdatedError)) throw error;
+          // 刚报完价，主人正好改了内容。整一步都撤销，什么都没有花。
+          throw new ApiError(409, 'quote_changed', `${error.message}。内容刚刚变了，请重新报价`);
+        },
+      );
+    }
     return {
       approval: await read(id),
+      allowance: await readAllowance(db, workId),
+      why,
       url: `${appOrigin}/approvals/${id}`,
       replaced: replaced
         .filter(({ is_fresh }) => is_fresh)
@@ -441,19 +470,51 @@ export function createApprovals({
     return { skipped };
   }
 
+  /** 照着写定的请求提交，记下批准了。作品和这一份都已经锁住。 */
+  async function execute(
+    row: NamedRow,
+    /** 用谁的账号提交。 */
+    user: CurrentUser,
+    { decidedBy, allowanceId = null }: { decidedBy: string; allowanceId?: string | null },
+  ) {
+    const { id, activity_id: activityId, client } = row;
+    const requests = row.requests as ApprovedRequest[];
+    const caller = { kind: 'approval', approvalId: id, activityId, client, user } as const;
+    const { skipped } = await callAs(caller, () => send(requests)).catch((error) => {
+      throw isOutdated(error) ? new OutdatedError(error.message, { cause: error }) : error;
+    });
+    if (skipped.length === requests.length) throw new OutdatedError(skipped.join('；'));
+    const made = await readRehearsed(db, id);
+    const cents = made.reduce((sum, job) => sum + (job.simulated ? 0 : job.estimated_cents), 0);
+    if (row.kind === 'submit' && cents !== row.cents) {
+      throw new OutdatedError(`价格从 ${yuan(row.cents)}变成 ${yuan(cents)}`);
+    }
+    await recordApproval(row, decidedBy, allowanceId !== null);
+    await db
+      .updateTable('agent_approvals')
+      .set({
+        status: 'approved',
+        decided_by: decidedBy,
+        decided_at: sql<Date>`now()`,
+        allowance_id: allowanceId,
+        reason: skipped.length > 0 ? `有的已经交出去，没有取消到：${skipped.join('；')}` : '',
+      })
+      .where('id', '=', id)
+      .execute();
+  }
+
   /** 主人点了批准。提交好了，或者一样都没有提交。重复点返回第一次的结果。 */
-  async function approve(id: string, user: CurrentUser, fingerprint: string): Promise<Approval> {
+  async function approve(
+    id: string,
+    user: CurrentUser,
+    { fingerprint, grant }: z.output<typeof approveSchema>,
+  ): Promise<Approval> {
     const { work_id: workId } = await find(id);
     try {
       await transaction.run(async () => {
         await LOCK_TIMEOUT.execute(db);
         // 和提交任务一样先锁作品，所以同一部作品的批准、提交和改预算上限，一个一个来。
-        await db
-          .selectFrom('works')
-          .select('id')
-          .where('id', '=', workId)
-          .forNoKeyUpdate()
-          .execute();
+        await lockWork(db, workId);
         await db
           .selectFrom('agent_approvals')
           .select('id')
@@ -466,29 +527,9 @@ export function createApprovals({
         if (row.fingerprint !== fingerprint) {
           throw new ApiError(409, 'quote_changed', '这一页是旧的，没有批准。请刷新再看一遍');
         }
-        const requests = row.requests as ApprovedRequest[];
-        const { activity_id: activityId, client } = row;
-        const caller = { kind: 'approval', approvalId: id, activityId, client, user } as const;
-        const { skipped } = await callAs(caller, () => send(requests)).catch((error) => {
-          throw isOutdated(error) ? new OutdatedError(error.message, { cause: error }) : error;
-        });
-        if (skipped.length === requests.length) throw new OutdatedError(skipped.join('；'));
-        const made = await readRehearsed(db, id);
-        const cents = made.reduce((sum, job) => sum + (job.simulated ? 0 : job.estimated_cents), 0);
-        if (row.kind === 'submit' && cents !== row.cents) {
-          throw new OutdatedError(`价格从 ${yuan(row.cents)}变成 ${yuan(cents)}`);
-        }
-        await recordApproval(row, user);
-        await db
-          .updateTable('agent_approvals')
-          .set({
-            status: 'approved',
-            decided_by: user.id,
-            decided_at: sql<Date>`now()`,
-            reason: skipped.length > 0 ? `有的已经交出去，没有取消到：${skipped.join('；')}` : '',
-          })
-          .where('id', '=', id)
-          .execute();
+        if (grant) requireGrantPermission(user);
+        await execute(row, user, { decidedBy: user.id });
+        if (grant) await addAllowance(db, workId, user, grant);
       });
     } catch (error) {
       if (!(error instanceof OutdatedError)) throw error;
@@ -501,7 +542,7 @@ export function createApprovals({
   }
 
   /** 每个任务的记录里都写明是主人批准的、谁提的、因为哪句话。 */
-  async function recordApproval(row: NamedRow, user: CurrentUser) {
+  async function recordApproval(row: NamedRow, userId: string, isFromAllowance: boolean) {
     const { id, work_id: workId, client, quote } = row;
     const jobs = await db
       .selectFrom('jobs')
@@ -510,11 +551,12 @@ export function createApprovals({
       .orderBy('id')
       .execute();
     const because = quote ? `，因为你说：“${quote}”` : '';
-    const message = `在网页上批准的，是 ${agentName(client)} 提的${because}`;
+    const how = isFromAllowance ? '从给的额度里花的' : '在网页上批准的';
+    const message = `${how}，是 ${agentName(client)} 提的${because}`;
     await db.transaction().execute((trx) =>
       recordEvents(
         trx,
-        jobs.map((job) => ({ id: job.id, workId, status: job.status, message, userId: user.id })),
+        jobs.map((job) => ({ id: job.id, workId, status: job.status, message, userId })),
       ),
     );
   }
@@ -571,6 +613,7 @@ export function createApprovals({
       .select(['approval.id', 'approval.work_id', 'approval.activity_id', 'approval.kind'])
       .select(['approval.requests', 'approval.targets', 'approval.items', 'approval.cents'])
       .select(['approval.fingerprint', 'approval.status', 'approval.reason'])
+      .select('approval.allowance_id')
       .select(['approval.decided_at', 'approval.created_at', 'approval.expires_at'])
       .select(['works.name as work_name', 'session.client', 'activity.quote'])
       .select('users.username as decided_name');
@@ -707,7 +750,17 @@ export function createApprovals({
     }
   }
 
-  return { propose, approve, decline, withdraw, read, readDetails, readPending, list };
+  return {
+    readAllowance: (workId: string) => readAllowance(db, workId),
+    propose,
+    approve,
+    decline,
+    withdraw,
+    read,
+    readDetails,
+    readPending,
+    list,
+  };
 }
 
 /** 内容、价格或者状态和提出来时不一样，再点也没有用。预算不够的，主人改了上限就能再点；服务出错的，可以再试。 */
@@ -747,6 +800,7 @@ function toSummary(row: NamedRow): ApprovalSummary {
     status: row.status,
     isExpired: row.status === 'pending' && row.expires_at <= new Date(),
     reason: row.reason,
+    fromAllowance: row.allowance_id !== null,
     decidedBy: row.decided_name,
     decidedAt: row.decided_at?.toISOString() ?? null,
     createdAt: row.created_at.toISOString(),

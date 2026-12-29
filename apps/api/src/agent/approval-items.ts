@@ -78,6 +78,7 @@ function speechEntry(base: Base, item: BatchItem, jobs: readonly RehearsedJob[])
       how: `${lines} 句配音`,
       makes: { kind: 'speech', count: lines },
       cents,
+      isPriceUnknown: false,
     },
     {
       references: [],
@@ -114,6 +115,7 @@ function videoEntry(
         .join(' · '),
       makes: { kind: 'video', count: candidates },
       cents: video.cents * candidates,
+      isPriceUnknown: false,
     },
     job ? videoDetails(job.input as VideoInput) : null,
   ];
@@ -186,6 +188,7 @@ export function imageEntry(
         .join(' · '),
       makes: { kind: 'image', count: images.length },
       cents: jobs.reduce((sum, job) => sum + job.estimated_cents, 0),
+      isPriceUnknown: writing !== undefined && priceUnknown,
       warnings:
         writing && priceUnknown
           ? ['整理提示词的语言模型没有填单价，这一份的钱没有算进去，一般是几分钱']
@@ -240,6 +243,7 @@ export function jobEntry(
       how: [job.mode && VIDEO_MODE_LABELS[job.mode], how].filter(Boolean).join(' · '),
       makes: { kind: 'job', count: 1 },
       cents,
+      isPriceUnknown: false,
       warnings,
       target: { page: 'jobs', workId: job.workId },
       hasDetails: false,

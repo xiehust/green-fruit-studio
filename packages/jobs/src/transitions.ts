@@ -552,7 +552,7 @@ export const failCharged = (db: Db, sent: Sent, reason: string, cents: number) =
  *
  * - 供应商太忙停下、等人决定的图，状态和占用都不变，只写明备份之后可能又试过。
  *
- * agent 提的、等主人批准的也全部作废：备份之后可能已经批准过、花过钱了。
+ * agent 提的、等主人批准的也全部作废，给它的额度也收回：备份之后可能已经批准过、花过钱了。
  *
  * 已经有编号的照常接着取，不动。模拟的不花钱，也不动。正在提交的拆剧本和整理提示词，本来就由
  * recoverInterrupted 结束，不会再交。
@@ -618,6 +618,7 @@ export async function settleRestored(
     else count.unknown += 1;
   }
   await voidApprovals(db, takenAt);
+  await endAllowances(db);
   const busy = await db
     .selectFrom('jobs')
     .select(['id', 'work_id', 'problem'])
@@ -640,11 +641,8 @@ export async function settleRestored(
   return count;
 }
 
-/** 更新没有成功、换回旧版时，恢复的是旧的结构，那时可能还没有这张表。 */
 async function voidApprovals(db: Db, takenAt: string): Promise<void> {
-  const { rows } = await sql<{ exists: boolean }>`
-    select to_regclass('agent_approvals') is not null as exists`.execute(db);
-  if (!rows[0]?.exists) return;
+  if (!(await hasTable(db, 'agent_approvals'))) return;
   await db
     .updateTable('agent_approvals')
     .set({
@@ -654,6 +652,23 @@ async function voidApprovals(db: Db, takenAt: string): Promise<void> {
     })
     .where('status', '=', 'pending')
     .execute();
+}
+
+/** 额度也全部收回：备份之后花掉的，这里不知道，接着用就会超过。 */
+async function endAllowances(db: Db): Promise<void> {
+  if (!(await hasTable(db, 'agent_allowances'))) return;
+  await db
+    .updateTable('agent_allowances')
+    .set({ ended_at: sql<Date>`now()` })
+    .where('ended_at', 'is', null)
+    .execute();
+}
+
+/** 更新没有成功、换回旧版时，恢复的是旧的结构，那时可能还没有这张表。 */
+async function hasTable(db: Db, name: string): Promise<boolean> {
+  const { rows } = await sql<{ exists: boolean }>`
+    select to_regclass(${name}) is not null as exists`.execute(db);
+  return rows[0]?.exists === true;
 }
 
 export interface Settled {

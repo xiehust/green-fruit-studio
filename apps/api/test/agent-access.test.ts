@@ -95,6 +95,7 @@ test('名单就是这些，多一条都要在这里写明', () => {
       'GET /api/approvals/:id',
       'POST /api/approvals/:id/withdraw',
       'GET /api/works/:id/held-jobs',
+      'GET /api/works/:id/allowance',
       'POST /api/segments/:id/selection',
       'POST /api/lines/:id/selection',
       'POST /api/jobs/:id/accept-changes',
@@ -141,6 +142,10 @@ test('密钥、供应商、预算、成员、花钱和状态不明的处理都�
     // 批准只能由主人在网页上点。
     ['POST', '/api/approvals/:id/approve'],
     ['POST', '/api/approvals/:id/decline'],
+    // 额度也是：它不能给自己加。
+    ['POST', '/api/works/:id/allowance'],
+    ['DELETE', '/api/works/:id/allowance'],
+    ['GET', '/api/allowances'],
     // 主人在网页上用的，也不能自己放开自己、自己改回去。
     ['GET', '/api/agent'],
     ['POST', '/api/agent/stop'],

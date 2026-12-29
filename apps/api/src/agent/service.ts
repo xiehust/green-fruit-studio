@@ -12,6 +12,7 @@ import {
 import type { FastifyInstance } from 'fastify';
 import { type Kysely, type Selectable, sql } from 'kysely';
 import { ApiError } from '../errors.ts';
+import { readAllowance } from './allowances.ts';
 import { callerOf } from './call.ts';
 import { callAs } from './gate.ts';
 import type { OneTransaction } from './one-transaction.ts';
@@ -267,6 +268,7 @@ export function createAgentService({
         total: waiting.length,
         here: waiting.filter(({ work }) => workId === undefined || work.id === workId),
       },
+      allowance: workId === undefined ? null : await readAllowance(db, workId),
       activities: rows.map(toActivity),
     };
   }

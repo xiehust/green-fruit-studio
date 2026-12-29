@@ -1,7 +1,10 @@
+import type { Database } from '@green-fruit/db';
 import {
+  type Allowance,
   type Approval,
   type ApprovalDetails,
   type ApprovalList,
+  allowanceInputSchema,
   approvalsQuerySchema,
   approveSchema,
   declineSchema,
@@ -9,7 +12,9 @@ import {
   type Proposed,
 } from '@green-fruit/shared';
 import type { FastifyInstance } from 'fastify';
+import type { Kysely } from 'kysely';
 import { currentUser } from '../access.ts';
+import { endAllowance, readAllowances, setAllowance } from '../agent/allowances.ts';
 import type { ApprovalService } from '../agent/approvals.ts';
 import { ApiError } from '../errors.ts';
 import { idParamsSchema } from './settings.ts';
@@ -40,8 +45,7 @@ export function approvalRoutes(app: FastifyInstance, { approvals }: Options) {
   // 重复点、没收到回答再点，都返回第一次的结果。
   app.post('/api/approvals/:id/approve', async (request): Promise<Approval> => {
     const { id } = idParamsSchema.parse(request.params);
-    const { fingerprint } = approveSchema.parse(request.body);
-    return approvals.approve(id, currentUser(request), fingerprint);
+    return approvals.approve(id, currentUser(request), approveSchema.parse(request.body));
   });
 
   app.post('/api/approvals/:id/decline', async (request): Promise<Approval> => {
@@ -51,9 +55,30 @@ export function approvalRoutes(app: FastifyInstance, { approvals }: Options) {
   });
 }
 
+/** 主人给一部作品的额度。agent 只能看还剩多少，给、改和收回的接口它的那一份里没有。 */
+export function allowanceRoutes(app: FastifyInstance, { db }: { db: Kysely<Database> }) {
+  app.get('/api/allowances', async (): Promise<Allowance[]> => readAllowances(db));
+
+  app.post('/api/works/:id/allowance', async (request): Promise<Allowance | null> => {
+    const { id } = idParamsSchema.parse(request.params);
+    return setAllowance(db, id, currentUser(request), allowanceInputSchema.parse(request.body));
+  });
+
+  app.delete('/api/works/:id/allowance', async (request, reply) => {
+    await endAllowance(db, idParamsSchema.parse(request.params).id, currentUser(request));
+    return reply.code(204).send();
+  });
+}
+
 /** agent 用的：提一份，撤回自己提的。 */
 export function proposalRoutes(app: FastifyInstance, { approvals }: Options) {
   readRoutes(app, { approvals });
+  app.get(
+    '/api/works/:id/allowance',
+    async (request): Promise<{ allowance: Allowance | null }> => ({
+      allowance: await approvals.readAllowance(idParamsSchema.parse(request.params).id),
+    }),
+  );
 
   app.post('/api/approvals', async (request): Promise<Proposed> => {
     const { agent } = request;

@@ -418,6 +418,20 @@ export interface AgentApprovalsTable {
   decided_at: Date | null;
   created_at: CreatedAt;
   expires_at: ColumnType<Date, never, never>;
+  /** 从哪一笔额度里花的。主人自己点的批准为 null。 */
+  allowance_id: string | null;
+}
+
+/** 主人给一部作品的额度。同时只有一笔能用。 */
+export interface AgentAllowancesTable {
+  id: Generated<string>;
+  work_id: Fixed<string>;
+  limit_cents: number;
+  includes_free: boolean;
+  expires_at: Date | null;
+  granted_by: string;
+  granted_at: CreatedAt;
+  ended_at: Date | null;
 }
 
 /** 只有一行：主人有没有让 agent 停下。 */
@@ -716,6 +730,7 @@ export interface Database {
   vendor_assets: VendorAssetsTable;
   agent_sessions: AgentSessionsTable;
   agent_activities: AgentActivitiesTable;
+  agent_allowances: AgentAllowancesTable;
   agent_approvals: AgentApprovalsTable;
   agent_control: AgentControlTable;
 }

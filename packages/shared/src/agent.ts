@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { Allowance } from './allowances.ts';
 import type { ApprovalSummary } from './approvals.ts';
 
 /** 主人的原话最多多少字。一两句就够。 */
@@ -66,6 +67,8 @@ export interface AgentOverview {
   stopped: { at: string; by: string } | null;
   /** 等主人批准的。total 是全部作品的份数，here 是在看的这部作品的，没有在作品里时是全部。 */
   approvals: { total: number; here: ApprovalSummary[] };
+  /** 在看的这部作品现在的额度。没有给过，或者没有在作品里为 null。 */
+  allowance: Allowance | null;
   /** 新的在前。 */
   activities: AgentActivity[];
 }

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { AgentTarget } from './agent.ts';
+import { type Allowance, allowanceTermsSchema } from './allowances.ts';
 import { batchQuoteSchema } from './batch.ts';
 import { fingerprintSchema, type JobStatus } from './jobs.ts';
 import { textSchema } from './text.ts';
@@ -41,8 +42,11 @@ export const proposalSchema = z.discriminatedUnion('kind', [
 ]);
 export type Proposal = z.input<typeof proposalSchema>;
 
-/** fingerprint 是页面上看到的那一份。 */
-export const approveSchema = z.strictObject({ fingerprint: fingerprintSchema });
+/** fingerprint 是页面上看到的那一份。grant 是顺手给的额度，已经有一笔时加上去。 */
+export const approveSchema = z.strictObject({
+  fingerprint: fingerprintSchema,
+  grant: allowanceTermsSchema.nullable().default(null),
+});
 export const declineSchema = z.strictObject({
   reason: textSchema().max(APPROVAL_REASON_MAX_LENGTH, '最多写 300 个字').default(''),
 });
@@ -64,6 +68,8 @@ export interface ApprovalItem {
   makes: { kind: 'video' | 'speech' | 'image' | 'job'; count: number };
   /** 这一项一共多少分。 */
   cents: number;
+  /** 有一部分的单价没有填，cents 里没有算上。 */
+  isPriceUnknown: boolean;
   /** 提交之前要知道的事。 */
   warnings: string[];
   /** 去那里看。 */
@@ -103,6 +109,8 @@ export interface ApprovalSummary {
   isExpired: boolean;
   /** 主人为什么不批准，或者为什么作废。 */
   reason: string;
+  /** 从额度里花的，不是主人一份一份点的。decidedBy 是给额度的人。 */
+  fromAllowance: boolean;
   decidedBy: string | null;
   decidedAt: string | null;
   createdAt: string;
@@ -129,6 +137,10 @@ export interface Proposed {
   url: string;
   /** 和这一份有重复，所以作废了的，例如“做 2 个视频”。 */
   replaced: string[];
+  /** 这部作品现在的额度，从里面花了的已经算上。没有给过，或者收回了、过期了为 null。 */
+  allowance: Allowance | null;
+  /** 有额度、却还要批准的原因。不用说明时为 null。 */
+  why: string | null;
 }
 
 export interface ApprovalList {
