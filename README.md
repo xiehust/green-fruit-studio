@@ -67,7 +67,19 @@ rm -rf media
 
 用 Docker Compose 启动的，改用 `docker compose down --volumes`。
 
-更新代码后，再执行一次 `npm ci` 和 `npm run db:migrate`。
+### 更新代码之后
+
+先停止服务，数据库要开着，再执行下面的命令，然后照第 4 步启动。数据都会留着；想保险一些，先备份数据库、`media/` 和 `.env`：
+
+```sh
+npm ci
+grep -q '^SECRETS_KEY=' .env || printf '\nSECRETS_KEY=\n' >> .env
+sed -i "s/^SECRETS_KEY=$/SECRETS_KEY=$(openssl rand -hex 32)/" .env
+npm run db:migrate
+npm run build
+```
+
+中间两行给以前建好的 `.env` 补上 `SECRETS_KEY`，用来加密在网页里填的密钥；已经有了的不会动。用 `npm run dev` 时不用执行最后一行。
 
 ## 用模拟模型试用
 
@@ -130,7 +142,7 @@ npm run demo:create -- --username 用户名
 | 本机的 Ollama       | OpenAI 兼容        | `http://127.0.0.1:11434/v1`，要先放行 | 不需要密钥              | 执行 `ollama ls` 看到的名字        |
 | Bedrock 上的 Claude | Amazon Bedrock     | `us-east-1`                           | 服务器的 AWS 身份       | `global.anthropic.claude-opus-5-6` |
 
-- **密钥加密保存**，需要在 `.env` 里填 `SECRETS_KEY`。以前建好的 `.env` 没有这一项，加上 `SECRETS_KEY=` 再执行一次上面第 1 步的命令，然后重新启动。
+- **密钥加密保存**，需要在 `.env` 里填 `SECRETS_KEY`。以前建好的 `.env` 没有这一项，照“更新代码之后”补上，再重新启动。
 - **`SECRETS_KEY` 要单独保管，不要和数据库备份放在一起。** 丢了或换掉它，已经保存的密钥就解不开，要重新填写；作品和花费记录不受影响。
 - **用本机或内网的模型**（例如 Ollama）时，在 `.env` 里用 `MODEL_ALLOWED_HOSTS` 放行，例如 `127.0.0.1:11434`。写法要和填写的接口地址一致。在 Compose 里，`127.0.0.1` 指的是容器自己，不是宿主机。
 - **用服务器的 AWS 身份**时，在运行接口服务的机器上执行 `aws sts get-caller-identity`，能看到现在用的是哪个身份。它需要 `bedrock:InvokeModelWithResponseStream` 权限，范围要同时包括模型和推理配置。用 Compose 运行时，容器看不到宿主机上的 `~/.aws` 和环境变量；宿主机是 EC2、已经绑定 IAM 角色，而且元数据服务的跳数上限至少是 2 时才能用，否则请改用 Bedrock API 密钥。
