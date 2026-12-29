@@ -1,10 +1,16 @@
-import type { Job, TextModelQuote } from '@green-fruit/shared';
+import type { Job, ScriptEpisodeSummary, TextModelQuote } from '@green-fruit/shared';
 import { formatYuan, SIMULATED_NOTE } from '../money.ts';
 
-/** 开始拆之前写明要花多少。cents 为 null 表示没有填单价。 */
-export function describeEstimate(model: TextModelQuote, cents: number | null): string {
+/** 开始拆之前写明要花多少，以及最多可能要多少。没有填单价时金额是 null。 */
+export function describeEstimate(
+  model: TextModelQuote,
+  episodes: readonly Pick<ScriptEpisodeSummary, 'estimatedCents' | 'maxCents'>[],
+): string {
   if (model.simulated) return SIMULATED_NOTE;
-  return model.priced && cents !== null ? `大约 ${formatYuan(cents)}` : '还没有填单价，只记用量';
+  if (!model.priced) return '还没有填单价，只记用量';
+  const total = (key: 'estimatedCents' | 'maxCents') =>
+    formatYuan(episodes.reduce((sum, episode) => sum + (episode[key] ?? 0), 0));
+  return `大约 ${total('estimatedCents')}，最多 ${total('maxCents')}`;
 }
 
 /** 这一次拆分花了多少。没有拆成时也要说清楚有没有花钱。 */

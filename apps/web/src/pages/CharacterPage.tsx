@@ -8,7 +8,6 @@ import { ItemActions } from '../ItemActions.tsx';
 import { LoadedView } from '../LoadedView.tsx';
 import { SaveSection } from '../SaveSection.tsx';
 import { SettingFields, type SettingForm, ShortNameHint } from '../SettingFields.tsx';
-import { SettingsSide } from '../SettingsSide.tsx';
 import { Workspace } from '../shell/Page.tsx';
 import { useEnterWork } from '../shell/place.tsx';
 import { ButtonLink } from '../ui/Button.tsx';
@@ -108,7 +107,6 @@ function CharacterEditor({ loaded, voices }: { loaded: Character; voices: Voice[
   return (
     <Workspace
       title={saved.name}
-      side={<SettingsSide workId={loaded.work.id} />}
       inspectorLabel="角色资料"
       inspector={
         <>

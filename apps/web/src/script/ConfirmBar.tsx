@@ -61,7 +61,7 @@ export function ConfirmBar({
 }) {
   const navigate = useNavigate();
   const ask = useConfirm();
-  const [requestId] = useState(() => crypto.randomUUID());
+  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   const { saved } = editor;
@@ -88,6 +88,7 @@ export function ConfirmBar({
         return;
       }
       setProblem(error.message);
+      setRequestId(crypto.randomUUID());
       if (error.latest) onChanged();
     }
   }

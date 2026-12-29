@@ -401,11 +401,6 @@ function Imported({
       setBusy(false);
     }
   }
-  const total = episodes.reduce<number | null>(
-    (sum, { estimatedCents }) =>
-      sum === null || estimatedCents === null ? null : sum + estimatedCents,
-    0,
-  );
   const model = scripts?.model;
 
   return (
@@ -432,7 +427,7 @@ function Imported({
       <div className="dialog-actions">
         {model && !model.problem && (
           <span className="muted import-cost">
-            用 {model.modelLabel}，{describeEstimate(model, total)}
+            用 {model.modelLabel}，{describeEstimate(model, episodes)}
           </span>
         )}
         <Button onClick={() => void open()}>先看原文</Button>

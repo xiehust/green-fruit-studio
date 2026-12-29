@@ -5,10 +5,13 @@ export function MediaPlayer({
   result,
   label,
   src = mediaUrl(result.mediaId),
+  showDuration = true,
 }: {
   result: JobResult;
   label: string;
   src?: string;
+  /** 时长已经写在别处时不用再写。 */
+  showDuration?: boolean;
 }) {
   const source = { src, controls: true, preload: 'metadata' as const };
   return (
@@ -18,7 +21,7 @@ export function MediaPlayer({
       ) : (
         <audio {...source} aria-label={label} />
       )}
-      <span className="muted">{seconds(result.durationMs)} 秒</span>
+      {showDuration && <span className="muted">{seconds(result.durationMs)} 秒</span>}
     </div>
   );
 }

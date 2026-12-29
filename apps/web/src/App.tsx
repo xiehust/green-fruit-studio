@@ -16,12 +16,15 @@ import { ShotPage } from './pages/ShotPage.tsx';
 import { SignInPage } from './pages/SignInPage.tsx';
 import { WorkJobsPage } from './pages/WorkJobsPage.tsx';
 import { WorksPage } from './pages/WorksPage.tsx';
+import { SettingsSide } from './SettingsSide.tsx';
+import { ShotsSide } from './ShotsSide.tsx';
 import { ScriptPage } from './script/ScriptPage.tsx';
 import { SessionContext } from './session.tsx';
-import { Page } from './shell/Page.tsx';
+import { Page, WorkspaceLayout } from './shell/Page.tsx';
 import { PlaceProvider, usePlace } from './shell/place.tsx';
 import { Rail } from './shell/Rail.tsx';
 import { TopBar } from './shell/TopBar.tsx';
+import { useScrollKeys } from './shell/useScrollKeys.ts';
 import { notify } from './ui/Toast.tsx';
 import { UiProvider } from './ui/UiProvider.tsx';
 import { LeaveGuard, useConfirmLeave } from './unsaved.tsx';
@@ -80,8 +83,9 @@ function Studio({ user, onSignedOut }: { user: CurrentUser; onSignedOut: () => v
 
 /** 外壳：左边窄栏，作品里面还有顶栏，其余是页面自己的内容。 */
 function Frame({ user, onSignOut }: { user: CurrentUser; onSignOut: () => void }) {
-  const inWork = usePlace().workId !== null;
+  const { isInWork } = usePlace();
   const main = useRef<HTMLElement>(null);
+  useScrollKeys(main);
   return (
     <div className="shell">
       <button type="button" className="skip button" onClick={() => main.current?.focus()}>
@@ -89,7 +93,7 @@ function Frame({ user, onSignOut }: { user: CurrentUser; onSignOut: () => void }
       </button>
       <Rail user={user} onSignOut={onSignOut} />
       <div className="shell-main">
-        {inWork && <TopBar />}
+        {isInWork && <TopBar />}
         <main ref={main} tabIndex={-1} className="content">
           <Routes>
             <Route path="/" element={<Navigate to="/works" replace />} />
@@ -101,16 +105,20 @@ function Frame({ user, onSignOut }: { user: CurrentUser; onSignOut: () => void }
             <Route path="/works/:id/episodes" element={<EpisodesPage />} />
             <Route path="/works/:id/jobs" element={<WorkJobsPage />} />
             <Route path="/episodes/:id" element={<EpisodePage />} />
-            <Route path="/shots/:id" element={<ShotPage />} />
+            <Route element={<WorkspaceLayout side={<ShotsSide />} />}>
+              <Route path="/shots/:id" element={<ShotPage />} />
+            </Route>
             <Route path="/works/:id/characters/new" element={<NewSettingPage kind="character" />} />
             <Route path="/works/:id/locations/new" element={<NewSettingPage kind="location" />} />
-            <Route path="/characters/:id" element={<CharacterPage />} />
             <Route path="/characters/:id/looks/new" element={<NewSettingPage kind="look" />} />
-            <Route path="/looks/:id" element={<ReferencePage kind="look" key="look" />} />
-            <Route
-              path="/locations/:id"
-              element={<ReferencePage kind="location" key="location" />}
-            />
+            <Route element={<WorkspaceLayout side={<SettingsSide />} />}>
+              <Route path="/characters/:id" element={<CharacterPage />} />
+              <Route path="/looks/:id" element={<ReferencePage kind="look" key="look" />} />
+              <Route
+                path="/locations/:id"
+                element={<ReferencePage kind="location" key="location" />}
+              />
+            </Route>
             {user.role === 'admin' && <Route path="/members" element={<MembersPage />} />}
             <Route
               path="*"

@@ -11,7 +11,7 @@ import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router';
 import { LoadedView } from '../LoadedView.tsx';
 import { RefreshProblem } from '../RefreshProblem.tsx';
-import { Page, Workspace } from '../shell/Page.tsx';
+import { Page } from '../shell/Page.tsx';
 import { useEnterScript } from '../shell/place.tsx';
 import { Button } from '../ui/Button.tsx';
 import { EmptyState } from '../ui/EmptyState.tsx';
@@ -23,6 +23,7 @@ import { usePolling } from '../usePolling.ts';
 import { BreakdownView } from './BreakdownView.tsx';
 import { ImportDialog } from './ImportDialog.tsx';
 import { scriptPath } from './links.ts';
+import { ScriptWorkspace } from './ScriptWorkspace.tsx';
 import { SourcePane } from './SourcePane.tsx';
 import { isSplitting, SplitState } from './SplitState.tsx';
 import { NO_SELECTION } from './selection.ts';
@@ -179,9 +180,8 @@ function SourceOnly({
 }) {
   const source = useMemo(() => readSource(episode.paragraphs), [episode.paragraphs]);
   return (
-    <Workspace
+    <ScriptWorkspace
       title={`剧本 · 第 ${episode.order} 集`}
-      className="script-workspace without-inspector"
       side={
         <section className="side script-side" aria-label="原文">
           {header}
@@ -199,11 +199,9 @@ function SourceOnly({
           </div>
         </section>
       }
-      inspector={null}
-      inspectorLabel="要你看一眼"
     >
       <div className="script-scroll">{children}</div>
-    </Workspace>
+    </ScriptWorkspace>
   );
 }
 

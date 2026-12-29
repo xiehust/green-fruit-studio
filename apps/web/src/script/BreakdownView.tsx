@@ -13,7 +13,6 @@ import { History, Info, Pencil, Redo2, RefreshCw, Undo2 } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LoadedView } from '../LoadedView.tsx';
 import { Problem } from '../Problems.tsx';
-import { Workspace } from '../shell/Page.tsx';
 import { Button, IconButton } from '../ui/Button.tsx';
 import { useConfirm } from '../ui/Dialog.tsx';
 import { Menu, MenuHeading, MenuItem } from '../ui/Menu.tsx';
@@ -25,6 +24,7 @@ import { type OpenDialog, ScriptDialog } from './dialogs.tsx';
 import { FoundPane } from './FoundPane.tsx';
 import { type IssueHandlers, IssuesPane } from './IssuesPane.tsx';
 import { ModelNotice } from './ModelNotice.tsx';
+import { ScriptWorkspace } from './ScriptWorkspace.tsx';
 import { DurationBar, ShotsPane } from './ShotsPane.tsx';
 import { SourceLegend, SourcePane } from './SourcePane.tsx';
 import { isSplitting, ResplitNotice, useSplit } from './SplitState.tsx';
@@ -137,9 +137,8 @@ function Editor({
   const title = episodeLabel(episode.order, content.title);
   return (
     <>
-      <Workspace
+      <ScriptWorkspace
         title={`剧本 · ${title}`}
-        className="script-workspace"
         inert={editor.reverting}
         side={
           <section className="side script-side" aria-label="原文">
@@ -221,7 +220,7 @@ function Editor({
             onEditScene={(sceneId) => setDialog({ kind: 'scene', sceneId })}
           />
         </div>
-      </Workspace>
+      </ScriptWorkspace>
       <ScriptDialog
         dialog={dialog}
         content={content}
@@ -293,7 +292,7 @@ function EditorHeader({
   async function resplit() {
     const confirmed = await ask({
       title: '重新拆这一集？',
-      body: `会得到新的一份拆分稿，现在这份和改过的内容都还在，随时能换回来。用 ${model.modelLabel}，${describeEstimate(model, episode.estimatedCents)}。`,
+      body: `会得到新的一份拆分稿，现在这份和改过的内容都还在，随时能换回来。用 ${model.modelLabel}，${describeEstimate(model, [episode])}。`,
       confirm: '重新拆',
     });
     if (confirmed) await split();

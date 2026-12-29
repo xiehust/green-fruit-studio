@@ -72,7 +72,10 @@ export function MenuLink({
   );
 }
 
-export const MenuSeparator = () => <Base.Separator className="menu-separator" />;
+/** 放在最后的几项，前面再多也一直看得到。 */
+export const MenuFooter = ({ children }: { children: ReactNode }) => (
+  <div className="menu-footer">{children}</div>
+);
 
 /** 菜单里不能点的一段说明。 */
 export const MenuHeading = ({ children }: { children: ReactNode }) => (

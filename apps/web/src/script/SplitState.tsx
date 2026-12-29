@@ -74,7 +74,7 @@ export function SplitState({
           {failed ? '再试一次' : '开始拆'}
         </Button>
         <span className="muted">
-          用 {model.modelLabel}，{describeEstimate(model, episode.estimatedCents)}
+          用 {model.modelLabel}，{describeEstimate(model, [episode])}
         </span>
       </div>
     </div>

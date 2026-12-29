@@ -6,11 +6,7 @@
 }
 
 .workspace.without-inspector {
-  grid-template-columns: minmax(340px, 29%) minmax(0, 1fr) 0;
-}
-
-.without-inspector .inspector {
-  display: none;
+  grid-template-columns: minmax(340px, 29%) minmax(0, 1fr);
 }
 
 .script-workspace .script-side {
@@ -32,7 +28,7 @@
   overflow: hidden;
 }
 
-.script-workspace .script-confirm {
+.script-workspace .workspace-footer {
   grid-column: 2 / -1;
 }
 

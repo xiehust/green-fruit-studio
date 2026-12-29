@@ -1,8 +1,9 @@
-import type {
-  BreakdownIssue,
-  BreakdownOperation,
-  IssueCode,
-  IssueOption,
+import {
+  type BreakdownIssue,
+  type BreakdownOperation,
+  type IssueCode,
+  type IssueOption,
+  OPERATIONS_MAX,
 } from '@green-fruit/shared';
 import {
   CircleAlert,
@@ -185,7 +186,7 @@ function FoldedGroup({
           {isOpen ? '收起' : '逐个看'}
         </Button>
         {all && (
-          <Button size="small" variant="quiet" onClick={() => handlers.onRun(all.operations)}>
+          <Button size="small" variant="quiet" onClick={() => all.batches.every(handlers.onRun)}>
             全部：{all.label}
           </Button>
         )}
@@ -219,8 +220,11 @@ function dismissAll(issues: readonly BreakdownIssue[]) {
   const operations = options.flatMap((option) =>
     option && 'operations' in option ? option.operations : [],
   );
-  // 一次保存的操作有上限，太多时先标前面的。
-  return { label: first.label, operations: operations.slice(0, 200) };
+  // 一次保存的操作有上限，太多时分几次。
+  const batches = Array.from({ length: Math.ceil(operations.length / OPERATIONS_MAX) }, (_, at) =>
+    operations.slice(at * OPERATIONS_MAX, (at + 1) * OPERATIONS_MAX),
+  );
+  return { label: first.label, batches };
 }
 
 function Issue({
