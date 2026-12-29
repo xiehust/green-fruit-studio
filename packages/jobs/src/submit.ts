@@ -24,7 +24,7 @@ import {
   readPendingVideosOf,
   readSeenImages,
 } from './pending.ts';
-import { attachResult, type ResultFile } from './transitions.ts';
+import { attachResult, type ResultFile, retryBusy } from './transitions.ts';
 
 interface JobBase {
   /** 同一次提交里的哪一项。 */
@@ -335,6 +335,35 @@ export async function confirmHeldJobs(
     );
   });
 }
+
+/**
+ * 供应商太忙停下的图，由人决定再试一次。先前的几次不知道有没有扣费，还占着，这次再占用一份，超过预算就不试。
+ * 任务已经不是停下的样子时返回 false。
+ */
+export const retryBusyJob = (
+  db: Kysely<Database>,
+  job: { id: string; workId: string; estimatedCents: number },
+  userId: string,
+): Promise<boolean> =>
+  retryBusy(db, job, userId, async (trx) => {
+    const { budget_limit_cents: limit } = await trx
+      .selectFrom('works')
+      .select('budget_limit_cents')
+      .where('id', '=', job.workId)
+      .forNoKeyUpdate()
+      .executeTakeFirstOrThrow();
+    if (limit === null) {
+      throw new SubmissionError('no_budget', '这部作品没有设置预算上限，没有再试');
+    }
+    const used = spentCents((await readSpending(trx, job.workId)).real);
+    const missing = used + job.estimatedCents - limit;
+    if (missing > 0) {
+      throw new SubmissionError(
+        'over_budget',
+        `超过预算，没有再试：预算上限 ${yuan(limit)}，已用和占用 ${yuan(used)}，再试一次要 ${yuan(job.estimatedCents)}，还差 ${yuan(missing)}`,
+      );
+    }
+  });
 
 /** 报价之后刚合成一段或拆开的，不能再为原来的段花钱：做好了也不能选用。 */
 async function requireSegmentsInUse(trx: Kysely<Database>, jobs: readonly NewJob[]) {

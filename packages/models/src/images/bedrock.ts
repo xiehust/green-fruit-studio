@@ -4,7 +4,7 @@ import { type BedrockOptions, withBedrock } from '../text/bedrock-client.ts';
 import { NotConnectedError } from '../text/connection.ts';
 import { explainReported, explainUnreachable, ReportedError } from '../text/failures.ts';
 import type { TextErrorCode } from '../text.ts';
-import { RejectedError, RetryLaterError } from '../video.ts';
+import { BusyError, RateLimitedError, RejectedError, RetryLaterError } from '../video.ts';
 
 /** 最多等这么久。要比 compose.yaml 里停止时等的 3 分钟短，停止时才等得到结果。 */
 const TIMEOUT_MS = 170_000;
@@ -88,11 +88,12 @@ function explain(error: unknown, awsIdentity: boolean, isTimeout: boolean): Erro
     if (LEGACY.test(error.text)) return new RejectedError(LEGACY_HINT);
     const context = { started: false, awsIdentity, isBedrock: true, wording: WORDING };
     const { code, hint } = explainReported(error, context);
-    // 429 是账号的额度用完了，503 是供应商自己忙。官方写明两种都没有处理，写出来才知道要不要去提额度。
     if (code === 'rate_limited') {
-      return new RetryLaterError(
-        `供应商现在太忙，或者用得太快了，这次没有执行${error.status ? `（错误码 ${error.status}）` : ''}`,
-      );
+      // 429 是账号的额度，请求被拒绝，没有执行。503 是供应商自己忙，官方只写“暂时处理不了”，没有写收不收费。
+      const isLimited = error.status === 429 || error.codes.includes('ThrottlingException');
+      return isLimited
+        ? new RateLimitedError('供应商限流：这个账号用得太快，或者额度不够（错误码 429）')
+        : new BusyError('供应商太忙，没有收这次请求（错误码 503）');
     }
     return NOT_RUN.has(code) ? new RejectedError(hint) : new Error(hint);
   }

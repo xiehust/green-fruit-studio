@@ -56,11 +56,14 @@ export function jobStatusLabel({
   kind,
   status,
   waitingForPrompt = false,
+  isBusy = false,
 }: {
   kind: JobKind;
   status: JobStatus;
   waitingForPrompt?: boolean;
+  isBusy?: boolean;
 }): string {
+  if (isBusy) return '供应商太忙';
   if (waitingForPrompt) return '等提示词写好';
   if (kind === 'breakdown' && status === 'submitting') return '拆分中';
   if (kind === 'image_prompt' && status === 'submitting') return '正在写';
@@ -263,6 +266,8 @@ export interface Job {
   mayStillCharge: boolean;
   /** 余额不足停下之后又变了，要人确认才接着交。不用确认时为空。 */
   confirmReasons: ConfirmReason[];
+  /** 供应商太忙，试了几次都没有收，停下等人决定再不再试。不确定有没有扣费。 */
+  isBusy: boolean;
   /** 由人结束的，不是供应商给了结论。 */
   stopped: boolean;
   /** 编号是人填的，可能填错。 */

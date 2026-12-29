@@ -237,6 +237,10 @@ export class RetryLaterError extends Error {}
 export class NeedsTopUpError extends RetryLaterError {}
 /** 太频繁。是我们问得太多，不能说明任务有问题。 */
 export class RateLimitedError extends RetryLaterError {}
+/**
+ * 供应商太忙，没有收下请求，但是没有写明收不收费。所以只再试有限的几次，还不行就由人决定，也不能当成一定没有扣费。
+ */
+export class BusyError extends Error {}
 /** 要人先处理，自动重试没有用，例如下载地址不在允许的域名里。message 写明怎么办。 */
 export class NeedsPersonError extends Error {}
 export class LinkExpiredError extends Error {}

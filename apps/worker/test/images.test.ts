@@ -285,6 +285,92 @@ test('太频繁时回到排队，过一会儿自动再试，种子不变', async
   expect(bedrock.calls[0]?.body.seed).toBe(bedrock.calls[1]?.body.seed);
 });
 
+const BUSY = { status: 503, type: 'ServiceUnavailableException' };
+
+test('供应商太忙：隔一会儿再试，试 3 次就停下，每次都先按扣费占着；由人决定再试或者不出了', async () => {
+  await chooseImages(me);
+  const picture = await readImageAsset('sheets/woman-coat-long.png');
+  bedrock.respondWith(BUSY);
+  start();
+  const { work, images } = await newLook({ budgetCents: 56 * 4 });
+  const [first] = ofKind(await images.generate({ manual: MANUAL }), 'image');
+  const stopped = await wait(first, 'unknown');
+  expect(bedrock.calls).toHaveLength(3);
+  expect(stopped).toMatchObject({ isBusy: true, costCents: 168, costState: 'reserved' });
+  expect(jobStatusLabel(stopped)).toBe('供应商太忙');
+  expect(stopped.problem).toBe('供应商太忙，试了 3 次都没有收，没有出图。可能没有扣费，也可能有');
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(bedrock.calls).toHaveLength(3);
+
+  // 再占用一份会超过上限时不试，原来的还停着。
+  await me.setBudget(work.id, 56 * 3);
+  const over = await me.send('POST', `/api/jobs/${first?.id}/retry`);
+  expect([over.statusCode, over.json().message]).toEqual([
+    409,
+    expect.stringContaining('还差 0.56 元'),
+  ]);
+  await me.setBudget(work.id, 56 * 4);
+  bedrock.respondWith({ image: picture });
+  // 同时点两次，只试一次。
+  const both = await Promise.all([1, 2].map(() => me.send('POST', `/api/jobs/${first?.id}/retry`)));
+  expect(both.map(({ statusCode }) => statusCode).toSorted()).toEqual([200, 409]);
+  expect(await wait(first, 'succeeded')).toMatchObject({ costCents: 56, isBusy: false });
+  expect(bedrock.calls).toHaveLength(4);
+
+  bedrock.respondWith(BUSY);
+  await me.setBudget(work.id, 100_000);
+  const [second] = ofKind(await images.generate({ manual: MANUAL }), 'image');
+  await wait(second, 'unknown');
+  const ended = await me.post<Job>(`/api/jobs/${second?.id}/resolve`, { action: 'charged' });
+  expect(ended).toMatchObject({ status: 'failed', costCents: 168, costState: 'settled' });
+  expect(ended.events.at(-1)?.message).toContain('不确定有没有扣费，先按扣费记 1.68 元');
+});
+
+test('太忙之后取消，或者之后又被拒绝：前面的可能扣了费，不直接释放', async () => {
+  await chooseImages(me);
+  let refusal: { status: number; type: string } = BUSY;
+  bedrock.respondWith(() => {
+    const now = refusal;
+    refusal = { status: 400, type: 'ValidationException' };
+    return now;
+  });
+  start();
+  const { images } = await newLook();
+  const [refused] = ofKind(await images.generate({ manual: MANUAL }), 'image');
+  expect(await wait(refused, 'unknown')).toMatchObject({ isBusy: true, costCents: 56 });
+
+  bedrock.respondWith(BUSY);
+  const [job] = ofKind(await images.generate({ manual: MANUAL }), 'image');
+  await vi.waitFor(async () => {
+    const { status, problem } = await me.readJob(job?.id ?? '');
+    expect([status, problem]).toEqual(['queued', expect.stringContaining('错误码 503')]);
+  }, 5000);
+  const cancelled = await me.send('POST', `/api/jobs/${job?.id}/cancel`);
+  expect(cancelled.statusCode).toBe(200);
+  const stopped = await wait(job, 'unknown');
+  expect(stopped).toMatchObject({ isBusy: true, costState: 'reserved' });
+  const released = await me.post<Job>(`/api/jobs/${job?.id}/resolve`, { action: 'not_submitted' });
+  expect(released).toMatchObject({ status: 'cancelled', costCents: 0 });
+});
+
+test('限流一直不好，过了 10 分钟就结束，没有扣费', async () => {
+  await chooseImages(me);
+  bedrock.respondWith(async () => {
+    await studio.db
+      .updateTable('jobs')
+      .set({ refused_since: new Date(Date.now() - 11 * 60_000) })
+      .execute();
+    return { status: 429, type: 'ThrottlingException' };
+  });
+  start();
+  const { images } = await newLook();
+  const job = await wait(ofKind(await images.generate({ manual: MANUAL }), 'image')[0], 'failed');
+  expect(job).toMatchObject({ costState: 'released', costCents: 0 });
+  expect(job.problem).toContain('供应商限流');
+  expect(job.problem).toContain('没有扣费');
+  expect(bedrock.calls).toHaveLength(2);
+});
+
 test('同一个供应商的视频因为余额不足停下时，图片不跟着停；正在提交时要求过取消的，没有交成就取消', async () => {
   const provider = await chooseImages(me);
   const { images } = await newLook();
@@ -295,7 +381,7 @@ test('同一个供应商的视频因为余额不足停下时，图片不跟着�
   expect(row).toMatchObject({ paused_at: null, provider_status: null, problem: '' });
   bedrock.respondWith(async () => {
     await studio.db.updateTable('jobs').set({ cancel_requested_at: new Date() }).execute();
-    return { status: 503, type: 'ServiceUnavailableException' };
+    return { status: 429, type: 'ThrottlingException' };
   });
   start();
   expect(await wait(job, 'cancelled')).toMatchObject({ costState: 'released', costCents: 0 });

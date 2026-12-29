@@ -267,6 +267,78 @@ const findHolder = (db: Db, id: string, providerJobId: string) =>
     .where('jobs.id', '<>', id)
     .executeTakeFirst();
 
+/**
+ * 供应商太忙，没有收。没有写明收不收费，所以记下是第几次。还能再试的回到排队；试够了就停下等人决定，
+ * 和不知道结果一样占着预算，拒绝过的每一次都按扣费算，不当成没有花。
+ */
+export const refuseBusy = (
+  db: Db,
+  sent: Sent & Pick<Selectable<Database['jobs']>, 'busy_refusals' | 'estimated_cents'>,
+  reason: string,
+  /** 过多久再试。null 是不再试。 */
+  delayMs: number | null,
+) => {
+  const times = sent.busy_refusals + 1;
+  const MAYBE = '可能没有扣费，也可能有';
+  if (delayMs === null) {
+    const problem = `供应商太忙，试了 ${times} 次都没有收，没有出图。${MAYBE}`;
+    return writeBack(db, sent, {
+      from: ['submitting'],
+      to: 'unknown',
+      message: `${problem}。先占用预算 ${yuan(sent.estimated_cents * times)}`,
+      set: { problem, busy_refusals: times, cost_cents: sent.estimated_cents * times },
+    });
+  }
+  const problem = `${reason}，过一会儿自动再试。${MAYBE}`;
+  return writeBack(db, sent, {
+    from: ['submitting'],
+    to: 'queued',
+    message: problem,
+    set: { problem, busy_refusals: times, next_attempt_at: after(delayMs) },
+  });
+};
+
+/**
+ * 要结束的任务，先前因为太忙被拒绝过，可能扣了费：不能当成没有花、直接释放，停下等人决定。没有被拒绝过的
+ * 返回 false，照常结束。
+ */
+const stopAfterBusy = (
+  db: Db,
+  { id, from, why, userId }: { id: string; from: JobStatus[]; why: string; userId?: string },
+) =>
+  move(db, id, {
+    from,
+    to: 'unknown',
+    onlyIf: sql<boolean>`busy_refusals > 0`,
+    message: `${why}。先前供应商太忙，没有收，可能没有扣费，也可能有，等人决定`,
+    set: {
+      problem: `${why}。先前供应商太忙，没有收，可能没有扣费，也可能有`,
+      cost_cents: sql<number>`estimated_cents * busy_refusals`,
+      provider_status: null,
+      cancel_requested_at: null,
+    },
+    ...(userId ? { userId } : {}),
+  });
+
+/**
+ * 太忙停下的，由人决定再试一次，再占用一份预算。prepare 在同一个事务里先锁住作品、核对预算。
+ */
+export const retryBusy = (
+  db: Db,
+  { id, estimatedCents }: { id: string; estimatedCents: number },
+  userId: string,
+  prepare: (trx: Transaction<Database>) => Promise<void>,
+) =>
+  move(db, id, {
+    from: ['unknown'],
+    to: 'queued',
+    onlyIf: sql<boolean>`busy_refusals > 0`,
+    message: `由人决定再试一次，再占用预算 ${yuan(estimatedCents)}`,
+    set: { ...FRESH, refused_since: null, cost_cents: sql<number>`cost_cents + estimated_cents` },
+    userId,
+    prepare,
+  });
+
 /** 不知道供应商有没有收到，继续占用预算，等人决定，不自动重交。 */
 export const markUnknown = (db: Db, id: string, reason: string) =>
   move(db, id, {
@@ -274,7 +346,15 @@ export const markUnknown = (db: Db, id: string, reason: string) =>
     to: 'unknown',
     message: `不确定供应商有没有收到：${reason}`,
     // 不知道收到没有，就不能再照“取消”处理，由人决定。
-    set: { problem: reason, resubmit_until: null, cancel_requested_at: null },
+    set: {
+      problem: reason,
+      resubmit_until: null,
+      cancel_requested_at: null,
+      // 先前太忙被拒绝过的也可能扣了费，一起占着。之后由人按“状态不明”处理，不再算太忙。
+      cost_cents: sql<number>`greatest(cost_cents, case when busy_refusals > 0
+        then estimated_cents * (busy_refusals + 1) else 0 end)`,
+      busy_refusals: 0,
+    },
   });
 
 /**
@@ -300,6 +380,7 @@ export const returnToQueue = (
       ...(paused ? { paused_at: PAUSED_AT } : {}),
       attempts: sql<number>`attempts + 1`,
       next_attempt_at: after(delayMs),
+      refused_since: sql<Date>`coalesce(refused_since, now())`,
     },
   });
 
@@ -351,7 +432,10 @@ export async function holdQueue(
 }
 
 /** 确定没有结果，也没有扣费：供应商拒绝、生成失败、审核不通过，或者素材准备不了。 */
-export const fail = (db: Db, sent: Sent, reason: string) =>
+export const fail = async (db: Db, sent: Sent, reason: string): Promise<boolean> =>
+  // 已经交给供应商、有编号的，不会有“太忙”。
+  ((sent.status === 'queued' || sent.status === 'submitting') &&
+    (await stopAfterBusy(db, { id: sent.id, from: [sent.status], why: reason }))) ||
   writeBack(db, sent, {
     from: ['queued', 'submitting', 'submitted'],
     to: 'failed',
@@ -928,7 +1012,8 @@ export const failBreakdown = (db: Db, id: string, problem: string, cents: number
 // ---- 人的操作 ----
 
 /** 还没有提交的直接取消。等着同一份提示词的图全部取消了，还没有开始的整理也一起取消，不为它花钱。 */
-export const cancelQueued = (db: Db, id: string, userId: string) =>
+export const cancelQueued = async (db: Db, id: string, userId: string): Promise<boolean> =>
+  (await stopAfterBusy(db, { id, from: ['queued'], why: '不再自动试了', userId })) ||
   move(db, id, {
     from: ['queued'],
     to: 'cancelled',
@@ -1049,7 +1134,8 @@ export const cancelHeld = (db: Db, workId: string, jobIds: readonly string[], us
   });
 
 /** 正在提交时要求过取消，结果没有交成，现在回到了排队。 */
-export const cancelUnsent = (db: Db, id: string) =>
+export const cancelUnsent = async (db: Db, id: string): Promise<boolean> =>
+  (await stopAfterBusy(db, { id, from: ['queued'], why: '不再自动试了' })) ||
   move(db, id, {
     from: ['queued'],
     to: 'cancelled',
@@ -1238,7 +1324,7 @@ export const resumeWaiting = (
 /** 人对“状态不明”的决定。三种都不会自动重新提交。 */
 export function resolveUnknown(
   db: Db,
-  job: { id: string; estimatedCents: number },
+  job: { id: string; costCents: number; isBusy: boolean },
   resolution: Resolution,
   userId: string,
   /** 现在的密钥属于哪个账户。人填的编号是在这个账户里找到的。模拟的为 null。 */
@@ -1250,7 +1336,7 @@ export function resolveUnknown(
       return move(db, job.id, {
         from,
         to: 'cancelled',
-        message: '确认供应商没有收到，已释放预算',
+        message: job.isBusy ? '看过账单，没有扣费，已释放预算' : '确认供应商没有收到，已释放预算',
         set: { problem: '', stopped_at: NOW, ...RELEASED },
         userId,
       });
@@ -1272,8 +1358,14 @@ export function resolveUnknown(
       return move(db, job.id, {
         from,
         to: 'failed',
-        message: `确认供应商已经扣费但找不回结果，按预计费用 ${yuan(job.estimatedCents)} 记账`,
-        set: { problem: '已经扣费，结果找不回来', cost_state: 'settled', stopped_at: NOW },
+        message: job.isBusy
+          ? `不再试了。不确定有没有扣费，先按扣费记 ${yuan(job.costCents)}`
+          : `确认供应商已经扣费但找不回结果，按预计费用 ${yuan(job.costCents)} 记账`,
+        set: {
+          problem: job.isBusy ? '供应商太忙，没有出图，不再试了' : '已经扣费，结果找不回来',
+          cost_state: 'settled',
+          stopped_at: NOW,
+        },
         userId,
       });
   }

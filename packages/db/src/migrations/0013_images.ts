@@ -50,6 +50,10 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     alter table jobs
       add column prompt_job_id uuid,
       add column final_input jsonb,
+      -- 供应商太忙（503）拒绝过几次。官方没有写收不收费，所以每一次都可能扣了。
+      add column busy_refusals integer not null default 0 check (busy_refusals >= 0),
+      -- 从什么时候起一直交不上去，例如限流。太久了就不再试。
+      add column refused_since timestamptz,
       add foreign key (work_id, prompt_job_id) references jobs (work_id, id),
       add constraint jobs_prompt_check check (
         case

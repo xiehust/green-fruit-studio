@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { imageInputOf, transitions } from '@green-fruit/jobs';
 import {
   BASE_IMAGE_FIT,
+  BusyError,
   type ImageInput,
   type ImageVendor,
   NoImageError,
@@ -12,6 +13,15 @@ import {
 import { type Context, isDatabaseError, type JobRow, messageOf, persist } from './context.ts';
 import { fitForModel } from './materials.ts';
 import { backoff, findReceived, saveResult } from './results.ts';
+
+/**
+ * 供应商太忙时，隔几个 retryMs 再试。平常 retryMs 是 2 秒，所以是 10 秒和 1 分钟，一共试 3 次。没有写明收不收费，
+ * 所以不多试，也不连着试。
+ */
+const BUSY_RETRIES = [5, 30];
+/** 限流或者连不上，最多等几个 retryMs，平常是 10 分钟。确定没有执行，但也不能没完没了，几小时后才突然扣费。 */
+const REFUSED_RETRIES = 300;
+const GIVEN_UP = '试了 10 分钟都不行，没有出图，这几次没有扣费。请过一会儿再出';
 
 /**
  * 出一张图。和配音一样，一次请求就有结果，没有编号，所以途中断开就是状态不明，不自动重交；拿到的图也只有
@@ -44,8 +54,17 @@ export async function generateImage(
     const reason = messageOf(error);
     await persist(`任务 ${job.id} 的提交结果`, () => {
       if (error instanceof RejectedError) return transitions.fail(db, sent, reason);
+      if (error instanceof BusyError) {
+        // 由人决定再试的，重新从第一次数起。
+        const wait = BUSY_RETRIES[job.busy_refusals % (BUSY_RETRIES.length + 1)];
+        const delayMs = wait === undefined ? null : wait * context.retryMs;
+        return transitions.refuseBusy(db, sent, reason, delayMs);
+      }
       if (error instanceof RetryLaterError) {
-        return transitions.returnToQueue(db, sent, reason, backoff(context, job.attempts));
+        const waitedMs = Date.now() - (job.refused_since?.getTime() ?? Date.now());
+        return waitedMs > REFUSED_RETRIES * context.retryMs
+          ? transitions.fail(db, sent, `${reason}。${GIVEN_UP}`)
+          : transitions.returnToQueue(db, sent, reason, backoff(context, job.attempts));
       }
       if (error instanceof NoImageError) {
         return transitions.failCharged(db, sent, reason, job.estimated_cents);

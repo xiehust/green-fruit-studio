@@ -40,7 +40,9 @@ function describeWaiting(todo: Extract<HomeTodo, { kind: 'job' }>): TodoWords {
   const at = (title: string, reason: string) => ({ title, reason, action: '处理' });
   switch (why) {
     case 'unknown':
-      return at(`${what}不确定有没有扣费`, `占用 ${price}`);
+      return job.isBusy
+        ? at(`${what}没有出成：供应商太忙`, `占用 ${price} · 不确定有没有扣费`)
+        : at(`${what}不确定有没有扣费`, `占用 ${price}`);
     case 'undelivered':
       return at(
         `${what}已经生成，${isDelivered(job.kind) ? '没有保存好' : '没有下载好'}`,

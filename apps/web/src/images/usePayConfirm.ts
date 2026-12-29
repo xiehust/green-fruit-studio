@@ -56,7 +56,8 @@ function describePending(jobs: readonly Job[]): string[] {
       })
       .join('、');
   const running = images.filter((job) => activityOf([job]) !== null);
-  const unknown = images.filter(({ status }) => status === 'unknown');
+  const unknown = images.filter(({ status, isBusy }) => status === 'unknown' && !isBusy);
+  const busy = images.filter(({ isBusy }) => isBusy);
   const unsaved = images.filter(({ status }) => status === 'download_failed');
   return [
     ...(running.length > 0
@@ -64,6 +65,9 @@ function describePending(jobs: readonly Job[]): string[] {
       : []),
     ...(unknown.length > 0
       ? [`有 ${count(unknown)}不知道出成没有，供应商可能已经收了钱，请先处理它。`]
+      : []),
+    ...(busy.length > 0
+      ? [`有 ${count(busy)}因为供应商太忙没有出成，不确定有没有扣费，还停着等你决定。`]
       : []),
     ...(unsaved.length > 0
       ? [`有 ${count(unsaved)}已经付了钱，只是没有保存下来，重新保存就不用再花钱。`]

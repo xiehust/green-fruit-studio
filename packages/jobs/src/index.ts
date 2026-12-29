@@ -7,7 +7,7 @@ export {
   readPendingVideosOf,
   readSeenImages,
 } from './pending.ts';
-export { imageInputOf, readJobs, referenceOf } from './read.ts';
+export { imageInputOf, isBusy, readJobs, referenceOf } from './read.ts';
 export {
   concludeBreakdown,
   concludeImagePrompt,
@@ -25,6 +25,7 @@ export {
   type NewImagePromptJob,
   type NewJob,
   type NewShotJob,
+  retryBusyJob,
   SubmissionError,
   submitJobs,
 } from './submit.ts';

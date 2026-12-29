@@ -313,6 +313,10 @@ export interface JobsTable {
   stopped_at: Date | null;
   claimed: Generated<boolean>;
   resubmit_until: Date | null;
+  /** 供应商太忙拒绝过几次，每一次都可能扣了费。 */
+  busy_refusals: Generated<number>;
+  /** 从什么时候起一直交不上去。 */
+  refused_since: Date | null;
   vendor_account: string | null;
   /** 余额不足时停下来的时间。 */
   paused_at: Date | null;

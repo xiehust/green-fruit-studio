@@ -15,7 +15,7 @@ import {
   type VendorClue,
   VIDEO_MODE_LABELS,
 } from '@green-fruit/shared';
-import { Check, RotateCw, X } from 'lucide-react';
+import { Check, RotateCw, Wallet, X } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { api } from './api.ts';
@@ -24,6 +24,7 @@ import { LoadedView } from './LoadedView.tsx';
 import { heldPath } from './links.ts';
 import { MediaPlayer } from './MediaPlayer.tsx';
 import { describeCost, formatYuan } from './money.ts';
+import { PriceHoldNotice, usePriceHold } from './PriceHold.tsx';
 import { Problem } from './Problems.tsx';
 import { Badge, type Tone } from './ui/Badge.tsx';
 import { Button } from './ui/Button.tsx';
@@ -76,6 +77,7 @@ function explain(job: Job, workerRunning: boolean): string {
       if (job.kind === 'image') return '已经画好，正在保存。';
       return job.kind === 'speech' ? '已经合成好，正在保存。' : '已经生成好，正在下载保存。';
     case 'unknown':
+      if (job.isBusy) return `${job.problem}。`;
       return `${job.problem}。为了不重复花钱，系统不会自动重交，请你决定怎么处理。`;
     case 'download_failed':
       if (job.kind === 'image') {
@@ -208,7 +210,10 @@ export function JobCard({
       )}
       {job.result && showResult && <MediaPlayer result={job.result} label={title} />}
       {job.status === 'download_failed' && <DecideReceived job={job} onChanged={onChanged} />}
-      {job.status === 'unknown' && <ResolveUnknown job={job} onChanged={onChanged} />}
+      {job.isBusy && <DecideBusy job={job} onChanged={onChanged} />}
+      {job.status === 'unknown' && !job.isBusy && (
+        <ResolveUnknown job={job} onChanged={onChanged} />
+      )}
       {job.canStopWaiting && <StopWaiting job={job} onChanged={onChanged} />}
       {job.canResume && <Resume job={job} onChanged={onChanged} />}
       <Problem text={problem} />
@@ -477,6 +482,101 @@ function DecideReceived({ job, onChanged }: { job: Job; onChanged: () => Promise
 }
 
 /** “状态不明”只能由人决定。先说明怎么判断，再给出几种处理，每种都写明后果。 */
+/** 供应商太忙，停下来了：再花一次钱试，还是不出了。 */
+function DecideBusy({ job, onChanged }: { job: Job; onChanged: () => Promise<void> }) {
+  const { run, busy, problem } = useAction();
+  const confirm = useConfirm();
+  const price = formatYuan(job.estimatedCents);
+  const held = formatYuan(job.costCents);
+  const hold = usePriceHold({
+    text: `再试一次，${price}`,
+    key: `${job.id} ${job.estimatedCents}`,
+    isReal: true,
+    choice: '',
+  });
+  const decide = async (question: Question, what: string, path: string, body?: Resolution) => {
+    if (!(await confirm(question))) return;
+    hold.forget();
+    await run(what, async () => {
+      try {
+        await api('POST', `/api/jobs/${job.id}/${path}`, body && { body });
+      } finally {
+        await onChanged();
+      }
+    });
+  };
+  return (
+    <Notice tone="warning" label="供应商太忙，等你决定">
+      <p>
+        供应商没有写明这种情况收不收费，所以试过的每一次都先按扣费算，占用预算 {held}
+        。实际以账单为准。
+      </p>
+      <PriceHoldNotice hold={hold} />
+      <div className="actions">
+        <Button
+          size="small"
+          icon={Wallet}
+          variant="paid"
+          disabled={busy || hold.isHeld}
+          onClick={() =>
+            void decide(
+              {
+                title: `再花 ${price} 试一次？`,
+                body: `出成了按 ${price} 记账。还是太忙的话，会自动再试两次，然后停下来问你。`,
+                confirm: `花 ${price} 再试一次`,
+                paid: true,
+              },
+              '再试一次',
+              'retry',
+            )
+          }
+        >
+          花 {price} 再试一次
+        </Button>
+        <Button
+          size="small"
+          disabled={busy}
+          onClick={() =>
+            void decide(
+              {
+                title: '不出这一张了？',
+                body: `不确定有没有扣费，会先按扣费记 ${held}，不能再改。账单里没有扣的，请选“账单里没有扣费”。`,
+                confirm: `不出了，记 ${held}`,
+                danger: true,
+              },
+              '结束',
+              'resolve',
+              { action: 'charged' },
+            )
+          }
+        >
+          不出了
+        </Button>
+        <Button
+          size="small"
+          variant="quiet"
+          disabled={busy}
+          onClick={() =>
+            void decide(
+              {
+                title: '看过账单，确认没有扣费？',
+                body: `会结束这一张，释放预算 ${held}。如果其实扣了，花费会漏记。`,
+                confirm: '没有扣费，释放预算',
+              },
+              '释放预算',
+              'resolve',
+              { action: 'not_submitted' },
+            )
+          }
+        >
+          账单里没有扣费
+        </Button>
+      </div>
+      <Problem text={problem} />
+    </Notice>
+  );
+}
+
 function ResolveUnknown({ job, onChanged }: { job: Job; onChanged: () => Promise<void> }) {
   const { run, busy, problem } = useAction();
   const [providerJobId, setProviderJobId] = useState('');
@@ -492,7 +592,7 @@ function ResolveUnknown({ job, onChanged }: { job: Job; onChanged: () => Promise
   const confirmed = async (question: Question, what: string, resolution: Resolution) => {
     if (await confirm(question)) await resolve(what, resolution);
   };
-  const amount = formatYuan(job.estimatedCents);
+  const amount = formatYuan(job.costCents);
 
   return (
     <Notice tone="warning" label="处理状态不明">

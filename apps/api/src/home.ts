@@ -1,5 +1,5 @@
 import type { Database } from '@green-fruit/db';
-import { isPartialSplit, isWorkerRunning, referenceOf } from '@green-fruit/jobs';
+import { isBusy, isPartialSplit, isWorkerRunning, referenceOf } from '@green-fruit/jobs';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   ACTIVE_STATUSES,
@@ -376,7 +376,7 @@ const selectJobs = (db: Kysely<Database>) =>
   db
     .selectFrom('jobs')
     .select(['id', 'work_id', 'kind', 'status', 'shot_id', 'shot_number', 'simulated'])
-    .select(['look_id', 'location_id'])
+    .select(['look_id', 'location_id', 'busy_refusals'])
     // 配音是台词原文，拆剧本是集名，图片是画的是什么，视频没有。
     .select(sql<string>`coalesce(input->>'text', input->>'title', '')`.as('text'));
 
@@ -389,6 +389,7 @@ const toJob = (row: UnfinishedJob) => ({
   simulated: row.simulated,
   text: row.text,
   reference: referenceOf(row),
+  isBusy: isBusy(row),
 });
 
 // ---- 剧本 ----

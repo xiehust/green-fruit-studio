@@ -116,6 +116,7 @@ export {
   textCents,
 } from './text-price.ts';
 export {
+  BusyError,
   checkMaterials,
   type Download,
   LinkExpiredError,
