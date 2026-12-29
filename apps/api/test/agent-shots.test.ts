@@ -447,10 +447,13 @@ test('候选的编号和网页一样，按生成的先后；编号和候选对�
   expect(one.text).toContain(`候选 1（jobId ${older?.jobId}）`);
   expect(one.text).toContain('还有 1 个没有放进来：候选 2');
 
-  const choose = (jobId: string | undefined, number: number) =>
+  const choose = (jobId: string | null | undefined, number: number) =>
     agent.tryUse('choose_candidate', { videos: [{ shotId: shot.id, jobId, number }], ...WORDS });
   const wrong = await choose(older?.jobId, 2);
   expect([wrong.isError, wrong.text]).toEqual([true, expect.stringContaining('现在是候选 1')]);
+  // 照原来的编号改选会选到刚插进来的，所以要去问主人。
+  expect(wrong.text).toContain('问他要哪一个，不要自己改选候选 2');
+  expect((await choose(null, 2)).text).toContain('要么都填 null');
   expect((await jobsOf(shot.id)).selection).toBeNull();
   expect((await choose(newer?.jobId, 2)).isError).toBe(false);
   expect((await last(shot.work.id)).summary).toBe(`选用了镜头 ${shot.number} 的候选 2`);
