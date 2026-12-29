@@ -21,6 +21,7 @@ export {
   NO_KEY,
   type OpenedTextModel,
   openDefaultTextModel,
+  openKey,
   openTextModel,
   recordObservation,
   sealKey,

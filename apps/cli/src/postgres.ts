@@ -12,6 +12,7 @@ import type { Home } from './home.ts';
 import { messageOf, Problem } from './problem.ts';
 import { directoryOfProcess, isAlive, signalTo, waitForExit } from './processes.ts';
 import { directoryOf } from './tools.ts';
+import { isUninterrupted } from './uninterrupted.ts';
 
 const run = promisify(execFile);
 
@@ -28,22 +29,26 @@ export const LOCALE_OPTIONS = [
   '--builtin-locale=C.UTF-8',
 ];
 /** 只用来给 socket 起名字，不会真的监听这个端口。 */
-const SOCKET_NAME = '.s.PGSQL.5432';
+const SOCKET = 5432;
+/** studio 正在运行时，另外打开一份数据用这一个，两个 socket 才不会撞上。 */
+export const SPARE_SOCKET = 5433;
+const socketName = (socket: number) => `.s.PGSQL.${socket}`;
 
 /** 系统规定 socket 的路径最多这么多字节，一个汉字算三个。 */
 const SOCKET_PATH_MAX = process.platform === 'darwin' ? 103 : 107;
 
 /** 安装目录太深时，数据库起不来。要在建数据库之前就说。 */
 export function checkSocketPath(home: Home): void {
-  const length = Buffer.byteLength(join(home.run, SOCKET_NAME));
+  const length = Buffer.byteLength(join(home.run, socketName(SOCKET)));
   if (length <= SOCKET_PATH_MAX) return;
   throw new Problem(
     `安装目录的路径太长：${home.root}。数据库要在里面放一个文件，系统规定它的完整路径最多 ${SOCKET_PATH_MAX} 个字节（一个汉字算 3 个），现在是 ${length} 个。请换一个短一些的目录，例如执行 export GREEN_FRUIT_HOME="$HOME/gf"，再做一次`,
   );
 }
 
-export const connectionOf = (home: Home): pg.PoolConfig => ({
+export const connectionOf = (home: Home, socket = SOCKET): pg.PoolConfig => ({
   host: home.run,
+  port: socket,
   user: DATABASE_USER,
   database: DATABASE,
 });
@@ -51,6 +56,11 @@ export const connectionOf = (home: Home): pg.PoolConfig => ({
 const binOf = (home: Home, name: 'postgres' | 'initdb') =>
   join(directoryOf(home, 'postgres'), 'bin', name);
 
+interface ServerOptions {
+  directory?: string;
+  socket?: number;
+  log?: number | 'ignore';
+}
 export const hasPostgres = (home: Home) => existsSync(binOf(home, 'postgres'));
 
 /** 只给它需要的。语言和时区写死，不跟着用户的系统走。 */
@@ -59,8 +69,12 @@ const postgresEnv = () => ({ PATH: process.env.PATH, LC_ALL: 'C', TZ: 'UTC' });
 /** 写进配置的列表里：外面加双引号，里面的双引号写两个，这样路径里有空格和逗号也行。 */
 const quoteInList = (path: string) => `"${path.replaceAll('"', '""')}"`;
 
-function spawnPostgres(home: Home, directory: string, log: number | 'ignore'): ChildProcess {
+function spawnPostgres(
+  home: Home,
+  { directory, socket, log }: Required<ServerOptions>,
+): ChildProcess {
   const settings = {
+    port: String(socket),
     // 不开端口，只有本用户能连的 Unix socket。
     listen_addresses: '',
     unix_socket_directories: quoteInList(home.run),
@@ -106,10 +120,16 @@ export async function stopPostmaster(pid: number): Promise<void> {
  * 不能直接删掉这个文件。主进程被强行结束时，它的子进程可能还在写数据；文件里记着共享内存的编号，PostgreSQL
  * 靠它看出还有子进程没有结束，这时会拒绝启动，过一会儿再试就好。调用的人要拿着锁。
  */
-async function disownLockFiles(home: Home, directory: string): Promise<void> {
+async function disownLockFiles(
+  home: Home,
+  { directory, socket }: Pick<Required<ServerOptions>, 'directory' | 'socket'>,
+): Promise<void> {
   const running = await findPostmaster(directory);
   if (running) throw new Problem(`这个数据库已经有一个进程在用了（编号 ${running}）`);
-  for (const path of [join(directory, 'postmaster.pid'), join(home.run, `${SOCKET_NAME}.lock`)]) {
+  for (const path of [
+    join(directory, 'postmaster.pid'),
+    join(home.run, `${socketName(socket)}.lock`),
+  ]) {
     const [first, ...rest] = readIfExists(path)?.split('\n') ?? [];
     if (first === undefined || !isAlive(Math.abs(Number(first)))) continue;
     replaceFile(path, [String(process.pid), ...rest].join('\n'));
@@ -126,27 +146,24 @@ function writeAccessRules(directory: string): void {
 /** 启动数据库进程，不等它准备好。 */
 export async function startPostgres(
   home: Home,
-  {
-    directory = home.database,
-    log = 'ignore',
-  }: { directory?: string; log?: number | 'ignore' } = {},
+  { directory = home.database, socket = SOCKET, log = 'ignore' }: ServerOptions = {},
 ): Promise<ChildProcess> {
   checkSocketPath(home);
   await mkdir(home.run, { recursive: true, mode: 0o700 });
-  await disownLockFiles(home, directory);
+  await disownLockFiles(home, { directory, socket });
   writeAccessRules(directory);
-  return spawnPostgres(home, directory, log);
+  return spawnPostgres(home, { directory, socket, log });
 }
 
 /** 断电之后要先恢复，数据多时可能要几分钟，所以只要进程还在就一直等。它先退出了也返回。 */
 export async function waitUntilReady(
   home: Home,
   child: ChildProcess,
-  database = DATABASE,
+  { database = DATABASE, socket = SOCKET }: { database?: string; socket?: number } = {},
 ): Promise<void> {
   while (child.exitCode === null && child.signalCode === null) {
     const client = new pg.Client({
-      ...connectionOf(home),
+      ...connectionOf(home, socket),
       database,
       connectionTimeoutMillis: 5000,
     });
@@ -166,7 +183,7 @@ export async function waitUntilReady(
 /**
  * 建好一个空的数据库。先建在旁边，全部做好才改成正式的名字，所以有这个目录就说明是完整的。
  */
-export async function createCluster(home: Home): Promise<void> {
+export async function createCluster(home: Home, socket = SOCKET): Promise<void> {
   if (existsSync(home.database)) return;
   checkSocketPath(home);
   const unfinished = `${home.database}.unfinished`;
@@ -185,20 +202,24 @@ export async function createCluster(home: Home): Promise<void> {
   ).catch((error: Error & { stderr?: string }) => {
     throw new Problem(`建不了数据库：${(error.stderr || error.message).trim().slice(-600)}`);
   });
-  await withPostgres(home, { directory: unfinished, database: 'postgres' }, async (config) => {
-    const client = new pg.Client(config);
-    await client.connect();
-    try {
-      await client.query(`create database ${DATABASE}`);
-    } finally {
-      await client.end();
-    }
-  });
+  await withPostgres(
+    home,
+    { directory: unfinished, database: 'postgres', socket },
+    async (config) => {
+      const client = new pg.Client(config);
+      await client.connect();
+      try {
+        await client.query(`create database ${DATABASE}`);
+      } finally {
+        await client.end();
+      }
+    },
+  );
   await rename(unfinished, home.database);
 }
 
 /** 调用的人拿着锁，所以还开着的一定是上次被强行结束时留下的，没有人在用。 */
-async function stopOrphan(directory: string): Promise<void> {
+export async function stopOrphan(directory: string): Promise<void> {
   const left = await findPostmaster(directory);
   if (left) await stopPostmaster(left);
 }
@@ -211,17 +232,23 @@ const LEAVING = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 } as const;
  */
 export async function withPostgres<T>(
   home: Home,
-  { directory = home.database, database = DATABASE }: { directory?: string; database?: string },
+  {
+    directory = home.database,
+    database = DATABASE,
+    socket = SOCKET,
+  }: { directory?: string; database?: string; socket?: number },
   action: (config: pg.PoolConfig) => Promise<T>,
 ): Promise<T> {
   let problem = '';
   await stopOrphan(directory);
-  const child = await startPostgres(home, { directory });
+  const child = await startPostgres(home, { directory, socket });
   child.on('error', (error) => {
     problem = messageOf(error);
   });
   const exited = once(child, 'exit').catch(() => {});
   const leave = (signal: keyof typeof LEAVING) => {
+    // 正在换数据或程序，要做完，见 uninterrupted。
+    if (isUninterrupted()) return;
     if (child.pid) signalTo(child.pid, 'SIGINT');
     exited.finally(() => process.exit(LEAVING[signal]));
   };
@@ -233,11 +260,11 @@ export async function withPostgres<T>(
   };
   process.on('exit', letGo);
   try {
-    await waitUntilReady(home, child, database);
+    await waitUntilReady(home, child, { database, socket });
     if (child.exitCode !== null || child.signalCode !== null || problem) {
       throw new Problem(`数据库没有启动成功${problem ? `：${problem}` : ''}`);
     }
-    return await action({ ...connectionOf(home), database });
+    return await action({ ...connectionOf(home, socket), database });
   } finally {
     if (child.pid) signalTo(child.pid, 'SIGINT');
     await exited;

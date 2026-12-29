@@ -14,7 +14,7 @@
 | `apps/api`        | Fastify 接口服务，也提供构建好的界面                |
 | `apps/worker`     | 后台任务进程：提交、查询、下载，准备素材            |
 | `apps/web`        | React 界面                                          |
-| `apps/cli`        | 安装包里的 `gfs` 命令：安装、启动、停止、看状态     |
+| `apps/cli`        | 安装包里的 `gfs` 命令：安装、启停、备份、更新、搬家 |
 | `packaging`       | 打安装包，`install.sh`，补上的许可证原文            |
 | `test/support`    | 测试用的临时 PostgreSQL 和接口服务                  |
 | `e2e`             | 浏览器端到端测试，语言模型的供应商用假的            |
@@ -135,6 +135,12 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 会改变状态的命令都用 `withOperation` 排队；要独占数据的先 `lockStudio`。锁是系统的文件锁，进程一结束就放开，不要换成记编号的文件。
   - 不删 `postmaster.pid`：里面的共享内存编号能挡住上次还没有结束的子进程。编号被别的程序占着时，由 `disownLockFiles` 改写。
   - 停止时先停后台，数据库最后停；后台没有时间限制，不能强行结束它，它可能正在等一份已经花了钱的结果。
+  - 换掉整份数据只用 `swapData`；更新的每一步先用 `writePending` 记下，断电之后由 `finishPending` 接着做完或换回来。`pending.json` 和 `state.json` 新旧两版程序都要读，只能加可选的内容。
+  - 更新时最后才启动后台。在它之前失败的，原样换回来；它启动过的，照恢复备份处理。
+  - 恢复备份之后，还没有交给供应商的真实任务一个也不能自动再交，由 `settleRestored` 改成要人处理的。加了新的任务种类或新的“等着再交”的状态，也要在那里处理。
+  - 从 Docker 版搬过来（`import.ts`）对旧的只读，照旧数据库执行过的迁移建一个结构一样的，逐表核对之后才升级，所以合并过的迁移不能改。测试用的旧数据在 `test/fixtures/studio-0010`。
+  - 读自己的网页用 `readLocal`，不用 `fetch`：设了代理时，`fetch` 连本机的也交给代理。
+  - 更新时，管理进程在全部能用之后清掉 `pending.json`。从那时起新的一版可能已经有新做的内容，绝不能再自动换回去，换之前都要先看它还在不在。
   - 传给服务的环境变量由 `serviceEnv` 列出，新的设置加进 `OPTION_NAMES`；新的数据文件放在 `data` 里，备份才会带上。
   - 下载的程序写死版本、大小和校验值，在 `tools.json`。运行时要用的文件放在各包的 `src` 或 `assets` 里，别处的不会打进包；新的依赖要有说得清的许可证，否则打包会停下。
   - `install.sh` 只用 POSIX 的写法，Mac 和 Linux 自带的命令都要认。

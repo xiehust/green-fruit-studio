@@ -1,8 +1,9 @@
-import { closeSync, cpSync, openSync, rmSync, writeSync } from 'node:fs';
+import { closeSync, cpSync, openSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import pg from 'pg';
-import { gfs, processesOf } from '../../../test/support/gfs.ts';
+import { gfs, pidsOf, processesOf } from '../../../test/support/gfs.ts';
+import { freeBytes } from '../src/files.ts';
 import { homeAt } from '../src/home.ts';
 import { connectionOf } from '../src/postgres.ts';
 import { readState } from '../src/state.ts';
@@ -70,10 +71,27 @@ const { rows } = await second.query(
   'select count(*)::int as count from written where length(filler) = 1024000',
 );
 await second.end();
+// 只剩一点，放不下备份：不该停下。
+const before = pidsOf(home);
+writeFileSync(join(disk, 'big'), Buffer.alloc(freeBytes(disk) - 100 * 1024 * 1024));
+const backup = await gfs(home.root, ['backup']);
+const isUntouched = JSON.stringify(pidsOf(home)) === JSON.stringify(before);
 const ended = await gfs(home.root, ['stop']);
 console.log(
   JSON.stringify({
-    ...{ started, confirmed, failure, full, stopped, left, refused, again, ended },
+    ...{
+      started,
+      confirmed,
+      failure,
+      full,
+      stopped,
+      left,
+      refused,
+      again,
+      backup,
+      isUntouched,
+      ended,
+    },
     count: rows[0].count,
   }),
 );

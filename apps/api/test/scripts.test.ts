@@ -172,6 +172,10 @@ test('同时上传太多时，多出来的马上说明现在太忙；断开的�
         ...(signal ? { signal } : {}),
       },
     );
+  // 先看读一份要多久，机器忙的时候会慢几倍。
+  const alone = performance.now();
+  await upload(slow);
+  const oneMs = performance.now() - alone;
   // 一起发来，比读的和排队的位置多几份。
   const waiting = Array.from({ length: 2 + QUEUE_MAX + 5 }, () =>
     upload(slow, leaving.signal).catch(() => null),
@@ -186,12 +190,12 @@ test('同时上传太多时，多出来的马上说明现在太忙；断开的�
   expect(refused).toMatchObject({ error: 'busy', message: expect.stringContaining('过一会儿') });
   leaving.abort();
   await Promise.all(waiting);
-  // 都断开了，不用等它们一份份读完。
+  // 都断开了，不用等它们一份份读完：排着的有 QUEUE_MAX 份，一次读两份。
   const started = performance.now();
   await expect
     .poll(async () => (await upload(makeDocx('雨。'))).status, { timeout: 10_000 })
     .toBe(201);
-  expect(performance.now() - started).toBeLessThan(2500);
+  expect(performance.now() - started).toBeLessThan(1000 + (oneMs * QUEUE_MAX) / 4);
 });
 
 test('还没开始读就断开的，不会再去读，也不占位置', async () => {

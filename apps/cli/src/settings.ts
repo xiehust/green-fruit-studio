@@ -71,6 +71,8 @@ export const OPTION_NAMES = [
   'SAND_AI_BASE_URL',
   'SAND_AI_POLL_MS',
 ] as const;
+/** 用这台机器自己的 AWS 身份连接模型时要用的，例如 AWS_PROFILE。写在这里，从哪个窗口启动都一样。 */
+const AWS_OPTION = /^AWS_[A-Z0-9_]+$/;
 
 export const OPTIONS_TEMPLATE = `# studio 的可选设置，改完执行 gfs stop 再 gfs start。
 
@@ -84,14 +86,19 @@ export const OPTIONS_TEMPLATE = `# studio 的可选设置，改完执行 gfs sto
 # 下载 MAGI-2 的结果时，除了官方自己的域名还允许哪些域名，逗号分隔。
 # SAND_AI_DOWNLOAD_DOMAINS=files.example.com
 
+# 用这台机器的 AWS 身份连接模型时，AWS 开头的设置也可以写在这里，从哪个窗口启动都会带上。
+# AWS_PROFILE=
+
 # 模拟模型排队和生成各要多少毫秒，默认 3000。
 # SIMULATED_STEP_MS=
 `;
 
 function readOptions(home: Home): Record<string, string> {
-  const written = parseEnv(readIfExists(home.options) ?? '');
+  const written = parseEnv(readIfExists(home.options) ?? '') as Record<string, string>;
+  const isAllowed = (name: string) =>
+    (OPTION_NAMES as readonly string[]).includes(name) || AWS_OPTION.test(name);
   return Object.fromEntries(
-    OPTION_NAMES.flatMap((name) => (written[name] ? [[name, written[name]]] : [])),
+    Object.entries(written).filter(([name, value]) => value && isAllowed(name)),
   );
 }
 

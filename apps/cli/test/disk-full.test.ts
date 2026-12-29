@@ -37,9 +37,9 @@ test.skipIf(!isAllowed)(
     await mkdir(disk);
     const { stdout } = await onSmallDisk('apps/cli/test/disk-full.ts', [disk, template, disk]);
     const result = JSON.parse(stdout.trim().split('\n').at(-1) ?? '') as Record<
-      'started' | 'full' | 'stopped' | 'refused' | 'again' | 'ended',
+      'started' | 'full' | 'stopped' | 'refused' | 'again' | 'backup' | 'ended',
       Outcome
-    > & { confirmed: number; count: number; failure: string; left: number };
+    > & { confirmed: number; count: number; failure: string; left: number; isUntouched: boolean };
     expect(result.started.code, result.started.output).toBe(0);
     expect(result.failure).not.toBe('');
     expect(result.confirmed).toBeLessThan(200);
@@ -52,6 +52,11 @@ test.skipIf(!isAllowed)(
     ]);
     expect(result.again.code, result.again.output).toBe(0);
     expect([result.confirmed, result.confirmed + 1]).toContain(result.count);
+    expect([result.backup.code, result.backup.output]).toEqual([
+      1,
+      expect.stringContaining('磁盘空间不够做备份'),
+    ]);
+    expect(result.isUntouched).toBe(true);
     expect(result.ended.code).toBe(0);
   },
 );

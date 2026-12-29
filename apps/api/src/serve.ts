@@ -33,7 +33,11 @@ export async function serve(config: ReturnType<typeof loadConfig>) {
     onWait: () => console.log('数据库还没有准备好，正在等它启动'),
     signal: stop.signal,
   });
-  if (!stop.signal.aborted) await app.listen({ host: config.host, port: config.port });
+  if (!stop.signal.aborted) {
+    await app.listen({ host: config.host, port: config.port });
+    // 告诉管理进程，这个端口上回答的真的是我们。不是由它启动的没有这个办法。
+    process.send?.('listening');
+  }
   if (!stop.signal.aborted) await once(stop.signal, 'abort');
   await app.close();
   await pool.end();

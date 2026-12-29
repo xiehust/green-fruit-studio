@@ -1,5 +1,10 @@
 export { createDatabase, createPool, postgresConfigFromEnv } from './connection.ts';
-export { findUnknownMigrations, migrateToLatest, readAppliedMigrations } from './migrate.ts';
+export {
+  findUnknownMigrations,
+  migrateExactly,
+  migrateToLatest,
+  readAppliedMigrations,
+} from './migrate.ts';
 export type {
   Database,
   ProvidersTable,

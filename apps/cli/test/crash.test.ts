@@ -16,8 +16,8 @@ import {
   query,
 } from '../../../test/support/gfs.ts';
 import { test } from '../../../test/support/home-test.ts';
-import { type SandAi, startSandAi } from '../../../test/support/sand-ai.ts';
-import { change, settingsClient } from '../../api/test/support.ts';
+import { KEY, readyToSubmit } from '../../../test/support/magi-home.ts';
+import { startSandAi } from '../../../test/support/sand-ai.ts';
 import type { Home } from '../src/home.ts';
 import { readState } from '../src/state.ts';
 import { ffmpegOf } from '../src/tools.ts';
@@ -188,39 +188,6 @@ test.concurrent('数据库一直起不来：原因取自它的日志', async ({ 
   expect(output).toContain('shared_buffers');
 });
 
-const KEY = 'sk-sand-very-secret-7f3a';
-
-/** 装好的一份里有一个能提交的镜头，模型是 MAGI-2，供应商是假的。 */
-async function readyToSubmit(home: Home, fake: SandAi) {
-  await writeFile(
-    home.options,
-    Object.entries(fake.env)
-      .map(([name, value]) => `${name}=${value}\n`)
-      .join(''),
-  );
-  await gfsOk(home.root, ['start']);
-  const browser = browserOf(home);
-  await browser.signIn();
-  const me = settingsClient(browser as unknown as Parameters<typeof settingsClient>[0]);
-  await me.post('/api/providers', {
-    requestId: crypto.randomUUID(),
-    name: 'Sand.ai',
-    protocol: 'sand_ai',
-    auth: 'bearer',
-    key: KEY,
-  });
-  const { shot, work } = await me.newReadyShot();
-  await me.post(`/api/segments/${shot.segment.id}/video-model`, {
-    videoModel: 'magi-2',
-    replaces: null,
-  });
-  const { version } = (await me.send('GET', `/api/works/${work.id}`)).json<{ version: number }>();
-  await me.send('PATCH', `/api/works/${work.id}`, {
-    body: change(version, { videoMode: 'realtime' }),
-  });
-  return { me, shot };
-}
-
 test.concurrent('停止时后台正好在提交真实任务：等它记下来才停，再启动接着取，不重复提交', async ({
   installedHome,
   expect,
@@ -318,7 +285,13 @@ test.concurrent('运行时删掉了 run 和 logs：还是只有一套，停得�
   const before = pidsOf(home);
   await rm(home.run, { recursive: true });
   await rm(home.logs, { recursive: true });
-  await gfsOk(home.root, ['start']);
+  // 数据库的 socket 没了，已经连着的还能用，新的连不上。断开之后网页就打不开，要写明怎么办。
+  kill(before.api);
+  await expect.poll(() => pidsOf(home).api, WAIT).not.toBe(before.api);
+  for (const command of ['start', 'status']) {
+    const { code, output } = await gfs(home.root, [command]);
+    expect([code, output]).toEqual([1, expect.stringContaining('请先执行 gfs stop，再执行')]);
+  }
   expect(pidsOf(home).gfs).toBe(before.gfs);
   await gfsOk(home.root, ['stop']);
   expect(processesOf(home.root)).toEqual([]);
@@ -327,9 +300,10 @@ test.concurrent('运行时删掉了 run 和 logs：还是只有一套，停得�
 
   // 连状态也删掉了，就说明怎么办，不一直等。
   await rm(home.state);
-  const { code, output } = await gfs(home.root, ['stop']);
-  expect([code, output]).toEqual([1, expect.stringContaining('pkill -TERM')]);
-  kill(pidsOf(home).gfs || before.gfs, 'SIGTERM');
+  for (const command of ['stop', 'start', 'status']) {
+    const { code, output } = await gfs(home.root, [command]);
+    expect([code, output]).toEqual([1, expect.stringContaining('pkill -TERM')]);
+  }
   for (const { pid, command } of processesOf(home.root)) {
     if (command.includes('supervise')) kill(pid, 'SIGTERM');
   }

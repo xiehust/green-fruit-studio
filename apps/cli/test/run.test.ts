@@ -154,6 +154,21 @@ test.concurrent('端口被占了就换一个，说清楚，以后一直用它', 
   }
 });
 
+test.concurrent('几套同时第一次启动，抢同一个端口：各用各的，写的网址是自己的', async ({
+  installedHome,
+  expect,
+}) => {
+  const port = await freePort();
+  const homes = await Promise.all([1, 2, 3].map(() => installedHome()));
+  for (const home of homes) saveSettings(home, { port });
+  const outputs = await Promise.all(homes.map((home) => gfsOk(home.root, ['start'])));
+  const ports = homes.map((home) => readState(home)?.port);
+  expect(new Set(ports).size).toBe(3);
+  for (const [index, output] of outputs.entries()) {
+    expect(output).toContain(`http://127.0.0.1:${ports[index]}`);
+  }
+});
+
 test.concurrent('可以自己指定端口；正在运行时要先停下', async ({ installedHome, expect }) => {
   const home = await installedHome();
   const port = await freePort();

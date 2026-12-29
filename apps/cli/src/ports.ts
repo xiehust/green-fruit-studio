@@ -27,6 +27,11 @@ export async function findPort(wanted: number): Promise<number> {
   for (let port = wanted; port <= Math.min(65_535, wanted + 200); port += 1) {
     if (!(await isPortTaken(port))) return port;
   }
+  return freePort();
+}
+
+/** 问系统要一个现在没有人用的。 */
+export async function freePort(): Promise<number> {
   const server = createServer().listen(0, '127.0.0.1');
   await once(server, 'listening');
   const { port } = server.address() as { port: number };
