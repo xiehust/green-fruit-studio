@@ -284,7 +284,7 @@ test('拆几段要花钱时，价格刚刚变了：先停住，看过现在的�
   await page.route('**/partial-quote', async (route) => {
     const response = await route.fetch();
     const quote: PartialQuote = await response.json();
-    const model = { ...quote.model, simulated: false, modelLabel: '语言模型甲' };
+    const model = { ...quote.model, simulated: false, priced: true, modelLabel: '语言模型甲' };
     const fingerprint = String(cents).padStart(64, '0');
     const json = { ...quote, model, estimatedCents: cents, maxCents: cents * 2, fingerprint };
     await route.fulfill({ response, json });
