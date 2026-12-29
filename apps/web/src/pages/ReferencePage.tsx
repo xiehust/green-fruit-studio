@@ -6,16 +6,22 @@ import {
   type Reference,
   type ReferenceKind,
 } from '@green-fruit/shared';
+import { BadgeCheck, Lock } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { ApprovalBadge } from '../ApprovalBadge.tsx';
 import { ApiFailure, api } from '../api.ts';
 import { ItemActions } from '../ItemActions.tsx';
 import { LoadedView } from '../LoadedView.tsx';
+import { Problem } from '../Problems.tsx';
 import { Picture, ReferenceImages } from '../ReferenceImages.tsx';
 import { RefreshProblem } from '../RefreshProblem.tsx';
 import { SaveSection } from '../SaveSection.tsx';
 import { SettingFields, type SettingForm } from '../SettingFields.tsx';
+import { Workspace } from '../shell/Page.tsx';
+import { useEnterWork } from '../shell/place.tsx';
+import { Button } from '../ui/Button.tsx';
+import { Notice } from '../ui/Notice.tsx';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { useVersionedForm } from '../useVersionedForm.ts';
@@ -76,6 +82,7 @@ function ReferenceEditor({
   onOutdated: (latest: Reference, notice: string) => void;
 }) {
   const label = REFERENCE_KIND_LABELS[loaded.kind];
+  useEnterWork(loaded.work.id);
   // 名称和描述以表单为准，其余内容以这里为准。
   const { latest, refresh, problem: refreshProblem } = useLatest(loaded, url);
   const [approving, setApproving] = useState(false);
@@ -95,71 +102,85 @@ function ReferenceEditor({
     ? { path: `/characters/${latest.character.id}`, name: latest.characterName }
     : { path: `/works/${latest.work.id}/settings`, name: `${latest.work.name}：角色和地点` };
 
+  const name = [latest.characterName, editor.saved.name].filter(Boolean).join(' · ');
+
   return (
-    <div inert={approving}>
-      <p>
+    <Workspace
+      title={name}
+      inert={approving}
+      inspectorLabel={`${label}资料`}
+      inspector={
+        <>
+          <form
+            className="inspector-section"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void editor.save();
+            }}
+          >
+            <h2>固定资料</h2>
+            {latest.character && (
+              <div className="inherited">
+                <p>
+                  关键外貌：
+                  {latest.characterAppearance || <span className="muted">还没有填写</span>}
+                </p>
+                <Link to={parent.path}>去角色页修改</Link>
+              </div>
+            )}
+            <SettingFields kind={loaded.kind} form={editor.form} onChange={editor.edit} />
+            <SaveSection editor={editor} describe={describe} />
+          </form>
+          <ApprovedVersions versions={latest.approved} />
+          <ItemActions
+            label={label}
+            name={editor.saved.name}
+            url={url}
+            disabled={latest.disabledAt !== null}
+            hasApproved={latest.approved.length > 0}
+            parentPath={parent.path}
+            onChanged={() => void refresh()}
+          />
+        </>
+      }
+      footer={
+        <Approval
+          reference={latest}
+          url={url}
+          seenVersion={editor.saved.version}
+          unsaved={editor.changed || editor.saving || editor.conflict !== null}
+          approving={approving}
+          setApproving={setApproving}
+          onApproved={refresh}
+          onOutdated={onOutdated}
+        />
+      }
+    >
+      <div className="back">
         <Link to={parent.path}>← {parent.name}</Link>
-      </p>
-      <h1>
-        {latest.characterName && `${latest.characterName} · `}
-        {editor.saved.name}{' '}
-        <ApprovalBadge status={latest.status} disabled={latest.disabledAt !== null} />
-      </h1>
+      </div>
+      <header className="page-header">
+        <h1>
+          {name}
+          <ApprovalBadge status={latest.status} disabled={latest.disabledAt !== null} />
+        </h1>
+      </header>
       {notice && (
-        <p className="notice error" role="alert">
-          {notice}
-        </p>
+        <Notice tone="error">
+          <p>{notice}</p>
+        </Notice>
       )}
       <RefreshProblem problem={refreshProblem} refresh={refresh} />
       {latest.status === 'changed' && (
-        <p className="notice warning">
-          有改动，还没有重新定稿。镜头仍用原来的定稿（第 {latest.approved[0]?.number}{' '}
-          版），重新定稿后，用到它的镜头才会提示可能过期。
-        </p>
-      )}
-
-      <form
-        className="card wide block"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void editor.save();
-        }}
-      >
-        {latest.character && (
+        <Notice tone="warning">
           <p>
-            关键外貌：{latest.characterAppearance || <span className="muted">还没有填写</span>}{' '}
-            <Link to={parent.path}>去角色页修改</Link>
+            有改动，还没有重新定稿。镜头仍用原来的定稿（第 {latest.approved[0]?.number}{' '}
+            版），重新定稿后，用到它的镜头才会提示可能过期。
           </p>
-        )}
-        <SettingFields kind={loaded.kind} form={editor.form} onChange={editor.edit} />
-        <SaveSection editor={editor} describe={describe} />
-      </form>
-
+        </Notice>
+      )}
       <ReferenceImages reference={latest} url={url} onChanged={refresh} />
-
-      <Approval
-        reference={latest}
-        url={url}
-        seenVersion={editor.saved.version}
-        unsaved={editor.changed || editor.saving || editor.conflict !== null}
-        approving={approving}
-        setApproving={setApproving}
-        onApproved={refresh}
-        onOutdated={onOutdated}
-      />
-
-      <ApprovedVersions versions={latest.approved} />
-
-      <ItemActions
-        label={label}
-        name={editor.saved.name}
-        url={url}
-        disabled={latest.disabledAt !== null}
-        hasApproved={latest.approved.length > 0}
-        parentPath={parent.path}
-        onChanged={() => void refresh()}
-      />
-    </div>
+    </Workspace>
   );
 }
 
@@ -227,34 +248,45 @@ function Approval({
   }
 
   return (
-    <section className="card wide block">
-      <h2>定稿</h2>
-      {status === 'none' && <p>还没有定稿，镜头还不能使用。</p>}
-      {status === 'approved' && <p>当前内容就是第 {current?.number} 版定稿。</p>}
-      {status === 'changed' && (
-        <p>有改动，还没有重新定稿。镜头用的仍然是第 {current?.number} 版定稿。</p>
-      )}
+    <section className="action-bar" aria-label="定稿">
+      <span className={`action-icon ${status}`}>
+        <BadgeCheck size={20} aria-hidden />
+      </span>
+      <div className="action-text">
+        {status === 'none' && (
+          <p>
+            <strong>还没有定稿，镜头还不能使用。</strong>
+          </p>
+        )}
+        {status === 'approved' && (
+          <p>
+            <strong>当前内容就是第 {current?.number} 版定稿。</strong>
+          </p>
+        )}
+        {status === 'changed' && (
+          <p>
+            <strong>有改动，还没有重新定稿。镜头用的仍然是第 {current?.number} 版定稿。</strong>
+          </p>
+        )}
+        <p className="muted">
+          {status === 'approved'
+            ? '以后再改描述或换图，要重新定稿才会用到镜头里。'
+            : '定稿会把现在的文字和图片存成新的一版，之后不能修改。以后再改描述或换图，不影响已有的定稿。'}
+        </p>
+        <Problem text={problem} />
+      </div>
       {status !== 'approved' && (
         <>
-          <p className="muted">
-            定稿会把上面的文字和图片存成新的一版，之后不能修改。以后再改描述或换图，不影响已有的定稿。
-          </p>
-          {problem && (
-            <p className="notice error" role="alert">
-              {problem}
-            </p>
-          )}
-          <div className="actions">
-            <button
-              type="button"
-              className="primary"
-              disabled={obstacle !== '' || approving}
-              onClick={() => void approve()}
-            >
-              确认定稿
-            </button>
-            {obstacle && <span className="muted">{obstacle}</span>}
-          </div>
+          {obstacle && <span className="obstacle">{obstacle}</span>}
+          <Button
+            variant="primary"
+            size="large"
+            icon={Lock}
+            disabled={obstacle !== '' || approving}
+            onClick={() => void approve()}
+          >
+            确认定稿
+          </Button>
         </>
       )}
     </section>
@@ -264,36 +296,43 @@ function Approval({
 function ApprovedVersions({ versions }: { versions: ApprovedReference[] }) {
   if (versions.length === 0) return null;
   return (
-    <section className="card wide block">
+    <section className="inspector-section">
       <h2>定稿版本</h2>
       {versions.map((version, index) => (
         <details key={version.id} open={index === 0}>
           <summary>
             第 {version.number} 版{index === 0 && '（当前定稿）'}
-            <span className="muted">
-              {' '}
+            <span className="muted version-note">
               {new Date(version.approvedAt).toLocaleString('zh-CN')}，{version.approvedBy} 确认
             </span>
           </summary>
-          <dl>
+          <dl className="pairs">
             {version.characterName !== null && (
               <>
-                <dt>角色</dt>
-                <dd>{version.characterName}</dd>
-                <dt>关键外貌</dt>
-                <dd>{version.characterAppearance || '（空）'}</dd>
+                <div>
+                  <dt>角色</dt>
+                  <dd>{version.characterName}</dd>
+                </div>
+                <div>
+                  <dt>关键外貌</dt>
+                  <dd>{version.characterAppearance || '（空）'}</dd>
+                </div>
               </>
             )}
-            <dt>名称</dt>
-            <dd>{version.name}</dd>
-            <dt>描述</dt>
-            <dd>{version.description || '（空）'}</dd>
+            <div>
+              <dt>名称</dt>
+              <dd>{version.name}</dd>
+            </div>
+            <div>
+              <dt>描述</dt>
+              <dd>{version.description || '（空）'}</dd>
+            </div>
           </dl>
-          <div className="images small">
+          <div className="version-images">
             {version.images.map((image) => (
               <figure key={image.id}>
                 <Picture image={image} />
-                <figcaption>{IMAGE_PURPOSE_LABELS[image.purpose]}</figcaption>
+                <figcaption className="muted">{IMAGE_PURPOSE_LABELS[image.purpose]}</figcaption>
               </figure>
             ))}
           </div>

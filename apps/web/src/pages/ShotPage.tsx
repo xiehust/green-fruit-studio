@@ -5,6 +5,7 @@ import {
   type Shot,
   type WorkSettings,
 } from '@green-fruit/shared';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { api } from '../api.ts';
@@ -22,6 +23,11 @@ import {
   toShotForm,
 } from '../ShotFields.tsx';
 import { type Reminder, ShotProduction } from '../ShotProduction.tsx';
+import { Workspace } from '../shell/Page.tsx';
+import { useEnterWork } from '../shell/place.tsx';
+import { ButtonLink } from '../ui/Button.tsx';
+import { TextArea } from '../ui/Field.tsx';
+import { Notice } from '../ui/Notice.tsx';
 import { useLoad } from '../useLoad.ts';
 import { useVersionedForm } from '../useVersionedForm.ts';
 
@@ -46,6 +52,7 @@ function WithCharacters({ shot }: { shot: Shot }) {
 }
 
 function ShotView({ shot, characters }: { shot: Shot; characters: Character[] }) {
+  useEnterWork(shot.work.id, shot.episode.id);
   /** 每次保存后加 1，重新检查。 */
   const [saves, setSaves] = useState(0);
   const [reminders, setReminders] = useState<Reminder[]>([]);
@@ -73,25 +80,48 @@ function ShotView({ shot, characters }: { shot: Shot; characters: Character[] })
     send: (body) => save(`/api/segments/${shot.segment.id}`, body),
   });
   return (
-    <>
-      <div className="title-row">
+    <Workspace
+      title={`镜头 ${shot.number}`}
+      inspectorLabel="画面和台词"
+      inspector={
+        <>
+          <ShotFields editor={editor} characters={characters} />
+          <BlockingFields editor={blocking} crowded={editor.form.cast.length >= 2} />
+        </>
+      }
+    >
+      <div className="back">
         <Link to={`/episodes/${shot.episode.id}`}>← {shot.episode.label}</Link>
-        <nav className="actions" aria-label="前后镜头">
-          {shot.previous && (
-            <Link to={`/shots/${shot.previous.id}`}>上一个：镜头 {shot.previous.number}</Link>
-          )}
-          {shot.next && <Link to={`/shots/${shot.next.id}`}>下一个：镜头 {shot.next.number}</Link>}
-        </nav>
       </div>
-      <h1>镜头 {shot.number}</h1>
-      <p className="muted">{shot.scene.label}</p>
+      <header className="page-header">
+        <h1>镜头 {shot.number}</h1>
+        <span className="muted">{shot.scene.label}</span>
+        <nav className="page-actions" aria-label="前后镜头">
+          {shot.previous && (
+            <ButtonLink to={`/shots/${shot.previous.id}`} size="small" icon={ChevronLeft}>
+              上一个：镜头 {shot.previous.number}
+            </ButtonLink>
+          )}
+          {shot.next && (
+            <ButtonLink
+              to={`/shots/${shot.next.id}`}
+              size="small"
+              icon={ChevronRight}
+              className="icon-end"
+            >
+              下一个：镜头 {shot.next.number}
+            </ButtonLink>
+          )}
+        </nav>
+      </header>
       {reminders.map(({ text, action, to }) => (
-        <p key={to} className="notice warning">
-          {text} <JumpButton to={to}>{action}</JumpButton>
-        </p>
+        <Notice key={to} tone="warning">
+          <div className="reminder">
+            <p>{text}</p>
+            <JumpButton to={to}>{action}</JumpButton>
+          </div>
+        </Notice>
       ))}
-      <ShotFields editor={editor} characters={characters} />
-      <BlockingFields editor={blocking} crowded={editor.form.cast.length >= 2} />
       <ShotProduction
         shot={editor.saved}
         characters={characters}
@@ -99,7 +129,7 @@ function ShotView({ shot, characters }: { shot: Shot; characters: Character[] })
         revision={saves}
         onReminders={setReminders}
       />
-    </>
+    </Workspace>
   );
 }
 
@@ -113,12 +143,13 @@ function ShotFields({
   const fields = { form: editor.form, onChange: editor.edit };
   return (
     <form
-      className="card wide block"
+      className="inspector-section"
       onSubmit={(event) => {
         event.preventDefault();
         void editor.save();
       }}
     >
+      <h2>画面和台词</h2>
       <MainFields {...fields} />
       <CastFields {...fields} characters={characters} />
       <LineFields {...fields} characters={characters} />
@@ -141,25 +172,26 @@ function BlockingFields({
   crowded: boolean;
 }) {
   return (
-    <details className="block" open={crowded || editor.changed || editor.saved.blocking !== ''}>
+    <details
+      className="inspector-section"
+      open={crowded || editor.changed || editor.saved.blocking !== ''}
+    >
       <summary>开场站位（可以留空，两人以上同场时建议填写）</summary>
       <form
-        className="card wide"
+        className="form"
         onSubmit={(event) => {
           event.preventDefault();
           void editor.save();
         }}
       >
-        <label>
-          开场站位
-          <textarea
-            value={editor.form.blocking}
-            onChange={(event) => editor.edit({ blocking: event.target.value })}
-            maxLength={BLOCKING_MAX_LENGTH}
-            rows={2}
-            placeholder="例如：阿栀站在左侧朝右看，陆沉在右侧背对镜头，中间隔着一张长椅"
-          />
-        </label>
+        <TextArea
+          label="开场站位"
+          value={editor.form.blocking}
+          onChange={(blocking) => editor.edit({ blocking })}
+          maxLength={BLOCKING_MAX_LENGTH}
+          rows={2}
+          placeholder="例如：阿栀站在左侧朝右看，陆沉在右侧背对镜头，中间隔着一张长椅"
+        />
         <SaveSection
           editor={editor}
           describe={({ blocking }) => [{ label: '开场站位', value: blocking }]}

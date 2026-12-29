@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { join, sep } from 'node:path';
 import cookie from '@fastify/cookie';
 import helmet from '@fastify/helmet';
 import session from '@fastify/session';
@@ -125,7 +126,20 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
   });
 
   const hasWeb = existsSync(webRoot);
-  if (hasWeb) await app.register(fastifyStatic, { root: webRoot });
+  if (hasWeb) {
+    await app.register(fastifyStatic, {
+      root: webRoot,
+      // 构建时压缩好的 .br 和 .gz，按浏览器支持的发。
+      preCompressed: true,
+      cacheControl: false,
+      setHeaders(reply, path) {
+        // assets/ 里的文件名带指纹，内容变了名字就变，可以一直缓存。其余的每次都要核对。
+        const isFingerprinted = path.startsWith(join(webRoot, 'assets') + sep);
+        const cache = isFingerprinted ? 'public, max-age=31536000, immutable' : 'no-cache';
+        reply.header('cache-control', cache);
+      },
+    });
+  }
   app.setNotFoundHandler((request, reply) => {
     // 界面的地址由浏览器端路由处理，刷新时都返回同一个页面。
     if (hasWeb && request.method === 'GET') return reply.sendFile('index.html');

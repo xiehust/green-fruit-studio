@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { type AddressInfo, connect, createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -170,4 +170,46 @@ test('页面限制只能加载自己的脚本、不能被嵌入；接口数据�
   const member = await studio.signedIn('cached', 'member');
   const works = await member.send('GET', '/api/works');
   expect(works.headers['cache-control']).toBe('no-store');
+});
+
+test('界面文件：浏览器支持时发压缩好的；文件名带指纹的一直缓存，其余的每次核对', async () => {
+  const webRoot = await mkdtemp(join(tmpdir(), 'green-fruit-web-'));
+  cleanups.push(() => rm(webRoot, { recursive: true }));
+  await mkdir(join(webRoot, 'assets'));
+  const files = {
+    'index.html': '<div id="root"></div>',
+    'theme.js': '// 颜色',
+    'assets/index-abc123.js': '// 原文',
+    'assets/index-abc123.js.br': '假装压缩过',
+  };
+  for (const [name, content] of Object.entries(files)) {
+    await writeFile(join(webRoot, name), content);
+  }
+  const studio = await startStudio({ webRoot });
+  cleanups.push(() => studio.stop());
+  const get = async (url: string, encoding?: string) => {
+    const response = await studio.app.inject({
+      url,
+      headers: encoding ? { 'accept-encoding': encoding } : {},
+    });
+    const { 'content-encoding': encoded, 'cache-control': cache, vary } = response.headers;
+    return { status: response.statusCode, body: response.body, encoded, cache, vary };
+  };
+  const forever = 'public, max-age=31536000, immutable';
+  expect(await get('/assets/index-abc123.js', 'gzip, br')).toEqual({
+    status: 200,
+    body: '假装压缩过',
+    encoded: 'br',
+    cache: forever,
+    vary: expect.stringMatching(/accept-encoding/i),
+  });
+  expect(await get('/assets/index-abc123.js')).toMatchObject({
+    body: '// 原文',
+    encoded: undefined,
+    cache: forever,
+  });
+  // 换了版本之后，浏览器要马上知道，所以这些不能一直缓存。
+  for (const url of ['/', '/theme.js', '/works/any-page', '/assets/gone-000000.js']) {
+    expect(await get(url, 'br')).toMatchObject({ status: 200, cache: 'no-cache' });
+  }
 });

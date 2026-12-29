@@ -38,8 +38,14 @@ test('新建、查看和修改角色、造型、地点', async () => {
   expect(await me.overview(work.id)).toMatchObject({
     work: { id: work.id, name: '青果' },
     characters: [{ name: '阿栀', appearance: '短发', looks: [{ name: '雨衣', status: 'none' }] }],
-    locations: [{ name: '旧站台', status: 'none', missing: ['wide'] }],
+    locations: [{ name: '旧站台', status: 'none', missing: ['wide'], imageId: null }],
   });
+  // 列表里的图：造型优先用脸部特写，还没有时用已有的。
+  const imageOf = async () => (await me.overview(work.id)).characters[0]?.looks[0]?.imageId;
+  const front = await me.upload(look, 'front');
+  expect(await imageOf()).toBe(front.images[0]?.id);
+  const face = await me.upload(look, 'face');
+  expect(await imageOf()).toBe(face.images.find(({ purpose }) => purpose === 'face')?.id);
   expect(await me.read(location)).toMatchObject({ description: '夜晚', version: 2 });
 });
 

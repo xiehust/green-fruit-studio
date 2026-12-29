@@ -1,0 +1,167 @@
+import { episodeLabel, spentCents } from '@green-fruit/shared';
+import {
+  ChevronDown,
+  ChevronRight,
+  CircleAlert,
+  CircleCheck,
+  Layers,
+  type LucideIcon,
+  Wallet,
+} from 'lucide-react';
+import { Fragment } from 'react';
+import { Link, useLocation } from 'react-router';
+import { BudgetSummary } from '../BudgetSummary.tsx';
+import { Badge } from '../ui/Badge.tsx';
+import { ButtonLink } from '../ui/Button.tsx';
+import { classes } from '../ui/classes.ts';
+import { Menu, MenuFooter, MenuLink } from '../ui/Menu.tsx';
+import { Popover } from '../ui/Popover.tsx';
+import { Meter } from '../ui/Progress.tsx';
+import { NotLoaded } from './NotLoaded.tsx';
+import { usePlace } from './place.tsx';
+import { STEPS, type StepMark } from './steps.ts';
+
+/** 顶栏：作品和集的位置、一集的步骤、预算。只在一部作品里面显示。 */
+export function TopBar() {
+  const place = usePlace();
+  const { workId, summary, failed, retry } = place;
+  return (
+    <header className="topbar">
+      <div className="crumbs">
+        {workId && summary && <Crumbs workId={workId} />}
+        {failed && <NotLoaded what={summary ? '最新进度' : '作品信息'} onRetry={retry} />}
+      </div>
+      {workId && <Steps context={{ ...place, workId }} />}
+      <div className="topbar-end">{summary && <BudgetPill />}</div>
+    </header>
+  );
+}
+
+function Crumbs({ workId }: { workId: string }) {
+  const { summary, episodeId } = usePlace();
+  const { pathname } = useLocation();
+  if (!summary) return null;
+  const { work, episodes } = summary;
+  const index = episodes.findIndex(({ id }) => id === episodeId);
+  const current = episodes[index];
+  const all = `/works/${workId}/episodes`;
+  return (
+    <>
+      <Link to={all} className="crumb" title={work.name}>
+        {work.name}
+      </Link>
+      {current && (
+        <>
+          <span className="crumb-separator" aria-hidden="true">
+            /
+          </span>
+          <Menu
+            trigger={
+              <button type="button" className="crumb current">
+                <span className="cut">{episodeLabel(index + 1, current.title)}</span>
+                <span className="visually-hidden">换一集</span>
+                <ChevronDown size={14} aria-hidden />
+              </button>
+            }
+          >
+            {episodes.map((episode, at) => (
+              <MenuLink
+                key={episode.id}
+                to={`/episodes/${episode.id}`}
+                current={episode.id === episodeId}
+              >
+                {episodeLabel(at + 1, episode.title)}
+              </MenuLink>
+            ))}
+            <MenuFooter>
+              <MenuLink to={all} icon={Layers} current={pathname === all}>
+                管理全部集
+              </MenuLink>
+            </MenuFooter>
+          </Menu>
+        </>
+      )}
+    </>
+  );
+}
+
+function Steps({ context }: { context: Parameters<(typeof STEPS)[number]['to']>[0] }) {
+  const { pathname } = useLocation();
+  return (
+    <nav className="steps" aria-label="这一集的步骤">
+      {STEPS.map(({ label, icon: Icon, to, owns, mark }, index) => {
+        const active = owns.test(pathname);
+        const found = mark(context);
+        return (
+          <Fragment key={label}>
+            {index > 0 && <ChevronRight size={13} className="steps-separator" aria-hidden="true" />}
+            <Link
+              to={to(context)}
+              className={classes('step', active && 'active')}
+              aria-current={active ? 'step' : undefined}
+              title={found ? `${label}：${found.text}` : label}
+            >
+              <Icon size={15} aria-hidden />
+              {label}
+              {found && <Mark mark={found} />}
+            </Link>
+          </Fragment>
+        );
+      })}
+    </nav>
+  );
+}
+
+const MARK_ICONS: Record<'done' | 'todo', LucideIcon> = { done: CircleCheck, todo: CircleAlert };
+
+function Mark({ mark }: { mark: StepMark }) {
+  if (mark.kind === 'count') return <span className="step-count">{mark.text}</span>;
+  const Icon = MARK_ICONS[mark.kind];
+  return (
+    <>
+      <Icon size={14} strokeWidth={2.2} className={`step-${mark.kind}`} aria-hidden />
+      <span className="visually-hidden">{mark.text}</span>
+    </>
+  );
+}
+
+/** 预算用了多少。点开看怎么算的。 */
+function BudgetPill() {
+  const { workId, summary } = usePlace();
+  if (!summary || !workId) return null;
+  const { budget } = summary;
+  const real = spentCents(budget.spending.real);
+  // 花过真实的钱就先看真实的。模拟的金额一定写明是模拟。
+  const spent = real > 0 ? real : spentCents(budget.spending.simulated);
+  const simulated = real === 0;
+  const { limitCents } = budget;
+  return (
+    <Popover
+      title="预算"
+      trigger={
+        <button type="button" className={classes('budget-pill', limitCents === null && 'unset')}>
+          <Wallet size={15} aria-hidden />
+          <span className="visually-hidden">预算</span>
+          {limitCents === null ? (
+            '还没设预算'
+          ) : (
+            <>
+              {simulated && <Badge>模拟</Badge>}
+              <span>
+                <b>{(spent / 100).toFixed(2)}</b> / {limitCents / 100} 元
+              </span>
+              <span className="budget-meter" aria-hidden="true">
+                <Meter label="预算" value={spent} max={limitCents} valueText="" />
+              </span>
+            </>
+          )}
+        </button>
+      }
+    >
+      <BudgetSummary budget={budget} workId={workId} />
+      <ButtonLink to={`/works/${workId}/jobs`} size="small">
+        看每一笔花费
+      </ButtonLink>
+    </Popover>
+  );
+}
