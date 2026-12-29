@@ -66,13 +66,13 @@ function Editor({
   onShowDraft,
 }: Props & { loaded: Breakdown; onReload: () => void }) {
   const editor = useBreakdown(loaded, onReload);
-  useNewest(editor, episode);
   const rewriting = useRewriting(editor);
   const { content, source, saved, readOnly } = editor;
   const { act, open } = rewriting;
   const run = useCallback((operations: BreakdownOperation[]) => void act(operations), [act]);
   const [selection, setSelection] = useState<Selection>(NO_SELECTION);
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
+  useNewest(editor, episode, rewriting.isDirty || dialog !== null);
   const { known, limits } = saved;
   const issues = useMemo(
     () => (readOnly ? [] : checkBreakdown({ source, content, known, limits })),
@@ -264,12 +264,20 @@ function Editor({
   );
 }
 
-/** 列表里的版本比手上的新，就是在别处改过或确认了：等手上的存好，换成最新的。 */
-function useNewest({ saved, adopt, isSettled }: BreakdownEditor, { breakdowns }: ScriptEpisode) {
+/**
+ * 列表里的版本比手上的新，就是在别处改过或确认了：等手上的存好，换成最新的。确认之后就不能改，表单会收起来，所以
+ * 正写着时先不换，写的内容不会突然没有；点了保存，照常说明没有存上，把写的列出来。
+ */
+function useNewest(
+  { saved, adopt, isSettled }: BreakdownEditor,
+  { breakdowns }: ScriptEpisode,
+  isWriting: boolean,
+) {
   const listed = breakdowns.find(({ id }) => id === saved.id);
+  const isConfirmedElsewhere =
+    listed !== undefined && listed.episodeId !== null && !saved.confirmed;
   const isBehind =
-    listed !== undefined &&
-    (listed.version > saved.version || (listed.episodeId !== null && !saved.confirmed));
+    listed !== undefined && (isConfirmedElsewhere ? !isWriting : listed.version > saved.version);
   const { id } = saved;
   const version = listed?.version;
   // biome-ignore lint/correctness/useExhaustiveDependencies: 又改了一版时要再读一次

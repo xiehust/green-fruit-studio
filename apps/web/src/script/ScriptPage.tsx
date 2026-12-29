@@ -70,52 +70,51 @@ function Scripts({ loaded, url }: { loaded: WorkScripts; url: string }) {
   const { work, scripts } = latest;
   const episodes = scripts.flatMap((script) => script.episodes);
   const wanted = params.get('episode');
-  const episodeId = wanted ?? firstOpen(latest);
+  // 没有写明时，打开之后就一直是这一集：别处又导入了一份、确认了这一集，都不能自己换走。
+  const [opened, setOpened] = useState(() => firstOpen(latest));
+  const episodeId = wanted ?? opened ?? firstOpen(latest);
+  if (episodeId !== opened) setOpened(episodeId);
   useEnterScript(work.id, episodes.some(({ id }) => id === episodeId) ? episodeId : null);
   usePolling(episodes.some(isSplitting) ? 'busy' : null, refresh);
   useKeepFresh(read, affectsScript(work.id), { loaded });
 
-  const dialog = (
-    <ImportDialog
-      open={importing !== null}
-      paste={importing === 'paste'}
-      workId={work.id}
-      onClose={() => {
-        setImporting(null);
-        void refresh();
-      }}
-      onImported={() => void refresh()}
-    />
-  );
-  if (!episodeId) {
-    return (
-      <Page title="剧本">
-        <EmptyState
-          icon={ScrollText}
-          action={
-            <Button variant="primary" icon={Upload} onClick={() => setImporting('file')}>
-              导入剧本
-            </Button>
-          }
-        >
-          还没有剧本。导入一份写好的，自动拆成场和镜头；也可以不用剧本，直接在“分镜”里一集集建。
-        </EmptyState>
-        <LateImportProblem />
-        {dialog}
-      </Page>
-    );
-  }
   return (
     <>
-      <EpisodeLoader
-        key={episodeId}
-        id={episodeId}
-        scripts={latest}
-        listProblem={problem}
-        onListChanged={refresh}
-        onImport={setImporting}
+      {episodeId ? (
+        <EpisodeLoader
+          key={episodeId}
+          id={episodeId}
+          scripts={latest}
+          listProblem={problem}
+          onListChanged={refresh}
+          onImport={setImporting}
+        />
+      ) : (
+        <Page title="剧本">
+          <EmptyState
+            icon={ScrollText}
+            action={
+              <Button variant="primary" icon={Upload} onClick={() => setImporting('file')}>
+                导入剧本
+              </Button>
+            }
+          >
+            还没有剧本。导入一份写好的，自动拆成场和镜头；也可以不用剧本，直接在“分镜”里一集集建。
+          </EmptyState>
+          <LateImportProblem />
+        </Page>
+      )}
+      {/* 有了第一份剧本，上面就整个换掉，所以放在外面：正导入到一半的才不会没有。 */}
+      <ImportDialog
+        open={importing !== null}
+        paste={importing === 'paste'}
+        workId={work.id}
+        onClose={() => {
+          setImporting(null);
+          void refresh();
+        }}
+        onImported={() => void refresh()}
       />
-      {dialog}
     </>
   );
 }

@@ -29,6 +29,7 @@ import { useTitle } from '../shell/Page.tsx';
 import { useEnterWork, usePlace } from '../shell/place.tsx';
 import { ShotTabs } from '../shot/ShotInspector.tsx';
 import { ShotProvider, type ShotTab } from '../shot/ShotProvider.tsx';
+import { useUnsavedShots } from '../shot/UnsavedShot.tsx';
 import { Button, ButtonLink, IconButton } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { useConfirm } from '../ui/Dialog.tsx';
@@ -102,6 +103,13 @@ function Canvas({ loaded, url }: { loaded: EpisodeCanvas; url: string }) {
   /** 预演正放到哪个镜头。只在画布上标出来，选中的和右边一栏都不变：那里有付费按钮。 */
   const playingShotId = usePlayingShot();
 
+  /** 选中的镜头刚在别处删掉，而这里还有没保存的内容。 */
+  const unsaved = useUnsavedShots();
+  const goneShotId =
+    target?.kind === 'shot' && !selection && unsaved.some(({ id }) => id === target.id)
+      ? target.id
+      : null;
+
   const quotes = useFillPrices(latest, progress);
   const [filling, setFilling] = useState<Filling>(null);
   const openFill = useCallback((scope: string) => setFilling(scope), []);
@@ -170,6 +178,7 @@ function Canvas({ loaded, url }: { loaded: EpisodeCanvas; url: string }) {
         canvas={latest}
         progress={progress}
         selection={selection}
+        goneShotId={goneShotId}
         slot={isExpanded ? slot : null}
         quote={quotes.whole}
         onFill={openFill}
@@ -318,6 +327,7 @@ function Side({
   canvas,
   progress,
   selection,
+  goneShotId,
   slot,
   onSelect,
   quote,
@@ -330,6 +340,8 @@ function Side({
   canvas: EpisodeCanvas;
   progress: EpisodeProgress;
   selection: Selection | null;
+  /** 已经删掉、但还有没保存的内容的镜头，先留着给人抄下来。 */
+  goneShotId: string | null;
   /** 画布上放制作过程的位置。没有展开时为 null。 */
   slot: HTMLElement | null;
   onSelect: (target: Target) => void;
@@ -340,7 +352,7 @@ function Side({
   onOpenChange: (isOpen: boolean) => void;
 }) {
   const { title, note } = useMemo(() => describe(canvas, selection), [canvas, selection]);
-  const shotId = selection?.kind === 'shot' ? selection.shot.id : null;
+  const shotId = selection?.kind === 'shot' ? selection.shot.id : goneShotId;
   // 收起时只是看不见：画布上的制作过程还要用它的内容，写到一半的也不会丢。
   return (
     <section className="inspector canvas-side" aria-label={title} hidden={!isOpen}>
@@ -366,6 +378,11 @@ function Side({
         />
       </header>
       <div className="canvas-side-body">
+        {goneShotId && (
+          <Notice tone="warning" role="alert">
+            <p>这个镜头刚在别处删掉了，写的存不上。要用的话先抄下来；改回原样或离开后就没有了。</p>
+          </Notice>
+        )}
         {shotId ? (
           <ShotSide
             shotId={shotId}

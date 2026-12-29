@@ -4,7 +4,9 @@ import { buildEpisode } from './episode.ts';
 import { at, play, stills, strip } from './preview.ts';
 import { card, count, openScript, saved } from './script.ts';
 import {
+  answer,
   createLook,
+  createWork,
   listedShot,
   loseNextResponse,
   openReadyShot,
@@ -185,6 +187,70 @@ test('拆分稿：别处改的马上看得到；没收到确认的回答时，�
   ).toBeVisible();
   await expect(other.getByRole('heading', { name: '已经确认，镜头建好了' })).toBeVisible(SOON);
   await other.context().close();
+});
+
+test('空的剧本页上正粘贴着，别处先导入了一份：写的还在；别处再导入，也不会自己换到那一份', async ({
+  page,
+}) => {
+  await signIn(page);
+  await createWork(page, '别处先导入');
+  const workId = new URL(page.url()).pathname.split('/')[2];
+  const importElsewhere = async (text: string) => {
+    const response = await page.request.post(`/api/works/${workId}/scripts`, {
+      headers: { origin: new URL(page.url()).origin },
+      data: { requestId: crypto.randomUUID(), name: '', text },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+  };
+  await openLive(page, `/works/${workId}/script`);
+  await page.getByRole('button', { name: '导入剧本' }).click();
+  const dialog = page.getByRole('dialog', { name: '导入剧本' });
+  await dialog.getByRole('button', { name: '粘贴文字' }).click();
+  const text = dialog.getByLabel('剧本', { exact: true });
+  await text.fill('写到一半的剧本');
+  await importElsewhere('第1集 先来的\n1-1 菜市场 日 外\n清晨的菜市场。');
+  await expect(page.getByText('清晨的菜市场。')).toBeAttached(SOON);
+  await expect(text).toHaveValue('写到一半的剧本');
+  await dialog.getByRole('button', { name: '关闭' }).click();
+  await answer(page, '粘贴的内容还没有导入', '不要了');
+
+  const list = page.waitForResponse((response) => response.url().endsWith('/scripts'));
+  await importElsewhere('第1集 后来的\n1-1 天台 夜 外\n风很大。');
+  await list;
+  await page.waitForTimeout(500);
+  await expect(page.getByText('清晨的菜市场。')).toBeVisible();
+});
+
+test('正写着时别处确认了、删掉了：写的都不会突然没有', async ({ page }) => {
+  const { url } = await openScript(page, '写着时确认');
+  await openLive(page, url);
+  await card(page, 1).click();
+  await page.getByRole('button', { name: '改写' }).click();
+  const form = page.getByRole('form', { name: /^改写镜头/ });
+  await form.getByLabel('动作').fill('写到一半的动作');
+  const other = await anotherBrowser(page);
+  await openLive(other, url);
+  const noticed = page.waitForResponse((one) => /script-episodes\/[^/]+$/.test(one.url()));
+  await other.getByRole('button', { name: '确认，去做设定' }).click();
+  await expect(other).toHaveURL(/\/settings$/);
+  await noticed;
+  await page.waitForTimeout(500);
+  await expect(form.getByLabel('动作')).toHaveValue('写到一半的动作');
+  await form.getByRole('button', { name: '改好了' }).click();
+  await expect(page.getByText(/写到一半的动作/).first()).toBeVisible();
+  await expect(page.getByRole('heading', { name: '已经确认，镜头建好了' })).toBeVisible();
+  await other.context().close();
+
+  const { episodeId, shotId } = await openReadyShot(page, { name: '写着时删掉' });
+  await openLive(page, `/episodes/${episodeId}?shot=${shotId}`);
+  const action = page.getByLabel('动作');
+  await action.fill('还没有存的');
+  const removed = await page.request.delete(`/api/shots/${shotId}`, {
+    headers: { origin: new URL(page.url()).origin },
+  });
+  expect(removed.ok()).toBe(true);
+  await expect(page.getByText('这个镜头刚在别处删掉了')).toBeVisible(SOON);
+  await expect(action).toHaveValue('还没有存的');
 });
 
 test('正拖着镜头时画布不变，松开之后才换成新的', async ({ page }) => {
