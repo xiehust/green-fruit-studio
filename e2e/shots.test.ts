@@ -17,6 +17,7 @@ import {
   save,
   shotList,
   signIn,
+  stepLink,
   uploadImage,
   uploadLookImages,
   workCard,
@@ -217,7 +218,7 @@ test('新建一集写到一半时，离开前先确认；建好以后离开，�
   await page.getByRole('button', { name: /换一集$/ }).click();
   await page.getByRole('menuitem', { name: '管理全部集' }).click();
   await page.getByLabel('标题（可以不填）').fill('写到一半');
-  await openStep(page, '设定');
+  await stepLink(page, '设定').click();
   await answer(page, '有未保存的修改', '留在这里');
   await expect(page.getByLabel('标题（可以不填）')).toHaveValue('写到一半');
   await page.getByRole('button', { name: '新建' }).click();
