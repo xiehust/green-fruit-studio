@@ -1,5 +1,11 @@
 import { afterAll, beforeAll, expect, test } from 'vitest';
-import { ORIGIN, type Studio, startStudio } from '../../../test/support/studio.ts';
+import {
+  FROM_PAGE,
+  ORIGIN,
+  PASSWORD,
+  type Studio,
+  startStudio,
+} from '../../../test/support/studio.ts';
 import { PUBLIC_ROUTES } from '../src/access.ts';
 
 let studio: Studio;
@@ -135,7 +141,7 @@ test('未登录时，其他接口都返回 401，包括忘记配置权限的新�
     ['POST', '/not-an-api'],
   ] as const;
   for (const [method, url] of checks) {
-    const response = await studio.app.inject({ method, url, headers: { origin: ORIGIN } });
+    const response = await studio.app.inject({ method, url, headers: FROM_PAGE });
     expect([method, url, response.statusCode]).toEqual([method, url, 401]);
     expect(response.json().error).toBe('not_signed_in');
   }
@@ -155,7 +161,25 @@ test('写操作的来源不对或缺失时被拒绝，登录也一样', async ()
   const work = { name: '跨站', aspectRatio: '9:16', styleType: 'anime', styleDescription: '' };
   const cookies = Object.fromEntries(admin.cookies);
 
-  for (const headers of [{}, { origin: 'null' }, { origin: 'https://evil.example' }]) {
+  const { host } = FROM_PAGE;
+  for (const headers of [
+    { host },
+    { host, origin: 'null' },
+    { host, origin: 'https://evil.example' },
+    // 同一台机器上别的端口的网页，和这里算同一个站点，浏览器会带上 Cookie，只能靠来源挡住。
+    { host, origin: 'http://127.0.0.1:3000' },
+    { host, origin: 'http://127.0.0.1' },
+    { host, origin: 'http://localhost:4100' },
+    { host, origin: `https://${host}` },
+    // 域名临时指回本机：来源和地址一样，但不是本机的写法。
+    { host: 'evil.example:4100', origin: 'http://evil.example:4100' },
+    { host: '127.0.0.1.evil.example:4100', origin: 'http://127.0.0.1.evil.example:4100' },
+    { host: 'evil.localhost:4100', origin: 'http://evil.localhost:4100' },
+    // 从局域网连进来的。平时根本连不上，监听错了也不能用。
+    { host: '192.168.1.5:4100', origin: 'http://192.168.1.5:4100' },
+    { host: '127.0.0.1:4100@evil.example', origin: 'http://127.0.0.1:4100@evil.example' },
+    { host: '', origin: 'http://' },
+  ]) {
     for (const url of ['/api/works', '/api/session']) {
       const response = await studio.app.inject({
         method: 'POST',
@@ -173,13 +197,53 @@ test('写操作的来源不对或缺失时被拒绝，登录也一样', async ()
   expect((await admin.send('GET', '/api/works')).json()).toEqual([]);
 });
 
+test('经 SSH 转发换了端口，或者用 localhost 打开，都不用设置就能用', async () => {
+  await studio.addAccount('forwarded', 'admin');
+  for (const host of [
+    '127.0.0.1:4101',
+    'localhost:4100',
+    'localhost:52000',
+    'localhost',
+    '[::1]:8080',
+  ]) {
+    const response = await studio.app.inject({
+      method: 'POST',
+      url: '/api/session',
+      headers: { host, origin: `http://${host}` },
+      payload: { username: 'forwarded', password: PASSWORD },
+    });
+    expect([host, response.statusCode]).toEqual([host, 200]);
+  }
+});
+
+test('经 https 对外提供时，来源必须是设置的那个地址，和请求的地址无关', async () => {
+  const appOrigin = 'https://studio.example';
+  const secure = await startStudio({ config: { appOrigin, trustedProxies: ['127.0.0.1'] } });
+  try {
+    await secure.addAccount('outside', 'admin');
+    const signIn = async (headers: Record<string, string>) => {
+      const response = await secure.app.inject({
+        method: 'POST',
+        url: '/api/session',
+        headers: { 'x-forwarded-proto': 'https', ...headers },
+        payload: { username: 'outside', password: PASSWORD },
+      });
+      return response.statusCode;
+    };
+    expect(await signIn({ host: '127.0.0.1:4100', origin: appOrigin })).toBe(200);
+    expect(await signIn({ host: '127.0.0.1:4100', origin: 'http://127.0.0.1:4100' })).toBe(403);
+  } finally {
+    await secure.stop();
+  }
+});
+
 test('表单和纯文本格式的写操作被拒绝', async () => {
   const admin = await studio.signedIn('content-type-admin', 'admin');
   for (const type of ['text/plain', 'application/x-www-form-urlencoded']) {
     const response = await studio.app.inject({
       method: 'POST',
       url: '/api/works',
-      headers: { origin: ORIGIN, 'content-type': type },
+      headers: { ...FROM_PAGE, 'content-type': type },
       cookies: Object.fromEntries(admin.cookies),
       payload: '{}',
     });

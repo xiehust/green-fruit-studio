@@ -62,7 +62,9 @@ const wait = async (episodeId: string, status: 'succeeded' | 'failed') =>
 test('几集一起拆，全部完成；能看到进度', async () => {
   const { ids } = await submit(SCRIPTS.多集 ?? '');
   worker = await startWorker(studio, { stepMs: 2000 });
-  await expect.poll(async () => (await jobOf(ids[0])).receivedChars).toBeGreaterThan(0);
+  await expect
+    .poll(async () => (await jobOf(ids[0])).receivedChars, { timeout: 15_000 })
+    .toBeGreaterThan(0);
   expect((await jobOf(ids[0])).status).toBe('submitting');
   for (const id of ids) await wait(id, 'succeeded');
   expect((await me.latest(ids[1] ?? '')).content.scenes[0]?.location).toBe('长途车站');

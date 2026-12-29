@@ -1,0 +1,14 @@
+{
+  "name": "@green-fruit/cli",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@green-fruit/api": "*",
+    "@green-fruit/db": "*",
+    "@green-fruit/jobs": "*",
+    "@green-fruit/shared": "*",
+    "pg": "8.23.1",
+    "yauzl": "3.4.0",
+    "zod": "4.6.7"
+  }
+}

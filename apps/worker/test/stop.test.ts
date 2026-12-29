@@ -4,6 +4,7 @@ import { createServer } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Job } from '@green-fruit/shared';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { PASSWORD } from '../../../test/support/password.ts';
 import { postgresEnv } from '../../../test/support/postgres.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { settingsClient } from '../../api/test/support.ts';
@@ -27,6 +28,7 @@ async function freePort(): Promise<string> {
 
 /** 像在终端里一样启动：全部进程在同一组，按 Ctrl+C 时每个进程都会收到信号。 */
 async function startServices(script: 'start' | 'dev', stepMs: number) {
+  const webPort = await freePort();
   const child = spawn('npm', script === 'start' ? ['start'] : ['run', 'dev'], {
     detached: true,
     env: {
@@ -35,7 +37,7 @@ async function startServices(script: 'start' | 'dev', stepMs: number) {
       ...postgresEnv(studio.connection),
       SESSION_SECRET: 's'.repeat(32),
       PORT: await freePort(),
-      WEB_PORT: await freePort(),
+      WEB_PORT: webPort,
       MEDIA_DIR: studio.mediaDirectory,
       SIMULATED_STEP_MS: String(stepMs),
     },
@@ -48,6 +50,7 @@ async function startServices(script: 'start' | 'dev', stepMs: number) {
   }
   const group = -(child.pid as number);
   return {
+    webOrigin: `http://127.0.0.1:${webPort}`,
     output: () => output,
     pressCtrlC: () => process.kill(group, 'SIGINT'),
     /** 整组进程都退出了。 */
@@ -67,6 +70,21 @@ async function startServices(script: 'start' | 'dev', stepMs: number) {
   };
 }
 
+/** 开发时网页和接口不在同一个端口，由 Vite 转过去。从网页登录要能通过来源检查，别的网站不行。 */
+async function signInThrough(origin: string) {
+  const signIn = (from: string) =>
+    fetch(`${origin}/api/session`, {
+      method: 'POST',
+      headers: { origin: from, 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'owner', password: PASSWORD }),
+    }).then(
+      (response) => response.status,
+      () => 0,
+    );
+  await expect.poll(() => signIn(origin), { timeout: 30_000 }).toBe(200);
+  expect(await signIn('http://example.com')).toBe(403);
+}
+
 test.each([
   ['start', 1],
   ['start', 3],
@@ -83,6 +101,7 @@ test.each([
       expect(services.output(), '请先关掉这个目录里正在运行的 npm run dev').not.toContain(
         'another Vite',
       );
+      if (script === 'dev') await signInThrough(services.webOrigin);
       const [job] = (await me.speak(shot.id)).jobs as [Job];
       // 已经发给供应商，正在等回答。
       await expect
