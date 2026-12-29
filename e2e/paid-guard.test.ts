@@ -287,15 +287,15 @@ test('页面自己换了镜头，付费按钮停住；自己点过去的不停',
 
   // 过一会儿，页面自己换过去。
   await page.waitForTimeout(700);
-  await pay(page).hover();
-  const at = await middleOf(pay(page));
   await page.evaluate(() => history.back());
   await expect(page.getByRole('heading', { level: 1, name: '镜头 2' })).toBeVisible();
   await expect(panel(page)).toContainText(
     '刚才是 MAGI-2（批量），1.50 元；现在是 MAGI-2（批量），6.00 元',
   );
-  await page.waitForTimeout(900);
-  await page.mouse.dblclick(...at);
+  await pay(page).scrollIntoViewIfNeeded();
+  await page.waitForTimeout(800);
+  await page.mouse.dblclick(...(await middleOf(pay(page))));
+  await expect(accept(page)).toBeVisible();
   await expect(pay(page)).toBeDisabled();
   await expect(records(page)).toHaveCount(0);
   await accept(page).click();
