@@ -5,5 +5,5 @@
  */
 const port = Number(process.env.E2E_PORT || 4199) + 20;
 export const TEXT_MODEL_STUDIO = { port, url: `http://127.0.0.1:${port}` };
-export const FAKE_PROVIDER_PORT = port + 1;
+export const FAKE_PROVIDER_PORT = port + 10;
 export const FAKE_PROVIDER_HOST = `127.0.0.1:${FAKE_PROVIDER_PORT}`;

@@ -22,11 +22,13 @@ const env = {
   PORT: process.env.E2E_PORT,
   SESSION_SECRET: randomBytes(32).toString('hex'),
   MEDIA_DIR: mediaDirectory,
-  // 假供应商的地址，只有 text-model-studio.ts 的那一套会填。
-  MODEL_ALLOWED_HOSTS: process.env.E2E_MODEL_HOSTS ?? '',
   // 让模拟供应商快一点，但仍然看得到中间的状态。
   SIMULATED_STEP_MS: '1000',
 };
+
+// 测试自己启动的假供应商，只有 text-model-studio.ts 的那一套有。
+const { E2E_MODEL_HOSTS } = process.env;
+if (E2E_MODEL_HOSTS) Object.assign(env, { MODEL_ALLOWED_HOSTS: E2E_MODEL_HOSTS });
 
 async function runCommand(args: string[], input = '') {
   const command = spawn(process.execPath, args, { env, stdio: ['pipe', 'inherit', 'inherit'] });
