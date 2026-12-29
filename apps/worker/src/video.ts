@@ -152,7 +152,7 @@ export async function pollVideo(context: Context, job: JobRow, vendor: VideoVend
       return;
     case 'succeeded': {
       const model = videoModelOf(job);
-      const isKnown = isUsage(status.usage);
+      const isKnown = isUsage(job, status.usage);
       if (!model || (!isKnown && !status.resultUrl)) {
         const problem = '供应商说已经生成好，但没有给用量和下载地址，还不能结算，会继续查';
         await transitions.postpone(db, job, problem, await retryAfter(context, job, vendor));
@@ -161,7 +161,7 @@ export async function pollVideo(context: Context, job: JobRow, vendor: VideoVend
       // 没有给用量时，视频也已经在了，不能因此丢掉它：按请求的时长结算，并写明。
       const usage = isKnown ? status.usage : requestedUsage(job);
       const cents = modeOf(model, job.video_mode).cents(usage);
-      const basis = isKnown ? undefined : `供应商没有给时长，按请求的 ${usage.seconds} 秒`;
+      const basis = isKnown ? undefined : `供应商没有给能用的时长，按请求的 ${usage.seconds} 秒`;
       const started = await transitions.startDownloading(db, job, cents, basis);
       if (started && !signal.aborted) {
         await download(context, { ...job, status: 'downloading', attempts: 0 }, vendor, status);
@@ -212,10 +212,10 @@ const download = (
       return vendor.download(resultUrl, context.signal);
     },
     // 供应商没有给时长时，和请求的比。差得多就停下来让人看过再决定，不能直接算完成。
-    expectedMs: (isUsage(usage) ? usage : requestedUsage(job)).seconds * 1000,
-    expectedBy: isUsage(usage) ? undefined : '请求的',
+    expectedMs: (isUsage(job, usage) ? usage : requestedUsage(job)).seconds * 1000,
+    expectedBy: isUsage(job, usage) ? undefined : '请求的',
     // 之前是按请求的时长结算的，把真正的时长也记下来，方便和账单对照。
-    describe: isUsage(usage)
+    describe: isUsage(job, usage)
       ? undefined
       : (durationMs) =>
           `。文件实际 ${durationMs / 1000} 秒，之前按请求的 ${requestedUsage(job).seconds} 秒结算`,
@@ -232,9 +232,15 @@ const isOtherAccount = (job: JobRow, vendor: VideoVendor) =>
 const OTHER_ACCOUNT =
   '提交之后换过密钥，现在的密钥查不到这个任务，它可能属于另一个账户。请换回原来的密钥，会自动接着查';
 
-/** 用量来自供应商，可能缺失。缺了就不能结算，不能当成 0。 */
-const isUsage = (usage: Partial<VideoUsage> | undefined): usage is VideoUsage =>
-  Number(usage?.seconds) > 0 && Number.isInteger(usage?.images) && Number(usage?.images) >= 0;
+/**
+ * 用量来自供应商，可能缺失，也可能离谱。比模型能生成的还长，就不能拿来结算：金额会占满预算，
+ * 太大时还存不进数据库，任务就一直卡在那里。缺了也不能当成 0。
+ */
+const isUsage = (job: JobRow, usage: Partial<VideoUsage> | undefined): usage is VideoUsage =>
+  Number(usage?.seconds) > 0 &&
+  Number(usage?.seconds) <= (videoModelOf(job)?.capabilities.maxSeconds ?? 0) &&
+  Number.isInteger(usage?.images) &&
+  Number(usage?.images) >= 0;
 
 async function queryOrPostpone(
   context: Context,

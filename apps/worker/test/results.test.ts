@@ -359,7 +359,7 @@ test.each([undefined, {}, { seconds: 0, images: 4 }, { seconds: 5 }])(
     const done = await wait(await me.submitVideo(shot), 'succeeded');
     expect(done.costCents).toBe(250);
     const steps = done.events.map(({ message }) => message).join();
-    expect(steps).toContain('供应商没有给时长，按请求的 5 秒结算 2.50 元');
+    expect(steps).toContain('供应商没有给能用的时长，按请求的 5 秒结算 2.50 元');
     expect(steps).toMatch(/文件实际 5(\.\d+)? 秒，之前按请求的 5 秒结算/);
   },
 );

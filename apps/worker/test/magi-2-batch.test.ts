@@ -634,12 +634,15 @@ test('在跑的时候换成另一个账户的密钥：编号留着，换回来�
   await wait(job, 'succeeded');
 });
 
-test('供应商没有给时长：视频照样下载，按请求的时长结算并写明', async () => {
-  context.fake.state.outputDuration = null;
+test.each<[string, number | null]>([
+  ['没有给时长', null],
+  ['给的时长比模型能生成的还长', 1e12],
+])('供应商%s：视频照样下载，按请求的时长结算并写明', async (_what, duration) => {
+  context.fake.state.outputDuration = duration;
   await start();
   const done = await wait(await submit(), 'succeeded');
   expect(costOf(done)).toEqual({ costCents: CENTS, costState: 'settled' });
-  expect(messages(done)).toContain('供应商没有给时长，按请求的 5 秒结算 1.50 元');
+  expect(messages(done)).toContain('供应商没有给能用的时长，按请求的 5 秒结算 1.50 元');
   expect(messages(done)).toContain('文件实际');
 });
 
