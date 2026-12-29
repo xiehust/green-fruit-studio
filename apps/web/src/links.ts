@@ -52,8 +52,8 @@ export function todoPath(todo: HomeTodo): string | null {
   }
 }
 
-/** 一次做很多镜头时，不能做的去哪里处理。 */
-export function batchReasonPath({ place, shotId }: BatchReason): string {
+/** 一次做很多镜头时，不能做的去哪里处理。from 是现在的地址，设置好模型之后回来。 */
+export function batchReasonPath({ place, shotId }: BatchReason, from: string): string {
   switch (place.kind) {
     case 'look':
       return `/looks/${place.id}`;
@@ -62,7 +62,7 @@ export function batchReasonPath({ place, shotId }: BatchReason): string {
     case 'character':
       return `/characters/${place.id}`;
     case 'models':
-      return '/models';
+      return modelSettingsPath('video', from);
     case 'job':
       return `/shots/${shotId}#job-${place.id}`;
     case 'speech':

@@ -1,4 +1,6 @@
 import {
+  type ImageModelOption,
+  isPicturePurpose,
   isVideoProtocol,
   type ModelSettings,
   type Protocol,
@@ -8,6 +10,7 @@ import {
   type Purpose,
   type PurposeSettings,
   TEXT_PROTOCOLS,
+  type TextModelSettings,
 } from '@green-fruit/shared';
 
 /**
@@ -43,14 +46,44 @@ export const visibleKinds = ({ imageModels }: ImageModels) =>
 export const purposeOf = (settings: ModelSettings, purpose: Purpose) =>
   settings.purposes.find((one) => one.purpose === purpose);
 
-/** 有没有哪个用途还在用模拟的。跟着别的用途走的不另算。 */
-export function isSimulated(settings: ModelSettings, kind: ModelKind): boolean {
-  if (kind === 'video') return defaultVideoModel(settings)?.simulated ?? false;
-  const isUnset = ({ purpose, modelId, image }: PurposeSettings) =>
-    kind === 'text' ? !modelId && !PURPOSE_FOLLOWS[purpose] : !image;
-  const isOfKind = ({ purpose }: PurposeSettings) =>
-    (purpose === 'look_image' || purpose === 'location_image') === (kind === 'image');
-  return settings.purposes.some((one) => isOfKind(one) && isUnset(one));
+/** 停用了的不能再选。 */
+export const isOff = (provider: Provider, model: Pick<TextModelSettings, 'disabledAt'>) =>
+  Boolean(provider.disabledAt || model.disabledAt);
+
+/** 选着的语言模型现在用不了：停用了，或者密钥解不开。 */
+export const isTextBroken = (provider: Provider, model: Pick<TextModelSettings, 'disabledAt'>) =>
+  isOff(provider, model) || provider.key?.usable === false;
+
+/** 选着的图片模型现在用不了。 */
+export const isImageBroken = (provider: Provider, model: Pick<ImageModelOption, 'retired'>) =>
+  model.retired || provider.disabledAt !== null || provider.key?.usable === false;
+
+/** 一个用途现在怎样，标签上只写要主人留意的两种。跟着别的用途走的不另算。 */
+type Trouble = 'broken' | 'simulated' | null;
+function troubleOf(settings: ModelSettings, { purpose, modelId, image }: PurposeSettings): Trouble {
+  const { providers, imageModels } = settings;
+  if (isPicturePurpose(purpose)) {
+    if (!image) return 'simulated';
+    const provider = providers.find(({ id }) => id === image.providerId);
+    const model = imageModels.find(({ id }) => id === image.modelId);
+    return provider && model && !isImageBroken(provider, model) ? null : 'broken';
+  }
+  if (!modelId) return PURPOSE_FOLLOWS[purpose] ? null : 'simulated';
+  const provider = providers.find(({ models }) => models.some(({ id }) => id === modelId));
+  const model = provider?.models.find(({ id }) => id === modelId);
+  return provider && model && !isTextBroken(provider, model) ? null : 'broken';
+}
+
+/** 这一类里最要紧的一种情况，写在标签上，在别的类里也看得见。 */
+export function troubleIn(settings: ModelSettings, kind: ModelKind): Trouble {
+  const model = defaultVideoModel(settings);
+  const all =
+    kind === 'video'
+      ? [!model?.available ? 'broken' : model.simulated ? 'simulated' : null]
+      : settings.purposes
+          .filter(({ purpose }) => isPicturePurpose(purpose) === (kind === 'image'))
+          .map((one) => troubleOf(settings, one));
+  return all.includes('broken') ? 'broken' : all.includes('simulated') ? 'simulated' : null;
 }
 
 export const defaultVideoModel = ({ videoModels, videoDefault }: ModelSettings) =>

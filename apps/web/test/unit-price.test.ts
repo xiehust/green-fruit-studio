@@ -28,6 +28,8 @@ test('按模型名认出官方单价，前后的区域、供应商和日期不�
     'claude-opus-5-6',
     'global.anthropic.claude-opus-5-6',
     'anthropic/claude-opus-5-6',
+    'claude-opus-5.6',
+    'anthropic/claude-opus-5.6',
     'us.anthropic.claude-opus-5-6-20260901-v1:0',
   ]) {
     expect(officialPrice(name)).toEqual(opus);
@@ -35,6 +37,8 @@ test('按模型名认出官方单价，前后的区域、供应商和日期不�
   expect(officialPrice('claude-opus-5')).toEqual({ input: 500, output: 2500 });
   expect(officialPrice('my-claude-opus-5-6')).toBeNull();
   expect(officialPrice('claude-opus-5-6-mini')).toBeNull();
+  expect(officialPrice('gpt-6.2-sol')).toEqual({ input: 200, output: 1000 });
+  expect(officialPrice('gpt-6-2-sol')).toBeNull();
   expect(officialPrice('constructor')).toBeNull();
 });
 

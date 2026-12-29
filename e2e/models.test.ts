@@ -962,6 +962,7 @@ test('返回的地址只认自己的页面，不会被链接带到别处；写�
     [`/works/${id}/script?episode=${id}`, '回到剧本'],
     [`/works/${id}`, '回到作品设置'],
     [`/episodes/${id}`, '回到画布'],
+    [`/episodes/${id}/shots`, '回到这一集'],
     [`/shots/${id}`, '回到镜头'],
     [`/looks/${id}`, '回到设定'],
   ] as const) {
@@ -1019,10 +1020,11 @@ test('把美元当成元填时提醒，一点就按美元换算，汇率能改�
   await addModel(page, model, ['5', '20']);
   await expect(opened(page)).toContainText('单价可能填成了美元');
   await expect(opened(page)).toContainText('输入 4 美元、输出 20 美元，约 32 元和 160 元');
-  await page.getByRole('button', { name: '这是美元，帮我换算' }).click();
+  await opened(page).getByRole('button', { name: '这是美元，帮我换算' }).click();
   const form = page.getByRole('form', { name: `修改 ${model}` });
   await expect(form.getByLabel('输入单价（美元/百万 token）')).toHaveValue('5');
   await expect(form).toContainText('存成 40 元');
+  await expect(form).toContainText('改了只影响以后的花费，已经记下的不会重算');
   await form.getByLabel('输入单价（美元/百万 token）').fill('4');
   await form.getByLabel(/^汇率/).fill('7.1');
   await expect(form).toContainText('存成 28.40 元');
@@ -1047,6 +1049,70 @@ test('把美元当成元填时提醒，一点就按美元换算，汇率能改�
   await adder.getByLabel(/^汇率/).fill('8');
   await adder.getByRole('button', { name: '添加', exact: true }).click();
   await expect(row(page, 'claude-haiku-4-5')).toContainText('8 元');
+});
+
+test.describe('按美元换算时又有别的修改，不会算两次，也不会把美元当成元存下', () => {
+  const MODEL = 'global.anthropic.claude-opus-5-6';
+  const usd = (page: Page) => page.getByLabel('输入单价（美元/百万 token）');
+  const save = (page: Page) =>
+    page.getByRole('form', { name: `修改 ${MODEL}` }).getByRole('button', { name: '保存' });
+  /** 单价填成了 5 和 20 元，已经点了换算，还没有保存。 */
+  async function startConverting(page: Page) {
+    await signIn(page);
+    await createProvider(page);
+    await addModel(page, MODEL, ['5', '20']);
+    await opened(page).getByRole('button', { name: '这是美元，帮我换算' }).click();
+    await expect(usd(page)).toHaveValue('5');
+  }
+  /** 重新读一遍，看真正存下的。 */
+  async function expectStored(page: Page, input: string, output: string) {
+    await expect(page.getByText('已保存', { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(row(page, MODEL).getByRole('cell').nth(2)).toHaveText(input);
+    await expect(row(page, MODEL).getByRole('cell').nth(3)).toHaveText(output);
+  }
+
+  test('两个窗口都点了换算，后保存的选“保留我的修改”', async ({ page, context }) => {
+    await startConverting(page);
+    const other = await context.newPage();
+    await other.goto(page.url());
+    await opened(other).getByRole('button', { name: '这是美元，帮我换算' }).click();
+    await save(other).click();
+    await expect(other.getByText('已保存', { exact: true })).toBeVisible();
+
+    await save(page).click();
+    await page.getByRole('button', { name: /^保留我的修改/ }).click();
+    await expect(usd(page)).toHaveValue('5');
+    await save(page).click();
+    await expectStored(page, '40 元', '160 元');
+  });
+
+  test('没收到回答，其实已经存上，之后又改了数字', async ({ page }) => {
+    await startConverting(page);
+    await loseNextResponse(page, '**/api/text-models/*', 'PATCH');
+    await save(page).click();
+    await expect(page.getByText('不确定有没有保存成功')).toBeInViewport();
+    await usd(page).fill('4');
+    await save(page).click();
+    await expectStored(page, '32 元', '160 元');
+  });
+
+  test('保存还没结束，又改了数字', async ({ page }) => {
+    await startConverting(page);
+    const release = Promise.withResolvers<void>();
+    await page.route('**/api/text-models/*', async (route) => {
+      if (route.request().method() === 'PATCH') await release.promise;
+      await route.continue();
+    });
+    await save(page).click();
+    await expect(page.getByText('正在保存…')).toBeVisible();
+    await usd(page).fill('4');
+    release.resolve();
+    await expect(page.getByText('有未保存的修改')).toBeVisible();
+    await expect(usd(page)).toHaveValue('4');
+    await save(page).click();
+    await expectStored(page, '32 元', '160 元');
+  });
 });
 
 test('添加时先列出已经有的；地址填得和已有的一样时提醒直接用它', async ({ page }) => {
@@ -1196,7 +1262,7 @@ test('整个 studio 默认的视频：新作品照它来，已有的不变；第
   await answer(page, `会影响：新作品默认的视频、“${added}”`, '取消');
 
   // 默认已经是真实的，也不能因此少问一次。
-  await openReadyShot(page, { name: unique('要花钱的') });
+  const { episodeId } = await openReadyShot(page, { name: unique('要花钱的') });
   await openTab(page, '生成');
   const videos: string[] = [];
   page.on('request', (request) => {
@@ -1206,6 +1272,36 @@ test('整个 studio 默认的视频：新作品照它来，已有的不变；第
   await page.getByRole('button', { name: /^花 2\.50 元 生成视频/ }).click();
   await answer(page, 'MAGI-2 会真的花钱，要用它吗', '取消');
   expect(videos).toEqual([]);
+
+  // 换密钥、删除之前，也写明单独选了它的镜头。
+  await page.goto('/models/video');
+  await openConnection(page, 'Sand.ai');
+  await page.getByRole('button', { name: '更换' }).click();
+  await expect(opened(page)).toContainText('会影响：新作品默认的视频');
+  await expect(opened(page)).toContainText('单独选了它的镜头也会用新的');
+  await page.getByRole('button', { name: '不换了' }).click();
+  await page.getByRole('button', { name: '删除 Sand.ai' }).click();
+  await answer(page, '单独选了它的镜头也不能再生成', '取消');
+
+  // 停用之后，在别的类里也看得出来；批量里的“去处理”直接到视频，处理好能回来。
+  const enabled = page.getByRole('switch', { name: '启用 Sand.ai' });
+  await enabled.click();
+  await answer(page, '会影响', '停用');
+  await expect(card).toContainText('现在不能用');
+  await tab(page, 'text').click();
+  await expect(tab(page, 'video')).toContainText('有不能用的');
+  await page.goto(`/episodes/${episodeId}/shots`);
+  await page.getByRole('button', { name: '补齐整集' }).click();
+  await page
+    .getByRole('region', { name: '现在不能做的' })
+    .getByRole('link', { name: '去处理' })
+    .click();
+  await expect(tab(page, 'video')).toHaveAttribute('aria-current', 'page');
+  await enabled.click();
+  await expect(enabled).toBeChecked();
+  await expect(tab(page, 'video')).not.toContainText('有不能用的');
+  await page.getByRole('link', { name: '回到这一集' }).first().click();
+  await expect(page).toHaveURL(new RegExp(`/episodes/${episodeId}/shots$`));
 
   await page.goto('/models/video');
   await choose(model, '模拟 MiniMax H3');

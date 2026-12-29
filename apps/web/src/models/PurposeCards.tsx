@@ -33,8 +33,16 @@ import { useConfirm } from '../ui/Dialog.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { Select } from '../ui/Select.tsx';
 import { notify } from '../ui/Toast.tsx';
-import { isOff } from './describe.ts';
-import { defaultVideoModel, KIND_LABELS, kindsOf, type ModelKind, purposeOf } from './kinds.ts';
+import {
+  defaultVideoModel,
+  isImageBroken,
+  isOff,
+  isTextBroken,
+  KIND_LABELS,
+  kindsOf,
+  type ModelKind,
+  purposeOf,
+} from './kinds.ts';
 import { formatUnitPrice, priceNoticeId } from './ModelForm.tsx';
 import { suspectPrice } from './unit-price.ts';
 
@@ -279,7 +287,7 @@ function textState(
   leader: TextPurpose | undefined,
 ) {
   if (!used) return leader ? { tone: 'warn' as const, text: '没有模型' } : SIMULATED;
-  if (used.off || (used.provider.key && !used.provider.key.usable)) return UNUSABLE;
+  if (isTextBroken(used.provider, used.model)) return UNUSABLE;
   if (!used.model.lastTest) return { text: '没测试过' };
   return used.model.lastTest.ok ? USABLE : { tone: 'bad' as const, text: '测试没有通过' };
 }
@@ -333,7 +341,7 @@ function PictureCard({
   const ownKey = saved.image ? `${saved.image.providerId}/${saved.image.modelId}` : '';
   const used = all.find(({ key }) => key === ownKey);
   const options = all.filter(({ key, off }) => !off || key === ownKey);
-  const isUnusable = used && (used.off || (used.provider.key && !used.provider.key.usable));
+  const isUnusable = used && isImageBroken(used.provider, used.model);
 
   const choose = (key: string) => {
     if (key === ownKey) return;

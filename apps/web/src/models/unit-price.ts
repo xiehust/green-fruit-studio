@@ -7,6 +7,9 @@ export interface PriceForm {
   currency: Currency;
   /** 1 美元是多少元。 */
   rate: string;
+  /** 每百万 token 多少钱，是元还是美元看 currency。 */
+  input: string;
+  output: string;
 }
 type Parsed = { cents: number | null } | { problem: string };
 
@@ -17,7 +20,11 @@ function parseTenThousandths(text: string): bigint | null {
 }
 
 /** 把填的单价换算成每百万 token 多少分。美元的不足一分按一分算，宁可多算。 */
-export function parseUnitPrice(text: string, label: string, { currency, rate }: PriceForm): Parsed {
+export function parseUnitPrice(
+  text: string,
+  label: string,
+  { currency, rate }: Pick<PriceForm, 'currency' | 'rate'>,
+): Parsed {
   if (currency === 'cny') return parseYuan(text, label);
   if (text.trim() === '') return { cents: null };
   const usd = parseTenThousandths(text);
@@ -78,7 +85,9 @@ export function officialPrice(name: string): OfficialPrice | null {
     .toLowerCase()
     .replace(/^.*\//, '')
     .replace(/^([a-z]+\.){0,2}anthropic\./, '')
-    .replace(/(-v\d+(:\d+)?|[-@]\d{8}|-\d{4}-\d{2}-\d{2}|:\d+)+$/, '');
+    .replace(/(-v\d+(:\d+)?|[-@]\d{8}|-\d{4}-\d{2}-\d{2}|:\d+)+$/, '')
+    // 有的转售服务把 Claude 的版本写成 5.6。别家的点是名字的一部分，不动。
+    .replace(/^claude-.*/, (claude) => claude.replaceAll('.', '-'));
   const found = Object.hasOwn(OFFICIAL, bare) ? OFFICIAL[bare] : undefined;
   return found ? { input: found[0], output: found[1] } : null;
 }

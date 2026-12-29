@@ -19,23 +19,28 @@ import {
   suspectPrice,
 } from './unit-price.ts';
 
-interface ModelForm extends PriceForm {
+interface ModelForm {
   name: string;
   seesImages: boolean;
-  /** 每百万 token 多少钱，是元还是美元看 currency。 */
-  input: string;
-  output: string;
+  /**
+   * 金额、币种和汇率放在同一个字段里。合并别处的修改时是一个字段一个字段挑的，分开放就会把存下的 40 元
+   * 配上还没保存的“美元”，又乘一次汇率。
+   */
+  price: PriceForm;
 }
 /** 存下来的总是人民币，所以打开时也按人民币显示。 */
-const IN_YUAN: PriceForm = { currency: 'cny', rate: String(YUAN_PER_USD) };
-const EMPTY: ModelForm = { name: '', seesImages: false, input: '', output: '', ...IN_YUAN };
+const inYuan = (input: number | null, output: number | null): PriceForm => ({
+  currency: 'cny',
+  rate: String(YUAN_PER_USD),
+  input: budgetToInput(input),
+  output: budgetToInput(output),
+});
+const EMPTY: ModelForm = { name: '', seesImages: false, price: inYuan(null, null) };
 
 const toForm = (model: TextModelSettings): ModelForm => ({
   name: model.name,
   seesImages: model.seesImages,
-  input: budgetToInput(model.inputPerMillionCents),
-  output: budgetToInput(model.outputPerMillionCents),
-  ...IN_YUAN,
+  price: inYuan(model.inputPerMillionCents, model.outputPerMillionCents),
 });
 
 type Content = Pick<
@@ -43,9 +48,10 @@ type Content = Pick<
   'name' | 'seesImages' | 'inputPerMillionCents' | 'outputPerMillionCents'
 >;
 function toContent(form: ModelForm): { content: Content } | { problem: string } {
-  const input = parseUnitPrice(form.input, '输入单价', form);
+  const { price } = form;
+  const input = parseUnitPrice(price.input, '输入单价', price);
   if ('problem' in input) return input;
-  const output = parseUnitPrice(form.output, '输出单价', form);
+  const output = parseUnitPrice(price.output, '输出单价', price);
   if ('problem' in output) return output;
   return {
     content: {
@@ -110,11 +116,23 @@ export function PriceNotice({
 }
 
 /** 两个单价，按人民币或者美元填。存下来的总是人民币。 */
-function PriceFields({ form, onChange }: { form: ModelForm; onChange: (form: ModelForm) => void }) {
-  const isUsd = form.currency === 'usd';
+function PriceFields({
+  form,
+  onChange,
+  isSaved,
+}: {
+  form: ModelForm;
+  onChange: (form: ModelForm) => void;
+  /** 改的是已经在用的模型。 */
+  isSaved: boolean;
+}) {
+  const { price } = form;
+  const change = (changes: Partial<PriceForm>) =>
+    onChange({ ...form, price: { ...price, ...changes } });
+  const isUsd = price.currency === 'usd';
   const unit = isUsd ? '美元/百万 token' : '元/百万 token';
   const hintOf = (text: string) => {
-    const parsed = parseUnitPrice(text, '', form);
+    const parsed = parseUnitPrice(text, '', price);
     if (!isUsd || text.trim() === '') return '可以不填';
     return 'cents' in parsed ? `存成 ${formatUnitPrice(parsed.cents)}` : '还不能换算';
   };
@@ -125,46 +143,45 @@ function PriceFields({ form, onChange }: { form: ModelForm; onChange: (form: Mod
       <div className="price-fields">
         <Segmented
           label="单价按什么填"
-          value={form.currency}
+          value={price.currency}
           options={[
             { value: 'cny', label: '人民币' },
             { value: 'usd', label: '美元' },
           ]}
           // 数字不动，只换单位：多半是照着美元的价目表填好了才发现。
-          onChange={(currency) => onChange({ ...form, currency })}
+          onChange={(currency) => change({ currency })}
         />
         <TextField
           label={`输入单价（${unit}）`}
-          value={form.input}
-          hint={hintOf(form.input)}
+          value={price.input}
+          hint={hintOf(price.input)}
           inputMode="decimal"
           autoComplete="off"
-          onChange={(input) => onChange({ ...form, input })}
+          onChange={(input) => change({ input })}
         />
         <TextField
           label={`输出单价（${unit}）`}
-          value={form.output}
-          hint={hintOf(form.output)}
+          value={price.output}
+          hint={hintOf(price.output)}
           inputMode="decimal"
           autoComplete="off"
-          onChange={(output) => onChange({ ...form, output })}
+          onChange={(output) => change({ output })}
         />
         {isUsd && (
           <TextField
             label="汇率（1 美元等于多少元）"
-            value={form.rate}
+            value={price.rate}
             hint="比实际的高一点，宁可多算"
             inputMode="decimal"
             autoComplete="off"
-            onChange={(rate) => onChange({ ...form, rate })}
+            onChange={(rate) => change({ rate })}
           />
         )}
       </div>
-      {official && (
-        <PriceNotice official={official} onFix={() => onChange({ ...form, currency: 'usd' })} />
-      )}
+      {official && <PriceNotice official={official} onFix={() => change({ currency: 'usd' })} />}
       <p className="hint">
         照供应商的价目表填，是每一百万 token 的价钱。两项都填了才能算出花费；不填就只记用量。
+        {isSaved && '改了只影响以后的花费，已经记下的不会重算。'}
       </p>
     </>
   );
@@ -174,10 +191,12 @@ function ModelFields({
   form,
   onChange,
   protocol,
+  isSaved = false,
 }: {
   form: ModelForm;
   onChange: (form: ModelForm) => void;
   protocol: Protocol;
+  isSaved?: boolean;
 }) {
   return (
     <>
@@ -195,7 +214,7 @@ function ModelFields({
           onChange={(name) => onChange({ ...form, name })}
         />
       </div>
-      <PriceFields form={form} onChange={onChange} />
+      <PriceFields form={form} onChange={onChange} isSaved={isSaved} />
       <Checkbox
         checked={form.seesImages}
         onChange={(seesImages) => onChange({ ...form, seesImages })}
@@ -270,7 +289,8 @@ export function EditModelForm({
   });
   // biome-ignore lint/correctness/useExhaustiveDependencies: 只在打开时换一次
   useEffect(() => {
-    if (asUsd) editor.edit({ ...editor.form, currency: 'usd' });
+    const { form, edit } = editor;
+    if (asUsd) edit({ ...form, price: { ...form.price, currency: 'usd' } });
   }, []);
   return (
     <form
@@ -282,7 +302,7 @@ export function EditModelForm({
         onSaved();
       }}
     >
-      <ModelFields form={editor.form} onChange={editor.edit} protocol={protocol} />
+      <ModelFields form={editor.form} onChange={editor.edit} protocol={protocol} isSaved />
       <SaveSection editor={editor} describe={describe} />
       <div className="actions">
         <Button

@@ -12,10 +12,10 @@ import { describeReturn, returnPath } from '../models/describe.ts';
 import { KindPage } from '../models/KindPage.tsx';
 import {
   isModelKind,
-  isSimulated,
   KIND_LABELS,
   kindsOf,
   type ModelKind,
+  troubleIn,
   visibleKinds,
 } from '../models/kinds.ts';
 import { ChooseProtocol, NewProvider } from '../models/NewProvider.tsx';
@@ -67,7 +67,7 @@ function Models({ loaded }: { loaded: ModelSettings }) {
               to: `/models/${kind}${search}`,
               label: KIND_LABELS[kind],
               owns: true,
-              badge: isSimulated(settings, kind) && <Badge tone="warn">有模拟的</Badge>,
+              badge: TROUBLES[troubleIn(settings, kind) ?? 'none'],
             }))}
           />
         </header>
@@ -86,6 +86,13 @@ function Models({ loaded }: { loaded: ModelSettings }) {
     </div>
   );
 }
+
+/** 标签上的记号，不用点进去就看得见。 */
+const TROUBLES = {
+  broken: <Badge tone="bad">有不能用的</Badge>,
+  simulated: <Badge tone="warn">有模拟的</Badge>,
+  none: null,
+};
 
 interface Loaded {
   settings: ModelSettings;
