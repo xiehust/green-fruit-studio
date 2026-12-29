@@ -318,14 +318,14 @@ function EditorHeader({
                 size="small"
                 icon={Undo2}
                 label="撤销（Ctrl + Z）"
-                aria-disabled={!editor.canUndo}
+                disabled={!editor.canUndo}
                 onClick={() => void editor.undo()}
               />
               <IconButton
                 size="small"
                 icon={Redo2}
                 label="重做（Ctrl + Shift + Z）"
-                aria-disabled={!editor.canRedo}
+                disabled={!editor.canRedo}
                 onClick={() => void editor.redo()}
               />
               <Versions editor={editor} />

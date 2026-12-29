@@ -115,7 +115,8 @@ export function ShotForm({
   const set = (change: Partial<Form>) => setForm({ ...form, ...change });
   const durationMs = parseSeconds(form.duration);
   const operations = toOperations(shot, form, durationMs ?? shot.durationMs);
-  useUnsaved(operations.length > 0 || durationMs === null);
+  const dirty = operations.length > 0 || durationMs === null;
+  useUnsaved(dirty);
 
   useEffect(() => {
     const target = lineId
@@ -147,7 +148,8 @@ export function ShotForm({
       onSubmit={submit}
       aria-label={`改写镜头 ${index + 1}`}
       onKeyDown={(event) => {
-        if (event.key === 'Escape' && !event.defaultPrevented) onClose();
+        // 改了一半时不关，免得误按就丢了。
+        if (event.key === 'Escape' && !event.defaultPrevented && !dirty) onClose();
       }}
     >
       <TextArea
@@ -228,6 +230,8 @@ export function ShotForm({
                 onChange={(tone) => change({ tone })}
                 maxLength={LINE_TONE_MAX_LENGTH}
               />
+            </div>
+            <div className="script-line-options">
               <Checkbox checked={edited.offscreen} onChange={(offscreen) => change({ offscreen })}>
                 画外音或心声
               </Checkbox>

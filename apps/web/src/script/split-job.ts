@@ -6,7 +6,7 @@ export function describeEstimate(
   model: TextModelQuote,
   episodes: readonly Pick<ScriptEpisodeSummary, 'estimatedCents' | 'maxCents'>[],
 ): string {
-  if (model.simulated) return SIMULATED_NOTE;
+  if (model.simulated) return '不花钱';
   if (!model.priced) return '还没有填单价，只记用量';
   const total = (key: 'estimatedCents' | 'maxCents') =>
     formatYuan(episodes.reduce((sum, episode) => sum + (episode[key] ?? 0), 0));

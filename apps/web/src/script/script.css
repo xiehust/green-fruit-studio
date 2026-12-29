@@ -44,8 +44,8 @@
   flex: none;
   gap: 8px;
   align-items: center;
-  min-height: 52px;
-  padding: 8px 16px;
+  height: 56px;
+  padding: 0 16px;
   border-bottom: 1px solid var(--line-strong);
 }
 
@@ -71,11 +71,6 @@
 .button.quiet.outlined {
   color: var(--text);
   border-color: var(--line-strong);
-}
-
-.button[aria-disabled="true"] {
-  cursor: default;
-  opacity: 0.4;
 }
 
 .script-header-problem {
@@ -279,7 +274,7 @@ button.script-file[data-popup-open] {
 
 /* 中间 */
 .script-editor-header {
-  padding: 8px 14px 8px 22px;
+  padding: 0 14px 0 22px;
   background: var(--bg-page);
 }
 
@@ -466,10 +461,13 @@ button.script-file[data-popup-open] {
   list-style: none;
 }
 
+/* 标签只占第一行的右边，台词和按钮在下面用满整行。 */
 .script-shot {
   position: relative;
-  display: flex;
-  gap: 14px;
+  display: grid;
+  grid-template-columns: 142px minmax(0, 1fr) auto;
+  gap: 0 14px;
+  align-items: start;
   padding: 10px 14px 10px 28px;
   background: var(--bg-card);
   border: 1px solid var(--line);
@@ -515,10 +513,9 @@ button.script-file[data-popup-open] {
 
 .script-shot-head {
   display: flex;
-  flex: none;
+  grid-row: 1 / span 3;
   gap: 8px;
   align-items: flex-start;
-  width: 142px;
 }
 
 .script-shot-number {
@@ -590,11 +587,7 @@ button.script-file[data-popup-open] {
 }
 
 .script-shot-body {
-  display: grid;
-  flex: 1;
-  gap: 5px;
-  align-content: start;
-  min-width: 0;
+  display: contents;
 }
 
 .script-shot-action {
@@ -611,8 +604,9 @@ button.script-file[data-popup-open] {
 
 .script-lines {
   display: grid;
+  grid-column: 2 / -1;
   gap: 4px;
-  margin: 0;
+  margin: 5px 0 0;
   padding: 0;
   font-size: var(--size-small);
   list-style: none;
@@ -675,8 +669,9 @@ button.script-file[data-popup-open] {
   z-index: 1;
   display: flex;
   flex-wrap: wrap;
+  grid-column: 2 / -1;
   gap: 6px;
-  margin-top: 6px;
+  margin-top: 11px;
 }
 
 .script-shot-actions .button {
@@ -689,7 +684,8 @@ button.script-file[data-popup-open] {
 
 .script-shot-side {
   display: flex;
-  flex: none;
+  grid-row: 1;
+  grid-column: 3;
   gap: 8px;
   align-items: flex-start;
   min-height: 22px;
@@ -749,20 +745,18 @@ button.script-file[data-popup-open] {
 }
 
 .script-form-line .script-form-row {
-  grid-template-columns: minmax(110px, 1fr) minmax(90px, 1fr) auto auto;
+  grid-template-columns: 1fr 1fr;
 }
 
-.script-form-line .choice,
+.script-line-options {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+
 .script-line-buttons {
   display: flex;
-  align-items: center;
-  height: var(--control);
-  margin-top: 25px;
-  white-space: nowrap;
-}
-
-.script-form-line .choice input {
-  margin-top: 0;
 }
 
 .script-cast {
