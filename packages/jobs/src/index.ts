@@ -5,7 +5,7 @@ export {
   readPendingVideosOf,
   readSeenImages,
 } from './pending.ts';
-export { readJobs, referenceOf } from './read.ts';
+export { imageInputOf, readJobs, referenceOf } from './read.ts';
 export {
   concludeBreakdown,
   concludeImagePrompt,

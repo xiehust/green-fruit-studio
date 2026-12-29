@@ -1,6 +1,7 @@
 import type { Database } from '@green-fruit/db';
 import {
   type BreakdownInput,
+  type ImageInput,
   modeOf,
   RECORDING_MODEL,
   type SpeechInput,
@@ -156,6 +157,14 @@ function textOf({ kind, input }: { kind: Job['kind']; input: object }): string {
   }
   return '';
 }
+
+/** 实际要用的内容。还在等提示词，或者提示词没有整理成的，没有。 */
+export const imageInputOf = ({
+  prompt_job_id,
+  input,
+  final_input,
+}: Pick<Selectable<Database['jobs']>, 'prompt_job_id' | 'input' | 'final_input'>) =>
+  (prompt_job_id ? final_input : input) as ImageInput | null;
 
 /** 图片和提示词是为哪个造型或地点做的。 */
 export const referenceOf = ({

@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { transitions } from '@green-fruit/jobs';
+import { imageInputOf, transitions } from '@green-fruit/jobs';
 import {
   BASE_IMAGE_FIT,
   type ImageInput,
@@ -23,8 +23,9 @@ export async function generateImage(
   vendor: ImageVendor,
 ): Promise<void> {
   const { db, signal } = context;
-  // 等过提示词的，用整理好之后的那一份。
-  const input = (job.final_input ?? job.input) as ImageInput;
+  const input = imageInputOf(job);
+  // 数据库不让没有整理好提示词的开始，所以一定有。
+  if (!input) throw new Error('提示词还没有整理好');
   let image: Uint8Array;
   try {
     image = await readBase(context, job, input);

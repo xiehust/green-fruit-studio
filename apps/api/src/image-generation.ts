@@ -1,5 +1,11 @@
 import type { Database } from '@green-fruit/db';
-import { isWorkerRunning, readBudget, readJobs, readSeenImages } from '@green-fruit/jobs';
+import {
+  imageInputOf,
+  isWorkerRunning,
+  readBudget,
+  readJobs,
+  readSeenImages,
+} from '@green-fruit/jobs';
 import {
   BASE_IMAGE_MAX_RATIO,
   briefRetirement,
@@ -41,7 +47,7 @@ import {
   type StyleType,
   TARGETS_OF,
 } from '@green-fruit/shared';
-import { type Expression, type Kysely, type Selectable, sql } from 'kysely';
+import { type Expression, type Kysely, sql } from 'kysely';
 import { fingerprintOf } from './freshness.ts';
 import { OWNER_COLUMNS } from './references.ts';
 import { chooseTextModel } from './text-model.ts';
@@ -465,14 +471,6 @@ export async function readImageGeneration(
     };
   }
 }
-
-/** 实际要用的内容。还在等提示词，或者提示词没有整理成的，没有。 */
-export const imageInputOf = ({
-  prompt_job_id,
-  input,
-  final_input,
-}: Pick<Selectable<Database['jobs']>, 'prompt_job_id' | 'input' | 'final_input'>) =>
-  (prompt_job_id ? final_input : input) as ImageInput | null;
 
 function noticeOf(model: ChosenImageModel['model']): ImageGeneration['model']['notice'] {
   const now = new Date();
