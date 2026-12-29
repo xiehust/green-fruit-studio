@@ -23,7 +23,7 @@ import { textSchema } from './text.ts';
 
 /**
  * 换剧本：把新旧两份原文的差异，落到已经确认的一集里具体的台词、动作、场和镜头，由人逐处决定
- * （ADR 0002、0016）。planRescript 找出要决定的，applyRescript 按决定算出改好的一集，都是纯函数。
+ * （ADR 0002、0017）。planRescript 找出要决定的，applyRescript 按决定算出改好的一集，都是纯函数。
  */
 
 // ---- 现在的一集 ----

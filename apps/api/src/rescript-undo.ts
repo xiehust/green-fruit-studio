@@ -2,6 +2,7 @@ import type { Database } from '@green-fruit/db';
 import { type Kysely, sql, type Transaction } from 'kysely';
 import { anyOf } from './any-of.ts';
 import { fingerprintOf } from './freshness.ts';
+import { findBusy } from './regroup.ts';
 
 type Row = Record<string, unknown> & { id: string };
 type ShotRow = Record<string, unknown> & { shot_id: string };
@@ -102,7 +103,21 @@ export async function whyNotUndo(
     )
     .orderBy('shots.number')
     .execute();
-  if (numbers.length === 0) return null;
+  if (numbers.length === 0) {
+    // 换剧本时接着用了以前的一段，撤销会让它又不再用。
+    const membersOf = ({ shots }: EpisodeRows, id: string) =>
+      shots.flatMap((shot) => (shot.segment_id === id ? shot.id : [])).join();
+    const changed = now.segments.flatMap(({ id }) =>
+      membersOf(now, id) !== '' && membersOf(now, id) !== membersOf(before, id)
+        ? {
+            id,
+            label: `镜头 ${now.shots.flatMap((shot) => (shot.segment_id === id ? Number(shot.number) : [])).join('、')} `,
+          }
+        : [],
+    );
+    const [busy] = await findBusy(db, changed, '改');
+    return busy ?? null;
+  }
   const which = numbers.map(({ number }) => number).join('、');
   return `换剧本时新加或分出来的内容，在镜头 ${which} 里已经生成过视频或配音，撤销之后就选不回来了`;
 }
@@ -142,7 +157,7 @@ export async function readLinks(
 /** 换剧本会改的列，撤销时改回去。别的列没有变。 */
 const COLUMNS = {
   scenes: ['location_id', 'time', 'position'],
-  segments: ['scene_id'],
+  segments: ['scene_id', 'blocking', 'video_model', 'model_from_merge', 'retired_shots'],
   shots: ['action', 'scene_id', 'segment_id', 'position'],
 } as const;
 

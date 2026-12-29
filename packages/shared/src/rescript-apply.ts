@@ -35,7 +35,7 @@ export interface TargetLine extends Omit<OwnLine, 'character'> {
 export interface TargetShot extends Omit<ShotContent, 'cast' | 'lines'> {
   /** 新镜头为 null。 */
   id: string | null;
-  /** 新的一段用 new: 开头的临时编号，同一个编号就是同一段。 */
+  /** 不再是原来那几个镜头的段，用 new: 开头的临时编号，同一个编号就是同一段。 */
   segmentId: string;
   /** 新加进来的角色还没有选造型，lookId 为 null。 */
   cast: { character: CharacterRef; lookId: string | null }[];
@@ -524,20 +524,28 @@ class Application {
     );
   }
 
-  /** 合成一段的镜头必须前后相连。被隔开的，前面的留在原来那一段，后面的单独成一段。 */
+  /**
+   * 合成一段的镜头必须前后相连。被隔开的、少了镜头的，都换成新的段：原来那一段的候选拍的是另外几个镜头，
+   * 留给它们会重复或者缺掉一个。
+   */
   private separateSegments() {
-    const used = new Set<string>();
-    for (const scene of this.scenes) {
-      let from = '';
-      let to = '';
-      for (const shot of scene.shots) {
-        if (shot.segmentId !== from) {
-          from = shot.segmentId;
-          to = used.has(from) ? `new:split:${shot.key}` : from;
-          used.add(from);
-        }
-        shot.segmentId = to;
+    const before = Map.groupBy(
+      this.input.episode.scenes.flatMap((scene) => scene.shots),
+      (shot) => shot.segmentId,
+    );
+    const runs: WorkingShot[][] = [];
+    for (const { shots } of this.scenes) {
+      for (const [index, shot] of shots.entries()) {
+        if (index > 0 && shots[index - 1]?.segmentId === shot.segmentId) runs.at(-1)?.push(shot);
+        else runs.push([shot]);
       }
+    }
+    for (const run of runs) {
+      const [first] = run;
+      const old = before.get(first?.segmentId ?? '');
+      if (!first || !old) continue;
+      const isWhole = old.map(({ id }) => id).join() === run.map(({ key }) => key).join();
+      if (!isWhole) for (const shot of run) shot.segmentId = `new:split:${first.key}`;
     }
   }
 }

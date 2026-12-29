@@ -1,0 +1,19 @@
+/* 合成一段和拆开 */
+.regroup h3 {
+  font-size: var(--size);
+}
+
+.regroup-prices td {
+  vertical-align: top;
+}
+
+.regroup-points {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-left: 18px;
+}
+
+.retired .candidates {
+  margin-top: 12px;
+}

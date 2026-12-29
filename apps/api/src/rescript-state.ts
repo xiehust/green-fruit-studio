@@ -10,6 +10,7 @@ import {
 import type { Kysely, Transaction } from 'kysely';
 import { anyOf } from './any-of.ts';
 import { ApiError } from './errors.ts';
+import { lockSegments } from './regroup.ts';
 import { readKnown } from './scripts.ts';
 import { readVideoDefaults } from './video-models.ts';
 
@@ -201,11 +202,10 @@ async function readOmitted(db: Kysely<Database>, episodeId: string): Promise<str
 }
 
 /**
- * 锁住这一集和里面的场、镜头、段，同时的修改要等着，之后会发现版本变了。先锁作品：提交生成时也是先锁
- * 作品，再碰镜头和段，先后一样才不会互相等着。
+ * 锁住这一集和里面的场、段、镜头，同时的修改要等着，之后会发现版本变了。先后和 lockSegments 一样：作品、
+ * 场、段，最后才是镜头，这样和提交生成、合成一段同时发生时，不会互相等，也不会两边都成。
  */
 export async function lockEpisode(trx: Transaction<Database>, episodeId: string) {
-  // 分配镜头编号、新建角色和地点时，同一部作品也一个一个来。
   await trx
     .selectFrom('works')
     .select('id')
@@ -226,16 +226,13 @@ export async function lockEpisode(trx: Transaction<Database>, episodeId: string)
     .select('id')
     .where('episode_id', '=', episodeId)
     .orderBy('id')
+    .execute();
+  for (const { id } of scenes) await lockSegments(trx, id);
+  await trx
+    .selectFrom('shots')
+    .select('id')
+    .where('scene_id', '=', anyOf(scenes.map((scene) => scene.id)))
+    .orderBy('id')
     .forUpdate()
     .execute();
-  const ids = anyOf(scenes.map((scene) => scene.id));
-  for (const table of ['shots', 'segments'] as const) {
-    await trx
-      .selectFrom(table)
-      .select('id')
-      .where('scene_id', '=', ids)
-      .orderBy('id')
-      .forUpdate()
-      .execute();
-  }
 }

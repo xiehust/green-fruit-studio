@@ -10,6 +10,7 @@ export * from './images.ts';
 export * from './jobs.ts';
 export * from './media.ts';
 export * from './providers.ts';
+export * from './regroup.ts';
 export * from './rescript.ts';
 export * from './rescript-action.ts';
 export * from './rescript-apply.ts';

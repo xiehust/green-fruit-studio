@@ -255,6 +255,30 @@ async function readEffects(
   const shots = new Map(
     input.episode.scenes.flatMap((scene) => scene.shots.map((shot) => [shot.id, shot] as const)),
   );
+  const all = [...shots.values()];
+  /** 照着改之后，会让哪些合成的一段分开。 */
+  const brokenBy = (change: RescriptChange): string[] => {
+    const matesOf = (id: string) => {
+      const segmentId = shots.get(id)?.segmentId;
+      return all.filter((shot) => shot.segmentId === segmentId);
+    };
+    const own = (ids: readonly string[]) =>
+      ids.flatMap((id) => (matesOf(id).length > 1 ? (shots.get(id)?.segmentId ?? []) : []));
+    if (change.kind === 'moved') return own(change.splits);
+    if (change.kind === 'shot_gone') return own([change.shotId]);
+    if (change.kind !== 'added') return [];
+    const joins = new Set(change.joins);
+    // 新镜头插在一段的中间。
+    const at = all.findIndex((shot) => shot.id === change.place?.after);
+    const isInside =
+      at !== -1 &&
+      change.draft.groups.some((group) => group.scene === null) &&
+      all[at]?.segmentId === all[at + 1]?.segmentId;
+    return [
+      ...own(change.joins.filter((id) => matesOf(id).some((mate) => !joins.has(mate.id)))),
+      ...(isInside ? own([all[at]?.id ?? '']) : []),
+    ];
+  };
   const segmentsOf = (change: RescriptChange): string[] => {
     const own = (ids: readonly string[]) => [
       ...new Set(ids.flatMap((id) => shots.get(id)?.segmentId ?? [])),
@@ -263,7 +287,7 @@ async function readEffects(
       case 'title':
         return [];
       case 'added':
-        return own(change.joins);
+        return [...new Set([...own(change.joins), ...brokenBy(change)])];
       case 'scene':
         return own(
           input.episode.scenes
@@ -318,7 +342,11 @@ async function readEffects(
       change.kind === 'line' &&
       (change.after.text !== change.before.text ||
         change.after.characterId !== change.before.characterId);
-    const videos = [...candidates].flatMap(([jobId, id]) => (segments.includes(id) ? jobId : []));
+    const broken = new Set(brokenBy(change));
+    const videosOf = (ids: readonly string[]) =>
+      [...candidates].flatMap(([jobId, id]) => (ids.includes(id) ? jobId : []));
+    const videos = videosOf(segments.filter((id) => !broken.has(id)));
+    const unusable = videosOf([...broken]);
     const speeches = [...takes].flatMap(([jobId, id]) =>
       isRespoken && change.lineId === id ? jobId : [],
     );
@@ -336,7 +364,8 @@ async function readEffects(
     const effect: ChangeEffect = {
       takes: speeches.length,
       candidates: videos.length,
-      selected: [...videos, ...speeches].filter((id) => selected.has(id)).length,
+      selected: [...videos, ...unusable, ...speeches].filter((id) => selected.has(id)).length,
+      unusable: unusable.length,
       // 要删掉的镜头正在生成的也算上：钱已经占着，做完之后只在生成记录里。
       active:
         activeOf(own) +
@@ -382,7 +411,7 @@ async function apply(
   const rows = await readRows(trx, episodeId);
   const plan = compareScripts(state.input);
   const target = tryApply();
-  const segmentIds = rows.segments.map((segment) => segment.id);
+  const segmentIds = rows.segments.flatMap(({ id, retired_shots }) => (retired_shots ? [] : id));
   const fresh = await readFresh(trx, segmentIds);
   const active = await readActive(trx, {
     segmentIds,
@@ -404,9 +433,14 @@ async function apply(
   );
   const links = await readLinks(trx, {
     shotIds: removedShots.map((shot) => shot.id),
-    segmentIds: segmentIds.filter(
-      (id) => !oldShots.some((shot) => shot.segmentId === id && kept.has(shot.id)),
-    ),
+    // 一个镜头都不剩的段会删掉，包括不再用的。
+    segmentIds: rows.segments.flatMap(({ id, retired_shots }) => {
+      const own = (retired_shots as string[] | null) ?? [];
+      const isLeft =
+        own.some((shotId) => kept.has(shotId)) ||
+        oldShots.some((shot) => shot.segmentId === id && kept.has(shot.id));
+      return isLeft ? [] : id;
+    }),
     lineIds: rows.lines.flatMap((line) => (keptLines.has(line.id) ? [] : line.id)),
   });
   const removed = await readSpendingOfShots(trx, withoutSharedSegments(removedShots, oldShots));
@@ -511,7 +545,19 @@ function summarize({
   const videos = lost(fresh.candidates, now.candidates, new Set(now.contents.keys()));
   const speeches = lost(fresh.takes, now.takes, lines);
   const redo = noCents();
-  const again = new Set(videos.map(([, id]) => id));
+  // 分开了的段：原来的候选不能再选用，分出来的各段都要重做。
+  const parts = Map.groupBy(
+    written.shots.filter(({ id, segmentId }) => {
+      const before = segmentOf.get(id);
+      return before !== undefined && before !== segmentId;
+    }),
+    (shot) => segmentOf.get(shot.id) ?? '',
+  );
+  const unusable = [...fresh.candidates].filter(([, id]) => parts.has(id));
+  const again = new Set([
+    ...videos.map(([, id]) => id),
+    ...unusable.flatMap(([, id]) => parts.get(id)?.map((shot) => shot.segmentId) ?? []),
+  ]);
   for (const id of again) {
     const content = now.contents.get(id);
     if (content) addCents(redo, content.videoModel.simulated, videoCents(content));
@@ -587,6 +633,10 @@ function summarize({
         (sum, id) => sum + (active.get(id) ?? 0),
         0,
       ),
+    },
+    unusable: {
+      candidates: unusable.length,
+      selected: unusable.filter(([jobId]) => fresh.selected.has(jobId)).length,
     },
     redo,
     create,

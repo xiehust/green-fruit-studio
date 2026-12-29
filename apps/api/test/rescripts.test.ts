@@ -11,6 +11,7 @@ import type {
   WorkSummary,
 } from '@green-fruit/shared';
 import { afterAll, beforeAll, expect, test } from 'vitest';
+import { overlap, slowly } from '../../../test/support/overlap.ts';
 import {
   runBreakdowns,
   type ScriptClient,
@@ -516,41 +517,162 @@ test('新加的镜头生成过之后，不能再撤销，写明原因；花过�
   expect((await settings.shotJobs(fresh.id)).candidates.map((one) => one.jobId)).toEqual([job.id]);
 });
 
-test('从合成的一段里分出来的镜头生成过之后，也不能撤销', async () => {
+/** 头两个镜头合成一段、做好视频并选用；中间插进一段新的，会把它们分开。 */
+async function newMerged() {
   const story = await newProduced();
   const { episode } = story;
-  const shots = await shotsOf(episode);
-  const at = shots.findIndex((shot, index) => shot.segment.id === shots[index + 1]?.segment.id);
-  const [first, second] = at === -1 ? [shots[0], shots[1]] : [shots[at], shots[at + 1]];
-  if (!first || !second) throw new Error('镜头不够');
-  // 模拟的拆分不一定合成一段，直接在库里合起来。
-  await studio.pool.query('update shots set segment_id = $1 where id = $2', [
-    first.segment.id,
-    second.id,
+  const [first, second] = await shotsOf(episode);
+  if (!first || !second || first.segment.id === second.segment.id) throw new Error('镜头不对');
+  const regroup = (segments: string[], groups: string[][]) =>
+    me.send('POST', '/api/segments/regroup', { body: { segments, groups } });
+  const merged = await regroup([first.segment.id, second.segment.id], [[first.id, second.id]]);
+  expect([merged.statusCode, merged.body]).toEqual([200, expect.anything()]);
+  const { segment } = await settings.readShot(first.id);
+  const generate = async () => {
+    const { id } = await settings.submitVideo(await settings.readShot(first.id));
+    await completeJobs(studio);
+    await me.send('POST', `/api/segments/${segment.id}/selection`, {
+      body: { jobId: id, replaces: null },
+    });
+    return id;
+  };
+  const nextId = await importNext(story, (text) => {
+    text.splice(3, 0, spoken);
+  });
+  const decide = async () =>
+    (await compare(story, nextId)).plan.changes.map(
+      (one): RescriptDecision =>
+        one.kind === 'added'
+          ? { key: one.key, choice: 'own', own: { shots: one.draft } }
+          : { key: one.key, choice: 'keep' },
+    );
+  return { ...story, first, second, segment, regroup, generate, nextId, decide };
+}
+
+test('合成的一段被隔开：原来的候选写明不能再选用，还找得到；各自以前的候选又能选；撤销后都回来', async () => {
+  const story = await newMerged();
+  const { episode, first, second, segment, nextId, decide } = story;
+  const jobId = await story.generate();
+  const { effects, plan } = await compare(story, nextId);
+  expect(effects[plan.changes[0]?.key ?? '']).toMatchObject({ unusable: 1, candidates: 0 });
+  const { summary } = await preview(episode.id, nextId, await decide());
+  expect(summary.unusable).toEqual({ candidates: 1, selected: 1 });
+  expect(summary.expiring.candidates).toBe(0);
+  expect(summary.redo.simulated).toBeGreaterThan(0);
+
+  const { records } = await rescript(episode.id, nextId, await decide());
+  for (const [shot, own] of [
+    [first, first.segment.id],
+    [second, second.segment.id],
+  ] as const) {
+    // 合成一段之前各自的段又接着用，它的候选和选用都在。
+    expect((await settings.readShot(shot.id)).segment.id).toBe(own);
+    const jobs = await settings.shotJobs(shot.id);
+    expect([jobs.candidates.length, jobs.retired.map((one) => one.jobId)]).toEqual([1, [jobId]]);
+    expect(jobs.selection).not.toBeNull();
+  }
+
+  expect(records[0]?.undo).toEqual({ can: true, why: '' });
+  expect((await undo(records[0]?.id ?? '')).statusCode).toBe(200);
+  const back = await settings.shotJobs(second.id);
+  expect((await settings.readShot(second.id)).segment.id).toBe(segment.id);
+  expect([back.candidates.map((one) => one.jobId), back.selection?.jobId]).toEqual([
+    [jobId],
+    jobId,
   ]);
+});
+
+test('删掉合成一段里的一个镜头：剩下的换回以前的一段，合着的候选还找得到', async () => {
+  const story = await newMerged();
+  const { episode, first, second } = story;
+  const jobId = await story.generate();
   const { paragraphs } = (
     await studio.pool.query('select paragraphs from shot_sources where shot_id = $1', [second.id])
   ).rows[0] as { paragraphs: number[] };
   const nextId = await importNext(story, (text) => {
-    text.splice((paragraphs[0] ?? 0) - 1, 0, spoken);
+    text.splice((paragraphs[0] ?? 0) - 1, paragraphs.length);
   });
-  const { plan } = await compare(story, nextId);
+  const { plan, effects } = await compare(story, nextId);
+  expect(effects[`shot:${second.id}`]).toMatchObject({ unusable: 1 });
   const { records } = await rescript(
     episode.id,
     nextId,
-    plan.changes.map((one) =>
-      one.kind === 'added'
-        ? { key: one.key, choice: 'own', own: { shots: one.draft } }
-        : { key: one.key, choice: 'keep' },
+    plan.changes.map((one) => ({
+      key: one.key,
+      choice: one.key === `shot:${second.id}` ? 'follow' : 'keep',
+    })),
+  );
+  const left = await settings.shotJobs(first.id);
+  expect((await settings.readShot(first.id)).segment.id).toBe(first.segment.id);
+  expect(left.retired.map((one) => one.jobId)).toEqual([jobId]);
+  expect((await undo(records[0]?.id ?? '')).statusCode).toBe(200);
+  expect((await settings.shotJobs(second.id)).selection?.jobId).toBe(jobId);
+});
+
+test('合成的一段正在生成时，不能分开；做好之后就可以', async () => {
+  const story = await newMerged();
+  const { episode, first, nextId, decide } = story;
+  await settings.submitVideo(await settings.readShot(first.id));
+  const refused = await tryPreview(episode.id, nextId, await decide());
+  expect([refused.statusCode, refused.json().error]).toEqual([409, 'not_ready']);
+  expect(refused.json().message).toContain('正在生成视频');
+  await completeJobs(studio);
+  await rescript(episode.id, nextId, await decide());
+});
+
+test('确认、撤销和提交视频同时发生：后到的等先到的做完，不会为不再用的段花钱', async () => {
+  const story = await newMerged();
+  const { episode, first, segment, nextId, decide } = story;
+  const spentOn = async () =>
+    (await studio.pool.query('select id from jobs where segment_id = $1', [segment.id])).rows
+      .length;
+  const decisions = await decide();
+
+  // 先在提交：确认要等它，之后发现正在生成，一处都不改。
+  const seen = await preview(episode.id, nextId, decisions);
+  const whole = await settings.readShot(first.id);
+  const [submitted, late] = await slowly(studio.pool, 'insert on jobs', () =>
+    overlap(
+      () => settings.trySubmitVideo(whole),
+      () => tryConfirm(episode.id, nextId, decisions, seen),
     ),
   );
-  const moved = await settings.readShot(second.id);
-  expect(moved.segment.id).not.toBe(first.segment.id);
-  expect(records[0]?.undo?.can).toBe(true);
-  await settings.submitVideo(moved);
+  expect([submitted.statusCode, late.statusCode]).toEqual([201, 409]);
   await completeJobs(studio);
-  expect((await undo(records[0]?.id ?? '')).statusCode).toBe(409);
-  expect((await settings.shotJobs(second.id)).candidates).toHaveLength(1);
+
+  // 先在确认：提交要等它，之后发现这一段不再用，不花钱。
+  const before = await spentOn();
+  const again = await preview(episode.id, nextId, decisions);
+  const [confirmed, refused] = await slowly(studio.pool, 'insert on shot_sources', () =>
+    overlap(
+      () => tryConfirm(episode.id, nextId, decisions, again),
+      () => settings.trySubmitVideo(whole),
+    ),
+  );
+  expect([confirmed.statusCode, refused.statusCode]).toEqual([201, 409]);
+  expect(await spentOn()).toBe(before);
+
+  // 撤销也一样：先在提交新镜头的视频，撤销就不成；先在撤销，提交就不成。
+  const [record] = await recordsOf(episode.id);
+  const fresh = shotWith(await shotsOf(episode), '那只黑猫又回来了');
+  const [undone, lost] = await slowly(studio.pool, 'delete on shots', () =>
+    overlap(
+      () => undo(record?.id ?? ''),
+      () => settings.trySubmitVideo(fresh),
+    ),
+  );
+  expect([undone.statusCode, lost.statusCode < 500 && lost.statusCode >= 400]).toEqual([200, true]);
+  const { records } = await rescript(episode.id, nextId, await decide());
+  const next = shotWith(await shotsOf(episode), '那只黑猫又回来了');
+  const [paid, kept] = await slowly(studio.pool, 'insert on jobs', () =>
+    overlap(
+      () => settings.trySubmitVideo(next),
+      () => undo(records[0]?.id ?? ''),
+    ),
+  );
+  expect([paid.statusCode, kept.statusCode]).toEqual([201, 409]);
+  await completeJobs(studio);
+  expect((await settings.shotJobs(next.id)).candidates).toHaveLength(1);
 });
 
 test('标题删掉：两场合成一场，空了的那一场去掉；撤销之后回来，和原来一样', async () => {
