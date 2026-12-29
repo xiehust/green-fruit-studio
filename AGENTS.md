@@ -41,6 +41,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 画布（`apps/web/src/canvas`）的位置全部由 `layout.ts` 算出，不保存。加了新的内容，先加进 `/api/episodes/:id/canvas` 和 `layout.ts`，再在 `nodes.tsx` 里画。节点的 `data` 里只放能写成 JSON 的内容，没有变的节点才不会重画；操作放在 `BoardContext`。不能拖的节点 React Flow 不让点，要在 `canvas.css` 里打开 `pointer-events`。进度只用顶栏已经在刷新的那一份（`usePlace`），整张画布只在写操作之后重新读。
 - 选中了哪个镜头写在地址里：`canvasPath(集, 镜头)`。集、镜头和画布的地址都用 `links.ts` 里的函数。一个镜头现在怎么样，用 `stages.ts` 的 `lookOfShot`，各处说法一致。
 - 点了会真的花钱的按钮用 `variant="paid"`，旁边写清金额和能不能取消；模拟的不能用它。生成视频用 `apps/web/src/generate/GeneratePanel.tsx`，不在页面里另写。
+- 会花钱的按钮不能自己变成另一个镜头或另一个价格还照样能按：人正要点下去时，刷新、播放、别的窗口的改动都可能发生。选中的镜头只有人能换；价格用 `useSteadyPrice` 看着，自己变了就先不能按，下面用 `PriceChanged` 写明原来和现在，人确认之后才能按。人自己选的、自己改的写进 `basis`，不用再问。配音现在只有模拟的，接真的供应商时也要加上。
 - 一个镜头的画面和台词、生成、记录用 `apps/web/src/shot/ShotInspector.tsx`，只要镜头编号。同一页里还要候选的，外面放 `ShotProvider`，里面用 `ShotTabs` 和 `useShot`，两边看到的才是同一份。标签都一直在页面里，没打开的只是看不见；移到某一处用 `JumpButton` 或 `useJump`，会先打开那个标签。地址后面写 `#` 加编号，打开时也会直接到那里。
 - 分镜页是 `pages/ShotPage.tsx`，`/episodes/:id/shots` 只负责打开要处理的那个镜头。左边的列表是 `shot/ShotList.tsx`，新建、挪动和删除场、镜头都在这里；它和“下一个要处理的”看到的是同一份 `useEpisodeShots`，哪些算要处理的由 `isTodo` 决定。镜头的任务、报价和模型列表可能没读到（`useShot` 里是 `null`），用到它们的地方显示 `NotRead`，不能挡住画面和台词。
 - 几个候选一起放用 `shot/sync-player.ts`，不依赖 React：以有声音的那个为准，别的稍微调快调慢跟上，差不能超过 40 毫秒。改了它，跑 `e2e/compare.test.ts` 的第一条，它从外面量。候选的编号按生成的先后，数字键和它一致；快捷键在 `useShotKeys.ts`，写字时、打开对话框时和焦点在整集预演里时都不起作用。
@@ -87,7 +88,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 一次要看很多镜头时，用 `readStages` 或 `readSegments` 一批读完，不要一个镜头一个镜头地查；查询次数不能随数量增加，`home-speed.test.ts` 会检查。`jobs.snapshot_hash` 只用来跳过没有改动的候选，不能拿它判断过期：不同时照样用 `compareSegments` 细看。
 - 接新的模型时实现 `VideoVendor` 或 `SpeechVendor`，登记在 `packages/models/src/registry.ts`，`simulated` 填 `false`。视频按任务自己的模型、生成方式和供应商（`provider_id`）处理，用 `videoModelOf` 和 `modeOf` 找，不能假定只有一个模型。照着 `packages/models/src/sand-ai` 写，并在 `test/support` 加一个按官方文档写的假服务器。模拟的花费和真实的分开算，界面上凡是模拟的金额都要写明“模拟，没有花钱”。
 - 一集的时间怎么排，只写在 `packages/shared/src/timeline.ts`：台词念不完时镜头延长，视频长了裁掉、短了停在最后一帧，合成一段的各用自己那一截。整集预演和成片用同一份，视频请求里台词的时间也由它的 `layOutLines` 排，不要在别处另算。没有选用时该看哪个候选，用 `stages.ts` 的 `pickCandidates`。
-- 整集预演用 `apps/web/src/preview` 的 `<EpisodePreview>`，放在换镜头时不会重建的地方，例如 `WorkspaceLayout` 的 `footer`。`onShotChange` 会说明是自己放过去的还是人点的：自己放过去的，页面上有没保存的内容（`hasUnsaved`）时不要跟着换页。播放器（`player.ts`）不依赖 React，以声卡的时钟为准；视频一直静音，声音只用配音。改了它，跑 `e2e/preview-playback.test.ts`，它从外面量换镜头晚了多少、声音和画面差多少。
+- 整集预演用 `apps/web/src/preview` 的 `<EpisodePreview>`，放在换镜头时不会重建的地方，例如 `WorkspaceLayout` 的 `footer`。**播放不能换页面选中的镜头**：换了的话，手边的付费按钮会变成另一个镜头的，点下去就花错钱。`onShotChange` 只在人自己选的时候调用；页面要标出正在放哪个，用 `usePlayingShot`，样子要和选中分得清。播放器（`player.ts`）不依赖 React，以声卡的时钟为准；视频一直静音，声音只用配音。改了它，跑 `e2e/preview-playback.test.ts`，它从外面量换镜头晚了多少、声音和画面差多少。
 - 示例作品的插画和“模拟画面”的标记由 `apps/worker/art` 里的程序画出，画好的图片提交进仓库。不要直接改图片：改程序，再执行 `npm run demo:draw`（用 Playwright 的 Chromium），把图片一起提交。只用自己写的画法，不放第三方图片。
 - 模拟视频（`packages/models/src/simulated`）和真的供应商一样，只从提示词得知每张图是什么。改了提示词的拼法，`simulated-direction.test.ts` 会查出它看不懂的地方。
 - 金额一律是以分为单位的整数，字段名以 `Cents` 结尾。

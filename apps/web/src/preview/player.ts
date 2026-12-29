@@ -55,6 +55,22 @@ export const IDLE: PreviewState = {
 /** 同时只有一处在放。 */
 let active: PreviewPlayer | null = null;
 
+let playingShot: string | null = null;
+const playingListeners = new Set<() => void>();
+function announce(shotId: string | null) {
+  if (shotId === playingShot) return;
+  playingShot = shotId;
+  for (const listener of playingListeners) listener();
+}
+/** 正在放哪个镜头，没有在放时为 null。只读：播放不改变页面选中的镜头。 */
+export const playing = {
+  get: () => playingShot,
+  subscribe: (listener: () => void) => {
+    playingListeners.add(listener);
+    return () => void playingListeners.delete(listener);
+  },
+};
+
 /**
  * 按清单连着播放一集。以声卡的时钟为准：配音按它排好，画面跟着它走。画面由几个 Slot 轮流显示，
  * 下一个总是提前准备好。不依赖 React：每一帧都要算，不能等界面重画。
@@ -212,7 +228,10 @@ export class PreviewPlayer {
     document.removeEventListener('visibilitychange', this.#onVisibility);
     for (const slot of this.#slots) slot.release();
     void this.#context?.close();
-    if (active === this) active = null;
+    if (active === this) {
+      active = null;
+      announce(null);
+    }
     this.#listeners.clear();
     this.#tickListeners.clear();
   }
@@ -425,6 +444,10 @@ export class PreviewPlayer {
       if (wanted.includes(next)) break;
       wanted.push(next);
     }
+    // 眼前的内容换掉了，它那一层要等新的准备好才能换下来。这时少准备最远的一个，新的才有地方放。
+    const isReplaced =
+      this.#front !== null && !wanted.some(({ key }) => key === this.#front?.clip?.key);
+    if (isReplaced && wanted.length === SLOTS) wanted.pop();
     // 更新清单之后，内容没变的那一截还用原来那一层。
     const held = new Map<Clip, Slot>();
     for (const one of wanted) {
@@ -512,6 +535,9 @@ export class PreviewPlayer {
     const next = { ...this.#state, ...changes };
     if (JSON.stringify(next) === JSON.stringify(this.#state)) return;
     this.#state = next;
+    if (active === this) {
+      announce(next.isPlaying ? (this.#timeline.shots[next.shotIndex]?.shotId ?? null) : null);
+    }
     for (const listener of this.#listeners) listener();
   }
 }

@@ -1,6 +1,6 @@
 import type { EpisodeTimeline } from '@green-fruit/shared';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { IDLE, PreviewPlayer } from './player.ts';
+import { IDLE, PreviewPlayer, playing } from './player.ts';
 import { usePreferences } from './preferences.ts';
 
 const contentOf = ({ shots, scenes }: EpisodeTimeline) =>
@@ -29,6 +29,9 @@ function changedNumbers(before: EpisodeTimeline, after: EpisodeTimeline): number
 }
 
 const nothing = () => () => {};
+
+/** 正在放哪个镜头，没有在放时为 null。页面用它做个记号，不要用它换选中的镜头。 */
+export const usePlayingShot = () => useSyncExternalStore(playing.subscribe, playing.get);
 
 /**
  * 把播放器放进页面。停着时清单一有变化就换上；在放时不打断，update 不为 null，由人决定什么时候换。

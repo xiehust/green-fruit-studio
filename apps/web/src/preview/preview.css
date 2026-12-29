@@ -321,7 +321,15 @@
   height: 62px;
 }
 
-.timeline-cell.current .timeline-picture {
+/* 选中的用主色的框；播放头所在的，编号反过来写。两种可以同时有，也可以在不同的格子上。 */
+.timeline-cell[data-head] .timeline-picture b {
+  padding: 0 5px;
+  color: var(--bg-panel);
+  background: var(--text);
+  border-radius: 4px;
+}
+
+.timeline-cell[data-selected] .timeline-picture {
   border-color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--accent);
 }

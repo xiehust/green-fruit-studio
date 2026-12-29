@@ -16,10 +16,10 @@ import {
   ListFilter,
   MapPin,
   PencilLine,
-  Play,
   Plus,
   Sparkles,
   Trash2,
+  Volume2,
 } from 'lucide-react';
 import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
@@ -32,6 +32,7 @@ import { canvasPath, episodeShotsPath } from '../links.ts';
 import { VideoThumb } from '../MediaPlayer.tsx';
 import { describeBoth } from '../money.ts';
 import { Problem } from '../Problems.tsx';
+import { usePlayingShot } from '../preview/usePreviewPlayer.ts';
 import { RegroupDialog } from '../segment/RegroupDialog.tsx';
 import { mergeInput } from '../segment/regroup.ts';
 import { NotLoaded } from '../shell/NotLoaded.tsx';
@@ -508,8 +509,8 @@ function Item({
 }) {
   const row = useRef<HTMLDivElement>(null);
   const { progress } = shot;
-  const { playingId } = useEpisodeShots();
-  const isPlaying = playingId === shot.id && !isCurrent;
+  /** 整集预演正放到它。和打开的是两回事：放的时候打开的不变。 */
+  const isPlaying = usePlayingShot() === shot.id;
   const isReady = progress !== undefined;
   // 进度到了之后，列表下面会多出花费那几行，再移一次。
   // biome-ignore lint/correctness/useExhaustiveDependencies: 见上
@@ -528,6 +529,12 @@ function Item({
             {shot.number}
             {shot.size && ` · ${SHOT_SIZE_LABELS[shot.size]}`}
           </span>
+          {isPlaying && (
+            <span className="side-playing">
+              <Volume2 size={12} aria-hidden />
+              正在放
+            </span>
+          )}
           <span className="side-note">{seconds(shot.durationMs)} 秒</span>
         </span>
         <span className="side-note cut">{shot.action || '还没有填写动作'}</span>
@@ -538,7 +545,6 @@ function Item({
             {text || '…'}
           </span>
         </span>
-        {isPlaying && <span className="visually-hidden">整集预演放到这里</span>}
       </span>
     </>
   );
@@ -549,11 +555,6 @@ function Item({
         <span className="joined-mark" title="和上面的镜头合成一段生成">
           <Link2 size={12} aria-hidden />
           <span className="visually-hidden">和上面的镜头合成一段生成</span>
-        </span>
-      )}
-      {isPlaying && (
-        <span className="playing-mark" title="整集预演放到这里" aria-hidden>
-          <Play size={12} />
         </span>
       )}
       {chosen === null ? (

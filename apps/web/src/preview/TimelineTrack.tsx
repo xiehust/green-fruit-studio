@@ -24,6 +24,7 @@ export function TimelineTrack({
   states,
   player,
   shotIndex,
+  currentShotId,
   isPlaying,
   detail,
   onSeek,
@@ -32,7 +33,10 @@ export function TimelineTrack({
   /** 最新的进度，可能比正在放的清单新。 */
   states: ReadonlyMap<string, TimelineState>;
   player: PreviewPlayer | null;
+  /** 播放头在第几个。 */
   shotIndex: number;
+  /** 页面选中的。和播放头所在的可以不是同一个，样子也不同。 */
+  currentShotId: string | null;
   isPlaying: boolean;
   /** plain 只有颜色，全屏时用；shots 有镜头的格子；lines 还有场和台词。 */
   detail: 'plain' | 'shots' | 'lines';
@@ -126,7 +130,8 @@ export function TimelineTrack({
             key={one.shotId}
             shot={one}
             state={states.get(one.shotId) ?? one.state}
-            isCurrent={index === shotIndex}
+            isSelected={one.shotId === currentShotId}
+            isAtHead={index === shotIndex}
             detail={detail}
             style={place(one)}
           />
@@ -140,20 +145,24 @@ export function TimelineTrack({
 function Cell({
   shot,
   state,
-  isCurrent,
+  isSelected,
+  isAtHead,
   detail,
   style,
 }: {
   shot: TimelineShot;
   state: TimelineState;
-  isCurrent: boolean;
+  isSelected: boolean;
+  isAtHead: boolean;
   detail: 'plain' | 'shots' | 'lines';
   style: { left: number; width: number };
 }) {
   const hasVideo = shot.picture.kind === 'video';
   return (
     <div
-      className={classes('timeline-cell', isCurrent && 'current')}
+      className="timeline-cell"
+      data-selected={isSelected || undefined}
+      data-head={isAtHead || undefined}
       style={style}
       title={`${shotName(shot)}：${TIMELINE_STATE_LABELS[state]}`}
     >
