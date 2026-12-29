@@ -15,7 +15,7 @@ import {
   signIn,
   uploadImage,
 } from './support.ts';
-import { baseUrlOf, REFUSED } from './text-providers.ts';
+import { BLOCKED, baseUrlOf, REFUSED } from './text-providers.ts';
 
 const SLOW = { timeout: 30_000 };
 const bar = (page: Page) => page.getByRole('region', { name: '出图', exact: true });
@@ -150,7 +150,12 @@ test('给地点出全景，再照着它出其他角度；自己写的英文没�
 test('手工改过的英文：离开前先问，改回自动的也先问', async ({ page }) => {
   await signIn(page);
   await createLook(page, '离开');
+  // 排得太靠后、图片模型看不到的，写在旁边，不拦。
+  await writeEnglish(page, `young woman, ${'very '.repeat(70)}long hair, white shoes`);
+  await expect(prompt(page)).toContainText('图片模型可能看不到：');
+  await expect(prompt(page).getByRole('status').first()).toContainText('white shoes');
   await writeEnglish(page, 'young woman');
+  await expect(prompt(page)).not.toContainText('图片模型可能看不到：');
   await page.getByRole('link', { name: '← 阿栀' }).click();
   await answer(page, '有未保存的修改', '留在这里');
   await button(page, '改回自动的').click();
@@ -312,6 +317,7 @@ test.describe('用真实的模型', () => {
     // 底图换成了整理时选的，英文收着，不用看。
     await expect(bar(page)).toContainText(/裙子，长发自动选的底图/);
     await expect(english(page)).toBeHidden();
+    await expect(bar(page)).toContainText('没有写哪里人，按东亚人画');
     // 已经整理好，再出就不用再付整理的钱。
     await expect(button(page, '花 1.12 元 出 2 套')).toBeEnabled();
 
@@ -321,12 +327,24 @@ test.describe('用真实的模型', () => {
     await results(page).getByText('怎么画的').click();
     await expect(results(page)).toContainText('大衣再长一点');
 
+    // 说过的要求不会自己跟到下一次，写在按钮旁边，要带上得自己点，随时能去掉。
+    await expect(bar(page)).toContainText('按描述画，不带你上次说的“大衣再长一点”');
+    await button(page, '带上它').click();
+    await expect(bar(page)).toContainText('这次带着你说过的“大衣再长一点”');
+    await expect(button(page, '花 1.12 元 出 2 套')).toBeEnabled();
+    const sent = page.waitForRequest('**/generated-images');
+    await button(page, '花 1.12 元 出 2 套').click();
+    expect((await sent).postDataJSON().carry).toMatch(/^[\da-f-]{36}$/);
+    await expect(thumb(page, 6)).toBeVisible(SLOW);
+    await button(page, '去掉，只按描述画').click();
+    await expect(bar(page)).toContainText('按描述画，不带');
+
     await button(page, '换颜色').click();
     const recolor = page.getByRole('region', { name: '换颜色' });
     await choose(recolor.getByLabel('给什么换', { exact: true }), '头发');
     await choose(recolor.getByLabel('换成什么颜色', { exact: true }), '深蓝');
     await recolor.getByRole('button', { name: '花 0.56 元 换颜色' }).click();
-    await expect(thumb(page, 5)).toBeVisible(SLOW);
+    await expect(thumb(page, 7)).toBeVisible(SLOW);
 
     // 描述没有保存时不能出图；改了之后会先重新整理。
     await page.getByLabel(/^外观描述/).fill('灰色大衣');
@@ -335,6 +353,23 @@ test.describe('用真实的模型', () => {
     await save(page);
     await expect(bar(page)).toContainText('先整理成英文，约');
     await expect(button(page, PAY)).toBeEnabled();
+  });
+
+  test('只用键盘付款，焦点还在按钮上；整理好了但没有出成图，写明整理花了多少', async ({ page }) => {
+    test.slow();
+    await openLook(page, '键盘付款', `白衬衫，${BLOCKED}`);
+    await button(page, PAY).focus();
+    await page.keyboard.press('Enter');
+    const dialog = page.getByRole('alertdialog');
+    await expect(dialog).toContainText('会真的花钱');
+    await dialog.getByRole('button', { name: /出图$/ }).focus();
+    await page.keyboard.press('Enter');
+    await expect(dialog).toBeHidden();
+    await expect(button(page, PAY)).toBeFocused();
+    const alert = page.getByRole('main').getByRole('alert');
+    await expect(alert).toContainText('先按扣费记账', SLOW);
+    await expect(alert).toContainText(/先整理英文记下花费 [\d.]+ 元/);
+    await expect(button(page, PAY)).toBeFocused();
   });
 
   test('付款之后再点一次，先问，写明还有几套没有出来；不同意就不再花钱', async ({ page }) => {

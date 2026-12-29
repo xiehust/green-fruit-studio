@@ -10,7 +10,14 @@ import {
 } from '@green-fruit/shared';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { type BedrockImages, startBedrockImages } from '../../../test/support/bedrock-images.ts';
-import { chooseImages, imageClient, MANUAL } from '../../../test/support/image-settings.ts';
+import {
+  asked,
+  chooseImages,
+  imageClient,
+  MANUAL,
+  parts,
+  WRITTEN,
+} from '../../../test/support/image-settings.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { startTextProvider, type TextProvider } from '../../../test/support/text-provider.ts';
 import { chooseTextModel } from '../../../test/support/text-settings.ts';
@@ -133,7 +140,9 @@ test('用 Bedrock 出三视图：发的是底图和看到的提示词，用图�
   const base = await readImageAsset('sheets/woman-coat-long.png');
   expect(call?.body.image).toBe(base.toString('base64'));
   expect(call?.body).toMatchObject({ control_strength: 0.6, negative_prompt: 'belt' });
-  expect(call?.body.prompt).toBe('character sheet. young woman, (black hair:1.4)');
+  expect(call?.body.prompt).toBe(
+    'character sheet. young woman, (black hair:1.4). plain grey background',
+  );
   // 称呼不发出去。
   expect(JSON.stringify(call?.body.prompt)).not.toContain('阿栀');
 
@@ -185,7 +194,10 @@ test('地点：第一个照自带的画风图，之后照已有的全景，其�
   const roof = await me.newLocation(work.id, '天台');
   const [one, two] = [imageClient(me, station), imageClient(me, roof)];
   const wide = {
-    manual: { description: 'old platform, night', layout: 'another angle', avoid: '' },
+    manual: {
+      ...{ description: 'old platform, night', layout: 'another angle' },
+      ...{ finish: '', avoid: '' },
+    },
   };
   await wait(ofKind(await one.generate(wide, 'wide'), 'image')[0], 'succeeded');
   expect(bedrock.calls[0]?.body).toMatchObject({
@@ -307,17 +319,10 @@ test('提交途中后台中断：图片标为状态不明，提示词标为失�
   expect(failed.costCents).toBeLessThanOrEqual(failed.estimatedCents);
 });
 
-const ANSWER = {
-  realPerson: null,
-  description: 'young woman aged 20, (black hair:1.4), (white shirt:1.4)',
-  avoid: 'belt, text',
-  figure: 'woman',
-  outfit: 'skirt',
-  hair: 'short',
-};
-
 const answering = (changes: object = {}) =>
-  text.respondWith({ text: JSON.stringify({ ...ANSWER, ...changes }) });
+  text.respondWith({ text: JSON.stringify({ ...WRITTEN, ...changes }) });
+/** 几十个词的一件衣服，怎么都排不进图片模型看得清的长度。 */
+const LONG = Array.from({ length: 60 }, () => 'red').join(' ');
 const describe = (look: Reference, description: string) =>
   me.send('PATCH', me.urlOf(look), {
     body: { version: look.version, saveId: crypto.randomUUID(), description },
@@ -346,13 +351,22 @@ test('点一次就好：先整理成英文再出图，一起占用预算；描�
   expect(bedrock.calls).toHaveLength(2);
   for (const { body } of bedrock.calls) {
     expect(body.image).toBe(base.toString('base64'));
-    expect(body.prompt).toMatch(/^character turnaround sheet.*\. young woman aged 20, /);
+    // 先是画什么和画风，再是人和衣服，背景在最后。
+    expect(body.prompt).toMatch(
+      /^character turnaround sheet.*cel shading\. young woman aged 20, .*small mole\. full body front view.*background$/,
+    );
     // 固定的几样还在，重复的只留一个。
-    expect(body.negative_prompt).toMatch(/^text, letters, .*belt$/);
+    expect(body.negative_prompt).toBe(
+      'extra people, back view, belt, text, different clothes, busy background, letters, watermark, logo, 3d render, photo',
+    );
   }
   const after = await images.read();
   expect(after.draft).toMatchObject({
-    auto: { description: ANSWER.description, current: true },
+    auto: {
+      description: 'young woman aged 20, (black hair:1.4), (white shirt:1.4), small mole',
+      ...{ current: true, assumedOrigin: true, faint: [] },
+    },
+    requested: null,
     manual: null,
     sheet: { figure: 'woman', outfit: 'skirt', hair: 'short' },
   });
@@ -370,7 +384,7 @@ test('点一次就好：先整理成英文再出图，一起占用预算；描�
   expect((await images.read()).draft.auto?.current).toBe(false);
   answering({ outfit: 'coat' });
   await wait(ofKind(await images.generate(), 'image')[0], 'succeeded');
-  // 照着上一次的英文更新，主人提过的要求才不会丢。
+  // 照着上一次的英文更新，没有改的地方才不会换一种写法。
   const update = JSON.stringify(text.requests[0]?.body);
   expect(update).toContain('灰色大衣');
   expect(update).toContain('young woman aged 20');
@@ -383,8 +397,8 @@ test('没有整理好：停在那里说明，一张图都不出，出图的预�
   start();
   const { images } = await newLook({ budgetCents: 1_000_000 });
   for (const [answer, words] of [
-    [JSON.stringify({ ...ANSWER, realPerson: '像刘某某', description: '' }), '像刘某某'],
-    [JSON.stringify({ ...ANSWER, description: '年轻女人' }), '还有中文'],
+    [JSON.stringify({ ...WRITTEN, realPerson: '像刘某某', key: [] }), '像刘某某'],
+    [JSON.stringify({ ...WRITTEN, key: parts('年轻女人') }), '还有中文'],
     ['{"description":1}', '不符合格式'],
     ['好的，我来写', '格式'],
   ] as const) {
@@ -418,19 +432,93 @@ test('照着出好的一张用中文说要改哪里：只改那一处，第一�
   const recolored = await images.tryRecolor({});
   await wait(ofKind(recolored.json(), 'image')[0], 'succeeded');
   const [first] = (await images.read()).candidates;
-  answering({ description: 'young woman, (long coat:1.5)', outfit: 'coat' });
+  // 模型把要改的放在最后，程序把它提到人的后面。
+  answering({
+    ...{ key: parts('young woman', '(black hair:1.4)'), outfit: 'coat' },
+    rest: [...parts('white shoes'), asked('(ankle-length coat:1.5)')],
+  });
   const revise = { jobId: first?.jobId, note: '大衣再长一点' };
   const state = await images.generate({ revise, count: 2 });
   for (const job of ofKind(state, 'image')) await wait(job, 'succeeded');
-  const asked = JSON.stringify(text.requests[0]?.body);
-  expect(asked).toContain('大衣再长一点');
-  expect(asked).toContain('young woman aged 20');
+  const sent = JSON.stringify(text.requests[0]?.body);
+  expect(sent).toContain('大衣再长一点');
+  expect(sent).toContain('young woman aged 20');
   // 图上换过的颜色，英文里还没有写，也要告诉模型。
-  expect(asked).toContain('dark navy blue hair');
+  expect(sent).toContain('dark navy blue hair');
   const { candidates, draft } = await images.read();
   expect(candidates[0]).toMatchObject({ note: '大衣再长一点', manual: false });
   expect(candidates.slice(0, 2).map(({ seed }) => seed)).toContain(first?.seed);
-  expect(draft.auto?.description).toBe('young woman, (long coat:1.5)');
+  const revised = 'young woman, (ankle-length coat:1.5), (black hair:1.4), white shoes';
+  expect(candidates[0]?.prompt).toContain(`cel shading. ${revised}. full body`);
+  // 要求不会自己跟到下一次：默认还是按描述画，要带上得自己选。
+  expect(draft.auto?.description).toContain('young woman aged 20, (black hair:1.4)');
+  expect(draft.requested).toMatchObject({ description: revised, notes: ['大衣再长一点'] });
+  const requests = text.requests.length;
+  await wait(ofKind(await images.generate(), 'image')[0], 'succeeded');
+  expect((await images.read()).candidates[0]?.prompt).toContain('young woman aged 20');
+  const carry = draft.requested?.jobId;
+  await wait(ofKind(await images.generate({ carry }), 'image')[0], 'succeeded');
+  const carried = (await images.read()).candidates[0];
+  expect(carried?.prompt).toContain(revised);
+  expect(carried?.basis).toBe('底图：女，长外套，短发');
+  expect(text.requests).toHaveLength(requests);
+
+  // 照着带要求的那一张再改，两句都记着；旧的那一份就不能再带了。
+  answering({ key: [...parts('young woman'), asked('open collar')] });
+  const collar = { jobId: carried?.jobId, note: '领子敞开' };
+  await wait(ofKind(await images.generate({ revise: collar }), 'image')[0], 'succeeded');
+  expect((await images.read()).draft.requested?.notes).toEqual(['大衣再长一点', '领子敞开']);
+  expect((await images.tryGenerate({ carry })).json().error).toBe('quote_changed');
+  // 描述改过之后，以前的要求不一定还说得通，不再提。
+  await describe(await me.read(state.jobs[0]?.reference as Reference), '灰色大衣');
+  expect((await images.read()).draft.requested).toBeNull();
+});
+
+test('要紧的写得太长：先请模型缩短一次，还不行就写明哪几样排不进去，不拿去出图', async () => {
+  await chooseImages(me);
+  await chooseTextModel(me, { baseUrl: text.baseUrl });
+  start();
+  const { images } = await newLook({ budgetCents: 1_000_000 });
+  const long = { ...WRITTEN, key: [...parts('young woman'), ...parts(LONG, '(white shirt:1.4)')] };
+  text.respondWith(() => ({
+    text: JSON.stringify(text.requests.length === 1 ? long : WRITTEN),
+  }));
+  await wait(ofKind(await images.generate(), 'image')[0], 'succeeded');
+  expect(text.requests).toHaveLength(2);
+  const again = JSON.stringify(text.requests[1]?.body);
+  expect(again).toContain('排不进去');
+  expect(again).toContain('原文里的 (white shirt:1.4)');
+
+  text.respondWith({ text: JSON.stringify(long) });
+  await describe(await me.read((await images.read()).jobs[0]?.reference as Reference), '灰色大衣');
+  const state = await images.generate();
+  const prompt = await wait(ofKind(state, 'image_prompt')[0], 'failed');
+  expect(prompt.problem).toContain('原文里的 (white shirt:1.4)');
+  expect(prompt.problem).toContain('请把外观描述或关键外貌删短一些');
+  expect(await wait(ofKind(state, 'image')[0], 'failed')).toMatchObject({ costState: 'released' });
+  expect(bedrock.calls).toHaveLength(1);
+});
+
+test('正在请模型缩短时后台中断：两次都算进花费', async () => {
+  await chooseImages(me);
+  await chooseTextModel(me, { baseUrl: text.baseUrl });
+  const { images } = await newLook({ budgetCents: 100_000 });
+  const conclude = async (key: object[]) => {
+    const state = await images.generate();
+    const id = ofKind(state, 'image_prompt')[0]?.id ?? '';
+    const value = { ...WRITTEN, key };
+    await transitions.startSubmitting(studio.db, id);
+    await transitions.saveAnswer(studio.db, id, {
+      ...{ number: 1, raw: JSON.stringify(value), value, problems: ['不合格'], failure: null },
+      ...{ usage: { inputTokens: 1000, outputTokens: 1000, cachedInputTokens: 0 }, note: '' },
+    });
+    await recoverInterrupted(studio.db);
+    return wait({ id }, 'failed');
+  };
+  const once = await conclude(parts('年轻女人'));
+  const twice = await conclude(parts('young woman', LONG));
+  expect(twice.problem).toContain('排不进去');
+  expect(twice.costCents).toBeGreaterThan(once.costCents);
 });
 
 test('主人自己改过的英文不会被自动整理盖掉；照着它再改，仍然算主人的', async () => {
@@ -443,7 +531,9 @@ test('主人自己改过的英文不会被自动整理盖掉；照着它再改�
   await describe(look, '灰色大衣');
   expect((await images.read()).draft.manual).toEqual({ ...MANUAL, outdated: true });
 
-  answering({ description: 'young woman, (red hair:1.4)', avoid: 'hat' });
+  // 前面那一段也是主人写的，多长都不拦。
+  const red = { key: [...parts('young woman'), asked('(red hair:1.4)')], rest: [] };
+  answering({ ...red, avoid: 'hat' });
   const [first] = (await images.read()).candidates;
   const revise = { jobId: first?.jobId, note: '头发换成红的' };
   await wait(ofKind(await images.generate({ revise }), 'image')[0], 'succeeded');
@@ -451,11 +541,13 @@ test('主人自己改过的英文不会被自动整理盖掉；照着它再改�
   expect(draft).toMatchObject({
     auto: null,
     manual: {
-      ...{ description: 'young woman, (red hair:1.4)', layout: MANUAL.layout, avoid: 'hat' },
+      ...{ ...MANUAL, description: 'young woman, (red hair:1.4)', avoid: 'hat' },
       outdated: false,
     },
   });
-  expect(candidates[0]?.prompt).toBe('character sheet. young woman, (red hair:1.4)');
+  expect(candidates[0]?.prompt).toBe(
+    'character sheet. young woman, (red hair:1.4). plain grey background',
+  );
 
   // 改回自动的。
   answering();
@@ -484,6 +576,18 @@ test('等着提示词的图能单独取消；取消提示词，图也一起结�
   await wait(dropped, 'cancelled');
   expect(bedrock.calls).toHaveLength(1);
   await stop();
+
+  await describe(await me.read(state.jobs[0]?.reference as Reference), '蓝色大衣');
+  // 图全部取消了，还没有开始的整理也不做，不为它花钱。
+  const none = await images.generate({ count: 2 });
+  await Promise.all(
+    ofKind(none, 'image')
+      .slice(0, 2)
+      .map(({ id }) => me.post(`/api/jobs/${id}/cancel`)),
+  );
+  const prompt = await wait(ofKind(none, 'image_prompt')[0], 'cancelled');
+  expect(prompt).toMatchObject({ costCents: 0, costState: 'released' });
+  expect(prompt.events.at(-1)?.message).toContain('等着它的图都取消了');
 
   await describe(await me.read(state.jobs[0]?.reference as Reference), '灰色大衣');
   const next = await images.generate({ count: 2 });

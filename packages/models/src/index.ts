@@ -16,14 +16,17 @@ export {
   toContentChange,
   withoutSettled,
 } from './changes.ts';
+export { clipTokens, countTokens, PROMPT_TOKENS_MAX } from './clip-tokens.ts';
 export { estimateEpisode, SEGMENT_LIMITS, segmentLimitsOf } from './estimate.ts';
 export {
   BASE_IMAGE_FIT,
   BASE_IMAGE_MAX_RATIO,
+  beyondReach,
   briefRetirement,
   completeImage,
   describeRetirement,
   describeSheet,
+  type FixedAvoid,
   findImageModel,
   guessSheet,
   IMAGE_MODELS,
@@ -38,6 +41,7 @@ export {
   isRetirementUrgent,
   joinPrompt,
   mergeAvoid,
+  NO_FIXED_AVOID,
   NoImageError,
   promptProblems,
   recipeOf,
@@ -62,6 +66,8 @@ export {
   type ImagePromptInput,
   isSameBasis,
   readImagePrompt,
+  restBeyond,
+  shortenRequest,
   type WrittenImagePrompt,
   writeImagePromptRequest,
 } from './image-prompt.ts';

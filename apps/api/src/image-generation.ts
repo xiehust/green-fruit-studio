@@ -12,6 +12,7 @@ import {
   type CurrentPrompt,
   describeRetirement,
   estimateUsage,
+  type FixedAvoid,
   guessSheet,
   type ImageBase,
   type ImageEndpoint,
@@ -24,6 +25,7 @@ import {
   type NameEntry,
   readImagePrompt,
   recipeOf,
+  restBeyond,
   sourceProblem,
   styleAsset,
   type TextModelChoice,
@@ -35,6 +37,7 @@ import { type ChosenImageModel, chooseImageModel } from '@green-fruit/models/ima
 import type { TextRuntime } from '@green-fruit/models/text';
 import {
   type AspectRatio,
+  type AutoPrompt,
   IMAGE_NOTE_MAX_LENGTH,
   type ImageCandidate,
   type ImageContentType,
@@ -42,7 +45,6 @@ import {
   type ImagePurpose,
   type ImageTarget,
   type Reference,
-  type SheetChoice,
   type StyleType,
   TARGETS_OF,
 } from '@green-fruit/shared';
@@ -60,8 +62,10 @@ export interface ImageContext {
   chosen: ChosenImageModel;
   writer: (TextModelChoice & { problem: string | null }) | null;
   basis: ImagePromptBasis;
-  /** 最近一次自动整理好的英文。 */
-  auto: AutoPrompt | null;
+  /** 最近一次只按描述整理好的英文。 */
+  auto: SavedPrompt | null;
+  /** 最近一次照着主人的要求改出来的，只在描述没有再改过时才有。 */
+  requested: SavedPrompt | null;
   names: NameEntry[];
   /** 看过哪些出图任务，写进指纹：别处又出过，或者有了结果之后，旧页面不能再提交。 */
   seen: string[];
@@ -71,11 +75,9 @@ export interface ImageContext {
 }
 
 /** 自动整理好的英文。固定的不要出现的已经加上。 */
-interface AutoPrompt {
+interface SavedPrompt extends AutoPrompt {
   jobId: string;
-  description: string;
-  avoid: string;
-  sheet: SheetChoice | null;
+  notes: string[];
   source: ImagePromptBasis;
   /** 之后描述和画风都没有再改过。 */
   current: boolean;
@@ -85,12 +87,14 @@ interface AutoPrompt {
 export const fixedAvoidOf = ({ reference, style }: Pick<ImageContext, 'reference' | 'style'>) =>
   recipeOf(TARGETS_OF[reference.kind][0] ?? 'wide', style.type).avoid;
 
-async function readAutoPrompt(
+async function readSavedPrompt(
   db: Kysely<Database>,
   { kind, id }: Pick<Reference, 'kind' | 'id'>,
   basis: ImagePromptBasis,
-  fixedAvoid: string,
-): Promise<AutoPrompt | null> {
+  fixedAvoid: FixedAvoid,
+  /** 要带着主人要求的，还是只按描述的。 */
+  isRequested: boolean,
+): Promise<SavedPrompt | null> {
   const row = await db
     .selectFrom('jobs')
     .innerJoin('job_answers as answer', 'answer.job_id', 'jobs.id')
@@ -100,19 +104,20 @@ async function readAutoPrompt(
     .where(`jobs.${OWNER_COLUMNS[kind]}`, '=', id)
     // 照着主人自己改过的英文改出来的，仍然算主人的。
     .where(sql<boolean>`not (jobs.input->>'manual')::boolean`)
+    .where(sql<boolean>`(jobs.input->'notes' <> '[]'::jsonb) = ${isRequested}`)
     .orderBy('jobs.created_at', 'desc')
     .orderBy('jobs.id', 'desc')
     .limit(1)
     .executeTakeFirst();
   const written = row?.value ? readImagePrompt(kind, JSON.parse(row.value)) : null;
   if (!row || !written || 'problem' in written) return null;
-  const { basis: source } = row.input as ImagePromptInput;
+  const { basis: source, notes, layouts } = row.input as ImagePromptInput;
+  const { description, sheet, assumedOrigin } = written;
   return {
     jobId: row.id,
-    description: written.description,
+    ...{ description, sheet, assumedOrigin, notes, source },
     avoid: mergeAvoid(fixedAvoid, written.avoid),
-    sheet: written.sheet,
-    source,
+    faint: restBeyond(layouts, written),
     current: isSameBasis(source, basis),
   };
 }
@@ -145,6 +150,8 @@ export async function readImageContext(
     description: reference.description,
     style,
   };
+  const fixedAvoid = fixedAvoidOf({ reference, style });
+  const requested = await readSavedPrompt(db, reference, basis, fixedAvoid, true);
   return {
     reference,
     title: [reference.characterName, reference.name].filter(Boolean).join(' · '),
@@ -154,7 +161,8 @@ export async function readImageContext(
     // 模拟的文字模型只会按格式拆剧本，写不了提示词。
     writer: text.simulated ? null : text,
     basis,
-    auto: await readAutoPrompt(db, reference, basis, fixedAvoidOf({ reference, style })),
+    auto: await readSavedPrompt(db, reference, basis, fixedAvoid, false),
+    requested: requested?.current ? requested : null,
     names: characters.flatMap(({ id, name, aliases }) => [
       { name, characterId: id, current: true },
       ...aliases.map((alias) => ({ name: alias, characterId: id, current: true, alias: true })),
@@ -270,7 +278,8 @@ export async function quoteTarget(
     cents,
     fingerprint: fingerprintOf([
       ...[target, endpoint?.model, model.simulated, provider?.id, cents, based],
-      ...[context.seen, context.auto?.jobId, quoteWriter(context)?.fingerprint],
+      ...[context.seen, context.auto?.jobId, context.requested?.jobId],
+      quoteWriter(context)?.fingerprint,
     ]),
   };
 }
@@ -315,15 +324,26 @@ export function quoteWriter(context: ImageContext) {
 
 /** 请语言模型整理一次要发的全部内容。current 为空就从头写。 */
 export const writingRequest = (
-  { reference, basis, names }: ImageContext,
-  { note, current }: { note: string; current: CurrentPrompt | null },
+  context: ImageContext,
+  {
+    note,
+    current,
+    layouts = layoutsOf(context),
+  }: {
+    note: string;
+    current: CurrentPrompt | null;
+    layouts?: ImagePromptInput['layouts'];
+  },
 ) =>
-  writeImagePromptRequest(reference.kind, {
-    ...{ basis, note, current },
-    names: names.map(({ name }) => name),
+  writeImagePromptRequest(context.reference.kind, {
+    ...{ basis: context.basis, note, current, layouts },
+    names: context.names.map(({ name }) => name),
   });
+/** 数长度时用的。两种地点图用同一份英文，所以按长的那一种。 */
+export const layoutsOf = ({ reference, style }: Pick<ImageContext, 'reference' | 'style'>) =>
+  recipeOf(TARGETS_OF[reference.kind].at(-1) ?? 'other', style.type).layouts;
 
-/** 描述改过之后重新整理时，照着上一次的改，主人提过的要求才不会丢。从来没有整理过时为 null。 */
+/** 描述改过之后重新整理时，照着上一次的改，没有改的地方才不会换一种写法。从来没有整理过时为 null。 */
 export const currentOf = (context: ImageContext): CurrentPrompt | null =>
   context.auto && {
     description: context.auto.description,
@@ -412,6 +432,7 @@ export async function readImageGeneration(
       return {
         ...{ target, problem, cents, fingerprint },
         layouts: recipe.layouts,
+        finish: recipe.finish,
         basis: based?.basis ?? null,
       };
     }),
@@ -448,29 +469,38 @@ export async function readImageGeneration(
 
   /** 出图时会用哪一份英文和底图。主人自己改过的，接着用，直到主人改回自动的。 */
   function readDraft(): ImageGeneration['draft'] {
-    const { auto } = context;
+    const { auto, requested } = context;
     const drawn = rows
       .map(imageInputOf)
       .filter((input) => input !== null && input.operation !== 'recolor');
     // 照着别的图改出来的，不算主人把自己改过的英文换掉了。
     const last = drawn.find((input) => input?.note === null || input?.written.manual)?.written;
     return {
-      auto: auto && {
-        ...{ description: auto.description, avoid: auto.avoid },
-        ...{ sheet: auto.sheet, current: auto.current },
+      auto: auto && { ...shownPrompt(auto), current: auto.current },
+      requested: requested && {
+        ...{ ...shownPrompt(requested), jobId: requested.jobId, notes: requested.notes },
       },
       manual: last?.manual
         ? {
-            ...{ description: last.description, layout: last.layout, avoid: last.avoid },
+            ...{ description: last.description, layout: last.layout },
+            ...{ finish: last.finish, avoid: last.avoid },
             outdated: !isSameBasis(last.source, basis),
           }
         : null,
       sheet: (auto?.current && auto.sheet) || guessedSheet(context),
       picked: drawn[0]?.written.picked ? drawn[0].written.sheet : null,
-      avoid: fixedAvoidOf(context),
+      avoid: mergeAvoid(fixedAvoidOf(context), ''),
     };
   }
 }
+
+const shownPrompt = ({
+  description,
+  avoid,
+  sheet,
+  assumedOrigin,
+  faint,
+}: SavedPrompt): AutoPrompt => ({ description, avoid, sheet, assumedOrigin, faint });
 
 function noticeOf(model: ChosenImageModel['model']): ImageGeneration['model']['notice'] {
   const now = new Date();

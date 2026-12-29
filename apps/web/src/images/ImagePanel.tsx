@@ -93,11 +93,17 @@ function Loaded({
   const [edited, setEdited] = useState<ManualPrompt | null>();
   const [picked, setPicked] = useState<SheetChoice | null>();
   const [note, setNote] = useState('');
+  /** 接着带上哪一次说过的要求。默认不带，按描述画。 */
+  const [carrying, setCarrying] = useState<string | null>(null);
   /** 正在看哪一张。没有选时看最新的。 */
   const [selected, setSelected] = useState<string | null>(null);
   const manual = edited === undefined ? draft.manual : edited;
   const sheetPick = picked === undefined ? draft.picked : picked;
-  const sheet = sheetPick ?? draft.sheet;
+  const { requested } = draft;
+  const carried = manual === null && requested?.jobId === carrying ? requested : null;
+  /** 现在出图会用的、自动整理好的英文。还要先整理时为 null。 */
+  const ready = manual ? null : (carried ?? (draft.auto?.current ? draft.auto : null));
+  const sheet = sheetPick ?? carried?.sheet ?? draft.sheet;
   useUnsaved(Boolean(edited) || note !== '');
 
   const confirmPay = usePayConfirm(latest, reference.work.id);
@@ -130,7 +136,7 @@ function Loaded({
       simulated: model.simulated,
       manual: manual !== null,
       revising,
-      current: draft.auto?.current ?? false,
+      current: ready !== null,
     });
     const imageCents = (quote?.cents ?? 0) * Number(count);
     const writingCents = isToWrite ? (writer?.cents ?? 0) : 0;
@@ -157,7 +163,10 @@ function Loaded({
       : null,
     key: JSON.stringify([name, model.label, model.where, target, count, cents, isToWrite]),
     isReal,
-    choice: JSON.stringify([target, count, Boolean(edited), edited === null, submissions, saves]),
+    choice: JSON.stringify([
+      ...[target, count, Boolean(edited), edited === null, carried?.jobId],
+      ...[submissions, saves],
+    ]),
   });
   const main = plan(false);
   const revising = plan(true);
@@ -184,7 +193,11 @@ function Loaded({
       manual:
         revise || !manual
           ? null
-          : { description: manual.description, layout: manual.layout, avoid: manual.avoid },
+          : {
+              ...{ description: manual.description, layout: manual.layout },
+              ...{ finish: manual.finish, avoid: manual.avoid },
+            },
+      carry: revise ? null : (carried?.jobId ?? null),
       sheet: target === 'sheet' ? sheetPick : null,
       ...(isReal ? {} : { scenario }),
     };
@@ -225,6 +238,8 @@ function Loaded({
         plan={main}
         hold={mainHold}
         {...{ target, count, scenario, manual, sheet }}
+        ready={ready}
+        isCarrying={carried !== null}
         isPicked={sheetPick !== null}
         isFirst={shown.length === 0}
         running={jobs.filter((job) => job.kind === 'image' && activityOf([job]) !== null)}
@@ -238,6 +253,7 @@ function Loaded({
         onScenario={setScenario}
         onPick={setPicked}
         onAutomatic={() => void automatic()}
+        onCarry={(isWanted) => setCarrying(isWanted ? (requested?.jobId ?? null) : null)}
         onGenerate={() => void generate(null)}
       >
         <Problem text={images.problem || prompts.problem} />
@@ -289,7 +305,10 @@ function Loaded({
           open={isReal && writer === null}
           reference={reference}
           state={latest}
+          auto={carried ?? draft.auto}
+          isCurrent={ready !== null}
           layout={quote?.layouts[sheet.figure] ?? ''}
+          finish={quote?.finish ?? ''}
           manual={manual}
           readOnly={isWriting}
           canWrite={
@@ -334,6 +353,13 @@ function LastFailure({ jobs }: { jobs: readonly Job[] }) {
     );
   }
   if (images.length === 0) return null;
+  // 图没有出成，但是先整理的英文已经花了钱。
+  const writing = jobs.find(
+    (job) =>
+      job.kind === 'image_prompt' &&
+      job.requestId === jobs[0]?.requestId &&
+      job.status === 'succeeded',
+  );
   return (
     <Notice tone="error">
       {[...new Set(images.map(({ problem }) => problem))].map((problem) => (
@@ -342,7 +368,10 @@ function LastFailure({ jobs }: { jobs: readonly Job[] }) {
       <p>
         {images.some(({ costState }) => costState === 'settled')
           ? '供应商没有写明这种情况收不收费，先按扣费记账，实际以账单为准。'
-          : '没有扣费。'}
+          : writing
+            ? '出图没有扣费。'
+            : '没有扣费。'}
+        {writing && `先整理英文记下花费 ${formatYuan(writing.costCents)}。`}
       </p>
     </Notice>
   );

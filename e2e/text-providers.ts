@@ -5,6 +5,7 @@ import {
   type ReceivedRequest,
   startTextProvider,
 } from '../test/support/text-provider.ts';
+import { FILTERED } from './image-provider.ts';
 
 /** 假的供应商用的端口，紧跟在 studio 的后面，所以改 E2E_PORT 时一起变。 */
 const PROTOCOLS: TextProtocol[] = ['openai', 'anthropic', 'bedrock'];
@@ -28,12 +29,18 @@ export const WRONG_KEY = 'wrong-key-Zx81-0bad';
 const READY = '{"studio_ready":true,"studio_mark":"green-fruit"}';
 /** 描述里写着它，整理时就被认出来要像真人。 */
 export const REFUSED = '像刘某某';
+/** 描述里写着它，英文能整理好，但是图片供应商不给图。 */
+export const BLOCKED = '供应商会拦下';
 /** 整理提示词时的回答。 */
+const part = (zh: string, en: string) => ({ zh, en, asked: false });
 const ENGLISH = {
-  realPerson: null,
-  description:
-    'young woman aged 18, (long straight black hair:1.4), (white shirt:1.4), rolled up sleeves',
-  avoid: 'belt',
+  ...{ realPerson: null, style: '', avoid: 'belt', assumedOrigin: true },
+  key: [
+    part('十八岁', 'East Asian woman aged 18'),
+    part('黑色长直发', '(long straight black hair:1.4)'),
+    part('白衬衫', '(white shirt:1.4)'),
+  ],
+  rest: [part('袖口挽起', 'rolled up sleeves')],
   figure: 'woman',
   outfit: 'skirt',
   hair: 'long',
@@ -60,10 +67,13 @@ const answerAs =
     if (model === 'prompt-writer') {
       const asked = JSON.stringify(request.body);
       // 地点没有底图。
-      const { figure, outfit, hair, ...place } = ENGLISH;
+      const { figure, outfit, hair, assumedOrigin, ...place } = ENGLISH;
       const answer = asked.includes('三视图') ? ENGLISH : place;
-      const refusal = asked.includes(REFUSED) ? { realPerson: REFUSED, description: '' } : {};
-      return { text: JSON.stringify({ ...answer, ...refusal }) };
+      const refusal = asked.includes(REFUSED) ? { realPerson: REFUSED, key: [] } : {};
+      const blocked = asked.includes(BLOCKED)
+        ? { key: [...ENGLISH.key, part(BLOCKED, FILTERED)] }
+        : {};
+      return { text: JSON.stringify({ ...answer, ...blocked, ...refusal }) };
     }
     if (model.includes('very-slow')) return { text: READY, delayMs: 8000 };
     if (model.includes('slow')) return { text: READY, delayMs: 1500 };

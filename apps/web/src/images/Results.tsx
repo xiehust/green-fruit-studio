@@ -79,15 +79,12 @@ export function Results({
   const { run, busy, problem } = useAction();
   const confirm = useConfirm();
   const [isRecoloring, setRecoloring] = useState(false);
-  /** 刚放好的那一张。确认框关掉之后，焦点还要回到按钮上，所以先不停用它；再点一次也没有影响。 */
-  const [justPlaced, setJustPlaced] = useState<string | null>(null);
   const inSlot = (purpose: ImagePurpose) =>
     REQUIRED_PURPOSES[reference.kind].includes(purpose)
       ? reference.images.find((image) => image.purpose === purpose)
       : undefined;
 
   async function place(candidate: ImageCandidate, purposes: readonly ImagePurpose[]) {
-    // 正在放的时候按钮不变灰：确认框关掉时，焦点要能回到它上面。
     if (busy) return;
     // 出好的图换下来还在，自己上传的换下来就没有了，所以要问。
     const uploaded = purposes.filter(
@@ -110,7 +107,6 @@ export function Results({
         return { purpose, ...(replaces ? { replaces } : {}) };
       }),
     };
-    setJustPlaced(candidate.jobId);
     await run('放进图位', async () => {
       try {
         await api('POST', `${url}/chosen-images`, { body });
@@ -223,8 +219,7 @@ export function Results({
             <Button
               icon={ImagePlus}
               variant={isWhole(viewed) ? undefined : 'primary'}
-              disabled={isWhole(viewed) && justPlaced !== viewed.jobId}
-              onBlur={() => setJustPlaced(null)}
+              disabled={isWhole(viewed)}
               onClick={() => void place(viewed, slots)}
             >
               放进图位

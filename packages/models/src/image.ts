@@ -14,6 +14,7 @@ import {
   type StyleType,
   usdCentsToCents,
 } from '@green-fruit/shared';
+import { beyondLimit } from './clip-tokens.ts';
 import type { ImagePromptBasis, WrittenImagePrompt } from './image-prompt.ts';
 import { findNames } from './names.ts';
 import type { NameEntry } from './snapshot.ts';
@@ -126,12 +127,15 @@ export const isRetirementUrgent = ({ retiresOn }: Pick<ImageModel, 'retiresOn'>,
 export type ImageBase = { asset: string } | { mediaId: string };
 
 type Figure = SheetChoice['figure'];
+/**
+ * 图片模型只看得清提示词的前 75 个词元（clip-tokens.ts），所以排在最前面的只留画什么、什么画风，紧接着就是
+ * 要画的内容；背景和质感放在最后，被截掉也不要紧。不要出现的也一样，最怕多画出来的放在前面。
+ */
 interface Recipe {
-  /** 三视图的版式和画法。 */
-  sheetLayout(figure: Figure): string;
+  sheet: { layout(figure: Figure): string; finish: string; avoidFirst: string };
   /** 有多听底图的。太小会多画一个人，或者画成背面。 */
   sheetStrength: number;
-  placeLayout: string;
+  place: { layout: string; finish: string };
   avoid: string;
   /** 只有画地点时才用。 */
   stylePreset: string | null;
@@ -141,46 +145,66 @@ const VIEWS =
 /** 每种画风的参数，由真接口试出来，见 docs/research/bedrock-image.md。 */
 const RECIPES: Record<StyleType, Recipe> = {
   anime: {
-    sheetLayout: () =>
-      `character turnaround sheet of the same character, ${VIEWS}, 2D anime illustration, clean line art, cel shading`,
+    sheet: {
+      layout: () =>
+        'character turnaround sheet of the same character, 2D anime illustration, clean line art, cel shading',
+      finish: VIEWS,
+      avoidFirst: 'extra people, back view',
+    },
     sheetStrength: 0.6,
-    placeLayout:
-      'wide establishing shot, everything in sharp focus, nobody is there, 2D anime background illustration, clean line art, cel shading',
+    place: {
+      layout: 'empty deserted scene, wide establishing shot, 2D anime background illustration',
+      finish: 'everything in sharp focus, clean line art, cel shading',
+    },
     avoid: '3d render, photo',
     stylePreset: null,
   },
   realistic: {
-    // 写成“同一个人的三张照片”，才像真人照片，不像三维角色。
-    sheetLayout: (figure) =>
-      `three separate photos of the same ${figure} side by side, ${VIEWS}, photorealistic studio photograph, natural skin texture, soft light, realistic human proportions, real person skin pores, fictional person`,
+    sheet: {
+      // 写成“同一个人的三张照片”，才像真人照片，不像三维角色。
+      layout: (figure) =>
+        `three separate photos of the same ${figure} side by side, photorealistic studio photograph, real person`,
+      finish: `${VIEWS}, natural skin texture, soft light, realistic human proportions, real person skin pores, fictional person`,
+      avoidFirst: 'extra people, back view, cgi, 3d character, doll',
+    },
     sheetStrength: 0.5,
-    placeLayout:
-      'wide establishing shot, everything in sharp focus, nobody is there, detailed photograph, 35mm',
-    avoid: 'cartoon, anime, illustration, drawing, doll, cgi, 3d character, big eyes',
+    place: {
+      layout: 'empty deserted scene, wide establishing shot, detailed photograph, 35mm',
+      finish: 'everything in sharp focus',
+    },
+    avoid: 'cartoon, anime, illustration, drawing, big eyes',
     stylePreset: 'photographic',
   },
 };
 /** 有多像参考图的画风。大了会把参考图的虚焦和明暗也带进来。 */
 const PLACE_FIDELITY = 0.1;
-const SHEET_AVOID =
-  'text, letters, watermark, logo, different clothes, extra people, back view, busy background';
-const PLACE_AVOID = 'people, person, text, letters, watermark, logo, blurry, out of focus, bokeh';
+const SHEET_AVOID = 'different clothes, busy background, text, letters, watermark, logo';
+/** 只在这里提到人：写进要画的内容里，哪怕写的是“没有人”，也可能多画出人来。 */
+const PLACE_AVOID_FIRST = 'people, person, human figure';
+const PLACE_AVOID = 'text, letters, watermark, logo, blurry, out of focus, bokeh';
 
 /** 一种要画的图默认的版式和画法、不要出现的，以及有多听那张图的。 */
 export function recipeOf(target: ImageTarget, style: StyleType) {
   const recipe = RECIPES[style];
   const isSheet = target === 'sheet';
-  const place =
-    target === 'other' ? `${recipe.placeLayout}, seen from another angle` : recipe.placeLayout;
-  const layoutFor = (figure: Figure) => (isSheet ? recipe.sheetLayout(figure) : place);
+  const { layout, finish } = recipe.place;
+  const place = target === 'other' ? `${layout}, seen from another angle` : layout;
+  const layoutFor = (figure: Figure) => (isSheet ? recipe.sheet.layout(figure) : place);
   return {
     operation: isSheet ? ('sheet' as const) : ('place' as const),
+    /** 排在最前面的。 */
     layouts: { woman: layoutFor('woman'), man: layoutFor('man'), child: layoutFor('child') },
-    avoid: `${isSheet ? SHEET_AVOID : PLACE_AVOID}, ${recipe.avoid}`,
+    /** 排在最后面的。 */
+    finish: isSheet ? recipe.sheet.finish : finish,
+    avoid: {
+      first: isSheet ? recipe.sheet.avoidFirst : PLACE_AVOID_FIRST,
+      last: `${isSheet ? SHEET_AVOID : PLACE_AVOID}, ${recipe.avoid}`,
+    },
     strength: isSheet ? recipe.sheetStrength : PLACE_FIDELITY,
     stylePreset: isSheet ? null : recipe.stylePreset,
   };
 }
+export type FixedAvoid = ReturnType<typeof recipeOf>['avoid'];
 
 /** 还没有别的地点可以参照时，用程序自带的画风图。 */
 export const styleAsset = (style: StyleType): string => `styles/${style}.jpg`;
@@ -213,27 +237,48 @@ export function guessSheet(text: string): SheetChoice {
   return hasSheet(choice) ? choice : { ...choice, outfit: 'coat' };
 }
 
-/** 发出去的完整提示词：先是版式和画法，再是要画的内容。 */
-export const joinPrompt = (layout: string, description: string) =>
-  [layout, description]
+/** 发出去的完整提示词：先是画什么和画风，再是要画的内容，最后是背景和质感。 */
+export const joinPrompt = (...parts: string[]) =>
+  parts
     .map((part) => part.trim().replace(/[.,\s]+$/, ''))
     .filter(Boolean)
     .join('. ');
 
-const phrases = (text: string) =>
+export const phrasesOf = (text: string) =>
   text
     .split(',')
     .map((one) => one.trim())
     .filter(Boolean);
-/** 固定的不要出现的，加上模型另外写的，去掉重复。 */
-export const mergeAvoid = (fixed: string, more: string) =>
-  [...new Set([...phrases(fixed), ...phrases(more)])].join(', ');
+/** 固定的不要出现的，中间加上模型另外写的，去掉重复。 */
+export const mergeAvoid = ({ first, last }: FixedAvoid, more: string) =>
+  [...new Set([first, more, last].flatMap(phrasesOf))].join(', ');
 /** 去掉固定的那几样，只留另外写的。固定的由程序加，不用模型操心。 */
-export function withoutFixedAvoid(fixed: string, avoid: string): string {
-  const known = new Set(phrases(fixed));
-  return phrases(avoid)
+export function withoutFixedAvoid({ first, last }: FixedAvoid, avoid: string): string {
+  const known = new Set([first, last].flatMap(phrasesOf));
+  return phrasesOf(avoid)
     .filter((one) => !known.has(one))
     .join(', ');
+}
+export const NO_FIXED_AVOID: FixedAvoid = { first: '', last: '' };
+
+/** 主人自己写的英文里，排在前 75 个词元之后、可能不起作用的几样。只提醒，不拦。 */
+export function beyondReach({
+  layout,
+  description,
+  avoid,
+}: {
+  layout: string;
+  description: string;
+  avoid: string;
+}): { description: string[]; avoid: string[] } {
+  const pick = (before: string, text: string) => {
+    const phrases = phrasesOf(text);
+    return beyondLimit(before, phrases).map((index) => phrases[index] as string);
+  };
+  return {
+    description: pick(layout.trim() ? `${layout.trim()}.` : '', description),
+    avoid: pick('', avoid),
+  };
 }
 
 // ---- 检查 ----
@@ -243,8 +288,14 @@ const HAN = /\p{Script=Han}+/gu;
  * 只画虚构的人（ADR 0005）。这里只认写得很明白的说法；写着某个名字、但看不出是不是真人的，由整理提示词的
  * 文字模型认，见 image-prompt.ts。
  */
-const REAL_PERSON_ZH =
-  /(?:长得像|酷似|神似|撞脸|[参照模][考着仿照]|原型是|扮演者|(?<![画头雕塑影录图])像|(?<![类相近])似(?!乎))[^，。、；,;\n]{0,12}(?:(?:明星|演员|影星|影后|影帝|歌手|艺人|爱豆|网红|名人|主持人|球星)(?!海报)|真人的?(?:照片|长相|样子|脸)|本人)/;
+const FAMOUS = '(?:明星|演员|影星|影后|影帝|歌手|艺人|爱豆|网红|名人|主持人|球星)';
+const REAL_PERSON_ZH = new RegExp(
+  // 说长相的，后面怎么写都算。
+  `(?:长得像|酷似|神似|撞脸|原型是|扮演者)[^，。、；,;\\n]{0,12}(?:${FAMOUS}|真人|本人)` +
+    // 只是打比方的不算，例如“像演员一样的站姿”。
+    `|(?:[参照模][考着仿照]|(?<![画头雕塑影录图偶])像|(?<![类相近])似(?!乎))[^，。、；,;\\n]{0,12}` +
+    `(?:${FAMOUS}(?!海报)|真人的?(?:照片|长相|样子|脸)|本人)(?!一样|似的|那样|一般)`,
+);
 const REAL_PERSON_EN =
   /\b(?:look(?:s|ing)?\s+(?:\w+\s+)?like|resembl\w+|likeness of|lookalike|in the style of)\b[^.\n]{0,40}\b(?:celebrity|actor|actress|movie star|film star|pop star|singer|idol|influencer|politician|model)\b|\bcelebrity\b/i;
 
@@ -328,7 +379,11 @@ export interface ImageInput {
 export interface WrittenParts {
   description: string;
   layout: string;
+  /** 背景和质感，放在最后。 */
+  finish: string;
   avoid: string;
+  /** 带着主人以前说过的哪几句要求。 */
+  notes: string[];
   sheet: SheetChoice | null;
   /** 底图是主人自己选的，不是自动选的。 */
   picked: boolean;
@@ -343,10 +398,12 @@ export interface WaitingImageInput
   extends Omit<ImageInput, 'written' | 'prompt' | 'avoid' | 'base' | 'basis'> {
   waiting: {
     layouts: Record<Figure, string>;
-    /** 照着主人改过的英文再改时，沿用那一份的版式。 */
+    /** 照着主人改过的英文再改时，沿用那一份的。 */
     layout: string | null;
+    finish: string;
+    notes: string[];
     /** 固定的不要出现的。照着主人改过的英文再改时为空，因为模型看到的就是全部。 */
-    avoid: string;
+    avoid: FixedAvoid;
     /** 主人自己选的底图。没有选的，用整理时选的。 */
     sheet: SheetChoice | null;
     /** 地点照着哪张图。三视图照着底图，为 null。 */
@@ -361,7 +418,7 @@ export function completeImage(
   { waiting, ...input }: WaitingImageInput,
   written: WrittenImagePrompt,
 ): ImageInput {
-  const { manual, source, based } = waiting;
+  const { manual, source, based, finish, notes } = waiting;
   const sheet = based ? null : (waiting.sheet ?? written.sheet);
   if (!based && !sheet) throw new Error('没有底图');
   const layout = waiting.layout ?? waiting.layouts[sheet?.figure ?? 'woman'];
@@ -369,8 +426,11 @@ export function completeImage(
   const avoid = mergeAvoid(waiting.avoid, written.avoid);
   return {
     ...input,
-    written: { description, layout, avoid, sheet, picked: waiting.sheet !== null, manual, source },
-    prompt: joinPrompt(layout, description),
+    written: {
+      ...{ description, layout, finish, avoid, notes, sheet, manual, source },
+      picked: waiting.sheet !== null,
+    },
+    prompt: joinPrompt(layout, description, finish),
     avoid,
     ...(based ?? sheetBase(sheet as SheetChoice)),
   };

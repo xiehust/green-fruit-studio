@@ -8,12 +8,15 @@ import {
 } from '@green-fruit/jobs';
 import { cropImage, inspectImage, type MediaStore } from '@green-fruit/media';
 import {
+  beyondReach,
   type CurrentPrompt,
   IMAGE_PROMPT_VERSION,
   type ImageEndpoint,
   type ImageInput,
   isSameBasis,
   joinPrompt,
+  mergeAvoid,
+  NO_FIXED_AVOID,
   promptProblems,
   SEED_MAX,
   sheetBase,
@@ -32,7 +35,9 @@ import {
   imagePromptSubmissionSchema,
   imageSubmissionSchema,
   needsWriting,
+  type PromptReach,
   PURPOSES_OF_TARGET,
+  promptReachSchema,
   REFERENCE_KINDS,
   type Reference,
   type ReferenceKind,
@@ -51,6 +56,7 @@ import {
   currentOf,
   guessedSheet,
   type ImageContext,
+  layoutsOf,
   quoteRecolor,
   quoteTarget,
   quoteWriter,
@@ -68,6 +74,12 @@ export function imageRoutes(
   app: FastifyInstance,
   { db, media, runtime }: { db: Kysely<Database>; media: MediaStore; runtime: TextRuntime },
 ) {
+  /** 主人自己写的英文里，图片模型可能看不到的几样。只是数一数，什么都不保存。 */
+  app.post(
+    '/api/prompt-reach',
+    async (request): Promise<PromptReach> => beyondReach(promptReachSchema.parse(request.body)),
+  );
+
   for (const kind of REFERENCE_KINDS) {
     const url = `/api/${TABLES[kind]}/:id`;
     const readState = (id: string): Promise<ImageGeneration> =>
@@ -91,7 +103,7 @@ export function imageRoutes(
         if (!quote) throw noWriter();
         if (quote.fingerprint !== input.fingerprint) throw quoteChanged();
         await submitFor(request, context, input.requestId, [
-          promptJob(context, { note: '', current: currentOf(context), manual: false }),
+          promptJob(context, { current: currentOf(context) }),
         ]);
       });
       reply.code(isNew ? 201 : 200);
@@ -106,7 +118,7 @@ export function imageRoutes(
       const { id } = idParamsSchema.parse(request.params);
       const input = imageSubmissionSchema.parse(request.body);
       requireScenario(input.scenario);
-      const { target, manual, revise, sheet, count, scenario } = input;
+      const { target, manual, revise, carry, sheet, count, scenario } = input;
       if (!TARGETS_OF[kind].includes(target)) throw invalid('不能给它画这种图');
       if (target !== 'sheet' && sheet) throw invalid('地点不用底图');
       const isNew = await submitOnce(db, input.requestId, async () => {
@@ -116,7 +128,10 @@ export function imageRoutes(
         if (quote.fingerprint !== input.fingerprint) throw quoteChanged();
         const { recipe, endpoint, based } = quote;
         if (!endpoint || (target !== 'sheet' && !based)) throw notReady('还缺要照着画的图');
-        const { auto, basis, chosen } = context;
+        const { auto, requested, basis, chosen } = context;
+        if (carry && carry !== requested?.jobId) throw quoteChanged();
+        /** 这一次用的自动整理好的英文。带着上次的要求时，那一份也是按现在的描述写的。 */
+        const ready = carry ? requested : auto?.current ? auto : null;
         const { simulated } = chosen.model;
         if (revise && simulated) throw notReady('模拟的图不会照着要求改，请先选真实的图片模型');
         const from = revise && (await findCandidate(db, kind, id, revise.jobId));
@@ -136,17 +151,20 @@ export function imageRoutes(
           simulated,
           manual: manual !== null,
           revising: revise !== null,
-          current: auto?.current ?? false,
+          current: ready !== null,
         });
         if (isWriting) {
           const last = from?.input.written;
           const isManual = last?.manual ?? false;
+          const notes = revise ? [...(last?.notes ?? []), revise.note] : [];
           const waiting: Omit<WaitingImageInput, 'seed'> = {
             ...common,
             waiting: {
               layouts: recipe.layouts,
               layout: last && isManual ? last.layout : null,
-              avoid: isManual ? '' : recipe.avoid,
+              finish: last && isManual ? last.finish : recipe.finish,
+              avoid: isManual ? NO_FIXED_AVOID : recipe.avoid,
+              notes,
               sheet,
               based,
               manual: isManual,
@@ -155,7 +173,9 @@ export function imageRoutes(
           };
           const writing = promptJob(context, {
             note: revise?.note ?? '',
+            notes,
             manual: isManual,
+            layout: last && isManual ? last.layout : null,
             current:
               from && last?.description
                 ? {
@@ -170,25 +190,26 @@ export function imageRoutes(
           return submitFor(request, context, input.requestId, [writing, ...images]);
         }
         if (manual) {
-          const { description, layout, avoid } = manual;
-          const problems = promptProblems([description, layout, avoid], context.names);
+          const { description, layout, finish, avoid } = manual;
+          const problems = promptProblems([description, layout, finish, avoid], context.names);
           if (problems.length > 0) throw invalid(problems.join('；'));
         }
         const chosenSheet =
-          target === 'sheet'
-            ? (sheet ?? (auto?.current ? auto.sheet : null) ?? guessedSheet(context))
-            : null;
+          target === 'sheet' ? (sheet ?? ready?.sheet ?? guessedSheet(context)) : null;
         // 模拟的图不看提示词，没有整理过也能走通流程。
-        const text = manual ?? (auto?.current ? auto : { description: '', avoid: recipe.avoid });
+        const text = manual ?? ready ?? { description: '', avoid: mergeAvoid(recipe.avoid, '') };
+        const finish = manual?.finish ?? recipe.finish;
+        const notes = manual ? [] : (ready?.notes ?? []);
         const layout = manual?.layout ?? recipe.layouts[chosenSheet?.figure ?? 'woman'];
         const { description, avoid } = text;
         const complete: Omit<ImageInput, 'seed'> = {
           ...common,
           written: {
-            ...{ description, layout, avoid, sheet: chosenSheet, picked: sheet !== null },
+            ...{ description, layout, finish, avoid, notes },
+            ...{ sheet: chosenSheet, picked: sheet !== null },
             ...{ manual: manual !== null, source: basis },
           },
-          prompt: joinPrompt(layout, description),
+          prompt: joinPrompt(layout, description, finish),
           avoid,
           ...(based ?? sheetBase(chosenSheet as SheetChoice)),
         };
@@ -284,7 +305,21 @@ export function imageRoutes(
 /** 请语言模型整理一次英文。不能整理时说明原因。 */
 function promptJob(
   context: ImageContext,
-  { manual, ...asked }: { note: string; current: CurrentPrompt | null; manual: boolean },
+  {
+    note = '',
+    notes = [],
+    current,
+    manual = false,
+    layout = null,
+  }: {
+    note?: string;
+    /** 写好之后一共带着主人的哪几句要求。 */
+    notes?: string[];
+    current: CurrentPrompt | null;
+    manual?: boolean;
+    /** 照着主人改过的英文再改时，排在前面的是主人自己的那一段。 */
+    layout?: string | null;
+  },
 ): NewImagePromptJob {
   const quote = quoteWriter(context);
   if (!quote) throw noWriter();
@@ -293,6 +328,8 @@ function promptJob(
   const { reference, title, basis, names } = context;
   const { kind, id } = reference;
   const { writer, cents } = quote;
+  const layouts =
+    layout === null ? layoutsOf(context) : { woman: layout, man: layout, child: layout };
   return {
     item: 'prompt',
     kind: 'image_prompt',
@@ -301,9 +338,9 @@ function promptJob(
     textModelId: quote.id,
     estimatedCents: cents ?? 0,
     input: {
-      ...{ title, kind, basis, note: asked.note, manual, names },
+      ...{ title, kind, basis, note, notes, manual, names, layouts },
       promptVersion: IMAGE_PROMPT_VERSION,
-      request: writingRequest(context, asked),
+      request: writingRequest(context, { note, current, layouts }),
       price: writer.price,
     },
   };

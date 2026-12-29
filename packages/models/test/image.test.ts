@@ -3,6 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cropImage } from '@green-fruit/media';
 import {
+  beyondReach,
+  checkImagePrompt,
+  clipTokens,
+  countTokens,
   describeRetirement,
   guessSheet,
   IMAGE_MODELS,
@@ -11,14 +15,17 @@ import {
   isRetirementUrgent,
   isSameBasis,
   joinPrompt,
+  PROMPT_TOKENS_MAX,
   promptProblems,
   readImageAsset,
   readImagePrompt,
   recipeOf,
+  restBeyond,
   sheetAsset,
   sheetCells,
   sourceProblem,
   styleAsset,
+  type WrittenImagePrompt,
   writeImagePromptRequest,
 } from '@green-fruit/models';
 import {
@@ -101,12 +108,48 @@ test('参数是真接口试出来的那一组', () => {
   expect(real.strength).toBe(0.5);
   expect(real.layouts.man).toMatch(/^three separate photos of the same man side by side/);
   expect(real.layouts.child).toContain('same child');
-  expect(real.avoid).toContain('cgi, 3d character, big eyes');
+  expect(real.avoid.first).toContain('cgi, 3d character');
   const place = recipeOf('wide', 'realistic');
   expect(place).toMatchObject({ strength: 0.1, stylePreset: 'photographic' });
-  expect(place.layouts.woman).toContain('everything in sharp focus');
-  expect(place.avoid).toContain('blurry');
+  expect(place.finish).toContain('everything in sharp focus');
+  expect(place.avoid.last).toContain('blurry');
   expect(recipeOf('other', 'anime').layouts.woman).toContain('another angle');
+});
+
+test('最前面的很短，把地方留给人和衣服；最怕多画出来的，一定在看得清的长度里', () => {
+  for (const target of ['sheet', 'wide', 'other'] as const) {
+    for (const style of ['anime', 'realistic'] as const) {
+      const { layouts, avoid } = recipeOf(target, style);
+      for (const layout of Object.values(layouts)) expect(countTokens(layout)).toBeLessThan(25);
+      expect(countTokens(avoid.first)).toBeLessThan(20);
+      // 要画的内容里不提人，写了“没有人”反而会画出来，只写在不要出现的里。
+      if (target === 'sheet') continue;
+      expect(layouts.woman).not.toMatch(/people|person|nobody|no one/);
+      expect(avoid.first).toMatch(/^people, person/);
+    }
+  }
+});
+
+test('按 CLIP 的词表数长度：常用词算一个，少见的拆成几块', () => {
+  expect(clipTokens('hello world!!!')).toEqual(['hello</w>', 'world</w>', '!!!</w>']);
+  expect(clipTokens('White Turtleneck')).toEqual(['white</w>', 'turt', 'len', 'eck</w>']);
+  expect(countTokens('a photo of a cat')).toBe(5);
+  expect(countTokens('(red coat:1.5)')).toBe(8);
+  expect(countTokens('')).toBe(0);
+});
+
+test('主人自己写的英文里，排得太靠后的写出来；特别长的也很快数完', () => {
+  const layout = 'character sheet';
+  const description = `young woman, ${Array.from({ length: 70 }, () => 'red').join(' ')}, white shoes`;
+  const far = beyondReach({ layout, description, avoid: 'belt' });
+  expect(far.avoid).toEqual([]);
+  expect(far.description.at(-1)).toBe('white shoes');
+  expect(far.description).not.toContain('young woman');
+  const start = performance.now();
+  for (const text of ['qzx'.repeat(1000), 'a,'.repeat(1500), '汉'.repeat(3000)]) {
+    beyondReach({ layout: text, description: text, avoid: text });
+  }
+  expect(performance.now() - start).toBeLessThan(1000);
 });
 
 test('要求像真人的不接受，写明在哪一栏；普通的说法不拦', () => {
@@ -117,6 +160,9 @@ test('要求像真人的不接受，写明在哪一栏；普通的说法不拦',
     '照着真人照片画',
     '酷似当红歌手',
     '脸照着某演员本人画',
+    '照着明星的照片画',
+    '照着偶像明星画',
+    '长得像演员一样',
   ]) {
     expect(written(text), text).toContain('造型的“外观描述”里写着“');
     expect(written(text), text).toContain('只能画虚构的人物');
@@ -132,6 +178,10 @@ test('要求像真人的不接受，写明在哪一栏；普通的说法不拦',
     '墙上的画像是一位明星',
     '似乎当过演员',
     '眼睛像星星，曾经是歌手',
+    // 只是打比方。
+    '像演员一样的站姿',
+    '手里拿着偶像明星的照片',
+    '像真人照片一样的质感',
     '',
   ]) {
     expect(written(text), text).toBeNull();
@@ -157,16 +207,22 @@ test('要发出去的只能是英文，没有称呼，不像真人', () => {
 
 test('提示词先写版式，再写内容，不留多余的标点', () => {
   expect(joinPrompt('layout, ', ' young woman. ')).toBe('layout. young woman');
-  expect(joinPrompt('', 'young woman')).toBe('young woman');
+  expect(joinPrompt('', 'young woman', 'grey background')).toBe('young woman. grey background');
 });
+
+const { layouts } = recipeOf('sheet', 'anime');
 
 test('整理提示词：把中文、不能写的称呼和主人的要求都交代清楚', () => {
   const first = writeImagePromptRequest('look', {
     basis,
     note: '',
     current: null,
-    names: ['阿栀'],
+    ...{ names: ['阿栀'], layouts },
   });
+  // 告诉它 key 能写多长，比真的少一些。
+  const room = Number(/"key最多多长": (\d+)/.exec(first.user)?.[1]);
+  expect(room).toBeGreaterThan(40);
+  expect(room + countTokens(`${layouts.woman}.`)).toBeLessThan(PROMPT_TOKENS_MAX);
   expect(first.user).toContain('深蓝长发');
   expect(first.user).toContain('"不能写进去的称呼"');
   expect(first.user).not.toContain('现在用的英文');
@@ -175,56 +231,83 @@ test('整理提示词：把中文、不能写的称呼和主人的要求都交�
     ...{ description: 'young woman, coat', avoid: 'belt' },
     ...{ outdated: false, recolored: ['dark navy blue hair'] },
   };
-  const again = writeImagePromptRequest('look', { basis, note: '领子立起来', current, names: [] });
+  const again = writeImagePromptRequest('look', {
+    ...{ basis, note: '领子立起来', current, names: [], layouts },
+  });
   expect(again.user).toContain('只改下面说的地方');
   expect(again.user).toContain('young woman, coat');
   expect(again.user).toContain('领子立起来');
   expect(again.user).toContain('dark navy blue hair');
   expect(again.user).not.toContain('后来改过');
   const updated = writeImagePromptRequest('look', {
-    ...{ basis, note: '', names: [] },
+    ...{ basis, note: '', names: [], layouts },
     current: { ...current, outdated: true },
   });
   expect(updated.user).toContain('后来改过');
   const place = writeImagePromptRequest('location', {
     basis: { ...basis, appearance: null },
-    note: '',
-    current: null,
-    names: [],
+    ...{ note: '', current: null, names: [], layouts },
   });
   expect(place.schema.json).not.toHaveProperty('properties.figure');
   expect(isSameBasis(basis, structuredClone(basis))).toBe(true);
   expect(isSameBasis(basis, { ...basis, description: '灰色大衣' })).toBe(false);
 });
 
-test('不相信文字模型的回答', () => {
-  const good = {
-    realPerson: null,
-    description: 'young woman',
-    avoid: 'belt',
-    figure: 'man',
-    outfit: 'skirt',
-    hair: 'long',
-  };
+const part = (en: string, asked = false) => ({ zh: `原文 ${en}`, en, asked });
+const good = {
+  ...{ realPerson: null, style: 'watercolor', avoid: 'belt', assumedOrigin: true },
+  key: [part('young woman'), part('black hair,')],
+  rest: [part('white shoes'), part('(long coat:1.5)', true)],
+  ...{ figure: 'man', outfit: 'skirt', hair: 'long' },
+};
+
+test('不相信文字模型的回答；主人这一次要求的排到人的后面', () => {
   expect(readImagePrompt('look', good)).toEqual({
-    description: 'young woman',
+    description: 'watercolor, young woman, (long coat:1.5), black hair, white shoes',
     avoid: 'belt',
+    assumedOrigin: true,
     sheet: { figure: 'man', outfit: 'coat', hair: 'long' },
+    key: [
+      { zh: '画风', en: 'watercolor' },
+      { zh: '原文 young woman', en: 'young woman' },
+      { zh: '原文 (long coat:1.5)', en: '(long coat:1.5)' },
+      { zh: '原文 black hair,', en: 'black hair' },
+    ],
+    rest: [{ zh: '原文 white shoes', en: 'white shoes' }],
   });
-  expect(readImagePrompt('look', { ...good, realPerson: '像刘某某', description: '' })).toEqual({
+  const real = { ...good, realPerson: '像刘某某', key: [] };
+  expect(readImagePrompt('look', real)).toEqual({
     problem: '只能画虚构的人物，请改掉“像刘某某”，直接写长什么样',
   });
   const fields = [{ where: '造型的“外观描述”', text: '二十岁，像刘某某' }];
-  expect(
-    readImagePrompt('look', { ...good, realPerson: '像刘某某', description: '' }, fields),
-  ).toEqual({
+  expect(readImagePrompt('look', real, fields)).toEqual({
     problem: '只能画虚构的人物，请改掉造型的“外观描述”里的“像刘某某”，直接写长什么样',
   });
-  for (const bad of [null, [], {}, { ...good, hair: 'bald' }, { ...good, description: ' ' }]) {
+  const bads = [null, [], {}, { ...good, hair: 'bald' }, { ...good, key: [] }];
+  for (const bad of [...bads, { ...good, key: [part(' , ')] }]) {
     expect(readImagePrompt('look', bad)).toHaveProperty('problem');
   }
-  const { figure, outfit, hair, ...place } = good;
-  expect(readImagePrompt('location', place)).toMatchObject({ sheet: null });
+  const { figure, outfit, hair, assumedOrigin, ...place } = good;
+  expect(readImagePrompt('location', place)).toMatchObject({ sheet: null, assumedOrigin: false });
+});
+
+test('要紧的排不进图片模型看得清的长度，就不能用；不太要紧的只提醒', () => {
+  const input = {
+    ...{ kind: 'look' as const, basis, note: '', names: [], layouts, manual: false },
+  };
+  const long = Array.from({ length: 60 }, () => 'red').join(' ');
+  const written = checkImagePrompt(input, { ...good, rest: [part(long), part('shoes')] });
+  expect(written).not.toHaveProperty('problem');
+  expect(restBeyond(layouts, written as WrittenImagePrompt)).toEqual([
+    `原文 ${long}`,
+    '原文 shoes',
+  ]);
+  const tooLong = { ...good, key: [part('young woman'), part(long), part('white shirt')] };
+  expect(checkImagePrompt(input, tooLong)).toMatchObject({
+    problem: expect.stringContaining('请把外观描述或关键外貌删短一些'),
+    tooLong: { zh: [`原文 ${long}`, '原文 white shirt'] },
+  });
+  expect(checkImagePrompt({ ...input, manual: true }, tooLong)).not.toHaveProperty('problem');
 });
 
 const request = (changes: Partial<ImageRequest>): ImageRequest => ({

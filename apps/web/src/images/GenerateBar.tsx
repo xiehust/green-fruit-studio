@@ -1,4 +1,5 @@
 import {
+  type AutoPrompt,
   IMAGE_SCENARIOS,
   IMAGE_TARGET_LABELS,
   type ImageGeneration,
@@ -42,7 +43,7 @@ export interface Plan {
 /** 出图的一条：照着什么画、几张、一共多少钱，一个按钮。其余的都自动做好。 */
 export function GenerateBar({
   reference,
-  state: { model, writer, targets, budget },
+  state: { model, writer, draft, targets, budget },
   plan,
   hold,
   target,
@@ -50,6 +51,8 @@ export function GenerateBar({
   scenario,
   manual,
   sheet,
+  ready,
+  isCarrying,
   isPicked,
   isFirst,
   running,
@@ -60,6 +63,7 @@ export function GenerateBar({
   onScenario,
   onPick,
   onAutomatic,
+  onCarry,
   onGenerate,
   children,
 }: {
@@ -72,6 +76,10 @@ export function GenerateBar({
   scenario: Scenario;
   manual: (ManualPrompt & { outdated?: boolean }) | null;
   sheet: SheetChoice;
+  /** 自动整理好的、这一次会用的英文。 */
+  ready: AutoPrompt | null;
+  /** 带着上次说过的要求。 */
+  isCarrying: boolean;
   isPicked: boolean;
   /** 还没有出过。 */
   isFirst: boolean;
@@ -86,6 +94,7 @@ export function GenerateBar({
   onPick: (sheet: SheetChoice | null) => void;
   /** 不用自己改过的英文了。 */
   onAutomatic: () => void;
+  onCarry: (isWanted: boolean) => void;
   onGenerate: () => void;
   /** 上一次为什么没有做成，紧跟着按钮，矮的屏幕上也看得到。 */
   children: ReactNode;
@@ -138,6 +147,22 @@ export function GenerateBar({
           <Button size="small" variant="quiet" onClick={onAutomatic}>
             改回自动的
           </Button>
+        </p>
+      )}
+      {!manual && isReal && draft.requested && (
+        <p className="image-manual">
+          {isCarrying ? '这次带着你说过的' : '按描述画，不带你上次说的'}
+          {draft.requested.notes.map((one) => `“${one}”`).join('、')}。
+          <Button size="small" variant="quiet" onClick={() => onCarry(!isCarrying)}>
+            {isCarrying ? '去掉，只按描述画' : '带上它'}
+          </Button>
+        </p>
+      )}
+      {isReal && ready && (ready.assumedOrigin || ready.faint.length > 0) && (
+        <p className="hint">
+          {ready.assumedOrigin && '没有写哪里人，按东亚人画。'}
+          {ready.faint.length > 0 &&
+            `要画的比较多，这几样可能画不出来：${ready.faint.join('、')}。`}
         </p>
       )}
       <PriceHoldNotice hold={hold} />

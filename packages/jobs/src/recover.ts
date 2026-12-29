@@ -82,7 +82,7 @@ export async function concludeBreakdown(
 }
 
 /**
- * 整理图片提示词的任务结束。只问一次，回答已经存下；读不出能用的就标为失败，由主人决定要不要再来。
+ * 整理图片提示词的任务结束。回答已经存下；读不出能用的就标为失败，由主人决定要不要再来。
  * 正常做完、出错和后台中断之后重启，都走这里。
  */
 export async function concludeImagePrompt(
@@ -97,7 +97,8 @@ export async function concludeImagePrompt(
     .executeTakeFirstOrThrow();
   const input = row.input as ImagePromptInput;
   const answers = await readAnswers(db, jobId);
-  const [answer] = answers;
+  // 太长时会请它缩短一次，所以看最后一次的。
+  const answer = answers.at(-1);
   const wasRun = answer !== undefined || unanswered?.mayCost === true;
   const cents = wasRun ? costOf(input, answers, unanswered) : null;
   if (!answer) return failBreakdown(db, jobId, unanswered?.problem ?? INTERRUPTED, cents);
@@ -195,8 +196,9 @@ type InterruptedJob = Pick<Selectable<Database['jobs']>, 'id' | 'kind' | 'estima
 
 async function recover(db: Kysely<Database>, { id, kind }: InterruptedJob) {
   if (kind === 'image_prompt') {
-    const hasAnswer = (await readAnswers(db, id)).length > 0;
-    await concludeImagePrompt(db, id, hasAnswer ? null : { problem: INTERRUPTED, mayCost: true });
+    const [first, second] = await readAnswers(db, id);
+    const mayBeAsking = !first || (!second && (await isTooLong(db, id, first)));
+    await concludeImagePrompt(db, id, mayBeAsking ? { problem: INTERRUPTED, mayCost: true } : null);
     return;
   }
   if (kind !== 'breakdown') {
@@ -206,6 +208,18 @@ async function recover(db: Kysely<Database>, { id, kind }: InterruptedJob) {
   const last = (await readAnswers(db, id)).at(-1);
   const isDone = last !== undefined && isLastAnswer(last);
   await concludeBreakdown(db, id, isDone ? null : { problem: INTERRUPTED, mayCost: true });
+}
+
+/** 第一次写得太长，中断时可能正在请它缩短，那一次也可能扣了费。 */
+async function isTooLong(db: Kysely<Database>, id: string, { value, failure }: StoredAnswer) {
+  if (value === null || failure !== null) return false;
+  const { input } = await db
+    .selectFrom('jobs')
+    .select('input')
+    .where('id', '=', id)
+    .executeTakeFirstOrThrow();
+  const written = checkImagePrompt(input as ImagePromptInput, JSON.parse(value));
+  return 'tooLong' in written && written.tooLong !== undefined;
 }
 
 /** 隔 6.5 秒试一次，一共 20 次，所以至少过了两分钟才放弃。 */

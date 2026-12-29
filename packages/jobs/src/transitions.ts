@@ -56,12 +56,15 @@ interface Step {
   onlyIf?: RawBuilder<boolean>;
   /** 编号也必须还是这个。 */
   providerJobId?: string | null;
+  /** 在同一个事务里，改状态之前执行，用来按固定的先后上锁。 */
+  prepare?: (trx: Transaction<Database>) => Promise<void>;
   /** 在同一个事务里，状态改好之后执行。 */
   attach?: (trx: Transaction<Database>, job: { id: string; workId: string }) => Promise<void>;
 }
 
 async function move(db: Db, id: string, step: Step): Promise<boolean> {
   return db.transaction().execute(async (trx) => {
+    await step.prepare?.(trx);
     const row = await trx
       .updateTable('jobs')
       .set({ ...step.set, status: step.to })
@@ -836,7 +839,7 @@ export const failBreakdown = (db: Db, id: string, problem: string, cents: number
 
 // ---- 人的操作 ----
 
-/** 还没有提交的直接取消。 */
+/** 还没有提交的直接取消。等着同一份提示词的图全部取消了，还没有开始的整理也一起取消，不为它花钱。 */
 export const cancelQueued = (db: Db, id: string, userId: string) =>
   move(db, id, {
     from: ['queued'],
@@ -844,6 +847,46 @@ export const cancelQueued = (db: Db, id: string, userId: string) =>
     message: '提交前取消，已释放预算',
     set: RELEASED,
     userId,
+    // 先锁提示词再改图，和 releaseWaiting 的先后一样；同时取消两张时，后一张才看得到前一张已经取消。
+    prepare: async (trx) => {
+      await trx
+        .selectFrom('jobs')
+        .select('id')
+        .where('id', '=', (eb) =>
+          eb.selectFrom('jobs as image').select('image.prompt_job_id').where('image.id', '=', id),
+        )
+        .forNoKeyUpdate()
+        .execute();
+    },
+    attach: async (trx) => {
+      const prompt = await trx
+        .updateTable('jobs')
+        .set({ ...RELEASED, status: 'cancelled' })
+        .where('id', '=', (eb) =>
+          eb.selectFrom('jobs as image').select('image.prompt_job_id').where('image.id', '=', id),
+        )
+        .where('status', '=', 'queued')
+        .where(({ not, exists, selectFrom }) =>
+          not(
+            exists(
+              selectFrom('jobs as image')
+                .select('image.id')
+                .whereRef('image.prompt_job_id', '=', 'jobs.id')
+                .where('image.status', '=', 'queued'),
+            ),
+          ),
+        )
+        .returning(['id', 'work_id'])
+        .executeTakeFirst();
+      if (!prompt) return;
+      await recordEvent(trx, {
+        id: prompt.id,
+        workId: prompt.work_id,
+        status: 'cancelled',
+        message: '等着它的图都取消了，没有整理，已释放预算',
+        userId,
+      });
+    },
   });
 
 /** 一次提交里还在排队的，一起取消。返回取消了几个。正在提交的不动，因为不知道供应商收到没有。 */

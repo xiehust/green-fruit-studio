@@ -55,7 +55,25 @@ const PATHS = { look: 'looks', location: 'locations' } as const;
 export const MANUAL = {
   description: 'young woman, (black hair:1.4)',
   layout: 'character sheet',
+  finish: 'plain grey background',
   avoid: 'belt',
+};
+
+/** 整理提示词时模型回答的一样样东西。asked 是主人这一次要求改的。 */
+export const parts = (...texts: string[]) =>
+  texts.map((en) => ({ zh: `原文里的 ${en}`, en, asked: false }));
+export const asked = (en: string) => ({ zh: `要求的 ${en}`, en, asked: true });
+/** 整理一个造型时合格的回答。 */
+export const WRITTEN = {
+  realPerson: null as string | null,
+  style: '',
+  key: parts('young woman aged 20', '(black hair:1.4)', '(white shirt:1.4)'),
+  rest: parts('small mole'),
+  avoid: 'belt, text',
+  assumedOrigin: true,
+  figure: 'woman',
+  outfit: 'skirt',
+  hair: 'short',
 };
 
 /** 像界面一样给一个造型或地点出图，默认自动整理。try 开头的返回整个回答，用来看失败的结果。 */
@@ -72,6 +90,7 @@ export function imageClient(client: Client, { kind, id }: Pick<Reference, 'kind'
         target: quote?.target,
         manual: null,
         revise: null,
+        carry: null,
         sheet: null,
         count: 1,
         ...changes,
