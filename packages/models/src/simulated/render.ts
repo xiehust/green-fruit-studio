@@ -8,11 +8,8 @@ import { compose, RAIN_SLANT, type View } from './picture.ts';
 
 const LABEL_IMAGE = fileURLToPath(new URL('../../assets/simulated-label.png', import.meta.url));
 
-/** 768P 的画面。官方没有写明具体像素，按短边 768 取偶数。 */
-const SIZES: Record<AspectRatio, { width: number; height: number }> = {
-  '16:9': { width: 1366, height: 768 },
-  '9:16': { width: 768, height: 1366 },
-};
+/** 画面的短边和长边。768P 官方没有写明具体像素，按短边 768 取偶数。 */
+const SIDES: Record<string, [number, number]> = { '768P': [768, 1366], '1080p': [1080, 1920] };
 const FPS = 24;
 /** 画面每秒动几次。动漫常用“一拍二”，缓慢的移动看不出差别，画起来快一倍。 */
 const MOVES_PER_SECOND = 12;
@@ -20,6 +17,8 @@ const MOVES_PER_SECOND = 12;
 const RAIN_SPEED = 1.5;
 
 export interface VideoPayload {
+  /** 早期的记录没有，都是 MiniMax H3。 */
+  model?: string;
   jobId: string;
   prompt: string;
   durationSeconds: number;
@@ -37,9 +36,14 @@ export async function renderVideo(
   take: number,
   media: MediaStore,
   signal: AbortSignal,
+  /** 模型的清晰度，写法和 VideoModel 的一样。 */
+  resolution = '768P',
 ): Promise<Buffer> {
-  const frame = SIZES[aspectRatio];
-  const { width, height } = frame;
+  const sides = SIDES[resolution];
+  if (!sides) throw new Error(`不知道 ${resolution} 的画面多大`);
+  const [short, long] = sides;
+  const [width, height] = aspectRatio === '16:9' ? [long, short] : [short, long];
+  const frame = { width, height };
   const picture = await compose(
     images.map((id) => media.localPath(id)),
     readDirection(prompt, images.length),

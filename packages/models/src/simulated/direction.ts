@@ -6,7 +6,17 @@ import {
   SHOT_SIZE_LABELS,
   type ShotSize,
 } from '@green-fruit/shared';
-import { CAMERA_PHRASES } from '../minimax-h3.ts';
+import { CAMERA_PHRASES as MAGI_2_CAMERA } from '../magi-2.ts';
+import { CAMERA_PHRASES as H3_CAMERA } from '../minimax-h3.ts';
+
+/** 各个模型的提示词拼法不同，这里都要认得。接了新的模型，就在下面几处各加一种写法。 */
+const CAMERA_PHRASES = [H3_CAMERA, MAGI_2_CAMERA];
+/** H3 是“@图片1（正面）是……”，MAGI-2 是“@图1（正面）：……”。 */
+const REFERENCES = /^((?:@图片?\d+（[^）]*）、?)+)(?:是|：)(.*)$/gm;
+const PERSON = /^(?:都是(.+?)。|(.+?)的人物参考)/;
+const PLACE = /^场景(?:参考|。)/;
+/** H3 的画面和时间写在同一行，MAGI-2 写在下一行。 */
+const FIRST_SHOT = /^(?:[\d.]+–[\d.]+ 秒：|镜头 \d+｜[\d.]+–[\d.]+ 秒\n)(.*)$/m;
 
 /** 参考图是第几张，从 0 开始。 */
 export type PersonImages = Partial<Record<ImagePurpose, number>>;
@@ -29,15 +39,14 @@ export interface Direction {
 export function readDirection(prompt: string, imageCount: number): Direction {
   const known = new Map<string, PersonImages>();
   let place: number | null = null;
-  for (const [, refs = '', role = ''] of prompt.matchAll(
-    /^((?:@图片\d+（[^）]*）、?)+)是(.*)$/gm,
-  )) {
+  for (const [, refs = '', role = ''] of prompt.matchAll(REFERENCES)) {
     const images = readImages(refs, imageCount);
-    const identity = /^(.+?)的人物参考/.exec(role)?.[1];
+    const person = PERSON.exec(role);
+    const identity = person?.[1] ?? person?.[2];
     if (identity) known.set(identity, images);
-    else if (role.startsWith('场景参考')) place = images.wide ?? images.other ?? null;
+    else if (PLACE.test(role)) place = images.wide ?? images.other ?? null;
   }
-  const shot = /^[\d.]+–[\d.]+ 秒：(.*)$/m.exec(prompt)?.[1] ?? '';
+  const shot = FIRST_SHOT.exec(prompt)?.[1] ?? '';
   const written = /画面里有([^。]+)。/.exec(shot)?.[1]?.split('、');
   const cast = shot.includes('画面里没有人。') ? [] : (written ?? [...known.keys()]);
   const people = arrange(cast, prompt).flatMap((identity) => known.get(identity) ?? []);
@@ -53,14 +62,17 @@ export function readDirection(prompt: string, imageCount: number): Direction {
       (Object.keys(SHOT_SIZE_LABELS) as ShotSize[]).find((size) =>
         shot.startsWith(`${SHOT_SIZE_LABELS[size]}。`),
       ) ?? null,
-    move: CAMERA_MOVES.find((move) => shot.endsWith(`${CAMERA_PHRASES[move]}。`)) ?? null,
+    move:
+      CAMERA_MOVES.find((move) =>
+        CAMERA_PHRASES.some((phrases) => shot.endsWith(`${phrases[move]}。`)),
+      ) ?? null,
     rain: /雨/.test(light) && !/雨后|雨停|雨过|没有?下?雨|无雨/.test(light),
   };
 }
 
 function readImages(refs: string, imageCount: number): PersonImages {
   const images: PersonImages = {};
-  for (const [, number, label] of refs.matchAll(/@图片(\d+)（([^）]*)）/g)) {
+  for (const [, number, label] of refs.matchAll(/@图片?(\d+)（([^）]*)）/g)) {
     const index = Number(number) - 1;
     const purpose = (Object.keys(IMAGE_PURPOSE_LABELS) as ImagePurpose[]).find(
       (one) => IMAGE_PURPOSE_LABELS[one] === label,

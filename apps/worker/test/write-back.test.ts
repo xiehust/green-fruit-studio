@@ -10,6 +10,7 @@ import type { Job } from '@green-fruit/shared';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { mediaFiles, settingsClient } from '../../api/test/support.ts';
+import { onlyVendors } from '../src/vendors.ts';
 import { runWorker } from '../src/worker.ts';
 
 /**
@@ -46,7 +47,8 @@ function start(video: Partial<VideoVendor>) {
     {
       db,
       media,
-      video: { ...createSimulatedVideoVendor(options), ...video },
+      openVideo: onlyVendors({ ...createSimulatedVideoVendor(options), ...video }),
+      retryMs: 50,
       speech: createSimulatedSpeechVendor(options),
       openTextModel: async () => expect.fail('没有拆分任务'),
     },
@@ -92,6 +94,7 @@ async function twoJobs() {
       job,
       { action: 'provider_id', providerJobId },
       me.account.id,
+      null,
     );
   await fill(a, OLD);
   return {
@@ -277,6 +280,7 @@ test.each<[string, Error]>([
     job,
     { action: 'provider_id', providerJobId: NEW },
     me.account.id,
+    null,
   );
   hold.release();
   await settle();

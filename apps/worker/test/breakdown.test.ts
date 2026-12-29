@@ -8,7 +8,7 @@ import {
   type TextRequest,
   type TextResult,
 } from '@green-fruit/models';
-import { textRuntimeFromEnv } from '@green-fruit/models/text';
+import { modelRuntimeFromEnv } from '@green-fruit/models/sand-ai';
 import { INTEGER_MAX, readSource, SAMPLE_SCRIPT, shotsOf } from '@green-fruit/shared';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import { simulatedAnswer } from '../../../test/support/breakdowns.ts';
@@ -32,7 +32,7 @@ let me: ScriptClient;
 let settings: ReturnType<typeof settingsClient>;
 beforeAll(async () => {
   studio = await startStudio({
-    config: { text: textRuntimeFromEnv({ MODEL_ALLOWED_HOSTS: HOST }) },
+    config: { models: modelRuntimeFromEnv({ MODEL_ALLOWED_HOSTS: HOST }) },
   });
   const client = await studio.signedIn('owner', 'admin');
   me = scriptClient(client);

@@ -5,8 +5,9 @@ import { fitImage, inspectAudioVideo, inspectImage, mixSpeech } from '@green-fru
 import {
   type MaterialFile,
   scheduleLines,
-  VIDEO_MODEL,
+  type VideoCapabilities,
   type VideoInput,
+  videoModelOf,
 } from '@green-fruit/models';
 import type { Context, JobRow } from './context.ts';
 
@@ -19,8 +20,13 @@ export async function prepareMaterials(context: Context, job: JobRow): Promise<M
   if (ready.length > 0) return ready;
 
   const { request } = job.input as VideoInput;
+  const model = videoModelOf(job);
+  if (!model) throw new Error(`没有 ${job.model_label} 这个模型了`);
+  const { image } = model.capabilities;
   const mediaIds: string[] = [];
-  for (const id of request.imageIds) mediaIds.push(await fitForModel(context, job.work_id, id));
+  for (const id of request.imageIds) {
+    mediaIds.push(await fitForModel(context, job.work_id, id, image));
+  }
   if (request.audio) mediaIds.push(await mixDialogue(context, job));
   await context.db
     .insertInto('job_files')
@@ -36,6 +42,10 @@ export async function prepareMaterials(context: Context, job: JobRow): Promise<M
     .execute();
   return readMaterials(context, job);
 }
+
+/** 这个任务发给供应商的全部文件。 */
+export const materialIds = async (context: Context, job: JobRow) =>
+  (await readMaterials(context, job)).map((file) => file.mediaId);
 
 async function readMaterials({ db }: Context, job: JobRow): Promise<MaterialFile[]> {
   const rows = await db
@@ -55,10 +65,16 @@ async function readMaterials({ db }: Context, job: JobRow): Promise<MaterialFile
 }
 
 /** 返回能直接发送的图片：原图合适就是原图，否则是转正、缩小后的那一份，同一张图只处理一次。 */
-async function fitForModel({ db, media, signal }: Context, workId: string, sourceId: string) {
+async function fitForModel(
+  { db, media, signal }: Context,
+  workId: string,
+  sourceId: string,
+  limits: VideoCapabilities['image'],
+) {
   signal.throwIfAborted();
-  const { maxSide } = VIDEO_MODEL.capabilities.image;
-  const derivedAs = `upright-max-${maxSide}`;
+  const { maxSide, maxPixels, maxBytes } = limits;
+  // 限制不同的模型各用一份。
+  const derivedAs = `upright-max-${maxSide}-${maxPixels ?? 'any'}-${maxBytes}`;
   const findFitted = () =>
     db
       .selectFrom('media_files')
@@ -69,7 +85,7 @@ async function fitForModel({ db, media, signal }: Context, workId: string, sourc
   const existing = await findFitted();
   if (existing) return existing.id;
 
-  const bytes = await fitImage(media.localPath(sourceId), maxSide);
+  const bytes = await fitImage(media.localPath(sourceId), limits);
   if (!bytes) return sourceId;
   const info = await inspectImage(bytes);
   const id = crypto.randomUUID();

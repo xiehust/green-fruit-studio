@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises';
 import { IMAGE_LIMITS, type ImageInfo, imageProblem } from '@green-fruit/shared';
 import sharp from 'sharp';
 
@@ -71,19 +72,50 @@ function isAnimatedPng(bytes: Uint8Array): boolean {
   return false;
 }
 
+/** 供应商对一张图片的上限。 */
+export interface ImageFit {
+  maxSide: number;
+  /** 没有限制时为 null。 */
+  maxPixels: number | null;
+  /** 文件要小于这么多字节。 */
+  maxBytes: number;
+}
+
 /**
- * 按方向信息转正，边长超过上限时等比缩小。本来就合适的返回 null，直接用原图。
+ * 按方向信息转正，边长、总像素或文件大小超过上限时等比缩小。本来就合适的返回 null，直接用原图。
  * 原图不改，结果另存一份。
  */
-export async function fitImage(path: string, maxSide: number): Promise<Buffer | null> {
-  const source = sharp(path, { failOn: 'error', limitInputPixels: IMAGE_LIMITS.maxPixels });
-  const { width, height, orientation = 1, format } = await source.metadata();
-  if (orientation === 1 && Math.max(width, height) <= maxSide) return null;
-  const fitted = source
-    .autoOrient()
-    .resize({ width: maxSide, height: maxSide, fit: 'inside', withoutEnlargement: true });
-  // 有损格式用高质量重新编码，尽量不损失细节。
-  if (format === 'jpeg') return fitted.jpeg({ quality: 95 }).toBuffer();
-  if (format === 'webp') return fitted.webp({ quality: 95 }).toBuffer();
-  return fitted.png().toBuffer();
+export async function fitImage(
+  path: string,
+  { maxSide, maxPixels, maxBytes }: ImageFit,
+): Promise<Buffer | null> {
+  const open = () => sharp(path, { failOn: 'error', limitInputPixels: IMAGE_LIMITS.maxPixels });
+  const { orientation = 1, format, autoOrient } = await open().metadata();
+  const { width, height } = autoOrient;
+  const scale = Math.min(
+    1,
+    maxSide / Math.max(width, height),
+    Math.sqrt((maxPixels ?? Number.POSITIVE_INFINITY) / (width * height)),
+  );
+  if (orientation === 1 && scale === 1 && (await stat(path)).size < maxBytes) return null;
+
+  // 重新编码后文件仍然可能太大，主要是 PNG，再缩小一些，直到放得下。
+  for (let smaller = scale; ; smaller *= 0.8) {
+    const fitted = open()
+      .autoOrient()
+      .resize({
+        width: Math.max(1, Math.floor(width * smaller)),
+        height: Math.max(1, Math.floor(height * smaller)),
+        fit: 'fill',
+      });
+    // 有损格式用高质量重新编码，尽量不损失细节。
+    const encoded =
+      format === 'jpeg'
+        ? fitted.jpeg({ quality: 95 })
+        : format === 'webp'
+          ? fitted.webp({ quality: 95 })
+          : fitted.png();
+    const bytes = await encoded.toBuffer();
+    if (bytes.byteLength < maxBytes) return bytes;
+  }
 }

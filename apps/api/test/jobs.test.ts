@@ -71,6 +71,7 @@ test('模拟和真实的花费分开：真实花费用完预算，不影响模�
       model: row.model,
       model_label: 'MiniMax H3',
       simulated: false,
+      video_mode: 'realtime',
       segment_id: row.segment_id,
       shot_id: row.shot_id,
       shot_number: 1,

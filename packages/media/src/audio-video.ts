@@ -68,6 +68,8 @@ export const DURATION_TOLERANCE_MS = 500;
 export async function inspectAudioVideo(
   path: string,
   expectedMs?: number,
+  /** expectedMs 是谁说的，写在错误里。 */
+  expectedBy = '供应商说的',
 ): Promise<AudioVideoInfo> {
   const { info, tracks } = await readInfo(path);
   if (!(info.durationMs > 0)) throw new UnsuitableMediaError('读不出音频或视频的时长');
@@ -76,7 +78,7 @@ export async function inspectAudioVideo(
   const playableMs = played[0] ?? 0;
   for (const [name, duration] of [
     ['文件自己写的', info.durationMs],
-    ['供应商说的', expectedMs ?? playableMs],
+    [expectedBy, expectedMs ?? playableMs],
   ] as const) {
     if (Math.abs(duration - playableMs) > DURATION_TOLERANCE_MS) {
       throw incomplete(name, duration, playableMs);

@@ -1,13 +1,14 @@
 import {
   AUTH_METHOD_LABELS,
   type AuthMethod,
+  isVideoProtocol,
   needsKey,
   normalizeBaseUrl,
   PROTOCOL_AUTH_METHODS,
   PROTOCOL_LABELS,
-  PROTOCOLS,
   type Protocol,
   type SavedKey,
+  TEXT_PROTOCOLS,
 } from '@green-fruit/shared';
 import { KeyRound, ShieldCheck } from 'lucide-react';
 import { Button } from '../ui/Button.tsx';
@@ -39,15 +40,17 @@ export const emptyProvider = (protocol: Protocol): ProviderForm => ({
 });
 
 /** 发给接口的写法：用不到的那一项写 null，地址整理成保存时的写法。 */
-export const connectionOf = ({ protocol, auth, baseUrl, region }: ProviderForm) =>
-  protocol === 'bedrock'
-    ? { protocol, auth, baseUrl: null, region: region.trim() }
-    : {
-        protocol,
-        auth,
-        baseUrl: normalizeBaseUrl(baseUrl, protocol) ?? baseUrl.trim(),
-        region: null,
-      };
+export function connectionOf({ protocol, auth, baseUrl, region }: ProviderForm) {
+  // 视频供应商的地址是固定的，由接口服务填，所以不发。
+  if (isVideoProtocol(protocol)) return { protocol, auth };
+  if (protocol === 'bedrock') return { protocol, auth, baseUrl: null, region: region.trim() };
+  return {
+    protocol,
+    auth,
+    baseUrl: normalizeBaseUrl(baseUrl, protocol) ?? baseUrl.trim(),
+    region: null,
+  };
+}
 
 const AUTH_HINTS: Partial<Record<Protocol, string>> = {
   openai: '自己运行、不检查密钥的服务，选“不需要密钥”',
@@ -71,6 +74,7 @@ export function ProviderFields({
 }) {
   const guide = PROTOCOL_GUIDES[form.protocol];
   const auths = PROTOCOL_AUTH_METHODS[form.protocol];
+  const isVideo = isVideoProtocol(form.protocol);
   return (
     <div className="columns provider-fields">
       <TextField
@@ -82,11 +86,14 @@ export function ProviderFields({
         required
         onChange={(name) => onChange({ ...form, name })}
       />
-      {!fixedProtocol && (
+      {!fixedProtocol && !isVideo && (
         <Select
           label="接口类型"
           value={form.protocol}
-          options={PROTOCOLS.map((value) => ({ value, label: PROTOCOL_LABELS[value] }))}
+          options={TEXT_PROTOCOLS.map((value) => ({
+            value: value as Protocol,
+            label: PROTOCOL_LABELS[value],
+          }))}
           onChange={(protocol) => {
             if (protocol === form.protocol) return;
             const next = protocol === original?.protocol ? original : emptyProvider(protocol);
@@ -94,7 +101,7 @@ export function ProviderFields({
           }}
         />
       )}
-      {form.protocol === 'bedrock' ? (
+      {isVideo ? null : form.protocol === 'bedrock' ? (
         <TextField
           label="区域"
           value={form.region}
@@ -117,19 +124,21 @@ export function ProviderFields({
           onChange={(baseUrl) => onChange({ ...form, baseUrl })}
         />
       )}
-      <Select
-        label="鉴权方式"
-        value={form.auth}
-        hint={AUTH_HINTS[form.protocol]}
-        options={auths.map((value) => ({
-          value,
-          label:
-            form.protocol === 'bedrock' && value === 'bearer'
-              ? 'Bedrock API 密钥'
-              : AUTH_METHOD_LABELS[value],
-        }))}
-        onChange={(auth) => onChange({ ...form, auth })}
-      />
+      {!isVideo && (
+        <Select
+          label="鉴权方式"
+          value={form.auth}
+          hint={AUTH_HINTS[form.protocol]}
+          options={auths.map((value) => ({
+            value,
+            label:
+              form.protocol === 'bedrock' && value === 'bearer'
+                ? 'Bedrock API 密钥'
+                : AUTH_METHOD_LABELS[value],
+          }))}
+          onChange={(auth) => onChange({ ...form, auth })}
+        />
+      )}
     </div>
   );
 }

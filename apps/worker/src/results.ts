@@ -6,6 +6,7 @@ import {
   StorageFullError,
   UnsuitableMediaError,
 } from '@green-fruit/media';
+import { NeedsPersonError } from '@green-fruit/models';
 import type { JobKind } from '@green-fruit/shared';
 import { type Context, type JobRow, messageOf, persist } from './context.ts';
 
@@ -15,8 +16,8 @@ const MAX_BACKOFF_MS = 60_000;
 /** 只防止意外写满磁盘，15 秒的 2K 视频远小于它。 */
 const MAX_BYTES = 2 * 1024 ** 3;
 
-export const backoff = ({ video }: Context, attempts: number) =>
-  Math.min(MAX_BACKOFF_MS, video.pollIntervalMs * 2 ** Math.min(attempts, 10));
+export const backoff = ({ retryMs }: Pick<Context, 'retryMs'>, attempts: number) =>
+  Math.min(MAX_BACKOFF_MS, retryMs * 2 ** Math.min(attempts, 10));
 
 /** 一份已经付了钱的结果从哪里来。 */
 export interface ResultSource {
@@ -27,6 +28,10 @@ export interface ResultSource {
   }>;
   /** 供应商说的时长，没有说时不填。 */
   expectedMs?: number | undefined;
+  /** expectedMs 是谁说的。不填就是供应商。 */
+  expectedBy?: string | undefined;
+  /** 保存好之后，在步骤记录里另外说明的话。 */
+  describe?: ((durationMs: number) => string) | undefined;
 }
 
 /**
@@ -50,10 +55,15 @@ export async function saveResult(
     if (bytes !== null && size !== bytes) {
       throw new UnsuitableMediaError(`文件不完整：收到 ${size} 字节，供应商说有 ${bytes} 字节`);
     }
-    const info = await inspectAudioVideo(path, source.expectedMs);
+    const info = await inspectAudioVideo(path, source.expectedMs, source.expectedBy);
     requireKind(job.kind, info.contentType);
     const saved = await persist(`任务 ${job.id} 的结果`, () =>
-      transitions.saveResult(db, job, { ...info, mediaId, byteSize: size }),
+      transitions.saveResult(
+        db,
+        job,
+        { ...info, mediaId, byteSize: size },
+        source.describe?.(info.durationMs),
+      ),
     );
     // 没有写成。可能是任务已经变了，也可能上一次其实写好了、只是确认没有传回来，以记录为准。
     if (!saved) await discard(context, mediaId);
@@ -62,7 +72,8 @@ export async function saveResult(
     if (signal.aborted && !written) throw error;
     if (written) await keep(context, job, mediaId, messageOf(error));
     const reason = messageOf(error);
-    if (job.attempts + 1 >= MAX_ATTEMPTS || error instanceof StorageFullError) {
+    const needsPerson = error instanceof StorageFullError || error instanceof NeedsPersonError;
+    if (job.attempts + 1 >= MAX_ATTEMPTS || needsPerson) {
       await transitions.failDownload(db, job, reason);
       return;
     }

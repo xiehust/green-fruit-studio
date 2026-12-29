@@ -5,19 +5,26 @@ import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Database } from '@green-fruit/db';
 import { type MediaStore, runFfmpeg } from '@green-fruit/media';
-import { estimateSpeechMs, type Scenario, type VendorClue } from '@green-fruit/shared';
+import {
+  estimateSpeechMs,
+  type Scenario,
+  type VendorClue,
+  type VideoMode,
+} from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
-import { SPEECH_MODEL, VIDEO_MODEL } from './registry.ts';
+import { DEFAULT_VIDEO_MODEL_ID, findVideoModel, SPEECH_MODEL } from './registry.ts';
 import { renderVideo, type VideoPayload } from './simulated/render.ts';
 import type { SpeechVendor } from './speech.ts';
 import {
   checkMaterials,
   LinkExpiredError,
   RejectedError,
+  type VideoModel,
   type VideoStatus,
   type VideoVendor,
 } from './video.ts';
 
+const HOUR_MS = 60 * 60_000;
 /** “排队很久”是平时的多少倍。 */
 const LONG_QUEUE_STEPS = 20;
 /** 后台任务进程自动重试下载的次数比它少，所以会先变成“下载失败”，等人手动重试。 */
@@ -38,11 +45,17 @@ export interface SimulatedOptions {
   stepMs: number;
 }
 
+const DEFAULT_MODEL = findVideoModel(DEFAULT_VIDEO_MODEL_ID) as VideoModel;
+
 /**
  * 模拟的视频供应商：按官方文档的规则接收、排队、生成和返回，不联网，也不花钱。
  * 收到的请求记在 simulated_requests 里，和真的供应商一样，不受我们的进程重启影响。
  */
-export function createSimulatedVideoVendor({ db, media, stepMs }: SimulatedOptions): VideoVendor {
+export function createSimulatedVideoVendor(
+  { db, media, stepMs }: SimulatedOptions,
+  { model, label, capabilities, canCancel, resolution }: VideoModel = DEFAULT_MODEL,
+  mode: VideoMode = 'realtime',
+): VideoVendor {
   const find = async (id: string) => {
     const row = await db
       .selectFrom('simulated_requests')
@@ -53,6 +66,13 @@ export function createSimulatedVideoVendor({ db, media, stepMs }: SimulatedOptio
       .executeTakeFirst();
     return row && { ...row, payload: row.payload as VideoPayload, age_ms: Number(row.age_ms) };
   };
+  const findByJob = (jobId: string) =>
+    db
+      .selectFrom('simulated_requests')
+      .select('id')
+      .where('kind', '=', 'video')
+      .where(sql<string>`payload->>'jobId'`, '=', jobId)
+      .executeTakeFirst();
   const rendered = new Map<string, Buffer>();
   const draw = limitConcurrency(MAX_DRAWING);
   /** 和真的供应商一样，一个请求只画一次，下载失败再来时给的是同一份。 */
@@ -63,7 +83,8 @@ export function createSimulatedVideoVendor({ db, media, stepMs }: SimulatedOptio
     const ready = rendered.get(id);
     if (ready) return ready;
     const video = await draw(
-      async () => renderVideo(payload, await countEarlier(db, { id, payload }), media, signal),
+      async () =>
+        renderVideo(payload, await countEarlier(db, { id, payload }), media, signal, resolution),
       signal,
     );
     rendered.set(id, video);
@@ -75,12 +96,12 @@ export function createSimulatedVideoVendor({ db, media, stepMs }: SimulatedOptio
     scenario === 'long_queue' ? stepMs * LONG_QUEUE_STEPS : stepMs;
 
   return {
-    model: VIDEO_MODEL.model,
+    model,
     simulated: true,
     pollIntervalMs: Math.min(2000, stepMs),
+    ...(mode === 'batch' ? { account: 'simulated', repeatable: { forMs: HOUR_MS } } : {}),
 
     async submit({ scenario, files, ...request }) {
-      const { label, capabilities } = VIDEO_MODEL;
       const problems = checkMaterials(label, capabilities, files);
       const { durationSeconds, prompt } = request;
       if (
@@ -93,16 +114,22 @@ export function createSimulatedVideoVendor({ db, media, stepMs }: SimulatedOptio
       }
       if (problems.length > 0) throw new RejectedError(`参数错误（2013）：${problems.join('；')}`);
 
+      // 批量和真的一样：同一个任务重复提交只算一次。
+      const expiry = mode === 'batch' ? { expiresAt: new Date(Date.now() + 72 * HOUR_MS) } : {};
+      const before = mode === 'batch' && (await findByJob(request.jobId));
+      if (before) return { providerJobId: before.id, ...expiry };
+
       const id = `sim-${randomUUID()}`;
       const of = (role: string) => files.filter((file) => file.role === role);
       const payload: VideoPayload = {
         ...request,
+        model,
         images: of('reference_image').map((file) => file.mediaId),
         audio: of('reference_audio')[0]?.mediaId ?? null,
       };
       await receive(db, { id, kind: 'video', scenario: scenario as Scenario, payload });
       if (scenario === 'submit_timeout') await neverAnswer(stepMs);
-      return { providerJobId: id };
+      return { providerJobId: id, ...expiry };
     },
 
     async query(id): Promise<VideoStatus> {
@@ -139,6 +166,7 @@ export function createSimulatedVideoVendor({ db, media, stepMs }: SimulatedOptio
     },
 
     async cancel(id) {
+      if (!canCancel) throw new RejectedError(`${label} 提交之后不能取消`);
       const request = await find(id);
       if (!request || request.age_ms >= queueMs(request.scenario)) {
         throw new RejectedError('已经开始生成，不能取消');
@@ -212,12 +240,13 @@ export function createSimulatedSpeechVendor({ db, media, stepMs }: SimulatedOpti
  */
 export async function listSimulatedVideos(
   db: Kysely<Database>,
-  { from, to }: { from: Date; to: Date },
+  { model, from, to }: { model: string; from: Date; to: Date },
 ): Promise<VendorClue[]> {
   const rows = await db
     .selectFrom('simulated_requests')
     .select(['id', 'received_at', 'payload'])
     .where('kind', '=', 'video')
+    .where(sql<string>`coalesce(payload->>'model', ${DEFAULT_MODEL.model})`, '=', model)
     .where('received_at', '>=', from)
     .where('received_at', '<=', to)
     .orderBy('received_at')

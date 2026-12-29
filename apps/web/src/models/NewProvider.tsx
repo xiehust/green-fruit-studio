@@ -2,9 +2,9 @@ import {
   type ModelSettings,
   needsKey,
   PROTOCOL_LABELS,
-  PROTOCOLS,
   type Protocol,
   type Provider,
+  TEXT_PROTOCOLS,
 } from '@green-fruit/shared';
 import { ChevronRight } from 'lucide-react';
 import { type FormEvent, useRef, useState } from 'react';
@@ -40,7 +40,7 @@ export function ChooseProtocol({ first, search }: { first: boolean; search: stri
         )}
       </header>
       <ul className="protocols">
-        {PROTOCOLS.map((protocol) => (
+        {TEXT_PROTOCOLS.map((protocol) => (
           <li key={protocol} className="protocol">
             <ProviderMark kind={protocol} name={PROTOCOL_LABELS[protocol]} size="large" />
             <div className="protocol-text">

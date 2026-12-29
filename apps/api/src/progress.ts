@@ -1,5 +1,6 @@
 import type { Database } from '@green-fruit/db';
-import { readSpendingOfShots } from '@green-fruit/jobs';
+import { isStuck, readSpendingOfShots } from '@green-fruit/jobs';
+import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   ACTIVE_STATUSES,
   ATTENTION_STATUSES,
@@ -12,12 +13,13 @@ import {
 } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
 import { readCandidates } from './candidates.ts';
-import { quoteVideo } from './quotes.ts';
+import { quoteVideo, type VideoQuote } from './quotes.ts';
 import { readSegment } from './segments.ts';
 
 /** 一集里每个镜头做到了哪一步，以及一共花了多少。 */
 export async function readEpisodeProgress(
   db: Kysely<Database>,
+  runtime: ModelRuntime,
   episodeId: string,
 ): Promise<EpisodeProgress> {
   const shots = await db
@@ -51,7 +53,7 @@ export async function readEpisodeProgress(
           found.candidates.find((one) => one.jobId === found.selection?.jobId) ??
           found.candidates[0];
         const stage = {
-          ...stageOf(quoteVideo(content), found),
+          ...stageOf(await quoteVideo(db, runtime, content), found),
           videoId: shown?.result.mediaId ?? null,
         };
         return [id, stage] as const;
@@ -65,12 +67,14 @@ export async function readEpisodeProgress(
       const jobs = unfinished.filter(
         (job) => job.shot_id === shot.id || job.segment_id === shot.segment_id,
       );
+      const needsPerson = (job: (typeof jobs)[number]) =>
+        !isActive(job) || isStuck(job) || job.provider_status === 'paused';
       const isActive = ({ status }: { status: JobStatus }) => ACTIVE_STATUSES.includes(status);
       return {
         shotId: shot.id,
         ...(stages.get(shot.segment_id) as Pick<ShotProgress, 'stage' | 'reasons' | 'videoId'>),
         active: jobs.some(isActive),
-        attentionJobId: jobs.find((job) => !isActive(job))?.id ?? null,
+        attentionJobId: jobs.find(needsPerson)?.id ?? null,
       };
     }),
   };
@@ -78,7 +82,7 @@ export async function readEpisodeProgress(
 
 /** 选用了的看它有没有过期；还没有选用的，看差哪一步。 */
 function stageOf(
-  { preview, unfilled, unspoken }: ReturnType<typeof quoteVideo>,
+  { preview, unfilled, unspoken }: VideoQuote,
   { candidates, selection }: { candidates: Candidate[]; selection: Selection | null },
 ): Pick<ShotProgress, 'stage' | 'reasons'> {
   const changesOf = (candidate: Candidate | undefined) => [
@@ -98,7 +102,7 @@ async function readUnfinished(db: Kysely<Database>, shots: { id: string; segment
   if (shots.length === 0) return [];
   return db
     .selectFrom('jobs')
-    .select(['id', 'shot_id', 'segment_id', 'status'])
+    .select(['id', 'shot_id', 'segment_id', 'status', 'attempts', 'overdue_at', 'provider_status'])
     .where('status', 'in', [...ACTIVE_STATUSES, ...ATTENTION_STATUSES])
     .where((eb) =>
       eb.or([

@@ -130,6 +130,24 @@ test.each<[AspectRatio, number, number]>([
   },
 );
 
+test('按模型的清晰度画；不认识的清晰度直接报错，不猜', async () => {
+  const images = [await save(studio()), await save(place())];
+  const draw = (resolution: string) =>
+    renderVideo(
+      {
+        ...{ jobId: '', prompt: PROMPT, durationSeconds: 4, aspectRatio: '16:9', images },
+        audio: null,
+      },
+      0,
+      media,
+      new AbortController().signal,
+      resolution,
+    );
+  const info = await inspectAudioVideo(await store(await draw('1080p')), 4000);
+  expect(info).toMatchObject({ width: 1920, height: 1080 });
+  await expect(draw('4K')).rejects.toThrow('4K');
+});
+
 test('同一个镜头的几个候选看得出差别，每个都在缓慢移动', async () => {
   const landmark = draw(600, 600, (x) => (Math.floor(x * 12) % 2 ? BLUE : [20, 30, 70]));
   const images = [await save(studio()), await save(landmark)];

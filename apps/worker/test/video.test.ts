@@ -67,7 +67,7 @@ test('供应商还在排队时可以取消并释放预算；已经开始生成�
   expect(request?.cancelled_at).not.toBeNull();
 
   await context.worker.stop();
-  context.worker = await startWorker(context.studio, { stepMs: 1500 });
+  context.worker = await startWorker(context.studio, { stepMs: 4000 });
   const started = await context.me.submitVideo(shot);
   await expect
     .poll(async () => (await context.me.readJob(started.id)).providerStatus, { timeout: 10_000 })

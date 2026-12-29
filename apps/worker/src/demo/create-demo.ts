@@ -4,11 +4,11 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { createDatabase, createPool, postgresConfigFromEnv } from '@green-fruit/db';
 import { createDiskMediaStore, mediaDirectoryFromEnv, requireFfmpeg } from '@green-fruit/media';
+import { modelRuntimeFromEnv } from '@green-fruit/models/sand-ai';
 import {
   createSimulatedSpeechVendor,
   createSimulatedVideoVendor,
 } from '@green-fruit/models/simulated';
-import { textRuntimeFromEnv } from '@green-fruit/models/text';
 import {
   ACTIVE_STATUSES,
   type Character,
@@ -30,6 +30,7 @@ import { createAccount } from '../../../api/src/accounts.ts';
 import { buildApp } from '../../../api/src/app.ts';
 import { readPassword } from '../../../api/src/cli/password.ts';
 import { textModelOpener } from '../text-model.ts';
+import { onlyVendors } from '../vendors.ts';
 import { runWorker } from '../worker.ts';
 import { type DemoStory, STORIES } from './stories.ts';
 
@@ -96,7 +97,7 @@ async function main() {
         sessionSecret: randomBytes(32).toString('hex'),
         appOrigin: ORIGIN,
         trustedProxies: [],
-        text: textRuntimeFromEnv({}),
+        models: modelRuntimeFromEnv({}),
       },
       logStream: { write: () => {} },
     });
@@ -106,11 +107,12 @@ async function main() {
       {
         db,
         media,
-        video: createSimulatedVideoVendor(vendor),
+        openVideo: onlyVendors(createSimulatedVideoVendor(vendor)),
         speech: createSimulatedSpeechVendor(vendor),
+        retryMs: STEP_MS,
         openTextModel: textModelOpener({
           db,
-          runtime: textRuntimeFromEnv({}),
+          runtime: modelRuntimeFromEnv({}),
           simulatedDelayMs: STEP_MS,
         }),
       },
