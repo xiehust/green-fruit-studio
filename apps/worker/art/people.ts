@@ -91,7 +91,7 @@ export function person(name: PersonName, purpose: ImagePurpose): string {
         scale,
         [head.behind, body.drawing, head.front, body.over ?? ''].join(''),
       ),
-      sketch ? text('示意图', width - 100, 78, 42, '#6b7075') : '',
+      sketch ? text('示意图', width - 132, 96, 68, '#5b6066') : '',
     ].join(''),
     { vignette: 0.06, grain: 0.04 },
   );

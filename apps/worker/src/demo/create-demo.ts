@@ -209,18 +209,21 @@ async function createStory(call: Call, work: Work, story: DemoStory) {
     );
     people.set(name, { characterId: character.id, lookId: created.id });
   }
-  const locationIds: string[] = [];
+  const locations: { id: string; picture: string }[] = [];
   for (const { picture, ...place } of story.locations) {
     const { id } = await create<Reference>(`/api/works/${work.id}/locations`, place);
+    locations.push({ id, picture });
+  }
+  // 作品封面用最后定稿的地点，所以这一集发生的地方放在最后。
+  for (const { id, picture } of locations.toReversed()) {
     await approve(`/api/locations/${id}`, [['wide', await readPicture(picture)]]);
-    locationIds.push(id);
   }
 
   const episode = await create<Episode>(`/api/works/${work.id}/episodes`, {
     title: story.episode,
   });
   const scene = await create<Scene>(`/api/episodes/${episode.id}/scenes`, {
-    locationId: locationIds[0],
+    locationId: locations[0]?.id,
     time: story.time,
   });
   const find = (name: string) => {

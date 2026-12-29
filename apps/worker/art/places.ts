@@ -560,7 +560,7 @@ const CONTAINERS: readonly [string, string][] = [
 
 /** 阴天清晨的货运码头：两侧的集装箱、龙门吊、灰色的江面和潮湿的水泥地。 */
 export function dock(): string {
-  const [w, h] = [1600, 1000];
+  const [w, h] = [1600, 1100];
   const V: Point = [w * 0.5, h * 0.47];
   const near = (x: number, y: number): Point => [x * w, y * h];
   const sky = linear([
@@ -785,7 +785,7 @@ export function dock(): string {
       ),
       rectangle(0, 0, w, h, '#a9bac6', { opacity: 0.12, ...SHADE }),
       // 写在最上边：铺满 16:9 的画面时会被裁掉，不会出现在视频里。
-      text('示意图', w - 70, 41, 32, '#3f4d58'),
+      text('示意图', w - 116, 80, 60, '#3f4d58'),
     ].join(''),
     { vignette: 0.24 },
   );

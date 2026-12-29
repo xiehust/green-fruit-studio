@@ -116,8 +116,8 @@ test.each<[AspectRatio, number, number]>([
       }
       return count;
     };
-    expect(bright(0.6, 1, 0, 0.1)).toBeGreaterThan(50);
-    expect(bright(0, 0.6, 0, 1) + bright(0.6, 1, 0.1, 1)).toBe(0);
+    expect(bright(0.6, 1, 0, 0.18)).toBeGreaterThan(50);
+    expect(bright(0, 0.6, 0, 1) + bright(0.6, 1, 0.18, 1)).toBe(0);
   },
 );
 

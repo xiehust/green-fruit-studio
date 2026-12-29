@@ -20,22 +20,22 @@ async function render(page: Page, svg: string): Promise<Buffer> {
   return page.locator('svg').screenshot({ omitBackground: true });
 }
 
-/** 角落里的小标记：深色底、白字，放在什么画面上都看得清。 */
+/** 角落里的小标记：深色底、白字，分两行，候选缩得很小时也认得出。 */
 function label(): string {
-  const [width, height] = [560, 84];
+  const [width, height] = [472, 250];
   return tag(
     'svg',
     { xmlns: 'http://www.w3.org/2000/svg', width, height },
     [
       rectangle(2, 2, width - 4, height - 4, '#0a0c10', {
-        rx: 26,
+        rx: 40,
         opacity: 0.72,
         stroke: '#ffffff',
         'stroke-opacity': 0.35,
-        'stroke-width': 2,
+        'stroke-width': 3,
       }),
-      tag('circle', { cx: 44, cy: height / 2, r: 11, fill: '#ffc24a' }),
-      text('模拟画面，没有花钱', width / 2 + 24, height / 2 + 17, 49, '#ffffff'),
+      text('模拟画面', width / 2, 108, 96, '#ffc24a'),
+      text('没有花钱', width / 2, 212, 96, '#ffffff'),
     ].join(''),
   );
 }

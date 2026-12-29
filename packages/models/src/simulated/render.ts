@@ -74,7 +74,7 @@ export async function renderVideo(
             `[scene][rain]overlay=x='-${height * RAIN_SLANT}*${fallen}':y='${height}*(${fallen}-1)'[scene]`,
           ]
         : []),
-      `[${layers.length}:v]scale=${Math.round(Math.min(width, height) * 0.36)}:-2[label]`,
+      `[${layers.length}:v]scale=${Math.round(Math.min(width, height) * 0.26)}:-2[label]`,
       `[scene][label]overlay=W-w-${margin}:${margin},format=yuv420p[out]`,
     ];
     const path = join(directory, 'video.mp4');
