@@ -151,6 +151,11 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
     });
   }
   app.setNotFoundHandler((request, reply) => {
+    // 更新之后，旧页面要的脚本已经不在了。要如实回答没有，返回页面的话浏览器会当成脚本去读。
+    if (request.url.startsWith('/assets/')) {
+      reply.header('cache-control', 'no-store');
+      throw new ApiError(404, 'not_found', '没有这个文件，可能刚刚更新过版本，请刷新页面');
+    }
     // 界面的地址由浏览器端路由处理，刷新时都返回同一个页面。
     if (hasWeb && request.method === 'GET') return reply.sendFile('index.html');
     throw new ApiError(404, 'not_found', '没有这个地址');

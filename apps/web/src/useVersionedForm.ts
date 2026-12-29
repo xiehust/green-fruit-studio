@@ -17,6 +17,14 @@ interface Attempt<F> {
   changes: object;
 }
 
+/** 不知道结果的那几次保存，后来弄清的结果。 */
+export interface Outcome {
+  /** 生效的那一次提交的字段，都没有生效时为 null，分不清时为 undefined。 */
+  applied: object | null | undefined;
+  /** 现在的内容是别人改过的，不能说成是自己原来的。 */
+  byOthers: boolean;
+}
+
 export interface VersionedFormOptions<T extends Versioned, F extends object> {
   /** 读取成功后得到的内容。 */
   loaded: T;
@@ -27,6 +35,18 @@ export interface VersionedFormOptions<T extends Versioned, F extends object> {
    */
   toChanges: (form: F, saved: T) => { changes: object } | { problem: string };
   send: (body: { version: number; saveId: string }) => Promise<T>;
+  /**
+   * 有的内容取不回原来的，例如密钥：没收到回答之后又不想改了，就没有“改回去”可以提交。这时先原样
+   * 提交一次别的字段，弄清之前那次有没有生效，再保存其余的修改。
+   */
+  settle?: {
+    /** 要不要先弄清。attempts 是还不知道结果的各次保存提交的字段。 */
+    isNeeded: (form: F, attempts: object[]) => boolean;
+    /** 不改变内容、只让版本前进的字段。 */
+    unchanged: (saved: T) => object;
+    /** 弄清之后告诉人的话。latest 是现在服务器上的内容。 */
+    describe: (latest: T, outcome: Outcome) => string;
+  };
 }
 
 /**
@@ -45,6 +65,7 @@ export function useVersionedForm<T extends Versioned, F extends object>({
   toForm,
   toChanges,
   send,
+  settle,
 }: VersionedFormOptions<T, F>) {
   /** 服务器上已知的内容，保存时用它的版本号。 */
   const [saved, setSaved] = useState(loaded);
@@ -80,6 +101,11 @@ export function useVersionedForm<T extends Versioned, F extends object>({
     let base = saved;
     let content = form;
     let attempts = unconfirmed;
+    /** 弄清了什么，和保存的结果一起说。 */
+    let settled = '';
+    let applied: Outcome['applied'];
+    const report = (kind: 'success' | 'error', text: string) =>
+      setMessage({ kind, text: [settled, text].filter(Boolean).join('。') });
 
     /** latest 正好是 base 加上 attempt。以 attempt 提交时的表单为基准，留下之后的输入。 */
     const confirm = (latest: T, attempt: Attempt<F>) => {
@@ -95,32 +121,58 @@ export function useVersionedForm<T extends Versioned, F extends object>({
     setMessage(null);
     try {
       while (true) {
-        const result = collectChanges(content, base, attempts);
-        if ('problem' in result) return setMessage({ kind: 'error', text: result.problem });
-        const attempt = { saveId: crypto.randomUUID(), form: content, changes: result.changes };
+        const submitted = attempts.map((attempt) => attempt.changes);
+        const settling = attempts.length > 0 && settle?.isNeeded(content, submitted) && settle;
+        const result = settling
+          ? { changes: settling.unchanged(base) }
+          : collectChanges(content, base, attempts);
+        if ('problem' in result) return report('error', result.problem);
+        const attempt = {
+          saveId: crypto.randomUUID(),
+          form: settling ? toForm(base) : content,
+          changes: result.changes,
+        };
         if (Object.keys(attempt.changes).length === 0 && attempts.length === 0) {
           // 只差首尾空白之类，和服务器上的内容没有区别。
           confirm(base, attempt);
-          return setMessage({ kind: 'success', text: '已保存' });
+          return settled
+            ? setMessage({ kind: 'success', text: settled })
+            : report('success', '已保存');
         }
 
         try {
           const body = { version: base.version, saveId: attempt.saveId, ...attempt.changes };
-          confirm(await send(body), attempt);
-          return setMessage({ kind: 'success', text: '已保存' });
+          const latest = await send(body);
+          confirm(latest, attempt);
+          if (!settling) return report('success', '已保存');
+          // 这一次生效了，所以之前的都没有，晚到也不会再生效。
+          applied = null;
+          settled = settling.describe(latest, { applied, byOthers: false });
         } catch (error) {
           if (!(error instanceof ApiFailure)) throw error;
           if (error.code !== 'version_conflict') {
             if (error.uncertain) attempts = [...attempts, attempt];
-            return setMessage({ kind: 'error', text: describeFailure(error) });
+            return report('error', describeFailure(error));
           }
           const latest = error.latest as T;
           // 版本也必须正好前进 1。万一有地方改了内容却没有更新编号，宁可多提示一次冲突。
           const own =
             latest.version === base.version + 1 &&
             [...attempts, attempt].find(({ saveId }) => saveId === latest.saveId);
-          if (!own) return setConflict(latest);
+          if (!own) {
+            // 正好前进 1 时，是别人的修改占了这一版，自己的都没有生效。
+            if (settling) applied = latest.version === base.version + 1 ? null : undefined;
+            if (settle && (settling || settled)) {
+              const text = settle.describe(latest, { applied, byOthers: true });
+              setMessage({ kind: 'error', text });
+            }
+            return setConflict(latest);
+          }
           confirm(latest, own);
+          if (settling) {
+            applied = own === attempt ? null : own.changes;
+            settled = settling.describe(latest, { applied, byOthers: false });
+          }
         }
       }
     } finally {

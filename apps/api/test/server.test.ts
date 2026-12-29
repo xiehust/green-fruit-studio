@@ -209,7 +209,13 @@ test('界面文件：浏览器支持时发压缩好的；文件名带指纹的�
     cache: forever,
   });
   // 换了版本之后，浏览器要马上知道，所以这些不能一直缓存。
-  for (const url of ['/', '/theme.js', '/works/any-page', '/assets/gone-000000.js']) {
+  for (const url of ['/', '/theme.js', '/works/any-page']) {
     expect(await get(url, 'br')).toMatchObject({ status: 200, cache: 'private, no-cache' });
+  }
+  // 旧页面要的脚本更新之后就没有了。不能返回页面的内容，也不能让浏览器记住没有。
+  for (const url of ['/assets/index-000000.js', '/assets/gone.css?v=1', '/assets/']) {
+    const { body, ...answer } = await get(url, 'br');
+    expect([url, answer]).toMatchObject([url, { status: 404, cache: 'no-store' }]);
+    expect(body).not.toContain('<div');
   }
 });

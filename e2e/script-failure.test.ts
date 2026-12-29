@@ -10,8 +10,9 @@ import {
 } from '@green-fruit/shared';
 import { expect, type Page, test } from '@playwright/test';
 import { startTextProvider, type TextProvider } from '../test/support/text-provider.ts';
+import { card, heading, SLOW, saved } from './script.ts';
 import { inStudio, SPLITTING, SPLITTING_PROVIDER_PORT } from './studios.ts';
-import { answer, signIn } from './support.ts';
+import { answer, signIn, workCard } from './support.ts';
 
 /** 用主人设置的文字模型拆：写明价格，没有拆成时说清有没有花钱，再试一次。连的是本机的假供应商。 */
 
@@ -23,9 +24,6 @@ test.beforeAll(async () => {
 });
 test.afterAll(() => provider.stop());
 test.use(inStudio(SPLITTING));
-
-const SLOW = { timeout: 30_000 };
-const heading = (page: Page) => page.getByRole('heading', { name: /^拆成 \d+ 场、\d+ 个镜头$/ });
 
 /** 一份合格的回答。 */
 async function goodAnswer(): Promise<string> {
@@ -51,7 +49,8 @@ async function chooseModel(page: Page, priced: boolean) {
   };
   const added = await send<Provider>('post', '/api/providers', {
     requestId: crypto.randomUUID(),
-    name: `假供应商${priced ? '' : '，没有单价'}`,
+    // 名称不能重复，几条测试在同一套里。
+    name: `假供应商 ${crypto.randomUUID().slice(0, 8)}`,
     protocol: 'openai',
     auth: 'none',
     baseUrl: provider.baseUrl,
@@ -130,6 +129,61 @@ test('价格写大约和最多；没有拆成时说清花了多少，不自动�
   await page.getByRole('button', { name: '知道了' }).click();
   await expect(notice).toHaveCount(0);
   await expect(heading(page)).toBeVisible();
+});
+
+test('首页收起拆分稿之后，重新拆没有成功、又改了它，都重新提醒，点过去就看得到', async ({
+  page,
+}) => {
+  test.slow();
+  await chooseModel(page, true);
+  provider.respondWith({ text: await goodAnswer() });
+  const dialog = await importSample(page, '收起再拆');
+  await dialog.getByRole('button', { name: '开始拆' }).click();
+  await expect(heading(page)).toBeVisible(SLOW);
+  const script = page.url();
+
+  const openHome = () => page.goto('/works');
+  const todo = page
+    .getByRole('region', { name: '要你处理', exact: true })
+    .getByRole('listitem')
+    .filter({ hasText: '收起再拆' });
+  const putAway = async () => {
+    await todo.getByRole('button', { name: /^收起/ }).click();
+    await expect(todo).toHaveCount(0);
+  };
+  await openHome();
+  await expect(todo).toContainText('的拆分稿等你确认');
+  await putAway();
+  await expect(page.getByText('已收起，其他成员也不再看到')).toBeVisible();
+
+  provider.respondWith({ status: 429 });
+  await page.goto(script);
+  await page.getByRole('button', { name: '重新拆' }).click();
+  await answer(page, '重新拆这一集？', '重新拆');
+  const notice = page.getByText(/^重新拆没有成功/);
+  await expect(notice).toBeVisible(SLOW);
+  await openHome();
+  await expect(todo).toContainText('没有拆成');
+  await expect(workCard(page, '收起再拆')).toContainText('剧本没有拆成');
+  await todo.getByRole('link', { name: /^重试：收起再拆/ }).click();
+  await expect(page).toHaveURL(script);
+  await expect(notice).toBeInViewport();
+  await openHome();
+  await putAway();
+
+  await page.goto(script);
+  await card(page, 1).click();
+  await page.getByRole('button', { name: '改写' }).click();
+  await page
+    .getByRole('form', { name: /^改写镜头/ })
+    .getByLabel('动作')
+    .fill('抬起伞沿');
+  await page.getByRole('button', { name: '改好了' }).click();
+  await saved(page);
+  await openHome();
+  await expect(todo).toContainText('的拆分稿等你确认');
+  await expect(workCard(page, '收起再拆')).toContainText('拆分稿等你确认');
+  await putAway();
 });
 
 test('没有填单价时写明只记用量', async ({ page }) => {

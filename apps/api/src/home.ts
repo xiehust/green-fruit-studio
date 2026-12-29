@@ -382,9 +382,21 @@ const toJob = (row: UnfinishedJob) => ({
 interface ScriptEpisodeState {
   episode: HomeEpisode;
   /** 最近一次拆分任务。 */
-  job: { id: string; status: string; problem: string; isDismissed: boolean } | null;
+  job: {
+    id: string;
+    status: string;
+    problem: string;
+    failedAt: Date | null;
+    isDismissed: boolean;
+  } | null;
   /** 最近一份还没有确认的拆分稿。已经确认过一份之后，不再催。 */
-  draft: { id: string; scenes: number; shots: number; isDismissed: boolean } | null;
+  draft: {
+    id: string;
+    scenes: number;
+    shots: number;
+    /** 什么时候收起的。收起之后又改过的不算，因为又有人在做它了。 */
+    dismissedAt: Date | null;
+  } | null;
   isConfirmed: boolean;
 }
 
@@ -411,6 +423,14 @@ async function readScripts(db: Kysely<Database>): Promise<Map<string, ScriptEpis
     .selectFrom('jobs')
     .distinctOn('script_episode_id')
     .select(['id', 'script_episode_id', 'status', 'problem'])
+    .select((eb) =>
+      eb
+        .selectFrom('job_events as event')
+        .select((one) => one.fn.max('event.created_at').as('at'))
+        .whereRef('event.job_id', '=', 'jobs.id')
+        .where('event.status', '=', 'failed')
+        .as('failed_at'),
+    )
     .where('script_episode_id', '=', anyOf(ids))
     .orderBy('script_episode_id')
     .orderBy('created_at', 'desc')
@@ -434,12 +454,12 @@ async function readScripts(db: Kysely<Database>): Promise<Map<string, ScriptEpis
         .onRef('draft.id', '=', 'version.breakdown_id')
         .onRef('draft.version', '=', 'version.version'),
     )
-    .select(['draft.id', 'draft.script_episode_id', 'version.content'])
+    .select(['draft.id', 'draft.script_episode_id', 'version.content', 'version.created_at'])
     .where('draft.id', '=', anyOf(waiting.map((draft) => draft.id)))
     .execute();
   const dismissed = await db
     .selectFrom('dismissed_reminders')
-    .select(['job_id', 'breakdown_id'])
+    .select(['job_id', 'breakdown_id', 'created_at'])
     .where((eb) =>
       eb.or([
         eb('job_id', '=', anyOf(jobs.map((job) => job.id))),
@@ -447,20 +467,23 @@ async function readScripts(db: Kysely<Database>): Promise<Map<string, ScriptEpis
       ]),
     )
     .execute();
-  const dismissedIds = new Set(dismissed.map((row) => row.job_id ?? row.breakdown_id));
+  const dismissedAt = new Map(
+    dismissed.map((row) => [row.job_id ?? row.breakdown_id, row.created_at]),
+  );
   const states = episodes.map((row) => {
     const found = contents.find((one) => one.script_episode_id === row.id);
     const job = jobs.find((one) => one.script_episode_id === row.id);
+    const hiddenAt = found && dismissedAt.get(found.id);
     return {
       workId: row.work_id,
       episode: toEpisode(row),
-      job: job ? { ...job, isDismissed: dismissedIds.has(job.id) } : null,
+      job: job ? { ...job, failedAt: job.failed_at, isDismissed: dismissedAt.has(job.id) } : null,
       draft: found
         ? {
             id: found.id,
             scenes: found.content.scenes.length,
             shots: shotsOf(found.content).length,
-            isDismissed: dismissedIds.has(found.id),
+            dismissedAt: hiddenAt && hiddenAt >= found.created_at ? hiddenAt : null,
           }
         : null,
       isConfirmed: (draftsOf.get(row.id) ?? []).some((draft) => draft.confirmed_at !== null),
@@ -471,14 +494,20 @@ async function readScripts(db: Kysely<Database>): Promise<Map<string, ScriptEpis
 
 const isRunning = ({ job }: ScriptEpisodeState) =>
   job?.status === 'queued' || job?.status === 'submitting';
-/** 最近一次没有拆成，手上也没有能用的拆分稿。 */
-const isFailed = (state: ScriptEpisodeState) =>
-  state.job?.status === 'failed' && !state.draft && !state.isConfirmed;
+/**
+ * 最近一次没有拆成，手上也没有能用的拆分稿。拆分稿收起之后才失败的也算，因为收起说明不打算用它；
+ * 收起之前就失败的不算，免得刚收起一件又冒出一件。
+ */
+const isFailed = ({ job, draft, isConfirmed }: ScriptEpisodeState) => {
+  if (job?.status !== 'failed' || isConfirmed) return false;
+  if (!draft) return true;
+  return draft.dismissedAt !== null && job.failedAt !== null && job.failedAt > draft.dismissedAt;
+};
 
 function stateOfScript(
   episodes: ScriptEpisodeState[] = [],
 ): Omit<Extract<WorkPosition, { kind: 'script' }>, 'kind'> {
-  const draft = episodes.find((one) => one.draft);
+  const draft = episodes.find((one) => one.draft?.dismissedAt === null);
   const failed = episodes.find(isFailed);
   const running = episodes.find(isRunning);
   const at = (state: 'draft' | 'failed' | 'running' | 'imported', one: ScriptEpisodeState) => ({
@@ -488,6 +517,9 @@ function stateOfScript(
   if (draft) return at('draft', draft);
   if (failed) return at('failed', failed);
   if (running) return at('running', running);
+  // 收起的拆分稿仍然能用，只是不催。
+  const hidden = episodes.find((one) => one.draft);
+  if (hidden) return at('draft', hidden);
   return episodes[0] ? at('imported', episodes[0]) : { state: 'none', scriptEpisodeId: null };
 }
 
@@ -591,7 +623,7 @@ async function readTodos(
       }),
       failed,
       own.flatMap(({ episode: scriptEpisode, draft }): HomeTodo[] => {
-        if (!draft || draft.isDismissed) return [];
+        if (!draft || draft.dismissedAt) return [];
         const { id: breakdownId, scenes, shots } = draft;
         return [{ work, kind: 'breakdown', breakdownId, scriptEpisode, scenes, shots }];
       }),
@@ -645,8 +677,8 @@ async function readUnapproved(db: Kysely<Database>): Promise<Map<string, Blockin
 }
 
 /**
- * 收起提醒。重复收起没有影响。和钱有关的任务不能收起，所以只认已经失败的；认不出的编号直接忽略，
- * 因为可能刚被别人处理过。
+ * 收起提醒，所有成员共用。重复收起没有影响，拆分稿改过之后可以再收起。和钱有关的任务不能收起，
+ * 所以只认已经失败的；认不出的编号直接忽略，因为可能刚被别人处理过。
  */
 export async function dismissReminders(
   db: Kysely<Database>,
@@ -654,11 +686,14 @@ export async function dismissReminders(
   userId: string,
 ): Promise<void> {
   await sql`
-    insert into dismissed_reminders (work_id, job_id, breakdown_id, dismissed_by)
-    select work_id, id, null::uuid, ${userId}::uuid from jobs
+    insert into dismissed_reminders (work_id, job_id, dismissed_by)
+    select work_id, id, ${userId}::uuid from jobs
       where id = ${anyOf(jobIds)} and status = 'failed'
-    union all
-    select work_id, null, id, ${userId}::uuid from breakdowns
-      where id = ${anyOf(breakdownIds)} and confirmed_at is null
     on conflict do nothing`.execute(db);
+  await sql`
+    insert into dismissed_reminders (work_id, breakdown_id, dismissed_by)
+    select work_id, id, ${userId}::uuid from breakdowns
+      where id = ${anyOf(breakdownIds)} and confirmed_at is null
+    on conflict (breakdown_id) do update
+      set created_at = excluded.created_at, dismissed_by = excluded.dismissed_by`.execute(db);
 }
