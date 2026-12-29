@@ -10,6 +10,8 @@ export interface Failure extends ShotFailure {
   segmentId: string;
   /** 提交时那份内容的哈希。配音和以前的任务没有。 */
   hash: string | null;
+  /** 有人在首页收起了提醒。 */
+  isDismissed: boolean;
 }
 
 /**
@@ -29,8 +31,10 @@ export async function listFailures(
     shot_id: string;
     segment_id: string;
     snapshot_hash: string | null;
+    is_dismissed: boolean;
   }>`
-    select job.id, job.kind, job.problem, shots.id as shot_id, shots.segment_id, job.snapshot_hash
+    select job.id, job.kind, job.problem, shots.id as shot_id, shots.segment_id, job.snapshot_hash,
+      exists (select from dismissed_reminders where job_id = job.id) as is_dismissed
     from jobs as job
     join shots on shots.id = job.shot_id
     where job.status = 'failed' and job.kind in ('video', 'speech')
@@ -65,6 +69,7 @@ export async function listFailures(
     shotId: row.shot_id,
     segmentId: row.segment_id,
     hash: row.snapshot_hash,
+    isDismissed: row.is_dismissed,
   }));
 }
 

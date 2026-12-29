@@ -69,6 +69,7 @@ test('未登录时，其他接口都返回 401，包括忘记配置权限的新�
     ['POST', `/api/segments/${id}/selection`],
     ['POST', `/api/lines/${id}/selection`],
     ['POST', `/api/jobs/${id}/accept-changes`],
+    ['POST', '/api/home/dismissals'],
     ['GET', `/api/episodes/${id}/progress`],
     ['GET', `/api/works/${id}/jobs`],
     ['GET', `/api/shots/${id}/jobs`],

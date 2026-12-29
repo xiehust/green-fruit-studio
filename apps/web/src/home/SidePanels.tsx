@@ -1,5 +1,7 @@
 import {
   type ActiveJob,
+  type Dismissal,
+  dismissalOf,
   type Home,
   type HomeTodo,
   JOB_KIND_LABELS,
@@ -20,12 +22,16 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { Link } from 'react-router';
+import { api } from '../api.ts';
 import { HAS_SCRIPT_PAGE, jobPath, scriptPath, todoPath } from '../links.ts';
 import { formatYuan, SIMULATED_NOTE } from '../money.ts';
+import { Problem } from '../Problems.tsx';
 import { Badge } from '../ui/Badge.tsx';
 import { Button, ButtonLink } from '../ui/Button.tsx';
 import { Panel } from '../ui/Panel.tsx';
 import { ProgressBar } from '../ui/Progress.tsx';
+import { notify } from '../ui/Toast.tsx';
+import { useAction } from '../useAction.ts';
 import { describeJob, describeTodo } from './words.ts';
 
 function lookOf(todo: HomeTodo): { icon: LucideIcon; tone: 'bad' | 'warn' } {
@@ -60,11 +66,21 @@ const keyOf = (todo: HomeTodo) =>
 export function Todos({
   todos: { total, items },
   onImport,
+  refresh,
 }: {
   todos: Home['todos'];
   /** 打开这部作品的导入对话框。 */
   onImport: (workId: string) => void;
+  /** 收起之后重新读取。 */
+  refresh: () => Promise<void>;
 }) {
+  const { run, busy, problem } = useAction();
+  const dismiss = (dismissal: Dismissal) =>
+    run('收起', async () => {
+      await api('POST', '/api/home/dismissals', { body: dismissal });
+      await refresh();
+      notify('已收起。再试一次又没有成功时，会重新提醒');
+    });
   return (
     <Panel
       title="要你处理"
@@ -81,6 +97,7 @@ export function Todos({
             const path = todoPath(todo);
             // 同样的“去选”会有好几个，读屏软件要听得出是哪一个。
             const label = `${action}：${todo.work.name}，${title}`;
+            const dismissal = dismissalOf(todo);
             return (
               <li key={keyOf(todo)}>
                 <span className={`todo-icon tone-${tone}`}>
@@ -102,12 +119,24 @@ export function Todos({
                       {action}
                     </Button>
                   )}
+                  {dismissal && (
+                    <Button
+                      variant="quiet"
+                      size="small"
+                      disabled={busy}
+                      aria-label={`收起：${todo.work.name}，${title}`}
+                      onClick={() => void dismiss(dismissal)}
+                    >
+                      收起
+                    </Button>
+                  )}
                 </div>
               </li>
             );
           })}
         </ul>
       )}
+      <Problem text={problem} />
       {total > items.length && (
         <p className="muted">
           一共 {total} 件，先列最要紧的 {items.length} 件，处理完会接着列。

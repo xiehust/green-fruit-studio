@@ -1,6 +1,7 @@
 import { transitions } from '@green-fruit/jobs';
 import { textRuntimeFromEnv } from '@green-fruit/models/text';
 import {
+  dismissalOf,
   type EpisodeProgress,
   type Home,
   type HomeTodo,
@@ -70,6 +71,11 @@ async function loseJob(shot: Shot): Promise<string> {
   return id;
 }
 
+const dismiss = async (todo: HomeTodo) => {
+  const body = dismissalOf(todo);
+  if (!body) throw new Error('这件事不能收起');
+  expect((await me.send('POST', '/api/home/dismissals', { body })).statusCode).toBe(204);
+};
 /** 供应商说没有生成成功，没有扣费。 */
 async function failJob(id: string, problem: string) {
   await transitions.startSubmitting(studio.db, id);
@@ -169,6 +175,9 @@ test('做到哪一步：没有剧本、导入了、正在拆、没拆成、等�
   });
 
   // 重试拆好了，之前那次没拆成的不再提。
+  // 不打算做这一集，可以收起；作品上仍然写着没有拆成。
+  await dismiss(todoOf(failed, 'breakdown_failed'));
+  expect(workOf(await home(), work.id)).toMatchObject({ position: { state: 'failed' }, todos: 0 });
 
   await scripts.submit(work.id, [scriptEpisodeId]);
   await runBreakdowns(studio);
@@ -181,6 +190,10 @@ test('做到哪一步：没有剧本、导入了、正在拆、没拆成、等�
     shots: draft.content.scenes.flatMap((scene) => scene.shots).length,
   });
   expect(await position()).toMatchObject({ state: 'draft', scriptEpisodeId });
+
+  // 拆分稿收起之后也还能确认。
+  await dismiss(todoOf(drafted, 'breakdown'));
+  expect(workOf(await home(), work.id)).toMatchObject({ position: { state: 'draft' }, todos: 0 });
 
   const episode = await scripts.confirm(await scripts.settle(draft));
   const confirmed = await home();
@@ -266,7 +279,7 @@ test('要你处理：和钱有关的在前，再是待选用、可能过期、�
   expect(todoOf(await home(), 'job').job).toMatchObject({ shotId: null, shotNumber: 4 });
 });
 
-test('没有生成成功的要提醒：同一集合成一件；重试或改内容之后不再提', async () => {
+test('没有生成成功的要提醒：同一集合成一件；重试、改内容或收起之后不再提', async () => {
   const story = await me.newReadyShot({ texts: ['你来了。'] });
   const { shot, scene, episode, character, look } = story;
   const second = await me.saveShot(await me.newShot(scene.id), {
@@ -311,7 +324,11 @@ test('没有生成成功的要提醒：同一集合成一件；重试或改内�
   await me.saveShot(changed, { action: '抬头' });
   expect(await progress()).toEqual([null, expect.objectContaining({ jobId: video.id })]);
 
-  // 再试一次又没有成功，提醒的是新的那一次。
+  // 收起只是不再提醒，镜头上仍然写着；再试一次又没有成功，会重新提醒。
+  await dismiss(todoOf(await home(), 'failed'));
+  await dismiss(todoOf(both, 'failed'));
+  expect(kinds(await home())).toEqual([]);
+  expect((await progress())[1]).toMatchObject({ jobId: video.id });
   const again = await me.submitVideo(second);
   expect(await progress()).toEqual([null, null]);
   await failJob(again.id, '内容审核不通过');
@@ -321,9 +338,11 @@ test('没有生成成功的要提醒：同一集合成一件；重试或改内�
   expect(kinds(await home())).toEqual(['to_select']);
 });
 
-test('由人结束的任务不再提醒', async () => {
+test('由人结束的任务不再提醒；和钱有关的收不起来', async () => {
   const { shot } = await me.newReadyShot();
   const lost = await loseJob(shot);
+  const body = { jobIds: [lost] };
+  expect((await me.send('POST', '/api/home/dismissals', { body })).statusCode).toBe(204);
   expect(kinds(await home())).toEqual(['job']);
   await me.send('POST', `/api/jobs/${lost}/resolve`, { body: { action: 'charged' } });
   expect((await me.readJob(lost)).status).toBe('failed');

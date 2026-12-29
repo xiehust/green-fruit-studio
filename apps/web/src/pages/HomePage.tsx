@@ -99,7 +99,7 @@ function Content({
           <WorkList works={home.works} onImport={importInto} />
         </div>
         <aside className="home-side" aria-label="要处理的事和花费">
-          <Todos todos={home.todos} onImport={importInto} />
+          <Todos todos={home.todos} onImport={importInto} refresh={refresh} />
           <ActiveJobs active={home.active} workerRunning={home.workerRunning} />
           <MonthSpending month={home.month} />
         </aside>

@@ -37,4 +37,19 @@ export async function up(db: Kysely<unknown>): Promise<void> {
   // 提交视频时那份内容的哈希。和现在的一样，就一定没有过期，不用把整份取出来比较。它只决定要不要
   // 细看，不代表有没有过期。以前的任务没有，照样细看。
   await sql`alter table jobs add column snapshot_hash text`.execute(db);
+
+  // 首页收起的提醒：没有生成成功的、没有拆成的任务，和不打算确认的拆分稿。再试一次是新的任务，
+  // 会重新提醒。
+  await sql`
+    create table dismissed_reminders (
+      id uuid primary key default uuidv7(),
+      work_id uuid not null,
+      job_id uuid unique,
+      breakdown_id uuid unique,
+      dismissed_by uuid not null references users (id),
+      created_at timestamptz not null default now(),
+      check ((job_id is null) <> (breakdown_id is null)),
+      foreign key (work_id, job_id) references jobs (work_id, id),
+      foreign key (work_id, breakdown_id) references breakdowns (work_id, id)
+    )`.execute(db);
 }

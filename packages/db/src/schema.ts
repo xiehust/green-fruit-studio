@@ -317,6 +317,16 @@ export interface AcceptedChangesTable {
   created_at: CreatedAt;
 }
 
+/** 首页收起的提醒，任务和拆分稿正好有一个。 */
+export interface DismissedRemindersTable {
+  id: Generated<string>;
+  work_id: Fixed<string>;
+  job_id: FixedNullable<string>;
+  breakdown_id: FixedNullable<string>;
+  dismissed_by: Fixed<string>;
+  created_at: CreatedAt;
+}
+
 /** 已经收到、还没有保存好的结果。content 是原始内容，media_id 是没有通过检查的文件，至少有一个。 */
 export interface ReceivedResultsTable {
   job_id: Fixed<string>;
@@ -498,6 +508,7 @@ export interface Database {
   job_files: JobFilesTable;
   selections: SelectionsTable;
   accepted_changes: AcceptedChangesTable;
+  dismissed_reminders: DismissedRemindersTable;
   received_results: ReceivedResultsTable;
   simulated_requests: SimulatedRequestsTable;
   scripts: ScriptsTable;

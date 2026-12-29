@@ -34,6 +34,29 @@ export interface Home {
 /** monthStart 是主人那里这个月开始的时刻，由界面给出，因为服务器不知道主人在哪个时区。 */
 export const homeQuerySchema = z.strictObject({ monthStart: z.iso.datetime({ offset: true }) });
 
+/** 收起首页的提醒。只收得起没有花钱、可以不管的那几种。 */
+export const dismissalSchema = z.strictObject({
+  /** 没有生成成功的，或者没有拆成的任务。 */
+  jobIds: z.array(z.uuid()).max(1000).default([]),
+  /** 还没有确认的拆分稿。 */
+  breakdownIds: z.array(z.uuid()).max(1000).default([]),
+});
+export type Dismissal = z.input<typeof dismissalSchema>;
+
+/** 收起这件事要发出去的内容。和钱有关的、等着选的不能收起，为 null。 */
+export function dismissalOf(todo: HomeTodo): Dismissal | null {
+  switch (todo.kind) {
+    case 'failed':
+      return { jobIds: todo.failures.map(({ jobId }) => jobId) };
+    case 'breakdown_failed':
+      return { jobIds: [todo.jobId] };
+    case 'breakdown':
+      return { breakdownIds: [todo.breakdownId] };
+    default:
+      return null;
+  }
+}
+
 export interface HomeWork {
   id: string;
   name: string;

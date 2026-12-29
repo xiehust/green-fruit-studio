@@ -4,6 +4,7 @@ import {
   ACTIVE_STATUSES,
   type ActiveJob,
   ATTENTION_STATUSES,
+  type Dismissal,
   type Home,
   type HomeEpisode,
   type HomeTodo,
@@ -348,9 +349,9 @@ const toJob = (row: Awaited<ReturnType<ReturnType<typeof selectJobs>['execute']>
 interface ScriptEpisodeState {
   episode: HomeEpisode;
   /** 最近一次拆分任务。 */
-  job: { id: string; status: string; problem: string } | null;
+  job: { id: string; status: string; problem: string; isDismissed: boolean } | null;
   /** 最近一份还没有确认的拆分稿。已经确认过一份之后，不再催。 */
-  draft: { id: string; scenes: number; shots: number } | null;
+  draft: { id: string; scenes: number; shots: number; isDismissed: boolean } | null;
   isConfirmed: boolean;
 }
 
@@ -403,18 +404,30 @@ async function readScripts(db: Kysely<Database>): Promise<Map<string, ScriptEpis
     .select(['draft.id', 'draft.script_episode_id', 'version.content'])
     .where('draft.id', '=', anyOf(waiting.map((draft) => draft.id)))
     .execute();
+  const dismissed = await db
+    .selectFrom('dismissed_reminders')
+    .select(['job_id', 'breakdown_id'])
+    .where((eb) =>
+      eb.or([
+        eb('job_id', '=', anyOf(jobs.map((job) => job.id))),
+        eb('breakdown_id', '=', anyOf(waiting.map((draft) => draft.id))),
+      ]),
+    )
+    .execute();
+  const dismissedIds = new Set(dismissed.map((row) => row.job_id ?? row.breakdown_id));
   const states = episodes.map((row) => {
     const found = contents.find((one) => one.script_episode_id === row.id);
     const job = jobs.find((one) => one.script_episode_id === row.id);
     return {
       workId: row.work_id,
       episode: toEpisode(row),
-      job: job ?? null,
+      job: job ? { ...job, isDismissed: dismissedIds.has(job.id) } : null,
       draft: found
         ? {
             id: found.id,
             scenes: found.content.scenes.length,
             shots: shotsOf(found.content).length,
+            isDismissed: dismissedIds.has(found.id),
           }
         : null,
       isConfirmed: (draftsOf.get(row.id) ?? []).some((draft) => draft.confirmed_at !== null),
@@ -479,7 +492,10 @@ async function readTodos(
   const jobsOf = Map.groupBy(jobs, (job) => job.work_id);
   const episodesOf = Map.groupBy(episodes, (episode) => episode.work_id);
   const shotsOf = Map.groupBy(shots, (shot) => shot.episode_id);
-  const failuresOf = Map.groupBy(failures, (failure) => failure.shotId);
+  const failuresOf = Map.groupBy(
+    failures.filter((failure) => !failure.isDismissed),
+    (failure) => failure.shotId,
+  );
 
   const groups = works.map(({ id, name }) => {
     const work = { id, name };
@@ -530,14 +546,14 @@ async function readTodos(
       attention.filter((job) => job.status !== 'unknown').map(toJobTodo),
       own.flatMap((state): HomeTodo[] => {
         const { episode: scriptEpisode, job } = state;
-        if (!isFailed(state) || !job) return [];
+        if (!isFailed(state) || !job || job.isDismissed) return [];
         return [
           { work, kind: 'breakdown_failed', jobId: job.id, scriptEpisode, problem: job.problem },
         ];
       }),
       failed,
       own.flatMap(({ episode: scriptEpisode, draft }): HomeTodo[] => {
-        if (!draft) return [];
+        if (!draft || draft.isDismissed) return [];
         const { id: breakdownId, scenes, shots } = draft;
         return [{ work, kind: 'breakdown', breakdownId, scriptEpisode, scenes, shots }];
       }),
@@ -588,4 +604,23 @@ async function readUnapproved(db: Kysely<Database>): Promise<Map<string, Blockin
       },
     ]),
   );
+}
+
+/**
+ * 收起提醒。重复收起没有影响。和钱有关的任务不能收起，所以只认已经失败的；认不出的编号直接忽略，
+ * 因为可能刚被别人处理过。
+ */
+export async function dismissReminders(
+  db: Kysely<Database>,
+  { jobIds = [], breakdownIds = [] }: Dismissal,
+  userId: string,
+): Promise<void> {
+  await sql`
+    insert into dismissed_reminders (work_id, job_id, breakdown_id, dismissed_by)
+    select work_id, id, null::uuid, ${userId}::uuid from jobs
+      where id = ${anyOf(jobIds)} and status = 'failed'
+    union all
+    select work_id, null, id, ${userId}::uuid from breakdowns
+      where id = ${anyOf(breakdownIds)} and confirmed_at is null
+    on conflict do nothing`.execute(db);
 }

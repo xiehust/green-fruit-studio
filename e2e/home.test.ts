@@ -139,7 +139,7 @@ test('正在生成的会自己更新；和钱有关的排在最前，按钮直�
   await expect(active.getByRole('listitem')).toContainText('天台来信');
 });
 
-test('没有生成成功的写明原因，按钮直接到那一条', async ({ page }) => {
+test('没有生成成功的写明原因，按钮直接到那一条；可以收起', async ({ page }) => {
   test.slow();
   await signInWithPassword(page);
   await openReadyShot(page, { name: '七年之后' });
@@ -157,6 +157,13 @@ test('没有生成成功的写明原因，按钮直接到那一条', async ({ pa
   await expect(card.getByRole('link', { name: '镜头 1：上次没有生成成功' })).toBeVisible();
   await failed.getByRole('link', { name: /^查看：七年之后/ }).click();
   await expect(page.getByRole('article', { name: '视频' })).toBeFocused();
+
+  await openHome(page);
+  // 不确定有没有扣费的不能收起。
+  await expect(todos.getByRole('button', { name: /^收起：天台来信/ })).toHaveCount(0);
+  await failed.getByRole('button', { name: /^收起/ }).click();
+  await expect(failed).toHaveCount(0);
+  await expect(card).toContainText('上次的视频没有生成成功');
 });
 
 for (const width of [1280, 1440]) {
