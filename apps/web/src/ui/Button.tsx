@@ -4,6 +4,7 @@ import {
   type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
+  type PointerEvent,
   type ReactNode,
   type Ref,
   useCallback,
@@ -41,7 +42,8 @@ const content = ({ icon: Icon, size, children }: Look) => (
 
 /**
  * 点过之后变灰的按钮，焦点还在上面时不能真的停用，否则浏览器会丢掉焦点，用键盘的人要从头找。
- * 这时只标成不可用、点了没反应，焦点移走之后才真的停用。
+ * 这时只标成不可用、点了没反应，焦点移走之后才真的停用。点完要先回答确认框的也一样：确认框关掉时焦点要回到
+ * 按钮上，所以焦点进了确认框不算移走。
  */
 function useDisabled(
   {
@@ -63,7 +65,7 @@ function useDisabled(
       onFocus?.(event);
     },
     onBlur: (event: FocusEvent<HTMLButtonElement>) => {
-      setFocused(false);
+      if (!isAsking(event.relatedTarget)) setFocused(false);
       onBlur?.(event);
     },
     onClick: (event: MouseEvent<HTMLButtonElement>) => {
@@ -93,6 +95,9 @@ function useBothRefs<T>(own: { current: T | null }, outer: Ref<T> | undefined) {
   );
 }
 
+const isAsking = (focused: EventTarget | null) =>
+  focused instanceof Element && focused.closest('[role="alertdialog"]') !== null;
+
 /** 按钮。默认不提交表单，要提交时写 type="submit"。 */
 export function Button({
   variant,
@@ -103,18 +108,23 @@ export function Button({
   type = 'button',
   ref,
   onKeyDown,
+  onPointerDown,
   onClick,
   ...props
 }: Look & ComponentProps<'button'>) {
   const element = useRef<HTMLButtonElement>(null);
   const isPaid = variant === 'paid';
+  /** 这一下是什么时候按下去的。用读屏软件点的没有按下去这一步，为 null。 */
+  const pressedAt = useRef<number | null>(null);
   const guard = usePaidGuard(element, { isPaid, disabled: props.disabled === true });
   const state = useDisabled(
     {
       ...props,
       disabled: props.disabled === true || guard.isHeld,
       onClick: (event) => {
-        if (guard.take()) onClick?.(event);
+        const at = pressedAt.current ?? event.timeStamp;
+        pressedAt.current = null;
+        if (guard.take(at)) onClick?.(event);
         else event.preventDefault();
       },
     },
@@ -125,8 +135,13 @@ export function Button({
       {...props}
       {...state}
       ref={useBothRefs(element, ref)}
+      onPointerDown={(event: PointerEvent<HTMLButtonElement>) => {
+        pressedAt.current = event.timeStamp;
+        onPointerDown?.(event);
+      }}
       // 按住回车不放会一直点，付费的只认重新按下去的。
       onKeyDown={(event: KeyboardEvent<HTMLButtonElement>) => {
+        pressedAt.current = null;
         if (isPaid && event.repeat && event.key === 'Enter') event.preventDefault();
         onKeyDown?.(event);
       }}

@@ -1,6 +1,7 @@
 import { FormData } from 'undici';
 import type { QueryContext, VideoStatus, VideoSubmission, VideoVendor } from '../video.ts';
 import { type Ask, ID, notOurs, queryError, submitError, toBody, toStatus } from './answers.ts';
+import { PAUSED_FOR_CREDITS } from './paused.ts';
 
 const HOUR_MS = 60 * 60_000;
 /**
@@ -115,7 +116,7 @@ export function createBatchCalls(
         status: 'paused',
         reason:
           (pause as { reason?: unknown }).reason === 'insufficient_credits'
-            ? 'Sand.ai 账户余额不足，它暂停了，还没有扣费。这个已经交给供应商，充值后它会接着做并扣费，改过内容也一样，我们拦不住；到期还没有充值，就算过期，不收费'
+            ? PAUSED_FOR_CREDITS
             : '供应商暂停了这个任务，还没有扣费。它恢复之后会接着做并扣费，改过内容也一样，我们拦不住。请到官方控制台查看原因',
         ...deadline,
       };

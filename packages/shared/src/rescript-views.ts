@@ -31,6 +31,14 @@ export interface ModeCents {
   real: number;
 }
 
+/** 要换剧本的那一集。 */
+export interface RescriptEpisodeView {
+  id: string;
+  label: string;
+  order: number;
+  title: string;
+}
+
 /** 正式的一个镜头，对照时给人看的部分。 */
 export interface RescriptShotView extends ShotContent {
   id: string;
@@ -38,8 +46,8 @@ export interface RescriptShotView extends ShotContent {
   sceneId: string;
   /** 和它合成一段的别的镜头。 */
   mates: number[];
-  /** 不是从剧本来的，换剧本时不动它。 */
-  isOwn: boolean;
+  /** 对应旧剧本的哪几段。手工加的没有，换剧本时不动它。 */
+  paragraphs: number[];
 }
 export interface RescriptScriptView {
   /** script_episodes 的编号。 */
@@ -67,7 +75,7 @@ export interface RescriptSplit {
 
 export interface Rescript {
   work: { id: string; name: string };
-  episode: { id: string; label: string };
+  episode: RescriptEpisodeView;
   old: RescriptScriptView;
   next: RescriptScriptView;
   plan: RescriptPlan;
@@ -159,7 +167,7 @@ export interface RescriptRecord {
   undo: { can: boolean; why: string } | null;
 }
 export interface EpisodeRescripts {
-  episode: { id: string; label: string };
+  episode: RescriptEpisodeView;
   /** 新的在前。 */
   records: RescriptRecord[];
 }

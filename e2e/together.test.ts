@@ -1,5 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
-import { answer, listedShot, openReadyShot, save } from './support.ts';
+import { bar, OLD, openCompare, openConfirmed } from './rescript.ts';
+import { answer, choose, listedShot, openReadyShot, save } from './support.ts';
 
 /** 画布、分镜页和整集预演放在一起用：在一处做了，换到另一处看到的是新的；同时只有一处出声。 */
 
@@ -124,4 +125,23 @@ test('画布上同时只有一处出声：候选、下面的预演和全屏互�
   await expect(full).toBeHidden();
   await expect(page.getByText('正在放')).toHaveCount(0);
   await expect(page.locator('.canvas-shot[aria-pressed="true"]')).toHaveAccessibleName(/^镜头 1\b/);
+});
+
+test('画布和分镜页都能去换剧本；换好之后两边都是新的', async ({ page }) => {
+  const { episode } = await openConfirmed(page, '两边换剧本');
+  await page.goto(`/episodes/${episode.id}`);
+  await page.getByRole('link', { name: '换剧本', exact: true }).click();
+  await openCompare(page, OLD.replace('不进去躲一躲雨', '不进去躲一躲'));
+  await page.getByRole('button', { name: '只改了字的都照新的改（1）' }).click();
+  await bar(page).getByRole('button', { name: '看看会改什么' }).click();
+  await page.getByRole('button', { name: '全部改好' }).click();
+  await expect(page.getByRole('button', { name: '撤销这一次' })).toBeVisible();
+
+  await step(page, '画布');
+  await expect(card(page, 1)).toBeVisible();
+  await step(page, '分镜');
+  await listedShot(page, 1).click();
+  await expect(page.getByLabel('台词原文').first()).toHaveValue('你怎么还站在这里，不进去躲一躲？');
+  await choose(page.getByRole('button', { name: '这一集的更多操作' }), '换剧本');
+  await expect(page.getByRole('button', { name: '撤销这一次' })).toBeVisible();
 });

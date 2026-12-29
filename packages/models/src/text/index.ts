@@ -1,5 +1,6 @@
 /** 真实的文字模型：连接、格式约束、密钥和保存的设置。会联网，只在服务器上用。 */
 export { type AllowedHosts, checkBaseUrl, parseAllowedHosts } from './address.ts';
+export type { BedrockOverrides } from './bedrock-client.ts';
 export {
   type ClientOptions,
   createTextModel,

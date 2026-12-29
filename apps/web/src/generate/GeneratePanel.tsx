@@ -7,6 +7,7 @@ import {
   VIDEO_MODE_LABELS,
   type VideoMode,
   type VideoModelOption,
+  type VideoOffer,
 } from '@green-fruit/shared';
 import { RotateCw, Sparkles, Wallet } from 'lucide-react';
 import { useState } from 'react';
@@ -15,9 +16,10 @@ import { JumpButton } from '../JumpButton.tsx';
 import { formatPrice, formatYuan } from '../money.ts';
 import { PausedJobs } from '../PausedJobs.tsx';
 import { PreviewDetails } from '../PreviewDetails.tsx';
-import { PriceHold } from '../PriceHold.tsx';
+import { type Facts, PriceHold } from '../PriceHold.tsx';
 import { Problem } from '../Problems.tsx';
 import { ScenarioSelect } from '../ScenarioSelect.tsx';
+import type { OwnChanges } from '../shot/ShotProvider.tsx';
 import { UnconfirmedNotice } from '../UnconfirmedNotice.tsx';
 import { Button } from '../ui/Button.tsx';
 import { useConfirm } from '../ui/Dialog.tsx';
@@ -56,8 +58,10 @@ export interface GeneratePanelProps {
    * 还不能提交。
    */
   quoted: number | null;
+  /** 现在的报价里，有多少是人在这里改出来的。 */
+  own: OwnChanges;
   /** 在这里换了模型，要重新算价格。 */
-  onPicked: () => void;
+  onPicked: (videoModel: string) => void;
 }
 
 /** 生成一段视频：选模型和方式，看报价和检查，提交。只依赖传进来的内容，别的页面也能用。 */
@@ -76,6 +80,7 @@ export function GeneratePanel({
   read,
   models,
   quoted,
+  own,
   onPicked,
 }: GeneratePanelProps) {
   const [scenario, setScenario] = useState<Scenario>('success');
@@ -127,8 +132,8 @@ export function GeneratePanel({
         segmentId={segmentId}
         preview={preview}
         models={models}
-        onChanged={async (isPicked) => {
-          if (isPicked) onPicked();
+        onChanged={async (picked) => {
+          if (picked) onPicked(picked);
           await read();
         }}
       />
@@ -209,7 +214,9 @@ export function GeneratePanel({
           text: isQuoting ? null : what,
           items: [segmentId, preview.videoModel, mode],
           isReal,
+          isPicked: own.videoModel === preview.videoModel,
           choice: `${chosen} ${quoted}`,
+          facts: factsOf(preview, offer, own, chosen !== null && modes.includes(chosen)),
         }}
       >
         <div className="actions submit">
@@ -254,6 +261,37 @@ export function GeneratePanel({
       )}
     </Panel>
   );
+}
+
+/** 价格是由哪些事情定的。方式是人在这里选定的时，不用写。 */
+function factsOf(
+  preview: SegmentPreview,
+  offer: VideoOffer | undefined,
+  own: OwnChanges,
+  isModeChosen: boolean,
+): Facts {
+  const { videoModel, modelLabel, request } = preview;
+  const facts: Record<string, Facts[string]> = {
+    model: {
+      name: '视频模型',
+      value: modelLabel,
+      isPicked: own.videoModel === videoModel,
+    },
+  };
+  if (!offer || !request) return facts;
+  const { mode, label, cents } = offer;
+  const seconds = request.durationSeconds;
+  if (!isModeChosen) facts[`mode ${videoModel}`] = { name: '生成方式', value: label };
+  facts.seconds = {
+    name: '时长',
+    value: `${seconds} 秒`,
+    // 按毫秒算，免得小数算不准。
+    basis: String(Math.round(seconds * 1000) - own.addedMs),
+  };
+  // 条件都一样，价格却变了：例如单价改了，或者按张收费的参考图多了一张。
+  const terms = `${videoModel} ${mode} ${seconds}`;
+  facts[`price ${terms}`] = { name: '价格', value: formatYuan(cents) };
+  return facts;
 }
 
 const describePending = ({ pending }: SegmentPreview) =>

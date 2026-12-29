@@ -7,7 +7,10 @@ import { Button } from '../src/ui/Button.tsx';
 const button = (props: ComponentProps<typeof Button>) => h(Button, props);
 const hold = (props: ComponentProps<typeof PriceHold>) => h(PriceHold, props);
 const paid = button({ variant: 'paid', children: '花 1.50 元' });
-const offer = { text: '1.50 元', items: ['镜头 1'], isReal: true, choice: '' };
+const offer = {
+  ...{ text: '1.50 元', items: ['镜头 1'], isReal: true },
+  ...{ isPicked: false, choice: '', facts: {} },
+};
 const render = (node: ReactNode) => renderToString(node);
 
 describe('付费按钮用错了', () => {

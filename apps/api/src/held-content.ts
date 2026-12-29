@@ -81,6 +81,10 @@ export async function readHeldStates(
         content: key !== (job.confirmed_key ?? keyOf(input)),
         price: cents !== job.cost_cents,
       };
+      // 确认过、马上就要交的，不会因为又改了内容再问一次。
+      if (job.paused_at === null) {
+        Object.assign(found, { content: deleted.length > 0, price: false });
+      }
       const stored = job.confirm_reasons ?? [];
       const reasons = (Object.keys(found) as ConfirmReason[]).filter(
         (reason) => found[reason] || stored.includes(reason),

@@ -15,7 +15,7 @@ import { sql, type Transaction } from 'kysely';
 import { anyOf } from './any-of.ts';
 import { type CastMember, createCharacter, createLocation, createLook } from './breakdowns.ts';
 import { ApiError } from './errors.ts';
-import { findBusy, putInUse, retire } from './regroup.ts';
+import { findBusy, notIdle, putInUse, retire } from './regroup.ts';
 import type { RescriptState } from './rescript-state.ts';
 
 /** 写好之后，新的编号都分配好了的镜头。 */
@@ -28,7 +28,7 @@ export interface WrittenShot {
   edits: ShotEdit[];
 }
 export interface Written {
-  scenes: { id: string; isNew: boolean; isChanged: boolean }[];
+  scenes: { id: string; location: string; isNew: boolean; isChanged: boolean }[];
   shots: WrittenShot[];
   removed: RescriptShot[];
   /** 标题删掉了、镜头也都走了，去掉的场。 */
@@ -119,7 +119,7 @@ export async function writeTarget(
           .where('id', '=', old.id)
           .execute();
       }
-      written.scenes.push({ id: old.id, isNew: false, isChanged });
+      written.scenes.push({ id: old.id, location: scene.location, isNew: false, isChanged });
       continue;
     }
     position += 1;
@@ -135,7 +135,7 @@ export async function writeTarget(
       })
       .returning('id')
       .executeTakeFirstOrThrow();
-    written.scenes.push({ id, isNew: true, isChanged: true });
+    written.scenes.push({ id, location: scene.location, isNew: true, isChanged: true });
   }
   await reorder(
     trx,
@@ -290,10 +290,7 @@ class SegmentSplitter {
         : [],
     );
     const [busy] = await findBusy(trx, broken, '改');
-    if (busy) {
-      const { text, place } = busy;
-      throw new ApiError(409, 'not_ready', text, place ? { place } : {});
-    }
+    if (busy) throw notIdle(busy);
     const before = new Map(
       [...own].map(([id, inside]) => [id, inside.map((shot) => shot.id)] as const),
     );

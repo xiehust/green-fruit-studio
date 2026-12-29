@@ -19,14 +19,22 @@ import type {
   Unaffected,
 } from './rescript.ts';
 import { editAction } from './rescript-action.ts';
+import { isBeside, SpeakerNames } from './rescript-names.ts';
 import { isHeading, mapScenes, type PlacedShot, type SceneMap } from './rescript-scenes.ts';
-import { looseSpeech, type Placed, type PlacedLine, placeLines } from './rescript-speech.ts';
+import {
+  looseSpeech,
+  type Paragraph,
+  type Placed,
+  type PlacedLine,
+  placeLines,
+} from './rescript-speech.ts';
 import { readHeadingParts, readStandardHeading } from './scene-heading.ts';
 import {
   asidesIn,
   hasWord,
   labelBefore,
   mentionFinder,
+  nameFinder,
   type ParagraphShape,
   parseEpisodeHeading,
   possibleSpeech,
@@ -83,11 +91,6 @@ export interface Planned extends RescriptPlan {
 }
 
 type ChangeOf<K extends RescriptChange['kind']> = Extract<RescriptChange, { kind: K }>;
-interface Paragraph {
-  text: string;
-  shape: ParagraphShape;
-}
-
 const ALL: RescriptChoice[] = ['follow', 'keep', 'own'];
 const NOT_FOLLOW: RescriptChoice[] = ['keep', 'own'];
 const same = (a: string, b: string) => withoutSpaces(a) === withoutSpaces(b);
@@ -137,6 +140,7 @@ class Comparison {
   readonly unaffected: Unaffected[] = [];
   readonly addedLines: Planned['addedLines'] = new Map();
   readonly people: Map<string, string>;
+  readonly names: SpeakerNames;
   readonly omitted: ReadonlySet<string>;
 
   constructor(input: RescriptInput) {
@@ -170,6 +174,7 @@ class Comparison {
         [...aliases, name].map((one) => [one, id] as const),
       ),
     ]);
+    this.names = new SpeakerNames(nameFinder(this.people.keys()));
   }
 
   run(): Planned {
@@ -441,12 +446,12 @@ class Comparison {
   private compareParagraph(old: number, next: number, parts: Part[]) {
     const [{ text: before } = { text: '' }] = parts;
     const after = this.textOf(next);
-    const was = { text: before, shape: readSource([before]).shapes[0] ?? this.shapeOf(0) };
-    const now = { text: after, shape: this.shapeOf(next) };
     const owned = parts
       .flatMap((part) => part.lines.map((line) => ({ part, line })))
       .sort((a, b) => a.line.start - b.line.start);
     const lines = owned.map(({ line }) => line);
+    const was = this.toParagraph(before, readSource([before]).shapes[0], before, lines);
+    const now = this.toParagraph(after, this.shapeOf(next), before, lines);
     const isNamed = (label: string) => this.people.has(label);
     const placed = placeLines(was, now, lines, isNamed);
     if (placed.kind === 'unsure') {
@@ -476,8 +481,8 @@ class Comparison {
       places.map((place) => place?.span ?? null),
       loose.new,
     );
-    const oldLeads = leadsOf(before, was.shape, oldUnits);
-    const newLeads = leadsOf(after, now.shape, newUnits);
+    const oldLeads = this.withHints(was, oldUnits, this.old[old - 2]);
+    const newLeads = this.withHints(now, newUnits, this.next[next - 2]);
     const leadAt = (units: readonly Unit[], leads: readonly Lead[], index: number) =>
       leads[units.findIndex((unit) => unit.line === index)];
 
@@ -502,7 +507,7 @@ class Comparison {
     }
 
     // 台词之外的字。正好是称呼的不算，它们已经在台词里比过。
-    const narrationOf = ({ text, shape }: typeof was, units: readonly Unit[], leads: Lead[]) =>
+    const narrationOf = ({ text, shape }: Paragraph, units: readonly Unit[], leads: Lead[]) =>
       cut(
         text,
         units
@@ -531,6 +536,65 @@ class Comparison {
     });
   }
 
+  /** names 是和旧的一段里同样写法的称呼。 */
+  private toParagraph(
+    text: string,
+    shape: ParagraphShape | undefined,
+    before: string,
+    lines: readonly Span[],
+  ): Paragraph {
+    const own = shape ?? this.shapeOf(0);
+    const source = text === before ? own : (readSource([before]).shapes[0] ?? own);
+    const marks = this.names.marksOf(before, source, lines);
+    return { text, shape: own, names: this.names.withMarks(text, own, marks) };
+  }
+
+  /**
+   * 没有认得出的称呼时，紧挨着每句台词、中间没有断开的字里先提到谁：“林晚说，”在前面，“林晚说。”在
+   * 后面，或者单独一行写着名字。只用来提醒主人看，不替主人改。
+   */
+  private withHints(
+    paragraph: Paragraph,
+    units: readonly Unit[],
+    /** 上一段。 */
+    above = '',
+  ): Lead[] {
+    const { text } = paragraph;
+    let isHinted = false;
+    return leadsOf(paragraph, units).map((lead, index) => {
+      const unit = units[index];
+      if (lead.own !== null || !unit) {
+        isHinted = false;
+        return lead;
+      }
+      const { start, end } = unit;
+      const from = units[index - 1]?.end ?? 0;
+      const until = units[index + 1]?.start ?? text.length;
+      const rest = /^[”」』"＂\s]{0,9}([^。！？!?…；;“「『"＂\n]*)([。！？!?…；;\n]|$)/.exec(
+        text.slice(end, until),
+      );
+      // 没有引号时，后面的字多半是下一句，或者下一个人的称呼。
+      const isClosed = isInQuotes(paragraph, unit) || /^\s?[（(]/.test(text.slice(end, until));
+      const isWhole = rest?.[2] !== '' || until === text.length;
+      const isAlone = from === 0 && !hasWord(text.slice(0, start));
+      const name =
+        this.names.first(text.slice(sentenceStart(text, from, start), start)) ??
+        (isClosed && isWhole ? this.names.first(rest?.[1] ?? '') : null) ??
+        (isAlone ? this.aloneIn(above) : null);
+      const hint = (name === null ? null : this.people.get(name)) ?? null;
+      // 写了是谁说的，就不再跟着前一个称呼，后面的也一样。
+      isHinted ||= hint !== null;
+      return isHinted ? { ...lead, label: null, hint } : lead;
+    });
+  }
+
+  /** 这一段除了符号和括号，只有一个认识的名字。 */
+  private aloneIn(text: string): string | null {
+    if (text.length > 100) return null;
+    const label = text.replace(/[（(][^（）()]*[）)]/g, '').replace(/[^\p{L}\p{N}]+/gu, '');
+    return this.people.has(label) ? label : null;
+  }
+
   /**
    * 没有写引号的一句话后面还有字，而且原来就是叙述。改过之后还一样，才知道这句话到哪里为止。没有这样的字
    * 时返回 null。
@@ -556,6 +620,8 @@ class Comparison {
     const names = [...this.people.keys()].filter((name) => name !== '');
     return (
       marks(after) > marks(before) ||
+      (isSingleQuoted(after) && !isSingleQuoted(before)) ||
+      this.names.countBreaks(after) > this.names.countBreaks(before) ||
       names.some(
         (name) =>
           (now.startsWith(name) && !was.startsWith(name)) ||
@@ -585,8 +651,7 @@ class Comparison {
     owned: readonly { part: Part; line: Span & { lineId: string } }[];
   }) {
     const leads = leadsOf(
-      was.text,
-      was.shape,
+      was,
       owned.map(({ line }) => line),
     );
     const pieces: { old: Span[]; next: Span[] } = { old: [], next: [] };
@@ -685,7 +750,11 @@ class Comparison {
       (readSource([text]).shapes[0]?.colons ?? []).filter((colon) =>
         this.people.has(labelBefore(text, 0, colon)?.label ?? ''),
       ).length;
-    return quotes(after) > quotes(before) || labels(after) > labels(before);
+    return (
+      quotes(after) > quotes(before) ||
+      labels(after) > labels(before) ||
+      this.names.countLabels(after) > this.names.countLabels(before)
+    );
   }
 
   /** 一段里几句台词的先后变了，记下来，最后问。这一段拆给了几个镜头时，程序不替主人挪。 */
@@ -797,6 +866,9 @@ class Comparison {
         after.offscreen = saysOffscreen(newLabel);
       }
     }
+    const hint = lead.new?.hint ?? null;
+    const isHinted = hint !== null && hint !== lead.old?.hint && hint !== after.characterId;
+    if (isHinted && !problems.includes('speaker')) problems.push('speaker');
     const [oldTone, newTone] = [lead.old?.tone ?? '', lead.new?.tone ?? ''];
     if (!same(oldTone, newTone)) {
       if (same(before.tone, oldTone) && newTone.length <= LINE_TONE_MAX_LENGTH) {
@@ -874,7 +946,18 @@ class Comparison {
       .flatMap((place) => (place ? toSpoken(place.span) : []))
       .sort(byStart);
     const isSure = placed.kind === 'sure';
-    const old = looseSpeech(was, lines.map(toSpoken), isSure ? placed.old : null);
+    // 紧挨在台词前面、正好是一个名字的，写的是谁在说，不是一句话。
+    const isSpeaker = ({ text, shape }: Paragraph, own: readonly Span[]) => {
+      const beside = (span: Span) =>
+        own.some((line) => line.start >= span.end && isBeside(text, shape, span.end, line.start));
+      return (span: Span) =>
+        this.people.has(wordsOf(text.slice(span.start, span.end))) && beside(span);
+    };
+    const wasSpeaker = isSpeaker(was, lines);
+    const nowSpeaker = isSpeaker(now, spoken);
+    const old = looseSpeech(was, lines.map(toSpoken), isSure ? placed.old : null).filter(
+      (span) => !wasSpeaker(span),
+    );
     // 原来就写着冒号或引号、但没有人说的（“特写：……”），整段都算叙述。
     if (lines.length === 0 && old.length > 0) return { old: [], new: [] };
     const wordsIn = (text: string, span: Span) => withoutSpaces(text.slice(span.start, span.end));
@@ -884,6 +967,7 @@ class Comparison {
       sentencesOf(cut(was.text, [...lines, ...old].sort(byStart))).map((one) => wordsOf(one)),
     );
     const found = looseSpeech(now, spoken, isSure ? placed.next : null).flatMap((span) => {
+      if (nowSpeaker(span)) return [];
       const words = now.text.slice(span.start, span.end);
       const isKnown = known.has(wordsIn(now.text, span));
       const isNarration = sentencesOf(words).every((one) => narration.has(wordsOf(one)));
@@ -897,7 +981,7 @@ class Comparison {
     old,
     next,
     parts,
-    now: { text: after, shape },
+    now,
     newUnits,
     newLeads,
     asLabel,
@@ -913,6 +997,7 @@ class Comparison {
     /** 原来这一段里有没有叙述。 */
     hasNarration: boolean;
   }): boolean {
+    const { text: after, shape } = now;
     let isSure = true;
     let lineId: string | undefined;
     let part = parts[0];
@@ -939,12 +1024,11 @@ class Comparison {
           ),
         );
       const known = lead.label === null ? undefined : this.people.get(lead.label);
-      const guess = known ?? (lead.label === null ? (like?.characterId ?? '') : '');
-      const isSpeakerSure = guess !== '' && (lead.own !== null || isJoined);
+      const guess = known ?? lead.hint ?? (lead.label === null ? (like?.characterId ?? '') : '');
+      const isSpeakerSure = guess !== '' && lead.hint === null && (lead.own !== null || isJoined);
       const text = after.slice(unit.start, unit.end);
       // 没有写引号的好几句，后面几句可能是改过的叙述。
-      const isBlurred =
-        hasNarration && !isInQuotes({ text: after, shape }, unit) && sentencesOf(text).length > 1;
+      const isBlurred = hasNarration && !isInQuotes(now, unit) && sentencesOf(text).length > 1;
       const problems: RescriptProblem[] = [
         ...(isSpeakerSure ? [] : (['speaker'] as const)),
         ...(isBlurred || this.isDoubtful('', text) ? (['doubtful'] as const) : []),
@@ -1105,8 +1189,14 @@ class Comparison {
 
   private compareDeletedPart(shot: RescriptShot, part: Part) {
     const old = part.old ?? 0;
-    const shape = readSource([part.text]).shapes[0] ?? this.shapeOf(0);
-    const leads = leadsOf(part.text, shape, part.lines);
+    const was = this.toParagraph(
+      part.text,
+      readSource([part.text]).shapes[0],
+      part.text,
+      part.lines,
+    );
+    const { shape } = was;
+    const leads = leadsOf(was, part.lines);
     for (const { lineId } of part.lines) {
       const current = shot.lines.find(({ id }) => id === lineId);
       if (!current) continue;
@@ -1599,29 +1689,29 @@ interface Lead {
   /** 括号里的说明，不带括号。 */
   tone: string;
   asides: Span[];
+  /** 没有称呼时，紧挨着的字里先提到的人，见 withHints。 */
+  hint: string | null;
 }
 
-function leadsOf(text: string, shape: ParagraphShape, lines: readonly Span[]): Lead[] {
+function leadsOf({ text, shape, names }: Paragraph, lines: readonly Span[]): Lead[] {
   let label: string | null = null;
   let from = 0;
   return lines.map((line) => {
-    const own = labelBefore(text, from, line.start);
+    const name = names.findLast((one) => one.start >= from && one.end <= line.start);
+    const isOwn = name && isBeside(text, shape, name.end, line.start);
+    const own = isOwn ? name : labelBefore(text, from, line.start);
     label = own?.label ?? label;
     const before = shape.asides.filter((one) => one.start >= from && one.end <= line.start);
     // 前面没有称呼、又隔着叙述的，括号是叙述里的。
-    const isBeside = !hasWord(
-      cut(
-        text.slice(from, line.start),
-        before.map(({ start, end }) => ({
-          start: start - from,
-          end: end - from,
-        })),
-      ),
-    );
-    const asides = own ? before.filter((one) => one.start >= own.start) : isBeside ? before : [];
+    const isJoined = isBeside(text, shape, from, line.start);
+    const asides = own
+      ? before.filter((one) => one.start >= (isOwn ? name.end : own.start))
+      : isJoined
+        ? before
+        : [];
     const tone = asides.map((one) => text.slice(one.start + 1, one.end - 1).trim()).join('，');
     from = line.end;
-    return { label, own: own?.label ?? null, start: own?.start, tone, asides };
+    return { label, own: own?.label ?? null, start: own?.start, tone, asides, hint: null };
   });
 }
 
@@ -1650,6 +1740,17 @@ function hasMore(before: string, text: string, { start, end }: Span): boolean {
   const [was, now] = [before, text.slice(start, end)].map((one) => sentencesOf(one).map(wordsOf));
   return !!was && !!now && now.length > was.length && was.every((one) => now.includes(one));
 }
+
+/** 紧挨着 to 的这半句从哪里开始，不早于 from。中间断开了的，就是 to。从后往前看，不用正则，免得很长时算很久。 */
+function sentenceStart(text: string, from: number, to: number): number {
+  let at = to;
+  while (at > from && /[\s“「『"＂]/.test(text[at - 1] ?? '')) at -= 1;
+  while (at > from && !/[。！？!?…；;”」』"＂\n]/.test(text[at - 1] ?? '')) at -= 1;
+  return at;
+}
+
+/** 整句放在单引号里。程序不认单引号，说不准到哪里为止。 */
+const isSingleQuoted = (text: string) => /^\s*[‘']/.test(text);
 
 /** 比这长的，冒号前面多半是一句叙述，不是称呼。 */
 const LABEL_MAX = 8;
@@ -1808,7 +1909,7 @@ function draftShots(
     const text = from.paragraphs[paragraph - 1] ?? '';
     // 称呼正好是认识的人，或者紧接着他前一句的，才当成台词，其余的留在动作里。
     const speech = possibleSpeech(text, shape);
-    const leads = leadsOf(text, shape, speech);
+    const leads = leadsOf({ text, shape, names: [] }, speech);
     const units = speech.flatMap((span, index) => {
       const lead = leads[index];
       const speaker = people.get(lead?.label ?? '');

@@ -126,7 +126,8 @@ function locate(
     (last?.kind === 'episode' && episodes.find(({ id }) => id === last.id)?.id) ||
     (episodes[0]?.id ?? null);
   const script = episodeId
-    ? scripts.find((one) => one.episodeId === episodeId)
+    ? (scripts.find((one) => one.episodeId === episodeId && one.isCurrent) ??
+      scripts.find((one) => one.episodeId === episodeId))
     : // 一集都还没有确认过，就是正在做最近导入的剧本。
       (scripts.find(({ state }) => state !== 'confirmed') ?? scripts[0]);
   return { episodeId, script: script ?? null };

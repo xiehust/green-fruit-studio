@@ -58,7 +58,9 @@ const inputTokensOf = ({ system, user }: StoredTextRequest) =>
 export function estimateUsage(request: StoredTextRequest): TextTokens {
   return {
     inputTokens: inputTokensOf(request),
-    outputTokens: Math.min(request.maxOutputTokens, 1000 + request.user.length * 3),
+    outputTokens:
+      request.expectedOutputTokens ??
+      Math.min(request.maxOutputTokens, 1000 + request.user.length * 3),
     cachedInputTokens: 0,
   };
 }

@@ -8,7 +8,7 @@ import {
 import { useEffect, useState } from 'react';
 import { classes } from './ui/classes.ts';
 
-/** 播放生成的配音或视频。 */
+/** 播放生成的配音或视频，图片就直接显示。 */
 export function MediaPlayer({
   result,
   label,
@@ -21,6 +21,13 @@ export function MediaPlayer({
   /** 时长已经写在别处时不用再写。 */
   showDuration?: boolean;
 }) {
+  if (result.contentType.startsWith('image/')) {
+    return (
+      <a href={src} target="_blank" rel="noreferrer" className="job-picture">
+        <img src={src} alt={label} loading="lazy" />
+      </a>
+    );
+  }
   const source = { src, controls: true, preload: 'metadata' as const };
   return (
     <div className="player">

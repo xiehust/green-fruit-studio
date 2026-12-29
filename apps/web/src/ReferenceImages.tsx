@@ -18,7 +18,6 @@ import { Problem } from './Problems.tsx';
 import { Button } from './ui/Button.tsx';
 import { classes } from './ui/classes.ts';
 import { useConfirm } from './ui/Dialog.tsx';
-import { Notice } from './ui/Notice.tsx';
 
 /** 一次上传。重试时用同一个编号，不会重复放上去。 */
 interface Upload {
@@ -68,15 +67,11 @@ export function ReferenceImages({
           ),
         ])}
       </div>
-      <Notice tone="warning">
-        <p>
-          <strong>只能使用虚构人物。</strong>
-          不要上传真实演员或其他真人的照片，也不要上传看得出是某个真人的图。
-        </p>
-      </Notice>
-      <p className="muted">
-        PNG、JPEG 或 WebP，每张不超过 {IMAGE_LIMITS.maxBytes / 1024 / 1024} MB，宽和高都在{' '}
-        {IMAGE_LIMITS.minSide} 到 {IMAGE_LIMITS.maxSide} 像素之间。点图片看原图。
+      <p className="upload-rules">
+        <strong>只能使用虚构人物，</strong>
+        不要上传真人的照片，也不要上传看得出是某个真人的图。PNG、JPEG 或 WebP，不超过{' '}
+        {IMAGE_LIMITS.maxBytes / 1024 / 1024} MB，宽高 {IMAGE_LIMITS.minSide} 到{' '}
+        {IMAGE_LIMITS.maxSide} 像素。
       </p>
     </section>
   );
@@ -134,7 +129,7 @@ function ImageSlot({
           <Picture image={image} />
         ) : (
           <div className="no-image">
-            <ImagePlus size={22} strokeWidth={1.6} aria-hidden />
+            <ImagePlus size={20} strokeWidth={1.6} aria-hidden />
             还没有图
           </div>
         )}

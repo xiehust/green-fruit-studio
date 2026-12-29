@@ -1,5 +1,5 @@
 import type { Database } from '@green-fruit/db';
-import type { VideoInput } from '@green-fruit/models';
+import { PAUSED_FOR_CREDITS, type VideoInput } from '@green-fruit/models';
 import type { HeldJob, HeldJobs } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import { anyOf } from './any-of.ts';
@@ -27,7 +27,7 @@ export async function readHeldJobs(
     .orderBy('id')
     .execute();
   if (rows.length === 0) {
-    const atVendor = { jobs: 0, cents: 0 };
+    const atVendor = { jobs: 0, cents: 0, elsewhere: 0 };
     return { held: { jobs: [], atVendor, confirmCents: 0, fingerprint: null }, toConfirm: [] };
   }
   const states = await readHeldStates(db, rows);
@@ -68,22 +68,26 @@ export async function readHeldJobs(
   };
 }
 
-/** 同一个供应商自己暂停的。主人看着停下的几个去充值，那些也会接着做、接着扣费，要一起告诉。 */
+/** 同一个供应商因为余额不足自己暂停的，不管在哪部作品，因为账户是共用的。主人看着停下的几个去充值，那些也会接着做、接着扣费，要一起告诉。 */
 async function countAtVendor(
   db: Kysely<Database>,
   workId: string,
   held: readonly { provider_id: string | null }[],
 ): Promise<HeldJobs['atVendor']> {
-  return db
-    .selectFrom('jobs')
-    .select([
-      sql<number>`count(*)::int`.as('jobs'),
-      sql<number>`coalesce(sum(cost_cents), 0)::float8`.as('cents'),
-    ])
-    .where('work_id', '=', workId)
-    .where('kind', '=', 'video')
-    .where('status', '=', 'submitted')
-    .where('provider_status', '=', 'paused')
-    .where('provider_id', '=', anyOf(held.flatMap((job) => job.provider_id ?? [])))
-    .executeTakeFirstOrThrow();
+  return (
+    db
+      .selectFrom('jobs')
+      .select([
+        sql<number>`count(*)::int`.as('jobs'),
+        sql<number>`coalesce(sum(cost_cents), 0)::float8`.as('cents'),
+        sql<number>`(count(*) filter (where work_id <> ${workId}))::int`.as('elsewhere'),
+      ])
+      .where('kind', '=', 'video')
+      .where('status', '=', 'submitted')
+      .where('provider_status', '=', 'paused')
+      // 因为别的原因暂停的，充值了也不会接着做。
+      .where('problem', '=', PAUSED_FOR_CREDITS)
+      .where('provider_id', '=', anyOf(held.flatMap((job) => job.provider_id ?? [])))
+      .executeTakeFirstOrThrow()
+  );
 }

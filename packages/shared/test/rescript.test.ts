@@ -124,6 +124,130 @@ test('换了说话的人：认识的直接写上，并且让他出场；不认�
   expect(other?.cast).toContainEqual({ character: { name: '陆沉沉' }, lookId: null });
 });
 
+/** 一段里几句台词，原来都认好了。say 是称呼的写法，said 每句是 [谁, 话]。 */
+async function speakIn(
+  say: (who: string, words: string) => string,
+  said: [string, string][],
+  next: string,
+) {
+  const heading = SCRIPT[0] ?? '';
+  const state = await confirmedEpisode(SCRIPT);
+  const { characters } = state.known;
+  const idOf = (name: string) => characters.find((one) => one.name === name)?.id ?? '';
+  const [scene] = state.episode.scenes;
+  const [shot] = scene?.shots ?? [];
+  if (!scene || !shot?.source) throw new Error('没有镜头');
+  const text = said.map(([who, words]) => say(who, words)).join('');
+  let at = 0;
+  const lines = said.map(([who, words]) => {
+    const start = text.indexOf(words, at);
+    at = start + words.length;
+    return { id: crypto.randomUUID(), characterId: idOf(who), text: words, start };
+  });
+  scene.shots = [
+    {
+      ...shot,
+      action: '',
+      lines: lines.map(({ start, ...line }) => ({ ...line, tone: '', offscreen: false })),
+      source: {
+        ...shot.source,
+        paragraphs: [2],
+        action: '',
+        lines: lines.map(({ id, text: words, start }) => ({
+          lineId: id,
+          paragraph: 2,
+          start,
+          end: start + words.length,
+        })),
+      },
+    },
+  ];
+  state.episode.scenes = [scene];
+  const plan = planRescript(inputOf(state, [heading, text], [heading, next]));
+  const nameOf = (id: string) => characters.find((one) => one.id === id)?.name;
+  return plan.changes.map((change) =>
+    change.kind === 'line' || change.kind === 'line_added'
+      ? [change.kind, nameOf(change.after.characterId), change.after.text, ...change.problems]
+      : [change.kind],
+  );
+}
+const dash = (who: string, words: string) => `${who}——${words}`;
+const later = (who: string, words: string) => `“${words}”${who}说。`;
+
+test('用破折号代替冒号，一段里有几个人：不会带进别人的名字，换了人也看得出来', async () => {
+  const said: [string, string][] = [
+    ['阿栀', '把钥匙还给我。'],
+    ['陆沉', '你怎么还在这里。'],
+  ];
+  const change = (next: string) => speakIn(dash, said, next);
+  // 前面插一句，后面的一句没有变。
+  expect(await change('阿栀——把钥匙还给我。陆沉——不，天亮之前走……陆沉——你怎么还在这里。')).toEqual([
+    ['line_added', '陆沉', '不，天亮之前走……'],
+  ]);
+  expect(await change('陆沉——把钥匙还给我。陆沉——你怎么还在这里。')).toEqual([
+    ['line', '陆沉', '把钥匙还给我。'],
+  ]);
+  expect(await change('阿栀——把钥匙还给我。阿栀——你怎么还不走。')).toEqual([
+    ['line', '阿栀', '你怎么还不走。'],
+  ]);
+});
+
+test('原来没有这样写过的称呼，不照着猜，只提醒主人看', async () => {
+  const colon = (who: string, words: string) => `${who}：${words}`;
+  const said: [string, string][] = [['阿栀', '把钥匙还给我。']];
+  expect(await speakIn(colon, said, '阿栀：把钥匙快还给我。陆沉——你怎么还在这里。')).toEqual([
+    ['line', '阿栀', expect.any(String), 'doubtful'],
+  ]);
+  // 话里提到别人，不算带进了名字。
+  expect(await speakIn(colon, said, '阿栀：把钥匙还给陆沉吧。')).toEqual([
+    ['line', '阿栀', '把钥匙还给陆沉吧。'],
+  ]);
+  expect(await speakIn(colon, said, '阿栀：‘把钥匙快还给我。’')).toEqual([
+    ['line', '阿栀', expect.any(String), 'doubtful'],
+  ]);
+});
+
+test.each([
+  ['破折号', dash],
+  ['空格', (who: string, words: string) => `${who} ${words}`],
+  ['直接跟着引号', (who: string, words: string) => `${who}“${words}”`],
+  ['方括号', (who: string, words: string) => `【${who}】${words}`],
+  ['方括号和冒号', (who: string, words: string) => `【${who}】：${words}`],
+])('不用冒号的写法，换了人又改了字，只问一处：%s', async (_, say) => {
+  expect(await speakIn(say, [['阿栀', '他还没有来。']], say('陆沉', '她还没有来。'))).toEqual([
+    ['line', '陆沉', '她还没有来。'],
+  ]);
+  expect(await speakIn(say, [['阿栀', '他还没有来。']], say('陆沉', '他还没有来。'))).toEqual([
+    ['line', '陆沉', '他还没有来。'],
+  ]);
+});
+
+test.each([
+  ['林晚说，“话”', (who: string, words: string) => `${who}说，“${words}”`],
+  ['“话”林晚说。', later],
+  ['林晚（笑）话', (who: string, words: string) => `${who}（笑）${words}`],
+  ['话（林晚）', (who: string, words: string) => `${words}（${who}）`],
+])('认不准称呼的写法，换了人时在台词那一处写明，不给照新的改：%s', async (_, say) => {
+  for (const words of ['他还没有来。', '她还没有来。']) {
+    const found = await speakIn(say, [['阿栀', '他还没有来。']], say('陆沉', words));
+    expect(found[0]?.slice(0, 2)).toEqual(['line', '阿栀']);
+    expect(found[0]).toContain('speaker');
+  }
+  // 只改了字的不问是谁。
+  expect(await speakIn(say, [['阿栀', '他还没有来。']], say('阿栀', '她还没有来。'))).toEqual([
+    ['line', '阿栀', '她还没有来。'],
+  ]);
+});
+
+test('后面写着“陆沉说”的，不当成前一个称呼接着说', async () => {
+  const mixed = (who: string, words: string) =>
+    who === '陆沉' ? later(who, words) : `${who}：“${words}”`;
+  const said: [string, string][] = [['陆沉', '他还没有来。']];
+  expect(await speakIn(mixed, said, '阿栀：“好吧。”“他还没有来。”陆沉说。')).toEqual([
+    ['line_added', '阿栀', '好吧。'],
+  ]);
+});
+
 test('叙述改了：整句照抄的能照着改，主人改写过的只能自己来，一个字都不替他动', async () => {
   const change = (paragraphs: string[]) => {
     paragraphs[6] = '阿栀靠着车窗坐下。她望着窗外发呆。';

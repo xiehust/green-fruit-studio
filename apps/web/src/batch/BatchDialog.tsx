@@ -1,5 +1,6 @@
 import {
   BATCH_CANDIDATES_MAX,
+  type BatchBasis,
   type BatchChoice,
   type BatchOptions,
   type BatchQuote,
@@ -16,7 +17,7 @@ import { useRealModelConfirm } from '../generate/useRealModelConfirm.ts';
 import { UnavailableModels } from '../generate/VideoModels.tsx';
 import { LoadedView, LoadFailure } from '../LoadedView.tsx';
 import { formatPrice, formatYuan } from '../money.ts';
-import { PriceHold } from '../PriceHold.tsx';
+import { type Basis, type Facts, type Offer, PriceHold } from '../PriceHold.tsx';
 import { Problem } from '../Problems.tsx';
 import { UnconfirmedNotice } from '../UnconfirmedNotice.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -252,15 +253,49 @@ function Choices({
   );
 }
 
-/** 要做的每段的时长，这里怎么选都不会变。 */
-const durationsOf = (items: BatchQuote['items']) =>
+const labelOf = ({ shots }: Pick<BatchBasis, 'shots'>) =>
+  `镜头 ${shots.map(({ number }) => number).join('、')}`;
+
+/** 每段自己的模型和生成方式。这次统一选了的，它不起作用。 */
+const factsOf = ({ basis }: BatchQuote, { videoModel, mode }: BatchOptions): Facts =>
   Object.fromEntries(
-    items.flatMap(({ shots, video }) =>
-      video
-        ? [[`镜头 ${shots.map(({ number }) => number).join('、')} 的时长`, `${video.seconds} 秒`]]
-        : [],
-    ),
+    basis.flatMap((one) => [
+      [
+        `${one.segmentId} model`,
+        {
+          name: `${labelOf(one)} 的视频模型`,
+          value: one.modelLabel,
+          isUnused: videoModel != null,
+        },
+      ],
+      [
+        `${one.segmentId} mode`,
+        {
+          name: `${labelOf(one)} 的生成方式`,
+          value: VIDEO_MODE_LABELS[one.mode],
+          isUnused: mode != null,
+        },
+      ],
+    ]),
   );
+
+/** 别处改没改过，看服务器给的指纹；这里再写上看得出来的几样，用来说明变了什么。 */
+function basisOf({ basis, items, blocked }: BatchQuote): Basis {
+  const videoOf = new Map(items.map(({ segmentId, video }) => [segmentId, video]));
+  const stuck = new Set(blocked.map(({ segmentId }) => segmentId));
+  return Object.fromEntries(
+    basis.map((one) => {
+      const name = labelOf(one);
+      const video = videoOf.get(one.segmentId);
+      const details: Record<string, Facts[string]> = {};
+      if (video) details.seconds = { name: `${name} 的时长`, value: `${video.seconds} 秒` };
+      if (video || stuck.has(one.segmentId)) {
+        details.able = { name: `${name} 的视频`, value: video ? '能做' : '不能做' };
+      }
+      return [one.segmentId, { name, fingerprint: one.fingerprint, details }];
+    }),
+  );
+}
 
 function Footer({
   quote,
@@ -294,12 +329,17 @@ function Footer({
     .filter(Boolean)
     .join('，另有 ');
   const chosen = quote.items.filter(({ included }) => included);
-  const offer = {
-    text: isCurrent ? `${count}，${price}` : null,
+  const offer: Offer = {
+    // 没有要做的时，不算看过一个价格。
+    text: isCurrent && fingerprint ? `${count}，${price}` : null,
     items: chosen.map(({ segmentId, speech, video }) => [segmentId, speech, video]),
     isReal,
     choice: JSON.stringify(options),
-    facts: durationsOf(chosen),
+    isPicked:
+      options.videoModel != null &&
+      chosen.every(({ video }) => !video || video.simulated || video.model === options.videoModel),
+    facts: factsOf(quote, options),
+    basis: basisOf(quote),
   };
   const disabled =
     busy || blocked || !isCurrent || !fingerprint || isShort || budget.limitCents === null;

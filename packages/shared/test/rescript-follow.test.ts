@@ -16,9 +16,11 @@ import { createRandom, type Random } from '../../../test/support/random.ts';
 import { inputOf, toEpisode } from '../../../test/support/rescripts.ts';
 
 /** 全部照新的改，和直接照新剧本做的比一比。 */
-function follow(old: PlainParagraph[], next: PlainParagraph[]) {
+function follow(old: PlainParagraph[], next: PlainParagraph[], mark = '：') {
   const state = plainEpisode(old);
-  const input = inputOf(state, old.map(plainText), next.map(plainText));
+  // 剧本里用别的符号代替冒号，认好的镜头和台词不变。
+  const write = (paragraph: PlainParagraph) => plainText(paragraph).replaceAll('：', mark);
+  const input = inputOf(state, old.map(write), next.map(write));
   const plan = planRescript(input);
   const target = applyRescript(input, followAll(plan));
   const after = toEpisode(target, state.known);
@@ -80,12 +82,14 @@ describe('照新的改完，和直接照新剧本做的一样', () => {
   });
 
   test.each([
-    ['都写了引号', 1],
-    ['都没有写引号', 0],
-    ['有的写了，有的没有', 0.5],
+    ['都写了引号', 1, '：'],
+    ['都没有写引号', 0, '：'],
+    ['有的写了，有的没有', 0.5, '：'],
+    ['都写了引号，没有冒号', 1, '—'],
+    ['都没有写引号，也没有冒号', 0, '—'],
   ])(
     '一段里有叙述和几个人的话，改一处，%s：不会带进别人的名字，分不清的不给照新的改',
-    (_, quoted) => {
+    (_, quoted, mark) => {
       let followed = 0;
       let given = 0;
       for (const seed of SEEDS.flatMap((one) =>
@@ -104,7 +108,7 @@ describe('照新的改完，和直接照新剧本做的一样', () => {
         if (how === 3) next.splice(random.int(next.length), 0, ...next.splice(at, 1));
         const [heading, rest] = ['1-1 天台 夜 外', '黑猫停在了门口。'];
         const after = next.length > 0 ? next : [rest];
-        const { plan, got, want } = follow([heading, units, rest], [heading, after, rest]);
+        const { plan, got, want } = follow([heading, units, rest], [heading, after, rest], mark);
         const said = next.map((unit) => unit.replace(/^..：“?|”$/g, ''));
         for (const change of plan.changes) {
           if (!change.choices.includes('follow')) continue;

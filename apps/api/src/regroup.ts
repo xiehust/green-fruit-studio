@@ -1,6 +1,12 @@
 import type { Database } from '@green-fruit/db';
 import { readPendingVideosOf } from '@green-fruit/jobs';
-import { billedSeconds, checkMerged, findVideoModel, modeOf } from '@green-fruit/models';
+import {
+  billedSeconds,
+  checkMerged,
+  findVideoModel,
+  modeOf,
+  resumesOnTopUp,
+} from '@green-fruit/models';
 import {
   type Regrouped,
   type RegroupedPart,
@@ -344,6 +350,10 @@ async function findProblems(
 type Obstacle = RegroupPreview['problems'][number];
 const HOUR_MS = 60 * 60 * 1000;
 
+/** 因为还有视频没有结果而拒绝。能去处理的，写明去哪里。 */
+export const notIdle = ({ text, place }: Obstacle) =>
+  new ApiError(409, 'not_ready', text, place ? { place } : {});
+
 /** 还有视频没有结果、或者付了钱还没拿到的段，不能动：动了之后，做好的就不能选用了。 */
 export async function findBusy(
   db: Kysely<Database>,
@@ -360,12 +370,19 @@ export async function findBusy(
     if (waiting.length + paid.length === 0) return [];
     const paused = waiting.filter((row) => row.provider_status === 'paused');
     // 停着的等不到结果，要先说怎么办。
-    if (paused.some(({ status }) => status === 'queued')) {
+    const held = paused.filter(({ status }) => status === 'queued');
+    if (held.some((row) => row.confirm_reasons !== null)) {
+      const text = `${label}有视频停着，还没有交给供应商，等你确认要不要接着交。先确认或取消它，再${action}`;
+      return { text, place: 'held' };
+    }
+    if (held.length > 0) {
       const text = `${label}有视频因为余额不足停着，还没有交给供应商，等是等不到的。先取消它，或者充值、确认之后等它做好，再${action}`;
       return { text, place: 'held' };
     }
-    if (paused.some(({ status }) => status === 'submitted')) {
-      const text = `${label}的视频已经交给供应商，被它暂停着，不能取消。充值后它会接着做，等有了结果，或者到期没有做完，再${action}`;
+    const atVendor = paused.find(({ status }) => status === 'submitted');
+    if (atVendor) {
+      const when = resumesOnTopUp(atVendor.problem) ? '充值后' : '恢复后';
+      const text = `${label}的视频已经交给供应商，被它暂停着，不能取消。${when}它会接着做，等有了结果，或者到期没有做完，再${action}`;
       return { text, place: 'records' };
     }
     if (waiting.some(({ status }) => ['queued', 'submitting', 'submitted'].includes(status))) {
@@ -554,9 +571,7 @@ export async function requireIdle(
     .execute();
   const label = `镜头 ${rows.map(({ number }) => number).join('、')} 合成了一段，`;
   const [busy] = await findBusy(trx, [{ id: segmentId, label }], '删');
-  if (!busy) return;
-  const { text, place } = busy;
-  throw new ApiError(409, 'not_ready', text, place ? { place } : {});
+  if (busy) throw notIdle(busy);
 }
 
 /**

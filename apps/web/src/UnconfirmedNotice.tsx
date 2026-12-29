@@ -45,6 +45,7 @@ export function UnconfirmedNotice({
           <Button
             icon={RotateCw}
             variant={isReal ? 'paid' : undefined}
+            className="wraps"
             disabled={busy}
             onClick={() => void resend()}
           >

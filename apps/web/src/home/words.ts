@@ -2,6 +2,7 @@ import {
   type ActiveJob,
   episodeLabel,
   type HomeTodo,
+  isDelivered,
   JOB_KIND_LABELS,
   jobStatusLabel,
   type LatestEpisode,
@@ -32,16 +33,19 @@ export interface TodoWords {
 function describeWaiting(todo: Extract<HomeTodo, { kind: 'job' }>): TodoWords {
   const { job, jobs, cents, why, problem } = todo;
   const kind = JOB_KIND_LABELS[job.kind];
-  const what =
-    jobs > 1 ? `镜头 ${job.shotNumber} 等 ${jobs} 个${kind}` : `镜头 ${job.shotNumber} 的${kind}`;
+  // 出图的不属于哪个镜头。
+  const name = job.shotNumber === null ? job.text : `镜头 ${job.shotNumber} `;
+  const what = jobs > 1 ? `${name}等 ${jobs} 个${kind}` : `${name}的${kind}`;
   const price = formatPrice(cents, job.simulated);
   const at = (title: string, reason: string) => ({ title, reason, action: '处理' });
   switch (why) {
     case 'unknown':
-      return at(`${what}不确定有没有扣费`, `占用 ${price}`);
+      return job.isBusy
+        ? at(`${what}没有出成：供应商太忙`, `占用 ${price} · 不确定有没有扣费`)
+        : at(`${what}不确定有没有扣费`, `占用 ${price}`);
     case 'undelivered':
       return at(
-        `${what}已经生成，${job.kind === 'speech' ? '没有保存好' : '没有下载好'}`,
+        `${what}已经生成，${isDelivered(job.kind) ? '没有保存好' : '没有下载好'}`,
         `已花 ${price}`,
       );
     case 'stuck':
@@ -218,8 +222,8 @@ function describeStop(progress: ShotProgress): string {
 
 /** 正在进行的任务，例如“镜头 5 · 视频”。 */
 export const describeJob = ({ kind, shotNumber, text }: ActiveJob) =>
-  kind === 'breakdown'
-    ? `拆剧本${text && ` · ${text}`}`
+  shotNumber === null
+    ? `${kind === 'breakdown' ? '拆剧本' : JOB_KIND_LABELS[kind]}${text && ` · ${text}`}`
     : `镜头 ${shotNumber} · ${JOB_KIND_LABELS[kind]}`;
 
 /** 批量在等供应商处理，可能要等几天。 */

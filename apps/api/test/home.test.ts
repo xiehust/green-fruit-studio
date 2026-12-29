@@ -96,7 +96,13 @@ async function failDownload(shot: Shot): Promise<string> {
 
 test('一部作品都没有时，各项都是空的', async () => {
   const nothing = { reservedCents: 0, settledCents: 0 };
-  const none = { video: nothing, speech: nothing, breakdown: nothing };
+  const none = {
+    video: nothing,
+    speech: nothing,
+    image: nothing,
+    breakdown: nothing,
+    image_prompt: nothing,
+  };
   expect(await home()).toEqual({
     works: [],
     latest: null,
@@ -283,6 +289,8 @@ test('要你处理：和钱有关的在前，再是待选用、可能过期、�
       shotNumber: 4,
       text: '',
       simulated: true,
+      reference: null,
+      isBusy: false,
     },
     cents: 250,
   });
@@ -576,6 +584,8 @@ test('本月花费按种类分开，模拟和真实分开；上个月的不算',
     video: { reservedCents: 250, settledCents: 250 },
     speech: { reservedCents: 0, settledCents: 1 },
     breakdown: { reservedCents: 0, settledCents: 0 },
+    image: { reservedCents: 0, settledCents: 0 },
+    image_prompt: { reservedCents: 0, settledCents: 0 },
   });
   expect(month.real.video).toEqual({ reservedCents: 0, settledCents: 0 });
   const next = await home(new Date(Date.now() + 60_000).toISOString());

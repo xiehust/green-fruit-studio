@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { recoverInterrupted, transitions } from '@green-fruit/jobs';
 import {
   type EpisodeProgress,
@@ -8,7 +9,7 @@ import {
   type Work,
 } from '@green-fruit/shared';
 import { sql } from 'kysely';
-import { expect, test } from 'vitest';
+import { describe, expect, test } from 'vitest';
 import { sandAiError } from '../../../test/support/sand-ai.ts';
 import { runBreakdowns, scriptClient } from '../../../test/support/script-client.ts';
 import { change, expectRecordsHaveFiles } from '../../api/test/support.ts';
@@ -893,4 +894,81 @@ test('模拟的 MAGI-2 也有批量，提交超时会自动再交，不花真钱
   // 只有模拟的在等时，不提醒扣费。
   await pickShot(shot);
   expect((await me.preview(shot)).pending.count).toBe(0);
+});
+
+describe('正好在提交时取消，又没有收到回答：不再发请求，标为状态不明，由人核对', () => {
+  const cancelNow = (job: Job) => context.me.post(`/api/batches/${job.requestId}/cancel`);
+  const CANCELLED = '你取消过，可能已经扣费，请到控制台核对';
+
+  test.each([true, false])('供应商收下了：%s', async (isReceived) => {
+    const hit = Promise.withResolvers<void>();
+    const go = Promise.withResolvers<void>();
+    context.fake.next('batch', async ({ proceed, response }) => {
+      if (isReceived) proceed();
+      hit.resolve();
+      await go.promise;
+      response.destroy();
+    });
+    await start();
+    const job = await submit();
+    await hit.promise;
+    expect(await cancelNow(job)).toMatchObject({ cancelled: 0, submitting: 1 });
+    go.resolve();
+    const unknown = await wait(job, 'unknown');
+    expect(unknown.problem).toContain(CANCELLED);
+    expect(messages(unknown)).toContain(CANCELLED);
+    expect(unknown.consoleUrl).toMatch(/^https:/);
+    expect(costOf(unknown)).toEqual({ costCents: CENTS, costState: 'reserved' });
+    // 让后台再走几轮，也不会再发。
+    await sleep(500);
+    expect(context.fake.count('batch')).toBe(1);
+    expect(batches()).toHaveLength(isReceived ? 1 : 0);
+
+    // 人核对之后：收到了就填编号取回，没有收到就结束，释放预算。
+    const [batch] = batches();
+    if (batch) {
+      await act(unknown, 'resolve', { action: 'provider_id', providerJobId: batch.id });
+      const done = await wait(job, 'succeeded');
+      expect(costOf(done)).toEqual({ costCents: CENTS, costState: 'settled' });
+    } else {
+      await act(unknown, 'resolve', { action: 'not_submitted' });
+      const ended = await context.me.readJob(job.id);
+      expect(costOf(ended)).toEqual({ costCents: 0, costState: 'released' });
+    }
+  });
+
+  test('已经在等着再交时才取消，也不再交；重启之后也一样', async () => {
+    context.fake.next('batch', ({ response }) => response.destroy(), 1000);
+    await start();
+    const job = await submit();
+    await until(job, ({ problem }) => problem.includes('会自动再交'));
+    await stop('kill');
+    const before = context.fake.count('batch');
+    await cancelNow(job);
+    await start();
+    const unknown = await wait(job, 'unknown');
+    expect(unknown.problem).toContain(CANCELLED);
+    expect(costOf(unknown)).toEqual({ costCents: CENTS, costState: 'reserved' });
+    expect(context.fake.count('batch')).toBe(before);
+  });
+
+  test('收到了回答：照收下的记，不标为状态不明', async () => {
+    const hit = Promise.withResolvers<void>();
+    const go = Promise.withResolvers<void>();
+    context.fake.next('batch', async ({ proceed, reply }) => {
+      const { status, body } = proceed();
+      hit.resolve();
+      await go.promise;
+      reply(status, body);
+    });
+    await start();
+    const job = await submit();
+    await hit.promise;
+    await cancelNow(job);
+    go.resolve();
+    const done = await wait(job, 'succeeded');
+    expect(messages(done)).toContain('没有取消');
+    expect(costOf(done)).toEqual({ costCents: CENTS, costState: 'settled' });
+    expect(batches()).toHaveLength(1);
+  });
 });

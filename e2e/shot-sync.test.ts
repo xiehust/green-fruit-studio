@@ -191,8 +191,8 @@ test('名字很长、窗口只有 1280 宽时，定稿不盖住中间，花费�
         const [a, b] = [inner.getBoundingClientRect(), outer.getBoundingClientRect()];
         if (a.right > b.right + 1) problems.push(`${what}：${a.right} > ${b.right}`);
       };
-      const column = document.querySelector('.references');
-      for (const one of document.querySelectorAll('.references *')) {
+      const column = document.querySelector('.compare-references');
+      for (const one of document.querySelectorAll('.compare-references *')) {
         if (column) check(one, column, `定稿 ${one.className}`);
       }
       const stage = document.querySelector('.tiles');

@@ -6,10 +6,17 @@ import {
   type ShotProgress,
   type ShotStage,
 } from '@green-fruit/shared';
-import { ChevronRight, CircleAlert, Clapperboard, type LucideIcon, UsersRound } from 'lucide-react';
+import {
+  ChevronRight,
+  CircleAlert,
+  Clapperboard,
+  FileUp,
+  type LucideIcon,
+  UsersRound,
+} from 'lucide-react';
 import { Fragment } from 'react';
 import { BudgetMissing } from '../BudgetSummary.tsx';
-import { attentionPath, episodeShotsPath } from '../links.ts';
+import { attentionPath, comparePath, episodeShotsPath } from '../links.ts';
 import { describeBoth } from '../money.ts';
 import { STAGE_LOOKS } from '../stages.ts';
 import { Badge, type Tone } from '../ui/Badge.tsx';
@@ -119,6 +126,11 @@ export function Overview({
         <ButtonLink to={episodeShotsPath(episode.id)} icon={Clapperboard} size="small">
           新建、删除场和镜头
         </ButtonLink>
+        {canvas.script && (
+          <ButtonLink to={comparePath(episode.work.id, episode.id)} icon={FileUp} size="small">
+            换剧本
+          </ButtonLink>
+        )}
       </section>
     </>
   );

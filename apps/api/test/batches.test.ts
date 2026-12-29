@@ -11,6 +11,7 @@ import type {
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'vitest';
 import { countQueries } from '../../../test/support/count-queries.ts';
 import { createManyWorks } from '../../../test/support/many-works.ts';
+import { overlap, slowly } from '../../../test/support/overlap.ts';
 import { makeRecording } from '../../../test/support/recordings.ts';
 import { type SandAi, startSandAi } from '../../../test/support/sand-ai.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
@@ -263,6 +264,26 @@ test('看过报价之后，内容、选项或勾选变了就不提交', async ()
   expect((await me.shotJobs(first.id)).jobs).toEqual([]);
 });
 
+test('正好在改其中一个镜头时提交一批：等它改完再看，一个都不提交', async () => {
+  const { shots, scope } = await newScene([[], [], []]);
+  const [, second] = shots as [Shot, Shot, Shot];
+  const quote = await readQuote(scope);
+  const [saved, late] = await slowly(studio.pool, 'update of action on shots', () =>
+    overlap(
+      () => me.trySaveShot(second, { action: '低头' }),
+      () => trySubmit(scope, quote),
+    ),
+  );
+  expect([saved.statusCode, late.statusCode, late.json().error]).toEqual([
+    200,
+    409,
+    'quote_changed',
+  ]);
+  expect(await jobCount()).toBe(0);
+  await submit(scope, await readQuote(scope));
+  expect(await jobCount()).toBe(3);
+});
+
 test('这一次统一换模型和方式，不改各段自己的选择', async () => {
   const { shots, scope } = await newScene([[], []]);
   const [first] = shots as [Shot];
@@ -454,4 +475,54 @@ test('镜头再多，报价的查询次数也一样；60 个镜头也很快', as
   expect([few.done, many.done]).toEqual([2, 60]);
   expect(many.queries).toBe(few.queries);
   expect(many.ms).toBeLessThan(1500);
+});
+
+test('怎么换选项，各段的指纹都不变；别处的改动会影响能不能做、多少钱时才变', async () => {
+  await addKey();
+  const { scene, shots, scope } = await newScene([[], ['这么晚，还有车吗？'], [], []]);
+  const [first, spoken, stuck, made] = shots as [Shot, Shot, Shot, Shot];
+  await pickModel(first, 'magi-2');
+  // 第 3 个做不了：MAGI-2 只能要整数秒。第 4 个有候选，又改过，可能过期。
+  await pickModel(stuck, 'magi-2');
+  await me.saveShot(stuck, { durationMs: 7500 });
+  const only: BatchScope = { kind: 'segments', ids: [made.segment.id] };
+  await submit(only, await readQuote(only));
+  await completeJobs(studio);
+  await me.saveShot(made, { action: '低头' });
+
+  const read = async (options: Options = {}) =>
+    new Map((await readQuote(scope, options)).basis.map((one) => [one.segmentId, one]));
+  let before = await read();
+  expect(before.size).toBe(4);
+  const flags = [true, false];
+  for (const speech of flags) {
+    for (const video of flags) {
+      for (const remakeExpired of flags) {
+        for (const videoModel of [null, 'magi-2', 'simulated:magi-2', 'simulated:MiniMax-H3']) {
+          for (const mode of [null, 'batch', 'realtime'] as const) {
+            const exclude = speech ? [] : [spoken.segment.id];
+            const candidates = video ? 1 : 3;
+            const options = { speech, video, remakeExpired, videoModel, mode, exclude, candidates };
+            expect([options, await read(options)]).toEqual([options, before]);
+          }
+        }
+      }
+    }
+  }
+
+  /** 别处改过之后，哪几段的指纹变了。 */
+  const changedBy = async (change: () => Promise<unknown>) => {
+    await change();
+    const now = await read({ speech: false, mode: 'realtime' });
+    const changed = [...now].filter(([id, one]) => before.get(id)?.fingerprint !== one.fingerprint);
+    before = now;
+    return changed.map(([, { shots: own }]) => own[0]?.number);
+  };
+  const latest = async (shot: Shot): Promise<Shot> =>
+    (await me.send('GET', `/api/shots/${shot.id}`)).json();
+  const save = async (shot: Shot, changes: object) => me.saveShot(await latest(shot), changes);
+  expect(await changedBy(() => save(first, { action: '只改几个字' }))).toEqual([]);
+  expect(await changedBy(() => save(first, { durationMs: 6000 }))).toEqual([1]);
+  expect(await changedBy(() => save(stuck, { durationMs: 20_000 }))).toEqual([3]);
+  expect(await changedBy(() => me.newShot(scene.id))).toEqual([5]);
 });

@@ -301,6 +301,27 @@ test('在别处改了单价：开始拆先停住，看过现在的价格、在�
   expect(provider.requests.length).toBe(sent + 1);
 });
 
+test('正在拆的时候别处改了单价：没有拆成之后，“再试一次”先停住', async ({ page }) => {
+  test.slow();
+  const setPrice = await chooseModel(page, true);
+  const dialog = await importSample(page, '途中改了单价');
+  provider.respondWith(async () => {
+    await new Promise((done) => setTimeout(done, 3000));
+    return { status: 429 };
+  });
+  await dialog.getByRole('button', { name: '开始拆' }).click();
+  await expect(page.getByRole('heading', { name: '正在拆这一集' })).toBeVisible();
+  await setPrice(3_000_000);
+  await expect(page.getByRole('heading', { name: '这一集没有拆成' })).toBeVisible(SLOW);
+  const again = page.getByRole('button', { name: '再试一次' });
+  await expect(page.locator('.price-hold')).toContainText(
+    /价格或要做的内容刚刚变了：刚才是 .*fake-model，大约 .*；现在是/,
+  );
+  await expect(again).toBeDisabled();
+  await page.getByRole('button', { name: '按现在的价格' }).click();
+  await expect(again).toBeEnabled();
+});
+
 test('往已有作品导入，双击“导入”：第二下不会点中刚出现的“开始拆”', async ({ page }) => {
   test.slow();
   await chooseModel(page, true);

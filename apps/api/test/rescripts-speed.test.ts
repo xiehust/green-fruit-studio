@@ -71,7 +71,7 @@ async function measure(count: number) {
   await me.send('GET', `${url}?scriptEpisodeId=${next}`);
   const compared = performance.now();
   const response = await me.send('POST', `${url}/preview`, {
-    body: { scriptEpisodeId: next, decisions },
+    body: { scriptEpisodeId: next, decisions, seen: seen?.fingerprint },
   });
   expect([response.statusCode, response.body]).toEqual([200, expect.anything()]);
   const { summary } = response.json<RescriptPreview>();

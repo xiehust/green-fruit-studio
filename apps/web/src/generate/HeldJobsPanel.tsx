@@ -62,7 +62,8 @@ export function HeldJobsPanel({
   const left = held?.jobs.filter((job) => !deleted.includes(job)) ?? [];
   const toConfirm = left.filter(({ reasons }) => reasons.length > 0);
   const waiting = left.filter(({ reasons }) => reasons.length === 0);
-  // 页面自己刷新时，要确认的会突然出现，把“取消”挤走，也会变多、变贵。都先停住，看过再付。
+  // 页面自己刷新时，要确认的会突然出现，把“取消”挤走，也会变多、变贵；原来一个都没有停下的，这一块也会突然冒
+  // 出来。都先停住，看过再付。
   const seen: PriceMemory = useRef(null);
   const isAsking = toConfirm.length > 0;
   useEffect(() => {
@@ -97,7 +98,12 @@ export function HeldJobsPanel({
             <p>
               另外有 {atVendor.jobs} 个已经交给供应商，被它暂停着，一共 {formatYuan(atVendor.cents)}
               。<strong>充值后它会接着做并扣费</strong>
-              ，改过内容也一样，我们拦不住。在下面“等你处理”里。
+              ，改过内容也一样，我们拦不住。
+              {atVendor.elsewhere === 0
+                ? '在下面“等你处理”里。'
+                : atVendor.elsewhere === atVendor.jobs
+                  ? '都在别的作品里。'
+                  : `其中 ${atVendor.elsewhere} 个在别的作品里，其余的在下面“等你处理”里。`}
             </p>
           </Notice>
         )}
@@ -121,8 +127,10 @@ export function HeldJobsPanel({
                   // 只看是哪几个、各多少钱。多了一条原因、又停了一次时，要付的没有变，不用再问。
                   items: toConfirm.map(({ id, cents }) => [id, cents]),
                   isReal: true,
-                  // 这里没有可以选的。
+                  // 这里没有可以选的，变了都要停。
+                  isPicked: false,
                   choice: '',
+                  facts: {},
                 }}
               >
                 <div className="actions">

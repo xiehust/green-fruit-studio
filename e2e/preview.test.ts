@@ -314,7 +314,6 @@ test('镜头页有没保存的内容时，从全屏点“打开镜头”先问�
 
 test('一集还没有镜头时，顶栏没有“整集预演”', async ({ page }) => {
   await buildEpisode(page, '删光镜头', stills(2));
-  await openStep(page, '分镜');
   await expect(topButton(page)).toBeVisible();
   await fromShotMenu(page, 1, '删除');
   await answer(page, '删除镜头 1？', '删除');

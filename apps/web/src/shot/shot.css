@@ -493,7 +493,7 @@
 }
 
 /* 左边的定稿 */
-.references {
+.compare-references {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
