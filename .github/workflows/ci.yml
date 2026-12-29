@@ -33,7 +33,7 @@ jobs:
   test:
     name: 测试（第 ${{ matrix.part }} 份）
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 8
     strategy:
       # 一份失败时，其他的也跑完，一次看到全部问题。
       fail-fast: false
@@ -95,7 +95,7 @@ jobs:
   compose:
     name: Docker Compose 启动
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
