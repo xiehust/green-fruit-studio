@@ -48,6 +48,8 @@ export type BatchStep =
   'pending' | 'running' | 'paused' | 'partial' | 'finished' | 'failed' | 'expired';
 /** broken：查询时说密钥不对。poor：实时的建任务时说余额不足。 */
 export type FakeStep = BatchStep | 'broken' | 'poor';
+/** 批次停在这一步时，实时的停在哪个状态。 */
+const WAITING: Partial<Record<string, string>> = { pending: 'queued', running: 'processing' };
 type Endpoint =
   'upload' | 'create' | 'query' | 'balance' | 'download' | 'batch' | 'batchQuery' | 'batchResult';
 type Reply = (status: number, body: unknown) => void;
@@ -178,9 +180,10 @@ export async function startSandAi({
     const generation = generations.get(id);
     if (!generation) return { status: 404, body: sandAiError('generation_not_found') };
     const { duration } = generation.body;
+    const progress = state.progress[Math.min(generation.queries, state.progress.length - 1)];
     const status = generation.inBatch
       ? 'succeeded'
-      : state.progress[Math.min(generation.queries, state.progress.length - 1)];
+      : (WAITING[scriptOf(generation.body) ?? ''] ?? progress);
     generation.queries += 1;
     return {
       status: 200,
@@ -207,12 +210,14 @@ export async function startSandAi({
     };
   }
 
-  /** 提示词里有这几个字的批次，按另外的步骤走。端到端测试同时跑很多条，用它互不影响。 */
+  /** 提示词里有这几个字的批次，按另外的步骤走，实时的在等着的那两步也停住。端到端测试同时跑很多条，用它互不影响。 */
   const scripts = new Map<string, FakeStep>();
   const promptOf = (body: CreateBody) => body.parts.find((part) => part.text)?.text ?? '';
+  const scriptOf = (body: CreateBody) =>
+    [...scripts].find(([words]) => promptOf(body).includes(words))?.[1];
   const stepOf = ({ queries, body }: FakeBatch) => {
-    const found = [...scripts].find(([words]) => promptOf(body).includes(words));
-    if (found && found[1] !== 'broken' && found[1] !== 'poor') return found[1];
+    const found = scriptOf(body);
+    if (found && found !== 'broken' && found !== 'poor') return found;
     return state.batchProgress[Math.min(queries, state.batchProgress.length) - 1] ?? 'pending';
   };
 
