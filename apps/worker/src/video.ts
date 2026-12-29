@@ -5,7 +5,6 @@ import {
   modeOf,
   NeedsTopUpError,
   RateLimitedError,
-  type Receipt,
   RejectedError,
   RetryLaterError,
   type VideoInput,
@@ -44,8 +43,11 @@ export async function submitVideo(
     await transitions.markUnknown(db, job.id, reason);
     return;
   }
-  // 人已经不要了，就不能再交。
-  if (isRepeat && job.cancel_requested_at) return settleCancelled(context, job, vendor);
+  // 人已经不要了，就不能再交，也不用别的办法去试探供应商：官方没有写明的，不能拿来判断有没有花钱。
+  if (isRepeat && job.cancel_requested_at) {
+    await transitions.markUnknown(db, job.id, '没有收到供应商的回答，也没有再交');
+    return;
+  }
   const giveUp = (reason: string) =>
     isRepeat ? transitions.markUnknown(db, job.id, reason) : transitions.fail(db, job, reason);
 
@@ -112,11 +114,12 @@ export async function submitVideo(
         await transitions.cancelUnsent(db, job.id);
         return error instanceof RateLimitedError ? slowDown(context, job) : undefined;
       }
-      if (!vendor.repeatable || isRefused) return transitions.markUnknown(db, job.id, reason);
+      const isDone = !vendor.repeatable || isRefused;
+      if (isDone || (await transitions.isCancelRequested(db, job.id))) {
+        return transitions.markUnknown(db, job.id, reason);
+      }
       // 过了能放心再交的时间，会由 recoverInterrupted 标为状态不明。
-      const problem = (await transitions.isCancelRequested(db, job.id))
-        ? `${ASKING}：${reason}`
-        : `还没有收到供应商的回答，会自动再交，不会重复扣费：${reason}`;
+      const problem = `还没有收到供应商的回答，会自动再交，不会重复扣费：${reason}`;
       return transitions.postpone(db, sent, problem, retryMs);
     });
     return;
@@ -125,34 +128,6 @@ export async function submitVideo(
   await persist(`任务 ${job.id} 的供应商编号 ${providerJobId}`, () =>
     transitions.saveProviderJobId(db, job.id, providerJobId, expiresAt),
   );
-}
-
-const ASKING = '你取消过，不会再交。还没有收到供应商的回答，正在问它上一次收到没有';
-
-/**
- * 人取消过、又没有收到回答的：不再交，只问供应商收到没有。收到了就照收下的记，没有就取消，说不清的由人决定。
- * 没有问到的过一会儿再问，过了时间由 recoverInterrupted 标为状态不明。
- */
-async function settleCancelled(context: Context, job: JobRow, vendor: VideoVendor): Promise<void> {
-  const { db, signal } = context;
-  let receipt: Receipt;
-  try {
-    receipt = (await vendor.askReceived?.(job.id, signal)) ?? { state: 'unclear' };
-  } catch (error) {
-    if (signal.aborted) return;
-    const problem = `${ASKING}：${messageOf(error)}`;
-    await transitions.postpone(db, job, problem, backoff(context, job.attempts));
-    return;
-  }
-  const { state } = receipt;
-  await persist(`任务 ${job.id} 上一次有没有交成`, async () => {
-    if (state === 'not_received') return transitions.cancelNotReceived(db, job);
-    if (state === 'unclear') {
-      return transitions.markUnknown(db, job.id, '没有收到提交的回答，供应商也说不清收到没有');
-    }
-    const { providerJobId, expiresAt = null } = receipt;
-    return transitions.saveProviderJobId(db, job.id, providerJobId, expiresAt);
-  });
 }
 
 /** 太频繁时，其余排队的也歇一会儿再交，不要一个接一个地被拒绝。 */

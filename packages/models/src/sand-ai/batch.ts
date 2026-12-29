@@ -1,13 +1,5 @@
 import { FormData } from 'undici';
-import {
-  NeedsTopUpError,
-  type QueryContext,
-  type Receipt,
-  RejectedError,
-  type VideoStatus,
-  type VideoSubmission,
-  type VideoVendor,
-} from '../video.ts';
+import type { QueryContext, VideoStatus, VideoSubmission, VideoVendor } from '../video.ts';
 import { type Ask, ID, notOurs, queryError, submitError, toBody, toStatus } from './answers.ts';
 import { PAUSED_FOR_CREDITS } from './paused.ts';
 
@@ -25,58 +17,24 @@ export const REPEAT_MS = HOUR_MS;
 export function createBatchCalls(
   ask: Ask,
   { hours, submitMs, queryMs }: { hours: number; submitMs: number; queryMs: number },
-): Pick<VideoVendor, 'submit' | 'query' | 'askReceived'> {
-  /** 建一批，键就是任务的编号。 */
-  function postBatch(jobId: string, lines: string[], signal?: AbortSignal) {
+): Pick<VideoVendor, 'submit' | 'query'> {
+  async function submit(submission: VideoSubmission) {
+    const line = JSON.stringify({ custom_id: submission.jobId, body: toBody(submission) });
     const form = new FormData();
-    form.append(
-      'file',
-      new Blob([`${lines.join('\n')}\n`], { type: 'application/x-ndjson' }),
-      'input.jsonl',
-    );
+    form.append('file', new Blob([`${line}\n`], { type: 'application/x-ndjson' }), 'input.jsonl');
     form.append('completionWindow', `${hours}h`);
-    return ask({
+    const answer = await ask({
       method: 'POST',
       path: '/v2/batches',
       body: form,
-      headers: { 'idempotency-key': jobId },
+      headers: { 'idempotency-key': submission.jobId },
       timeoutMs: submitMs,
-      ...(signal ? { signal } : {}),
     });
-  }
-
-  async function submit(submission: VideoSubmission) {
-    const line = JSON.stringify({ custom_id: submission.jobId, body: toBody(submission) });
-    const answer = await postBatch(submission.jobId, [line]);
     if (!answer.ok) throw submitError(answer);
     const id = String(answer.body.id ?? '');
     if (!ID.test(id)) throw new Error('供应商收下了，但没有返回批次编号');
     const expiresAt = toDate(answer.body.expiresAt) ?? new Date(Date.now() + hours * HOUR_MS);
     return { providerJobId: id, expiresAt };
-  }
-
-  /**
-   * 没有列出批次的接口，只能用同一个键去问。官方写明：同一个键收过，就返回原来那一批；没有收过才新建，而参数
-   * 不对的行只会失败，不扣费。所以交一份肯定生成不了的，写两行：我们真的只交一行，所以返回一共 1 行就是收到过
-   * 的那一批，2 行就是这次的，也就是没有收到。没有收到时，这个键也被占住了，原来那一次晚到也不会再建。
-   */
-  async function askReceived(jobId: string, signal: AbortSignal): Promise<Receipt> {
-    const body = { model: 'cancelled', parts: [] };
-    const lines = [jobId, `${jobId}-2`].map((custom_id) => JSON.stringify({ custom_id, body }));
-    const answer = await postBatch(jobId, lines, signal);
-    if (!answer.ok) {
-      const error = submitError(answer);
-      // 拒绝了这一次，说明不了上一次。太频繁和 5xx 可以再问。
-      if (error instanceof RejectedError || error instanceof NeedsTopUpError) {
-        return { state: 'unclear' };
-      }
-      throw error;
-    }
-    const { id, totalCount, expiresAt } = answer.body;
-    if (totalCount === lines.length) return { state: 'not_received' };
-    if (totalCount !== 1 || !ID.test(String(id))) return { state: 'unclear' };
-    const until = toDate(expiresAt);
-    return { state: 'received', providerJobId: String(id), ...(until ? { expiresAt: until } : {}) };
   }
 
   /** 这一批的结果。还在写的时候也能读，可能还没有我们的那一行。 */
@@ -192,7 +150,7 @@ export function createBatchCalls(
       : status;
   }
 
-  return { submit, query, askReceived };
+  return { submit, query };
 }
 
 /** 供应商给的时间。没有或者读不懂时为 null。 */

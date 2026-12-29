@@ -199,15 +199,6 @@ export interface Download {
  * - RetryLaterError：这一次确定没有执行，过一会儿再交就可能成功，例如太频繁。
  * - 其他任何错误，包括超时和断线：不知道有没有收到。
  */
-/**
- * received：收到过，这是它的编号。not_received：没有收到，以后也不会再建。unclear：供应商回答了，但说明不了，
- * 再问也一样。
- */
-export type Receipt =
-  | { state: 'received'; providerJobId: string; expiresAt?: Date }
-  | { state: 'not_received' }
-  | { state: 'unclear' };
-
 export interface VideoVendor extends VendorIdentity {
   /** 隔多久查询一次。 */
   pollIntervalMs: number;
@@ -232,11 +223,6 @@ export interface VideoVendor extends VendorIdentity {
   /** expiresAt：最晚到什么时候，过期不收费。没有期限时不填。 */
   submit(submission: VideoSubmission): Promise<{ providerJobId: string; expiresAt?: Date }>;
   query(providerJobId: string, signal: AbortSignal, context: QueryContext): Promise<VideoStatus>;
-  /**
-   * 问供应商有没有收到过这个任务。人取消过、又没有收到提交的回答时用，所以绝不能因此建一个会花钱的任务。
-   * 问不出来的供应商不填。抛出错误表示这一次没有问到，可以再问。
-   */
-  askReceived?(jobId: string, signal: AbortSignal): Promise<Receipt>;
   /** 只能取消还在排队的。不能取消时抛出 RejectedError。 */
   cancel(providerJobId: string, signal: AbortSignal): Promise<void>;
   /** 链接过期时抛出 LinkExpiredError，重新查询能拿到新的。 */

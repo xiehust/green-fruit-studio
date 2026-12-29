@@ -73,7 +73,6 @@ export {
   NeedsTopUpError,
   type QueryContext,
   RateLimitedError,
-  type Receipt,
   RejectedError,
   RetryLaterError,
   type VendorIdentity,
