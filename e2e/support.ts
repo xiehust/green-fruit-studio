@@ -133,6 +133,8 @@ export async function openTab(page: Page, name: '画面和台词' | '生成' | '
 
 /** 像看清楚了的人一样点付费按钮：它在原处停稳了再点。刚移过位置的那一下，页面不算数，见 ui/paid.ts。 */
 export async function clickPaid(button: Locator) {
+  // 不先滚过来，Playwright 会在点之前那一刻自己滚，页面就当成按钮刚移到鼠标下面。
+  await button.scrollIntoViewIfNeeded();
   await expect(async () => {
     const before = await button.boundingBox();
     await button.page().waitForTimeout(800);

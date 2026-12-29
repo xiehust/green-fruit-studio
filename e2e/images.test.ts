@@ -444,6 +444,21 @@ test.describe('用真实的模型', () => {
     await held.click();
     await clickPaid(button(page, PAY));
     await expect(thumb(page, 6)).toBeVisible(SLOW);
+
+    // 写好了要求，又出来新的一套：照着改的换成了新的，也先停住。自己换着看的不用再点。
+    const revise = button(page, /照着改，出 1 套$/);
+    await bar(page).getByRole('radio', { name: '1 套' }).check();
+    await results(page).getByLabel('想改这一套的哪里，用中文写').fill('头发短一点');
+    await expect(revise).toBeEnabled();
+    await clickPaid(button(page, PAY));
+    await expect(thumb(page, 7)).toBeVisible(SLOW);
+    await expect(results(page)).toContainText('要做的内容刚刚变了');
+    await expect(revise).toBeDisabled();
+    await held.click();
+    await expect(revise).toBeEnabled();
+    await thumb(page, 1).click();
+    await expect(revise).toBeEnabled();
+    await expect(held).toHaveCount(0);
   });
 
   test('没有整理好时停在那里说明，不出图；断开的标为状态不明，再付款先问；没有图的写明怎么记账', async ({

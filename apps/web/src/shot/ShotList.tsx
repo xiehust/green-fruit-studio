@@ -33,6 +33,7 @@ import { VideoThumb } from '../MediaPlayer.tsx';
 import { describeBoth, describeBriefly } from '../money.ts';
 import { Problem } from '../Problems.tsx';
 import { usePlayingShot } from '../preview/usePreviewPlayer.ts';
+import { RecordsLink } from '../RecordsLink.tsx';
 import { RegroupDialog } from '../segment/RegroupDialog.tsx';
 import { mergeInput } from '../segment/regroup.ts';
 import { NotLoaded } from '../shell/NotLoaded.tsx';
@@ -73,7 +74,7 @@ export function ShotList() {
   /** 要合成一段的，按先后。 */
   const [merge, setMerge] = useState<ListedShot[] | null>(null);
   const confirmLeave = useConfirmLeave();
-  const { run, busy, problem } = useAction();
+  const { run, busy, problem, place } = useAction();
   /** 合成之后，正在看的镜头要重新读取，所以写到一半的先问。 */
   const askMerge = async (next: ListedShot[]) => {
     if (await confirmLeave()) setMerge(next);
@@ -140,7 +141,9 @@ export function ShotList() {
       {failed && <NotLoaded what={episode ? '最新的列表' : '列表'} onRetry={retry} />}
       {problem && (
         <div className="shot-list-problem">
-          <Problem text={problem} />
+          <Problem text={problem}>
+            <RecordsLink place={place} />
+          </Problem>
         </div>
       )}
       {episode && progress?.budgetLimitCents === null && (

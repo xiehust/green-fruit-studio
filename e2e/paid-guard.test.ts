@@ -480,13 +480,13 @@ test('批量里自己换选项，同时别处把其中一段换成真的：停�
 for (const stuckMs of [650, 1200])
   test(`页面卡住 ${stuckMs} 毫秒时，排队的第二下不会付钱`, async ({ page }) => {
     test.slow();
-    await page.setViewportSize({ width: 1440, height: 1300 });
+    await page.setViewportSize({ width: 1440, height: 1050 });
     await openReal(page, `页面卡住 ${stuckMs}`);
     const setPreview = await holdPreview(page);
     setPreview('fail');
     await comeBack(page);
     await expect(reread(page)).toBeVisible();
-    await reread(page).scrollIntoViewIfNeeded();
+    await lineUp(page);
     await reread(page).hover();
     await page.waitForTimeout(300);
     const at = await middleOf(reread(page));

@@ -1,11 +1,7 @@
-import type { RecordsPlace } from '@green-fruit/shared';
 import { ArrowDown, ArrowUp, Trash2 } from 'lucide-react';
-import { useState } from 'react';
-import { Link } from 'react-router';
-import { ApiFailure, api } from './api.ts';
-import { recordsLink } from './links.ts';
+import { api } from './api.ts';
 import { Problem } from './Problems.tsx';
-import { usePlace } from './shell/place.tsx';
+import { RecordsLink } from './RecordsLink.tsx';
 import { IconButton } from './ui/Button.tsx';
 import { useConfirm } from './ui/Dialog.tsx';
 import { ignoreNotFound, useAction } from './useAction.ts';
@@ -29,15 +25,10 @@ export function OrderActions({
   warning: string;
   onChanged: () => Promise<void>;
 }) {
-  const { run, busy, problem } = useAction();
+  const { run, busy, problem, place } = useAction();
   const confirm = useConfirm();
-  const { workId } = usePlace();
-  /** 没有做成、要先去别处处理时，去哪里。 */
-  const [place, setPlace] = useState<RecordsPlace | null>(null);
-  const link = workId && place ? recordsLink(workId, place) : null;
   const move = (after: string | null) =>
     run('移动', async () => {
-      setPlace(null);
       await api('POST', `${url}/move`, { body: { after } });
       await onChanged();
     });
@@ -50,11 +41,7 @@ export function OrderActions({
     });
     if (!confirmed) return;
     await run('删除', async () => {
-      setPlace(null);
-      await api('DELETE', url).catch((error) => {
-        if (error instanceof ApiFailure) setPlace(error.place ?? null);
-        ignoreNotFound(error);
-      });
+      await api('DELETE', url).catch(ignoreNotFound);
       await onChanged();
     });
   }
@@ -84,11 +71,7 @@ export function OrderActions({
         />
       </div>
       <Problem text={problem}>
-        {link && (
-          <p>
-            <Link to={link.to}>{link.text}</Link>
-          </p>
-        )}
+        <RecordsLink place={place} />
       </Problem>
     </div>
   );

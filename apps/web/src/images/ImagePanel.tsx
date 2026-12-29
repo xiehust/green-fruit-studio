@@ -182,7 +182,7 @@ function Loaded({
       isReal,
       // 用哪个图片模型不在这里选。
       isPicked: false,
-      choice: JSON.stringify([target, count, writing, source === null ? null : selected]),
+      choice: JSON.stringify([target, count, writing, source !== null, source && selected]),
       facts: {
         ...modelFacts(latest, target, quote?.cents ?? 0),
         [`writing ${JSON.stringify(writing)}`]: {
@@ -190,7 +190,12 @@ function Loaded({
           value: plan.isToWrite ? '要做' : '不用做',
         },
         ...(plan.isToWrite && {
-          writer: { name: '整理成英文的价格', value: formatYuan(plan.writingCents) },
+          writer: { name: '整理成英文的模型', value: latest.writer?.label ?? '没有选' },
+          // 描述越长越贵，所以人自己保存过的不比。
+          [`writing price ${JSON.stringify(writing)}`]: {
+            name: '整理成英文的价格',
+            value: formatYuan(plan.writingCents),
+          },
         }),
       },
     };

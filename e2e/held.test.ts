@@ -7,6 +7,7 @@ import {
   answer,
   clickPaid,
   comeBack,
+  fromShotMenu,
   loseNextResponse,
   openReadyShot,
   openTab,
@@ -257,7 +258,7 @@ test('页面开着、原来一个都没有停下：付费按钮第一次冒出�
   await page.reload();
   await expect(waiting(page).getByRole('listitem')).toHaveCount(2, SLOW);
   await page.goto(`/episodes/${story.episodeId}/shots`);
-  await page.getByRole('button', { name: '删除镜头 2' }).click();
+  await fromShotMenu(page, 2, '删除');
   await answer(page, '删除镜头 2？', '删除');
   const refused = page.getByRole('alert').filter({ hasText: '余额不足停着' });
   await expect(refused).toBeInViewport();

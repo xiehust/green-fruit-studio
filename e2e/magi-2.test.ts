@@ -6,6 +6,7 @@ import { setStep } from './sand-ai.ts';
 import {
   answer,
   choose,
+  clickPaid,
   dropNextRequest,
   loseNextResponse,
   openFromMenu,
@@ -335,27 +336,27 @@ test('默认的模型被别人换成会花钱的：提交之前要问；换了�
   await change({ videoModel: 'magi-2' });
   await page.goto(shot);
   await openTab(page, '生成');
-  await pay(page).click();
+  await clickPaid(pay(page));
   await answer(page, '预算上限是 5.00 元，从现在起也是真实花费的上限', '取消');
   await expect(records(page).locator('article')).toHaveCount(0);
-  await pay(page).click();
+  await clickPaid(pay(page));
   await answer(page, 'MAGI-2 会真的花钱，要用它吗？', '花 1.50 元 生成');
   await expect(records(page).locator('article')).toHaveCount(1, SLOW);
   // 问过了，再交一份只问要不要再花一次。
-  await pay(page).click();
+  await clickPaid(pay(page));
   await answer(page, '还要再花 1.50 元', '取消');
 
   await change({ budgetLimitCents: 500_000 });
   await page.reload();
   await openTab(page, '生成');
-  await pay(page).click();
+  await clickPaid(pay(page));
   // 只弹一个框，把两件事一起问完：连着弹两个，双击就会都点过去。
   const question = await answer(page, '预算上限是 5000.00 元', '取消');
   expect(question).toContain('两份都可能扣费');
-  await pay(page).click();
+  await clickPaid(pay(page));
   await answer(page, '预算上限是 5000.00 元', '仍然花 1.50 元 生成');
   await expect(records(page).locator('article')).toHaveCount(2, SLOW);
-  await pay(page).click();
+  await clickPaid(pay(page));
   await answer(page, '还要再花 1.50 元', '取消');
 
   const username = `m${crypto.randomUUID().slice(0, 8)}`;
@@ -368,7 +369,7 @@ test('默认的模型被别人换成会花钱的：提交之前要问；换了�
   await signInWithPassword(page, username, password);
   await page.goto(shot);
   await openTab(page, '生成');
-  await pay(page).click();
+  await clickPaid(pay(page));
   await answer(page, 'MAGI-2 会真的花钱，要用它吗？', '取消');
   await expect(records(page).locator('article')).toHaveCount(2);
 });
