@@ -1,6 +1,6 @@
 import type { Database } from '@green-fruit/db';
 import { readBudget } from '@green-fruit/jobs';
-import { ACTIVE_STATUSES, type WorkSummary } from '@green-fruit/shared';
+import { ACTIVE_STATUSES, activityOf, type WorkSummary } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
 import { readReferences } from './references.ts';
 import { findWork } from './routes/settings.ts';
@@ -16,17 +16,17 @@ export async function readWorkSummary(db: Kysely<Database>, id: string): Promise
     .execute();
   const active = await db
     .selectFrom('jobs')
-    .select('id')
+    .select(['status', 'video_mode as mode'])
+    .distinct()
     .where('work_id', '=', id)
     .where('status', 'in', [...ACTIVE_STATUSES])
-    .limit(1)
-    .executeTakeFirst();
+    .execute();
   return {
     work,
     episodes,
     references: await countReferences(db, id),
     budget: await readBudget(db, id),
-    active: active !== undefined,
+    active: activityOf(active),
   };
 }
 

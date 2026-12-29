@@ -11,8 +11,8 @@ import {
 } from '@green-fruit/models/text';
 import {
   type AuthMethod,
-  isVideoProtocol,
   completeConnectionTest,
+  isVideoProtocol,
   type ModelSettings,
   needsKey,
   PROTOCOL_AUTH_METHODS,

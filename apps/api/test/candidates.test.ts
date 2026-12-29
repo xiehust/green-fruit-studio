@@ -1180,7 +1180,7 @@ test('集的总览：每一步都分得清，花费是这一集现有镜头的�
       stage: 'to_select',
       reasons: [],
       videoId: (await candidateOf(shot, first)).result.mediaId,
-      active: false,
+      active: null,
       attentionJobId: null,
     },
     {
@@ -1188,7 +1188,7 @@ test('集的总览：每一步都分得清，花费是这一集现有镜头的�
       stage: 'incomplete',
       reasons: ['镜头 2 的动作和台词都是空的，请至少写一样'],
       videoId: null,
-      active: false,
+      active: null,
       attentionJobId: null,
     },
     {
@@ -1196,7 +1196,7 @@ test('集的总览：每一步都分得清，花费是这一集现有镜头的�
       stage: 'no_speech',
       reasons: ['镜头 3 有 1 句台词还没有配音'],
       videoId: null,
-      active: false,
+      active: null,
       attentionJobId: null,
     },
     {
@@ -1204,7 +1204,7 @@ test('集的总览：每一步都分得清，花费是这一集现有镜头的�
       stage: 'not_generated',
       reasons: [],
       videoId: null,
-      active: false,
+      active: null,
       attentionJobId: null,
     },
   ]);
@@ -1214,15 +1214,15 @@ test('集的总览：每一步都分得清，花费是这一集现有镜头的�
   const waiting = await me.submitVideo(ready);
   const later = await progressOf(episode.id);
   expect(later.shots.map((one) => [one.stage, one.active])).toEqual([
-    ['selected', false],
-    ['incomplete', false],
-    ['no_speech', false],
-    ['not_generated', true],
+    ['selected', null],
+    ['incomplete', null],
+    ['no_speech', null],
+    ['not_generated', 'busy'],
   ]);
   const { db } = studio;
   await db.updateTable('jobs').set({ status: 'unknown' }).where('id', '=', waiting.id).execute();
   expect((await progressOf(episode.id)).shots[3]).toMatchObject({
-    active: false,
+    active: null,
     attentionJobId: waiting.id,
   });
   // 全部候选都过期、也没有选用时，同样标出来。

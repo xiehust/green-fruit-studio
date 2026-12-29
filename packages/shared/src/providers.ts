@@ -49,7 +49,7 @@ const EXTRA_PATHS = {
  */
 export function normalizeBaseUrl(
   value: string,
-  protocol: Exclude<Protocol, 'bedrock'>,
+  protocol: Exclude<TextProtocol, 'bedrock'>,
 ): string | null {
   let url: URL;
   try {

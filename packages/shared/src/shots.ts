@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { SpendingByMode } from './jobs.ts';
 import type { ApprovalStatus } from './settings.ts';
 import { saveIdSchema, textSchema, versionSchema } from './text.ts';
-import { type VideoModeOption, videoModelSchema } from './video-models.ts';
+import { type VideoMode, type VideoModeOption, videoModelSchema } from './video-models.ts';
 
 /** 景别，从远到近。 */
 export const SHOT_SIZES = [
@@ -175,8 +175,15 @@ export const shotChangesSchema = changesOf(shotFields);
 export const segmentChangesSchema = changesOf({
   /** 开场站位：谁在左、谁在右、朝向、间距。 */
   blocking: text('开场站位', BLOCKING_MAX_LENGTH),
-  /** null 表示用作品的默认模型。 */
+});
+
+/**
+ * 给生成段另选视频模型，null 表示用作品的默认模型。和文字分开，不改 version，所以不会和正在写的站位冲突。
+ * replaces 是看到的现在的选择，对不上说明刚被别处改过。
+ */
+export const videoModelChoiceSchema = z.strictObject({
   videoModel: videoModelSchema.nullable(),
+  replaces: videoModelSchema.nullable(),
 });
 
 /** 移到同一级的哪一个后面。null 表示移到最前。重复执行结果不变。 */
@@ -314,6 +321,8 @@ export interface SegmentPreview {
   request: VideoRequest | null;
   /** 会用哪个视频模型：生成段单独选的，或者作品默认的。 */
   videoModel: string;
+  /** 怎么选到它的。own 为 null 表示这一段没有另选，用作品的默认模型。 */
+  modelChoice: { own: string | null; workDefault: string; usualMode: VideoMode };
   modelLabel: string;
   /** 不解决就不能提交的问题。 */
   problems: string[];
@@ -326,6 +335,13 @@ export interface SegmentPreview {
   estimated: boolean;
   /** 没有问题时的报价。提交时带上指纹，证明提交的就是看到的。 */
   quote: (Pick<VideoOffer, 'mode' | 'cents' | 'fingerprint'> & { simulated: boolean }) | null;
+  /**
+   * 这一段的真实任务，免得再付一次。count 是还没有结果的，包括人不再等、但供应商可能还在做的；
+   * paid 是已经付费、还没有下载下来的。
+   */
+  pending: { count: number; modes: VideoMode[]; paid: number };
+  /** 会真的花钱，但配音只是模拟的提示音，对白和口型都不能用。 */
+  simulatedSpeech: boolean;
   /** 没有问题时，每种生成方式的报价，默认的在前。quote 是其中默认的那个。 */
   offers: VideoOffer[];
 }

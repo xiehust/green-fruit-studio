@@ -61,7 +61,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 前两份各选几个文件，最后一份排除它们，所以新加的测试文件一定在最后一份里。改前两份时，最后一份也要改。
+        # 前几份各选几个文件，最后一份排除它们，所以新加的测试文件一定在最后一份里。改前几份时，最后一份也要改。
         # 不用 --shard：它按顺序平分条数，而慢的都排在前面。
         include:
           - name: 候选和整条流程
@@ -70,9 +70,12 @@ jobs:
           - name: 外壳和模型页
             id: shell-models
             filter: --grep '(shell|models)\.test\.ts'
+          - name: 真实的视频模型
+            id: magi-2
+            filter: --grep 'magi-2\.test\.ts'
           - name: 其余
             id: others
-            filter: --grep-invert '(candidates|flow|shell|models)\.test\.ts'
+            filter: --grep-invert '(candidates|flow|shell|models|magi-2)\.test\.ts'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

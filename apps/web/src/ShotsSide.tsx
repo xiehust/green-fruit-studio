@@ -52,6 +52,8 @@ export function ShotsSide() {
   );
 }
 
+const ACTIVITY_LABELS = { busy: '正在生成', waiting: '批量在等' };
+
 function Item({ shot, progress }: { shot: ShotSummary; progress: ShotProgress | undefined }) {
   const look = progress && STAGE_LOOKS[progress.stage];
   const tone = progress?.attentionJobId ? 'warn' : progress?.active ? 'run' : look?.tone;
@@ -72,7 +74,9 @@ function Item({ shot, progress }: { shot: ShotSummary; progress: ShotProgress | 
           {progress && look ? (
             <>
               <look.icon size={13} aria-hidden />
-              {progress.active ? '正在生成' : SHOT_STAGE_LABELS[progress.stage]}
+              {progress.active
+                ? ACTIVITY_LABELS[progress.active]
+                : SHOT_STAGE_LABELS[progress.stage]}
               {progress.attentionJobId && '，有任务等你处理'}
             </>
           ) : (

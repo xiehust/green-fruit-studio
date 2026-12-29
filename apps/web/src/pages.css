@@ -601,6 +601,11 @@ label.button {
   position: relative;
 }
 
+label.button[aria-disabled] {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
 label.button:focus-within {
   outline: 2px solid var(--accent-text);
   outline-offset: 2px;
@@ -1200,6 +1205,36 @@ details.inspector-section[open] > summary {
   width: 214px;
 }
 
+.full-row {
+  flex-basis: 100%;
+}
+
+.paid-note {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  color: var(--warn);
+}
+
+.paid-note > svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.plain-list {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  font-size: var(--size-small);
+  list-style: none;
+}
+
+.plain {
+  color: var(--text);
+  font-weight: 500;
+}
+
 .budget {
   display: grid;
   gap: 12px;
@@ -1369,6 +1404,10 @@ details.inspector-section[open] > summary {
   background: var(--mark-bedrock);
 }
 
+.provider-mark.sand_ai {
+  background: var(--mark-sand-ai);
+}
+
 .provider-mark.simulated {
   background: var(--mark-simulated);
 }
@@ -1376,6 +1415,21 @@ details.inspector-section[open] > summary {
 .provider-mark.add {
   color: var(--text);
   background: var(--bg-active);
+}
+
+.balance {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--ok);
+}
+
+.balance.failed {
+  color: var(--bad);
+}
+
+.video-model h3 {
+  font-size: 14px;
 }
 
 .panel.provider {

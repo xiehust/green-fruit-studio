@@ -65,6 +65,8 @@ test('未登录时，其他接口都返回 401，包括忘记配置权限的新�
     ),
     ['PATCH', `/api/segments/${id}`],
     ['GET', `/api/segments/${id}/preview`],
+    ['POST', `/api/segments/${id}/video-model`],
+    ['POST', `/api/lines/${id}/recordings`],
     ['POST', `/api/segments/${id}/selection`],
     ['POST', `/api/lines/${id}/selection`],
     ['POST', `/api/jobs/${id}/accept-changes`],

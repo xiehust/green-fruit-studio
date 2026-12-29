@@ -30,6 +30,7 @@ export type ApiErrorCode =
   | 'images_missing'
   | 'too_many_images'
   | 'unsuitable_image'
+  | 'unsuitable_recording'
   | 'file_too_large'
   | 'storage_full'
   | 'request_failed'

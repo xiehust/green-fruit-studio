@@ -42,6 +42,7 @@ export const MINIMAX_H3: Omit<VideoModel, 'simulated'> = {
   resolution: '768P',
   upscale: '选用之后再生成 2K',
   canCancel: true,
+  consoleUrl: null,
   prepare: (segment) => prepareVideo(H3_PROMPT, segment),
   modes: [
     {

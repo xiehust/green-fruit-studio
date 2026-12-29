@@ -35,6 +35,8 @@ export interface SegmentContent {
   videoMode: VideoMode;
   /** 会用哪个模型：单独选的，或者作品默认的。 */
   videoModel: VideoModel;
+  /** 这一段单独选的，没有另选时为 null；以及作品默认的。 */
+  modelChoice: { own: string | null; workDefault: string };
   /** 这一段的镜头，按顺序。 */
   shots: Shot[];
   /**
@@ -216,6 +218,7 @@ export async function readSegmentIn(
     workId: source.work_id,
     videoMode: source.video_mode,
     videoModel,
+    modelChoice: { own: source.own_video_model, workDefault: source.video_model },
     shots,
     problems,
     speechProblems,
@@ -234,7 +237,9 @@ export async function readSegmentIn(
           durationMs: current.result.durationMs,
           usable: !current.expired,
         };
-        return [id, { voice: voiceName(voiceOf(characterId)), take: take ?? null }];
+        // 现在用的是录音时，不和角色的音色比：改了台词不能说成音色也换了。
+        const voice = current?.uploaded ? current.voice : voiceName(voiceOf(characterId));
+        return [id, { voice, take: take ?? null }];
       }),
     ),
     snapshot: {

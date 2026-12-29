@@ -9,6 +9,7 @@ import {
   useState,
 } from 'react';
 import { matchPath, useLocation } from 'react-router';
+import { busiest } from '../usePolling.ts';
 import { useBackground } from './background.ts';
 
 /** 现在在哪部作品的哪一集，以及顶栏和侧栏要显示的进度。 */
@@ -84,7 +85,7 @@ export function PlaceProvider({ children }: { children: ReactNode }) {
     retry: retryProgress,
   } = useBackground<EpisodeProgress>(
     episodeId && `/api/episodes/${episodeId}/progress`,
-    ({ shots }) => shots.some((shot) => shot.active),
+    ({ shots }) => busiest(shots),
   );
   const failed = summaryFailed || progressFailed;
   const retry = useCallback(() => {

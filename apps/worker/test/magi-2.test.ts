@@ -203,7 +203,7 @@ test('密钥失效、一直查不到：供应商可能还在做，只能先按�
   // 重复点不会再改一次。
   expect((await act(job, 'stop-waiting', { charged: true })).statusCode).toBe(409);
   // 供应商可能还在做，再报价时要提醒。
-  expect((await context.me.preview(context.shot)).notes.join()).toContain('还有 1 个任务没有结果');
+  expect((await context.me.preview(context.shot)).pending.count).toBe(1);
 
   context.fake.state.key = KEY;
   context.fake.state.progress = ['succeeded'];
@@ -252,7 +252,7 @@ test('确认没有提交之后又在控制台找到了：填上编号，能接�
   const unknown = await wait(await context.me.submitVideo(context.shot), 'unknown');
   // 没有防重复的，马上就标为状态不明，不等后面的检查。
   expect(unknown.problem).toContain('断开');
-  expect((await context.me.preview(context.shot)).notes.join()).toContain('还有 1 个任务没有结果');
+  expect((await context.me.preview(context.shot)).pending.count).toBe(1);
   await act(unknown, 'resolve', { action: 'not_submitted' });
   expect((await act(unknown, 'resume')).statusCode).toBe(400);
   const [providerJobId] = [...context.fake.generations.keys()];
@@ -355,8 +355,7 @@ test('下载的域名不认识：不下载，写明怎么办；放行之后接�
   const stopped = await wait(await context.me.submitVideo(context.shot), 'download_failed');
   expect(stopped.problem).toContain('SAND_AI_DOWNLOAD_DOMAINS');
   // 钱已经付了，再报价时先提醒把它下载好。
-  const { notes } = await context.me.preview(context.shot);
-  expect(notes.join()).toContain('1 个视频已经付费，还没有下载下来');
+  expect((await context.me.preview(context.shot)).pending).toMatchObject({ count: 0, paid: 1 });
   expect(context.fake.count('download')).toBe(0);
   // 自动重试没有用，所以马上停下来，不再查。
   expect([...context.fake.generations.values()]).toMatchObject([{ queries: 3 }]);
@@ -416,8 +415,8 @@ test('有台词时，把整段配音作为参考音频一起送过去，并提�
       timeout: 15_000,
     })
     .toBeTruthy();
-  const { notes, quote } = await context.me.preview(context.shot);
-  expect(notes.join()).toContain('模拟的提示音');
+  const { simulatedSpeech, quote } = await context.me.preview(context.shot);
+  expect(simulatedSpeech).toBe(true);
   expect(quote).toMatchObject({ simulated: false });
   await wait(await context.me.submitVideo(context.shot), 'succeeded');
   const [generation] = [...context.fake.generations.values()];

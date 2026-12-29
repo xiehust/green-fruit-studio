@@ -36,6 +36,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 用了 `useVersionedForm` 或 `useCreate` 的页面，有未保存的内容时，点链接、后退或关闭页面都会先确认，不用另外写。`useCreate` 的第二个参数传表单现在的全部内容，没有表单时传 `null`。两个都不用的表单，自己调用 `useUnsaved`。
 - 新建和其他不能重复执行的请求，由界面带上 `requestId`，重试时不变；数据库用唯一约束保证只执行一次，重复请求返回第一次的结果。照着新建作品写（`NewWorkPage.tsx`、`useCreate.ts`、`routes/works.ts`）。没收到回答时，提示“不确定有没有成功”，不能说失败。
 - 界面的颜色、字号和圆角只写在 `apps/web/src/styles/tokens.css` 的变量里，深浅两色各一套，别处不写死颜色。改颜色后跑 `e2e/shell.test.ts`，它用 axe 在两种颜色下检查每个页面；新页面要加进去。
+- 点了会真的花钱的按钮用 `variant="paid"`，旁边写清金额和能不能取消；模拟的不能用它。生成视频用 `apps/web/src/generate/GeneratePanel.tsx`，不在页面里另写。
 - 按钮、输入框、下拉、菜单、确认框等用 `apps/web/src/ui/` 里的，不要在页面里另写。弹出层、下拉和确认框用的是 Base UI，焦点和键盘由它管。先问一句再做的事用 `useConfirm`，不用 `window.confirm`。`notify` 只说做好了，或者和当前页面无关的失败；要人处理的、不确定的和冲突，写在页面里。
 - 密钥之类的内容不放进 `useVersionedForm` 和 `useCreate` 的表单，表单的内容会拿去比较、合并和说明冲突。照着 `models/useProviderEditor.ts` 写：表单里只放一个记号，每改一次换一个数（只记“填了没有”会分不出换了一把），发出去时才换成真的，保存或放弃后立刻清空。输入框不用 `type="password"`，浏览器会提出保存密码；用 `className="secret"` 遮住内容。
 - 从别的页面去设置模型时，链接写成 `/models?from=现在的地址`，设置好之后会给出回来的按钮。只认 `/works/` 和 `/episodes/` 下的地址，参数只认 `?episode=` 加一个编号，见 `models/describe.ts` 的 `returnPath`。
@@ -45,7 +46,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 内容安全策略不允许写在网页里的脚本和样式，也不允许 `data:` 字体，不要为界面放宽它。
 - 界面读取数据用 `useLoad` 和 `LoadedView`，分开显示“没有数据”和“读取失败”，读取失败时不显示表单。
 - 属于某部作品的表都带 `work_id`，并放进外键：`foreign key (work_id, xxx_id)`，由数据库拒绝跨作品引用。照着 `0002_characters_and_locations.ts` 写。
-- `version` 和 `saveId` 只管文字。参考图每次更换都是新的编号，换图时用 `replaces`、定稿时用 `imageIds` 核对，不改 `version`，所以换图不会和正在编辑的文字冲突。
+- `version` 和 `saveId` 只管文字。参考图每次更换都是新的编号，换图时用 `replaces`、定稿时用 `imageIds` 核对，不改 `version`，所以换图不会和正在编辑的文字冲突。生成段另选的视频模型也一样，用 `replaces` 核对。
 - 镜头和场记录的是造型和地点的编号，生成时只读它们的当前定稿（`readSegmentSnapshot`），不读正在改的内容；生成任务和候选记录用到的那一版 `approved_references`。定稿写入后，数据库拒绝修改和删除。
 - 集、场、镜头的 `id` 和镜头的 `number` 永久不变，先后只存在 `position` 里，用 `ordering.ts` 改，不动 `version`。引用它们时不要用位置。
 - 每个镜头都属于一个生成段（`segments`），新建时各自一段。段内镜头的先后以 `shots.position` 为准。
@@ -56,7 +57,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 生成任务的状态只用 `packages/jobs` 的 `transitions` 改：先核对现在的状态，再在同一个事务里改状态、费用并留下记录。联系供应商之前必须先 `startSubmitting`；供应商的错误只有 `RejectedError` 和 `RetryLaterError` 表示确定没有执行：前者结束任务，后者回到排队自动再试。其他都当作不知道结果，标为状态不明，不自动重交；只有供应商书面保证重复提交只算一次的（`repeatable`），才在限定时间内用同一个账户再交。先联系供应商、再写回来的步骤，都传入发出请求时的任务（`Sent`），状态和编号变了就丢弃（[ADR 0006](docs/adr/0006-no-automatic-resubmission.md)、[ADR 0010](docs/adr/0010-jobs-are-the-only-ledger.md)）。
 - 拿到供应商结果之后，只能用 `apps/worker/src/results.ts` 的 `saveResult` 保存；没有编号的先 `receiveResult`。不要在别处写文件后直接入库，否则中途失败会丢掉已经付费的结果。接真实接口前先看[清单](docs/real-models.md)。
 - 提交会花钱的请求都要经过 `submitJobs`，由它检查并占用预算。界面带上看过的报价的指纹，内容或价格变了就不提交。提交时把完整快照存进 `jobs.input`，执行时只读它，不读镜头现在的内容。
-- 候选就是成功的任务，不另存一份。选用（`selections`）和“继续用”的确认（`accepted_changes`）只增不改，都不影响 `version`。
+- 候选就是成功的任务，不另存一份。自己上传的录音也是一个成功的配音任务（`addRecording`），花费 0，`input.uploaded` 为真，和角色的音色没有关系。人上传的音频先用 `convertRecording` 转成 WAV，不直接保存原文件。选用（`selections`）和“继续用”的确认（`accepted_changes`）只增不改，都不影响 `version`。
 - 有没有过期每次现算，不存状态：`compareSegments` 比较任务快照和现在的内容。镜头、场、定稿或作品加了会写进提示词、或会发给模型的字段时，也要加进去；换上或加进来的东西，把它自己的内容用 `within` 记下，否则确认之后再改不会提示。并在 `candidates.test.ts` 的两张表里各加一条：会过期的，和不该过期的（[ADR 0011](docs/adr/0011-expiry-is-computed-from-snapshots.md)）。
 - 接新的模型时实现 `VideoVendor` 或 `SpeechVendor`，登记在 `packages/models/src/registry.ts`，`simulated` 填 `false`。视频按任务自己的模型、生成方式和供应商（`provider_id`）处理，用 `videoModelOf` 和 `modeOf` 找，不能假定只有一个模型。照着 `packages/models/src/sand-ai` 写，并在 `test/support` 加一个按官方文档写的假服务器。模拟的花费和真实的分开算，界面上凡是模拟的金额都要写明“模拟，没有花钱”。
 - 金额一律是以分为单位的整数，字段名以 `Cents` 结尾。

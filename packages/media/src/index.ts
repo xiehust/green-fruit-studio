@@ -1,5 +1,6 @@
 export {
   type AudioVideoInfo,
+  convertRecording,
   DURATION_TOLERANCE_MS,
   describeAudioVideo,
   inspectAudioVideo,

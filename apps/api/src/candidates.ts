@@ -24,7 +24,7 @@ import {
 import type { Kysely } from 'kysely';
 import { readAcceptances, readSelections, toFreshness } from './freshness.ts';
 import type { SegmentContent } from './segments.ts';
-import { voiceName } from './takes.ts';
+import { voiceOf } from './takes.ts';
 
 /** 一个生成段的全部视频候选，各自和现在的内容比较，以及选用了哪个。 */
 export async function readCandidates(
@@ -177,7 +177,7 @@ async function readVoices(
     .select(['id', 'input'])
     .where('id', 'in', [...ids])
     .execute();
-  return new Map(rows.map((row) => [row.id, voiceName((row.input as SpeechInput).voiceId)]));
+  return new Map(rows.map((row) => [row.id, voiceOf(row.input as SpeechInput)]));
 }
 
 function describeApprovals({ segment, location, looks }: ComparedSegment): string[] {

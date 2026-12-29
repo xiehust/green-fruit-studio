@@ -4,6 +4,7 @@ import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   ACTIVE_STATUSES,
   ATTENTION_STATUSES,
+  activityOf,
   type Candidate,
   type EpisodeProgress,
   type JobStatus,
@@ -73,7 +74,7 @@ export async function readEpisodeProgress(
       return {
         shotId: shot.id,
         ...(stages.get(shot.segment_id) as Pick<ShotProgress, 'stage' | 'reasons' | 'videoId'>),
-        active: jobs.some(isActive),
+        active: activityOf(jobs),
         attentionJobId: jobs.find(needsPerson)?.id ?? null,
       };
     }),
@@ -102,7 +103,16 @@ async function readUnfinished(db: Kysely<Database>, shots: { id: string; segment
   if (shots.length === 0) return [];
   return db
     .selectFrom('jobs')
-    .select(['id', 'shot_id', 'segment_id', 'status', 'attempts', 'overdue_at', 'provider_status'])
+    .select([
+      'id',
+      'shot_id',
+      'segment_id',
+      'status',
+      'attempts',
+      'overdue_at',
+      'provider_status',
+      'video_mode as mode',
+    ])
     .where('status', 'in', [...ACTIVE_STATUSES, ...ATTENTION_STATUSES])
     .where((eb) =>
       eb.or([

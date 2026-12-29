@@ -54,8 +54,26 @@ export const ACTIVE_STATUSES: readonly JobStatus[] = [
   'downloading',
 ];
 
+/** busy：很快会有变化。waiting：只剩批量在供应商那里等，可能要几个小时，不用一直盯着。 */
+export type Activity = 'busy' | 'waiting';
+/** 几个任务合起来的情况。都已经结束时为 null。 */
+export function activityOf(
+  jobs: readonly { status: JobStatus; mode: VideoMode | null }[],
+): Activity | null {
+  const active = jobs.filter(({ status }) => ACTIVE_STATUSES.includes(status));
+  if (active.length === 0) return null;
+  const isWaiting = active.every((job) => job.mode === 'batch' && job.status === 'submitted');
+  return isWaiting ? 'waiting' : 'busy';
+}
+
 /** 停下来等人处理。 */
 export const ATTENTION_STATUSES: readonly JobStatus[] = ['unknown', 'download_failed'];
+
+/** 要人处理，或者至少该让人知道：停下来的、余额不足暂停的，和一直查不到结果的。 */
+export const needsPerson = (
+  job: Pick<Job, 'status' | 'providerStatus' | 'canStopWaiting'>,
+): boolean =>
+  ATTENTION_STATUSES.includes(job.status) || job.providerStatus === 'paused' || job.canStopWaiting;
 
 /** 费用的状态：占用预算、按实际用量结算、已经释放。 */
 export const COST_STATES = ['reserved', 'settled', 'released'] as const;
@@ -120,6 +138,12 @@ export const speechSubmissionSchema = z.strictObject({
   scenario: scenarioSchema,
 });
 
+/** 给一句台词上传录音。文件放在请求内容里。fingerprint 证明录的就是看到的那句。 */
+export const recordingUploadQuerySchema = z.strictObject({
+  requestId: z.uuid(),
+  fingerprint: fingerprintSchema,
+});
+
 export const PROVIDER_JOB_ID_MAX_LENGTH = 200;
 const providerJobIdSchema = textSchema()
   .min(1, '请填写供应商编号')
@@ -180,6 +204,8 @@ export interface Job {
   kind: JobKind;
   /** 模拟的任务不花钱，也不占用真实预算。 */
   simulated: boolean;
+  /** 自己上传的录音，没有请模型生成，也没有花费。 */
+  uploaded: boolean;
   modelLabel: string;
   /** 视频的生成方式。配音为 null。 */
   mode: VideoMode | null;
@@ -205,6 +231,8 @@ export interface Job {
   canResume: boolean;
   /** 没有供应商编号时，人到哪里去找。配音为空。 */
   whereToFindId: string;
+  /** 供应商的控制台，在那里充值、核对扣费。模拟的和配音没有。 */
+  consoleUrl: string | null;
   /** 提交时的镜头编号。镜头删除后仍保留。 */
   shotNumber: number;
   shotId: string | null;
@@ -296,9 +324,12 @@ export interface Take extends Freshness {
   jobId: string;
   result: JobResult;
   simulated: boolean;
+  /** 自己上传的录音。 */
+  uploaded: boolean;
   costCents: number;
   createdAt: string;
   text: string;
+  /** 音色的名字。自己上传的写明是录音。 */
   voice: string;
 }
 
@@ -368,7 +399,7 @@ export interface ShotProgress {
   /** 列表里显示的画面：选用的候选，还没有选用时是最新的。没有视频时为 null。 */
   videoId: string | null;
   /** 有任务正在进行。 */
-  active: boolean;
+  active: Activity | null;
   /** 等人处理的任务：状态不明，或下载失败。没有时为 null。 */
   attentionJobId: string | null;
 }

@@ -1,4 +1,4 @@
-import type { Job, Spending } from '@green-fruit/shared';
+import type { Job, Spending, SpendingByMode } from '@green-fruit/shared';
 import { spentCents } from '@green-fruit/shared';
 
 /** 金额，总是两位小数，方便比较。 */
@@ -14,10 +14,22 @@ export const formatPrice = (cents: number, simulated: boolean) =>
   withNote(formatYuan(cents), simulated);
 
 /** 一个任务的费用现在算在哪里。 */
-export function describeCost({ costState, costCents, simulated }: Job): string {
+export function describeCost({ costState, costCents, simulated, uploaded }: Job): string {
+  if (uploaded) return '没有花费';
   if (costState === 'released') return '没有花费，预算已释放';
   const label = costState === 'reserved' ? '占用预算' : '花费';
   return withNote(`${label} ${formatYuan(costCents)}`, simulated);
+}
+
+/** 模拟的和真实的分开写。真实的花过才写。 */
+export function describeBoth({ simulated, real }: SpendingByMode): string {
+  const parts = [
+    ...(spentCents(real) > 0 ? [`真实花费 ${describeSpending(real, false)}`] : []),
+    ...(spentCents(simulated) > 0 || spentCents(real) === 0
+      ? [`花费 ${describeSpending(simulated, true)}`]
+      : []),
+  ];
+  return parts.join('；');
 }
 
 /** 花费的简短写法，占用中的另外说明。 */

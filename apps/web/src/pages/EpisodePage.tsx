@@ -18,7 +18,7 @@ import {
   spentCents,
   type WorkSettings,
 } from '@green-fruit/shared';
-import { Clapperboard, LoaderCircle, MapPin, Plus } from 'lucide-react';
+import { Clapperboard, Hourglass, LoaderCircle, MapPin, Plus } from 'lucide-react';
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { ApprovalBadge } from '../ApprovalBadge.tsx';
@@ -26,7 +26,7 @@ import { api } from '../api.ts';
 import { BudgetMissing } from '../BudgetSummary.tsx';
 import { LoadedView } from '../LoadedView.tsx';
 import { VideoThumb } from '../MediaPlayer.tsx';
-import { describeSpending, formatYuan } from '../money.ts';
+import { describeBoth, formatYuan } from '../money.ts';
 import { OrderActions } from '../OrderActions.tsx';
 import { CreateProblems } from '../Problems.tsx';
 import { RefreshProblem } from '../RefreshProblem.tsx';
@@ -45,7 +45,7 @@ import { discardUnsaved, useConfirmLeave } from '../unsaved.tsx';
 import { useCreate } from '../useCreate.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
-import { usePolling } from '../usePolling.ts';
+import { busiest, usePolling } from '../usePolling.ts';
 import { useVersionedForm } from '../useVersionedForm.ts';
 
 /** 一集里的场和镜头。 */
@@ -90,7 +90,7 @@ function EpisodeEditor({
   useEffect(() => {
     void refreshProgress();
   }, [refreshProgress]);
-  usePolling(progress.latest?.shots.some((shot) => shot.active) ?? false, refreshProgress);
+  usePolling(busiest(progress.latest?.shots ?? []), refreshProgress);
   const refresh = async () => {
     await Promise.all([refreshEpisode(), refreshProgress()]);
   };
@@ -170,7 +170,6 @@ function ProgressSummary({ progress }: { progress: EpisodeProgress }) {
     stage,
     count: progress.shots.filter((shot) => shot.stage === stage).length,
   })).filter(({ count }) => count > 0);
-  const { simulated, real } = progress.spending;
   return (
     <Panel aria-label="这一集的进展" className="episode-progress">
       <div className="stage-strip" aria-hidden="true">
@@ -187,8 +186,7 @@ function ProgressSummary({ progress }: { progress: EpisodeProgress }) {
         ))}
       </div>
       <p>
-        花费 {describeSpending(simulated, true)}
-        {spentCents(real) > 0 && `；真实花费 ${describeSpending(real, false)}`}
+        {describeBoth(progress.spending)}
         <span className="muted">。已删除镜头的花费在作品的“生成记录”里</span>
       </p>
     </Panel>
@@ -212,8 +210,8 @@ function StageCell({ progress }: { progress: ShotProgress | undefined }) {
       <div className="badges">
         <StageBadge stage={stage}>{SHOT_STAGE_LABELS[stage]}</StageBadge>
         {active && (
-          <Badge tone="run" icon={LoaderCircle}>
-            正在生成
+          <Badge tone="run" icon={active === 'busy' ? LoaderCircle : Hourglass}>
+            {active === 'busy' ? '正在生成' : '批量在等'}
           </Badge>
         )}
       </div>
@@ -342,7 +340,11 @@ function ShotRow({
     ...shot.cast,
     shot.lineCount > 0 && `${shot.lineCount} 句台词`,
   ];
-  const spent = spentCents(shot.spending.simulated);
+  const { simulated, real } = shot.spending;
+  const spent = [
+    spentCents(real) > 0 && formatYuan(spentCents(real)),
+    spentCents(simulated) > 0 && `${formatYuan(spentCents(simulated))}（模拟）`,
+  ].filter(Boolean);
   return (
     <tr>
       <td>
@@ -360,7 +362,7 @@ function ShotRow({
       <td>
         <StageCell progress={progress} />
       </td>
-      <td className="nowrap">{spent > 0 ? `${formatYuan(spent)}（模拟）` : '—'}</td>
+      <td className="nowrap">{spent.join('，') || '—'}</td>
       <td>
         <OrderActions
           url={`/api/shots/${shot.id}`}

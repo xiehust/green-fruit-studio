@@ -19,6 +19,8 @@ export async function signInWithPassword(
   username = 'admin',
   password = ADMIN_PASSWORD,
 ) {
+  // 先离开这一页：还没结束的请求回来时会续期，把刚清掉的会话又写回去。
+  await page.goto('about:blank');
   await page.context().clearCookies();
   await page.goto('/');
   await page.getByLabel('用户名').fill(username);
@@ -124,7 +126,9 @@ export async function openReadyShot(
     name,
     budgetYuan = '300',
     durationMs = 5000,
-  }: { name: string; budgetYuan?: string; durationMs?: number },
+    action = '抬起伞沿',
+    text = '',
+  }: { name: string; budgetYuan?: string; durationMs?: number; action?: string; text?: string },
 ) {
   await signIn(page);
   const headers = { origin: new URL(page.url()).origin };
@@ -185,7 +189,10 @@ export async function openReadyShot(
   });
   const shot = await create(`/api/scenes/${scene.id}/shots`, {});
   await change(`/api/shots/${shot.id}`, 1, {
-    action: '抬起伞沿',
+    action,
+    lines: text
+      ? [{ id: crypto.randomUUID(), characterId: character.id, text, tone: '', offscreen: false }]
+      : [],
     cast: [{ characterId: character.id, lookId: look.id }],
     durationMs,
   });

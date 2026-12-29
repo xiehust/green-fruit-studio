@@ -16,14 +16,23 @@ export function BudgetMissing({ workId }: { workId: string }) {
 }
 
 /** 预算用了多少、还剩多少。模拟和真实分开显示，互不占用。 */
-export function BudgetSummary({ budget, workId }: { budget: Budget; workId: string }) {
+export function BudgetSummary({
+  budget,
+  workId,
+  real: isReal,
+}: {
+  budget: Budget;
+  workId: string;
+  /** 接下来花的是真实的还是模拟的，只写那一种。不填就写花过的。 */
+  real?: boolean;
+}) {
   const { limitCents, spending } = budget;
   if (limitCents === null) return <BudgetMissing workId={workId} />;
   const { simulated, real } = spending;
+  const showReal = isReal ?? spentCents(real) > 0;
   const rows = [
-    { label: `花费（${SIMULATED_NOTE}）`, spent: simulated },
-    // 还没有接真实的模型，花过才显示。
-    ...(spentCents(real) > 0 ? [{ label: '真实花费', spent: real }] : []),
+    ...(showReal ? [{ label: '真实花费', spent: real }] : []),
+    ...(isReal ? [] : [{ label: `花费（${SIMULATED_NOTE}）`, spent: simulated }]),
   ];
   return (
     <div className="budget">

@@ -545,7 +545,8 @@ export const failDownload = (db: Db, sent: Sent, reason: string) =>
     set: { problem: reason },
   });
 
-async function attachResult(
+/** 把结果挂到任务上。文件要先写好。 */
+export async function attachResult(
   trx: Transaction<Database>,
   job: { id: string; workId: string },
   file: ResultFile,

@@ -41,7 +41,7 @@ export async function checkVideoModel(
   const provider = await findProvider(db, protocol);
   if (!provider) {
     return {
-      problem: `还不能用 ${label}：没有密钥。请管理员添加供应商“${PROTOCOL_LABELS[protocol]}”并填写密钥`,
+      problem: `还不能用 ${label}：没有密钥。请管理员在“模型”页添加供应商“${PROTOCOL_LABELS[protocol]}”并填写密钥`,
     };
   }
   if (provider.disabled_at) {

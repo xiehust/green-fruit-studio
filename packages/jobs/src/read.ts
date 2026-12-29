@@ -1,5 +1,5 @@
 import type { Database } from '@green-fruit/db';
-import { modeOf, type SpeechInput, videoModelOf } from '@green-fruit/models';
+import { modeOf, RECORDING_MODEL, type SpeechInput, videoModelOf } from '@green-fruit/models';
 import type { Job, JobResult } from '@green-fruit/shared';
 import type { Kysely, Selectable } from 'kysely';
 import { isOverdue, isStuck, type ReceivedInfo } from './transitions.ts';
@@ -55,6 +55,7 @@ export async function readJobs(
     id: row.id,
     kind: row.kind,
     simulated: row.simulated,
+    uploaded: row.model === RECORDING_MODEL.model,
     modelLabel: row.model_label,
     mode: row.video_mode,
     expiresAt: row.expires_at?.toISOString() ?? null,
@@ -65,6 +66,7 @@ export async function readJobs(
     cancelRequested: row.cancel_requested_at !== null,
     canCancel: canCancel(row),
     canStopWaiting: isStuck(row),
+    consoleUrl: videoModelOf(row)?.consoleUrl ?? null,
     mayStillCharge: row.status === 'submitted' && !isOverdue(row),
     canResume:
       row.kind === 'video' &&

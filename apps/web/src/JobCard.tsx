@@ -4,16 +4,21 @@ import {
   type Job,
   type JobStatus,
   jobStatusLabel,
+  needsPerson,
   PROVIDER_JOB_ID_MAX_LENGTH,
   type ReceivedDecision,
   type Resolution,
+  type ResumeInput,
   receivedUrl,
+  type StopWaiting as StopWaitingInput,
   type VendorClue,
+  VIDEO_MODE_LABELS,
 } from '@green-fruit/shared';
 import { Check, RotateCw, X } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { api } from './api.ts';
+import { formatDeadline } from './generate/ModeCards.tsx';
 import { LoadedView } from './LoadedView.tsx';
 import { MediaPlayer } from './MediaPlayer.tsx';
 import { describeCost, formatYuan } from './money.ts';
@@ -49,6 +54,9 @@ function explain(job: Job, workerRunning: boolean): string {
       return job.kind === 'speech' ? '供应商正在合成。' : '正在发给供应商。';
     case 'submitted':
       if (job.cancelRequested) return '正在请供应商取消。';
+      if (job.canStopWaiting) return '一直没有结果。后台还会接着查，你也可以决定不再等。';
+      if (job.providerStatus === 'paused') return '供应商暂停了这个任务，等你处理。';
+      if (job.mode === 'batch') return explainBatch(job);
       if (job.providerStatus === 'queued') return '供应商已收到，正在排队。关掉页面不影响。';
       if (job.providerStatus === 'running') return '供应商正在生成。关掉页面不影响。';
       return '供应商已收到，正在查询进展。';
@@ -61,12 +69,20 @@ function explain(job: Job, workerRunning: boolean): string {
         ? `配音已经合成，但没有保存下来：${job.problem}。收到的内容还留着，再试一次不会再花钱。`
         : `视频已经生成，但没有下载下来：${job.problem}。重新下载不会再花钱。`;
     case 'failed':
+      if (job.canResume) return `${job.problem}。`;
       return `${job.problem}。${job.costState === 'released' ? '没有花钱，修改后可以再提交。' : ''}`;
     case 'cancelled':
       return '已经取消。';
     case 'succeeded':
       return '';
   }
+}
+
+/** 批量不知道什么时候好，所以写明最晚的时间，以及过期会怎样。 */
+function explainBatch({ expiresAt, providerStatus }: Job): string {
+  const doing = providerStatus === 'running' ? '供应商正在生成' : '已提交，闲时生成';
+  const deadline = expiresAt ? `，最晚到 ${formatDeadline(expiresAt)}，过期不收费` : '';
+  return `${doing}${deadline}。关掉页面不影响。`;
 }
 
 /** 一个生成任务：进展、费用、结果，以及需要人做的事。 */
@@ -104,10 +120,14 @@ export function JobCard({
         await onChanged();
       }
     });
-  const cancellable =
-    job.status === 'queued' || (job.status === 'submitted' && !job.cancelRequested);
-  // 查询和下载暂时失败时，状态不变，但要说明。
-  const hiccup = (job.status === 'submitted' || job.status === 'downloading') && job.problem;
+  // 提交、查询和下载暂时没有成功时，状态不变，但要说明。
+  const isActive = ACTIVE_STATUSES.includes(job.status);
+  // 暂停之后又一直查不到时，先处理查不到的。
+  const isPaused = job.providerStatus === 'paused' && !job.canStopWaiting;
+  /** 由人结束的，不是供应商说失败。 */
+  const isStopped = job.canResume && job.status === 'failed';
+  const hiccup = isActive && !isPaused && job.problem;
+  const isFinal = job.status === 'submitted' && !job.canCancel && !job.cancelRequested;
 
   return (
     <article
@@ -118,7 +138,15 @@ export function JobCard({
       aria-label={title}
     >
       <header className="job-header">
-        <Badge tone={TONES[job.status]}>{jobStatusLabel(job)}</Badge>
+        <Badge tone={isStopped ? undefined : needsPerson(job) ? 'warn' : TONES[job.status]}>
+          {isStopped
+            ? '不再等了'
+            : isPaused
+              ? '已暂停'
+              : job.canStopWaiting
+                ? '一直没有结果'
+                : jobStatusLabel(job)}
+        </Badge>
         <strong className="job-title">{title}</strong>
         {showShot &&
           (job.shotId ? (
@@ -128,24 +156,34 @@ export function JobCard({
           ))}
         <span className="muted job-time">{new Date(job.createdAt).toLocaleString('zh-CN')}</span>
       </header>
-      {ACTIVE_STATUSES.includes(job.status) && (
+      {isActive && !isPaused && !job.canStopWaiting && !(isFinal && job.mode === 'batch') && (
         <ProgressBar label={`${title}：${jobStatusLabel(job)}`} value={null} />
       )}
       <p className="muted">
-        {job.modelLabel}，{describeCost(job)}
+        {job.modelLabel}
+        {job.mode && `（${VIDEO_MODE_LABELS[job.mode]}）`}，{describeCost(job)}
+        {isFinal && '。提交之后不能取消'}
       </p>
       {explain(job, workerRunning) && <p>{explain(job, workerRunning)}</p>}
       {hiccup && <p className="warning-text">{job.problem}</p>}
+      {isPaused && (
+        <Notice tone="warning">
+          <p>{job.problem}</p>
+          <ConsoleLink url={job.consoleUrl} />
+        </Notice>
+      )}
       {job.result && !showResult && (
         <p className="muted">结果在上面的“{job.kind === 'video' ? '候选' : '配音'}”里。</p>
       )}
       {job.result && showResult && <MediaPlayer result={job.result} label={title} />}
       {job.status === 'download_failed' && <DecideReceived job={job} onChanged={onChanged} />}
       {job.status === 'unknown' && <ResolveUnknown job={job} onChanged={onChanged} />}
+      {job.canStopWaiting && <StopWaiting job={job} onChanged={onChanged} />}
+      {job.canResume && <Resume job={job} onChanged={onChanged} />}
       <Problem text={problem} />
-      {(cancellable || job.status === 'download_failed') && (
+      {(job.canCancel || job.status === 'download_failed') && (
         <div className="actions">
-          {cancellable && (
+          {job.canCancel && (
             <Button
               size="small"
               icon={X}
@@ -181,6 +219,143 @@ export function JobCard({
         </ol>
       </details>
     </article>
+  );
+}
+
+function ConsoleLink({ url }: { url: string | null }) {
+  if (!url) return null;
+  return (
+    <p>
+      <a href={url} target="_blank" rel="noreferrer">
+        打开供应商的控制台
+      </a>
+    </p>
+  );
+}
+
+/** 一直没有结果时，让人决定不再等，不会永远占着预算。供应商可能还在做时，只能先按扣费记账。 */
+function StopWaiting({ job, onChanged }: { job: Job; onChanged: () => Promise<void> }) {
+  const { run, busy, problem } = useAction();
+  const confirm = useConfirm();
+  const amount = formatYuan(job.estimatedCents);
+  const stop = async (question: Question, charged: boolean) => {
+    if (!(await confirm(question))) return;
+    await run('结束', async () => {
+      try {
+        const body: StopWaitingInput = { charged };
+        await api('POST', `/api/jobs/${job.id}/stop-waiting`, { body });
+      } finally {
+        await onChanged();
+      }
+    });
+  };
+  const after = '之后有了结果，可以回来点“接着查”，会取回视频，按实际用量重新结算。';
+  return (
+    <Notice tone="warning" label="处理一直没有的结果">
+      {job.mayStillCharge ? (
+        <p>
+          <strong>先看看密钥和网络，任务还在供应商那边。</strong>
+          修好之后会自动接着查。它没有取消接口，现在没有扣费，不等于以后不会扣，所以结束时要先按扣费记账。
+        </p>
+      ) : (
+        <p>
+          <strong>早就该有结果了。</strong>
+          请到供应商那里核对有没有扣费，编号是 {job.providerJobId}。现在一直占用预算 {amount}。
+        </p>
+      )}
+      <ConsoleLink url={job.consoleUrl} />
+      <div className="actions">
+        {!job.mayStillCharge && (
+          <Button
+            size="small"
+            disabled={busy}
+            onClick={() =>
+              void stop(
+                {
+                  title: '核对过没有扣费，不再等？',
+                  body: `会释放预算 ${amount}。${after}`,
+                  confirm: '没有扣费，不再等',
+                },
+                false,
+              )
+            }
+          >
+            没有扣费，不再等
+          </Button>
+        )}
+        <Button
+          size="small"
+          disabled={busy}
+          onClick={() =>
+            void stop(
+              {
+                title: '不再等，先按扣费记账？',
+                body: `会记账 ${amount}。${after}`,
+                confirm: '记账，不再等',
+              },
+              true,
+            )
+          }
+        >
+          按扣费记账，不再等
+        </Button>
+      </div>
+      <Problem text={problem} />
+    </Notice>
+  );
+}
+
+/** 由人结束之后，又可能有结果的任务：接着查，把结果接回来。 */
+function Resume({ job, onChanged }: { job: Job; onChanged: () => Promise<void> }) {
+  const { run, busy, problem } = useAction();
+  const [providerJobId, setProviderJobId] = useState('');
+  const resume = () =>
+    run('接着查', async () => {
+      try {
+        const body: ResumeInput = job.providerJobId ? {} : { providerJobId };
+        await api('POST', `/api/jobs/${job.id}/resume`, { body });
+      } finally {
+        await onChanged();
+      }
+    });
+  const form = (
+    <form
+      className="provider-id"
+      onSubmit={(event: FormEvent) => {
+        event.preventDefault();
+        void resume();
+      }}
+    >
+      {!job.providerJobId && (
+        <TextField
+          label="供应商编号"
+          value={providerJobId}
+          onChange={setProviderJobId}
+          maxLength={PROVIDER_JOB_ID_MAX_LENGTH}
+          required
+        />
+      )}
+      <Button type="submit" size={job.providerJobId ? 'small' : undefined} disabled={busy}>
+        接着查
+      </Button>
+    </form>
+  );
+  return (
+    <>
+      {job.providerJobId ? (
+        form
+      ) : (
+        <details>
+          <summary>后来又在供应商那里找到了</summary>
+          <div className="stack below">
+            <p>填上它的编号，会取回结果，按实际用量结算，不会再花一次钱。</p>
+            {!job.simulated && <p>{job.whereToFindId}。</p>}
+            {form}
+          </div>
+        </details>
+      )}
+      <Problem text={problem} />
+    </>
   );
 }
 
@@ -287,7 +462,14 @@ function ResolveUnknown({ job, onChanged }: { job: Job; onChanged: () => Promise
       {job.kind === 'video' && (
         <>
           <p>如果供应商其实已经收到，填上它的编号，系统会接着查询并取回结果，不会再花一次钱：</p>
-          <Clues job={job} onChoose={setProviderJobId} />
+          {job.simulated ? (
+            <Clues job={job} onChoose={setProviderJobId} />
+          ) : (
+            <>
+              <p>{job.whereToFindId}。</p>
+              <ConsoleLink url={job.consoleUrl} />
+            </>
+          )}
           <form
             className="provider-id"
             onSubmit={(event: FormEvent) => {

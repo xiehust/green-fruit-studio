@@ -1,6 +1,13 @@
-import { type Candidate, type Selection, seconds } from '@green-fruit/shared';
+import {
+  type Candidate,
+  type Job,
+  type Selection,
+  seconds,
+  VIDEO_MODE_LABELS,
+} from '@green-fruit/shared';
 import { Check, Clapperboard, History } from 'lucide-react';
 import { FreshnessNotice } from './FreshnessNotice.tsx';
+import { formatDeadline } from './generate/ModeCards.tsx';
 import { JumpButton } from './JumpButton.tsx';
 import { MediaPlayer } from './MediaPlayer.tsx';
 import { formatPrice } from './money.ts';
@@ -18,15 +25,15 @@ export function Candidates({
   selection,
   segmentId,
   expired,
-  generating,
+  running,
   onChanged,
 }: {
   candidates: Candidate[];
   selection: Selection | null;
   /** 需要处理的过期候选，“下一步”里说明怎么做。 */
   expired: Candidate | undefined;
-  /** 正在生成，好了会多一个候选。 */
-  generating: boolean;
+  /** 正在进行的视频任务，好了会多一个候选。 */
+  running: readonly Job[];
   segmentId: string;
   onChanged: () => Promise<void>;
 }) {
@@ -43,14 +50,9 @@ export function Candidates({
           可以随时换。换掉或取消都不会删除候选；新的候选生成后，也不会自动替换选用的。
         </p>
       )}
-      {generating && (
-        <div className="generating">
-          <span>正在生成下一个候选</span>
-          <ProgressBar label="正在生成下一个候选" value={null} />
-        </div>
-      )}
+      {running.length > 0 && <Running jobs={running} />}
       {candidates.length === 0 ? (
-        !generating && (
+        running.length === 0 && (
           <EmptyState icon={Clapperboard}>还没有候选。每次成功生成的视频都是一个候选。</EmptyState>
         )
       ) : (
@@ -74,6 +76,21 @@ export function Candidates({
   );
 }
 
+/** 批量要等很久，所以写明最晚到什么时候，不显示一直在动的进度条。 */
+function Running({ jobs }: { jobs: readonly Job[] }) {
+  const isWaiting = jobs.every((job) => job.mode === 'batch');
+  const deadline = jobs.flatMap((job) => job.expiresAt ?? []).sort()[0];
+  const text = isWaiting
+    ? `有 ${jobs.length} 个批量任务在等，闲时生成${deadline ? `，最晚到 ${formatDeadline(deadline)}` : ''}`
+    : '正在生成下一个候选';
+  return (
+    <div className="generating">
+      <span>{text}</span>
+      {!isWaiting && <ProgressBar label={text} value={null} />}
+    </div>
+  );
+}
+
 function CandidateCard({
   candidate,
   name,
@@ -91,6 +108,7 @@ function CandidateCard({
   onChanged: () => Promise<void>;
 }) {
   const { jobId, result, createdAt, costCents, simulated, approvals, content, prompt } = candidate;
+  const { modelLabel, mode } = candidate;
   const selected = selection?.jobId === jobId;
   return (
     <article
@@ -128,8 +146,8 @@ function CandidateCard({
         )}
       </FreshnessNotice>
       <p className="muted">
-        {seconds(result.durationMs)} 秒，{new Date(createdAt).toLocaleString('zh-CN')} 生成，花费{' '}
-        {formatPrice(costCents, simulated)}
+        {modelLabel}（{VIDEO_MODE_LABELS[mode]}），{seconds(result.durationMs)} 秒，
+        {new Date(createdAt).toLocaleString('zh-CN')} 生成，花费 {formatPrice(costCents, simulated)}
         <br />
         定稿：{approvals.join('；')}
         {selected && (

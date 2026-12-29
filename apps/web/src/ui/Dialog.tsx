@@ -20,6 +20,8 @@ export interface Question {
   cancel?: string;
   /** 不能恢复，或者会丢东西。 */
   danger?: boolean;
+  /** 会真的花钱。 */
+  paid?: boolean;
 }
 
 /** 做之前先问清楚。按 Esc 就是取消；焦点先放在“取消”上，避免误按回车。 */
@@ -32,7 +34,7 @@ export function ConfirmDialog({
   question: Question;
   onAnswer: (confirmed: boolean) => void;
 }) {
-  const { title, body, confirm, cancel = '取消', danger = false } = question;
+  const { title, body, confirm, cancel = '取消', danger = false, paid = false } = question;
   return (
     <AlertDialog.Root
       open={open}
@@ -49,7 +51,10 @@ export function ConfirmDialog({
           )}
           <div className="dialog-actions">
             <AlertDialog.Close render={<Button>{cancel}</Button>} />
-            <Button variant={danger ? 'danger' : 'primary'} onClick={() => onAnswer(true)}>
+            <Button
+              variant={paid ? 'paid' : danger ? 'danger' : 'primary'}
+              onClick={() => onAnswer(true)}
+            >
               {confirm}
             </Button>
           </div>

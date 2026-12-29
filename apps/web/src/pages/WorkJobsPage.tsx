@@ -1,4 +1,4 @@
-import { ACTIVE_STATUSES, ATTENTION_STATUSES, type Job, type WorkJobs } from '@green-fruit/shared';
+import { activityOf, type Job, needsPerson, type WorkJobs } from '@green-fruit/shared';
 import { ListChecks } from 'lucide-react';
 import { useParams } from 'react-router';
 import { BudgetSummary } from '../BudgetSummary.tsx';
@@ -28,11 +28,8 @@ export function WorkJobsPage() {
 function Jobs({ loaded, url }: { loaded: WorkJobs; url: string }) {
   const { latest, refresh, problem } = useLatest(loaded, url);
   const { work, budget, jobs, workerRunning } = latest;
-  usePolling(
-    jobs.some((job) => ACTIVE_STATUSES.includes(job.status)),
-    refresh,
-  );
-  const waiting = jobs.filter((job) => ATTENTION_STATUSES.includes(job.status));
+  usePolling(activityOf(jobs), refresh);
+  const waiting = jobs.filter(needsPerson);
   const rest = jobs.filter((job) => !waiting.includes(job));
   const show = (job: Job) => (
     <JobCard key={job.id} job={job} workerRunning={workerRunning} showShot onChanged={refresh} />

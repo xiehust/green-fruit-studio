@@ -43,7 +43,8 @@ export interface FakeBatch {
   started: { status: number; body: unknown } | null;
 }
 /** 批次走到哪一步。partial：还在处理，但我们这一行的结果已经能读了。 */
-type BatchStep = 'pending' | 'running' | 'paused' | 'partial' | 'finished' | 'failed';
+export type BatchStep =
+  'pending' | 'running' | 'paused' | 'partial' | 'finished' | 'failed' | 'expired';
 type Endpoint =
   'upload' | 'create' | 'query' | 'balance' | 'download' | 'batch' | 'batchQuery' | 'batchResult';
 type Reply = (status: number, body: unknown) => void;
@@ -83,7 +84,16 @@ const SETTINGS = [
  * 假的 Sand.ai 开放平台，按 docs/research/magi-2-api.md 里的官方文档写，只监听本机。
  * 和真的一样：编号是很大的整数，素材编号是数字、任务编号是字符串，不认识的参数会被拒绝。
  */
-export async function startSandAi({ key }: { key: string }) {
+export async function startSandAi({
+  key,
+  port: wantedPort = 0,
+  control = false,
+}: {
+  key: string;
+  port?: number;
+  /** 接受 POST /control/step，让别的进程里的测试决定批次走到哪一步。 */
+  control?: boolean;
+}) {
   const assets = new Map<string, FakeAsset>();
   const generations = new Map<string, FakeGeneration>();
   const batches = new Map<string, FakeBatch>();
@@ -188,8 +198,14 @@ export async function startSandAi({ key }: { key: string }) {
     };
   }
 
-  const stepOf = ({ queries }: FakeBatch) =>
-    state.batchProgress[Math.min(queries, state.batchProgress.length) - 1] ?? 'pending';
+  /** 提示词里有这几个字的批次，按另外的步骤走。端到端测试同时跑很多条，用它互不影响。 */
+  const scripts = new Map<string, BatchStep | 'broken'>();
+  const promptOf = (body: CreateBody) => body.parts.find((part) => part.text)?.text ?? '';
+  const stepOf = ({ queries, body }: FakeBatch) => {
+    const found = [...scripts].find(([words]) => promptOf(body).includes(words));
+    if (found && found[1] !== 'broken') return found[1];
+    return state.batchProgress[Math.min(queries, state.batchProgress.length) - 1] ?? 'pending';
+  };
 
   async function createBatch(request: IncomingMessage): Promise<{ status: number; body: unknown }> {
     const headers = { 'content-type': request.headers['content-type'] ?? '' };
@@ -233,13 +249,18 @@ export async function startSandAi({ key }: { key: string }) {
     const batch = batches.get(id);
     if (!batch) return { status: 404, body: sandAiError('batch_not_found') };
     batch.queries += 1;
+    if (
+      [...scripts].some(([words, to]) => to === 'broken' && promptOf(batch.body).includes(words))
+    ) {
+      return { status: 401, body: sandAiError('invalid_api_key') };
+    }
     const step = stepOf(batch);
     if (!['pending', 'paused'].includes(step) && !batch.started) {
       batch.started = create(batch.body);
       const made = generations.get((batch.started.body as { id: string }).id);
       if (made) made.inBatch = true;
     }
-    const isFinished = step === 'finished' || step === 'failed';
+    const isFinished = ['finished', 'failed', 'expired'].includes(step);
     const completed = isFinished || step === 'partial' ? 1 : 0;
     const running = step === 'running' ? 1 : 0;
     return {
@@ -262,9 +283,11 @@ export async function startSandAi({ key }: { key: string }) {
     const batch = batches.get(id);
     if (!batch) return { status: 404, body: sandAiError('batch_not_found') };
     const step = stepOf(batch);
-    if (!['partial', 'finished', 'failed'].includes(step)) return { status: 200, body: '' };
+    if (!['partial', 'finished', 'failed', 'expired'].includes(step))
+      return { status: 200, body: '' };
     const made = batch.started?.body as { id?: string; code?: string } | undefined;
-    const code = step === 'failed' ? state.failure : made?.code;
+    const code =
+      step === 'failed' ? state.failure : step === 'expired' ? 'batch_expired' : made?.code;
     const row = {
       custom_id: batch.customId,
       task_id: made?.id ?? null,
@@ -297,6 +320,12 @@ export async function startSandAi({ key }: { key: string }) {
 
   async function handle(request: IncomingMessage, response: ServerResponse) {
     const url = new URL(request.url ?? '/', baseUrl);
+    if (control && url.pathname === '/control/step') {
+      const { words, step } = JSON.parse(await new Response(request as never).text());
+      scripts.set(words, step);
+      response.writeHead(204).end();
+      return;
+    }
     const [, version, resource, id, part] = url.pathname.split('/');
     const endpoint = (
       {
@@ -362,7 +391,7 @@ export async function startSandAi({ key }: { key: string }) {
   const server = createServer((request, response) => {
     Promise.resolve(handle(request, response)).catch(() => response.destroy());
   });
-  server.listen(0, '127.0.0.1');
+  server.listen(wantedPort, '127.0.0.1');
   await once(server, 'listening');
   const { port } = server.address() as AddressInfo;
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -373,6 +402,7 @@ export async function startSandAi({ key }: { key: string }) {
     assets,
     generations,
     batches,
+    scripts,
     requests,
     state,
     makeVideo,
@@ -395,6 +425,7 @@ export async function startSandAi({ key }: { key: string }) {
       assets.clear();
       generations.clear();
       batches.clear();
+      scripts.clear();
       requests.length = 0;
       overrides.clear();
       Object.assign(state, {

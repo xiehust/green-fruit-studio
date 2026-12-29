@@ -7,7 +7,7 @@ import { bedrockEndpoint } from './text-providers.ts';
  * 它的地址由区域得出，不能像另外两种接口那样由测试填成本机的。
  */
 const config = loadConfig();
-config.app.text.bedrock = {
+config.app.models.bedrock = {
   endpoint: bedrockEndpoint(),
   credentials: { accessKeyId: 'AKIDEXAMPLE', secretAccessKey: 'fake-for-tests' },
 };

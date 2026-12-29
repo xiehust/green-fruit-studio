@@ -1,9 +1,10 @@
 import type { Database } from '@green-fruit/db';
-import type { SpeechInput, VideoInput } from '@green-fruit/models';
+import { RECORDING_MODEL, type SpeechInput, type VideoInput } from '@green-fruit/models';
 import { type JobKind, spentCents, type VideoMode } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
 import { readSpending } from './budget.ts';
 import { recordEvent } from './events.ts';
+import { attachResult, type ResultFile } from './transitions.ts';
 
 export interface NewJob {
   /** 同一次提交里的哪一项。 */
@@ -121,5 +122,62 @@ export async function submitJobs(
         userId,
       });
     }
+  });
+}
+
+/**
+ * 人上传的录音，直接就是一个成功的配音任务：没有请模型生成，花费是 0，所以不检查预算。
+ * 文件要先写好。同一个请求编号重复上传时什么都不做，返回 false。
+ */
+export async function addRecording(
+  db: Kysely<Database>,
+  {
+    requestId,
+    workId,
+    userId,
+    shot,
+    lineId,
+    input,
+    file,
+  }: {
+    requestId: string;
+    workId: string;
+    userId: string;
+    shot: { id: string; number: number };
+    lineId: string;
+    input: SpeechInput;
+    file: ResultFile;
+  },
+): Promise<boolean> {
+  return db.transaction().execute(async (trx) => {
+    const added = await trx
+      .insertInto('jobs')
+      .values({
+        request_id: requestId,
+        request_item: lineId,
+        work_id: workId,
+        kind: 'speech',
+        model: RECORDING_MODEL.model,
+        model_label: RECORDING_MODEL.label,
+        simulated: RECORDING_MODEL.simulated,
+        shot_id: shot.id,
+        line_id: lineId,
+        shot_number: shot.number,
+        input: JSON.stringify(input),
+        estimated_cents: 0,
+        cost_cents: 0,
+        cost_state: 'settled',
+        status: 'succeeded',
+        created_by: userId,
+      })
+      .onConflict((conflict) => conflict.constraint('jobs_request_unique').doNothing())
+      .returning('id')
+      .executeTakeFirst();
+    if (!added) return false;
+    const job = { id: added.id, workId };
+    await attachResult(trx, job, file);
+    const message = '自己上传的录音，没有花费';
+    await recordEvent(trx, { ...job, status: 'succeeded', message, userId });
+    return true;
   });
 }

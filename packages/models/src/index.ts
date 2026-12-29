@@ -11,6 +11,7 @@ export {
 export {
   DEFAULT_VIDEO_MODEL_ID,
   findVideoModel,
+  RECORDING_MODEL,
   SPEECH_MODEL,
   type SpeechInput,
   VIDEO_MODELS,

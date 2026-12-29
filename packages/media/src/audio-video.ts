@@ -1,5 +1,10 @@
 import { execFile } from 'node:child_process';
-import type { AudioContentType, VideoContentType } from '@green-fruit/shared';
+import {
+  type AudioContentType,
+  RECORDING_FORMATS,
+  RECORDING_LIMITS,
+  type VideoContentType,
+} from '@green-fruit/shared';
 
 /** 每次调用最多这么久，避免坏文件让 FFmpeg 一直运行。 */
 const TIMEOUT_MS = 5 * 60 * 1000;
@@ -194,4 +199,69 @@ export async function mixSpeech(
     output,
     signal,
   );
+}
+
+/** 录音能用的容器。别的格式连试都不试，例如会去读别的文件的播放列表。 */
+const RECORDING_DEMUXERS = 'wav,mp3,mov';
+const WRONG_FORMAT = `不是能识别的录音。请上传 ${RECORDING_FORMATS}`;
+
+/**
+ * 把人上传的录音转成一段干净的 WAV：只取声音，去掉封面、位置等附带信息。返回转好之后的真实时长。
+ * 转换时从头到尾解码一遍，中间有损坏就不收。
+ */
+export async function convertRecording(path: string, output: string): Promise<AudioVideoInfo> {
+  const input = [
+    '-protocol_whitelist',
+    'file',
+    '-format_whitelist',
+    RECORDING_DEMUXERS,
+    '-i',
+    path,
+  ];
+  const probed = await run('ffprobe', [
+    ...['-v', 'error', '-of', 'json', '-show_entries'],
+    'format=format_name,duration:stream=codec_type:stream_disposition=attached_pic',
+    ...input,
+  ]).catch((error) => {
+    throw new UnsuitableMediaError(WRONG_FORMAT, { cause: error });
+  });
+  const { format, streams = [] } = JSON.parse(probed) as {
+    format?: { format_name?: string; duration?: string };
+    streams?: { codec_type?: string; disposition?: { attached_pic?: number } }[];
+  };
+  // 音乐软件导出的 M4A 会带一张封面，那不算视频。
+  const isVideo = streams.some(
+    ({ codec_type, disposition }) => codec_type === 'video' && !disposition?.attached_pic,
+  );
+  if (isVideo) throw new UnsuitableMediaError(`这是视频，不是录音。请上传 ${RECORDING_FORMATS}`);
+  if (!streams.some(({ codec_type }) => codec_type === 'audio')) {
+    throw new UnsuitableMediaError(WRONG_FORMAT);
+  }
+
+  const { minMs, maxMs } = RECORDING_LIMITS;
+  await runFfmpeg(
+    [
+      ...['-xerror', '-err_detect', 'explode'],
+      ...input,
+      ...['-map', '0:a:0', '-map_metadata', '-1', '-fflags', '+bitexact'],
+      // 很小的文件也可能写着几个小时，多解一点就够判断太长了。
+      ...['-t', String(maxMs / 1000 + 1)],
+      ...['-ac', '1', '-ar', '48000', '-c:a', 'pcm_s16le', '-f', 'wav'],
+    ],
+    output,
+  ).catch((error) => {
+    throw new UnsuitableMediaError('录音不完整或已损坏，不能从头播放到尾', { cause: error });
+  });
+  const info = await inspectAudioVideo(output);
+  if (info.durationMs > maxMs) {
+    throw new UnsuitableMediaError(`录音太长，一句台词最多 ${maxMs / 1000} 秒`);
+  }
+  if (info.durationMs < minMs) throw new UnsuitableMediaError('录音太短，里面几乎没有内容');
+  // MP3 没有写总长时，读到的是按码率估的，不能拿来比较。
+  const declaredMs = Number(format?.duration ?? 0) * 1000;
+  const isExact = !format?.format_name?.split(',').includes('mp3');
+  if (isExact && declaredMs - info.durationMs > DURATION_TOLERANCE_MS) {
+    throw incomplete('文件自己写的', Math.round(declaredMs), info.durationMs);
+  }
+  return info;
 }

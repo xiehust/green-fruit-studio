@@ -31,8 +31,7 @@ const attention = async () => {
 };
 
 test('默认用批量：一个任务一批，按批量的价格结算，给出最晚的时间', async () => {
-  const { notes } = await context.me.preview(context.shot);
-  expect(notes.join()).not.toContain('没有结果');
+  expect((await context.me.preview(context.shot)).pending.count).toBe(0);
   const job = await submit();
   expect(job).toMatchObject({ mode: 'batch', estimatedCents: CENTS, expiresAt: null });
   context.fake.state.batchProgress = ['pending'];
@@ -74,9 +73,8 @@ test('报价同时给出两种方式；这一次可以改用实时，还没有�
   await start();
   const slow = (await post(batch?.fingerprint, 'batch')).json<Job>();
   await wait(slow, 'submitted');
-  const { notes, offers: latest } = await me.preview(shot);
-  expect(notes.join()).toContain('还有 1 个任务没有结果（批量）');
-  expect(notes.join()).toContain('每一份都可能扣费');
+  const { pending, offers: latest } = await me.preview(shot);
+  expect(pending).toEqual({ count: 1, modes: ['batch'], paid: 0 });
   // 提醒之前的报价不能再用。
   expect((await post(realtime?.fingerprint, 'realtime')).statusCode).toBe(409);
   const fast = (await post(latest[1]?.fingerprint, 'realtime')).json<Job>();
@@ -246,7 +244,7 @@ test('供应商断了一会儿：不能按没有扣费结束，因为批次还�
   expect(await stopWaiting(context.studio.db, stuck, false, me.account.id)).toBe(false);
   expect(costOf(await me.readJob(job.id)).costState).toBe('reserved');
   expect((await act(job, 'stop-waiting', { charged: true })).statusCode).toBe(200);
-  expect((await me.preview(shot)).notes.join()).toContain('还有 1 个任务没有结果');
+  expect((await me.preview(shot)).pending.count).toBe(1);
   await stop();
 
   fake.recover();
@@ -491,5 +489,5 @@ test('模拟的 MAGI-2 也有批量，提交超时会自动再交，不花真钱
   expect(fake.requests).toEqual([]);
   // 只有模拟的在等时，不提醒扣费。
   await pickShot(shot);
-  expect((await me.preview(shot)).notes.join()).not.toContain('扣费');
+  expect((await me.preview(shot)).pending.count).toBe(0);
 });

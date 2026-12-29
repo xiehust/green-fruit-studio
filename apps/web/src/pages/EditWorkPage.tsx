@@ -1,7 +1,15 @@
-import { ASPECT_RATIO_LABELS, STYLE_TYPE_LABELS, type Work } from '@green-fruit/shared';
+import {
+  ASPECT_RATIO_LABELS,
+  STYLE_TYPE_LABELS,
+  VIDEO_MODE_LABELS,
+  type VideoMode,
+  type VideoModelOption,
+  type Work,
+} from '@green-fruit/shared';
 import { useParams } from 'react-router';
 import { api } from '../api.ts';
 import { budgetToInput, formatBudget, parseBudget } from '../budget.ts';
+import { VideoDefaults } from '../generate/VideoDefaults.tsx';
 import { LoadedView } from '../LoadedView.tsx';
 import { SaveSection } from '../SaveSection.tsx';
 import { Page } from '../shell/Page.tsx';
@@ -16,20 +24,27 @@ export function EditWorkPage() {
   const { state, reload } = useLoad<Work>(`/api/works/${encodeURIComponent(id)}`);
   return (
     <LoadedView state={state} reload={reload}>
-      {(work) => <WorkEditor key={work.id} loaded={work} />}
+      {(work) => <WithModels key={work.id} work={work} />}
     </LoadedView>
   );
 }
 
-const toForm = (work: Work): WorkForm => ({
+interface EditForm extends WorkForm {
+  videoModel: string;
+  videoMode: VideoMode;
+}
+
+const toForm = (work: Work): EditForm => ({
   name: work.name,
   styleType: work.styleType,
   styleDescription: work.styleDescription,
   budgetYuan: budgetToInput(work.budgetLimitCents),
+  videoModel: work.videoModel,
+  videoMode: work.videoMode,
 });
 
 /** 只提交改过的字段。 */
-function toChanges(form: WorkForm, saved: Work) {
+function toChanges(form: EditForm, saved: Work) {
   const budget = parseBudget(form.budgetYuan);
   if ('problem' in budget) return budget;
   const next = {
@@ -37,6 +52,8 @@ function toChanges(form: WorkForm, saved: Work) {
     styleType: form.styleType,
     styleDescription: form.styleDescription.trim(),
     budgetLimitCents: budget.cents,
+    videoModel: form.videoModel,
+    videoMode: form.videoMode,
   };
   const changed = Object.entries(next).filter(
     ([field, value]) => value !== saved[field as keyof Work],
@@ -44,15 +61,29 @@ function toChanges(form: WorkForm, saved: Work) {
   return { changes: Object.fromEntries(changed) };
 }
 
-const describe = (work: Work) => [
+const describe = (work: Work, models: VideoModelOption[]) => [
   { label: '名称', value: work.name },
   { label: '画风类型', value: STYLE_TYPE_LABELS[work.styleType] },
   { label: '画风描述', value: work.styleDescription },
   { label: '预算上限', value: formatBudget(work.budgetLimitCents) },
+  {
+    label: '默认的视频模型',
+    value: models.find(({ id }) => id === work.videoModel)?.label ?? '已经没有的模型',
+  },
+  { label: '默认的生成方式', value: VIDEO_MODE_LABELS[work.videoMode] },
 ];
 
-function WorkEditor({ loaded }: { loaded: Work }) {
-  const editor = useVersionedForm<Work, WorkForm>({
+function WithModels({ work }: { work: Work }) {
+  const { state, reload } = useLoad<VideoModelOption[]>('/api/video-models');
+  return (
+    <LoadedView state={state} reload={reload}>
+      {(models) => <WorkEditor loaded={work} models={models} />}
+    </LoadedView>
+  );
+}
+
+function WorkEditor({ loaded, models }: { loaded: Work; models: VideoModelOption[] }) {
+  const editor = useVersionedForm<Work, EditForm>({
     loaded,
     toForm,
     toChanges,
@@ -79,8 +110,19 @@ function WorkEditor({ loaded }: { loaded: Work }) {
           画幅：{ASPECT_RATIO_LABELS[loaded.aspectRatio]}
           <span className="muted">（建好后不能改）</span>
         </p>
-        <WorkFields form={editor.form} onChange={editor.edit} />
-        <SaveSection editor={editor} describe={describe} />
+        <WorkFields
+          form={editor.form}
+          onChange={(form) => editor.edit({ ...editor.form, ...form })}
+        />
+        <VideoDefaults
+          workId={loaded.id}
+          limitCents={editor.saved.budgetLimitCents}
+          models={models}
+          videoModel={editor.form.videoModel}
+          videoMode={editor.form.videoMode}
+          onChange={(change) => editor.edit({ ...editor.form, ...change })}
+        />
+        <SaveSection editor={editor} describe={(work) => describe(work, models)} />
       </form>
     </Page>
   );

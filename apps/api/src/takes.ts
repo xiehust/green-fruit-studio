@@ -10,6 +10,10 @@ export const voiceName = (id: string | null) => {
   return VOICES.find((voice) => voice.id === id)?.name ?? '已经不在列表里的音色';
 };
 
+/** 一次配音用的声音。 */
+export const voiceOf = ({ uploaded, voiceId }: SpeechInput) =>
+  uploaded ? '自己上传的录音' : voiceName(voiceId);
+
 export interface LineTakes {
   takes: Take[];
   selection: Selection | null;
@@ -74,10 +78,11 @@ export async function readLineTakes(
               durationMs: row.duration_ms ?? 0,
             },
             simulated: row.simulated,
+            uploaded: input.uploaded === true,
             costCents: row.cost_cents,
             createdAt: row.created_at.toISOString(),
             text: input.text,
-            voice: voiceName(input.voiceId),
+            voice: voiceOf(input),
             ...toFreshness(changes, acceptances.get(row.id)),
           };
         });
@@ -105,7 +110,8 @@ function changesOfTake(
       after: line.text,
     });
   }
-  if (input.voiceId !== line.voiceId) {
+  // 录音是人自己的声音，和角色选的音色没有关系。
+  if (!input.uploaded && input.voiceId !== line.voiceId) {
     changes.push({
       key: 'voice',
       value: line.voiceId ?? '',

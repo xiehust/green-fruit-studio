@@ -1,10 +1,12 @@
 import {
+  isVideoProtocol,
   type ModelSettings,
   needsKey,
   PROTOCOL_LABELS,
-  PROTOCOLS,
   type Protocol,
   type Provider,
+  TEXT_PROTOCOLS,
+  VIDEO_PROTOCOLS,
 } from '@green-fruit/shared';
 import { ChevronRight } from 'lucide-react';
 import { type FormEvent, useRef, useState } from 'react';
@@ -18,7 +20,18 @@ import { connectionOf, emptyProvider, KeyFields, ProviderFields } from './Provid
 import { ProviderMark } from './ProviderMark.tsx';
 
 /** 先选接口类型。第一次打开、还没有供应商时，也从这里开始。 */
-export function ChooseProtocol({ first, search }: { first: boolean; search: string }) {
+export function ChooseProtocol({
+  first,
+  search,
+  added,
+}: {
+  /** 还没有接入文字模型。 */
+  first: boolean;
+  search: string;
+  /** 已经加过的视频供应商，每种只能有一个。 */
+  added: readonly Protocol[];
+}) {
+  const videos = VIDEO_PROTOCOLS.filter((protocol) => !added.includes(protocol));
   return (
     <div className="group new-provider">
       <header className="group">
@@ -39,24 +52,39 @@ export function ChooseProtocol({ first, search }: { first: boolean; search: stri
           <p className="lead">先选接口类型。不确定的话，看供应商的文档写的是兼容哪一种。</p>
         )}
       </header>
-      <ul className="protocols">
-        {PROTOCOLS.map((protocol) => (
-          <li key={protocol} className="protocol">
-            <ProviderMark kind={protocol} name={PROTOCOL_LABELS[protocol]} size="large" />
-            <div className="protocol-text">
-              <h2>
-                <Link to={{ pathname: `/models/new/${protocol}`, search }}>
-                  {PROTOCOL_LABELS[protocol]}
-                </Link>
-              </h2>
-              <p>{PROTOCOL_GUIDES[protocol].fits}</p>
-              <p className="muted">要准备：{PROTOCOL_GUIDES[protocol].prepare}</p>
-            </div>
-            <ChevronRight size={18} aria-hidden />
-          </li>
-        ))}
-      </ul>
+      <section className="group" aria-labelledby="text-title">
+        <h2 id="text-title">文字模型</h2>
+        <Protocols protocols={TEXT_PROTOCOLS} search={search} />
+      </section>
+      {videos.length > 0 && (
+        <section className="group" aria-labelledby="video-title">
+          <h2 id="video-title">视频模型（会真的花钱）</h2>
+          <Protocols protocols={videos} search={search} />
+        </section>
+      )}
     </div>
+  );
+}
+
+function Protocols({ protocols, search }: { protocols: readonly Protocol[]; search: string }) {
+  return (
+    <ul className="protocols">
+      {protocols.map((protocol) => (
+        <li key={protocol} className="protocol">
+          <ProviderMark kind={protocol} name={PROTOCOL_LABELS[protocol]} size="large" />
+          <div className="protocol-text">
+            <h3>
+              <Link to={{ pathname: `/models/new/${protocol}`, search }}>
+                {PROTOCOL_LABELS[protocol]}
+              </Link>
+            </h3>
+            <p>{PROTOCOL_GUIDES[protocol].fits}</p>
+            <p className="muted">要准备：{PROTOCOL_GUIDES[protocol].prepare}</p>
+          </div>
+          <ChevronRight size={18} aria-hidden />
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -108,6 +136,15 @@ export function NewProvider({
           <p className="muted">{PROTOCOL_GUIDES[protocol].fits}</p>
         </div>
       </header>
+      {protocol === 'sand_ai' && (
+        <p>
+          到{' '}
+          <a href="https://platform.sandai.cn" target="_blank" rel="noreferrer">
+            Sand.ai 开放平台
+          </a>
+          实名认证、充值，再新建一个 API 密钥，粘贴到下面。
+        </p>
+      )}
       <ProviderFields form={form} onChange={setForm} fixedProtocol />
       <KeyFields
         auth={form.auth}
@@ -131,7 +168,7 @@ export function NewProvider({
           variant="primary"
           disabled={busy || (withKey && !settings.canSaveKeys)}
         >
-          保存，下一步加模型
+          {isVideoProtocol(protocol) ? '保存' : '保存，下一步加模型'}
         </Button>
         <ButtonLink to={{ pathname: '/models/new', search }} variant="quiet">
           换一种接口
