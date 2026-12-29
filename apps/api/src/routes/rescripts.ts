@@ -107,7 +107,7 @@ export function rescriptRoutes(
     if (model.problem) throw new ApiError(409, 'not_ready', model.problem);
     const { quote, input, cents, workId } = await quotePart(db, model, id, paragraphs);
     if (quote.fingerprint !== fingerprint) {
-      const message = '文字模型、单价或者已有的角色和地点刚刚变了，没有提交。请看过最新的再确认';
+      const message = '语言模型、单价或者已有的角色和地点刚刚变了，没有提交。请看过最新的再确认';
       throw new ApiError(409, 'quote_changed', message);
     }
     await submitJobs(db, {
