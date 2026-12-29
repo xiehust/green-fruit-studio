@@ -274,7 +274,8 @@ test('画布上选中了镜头：顶栏的从头放，抽屉放大时从它开�
   await expect(fullTrack(page)).toHaveAttribute('aria-valuetext', /^镜头 1，/);
   await full(page).getByRole('button', { name: '关闭' }).click();
   await expect(full(page)).toBeHidden();
-  await page.getByRole('button', { name: '整集预演', pressed: false }).click();
+  const tabs = page.getByRole('group', { name: '下面显示什么' });
+  await tabs.getByRole('button', { name: '整集预演' }).click();
   await at(page, 2);
   await strip(page).getByRole('button', { name: '全屏看' }).click();
   await expect(fullTrack(page)).toHaveAttribute('aria-valuetext', /^镜头 2 /);
