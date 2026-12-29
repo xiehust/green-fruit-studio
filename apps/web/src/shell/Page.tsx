@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect } from 'react';
+import { type ReactNode, type Ref, useEffect } from 'react';
 import { Outlet, useLocation } from 'react-router';
 import { classes } from '../ui/classes.ts';
 import { PageBoundary } from './PageBoundary.tsx';
@@ -52,6 +52,7 @@ export function Workspace({
   inspectorLabel,
   footer,
   inert = false,
+  mainRef,
   children,
 }: {
   title: string;
@@ -61,12 +62,14 @@ export function Workspace({
   footer?: ReactNode;
   /** 正在提交，不接受操作。 */
   inert?: boolean;
+  /** 中间那一栏，要量它有多大时用。 */
+  mainRef?: Ref<HTMLDivElement>;
   children: ReactNode;
 }) {
   useTitle(title);
   return (
     <>
-      <div className="workspace-main" tabIndex={-1} inert={inert}>
+      <div ref={mainRef} className="workspace-main" tabIndex={-1} inert={inert}>
         {children}
       </div>
       {inspector && (

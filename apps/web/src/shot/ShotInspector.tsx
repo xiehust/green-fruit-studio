@@ -1,19 +1,24 @@
-import { BLOCKING_MAX_LENGTH, needsPerson } from '@green-fruit/shared';
+import { needsPerson, type SegmentReference } from '@green-fruit/shared';
+import { History, Lock } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router';
 import { GeneratePanel } from '../generate/GeneratePanel.tsx';
 import { JobCard } from '../JobCard.tsx';
+import { ImageThumb } from '../MediaPlayer.tsx';
 import { describeBoth } from '../money.ts';
 import { expiredCandidate, NextSteps } from '../NextSteps.tsx';
 import { RefreshProblem } from '../RefreshProblem.tsx';
 import { SaveSection } from '../SaveSection.tsx';
-import { CastFields, DetailFields, describeShot, LineFields, MainFields } from '../ShotFields.tsx';
+import { CastFields, DetailFields, describeShot, MainFields } from '../ShotFields.tsx';
+import { Badge } from '../ui/Badge.tsx';
 import { Button } from '../ui/Button.tsx';
-import { TextArea } from '../ui/Field.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { Panel } from '../ui/Panel.tsx';
 import { type TabItem, Tabs } from '../ui/Tabs.tsx';
+import { BlockingFields } from './BlockingFields.tsx';
+import { Lines } from './Lines.tsx';
+import { referencePath } from './References.tsx';
 import { ShotProvider, type ShotTab, useShot } from './ShotProvider.tsx';
-import { SpeechCard } from './Speech.tsx';
 
 /**
  * 一个镜头的右边一栏：画面和台词、生成、记录。只要镜头编号，自己读取和保存。
@@ -84,8 +89,9 @@ const Dot = ({ text }: { text: string }) => (
 );
 
 function ContentTab() {
-  const { shot, characters, editor, unsaved, jobs, stale, read, refresh } = useShot();
+  const { characters, editor, jobs, preview } = useShot();
   const fields = { form: editor.form, onChange: editor.edit };
+  const count = jobs.candidates.length;
   return (
     <>
       <form
@@ -96,58 +102,43 @@ function ContentTab() {
         }}
       >
         <MainFields {...fields} />
+        <Lines />
         <CastFields {...fields} characters={characters} />
-        <LineFields {...fields} characters={characters} />
+        <PlaceField references={preview.references} />
         <DetailFields {...fields} />
+        {count > 0 && (
+          <p className="inspector-note">
+            <History size={15} aria-hidden />
+            改了会让已有的 {count} 个候选标为“可能过期”，不会自动重做。
+          </p>
+        )}
         <SaveSection editor={editor} describe={(saved) => describeShot(saved, characters)} />
       </form>
       <BlockingFields />
-      {shot.lines.length > 0 && (
-        <SpeechCard
-          shot={shot}
-          characters={characters}
-          jobs={jobs}
-          unsaved={unsaved}
-          stale={stale !== ''}
-          read={read}
-          onChanged={refresh}
-        />
-      )}
     </>
   );
 }
 
-function BlockingFields() {
-  const { blocking: editor, editor: shotEditor } = useShot();
-  // 两人以上同场。不写站位的话，谁在哪边由模型决定，所以自动展开。
-  const crowded = shotEditor.form.cast.length >= 2;
+/** 镜头在哪里。地点属于这一场，在左边的列表里改。 */
+function PlaceField({ references }: { references: readonly SegmentReference[] }) {
+  const place = references.find(({ kind }) => kind === 'location');
+  if (!place) return null;
   return (
-    <details
-      className="inspector-section"
-      open={crowded || editor.changed || editor.saved.blocking !== ''}
-    >
-      <summary>开场站位（可以留空，两人以上同场时建议填写）</summary>
-      <form
-        className="form"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void editor.save();
-        }}
-      >
-        <TextArea
-          label="开场站位"
-          value={editor.form.blocking}
-          onChange={(blocking) => editor.edit({ blocking })}
-          maxLength={BLOCKING_MAX_LENGTH}
-          rows={2}
-          placeholder="例如：阿栀站在左侧朝右看，陆沉在右侧背对镜头，中间隔着一张长椅"
-        />
-        <SaveSection
-          editor={editor}
-          describe={({ blocking }) => [{ label: '开场站位', value: blocking }]}
-        />
-      </form>
-    </details>
+    <div className="field">
+      <span className="field-label">地点</span>
+      <Link to={referencePath(place)} className="place-field">
+        <ImageThumb imageId={place.images[0]?.id ?? null} />
+        <span className="cut">{place.name}</span>
+        {place.number === null ? (
+          <Badge tone="warn">还没定稿</Badge>
+        ) : (
+          <Badge tone="ok" icon={Lock}>
+            第 {place.number} 版
+          </Badge>
+        )}
+      </Link>
+      <p className="hint">地点跟着这一场走，在左边场的菜单里改。</p>
+    </div>
   );
 }
 

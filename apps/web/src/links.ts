@@ -35,8 +35,10 @@ export function todoPath(todo: HomeTodo): string | null {
       return first ? jobPath(workId, { id: first.jobId, shotId: first.shot.id }) : null;
     }
     case 'to_select':
-    case 'expired':
       return `/shots/${todo.shots[0]?.id}`;
+    case 'expired':
+      // 直接打开怎么处理的那几步。
+      return `/shots/${todo.shots[0]?.id}#next`;
     case 'unapproved': {
       const [only, ...others] = todo.references;
       if (!only || others.length > 0) return `/works/${workId}/settings`;

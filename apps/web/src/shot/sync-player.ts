@@ -22,8 +22,10 @@ export type Playable = Pick<
   | 'removeEventListener'
 >;
 
-/** 差得比这个少就不管：不到半帧，看不出来。 */
-const IGNORED_SECONDS = 0.008;
+/** 差得比这个多才开始追：不到半帧，看不出来。每次改速度，浏览器自己也会抖一下，所以不能一直改。 */
+const START_SECONDS = 0.015;
+/** 追到差这么少就停。 */
+const STOP_SECONDS = 0.004;
 /** 差得比这个多，调速度要很久才追得上，直接跳过去。 */
 const JUMP_SECONDS = 0.2;
 /** 想在多久之内追上。 */
@@ -33,11 +35,11 @@ const RATE_RANGE = 0.25;
 const STALL_MS = 120;
 const HAVE_FUTURE_DATA = 3;
 
-/** 落后时放快，超前时放慢。返回 null 表示差得太多，要直接跳过去。 */
-export function rateFor(drift: number): number | null {
+/** 落后时放快，超前时放慢。now 是现在的速度。返回 null 表示差得太多，要直接跳过去。 */
+export function rateFor(drift: number, now: number): number | null {
   const size = Math.abs(drift);
   if (size > JUMP_SECONDS) return null;
-  if (size < IGNORED_SECONDS) return 1;
+  if (size < (now === 1 ? START_SECONDS : STOP_SECONDS)) return 1;
   const rate = 1 - drift / CATCH_UP_SECONDS;
   return Math.min(1 + RATE_RANGE, Math.max(1 - RATE_RANGE, rate));
 }
@@ -128,11 +130,13 @@ export class SyncPlayer {
     };
   }
 
-  /** 换镜头时从头开始，循环和声音的选择留着。 */
-  reset() {
+  videoOf = (id: string): Playable | undefined => this.#videos.get(id);
+
+  /** 换了镜头，从 time 开始，循环的选择留着。这时视频可能还没读到，读到之后会自己放过去。 */
+  reset(time: number) {
     this.pause();
     this.#set({ problem: '' });
-    this.seek(0);
+    this.#align(time);
   }
 
   toggle = () => (this.#state.playing || this.#state.waiting ? this.pause() : this.play());
@@ -267,9 +271,14 @@ export class SyncPlayer {
         if (currentTime < endOf(video)) void video.play().catch(() => {});
         continue;
       }
-      const rate = rateFor(video.currentTime - currentTime);
+      const rate = rateFor(video.currentTime - currentTime, video.playbackRate);
       if (rate === null) this.#place(video, currentTime);
-      else if (Math.abs(video.playbackRate - rate) > 0.004) video.playbackRate = rate;
+      else if (
+        rate !== video.playbackRate &&
+        (rate === 1 || Math.abs(video.playbackRate - rate) > 0.03)
+      ) {
+        video.playbackRate = rate;
+      }
     }
     if (waiting.length === 0) this.#stalledSince = 0;
     else if (this.#stalledSince === 0) this.#stalledSince = performance.now();

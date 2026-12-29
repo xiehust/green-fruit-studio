@@ -1,18 +1,10 @@
-import {
-  type Character,
-  type LineSpeech,
-  type Scenario,
-  type Shot,
-  type ShotJobs,
-  SPEECH_SCENARIOS,
-  type Take,
-} from '@green-fruit/shared';
+import type { Line, LineSpeech, Scenario, Take } from '@green-fruit/shared';
+import { SPEECH_SCENARIOS } from '@green-fruit/shared';
 import { Check, History, Mic, RefreshCw, Upload } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { Link } from 'react-router';
 import { BudgetMissing } from '../BudgetSummary.tsx';
 import { FreshnessNotice } from '../FreshnessNotice.tsx';
-import { MediaPlayer } from '../MediaPlayer.tsx';
 import { formatPrice, formatYuan } from '../money.ts';
 import { expiredCandidate } from '../NextSteps.tsx';
 import { Problem } from '../Problems.tsx';
@@ -23,28 +15,20 @@ import { RecordingRules, UploadRecording } from '../UploadRecording.tsx';
 import { Badge } from '../ui/Badge.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
-import { Panel } from '../ui/Panel.tsx';
 import { useSubmission } from '../useSubmission.ts';
+import { useShot } from './ShotProvider.tsx';
+import { WavePlayer } from './WavePlayer.tsx';
 
-/** 每句台词的配音：生成、上传录音、试听和选用。 */
-export function SpeechCard({
-  shot,
-  characters,
-  jobs,
-  unsaved,
-  stale,
-  read,
-  onChanged,
-}: {
-  shot: Shot;
-  characters: Character[];
-  jobs: ShotJobs;
-  unsaved: boolean;
-  /** 没有读到最新的任务，这时不能提交。 */
-  stale: boolean;
-  read: () => Promise<boolean>;
-  onChanged: () => Promise<void>;
-}) {
+/** 一句已经保存的台词，和它的配音。 */
+export interface SpeechRow {
+  line: Line;
+  speech: LineSpeech;
+  name: string;
+}
+
+/** 这个镜头的配音：每句的情况，以及提交。上面每一句和下面的按钮共用同一次提交。 */
+export function useSpeech() {
+  const { shot, characters, jobs, unsaved, stale, read } = useShot();
   const [scenario, setScenario] = useState<Scenario>('success');
   const {
     submit,
@@ -54,26 +38,12 @@ export function SpeechCard({
     blocked: isUnclear,
   } = useSubmission(`/api/shots/${shot.id}/speech`, jobs.jobs, read);
   const noBudget = jobs.budget.limitCents === null;
-  const blocked = busy || isUnclear || unsaved || stale || noBudget;
-  const rows = shot.lines.flatMap((line) => {
+  const rows = shot.lines.flatMap((line): SpeechRow[] => {
     const speech = jobs.lines.find((one) => one.lineId === line.id);
     const name = characters.find((one) => one.id === line.characterId)?.name ?? '';
     return speech ? [{ line, speech, name }] : [];
   });
-  const ready = rows.filter(({ speech }) => !speech.pending && !speech.problem);
-  const missing = ready.filter(({ speech }) => speech.takes.length === 0);
-  // 过期的在各自的提示里重做。有好几句时，才多给一个一起重做的。
-  const outdated = ready
-    .filter(({ speech }) => !speech.take && !remade(speech))
-    .filter(({ speech }) => speech.takes.length > 0);
-  const priceOf = (chosen: typeof rows) =>
-    formatPrice(
-      chosen.reduce((sum, { speech }) => sum + speech.cents, 0),
-      true,
-    );
-  // 视频没有过期时，过期的配音可以先放着。
-  const settled = jobs.candidates.length > 0 && !expiredCandidate(jobs);
-  const speak = (chosen: typeof rows) =>
+  const speak = (chosen: readonly SpeechRow[]) =>
     submit(
       {
         scenario,
@@ -81,64 +51,44 @@ export function SpeechCard({
       },
       `${chosen.length} 句配音，${priceOf(chosen)}`,
     );
+  return {
+    rows,
+    speak,
+    blocked: busy || isUnclear || unsaved || stale !== '' || noBudget,
+    busy,
+    problem,
+    unconfirmed,
+    noBudget,
+    scenario,
+    setScenario,
+  };
+}
+export type Speech = ReturnType<typeof useSpeech>;
 
+const priceOf = (rows: readonly SpeechRow[]) =>
+  formatPrice(
+    rows.reduce((sum, { speech }) => sum + speech.cents, 0),
+    true,
+  );
+
+/** 台词下面：一起生成、规则和提醒。 */
+export function SpeechFooter({ speech }: { speech: Speech }) {
+  const { shot, jobs } = useShot();
+  const { rows, speak, blocked, busy, problem, unconfirmed, noBudget } = speech;
+  const ready = rows.filter((row) => !row.speech.pending && !row.speech.problem);
+  const missing = ready.filter((row) => row.speech.takes.length === 0);
+  // 过期的在各自的提示里重做。有好几句时，才多给一个一起重做的。
+  const outdated = ready.filter(
+    (row) => !row.speech.take && !remade(row.speech) && row.speech.takes.length > 0,
+  );
+  // 视频没有过期时，过期的配音可以先放着。
+  const settled = jobs.candidates.length > 0 && !expiredCandidate(jobs);
   return (
-    <Panel id="speech" tabIndex={-1} aria-label="配音" title="配音">
-      <p className="muted">
-        生成的是模拟配音：时长按字数算，声音是起伏的单音，不是说话。语气只写进视频提示词，不影响配音。
-      </p>
-      <RecordingRules />
+    <div className="speech-footer">
       {noBudget && <BudgetMissing workId={shot.work.id} />}
-      {settled && rows.some(({ speech }) => speech.takes.length > 0 && !speech.take) && (
-        <p>现在的视频不受影响。要重新生成视频时，才需要处理下面过期的配音。</p>
+      {settled && rows.some((row) => row.speech.takes.length > 0 && !row.speech.take) && (
+        <p>现在的视频不受影响。要重新生成视频时，才需要处理上面过期的配音。</p>
       )}
-      <ul className="speech-lines">
-        {rows.map((row) => {
-          const { line, speech, name } = row;
-          return (
-            <li key={line.id} className="speech-line" aria-label={`配音：${line.text}`}>
-              <p className="speech-text">
-                <span className="muted">{name}</span> {line.text}
-              </p>
-              {speech.problem && (
-                <span className="warning-text">
-                  {speech.problem}{' '}
-                  <Link to={`/characters/${line.characterId}`}>去{name}的角色页</Link>
-                </span>
-              )}
-              {speech.pending && speech.takes.every((take) => !take.expired) && (
-                <span className="muted">正在生成，或等你处理，见“记录”</span>
-              )}
-              <Takes
-                speech={speech}
-                text={line.text}
-                onChanged={onChanged}
-                upload={
-                  <UploadRecording
-                    speech={speech}
-                    text={line.text}
-                    disabled={unsaved}
-                    onChanged={onChanged}
-                  />
-                }
-                redo={(label) =>
-                  !speech.pending &&
-                  !speech.problem && (
-                    <Button
-                      size="small"
-                      icon={RefreshCw}
-                      disabled={blocked}
-                      onClick={() => void speak([row])}
-                    >
-                      {label}（{formatYuan(speech.cents)}）
-                    </Button>
-                  )
-                }
-              />
-            </li>
-          );
-        })}
-      </ul>
       <Problem text={problem} />
       <UnconfirmedNotice unconfirmed={unconfirmed} busy={busy} />
       <div className="actions submit">
@@ -157,9 +107,69 @@ export function SpeechCard({
             都有影响，{outdated.length} 句一起重做，预计 {priceOf(outdated)}
           </Button>
         )}
-        <ScenarioSelect options={SPEECH_SCENARIOS} value={scenario} onChange={setScenario} />
+        <ScenarioSelect
+          options={SPEECH_SCENARIOS}
+          value={speech.scenario}
+          onChange={speech.setScenario}
+        />
       </div>
-    </Panel>
+      <p className="muted">
+        生成的是模拟配音：时长按字数算，声音是起伏的单音，不是说话。语气只写进视频提示词，不影响配音。
+      </p>
+      <RecordingRules />
+    </div>
+  );
+}
+
+/** 一句台词的配音：波形、试听、上传录音、选用。 */
+export function LineSpeechView({
+  row: { line, speech, name },
+  color,
+  all,
+}: {
+  row: SpeechRow;
+  color: string;
+  all: Speech;
+}) {
+  const { unsaved, refresh } = useShot();
+  return (
+    <section className="speech-line" aria-label={`配音：${line.text}`}>
+      {speech.problem && (
+        <span className="warning-text">
+          {speech.problem} <Link to={`/characters/${line.characterId}`}>去{name}的角色页</Link>
+        </span>
+      )}
+      {speech.pending && speech.takes.every((take) => !take.expired) && (
+        <span className="muted">正在生成，或等你处理，见“记录”</span>
+      )}
+      <Takes
+        speech={speech}
+        text={line.text}
+        color={color}
+        onChanged={refresh}
+        upload={
+          <UploadRecording
+            speech={speech}
+            text={line.text}
+            disabled={unsaved}
+            onChanged={refresh}
+          />
+        }
+        redo={(label) =>
+          !speech.pending &&
+          !speech.problem && (
+            <Button
+              size="small"
+              icon={RefreshCw}
+              disabled={all.blocked}
+              onClick={() => void all.speak([{ line, speech, name }])}
+            >
+              {label}（{formatYuan(speech.cents)}）
+            </Button>
+          )
+        }
+      />
+    </section>
   );
 }
 
@@ -171,12 +181,14 @@ const remade = ({ takes, take }: LineSpeech) =>
 function Takes({
   speech,
   text,
+  color,
   onChanged,
   redo,
   upload,
 }: {
   speech: LineSpeech;
   text: string;
+  color: string;
   onChanged: () => Promise<void>;
   /** 重做的按钮。现在不能重做时没有。 */
   redo: (label: string) => ReactNode;
@@ -198,33 +210,31 @@ function Takes({
     );
   };
   const show = (take: Take) => (
-    <article key={take.jobId} className="stack" aria-label={`${nameOf(take)}：${text}`}>
-      <div className="take">
-        <span className="muted">{nameOf(take)}</span>
-        {take === current && selection && (
-          <Badge tone="ok" icon={Check}>
-            已选用
-          </Badge>
-        )}
-        {take === current && !selection && !take.expired && (
-          <Badge tone="ok">{take.uploaded ? '自动用录音' : '自动用最新的'}</Badge>
-        )}
-        {take.uploaded && <Badge icon={Upload}>自己上传</Badge>}
-        {take.expired && (
-          <Badge tone="warn" icon={History}>
-            可能过期
-          </Badge>
-        )}
-        <MediaPlayer result={take.result} label={`${nameOf(take)}：${text}`} />
-        {take.quiet && (
-          <span className="warning-text">几乎听不到声音，可能没有录上。用它之前请先听一遍</span>
-        )}
-        <span className="muted">
-          {!take.uploaded && `${take.voice}，`}
-          {new Date(take.createdAt).toLocaleString('zh-CN')}，
-          {take.uploaded ? '没有花费' : formatPrice(take.costCents, take.simulated)}
-          {take === current && selection && `，${describeSelection(selection)}`}
-        </span>
+    <article key={take.jobId} className="take" aria-label={`${nameOf(take)}：${text}`}>
+      <WavePlayer result={take.result} label={`${nameOf(take)}：${text}`} color={color} />
+      <div className="take-row">
+        <div className="take-facts">
+          {take === current && selection && (
+            <Badge tone="ok" icon={Check}>
+              已选用
+            </Badge>
+          )}
+          {take === current && !selection && !take.expired && (
+            <Badge tone="ok">{take.uploaded ? '自动用录音' : '自动用最新的'}</Badge>
+          )}
+          {take.uploaded && <Badge icon={Upload}>自己上传</Badge>}
+          {take.expired && (
+            <Badge tone="warn" icon={History}>
+              可能过期
+            </Badge>
+          )}
+          <span className="muted">
+            {nameOf(take)}，{!take.uploaded && `${take.voice}，`}
+            {new Date(take.createdAt).toLocaleString('zh-CN')}，
+            {take.uploaded ? '没有花费' : formatPrice(take.costCents, take.simulated)}
+            {take === current && selection && `，${describeSelection(selection)}`}
+          </span>
+        </div>
         {(takes.length > 1 || selection) && (
           <SelectButton
             url={`/api/lines/${lineId}/selection`}
@@ -235,6 +245,9 @@ function Takes({
           />
         )}
       </div>
+      {take.quiet && (
+        <span className="warning-text">几乎听不到声音，可能没有录上。用它之前请先听一遍</span>
+      )}
       <FreshnessNotice jobId={take.jobId} freshness={take} onChanged={onChanged}>
         {affected(take)}
       </FreshnessNotice>

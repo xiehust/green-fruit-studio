@@ -64,7 +64,7 @@ export const STEPS: readonly Step[] = [
     label: '分镜',
     icon: Clapperboard,
     to: ({ workId, episodeId }) =>
-      episodeId ? `/episodes/${episodeId}` : `/works/${workId}/episodes`,
+      episodeId ? `/episodes/${episodeId}/shots` : `/works/${workId}/episodes`,
     owns: /^\/(episodes|shots)(\/|$)/,
     locked: needsConfirm,
     mark: ({ progress }) => {
