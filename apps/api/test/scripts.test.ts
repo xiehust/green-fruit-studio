@@ -226,6 +226,19 @@ test('没有预算上限也能拆，每集一个任务；重复提交只执行�
   expect(jobs).toHaveLength(3);
 });
 
+test('更新之前就打开着的页面点“开始拆”，提示刷新，没有提交', async () => {
+  const work = await me.newWork();
+  const { episodes } = await me.paste(work.id, SCRIPTS.多集 ?? '');
+  const [one = ''] = episodes.map((episode) => episode.id);
+  const { scriptEpisodes: _, ...rest } = await me.draftSubmission(work.id, [one]);
+  const response = await me.send('POST', `/api/works/${work.id}/breakdowns`, {
+    body: { ...rest, scriptEpisodeIds: [one] },
+  });
+  expect(response.statusCode).toBe(400);
+  expect(response.json().message).toContain('请刷新页面再试');
+  expect((await me.readEpisode(one)).jobs).toEqual([]);
+});
+
 test('在别处又拆过一次的不提交：没有刷新的页面，和晚到的那一份', async () => {
   const work = await me.newWork();
   const { episodes } = await me.paste(work.id, SCRIPTS.多集 ?? '');
