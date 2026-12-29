@@ -174,6 +174,10 @@ test('拆分稿：别处改的马上看得到；没收到确认的回答时，�
   await other.getByRole('button', { name: '和下一个合并' }).click();
   await saved(other);
   await expect.poll(() => count(page), SOON).toBe(before - 1);
+  // 那是别处做的，这里不能撤掉，只说明原因。
+  await page.getByRole('button', { name: /^撤销/ }).click();
+  await expect(page.getByText('不是在这个页面里做的')).toBeInViewport();
+  expect(await count(page)).toBe(before - 1);
   // 接着在这边改，不会冲突。
   await card(page, 1).click();
   await page.getByRole('button', { name: '和下一个合并' }).click();
@@ -259,6 +263,12 @@ test('正拖着镜头时画布不变，松开之后才换成新的', async ({ pa
   await openLive(page, `/episodes/${episodeId}`);
   const shot = page.locator(`[data-shot="${shotId}"]`);
   await expect(shot).toContainText('抬起伞沿');
+  // 按下之前焦点在别处：它失去焦点，不算松开了鼠标。
+  await page
+    .getByLabel('动作')
+    .or(page.getByRole('link', { name: '设定' }))
+    .first()
+    .focus();
   const box = await shot.boundingBox();
   if (!box) throw new Error('看不到镜头');
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -315,7 +325,8 @@ test('看不见的标签页断开，别处改了也不读；回来时补读', as
   await expect.poll(streams).toBe(0);
   const requests: string[] = [];
   page.on('request', (request) => {
-    if (request.url().includes('/api/')) requests.push(request.url());
+    // 刚打开时的图片可能这时才开始下载。
+    if (/\/api\/(?!media)/.test(request.url())) requests.push(request.url());
   });
   await change(`/api/shots/${shotId}`, 2, { action: '看不见时改的' });
   await page.waitForTimeout(1500);

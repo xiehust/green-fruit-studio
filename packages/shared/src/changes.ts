@@ -43,7 +43,7 @@ export type ChangesMessage =
   | { type: 'beat' };
 
 /** 隔这么久说一次 beat。 */
-export const CHANGES_BEAT_MS = 15_000;
+export const CHANGES_BEAT_MS = 5000;
 
 /** 镜头右边打开的是哪个标签。 */
 export const SHOT_TABS = ['content', 'generate', 'records'] as const;

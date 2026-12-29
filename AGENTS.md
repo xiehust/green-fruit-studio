@@ -39,6 +39,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 加了网页上看得到的新表，在自己的迁移里调用 `watch_changes`，照着 `0016_changes.ts` 写；看不到的写进 `packages/db/src/changes.ts` 的 `NOT_WATCHED`。两样都没有，`changes.test.ts` 不过。加了新的一类，也写进 `CHANGE_KINDS`，再让用到它的页面看它。
   - 页面显示服务器上的内容，都要接上 `useKeepFresh`：回到页面、写过之后和别处改了，都走它的同一个 `read`，不要另外去听。`affects` 只写真的会变的那几类，一集里别的镜头做完了也会说一声。`loaded` 传接口返回的那一份，它靠这个知道哪些变化已经在里面。`useBackground` 已经接好，只要写 `affects`。
   - 换上新内容之前等人松开鼠标（`ui/pointer.ts`），`useLatest` 和 `useBackground` 已经做了；另外写读取的也要等。
+  - 重新读到的内容会让页面整块换掉时（从没有到有、换成别的一集），对话框和写到一半的表单要放在换掉的那一块外面；地址里没有写明看哪一个的，打开之后要记住，别处变了不能自己换走。
   - 连着的时候定时刷新放慢到 30 秒，断开时照旧，所以两种情况都要能用。端到端测试要看断开时怎样，或者要让页面停在旧的内容上，在打开页面之前调用 `stayBehind`。
   - 一个浏览器只有一个窗口连着服务，别的由它转告：浏览器到同一个地址最多同时开 6 个连接，不能再加别的一直开着的连接。
   - 改了这些，单独跑 `LIVE_LOAD=1 npx playwright test e2e/live-load`，看 60 个任务连着做完时读了多少次、卡不卡。
@@ -98,6 +99,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 剧本页（`apps/web/src/script`）的保存都在 `breakdown-editing.ts`，不依赖 React：先用 `applyOperations` 在界面上算出来，再依次发给服务器。改了它，照着 `apps/api/test/breakdown-editing.test.ts` 加一条，那里接的是真的接口。
   - 页面上的操作用 `useRewriting` 的 `act`，会让正在改写的镜头消失时它先问；要关掉表单的先调用 `leave`。对话框和表单用 `tryRun`：没做成时返回原因，写在里面，不关掉，填的内容留着。
   - 没有存上的、冲突的都写在 `EditNotices` 里，它不跟着镜头滚走，新的修改也不能清掉它。没收到回答时先按 `saveId` 在历史里查清楚。会新建东西的、碰到的东西在别处变过的，不提供“再做一次”，把写的内容列出来（加了新的操作，也写进 `lost.ts`）。
+  - 撤销只撤这个标签页里做的（`own-saves.ts`），不能撤掉别处的改动；撤不了的按了要说明原因。退回以前的任何一版用“以前的版本”。正写着时别处确认了，先不换成只读的。
   - 改写镜头的表单和对话框只记主人改过的字段和它原来的内容（`edits.ts`，对话框用 `useEdits`），不和现在的内容比较去猜改了什么；两边都改了就让主人选。
   - 动作里的字，只有整段照抄原文、前后都是句子的分界、主人又没有改写过（`isRewritten`）时，程序才能去掉；其余的不动，记进 `leftover` 提醒主人看。还没有人念、正在问主人的字，问清楚之前仍算叙述，留在动作里。
 - 剧本页加了新的问题，要在 `IssuesPane.tsx` 的 `KINDS` 里写图标和合在一起时的说法；有几种办法、程序又没有倾向的，按 `undecided` 显示。

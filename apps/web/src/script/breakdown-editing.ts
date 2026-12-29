@@ -10,6 +10,7 @@ import {
 } from '@green-fruit/shared';
 import { ApiFailure, api } from '../api.ts';
 import { canRedo, describeStep } from './lost.ts';
+import { isOwnSave, rememberSave } from './own-saves.ts';
 import { share } from './share.ts';
 
 /**
@@ -65,14 +66,20 @@ export interface EditingState {
   gone: boolean;
 }
 
-const start = (saved: Breakdown) => ({
-  saved,
-  content: saved.content,
-  queue: [] as Step[],
-  unsent: null,
-  timeline: Array.from({ length: saved.version }, (_, index) => index + 1),
-  position: saved.version - 1,
-});
+/** 能撤销的只有最后连着的、在这里做的几步。再往前是别处做的，撤掉就把别人的改动撤了。 */
+function start(saved: Breakdown) {
+  const madeBy = new Map(saved.history.map(({ version, saveId }) => [version, saveId]));
+  let base = saved.version;
+  while (base > 1 && isOwnSave(madeBy.get(base) ?? '')) base -= 1;
+  return {
+    saved,
+    content: saved.content,
+    queue: [] as Step[],
+    unsent: null,
+    timeline: Array.from({ length: saved.version - base + 1 }, (_, index) => base + index),
+    position: saved.version - base,
+  };
+}
 
 type Timeline = Pick<EditingState, 'timeline' | 'position'>;
 /** 这一步存成第 version 版之后，撤销和重做的位置。 */
@@ -91,6 +98,8 @@ const ahead = ({ saved, queue, timeline, position }: EditingState): Timeline =>
 
 const MOVES = { undo: '撤销', redo: '重做' };
 const BLOCKED = '刚才点的没有做：前面的修改还没有存上，请先点“再保存一次”';
+const NOT_OWN =
+  '没有撤销：再往前的修改不是在这个页面里做的，不能从这里撤掉。要退回以前的样子，请点“以前的版本”选一版';
 const WAIT = '刚才点的没有做：正在撤销或退回，请等一下再试';
 
 export class BreakdownEditing {
@@ -131,6 +140,7 @@ export class BreakdownEditing {
   }
   /** 显示的内容、排队的步骤和它将来的版本号一起变。 */
   #enqueue(step: Step, next: BreakdownContent | undefined) {
+    rememberSave(step.saveId);
     const { content, queue, saved } = this.#state;
     const shown = next ? share(content, next) : content;
     if (next) this.#contents.set(saved.version + queue.length + 1, shown);
@@ -139,6 +149,10 @@ export class BreakdownEditing {
   }
   get canUndo() {
     return ahead(this.#state).position > 0;
+  }
+  /** 前面还有修改，但不是在这里做的。这时按撤销只说明原因。 */
+  get isUndoBlocked() {
+    return !this.canUndo && (this.#state.timeline[0] ?? 1) > 1;
   }
   get canRedo() {
     const { timeline, position } = ahead(this.#state);
@@ -174,9 +188,10 @@ export class BreakdownEditing {
   /** 退回到某一版，之后还能再退回来。 */
   readonly revert = (to: number) => this.#revert(to, null);
   /** 不用等前面的存好，连着按几次就撤销几步。 */
-  readonly undo = () => {
+  readonly undo = async () => {
+    if (this.isUndoBlocked) return this.#update({ problem: NOT_OWN });
     const { timeline, position } = ahead(this.#state);
-    return this.#revert(timeline[position - 1], 'undo');
+    await this.#revert(timeline[position - 1], 'undo');
   };
   readonly redo = () => {
     const { timeline, position } = ahead(this.#state);
@@ -199,7 +214,7 @@ export class BreakdownEditing {
   get isSettled() {
     return this.#state.queue.length === 0 && this.#state.unsent === null;
   }
-  /** 别处改过或确认了：换成最新的。写到一半的表单只记着改过的字段，不受影响。 */
+  /** 别处改过或确认了：换成最新的。写到一半的表单只记着改过的字段，不受影响。之前做的就不能再撤销了。 */
   readonly adopt = (latest: Breakdown) => {
     const { saved, content } = this.#state;
     const isNewer =

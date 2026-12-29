@@ -136,8 +136,9 @@ function Editor({
     void open(shot, kind === 'line' ? id : undefined);
   }
   const undo = useCallback(async () => {
-    if (await rewriting.leave()) await editor.undo();
-  }, [rewriting.leave, editor.undo]);
+    // 撤不了的只是说明原因，写到一半的不用先问。
+    if (editor.isUndoBlocked || (await rewriting.leave())) await editor.undo();
+  }, [rewriting.leave, editor.undo, editor.isUndoBlocked]);
   const redo = useCallback(async () => {
     if (await rewriting.leave()) await editor.redo();
   }, [rewriting.leave, editor.redo]);
@@ -301,7 +302,7 @@ function useNewest(
 
 /** Ctrl + Z 撤销，Ctrl + Shift + Z 重做。正在输入文字时，由浏览器撤销输入的字。 */
 function useShortcuts(
-  { readOnly, canUndo, canRedo }: BreakdownEditor,
+  { readOnly, canUndo, canRedo, isUndoBlocked }: BreakdownEditor,
   undo: () => Promise<void>,
   redo: () => Promise<void>,
 ) {
@@ -313,9 +314,10 @@ function useShortcuts(
         event.target instanceof Element && event.target.closest('input, textarea, [role=dialog]');
       if (isTyping) return;
       event.preventDefault();
-      if (event.shiftKey ? canRedo : canUndo) void (event.shiftKey ? redo() : undo());
+      if (event.shiftKey ? canRedo : canUndo || isUndoBlocked)
+        void (event.shiftKey ? redo() : undo());
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [readOnly, undo, redo, canUndo, canRedo]);
+  }, [readOnly, undo, redo, canUndo, canRedo, isUndoBlocked]);
 }

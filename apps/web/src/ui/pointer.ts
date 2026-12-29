@@ -36,8 +36,10 @@ export function watchPointer() {
     isDragging = true;
   });
   on('dragend', drop);
-  // 在窗口外面松开的，收不到松开。
-  on('blur', drop);
+  // 在窗口外面松开的，收不到松开。页面里的输入框失去焦点也会经过这里，那不算。
+  on('blur', ({ target }) => {
+    if (target === window) drop();
+  });
   on('pointermove', (event) => {
     if (isPressed && (event as PointerEvent).buttons === 0) release();
   });
