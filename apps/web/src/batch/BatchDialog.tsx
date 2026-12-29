@@ -30,6 +30,7 @@ import { useRefreshOnReturn } from '../useRefreshOnReturn.ts';
 import { useSubmission } from '../useSubmission.ts';
 import { BatchList } from './BatchList.tsx';
 import { CancelBatch, SubmittedBatch } from './BatchProgress.tsx';
+import { UnsavedChoice, useUnsavedChoice } from './UnsavedChoice.tsx';
 import { useBatchQuote } from './useBatchQuote.ts';
 import { describeCount, describeLeft, describeProgress } from './words.ts';
 
@@ -84,12 +85,14 @@ function Loaded({ open, onClose, title, scope, initial, onChanged }: BatchDialog
     if (open) await read();
   }, [open, read]);
   useRefreshOnReturn(refresh);
+  const unsaved = useUnsavedChoice(quote, open, read);
   const submission = useSubmission('/api/batches', quote?.recent ?? [], readAll, setSubmitted);
   const { unconfirmed, blocked, settle } = submission;
   const landed = unconfirmed?.state === 'landed' ? unconfirmed.requestId : null;
   const requestId = submitted ?? landed;
 
   function close() {
+    unsaved.reset();
     // 还没有弄清的那一份要记着，再打开时接着处理；其余的下次重新选。
     if (!blocked) {
       setChoice({ ...DEFAULTS, ...initial });
@@ -140,15 +143,18 @@ function Loaded({ open, onClose, title, scope, initial, onChanged }: BatchDialog
               </section>
             ))}
             <BatchList quote={quote} excluded={excluded} onExclude={setExcluded} />
-            <Footer
-              quote={quote}
-              options={options}
-              models={loaded}
-              isCurrent={isCurrent}
-              failure={failure?.message ?? ''}
-              submission={submission}
-              read={read}
-            />
+            <div className="batch-bottom">
+              <UnsavedChoice choice={unsaved} />
+              <Footer
+                quote={quote}
+                options={options}
+                models={loaded}
+                isCurrent={isCurrent && !unsaved.isAsking}
+                failure={failure?.message ?? ''}
+                submission={submission}
+                read={read}
+              />
+            </div>
           </div>
         )}
       </LoadedView>

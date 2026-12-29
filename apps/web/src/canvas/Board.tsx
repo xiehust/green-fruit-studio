@@ -1,4 +1,4 @@
-import type { BatchQuote, EpisodeCanvas, EpisodeProgress } from '@green-fruit/shared';
+import type { EpisodeCanvas, EpisodeProgress } from '@green-fruit/shared';
 import {
   Background,
   MiniMap,
@@ -16,7 +16,7 @@ import { type BoardNode, buildNodes, useStableNodes } from './board-nodes.ts';
 import { type Box, dropIndex, layoutCanvas, PANE_MARGIN, shotToward } from './layout.ts';
 import { stepOver } from './moving.ts';
 import { BoardContext, NODE_TYPES } from './nodes.tsx';
-import { priceOf } from './prices.ts';
+import { type FillQuote, priceOf } from './prices.ts';
 import type { Target } from './state.ts';
 import { Toolbar } from './Toolbar.tsx';
 import { usePaneSize } from './usePaneSize.ts';
@@ -29,7 +29,7 @@ interface Props {
   /** 选中的镜头展开了制作过程。 */
   isExpanded: boolean;
   playingShotId: string | null;
-  quote: BatchQuote | null;
+  quote: FillQuote;
   onSelect: (target: Target, expand?: boolean) => void;
   /** 打开一个镜头的页面。 */
   onOpen: (shotId: string) => void;
@@ -105,11 +105,15 @@ function Flow({
     ),
   );
   const boxOf = (shotId: string) => layout.shots.find(({ id }) => id === shotId)?.box;
+  /** 选中的镜头，展开着的话连同下面的制作过程。 */
+  const openedBox = (): Box | undefined => {
+    const box = selectedShot ? boxOf(selectedShot) : undefined;
+    const process = layout.process?.box;
+    return box && process ? { ...box, height: process.y + process.height - box.y } : box;
+  };
 
   // 打开时按宽度放好，从上面开始；地址里写着镜头的，直接停在那个镜头。
-  const [initial] = useState(() =>
-    startAt(layout, pane, selectedShot ? boxOf(selectedShot) : undefined),
-  );
+  const [initial] = useState(() => startAt(layout, pane, openedBox()));
 
   /** 不在看得见的地方时才移过去，刚好露出来就停。上面一行收起来时，下面的不跟着跳。 */
   const reveal = (box: Box, shiftY: number) => {
@@ -131,10 +135,16 @@ function Flow({
         : 0;
     const next = { x, y: y - shiftY * zoom, zoom };
     if (shiftY !== 0) void flow.setViewport(next);
-    if (dx !== 0 || dy !== 0) {
-      void flow.setViewport({ x: next.x + dx, y: next.y + dy, zoom }, moving());
-    }
+    if (dx === 0 && dy === 0) return;
+    const go = () => void flow.setViewport({ x: next.x + dx, y: next.y + dy, zoom }, moving());
+    if (!isClicked.current) return go();
+    isClicked.current = false;
+    waiting.current = setTimeout(go, DOUBLE_CLICK_MS);
   };
+  /** 刚用鼠标点了镜头。可能是双击的第一下，马上移走的话，第二下就点到别处去了。 */
+  const isClicked = useRef(false);
+  const waiting = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(waiting.current), []);
   const center = (box: Box, zoom: number) =>
     void flow.setCenter(box.x + box.width / 2, box.y + box.height / 2, { zoom, ...moving() });
   const fit = () => {
@@ -153,11 +163,9 @@ function Flow({
   useLayoutEffect(() => {
     const old = before.current.shots.find(({ id }) => id === selectedShot)?.box;
     before.current = layout;
-    const now = selectedShot && boxOf(selectedShot);
-    if (!now) return;
-    const { process } = layout;
-    const bottom = process ? process.box.y + process.box.height : now.y + now.height;
-    reveal({ ...now, height: bottom - now.y }, old ? now.y - old.y : 0);
+    const now = openedBox();
+    clearTimeout(waiting.current);
+    if (now) reveal(now, old ? now.y - old.y : 0);
   }, [selectedShot, openedShotId]);
 
   const scene = (shotId: string) => {
@@ -191,6 +199,7 @@ function Flow({
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.ctrlKey || event.metaKey) return;
+    isClicked.current = false;
     if (event.key === '+' || event.key === '=') void flow.zoomIn();
     else if (event.key === '-') void flow.zoomOut();
     else if (event.key === '0') fit();
@@ -228,12 +237,16 @@ function Flow({
   const reach = useRef<(key: string) => void>(() => {});
   reach.current = (key) => {
     const box = layout.references.find((one) => one.key === key)?.box;
+    isClicked.current = false;
     if (box) reveal(box, 0);
   };
   const actions = useMemo(
     () => ({
       onSelect,
-      onExpand: (id: string) => onSelect({ kind: 'shot', id }, true),
+      onExpand: (id: string, byMouse: boolean) => {
+        isClicked.current = byMouse;
+        onSelect({ kind: 'shot', id }, true);
+      },
       onOpen,
       onFill,
       onSlot,
@@ -241,7 +254,7 @@ function Flow({
     }),
     [onSelect, onOpen, onFill, onSlot],
   );
-  const whole = quote && priceOf(quote);
+  const whole = priceOf(quote);
   const selectedBox = selectedShot ? boxOf(selectedShot) : undefined;
   return (
     <BoardContext value={actions}>
@@ -273,6 +286,8 @@ function Flow({
           panOnScroll
           zoomOnDoubleClick={false}
           nodeDragThreshold={6}
+          // 自己动手移了画布，就不用再替人移。
+          onMoveStart={(event) => event && clearTimeout(waiting.current)}
           onNodeDrag={onNodeDrag}
           onNodeDragStop={onNodeDragStop}
           onPaneClick={() => target && onSelect(null)}
@@ -281,19 +296,21 @@ function Flow({
           <Background gap={20} size={1.5} />
           <Wires layout={layout} canvas={canvas} target={target} />
           {drag && <DropMark siblings={scene(drag.shotId)} drag={drag} />}
-          <MiniMap<BoardNode>
-            ariaLabel="小地图"
-            pannable
-            zoomable
-            nodeClassName={(node) => node.className ?? ''}
-            nodeBorderRadius={12}
-            width={168}
-            height={116}
-          />
-          {whole?.text && (
+          {(!openedShotId || pane.width >= ROOM_FOR_MAP) && (
+            <MiniMap<BoardNode>
+              ariaLabel="小地图"
+              pannable
+              zoomable
+              nodeClassName={(node) => node.className ?? ''}
+              nodeBorderRadius={12}
+              width={168}
+              height={116}
+            />
+          )}
+          {whole && (whole.text || !whole.isRead) && (
             <Panel position="bottom-center" className="canvas-fill">
               <Button variant="primary" icon={Zap} onClick={() => onFill('episode')}>
-                补齐整集 · {whole.text}
+                补齐整集{whole.text && ` · ${whole.text}`}
               </Button>
             </Panel>
           )}
@@ -306,6 +323,11 @@ function Flow({
     </BoardContext>
   );
 }
+
+/** 第一下和第二下隔得比这短，算双击。 */
+const DOUBLE_CLICK_MS = 350;
+/** 画布比这窄时，小地图会盖住展开的候选和价格，先收起来。 */
+const ROOM_FOR_MAP = 1000;
 
 /** 移过去之后，离边上留这么多。 */
 const EDGE = 16;

@@ -48,6 +48,9 @@ export function ShotProcess({
   const { choose, busy, problem } = useChoose(shot.segment.id, jobs, refresh);
   /** 正在放哪一个：一句配音，或者一个候选。一次只放一个。 */
   const [playing, setPlaying] = useState<string | null>(null);
+  /** 停下的如果已经不是正在放的那一个，不用管。 */
+  const play = (id: string, on: boolean) =>
+    setPlaying((now) => (on ? id : now === id ? null : now));
   const spokenMs = jobs.lines.reduce((sum, { take }) => sum + (take?.durationMs ?? 0), 0);
   const jump = useJump();
   /** 去右边的“生成”，看过价格再决定。 */
@@ -57,7 +60,15 @@ export function ShotProcess({
   };
   const nameOf = (id: string) => characters.find((one) => one.id === id)?.name ?? '';
   return (
-    <>
+    // biome-ignore lint/a11y/noStaticElementInteractions: 按键都来自里面的按钮，这里只是统一处理
+    <div
+      className="canvas-process-body"
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || event.defaultPrevented) return;
+        event.preventDefault();
+        onClose();
+      }}
+    >
       <header className="canvas-process-header">
         <h3>镜头 {shot.number} 的制作过程</h3>
         <IconButton icon={X} label="收起制作过程" size="small" onClick={onClose} />
@@ -66,7 +77,12 @@ export function ShotProcess({
       <div className="canvas-process-steps">
         {shot.lines.length > 0 && (
           <>
-            <Step icon={Mic} title="配音" note={spokenMs > 0 && `${seconds(spokenMs)} 秒`}>
+            <Step
+              icon={Mic}
+              title="配音"
+              of={shot.number}
+              note={spokenMs > 0 && `${seconds(spokenMs)} 秒`}
+            >
               {/* biome-ignore lint/a11y/noNoninteractiveTabindex: 台词多时要能用键盘滚动 */}
               <ul className="canvas-lines nowheel nodrag" tabIndex={0} aria-label="台词的配音">
                 {shot.lines.map((line) => (
@@ -76,7 +92,7 @@ export function ShotProcess({
                     text={line.text}
                     speech={jobs.lines.find(({ lineId }) => lineId === line.id)}
                     isPlaying={playing === line.id}
-                    onPlay={(on) => setPlaying(on ? line.id : null)}
+                    onPlay={(on) => play(line.id, on)}
                   />
                 ))}
               </ul>
@@ -84,7 +100,12 @@ export function ShotProcess({
             <ArrowRight size={16} className="canvas-process-arrow" aria-hidden />
           </>
         )}
-        <Step icon={Video} title="候选" note={describeCandidates(jobs, running.length)}>
+        <Step
+          icon={Video}
+          title="候选"
+          of={shot.number}
+          note={describeCandidates(jobs, running.length)}
+        >
           <ul className={classes('canvas-candidates nowheel nodrag', landscape && 'landscape')}>
             {jobs.candidates.map((candidate) => (
               <CandidateTile
@@ -94,7 +115,7 @@ export function ShotProcess({
                 isSelected={jobs.selection?.jobId === candidate.jobId}
                 isPlaying={playing === candidate.jobId}
                 busy={busy}
-                onPlay={(on) => setPlaying(on ? candidate.jobId : null)}
+                onPlay={(on) => play(candidate.jobId, on)}
                 onChoose={() => void choose(candidate.jobId)}
               />
             ))}
@@ -107,8 +128,28 @@ export function ShotProcess({
           </ul>
         </Step>
       </div>
-    </>
+    </div>
   );
+}
+
+/**
+ * 移到看不见的地方就停下：看不见的还在响，人找不到从哪里关。返回的 ref 放在正在放的那一个上。
+ */
+function useStopUnseen<E extends HTMLElement>(isPlaying: boolean, onStop: () => void) {
+  const place = useRef<E>(null);
+  const stop = useRef(onStop);
+  useEffect(() => {
+    stop.current = onStop;
+  });
+  useEffect(() => {
+    if (!isPlaying || !place.current) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry && !entry.isIntersecting) stop.current();
+    });
+    observer.observe(place.current);
+    return () => observer.disconnect();
+  }, [isPlaying]);
+  return place;
 }
 
 function describeCandidates({ candidates, selection }: ShotJobs, running: number) {
@@ -120,16 +161,19 @@ function describeCandidates({ candidates, selection }: ShotJobs, running: number
 function Step({
   icon: Icon,
   title,
+  of,
   note,
   children,
 }: {
   icon: LucideIcon;
   title: string;
+  /** 哪个镜头的。右边也有一块叫“配音”，读屏软件要分得清。 */
+  of: number;
   note: ReactNode;
   children: ReactNode;
 }) {
   return (
-    <section className="canvas-process-step" aria-label={title}>
+    <section className="canvas-process-step" aria-label={`镜头 ${of} 的${title}`}>
       <h4>
         <Icon size={13} strokeWidth={2.1} aria-hidden />
         {title}
@@ -162,8 +206,9 @@ function Line({
       : speech?.take
         ? `${seconds(current.result.durationMs)} 秒`
         : '可能过期';
+  const place = useStopUnseen<HTMLLIElement>(isPlaying, () => onPlay(false));
   return (
-    <li>
+    <li ref={place}>
       {current ? (
         <IconButton
           icon={isPlaying ? Pause : Play}
@@ -184,7 +229,13 @@ function Line({
       </span>
       {isPlaying && current && (
         // biome-ignore lint/a11y/useMediaCaption: 上面就是这句台词的原文
-        <audio src={mediaUrl(current.result.mediaId)} autoPlay onEnded={() => onPlay(false)} />
+        <audio
+          src={mediaUrl(current.result.mediaId)}
+          autoPlay
+          // 放完了，或者整集预演开始放、让它停下。
+          onPause={() => onPlay(false)}
+          onEnded={() => onPlay(false)}
+        />
       )}
     </li>
   );
@@ -207,14 +258,14 @@ function CandidateTile({
   onPlay: (on: boolean) => void;
   onChoose: () => void;
 }) {
-  const tile = useRef<HTMLLIElement>(null);
+  const tile = useStopUnseen<HTMLLIElement>(isPlaying, () => onPlay(false));
   // 选用的可能排在后面，先露出来。只动这一条，不带着画布滚。
   useEffect(() => {
     const own = tile.current;
     const list = own?.parentElement;
     if (!isSelected || !own || !list) return;
     list.scrollLeft = own.offsetLeft - (list.clientWidth - own.offsetWidth) / 2;
-  }, [isSelected]);
+  }, [isSelected, tile]);
   return (
     <li ref={tile} className={classes('canvas-candidate', isSelected && 'selected')}>
       <div className="canvas-candidate-picture">
@@ -225,6 +276,8 @@ function CandidateTile({
             src={mediaUrl(result.mediaId)}
             autoPlay
             playsInline
+            // 放完了，或者整集预演开始放、让它停下。
+            onPause={() => onPlay(false)}
             onEnded={() => onPlay(false)}
             aria-label={`${name}的视频`}
           />

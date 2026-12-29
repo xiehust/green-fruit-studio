@@ -30,6 +30,7 @@ import { useLoad } from '../useLoad.ts';
 import { usePolling } from '../usePolling.ts';
 import { useRefreshOnReturn } from '../useRefreshOnReturn.ts';
 import { useVersionedForm } from '../useVersionedForm.ts';
+import { ReportUnsaved } from './UnsavedShot.tsx';
 import { UnsavedTab } from './UnsavedTab.tsx';
 
 export const SHOT_TABS = ['content', 'generate', 'records'] as const;
@@ -210,6 +211,7 @@ function Ready({
           movesFocus={asking?.id != null}
           onSettled={settle}
         />
+        <ReportUnsaved shot={editor.saved} editors={[editor, blocking]} />
       </JumpContext>
     </Context>
   );
