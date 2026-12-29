@@ -1,9 +1,16 @@
 import { recoverInterrupted, transitions } from '@green-fruit/jobs';
-import { type Job, SAMPLE_SCRIPT } from '@green-fruit/shared';
+import {
+  type EpisodeProgress,
+  groupSegments,
+  type Home,
+  type Job,
+  SAMPLE_SCRIPT,
+  type Work,
+} from '@green-fruit/shared';
 import { sql } from 'kysely';
 import { expect, test } from 'vitest';
 import { sandAiError } from '../../../test/support/sand-ai.ts';
-import { scriptClient } from '../../../test/support/script-client.ts';
+import { runBreakdowns, scriptClient } from '../../../test/support/script-client.ts';
 import { change, expectRecordsHaveFiles } from '../../api/test/support.ts';
 import { KEY, magiForEachTest, messages } from './magi-support.ts';
 import { costOf } from './support.ts';
@@ -32,8 +39,7 @@ const attention = async () => {
 };
 
 test('默认用批量：一个任务一批，按批量的价格结算，给出最晚的时间', async () => {
-  const { notes } = await context.me.preview(context.shot);
-  expect(notes.join()).not.toContain('没有结果');
+  expect((await context.me.preview(context.shot)).pending.count).toBe(0);
   const job = await submit();
   expect(job).toMatchObject({ mode: 'batch', estimatedCents: CENTS, expiresAt: null });
   context.fake.state.batchProgress = ['pending'];
@@ -52,6 +58,51 @@ test('默认用批量：一个任务一批，按批量的价格结算，给出�
   expect(candidates[0]).toMatchObject({ mode: 'batch', modelLabel: 'MAGI-2', upscale: null });
   expect(spending.real).toEqual({ reservedCents: 0, settledCents: CENTS });
   await expectRecordsHaveFiles(context.studio);
+});
+
+test('报价、整集估价、首页和集的页面，按作品默认的模型和方式算，金额对得上', async () => {
+  const { me, shot, studio } = context;
+  const url = `/api/works/${shot.work.id}`;
+  const { version } = (await me.send('GET', url)).json<Work>();
+  const defaults = { videoModel: 'magi-2', videoMode: 'batch' };
+  expect((await me.send('PATCH', url, { body: change(version, defaults) })).statusCode).toBe(200);
+  await choose(shot, null);
+  const { quote } = await me.preview(shot);
+  expect(quote).toMatchObject({ mode: 'batch', cents: CENTS });
+
+  // 同一部作品里的拆分稿：每秒的单价和报价一样，每段按 3 个候选算。
+  const scripts = scriptClient(me);
+  const { episodes } = await scripts.paste(shot.work.id, SAMPLE_SCRIPT.text);
+  const [id = ''] = episodes.map((episode) => episode.id);
+  await scripts.submit(shot.work.id, [id]);
+  await runBreakdowns(studio);
+  const { content, limits, estimate } = await scripts.latest(id);
+  const seconds = content.scenes
+    .flatMap(({ shots }) => groupSegments(shots, limits))
+    .map((shots) => shots.reduce((sum, one) => sum + one.durationMs, 0) / 1000)
+    .reduce((sum, length) => sum + Math.max(4, Math.ceil(length)), 0);
+  const video = estimate.parts.find(({ label }) => label.includes('MAGI-2（批量）'));
+  expect(video?.cents).toBe(seconds * (CENTS / 5) * 3);
+
+  const read = async () => {
+    const query = new URLSearchParams({ monthStart: '2020-01-01T00:00:00+08:00' });
+    const { works, latest, month } = (await me.send('GET', `/api/home?${query}`)).json<Home>();
+    const { spending } = (
+      await me.send('GET', `/api/episodes/${shot.episode.id}/progress`)
+    ).json<EpisodeProgress>();
+    return [
+      works[0]?.spending.real,
+      latest?.progress.spending.real,
+      month.real.video,
+      spending.real,
+      (await me.shotJobs(shot.id)).budget.spending.real,
+    ];
+  };
+  const job = await submit();
+  expect(await read()).toEqual(Array(5).fill({ reservedCents: CENTS, settledCents: 0 }));
+  await start();
+  await wait(job, 'succeeded');
+  expect(await read()).toEqual(Array(5).fill({ reservedCents: 0, settledCents: CENTS }));
 });
 
 test('报价同时给出两种方式；这一次可以改用实时，还没有结果的会提醒', async () => {
@@ -75,9 +126,8 @@ test('报价同时给出两种方式；这一次可以改用实时，还没有�
   await start();
   const slow = (await post(batch?.fingerprint, 'batch')).json<Job>();
   await wait(slow, 'submitted');
-  const { notes, offers: latest } = await me.preview(shot);
-  expect(notes.join()).toContain('还有 1 个任务没有结果（批量）');
-  expect(notes.join()).toContain('每一份都可能扣费');
+  const { pending, offers: latest } = await me.preview(shot);
+  expect(pending).toEqual({ count: 1, modes: ['batch'], paid: 0 });
   // 提醒之前的报价不能再用。
   expect((await post(realtime?.fingerprint, 'realtime')).statusCode).toBe(409);
   const fast = (await post(latest[1]?.fingerprint, 'realtime')).json<Job>();
@@ -117,6 +167,23 @@ test('提交后没有收到回答，其实已经收到：用同一个键自动�
   expect(batches()).toHaveLength(1);
   expect(context.fake.count('batch')).toBe(5);
   expect(done.costCents).toBe(CENTS);
+});
+
+test('一直查不到结果、按扣费结束的，不能当成已经付费来重新下载，要接着查', async () => {
+  context.fake.state.batchProgress = ['running'];
+  await start();
+  const job = await submit();
+  await wait(job, 'submitted');
+  await stop();
+  await context.studio.db
+    .updateTable('jobs')
+    .set({ attempts: 5 })
+    .where('id', '=', job.id)
+    .execute();
+  expect((await act(job, 'stop-waiting', { charged: true })).statusCode).toBe(200);
+  const ended = await context.me.readJob(job.id);
+  expect(ended).toMatchObject({ canDownloadAgain: false, canResume: true });
+  expect((await act(ended, 'retry-download')).statusCode).toBe(409);
 });
 
 test('过了能放心再交的时间：标为状态不明，由人决定', async () => {
@@ -312,7 +379,7 @@ test('供应商断了一会儿：不能按没有扣费结束，因为批次还�
   expect(await stopWaiting(context.studio.db, stuck, false, me.account.id)).toBe(false);
   expect(costOf(await me.readJob(job.id)).costState).toBe('reserved');
   expect((await act(job, 'stop-waiting', { charged: true })).statusCode).toBe(200);
-  expect((await me.preview(shot)).notes.join()).toContain('还有 1 个任务没有结果');
+  expect((await me.preview(shot)).pending.count).toBe(1);
   await stop();
 
   fake.recover();
@@ -548,6 +615,10 @@ test('填成还在做的别的批次：不用等它结束，马上能改填；�
   expect([same.statusCode, same.json().events.length]).toEqual([200, waiting.events.length]);
   expect((await act(job, 'resume', { providerJobId: latest.providerJobId })).statusCode).toBe(409);
   const changed = await act(job, 'resume', { providerJobId: own.id });
+  // 预算一直占着，没有释放过，不能说成“重新占用”。
+  const steps = messages(await context.me.readJob(job.id));
+  expect(steps).toContain('预算照旧占用');
+  expect(steps).not.toContain('重新占用');
   expect(changed.json()).toMatchObject({
     status: 'submitted',
     providerJobId: own.id,
@@ -634,15 +705,22 @@ test('在跑的时候换成另一个账户的密钥：编号留着，换回来�
   await wait(job, 'succeeded');
 });
 
-test.each<[string, number | null]>([
-  ['没有给时长', null],
-  ['给的时长比模型能生成的还长', 1e12],
-])('供应商%s：视频照样下载，按请求的时长结算并写明', async (_what, duration) => {
+test.each<[number | null, string]>([
+  [null, '供应商没有给时长'],
+  [0, '供应商没有给时长'],
+  // 没有超过模型能生成的，但和请求的差很多。
+  [30, '供应商说有 30 秒，和请求的差太多'],
+  [2, '供应商说有 2 秒，和请求的差太多'],
+  // 差 1 秒也不行：检查文件时差半秒就不收，结算不能比它松。
+  [4, '供应商说有 4 秒，和请求的差太多'],
+  [6, '供应商说有 6 秒，和请求的差太多'],
+  [1e12, '供应商说有 1000000000000 秒，和请求的差太多'],
+])('供应商给的时长是 %s：视频照样下载，按请求的时长结算并写明', async (duration, why) => {
   context.fake.state.outputDuration = duration;
   await start();
   const done = await wait(await submit(), 'succeeded');
   expect(costOf(done)).toEqual({ costCents: CENTS, costState: 'settled' });
-  expect(messages(done)).toContain('供应商没有给能用的时长，按请求的 5 秒结算 1.50 元');
+  expect(messages(done)).toContain(`${why}，按请求的 5 秒结算 1.50 元`);
   expect(messages(done)).toContain('文件实际');
 });
 
@@ -660,6 +738,23 @@ test('旧报价：别的页面刚提交过，要看过提醒才能再提交', as
   expect((await post(0)).statusCode).toBe(201);
   const stale = await post(1);
   expect([stale.statusCode, stale.json().error]).toEqual([409, 'quote_changed']);
+  expect((await submit()).status).toBe('queued');
+});
+
+test('旧报价：别的页面提交的那一个已经做完、没有刷新的页面也不能再提交', async () => {
+  const { me, shot } = context;
+  const { quote } = await me.preview(shot);
+  const post = () =>
+    me.send('POST', `/api/segments/${shot.segment.id}/videos`, {
+      body: { requestId: crypto.randomUUID(), fingerprint: quote?.fingerprint },
+    });
+  await start();
+  const first = await post();
+  expect(first.statusCode).toBe(201);
+  await wait(first.json<Job>(), 'succeeded');
+  const stale = await post();
+  expect([stale.statusCode, stale.json().error]).toEqual([409, 'quote_changed']);
+  expect((await me.shotJobs(shot.id)).jobs).toHaveLength(1);
   expect((await submit()).status).toBe('queued');
 });
 
@@ -793,5 +888,5 @@ test('模拟的 MAGI-2 也有批量，提交超时会自动再交，不花真钱
   expect(fake.requests).toEqual([]);
   // 只有模拟的在等时，不提醒扣费。
   await pickShot(shot);
-  expect((await me.preview(shot)).notes.join()).not.toContain('扣费');
+  expect((await me.preview(shot)).pending.count).toBe(0);
 });

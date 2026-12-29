@@ -22,7 +22,7 @@ import { ModelNotice } from './ModelNotice.tsx';
 import { ScriptWorkspace } from './ScriptWorkspace.tsx';
 import { DurationBar, ShotsPane } from './ShotsPane.tsx';
 import { SourceLegend, SourcePane } from './SourcePane.tsx';
-import { ResplitNotice } from './SplitState.tsx';
+import { type EpisodeReader, ResplitNotice } from './SplitState.tsx';
 import { NO_SELECTION, type Selection } from './selection.ts';
 import { type BreakdownEditor, useBreakdown } from './useBreakdown.ts';
 import { useRewriting } from './useRewriting.ts';
@@ -37,7 +37,7 @@ interface Props {
   sourceHeader: ReactNode;
   /** 没有读到最新内容时的提示。 */
   trouble: ReactNode;
-  onEpisodeChanged: () => Promise<void>;
+  reader: EpisodeReader;
   onShowDraft: (breakdownId: string) => void;
 }
 
@@ -60,7 +60,7 @@ function Editor({
   justSplit,
   sourceHeader,
   trouble,
-  onEpisodeChanged,
+  reader,
   onShowDraft,
 }: Props & { loaded: Breakdown; onReload: () => void }) {
   const editor = useBreakdown(loaded, onReload);
@@ -208,7 +208,7 @@ function Editor({
           episode={episode}
           focused={justSplit}
           onEditTitle={() => setDialog({ kind: 'title' })}
-          onEpisodeChanged={onEpisodeChanged}
+          reader={reader}
           onShowDraft={onShowDraft}
           onUndo={undo}
           onRedo={redo}

@@ -1,4 +1,5 @@
 import { transitions } from '@green-fruit/jobs';
+import { DURATION_TOLERANCE_MS } from '@green-fruit/media';
 import {
   type MaterialFile,
   modeOf,
@@ -161,7 +162,9 @@ export async function pollVideo(context: Context, job: JobRow, vendor: VideoVend
       // 没有给用量时，视频也已经在了，不能因此丢掉它：按请求的时长结算，并写明。
       const usage = isKnown ? status.usage : requestedUsage(job);
       const cents = modeOf(model, job.video_mode).cents(usage);
-      const basis = isKnown ? undefined : `供应商没有给能用的时长，按请求的 ${usage.seconds} 秒`;
+      const basis = isKnown
+        ? undefined
+        : `${doubtOf(job, status.usage)}，按请求的 ${usage.seconds} 秒`;
       const started = await transitions.startDownloading(db, job, cents, basis);
       if (started && !signal.aborted) {
         await download(context, { ...job, status: 'downloading', attempts: 0 }, vendor, status);
@@ -232,15 +235,27 @@ const isOtherAccount = (job: JobRow, vendor: VideoVendor) =>
 const OTHER_ACCOUNT =
   '提交之后换过密钥，现在的密钥查不到这个任务，它可能属于另一个账户。请换回原来的密钥，会自动接着查';
 
+/** 供应商说的时长和请求的相差不超过这么多秒，才照它结算。和检查文件用同一个标准，免得结算认了、检查又不认。 */
+const USAGE_TOLERANCE_SECONDS = DURATION_TOLERANCE_MS / 1000;
+
 /**
- * 用量来自供应商，可能缺失，也可能离谱。比模型能生成的还长，就不能拿来结算：金额会占满预算，
- * 太大时还存不进数据库，任务就一直卡在那里。缺了也不能当成 0。
+ * 用量来自供应商，可能缺失，也可能不对。每次都写明了要多长，所以差得多就不能拿来结算：请求 5 秒却按
+ * 30 秒算，会平白占掉预算；太大时还存不进数据库，任务就一直卡在那里。缺了也不能当成 0。
  */
 const isUsage = (job: JobRow, usage: Partial<VideoUsage> | undefined): usage is VideoUsage =>
+  isLengthAsRequested(job, usage) && Number.isInteger(usage?.images) && Number(usage?.images) >= 0;
+
+const isLengthAsRequested = (job: JobRow, usage: Partial<VideoUsage> | undefined) =>
   Number(usage?.seconds) > 0 &&
-  Number(usage?.seconds) <= (videoModelOf(job)?.capabilities.maxSeconds ?? 0) &&
-  Number.isInteger(usage?.images) &&
-  Number(usage?.images) >= 0;
+  Math.abs(Number(usage?.seconds) - requestedUsage(job).seconds) <= USAGE_TOLERANCE_SECONDS;
+
+/** 供应商给的用量为什么不能用。 */
+function doubtOf(job: JobRow, usage: Partial<VideoUsage> | undefined): string {
+  const seconds = Number(usage?.seconds);
+  if (!(seconds > 0)) return '供应商没有给时长';
+  if (!isLengthAsRequested(job, usage)) return `供应商说有 ${seconds} 秒，和请求的差太多`;
+  return '供应商没有给全用量';
+}
 
 async function queryOrPostpone(
   context: Context,

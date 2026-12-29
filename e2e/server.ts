@@ -7,20 +7,22 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createPool } from '@green-fruit/db';
 import { postgresEnv, startPostgres } from '../test/support/postgres.ts';
+import { startE2eSandAi } from './sand-ai.ts';
 import { MAIN, SPLITTING_PROVIDER_PORT, STUDIOS } from './studios.ts';
 import { allowedHosts, startTextProviders } from './text-providers.ts';
 
 /**
  * 端到端测试用的几套 studio（studios.ts），各有自己的数据库、媒体目录、接口服务和后台任务进程，共用一个
  * 临时的 PostgreSQL 容器。都在测试之前启动：中途启动容器会改变本机的网络，浏览器正在打开的页面会失败。
- * 迁移和创建管理员用的就是 README 里的命令，界面用 npm run build 的产物。文字模型的供应商是假的，
- * 不联网也不花钱，见 text-providers.ts。
+ * 迁移和创建管理员用的就是 README 里的命令，界面用 npm run build 的产物。文字模型和视频模型的供应商都是
+ * 假的，不联网也不花钱，见 text-providers.ts 和 sand-ai.ts。
  */
 const stopRequested = new Promise<void>((resolve) => {
   for (const signal of ['SIGTERM', 'SIGINT'] as const) process.on(signal, () => resolve());
 });
 
 const { connection, stop } = await startPostgres();
+const sandAi = await startE2eSandAi();
 const stopTextProviders = await startTextProviders();
 const mediaRoot = await mkdtemp(join(tmpdir(), 'green-fruit-media-'));
 
@@ -34,7 +36,8 @@ const envOf = ({ name, port }: Studio) => ({
   // 让模拟供应商快一点，但仍然看得到中间的状态。
   SIMULATED_STEP_MS: '1000',
   SECRETS_KEY: randomBytes(32).toString('hex'),
-  MODEL_ALLOWED_HOSTS: `${allowedHosts()},127.0.0.1:${SPLITTING_PROVIDER_PORT}`,
+  ...sandAi.env,
+  MODEL_ALLOWED_HOSTS: `${allowedHosts()},127.0.0.1:${SPLITTING_PROVIDER_PORT},${sandAi.host}`,
   E2E_PORT: process.env.E2E_PORT,
 });
 type Env = ReturnType<typeof envOf>;
@@ -92,6 +95,7 @@ try {
   for (const { service } of services) service.kill('SIGTERM');
   await Promise.all(services.map(({ exited }) => exited));
   await stop();
+  await sandAi.stop();
   await stopTextProviders();
   await rm(mediaRoot, { recursive: true });
 }

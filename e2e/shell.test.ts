@@ -482,7 +482,7 @@ test('按钮点过之后变灰，焦点还在原处', async ({ page }) => {
   await page.keyboard.press('Enter');
   await page.keyboard.press('Space');
   await page.keyboard.press('Shift+Tab');
-  await expect(page.getByLabel('预算上限')).toBeFocused();
+  await expect(page.getByLabel('默认的视频模型')).toBeFocused();
   expect(saves).toBe(0);
 });
 

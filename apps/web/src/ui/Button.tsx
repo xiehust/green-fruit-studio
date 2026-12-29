@@ -11,8 +11,11 @@ import { classes } from './classes.ts';
 import { Tooltip } from './Tooltip.tsx';
 
 interface Look {
-  /** primary 每个区域只用一个；quiet 没有边框，用在不该抢眼的地方。 */
-  variant?: 'primary' | 'quiet' | 'danger' | undefined;
+  /**
+   * primary 每个区域只用一个；quiet 没有边框，用在不该抢眼的地方；
+   * paid 只用在点了会真的花钱的地方，模拟的不能用。
+   */
+  variant?: 'primary' | 'quiet' | 'danger' | 'paid' | undefined;
   size?: 'small' | 'large' | undefined;
   icon?: LucideIcon | undefined;
   children: ReactNode;

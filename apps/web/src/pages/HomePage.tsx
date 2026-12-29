@@ -18,6 +18,7 @@ import { usePolling } from '../usePolling.ts';
 const MONTH_CHECK_MS = 60_000;
 /** 只剩要等很久的任务时，隔这么久看一次。 */
 const SLOW_POLL_MS = 30_000;
+const ACTIVITIES = { soon: 'busy', later: 'waiting', never: null } as const;
 
 /** 首页的地址。月初按这台电脑的时区算，服务器不知道主人在哪里。 */
 function homeUrl(): string {
@@ -107,8 +108,7 @@ function Content({
   useEffect(() => {
     if (closed > 0) void refresh();
   }, [closed, refresh]);
-  const { changes } = home.active;
-  usePolling(changes !== 'never', refresh, changes === 'later' ? SLOW_POLL_MS : undefined);
+  usePolling(ACTIVITIES[home.active.changes], refresh, SLOW_POLL_MS);
   if (home.works.length === 0) {
     const sample = () =>
       onImport({ file: new File([SAMPLE_SCRIPT.text], `${SAMPLE_SCRIPT.name}.txt`) });

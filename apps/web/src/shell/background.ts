@@ -1,3 +1,4 @@
+import type { Activity } from '@green-fruit/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiFailure, api, onWrite } from '../api.ts';
 import { usePolling } from '../usePolling.ts';
@@ -19,7 +20,7 @@ const LAST_RETRY_MS = 60_000;
  */
 export function useBackground<T>(
   url: string | null,
-  isChanging: (data: T) => boolean = () => false,
+  activityOf: (data: T) => Activity | null = () => null,
 ): Background<T> {
   const [loaded, setLoaded] = useState<{ url: string; data: T } | null>(null);
   /** 连续失败了几次，以及是哪个地址。 */
@@ -60,7 +61,7 @@ export function useBackground<T>(
   }, [times, refresh]);
 
   const data = loaded?.url === url ? loaded.data : null;
-  usePolling(data !== null && times === 0 && isChanging(data), refresh);
+  usePolling(data !== null && times === 0 ? activityOf(data) : null, refresh);
   const retry = useCallback(() => void refresh(), [refresh]);
   return { data, failed: times > 0, retry };
 }

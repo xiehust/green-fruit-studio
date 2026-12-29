@@ -30,6 +30,9 @@ const describeKey = (key: SavedKey | null | true) => {
   return key.last4 ? `尾号 ${key.last4}` : '已保存';
 };
 
+/** 冲突时列出的内容。还不知道结果的那次保存带着新密钥时，key 是 true。 */
+export const describeSaved = (data: object) => describe(data as Parameters<typeof describe>[0]);
+
 /** 选中的供应商：连接方式、密钥、测试连接、停用和删除。 */
 export function ProviderPanel({
   provider,
@@ -132,10 +135,7 @@ export function ProviderPanel({
           onReplace={editor.replace}
           onKeep={editor.keepSavedKey}
         />
-        <SaveSection
-          editor={editor}
-          describe={(data) => describe(data as Parameters<typeof describe>[0])}
-        />
+        <SaveSection editor={editor} describe={describeSaved} />
       </form>
     </section>
   );

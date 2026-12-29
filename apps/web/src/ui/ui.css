@@ -724,6 +724,89 @@ body:has(.modal) .layer {
   overflow-wrap: anywhere;
 }
 
+/* 会真的花钱的按钮。和主按钮、模拟的都不一样，免得顺手就点。 */
+.button.paid {
+  color: var(--on-paid);
+  font-weight: 600;
+  background: var(--paid);
+  border-color: transparent;
+}
+
+.button.paid:hover:not(:disabled, [aria-disabled]) {
+  background: var(--paid-hover);
+}
+
+.button.paid:is(:disabled, [aria-disabled]) {
+  color: var(--text-2);
+  background: var(--bg-active);
+  opacity: 0.7;
+}
+
+/* 并排的几张卡片里选一张 */
+.option-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 10px;
+}
+
+.option-card {
+  position: relative;
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  padding: 13px 14px;
+  background: var(--bg-card);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+  cursor: pointer;
+}
+
+.option-card:hover {
+  border-color: var(--accent-line);
+}
+
+/* 真正的单选框盖在上面，看不见，但能点、能用键盘。 */
+.option-card input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.option-card:has(:checked) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.option-card:has(:focus-visible) {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 3px;
+}
+
+.option-title {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 14px;
+}
+
+.option-figure {
+  margin-left: auto;
+  font-weight: 600;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.option-body {
+  display: grid;
+  gap: 3px;
+  color: var(--text-2);
+  font-size: var(--size-small);
+}
+
 /* 可以填写的对话框 */
 .modal {
   top: 50%;

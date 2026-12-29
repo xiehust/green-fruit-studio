@@ -36,6 +36,11 @@
   --ok-bar: #58d68d;
   --warn-bar: #f7b955;
 
+  /* 会真的花钱的按钮：底色和字。 */
+  --paid: #f7b955;
+  --paid-hover: #ffc873;
+  --on-paid: #231602;
+
   /* 剧本里用来对应镜头、区分角色的颜色，依次轮着用。当文字和竖线用。 */
   --mark-1: #ab9cff;
   --mark-2: #b8f04a;
@@ -67,6 +72,7 @@
   --mark-openai: linear-gradient(135deg, #0f7a5a, #1467b3);
   --mark-anthropic: linear-gradient(135deg, #b5452f, #7a3fc4);
   --mark-bedrock: linear-gradient(135deg, #a85208, #8a3412);
+  --mark-sand-ai: linear-gradient(135deg, #1f6f8b, #3d4fb8);
   --mark-simulated: linear-gradient(135deg, #6d7683, #4d555f);
 
   --backdrop: rgb(4 5 7 / 66%);
@@ -114,6 +120,10 @@
   --kind-video: #4a9e22;
   --kind-speech: #3b86e0;
   --kind-breakdown: #cf4a92;
+
+  --paid: #8a5300;
+  --paid-hover: #744500;
+  --on-paid: #fff;
 
   --mark-1: #5a45cf;
   --mark-2: #35700f;

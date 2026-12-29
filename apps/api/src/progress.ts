@@ -4,8 +4,8 @@ import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   ACTIVE_STATUSES,
   ATTENTION_STATUSES,
+  activityOf,
   type EpisodeProgress,
-  type JobStatus,
   type ShotProgress,
 } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
@@ -64,14 +64,13 @@ export async function readEpisodeProgressIn(
       const jobs = unfinished.filter(
         (job) => job.shot_id === shot.id || job.segment_id === shot.segment_id,
       );
-      const isActive = ({ status }: { status: JobStatus }) => ACTIVE_STATUSES.includes(status);
       const failure = failures.find((one) =>
         one.kind === 'video' ? one.segmentId === shot.segment_id : one.shotId === shot.id,
       );
       return {
         shotId: shot.id,
         ...(stages.get(shot.segment_id) as SegmentStage),
-        active: jobs.some(isActive),
+        active: activityOf(jobs),
         attentionJobId: jobs.find(needsPerson)?.id ?? null,
         failure: toShotFailure(failure),
       };
@@ -83,7 +82,16 @@ async function readUnfinished(db: Kysely<Database>, shots: { id: string; segment
   if (shots.length === 0) return [];
   return db
     .selectFrom('jobs')
-    .select(['id', 'shot_id', 'segment_id', 'status', 'attempts', 'overdue_at', 'provider_status'])
+    .select([
+      'id',
+      'shot_id',
+      'segment_id',
+      'status',
+      'attempts',
+      'overdue_at',
+      'provider_status',
+      'video_mode as mode',
+    ])
     .where('status', 'in', [...ACTIVE_STATUSES, ...ATTENTION_STATUSES])
     .where((eb) =>
       eb.or([

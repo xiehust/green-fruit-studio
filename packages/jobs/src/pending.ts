@@ -4,7 +4,8 @@ import { isOverdue } from './transitions.ts';
 
 /**
  * 同一段里已经花了钱、或者以后可能花钱的真实视频任务，免得再付一次。waiting：还没有结果的，以及人不再等、
- * 但供应商可能还在做的；paid：付了钱还没有下载下来的。
+ * 但供应商可能还在做的；paid：付了钱还没有下载下来的。seen：报价时看过哪些，写进指纹：只要又提交过一个，不管
+ * 做完没有，旧报价都不能再用，否则没有刷新的页面会不知不觉再花一次。
  */
 export async function readPendingVideos(db: Kysely<Database>, segmentId: string) {
   const rows = await db
@@ -13,15 +14,19 @@ export async function readPendingVideos(db: Kysely<Database>, segmentId: string)
     .where('segment_id', '=', segmentId)
     .where('kind', '=', 'video')
     .where('simulated', '=', false)
-    .where('status', '<>', 'succeeded')
     .orderBy('id')
     .execute();
+  const waiting = rows.filter(
+    (row) =>
+      ['queued', 'submitting', 'submitted', 'unknown'].includes(row.status) ||
+      (row.stopped_at !== null && row.overdue_at !== null && !isOverdue(row)),
+  );
+  const paid = rows.filter(
+    ({ status }) => status === 'downloading' || status === 'download_failed',
+  );
   return {
-    waiting: rows.filter(
-      (row) =>
-        ['queued', 'submitting', 'submitted', 'unknown'].includes(row.status) ||
-        (row.stopped_at !== null && row.overdue_at !== null && !isOverdue(row)),
-    ),
-    paid: rows.filter(({ status }) => status === 'downloading' || status === 'download_failed'),
+    waiting,
+    paid,
+    seen: [...waiting, ...paid, ...rows.slice(-1)].map(({ id }) => id),
   };
 }

@@ -109,6 +109,16 @@ export async function loseNextResponse(page: Page, url: string, method: 'POST' |
   });
 }
 
+/** 下一次写请求没有送到服务器，浏览器也没有收到回答。界面分不清和上面有什么不同。 */
+export async function dropNextRequest(page: Page, url: string) {
+  let dropped = false;
+  await page.route(url, async (route) => {
+    if (dropped || route.request().method() !== 'POST') return route.fallback();
+    dropped = true;
+    await route.abort();
+  });
+}
+
 export async function uploadImage(page: Page, button: string, color = '#3f7a28') {
   const buffer = await makeImage({ color });
   await page
@@ -145,7 +155,9 @@ export async function openReadyShot(
     name,
     budgetYuan = '300',
     durationMs = 5000,
-  }: { name: string; budgetYuan?: string; durationMs?: number },
+    action = '抬起伞沿',
+    text = '',
+  }: { name: string; budgetYuan?: string; durationMs?: number; action?: string; text?: string },
 ) {
   await signIn(page);
   const headers = { origin: new URL(page.url()).origin };
@@ -206,10 +218,14 @@ export async function openReadyShot(
   });
   const shot = await create(`/api/scenes/${scene.id}/shots`, {});
   await change(`/api/shots/${shot.id}`, 1, {
-    action: '抬起伞沿',
+    action,
+    lines: text
+      ? [{ id: crypto.randomUUID(), characterId: character.id, text, tone: '', offscreen: false }]
+      : [],
     cast: [{ characterId: character.id, lookId: look.id }],
     durationMs,
   });
   await page.goto(`/shots/${shot.id}`);
   await expect(page.getByRole('heading', { name: '镜头 1' })).toBeVisible();
+  return { workId: work.id as string };
 }

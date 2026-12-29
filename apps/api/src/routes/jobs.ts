@@ -110,9 +110,7 @@ export function jobRoutes(
         userId: currentUser(request).id,
         model: content.videoModel,
         providerId: job.providerId,
-        ...(content.videoModel.simulated
-          ? {}
-          : { pending: { segmentId: id, jobIds: job.pendingIds } }),
+        ...(content.videoModel.simulated ? {} : { pending: { segmentId: id, seen: job.seenIds } }),
         jobs: [
           {
             item: '',

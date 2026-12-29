@@ -62,12 +62,8 @@ export function magiForEachTest(mode: VideoMode) {
   /** 给这个镜头所在的段换模型。 */
   async function choose({ id, segment }: Shot, videoModel: string | null) {
     const { me } = context;
-    const { version } = (await me.readShot(id)).segment;
-    const response = await me.send('PATCH', `/api/segments/${segment.id}`, {
-      body: change(version, { videoModel }),
-    });
-    expect(response.statusCode, response.body).toBe(200);
-    return response.json<Segment>();
+    const { videoModel: replaces } = (await me.readShot(id)).segment;
+    await me.post<Segment>(`/api/segments/${segment.id}/video-model`, { videoModel, replaces });
   }
   /** 接下来用这个镜头，选好模型和生成方式。 */
   async function pickShot(shot: Shot) {

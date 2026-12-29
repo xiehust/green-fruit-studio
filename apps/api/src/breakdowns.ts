@@ -1,5 +1,5 @@
 import type { Database, ShotSourceLine } from '@green-fruit/db';
-import { estimateEpisode, SEGMENT_LIMITS } from '@green-fruit/models';
+import { estimateEpisode, segmentLimitsOf } from '@green-fruit/models';
 import {
   addedAliases,
   type Breakdown,
@@ -19,6 +19,7 @@ import {
   SCENE_SETTING_LABELS,
   SCENE_TIME_MAX_LENGTH,
   type ScriptSource,
+  type SegmentLimits,
 } from '@green-fruit/shared';
 import { type Kysely, sql, type Transaction } from 'kysely';
 import { readConsistently } from './consistent-read.ts';
@@ -26,6 +27,7 @@ import { isNameTaken, violatesForeignKey, violatesUnique } from './database-erro
 import { ApiError } from './errors.ts';
 import { nextPosition } from './ordering.ts';
 import { readKnown } from './scripts.ts';
+import { readVideoDefaults } from './video-models.ts';
 
 /** 新角色的第一个造型。镜头要引用造型，所以先建一个，还没有定稿。 */
 const DEFAULT_LOOK = '默认造型';
@@ -60,6 +62,8 @@ async function readBreakdown(db: Kysely<Database>, id: string): Promise<Breakdow
   const content = await readContent(db, id, row.version);
   const source = readSource(row.paragraphs);
   const known = await readKnown(db, row.work_id);
+  const defaults = await readVideoDefaults(db, row.work_id);
+  const limits = segmentLimitsOf(defaults.videoModel);
   return {
     id: row.id,
     jobId: row.job_id,
@@ -78,13 +82,11 @@ async function readBreakdown(db: Kysely<Database>, id: string): Promise<Breakdow
     version: row.version,
     saveId: row.save_id,
     // 确认之后，角色和地点都已经在作品里，再核对没有意义。
-    issues: row.episode_id
-      ? []
-      : checkBreakdown({ source, content, known, limits: SEGMENT_LIMITS }),
+    issues: row.episode_id ? [] : checkBreakdown({ source, content, known, limits }),
     known,
-    limits: SEGMENT_LIMITS,
+    limits,
     problems: row.problems,
-    estimate: estimateEpisode(source, content),
+    estimate: estimateEpisode(source, content, defaults),
     confirmed:
       row.episode_id && row.confirmed_at
         ? {
@@ -260,7 +262,8 @@ export async function confirmBreakdown(
         .forUpdate()
         .execute();
       const known = await readKnown(trx, workId);
-      const blocking = checkBreakdown({ source, content, known, limits: SEGMENT_LIMITS }).filter(
+      const limits = segmentLimitsOf((await readVideoDefaults(trx, workId)).videoModel);
+      const blocking = checkBreakdown({ source, content, known, limits }).filter(
         (issue) => issue.blocking,
       );
       if (blocking.length > 0) {
@@ -287,7 +290,7 @@ export async function confirmBreakdown(
         })
         .returning('id')
         .executeTakeFirstOrThrow();
-      const target = { trx, workId, episodeId, breakdownId: id, saveId, source, cast };
+      const target = { trx, workId, episodeId, breakdownId: id, saveId, source, cast, limits };
       for (const [index, scene] of content.scenes.entries()) {
         const locationId = locations.get(scene.location);
         if (!locationId) throw new Error('场的地点没有建好');
@@ -426,6 +429,8 @@ interface Target {
   saveId: string;
   source: ScriptSource;
   cast: Map<string, CastMember>;
+  /** 作品默认的视频模型，一次最短和最长能生成多久。 */
+  limits: SegmentLimits;
 }
 
 /** 正式的场没有内外景这一项，写进时间和光线。 */
@@ -440,7 +445,7 @@ async function createScene(
   scene: DraftScene,
   { position, locationId }: { position: number; locationId: string },
 ) {
-  const { trx, workId, episodeId, saveId } = target;
+  const { trx, workId, episodeId, saveId, limits } = target;
   const { id: sceneId } = await trx
     .insertInto('scenes')
     .values({
@@ -455,7 +460,7 @@ async function createScene(
     .returning('id')
     .executeTakeFirstOrThrow();
   let shotPosition = 0;
-  for (const shots of groupSegments(scene.shots, SEGMENT_LIMITS)) {
+  for (const shots of groupSegments(scene.shots, limits)) {
     const { id: segmentId } = await trx
       .insertInto('segments')
       .values({ work_id: workId, scene_id: sceneId, save_id: saveId })

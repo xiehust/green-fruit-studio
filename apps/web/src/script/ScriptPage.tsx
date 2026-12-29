@@ -20,6 +20,7 @@ import { Menu, MenuHeading, MenuLink } from '../ui/Menu.tsx';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { usePolling } from '../usePolling.ts';
+import { useRefreshOnReturn } from '../useRefreshOnReturn.ts';
 import { BreakdownView } from './BreakdownView.tsx';
 import { ImportDialog } from './ImportDialog.tsx';
 import { ScriptWorkspace } from './ScriptWorkspace.tsx';
@@ -57,7 +58,7 @@ function Scripts({ loaded, url }: { loaded: WorkScripts; url: string }) {
   const wanted = params.get('episode');
   const episodeId = wanted ?? firstOpen(latest);
   useEnterScript(work.id, episodes.some(({ id }) => id === episodeId) ? episodeId : null);
-  usePolling(episodes.some(isSplitting), refresh);
+  usePolling(episodes.some(isSplitting) ? 'busy' : null, refresh);
 
   const dialog = (
     <ImportDialog
@@ -127,12 +128,18 @@ function EpisodeView({
   onListChanged,
   onImport,
 }: EpisodeProps & { loaded: ScriptEpisode; url: string }) {
-  const { latest: episode, refresh: refreshEpisode, problem } = useLatest(loaded, url);
+  const { latest: episode, read: readEpisode, problem } = useLatest(loaded, url);
   const [params, setParams] = useSearchParams();
+  const read = useCallback(async () => {
+    const [isRead] = await Promise.all([readEpisode(), onListChanged()]);
+    return isRead;
+  }, [readEpisode, onListChanged]);
   const refresh = useCallback(async () => {
-    await Promise.all([refreshEpisode(), onListChanged()]);
-  }, [refreshEpisode, onListChanged]);
-  usePolling(isSplitting(episode), refresh);
+    await read();
+  }, [read]);
+  const reader = { read, stale: problem !== '' };
+  usePolling(isSplitting(episode) ? 'busy' : null, refresh);
+  useRefreshOnReturn(refresh);
 
   const { breakdowns } = episode;
   const wanted = params.get('draft');
@@ -164,7 +171,7 @@ function EpisodeView({
         justSplit={startedEmpty}
         sourceHeader={header}
         trouble={trouble}
-        onEpisodeChanged={refresh}
+        reader={reader}
         onShowDraft={(id) => setParams({ episode: episode.id, draft: id })}
       />
     );
@@ -172,7 +179,7 @@ function EpisodeView({
   return (
     <SourceOnly episode={episode} header={header}>
       {trouble}
-      <SplitState episode={episode} onChanged={refresh} />
+      <SplitState episode={episode} reader={reader} />
     </SourceOnly>
   );
 }

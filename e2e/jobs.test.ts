@@ -6,6 +6,7 @@ import {
   choose,
   createItem,
   createLook,
+  dropNextRequest,
   loseNextResponse,
   openFromMenu,
   openReadyShot,
@@ -193,7 +194,9 @@ test('失败和下载失败：说明原因和花费，下载失败可以手动�
   await generate(page).click();
   const first = records(page).getByRole('article', { name: '视频' }).last();
   await expect(first.locator('.badge')).toHaveText('失败', SLOW);
-  await expect(first).toContainText('内容审核不通过：输出涉敏（1027）。没有花钱，修改后可以再提交');
+  await expect(first).toContainText(
+    '内容审核不通过：输出涉敏（1027）。没有花钱，可以原样或修改后再提交',
+  );
 
   await scenario(page, '第一次下载不下来，要手动重试');
   await generate(page).click();
@@ -205,17 +208,44 @@ test('失败和下载失败：说明原因和花费，下载失败可以手动�
   await expect(records(page)).toContainText('一共花费 2.50 元');
 });
 
-test('提交后没收到回答，再点一次不会提交两个', async ({ page }) => {
+test('提交后没收到回答：其实已经收到的，查到之后马上说明，不会提交两个', async ({ page }) => {
   await openReadyShot(page, { name: '提交重试' });
   await loseNextResponse(page, '**/api/segments/*/videos', 'POST');
   await generate(page).click();
-  await expect(videoCard(page).getByRole('alert')).toContainText('不确定有没有提交成功');
-  await generate(page).click();
-  await expect(videoCard(page).getByRole('alert')).toBeHidden();
+  await expect(videoCard(page)).toContainText('上次已经提交成功：模拟 MiniMax H3（实时），2.50 元');
   await expect(records(page).getByRole('article')).toHaveCount(1);
   // 得到回答后再点，就是新的一个。
   await generate(page).click();
   await expect(records(page).getByRole('article')).toHaveCount(2);
+});
+
+test('视频下载不下来，决定不要了，之后又想要：还能重新下载，不再花钱', async ({ page }) => {
+  await openReadyShot(page, { name: '结束后又想要' });
+  await scenario(page, '第一次下载不下来，要手动重试');
+  await generate(page).click();
+  const job = records(page).getByRole('article', { name: '视频' });
+  await expect(job.locator('.badge')).toHaveText('下载失败', SLOW);
+  await job.getByRole('button', { name: '不等了，结束这个任务' }).click();
+  await answer(page, '可以回来重新下载，不会再花钱', '不要，结束任务');
+  await expect(job.locator('.badge')).toHaveText('失败');
+  await expect(job).toContainText('想要的话可以重新下载，不会再花钱');
+  await job.getByRole('button', { name: '重新下载' }).click();
+  await expect(job.locator('.badge')).toHaveText('完成', SLOW);
+  await expect(records(page)).toContainText('一共花费 2.50 元');
+});
+
+test('配音没收到回答，而且没有送到：弄清之前不能提交别的，再试的还是原来那几句', async ({
+  page,
+}) => {
+  await openReadyShot(page, { name: '配音重试', text: '你来了。' });
+  const speech = page.getByRole('region', { name: '配音', exact: true });
+  await dropNextRequest(page, '**/api/shots/*/speech');
+  await speech.getByRole('button', { name: /^生成 1 句/ }).click();
+  await expect(speech.getByRole('alert')).toContainText('不确定上次有没有提交成功：1 句配音');
+  await expect(speech.getByRole('button', { name: /^生成 1 句/ })).toBeDisabled();
+  await speech.getByRole('button', { name: /^再试上次那一份/ }).click();
+  await expect(speech.getByText('自动用最新的')).toBeVisible(SLOW);
+  await expect(speech.getByRole('alert')).toHaveCount(0);
 });
 
 test('删除有生成记录的镜头后，记录和花费仍在作品的生成记录里', async ({ page }) => {

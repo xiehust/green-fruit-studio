@@ -1,8 +1,14 @@
 import type { Database } from '@green-fruit/db';
-import { type BreakdownInput, modeOf, type SpeechInput, videoModelOf } from '@green-fruit/models';
+import {
+  type BreakdownInput,
+  modeOf,
+  RECORDING_MODEL,
+  type SpeechInput,
+  videoModelOf,
+} from '@green-fruit/models';
 import type { Job, JobKind, JobResult, TextTokens } from '@green-fruit/shared';
 import type { Kysely, Selectable } from 'kysely';
-import { isOverdue, isStuck, type ReceivedInfo } from './transitions.ts';
+import { isGivenUp, isOverdue, isStuck, type ReceivedInfo } from './transitions.ts';
 
 /** 按条件读取任务，新的在前，附带全部步骤和结果。 */
 export async function readJobs(
@@ -63,8 +69,10 @@ export async function readJobs(
 
   return rows.map((row) => ({
     id: row.id,
+    requestId: row.request_id,
     kind: row.kind,
     simulated: row.simulated,
+    uploaded: row.model === RECORDING_MODEL.model,
     modelLabel: row.model_label,
     mode: row.video_mode,
     expiresAt: row.expires_at?.toISOString() ?? null,
@@ -75,7 +83,10 @@ export async function readJobs(
     cancelRequested: row.cancel_requested_at !== null,
     canCancel: canCancel(row),
     canStopWaiting: isStuck(row),
+    consoleUrl: videoModelOf(row)?.consoleUrl ?? null,
     mayStillCharge: row.status === 'submitted' && !isOverdue(row),
+    stopped: row.stopped_at !== null,
+    claimed: row.claimed,
     canResume:
       row.kind === 'video' &&
       (row.stopped_at !== null || row.claimed) &&
@@ -83,6 +94,7 @@ export async function readJobs(
         row.status === 'cancelled' ||
         // 编号是人填的，可能填错，不用等查完才能改。
         row.status === 'submitted'),
+    canDownloadAgain: row.status === 'download_failed' || isGivenUp(row),
     whereToFindId: whereToFindId(row),
     shotNumber: row.shot_number,
     shotId: row.shot_id,

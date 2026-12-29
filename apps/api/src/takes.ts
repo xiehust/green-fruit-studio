@@ -11,6 +11,14 @@ export const voiceName = (id: string | null) => {
   return VOICES.find((voice) => voice.id === id)?.name ?? '已经不在列表里的音色';
 };
 
+/** 一次配音用的声音。 */
+export const voiceOf = ({ uploaded, voiceId }: { uploaded: boolean; voiceId: string }) =>
+  uploaded ? '自己上传的录音' : voiceName(voiceId);
+
+/** 只取配音内容里的一项，不读整份。没有写的算 false。 */
+export const isTrue = <K extends 'uploaded' | 'quiet'>(field: K) =>
+  sql<boolean>`coalesce((input->>${sql.lit(field)})::boolean, false)`.as(field);
+
 export interface LineTakes {
   takes: Take[];
   selection: Selection | null;
@@ -21,7 +29,8 @@ export interface LineTakes {
 
 /**
  * 每句台词的全部配音候选，以及现在用哪一个。选用过的一直用它，新的不会自动替换。
- * 没有选用时，自动用最新的、没有过期的，这样平常不用一句句去选。
+ * 没有选用时自动用没有过期的，这样平常不用一句句去选：先用自己上传的录音，再用生成的，都是新的在前。
+ * 录音不能被模拟的提示音自动换掉。
  */
 export async function readLineTakes(
   db: Kysely<Database>,
@@ -40,6 +49,8 @@ export async function readLineTakes(
       'jobs.line_id',
       sql<string>`jobs.input->>'text'`.as('text'),
       sql<string>`jobs.input->>'voiceId'`.as('voice_id'),
+      isTrue('uploaded'),
+      isTrue('quiet'),
       'jobs.simulated',
       'jobs.cost_cents',
       'jobs.created_at',
@@ -64,7 +75,7 @@ export async function readLineTakes(
     lines.map((line) => {
       const detected = new Map<string, DetectedChange[]>();
       const takes = (rowsOf.get(line.id) ?? []).map((row): Take => {
-        const input = { text: row.text, voiceId: row.voice_id };
+        const input = { text: row.text, voiceId: row.voice_id, uploaded: row.uploaded };
         const changes = changesOfTake(input, line);
         detected.set(row.id, changes);
         return {
@@ -75,17 +86,21 @@ export async function readLineTakes(
             durationMs: row.duration_ms ?? 0,
           },
           simulated: row.simulated,
+          uploaded: row.uploaded,
+          quiet: row.quiet,
           costCents: row.cost_cents,
           createdAt: row.created_at.toISOString(),
           text: input.text,
-          voice: voiceName(input.voiceId),
+          voice: voiceOf(input),
           ...toFreshness(changes, acceptances.get(row.id)),
         };
       });
       const selection = selections.get(line.id) ?? null;
       const current = selection
         ? takes.find((take) => take.jobId === selection.jobId)
-        : (takes.find((take) => !take.expired) ?? takes[0]);
+        : (takes.find((take) => take.uploaded && !take.expired) ??
+          takes.find((take) => !take.expired) ??
+          takes[0]);
       return [line.id, { takes, selection, current: current ?? null, detected }];
     }),
   );
@@ -93,7 +108,7 @@ export async function readLineTakes(
 
 /** 配音只取决于原文和音色。语气只写进视频提示词。 */
 function changesOfTake(
-  input: Pick<SpeechInput, 'text' | 'voiceId'>,
+  input: Pick<SpeechInput, 'text' | 'voiceId'> & { uploaded: boolean },
   line: { text: string; voiceId: string | null },
 ): DetectedChange[] {
   const changes: DetectedChange[] = [];
@@ -106,7 +121,8 @@ function changesOfTake(
       after: line.text,
     });
   }
-  if (input.voiceId !== line.voiceId) {
+  // 录音是人自己的声音，和角色选的音色没有关系。
+  if (!input.uploaded && input.voiceId !== line.voiceId) {
     changes.push({
       key: 'voice',
       value: line.voiceId ?? '',
