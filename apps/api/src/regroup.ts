@@ -1,6 +1,12 @@
 import type { Database } from '@green-fruit/db';
 import { readPendingVideosOf } from '@green-fruit/jobs';
-import { billedSeconds, checkMerged, findVideoModel, modeOf } from '@green-fruit/models';
+import {
+  billedSeconds,
+  checkMerged,
+  findVideoModel,
+  modeOf,
+  resumesOnTopUp,
+} from '@green-fruit/models';
 import {
   type Regrouped,
   type RegroupedPart,
@@ -326,7 +332,7 @@ async function findProblems(
   db: Kysely<Database>,
   plan: Plan,
   after: readonly SegmentContent[],
-): Promise<string[]> {
+): Promise<Obstacle[]> {
   const busy = await findBusy(
     db,
     plan.sources.map(({ id, shotIds }) => ({ id, label: labelOf(plan, shotIds) })),
@@ -338,38 +344,64 @@ async function findProblems(
     if (!content || group.from.length < 2) return [];
     return [...checkMerged(content.videoModel, content.snapshot), ...findTwoLooks(content)];
   });
-  return [...busy, ...over];
+  return [...busy, ...over.map((text) => ({ text, place: null }))];
 }
 
+type Obstacle = RegroupPreview['problems'][number];
 const HOUR_MS = 60 * 60 * 1000;
+
+/** 因为还有视频没有结果而拒绝。能去处理的，写明去哪里。 */
+export const notIdle = ({ text, place }: Obstacle) =>
+  new ApiError(409, 'not_ready', text, place ? { place } : {});
 
 /** 还有视频没有结果、或者付了钱还没拿到的段，不能动：动了之后，做好的就不能选用了。 */
 export async function findBusy(
   db: Kysely<Database>,
   segments: readonly { id: string; label: string }[],
   action: '改' | '删',
-): Promise<string[]> {
+): Promise<Obstacle[]> {
   const pending = await readPendingVideosOf(
     db,
     segments.map(({ id }) => id),
     'all',
   );
-  return segments.flatMap(({ id, label }) => {
+  return segments.flatMap(({ id, label }): Obstacle | Obstacle[] => {
     const { waiting = [], paid = [] } = pending.get(id) ?? {};
     if (waiting.length + paid.length === 0) return [];
+    const paused = waiting.filter((row) => row.provider_status === 'paused');
+    // 停着的等不到结果，要先说怎么办。
+    const held = paused.filter(({ status }) => status === 'queued');
+    if (held.some((row) => row.confirm_reasons !== null)) {
+      const text = `${label}有视频停着，还没有交给供应商，等你确认要不要接着交。先确认或取消它，再${action}`;
+      return { text, place: 'held' };
+    }
+    if (held.length > 0) {
+      const text = `${label}有视频因为余额不足停着，还没有交给供应商，等是等不到的。先取消它，或者充值、确认之后等它做好，再${action}`;
+      return { text, place: 'held' };
+    }
+    const atVendor = paused.find(({ status }) => status === 'submitted');
+    if (atVendor) {
+      const when = resumesOnTopUp(atVendor.problem) ? '充值后' : '恢复后';
+      const text = `${label}的视频已经交给供应商，被它暂停着，不能取消。${when}它会接着做，等有了结果，或者到期没有做完，再${action}`;
+      return { text, place: 'records' };
+    }
     if (waiting.some(({ status }) => ['queued', 'submitting', 'submitted'].includes(status))) {
-      return `${label}正在生成视频，等它有了结果再${action}，不然做好了也不能选用`;
+      const text = `${label}正在生成视频，等它有了结果再${action}，不然做好了也不能选用`;
+      return { text, place: null };
     }
     if (waiting.some(({ status }) => status === 'unknown')) {
-      return `${label}上一次生成有没有成功还不知道，先到生成记录里处理好`;
+      const text = `${label}上一次生成有没有成功还不知道，先到生成记录里处理好`;
+      return { text, place: 'records' };
     }
     // 由人结束的，供应商可能还在做。没有要人处理的，只能等。
     const until = Math.max(...waiting.map((row) => row.overdue_at?.getTime() ?? 0));
     if (waiting.length > 0) {
       const hours = Math.max(1, Math.ceil((until - Date.now()) / HOUR_MS));
-      return `${label}上一次生成虽然不再等了，供应商可能还在做，做完会扣费。大约再过 ${hours} 小时就不会了，到时再${action}`;
+      const text = `${label}上一次生成虽然不再等了，供应商可能还在做，做完会扣费。大约再过 ${hours} 小时就不会了，到时再${action}`;
+      return { text, place: null };
     }
-    return `${label}有已经付费、还没有下载好的视频，先到生成记录里处理好`;
+    const text = `${label}有已经付费、还没有下载好的视频，先到生成记录里处理好`;
+    return { text, place: 'records' };
   });
 }
 
@@ -462,7 +494,11 @@ export async function regroup(db: Kysely<Database>, input: RegroupInput): Promis
     const plan = await planRegroup(trx, input);
     const problems = await findProblems(trx, plan, await readGroups(trx, plan));
     if (problems.length > 0) {
-      throw new ApiError(409, 'not_ready', `没有改：${problems.join('；')}`);
+      throw new ApiError(
+        409,
+        'not_ready',
+        `没有改：${problems.map(({ text }) => text).join('；')}`,
+      );
     }
     for (const group of plan.groups) await putInUse(trx, scene, group);
     for (const { id, shotIds } of plan.sources) await retire(trx, id, shotIds);
@@ -471,11 +507,11 @@ export async function regroup(db: Kysely<Database>, input: RegroupInput): Promis
 }
 
 /** 让这几个镜头成为一段：接着用以前的，没有就新建。版本加 1，还开着的旧页面就不会盖掉站位。 */
-async function putInUse(
+export async function putInUse(
   trx: Transaction<Database>,
   { scene_id, work_id }: { scene_id: string; work_id: string },
   group: Pick<Group, 'shotIds' | 'earlier' | 'blocking' | 'videoModel' | 'modelFromMerge'>,
-) {
+): Promise<string> {
   const content = {
     blocking: group.blocking,
     video_model: group.videoModel,
@@ -500,9 +536,11 @@ async function putInUse(
     .set({ segment_id: id })
     .where('id', '=', anyOf(group.shotIds))
     .execute();
+  return id;
 }
 
-const retire = (trx: Transaction<Database>, id: string, shotIds: string[]) =>
+/** 不再用了，写明它拍的是哪几个镜头。 */
+export const retire = (trx: Transaction<Database>, id: string, shotIds: string[]) =>
   trx.updateTable('segments').set({ retired_shots: shotIds }).where('id', '=', id).execute();
 
 async function readParts(db: Kysely<Database>, { wanted }: Plan): Promise<Regrouped['segments']> {
@@ -533,7 +571,7 @@ export async function requireIdle(
     .execute();
   const label = `镜头 ${rows.map(({ number }) => number).join('、')} 合成了一段，`;
   const [busy] = await findBusy(trx, [{ id: segmentId, label }], '删');
-  if (busy) throw new ApiError(409, 'not_ready', busy);
+  if (busy) throw notIdle(busy);
 }
 
 /**

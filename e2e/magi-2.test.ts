@@ -6,6 +6,7 @@ import { setStep } from './sand-ai.ts';
 import {
   answer,
   choose,
+  clickPaid,
   dropNextRequest,
   loseNextResponse,
   openFromMenu,
@@ -144,20 +145,19 @@ test('没收到回答、其实已经提交成功，换了方式再点：先说�
   await setStep(action, 'running');
   await openReadyShot(page, { name: '没收到回答', action });
   await pickMagi(page);
-  await panel(page).getByRole('radio', { name: /实时/ }).check();
   await loseNextResponse(page, videosUrl, 'POST');
   await pay(page).click();
-  const landed = panel(page).getByText('上次已经提交成功：MAGI-2（实时），2.50 元');
+  const landed = panel(page).getByText('上次已经提交成功：MAGI-2（批量），1.50 元');
   await expect(landed).toBeVisible();
   await expect(landed).toBeInViewport();
   await expect(records(page).locator('article')).toHaveCount(1);
 
-  await panel(page).getByRole('radio', { name: /批量/ }).check();
+  await panel(page).getByRole('radio', { name: /实时/ }).check();
   await expect(landed).toBeVisible();
-  await expect(pay(page)).toHaveText('花 1.50 元 生成视频（批量）');
+  await expect(pay(page)).toHaveText('花 2.50 元 生成视频（实时）');
   await pay(page).click();
-  await answer(page, '还要再花 1.50 元', '仍然花 1.50 元 生成');
-  // 这次真的另外提交了一份批量的，和按钮上写的一样。
+  await answer(page, '还要再花 2.50 元', '仍然花 2.50 元 生成');
+  // 这次真的另外提交了一份实时的，和按钮上写的一样。
   await expect(records(page).locator('article')).toHaveCount(2, SLOW);
   await expect(records(page).getByText(/^MAGI-2（批量）/)).toContainText('1.50 元');
   await expect(records(page).getByText(/^MAGI-2（实时）/)).toContainText('2.50 元');
@@ -181,6 +181,9 @@ test('没收到回答、其实没有送到：弄清之前换了方式也不能�
   await expect(pay(page)).toHaveText('花 1.50 元 生成视频（批量）');
   await expect(pay(page)).toBeDisabled();
   await checkAccessibility('dark')(page, '不确定上次有没有提交成功');
+  // 字再长也不把右边一栏撑宽，不然整栏会滚到一边，左边的字看不到。
+  const pane = page.locator('.inspector').filter({ has: unclear });
+  expect(await pane.evaluate((box) => box.scrollWidth - box.clientWidth)).toBe(0);
   await unclear.getByRole('button', { name: '再试上次那一份（MAGI-2（实时），2.50 元）' }).click();
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
   await expect(records(page)).toContainText('MAGI-2（实时）', SLOW);
@@ -336,27 +339,27 @@ test('默认的模型被别人换成会花钱的：提交之前要问；换了�
   await change({ videoModel: 'magi-2' });
   await page.goto(shot);
   await openTab(page, '生成');
-  await pay(page).click();
+  await clickPaid(pay(page));
   await answer(page, '预算上限是 5.00 元，从现在起也是真实花费的上限', '取消');
   await expect(records(page).locator('article')).toHaveCount(0);
-  await pay(page).click();
+  await clickPaid(pay(page));
   await answer(page, 'MAGI-2 会真的花钱，要用它吗？', '花 1.50 元 生成');
   await expect(records(page).locator('article')).toHaveCount(1, SLOW);
   // 问过了，再交一份只问要不要再花一次。
-  await pay(page).click();
+  await clickPaid(pay(page));
   await answer(page, '还要再花 1.50 元', '取消');
 
   await change({ budgetLimitCents: 500_000 });
   await page.reload();
   await openTab(page, '生成');
-  await pay(page).click();
+  await clickPaid(pay(page));
   // 只弹一个框，把两件事一起问完：连着弹两个，双击就会都点过去。
   const question = await answer(page, '预算上限是 5000.00 元', '取消');
   expect(question).toContain('两份都可能扣费');
-  await pay(page).click();
+  await clickPaid(pay(page));
   await answer(page, '预算上限是 5000.00 元', '仍然花 1.50 元 生成');
   await expect(records(page).locator('article')).toHaveCount(2, SLOW);
-  await pay(page).click();
+  await clickPaid(pay(page));
   await answer(page, '还要再花 1.50 元', '取消');
 
   const username = `m${crypto.randomUUID().slice(0, 8)}`;
@@ -369,7 +372,7 @@ test('默认的模型被别人换成会花钱的：提交之前要问；换了�
   await signInWithPassword(page, username, password);
   await page.goto(shot);
   await openTab(page, '生成');
-  await pay(page).click();
+  await clickPaid(pay(page));
   await answer(page, 'MAGI-2 会真的花钱，要用它吗？', '取消');
   await expect(records(page).locator('article')).toHaveCount(2);
 });
@@ -415,8 +418,11 @@ test('余额不足时暂停，告诉主人去充值，充值后自动继续；�
   await pickMagi(page);
   await pay(page).click();
   await openTab(page, '记录');
-  await expect(records(page)).toContainText('充值之后会自动继续', SLOW);
-  await expect(records(page).getByText('已暂停')).toBeVisible();
+  await expect(records(page)).toContainText(
+    '充值后它会接着做并扣费，改过内容也一样，我们拦不住',
+    SLOW,
+  );
+  await expect(records(page).getByText('供应商已暂停')).toBeVisible();
   await expect(records(page).getByRole('link', { name: '打开供应商的控制台' })).toBeVisible();
   await expect(page.getByText('有生成任务等你处理。')).toBeVisible();
   await setStep(action, 'running');
@@ -536,6 +542,7 @@ test('只用键盘选模型、换方式、确认并提交', async ({ page }) => 
     await page.keyboard.press('Tab');
   }
   await expect(pay(page)).toBeFocused();
+  await expect(pay(page)).toBeEnabled();
   await page.keyboard.press('Enter');
   await expect(records(page)).toContainText('MAGI-2（批量）', SLOW);
 });
@@ -591,7 +598,7 @@ for (const color of THEMES) {
     await expect(panel(page)).not.toContainText('模拟的提示音');
     await pay(page).click();
     await openTab(page, '记录');
-    await expect(records(page).getByText('已暂停')).toBeVisible(SLOW);
+    await expect(records(page).getByText('供应商已暂停')).toBeVisible(SLOW);
     await check(page, '暂停');
     await openTab(page, '生成');
     await pay(page).click();

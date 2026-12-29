@@ -71,6 +71,11 @@ export class Sounds {
     return speech !== null && this.#loaded.get(speech.mediaId)?.failed === true;
   }
 
+  /** 等得太久，还没下载好的都当作读不到。 */
+  giveUp() {
+    for (const { buffer, controller } of this.#loaded.values()) if (!buffer) controller.abort();
+  }
+
   /** 忘掉没有读到的，下次再下载。 */
   forgetFailed() {
     for (const [id, { failed }] of this.#loaded) if (failed) this.#loaded.delete(id);

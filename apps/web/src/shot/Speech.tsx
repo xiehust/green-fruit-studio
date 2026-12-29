@@ -49,7 +49,7 @@ export function useSpeech() {
         scenario,
         lines: chosen.map(({ speech: { lineId, fingerprint } }) => ({ lineId, fingerprint })),
       },
-      `${chosen.length} 句配音，${priceOf(chosen)}`,
+      { what: `${chosen.length} 句配音，${priceOf(chosen)}`, isReal: false },
     );
   return {
     rows,

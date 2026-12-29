@@ -1,6 +1,6 @@
-import { setTimeout as sleep } from 'node:timers/promises';
 import type { BatchQuote, Regrouped, RegroupPreview, Shot, ShotJobs } from '@green-fruit/shared';
 import { afterAll, beforeAll, expect, test } from 'vitest';
+import { overlap, slowly } from '../../../test/support/overlap.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { change, completeJobs, settingsClient } from './support.ts';
 
@@ -147,7 +147,9 @@ test('不能合的说清楚：太长、造型不同、正在生成、不挨着�
   const { shots, character, episode, location } = await newShots([8, 8, 5]);
   const [first, second, third] = shots as [Shot, Shot, Shot];
   const long = await preview(shots.slice(0, 2), [2]);
-  expect(long.problems).toEqual(['合起来有 16 秒，模拟 MiniMax H3 一次最多 15 秒']);
+  expect(long.problems).toEqual([
+    { text: '合起来有 16 秒，模拟 MiniMax H3 一次最多 15 秒', place: null },
+  ]);
   const refused = await tryRegroup(await inputFor(shots.slice(0, 2), [2]));
   expect([refused.statusCode, refused.json().message]).toEqual([
     409,
@@ -157,7 +159,7 @@ test('不能合的说清楚：太长、造型不同、正在生成、不挨着�
   const coat = await me.approve(await me.readyLook(character.id, '湿外套'));
   await me.saveShot(third, { cast: [{ characterId: character.id, lookId: coat.id }] });
   expect((await preview(shots.slice(1), [2])).problems).toEqual([
-    '阿栀在这几个镜头里的造型不同，一段里只能有一个',
+    { text: '阿栀在这几个镜头里的造型不同，一段里只能有一个', place: null },
   ]);
 
   const apart = await tryRegroup({
@@ -176,11 +178,36 @@ test('不能合的说清楚：太长、造型不同、正在生成、不挨着�
   await me.saveShot(second, { durationMs: 5000 });
   await me.submitVideo(first);
   expect((await preview(shots.slice(0, 2), [2])).problems).toEqual([
-    '镜头 1 正在生成视频，等它有了结果再改，不然做好了也不能选用',
+    { text: '镜头 1 正在生成视频，等它有了结果再改，不然做好了也不能选用', place: null },
   ]);
   await completeJobs(studio);
   await regroup(shots.slice(0, 2), [2]);
   expect(await partsOf(shots)).toEqual(['1,2', '3']);
+});
+
+test('余额不足停着的，写明先充值、确认或取消，不说等它有结果', async () => {
+  const { shots } = await newShots([5, 5]);
+  const [first] = shots as [Shot, Shot];
+  const job = await me.submitVideo(first);
+  const problems = async (set: object) => {
+    await studio.db.updateTable('jobs').set(set).where('id', '=', job.id).execute();
+    return (await preview(shots, [2])).problems;
+  };
+  const now = new Date();
+  expect(await problems({ provider_status: 'paused', paused_at: now })).toEqual([
+    {
+      text: '镜头 1 有视频因为余额不足停着，还没有交给供应商，等是等不到的。先取消它，或者充值、确认之后等它做好，再改',
+      place: 'held',
+    },
+  ]);
+  expect(await problems({ confirm_reasons: ['old'] })).toEqual([
+    {
+      text: '镜头 1 有视频停着，还没有交给供应商，等你确认要不要接着交。先确认或取消它，再改',
+      place: 'held',
+    },
+  ]);
+  await me.post(`/api/jobs/${job.id}/cancel`);
+  expect((await preview(shots, [2])).problems).toEqual([]);
 });
 
 test('没收到回答时再试一次没有关系；别处改过的不会盖掉', async () => {
@@ -304,31 +331,11 @@ test('各自选过的模型，合成一段再拆开之后都恢复；合着的�
   expect((await modelsNow()).slice(0, 2)).toEqual(['simulated:MiniMax-H3', 'simulated:MiniMax-H3']);
 });
 
-/** 让这种写入多花半秒，执行期间另一边一定碰得上。 */
-async function slowly<T>(when: string, act: () => Promise<T>): Promise<T> {
-  await studio.pool.query(`create function test_slow() returns trigger language plpgsql as
-    $$ begin perform pg_sleep(0.5); if tg_op = 'DELETE' then return old; end if; return new; end $$`);
-  await studio.pool.query(
-    `create trigger test_slow before ${when} for each row execute function test_slow()`,
-  );
-  try {
-    return await act();
-  } finally {
-    await studio.pool.query('drop function test_slow cascade');
-  }
-}
-/** 先开始 one，它写到一半时再开始 two。 */
-async function overlap<A, B>(one: () => Promise<A>, two: () => Promise<B>): Promise<[A, B]> {
-  const first = one();
-  await sleep(200);
-  return Promise.all([first, two()]);
-}
-
 test('提交视频时，正好在合成一段、拆开或者删掉镜头：后到的等先到的做完，不会两边都成', async () => {
   const merged = await newShots([4, 4]);
   const [first] = merged.shots as [Shot];
   const merge = await inputFor(merged.shots, [2]);
-  const [done, late] = await slowly('insert on segments', () =>
+  const [done, late] = await slowly(studio.pool, 'insert on segments', () =>
     overlap(
       () => tryRegroup(merge),
       () => me.trySubmitVideo(first),
@@ -338,7 +345,7 @@ test('提交视频时，正好在合成一段、拆开或者删掉镜头：后�
 
   const split = await inputFor(merged.shots, [1, 1]);
   const whole = await me.readShot(first.id);
-  const [parted, lateWhole] = await slowly('update of segment_id on shots', () =>
+  const [parted, lateWhole] = await slowly(studio.pool, 'update of segment_id on shots', () =>
     overlap(
       () => tryRegroup(split),
       () => me.trySubmitVideo(whole),
@@ -348,7 +355,7 @@ test('提交视频时，正好在合成一段、拆开或者删掉镜头：后�
 
   await regroup(merged.shots, [2]);
   const pair = await me.readShot(first.id);
-  const [removed, lateRemoved] = await slowly('delete on shots', () =>
+  const [removed, lateRemoved] = await slowly(studio.pool, 'delete on shots', () =>
     overlap(
       () => me.send('DELETE', `/api/shots/${merged.shots[1]?.id}`),
       () => me.trySubmitVideo(pair),
@@ -363,7 +370,7 @@ test('合成一段、拆开或者删掉镜头时，正好在提交视频：后�
   const [first, second] = shots as [Shot, Shot];
   const during = async (act: () => ReturnType<typeof tryRegroup>) => {
     const shot = await me.readShot(first.id);
-    const [submitted, late] = await slowly('insert on jobs', () =>
+    const [submitted, late] = await slowly(studio.pool, 'insert on jobs', () =>
       overlap(() => me.trySubmitVideo(shot), act),
     );
     expect([submitted.statusCode, late.statusCode]).toEqual([201, 409]);

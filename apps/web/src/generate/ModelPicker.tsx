@@ -1,5 +1,5 @@
 import type { SegmentPreview, VideoModelOption } from '@green-fruit/shared';
-import { api } from '../api.ts';
+import { ApiFailure, api } from '../api.ts';
 import { Problem } from '../Problems.tsx';
 import { Select } from '../ui/Select.tsx';
 import { useAction } from '../useAction.ts';
@@ -21,8 +21,8 @@ export function ModelPicker({
   limitCents: number | null;
   preview: SegmentPreview;
   models: VideoModelOption[];
-  /** 不管成不成功都调用；isPicked 表示真的按这里选的换好了。 */
-  onChanged: (isPicked: boolean) => Promise<unknown>;
+  /** 不管成不成功都调用；picked 是人在这里选的模型，没有换成时为 null。 */
+  onChanged: (picked: string | null) => Promise<unknown>;
 }) {
   const { run, busy, problem } = useAction();
   const { own, workDefault } = preview.modelChoice;
@@ -32,19 +32,25 @@ export function ModelPicker({
   const pick = async (value: string) => {
     const videoModel = value || null;
     if (busy || videoModel === own) return;
-    const next = models.find(({ id }) => id === (videoModel ?? workDefault));
+    // 选“跟作品的默认”时，选的就是上面写着的那个。
+    const target = videoModel ?? workDefault;
+    const next = models.find(({ id }) => id === target);
     const agree = await confirmReal(next);
     if (!agree) return;
     await run('换模型', async () => {
-      let isPicked = false;
+      let picked: string | null = null;
       try {
         await api('POST', `/api/segments/${segmentId}/video-model`, {
           body: { videoModel, replaces: own },
         });
         agree.remember();
-        isPicked = true;
+        picked = target;
+      } catch (error) {
+        // 没收到回答的，可能已经换好了。
+        if (error instanceof ApiFailure && error.uncertain) picked = target;
+        throw error;
       } finally {
-        await onChanged(isPicked);
+        await onChanged(picked);
       }
     });
   };

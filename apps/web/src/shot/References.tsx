@@ -31,7 +31,7 @@ export function References({
   const person = people.find(({ id }) => id === chosen) ?? people[0];
   const place = references.find(({ kind }) => kind === 'location');
   return (
-    <aside className="references" aria-label="定稿">
+    <aside className="compare-references" aria-label="定稿">
       {people.length > 1 && (
         <fieldset className="reference-people" aria-label="看谁的定稿">
           {people.map((one) => (

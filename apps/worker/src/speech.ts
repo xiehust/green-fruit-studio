@@ -5,7 +5,7 @@ import { findReceived, saveResult } from './results.ts';
 
 /**
  * 合成一句配音。一次请求就有结果，没有编号，所以途中断开就是状态不明，拿到的结果也只有这一份：
- * 先结算并原样存进数据库，再写文件和检查。以后的图片接口也没有编号，照这样写。
+ * 先结算并原样存进数据库，再写文件和检查。
  */
 export async function synthesize(context: Context, job: JobRow): Promise<void> {
   const { db, speech } = context;

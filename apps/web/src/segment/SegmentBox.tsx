@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { shotsLabel } from '../batch/words.ts';
 import { Button } from '../ui/Button.tsx';
 import { RegroupDialog } from './RegroupDialog.tsx';
-import { mergeInput, splitInput } from './regroup.ts';
+import { mergeInput, SEGMENT_BOX, splitInput } from './regroup.ts';
 
 /** 这个镜头和谁一起生成：和前后的合成一段，或者拆开。 */
 export function SegmentBox({
@@ -32,7 +32,7 @@ export function SegmentBox({
   const several = segment.shots.length > 1;
   if (!several && !before && !after) return null;
   return (
-    <section className="inspector-section" aria-label="和谁一起生成">
+    <section id={SEGMENT_BOX} tabIndex={-1} className="inspector-section" aria-label="和谁一起生成">
       <h2>和谁一起生成</h2>
       <p className="muted">
         {several

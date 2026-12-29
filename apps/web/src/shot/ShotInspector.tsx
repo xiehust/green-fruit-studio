@@ -39,8 +39,9 @@ export function ShotInspector({ shotId }: { shotId: string }) {
 
 /** 同一页里还有候选时用它，和候选放在同一个 ShotProvider 里。 */
 export function ShotTabs() {
-  const { jobs, preview, unsaved, running, stale, isOutdated, refresh, tab, openTab } = useShot();
-  const finished = useFinished(running.length > 0, jobs?.candidates.length ?? 0);
+  const { jobs, preview, unsaved, running, paused, tab, openTab } = useShot();
+  const { stale, isOutdated, refresh } = useShot();
+  const finished = useFinished(running.length + paused.length > 0, jobs?.candidates.length ?? 0);
   const waiting = jobs?.jobs.filter(needsPerson).length ?? 0;
   const tabs: TabItem<ShotTab>[] = [
     {
@@ -100,7 +101,7 @@ export function ShotTabs() {
 
 /** 分法在别处改过。换过去之后价格也不同，所以由人来点。 */
 function Outdated() {
-  const { shot, unsaved, reload, reloadWithDraft } = useShot();
+  const { shot, unsaved, renew, renewWithDraft } = useShot();
   return (
     <Notice tone="warning">
       <p>
@@ -109,11 +110,11 @@ function Outdated() {
         {unsaved && '你写的还没有保存，可以带到新的分法里接着改。'}
       </p>
       <div className="actions">
-        <Button size="small" icon={RotateCw} onClick={unsaved ? reloadWithDraft : reload}>
+        <Button size="small" icon={RotateCw} onClick={unsaved ? renewWithDraft : renew}>
           {unsaved ? '换成最新的，写的都留着' : '换成最新的'}
         </Button>
         {unsaved && (
-          <Button size="small" onClick={reload}>
+          <Button size="small" onClick={renew}>
             放弃没保存的，换成最新的
           </Button>
         )}
@@ -181,14 +182,15 @@ function PlaceField({ references }: { references: readonly SegmentReference[] })
           </Badge>
         )}
       </Link>
-      <p className="hint">地点跟着这一场走，在左边场的菜单里改。</p>
+      <p className="hint">地点跟着这一场走，在分镜页左边场的菜单里改。</p>
     </div>
   );
 }
 
 function GenerateTab() {
-  const { shot, jobs, preview, models, running, unsettled, unsaved, stale, quoted, read, openTab } =
+  const { shot, jobs, preview, models, running, paused, unsettled, unsaved, stale, read, openTab } =
     useShot();
+  const { quoted, own, onPicked } = useShot();
   if (!jobs || !preview || !models) return <NotRead />;
   return (
     <>
@@ -207,6 +209,7 @@ function GenerateTab() {
       <NextSteps
         jobs={jobs}
         generating={running.length > 0}
+        paused={paused[0]}
         unsettled={unsettled}
         workId={shot.work.id}
       />
@@ -219,11 +222,14 @@ function GenerateTab() {
         budget={jobs.budget}
         jobs={jobs.jobs}
         running={running}
+        paused={paused}
         unsettled={unsettled}
         unsaved={unsaved}
         stale={stale}
         read={read}
         quoted={quoted}
+        own={own}
+        onPicked={onPicked}
       />
     </>
   );

@@ -20,11 +20,14 @@ export function expiredCandidate({ candidates, selection }: ShotJobs): Candidate
 export function NextSteps({
   jobs,
   generating,
+  paused,
   unsettled,
   workId,
 }: {
   jobs: ShotJobs;
   generating: boolean;
+  /** 上一次的停着，等不到结果。 */
+  paused: Job | undefined;
   /** 上一次生成还等人处理，先处理它，免得付两次钱。 */
   unsettled: Job | undefined;
   workId: string;
@@ -54,17 +57,24 @@ export function NextSteps({
           to: `job-${unsettled.id}`,
           done: false,
         }
-      : {
-          what: '生成视频',
-          how: generating
-            ? '正在生成，好了会多一个候选'
-            : noBudget
-              ? '还没有设置预算上限，设好之后才能生成'
-              : '按现在的内容再生成一个候选',
-          // 正在生成时等着就行；没有预算时过去也不能点。
-          to: generating || noBudget ? '' : 'generate',
-          done: fresh !== undefined,
-        },
+      : paused && !generating && !fresh
+        ? {
+            what: '处理停着的视频',
+            how: '它等不到结果。先看它为什么停着，免得付两次钱',
+            to: `job-${paused.id}`,
+            done: false,
+          }
+        : {
+            what: '生成视频',
+            how: generating
+              ? '正在生成，好了会多一个候选'
+              : noBudget
+                ? '还没有设置预算上限，设好之后才能生成'
+                : '按现在的内容再生成一个候选',
+            // 正在生成时等着就行；没有预算时过去也不能点。
+            to: generating || noBudget ? '' : 'generate',
+            done: fresh !== undefined,
+          },
     {
       what: '选用新的候选',
       how: fresh ? `看过${candidateName(candidates, fresh)}，满意就选用它` : '新候选不会自动换上',

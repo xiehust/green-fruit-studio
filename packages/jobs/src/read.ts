@@ -1,14 +1,17 @@
 import type { Database } from '@green-fruit/db';
 import {
   type BreakdownInput,
+  type ImageInput,
   modeOf,
   RECORDING_MODEL,
+  resumesOnTopUp,
   type SpeechInput,
   type VideoInput,
   videoModelOf,
 } from '@green-fruit/models';
-import type { Job, JobKind, JobResult, TextTokens } from '@green-fruit/shared';
+import type { Job, JobKind, JobResult, ReferenceKind, TextTokens } from '@green-fruit/shared';
 import { type Kysely, type Selectable, sql } from 'kysely';
+import { isPartialSplit } from './pending.ts';
 import { isGivenUp, isOverdue, isStuck, type ReceivedInfo } from './transitions.ts';
 
 /** 按条件读取任务，新的在前，附带全部步骤和结果。 */
@@ -18,7 +21,8 @@ export async function readJobs(
     | { id: string }
     | { ids: readonly string[] }
     | { workId: string; kind?: JobKind }
-    | { scriptEpisodeId: string }
+    | { scriptEpisodeId: string; isPartial?: boolean }
+    | { reference: { kind: ReferenceKind; id: string } }
     | { shotId: string; segmentId: string },
 ): Promise<Job[]> {
   const query = db
@@ -39,20 +43,28 @@ export async function readJobs(
               own.where('jobs.kind', '=', filter.kind as JobKind),
             )
         : 'scriptEpisodeId' in filter
-          ? query.where('jobs.script_episode_id', '=', filter.scriptEpisodeId)
-          : query.where((eb) =>
-              eb.or([
-                eb('jobs.shot_id', '=', filter.shotId),
-                eb('jobs.segment_id', '=', filter.segmentId),
-                // 合成一段或拆开之前，拍过这个镜头的。
-                eb('jobs.segment_id', 'in', (inner) =>
-                  inner
-                    .selectFrom('segments')
-                    .select('segments.id')
-                    .where('retired_shots', '@>', sql<string[]>`array[${filter.shotId}]::uuid[]`),
-                ),
-              ]),
-            )
+          ? query
+              .where('jobs.script_episode_id', '=', filter.scriptEpisodeId)
+              .where(isPartialSplit, '=', filter.isPartial ?? false)
+          : 'reference' in filter
+            ? query.where(
+                filter.reference.kind === 'look' ? 'jobs.look_id' : 'jobs.location_id',
+                '=',
+                filter.reference.id,
+              )
+            : query.where((eb) =>
+                eb.or([
+                  eb('jobs.shot_id', '=', filter.shotId),
+                  eb('jobs.segment_id', '=', filter.segmentId),
+                  // 合成一段或拆开之前，拍过这个镜头的。
+                  eb('jobs.segment_id', 'in', (inner) =>
+                    inner
+                      .selectFrom('segments')
+                      .select('segments.id')
+                      .where('retired_shots', '@>', sql<string[]>`array[${filter.shotId}]::uuid[]`),
+                  ),
+                ]),
+              )
   ).execute();
   const ids = rows.map((row) => row.id);
   if (ids.length === 0) return [];
@@ -98,6 +110,9 @@ export async function readJobs(
     consoleUrl: videoModelOf(row)?.consoleUrl ?? null,
     mayStillCharge: row.status === 'submitted' && !isOverdue(row),
     confirmReasons: row.confirm_reasons ?? [],
+    isBusy: isBusy(row),
+    resumesOnTopUp:
+      row.provider_status === 'paused' && (row.status === 'queued' || resumesOnTopUp(row.problem)),
     stopped: row.stopped_at !== null,
     claimed: row.claimed,
     canResume:
@@ -113,7 +128,11 @@ export async function readJobs(
     shotNumbers: shotNumbersOf(row),
     shotId: row.shot_id,
     text: textOf(row),
+    reference: referenceOf(row),
+    imageTarget: row.image_target,
+    waitingForPrompt: isWaitingForPrompt(row),
     scriptEpisodeId: row.script_episode_id,
+    paragraphs: (row.input as Partial<BreakdownInput>).only ?? null,
     usage: row.usage as TextTokens | null,
     receivedChars: row.received_chars,
     lineId: row.line_id,
@@ -135,12 +154,19 @@ export async function readJobs(
   }));
 }
 
+const isWaitingForPrompt = (row: Selectable<Database['jobs']>) =>
+  row.status === 'queued' && row.prompt_job_id !== null && row.final_input === null;
+
 const whereToFindId = (row: Selectable<Database['jobs']>) => {
   const model = row.kind === 'video' ? videoModelOf(row) : undefined;
   return model ? modeOf(model, row.video_mode).whereToFindId : '';
 };
 
 /** 还没有提交的都能取消。提交之后要看供应商有没有取消接口。 */
+/** 供应商太忙，试了几次都没有收，停下等人决定。 */
+export const isBusy = (row: Pick<Selectable<Database['jobs']>, 'status' | 'busy_refusals'>) =>
+  row.status === 'unknown' && row.busy_refusals > 0;
+
 const canCancel = (row: Selectable<Database['jobs']>) =>
   row.status === 'queued' ||
   (row.status === 'submitted' &&
@@ -154,9 +180,30 @@ function shotNumbersOf({ kind, input, shot_number }: Selectable<Database['jobs']
 
 function textOf({ kind, input }: { kind: Job['kind']; input: object }): string {
   if (kind === 'speech') return (input as SpeechInput).text;
-  if (kind === 'breakdown') return (input as BreakdownInput).title;
+  if (kind === 'breakdown' || kind === 'image' || kind === 'image_prompt') {
+    return (input as Pick<BreakdownInput, 'title'>).title;
+  }
   return '';
 }
+
+/** 实际要用的内容。还在等提示词，或者提示词没有整理成的，没有。 */
+export const imageInputOf = ({
+  prompt_job_id,
+  input,
+  final_input,
+}: Pick<Selectable<Database['jobs']>, 'prompt_job_id' | 'input' | 'final_input'>) =>
+  (prompt_job_id ? final_input : input) as ImageInput | null;
+
+/** 图片和提示词是为哪个造型或地点做的。 */
+export const referenceOf = ({
+  look_id,
+  location_id,
+}: Pick<Selectable<Database['jobs']>, 'look_id' | 'location_id'>): Job['reference'] =>
+  look_id
+    ? { kind: 'look', id: look_id }
+    : location_id
+      ? { kind: 'location', id: location_id }
+      : null;
 
 async function readResults(
   db: Kysely<Database>,

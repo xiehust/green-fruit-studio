@@ -291,7 +291,7 @@ test('确认框开着时按后退，问题就取消，不会删掉另一页的�
   await expect(dialog).toContainText('删除镜头 1？');
   await page.goBack();
   await answer(page, '有未保存的修改', '留在这里');
-  await expect(dialog).toBeHidden();
+  await expect(dialog).toHaveCount(0);
   await expect(listedShot(page, 1)).toBeVisible();
   expect(deleted).toBe(0);
 });

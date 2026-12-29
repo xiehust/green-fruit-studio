@@ -78,8 +78,9 @@ export async function choose(control: Locator, option: string | number) {
 
 /** 弹出的确认框：核对问的是什么，再点一个按钮。返回问题的全部文字。 */
 export async function answer(page: Page, question: string, button: string) {
-  const dialog = page.getByRole('alertdialog');
-  await expect(dialog).toContainText(question);
+  // 上一个问题可能还在淡出，只看问这一句的。
+  const dialog = page.getByRole('alertdialog').filter({ hasText: question });
+  await expect(dialog).toBeVisible();
   const text = await dialog.innerText();
   await dialog.getByRole('button', { name: button, exact: true }).click();
   // 刚被取消的上一个可能还在收起来。
@@ -128,6 +129,19 @@ export async function openTab(page: Page, name: '画面和台词' | '生成' | '
   const tab = page.getByRole('tab', { name: new RegExp(`^${name}`) });
   await tab.click();
   await expect(tab).toHaveAttribute('aria-selected', 'true');
+}
+
+/** 像看清楚了的人一样点付费按钮：它在原处停稳了再点。刚移过位置的那一下，页面不算数，见 ui/paid.ts。 */
+export async function clickPaid(button: Locator) {
+  // 不先滚过来，Playwright 会在点之前那一刻自己滚，页面就当成按钮刚移到鼠标下面。
+  await button.scrollIntoViewIfNeeded();
+  await expect(async () => {
+    const before = await button.boundingBox();
+    await button.page().waitForTimeout(800);
+    expect(await button.boundingBox()).toEqual(before);
+    await expect(button).toBeEnabled({ timeout: 100 });
+  }).toPass();
+  await button.click();
 }
 
 export const save = (page: Page) => page.getByRole('button', { name: '保存', exact: true }).click();

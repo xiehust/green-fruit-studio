@@ -6,7 +6,7 @@ import {
   SAMPLE_SCRIPT,
   shotsOf,
 } from '@green-fruit/shared';
-import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest';
 import { expectSound, randomOperation } from '../../../test/support/breakdowns.ts';
 import { createRandom } from '../../../test/support/random.ts';
 import {
@@ -441,9 +441,9 @@ test('表单开着时台词挪到了别的镜头、或者没有了：挪走的�
 
 // ---- 随机 ----
 
-test('随便改、撤销、断网、丢回答、别处同时改：页面和服务器始终一致，每一步要么存了一次，要么写了出来', async () => {
+describe('随便改、撤销、断网、丢回答、别处同时改：页面和服务器始终一致，每一步要么存了一次，要么写了出来', () => {
   const seen = { saved: 0, lost: 0, unsent: 0, undone: 0, clashed: 0 };
-  for (let seed = 0; seed < 6; seed += 1) {
+  test.each([0, 1, 2, 3, 4, 5])('第 %i 种', async (seed) => {
     const random = createRandom(seed);
     const { chance, int, pick } = random;
     const draft = await newDraft(at(Object.values(SCRIPTS), seed));
@@ -505,7 +505,10 @@ test('随便改、撤销、断网、丢回答、别处同时改：页面和服�
     }
     await page.revert(1);
     expect((await expectSaved(page)).content).toEqual(draft.content);
-  }
-  // 每一种情况都真的遇到过。
-  for (const [name, count] of Object.entries(seen)) expect([name, count > 5]).toEqual([name, true]);
+  });
+  test('每一种情况都真的遇到过', () => {
+    for (const [name, count] of Object.entries(seen)) {
+      expect([name, count > 5]).toEqual([name, true]);
+    }
+  });
 });

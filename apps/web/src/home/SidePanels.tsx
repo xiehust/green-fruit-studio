@@ -206,7 +206,7 @@ const activePath = (job: ActiveJob) =>
     ? scriptPath(job.work.id, job.scriptEpisodeId)
     : jobPath(job.work.id, job);
 
-const KINDS: JobKind[] = ['video', 'speech', 'breakdown'];
+const KINDS: JobKind[] = ['video', 'speech', 'image', 'breakdown', 'image_prompt'];
 
 /** 本月花费。真实的和模拟的分开写，免得以为花了钱。 */
 export function MonthSpending({ month }: { month: Home['month'] }) {
@@ -263,15 +263,18 @@ function Amounts({
         </div>
       )}
       <dl>
-        {KINDS.map((kind) => (
-          <div key={kind}>
-            <dt>
-              <span className={`month-dot kind-${kind}`} aria-hidden="true" />
-              {JOB_KIND_LABELS[kind]}
-            </dt>
-            <dd>{isUnknown(kind) ? '没填单价' : formatYuan(spentCents(kinds[kind]))}</dd>
-          </div>
-        ))}
+        {/* 整理提示词只花几分钱，花过才列。 */}
+        {KINDS.filter((kind) => kind !== 'image_prompt' || spentCents(kinds[kind]) > 0).map(
+          (kind) => (
+            <div key={kind}>
+              <dt>
+                <span className={`month-dot kind-${kind}`} aria-hidden="true" />
+                {JOB_KIND_LABELS[kind]}
+              </dt>
+              <dd>{isUnknown(kind) ? '没填单价' : formatYuan(spentCents(kinds[kind]))}</dd>
+            </div>
+          ),
+        )}
       </dl>
       {unpriced > 0 && (
         <p className="muted">有 {unpriced} 次拆剧本用的模型没填单价，花费没有算进来。</p>

@@ -5,10 +5,18 @@ export {
   readSpendingByShotAndSegment,
   readSpendingOfShots,
 } from './budget.ts';
-export { type PendingScope, readPendingVideos, readPendingVideosOf } from './pending.ts';
-export { readJobs } from './read.ts';
+export {
+  isPartialSplit,
+  type PendingScope,
+  readLastBreakdowns,
+  readPendingVideos,
+  readPendingVideosOf,
+  readSeenImages,
+} from './pending.ts';
+export { imageInputOf, isBusy, readJobs, referenceOf } from './read.ts';
 export {
   concludeBreakdown,
+  concludeImagePrompt,
   INTERRUPTED,
   RECOVER_ATTEMPTS_MAX,
   recoverInterrupted,
@@ -19,8 +27,11 @@ export {
   addRecording,
   confirmHeldJobs,
   type NewBreakdownJob,
+  type NewImageJob,
+  type NewImagePromptJob,
   type NewJob,
   type NewShotJob,
+  retryBusyJob,
   SubmissionError,
   submitJobs,
 } from './submit.ts';

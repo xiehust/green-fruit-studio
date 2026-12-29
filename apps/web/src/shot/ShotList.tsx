@@ -11,6 +11,7 @@ import {
   ArrowUp,
   Combine,
   Ellipsis,
+  FileUp,
   Link2,
   ListChecks,
   ListFilter,
@@ -28,19 +29,22 @@ import { BudgetMissing } from '../BudgetSummary.tsx';
 import { BatchDialog, type BatchDialogProps } from '../batch/BatchDialog.tsx';
 import { shotsLabel } from '../batch/words.ts';
 import { planMove } from '../canvas/moving.ts';
-import { canvasPath, episodeShotsPath } from '../links.ts';
+import { canvasPath, comparePath, episodeShotsPath } from '../links.ts';
 import { VideoThumb } from '../MediaPlayer.tsx';
 import { describeBoth, describeBriefly } from '../money.ts';
 import { Problem } from '../Problems.tsx';
 import { usePlayingShot } from '../preview/usePreviewPlayer.ts';
+import { RecordsLink } from '../RecordsLink.tsx';
 import { RegroupDialog } from '../segment/RegroupDialog.tsx';
 import { mergeInput } from '../segment/regroup.ts';
 import { NotLoaded } from '../shell/NotLoaded.tsx';
+import { usePlace } from '../shell/place.tsx';
 import { lookOfShot } from '../stages.ts';
 import { Button, IconButton } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { useConfirm } from '../ui/Dialog.tsx';
-import { Menu, MenuItem } from '../ui/Menu.tsx';
+import { Menu, MenuItem, MenuLink } from '../ui/Menu.tsx';
+import { scrollByPage } from '../ui/movement.ts';
 import { notify } from '../ui/Toast.tsx';
 import { discardUnsaved, useConfirmLeave } from '../unsaved.tsx';
 import { ignoreNotFound, useAction } from '../useAction.ts';
@@ -72,7 +76,8 @@ export function ShotList() {
   /** 要合成一段的，按先后。 */
   const [merge, setMerge] = useState<ListedShot[] | null>(null);
   const confirmLeave = useConfirmLeave();
-  const { run, busy, problem } = useAction();
+  const { run, busy, problem, place } = useAction();
+  const { workId, script } = usePlace();
   /** 合成之后，正在看的镜头要重新读取，所以写到一半的先问。 */
   const askMerge = async (next: ListedShot[]) => {
     if (await confirmLeave()) setMerge(next);
@@ -134,12 +139,19 @@ export function ShotList() {
           <MenuItem icon={PencilLine} onSelect={() => setDialog({ kind: 'episode' })}>
             改这一集的标题…
           </MenuItem>
+          {workId && episodeId && script?.episodeId === episodeId && (
+            <MenuLink icon={FileUp} to={comparePath(workId, episodeId)}>
+              换剧本
+            </MenuLink>
+          )}
         </Menu>
       </header>
       {failed && <NotLoaded what={episode ? '最新的列表' : '列表'} onRetry={retry} />}
       {problem && (
         <div className="shot-list-problem">
-          <Problem text={problem} />
+          <Problem text={problem}>
+            <RecordsLink place={place} />
+          </Problem>
         </div>
       )}
       {episode && progress?.budgetLimitCents === null && (
@@ -519,7 +531,7 @@ function Item({
   // 进度到了之后，列表下面会多出花费那几行，再移一次。
   // biome-ignore lint/correctness/useExhaustiveDependencies: 见上
   useEffect(() => {
-    if (isCurrent) row.current?.scrollIntoView({ block: 'nearest' });
+    if (isCurrent) scrollByPage(row.current, { block: 'nearest' });
   }, [isCurrent, isReady]);
   const { icon: Icon, tone, text } = stateOf(shot);
   // 合成一段的只在第一个写整段的，免得看成要加两遍。
@@ -529,7 +541,7 @@ function Item({
   const tabIndex = isStop ? 0 : -1;
   const content = (
     <>
-      <VideoThumb videoId={progress?.videoId} />
+      <VideoThumb videoId={progress?.videoId} atMs={progress?.videoAtMs} />
       <span className="side-text">
         <span className="side-row">
           <span className="side-name">

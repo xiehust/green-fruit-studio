@@ -21,7 +21,12 @@ export const SPLITTING = studioAt('splitting', 20);
 export const SPLITTING_PROVIDER_PORT = port + 30;
 /** 首页看的是全部作品，和别的测试共用会互相影响；它从还没有作品开始测。 */
 export const HOME = studioAt('home', 40);
-export const STUDIOS = [MAIN, MODELS, SPLITTING, HOME];
+/** 选了真实的图片模型，用假的 Bedrock 出图，见 image-provider.ts。 */
+export const IMAGES = studioAt('images', 60);
+export const IMAGE_PROVIDER_PORT = port + 61;
+/** 从还没有选图片模型开始，在网页里选好再出图。也用上面那个假的 Bedrock。 */
+export const PICKING = studioAt('picking', 70);
+export const STUDIOS = [MAIN, MODELS, SPLITTING, HOME, IMAGES, PICKING];
 
 /** 测试文件用 test.use(inStudio(MODELS)) 换到另一套。 */
 export const inStudio = ({ url, session }: (typeof STUDIOS)[number]) => ({

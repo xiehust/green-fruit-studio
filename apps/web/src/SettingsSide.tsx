@@ -8,6 +8,7 @@ import { useBackground } from './shell/background.ts';
 import { NotLoaded } from './shell/NotLoaded.tsx';
 import { usePlace } from './shell/place.tsx';
 import { classes } from './ui/classes.ts';
+import { scrollByPage } from './ui/movement.ts';
 
 /** 角色和地点各页左边的列表：看得到每一个有没有定稿，点一下就换过去。 */
 export function SettingsSide() {
@@ -85,7 +86,7 @@ export function SideLink({
   const active = useLocation().pathname === to;
   const link = useRef<HTMLAnchorElement>(null);
   useEffect(() => {
-    if (active) link.current?.scrollIntoView({ block: 'nearest' });
+    if (active) scrollByPage(link.current, { block: 'nearest' });
   }, [active]);
   return (
     <Link

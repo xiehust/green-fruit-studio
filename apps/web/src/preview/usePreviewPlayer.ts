@@ -35,18 +35,30 @@ export const usePlayingShot = () => useSyncExternalStore(playing.subscribe, play
 
 /**
  * 把播放器放进页面。停着时清单一有变化就换上；在放时不打断，update 不为 null，由人决定什么时候换。
- * firstShotId 是一开始停在哪个镜头。
  */
-export function usePreviewPlayer(latest: EpisodeTimeline, firstShotId: string | null) {
+export function usePreviewPlayer(
+  latest: EpisodeTimeline,
+  start: {
+    /** 一开始停在哪个镜头。 */
+    shotId: string | null;
+    /** 或者停在哪个时间。 */
+    ms: number | undefined;
+    /** 马上开始放。 */
+    plays: boolean;
+  },
+) {
   const host = useRef<HTMLDivElement>(null);
   const [player, setPlayer] = useState<PreviewPlayer | null>(null);
   const [shown, setShown] = useState(latest);
-  const first = useRef({ timeline: latest, shotId: firstShotId });
+  const first = useRef({ ...start, timeline: latest });
   useEffect(() => {
     if (!host.current) return;
-    const { timeline, shotId } = first.current;
+    const { timeline, shotId, ms, plays } = first.current;
     const created = new PreviewPlayer(host.current, timeline);
-    created.seekToShot(timeline.shots.findIndex((shot) => shot.shotId === shotId));
+    if (ms === undefined) {
+      created.seekToShot(timeline.shots.findIndex((shot) => shot.shotId === shotId));
+    } else created.seek(ms);
+    if (plays) void created.play();
     setPlayer(created);
     return () => {
       created.destroy();

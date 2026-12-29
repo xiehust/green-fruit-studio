@@ -1,0 +1,443 @@
+/* 换剧本：左边旧的，中间要决定的，右边新的，一段一行对着看。 */
+
+.rescript {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  height: 100%;
+}
+
+.rescript > .page-scroll {
+  /* 只给读屏软件的字是绝对定位的，要算在这一块里，否则移到某一处时整页会跟着往上滚。 */
+  position: relative;
+  display: grid;
+  gap: 14px;
+  align-content: start;
+  padding: 22px 28px 56px;
+}
+
+.rescript-header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  align-items: flex-end;
+  justify-content: space-between;
+}
+
+.rescript-header h1 {
+  font-size: var(--size-page);
+}
+
+.rescript-columns {
+  --rescript-grid: minmax(0, 1fr) minmax(360px, 1.15fr) minmax(0, 1fr);
+
+  min-width: 0;
+}
+
+.rescript-column-heads,
+.rescript-row {
+  display: grid;
+  grid-template-columns: var(--rescript-grid);
+  gap: 18px;
+}
+
+.rescript-column-heads {
+  position: sticky;
+  top: -22px;
+  z-index: 1;
+  align-items: end;
+  padding: 12px 0 10px;
+  background: var(--bg-page);
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.rescript-column-heads > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rescript-column-heads h2 {
+  font-size: 14px;
+}
+
+.rescript-column-heads .muted {
+  overflow: hidden;
+  font-size: var(--size-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rescript-rows {
+  display: grid;
+}
+
+.rescript-row {
+  align-items: start;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.rescript-row.same {
+  padding: 2px 0;
+  border-bottom: 0;
+}
+
+.rescript-fold {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+/* 原文的一段 */
+.rescript-text {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  padding: 6px 12px 6px 0;
+  font-size: 13.5px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+  border-radius: var(--radius);
+}
+
+.rescript-row.same .rescript-text {
+  color: var(--text-2);
+}
+
+.rescript-text.old {
+  background: var(--bad-soft);
+}
+
+.rescript-text.next {
+  background: var(--ok-soft);
+}
+
+.rescript-text.missing {
+  display: block;
+  padding-left: 30px;
+  color: var(--text-3);
+  font-size: var(--size-small);
+}
+
+.rescript-number {
+  padding-right: 8px;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 2.1;
+  text-align: right;
+}
+
+:is(.rescript-text.old, .rescript-text.next) .rescript-number {
+  color: var(--text-2);
+}
+
+.rescript-side {
+  /* 中间填的内容很长时，原文一直在旁边。 */
+  position: sticky;
+  top: 52px;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.rescript-text .badge {
+  margin-left: 8px;
+}
+
+.rescript-text del,
+.rescript-text ins {
+  padding: 1px 0;
+  border-radius: 3px;
+}
+
+.rescript-text del {
+  color: var(--bad);
+  text-decoration-thickness: 1px;
+}
+
+.rescript-text ins {
+  color: var(--ok);
+  font-weight: 600;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.rescript-reason {
+  padding: 8px 0;
+  color: var(--text-3);
+  font-size: var(--size-small);
+}
+
+/* 要决定的一处 */
+.rescript-cards {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.rescript-card {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 14px 14px;
+  background: var(--bg-card);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+  scroll-margin: 90px;
+}
+
+.rescript-card.open {
+  border-color: var(--warn-bar);
+}
+
+.rescript-card header {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.rescript-card h3 {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: var(--size);
+}
+
+.rescript-target {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.rescript-compare {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+
+.rescript-compare > div {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+}
+
+.rescript-compare.unclear > div {
+  grid-template-columns: 76px minmax(0, 1fr);
+}
+
+.rescript-compare dt {
+  color: var(--text-3);
+  font-size: var(--size-small);
+  line-height: 1.7;
+}
+
+.rescript-compare dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.rescript-problem {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: 7px;
+  color: var(--warn);
+  font-size: var(--size-small);
+}
+
+.rescript-problem svg {
+  margin-top: 3px;
+}
+
+.rescript-effect {
+  color: var(--text-2);
+  font-size: var(--size-small);
+}
+
+.rescript-combined {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  white-space: pre-line;
+}
+
+.rescript-actions {
+  display: grid;
+  gap: 6px;
+  white-space: pre-line;
+}
+
+.rescript-order {
+  display: grid;
+  gap: 3px;
+  margin: 0;
+  padding-left: 20px;
+}
+
+.rescript-split {
+  display: grid;
+  gap: 6px;
+  font-size: var(--size-small);
+}
+
+.rescript-split ul {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text-2);
+}
+
+/* 自己写 */
+.rescript-lines,
+.rescript-new,
+.rescript-group,
+.rescript-own-action {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  min-width: 0;
+}
+
+:is(.rescript-lines, .rescript-new, .rescript-group, .rescript-own-action)
+  > :is(.field, fieldset, section, ul, .rescript-line-head) {
+  justify-self: stretch;
+}
+
+.rescript-line,
+.rescript-shot {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+}
+
+:is(.rescript-line, .rescript-shot) > legend {
+  padding: 0 6px;
+  font-weight: 600;
+  font-size: var(--size-small);
+}
+
+.rescript-shot > legend .muted {
+  font-weight: 400;
+}
+
+.rescript-line-head {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  align-items: start;
+}
+
+.rescript-line-foot {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.rescript-person {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rescript-shot-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.rescript-cast {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.rescript-group + .rescript-group {
+  padding-top: 12px;
+  border-top: 1px solid var(--line-strong);
+}
+
+.rescript-skipped {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rescript-skipped li {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--text-2);
+  font-size: var(--size-small);
+}
+
+.rescript-shot > .button {
+  justify-self: start;
+}
+
+/* 会改什么，和以前改过什么 */
+.rescript-summary {
+  display: grid;
+  gap: 10px;
+}
+
+.rescript-summary ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.rescript-shots {
+  color: var(--text-2);
+}
+
+.rescript-kept ul {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rescript-kept li {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.rescript-records {
+  display: grid;
+  gap: 16px;
+}
+
+.rescript-others {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+:is(.rescript-shots, .rescript-others) a {
+  display: inline-block;
+  line-height: 24px;
+}
+
+@media (max-width: 1360px) {
+  .rescript > .page-scroll {
+    padding-inline: 18px;
+  }
+
+  .rescript-columns {
+    --rescript-grid: minmax(0, 1fr) minmax(340px, 1.35fr) minmax(0, 1fr);
+  }
+
+  .rescript-column-heads,
+  .rescript-row {
+    gap: 12px;
+  }
+}

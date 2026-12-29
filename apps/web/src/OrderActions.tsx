@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUp, Trash2 } from 'lucide-react';
 import { api } from './api.ts';
 import { Problem } from './Problems.tsx';
+import { RecordsLink } from './RecordsLink.tsx';
 import { IconButton } from './ui/Button.tsx';
 import { useConfirm } from './ui/Dialog.tsx';
 import { ignoreNotFound, useAction } from './useAction.ts';
@@ -24,7 +25,7 @@ export function OrderActions({
   warning: string;
   onChanged: () => Promise<void>;
 }) {
-  const { run, busy, problem } = useAction();
+  const { run, busy, problem, place } = useAction();
   const confirm = useConfirm();
   const move = (after: string | null) =>
     run('移动', async () => {
@@ -69,7 +70,9 @@ export function OrderActions({
           onClick={() => void remove()}
         />
       </div>
-      <Problem text={problem} />
+      <Problem text={problem}>
+        <RecordsLink place={place} />
+      </Problem>
     </div>
   );
 }

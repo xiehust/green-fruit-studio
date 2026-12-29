@@ -5,11 +5,13 @@ import { formatDeadline } from '../generate/ModeCards.tsx';
 import { JumpButton } from '../JumpButton.tsx';
 import { VideoThumb } from '../MediaPlayer.tsx';
 import { expiredCandidate } from '../NextSteps.tsx';
+import { PausedJobs } from '../PausedJobs.tsx';
 import { Problem } from '../Problems.tsx';
 import { RetiredCandidates } from '../segment/RetiredCandidates.tsx';
 import { classes } from '../ui/classes.ts';
 import { EmptyState } from '../ui/EmptyState.tsx';
 import { Segmented } from '../ui/Field.tsx';
+import { Notice } from '../ui/Notice.tsx';
 import { ProgressBar } from '../ui/Progress.tsx';
 import { NextShot } from './NextShot.tsx';
 import { Overlay } from './Overlay.tsx';
@@ -72,7 +74,7 @@ export function Compare({
   choices: CompareChoices;
   onChoices: (choices: CompareChoices) => void;
 }) {
-  const { shot, preview, running } = useShot();
+  const { shot, preview, running, paused } = useShot();
   const jobs = useJobs();
   const references = preview?.references ?? [];
   const { selection } = jobs;
@@ -143,7 +145,8 @@ export function Compare({
   const above =
     (expired || jobs.jobs.some(needsPerson) ? 66 : 0) +
     (candidates.length > CAPACITY[view] ? 70 : 0) +
-    (running.length > 0 ? 72 : 0);
+    (running.length > 0 ? 72 : 0) +
+    (paused.length > 0 ? 92 : 0);
   const ratio = candidates[0]?.aspectRatio === '16:9' ? 16 / 9 : 9 / 16;
   const width = room.width - REFERENCES - GAP - 48;
   const tiles = (below: number) =>
@@ -198,10 +201,15 @@ export function Compare({
           />
         )}
         <Running />
+        {paused.length > 0 && (
+          <Notice tone="warning">
+            <PausedJobs jobs={paused} />
+          </Notice>
+        )}
         <div className="compare-stage">
           <References references={references} onZoom={(imageId) => setZoom({ imageId })} />
           {shown.length === 0 ? (
-            running.length === 0 && <NothingYet />
+            running.length + paused.length === 0 && <NothingYet />
           ) : view === 'overlay' && shown[0] && shown[1] ? (
             <Overlay
               left={shown[0]}

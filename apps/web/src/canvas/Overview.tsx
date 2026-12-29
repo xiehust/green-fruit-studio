@@ -6,10 +6,17 @@ import {
   type ShotProgress,
   type ShotStage,
 } from '@green-fruit/shared';
-import { ChevronRight, CircleAlert, Clapperboard, type LucideIcon, UsersRound } from 'lucide-react';
+import {
+  ChevronRight,
+  CircleAlert,
+  Clapperboard,
+  FileUp,
+  type LucideIcon,
+  UsersRound,
+} from 'lucide-react';
 import { Fragment } from 'react';
 import { BudgetMissing } from '../BudgetSummary.tsx';
-import { episodeShotsPath } from '../links.ts';
+import { comparePath, episodeShotsPath } from '../links.ts';
 import { describeBoth } from '../money.ts';
 import { STAGE_LOOKS } from '../stages.ts';
 import { Badge, type Tone } from '../ui/Badge.tsx';
@@ -26,6 +33,8 @@ interface NextStep {
   which: string;
   /** 点了之后选中哪一个。 */
   target: NonNullable<Target>;
+  /** 要在制作过程里做的，直接展开。没填完的在右边填。 */
+  expands: boolean;
 }
 
 /** 没有选中镜头时，右边写这一集做到哪里、下一步做什么。 */
@@ -36,7 +45,7 @@ export function Overview({
 }: {
   canvas: EpisodeCanvas;
   progress: EpisodeProgress;
-  onSelect: (target: Target) => void;
+  onSelect: (target: Target, expand?: boolean) => void;
 }) {
   const { episode } = canvas;
   const { shots } = progress;
@@ -94,7 +103,7 @@ export function Overview({
                 <button
                   type="button"
                   className={classes('canvas-step', index === 0 && 'first')}
-                  onClick={() => onSelect(step.target)}
+                  onClick={() => onSelect(step.target, step.expands)}
                 >
                   <step.icon size={16} aria-hidden className={`tone-${step.tone ?? 'none'}`} />
                   <span>
@@ -110,6 +119,11 @@ export function Overview({
         <ButtonLink to={episodeShotsPath(episode.id)} icon={Clapperboard} size="small">
           新建、删除场和镜头
         </ButtonLink>
+        {canvas.script && (
+          <ButtonLink to={comparePath(episode.work.id, episode.id)} icon={FileUp} size="small">
+            换剧本
+          </ButtonLink>
+        )}
       </section>
     </>
   );
@@ -149,6 +163,7 @@ export function nextSteps(
         icon: look.icon,
         tone: look.tone,
         target: { kind: 'shot', id: first.shotId },
+        expands: key !== 'incomplete',
       },
     ];
   };
@@ -182,6 +197,7 @@ export function nextSteps(
             text: `${unapproved.length} 个造型或地点还没定稿`,
             which: unapproved.map(({ name }) => name).join('、'),
             target: { kind: firstUnapproved.kind, id: firstUnapproved.id },
+            expands: false,
           },
         ]
       : []),

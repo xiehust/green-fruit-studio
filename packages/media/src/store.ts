@@ -15,7 +15,7 @@ import {
 import { join, resolve } from 'node:path';
 import type { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { THUMBNAIL_WIDTHS, type ThumbnailWidth } from '@green-fruit/shared';
+import type { ThumbnailWidth } from '@green-fruit/shared';
 
 const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
@@ -36,14 +36,20 @@ export interface MediaStore {
   /** 连同它的小图一起删。 */
   remove(id: string): Promise<void>;
   /** 做好的小图，还没有做过时返回 null。小图都由原文件算出来，全部删掉也不要紧，用到时再做。 */
-  readThumbnail(id: string, width: ThumbnailWidth): Promise<Buffer | null>;
-  writeThumbnail(id: string, width: ThumbnailWidth, bytes: Uint8Array): Promise<void>;
+  readThumbnail(id: string, frame: ThumbnailFrame): Promise<Buffer | null>;
+  writeThumbnail(id: string, frame: ThumbnailFrame, bytes: Uint8Array): Promise<void>;
   /** 新建一个临时目录，用完由调用的人删除。放在媒体目录里，不占系统的临时空间。 */
   createTemporary(): Promise<string>;
   /** 删除这个时间之前留下的临时目录，都是进程被强行结束时没来得及删的。 */
   clearTemporary(before: Date): Promise<void>;
   /** 列出这个时间之前写入的文件。 */
   listOlderThan(time: Date): Promise<string[]>;
+}
+
+/** 哪一张小图：多宽，视频的话从哪里取。 */
+export interface ThumbnailFrame {
+  width: ThumbnailWidth;
+  atMs: number;
 }
 
 export interface ByteRange {
@@ -78,9 +84,9 @@ export async function createDiskMediaStore(directory: string): Promise<MediaStor
     return join(root, id);
   };
   const thumbnails = join(root, '.thumbnails');
-  const thumbnailOf = (id: string, width: ThumbnailWidth) => {
+  const thumbnailOf = (id: string, { width, atMs }: ThumbnailFrame) => {
     pathOf(id);
-    return join(thumbnails, `${id}-${width}.webp`);
+    return join(thumbnails, `${id}-${width}${atMs > 0 ? `-${atMs}` : ''}.webp`);
   };
 
   return {
@@ -138,22 +144,25 @@ export async function createDiskMediaStore(directory: string): Promise<MediaStor
 
     async remove(id) {
       await rm(pathOf(id), { force: true });
-      for (const width of THUMBNAIL_WIDTHS) await rm(thumbnailOf(id, width), { force: true });
+      const made = await readdir(thumbnails).catch(() => []);
+      for (const name of made) {
+        if (name.startsWith(id)) await rm(join(thumbnails, name), { force: true });
+      }
     },
 
-    async readThumbnail(id, width) {
+    async readThumbnail(id, frame) {
       try {
-        return await readFile(thumbnailOf(id, width));
+        return await readFile(thumbnailOf(id, frame));
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
         throw error;
       }
     },
 
-    async writeThumbnail(id, width, bytes) {
+    async writeThumbnail(id, frame, bytes) {
       await mkdir(thumbnails, { recursive: true, mode: 0o700 });
       // 写好再改名，同时来读的不会读到一半。
-      const path = thumbnailOf(id, width);
+      const path = thumbnailOf(id, frame);
       const unfinished = `${path}.${randomUUID()}`;
       try {
         await writeFile(unfinished, bytes, { mode: 0o600 });

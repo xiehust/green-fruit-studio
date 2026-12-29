@@ -27,7 +27,7 @@ export function useRealModelConfirm(workId: string, limitCents: number | null) {
    * 提交时还有别的要问，就用 submitting 一起问完，不连着弹两个框：按钮在同一个位置，双击会把两个都点过去。
    */
   return async (
-    model: VideoModelOption | undefined,
+    model: Pick<VideoModelOption, 'label' | 'simulated'> | undefined,
     submitting?: { risks: string; confirm: string },
   ): Promise<Agreement | null> => {
     const agreed = readAgreed(key);

@@ -212,7 +212,7 @@ test.describe('从添加到用起来', () => {
     const tabTo = async (name: string | RegExp, role: Parameters<Page['getByRole']>[0]) => {
       // 供应商和模型的按钮，每一家都有，要的是正在看的那一家的。
       const inside = opened(page).getByRole(role, { name });
-      const target = (await inside.count()) > 0 ? inside : page.getByRole(role, { name });
+      const target = ((await inside.count()) > 0 ? inside : page.getByRole(role, { name })).first();
       // 别的测试也在添加供应商，前面可能有很多家。
       for (let step = 0; step < 600; step += 1) {
         await page.keyboard.press('Tab');
@@ -990,15 +990,14 @@ test('成员看不到“模型”，直接打开地址也不行', async ({ page 
   await expect(heading(page)).toHaveText('没有这个页面');
 });
 
-test('三类各有自己的地址，用键盘能切换，刷新之后还在；没有真实图片模型时不显示图片', async ({
-  page,
-}) => {
+test('三类各有自己的地址，用键盘能切换，刷新之后还在；不认识的去第一类', async ({ page }) => {
   await signIn(page);
   await page.goto('/models');
   await expect(page).toHaveURL(/\/models\/text$/);
   await expect(tab(page, 'text')).toHaveAttribute('aria-current', 'page');
-  await expect(tab(page, 'image')).toHaveCount(0);
   await tab(page, 'text').focus();
+  await page.keyboard.press('Tab');
+  await expect(tab(page, 'image')).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(tab(page, 'video')).toBeFocused();
   await page.keyboard.press('Enter');
@@ -1006,11 +1005,8 @@ test('三类各有自己的地址，用键盘能切换，刷新之后还在；�
   await page.reload();
   await expect(tab(page, 'video')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('region', { name: '视频候选' })).toBeVisible();
-  // 不认识的、现在没有的，去第一类。
-  for (const path of ['/models/image', '/models/nonsense/new']) {
-    await page.goto(path);
-    await expect(page).toHaveURL(/\/models\/text$/);
-  }
+  await page.goto('/models/nonsense/new');
+  await expect(page).toHaveURL(/\/models\/text$/);
 });
 
 test('把美元当成元填时提醒，一点就按美元换算，汇率能改；新加时也能按美元填', async ({ page }) => {
@@ -1168,7 +1164,9 @@ test('图片：角色和地点分别选；同一家也用在语言里，停用�
       ...settings,
       providers: [BEDROCK],
       purposes: [
-        ...settings.purposes.map((one) => ({ ...one, modelId: null })),
+        ...settings.purposes
+          .filter(({ purpose }) => purpose === 'split_script')
+          .map((one) => ({ ...one, modelId: null })),
         ...(['image_prompt', 'look_image', 'location_image'] as const).map(add),
       ],
       imageModels: [imageModel('甲', 56), imageModel('乙', null)],
@@ -1330,4 +1328,6 @@ test('视频模型用不了时，作品设置里的链接直接到视频那一�
   await expect(page).toHaveURL(/\/models\/video\?from=/);
   await page.getByRole('link', { name: '回到作品设置' }).first().click();
   await expect(page).toHaveURL(new RegExp(`${pathname}$`));
+  // 回到作品设置又会读一次，正在读的时候结束测试不算失败。
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });

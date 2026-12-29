@@ -2,6 +2,7 @@ import type { Database } from '@green-fruit/db';
 import { modeOf, type VideoInput, videoModelOf } from '@green-fruit/models';
 import { type ConfirmReason, HELD_HOURS_MAX } from '@green-fruit/shared';
 import type { Kysely, Selectable } from 'kysely';
+import { anyOf } from './any-of.ts';
 import { readConsistently } from './consistent-read.ts';
 import { fingerprintOf } from './freshness.ts';
 import { readSegments, type SegmentContent } from './segments.ts';
@@ -19,6 +20,8 @@ export interface HeldState {
   cents: number;
   /** 现在的内容是什么样。确认时记下，之后没有再变就不再问。 */
   key: string;
+  /** 里面已经删掉的镜头。 */
+  deletedNumbers: number[];
 }
 
 /** 真正会发给供应商的内容。只改了别名之类、发出去的没有变时，它也不变。 */
@@ -27,8 +30,10 @@ const keyOf = ({ snapshot, request }: Pick<VideoInput, 'snapshot' | 'request'>) 
     [request.prompt, request.durationSeconds, request.aspectRatio, request.imageIds],
     snapshot.shots.flatMap((shot) => shot.lines.map((line) => line.speech?.mediaId ?? null)),
   ]);
-/** 镜头删了、改了分法、定稿或配音没有了：现在拼不出能交的内容。 */
+/** 改了分法、定稿或配音没有了：现在拼不出能交的内容。 */
 const UNAVAILABLE = 'unavailable';
+/** 镜头删掉了。和上面的分开：确认过暂时拼不出来的，之后又删了镜头，也要再停下。 */
+const DELETED = 'deleted';
 
 function keyNow(job: JobRow, content: SegmentContent | undefined): string {
   const model = videoModelOf(job);
@@ -53,26 +58,39 @@ export async function readHeldStates(
     db,
     jobs.flatMap((job) => job.segment_id ?? []),
   );
+  const shotsOf = (job: JobRow) => (job.input as VideoInput).snapshot.shots;
+  const left = await db
+    .selectFrom('shots')
+    .select('id')
+    .where('id', '=', anyOf(jobs.flatMap((job) => shotsOf(job).map(({ id }) => id))))
+    .execute();
+  const leftIds = new Set(left.map(({ id }) => id));
   return new Map(
     jobs.map((job) => {
       const input = job.input as VideoInput;
+      const deleted = shotsOf(job).filter(({ id }) => !leftIds.has(id));
       const { durationSeconds, imageIds } = input.request;
       const model = videoModelOf(job);
       const cents = model
         ? modeOf(model, job.video_mode).cents({ seconds: durationSeconds, images: imageIds.length })
         : job.cost_cents;
-      const key = keyNow(job, contents.get(job.segment_id ?? ''));
+      const key = deleted.length > 0 ? DELETED : keyNow(job, contents.get(job.segment_id ?? ''));
       const waitedMs = Date.now() - (job.paused_at?.getTime() ?? Date.now());
       const found: Record<ConfirmReason, boolean> = {
         waited: waitedMs > HELD_HOURS_MAX * 60 * 60 * 1000,
         content: key !== (job.confirmed_key ?? keyOf(input)),
         price: cents !== job.cost_cents,
       };
+      // 确认过、马上就要交的，不会因为又改了内容再问一次。
+      if (job.paused_at === null) {
+        Object.assign(found, { content: deleted.length > 0, price: false });
+      }
       const stored = job.confirm_reasons ?? [];
       const reasons = (Object.keys(found) as ConfirmReason[]).filter(
         (reason) => found[reason] || stored.includes(reason),
       );
-      return [job.id, { reasons, cents, key }];
+      const deletedNumbers = deleted.map(({ number }) => number);
+      return [job.id, { reasons, cents, key, deletedNumbers }];
     }),
   );
 }
