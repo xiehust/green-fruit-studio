@@ -237,6 +237,22 @@ export async function postpone(db: Db, sent: Sent, problem: string, delayMs: num
   if (numUpdatedRows === 0n) await logDiscarded(db, sent, problem);
 }
 
+/** 中断的任务这次处理不了，过一会儿再试。返回一共试了几次，任务已经不在“提交中”时为 null。 */
+export async function postponeRecovery(
+  db: Db,
+  id: string,
+  delayMs: number,
+): Promise<number | null> {
+  const row = await db
+    .updateTable('jobs')
+    .set((eb) => ({ attempts: eb('attempts', '+', 1), next_attempt_at: after(delayMs) }))
+    .where('id', '=', id)
+    .where('status', '=', 'submitting')
+    .returning('attempts')
+    .executeTakeFirst();
+  return row?.attempts ?? null;
+}
+
 /** 供应商那边没有这个编号。可能是填错了，也可能已经过了 7 天，还是由人决定。 */
 export const loseTrack = (db: Db, sent: Sent) =>
   writeBack(db, sent, {

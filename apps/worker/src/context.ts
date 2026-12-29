@@ -30,20 +30,32 @@ export const isDatabaseError = (error: unknown) =>
 const isPermanent = (error: unknown) =>
   error instanceof pg.DatabaseError && /^(22|23|42)/.test(error.code ?? '');
 
+/** 数据库暂时连不上，或者正在重启，等它恢复就好。 */
+const isUnavailable = (error: unknown) =>
+  error instanceof pg.DatabaseError
+    ? /^(08|40|53|57)/.test(error.code ?? '')
+    : /connect|terminat|getaddrinfo|ECONN|ETIMEDOUT|EPIPE/i.test(messageOf(error));
+
 /** 已经拿到、正在等数据库恢复才能保存的结果。停止时要告诉用户在等什么。 */
 export const unsaved = new Set<string>();
 
 /**
  * 保存已经花了钱的结果。数据库暂时连不上时一直重试，因为放弃就意味着丢掉它。
  * 可以重复执行：每一步都会先核对状态。
+ *
+ * onlyWhileUnavailable：结果已经存下，剩下的步骤以后还能补做。只在数据库连不上时重试，别的错误马上抛出。
  */
-export async function persist<T>(what: string, action: () => Promise<T>): Promise<T> {
+export async function persist<T>(
+  what: string,
+  action: () => Promise<T>,
+  { onlyWhileUnavailable = false } = {},
+): Promise<T> {
   try {
     while (true) {
       try {
         return await action();
       } catch (error) {
-        if (isPermanent(error)) throw error;
+        if (onlyWhileUnavailable ? !isUnavailable(error) : isPermanent(error)) throw error;
         unsaved.add(what);
         console.error(`${what}还没有保存，1 秒后重试：${messageOf(error)}`);
         await sleep(1000);

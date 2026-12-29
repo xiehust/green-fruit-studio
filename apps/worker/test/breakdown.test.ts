@@ -1,4 +1,4 @@
-import { recoverInterrupted, transitions } from '@green-fruit/jobs';
+import { RECOVER_ATTEMPTS_MAX, recoverInterrupted, transitions } from '@green-fruit/jobs';
 import {
   type BreakdownInput,
   type TextErrorCode,
@@ -14,6 +14,7 @@ import { simulatedAnswer } from '../../../test/support/breakdowns.ts';
 import {
   allowBreakdowns,
   rejectBreakdownsOf,
+  retryNow,
   runBreakdowns,
   type ScriptClient,
   scriptClient,
@@ -504,7 +505,45 @@ test('有一个中断的任务处理不了：记下日志，其余的照常处�
   for (const id of ids) statuses.push((await jobOf(id)).status);
   expect(statuses).toEqual(['submitting', 'succeeded', 'succeeded']);
   await allowBreakdowns(studio);
+  // 还没有到再试的时间。
+  expect(await recoverInterrupted(studio.db)).toBe(0);
+  await retryNow(studio, broken?.id ?? '');
   expect(await recoverInterrupted(studio.db)).toBe(1);
+  expect((await jobOf(ids[0])).status).toBe('succeeded');
+});
+
+test('一直处理不了的拆分任务：试满次数就标为失败，按预计记账，回答还在，可以重新拆', async () => {
+  const { work, ids, good } = await submitReal();
+  const { id, estimatedCents } = await jobOf(ids[0]);
+  await rejectBreakdownsOf(studio, id);
+  await stopAfter(id, { value: good, raw: '付过钱的回答' });
+  const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+  for (let attempt = 1; attempt <= RECOVER_ATTEMPTS_MAX; attempt += 1) {
+    expect([attempt, (await jobOf(ids[0])).status]).toEqual([attempt, 'submitting']);
+    expect((await me.trySubmit(work.id, ids)).statusCode).toBe(409);
+    await recoverInterrupted(studio.db);
+    // 没有到时间的不算一次，所以至少要过两分钟。
+    await recoverInterrupted(studio.db);
+    await retryNow(studio, id);
+  }
+  // 第一次和放弃时各记一次，中间不重复。
+  expect(logged).toHaveBeenCalledTimes(2);
+  logged.mockRestore();
+
+  const job = await jobOf(ids[0]);
+  expect(job).toMatchObject({
+    status: 'failed',
+    costState: 'settled',
+    costCents: estimatedCents,
+    problem: expect.stringMatching(/试了 20 次.*花费按预计的记.*可以重新拆/),
+  });
+  expect(job.events.at(-1)?.message).toContain('花费按预计的记');
+  expect((await answersOf(id)).map((answer) => answer.raw)).toEqual(['付过钱的回答']);
+
+  await me.submit(work.id, ids);
+  await runBreakdowns(studio, fakeModel({ value: good }).model);
+  expect((await jobOf(ids[0])).status).toBe('succeeded');
+  await allowBreakdowns(studio);
 });
 
 test('报价分开写明大约要多少、最多可能要多少：最多的把重问也算进去', async () => {
