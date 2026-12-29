@@ -148,6 +148,15 @@ test('竖屏作品：“下一个要处理的”不用滚动就看得到，不�
       }
     }
   }
+  // 有几个候选都在同一个地方，可以不动鼠标接着点。
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const places: number[] = [];
+  for (const id of [shotId, fifth.id, many.id]) {
+    await page.goto(`/shots/${id}`);
+    await expectUncovered(next(page), '下一个');
+    places.push(Math.round((await next(page).boundingBox())?.y ?? 0));
+  }
+  expect(Math.max(...places) - Math.min(...places)).toBeLessThanOrEqual(8);
   // 合成一段的，播放下面多写一行，也放得下。
   await page.goto(`/episodes/${episodeId}/shots`);
   await listedShot(page, 2).click();

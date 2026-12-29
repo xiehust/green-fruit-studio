@@ -298,9 +298,19 @@ function factsOf(
   }
   // 按毫秒算，免得小数算不准。
   const restMs = Math.round(seconds * 1000) - shotMs;
+  const others = preview.shots.filter(({ id }) => id !== shotId);
   facts.rest = {
     name: shotMs > 0 ? '同一段里别的镜头的时长' : '时长',
     value: `${restMs / 1000} 秒`,
+    ...(shotMs > 0 && {
+      turn: {
+        key: others.map(({ id }) => id).join(),
+        text:
+          others.length > 0
+            ? `它和镜头 ${others.map(({ number }) => number).join('、')} 合成了一段`
+            : '它从合成的一段里拆开了',
+      },
+    }),
   };
   // 条件都一样，价格却变了：例如单价改了，或者按张收费的参考图多了一张。
   const terms = `${videoModel} ${mode} ${seconds}`;

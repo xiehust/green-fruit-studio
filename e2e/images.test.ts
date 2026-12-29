@@ -8,6 +8,7 @@ import {
   approveButton,
   choose,
   clickPaid,
+  comeBack,
   createItem,
   createLook,
   dropNextRequest,
@@ -320,6 +321,24 @@ test.describe('用真实的模型', () => {
     await page.getByLabel(/^描述/).fill('雨后的站台');
     await expect(bar(page)).toContainText('描述有没保存的修改，请先在右边保存');
     await expect(bar(page)).not.toContainText('先写描述');
+  });
+
+  test('预算在别的窗口设好了，切回来就能出图，不用再填', async ({ page }) => {
+    await signIn(page);
+    await createLook(page, '别处设预算');
+    const pay = bar(page).getByRole('button', { name: /出 \d 套/ });
+    await expect(bar(page).getByRole('region', { name: '设置预算上限' })).toBeVisible();
+    await expect(pay).toBeDisabled();
+    const id = new URL(page.url()).pathname;
+    const { work } = await (await page.request.get(`/api${id}`)).json();
+    const { version } = await (await page.request.get(`/api/works/${work.id}`)).json();
+    await page.request.patch(`/api/works/${work.id}`, {
+      headers: { origin: new URL(page.url()).origin },
+      data: { version, saveId: crypto.randomUUID(), budgetLimitCents: 10_000 },
+    });
+    await comeBack(page);
+    await expect(bar(page).getByRole('region', { name: '设置预算上限' })).toHaveCount(0);
+    await expect(pay).toBeEnabled();
   });
 
   test('点一次就整理好英文再出图，一次确认；用中文说想改哪里，再出；换颜色', async ({ page }) => {

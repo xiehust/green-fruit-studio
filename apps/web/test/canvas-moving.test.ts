@@ -170,13 +170,13 @@ test('配音都好了，下一步换成接着生成视频，写着和报价框�
     expect(nextSteps(canvas, own, found).map(({ key }) => key)).toEqual(['not_generated']);
   }
 
-  // 有的没有配成，或者中途又加了有台词的：写接着补齐，不说配音好了，也不另写一行还没有配音。
+  // 有的没有配成，或者中途又加了有台词的：写补齐整集，不说配音好了，也不另写一行还没有配音。
   const unspoken = progress('4', { stage: 'no_speech', speech: { lines: 1, ready: 0 } });
   const speech = { ...item('4'), speech: { simulated: true, lines: 1, cents: 1 }, video: null };
   const mixed = { items: [item('1'), speech], blocked: [] } as unknown as BatchQuote;
   const [again, ...rest] = nextSteps(canvas, [shots[0] as ShotProgress, unspoken], mixed);
   expect(again).toMatchObject({
-    text: '接着补齐',
+    text: '补齐整集',
     which: '1 句配音、1 个视频 · 2.50 元，另有 0.01 元（模拟）',
   });
   expect(rest).toEqual([]);

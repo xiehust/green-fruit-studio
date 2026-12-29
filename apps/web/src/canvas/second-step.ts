@@ -32,10 +32,11 @@ export function secondStepOf(
   );
   const price = priceOf(quote);
   if (!isReady || !price) return null;
-  // 有的没有配成，或者中途又加了有台词的，这一次还要接着配，不能说配音好了。
+  // 有的没有配成，或者中途又加了有台词的，这一次还要接着配，不能说配音好了。第一次打开的作品也可能是
+  // 这样，所以也不说“接着”。
   const isSpoken = silent.length === 0 && items.every(({ speech }) => !speech);
   return {
-    text: isSpoken ? '配音好了，接着生成视频' : '接着补齐',
+    text: isSpoken ? '配音好了，接着生成视频' : '补齐整集',
     count: describeCount(quote),
     price: price.text,
     covered: new Set(items.flatMap(({ shots }) => shots.map(({ id }) => id))),

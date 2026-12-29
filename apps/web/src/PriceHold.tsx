@@ -57,6 +57,8 @@ interface Fact {
   value: string;
   /** 拿什么来比，和给人看的不一样时才写，例如名字没有变、连接换了的模型。 */
   basis?: string;
+  /** 换了另一种情形时怎么说，例如“和镜头 2 合成了一段”。key 没有变时仍写从多少变成多少。 */
+  turn?: { key: string; text: string };
   /** 现在的值正好是人在这里选的、填的。 */
   isPicked?: boolean;
   /** 人这次统一选了别的，它现在不起作用，先不比。 */
@@ -118,6 +120,7 @@ const findUnexplained = (before: Facts, now: Facts): string[] =>
   Object.entries(now).flatMap(([key, fact]) => {
     const old = before[key];
     if (!old || isExplained(old, fact)) return [];
+    if (old.turn && fact.turn && old.turn.key !== fact.turn.key) return [fact.turn.text];
     const gap = /[\w.]$/.test(old.value) ? ' ' : '';
     return [`${fact.name}从 ${old.value}${gap}变成了 ${fact.value}`];
   });

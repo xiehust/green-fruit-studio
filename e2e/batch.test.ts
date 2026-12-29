@@ -156,6 +156,11 @@ test('还没有预算时，在框里当场填好就能提交；别人正好设�
   await expect(pay(page)).toBeDisabled();
   await checkAccessibility('dark')(page, '当场填预算', { popup: true });
   await fillBudget(dialog(page), '20.5');
+  // 做好了的通知不压住付费按钮。
+  const toast = page.getByText('预算上限设好了：20.50 元');
+  await expect(toast).toBeVisible();
+  const [notice, button] = [await toast.boundingBox(), await pay(page).boundingBox()];
+  expect((notice?.x ?? 0) + (notice?.width ?? 0)).toBeLessThan(button?.x ?? 0);
   await expect(total(page)).toContainText('提交之后预算还剩 15.49 元');
   await expect(pay(page)).toBeEnabled();
   expect((await readWork()).budgetLimitCents).toBe(2050);

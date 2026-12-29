@@ -192,3 +192,15 @@ test('两个窗口同时点，或者同时在合成一段：不会多记，也�
   // 先到的先做：要么三个都选用了再合成，要么合成之后一个都不选用。
   expect(await countRows(again.shots)).toBe(answer.statusCode === 204 ? 3 : 0);
 });
+
+test('没收到回答、其实已经选用了，别处又取消了一个：说别的已经选用，不说一个都没有', async () => {
+  const { episode, shots } = await newShots([1, 1, 1]);
+  const choices = await seen(episode.id, shots);
+  expect((await selectOnly(episode.id, choices)).statusCode).toBe(204);
+  await select(shots[1], null, choices[1]?.jobId);
+  const response = await selectOnly(episode.id, choices);
+  expect(response.statusCode).toBe(409);
+  expect(response.json().message).toContain('镜头 2 刚取消过选用。别的 2 段已经选用了');
+  expect(response.json().message).not.toContain('一个都没有');
+  expect(await chosen(shots)).toEqual([choices[0]?.jobId, null, choices[2]?.jobId]);
+});

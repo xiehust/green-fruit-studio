@@ -29,6 +29,7 @@ import { useUnsaved } from '../unsaved.tsx';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { usePolling } from '../usePolling.ts';
+import { useRefreshOnReturn } from '../useRefreshOnReturn.ts';
 import { useSubmission } from '../useSubmission.ts';
 import { GenerateBar, type Plan } from './GenerateBar.tsx';
 import { PromptSection } from './PromptSection.tsx';
@@ -97,6 +98,8 @@ function Loaded({
     void refresh();
   }, [refresh, revision, saves]);
   usePolling(activityOf(jobs), refresh);
+  // 在别的窗口设好了预算、换了模型，切回来就要看到。
+  useRefreshOnReturn(refresh);
 
   const [target, setTarget] = useState<ImageTarget>(TARGETS_OF[reference.kind][0] ?? 'sheet');
   const [count, setCount] = useState('3');

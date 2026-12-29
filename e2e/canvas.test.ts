@@ -551,18 +551,20 @@ test('有台词的分两步：配音好了，选中着镜头、收起右边都�
   ).toBeVisible();
 });
 
-test('配音好了之后又加了有台词的镜头：写接着补齐，同一件事只说一遍', async ({ page }) => {
+test('配音好了之后又加了有台词的镜头：写补齐整集，不说配音好了，同一件事只说一遍', async ({
+  page,
+}) => {
   test.slow();
-  const canvas = await openCanvas(page, '接着补齐', 2);
+  const canvas = await openCanvas(page, '又加了台词', 2);
   await produce(page, canvas, 0);
   await addLine(page, canvas, 2);
   await page.reload();
   const steps = page.getByRole('region', { name: '下一步' });
-  await expect(steps.getByRole('button', { name: /^接着补齐/ })).toContainText(
+  await expect(steps.getByRole('button', { name: /^补齐整集/ })).toContainText(
     '1 句配音、2 个视频 · 5.01 元（模拟）',
   );
   await expect(
-    board(page).getByRole('button', { name: '接着补齐 · 5.01 元（模拟）' }),
+    board(page).getByRole('button', { name: '补齐整集 · 5.01 元（模拟）' }),
   ).toBeInViewport({ ratio: 1 });
   await expect(steps).not.toContainText('配音好了');
   await expect(steps).not.toContainText('还没有配音');
@@ -605,6 +607,54 @@ test('1440×900 时，按钮不盖住画布；小地图盖住下一场的标题�
   expect(toolbar?.y).toBeGreaterThanOrEqual((await bottomOf(pane)) - 1);
   await move(-2000);
   await expect(map).toBeVisible();
+});
+
+test('等人处理的镜头在右下角时，小地图让开，“去处理”点得到', async ({ page }) => {
+  test.slow();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const canvas = await openCanvas(page, '小地图让开', 11);
+  // 最右边一列、最下面的那个，移一下就在小地图的下面。
+  const places = await Promise.all(
+    canvas.shots.map(async (_, index) => {
+      const box = await card(page, index + 1).boundingBox();
+      return Math.round(box?.x ?? 0) * 10_000 + (box?.y ?? 0);
+    }),
+  );
+  const at = places.indexOf(Math.max(...places));
+  await submitVideo(page, { ...canvas, shots: [canvas.shots[at]] }, 'submit_timeout');
+  await page.reload();
+  const attend = board(page).getByRole('link', { name: /^去处理/ });
+  await expect(attend).toBeVisible(SLOW);
+  const map = page.getByRole('img', { name: '小地图' });
+  // 让开时只是看不见，位置照样量得到。
+  const corner = await page.locator('.react-flow__minimap').boundingBox();
+  const target = await attend.boundingBox();
+  if (!target || !corner) throw new Error('量不到');
+  // 移到小地图的正下面。
+  await card(page, 1).hover();
+  await page.mouse.wheel(0, target.y - corner.y - 40);
+  await expect(map).toBeHidden();
+  const isReachable = () =>
+    attend.evaluate((one) => {
+      const { left, top, width, height } = one.getBoundingClientRect();
+      return one.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+    });
+  await expect.poll(isReachable).toBe(true);
+  await page.mouse.wheel(0, 2000);
+  await expect(map).toBeVisible();
+});
+
+test('1280×720 竖屏、开着抽屉：展开之后不用再移，就看得到“选用”', async ({ page }) => {
+  test.slow();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const canvas = await openCanvas(page, '矮窗口', 6);
+  await produce(page, canvas, 1);
+  await page.reload();
+  await drawerTab(page, '整集预演').click();
+  await card(page, 1).click();
+  await expect(process(page).getByRole('button', { name: '选用候选 1' })).toBeInViewport({
+    ratio: 0.99,
+  });
 });
 
 test('没有读到报价时，补齐的按钮还在，只是不写金额，照样能打开', async ({ page }) => {
