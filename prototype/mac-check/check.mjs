@@ -207,9 +207,10 @@ const node = at('tools/node/bin/node');
 /** npm 用自己的空设置和缓存，不读现有的登录和公司的镜像。包的校验值写在 package-lock.json 里，对不上它会拒绝。 */
 async function npmCi(cwd, args = []) {
   if (existsSync(join(cwd, '.installed'))) return;
-  writeFileSync(at('empty-npmrc'), '');
+  // npm 不让两种设置用同一个文件。
+  for (const kind of ['user', 'global']) writeFileSync(at(`empty-${kind}-npmrc`), '');
   const npm = at('tools/node/lib/node_modules/npm/bin/npm-cli.js');
-  await must(node, [npm, 'ci', '--ignore-scripts', '--no-audit', '--no-fund', '--registry', 'https://registry.npmjs.org', '--cache', at('npm-cache'), '--userconfig', at('empty-npmrc'), '--globalconfig', at('empty-npmrc'), ...args], { cwd, timeout: 30 * 60_000 });
+  await must(node, [npm, 'ci', '--ignore-scripts', '--no-audit', '--no-fund', '--registry', 'https://registry.npmjs.org', '--cache', at('npm-cache'), '--userconfig', at('empty-user-npmrc'), '--globalconfig', at('empty-global-npmrc'), ...args], { cwd, timeout: 30 * 60_000 });
   writeFileSync(join(cwd, '.installed'), '');
 }
 function ask(question) {
