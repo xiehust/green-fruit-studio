@@ -1,4 +1,4 @@
-import { type Candidate, type Job, needsPerson } from '@green-fruit/shared';
+import { type Candidate, describeStall, type Job, needsPerson } from '@green-fruit/shared';
 import { Clapperboard, Columns3, GitCompare, Maximize } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { formatDeadline } from '../generate/ModeCards.tsx';
@@ -8,7 +8,6 @@ import { expiredCandidate } from '../NextSteps.tsx';
 import { PausedJobs } from '../PausedJobs.tsx';
 import { Problem } from '../Problems.tsx';
 import { RetiredCandidates } from '../segment/RetiredCandidates.tsx';
-import { describeStall } from '../stages.ts';
 import { classes } from '../ui/classes.ts';
 import { EmptyState } from '../ui/EmptyState.tsx';
 import { Segmented } from '../ui/Field.tsx';

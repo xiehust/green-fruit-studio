@@ -552,6 +552,8 @@ export const failCharged = (db: Db, sent: Sent, reason: string, cents: number) =
  *
  * - 供应商太忙停下、等人决定的图，状态和占用都不变，只写明备份之后可能又试过。
  *
+ * agent 提的、等主人批准的也全部作废：备份之后可能已经批准过、花过钱了。
+ *
  * 已经有编号的照常接着取，不动。模拟的不花钱，也不动。正在提交的拆剧本和整理提示词，本来就由
  * recoverInterrupted 结束，不会再交。
  */
@@ -615,6 +617,15 @@ export async function settleRestored(
     if (isFree) count.onOwnMachine += 1;
     else count.unknown += 1;
   }
+  await db
+    .updateTable('agent_approvals')
+    .set({
+      status: 'void',
+      reason: `恢复了 ${takenAt} 的备份，之后可能已经批准过`,
+      decided_at: sql<Date>`now()`,
+    })
+    .where('status', '=', 'pending')
+    .execute();
   const busy = await db
     .selectFrom('jobs')
     .select(['id', 'work_id', 'problem'])

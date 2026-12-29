@@ -10,6 +10,11 @@ export interface OneTransaction {
   db: Kysely<Database>;
   /** 出错就全部撤销，一处都不留。 */
   run: <T>(action: () => Promise<T>) => Promise<T>;
+  /**
+   * 真的做一遍，看结果，再全部撤销。只能在 run 里用，做的时候不能同时做别的。写进去过的都不会留下，也不会发出
+   * 通知；锁住的也放开。
+   */
+  rehearse: <T>(action: () => Promise<T>) => Promise<T>;
 }
 
 /**
@@ -50,12 +55,19 @@ export function createOneTransaction(pool: Pool): OneTransaction {
       client.release(broken);
     }
   };
-  return { db, run };
+  const rehearse = async <T>(action: () => Promise<T>): Promise<T> => {
+    const step = running.getStore();
+    if (!step) throw new Error('不在一个事务里，不能试做');
+    return step.rehearse(action);
+  };
+  return { db, run, rehearse };
 }
 
 /** 推迟到提交时才检查的约束，在每个保存点结束时就检查，接口才能像平常一样说明原因。 */
 const CHECK_NOW = 'set constraints all immediate';
 const CHECK_LATER = 'set constraints all deferred';
+
+const REHEARSAL = 'rehearsal';
 
 /** 一个事务里的几处写入。保存点要一个套一个，所以同时来的排队，一个结束了才开始下一个。 */
 class Step {
@@ -67,6 +79,19 @@ class Step {
 
   constructor(client: PoolClient) {
     this.#client = client;
+  }
+
+  async rehearse<T>(action: () => Promise<T>): Promise<T> {
+    if (this.#isOpen) throw new Error('接口的事务里不能试做');
+    // 不能排队占住：里面的写入也要排。
+    await this.#client.query(`savepoint ${REHEARSAL}`);
+    try {
+      return await action();
+    } finally {
+      await this.#client.query(
+        `rollback to savepoint ${REHEARSAL}; release savepoint ${REHEARSAL}`,
+      );
+    }
   }
 
   /** 给接口用的一个连接，看起来是单独的。 */

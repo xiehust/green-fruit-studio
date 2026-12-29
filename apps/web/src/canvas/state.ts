@@ -6,8 +6,7 @@ import type {
   ShotSummary,
   TimelineState,
 } from '@green-fruit/shared';
-import { isIdle, timelineStateOf } from '@green-fruit/shared';
-import { ACTIVITY_LABELS } from '../stages.ts';
+import { ACTIVITY_LABELS, isIdle, timelineStateOf } from '@green-fruit/shared';
 import type { Tone } from '../ui/Badge.tsx';
 import { referenceKey } from './layout.ts';
 

@@ -1,0 +1,481 @@
+import { transitions } from '@green-fruit/jobs';
+import { modelRuntimeFromEnv } from '@green-fruit/models/sand-ai';
+import type {
+  Approval,
+  ApprovalDetails,
+  ApprovalList,
+  Home,
+  Provider,
+  Shot,
+  Work,
+} from '@green-fruit/shared';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
+import { type AgentClient, connectAgent } from '../../../test/support/agent.ts';
+import { chooseImages } from '../../../test/support/image-settings.ts';
+import { overlap, slowly } from '../../../test/support/overlap.ts';
+import { type SandAi, startSandAi } from '../../../test/support/sand-ai.ts';
+import { type Studio, startStudio } from '../../../test/support/studio.ts';
+import { chooseTextModel } from '../../../test/support/text-settings.ts';
+import { callAs } from '../src/agent/gate.ts';
+import { settingsClient } from './support.ts';
+
+/** 不启动后台，所以提交了的都停在排队中，一共占了多少钱看得清清楚楚。 */
+vi.setConfig({ testTimeout: 60_000 });
+const KEY = 'sk-sand-very-secret-7f3a';
+const WORDS = { owner_words: '用真的做，花多少我来批' };
+let fake: SandAi;
+let studio: Studio;
+let me: ReturnType<typeof settingsClient>;
+let ownerId: string;
+let agent: AgentClient;
+
+beforeAll(async () => {
+  fake = await startSandAi({ key: KEY });
+});
+afterAll(() => fake.stop());
+beforeEach(async () => {
+  const models = modelRuntimeFromEnv({ ...fake.env, SECRETS_KEY: 'ab'.repeat(32) });
+  studio = await startStudio({ config: { models } });
+  const owner = await studio.signedIn('owner', 'admin');
+  ownerId = owner.account.id;
+  me = settingsClient(owner);
+  await me.post<Provider>('/api/providers', {
+    requestId: crypto.randomUUID(),
+    name: 'Sand.ai',
+    protocol: 'sand_ai',
+    auth: 'bearer',
+    key: KEY,
+  });
+  agent = await connectAgent(studio);
+});
+afterEach(() => studio.stop());
+
+const REAL = { videoModel: 'magi-2', mode: 'realtime' } as const;
+const scopeOf = (...shots: Shot[]) => ({
+  scope: { kind: 'segments', ids: shots.map(({ segment }) => segment.id) },
+});
+/** 请 agent 提一份：这几个镜头用真的模型做。 */
+async function propose(shots: Shot[], options: object = {}) {
+  const said = await agent.use('generate', { ...scopeOf(...shots), ...REAL, ...options, ...WORDS });
+  return { said, id: said.data.approvalId as string };
+}
+const read = async (id: string): Promise<Approval> =>
+  (await me.send('GET', `/api/approvals/${id}`)).json();
+const tryApprove = async (id: string, fingerprint?: string) =>
+  me.send('POST', `/api/approvals/${id}/approve`, {
+    body: { fingerprint: fingerprint ?? (await read(id)).fingerprint },
+  });
+async function approve(id: string): Promise<Approval> {
+  const response = await tryApprove(id);
+  expect([response.statusCode, response.body]).toEqual([200, expect.anything()]);
+  return response.json();
+}
+const decline = (id: string, reason = '') =>
+  me.send('POST', `/api/approvals/${id}/decline`, { body: { reason } });
+/** 全部真实任务一共占了多少分，几个。 */
+async function spent() {
+  const jobs = await studio.db
+    .selectFrom('jobs')
+    .select('cost_cents')
+    .where('simulated', '=', false)
+    .execute();
+  return { jobs: jobs.length, cents: jobs.reduce((sum, job) => sum + job.cost_cents, 0) };
+}
+const NOTHING = { jobs: 0, cents: 0 };
+/** 同一场里再加一个可以做的镜头。 */
+const addShot = async ({ scene, shot }: Awaited<ReturnType<typeof me.newReadyShot>>) =>
+  me.saveShot(await me.newShot(scene.id), { cast: shot.cast, action: '转身' });
+
+test('提一份，主人批准，一起提交；没有批准之前什么都没有花', async () => {
+  const story = await me.newReadyShot();
+  const second = await addShot(story);
+  const { said, id } = await propose([story.shot, second], { candidates: 2 });
+  expect(said.text).toContain(`http://127.0.0.1:4100/approvals/${id}`);
+  expect(said.text).toContain('做 4 个视频，一共 10.00 元，真的花钱');
+  expect(await spent()).toEqual(NOTHING);
+
+  const seen = await read(id);
+  expect(seen).toMatchObject({
+    status: 'pending',
+    agent: 'Claude Code',
+    quote: WORDS.owner_words,
+    cents: 1000,
+    limitCents: 100_000,
+    leftCents: 99_000,
+    changes: [],
+    items: [
+      { name: '镜头 1', simulated: false, free: false, cents: 500 },
+      { name: '镜头 2', how: '实时 · 5 秒 · 参考图 4 张 · 2 个候选' },
+    ],
+  });
+  const waiting = await agent.use('check_approval', { approvalId: id });
+  expect(waiting.text).toContain('还没有批准');
+
+  const done = await approve(id);
+  expect(done).toMatchObject({ status: 'approved', decidedBy: 'owner', leftCents: 99_000 });
+  expect(done.jobs).toHaveLength(4);
+  expect(await spent()).toEqual({ jobs: 4, cents: 1000 });
+  // 只在这一份里有效，作品和这一段默认用的都没有变。
+  expect((await me.readShot(story.shot.id)).segment.videoModel).toBeNull();
+  expect((await me.send('GET', `/api/works/${story.work.id}`)).json<Work>().videoModel).toMatch(
+    /^simulated:/,
+  );
+
+  const told = await agent.use('check_approval', { approvalId: id });
+  expect(told.data).toMatchObject({ status: 'approved', jobs: 4 });
+  const progress = await agent.use('check_jobs', { batchId: told.data.batchId });
+  expect(progress.data).toMatchObject({ queued: 4, cost: '10.00 元' });
+});
+
+test('每一笔都查得到是谁批准的、谁提的、因为哪句话；主人自己点的不写', async () => {
+  const story = await me.newReadyShot();
+  const { id } = await propose([story.shot]);
+  const { jobs } = await approve(id);
+  const job = await me.readJob(jobs[0]?.id ?? '');
+  expect(job.origin).toEqual({ agent: 'Claude Code', quote: WORDS.owner_words, approvalId: id });
+  expect(job.createdBy).toBe('owner');
+  expect(job.events.map(({ message, by }) => [message, by])).toContainEqual([
+    `在网页上批准的，是 Claude Code 提的，因为你说：“${WORDS.owner_words}”`,
+    'owner',
+  ]);
+  const mine = await me.submitVideo(await addShot(story));
+  expect((await me.readJob(mine.id)).origin).toBeNull();
+});
+
+test('点开一项看得到买的是什么：和提交的提示词、定稿、台词一样', async () => {
+  const story = await me.newReadyShot();
+  const { id } = await propose([story.shot]);
+  const response = await me.send('GET', `/api/approvals/${id}/details`);
+  const [details] = response.json<(ApprovalDetails | null)[]>();
+  const { jobs } = await approve(id);
+  const { input } = await studio.db
+    .selectFrom('jobs')
+    .select('input')
+    .where('id', '=', jobs[0]?.id ?? '')
+    .executeTakeFirstOrThrow();
+  const { request } = input as { request: { prompt: string; imageIds: string[] } };
+  expect(details?.prompt).toBe(request.prompt);
+  expect(details?.references.map(({ mediaId }) => mediaId)).toEqual(request.imageIds);
+  expect(details?.references.map(({ label }) => label)).toContain('阿栀 · 校服 · 脸部特写');
+});
+
+test('没有主人的话不能提；全是模拟的直接提交，不用批准', async () => {
+  const { shot } = await me.newReadyShot();
+  const asked = await agent.tryUse('generate', { ...scopeOf(shot), ...REAL });
+  expect([asked.isError, asked.text]).toEqual([true, expect.stringContaining('owner_words')]);
+  const said = await agent.use('generate', scopeOf(shot));
+  expect(said.data.batchId).toEqual(expect.any(String));
+  expect((await me.send('GET', '/api/approvals')).json<ApprovalList>().pending).toEqual([]);
+});
+
+test('两个窗口同时点、没收到回答再点，都只提交一次', async () => {
+  const { shot } = await me.newReadyShot();
+  const { id } = await propose([shot]);
+  const { fingerprint } = await read(id);
+  const both = await slowly(studio.pool, 'insert on jobs', () =>
+    overlap(
+      () => tryApprove(id, fingerprint),
+      () => tryApprove(id, fingerprint),
+    ),
+  );
+  expect(both.map(({ statusCode }) => statusCode)).toEqual([200, 200]);
+  expect(both[0]?.json().jobs).toEqual(both[1]?.json().jobs);
+  expect((await approve(id)).jobs).toHaveLength(1);
+  expect(await spent()).toEqual({ jobs: 1, cents: 250 });
+});
+
+test('提出来之后内容变了：页面写明变了什么，点了也不提交，这一份作废；改回去之前没点过就还能批准', async () => {
+  const story = await me.newReadyShot();
+  const second = await addShot(story);
+  const { id } = await propose([story.shot, second]);
+  const longer = await me.saveShot(second, { durationMs: 8000 });
+  const { changes } = await read(id);
+  expect(changes).toEqual(['镜头 2：5 秒变成 8 秒', '镜头 2：2.50 元变成 4.00 元']);
+  const told = await agent.use('check_approval', { approvalId: id, waitSeconds: 5 });
+  expect(told.text).toContain('主人已经不能批准这一份');
+  await me.saveShot(longer, { durationMs: 5000 });
+  expect((await read(id)).changes).toEqual([]);
+
+  const { shot: first } = story;
+  await me.saveShot(first, { action: '低头' });
+  const response = await tryApprove(id);
+  expect(response.statusCode).toBe(409);
+  expect(response.json()).toMatchObject({
+    message: expect.stringContaining('镜头 1：画面、台词或定稿改过'),
+    latest: { status: 'void' },
+  });
+  expect(await spent()).toEqual(NOTHING);
+  // 作废了就不能再批准，内容改回去也不行。
+  expect((await tryApprove(id)).statusCode).toBe(409);
+  expect((await agent.use('check_approval', { approvalId: id })).data.status).toBe('void');
+});
+
+test('批准和改内容同时：要么照看过的提交，要么一个都不提交', async () => {
+  for (const isEditFirst of [true, false]) {
+    const { shot } = await me.newReadyShot();
+    const { id } = await propose([shot]);
+    const { fingerprint } = await read(id);
+    const before = await spent();
+    const edit = () => me.trySaveShot(shot, { durationMs: 8000 });
+    const approving = () => tryApprove(id, fingerprint);
+    const [approved, edited] = isEditFirst
+      ? (await slowly(studio.pool, 'update on shots', () => overlap(edit, approving))).toReversed()
+      : await slowly(studio.pool, 'insert on jobs', () => overlap(approving, edit));
+    expect(edited?.statusCode).toBe(200);
+    expect(approved?.statusCode).toBe(isEditFirst ? 409 : 200);
+    const after = await spent();
+    expect(after.cents - before.cents).toBe(isEditFirst ? 0 : 250);
+  }
+});
+
+test('只写定提的这几段：别的镜头加了、改了，不影响批准', async () => {
+  const story = await me.newReadyShot();
+  const { episode } = story;
+  const said = await agent.use('generate', {
+    scope: { kind: 'episode', id: episode.id },
+    ...REAL,
+    ...WORDS,
+  });
+  await addShot(story);
+  expect((await approve(said.data.approvalId)).jobs).toHaveLength(1);
+});
+
+test('主人自己先提交过这一段，agent 提的就不能再批准，不会花两次', async () => {
+  const { shot } = await me.newReadyShot();
+  const { id } = await propose([shot]);
+  await me.submitVideo(shot);
+  expect((await read(id)).changes).toEqual([expect.stringContaining('镜头 1：现在不能做')]);
+  expect((await tryApprove(id)).statusCode).toBe(409);
+  expect(await spent()).toEqual(NOTHING);
+});
+
+test('预算不够：提的时候就告诉 agent；提了之后才不够的，先不作废，改了上限还能点', async () => {
+  const story = await me.newReadyShot({ budgetCents: 100 });
+  const refused = await agent.tryUse('generate', { ...scopeOf(story.shot), ...REAL, ...WORDS });
+  expect([refused.isError, refused.text]).toEqual([true, expect.stringContaining('超过预算')]);
+  await me.setBudget(story.work.id, 400);
+  const second = await addShot(story);
+  const [one, two] = [await propose([story.shot]), await propose([second])];
+  await approve(one.id);
+  const short = await tryApprove(two.id);
+  expect(short.json()).toMatchObject({ error: 'over_budget' });
+  expect(await read(two.id)).toMatchObject({ status: 'pending', leftCents: -100, changes: [] });
+  await me.setBudget(story.work.id, 500);
+  await approve(two.id);
+  expect(await spent()).toEqual({ jobs: 2, cents: 500 });
+});
+
+test('不批准可以写为什么，agent 看得到；agent 能撤回；都不能再批准', async () => {
+  const story = await me.newReadyShot();
+  const second = await addShot(story);
+  const { id } = await propose([story.shot]);
+  expect((await decline(id, '先别做这个，改成近景')).json<Approval>().status).toBe('declined');
+  const told = await agent.use('check_approval', { approvalId: id });
+  expect(told.data).toMatchObject({ status: 'declined', reason: '先别做这个，改成近景' });
+  const other = await propose([second]);
+  await agent.use('withdraw_approval', { approvalId: other.id });
+  for (const closed of [id, other.id]) expect((await tryApprove(closed)).statusCode).toBe(409);
+  expect((await decline(other.id)).statusCode).toBe(409);
+  expect(await spent()).toEqual(NOTHING);
+});
+
+test('批准和不批准、撤回同时：先到的算，另一个说明已经怎样了', async () => {
+  for (const isApproveFirst of [true, false]) {
+    const { shot } = await me.newReadyShot();
+    const { id } = await propose([shot]);
+    const { fingerprint } = await read(id);
+    const before = await spent();
+    const yes = () => tryApprove(id, fingerprint);
+    const no = () => decline(id);
+    const [approved, declined] = isApproveFirst
+      ? await slowly(studio.pool, 'insert on jobs', () => overlap(yes, no))
+      : (
+          await slowly(studio.pool, 'update on agent_approvals', () => overlap(no, yes))
+        ).toReversed();
+    expect([approved?.statusCode, declined?.statusCode]).toEqual(
+      isApproveFirst ? [200, 409] : [409, 200],
+    );
+    expect((await spent()).jobs - before.jobs).toBe(isApproveFirst ? 1 : 0);
+  }
+});
+
+test('过了 24 小时没有批准就作废；作品删了，这一份也没有了', async () => {
+  const { shot, work } = await me.newReadyShot();
+  const { id } = await propose([shot]);
+  const expire = (table: string) =>
+    studio.pool.query(`alter table ${table} disable trigger user;
+      update ${table} set expires_at = now() - interval '1 second' where id = '${id}';
+      alter table ${table} enable trigger user`);
+  await expire('agent_approvals');
+  expect(await read(id)).toMatchObject({ status: 'pending', isExpired: true });
+  expect((await tryApprove(id)).json().message).toContain('过了 24 小时');
+  expect((await agent.use('check_approval', { approvalId: id })).text).toContain('24 小时');
+  const { pending, recent } = (await me.send('GET', '/api/approvals')).json<ApprovalList>();
+  expect([pending.length, recent.map((one) => one.isExpired)]).toEqual([0, [true]]);
+  expect(await spent()).toEqual(NOTHING);
+
+  const again = await propose([shot]);
+  await studio.db
+    .deleteFrom('works')
+    .where('id', '=', work.id)
+    .execute()
+    .catch(() => {});
+  if ((await me.send('GET', `/api/works/${work.id}`)).statusCode === 404) {
+    expect((await tryApprove(again.id, 'a'.repeat(64))).statusCode).toBe(404);
+  }
+});
+
+test('同一个镜头再提一份，前一份作废，并告诉 agent', async () => {
+  const { shot } = await me.newReadyShot();
+  const one = await propose([shot]);
+  const two = await propose([shot], { candidates: 2 });
+  expect(two.said.text).toContain('之前提的“做 1 个视频”里有重复的');
+  expect(await read(one.id)).toMatchObject({ status: 'withdrawn', reason: expect.any(String) });
+  expect((await read(two.id)).cents).toBe(500);
+});
+
+test('让它停下之后，已经提的主人仍能批准，新的提不了', async () => {
+  const story = await me.newReadyShot();
+  const second = await addShot(story);
+  const { id } = await propose([story.shot]);
+  await me.send('POST', '/api/agent/stop');
+  const stopped = await agent.tryUse('generate', { ...scopeOf(second), ...REAL, ...WORDS });
+  expect(stopped.isError).toBe(true);
+  expect((await approve(id)).status).toBe('approved');
+});
+
+test('出图要先整理提示词的，那一份也算进总价；和镜头放在同一份里，一起批准', async () => {
+  await chooseImages(me);
+  const story = await me.newReadyShot();
+  const state = async () =>
+    (await me.send('GET', `/api/looks/${story.look.id}/image-generation`)).json();
+  const { targets, writer } = await state();
+  // 还没有选语言模型时，不能自动整理，提的时候就说明。
+  if (!writer) {
+    const said = await agent.tryUse('generate', {
+      images: [{ lookId: story.look.id, count: 2 }],
+      ...WORDS,
+    });
+    expect([said.isError, said.text]).toEqual([true, expect.stringContaining('语言模型')]);
+  }
+  // 只算钱，不会真的去请求这个地址。
+  await chooseTextModel(me, { baseUrl: 'https://models.example.com/v1' });
+  const { writer: chosen } = await state();
+  const said = await agent.use('generate', {
+    ...scopeOf(story.shot),
+    ...REAL,
+    images: [{ lookId: story.look.id, count: 2 }, { locationId: story.location.id }],
+    ...WORDS,
+  });
+  const approval = await read(said.data.approvalId);
+  expect(approval.what).toBe('做 1 个视频、3 张图');
+  const each = targets[0].cents;
+  expect(approval.items.map(({ cents }) => cents)).toEqual([
+    250,
+    each * 2 + chosen.cents,
+    expect.any(Number),
+  ]);
+  expect(approval.items[1]?.how).toContain('整理提示词');
+  await approve(approval.id);
+  expect(await spent()).toEqual({ jobs: 6, cents: approval.cents });
+});
+
+test('取消、再试真实的任务也要批准；状态不明的提不了', async () => {
+  const story = await me.newReadyShot();
+  const { id } = await propose([story.shot]);
+  const { jobs } = await approve(id);
+  const jobId = jobs[0]?.id ?? '';
+  const said = await agent.use('change_jobs', { do: 'cancel', jobIds: [jobId], ...WORDS });
+  expect(said.text).toContain('取消 1 个任务，不花钱');
+  expect(await read(said.data.approvalId)).toMatchObject({
+    kind: 'cancel',
+    free: true,
+    cents: 0,
+    leftCents: 100_000,
+  });
+  expect((await me.readJob(jobId)).status).toBe('queued');
+  await approve(said.data.approvalId);
+  expect((await me.readJob(jobId)).status).toBe('cancelled');
+  expect((await spent()).cents).toBe(0);
+
+  const next = await me.submitVideo(await pickReal(await addShot(story)));
+  await transitions.startSubmitting(studio.db, next.id);
+  await transitions.markUnknown(studio.db, next.id, '连接断了');
+  for (const action of ['retry', 'cancel'] as const) {
+    const refused = await agent.tryUse('change_jobs', {
+      do: action,
+      jobIds: [next.id],
+      ...WORDS,
+    });
+    expect([action, refused.isError]).toEqual([action, true]);
+  }
+});
+async function pickReal(shot: Shot): Promise<Shot> {
+  await me.post(`/api/segments/${shot.segment.id}/video-model`, {
+    videoModel: 'magi-2',
+    replaces: null,
+  });
+  return me.readShot(shot.id);
+}
+
+test('首页写明有几份等着批准；恢复备份之后全部作废', async () => {
+  const { shot, work } = await me.newReadyShot();
+  const { id } = await propose([shot]);
+  const monthStart = new Date().toISOString();
+  const home = async () =>
+    (await me.send('GET', `/api/home?${new URLSearchParams({ monthStart })}`)).json<Home>();
+  expect((await home()).todos.items).toContainEqual({
+    work: { id: work.id, name: work.name },
+    kind: 'approval',
+    approvalId: id,
+    agent: 'Claude Code',
+    what: '做 1 个视频',
+    cents: 250,
+    free: false,
+  });
+  await transitions.settleRestored(studio.db, '今天 10:00');
+  expect(await read(id)).toMatchObject({ status: 'void', reason: expect.stringContaining('备份') });
+  expect((await home()).todos.items.filter(({ kind }) => kind === 'approval')).toEqual([]);
+  expect((await tryApprove(id)).statusCode).toBe(409);
+  expect(await spent()).toEqual(NOTHING);
+});
+
+test('绕过工具也花不了：没有批准、批准的不是这一次、直接写数据库，都不行', async () => {
+  const story = await me.newReadyShot();
+  const { id } = await propose([story.shot]);
+  const { activity_id: activityId, requests } = await studio.db
+    .selectFrom('agent_approvals')
+    .select(['activity_id', 'requests'])
+    .where('id', '=', id)
+    .executeTakeFirstOrThrow();
+  const [{ body }] = requests as [{ body: object }];
+  const user = { id: ownerId, username: 'owner', role: 'admin' } as const;
+  const by = { user, activityId, client: 'claude-code' };
+  const post = (url: string, payload: object) =>
+    studio.app.agentApp.inject({ method: 'POST', url, payload });
+  const asAgent = await callAs({ kind: 'agent', ...by }, () => post('/api/batches', body));
+  expect(asAgent.statusCode).toBe(409);
+  // 拿着这一份，提交的却是另一个编号。
+  const other = await callAs({ kind: 'approval', approvalId: id, ...by }, () =>
+    post('/api/batches', { ...body, requestId: crypto.randomUUID() }),
+  );
+  expect([other.statusCode, other.json().error]).toEqual([409, 'forbidden']);
+  // 批准的接口，agent 的那一份里没有。
+  const self = await callAs({ kind: 'agent', ...by }, () =>
+    post(`/api/approvals/${id}/approve`, { fingerprint: 'a'.repeat(64) }),
+  );
+  expect(self.statusCode).toBeOneOf([403, 404]);
+  const job = await me.submitVideo(await pickReal(story.shot));
+  await expect(
+    studio.pool.query(
+      `insert into jobs (request_id, request_item, work_id, kind, model, model_label, simulated,
+          input, estimated_cents, cost_cents, cost_state, status, created_by, agent_activity_id,
+          segment_id, shot_id, shot_number, provider_id, video_mode)
+        select gen_random_uuid(), '', work_id, kind, model, model_label, simulated, input,
+          estimated_cents, cost_cents, cost_state, status, created_by, $1,
+          segment_id, shot_id, shot_number, provider_id, video_mode from jobs where id = $2`,
+      [activityId, job.id],
+    ),
+  ).rejects.toThrow('jobs_agent_needs_approval');
+  expect(await spent()).toEqual({ jobs: 1, cents: 150 });
+});

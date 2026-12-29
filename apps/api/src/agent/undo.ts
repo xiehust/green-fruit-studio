@@ -5,6 +5,7 @@ import { type Kysely, sql } from 'kysely';
 import { violatesForeignKey } from '../database-errors.ts';
 import { ApiError } from '../errors.ts';
 import { OWNER_COLUMNS } from '../references.ts';
+import { previewRegroup } from '../regroup.ts';
 import { lockReference, placeImage } from '../routes/references.ts';
 import type { Call } from './call.ts';
 
@@ -118,7 +119,15 @@ export async function applyUndo(
     call,
     userId,
     workId,
-  }: { db: Kysely<Database>; call: Call; userId: string; workId: string | null },
+    accepted,
+  }: {
+    db: Kysely<Database>;
+    call: Call;
+    userId: string;
+    workId: string | null;
+    /** 主人看过、同意的：改回去之后，哪些镜头会从不花钱变成真的花钱。 */
+    accepted: readonly string[];
+  },
   steps: readonly UndoStep[],
 ): Promise<string[]> {
   await lockUndone(db, workId, steps);
@@ -152,13 +161,7 @@ export async function applyUndo(
             '分好之后又写过站位、换过模型或者生成过，没有改回去。要换分法，请在分镜页上合成一段或者拆开';
           throw new ApiError(409, 'version_conflict', message);
         }
-        await call('POST', '/api/segments/regroup', {
-          segments: step.segments,
-          groups: step.groups,
-        }).catch((error) => {
-          if (!(error instanceof ApiError)) throw error;
-          throw new ApiError(409, 'version_conflict', `没有改回去：${error.message}`);
-        });
+        await undoRegroup(db, call, step, accepted);
         break;
       case 'select':
         await call('POST', `/api/${step.what}/${step.id}/selection`, {
@@ -187,6 +190,26 @@ export async function applyUndo(
     }
   }
   return kept;
+}
+
+/** 换回原来的分法，也换回那时用的模型，可能从模拟或自己部署的变回花钱的，要主人看过才做。 */
+async function undoRegroup(
+  db: Kysely<Database>,
+  call: Call,
+  { segments, groups }: Step<'regroup'>,
+  accepted: readonly string[],
+): Promise<void> {
+  try {
+    const { turnsReal } = await previewRegroup(db, { segments, groups });
+    if (turnsReal.length > 0 && turnsReal.join() !== accepted.join()) {
+      const message = `还没有改回去：${turnsReal.join('；')}`;
+      throw new ApiError(409, 'quote_changed', message, { latest: { turnsReal } });
+    }
+    await call('POST', '/api/segments/regroup', { segments, groups });
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.code === 'quote_changed') throw error;
+    throw new ApiError(409, 'version_conflict', `没有改回去：${error.message}`);
+  }
 }
 
 async function undoEdit(

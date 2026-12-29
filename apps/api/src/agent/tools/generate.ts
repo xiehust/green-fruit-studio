@@ -1,150 +1,262 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import { VIDEO_MODELS, videoModelId } from '@green-fruit/models';
 import {
+  ACTIVE_STATUSES,
+  type Approval,
+  activityOf,
   BATCH_CANDIDATES_MAX,
   type BatchProgress,
   type BatchQuote,
   type BatchTotal,
   batchScopeSchema,
+  describeStall,
   IMAGE_TARGET_LABELS,
+  IMAGES_AT_ONCE_MAX,
   type ImageGeneration,
+  isPaused,
   type Job,
   jobStatusLabel,
+  type Proposal,
+  type Proposed,
   type ShotLink,
+  VIDEO_MODES,
   type WorkJobs,
 } from '@green-fruit/shared';
 import { z } from 'zod';
 import { ApiError } from '../../errors.ts';
 import type { Call } from '../call.ts';
-import { cut, pageOf, readTool, type Tool, writeTool } from './tool.ts';
+import {
+  type Activity,
+  cut,
+  pageOf,
+  readTool,
+  type Tool,
+  type ToolAnswer,
+  writeTool,
+} from './tool.ts';
 
 const WAIT_MAX_SECONDS = 50;
 const CHECK_EVERY_MS = 1000;
+const waitSchema = z.int().min(0).max(WAIT_MAX_SECONDS).default(0);
 
-const scopeSchema = batchScopeSchema
-  .optional()
-  .describe(
-    '给镜头生成时填：episode 一集、scene 一场，填 id；segments 选中的几段，填 ids（segmentId）',
-  );
-const shotFields = {
-  scope: scopeSchema,
+/** 例如“magi-2（MAGI-2，真的花钱）”。 */
+const MODELS = VIDEO_MODELS.map(
+  (model) =>
+    `${videoModelId(model)}（${model.simulated ? '模拟，不花钱' : model.free ? '主人自己的机器，不收钱' : '真的花钱'}）`,
+);
+const fields = {
+  scope: batchScopeSchema
+    .optional()
+    .describe(
+      '给镜头做时填：episode 一集、scene 一场，填 id；segments 选中的几段，填 ids（segmentId）',
+    ),
   speech: z.boolean().default(true).describe('补齐还没有的配音'),
   video: z.boolean().default(true).describe('补齐还没有的视频。台词要先有配音，所以可能要分两次'),
   remakeExpired: z.boolean().default(false).describe('可能过期的也再做一个'),
   candidates: z.int().min(1).max(BATCH_CANDIDATES_MAX).default(1).describe('每段出几个候选'),
+  videoModel: z
+    .string()
+    .nullable()
+    .default(null)
+    .describe(`只这一次统一用的视频模型：${MODELS.join('、')}。不填就用主人选好的`),
+  mode: z
+    .enum(VIDEO_MODES)
+    .nullable()
+    .default(null)
+    .describe('只这一次用的生成方式：batch 批量，便宜，要等；realtime 实时。不填就用主人选好的'),
+  images: z
+    .array(
+      z.strictObject({
+        lookId: z.uuid().optional().describe('给这个造型出三视图'),
+        locationId: z.uuid().optional().describe('给这个地点出全景'),
+        count: z.int().min(1).max(IMAGES_AT_ONCE_MAX).default(1).describe('几张'),
+      }),
+    )
+    .max(20)
+    .default([])
+    .describe('给造型和地点出图时填，每一项只填 lookId 或 locationId'),
 };
-const imageFields = {
-  lookId: z.uuid().optional().describe('给这个造型出三视图时填'),
-  locationId: z.uuid().optional().describe('给这个地点出全景时填'),
-  count: z.int().min(1).max(4).default(1).describe('图出几张'),
-};
-type ShotOptions = z.output<z.ZodObject<typeof shotFields>>;
-type ImageOptions = z.output<z.ZodObject<typeof imageFields>>;
-
-const NEEDS_OWNER =
-  '现在选的是真实的模型，不管收不收钱，你都还不能提交。请主人在网页上点，可以先用 show_owner 带他过去';
+type Options = z.output<z.ZodObject<typeof fields>>;
+/** 每次对话都要带着全部说明，同样的参数不写两遍。 */
+const sameFields = Object.fromEntries(
+  Object.entries(fields).map(([name, field]) => [name, field.describe('和 quote 一样')]),
+) as unknown as typeof fields;
 
 export const generateTools: Tool[] = [
   readTool({
     name: 'quote',
     title: '报价',
     description:
-      '生成之前先报价：能做几个、多少钱、是模拟的还是真的花钱、哪些还不能做和为什么。只算，不提交。给镜头报价填 scope；给造型或地点的图报价填 lookId 或 locationId。',
-    input: z.strictObject({ ...shotFields, ...imageFields }),
-    run: async ({ call }, { lookId, locationId, count, ...options }) => {
-      if (lookId || locationId) {
-        const { state, target } = await readImageQuote(call, { lookId, locationId, count });
-        const { model } = state;
-        return {
-          text:
-            state.sourceProblem ??
-            target.problem ??
-            (model.simulated
-              ? '是模拟的，不花钱。用 generate 提交。'
-              : `会真的花钱，每张 ${yuan(target.cents)}。${NEEDS_OWNER}。`),
-          data: {
-            what: IMAGE_TARGET_LABELS[target.target],
-            model: model.label,
-            simulated: model.simulated,
-            each: yuan(target.cents),
-            existing: state.candidates.length,
-          },
-        };
-      }
-      const quote = await quoteShots(call, options);
-      return { text: describeQuote(quote), data: summarize(quote) };
+      '生成之前先报价：能做几个、多少钱、是模拟的还是真的花钱、哪些还不能做和为什么。只算，不提交。给镜头报价填 scope，给造型和地点的图报价填 images，可以一起填。',
+    input: z.strictObject(fields),
+    run: async ({ call }, options) => {
+      const { shots, images } = await readQuotes(call, options);
+      const texts = [
+        ...(shots ? [describeShots(shots)] : []),
+        ...images.map(({ name, state, target, count, problem }) =>
+          problem
+            ? `${name}现在不能出图：${problem}。`
+            : state.model.simulated
+              ? `${name}的 ${count} 张图是模拟的，不花钱。`
+              : `${name}的 ${count} 张图会真的花钱，每张 ${yuan(target.cents)}${isWritten(state) ? '' : '，另外要先整理提示词'}。`,
+        ),
+      ];
+      const isReal =
+        (shots?.real.jobs ?? 0) > 0 || images.some(({ state }) => !state.model.simulated);
+      return {
+        text: `${texts.join('')}${isReal ? NEXT_REAL : NEXT_SIMULATED}`,
+        data: {
+          ...(shots ? summarize(shots) : {}),
+          ...(images.length > 0
+            ? {
+                images: images.map(({ name, state, target, count, id }) => ({
+                  ...{ id, name, count },
+                  what: IMAGE_TARGET_LABELS[target.target],
+                  model: state.model.label,
+                  simulated: state.model.simulated,
+                  each: yuan(target.cents),
+                  existing: state.candidates.length,
+                })),
+              }
+            : {}),
+        },
+      };
     },
   }),
 
   writeTool({
     name: 'generate',
-    title: '提交生成或取消',
+    title: '提交生成',
     description:
-      '提交配音、视频或图片。现在只能提交模拟的，用来把流程走通；真实的会被拒绝，要请主人在网页上点。先用 quote 看过再提交，参数和报价时一样。提交之后用 check_jobs 看进度。要取消还没有开始的，只填 cancelBatchId 或 cancelJobId。',
-    input: z.strictObject({
-      ...shotFields,
-      ...imageFields,
-      cancelBatchId: z.uuid().optional(),
-      cancelJobId: z.uuid().optional(),
-    }),
-    run: async (
-      { call },
-      { lookId, locationId, count, cancelBatchId, cancelJobId, ...options },
-    ) => {
-      if (cancelBatchId || cancelJobId) return cancel(call, { cancelBatchId, cancelJobId });
-      const requestId = crypto.randomUUID();
-      if (lookId || locationId) {
-        const { state, target, url } = await readImageQuote(call, { lookId, locationId, count });
-        if (!state.model.simulated) throw new ApiError(403, 'forbidden', NEEDS_OWNER);
-        const problem = state.sourceProblem ?? target.problem;
-        if (problem) throw new ApiError(409, 'not_ready', problem);
-        const after = await call<ImageGeneration>('POST', `${url}/generated-images`, {
-          requestId,
-          fingerprint: target.fingerprint,
-          target: target.target,
-          manual: null,
-          revise: null,
-          carry: null,
-          sheet: null,
-          count,
+      '提交配音、视频和图片，参数和 quote 时一样，先看过报价再用。模拟的直接提交。里面有真实的（花钱的，或者用主人自己机器的）时，整份变成“等主人批准”：什么都还没有提交，你得到一个网址和金额，原样告诉主人，等他在网页上点。所以真实的尽量一次提全，让主人只批准一次。',
+    input: z.strictObject(sameFields),
+    run: async ({ call, quote: words }, options) => {
+      const { shots, images } = await readQuotes(call, options);
+      const isReal =
+        (shots?.real.jobs ?? 0) > 0 || images.some(({ state }) => !state.model.simulated);
+      const stopped = images.find(({ problem }) => problem);
+      if (stopped) {
+        throw new ApiError(409, 'not_ready', `${stopped.name}现在不能出图：${stopped.problem}`);
+      }
+      if (isReal) {
+        requireWords(words);
+        const { images: wanted, ...own } = options;
+        return propose(call, {
+          kind: 'submit',
+          ...(own.scope ? { shots: { ...own, scope: own.scope } } : {}),
+          images: images.map(({ kind, id, count }) => ({ kind, id, count })),
         });
-        // 接口给的是新的在前，换成编号的先后。
-        const jobs = after.jobs.filter((job) => job.requestId === requestId).toReversed();
-        return {
-          text: `提交了 ${jobs.length} 张模拟的图。用 check_jobs 等结果，再用 view_candidates 看。`,
-          data: { jobIds: jobs.map(({ id }) => id) },
-          activity: {
-            workId: jobs[0]?.workId ?? null,
-            summary: `提交了 ${jobs.length} 张${IMAGE_TARGET_LABELS[target.target]}（模拟，没有花钱）`,
-            target: lookId
-              ? { page: 'look', id: lookId }
-              : { page: 'location', id: locationId as string },
-          },
-        };
       }
-      const quote = await quoteShots(call, options);
-      if (quote.real.jobs > 0) throw new ApiError(403, 'forbidden', NEEDS_OWNER);
-      if (!quote.fingerprint || quote.simulated.jobs === 0) {
-        throw new ApiError(409, 'not_ready', `没有能做的。${describeBlocked(quote)}`);
+      if (shots && (!shots.fingerprint || shots.simulated.jobs === 0)) {
+        throw new ApiError(409, 'not_ready', `没有能做的。${describeBlocked(shots)}`);
       }
-      const batch = await call<BatchProgress>('POST', '/api/batches', {
-        ...options,
-        requestId,
-        fingerprint: quote.fingerprint,
-      });
+      const batch = shots && (await submitShots(call, options, shots));
+      const jobIds: string[] = [];
+      let workId = batch?.workId ?? null;
+      for (const image of images) {
+        const jobs = await submitImage(call, image);
+        jobIds.push(...jobs.map(({ id }) => id));
+        workId ??= jobs[0]?.workId ?? null;
+      }
       const what = [
-        batch.speech > 0 && `${batch.speech} 句配音`,
-        batch.video > 0 && `${batch.video} 个视频`,
+        batch && batch.speech > 0 && `${batch.speech} 句配音`,
+        batch && batch.video > 0 && `${batch.video} 个视频`,
+        jobIds.length > 0 && `${jobIds.length} 张图`,
       ].filter(Boolean);
-      const later = quote.items.filter((item) => item.included && item.videoLater).length;
+      const later = shots?.items.filter((item) => item.included && item.videoLater).length ?? 0;
+      const [only] = images;
       return {
         text: `提交了${what.join('、')}，都是模拟的。用 check_jobs 等结果。${
           later > 0 ? `有 ${later} 段这次只做配音，配音好了之后再提交一次，才会做视频。` : ''
         }`,
-        data: { batchId: requestId, jobs: batch.jobs },
+        data: {
+          ...(batch ? { batchId: batch.requestId, jobs: batch.jobs } : {}),
+          ...(jobIds.length > 0 ? { jobIds } : {}),
+        },
         activity: {
-          workId: batch.workId,
+          workId,
           summary: `提交了${what.join('、')}（模拟，没有花钱）`,
-          target: { page: 'jobs', workId: batch.workId },
+          ...(only && !batch
+            ? { target: { page: only.kind, id: only.id } }
+            : workId
+              ? { target: { page: 'jobs' as const, workId } }
+              : {}),
+        },
+      };
+    },
+  }),
+
+  writeTool({
+    name: 'change_jobs',
+    title: '取消或再试任务',
+    description:
+      '取消还没有开始的、再试供应商太忙停下的，或者让余额不足停下、又变了的接着交。模拟的直接取消；真实的都会变成“等主人批准”，和 generate 一样。写着“状态不明”的，只能由主人在网页上处理。',
+    input: z.strictObject({
+      do: z
+        .enum(['cancel', 'retry', 'resume'])
+        .describe('cancel、retry 填 jobIds 或 batchId；resume 填 workId'),
+      jobIds: z.array(z.uuid()).max(100).default([]),
+      batchId: z.uuid().optional(),
+      workId: z.uuid().optional(),
+    }),
+    run: async ({ call, quote: words }, { do: action, jobIds, batchId, workId }) => {
+      if (action === 'resume') {
+        if (!workId) throw new ApiError(400, 'invalid_input', '接着交要填 workId');
+        requireWords(words);
+        return propose(call, { kind: 'resume', workId });
+      }
+      const jobs = await findJobs(call, { jobIds, batchId, action });
+      if (jobs.some(({ simulated }) => !simulated)) {
+        requireWords(words);
+        return propose(call, { kind: action, jobIds: jobs.map(({ id }) => id) });
+      }
+      if (action === 'retry') {
+        throw new ApiError(409, 'not_ready', '模拟的不用再试，用 generate 重新提交');
+      }
+      for (const { id } of jobs) await call<Job>('POST', `/api/jobs/${id}/cancel`);
+      const own = jobs[0]?.workId ?? null;
+      return {
+        text: `取消了 ${jobs.length} 个模拟的任务。`,
+        activity: {
+          workId: own,
+          summary: `取消了 ${jobs.length} 个还没有做完的模拟任务`,
+          ...(own ? { target: { page: 'jobs' as const, workId: own } } : {}),
+        },
+      };
+    },
+  }),
+
+  readTool({
+    name: 'check_approval',
+    title: '看主人批准了没有',
+    description:
+      '看一份“等主人批准”的结果。waitSeconds 填要等几秒，最多 50，有结果就马上回来。主人还没有批准时，结束这一轮等他说话，不要一直反复问。',
+    input: z.strictObject({ approvalId: z.uuid(), waitSeconds: waitSchema }),
+    run: async ({ call }, { approvalId, waitSeconds }) => {
+      const deadline = Date.now() + waitSeconds * 1000;
+      for (;;) {
+        const approval = await call<Approval>('GET', `/api/approvals/${approvalId}`);
+        const isWaiting =
+          approval.status === 'pending' && !approval.isExpired && approval.changes.length === 0;
+        if (!isWaiting || Date.now() >= deadline) return describeApproval(approval);
+        await sleep(CHECK_EVERY_MS);
+      }
+    },
+  }),
+
+  writeTool({
+    name: 'withdraw_approval',
+    title: '撤回等批准的一份',
+    description: '主人还没有批准，又不要做了时，撤回你提的那一份。',
+    input: z.strictObject({ approvalId: z.uuid() }),
+    run: async ({ call }, { approvalId }) => {
+      const approval = await call<Approval>('POST', `/api/approvals/${approvalId}/withdraw`);
+      return {
+        text: '撤回了，没有提交，也没有花钱。',
+        activity: {
+          workId: approval.work.id,
+          summary: `撤回了等你批准的一份：${approval.what}`,
+          target: { page: 'approval', id: approval.id },
         },
       };
     },
@@ -154,12 +266,12 @@ export const generateTools: Tool[] = [
     name: 'check_jobs',
     title: '看进度，等结果',
     description:
-      '看生成做到哪里。填 batchId（generate 返回的）、jobIds，或者 workId 看整部作品最近的。waitSeconds 填要等几秒，最多 50，有结果就马上回来；还没有好的，告诉主人在等什么，不要一直反复问。',
+      '看生成做到哪里。填 batchId（generate 或 check_approval 返回的）、jobIds，或者 workId 看整部作品最近的。waitSeconds 填要等几秒，最多 50，有结果就马上回来；还没有好的，告诉主人在等什么，不要一直反复问。',
     input: z.strictObject({
       batchId: z.uuid().optional(),
       jobIds: z.array(z.uuid()).max(20).optional(),
       workId: z.uuid().optional(),
-      waitSeconds: z.int().min(0).max(WAIT_MAX_SECONDS).default(0),
+      waitSeconds: waitSchema,
     }),
     run: async ({ call }, { batchId, jobIds, workId, waitSeconds }) => {
       const deadline = Date.now() + waitSeconds * 1000;
@@ -169,7 +281,7 @@ export const generateTools: Tool[] = [
           return {
             text:
               state.unfinished > 0
-                ? `还有 ${state.unfinished} 个没有做完。`
+                ? `还有 ${state.unfinished} 个没有做完。${state.note}`
                 : state.failed > 0
                   ? `都有结果了，${state.failed} 个没有成功，原因见下面。`
                   : '都做好了。用 view_candidates 看候选，或者用 read_episode 看整集。',
@@ -182,49 +294,196 @@ export const generateTools: Tool[] = [
   }),
 ];
 
-// ---- 图片 ----
-
-async function readImageQuote(
-  call: Call,
-  { lookId, locationId }: ImageOptions,
-): Promise<{
-  state: ImageGeneration;
-  target: ImageGeneration['targets'][number];
-  url: string;
-}> {
-  if (lookId && locationId) {
-    throw new ApiError(400, 'invalid_input', 'lookId 和 locationId 只能填一个');
-  }
-  const url = lookId ? `/api/looks/${lookId}` : `/api/locations/${locationId}`;
-  const state = await call<ImageGeneration>('GET', `${url}/image-generation`);
-  const target = state.targets.find((one) => one.target === (lookId ? 'sheet' : 'wide'));
-  if (!target) throw new ApiError(409, 'not_ready', '现在不能给它出图');
-  return { state, target, url };
+const NEXT_SIMULATED = '参数不变，用 generate 提交。';
+const NEXT_REAL =
+  '里面有真实的，你不能直接提交：把模型和金额告诉主人，他说要做，再用 generate（参数不变）提一份，由他在网页上批准。';
+const NEEDS_WORDS =
+  '真实的要主人先说要做。把模型和金额告诉他，等他说了，把原话填进 owner_words 再来。没有提交，也没有花钱';
+function requireWords(words: string) {
+  if (!/[\p{L}\p{N}]/u.test(words)) throw new ApiError(400, 'invalid_input', NEEDS_WORDS);
 }
 
-// ---- 镜头 ----
+// ---- 等主人批准 ----
 
-function quoteShots(call: Call, options: ShotOptions): Promise<BatchQuote> {
-  if (!options.scope) {
-    throw new ApiError(400, 'invalid_input', '给镜头生成要填 scope，给图填 lookId 或 locationId');
+async function propose(
+  call: Call,
+  proposal: Proposal,
+): Promise<ToolAnswer & { activity: Activity }> {
+  const { approval, url, replaced } = await call<Proposed>('POST', '/api/approvals', proposal);
+  const cost = describeCost(approval);
+  return {
+    text: [
+      `提了一份等主人批准：${approval.what}，${cost}。现在什么都没有提交，也没有花钱。`,
+      `把做什么、用什么模型、多少钱和这个网址原样告诉主人，请他打开看过再点批准：${url}`,
+      '。然后结束这一轮等他。他说批准了，用 check_approval 看结果。',
+      replaced.length > 0
+        ? `之前提的${replaced.map((what) => `“${what}”`).join('、')}里有重复的，已经作废，也告诉他。`
+        : '',
+    ].join(''),
+    data: {
+      approvalId: approval.id,
+      url,
+      total: yuan(approval.cents),
+      left: approval.leftCents === null ? null : yuan(approval.leftCents),
+      items: listItems(approval),
+      expiresAt: approval.expiresAt,
+    },
+    activity: {
+      workId: approval.work.id,
+      summary: `提了一份等你批准：${approval.what}，${cost}`,
+      target: { page: 'approval', id: approval.id },
+    },
+  };
+}
+
+const describeCost = ({ kind, cents, free }: Approval) =>
+  kind === 'cancel'
+    ? '不花钱'
+    : free
+      ? '用自己的机器，不另外收费'
+      : `一共 ${yuan(cents)}，真的花钱`;
+
+const listItems = ({ items }: Approval) =>
+  pageOf(
+    items.map(({ name, modelLabel, simulated, free, how, cents, warnings }) => ({
+      ...{ name, how },
+      model: modelLabel,
+      cost: simulated ? '模拟，不花钱' : free ? '不另外收费' : yuan(cents),
+      ...(warnings.length > 0 ? { warnings: warnings.map((text) => cut(text, 100)) } : {}),
+    })),
+    1,
+    4000,
+  ).items;
+
+function describeApproval(approval: Approval): ToolAnswer {
+  const { status, isExpired, changes, reason, what, batchId, jobs, limitCents, leftCents } =
+    approval;
+  const left =
+    limitCents === null || leftCents === null
+      ? ''
+      : `这部作品的预算还能花 ${yuan(leftCents)}（上限 ${yuan(limitCents)}）。`;
+  const again = '要做的话，重新报价、告诉主人，再提一份。';
+  const text = (() => {
+    switch (status) {
+      case 'approved':
+        return `主人批准了，已经提交：${what}。用 check_jobs 等结果。${left}`;
+      case 'declined':
+        return reason
+          ? '主人没有批准，没有花钱。为什么见 reason，照他的意思改好，再问他要不要重新提。'
+          : '主人没有批准，没有花钱。问他想怎么改，不要原样再提。';
+      case 'withdrawn':
+        return `这一份已经撤回，没有花钱。${again}`;
+      case 'void':
+        return `这一份作废了，没有提交，没有花钱。为什么见 reason。${again}`;
+      default:
+        if (isExpired) return `过了 24 小时没有批准，作废了，没有花钱。${again}`;
+        return changes.length > 0
+          ? `提出来之后内容或价格变了（见 changes），主人已经不能批准这一份。${again}`
+          : '主人还没有批准，什么都没有提交。结束这一轮等他，不要催。';
+    }
+  })();
+  return {
+    text,
+    data: {
+      status,
+      ...(reason ? { reason: cut(reason, 500) } : {}),
+      ...(changes.length > 0 ? { changes: changes.slice(0, 20).map((one) => cut(one, 200)) } : {}),
+      ...(status === 'approved'
+        ? { batchId, jobIds: jobs.slice(0, 20).map(({ id }) => id), jobs: jobs.length }
+        : { items: listItems(approval) }),
+    },
+  };
+}
+
+// ---- 报价 ----
+
+interface ImageQuote {
+  kind: 'look' | 'location';
+  id: string;
+  count: number;
+  /** 例如“这个造型”。 */
+  name: string;
+  state: ImageGeneration;
+  target: ImageGeneration['targets'][number];
+  problem: string | null;
+}
+
+async function readQuotes(
+  call: Call,
+  { images: wanted, ...options }: Options,
+): Promise<{ shots: BatchQuote | null; images: ImageQuote[] }> {
+  if (!options.scope && wanted.length === 0) {
+    throw new ApiError(400, 'invalid_input', '给镜头做要填 scope，给造型和地点出图要填 images');
   }
-  return call<BatchQuote>('POST', '/api/batches/quote', options);
+  const images: ImageQuote[] = [];
+  for (const { lookId, locationId, count } of wanted) {
+    const id = lookId ?? locationId;
+    if (!id || (lookId && locationId)) {
+      throw new ApiError(400, 'invalid_input', 'images 的每一项只填 lookId 或 locationId');
+    }
+    const kind = lookId ? 'look' : 'location';
+    const state = await call<ImageGeneration>('GET', `${imageUrl(kind, id)}/image-generation`);
+    const target = state.targets.find((one) => one.target === (lookId ? 'sheet' : 'wide'));
+    if (!target) throw new ApiError(409, 'not_ready', '现在不能给它出图');
+    images.push({
+      ...{ kind, id, count, state, target },
+      name: `第 ${images.length + 1} 个${lookId ? '造型' : '地点'}`,
+      problem: state.sourceProblem ?? target.problem,
+    });
+  }
+  const shots = options.scope
+    ? await call<BatchQuote>('POST', '/api/batches/quote', options)
+    : null;
+  return { shots, images };
+}
+const imageUrl = (kind: ImageQuote['kind'], id: string) => `/api/${kind}s/${id}`;
+/** 提示词已经整理好，描述也没有再改过。 */
+const isWritten = (state: ImageGeneration) => state.draft.auto?.current === true;
+
+const submitShots = (call: Call, { images, ...options }: Options, quote: BatchQuote) =>
+  call<BatchProgress>('POST', '/api/batches', {
+    ...options,
+    requestId: crypto.randomUUID(),
+    fingerprint: quote.fingerprint,
+  });
+
+/** 接口给的是新的在前，换成编号的先后。 */
+async function submitImage(call: Call, { kind, id, count, target }: ImageQuote): Promise<Job[]> {
+  const requestId = crypto.randomUUID();
+  const { jobs } = await call<ImageGeneration>('POST', `${imageUrl(kind, id)}/generated-images`, {
+    ...{ requestId, count },
+    fingerprint: target.fingerprint,
+    target: target.target,
+    ...{ manual: null, revise: null, carry: null, sheet: null },
+  });
+  return jobs.filter((job) => job.requestId === requestId).toReversed();
 }
 
 const yuan = (cents: number) => `${(cents / 100).toFixed(2)} 元`;
 const numbersOf = (shots: readonly ShotLink[]) => shots.map(({ number }) => number).join('、');
 
-function describeQuote(quote: BatchQuote): string {
-  const { real, simulated } = quote;
-  if (real.jobs + simulated.jobs === 0) return `没有能做的。${describeBlocked(quote)}`;
-  if (real.jobs > 0) {
-    const cost = real.cents > 0 ? `会真的花钱，共 ${yuan(real.cents)}` : '用的是真实的模型';
-    return `里面有 ${real.jobs} 个${cost}。${NEEDS_OWNER}。`;
-  }
-  const short = simulated.leftCents !== null && simulated.leftCents < 0;
-  return short
-    ? '是模拟的，但是超过了作品的预算上限，要请主人改上限，或者少做几个。'
-    : `都是模拟的，不花钱，共 ${simulated.jobs} 个。用 generate 提交，参数和这次一样。`;
+function describeShots(quote: BatchQuote): string {
+  const { real, simulated, items } = quote;
+  if (real.jobs + simulated.jobs === 0) return `镜头没有能做的。${describeBlocked(quote)}`;
+  const isShort = [real, simulated].some(
+    ({ jobs, leftCents }) => jobs > 0 && leftCents !== null && leftCents < 0,
+  );
+  const later = items.filter((item) => item.included && item.videoLater).length;
+  return [
+    real.jobs > 0 &&
+      (real.cents > 0
+        ? `${real.jobs} 个会真的花钱，共 ${yuan(real.cents)}。`
+        : `${real.jobs} 个用主人自己的机器做，不另外收费。`),
+    simulated.jobs > 0 && `${simulated.jobs} 个是模拟的，不花钱。`,
+    real.jobs > 0 &&
+      later > 0 &&
+      `有 ${later} 段要先配音：先用 video: false 单独提交配音，做好之后再一起提视频，主人只用批准一次。`,
+    quote.budget.limitCents === null &&
+      '还没有预算上限，不能提交，用 show_owner 带主人去作品设置填。',
+    isShort && '超过了作品的预算上限，请主人改上限，或者少做几个。',
+  ]
+    .filter(Boolean)
+    .join('');
 }
 
 const describeBlocked = ({ blocked, done }: BatchQuote): string =>
@@ -278,42 +537,45 @@ function summarize(quote: BatchQuote) {
   };
 }
 
-async function cancel(
+// ---- 取消和再试 ----
+
+/** 要动的几个任务。填 batchId 时，是那一次里还能动的全部。 */
+async function findJobs(
   call: Call,
   {
-    cancelBatchId,
-    cancelJobId,
-  }: { cancelBatchId?: string | undefined; cancelJobId?: string | undefined },
-) {
-  if (cancelBatchId) {
-    const { cancelled, submitted, progress } = await call<{
-      cancelled: number;
-      submitted: number;
-      progress: BatchProgress;
-    }>('POST', `/api/batches/${cancelBatchId}/cancel`);
-    return {
-      text: `取消了 ${cancelled} 个还没有开始的。${submitted > 0 ? `${submitted} 个已经开始，会做完。` : ''}`,
-      activity: {
-        workId: progress.workId,
-        summary: `取消了 ${cancelled} 个还没有开始的模拟任务`,
-        target: { page: 'jobs' as const, workId: progress.workId },
-      },
-    };
+    jobIds,
+    batchId,
+    action,
+  }: { jobIds: string[]; batchId: string | undefined; action: 'cancel' | 'retry' },
+): Promise<Job[]> {
+  if (!batchId) {
+    if (jobIds.length === 0) throw new ApiError(400, 'invalid_input', '请填 jobIds 或者 batchId');
+    const jobs: Job[] = [];
+    for (const id of jobIds) jobs.push(await call<Job>('GET', `/api/jobs/${id}`));
+    return jobs;
   }
-  const job = await call<Job>('POST', `/api/jobs/${cancelJobId}/cancel`);
-  return {
-    text: '取消了。',
-    activity: {
-      workId: job.workId,
-      summary: '取消了一个还没有开始的模拟任务',
-      target: { page: 'jobs' as const, workId: job.workId },
-    },
-  };
+  const { workId } = await call<BatchProgress>('GET', `/api/batches/${batchId}`);
+  const { jobs } = await call<WorkJobs>('GET', `/api/works/${workId}/jobs`);
+  const own = jobs.filter(
+    (job) => job.requestId === batchId && (action === 'cancel' ? job.canCancel : job.isBusy),
+  );
+  if (own.length === 0) {
+    const what = action === 'cancel' ? '能取消的，都已经交出去或者有结果了' : '太忙停下、能再试的';
+    throw new ApiError(409, 'not_ready', `这一次里没有${what}`);
+  }
+  return own;
 }
 
 // ---- 进度 ----
 
 const FINISHED: ReadonlySet<Job['status']> = new Set(['succeeded', 'failed', 'cancelled']);
+interface JobsState {
+  unfinished: number;
+  failed: number;
+  /** 等的时候要知道的，例如机器没有开。 */
+  note: string;
+  data: object;
+}
 
 async function readJobs(
   call: Call,
@@ -322,14 +584,28 @@ async function readJobs(
     jobIds,
     workId,
   }: { batchId?: string | undefined; jobIds?: string[] | undefined; workId?: string | undefined },
-): Promise<{ unfinished: number; failed: number; data: object }> {
+): Promise<JobsState> {
   if (batchId) {
     const batch = await call<BatchProgress>('GET', `/api/batches/${batchId}`);
     const { queued, submitted, attention, failed, succeeded, cancelled, problem } = batch;
+    const own =
+      batch.simulated || queued + submitted === 0
+        ? []
+        : (await call<WorkJobs>('GET', `/api/works/${batch.workId}/jobs`)).jobs.filter(
+            ({ requestId }) => requestId === batchId,
+          );
     return {
       unfinished: queued + submitted,
       failed: failed + attention,
-      data: { queued, running: submitted, succeeded, failed, cancelled, attention, problem },
+      note: noteOf(own),
+      data: {
+        ...{ queued, running: submitted, succeeded, failed, cancelled, attention, problem },
+        cost: batch.simulated
+          ? '模拟，没有花钱'
+          : batch.free
+            ? '不另外收费'
+            : yuan(batch.costCents),
+      },
     };
   }
   let jobs: Job[];
@@ -343,13 +619,18 @@ async function readJobs(
   return {
     unfinished: jobs.filter(({ status }) => !FINISHED.has(status)).length,
     failed: jobs.filter(({ status }) => status === 'failed').length,
+    note: noteOf(jobs),
     data: {
       jobs: pageOf(
         jobs.map((job) => ({
           jobId: job.id,
           kind: job.kind,
-          state: jobStatusLabel(job),
-          simulated: job.simulated,
+          state: stateOf(job),
+          cost: job.simulated
+            ? '模拟，不花钱'
+            : job.free
+              ? '用主人自己的机器，不收钱'
+              : yuan(job.costCents),
           ...(job.shotNumber === null ? {} : { shot: job.shotNumber }),
           ...(job.text ? { about: cut(job.text, 60) } : {}),
           ...(job.problem ? { problem: cut(job.problem, 150) } : {}),
@@ -358,4 +639,28 @@ async function readJobs(
       ).items,
     },
   };
+}
+
+/** 和网页上的说法一样：停着的、机器没有开的，不能说成正在做。 */
+function stateOf(job: Job): string {
+  if (isPaused(job)) return job.confirmReasons.length > 0 ? '停着，要主人确认' : '停着，余额不足';
+  if (job.stall) return describeStall(job.stall);
+  if (job.free && job.status === 'submitted') return '机器正在做';
+  return jobStatusLabel(job);
+}
+
+function noteOf(jobs: readonly Job[]): string {
+  const active = jobs.filter(({ status }) => ACTIVE_STATUSES.includes(status));
+  switch (activityOf(active)) {
+    case 'off':
+      return '主人自己的机器没有开，开了才会接着做。告诉主人，不用一直等。';
+    case 'stalled':
+      return '主人自己的机器查不到进展，原因见 problem。告诉主人，不用一直等。';
+    case 'paused':
+      return '都停着，充值或者主人确认之后才会接着做。告诉主人，不用一直等。';
+    case 'waiting':
+      return '批量的可能要等几个小时，不用一直等。';
+    default:
+      return '';
+  }
 }

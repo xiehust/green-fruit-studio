@@ -18,7 +18,7 @@ import {
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { ago, useNow } from '../ago.ts';
-import { api } from '../api.ts';
+import { ApiFailure, api } from '../api.ts';
 import { agentPath } from '../links.ts';
 import { Problem } from '../Problems.tsx';
 import { NotLoaded } from '../shell/NotLoaded.tsx';
@@ -184,6 +184,12 @@ function Changes({ changes }: Pick<AgentActivity, 'changes'>) {
   );
 }
 
+/** 改回去之后会从不花钱变成真的花钱的，服务先不做，写明是哪几个镜头。 */
+const turnsRealOf = (error: unknown): string[] | null =>
+  error instanceof ApiFailure && error.code === 'quote_changed'
+    ? (error.latest as { turnsReal: string[] }).turnsReal
+    : null;
+
 function Undo({ activity: { id, undo, tool } }: { activity: AgentActivity }) {
   const { run, busy, problem } = useAction();
   const confirm = useConfirm();
@@ -208,7 +214,20 @@ function Undo({ activity: { id, undo, tool } }: { activity: AgentActivity }) {
       if (!isSure) return;
     }
     await run('改回去', async () => {
-      const { kept } = await api<{ kept: string[] }>('POST', `/api/agent/activities/${id}/undo`);
+      const send = (accepted: string[]) =>
+        api<{ kept: string[] }>('POST', `/api/agent/activities/${id}/undo`, { body: { accepted } });
+      const done = await send([]).catch(async (error) => {
+        const turnsReal = turnsRealOf(error);
+        if (!turnsReal) throw error;
+        const isSure = await confirm({
+          title: '改回去之后，这几个镜头会真的花钱',
+          body: turnsReal.join('；'),
+          confirm: '改回去',
+        });
+        return isSure ? send(turnsReal) : null;
+      });
+      if (!done) return;
+      const { kept } = done;
       notify(
         kept.length > 0 ? `改回去了。${kept.join('、')}已经改过或用上了，留着没有删` : '改回去了',
       );

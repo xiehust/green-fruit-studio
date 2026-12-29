@@ -263,7 +263,11 @@ export function createAgentService({
   }
 
   /** 主人点了“改回去”。全部改回去，或者说明为什么不行、一处都不改。返回留下没有删的。 */
-  const undo = (activityId: string, user: CurrentUser): Promise<string[]> =>
+  const undo = (
+    activityId: string,
+    user: CurrentUser,
+    accepted: readonly string[],
+  ): Promise<string[]> =>
     transaction.run(() =>
       callAs({ kind: 'undo', user }, async () => {
         await LOCK_TIMEOUT.execute(db);
@@ -283,7 +287,7 @@ export function createAgentService({
         }
         if (state === 'no') throw new ApiError(409, 'not_ready', '这一步不能改回去');
         const kept = await applyUndo(
-          { db, call, userId: user.id, workId: row.work_id },
+          { db, call, userId: user.id, workId: row.work_id, accepted },
           row.undo as UndoStep[],
         );
         await db

@@ -1,0 +1,828 @@
+import type { AgentApprovalsTable, Database } from '@green-fruit/db';
+import { readBudget, readJobs, recordEvents } from '@green-fruit/jobs';
+import type { ModelRuntime } from '@green-fruit/models/sand-ai';
+import {
+  type Approval,
+  type ApprovalList,
+  type ApprovalSummary,
+  agentName,
+  type BatchQuote,
+  batchQuoteSchema,
+  CONFIRM_REASON_LABELS,
+  type CurrentUser,
+  type HeldJobs,
+  type ImageGeneration,
+  type ImageSubmission,
+  type ImageTarget,
+  type Job,
+  needsWriting,
+  type Proposal,
+  type Proposed,
+  proposalSchema,
+  type Reference,
+  type ReferenceKind,
+  spentCents,
+} from '@green-fruit/shared';
+import { type Kysely, type Selectable, sql } from 'kysely';
+import type { z } from 'zod';
+import { anyOf } from '../any-of.ts';
+import { planBatch } from '../batches.ts';
+import { readConsistently } from '../consistent-read.ts';
+import { ApiError } from '../errors.ts';
+import { fingerprintOf } from '../freshness.ts';
+import { readHeldJobs } from '../held-jobs.ts';
+import { readImageGeneration } from '../image-generation.ts';
+import { findReference } from '../routes/settings.ts';
+import {
+  describeWhat,
+  type Entry,
+  imageEntry,
+  isFreeApproval,
+  jobEntry,
+  type RehearsedJob,
+  readRehearsed,
+  shotEntries,
+  shotsLabel,
+  yuan,
+} from './approval-items.ts';
+import type { Call } from './call.ts';
+import { callAs } from './gate.ts';
+import type { OneTransaction } from './one-transaction.ts';
+
+/** 提出来时每一段是什么样，之后变了才说得出变了什么。 */
+interface SeenSegment {
+  segmentId: string;
+  name: string;
+  cents: number;
+  modelLabel: string;
+  seconds: number;
+  /** 画面、台词和定稿的指纹。 */
+  content: string;
+}
+/** 提出来时看到的，读的时候照着它核对现在变了没有。 */
+type Seen =
+  | { kind: 'shots'; options: z.output<typeof batchQuoteSchema>; segments: SeenSegment[] }
+  | {
+      kind: 'image';
+      reference: { kind: ReferenceKind; id: string };
+      target: ImageTarget;
+      name: string;
+      count: number;
+      cents: number;
+    }
+  | { kind: 'job'; jobId: string; name: string; state: string }
+  | { kind: 'held'; workId: string; jobIds: string[] };
+/** 批准之后原样发出去的一个请求，和主人自己点付费按钮时网页发的一样。 */
+interface ApprovedRequest {
+  url: string;
+  body: Record<string, unknown>;
+  seen: Seen;
+}
+
+/** 是谁提的：哪一步，哪一家。 */
+export interface Proposer {
+  user: CurrentUser;
+  activityId: string;
+  client: string;
+}
+type Row = Selectable<AgentApprovalsTable>;
+type NamedRow = Row & {
+  work_name: string;
+  client: string;
+  quote: string;
+  decided_name: string | null;
+};
+
+const RECENT_SHOWN = 20;
+/** 等别处的写入最多等这么久，等不到就当作没有批准，主人再点一次就行。 */
+const LOCK_TIMEOUT = sql`set local lock_timeout = '10s'`;
+
+const INVALID = (message: string) => new ApiError(400, 'invalid_input', message);
+const NOT_READY = (message: string) => new ApiError(409, 'not_ready', message);
+/** 这一份不能再批准了，要写明为什么。事务撤销之后才写。 */
+class OutdatedError extends Error {}
+
+export type ApprovalService = ReturnType<typeof createApprovals>;
+
+/**
+ * agent 要做真实的事，先提一份，主人在网页上批准。
+ *
+ * 批准就是在一个事务里，用主人自己点付费按钮时的那几个接口，把提出来时写定的请求原样发一遍，再记下“批准了”：
+ * 报价对不对得上、预算够不够、有没有提交过，都由那些接口核对，这里不另写一份。所以没收到回答、断电、两个窗口
+ * 同时点，都只提交一次；有一样对不上，一样都不提交。
+ */
+export function createApprovals({
+  call,
+  transaction,
+  runtime,
+  appOrigin,
+}: {
+  /** 只在进程里用的那一份接口。 */
+  call: Call;
+  transaction: OneTransaction;
+  runtime: ModelRuntime;
+  appOrigin: string;
+}) {
+  const { db } = transaction;
+
+  // ---- 提 ----
+
+  /** 只能在 agent 的一步里调用，那一步整个是一个事务。 */
+  async function propose(proposer: Proposer, input: Proposal): Promise<Proposed> {
+    const proposal = proposalSchema.parse(input);
+    const { workId, requests, toEntries } = await prepare(proposal);
+    const id = crypto.randomUUID();
+    const row = {
+      ...{ id, work_id: workId, activity_id: proposer.activityId, kind: proposal.kind },
+      requests: JSON.stringify(requests),
+    };
+    // 真的做一遍再撤销：价格、提示词和用到的定稿都从建出来的任务里读，所以主人看到的就是会提交的；现在就做不成
+    // 的，例如预算不够，这时就告诉 agent，不让主人白点。
+    const jobs = await transaction.rehearse(async () => {
+      await db
+        .insertInto('agent_approvals')
+        .values({
+          ...row,
+          ...{ targets: ['rehearsal'], items: '[]', details: '[]', cents: 0, fingerprint: '' },
+        })
+        .execute();
+      const { skipped } = await callAs({ kind: 'approval', approvalId: id, ...proposer }, () =>
+        send(requests),
+      );
+      if (skipped[0]) throw NOT_READY(skipped[0]);
+      return readRehearsed(db, id);
+    });
+    if (proposal.kind === 'submit' && jobs.every(({ simulated }) => simulated)) {
+      throw INVALID('都是模拟的，不用主人批准，直接用 generate 提交');
+    }
+    const entries = toEntries(jobs);
+    const items = entries.map(([item]) => item);
+    const targets = requests.flatMap(targetsOf);
+    const replaced = await db
+      .updateTable('agent_approvals')
+      .set({
+        status: 'withdrawn',
+        reason: '里面有的重新提了一份',
+        decided_at: sql<Date>`now()`,
+      })
+      .where('work_id', '=', workId)
+      .where('status', '=', 'pending')
+      .where(sql<boolean>`targets && ${targets}::text[]`)
+      .returning(['kind', 'items', sql<boolean>`expires_at > now()`.as('is_fresh')])
+      .execute();
+    await db
+      .insertInto('agent_approvals')
+      .values({
+        ...row,
+        targets,
+        items: JSON.stringify(items),
+        details: JSON.stringify(entries.map(([, details]) => details)),
+        cents: items.reduce((sum, { simulated, cents }) => sum + (simulated ? 0 : cents), 0),
+        fingerprint: fingerprintOf([requests, items]),
+      })
+      .execute();
+    return {
+      approval: await read(id),
+      url: `${appOrigin}/approvals/${id}`,
+      replaced: replaced
+        .filter(({ is_fresh }) => is_fresh)
+        .map((one) => describeWhat(one.kind, one.items)),
+    };
+  }
+
+  interface Prepared {
+    workId: string;
+    requests: ApprovedRequest[];
+    /** 试做之后，照着建出来的任务写给人看的每一项。 */
+    toEntries: (jobs: readonly RehearsedJob[]) => Entry[];
+  }
+
+  async function prepare(proposal: z.output<typeof proposalSchema>): Promise<Prepared> {
+    switch (proposal.kind) {
+      case 'submit':
+        return prepareSubmission(proposal);
+      case 'retry':
+      case 'cancel':
+        return prepareJobs(proposal);
+      case 'resume':
+        return prepareHeld(proposal.workId);
+    }
+  }
+
+  async function prepareSubmission({
+    shots,
+    images,
+  }: Extract<z.output<typeof proposalSchema>, { kind: 'submit' }>): Promise<Prepared> {
+    const parts: Prepared[] = [];
+    // 镜头在前：它锁的东西多，先后要和别处一样，见 lockContent。
+    if (shots) parts.push(await prepareShots(shots));
+    for (const image of images) parts.push(await prepareImage(image));
+    const [first] = parts;
+    if (!first) throw INVALID('请写明给哪些镜头、造型或地点做');
+    if (parts.some(({ workId }) => workId !== first.workId)) {
+      throw INVALID('一份里只能是同一部作品的');
+    }
+    if (new Set(images.map(({ kind, id }) => `${kind}:${id}`)).size < images.length) {
+      throw INVALID('同一个造型或地点写了两次');
+    }
+    return {
+      workId: first.workId,
+      requests: parts.flatMap(({ requests }) => requests),
+      toEntries: (jobs) => parts.flatMap(({ toEntries }) => toEntries(jobs)),
+    };
+  }
+
+  async function prepareShots(input: z.output<typeof batchQuoteSchema>): Promise<Prepared> {
+    const first = await call<BatchQuote>('POST', '/api/batches/quote', input);
+    const included = first.items.filter((item) => item.included);
+    if (included.length === 0) {
+      const [blocked] = first.blocked;
+      const why = blocked
+        ? `${shotsLabel(blocked.shots)}：${blocked.reasons.map(({ text }) => text).join('，')}`
+        : '都已经有了';
+      throw NOT_READY(`没有能做的。${why}`);
+    }
+    // 只写定这几段：之后别的镜头加了、改了，不影响主人批准这几段。
+    const options = {
+      ...input,
+      scope: { kind: 'segments' as const, ids: included.map(({ segmentId }) => segmentId) },
+      exclude: [],
+    };
+    const quote = await call<BatchQuote>('POST', '/api/batches/quote', options);
+    const requestId = crypto.randomUUID();
+    return {
+      workId: quote.workId,
+      requests: [
+        {
+          url: '/api/batches',
+          body: { ...options, requestId, fingerprint: quote.fingerprint },
+          seen: { kind: 'shots', options, segments: toSegments(quote) },
+        },
+      ],
+      toEntries: (jobs) =>
+        shotEntries(
+          quote,
+          jobs.filter((job) => job.request_id === requestId),
+        ),
+    };
+  }
+
+  async function prepareImage({
+    kind,
+    id,
+    count,
+  }: {
+    kind: ReferenceKind;
+    id: string;
+    count: number;
+  }): Promise<Prepared> {
+    const url = `/api/${kind === 'look' ? 'looks' : 'locations'}/${id}`;
+    const state = await call<ImageGeneration>('GET', `${url}/image-generation`);
+    const { target, problem, fingerprint } = targetOf(state, kind);
+    if (problem) throw NOT_READY(problem);
+    const reference = await findReference(db, kind, id);
+    const requestId = crypto.randomUUID();
+    const body: ImageSubmission = {
+      ...{ requestId, fingerprint, target, count },
+      ...{ manual: null, revise: null, carry: null, sheet: null },
+      scenario: 'success',
+    };
+    const cents = imageCents(state, kind, count);
+    return {
+      workId: reference.work.id,
+      requests: [
+        {
+          url: `${url}/generated-images`,
+          body,
+          seen: {
+            ...{ kind: 'image', reference: { kind, id }, target, count, cents },
+            name: nameOfReference(reference),
+          },
+        },
+      ],
+      toEntries: (jobs) => [
+        imageEntry(
+          {
+            ...{ kind, id, target },
+            where: state.model.where,
+            priceUnknown: state.writer?.cents === null,
+          },
+          jobs.filter((job) => job.request_id === requestId),
+        ),
+      ],
+    };
+  }
+
+  async function prepareJobs({
+    kind,
+    jobIds,
+  }: {
+    kind: 'retry' | 'cancel';
+    jobIds: string[];
+  }): Promise<Prepared> {
+    const jobs = await readJobsInOrder(db, [...new Set(jobIds)]);
+    const [first] = jobs;
+    if (!first) throw INVALID('请写明是哪几个任务');
+    if (jobs.some(({ workId }) => workId !== first.workId)) {
+      throw INVALID('一份里只能是同一部作品的');
+    }
+    if (jobs.every(({ simulated }) => simulated)) throw INVALID('都是模拟的，不用主人批准');
+    for (const job of jobs) {
+      if (kind === 'retry' && !job.isBusy) {
+        throw NOT_READY(
+          job.status === 'unknown'
+            ? '状态不明的不能再试，可能已经扣过费，只能由主人在网页上核对'
+            : '只有供应商太忙停下的才能再试。没有成功的，请重新提交',
+        );
+      }
+      if (kind === 'cancel' && !job.canCancel) {
+        throw NOT_READY('已经交给供应商的不能取消，做完会照常扣费');
+      }
+    }
+    return {
+      workId: first.workId,
+      requests: jobs.map((job) => ({
+        url: `/api/jobs/${job.id}/${kind}`,
+        body: {},
+        seen: { kind: 'job', jobId: job.id, name: nameOfJob(job), state: stateOf(job) },
+      })),
+      toEntries: () =>
+        jobs.map((job) =>
+          kind === 'retry'
+            ? jobEntry(job, {
+                how: '再试一次',
+                cents: job.simulated ? 0 : job.estimatedCents,
+                warnings: [
+                  `供应商太忙，前几次没有收，不确定有没有扣费，所以先前的 ${yuan(job.costCents)} 还占着，再试一次要另外占用`,
+                ],
+              })
+            : jobEntry(job, {
+                how: job.costCents > 0 ? `取消，退回占用的 ${yuan(job.costCents)}` : '取消',
+                cents: 0,
+              }),
+        ),
+    };
+  }
+
+  async function prepareHeld(workId: string): Promise<Prepared> {
+    const held = await call<HeldJobs>('GET', `/api/works/${workId}/held-jobs`);
+    if (!held.fingerprint) {
+      throw NOT_READY(
+        held.jobs.length > 0
+          ? '停下的几个充值之后会自己接着交，或者镜头已经删掉、只能取消，没有要主人确认的'
+          : '没有因为余额不足停下的任务',
+      );
+    }
+    const asked = held.jobs.filter(
+      ({ reasons, deletedNumbers }) => reasons.length > 0 && deletedNumbers.length === 0,
+    );
+    const jobs = await readJobsInOrder(
+      db,
+      asked.map(({ id }) => id),
+    );
+    return {
+      workId,
+      requests: [
+        {
+          url: `/api/works/${workId}/held-jobs/confirm`,
+          body: { fingerprint: held.fingerprint },
+          seen: { kind: 'held', workId, jobIds: jobs.map(({ id }) => id) },
+        },
+      ],
+      toEntries: () =>
+        jobs.flatMap((job, index) => {
+          const one = asked[index];
+          if (!one) return [];
+          return [
+            jobEntry(job, {
+              how: '照提交时的内容接着交',
+              cents: one.cents,
+              warnings: [
+                `余额不足停下之后，${one.reasons.map((reason) => CONFIRM_REASON_LABELS[reason]).join('，')}`,
+              ],
+            }),
+          ];
+        }),
+    };
+  }
+
+  // ---- 照着做 ----
+
+  /** 一个一个发出去。取消时已经轮到、交出去了的跳过，别的都要做成。 */
+  async function send(requests: readonly ApprovedRequest[]): Promise<{ skipped: string[] }> {
+    const skipped: string[] = [];
+    for (const { url, body, seen } of requests) {
+      if (seen.kind !== 'job') {
+        await call('POST', url, body);
+        continue;
+      }
+      await db
+        .selectFrom('jobs')
+        .select('id')
+        .where('id', '=', seen.jobId)
+        .forNoKeyUpdate()
+        .execute();
+      if (url.endsWith('/retry')) {
+        const [job] = await readJobs(db, { id: seen.jobId });
+        if (!job || stateOf(job) !== seen.state) {
+          throw new ApiError(409, 'job_moved_on', `${seen.name}：任务刚刚变了`);
+        }
+        await call('POST', url, body);
+        continue;
+      }
+      try {
+        await call('POST', url, body);
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status >= 500) throw error;
+        skipped.push(`${seen.name}：${error.message}`);
+      }
+    }
+    return { skipped };
+  }
+
+  /** 主人点了批准。提交好了，或者一样都没有提交。重复点返回第一次的结果。 */
+  async function approve(id: string, user: CurrentUser, fingerprint: string): Promise<Approval> {
+    const { work_id: workId } = await find(id);
+    try {
+      await transaction.run(async () => {
+        await LOCK_TIMEOUT.execute(db);
+        // 和提交任务一样先锁作品，所以同一部作品的批准、提交和改预算上限，一个一个来。
+        await db
+          .selectFrom('works')
+          .select('id')
+          .where('id', '=', workId)
+          .forNoKeyUpdate()
+          .execute();
+        await db
+          .selectFrom('agent_approvals')
+          .select('id')
+          .where('id', '=', id)
+          .forUpdate()
+          .execute();
+        const row = await find(id);
+        if (row.status === 'approved') return;
+        requireOpen(row);
+        if (row.fingerprint !== fingerprint) {
+          throw new ApiError(409, 'quote_changed', '这一页是旧的，没有批准。请刷新再看一遍');
+        }
+        const requests = row.requests as ApprovedRequest[];
+        const { activity_id: activityId, client } = row;
+        const caller = { kind: 'approval', approvalId: id, activityId, client, user } as const;
+        const { skipped } = await callAs(caller, () => send(requests)).catch((error) => {
+          throw isOutdated(error) ? new OutdatedError(error.message, { cause: error }) : error;
+        });
+        if (skipped.length === requests.length) throw new OutdatedError(skipped.join('；'));
+        const made = await readRehearsed(db, id);
+        const cents = made.reduce((sum, job) => sum + (job.simulated ? 0 : job.estimated_cents), 0);
+        if (row.kind === 'submit' && cents !== row.cents) {
+          throw new OutdatedError(`价格从 ${yuan(row.cents)}变成 ${yuan(cents)}`);
+        }
+        await recordApproval(row, user);
+        await db
+          .updateTable('agent_approvals')
+          .set({
+            status: 'approved',
+            decided_by: user.id,
+            decided_at: sql<Date>`now()`,
+            reason: skipped.length > 0 ? `有的已经交出去，没有取消到：${skipped.join('；')}` : '',
+          })
+          .where('id', '=', id)
+          .execute();
+      });
+    } catch (error) {
+      if (!(error instanceof OutdatedError)) throw error;
+      await voidOutdated(id, error.message);
+      const latest = await read(id);
+      const message = `没有提交，也没有花钱：${latest.reason}。这一份作废了，要做的话请让 agent 重新提`;
+      throw new ApiError(409, 'quote_changed', message, { latest });
+    }
+    return read(id);
+  }
+
+  /** 每个任务的记录里都写明是主人批准的、谁提的、因为哪句话。 */
+  async function recordApproval(row: NamedRow, user: CurrentUser) {
+    const { id, work_id: workId, client, quote } = row;
+    const jobs = await db
+      .selectFrom('jobs')
+      .select(['id', 'status'])
+      .where((eb) => eb.or([eb('approval_id', '=', id), eb('id', '=', anyOf(jobsOf(row)))]))
+      .orderBy('id')
+      .execute();
+    const because = quote ? `，因为你说：“${quote}”` : '';
+    const message = `在网页上批准的，是 ${agentName(client)} 提的${because}`;
+    await db.transaction().execute((trx) =>
+      recordEvents(
+        trx,
+        jobs.map((job) => ({ id: job.id, workId, status: job.status, message, userId: user.id })),
+      ),
+    );
+  }
+
+  async function voidOutdated(id: string, problem: string) {
+    const row = await find(id);
+    if (row.status !== 'pending') return;
+    const changes = await findChanges(row);
+    await db
+      .updateTable('agent_approvals')
+      .set({
+        status: 'void',
+        reason: (changes.length > 0 ? changes : [problem]).join('；').slice(0, 1000),
+        decided_at: sql<Date>`now()`,
+      })
+      .where('id', '=', id)
+      .where('status', '=', 'pending')
+      .execute();
+  }
+
+  // ---- 不批准、撤回 ----
+
+  /** 主人不批准。 */
+  const decline = (id: string, user: CurrentUser, reason: string) =>
+    close(id, { status: 'declined', reason, decided_by: user.id });
+  /** agent 撤回自己提的。 */
+  const withdraw = (id: string) => close(id, { status: 'withdrawn', reason: '' });
+
+  async function close(
+    id: string,
+    set: { status: 'declined' | 'withdrawn'; reason: string; decided_by?: string },
+  ): Promise<Approval> {
+    await db
+      .updateTable('agent_approvals')
+      .set({ ...set, decided_at: sql<Date>`now()` })
+      .where('id', '=', id)
+      .where('status', '=', 'pending')
+      .execute();
+    const latest = await read(id);
+    if (latest.status !== set.status) requireOpen(latest, latest);
+    return latest;
+  }
+
+  // ---- 读 ----
+
+  const query = () =>
+    db
+      .selectFrom('agent_approvals as approval')
+      .innerJoin('works', 'works.id', 'approval.work_id')
+      .innerJoin('agent_activities as activity', 'activity.id', 'approval.activity_id')
+      .innerJoin('agent_sessions as session', 'session.id', 'activity.session_id')
+      .leftJoin('users', 'users.id', 'approval.decided_by')
+      .selectAll('approval')
+      .select(['works.name as work_name', 'session.client', 'activity.quote'])
+      .select('users.username as decided_name');
+
+  async function find(id: string): Promise<NamedRow> {
+    const row = await query().where('approval.id', '=', id).executeTakeFirst();
+    if (!row) throw new ApiError(404, 'not_found', '没有这一份，作品可能已经删掉了');
+    return row;
+  }
+
+  async function read(id: string): Promise<Approval> {
+    const row = await find(id);
+    const summary = toSummary(row);
+    const isOpen = row.status === 'pending' && !summary.isExpired;
+    const jobs = await db
+      .selectFrom('jobs')
+      .select(['id', 'status', 'simulated', 'cost_cents'])
+      .where('approval_id', '=', id)
+      .orderBy('id')
+      .execute();
+    const { limitCents, spending } = await readBudget(db, row.work_id);
+    const released = isOpen ? await readReleased(row) : 0;
+    const wanted = isOpen ? row.cents - released : 0;
+    const requests = row.requests as ApprovedRequest[];
+    const batch = requests.find(({ seen }) => seen.kind === 'shots');
+    return {
+      ...summary,
+      items: row.items,
+      fingerprint: row.fingerprint,
+      changes: isOpen ? await findChanges(row) : [],
+      limitCents,
+      leftCents: limitCents === null ? null : limitCents - spentCents(spending.real) - wanted,
+      batchId: batch ? String(batch.body.requestId) : null,
+      jobs: jobs.map(({ id: jobId, status, simulated, cost_cents }) => ({
+        ...{ id: jobId, status, simulated },
+        costCents: cost_cents,
+      })),
+    };
+  }
+
+  /** 接着交和取消的，现在就占着的那一份会先放开。 */
+  async function readReleased(row: Row): Promise<number> {
+    if (row.kind !== 'resume' && row.kind !== 'cancel') return 0;
+    const { cents } = await db
+      .selectFrom('jobs')
+      .select(sql<number>`coalesce(sum(cost_cents), 0)::float8`.as('cents'))
+      .where('id', '=', anyOf(jobsOf(row)))
+      .where('simulated', '=', false)
+      .executeTakeFirstOrThrow();
+    return cents;
+  }
+
+  async function readDetails(id: string) {
+    const { details } = await db
+      .selectFrom('agent_approvals')
+      .select('details')
+      .where('id', '=', id)
+      .executeTakeFirstOrThrow(() => new ApiError(404, 'not_found', '没有这一份'));
+    return details;
+  }
+
+  async function list(workId: string | undefined): Promise<ApprovalList> {
+    const own = () =>
+      query().$if(workId !== undefined, (inner) =>
+        inner.where('approval.work_id', '=', workId as string),
+      );
+    const isOpen = sql<boolean>`approval.status = 'pending' and approval.expires_at > now()`;
+    const pending = await own().where(isOpen).orderBy('approval.created_at').execute();
+    const recent = await own()
+      .where(sql<boolean>`not (${isOpen})`)
+      .orderBy(sql`coalesce(approval.decided_at, approval.expires_at)`, 'desc')
+      .limit(RECENT_SHOWN)
+      .execute();
+    return { pending: pending.map(toSummary), recent: recent.map(toSummary) };
+  }
+
+  // ---- 变了没有 ----
+
+  /** 提出来之后变了什么。改回原来的样子就又能批准，所以只在主人点了之后才写成作废。 */
+  async function findChanges(row: Row): Promise<string[]> {
+    const changes: string[] = [];
+    for (const { body, seen } of row.requests as ApprovedRequest[]) {
+      changes.push(
+        ...(await changesOf(seen, String(body.fingerprint)).catch((error) => {
+          // 例如镜头已经删掉了。
+          if (error instanceof ApiError && error.status < 500) return [error.message];
+          throw error;
+        })),
+      );
+    }
+    // 取消时有的已经轮到、交出去了，别的照样能取消。
+    return row.kind === 'cancel' && changes.length < jobsOf(row).length ? [] : changes;
+  }
+
+  async function changesOf(seen: Seen, fingerprint: string): Promise<string[]> {
+    switch (seen.kind) {
+      case 'shots': {
+        const options = batchQuoteSchema.parse(seen.options);
+        const { quote } = await readConsistently(db, (snapshot) =>
+          planBatch(snapshot, runtime, options),
+        );
+        return quote.fingerprint === fingerprint ? [] : describeShotChanges(seen.segments, quote);
+      }
+      case 'image': {
+        const { kind, id } = seen.reference;
+        const state = await readConsistently(db, async (snapshot) =>
+          readImageGeneration(snapshot, runtime, await findReference(snapshot, kind, id)),
+        );
+        const now = targetOf(state, kind);
+        const cents = imageCents(state, kind, seen.count);
+        if (now.problem) return [`${seen.name}：现在不能出图，${now.problem}`];
+        if (cents !== seen.cents) {
+          return [`${seen.name}：出图要的钱从 ${yuan(seen.cents)}变成 ${yuan(cents)}`];
+        }
+        return now.fingerprint === fingerprint
+          ? []
+          : [`${seen.name}：描述或图片模型改过，或者刚刚又出过图`];
+      }
+      case 'job': {
+        const [job] = await readJobs(db, { id: seen.jobId });
+        return job && stateOf(job) === seen.state ? [] : [`${seen.name}：任务已经变了`];
+      }
+      case 'held': {
+        const { held } = await readConsistently(db, (snapshot) =>
+          readHeldJobs(snapshot, seen.workId),
+        );
+        return held.fingerprint === fingerprint ? [] : ['停下的任务、内容或者价格变了'];
+      }
+    }
+  }
+
+  return { propose, approve, decline, withdraw, read, readDetails, list };
+}
+
+/** 内容、价格或者状态和提出来时不一样，再点也没有用。预算不够的，主人改了上限就能再点；服务出错的，可以再试。 */
+const isOutdated = (error: unknown): error is ApiError =>
+  error instanceof ApiError &&
+  error.status < 500 &&
+  error.code !== 'over_budget' &&
+  error.code !== 'no_budget';
+
+const CLOSED: Record<ApprovalSummary['status'], string> = {
+  pending: '过了 24 小时没有批准，已经作废',
+  approved: '已经批准过了',
+  declined: '已经写了不批准',
+  withdrawn: 'agent 已经撤回了',
+  void: '已经作废了',
+};
+function requireOpen(
+  one: { status: ApprovalSummary['status']; expires_at?: Date },
+  latest?: Approval,
+) {
+  const isExpired = latest?.isExpired ?? (one.expires_at && one.expires_at <= new Date());
+  if (one.status === 'pending' && !isExpired) return;
+  const message = `${CLOSED[one.status]}，没有再做什么`;
+  throw new ApiError(409, 'not_ready', message, latest ? { latest } : {});
+}
+
+function toSummary(row: NamedRow): ApprovalSummary {
+  return {
+    id: row.id,
+    work: { id: row.work_id, name: row.work_name },
+    agent: agentName(row.client),
+    quote: row.quote,
+    kind: row.kind,
+    what: describeWhat(row.kind, row.items),
+    cents: row.cents,
+    free: isFreeApproval(row.kind, row.items),
+    status: row.status,
+    isExpired: row.status === 'pending' && row.expires_at <= new Date(),
+    reason: row.reason,
+    decidedBy: row.decided_name,
+    decidedAt: row.decided_at?.toISOString() ?? null,
+    createdAt: row.created_at.toISOString(),
+    expiresAt: row.expires_at.toISOString(),
+  };
+}
+const jobTarget = (id: string) => `job:${id}`;
+/** 再试、接着交和取消的是哪几个任务。 */
+const jobsOf = ({ targets }: Pick<Row, 'targets'>) =>
+  targets.flatMap((target) => target.split('job:')[1] ?? []);
+/** 动的是哪几样，同一样再提一份时前一份作废。 */
+function targetsOf({ seen }: ApprovedRequest): string[] {
+  switch (seen.kind) {
+    case 'shots':
+      return seen.segments.map(({ segmentId }) => `segment:${segmentId}`);
+    case 'image':
+      return [`${seen.reference.kind}:${seen.reference.id}`];
+    case 'job':
+      return [jobTarget(seen.jobId)];
+    case 'held':
+      return seen.jobIds.map(jobTarget);
+  }
+}
+
+async function readJobsInOrder(db: Kysely<Database>, ids: readonly string[]): Promise<Job[]> {
+  const jobs = new Map((await readJobs(db, { ids })).map((job) => [job.id, job]));
+  return ids.map((id) => {
+    const job = jobs.get(id);
+    if (!job) throw new ApiError(404, 'not_found', '没有这个任务');
+    return job;
+  });
+}
+const nameOfJob = (job: Job) =>
+  job.shotNumbers.length > 0
+    ? shotsLabel(job.shotNumbers.map((number) => ({ number })))
+    : `“${job.text}”`;
+/** 主人看到时的样子。又试过一次、又扣过钱的，都会不一样。 */
+const stateOf = ({ status, isBusy, costCents, cancelRequested }: Job) =>
+  fingerprintOf([status, isBusy, costCents, cancelRequested]);
+
+const nameOfReference = ({ characterName, name }: Pick<Reference, 'characterName' | 'name'>) =>
+  `“${[characterName, name].filter(Boolean).join(' · ')}”`;
+
+/** agent 出的图只有两种：造型的三视图，地点的全景。 */
+function targetOf(state: ImageGeneration, kind: ReferenceKind) {
+  const target = state.targets.find((one) => one.target === (kind === 'look' ? 'sheet' : 'wide'));
+  if (!target) throw NOT_READY('现在不能给它出图');
+  return target;
+}
+/** 几张图，加上要先整理提示词的那一份。 */
+function imageCents(state: ImageGeneration, kind: ReferenceKind, count: number): number {
+  const isWriting = needsWriting({
+    simulated: state.model.simulated,
+    manual: false,
+    revising: false,
+    current: state.draft.auto?.current ?? false,
+  });
+  return targetOf(state, kind).cents * count + (isWriting ? (state.writer?.cents ?? 0) : 0);
+}
+
+const toSegments = (quote: BatchQuote): SeenSegment[] =>
+  quote.items
+    .filter((item) => item.included)
+    .map(({ segmentId, shots, cents, video }) => ({
+      ...{ segmentId, cents, name: shotsLabel(shots) },
+      modelLabel: video?.modelLabel ?? '',
+      seconds: video?.seconds ?? 0,
+      content: quote.basis.find((basis) => basis.segmentId === segmentId)?.contentFingerprint ?? '',
+    }));
+
+function describeShotChanges(before: readonly SeenSegment[], quote: BatchQuote): string[] {
+  const now = new Map(toSegments(quote).map((segment) => [segment.segmentId, segment]));
+  const changes = before.flatMap((old) => {
+    const own = now.get(old.segmentId);
+    if (!own) {
+      const blocked = quote.blocked.find(({ segmentId }) => segmentId === old.segmentId);
+      const why = blocked?.reasons.map(({ text }) => text).join('，');
+      return [why ? `${old.name}：现在不能做，${why}` : `${old.name}：已经有了，不用再做`];
+    }
+    return [
+      own.modelLabel !== old.modelLabel &&
+        `${old.name}：模型从 ${old.modelLabel || '（只做配音）'} 换成 ${own.modelLabel || '（只做配音）'}`,
+      own.seconds !== old.seconds && `${old.name}：${old.seconds} 秒变成 ${own.seconds} 秒`,
+      own.cents !== old.cents && `${old.name}：${yuan(old.cents)}变成 ${yuan(own.cents)}`,
+      own.content !== old.content && `${old.name}：画面、台词或定稿改过`,
+    ].filter((change) => change !== false);
+  });
+  return changes.length > 0 ? changes : ['里面的镜头在别处又提交过，或者换过配音'];
+}

@@ -1,5 +1,6 @@
 import {
   ACTIVE_STATUSES,
+  describeStall,
   isDelivered,
   JOB_KIND_LABELS,
   type Job,
@@ -27,7 +28,6 @@ import { MediaPlayer } from './MediaPlayer.tsx';
 import { describeCost, formatYuan } from './money.ts';
 import { type Offer, PriceHold } from './PriceHold.tsx';
 import { Problem } from './Problems.tsx';
-import { describeStall } from './stages.ts';
 import { Badge, type Tone } from './ui/Badge.tsx';
 import { Button } from './ui/Button.tsx';
 import { type Question, useConfirm } from './ui/Dialog.tsx';

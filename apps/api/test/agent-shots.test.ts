@@ -81,8 +81,10 @@ test('从出图、定稿、改镜头，到生成、看候选、选用，全程�
 
   // 出图，看，放进图位，定稿。
   for (const target of [{ lookId }, { locationId: location.id }]) {
-    expect((await agent.use('quote', target)).data).toMatchObject({ simulated: true });
-    const { data } = await agent.use('generate', { ...target, count: 2 });
+    expect((await agent.use('quote', { images: [target] })).data.images).toMatchObject([
+      { simulated: true },
+    ]);
+    const { data } = await agent.use('generate', { images: [{ ...target, count: 2 }] });
     const done = await agent.use('check_jobs', { jobIds: data.jobIds, waitSeconds: 30 });
     expect(done.text).toContain('都做好了');
     const seen = await agent.use('view_candidates', target);
@@ -200,7 +202,7 @@ test('换图能改回去，自己上传的也换得回来；之后主人又换�
   await me.setBudget(work.id, 10_000);
   const uploaded = location.images[0]?.id;
   const target = { locationId: location.id };
-  const { data } = await agent.use('generate', { ...target, count: 2 });
+  const { data } = await agent.use('generate', { images: [{ ...target, count: 2 }] });
   await agent.use('check_jobs', { jobIds: data.jobIds, waitSeconds: 30 });
   await agent.use('use_image', { ...target, jobId: data.jobIds[0], number: 1 });
   const first = await last(work.id);
@@ -406,7 +408,7 @@ test('换下来的图已经清理掉时，写明没有了', async () => {
   const location = await me.upload(await me.newLocation(work.id), 'wide');
   await me.setBudget(work.id, 10_000);
   const target = { locationId: location.id };
-  const { data } = await agent.use('generate', { ...target, count: 1 });
+  const { data } = await agent.use('generate', { images: [{ ...target, count: 1 }] });
   await agent.use('check_jobs', { jobIds: data.jobIds, waitSeconds: 30 });
   await agent.use('use_image', { ...target, jobId: data.jobIds[0], number: 1 });
   await studio.pool.query('delete from media_files where id = $1', [location.images[0]?.id]);
@@ -480,7 +482,7 @@ test('有一个候选的文件坏了，别的照样看得到，并写明是哪�
   await me.setBudget(work.id, 10_000);
   const location = await me.newLocation(work.id);
   const target = { locationId: location.id };
-  const { data } = await agent.use('generate', { ...target, count: 2 });
+  const { data } = await agent.use('generate', { images: [{ ...target, count: 2 }] });
   await agent.use('check_jobs', { jobIds: data.jobIds, waitSeconds: 30 });
   const { candidates } = (
     await me.send('GET', `/api/locations/${location.id}/image-generation`)
@@ -492,7 +494,7 @@ test('有一个候选的文件坏了，别的照样看得到，并写明是哪�
   expect(seen.image).not.toBeNull();
 });
 
-test('自己部署的视频模型不收钱，也不是模拟的：agent 照样不能提交，要主人来点', async () => {
+test('自己部署的视频模型不收钱，也不是模拟的：照样要主人批准，写明不另外收费', async () => {
   await me.post('/api/providers', {
     ...{ requestId: crypto.randomUUID(), name: '我的机器', protocol: 'self_hosted_magi' },
     ...{ auth: 'none', baseUrl: 'http://127.0.0.1:9' },
@@ -506,24 +508,25 @@ test('自己部署的视频模型不收钱，也不是模拟的：agent 照样�
   const quote = await agent.use('quote', { scope });
   expect(quote.data.real.jobs).toBe(1);
   expect(quote.text).not.toContain('花钱，共');
-  const refused = await agent.tryUse('generate', { scope });
-  expect([refused.isError, refused.text]).toEqual([true, expect.stringContaining('请主人')]);
+  const asked = await agent.use('generate', { scope, ...WORDS });
+  expect(asked.text).toContain('用自己的机器，不另外收费');
+  expect(asked.text).toContain('现在什么都没有提交');
   expect((await jobsOf(shot.id)).jobs).toEqual([]);
 });
 
 // ---- 真实的。这里换了整个 studio 的图片模型，所以放在最后 ----
 
-test('真实的一律拒绝：工具、绕过工具直接调用、取消别人的，都不行', async () => {
+test('真实的一律拒绝：工具、绕过工具直接调用、没有批准就取消主人的，都不行', async () => {
   await chooseImages(me);
   const work = await me.newWork();
   await me.setBudget(work.id, 100_000);
   const character = await me.newCharacter(work.id);
   const look = await me.newLook(character.id);
-  const quote = await agent.use('quote', { lookId: look.id });
-  expect(quote.data.simulated).toBe(false);
-  expect(quote.text).toContain('请主人在网页上点');
-  const refused = await agent.tryUse('generate', { lookId: look.id });
-  expect([refused.isError, refused.text]).toEqual([true, expect.stringContaining('请主人')]);
+  const quote = await agent.use('quote', { images: [{ lookId: look.id }] });
+  expect(quote.data.images[0].simulated).toBe(false);
+  expect(quote.text).toContain('由他在网页上批准');
+  const refused = await agent.tryUse('generate', { images: [{ lookId: look.id }] });
+  expect([refused.isError, refused.text]).toEqual([true, expect.stringContaining('要主人先说')]);
 
   const url = `/api/looks/${look.id}`;
   const state = (await me.send('GET', `${url}/image-generation`)).json();
@@ -553,7 +556,7 @@ test('真实的一律拒绝：工具、绕过工具直接调用、取消别人�
   });
   expect([direct.statusCode, direct.json().message]).toEqual([
     409,
-    expect.stringContaining('请主人在网页上点'),
+    expect.stringContaining('要主人在网页上批准'),
   ]);
 
   // 主人自己交的，它也取消不了。先停下后台，免得真的去联系供应商。
@@ -564,11 +567,14 @@ test('真实的一律拒绝：工具、绕过工具直接调用、取消别人�
     });
     expect(response.statusCode).toBe(201);
     const [job] = response.json().jobs;
-    const cancelled = await agent.tryUse('generate', { cancelJobId: job.id });
-    expect([cancelled.isError, cancelled.text]).toEqual([
-      true,
-      expect.stringContaining('真实的任务你碰不了'),
+    const cancelled = await asAgent(`/api/jobs/${job.id}/cancel`, {});
+    expect([cancelled.statusCode, cancelled.json().message]).toEqual([
+      403,
+      expect.stringContaining('要主人批准'),
     ]);
+    // 用工具取消，只是提一份等主人批准。
+    const asked = await agent.use('change_jobs', { do: 'cancel', jobIds: [job.id], ...WORDS });
+    expect(asked.text).toContain('不花钱');
     expect((await me.readJob(job.id)).status).toBe('queued');
     await me.post(`/api/jobs/${job.id}/cancel`);
   } finally {
