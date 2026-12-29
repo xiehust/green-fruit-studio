@@ -77,3 +77,11 @@ const AGENT_NAMES: Record<string, string> = {
 };
 /** 它自己报的名字换成人认得的。不认识的照样显示。 */
 export const agentName = (client: string): string => AGENT_NAMES[client.toLowerCase()] ?? client;
+
+/** 定稿和几个候选拼成的一张图。 */
+export interface ContactSheet {
+  contentType: 'image/jpeg';
+  base64: string;
+  /** 从上到下，每一行是什么。 */
+  rows: string[];
+}

@@ -44,6 +44,10 @@ import { explainRefusal, quoteChanged, speechPending, submit, submitOnce } from 
 import { sendMedia } from './media.ts';
 import { findWork, idParamsSchema } from './settings.ts';
 
+/** 真实的任务由主人自己处理，agent 连取消也不行。 */
+export const ownerOnly = () =>
+  new ApiError(403, 'forbidden', '真实的任务你碰不了，请主人在网页上处理');
+
 /** 配音和视频的提交、查看和人工处理。实际执行在后台任务进程里。 */
 export function jobRoutes(
   app: FastifyInstance,
@@ -84,6 +88,7 @@ export function jobRoutes(
         requestId,
         workId: shot.work.id,
         userId: currentUser(request).id,
+        agentActivityId: request.agent?.activityId ?? null,
         recheck: async (trx) => {
           const now = await quoteSpeech(trx, await findShot(trx, id));
           return lines.every(({ lineId, fingerprint }) =>
@@ -118,6 +123,7 @@ export function jobRoutes(
         requestId,
         workId: content.workId,
         userId: currentUser(request).id,
+        agentActivityId: request.agent?.activityId ?? null,
         pending: content.videoModel.simulated ? [] : [{ segmentId: id, seen: job.seenIds }],
         recheck: async (trx) => {
           const now = await quoteVideo(trx, runtime, await readSegmentIn(trx, id));
@@ -155,6 +161,7 @@ export function jobRoutes(
 
   app.post('/api/jobs/:id/cancel', async (request): Promise<Job> => {
     const job = await findJob(db, idParamsSchema.parse(request.params).id);
+    if (request.agent && !job.simulated) throw ownerOnly();
     const userId = currentUser(request).id;
     if (job.status === 'submitted' && !job.canCancel && !job.cancelRequested) {
       const message = `${job.modelLabel} 没有取消接口，提交之后不能取消，生成好会按实际用量收费`;

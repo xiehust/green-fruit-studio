@@ -38,9 +38,8 @@ async function isSubmitted(db: Kysely<Database>, requestId: string): Promise<boo
 /** 预算不够，或者刚刚变了，说成可以直接显示的原因。别的错误照样抛出。 */
 export function explainRefusal(error: unknown): never {
   if (!(error instanceof SubmissionError)) throw error;
-  throw error.code === 'quote_changed'
-    ? quoteChanged()
-    : new ApiError(409, error.code, error.message);
+  if (error.code === 'quote_changed') throw quoteChanged();
+  throw new ApiError(409, error.code, error.message);
 }
 
 /**

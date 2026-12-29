@@ -42,7 +42,7 @@ export async function readReferences(
     .orderBy('media.created_at')
     .execute();
   const approved = await db
-    .selectFrom('approved_references as approved')
+    .selectFrom('standing_approvals as approved')
     .innerJoin('users', 'users.id', 'approved.approved_by')
     .selectAll('approved')
     .select('users.username')
@@ -51,7 +51,7 @@ export async function readReferences(
     .execute();
   const approvedImages = await db
     .selectFrom('approved_reference_images as image')
-    .innerJoin('approved_references as approved', 'approved.id', 'image.approved_id')
+    .innerJoin('standing_approvals as approved', 'approved.id', 'image.approved_id')
     .innerJoin('media_files as media', 'media.id', 'image.media_id')
     .select(['image.approved_id', 'image.purpose', ...MEDIA_COLUMNS])
     .$narrowType<ImageMedia>()

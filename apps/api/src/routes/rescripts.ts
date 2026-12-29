@@ -114,6 +114,7 @@ export function rescriptRoutes(
       requestId,
       workId,
       userId: currentUser(request).id,
+      agentActivityId: request.agent?.activityId ?? null,
       jobs: [
         {
           item: id,

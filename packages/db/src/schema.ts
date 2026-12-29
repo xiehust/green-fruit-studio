@@ -348,6 +348,14 @@ export interface JobFilesTable {
   media_id: Fixed<string>;
 }
 
+/** 撤回的定稿，只增不改。 */
+export interface WithdrawnApprovalsTable {
+  approved_id: Fixed<string>;
+  work_id: Fixed<string>;
+  withdrawn_by: Fixed<string>;
+  created_at: CreatedAt;
+}
+
 /** 外面的 agent 连上来一次。 */
 export interface AgentSessionsTable {
   id: Generated<string>;
@@ -642,6 +650,9 @@ export interface Database {
   media_files: MediaFilesTable;
   reference_images: ReferenceImagesTable;
   approved_references: ApprovedReferencesTable;
+  withdrawn_approvals: WithdrawnApprovalsTable;
+  /** 没有撤回的定稿，只能读。 */
+  standing_approvals: ApprovedReferencesTable;
   approved_reference_images: ApprovedReferenceImagesTable;
   episodes: EpisodesTable;
   scenes: ScenesTable;
