@@ -7,6 +7,7 @@ import type {
   ConnectionTest,
   CostState,
   FormatLevel,
+  FormerParagraph,
   ImagePurpose,
   ImageTarget,
   JobKind,
@@ -14,10 +15,12 @@ import type {
   MediaContentType,
   Protocol,
   Purpose,
+  RescriptSummary,
   Role,
   Scenario,
   ScriptFormat,
   ShotSize,
+  SourceLine,
   StyleType,
   VideoMode,
 } from '@green-fruit/shared';
@@ -170,6 +173,8 @@ export interface EpisodesTable {
   /** 从小到大排列，中间可以有空号。 */
   position: number;
   title: string;
+  /** 现在用的是哪份剧本的哪一集。自己建的集没有。 */
+  script_episode_id: ColumnType<string | null, string | null | undefined, string | null>;
   version: Generated<number>;
   save_id: string;
   created_at: CreatedAt;
@@ -193,7 +198,7 @@ export interface ScenesTable {
 export interface SegmentsTable {
   id: Generated<string>;
   work_id: Fixed<string>;
-  scene_id: Fixed<string>;
+  scene_id: string;
   blocking: Generated<string>;
   /** 单独选的视频模型。null 表示用作品的默认模型。 */
   video_model: string | null;
@@ -211,7 +216,7 @@ export interface ShotsTable {
   id: Generated<string>;
   request_id: Fixed<string>;
   work_id: Fixed<string>;
-  scene_id: Fixed<string>;
+  scene_id: string;
   segment_id: string;
   number: Fixed<number>;
   position: number;
@@ -453,19 +458,55 @@ export interface BreakdownVersionsTable {
   created_at: CreatedAt;
 }
 
-/** 镜头和台词对应剧本的哪几段，以后改剧本时用来对照。 */
+/**
+ * 镜头和台词对应这一集现在那份剧本（episodes.script_episode_id）的哪几段，换剧本时用来对照。
+ * 不能改，换剧本之后整条换成新的。
+ */
 export interface ShotSourcesTable {
   shot_id: Fixed<string>;
   work_id: Fixed<string>;
-  breakdown_id: Fixed<string>;
+  /** 出自哪份拆分稿。换剧本时新加的镜头没有。 */
+  breakdown_id: FixedNullable<string>;
   paragraphs: Fixed<number[]>;
-  lines: JSONColumnType<ShotSourceLine[], string, never>;
+  lines: JSONColumnType<SourceLine[], string, never>;
+  /** 从剧本来的动作，用来看出主人有没有改过。拆分稿里就改写过的为 null。 */
+  action: FixedNullable<string>;
+  /** 换剧本时选了“保持原样”，镜头还照着的旧原文。 */
+  former: ColumnType<FormerParagraph[], string | undefined, never>;
 }
-export interface ShotSourceLine {
-  lineId: string;
-  paragraph: number;
-  start: number;
-  end: number;
+
+/** 每一次换剧本。只有撤销会改它：撤销后一次时，前一次的 after_hash 也跟着变。 */
+export interface RescriptsTable {
+  id: Generated<string>;
+  request_id: Fixed<string>;
+  work_id: Fixed<string>;
+  episode_id: Fixed<string>;
+  from_script_episode_id: Fixed<string>;
+  to_script_episode_id: Fixed<string>;
+  /** 改了什么，给人看的。 */
+  summary: JSONColumnType<RescriptSummary, string, never>;
+  /** 到这一次为止，用过的剧本里没有做成镜头的段落。 */
+  omitted: Fixed<string[]>;
+  /** 改之前的全部内容，撤销时照着恢复。 */
+  before: ColumnType<unknown, string, never>;
+  /** 刚改好时的哈希。对不上说明之后又改过，不能撤销。 */
+  after_hash: string;
+  created_by: Fixed<string>;
+  created_at: CreatedAt;
+  undone_by: string | null;
+  undone_at: ColumnType<Date | null, never, Date>;
+}
+
+/** 只拆了新加的几段，不是完整的一集，所以不放进 breakdowns。 */
+export interface PartialBreakdownsTable {
+  job_id: Fixed<string>;
+  work_id: Fixed<string>;
+  script_episode_id: Fixed<string>;
+  /** 拆了哪几段。content 里的第 n 段是 paragraphs 的第 n 个。 */
+  paragraphs: Fixed<number[]>;
+  content: JSONColumnType<BreakdownContent, string, never>;
+  problems: ColumnType<string[], string, never>;
+  created_at: CreatedAt;
 }
 
 /** 模拟供应商自己的记录。 */
@@ -576,6 +617,8 @@ export interface Database {
   breakdowns: BreakdownsTable;
   breakdown_versions: BreakdownVersionsTable;
   shot_sources: ShotSourcesTable;
+  rescripts: RescriptsTable;
+  partial_breakdowns: PartialBreakdownsTable;
   providers: ProvidersTable;
   text_models: TextModelsTable;
   purpose_models: PurposeModelsTable;

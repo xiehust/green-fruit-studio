@@ -2,12 +2,13 @@ import type { Database } from '@green-fruit/db';
 import type { SegmentSnapshot } from '@green-fruit/models';
 import type { RetiredCandidate, Shot } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
+import { anyOf } from './any-of.ts';
 import { readSelections } from './freshness.ts';
 
 /** 合成一段或拆开之前，拍过这个镜头的候选，新的在前。不和现在的内容比较，因为不能选用。 */
 export async function readRetiredCandidates(
   db: Kysely<Database>,
-  shot: Pick<Shot, 'id' | 'scene'>,
+  shot: Pick<Shot, 'id'>,
 ): Promise<RetiredCandidate[]> {
   const rows = await db
     .selectFrom('segments')
@@ -23,7 +24,10 @@ export async function readRetiredCandidates(
       sql<SegmentSnapshot['shots']>`jobs.input->'snapshot'->'shots'`.as('shots'),
       sql<SegmentSnapshot['aspectRatio']>`jobs.input->'snapshot'->>'aspectRatio'`.as('ratio'),
     ])
-    .where('segments.scene_id', '=', shot.scene.id)
+    // 换剧本之后，一段里的几个镜头可能到了不同的场，所以不按场找。
+    .where('segments.work_id', '=', (eb) =>
+      eb.selectFrom('shots').select('work_id').where('id', '=', shot.id),
+    )
     .where('segments.retired_shots', '@>', sql<string[]>`array[${shot.id}]::uuid[]`)
     .where('jobs.kind', '=', 'video')
     .where('jobs.status', '=', 'succeeded')
@@ -37,7 +41,7 @@ export async function readRetiredCandidates(
   const left = await db
     .selectFrom('shots')
     .select('id')
-    .where('scene_id', '=', shot.scene.id)
+    .where('id', '=', anyOf([...new Set(rows.flatMap((row) => row.shots.map(({ id }) => id)))]))
     .execute();
   const isLeft = new Set(left.map(({ id }) => id));
   return rows.map((row) => ({

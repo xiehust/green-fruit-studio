@@ -1,6 +1,8 @@
 export { readBudget, readSpending, readSpendingByShot, readSpendingOfShots } from './budget.ts';
 export {
+  isPartialSplit,
   type PendingScope,
+  readLastBreakdowns,
   readPendingVideos,
   readPendingVideosOf,
   readSeenImages,
