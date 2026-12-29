@@ -476,6 +476,97 @@ test('批量里自己换选项，同时别处把其中一段换成真的：停�
   await expect(accept(page)).toBeVisible();
 });
 
+/**
+ * 批量里自己动一下选项，同时别处新加了镜头，或者把做不了的改好了。镜头 1、2 都是真的；要改好的那种，镜头 2
+ * 一开始做不了，因为 MAGI-2 只能要整数秒。
+ */
+const speechOff = (dialog: Locator) =>
+  dialog.getByRole('checkbox', { name: '还没有的配音' }).uncheck();
+const remakeOn = (dialog: Locator) => dialog.getByRole('checkbox', { name: /可能过期的/ }).check();
+const realtime = (dialog: Locator) => choose(dialog.getByLabel('生成方式'), '实时');
+const magi = (dialog: Locator) => choose(dialog.getByLabel('视频模型'), 'MAGI-2');
+async function openRealBatch(page: Page, name: string, secondMs = 5000) {
+  await setStep(name, 'running');
+  const story = await openReadyShot(page, { name, action: name });
+  const second = await story.addShot({ durationMs: secondMs });
+  await pickElsewhere(page, story, story.shotId, 'magi-2');
+  await pickElsewhere(page, story, second.id, 'magi-2');
+  await page.goto(`/episodes/${story.episodeId}/shots`);
+  await page.getByRole('button', { name: '补齐整集' }).click();
+  const dialog = page.getByRole('dialog', { name: '补齐整集' });
+  const button = dialog.locator('.batch-total').getByRole('button');
+  return { story, second, dialog, button };
+}
+for (const [index, { what, choice, isAdded, price, says }] of [
+  { what: '勾掉配音', choice: speechOff, isAdded: true, price: '10.50', says: '多了 5 段' },
+  { what: '勾上过期的也做', choice: remakeOn, isAdded: true, price: '10.50', says: '多了 5 段' },
+  { what: '勾掉配音', choice: speechOff, price: '7.50', says: '镜头 2 的视频从 不能做变成了 能做' },
+  { what: '选实时', choice: realtime, price: '12.50', says: '镜头 2 的视频从 不能做变成了 能做' },
+  { what: '统一选模型', choice: magi, price: '7.50', says: '镜头 2 的视频从 不能做变成了 能做' },
+].entries()) {
+  const other = isAdded ? '新加了 5 个真的镜头' : '把做不了的改好了';
+  test(`批量里自己${what}，同时别处${other}：停住，写清楚`, async ({ page }) => {
+    test.slow();
+    const name = `别处加镜头 ${index}`;
+    const { story, second, dialog, button } = await openRealBatch(
+      page,
+      name,
+      isAdded ? 5000 : 7500,
+    );
+    const seen = isAdded ? '花 3.00 元 做 2 个视频' : '花 1.50 元 做 1 个视频';
+    await expect(button).toHaveText(seen);
+    await expect(button).toBeEnabled();
+    if (isAdded) {
+      for (let count = 0; count < 5; count++) {
+        const added = await story.addShot();
+        await pickElsewhere(page, story, added.id, 'magi-2');
+      }
+    } else {
+      await story.send('patch', `/api/shots/${second.id}`, {
+        ...{ version: 2, saveId: crypto.randomUUID() },
+        durationMs: 20_000,
+      });
+    }
+    await choice(dialog);
+    await expect(button).toHaveText(new RegExp(`^花 ${price.replace('.', '\\.')} 元`));
+    await expect(dialog).toContainText(`除了你刚改的，别处还变了：${says}。刚才是`);
+    await expect(button).toBeDisabled();
+    await accept(page).click();
+    await expect(button).toBeEnabled();
+  });
+}
+
+test('批量里只有自己改选项时，一次都不多停；别处只改了几个字也不停', async ({ page }) => {
+  test.slow();
+  const { story, dialog, button } = await openRealBatch(page, '只有自己改选项');
+  const settle = async (text: string) => {
+    await expect(button).toHaveText(text);
+    await expect(button).toBeEnabled();
+    await expect(accept(page)).toHaveCount(0);
+  };
+  await settle('花 3.00 元 做 2 个视频');
+  await speechOff(dialog);
+  await settle('花 3.00 元 做 2 个视频');
+  await remakeOn(dialog);
+  await settle('花 3.00 元 做 2 个视频');
+  await realtime(dialog);
+  await settle('花 5.00 元 做 2 个视频');
+  await dialog.getByRole('checkbox', { name: '镜头 2' }).uncheck();
+  await settle('花 2.50 元 做 1 个视频');
+  await dialog.getByRole('checkbox', { name: '镜头 2' }).check();
+  await magi(dialog);
+  await settle('花 5.00 元 做 2 个视频');
+  const { version } = await (await page.request.get(`/api/shots/${story.shotId}`)).json();
+  await story.send('patch', `/api/shots/${story.shotId}`, {
+    ...{ version, saveId: crypto.randomUUID() },
+    action: '别处只改了几个字',
+  });
+  await dialog.getByRole('radio', { name: '2 个' }).check();
+  await settle('花 10.00 元 做 4 个视频');
+  await choose(dialog.getByLabel('视频模型'), '按每段现在选的');
+  await settle('花 10.00 元 做 4 个视频');
+});
+
 /** 页面卡住多久。短的按点下去的时间算，长的要重新等。 */
 for (const stuckMs of [650, 1200])
   test(`页面卡住 ${stuckMs} 毫秒时，排队的第二下不会付钱`, async ({ page }) => {
