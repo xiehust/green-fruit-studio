@@ -1,10 +1,11 @@
 import { api } from '../api.ts';
 import { useAction } from '../useAction.ts';
-import { useShot } from './ShotProvider.tsx';
+import { useJobs, useShot } from './ShotProvider.tsx';
 
 /** 选用这个镜头的一个候选，或者取消。换掉和取消都不会删除候选。 */
 export function useSelect() {
-  const { shot, jobs, refresh } = useShot();
+  const { shot, refresh } = useShot();
+  const jobs = useJobs();
   const { run, busy, problem } = useAction();
   const choose = (jobId: string | null) =>
     run(jobId ? '选用' : '取消选用', async () => {

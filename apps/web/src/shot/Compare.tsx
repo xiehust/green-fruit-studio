@@ -14,7 +14,7 @@ import { ProgressBar } from '../ui/Progress.tsx';
 import { NextShot } from './NextShot.tsx';
 import { Overlay } from './Overlay.tsx';
 import { References } from './References.tsx';
-import { useShot } from './ShotProvider.tsx';
+import { useJobs, useShot } from './ShotProvider.tsx';
 import type { SyncPlayer } from './sync-player.ts';
 import { Tile } from './Tile.tsx';
 import { Transport } from './Transport.tsx';
@@ -72,7 +72,9 @@ export function Compare({
   choices: CompareChoices;
   onChoices: (choices: CompareChoices) => void;
 }) {
-  const { shot, jobs, preview, running } = useShot();
+  const { shot, preview, running } = useShot();
+  const jobs = useJobs();
+  const references = preview?.references ?? [];
   const { selection } = jobs;
   const candidates = useMemo<NamedCandidate[]>(
     () =>
@@ -196,7 +198,7 @@ export function Compare({
         )}
         <Running />
         <div className="compare-stage">
-          <References references={preview.references} onZoom={(imageId) => setZoom({ imageId })} />
+          <References references={references} onZoom={(imageId) => setZoom({ imageId })} />
           {shown.length === 0 ? (
             running.length === 0 && <NothingYet />
           ) : view === 'overlay' && shown[0] && shown[1] ? (
@@ -249,7 +251,7 @@ export function Compare({
       </section>
       {zoom && (
         <Zoom
-          references={preview.references}
+          references={references}
           imageId={zoom.imageId}
           candidates={shown}
           player={player}
@@ -329,9 +331,10 @@ function Running() {
 
 /** 一个候选都没有时，说明差哪一步，直接带过去。 */
 function NothingYet() {
-  const { preview, jobs } = useShot();
+  const { preview } = useShot();
+  const jobs = useJobs();
   const isSpeechMissing = jobs.lines.some((line) => !line.take);
-  const isFilled = preview.quote !== null;
+  const isFilled = preview?.quote != null;
   return (
     <EmptyState
       icon={Clapperboard}

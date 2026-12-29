@@ -18,7 +18,7 @@ import { SelectButton } from '../SelectButton.tsx';
 import { IconButton } from '../ui/Button.tsx';
 import { Modal } from '../ui/Modal.tsx';
 import type { NamedCandidate } from './Compare.tsx';
-import { useShot } from './ShotProvider.tsx';
+import { useJobs, useShot } from './ShotProvider.tsx';
 import type { SyncPlayer } from './sync-player.ts';
 
 /** 看画面的哪一处、放大几倍。x 和 y 是中间那一点，从左上角算起，0 到 1。 */
@@ -69,7 +69,8 @@ export function Zoom({
   frameRate: number;
   onClose: () => void;
 }) {
-  const { shot, jobs, refresh } = useShot();
+  const { shot, refresh } = useShot();
+  const jobs = useJobs();
   const images = references.flatMap(({ kind, characterName, name, images: own }) =>
     own.map(({ id, purpose }) => ({
       id,

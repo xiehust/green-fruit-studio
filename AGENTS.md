@@ -42,6 +42,10 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 选中了哪个镜头写在地址里：`canvasPath(集, 镜头)`。集、镜头和画布的地址都用 `links.ts` 里的函数。一个镜头现在怎么样，用 `stages.ts` 的 `lookOfShot`，各处说法一致。
 - 点了会真的花钱的按钮用 `variant="paid"`，旁边写清金额和能不能取消；模拟的不能用它。生成视频用 `apps/web/src/generate/GeneratePanel.tsx`，不在页面里另写。
 - 一个镜头的画面和台词、生成、记录用 `apps/web/src/shot/ShotInspector.tsx`，只要镜头编号。同一页里还要候选的，外面放 `ShotProvider`，里面用 `ShotTabs` 和 `useShot`，两边看到的才是同一份。标签都一直在页面里，没打开的只是看不见；移到某一处用 `JumpButton` 或 `useJump`，会先打开那个标签。地址后面写 `#` 加编号，打开时也会直接到那里。
+- 分镜页是 `pages/ShotPage.tsx`，`/episodes/:id/shots` 只负责打开要处理的那个镜头。左边的列表是 `shot/ShotList.tsx`，新建、挪动和删除场、镜头都在这里；它和“下一个要处理的”看到的是同一份 `useEpisodeShots`，哪些算要处理的由 `isTodo` 决定。镜头的任务、报价和模型列表可能没读到（`useShot` 里是 `null`），用到它们的地方显示 `NotRead`，不能挡住画面和台词。
+- 几个候选一起放用 `shot/sync-player.ts`，不依赖 React：以有声音的那个为准，别的稍微调快调慢跟上，差不能超过 40 毫秒。改了它，跑 `e2e/compare.test.ts` 的第一条，它从外面量。候选的编号按生成的先后，数字键和它一致；快捷键在 `useShotKeys.ts`，写字时、打开对话框时和焦点在整集预演里时都不起作用。
+- 一次只放一个声音：能播放出声音的地方都用 `one-sound.ts` 的 `useOneSound`，开始放时别处就停。
+- 开场站位只存文字。图上的位置由 `packages/shared/src/blocking.ts` 从文字读出，读出来再写回去一字不差才算看懂；自己写的文字看不懂时照样保留，不能悄悄换掉。
 - 按钮、输入框、下拉、菜单、确认框等用 `apps/web/src/ui/` 里的，不要在页面里另写。弹出层、下拉和确认框用的是 Base UI，焦点和键盘由它管。先问一句再做的事用 `useConfirm`，不用 `window.confirm`。`notify` 只说做好了，或者和当前页面无关的失败；要人处理的、不确定的和冲突，写在页面里。
 - 新页面在 `pages.ts` 里登记，用到时才下载它的脚本。首页的文字都在 `home/words.ts`，去哪里处理都在 `links.ts`；多了一种要主人处理的事，就加进 `HomeTodo` 和 `apps/api/src/home.ts` 的 `readTodos`；可以不管的，再加进 `dismissalOf`，让人能收起，和钱有关的不能收起。收起是所有成员共用的，收起之后又有新的失败或改动时要重新提醒。没有生成成功的由 `failures.ts` 列出，内容改过或又提交过就不再提。
 - 首页按 `updated_at` 和各种记录的时间找“上次做到哪里”。加了主人会改的新表，或者只删不改的操作，都要让 `readChangedAt` 和 `readEpisodes` 看得到。只是先后变了的不算，由 `moveAfter` 写明移动的是哪一个。

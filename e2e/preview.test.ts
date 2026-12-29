@@ -134,6 +134,7 @@ for (const color of THEMES) {
       { seconds: 4, text: '你来了。', video: 'none' },
       { seconds: 4, video: 'none' },
     ]);
+    await heading(page, 1);
     await checkAccessibility(color)(page, '镜头页下面的窄条');
   });
 }

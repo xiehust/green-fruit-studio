@@ -18,7 +18,7 @@ import { LineSpeechView, type Speech, SpeechFooter, useSpeech } from './Speech.t
 
 /** 台词和配音，一句一条，按说话的先后。文字和画面一起保存；配音、录音和选用马上算数。 */
 export function Lines() {
-  const { shot, characters, editor } = useShot();
+  const { shot, characters, editor, jobs } = useShot();
   const { form, edit } = editor;
   const { lines } = form;
   const speech = useSpeech();
@@ -61,7 +61,7 @@ export function Lines() {
       ) : (
         <p className="hint">这部作品还没有角色，先建好角色才能写台词。</p>
       )}
-      {shot.lines.length > 0 && <SpeechFooter speech={speech} />}
+      {jobs && shot.lines.length > 0 && <SpeechFooter speech={speech} />}
     </section>
   );
 }
@@ -79,7 +79,7 @@ function LineCard({
   onLines: (lines: Line[]) => void;
   speech: Speech;
 }) {
-  const { characters, editor } = useShot();
+  const { shot, characters, editor, jobs } = useShot();
   const change = (changes: Partial<Line>) =>
     onLines(lines.map((one, at) => (at === index ? { ...one, ...changes } : one)));
   const swap = (at: number) => {
@@ -165,7 +165,11 @@ function LineCard({
       {row ? (
         <LineSpeechView row={row} color={color} all={speech} />
       ) : (
-        <span className="muted">保存之后才能配音</span>
+        <span className="muted">
+          {!jobs && shot.lines.some(({ id }) => id === line.id)
+            ? '配音没有读到'
+            : '保存之后才能配音'}
+        </span>
       )}
     </fieldset>
   );

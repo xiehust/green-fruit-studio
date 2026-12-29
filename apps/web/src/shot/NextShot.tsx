@@ -1,11 +1,12 @@
 import { ArrowRight, CircleCheck } from 'lucide-react';
 import { ButtonLink } from '../ui/Button.tsx';
 import { describeTodo, isTodo, nextShot, shotPath, useEpisodeShots } from './EpisodeShots.tsx';
-import { useShot } from './ShotProvider.tsx';
+import { useJobs, useShot } from './ShotProvider.tsx';
 
 /** 选用之后停在原地，由主人决定什么时候去下一个。 */
 export function NextShot() {
-  const { shot, jobs } = useShot();
+  const { shot } = useShot();
+  const jobs = useJobs();
   const { shots } = useEpisodeShots();
   const next = nextShot(shots, shot.id);
   const number = jobs.candidates.findIndex(({ jobId }) => jobId === jobs.selection?.jobId);

@@ -8,7 +8,7 @@ import { useEnterWork } from '../shell/place.tsx';
 import { Compare, type CompareChoices } from '../shot/Compare.tsx';
 import { useEpisodeShots } from '../shot/EpisodeShots.tsx';
 import { ShotTabs } from '../shot/ShotInspector.tsx';
-import { ShotProvider, type ShotTab, useShot } from '../shot/ShotProvider.tsx';
+import { NotRead, ShotProvider, type ShotTab, useJobs, useShot } from '../shot/ShotProvider.tsx';
 import type { SyncPlayer } from '../shot/sync-player.ts';
 import { useSize } from '../shot/useSize.ts';
 import { useSyncPlayer } from '../shot/useSyncPlayer.ts';
@@ -40,7 +40,7 @@ function ShotView({
   choices: CompareChoices;
   onChoices: (choices: CompareChoices) => void;
 }) {
-  const { shot, isLeaving, reload } = useShot();
+  const { shot, jobs, isLeaving, reload } = useShot();
   // 在左边合成了一段，这里的段和候选也跟着换。
   const { regrouped } = useEpisodeShots();
   const seen = useRef(regrouped);
@@ -60,7 +60,13 @@ function ShotView({
       mainRef={main}
       inert={isLeaving}
     >
-      {room && (
+      {!jobs && (
+        <>
+          <h1>镜头 {shot.number}</h1>
+          <NotRead />
+        </>
+      )}
+      {jobs && room && (
         <Compare
           reminders={<Reminders />}
           room={room}
@@ -75,7 +81,7 @@ function ShotView({
 
 /** 要人处理、但在右边没打开的标签里的事，在页面开头提醒。 */
 function Reminders() {
-  const { jobs } = useShot();
+  const jobs = useJobs();
   const waiting = jobs.jobs.find(needsPerson);
   const reminders = [
     expiredCandidate(jobs) && {

@@ -16,7 +16,7 @@ import { Badge } from '../ui/Badge.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { useSubmission } from '../useSubmission.ts';
-import { useShot } from './ShotProvider.tsx';
+import { useJobs, useShot } from './ShotProvider.tsx';
 import { WavePlayer } from './WavePlayer.tsx';
 
 /** 一句已经保存的台词，和它的配音。 */
@@ -36,10 +36,10 @@ export function useSpeech() {
     problem,
     unconfirmed,
     blocked: isUnclear,
-  } = useSubmission(`/api/shots/${shot.id}/speech`, jobs.jobs, read);
-  const noBudget = jobs.budget.limitCents === null;
+  } = useSubmission(`/api/shots/${shot.id}/speech`, jobs?.jobs ?? [], read);
+  const noBudget = jobs?.budget.limitCents === null;
   const rows = shot.lines.flatMap((line): SpeechRow[] => {
-    const speech = jobs.lines.find((one) => one.lineId === line.id);
+    const speech = jobs?.lines.find((one) => one.lineId === line.id);
     const name = characters.find((one) => one.id === line.characterId)?.name ?? '';
     return speech ? [{ line, speech, name }] : [];
   });
@@ -73,7 +73,8 @@ const priceOf = (rows: readonly SpeechRow[]) =>
 
 /** 台词下面：一起生成、规则和提醒。 */
 export function SpeechFooter({ speech }: { speech: Speech }) {
-  const { shot, jobs } = useShot();
+  const { shot } = useShot();
+  const jobs = useJobs();
   const { rows, speak, blocked, busy, problem, unconfirmed, noBudget } = speech;
   const ready = rows.filter((row) => !row.speech.pending && !row.speech.problem);
   const missing = ready.filter((row) => row.speech.takes.length === 0);

@@ -23,14 +23,14 @@ import {
 import { useLocation, useNavigate } from 'react-router';
 import { api } from '../api.ts';
 import { JumpContext, moveTo } from '../jump.ts';
-import { LoadedView } from '../LoadedView.tsx';
+import { LoadedView, LoadFailure } from '../LoadedView.tsx';
 import { type ShotForm, toShotChanges, toShotForm } from '../ShotFields.tsx';
 import { useLatest } from '../useLatest.ts';
 import { usePolling } from '../usePolling.ts';
 import { useRefreshOnReturn } from '../useRefreshOnReturn.ts';
 import { useVersionedForm } from '../useVersionedForm.ts';
 import { UnsavedTab } from './UnsavedTab.tsx';
-import { jobsUrl, previewUrl, type ShotData, useShotData } from './useShotData.ts';
+import { jobsUrl, MODELS_URL, previewUrl, type ShotData, useShotData } from './useShotData.ts';
 
 export const SHOT_TABS = ['content', 'generate', 'records'] as const;
 export type ShotTab = (typeof SHOT_TABS)[number];
@@ -48,15 +48,18 @@ interface ShotContext {
   blocking: ReturnType<typeof useVersionedForm<Segment, BlockingForm>>;
   /** 画面、台词或站位有没保存的改动。 */
   unsaved: boolean;
-  jobs: ShotJobs;
-  preview: SegmentPreview;
-  models: VideoModelOption[];
+  /** 任务、报价和模型列表。没有读到的是 null，画面和台词照样能改，要用到它的地方显示 NotRead。 */
+  jobs: ShotJobs | null;
+  preview: SegmentPreview | null;
+  models: VideoModelOption[] | null;
   /** 正在进行的视频任务，好了会多一个候选。 */
   running: readonly Job[];
   /** 上一次生成还等人处理。 */
   unsettled: Job | undefined;
   /** 没有读到最新的任务或报价时的原因。这时不能提交会花钱的请求。 */
   stale: string;
+  /** 任务、报价或模型列表没有读到的原因。 */
+  failure: string;
   /** 重新读取任务和报价，返回有没有真的读到。 */
   read: () => Promise<boolean>;
   refresh: () => Promise<void>;
@@ -74,6 +77,19 @@ export function useShot(): ShotContext {
   const value = useContext(Context);
   if (!value) throw new Error('外面缺少 ShotProvider');
   return value;
+}
+
+/** 只在已经读到任务的地方用，例如候选。 */
+export function useJobs(): ShotJobs {
+  const { jobs } = useShot();
+  if (!jobs) throw new Error('还没有读到任务');
+  return jobs;
+}
+
+/** 这里要用的任务、报价或模型列表没有读到。重试时，右边正在写的内容不受影响。 */
+export function NotRead() {
+  const { failure, refresh } = useShot();
+  return <LoadFailure failure={{ message: failure }} reload={() => void refresh()} />;
 }
 
 interface Props {
@@ -115,7 +131,7 @@ function Ready({
   isLeaving: boolean;
   reload: () => void;
 }) {
-  const { characters, models } = loaded;
+  const { characters } = loaded;
   /** 每次保存后加 1，重新检查。 */
   const [saves, setSaves] = useState(0);
   const save = async <T,>(url: string, body: object): Promise<T> => {
@@ -142,8 +158,8 @@ function Ready({
   });
   const unsaved = editor.changed || blocking.changed;
 
-  const { read, refresh, stale, jobs, preview } = useProduction(loaded, saves);
-  const videos = jobs.jobs.filter((job) => job.kind === 'video');
+  const { read, refresh, stale, failure, jobs, preview, models } = useProduction(loaded, saves);
+  const videos = jobs?.jobs.filter((job) => job.kind === 'video') ?? [];
   const { asking, openTab, jump, settle } = useShotTabs({
     shotId: loaded.shot.id,
     tab,
@@ -163,6 +179,7 @@ function Ready({
     running: videos.filter((job) => ACTIVE_STATUSES.includes(job.status)),
     unsettled: videos.find((job) => ATTENTION_STATUSES.includes(job.status)),
     stale,
+    failure,
     read,
     refresh,
     reload,
@@ -195,33 +212,43 @@ function useOnChange(key: string, act: () => Promise<void>) {
   }, [key, act]);
 }
 
-/** 任务和报价，一直保持最新。 */
+/** 任务和报价，一直保持最新。模型列表只在没有读到时再读。 */
 function useProduction(loaded: ShotData, saves: number) {
-  const jobs = useLatest(loaded.jobs, jobsUrl(loaded.shot.id));
-  const preview = useLatest(loaded.preview, previewUrl(loaded.shot.segment.id));
+  const jobs = useLatest(loaded.jobs.data, jobsUrl(loaded.shot.id), loaded.jobs.failure);
+  const preview = useLatest(
+    loaded.preview.data,
+    previewUrl(loaded.shot.segment.id),
+    loaded.preview.failure,
+  );
+  const models = useLatest(loaded.models.data, MODELS_URL, loaded.models.failure);
   const { refresh: refreshJobs, read: readJobs } = jobs;
   const { refresh: refreshPreview, read: readPreview } = preview;
+  const { read: readModels } = models;
+  const hasModels = models.latest !== null;
+  const all = jobs.latest?.jobs ?? [];
   // 保存后，有了新的配音，或者视频任务有了结果，报价和检查都会变。
-  const takes = jobs.latest.lines
+  const takes = jobs.latest?.lines
     .map((line) => [line.take?.mediaId, line.takes[0]?.jobId].join())
     .join();
-  const unfinished = jobs.latest.jobs.filter((job) => ACTIVE_STATUSES.includes(job.status)).length;
+  const unfinished = all.filter((job) => ACTIVE_STATUSES.includes(job.status)).length;
   useOnChange([saves, takes, unfinished].join(), refreshPreview);
   useOnChange(String(saves), refreshJobs);
-  usePolling(activityOf(jobs.latest.jobs), refreshJobs);
+  usePolling(activityOf(all), refreshJobs);
 
   const read = useCallback(async () => {
     const results = await Promise.all([readJobs(), readPreview()]);
     return results.every(Boolean);
   }, [readJobs, readPreview]);
   const refresh = useCallback(async () => {
-    await read();
-  }, [read]);
+    await Promise.all([read(), hasModels || readModels()]);
+  }, [read, hasModels, readModels]);
   useRefreshOnReturn(refresh);
   return {
     jobs: jobs.latest,
     preview: preview.latest,
+    models: models.latest,
     stale: jobs.problem || preview.problem,
+    failure: jobs.problem || preview.problem || models.problem,
     read,
     refresh,
   };

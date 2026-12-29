@@ -96,11 +96,30 @@ export async function createItem(page: Page, link: string, name: string, descrip
   await expect(page.getByRole('heading', { level: 1 })).toContainText(name);
 }
 
-/** 从镜头回到它那一集的页面。 */
-export const openEpisode = (page: Page) =>
-  page
-    .getByRole('navigation', { name: '这一集的镜头' })
-    .getByRole('link', { name: /个镜头$/ })
+/** 分镜页左边的列表。 */
+export const shotList = (page: Page) => page.getByRole('navigation', { name: '这一集的镜头' });
+/** 列表里的一个镜头，写明景别、时长、动作和做到哪一步。 */
+export const listedShot = (page: Page, number: number) =>
+  shotList(page).getByRole('link', { name: new RegExp(`^镜头 ${number} `) });
+/** 列表里一个镜头的菜单，选一项。 */
+export const fromShotMenu = (page: Page, number: number, item: '上移' | '下移' | '删除') =>
+  choose(
+    shotList(page).getByRole('button', { name: `镜头 ${number}的更多操作` }),
+    `${item}镜头 ${number}`,
+  );
+/** 在列表里新建一场。 */
+export async function newScene(page: Page, place: string | number, time = '') {
+  await shotList(page).getByRole('button', { name: '新建一场' }).click();
+  const dialog = page.getByRole('dialog', { name: '新建一场' });
+  await choose(dialog.getByLabel('地点'), place);
+  await dialog.getByLabel('时间和光线').fill(time);
+  await dialog.getByRole('button', { name: '新建' }).click();
+  await expect(dialog).toBeHidden();
+}
+/** 在列表里新建镜头。 */
+export const newShot = (page: Page, scene = 1) =>
+  shotList(page)
+    .getByRole('button', { name: `在第 ${scene} 场新建镜头` })
     .click();
 
 /** 镜头右边的标签。画面和台词还没保存时会先问，这里不处理。 */
@@ -110,7 +129,7 @@ export async function openTab(page: Page, name: '画面和台词' | '生成' | '
   await expect(tab).toHaveAttribute('aria-selected', 'true');
 }
 
-export const save = (page: Page) => page.getByRole('button', { name: '保存' }).click();
+export const save = (page: Page) => page.getByRole('button', { name: '保存', exact: true }).click();
 
 /** 服务器收到并处理了请求，但浏览器没有收到回答。只影响下一次写请求。 */
 export async function loseNextResponse(page: Page, url: string, method: 'POST' | 'PATCH') {

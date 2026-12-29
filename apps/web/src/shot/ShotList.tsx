@@ -125,20 +125,21 @@ export function ShotList() {
           disabled={shots.length === 0}
           onClick={() => setChosen(chosen ? null : new Set())}
         />
+        {episodeId && (
+          <IconButton
+            icon={Sparkles}
+            size="small"
+            label="补齐整集"
+            disabled={shots.length === 0}
+            onClick={() =>
+              openBatch({ title: '补齐整集', scope: { kind: 'episode', id: episodeId } })
+            }
+          />
+        )}
         <Menu
           align="end"
           trigger={<IconButton icon={Ellipsis} size="small" label="这一集的更多操作" />}
         >
-          {episodeId && shots.length > 0 && (
-            <MenuItem
-              icon={Sparkles}
-              onSelect={() =>
-                openBatch({ title: '补齐整集', scope: { kind: 'episode', id: episodeId } })
-              }
-            >
-              补齐整集…
-            </MenuItem>
-          )}
           <MenuItem icon={MapPin} onSelect={() => setDialog({ kind: 'new_scene' })}>
             新建一场…
           </MenuItem>
@@ -506,10 +507,13 @@ function Item({
   onToggle: (shot: ListedShot) => void;
 }) {
   const row = useRef<HTMLDivElement>(null);
+  const { progress } = shot;
+  const isReady = progress !== undefined;
+  // 进度到了之后，列表下面会多出花费那几行，再移一次。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 见上
   useEffect(() => {
     if (isCurrent) row.current?.scrollIntoView({ block: 'nearest' });
-  }, [isCurrent]);
-  const { progress } = shot;
+  }, [isCurrent, isReady]);
   const { icon: Icon, tone, text } = stateOf(shot);
   const tabIndex = isStop ? 0 : -1;
   const content = (

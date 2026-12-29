@@ -56,6 +56,8 @@ export function Tabs<T extends string>({
           key={tab.value}
           value={tab.value}
           keepMounted
+          // 换标签时马上收起原来的。等它自己收起的话，两块会同时占着高度，移到某一处就会滚过头。
+          hidden={tab.value !== value}
           data-tab={tab.value}
           className="tab-panel"
         >

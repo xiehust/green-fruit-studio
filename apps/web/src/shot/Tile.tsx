@@ -10,7 +10,7 @@ import { IconButton } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { Modal } from '../ui/Modal.tsx';
 import type { NamedCandidate } from './Compare.tsx';
-import { useShot } from './ShotProvider.tsx';
+import { useJobs, useShot } from './ShotProvider.tsx';
 import type { SyncPlayer } from './sync-player.ts';
 
 /** 一个候选：画面、字幕、写明的依据，和选用。 */
@@ -33,7 +33,7 @@ export function Tile({
   onSound: () => void;
   onZoom: () => void;
 }) {
-  const { jobs } = useShot();
+  const jobs = useJobs();
   const isSelected = jobs.selection?.jobId === candidate.jobId;
   const name = `候选 ${candidate.number}`;
   return (
@@ -137,7 +137,8 @@ export function CandidateInfo({
   /** 重叠对比时写明是左边还是右边。 */
   label?: string;
 }) {
-  const { shot, jobs, refresh } = useShot();
+  const { shot, refresh } = useShot();
+  const jobs = useJobs();
   const { jobId, number, createdAt, modelLabel, mode, costCents, simulated, result } = candidate;
   const { selection } = jobs;
   const isSelected = selection?.jobId === jobId;

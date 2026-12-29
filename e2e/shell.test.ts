@@ -7,13 +7,15 @@ import {
   createItem,
   createLook,
   createWork,
+  fromShotMenu,
+  listedShot,
   loseNextResponse,
-  openEpisode,
   openFromMenu,
   openReadyShot,
   openStep,
   openTab,
   save,
+  shotList,
   signIn,
 } from './support.ts';
 import { baseUrlOf } from './text-providers.ts';
@@ -154,10 +156,15 @@ test('只用键盘走完确认框：先停在取消上，焦点不会跑到后�
   page,
 }) => {
   await openReadyShot(page, { name: '键盘确认' });
-  await openEpisode(page);
-  const remove = page.getByRole('button', { name: '删除镜头 1' });
-  await remove.focus();
-  await page.keyboard.press('Enter');
+  const menu = shotList(page).getByRole('button', { name: '镜头 1的更多操作' });
+  const remove = async () => {
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('menuitem', { name: '删除镜头 1' })).toBeVisible();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+  };
+  await menu.focus();
+  await remove();
   const dialog = page.getByRole('alertdialog', { name: '删除镜头 1？' });
   const cancel = dialog.getByRole('button', { name: '取消' });
   const confirm = dialog.getByRole('button', { name: '删除' });
@@ -170,14 +177,14 @@ test('只用键盘走完确认框：先停在取消上，焦点不会跑到后�
   await expect(confirm).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
-  await expect(remove).toBeFocused();
-  await expect(page.getByRole('link', { name: '镜头 1' })).toBeVisible();
+  await expect(menu).toBeFocused();
+  await expect(listedShot(page, 1)).toBeVisible();
 
-  await page.keyboard.press('Enter');
+  await remove();
   await expect(cancel).toBeFocused();
   await page.keyboard.press('Tab');
   await page.keyboard.press('Enter');
-  await expect(page.getByText('还没有镜头')).toBeVisible();
+  await expect(shotList(page).getByText('还没有镜头')).toBeVisible();
 });
 
 test('顶栏跟着变：定稿进度、选用了几个、预算；换到别的作品不会留着上一部的', async ({ page }) => {
@@ -255,23 +262,23 @@ test('保存遇到冲突，或者不确定有没有成功时，提示就在看�
 
 test('确认框开着时按后退，问题就取消，不会删掉另一页的东西', async ({ page }) => {
   await openReadyShot(page, { name: '后退时' });
-  await openEpisode(page);
-  await page.getByRole('link', { name: '← 后退时：集和镜头' }).click();
+  await page.getByRole('button', { name: /换一集$/ }).click();
+  await page.getByRole('menuitem', { name: '管理全部集' }).click();
   await page.getByLabel('标题（可以不填）').fill('第二夜');
   await page.getByRole('button', { name: '新建' }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('第二夜');
+  await expect(page.getByRole('banner')).toContainText('第二夜');
   await page.getByRole('button', { name: /换一集$/ }).click();
   await page.getByRole('menuitem', { name: '第 1 集 · 重逢' }).click();
   await expect(page.getByRole('region', { name: '画布', exact: true })).toBeVisible();
   await openStep(page, '分镜');
-  await expect(page.getByRole('link', { name: '镜头 1' })).toBeVisible();
+  await expect(listedShot(page, 1)).toBeVisible();
   let deleted = 0;
   page.on('request', (request) => {
     if (request.method() === 'DELETE') deleted += 1;
   });
 
   const dialog = page.getByRole('alertdialog');
-  await page.getByRole('button', { name: '删除镜头 1' }).click();
+  await fromShotMenu(page, 1, '删除');
   await expect(dialog).toBeVisible();
   await page.goBack();
   await expect(page.getByRole('region', { name: '画布', exact: true })).toBeVisible();
@@ -279,13 +286,13 @@ test('确认框开着时按后退，问题就取消，不会删掉另一页的�
 
   // 还有没保存的内容时，只问要不要离开，不会两个框叠在一起。
   await page.goForward();
-  await page.locator('form').filter({ hasText: '新建一场' }).getByLabel('时间和光线').fill('雨');
-  await page.getByRole('button', { name: '删除镜头 1' }).click();
+  await page.getByLabel('动作').fill('写到一半');
+  await fromShotMenu(page, 1, '删除');
   await expect(dialog).toContainText('删除镜头 1？');
   await page.goBack();
   await answer(page, '有未保存的修改', '留在这里');
   await expect(dialog).toBeHidden();
-  await expect(page.getByRole('link', { name: '镜头 1' })).toBeVisible();
+  await expect(listedShot(page, 1)).toBeVisible();
   expect(deleted).toBe(0);
 });
 
@@ -310,7 +317,7 @@ test('换到另一部作品，读得慢或者读不到时，顶栏也不会显�
   await page.getByRole('link', { name: '作品', exact: true }).click();
   await expect(page.getByRole('heading', { name: '作品', exact: true })).toBeVisible();
   await page.evaluate((path) => {
-    history.pushState({}, '', path);
+    history.pushState({}, '', `${path}/shots`);
     dispatchEvent(new PopStateEvent('popstate'));
   }, episode);
   await expect(page.getByRole('main').getByRole('alert')).toContainText('读取失败');
@@ -402,8 +409,8 @@ test('打开页面后，不用先点一下，按 PageDown 和空格就能滚动�
   await page.keyboard.press('PageUp');
   await expect.poll(top).toBeLessThan(middle);
 
-  await openEpisode(page);
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('第 1 集 · 重逢');
+  await openStep(page, '设定');
+  await expect(page.getByRole('link', { name: '新建角色' })).toBeVisible();
   await page.setViewportSize({ width: 1280, height: 420 });
   await page.keyboard.press('PageDown');
   const scroller = page.locator('.page-scroll');
@@ -720,12 +727,8 @@ for (const color of THEMES) {
       await check(page, '预算', { popup: true });
 
       await page.goto(shot);
-      await openEpisode(page);
-      await expect(page.getByRole('link', { name: '有任务等你处理' })).toBeVisible();
-      await page.getByText('修改标题').click();
-      await page.getByText('修改地点和时间').click();
-      await check(page, '集');
-      await page.getByRole('link', { name: /^← 检查镜头/ }).click();
+      await page.getByRole('button', { name: /换一集$/ }).click();
+      await page.getByRole('menuitem', { name: '管理全部集' }).click();
       await expect(page.getByRole('row', { name: /重逢/ })).toBeVisible();
       await check(page, '集的列表');
       await page.getByRole('link', { name: '生成记录' }).click();

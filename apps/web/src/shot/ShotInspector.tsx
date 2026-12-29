@@ -19,7 +19,7 @@ import { type TabItem, Tabs } from '../ui/Tabs.tsx';
 import { BlockingFields } from './BlockingFields.tsx';
 import { Lines } from './Lines.tsx';
 import { referencePath } from './References.tsx';
-import { ShotProvider, type ShotTab, useShot } from './ShotProvider.tsx';
+import { NotRead, ShotProvider, type ShotTab, useShot } from './ShotProvider.tsx';
 
 /**
  * 一个镜头的右边一栏：画面和台词、生成、记录。只要镜头编号，自己读取和保存。
@@ -39,9 +39,9 @@ export function ShotInspector({ shotId }: { shotId: string }) {
 
 /** 同一页里还有候选时用它，和候选放在同一个 ShotProvider 里。 */
 export function ShotTabs() {
-  const { jobs, unsaved, running, stale, refresh, tab, openTab } = useShot();
-  const finished = useFinished(running.length > 0, jobs.candidates.length);
-  const waiting = jobs.jobs.filter(needsPerson).length;
+  const { jobs, preview, unsaved, running, stale, refresh, tab, openTab } = useShot();
+  const finished = useFinished(running.length > 0, jobs?.candidates.length ?? 0);
+  const waiting = jobs?.jobs.filter(needsPerson).length ?? 0;
   const tabs: TabItem<ShotTab>[] = [
     {
       value: 'content',
@@ -52,7 +52,7 @@ export function ShotTabs() {
     {
       value: 'generate',
       label: '生成',
-      note: expiredCandidate(jobs) && <Dot text="，视频可能过期了" />,
+      note: jobs && expiredCandidate(jobs) && <Dot text="，视频可能过期了" />,
       children: <GenerateTab />,
     },
     {
@@ -60,7 +60,7 @@ export function ShotTabs() {
       label: '记录',
       note: (
         <>
-          {jobs.jobs.length > 0 && <span className="tab-note">{jobs.jobs.length}</span>}
+          {jobs && jobs.jobs.length > 0 && <span className="tab-note">{jobs.jobs.length}</span>}
           {waiting > 0 && <Dot text={`，有 ${waiting} 个等你处理`} />}
         </>
       ),
@@ -73,7 +73,8 @@ export function ShotTabs() {
         {finished}
       </p>
       <Tabs label="镜头的内容和生成" value={tab} onChange={openTab} tabs={tabs} />
-      {stale && (
+      {/* 一直没有读到的，在要用它的标签里写明。 */}
+      {stale && (tab === 'content' || (jobs && preview)) && (
         <div className="inspector-problem">
           <RefreshProblem problem={stale} refresh={refresh} />
         </div>
@@ -92,7 +93,7 @@ const Dot = ({ text }: { text: string }) => (
 function ContentTab() {
   const { shot, characters, editor, unsaved, jobs, preview, reload } = useShot();
   const fields = { form: editor.form, onChange: editor.edit };
-  const count = jobs.candidates.length;
+  const count = jobs?.candidates.length ?? 0;
   return (
     <>
       <form
@@ -105,7 +106,7 @@ function ContentTab() {
         <MainFields {...fields} />
         <Lines />
         <CastFields {...fields} characters={characters} />
-        <PlaceField references={preview.references} />
+        <PlaceField references={preview?.references ?? []} />
         <DetailFields {...fields} />
         {count > 0 && (
           <p className="inspector-note">
@@ -147,6 +148,7 @@ function PlaceField({ references }: { references: readonly SegmentReference[] })
 function GenerateTab() {
   const { shot, jobs, preview, models, running, unsettled, unsaved, stale, read, openTab } =
     useShot();
+  if (!jobs || !preview || !models) return <NotRead />;
   return (
     <>
       {unsaved && (
@@ -187,6 +189,7 @@ function GenerateTab() {
 
 function RecordsTab() {
   const { jobs, refresh } = useShot();
+  if (!jobs) return <NotRead />;
   return (
     <Panel
       aria-label="这个镜头的生成记录"

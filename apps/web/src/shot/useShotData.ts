@@ -10,27 +10,39 @@ import { useCallback, useEffect, useState } from 'react';
 import { ApiFailure, api } from '../api.ts';
 import type { Loaded } from '../useLoad.ts';
 
+/** 单独读取的一样。没有读到时只有用到它的地方不能用，别的照常。 */
+export type Part<T> = { data: T; failure: '' } | { data: null; failure: string };
+
 export interface ShotData {
   shot: Shot;
   characters: Character[];
-  jobs: ShotJobs;
-  preview: SegmentPreview;
-  models: VideoModelOption[];
+  jobs: Part<ShotJobs>;
+  preview: Part<SegmentPreview>;
+  models: Part<VideoModelOption[]>;
 }
 
 export const jobsUrl = (shotId: string) => `/api/shots/${encodeURIComponent(shotId)}/jobs`;
 export const previewUrl = (segmentId: string) => `/api/segments/${segmentId}/preview`;
+export const MODELS_URL = '/api/video-models';
 
 async function readShot(shotId: string, signal: AbortSignal): Promise<ShotData> {
   const get = <T>(url: string) => api<T>('GET', url, { signal });
+  const getPart = <T>(url: string): Promise<Part<T>> =>
+    get<T>(url).then(
+      (data) => ({ data, failure: '' }),
+      (error) => {
+        if (!(error instanceof ApiFailure)) throw error;
+        return { data: null, failure: error.message };
+      },
+    );
   // 任务和模型不用等镜头读到再读。
   const [shot, jobs, models] = await Promise.all([
     get<Shot>(`/api/shots/${encodeURIComponent(shotId)}`),
-    get<ShotJobs>(jobsUrl(shotId)),
-    get<VideoModelOption[]>('/api/video-models'),
+    getPart<ShotJobs>(jobsUrl(shotId)),
+    getPart<VideoModelOption[]>(MODELS_URL),
   ]);
   const [preview, { characters }] = await Promise.all([
-    get<SegmentPreview>(previewUrl(shot.segment.id)),
+    getPart<SegmentPreview>(previewUrl(shot.segment.id)),
     get<WorkSettings>(`/api/works/${shot.work.id}/settings`),
   ]);
   return { shot, characters, jobs, preview, models };

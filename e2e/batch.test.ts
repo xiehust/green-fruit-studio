@@ -2,7 +2,14 @@
 import { expect, type Page, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
 import { setStep } from './sand-ai.ts';
-import { answer, choose, dropNextRequest, loseNextResponse, openReadyShot } from './support.ts';
+import {
+  answer,
+  choose,
+  dropNextRequest,
+  listedShot,
+  loseNextResponse,
+  openReadyShot,
+} from './support.ts';
 
 /** 等模拟供应商排队、生成和下载。 */
 const SLOW = { timeout: 45_000 };
@@ -17,7 +24,7 @@ async function openBatch(page: Page, name: string, budgetYuan = '300') {
   await story.addShot({ action: '转身' });
   await story.addShot({ action: '回头', text: '这么晚，还有车吗？' });
   await story.addShot({ action: '' });
-  await page.goto(`/episodes/${story.episodeId}`);
+  await page.goto(`/episodes/${story.episodeId}/shots`);
   await page.getByRole('button', { name: '补齐整集' }).click();
   await expect(pay(page)).toHaveText('做 1 句配音、2 个视频，预计 5.01 元（模拟，没有花钱）');
   return story;
@@ -50,10 +57,11 @@ test('看报价、改做法、勾掉一段、提交，看到进度，配音好�
   await dialog(page).getByRole('button', { name: '再看还能做什么' }).click();
   await expect(pay(page)).toHaveText('做 1 个视频，预计 2.50 元（模拟，没有花钱）');
   await dialog(page).getByRole('button', { name: '关闭' }).click();
-  await expect(page.getByRole('row', { name: /镜头 1/ })).toContainText('待选用');
   // 关掉之后再打开，重新选，不记着上次勾掉的。
   await page.getByRole('button', { name: '补齐整集' }).click();
   await expect(pay(page)).toContainText('2 个视频，预计 5.00 元');
+  await dialog(page).getByRole('button', { name: '关闭' }).click();
+  await expect(listedShot(page, 1)).toContainText('待选用');
 });
 
 test('没收到回答时先弄清那一份，关掉再打开也记得；不会多交一份', async ({ page }) => {
@@ -83,7 +91,7 @@ test('其实已经提交成功、只是没收到回答：马上认出来，不�
 test('连点两下只交一份；别处交过之后旧的报价不能再用', async ({ page, context }) => {
   const { episodeId } = await openBatch(page, '批量连点');
   const other = await context.newPage();
-  await other.goto(`/episodes/${episodeId}`);
+  await other.goto(`/episodes/${episodeId}/shots`);
   await other.getByRole('button', { name: '补齐整集' }).click();
   await expect(pay(other)).toContainText('5.01 元');
   await pay(page).dblclick();
@@ -131,7 +139,7 @@ test('真的花钱的：橙色按钮写明金额，第一次用先问；配音�
   await setStep(action, 'running');
   const story = await openReadyShot(page, { name: '批量真实', action });
   await story.addShot({ text: '你来了。' });
-  await page.goto(`/episodes/${story.episodeId}`);
+  await page.goto(`/episodes/${story.episodeId}/shots`);
   await page.getByRole('button', { name: '补齐整集' }).click();
   await choose(dialog(page).getByLabel('视频模型'), 'MAGI-2');
   await dialog(page).getByRole('checkbox', { name: '还没有的配音' }).uncheck();

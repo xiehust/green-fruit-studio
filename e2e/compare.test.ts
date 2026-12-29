@@ -36,7 +36,7 @@ test('三个候选同步播放：差不到一帧多，循环之后也一样；�
   await addCandidates(3);
   await page.reload();
   await untilReady(page, 3);
-  await page.getByRole('button', { name: '循环' }).click();
+  await compare(page).getByRole('button', { name: '循环' }).click();
   await page.evaluate(() => {
     const all = [...document.querySelectorAll<HTMLVideoElement>('.tile-picture video')];
     const samples: { at: number; spread: number }[] = [];
@@ -53,7 +53,7 @@ test('三个候选同步播放：差不到一帧多，循环之后也一样；�
     };
     measure();
   });
-  await page.getByRole('button', { name: '同步播放' }).click();
+  await compare(page).getByRole('button', { name: '同步播放' }).click();
   // 5 秒的视频，会循环一次。
   await page.waitForTimeout(7500);
   const samples = await page.evaluate(
@@ -65,21 +65,21 @@ test('三个候选同步播放：差不到一帧多，循环之后也一样；�
   const sorted = samples.map(({ spread }) => spread).sort((a, b) => a - b);
   expect(sorted[Math.floor(sorted.length * 0.95)]).toBeLessThanOrEqual(40);
 
-  await page.getByRole('button', { name: '暂停' }).click();
+  await compare(page).getByRole('button', { name: '暂停' }).click();
   const times = async () => (await videos(page)).map(({ time }) => Math.round(time * 1000));
   await untilReady(page, 3);
   expect(new Set(await times()).size).toBe(1);
 
-  const scrubber = page.getByRole('slider', { name: '进度' });
+  const scrubber = compare(page).getByRole('slider', { name: '进度' });
   await scrubber.fill('2');
   await untilReady(page, 3);
   expect(await times()).toEqual([2000, 2000, 2000]);
   // 每次正好一帧，停在一帧的中间。
-  await page.getByRole('button', { name: '前进一帧' }).click();
+  await compare(page).getByRole('button', { name: '前进一帧' }).click();
   await untilReady(page, 3);
   const frame = Math.round((49.5 / 24) * 1000);
   expect(await times()).toEqual([frame, frame, frame]);
-  await page.getByRole('button', { name: '后退一帧' }).click();
+  await compare(page).getByRole('button', { name: '后退一帧' }).click();
   await untilReady(page, 3);
   const before = Math.round((48.5 / 24) * 1000);
   expect(await times()).toEqual([before, before, before]);
@@ -101,12 +101,15 @@ test('声音只放一个，可以换；换镜头再回来，声音和循环的�
   await tile(page, 2).getByRole('button', { name: '放候选 2的声音' }).click();
   await tile(page, 2).getByRole('button', { name: '关掉候选 2的声音' }).click();
   expect(await muted()).toEqual([true, true]);
-  await page.getByRole('button', { name: '循环' }).click();
+  await compare(page).getByRole('button', { name: '循环' }).click();
   await item(page, 2).click();
   await expect(heading(page)).toHaveText('镜头 2');
   await item(page, 1).click();
   await expect(heading(page)).toHaveText('镜头 1');
-  await expect(page.getByRole('button', { name: '循环' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(compare(page).getByRole('button', { name: '循环' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
   expect(await muted()).toEqual([true, true]);
 });
 
@@ -153,9 +156,12 @@ test('只用键盘：空格播放，左右逐帧，数字选用；写字时不�
   await expect(tile(page, 2)).toContainText('已选用');
   await page.keyboard.press('Space');
   // 用键盘走到的按钮，空格是按下。
-  await page.getByRole('button', { name: '循环' }).focus();
+  await compare(page).getByRole('button', { name: '循环' }).focus();
   await page.keyboard.press('Space');
-  await expect(page.getByRole('button', { name: '循环' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(compare(page).getByRole('button', { name: '循环' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
 
   await compare(page)
     .getByRole('link', { name: /^下一个要处理的/ })
@@ -204,9 +210,9 @@ test('重叠对比拖中间的线；放大对照时候选一起放大、一起�
   await untilReady(page, 2);
   const captions = page.locator('.tile-caption');
   await expect(captions).toHaveCount(0);
-  await page.getByRole('slider', { name: '进度', exact: true }).fill('0.5');
+  await compare(page).getByRole('slider', { name: '进度' }).fill('0.5');
   await expect(captions).toHaveText(['你来了。', '你来了。']);
-  await page.getByRole('button', { name: '字幕' }).click();
+  await compare(page).getByRole('button', { name: '字幕' }).click();
   await expect(captions).toHaveCount(0);
 
   await page.getByRole('radio', { name: '重叠对比' }).check();
@@ -475,7 +481,7 @@ for (const color of THEMES) {
     await addShot();
     await page.reload();
     await untilReady(page, 3);
-    await page.getByRole('slider', { name: '进度', exact: true }).fill('0.5');
+    await compare(page).getByRole('slider', { name: '进度' }).fill('0.5');
     await check(page, '并排，四个候选');
     await page.keyboard.press('4');
     await expect(tile(page, 4)).toContainText('已选用');
@@ -506,8 +512,6 @@ for (const color of THEMES) {
     await check(page, '改地点和时间', { popup: true });
     await page.keyboard.press('Escape');
     await openTab(page, '生成');
-    // 再窄一些也放得下，不会有东西跑到外面。
-    await page.setViewportSize({ width: 1280, height: 800 });
     const overflows = () =>
       page.evaluate(() =>
         ['.shot-list', '.workspace-main', '.inspector'].filter((selector) => {
@@ -515,7 +519,18 @@ for (const color of THEMES) {
           return element && element.scrollWidth > element.clientWidth;
         }),
       );
-    await expect.poll(overflows).toEqual([]);
+    // 再窄一些也放得下，不会有东西跑到外面。
+    for (const [width, height] of [
+      [1680, 1050],
+      [1440, 900],
+      [1280, 800],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      for (const tab of ['画面和台词', '记录', '生成'] as const) {
+        await openTab(page, tab);
+        await expect.poll(overflows, `${width} 宽，${tab}`).toEqual([]);
+      }
+    }
     await check(page, '1280 宽');
   });
 }
