@@ -1175,11 +1175,19 @@ test('集的总览：每一步都分得清，花费是这一集现有镜头的�
   const ready = await me.saveShot(await me.newShot(scene.id), { cast, action: '抬头' });
   const progress = await progressOf(episode.id);
   expect(progress.shots).toEqual([
-    { shotId: shot.id, stage: 'to_select', reasons: [], active: false, attentionJobId: null },
+    {
+      shotId: shot.id,
+      stage: 'to_select',
+      reasons: [],
+      videoId: (await candidateOf(shot, first)).result.mediaId,
+      active: false,
+      attentionJobId: null,
+    },
     {
       shotId: empty.id,
       stage: 'incomplete',
       reasons: ['镜头 2 的动作和台词都是空的，请至少写一样'],
+      videoId: null,
       active: false,
       attentionJobId: null,
     },
@@ -1187,10 +1195,18 @@ test('集的总览：每一步都分得清，花费是这一集现有镜头的�
       shotId: silent.id,
       stage: 'no_speech',
       reasons: ['镜头 3 有 1 句台词还没有配音'],
+      videoId: null,
       active: false,
       attentionJobId: null,
     },
-    { shotId: ready.id, stage: 'not_generated', reasons: [], active: false, attentionJobId: null },
+    {
+      shotId: ready.id,
+      stage: 'not_generated',
+      reasons: [],
+      videoId: null,
+      active: false,
+      attentionJobId: null,
+    },
   ]);
   expect(progress.spending.simulated).toEqual({ reservedCents: 0, settledCents: 442 });
 

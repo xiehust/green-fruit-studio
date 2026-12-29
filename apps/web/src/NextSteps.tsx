@@ -2,6 +2,8 @@ import type { Candidate, Job, ShotJobs } from '@green-fruit/shared';
 import { Link } from 'react-router';
 import { summarizeChanges } from './FreshnessNotice.tsx';
 import { JumpButton } from './JumpButton.tsx';
+import { Badge } from './ui/Badge.tsx';
+import { Panel } from './ui/Panel.tsx';
 
 /** 候选的名字。先生成的是候选 1，之后再生成也不会变。 */
 export const candidateName = (candidates: Candidate[], candidate: Candidate) =>
@@ -73,8 +75,13 @@ export function NextSteps({
   // 已经有没过期的候选时，配音不用再管。
   const current = fresh ? steps.length - 1 : steps.findIndex((step) => !step.done);
   return (
-    <section id="next" tabIndex={-1} className="card wide block" aria-label="下一步">
-      <h2>{selection ? `选用的${name} 可能过期了` : '候选都可能过期了'}</h2>
+    <Panel
+      id="next"
+      tabIndex={-1}
+      className="next"
+      aria-label="下一步"
+      title={selection ? `选用的${name} 可能过期了` : '候选都可能过期了'}
+    >
       <p>改动：{summarizeChanges(expired)}。先想一想，改动对画面和声音有没有影响：</p>
       <p>
         <strong>没影响</strong>：在{name} 里点“没影响，继续用”就行，下面几步都不用做。{' '}
@@ -83,12 +90,12 @@ export function NextSteps({
       <p>
         <strong>有影响</strong>：按顺序做。
       </p>
-      <ol className="steps">
+      <ol className="next-steps">
         {steps.map(({ what, how, to, done }, index) => (
           <li key={what} aria-current={index === current ? 'step' : undefined}>
             <strong>{what}</strong>
             {done ? (
-              <span className="badge approved">已完成</span>
+              <Badge tone="ok">已完成</Badge>
             ) : (
               <span className={index === current ? '' : 'muted'}>{how}</span>
             )}
@@ -110,6 +117,6 @@ export function NextSteps({
           配音和视频是分开的：配音的“继续用”只表示可以拿它去生成视频；视频候选的“继续用”只管这一个视频。
         </p>
       )}
-    </section>
+    </Panel>
   );
 }

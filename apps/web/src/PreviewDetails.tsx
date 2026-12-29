@@ -1,6 +1,7 @@
 import type { NameReplacement, SegmentPreview, VideoRequest } from '@green-fruit/shared';
 import { Link } from 'react-router';
 import { JumpButton } from './JumpButton.tsx';
+import { Notice } from './ui/Notice.tsx';
 
 /** 还要解决的问题、提醒、换掉的角色名，以及将要发给视频模型的提示词和素材。 */
 export function PreviewDetails({ preview }: { preview: SegmentPreview }) {
@@ -25,23 +26,29 @@ export function PreviewDetails({ preview }: { preview: SegmentPreview }) {
   return (
     <>
       {problems.length > 0 ? (
-        <div className="notice warning">
-          <p>还不能生成视频：</p>
+        <Notice tone="warning">
+          <p>
+            <strong>还不能生成视频：</strong>
+          </p>
           <ul>
             {problems.map((problem) => (
               <li key={problem}>{withLink(problem)}</li>
             ))}
           </ul>
-        </div>
+        </Notice>
       ) : (
-        <p className="notice success">内容齐全，提示词检查通过。</p>
+        <Notice tone="success">
+          <p>内容齐全，提示词检查通过。</p>
+        </Notice>
       )}
       {notes.length > 0 && (
-        <ul className="notes">
-          {notes.map((note) => (
-            <li key={note}>{withLink(note)}</li>
-          ))}
-        </ul>
+        <Notice tone="info">
+          <ul className="notes">
+            {notes.map((note) => (
+              <li key={note}>{withLink(note)}</li>
+            ))}
+          </ul>
+        </Notice>
       )}
       {replacements.length > 0 && <Replacements replacements={replacements} />}
       {estimated && <p className="muted">还没有配音的台词，时间按每秒约 4.5 个字估计。</p>}
@@ -53,7 +60,7 @@ export function PreviewDetails({ preview }: { preview: SegmentPreview }) {
 /** 角色名是按字面替换的，名字恰好是普通词语时会换错，所以把每一处都列出来。 */
 function Replacements({ replacements }: { replacements: NameReplacement[] }) {
   return (
-    <section aria-label="角色名的替换">
+    <section aria-label="角色名的替换" className="replacements">
       <p>下面这些字会当作角色名换掉。如果有哪一处不是指这个角色，请换个写法：</p>
       <ul>
         {replacements.map(({ name, identity, count, places }) => (
@@ -112,9 +119,9 @@ function RequestDetails({ request, modelLabel }: { request: VideoRequest; modelL
         由系统根据上面的字段拼出，不能直接修改。共 {request.durationSeconds} 秒，
         {request.prompt.length} 个字符。角色名换成了“人物1”这样的固定身份。
       </p>
-      <dl>
+      <dl className="pairs">
         {materials.map(({ ref, label }) => (
-          <div key={ref} className="pair">
+          <div key={ref}>
             <dt>{ref}</dt>
             <dd>{label}</dd>
           </div>

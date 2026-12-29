@@ -1,0 +1,83 @@
+import { Menu as Base } from '@base-ui/react/menu';
+import type { LucideIcon } from 'lucide-react';
+import type { ReactElement, ReactNode } from 'react';
+import { Link } from 'react-router';
+import { classes } from './classes.ts';
+
+/** 点一个按钮弹出的菜单。 */
+export function Menu({
+  trigger,
+  side = 'bottom',
+  align = 'start',
+  children,
+}: {
+  /** 打开菜单的按钮。 */
+  trigger: ReactElement;
+  side?: 'bottom' | 'right';
+  align?: 'start' | 'end';
+  children: ReactNode;
+}) {
+  return (
+    <Base.Root>
+      <Base.Trigger render={trigger} />
+      <Base.Portal>
+        <Base.Positioner className="layer" side={side} align={align} sideOffset={6}>
+          <Base.Popup className="popup menu">{children}</Base.Popup>
+        </Base.Positioner>
+      </Base.Portal>
+    </Base.Root>
+  );
+}
+
+interface ItemProps {
+  icon?: LucideIcon;
+  /** 右边的补充说明。 */
+  note?: ReactNode;
+  children: ReactNode;
+}
+
+const itemContent = ({ icon: Icon, note, children }: ItemProps) => (
+  <>
+    {Icon && <Icon size={15} aria-hidden />}
+    <span className="menu-text">{children}</span>
+    {note && <span className="menu-note">{note}</span>}
+  </>
+);
+
+export function MenuItem({
+  onSelect,
+  danger = false,
+  ...content
+}: ItemProps & { onSelect: () => void; danger?: boolean }) {
+  return (
+    <Base.Item className={classes('menu-item', danger && 'danger')} onClick={onSelect}>
+      {itemContent(content)}
+    </Base.Item>
+  );
+}
+
+export function MenuLink({
+  to,
+  current = false,
+  ...content
+}: ItemProps & { to: string /** 就是现在所在的地方。 */; current?: boolean }) {
+  return (
+    <Base.LinkItem
+      closeOnClick
+      className={classes('menu-item', current && 'current')}
+      render={<Link to={to} aria-current={current ? 'true' : undefined} />}
+    >
+      {itemContent(content)}
+    </Base.LinkItem>
+  );
+}
+
+/** 放在最后的几项，前面再多也一直看得到。 */
+export const MenuFooter = ({ children }: { children: ReactNode }) => (
+  <div className="menu-footer">{children}</div>
+);
+
+/** 菜单里不能点的一段说明。 */
+export const MenuHeading = ({ children }: { children: ReactNode }) => (
+  <div className="menu-heading">{children}</div>
+);

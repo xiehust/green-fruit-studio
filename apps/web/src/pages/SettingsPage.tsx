@@ -1,31 +1,31 @@
 import type { Character, ReferenceSummary, WorkSettings } from '@green-fruit/shared';
+import { MapPin, Mic, MicOff, Plus, UserRound } from 'lucide-react';
 import { Link, useParams } from 'react-router';
-import { ReferenceState } from '../ApprovalBadge.tsx';
+import { DisabledBadge, ReferenceState } from '../ApprovalBadge.tsx';
 import { LoadedView } from '../LoadedView.tsx';
+import { ImageThumb } from '../MediaPlayer.tsx';
+import { Page } from '../shell/Page.tsx';
+import { Badge } from '../ui/Badge.tsx';
+import { ButtonLink } from '../ui/Button.tsx';
+import { EmptyState } from '../ui/EmptyState.tsx';
+import { Notice } from '../ui/Notice.tsx';
+import { PanelHeader } from '../ui/Panel.tsx';
 import { useLoad } from '../useLoad.ts';
-import { WorkTabs } from '../WorkTabs.tsx';
 
 /** 一部作品的角色和地点，以及各自有没有定稿。 */
 export function SettingsPage() {
   const { id = '' } = useParams();
   const { state, reload } = useLoad<WorkSettings>(`/api/works/${encodeURIComponent(id)}/settings`);
   return (
-    <>
-      <p>
-        <Link to="/works">← 全部作品</Link>
-      </p>
-      <LoadedView state={state} reload={reload}>
-        {(settings) => (
-          <>
-            <h1>{settings.work.name}</h1>
-            <WorkTabs workId={settings.work.id} />
-            <Progress settings={settings} />
-            <Characters settings={settings} />
-            <Locations settings={settings} />
-          </>
-        )}
-      </LoadedView>
-    </>
+    <LoadedView state={state} reload={reload}>
+      {(settings) => (
+        <Page title="设定">
+          <Progress settings={settings} />
+          <Characters settings={settings} />
+          <Locations settings={settings} />
+        </Page>
+      )}
+    </LoadedView>
   );
 }
 
@@ -44,104 +44,108 @@ function Progress({ settings }: { settings: WorkSettings }) {
   ];
   if (waiting.length > 0) {
     return (
-      <p className="notice warning">
-        还有 {waiting.length} 个没有定稿：{waiting.join('、')}
-      </p>
+      <Notice tone="warning">
+        <p>
+          还有 {waiting.length} 个没有定稿：{waiting.join('、')}
+        </p>
+      </Notice>
     );
   }
   if (settings.characters.length + settings.locations.length === 0) return null;
-  return <p className="notice success">使用中的角色和地点都已定稿。</p>;
+  return (
+    <Notice tone="success">
+      <p>使用中的角色和地点都已定稿。</p>
+    </Notice>
+  );
 }
 
 function Characters({ settings: { work, characters } }: { settings: WorkSettings }) {
   return (
-    <section className="block">
-      <div className="title-row">
-        <h2>角色</h2>
-        <Link to={`/works/${work.id}/characters/new`} className="button">
-          新建角色
-        </Link>
-      </div>
+    <section className="group">
+      <PanelHeader
+        title="角色"
+        note={characters.length > 0 && `${characters.length} 个`}
+        actions={
+          <ButtonLink to={`/works/${work.id}/characters/new`} size="small" icon={Plus}>
+            新建角色
+          </ButtonLink>
+        }
+      />
       {characters.length === 0 ? (
-        <p className="empty">还没有角色。</p>
+        <EmptyState icon={UserRound}>还没有角色。</EmptyState>
       ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>角色</th>
-              <th>造型和定稿</th>
-              <th>音色</th>
-            </tr>
-          </thead>
-          <tbody>
-            {characters.map((character) => (
-              <CharacterRow key={character.id} character={character} />
-            ))}
-          </tbody>
-        </table>
+        <ul className="characters">
+          {characters.map((character) => (
+            <CharacterCard key={character.id} character={character} />
+          ))}
+        </ul>
       )}
     </section>
   );
 }
 
-function CharacterRow({ character }: { character: Character }) {
+function CharacterCard({ character }: { character: Character }) {
   return (
-    <tr>
-      <td>
-        <Link to={`/characters/${character.id}`}>{character.name}</Link>
-        {character.disabledAt && <span className="badge">已停用</span>}
-      </td>
-      <td>
-        {character.looks.length === 0 ? (
-          <span className="badge none">还没有造型</span>
-        ) : (
-          <ul className="plain">
-            {character.looks.map((look) => (
-              <li key={look.id}>
-                <Link to={`/looks/${look.id}`}>{look.name}</Link>
-                <ReferenceState item={look} />
-              </li>
-            ))}
-          </ul>
-        )}
-      </td>
-      <td>{character.voiceId ? '已选' : <span className="muted">暂未选</span>}</td>
-    </tr>
+    <li className="panel character">
+      <header className="character-header">
+        <h3>
+          <Link to={`/characters/${character.id}`} className="strong-link">
+            {character.name}
+          </Link>
+        </h3>
+        {character.disabledAt && <DisabledBadge />}
+        <Badge icon={character.voiceId ? Mic : MicOff}>
+          {character.voiceId ? '音色已选' : '暂未选音色'}
+        </Badge>
+      </header>
+      {character.looks.length === 0 ? (
+        <Badge tone="warn">还没有造型</Badge>
+      ) : (
+        <ul className="looks">
+          {character.looks.map((look) => (
+            <SettingTile key={look.id} item={look} to={`/looks/${look.id}`} />
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+/** 一个造型或地点：图、名称和定稿状态，整块都能点。 */
+export function SettingTile({ item, to }: { item: ReferenceSummary; to: string }) {
+  return (
+    <li className="tile">
+      <ImageThumb imageId={item.imageId} />
+      <div className="tile-text">
+        <Link to={to} className="strong-link">
+          {item.name}
+        </Link>
+        <ReferenceState item={item} />
+      </div>
+    </li>
   );
 }
 
 function Locations({ settings: { work, locations } }: { settings: WorkSettings }) {
   return (
-    <section className="block">
-      <div className="title-row">
-        <h2>地点</h2>
-        <Link to={`/works/${work.id}/locations/new`} className="button">
-          新建地点
-        </Link>
-      </div>
+    <section className="group">
+      <PanelHeader
+        title="地点"
+        note={locations.length > 0 && `${locations.length} 个`}
+        actions={
+          <ButtonLink to={`/works/${work.id}/locations/new`} size="small" icon={Plus}>
+            新建地点
+          </ButtonLink>
+        }
+      />
       {locations.length === 0 ? (
-        <p className="empty">还没有地点。</p>
+        <EmptyState icon={MapPin}>还没有地点。</EmptyState>
       ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>地点</th>
-              <th>定稿</th>
-            </tr>
-          </thead>
-          <tbody>
-            {locations.map((location) => (
-              <tr key={location.id}>
-                <td>
-                  <Link to={`/locations/${location.id}`}>{location.name}</Link>
-                </td>
-                <td>
-                  <ReferenceState item={location} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <ul className="locations">
+          {locations.map((location) => (
+            <SettingTile key={location.id} item={location} to={`/locations/${location.id}`} />
+          ))}
+        </ul>
       )}
     </section>
   );

@@ -1,5 +1,9 @@
+import { RotateCw } from 'lucide-react';
 import { type ReactNode, useEffect } from 'react';
+import type { ApiFailure } from './api.ts';
 import { useSession } from './session.tsx';
+import { Button } from './ui/Button.tsx';
+import { Notice } from './ui/Notice.tsx';
 import type { Loaded } from './useLoad.ts';
 
 /** 只有读取成功才显示内容；失败时显示原因和重试，不显示可以保存的表单。 */
@@ -18,16 +22,22 @@ export function LoadedView<T>({
     if (signedOut) expire();
   }, [signedOut, expire]);
 
-  if (state.status === 'loading') return <p className="muted">正在读取…</p>;
-  if (state.status === 'failed') {
-    return (
-      <div className="notice error" role="alert">
-        <p>读取失败：{state.failure.message}</p>
-        <button type="button" onClick={reload}>
-          重试
-        </button>
-      </div>
-    );
-  }
+  if (state.status === 'loading') return <p className="loading">正在读取…</p>;
+  if (state.status === 'failed') return <LoadFailure failure={state.failure} reload={reload} />;
   return children(state.data);
+}
+
+export function LoadFailure({ failure, reload }: { failure: ApiFailure; reload: () => void }) {
+  return (
+    <div className="load-failure">
+      <Notice tone="error">
+        <p>读取失败：{failure.message}</p>
+        <div className="actions">
+          <Button size="small" icon={RotateCw} onClick={reload}>
+            重试
+          </Button>
+        </div>
+      </Notice>
+    </div>
+  );
 }

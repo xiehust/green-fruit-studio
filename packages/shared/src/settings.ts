@@ -159,6 +159,8 @@ export interface Reference extends ReferenceText {
 export type ReferenceSummary = Pick<Reference, 'id' | 'name' | 'status' | 'disabledAt'> & {
   /** 还缺哪些定稿必需的图片。 */
   missing: ImagePurpose[];
+  /** 列表里显示的一张：造型用脸部特写，地点用全景。没有图时为 null。 */
+  imageId: string | null;
 };
 
 export interface Character {

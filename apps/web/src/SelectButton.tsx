@@ -1,5 +1,8 @@
 import type { Selection } from '@green-fruit/shared';
+import { Check } from 'lucide-react';
 import { api } from './api.ts';
+import { Problem } from './Problems.tsx';
+import { Button } from './ui/Button.tsx';
 import { useAction } from './useAction.ts';
 
 /** 选用一个候选，或者取消选用。换掉和取消都不会删除候选。 */
@@ -32,20 +35,17 @@ export function SelectButton({
     });
   return (
     <>
-      <button
-        type="button"
-        className={selected ? '' : 'primary'}
+      <Button
+        size="small"
+        variant={selected ? undefined : 'primary'}
+        icon={selected ? undefined : Check}
         aria-label={`${selected ? '取消选用' : '选用'}${name}`}
         disabled={busy}
         onClick={() => void choose()}
       >
         {selected ? '取消选用' : '选用'}
-      </button>
-      {problem && (
-        <p className="notice error" role="alert">
-          {problem}
-        </p>
-      )}
+      </Button>
+      <Problem text={problem} />
     </>
   );
 }

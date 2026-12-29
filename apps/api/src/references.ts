@@ -104,7 +104,15 @@ export const toSummary = (reference: Reference): ReferenceSummary => ({
   status: reference.status,
   disabledAt: reference.disabledAt,
   missing: missingPurposes(reference.kind, reference.images),
+  imageId: coverOf(reference),
 });
+
+const COVER_PURPOSE: Record<ReferenceKind, ImagePurpose> = { look: 'face', location: 'wide' };
+
+function coverOf({ kind, images }: Reference): string | null {
+  const cover = images.find(({ purpose }) => purpose === COVER_PURPOSE[kind]) ?? images[0];
+  return cover?.id ?? null;
+}
 
 type Content = ReferenceText & { images: ReferenceImage[] };
 

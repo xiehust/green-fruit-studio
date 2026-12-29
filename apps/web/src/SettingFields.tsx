@@ -3,6 +3,8 @@ import {
   isSingleCharacter,
   SETTING_NAME_MAX_LENGTH,
 } from '@green-fruit/shared';
+import { TextArea, TextField } from './ui/Field.tsx';
+import { Notice } from './ui/Notice.tsx';
 
 export type SettingKind = 'character' | 'look' | 'location';
 
@@ -43,26 +45,22 @@ export function SettingFields({
   const text = TEXT[kind];
   return (
     <>
-      <label>
-        {text.name}
-        <input
-          value={form.name}
-          onChange={(event) => onChange({ ...form, name: event.target.value })}
-          maxLength={SETTING_NAME_MAX_LENGTH}
-          required
-        />
-      </label>
+      <TextField
+        label={text.name}
+        value={form.name}
+        onChange={(name) => onChange({ ...form, name })}
+        maxLength={SETTING_NAME_MAX_LENGTH}
+        required
+      />
       {kind === 'character' && <ShortNameHint names={[form.name]} />}
-      <label>
-        {text.description}
-        <textarea
-          value={form.description}
-          onChange={(event) => onChange({ ...form, description: event.target.value })}
-          maxLength={DESCRIPTION_MAX_LENGTH}
-          rows={4}
-          placeholder={text.placeholder}
-        />
-      </label>
+      <TextArea
+        label={text.description}
+        value={form.description}
+        onChange={(description) => onChange({ ...form, description })}
+        maxLength={DESCRIPTION_MAX_LENGTH}
+        rows={4}
+        placeholder={text.placeholder}
+      />
     </>
   );
 }
@@ -72,9 +70,11 @@ export function ShortNameHint({ names }: { names: string[] }) {
   const short = names.filter(isSingleCharacter);
   if (short.length === 0) return null;
   return (
-    <p className="notice warning">
-      {short.map((name) => `“${name.trim()}”`).join('、')}
-      只有一个字，写镜头时容易和普通词语混淆，例如“明”会和“说明”“天明”混在一起。建议用更长的称呼，也可以照样保存。
-    </p>
+    <Notice tone="warning">
+      <p>
+        {short.map((name) => `“${name.trim()}”`).join('、')}
+        只有一个字，写镜头时容易和普通词语混淆，例如“明”会和“说明”“天明”混在一起。建议用更长的称呼，也可以照样保存。
+      </p>
+    </Notice>
   );
 }
