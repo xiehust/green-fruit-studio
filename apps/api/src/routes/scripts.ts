@@ -26,7 +26,8 @@ import { confirmBreakdown, findBreakdown, reviseBreakdown } from '../breakdowns.
 import { violatesUnique } from '../database-errors.ts';
 import { findEpisode } from '../episodes.ts';
 import { ApiError } from '../errors.ts';
-import { readScriptFile, ScriptFileError } from '../script-files.ts';
+import { readUploadedScript } from '../script-file-thread.ts';
+import { ScriptFileError } from '../script-files.ts';
 import {
   findScript,
   findScriptEpisode,
@@ -80,7 +81,7 @@ export function scriptRoutes(
       if (!Buffer.isBuffer(request.body)) {
         throw new ApiError(400, 'invalid_input', '没有收到文件');
       }
-      const file = await readScriptFile(request.body, fileName).catch((error) => {
+      const file = await readUploadedScript(request.body, fileName).catch((error) => {
         if (!(error instanceof ScriptFileError)) throw error;
         throw new ApiError(400, 'unreadable_file', error.message);
       });

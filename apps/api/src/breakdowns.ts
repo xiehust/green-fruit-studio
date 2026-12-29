@@ -22,7 +22,7 @@ import {
 } from '@green-fruit/shared';
 import { type Kysely, sql, type Transaction } from 'kysely';
 import { readConsistently } from './consistent-read.ts';
-import { isNameTaken, violatesForeignKey } from './database-errors.ts';
+import { isNameTaken, violatesForeignKey, violatesUnique } from './database-errors.ts';
 import { ApiError } from './errors.ts';
 import { nextPosition } from './ordering.ts';
 import { readKnown } from './scripts.ts';
@@ -304,6 +304,10 @@ export async function confirmBreakdown(
       return { episodeId, created: true };
     })
     .catch(async (error) => {
+      if (violatesUnique(error, 'breakdowns_confirm_request_id_key')) {
+        const message = '这个请求编号已经用来确认过另一份拆分稿，这一份没有确认。请再确认一次';
+        throw new ApiError(409, 'request_reused', message);
+      }
       // 检查之后、写入之前，角色、造型或地点刚好在别处新建、改名或删除了。
       if (!isNameTaken(error) && !violatesForeignKey(error)) throw error;
       const message = '作品里的角色或地点刚被改过，还没有确认。请看过最新的情况再试';

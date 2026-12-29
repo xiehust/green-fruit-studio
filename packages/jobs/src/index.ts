@@ -1,10 +1,11 @@
 export { readBudget, readSpending, readSpendingByShot, readSpendingOfShots } from './budget.ts';
 export { readJobs } from './read.ts';
 export {
-  type BreakdownFailure,
   concludeBreakdown,
   INTERRUPTED,
+  RECOVER_ATTEMPTS_MAX,
   recoverInterrupted,
+  type UnansweredRequest,
 } from './recover.ts';
 export { findUnreferenced, removeIfUnreferenced } from './remove-media.ts';
 export {

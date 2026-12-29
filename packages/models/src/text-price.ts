@@ -1,4 +1,4 @@
-import type { TextTokens } from '@green-fruit/shared';
+import { INTEGER_MAX, type TextTokens } from '@green-fruit/shared';
 import type { StoredTextRequest } from './breakdown-prompt.ts';
 
 /** 每百万个 token 多少分，由主人填写。 */
@@ -18,17 +18,25 @@ export interface TextModelChoice {
   price: TextPrice | null;
 }
 
-/** 从缓存读取的部分通常更便宜，但没有单独的单价，所以都按输入算，只会多算，不会少算。 */
+/**
+ * 从缓存读取的部分通常更便宜，但没有单独的单价，所以都按输入算，只会多算，不会少算。
+ * 供应商报告的用量可能离谱，所以封顶在数据库存得下的最大值，否则这个任务结不了账。
+ */
 export const textCents = (
   price: TextPrice | null,
   { inputTokens, outputTokens }: Pick<TextTokens, 'inputTokens' | 'outputTokens'>,
 ): number =>
   price
-    ? Math.ceil(
-        (inputTokens * price.inputPerMillionCents + outputTokens * price.outputPerMillionCents) /
-          1_000_000,
+    ? capCents(
+        Math.ceil(
+          (inputTokens * price.inputPerMillionCents + outputTokens * price.outputPerMillionCents) /
+            1_000_000,
+        ),
       )
     : 0;
+const capCents = (cents: number) => Math.min(INTEGER_MAX, cents);
+export const addCents = (amounts: readonly number[]): number =>
+  capCents(amounts.reduce((sum, cents) => sum + cents, 0));
 
 export const addUsage = (a: TextTokens | null, b: TextTokens | null): TextTokens | null =>
   a && b
@@ -39,11 +47,34 @@ export const addUsage = (a: TextTokens | null, b: TextTokens | null): TextTokens
       }
     : (a ?? b);
 
+/** 拆一集一共问几次。第二次带着第一次的回答和具体的错误。 */
+export const BREAKDOWN_REQUESTS_MAX = 2;
+
+const TOKENS_PER_CHARACTER = 1.2;
+const inputTokensOf = ({ system, user }: StoredTextRequest) =>
+  Math.ceil((system.length + user.length) * TOKENS_PER_CHARACTER);
+
 /** 估计一次请求的用量：1 个汉字约 1.2 个 token，输出约是剧本的 3 倍。实际按供应商给的用量结算。 */
-export function estimateUsage({ system, user }: StoredTextRequest): TextTokens {
+export function estimateUsage(request: StoredTextRequest): TextTokens {
   return {
-    inputTokens: Math.ceil((system.length + user.length) * 1.2),
-    outputTokens: 1000 + user.length * 3,
+    inputTokens: inputTokensOf(request),
+    outputTokens: Math.min(request.maxOutputTokens, 1000 + request.user.length * 3),
     cachedInputTokens: 0,
   };
+}
+
+/** 列给模型看的错误最多约这么多 token。 */
+const PROBLEMS_TOKENS = 5000;
+
+/**
+ * 拆一集最多可能要多少分：每次都写到输出上限，而且第一次不合格、又问了一次。
+ * 输入的 token 数仍然是按字数估计的。
+ */
+export function maxBreakdownCents(price: TextPrice | null, request: StoredTextRequest): number {
+  const { maxOutputTokens: outputTokens } = request;
+  const first = inputTokensOf(request);
+  const again = first + outputTokens + PROBLEMS_TOKENS;
+  return addCents(
+    [first, again].map((inputTokens) => textCents(price, { inputTokens, outputTokens })),
+  );
 }

@@ -25,6 +25,7 @@ export type ApiErrorCode =
   | 'not_ready'
   | 'job_moved_on'
   | 'already_confirmed'
+  | 'request_reused'
   | 'unreadable_file'
   | 'disabled'
   | 'key_required'

@@ -1,10 +1,11 @@
 import {
-  type BreakdownFailure,
   concludeBreakdown,
   INTERRUPTED,
   transitions,
+  type UnansweredRequest,
 } from '@green-fruit/jobs';
 import {
+  BREAKDOWN_REQUESTS_MAX,
   type BreakdownInput,
   readAnswer,
   type TextErrorCode,
@@ -13,11 +14,9 @@ import {
   type TextResult,
   writeRetryRequest,
 } from '@green-fruit/models';
-import { readSource } from '@green-fruit/shared';
+import { readSource, type ScriptSource, toStorable } from '@green-fruit/shared';
 import { type Context, type JobRow, messageOf, persist } from './context.ts';
 
-/** 一共问几次。第二次带着第一次的具体错误。 */
-const MAX_REQUESTS = 2;
 const PROGRESS_INTERVAL_MS = 1000;
 
 /** 确定没有执行，也就没有花钱。 */
@@ -42,60 +41,70 @@ export async function splitScript(
   const input = job.input as BreakdownInput;
   const source = readSource(input.paragraphs);
   let request = input.request;
-  let failure: BreakdownFailure | null = null;
+  let unanswered: UnansweredRequest | null = null;
 
-  for (let number = 1; number <= MAX_REQUESTS && !failure; number += 1) {
+  for (let number = 1; number <= BREAKDOWN_REQUESTS_MAX; number += 1) {
     const answer = await ask(model, { ...request, onProgress: reportProgress(db, job.id) });
-    failure = answer.failure;
-    if (!answer.received) break;
-    const { value, raw, usage } = answer.received;
-    const problems = failure
-      ? [failure.problem]
-      : value === undefined
-        ? ['输出不是合法的 JSON']
-        : readAnswer(source, input.title, value).problems;
+    if ('unanswered' in answer) {
+      unanswered = answer.unanswered;
+      break;
+    }
+    const { raw, value, usage } = answer;
+    const checked = answer.failure === null ? check(source, input.title, value) : null;
+    const failure = checked ? null : (answer.failure ?? CHECK_FAILED);
+    const problems = checked ?? [failure ?? ''];
     await persist(`任务 ${job.id} 的回答`, () =>
-      transitions.saveAnswer(db, job.id, { number, raw, value, problems, usage }),
+      transitions.saveAnswer(db, job.id, { number, raw, value, problems, failure, usage }),
     );
-    if (problems.length === 0) break;
-    request = writeRetryRequest(input.request, { raw, problems });
+    if (failure !== null || problems.length === 0) break;
+    request = writeRetryRequest(input.request, { raw: toStorable(raw), problems });
   }
-  await persist(`任务 ${job.id} 的拆分稿`, () => concludeBreakdown(db, job.id, failure));
+  // 回答已经存下。建不成拆分稿时交给 recoverInterrupted，它试满次数就结束，不会一直占着名额。
+  await persist(`任务 ${job.id} 的拆分稿`, () => concludeBreakdown(db, job.id, unanswered), {
+    onlyWhileUnavailable: true,
+  });
 }
 
-interface Answer {
-  /** 收到的内容，可能不完整。什么都没有收到时为 null。 */
-  received: (Pick<TextResult, 'raw' | 'usage'> & { value: unknown }) | null;
-  /** 不能再问的错误。只是不合格时为 null，还可以重问一次。 */
-  failure: BreakdownFailure | null;
+const CHECK_FAILED = '程序核对这次回答时出错了';
+
+/** 哪里不合格。核对时不管出什么错，都不能抛出，因为回答还没有存下。返回 null 是没有核对成。 */
+function check(source: ScriptSource, title: string, value: unknown): string[] | null {
+  if (value === undefined) return ['输出不是合法的 JSON'];
+  try {
+    return readAnswer(source, title, value).problems.map(toStorable);
+  } catch (error) {
+    console.error(CHECK_FAILED, error);
+    return null;
+  }
 }
+
+type Answer =
+  /** 收到了内容或用量，可能不完整。failure 是没有正常写完的原因；写完了、只是不合格时为 null。 */
+  | (Pick<TextResult, 'raw' | 'usage'> & { value: unknown; failure: string | null })
+  /** 什么都没有收到。 */
+  | { unanswered: UnansweredRequest };
 
 async function ask(
   model: TextModel,
   request: Parameters<TextModel['generateJson']>[0],
 ): Promise<Answer> {
   try {
-    return { received: await model.generateJson(request), failure: null };
+    return { ...(await model.generateJson(request)), failure: null };
   } catch (error) {
     // 不认识的错误不能断定没有执行。
     if (!(error instanceof TextModelError)) {
       console.error('文字模型出错', messageOf(error));
-      return { received: null, failure: { problem: INTERRUPTED, cost: 'unknown' } };
+      return { unanswered: { problem: INTERRUPTED, mayCost: true } };
     }
     const { code, hint, partial } = error;
-    const received = partial && { ...partial, value: undefined };
+    const nothing = { raw: '', usage: null };
+    // 已经写完，只是不能用，所以可以重问。对方没有给内容和用量时也一样，费用按预计的记。
     if (code === 'invalid_json') {
-      return { received: received ?? { raw: '', usage: null, value: undefined }, failure: null };
+      return { ...(partial ?? nothing), value: undefined, failure: null };
     }
-    if (NOT_RUN.has(code)) return { received: null, failure: { problem: hint, cost: 'none' } };
-    const isInterrupted = code === 'timeout' || code === 'interrupted';
-    return {
-      received,
-      failure: {
-        problem: isInterrupted ? `${INTERRUPTED}：${hint}` : hint,
-        cost: partial?.usage ? 'recorded' : 'unknown',
-      },
-    };
+    if (NOT_RUN.has(code)) return { unanswered: { problem: hint, mayCost: false } };
+    if (!partial) return { unanswered: { problem: hint, mayCost: true } };
+    return { ...partial, value: undefined, failure: hint };
   }
 }
 

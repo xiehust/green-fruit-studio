@@ -1,4 +1,5 @@
 import {
+  type Breakdown,
   readSource,
   SAMPLE_SCRIPT,
   splitEpisodes,
@@ -6,7 +7,7 @@ import {
   type WorkSummary,
 } from '@green-fruit/shared';
 import { afterAll, beforeAll, expect, test } from 'vitest';
-import { makeDocx } from '../../../test/support/docx.ts';
+import { documentXml, docxOf, makeDocx } from '../../../test/support/docx.ts';
 import {
   runBreakdowns,
   type ScriptClient,
@@ -79,6 +80,18 @@ test('不能导入的说明原因，什么都不保存', async () => {
     [await me.tryPaste(work.id, '坏\0字符'), 400, 'invalid_input', '无法保存的字符'],
     [await me.tryPaste(work.id, '坏\ud800字符'), 400, 'invalid_input', '无法保存的字符'],
     [await me.tryPaste(work.id, '长'.repeat(8001)), 400, 'invalid_input', '剧本有 8001 字'],
+    [
+      await me.tryPaste(work.id, `EP${' '.repeat(9000)}长`),
+      400,
+      'invalid_input',
+      '剧本有 9003 字（空格也算，有 9000 个），一集最多 8000 字。请删掉多余的空格',
+    ],
+    [
+      await me.tryPaste(work.id, '长 '.repeat(9000)),
+      400,
+      'invalid_input',
+      '有 9000 个），一集最多 8000 字。请加上“第 1 集”',
+    ],
     [await me.tryPaste(work.id, '长'.repeat(300_001)), 400, 'invalid_input', '最多 30 万字'],
     [await me.tryPaste(work.id, '长'.repeat(700_000)), 413, 'file_too_large', '太大'],
     [
@@ -102,6 +115,26 @@ test('不能导入的说明原因，什么都不保存', async () => {
     ]);
   }
   expect((await me.readScripts(work.id)).scripts).toEqual([]);
+});
+
+test('读一份很费时间的 docx 时，别的请求照常回答', async () => {
+  const work = await me.newWork();
+  const body = '<a>'.repeat(90) + '<w:t/>'.repeat(900_000) + '</a>'.repeat(90);
+  let isDone = false;
+  const uploading = me.tryUpload(work.id, docxOf(documentXml(body)), '剧本.docx').then((sent) => {
+    isDone = true;
+    return sent;
+  });
+  let longest = 0;
+  while (!isDone) {
+    const started = performance.now();
+    expect((await me.send('GET', '/api/health')).statusCode).toBe(200);
+    longest = Math.max(longest, performance.now() - started);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  expect(longest).toBeLessThan(500);
+  // 里面没有文字；机器很忙时也可能超过时间。
+  expect((await uploading).json().message).toMatch(/里面没有文字|格式太复杂/);
 });
 
 // ---- 提交 ----
@@ -236,6 +269,104 @@ test('做不了的操作和不认识的内容都拒绝，不写入', async () =>
     expect([operation, response.statusCode]).toEqual([operation, 400]);
   }
   expect((await me.readBreakdown(draft.id)).version).toBe(1);
+});
+
+test('一次提交的修改太多，不接受', async () => {
+  const { draft } = await draftOf();
+  const many = Array.from({ length: 200 }, () => ({ type: 'edit_title' as const, title: '改' }));
+  const response = await me.tryEdit(draft, ...many);
+  expect([response.statusCode, response.json().message]).toEqual([
+    400,
+    expect.stringContaining('请分几次保存'),
+  ]);
+  expect((await me.readBreakdown(draft.id)).version).toBe(1);
+});
+
+/** 绕过接口直接写进一版坏的内容，再写一版好的作为现在这一版。 */
+async function withDamagedVersion(draft: Breakdown) {
+  const [scene, ...scenes] = draft.content.scenes;
+  const damaged = { ...draft.content, scenes: [scene, scene, ...scenes] };
+  for (const [index, content] of [damaged, draft.content].entries()) {
+    const { work_id, created_by } = await studio.db
+      .selectFrom('breakdown_versions')
+      .select(['work_id', 'created_by'])
+      .where('breakdown_id', '=', draft.id)
+      .where('version', '=', 1)
+      .executeTakeFirstOrThrow();
+    await studio.db
+      .insertInto('breakdown_versions')
+      .values({
+        breakdown_id: draft.id,
+        work_id,
+        created_by,
+        version: index + 2,
+        save_id: crypto.randomUUID(),
+        label: '',
+        content: JSON.stringify(content),
+      })
+      .execute();
+  }
+  const setVersion = (version: number) =>
+    studio.db.updateTable('breakdowns').set({ version }).where('id', '=', draft.id).execute();
+  await setVersion(3);
+  return { damaged: 2, setVersion };
+}
+
+test('内容不完整的一版，不能退回，也不能确认', async () => {
+  const { work, draft } = await draftOf();
+  const { damaged, setVersion } = await withDamagedVersion(draft);
+  const reverted = await me.tryRevert({ ...draft, version: 3 }, damaged);
+  expect([reverted.statusCode, reverted.json().message]).toEqual([
+    400,
+    expect.stringContaining('编号重复'),
+  ]);
+  await setVersion(damaged);
+  const confirmed = await me.tryConfirm({ ...draft, version: damaged });
+  expect([confirmed.statusCode, confirmed.json().message]).toEqual([
+    400,
+    expect.stringContaining('编号重复'),
+  ]);
+  const { rows } = await studio.pool.query('select from episodes where work_id = $1', [work.id]);
+  expect(rows).toHaveLength(0);
+});
+
+// ---- 数据库的保护 ----
+
+test('原文、回答、每一版和出处不能改，拆分稿的固定内容也不能，不管用什么办法', async () => {
+  const { draft } = await draftOf();
+  await me.confirm(await me.settle(draft));
+  const refused = async (statement: string) => {
+    await expect([statement, studio.pool.query(statement)][1], statement).rejects.toMatchObject({
+      code: '23001',
+    });
+  };
+  for (const statement of [
+    `update scripts set content = '改过'`,
+    `update script_episodes set paragraphs = '["改过"]'`,
+    `update job_answers set raw = '改过'`,
+    `update job_answers set usage = null`,
+    `update breakdown_versions set content = '{}'`,
+    `update shot_sources set paragraphs = '{1}'`,
+    `update shot_sources set breakdown_id = breakdown_id`,
+    `update breakdowns set problems = '["改过"]'`,
+    `update breakdowns set script_episode_id = script_episode_id`,
+    `update breakdowns set job_id = job_id`,
+    'delete from scripts',
+    'delete from script_episodes',
+    'delete from job_answers',
+    'delete from breakdown_versions',
+    'delete from breakdowns',
+    'truncate scripts cascade',
+    'truncate script_episodes cascade',
+    'truncate job_answers',
+    'truncate breakdown_versions cascade',
+  ]) {
+    await refused(statement);
+  }
+  // 当前版本必须存在。
+  await expect(
+    studio.pool.query('update breakdowns set version = 99 where id = $1', [draft.id]),
+  ).rejects.toMatchObject({ code: '23503' });
 });
 
 test('重新拆得到新的一份，旧的还在', async () => {

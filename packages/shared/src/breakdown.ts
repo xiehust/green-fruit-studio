@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  mentionedNames,
+  mentionFinder,
   SCENE_SETTINGS,
   type SceneSetting,
   type ScriptSource,
@@ -36,6 +36,16 @@ export const DRAFT_SHOTS_MAX = 500;
 export const DRAFT_SCENES_MAX = 100;
 export const DRAFT_CHARACTERS_MAX = 100;
 export const DRAFT_PROPS_MAX = 50;
+/** 一个角色最多记住几个旧称呼。 */
+export const DRAFT_WRITTEN_MAX = 20;
+/** 每一版都带着它，所以不能一直加。 */
+export const DRAFT_DISMISSED_MAX = 1000;
+/**
+ * 一次保存最多几个操作、一共涉及几段原文。计算时锁着这份拆分稿，也挡着别的请求。
+ * 一个问题的处理办法最多要二十来个操作，因为一个镜头最多 20 句台词。
+ */
+export const OPERATIONS_MAX = 50;
+export const OPERATION_PARAGRAPHS_MAX = 1000;
 
 export interface DraftLine extends Span {
   id: string;
@@ -121,6 +131,9 @@ const changesOf = <T extends z.ZodRawShape>(fields: T) =>
 
 const op = <T extends string, S extends z.ZodRawShape>(type: T, fields: S) =>
   z.strictObject({ type: z.literal(type), ...fields });
+
+/** 编号里最长的是类型、两个编号和一个名称。 */
+const DISMISS_KEY_MAX_LENGTH = SETTING_NAME_MAX_LENGTH + 100;
 
 /** after 为 null 表示放到最前。 */
 export const breakdownOperationSchema = z.discriminatedUnion('type', [
@@ -215,7 +228,7 @@ export const breakdownOperationSchema = z.discriminatedUnion('type', [
 
   op('edit_props', { props: z.array(nameSchema).max(DRAFT_PROPS_MAX) }),
   /** 看过了，不用处理。 */
-  op('dismiss', { key: z.string().min(1).max(500) }),
+  op('dismiss', { key: textSchema().min(1).max(DISMISS_KEY_MAX_LENGTH) }),
 ]);
 export type BreakdownOperation = z.infer<typeof breakdownOperationSchema>;
 export type OperationType = BreakdownOperation['type'];
@@ -223,7 +236,18 @@ export type OperationType = BreakdownOperation['type'];
 export const breakdownChangesSchema = z.strictObject({
   version: versionSchema,
   saveId: saveIdSchema,
-  operations: z.array(breakdownOperationSchema).min(1, '没有要修改的内容').max(200),
+  operations: z
+    .array(breakdownOperationSchema)
+    .min(1, '没有要修改的内容')
+    .max(OPERATIONS_MAX, `一次最多保存 ${OPERATIONS_MAX} 处修改，请分几次保存`)
+    .refine(
+      (operations) =>
+        operations.reduce(
+          (sum, one) => sum + ('paragraphs' in one ? one.paragraphs.length : 0),
+          0,
+        ) <= OPERATION_PARAGRAPHS_MAX,
+      `一次最多处理 ${OPERATION_PARAGRAPHS_MAX} 段原文，请分几次保存`,
+    ),
 });
 export const breakdownRevertSchema = z.strictObject({
   version: versionSchema,
@@ -292,11 +316,9 @@ export function mentionedIn(
   source: ScriptSource,
   shot: DraftShot,
 ): Set<string> {
-  const all = content.characters.flatMap(writtenNamesOf);
+  const find = mentionFinder(content.characters.flatMap(writtenNamesOf));
   return new Set(
-    shot.paragraphs.flatMap((number) => [
-      ...mentionedNames(source.paragraphs[number - 1] ?? '', all),
-    ]),
+    shot.paragraphs.flatMap((number) => [...find(source.paragraphs[number - 1] ?? '')]),
   );
 }
 
