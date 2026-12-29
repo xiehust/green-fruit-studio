@@ -2,7 +2,7 @@ import { request } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { promisify } from 'node:util';
 import { expect } from 'vitest';
-import { ORIGIN, type Studio } from './studio.ts';
+import type { Studio } from './studio.ts';
 
 /** 和数据库连接池的 10 个连接比，留出锁表和查询用的。 */
 const TOGETHER_MAX = 8;
@@ -41,7 +41,11 @@ export async function leaveWhileReading(
       const uploads = Array.from({ length: together }, () => {
         const upload = request({
           ...{ host: '127.0.0.1', port, method: 'POST', agent: false, path: path() },
-          headers: { origin: ORIGIN, cookie, 'content-type': 'application/octet-stream' },
+          headers: {
+            origin: `http://127.0.0.1:${port}`,
+            cookie,
+            'content-type': 'application/octet-stream',
+          },
         });
         upload.on('error', () => {});
         upload.end(body);
