@@ -74,10 +74,10 @@ export async function submitJobs(
     /** 用哪个供应商的密钥。模拟的没有。 */
     providerId?: string | null;
     /**
-     * 报价时，这一段还有哪些真实的任务没有结果或没有下载下来。锁住作品之后再核对一次：
+     * 报价时看过这一段的哪些真实任务，见 readPendingVideos 的 seen。锁住作品之后再核对一次：
      * 两个页面同时提交时，后一个要先看到提醒。
      */
-    pending?: { segmentId: string; jobIds: string[] };
+    pending?: { segmentId: string; seen: string[] };
     jobs: NewJob[];
   },
 ): Promise<void> {
@@ -96,9 +96,8 @@ export async function submitJobs(
     if (existing.length > 0) return;
 
     if (pending) {
-      const { waiting, paid } = await readPendingVideos(trx, pending.segmentId);
-      const now = [...waiting, ...paid].map(({ id }) => id);
-      if (now.join() !== pending.jobIds.join()) {
+      const { seen } = await readPendingVideos(trx, pending.segmentId);
+      if (seen.join() !== pending.seen.join()) {
         throw new SubmissionError('quote_changed', '这一段刚刚又提交过一个任务');
       }
     }

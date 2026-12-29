@@ -111,31 +111,22 @@ test.each([0.9, 0.5, 0.2])(
   },
 );
 
-test('大小或时长和供应商说的不同，也不当成完成', async () => {
+test('大小和供应商说的不同，不当成完成', async () => {
   const { shot } = await me.newReadyShot();
-  let round = 0;
+  let isWrong = true;
   start({
     video: (real) => ({
       download: async (...args) => {
         const { content, bytes } = await real.download(...args);
-        return { content, bytes: round === 0 ? (bytes ?? 0) + 1 : bytes };
-      },
-      query: async (...args) => {
-        const status = await real.query(...args);
-        if (round !== 1 || status.status !== 'succeeded') return status;
-        return { ...status, usage: { ...status.usage, seconds: 6 } };
+        return { content, bytes: isWrong ? (bytes ?? 0) + 1 : bytes };
       },
     }),
   });
   const job = await me.submitVideo(shot);
-  expect((await wait(job, 'download_failed')).problem).toContain('供应商说有');
-  round = 1;
-  await me.post(`/api/jobs/${job.id}/retry-download`);
-  await expect
-    .poll(async () => (await me.readJob(job.id)).problem, { timeout: 15_000 })
-    .toMatch(/供应商说的是 6 秒$/);
-  expect((await wait(job, 'download_failed')).result).toBeNull();
-  round = 2;
+  const stopped = await wait(job, 'download_failed');
+  expect(stopped.problem).toContain('供应商说有');
+  expect(stopped.result).toBeNull();
+  isWrong = false;
   await me.post(`/api/jobs/${job.id}/retry-download`);
   await wait(job, 'succeeded');
 });
@@ -299,12 +290,13 @@ test('入库失败时结果也留着，之后能重试', async () => {
   expect([await requests(), await received()]).toEqual([2, []]);
 });
 
-test('按实际用量结算，不是按预计：少了、多了都照供应商给的算', async () => {
+test('和请求差不到半秒时按实际用量结算，不是按预计：少了、多了都照供应商给的算', async () => {
   const { shot } = await me.newReadyShot();
   const { shot: speaking } = await me.newReadyShot({ texts: ['好。'] });
   const usages = [
-    // 4 秒，图片没有超过 5 张。
-    { usage: { seconds: 4, images: 4 }, cents: 200 },
+    // 4.6 秒，图片没有超过 5 张。
+    { usage: { seconds: 4.6, images: 4 }, cents: 230 },
+    { usage: { seconds: 5.4, images: 4 }, cents: 270 },
     // 5 秒，7 张图，超出 2 张。
     { usage: { seconds: 5, images: 7 }, cents: 290 },
   ];
@@ -514,12 +506,12 @@ test('归还编号时，那一个已经结算过的，恢复成占用预计费�
     query: async () => ({
       status: 'succeeded',
       resultUrl: 'simulated://x/1',
-      usage: { seconds: 4, images: 4 },
+      usage: { seconds: 4.6, images: 4 },
     }),
   });
   const taken = { action: 'provider_id', providerJobId } as const;
   await transitions.resolveUnknown(studio.db, first, taken, me.account.id, null);
-  expect((await wait(first, 'download_failed')).costCents).toBe(200);
+  expect((await wait(first, 'download_failed')).costCents).toBe(230);
   answer();
   await wait(second, 'download_failed');
   expect(await me.readJob(first.id)).toMatchObject({
@@ -530,7 +522,7 @@ test('归还编号时，那一个已经结算过的，恢复成占用预计费�
   // 实际只生成了一次，只结算一次。
   expect((await me.shotJobs(shot.id)).spending.simulated).toEqual({
     reservedCents: 250,
-    settledCents: 200,
+    settledCents: 230,
   });
 });
 

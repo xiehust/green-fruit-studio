@@ -194,6 +194,7 @@ test('没收到回答时可以不要那一份：没有送到的就能改交别�
   const unclear = panel(page).getByRole('region', { name: UNCLEAR });
   await unclear.getByRole('button', { name: '不要那一份了' }).click();
   await expect(unclear).toHaveCount(0);
+  await expect(panel(page)).toContainText('如果它晚一点才到，仍然可能提交');
   await panel(page).getByRole('radio', { name: /批量/ }).check();
 
   // 服务器收下了，但是提交的回答和之后的读取都断了。
@@ -206,10 +207,99 @@ test('没收到回答时可以不要那一份：没有送到的就能改交别�
   });
   await pay(page).click();
   await expect(unclear).toContainText('MAGI-2（批量），1.50 元');
+  // 没有查到，就不能当成没有提交。
+  await unclear.getByRole('button', { name: '不要那一份了' }).click();
+  await expect(unclear).toContainText('还是连不上，没有查到上次的结果');
+  await expect(pay(page)).toBeDisabled();
   offline = false;
   await unclear.getByRole('button', { name: '不要那一份了' }).click();
   await expect(panel(page)).toContainText('上次已经提交成功：MAGI-2（批量），1.50 元');
   await expect(records(page).getByRole('article')).toHaveCount(1);
+});
+
+test('断网时点“不要那一份了”：提示还在；上次那一份做完、网好了之后会说明，不会再花一次', async ({
+  page,
+  context,
+}) => {
+  test.slow();
+  const action = '抬起伞沿，断网';
+  await setStep(action, 'finished');
+  await openReadyShot(page, { name: '断网', action });
+  await pickMagi(page);
+  let received = '';
+  await page.route(videosUrl, async (route) => {
+    received = (await (await route.fetch()).json()).id;
+    await context.setOffline(true);
+    await route.abort();
+  });
+  await pay(page).click();
+  const unclear = panel(page).getByRole('region', { name: UNCLEAR });
+  await expect(unclear).toContainText('不确定上次有没有提交成功：MAGI-2（批量），1.50 元');
+  await unclear.getByRole('button', { name: '不要那一份了' }).click();
+  await expect(unclear).toContainText('还是连不上，没有查到上次的结果，请稍后再试');
+  await expect(unclear).toBeInViewport();
+  await expect(pay(page)).toBeDisabled();
+
+  // 上次那一份在这期间做完了。不经过页面，直接问服务器。
+  const statusOf = async () =>
+    (await (await page.request.get(`/api/jobs/${received}`)).json()).status;
+  await expect.poll(statusOf, { timeout: 45_000 }).toBe('succeeded');
+  await expect(unclear).toBeVisible();
+  // 网一恢复就自己去查，不用刷新。
+  await context.setOffline(false);
+  await expect(panel(page)).toContainText('上次已经提交成功：MAGI-2（批量），1.50 元', SLOW);
+  await expect(page.getByRole('button', { name: '选用候选 1' })).toBeVisible();
+  await expect(records(page).getByRole('article')).toHaveCount(1);
+  await expect(records(page)).toContainText('一共真实花费 1.50 元');
+  await expect(pay(page)).toBeEnabled();
+});
+
+test('提交成功、但之后没有读到最新的任务：不能再点，重新读到之后才能', async ({ page }) => {
+  const action = '抬起伞沿，读不到';
+  await setStep(action, 'running');
+  await openReadyShot(page, { name: '读不到', action });
+  await pickMagi(page);
+  let offline = false;
+  for (const url of ['**/api/shots/*/jobs', '**/api/segments/*/preview']) {
+    await page.route(url, (route) => (offline ? route.abort() : route.fallback()));
+  }
+  await page.route(videosUrl, async (route) => {
+    offline = true;
+    await route.continue();
+  });
+  await pay(page).click();
+  await expect(panel(page)).toContainText('没有读到最新的任务和报价，先不能提交');
+  await expect(pay(page)).toBeDisabled();
+  offline = false;
+  await panel(page).getByRole('button', { name: '重新读取' }).click();
+  await expect(panel(page)).toContainText('这一段还有 1 个任务（批量）没有结果', SLOW);
+  await pay(page).click();
+  await answer(page, '两份都可能扣费', '取消');
+  await expect(records(page).getByRole('article')).toHaveCount(1);
+});
+
+test('没有送到之后换成别的模型，再试原来那一份：写明没有提交的是哪一份', async ({ page }) => {
+  await openReadyShot(page, { name: '换了模型再试' });
+  await pickMagi(page);
+  await dropNextRequest(page, videosUrl);
+  await pay(page).click();
+  const unclear = panel(page).getByRole('region', { name: UNCLEAR });
+  await expect(unclear).toBeVisible();
+  await choose(panel(page).getByLabel('视频模型'), '模拟 MiniMax H3');
+  await unclear.getByRole('button', { name: /^再试上次那一份/ }).click();
+  await expect(panel(page).getByRole('alert')).toContainText(
+    '上次那一份（MAGI-2（批量），1.50 元）没有提交：',
+  );
+  await expect(records(page).getByRole('article')).toHaveCount(0);
+});
+
+test('用键盘上传录音之后，焦点还在上传的地方', async ({ page }) => {
+  await openReadyShot(page, { name: '键盘上传', text: '你来了。' });
+  const input = speech(page).getByLabel('给“你来了。”上传录音');
+  await input.focus();
+  await uploadRecording(page, '你来了。');
+  await expect(speech(page).getByText('自己上传', { exact: true })).toBeVisible(SLOW);
+  await expect(input).toBeFocused();
 });
 
 test('默认的模型被别人换成会花钱的：提交之前要问；换了账户、上限变高都再问一次', async ({

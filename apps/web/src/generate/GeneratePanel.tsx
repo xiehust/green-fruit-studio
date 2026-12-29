@@ -8,7 +8,7 @@ import {
   type VideoMode,
   type VideoModelOption,
 } from '@green-fruit/shared';
-import { Sparkles, Wallet } from 'lucide-react';
+import { RotateCw, Sparkles, Wallet } from 'lucide-react';
 import { useState } from 'react';
 import { BudgetSummary } from '../BudgetSummary.tsx';
 import { JumpButton } from '../JumpButton.tsx';
@@ -41,8 +41,10 @@ export interface GeneratePanelProps {
   unsettled: Job | undefined;
   /** 有没保存的改动，生成的会是旧内容。 */
   unsaved: boolean;
-  /** 换了模型或提交之后，不管成不成功都调用，重新读取报价和任务。 */
-  onChanged: () => Promise<void>;
+  /** 最近一次没有读到最新的任务或报价时的原因。这时不能提交，不然可能不知不觉再花一次。 */
+  stale: string;
+  /** 换了模型或提交之后，不管成不成功都调用，重新读取报价和任务，返回有没有真的读到。 */
+  read: () => Promise<boolean>;
 }
 
 /** 生成一段视频：选模型和方式，看报价和检查，提交。只依赖传进来的内容，别的页面也能用。 */
@@ -55,14 +57,15 @@ export function GeneratePanel({
   running,
   unsettled,
   unsaved,
-  onChanged,
+  stale,
+  read,
   models,
 }: GeneratePanelProps) {
   const [scenario, setScenario] = useState<Scenario>('success');
   /** 这一次改用的方式。没有改就用作品默认的。 */
   const [chosen, setChosen] = useState<VideoMode | null>(null);
   const url = `/api/segments/${segmentId}/videos`;
-  const { submit, busy, problem, unconfirmed, blocked } = useSubmission(url, jobs, onChanged);
+  const { submit, busy, problem, unconfirmed, blocked } = useSubmission(url, jobs, read);
   const confirm = useConfirm();
   const confirmReal = useRealModelConfirm(workId, budget.limitCents);
   const model = models.find(({ id }) => id === preview.videoModel);
@@ -71,7 +74,8 @@ export function GeneratePanel({
   const mode = chosen && modes.includes(chosen) ? chosen : usual;
   const offer = preview.offers.find((one) => one.mode === mode);
   const isReal = model !== undefined && !model.simulated;
-  const disabled = busy || blocked || unsaved || !offer || budget.limitCents === null;
+  const disabled =
+    busy || blocked || unsaved || stale !== '' || !offer || budget.limitCents === null;
 
   async function generate() {
     if (!offer || !model) return;
@@ -105,7 +109,7 @@ export function GeneratePanel({
         segmentId={segmentId}
         preview={preview}
         models={models}
-        onChanged={onChanged}
+        onChanged={read}
       />
       {model && modes.length > 1 && (
         <ModeCards
@@ -158,6 +162,16 @@ export function GeneratePanel({
       <BudgetSummary budget={budget} workId={workId} real={isReal} />
       <Problem text={problem} />
       <UnconfirmedNotice unconfirmed={unconfirmed} busy={busy} />
+      {stale !== '' && !blocked && (
+        <Notice tone="warning">
+          <p>没有读到最新的任务和报价，先不能提交，免得不知不觉再花一次。</p>
+          <div className="actions">
+            <Button size="small" icon={RotateCw} onClick={() => void read()}>
+              重新读取
+            </Button>
+          </div>
+        </Notice>
+      )}
       {unsettled && <Unsettled job={unsettled} />}
       {isReal && offer && (
         <p className="paid-note">

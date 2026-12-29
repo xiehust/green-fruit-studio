@@ -12,12 +12,22 @@ export function UnconfirmedNotice({
   busy: boolean;
 }) {
   if (!unconfirmed) return null;
-  const { what, reason, landed, resend, drop } = unconfirmed;
-  if (landed) {
+  const { what, reason, state, resend, drop } = unconfirmed;
+  if (state === 'landed') {
     return (
       <Notice tone="success">
         <p role="status">
           <strong>上次已经提交成功：{what}。</strong>不用再提交，进展见下面的生成记录。
+        </p>
+      </Notice>
+    );
+  }
+  if (state === 'dropped') {
+    return (
+      <Notice tone="info">
+        <p role="status">
+          没有查到上次那一份（{what}
+          ），可以提交别的了。如果它晚一点才到，仍然可能提交，请过一会儿刷新看看。
         </p>
       </Notice>
     );

@@ -711,6 +711,9 @@ test.each<[number | null, string]>([
   // 没有超过模型能生成的，但和请求的差很多。
   [30, '供应商说有 30 秒，和请求的差太多'],
   [2, '供应商说有 2 秒，和请求的差太多'],
+  // 差 1 秒也不行：检查文件时差半秒就不收，结算不能比它松。
+  [4, '供应商说有 4 秒，和请求的差太多'],
+  [6, '供应商说有 6 秒，和请求的差太多'],
   [1e12, '供应商说有 1000000000000 秒，和请求的差太多'],
 ])('供应商给的时长是 %s：视频照样下载，按请求的时长结算并写明', async (duration, why) => {
   context.fake.state.outputDuration = duration;
@@ -735,6 +738,23 @@ test('旧报价：别的页面刚提交过，要看过提醒才能再提交', as
   expect((await post(0)).statusCode).toBe(201);
   const stale = await post(1);
   expect([stale.statusCode, stale.json().error]).toEqual([409, 'quote_changed']);
+  expect((await submit()).status).toBe('queued');
+});
+
+test('旧报价：别的页面提交的那一个已经做完、没有刷新的页面也不能再提交', async () => {
+  const { me, shot } = context;
+  const { quote } = await me.preview(shot);
+  const post = () =>
+    me.send('POST', `/api/segments/${shot.segment.id}/videos`, {
+      body: { requestId: crypto.randomUUID(), fingerprint: quote?.fingerprint },
+    });
+  await start();
+  const first = await post();
+  expect(first.statusCode).toBe(201);
+  await wait(first.json<Job>(), 'succeeded');
+  const stale = await post();
+  expect([stale.statusCode, stale.json().error]).toEqual([409, 'quote_changed']);
+  expect((await me.shotJobs(shot.id)).jobs).toHaveLength(1);
   expect((await submit()).status).toBe('queued');
 });
 

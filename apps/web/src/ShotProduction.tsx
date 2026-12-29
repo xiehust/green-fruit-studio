@@ -14,7 +14,7 @@ import {
   type VideoModelOption,
 } from '@green-fruit/shared';
 import { Check, History, Mic, RefreshCw, Upload } from 'lucide-react';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { BudgetMissing } from './BudgetSummary.tsx';
 import { Candidates } from './Candidates.tsx';
@@ -38,6 +38,7 @@ import { Panel } from './ui/Panel.tsx';
 import { useLatest } from './useLatest.ts';
 import { useLoad } from './useLoad.ts';
 import { usePolling } from './usePolling.ts';
+import { useRefreshOnReturn } from './useRefreshOnReturn.ts';
 import { useSubmission } from './useSubmission.ts';
 
 interface Props {
@@ -138,12 +139,20 @@ function Production({
   const generating = running.length > 0;
   const finished = useFinished(generating, jobs.latest.candidates.length);
   const unsettled = videos.find((job) => ATTENTION_STATUSES.includes(job.status));
-  const refresh = async () => {
-    await Promise.all([refreshJobs(), refreshPreview()]);
-  };
+  const { read: readJobs } = jobs;
+  const { read: readPreview } = preview;
+  const read = useCallback(async () => {
+    const results = await Promise.all([readJobs(), readPreview()]);
+    return results.every(Boolean);
+  }, [readJobs, readPreview]);
+  const refresh = useCallback(async () => {
+    await read();
+  }, [read]);
+  useRefreshOnReturn(refresh);
+  const stale = jobs.problem || preview.problem;
   return (
     <>
-      <RefreshProblem problem={jobs.problem || preview.problem} refresh={refresh} />
+      <RefreshProblem problem={stale} refresh={refresh} />
       <p className="visually-hidden" aria-live="polite">
         {finished}
       </p>
@@ -172,7 +181,9 @@ function Production({
           characters={characters}
           jobs={jobs.latest}
           unsaved={unsaved}
-          onSubmitted={refresh}
+          stale={stale !== ''}
+          read={read}
+          onChanged={refresh}
         />
       )}
       <GeneratePanel
@@ -185,7 +196,8 @@ function Production({
         running={running}
         unsettled={unsettled}
         unsaved={unsaved}
-        onChanged={refresh}
+        stale={stale}
+        read={read}
       />
       <Panel
         aria-label="这个镜头的生成记录"
@@ -231,13 +243,18 @@ function SpeechCard({
   characters,
   jobs,
   unsaved,
-  onSubmitted,
+  stale,
+  read,
+  onChanged,
 }: {
   shot: Shot;
   characters: Character[];
   jobs: ShotJobs;
   unsaved: boolean;
-  onSubmitted: () => Promise<void>;
+  /** 没有读到最新的任务，这时不能提交。 */
+  stale: boolean;
+  read: () => Promise<boolean>;
+  onChanged: () => Promise<void>;
 }) {
   const [scenario, setScenario] = useState<Scenario>('success');
   const {
@@ -246,9 +263,9 @@ function SpeechCard({
     problem,
     unconfirmed,
     blocked: isUnclear,
-  } = useSubmission(`/api/shots/${shot.id}/speech`, jobs.jobs, onSubmitted);
+  } = useSubmission(`/api/shots/${shot.id}/speech`, jobs.jobs, read);
   const noBudget = jobs.budget.limitCents === null;
-  const blocked = busy || isUnclear || unsaved || noBudget;
+  const blocked = busy || isUnclear || unsaved || stale || noBudget;
   const rows = shot.lines.flatMap((line) => {
     const speech = jobs.lines.find((one) => one.lineId === line.id);
     const name = characters.find((one) => one.id === line.characterId)?.name ?? '';
@@ -306,13 +323,13 @@ function SpeechCard({
               <Takes
                 speech={speech}
                 text={line.text}
-                onChanged={onSubmitted}
+                onChanged={onChanged}
                 upload={
                   <UploadRecording
                     speech={speech}
                     text={line.text}
                     disabled={unsaved}
-                    onChanged={onSubmitted}
+                    onChanged={onChanged}
                   />
                 }
                 redo={(label) =>

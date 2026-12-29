@@ -15,11 +15,14 @@ interface Attempt {
 export interface Unconfirmed {
   what: string;
   reason: string;
-  /** 已经在任务记录里找到，确定提交成功了。 */
-  landed: boolean;
+  /**
+   * unsure：还不知道。landed：已经在任务记录里找到，确定提交成功了。
+   * dropped：真的查过，没有找到，人也不要它了。之后又找到时变成 landed。
+   */
+  state: 'unsure' | 'landed' | 'dropped';
   /** 原样再发一次。服务器认得请求编号，不会多提交一份。 */
   resend: () => Promise<void>;
-  /** 不要那一份了。先重新读取一次，其实成功了就会说明。 */
+  /** 不要那一份了。先重新读取一次，其实成功了就会说明；没有读到就不算。 */
   drop: () => Promise<void>;
 }
 
@@ -31,56 +34,60 @@ export function useSubmission(
   url: string,
   /** 现在的任务，用来认出上一次其实成功了。 */
   jobs: readonly Pick<Job, 'requestId'>[],
-  onSettled: () => Promise<void>,
+  /** 提交之后重新读取任务和报价，返回有没有真的读到。 */
+  read: () => Promise<boolean>,
 ) {
   const [attempt, setAttempt] = useState<Attempt | null>(null);
-  /** 不要的那一次。之后又出现在记录里，照样要说明。 */
   const [isDropped, setDropped] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   const landed = attempt !== null && jobs.some((job) => job.requestId === attempt.requestId);
 
-  async function send(next: Omit<Attempt, 'reason'>) {
+  async function send(next: Omit<Attempt, 'reason'>, isAgain = false) {
     setBusy(true);
     setProblem('');
     let unknown: Attempt | null = null;
+    let refused = '';
     try {
       await api('POST', url, { body: { requestId: next.requestId, ...next.body } });
     } catch (error) {
       if (!(error instanceof ApiFailure)) throw error;
-      if (error.uncertain) unknown = { ...next, reason: error.message };
-      else setProblem(error.message);
+      const { uncertain, message } = error;
+      if (uncertain) unknown = { ...next, reason: message };
+      // 现在选的可能已经不是那一份，所以写明说的是哪一份。
+      else refused = isAgain ? `上次那一份（${next.what}）没有提交：${message}` : message;
     }
-    // 先重新读取，多半马上就知道其实成功了，不用先说“不确定”。
-    await onSettled();
+    // 先重新读取，多半马上就知道其实成功了，不用先说“不确定”。没有读到时不能再提交，见 stale。
+    await read();
+    setProblem(refused);
     setAttempt(unknown);
     setDropped(false);
     setBusy(false);
   }
   async function drop() {
     setBusy(true);
-    await onSettled();
-    setDropped(true);
+    if (await read()) setDropped(true);
+    else {
+      const reason = '还是连不上，没有查到上次的结果，请稍后再试';
+      setAttempt((now) => now && { ...now, reason });
+    }
     setBusy(false);
   }
 
-  const isShown = landed || !isDropped;
-  const unconfirmed: Unconfirmed | null =
-    attempt && isShown
-      ? {
-          what: attempt.what,
-          reason: attempt.reason,
-          landed,
-          resend: () => send(attempt),
-          drop,
-        }
-      : null;
+  const state = landed ? 'landed' : isDropped ? 'dropped' : 'unsure';
+  const unconfirmed: Unconfirmed | null = attempt && {
+    what: attempt.what,
+    reason: attempt.reason,
+    state,
+    resend: () => send(attempt, true),
+    drop,
+  };
   return {
     submit: (body: object, what: string) => send({ requestId: crypto.randomUUID(), body, what }),
     busy,
     problem,
     unconfirmed,
     /** 还没有弄清上一次的结果，不能提交别的。 */
-    blocked: unconfirmed !== null && !landed,
+    blocked: unconfirmed?.state === 'unsure',
   };
 }

@@ -21,7 +21,7 @@ export function ModelPicker({
   limitCents: number | null;
   preview: SegmentPreview;
   models: VideoModelOption[];
-  onChanged: () => Promise<void>;
+  onChanged: () => Promise<unknown>;
 }) {
   const { run, busy, problem } = useAction();
   const { own, workDefault } = preview.modelChoice;

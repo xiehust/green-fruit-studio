@@ -1,4 +1,5 @@
 import { transitions } from '@green-fruit/jobs';
+import { DURATION_TOLERANCE_MS } from '@green-fruit/media';
 import {
   type MaterialFile,
   modeOf,
@@ -234,8 +235,8 @@ const isOtherAccount = (job: JobRow, vendor: VideoVendor) =>
 const OTHER_ACCOUNT =
   '提交之后换过密钥，现在的密钥查不到这个任务，它可能属于另一个账户。请换回原来的密钥，会自动接着查';
 
-/** 供应商说的时长和请求的相差不超过这么多秒，才照它结算。 */
-const USAGE_TOLERANCE_SECONDS = 1;
+/** 供应商说的时长和请求的相差不超过这么多秒，才照它结算。和检查文件用同一个标准，免得结算认了、检查又不认。 */
+const USAGE_TOLERANCE_SECONDS = DURATION_TOLERANCE_MS / 1000;
 
 /**
  * 用量来自供应商，可能缺失，也可能不对。每次都写明了要多长，所以差得多就不能拿来结算：请求 5 秒却按

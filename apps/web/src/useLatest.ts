@@ -8,21 +8,36 @@ import { ApiFailure, api } from './api.ts';
 export function useLatest<T>(loaded: T, url: string) {
   const [latest, setLatest] = useState(loaded);
   const [problem, setProblem] = useState('');
-  const current = useRef<AbortController | null>(null);
+  const current = useRef<{ controller: AbortController; done: Promise<boolean> } | null>(null);
 
-  const refresh = useCallback(async () => {
-    current.current?.abort();
+  /**
+   * 重新读取，返回有没有真的读到。要靠最新的内容决定能不能花钱时用它：没有读到，就不能当成没有变化。
+   * 途中又有新的读取时，以新的那次为准。
+   */
+  const read = useCallback((): Promise<boolean> => {
+    current.current?.controller.abort();
     const controller = new AbortController();
-    current.current = controller;
-    try {
-      const data = await api<T>('GET', url, { signal: controller.signal });
-      if (controller.signal.aborted) return;
-      setLatest(data);
-      setProblem('');
-    } catch (error) {
-      if (!(error instanceof ApiFailure)) throw error;
-      if (!controller.signal.aborted) setProblem(error.message);
-    }
+    const newer = () => current.current?.done ?? false;
+    const load = async () => {
+      try {
+        const data = await api<T>('GET', url, { signal: controller.signal });
+        if (controller.signal.aborted) return newer();
+        setLatest(data);
+        setProblem('');
+        return true;
+      } catch (error) {
+        if (!(error instanceof ApiFailure)) throw error;
+        if (controller.signal.aborted) return newer();
+        setProblem(error.message);
+        return false;
+      }
+    };
+    const done = load();
+    current.current = { controller, done };
+    return done;
   }, [url]);
-  return { latest, refresh, problem };
+  const refresh = useCallback(async () => {
+    await read();
+  }, [read]);
+  return { latest, refresh, read, problem };
 }

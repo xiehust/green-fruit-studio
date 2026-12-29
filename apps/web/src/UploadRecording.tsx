@@ -73,28 +73,31 @@ export function UploadRecording({
 
   return (
     <>
-      {busy ? (
-        <span className="muted" role="status">
-          正在上传并检查录音…
+      {/* 上传途中也留着，只换文字。拿掉的话，用键盘的人会丢掉焦点，要从页面开头走回来。 */}
+      <label className="button small" aria-disabled={disabled || busy || undefined}>
+        <Upload size={14} aria-hidden />
+        {busy ? '正在上传并检查录音…' : '上传录音'}
+        <input
+          type="file"
+          className="visually-hidden"
+          aria-label={`给“${text}”上传录音`}
+          accept={RECORDING_ACCEPT}
+          disabled={disabled}
+          onClick={(event) => {
+            if (busy) event.preventDefault();
+          }}
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            // 清空后，再选同一个文件也会触发。
+            event.target.value = '';
+            if (file && !busy) void upload({ file, requestId: crypto.randomUUID(), fingerprint });
+          }}
+        />
+      </label>
+      {busy && (
+        <span className="visually-hidden" role="status">
+          正在上传并检查录音
         </span>
-      ) : (
-        <label className="button small" aria-disabled={disabled || undefined}>
-          <Upload size={14} aria-hidden />
-          上传录音
-          <input
-            type="file"
-            className="visually-hidden"
-            aria-label={`给“${text}”上传录音`}
-            accept={RECORDING_ACCEPT}
-            disabled={disabled}
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              // 清空后，再选同一个文件也会触发。
-              event.target.value = '';
-              if (file) void upload({ file, requestId: crypto.randomUUID(), fingerprint });
-            }}
-          />
-        </label>
       )}
       {unconfirmed && !busy && (
         <Button size="small" icon={RotateCw} onClick={() => void upload(unconfirmed)}>

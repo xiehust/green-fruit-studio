@@ -28,8 +28,8 @@ export interface VideoQuote {
     shot: Pick<Shot, 'id' | 'number'>;
     /** 用哪个供应商的密钥。模拟的为 null。 */
     providerId: string | null;
-    /** 报价时看到的、还没有结果或没有下载下来的真实任务。 */
-    pendingIds: string[];
+    /** 报价时看过的真实任务，见 readPendingVideos 的 seen。 */
+    seenIds: string[];
   } | null;
 }
 
@@ -137,10 +137,10 @@ export function assembleQuote(
     return {
       ...describeMode(spec, runtime),
       cents,
-      // 别的页面刚提交过时，旧报价不能再用，这样才看得到“还有任务没有结果”。
+      // 别的页面又提交过时，旧报价不能再用，不管那一个做完没有。
       fingerprint: fingerprintOf([
         ...[name, simulated, spec.mode, content, input.request, cents],
-        pending.jobIds,
+        pending.seen,
       ]),
     };
   });
@@ -151,7 +151,7 @@ export function assembleQuote(
     unspoken: speechProblems,
     job:
       'providerId' in access && isReady
-        ? { input, shot, providerId: access.providerId, pendingIds: pending.jobIds }
+        ? { input, shot, providerId: access.providerId, seenIds: pending.seen }
         : null,
     preview: {
       ...prepared,
@@ -170,16 +170,16 @@ export function assembleQuote(
 }
 
 interface Pending {
-  jobIds: string[];
+  seen: string[];
   summary: SegmentPreview['pending'];
 }
-const NOTHING_PENDING: Pending = { jobIds: [], summary: { count: 0, modes: [], paid: 0 } };
+const NOTHING_PENDING: Pending = { seen: [], summary: { count: 0, modes: [], paid: 0 } };
 
 /** 同一段里已经花了钱、或者以后可能花钱的真实任务。批量可能要等几天，容易忘记已经交过一次。 */
 async function readPending(db: Kysely<Database>, segmentId: string): Promise<Pending> {
-  const { waiting, paid } = await readPendingVideos(db, segmentId);
+  const { waiting, paid, seen } = await readPendingVideos(db, segmentId);
   return {
-    jobIds: [...waiting, ...paid].map(({ id }) => id),
+    seen,
     summary: {
       count: waiting.length,
       modes: VIDEO_MODES.filter((mode) => waiting.some((row) => row.video_mode === mode)),

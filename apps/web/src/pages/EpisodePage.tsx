@@ -64,9 +64,25 @@ function WithLocations({ episode, url }: { episode: Episode; url: string }) {
   const { state, reload } = useLoad<WorkSettings>(`/api/works/${episode.work.id}/settings`);
   return (
     <LoadedView state={state} reload={reload}>
-      {({ locations }) => <EpisodeEditor loaded={episode} url={url} locations={locations} />}
+      {({ locations }) => <WithProgress loaded={episode} url={url} locations={locations} />}
     </LoadedView>
   );
+}
+
+interface EditorProps {
+  loaded: Episode;
+  url: string;
+  locations: ReferenceSummary[];
+}
+
+/**
+ * 进展和场一起显示。后读到的话，上面多出一块，下面的按钮会在按下和松开之间挪走，点了没反应。
+ * 没有读到进展时照样能编辑，由 EpisodeEditor 说明并重试。
+ */
+function WithProgress(props: EditorProps) {
+  const { state } = useLoad<EpisodeProgress>(`${props.url}/progress`);
+  if (state.status === 'loading') return <p className="loading">正在读取…</p>;
+  return <EpisodeEditor {...props} loadedProgress={state.status === 'ready' ? state.data : null} />;
 }
 
 interface TitleForm {
@@ -77,19 +93,16 @@ function EpisodeEditor({
   loaded,
   url,
   locations,
-}: {
-  loaded: Episode;
-  url: string;
-  locations: ReferenceSummary[];
-}) {
+  loadedProgress,
+}: EditorProps & { loadedProgress: EpisodeProgress | null }) {
   useEnterWork(loaded.work.id, loaded.id);
   // 标题以表单为准，场和镜头以这里为准。
   const { latest, refresh: refreshEpisode, problem } = useLatest(loaded, url);
-  const progress = useLatest<EpisodeProgress | null>(null, `${url}/progress`);
+  const progress = useLatest(loadedProgress, `${url}/progress`);
   const { refresh: refreshProgress } = progress;
   useEffect(() => {
-    void refreshProgress();
-  }, [refreshProgress]);
+    if (!loadedProgress) void refreshProgress();
+  }, [loadedProgress, refreshProgress]);
   usePolling(busiest(progress.latest?.shots ?? []), refreshProgress);
   const refresh = async () => {
     await Promise.all([refreshEpisode(), refreshProgress()]);
