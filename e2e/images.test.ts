@@ -166,7 +166,7 @@ test('手工改过的英文：离开前先问，改回自动的也先问', async
 test.describe('从还没有选图片模型开始', () => {
   test.use(inStudio(PICKING));
 
-  test('去模型页加好 Bedrock、选给角色定稿图，回到造型页就能出图；语言模型也能从这里去选', async ({
+  test('去模型页加好 Bedrock、选给角色和地点，回到造型页出图、换颜色、定稿；语言模型也能从这里去选', async ({
     page,
   }) => {
     test.slow();
@@ -188,6 +188,9 @@ test.describe('从还没有选图片模型开始', () => {
     await choose(card.getByRole('combobox'), '我的 AWS · Stability 图片服务');
     await expect(card).toContainText('每张 0.56 元');
     await expect(card).toContainText('2027-05-09');
+    const place = page.getByRole('region', { name: '地点定稿图' });
+    await choose(place.getByRole('combobox'), '我的 AWS · Stability 图片服务');
+    await expect(place).toContainText('每张 0.56 元');
     const next = page.getByRole('region', { name: '下一步' });
     await next.getByRole('link', { name: '回到设定' }).click();
     await expect(page).toHaveURL(look);
@@ -205,10 +208,20 @@ test.describe('从还没有选图片模型开始', () => {
     await expect(thumb(page, 2)).toBeVisible(SLOW);
     await results(page).getByText('怎么画的').click();
     await expect(results(page)).toContainText('Stability Control Structure');
-    // 地点的用途没有选，还是模拟的。
+    await button(page, '换颜色').click();
+    const recolor = page.getByRole('region', { name: '换颜色' });
+    await choose(recolor.getByLabel('给什么换', { exact: true }), '头发');
+    await choose(recolor.getByLabel('换成什么颜色', { exact: true }), '酒红');
+    await recolor.getByRole('button', { name: '花 0.56 元 换颜色' }).click();
+    await expect(thumb(page, 3)).toBeVisible(SLOW);
+    await button(page, '放进图位').click();
+    await expect(slot(page, '脸部特写')).toBeVisible();
+    await approveButton(page).click();
+    await expect(page.getByText('当前内容就是第 1 版定稿')).toBeVisible();
+
     await openStep(page, '设定');
     await createItem(page, '新建地点', '旧站台', '雨后');
-    await expect(bar(page)).toContainText('现在是模拟的');
+    await expect(bar(page)).toContainText('真实花费');
   });
 });
 

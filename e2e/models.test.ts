@@ -212,7 +212,7 @@ test.describe('从添加到用起来', () => {
     const tabTo = async (name: string | RegExp, role: Parameters<Page['getByRole']>[0]) => {
       // 供应商和模型的按钮，每一家都有，要的是正在看的那一家的。
       const inside = opened(page).getByRole(role, { name });
-      const target = (await inside.count()) > 0 ? inside : page.getByRole(role, { name });
+      const target = ((await inside.count()) > 0 ? inside : page.getByRole(role, { name })).first();
       // 别的测试也在添加供应商，前面可能有很多家。
       for (let step = 0; step < 600; step += 1) {
         await page.keyboard.press('Tab');
@@ -1164,7 +1164,9 @@ test('图片：角色和地点分别选；同一家也用在语言里，停用�
       ...settings,
       providers: [BEDROCK],
       purposes: [
-        ...settings.purposes.map((one) => ({ ...one, modelId: null })),
+        ...settings.purposes
+          .filter(({ purpose }) => purpose === 'split_script')
+          .map((one) => ({ ...one, modelId: null })),
         ...(['image_prompt', 'look_image', 'location_image'] as const).map(add),
       ],
       imageModels: [imageModel('甲', 56), imageModel('乙', null)],
