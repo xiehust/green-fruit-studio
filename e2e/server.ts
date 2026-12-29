@@ -10,6 +10,9 @@ import { postgresEnv, startPostgres } from '../test/support/postgres.ts';
 import { startImageProvider } from './image-provider.ts';
 import { startE2eSandAi } from './sand-ai.ts';
 import {
+  AGENT,
+  AGENT_DOOR,
+  AGENT_SOCKET,
   IMAGE_PROVIDER_PORT,
   IMAGES,
   MAIN,
@@ -35,6 +38,10 @@ const stopTextProviders = await startTextProviders();
 const imageProvider = await startImageProvider();
 const mediaRoot = await mkdtemp(join(tmpdir(), 'green-fruit-media-'));
 
+// 上次被强行中断时可能留下。
+await rm(AGENT_DOOR, { recursive: true, force: true });
+await mkdir(AGENT_DOOR, { mode: 0o700 });
+
 type Studio = (typeof STUDIOS)[number];
 const envOf = ({ name, port }: Studio): NodeJS.ProcessEnv & { MEDIA_DIR: string } => ({
   PATH: process.env.PATH,
@@ -54,6 +61,7 @@ const envOf = ({ name, port }: Studio): NodeJS.ProcessEnv & { MEDIA_DIR: string 
   ...([IMAGES.name, PICKING.name].includes(name)
     ? { E2E_BEDROCK: `http://127.0.0.1:${IMAGE_PROVIDER_PORT}` }
     : {}),
+  ...(name === AGENT.name ? { AGENT_SOCKET } : {}),
 });
 type Env = ReturnType<typeof envOf>;
 
@@ -114,4 +122,5 @@ try {
   await stopTextProviders();
   await imageProvider.stop();
   await rm(mediaRoot, { recursive: true });
+  await rm(AGENT_DOOR, { recursive: true, force: true });
 }

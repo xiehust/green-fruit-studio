@@ -253,6 +253,13 @@ async function main(args: string[]): Promise<number> {
       else console.log('启动：gfs start');
       return 0;
     }
+    // 由 Claude Code 或 Codex 启动。用到才载入，别的命令不用等它。
+    case 'mcp': {
+      const { serveMcp } = await import('./mcp.ts');
+      await serveMcp(home);
+      // 不等还开着的连接。
+      return process.exit(0);
+    }
     // 下面几条由程序自己用。tools 和 switch 由更新的命令交给新的一版做。
     case 'tools': {
       const { values } = options({

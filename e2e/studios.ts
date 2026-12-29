@@ -1,3 +1,6 @@
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 /**
  * 端到端测试用的几套 studio，各有自己的数据库、接口服务和后台进程。“拆剧本”用哪个模型，对整个
  * studio 都有效，所以会改它的测试不能和别的共用，否则别人的拆分也会发给那个模型。端口跟着 E2E_PORT 变，
@@ -29,7 +32,12 @@ export const PICKING = studioAt('picking', 70);
 /** 用自己部署的视频模型，假的 vLLM-Omni 在测试进程里，见 self-hosted.test.ts。 */
 export const SELF_HOSTED = studioAt('self_hosted', 80);
 export const SELF_HOSTED_PROVIDER_PORT = port + 81;
-export const STUDIOS = [MAIN, MODELS, SPLITTING, HOME, IMAGES, PICKING, SELF_HOSTED];
+/** 外面的 agent 连得上的一套：它一让停下，对整个 studio 都有效，所以不和别的共用。 */
+export const AGENT = studioAt('agent', 90);
+/** 只有这个用户能进的目录，由 server.ts 建好。 */
+export const AGENT_DOOR = join(tmpdir(), `gf-e2e-door-${port}`);
+export const AGENT_SOCKET = join(AGENT_DOOR, 'agent.sock');
+export const STUDIOS = [MAIN, MODELS, SPLITTING, HOME, IMAGES, PICKING, SELF_HOSTED, AGENT];
 
 /** 测试文件用 test.use(inStudio(MODELS)) 换到另一套。 */
 export const inStudio = ({ url, session }: (typeof STUDIOS)[number]) => ({

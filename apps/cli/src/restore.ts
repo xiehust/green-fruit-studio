@@ -32,7 +32,11 @@ async function readRealJobs(db: Kysely<Database>): Promise<RealJob[]> {
   const { rows } = await sql<RealJob>`
     select id, status, cost_cents, cost_state,
         coalesce((to_jsonb(jobs) ->> 'busy_refusals')::int, 0) as busy_refusals
-      from jobs where not simulated`.execute(db);
+      from jobs where not simulated
+        -- agent 自己拆的剧本没有交给供应商。旧的数据库没有这一列。
+        and not (kind = 'breakdown' and to_jsonb(jobs) ->> 'agent_activity_id' is not null)`.execute(
+    db,
+  );
   return rows;
 }
 

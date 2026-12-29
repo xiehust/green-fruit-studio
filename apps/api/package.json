@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./accounts": "./src/accounts.ts",
+    "./agent": "./src/agent/index.ts",
     "./held": "./src/held-content.ts",
     "./password": "./src/cli/password.ts"
   },

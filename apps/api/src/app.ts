@@ -4,14 +4,23 @@ import cookie from '@fastify/cookie';
 import helmet from '@fastify/helmet';
 import session from '@fastify/session';
 import fastifyStatic from '@fastify/static';
-import { createDatabase } from '@green-fruit/db';
+import { createDatabase, type Database } from '@green-fruit/db';
 import type { MediaStore } from '@green-fruit/media';
-import Fastify, { type FastifyServerOptions } from 'fastify';
+import Fastify, {
+  type FastifyBaseLogger,
+  type FastifyInstance,
+  type FastifyServerOptions,
+} from 'fastify';
+import type { Kysely } from 'kysely';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { addAccessControl, SESSION_MAX_AGE_MS } from './access.ts';
+import { addAgentGate } from './agent/gate.ts';
+import { createOneTransaction } from './agent/one-transaction.ts';
+import { type AgentService, createAgentService } from './agent/service.ts';
 import type { AppConfig } from './config.ts';
 import { ApiError, handleError } from './errors.ts';
+import { agentRoutes } from './routes/agent.ts';
 import { batchRoutes } from './routes/batches.ts';
 import { candidateRoutes } from './routes/candidates.ts';
 import { canvasRoutes } from './routes/canvas.ts';
@@ -36,6 +45,15 @@ import { videoModelRoutes } from './routes/video-models.ts';
 import { workRoutes } from './routes/works.ts';
 import { createSessionStore } from './session-store.ts';
 
+declare module 'fastify' {
+  interface FastifyInstance {
+    /** 接 agent 的门用它，见 agent/door.ts。 */
+    agentService: AgentService;
+    /** agent 用的那一份接口，只给测试看名单对不对。 */
+    agentApp: FastifyInstance;
+  }
+}
+
 const HEALTH_CHECK_TIMEOUT_MS = 3000;
 /** 查询超时后 pg 会丢掉这个连接。没有它，卡住的连接会一直占着连接池，数据库恢复后也用不了。 */
 const HEALTH_CHECK_QUERY = { text: 'select 1', query_timeout: HEALTH_CHECK_TIMEOUT_MS };
@@ -53,7 +71,6 @@ export interface AppOptions {
 
 export async function buildApp({ pool, media, config, webRoot, logStream }: AppOptions) {
   const db = createDatabase(pool);
-  const runtime = config.models;
   const https = config.appOrigin.startsWith('https:');
 
   const logger: FastifyServerOptions['logger'] = {
@@ -69,6 +86,17 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
     routerOptions: { ignoreTrailingSlash: true },
     exposeHeadRoutes: false,
   });
+  const transaction = createOneTransaction(pool);
+  const agentApp = await buildAgentApp({ db: transaction.db, pool, media, config }, app.log);
+  const agent = createAgentService({
+    app: agentApp,
+    transaction,
+    // 网页报告主人在看哪里的那一半接上之前，都当作不知道。
+    readViewing: () => null,
+  });
+  app.addHook('onClose', () => agentApp.close());
+  app.decorate('agentApp', agentApp);
+  app.decorate('agentService', agent);
   // 只接受 JSON，上传图片、录音和剧本的路由另外接受 application/octet-stream。浏览器跨站表单能发出的类型都会被拒绝。
   app.removeContentTypeParser('text/plain');
   app.setErrorHandler(handleError);
@@ -123,28 +151,8 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
       return reply.code(503).send({ status: 'unavailable' });
     }
   });
-  sessionRoutes(app, { db, pool, appOrigin: config.appOrigin });
-  memberRoutes(app, { db });
-  homeRoutes(app, { db, runtime });
-  workRoutes(app, { db, runtime });
-  videoModelRoutes(app, { db, runtime });
-  settingRoutes(app, { db });
-  referenceRoutes(app, { db, media });
-  imageRoutes(app, { db, media, runtime });
-  episodeRoutes(app, { db });
-  canvasRoutes(app, { db, runtime });
-  shotRoutes(app, { db, runtime });
-  scriptRoutes(app, { db, runtime });
-  rescriptRoutes(app, { db, runtime });
-  jobRoutes(app, { db, media, runtime });
-  batchRoutes(app, { db, runtime });
-  regroupRoutes(app, { db });
-  heldJobRoutes(app, { db });
-  recordingRoutes(app, { db, media });
-  candidateRoutes(app, { db, runtime });
-  timelineRoutes(app, { db, runtime });
-  providerRoutes(app, { db, runtime });
-  mediaRoutes(app, { db, media });
+  addRoutes(app, { db, pool, media, config });
+  agentRoutes(app, { agent });
   // 未知接口也要先登录，并且不会落到下面的界面文件上。
   app.all('/api/*', async () => {
     throw new ApiError(404, 'not_found', '没有这个接口');
@@ -179,6 +187,53 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
     throw new ApiError(404, 'not_found', '没有这个地址');
   });
 
+  return app;
+}
+
+interface RouteOptions {
+  db: Kysely<Database>;
+  pool: Pool;
+  media: MediaStore;
+  config: AppConfig;
+}
+/** 全部接口。能不能用由各自的 app 检查：网页的看登录，agent 的看名单。 */
+function addRoutes(app: FastifyInstance, { db, pool, media, config }: RouteOptions) {
+  const runtime = config.models;
+  sessionRoutes(app, { db, pool, appOrigin: config.appOrigin });
+  memberRoutes(app, { db });
+  homeRoutes(app, { db, runtime });
+  workRoutes(app, { db, runtime });
+  videoModelRoutes(app, { db, runtime });
+  settingRoutes(app, { db });
+  referenceRoutes(app, { db, media });
+  imageRoutes(app, { db, media, runtime });
+  episodeRoutes(app, { db });
+  canvasRoutes(app, { db, runtime });
+  shotRoutes(app, { db, runtime });
+  scriptRoutes(app, { db, runtime });
+  rescriptRoutes(app, { db, runtime });
+  jobRoutes(app, { db, media, runtime });
+  batchRoutes(app, { db, runtime });
+  regroupRoutes(app, { db });
+  heldJobRoutes(app, { db });
+  recordingRoutes(app, { db, media });
+  candidateRoutes(app, { db, runtime });
+  timelineRoutes(app, { db, runtime });
+  providerRoutes(app, { db, runtime });
+  mediaRoutes(app, { db, media });
+}
+
+/** agent 用的那一份接口，只在进程里面用，不监听。 */
+async function buildAgentApp(options: RouteOptions, log: FastifyBaseLogger) {
+  const app = Fastify({
+    // 每一步已经由门记了一次，里面调用了哪些接口不再记，只记出错的。
+    loggerInstance: log.child({}, { level: 'warn' }),
+    exposeHeadRoutes: false,
+  });
+  app.setErrorHandler(handleError);
+  addAgentGate(app);
+  addRoutes(app, options);
+  await app.ready();
   return app;
 }
 

@@ -1,12 +1,12 @@
 import type { Provider, TextModelSettings } from '@green-fruit/shared';
 import { CircleAlert, CircleCheck, Cpu, Pencil, Plug, Plus, Trash2 } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState } from 'react';
+import { ago } from '../ago.ts';
 import { Badge } from '../ui/Badge.tsx';
 import { Button, IconButton } from '../ui/Button.tsx';
 import { EmptyState } from '../ui/EmptyState.tsx';
 import { Switch } from '../ui/Field.tsx';
 import { PanelHeader } from '../ui/Panel.tsx';
-import { ago } from './describe.ts';
 import {
   EditModelForm,
   formatUnitPrice,
