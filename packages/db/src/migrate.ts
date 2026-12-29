@@ -6,6 +6,7 @@ import * as episodesAndShots from './migrations/0003_episodes_and_shots.ts';
 import * as characterAliases from './migrations/0004_character_aliases.ts';
 import * as jobs from './migrations/0005_jobs.ts';
 import * as selections from './migrations/0006_selections.ts';
+import * as providers from './migrations/0007_providers.ts';
 import type { Database } from './schema.ts';
 
 // 只能在末尾追加。已经合并的迁移不要改，要调整就写新的一条。
@@ -16,6 +17,7 @@ const migrations: Record<string, Migration> = {
   '0004_character_aliases': characterAliases,
   '0005_jobs': jobs,
   '0006_selections': selections,
+  '0007_providers': providers,
 };
 
 /**

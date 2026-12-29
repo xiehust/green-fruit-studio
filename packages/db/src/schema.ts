@@ -1,11 +1,16 @@
 import type {
   AspectRatio,
+  AuthMethod,
   CameraMove,
+  ConnectionTest,
   CostState,
+  FormatLevel,
   ImagePurpose,
   JobKind,
   JobStatus,
   MediaContentType,
+  Protocol,
+  Purpose,
   Role,
   Scenario,
   ShotSize,
@@ -315,6 +320,50 @@ export interface SimulatedRequestsTable {
   received_at: CreatedAt;
 }
 
+export interface ProvidersTable {
+  id: Fixed<string>;
+  request_id: Fixed<string>;
+  name: string;
+  protocol: Protocol;
+  auth: AuthMethod;
+  base_url: string | null;
+  region: string | null;
+  /** 加密后的密钥。只用 @green-fruit/models/text 的 sealKey 写，不直接读。 */
+  key_ciphertext: Buffer | null;
+  key_nonce: Buffer | null;
+  key_master: string | null;
+  key_last4: string | null;
+  disabled_at: ColumnType<Date | null, never, Date | null>;
+  version: Generated<number>;
+  save_id: string;
+  created_at: CreatedAt;
+}
+
+export interface TextModelsTable {
+  id: Generated<string>;
+  request_id: Fixed<string>;
+  provider_id: Fixed<string>;
+  name: string;
+  sees_images: boolean;
+  input_per_million_cents: number | null;
+  output_per_million_cents: number | null;
+  /** 和 last_test 一样由系统记录，不影响 version。 */
+  format_level: ColumnType<FormatLevel | null, never, FormatLevel | null>;
+  last_test: ColumnType<ConnectionTest | null, never, string | null>;
+  disabled_at: ColumnType<Date | null, never, Date | null>;
+  version: Generated<number>;
+  save_id: string;
+  created_at: CreatedAt;
+}
+
+/** 每个用途的默认模型。每个用途一行，由迁移建好。 */
+export interface PurposeModelsTable {
+  purpose: Fixed<Purpose>;
+  model_id: string | null;
+  version: Generated<number>;
+  save_id: string;
+}
+
 export interface Database {
   users: UsersTable;
   sessions: SessionsTable;
@@ -341,4 +390,7 @@ export interface Database {
   accepted_changes: AcceptedChangesTable;
   received_results: ReceivedResultsTable;
   simulated_requests: SimulatedRequestsTable;
+  providers: ProvidersTable;
+  text_models: TextModelsTable;
+  purpose_models: PurposeModelsTable;
 }

@@ -3,6 +3,7 @@ export * from './errors.ts';
 export * from './images.ts';
 export * from './jobs.ts';
 export * from './media.ts';
+export * from './providers.ts';
 export * from './settings.ts';
 export * from './shots.ts';
 export * from './text.ts';

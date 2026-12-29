@@ -1,0 +1,337 @@
+import { randomUUID } from 'node:crypto';
+import type { Database } from '@green-fruit/db';
+import { TextModelError } from '@green-fruit/models';
+import { connectionOf, probeTextModel, type TextRuntime } from '@green-fruit/models/text';
+import {
+  type ConnectionTest,
+  type ModelSettings,
+  newProviderInputSchema,
+  newTextModelInputSchema,
+  type Provider,
+  PURPOSES,
+  type PurposeSettings,
+  providerChangesSchema,
+  purposeChangesSchema,
+  type TextModelSettings,
+  textModelChangesSchema,
+} from '@green-fruit/shared';
+import type { FastifyInstance } from 'fastify';
+import { type Kysely, sql } from 'kysely';
+import { z } from 'zod';
+import { createOnce } from '../create-once.ts';
+import { isNameTaken, nameTaken, violatesForeignKey } from '../database-errors.ts';
+import { ApiError } from '../errors.ts';
+import {
+  checkConnection,
+  keyColumns,
+  readModelSettings,
+  readProviders,
+  toPurpose,
+  toTextModel,
+} from '../providers.ts';
+
+const idParamsSchema = z.object({ id: z.uuid() });
+const adminOnly = { config: { adminOnly: true } };
+
+/** 供应商、文字模型和每个用途的默认模型。全部只有管理员能用，读取也一样。 */
+export function providerRoutes(
+  app: FastifyInstance,
+  { db, runtime }: { db: Kysely<Database>; runtime: TextRuntime },
+) {
+  const findProvider = async (id: string): Promise<Provider> => {
+    const [provider] = await readProviders(db, runtime, id);
+    if (!provider) throw new ApiError(404, 'not_found', '没有这个供应商');
+    return provider;
+  };
+  const findModel = async (id: string): Promise<TextModelSettings> => {
+    const row = await db.selectFrom('text_models').selectAll().where('id', '=', id);
+    const model = await row.executeTakeFirst();
+    if (!model) throw new ApiError(404, 'not_found', '没有这个模型');
+    return toTextModel(model);
+  };
+
+  app.get('/api/model-settings', adminOnly, async (): Promise<ModelSettings> => {
+    return readModelSettings(db, runtime);
+  });
+
+  app.post('/api/providers', adminOnly, async (request, reply): Promise<Provider> => {
+    const input = newProviderInputSchema.parse(request.body);
+    const destination = { id: randomUUID(), ...checkConnection(input, runtime) };
+    const key = keyColumns(input.key, destination, runtime);
+    const { row, created } = await createOnce(
+      '供应商',
+      () =>
+        db
+          .insertInto('providers')
+          .values({
+            ...destination,
+            ...(key as NonNullable<typeof key>),
+            request_id: input.requestId,
+            save_id: input.requestId,
+            name: input.name,
+          })
+          .onConflict((conflict) => conflict.column('request_id').doNothing())
+          .returning('id')
+          .executeTakeFirst(),
+      () =>
+        db
+          .selectFrom('providers')
+          .select('id')
+          .where('request_id', '=', input.requestId)
+          .executeTakeFirst(),
+    );
+    if (created) reply.code(201);
+    return findProvider(row.id);
+  });
+
+  app.get('/api/providers/:id', adminOnly, async (request): Promise<Provider> => {
+    return findProvider(idParamsSchema.parse(request.params).id);
+  });
+
+  app.patch('/api/providers/:id', adminOnly, async (request): Promise<Provider> => {
+    const { id } = idParamsSchema.parse(request.params);
+    const { version, saveId, key, ...changes } = providerChangesSchema.parse(request.body);
+    const saved = await db.transaction().execute(async (trx) => {
+      // 锁住这一行：要不要重新填密钥，取决于现在保存的地址。
+      const before = await trx
+        .selectFrom('providers')
+        .selectAll()
+        .where('id', '=', id)
+        .forUpdate()
+        .executeTakeFirst();
+      if (!before || before.version !== version) return false;
+      const protocol = changes.protocol ?? before.protocol;
+      // 换成另一种接口时，原来的地址或区域不再适用。
+      const isBedrock = protocol === 'bedrock';
+      const connection = checkConnection(
+        {
+          protocol,
+          auth: changes.auth ?? before.auth,
+          baseUrl: changes.baseUrl ?? (isBedrock ? null : before.base_url),
+          region: changes.region ?? (isBedrock ? before.region : null),
+        },
+        runtime,
+      );
+      const keys = keyColumns(key, { id: before.id, ...connection }, runtime, before);
+      await trx
+        .updateTable('providers')
+        .set({ name: changes.name, ...connection, ...keys, save_id: saveId })
+        .set((eb) => ({ version: eb('version', '+', 1) }))
+        .where('id', '=', id)
+        .execute()
+        .catch((error) => {
+          throw isNameTaken(error) ? nameTaken('供应商') : error;
+        });
+      if (
+        key ||
+        connection.protocol !== before.protocol ||
+        connection.auth !== before.auth ||
+        connection.base_url !== before.base_url ||
+        connection.region !== before.region
+      ) {
+        await trx
+          .updateTable('text_models')
+          .set({ format_level: null, last_test: null })
+          .where('provider_id', '=', id)
+          .execute();
+      }
+      return true;
+    });
+    const latest = await findProvider(id);
+    if (!saved) throw versionConflict('供应商', latest);
+    return latest;
+  });
+
+  app.post('/api/providers/:id/models', adminOnly, async (request, reply) => {
+    const { id } = idParamsSchema.parse(request.params);
+    const input = newTextModelInputSchema.parse(request.body);
+    const { row, created } = await createOnce(
+      '模型',
+      () =>
+        db
+          .insertInto('text_models')
+          .values({
+            request_id: input.requestId,
+            save_id: input.requestId,
+            provider_id: id,
+            name: input.name,
+            sees_images: input.seesImages,
+            input_per_million_cents: input.inputPerMillionCents,
+            output_per_million_cents: input.outputPerMillionCents,
+          })
+          .onConflict((conflict) => conflict.column('request_id').doNothing())
+          .returning('id')
+          .executeTakeFirst()
+          .catch((error) => {
+            if (!violatesForeignKey(error)) throw error;
+            throw new ApiError(404, 'not_found', '没有这个供应商');
+          }),
+      () =>
+        db
+          .selectFrom('text_models')
+          .select('id')
+          .where('request_id', '=', input.requestId)
+          .executeTakeFirst(),
+    );
+    if (created) reply.code(201);
+    return findModel(row.id);
+  });
+
+  app.patch('/api/text-models/:id', adminOnly, async (request): Promise<TextModelSettings> => {
+    const { id } = idParamsSchema.parse(request.params);
+    const { version, saveId, name, ...changes } = textModelChangesSchema.parse(request.body);
+    const result = await db
+      .updateTable('text_models')
+      .set({
+        name,
+        sees_images: changes.seesImages,
+        input_per_million_cents: changes.inputPerMillionCents,
+        output_per_million_cents: changes.outputPerMillionCents,
+        save_id: saveId,
+      })
+      .set((eb) => ({ version: eb('version', '+', 1) }))
+      // 换了模型名就是另一个模型，以前测试的结果不再适用。
+      .$if(name !== undefined, (query) =>
+        query.set({
+          format_level: sql`case when name = ${name} then format_level end`,
+          last_test: sql`case when name = ${name} then last_test end`,
+        }),
+      )
+      .where('id', '=', id)
+      .where('version', '=', version)
+      .executeTakeFirst()
+      .catch((error) => {
+        throw isNameTaken(error) ? nameTaken('模型') : error;
+      });
+    const latest = await findModel(id);
+    if (result.numUpdatedRows === 0n) throw versionConflict('模型', latest);
+    return latest;
+  });
+
+  app.post('/api/text-models/:id/test', adminOnly, async (request): Promise<TextModelSettings> => {
+    const { id } = idParamsSchema.parse(request.params);
+    const model = await db
+      .selectFrom('text_models')
+      .selectAll()
+      .where('id', '=', id)
+      .executeTakeFirst();
+    if (!model) throw new ApiError(404, 'not_found', '没有这个模型');
+    const provider = await db
+      .selectFrom('providers')
+      .selectAll()
+      .where('id', '=', model.provider_id)
+      .executeTakeFirstOrThrow();
+
+    let result: Omit<ConnectionTest, 'testedAt'>;
+    try {
+      result = await probeTextModel(connectionOf(provider, model, runtime.secrets), runtime);
+    } catch (error) {
+      // 没有填密钥或解不开，还没有发出请求。
+      if (!(error instanceof TextModelError)) throw error;
+      const { code: problem, hint: message } = error;
+      result = { ok: false, problem, message, formatLevel: null, usage: null, durationMs: 0 };
+    }
+    const test: ConnectionTest = { ...result, testedAt: new Date().toISOString() };
+    request.log.info({ model: id, ok: test.ok, problem: test.problem }, '测试连接');
+
+    // 失败可能只是一时连不上，所以保留以前记住的那一级。等待期间设置改过的话，结果不再适用，不保存。
+    const saved = await db
+      .updateTable('text_models')
+      .set({ last_test: JSON.stringify(test) })
+      .$if(test.formatLevel !== null, (query) => query.set({ format_level: test.formatLevel }))
+      .where('id', '=', id)
+      .where('version', '=', model.version)
+      .where('provider_id', 'in', (eb) =>
+        eb
+          .selectFrom('providers')
+          .select('id')
+          .where('id', '=', provider.id)
+          .where('version', '=', provider.version),
+      )
+      .executeTakeFirst();
+    const latest = await findModel(id);
+    if (saved.numUpdatedRows === 0n) {
+      const message = '测试期间设置被改过，这次的结果不算，请再测试一次';
+      throw new ApiError(409, 'version_conflict', message, { latest });
+    }
+    return latest;
+  });
+
+  app.patch('/api/purposes/:purpose', adminOnly, async (request): Promise<PurposeSettings> => {
+    const { purpose } = z.object({ purpose: z.enum(PURPOSES) }).parse(request.params);
+    const { version, saveId, modelId } = purposeChangesSchema.parse(request.body);
+    if (modelId) {
+      const model = await db
+        .selectFrom('text_models')
+        .innerJoin('providers', 'providers.id', 'text_models.provider_id')
+        .select(['text_models.disabled_at', 'providers.disabled_at as provider_disabled_at'])
+        .where('text_models.id', '=', modelId)
+        .executeTakeFirst();
+      if (!model) throw new ApiError(404, 'not_found', '没有这个模型');
+      if (model.disabled_at || model.provider_disabled_at) {
+        throw new ApiError(409, 'disabled', '这个模型或它的供应商已经停用，请先恢复或换一个');
+      }
+    }
+    const row = await db
+      .updateTable('purpose_models')
+      .set({ model_id: modelId, save_id: saveId })
+      .set((eb) => ({ version: eb('version', '+', 1) }))
+      .where('purpose', '=', purpose)
+      .where('version', '=', version)
+      .returningAll()
+      .executeTakeFirst()
+      .catch((error) => {
+        // 查到之后、写入之前，模型刚好被删掉了。
+        if (!violatesForeignKey(error)) throw error;
+        throw new ApiError(404, 'not_found', '没有这个模型');
+      });
+    if (row) return toPurpose(row);
+    const latest = await db
+      .selectFrom('purpose_models')
+      .selectAll()
+      .where('purpose', '=', purpose)
+      .executeTakeFirstOrThrow();
+    throw versionConflict('默认模型', toPurpose(latest));
+  });
+
+  for (const { table, url, label, find } of [
+    { table: 'providers', url: '/api/providers/:id', label: '供应商', find: findProvider },
+    { table: 'text_models', url: '/api/text-models/:id', label: '模型', find: findModel },
+  ] as const) {
+    // 停用和恢复不改版本号和保存编号。重复停用时保留第一次的时间。
+    for (const [action, value] of [
+      ['disable', sql<Date>`coalesce(disabled_at, now())`],
+      ['restore', null],
+    ] as const) {
+      app.post(`${url}/${action}`, adminOnly, async (request) => {
+        const { id } = idParamsSchema.parse(request.params);
+        await db.updateTable(table).set({ disabled_at: value }).where('id', '=', id).execute();
+        return find(id);
+      });
+    }
+
+    // 删除供应商时，它的模型和密钥一起删除。用过的由外键拦住，只能停用。
+    app.delete(url, adminOnly, async (request, reply) => {
+      const { id } = idParamsSchema.parse(request.params);
+      const result = await db
+        .deleteFrom(table)
+        .where('id', '=', id)
+        .executeTakeFirst()
+        .catch((error) => {
+          if (!violatesForeignKey(error)) throw error;
+          throw new ApiError(
+            409,
+            'in_use',
+            error.table === 'purpose_models'
+              ? `这个${label}正在用作默认模型，请先换一个默认模型`
+              : `这个${label}已经用过，不能删除，只能停用`,
+          );
+        });
+      if (result.numDeletedRows === 0n) throw new ApiError(404, 'not_found', `没有这个${label}`);
+      return reply.code(204).send();
+    });
+  }
+}
+
+const versionConflict = (what: string, latest: object) =>
+  new ApiError(409, 'version_conflict', `这个${what}刚被别人改过，你的修改还没有保存`, { latest });

@@ -25,6 +25,8 @@ export type ApiErrorCode =
   | 'not_ready'
   | 'job_moved_on'
   | 'disabled'
+  | 'key_required'
+  | 'secrets_key_missing'
   | 'images_missing'
   | 'too_many_images'
   | 'unsuitable_image'
