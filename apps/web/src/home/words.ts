@@ -167,9 +167,11 @@ export function findStop({ shots, progress }: LatestEpisode): {
   }
   const nothing = { shotId: null, jobId: null };
   if (shots.length === 0) return { ...nothing, text: '还没有镜头，先建一场' };
-  return progress.shots.some(({ active }) => active)
-    ? { ...nothing, text: '剩下的镜头正在生成' }
-    : { ...nothing, text: '全部镜头都选好了' };
+  const active = progress.shots.map((one) => one.active).filter((one) => one !== null);
+  if (active.length === 0) return { ...nothing, text: '全部镜头都选好了' };
+  // 只剩批量时，供应商可能还没开始做，不说正在生成。
+  const isBusy = active.includes('busy');
+  return { ...nothing, text: isBusy ? '剩下的镜头正在生成' : '剩下的镜头批量在等' };
 }
 
 function describeStop(progress: ShotProgress): string {

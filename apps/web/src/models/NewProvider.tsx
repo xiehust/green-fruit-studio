@@ -15,7 +15,7 @@ import { CreateProblems } from '../Problems.tsx';
 import { Button, ButtonLink } from '../ui/Button.tsx';
 import { useCreate } from '../useCreate.ts';
 import { contains } from '../useVersionedForm.ts';
-import { PROTOCOL_GUIDES } from './describe.ts';
+import { PROTOCOL_GUIDES, suggestName } from './describe.ts';
 import { connectionOf, emptyProvider, KeyFields, ProviderFields } from './ProviderFields.tsx';
 import { ProviderMark } from './ProviderMark.tsx';
 
@@ -100,7 +100,10 @@ export function NewProvider({
   onCreated: () => Promise<void>;
 }) {
   const navigate = useNavigate();
-  const [form, setForm] = useState(() => emptyProvider(protocol));
+  const [form, setForm] = useState(() => ({
+    ...emptyProvider(protocol),
+    name: suggestName(protocol, settings.providers),
+  }));
   // 密钥不放进表单，离开这一页就没有了。
   const [key, setKey] = useState('');
   const edits = useRef(0);
@@ -110,10 +113,18 @@ export function NewProvider({
   );
   const withKey = needsKey(form.auth);
 
-  async function submit(event: FormEvent) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    // 浏览器自己的提示很快就消失，还可能看不到，所以写在页面里。
+    const [first, ...others] = [
+      ...event.currentTarget.querySelectorAll<HTMLInputElement>('input:required'),
+    ].filter((input) => input.value.trim() === '');
+    if (first) {
+      first.focus();
+      const labels = [first, ...others].map((input) => input.labels?.[0]?.textContent);
+      return setProblem(`还没有填：${labels.join('、')}`);
+    }
     const typed = key.trim();
-    if (withKey && !typed) return setProblem('请填写密钥');
     const content = { name: form.name.trim(), ...connectionOf(form) };
     const provider = await create(content, {
       secrets: withKey ? { key: typed } : {},
@@ -128,7 +139,7 @@ export function NewProvider({
   }
 
   return (
-    <form className="panel form new-provider" onSubmit={submit} inert={busy}>
+    <form className="panel form new-provider" onSubmit={submit} inert={busy} noValidate>
       <header className="provider-header">
         <ProviderMark kind={protocol} name={PROTOCOL_LABELS[protocol]} size="large" />
         <div className="provider-title">

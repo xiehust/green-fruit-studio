@@ -1,6 +1,6 @@
 import { type Home, SAMPLE_SCRIPT } from '@green-fruit/shared';
 import { FilePlus2, Upload } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { ContinueCard } from '../home/ContinueCard.tsx';
 import { FirstImport, ImportZone } from '../home/ImportZone.tsx';
 import { ActiveJobs, MonthSpending, Todos } from '../home/SidePanels.tsx';
@@ -45,6 +45,8 @@ export function HomePage() {
   const [importing, setImporting] = useState<Importing | null>(null);
   /** 关掉导入的对话框，或者关掉之后才导入好，都加 1：可能多了一部作品或一份剧本，要重新读。 */
   const [changes, setChanges] = useState(0);
+  /** 现在一部作品都没有。由下面显示的最新内容决定：第一次导入之后，右上角的按钮马上出现。 */
+  const [isEmpty, setEmpty] = useState(false);
   const onChanged = useCallback(() => setChanges((count) => count + 1), []);
   // 对话框开着时由它自己收，不然会忘了是要导入到哪部作品。
   const isDragging = useFileDrop((file) => {
@@ -56,7 +58,7 @@ export function HomePage() {
       title="作品"
       actions={
         // 还没有作品时，这几个按钮在正中间，不重复。
-        (state.status !== 'ready' || state.data.works.length > 0) && (
+        !(state.status === 'ready' && isEmpty) && (
           <>
             <ButtonLink to="/works/new" icon={FilePlus2}>
               新建空白作品
@@ -77,6 +79,7 @@ export function HomePage() {
             isOver={isOver}
             changes={changes}
             onImport={setImporting}
+            onEmpty={setEmpty}
           />
         )}
       </LoadedView>
@@ -100,19 +103,24 @@ function Content({
   isOver,
   changes,
   onImport,
+  onEmpty,
 }: {
   loaded: Home;
   url: string;
   isOver: boolean;
   changes: number;
   onImport: (importing: Importing) => void;
+  onEmpty: (isEmpty: boolean) => void;
 }) {
   const { latest: home, refresh, problem } = useLatest(loaded, url);
+  const isEmpty = home.works.length === 0;
+  // 在显示之前就告诉外面，不会闪一下。
+  useLayoutEffect(() => onEmpty(isEmpty), [isEmpty, onEmpty]);
   useEffect(() => {
     if (changes > 0) void refresh();
   }, [changes, refresh]);
   usePolling(ACTIVITIES[home.active.changes], refresh, SLOW_POLL_MS);
-  if (home.works.length === 0) {
+  if (isEmpty) {
     const sample = () =>
       onImport({ file: new File([SAMPLE_SCRIPT.text], `${SAMPLE_SCRIPT.name}.txt`) });
     return <FirstImport isOver={isOver} onImport={() => onImport({})} onSample={sample} />;

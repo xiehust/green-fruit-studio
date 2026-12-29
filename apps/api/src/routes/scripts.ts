@@ -116,7 +116,7 @@ export function scriptRoutes(
   /** 每集一个任务，一起提交；之后各做各的，一集失败不影响别的。重试也用它，带新的请求编号。 */
   app.post('/api/works/:id/breakdowns', async (request, reply): Promise<WorkScripts> => {
     const work = await findWork(db, idParamsSchema.parse(request.params).id);
-    const { requestId, fingerprint, scriptEpisodeIds } = breakdownSubmissionSchema.parse(
+    const { requestId, fingerprint, scriptEpisodes } = breakdownSubmissionSchema.parse(
       request.body,
     );
     const submitted = await db
@@ -132,14 +132,15 @@ export function scriptRoutes(
       const message = '文字模型或单价刚刚变了，没有提交。请看过最新的再确认';
       throw new ApiError(409, 'quote_changed', message);
     }
+    const lastJobIds = new Map(scriptEpisodes.map(({ id, lastJobId }) => [id, lastJobId]));
     const episodes = await db
       .selectFrom('script_episodes')
       .select(['id', 'title', 'paragraphs'])
       .where('work_id', '=', work.id)
-      .where('id', 'in', scriptEpisodeIds)
+      .where('id', 'in', [...lastJobIds.keys()])
       .orderBy('position')
       .execute();
-    if (episodes.length !== scriptEpisodeIds.length) {
+    if (episodes.length !== lastJobIds.size) {
       throw new ApiError(404, 'not_found', '没有这一集剧本');
     }
     const known = await readKnown(db, work.id);
@@ -154,6 +155,7 @@ export function scriptRoutes(
           item: episode.id,
           kind: 'breakdown',
           scriptEpisodeId: episode.id,
+          lastJobId: lastJobIds.get(episode.id) ?? null,
           textModelId: model.id,
           input,
           estimatedCents: cents,
