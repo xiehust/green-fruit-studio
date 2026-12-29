@@ -47,7 +47,10 @@ test('窗口矮时，点开镜头马上打开整集预演：制作过程还看�
 
   // 人自己移到别处去看了，打开抽屉时不把画布拉回来。
   await drawer(page).getByRole('button', { name: '收起' }).click();
-  await process(page).hover();
+  // 候选那一条自己会滚，放在它上面画布不动。
+  await process(page)
+    .getByRole('heading', { name: /的制作过程$/ })
+    .hover();
   await page.mouse.wheel(0, 2500);
   await expect(process(page)).not.toBeInViewport();
   await openDrawer(page, '整集预演');
