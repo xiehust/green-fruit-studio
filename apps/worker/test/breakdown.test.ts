@@ -60,7 +60,7 @@ async function submitReal(
 }
 /** 漏掉第一句台词时，写给模型的说明。 */
 const MISSED =
-  '这一句是不是台词？第 7 段：“这么晚，还有车吗？”。是的话放进 lines；不是的话，把这一段写进 notDialogue';
+  '这一句是不是台词？第 7 段：“这么晚，还有车吗？”。先确认是不是漏了，漏了就放进 lines；确实没有人说的，才把这一段写进 notDialogue';
 type Answer = { scenes: { shots: { lines: unknown[] }[] }[] };
 const without = (answer: Answer, count: number): Answer => {
   const changed = structuredClone(answer);
