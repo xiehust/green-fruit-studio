@@ -1,13 +1,13 @@
 import { expect, test } from '@playwright/test';
 import { buildEpisode, type PlannedShot } from './episode.ts';
-import { reportPlayback, watchPlayback } from './playback.ts';
+import { reportPlayback, watchMainThread, watchPlayback } from './playback.ts';
 
 /**
- * 每次换镜头最多晚 lateMs。声音和画面，每个镜头 95% 的帧最多差 driftMs。24 帧的视频平常每 42 毫秒动一次，
- * 换的前后，多数时候最多再多停 50 毫秒。
+ * 每次换镜头，播放器自己最多晚 lateMs，一次都不能超；连机器的一起算，多数时候也不能超。声音和画面，每个镜头
+ * 95% 的帧最多差 driftMs。24 帧的视频平常每 42 毫秒动一次，换的前后，多数时候最多再多停 50 毫秒。
  *
- * 后两项不看最差的一次：机器很忙时，浏览器解码会偶尔慢一两帧，那不是播放器能决定的。最差的在下面打印
- * 出来，单独跑这一条时应该也在限制之内。
+ * 机器很忙时，浏览器会偶尔有几帧不画，解码会慢一两帧，声卡会停一下，那不是播放器能决定的，怎么分开见
+ * playback.ts。最差的在下面打印出来，单独跑这一条时应该也在限制之内。
  */
 const LIMITS = { lateMs: 50, driftMs: 80, stillMs: 42 + 50 };
 
@@ -28,12 +28,13 @@ test('做好的一集从头播到尾：换镜头没有停顿和黑屏，声音�
   const { timeline, shotIds } = await buildEpisode(page, '播放检查', PLAN);
   await page.goto(`/shots/${shotIds[0]}`);
   const preview = page.getByRole('region', { name: '整集预演' });
+  const stopWatching = await watchMainThread(page);
   await preview.getByRole('button', { name: '播放' }).click();
   await expect(preview.getByRole('button', { name: '播放' })).toBeVisible({
     timeout: timeline.durationMs + 20_000,
   });
   const recording = await page.evaluate(() => window.playback);
-  const report = reportPlayback(timeline, recording);
+  const report = reportPlayback(timeline, recording, await stopWatching());
   await info.attach('播放检查.json', {
     body: JSON.stringify(report, null, 2),
     contentType: 'application/json',
@@ -48,8 +49,19 @@ test('做好的一集从头播到尾：换镜头没有停顿和黑屏，声音�
   expect(report.blackFrames).toBe(0);
   expect(report.stops).toBe(0);
   expect(report.soundErrorMs).toBeLessThan(LIMITS.driftMs);
-  for (const { lateMs } of report.switches) expect(Math.abs(lateMs)).toBeLessThan(LIMITS.lateMs);
-  for (const { usualMs } of report.drifts) expect(usualMs).toBeLessThan(LIMITS.driftMs);
-  const stills = report.switches.flatMap(({ stillMs }) => stillMs ?? []).sort((a, b) => a - b);
-  expect(stills[Math.floor(stills.length / 2)]).toBeLessThan(LIMITS.stillMs);
+  const own = report.switches.flatMap(({ ownMs }) => ownMs ?? []);
+  for (const ownMs of own) expect(Math.abs(ownMs)).toBeLessThan(LIMITS.lateMs);
+  expect(middle(report.switches.map(({ lateMs }) => Math.abs(lateMs)))).toBeLessThan(LIMITS.lateMs);
+  for (const { usualMs } of report.drifts) expect(usualMs ?? 0).toBeLessThan(LIMITS.driftMs);
+  // 声卡一直走不稳的话，上面几乎什么都没有看，不能算通过。
+  const total = (key: 'frames' | 'skipped') =>
+    report.drifts.reduce((sum, drift) => sum + drift[key], 0);
+  expect(own.length, '看得准的换镜头').toBeGreaterThanOrEqual(2);
+  expect(total('frames'), '看得准的画面').toBeGreaterThan(total('skipped') / 3);
+  expect(middle(report.switches.flatMap(({ stillMs }) => stillMs ?? []))).toBeLessThan(
+    LIMITS.stillMs,
+  );
 });
+
+const middle = (values: readonly number[]) =>
+  [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];

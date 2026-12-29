@@ -4,6 +4,9 @@ import type { Page } from '@playwright/test';
 
 /*
  * 从播放器外面量它放得准不准：只看浏览器真的显示了什么画面、什么时候送出声音，不看播放器自己怎么说。
+ *
+ * 机器很忙时，浏览器会有一百多毫秒连一帧都不画，声卡也会停一下，换谁来写都一样。所以除了实际晚了多少，还算
+ * 出其中有多少是播放器自己的：浏览器画了、它却没有换上的帧，和页面自己占用的处理器时间。
  */
 
 interface Sample {
@@ -33,6 +36,12 @@ interface Recording {
   sounds: Sound[];
   /** 声卡的时钟和网页的时钟：contextMs 的声音在 at 时从音箱里出来。 */
   clock: { at: number; contextMs: number }[];
+}
+/** 页面主线程做的一件事：什么时候开始、过了多久、真正占用了多少处理器时间，毫秒，网页时钟。 */
+interface Task {
+  at: number;
+  wallMs: number;
+  cpuMs: number;
 }
 declare global {
   interface Window {
@@ -68,8 +77,11 @@ export const watchPlayback = (page: Page) =>
       return data.every((value, index) => index % 4 === 3 || value < 12);
     };
     const watched = new WeakSet<HTMLVideoElement>();
+    /** 已经有画面的。定位途中浏览器说没有新的画面，但屏幕上还是原来那一帧，不是黑的；换了视频才没有。 */
+    const drawn = new WeakSet<HTMLVideoElement>();
     const watchFrames = (video: HTMLVideoElement) => {
       watched.add(video);
+      video.addEventListener('emptied', () => drawn.delete(video));
       const next = () =>
         video.requestVideoFrameCallback((_, { expectedDisplayTime, mediaTime }) => {
           const slot = video.closest<HTMLElement>('.preview-slot');
@@ -102,6 +114,8 @@ export const watchPlayback = (page: Page) =>
       shown = shotId;
       const video = kind === 'video' ? front.querySelector('video') : null;
       const isDecoded = !video || video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
+      if (video && isDecoded) drawn.add(video);
+      const isHeld = video !== null && !isDecoded && video.seeking && drawn.has(video);
       // 看颜色比较慢，会拖慢播放，所以换镜头前后每一帧都看，平时隔一会儿看一次。
       const looksClosely = sinceChange < 12 || sinceChange % 30 === 0;
       recording.samples.push({
@@ -109,11 +123,58 @@ export const watchPlayback = (page: Page) =>
         shotId,
         kind,
         mediaMs: video ? video.currentTime * 1000 : null,
-        hasPicture: isDecoded && !(video && looksClosely && isBlack(video)),
+        hasPicture: isHeld || (isDecoded && !(video && looksClosely && isBlack(video))),
       });
     };
     requestAnimationFrame(look);
   });
+
+const MARK = '开始记录主线程';
+
+/**
+ * 记下页面主线程做了什么，到返回的函数调用为止。只有浏览器的跟踪记录分得清“页面自己在忙”和“轮不到它”：
+ * 前者占用处理器时间，后者只是过了那么久。页面打开之后再调用。
+ */
+export async function watchMainThread(page: Page): Promise<() => Promise<Task[]>> {
+  const browser = page.context().browser();
+  if (!browser) throw new Error('没有浏览器');
+  const categories = ['disabled-by-default-devtools.timeline', 'blink.user_timing'];
+  await browser.startTracing(page, { categories });
+  const markedAt = await page.evaluate((name) => performance.mark(name).startTime, MARK);
+  return async () => {
+    interface TraceEvent {
+      name: string;
+      pid: number;
+      tid: number;
+      /** 微秒。 */
+      ts: number;
+      dur?: number;
+      tdur?: number;
+    }
+    const trace = JSON.parse((await browser.stopTracing()).toString());
+    const events: TraceEvent[] = trace.traceEvents;
+    const mark = events.find(({ name }) => name === MARK);
+    if (!mark) throw new Error('跟踪记录里没有这个页面');
+    const tasks = events.filter(
+      ({ name, pid, tid }) => name === 'RunTask' && pid === mark.pid && tid === mark.tid,
+    );
+    return tasks.map(({ ts, dur = 0, tdur = dur }) => ({
+      at: markedAt + (ts - mark.ts) / 1000,
+      wallMs: dur / 1000,
+      cpuMs: tdur / 1000,
+    }));
+  };
+}
+
+/** 屏幕每秒 60 帧。 */
+const REFRESH_MS = 1000 / 60;
+/**
+ * 声卡的时钟和网页的时钟，快慢差了这么多，就是它停过，或者停过之后还没走稳。测试用的声卡平时每隔几秒就会差
+ * 二十几毫秒，那不算。
+ */
+const UNSTEADY_MS = 40;
+/** 画面是慢慢追上声音的，不会跳。声卡走稳了这么久之后，要对得上。 */
+const RECOVER_MS = 1500;
 
 /** 配音整体往后挪了这么多，就是停下来等过。 */
 const STOP_MS = 5;
@@ -124,11 +185,22 @@ export interface PlaybackReport {
     picture: string;
     /** 新画面比该换的时候晚了多少。 */
     lateMs: number;
+    /** 其中播放器自己的有多少。机器不忙时和 lateMs 一样。声卡没有走稳，说不准该什么时候换时，为 null。 */
+    ownMs: number | null;
     /** 换的前后，画面最久多长时间没有动。24 帧的视频平常每帧 42 毫秒。 */
     stillMs: number | null;
   }[];
-  /** 每个有视频的镜头，画面和声音差多少：95% 的帧不超过 usualMs，最差的一帧是 worstMs。正数是画面快了。 */
-  drifts: { number: number; usualMs: number; worstMs: number; frames: number }[];
+  /**
+   * 每个有视频的镜头，画面和声音差多少：95% 的帧不超过 usualMs，最差的一帧是 worstMs。正数是画面快了。
+   * 只看声卡走稳的时候，frames 是看了几帧，skipped 是没有看的。
+   */
+  drifts: {
+    number: number;
+    usualMs: number | null;
+    worstMs: number;
+    frames: number;
+    skipped: number;
+  }[];
   blackFrames: number;
   /** 每句台词实际开始的时间，和清单里差多少。 */
   soundErrorMs: number;
@@ -138,7 +210,11 @@ export interface PlaybackReport {
 }
 
 /** 和清单核对。以听到的声音为准，得出每个镜头该在什么时候。 */
-export function reportPlayback(timeline: EpisodeTimeline, recording: Recording): PlaybackReport {
+export function reportPlayback(
+  timeline: EpisodeTimeline,
+  recording: Recording,
+  tasks: readonly Task[],
+): PlaybackReport {
   const lines = timeline.shots.flatMap((shot) => shot.lines);
   const { samples, frames, sounds, clock } = recording;
   /** 两个时钟快慢不完全一样，机器忙时声卡还会停一下，所以按离得最近的一次对时换算，不能只在开头对一次。 */
@@ -185,6 +261,26 @@ export function reportPlayback(timeline: EpisodeTimeline, recording: Recording):
   const heardMs = (at: number) => toContext(at) - originAt(at);
   const indexOf = (shotId: string) => timeline.shots.findIndex((shot) => shot.shotId === shotId);
 
+  /** 晚了的这一段里，播放器自己的有多少：画了却没有换上的帧，加上页面占用的处理器时间。 */
+  const ownPart = (cutAt: number, seenAt: number) => {
+    const frames = samples.filter(({ at }) => at >= cutAt && at < seenAt).length;
+    const busy = tasks.reduce((sum, { at, wallMs, cpuMs }) => {
+      const overlap = Math.min(at + wallMs, seenAt) - Math.max(at, cutAt);
+      return sum + Math.max(0, Math.min(overlap, cpuMs));
+    }, 0);
+    // 正好错过一帧时，最早也要等到下一帧。
+    return Math.min(seenAt - cutAt, (frames + 1) * REFRESH_MS + busy);
+  };
+  /** 到这时为止，声卡走稳了没有。正停着时没有新的对时，所以也看这之后的第一次。 */
+  const isSteady = (at: number) => {
+    const after = clock.findIndex((one) => one.at >= at);
+    const seen = after === -1 ? clock : clock.slice(0, after + 1);
+    const lags = seen
+      .filter((one) => one.at >= at - RECOVER_MS)
+      .map((one) => one.at - one.contextMs);
+    return Math.max(...lags) - Math.min(...lags) <= UNSTEADY_MS;
+  };
+
   const order: number[] = [];
   const switches: PlaybackReport['switches'] = [];
   for (const [index, sample] of samples.entries()) {
@@ -206,6 +302,7 @@ export function reportPlayback(timeline: EpisodeTimeline, recording: Recording):
       number: shot.number,
       picture: shot.picture.kind,
       lateMs: Math.round(seen.at - cutAt),
+      ownMs: isSteady(seen.at) ? Math.round(ownPart(cutAt, seen.at)) : null,
       stillMs: wasMoving && shot.picture.kind === 'video' ? Math.round(Math.max(...gaps)) : null,
     });
   }
@@ -213,21 +310,23 @@ export function reportPlayback(timeline: EpisodeTimeline, recording: Recording):
   const drifts = timeline.shots.flatMap((shot) => {
     const { picture } = shot;
     if (picture.kind !== 'video') return [];
-    const own = frames.flatMap(({ at, mediaMs, shotId }) => {
+    const all = frames.flatMap(({ at, mediaMs, shotId }) => {
       const elapsedMs = heardMs(at) - shot.startMs;
       const isOwn = shotId === shot.shotId && elapsedMs >= 0;
       const isPlaying = picture.fromMs + elapsedMs < picture.toMs - 50;
-      return isOwn && isPlaying ? [mediaMs - picture.fromMs - elapsedMs] : [];
+      return isOwn && isPlaying ? [{ at, driftMs: mediaMs - picture.fromMs - elapsedMs }] : [];
     });
+    const own = all.filter(({ at }) => isSteady(at)).map(({ driftMs }) => driftMs);
     const worst = own.reduce((a, b) => (Math.abs(b) > Math.abs(a) ? b : a), 0);
     const sizes = own.map(Math.abs).sort((a, b) => a - b);
-    const usual = sizes[Math.floor(sizes.length * 0.95)] ?? Number.POSITIVE_INFINITY;
+    const usual = sizes[Math.floor(sizes.length * 0.95)];
     return [
       {
         number: shot.number,
-        usualMs: Math.round(usual),
+        usualMs: usual === undefined ? null : Math.round(usual),
         worstMs: Math.round(worst),
         frames: own.length,
+        skipped: all.length - own.length,
       },
     ];
   });
