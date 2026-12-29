@@ -1328,4 +1328,6 @@ test('视频模型用不了时，作品设置里的链接直接到视频那一�
   await expect(page).toHaveURL(/\/models\/video\?from=/);
   await page.getByRole('link', { name: '回到作品设置' }).first().click();
   await expect(page).toHaveURL(new RegExp(`${pathname}$`));
+  // 回到作品设置又会读一次，正在读的时候结束测试不算失败。
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
