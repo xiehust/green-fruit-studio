@@ -16,6 +16,7 @@ import { Page, useTitle } from '../shell/Page.tsx';
 import { Badge } from '../ui/Badge.tsx';
 import { Button, ButtonLink } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
+import { scrollByPage } from '../ui/movement.ts';
 import { Notice } from '../ui/Notice.tsx';
 import { Select } from '../ui/Select.tsx';
 import { discardUnsaved, useUnsaved } from '../unsaved.tsx';
@@ -65,7 +66,7 @@ export function Compare({
     const card = [...(page.current?.querySelectorAll<HTMLElement>('[data-change]') ?? [])].find(
       (one) => one.dataset.change === key,
     );
-    card?.scrollIntoView({ block: 'center' });
+    scrollByPage(card, { block: 'center' });
     card?.focus({ preventScroll: true });
   }, []);
   const closeSplit = useCallback(() => setSplitting(null), []);
