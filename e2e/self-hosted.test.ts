@@ -277,7 +277,14 @@ test('从自己的机器换成官方：换镜头的模型、换默认、补齐�
   await choose(page.getByLabel('默认的视频模型（镜头里可以另选）'), 'MAGI-2');
   await answer(page, ASK, '取消');
 
+  // 镜头页还开着时，默认在别处换成了官方的：按钮变成付费的，先停住，看过才能点。
+  await page.goto(`/shots/${story.shotId}`);
+  await openTab(page, '生成');
+  await expect(generate(page)).toBeEnabled(SLOW);
   await story.change(`/api/works/${story.workId}`, 2, { videoModel: 'magi-2' });
+  await comeBack(page);
+  await expect(page.getByRole('button', { name: '按现在的价格' })).toBeVisible();
+  await expect(panel(page).getByRole('button', { name: /^花 .* 生成视频/ })).toBeDisabled();
   await setModel(`/api/segments/${next.segment.id}/video-model`, {
     ...{ videoModel: 'self-hosted-magi-2', replaces: null },
   });

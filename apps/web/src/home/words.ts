@@ -54,7 +54,10 @@ function describeWaiting(todo: Extract<HomeTodo, { kind: 'job' }>): TodoWords {
         job.free ? '可以重新下载' : `已花 ${price}`,
       );
     case 'stuck':
-      return at(`${what}一直没有结果`, held(problem || (job.free ? '看看机器，或者结束它' : '')));
+      return at(
+        `${what}${job.free ? '一直没有结果' : '一直查不到结果'}`,
+        held(problem || (job.free ? '看看机器，或者结束它' : '')),
+      );
     case 'confirm':
       if (!job.shotId) {
         return {
