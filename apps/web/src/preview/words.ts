@@ -43,18 +43,22 @@ export function describeSource({ picture, lines }: TimelineShot): {
           },
         ]
       : []),
+    ...(spoken.some((one) => one.simulated) ? [{ text: '模拟的配音', tone: undefined }] : []),
     ...(spoken.some(({ expired }) => expired)
       ? [{ text: '配音可能过期', tone: 'warn' as const }]
       : []),
   ];
 }
 
+/** 模拟的都要写明，画面角上的标记在窄条里太小，看不清。 */
+const simulated = (made: { simulated: boolean }) => (made.simulated ? '（模拟）' : '');
+
 function describePicture(picture: TimelinePicture): { text: string; tone: Tone | undefined } {
   switch (picture.kind) {
     case 'video':
       return picture.selected
-        ? { text: '选用的视频', tone: 'ok' }
-        : { text: '最新的视频，还没选用', tone: 'warn' };
+        ? { text: `选用的视频${simulated(picture)}`, tone: 'ok' }
+        : { text: `最新的视频，还没选用${simulated(picture)}`, tone: 'warn' };
     case 'still':
       return { text: `还没有视频，先用“${picture.location}”的定稿图`, tone: undefined };
     case 'blank':

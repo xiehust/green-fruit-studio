@@ -1,4 +1,5 @@
 import {
+  type AspectRatio,
   type EpisodeTimeline,
   SHOT_SIZE_LABELS,
   TIMELINE_STATE_LABELS,
@@ -7,6 +8,7 @@ import {
 } from '@green-fruit/shared';
 import { type PointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { classes } from '../ui/classes.ts';
+import { Poster } from './Poster.tsx';
 import type { PreviewPlayer } from './player.ts';
 import { clock, STATE_TONES, shotName } from './words.ts';
 
@@ -38,7 +40,7 @@ export function TimelineTrack({
   /** 页面选中的。和播放头所在的可以不是同一个，样子也不同。 */
   currentShotId: string | null;
   isPlaying: boolean;
-  /** plain 只有颜色，全屏时用；shots 有镜头的格子；lines 还有场和台词。 */
+  /** plain 只有颜色和场，全屏时用；shots 是镜头的画面；lines 还有场和台词。 */
   detail: 'plain' | 'shots' | 'lines';
   onSeek: (ms: number, isDragging: boolean) => void;
 }) {
@@ -95,7 +97,7 @@ export function TimelineTrack({
   };
   const shot = shots[shotIndex];
   return (
-    <div className={classes('timeline', detail)} ref={scroller}>
+    <div className="timeline" data-detail={detail} ref={scroller}>
       <div
         ref={track}
         className="timeline-track"
@@ -105,7 +107,10 @@ export function TimelineTrack({
         aria-valuemin={0}
         aria-valuemax={Math.floor(durationMs / 1000)}
         aria-valuenow={0}
-        aria-valuetext={shot && `${shotName(shot)}，${clock(shot.startMs)} 开始`}
+        aria-valuetext={
+          shot &&
+          `${shotName(shot)}，${clock(shot.startMs)} 开始，${TIMELINE_STATE_LABELS[states.get(shot.shotId) ?? shot.state]}`
+        }
         style={{ width: durationMs * scale }}
         onPointerDown={(event) => {
           if (event.button !== 0) return;
@@ -118,8 +123,10 @@ export function TimelineTrack({
         onPointerUp={(event) => {
           if (event.currentTarget.hasPointerCapture(event.pointerId)) seekTo(event, false);
         }}
+        // 拖到一半被系统打断，也要当作放开了，不然一直停着。
+        onPointerCancel={(event) => seekTo(event, false)}
       >
-        {detail === 'lines' &&
+        {detail !== 'shots' &&
           scenes.map(({ sceneId, location, ...span }) => (
             <span key={sceneId} className="timeline-scene cut" style={place(span)}>
               {clock(span.startMs)} {location}
@@ -133,6 +140,7 @@ export function TimelineTrack({
             isSelected={one.shotId === currentShotId}
             isAtHead={index === shotIndex}
             detail={detail}
+            aspectRatio={timeline.aspectRatio}
             style={place(one)}
           />
         ))}
@@ -148,6 +156,7 @@ function Cell({
   isSelected,
   isAtHead,
   detail,
+  aspectRatio,
   style,
 }: {
   shot: TimelineShot;
@@ -155,9 +164,10 @@ function Cell({
   isSelected: boolean;
   isAtHead: boolean;
   detail: 'plain' | 'shots' | 'lines';
+  aspectRatio: AspectRatio;
   style: { left: number; width: number };
 }) {
-  const hasVideo = shot.picture.kind === 'video';
+  const isBlank = shot.picture.kind === 'blank';
   return (
     <div
       className="timeline-cell"
@@ -167,9 +177,18 @@ function Cell({
       title={`${shotName(shot)}：${TIMELINE_STATE_LABELS[state]}`}
     >
       {detail !== 'plain' && (
-        <div className={classes('timeline-picture', !hasVideo && 'blank')}>
+        <div className={classes('timeline-picture', isBlank && 'blank')}>
+          {!isBlank && (
+            <Poster
+              picture={shot.picture}
+              aspectRatio={aspectRatio}
+              width={Math.round(style.width)}
+            />
+          )}
           <b>{shot.number}</b>
-          {!hasVideo && shot.size && <span className="cut">{SHOT_SIZE_LABELS[shot.size]}</span>}
+          {shot.picture.kind !== 'video' && shot.size && (
+            <span className="cut">{SHOT_SIZE_LABELS[shot.size]}</span>
+          )}
         </div>
       )}
       <div className={classes('timeline-bar', STATE_TONES[state])} />

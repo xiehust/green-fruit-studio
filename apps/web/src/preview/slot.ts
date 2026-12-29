@@ -9,8 +9,8 @@ const FRAME_MS = 42;
 const IN_SYNC_MS = 12;
 /** 差到这么多就直接跳过去，再少就用快一点或慢一点追上，看不出来。 */
 const JUMP_MS = 150;
-const CATCH_UP_MS = 500;
-const MAX_RATE_CHANGE = 0.1;
+const CATCH_UP_MS = 250;
+const MAX_RATE_CHANGE = 0.25;
 /** 地点图从多大慢慢推到多大。 */
 const PUSH_FROM = 1.02;
 const PUSH_BY = 0.08;
@@ -148,6 +148,26 @@ export class Slot {
     if (this.#video.paused && !this.#video.ended) this.#video.play().catch(() => {});
   }
 
+  /**
+   * 从停着的地方开始放。返回一个函数，说画面已经动了多久，毫秒；还没有动时是 0。这一截没有会动的画面时
+   * 为 null。
+   */
+  launch(elapsedMs: number): (() => number) | null {
+    const picture = this.clip?.picture;
+    if (picture?.kind !== 'video' || this.#isPast(elapsedMs)) return null;
+    const from = this.#video.currentTime;
+    this.start();
+    return () => Math.max(0, this.#video.currentTime - from) * 1000;
+  }
+
+  /** 视频比镜头短，已经放完自己的那一截。一样长的不算，正好换下一个。 */
+  #isPast(elapsedMs: number): boolean {
+    if (this.clip?.picture.kind !== 'video') return false;
+    const { picture, startMs, endMs } = this.clip;
+    const lengthMs = picture.toMs - picture.fromMs;
+    return endMs - startMs > lengthMs && elapsedMs >= lengthMs - FRAME_MS;
+  }
+
   stop() {
     this.#video.pause();
   }
@@ -166,9 +186,8 @@ export class Slot {
     if (picture.kind !== 'video' || !isPlaying) return true;
     const video = this.#video;
     const expected = picture.fromMs + elapsedMs;
-    // 视频比镜头短：放完自己的那一截，停在最后一帧。一样长的不用停，正好换下一个。
-    const isShort = endMs - startMs > picture.toMs - picture.fromMs;
-    if (isShort && expected >= picture.toMs - FRAME_MS) {
+    if (this.#isPast(elapsedMs)) {
+      // 停在最后一帧。
       video.pause();
       return true;
     }

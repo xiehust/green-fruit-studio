@@ -22,6 +22,7 @@ import {
   ShotPage,
   WorkJobsPage,
 } from './pages.ts';
+import { FullPreviewProvider } from './preview/FullPreview.tsx';
 import { ShotPreview } from './preview/ShotPreview.tsx';
 import { SettingsSide } from './SettingsSide.tsx';
 import { ShotsSide } from './ShotsSide.tsx';
@@ -83,7 +84,9 @@ function Studio({ user, onSignedOut }: { user: CurrentUser; onSignedOut: () => v
     <SessionContext value={session}>
       <PlaceProvider>
         <LeaveGuard />
-        <Frame user={user} onSignOut={() => void signOut()} />
+        <FullPreviewProvider>
+          <Frame user={user} onSignOut={() => void signOut()} />
+        </FullPreviewProvider>
       </PlaceProvider>
     </SessionContext>
   );

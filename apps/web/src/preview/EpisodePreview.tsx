@@ -9,6 +9,10 @@ import {
   CaptionsOff,
   ChevronDown,
   Clapperboard,
+  type LucideIcon,
+  Maximize,
+  Maximize2,
+  Minimize,
   Pause,
   Play,
   Repeat,
@@ -17,19 +21,22 @@ import {
   SkipForward,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { type KeyboardEvent, type ReactNode, useEffect, useRef } from 'react';
 import { useBackground } from '../shell/background.ts';
 import { NotLoaded } from '../shell/NotLoaded.tsx';
 import { Badge } from '../ui/Badge.tsx';
-import { Button, IconButton } from '../ui/Button.tsx';
+import { Button, ButtonLink, IconButton } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { EmptyState } from '../ui/EmptyState.tsx';
 import { Slider } from '../ui/Slider.tsx';
 import { busiest } from '../usePolling.ts';
+import { useFullPreview } from './FullPreview.tsx';
 import type { PreviewPlayer, PreviewState } from './player.ts';
 import { setPreferences, usePreferences } from './preferences.ts';
 import { TimelineTrack } from './TimelineTrack.tsx';
+import { useImmersive } from './useImmersive.ts';
 import { usePreviewPlayer } from './usePreviewPlayer.ts';
 import { clock, describeSource, PREVIEW_NOTE, STATE_TONES } from './words.ts';
 import './preview.css';
@@ -43,12 +50,16 @@ interface Props {
    * 要知道正在放哪个，用 usePlayingShot。
    */
   onShotChange: (shotId: string) => void;
-  /** strip 是窄条，drawer 是画布下面的抽屉，多了场和台词。 */
-  variant: 'strip' | 'drawer';
+  /** strip 是窄条，drawer 是画布下面的抽屉，多了场和台词。full 占满窗口，只由 useFullPreview 打开。 */
+  variant: 'strip' | 'drawer' | 'full';
   /** 换掉左上角的“整集预演”，例如放标签页。 */
   heading?: ReactNode | undefined;
-  /** 有的话，右上角有“收起”。 */
+  /** 有的话，右上角有“收起”，占满窗口时是“关闭”。 */
   onCollapse?: (() => void) | undefined;
+  /** 一开始停在整集里的哪个时间，比 currentShotId 优先。 */
+  startMs?: number | undefined;
+  /** 放到哪里了，每一帧都会说。 */
+  onPosition?: ((ms: number) => void) | undefined;
 }
 
 /**
@@ -56,14 +67,15 @@ interface Props {
  */
 export function EpisodePreview(props: Props) {
   const { episodeId, variant, heading, onCollapse } = props;
+  const isFull = variant === 'full';
   const { data, failed, retry } = useBackground<EpisodeTimeline>(
     `/api/episodes/${encodeURIComponent(episodeId)}/timeline`,
     ({ shots }) => busiest(shots),
   );
   if (data && data.shots.length > 0) return <Loaded key={episodeId} latest={data} {...props} />;
   return (
-    <section className={classes('preview', variant)} aria-label="整集预演">
-      <Header heading={heading} onCollapse={onCollapse} />
+    <section className={classes('preview', `preview-${variant}`)} aria-label="整集预演">
+      <Header heading={heading} onCollapse={onCollapse} isFull={isFull} />
       {failed && <NotLoaded what="这一集" onRetry={retry} />}
       {!data && !failed && <p className="loading">正在读取…</p>}
       {data && <EmptyState icon={Clapperboard}>这一集还没有镜头。</EmptyState>}
@@ -74,15 +86,16 @@ export function EpisodePreview(props: Props) {
 function Header({
   heading,
   onCollapse,
+  isFull,
   children,
-}: Pick<Props, 'heading' | 'onCollapse'> & { children?: ReactNode }) {
+}: Pick<Props, 'heading' | 'onCollapse'> & { isFull: boolean; children?: ReactNode }) {
   return (
     <header className="preview-header">
       {heading ?? <h2>整集预演</h2>}
       {children}
       {onCollapse && (
-        <Button size="small" variant="quiet" icon={ChevronDown} onClick={onCollapse}>
-          收起
+        <Button size="small" variant="quiet" icon={isFull ? X : ChevronDown} onClick={onCollapse}>
+          {isFull ? '关闭' : '收起'}
         </Button>
       )}
     </header>
@@ -96,8 +109,25 @@ function Loaded({
   variant,
   heading,
   onCollapse,
+  startMs,
+  onPosition,
 }: Props & { latest: EpisodeTimeline }) {
-  const { host, player, state, shown, update } = usePreviewPlayer(latest, currentShotId);
+  const isFull = variant === 'full';
+  const { host, player, state, shown, update } = usePreviewPlayer(latest, {
+    shotId: currentShotId,
+    ms: startMs,
+    plays: isFull,
+  });
+  const tellPosition = useRef(onPosition);
+  tellPosition.current = onPosition;
+  useEffect(() => player?.onTick((ms) => tellPosition.current?.(ms)), [player]);
+  const openFull = useFullPreview();
+  // 打开时内容还没读到，对话框没有按钮可以放焦点。读到之后放到播放按钮上，快捷键马上能用。
+  const section = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (isFull) section.current?.querySelector<HTMLElement>('.preview-play')?.focus();
+  }, [isFull]);
+  const { isImmersive, isIdle, toggle: toggleImmersive } = useImmersive(state.isPlaying);
   const { shots, scenes } = shown;
   const shot = shots[state.shotIndex];
   const choose = useSelection({ player, shots, currentShotId, onShotChange });
@@ -123,6 +153,7 @@ function Loaded({
     else if (event.key === 'ArrowRight') step(1);
     else if (event.key === 'Home') seek(0, false);
     else if (event.key === 'End') seek(shots.at(-1)?.startMs ?? 0, false);
+    else if (isFull && event.key.toLowerCase() === 'f') toggleImmersive();
     else return;
     event.preventDefault();
   };
@@ -135,6 +166,28 @@ function Loaded({
       sceneCount={scenes.length}
       durationMs={shown.durationMs}
       onStep={step}
+      full={
+        isFull
+          ? {
+              label: isImmersive ? '退出全屏（F）' : '占满屏幕（F）',
+              icon: isImmersive ? Minimize : Maximize,
+              onClick: toggleImmersive,
+            }
+          : {
+              label: '全屏看',
+              icon: Maximize2,
+              onClick: () => {
+                player?.pause();
+                openFull({
+                  episodeId: shown.episodeId,
+                  shotId: shot?.shotId ?? null,
+                  startMs: player?.position ?? 0,
+                  // 回来时停在看到的地方。页面选中的不变，要去那个镜头再点“去这个镜头”。
+                  onClose: (ms) => player?.seek(ms),
+                });
+              },
+            }
+      }
     />
   );
   const source = shot && (
@@ -145,7 +198,7 @@ function Loaded({
           {text}
         </Badge>
       ))}
-      {currentShotId && shot.shotId !== currentShotId && (
+      {!isFull && currentShotId && shot.shotId !== currentShotId && (
         <Button size="small" onClick={choose}>
           去这个镜头
         </Button>
@@ -161,18 +214,57 @@ function Loaded({
         states={new Map(latest.shots.map((one) => [one.shotId, one.state]))}
         player={player}
         shotIndex={state.shotIndex}
-        currentShotId={currentShotId}
+        currentShotId={isFull ? null : currentShotId}
         isPlaying={state.isPlaying}
-        detail={variant === 'drawer' ? 'lines' : 'shots'}
+        detail={({ strip: 'shots', drawer: 'lines', full: 'plain' } as const)[variant]}
         onSeek={seek}
       />
     </>
   );
   const isStrip = variant === 'strip';
+  if (isFull) {
+    return (
+      <section
+        className={classes(
+          'preview',
+          'preview-full',
+          isImmersive && 'is-immersive',
+          isIdle && 'is-idle',
+        )}
+        ref={section}
+        aria-label="整集预演"
+        // 点了空白处，焦点还在里面，快捷键照样能用。
+        tabIndex={-1}
+        onKeyDown={onKeyDown}
+      >
+        <Header heading={<h2>{shown.label}</h2>} onCollapse={onCollapse} isFull>
+          {source}
+          {shot && (
+            <ButtonLink to={`/shots/${shot.shotId}`} size="small" icon={Clapperboard}>
+              打开镜头 {shot.number}
+            </ButtonLink>
+          )}
+        </Header>
+        <div className="preview-area">{stage}</div>
+        <footer className="preview-footer">
+          {track}
+          {controls}
+          <div className="preview-footnotes">
+            <span className="preview-note">{PREVIEW_NOTE}</span>
+            <Legend />
+          </div>
+        </footer>
+      </section>
+    );
+  }
   return (
-    <section className={classes('preview', variant)} aria-label="整集预演" onKeyDown={onKeyDown}>
+    <section
+      className={classes('preview', `preview-${variant}`)}
+      aria-label="整集预演"
+      onKeyDown={onKeyDown}
+    >
       {isStrip && stage}
-      <Header heading={heading} onCollapse={onCollapse}>
+      <Header heading={heading} onCollapse={onCollapse} isFull={false}>
         {isStrip ? controls : <span className="preview-note cut">{PREVIEW_NOTE}</span>}
         {isStrip && source}
         <Legend />
@@ -276,6 +368,7 @@ function Controls({
   sceneCount,
   durationMs,
   onStep,
+  full,
 }: {
   player: PreviewPlayer | null;
   state: PreviewState;
@@ -283,6 +376,8 @@ function Controls({
   sceneCount: number;
   durationMs: number;
   onStep: (by: 1 | -1) => void;
+  /** 最后那个按钮：打开全屏，或者占满屏幕。 */
+  full: { label: string; icon: LucideIcon; onClick: () => void };
 }) {
   const time = useRef<HTMLElement>(null);
   useEffect(
@@ -344,6 +439,7 @@ function Controls({
           value={isMuted ? 0 : volume}
           onChange={(next) => setPreferences({ volume: next, isMuted: false })}
         />
+        <IconButton icon={full.icon} label={full.label} size="small" onClick={full.onClick} />
       </div>
     </div>
   );
