@@ -81,6 +81,50 @@ test('内容变了的写明多少钱，确认一次才交；没有变的充值�
   await expect(records.getByText('花费 2.50 元')).toBeVisible(SLOW);
 });
 
+test('要确认的自己出现、自己变多时，付费按钮先停住，点“按现在的价格”才能付', async ({ page }) => {
+  test.slow();
+  const action = '余额不够，又变多了';
+  const story = await holdThree(page, action);
+  let confirmations = 0;
+  page.on('request', (request) => {
+    if (request.url().endsWith('/held-jobs/confirm')) confirmations++;
+  });
+  const pay = asking(page).getByRole('button', { name: /^花 .*接着交/ });
+  const accept = asking(page).getByRole('button', { name: '按现在的价格' });
+
+  // 页面开着，等它自己刷新。要确认的出现之前，那里是别的内容。
+  await expect(pay).toHaveText('花 2.50 元，接着交 1 个', SLOW);
+  await expect(asking(page)).toContainText('刚才是 没有要你确认的；现在是 接着交 1 个，2.50 元');
+  await expect(pay).toBeDisabled();
+  await accept.click();
+  await expect(pay).toBeEnabled();
+
+  const { scenes } = await (await page.request.get(`/api/episodes/${story.episodeId}`)).json();
+  const second = await (await page.request.get(`/api/shots/${scenes[0].shots[1].id}`)).json();
+  await story.send('patch', `/api/shots/${second.id}`, {
+    version: second.version,
+    saveId: crypto.randomUUID(),
+    action: `${action}，第二个也改了`,
+  });
+  await pay.hover();
+  await expect(pay).toHaveText('花 5.00 元，接着交 2 个', SLOW);
+  await expect(asking(page)).toContainText(
+    '刚才是 接着交 1 个，2.50 元；现在是 接着交 2 个，5.00 元',
+  );
+  await expect(pay).toBeDisabled();
+  await accept.click();
+  await expect(pay).toBeEnabled();
+  expect(confirmations).toBe(0);
+  await pay.click();
+  await expect(held(page)).toContainText('充值后自动接着交');
+  await expect(asking(page)).toHaveCount(0);
+  expect(confirmations).toBe(1);
+  // 余额还是不够，不留给别的测试。
+  await waiting(page)
+    .getByRole('button', { name: /^取消这 / })
+    .click();
+});
+
 for (const color of THEMES) {
   test(`停下的一块在${color === 'dark' ? '深色' : '浅色'}里通过无障碍检查，只用键盘也能全部取消`, async ({
     page,
