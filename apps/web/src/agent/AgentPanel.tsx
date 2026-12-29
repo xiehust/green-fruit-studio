@@ -6,10 +6,13 @@ import {
   Eye,
   FileText,
   Hand,
+  Image as ImageIcon,
+  Lock,
   type LucideIcon,
   Pencil,
   Play,
   Undo2,
+  Video,
   X,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -117,6 +120,10 @@ const ICONS: Record<string, LucideIcon> = {
   add_script: FileText,
   submit_breakdown: FileText,
   confirm_breakdown: CircleCheck,
+  use_image: ImageIcon,
+  approve_reference: Lock,
+  generate: Video,
+  choose_candidate: CircleCheck,
 };
 
 function ActivityItem({ activity }: { activity: AgentActivity }) {
