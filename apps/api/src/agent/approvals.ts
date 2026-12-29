@@ -85,7 +85,7 @@ export interface Proposer {
   activityId: string;
   client: string;
 }
-type Row = Selectable<AgentApprovalsTable>;
+type Row = Omit<Selectable<AgentApprovalsTable>, 'details' | 'decided_by'>;
 type NamedRow = Row & {
   work_name: string;
   client: string;
@@ -567,7 +567,11 @@ export function createApprovals({
       .innerJoin('agent_activities as activity', 'activity.id', 'approval.activity_id')
       .innerJoin('agent_sessions as session', 'session.id', 'activity.session_id')
       .leftJoin('users', 'users.id', 'approval.decided_by')
-      .selectAll('approval')
+      // 点开看的提示词那些很长，用到时另外读，见 readDetails。
+      .select(['approval.id', 'approval.work_id', 'approval.activity_id', 'approval.kind'])
+      .select(['approval.requests', 'approval.targets', 'approval.items', 'approval.cents'])
+      .select(['approval.fingerprint', 'approval.status', 'approval.reason'])
+      .select(['approval.decided_at', 'approval.created_at', 'approval.expires_at'])
       .select(['works.name as work_name', 'session.client', 'activity.quote'])
       .select('users.username as decided_name');
 

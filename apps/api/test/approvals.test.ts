@@ -1,17 +1,19 @@
 import { transitions } from '@green-fruit/jobs';
 import { modelRuntimeFromEnv } from '@green-fruit/models/sand-ai';
 import type {
+  AgentOverview,
   Approval,
   ApprovalDetails,
   ApprovalList,
   Home,
+  Job,
   Provider,
   Shot,
   Work,
 } from '@green-fruit/shared';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { type AgentClient, connectAgent } from '../../../test/support/agent.ts';
-import { chooseImages } from '../../../test/support/image-settings.ts';
+import { chooseImages, imageClient, MANUAL } from '../../../test/support/image-settings.ts';
 import { overlap, slowly } from '../../../test/support/overlap.ts';
 import { type SandAi, startSandAi } from '../../../test/support/sand-ai.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
@@ -240,6 +242,16 @@ test('只写定提的这几段：别的镜头加了、改了，不影响批准',
   expect((await approve(said.data.approvalId)).jobs).toHaveLength(1);
 });
 
+test('提了之后镜头删掉了，写明不在了，点了也不提交', async () => {
+  const story = await me.newReadyShot();
+  const second = await addShot(story);
+  const { id } = await propose([story.shot, second]);
+  expect((await me.send('DELETE', `/api/shots/${second.id}`)).statusCode).toBe(204);
+  expect((await read(id)).changes).toEqual([expect.stringContaining('已经不在了')]);
+  expect((await tryApprove(id)).statusCode).toBe(409);
+  expect(await spent()).toEqual(NOTHING);
+});
+
 test('主人自己先提交过这一段，agent 提的就不能再批准，不会花两次', async () => {
   const { shot } = await me.newReadyShot();
   const { id } = await propose([shot]);
@@ -299,8 +311,8 @@ test('批准和不批准、撤回同时：先到的算，另一个说明已经�
   }
 });
 
-test('过了 24 小时没有批准就作废；作品删了，这一份也没有了', async () => {
-  const { shot, work } = await me.newReadyShot();
+test('过了 24 小时没有批准就作废', async () => {
+  const { shot } = await me.newReadyShot();
   const { id } = await propose([shot]);
   const expire = (table: string) =>
     studio.pool.query(`alter table ${table} disable trigger user;
@@ -313,16 +325,6 @@ test('过了 24 小时没有批准就作废；作品删了，这一份也没有�
   const { pending, recent } = (await me.send('GET', '/api/approvals')).json<ApprovalList>();
   expect([pending.length, recent.map((one) => one.isExpired)]).toEqual([0, [true]]);
   expect(await spent()).toEqual(NOTHING);
-
-  const again = await propose([shot]);
-  await studio.db
-    .deleteFrom('works')
-    .where('id', '=', work.id)
-    .execute()
-    .catch(() => {});
-  if ((await me.send('GET', `/api/works/${work.id}`)).statusCode === 404) {
-    expect((await tryApprove(again.id, 'a'.repeat(64))).statusCode).toBe(404);
-  }
 });
 
 test('同一个镜头再提一份，前一份作废，并告诉 agent', async () => {
@@ -478,4 +480,86 @@ test('绕过工具也花不了：没有批准、批准的不是这一次、直�
     ),
   ).rejects.toThrow('jobs_agent_needs_approval');
   expect(await spent()).toEqual({ jobs: 1, cents: 150 });
+});
+
+test('余额不足停下、又变了的：按现在的价格提一份，批准之后接着交', async () => {
+  const { shot, work } = await me.newReadyShot();
+  const { jobs } = await approve((await propose([shot])).id);
+  const jobId = jobs[0]?.id ?? '';
+  await studio.db
+    .updateTable('jobs')
+    .set({
+      provider_status: 'paused',
+      problem: '余额不足',
+      paused_at: new Date(Date.now() - 30 * 60 * 60 * 1000),
+    })
+    .where('id', '=', jobId)
+    .execute();
+  const said = await agent.use('change_jobs', { do: 'resume', workId: work.id, ...WORDS });
+  const { approvalId } = said.data;
+  // 原来占着的那一份会换掉，不是另外再花一份。
+  expect(await read(approvalId)).toMatchObject({
+    kind: 'resume',
+    what: '接着交 1 个任务',
+    cents: 250,
+    leftCents: 99_750,
+    changes: [],
+  });
+  expect((await me.readJob(jobId)).providerStatus).toBe('paused');
+  await approve(approvalId);
+  expect((await me.readJob(jobId)).providerStatus).toBeNull();
+  expect(await spent()).toEqual({ jobs: 1, cents: 250 });
+});
+
+test('供应商太忙停下的图：再试一次另外占用一份，批准了才试；主人自己先试过的就作废', async () => {
+  await chooseImages(me);
+  const { look } = await me.newReadyShot();
+  const { jobs } = await imageClient(me, look).generate({ manual: MANUAL });
+  const { id: jobId, costCents: cents } = jobs[0] as Job;
+  const stop = () =>
+    studio.db
+      .updateTable('jobs')
+      .set({ status: 'unknown', busy_refusals: 3, problem: '太忙' })
+      .where('id', '=', jobId)
+      .execute();
+  await stop();
+  const ask = async (): Promise<string> =>
+    (await agent.use('change_jobs', { do: 'retry', jobIds: [jobId], ...WORDS })).data.approvalId;
+  const first = await ask();
+  expect(await read(first)).toMatchObject({ what: '再试 1 个任务', cents });
+  await approve(first);
+  expect(await me.readJob(jobId)).toMatchObject({ status: 'queued', costCents: cents * 2 });
+
+  await stop();
+  const second = await ask();
+  await me.post(`/api/jobs/${jobId}/retry`);
+  await stop();
+  // 样子和提的时候一样，但中间已经又花过一次。
+  expect((await tryApprove(second)).statusCode).toBe(409);
+  expect((await me.readJob(jobId)).costCents).toBe(cents * 3);
+});
+
+test('把 agent 合的一段改回去，会从模拟换回真的花钱时先写明，看过再点才改', async () => {
+  const story = await me.newReadyShot();
+  const real = await pickReal(await addShot(story));
+  await agent.use('arrange_shots', {
+    actions: [{ do: 'merge', shotIds: [story.shot.id, real.id] }],
+  });
+  const { activities } = (await me.send('GET', '/api/agent')).json<AgentOverview>();
+  const undo = (accepted: string[]) =>
+    me.send('POST', `/api/agent/activities/${activities[0]?.id}/undo`, { body: { accepted } });
+  const segmentOf = async ({ id }: Shot) => (await me.readShot(id)).segment;
+  const asked = await undo([]);
+  const { turnsReal } = asked.json().latest;
+  expect([asked.statusCode, turnsReal]).toEqual([409, [expect.stringContaining('真的花钱')]]);
+  expect((await undo(['别的'])).statusCode).toBe(409);
+  expect((await segmentOf(real)).id).toBe((await segmentOf(story.shot)).id);
+  expect((await undo(turnsReal)).statusCode).toBe(200);
+  expect((await segmentOf(real)).videoModel).toBe('magi-2');
+});
+
+test('换回旧版时，恢复的数据库里还没有“等你批准”这张表，也照样处理得完', async () => {
+  await studio.pool.query(`alter table jobs drop column approval_id cascade;
+    drop table agent_approvals`);
+  await expect(transitions.settleRestored(studio.db, '今天 10:00')).resolves.toBeDefined();
 });

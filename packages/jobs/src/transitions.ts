@@ -617,15 +617,7 @@ export async function settleRestored(
     if (isFree) count.onOwnMachine += 1;
     else count.unknown += 1;
   }
-  await db
-    .updateTable('agent_approvals')
-    .set({
-      status: 'void',
-      reason: `恢复了 ${takenAt} 的备份，之后可能已经批准过`,
-      decided_at: sql<Date>`now()`,
-    })
-    .where('status', '=', 'pending')
-    .execute();
+  await voidApprovals(db, takenAt);
   const busy = await db
     .selectFrom('jobs')
     .select(['id', 'work_id', 'problem'])
@@ -646,6 +638,22 @@ export async function settleRestored(
     });
   }
   return count;
+}
+
+/** 更新没有成功、换回旧版时，恢复的是旧的结构，那时可能还没有这张表。 */
+async function voidApprovals(db: Db, takenAt: string): Promise<void> {
+  const { rows } = await sql<{ exists: boolean }>`
+    select to_regclass('agent_approvals') is not null as exists`.execute(db);
+  if (!rows[0]?.exists) return;
+  await db
+    .updateTable('agent_approvals')
+    .set({
+      status: 'void',
+      reason: `恢复了 ${takenAt} 的备份，之后可能已经批准过`,
+      decided_at: sql<Date>`now()`,
+    })
+    .where('status', '=', 'pending')
+    .execute();
 }
 
 export interface Settled {
