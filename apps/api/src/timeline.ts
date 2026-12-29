@@ -1,0 +1,211 @@
+import type { Database } from '@green-fruit/db';
+import type { VideoInput } from '@green-fruit/models';
+import type { ModelRuntime } from '@green-fruit/models/sand-ai';
+import {
+  cutOf,
+  type EpisodeTimeline,
+  episodeLabel,
+  estimateSpeechMs,
+  layOutShots,
+  type ShotTiming,
+  sceneLabel,
+  type TimelineLine,
+  type TimelinePicture,
+  timelineStateOf,
+} from '@green-fruit/shared';
+import { type Kysely, sql } from 'kysely';
+import { anyOf } from './any-of.ts';
+import { readConsistently } from './consistent-read.ts';
+import { ApiError } from './errors.ts';
+import { readEpisodeProgressIn } from './progress.ts';
+import { readSegments, type SegmentContent } from './segments.ts';
+import { pickCandidates } from './stages.ts';
+
+/** 整集预演要的全部内容：每个镜头用什么画面，每句台词的声音和时间。查询次数不随镜头增加。 */
+export const readEpisodeTimeline = (
+  db: Kysely<Database>,
+  runtime: ModelRuntime,
+  episodeId: string,
+) => readConsistently(db, (snapshot) => readTimelineIn(snapshot, runtime, episodeId));
+
+async function readTimelineIn(
+  db: Kysely<Database>,
+  runtime: ModelRuntime,
+  episodeId: string,
+): Promise<EpisodeTimeline> {
+  const episode = await db
+    .selectFrom('episodes')
+    .innerJoin('works', 'works.id', 'episodes.work_id')
+    .select(['episodes.id', 'episodes.title', 'works.id as work_id', 'works.aspect_ratio'])
+    .select(
+      sql<number>`(
+        select count(*)::int from episodes as earlier
+        where earlier.work_id = episodes.work_id and earlier.position <= episodes.position
+      )`.as('order'),
+    )
+    .where('episodes.id', '=', episodeId)
+    .executeTakeFirst();
+  if (!episode) throw new ApiError(404, 'not_found', '没有这一集');
+  const scenes = await db
+    .selectFrom('scenes')
+    .innerJoin('locations', 'locations.id', 'scenes.location_id')
+    .select(['scenes.id', 'scenes.time', 'locations.name as location'])
+    .where('scenes.episode_id', '=', episodeId)
+    .orderBy('scenes.position')
+    .execute();
+  const rows = await db
+    .selectFrom('shots')
+    .innerJoin('scenes', 'scenes.id', 'shots.scene_id')
+    .select(['shots.id', 'shots.scene_id', 'shots.segment_id'])
+    .where('scenes.episode_id', '=', episodeId)
+    .orderBy('scenes.position')
+    .orderBy('shots.position')
+    .execute();
+
+  const contents = await readSegments(db, [...new Set(rows.map((row) => row.segment_id))]);
+  const videos = await readVideos(db, contents);
+  const progress = await readEpisodeProgressIn(db, runtime, episodeId, contents);
+  const progressOf = new Map(progress.shots.map((one) => [one.shotId, one]));
+
+  const shots = rows.flatMap((row) => {
+    const content = contents.get(row.segment_id);
+    const shot = content?.shots.find(({ id }) => id === row.id);
+    if (!content || !shot) return [];
+    const lines = shot.lines.map((line) => ({
+      line,
+      take: content.takes.get(line.id)?.current ?? null,
+    }));
+    return [{ row, content, shot, lines }];
+  });
+  const timings = layOutShots(
+    shots.map(({ shot, lines }) => ({
+      durationMs: shot.durationMs,
+      lines: lines.map(({ line, take }) => ({
+        durationMs: take?.result.durationMs ?? estimateSpeechMs(line.text),
+      })),
+    })),
+  );
+  const timeline = shots.map(({ row, content, shot, lines }, index) => {
+    const { lines: spans, ...timing } = timings[index] as ShotTiming;
+    const own = progressOf.get(shot.id);
+    const nameOf = (id: string) =>
+      content.snapshot.characters.find(({ characterId }) => characterId === id)?.name ?? '';
+    return {
+      shotId: shot.id,
+      number: shot.number,
+      sceneId: row.scene_id,
+      size: shot.size,
+      action: shot.action,
+      ...timing,
+      picture: pictureOf(
+        shot.id,
+        timing.endMs - timing.startMs,
+        videos.get(row.segment_id),
+        content,
+      ),
+      lines: lines.map(
+        ({ line, take }, at): TimelineLine => ({
+          lineId: line.id,
+          character: nameOf(line.characterId),
+          text: line.text,
+          startMs: spans[at]?.startMs ?? timing.startMs,
+          endMs: spans[at]?.endMs ?? timing.startMs,
+          speech: take && {
+            jobId: take.jobId,
+            mediaId: take.result.mediaId,
+            simulated: take.simulated,
+            uploaded: take.uploaded,
+            expired: take.expired,
+          },
+        }),
+      ),
+      state: own ? timelineStateOf(own) : ('none' as const),
+      active: own?.active ?? null,
+    };
+  });
+  return {
+    episodeId: episode.id,
+    workId: episode.work_id,
+    label: episodeLabel(episode.order, episode.title),
+    aspectRatio: episode.aspect_ratio,
+    durationMs: timeline.at(-1)?.endMs ?? 0,
+    scenes: scenes.flatMap(({ id, time, location }, index) => {
+      const own = timeline.filter((shot) => shot.sceneId === id);
+      const [first, last] = [own[0], own.at(-1)];
+      if (!first || !last) return [];
+      return [
+        {
+          sceneId: id,
+          label: sceneLabel(index + 1, location, time),
+          location,
+          startMs: first.startMs,
+          endMs: last.endMs,
+        },
+      ];
+    }),
+    shots: timeline,
+  };
+}
+
+/** 一段现在该看的视频。shots 是生成时的镜头和时长，由它知道每个镜头在哪一截。 */
+interface SegmentVideo {
+  jobId: string;
+  mediaId: string;
+  selected: boolean;
+  simulated: boolean;
+  expired: boolean;
+  durationMs: number;
+  shots: { id: string; durationMs: number }[];
+}
+
+async function readVideos(
+  db: Kysely<Database>,
+  contents: ReadonlyMap<string, SegmentContent>,
+): Promise<Map<string, SegmentVideo>> {
+  const picked = await pickCandidates(db, contents);
+  const rows = await db
+    .selectFrom('jobs')
+    .innerJoin('job_files as file', (join) =>
+      join.onRef('file.job_id', '=', 'jobs.id').on('file.role', '=', 'result'),
+    )
+    .innerJoin('media_files as media', 'media.id', 'file.media_id')
+    .select(['jobs.id', 'jobs.simulated', 'media.duration_ms'])
+    // 快照里还有提示词用的全部文字，这里只要镜头的编号和时长。
+    .select(sql<VideoInput['snapshot']['shots']>`jobs.input->'snapshot'->'shots'`.as('shots'))
+    .where('jobs.id', '=', anyOf([...picked.values()].map(({ jobId }) => jobId)))
+    .execute();
+  const rowOf = new Map(rows.map((row) => [row.id, row]));
+  return new Map(
+    [...picked].flatMap(([segmentId, { jobId, mediaId, isSelected, expired }]) => {
+      const row = rowOf.get(jobId);
+      if (!row) return [];
+      const video: SegmentVideo = {
+        jobId,
+        mediaId,
+        selected: isSelected,
+        simulated: row.simulated,
+        expired,
+        durationMs: row.duration_ms ?? 0,
+        shots: row.shots.map(({ id, durationMs }) => ({ id, durationMs })),
+      };
+      return [[segmentId, video] as const];
+    }),
+  );
+}
+
+/** 一个镜头用什么画面：视频里它的那一截；没有就用地点的定稿；地点也没有定稿就是纯色。 */
+function pictureOf(
+  shotId: string,
+  lengthMs: number,
+  video: SegmentVideo | undefined,
+  { snapshot }: SegmentContent,
+): TimelinePicture {
+  const cut = video && cutOf(video, shotId, lengthMs);
+  if (cut) {
+    const { jobId, mediaId, selected, simulated, expired } = video;
+    return { kind: 'video', jobId, mediaId, selected, simulated, expired, ...cut };
+  }
+  const { images, name } = snapshot.location;
+  const image = images.find(({ purpose }) => purpose === 'wide') ?? images[0];
+  return image ? { kind: 'still', imageId: image.id, location: name } : { kind: 'blank' };
+}

@@ -25,6 +25,7 @@ import { scriptRoutes } from './routes/scripts.ts';
 import { sessionRoutes } from './routes/session.ts';
 import { settingRoutes } from './routes/settings.ts';
 import { shotRoutes } from './routes/shots.ts';
+import { timelineRoutes } from './routes/timeline.ts';
 import { videoModelRoutes } from './routes/video-models.ts';
 import { workRoutes } from './routes/works.ts';
 import { createSessionStore } from './session-store.ts';
@@ -127,6 +128,7 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
   jobRoutes(app, { db, media, runtime });
   recordingRoutes(app, { db, media });
   candidateRoutes(app, { db, runtime });
+  timelineRoutes(app, { db, runtime });
   providerRoutes(app, { db, runtime });
   mediaRoutes(app, { db, media });
   // 未知接口也要先登录，并且不会落到下面的界面文件上。

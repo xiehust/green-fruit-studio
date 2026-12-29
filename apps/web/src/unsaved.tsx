@@ -40,6 +40,9 @@ export function useConfirmLeave() {
   return async () => unsavedForms.size === 0 || confirm(LEAVE_QUESTION);
 }
 
+/** 现在有没有没保存的内容。不是人点的换页，例如跟着预演走，有的话就不要换。 */
+export const hasUnsaved = () => unsavedForms.size > 0;
+
 /** 用户已经在别处确认过，例如删除正在编辑的内容，离开时不再询问。 */
 export function discardUnsaved() {
   unsavedForms.clear();

@@ -227,5 +227,16 @@ export async function openReadyShot(
   });
   await page.goto(`/shots/${shot.id}`);
   await expect(page.getByRole('heading', { name: '镜头 1' })).toBeVisible();
-  return { workId: work.id as string };
+  return {
+    workId: work.id as string,
+    episodeId: episode.id as string,
+    sceneId: scene.id as string,
+    shotId: shot.id as string,
+    characterId: character.id as string,
+    lookId: look.id as string,
+    locationId: location.id as string,
+    send,
+    create,
+    change,
+  };
 }
