@@ -115,6 +115,39 @@ test('没有连过 agent 的人看不到那一栏；连上来之后出现，做�
   await expect(panel(page)).toContainText('现在没有连着', SOON);
 });
 
+test('打开着的页面马上跟着 agent 变，主人写到一半的不动；agent 问得到主人在看哪里', async ({
+  page,
+}) => {
+  const agent = connect();
+  const workId = await newWork(agent, '跟着变');
+  const { characterId, version } = await agent.use('save_character', { workId, name: '阿栀' });
+  await page.goto(`/characters/${characterId}`);
+  const looks = page.getByLabel('关键外貌');
+  await expect(looks).toHaveValue('');
+  const second = await agent.use('save_character', {
+    characterId,
+    version,
+    appearance: '齐肩短发',
+  });
+  await expect(looks).toHaveValue('齐肩短发', SOON);
+  await expect
+    .poll(async () => (await agent.use('studio_status')).ownerIsViewing)
+    .toMatchObject({
+      path: `/characters/${characterId}`,
+      workId,
+    });
+
+  await looks.fill('主人正在写的');
+  await agent.use('save_character', {
+    characterId,
+    version: second.version,
+    appearance: '马尾',
+  });
+  await expect(item(page, '齐肩短发 → 马尾').first()).toBeVisible(SOON);
+  await expect(looks).toHaveValue('主人正在写的');
+  agent.leave();
+});
+
 test('主人之后又改过的，点了改回去只说明原因，内容不动', async ({ page }) => {
   const agent = connect();
   const workId = await newWork(agent, '改过的');

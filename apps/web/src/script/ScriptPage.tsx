@@ -23,10 +23,10 @@ import { Button, ButtonLink } from '../ui/Button.tsx';
 import { EmptyState } from '../ui/EmptyState.tsx';
 import { Menu, MenuHeading, MenuLink } from '../ui/Menu.tsx';
 import { Notice } from '../ui/Notice.tsx';
+import { type Affects, changesInWork, plainJobsIn, useKeepFresh } from '../useKeepFresh.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { usePolling } from '../usePolling.ts';
-import { useRefreshOnReturn } from '../useRefreshOnReturn.ts';
 import { BreakdownView } from './BreakdownView.tsx';
 import { ImportDialog } from './ImportDialog.tsx';
 import { LateImportProblem } from './LateImportProblem.tsx';
@@ -56,58 +56,65 @@ function firstOpen({ scripts }: WorkScripts): string | null {
   return open?.id ?? null;
 }
 
+/** 剧本、拆分稿和正在拆的任务。预算和用哪个模型也写在这一页。 */
+const affectsScript = (workId: string): Affects => {
+  const isContent = changesInWork(workId, 'scripts', 'episodes', 'works', 'models');
+  const isJob = plainJobsIn(workId);
+  return (change) => isContent(change) || isJob(change);
+};
+
 function Scripts({ loaded, url }: { loaded: WorkScripts; url: string }) {
-  const { latest, refresh, problem } = useLatest(loaded, url);
+  const { latest, read, refresh, problem } = useLatest(loaded, url);
   const [params] = useSearchParams();
   const [importing, setImporting] = useState<'file' | 'paste' | null>(null);
   const { work, scripts } = latest;
   const episodes = scripts.flatMap((script) => script.episodes);
   const wanted = params.get('episode');
-  const episodeId = wanted ?? firstOpen(latest);
+  // 没有写明时，打开之后就一直是这一集：别处又导入了一份、确认了这一集，都不能自己换走。
+  const [opened, setOpened] = useState(() => firstOpen(latest));
+  const episodeId = wanted ?? opened ?? firstOpen(latest);
+  if (episodeId !== opened) setOpened(episodeId);
   useEnterScript(work.id, episodes.some(({ id }) => id === episodeId) ? episodeId : null);
   usePolling(episodes.some(isSplitting) ? 'busy' : null, refresh);
+  useKeepFresh(read, affectsScript(work.id), { loaded });
 
-  const dialog = (
-    <ImportDialog
-      open={importing !== null}
-      paste={importing === 'paste'}
-      workId={work.id}
-      onClose={() => {
-        setImporting(null);
-        void refresh();
-      }}
-      onImported={() => void refresh()}
-    />
-  );
-  if (!episodeId) {
-    return (
-      <Page title="剧本">
-        <EmptyState
-          icon={ScrollText}
-          action={
-            <Button variant="primary" icon={Upload} onClick={() => setImporting('file')}>
-              导入剧本
-            </Button>
-          }
-        >
-          还没有剧本。导入一份写好的，自动拆成场和镜头；也可以不用剧本，直接在“分镜”里一集集建。
-        </EmptyState>
-        <LateImportProblem />
-        {dialog}
-      </Page>
-    );
-  }
   return (
     <>
-      <EpisodeLoader
-        key={episodeId}
-        id={episodeId}
-        scripts={latest}
-        listProblem={problem}
-        onListChanged={refresh}
-        onImport={setImporting}
+      {episodeId ? (
+        <EpisodeLoader
+          key={episodeId}
+          id={episodeId}
+          scripts={latest}
+          listProblem={problem}
+          onListChanged={refresh}
+          onImport={setImporting}
+        />
+      ) : (
+        <Page title="剧本">
+          <EmptyState
+            icon={ScrollText}
+            action={
+              <Button variant="primary" icon={Upload} onClick={() => setImporting('file')}>
+                导入剧本
+              </Button>
+            }
+          >
+            还没有剧本。导入一份写好的，自动拆成场和镜头；也可以不用剧本，直接在“分镜”里一集集建。
+          </EmptyState>
+          <LateImportProblem />
+        </Page>
+      )}
+      {/* 有了第一份剧本，上面就整个换掉，所以放在外面：正导入到一半的才不会没有。 */}
+      <ImportDialog
+        open={importing !== null}
+        paste={importing === 'paste'}
+        workId={work.id}
+        onClose={() => {
+          setImporting(null);
+          void refresh();
+        }}
+        onImported={() => void refresh()}
       />
-      {dialog}
     </>
   );
 }
@@ -148,7 +155,8 @@ function EpisodeView({
   }, [read]);
   const reader = { read, stale: problem !== '' };
   usePolling(isSplitting(episode) ? 'busy' : null, refresh);
-  useRefreshOnReturn(refresh);
+  // 剧本的列表由外面读。
+  useKeepFresh(readEpisode, affectsScript(episode.work.id), { loaded });
 
   const { breakdowns } = episode;
   const wanted = params.get('draft');

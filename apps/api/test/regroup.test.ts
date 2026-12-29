@@ -586,3 +586,28 @@ test('台词在同一段的另一个镜头里：正在配音时，两个镜头�
     ['not_generated', null],
   ]);
 });
+
+test.each([
+  ['magi-2', false, '付费'],
+  ['self-hosted-magi-2', false, '生成好'],
+  ['magi-2', true, '生成好'],
+])(
+  '视频还没有下载好时不能动，花过钱的才写已经付费：%s，模拟 %s',
+  async (model, simulated, what) => {
+    const { shots } = await newShots([5, 5]);
+    const { id } = await me.submitVideo(shots[0] as Shot);
+    await me.post(`/api/jobs/${id}/cancel`);
+    // 任务用的模型不能改，所以照着它另记一条。
+    const changes = {
+      ...{ id: crypto.randomUUID(), request_id: crypto.randomUUID(), model, simulated },
+      ...{ status: 'download_failed', cost_state: 'settled', provider_job_id: 'made' },
+    };
+    await studio.pool.query(
+      `insert into jobs select (jsonb_populate_record(jobs, $2::jsonb)).* from jobs where id = $1`,
+      [id, JSON.stringify(changes)],
+    );
+    expect((await preview(shots, [2])).problems).toEqual([
+      { text: `镜头 1 有已经${what}、还没有下载好的视频，先到生成记录里处理好`, place: 'records' },
+    ]);
+  },
+);

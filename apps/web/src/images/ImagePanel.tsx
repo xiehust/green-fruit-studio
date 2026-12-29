@@ -26,10 +26,10 @@ import { Button } from '../ui/Button.tsx';
 import { useConfirm } from '../ui/Dialog.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { useUnsaved } from '../unsaved.tsx';
+import { changesOf, plainJobsIn, useKeepFresh } from '../useKeepFresh.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { usePolling } from '../usePolling.ts';
-import { useRefreshOnReturn } from '../useRefreshOnReturn.ts';
 import { useSubmission } from '../useSubmission.ts';
 import { GenerateBar, type Plan } from './GenerateBar.tsx';
 import { PromptSection } from './PromptSection.tsx';
@@ -98,8 +98,10 @@ function Loaded({
     void refresh();
   }, [refresh, revision, saves]);
   usePolling(activityOf(jobs), refresh);
-  // 在别的窗口设好了预算、换了模型，切回来就要看到。
-  useRefreshOnReturn(refresh);
+  const isJob = plainJobsIn(reference.work.id);
+  const isPrice = changesOf('works', 'models');
+  // 在别的窗口设好了预算、换了模型，也要看到。图位和描述变了的，上面跟着 reference 重新读。
+  useKeepFresh(read, (change) => isJob(change) || isPrice(change), { loaded });
 
   const [target, setTarget] = useState<ImageTarget>(TARGETS_OF[reference.kind][0] ?? 'sheet');
   const [count, setCount] = useState('3');

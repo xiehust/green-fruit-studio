@@ -2,6 +2,7 @@ import type { AgentOverview } from '@green-fruit/shared';
 import { createContext, type ReactNode, useContext, useMemo } from 'react';
 import { type Background, useBackground } from '../shell/background.ts';
 import { usePlace } from '../shell/place.tsx';
+import { changesInWork } from '../useKeepFresh.ts';
 import { useRemembered } from '../useRemembered.ts';
 
 interface Agent extends Background<AgentOverview> {
@@ -25,8 +26,7 @@ export function AgentProvider({ children }: { children: ReactNode }) {
   const { workId } = usePlace();
   const overview = useBackground<AgentOverview>(
     workId ? `/api/agent?workId=${encodeURIComponent(workId)}` : '/api/agent',
-    // 连着的时候随时会有新的一步。
-    ({ connected }) => (connected.length > 0 ? 'busy' : null),
+    changesInWork(workId, 'agent'),
   );
   const [isOpen, setOpen] = useRemembered('agent-panel', isWide());
   const value = useMemo(() => ({ ...overview, isOpen, setOpen }), [overview, isOpen, setOpen]);

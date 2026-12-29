@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import { transitions } from '@green-fruit/jobs';
 import { PAUSED_FOR_CREDITS } from '@green-fruit/models';
 import type {
   BatchCancellation,
@@ -13,6 +14,7 @@ import type {
 } from '@green-fruit/shared';
 import { expect, test } from 'vitest';
 import { sandAiError } from '../../../test/support/sand-ai.ts';
+import { findHeldToAsk } from '../../api/src/held-content.ts';
 import { magiForEachTest, messages } from './magi-support.ts';
 
 /** 余额不足停下的真实视频：没有变的充值后接着交，停太久、内容或价格变了的先问主人。 */
@@ -182,6 +184,20 @@ test('确认之后余额还是不够，会再停下；没有再变就不再问�
   await until(batch, { succeeded: 1, queued: 1 });
   await untilAsked(1);
   expect(fake.generations.size).toBe(1);
+});
+
+test('后台正要标成等你确认时，主人刚好确认了：确认算数，不会又标回去', async () => {
+  const { me, shot, studio } = context;
+  account();
+  await holdMany(1);
+  await me.saveShot(await me.readShot(shot.id), { action: '停着的时候改了动作' });
+  // 后台核对完、还没有写的那一刻。
+  const [found] = await findHeldToAsk(studio.db);
+  if (!found) throw new Error('没有找到变了的');
+  expect(found.reasons).toEqual(['content']);
+  expect((await confirm((await readHeld()).fingerprint)).statusCode).toBe(200);
+  expect(await transitions.askToConfirm(studio.db, found.job, found.reasons)).toBe(false);
+  expect(await jobOf(shot)).toMatchObject({ confirm_reasons: null, paused_at: null });
 });
 
 test('一直没有充值，也很久才轮到它时，照样马上标出来，首页提醒', async () => {

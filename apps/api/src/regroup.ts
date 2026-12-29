@@ -1,5 +1,5 @@
 import type { Database } from '@green-fruit/db';
-import { readPendingVideosOf } from '@green-fruit/jobs';
+import { isFreeJob, readPendingVideosOf } from '@green-fruit/jobs';
 import {
   billedSeconds,
   checkMerged,
@@ -290,17 +290,18 @@ const NOT_PAID = [
   ['simulated', '现在用模拟的，不花钱'],
   ['free', '现在用自己部署的，不另外计费'],
 ] as const;
-/** 分法变了，模型也跟着变，例如换回以前用的：哪些镜头从不花钱变成真的花钱。换剧本时也用。 */
+/** 分法变了，模型也跟着变，例如换回以前用的：哪些镜头从不花钱变成真的花钱。换剧本和撤销时也用。 */
 export function describeTurnsReal(
   groups: readonly { ids: readonly string[]; old: VideoModel }[],
   now: VideoModel,
   label: LabelOf,
+  when = '改了之后',
 ): string[] {
   if (!isPaidModel(now)) return [];
   return NOT_PAID.flatMap(([billing, text]) => {
     const ids = groups.flatMap((one) => (billingOf(one.old) === billing ? one.ids : []));
     if (ids.length === 0) return [];
-    return [`${label(ids)}${text}。改了之后用${named(now)}，生成视频会真的花钱`];
+    return [`${label(ids)}${text}。${when}用${named(now)}，生成视频会真的花钱`];
   });
 }
 
@@ -375,6 +376,9 @@ const HOUR_MS = 60 * 60 * 1000;
 export const notIdle = ({ text, place }: Obstacle) =>
   new ApiError(409, 'not_ready', text, place ? { place } : {});
 
+/** 模拟的，或者用自己部署的模型做的。 */
+const isUnpaid = (job: { model: string; simulated: boolean }) => job.simulated || isFreeJob(job);
+
 /** 还有视频没有结果、或者付了钱还没拿到的段，不能动：动了之后，做好的就不能选用了。 */
 export async function findBusy(
   db: Kysely<Database>,
@@ -421,7 +425,8 @@ export async function findBusy(
       const text = `${label}上一次生成虽然不再等了，供应商可能还在做，做完会扣费。大约再过 ${hours} 小时就不会了，到时再${action}`;
       return { text, place: null };
     }
-    const text = `${label}有已经付费、还没有下载好的视频，先到生成记录里处理好`;
+    const what = paid.every(isUnpaid) ? '生成好' : '付费';
+    const text = `${label}有已经${what}、还没有下载好的视频，先到生成记录里处理好`;
     return { text, place: 'records' };
   });
 }

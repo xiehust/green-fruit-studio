@@ -261,7 +261,8 @@ test.concurrent('正在提交真实任务时管理进程被强行结束：再启
     kill(before.gfs);
     await sleep(1000);
     const starting = startGfs(home.root, ['start']);
-    await expect.poll(starting.output, { timeout: 60_000 }).toContain('上次的后台还在等供应商回答');
+    // 管理进程起来之后才知道在等什么，之后每 5 秒说一次。
+    await expect.poll(starting.output, { timeout: 30_000 }).toContain('上次的后台还在等供应商回答');
     expect(existsSync(`/proc/${before.worker}`)).toBe(true);
     expect((await gfs(home.root, ['status'])).output).toContain('上次的后台还在等供应商回答');
     answer.resolve();

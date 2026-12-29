@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
 import { bar, change, decide, NEW, OLD, openCompare, openConfirmed, produce } from './rescript.ts';
 import { SLOW, steps } from './script.ts';
-import { answer, dropNextRequest, loseNextResponse } from './support.ts';
+import { answer, dropNextRequest, loseNextResponse, stayBehind } from './support.ts';
 
 /** 换剧本：逐处对照，由主人决定，一次改好，还能撤销。比较和写库的规则在单元和接口测试里。 */
 
@@ -217,6 +217,7 @@ test('决定到一半，离开前先问；没有决定的带主人过去，全�
 });
 
 test('确认之前别处改了镜头：一处都不改，写明原因，决定和写过的都还在', async ({ page }) => {
+  await stayBehind(page);
   const { episode, send } = await openConfirmed(page, '别处改过');
   await openCompare(page);
   await page.getByRole('button', { name: /^只改了字的都/ }).click();
@@ -245,6 +246,7 @@ test('确认之前别处改了镜头：一处都不改，写明原因，决定�
 test('对照开着时，别处刚存好的台词不会被盖掉：只有那一处要重新决定；没碰到的改动不用再来一遍', async ({
   page,
 }) => {
+  await stayBehind(page);
   const { episode, send } = await openConfirmed(page, '两边同时改');
   await openCompare(page);
   await page.getByRole('button', { name: /^只改了字的都/ }).click();
@@ -288,6 +290,7 @@ test('对照开着时，别处刚存好的台词不会被盖掉：只有那一�
 });
 
 test('要删掉的镜头刚在别处改过：不会照着以前的决定删掉', async ({ page }) => {
+  await stayBehind(page);
   const { episode } = await openConfirmed(page, '要删的又改过');
   await openCompare(page);
   await decide(page, /^镜头 3 /, '删掉镜头');
@@ -402,15 +405,22 @@ test('被停着的视频挡住时，能直接点过去处理，决定还在；�
   await page.getByRole('button', { name: '全部改好' }).click();
   await expect(page.getByRole('button', { name: '撤销这一次' })).toBeVisible();
 
+  let undo: object = { can: true, why: '', place: null, turnsReal: ['撤销之后会真的花钱'] };
   await page.route('**/rescripts', async (route) => {
     const response = await route.fetch();
     const { records, ...rest } = await response.json();
-    const undo = { can: false, why: '镜头 6 有视频因为余额不足停着', place: 'held' };
     await route.fulfill({
       response,
       json: { ...rest, records: records.map((one: object) => ({ ...one, undo })) },
     });
   });
+  await page.reload();
+  // 从不花钱变成真的花钱的，撤销之前先写明。
+  await page.getByRole('button', { name: '撤销这一次' }).click();
+  expect(await answer(page, '撤销这一次换剧本？', '取消')).toContain('撤销之后会真的花钱。');
+  undo = {
+    ...{ can: false, why: '镜头 6 有视频因为余额不足停着', place: 'held', turnsReal: [] },
+  };
   await page.reload();
   await expect(page.getByText('不能撤销：镜头 6 有视频因为余额不足停着')).toBeVisible();
   await page.getByRole('link', { name: '去处理停下的视频' }).click();
@@ -418,6 +428,7 @@ test('被停着的视频挡住时，能直接点过去处理，决定还在；�
 });
 
 test('确认时没收到回答，回去再看：写明已经换好了，不说还不能确认', async ({ page }) => {
+  await stayBehind(page);
   const { episode } = await openConfirmed(page, '其实换好了');
   await openCompare(page);
   await page.getByRole('button', { name: /^只改了字的都/ }).click();
@@ -436,6 +447,7 @@ test('确认时没收到回答，回去再看：写明已经换好了，不说�
 });
 
 test('确认时没收到回答：说不确定，再点一次不会改两遍', async ({ page }) => {
+  await stayBehind(page);
   const { episode } = await openConfirmed(page, '没收到回答');
   await openCompare(page);
   await page.getByRole('button', { name: /^其余的都保持原样/ }).click();

@@ -10,7 +10,11 @@ import {
   listedShot,
   openReadyShot,
   openTab,
+  stayBehind,
 } from './support.ts';
+
+// 别处改了什么时候看到，由测试定，所以不接推送。推送来了也停住，由 live.test.ts 测。
+test.beforeEach(({ page }) => stayBehind(page));
 
 /**
  * 付费按钮上的价格、个数或模型不是人在这里改的时，先停住，在另一个位置点一下才恢复。拆剧本的见

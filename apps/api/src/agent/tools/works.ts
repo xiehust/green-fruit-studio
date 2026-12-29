@@ -8,6 +8,7 @@ import {
   STYLE_TYPE_LABELS,
   STYLE_TYPES,
   spentCents,
+  type Viewing,
   type Work,
   type WorkSummary,
 } from '@green-fruit/shared';
@@ -47,6 +48,12 @@ const fields = newWorkInputSchema.shape;
 const TARGETS =
   '打开哪里，page 和要填的编号。work（workId）：作品设置，填预算也在这里；script（workId、scriptEpisodeId）：剧本页；settings（workId）：全部角色和地点；character、look、location（id）：其中一个；episode（episodeId，可以加 shotId）：一集的画布；shot（shotId）：分镜页；jobs（workId）：生成记录';
 
+/** 剧本页看的是哪一集剧本，只写在地址里。 */
+function describeViewing(viewing: Viewing | null) {
+  const scriptEpisodeId = viewing && /\/script\?episode=([\da-f-]{36})/.exec(viewing.path)?.[1];
+  return scriptEpisodeId ? { ...viewing, scriptEpisodeId } : viewing;
+}
+
 export const workTools: Tool[] = [
   readTool({
     name: 'studio_status',
@@ -76,7 +83,7 @@ export const workTools: Tool[] = [
       return {
         text: `${back}${next}`,
         data: {
-          ownerIsViewing: readViewing(),
+          ownerIsViewing: describeViewing(readViewing()),
           works: home.works.length,
           todos,
           moreTodos: Math.max(0, home.todos.total - todos.length),

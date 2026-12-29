@@ -6,6 +6,7 @@ import {
   agentName,
   type CurrentUser,
   type UndoState,
+  type Viewing,
 } from '@green-fruit/shared';
 import type { FastifyInstance } from 'fastify';
 import { type Kysely, type Selectable, sql } from 'kysely';
@@ -18,7 +19,6 @@ import { describeProblems } from './tools/problems.ts';
 import type { StagedAnswer } from './tools/scripts.ts';
 import { cut, inputOf, type Tool, type ToolAnswer, type ToolContext } from './tools/tool.ts';
 import { applyUndo, completeUndo, type UndoStep } from './undo.ts';
-import type { Viewing } from './viewing.ts';
 
 /** 连上来的一个 agent。 */
 export interface AgentSession {
@@ -64,7 +64,8 @@ export function createAgentService({
   /** 只在进程里用的那一份接口，见 gate.ts。 */
   app: FastifyInstance;
   transaction: OneTransaction;
-  readViewing: () => Viewing | null;
+  /** 这个人在网页上看哪里。 */
+  readViewing: (userId: string) => Viewing | null;
   canConnect: boolean;
 }) {
   const { db } = transaction;
@@ -72,13 +73,19 @@ export function createAgentService({
   const sessions = new Map<string, AgentSession>();
 
   async function openSession(client: string, version: string): Promise<AgentSession> {
-    const { id } = await db
-      .insertInto('agent_sessions')
-      .values({ client: cut(client, 100) || 'agent', client_version: cut(version, 100) })
-      .returning('id')
-      .executeTakeFirstOrThrow();
+    const id = crypto.randomUUID();
     const session: AgentSession = { id, client: client || 'agent', staged: { current: null } };
+    // 先记下再写库：一写完网页就会来读现在连着谁。
     sessions.set(id, session);
+    try {
+      await db
+        .insertInto('agent_sessions')
+        .values({ id, client: cut(client, 100) || 'agent', client_version: cut(version, 100) })
+        .execute();
+    } catch (error) {
+      sessions.delete(id);
+      throw error;
+    }
     await forgetOldDetails(db);
     return session;
   }
@@ -119,7 +126,7 @@ export function createAgentService({
       call,
       quote: (parsed.data as { owner_words?: string }).owner_words ?? '',
       staged: session.staged,
-      readViewing,
+      readViewing: () => readViewing(user.id),
       recentlyUndone: () => readRecentlyUndone(db),
     };
 

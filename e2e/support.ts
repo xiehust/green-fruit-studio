@@ -204,6 +204,13 @@ export const approveButton = (page: Page) => page.getByRole('button', { name: '�
 export const comeBack = (page: Page) =>
   page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 
+/**
+ * 收不到“哪里变了”，像和服务断开时一样：别处改过之后，页面要等回来、或者定时读的时候才知道。打开页面之前调用。
+ * 同一个浏览器的几个窗口共用一个连接，所以一起断开。
+ */
+export const stayBehind = (page: Page) =>
+  page.context().route('**/api/changes?*', (route) => route.abort());
+
 /** 在“还没有设置预算上限”那里当场填好，不离开页面。place 是哪一处。 */
 export async function fillBudget(place: Locator, yuan: string) {
   const field = place.getByRole('region', { name: '设置预算上限' });

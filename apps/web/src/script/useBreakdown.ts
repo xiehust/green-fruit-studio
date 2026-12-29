@@ -13,8 +13,9 @@ export function useBreakdown(loaded: Breakdown, onGone: () => void) {
   useEffect(() => {
     if (gone) onGone();
   }, [gone, onGone]);
-  const { source, isReverting, canUndo, canRedo, run, tryRun, revert, undo, redo } = editing;
-  const { resend, redoLost, dismissLost, dismissProblem, settle } = editing;
+  const { source, isReverting, canUndo, canRedo, isUndoBlocked, run, tryRun, revert, undo, redo } =
+    editing;
+  const { resend, redoLost, dismissLost, dismissProblem, settle, adopt, isSettled } = editing;
   return {
     ...state,
     source,
@@ -22,6 +23,7 @@ export function useBreakdown(loaded: Breakdown, onGone: () => void) {
     isReverting,
     canUndo,
     canRedo,
+    isUndoBlocked,
     run,
     tryRun,
     revert,
@@ -32,6 +34,8 @@ export function useBreakdown(loaded: Breakdown, onGone: () => void) {
     dismissLost,
     dismissProblem,
     settle,
+    adopt,
+    isSettled,
   };
 }
 export type BreakdownEditor = ReturnType<typeof useBreakdown>;

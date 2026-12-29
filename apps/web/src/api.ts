@@ -39,6 +39,11 @@ export function onWrite(listener: () => void) {
 /** 发现别处已经写过了，不用再写，也通知一声，让页面换成最新的。 */
 export const noticeWrite = () => writes.dispatchEvent(new Event('write'));
 
+const readTimes = new WeakMap<object, number>();
+/** 这份内容是什么时候开始读的，和 performance.now() 比。那之后变的，它里面可能还没有。 */
+export const readTimeOf = (content: object): number =>
+  readTimes.get(content) ?? Number.NEGATIVE_INFINITY;
+
 type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 
 function encodeBody(body: unknown): RequestInit {
@@ -88,6 +93,7 @@ export async function api<T>(
 ): Promise<T> {
   let response: Response;
   let content: unknown;
+  const from = performance.now();
   try {
     const init = { method, ...(signal ? { signal } : {}), ...encodeBody(body) };
     response = await send(path, init, isRead);
@@ -98,7 +104,10 @@ export async function api<T>(
     if (!isRead) noticeWrite();
   }
   onStatus?.(response.status);
-  if (response.ok) return content as T;
+  if (response.ok) {
+    if (typeof content === 'object' && content !== null) readTimes.set(content, from);
+    return content as T;
+  }
   // 5xx 也可能来自中间的网关，这时服务器也许已经处理完了，内容的格式也不一定是我们的。
   if (response.status >= 500) throw new ApiFailure('internal', '服务器出错，请稍后再试');
   const failure = content as ApiErrorBody & { latest?: unknown };

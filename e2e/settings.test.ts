@@ -11,6 +11,7 @@ import {
   openStep,
   save,
   signIn,
+  stayBehind,
   uploadImage,
   uploadLookImages,
 } from './support.ts';
@@ -65,6 +66,7 @@ test('未保存的修改不能定稿；保存后定稿的就是看到的内容',
 });
 
 test('别人刚换过图时不能定稿，换成最新内容核对后可以', async ({ page, browser }) => {
+  await stayBehind(page);
   await signIn(page);
   await createLook(page, '核对版本');
   await uploadLookImages(page);

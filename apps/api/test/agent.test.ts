@@ -727,3 +727,16 @@ test('没有连过 agent 时，网页知道不用显示那一栏；断开之后�
     await fresh.stop();
   }
 });
+
+test('主人在看哪里：问的时候才给，剧本页写明是哪一集；别人在看的不算', async () => {
+  const { workId, scriptEpisodeId } = await newDraft();
+  const windowId = crypto.randomUUID();
+  const report = (client: Pick<ScriptClient, 'send'>, path: string) =>
+    client.send('POST', '/api/viewing', {
+      body: { windowId, place: { path, workId, episodeId: null, shotId: null, tab: null } },
+    });
+  await report(me, `/works/${workId}/script?episode=${scriptEpisodeId}`);
+  await report(await studio.signedIn('friend', 'member'), '/members');
+  const { data } = await agent.use('studio_status');
+  expect(data.ownerIsViewing).toMatchObject({ workId, scriptEpisodeId });
+});

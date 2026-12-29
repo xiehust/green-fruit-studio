@@ -20,6 +20,7 @@ import {
   save,
   shotList,
   signIn,
+  stayBehind,
   uploadImage,
   uploadLookImages,
 } from './support.ts';
@@ -125,6 +126,7 @@ test('从建镜头到播放视频：定稿、写台词、配音、看报价、�
 });
 
 test('刷新进度时，正在填写的内容还在；没保存的改动不能生成', async ({ page }) => {
+  await stayBehind(page);
   await openReadyShot(page, { name: '进度刷新' });
   await scenario(page, '排队很久');
   await submit(page);

@@ -231,8 +231,8 @@ async function handle(context: Context, job: JobRow): Promise<void> {
  * 就再推迟一次，可能很久都轮不到。
  */
 async function askAboutHeld({ db }: Context) {
-  for (const { id, reasons } of await findHeldToAsk(db)) {
-    await transitions.askToConfirm(db, id, reasons);
+  for (const { job, reasons } of await findHeldToAsk(db)) {
+    await transitions.askToConfirm(db, job, reasons);
   }
 }
 
@@ -250,7 +250,7 @@ async function isHeldBack({ db }: Context, job: JobRow): Promise<boolean> {
   if (!job.paused_at && !job.confirmed_key) return false;
   const reasons = await readHeldReasons(db, job);
   if (reasons.length === 0) return false;
-  await transitions.askToConfirm(db, job.id, reasons);
+  await transitions.askToConfirm(db, job, reasons);
   return true;
 }
 
