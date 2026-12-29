@@ -6,6 +6,7 @@ import {
   type TextModelSettings,
 } from '@green-fruit/shared';
 import { Check, Minus, X } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import { ProgressBar } from '../ui/Progress.tsx';
 import { ago } from './describe.ts';
 
@@ -38,9 +39,14 @@ export function TestResult({
   now: number;
 }) {
   const test = model.lastTest;
+  // 按钮可能在下面的模型列表里，开始测试时滚到结果这里；刚打开页面时不滚。
+  const box = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (testing) box.current?.scrollIntoView({ block: 'nearest' });
+  }, [testing]);
   if (testing) {
     return (
-      <section className="test-result" aria-label="测试结果">
+      <section ref={box} className="test-result" aria-label="测试结果">
         <p role="status">
           正在用 <strong>{model.name}</strong> 测试，一般几秒，第一次用可能要一两分钟…
         </p>

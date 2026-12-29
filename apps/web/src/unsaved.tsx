@@ -1,6 +1,6 @@
 import { useEffect, useId } from 'react';
 import { useBlocker } from 'react-router';
-import { ConfirmDialog, type Question, useConfirm } from './ui/Dialog.tsx';
+import { ConfirmDialog, type Question, useCancelConfirm, useConfirm } from './ui/Dialog.tsx';
 
 /** 正在显示的、有未保存内容的表单。 */
 const unsavedForms = new Set<string>();
@@ -51,9 +51,15 @@ export function LeaveGuard() {
     ({ currentLocation, nextLocation }) =>
       unsavedForms.size > 0 && currentLocation.pathname !== nextLocation.pathname,
   );
+  const cancelConfirm = useCancelConfirm();
+  const isBlocked = blocker.state === 'blocked';
+  // 正在问别的事时按了后退，先收起那一个，只问要不要离开。
+  useEffect(() => {
+    if (isBlocked) cancelConfirm();
+  }, [isBlocked, cancelConfirm]);
   return (
     <ConfirmDialog
-      open={blocker.state === 'blocked'}
+      open={isBlocked}
       question={LEAVE_QUESTION}
       onAnswer={(leave) => (leave ? blocker.proceed?.() : blocker.reset?.())}
     />

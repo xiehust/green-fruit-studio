@@ -350,9 +350,36 @@ a.crumb:hover {
   color: var(--text);
 }
 
+/* 很快读完时不显示，免得闪一下。 */
 .loading {
   padding: 28px 32px;
   color: var(--text-3);
+  animation: appear 0.15s 0.25s both;
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
+/* 程序放过来的焦点，只是为了能用键盘滚动，不用画框。 */
+.page-scroll:focus,
+.workspace-main:focus {
+  outline: none;
+}
+
+.not-loaded {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  color: var(--warn);
+  font-size: var(--size-small);
+}
+
+.side .not-loaded {
+  padding: 12px 16px;
 }
 
 /* 工作区 */
@@ -389,9 +416,12 @@ a.crumb:hover {
   overflow-y: auto;
 }
 
+.workspace-footer {
+  grid-column: 1 / -1;
+}
+
 .action-bar {
   display: flex;
-  grid-column: 1 / -1;
   gap: 14px;
   align-items: center;
   padding: 14px 20px;

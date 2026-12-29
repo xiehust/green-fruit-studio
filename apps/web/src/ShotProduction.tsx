@@ -13,7 +13,7 @@ import {
   type Take,
 } from '@green-fruit/shared';
 import { Check, History, Mic, RefreshCw, Sparkles } from 'lucide-react';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { BudgetMissing, BudgetSummary } from './BudgetSummary.tsx';
 import { Candidates } from './Candidates.tsx';
@@ -128,6 +128,7 @@ function Production({
   const generating = jobs.latest.jobs.some(
     (job) => job.kind === 'video' && ACTIVE_STATUSES.includes(job.status),
   );
+  const finished = useFinished(generating, jobs.latest.candidates.length);
   const unsettled = jobs.latest.jobs.find(
     (job) => job.kind === 'video' && ATTENTION_STATUSES.includes(job.status),
   );
@@ -137,6 +138,9 @@ function Production({
   return (
     <>
       <RefreshProblem problem={jobs.problem || preview.problem} refresh={refresh} />
+      <p className="visually-hidden" aria-live="polite">
+        {finished}
+      </p>
       {unsaved && (
         <Notice tone="warning">
           <p>右边有没保存的改动。下面检查和生成的都是上次保存的内容，请先保存。</p>
@@ -196,6 +200,22 @@ function Production({
       </Panel>
     </>
   );
+}
+
+/** 生成结束时念给读屏软件的一句话。看得见的人从候选里就能看到。 */
+function useFinished(generating: boolean, candidates: number): string {
+  const [text, setText] = useState('');
+  const before = useRef({ generating, candidates });
+  useEffect(() => {
+    if (before.current.generating && !generating) {
+      const isAdded = candidates > before.current.candidates;
+      setText(isAdded ? `生成好了，现在有 ${candidates} 个候选` : '生成结束，没有得到新的候选');
+    }
+    if (generating) setText('');
+    // 开始之前有几个，生成途中不更新，结束时才比得出来。
+    if (!generating || !before.current.generating) before.current = { generating, candidates };
+  }, [generating, candidates]);
+  return text;
 }
 
 function SpeechCard({

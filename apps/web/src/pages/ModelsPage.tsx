@@ -18,6 +18,7 @@ import {
   returnPath,
   useNow,
 } from '../models/describe.ts';
+import { InView } from '../models/InView.tsx';
 import { keepFocus } from '../models/keepFocus.ts';
 import { ModelTable } from '../models/ModelTable.tsx';
 import { ChooseProtocol, NewProvider } from '../models/NewProvider.tsx';
@@ -62,7 +63,7 @@ function Models({ loaded }: { loaded: ModelSettings }) {
   return (
     <div className="models">
       <ProviderList providers={providers} search={search} now={now} />
-      <div className="models-scroll">
+      <div className="page-scroll" tabIndex={-1}>
         <div className="models-main">
           <RefreshProblem problem={problem} refresh={refresh} />
           <Routes>
@@ -349,27 +350,29 @@ function ProviderDetail({
       <NextStep provider={provider} defaultId={defaultId} search={search} />
       <Problem text={problem} />
       {kept && (
-        <Notice tone="warning" role="alert">
-          <p>
-            <strong>
-              没有删除{kept.what.label}“{kept.what.name}”。
-            </strong>
-            {kept.reason}。
-            {!kept.what.isDefault &&
-              '以前的记录要靠它说明用的是哪个模型、花了多少。停用后不会再被选到，以前的记录不变，随时可以恢复。'}
-          </p>
-          {!kept.what.isDefault && (
-            <div className="actions">
-              <Button
-                size="small"
-                disabled={busy}
-                onClick={() => void setDisabled(kept.what, true)}
-              >
-                改为停用
-              </Button>
-            </div>
-          )}
-        </Notice>
+        <InView>
+          <Notice tone="warning" role="alert">
+            <p>
+              <strong>
+                没有删除{kept.what.label}“{kept.what.name}”。
+              </strong>
+              {kept.reason}。
+              {!kept.what.isDefault &&
+                '以前的记录要靠它说明用的是哪个模型、花了多少。停用后不会再被选到，以前的记录不变，随时可以恢复。'}
+            </p>
+            {!kept.what.isDefault && (
+              <div className="actions">
+                <Button
+                  size="small"
+                  disabled={busy}
+                  onClick={() => void setDisabled(kept.what, true)}
+                >
+                  改为停用
+                </Button>
+              </div>
+            )}
+          </Notice>
+        </InView>
       )}
       <ProviderPanel
         provider={provider}
@@ -380,7 +383,7 @@ function ProviderDetail({
         busy={busy}
         now={now}
         onSaved={() => void refresh()}
-        onTest={(model) => void keepFocus(() => test(model))}
+        onTest={(model) => void test(model)}
         onSetDisabled={(disable) => void setDisabled(providerItem, disable)}
         onRemove={() => void remove(providerItem)}
       />
@@ -391,11 +394,11 @@ function ProviderDetail({
         busy={busy}
         now={now}
         onChanged={() => void refresh()}
-        onTest={(model) => void keepFocus(() => test(model))}
+        onTest={(model) => void test(model)}
         onSetDisabled={(model, disable) =>
           void keepFocus(() => setDisabled(itemOf(model), disable))
         }
-        onRemove={(model) => void keepFocus(() => remove(itemOf(model)))}
+        onRemove={(model) => void remove(itemOf(model))}
       />
       {children}
       <Promises />

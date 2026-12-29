@@ -208,6 +208,7 @@ test.describe('从添加到用起来', () => {
     await tabTo('测试 claude-denied', 'button');
     await page.keyboard.press('Enter');
     await expect(result(page)).toContainText('没有权限用这个模型');
+    await expect(result(page)).toBeInViewport();
     await expect(result(page)).toContainText('bedrock:InvokeModelWithResponseStream');
     await expect(result(page).getByRole('listitem').nth(1)).toHaveText('身份和权限有问题');
     await expect(result(page).getByRole('listitem').nth(2)).toHaveText('模型名没测到');
@@ -287,7 +288,7 @@ test('只换密钥：没收到回答时再保存一次就好；写到一半离�
   await keyInput(page).fill('replaced-key-2222');
   await loseNextResponse(page, '**/api/providers/*', 'PATCH');
   await save(page);
-  await expect(page.getByText('不确定有没有保存成功')).toBeVisible();
+  await expect(page.getByText('不确定有没有保存成功')).toBeInViewport();
   await save(page);
   await expect(page.getByText('已保存', { exact: true })).toBeVisible();
   await expect(page.getByText('尾号 2222')).toBeVisible();
@@ -347,6 +348,7 @@ test('两个页面同时改同一个供应商：后保存的看得到别人改�
   await save(page);
   const conflict = page.getByRole('alert');
   await expect(conflict).toContainText('别人刚改过');
+  await expect(conflict).toBeInViewport();
   await expect(conflict).toContainText('名称：别人改的');
   await expect(conflict).toContainText('密钥：尾号 3333');
   await conflict.getByRole('button', { name: /^保留我的修改/ }).click();
@@ -405,6 +407,7 @@ test('修改模型、停用和恢复；用过的不能删除时说明原因，�
   await page.getByRole('button', { name: '删除 draft-1' }).click();
   await answer(page, '用过的模型不能删除，只能停用', '删除模型');
   await expect(page.getByRole('alert')).toContainText('以前的记录要靠它说明');
+  await expect(page.getByRole('alert')).toBeInViewport();
   await page.getByRole('button', { name: '改为停用' }).click();
   await expect(page.getByRole('switch', { name: '启用 draft-1' })).not.toBeChecked();
 

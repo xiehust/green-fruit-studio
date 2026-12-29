@@ -18,7 +18,6 @@ import { Picture, ReferenceImages } from '../ReferenceImages.tsx';
 import { RefreshProblem } from '../RefreshProblem.tsx';
 import { SaveSection } from '../SaveSection.tsx';
 import { SettingFields, type SettingForm } from '../SettingFields.tsx';
-import { SettingsSide } from '../SettingsSide.tsx';
 import { Workspace } from '../shell/Page.tsx';
 import { useEnterWork } from '../shell/place.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -109,7 +108,6 @@ function ReferenceEditor({
     <Workspace
       title={name}
       inert={approving}
-      side={<SettingsSide workId={latest.work.id} />}
       inspectorLabel={`${label}资料`}
       inspector={
         <>
