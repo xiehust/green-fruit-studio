@@ -180,6 +180,24 @@ test('确认之后余额还是不够，会再停下；没有再变就不再问�
   expect(fake.generations.size).toBe(1);
 });
 
+test('一直没有充值，也很久才轮到它时，照样马上标出来，首页提醒', async () => {
+  const { fake, me } = context;
+  account();
+  const { shots } = await holdMany(2);
+  const later = { next_attempt_at: new Date(Date.now() + 60 * 60 * 1000) };
+  await change(shots[0], later);
+  await change(shots[1], { ...later, paused_at: hoursAgo(25) });
+  const tried = fake.count('create');
+  await start(FAST);
+  await untilAsked(1);
+  const home = await me.send('GET', '/api/home?monthStart=2020-01-01T00:00:00Z');
+  expect(home.json<Home>().todos.items.filter(({ kind }) => kind === 'job')).toMatchObject([
+    { why: 'confirm', jobs: 1, cents: 250 },
+    { why: 'paused', jobs: 1, cents: 250 },
+  ]);
+  expect(fake.count('create')).toBe(tried);
+});
+
 test('合成一段、删掉镜头都算内容变了；一次就能全部取消，预算都释放，别的作品的取消不了', async () => {
   const { fake, me } = context;
   const wallet = account();
