@@ -4,8 +4,28 @@ import type { Kysely } from 'kysely';
 import { violatesForeignKey, violatesUnique } from './database-errors.ts';
 import { ApiError } from './errors.ts';
 
-/** 这个请求编号提交过没有。重复的请求返回第一次的结果，不再核对报价。 */
-export async function isSubmitted(db: Kysely<Database>, requestId: string): Promise<boolean> {
+/**
+ * 同一个请求编号只提交一次，重复的请求返回第一次的结果。返回是不是这一次交的。
+ *
+ * send 报价、核对再提交，不能提交时抛出 ApiError。几乎同时到的两次，第一次可能在第二次报价之前刚好写完，
+ * 第二次就会以为内容变了，所以没交成时再查一遍，不把已经交了的说成没有提交。
+ */
+export async function submitOnce(
+  db: Kysely<Database>,
+  requestId: string,
+  send: () => Promise<void>,
+): Promise<boolean> {
+  if (await isSubmitted(db, requestId)) return false;
+  try {
+    await send();
+    return true;
+  } catch (error) {
+    if (error instanceof ApiError && (await isSubmitted(db, requestId))) return false;
+    throw error;
+  }
+}
+
+async function isSubmitted(db: Kysely<Database>, requestId: string): Promise<boolean> {
   const row = await db
     .selectFrom('jobs')
     .select('id')

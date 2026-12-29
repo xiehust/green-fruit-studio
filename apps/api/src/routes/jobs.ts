@@ -36,7 +36,7 @@ import { findShot } from '../episodes.ts';
 import { ApiError } from '../errors.ts';
 import { quoteSpeech, quoteVideo } from '../quotes.ts';
 import { readSegment, readSegmentIn } from '../segments.ts';
-import { isSubmitted, quoteChanged, speechPending, submit } from '../submission.ts';
+import { quoteChanged, speechPending, submit, submitOnce } from '../submission.ts';
 import { sendMedia } from './media.ts';
 import { findWork, idParamsSchema } from './settings.ts';
 
@@ -65,32 +65,31 @@ export function jobRoutes(
     if (!SPEECH_SCENARIOS.includes(scenario)) {
       throw new ApiError(400, 'invalid_input', '配音不能模拟这种情况');
     }
-    // 重复的请求返回第一次的结果。这时内容可能又变了，所以先看有没有，再核对报价。
-    if (await isSubmitted(db, requestId)) return readShotJobs(db, id);
-
-    const shot = await findShot(db, id);
-    const quotes = await quoteSpeech(db, shot);
-    const jobs = lines.map(({ lineId, fingerprint }) => {
-      const quote = quotes.find((one) => one.lineId === lineId);
-      if (quote?.fingerprint !== fingerprint) throw quoteChanged();
-      if (quote.pending) throw speechPending();
-      if (!quote.job) throw new ApiError(409, 'not_ready', quote.problem ?? '现在不能生成');
-      return { ...quote.job, input: { ...quote.job.input, scenario } };
+    const isNew = await submitOnce(db, requestId, async () => {
+      const shot = await findShot(db, id);
+      const quotes = await quoteSpeech(db, shot);
+      const jobs = lines.map(({ lineId, fingerprint }) => {
+        const quote = quotes.find((one) => one.lineId === lineId);
+        if (quote?.fingerprint !== fingerprint) throw quoteChanged();
+        if (quote.pending) throw speechPending();
+        if (!quote.job) throw new ApiError(409, 'not_ready', quote.problem ?? '现在不能生成');
+        return { ...quote.job, input: { ...quote.job.input, scenario } };
+      });
+      await submit(db, {
+        requestId,
+        workId: shot.work.id,
+        userId: currentUser(request).id,
+        jobs,
+      });
     });
-    await submit(db, {
-      requestId,
-      workId: shot.work.id,
-      userId: currentUser(request).id,
-      jobs,
-    });
-    reply.code(201);
+    if (isNew) reply.code(201);
     return readShotJobs(db, id);
   });
 
   app.post('/api/segments/:id/videos', async (request, reply): Promise<Job> => {
     const { id } = idParamsSchema.parse(request.params);
     const { requestId, fingerprint, mode, scenario } = videoSubmissionSchema.parse(request.body);
-    if (!(await isSubmitted(db, requestId))) {
+    const isNew = await submitOnce(db, requestId, async () => {
       const content = await readSegment(db, id);
       const { preview, job } = await quoteVideo(db, runtime, content);
       if (!job) {
@@ -123,8 +122,8 @@ export function jobRoutes(
           },
         ],
       });
-      reply.code(201);
-    }
+    });
+    if (isNew) reply.code(201);
     const { id: jobId } = await db
       .selectFrom('jobs')
       .select('id')
