@@ -277,6 +277,12 @@
   background: var(--media-shade);
 }
 
+.tile-tools .button[aria-pressed="true"],
+.tile-tools .button[aria-pressed="true"]:hover:not(:disabled, [aria-disabled]) {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
 .tile-caption {
   position: absolute;
   right: 10px;
