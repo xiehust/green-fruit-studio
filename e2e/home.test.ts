@@ -75,8 +75,16 @@ test('第一次用：突出导入剧本，也能用示例剧本，或者新建�
   await page.keyboard.press('Escape');
   await start.getByRole('button', { name: '导入剧本' }).click();
   await expect(importDialog(page)).toBeVisible();
+  // 有了第一部作品，关掉对话框后右上角的按钮就出现，不用重新打开首页。
+  const actions = page.locator('.page-header').getByRole('button', { name: '导入剧本' });
+  await expect(actions).toHaveCount(0);
+  const other = await page.context().newPage();
+  await other.goto('/works');
+  await createWork(other, '空白的');
   await page.keyboard.press('Escape');
-  await createWork(page, '空白的');
+  await expect(workCard(page, '空白的')).toBeVisible();
+  await expect(actions).toBeVisible();
+  await expect(page.getByRole('link', { name: '新建空白作品' })).toBeVisible();
 });
 
 test('接着上次做：停在哪里、一下就到；做完之后跟着变', async ({ page }) => {
@@ -384,6 +392,7 @@ test('真实的任务一直查不到、不再等、付了钱没下载下来：�
   const card = region(page, '接着上次做');
   await expect(card).toContainText('停在镜头 1：上次的视频：一直查不到结果');
   await expect(card).toContainText('这一集花了 1.50 元');
+  await expect(card).not.toContainText('模拟');
   await expect(region(page, '本月花费')).toContainText('1.50 元真实花费');
   await step('finished');
   await card.getByRole('link', { name: '继续' }).click();

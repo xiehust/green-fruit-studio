@@ -6,15 +6,18 @@ import { SCRIPT_EPISODES_MAX, type ScriptFormat } from './script.ts';
 
 /** 剧本页读到和提交的数据。 */
 
-/** 拆分几集，每集一个任务。带上看到的报价的指纹，模型或单价变了就不提交。 */
+/**
+ * 拆分几集，每集一个任务。带上看到的报价的指纹，模型或单价变了就不提交；lastJobId 是看到的这一集最近一次
+ * 拆分，没有拆过为 null：在别处又拆过一次的也不提交，免得没有刷新的页面不知不觉再花一次。
+ */
 export const breakdownSubmissionSchema = z.strictObject({
   requestId: z.uuid(),
   fingerprint: fingerprintSchema,
-  scriptEpisodeIds: z
-    .array(z.uuid())
+  scriptEpisodes: z
+    .array(z.strictObject({ id: z.uuid(), lastJobId: z.uuid().nullable() }))
     .min(1, '请选择要拆的集')
     .max(SCRIPT_EPISODES_MAX)
-    .refine((ids) => new Set(ids).size === ids.length, '同一集选了两次'),
+    .refine((all) => new Set(all.map(({ id }) => id)).size === all.length, '同一集选了两次'),
 });
 
 /** 现在用哪个文字模型来拆。 */

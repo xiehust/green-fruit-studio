@@ -59,10 +59,23 @@ export function scriptClient(client: Client) {
   const readEpisode = (episodeId: string) =>
     get<ScriptEpisode>(`/api/script-episodes/${episodeId}`);
 
-  async function trySubmit(workId: string, scriptEpisodeIds: string[], requestId = id()) {
-    const { model } = await readScripts(workId);
-    return client.send('POST', `/api/works/${workId}/breakdowns`, {
-      body: { requestId, fingerprint: model.fingerprint, scriptEpisodeIds },
+  /** 一次提交的内容。像刚刷新过的页面一样，写的是现在最近的一次拆分。 */
+  async function draftSubmission(workId: string, scriptEpisodeIds: string[], requestId = id()) {
+    const { model, scripts } = await readScripts(workId);
+    const episodes = scripts.flatMap((script) => script.episodes);
+    const lastJobId = (one: string) => episodes.find((episode) => episode.id === one)?.job?.id;
+    return {
+      requestId,
+      fingerprint: model.fingerprint,
+      scriptEpisodes: scriptEpisodeIds.map((one) => ({
+        id: one,
+        lastJobId: lastJobId(one) ?? null,
+      })),
+    };
+  }
+  async function trySubmit(...args: Parameters<typeof draftSubmission>) {
+    return client.send('POST', `/api/works/${args[0]}/breakdowns`, {
+      body: await draftSubmission(...args),
     });
   }
   const submit = (...args: Parameters<typeof trySubmit>) =>
@@ -111,6 +124,7 @@ export function scriptClient(client: Client) {
     tryUpload,
     readScripts,
     readEpisode,
+    draftSubmission,
     trySubmit,
     submit,
     readBreakdown,

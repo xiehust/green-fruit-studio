@@ -17,6 +17,7 @@ import {
   describeSplitCost,
   describeTokens,
   SPLIT_STEPS,
+  seenEpisode,
   splitStep,
 } from './split-job.ts';
 
@@ -40,7 +41,7 @@ export function useSplit(episode: ScriptEpisode, { read, stale }: EpisodeReader)
   );
   const split = () =>
     submit(
-      { fingerprint: episode.model.fingerprint, scriptEpisodeIds: [episode.id] },
+      { fingerprint: episode.model.fingerprint, scriptEpisodes: [seenEpisode(episode)] },
       `拆第 ${episode.order} 集，${describeEstimate(episode.model, [episode])}`,
     );
   return { split, busy, blocked: busy || blocked || stale, problem, unconfirmed };

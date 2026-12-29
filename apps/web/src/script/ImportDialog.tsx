@@ -38,6 +38,7 @@ import { useUnsaved } from '../unsaved.tsx';
 import { useFileDrop } from '../useFileDrop.ts';
 import { clearLateImport, reportLateImport } from './LateImportProblem.tsx';
 import { ModelNotice, SplitCost } from './ModelNotice.tsx';
+import { seenEpisode } from './split-job.ts';
 
 const ACCEPT = '.docx,.txt,.md,.markdown';
 const RATIO_ICONS = { '9:16': RectangleVertical, '16:9': RectangleHorizontal };
@@ -476,13 +477,16 @@ function Imported({
   };
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
   const [busy, setBusy] = useState(false);
+  /** 提交被拒绝之后重新读到的。在那之前当作没有拆过：其实在别处拆过的话，服务器会拒绝并说明。 */
+  const [seen, setSeen] = useState<Script | null>(null);
+  const jobOf = (id: string) => seen?.episodes.find((episode) => episode.id === id)?.job ?? null;
   async function split(fingerprint: string) {
     setBusy(true);
     setProblem('');
     try {
-      const scriptEpisodeIds = episodes.map((episode) => episode.id);
+      const scriptEpisodes = episodes.map(({ id }) => seenEpisode({ id, job: jobOf(id) }));
       await api('POST', `/api/works/${workId}/breakdowns`, {
-        body: { requestId, fingerprint, scriptEpisodeIds },
+        body: { requestId, fingerprint, scriptEpisodes },
       });
       await open();
     } catch (error) {
@@ -492,8 +496,23 @@ function Imported({
           ? `不确定有没有开始拆，请再点一次，不会重复：${error.message}`
           : error.message,
       );
-      if (!error.uncertain) setRequestId(crypto.randomUUID());
+      if (!error.uncertain) {
+        setRequestId(crypto.randomUUID());
+        await readAgain(error.message);
+      }
       setBusy(false);
+    }
+  }
+  /** 没有提交，多半是模型、单价变了，或者在别处拆过。读到最新的才能再点。 */
+  async function readAgain(refused: string) {
+    try {
+      const latest = await api<WorkScripts>('GET', `/api/works/${workId}/scripts`);
+      setScripts(latest);
+      setSeen(latest.scripts.find(({ id }) => id === script.id) ?? null);
+    } catch (error) {
+      if (!(error instanceof ApiFailure)) throw error;
+      setScripts(null);
+      setProblem(`${refused}。最新的也没有读到，可以先去看原文`);
     }
   }
   const model = scripts?.model;
@@ -508,7 +527,9 @@ function Imported({
           <li key={episode.id}>
             <span>第 {episode.order} 集</span>
             <strong>{episode.title || '没有标题'}</strong>
-            <span className="muted">{episode.characters.toLocaleString()} 字</span>
+            <span className="muted">
+              {episode.characters.toLocaleString()} 字{jobOf(episode.id) && '，在别处拆过'}
+            </span>
           </li>
         ))}
       </ol>

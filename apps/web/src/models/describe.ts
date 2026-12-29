@@ -9,7 +9,7 @@ import {
 import { useEffect, useState } from 'react';
 import type { Tone } from '../ui/Badge.tsx';
 
-/** 每种接口适合什么情况，要准备什么，以及怎么填。 */
+/** 每种接口适合什么情况，要准备什么，以及怎么填。name 是新建时先填好的名称，可以改。 */
 export const PROTOCOL_GUIDES: Record<
   Protocol,
   { fits: string; prepare: string; address: string; model: string; name: string; baseUrl: string }
@@ -17,7 +17,7 @@ export const PROTOCOL_GUIDES: Record<
   openai: {
     fits: '大多数模型服务都支持，例如 OpenAI、DeepSeek、MiniMax，以及自己运行的 Ollama 和 vLLM。',
     prepare: '接口地址、密钥、模型名',
-    name: '例如 DeepSeek',
+    name: 'OpenAI 兼容',
     baseUrl: '',
     address: '不带 /chat/completions，例如 https://api.openai.com/v1 或 https://api.deepseek.com',
     model: '照供应商文档里的写法，例如 deepseek-flash',
@@ -25,7 +25,7 @@ export const PROTOCOL_GUIDES: Record<
   anthropic: {
     fits: 'Claude 官方接口，以及兼容它的服务，例如 DeepSeek 和 MiniMax。',
     prepare: '接口地址、密钥、模型名',
-    name: '例如 Claude',
+    name: 'Claude',
     baseUrl: 'https://api.anthropic.com',
     address:
       '不带 /v1/messages。官方就是 https://api.anthropic.com，MiniMax 是 https://api.minimax.cn/anthropic',
@@ -34,7 +34,7 @@ export const PROTOCOL_GUIDES: Record<
   sand_ai: {
     fits: '用 MAGI-2 生成视频，会真的花钱。用的是 Sand.ai 国内站，按秒收费。',
     prepare: '开放平台的 API 密钥。要先在它的网站实名认证、充值',
-    name: '例如 Sand.ai',
+    name: 'Sand.ai',
     baseUrl: '',
     address: '',
     model: '',
@@ -42,12 +42,21 @@ export const PROTOCOL_GUIDES: Record<
   bedrock: {
     fits: '已经有 AWS 账号，想用 Amazon Bedrock 上的模型，不只是 Claude。',
     prepare: '区域、模型编号，以及服务器的 AWS 身份或 Bedrock API 密钥',
-    name: '例如 AWS',
+    name: 'AWS',
     baseUrl: '',
     address: '例如 us-east-1',
     model: '新模型要填推理配置编号，例如 global.anthropic.claude-opus-5-6',
   },
 };
+
+/** 新建时先填好的名称。名称不能重复，已经有了就接着编号。 */
+export function suggestName(protocol: Protocol, providers: readonly Pick<Provider, 'name'>[]) {
+  const { name } = PROTOCOL_GUIDES[protocol];
+  const taken = new Set(providers.map((provider) => provider.name.toLowerCase()));
+  let suggested = name;
+  for (let next = 2; taken.has(suggested.toLowerCase()); next += 1) suggested = `${name} ${next}`;
+  return suggested;
+}
 
 export const isOff = (provider: Provider, model: TextModelSettings) =>
   Boolean(provider.disabledAt || model.disabledAt);
