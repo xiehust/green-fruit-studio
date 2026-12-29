@@ -1,6 +1,11 @@
 import type { Database } from '@green-fruit/db';
 import { readBudget } from '@green-fruit/jobs';
-import { ACTIVE_STATUSES, activityOf, type WorkSummary } from '@green-fruit/shared';
+import {
+  ACTIVE_STATUSES,
+  activityOf,
+  type ScriptStep,
+  type WorkSummary,
+} from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
 import { readReferences } from './references.ts';
 import { findWork } from './routes/settings.ts';
@@ -25,9 +30,63 @@ export async function readWorkSummary(db: Kysely<Database>, id: string): Promise
     work,
     episodes,
     references: await countReferences(db, id),
+    scripts: await readScriptSteps(db, id),
     budget: await readBudget(db, id),
     active: activityOf(active),
   };
+}
+
+/** 剧本里的每一集做到哪里了。确认过的优先，其次是正在拆的、已经拆好的，最后才是失败的。 */
+async function readScriptSteps(db: Kysely<Database>, workId: string): Promise<ScriptStep[]> {
+  const rows = await db
+    .selectFrom('script_episodes as episode')
+    .innerJoin('scripts', 'scripts.id', 'episode.script_id')
+    .select((eb) => [
+      'episode.id',
+      'episode.position',
+      'episode.title',
+      eb
+        .selectFrom('breakdowns')
+        .select('episode_id')
+        .whereRef('script_episode_id', '=', 'episode.id')
+        .where('episode_id', 'is not', null)
+        .orderBy('confirmed_at', 'desc')
+        .limit(1)
+        .as('episode_id'),
+      eb
+        .exists(
+          eb.selectFrom('breakdowns').select('id').whereRef('script_episode_id', '=', 'episode.id'),
+        )
+        .as('has_draft'),
+      eb
+        .selectFrom('jobs')
+        .select('status')
+        .whereRef('script_episode_id', '=', 'episode.id')
+        .orderBy('created_at', 'desc')
+        .orderBy('id', 'desc')
+        .limit(1)
+        .as('job_status'),
+    ])
+    .where('episode.work_id', '=', workId)
+    .orderBy('scripts.created_at', 'desc')
+    .orderBy('scripts.id', 'desc')
+    .orderBy('episode.position')
+    .execute();
+  return rows.map(({ id, position, title, episode_id, has_draft, job_status }) => ({
+    id,
+    order: position,
+    title,
+    episodeId: episode_id,
+    state: episode_id
+      ? 'confirmed'
+      : job_status && ACTIVE_STATUSES.includes(job_status)
+        ? 'splitting'
+        : has_draft
+          ? 'draft'
+          : job_status === 'failed'
+            ? 'failed'
+            : 'new',
+  }));
 }
 
 async function countReferences(db: Kysely<Database>, workId: string) {

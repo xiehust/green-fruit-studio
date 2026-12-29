@@ -17,7 +17,7 @@ export function UnconfirmedNotice({
     return (
       <Notice tone="success">
         <p role="status">
-          <strong>上次已经提交成功：{what}。</strong>不用再提交，进展见下面的生成记录。
+          <strong>上次已经提交成功：{what}。</strong>不用再提交，进展会显示在这一页。
         </p>
       </Notice>
     );

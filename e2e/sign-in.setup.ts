@@ -1,11 +1,11 @@
 import { expect, type Page, test } from '@playwright/test';
-import { ADMIN_SESSION } from '../playwright.config.ts';
 import { SAND_AI_KEY } from './sand-ai.ts';
+import { MAIN, STUDIOS } from './studios.ts';
 import { signInWithPassword } from './support.ts';
 
 /**
  * 在“模型”页接入 Sand.ai：先填错密钥，看得懂原因，再换成对的，看到余额。每种视频供应商只能有一个，
- * 所以放在这里做，全部用例共用；别的用例不能改它的密钥。
+ * 所以放在这里做，主要那一套里的用例共用；别的用例不能改它的密钥。
  */
 async function addSandAi(page: Page) {
   await page.getByRole('link', { name: '模型', exact: true }).click();
@@ -43,8 +43,13 @@ async function addSandAi(page: Page) {
   await expect(page.getByRole('link', { name: 'Sand.ai（MAGI-2 视频）' })).toHaveCount(0);
 }
 
-test('管理员登录一次，会话给其他用例共用', async ({ page }) => {
-  await signInWithPassword(page);
-  await addSandAi(page);
-  await page.context().storageState({ path: ADMIN_SESSION });
-});
+for (const { name, url, session } of STUDIOS) {
+  test.describe(name, () => {
+    test.use({ baseURL: url });
+    test('管理员登录一次，会话给其他用例共用', async ({ page }) => {
+      await signInWithPassword(page);
+      if (name === MAIN.name) await addSandAi(page);
+      await page.context().storageState({ path: session });
+    });
+  });
+}

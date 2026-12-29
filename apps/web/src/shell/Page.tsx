@@ -55,8 +55,9 @@ export function Workspace({
   children,
 }: {
   title: string;
-  inspector: ReactNode;
-  inspectorLabel: string;
+  /** 没有时不占位置。 */
+  inspector?: ReactNode;
+  inspectorLabel?: string;
   footer?: ReactNode;
   /** 正在提交，不接受操作。 */
   inert?: boolean;
@@ -68,9 +69,11 @@ export function Workspace({
       <div className="workspace-main" tabIndex={-1} inert={inert}>
         {children}
       </div>
-      <section className="inspector" aria-label={inspectorLabel} inert={inert}>
-        {inspector}
-      </section>
+      {inspector && (
+        <section className="inspector" aria-label={inspectorLabel} inert={inert}>
+          {inspector}
+        </section>
+      )}
       {footer && (
         <div className="workspace-footer" inert={inert}>
           {footer}

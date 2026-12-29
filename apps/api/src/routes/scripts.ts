@@ -26,7 +26,7 @@ import { confirmBreakdown, findBreakdown, reviseBreakdown } from '../breakdowns.
 import { violatesUnique } from '../database-errors.ts';
 import { findEpisode } from '../episodes.ts';
 import { ApiError } from '../errors.ts';
-import { readUploadedScript } from '../script-file-thread.ts';
+import { readUploadedScript, TooBusyError } from '../script-file-thread.ts';
 import { ScriptFileError } from '../script-files.ts';
 import {
   findScript,
@@ -81,10 +81,20 @@ export function scriptRoutes(
       if (!Buffer.isBuffer(request.body)) {
         throw new ApiError(400, 'invalid_input', '没有收到文件');
       }
-      const file = await readUploadedScript(request.body, fileName).catch((error) => {
-        if (!(error instanceof ScriptFileError)) throw error;
-        throw new ApiError(400, 'unreadable_file', error.message);
-      });
+      const connection = new AbortController();
+      const onClose = () => connection.abort(new ApiError(400, 'request_failed', '连接已经断开'));
+      reply.raw.once('close', onClose);
+      const { signal } = connection;
+      const file = await readUploadedScript(request.body, fileName, { signal })
+        .catch((error) => {
+          if (error instanceof TooBusyError) {
+            // 用 429，不用 503：确定没有导入，页面也要能显示这句话。
+            throw new ApiError(429, 'busy', '现在同时导入的太多，请过一会儿再试');
+          }
+          if (!(error instanceof ScriptFileError)) throw error;
+          throw new ApiError(400, 'unreadable_file', error.message);
+        })
+        .finally(() => reply.raw.off('close', onClose));
       const { id, created } = await importScript(db, {
         workId: work.id,
         userId: currentUser(request).id,

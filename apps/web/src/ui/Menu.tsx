@@ -9,16 +9,19 @@ export function Menu({
   trigger,
   side = 'bottom',
   align = 'start',
+  onOpen,
   children,
 }: {
   /** 打开菜单的按钮。 */
   trigger: ReactElement;
   side?: 'bottom' | 'right';
   align?: 'start' | 'end';
+  /** 打开时要做的，例如重新读取里面的内容。 */
+  onOpen?: () => void;
   children: ReactNode;
 }) {
   return (
-    <Base.Root>
+    <Base.Root onOpenChange={(open) => open && onOpen?.()}>
       <Base.Trigger render={trigger} />
       <Base.Portal>
         <Base.Positioner className="layer" side={side} align={align} sideOffset={6}>

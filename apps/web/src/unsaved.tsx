@@ -45,11 +45,14 @@ export function discardUnsaved() {
   unsavedForms.clear();
 }
 
+/** 剧本页换一集、换一份拆分稿时只变问号后面的部分，写的内容一样会没有。 */
+const pageOf = ({ pathname, search }: { pathname: string; search: string }) => pathname + search;
+
 /** 点链接、前进和后退时先确认。整个界面只放一个，因为 React Router 只支持一个拦截。 */
 export function LeaveGuard() {
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) =>
-      unsavedForms.size > 0 && currentLocation.pathname !== nextLocation.pathname,
+      unsavedForms.size > 0 && pageOf(currentLocation) !== pageOf(nextLocation),
   );
   const cancelConfirm = useCancelConfirm();
   const isBlocked = blocker.state === 'blocked';

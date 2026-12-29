@@ -69,6 +69,10 @@ export interface DraftShot {
   lines: DraftLine[];
   /** 出场的角色。 */
   cast: string[];
+  /** 主人自己改写过动作。改写过的，程序不再从里面去掉任何字。没有写时就是没有。 */
+  isRewritten?: boolean;
+  /** 已经拿走的原文里，动作可能还写着的那几段。拿不准所以没有去掉，提醒主人看一下。 */
+  leftover?: number[];
 }
 
 export interface DraftScene {

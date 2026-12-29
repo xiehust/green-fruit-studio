@@ -2,7 +2,7 @@ import { type Home, SAMPLE_SCRIPT } from '@green-fruit/shared';
 import { FilePlus2, Upload } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ContinueCard } from '../home/ContinueCard.tsx';
-import { FirstImport, ImportZone, useFileDrop } from '../home/ImportZone.tsx';
+import { FirstImport, ImportZone } from '../home/ImportZone.tsx';
 import { ActiveJobs, MonthSpending, Todos } from '../home/SidePanels.tsx';
 import { WorkList } from '../home/WorkList.tsx';
 import { LoadedView } from '../LoadedView.tsx';
@@ -10,6 +10,7 @@ import { RefreshProblem } from '../RefreshProblem.tsx';
 import { ImportDialog } from '../script/ImportDialog.tsx';
 import { Page } from '../shell/Page.tsx';
 import { Button, ButtonLink } from '../ui/Button.tsx';
+import { useFileDrop } from '../useFileDrop.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { usePolling } from '../usePolling.ts';
@@ -41,7 +42,13 @@ export function HomePage() {
   }, []);
   const { state, reload } = useLoad<Home>(url);
   const [importing, setImporting] = useState<Importing | null>(null);
-  const isOver = useFileDrop((file) => setImporting({ file }));
+  /** 每关掉一次导入的对话框加 1，可能多了一部作品或一份剧本，要重新读。 */
+  const [closed, setClosed] = useState(0);
+  // 对话框开着时由它自己收，不然会忘了是要导入到哪部作品。
+  const isDragging = useFileDrop((file) => {
+    if (!importing) setImporting({ file });
+  });
+  const isOver = isDragging && !importing;
   const open = (workId?: string) => setImporting(workId ? { workId } : {});
   return (
     <Page
@@ -61,11 +68,22 @@ export function HomePage() {
       }
     >
       <LoadedView state={state} reload={reload}>
-        {(loaded) => <Content loaded={loaded} url={url} isOver={isOver} onImport={setImporting} />}
+        {(loaded) => (
+          <Content
+            loaded={loaded}
+            url={url}
+            isOver={isOver}
+            closed={closed}
+            onImport={setImporting}
+          />
+        )}
       </LoadedView>
       <ImportDialog
         open={importing !== null}
-        onClose={() => setImporting(null)}
+        onClose={() => {
+          setImporting(null);
+          setClosed((count) => count + 1);
+        }}
         file={importing?.file ?? null}
         {...(importing?.workId ? { workId: importing.workId } : {})}
       />
@@ -77,14 +95,19 @@ function Content({
   loaded,
   url,
   isOver,
+  closed,
   onImport,
 }: {
   loaded: Home;
   url: string;
   isOver: boolean;
+  closed: number;
   onImport: (importing: Importing) => void;
 }) {
   const { latest: home, refresh, problem } = useLatest(loaded, url);
+  useEffect(() => {
+    if (closed > 0) void refresh();
+  }, [closed, refresh]);
   usePolling(ACTIVITIES[home.active.changes], refresh, SLOW_POLL_MS);
   if (home.works.length === 0) {
     const sample = () =>

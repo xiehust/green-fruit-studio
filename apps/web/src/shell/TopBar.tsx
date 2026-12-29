@@ -5,18 +5,21 @@ import {
   CircleAlert,
   CircleCheck,
   Layers,
+  Lock,
   type LucideIcon,
   Wallet,
 } from 'lucide-react';
 import { Fragment } from 'react';
 import { Link, useLocation } from 'react-router';
 import { BudgetSummary } from '../BudgetSummary.tsx';
+import { scriptPath } from '../links.ts';
 import { Badge } from '../ui/Badge.tsx';
 import { ButtonLink } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
-import { Menu, MenuFooter, MenuLink } from '../ui/Menu.tsx';
+import { Menu, MenuFooter, MenuHeading, MenuLink } from '../ui/Menu.tsx';
 import { Popover } from '../ui/Popover.tsx';
 import { Meter } from '../ui/Progress.tsx';
+import { Tooltip } from '../ui/Tooltip.tsx';
 import { NotLoaded } from './NotLoaded.tsx';
 import { usePlace } from './place.tsx';
 import { STEPS, type StepMark } from './steps.ts';
@@ -38,19 +41,24 @@ export function TopBar() {
 }
 
 function Crumbs({ workId }: { workId: string }) {
-  const { summary, episodeId } = usePlace();
+  const { summary, episodeId, script } = usePlace();
   const { pathname } = useLocation();
   if (!summary) return null;
-  const { work, episodes } = summary;
+  const { work, episodes, scripts } = summary;
+  const drafts = scripts.filter(({ state }) => state !== 'confirmed');
+  const draft = drafts.find(({ id }) => id === script?.id);
   const index = episodes.findIndex(({ id }) => id === episodeId);
   const current = episodes[index];
+  const label = current
+    ? episodeLabel(index + 1, current.title)
+    : draft && `剧本 · ${episodeLabel(draft.order, draft.title)}`;
   const all = `/works/${workId}/episodes`;
   return (
     <>
       <Link to={all} className="crumb" title={work.name}>
         {work.name}
       </Link>
-      {current && (
+      {label && (
         <>
           <span className="crumb-separator" aria-hidden="true">
             /
@@ -58,7 +66,7 @@ function Crumbs({ workId }: { workId: string }) {
           <Menu
             trigger={
               <button type="button" className="crumb current">
-                <span className="cut">{episodeLabel(index + 1, current.title)}</span>
+                <span className="cut">{label}</span>
                 <span className="visually-hidden">换一集</span>
                 <ChevronDown size={14} aria-hidden />
               </button>
@@ -71,6 +79,12 @@ function Crumbs({ workId }: { workId: string }) {
                 current={episode.id === episodeId}
               >
                 {episodeLabel(at + 1, episode.title)}
+              </MenuLink>
+            ))}
+            {drafts.length > 0 && <MenuHeading>剧本，还没确认</MenuHeading>}
+            {drafts.map(({ id, order, title }) => (
+              <MenuLink key={id} to={scriptPath(workId, id)} current={id === draft?.id}>
+                {episodeLabel(order, title)}
               </MenuLink>
             ))}
             <MenuFooter>
@@ -89,22 +103,34 @@ function Steps({ context }: { context: Parameters<(typeof STEPS)[number]['to']>[
   const { pathname } = useLocation();
   return (
     <nav className="steps" aria-label="这一集的步骤">
-      {STEPS.map(({ label, icon: Icon, to, owns, mark }, index) => {
+      {STEPS.map(({ label, icon: Icon, to, owns, mark, locked }, index) => {
         const active = owns.test(pathname);
         const found = mark(context);
+        const reason = active ? null : (locked?.(context) ?? null);
         return (
           <Fragment key={label}>
             {index > 0 && <ChevronRight size={13} className="steps-separator" aria-hidden="true" />}
-            <Link
-              to={to(context)}
-              className={classes('step', active && 'active')}
-              aria-current={active ? 'step' : undefined}
-              title={found ? `${label}：${found.text}` : label}
-            >
-              <Icon size={15} aria-hidden />
-              {label}
-              {found && <Mark mark={found} />}
-            </Link>
+            {reason ? (
+              <Tooltip text={reason} side="bottom">
+                <button type="button" className="step locked" aria-disabled="true">
+                  <Icon size={15} aria-hidden />
+                  {label}
+                  <Lock size={13} aria-hidden />
+                  <span className="visually-hidden">，还不能做：{reason}</span>
+                </button>
+              </Tooltip>
+            ) : (
+              <Link
+                to={to(context)}
+                className={classes('step', active && 'active')}
+                aria-current={active ? 'step' : undefined}
+                title={found ? `${label}：${found.text}` : label}
+              >
+                <Icon size={15} aria-hidden />
+                {label}
+                {found && <Mark mark={found} />}
+              </Link>
+            )}
           </Fragment>
         );
       })}

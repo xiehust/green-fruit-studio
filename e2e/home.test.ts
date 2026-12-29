@@ -3,6 +3,8 @@ import type { Home } from '@green-fruit/shared';
 import { expect, type Page, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
 import { SAND_AI_KEY, setStep } from './sand-ai.ts';
+import { confirmButton, FISH, heading, source } from './script.ts';
+import { HOME, inStudio } from './studios.ts';
 import {
   answer,
   choose,
@@ -16,10 +18,11 @@ import {
 
 // 都在同一个空的 studio 里，一条接着一条，像主人从头用起。
 test.describe.configure({ mode: 'serial' });
+test.use(inStudio(HOME));
 
 const SLOW = { timeout: 30_000 };
 const region = (page: Page, name: string) => page.getByRole('region', { name, exact: true });
-const importDialog = (page: Page) => page.getByRole('alertdialog', { name: '导入剧本' });
+const importDialog = (page: Page) => page.getByRole('dialog', { name: '导入剧本' });
 const videos = (page: Page) => region(page, '生成视频');
 const generate = async (page: Page, count: number) => {
   await videos(page)
@@ -32,12 +35,15 @@ const openHome = async (page: Page) => {
   await expect(page.getByRole('heading', { name: '作品', exact: true })).toBeVisible();
 };
 /** 像从桌面拖进来一样，松开一个文件。 */
-async function drop(page: Page, name: string) {
-  const files = await page.evaluateHandle((fileName) => {
-    const transfer = new DataTransfer();
-    transfer.items.add(new File(['第 1 集 重逢'], fileName));
-    return transfer;
-  }, name);
+async function drop(page: Page, name: string, text = '第 1 集 重逢') {
+  const files = await page.evaluateHandle(
+    (file) => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([file.text], file.name));
+      return transfer;
+    },
+    { name, text },
+  );
   const target = page.getByRole('main');
   await target.dispatchEvent('dragenter', { dataTransfer: files });
   await expect(page.getByText('松开就导入')).toBeVisible();
@@ -59,8 +65,13 @@ test('第一次用：突出导入剧本，也能用示例剧本，或者新建�
   await expect(importDialog(page)).toContainText('雨夜站台.txt');
   await page.keyboard.press('Escape');
   await expect(importDialog(page)).toBeHidden();
+  await drop(page, '第 1 集 重逢.txt');
+  await expect(importDialog(page)).toContainText('第 1 集 重逢.txt');
+  await expect(importDialog(page).getByLabel('作品名称')).toHaveValue('第 1 集 重逢');
+  await page.keyboard.press('Escape');
+  // 拖进来的也先检查，读不了的马上说明。
   await drop(page, '第 1 集 重逢.docx');
-  await expect(importDialog(page)).toContainText('第 1 集 重逢.docx');
+  await expect(importDialog(page).getByRole('alert')).toContainText('不是能读的 Word 文件');
   await page.keyboard.press('Escape');
   await start.getByRole('button', { name: '导入剧本' }).click();
   await expect(importDialog(page)).toBeVisible();
@@ -260,12 +271,77 @@ test('点作品直接到上次停下的地方：有集就到分镜，还没有�
   await expect(importDialog(page)).toBeVisible();
 });
 
+test('从首页导入剧本：点作品、要你处理和接着上次做，都到剧本页对的那一集', async ({ page }) => {
+  test.slow();
+  await signInWithPassword(page);
+  await drop(page, '鱼摊.txt', FISH);
+  const dialog = importDialog(page);
+  await dialog.getByRole('button', { name: '新建作品并导入' }).click();
+  await expect(dialog).toContainText('分成 2 集');
+  // 先关掉，列表里马上有这部作品；点它就到第一集的原文。
+  await dialog.getByRole('button', { name: '关闭' }).click();
+  await expect(workCard(page, '鱼摊')).toContainText('剧本已导入，还没有拆');
+  await page.getByRole('link', { name: '鱼摊', exact: true }).click();
+  await expect(source(page)).toContainText('十二一斤');
+  await page.getByRole('button', { name: '开始拆' }).click();
+  await expect(heading(page)).toBeVisible(SLOW);
+  const first = page.url();
+  await page.getByRole('button', { name: /换一集剧本$/ }).click();
+  await page.getByRole('menuitem', { name: /第 2 集 · 天台/ }).click();
+  await page.getByRole('button', { name: '开始拆' }).click();
+  await expect(heading(page)).toBeVisible(SLOW);
+  const second = page.url();
+  expect(second).not.toBe(first);
+
+  await openHome(page);
+  const todos = region(page, '要你处理');
+  await todos.getByRole('link', { name: /^去确认：鱼摊，第 2 集 · 天台/ }).click();
+  await expect(page).toHaveURL(second);
+  await expect(source(page)).toContainText('你走吧。');
+  await openHome(page);
+  await expect(workCard(page, '鱼摊')).toContainText('拆分稿等你确认');
+  await page.getByRole('link', { name: '鱼摊', exact: true }).click();
+  await expect(page).toHaveURL(first);
+
+  // 先确认第二集：它成了正在做的一集，第一集仍然等着确认。
+  await page.goto(second);
+  await confirmButton(page).click();
+  await expect(page).toHaveURL(/\/settings$/);
+  await openHome(page);
+  const card = region(page, '接着上次做');
+  await expect(card.getByRole('heading')).toHaveText('第 1 集 · 天台');
+  await expect(card).toContainText('剧本 已经确认');
+  await expect(todos.getByRole('link', { name: /^去确认：鱼摊，第 2 集/ })).toHaveCount(0);
+  await todos.getByRole('link', { name: /^去确认：鱼摊，第 1 集 · 鱼摊/ }).click();
+  await expect(page).toHaveURL(first);
+});
+
+test('从作品菜单导入时，把文件拖到对话框外面，仍然导入到这部作品', async ({ page }) => {
+  await signInWithPassword(page);
+  await page.getByRole('button', { name: '空白的：更多' }).click();
+  await page.getByRole('menuitem', { name: '导入剧本' }).click();
+  const dialog = importDialog(page);
+  await expect(dialog.getByRole('button', { name: '导入', exact: true })).toBeDisabled();
+  const files = await page.evaluateHandle(() => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(['陆沉：走吧。'], '补上的.txt'));
+    return transfer;
+  });
+  await page.locator('body').dispatchEvent('drop', { dataTransfer: files });
+  await expect(dialog).toContainText('补上的.txt');
+  await expect(dialog.getByLabel('作品名称')).toHaveCount(0);
+  await dialog.getByRole('button', { name: '导入', exact: true }).click();
+  await expect(dialog).toContainText('导入好了');
+  await dialog.getByRole('button', { name: '关闭' }).click();
+  await expect(workCard(page, '空白的')).toContainText('剧本已导入，还没有拆');
+});
+
 test('真实的任务一直查不到、不再等、付了钱没下载下来：从首页一下就到要点的按钮', async ({
   page,
 }) => {
   test.slow();
   await signInWithPassword(page);
-  const { origin, port } = new URL(page.url());
+  const { origin } = new URL(page.url());
   const added = await page.request.post('/api/providers', {
     headers: { origin },
     data: {
@@ -277,7 +353,7 @@ test('真实的任务一直查不到、不再等、付了钱没下载下来：�
     },
   });
   expect(added.ok(), await added.text()).toBe(true);
-  const step = (value: 'broken' | 'finished') => setStep('撑伞等人', value, Number(port));
+  const step = (value: 'broken' | 'finished') => setStep('撑伞等人', value);
   await step('broken');
   await openReadyShot(page, { name: '断了信号', action: '撑伞等人' });
   await choose(videos(page).getByLabel('视频模型'), 'MAGI-2');

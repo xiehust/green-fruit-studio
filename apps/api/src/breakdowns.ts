@@ -53,7 +53,8 @@ async function readBreakdown(db: Kysely<Database>, id: string): Promise<Breakdow
   const history = await db
     .selectFrom('breakdown_versions as version')
     .innerJoin('users', 'users.id', 'version.created_by')
-    .select(['version.version', 'version.label', 'version.created_at', 'users.username'])
+    .select(['version.version', 'version.save_id', 'version.label', 'version.created_at'])
+    .select('users.username')
     .where('breakdown_id', '=', id)
     .orderBy('version', 'desc')
     .execute();
@@ -65,6 +66,7 @@ async function readBreakdown(db: Kysely<Database>, id: string): Promise<Breakdow
   const limits = segmentLimitsOf(defaults.videoModel);
   return {
     id: row.id,
+    jobId: row.job_id,
     work: { id: row.work_id, name: row.work_name },
     scriptEpisode: {
       id: row.script_episode_id,
@@ -94,8 +96,9 @@ async function readBreakdown(db: Kysely<Database>, id: string): Promise<Breakdow
           }
         : null,
     otherEpisodeId: other?.episode_id ?? null,
-    history: history.map(({ version, label, created_at, username }) => ({
+    history: history.map(({ version, save_id, label, created_at, username }) => ({
       version,
+      saveId: save_id,
       label,
       at: created_at.toISOString(),
       by: username,

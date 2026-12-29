@@ -178,3 +178,18 @@ test.each<[string, Buffer, string, string]>([
 ])('打不开的文件说明原因：%s', async (_name, bytes, fileName, message) => {
   await expect(readScriptFile(bytes, fileName)).rejects.toThrow(message);
 });
+
+test('正在读的时候对方断开：马上停下，让出位置，不用等读完', async () => {
+  const slow = docxOf(documentXml('<w:t/>'.repeat(900_000)));
+  const leaving = new AbortController();
+  // 正好占满同时读的个数。
+  const reading = [1, 2].map(() =>
+    readUploadedScript(slow, '剧本.docx', { timeoutMs: 60_000, signal: leaving.signal }),
+  );
+  const results = Promise.allSettled(reading);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const reason = new Error('断开了');
+  leaving.abort(reason);
+  expect(await results).toEqual([1, 2].map(() => ({ status: 'rejected', reason })));
+  expect((await readUploadedScript(makeDocx('雨。'), '剧本.docx')).content).toBe('雨。');
+});

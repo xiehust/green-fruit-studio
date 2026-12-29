@@ -521,8 +521,38 @@ test('整集的估价和一次最长多久，按作品默认的视频模型和�
   });
   const tooLong = ({ issues }: Breakdown) => issues.some(({ code }) => code === 'over_limit');
   expect([long.limits.maxMs, tooLong(long)]).toEqual([30_000, false]);
+  // 再长就提醒，写的也是这个模型的上限。
+  const longer = await me.edit(long, {
+    type: 'edit_shot',
+    shotId: shot?.id ?? '',
+    changes: { durationMs: 40_000 },
+  });
+  expect(longer.issues.find(({ code }) => code === 'over_limit')?.detail).toContain(
+    '视频模型一次最多 30 秒',
+  );
+  await me.edit(longer, {
+    type: 'edit_shot',
+    shotId: shot?.id ?? '',
+    changes: { durationMs: 20_000 },
+  });
   await setDefaults('simulated:MiniMax-H3', 'batch');
   const same = await me.readBreakdown(draft.id);
   expect([same.limits.maxMs, tooLong(same)]).toEqual([15_000, true]);
   expect(same.estimate.cents).toBeGreaterThan(long.estimate.cents);
+
+  // 确认之后写的和确认时一样，建好的分段也正好是估价时的那几段。
+  await setDefaults('magi-2', 'batch');
+  const before = await me.readBreakdown(draft.id);
+  const episode = await me.confirm(before);
+  const after = await me.readBreakdown(draft.id);
+  expect([after.estimate, after.limits]).toEqual([before.estimate, before.limits]);
+  const segments = await studio.db
+    .selectFrom('segments')
+    .innerJoin('scenes', 'scenes.id', 'segments.scene_id')
+    .select('segments.id')
+    .where('scenes.episode_id', '=', episode.id)
+    .execute();
+  expect(segments.length).toBe(
+    before.content.scenes.flatMap(({ shots }) => groupSegments(shots, before.limits)).length,
+  );
 });

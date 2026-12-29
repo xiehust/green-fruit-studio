@@ -7,6 +7,7 @@ import {
 import {
   BREAKDOWN_REQUESTS_MAX,
   type BreakdownInput,
+  isPlausibleUsage,
   readAnswer,
   type TextErrorCode,
   type TextModel,
@@ -49,12 +50,13 @@ export async function splitScript(
       unanswered = answer.unanswered;
       break;
     }
-    const { raw, value, usage } = answer;
+    const { raw, value } = answer;
+    const { usage, note } = usableUsage(job.id, request, answer.usage);
     const checked = answer.failure === null ? check(source, input.title, value) : null;
     const failure = checked ? null : (answer.failure ?? CHECK_FAILED);
     const problems = checked ?? [failure ?? ''];
     await persist(`任务 ${job.id} 的回答`, () =>
-      transitions.saveAnswer(db, job.id, { number, raw, value, problems, failure, usage }),
+      transitions.saveAnswer(db, job.id, { number, raw, value, problems, failure, usage, note }),
     );
     if (failure !== null || problems.length === 0) break;
     request = writeRetryRequest(input.request, { raw: toStorable(raw), problems });
@@ -63,6 +65,18 @@ export async function splitScript(
   await persist(`任务 ${job.id} 的拆分稿`, () => concludeBreakdown(db, job.id, unanswered), {
     onlyWhileUnavailable: true,
   });
+}
+
+/** 离谱的用量当作没有给，按预计的记账。报告的是多少写进任务记录，之后能拿去问供应商。 */
+function usableUsage(
+  jobId: string,
+  request: BreakdownInput['request'],
+  usage: TextResult['usage'],
+): Pick<TextResult, 'usage'> & { note: string } {
+  if (!usage || isPlausibleUsage(request, usage)) return { usage, note: '' };
+  console.error(`任务 ${jobId}：供应商报告的用量不合理，按预计的记`, usage);
+  const note = `供应商报告的用量不合理（输入 ${usage.inputTokens}、输出 ${usage.outputTokens} 个 token），按预计的记`;
+  return { usage: null, note };
 }
 
 const CHECK_FAILED = '程序核对这次回答时出错了';

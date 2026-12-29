@@ -37,5 +37,6 @@ export type ApiErrorCode =
   | 'unsuitable_recording'
   | 'file_too_large'
   | 'storage_full'
+  | 'busy'
   | 'request_failed'
   | 'internal';
