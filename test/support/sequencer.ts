@@ -22,6 +22,7 @@ const SLOW_FILES: Record<string, number> = {
   'apps/worker/test/unknown.test.ts': 11,
   'apps/api/test/home-speed.test.ts': 10,
   'apps/api/test/script-files.test.ts': 10,
+  'apps/api/test/changes.test.ts': 8,
   'apps/worker/test/speech.test.ts': 10,
   'apps/api/test/media.test.ts': 9,
   'apps/api/test/scripts.test.ts': 9,

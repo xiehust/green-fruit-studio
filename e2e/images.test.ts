@@ -419,6 +419,8 @@ test.describe('用真实的模型', () => {
   });
 
   test('付款之后再点一次，先问，写明还有几套没有出来；不同意就不再花钱', async ({ page }) => {
+    // 假的供应商很快就画好，推送一来就都有结果了，来不及再点。
+    await stayBehind(page);
     test.slow();
     await openLook(page, '再点一次');
     await writeEnglish(page, 'young woman');
