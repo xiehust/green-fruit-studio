@@ -16,6 +16,7 @@ import { useRealModelConfirm } from '../generate/useRealModelConfirm.ts';
 import { UnavailableModels } from '../generate/VideoModels.tsx';
 import { LoadedView, LoadFailure } from '../LoadedView.tsx';
 import { formatPrice, formatYuan } from '../money.ts';
+import { PriceHoldNotice, usePriceHold } from '../PriceHold.tsx';
 import { Problem } from '../Problems.tsx';
 import { UnconfirmedNotice } from '../UnconfirmedNotice.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -259,13 +260,31 @@ function Footer({
   const confirmReal = useRealModelConfirm(workId, budget.limitCents);
   const isReal = real.cents > 0;
   const isShort = [simulated, real].some(({ leftCents, jobs }) => jobs > 0 && (leftCents ?? 0) < 0);
-  const disabled =
-    busy || blocked || !isCurrent || !fingerprint || isShort || budget.limitCents === null;
   const count = describeCount(quote);
+  const price = [
+    isReal && formatYuan(real.cents),
+    simulated.jobs > 0 && formatPrice(simulated.cents, true),
+  ]
+    .filter(Boolean)
+    .join('，另有 ');
+  const chosen = quote.items.filter(({ included }) => included);
+  const hold = usePriceHold({
+    text: isCurrent ? `${count}，${price}` : null,
+    key: JSON.stringify(chosen.map(({ segmentId, speech, video }) => [segmentId, speech, video])),
+    isReal,
+    choice: JSON.stringify(options),
+  });
+  const disabled =
+    busy ||
+    blocked ||
+    !isCurrent ||
+    !fingerprint ||
+    isShort ||
+    hold.isHeld ||
+    budget.limitCents === null;
 
   async function generate() {
     if (!fingerprint) return;
-    const chosen = quote.items.filter(({ included }) => included);
     const realItem = chosen.find(({ video }) => video && !video.simulated);
     const warned = chosen.filter(({ video, warnings }) => !video?.simulated && warnings.length > 0);
     const [first] = warned;
@@ -281,11 +300,8 @@ function Footer({
       if (!(await confirm({ title, body: risks, confirm: pay, paid: true }))) return;
     }
     agree.remember();
-    const price = [
-      isReal && formatYuan(real.cents),
-      simulated.jobs > 0 && formatPrice(simulated.cents, true),
-    ].filter(Boolean);
-    await submit({ ...options, fingerprint }, `${count}，${price.join('，另有 ')}`);
+    hold.forget();
+    await submit({ ...options, fingerprint }, `${count}，${price}`);
   }
 
   return (
@@ -303,6 +319,7 @@ function Footer({
           </div>
         </Notice>
       )}
+      <PriceHoldNotice hold={hold} />
       <div className="batch-total">
         <div aria-live="polite">
           {[

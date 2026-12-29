@@ -298,7 +298,8 @@ export function quoteWriter(context: ImageContext) {
   const { id, label, price } = writer;
   const request = writingRequest(context, {
     note: '字'.repeat(IMAGE_NOTE_MAX_LENGTH),
-    current: { description: auto?.description ?? '', avoid: '', outdated: true, recolored: [] },
+    // 现在的英文有多长不算进去，不然每整理一次价格就差一分，付费按钮会无缘无故地停住。
+    current: { description: 'x'.repeat(600), avoid: '', outdated: true, recolored: [] },
   });
   const nothing = !basis.description.trim() && !basis.appearance?.trim();
   return {

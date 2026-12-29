@@ -17,6 +17,7 @@ import { Check, ChevronDown, ImagePlus, Images, Palette, Wallet, X } from 'lucid
 import { useState } from 'react';
 import { api } from '../api.ts';
 import { formatPrice, formatYuan } from '../money.ts';
+import { type PriceHold, PriceHoldNotice } from '../PriceHold.tsx';
 import { Problem } from '../Problems.tsx';
 import { Badge } from '../ui/Badge.tsx';
 import { Button, IconButton } from '../ui/Button.tsx';
@@ -47,6 +48,7 @@ export function Results({
   viewed,
   onView,
   revising,
+  hold,
   note,
   onNote,
   onRevise,
@@ -66,6 +68,7 @@ export function Results({
   onView: (jobId: string) => void;
   /** 按要求再出要花多少。 */
   revising: Plan;
+  hold: PriceHold;
   note: string;
   onNote: (note: string) => void;
   onRevise: (jobId: string) => void;
@@ -252,6 +255,7 @@ export function Results({
           <Problem text={problem} />
           {isReal ? (
             <div className="image-revise">
+              <PriceHoldNotice hold={hold} />
               <TextField
                 label={`想改这一${unit}的哪里，用中文写`}
                 hideLabel
@@ -267,7 +271,7 @@ export function Results({
               <Button
                 icon={Wallet}
                 variant="paid"
-                disabled={revising.disabled || note.trim() === ''}
+                disabled={revising.disabled || hold.isHeld || note.trim() === ''}
                 onClick={() => onRevise(viewed.jobId)}
               >
                 花 {formatYuan(revising.cents)} 照着改，出 {count} {unit}

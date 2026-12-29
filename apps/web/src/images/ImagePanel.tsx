@@ -19,6 +19,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { JobCard } from '../JobCard.tsx';
 import { LoadedView } from '../LoadedView.tsx';
 import { formatPrice, formatYuan } from '../money.ts';
+import { usePriceHold } from '../PriceHold.tsx';
 import { Problem } from '../Problems.tsx';
 import { UnconfirmedNotice } from '../UnconfirmedNotice.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -29,7 +30,7 @@ import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { usePolling } from '../usePolling.ts';
 import { useSubmission } from '../useSubmission.ts';
-import { GenerateBar } from './GenerateBar.tsx';
+import { GenerateBar, type Plan } from './GenerateBar.tsx';
 import { PromptSection } from './PromptSection.tsx';
 import { Results } from './Results.tsx';
 import { usePayConfirm } from './usePayConfirm.ts';
@@ -40,6 +41,8 @@ interface Props {
   url: string;
   /** 描述有没保存的修改，出图用的会是旧内容。 */
   unsaved: boolean;
+  /** 在这一页保存过几次描述。之后变了的价格是人自己改出来的。 */
+  saves: number;
   /** 图位变了之后重新读取。 */
   onChanged: () => Promise<void>;
 }
@@ -62,6 +65,7 @@ function Loaded({
   reference,
   url,
   unsaved,
+  saves,
   onChanged,
   loaded,
   stateUrl,
@@ -72,10 +76,12 @@ function Loaded({
   const revision = [reference.version, reference.characterAppearance, reference.status]
     .concat(reference.images.map(({ id }) => id))
     .join();
+  /** 读到的报价是第几次保存之后的。 */
+  const [quotedSaves, setQuotedSaves] = useState(saves);
   // biome-ignore lint/correctness/useExhaustiveDependencies: revision 变化表示要重新读取
   useEffect(() => {
-    void refresh();
-  }, [refresh, revision]);
+    void refresh().then(() => setQuotedSaves(saves));
+  }, [refresh, revision, saves]);
   usePolling(activityOf(jobs), refresh);
 
   const [target, setTarget] = useState<ImageTarget>(TARGETS_OF[reference.kind][0] ?? 'sheet');
@@ -98,21 +104,28 @@ function Loaded({
   const confirm = useConfirm();
   /** 刚提交的是照着某一张改，还是上面的按钮。没收到回答、再试的也是同一份。 */
   const isRevision = useRef(false);
+  /** 在这里提交过几次。 */
+  const [submissions, setSubmissions] = useState(0);
   const images = useSubmission(`${url}/generated-images`, jobs, read, () => {
+    setSubmissions((times) => times + 1);
     setSelected(null);
     if (isRevision.current) return setNote('');
     setEdited(undefined);
     setPicked(undefined);
   });
-  const prompts = useSubmission(`${url}/image-prompts`, jobs, read);
+  const prompts = useSubmission(`${url}/image-prompts`, jobs, read, () =>
+    setSubmissions((times) => times + 1),
+  );
   const blocked = stale !== '' || images.blocked || prompts.blocked;
   const busy = images.busy || prompts.busy;
   const isWriting = jobs.some((job) => job.kind === 'image_prompt' && activityOf([job]) !== null);
 
   const isReal = !model.simulated;
   const unit = unitOf(target);
+  // 正在提交、正在整理时按钮本来就停用，这时的价格不算人看过的。
+  const isQuoted = quotedSaves === saves && !busy && !isWriting;
   /** 这样出图要花多少，要不要先整理英文，为什么现在不能。 */
-  function plan(revising: boolean) {
+  function plan(revising: boolean): Plan {
     const isToWrite = needsWriting({
       simulated: model.simulated,
       manual: manual !== null,
@@ -134,11 +147,22 @@ function Loaded({
     return {
       ...{ isToWrite, imageCents, writingCents, obstacle },
       cents: imageCents + writingCents,
-      disabled: obstacle !== null || isWriting || blocked || busy || budget.limitCents === null,
+      disabled: obstacle !== null || blocked || busy || !isQuoted || budget.limitCents === null,
     };
   }
+  /** 价格、个数或模型不是人在这里改出来的，付费按钮先停住。 */
+  const offer = (name: string, { cents, isToWrite }: Plan) => ({
+    text: isQuoted
+      ? `${model.label}，${count} ${unit}${IMAGE_TARGET_LABELS[target]}，${formatPrice(cents, !isReal)}`
+      : null,
+    key: JSON.stringify([name, model.label, model.where, target, count, cents, isToWrite]),
+    isReal,
+    choice: JSON.stringify([target, count, Boolean(edited), edited === null, submissions, saves]),
+  });
   const main = plan(false);
   const revising = plan(true);
+  const mainHold = usePriceHold(offer('出图', main));
+  const revisingHold = usePriceHold(offer('照着改', revising));
 
   async function generate(revise: ImageSubmission['revise']) {
     if (!quote) return;
@@ -166,6 +190,7 @@ function Loaded({
     };
     const what = `${IMAGE_TARGET_LABELS[target]} ${count} ${unit}，${formatPrice(cents, !isReal)}`;
     isRevision.current = revise !== null;
+    (revise ? revisingHold : mainHold).forget();
     await images.submit(body, what);
   }
   /** 手工写的英文换掉就找不回来，所以先问。 */
@@ -198,6 +223,7 @@ function Loaded({
         reference={reference}
         state={latest}
         plan={main}
+        hold={mainHold}
         {...{ target, count, scenario, manual, sheet }}
         isPicked={sheetPick !== null}
         isFirst={shown.length === 0}
@@ -213,9 +239,11 @@ function Loaded({
         onPick={setPicked}
         onAutomatic={() => void automatic()}
         onGenerate={() => void generate(null)}
-      />
-      <div className="image-rest">
+      >
         <Problem text={images.problem || prompts.problem} />
+        <LastFailure jobs={jobs} />
+      </GenerateBar>
+      <div className="image-rest">
         <UnconfirmedNotice unconfirmed={images.unconfirmed} busy={busy} />
         <UnconfirmedNotice unconfirmed={prompts.unconfirmed} busy={busy} />
         {stale !== '' && (
@@ -228,7 +256,6 @@ function Loaded({
             </div>
           </Notice>
         )}
-        <LastFailure jobs={jobs} />
         {attention.length > 0 && (
           <div className="stack">
             {attention.map((job) => (
@@ -249,6 +276,7 @@ function Loaded({
           viewed={viewed}
           onView={setSelected}
           revising={revising}
+          hold={revisingHold}
           onNote={setNote}
           onRevise={(jobId) => void generate({ jobId, note: note.trim() })}
           onChanged={async () => {

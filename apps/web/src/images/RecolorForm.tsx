@@ -8,6 +8,7 @@ import {
 import { Palette, Wallet, X } from 'lucide-react';
 import { useState } from 'react';
 import { formatPrice, formatYuan } from '../money.ts';
+import { PriceHoldNotice, usePriceHold } from '../PriceHold.tsx';
 import { Problem } from '../Problems.tsx';
 import { UnconfirmedNotice } from '../UnconfirmedNotice.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -49,6 +50,14 @@ export function RecolorForm({
     read,
   );
   const confirmPay = usePayConfirm(state, workId);
+  const price = formatPrice((recolor?.cents ?? 0) * Number(count), model.simulated);
+  const what = `${model.label}，换颜色 ${count} ${unitOf(candidate.target)}，${price}`;
+  const hold = usePriceHold({
+    text: busy ? null : what,
+    key: `${what} ${model.where}`,
+    isReal: !model.simulated,
+    choice: count,
+  });
   if (!recolor) return null;
   const { fingerprint } = recolor;
   const cents = recolor.cents * Number(count);
@@ -68,8 +77,8 @@ export function RecolorForm({
       thing: thing.trim(),
       color: color.trim(),
     };
-    const price = formatPrice(cents, model.simulated);
-    await submit(body, `换颜色 ${count} ${unitOf(candidate.target)}，${price}`);
+    hold.forget();
+    await submit(body, what);
   }
 
   return (
@@ -98,6 +107,7 @@ export function RecolorForm({
           <p>现在不能换颜色：{recolor.problem}。</p>
         </Notice>
       )}
+      <PriceHoldNotice hold={hold} />
       <div className="actions">
         <Button
           icon={isReal ? Wallet : Palette}
@@ -105,6 +115,7 @@ export function RecolorForm({
           disabled={
             busy ||
             blocked ||
+            hold.isHeld ||
             stale !== '' ||
             thing.trim() === '' ||
             color.trim() === '' ||

@@ -11,6 +11,7 @@ const SLOW_FILES: Record<string, number> = {
   'candidates.test.ts': 15,
   'jobs.test.ts': 12,
   'images.test.ts': 10,
+  'paid-button.test.ts': 12,
   'script-failure.test.ts': 8,
   'shell.test.ts': 6.5,
   'script.test.ts': 5,

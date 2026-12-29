@@ -87,13 +87,17 @@ function ReferenceEditor({
   // 名称和描述以表单为准，其余内容以这里为准。
   const { latest, refresh, problem: refreshProblem } = useLatest(loaded, url);
   const [approving, setApproving] = useState(false);
+  /** 在这一页保存过几次。 */
+  const [saves, setSaves] = useState(0);
   const editor = useVersionedForm<Reference, SettingForm>({
     loaded,
     toForm,
     toChanges,
     send: async (body) => {
       try {
-        return await api<Reference>('PATCH', url, { body });
+        const saved = await api<Reference>('PATCH', url, { body });
+        setSaves((times) => times + 1);
+        return saved;
       } finally {
         void refresh();
       }
@@ -184,6 +188,7 @@ function ReferenceEditor({
         reference={latest}
         url={url}
         unsaved={editor.changed || editor.saving || editor.conflict !== null}
+        saves={saves}
         onChanged={refresh}
       >
         <ReferenceImages reference={latest} url={url} onChanged={refresh} />

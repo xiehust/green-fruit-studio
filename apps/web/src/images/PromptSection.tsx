@@ -6,6 +6,7 @@ import {
 } from '@green-fruit/shared';
 import { Languages } from 'lucide-react';
 import { formatYuan } from '../money.ts';
+import { PriceHoldNotice, usePriceHold } from '../PriceHold.tsx';
 import { Button } from '../ui/Button.tsx';
 import { TextArea } from '../ui/Field.tsx';
 
@@ -36,6 +37,13 @@ export function PromptSection({
   onWrite: () => void;
 }) {
   const { auto } = draft;
+  const price = writer?.cents == null ? '只记用量' : `约 ${formatYuan(writer.cents)}`;
+  const hold = usePriceHold({
+    text: writer && `${writer.label}，${price}`,
+    key: `${writer?.label} ${price}`,
+    isReal: true,
+    choice: '',
+  });
   const shown = manual ?? {
     description: auto?.description ?? '',
     layout,
@@ -78,12 +86,21 @@ export function PromptSection({
             </Button>
           )}
           {isWaiting && writer && !model.simulated && (
-            <Button size="small" icon={Languages} disabled={!canWrite} onClick={onWrite}>
-              先整理出来看看，
-              {writer.cents === null ? '只记用量' : `约 ${formatYuan(writer.cents)}`}
+            <Button
+              size="small"
+              icon={Languages}
+              variant="paid"
+              disabled={!canWrite || hold.isHeld}
+              onClick={() => {
+                hold.forget();
+                onWrite();
+              }}
+            >
+              先整理出来看看，{price}
             </Button>
           )}
         </div>
+        {isWaiting && !model.simulated && <PriceHoldNotice hold={hold} />}
         <TextArea
           {...text}
           label={reference.kind === 'look' ? '长什么样，穿什么（英文）' : '是什么地方（英文）'}

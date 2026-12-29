@@ -69,7 +69,7 @@ test('模拟的：点一次就出三视图，整套放进图位，只换一格�
   );
   await button(page, '出 2 套，预计 1.12 元（模拟，没有花钱）').click();
   // 进度就在按钮旁边。
-  await expect(bar(page).getByRole('status').first()).toContainText('正在出 2 套');
+  await expect(bar(page).getByRole('status').filter({ hasText: '正在出 2 套' })).toBeVisible();
   await expect(bar(page).getByRole('progressbar')).toBeInViewport();
   await expect(thumb(page, 2)).toBeVisible(SLOW);
   await expect(bar(page).getByRole('progressbar')).toHaveCount(0);
@@ -294,7 +294,7 @@ test.describe('用真实的模型', () => {
     const question = await pay(page, '会真的花钱');
     expect(question).toContain('预算上限是 100.00 元');
     expect(question).toContain('其中整理提示词约');
-    await expect(bar(page).getByRole('status').first()).toContainText('正在出 2 套');
+    await expect(bar(page).getByRole('status').filter({ hasText: '正在出 2 套' })).toBeVisible();
     await expect(thumb(page, 2)).toBeVisible(SLOW);
     // 底图换成了整理时选的，英文收着，不用看。
     await expect(bar(page)).toContainText(/裙子，长发自动选的底图/);
@@ -348,6 +348,44 @@ test.describe('用真实的模型', () => {
     await expect(thumb(page, 4)).toBeVisible(SLOW);
   });
 
+  test('价格不是在这里改出来的，先停住，按新的价格点过才能付；自己提交和保存带来的变化不用再点', async ({
+    page,
+  }) => {
+    test.slow();
+    await openLook(page, '价格变了');
+    await pay(page, '会真的花钱');
+    await expect(thumb(page, 2)).toBeVisible(SLOW);
+    const held = page.getByRole('button', { name: '按现在的价格' });
+    await expect(button(page, '花 1.12 元 出 2 套')).toBeEnabled();
+    await expect(held).toHaveCount(0);
+    // 自己在这里保存描述，要重新整理，价格变高也不用再点。
+    await page.getByLabel(/^外观描述/).fill('灰色大衣');
+    await save(page);
+    await expect(bar(page)).toContainText('先整理成英文，约');
+    await expect(button(page, PAY)).toBeEnabled();
+    await expect(held).toHaveCount(0);
+    await button(page, PAY).click();
+    await expect(thumb(page, 4)).toBeVisible(SLOW);
+    await expect(button(page, '花 1.12 元 出 2 套')).toBeEnabled();
+
+    // 别的窗口改了描述，这里还是旧的价格。
+    const url = `/api${new URL(page.url()).pathname}`;
+    const { version } = await (await page.request.get(url)).json();
+    const changed = await page.request.patch(url, {
+      headers: { origin: new URL(page.url()).origin },
+      data: { version, saveId: crypto.randomUUID(), description: '红色围巾' },
+    });
+    expect(changed.ok()).toBe(true);
+    await button(page, '花 1.12 元 出 2 套').click();
+    await expect(page.getByRole('main').getByRole('alert').first()).toContainText('刚刚变了');
+    await expect(bar(page)).toContainText('刚才是');
+    await expect(button(page, PAY)).toBeDisabled();
+    await expect(thumb(page, 5)).toHaveCount(0);
+    await held.click();
+    await button(page, PAY).click();
+    await expect(thumb(page, 6)).toBeVisible(SLOW);
+  });
+
   test('没有整理好时停在那里说明，不出图；断开的标为状态不明，再付款先问；没有图的写明怎么记账', async ({
     page,
   }) => {
@@ -360,6 +398,8 @@ test.describe('用真实的模型', () => {
     await expect(main.getByRole('alert')).toContainText('像刘某某');
     await expect(main.getByRole('alert')).toContainText('出图没有花钱');
     await expect(main.getByRole('alert')).toBeInViewport();
+    // 价格和提交时一样，不用再点一次。
+    await expect(page.getByRole('button', { name: '按现在的价格' })).toHaveCount(0);
 
     await writeEnglish(page, `young woman, ${DISCONNECTS}`);
     await button(page, PAY).click();

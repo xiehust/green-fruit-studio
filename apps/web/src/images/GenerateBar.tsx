@@ -12,11 +12,13 @@ import {
   TARGETS_OF,
 } from '@green-fruit/shared';
 import { Sparkles, Wallet } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { BudgetMissing } from '../BudgetSummary.tsx';
 import { modelSettingsPath, referencePath } from '../links.ts';
 import type { ModelKind } from '../models/kinds.ts';
 import { formatPrice, formatYuan } from '../money.ts';
+import { type PriceHold, PriceHoldNotice } from '../PriceHold.tsx';
 import { ScenarioSelect } from '../ScenarioSelect.tsx';
 import { useSession } from '../session.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -42,6 +44,7 @@ export function GenerateBar({
   reference,
   state: { model, writer, targets, budget },
   plan,
+  hold,
   target,
   count,
   scenario,
@@ -58,10 +61,12 @@ export function GenerateBar({
   onPick,
   onAutomatic,
   onGenerate,
+  children,
 }: {
   reference: Reference;
   state: ImageGeneration;
   plan: Plan;
+  hold: PriceHold;
   target: ImageTarget;
   count: string;
   scenario: Scenario;
@@ -82,6 +87,8 @@ export function GenerateBar({
   /** 不用自己改过的英文了。 */
   onAutomatic: () => void;
   onGenerate: () => void;
+  /** 上一次为什么没有做成，紧跟着按钮，矮的屏幕上也看得到。 */
+  children: ReactNode;
 }) {
   const isReal = !model.simulated;
   const unit = unitOf(target);
@@ -133,11 +140,12 @@ export function GenerateBar({
           </Button>
         </p>
       )}
+      <PriceHoldNotice hold={hold} />
       <Button
         size="large"
         icon={isReal ? Wallet : Sparkles}
         variant={isReal ? 'paid' : 'primary'}
-        disabled={plan.disabled}
+        disabled={plan.disabled || hold.isHeld}
         aria-describedby="image-price"
         onClick={onGenerate}
       >
@@ -145,6 +153,7 @@ export function GenerateBar({
           ? `花 ${formatYuan(plan.cents)} 出 ${count} ${unit}`
           : `出 ${count} ${unit}，预计 ${formatPrice(plan.cents, true)}`}
       </Button>
+      {children}
       {/* 点完之后就在按钮旁边看得到，免得以为没有点上，再花一次。 */}
       <div role="status" className="image-status">
         {(running.length > 0 || isWriting) && (
