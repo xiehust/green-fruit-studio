@@ -1,5 +1,5 @@
 import type { Database } from '@green-fruit/db';
-import type { NewJob } from '@green-fruit/jobs';
+import type { NewShotJob } from '@green-fruit/jobs';
 import { SPEECH_MODEL, VIDEO_MODEL, type VideoInput } from '@green-fruit/models';
 import type { LineSpeech, SegmentPreview, Shot } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
@@ -92,7 +92,7 @@ export interface SpeechQuote extends LineSpeech {
   /** 能生成时才有。 */
   job: NewJobBase | null;
 }
-type NewJobBase = Omit<NewJob, 'input'> & {
+type NewJobBase = Omit<NewShotJob, 'input'> & {
   input: { text: string; voiceId: string; characterId: string };
 };
 

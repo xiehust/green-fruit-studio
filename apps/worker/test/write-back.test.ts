@@ -48,6 +48,7 @@ function start(video: Partial<VideoVendor>) {
       media,
       video: { ...createSimulatedVideoVendor(options), ...video },
       speech: createSimulatedSpeechVendor(options),
+      openTextModel: async () => expect.fail('没有拆分任务'),
     },
     pool,
     controller.signal,
