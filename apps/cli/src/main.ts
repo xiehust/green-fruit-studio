@@ -1,14 +1,32 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { resolve } from 'node:path';
 import { type ParseArgsConfig, parseArgs } from 'node:util';
 import { changePassword } from './accounts.ts';
-import { homeFromEnv } from './home.ts';
+import { checkBackupPlace, createBackup, describeBackup, listBackups } from './backup.ts';
+import { describeBytes } from './files.ts';
+import { type Home, homeFromEnv } from './home.ts';
+import { describeImported, importFrom } from './import.ts';
 import { withOperation } from './lock.ts';
 import { logNamesOf, showLogs } from './logs.ts';
+import { readPending } from './pending.ts';
 import { isAborted, isDiskFull, isForbidden, messageOf, Problem } from './problem.ts';
-import { claimHome, commandOf, isPackaged, refuseRoot, setUp } from './setup.ts';
+import {
+  commandOf,
+  currentVersion,
+  isPackaged,
+  switchToThisProgram,
+  thisProgram,
+} from './programs.ts';
+import { backupPathOf, restore } from './restore.ts';
+import { askYes, claimHome, ensureTools, refuseRoot, setUp } from './setup.ts';
 import { describeAddress } from './ssh.ts';
-import { requireInstalled, start, stop } from './start.ts';
+import { requireInstalled, start, stop, whileStopped } from './start.ts';
+import type { State } from './state.ts';
 import { reportStatus, warnAboutDisk } from './status.ts';
 import { supervise } from './supervisor.ts';
+import { uninterrupted } from './uninterrupted.ts';
+import { finishPending, update } from './update.ts';
 import { programVersion } from './version.ts';
 
 const HELP = `用法：gfs 命令
@@ -18,6 +36,10 @@ const HELP = `用法：gfs 命令
   status     看有没有在运行，网址是什么，有没有问题
   logs       看日志。logs api 只看一个，-f 一直显示新的
   password   重设登录密码。有几个账号时写上用户名
+  backup     做一份备份。后面可以写放在哪个目录
+  restore    恢复一份备份，后面写它的目录。不写就列出有哪些
+  update     更新，后面写新的安装包
+  import     从 Docker 版搬过来，后面写旧的代码目录。要在还没有作品时用
   setup      检查要用的程序，缺了就补上
   version    看版本`;
 
@@ -40,21 +62,14 @@ async function main(args: string[]): Promise<number> {
       }
       refuseRoot();
       requireInstalled(home);
-      const state = await withOperation(home, '启动', () =>
-        start(home, {
-          port,
-          onWait: (what, seconds) => console.log(`已经等了 ${seconds} 秒。${what}`),
-        }),
-      );
-      console.log('studio 正在运行，关掉这个窗口也不会停。\n');
-      if (state.portNote) console.log(`${state.portNote}\n`);
-      console.log(describeAddress(state.port ?? 0));
+      const state = await operate(home, '启动', () => start(home, { port, ...WAITING }));
+      showAddress(state);
       for (const line of warnAboutDisk(home)) console.log(`\n${line}`);
       return 0;
     }
     case 'stop': {
       requireInstalled(home);
-      const stopped = await withOperation(home, '停止', () =>
+      const stopped = await operate(home, '停止', () =>
         stop(home, {
           onWait: (what, seconds) =>
             console.log(`已经等了 ${seconds} 秒。${what}。可以关掉这个窗口，它会自己停好`),
@@ -77,7 +92,7 @@ async function main(args: string[]): Promise<number> {
       const { positionals } = options({});
       refuseRoot();
       requireInstalled(home);
-      const name = await withOperation(home, '重设密码', () =>
+      const name = await operate(home, '重设密码', () =>
         changePassword(home, positionals[0] as string | undefined),
       );
       console.log(`${name} 的密码改好了。原来登录着的网页要重新登录`);
@@ -88,23 +103,151 @@ async function main(args: string[]): Promise<number> {
         files: { type: 'string' },
         yes: { type: 'boolean', short: 'y' },
         username: { type: 'string' },
+        // 由 install.sh 传过来。
+        'from-docker': { type: 'string' },
       });
       refuseRoot();
       claimHome(home);
-      await withOperation(home, '安装', () =>
+      const fromDocker = values['from-docker'] as string | undefined;
+      await operate(home, '安装', () =>
         setUp(home, {
+          fromDocker,
           files: values.files as string | undefined,
           yes: values.yes === true,
           username: values.username as string | undefined,
         }),
       );
+      if (fromDocker !== undefined) {
+        const state = await withOperation(home, '启动', () => start(home));
+        showAddress(state);
+        return 0;
+      }
       const command = isPackaged(home) ? `"${commandOf(home)}"` : 'gfs';
       console.log(`\n装好了。启动：\n  ${command} start`);
       if (command !== 'gfs') console.log(`以后写着 gfs 的地方，都是指 ${command}`);
       return 0;
     }
+    case 'backup': {
+      const { positionals } = options({});
+      refuseRoot();
+      requireInstalled(home);
+      const to = positionals[0] === undefined ? undefined : resolve(positionals[0]);
+      const { path, record, missing } = await operate(home, '备份', async () => {
+        await checkBackupPlace(home, { to });
+        console.log('要停下一会儿，做完再启动');
+        return uninterrupted(
+          async () => (await whileStopped(home, () => createBackup(home, { to }), WAITING)).result,
+        );
+      });
+      const bytes = Object.values(record.files).reduce((sum, file) => sum + file.bytes, 0);
+      console.log(
+        `备份好了，每个文件都核对过。里面有 ${record.works} 部作品，${describeBytes(bytes)}：\n  ${path}\n\n里面有你保存的密钥，不要发给别人。最好再复制一份到别的硬盘上。\n要恢复时执行：gfs restore "${path}"`,
+      );
+      if (missing > 0) {
+        console.log(`\n注意：有 ${missing} 个图片或视频早就找不到了，备份里也没有`);
+      }
+      return 0;
+    }
+    case 'restore': {
+      const { values, positionals } = options({ yes: { type: 'boolean', short: 'y' } });
+      refuseRoot();
+      if (positionals[0] === undefined) {
+        const backups = listBackups(home).map(describeBackup);
+        console.log(
+          backups.length > 0
+            ? `有这些备份，新的在前。恢复时写上最后面的目录：gfs restore 目录\n${backups.join('\n')}`
+            : `${home.backups} 里还没有备份。放在别处的，写上它的目录：gfs restore 目录`,
+        );
+        return 0;
+      }
+      const backup = backupPathOf(home, positionals[0]);
+      requireInstalled(home);
+      const { aside, state } = await operate(home, '恢复', () =>
+        restore(home, backup, { confirm: confirmer(values.yes), ...WAITING }),
+      );
+      console.log('\n恢复好了，用备份那时的用户名和密码登录。');
+      if (aside) {
+        console.log(`原来的数据在 ${aside}，里面也有密钥。确定不用了再自己删掉。`);
+      }
+      if (state) showAddress(state);
+      else console.log('启动：gfs start');
+      return 0;
+    }
+    case 'update': {
+      const { values, positionals } = options({
+        sha256: { type: 'string' },
+        files: { type: 'string' },
+        yes: { type: 'boolean', short: 'y' },
+      });
+      refuseRoot();
+      requireInstalled(home);
+      if (!isPackaged(home)) throw new Problem('直接从代码运行的，用 git 更新');
+      const [archive] = positionals;
+      if (archive === undefined) {
+        throw new Problem(
+          '请写明新的安装包，例如 gfs update ~/Downloads/green-fruit-studio-….tar.xz',
+        );
+      }
+      const updated = await operate(home, '更新', () =>
+        update(home, {
+          archive: resolve(archive),
+          sha256: values.sha256 as string | undefined,
+          files: values.files as string | undefined,
+          yes: values.yes === true,
+          confirm: confirmer(values.yes),
+          ...WAITING,
+        }),
+      );
+      if (!updated) return 0;
+      console.log(`\n更新好了，现在是 ${updated.version}。更新之前的备份在 ${updated.backup}\n`);
+      if (updated.state) showAddress(updated.state);
+      else console.log('启动：gfs start');
+      return 0;
+    }
+    case 'import': {
+      const { values, positionals } = options({ 'ignore-missing': { type: 'boolean' } });
+      refuseRoot();
+      requireInstalled(home);
+      const [directory] = positionals;
+      if (directory === undefined)
+        throw new Problem('请写明旧的代码目录，例如 gfs import ~/green-fruit-studio');
+      const { result, state } = await operate(home, '搬家', () =>
+        uninterrupted(() =>
+          whileStopped(
+            home,
+            () => importFrom(home, directory, { ignoreMissing: values['ignore-missing'] === true }),
+            WAITING,
+          ),
+        ),
+      );
+      console.log(`\n${describeImported(result).join('\n')}\n`);
+      if (state) showAddress(state);
+      else console.log('启动：gfs start');
+      return 0;
+    }
+    // 下面几条由程序自己用。tools 和 switch 由更新的命令交给新的一版做。
+    case 'tools': {
+      const { values } = options({
+        node: { type: 'boolean' },
+        files: { type: 'string' },
+        yes: { type: 'boolean' },
+      });
+      if (values.node) {
+        console.log(thisProgram(home).node);
+        return 0;
+      }
+      await ensureTools(home, {
+        files: values.files as string | undefined,
+        yes: values.yes === true,
+      });
+      return 0;
+    }
+    case 'switch':
+      await switchToThisProgram(home);
+      return 0;
     case 'supervise': {
-      const code = await supervise(home);
+      const { values } = options({ check: { type: 'boolean' } });
+      const code = await supervise(home, { check: values.check === true });
       // 马上退出，不等还开着的连接之类的。
       return process.exit(code);
     }
@@ -121,9 +264,55 @@ async function main(args: string[]): Promise<number> {
   }
 }
 
-try {
-  process.exitCode = await main(process.argv.slice(2));
-} catch (error) {
+const WAITING = {
+  onWait: (what: string, seconds: number) => console.log(`已经等了 ${seconds} 秒。${what}`),
+};
+
+const confirmer = (yes: unknown) => async (question: string) => {
+  if (yes === true) return true;
+  if (!process.stdin.isTTY) {
+    throw new Problem('这里没有可以输入的终端。确定要做的话，加上 --yes 再执行一次');
+  }
+  return askYes(question);
+};
+
+function showAddress(state: State): void {
+  console.log('studio 正在运行，关掉这个窗口也不会停。\n');
+  if (state.portNote) console.log(`${state.portNote}\n`);
+  console.log(describeAddress(state.port ?? 0));
+}
+
+/** 已经更新成别的一版，这条命令要交给它做。 */
+class ReplacedError extends Error {}
+
+/**
+ * 排队做一件会改变状态的事。先把上次做到一半的做完。等的时候别的窗口可能刚更新过，这一份旧程序就不能再碰升级
+ * 过的数据，交给新的一版重新执行这条命令。
+ */
+async function operate<T>(home: Home, what: string, action: () => Promise<T>): Promise<T> {
+  return withOperation(home, what, async () => {
+    const refuseReplaced = () => {
+      const current = currentVersion(home);
+      if (isPackaged(home) && current && current !== thisProgram(home).version) {
+        throw new ReplacedError();
+      }
+    };
+    refuseReplaced();
+    if (readPending(home)) {
+      await uninterrupted(() => finishPending(home));
+      refuseReplaced();
+    }
+    return action();
+  });
+}
+
+async function runCurrent(home: Home, args: string[]): Promise<number> {
+  const child = spawn(commandOf(home), args, { stdio: 'inherit' });
+  const [code] = (await once(child, 'exit')) as [number | null];
+  return code ?? 1;
+}
+
+function showError(error: unknown): void {
   process.exitCode = 1;
   if (isAborted(error)) {
     const isSetup = process.argv[2] === 'setup';
@@ -139,5 +328,15 @@ try {
     );
   } else {
     console.error(error instanceof Problem ? error.message : error);
+  }
+}
+
+try {
+  process.exitCode = await main(process.argv.slice(2));
+} catch (error) {
+  if (error instanceof ReplacedError) {
+    process.exitCode = await runCurrent(homeFromEnv(), process.argv.slice(2));
+  } else {
+    showError(error);
   }
 }

@@ -17,6 +17,7 @@ import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import { browserOf, processesOf } from '../../../test/support/gfs.ts';
+import { dumpFiles, makeStudio0010 } from '../../../test/support/old-studio.ts';
 import { buildPackage, buildWeb, downloadedFiles } from '../../../test/support/package.ts';
 import { PASSWORD } from '../../../test/support/password.ts';
 import { freePort } from '../../../test/support/ports.ts';
@@ -195,7 +196,7 @@ test.concurrent('家目录是一个链接：照样装好，启动得了；删掉
   const other = await install(user, [...args, '--package', built.archive], { installer: newer });
   expect([other.code, other.output]).toEqual([
     1,
-    expect.stringContaining('要用同一版的安装包来补'),
+    expect.stringContaining('要先用同一版的安装包来补'),
   ]);
   const repaired = await install(user, args);
   expect(repaired.code, repaired.output).toBe(0);
@@ -204,9 +205,11 @@ test.concurrent('家目录是一个链接：照样装好，启动得了；删掉
   expect((await browserOf(home).signIn()).statusCode).toBe(200);
   await run(command, ['stop']);
   expect(processesOf(home.root)).toEqual([]);
-  const newerAgain = await install(user, args, { installer: newer, input: '' });
-  expect(newerAgain.output).toContain(`现在是 ${VERSION}`);
-  expect(newerAgain.output).toContain('没有换上');
+  const newerAgain = await install(user, [...args, '--package', built.archive], {
+    installer: newer,
+  });
+  // 交给装好的那一份去更新；压缩包其实还是同一版。
+  expect(newerAgain.output).toContain(`现在就是 ${VERSION}，不用更新`);
 });
 
 test.concurrent('两个窗口同时装：一个装好，另一个说明在等什么；上次被强行结束的不挡路', async () => {
@@ -227,6 +230,30 @@ test.concurrent('两个窗口同时装：一个装好，另一个说明在等什
   await writeFile(join(installing, 'pid'), '999999999');
   const again = await install(user, args, { input: `${PASSWORD}\n` });
   expect(again.code, again.output).toBe(0);
+});
+
+test.concurrent('一条命令从 Docker 版换过来：装好、搬好、启动，旧的没动', async () => {
+  const user = join(directory, 'from-docker');
+  const old = await makeStudio0010();
+  const before = await dumpFiles(old.directory);
+  const args = ['--yes', '--files', files, '--from-docker', old.directory];
+  const wrong = await install(user, ['--yes', '--from-docker', directory]);
+  expect([wrong.code, wrong.output]).toEqual([1, expect.stringContaining('不像是 studio 的代码')]);
+  const { code, output } = await install(user, args);
+  expect(code, output).toBe(0);
+  expect(output).toContain(`把 ${old.directory} 里的作品、图片、花费和密钥搬过来，再启动`);
+  expect(output).toContain('搬过来了：3 部作品');
+  expect(output).toContain(`http://127.0.0.1:${old.port}`);
+  const home = homeAt(join(user, '.green-fruit'));
+  expect((await browserOf(home).signIn()).statusCode).toBe(200);
+  // 已经有作品了，再来一次不会盖掉。
+  const again = await install(user, args);
+  expect([again.code, again.output]).toEqual([1, expect.stringContaining('已经有 3 部作品')]);
+  await run(join(home.root, 'bin/gfs'), ['stop']);
+  expect(processesOf(home.root)).toEqual([]);
+  expect(await dumpFiles(old.directory)).toEqual(before);
+  await old.pool.end();
+  await rm(old.directory, { recursive: true });
 });
 
 test.concurrent('没有同意就什么都不改', async () => {
@@ -304,6 +331,15 @@ test.concurrent('先看这台机器和目录行不行，不行就说明，什么
   await writeFile(join(taken, 'a.jpg'), '');
   const full = await install(user, ['--yes'], { wrapper: ['env', `GREEN_FRUIT_HOME=${taken}`] });
   expect([full.code, full.output]).toEqual([1, expect.stringContaining('已经有别的东西')]);
+  const unplugged = join(directory, 'unplugged');
+  await symlink('/nonexistent/disk', unplugged);
+  const gone = await install(user, ['--yes'], {
+    wrapper: ['env', `GREEN_FRUIT_HOME=${join(unplugged, 'studio')}`],
+  });
+  expect([gone.code, gone.output]).toEqual([
+    1,
+    expect.stringContaining('是外接的硬盘的话，请先插上'),
+  ]);
   const relative = await install(user, ['--yes'], { wrapper: ['env', 'GREEN_FRUIT_HOME=here'] });
   expect(relative.output).toContain('以 / 开头');
 

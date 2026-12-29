@@ -15,7 +15,7 @@ import { PROGRAM_ROOT } from './home.ts';
 import { lockStudio } from './lock.ts';
 import { type LogName, logPath, openLog, trimLogs } from './logs.ts';
 import { Part } from './part.ts';
-import { findPort, isPortTaken } from './ports.ts';
+import { findPort, freePort, isPortTaken } from './ports.ts';
 import {
   connectionOf,
   findPostmaster,
@@ -46,8 +46,11 @@ const TRIM_LOGS_MS = 60_000;
 /**
  * 管理进程：启动数据库、接口服务和后台任务进程，看着它们，直到要求停下。它和终端无关，启动它的窗口关掉也
  * 不受影响。同一个安装目录只会有一个，靠锁保证。
+ *
+ * check 是更新时只检查能不能用：升级数据库、打开网页，但不启动后台任务进程，所以什么都不会提交；网页用临时的
+ * 端口，正开着的网页连不上它，不会在这时改了内容。
  */
-export async function supervise(home: Home): Promise<number> {
+export async function supervise(home: Home, { check = false } = {}): Promise<number> {
   const lock = lockStudio(home);
   if (!lock) return ALREADY_RUNNING;
   const before = readState(home);
@@ -113,15 +116,21 @@ export async function supervise(home: Home): Promise<number> {
   );
   const pool = createPool(connectionOf(home), () => {});
   const db = createDatabase(pool);
+  /** 已经在监听的网页服务。 */
+  const listening = new WeakSet<ChildProcess>();
   const api = part(
     'api',
     async (signal) => {
       if (!(await isReadyBefore(database, signal))) return null;
-      const port = await choosePort(home, state);
-      return node('apps/api/src/main.ts', serviceEnv(home, port).api, 'api');
+      const port = await (check ? temporaryPort(state) : choosePort(home, state));
+      const child = await node('apps/api/src/main.ts', serviceEnv(home, port).api, 'api');
+      child.once('message', () => listening.add(child));
+      return child;
     },
     (child) =>
       within(child, database, async () => {
+        // 别的 studio 可能刚好抢先用了这个端口，它也会回答，所以要等自己的那个说已经在听了。
+        if (!listening.has(child)) return false;
         const answer = await fetch(`http://127.0.0.1:${state.port}/api/health`);
         return answer.ok;
       }),
@@ -161,9 +170,9 @@ export async function supervise(home: Home): Promise<number> {
         const applied = await migrateToLatest(db);
         if (applied.length > 0) console.log(`数据库升级了：${applied.join('、')}`);
         api.start();
-        worker.start();
+        if (!check) worker.start();
         await Promise.race([
-          Promise.all([api.whenReady(), worker.whenReady()]),
+          Promise.all([api.whenReady(), check ? undefined : worker.whenReady()]),
           aborted(stop.signal),
         ]);
       }
@@ -258,6 +267,11 @@ async function choosePort(home: Home, state: State): Promise<number> {
   if (port !== settings.port) saveSettings(home, { ...settings, port });
   state.port = port;
   return port;
+}
+
+async function temporaryPort(state: State): Promise<number> {
+  state.port = await freePort();
+  return state.port;
 }
 
 /** 上次记下的这个进程还在不在。编号会重复使用，所以还要核对开始时间。 */

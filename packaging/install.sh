@@ -1,5 +1,5 @@
 #!/bin/sh
-# 安装 studio：sh install.sh
+# 安装 studio：sh install.sh。已经装过的，用它更新。
 #
 # 全部装在一个目录里，默认是 ~/.green-fruit，要换就先设好 GREEN_FRUIT_HOME。不用 sudo，不改终端的设置，
 # 不动系统里的 Node、数据库和 FFmpeg。先说清楚要下载什么、占多少，同意之后才动手。中途断了，再执行一次会
@@ -30,6 +30,8 @@ usage() {
   --files 目录      已经下载好的 Node、PostgreSQL、FFmpeg 放在哪里，有的就不下载
   --urls            只列出这台机器要下载哪些文件，不安装。可以在别的电脑上下载
   --username 名字   登录网页用的用户名，不写就问
+  --from-docker 目录
+                    从 Docker 版搬过来，写旧的代码目录。旧的要先停下，不会改动它
   --yes             不再问，直接装。这时密码从标准输入读一行
 
 装在 ~/.green-fruit。要装在别处：export GREEN_FRUIT_HOME=/完整/路径
@@ -41,14 +43,16 @@ files=''
 yes=''
 username=''
 only_urls=''
+from_docker=''
 while [ $# -gt 0 ]; do
   case $1 in
-    --package | --files | --username)
+    --package | --files | --username | --from-docker)
       [ $# -ge 2 ] || stop "$1 后面要写内容"
       case $1 in
         --package) package=$2 ;;
         --files) files=$2 ;;
         --username) username=$2 ;;
+        --from-docker) from_docker=$2 ;;
       esac
       shift 2
       ;;
@@ -111,7 +115,7 @@ if [ -n "$only_urls" ]; then
   exit 0
 fi
 
-for command in tar sed df; do
+for command in sed df; do
   command -v "$command" >/dev/null 2>&1 || stop "这台机器上没有 $command，请先装好它。"
 done
 if [ $system = linux ]; then
@@ -132,6 +136,7 @@ if [ $system = linux ]; then
     debian="$debian $2"
     fedora="$fedora $3"
   }
+  command -v tar >/dev/null 2>&1 || lack 'tar（用来解开压缩包）' tar tar
   command -v xz >/dev/null 2>&1 || lack 'xz（用来解开压缩包）' xz-utils xz
   has_library libatomic.so.1 || lack 'libatomic.so.1（Node 要用的系统库）' libatomic1 libatomic
   has_library libstdc++.so.6 || lack 'libstdc++.so.6（Node 要用的系统库）' libstdc++6 libstdc++
@@ -169,6 +174,7 @@ esac
 parent=$home
 rest=''
 while [ ! -d "$parent" ]; do
+  [ ! -L "$parent" ] || stop "$parent 是一个链接，指向的地方现在不在：$(readlink "$parent")。是外接的硬盘的话，请先插上，再装一次。"
   rest=/$(basename -- "$parent")$rest
   parent=$(dirname -- "$parent")
 done
@@ -182,19 +188,6 @@ if [ "$length" -gt $limit ]; then
   stop "安装目录的路径太长：$home
 数据库要在里面放一个文件，系统规定它的完整路径最多 $limit 个字节（一个汉字算 3 个），现在是 $length 个。请换一个短一些的，例如先执行 export GREEN_FRUIT_HOME=\"\$HOME/gf\"，再装一次。"
 fi
-if [ -L "$home/programs/current" ]; then
-  installed=$(readlink "$home/programs/current")
-  if [ -x "$home/bin/gfs" ] && "$home/bin/gfs" version >/dev/null 2>&1; then
-    say "$home 里已经装好了，现在是 $installed。"
-    [ "$installed" = "$version" ] || say "这个安装包是 $version，没有换上：install.sh 只管第一次安装。"
-    say "启动：\"$home/bin/gfs\" start"
-    exit 0
-  fi
-  # 删掉了一部分，照原样补上。换成别的一版要先备份，不能在这里顺便做。
-  [ "$installed" = "$version" ] ||
-    stop "$home 里装的是 $installed，但是缺了一部分。要用同一版的安装包来补，这个是 $version。你的作品都还在。"
-  say "$home 里的程序缺了一部分，补上。你的作品不动。"
-fi
 if [ -d "$home" ] && [ ! -e "$home/.green-fruit-home" ] && [ -n "$(ls -A "$home")" ]; then
   stop "$home 里已经有别的东西，不像是 studio 的。请换一个目录，例如先执行 export GREEN_FRUIT_HOME=\"\$HOME/green-fruit\"，再装一次。"
 fi
@@ -205,6 +198,37 @@ if [ -z "$package" ]; then
 fi
 [ -f "$package" ] || stop "找不到程序的压缩包 $package_file。请把它和 install.sh 放在同一个目录，或者用 --package 写明在哪里。"
 [ -z "$files" ] || [ -d "$files" ] || stop "没有 $files 这个目录。"
+absolute() { (cd -- "$1" && pwd); }
+if [ -n "$from_docker" ]; then
+  [ -f "$from_docker/.env" ] || stop "$from_docker 不像是 studio 的代码目录，里面没有 .env。请写原来执行 npm start 的那个目录。"
+  from_docker=$(absolute "$from_docker")
+fi
+
+# 已经装过：交给装好的那一份去更新或者搬家，它会先做备份，不成就换回来。
+if [ -L "$home/programs/current" ]; then
+  gfs=$home/bin/gfs
+  installed=$(readlink "$home/programs/current")
+  if [ ! -x "$gfs" ] || ! "$gfs" version >/dev/null 2>&1; then
+    # 删掉了一部分，照原样补上。
+    [ "$installed" = "$version" ] ||
+      stop "$home 里装的是 $installed，但是缺了一部分。要先用同一版的安装包来补，再更新到 $version。你的作品都还在。"
+    say "$home 里的程序缺了一部分，补上。你的作品不动。"
+    gfs=''
+  fi
+fi
+if [ -L "$home/programs/current" ] && [ -n "$gfs" ]; then
+  if [ -n "$from_docker" ]; then exec "$gfs" import "$from_docker"; fi
+  if [ "$installed" = "$version" ]; then
+    say "$home 里已经装好了，就是这一版。"
+    say "启动：\"$gfs\" start"
+    exit 0
+  fi
+  set -- update "$package" --sha256 "$package_sha256"
+  [ -z "$files" ] || set -- "$@" --files "$(absolute "$files")"
+  [ -z "$yes" ] || set -- "$@" --yes
+  if [ -z "$yes" ] && [ ! -t 0 ]; then exec "$gfs" "$@" </dev/tty; fi
+  exec "$gfs" "$@"
+fi
 
 # ── 要做什么 ─────────────────────────────────────────────────────
 
@@ -249,6 +273,10 @@ else
 fi
 # 空的数据库，加上它写日志要用的。
 space=$((space + 102400))
+if [ -n "$from_docker" ]; then
+  say ''
+  say "装好之后，把 $from_docker 里的作品、图片、花费和密钥搬过来，再启动。那边只读，不会改动。图片和视频要另外占地方。"
+fi
 say ''
 say "一共下载 $(megabytes $download)，装好之后占 $(megabytes $((space * 1024)))。你的作品以后也放在这个目录里。"
 
@@ -355,8 +383,9 @@ set -- setup
 [ -z "$username" ] || set -- "$@" --username "$username"
 if [ -n "$files" ]; then
   # 后面要换目录执行，所以写成完整的路径。
-  set -- "$@" --files "$(cd -- "$files" && pwd)"
+  set -- "$@" --files "$(absolute "$files")"
 fi
+[ -z "$from_docker" ] || set -- "$@" --from-docker "$from_docker"
 # 上面已经说过要下载 FFmpeg 的，不再问一次。原来以为不用下载的，还是要问。
 if [ -n "$yes" ] || [ -z "$has_ffmpeg" ]; then set -- "$@" --yes; fi
 GREEN_FRUIT_HOME=$home

@@ -21,6 +21,12 @@ export interface Home {
   tools: string;
   downloads: string;
   programs: string;
+  /** 备份放在这里，除非主人指定了别处。 */
+  backups: string;
+  /** 正在准备的一份数据，准备好了才换进来。 */
+  incoming: string;
+  /** 正在换数据或者更新时记下做到哪一步，中途断电之后接着做，或者换回来。 */
+  pending: string;
   /** 数据库的 socket。 */
   run: string;
   /**
@@ -41,6 +47,19 @@ export function homeFromEnv(env: NodeJS.ProcessEnv = process.env): Home {
   return homeAt(root);
 }
 
+/** 一份数据里有什么。备份里也是这样放的。 */
+const dataAt = (data: string) => ({
+  data,
+  database: join(data, 'db'),
+  media: join(data, 'media'),
+  settings: join(data, 'settings.json'),
+  secrets: join(data, 'secrets.json'),
+  options: join(data, 'options.env'),
+});
+
+/** 程序和工具不变，数据换成别处的一份。 */
+export const withData = (home: Home, data: string): Home => ({ ...home, ...dataAt(data) });
+
 /** 链接都换成真的位置。还没有建的，从已经有的那一层算起。 */
 function realPath(path: string): string {
   try {
@@ -57,19 +76,16 @@ function realPath(path: string): string {
  */
 export function homeAt(path: string): Home {
   const root = realPath(resolve(path));
-  const data = join(root, 'data');
   const run = join(root, 'run');
   return {
     root,
-    data,
-    database: join(data, 'db'),
-    media: join(data, 'media'),
-    settings: join(data, 'settings.json'),
-    secrets: join(data, 'secrets.json'),
-    options: join(data, 'options.env'),
+    ...dataAt(join(root, 'data')),
     tools: join(root, 'tools'),
     downloads: join(root, 'downloads'),
     programs: join(root, 'programs'),
+    backups: join(root, 'backups'),
+    incoming: join(root, 'incoming'),
+    pending: join(root, 'pending.json'),
     run,
     studioLock: join(root, 'studio.lock'),
     operationLock: join(root, 'operation.lock'),

@@ -1,0 +1,294 @@
+import { execFile } from 'node:child_process';
+import { existsSync, readdirSync } from 'node:fs';
+import { mkdir, rename, rm } from 'node:fs/promises';
+import { basename, join } from 'node:path';
+import { promisify } from 'node:util';
+import { checkBackupPlace, createBackup, removeOldBackups } from './backup.ts';
+import { removeAll, requireSpace } from './copy.ts';
+import { sha256Of } from './download.ts';
+import { readIfExists, syncDirectory } from './files.ts';
+import type { Home } from './home.ts';
+import {
+  clearPending,
+  finishSwap,
+  freshPath,
+  type PendingUpdate,
+  type Program,
+  readPending,
+  stampOf,
+  swapData,
+  writePending,
+} from './pending.ts';
+import { messageOf, Problem } from './problem.ts';
+import { currentVersion, launcherOf, runProgram, thisProgram } from './programs.ts';
+import { describeLater, describeSettled, prepareIncoming, readLaterJobs } from './restore.ts';
+import { type OnWait, start, stop, whileLocked } from './start.ts';
+import type { State } from './state.ts';
+import { currentPlatform } from './tools.ts';
+import { uninterrupted } from './uninterrupted.ts';
+
+const run = promisify(execFile);
+type Say = (text: string) => void;
+
+/** 核对压缩包，解开放进 programs。正在用的一份不受影响，所以可以在运行时做。返回新的是哪一版。 */
+async function unpack(home: Home, archive: string, given: string | undefined): Promise<string> {
+  if (!existsSync(archive)) throw new Problem(`找不到 ${archive}`);
+  const written = given ?? readIfExists(`${archive}.sha256`)?.trim().split(/\s+/)[0];
+  if (!written) {
+    throw new Problem(
+      `不知道 ${basename(archive)} 的校验值，不能确定它是完整的。请把同名的 .sha256 文件放在一起，或者用新的 install.sh 来更新`,
+    );
+  }
+  if ((await sha256Of(archive)) !== written.toLowerCase()) {
+    throw new Problem(
+      `${archive} 的校验值不对，没有用它。可能没有下载完，请重新下载。现在的没有动过`,
+    );
+  }
+  requireSpace(home.programs, 200 * 1024 ** 2, '放新的程序');
+  const unfinished = join(home.programs, 'next.unfinished');
+  await removeAll(unfinished);
+  await mkdir(unfinished, { recursive: true, mode: 0o700 });
+  try {
+    await run('tar', ['-xf', archive, '-C', unfinished, '--strip-components', '1']);
+    const release = JSON.parse(readIfExists(join(unfinished, 'release.json')) ?? 'null') as {
+      version?: unknown;
+      platform?: unknown;
+    } | null;
+    if (typeof release?.version !== 'string' || !/^\w[\w.-]*$/.test(release.version)) {
+      throw new Problem(`${archive} 不是 studio 的安装包`);
+    }
+    if (release.platform !== currentPlatform()) {
+      throw new Problem(`这个安装包是给 ${release.platform} 用的，这台机器是 ${currentPlatform()}`);
+    }
+    if (release.version === currentVersion(home)) return release.version;
+    const target = join(home.programs, release.version);
+    await removeAll(target);
+    await rename(unfinished, target);
+    syncDirectory(home.programs);
+    return release.version;
+  } catch (error) {
+    if (error instanceof Problem) throw error;
+    throw new Problem(`解不开 ${archive}：${messageOf(error)}`, { cause: error });
+  } finally {
+    await removeAll(unfinished);
+  }
+}
+
+/** 新的一版要用的 Node、PostgreSQL 和 FFmpeg 由它自己去准备。它写回自己用哪个 Node。 */
+async function prepareProgram(
+  home: Home,
+  version: string,
+  { files, yes }: { files: string | undefined; yes: boolean },
+): Promise<Program> {
+  const launcher = { root: join(home.programs, version), node: process.execPath };
+  const prepared = await runProgram(home, launcher, [
+    'tools',
+    ...(files ? ['--files', files] : []),
+    ...(yes ? ['--yes'] : []),
+  ]);
+  if (prepared.code !== 0) throw new Problem('新的一版要用的程序没有准备好，没有更新');
+  const { code, output } = await runProgram(home, launcher, ['tools', '--node'], { capture: true });
+  const node = output.trim();
+  if (code !== 0 || !existsSync(join(home.root, node))) {
+    throw new Problem(`新的一版执行不了，没有更新：${output.trim()}`);
+  }
+  return { version, node };
+}
+
+export interface UpdateOptions {
+  archive: string;
+  sha256?: string | undefined;
+  files?: string | undefined;
+  yes: boolean;
+  confirm(question: string): Promise<boolean>;
+  say?: Say;
+  onWait?: OnWait | undefined;
+}
+
+/**
+ * 更新：核对包 → 停 → 备份 → 换程序 → 升级数据库 → 检查网页 → 启动后台。哪一步不成都换回原来的程序和数据，再启
+ * 动。
+ *
+ * 后台最后才启动。在它之前，新的一版什么都没有提交过，换回去时排队的照旧排队；它启动之后才出错的，照恢复备份
+ * 处理，不自动再交。
+ */
+export async function update(
+  home: Home,
+  { archive, sha256, files, yes, confirm, say = console.log, onWait }: UpdateOptions,
+): Promise<{ version: string; state: State | null; backup: string } | null> {
+  const from = thisProgram(home);
+  say('核对安装包');
+  const version = await unpack(home, archive, sha256);
+  if (version === from.version) {
+    say(`现在就是 ${version}，不用更新`);
+    return null;
+  }
+  const to = await prepareProgram(home, version, { files, yes });
+  await checkBackupPlace(home, { automatic: true }).catch((error) => {
+    throw new Problem(`备份没有做成，没有更新：${messageOf(error)}`, { cause: error });
+  });
+  say(`从 ${from.version} 更新到 ${version}`);
+  if (!(await confirm('要先停下，自动做一份备份，再换成新的，一般一两分钟。现在开始吗？'))) {
+    await removeUnusedPrograms(home, [from.version]);
+    throw new Problem('没有更新，什么都没有改');
+  }
+
+  return uninterrupted(() => replace(home, { from, to, say, onWait }));
+}
+
+async function replace(
+  home: Home,
+  {
+    from,
+    to,
+    say,
+    onWait,
+  }: { from: Program; to: Program; say: Say; onWait: UpdateOptions['onWait'] },
+) {
+  const wasRunning = await stop(home, onWait ? { onWait } : {});
+  let backup: string;
+  try {
+    say('做备份');
+    backup = (await whileLocked(home, () => createBackup(home, { automatic: true }))).path;
+  } catch (error) {
+    if (wasRunning) await start(home);
+    throw new Problem(`备份没有做成，没有更新：${messageOf(error)}`, { cause: error });
+  }
+
+  const pending: PendingUpdate = { kind: 'update', step: 'changing', from, to, backup };
+  try {
+    writePending(home, pending);
+    say('换成新的程序，升级数据库，检查网页');
+    await change(home, to);
+    let state: State | null = null;
+    if (wasRunning) {
+      pending.step = 'starting';
+      writePending(home, pending);
+      say('启动');
+      state = await start(home, { launcher: launcherOf(home, to) });
+    }
+    await clearPending(home);
+    await tidy(home, [from.version, to.version]).catch((error) =>
+      console.error('旧的备份和程序没有清理掉，不影响使用', messageOf(error)),
+    );
+    return { version: to.version, state, backup };
+  } catch (error) {
+    say(`新的一版不能用，正在换回来：${messageOf(error)}`);
+    const lines = await undo(home, pending);
+    if (wasRunning) await start(home);
+    throw new Problem(
+      [
+        `没有更新成，已经换回 ${from.version}${wasRunning ? '，正在运行' : ''}。原因：${messageOf(error)}`,
+        ...lines,
+      ].join('\n'),
+      { cause: error },
+    );
+  }
+}
+
+/** 换程序，升级数据库，用新的一版打开网页看看，再停下。不启动后台。 */
+async function change(home: Home, to: Program): Promise<void> {
+  const launcher = launcherOf(home, to);
+  const switched = await runProgram(home, launcher, ['switch'], { capture: true });
+  if (switched.code !== 0 || currentVersion(home) !== to.version) {
+    throw new Problem(`换不了程序：${switched.output.trim()}`);
+  }
+  const { port } = await start(home, { launcher, check: true });
+  await checkWeb(`http://127.0.0.1:${port}`);
+  await stop(home);
+}
+
+/** 网页打得开，里面引用的脚本都在，没有登录的读不到内容。 */
+async function checkWeb(origin: string): Promise<void> {
+  const get = async (path: string) => {
+    const response = await fetch(`${origin}${path}`, { signal: AbortSignal.timeout(30_000) });
+    return { status: response.status, text: await response.text() };
+  };
+  const page = await get('/');
+  const scripts = [...page.text.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((one) => one[1]);
+  if (page.status !== 200 || scripts.length === 0) {
+    throw new Problem(`打开网页时回答 ${page.status}，内容不对`);
+  }
+  for (const path of scripts) {
+    const { status } = await get(path ?? '');
+    if (status !== 200) throw new Problem(`网页里的 ${path} 打不开，回答 ${status}`);
+  }
+  const { status } = await get('/api/works');
+  if (status !== 401) throw new Problem(`没有登录时应该读不到作品，接口却回答 ${status}`);
+}
+
+/** 换回原来的程序和数据。可以重复做，做到一半断电也能接着做。返回要告诉主人的话。 */
+async function undo(home: Home, { step, from, backup }: PendingUpdate): Promise<string[]> {
+  await stop(home);
+  return whileLocked(home, async () => {
+    const aside = freshPath(join(home.root, `data-failed-update-${stampOf()}`));
+    const switchBack = async () => {
+      const { code, output } = await runProgram(home, launcherOf(home, from), ['switch'], {
+        capture: true,
+      });
+      if (code !== 0) throw new Problem(`换不回原来的程序：${output.trim()}`);
+    };
+    if (step === 'changing') {
+      // 新的后台没有启动过，备份就是刚才的样子，直接挪回来。磁盘满了也做得成。
+      await switchBack();
+      await swapData(home, { aside, keepAside: false, from: backup });
+      return [];
+    }
+    const { jobs, settled } = await prepareIncoming(home, backup, {
+      settle: true,
+      // 要给原来的程序用，不能升级成它不认识的。
+      upgrade: false,
+    });
+    const later = await readLaterJobs(home, jobs, { holdsLock: true });
+    await switchBack();
+    await swapData(home, { aside, keepAside: true });
+    return [
+      ...(later === null || later.count > 0 ? [describeLater(later)] : []),
+      ...describeSettled(settled),
+      `更新后的那份数据留在 ${aside}，没有删`,
+    ];
+  });
+}
+
+/**
+ * 上次做到一半、被断电之类打断的，先接着做完或者换回来。所有会改变状态的命令开始时都要先调用，调用的人已经排好
+ * 队。
+ */
+export async function finishPending(home: Home, say: Say = console.log): Promise<void> {
+  const pending = readPending(home);
+  if (!pending) return;
+  if (pending.kind === 'swap') {
+    say('上次换数据时中断了，接着做完');
+    await stop(home);
+    await whileLocked(home, () => finishSwap(home, pending));
+    return;
+  }
+  if (pending.step === 'starting') {
+    // 只差启动，多半是更新的命令自己被打断了，或者正好断电。新的能用，就当作更新好了。
+    say(`上次更新到 ${pending.to.version} 时中断了，接着启动`);
+    try {
+      await start(home, { launcher: launcherOf(home, pending.to) });
+      await clearPending(home);
+      return;
+    } catch (error) {
+      say(`启动不了：${messageOf(error)}`);
+    }
+  }
+  say(`上次更新到 ${pending.to.version} 时中断了，正在换回 ${pending.from.version}`);
+  for (const line of await undo(home, pending)) say(line);
+}
+
+async function tidy(home: Home, keep: string[]): Promise<void> {
+  await removeOldBackups(home);
+  await removeUnusedPrograms(home, keep);
+  await rm(home.downloads, { recursive: true, force: true });
+}
+
+/** 只留现在的和上一版。 */
+async function removeUnusedPrograms(home: Home, keep: string[]): Promise<void> {
+  const current = currentVersion(home);
+  for (const name of readdirSync(home.programs)) {
+    if (name === 'current' || name === current || keep.includes(name)) continue;
+    await removeAll(join(home.programs, name));
+  }
+}

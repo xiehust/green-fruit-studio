@@ -1,9 +1,12 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { expect, vi } from 'vitest';
-import { gfsOk, kill, processesOf, query, startGfs } from '../../../test/support/gfs.ts';
+import { gfsOk, kill, pidsOf, processesOf, query, startGfs } from '../../../test/support/gfs.ts';
 import { test } from '../../../test/support/home-test.ts';
 import { PASSWORD } from '../../../test/support/password.ts';
+import { listBackups } from '../src/backup.ts';
+import { readState } from '../src/state.ts';
 
 vi.setConfig({ testTimeout: 90_000 });
 const run = promisify(execFile);
@@ -75,6 +78,26 @@ test('设账号时按 Ctrl+C、关掉窗口、被强行结束：不留进程，�
   await gfsOk(home.root, ['setup', '--username', 'owner'], { input: `${PASSWORD}\n` });
   await gfsOk(home.root, ['start']);
   expect(await query(home, 'select username from users')).toEqual([{ username: 'owner' }]);
+});
+
+test('恢复之前先问，答不要就什么都不改；做备份时关掉窗口，照样做完并启动', async ({
+  installedHome,
+}) => {
+  const home = await installedHome();
+  await gfsOk(home.root, ['start']);
+  await inTerminal(home.root, ['backup'], [['要停下一会儿', null]]);
+  await expect.poll(() => listBackups(home), { timeout: 30_000 }).toHaveLength(1);
+  await expect.poll(() => readState(home)?.status, { timeout: 30_000 }).toBe('running');
+  const pids = pidsOf(home);
+  const [backup] = listBackups(home);
+  const { code, output } = await inTerminal(
+    home.root,
+    ['restore', backup?.path ?? ''],
+    [['要恢复吗？', 'n\n']],
+  );
+  expect([code, output]).toEqual([1, expect.stringContaining('没有恢复，现在的数据没有动过')]);
+  expect(pidsOf(home)).toEqual(pids);
+  expect(existsSync(home.incoming)).toBe(false);
 });
 
 test('重设密码时关掉窗口：不留进程，密码不变', async ({ installedHome }) => {
