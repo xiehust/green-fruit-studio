@@ -3,6 +3,7 @@ import {
   ATTENTION_STATUSES,
   activityOf,
   type Character,
+  isPaused,
   type Job,
   type Segment,
   type SegmentPreview,
@@ -55,8 +56,10 @@ interface ShotContext {
   jobs: ShotJobs;
   preview: SegmentPreview;
   models: VideoModelOption[];
-  /** 正在进行的视频任务，好了会多一个候选。 */
+  /** 正在进行的视频任务，好了会多一个候选。停着的不在里面。 */
   running: readonly Job[];
+  /** 停着的视频任务：等不到，要人充值、确认或者取消。 */
+  paused: readonly Job[];
   /** 上一次生成还等人处理。 */
   unsettled: Job | undefined;
   /** 没有读到最新的任务或报价时的原因。这时不能提交会花钱的请求。 */
@@ -234,7 +237,8 @@ function Ready({
     jobs,
     preview,
     models,
-    running: videos.filter((job) => ACTIVE_STATUSES.includes(job.status)),
+    running: videos.filter((job) => ACTIVE_STATUSES.includes(job.status) && !isPaused(job)),
+    paused: videos.filter(isPaused),
     unsettled: videos.find((job) => ATTENTION_STATUSES.includes(job.status)),
     stale,
     quoted,

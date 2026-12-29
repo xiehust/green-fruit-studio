@@ -410,11 +410,11 @@ test('批量：在等的写明期限；暂停、一直查不到的排在前面�
   });
   expect(await progress()).toMatchObject([{ active: 'waiting', attentionJobId: null }]);
 
-  // 余额不足。后台还在查，所以仍算在进行，但不充值就不会有结果。
+  // 余额不足。后台还在查，但不充值就不会有结果，不能说成在等。
   await transitions.updateProgress(studio.db, sent, 'paused', 0, { problem: '余额不足，请充值' });
   expect(await waits()).toEqual([['paused', 1, '余额不足，请充值']]);
   expect((await home()).active).toEqual({ total: 0, changes: 'later', items: [] });
-  expect(await progress()).toMatchObject([{ active: 'waiting', attentionJobId: sent.id }]);
+  expect(await progress()).toMatchObject([{ active: 'paused', attentionJobId: sent.id }]);
 
   // 已经花了钱的在最前，再是可能扣费的。
   const [second, third, fourth] = [await more(), await more(), await more()];

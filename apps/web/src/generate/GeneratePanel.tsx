@@ -13,6 +13,7 @@ import { useState } from 'react';
 import { BudgetSummary } from '../BudgetSummary.tsx';
 import { JumpButton } from '../JumpButton.tsx';
 import { formatPrice, formatYuan } from '../money.ts';
+import { PausedJobs } from '../PausedJobs.tsx';
 import { PreviewDetails } from '../PreviewDetails.tsx';
 import { PriceHold } from '../PriceHold.tsx';
 import { Problem } from '../Problems.tsx';
@@ -40,6 +41,8 @@ export interface GeneratePanelProps {
   jobs: readonly Job[];
   /** 正在进行的视频任务。 */
   running: readonly Job[];
+  /** 停着的视频任务。 */
+  paused: readonly Job[];
   /** 上一次生成还等人处理。 */
   unsettled: Job | undefined;
   /** 有没保存的改动，生成的会是旧内容。 */
@@ -66,6 +69,7 @@ export function GeneratePanel({
   budget,
   jobs,
   running,
+  paused,
   unsettled,
   unsaved,
   stale,
@@ -97,7 +101,7 @@ export function GeneratePanel({
 
   async function generate() {
     if (!offer || !what) return;
-    const risk = isReal && describeRisk(preview, running, offer.cents);
+    const risk = isReal && describeRisk(preview, [...running, ...paused], offer.cents);
     const pay = `${risk ? '仍然' : ''}花 ${formatYuan(offer.cents)} 生成`;
     // 默认的模型可能是别人、或者在别的浏览器里换的，所以提交之前也要问过。
     const agree = await confirmReal(model, { risks: risk ? risk.body : '', confirm: pay });
@@ -166,6 +170,7 @@ export function GeneratePanel({
             <strong>这一段还有 {describePending(preview)}没有结果。</strong>
             再提交一次，每一份都可能扣费。
           </p>
+          {paused.length > 0 && <PausedJobs jobs={paused} />}
         </Notice>
       )}
       {preview.pending.paid > 0 && !unsettled && (
@@ -228,7 +233,7 @@ export function GeneratePanel({
                 size="large"
                 icon={Sparkles}
                 // 上一次还没有结果时，再生成一个不是该先做的事。
-                variant={unsettled || running.length > 0 ? undefined : 'primary'}
+                variant={unsettled || running.length + paused.length > 0 ? undefined : 'primary'}
                 disabled={disabled}
                 onClick={() => void generate()}
               >
@@ -255,9 +260,9 @@ const describePending = ({ pending }: SegmentPreview) =>
   ` ${pending.count} 个任务（${pending.modes.map((mode) => VIDEO_MODE_LABELS[mode]).join('、')}）`;
 
 /** 明知道可能白花钱时，点了再问一次。 */
-function describeRisk(preview: SegmentPreview, running: readonly Job[], cents: number) {
+function describeRisk(preview: SegmentPreview, unfinished: readonly Job[], cents: number) {
   // 还在本机排队的，发给供应商之前都能取消。
-  const canCancel = running.some((job) => !job.simulated && job.canCancel);
+  const canCancel = unfinished.some((job) => !job.simulated && job.canCancel);
   const reasons = [
     preview.pending.paid > 0 &&
       `这一段有 ${preview.pending.paid} 个视频已经付费，只是还没有下载下来，先把它下载好就不用再花钱。`,

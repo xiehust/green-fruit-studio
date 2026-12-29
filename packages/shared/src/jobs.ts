@@ -61,14 +61,23 @@ export const ACTIVE_STATUSES: readonly JobStatus[] = [
   'downloading',
 ];
 
-/** busy：很快会有变化。waiting：只剩批量在供应商那里等，可能要几个小时，不用一直盯着。 */
-export type Activity = 'busy' | 'waiting';
+/** 停着，要人充值、确认或者取消才会往下走，不能说成正在生成。 */
+export const isPaused = ({ status, providerStatus }: Pick<Job, 'status' | 'providerStatus'>) =>
+  ACTIVE_STATUSES.includes(status) && providerStatus === 'paused';
+
+/**
+ * busy：很快会有变化。waiting：只剩批量在供应商那里等，可能要几个小时，不用一直盯着。paused：都停着，等
+ * 是等不到的，见 isPaused。
+ */
+export type Activity = 'busy' | 'waiting' | 'paused';
 /** 几个任务合起来的情况。都已经结束时为 null。 */
 export function activityOf(
-  jobs: readonly { status: JobStatus; mode: VideoMode | null }[],
+  jobs: readonly Pick<Job, 'status' | 'mode' | 'providerStatus'>[],
 ): Activity | null {
-  const active = jobs.filter(({ status }) => ACTIVE_STATUSES.includes(status));
-  if (active.length === 0) return null;
+  const unfinished = jobs.filter(({ status }) => ACTIVE_STATUSES.includes(status));
+  if (unfinished.length === 0) return null;
+  const active = unfinished.filter((job) => !isPaused(job));
+  if (active.length === 0) return 'paused';
   const isWaiting = active.every((job) => job.mode === 'batch' && job.status === 'submitted');
   return isWaiting ? 'waiting' : 'busy';
 }
@@ -531,11 +540,15 @@ export interface HeldJob {
   cents: number;
   /** 为空时，充值之后会自动接着交。 */
   reasons: ConfirmReason[];
+  /** 里面已经删掉的镜头。有的话做出来也没有镜头能选用，只能取消。 */
+  deletedNumbers: number[];
 }
 /** 一部作品里停下的任务，按先后。 */
 export interface HeldJobs {
   jobs: HeldJob[];
-  /** 要人确认的一共多少钱。 */
+  /** 同一个供应商那里，已经交上去、由它自己暂停的。充值后它会接着做，我们拦不住。 */
+  atVendor: { jobs: number; cents: number };
+  /** 要人确认的一共多少钱。只能取消的不算。 */
   confirmCents: number;
   /** 确认时带上，证明看到的就是这些。没有要确认的时为 null。 */
   fingerprint: string | null;
@@ -545,6 +558,22 @@ export const heldConfirmationSchema = z.strictObject({ fingerprint: fingerprintS
 export const heldCancellationSchema = z.strictObject({
   jobIds: z.array(z.uuid()).min(1).max(1000),
 });
+
+/** 取消停下的几个之后，各有几个怎么样了。看到的时候还停着，点的时候可能已经交上去了。 */
+export interface HeldCancellation {
+  cancelled: number;
+  /** 正好在提交，已经记下要取消：没有交成就取消，交成了照常生成。 */
+  submitting: number;
+  /** 已经交给供应商，或者已经做好，取消不了。 */
+  submitted: number;
+  /** submitted 的一共多少钱。 */
+  submittedCents: number;
+  /** 状态不明，要人决定。 */
+  unknown: number;
+  /** 之前已经取消，或者没有做成。 */
+  ended: number;
+  held: HeldJobs;
+}
 
 /** 供应商任务列表里的一条，帮人判断“状态不明”的任务是不是它。没有提示词，所以不自动认领。 */
 export interface VendorClue {

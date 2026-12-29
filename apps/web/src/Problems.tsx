@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
 import { scrollByPage } from './ui/movement.ts';
 import { Notice } from './ui/Notice.tsx';
 
@@ -29,8 +29,8 @@ export function CreateProblems({
   );
 }
 
-/** 一次操作没有成功的原因，写在按钮旁边。没有问题时不显示；出现时如果在屏幕外，就滚过去。 */
-export function Problem({ text }: { text: string }) {
+/** 一次操作没有成功的原因，写在按钮旁边。没有问题时不显示；出现时如果在屏幕外，就滚过去。children 写去哪里处理。 */
+export function Problem({ text, children }: { text: string; children?: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (text) scrollByPage(box.current, { block: 'nearest' });
@@ -40,6 +40,7 @@ export function Problem({ text }: { text: string }) {
     <div ref={box} className="problem">
       <Notice tone="error">
         <p>{text}</p>
+        {children}
       </Notice>
     </div>
   );

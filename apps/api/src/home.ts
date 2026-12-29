@@ -611,7 +611,8 @@ async function readTodos(
       const rows = attention.filter((job) => job.why === why);
       const groups = Map.groupBy(rows, (row) => {
         // 一起确认，所以不管原因是不是一样，都合成一件。
-        if (why === 'confirm') return why;
+        // 镜头删掉的只能取消，另外说。
+        if (why === 'confirm') return `${why} ${row.shot_id === null}`;
         return why === 'paused' ? JSON.stringify([row.kind, row.simulated, row.problem]) : row.id;
       });
       return [...groups.values()].flatMap((alike) => {

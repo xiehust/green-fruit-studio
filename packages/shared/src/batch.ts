@@ -50,9 +50,12 @@ export const batchSubmissionSchema = z.strictObject({
 });
 export type BatchSubmission = z.input<typeof batchSubmissionSchema>;
 
-/** 去哪里处理。id 是对应的造型、地点、角色或任务。为 null 时在镜头页上，或者“模型”页。 */
+/**
+ * 去哪里处理。id 是对应的造型、地点、角色或任务；held 是作品里余额不足停下的，id 是作品。为 null 时在镜头
+ * 页上，或者“模型”页。
+ */
 export interface BatchPlace {
-  kind: 'shot' | 'speech' | 'job' | 'look' | 'location' | 'character' | 'models';
+  kind: 'shot' | 'speech' | 'job' | 'held' | 'look' | 'location' | 'character' | 'models';
   id: string | null;
 }
 export interface BatchReason {
