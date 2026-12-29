@@ -29,6 +29,9 @@ interface EpisodeShots {
   /** 合成一段或拆开过几次。正在看的镜头要跟着重新读取。 */
   regrouped: number;
   onRegrouped: () => void;
+  /** 整集预演放到了哪个镜头，和打开的是不是同一个没有关系。 */
+  playingId: string | null;
+  setPlaying: (shotId: string) => void;
 }
 const Context = createContext<EpisodeShots | null>(null);
 
@@ -48,13 +51,25 @@ export function EpisodeShotsProvider({ children }: { children: ReactNode }) {
   } = useBackground<Episode>(episodeId && `/api/episodes/${episodeId}`);
   const [regrouped, setRegrouped] = useState(0);
   const onRegrouped = useCallback(() => setRegrouped((count) => count + 1), []);
+  const [playingId, setPlaying] = useState<string | null>(null);
   const value = useMemo(() => {
     const progressOf = new Map(progress?.shots.map((shot) => [shot.shotId, shot]));
     const shots = (episode?.scenes ?? []).flatMap((scene) =>
       scene.shots.map((shot) => ({ ...shot, scene, progress: progressOf.get(shot.id) })),
     );
-    return { episodeId, episode, progress, shots, failed, retry, regrouped, onRegrouped };
-  }, [episodeId, episode, progress, failed, retry, regrouped, onRegrouped]);
+    return {
+      episodeId,
+      episode,
+      progress,
+      shots,
+      failed,
+      retry,
+      regrouped,
+      onRegrouped,
+      playingId,
+      setPlaying,
+    };
+  }, [episodeId, episode, progress, failed, retry, regrouped, onRegrouped, playingId]);
   return <Context value={value}>{children}</Context>;
 }
 

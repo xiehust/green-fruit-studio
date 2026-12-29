@@ -60,6 +60,8 @@ interface ShotContext {
   stale: string;
   /** 任务、报价或模型列表没有读到的原因。 */
   failure: string;
+  /** 报价是按第几次保存的内容算的。为 null 时正在按刚保存的重新算。 */
+  quoted: number | null;
   /** 重新读取任务和报价，返回有没有真的读到。 */
   read: () => Promise<boolean>;
   refresh: () => Promise<void>;
@@ -158,7 +160,10 @@ function Ready({
   });
   const unsaved = editor.changed || blocking.changed;
 
-  const { read, refresh, stale, failure, jobs, preview, models } = useProduction(loaded, saves);
+  const { read, refresh, stale, failure, quoted, jobs, preview, models } = useProduction(
+    loaded,
+    saves,
+  );
   const videos = jobs?.jobs.filter((job) => job.kind === 'video') ?? [];
   const { asking, openTab, jump, settle } = useShotTabs({
     shotId: loaded.shot.id,
@@ -180,6 +185,7 @@ function Ready({
     unsettled: videos.find((job) => ATTENTION_STATUSES.includes(job.status)),
     stale,
     failure,
+    quoted,
     read,
     refresh,
     reload,
@@ -231,7 +237,12 @@ function useProduction(loaded: ShotData, saves: number) {
     .map((line) => [line.take?.mediaId, line.takes[0]?.jobId].join())
     .join();
   const unfinished = all.filter((job) => ACTIVE_STATUSES.includes(job.status)).length;
-  useOnChange([saves, takes, unfinished].join(), refreshPreview);
+  const [quoted, setQuoted] = useState(0);
+  const requote = useCallback(async () => {
+    await refreshPreview();
+    setQuoted(saves);
+  }, [refreshPreview, saves]);
+  useOnChange([saves, takes, unfinished].join(), requote);
   useOnChange(String(saves), refreshJobs);
   usePolling(activityOf(all), refreshJobs);
 
@@ -247,6 +258,7 @@ function useProduction(loaded: ShotData, saves: number) {
     jobs: jobs.latest,
     preview: preview.latest,
     models: models.latest,
+    quoted: quoted === saves ? quoted : null,
     stale: jobs.problem || preview.problem,
     failure: jobs.problem || preview.problem || models.problem,
     read,

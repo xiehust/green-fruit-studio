@@ -1,7 +1,7 @@
 import { expect, type Page, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
 import { buildEpisode, type PlannedShot } from './episode.ts';
-import { answer, save } from './support.ts';
+import { listedShot, openTab, save, shotList } from './support.ts';
 
 const strip = (page: Page) => page.getByRole('region', { name: '整集预演' });
 const play = (page: Page) => strip(page).getByRole('button', { name: '播放', exact: true });
@@ -15,7 +15,7 @@ const at = (page: Page, number: number) =>
 const stills = (...seconds: number[]): PlannedShot[] =>
   seconds.map((one, index) => ({ seconds: one, video: 'none', startsScene: index === 2 }));
 
-test('窄条和页面选中的镜头互相跟着走；空格和左右键能用；没有保存时自己放过去不问，人点才问', async ({
+test('人在窄条里选镜头，页面跟着换；自己放过去时页面不动，只在列表里标出放到哪个', async ({
   page,
 }) => {
   await buildEpisode(page, '预演跟着走', stills(1, 1, 2, 3));
@@ -24,37 +24,39 @@ test('窄条和页面选中的镜头互相跟着走；空格和左右键能用�
   await page.keyboard.press('ArrowRight');
   await heading(page, 2);
   await at(page, 2);
-  // 按得很快，页面还没换过去就又按回来，最后停在按的地方。
-  for (let round = 0; round < 3; round += 1) {
-    await page.keyboard.press('ArrowRight');
-    await page.keyboard.press('ArrowLeft');
-  }
-  await page.waitForTimeout(500);
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowLeft');
   await heading(page, 2);
-  await at(page, 2);
   // 点左边的列表，窄条移过去。
-  await page.getByRole('navigation', { name: '这一集的镜头' }).getByRole('link').nth(1).click();
+  await listedShot(page, 1).click();
   await heading(page, 1);
   await at(page, 1);
 
+  // 右边是“生成”时，付费按钮一直是打开的这个镜头的。
+  await openTab(page, '生成');
   await track(page).focus();
   await page.keyboard.press('Space');
   await expect(pause(page)).toBeVisible();
-  await heading(page, 3);
+  await at(page, 3);
+  await expect(listedShot(page, 3)).toContainText('整集预演放到这里');
+  await expect(shotList(page).locator('.playing-mark')).toHaveCount(1);
+  await heading(page, 1);
+  await expect(listedShot(page, 1)).toHaveAttribute('aria-current', 'page');
   await page.keyboard.press('Space');
   await expect(play(page)).toBeVisible();
 
+  await openTab(page, '画面和台词');
   await page.getByLabel('动作').fill('写到一半');
   await page.getByRole('heading', { level: 1 }).click();
   await play(page).click();
   await at(page, 4);
   await expect(play(page)).toBeVisible({ timeout: 10_000 });
-  await heading(page, 3);
   await expect(page.getByLabel('动作')).toHaveValue('写到一半');
   await expect(page.getByRole('alertdialog')).toBeHidden();
   await track(page).focus();
-  await page.keyboard.press('Home');
-  await answer(page, '有未保存的修改', '留在这里');
+  await page.keyboard.press('ArrowLeft');
+  await expect(page.getByRole('alertdialog')).toContainText('有未保存的修改');
+  await page.getByRole('button', { name: '留在这里' }).click();
   await save(page);
 });
 

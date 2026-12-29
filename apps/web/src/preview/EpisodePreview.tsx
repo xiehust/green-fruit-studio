@@ -223,7 +223,9 @@ function useFollow({
 
   const report = () => {
     const now = player && latest.current.shots[player.getState().shotIndex]?.shotId;
-    if (!now || isDragging.current || told.current === now) return;
+    if (!now || isDragging.current) return;
+    // 自己放到这里时页面没有跟着换，所以人再点它，仍然要告诉页面。
+    if (told.current === now && by.current === 'playing') return;
     const isFirst = told.current === null;
     told.current = now;
     if (isFirst || asked.current === now) return;

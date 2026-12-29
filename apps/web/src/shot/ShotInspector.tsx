@@ -157,8 +157,20 @@ function PlaceField({ references }: { references: readonly SegmentReference[] })
 }
 
 function GenerateTab() {
-  const { shot, jobs, preview, models, running, unsettled, unsaved, stale, read, openTab } =
-    useShot();
+  const {
+    shot,
+    jobs,
+    preview,
+    models,
+    running,
+    unsettled,
+    unsaved,
+    stale,
+    quoted,
+    read,
+    tab,
+    openTab,
+  } = useShot();
   if (!jobs || !preview || !models) return <NotRead />;
   return (
     <>
@@ -193,6 +205,7 @@ function GenerateTab() {
         unsaved={unsaved}
         stale={stale}
         read={read}
+        basis={quoted === null ? null : [quoted, tab === 'generate'].join()}
       />
     </>
   );

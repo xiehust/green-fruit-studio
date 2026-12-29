@@ -16,6 +16,7 @@ import {
   ListFilter,
   MapPin,
   PencilLine,
+  Play,
   Plus,
   Sparkles,
   Trash2,
@@ -507,6 +508,8 @@ function Item({
 }) {
   const row = useRef<HTMLDivElement>(null);
   const { progress } = shot;
+  const { playingId } = useEpisodeShots();
+  const isPlaying = playingId === shot.id && !isCurrent;
   const isReady = progress !== undefined;
   // 进度到了之后，列表下面会多出花费那几行，再移一次。
   // biome-ignore lint/correctness/useExhaustiveDependencies: 见上
@@ -535,6 +538,7 @@ function Item({
             {text || '…'}
           </span>
         </span>
+        {isPlaying && <span className="visually-hidden">整集预演放到这里</span>}
       </span>
     </>
   );
@@ -545,6 +549,11 @@ function Item({
         <span className="joined-mark" title="和上面的镜头合成一段生成">
           <Link2 size={12} aria-hidden />
           <span className="visually-hidden">和上面的镜头合成一段生成</span>
+        </span>
+      )}
+      {isPlaying && (
+        <span className="playing-mark" title="整集预演放到这里" aria-hidden>
+          <Play size={12} />
         </span>
       )}
       {chosen === null ? (

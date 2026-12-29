@@ -162,3 +162,18 @@ test('真的花钱的：橙色按钮写明金额，第一次用先问；配音�
   );
   await setStep(action, 'finished');
 });
+
+test('报价框开着时别处改了内容：价格变了，要看过才能按；自己改选项不用再问', async ({ page }) => {
+  const { shotId, change } = await openBatch(page, '批量价格变了');
+  const shot = await (await page.request.get(`/api/shots/${shotId}`)).json();
+  await change(`/api/shots/${shotId}`, shot.version, { durationMs: 10_000 });
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(pay(page)).toContainText('预计 7.51 元');
+  await expect(pay(page)).toBeDisabled();
+  await expect(dialog(page).getByText('刚才变了，先看一下再生成')).toBeInViewport();
+  await dialog(page).getByRole('button', { name: '知道了，按现在的' }).click();
+  await expect(pay(page)).toBeEnabled();
+  await dialog(page).getByRole('checkbox', { name: '还没有的配音' }).uncheck();
+  await expect(pay(page)).toHaveText('做 2 个视频，预计 7.50 元（模拟，没有花钱）');
+  await expect(pay(page)).toBeEnabled();
+});
