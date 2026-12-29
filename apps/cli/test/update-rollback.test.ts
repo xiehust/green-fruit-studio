@@ -52,7 +52,7 @@ const BROKEN: [string, (root: string) => Promise<unknown>, RegExp][] = [
     '换不了程序',
     (root) =>
       replaceIn(
-        join(root, 'apps/cli/src/main.ts'),
+        join(root, 'apps/cli/src/commands.ts'),
         "case 'switch':",
         "case 'switch':\n      throw new Problem('换的时候坏了');\n    case 'switch-was':",
       ),

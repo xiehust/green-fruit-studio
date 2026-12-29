@@ -27,8 +27,6 @@ export function AgentProvider({ children }: { children: ReactNode }) {
   const overview = useBackground<AgentOverview>(
     workId ? `/api/agent?workId=${encodeURIComponent(workId)}` : '/api/agent',
     changesInWork(workId, 'agent'),
-    // 连着的时候随时会有新的一步。
-    ({ connected }) => (connected.length > 0 ? 'busy' : null),
   );
   const [isOpen, setOpen] = useRemembered('agent-panel', isWide());
   const value = useMemo(() => ({ ...overview, isOpen, setOpen }), [overview, isOpen, setOpen]);

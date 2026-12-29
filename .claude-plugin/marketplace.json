@@ -1,0 +1,12 @@
+{
+  "name": "green-fruit",
+  "description": "漫剧创作 studio",
+  "owner": { "name": "green-fruit-studio" },
+  "plugins": [
+    {
+      "name": "green-fruit",
+      "source": "./plugins/green-fruit",
+      "description": "在本机的漫剧 studio 里，说着话把剧本做成一集漫剧"
+    }
+  ]
+}

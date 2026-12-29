@@ -1,13 +1,12 @@
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describeTools, type ToolResult, type ToolSpec } from '@green-fruit/api/agent';
+import type { ToolResult, ToolSpec } from '@green-fruit/api/agent';
 import { CLIENT_INFO_META_KEY, Server, type ServerContext } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { AgentDoor, DoorClosedError } from './agent-door.ts';
-import { agentSocketOf, type Home, PROGRAM_ROOT } from './home.ts';
-import { commandOf } from './programs.ts';
-import { isInstalled } from './start.ts';
+import { agentSocketOf, type Home, homeFromEnv, PROGRAM_ROOT } from './home.ts';
+import { messageOf } from './problem.ts';
 import { programVersion } from './version.ts';
 
 const START: ToolSpec = {
@@ -23,6 +22,17 @@ const START: ToolSpec = {
     openWorldHint: false,
   },
 };
+
+/**
+ * 这一份程序的工具清单，studio 没有在运行时用。写成文件，是因为从 describeTools 算出来要加载整个接口服务，太慢。
+ * 工具改了之后，由 mcp.test.ts 查出来，加上 -u 重新生成。
+ */
+const TOOLS_FILE = join(import.meta.dirname, 'agent-tools.jsonl');
+const readTools = (): ToolSpec[] =>
+  readFileSync(TOOLS_FILE, 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
 
 /** 两家都会把它放进对话开头，所以要短。 */
 const INSTRUCTIONS =
@@ -41,7 +51,7 @@ const say = (text: string, isError = false): ToolResult => ({
  *
  * 工具的清单由正在运行的 studio 给，没有在运行时用这一份程序里的，两份平常是同一版。只有启动 studio 是它自己做的。
  */
-export async function serveMcp(home: Home): Promise<void> {
+async function serveMcp(home: Home): Promise<void> {
   // 标准输出只能有 MCP 的内容，别的一律写到标准错误。
   console.log = console.error;
   const door = new AgentDoor(agentSocketOf(home));
@@ -50,7 +60,7 @@ export async function serveMcp(home: Home): Promise<void> {
 
   const listTools = async (): Promise<ToolSpec[]> => [
     START,
-    ...(await door.tools().catch(() => describeTools())),
+    ...(await door.tools().catch(readTools)),
   ];
 
   const { promise: ended, resolve: end } = Promise.withResolvers<void>();
@@ -93,6 +103,17 @@ export async function serveMcp(home: Home): Promise<void> {
   await handle.close().catch(() => {});
 }
 
+export async function runMcp(): Promise<void> {
+  try {
+    await serveMcp(homeFromEnv());
+  } catch (error) {
+    console.error(messageOf(error));
+    process.exitCode = 1;
+  }
+  // 不等还开着的连接。
+  process.exit();
+}
+
 /** 是哪一家的。只用来显示。新的协议每次请求都带着，旧的只在刚连上时说一次。 */
 function clientOf(server: Server, context: ServerContext): { name: string; version: string } {
   const envelope = context.mcpReq.envelope as Record<string, unknown> | undefined;
@@ -104,6 +125,9 @@ function clientOf(server: Server, context: ServerContext): { name: string; versi
 
 /** 执行一次 gfs start，用装好的现在那一版：这个进程可能是更新之前就开着的。 */
 async function startStudio(home: Home, door: AgentDoor): Promise<ToolResult> {
+  // 用到时才加载，见 main.ts。
+  const { isInstalled } = await import('./start.ts');
+  const { commandOf } = await import('./programs.ts');
   if (!isInstalled(home)) {
     return say(
       '这台电脑上还没有装好 studio。请主人照 https://github.com/xiehust/green-fruit-studio/blob/main/docs/install.md 装好，再开一个新的对话。',

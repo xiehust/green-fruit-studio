@@ -48,6 +48,7 @@ export async function startStudio({
       appOrigin: ORIGIN,
       trustedProxies: [],
       models: modelRuntimeFromEnv({}),
+      hasAgentDoor: true,
       ...config,
     },
     logStream: { write: (line) => logs.push(line) },

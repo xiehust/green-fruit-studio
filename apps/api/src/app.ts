@@ -98,6 +98,7 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
     app: agentApp,
     transaction,
     readViewing: viewing.readViewing,
+    canConnect: config.hasAgentDoor,
   });
   app.addHook('onClose', () => agentApp.close());
   app.decorate('agentApp', agentApp);

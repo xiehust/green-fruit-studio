@@ -5,11 +5,11 @@ import {
   type ContactSheet,
   textSchema,
   toStorable,
+  type Viewing,
 } from '@green-fruit/shared';
 import { z } from 'zod';
 import type { Call } from '../call.ts';
 import type { UndoDraft } from '../undo.ts';
-import type { Viewing } from '../viewing.ts';
 import type { StagedAnswer } from './scripts.ts';
 
 /** 一次回答里，来自作品的内容最多多少字。长的分几次读。 */

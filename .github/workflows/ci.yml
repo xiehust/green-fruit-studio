@@ -115,6 +115,26 @@ jobs:
             test-results
           retention-days: 7
 
+  agents:
+    name: 真的 Claude Code 和 Codex（假的模型）
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      # 版本写死在 test/agents 里，只在这里用，不进安装包。
+      - run: npm ci --prefix test/agents
+      - uses: ./.github/actions/media-tools
+      # Ubuntu 默认不让普通用户建命名空间，Codex 的只读沙盒就起不来，连自己的说明都读不了。
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: npm run test:agents
+
   compose:
     name: Docker Compose 启动
     runs-on: ubuntu-24.04

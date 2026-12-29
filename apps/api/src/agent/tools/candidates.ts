@@ -221,7 +221,7 @@ export const candidateTools: Tool[] = [
       for (const { shotId, jobId, number } of videos) {
         const { shot, jobs } = await read(shotId);
         const where = `镜头 ${shot.number} `;
-        if (jobId) requireNumber(jobs.candidates, { jobId, number }, where);
+        requireNumber(jobs.candidates, { jobId, number }, where);
         const before = jobs.selection?.jobId ?? null;
         if (before === jobId) continue;
         const { id } = shot.segment;
@@ -235,8 +235,7 @@ export const candidateTools: Tool[] = [
         const { shot, jobs } = await read(shotId);
         const line = jobs.lines.find((one) => one.lineId === lineId);
         if (!line) throw new ApiError(404, 'not_found', `镜头 ${shot.number} 没有这句台词`);
-        if (jobId)
-          requireNumber(line.takes, { jobId, number }, `镜头 ${shot.number} 这句台词的配音`);
+        requireNumber(line.takes, { jobId, number }, `镜头 ${shot.number} 这句台词的配音`);
         const before = line.selection?.jobId ?? null;
         if (before === jobId) continue;
         await call('POST', `/api/lines/${lineId}/selection`, { jobId, replaces: before });

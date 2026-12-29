@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { Link, useLocation } from 'react-router';
+import { AgentCanSplit } from '../agent/AgentSetup.tsx';
 import { ApiFailure, api } from '../api.ts';
 import { ModeChoice, videoOption } from '../generate/VideoDefaults.tsx';
 import { JumpButton } from '../JumpButton.tsx';
@@ -241,6 +242,7 @@ function TextCard({
               <strong>现在是模拟的，不会真的拆。</strong>
               它只认剧本的格式，不理解剧情，画面描述直接照抄原文。
             </p>
+            <AgentCanSplit say="启动漫剧 studio，帮我拆剧本" />
           </Notice>
         ))}
       {options.length === 0 ? (

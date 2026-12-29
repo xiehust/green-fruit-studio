@@ -136,6 +136,7 @@ function SplitForm({
       {quote && (
         <ModelNotice
           model={quote.model}
+          agentCanDo={false}
           workId={rescript.work.id}
           scriptEpisodeId={rescript.next.id}
         />

@@ -268,7 +268,7 @@ test('台词的字要主人说过才能改；有录音的台词不能去掉；�
 
   await me.speak(shot.id);
   await expect
-    .poll(async () => (await jobsOf(shot.id)).lines.every(({ take }) => take !== null))
+    .poll(async () => (await jobsOf(shot.id)).lines.every(({ take }) => take !== null), SLOW)
     .toBe(true);
   const { version } = await shotOf(shot.id);
   const removed = await agent.tryUse('edit_shot', {
@@ -329,7 +329,7 @@ test('加的台词，主人录了音或者配了音就不能改回去；没有�
   for (const wait of [false, true]) {
     if (wait) {
       await expect
-        .poll(async () => (await jobsOf(shot.id)).lines.every(({ take }) => take !== null))
+        .poll(async () => (await jobsOf(shot.id)).lines.every(({ take }) => take !== null), SLOW)
         .toBe(true);
     }
     const refused = await undo(step.id);
@@ -463,10 +463,13 @@ test('候选的编号和网页一样，按生成的先后；编号和候选对�
   expect(one.text).toContain(`候选 1（jobId ${older?.jobId}）`);
   expect(one.text).toContain('还有 1 个没有放进来：候选 2');
 
-  const choose = (jobId: string | undefined, number: number) =>
+  const choose = (jobId: string | null | undefined, number: number) =>
     agent.tryUse('choose_candidate', { videos: [{ shotId: shot.id, jobId, number }], ...WORDS });
   const wrong = await choose(older?.jobId, 2);
   expect([wrong.isError, wrong.text]).toEqual([true, expect.stringContaining('现在是候选 1')]);
+  // 照原来的编号改选会选到刚插进来的，所以要去问主人。
+  expect(wrong.text).toContain('问他要哪一个，不要自己改选候选 2');
+  expect((await choose(null, 2)).text).toContain('要么都填 null');
   expect((await jobsOf(shot.id)).selection).toBeNull();
   expect((await choose(newer?.jobId, 2)).isError).toBe(false);
   expect((await last(shot.work.id)).summary).toBe(`选用了镜头 ${shot.number} 的候选 2`);

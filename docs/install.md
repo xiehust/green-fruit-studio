@@ -123,6 +123,74 @@ export GREEN_FRUIT_HOME="$HOME/gf"
 
 输入两遍新密码。原来登录着的网页都要重新登录。有几个账号时，在后面写上用户名。
 
+## 接上 Claude Code 或 Codex
+
+要用新一点的 studio：执行 `gfs help`，里面有 `mcp` 这一行的才行。没有的，先照[更新](#更新)做。
+
+装好 studio 之后，可以在 Claude Code 或 Codex 里说着话做漫剧：它读剧本、拆镜头、写角色和地点、改镜头、看候选，你在网页上看，网页马上跟着变。拆剧本不用另外设置语言模型，用的是它自己的额度。
+
+1. 在装了 studio 的这台电脑上，用哪一家就执行哪两条。
+
+   Claude Code：
+
+   ```sh
+   claude plugin marketplace add xiehust/green-fruit-studio
+   claude plugin install green-fruit@green-fruit
+   ```
+
+   Codex：
+
+   ```sh
+   codex plugin marketplace add xiehust/green-fruit-studio
+   codex plugin add green-fruit@green-fruit
+   ```
+
+2. **新开一个对话**，说“启动漫剧 studio”。Codex 里第一次最好写上名字：“用 green-fruit-studio 启动漫剧 studio”。
+3. 照它说的打开网页，登录，放在旁边。然后把剧本发给它，说“拆成镜头”。
+
+网页右边会多出一栏“agent 在做什么”：做了哪一步，因为你说的哪句话，不花钱的能改回去。最上面有“让它停下”，点了之后它只能看，等你放开。
+
+**花真钱的它做不了**，会告诉你价格，请你自己在网页上点。密钥、预算上限、成员也只能在网页上改。确认剧本、定稿、选用，要你在对话里说可以，它才做。
+
+### 不想每次都问
+
+两家在用 studio 的工具之前都会问你。可以在问的时候选以后都允许，一个工具只问一次；也可以一次全部允许：
+
+- Claude Code：在 `~/.claude/settings.json` 里加上
+
+  ```json
+  { "permissions": { "allow": ["mcp__plugin_green-fruit_studio__*"] } }
+  ```
+
+- Codex：在 `~/.codex/config.toml` 的最后加上
+
+  ```toml
+  [plugins."green-fruit@green-fruit".mcp_servers.studio]
+  default_tools_approval_mode = "approve"
+  ```
+
+允许之后，它改作品里的内容就不再先问你，但是照样花不了真钱，做过的都列在右边那一栏。
+
+### 要知道的
+
+- 它写的“你说的哪句话”是它自己填的，看着不对就点“改回去”，再告诉它。
+- 给它能操作浏览器的工具时，不要让它碰已经登录的 studio 网页：在网页上，它点的和你点的分不出来。
+- 装在别的目录的，要让它找得到：把 `export GREEN_FRUIT_HOME="$HOME/gf"` 写进 `~/.zshrc` 或 `~/.bashrc`，再从新的终端打开 Claude Code 或 Codex。
+- 更新 studio 之后，也更新一下插件，再新开一个对话。Claude Code：`claude plugin marketplace update green-fruit`，再 `claude plugin update green-fruit@green-fruit`；Codex：`codex plugin marketplace upgrade`。
+- 它说 studio 版本太旧：照[更新](#更新)做，再新开一个对话。
+- 它说没有 studio 的工具：先看 `~/.green-fruit/bin/gfs status` 能不能执行。能执行的，在 Claude Code 里输入 `/mcp` 看原因。
+- 不想用了，用哪一家就执行哪两条，作品不受影响。删掉 `~/.green-fruit` 之前也要先做，不然每次开对话都会去连：
+
+  ```sh
+  claude plugin uninstall green-fruit@green-fruit
+  claude plugin marketplace remove green-fruit
+  ```
+
+  ```sh
+  codex plugin remove green-fruit@green-fruit
+  codex plugin marketplace remove green-fruit
+  ```
+
 ## 备份
 
 ```sh

@@ -30,6 +30,7 @@
     "package": "node packaging/package.ts",
     "test": "vitest run",
     "test:bundled": "TEST_POSTGRES=bundled vitest run",
+    "test:agents": "vitest run --config test/agents/vitest.config.ts",
     "test:e2e": "npm run build && playwright test"
   },
   "devDependencies": {
