@@ -763,7 +763,8 @@ test('一家供应商显示不出来时，别的还在，也可以重试', async
   await expect(page.getByText('Unexpected Application Error')).toBeHidden();
   await expect(provider(page, name)).toHaveCount(0);
   await expect(provider(page, '模拟模型')).toBeVisible();
-  await expect(purpose(page)).toBeVisible();
+  // 只看这一块还在。能不能选模型，要看别的测试有没有先加过。
+  await expect(page.getByRole('region', { name: '拆剧本', exact: true })).toBeVisible();
   await page.unroute('**/api/model-settings');
   await page.getByRole('button', { name: '重试' }).click();
   await expect(opened(page)).toHaveAccessibleName(name);
