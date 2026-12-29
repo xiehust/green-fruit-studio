@@ -48,6 +48,9 @@ export function ShotProcess({
   const { choose, busy, problem } = useChoose(shot.segment.id, jobs, refresh);
   /** 正在放哪一个：一句配音，或者一个候选。一次只放一个。 */
   const [playing, setPlaying] = useState<string | null>(null);
+  // 换着放时，前一个停下来的消息可能晚到，不能把后一个也停了。
+  const play = (id: string, on: boolean) =>
+    setPlaying((now) => (on ? id : now === id ? null : now));
   const spokenMs = jobs.lines.reduce((sum, { take }) => sum + (take?.durationMs ?? 0), 0);
   const jump = useJump();
   /** 去右边的“生成”，看过价格再决定。 */
@@ -76,7 +79,7 @@ export function ShotProcess({
                     text={line.text}
                     speech={jobs.lines.find(({ lineId }) => lineId === line.id)}
                     isPlaying={playing === line.id}
-                    onPlay={(on) => setPlaying(on ? line.id : null)}
+                    onPlay={(on) => play(line.id, on)}
                   />
                 ))}
               </ul>
@@ -94,7 +97,7 @@ export function ShotProcess({
                 isSelected={jobs.selection?.jobId === candidate.jobId}
                 isPlaying={playing === candidate.jobId}
                 busy={busy}
-                onPlay={(on) => setPlaying(on ? candidate.jobId : null)}
+                onPlay={(on) => play(candidate.jobId, on)}
                 onChoose={() => void choose(candidate.jobId)}
               />
             ))}
@@ -184,7 +187,12 @@ function Line({
       </span>
       {isPlaying && current && (
         // biome-ignore lint/a11y/useMediaCaption: 上面就是这句台词的原文
-        <audio src={mediaUrl(current.result.mediaId)} autoPlay onEnded={() => onPlay(false)} />
+        <audio
+          src={mediaUrl(current.result.mediaId)}
+          autoPlay
+          // 放完了，或者整集预演开始放、让它停下来。
+          onPause={() => onPlay(false)}
+        />
       )}
     </li>
   );
@@ -225,7 +233,8 @@ function CandidateTile({
             src={mediaUrl(result.mediaId)}
             autoPlay
             playsInline
-            onEnded={() => onPlay(false)}
+            // 放完了，或者整集预演开始放、让它停下来。
+            onPause={() => onPlay(false)}
             aria-label={`${name}的视频`}
           />
         )}
