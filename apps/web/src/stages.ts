@@ -1,5 +1,6 @@
 import {
   type Activity,
+  isIdle,
   SHOT_STAGE_LABELS,
   type ShotProgress,
   type ShotStage,
@@ -73,8 +74,7 @@ export function lookOfShot({
   }
   if (active) {
     const icon = ACTIVITY_ICONS[active];
-    const isIdle = active === 'off' || active === 'stalled';
-    return { icon, tone: isIdle ? 'warn' : 'run', text: ACTIVITY_LABELS[active] };
+    return { icon, tone: isIdle(active) ? 'warn' : 'run', text: ACTIVITY_LABELS[active] };
   }
   if (failure?.stopped) return { icon: CircleAlert, tone: 'warn', text: '上次没有等到结果' };
   if (failure) return { icon: CircleAlert, tone: 'bad', text: '上次没有生成成功' };

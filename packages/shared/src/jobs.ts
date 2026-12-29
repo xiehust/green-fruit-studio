@@ -98,6 +98,9 @@ export type Activity = 'busy' | 'waiting' | 'paused' | 'off' | 'stalled';
  * 没有这个任务，还在再确认。都有时限，到时间自己停下。
  */
 export type Stall = 'off' | 'error' | 'missing';
+/** 自己部署的机器没有进展，不能写成正在做。 */
+export const isIdle = (activity: Activity | null): activity is 'off' | 'stalled' =>
+  activity === 'off' || activity === 'stalled';
 /** 几个任务合起来的情况。都已经结束时为 null。 */
 export function activityOf(
   jobs: readonly Pick<Job, 'status' | 'mode' | 'providerStatus' | 'stall'>[],

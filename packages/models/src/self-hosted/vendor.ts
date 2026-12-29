@@ -87,6 +87,7 @@ export function createSelfHostedVendor(options: SelfHostedOptions): VideoVendor 
       const body = await toForm(media, submission);
       // 隧道的这一头可能还开着：能连上，但发过去没有回答，就分不清收到没有。所以先看看机器在不在。
       await checkMachine(runtime, options, limits.healthMs);
+      await submission.onReady?.();
       const answer = await ask({
         method: 'POST',
         path: '/v1/videos',

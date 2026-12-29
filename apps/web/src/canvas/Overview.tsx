@@ -28,7 +28,7 @@ import { ButtonLink } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import type { FillQuote } from './prices.ts';
 import { secondStepOf } from './second-step.ts';
-import { countStates, type Target } from './state.ts';
+import { countStates, describeRest, type Target } from './state.ts';
 
 interface NextStep {
   key: string;
@@ -104,13 +104,7 @@ export function Overview({
         {steps.length === 0 ? (
           <>
             <h3>下一步</h3>
-            <p>
-              {shots.length === 0
-                ? '先新建镜头，写好画面和台词。'
-                : shots.every(({ stage }) => stage === 'selected')
-                  ? '全部镜头都选用好了。'
-                  : '剩下的正在做，做好了再选用。'}
-            </p>
+            <p>{describeRest(shots)}</p>
           </>
         ) : (
           <div className="canvas-steps">

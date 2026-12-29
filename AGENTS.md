@@ -114,10 +114,10 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 底图和自带的画风图也由程序画：改 `apps/worker/art/sheets.ts`，再执行 `npm run demo:draw -- sheets`。
 - 端到端测试里的 Bedrock 都是假的（`e2e/api.ts`、`e2e/worker.ts`），用真实图片模型的测试放在 `IMAGES` 这一套 studio。
 - 接新的模型时实现 `VideoVendor` 或 `SpeechVendor`，登记在 `packages/models/src/registry.ts`，`simulated` 填 `false`。视频按任务自己的模型、生成方式和供应商（`provider_id`）处理，用 `videoModelOf` 和 `modeOf` 找，不能假定只有一个模型。照着 `packages/models/src/sand-ai` 写，并在 `test/support` 加一个按官方文档写的假服务器。模拟的花费和真实的分开算，界面上凡是模拟的金额都要写明“模拟，没有花钱”。
-- 自己部署的模型（`packages/models/src/self-hosted`，[调研](docs/research/magi-2-self-hosted.md)）真的生成，但不收钱：`simulated` 是 `false`，`free` 是 `true`。要不要用付费的按钮和确认，看 `isPaidModel`，不看 `simulated`；防重复提交照旧。金额写“不另外计费”（`formatPrice`），由模型的 `free` 决定，不看金额是不是 0；分开合计时用 `billingOf`。换模型、改分法之后会从不花钱变成真的花钱的，都要先写明（`describeTurnsReal`）。机器平时是关着的，也可能一直出错：
+- 自己部署的模型（`packages/models/src/self-hosted`，[调研](docs/research/magi-2-self-hosted.md)）真的生成，但不收钱：`simulated` 是 `false`，`free` 是 `true`。要不要用付费的按钮和确认，看 `isPaidModel`，不看 `simulated`；防重复提交照旧。金额写“不另外计费”（`formatPrice`），由模型的 `free` 决定，不看金额是不是 0；分开合计时用 `billingOf`。换模型、改分法之后会从不花钱变成真的花钱的，包括撤销，都要先写明（`describeTurnsReal`）。机器平时是关着的，也可能一直出错：
   - 提交之前先用 `checkMachine`：没有开抛 `MachineOffError`，等它；地址或密钥不对抛 `RejectedError`，马上结束。`POST` 回答 5xx 是状态不明，不重交。
   - 交出去之后查不到进展的，都经过 `apps/worker/src/video.ts` 的 `waitForMachine`：原因和开始的时间记在 `jobs.stall`、`stalled_since`，人已经要取消的马上结束，到时间用 `stopFree` 停下，之后能接着查。编号查不到时先 `confirmLost`，连续几次才算。新的一种出错也要走这里，不能一直等。
-  - 界面用 `job.stall`、`describeStall` 和 `activityOf` 的 `off`、`stalled`，各处说法一致，不显示进度条；`job.canEnd` 时给“结束，不再等”。写时限用 `MACHINE_WAIT_MINUTES`，不另写数字。
+  - 界面用 `job.stall`、`describeStall` 和 `activityOf` 的 `off`、`stalled`，各处说法一致，不显示进度条，也不算“生成中”（`isIdle`）；`job.canEnd` 时给“结束，不再等”。写时限用 `MACHINE_WAIT_MINUTES`，不另写数字。
   - 一段里有的有录音、有的没有时，录音用不上，用 `unrecorded` 写明，不能悄悄丢掉。
   - 没有设置过时，`readVideoModels` 不列出它。
 - 一集的时间怎么排，只写在 `packages/shared/src/timeline.ts`：台词念不完时镜头延长，视频长了裁掉、短了停在最后一帧，合成一段的各用自己那一截。整集预演和成片用同一份，视频请求里台词的时间也由它的 `layOutLines` 排，不要在别处另算。没有选用时该看哪个候选，用 `stages.ts` 的 `pickCandidates`。
@@ -142,7 +142,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 停止时先停后台，数据库最后停；后台没有时间限制，不能强行结束它，它可能正在等一份已经花了钱的结果。
   - 换掉整份数据只用 `swapData`；更新的每一步先用 `writePending` 记下，断电之后由 `finishPending` 接着做完或换回来。`pending.json` 和 `state.json` 新旧两版程序都要读，只能加可选的内容。
   - 更新时最后才启动后台。在它之前失败的，原样换回来；它启动过的，照恢复备份处理。
-  - 恢复备份之后，还没有交给供应商的真实任务一个也不能自动再交，由 `settleRestored` 改成要人处理的。加了新的任务种类或新的“等着再交”的状态，也要在那里处理。
+  - 恢复备份之后，还没有交给供应商的真实任务一个也不能自动再交，由 `settleRestored` 改成要人处理的。加了新的任务种类或新的“等着再交”的状态，也要在那里处理。给人看的说明里，自己部署的（`isFreeJob`）和要花钱的分开写。
   - 从 Docker 版搬过来（`import.ts`）对旧的只读，照旧数据库执行过的迁移建一个结构一样的，逐表核对之后才升级，所以合并过的迁移不能改。测试用的旧数据在 `test/fixtures/studio-0010`。
   - 读自己的网页用 `readLocal`，不用 `fetch`：设了代理时，`fetch` 连本机的也交给代理。
   - 更新时，管理进程在全部能用之后清掉 `pending.json`。从那时起新的一版可能已经有新做的内容，绝不能再自动换回去，换之前都要先看它还在不在。

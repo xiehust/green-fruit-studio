@@ -22,7 +22,13 @@ import {
 } from './pending.ts';
 import { isDiskFull, messageOf, Problem } from './problem.ts';
 import { currentVersion, launcherOf, runProgram, thisProgram } from './programs.ts';
-import { describeLater, describeSettled, prepareIncoming, readLaterJobs } from './restore.ts';
+import {
+  describeLater,
+  describeSettled,
+  hasLater,
+  prepareIncoming,
+  readLaterJobs,
+} from './restore.ts';
 import { type OnWait, start, stop, whileLocked } from './start.ts';
 import type { State } from './state.ts';
 import { currentPlatform } from './tools.ts';
@@ -255,7 +261,7 @@ async function undo(home: Home, pending: PendingUpdate): Promise<string[]> {
     await switchBack();
     await swapData(home, { aside, keepAside: true });
     return [
-      ...(later === null || later.count > 0 ? [describeLater(later)] : []),
+      ...(hasLater(later) ? [describeLater(later)] : []),
       ...describeSettled(settled),
       `更新后的那份数据留在 ${aside}，没有删`,
     ];

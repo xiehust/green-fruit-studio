@@ -10,14 +10,17 @@ export interface Failure extends ShotFailure {
   segmentId: string;
   /** 提交时那份内容的哈希。配音和以前的任务没有。 */
   hash: string | null;
-  /** 有人在首页收起了提醒。 */
+  /** 最近一次是由人结束的，那时已经知道了。 */
+  endedByPerson: boolean;
+  /** 有人在首页收起了提醒，之后没有再失败过。 */
   isDismissed: boolean;
 }
 
 /**
  * 每段视频、每句配音最近一次没有生成成功的任务，新的在前。不写 shotIds 时看全部镜头。
  *
- * 不列的：已经有结果的，之后又提交过的，由人结束的（那时已经知道了），以及台词或音色后来改了的。
+ * 不列的：已经有结果的，之后又提交过的，由人结束的（那时已经知道了；接着查之后又
+ * 自己停下的要列），以及台词或音色后来改了的。
  * 由人决定不再等、但供应商可能还在做的视频也列出来，免得以为没有交过，又花一次钱；规则和
  * readPendingVideos 一样。
  * 视频的内容有没有改，要用 stillFails 再看一次。
@@ -35,12 +38,22 @@ export async function listFailures(
     snapshot_hash: string | null;
     is_dismissed: boolean;
     is_stopped: boolean;
+    ended_by_person: boolean;
   }>`
     select job.id, job.kind, job.problem, shots.id as shot_id, shots.segment_id, job.snapshot_hash,
-      exists (select from dismissed_reminders where job_id = job.id) as is_dismissed,
-      job.stopped_at is not null as is_stopped
+      exists (
+        select from dismissed_reminders as reminder
+        where reminder.job_id = job.id and reminder.created_at >= last.created_at
+      ) as is_dismissed,
+      job.stopped_at is not null as is_stopped, last.user_id is not null as ended_by_person
     from jobs as job
     join shots on shots.id = job.shot_id
+    join lateral (
+      select event.user_id, event.created_at from job_events as event
+      where event.job_id = job.id and event.status = 'failed'
+      order by event.created_at desc, event.id desc
+      limit 1
+    ) as last on true
     where job.status = 'failed' and job.kind in ('video', 'speech')
       ${
         shotIds
@@ -57,10 +70,7 @@ export async function listFailures(
             or (other.created_at, other.id) > (job.created_at, job.id))
       )
       and (
-        not exists (
-          select from job_events as event
-          where event.job_id = job.id and event.status = 'failed' and event.user_id is not null
-        )
+        last.user_id is null
         or (job.kind = 'video' and job.stopped_at is not null and job.overdue_at >= now())
       )
       and (job.kind = 'video' or exists (
@@ -78,6 +88,7 @@ export async function listFailures(
     hash: row.snapshot_hash,
     isDismissed: row.is_dismissed,
     stopped: row.is_stopped,
+    endedByPerson: row.ended_by_person,
   }));
 }
 

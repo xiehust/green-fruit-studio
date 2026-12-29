@@ -506,7 +506,12 @@ test('之后又改过就不能撤销；连着换两次的，从后往前一次�
   expect([last?.undo?.can, first?.undo?.can]).toEqual([true, false]);
   expect((await undo(first?.id ?? '')).statusCode).toBe(409);
   expect((await undo(last?.id ?? '')).statusCode).toBe(200);
-  expect((await recordsOf(episode.id))[1]?.undo).toEqual({ can: true, why: '', place: null });
+  expect((await recordsOf(episode.id))[1]?.undo).toEqual({
+    can: true,
+    why: '',
+    place: null,
+    turnsReal: [],
+  });
 
   const [shot] = await shotsOf(episode);
   if (!shot) throw new Error('没有镜头');
@@ -533,13 +538,18 @@ test('新加的镜头生成过之后，不能再撤销，写明原因；花过�
     { key: added.key, choice: 'own', own: { shots: added.draft } },
   ]);
   const id = records[0]?.id ?? '';
-  expect(records[0]?.undo).toEqual({ can: true, why: '', place: null });
+  expect(records[0]?.undo).toEqual({ can: true, why: '', place: null, turnsReal: [] });
 
   const fresh = shotWith(await shotsOf(episode), '那只黑猫又回来了');
   const job = await settings.submitVideo(fresh);
   // 正在生成的也一样：钱已经占着了。
   const why = expect.stringContaining(`在镜头 ${fresh.number} 里已经生成过`);
-  expect((await recordsOf(episode.id))[0]?.undo).toEqual({ can: false, why, place: null });
+  expect((await recordsOf(episode.id))[0]?.undo).toEqual({
+    can: false,
+    why,
+    place: null,
+    turnsReal: [],
+  });
   await completeJobs(studio);
   const refused = await undo(id);
   expect([refused.statusCode, refused.json().message]).toEqual([409, why]);
@@ -562,7 +572,12 @@ test('新镜头的生成失败了、取消了，又没有花钱的，不挡住�
   expect((await me.send('POST', `/api/jobs/${id}/cancel`, { body: {} })).statusCode).toBeLessThan(
     300,
   );
-  expect((await recordsOf(episode.id))[0]?.undo).toEqual({ can: true, why: '', place: null });
+  expect((await recordsOf(episode.id))[0]?.undo).toEqual({
+    can: true,
+    why: '',
+    place: null,
+    turnsReal: [],
+  });
   expect((await undo(records[0]?.id ?? '')).statusCode).toBe(200);
 });
 
@@ -621,7 +636,7 @@ test('合成的一段被隔开：原来的候选写明不能再选用，还找�
     expect(jobs.selection).not.toBeNull();
   }
 
-  expect(records[0]?.undo).toEqual({ can: true, why: '', place: null });
+  expect(records[0]?.undo).toEqual({ can: true, why: '', place: null, turnsReal: [] });
   expect((await undo(records[0]?.id ?? '')).statusCode).toBe(200);
   const back = await settings.shotJobs(second.id);
   expect((await settings.readShot(second.id)).segment.id).toBe(segment.id);
@@ -653,6 +668,31 @@ test('合成的一段分开之后换回以前的官方模型：预览和记录�
   expect(summary.redo.real).toBeGreaterThan(0);
   const { records } = await rescript(story.episode.id, story.nextId, await story.decide());
   expect(records[0]?.summary.turnsReal).toEqual(turnsReal);
+});
+
+test('撤销之后从自己部署的换回官方：撤销之前写明会真的花钱', async () => {
+  const story = await newMerged();
+  const { db } = studio;
+  const { first } = story;
+  const setDefault = (video_model: string) =>
+    db.updateTable('works').set({ video_model }).where('id', '=', first.work.id).execute();
+  await setDefault('magi-2');
+  await db
+    .updateTable('segments')
+    .set({ video_model: 'self-hosted-magi-2' })
+    .where('id', '=', first.segment.id)
+    .execute();
+  const { records } = await rescript(story.episode.id, story.nextId, await story.decide());
+  expect(records[0]?.summary.turnsReal).toBeUndefined();
+  expect(records[0]?.undo).toMatchObject({
+    can: true,
+    turnsReal: [
+      `镜头 ${first.number} 现在用自己部署的，不另外计费。撤销之后用 MAGI-2，生成视频会真的花钱`,
+    ],
+  });
+  // 换回去的也不花钱，就不提。
+  await setDefault('simulated:magi-2');
+  expect((await recordsOf(story.episode.id))[0]?.undo?.turnsReal).toEqual([]);
 });
 
 test('删掉合成一段里的一个镜头：剩下的换回以前的一段，合着的候选还找得到', async () => {
@@ -715,6 +755,7 @@ test('因为停着的视频不能换、不能撤销时，写明能去哪里处�
   const [record] = await recordsOf(episode.id);
   expect(record?.undo).toEqual({
     can: false,
+    turnsReal: [],
     why: expect.stringContaining(`镜头 ${added.number} 有视频因为余额不足停着`),
     place: 'held',
   });
@@ -1081,6 +1122,7 @@ test('studio 更新后表里加了列，以前换过的不能撤销，写明是�
   await studio.pool.query('alter table shots drop column added_later');
   expect(record?.undo).toEqual({
     can: false,
+    turnsReal: [],
     why: expect.stringContaining('studio 更新过'),
     place: null,
   });

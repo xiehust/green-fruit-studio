@@ -50,7 +50,7 @@ const envOf = ({ name, port }: Studio): NodeJS.ProcessEnv & { MEDIA_DIR: string 
   E2E_PORT: process.env.E2E_PORT,
   // 自部署的查得快一些，没有进展时也不用等平常那么久。
   SELF_HOSTED_POLL_MS: '300',
-  SELF_HOSTED_GIVE_UP_MS: '30000',
+  SELF_HOSTED_GIVE_UP_MS: '60000',
   ...([IMAGES.name, PICKING.name].includes(name)
     ? { E2E_BEDROCK: `http://127.0.0.1:${IMAGE_PROVIDER_PORT}` }
     : {}),

@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { type Database, findUnknownMigrations, migrateToLatest } from '@green-fruit/db';
-import { transitions } from '@green-fruit/jobs';
+import { isFreeJob, transitions } from '@green-fruit/jobs';
 import { type Kysely, sql } from 'kysely';
 import type pg from 'pg';
 import { withKysely } from './accounts.ts';
@@ -24,22 +24,30 @@ export interface RealJob {
   status: string;
   cost_cents: number;
   cost_state: string;
+  /** 交给自己部署的机器的，不收钱。 */
+  is_free: boolean;
   /** 供应商太忙拒绝过几次。旧的数据库没有这一列，当作 0。 */
   busy_refusals: number;
 }
 
 async function readRealJobs(db: Kysely<Database>): Promise<RealJob[]> {
-  const { rows } = await sql<RealJob>`
-    select id, status, cost_cents, cost_state,
+  const { rows } = await sql<Omit<RealJob, 'is_free'> & { model: string }>`
+    select id, status, cost_cents, cost_state, model,
         coalesce((to_jsonb(jobs) ->> 'busy_refusals')::int, 0) as busy_refusals
       from jobs where not simulated`.execute(db);
-  return rows;
+  return rows.map(({ model, ...row }) => ({
+    ...row,
+    is_free: isFreeJob({ model, simulated: false }),
+  }));
 }
 
-/** 备份之后交给过供应商的真实任务。 */
+/** 备份之后交出去过的真实任务。 */
 export interface LaterJobs {
+  /** 交给供应商的，要花钱。 */
   count: number;
   cents: number;
+  /** 交给自己部署的机器的，不收钱，不在 count 里。 */
+  free: number;
 }
 
 /**
@@ -48,7 +56,7 @@ export interface LaterJobs {
  */
 export function compareJobs(now: RealJob[], then: RealJob[]): LaterJobs {
   const before = new Map(then.map((job) => [job.id, job]));
-  const later = now.filter((job) => {
+  const isLater = now.filter((job) => {
     const was = before.get(job.id);
     if (job.cost_state === 'released') return false;
     const refusedSince = job.busy_refusals > (was?.busy_refusals ?? 0);
@@ -58,7 +66,12 @@ export function compareJobs(now: RealJob[], then: RealJob[]): LaterJobs {
     const wasBusy = was.status === 'unknown' && was.busy_refusals > 0;
     return wasBusy && (job.status !== 'unknown' || refusedSince);
   });
-  return { count: later.length, cents: later.reduce((sum, job) => sum + job.cost_cents, 0) };
+  const later = isLater.filter((job) => !job.is_free);
+  return {
+    count: later.length,
+    cents: later.reduce((sum, job) => sum + job.cost_cents, 0),
+    free: isLater.length - later.length,
+  };
 }
 
 /** 没有用上的，或者上次强行结束时留下的。数据库可能还开着，要先停掉。 */
@@ -132,7 +145,7 @@ export async function prepareIncoming(
           const jobs = await readRealJobs(db);
           const settled = settle
             ? await transitions.settleRestored(db, describeTime(record.takenAt))
-            : { unknown: 0, failed: 0, retried: 0 };
+            : { unknown: 0, onOwnMachine: 0, failed: 0, retried: 0 };
           return { jobs, settled, upgraded, works: record.works, takenAt: record.takenAt };
         }),
     );
@@ -149,7 +162,7 @@ export async function readLaterJobs(
   /** 调用的人已经停下 studio，拿着锁。 */
   { holdsLock = false } = {},
 ): Promise<LaterJobs | null> {
-  if (!existsSync(home.database)) return { count: 0, cents: 0 };
+  if (!existsSync(home.database)) return { count: 0, cents: 0, free: 0 };
   const read = (config: pg.PoolConfig) =>
     withKysely(config, async (db) => compareJobs(await readRealJobs(db), then));
   try {
@@ -172,16 +185,34 @@ const yuan = (cents: number) => `${(cents / 100).toFixed(2)} 元`;
 export function describeLater(later: LaterJobs | null): string {
   if (!later)
     return '现在的数据读不出来，所以列不出备份之后提交过哪些真实任务。请到供应商的控制台核对';
-  if (later.count === 0) return '备份之后没有提交过要花真钱的任务';
-  return `备份之后提交过 ${later.count} 个真实任务，共 ${yuan(later.cents)}（还没有结果的按预计算）。恢复之后，studio 里看不到这些花费和结果，钱不会退`;
+  const paid =
+    later.count === 0
+      ? '备份之后没有提交过要花真钱的任务'
+      : `备份之后提交过 ${later.count} 个真实任务，共 ${yuan(later.cents)}（还没有结果的按预计算）。恢复之后，studio 里看不到这些花费和结果，钱不会退`;
+  return later.free === 0
+    ? paid
+    : `${paid}。另外给自己部署的机器交过 ${later.free} 个，不收钱，恢复之后也看不到它们的结果`;
 }
 
-export function describeSettled({ unknown, failed, retried }: transitions.Settled): string[] {
+/** 备份之后交出去过东西，或者弄不清有没有。 */
+export const hasLater = (later: LaterJobs | null) => later === null || later.count + later.free > 0;
+
+export function describeSettled({
+  unknown,
+  onOwnMachine,
+  failed,
+  retried,
+}: transitions.Settled): string[] {
   return [
     ...(unknown > 0
       ? [
           `备份里有 ${unknown} 个真实任务还没有交给供应商，备份之后可能已经交过。所以不会自动再交，改成“状态不明”，预算先占着`,
           '恢复之后，请到供应商的控制台看有没有这几个任务，再在“生成记录”里处理：有就填编号，没有就确认没有提交',
+        ]
+      : []),
+    ...(onOwnMachine > 0
+      ? [
+          `备份里有 ${onOwnMachine} 个任务还没有交给自己部署的机器，备份之后可能已经交过。也不会自动再交，改成“状态不明”。它们不收钱，不用核对：恢复之后在“生成记录”里结束，再生成一次就行`,
         ]
       : []),
     ...(failed > 0
@@ -246,7 +277,8 @@ export async function restore(
       home,
       async () => {
         const last = hasData ? await readLaterJobs(home, prepared.jobs, { holdsLock: true }) : null;
-        if (last && later && last.count !== later.count) say(describeLater(last));
+        if (last && later && (last.count !== later.count || last.free !== later.free))
+          say(describeLater(last));
         await swapData(home, { aside, keepAside: true });
       },
       onWait ? { onWait } : undefined,
@@ -310,7 +342,7 @@ export async function restoreAside(
       async () => {
         const jobs = await readAside(home, path);
         const later = await readLaterJobs(home, jobs, { holdsLock: true });
-        if (later === null || later.count > 0) {
+        if (hasLater(later)) {
           say(describeLater(later));
           const settled = await withAside(home, path, (db) =>
             transitions.settleRestored(db, describeAsideTime(path)),

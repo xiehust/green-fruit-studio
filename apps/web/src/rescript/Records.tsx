@@ -29,7 +29,8 @@ export function Records({
     const added = record.summary.shots.filter((shot) => shot.what.includes('added')).length;
     const confirmed = await ask({
       title: '撤销这一次换剧本？',
-      body: `镜头、台词和先后都回到换之前的样子，删掉的镜头也会回来，连同它的候选和选用。${
+      // 会花钱的写在最前面。
+      body: `${(record.undo?.turnsReal ?? []).map((text) => `${text}。`).join('')}镜头、台词和先后都回到换之前的样子，删掉的镜头也会回来，连同它的候选和选用。${
         added > 0 ? `新加的 ${added} 个镜头会删掉；它们生成过的结果和花费留在“生成记录”里。` : ''
       }新建的角色和地点留着。`,
       confirm: '撤销',

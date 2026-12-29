@@ -120,7 +120,7 @@ test('生成：没有付费的按钮和确认；看得出在排队；再排一�
 test('机器关了：不一直转，写清原因；重开后旧的标成失败，能重新生成', async ({ page }) => {
   test.slow();
   omni.state.runMs = null;
-  await openReadyShot(page, { name: '机器会关' });
+  const story = await openReadyShot(page, { name: '机器会关' });
   await pick(page);
   await generate(page).click();
   await expect(records(page)).toContainText('你的机器正在生成', SLOW);
@@ -132,6 +132,14 @@ test('机器关了：不一直转，写清原因；重开后旧的标成失败�
   await expect(page.getByRole('progressbar')).toHaveCount(0);
   await expect(page.locator('.generating')).toContainText('1 个在等：机器没开');
   await expect(listedShot(page, 1)).toContainText('机器没开');
+  // 画布上也一样，不能写成生成中。
+  await page.goto(`/episodes/${story.episodeId}`);
+  await expect(page.getByRole('region', { name: '进度', exact: true })).toContainText('待处理 1');
+  await expect(page.getByRole('region', { name: '进度', exact: true })).not.toContainText('生成中');
+  await expect(page.getByRole('region', { name: '下一步' })).toContainText('1 个镜头机器没开');
+  await expect(page.getByRole('group', { name: '下面显示什么' })).toContainText('1 个镜头机器没开');
+  await expect(page.locator('main')).not.toContainText(/正在做|个镜头在做/);
+  await page.goto(`/shots/${story.shotId}`);
   await openTab(page, '生成');
   await expect(panel(page)).toContainText('30 分钟之内开好就自动接着交', SLOW);
   await omni.turnOnAgain();
@@ -178,6 +186,14 @@ test('机器开着但一直出错：各处都写查不到进展，不转；可�
   await openTab(page, '记录');
   await expect(records(page)).toContainText('查不到进展：服务器出错（HTTP 500）', SLOW);
   await expect(page.locator('.generating')).toContainText('1 个查不到进展');
+  // 文字和后面的按钮不能贴在一起。
+  const gap = await page.locator('.generating-text').evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element.firstChild as Node);
+    const button = element.querySelector('button')?.getBoundingClientRect();
+    return (button?.left ?? 0) - range.getBoundingClientRect().right;
+  });
+  expect(gap).toBeGreaterThanOrEqual(8);
   await expect(listedShot(page, 1)).toContainText('查不到进展');
   await expect(page.getByRole('progressbar')).toHaveCount(0);
   await expect(page.locator('main')).not.toContainText(/正在生成 \d|小时没有结果/);
