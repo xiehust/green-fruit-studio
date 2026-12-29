@@ -218,7 +218,7 @@ function ask(question) {
   // readline 会自己接住 Ctrl+C，要转给上面统一处理。
   lines.on('SIGINT', () => process.kill(process.pid, 'SIGINT'));
   return new Promise((done) => {
-    lines.question(question, (answer) => { lines.close(); done(answer.trim()); });
+    lines.question(question, (answer) => { done(answer.trim()); lines.close(); });
     lines.on('close', () => done(''));
   });
 }
