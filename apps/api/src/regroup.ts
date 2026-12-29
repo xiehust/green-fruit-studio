@@ -432,7 +432,7 @@ async function countCandidates(db: Kysely<Database>, segmentIds: string[]) {
   return new Map(
     rows.map(({ segment_id, count }) => [
       segment_id ?? '',
-      { count, selected: selections.has(segment_id ?? '') },
+      { count, selected: selections.get(segment_id ?? '') != null },
     ]),
   );
 }

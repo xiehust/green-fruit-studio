@@ -70,6 +70,7 @@ const progress = (id: string, changes: Partial<ShotProgress>): ShotProgress => (
   reasons: [],
   candidates: 0,
   hasSelection: false,
+  onlyCandidate: null,
   speech: { lines: 0, ready: 0 },
   videoId: null,
   videoAtMs: 0,

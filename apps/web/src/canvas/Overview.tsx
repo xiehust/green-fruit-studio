@@ -17,9 +17,10 @@ import {
   Zap,
 } from 'lucide-react';
 import { Fragment } from 'react';
+import { Link } from 'react-router';
 import { BudgetMissing } from '../BudgetSummary.tsx';
 import { describeCount } from '../batch/words.ts';
-import { attentionPath, comparePath, episodeShotsPath } from '../links.ts';
+import { attentionPath, comparePath, episodeShotsPath, shotPagePath } from '../links.ts';
 import { describeBoth } from '../money.ts';
 import { STATE_TONES } from '../preview/words.ts';
 import { STAGE_LOOKS } from '../stages.ts';
@@ -44,6 +45,8 @@ interface NextStep {
   path: string | null;
   /** 打开整集的报价框。 */
   fills?: true;
+  /** 不在画布上做，去这里。 */
+  to?: string;
 }
 
 /** 没有选中镜头时，右边写这一集做到哪里、下一步做什么。 */
@@ -115,22 +118,15 @@ export function Overview({
               <Fragment key={step.key}>
                 {index === 0 && <h3>下一步</h3>}
                 {index === 1 && <h3>还有</h3>}
-                <button
-                  type="button"
-                  className={classes('canvas-step', index === 0 && 'first', step.fills && 'go')}
-                  onClick={() => {
+                <Step
+                  step={step}
+                  isFirst={index === 0}
+                  onDo={() => {
                     if (step.fills) onFill('episode');
                     else if (step.path) onAttend(step.path);
                     else onSelect(step.target, step.expands);
                   }}
-                >
-                  <step.icon size={16} aria-hidden className={step.tone && `tone-${step.tone}`} />
-                  <span>
-                    {step.text}
-                    <span className="muted">{step.which}</span>
-                  </span>
-                  <ChevronRight size={15} aria-hidden />
-                </button>
+                />
               </Fragment>
             ))}
           </div>
@@ -145,6 +141,38 @@ export function Overview({
         )}
       </section>
     </>
+  );
+}
+
+function Step({
+  step,
+  isFirst,
+  onDo,
+}: {
+  step: NextStep;
+  isFirst: boolean;
+  /** 在画布上做的那几种。 */
+  onDo: () => void;
+}) {
+  const look = classes('canvas-step', isFirst && 'first', step.fills && 'go');
+  const content = (
+    <>
+      <step.icon size={16} aria-hidden className={step.tone && `tone-${step.tone}`} />
+      <span>
+        {step.text}
+        <span className="muted">{step.which}</span>
+      </span>
+      <ChevronRight size={15} aria-hidden />
+    </>
+  );
+  return step.to ? (
+    <Link to={step.to} className={look}>
+      {content}
+    </Link>
+  ) : (
+    <button type="button" className={look} onClick={onDo}>
+      {content}
+    </button>
   );
 }
 
@@ -185,6 +213,8 @@ export function nextSteps(
         target: { kind: 'shot', id: first.shotId },
         expands: key !== 'incomplete',
         path: attentionPath(episode.work.id, first, episode.id),
+        // 分镜页能并排比较，只有一个候选的能在列表上面一起选用。
+        ...(key === 'to_select' && { to: shotPagePath(first.shotId) }),
       },
     ];
   };

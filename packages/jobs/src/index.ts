@@ -1,4 +1,10 @@
-export { readBudget, readSpending, readSpendingByShot, readSpendingOfShots } from './budget.ts';
+export {
+  readBudget,
+  readSpending,
+  readSpendingByShot,
+  readSpendingByShotAndSegment,
+  readSpendingOfShots,
+} from './budget.ts';
 export {
   isPartialSplit,
   type PendingScope,

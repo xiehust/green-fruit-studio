@@ -10,6 +10,7 @@ import {
   type Shot,
   type ShotJobs,
   type VideoModelOption,
+  type WorkSettings,
 } from '@green-fruit/shared';
 import {
   createContext,
@@ -41,6 +42,7 @@ import {
   MODELS_URL,
   previewUrl,
   type ShotData,
+  settingsUrl,
   shotUrl,
   useShotData,
 } from './useShotData.ts';
@@ -105,6 +107,10 @@ interface ShotContext {
   reload: () => void;
   /** 分法在别处改过，换成最新的。新的价格不是在这里改出来的，付费按钮还要先停住。 */
   renew: () => void;
+  /** 同上，写了还没保存的都留着，仍然没有保存。 */
+  renewWithDraft: () => void;
+  /** 带着写的站位换过来时，新的这一段原来写的站位。没有或者一样时为空。 */
+  replacedBlocking: string;
   /** 在别的窗口合成了一段或拆开了，眼前的还是原来的分法。换成新的要由人来点，付费按钮不能自己变。 */
   isOutdated: boolean;
   /** 正在换到另一个镜头，眼前的还是上一个。 */
@@ -142,6 +148,16 @@ interface Props {
   children: ReactNode;
 }
 
+/** 换成最新的分法时带过去的、还没保存的内容。 */
+interface Draft {
+  shotId: string;
+  /** 写的时候看到的镜头。以它为准，别人也改过的话，保存时照常提示冲突。 */
+  shot: Shot;
+  form: ShotForm;
+  /** 没有改过站位时为 null，用新的那一段的。 */
+  blocking: BlockingForm | null;
+}
+
 /** 一个镜头的全部内容：读取、保存、刷新都在这里。右边一栏和中间的候选看到的是同一份。 */
 export function ShotProvider({ shotId, ...props }: Props) {
   // 换镜头时下面整块重建，看过的价格记在这里：页面自己换的，付费按钮要停住；人自己换的，当成第一次看到。
@@ -153,14 +169,27 @@ export function ShotProvider({ shotId, ...props }: Props) {
     if (hasJustActed()) price.current = null;
   }, [shotId]);
   const { state, latest, reload } = useShotData(shotId);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const renew = useCallback(
+    (next: Draft | null) => {
+      setDraft(next);
+      reload();
+    },
+    [reload],
+  );
+  // 换过来之后，写的已经在新的表单里了。
+  const isReady = state.status === 'ready';
+  useEffect(() => {
+    if (isReady) setDraft(null);
+  }, [isReady]);
   /** 人在这里合成一段或拆开之后才会用，新的价格是自己改出来的。 */
   const reloadByPerson = useCallback(() => {
     price.current = null;
-    reload();
-  }, [reload]);
+    renew(null);
+  }, [renew]);
   // 换镜头时先留着上一个，读好了再一起换过来，不会闪一下空白。这时它不接受操作。
   const isLeaving = state.status === 'loading';
-  const data = state.status === 'ready' ? state.data : isLeaving ? latest : null;
+  const data = isReady ? state.data : isLeaving ? latest : null;
   return (
     <PriceMemoryContext value={price}>
       {data ? (
@@ -169,9 +198,10 @@ export function ShotProvider({ shotId, ...props }: Props) {
           key={`${data.shot.id} ${data.shot.segment.id}`}
           {...props}
           loaded={data}
+          draft={draft?.shotId === data.shot.id ? draft : null}
           isLeaving={isLeaving}
           reload={reloadByPerson}
-          renew={reload}
+          renew={renew}
         />
       ) : (
         <LoadedView state={state} reload={reload}>
@@ -184,6 +214,7 @@ export function ShotProvider({ shotId, ...props }: Props) {
 
 function Ready({
   loaded,
+  draft,
   isLeaving,
   reload,
   renew,
@@ -194,10 +225,11 @@ function Ready({
   loaded: ShotData;
   /** 正在换到另一个镜头。 */
   isLeaving: boolean;
+  /** 只在刚换过来时用一次。 */
+  draft: Draft | null;
   reload: () => void;
-  renew: () => void;
+  renew: (draft: Draft | null) => void;
 }) {
-  const { characters } = loaded;
   /** 每次在这里保存或换模型之后，重新算价格。 */
   const [saves, setSaves] = useState<Saves>({ count: 0, pick: null, filled: null });
   const countSave = (own: Partial<Saves> = {}) =>
@@ -215,7 +247,8 @@ function Ready({
     }
   };
   const editor = useVersionedForm<Shot, ShotForm>({
-    loaded: loaded.shot,
+    loaded: draft?.shot ?? loaded.shot,
+    draft: draft?.form,
     toForm: toShotForm,
     toChanges: toShotChanges,
     send: (body: { version: number; saveId: string; durationMs?: number }) => {
@@ -226,6 +259,7 @@ function Ready({
   });
   const blocking = useVersionedForm<Segment, BlockingForm>({
     loaded: loaded.shot.segment,
+    draft: draft?.blocking ?? undefined,
     toForm: (segment) => ({ blocking: segment.blocking }),
     toChanges: (form, saved) => {
       const next = form.blocking.trim();
@@ -235,7 +269,7 @@ function Ready({
   });
   const unsaved = editor.changed || blocking.changed;
 
-  const { read, refresh, stale, failure, quoted, own, jobs, preview, models, latest } =
+  const { read, refresh, stale, failure, quoted, own, jobs, preview, models, latest, characters } =
     useProduction(loaded, saves);
   // 在别处改过、这里没有写到一半的，直接换成最新的。
   const isOutdated = latest.segment.id !== loaded.shot.segment.id;
@@ -243,6 +277,17 @@ function Ready({
     editor.adopt(latest);
     if (!isOutdated) blocking.adopt(latest.segment);
   });
+  const [replacedBlocking] = useState(() => {
+    const { blocking: own } = loaded.shot.segment;
+    return draft?.blocking && own !== draft.blocking.blocking.trim() ? own : '';
+  });
+  const renewWithDraft = () =>
+    renew({
+      shotId: loaded.shot.id,
+      shot: editor.saved,
+      form: editor.form,
+      blocking: blocking.changed ? blocking.form : null,
+    });
   const videos = jobs?.jobs.filter((job) => job.kind === 'video') ?? [];
   const { asking, openTab, jump, settle } = useShotTabs({
     shotId: loaded.shot.id,
@@ -271,7 +316,9 @@ function Ready({
     read,
     refresh,
     reload,
-    renew,
+    renew: () => renew(null),
+    renewWithDraft,
+    replacedBlocking,
     isOutdated: isOutdated && !isLeaving,
     isLeaving,
     tab,
@@ -343,8 +390,10 @@ function useProduction(loaded: ShotData, saves: Saves) {
     previewUrl(loaded.shot.segment.id),
     loaded.preview.failure,
   );
+  const settings = useLatest(loaded.settings, settingsUrl(loaded.shot.work.id));
   const models = useLatest(loaded.models.data, MODELS_URL, loaded.models.failure);
-  const { read: readShot } = shot;
+  const { read: readShot, problem: shotProblem } = shot;
+  const { read: readSettings, problem: settingsProblem } = settings;
   const { refresh: refreshJobs, read: readJobs } = jobs;
   const { read: readLatestPreview } = preview;
   const { read: readModels } = models;
@@ -386,14 +435,26 @@ function useProduction(loaded: ShotData, saves: Saves) {
     const results = await Promise.all([readJobs(), readPreview()]);
     return results.every(Boolean);
   }, [readJobs, readPreview]);
+  const missesSettings = settingsProblem !== '';
   const refresh = useCallback(async () => {
-    await Promise.all([read(), hasModels || readModels()]);
-  }, [read, hasModels, readModels]);
+    await Promise.all([
+      read(),
+      readShot(),
+      hasModels || readModels(),
+      missesSettings && readSettings(),
+    ]);
+  }, [read, readShot, hasModels, readModels, missesSettings, readSettings]);
+  useEffect(() => onWrite(() => void refresh()), [refresh]);
+  // 角色只在设定那边改，所以回到这个页面时才读。
   const refreshAll = useCallback(async () => {
-    await Promise.all([readShot(), refresh()]);
-  }, [readShot, refresh]);
+    await Promise.all([refresh(), readSettings()]);
+  }, [refresh, readSettings]);
   useRefreshOnReturn(refreshAll);
-  useEffect(() => onWrite(() => void refreshAll()), [refreshAll]);
+  // 别的窗口新建了角色，又加进了这个镜头。
+  const strangers = strangersIn(shot.latest, settings.latest);
+  useEffect(() => {
+    if (strangers) void readSettings();
+  }, [strangers, readSettings]);
   const listed = useListedState(loaded.shot.id);
   const seen = useRef(listed);
   useEffect(() => {
@@ -401,10 +462,11 @@ function useProduction(loaded: ShotData, saves: Saves) {
     const isFirst = seen.current === '';
     if (seen.current === listed) return;
     seen.current = listed;
-    if (!isFirst) void refreshAll();
-  }, [listed, refreshAll]);
+    if (!isFirst) void refresh();
+  }, [listed, refresh]);
   return {
     latest: shot.latest,
+    characters: settings.latest.characters,
     jobs: jobs.latest,
     preview: preview.latest,
     models: models.latest,
@@ -413,11 +475,23 @@ function useProduction(loaded: ShotData, saves: Saves) {
       videoModel: hasPick ? (quote.pick?.videoModel ?? null) : null,
       durationMs: hasFilled ? (quote.filled?.durationMs ?? null) : null,
     },
-    stale: jobs.problem || preview.problem,
+    stale: jobs.problem || preview.problem || shotProblem || settingsProblem,
     failure: jobs.problem || preview.problem || models.problem,
     read,
     refresh,
   };
+}
+
+/** 镜头里提到、但还不认识的角色和造型。都认识时为空。 */
+function strangersIn({ cast, lines }: Shot, { characters }: WorkSettings): string {
+  const known = new Set(
+    characters.flatMap(({ id, looks }) => [id, ...looks.map((look) => look.id)]),
+  );
+  const mentioned = [
+    ...cast.flatMap(({ characterId, lookId }) => [characterId, lookId]),
+    ...lines.map(({ characterId }) => characterId),
+  ];
+  return mentioned.filter((id) => !known.has(id)).join();
 }
 
 /** 要去的标签，以及打开之后移到哪里。 */

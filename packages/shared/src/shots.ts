@@ -256,7 +256,10 @@ export type ShotSummary = Pick<Shot, 'id' | 'number' | 'durationMs' | 'size' | '
   cast: string[];
   lookIds: string[];
   lineCount: number;
+  /** 合成一段的，每个镜头写的都是整段的视频，不能相加。 */
   spending: SpendingByMode;
+  /** 整个生成段一共的，包括段里每个镜头的配音。各段的可以相加：拆开之前一起花的，只算在前面那一段里。 */
+  segmentSpending: SpendingByMode;
 };
 
 export interface Scene extends Versioned {

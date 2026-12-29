@@ -28,6 +28,8 @@ export interface Outcome {
 export interface VersionedFormOptions<T extends Versioned, F extends object> {
   /** 读取成功后得到的内容。 */
   loaded: T;
+  /** 表单一开始就有的、还没保存的内容，例如重新读取之前写的。 */
+  draft?: F | undefined;
   /** 把服务器上的内容变成表单里的样子。 */
   toForm: (data: T) => F;
   /**
@@ -62,6 +64,7 @@ export interface VersionedFormOptions<T extends Versioned, F extends object> {
  */
 export function useVersionedForm<T extends Versioned, F extends object>({
   loaded,
+  draft,
   toForm,
   toChanges,
   send,
@@ -69,7 +72,7 @@ export function useVersionedForm<T extends Versioned, F extends object>({
 }: VersionedFormOptions<T, F>) {
   /** 服务器上已知的内容，保存时用它的版本号。 */
   const [saved, setSaved] = useState(loaded);
-  const [form, setForm] = useState(() => toForm(loaded));
+  const [form, setForm] = useState(() => draft ?? toForm(loaded));
   /** 还不知道结果的保存，都是在 saved 这个版本上提交的。 */
   const [unconfirmed, setUnconfirmed] = useState<Attempt<F>[]>([]);
   /** 别人先改过时，服务器上的最新内容。处理之前不能保存。 */

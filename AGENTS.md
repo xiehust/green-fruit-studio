@@ -52,6 +52,8 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 还没有预算、不能生成的地方都放 `<BudgetMissing>`，管理员当场就能填，存好原来的按钮就能用。页面在写过之后不会自己重新读取的，传 `onSaved`。
 - 一个镜头的画面和台词、生成、记录用 `apps/web/src/shot/ShotInspector.tsx`，只要镜头编号。同一页里还要候选的，外面放 `ShotProvider`，里面用 `ShotTabs` 和 `useShot`，两边看到的才是同一份。标签都一直在页面里，没打开的只是看不见；移到某一处用 `JumpButton` 或 `useJump`，会先打开那个标签。地址后面写 `#` 加编号，打开时也会直接到那里。
 - 分镜页是 `pages/ShotPage.tsx`，`/episodes/:id/shots` 只负责打开要处理的那个镜头。左边的列表是 `shot/ShotList.tsx`，新建、挪动和删除场、镜头都在这里；它和“下一个要处理的”看到的是同一份 `useEpisodeShots`，哪些算要处理的由 `isTodo` 决定。镜头的任务、报价和模型列表可能没读到（`useShot` 里是 `null`），用到它们的地方显示 `NotRead`，不能挡住画面和台词。左边、中间和右边要一起更新：`ShotProvider` 在页面里任何地方写过之后、列表里这个镜头变了之后、回到这个页面时，都会重新读镜头、任务和报价，加了新的内容也放进那里。别处改过的，没有写到一半就直接换上；分法变了要由人来点，付费按钮不能自己变。
+- 只有一个候选的一起选用（`shot/OnlyCandidates.tsx`、`apps/api/src/select-only.ts`）：哪些算，只由 `stages.ts` 的 `onlyCandidate` 决定，界面不另外判断；选用过又取消的不算，那是人看过不要的。服务器锁住这一集再核对，有一段对不上就一段都不选用。
+- 分镜页中间的画面有多大，由 `Compare.tsx` 按剩下的高度算：在画面上面加了一条，或者播放那一行变高了，都要算进 `above` 或那个固定的高度，不然“选用”和“下一个要处理的”会到屏幕外，`select-only.test.ts` 会检查。
 - 几个候选一起放用 `shot/sync-player.ts`，不依赖 React：以有声音的那个为准，别的稍微调快调慢跟上，差不能超过 40 毫秒。读不到的一个记在 `broken` 里，别的不等它。改了它，跑 `e2e/compare.test.ts` 的第一条，它从外面量。候选的编号按生成的先后，数字键和它一致；快捷键在 `useShotKeys.ts`，写字时、打开对话框时和焦点在整集预演里时都不起作用。
 - 一次只放一个声音：能播放出声音的地方都用 `one-sound.ts` 的 `useOneSound`，开始放时别处就停。
 - 开场站位只存文字。图上的位置由 `packages/shared/src/blocking.ts` 从文字读出，读出来再写回去一字不差才算看懂；读的时候给作品里全部角色的名字，出场的人增减之后，已经摆好的才不会重来；自己写的文字看不懂时照样保留，不能悄悄换掉。
