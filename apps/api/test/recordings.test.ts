@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import type { Shot, ShotJobs } from '@green-fruit/shared';
 import { afterEach, beforeEach, expect, test } from 'vitest';
+import { leaveWhileReading } from '../../../test/support/disconnect.ts';
 import { makeRecording } from '../../../test/support/recordings.ts';
 import { FROM_PAGE, type Studio, startStudio } from '../../../test/support/studio.ts';
 import { completeJobs, expectRecordsHaveFiles, settingsClient } from './support.ts';
@@ -219,6 +220,21 @@ test('同时传很多个：收下的都成功，太多的马上拒绝；传完�
   expect(refused.some(({ statusCode }) => statusCode === 429)).toBe(true);
   expect((await upload(shot, bytes)).statusCode).toBe(204);
   expect(await readdir(join(studio.mediaDirectory, '.tmp'))).toEqual([]);
+});
+
+test('正在核对登录时断开的，名额也会还回来', async () => {
+  const { shot } = await me.newReadyShot({ texts: ['你来了。'] });
+  const { lineId, fingerprint } = await lineOf(shot);
+  await studio.app.listen({ host: '127.0.0.1', port: 0 });
+  await leaveWhileReading(studio, {
+    table: 'users',
+    count: 15,
+    path: () =>
+      `/api/lines/${lineId}/recordings?requestId=${crypto.randomUUID()}&fingerprint=${fingerprint}`,
+    cookies: me.cookies,
+    body: Buffer.alloc(1000),
+  });
+  expect((await upload(shot, await makeRecording())).statusCode).toBe(204);
 });
 
 test('传到一半断开的，名额会还回来', async () => {

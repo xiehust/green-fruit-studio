@@ -52,13 +52,21 @@ test('别处刚换过选用时不会覆盖，提示先看最新的', async ({ pa
   await openReadyShot(page, { name: '选用冲突' });
   await generate(page, 1);
   await generate(page, 2);
-  // 刚生成好时还在刷新，等它停下来，不然会自己先看到别处的选用。
-  await page.waitForLoadState('networkidle');
+  // 视频刚做好，这一页可能还会自己再读一次。读到了别处的选用再点，就是看过才换的，不算冲突，所以先不让它读到。
+  const reading = Promise.withResolvers<void>();
+  await page.route('**/api/**', async (route) => {
+    if (route.request().method() === 'GET') await reading.promise;
+    await route.continue();
+  });
+  const selecting = page.waitForResponse('**/api/segments/*/selection');
   const other = await context.newPage();
   await other.goto(page.url());
   await other.getByRole('button', { name: '选用候选 2' }).click();
   await expect(candidate(other, 2)).toContainText('已选用');
+  await expect(candidate(page, 2)).not.toContainText('已选用');
   await page.getByRole('button', { name: '选用候选 1' }).click();
+  await selecting;
+  reading.resolve();
   await expect(page.getByRole('alert')).toContainText('选用的候选刚被改过，没有更换');
   await expect(candidate(page, 2)).toContainText('已选用');
 });

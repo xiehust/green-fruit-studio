@@ -10,6 +10,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import { z } from 'zod';
 import { ApiError } from '../errors.ts';
+import { onClosed } from '../on-closed.ts';
 import { idParamsSchema } from './settings.ts';
 
 const thumbnailQuerySchema = z.strictObject({
@@ -60,7 +61,7 @@ export function mediaRoutes(
     reply.header('etag', tag).header('cache-control', 'private, no-cache');
     if (request.headers['if-none-match'] === tag) return reply.code(304).send();
     const gone = new AbortController();
-    reply.raw.once('close', () => gone.abort());
+    onClosed(reply, () => gone.abort());
     try {
       const media = { id, contentType: file.content_type };
       const bytes = await thumbnails.read(media, { width, atMs: at }, gone.signal);
