@@ -8,7 +8,7 @@ import {
   type TextRequest,
   type TextResult,
 } from '@green-fruit/models';
-import { textRuntimeFromEnv } from '@green-fruit/models/text';
+import { modelRuntimeFromEnv } from '@green-fruit/models/sand-ai';
 import { INTEGER_MAX, readSource, SAMPLE_SCRIPT, shotsOf } from '@green-fruit/shared';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import { simulatedAnswer } from '../../../test/support/breakdowns.ts';
@@ -32,7 +32,7 @@ let me: ScriptClient;
 let settings: ReturnType<typeof settingsClient>;
 beforeAll(async () => {
   studio = await startStudio({
-    config: { text: textRuntimeFromEnv({ MODEL_ALLOWED_HOSTS: HOST }) },
+    config: { models: modelRuntimeFromEnv({ MODEL_ALLOWED_HOSTS: HOST }) },
   });
   const client = await studio.signedIn('owner', 'admin');
   me = scriptClient(client);
@@ -58,6 +58,9 @@ async function submitReal(
   const { paragraphs } = await me.readEpisode(ids[0] ?? '');
   return { work, ids, good: (await simulatedAnswer(readSource(paragraphs))) as Answer };
 }
+/** 漏掉第一句台词时，写给模型的说明。 */
+const MISSED =
+  '这一句是不是台词？第 7 段：“这么晚，还有车吗？”。先确认是不是漏了，漏了就放进 lines；确实没有人说的，才把这一段写进 notDialogue';
 type Answer = { scenes: { shots: { lines: unknown[] }[] }[] };
 const without = (answer: Answer, count: number): Answer => {
   const changed = structuredClone(answer);
@@ -144,7 +147,7 @@ test('不合格时带着具体的错误重问一次，两次的用量都记下',
   // 原来的内容在最前面不变，供应商能用上缓存。
   expect(second?.user.startsWith(first?.user ?? '')).toBe(true);
   expect(second?.user).toContain(JSON.stringify(without(good, 1)));
-  expect(second?.user).toContain('第 7 段的台词“这么晚，还有车吗？”没有镜头念');
+  expect(second?.user).toContain(MISSED);
   const job = await jobOf(ids[0]);
   expect(job).toMatchObject({
     status: 'succeeded',
@@ -161,8 +164,8 @@ test('两次都不合格：用丢得少的那次，写明哪里不对，只重�
   await runBreakdowns(studio, model);
   expect(requests).toHaveLength(2);
   const draft = await me.latest(ids[0] ?? '');
-  expect(draft.problems).toEqual(['第 7 段的台词“这么晚，还有车吗？”没有镜头念']);
-  expect(draft.issues.filter((issue) => issue.code === 'missing_line')).toHaveLength(1);
+  expect(draft.problems).toEqual([MISSED]);
+  expect(draft.issues.filter((issue) => issue.code === 'possible_line')).toHaveLength(1);
 });
 
 test.each<[string, Reply[], string, number]>([

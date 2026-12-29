@@ -2,12 +2,13 @@ import {
   addCents,
   estimateUsage,
   maxBreakdownCents,
+  modeOf,
   SPEECH_MODEL,
   textCents,
-  VIDEO_MODEL,
 } from '@green-fruit/models';
 import { INTEGER_MAX } from '@green-fruit/shared';
 import { expect, test } from 'vitest';
+import { H3 } from './fixtures.ts';
 
 test.each([
   ['', 0, 0],
@@ -31,7 +32,7 @@ test.each([
   [4, 9, 280],
   [15, 9, 830],
 ])('视频 %d 秒、%d 张图是 %d 分：每秒 0.5 元，超过 5 张后每张 0.2 元', (seconds, images, cents) => {
-  expect(VIDEO_MODEL.cents({ seconds, images })).toBe(cents);
+  expect(modeOf(H3, null).cents({ seconds, images })).toBe(cents);
 });
 
 const PRICE = { inputPerMillionCents: 1_000_000, outputPerMillionCents: 2_000_000 };

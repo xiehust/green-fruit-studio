@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { crc32 } from 'node:zlib';
-import type { FormatLevel, Protocol } from '@green-fruit/shared';
+import type { FormatLevel, TextProtocol } from '@green-fruit/shared';
 
 /** 前三种由各家的写法表示，其余的原样作为停止原因发出去。 */
 type Finish = 'complete' | 'truncated' | 'refused' | (string & {});
@@ -194,10 +194,10 @@ const bedrock: Encoding = {
   error: ({ type, message }) => awsEvent(type, { message }, 'exception'),
 };
 
-const ENCODINGS: Record<Protocol, Encoding> = { openai, anthropic, bedrock };
+const ENCODINGS: Record<TextProtocol, Encoding> = { openai, anthropic, bedrock };
 
 /** 各家按同样的意思返回错误时的写法。 */
-export function errorBody(protocol: Protocol, type: string, message: string) {
+export function errorBody(protocol: TextProtocol, type: string, message: string) {
   if (protocol === 'openai') return { error: { message, type, code: type, param: null } };
   if (protocol === 'anthropic') return { type: 'error', error: { type, message } };
   return { message };
@@ -206,12 +206,12 @@ export function errorBody(protocol: Protocol, type: string, message: string) {
 /**
  * 假的供应商，只监听本机。respond 决定怎样回答每一次请求，可以随时换。
  */
-export async function startTextProvider(protocol: Protocol, fixedPort = 0) {
+export async function startTextProvider(protocol: TextProtocol, fixedPort = 0) {
   const encoding = ENCODINGS[protocol];
   const requests: ReceivedRequest[] = [];
   const state = {
     connections: 0,
-    respond: (_request: ReceivedRequest): Answer => ({ text: '{}' }),
+    respond: (_request: ReceivedRequest): Answer | Promise<Answer> => ({ text: '{}' }),
   };
 
   async function handle(request: IncomingMessage, response: ServerResponse) {
@@ -224,7 +224,7 @@ export async function startTextProvider(protocol: Protocol, fixedPort = 0) {
       level: encoding.levelOf(parsed),
     };
     requests.push(received);
-    const answer = state.respond(received);
+    const answer = await state.respond(received);
     if ('delayMs' in answer) await sleep(answer.delayMs);
 
     if ('status' in answer) {
@@ -289,7 +289,7 @@ export async function startTextProvider(protocol: Protocol, fixedPort = 0) {
     requests,
     /** 一共收到过几次连接，包括没有发请求就断开的。 */
     connections: () => state.connections,
-    respondWith(respond: Answer | ((request: ReceivedRequest) => Answer)) {
+    respondWith(respond: Answer | ((request: ReceivedRequest) => Answer | Promise<Answer>)) {
       requests.length = 0;
       state.respond = typeof respond === 'function' ? respond : () => respond;
     },

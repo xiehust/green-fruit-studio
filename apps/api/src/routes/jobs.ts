@@ -10,16 +10,19 @@ import {
   transitions,
 } from '@green-fruit/jobs';
 import type { MediaStore } from '@green-fruit/media';
-import { SPEECH_MODEL, VIDEO_MODEL, type VideoInput } from '@green-fruit/models';
+import { SPEECH_MODEL, type VideoInput } from '@green-fruit/models';
+import { accountOf, type ModelRuntime } from '@green-fruit/models/sand-ai';
 import { listSimulatedVideos } from '@green-fruit/models/simulated';
 import {
   type Job,
   receivedDecisionSchema,
   resolutionSchema,
+  resumeSchema,
   type ShotJobs,
   SPEECH_SCENARIOS,
   type SpendingByMode,
   speechSubmissionSchema,
+  stopWaitingSchema,
   type VendorClue,
   videoSubmissionSchema,
   type WorkJobs,
@@ -41,7 +44,7 @@ import { findWork, idParamsSchema } from './settings.ts';
 /** 配音和视频的提交、查看和人工处理。实际执行在后台任务进程里。 */
 export function jobRoutes(
   app: FastifyInstance,
-  { db, media }: { db: Kysely<Database>; media: MediaStore },
+  { db, media, runtime }: { db: Kysely<Database>; media: MediaStore; runtime: ModelRuntime },
 ) {
   app.get('/api/shots/:id/jobs', async (request): Promise<ShotJobs> => {
     return readShotJobs(db, idParamsSchema.parse(request.params).id);
@@ -88,19 +91,28 @@ export function jobRoutes(
 
   app.post('/api/segments/:id/videos', async (request, reply): Promise<Job> => {
     const { id } = idParamsSchema.parse(request.params);
-    const { requestId, fingerprint, scenario } = videoSubmissionSchema.parse(request.body);
+    const { requestId, fingerprint, mode, scenario } = videoSubmissionSchema.parse(request.body);
     if (!(await isSubmitted(db, requestId))) {
       const content = await readSegment(db, id);
-      const { preview, job } = quoteVideo(content);
+      const { preview, job } = await quoteVideo(db, runtime, content);
       if (!job) {
         throw new ApiError(409, 'not_ready', `现在不能生成：${preview.problems.join('；')}`);
       }
-      if (preview.quote?.fingerprint !== fingerprint) throw quoteChanged();
+      const offer = mode ? preview.offers.find((one) => one.mode === mode) : preview.offers[0];
+      if (!offer) {
+        const message = `${preview.modelLabel} 没有这种生成方式，请重新选择`;
+        throw new ApiError(400, 'invalid_input', message);
+      }
+      if (offer.fingerprint !== fingerprint) throw quoteChanged();
       await submit(db, {
         requestId,
         workId: content.workId,
         userId: currentUser(request).id,
-        model: VIDEO_MODEL,
+        model: content.videoModel,
+        providerId: job.providerId,
+        ...(content.videoModel.simulated
+          ? {}
+          : { pending: { segmentId: id, jobIds: job.pendingIds } }),
         jobs: [
           {
             item: '',
@@ -110,7 +122,8 @@ export function jobRoutes(
             lineId: null,
             shotNumber: job.shot.number,
             input: { ...job.input, scenario },
-            estimatedCents: job.cents,
+            estimatedCents: offer.cents,
+            videoMode: offer.mode,
           },
         ],
       });
@@ -131,6 +144,10 @@ export function jobRoutes(
   app.post('/api/jobs/:id/cancel', async (request): Promise<Job> => {
     const job = await findJob(db, idParamsSchema.parse(request.params).id);
     const userId = currentUser(request).id;
+    if (job.status === 'submitted' && !job.canCancel && !job.cancelRequested) {
+      const message = `${job.modelLabel} 没有取消接口，提交之后不能取消，生成好会按实际用量收费`;
+      throw new ApiError(409, 'not_ready', message, { latest: job });
+    }
     const accepted =
       job.status === 'cancelled' ||
       job.cancelRequested ||
@@ -139,6 +156,42 @@ export function jobRoutes(
     const latest = await findJob(db, job.id);
     // 只有还在排队的能取消。正在提交时不行，因为不知道供应商收到没有。
     if (!accepted && !latest.cancelRequested) throw movedOn(latest, '不能取消');
+    return latest;
+  });
+
+  /** 一直查不到结果时，人决定不再等，不让它永远占着预算。 */
+  app.post('/api/jobs/:id/stop-waiting', async (request): Promise<Job> => {
+    const job = await findJob(db, idParamsSchema.parse(request.params).id);
+    const { charged } = stopWaitingSchema.parse(request.body);
+    if (!charged && job.canStopWaiting && job.mayStillCharge) {
+      const message =
+        '供应商没有取消接口，任务可能还在它那边，现在没有扣费不等于以后不会扣。可以先按已经扣费记账结束，以后有了结果再接着查，会按实际用量重新结算';
+      throw new ApiError(409, 'not_ready', message, { latest: job });
+    }
+    const stopped = await transitions.stopWaiting(db, job, charged, currentUser(request).id);
+    const latest = await findJob(db, job.id);
+    if (!stopped) throw movedOn(latest, '没有结束。请看过最新的情况再决定');
+    return latest;
+  });
+
+  /** 由人结束之后，又想接着查：供应商没有取消接口，结束之后仍可能生成好并扣费。 */
+  app.post('/api/jobs/:id/resume', async (request): Promise<Job> => {
+    const job = await findJob(db, idParamsSchema.parse(request.params).id);
+    const { providerJobId } = resumeSchema.parse(request.body);
+    if (!job.canResume) throw movedOn(job, '不能接着查');
+    if (!providerJobId && !job.providerJobId) {
+      throw new ApiError(400, 'invalid_input', '请填写供应商编号');
+    }
+    const isNew = providerJobId !== undefined && providerJobId !== job.providerJobId;
+    // 已经在查这个编号，没有要改的。
+    if (!isNew && job.status === 'submitted') return job;
+    if (isNew) await requireNobodyWaiting(db, job.id);
+    const claim = isNew ? { providerJobId, account: await readAccount(db, job.id) } : null;
+    const resumed = await transitions
+      .resumeWaiting(db, job, claim, currentUser(request).id)
+      .catch(explainTakenId);
+    const latest = await findJob(db, job.id);
+    if (!resumed) throw movedOn(latest, '没有接着查');
     return latest;
   });
 
@@ -185,20 +238,10 @@ export function jobRoutes(
     if (resolution.action === 'provider_id' && job.kind !== 'video') {
       throw new ApiError(400, 'invalid_input', '配音没有供应商编号，不能接着查');
     }
-    if (resolution.action === 'provider_id') {
-      // 正在提交的任务也还没有编号。这时填的编号可能是它的，填错就会取走它的结果。
-      const [waiting] = await readSubmitting(db, job.id);
-      if (waiting) {
-        const message = `镜头 ${waiting.shot_number} 正在等供应商给编号，你填的可能是它的。请等它有了结果再填，一般不到一分钟`;
-        throw new ApiError(409, 'not_ready', message);
-      }
-    }
+    if (resolution.action === 'provider_id') await requireNobodyWaiting(db, job.id);
     const resolved = await transitions
-      .resolveUnknown(db, job, resolution, currentUser(request).id)
-      .catch((error) => {
-        if (!violatesUnique(error, 'jobs_provider_job_unique')) throw error;
-        throw new ApiError(409, 'invalid_input', '这个供应商编号已经属于另一个任务，请核对');
-      });
+      .resolveUnknown(db, job, resolution, currentUser(request).id, await readAccount(db, job.id))
+      .catch(explainTakenId);
     const latest = await findJob(db, job.id);
     if (!resolved) throw movedOn(latest, '不用再处理');
     return latest;
@@ -212,10 +255,11 @@ export function jobRoutes(
     const { id } = idParamsSchema.parse(request.params);
     const row = await db
       .selectFrom('jobs')
-      .select(['kind', 'simulated', 'input'])
+      .select(['kind', 'model', 'simulated', 'input'])
       .where('id', '=', id)
       .executeTakeFirst();
     if (!row) throw noJob();
+    // 真实的 MAGI-2 没有列出任务的接口，只能请人到控制台找，见任务的 whereToFindId。
     if (row.kind !== 'video' || !row.simulated) return [];
     const { from, to } = await db
       .selectFrom('job_events')
@@ -231,7 +275,7 @@ export function jobRoutes(
     const isWaitedFor = (clue: VendorClue) =>
       waiting.some(({ since }) => since !== null && Date.parse(clue.receivedAt) >= since.getTime());
     const { durationSeconds, aspectRatio } = (row.input as VideoInput).request;
-    const clues = (await listSimulatedVideos(db, { from, to })).filter(
+    const clues = (await listSimulatedVideos(db, { model: row.model, from, to })).filter(
       (clue) =>
         clue.durationSeconds === durationSeconds &&
         clue.aspectRatio === aspectRatio &&
@@ -242,6 +286,7 @@ export function jobRoutes(
       .selectFrom('jobs')
       .select('provider_job_id')
       .where('simulated', '=', true)
+      .where('model', '=', row.model)
       .where(
         'provider_job_id',
         'in',
@@ -267,6 +312,30 @@ const readSubmitting = (db: Kysely<Database>, except: string) =>
     .where('jobs.id', '<>', except)
     .groupBy('jobs.id')
     .execute();
+
+/** 正在提交的任务也还没有编号。这时填的编号可能是它的，填错就会取走它的结果。 */
+async function requireNobodyWaiting(db: Kysely<Database>, except: string) {
+  const [waiting] = await readSubmitting(db, except);
+  if (!waiting) return;
+  const message = `镜头 ${waiting.shot_number} 正在等供应商给编号，你填的可能是它的。请等它有了结果再填，一般不到一分钟`;
+  throw new ApiError(409, 'not_ready', message);
+}
+
+/** 这个任务的供应商，现在的密钥属于哪个账户。人填的编号是在这个账户里找到的。模拟的为 null。 */
+async function readAccount(db: Kysely<Database>, jobId: string): Promise<string | null> {
+  const row = await db
+    .selectFrom('jobs')
+    .innerJoin('providers', 'providers.id', 'jobs.provider_id')
+    .select('providers.key_nonce')
+    .where('jobs.id', '=', jobId)
+    .executeTakeFirst();
+  return row ? accountOf(row) : null;
+}
+
+function explainTakenId(error: unknown): never {
+  if (!violatesUnique(error, 'jobs_provider_job_unique')) throw error;
+  throw new ApiError(409, 'invalid_input', '这个供应商编号已经属于另一个任务，请核对');
+}
 
 const readShotJobs = (db: Kysely<Database>, shotId: string): Promise<ShotJobs> =>
   readConsistently(db, async (snapshot) => {
@@ -302,7 +371,11 @@ async function isSubmitted(db: Kysely<Database>, requestId: string): Promise<boo
 
 const submit = (...args: Parameters<typeof submitJobs>) =>
   submitJobs(...args).catch((error) => {
-    if (error instanceof SubmissionError) throw new ApiError(409, error.code, error.message);
+    if (error instanceof SubmissionError) {
+      throw error.code === 'quote_changed'
+        ? quoteChanged()
+        : new ApiError(409, error.code, error.message);
+    }
     if (violatesUnique(error, 'jobs_one_pending_speech_per_line')) throw speechPending();
     // 报价之后、写入之前，镜头或台词刚好被删掉了。
     if (violatesForeignKey(error)) throw quoteChanged();
@@ -315,7 +388,11 @@ const speechPending = () =>
 const noJob = () => new ApiError(404, 'not_found', '没有这个任务');
 
 const quoteChanged = () =>
-  new ApiError(409, 'quote_changed', '内容或价格刚刚变了，没有提交。请看过最新的报价再确认');
+  new ApiError(
+    409,
+    'quote_changed',
+    '内容、价格，或者还没有结果的任务刚刚变了，没有提交。请看过最新的报价再确认',
+  );
 
 const movedOn = (latest: Job, what: string) =>
   new ApiError(409, 'job_moved_on', `任务的状态已经变了，${what}`, { latest });

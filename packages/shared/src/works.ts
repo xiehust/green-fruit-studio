@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { Budget } from './jobs.ts';
 import { INTEGER_MAX, saveIdSchema, textSchema, versionSchema } from './text.ts';
+import { type VideoMode, videoModelSchema, videoModeSchema } from './video-models.ts';
 
 /** 画幅，建好后不能改。 */
 export const ASPECT_RATIOS = ['16:9', '9:16'] as const;
@@ -37,6 +38,10 @@ const editableFields = {
     .min(0, '预算上限不能小于 0')
     .max(BUDGET_LIMIT_MAX_CENTS, '预算上限过大')
     .nullable(),
+  /** 默认的视频模型，取自 /api/video-models。 */
+  videoModel: videoModelSchema,
+  /** 默认的生成方式，每次提交时可以改。模型没有这种方式时不起作用。 */
+  videoMode: videoModeSchema,
 };
 
 export const newWorkInputSchema = z.strictObject({
@@ -45,6 +50,8 @@ export const newWorkInputSchema = z.strictObject({
   ...editableFields,
   aspectRatio: z.enum(ASPECT_RATIOS, '请选择画幅'),
   budgetLimitCents: editableFields.budgetLimitCents.optional(),
+  videoModel: editableFields.videoModel.optional(),
+  videoMode: editableFields.videoMode.optional(),
 });
 export type NewWorkInput = z.input<typeof newWorkInputSchema>;
 
@@ -65,6 +72,10 @@ export interface Work {
   styleType: StyleType;
   styleDescription: string;
   budgetLimitCents: number | null;
+  /** 默认的视频模型。单个生成段可以另选。 */
+  videoModel: string;
+  /** 默认的生成方式。 */
+  videoMode: VideoMode;
   /** 每次修改加 1。修改时要带上读到的版本号。 */
   version: number;
   /** 产生当前版本的那次保存的编号。新建时就是 requestId。 */

@@ -99,6 +99,22 @@ export interface DraftCharacter {
   lookId: string | null;
 }
 
+/** 一段原文为什么不用拍。 */
+export const OMIT_REASONS = ['title', 'heading', 'cast', 'sound', 'note', 'unfilmable'] as const;
+export type OmitReason = (typeof OMIT_REASONS)[number];
+export const OMIT_REASON_LABELS: Record<OmitReason, string> = {
+  title: '集名或剧名',
+  heading: '场次标题',
+  cast: '人物表',
+  sound: '只有声音',
+  note: '给剧组看的说明',
+  unfilmable: '画面拍不出来',
+};
+export interface OmittedParagraph {
+  paragraph: number;
+  why: OmitReason;
+}
+
 export interface BreakdownContent {
   title: string;
   nextId: number;
@@ -108,8 +124,9 @@ export interface BreakdownContent {
   props: string[];
   /** 主人标成“不要”的段落。 */
   skipped: number[];
-  /** 模型说明不用镜头的段落，和它认为不是台词的段落。只用来在提醒里写清楚，由主人决定。 */
-  withoutShot: number[];
+  /** 模型写明不用拍的段落，和为什么。合成一条提醒，由主人决定。 */
+  withoutShot: OmittedParagraph[];
+  /** 模型写明里面的话（或者剩下的字）不是台词的段落。 */
   notDialogue: number[];
   /** 主人看过、决定不用处理的问题。 */
   dismissed: string[];

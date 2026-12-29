@@ -1,5 +1,5 @@
 import { transitions } from '@green-fruit/jobs';
-import { textRuntimeFromEnv } from '@green-fruit/models/text';
+import { modelRuntimeFromEnv } from '@green-fruit/models/sand-ai';
 import {
   dismissalOf,
   type EpisodeProgress,
@@ -27,7 +27,7 @@ let me: ReturnType<typeof settingsClient>;
 let scripts: ScriptClient;
 beforeEach(async () => {
   const started = await startStudio({
-    config: { text: textRuntimeFromEnv({ MODEL_ALLOWED_HOSTS: '127.0.0.1:9' }) },
+    config: { models: modelRuntimeFromEnv({ MODEL_ALLOWED_HOSTS: '127.0.0.1:9' }) },
   });
   studio = started;
   onTestFinished(() => started.stop());

@@ -1,9 +1,10 @@
 import type { Database } from '@green-fruit/db';
-import { snapshotHash } from '@green-fruit/models';
+import { snapshotHash, type VideoModel } from '@green-fruit/models';
+import { checkVideoModel, type ModelRuntime } from '@green-fruit/models/sand-ai';
 import type { Candidate, ShotProgress, ShotStage } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
 import { compareCandidates, listCandidates } from './candidates.ts';
-import { quoteVideo } from './quotes.ts';
+import { assembleQuote, type VideoQuote } from './quotes.ts';
 import type { SegmentContent } from './segments.ts';
 
 /** 一段做到了哪一步。同一段里的镜头都一样。 */
@@ -12,12 +13,23 @@ export type SegmentStage = Pick<ShotProgress, 'stage' | 'reasons' | 'videoId' | 
 /** 每段做到了哪一步。要在 readConsistently 里调用。 */
 export async function readStages(
   db: Kysely<Database>,
+  runtime: ModelRuntime,
   contents: ReadonlyMap<string, SegmentContent>,
 ): Promise<Map<string, SegmentStage>> {
   const made = await readMadeStages(db, contents);
-  return new Map(
-    [...contents].map(([id, content]) => [id, made.get(id) ?? stageOfUnmade(content)]),
-  );
+  const unmade = [...contents].filter(([id]) => !made.has(id));
+  // 每个模型只查一次能不能用。模型只有几个，所以查询次数不随镜头增加。
+  const accesses = new Map<VideoModel, Awaited<ReturnType<typeof checkVideoModel>>>();
+  for (const model of new Set(unmade.map(([, { videoModel }]) => videoModel))) {
+    accesses.set(model, await checkVideoModel(db, runtime, model));
+  }
+  const stages = unmade.flatMap(([id, content]) => {
+    const access = accesses.get(content.videoModel);
+    return access
+      ? [[id, stageOfUnmade(assembleQuote(runtime, content, { access }))] as const]
+      : [];
+  });
+  return new Map([...made, ...stages]);
 }
 
 /**
@@ -78,8 +90,7 @@ const changesOf = (candidate: Candidate | undefined) => [
 ];
 
 /** 还没有候选的，看差哪一步。 */
-function stageOfUnmade(content: SegmentContent): SegmentStage {
-  const { preview, unfilled, unspoken } = quoteVideo(content);
+function stageOfUnmade({ preview, unfilled, unspoken }: VideoQuote): SegmentStage {
   const at = (stage: ShotStage, reasons: string[] = []) => ({
     stage,
     reasons,

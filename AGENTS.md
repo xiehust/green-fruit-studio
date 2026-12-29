@@ -55,10 +55,10 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 调用外部程序时只传它需要的环境变量，不把整个 `process.env` 交出去，里面有主密钥和数据库密码。
 - 媒体文件只通过 `@green-fruit/media` 读写，视频之类的大文件传流，不整个读进内存。先 `write` 写好文件，再在事务里加 `media_files` 记录；写库出错时不删文件。来自外部的图片（包括 AI 生成的）都先过 `inspectImage`，音频和视频先过 `inspectAudioVideo`。引用媒体文件的新表要加进 `clean-media.ts`。
 - 删除媒体文件只用 `packages/jobs` 的 `removeIfUnreferenced`，不直接调用 `media.remove`。它在删之前马上用一条查询核对全部记录，有任何记录引用就不删；分几次读会漏掉正在移动的引用。查不出来、拿不准的都留下，以后由 `media:clean` 清理。不通过外键、直接记下文件编号的新表，要加进 `findUnreferenced`。换掉一个结果之前，先确认新的更好（`keepRejected`）。
-- 生成任务的状态只用 `packages/jobs` 的 `transitions` 改：先核对现在的状态，再在同一个事务里改状态、费用并留下记录。联系供应商之前必须先 `startSubmitting`；供应商的错误只有 `RejectedError` 表示确定没有执行，其他都当作不知道结果，标为状态不明，不自动重交。先联系供应商、再写回来的步骤，都传入发出请求时的任务（`Sent`），状态和编号变了就丢弃（[ADR 0006](docs/adr/0006-no-automatic-resubmission.md)、[ADR 0010](docs/adr/0010-jobs-are-the-only-ledger.md)）。
+- 生成任务的状态只用 `packages/jobs` 的 `transitions` 改：先核对现在的状态，再在同一个事务里改状态、费用并留下记录。联系供应商之前必须先 `startSubmitting`；供应商的错误只有 `RejectedError` 和 `RetryLaterError` 表示确定没有执行：前者结束任务，后者回到排队自动再试。其他都当作不知道结果，标为状态不明，不自动重交；只有供应商书面保证重复提交只算一次的（`repeatable`），才在限定时间内用同一个账户再交。先联系供应商、再写回来的步骤，都传入发出请求时的任务（`Sent`），状态和编号变了就丢弃（[ADR 0006](docs/adr/0006-no-automatic-resubmission.md)、[ADR 0010](docs/adr/0010-jobs-are-the-only-ledger.md)）。
 - 拿到供应商结果之后，只能用 `apps/worker/src/results.ts` 的 `saveResult` 保存；没有编号的先 `receiveResult`。不要在别处写文件后直接入库，否则中途失败会丢掉已经付费的结果。接真实接口前先看[清单](docs/real-models.md)。
 - 提交会花钱的请求都要经过 `submitJobs`，由它检查并占用预算。界面带上看过的报价的指纹，内容或价格变了就不提交。提交时把完整快照存进 `jobs.input`，执行时只读它，不读镜头现在的内容。
-- 剧本的原文写入后不改。拆分稿里的台词只存在原文的哪里，文字用 `lineText` 取；要改拆分稿，就在 `breakdown.ts` 加一种操作，在 `breakdown-edit.ts` 实现，不接受整份内容。认段落、核对和编辑都是 `packages/shared` 里的纯函数，界面和服务器用同一份。认格式时拿不准就当作叙述（`maybe` 或 `text`），由模型决定并列出来，不要悄悄当成标题或改掉模型的回答；容易认错的写法加进 `test/support/random.ts` 的 `TRICKY`。加了新的操作或问题，也加进 `test/support/breakdowns.ts` 的随机操作：它检查原文不会丢、台词不会变，每个处理办法都真的有用（[ADR 0015](docs/adr/0015-breakdowns-point-at-the-script.md)）。
+- 剧本的原文写入后不改。拆分稿里的台词只存在原文的哪里，文字用 `lineText` 取；要改拆分稿，就在 `breakdown.ts` 加一种操作，在 `breakdown-edit.ts` 实现，不接受整份内容。核对和编辑都是 `packages/shared` 里的纯函数，界面和服务器用同一份。模型来读、程序来审：哪些是标题和台词、谁说的，都听模型的，程序不猜也不改，只保证引用逐字一致，并按冒号、引号和括号的位置逐字对账，没有去处的字列出来问主人。发现认不出的写法时，不要加认词的规则，把它加进 `test/support/random.ts` 的 `TRICKY`，看它会不会被问到；猜格式的规则只给模拟的模型用（`packages/models/src/format-rules.ts`）。加了新的操作或问题，也加进 `test/support/breakdowns.ts` 的随机操作：它检查原文不会丢、台词不会变，每个处理办法都真的有用（[ADR 0015](docs/adr/0015-breakdowns-point-at-the-script.md)）。
 - 模型拆剧本的回答只由 `packages/models` 的 `readAnswer` 读取，它不相信任何字段。改了提示词或格式，就把 `BREAKDOWN_PROMPT_VERSION` 加 1。拆分任务的回答先用 `saveAnswer` 存下，再由 `concludeBreakdown` 建成拆分稿；存下之前，核对出什么错都不能抛出。它没有“状态不明”，中断就是失败；一直处理不了的，`recoverInterrupted` 试满次数后也标为失败。花费按 `job_answers` 里每一次的用量逐次算，没有给用量的按一次预计。
 - 上传的剧本只用 `apps/api/src/script-file-thread.ts` 的 `readUploadedScript` 读：解析在单独的线程里，超过时间就结束。`script-files.ts` 限制解压后的大小、标签的个数和层数，并拒绝 DOCTYPE。
 - 用正则处理用户的文字之前先限制长度，不写连着的两段 `\s*`，也不在循环里反复找到行尾：接口服务只有一个线程，算几秒就会挡住所有人。加了新的，在 `script.test.ts` 的“特别长”里加一条。循环里找名字用 `mentionFinder`，不反复调用 `mentionedNames`；新的问题和办法会在 `breakdown-limits.test.ts` 里用到上限的拆分稿试一遍，编号里不要接上个数不定的内容。
@@ -66,13 +66,15 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 候选就是成功的任务，不另存一份。选用（`selections`）和“继续用”的确认（`accepted_changes`）只增不改，都不影响 `version`。
 - 有没有过期每次现算，不存状态：`compareSegments` 比较任务快照和现在的内容。镜头、场、定稿或作品加了会写进提示词、或会发给模型的字段时，也要加进去；换上或加进来的东西，把它自己的内容用 `within` 记下，否则确认之后再改不会提示。并在 `candidates.test.ts` 的两张表里各加一条：会过期的，和不该过期的（[ADR 0011](docs/adr/0011-expiry-is-computed-from-snapshots.md)）。
 - 一次要看很多镜头时，用 `readStages` 或 `readSegments` 一批读完，不要一个镜头一个镜头地查；查询次数不能随数量增加，`home-speed.test.ts` 会检查。`jobs.snapshot_hash` 只用来跳过没有改动的候选，不能拿它判断过期：不同时照样用 `compareSegments` 细看。
-- 接新的模型时实现 `VideoVendor` 或 `SpeechVendor`，登记在 `packages/models/src/registry.ts`，`simulated` 填 `false`。模拟的花费和真实的分开算，界面上凡是模拟的金额都要写明“模拟，没有花钱”。
+- 接新的模型时实现 `VideoVendor` 或 `SpeechVendor`，登记在 `packages/models/src/registry.ts`，`simulated` 填 `false`。视频按任务自己的模型、生成方式和供应商（`provider_id`）处理，用 `videoModelOf` 和 `modeOf` 找，不能假定只有一个模型。照着 `packages/models/src/sand-ai` 写，并在 `test/support` 加一个按官方文档写的假服务器。模拟的花费和真实的分开算，界面上凡是模拟的金额都要写明“模拟，没有花钱”。
+- 示例作品的插画和“模拟画面”的标记由 `apps/worker/art` 里的程序画出，画好的图片提交进仓库。不要直接改图片：改程序，再执行 `npm run demo:draw`（用 Playwright 的 Chromium），把图片一起提交。只用自己写的画法，不放第三方图片。
+- 模拟视频（`packages/models/src/simulated`）和真的供应商一样，只从提示词得知每张图是什么。改了提示词的拼法，`simulated-direction.test.ts` 会查出它看不懂的地方。
 - 金额一律是以分为单位的整数，字段名以 `Cents` 结尾。
 - 用户输入的文字用 `textSchema()`，整数要有上限，否则会在写库时才出错。
 - 迁移只能追加，已合并的不改；同时更新 `packages/db/src/schema.ts`。
 - 服务器自己的密钥（数据库密码、`SESSION_SECRET`、主密钥 `SECRETS_KEY`）只从环境变量读取，新变量写进 `.env.example`（不含真实值）。日志和错误信息里不能出现密钥、密码和它们的哈希。
 - 供应商的密钥由主人在网页里填，加密存在 `providers` 表（[ADR 0013](docs/adr/0013-provider-keys-in-database.md)）。只用 `@green-fruit/models/text` 的 `sealKey` 写、`connectionOf` 读，解密后只留在内存里；接口只返回末 4 位。密钥会发到哪里（接口类型、鉴权方式、地址、区域）写在附加的校验内容里，增加会影响去向的设置时，也要加进去，并要求重新填密钥。
-- 访问由人填写的地址，只用 `packages/models/src/text/connection.ts` 的 `withConnection`，不直接用 `fetch`：它在建立连接时检查实际的 IP，不跟随跳转。
+- 访问由人填写的地址，只用 `packages/models/src/text/connection.ts` 的 `withConnection`，不直接用 `fetch`：它在建立连接时检查实际的 IP，不跟随跳转。供应商返回的下载地址也一样，还要先用 `downloadProblem` 核对域名。
 - 使用文字模型：用 `openDefaultTextModel` 打开某个用途的默认模型，再调用 `generateJson`。它不自动重试；错误是 `TextModelError`，`hint` 可以直接显示。模型运行之后才失败的，也可能用 400 之类的状态码返回；拿不准时当成可能已经扣费（`interrupted`），不自动再发。停止原因只有认识的才算写完。供应商的原文不能放进 `hint`、日志或 `cause`，因为有的供应商会把请求头写进去。用过模型的任务要用外键引用 `text_models (id)`，不级联删除，这样用过的就只能停用。
 - 文字模型的 `format_level`（哪一级格式约束能用）和 `last_test` 由系统记录，不影响 `version`；只用 `recordObservation` 写，它会锁住供应商、核对版本没有变。改了连接方式或模型名就清空。
 - 接新的文字接口时实现 `Protocol`（`packages/models/src/text/protocol.ts`），并加进 `test/support/text-provider.ts` 的假供应商，`text-model.test.ts` 里的全部情况会自动对它再跑一遍。不发 `temperature` 之类的参数，新模型会拒绝。

@@ -17,6 +17,7 @@ import type {
   ScriptFormat,
   ShotSize,
   StyleType,
+  VideoMode,
 } from '@green-fruit/shared';
 import type { ColumnType, Generated, JSONColumnType } from 'kysely';
 
@@ -58,6 +59,10 @@ export interface WorksTable {
   style_type: StyleType;
   style_description: string;
   budget_limit_cents: number | null;
+  /** 默认的视频模型，见 @green-fruit/models 的 VIDEO_MODELS。 */
+  video_model: Generated<string>;
+  /** 默认的生成方式。 */
+  video_mode: Generated<VideoMode>;
   /** 最近一次分给镜头的编号。 */
   last_shot_number: Generated<number>;
   version: Generated<number>;
@@ -186,6 +191,8 @@ export interface SegmentsTable {
   work_id: Fixed<string>;
   scene_id: Fixed<string>;
   blocking: Generated<string>;
+  /** 单独选的视频模型。null 表示用作品的默认模型。 */
+  video_model: string | null;
   version: Generated<number>;
   save_id: string;
   created_at: CreatedAt;
@@ -269,12 +276,22 @@ export interface JobsTable {
   status: JobStatus;
   problem: Generated<string>;
   provider_job_id: string | null;
-  provider_status: 'queued' | 'running' | null;
+  provider_status: 'queued' | 'running' | 'paused' | null;
   cancel_requested_at: Date | null;
   attempts: Generated<number>;
   next_attempt_at: ColumnType<Date, Date | undefined, Date>;
   created_by: Fixed<string>;
   created_at: CreatedAt;
+  /** 真实任务用的是哪个供应商。模拟的为 null。 */
+  provider_id: FixedNullable<string>;
+  /** 视频的生成方式。配音为 null。 */
+  video_mode: FixedNullable<VideoMode>;
+  expires_at: Date | null;
+  overdue_at: Date | null;
+  stopped_at: Date | null;
+  claimed: Generated<boolean>;
+  resubmit_until: Date | null;
+  vendor_account: string | null;
 }
 
 export interface JobEventsTable {
@@ -484,6 +501,14 @@ export interface PurposeModelsTable {
   save_id: string;
 }
 
+/** 已经上传给供应商的素材。只是缓存，供应商那边没有了就重新上传。 */
+export interface VendorAssetsTable {
+  provider_id: Fixed<string>;
+  media_id: Fixed<string>;
+  asset_id: string;
+  created_at: CreatedAt;
+}
+
 export interface Database {
   users: UsersTable;
   sessions: SessionsTable;
@@ -520,4 +545,5 @@ export interface Database {
   providers: ProvidersTable;
   text_models: TextModelsTable;
   purpose_models: PurposeModelsTable;
+  vendor_assets: VendorAssetsTable;
 }

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createDatabase } from '@green-fruit/db';
 import { createDiskMediaStore, type MediaStore } from '@green-fruit/media';
-import { textRuntimeFromEnv } from '@green-fruit/models/text';
+import { modelRuntimeFromEnv } from '@green-fruit/models/sand-ai';
 import type { Role } from '@green-fruit/shared';
 import { createAccount } from '../../apps/api/src/accounts.ts';
 import { buildApp } from '../../apps/api/src/app.ts';
@@ -44,7 +44,7 @@ export async function startStudio({
       sessionSecret: 's'.repeat(32),
       appOrigin: ORIGIN,
       trustedProxies: [],
-      text: textRuntimeFromEnv({}),
+      models: modelRuntimeFromEnv({}),
       ...config,
     },
     logStream: { write: (line) => logs.push(line) },

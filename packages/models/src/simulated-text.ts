@@ -1,15 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import {
-  isNarrator,
-  isPronoun,
-  mentionedNames,
-  narrationOf,
-  readSource,
-  type SceneHeading,
-  type ScriptSource,
-  type Span,
-} from '@green-fruit/shared';
+import type { SceneHeading, Span } from '@green-fruit/shared';
 import { type BreakdownAnswer, readPromptedScript } from './breakdown-prompt.ts';
+import { type GuessedLine, guessParagraphs } from './format-rules.ts';
 import { type TextModel, TextModelError } from './text.ts';
 import type { TextModelChoice } from './text-price.ts';
 
@@ -33,7 +25,7 @@ export function createSimulatedTextModel({ delayMs }: { delayMs: number }): Text
     simulated,
     async generateJson({ user, signal, onProgress }) {
       const { paragraphs, names } = readPromptedScript(user);
-      const raw = JSON.stringify(splitByFormat(readSource(paragraphs), names));
+      const raw = JSON.stringify(splitByFormat(paragraphs, names));
       // 分几次报告进度，和流式输出一样。
       const steps = 5;
       for (let step = 1; step <= steps; step += 1) {
@@ -64,17 +56,13 @@ type Shot = Scene['shots'][number];
 const ONE_LINE_MAX = 20;
 const TWO_LINES_MAX = 17;
 
-function splitByFormat(source: ScriptSource, known: string[]): BreakdownAnswer {
-  const { paragraphs, infos } = source;
-  const listed = infos.flatMap(({ names, speech, maybe }) => [
-    ...names,
-    ...[...speech, ...maybe].flatMap(({ speaker }) => speaker ?? []),
-  ]);
-  const people = [...new Set([...listed, ...known])].filter((name) => !isPronoun(name));
+function splitByFormat(paragraphs: readonly string[], known: string[]): BreakdownAnswer {
+  const { people, guesses, mentioned } = guessParagraphs(paragraphs, known);
   const scenes: Scene[] = [];
+  const withoutShot: BreakdownAnswer['withoutShot'] = [];
+  const notDialogue: number[] = [];
   let heading: SceneHeading = { location: '', time: '', setting: null };
   let isNewScene = true;
-  const lastShot = () => scenes.at(-1)?.shots.at(-1);
 
   const addShot = (paragraph: number, shot: Partial<Shot>) => {
     if (isNewScene || scenes.length === 0) {
@@ -94,60 +82,59 @@ function splitByFormat(source: ScriptSource, known: string[]): BreakdownAnswer {
       ...shot,
     });
   };
+  const toLine = (paragraph: number, line: GuessedLine, quote: string) => ({
+    paragraph,
+    quote,
+    speaker: line.speaker,
+    tone: line.tone,
+    offscreen: line.offscreen,
+  });
 
-  for (const [index, text] of paragraphs.entries()) {
-    const number = index + 1;
-    const info = infos[index];
-    if (!info) continue;
-    if (info.heading) {
-      // 连着几行标题说的是同一场，例如“时间：夜”下面是“地点：站台”。
-      heading = isNewScene ? combine(heading, info.heading) : info.heading;
-      isNewScene = true;
-    }
-    if (info.kind !== 'dialogue' && info.kind !== 'text') continue;
-
-    const mentioned = [...mentionedNames(text, people)];
-    const cast = mentioned.filter((name) => !isNarrator(name));
-    // 引号里的话当台词；冒号后面、又不知道是不是在说话的，留给主人决定。
-    const spoken = [
-      ...info.speech,
-      ...info.maybe.filter((span) => span.label === '' || span.speaker),
-    ].sort((a, b) => a.start - b.start);
-    if (info.kind === 'text') {
-      const lines = spoken.map((span) => ({
-        paragraph: number,
-        quote: text.slice(span.start, span.end),
-        speaker: span.speaker ?? nearestName(text, span, cast),
-        tone: '',
-        offscreen: false,
-      }));
-      const action = narrationOf(source, number) || '画面里有人说话';
-      addShot(number, { action, cast, ...(lines.length > 0 ? { lines } : {}) });
+  for (const [index, guess] of guesses.entries()) {
+    const paragraph = index + 1;
+    const text = paragraphs[index] ?? '';
+    if (guess.kind === 'blank') continue;
+    if (guess.kind === 'omit') {
+      withoutShot.push({ paragraph, why: guess.why });
+      if (guess.heading) {
+        // 连着几行标题说的是同一场，例如“时间：夜”下面是“地点：站台”。
+        heading = isNewScene ? combine(heading, guess.heading) : guess.heading;
+        isNewScene = true;
+      }
       continue;
     }
-
-    for (const span of spoken) {
-      const { speaker, offscreen } = span;
-      for (const quote of cutLong(text, span)) {
-        const line = { paragraph: number, quote, speaker, tone: '', offscreen };
-        const shot = isNewScene ? undefined : lastShot();
+    if (guess.kind === 'narration') {
+      const lines = guess.lines.map((line) =>
+        toLine(paragraph, line, text.slice(line.start, line.end)),
+      );
+      const cast = [...mentioned(text)].filter((name) => !NARRATOR.test(name));
+      const action = guess.action || '画面里有人说话';
+      addShot(paragraph, { action, cast, ...(lines.length > 0 ? { lines } : {}) });
+      if (guess.notDialogue) notDialogue.push(paragraph);
+      continue;
+    }
+    for (const line of guess.lines) {
+      const { speaker, offscreen } = line;
+      const visible = speaker && !offscreen && !NARRATOR.test(speaker) ? [speaker] : [];
+      for (const quote of cutLong(text, line)) {
+        const shot = isNewScene ? undefined : scenes.at(-1)?.shots.at(-1);
         const length = shot?.lines.reduce((sum, one) => sum + (one.quote?.length ?? 0), 0) ?? 0;
-        const visible = speaker && !offscreen && !isNarrator(speaker) ? [speaker] : [];
-        if (
-          shot &&
-          shot.lines.length < 2 &&
-          (length === 0 || length + quote.length <= TWO_LINES_MAX)
-        ) {
-          shot.lines.push(line);
-          if (!shot.paragraphs.includes(number)) shot.paragraphs.push(number);
+        const fits = length === 0 || length + quote.length <= TWO_LINES_MAX;
+        if (shot && shot.lines.length < 2 && fits) {
+          shot.lines.push(toLine(paragraph, line, quote));
+          if (!shot.paragraphs.includes(paragraph)) shot.paragraphs.push(paragraph);
           shot.cast = [...new Set([...shot.cast, ...visible])];
         } else {
-          const action = speaker && visible.length > 0 ? `${speaker}说话` : '画面里没有人说话';
-          addShot(number, { action, cast: visible, lines: [line] });
+          const action = visible.length > 0 ? `${speaker}说话` : '画面里没有人说话';
+          addShot(paragraph, {
+            action,
+            cast: visible,
+            lines: [toLine(paragraph, line, quote)],
+          });
         }
       }
     }
-    if (spoken.length === 0) addShot(number, { action: text.trim(), cast });
+    if (guess.lines.length === 0) addShot(paragraph, { action: text.trim() });
   }
   return {
     characters: people
@@ -155,10 +142,12 @@ function splitByFormat(source: ScriptSource, known: string[]): BreakdownAnswer {
       .map((name) => ({ name, aliases: [] })),
     props: [],
     scenes,
-    withoutShot: [],
-    notDialogue: [],
+    withoutShot,
+    notDialogue,
   };
 }
+/** 只有声音的人，不算出场。 */
+const NARRATOR = /^(?:旁白|画外音|畫外音|广播|廣播|系统|系統)$/;
 
 const combine = (a: SceneHeading, b: SceneHeading): SceneHeading => ({
   location: b.location || a.location,
@@ -181,18 +170,4 @@ function cutLong(text: string, { start, end }: Span): string[] {
     }
   }
   return pieces.map((piece) => piece.trim()).filter((piece) => piece !== '');
-}
-
-/** 引号旁边最近的名字，多半是说话的人。找不到时留空，由主人选。 */
-function nearestName(text: string, span: Span, names: string[]): string | null {
-  const distances = names.map((name) => {
-    const before = text.lastIndexOf(name, span.start);
-    const after = text.indexOf(name, span.end);
-    return Math.min(
-      before === -1 ? Number.POSITIVE_INFINITY : span.start - before,
-      after === -1 ? Number.POSITIVE_INFINITY : after - span.end,
-    );
-  });
-  const nearest = Math.min(...distances);
-  return Number.isFinite(nearest) ? (names[distances.indexOf(nearest)] ?? null) : null;
 }

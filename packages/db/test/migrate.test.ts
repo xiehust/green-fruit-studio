@@ -4,7 +4,13 @@ import { afterAll, expect, test } from 'vitest';
 import { createTestDatabase } from '../../../test/support/database.ts';
 import * as first from '../src/migrations/0001_accounts_and_works.ts';
 import * as second from '../src/migrations/0002_characters_and_locations.ts';
+import * as shots from '../src/migrations/0003_episodes_and_shots.ts';
 import * as aliases from '../src/migrations/0004_character_aliases.ts';
+import * as tasks from '../src/migrations/0005_jobs.ts';
+import * as selections from '../src/migrations/0006_selections.ts';
+import * as providers from '../src/migrations/0007_providers.ts';
+import * as scripts from '../src/migrations/0008_scripts.ts';
+import * as videoModels from '../src/migrations/0009_video_models.ts';
 
 const { pool } = await createTestDatabase({ migrated: false });
 const db = createDatabase(pool);
@@ -21,6 +27,7 @@ test('同时执行和重复执行迁移都安全，已有数据保留', async ()
     '0006_selections',
     '0007_providers',
     '0008_scripts',
+    '0009_video_models',
     '0010_home',
   ]);
 
@@ -57,5 +64,63 @@ test('加别名之前已有的角色，称呼也参加查重', async () => {
   await expect(
     insert('陆沉', sql`, aliases`, sql`, array['阿栀']`).execute(upgraded),
   ).rejects.toMatchObject({ code: '23505' });
+  await upgraded.destroy();
+});
+
+test('加视频模型之前已有的任务：视频算实时，配音和拆剧本没有生成方式；两次迁移的限制都还在', async () => {
+  const { pool: empty } = await createTestDatabase({ migrated: false });
+  const upgraded = createDatabase(empty);
+  const before = [first, second, shots, aliases, tasks, selections, providers, scripts];
+  for (const { up } of before) await up(upgraded as unknown as Kysely<unknown>);
+  await sql`
+    insert into users (id, username, password_hash, role)
+      values ('00000000-0000-4000-8000-000000000001', 'owner', '', 'admin')`.execute(upgraded);
+  await sql`
+    insert into works (id, request_id, save_id, name, aspect_ratio, style_type, style_description)
+      values ('00000000-0000-4000-8000-000000000002', gen_random_uuid(), gen_random_uuid(),
+        '青果', '9:16', 'anime', '')`.execute(upgraded);
+  await sql`
+    insert into jobs (request_id, request_item, work_id, kind, model, model_label, simulated,
+      shot_number, input, estimated_cents, cost_cents, cost_state, status, created_by)
+    select gen_random_uuid(), '', '00000000-0000-4000-8000-000000000002', kind, 'm', 'm', true,
+      1, '{}', 1, 1, 'reserved', 'queued', '00000000-0000-4000-8000-000000000001'
+    from unnest(array['video', 'speech']) as kind`.execute(upgraded);
+  await sql`
+    insert into scripts (id, request_id, work_id, name, format, content, notes, created_by)
+      values ('00000000-0000-4000-8000-000000000003', gen_random_uuid(),
+        '00000000-0000-4000-8000-000000000002', '', 'paste', '第 1 集', '{}',
+        '00000000-0000-4000-8000-000000000001')`.execute(upgraded);
+  await sql`
+    insert into script_episodes (id, work_id, script_id, position, title, paragraphs)
+      values ('00000000-0000-4000-8000-000000000004', '00000000-0000-4000-8000-000000000002',
+        '00000000-0000-4000-8000-000000000003', 1, '第 1 集', '["雨夜"]')`.execute(upgraded);
+  await sql`
+    insert into jobs (request_id, request_item, work_id, kind, model, model_label, simulated,
+      script_episode_id, input, estimated_cents, cost_cents, cost_state, status, created_by)
+    values (gen_random_uuid(), '', '00000000-0000-4000-8000-000000000002', 'breakdown', 'm', 'm',
+      true, '00000000-0000-4000-8000-000000000004', '{}', 1, 1, 'reserved', 'queued',
+      '00000000-0000-4000-8000-000000000001')`.execute(upgraded);
+  // 和真正执行时一样，放在一次事务里。
+  await upgraded.transaction().execute((trx) => videoModels.up(trx as unknown as Kysely<unknown>));
+  const jobs = await upgraded
+    .selectFrom('jobs')
+    .select(['kind', 'video_mode'])
+    .orderBy('kind')
+    .execute();
+  expect(jobs).toEqual([
+    { kind: 'breakdown', video_mode: null },
+    { kind: 'speech', video_mode: null },
+    { kind: 'video', video_mode: 'realtime' },
+  ]);
+  const change = (changes: object) =>
+    upgraded
+      .updateTable('jobs')
+      .set(changes as never)
+      .where('kind', '=', 'breakdown')
+      .execute();
+  await expect(change({ video_mode: 'batch' })).rejects.toThrow('不可修改');
+  await expect(change({ script_episode_id: null })).rejects.toThrow('不可修改');
+  await expect(change({ status: 'unknown' })).rejects.toThrow('jobs_breakdown_check');
+  await expect(change({ provider_status: 'paused' })).resolves.toBeDefined();
   await upgraded.destroy();
 });

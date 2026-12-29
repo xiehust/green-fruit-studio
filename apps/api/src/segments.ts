@@ -1,10 +1,13 @@
 import type { Database } from '@green-fruit/db';
-import type {
-  ApprovedSnapshot,
-  LineSpeechState,
-  NameEntry,
-  Origin,
-  SegmentSnapshot,
+import {
+  type ApprovedSnapshot,
+  DEFAULT_VIDEO_MODEL_ID,
+  findVideoModel,
+  type LineSpeechState,
+  type NameEntry,
+  type Origin,
+  type SegmentSnapshot,
+  type VideoModel,
 } from '@green-fruit/models';
 import {
   estimateSpeechMs,
@@ -12,6 +15,7 @@ import {
   type Reference,
   type Segment,
   type ShotContent,
+  type VideoMode,
 } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
 import { anyOf } from './any-of.ts';
@@ -23,7 +27,7 @@ import { type LineTakes, readLineTakes, voiceName } from './takes.ts';
 export async function findSegment(db: Kysely<Database>, id: string): Promise<Segment> {
   const segment = await db
     .selectFrom('segments')
-    .select(['id', 'blocking', 'version', 'save_id as saveId'])
+    .select(['id', 'blocking', 'video_model as videoModel', 'version', 'save_id as saveId'])
     .where('id', '=', id)
     .executeTakeFirst();
   if (!segment) throw new ApiError(404, 'not_found', '没有这个生成段');
@@ -36,7 +40,12 @@ export interface SegmentShot extends ShotContent {
 }
 
 export interface SegmentContent {
+  id: string;
   workId: string;
+  /** 作品默认的生成方式。模型可能没有这种方式。 */
+  videoMode: VideoMode;
+  /** 会用哪个模型：单独选的，或者作品默认的。 */
+  videoModel: VideoModel;
   /** 这一段的镜头，按顺序。 */
   shots: SegmentShot[];
   /**
@@ -89,6 +98,9 @@ export async function readSegments(
       'segments.id',
       'segments.scene_id',
       'segments.blocking',
+      'segments.video_model as own_video_model',
+      'works.video_model',
+      'works.video_mode',
       'scenes.time',
       'scenes.location_id',
       'works.id as work_id',
@@ -199,7 +211,11 @@ interface CharacterRow {
   disabled_at: Date | null;
 }
 interface SegmentSource {
+  id: string;
   work_id: string;
+  own_video_model: string | null;
+  video_model: string;
+  video_mode: VideoMode;
   blocking: string;
   time: string;
   location_id: string;
@@ -221,6 +237,11 @@ function mustGet<T>(rows: ReadonlyMap<string, T>, id: string): T {
 /** 把读到的拼成一段，并找出还缺什么。只计算，不查数据库。 */
 function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentContent {
   const problems: string[] = [];
+  let videoModel = findVideoModel(source.own_video_model ?? source.video_model);
+  if (!videoModel) {
+    videoModel = findVideoModel(DEFAULT_VIDEO_MODEL_ID) as VideoModel;
+    problems.push('选的视频模型已经没有了，请重新选择');
+  }
   const notes: string[] = [];
   const links: ProblemLink[] = [];
   /** 当前定稿。没有时记下问题，返回空的一份。 */
@@ -327,7 +348,10 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
   for (const text of speechProblems) links.push({ text, kind: 'speech', id: null });
 
   return {
+    id: source.id,
     workId: source.work_id,
+    videoMode: source.video_mode,
+    videoModel,
     shots,
     problems,
     speechProblems,

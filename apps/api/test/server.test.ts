@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createPool } from '@green-fruit/db';
 import { createDiskMediaStore } from '@green-fruit/media';
-import { textRuntimeFromEnv } from '@green-fruit/models/text';
+import { modelRuntimeFromEnv } from '@green-fruit/models/sand-ai';
 import { afterEach, expect, test } from 'vitest';
 import { createTestDatabase } from '../../../test/support/database.ts';
 import { postgresEnv } from '../../../test/support/postgres.ts';
@@ -119,7 +119,7 @@ test('数据库卡住、连接没有回应时，健康检查约 3 秒内返回 5
       sessionSecret: 's'.repeat(32),
       appOrigin: ORIGIN,
       trustedProxies: [],
-      text: textRuntimeFromEnv({}),
+      models: modelRuntimeFromEnv({}),
     },
     logStream: { write: () => {} },
   });

@@ -1,4 +1,5 @@
 import type { Database } from '@green-fruit/db';
+import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   type CastMember,
   DEFAULT_SHOT_DURATION_MS,
@@ -20,11 +21,15 @@ import { ApiError } from '../errors.ts';
 import { moveAfter, nextPosition } from '../ordering.ts';
 import { quoteVideo } from '../quotes.ts';
 import { findSegment, readSegment } from '../segments.ts';
+import { requireVideoModel } from '../video-models.ts';
 import { changedByOthers } from './episodes.ts';
 import { idParamsSchema } from './settings.ts';
 
 /** 镜头、台词和生成段。 */
-export function shotRoutes(app: FastifyInstance, { db }: { db: Kysely<Database> }) {
+export function shotRoutes(
+  app: FastifyInstance,
+  { db, runtime }: { db: Kysely<Database>; runtime: ModelRuntime },
+) {
   app.post('/api/scenes/:id/shots', async (request, reply): Promise<Shot> => {
     const { id: sceneId } = idParamsSchema.parse(request.params);
     const { requestId } = newShotInputSchema.parse(request.body);
@@ -121,22 +126,23 @@ export function shotRoutes(app: FastifyInstance, { db }: { db: Kysely<Database> 
 
   app.patch('/api/segments/:id', async (request): Promise<Segment> => {
     const { id } = idParamsSchema.parse(request.params);
-    const { version, saveId, blocking } = segmentChangesSchema.parse(request.body);
+    const { version, saveId, blocking, videoModel } = segmentChangesSchema.parse(request.body);
+    if (videoModel) await requireVideoModel(db, runtime, videoModel);
     const { numUpdatedRows } = await db
       .updateTable('segments')
-      .set({ blocking, save_id: saveId })
+      .set({ blocking, video_model: videoModel, save_id: saveId })
       .set((eb) => ({ version: eb('version', '+', 1) }))
       .where('id', '=', id)
       .where('version', '=', version)
       .executeTakeFirst();
     const latest = await findSegment(db, id);
-    if (numUpdatedRows === 0n) throw changedByOthers('开场站位', latest);
+    if (numUpdatedRows === 0n) throw changedByOthers('这个生成段', latest);
     return latest;
   });
 
   app.get('/api/segments/:id/preview', async (request): Promise<SegmentPreview> => {
     const { id } = idParamsSchema.parse(request.params);
-    return quoteVideo(await readSegment(db, id)).preview;
+    return (await quoteVideo(db, runtime, await readSegment(db, id))).preview;
   });
 }
 

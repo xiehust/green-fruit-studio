@@ -1,8 +1,8 @@
 import type { Database } from '@green-fruit/db';
-import type { BreakdownInput, SpeechInput } from '@green-fruit/models';
+import { type BreakdownInput, modeOf, type SpeechInput, videoModelOf } from '@green-fruit/models';
 import type { Job, JobKind, JobResult, TextTokens } from '@green-fruit/shared';
-import type { Kysely } from 'kysely';
-import type { ReceivedInfo } from './transitions.ts';
+import type { Kysely, Selectable } from 'kysely';
+import { isOverdue, isStuck, type ReceivedInfo } from './transitions.ts';
 
 /** 按条件读取任务，新的在前，附带全部步骤和结果。 */
 export async function readJobs(
@@ -66,11 +66,24 @@ export async function readJobs(
     kind: row.kind,
     simulated: row.simulated,
     modelLabel: row.model_label,
+    mode: row.video_mode,
+    expiresAt: row.expires_at?.toISOString() ?? null,
     status: row.status,
     problem: row.problem,
     providerStatus: row.provider_status,
     providerJobId: row.provider_job_id,
     cancelRequested: row.cancel_requested_at !== null,
+    canCancel: canCancel(row),
+    canStopWaiting: isStuck(row),
+    mayStillCharge: row.status === 'submitted' && !isOverdue(row),
+    canResume:
+      row.kind === 'video' &&
+      (row.stopped_at !== null || row.claimed) &&
+      (row.status === 'failed' ||
+        row.status === 'cancelled' ||
+        // 编号是人填的，可能填错，不用等查完才能改。
+        row.status === 'submitted'),
+    whereToFindId: whereToFindId(row),
     shotNumber: row.shot_number,
     shotId: row.shot_id,
     text: textOf(row),
@@ -95,6 +108,18 @@ export async function readJobs(
       })),
   }));
 }
+
+const whereToFindId = (row: Selectable<Database['jobs']>) => {
+  const model = row.kind === 'video' ? videoModelOf(row) : undefined;
+  return model ? modeOf(model, row.video_mode).whereToFindId : '';
+};
+
+/** 还没有提交的都能取消。提交之后要看供应商有没有取消接口。 */
+const canCancel = (row: Selectable<Database['jobs']>) =>
+  row.status === 'queued' ||
+  (row.status === 'submitted' &&
+    row.cancel_requested_at === null &&
+    videoModelOf(row)?.canCancel === true);
 
 function textOf({ kind, input }: { kind: Job['kind']; input: object }): string {
   if (kind === 'speech') return (input as SpeechInput).text;

@@ -15,7 +15,7 @@ export default defineConfig({
   // 每条测试用自己新建的作品，互不影响。
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
-  reporter: [['list'], ['html', { open: 'never' }]],
+  reporter: [['./e2e/shards.ts'], ['list'], ['html', { open: 'never' }]],
   use: {
     ...devices['Desktop Chrome'],
     baseURL: `http://127.0.0.1:${port}`,

@@ -1,52 +1,42 @@
 import { randomUUID } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { readFile, rm, stat } from 'node:fs/promises';
+import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
 import type { Database } from '@green-fruit/db';
 import { type MediaStore, runFfmpeg } from '@green-fruit/media';
 import {
-  type AspectRatio,
   estimateSpeechMs,
   type Scenario,
   type VendorClue,
+  type VideoMode,
 } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
-import { SPEECH_MODEL, VIDEO_MODEL } from './registry.ts';
+import { DEFAULT_VIDEO_MODEL_ID, findVideoModel, SPEECH_MODEL } from './registry.ts';
+import { renderVideo, type VideoPayload } from './simulated/render.ts';
 import type { SpeechVendor } from './speech.ts';
 import {
   checkMaterials,
   LinkExpiredError,
   RejectedError,
+  type VideoModel,
   type VideoStatus,
   type VideoVendor,
 } from './video.ts';
 
-const LABEL_IMAGE = fileURLToPath(new URL('../assets/simulated-label.png', import.meta.url));
-
-/** 768P 的画面。官方没有写明具体像素，按短边 768 取偶数。 */
-const SIZES: Record<AspectRatio, { width: number; height: number }> = {
-  '16:9': { width: 1366, height: 768 },
-  '9:16': { width: 768, height: 1366 },
-};
-
-const BACKGROUNDS = ['0x24303a', '0x3a2a24', '0x2a3a28', '0x352640', '0x3a3520', '0x1f3a3a'];
-
+const HOUR_MS = 60 * 60_000;
 /** “排队很久”是平时的多少倍。 */
 const LONG_QUEUE_STEPS = 20;
 /** 后台任务进程自动重试下载的次数比它少，所以会先变成“下载失败”，等人手动重试。 */
 const BROKEN_DOWNLOADS = 3;
-
-interface VideoPayload {
-  jobId: string;
-  prompt: string;
-  durationSeconds: number;
-  aspectRatio: AspectRatio;
-  images: string[];
-  audio: string | null;
-}
+const SLOW_CHUNKS = 3;
+/** 记住最近画好的几段视频。每段不到几 MB。 */
+const KEPT_VIDEOS = 8;
+/**
+ * 同时画几段。画的时候要逐个像素算，占着后台任务进程；很多段一起画，别的任务会停住几秒，
+ * 内存也会用到 1 GB 以上。排队的只是等着，不占别的任务的名额。
+ */
+const MAX_DRAWING = 2;
 
 export interface SimulatedOptions {
   db: Kysely<Database>;
@@ -55,11 +45,17 @@ export interface SimulatedOptions {
   stepMs: number;
 }
 
+const DEFAULT_MODEL = findVideoModel(DEFAULT_VIDEO_MODEL_ID) as VideoModel;
+
 /**
  * 模拟的视频供应商：按官方文档的规则接收、排队、生成和返回，不联网，也不花钱。
  * 收到的请求记在 simulated_requests 里，和真的供应商一样，不受我们的进程重启影响。
  */
-export function createSimulatedVideoVendor({ db, media, stepMs }: SimulatedOptions): VideoVendor {
+export function createSimulatedVideoVendor(
+  { db, media, stepMs }: SimulatedOptions,
+  { model, label, capabilities, canCancel, resolution }: VideoModel = DEFAULT_MODEL,
+  mode: VideoMode = 'realtime',
+): VideoVendor {
   const find = async (id: string) => {
     const row = await db
       .selectFrom('simulated_requests')
@@ -70,16 +66,42 @@ export function createSimulatedVideoVendor({ db, media, stepMs }: SimulatedOptio
       .executeTakeFirst();
     return row && { ...row, payload: row.payload as VideoPayload, age_ms: Number(row.age_ms) };
   };
+  const findByJob = (jobId: string) =>
+    db
+      .selectFrom('simulated_requests')
+      .select('id')
+      .where('kind', '=', 'video')
+      .where(sql<string>`payload->>'jobId'`, '=', jobId)
+      .executeTakeFirst();
+  const rendered = new Map<string, Buffer>();
+  const draw = limitConcurrency(MAX_DRAWING);
+  /** 和真的供应商一样，一个请求只画一次，下载失败再来时给的是同一份。 */
+  const render = async (
+    { id, payload }: { id: string; payload: VideoPayload },
+    signal: AbortSignal,
+  ) => {
+    const ready = rendered.get(id);
+    if (ready) return ready;
+    const video = await draw(
+      async () =>
+        renderVideo(payload, await countEarlier(db, { id, payload }), media, signal, resolution),
+      signal,
+    );
+    rendered.set(id, video);
+    const [oldest] = rendered.keys();
+    if (rendered.size > KEPT_VIDEOS && oldest) rendered.delete(oldest);
+    return video;
+  };
   const queueMs = (scenario: Scenario) =>
     scenario === 'long_queue' ? stepMs * LONG_QUEUE_STEPS : stepMs;
 
   return {
-    model: VIDEO_MODEL.model,
+    model,
     simulated: true,
     pollIntervalMs: Math.min(2000, stepMs),
+    ...(mode === 'batch' ? { account: 'simulated', repeatable: { forMs: HOUR_MS } } : {}),
 
     async submit({ scenario, files, ...request }) {
-      const { label, capabilities } = VIDEO_MODEL;
       const problems = checkMaterials(label, capabilities, files);
       const { durationSeconds, prompt } = request;
       if (
@@ -92,16 +114,22 @@ export function createSimulatedVideoVendor({ db, media, stepMs }: SimulatedOptio
       }
       if (problems.length > 0) throw new RejectedError(`参数错误（2013）：${problems.join('；')}`);
 
+      // 批量和真的一样：同一个任务重复提交只算一次。
+      const expiry = mode === 'batch' ? { expiresAt: new Date(Date.now() + 72 * HOUR_MS) } : {};
+      const before = mode === 'batch' && (await findByJob(request.jobId));
+      if (before) return { providerJobId: before.id, ...expiry };
+
       const id = `sim-${randomUUID()}`;
       const of = (role: string) => files.filter((file) => file.role === role);
       const payload: VideoPayload = {
         ...request,
+        model,
         images: of('reference_image').map((file) => file.mediaId),
         audio: of('reference_audio')[0]?.mediaId ?? null,
       };
       await receive(db, { id, kind: 'video', scenario: scenario as Scenario, payload });
       if (scenario === 'submit_timeout') await neverAnswer(stepMs);
-      return { providerJobId: id };
+      return { providerJobId: id, ...expiry };
     },
 
     async query(id): Promise<VideoStatus> {
@@ -138,6 +166,7 @@ export function createSimulatedVideoVendor({ db, media, stepMs }: SimulatedOptio
     },
 
     async cancel(id) {
+      if (!canCancel) throw new RejectedError(`${label} 提交之后不能取消`);
       const request = await find(id);
       if (!request || request.age_ms >= queueMs(request.scenario)) {
         throw new RejectedError('已经开始生成，不能取消');
@@ -168,10 +197,11 @@ export function createSimulatedVideoVendor({ db, media, stepMs }: SimulatedOptio
       const slowMs = request.scenario === 'slow_download' ? stepMs : 0;
       // 断开时没有报错，也没有说总大小，只有检查内容才能发现。
       const truncated = request.scenario === 'download_truncated' && downloads === 1;
-      const { path, size, remove } = await renderVideo(request.payload, media, signal);
-      const end = truncated ? Math.floor(size * 0.45) : size - 1;
+      const video = await render(request, signal);
+      const size = video.length;
+      const sent = truncated ? video.subarray(0, Math.floor(size * 0.45)) : video;
       return {
-        content: Readable.from(readFileSlowly(path, end, slowMs, remove, signal)),
+        content: Readable.from(sendSlowly(sent, slowMs, signal)),
         // “通不过检查”：内容是完整的，只是供应商说的大小不对。
         bytes: truncated ? null : request.scenario === 'check_fails' ? size + 1 : size,
       };
@@ -210,12 +240,13 @@ export function createSimulatedSpeechVendor({ db, media, stepMs }: SimulatedOpti
  */
 export async function listSimulatedVideos(
   db: Kysely<Database>,
-  { from, to }: { from: Date; to: Date },
+  { model, from, to }: { model: string; from: Date; to: Date },
 ): Promise<VendorClue[]> {
   const rows = await db
     .selectFrom('simulated_requests')
     .select(['id', 'received_at', 'payload'])
     .where('kind', '=', 'video')
+    .where(sql<string>`coalesce(payload->>'model', ${DEFAULT_MODEL.model})`, '=', model)
     .where('received_at', '>=', from)
     .where('received_at', '<=', to)
     .orderBy('received_at')
@@ -242,82 +273,79 @@ async function receive(
     .execute();
 }
 
+/**
+ * 这一次之前，同一个镜头已经画过几个。候选的拍法按它选，所以同一个镜头的几个候选拍得都不一样，
+ * 重新下载时又保持不变。没有画面的失败不算。真的供应商不知道镜头，这里是为了演示才查任务表。
+ */
+async function countEarlier(
+  db: Kysely<Database>,
+  { id, payload }: { id: string; payload: VideoPayload },
+): Promise<number> {
+  const { count } = await db
+    .selectFrom('simulated_requests')
+    .select((eb) => eb.fn.countAll<string>().as('count'))
+    .where('kind', '=', 'video')
+    .where('scenario', 'not in', ['failed', 'moderation'])
+    .where(
+      sql<boolean>`payload ->> 'jobId' in (
+        select id::text from jobs where segment_id = (
+          select segment_id from jobs where id::text = ${payload.jobId}))`,
+    )
+    .where(
+      sql<boolean>`(received_at, id) < (select received_at, id from simulated_requests where id = ${id})`,
+    )
+    .executeTakeFirstOrThrow();
+  return Number(count);
+}
+
+/** 最多同时做几件事，其余的排队。排队时中断就不再等。 */
+export function limitConcurrency(max: number) {
+  let running = 0;
+  const waiting: (() => void)[] = [];
+  return async <T>(run: () => Promise<T>, signal: AbortSignal): Promise<T> => {
+    signal.throwIfAborted();
+    if (running < max) running += 1;
+    else {
+      await new Promise<void>((resolve, reject) => {
+        const start = () => {
+          signal.removeEventListener('abort', stop);
+          resolve();
+        };
+        const stop = () => {
+          waiting.splice(waiting.indexOf(start), 1);
+          reject(signal.reason);
+        };
+        waiting.push(start);
+        signal.addEventListener('abort', stop, { once: true });
+      });
+    }
+    try {
+      return await run();
+    } finally {
+      // 有人在等时，名额直接让给他。
+      const next = waiting.shift();
+      if (next) next();
+      else running -= 1;
+    }
+  };
+}
+
 /** 已经收到，但一直不回答，直到我们这边不再等。 */
 async function neverAnswer(stepMs: number): Promise<never> {
   await sleep(stepMs * 3);
   throw new Error('等待供应商回答超时');
 }
 
-/** 深色背景上放第一张参考图和“模拟画面”的字样，底部有进度块，声音就是送来的整段配音。 */
-async function renderVideo(
-  { jobId, durationSeconds, aspectRatio, images, audio }: VideoPayload,
-  media: MediaStore,
-  signal: AbortSignal,
-): Promise<{ path: string; size: number; remove: () => Promise<void> }> {
-  const { width, height } = SIZES[aspectRatio];
-  const local = (id: string) => ['-protocol_whitelist', 'file', '-i', media.localPath(id)];
-  const picture = images[0];
-  // 每个任务一种底色，并排比较时分得清。
-  const background = BACKGROUNDS[Number.parseInt(jobId.slice(-6), 16) % BACKGROUNDS.length];
-  const inputs = [
-    ...[
-      '-f',
-      'lavfi',
-      '-i',
-      `color=c=${background}:s=${width}x${height}:r=24:d=${durationSeconds}`,
-    ],
-    ...['-f', 'lavfi', '-i', `color=c=0xf2c14e:s=48x16:r=24:d=${durationSeconds}`],
-    ...['-i', LABEL_IMAGE],
-    ...(audio ? local(audio) : ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=mono']),
-    ...(picture ? local(picture) : []),
-  ];
-  const label = Math.round(Math.min(width, height) * 0.6);
-  const filters = [
-    `[2:v]scale=${label}:-2[label]`,
-    ...(picture
-      ? [
-          `[4:v]scale=${Math.round(width * 0.8)}:${Math.round(height * 0.6)}:force_original_aspect_ratio=decrease[picture]`,
-          '[0:v][picture]overlay=(W-w)/2:H*0.3[scene]',
-        ]
-      : ['[0:v]null[scene]']),
-    '[scene][label]overlay=(W-w)/2:H*0.06[labelled]',
-    `[labelled][1:v]overlay=x='(W-w)*t/${durationSeconds}':y=H-40,format=yuv420p[out]`,
-  ];
-  const directory = await media.createTemporary();
-  const remove = () => rm(directory, { recursive: true, force: true });
-  try {
-    const path = join(directory, 'video.mp4');
-    await runFfmpeg(
-      [
-        ...inputs,
-        ...['-filter_complex', filters.join(';'), '-map', '[out]', '-map', '3:a'],
-        ...['-t', String(durationSeconds), '-c:v', 'libx264', '-preset', 'veryfast'],
-        ...['-c:a', 'aac', '-ac', '2', '-movflags', '+faststart'],
-      ],
-      path,
-      signal,
-    );
-    return { path, size: (await stat(path)).size, remove };
-  } catch (error) {
-    await remove();
-    throw error;
-  }
-}
-
-async function* readFileSlowly(
-  path: string,
-  end: number,
+/** slowMs 大于 0 时分成几块慢慢给，块数固定，视频大也不会等得更久。 */
+async function* sendSlowly(
+  video: Buffer,
   slowMs: number,
-  remove: () => Promise<void>,
   signal: AbortSignal,
 ): AsyncGenerator<Buffer> {
-  try {
-    for await (const chunk of createReadStream(path, { end, highWaterMark: 32 * 1024 })) {
-      yield chunk as Buffer;
-      if (slowMs > 0) await sleep(slowMs, undefined, { signal });
-    }
-  } finally {
-    await remove();
+  const size = slowMs > 0 ? Math.ceil(video.length / SLOW_CHUNKS) : 32 * 1024;
+  for (let at = 0; at < video.length; at += size) {
+    yield video.subarray(at, at + size);
+    if (slowMs > 0) await sleep(slowMs, undefined, { signal });
   }
 }
 

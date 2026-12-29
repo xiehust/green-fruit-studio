@@ -1,12 +1,17 @@
+import { createSimulatedTextModel } from '@green-fruit/models/simulated-text';
 import {
   type Breakdown,
+  linesOf,
+  lineText,
   readSource,
   SAMPLE_SCRIPT,
   splitEpisodes,
   splitParagraphs,
 } from '@green-fruit/shared';
 import { afterAll, beforeAll, expect, test } from 'vitest';
+import { expectSound } from '../../../test/support/breakdowns.ts';
 import { documentXml, docxOf, makeDocx } from '../../../test/support/docx.ts';
+import { correctAnswer, MARKED_SCRIPTS, saidIn } from '../../../test/support/marked-scripts.ts';
 import {
   runBreakdowns,
   type ScriptClient,
@@ -360,28 +365,73 @@ test.each(Object.entries(SCRIPTS))(
     const expected = splitEpisodes(text);
     expect(script.episodes).toHaveLength(expected.length);
     for (const [index, { id }] of script.episodes.entries()) {
-      const { paragraphs, content, problems, issues } = await me.latest(id);
-      expect(problems).toEqual([]);
+      const { paragraphs, content, issues } = await me.latest(id);
       expect(paragraphs).toEqual(expected[index]?.paragraphs);
       expect(issues.filter((issue) => issue.code === 'uncovered')).toEqual([]);
+      const source = readSource(paragraphs);
+      expectSound(source, content, id);
       const episode = await me.confirm(await me.settle(await me.latest(id)));
       expect(episode.order).toBe(index + 1);
       expect(episode.scenes.length).toBe(content.scenes.length);
 
-      const lines = await studio.db
-        .selectFrom('lines')
-        .innerJoin('shots', 'shots.id', 'lines.shot_id')
-        .innerJoin('scenes', 'scenes.id', 'shots.scene_id')
-        .select('lines.text')
-        .where('scenes.episode_id', '=', episode.id)
-        .orderBy('scenes.position')
-        .orderBy('shots.position')
-        .orderBy('lines.position')
-        .execute();
-      const spoken = readSource(paragraphs).infos.flatMap(({ speech, maybe }, at) =>
-        [...speech, ...maybe].map(({ start, end }) => paragraphs[at]?.slice(start, end)),
+      expect((await linesIn(episode.id)).map(({ words }) => words)).toEqual(
+        linesOf(content).map((line) => lineText(source, line)),
       );
-      expect(lines.map((line) => line.text).join('')).toBe(spoken.join(''));
     }
   },
 );
+
+test.each(Object.entries(MARKED_SCRIPTS))(
+  '%s：模型完全答对，确认之后每句台词都记在说话的人名下',
+  async (_name, script) => {
+    const work = await me.newWork();
+    const { episodes } = await me.paste(work.id, script.lines.map(({ t }) => t).join('\n'));
+    const [id = ''] = episodes.map((episode) => episode.id);
+    await me.submit(work.id, [id]);
+    const value = correctAnswer(script);
+    const answered = createSimulatedTextModel({ delayMs: 0 });
+    await runBreakdowns(studio, {
+      ...answered,
+      generateJson: async (request) => ({
+        ...(await answered.generateJson(request)),
+        value,
+        raw: JSON.stringify(value),
+      }),
+    });
+    const draft = await me.latest(id);
+    expect(draft.problems).toEqual([]);
+    const aliases = draft.content.characters.flatMap((one) =>
+      one.aliases.map((alias) => ({
+        type: 'add_alias' as const,
+        characterId: one.id,
+        alias: alias.name,
+      })),
+    );
+    const settled = aliases.length > 0 ? await me.edit(draft, ...aliases) : draft;
+    const saved = await linesIn((await me.confirm(settled)).id);
+    // 一句分给几个镜头的，接起来再比。
+    const join = (lines: { speaker: string | null; words: string }[]) =>
+      lines
+        .map(
+          ({ speaker, words }, index) =>
+            (lines[index - 1]?.speaker === speaker ? '' : `\n${speaker}：`) +
+            words.replace(/\s/g, ''),
+        )
+        .join('');
+    expect(join(saved)).toBe(join(script.lines.flatMap(saidIn)));
+  },
+);
+
+/** 正式的台词，按先后。 */
+const linesIn = (episodeId: string) =>
+  studio.db
+    .selectFrom('lines')
+    .innerJoin('shots', 'shots.id', 'lines.shot_id')
+    .innerJoin('scenes', 'scenes.id', 'shots.scene_id')
+    .leftJoin('characters', 'characters.id', 'lines.character_id')
+    .select(['lines.text as words', 'characters.name as speaker'])
+    .where('scenes.episode_id', '=', episodeId)
+    .orderBy('scenes.position')
+    .orderBy('shots.position')
+    .orderBy('lines.position')
+    .execute();

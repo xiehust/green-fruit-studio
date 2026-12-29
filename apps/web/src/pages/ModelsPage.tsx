@@ -1,9 +1,10 @@
 import {
   completeConnectionTest,
+  isVideoProtocol,
   type ModelSettings,
-  PROTOCOLS,
   type Protocol,
   type Provider,
+  TEXT_PROTOCOLS,
   type TextModelSettings,
 } from '@green-fruit/shared';
 import { ArrowLeft, Check, CircleHelp, ShieldCheck, Undo2 } from 'lucide-react';
@@ -92,7 +93,7 @@ function Models({ loaded }: { loaded: ModelSettings }) {
                 path="new"
                 element={<ChooseProtocol first={providers.length === 0} search={search} />}
               />
-              {PROTOCOLS.map((protocol: Protocol) => (
+              {TEXT_PROTOCOLS.map((protocol: Protocol) => (
                 <Route
                   key={protocol}
                   path={`new/${protocol}`}
@@ -135,13 +136,16 @@ function Models({ loaded }: { loaded: ModelSettings }) {
 /** 以前保存的测试结果里可能缺少后来才加的内容，先补齐，后面各处就不用再管。 */
 const completeSettings = (settings: ModelSettings): ModelSettings => ({
   ...settings,
-  providers: settings.providers.map((provider) => ({
-    ...provider,
-    models: provider.models.map((model) => ({
-      ...model,
-      lastTest: completeConnectionTest(model.lastTest),
+  // 视频供应商的设置还没有做好，先不列出来。
+  providers: settings.providers
+    .filter(({ protocol }) => !isVideoProtocol(protocol))
+    .map((provider) => ({
+      ...provider,
+      models: provider.models.map((model) => ({
+        ...model,
+        lastTest: completeConnectionTest(model.lastTest),
+      })),
     })),
-  })),
 });
 
 /** 左边的列表。以后加了别的种类的供应商，也排在这里。 */

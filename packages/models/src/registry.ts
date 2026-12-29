@@ -1,20 +1,40 @@
 import type { KnownSettings, Scenario } from '@green-fruit/shared';
 import type { StoredTextRequest } from './breakdown-prompt.ts';
+import { MAGI_2 } from './magi-2.ts';
 import { MINIMAX_H3 } from './minimax-h3.ts';
 import type { SegmentSnapshot } from './snapshot.ts';
 import { SPEECH_28_HD, type SpeechModel } from './speech.ts';
 import type { TextPrice } from './text-price.ts';
-import type { VideoModel, VideoSubmission } from './video.ts';
+import type { VendorIdentity, VideoModel, VideoSubmission } from './video.ts';
 
-/**
- * 现在能用的模型。目前只有模拟的：能力和单价用官方数值，但不联网、不花钱。
- * 接入真实接口时在这里加上 simulated 为 false 的一份，两种花费分开算。
- */
-export const VIDEO_MODEL: VideoModel = {
-  ...MINIMAX_H3,
-  label: `模拟 ${MINIMAX_H3.label}`,
+/** 模拟的一份：能力、提示词和单价用官方的，但不联网、不花钱，也不用密钥。 */
+const simulated = (model: Omit<VideoModel, 'simulated'>): VideoModel => ({
+  ...model,
+  label: `模拟 ${model.label}`,
   simulated: true,
-};
+  protocol: null,
+});
+
+/** 能选的全部视频模型。模拟和真实的花费分开算。 */
+export const VIDEO_MODELS: readonly VideoModel[] = [
+  simulated(MINIMAX_H3),
+  simulated(MAGI_2),
+  { ...MAGI_2, simulated: false },
+];
+
+/** 存在作品和生成段里的编号。模拟的和真实的是两个不同的选择。 */
+export const videoModelId = ({ model, simulated: isSimulated }: VendorIdentity) =>
+  isSimulated ? `simulated:${model}` : model;
+
+/** 新作品用的视频模型，不花钱。 */
+export const DEFAULT_VIDEO_MODEL_ID = videoModelId({ model: MINIMAX_H3.model, simulated: true });
+
+export const findVideoModel = (id: string): VideoModel | undefined =>
+  VIDEO_MODELS.find((model) => videoModelId(model) === id);
+
+/** 任务是为哪个模型提交的。以后去掉了某个模型，它的旧任务仍然在，所以可能找不到。 */
+export const videoModelOf = (identity: VendorIdentity) => findVideoModel(videoModelId(identity));
+
 export const SPEECH_MODEL: SpeechModel = {
   ...SPEECH_28_HD,
   label: `模拟 ${SPEECH_28_HD.model}`,

@@ -1,4 +1,4 @@
-import type { Protocol } from '@green-fruit/shared';
+import type { TextProtocol } from '@green-fruit/shared';
 import {
   type Answer,
   errorBody,
@@ -7,10 +7,10 @@ import {
 } from '../test/support/text-provider.ts';
 
 /** 假的供应商用的端口，紧跟在 studio 的后面，所以改 E2E_PORT 时一起变。 */
-const PROTOCOLS: Protocol[] = ['openai', 'anthropic', 'bedrock'];
-const portOf = (protocol: Protocol) =>
+const PROTOCOLS: TextProtocol[] = ['openai', 'anthropic', 'bedrock'];
+const portOf = (protocol: TextProtocol) =>
   Number(process.env.E2E_PORT || 4199) + 1 + PROTOCOLS.indexOf(protocol);
-const hostOf = (protocol: Protocol) => `127.0.0.1:${portOf(protocol)}`;
+const hostOf = (protocol: TextProtocol) => `127.0.0.1:${portOf(protocol)}`;
 
 /** 主人会填的接口地址。 */
 export const baseUrlOf = (protocol: 'openai' | 'anthropic') =>
@@ -27,7 +27,7 @@ const modelOf = ({ url, body }: ReceivedRequest) =>
 
 /** 怎样回答由模型名决定，测试在界面上填什么名字，就遇到什么情况。 */
 const answerAs =
-  (protocol: Protocol) =>
+  (protocol: TextProtocol) =>
   (request: ReceivedRequest): Answer => {
     const refuse = (status: number, type: string, message = '') => ({
       status,

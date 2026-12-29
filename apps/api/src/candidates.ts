@@ -5,8 +5,9 @@ import {
   type DetectedChange,
   type Origin,
   type SegmentSnapshot,
-  VIDEO_MODEL,
   type VideoInput,
+  type VideoModel,
+  videoModelOf,
   withoutSettled,
 } from '@green-fruit/models';
 import {
@@ -111,6 +112,9 @@ export async function compareCandidates(
       'jobs.id',
       'jobs.segment_id',
       'jobs.input',
+      'jobs.model',
+      'jobs.model_label',
+      'jobs.video_mode',
       'jobs.simulated',
       'jobs.cost_cents',
       'jobs.created_at',
@@ -125,11 +129,12 @@ export async function compareCandidates(
   const origins = await readOrigins(db, snapshots);
   const voices = await readVoices(db, snapshots);
   const acceptances = await readAcceptances(db, [...inputs.keys()]);
-  const nows = new Map([...contents].map(([id, content]) => [id, toCompared(content)]));
+  /** 会带上哪几张参考图因模型而异，所以按候选自己的模型比较。只换模型不算过期。 */
+  const nowFor = memoizeNow();
 
   const compared = rows.flatMap((row) => {
-    const now = nows.get(row.segment_id ?? '');
-    if (!now) return [];
+    const content = contents.get(row.segment_id ?? '');
+    if (!content) return [];
     const { snapshot: then, request } = inputs.get(row.id) as VideoInput;
     const before: ComparedSegment = {
       segment: then,
@@ -151,9 +156,14 @@ export async function compareCandidates(
         ),
       ),
     };
+    const model = videoModelOf(row);
+    const now = nowFor(content, model ?? content.videoModel);
     const changes = compareSegments(before, now);
     const candidate: Candidate = {
       jobId: row.id,
+      modelLabel: row.model_label,
+      mode: row.video_mode ?? 'realtime',
+      upscale: model?.upscale ?? null,
       result: {
         mediaId: row.media_id,
         contentType: row.content_type,
@@ -175,8 +185,23 @@ export async function compareCandidates(
   return new Map(compared);
 }
 
+/** 同一段、同一个模型只算一次。 */
+function memoizeNow() {
+  const nows = new Map<SegmentContent, Map<VideoModel, ComparedSegment>>();
+  return (content: SegmentContent, model: VideoModel): ComparedSegment => {
+    const own = nows.get(content) ?? new Map<VideoModel, ComparedSegment>();
+    nows.set(content, own);
+    const now = own.get(model) ?? toCompared(content, model);
+    own.set(model, now);
+    return now;
+  };
+}
+
 /** 现在的内容，写成可以和生成时比较的样子。 */
-function toCompared({ snapshot, location, looks, speech }: SegmentContent): ComparedSegment {
+function toCompared(
+  { snapshot, location, looks, speech }: SegmentContent,
+  model: VideoModel,
+): ComparedSegment {
   let imageIds: Set<string> | undefined;
   return {
     segment: snapshot,
@@ -185,7 +210,7 @@ function toCompared({ snapshot, location, looks, speech }: SegmentContent): Comp
     speech,
     // 要拼一次提示词才知道会发送哪几张图。内容没变时用不到，所以用到才算。
     get imageIds() {
-      imageIds ??= imagesOf(VIDEO_MODEL.prepare(snapshot).request.materials);
+      imageIds ??= imagesOf(model.prepare(snapshot).request.materials);
       return imageIds;
     },
   };

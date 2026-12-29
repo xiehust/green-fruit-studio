@@ -5,18 +5,17 @@ import {
   waitForDatabase,
 } from '@green-fruit/db';
 import { createDiskMediaStore, mediaDirectoryFromEnv, requireFfmpeg } from '@green-fruit/media';
-import {
-  createSimulatedSpeechVendor,
-  createSimulatedVideoVendor,
-} from '@green-fruit/models/simulated';
-import { textRuntimeFromEnv } from '@green-fruit/models/text';
+import { modelRuntimeFromEnv } from '@green-fruit/models/sand-ai';
 import { unsaved } from './context.ts';
 import { textModelOpener } from './text-model.ts';
+import { createVendors } from './vendors.ts';
 import { runWorker } from './worker.ts';
 
 /** 模拟供应商排队和生成各要多久。 */
 const stepMs = Number(process.env.SIMULATED_STEP_MS || 3000);
 if (!(stepMs > 0)) throw new Error('SIMULATED_STEP_MS 必须是大于 0 的毫秒数');
+/** 主密钥和放行的地址，和接口服务用同一份配置。 */
+const runtime = modelRuntimeFromEnv();
 
 const pool = createPool(postgresConfigFromEnv(), (error) =>
   console.error('数据库连接断开', error.message),
@@ -56,22 +55,17 @@ try {
   await waitForDatabase(pool, {
     timeoutMs: 30_000,
     onWait: () => console.log('数据库还没有准备好，正在等它启动'),
+    signal: stop.signal,
   });
   await requireFfmpeg();
   const media = await createDiskMediaStore(mediaDirectoryFromEnv());
   console.log('后台任务进程已启动');
-  const vendor = { db, media, stepMs };
   await runWorker(
     {
       db,
       media,
-      video: createSimulatedVideoVendor(vendor),
-      speech: createSimulatedSpeechVendor(vendor),
-      openTextModel: textModelOpener({
-        db,
-        runtime: textRuntimeFromEnv(),
-        simulatedDelayMs: stepMs,
-      }),
+      ...createVendors({ db, media, stepMs }, runtime),
+      openTextModel: textModelOpener({ db, runtime, simulatedDelayMs: stepMs }),
     },
     pool,
     stop.signal,

@@ -13,17 +13,20 @@ export async function signIn(page: Page, username?: string, password = '') {
   await expect(page.getByRole('heading', { name: '作品', exact: true })).toBeVisible();
 }
 
-/**
- * 在登录页填用户名和密码。先离开页面，再去掉已有的会话：还在路上的请求，回答里会把会话又写回来。
- */
+/** 在登录页填用户名和密码。先去掉已有的会话。 */
 export async function signInWithPassword(
   page: Page,
   username = 'admin',
   password = ADMIN_PASSWORD,
 ) {
-  await page.goto('about:blank');
-  await page.context().clearCookies();
-  await page.goto('/');
+  // 每个回答都会延长会话，还没回来的请求会把旧的会话又写回去。先离开页面；离开之后仍可能有
+  // 回答刚好到达，所以没有看到登录页就再清一次。
+  await expect(async () => {
+    await page.goto('about:blank');
+    await page.context().clearCookies();
+    await page.goto('/');
+    await expect(page.getByLabel('用户名')).toBeVisible({ timeout: 2000 });
+  }).toPass();
   await page.getByLabel('用户名').fill(username);
   await page.getByLabel('密码').fill(password);
   await page.getByRole('button', { name: '登录' }).click();

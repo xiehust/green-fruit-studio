@@ -1,5 +1,6 @@
 import type { Database } from '@green-fruit/db';
 import { isWorkerRunning } from '@green-fruit/jobs';
+import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   ACTIVE_STATUSES,
   type ActiveJob,
@@ -33,7 +34,11 @@ const ACTIVE_SHOWN = 5;
  * 首页的全部内容。查询的次数和作品多少无关；镜头做到哪一步，和集的页面用同一套规则算。
  * 要在 readConsistently 里调用，各处的数字才对得上。
  */
-export async function readHome(db: Kysely<Database>, monthStart: Date): Promise<Home> {
+export async function readHome(
+  db: Kysely<Database>,
+  runtime: ModelRuntime,
+  monthStart: Date,
+): Promise<Home> {
   const rows = await db
     .selectFrom('works')
     .select(['id', 'name', 'aspect_ratio', 'style_type'])
@@ -108,7 +113,7 @@ export async function readHome(db: Kysely<Database>, monthStart: Date): Promise<
         durationMs: shot.duration_ms,
       })),
       summary: await readWorkSummary(db, work.id),
-      progress: await readEpisodeProgressIn(db, row.id),
+      progress: await readEpisodeProgressIn(db, runtime, row.id),
     };
   }
 }

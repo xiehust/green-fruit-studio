@@ -153,6 +153,7 @@ export async function findShot(db: Kysely<Database>, id: string): Promise<Shot> 
     .select([
       'scenes.episode_id',
       'segments.blocking',
+      'segments.video_model',
       'segments.version as segment_version',
       'segments.save_id as segment_save_id',
     ])
@@ -184,6 +185,7 @@ export async function findShot(db: Kysely<Database>, id: string): Promise<Shot> 
     segment: {
       id: row.segment_id,
       blocking: row.blocking,
+      videoModel: row.video_model,
       version: row.segment_version,
       saveId: row.segment_save_id,
     },

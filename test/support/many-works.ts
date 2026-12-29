@@ -1,5 +1,5 @@
 import type { Database } from '@green-fruit/db';
-import { type SpeechInput, snapshotHash, VIDEO_MODEL, type VideoInput } from '@green-fruit/models';
+import { SPEECH_MODEL, type SpeechInput, snapshotHash, type VideoInput } from '@green-fruit/models';
 import { type Kysely, sql } from 'kysely';
 import { readSegments } from '../../apps/api/src/segments.ts';
 
@@ -125,8 +125,11 @@ async function insertJobs(
   kind: 'video' | 'speech',
   jobs: FakeJob[],
 ) {
-  const [type, durationMs, cents, side] =
-    kind === 'video' ? ['video/mp4', 6000, 250, 768] : ['audio/wav', 1800, 1, null];
+  const [type, durationMs, cents, side, mode] =
+    kind === 'video'
+      ? (['video/mp4', 6000, 250, 768, 'realtime'] as const)
+      : (['audio/wav', 1800, 1, null, null] as const);
+  const model = kind === 'video' ? 'MiniMax-H3' : SPEECH_MODEL.model;
   for (let from = 0; from < jobs.length; from += 1000) {
     const batch = JSON.stringify(jobs.slice(from, from + 1000));
     await sql`
@@ -136,9 +139,9 @@ async function insertJobs(
             snapshot_hash text, input jsonb)
       ), made as (
         insert into jobs (id, request_id, request_item, work_id, kind, model, model_label, simulated,
-          segment_id, shot_id, line_id, shot_number, snapshot_hash, input, estimated_cents, cost_cents, cost_state,
+          video_mode, segment_id, shot_id, line_id, shot_number, snapshot_hash, input, estimated_cents, cost_cents, cost_state,
           status, provider_job_id, created_by)
-        select id, uuidv7(), '', work_id, ${kind}, '测试', '测试', true, segment_id, shot_id, line_id,
+        select id, uuidv7(), '', work_id, ${kind}, ${model}, '测试', true, ${mode}::text, segment_id, shot_id, line_id,
           number, snapshot_hash, input || '{"scenario": "success"}', ${cents}::int, ${cents}::int, 'settled',
           'succeeded', id::text, ${userId}::uuid from rows
       ), files as (
@@ -179,10 +182,10 @@ async function addVideos(db: Kysely<Database>, userId: string) {
     db,
     segments.map(({ id }) => id),
   );
-  const jobs = [...contents].flatMap(([segment_id, { workId, shots, snapshot }]) => {
+  const jobs = [...contents].flatMap(([segment_id, { workId, shots, snapshot, videoModel }]) => {
     const [shot] = shots;
     if (!shot) return [];
-    const { prompt, durationSeconds, materials } = VIDEO_MODEL.prepare(snapshot).request;
+    const { prompt, durationSeconds, materials } = videoModel.prepare(snapshot).request;
     const job: FakeJob = {
       work_id: workId,
       segment_id,
