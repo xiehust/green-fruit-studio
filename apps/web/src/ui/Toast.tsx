@@ -35,7 +35,12 @@ function Toasts() {
         <CircleCheck size={16} aria-hidden />
       )}
       <Base.Title className="toast-text" render={<p />} />
-      <Base.Close className="button quiet small icon-only" aria-label="关闭通知">
+      {/* 通知一条一条全部显示，不叠起来，所以这个按钮一直看得见，也要一直念得出来。 */}
+      <Base.Close
+        className="button quiet small icon-only"
+        aria-label="关闭通知"
+        aria-hidden={false}
+      >
         <X size={14} aria-hidden />
       </Base.Close>
     </Base.Root>
