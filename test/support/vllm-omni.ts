@@ -61,6 +61,10 @@ export async function startOmni({ port: wanted = 0 }: { port?: number } = {}) {
     failure: 'secret-in-message: MAGI-2 failed at /models/secret-path',
     /** 隧道的这一头还开着，但机器已经没了：能连上，没有回答。 */
     isGone: false,
+    /** 锁住的录音在成片里整体推迟多久。真的也会这样。 */
+    delayMs: 0,
+    /** 不用收到的录音，成片里放这一段 WAV，例如模型自己重新念的。 */
+    replaceSound: null as Buffer | null,
   };
   let running: OmniJob | null = null;
   let last = 0;
@@ -143,13 +147,14 @@ export async function startOmni({ port: wanted = 0 }: { port?: number } = {}) {
     const length = String(request.seconds + 0.08);
     const small = request.size === '720x1280' ? '180x320' : '320x180';
     const sound = join(directory, `${id}.wav`);
-    if (request.sourceAudio) await writeFile(sound, request.sourceAudio);
+    const spoken = state.replaceSound ?? request.sourceAudio;
+    if (spoken) await writeFile(sound, spoken);
     await runFfmpeg(
       [
         // 画面只有真的四分之一大，不用等它编码。
         ...['-f', 'lavfi', '-i', `color=c=teal:s=${small}:r=25:d=${length}`],
-        ...(request.sourceAudio
-          ? ['-i', sound]
+        ...(spoken
+          ? ['-i', sound, '-af', `adelay=${state.delayMs}:all=1`]
           : ['-f', 'lavfi', '-i', `sine=frequency=300:duration=${length}`]),
         ...['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p'],
         ...['-c:a', 'aac', '-ar', '44100', '-ac', '2', '-t', length],

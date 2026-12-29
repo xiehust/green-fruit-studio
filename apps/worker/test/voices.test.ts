@@ -1,0 +1,124 @@
+import { rm } from 'node:fs/promises';
+import type { EpisodeTimeline, Shot } from '@green-fruit/shared';
+import { expect, test } from 'vitest';
+import { join, speak, toWav } from '../../../test/support/voice.ts';
+import { cleanMedia } from '../../api/src/clean-media.ts';
+import { expectRecordsHaveFiles } from '../../api/test/support.ts';
+import { selfHostedForEachTest } from './self-hosted-support.ts';
+
+const { context, start, stop, choose, wait } = selfHostedForEachTest();
+
+/** 建一个有台词的镜头，每句上传一段合成的录音，提交视频。 */
+async function film(...voices: Float32Array[]) {
+  const { me } = context;
+  const texts = voices.map((_, index) => `第 ${index + 1} 句。`);
+  const { episode, shot } = await me.newReadyShot({ texts });
+  await record(shot, voices);
+  await choose(shot);
+  return { episode, shot, job: await me.submitVideo(await me.readShot(shot.id)) };
+}
+async function record(shot: Shot, voices: readonly Float32Array[]) {
+  for (const [index, voice] of voices.entries()) {
+    const line = (await context.me.shotJobs(shot.id)).lines[index];
+    if (!line) throw new Error('没有这句台词');
+    const query = new URLSearchParams({
+      requestId: crypto.randomUUID(),
+      fingerprint: line.fingerprint,
+    });
+    const url = `/api/lines/${line.lineId}/recordings?${query}`;
+    const headers = { 'content-type': 'application/octet-stream' };
+    const response = await context.me.send('POST', url, { body: toWav(voice), headers });
+    expect(response.statusCode, response.body).toBe(204);
+  }
+}
+const heard = () => context.studio.db.selectFrom('heard_voices').selectAll().execute();
+const compared = (count = 1) =>
+  expect.poll(async () => (await heard()).length, { timeout: 20_000 }).toBe(count);
+async function firstShot(episode: { id: string }) {
+  const url = `/api/episodes/${episode.id}/timeline`;
+  const timeline: EpisodeTimeline = (await context.me.send('GET', url)).json();
+  const [shot] = timeline.shots;
+  if (!shot) throw new Error('没有镜头');
+  return shot;
+}
+const near = (ms: number) => expect.toSatisfy((value: number) => Math.abs(value - ms) <= 60);
+
+test('视频里的录音推迟了、停顿变短了：台词用实际的时间，放视频自己的声音', async () => {
+  context.omni.state.delayMs = 750;
+  await start();
+  const voices = [speak(1, { seconds: 1 }), join(speak(2, { seconds: 0.8 }))];
+  const { episode, job } = await film(...voices);
+  await wait(job, 'succeeded');
+  await compared();
+  const shot = await firstShot(episode);
+  const [row] = await heard();
+  expect(row).toMatchObject({ job_id: job.id, problem: '', sound_id: expect.any(String) });
+  expect(shot).toMatchObject({
+    voice: 'video',
+    picture: { kind: 'video', soundId: row?.sound_id },
+    // 我们排的是 0.3 秒和 1.6 秒。
+    lines: [{ startMs: near(1050) }, { startMs: near(2350) }],
+  });
+  // 网页拿得到这个声音，清理时也不会删掉它。
+  const sound = await context.me.send('GET', `/api/media/${row?.sound_id}`);
+  expect([sound.statusCode, sound.headers['content-type']]).toEqual([200, 'audio/wav']);
+  const later = new Date(Date.now() + 48 * 60 * 60 * 1000);
+  await cleanMedia(context.studio.db, context.studio.media, { remove: true, now: later });
+  expect((await firstShot(episode)).picture).toMatchObject({ soundId: row?.sound_id });
+  await expectRecordsHaveFiles(context.studio);
+
+  // 之后换了一段录音：视频里的就不是它了，改用我们自己的，按平常的时间排。
+  await record(await context.me.readShot(shot.shotId), [speak(9, { seconds: 1 })]);
+  const { id, lines } = await context.me.readShot(shot.shotId);
+  const [take] = (await context.me.shotJobs(id)).lines[0]?.takes ?? [];
+  const body = { jobId: take?.jobId, replaces: null };
+  const chosen = await context.me.send('POST', `/api/lines/${lines[0]?.id}/selection`, { body });
+  expect(chosen.statusCode, chosen.body).toBeLessThan(300);
+  expect(await firstShot(episode)).toMatchObject({
+    voice: 'changed',
+    picture: { soundId: null },
+    lines: [{ startMs: 300 }, {}],
+  });
+});
+
+test('模型自己重新念了一遍：记下对不上，用我们自己的配音', async () => {
+  const { omni } = context;
+  omni.state.replaceSound = toWav(join(0.8, speak(5, { seconds: 1, pitch: 1.3 }), 3.2));
+  await start();
+  const { episode, job } = await film(speak(1, { seconds: 1 }));
+  await wait(job, 'succeeded');
+  await compared();
+  const [row] = await heard();
+  expect(row?.lines[0]?.alike).toBeLessThan(0.6);
+  expect(await firstShot(episode)).toMatchObject({
+    voice: 'unmatched',
+    picture: { soundId: null },
+    lines: [{ startMs: 300 }],
+  });
+});
+
+test('以前的视频也补上；算法改了会重新比；文件找不到时记下原因，不会一直重复', async () => {
+  await start();
+  const { episode, job } = await film(speak(1, { seconds: 1 }));
+  const done = await wait(job, 'succeeded');
+  await compared();
+  await stop();
+  const { db, media } = context.studio;
+  const [first] = await heard();
+  await db.deleteFrom('heard_voices').execute();
+  expect(await firstShot(episode)).toMatchObject({ voice: 'checking', lines: [{ startMs: 300 }] });
+  await start();
+  await compared();
+  // 声音已经取出来过，不会再存一份。
+  expect((await heard())[0]).toMatchObject({ sound_id: first?.sound_id, lines: first?.lines });
+  expect((await firstShot(episode)).voice).toBe('video');
+  await stop();
+
+  await rm(media.localPath(done.result?.mediaId ?? ''));
+  await db.deleteFrom('heard_voices').execute();
+  await start();
+  await compared();
+  expect((await heard())[0]).toMatchObject({ sound_id: null, lines: [{ alike: 0 }] });
+  expect((await heard())[0]?.problem).not.toBe('');
+  expect((await firstShot(episode)).voice).toBe('unmatched');
+});

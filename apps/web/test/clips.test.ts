@@ -9,6 +9,7 @@ const video = (mediaId: string, fromMs: number, toMs: number): TimelinePicture =
   selected: true,
   simulated: true,
   expired: false,
+  soundId: null,
   fromMs,
   toMs,
 });
@@ -25,6 +26,7 @@ function shotsOf(...plan: [number, TimelinePicture][]): TimelineShot[] {
       size: null,
       action: '',
       picture,
+      voice: 'files' as const,
       lines: [],
       extendedMs: 0,
       state: 'none' as const,

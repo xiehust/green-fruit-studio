@@ -3,8 +3,9 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { IDLE, PreviewPlayer, playing } from './player.ts';
 import { usePreferences } from './preferences.ts';
 
+/** 放出来会不一样的内容。voice 只是说明，声音真的换了时 picture 会变。 */
 const contentOf = ({ shots, scenes }: EpisodeTimeline) =>
-  JSON.stringify([scenes, shots.map(({ state, active, ...content }) => content)]);
+  JSON.stringify([scenes, shots.map(({ state, active, voice, ...content }) => content)]);
 
 /** 画面、台词或时间变了的镜头，写成编号。只是先后变了，或者删了镜头时，可能一个都没有。 */
 function changedNumbers(before: EpisodeTimeline, after: EpisodeTimeline): number[] {

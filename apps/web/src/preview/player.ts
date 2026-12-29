@@ -1,18 +1,18 @@
 import {
   type EpisodeTimeline,
   shotIndexAt,
-  type TimelineLine,
   type TimelineShot,
   type TimeSpan,
 } from '@green-fruit/shared';
 import { releaseSound, takeSound } from '../one-sound.ts';
 import { type Clip, clipsOf } from './clips.ts';
+import { type Cue, cuesOf } from './cues.ts';
 import { Slot } from './slot.ts';
 import { Sounds } from './sounds.ts';
 
 /** 正在放的、下一个、再下一个。更远的不下载，已经放过的马上放掉，所以一集再长内存也不会涨。 */
 const SLOTS = 3;
-/** 提前下载几个镜头的配音，包括正在放的。 */
+/** 提前下载几个镜头的声音，包括正在放的。 */
 const SOUND_SHOTS = 4;
 /** 从开始到真的出画面要一点时间，所以下一个提前这么久在下面开始放，换上来时正好在动。 */
 const PREROLL_MS = 40;
@@ -44,7 +44,7 @@ export interface PreviewState {
   lineId: string | null;
   /** 视频没有读到的镜头，放到时会跳过。 */
   failedShots: readonly string[];
-  /** 配音没有读到的台词，放到时没有声音。 */
+  /** 声音没有读到的台词，放到时没有声音。 */
   silentLines: readonly string[];
   /** 只在这一场里循环。 */
   loopSceneId: string | null;
@@ -80,13 +80,15 @@ export const playing = {
 };
 
 /**
- * 按清单连着播放一集。以声卡的时钟为准：配音按它排好，画面跟着它走。画面由几个 Slot 轮流显示，
+ * 按清单连着播放一集。以声卡的时钟为准：声音按它排好，画面跟着它走。视频一直静音，放它自己的声音时，也是从
+ * 单独取出来的文件里放，和配音走同一条路，所以画面追赶时声音不会变调。画面由几个 Slot 轮流显示，
  * 下一个总是提前准备好。不依赖 React：每一帧都要算，不能等界面重画。
  */
 export class PreviewPlayer {
   readonly #slots: Slot[];
   #timeline: EpisodeTimeline;
   #clips: Clip[];
+  #cues: Cue[];
   #state = IDLE;
   #front: Slot | null = null;
   /** 停着时的位置。 */
@@ -122,6 +124,7 @@ export class PreviewPlayer {
     host.replaceChildren(...this.#slots.map((slot) => slot.root));
     this.#timeline = timeline;
     this.#clips = clipsOf(timeline.shots);
+    this.#cues = cuesOf(timeline.shots, this.#clips);
     document.addEventListener('visibilitychange', this.#onVisibility);
     this.#prepare();
     this.#report();
@@ -246,6 +249,7 @@ export class PreviewPlayer {
     const before = this.#timeline.shots[shotIndexAt(this.#timeline.shots, at)];
     this.#timeline = timeline;
     this.#clips = clipsOf(timeline.shots);
+    this.#cues = cuesOf(timeline.shots, this.#clips);
     if (!timeline.scenes.some(({ sceneId }) => sceneId === this.#loop)) this.#loop = null;
     const after = timeline.shots.find(({ shotId }) => shotId === before?.shotId);
     const to =
@@ -323,8 +327,8 @@ export class PreviewPlayer {
       onProgress: (mediaId) => {
         if (!this.#state.isWaiting || this.#awaited) return;
         // 只认正在等的这个镜头的。后面几句还在慢慢收，不能说明这一句还会来。
-        const lines = this.#shotAt(this.#position)?.lines ?? [];
-        if (lines.some(({ speech }) => speech?.mediaId === mediaId)) this.#beginPatience();
+        const cues = this.#cuesAt(this.#position);
+        if (cues.some((cue) => cue.mediaId === mediaId)) this.#beginPatience();
       },
     });
     this.#sounds.setVolume(this.#volume);
@@ -360,7 +364,7 @@ export class PreviewPlayer {
     this.#prepare();
     if (this.#failedClips.has(clip.key)) return this.#skip(clip);
     const slot = this.#slots.find((one) => one.clip === clip);
-    if (!slot?.isReady || !this.#sounds?.isSettled(this.#shotAt(at)?.lines ?? [])) {
+    if (!slot?.isReady || !this.#sounds?.isSettled(this.#cuesAt(at))) {
       return this.#wait(slot);
     }
     this.#endPatience();
@@ -398,7 +402,7 @@ export class PreviewPlayer {
     clearTimeout(this.#patience);
     this.#patience = setTimeout(() => {
       if (this.#awaited) this.#awaited.fail();
-      else this.#sounds?.giveUp(this.#shotAt(this.#position)?.lines ?? []);
+      else this.#sounds?.giveUp(this.#cuesAt(this.#position));
     }, PATIENCE_MS);
   }
 
@@ -440,8 +444,7 @@ export class PreviewPlayer {
     if (clip && clip !== this.#front?.clip) {
       const slot = this.#slots.find((one) => one.clip === clip);
       if (this.#failedClips.has(clip.key)) return this.#skip(clip);
-      const lines = this.#shotAt(clip.startMs)?.lines ?? [];
-      if (!slot?.isReady || !this.#sounds.isSettled(lines)) {
+      if (!slot?.isReady || !this.#sounds.isSettled(this.#cuesAt(clip.startMs))) {
         // 还没有下载好：停在换镜头的地方，眼前还是上一个的最后一帧。
         this.#halt(clip.startMs);
         return this.#begin();
@@ -462,7 +465,7 @@ export class PreviewPlayer {
     }
     const { contextS, ms } = this.#anchor;
     this.#sounds.schedule(
-      this.#linesFrom(at),
+      this.#cuesFrom(at),
       this.#episodeMs(this.#context?.currentTime ?? 0),
       (episodeMs) => contextS + (episodeMs - ms) / 1000,
     );
@@ -486,23 +489,29 @@ export class PreviewPlayer {
     return next;
   }
 
-  /** 接下来几个镜头的台词。循环时接着数这一场的开头。读不到视频的会跳过，配音也不放。 */
-  #linesFrom(ms: number): TimelineLine[] {
+  /** 一个镜头里要放的声音。 */
+  #cuesOf(shot: TimelineShot | undefined): Cue[] {
+    return shot ? this.#cues.filter(({ shotIds }) => shotIds.includes(shot.shotId)) : [];
+  }
+  readonly #cuesAt = (ms: number) => this.#cuesOf(this.#shotAt(ms));
+
+  /** 接下来几个镜头的声音。循环时接着数这一场的开头。读不到视频的会跳过，声音也不放。 */
+  #cuesFrom(ms: number): Cue[] {
     const { shots } = this.#timeline;
     const [first, end] = [shotIndexAt(shots, this.#start), shotIndexAt(shots, this.#end - 1)];
-    const lines: TimelineLine[] = [];
+    const cues = new Set<Cue>();
     let index = shotIndexAt(shots, ms);
     for (let count = 0; count < SOUND_SHOTS; count += 1) {
       const shot = shots[index];
       const isSkipped = shot && this.#failedShots.includes(shot.shotId);
-      if (shot && !isSkipped) lines.push(...shot.lines);
+      if (!isSkipped) for (const cue of this.#cuesOf(shot)) cues.add(cue);
       index += 1;
       if (index > end) {
         if (!this.#loop) break;
         index = first;
       }
     }
-    return lines;
+    return [...cues];
   }
 
   /** 现在和接下来的几截各占一层，多出来的放掉。没有在放时只准备眼前的，不白白下载。 */
@@ -553,7 +562,7 @@ export class PreviewPlayer {
       else own?.load(one, mediaMs);
     }
     for (const slot of usable) slot.release();
-    this.#sounds?.keep(this.#linesFrom(at));
+    this.#sounds?.keep(this.#cuesFrom(at));
     const own = this.#slots.find((slot) => slot.clip === clip);
     if (own && (own.isReady || own.hasFailed) && !this.#anchor) this.#show(own);
   }
@@ -599,13 +608,17 @@ export class PreviewPlayer {
     const at = this.position;
     const { shots } = this.#timeline;
     const shotIndex = shotIndexAt(shots, at);
-    const line = shots[shotIndex]?.lines.find(({ startMs, endMs }) => startMs <= at && at < endMs);
-    const silent = this.#linesFrom(at).filter((one) => this.#sounds?.hasFailed(one));
+    // 视频里说晚了的话，会说到下一个镜头里去，所以也看前一个镜头的。
+    const line = shots
+      .slice(Math.max(0, shotIndex - 1), shotIndex + 1)
+      .flatMap(({ lines }) => lines)
+      .find(({ startMs, endMs }) => startMs <= at && at < endMs);
+    const silent = this.#cuesFrom(at).filter((one) => this.#sounds?.hasFailed(one));
     this.#set({
       shotIndex,
       lineId: line?.lineId ?? null,
       failedShots: this.#failedShots,
-      silentLines: silent.map(({ lineId }) => lineId),
+      silentLines: silent.flatMap(({ lineIds }) => lineIds),
       loopSceneId: this.#loop,
     });
     for (const listener of this.#tickListeners) listener(at);

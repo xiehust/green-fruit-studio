@@ -56,9 +56,10 @@ test('从 0010 的旧数据搬过来：一条命令装好、搬好、启动；�
   const { tables, columns } = await readOld(old);
   const now = (await readNew(home, columns)).tables;
   expect(Object.keys(now)).toEqual(Object.keys(tables));
-  // 启动之后又登录过、处理过的不算。
+  // 启动之后又登录过、处理过的不算。真的生成过的视频，后台会把声音取出来，多一个文件。
   for (const [name, rows] of Object.entries(tables)) {
-    if (name === 'purpose_models') expect(now[name]).toEqual(expect.arrayContaining(rows));
+    if (['purpose_models', 'media_files'].includes(name))
+      expect(now[name], name).toEqual(expect.arrayContaining(rows));
     else expect(now[name], name).toEqual(rows);
   }
   expect(tables.works).toHaveLength(3);

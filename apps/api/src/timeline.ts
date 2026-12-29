@@ -6,12 +6,14 @@ import {
   type EpisodeTimeline,
   episodeLabel,
   estimateSpeechMs,
+  type HeardLine,
   layOutShots,
   type ShotTiming,
   sceneLabel,
   type TimelineLine,
   type TimelinePicture,
   timelineStateOf,
+  voiceOf,
 } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import { anyOf } from './any-of.ts';
@@ -77,9 +79,27 @@ async function readTimelineIn(
     }));
     return [{ row, content, shot, lines }];
   });
+  // 声音用哪里的，要看整段：合成一段的几个镜头用的是同一个视频。
+  const voices = new Map(
+    [...contents].map(([segmentId, content]) => [
+      segmentId,
+      voiceOf(
+        videos.get(segmentId) ?? null,
+        content.shots.map(({ id, durationMs, lines }) => ({
+          id,
+          durationMs,
+          lines: lines.map((line) => ({
+            id: line.id,
+            mediaId: content.takes.get(line.id)?.current?.result.mediaId ?? null,
+          })),
+        })),
+      ),
+    ]),
+  );
   const timings = layOutShots(
-    shots.map(({ shot, lines }) => ({
+    shots.map(({ row, shot, lines }) => ({
       durationMs: shot.durationMs,
+      spoken: voices.get(row.segment_id)?.spoken.get(shot.id),
       lines: lines.map(({ line, take }) => ({
         durationMs: take?.result.durationMs ?? estimateSpeechMs(line.text),
       })),
@@ -88,6 +108,7 @@ async function readTimelineIn(
   const timeline = shots.map(({ row, content, shot, lines }, index) => {
     const { lines: spans, ...timing } = timings[index] as ShotTiming;
     const own = progressOf.get(shot.id);
+    const voice = voices.get(row.segment_id)?.voice ?? 'files';
     const nameOf = (id: string) =>
       content.snapshot.characters.find(({ characterId }) => characterId === id)?.name ?? '';
     return {
@@ -101,8 +122,10 @@ async function readTimelineIn(
         shot.id,
         timing.endMs - timing.startMs,
         videos.get(row.segment_id),
+        voice === 'video',
         content,
       ),
+      voice,
       lines: lines.map(
         ({ line, take }, at): TimelineLine => ({
           lineId: line.id,
@@ -156,6 +179,10 @@ interface SegmentVideo {
   expired: boolean;
   durationMs: number;
   shots: { id: string; durationMs: number }[];
+  /** 台词在里面实际几时说。后台还没有比过时为 null。 */
+  heard: HeardLine[] | null;
+  /** 单独取出来的声音。 */
+  soundId: string | null;
 }
 
 async function readVideos(
@@ -169,7 +196,8 @@ async function readVideos(
       join.onRef('file.job_id', '=', 'jobs.id').on('file.role', '=', 'result'),
     )
     .innerJoin('media_files as media', 'media.id', 'file.media_id')
-    .select(['jobs.id', 'jobs.simulated', 'media.duration_ms'])
+    .leftJoin('heard_voices as heard', 'heard.job_id', 'jobs.id')
+    .select(['jobs.id', 'jobs.simulated', 'media.duration_ms', 'heard.lines', 'heard.sound_id'])
     // 快照里还有提示词用的全部文字，这里只要镜头的编号和时长。
     .select(sql<VideoInput['snapshot']['shots']>`jobs.input->'snapshot'->'shots'`.as('shots'))
     .where('jobs.id', '=', anyOf([...picked.values()].map(({ jobId }) => jobId)))
@@ -187,6 +215,8 @@ async function readVideos(
         expired,
         durationMs: row.duration_ms ?? 0,
         shots: row.shots.map(({ id, durationMs }) => ({ id, durationMs })),
+        heard: row.lines,
+        soundId: row.sound_id,
       };
       return [[segmentId, video] as const];
     }),
@@ -198,12 +228,15 @@ function pictureOf(
   shotId: string,
   lengthMs: number,
   video: SegmentVideo | undefined,
+  /** 放视频自己的声音，不是我们的配音。 */
+  isHeard: boolean,
   { snapshot }: SegmentContent,
 ): TimelinePicture {
   const cut = video && cutOf(video, shotId, lengthMs);
   if (cut) {
     const { jobId, mediaId, selected, simulated, expired } = video;
-    return { kind: 'video', jobId, mediaId, selected, simulated, expired, ...cut };
+    const soundId = isHeard ? video.soundId : null;
+    return { kind: 'video', jobId, mediaId, selected, simulated, expired, soundId, ...cut };
   }
   const { images, name } = snapshot.location;
   const image = images.find(({ purpose }) => purpose === 'wide') ?? images[0];

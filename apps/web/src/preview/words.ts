@@ -3,10 +3,11 @@ import {
   type TimelinePicture,
   type TimelineShot,
   type TimelineState,
+  type TimelineVoice,
 } from '@green-fruit/shared';
 import type { Tone } from '../ui/Badge.tsx';
 
-export const PREVIEW_NOTE = '还没有视频的镜头，用地点图和文字代替。声音只用配音，不花钱';
+export const PREVIEW_NOTE = '还没有视频的镜头，用地点图和文字代替，不花钱';
 
 export const STATE_TONES: Record<TimelineState, Tone | undefined> = {
   selected: 'ok',
@@ -25,7 +26,7 @@ export const shotName = ({ number, size }: Pick<TimelineShot, 'number' | 'size'>
   `镜头 ${number}${size ? ` · ${SHOT_SIZE_LABELS[size]}` : ''}`;
 
 /** 眼前的画面和声音用的是什么。 */
-export function describeSource({ picture, lines }: TimelineShot): {
+export function describeSource({ picture, lines, voice }: TimelineShot): {
   text: string;
   tone: Tone | undefined;
 }[] {
@@ -35,6 +36,7 @@ export function describeSource({ picture, lines }: TimelineShot): {
     ...(picture.kind === 'video' && picture.expired
       ? [{ text: '视频可能过期', tone: 'warn' as const }]
       : []),
+    ...(lines.length > 0 ? (VOICES[voice] ?? []) : []),
     ...(spoken.length < lines.length
       ? [
           {
@@ -49,6 +51,14 @@ export function describeSource({ picture, lines }: TimelineShot): {
       : []),
   ];
 }
+
+/** 有台词的镜头，声音用的是哪里的。 */
+const VOICES: Partial<Record<TimelineVoice, { text: string; tone: Tone | undefined }[]>> = {
+  video: [{ text: '声音用视频里的配音', tone: 'ok' }],
+  checking: [{ text: '正在核对口型', tone: undefined }],
+  unmatched: [{ text: '视频里不是这段配音，口型可能对不上', tone: 'warn' }],
+  changed: [{ text: '配音和生成时不一样，口型可能对不上', tone: 'warn' }],
+};
 
 /** 模拟的都要写明，画面角上的标记在窄条里太小，看不清。 */
 const simulated = (made: { simulated: boolean }) => (made.simulated ? '（模拟）' : '');

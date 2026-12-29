@@ -1,0 +1,75 @@
+import type { TimelineLine, TimelinePicture, TimelineShot } from '@green-fruit/shared';
+import { expect, test } from 'vitest';
+import { clipsOf } from '../src/preview/clips.ts';
+import { cuesOf } from '../src/preview/cues.ts';
+
+const video = (fromMs: number, toMs: number, soundId: string | null): TimelinePicture => ({
+  kind: 'video',
+  jobId: '任务',
+  mediaId: '视频',
+  selected: true,
+  simulated: false,
+  expired: false,
+  soundId,
+  fromMs,
+  toMs,
+});
+const line = (lineId: string, startMs: number, endMs: number, hasSpeech = true): TimelineLine => ({
+  lineId,
+  character: '阿栀',
+  text: '你来了。',
+  startMs,
+  endMs,
+  speech: hasSpeech
+    ? { jobId: '', mediaId: `${lineId}的配音`, simulated: false, uploaded: true, expired: false }
+    : null,
+});
+const shot = (
+  shotId: string,
+  startMs: number,
+  endMs: number,
+  picture: TimelinePicture,
+  ...lines: TimelineLine[]
+): TimelineShot => ({
+  ...{ shotId, number: 1, sceneId: '场', size: null, action: '', picture, lines },
+  ...{ voice: 'files', extendedMs: 0, state: 'none', active: null, startMs, endMs },
+});
+const cues = (...shots: TimelineShot[]) =>
+  cuesOf(shots, clipsOf(shots)).map(({ mediaId, startMs, endMs, offsetMs, lengthMs, lineIds }) => [
+    ...[mediaId, startMs, endMs, offsetMs, lengthMs],
+    lineIds.join(),
+  ]);
+
+test('用我们自己的配音：每句各放各的，没有配音的不放', () => {
+  const own = [line('一', 300, 1300), line('二', 1600, 2600, false)];
+  expect(cues(shot('甲', 0, 5000, video(0, 5000, null), ...own))).toEqual([
+    ['一的配音', 300, 1300, 0, null, '一'],
+  ]);
+});
+
+test('用视频自己的声音：只放视频那一截，配音不再放，不会念两遍', () => {
+  const own = [line('一', 1240, 2060), line('二', 2490, 3800)];
+  expect(cues(shot('甲', 1000, 6000, video(2000, 7000, '声音'), ...own))).toEqual([
+    ['声音', 1000, 6000, 2000, 5000, '一,二'],
+  ]);
+  // 视频比镜头短，停在最后一帧时没有声音。
+  expect(cues(shot('甲', 0, 6000, video(0, 5000, '声音')))).toEqual([
+    ['声音', 0, 5000, 0, 5000, ''],
+  ]);
+});
+
+test('接着放的几个镜头，声音是连着的一段；中间断开的各放各的', () => {
+  const joined = [
+    shot('甲', 0, 3000, video(0, 3000, '声音'), line('一', 1200, 3400)),
+    shot('乙', 3000, 7000, video(3000, 7000, '声音'), line('二', 4000, 6000)),
+  ];
+  expect(cues(...joined)).toEqual([['声音', 0, 7000, 0, 7000, '一,二']]);
+  const apart = [
+    shot('甲', 0, 2000, video(0, 2000, '声音')),
+    shot('乙', 2000, 6000, video(3000, 7000, '声音')),
+  ];
+  expect(cues(...apart)).toEqual([
+    ['声音', 0, 2000, 0, 2000, ''],
+    ['声音', 2000, 6000, 3000, 4000, ''],
+  ]);
+});
