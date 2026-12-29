@@ -21,7 +21,7 @@ import { Link } from 'react-router';
 import { BudgetMissing } from '../BudgetSummary.tsx';
 import { describeCount } from '../batch/words.ts';
 import { attentionPath, comparePath, episodeShotsPath, shotPagePath } from '../links.ts';
-import { describeBoth } from '../money.ts';
+import { describeShots } from '../money.ts';
 import { STATE_TONES } from '../preview/words.ts';
 import { STAGE_LOOKS } from '../stages.ts';
 import { Badge, type Tone } from '../ui/Badge.tsx';
@@ -96,8 +96,8 @@ export function Overview({
           ))}
         </div>
         <p>
-          {describeBoth(progress.spending)}
-          <span className="muted">。已删除镜头的花费在作品的“生成记录”里</span>
+          {describeShots(progress.spending)}
+          <span className="muted">。出图、拆剧本和已删除镜头的花费在作品的“生成记录”里</span>
         </p>
       </section>
       <section className="inspector-section" aria-label="下一步">

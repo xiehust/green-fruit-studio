@@ -31,7 +31,7 @@ import { shotsLabel } from '../batch/words.ts';
 import { planMove } from '../canvas/moving.ts';
 import { attentionPath, canvasPath, comparePath, episodeShotsPath } from '../links.ts';
 import { VideoThumb } from '../MediaPlayer.tsx';
-import { describeBoth, describeBriefly } from '../money.ts';
+import { describeBoth, describeBriefly, describeShots } from '../money.ts';
 import { Problem } from '../Problems.tsx';
 import { usePlayingShot } from '../preview/usePreviewPlayer.ts';
 import { RecordsLink } from '../RecordsLink.tsx';
@@ -187,7 +187,7 @@ export function ShotList() {
       </div>
       {episode && progress && !onlyTodo && (
         <p className="shot-list-end muted">
-          {describeBoth(progress.spending)}，不含已经删除的镜头。
+          {describeShots(progress.spending)}。不含出图、拆剧本和已经删除的镜头。
           <Link to={`/works/${episode.work.id}/jobs`}>看生成记录</Link>
         </p>
       )}

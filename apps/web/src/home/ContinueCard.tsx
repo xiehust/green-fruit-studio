@@ -115,16 +115,21 @@ export function ContinueCard({ latest }: { latest: LatestEpisode }) {
               );
             })}
           </ul>
-          <p>
-            这一集花了 {spentCents(real) > 0 && <strong>{formatYuan(spentCents(real))}</strong>}
-            {spentCents(real) > 0 && spentCents(simulated) > 0 && '，另有模拟的 '}
-            {(spentCents(simulated) > 0 || spentCents(real) === 0) && (
-              <>
-                <strong>{formatYuan(spentCents(simulated))}</strong>
-                <span className="muted">（{SIMULATED_NOTE}）</span>
-              </>
-            )}
-          </p>
+          {spentCents(real) + spentCents(simulated) === 0 ? (
+            <p>这一集的视频和配音还没有花费</p>
+          ) : (
+            <p>
+              这一集的视频和配音花了{' '}
+              {spentCents(real) > 0 && <strong>{formatYuan(spentCents(real))}</strong>}
+              {spentCents(real) > 0 && spentCents(simulated) > 0 && '，另有模拟的 '}
+              {spentCents(simulated) > 0 && (
+                <>
+                  <strong>{formatYuan(spentCents(simulated))}</strong>
+                  <span className="muted">（{SIMULATED_NOTE}）</span>
+                </>
+              )}
+            </p>
+          )}
         </footer>
       </div>
     </section>
