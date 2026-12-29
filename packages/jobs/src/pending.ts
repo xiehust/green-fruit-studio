@@ -20,6 +20,7 @@ export async function readPendingVideosOf(
   const rows = await db
     .selectFrom('jobs')
     .select(['id', 'segment_id', 'video_mode', 'status', 'stopped_at', 'overdue_at'])
+    .select('provider_status')
     .where('segment_id', '=', sql<string>`any(${segmentIds}::uuid[])`)
     .where('kind', '=', 'video')
     .$if(scope === 'real', (query) => query.where('simulated', '=', false))

@@ -16,7 +16,7 @@ import { useRealModelConfirm } from '../generate/useRealModelConfirm.ts';
 import { UnavailableModels } from '../generate/VideoModels.tsx';
 import { LoadedView, LoadFailure } from '../LoadedView.tsx';
 import { formatPrice, formatYuan } from '../money.ts';
-import { PriceHoldNotice, usePriceHold } from '../PriceHold.tsx';
+import { PriceHold } from '../PriceHold.tsx';
 import { Problem } from '../Problems.tsx';
 import { UnconfirmedNotice } from '../UnconfirmedNotice.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -252,6 +252,16 @@ function Choices({
   );
 }
 
+/** 要做的每段的时长，这里怎么选都不会变。 */
+const durationsOf = (items: BatchQuote['items']) =>
+  Object.fromEntries(
+    items.flatMap(({ shots, video }) =>
+      video
+        ? [[`镜头 ${shots.map(({ number }) => number).join('、')} 的时长`, `${video.seconds} 秒`]]
+        : [],
+    ),
+  );
+
 function Footer({
   quote,
   options,
@@ -284,20 +294,15 @@ function Footer({
     .filter(Boolean)
     .join('，另有 ');
   const chosen = quote.items.filter(({ included }) => included);
-  const hold = usePriceHold({
+  const offer = {
     text: isCurrent ? `${count}，${price}` : null,
-    key: JSON.stringify(chosen.map(({ segmentId, speech, video }) => [segmentId, speech, video])),
+    items: chosen.map(({ segmentId, speech, video }) => [segmentId, speech, video]),
     isReal,
     choice: JSON.stringify(options),
-  });
+    facts: durationsOf(chosen),
+  };
   const disabled =
-    busy ||
-    blocked ||
-    !isCurrent ||
-    !fingerprint ||
-    isShort ||
-    hold.isHeld ||
-    budget.limitCents === null;
+    busy || blocked || !isCurrent || !fingerprint || isShort || budget.limitCents === null;
 
   async function generate() {
     if (!fingerprint) return;
@@ -318,8 +323,7 @@ function Footer({
       if (!(await confirm({ title, body: risks, confirm: pay, paid: true }))) return;
     }
     agree.remember();
-    hold.forget();
-    await submit({ ...options, fingerprint }, `${count}，${price}`);
+    await submit({ ...options, fingerprint }, { what: `${count}，${price}`, isReal });
   }
 
   return (
@@ -337,54 +341,55 @@ function Footer({
           </div>
         </Notice>
       )}
-      <PriceHoldNotice hold={hold} />
-      <div className="batch-total">
-        <div aria-live="polite">
-          {[
-            { label: '真实花费', total: real, isSimulated: false },
-            { label: '预计', total: simulated, isSimulated: true },
-          ].map(
-            ({ label, total, isSimulated }) =>
-              total.jobs > 0 && (
-                <p key={label}>
-                  {label} <strong>{formatPrice(total.cents, isSimulated)}</strong>
-                  {total.speechCents > 0 && total.videoCents > 0 && (
-                    <span className="muted">
-                      ：配音 {formatYuan(total.speechCents)}，视频 {formatYuan(total.videoCents)}
-                    </span>
-                  )}
-                  {total.imageCents > 0 && (
-                    <span className="muted">，其中参考图 {formatYuan(total.imageCents)}</span>
-                  )}
-                  {budget.limitCents !== null && (
-                    <span className={(total.leftCents ?? 0) < 0 ? 'warning-text' : 'muted'}>
-                      。{describeLeft(total)}
-                    </span>
-                  )}
-                </p>
-              ),
-          )}
-          {!fingerprint && <p className="muted">没有要做的。</p>}
-          {submitMinutes !== null && (
-            <p className="muted">
-              {`供应商限制每分钟提交几次，全部交上去大约要 ${submitMinutes} 分钟。还没交的可以取消，交上去之后不能取消。`}
-            </p>
-          )}
+      <PriceHold offer={offer}>
+        <div className="batch-total">
+          <div aria-live="polite">
+            {[
+              { label: '真实花费', total: real, isSimulated: false },
+              { label: '预计', total: simulated, isSimulated: true },
+            ].map(
+              ({ label, total, isSimulated }) =>
+                total.jobs > 0 && (
+                  <p key={label}>
+                    {label} <strong>{formatPrice(total.cents, isSimulated)}</strong>
+                    {total.speechCents > 0 && total.videoCents > 0 && (
+                      <span className="muted">
+                        ：配音 {formatYuan(total.speechCents)}，视频 {formatYuan(total.videoCents)}
+                      </span>
+                    )}
+                    {total.imageCents > 0 && (
+                      <span className="muted">，其中参考图 {formatYuan(total.imageCents)}</span>
+                    )}
+                    {budget.limitCents !== null && (
+                      <span className={(total.leftCents ?? 0) < 0 ? 'warning-text' : 'muted'}>
+                        。{describeLeft(total)}
+                      </span>
+                    )}
+                  </p>
+                ),
+            )}
+            {!fingerprint && <p className="muted">没有要做的。</p>}
+            {submitMinutes !== null && (
+              <p className="muted">
+                {`供应商限制每分钟提交几次，全部交上去大约要 ${submitMinutes} 分钟。还没交的可以取消，交上去之后不能取消。`}
+              </p>
+            )}
+          </div>
+          <Button
+            size="large"
+            variant={isReal ? 'paid' : 'primary'}
+            icon={isReal ? Wallet : Sparkles}
+            disabled={disabled}
+            onClick={() => void generate()}
+          >
+            {isReal
+              ? `花 ${formatYuan(real.cents)} 做 ${count}`
+              : fingerprint
+                ? `做 ${count}，预计 ${formatPrice(simulated.cents, true)}`
+                : '没有要做的'}
+          </Button>
         </div>
-        <Button
-          size="large"
-          variant={isReal ? 'paid' : 'primary'}
-          icon={isReal ? Wallet : Sparkles}
-          disabled={disabled}
-          onClick={() => void generate()}
-        >
-          {isReal
-            ? `花 ${formatYuan(real.cents)} 做 ${count}`
-            : fingerprint
-              ? `做 ${count}，预计 ${formatPrice(simulated.cents, true)}`
-              : '没有要做的'}
-        </Button>
-      </div>
+      </PriceHold>
     </footer>
   );
 }

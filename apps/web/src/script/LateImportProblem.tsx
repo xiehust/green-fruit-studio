@@ -1,5 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { Button } from '../ui/Button.tsx';
+import { scrollByPage } from '../ui/movement.ts';
 import { Notice } from '../ui/Notice.tsx';
 import { notify } from '../ui/Toast.tsx';
 
@@ -40,7 +41,7 @@ export function LateImportProblem() {
     };
   }, []);
   useEffect(() => {
-    if (text) box.current?.scrollIntoView({ block: 'nearest' });
+    if (text) scrollByPage(box.current, { block: 'nearest' });
   }, [text]);
   if (!text) return null;
   return (

@@ -26,7 +26,7 @@ export function ShotPage() {
 }
 
 function ShotView() {
-  const { shot, jobs, running, refresh } = useShot();
+  const { shot, jobs, running, paused, refresh } = useShot();
   useEnterWork(shot.work.id, shot.episode.id);
   return (
     <Workspace
@@ -65,6 +65,7 @@ function ShotView() {
         segmentId={shot.segment.id}
         expired={expiredCandidate(jobs)}
         running={running}
+        paused={paused}
         onChanged={refresh}
       />
       <RetiredCandidates candidates={jobs.retired} segment={shot.segment} />

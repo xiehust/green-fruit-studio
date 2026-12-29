@@ -1,6 +1,7 @@
 import { RotateCw } from 'lucide-react';
 import { Button } from './ui/Button.tsx';
 import { Notice } from './ui/Notice.tsx';
+import { FIXED_PRICE, PaidPriceContext } from './ui/paid.ts';
 import type { Unconfirmed } from './useSubmission.ts';
 
 /** 上一次提交没收到回答：先弄清那一份，写明是哪一份、多少钱。 */
@@ -12,7 +13,7 @@ export function UnconfirmedNotice({
   busy: boolean;
 }) {
   if (!unconfirmed) return null;
-  const { what, reason, state, resend, drop } = unconfirmed;
+  const { what, isReal, reason, state, resend, drop } = unconfirmed;
   if (state === 'landed') {
     return (
       <Notice tone="success">
@@ -39,9 +40,17 @@ export function UnconfirmedNotice({
         {reason}。请先弄清这一份，再提交别的。
       </p>
       <div className="actions">
-        <Button icon={RotateCw} disabled={busy} onClick={() => void resend()}>
-          再试上次那一份（{what}）
-        </Button>
+        {/* 上次可能没有送到，那样这一下就真的花钱。原样再发，价格不会变。 */}
+        <PaidPriceContext value={FIXED_PRICE}>
+          <Button
+            icon={RotateCw}
+            variant={isReal ? 'paid' : undefined}
+            disabled={busy}
+            onClick={() => void resend()}
+          >
+            再试上次那一份（{what}）
+          </Button>
+        </PaidPriceContext>
         <Button disabled={busy} onClick={() => void drop()}>
           不要那一份了
         </Button>

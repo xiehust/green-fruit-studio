@@ -224,6 +224,8 @@ export async function confirmHeldJobs(
       .where('status', '=', 'queued')
       .where('provider_status', '=', 'paused')
       .where('simulated', '=', false)
+      // 镜头刚刚删掉的，做出来也没有地方能选用。删镜头也要先锁作品，所以这里看到的就是准的。
+      .where('shot_id', 'is not', null)
       .forNoKeyUpdate()
       .execute();
     if (rows.length !== jobs.length) {

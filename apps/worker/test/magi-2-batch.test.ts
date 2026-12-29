@@ -322,6 +322,10 @@ test('余额不足时暂停，提示充值；充值后自动继续', async () =>
   expect(paused.canStopWaiting).toBe(false);
   expect(costOf(paused)).toEqual({ costCents: CENTS, costState: 'reserved' });
   expect(await attention()).toBe(job.id);
+  // 由供应商接着做，我们拦不住，要说清楚；它不在“余额不足停下的”里。
+  expect(paused.problem).toContain('充值后它会接着做并扣费，改过内容也一样，我们拦不住');
+  const { shot, me } = context;
+  expect((await me.send('GET', `/api/works/${shot.work.id}/jobs`)).json().held).toBeNull();
 
   context.fake.state.batchProgress = ['running'];
   const resumed = await until(job, ({ providerStatus }) => providerStatus === 'running');

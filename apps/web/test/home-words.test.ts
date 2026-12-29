@@ -28,3 +28,24 @@ test('因为同一个原因暂停的合成一件，写明一共几个、占用�
     reason: '占用 20.00 元 · 余额不足',
   });
 });
+
+test('供应商暂停的写明是供应商；要确认的镜头已经删掉时，只说去取消', () => {
+  const job = { id: 'a', shotId: 'b' as string | null, shotNumber: 3, text: '', simulated: false };
+  const say = (why: 'paused' | 'confirm', status: 'queued' | 'submitted', shotId: string | null) =>
+    describeTodo({
+      work: { id: 'w', name: '青果' },
+      kind: 'job',
+      why,
+      problem: '余额不足',
+      job: { ...job, kind: 'video', status, shotId },
+      jobs: 1,
+      cents: 250,
+    });
+  expect(say('paused', 'submitted', 'b').title).toBe('镜头 3 的视频被供应商暂停了');
+  expect(say('confirm', 'queued', 'b').action).toBe('去确认');
+  expect(say('confirm', 'queued', null)).toEqual({
+    title: '镜头 3 的视频停着，镜头已经删掉，只能取消',
+    reason: '占用 2.50 元 · 做出来也没有镜头能选用',
+    action: '去取消',
+  });
+});

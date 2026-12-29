@@ -2,24 +2,33 @@ import type { LucideIcon } from 'lucide-react';
 import {
   type ComponentProps,
   type FocusEvent,
+  type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
+  type Ref,
+  useCallback,
+  useRef,
   useState,
 } from 'react';
 import { Link, type LinkProps } from 'react-router';
 import { classes } from './classes.ts';
+import { usePaidGuard } from './paid.ts';
 import { Tooltip } from './Tooltip.tsx';
 
 interface Look {
   /**
    * primary 每个区域只用一个；quiet 没有边框，用在不该抢眼的地方；
-   * paid 只用在点了会真的花钱的地方，模拟的不能用。
+   * paid 只用在点了会真的花钱的地方，模拟的不能用。刚出现或刚移过来时点了不算，外面要有 PriceHold，
+   * 见 paid.ts。
    */
   variant?: 'primary' | 'quiet' | 'danger' | 'paid' | undefined;
   size?: 'small' | 'large' | undefined;
   icon?: LucideIcon | undefined;
   children: ReactNode;
 }
+
+/** 链接和只有图标的按钮不能是付费的：花钱的按钮要写清金额，也要有 paid.ts 的保护。 */
+type FreeLook = Look & { variant?: Exclude<Look['variant'], 'paid'> };
 
 const ICON_SIZES = { small: 14, large: 18 };
 
@@ -34,14 +43,18 @@ const content = ({ icon: Icon, size, children }: Look) => (
  * 点过之后变灰的按钮，焦点还在上面时不能真的停用，否则浏览器会丢掉焦点，用键盘的人要从头找。
  * 这时只标成不可用、点了没反应，焦点移走之后才真的停用。
  */
-function useDisabled({
-  disabled = false,
-  onFocus,
-  onBlur,
-  onClick,
-}: Pick<ComponentProps<'button'>, 'disabled' | 'onFocus' | 'onBlur' | 'onClick'>) {
+function useDisabled(
+  {
+    disabled = false,
+    onFocus,
+    onBlur,
+    onClick,
+  }: Pick<ComponentProps<'button'>, 'disabled' | 'onFocus' | 'onBlur' | 'onClick'>,
+  /** 过一会儿就能点，焦点可以先放上来。 */
+  isWaiting = false,
+) {
   const [focused, setFocused] = useState(false);
-  const isHeld = disabled && focused;
+  const isHeld = (disabled && focused) || isWaiting;
   return {
     disabled: disabled && !isHeld,
     'aria-disabled': isHeld || undefined,
@@ -60,6 +73,26 @@ function useDisabled({
   };
 }
 
+/** 自己要用元素，外面（例如 Base UI）也要用。 */
+function useBothRefs<T>(own: { current: T | null }, outer: Ref<T> | undefined) {
+  return useCallback(
+    (element: T | null) => {
+      own.current = element;
+      if (typeof outer !== 'function') {
+        if (outer) outer.current = element;
+        return;
+      }
+      const cleanup = outer(element);
+      if (!cleanup) return;
+      return () => {
+        own.current = null;
+        cleanup();
+      };
+    },
+    [own, outer],
+  );
+}
+
 /** 按钮。默认不提交表单，要提交时写 type="submit"。 */
 export function Button({
   variant,
@@ -68,12 +101,35 @@ export function Button({
   children,
   className,
   type = 'button',
+  ref,
+  onKeyDown,
+  onClick,
   ...props
 }: Look & ComponentProps<'button'>) {
+  const element = useRef<HTMLButtonElement>(null);
+  const isPaid = variant === 'paid';
+  const guard = usePaidGuard(element, { isPaid, disabled: props.disabled === true });
+  const state = useDisabled(
+    {
+      ...props,
+      disabled: props.disabled === true || guard.isHeld,
+      onClick: (event) => {
+        if (guard.take()) onClick?.(event);
+        else event.preventDefault();
+      },
+    },
+    guard.isWaiting,
+  );
   return (
     <button
       {...props}
-      {...useDisabled(props)}
+      {...state}
+      ref={useBothRefs(element, ref)}
+      // 按住回车不放会一直点，付费的只认重新按下去的。
+      onKeyDown={(event: KeyboardEvent<HTMLButtonElement>) => {
+        if (isPaid && event.repeat && event.key === 'Enter') event.preventDefault();
+        onKeyDown?.(event);
+      }}
       type={type}
       className={classes('button', variant, size, className)}
     >
@@ -90,7 +146,7 @@ export function ButtonLink({
   children,
   className,
   ...props
-}: Look & Omit<LinkProps, 'className' | 'children'> & { className?: string }) {
+}: FreeLook & Omit<LinkProps, 'className' | 'children'> & { className?: string }) {
   return (
     <Link {...props} className={classes('button', variant, size, className)}>
       {content({ size, icon, children })}
@@ -106,7 +162,7 @@ export function IconButton({
   size,
   className,
   ...props
-}: Omit<Look, 'children' | 'icon'> & { icon: LucideIcon; label: string } & Omit<
+}: Omit<FreeLook, 'children' | 'icon'> & { icon: LucideIcon; label: string } & Omit<
     ComponentProps<'button'>,
     'children'
   >) {

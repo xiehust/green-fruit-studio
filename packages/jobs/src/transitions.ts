@@ -826,74 +826,89 @@ export const cancelQueued = (db: Db, id: string, userId: string) =>
 
 const CANCELLED = { ...RELEASED, provider_status: null, confirm_reasons: null } as const;
 
-/** 还在排队的一起取消，返回取消了几个。which 写明是哪些。 */
-async function cancelWhere(
-  trx: Transaction<Database>,
-  which: RawBuilder<boolean>,
-  message: string,
-  userId: string,
-): Promise<number> {
-  const rows = await trx
-    .updateTable('jobs')
-    .set({ ...CANCELLED, status: 'cancelled' })
-    .where('status', '=', 'queued')
-    .where(which)
-    .returning(['id', 'work_id'])
-    .execute();
-  await recordEvents(
-    trx,
-    rows.map(({ id, work_id }) => ({ id, workId: work_id, status: 'cancelled', message, userId })),
-  );
-  return rows.length;
+/** 要取消的几个，各自怎么样了。 */
+export interface CancelResult {
+  cancelled: number;
+  /** 正好在提交，已经记下要取消。 */
+  submitting: number;
+  /** 取消不了的，锁住之后看到的样子。 */
+  rest: { status: JobStatus; cents: number }[];
 }
 
 /**
- * 一次提交里还没有交给供应商的，一起取消。正好在提交的，不知道供应商收到没有，所以先记下：没交成、要回到
- * 排队时就直接取消；交成了，能取消的再请供应商取消。
+ * 还没有交给供应商的，一起取消。which 写明是哪些。正好在提交的，不知道供应商收到没有，所以先记下：没交成、
+ * 要回到排队时就直接取消；交成了，能取消的再请供应商取消。
+ *
+ * 先全部锁住再分开处理。不然刚看过还在排队的，可能在取消之前开始提交，两边都漏掉。
  */
-export const cancelQueuedOf = (
+const cancelUnsubmitted = (
   db: Db,
-  requestId: string,
+  which: RawBuilder<boolean>,
+  message: string,
   userId: string,
-): Promise<{ cancelled: number; submitting: number }> =>
+): Promise<CancelResult> =>
   db.transaction().execute(async (trx) => {
-    const marked = await trx
-      .updateTable('jobs')
-      .set({ cancel_requested_at: NOW })
-      .where('request_id', '=', requestId)
-      .where('status', '=', 'submitting')
-      .where('cancel_requested_at', 'is', null)
-      .returning(['id', 'work_id'])
-      .execute();
-    await recordEvents(
-      trx,
-      marked.map(({ id, work_id }) => ({
-        id,
-        workId: work_id,
-        status: 'submitting',
-        message: '要求取消，但正好在提交。没有交成的话就取消',
-        userId,
-      })),
-    );
-    const which = sql<boolean>`request_id = ${requestId}`;
-    const message = '提交前和同一批的一起取消，已释放预算';
-    const cancelled = await cancelWhere(trx, which, message, userId);
-    const { count } = await trx
+    const rows = await trx
       .selectFrom('jobs')
-      .select((eb) => eb.fn.countAll<string>().as('count'))
-      .where('request_id', '=', requestId)
-      .where('status', '=', 'submitting')
-      .executeTakeFirstOrThrow();
-    return { cancelled, submitting: Number(count) };
+      .select(['id', 'work_id', 'status', 'cost_cents'])
+      .where(which)
+      .orderBy('id')
+      .forUpdate()
+      .execute();
+    const queued = rows.filter(({ status }) => status === 'queued');
+    const submitting = rows.filter(({ status }) => status === 'submitting');
+    const update = async (
+      own: typeof rows,
+      status: 'cancelled' | 'submitting',
+      set: UpdateObject<Database, 'jobs'>,
+      text: string,
+    ) => {
+      if (own.length === 0) return;
+      const changed = await trx
+        .updateTable('jobs')
+        .set({ ...set, status })
+        .where('id', '=', sql<string>`any(${own.map(({ id }) => id)}::uuid[])`)
+        // 已经记下过的，不再记一次。
+        .$if(status === 'submitting', (query) => query.where('cancel_requested_at', 'is', null))
+        .returning(['id', 'work_id'])
+        .execute();
+      await recordEvents(
+        trx,
+        changed.map(({ id, work_id }) => ({ id, workId: work_id, status, message: text, userId })),
+      );
+    };
+    await update(queued, 'cancelled', CANCELLED, message);
+    const asked = '要求取消，但正好在提交。没有交成的话就取消';
+    await update(submitting, 'submitting', { cancel_requested_at: NOW }, asked);
+    return {
+      cancelled: queued.length,
+      submitting: submitting.length,
+      rest: rows
+        .filter((row) => !queued.includes(row) && !submitting.includes(row))
+        .map(({ status, cost_cents }) => ({ status, cents: cost_cents })),
+    };
   });
 
-/** 因为余额不足停下的几个，一起取消。 */
+/** 一次提交里还没有交给供应商的，一起取消。 */
+export const cancelQueuedOf = (db: Db, requestId: string, userId: string) =>
+  cancelUnsubmitted(
+    db,
+    sql<boolean>`request_id = ${requestId}`,
+    '提交前和同一批的一起取消，已释放预算',
+    userId,
+  );
+
+/**
+ * 因为余额不足停下的几个，一起取消。看到之后可能已经在别处确认过，或者充值后又接着交了：还没有交上去的照样
+ * 取消，交上去的在 rest 里，要告诉人。
+ */
 export const cancelHeld = (db: Db, workId: string, jobIds: readonly string[], userId: string) =>
-  db.transaction().execute((trx) => {
-    const which = sql<boolean>`work_id = ${workId} and id = any(${jobIds}::uuid[])
-      and provider_status = 'paused'`;
-    return cancelWhere(trx, which, '停着的时候取消，已释放预算', userId);
-  });
+  cancelUnsubmitted(
+    db,
+    sql<boolean>`work_id = ${workId} and kind = 'video' and id = any(${jobIds}::uuid[])`,
+    '余额不足停下的一起取消，已释放预算',
+    userId,
+  );
 
 /** 正在提交时要求过取消，结果没有交成，现在回到了排队。 */
 export const cancelUnsent = (db: Db, id: string) =>

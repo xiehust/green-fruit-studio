@@ -8,6 +8,7 @@ import {
   CircleAlert,
   CircleCheck,
   CircleDashed,
+  CirclePause,
   Columns3,
   History,
   Hourglass,
@@ -28,8 +29,17 @@ export const STAGE_LOOKS: Record<ShotStage, { icon: LucideIcon; tone?: Tone }> =
   expired: { icon: History, tone: 'warn' },
 };
 
-/** 有任务在进行时怎么写。批量可能要等几天，不能写成正在生成。 */
-export const ACTIVITY_LABELS: Record<Activity, string> = { busy: '正在生成', waiting: '批量在等' };
+/** 有任务在进行时怎么写。批量可能要等几天，停着的等不到，都不能写成正在生成。 */
+export const ACTIVITY_LABELS: Record<Activity, string> = {
+  busy: '正在生成',
+  waiting: '批量在等',
+  paused: '停着',
+};
+export const ACTIVITY_ICONS: Record<Activity, LucideIcon> = {
+  busy: LoaderCircle,
+  waiting: Hourglass,
+  paused: CirclePause,
+};
 
 /** 一个镜头现在怎么样，只说最要紧的一件：先说要人处理的，再说正在做的，最后才是做到哪一步。 */
 export function lookOfShot({
@@ -45,7 +55,7 @@ export function lookOfShot({
 } {
   if (attentionJobId) return { icon: CircleAlert, tone: 'warn', text: '有任务等你处理' };
   if (active) {
-    const icon = active === 'busy' ? LoaderCircle : Hourglass;
+    const icon = ACTIVITY_ICONS[active];
     return { icon, tone: 'run', text: ACTIVITY_LABELS[active] };
   }
   if (failure?.stopped) return { icon: CircleAlert, tone: 'warn', text: '上次没有等到结果' };

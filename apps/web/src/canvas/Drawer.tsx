@@ -34,7 +34,7 @@ export function Drawer({
   const [isOpen, setOpen] = useRemembered('canvas-drawer', window.innerHeight >= TALL_ENOUGH);
   const [tab, setTab] = useState<DrawerTab>('preview');
   const waiting = progress.shots.filter(({ attentionJobId }) => attentionJobId).length;
-  const active = progress.shots.filter((shot) => shot.active).length;
+  const active = progress.shots.filter((shot) => shot.active && shot.active !== 'paused').length;
   const show = (next: DrawerTab) => {
     setTab(next);
     setOpen(true);
