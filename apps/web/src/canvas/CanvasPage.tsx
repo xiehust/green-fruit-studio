@@ -122,10 +122,24 @@ function Canvas({ loaded, url }: { loaded: EpisodeCanvas; url: string }) {
   );
 }
 
-/** 顶栏一直在刷新这一集的进度，直接用它的，不另外再读一份。 */
+/**
+ * 这一集的进度。生成途中顶栏一直在刷新，直接用它的，不另外再读一份；画布自己重新读过之后，用画布的。
+ * 总之哪一份后读到就用哪一份。
+ *
+ * 两份不一样，说明别的窗口有了变化而顶栏还不知道，例如那边正在生成。让顶栏也重新读，它才会开始刷新。
+ */
 function useProgress(episodeId: string, loaded: EpisodeProgress): EpisodeProgress {
   const place = usePlace();
-  return (place.episodeId === episodeId && place.progress) || loaded;
+  const { retry } = place;
+  const live = place.episodeId === episodeId ? place.progress : null;
+  const [newest, setNewest] = useState({ loaded, live, progress: loaded });
+  if (newest.loaded !== loaded) setNewest({ loaded, live, progress: loaded });
+  else if (live && newest.live !== live) setNewest({ loaded, live, progress: live });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 只在画布重新读过之后核对一次
+  useEffect(() => {
+    if (live && JSON.stringify(live) !== JSON.stringify(loaded)) retry();
+  }, [loaded]);
+  return newest.progress;
 }
 
 /** 改一个镜头在这一场里的先后：说清楚会影响什么，确认之后才改。 */
