@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# 用法（管理员身份）：install-packages.sh 存安装包的目录 [chromium]
+#
+# 软件源有时很慢，见过每秒只有 80 KB，光安装就超过 6 分钟。所以有缓存时直接安装，不联网；
+# 没有缓存、两分钟还没装好时，换成 Ubuntu 官方的源再试一次。已经下载完的安装包不用重新下载。
+set -uo pipefail
+debs=$1
+export browser=${2:-}
+
+if compgen -G "$debs/*.deb" > /dev/null; then
+  dpkg --install --skip-same-version "$debs"/*.deb && exit
+  echo '::warning::缓存的安装包装不上，改为联网安装'
+fi
+
+download() {
+  dpkg --configure -a
+  apt-get update && apt-get --yes --fix-broken --no-install-recommends install ffmpeg || return
+  [ -z "$browser" ] || node_modules/.bin/playwright install-deps "$browser"
+}
+export -f download
+
+mkdir -p "$debs/partial"
+echo "Dir::Cache::archives \"$debs/\";" > /etc/apt/apt.conf.d/99debs
+timeout --kill-after=10 120 bash -c download || {
+  echo '::warning::两分钟还没有装好，换成 Ubuntu 官方的源再试一次'
+  sed --in-place '/azure/d' /etc/apt/apt-mirrors.txt
+  timeout --kill-after=10 180 bash -c download || exit
+}
+# 只留下安装包，让后面保存缓存的步骤读得到。
+rm -rf "$debs/partial" "$debs/lock"
+chmod --recursive a+rX "$debs"
