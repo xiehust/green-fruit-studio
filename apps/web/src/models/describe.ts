@@ -5,7 +5,7 @@ import {
   type Protocol,
   type Provider,
 } from '@green-fruit/shared';
-import { useEffect, useState } from 'react';
+import { ago } from '../ago.ts';
 import type { Tone } from '../ui/Badge.tsx';
 import { purposeOf } from './kinds.ts';
 
@@ -94,25 +94,6 @@ export function describeProvider(
   return latest.test.ok
     ? { tone: 'ok', text: `已连接，${when}测试正常` }
     : { tone: 'bad', text: `${when}测试没有通过` };
-}
-
-export function ago(iso: string, now: number): string {
-  const minutes = Math.floor((now - Date.parse(iso)) / 60_000);
-  if (minutes < 1) return '刚刚';
-  if (minutes < 60) return `${minutes} 分钟前`;
-  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} 小时前`;
-  return `${new Date(iso).toLocaleDateString('zh-CN')} `;
-}
-
-/** 现在的时间，每半分钟更新，让“几分钟前”跟着变。 */
-export function useNow() {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, []);
-  // 刚得到的结果可能比上次更新还晚，不能算出负数。
-  return Math.max(now, Date.now());
 }
 
 /** 从哪一页过来的，设置好之后回去。只认自己网站里的页面，不能被链接带到别处；参数只认是哪一集。 */

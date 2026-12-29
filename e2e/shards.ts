@@ -30,6 +30,7 @@ const SLOW_FILES: Record<string, number> = {
   'batch.test.ts': 8,
   'regroup.test.ts': 8,
   'shots.test.ts': 6.5,
+  'agent.test.ts': 6,
   'rescript.test.ts': 6,
   'script.test.ts': 6,
   'settings.test.ts': 6,

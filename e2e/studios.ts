@@ -1,3 +1,6 @@
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 /**
  * 端到端测试用的几套 studio，各有自己的数据库、接口服务和后台进程。“拆剧本”用哪个模型，对整个
  * studio 都有效，所以会改它的测试不能和别的共用，否则别人的拆分也会发给那个模型。端口跟着 E2E_PORT 变，
@@ -26,7 +29,12 @@ export const IMAGES = studioAt('images', 60);
 export const IMAGE_PROVIDER_PORT = port + 61;
 /** 从还没有选图片模型开始，在网页里选好再出图。也用上面那个假的 Bedrock。 */
 export const PICKING = studioAt('picking', 70);
-export const STUDIOS = [MAIN, MODELS, SPLITTING, HOME, IMAGES, PICKING];
+/** 外面的 agent 连得上的一套：它一让停下，对整个 studio 都有效，所以不和别的共用。 */
+export const AGENT = studioAt('agent', 80);
+/** 只有这个用户能进的目录，由 server.ts 建好。 */
+export const AGENT_DOOR = join(tmpdir(), `gf-e2e-door-${port}`);
+export const AGENT_SOCKET = join(AGENT_DOOR, 'agent.sock');
+export const STUDIOS = [MAIN, MODELS, SPLITTING, HOME, IMAGES, PICKING, AGENT];
 
 /** 测试文件用 test.use(inStudio(MODELS)) 换到另一套。 */
 export const inStudio = ({ url, session }: (typeof STUDIOS)[number]) => ({
