@@ -148,6 +148,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 安装包（`apps/cli`，说明在 [docs/install.md](docs/install.md)）：
   - 只读写 `Home` 里列出的地方，测试用 `test/support/home-test.ts` 的临时目录，不碰真的 `~/.green-fruit`。给人看的错误抛 `Problem`，写明怎么办。
   - 会改变状态的命令都用 `withOperation` 排队；要独占数据的先 `lockStudio`。锁是系统的文件锁，进程一结束就放开，不要换成记编号的文件。
+  - 上次留下的后台可能还拿着已经花了钱的结果。它的编号一直记在状态文件的 `leftovers` 里，等它退出了才能去掉，新的后台也才能启动；找它们用 `findServices` 或 `findLeftovers`，不要只看 `parts`。
   - 不删 `postmaster.pid`：里面的共享内存编号能挡住上次还没有结束的子进程。编号被别的程序占着时，由 `disownLockFiles` 改写。
   - 停止时先停后台，数据库最后停；后台没有时间限制，不能强行结束它，它可能正在等一份已经花了钱的结果。
   - 换掉整份数据只用 `swapData`；更新的每一步先用 `writePending` 记下，断电之后由 `finishPending` 接着做完或换回来。`pending.json` 和 `state.json` 新旧两版程序都要读，只能加可选的内容。
