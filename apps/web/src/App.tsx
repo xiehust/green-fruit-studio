@@ -22,6 +22,7 @@ import {
   ShotPage,
   WorkJobsPage,
 } from './pages.ts';
+import { ShotPreview } from './preview/ShotPreview.tsx';
 import { SettingsSide } from './SettingsSide.tsx';
 import { SessionContext } from './session.tsx';
 import { Page, WorkspaceLayout } from './shell/Page.tsx';
@@ -126,7 +127,7 @@ function Frame({ user, onSignOut }: { user: CurrentUser; onSignOut: () => void }
               <Route
                 element={
                   <EpisodeShotsProvider>
-                    <WorkspaceLayout side={<ShotList />} />
+                    <WorkspaceLayout side={<ShotList />} footer={<ShotPreview />} />
                   </EpisodeShotsProvider>
                 }
               >

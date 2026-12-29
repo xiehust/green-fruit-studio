@@ -1,0 +1,455 @@
+/* 整集预演。窄条和抽屉共用，全屏的在最后。 */
+.preview {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--bg-panel);
+  border-top: 1px solid var(--line-strong);
+}
+
+.preview.strip {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0 14px;
+  padding: 8px 16px;
+}
+
+.preview.strip .preview-header {
+  height: 34px;
+  padding: 0;
+}
+
+/* 还没有内容可放时，只有一行标题和说明。 */
+.preview.strip > :is(.not-loaded, .loading, .empty) {
+  grid-column: 1 / -1;
+}
+
+.preview-header {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  min-width: 0;
+  height: 40px;
+  padding: 0 16px;
+}
+
+.preview.drawer .preview-header {
+  border-bottom: 1px solid var(--line);
+}
+
+.preview-header h2 {
+  flex: none;
+  font-size: var(--size);
+}
+
+.preview-note {
+  flex: 1;
+  color: var(--text-3);
+  font-size: var(--size-small);
+  text-align: right;
+}
+
+.preview-body {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  min-width: 0;
+  padding: 8px 16px 12px;
+}
+
+.preview-main {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 画面。几层叠在一起，准备好的那一层放到最上面，下面的照样解码。 */
+.preview-stage {
+  position: relative;
+  flex: none;
+  overflow: hidden;
+  background: var(--media-back);
+  border-radius: var(--radius);
+  container-type: size;
+}
+
+.preview-stage.tall {
+  aspect-ratio: 9 / 16;
+}
+
+.preview-stage.wide {
+  aspect-ratio: 16 / 9;
+}
+
+.preview.strip .preview-stage {
+  grid-row: 1 / 3;
+  align-self: start;
+  height: 112px;
+}
+
+.preview.drawer .preview-stage {
+  height: 150px;
+}
+
+.preview-slots,
+.preview-slot {
+  position: absolute;
+  inset: 0;
+}
+
+.preview-slot {
+  overflow: hidden;
+  background: var(--media-back);
+}
+
+.preview-slot.front {
+  z-index: 1;
+}
+
+.preview-video,
+.preview-image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  visibility: hidden;
+}
+
+.preview-video {
+  object-fit: contain;
+}
+
+.preview-image {
+  object-fit: cover;
+}
+
+.preview-slot[data-kind="video"] .preview-video,
+.preview-slot[data-kind="still"] .preview-image {
+  visibility: visible;
+}
+
+/* 没有视频时，写上景别和动作。 */
+.preview-card {
+  position: absolute;
+  inset: auto 6cqw 26cqh;
+  display: none;
+  flex-direction: column;
+  gap: 1cqmin;
+  padding: 2.5cqmin 4cqmin;
+  color: var(--on-media);
+  font-size: clamp(9px, 4.2cqmin, 26px);
+  line-height: 1.5;
+  background: var(--media-shade);
+  border-radius: 2cqmin;
+}
+
+.preview-slot:is([data-kind="still"], [data-kind="blank"]) .preview-card:not(:empty) {
+  display: flex;
+}
+
+.preview-card > :empty {
+  display: none;
+}
+
+.preview-card-action {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+.preview-caption {
+  position: absolute;
+  inset: auto 5cqw 8cqh;
+  z-index: 2;
+  color: var(--on-media);
+  font-weight: 600;
+  font-size: clamp(9px, 5.6cqmin, 40px);
+  line-height: 1.4;
+  text-align: center;
+  text-shadow:
+    0 0 3px var(--media-back),
+    0 1px 5px var(--media-back);
+}
+
+.preview-stage-note {
+  position: absolute;
+  inset: 50% 0 auto;
+  z-index: 3;
+  width: fit-content;
+  max-width: 92%;
+  margin-inline: auto;
+  padding: 2px 8px;
+  color: var(--on-media);
+  font-size: 11px;
+  text-align: center;
+  background: var(--media-shade);
+  border-radius: var(--radius-small);
+  translate: 0 -50%;
+}
+
+/* 太小时放不下几行字，只写景别。 */
+@container (max-width: 130px) {
+  .preview-card {
+    inset: 4px auto auto 4px;
+    padding: 1px 5px;
+    font-size: 10px;
+  }
+
+  .preview-card-action {
+    display: none;
+  }
+
+  .preview-caption {
+    font-size: 9px;
+  }
+}
+
+/* 播放、时间和选项 */
+.preview-controls {
+  display: flex;
+  flex: none;
+  gap: 12px;
+  align-items: center;
+}
+
+.preview.drawer .preview-controls {
+  flex-direction: column;
+  gap: 6px;
+  align-items: stretch;
+  width: 148px;
+}
+
+.preview-transport,
+.preview-options {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+}
+
+.preview-play {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  color: var(--bg-panel);
+  background: var(--text);
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+  place-items: center;
+}
+
+.preview.strip .preview-play {
+  width: 28px;
+  height: 28px;
+}
+
+.preview-play svg {
+  fill: currentColor;
+}
+
+.preview-time {
+  color: var(--text-3);
+  font-size: var(--size-small);
+}
+
+.preview-time b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.preview-volume {
+  width: 64px;
+}
+
+/* 时间条 */
+.timeline {
+  position: relative;
+  overflow: auto hidden;
+}
+
+.timeline-track {
+  position: relative;
+  height: 72px;
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+}
+
+.timeline.lines .timeline-track {
+  height: 122px;
+}
+
+.timeline-track:focus-visible {
+  outline-offset: -2px;
+}
+
+.timeline-scene {
+  position: absolute;
+  top: 0;
+  color: var(--text-3);
+  font-size: 11px;
+  line-height: 16px;
+}
+
+.timeline-cell {
+  position: absolute;
+  top: 6px;
+  padding-right: 3px;
+}
+
+.timeline.lines .timeline-cell {
+  top: 22px;
+}
+
+.timeline-picture {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 54px;
+  padding: 0 4px;
+  overflow: hidden;
+  color: var(--text-3);
+  font-size: 11px;
+  background: var(--bg-card);
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+}
+
+.timeline.lines .timeline-picture {
+  height: 62px;
+}
+
+.timeline-cell.current .timeline-picture {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.timeline-picture.blank {
+  background: repeating-linear-gradient(-45deg, var(--bg-card) 0 6px, var(--bg-control) 6px 12px);
+}
+
+.timeline-picture b {
+  position: absolute;
+  top: 1px;
+  left: 5px;
+  color: var(--text-2);
+  font-weight: 700;
+  font-size: 11px;
+}
+
+.timeline-bar {
+  height: 3px;
+  margin-top: 4px;
+  background: var(--bg-active);
+  border-radius: 2px;
+}
+
+.timeline-bar.ok,
+.preview-dot.ok {
+  background: var(--ok-bar);
+}
+
+.timeline-bar.warn,
+.preview-dot.warn {
+  background: var(--warn-bar);
+}
+
+.timeline-bar.run,
+.preview-dot.run {
+  background: var(--run);
+}
+
+.timeline-lines {
+  height: 22px;
+  margin-top: 5px;
+  padding: 0 6px;
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 22px;
+  background: var(--run-soft);
+  border-radius: 5px;
+}
+
+.timeline-head {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: -1px;
+  z-index: 1;
+  width: 2px;
+  background: var(--text);
+  pointer-events: none;
+}
+
+.timeline-head::before {
+  position: absolute;
+  top: -2px;
+  left: -4px;
+  width: 10px;
+  height: 10px;
+  background: var(--text);
+  border-radius: 3px;
+  content: "";
+}
+
+/* 说明和提示 */
+.preview-source {
+  display: flex;
+  gap: 4px 6px;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--size-small);
+  white-space: nowrap;
+}
+
+.preview.strip .preview-source {
+  flex: 1;
+}
+
+.preview.drawer .preview-source {
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.preview-messages {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 6px;
+  color: var(--warn);
+  font-size: var(--size-small);
+}
+
+.preview-messages p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+}
+
+.preview-legend {
+  display: flex;
+  flex: none;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  color: var(--text-3);
+  font-size: 11px;
+  white-space: nowrap;
+  list-style: none;
+}
+
+.preview-legend li {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+
+.preview-dot {
+  width: 8px;
+  height: 8px;
+  background: var(--bg-active);
+  border-radius: 2px;
+}

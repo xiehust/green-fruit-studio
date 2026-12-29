@@ -1,0 +1,63 @@
+import {
+  SHOT_SIZE_LABELS,
+  type TimelinePicture,
+  type TimelineShot,
+  type TimelineState,
+} from '@green-fruit/shared';
+import type { Tone } from '../ui/Badge.tsx';
+
+export const PREVIEW_NOTE = '还没有视频的镜头，用地点图和文字代替。声音只用配音，不花钱';
+
+export const STATE_TONES: Record<TimelineState, Tone | undefined> = {
+  selected: 'ok',
+  todo: 'warn',
+  busy: 'run',
+  none: undefined,
+};
+
+/** 现在放到哪里，例如 1:05。 */
+export function clock(ms: number): string {
+  const total = Math.floor(ms / 1000);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
+export const shotName = ({ number, size }: Pick<TimelineShot, 'number' | 'size'>) =>
+  `镜头 ${number}${size ? ` · ${SHOT_SIZE_LABELS[size]}` : ''}`;
+
+/** 眼前的画面和声音用的是什么。 */
+export function describeSource({ picture, lines }: TimelineShot): {
+  text: string;
+  tone: Tone | undefined;
+}[] {
+  const spoken = lines.flatMap(({ speech }) => speech ?? []);
+  return [
+    describePicture(picture),
+    ...(picture.kind === 'video' && picture.expired
+      ? [{ text: '视频可能过期', tone: 'warn' as const }]
+      : []),
+    ...(spoken.length < lines.length
+      ? [
+          {
+            text: spoken.length === 0 ? '还没有配音，先静音' : '有台词还没有配音',
+            tone: undefined,
+          },
+        ]
+      : []),
+    ...(spoken.some(({ expired }) => expired)
+      ? [{ text: '配音可能过期', tone: 'warn' as const }]
+      : []),
+  ];
+}
+
+function describePicture(picture: TimelinePicture): { text: string; tone: Tone | undefined } {
+  switch (picture.kind) {
+    case 'video':
+      return picture.selected
+        ? { text: '选用的视频', tone: 'ok' }
+        : { text: '最新的视频，还没选用', tone: 'warn' };
+    case 'still':
+      return { text: `还没有视频，先用“${picture.location}”的定稿图`, tone: undefined };
+    case 'blank':
+      return { text: '还没有视频，地点也没有定稿', tone: undefined };
+  }
+}

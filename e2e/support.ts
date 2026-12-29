@@ -282,6 +282,11 @@ export async function openReadyShot(
     shotId: shot.id as string,
     addShot,
     addCandidates,
+    characterId: character.id as string,
+    lookId: look.id as string,
+    locationId: location.id as string,
     send,
+    create,
+    change,
   };
 }

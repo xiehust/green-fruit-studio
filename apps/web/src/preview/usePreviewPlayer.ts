@@ -1,0 +1,79 @@
+import type { EpisodeTimeline } from '@green-fruit/shared';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { IDLE, PreviewPlayer } from './player.ts';
+import { usePreferences } from './preferences.ts';
+
+const contentOf = ({ shots, scenes }: EpisodeTimeline) =>
+  JSON.stringify([scenes, shots.map(({ state, active, ...content }) => content)]);
+
+/** 画面、台词或时间变了的镜头，写成编号。只是先后变了，或者删了镜头时，可能一个都没有。 */
+function changedNumbers(before: EpisodeTimeline, after: EpisodeTimeline): number[] {
+  const known = new Map(before.shots.map((one) => [one.shotId, one]));
+  const own = ({
+    picture,
+    lines,
+    action,
+    size,
+    startMs,
+    endMs,
+  }: EpisodeTimeline['shots'][number]) =>
+    JSON.stringify([
+      picture,
+      lines.map((line) => [line.text, line.speech, line.endMs - line.startMs]),
+      [action, size, endMs - startMs],
+    ]);
+  return after.shots.flatMap((shot) => {
+    const old = known.get(shot.shotId);
+    return old && own(old) === own(shot) ? [] : shot.number;
+  });
+}
+
+const nothing = () => () => {};
+
+/**
+ * 把播放器放进页面。停着时清单一有变化就换上；在放时不打断，update 不为 null，由人决定什么时候换。
+ * firstShotId 是一开始停在哪个镜头。
+ */
+export function usePreviewPlayer(latest: EpisodeTimeline, firstShotId: string | null) {
+  const host = useRef<HTMLDivElement>(null);
+  const [player, setPlayer] = useState<PreviewPlayer | null>(null);
+  const [shown, setShown] = useState(latest);
+  const first = useRef({ timeline: latest, shotId: firstShotId });
+  useEffect(() => {
+    if (!host.current) return;
+    const { timeline, shotId } = first.current;
+    const created = new PreviewPlayer(host.current, timeline);
+    created.seekToShot(timeline.shots.findIndex((shot) => shot.shotId === shotId));
+    setPlayer(created);
+    return () => {
+      created.destroy();
+      setPlayer(null);
+    };
+  }, []);
+
+  const state = useSyncExternalStore(
+    player?.subscribe ?? nothing,
+    player?.getState ?? (() => IDLE),
+  );
+  const { volume, isMuted } = usePreferences();
+  useEffect(() => player?.setVolume(isMuted ? 0 : volume), [player, volume, isMuted]);
+
+  const isStale = latest !== shown && contentOf(latest) !== contentOf(shown);
+  const apply = useCallback(() => {
+    // 只是进度变了时，不用动播放器。
+    if (isStale) player?.setTimeline(latest);
+    first.current = { ...first.current, timeline: latest };
+    setShown(latest);
+  }, [player, latest, isStale]);
+  useEffect(() => {
+    if (player && latest !== shown && !(state.isPlaying && isStale)) apply();
+  }, [player, latest, shown, state.isPlaying, isStale, apply]);
+
+  return {
+    host,
+    player,
+    state,
+    shown,
+    update: isStale && state.isPlaying ? { numbers: changedNumbers(shown, latest), apply } : null,
+  };
+}

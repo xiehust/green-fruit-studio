@@ -86,8 +86,8 @@ export function Workspace({
   );
 }
 
-/** 镜头页，或者角色、造型和地点的页面：左边是同一份列表，右边随地址换。 */
-export function WorkspaceLayout({ side }: { side: ReactNode }) {
+/** 镜头页，或者角色、造型和地点的页面：左边是同一份列表，右边随地址换。下面的 footer 换页时也不会重建。 */
+export function WorkspaceLayout({ side, footer }: { side: ReactNode; footer?: ReactNode }) {
   const { pathname } = useLocation();
   return (
     <div className="workspace">
@@ -95,6 +95,7 @@ export function WorkspaceLayout({ side }: { side: ReactNode }) {
       <PageBoundary resetKey={pathname}>
         <Outlet />
       </PageBoundary>
+      {footer && <div className="workspace-footer">{footer}</div>}
     </div>
   );
 }
