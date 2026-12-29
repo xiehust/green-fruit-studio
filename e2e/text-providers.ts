@@ -55,7 +55,7 @@ const answerAs =
     if (model.includes('prompt-only') && request.level !== 'prompt') {
       return refuse(400, 'invalid_request_error');
     }
-    if (model.includes('writer')) return { text: JSON.stringify(ENGLISH) };
+    if (model === 'prompt-writer') return { text: JSON.stringify(ENGLISH) };
     if (model.includes('very-slow')) return { text: READY, delayMs: 5000 };
     if (model.includes('slow')) return { text: READY, delayMs: 1500 };
     return { text: READY };

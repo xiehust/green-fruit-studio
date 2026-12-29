@@ -59,7 +59,9 @@ test('未保存的修改不能定稿；保存后定稿的就是看到的内容',
   await expect(page.getByText('有未保存的修改，保存后才能定稿')).toBeVisible();
   await save(page);
   await approveButton(page).click();
-  await expect(page.getByRole('group')).toContainText('还没保存的描述');
+  await expect(page.getByRole('group').filter({ hasText: '第 1 版' })).toContainText(
+    '还没保存的描述',
+  );
 });
 
 test('别人刚换过图时不能定稿，换成最新内容核对后可以', async ({ page, browser }) => {
