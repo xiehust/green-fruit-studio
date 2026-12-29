@@ -302,6 +302,215 @@ test('页面自己换了镜头，付费按钮停住；自己点过去的不停',
   await expect(pay(page)).toBeEnabled();
 });
 
+/** 在别处换这一段的模型。 */
+async function pickElsewhere(
+  page: Page,
+  story: Awaited<ReturnType<typeof openReadyShot>>,
+  shotId: string,
+  videoModel: string,
+) {
+  const { segment } = await (await page.request.get(`/api/shots/${shotId}`)).json();
+  const { modelChoice } = await (
+    await page.request.get(`/api/segments/${segment.id}/preview`)
+  ).json();
+  const change = { videoModel, replaces: modelChoice.own };
+  await story.send('post', `/api/segments/${segment.id}/video-model`, change);
+}
+async function setDefaultsElsewhere(
+  page: Page,
+  story: Awaited<ReturnType<typeof openReadyShot>>,
+  changes: object,
+) {
+  const { version } = await (await page.request.get(`/api/works/${story.workId}`)).json();
+  await story.send('patch', `/api/works/${story.workId}`, {
+    ...{ version, saveId: crypto.randomUUID() },
+    ...changes,
+  });
+}
+async function editAndContinue(page: Page, label: string | RegExp, text: string) {
+  await openTab(page, '画面和台词');
+  await page.getByLabel(label).first().fill(text);
+  await page.getByRole('tab', { name: /^生成/ }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: '保存并继续' }).click();
+}
+
+test('从模拟变成真的一律停住，不管自己同时改了什么；只有亲手选的那个不停', async ({ page }) => {
+  test.slow();
+  const story = await openReal(page, '模拟变真的');
+  const picker = panel(page).getByLabel('视频模型');
+  const pretend = panel(page).getByRole('button', { name: /^生成视频，预计/ });
+  // 亲手选的：以前同意过，不再问，也不停。
+  await choose(picker, '模拟 MAGI-2');
+  await expect(pretend).toBeEnabled();
+  await choose(picker, 'MAGI-2');
+  await expect(pay(page)).toBeEnabled();
+  await expect(accept(page)).toHaveCount(0);
+
+  // 只改了几个字，或者改了时长，同时别处换成了真的。
+  for (const [label, text, price] of [
+    ['动作', '只改了几个字', '1.50'],
+    [/时长/, '10', '3.00'],
+  ] as const) {
+    await choose(picker, '模拟 MAGI-2');
+    await expect(pretend).toBeEnabled();
+    await pickElsewhere(page, story, story.shotId, 'magi-2');
+    await editAndContinue(page, label, text);
+    await expect(pay(page)).toHaveText(`花 ${price} 元 生成视频（批量）`);
+    await expect(panel(page)).toContainText(
+      '除了你刚改的，别处还变了：视频模型从 模拟 MAGI-2 变成了 MAGI-2。刚才是 模拟 MAGI-2',
+    );
+    await expect(pay(page)).toBeDisabled();
+    await page.mouse.dblclick(...(await middleOf(pay(page))));
+    await expect(page.getByRole('alertdialog')).toHaveCount(0);
+    await expect(records(page)).toHaveCount(0);
+    await accept(page).click();
+    await expect(pay(page)).toBeEnabled();
+  }
+
+  // 变的时候没有打开“生成”，打开之后也停住。
+  await choose(picker, '模拟 MAGI-2');
+  await expect(pretend).toBeEnabled();
+  await openTab(page, '画面和台词');
+  await pickElsewhere(page, story, story.shotId, 'magi-2');
+  await page.getByLabel('动作').first().fill('存好再过去');
+  await save(page);
+  await expect(page.getByText('已保存', { exact: true }).first()).toBeVisible();
+  await comeBack(page);
+  await page.waitForTimeout(500);
+  await openTab(page, '生成');
+  await expect(panel(page)).toContainText('别处还变了：视频模型从 模拟 MAGI-2 变成了 MAGI-2');
+  await expect(pay(page)).toBeDisabled();
+  await accept(page).click();
+  await expect(pay(page)).toBeEnabled();
+
+  // 自己选过它，别处换掉又换回来，不算亲手选的。
+  await choose(picker, '模拟 MAGI-2');
+  await expect(pretend).toBeEnabled();
+  await choose(picker, 'MAGI-2');
+  await expect(pay(page)).toBeEnabled();
+  await pickElsewhere(page, story, story.shotId, 'simulated:magi-2');
+  await comeBack(page);
+  await expect(pretend).toBeEnabled();
+  await pickElsewhere(page, story, story.shotId, 'magi-2');
+  await editAndContinue(page, '动作', '又改了几个字');
+  await expect(accept(page)).toBeEnabled();
+  await expect(pay(page)).toBeDisabled();
+});
+
+test('自己改字的同时，别处改了作品默认的模型或生成方式：停住，写清楚变了什么', async ({ page }) => {
+  test.slow();
+  const story = await openReal(page, '默认的变了');
+  await setDefaultsElsewhere(page, story, { videoMode: 'realtime' });
+  await editAndContinue(page, '动作', '改几个字');
+  await expect(pay(page)).toHaveText('花 2.50 元 生成视频（实时）');
+  await expect(panel(page)).toContainText('别处还变了：生成方式从 批量变成了 实时。刚才是');
+  await expect(pay(page)).toBeDisabled();
+  await accept(page).click();
+  await expect(pay(page)).toBeEnabled();
+
+  await choose(panel(page).getByLabel('视频模型'), 0);
+  await expect(panel(page).getByRole('button', { name: /^生成视频，预计/ })).toBeEnabled();
+  await setDefaultsElsewhere(page, story, { videoModel: 'magi-2' });
+  await editAndContinue(page, '动作', '再改几个字');
+  await expect(panel(page)).toContainText('别处还变了：视频模型从 模拟');
+  await expect(pay(page)).toBeDisabled();
+});
+
+test('批量里自己换选项，同时别处把其中一段换成真的：停住；自己统一选了真的模型不停', async ({
+  page,
+}) => {
+  test.slow();
+  const action = '转身，其中一段变成真的';
+  await setStep(action, 'running');
+  const story = await openReadyShot(page, { name: '其中一段变真的', action });
+  const second = await story.addShot({ action });
+  await page.goto(`/episodes/${story.episodeId}/shots`);
+  await page.getByRole('button', { name: '补齐整集' }).click();
+  const dialog = page.getByRole('dialog', { name: '补齐整集' });
+  const button = dialog.locator('.batch-total').getByRole('button');
+  await expect(button).toHaveText(/^做 2 个视频，预计/);
+  await pickElsewhere(page, story, second.id, 'magi-2');
+  await dialog.getByRole('radio', { name: '2 个' }).check();
+  await expect(button).toHaveText('花 3.00 元 做 4 个视频');
+  await expect(dialog).toContainText('别处还变了：镜头 2 的视频模型从 模拟');
+  await expect(button).toBeDisabled();
+  await accept(page).click();
+  await expect(button).toBeEnabled();
+  // 已经有真的了，别处又多了一段真的，也停。
+  await pickElsewhere(page, story, story.shotId, 'magi-2');
+  await dialog.getByRole('radio', { name: '1 个' }).check();
+  await expect(button).toHaveText('花 3.00 元 做 2 个视频');
+  await expect(dialog).toContainText('别处还变了：镜头 1 的视频模型从 模拟');
+  await expect(button).toBeDisabled();
+  await accept(page).click();
+  await expect(button).toBeEnabled();
+
+  // 自己统一选的。换回按每段的也一样，和看过的没有不同。
+  await choose(dialog.getByLabel('视频模型'), '模拟 MAGI-2');
+  await expect(button).toHaveText(/^做 2 个视频，预计/);
+  await choose(dialog.getByLabel('视频模型'), 'MAGI-2');
+  await expect(button).toHaveText('花 3.00 元 做 2 个视频');
+  await expect(button).toBeEnabled();
+  await expect(accept(page)).toHaveCount(0);
+  // 没有亲手选，从模拟变成真的。
+  await choose(dialog.getByLabel('视频模型'), '模拟 MAGI-2');
+  await expect(button).toHaveText(/^做 2 个视频，预计/);
+  await choose(dialog.getByLabel('视频模型'), '按每段现在选的');
+  await expect(button).toHaveText('花 3.00 元 做 2 个视频');
+  await expect(button).toBeDisabled();
+  await expect(accept(page)).toBeVisible();
+});
+
+/** 页面卡住多久。短的按点下去的时间算，长的要重新等。 */
+for (const stuckMs of [650, 1200])
+  test(`页面卡住 ${stuckMs} 毫秒时，排队的第二下不会付钱`, async ({ page }) => {
+    test.slow();
+    await page.setViewportSize({ width: 1440, height: 1300 });
+    await openReal(page, `页面卡住 ${stuckMs}`);
+    const setPreview = await holdPreview(page);
+    setPreview('fail');
+    await comeBack(page);
+    await expect(reread(page)).toBeVisible();
+    await reread(page).scrollIntoViewIfNeeded();
+    await reread(page).hover();
+    await page.waitForTimeout(300);
+    const at = await middleOf(reread(page));
+    // 提示一收起，付费按钮到了鼠标下面，页面就卡住。
+    await page.evaluate((ms) => {
+      const note = [...document.querySelectorAll('button')].find(
+        ({ textContent }) => textContent === '重新读取',
+      );
+      const observer = new MutationObserver(() => {
+        if (note?.isConnected) return;
+        observer.disconnect();
+        setTimeout(() => {
+          document.body.dataset.stuck = 'yes';
+          const start = performance.now();
+          while (performance.now() - start < ms);
+        }, 30);
+      });
+      observer.observe(document.body, { subtree: true, childList: true });
+    }, stuckMs);
+    setPreview(0);
+    // 真的双击不会等页面处理完上一步，所以不用 page.mouse，它会等。
+    const cdp = await page.context().newCDPSession(page);
+    const press = (type: 'mousePressed' | 'mouseReleased') =>
+      cdp.send('Input.dispatchMouseEvent', {
+        ...{ type, x: at[0], y: at[1] },
+        ...{ button: 'left', clickCount: 1 },
+      });
+    const click = () => Promise.all([press('mousePressed'), press('mouseReleased')]);
+    const first = click();
+    await page.waitForTimeout(300);
+    await Promise.all([first, click()]);
+    await expect(page.locator('body')).toHaveAttribute('data-stuck', 'yes');
+    await expect(pay(page)).toBeEnabled();
+    await expect(records(page)).toHaveCount(0);
+    expect(await isUnder(pay(page), at)).toBe(true);
+    await page.mouse.click(...at);
+    await expect(records(page)).toHaveCount(1, SLOW);
+  });
+
 test('批量里自己选了 2 个，同时别处改了时长：停住，两样都写清楚', async ({ page }) => {
   test.slow();
   const action = '转身，同时改了';
@@ -322,7 +531,7 @@ test('批量里自己选了 2 个，同时别处改了时长：停住，两样�
   await dialog.getByRole('radio', { name: '2 个' }).check();
   await expect(button).toHaveText('花 15.00 元 做 4 个视频');
   await expect(dialog).toContainText(
-    '你改了选项，同时镜头 2 的时长从 5 秒变成了 20 秒。刚才是 2 个视频，3.00 元；现在是 4 个视频，15.00 元',
+    '除了你刚改的，别处还变了：镜头 2 的时长从 5 秒变成了 20 秒。刚才是 2 个视频，3.00 元；现在是 4 个视频，15.00 元',
   );
   await expect(button).toBeDisabled();
   await accept(page).click();

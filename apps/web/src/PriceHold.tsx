@@ -18,23 +18,40 @@ export interface Offer {
   text: string | null;
   /** 要做的是哪些，例如镜头、集和模型的编号。它和 text 有一处不同，就算变了。 */
   items: unknown;
-  /** 会真的花钱。模拟的变了不用停，变成真的才停。 */
+  /** 会真的花钱。模拟的变了不用停。 */
   isReal: boolean;
-  /** 人在这里选的。它变了之后的新价格，是人自己改出来的，不用再问。要按它重新读价格的，读到之后才能变。 */
+  /**
+   * 报价里会真的花钱的模型，正好是人刚刚在这里亲手选的那个。从模拟变成真的，只有这时才不停，别的一律停，不管人
+   * 同时改了什么。
+   */
+  isPicked: boolean;
+  /** 人在这里选的、改的。没有变过，新的价格就都不是人自己改出来的。要按它重新读价格的，读到之后才能变。 */
   choice: string;
   /**
-   * 人在这里的选择影响不到的，例如每段的时长，写成给人看的字。选择和它同时变了，也要停住并说明，因为新的
-   * 价格不全是人自己改出来的。
+   * 价格是由哪些事情定的：用哪个模型、多长、有几段。它们变了，又不能用人这次的改动解释时，也要停住并说明。
+   * 人在这里选定的（例如批量里统一用的模型）不用写。
    */
-  facts?: Facts;
+  facts: Facts;
 }
-export type Facts = Readonly<Record<string, string>>;
+/** 键用来认出是同一件事，条件不同的（例如换了模型之后的单价）要用不同的键，才不会拿来比。 */
+export type Facts = Readonly<Record<string, Fact>>;
+interface Fact {
+  name: string;
+  /** 给人看的。 */
+  value: string;
+  /** 去掉人在这里改的部分之后是多少，例如时长减去人加的。不写就拿 value 比。 */
+  basis?: string;
+  /** 现在的值正好是人刚刚在这里选的。 */
+  isPicked?: boolean;
+}
 
 /** 人看过、可以付的是哪一份。 */
 interface Agreed {
   text: string;
   key: string;
+  isReal: boolean;
   choice: string;
+  /** 见过的都留着：换了选项又换回来时，还能和当时的比。 */
   facts: Facts;
   /** 刚刚按新的价格点过时，原来的是什么，以及同时变了什么。 */
   before: string | null;
@@ -50,15 +67,26 @@ export const PriceMemoryContext = createContext<PriceMemory | null>(null);
 
 /** 眼前还没有付费按钮。把它记下来，之后按钮自己冒出来时也会停住。text 写给人看的，例如“没有要你确认的”。 */
 export const nothingToPay = (text: string): Agreed => ({
-  ...{ text, key: '', choice: '', facts: {} },
+  ...{ text, key: '', isReal: false, choice: '', facts: {} },
   ...{ before: null, changes: [] },
 });
 
-/** 现在有、原来也有，但是不一样了的。新加的和不要了的不算，那是人选的。 */
-const describeChanges = (before: Facts, now: Facts) =>
-  Object.entries(now).flatMap(([name, value]) => {
-    const old = before[name];
-    return old === undefined || old === value ? [] : [`${name}从 ${old}变成了 ${value}`];
+const keyOf = ({ text, items }: Offer) => JSON.stringify([text, items]);
+
+/** 付费按钮暂时收起来了（例如正在拆），先记下现在的价格，再出来时才知道变没变。还没有读到价格时为 null。 */
+export const seenBefore = (offer: Offer): Agreed | null =>
+  offer.text === null
+    ? null
+    : { ...offer, text: offer.text, key: keyOf(offer), before: null, changes: [] };
+
+const basisOf = ({ value, basis = value }: Fact) => basis;
+/** 人这次的改动解释不了的变化。原来没有见过的不算。 */
+const findUnexplained = (before: Facts, now: Facts): string[] =>
+  Object.entries(now).flatMap(([key, fact]) => {
+    const old = before[key];
+    if (!old || fact.isPicked || basisOf(old) === basisOf(fact)) return [];
+    const gap = /[\w.]$/.test(old.value) ? ' ' : '';
+    return [`${fact.name}从 ${old.value}${gap}变成了 ${fact.value}`];
   });
 
 /**
@@ -68,8 +96,8 @@ const describeChanges = (before: Facts, now: Facts) =>
  * 的人来不及看。这时在按钮上面说明，在另一个位置点一下才恢复。里面的付费按钮自己会停，不用另外写。
  */
 export function PriceHold({ offer, children }: { offer: Offer; children: ReactNode }) {
-  const { text, isReal, choice, facts = {} } = offer;
-  const key = JSON.stringify([text, offer.items]);
+  const { text, isReal, isPicked, choice, facts } = offer;
+  const key = keyOf(offer);
   const memory = useContext(PriceMemoryContext);
   // 重建不是人选的，所以原来选的不算变过。
   const [agreed, setAgreed] = useState<Agreed | null>(() =>
@@ -81,14 +109,15 @@ export function PriceHold({ offer, children }: { offer: Offer; children: ReactNo
 
   const isChanged = text !== null && agreed !== null && agreed.key !== key;
   const isChosen = agreed?.choice !== choice;
-  const changes = agreed && isChosen ? describeChanges(agreed.facts, facts) : [];
-  const isHeld = isChanged && isReal && (!isChosen || changes.length > 0);
-  if (text !== null && !isHeld && (!agreed || isChanged || isChosen)) {
-    setAgreed({ text, key, choice, facts, before: null, changes: [] });
-  }
-  const agree = (before: string | null) => {
-    if (text !== null) setAgreed({ text, key, choice, facts, before, changes });
+  const becameReal = isReal && agreed?.isReal === false && !isPicked;
+  const changes = agreed && isChosen ? findUnexplained(agreed.facts, facts) : [];
+  const isHeld = isChanged && isReal && (!isChosen || becameReal || changes.length > 0);
+  const agree = (before: string | null, changed: readonly string[] = []) => {
+    if (text === null) return;
+    const known = { ...agreed?.facts, ...facts };
+    setAgreed({ text, key, isReal, choice, facts: known, before, changes: changed });
   };
+  if (text !== null && !isHeld && (!agreed || isChanged || isChosen)) agree(null);
   const price = {
     isHeld,
     // 已经提交了，不用再说刚才变过。
@@ -101,8 +130,7 @@ export function PriceHold({ offer, children }: { offer: Offer; children: ReactNo
         before={isHeld ? agreed.text : (agreed?.before ?? null)}
         now={isHeld ? text : (agreed?.text ?? null)}
         changes={isHeld ? changes : (agreed?.changes ?? [])}
-        accept={() => agree(agreed?.text ?? null)}
-        skip={() => agree(null)}
+        accept={() => agree(agreed?.text ?? null, changes)}
       />
       <PaidPriceContext value={price}>{children}</PaidPriceContext>
     </>
@@ -124,15 +152,12 @@ function HoldNotice({
   now,
   changes,
   accept,
-  skip,
 }: {
   isHeld: boolean;
   before: string | null;
   now: string | null;
   changes: readonly string[];
   accept: () => void;
-  /** 变的时候人看不到这个按钮，就当成第一次看到。 */
-  skip: () => void;
 }) {
   const place = useRef<HTMLDivElement>(null);
   /** 变之前在不在屏幕里。变了之后上面的内容可能更长，按钮已经被推出去了，那时再看就晚了。 */
@@ -149,7 +174,8 @@ function HoldNotice({
   useEffect(() => {
     const box = place.current;
     if (!isHeld || !box) return;
-    if (!box.checkVisibility({ visibilityProperty: true })) return skip();
+    // 在没打开的标签里也照样停住，打开时才看得到变了什么。
+    if (!box.checkVisibility({ visibilityProperty: true })) return;
     // 正看着按钮的人要看得到说明；看着别处的人，不把页面从眼前滚走。
     if (wasInView.current) scrollByPage(box, { block: 'nearest' });
   }, [isHeld, now]);
@@ -167,8 +193,8 @@ function HoldNotice({
           <p>
             {changes.length > 0 ? (
               <>
-                <strong>你改了选项，同时{describeFew(changes)}。</strong>刚才是 {before}；现在是{' '}
-                {now}。
+                <strong>除了你刚改的，别处还变了：{describeFew(changes)}。</strong>刚才是 {before}
+                ；现在是 {now}。
               </>
             ) : before === now ? (
               <>

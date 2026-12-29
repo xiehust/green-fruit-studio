@@ -88,8 +88,10 @@ export function HeldJobsPanel({
                   text: `接着交 ${toConfirm.length} 个，${formatYuan(confirmCents)}`,
                   items: fingerprint,
                   isReal: true,
-                  // 这里没有可以选的。
+                  // 这里没有可以选的，变了都要停。
+                  isPicked: false,
                   choice: '',
+                  facts: {},
                 }}
               >
                 <div className="actions">
