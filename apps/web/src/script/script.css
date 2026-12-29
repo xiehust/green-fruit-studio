@@ -329,10 +329,15 @@ button.script-file[data-popup-open] {
   overflow-wrap: anywhere;
 }
 
-.script-clashes {
+.notice .script-clashes {
   gap: 10px;
   padding-left: 0;
   list-style: none;
+}
+
+.script-clashes li {
+  display: grid;
+  gap: 4px;
 }
 
 .script-origin-facts,

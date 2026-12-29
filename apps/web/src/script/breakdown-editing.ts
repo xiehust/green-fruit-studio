@@ -195,10 +195,11 @@ export class BreakdownEditing {
     await this.#enqueue({ kind: 'revert', saveId, to, move, isShown: known !== undefined }, known);
   }
 
-  /** 用同一个编号重新发，已经存好的不会再做一遍。 */
-  readonly resend = () => {
+  /** 用同一个编号重新发，已经存好的不会再做一遍。存上了返回 true。 */
+  readonly resend = async (): Promise<boolean> => {
     this.#update({ unsent: null, problem: null });
-    return this.#send();
+    await this.#send();
+    return this.#state.unsent === null;
   };
   /** 在最新的上面照样再做一次。做不了时提示留着。 */
   readonly redoLost = () => {

@@ -305,6 +305,7 @@ export function ShotsPane({
                         lineId={rewriting.opened.lineId}
                         draft={rewriting.edits}
                         onDraft={rewriting.onDraft}
+                        isBlocked={editor.unsent !== null}
                         onRun={editor.tryRun}
                         onClose={() => {
                           focusNext.current = shot.id;

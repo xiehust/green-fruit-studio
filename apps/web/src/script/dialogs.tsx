@@ -46,7 +46,7 @@ interface Props {
   /** 做不了时返回原因，对话框留着，填的内容还在。 */
   onRun: (operations: BreakdownOperation[]) => string | null;
   /** 前面有没存上的修改时，再存一次。它的提示被对话框挡住了，所以这里也要能点。 */
-  onResend: (() => Promise<void>) | null;
+  onResend: (() => Promise<boolean>) | null;
   onClose: () => void;
   /** 有没有填了还没存的内容。 */
   onDirty: (dirty: boolean) => void;
@@ -124,14 +124,23 @@ function useAttempt({ onRun, onClose }: Pick<Props, 'onRun' | 'onClose'>) {
 }
 
 /** 没有做成的原因。前面的修改没存上时，可以在这里再存一次。 */
-function Failure({ problem, onResend }: { problem: string } & Pick<Props, 'onResend'>) {
+function Failure({
+  problem,
+  onResend,
+  onSolved,
+}: { problem: string; onSolved: () => void } & Pick<Props, 'onResend'>) {
   return (
     <>
       <Problem text={problem} />
       {problem && onResend && (
-        <Button size="small" onClick={() => void onResend()}>
-          再保存一次
-        </Button>
+        <div className="actions">
+          <Button
+            size="small"
+            onClick={() => void onResend().then((isSaved) => isSaved && onSolved())}
+          >
+            再保存一次
+          </Button>
+        </div>
       )}
     </>
   );
@@ -172,7 +181,7 @@ function DialogForm({
       }}
     >
       {children}
-      <Failure problem={problem} onResend={onResend} />
+      <Failure problem={problem} onResend={onResend} onSolved={() => setProblem('')} />
       <div className="dialog-actions">
         <Button onClick={onClose}>取消</Button>
         <Button type="submit" variant="primary" disabled={disabled}>
@@ -212,7 +221,7 @@ function SplitForm({
   onResend,
   onClose,
 }: Props & { shotId: string }) {
-  const { problem, attempt } = useAttempt({ onRun, onClose });
+  const { problem, setProblem, attempt } = useAttempt({ onRun, onClose });
   const shots = shotsOf(content);
   const shot = shots.find((one) => one.id === shotId);
   if (!shot) return null;
@@ -252,7 +261,7 @@ function SplitForm({
           );
         })}
       </ul>
-      <Failure problem={problem} onResend={onResend} />
+      <Failure problem={problem} onResend={onResend} onSolved={() => setProblem('')} />
     </div>
   );
 }
@@ -321,7 +330,7 @@ function CharacterForm({
   characterId,
   ...props
 }: Props & { characterId: string | null }) {
-  const { problem, attempt } = useAttempt(props);
+  const { problem, setProblem, attempt } = useAttempt(props);
   const character = content.characters.find((one) => one.id === characterId);
   const [name, setName] = useState(character?.name ?? '');
   const [alias, setAlias] = useState('');
@@ -423,7 +432,7 @@ function CharacterForm({
           </Button>
         </div>
       )}
-      <Failure problem={problem} onResend={props.onResend} />
+      <Failure problem={problem} onResend={props.onResend} onSolved={() => setProblem('')} />
     </DialogForm>
   );
 }

@@ -48,6 +48,7 @@ export function ShotForm({
   lineId,
   draft,
   onDraft,
+  isBlocked,
   onRun,
   onClose,
 }: {
@@ -59,6 +60,8 @@ export function ShotForm({
   /** 接着上次填的。 */
   draft: ShotEdits;
   onDraft: (draft: ShotDraft) => void;
+  /** 前面有没存上的修改，暂时不能接着改。 */
+  isBlocked: boolean;
   /** 做不了时返回原因，表单留着。 */
   onRun: (operations: BreakdownOperation[]) => string | null;
   onClose: () => void;
@@ -89,6 +92,11 @@ export function ShotForm({
     action?.focus();
     action?.setSelectionRange(action.value.length, action.value.length);
   }, [lineId]);
+
+  // 前面的存上了，“还没有存上”就不再对。
+  useEffect(() => {
+    if (!isBlocked) setProblem('');
+  }, [isBlocked]);
 
   /** 存下改过的，再做 more。没做成时写明原因，不关表单。 */
   function save(...more: BreakdownOperation[]) {

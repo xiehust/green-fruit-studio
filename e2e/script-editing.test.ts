@@ -173,6 +173,7 @@ for (const width of [1280, 1440, 1680]) {
     await notices(page).getByRole('button', { name: '再保存一次' }).click();
     await saved(page);
     await expect(notices(page)).toHaveCount(0);
+    await expect(rewriteForm(page).getByRole('alert')).toHaveCount(0);
     await rewriteForm(page).getByRole('button', { name: '改好了' }).click();
     await expect(card(page, before - 1)).toHaveAccessibleName(/断网时写的$/);
     await saved(page);
@@ -287,6 +288,7 @@ test('对话框：没做成时不关，写的字留着；写了一半按 Esc 先
   await expect(character.getByRole('alert')).toContainText('前面的修改还没有存上');
   connect();
   await character.getByRole('button', { name: '再保存一次' }).click();
+  await expect(character.getByRole('alert')).toHaveCount(0);
   await expect(notices(page)).toHaveCount(0);
   await character.getByRole('button', { name: '改好了' }).click();
   await expect(character).toBeHidden();
