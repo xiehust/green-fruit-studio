@@ -1,7 +1,7 @@
 import { needsKey, type Provider } from '@green-fruit/shared';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api.ts';
-import { useVersionedForm } from '../useVersionedForm.ts';
+import { type Outcome, useVersionedForm } from '../useVersionedForm.ts';
 import { connectionOf, type ProviderForm } from './ProviderFields.tsx';
 
 export const toForm = (provider: Provider): ProviderForm => ({
@@ -36,6 +36,25 @@ function toChanges(form: ProviderForm, saved: Omit<Provider, 'key'> & { key: unk
   };
 }
 
+/** 上次没收到回答的保存里带着新密钥，之后又不换了：弄清到底换成了没有，照实说。 */
+function describeSettledKey({ key }: Provider, { applied, byOthers }: Outcome): string {
+  const last4 = key?.last4 ? `，尾号 ${key.last4}` : '';
+  const isReplaced = applied && 'key' in applied;
+  if (!byOthers) {
+    return isReplaced
+      ? `上次新填的密钥其实已经换上了${last4}。原来的已经不在，要用它得重新填一次`
+      : `上次新填的密钥没有换上，仍用原来的${last4}`;
+  }
+  // 别人改过之后，现在的不一定是原来那一把，也可能已经不用密钥了。
+  const now = key?.last4
+    ? `现在保存的密钥尾号 ${key.last4}`
+    : key
+      ? '现在保存着一把密钥'
+      : '现在没有密钥';
+  if (applied === undefined) return `上次新填的密钥有没有换上，分不清了。${now}，请核对`;
+  return `上次新填的密钥${isReplaced ? '换上过，之后别人又改过' : '没有换上'}。${now}`;
+}
+
 /** 修改供应商。密钥单独放着，保存成功或放弃之后立刻清空。 */
 export function useProviderEditor(loaded: Provider) {
   const [key, setKey] = useState('');
@@ -53,6 +72,12 @@ export function useProviderEditor(loaded: Provider) {
       return api('PATCH', `/api/providers/${loaded.id}`, {
         body: hasKey ? { ...rest, key: key.trim() } : rest,
       });
+    },
+    settle: {
+      isNeeded: ({ newKey }, attempts) =>
+        newKey === 0 && attempts.some((changes) => 'key' in changes),
+      unchanged: ({ name }) => ({ name }),
+      describe: describeSettledKey,
     },
   });
   const { form, edit, saved, conflict } = editor;
