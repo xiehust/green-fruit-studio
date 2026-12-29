@@ -10,7 +10,7 @@ const ADMIN_PASSWORD = process.env.E2E_ADMIN_PASSWORD ?? '';
 export async function signIn(page: Page, username?: string, password = '') {
   if (username) return signInWithPassword(page, username, password);
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: '作品' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '作品', exact: true })).toBeVisible();
 }
 
 /** 在登录页填用户名和密码。先去掉已有的会话。 */
@@ -30,18 +30,33 @@ export async function signInWithPassword(
   await page.getByLabel('用户名').fill(username);
   await page.getByLabel('密码').fill(password);
   await page.getByRole('button', { name: '登录' }).click();
-  await expect(page.getByRole('heading', { name: '作品' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '作品', exact: true })).toBeVisible();
 }
 
 /** 新建一部竖屏动漫作品，停在它的编辑页。 */
 export async function createWork(page: Page, name: string) {
-  await page.getByRole('link', { name: '新建作品' }).click();
+  await page.getByRole('link', { name: '新建空白作品' }).click();
+  await expect(page.getByRole('heading', { name: '新建作品' })).toBeVisible();
   await page.getByLabel('名称').fill(name);
   await page.getByLabel('竖屏 9:16').check();
   await page.getByLabel('动漫').check();
   await page.getByLabel('画风描述').fill('清爽的赛璐璐上色');
   await page.getByRole('button', { name: '新建' }).click();
   await expect(page.getByRole('heading', { name })).toBeVisible();
+}
+
+/** 首页“全部作品”里的一张卡片。 */
+export const workCard = (page: Page, name: string) =>
+  page
+    .getByRole('region', { name: '全部作品' })
+    .getByRole('listitem')
+    .filter({ has: page.getByText(name, { exact: true }) });
+
+/** 从首页的作品菜单进去。 */
+export async function openFromMenu(page: Page, name: string, item: '作品设置' | '生成记录') {
+  await page.getByRole('button', { name: `${name}：更多` }).click();
+  await page.getByRole('menuitem', { name: item }).click();
+  await expect(page.getByRole('heading', { level: 1, name })).toBeVisible();
 }
 
 /** 顶栏里一集的步骤。 */

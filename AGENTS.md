@@ -37,6 +37,8 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 新建和其他不能重复执行的请求，由界面带上 `requestId`，重试时不变；数据库用唯一约束保证只执行一次，重复请求返回第一次的结果。照着新建作品写（`NewWorkPage.tsx`、`useCreate.ts`、`routes/works.ts`）。没收到回答时，提示“不确定有没有成功”，不能说失败。
 - 界面的颜色、字号和圆角只写在 `apps/web/src/styles/tokens.css` 的变量里，深浅两色各一套，别处不写死颜色。改颜色后跑 `e2e/shell.test.ts`，它用 axe 在两种颜色下检查每个页面；新页面要加进去。
 - 按钮、输入框、下拉、菜单、确认框等用 `apps/web/src/ui/` 里的，不要在页面里另写。弹出层、下拉和确认框用的是 Base UI，焦点和键盘由它管。先问一句再做的事用 `useConfirm`，不用 `window.confirm`。`notify` 只说做好了，或者和当前页面无关的失败；要人处理的、不确定的和冲突，写在页面里。
+- 新页面在 `pages.ts` 里登记，用到时才下载它的脚本。首页的文字都在 `home/words.ts`，去哪里处理都在 `links.ts`；多了一种要主人处理的事，就加进 `HomeTodo` 和 `apps/api/src/home.ts` 的 `readTodos`；可以不管的，再加进 `dismissalOf`，让人能收起，和钱有关的不能收起。没有生成成功的由 `failures.ts` 列出，内容改过或又提交过就不再提。
+- 首页按 `updated_at` 和各种记录的时间找“上次做到哪里”。加了主人会改的新表，或者只删不改的操作，都要让 `readChangedAt` 和 `readEpisodes` 看得到。只是先后变了的不算，由 `moveAfter` 写明移动的是哪一个。
 - 密钥之类的内容不放进 `useVersionedForm` 和 `useCreate` 的表单，表单的内容会拿去比较、合并和说明冲突。照着 `models/useProviderEditor.ts` 写：表单里只放一个记号，每改一次换一个数（只记“填了没有”会分不出换了一把），发出去时才换成真的，保存或放弃后立刻清空。输入框不用 `type="password"`，浏览器会提出保存密码；用 `className="secret"` 遮住内容。
 - 从别的页面去设置模型时，链接写成 `/models?from=现在的地址`，设置好之后会给出回来的按钮。只认 `/works/` 和 `/episodes/` 下的地址，参数只认 `?episode=` 加一个编号，见 `models/describe.ts` 的 `returnPath`。
 - 顶栏的步骤在 `shell/steps.ts`，左边窄栏的入口在 `shell/Rail.tsx`，都是加一项就行；没做好的页面不加。页面用 `Page` 或 `Workspace` 排版。属于某部作品、地址里又没有作品编号的页面，读到内容后调用 `useEnterWork`，顶栏才知道在哪里。`useBackground` 只用在顶栏和侧栏，没读到时用 `NotLoaded` 写明。左边有列表的页面放进 `App.tsx` 的 `WorkspaceLayout` 里，换一项时列表才不会重建。
@@ -63,6 +65,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 后台逐个处理任务时，一个出错就记日志、接着处理下一个，不能让它挡住别的。来自供应商的数字写库前要封顶。
 - 候选就是成功的任务，不另存一份。选用（`selections`）和“继续用”的确认（`accepted_changes`）只增不改，都不影响 `version`。
 - 有没有过期每次现算，不存状态：`compareSegments` 比较任务快照和现在的内容。镜头、场、定稿或作品加了会写进提示词、或会发给模型的字段时，也要加进去；换上或加进来的东西，把它自己的内容用 `within` 记下，否则确认之后再改不会提示。并在 `candidates.test.ts` 的两张表里各加一条：会过期的，和不该过期的（[ADR 0011](docs/adr/0011-expiry-is-computed-from-snapshots.md)）。
+- 一次要看很多镜头时，用 `readStages` 或 `readSegments` 一批读完，不要一个镜头一个镜头地查；查询次数不能随数量增加，`home-speed.test.ts` 会检查。`jobs.snapshot_hash` 只用来跳过没有改动的候选，不能拿它判断过期：不同时照样用 `compareSegments` 细看。
 - 接新的模型时实现 `VideoVendor` 或 `SpeechVendor`，登记在 `packages/models/src/registry.ts`，`simulated` 填 `false`。视频按任务自己的模型、生成方式和供应商（`provider_id`）处理，用 `videoModelOf` 和 `modeOf` 找，不能假定只有一个模型。照着 `packages/models/src/sand-ai` 写，并在 `test/support` 加一个按官方文档写的假服务器。模拟的花费和真实的分开算，界面上凡是模拟的金额都要写明“模拟，没有花钱”。
 - 示例作品的插画和“模拟画面”的标记由 `apps/worker/art` 里的程序画出，画好的图片提交进仓库。不要直接改图片：改程序，再执行 `npm run demo:draw`（用 Playwright 的 Chromium），把图片一起提交。只用自己写的画法，不放第三方图片。
 - 模拟视频（`packages/models/src/simulated`）和真的供应商一样，只从提示词得知每张图是什么。改了提示词的拼法，`simulated-direction.test.ts` 会查出它看不懂的地方。

@@ -56,6 +56,10 @@
   color: var(--warn);
 }
 
+.tone-bad {
+  color: var(--bad);
+}
+
 .tone-none {
   color: var(--text-3);
 }
@@ -100,6 +104,9 @@ h1:has(.badge) {
 
 .load-failure {
   padding: 24px;
+}
+.load-failure > p + .button {
+  margin-top: 12px;
 }
 
 .page .loading,
@@ -294,11 +301,510 @@ form.inspector-section > .save-bar {
   text-align: center;
 }
 
+/* 首页 */
+.home {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 350px;
+  gap: 24px;
+  align-items: start;
+}
+
+.home-main {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+}
+
+.home-side {
+  display: grid;
+  gap: 16px;
+}
+
+.import-zone,
+.first-import {
+  position: relative;
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
+  border: 1.5px dashed var(--accent-line);
+  border-radius: 18px;
+  transition: background-color 0.12s;
+}
+
+.import-zone {
+  display: flex;
+  gap: 24px;
+  align-items: center;
+  min-height: 130px;
+  padding: 22px 26px;
+}
+
+.import-zone:hover,
+.import-zone.over,
+.first-import.over {
+  background: var(--accent-soft);
+}
+
+.import-zone.over,
+.first-import.over {
+  border-color: var(--accent);
+}
+
+.import-zone:has(.import-open:focus-visible) {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+.import-icon {
+  display: grid;
+  flex: none;
+  width: 62px;
+  height: 62px;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  border-radius: 18px;
+  place-items: center;
+}
+
+.import-text {
+  flex: 1;
+  min-width: 200px;
+}
+
+.import-text p {
+  margin-top: 4px;
+  color: var(--text-2);
+  font-size: var(--size-small);
+}
+
+/* 整块都能点，但键盘和读屏软件只有一个按钮。 */
+.import-open {
+  padding: 0;
+  color: var(--text);
+  font-weight: 600;
+  font-size: 16px;
+  text-align: left;
+  background: none;
+  border: 0;
+  outline: none;
+  cursor: pointer;
+}
+
+.import-open::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+
+.import-steps {
+  display: flex;
+  gap: 14px;
+  padding: 0;
+  list-style: none;
+}
+
+.import-steps li {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.import-steps strong,
+.import-steps .muted {
+  display: block;
+  font-size: var(--size-small);
+}
+
+.import-arrow {
+  margin-right: 4px;
+  color: var(--text-3);
+}
+
+.import-step-icon {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  color: var(--accent-text);
+  background: var(--bg-control);
+  border-radius: 10px;
+  place-items: center;
+}
+
+.first-import {
+  display: grid;
+  gap: 16px;
+  justify-items: center;
+  padding: 72px 32px 56px;
+  text-align: center;
+}
+
+.first-import .import-icon {
+  width: 84px;
+  height: 84px;
+  border-radius: 24px;
+}
+
+.first-import h2 {
+  font-size: 22px;
+}
+
+.first-import > p {
+  max-width: 520px;
+  color: var(--text-2);
+}
+
+.first-import .actions {
+  justify-content: center;
+}
+
+.first-import .import-steps {
+  margin-top: 28px;
+  text-align: left;
+}
+
+/* 接着上次做 */
+.continue {
+  display: flex;
+  gap: 20px;
+}
+
+.continue-cover {
+  position: relative;
+  flex: none;
+  width: 148px;
+  min-height: 236px;
+  overflow: hidden;
+  border-radius: var(--radius-card);
+}
+
+.continue-cover img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.continue-cover:not(.blank)::after {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(transparent 40%, var(--media-shade));
+  content: "";
+}
+
+.continue-work {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  left: 12px;
+  z-index: 1;
+  display: grid;
+  gap: 2px;
+  color: var(--on-media);
+  font-size: var(--size-small);
+  text-shadow: 0 1px 6px var(--media-shade);
+}
+
+.continue-work strong {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 17px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.blank .continue-work {
+  color: var(--text);
+  text-shadow: none;
+}
+
+.continue-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.continue-body header,
+.continue-body footer {
+  display: flex;
+  gap: 8px 16px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.continue-body h2 {
+  margin: 2px 0;
+  font-size: 16px;
+}
+
+.continue-body .muted {
+  font-size: var(--size-small);
+}
+
+.continue-body footer {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.continue-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  padding: 0;
+  list-style: none;
+}
+
+.continue-steps li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+/* 镜头多时横着滚动，每格都放得下编号。四周留出焦点框的位置。 */
+.strip {
+  position: relative;
+  display: flex;
+  gap: 3px;
+  margin: 0 -4px;
+  padding: 4px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  list-style: none;
+}
+
+.strip li {
+  flex-basis: 0;
+  min-width: 40px;
+}
+
+.strip a {
+  position: relative;
+  display: block;
+  height: 88px;
+  overflow: hidden;
+  border-radius: 7px;
+}
+
+.strip a::after {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 4px;
+  background: var(--text-3);
+  content: "";
+}
+
+.strip .ok::after {
+  background: var(--ok-bar);
+}
+
+.strip .warn::after {
+  background: var(--warn-bar);
+}
+
+.strip .bad::after {
+  background: var(--bad);
+}
+
+.strip .run::after {
+  background: var(--run);
+}
+
+.strip .current {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 0;
+}
+
+.strip a:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+.strip .thumb {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+
+.strip-number {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  min-width: 18px;
+  padding: 1px 4px;
+  color: var(--on-media);
+  font-weight: 600;
+  font-size: 11px;
+  line-height: 1.4;
+  text-align: center;
+  background: var(--media-shade);
+  border-radius: 5px;
+}
+
+/* 要你处理、正在生成、本月花费 */
+.side-panel {
+  gap: 10px;
+}
+
+.todos,
+.active-jobs {
+  display: grid;
+  padding: 0;
+  list-style: none;
+}
+
+.todos li {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.todos li:last-child {
+  padding-bottom: 2px;
+}
+
+.todo-icon {
+  display: grid;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  background: var(--bg-control);
+  border-radius: 10px;
+  place-items: center;
+}
+
+.todo-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.todo-actions {
+  display: grid;
+  flex: none;
+  gap: 2px;
+  justify-items: stretch;
+}
+
+.todo-text .muted {
+  font-size: var(--size-small);
+}
+
+.active-jobs {
+  gap: 14px;
+}
+
+.active-jobs li {
+  display: grid;
+  gap: 6px;
+}
+
+.active-jobs .muted {
+  font-size: var(--size-small);
+}
+
+.active-title {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.active-title .muted {
+  flex: none;
+}
+
+.month {
+  display: grid;
+  gap: 10px;
+}
+
+.month + .month {
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.month-total strong {
+  font-size: 26px;
+  line-height: 1.2;
+}
+
+.month-total .muted {
+  margin-left: 10px;
+}
+
+.month-bar {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  overflow: hidden;
+  background: var(--bg-active);
+  border-radius: 4px;
+}
+
+.kind-video {
+  background: var(--kind-video);
+}
+
+.kind-speech {
+  background: var(--kind-speech);
+}
+
+.kind-breakdown {
+  background: var(--kind-breakdown);
+}
+
+.month dl {
+  display: grid;
+  gap: 4px;
+}
+
+.month dl > div {
+  display: flex;
+  justify-content: space-between;
+}
+
+.month dt {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--text-2);
+}
+
+.month-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+}
+
 /* 作品 */
+.works-header {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-top: 8px;
+}
+
+.works-header fieldset {
+  margin-left: auto;
+}
+
+.works-header .select {
+  width: 128px;
+}
+
 .works {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
-  gap: 18px;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 16px;
   padding: 0;
   list-style: none;
 }
@@ -319,6 +825,23 @@ form.inspector-section > .save-bar {
 .work-cover {
   position: relative;
   aspect-ratio: 16 / 10;
+}
+
+/* 还没有封面。大块的条纹太抢眼，用安静的底色。 */
+.work-cover.blank,
+.continue-cover.blank,
+[data-theme="light"] .work-cover.blank,
+[data-theme="light"] .continue-cover.blank {
+  background: linear-gradient(150deg, var(--bg-control), var(--bg-card) 70%);
+}
+
+.work-cover > svg {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  color: var(--text-3);
+  opacity: 0.35;
+  transform: translate(-50%, -60%);
 }
 
 .work-cover img {
@@ -354,6 +877,7 @@ form.inspector-section > .save-bar {
 }
 
 .work-name {
+  padding: 0;
   position: absolute;
   right: 14px;
   bottom: 12px;
@@ -365,11 +889,31 @@ form.inspector-section > .save-bar {
   font-weight: 600;
   font-size: 17px;
   line-height: 1.4;
+  text-align: left;
   text-decoration: none;
   text-shadow: 0 1px 6px var(--media-shade);
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
+}
+
+button.work-name {
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.work-menu {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+}
+
+.button.work-menu,
+.button.work-menu:hover:not(:disabled) {
+  color: var(--on-media);
+  background: var(--media-shade);
 }
 
 .blank .work-name {
@@ -401,6 +945,12 @@ form.inspector-section > .save-bar {
   outline: none;
 }
 
+/* 总是另起一行，不管前面写了多少。 */
+.work-todos {
+  flex-basis: 100%;
+  padding-top: 4px;
+}
+
 .work-facts {
   display: flex;
   flex-wrap: wrap;
@@ -409,6 +959,13 @@ form.inspector-section > .save-bar {
   padding: 13px 16px;
   color: var(--text-2);
   font-size: var(--size-small);
+}
+
+@media (max-width: 1360px) {
+  .home {
+    grid-template-columns: minmax(0, 1fr) 310px;
+    gap: 18px;
+  }
 }
 
 .split {

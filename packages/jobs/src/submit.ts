@@ -1,5 +1,10 @@
 import type { Database } from '@green-fruit/db';
-import type { BreakdownInput, SpeechInput, VideoInput } from '@green-fruit/models';
+import {
+  type BreakdownInput,
+  type SpeechInput,
+  snapshotHash,
+  type VideoInput,
+} from '@green-fruit/models';
 import { spentCents, type VideoMode } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
 import { readSpending } from './budget.ts';
@@ -137,6 +142,7 @@ export async function submitJobs(
                 shot_id: job.shotId,
                 line_id: job.lineId,
                 shot_number: job.shotNumber,
+                snapshot_hash: 'snapshot' in job.input ? snapshotHash(job.input.snapshot) : null,
               }),
           input: JSON.stringify(job.input),
           estimated_cents: job.estimatedCents,

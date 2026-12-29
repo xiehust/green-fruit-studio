@@ -1,6 +1,14 @@
 /// <reference lib="dom" />
 import { type Dialog, expect, type Page, test } from '@playwright/test';
-import { createItem, createWork, loseNextResponse, openStep, save, signIn } from './support.ts';
+import {
+  createItem,
+  createWork,
+  loseNextResponse,
+  openFromMenu,
+  openStep,
+  save,
+  signIn,
+} from './support.ts';
 
 /** 页面里每出现一个确认框，就报告一次。同一个框只报一次。 */
 function reportDialogs() {
@@ -190,7 +198,7 @@ test('新建作品、角色、造型和地点，写到一半离开先确认，�
 test('新建作品时只改了画幅，离开也先确认', async ({ page }) => {
   await signIn(page);
   const dialogs = await answerDialogs(page);
-  await page.getByRole('link', { name: '新建作品' }).click();
+  await page.getByRole('link', { name: '新建空白作品' }).click();
   await page.getByLabel('横屏 16:9').check();
   await page.getByRole('link', { name: '取消' }).click();
   await expect.poll(() => dialogs.asked).toHaveLength(1);
@@ -233,13 +241,14 @@ test('等待新建时确认离开，建好后不会被带走，也不打断正�
     await route.continue();
   });
 
-  await page.getByRole('link', { name: '新建作品' }).click();
+  await page.getByRole('link', { name: '新建空白作品' }).click();
+  await expect(page.getByRole('heading', { name: '新建作品' })).toBeVisible();
   await page.getByLabel('名称').fill('慢慢建的作品');
   const sent = page.waitForRequest((request) => request.method() === 'POST');
   await page.getByRole('button', { name: '新建' }).click();
   await sent;
   await page.getByRole('link', { name: '作品', exact: true }).click();
-  await page.getByRole('link', { name: '已有的作品', exact: true }).click();
+  await openFromMenu(page, '已有的作品', '作品设置');
   await page.getByLabel('画风描述').fill('正在写');
   const url = page.url();
   expect(dialogs.asked).toHaveLength(1);

@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page, test } from '@playwright/test';
+import { checkAccessibility, THEMES, theme } from './accessibility.ts';
 import {
   answer,
   choose,
@@ -8,6 +8,7 @@ import {
   createLook,
   createWork,
   loseNextResponse,
+  openFromMenu,
   openReadyShot,
   openStep,
   save,
@@ -15,9 +16,6 @@ import {
 } from './support.ts';
 import { baseUrlOf } from './text-providers.ts';
 
-type Theme = 'dark' | 'light';
-const THEMES: Theme[] = ['dark', 'light'];
-const theme = (page: Page) => page.evaluate(() => document.documentElement.dataset.theme ?? 'dark');
 const background = (page: Page) =>
   page.evaluate(() => getComputedStyle(document.body).backgroundColor);
 const SLOW = { timeout: 30_000 };
@@ -33,8 +31,10 @@ test('默认深色；换成浅色后刷新仍是浅色，界面的脚本还没�
   const light = await background(page);
   expect(light).not.toBe(dark);
 
-  // 拦住界面的脚本，只剩页面开头那一小段，颜色仍然要对。
-  await page.route('**/assets/*.js', (route) => route.abort());
+  // 把界面的脚本换成空的，只剩页面开头那一小段，颜色仍然要对。
+  await page.route('**/assets/*.js', (route) =>
+    route.fulfill({ contentType: 'text/javascript', body: '' }),
+  );
   await page.reload();
   expect(await theme(page)).toBe('light');
   expect(await background(page)).toBe(light);
@@ -45,6 +45,39 @@ test('默认深色；换成浅色后刷新仍是浅色，界面的脚本还没�
   await page.reload();
   await expect(page.getByRole('button', { name: '换成浅色' })).toBeVisible();
   expect(await background(page)).toBe(dark);
+});
+
+for (const file of ['vendor-*.js', 'index-*.css']) {
+  test(`打开时 ${file} 没下载下来，会自动刷新再试，不会一直空白`, async ({ page }) => {
+    await page.route(`**/assets/${file}`, (route) => route.abort(), { times: 1 });
+    await page.goto('/');
+    await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible(SLOW);
+    await expect(page.locator('body')).toHaveCSS('margin', '0px');
+  });
+}
+
+test('打开时一直下载不下来，就写明并能刷新，不会不停地刷新', async ({ page }) => {
+  let opened = 0;
+  page.on('request', (request) => {
+    if (request.isNavigationRequest()) opened += 1;
+  });
+  await page.route('**/assets/vendor-*.js', (route) => route.abort());
+  await page.goto('/');
+  await expect(page.getByRole('alert')).toContainText('页面没有下载完', SLOW);
+  await page.waitForTimeout(1500);
+  expect(opened).toBe(3);
+
+  await page.unroute('**/assets/vendor-*.js');
+  await page.getByRole('button', { name: '刷新' }).click();
+  await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible();
+});
+
+test('样式一直下载不下来，界面照样能用，也写明为什么', async ({ page }) => {
+  await page.route('**/assets/index-*.css', (route) => route.abort());
+  await page.goto('/');
+  await expect(page.getByText('页面没有下载完')).toBeVisible(SLOW);
+  await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible();
+  await expect(page.getByText('页面没有下载完')).toBeInViewport();
 });
 
 test('同时开着的另一个页面也跟着换颜色', async ({ page, context }) => {
@@ -259,7 +292,7 @@ test('换到另一部作品，读得慢或者读不到时，顶栏也不会显�
   const topbar = page.getByRole('banner');
   await expect(topbar).toContainText('甲作品');
   await page.getByRole('link', { name: '作品', exact: true }).click();
-  await page.getByRole('link', { name: '乙作品' }).click();
+  await openFromMenu(page, '乙作品', '作品设置');
   await expect(topbar).toContainText('乙作品');
 
   await page.route(`**/api${episode}`, (route) => route.abort());
@@ -373,9 +406,25 @@ test('打开页面后，不用先点一下，按 PageDown 和空格就能滚动�
   expect(await theme(page)).toBe('light');
 });
 
+test('一页的脚本没下载下来时说明怎么办，不会整页空白；刷新就好', async ({ page }) => {
+  await signIn(page);
+  await page.route('**/assets/NewWorkPage-*.js', (route) => route.abort());
+  await page.getByRole('link', { name: '新建空白作品' }).click();
+  const alert = page.getByRole('main').getByRole('alert');
+  await expect(alert).toContainText('这一页没有打开', { timeout: 10_000 });
+  // 别的页不受影响。
+  await page.getByRole('link', { name: '成员', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: '成员' })).toBeVisible();
+  await page.goBack();
+  await expect(alert).toContainText('这一页没有打开', { timeout: 10_000 });
+  await page.unroute('**/assets/NewWorkPage-*.js');
+  await alert.getByRole('button', { name: '刷新' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: '新建作品' })).toBeVisible();
+});
+
 test('页面显示出错时写中文、能重试，导航还能用；连外壳也显示不出来时也一样', async ({ page }) => {
   await signIn(page);
-  await page.route('**/api/works', (route) => route.fulfill({ json: [null] }));
+  await page.route('**/api/home?*', (route) => route.fulfill({ json: {} }));
   await page.reload();
   const title = page.getByRole('heading', { level: 1 });
   await expect(title).toHaveText('这一页显示不出来');
@@ -384,7 +433,7 @@ test('页面显示出错时写中文、能重试，导航还能用；连外壳�
   await expect(title).toHaveText('成员');
   await page.getByRole('link', { name: '作品', exact: true }).click();
   await expect(title).toHaveText('这一页显示不出来');
-  await page.unroute('**/api/works');
+  await page.unroute('**/api/home?*');
   await page.getByRole('button', { name: '重试' }).click();
   await expect(title).toHaveText('作品');
 
@@ -457,30 +506,7 @@ test('字体由自己的服务器提供，只下载用到的分片；弹出层�
 });
 
 for (const color of THEMES) {
-  /** 按 WCAG 2.2 AA 检查现在看到的整个页面。 */
-  const check = async (page: Page, what: string, { popup = false } = {}) => {
-    expect(await theme(page)).toBe(color);
-    // 弹出层淡入完成之前，算出的对比度不对。
-    await page.evaluate(() =>
-      Promise.all(
-        document
-          .getAnimations()
-          .filter(({ effect }) => effect?.getTiming().iterations !== Number.POSITIVE_INFINITY)
-          .map(({ finished }) => finished.catch(() => {})),
-      ),
-    );
-    const { violations } = await new AxeBuilder({ page })
-      // 弹出层挂在页面末尾，不在任何地标里。这条只是建议，不属于 WCAG。
-      .disableRules(popup ? ['region'] : [])
-      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'])
-      .analyze();
-    const found = violations.map(({ id, nodes }) => ({
-      id,
-      nodes: nodes.map((node) => `${node.html}\n${node.failureSummary}`),
-    }));
-    // 一次列出全部问题，不停在第一个。
-    expect.soft(found, what).toEqual([]);
-  };
+  const check = checkAccessibility(color);
   const label = color === 'dark' ? '深色' : '浅色';
   test.describe(`${label}下的无障碍检查`, () => {
     test.beforeEach(async ({ page }) => {
@@ -490,7 +516,6 @@ for (const color of THEMES) {
     test('登录、作品、新建、作品设置、成员，以及还没有内容的页面', async ({ page, browser }) => {
       test.slow();
       await signIn(page);
-      await check(page, '作品');
       await page.getByRole('button', { name: /^账号：/ }).click();
       await expect(page.getByRole('menuitem', { name: '退出' })).toBeVisible();
       await check(page, '账号菜单', { popup: true });
@@ -516,12 +541,12 @@ for (const color of THEMES) {
       await check(page, '成员');
       await page.goto('/no-such-page');
       await check(page, '没有这个页面');
-      await page.route('**/api/works', (route) => route.fulfill({ json: [null] }));
+      await page.route('**/api/home?*', (route) => route.fulfill({ json: {} }));
       await page.goto('/works');
       await expect(page.getByText('已经保存的内容没有受影响')).toBeVisible();
       await check(page, '页面显示出错');
-      await page.unroute('**/api/works');
-      await page.route('**/api/works', (route) => route.abort());
+      await page.unroute('**/api/home?*');
+      await page.route('**/api/home?*', (route) => route.abort());
       await page.goto('/works');
       await expect(page.getByRole('alert')).toBeVisible();
       await check(page, '读取失败');

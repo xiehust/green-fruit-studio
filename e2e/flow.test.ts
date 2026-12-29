@@ -88,7 +88,8 @@ for (const story of STORIES) {
     const [first, second] = story.people as [Story['people'][0], Story['people'][0]];
     await signIn(page);
 
-    await page.getByRole('link', { name: '新建作品' }).click();
+    await page.getByRole('link', { name: '新建空白作品' }).click();
+    await expect(page.getByRole('heading', { name: '新建作品' })).toBeVisible();
     await page.getByLabel('名称').fill(story.work);
     await page.getByLabel(story.ratio).check();
     await page.getByLabel(story.style).check();

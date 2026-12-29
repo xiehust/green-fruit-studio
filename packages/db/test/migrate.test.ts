@@ -28,6 +28,7 @@ test('同时执行和重复执行迁移都安全，已有数据保留', async ()
     '0007_providers',
     '0008_scripts',
     '0009_video_models',
+    '0010_home',
   ]);
 
   await db

@@ -58,6 +58,12 @@ export default defineConfig({
     // 小文件也不写进样式里：内容安全策略不允许 data: 形式的字体，最小的几个字体分片会加载不出来。
     assetsInlineLimit: 0,
     license: { fileName: 'licenses/scripts.md' },
+    // 第三方库很少变，单独成一个文件，改了界面之后浏览器里缓存的它仍然能用。
+    rolldownOptions: {
+      output: { codeSplitting: { groups: [{ name: 'vendor', test: /node_modules/ }] } },
+    },
+    // 它压缩前五百多 KB，已经没有能拆的了，不用每次构建都提醒。
+    chunkSizeWarningLimit: 700,
   },
   server: {
     host: '127.0.0.1',

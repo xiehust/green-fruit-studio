@@ -1,5 +1,6 @@
 import { RotateCw } from 'lucide-react';
-import { Component, type ReactNode } from 'react';
+import { Component, type ReactNode, Suspense } from 'react';
+import { PageNotDownloadedError } from '../pages.ts';
 import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
 
@@ -11,27 +12,36 @@ interface Props {
   children: ReactNode;
 }
 
-/** 里面的内容显示出错时，只换掉这一块，说明情况并能重试。外壳和导航还在，可以去别的页面。 */
-export class PageBoundary extends Component<Props, { failed: boolean }> {
-  override state = { failed: false };
+/**
+ * 等里面的脚本下载。没下载下来，或者显示时出错，只换掉这一块，说明情况并能重试。外壳和导航还在，
+ * 可以去别的页面。
+ */
+export class PageBoundary extends Component<Props, { error: unknown }> {
+  override state: { error: unknown } = { error: null };
 
-  static getDerivedStateFromError() {
-    return { failed: true };
+  static getDerivedStateFromError(error: unknown) {
+    return { error: error || new Error('没有说明的错误') };
   }
 
   override componentDidUpdate(previous: Props) {
-    if (this.state.failed && previous.resetKey !== this.props.resetKey) {
-      this.setState({ failed: false });
+    if (this.state.error && previous.resetKey !== this.props.resetKey) {
+      this.setState({ error: null });
     }
   }
 
   override render() {
-    if (!this.state.failed) return this.props.children;
+    const { error } = this.state;
+    if (!error) {
+      return (
+        <Suspense fallback={<p className="loading">正在读取…</p>}>{this.props.children}</Suspense>
+      );
+    }
+    if (error instanceof PageNotDownloadedError) return <NotDownloaded />;
     return (
       <Crash
         onRetry={async () => {
           await this.props.onRetry?.();
-          this.setState({ failed: false });
+          this.setState({ error: null });
         }}
       />
     );
@@ -57,3 +67,16 @@ function Crash({ onRetry }: { onRetry: () => void }) {
     </div>
   );
 }
+
+const NotDownloaded = () => (
+  <div className="load-failure">
+    <Notice tone="error">
+      <p>这一页没有打开。可能是网络断了一下，或者刚刚更新过版本，刷新一般就好。</p>
+      <div className="actions">
+        <Button size="small" icon={RotateCw} onClick={() => window.location.reload()}>
+          刷新
+        </Button>
+      </div>
+    </Notice>
+  </div>
+);
