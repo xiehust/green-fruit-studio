@@ -1,7 +1,7 @@
 import { expect, type Page, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
 import { buildEpisode, type PlannedShot } from './episode.ts';
-import { save } from './support.ts';
+import { answer, save } from './support.ts';
 
 const strip = (page: Page) => page.getByRole('region', { name: '整集预演' });
 const play = (page: Page) => strip(page).getByRole('button', { name: '播放', exact: true });
@@ -24,9 +24,14 @@ test('窄条和页面选中的镜头互相跟着走；空格和左右键能用�
   await page.keyboard.press('ArrowRight');
   await heading(page, 2);
   await at(page, 2);
-  await page.keyboard.press('ArrowRight');
-  await page.keyboard.press('ArrowLeft');
+  // 按得很快，页面还没换过去就又按回来，最后停在按的地方。
+  for (let round = 0; round < 3; round += 1) {
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('ArrowLeft');
+  }
+  await page.waitForTimeout(500);
   await heading(page, 2);
+  await at(page, 2);
   // 点左边的列表，窄条移过去。
   await page.getByRole('navigation', { name: '这一集的镜头' }).getByRole('link').nth(1).click();
   await heading(page, 1);
@@ -49,8 +54,7 @@ test('窄条和页面选中的镜头互相跟着走；空格和左右键能用�
   await expect(page.getByRole('alertdialog')).toBeHidden();
   await track(page).focus();
   await page.keyboard.press('Home');
-  await expect(page.getByRole('alertdialog')).toContainText('有未保存的修改');
-  await page.getByRole('button', { name: '留在这里' }).click();
+  await answer(page, '有未保存的修改', '留在这里');
   await save(page);
 });
 
