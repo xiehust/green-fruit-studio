@@ -3,6 +3,7 @@ import type {
   AuthMethod,
   BreakdownContent,
   CameraMove,
+  ConfirmReason,
   ConnectionTest,
   CostState,
   FormatLevel,
@@ -195,6 +196,8 @@ export interface SegmentsTable {
   video_model: string | null;
   /** 合成一段或拆开之后，不再用的段原来的镜头，按先后。正在用的为 null。 */
   retired_shots: ColumnType<string[] | null, string[] | null | undefined>;
+  /** video_model 是合成一段时由程序定的，不是人选的。 */
+  model_from_merge: Generated<boolean>;
   version: Generated<number>;
   save_id: string;
   created_at: CreatedAt;
@@ -294,6 +297,12 @@ export interface JobsTable {
   claimed: Generated<boolean>;
   resubmit_until: Date | null;
   vendor_account: string | null;
+  /** 余额不足时停下来的时间。 */
+  paused_at: Date | null;
+  /** 停下之后变了什么，要人确认才能交。不用确认的为 null。 */
+  confirm_reasons: ColumnType<ConfirmReason[] | null, string[] | null | undefined, string[] | null>;
+  /** 人确认时，现在的内容是什么样。 */
+  confirmed_key: string | null;
 }
 
 export interface JobEventsTable {

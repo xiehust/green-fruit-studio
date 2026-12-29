@@ -26,18 +26,19 @@ export interface RegroupedPart {
   seconds: number;
   /** 每出一个候选多少钱。 */
   cents: number;
+  modelLabel: string;
+  /** 价格是模拟的，不是真的花钱。模拟和真实的不能加在一起。 */
+  simulated: boolean;
 }
 
 /** 重新分组之前先看：省多少，有什么代价。 */
 export interface RegroupPreview {
   before: RegroupedPart[];
   after: RegroupedPart[];
-  /** 都用同一个模型时写它的名字，不同时为空。 */
-  modelLabel: string;
-  /** 价格是模拟的，不是真的花钱。 */
-  simulated: boolean;
   /** 不能这样分的原因。为空就可以。 */
   problems: string[];
+  /** 改了之后，原来用模拟的镜头会变成真的花钱。为空就没有。 */
+  turnsReal: string[];
   /** 会失去什么、要注意什么。 */
   costs: string[];
   /** 好处，除了省钱，例如以前的候选又能用了。 */

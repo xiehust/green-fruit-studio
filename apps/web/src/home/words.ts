@@ -46,6 +46,12 @@ function describeWaiting(todo: Extract<HomeTodo, { kind: 'job' }>): TodoWords {
       );
     case 'stuck':
       return at(`${what}一直查不到结果`, `占用 ${price} · ${problem}`);
+    case 'confirm':
+      return {
+        title: `${what}要你确认才接着交`,
+        reason: `占用 ${price} · ${problem}`,
+        action: '去确认',
+      };
     case 'paused':
       return at(`${what}暂停了`, `占用 ${price} · ${problem}`);
   }

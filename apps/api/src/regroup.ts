@@ -1,6 +1,6 @@
 import type { Database } from '@green-fruit/db';
 import { readPendingVideosOf } from '@green-fruit/jobs';
-import { billedSeconds, checkMerged, modeOf } from '@green-fruit/models';
+import { billedSeconds, checkMerged, findVideoModel, modeOf } from '@green-fruit/models';
 import {
   type Regrouped,
   type RegroupedPart,
@@ -24,6 +24,9 @@ interface Source {
   id: string;
   blocking: string;
   video_model: string | null;
+  model_from_merge: boolean;
+  /** 作品默认的模型。 */
+  work_model: string;
   /** 现在的镜头，按先后。 */
   shotIds: string[];
 }
@@ -32,12 +35,14 @@ interface Group {
   /** 从哪几段来，按先后。 */
   from: Source[];
   /** 以前就是这样分的那一段，接着用它。 */
-  earlier: { id: string; blocking: string } | null;
+  earlier: Earlier | null;
   /** 开场站位只管第一帧，所以跟着第一个镜头走。 */
   blocking: string;
-  /** 来的各段选得一样就照旧，不一样就用作品默认的。 */
   videoModel: string | null;
+  /** videoModel 是程序定的，见 chooseModel。 */
+  modelFromMerge: boolean;
 }
+type Earlier = Pick<Source, 'id' | 'blocking' | 'video_model' | 'model_from_merge'>;
 interface Plan {
   sceneId: string;
   numbers: ReadonlyMap<string, number>;
@@ -103,8 +108,10 @@ async function planRegroup(db: Kysely<Database>, input: RegroupInput): Promise<P
 
   const rows = await db
     .selectFrom('segments')
-    .select(['id', 'blocking', 'video_model'])
-    .where('id', '=', anyOf(input.segments))
+    .innerJoin('works', 'works.id', 'segments.work_id')
+    .select(['segments.id', 'segments.blocking', 'segments.video_model'])
+    .select(['segments.model_from_merge', 'works.video_model as work_model'])
+    .where('segments.id', '=', anyOf(input.segments))
     .execute();
   const sources = input.segments.flatMap((id): Source[] => {
     const row = rows.find((one) => one.id === id);
@@ -115,7 +122,7 @@ async function planRegroup(db: Kysely<Database>, input: RegroupInput): Promise<P
   });
   const retired = await db
     .selectFrom('segments')
-    .select(['id', 'blocking', 'retired_shots'])
+    .select(['id', 'blocking', 'video_model', 'model_from_merge', 'retired_shots'])
     .where('scene_id', '=', sceneId)
     .where('retired_shots', 'is not', null)
     .orderBy('updated_at', 'desc')
@@ -128,16 +135,33 @@ async function planRegroup(db: Kysely<Database>, input: RegroupInput): Promise<P
       const earlier = retired.find((one) => same(one.retired_shots ?? [], group)) ?? null;
       const [start] = from;
       const isStart = start?.shotIds[0] === group[0];
-      const models = new Set(from.map((source) => source.video_model));
       return {
         shotIds: group,
         from,
         earlier,
         blocking: isStart ? (start?.blocking ?? '') : (earlier?.blocking ?? ''),
-        videoModel: models.size === 1 ? (start?.video_model ?? null) : null,
+        ...chooseModel(from, earlier),
       };
     });
   return { ...nothing, sources, groups };
+}
+
+/**
+ * 用哪个视频模型。合成一段：各段真正会用的都一样就照旧，不一样就用作品默认的，由程序定。
+ * 拆开：原来各自选的都恢复；合着的时候人又选过模型的，以人后来选的为准。
+ */
+function chooseModel(
+  from: readonly Source[],
+  earlier: Earlier | null,
+): Pick<Group, 'videoModel' | 'modelFromMerge'> {
+  const [start, ...others] = from;
+  if (!start) return { videoModel: null, modelFromMerge: false };
+  if (others.length === 0) {
+    const kept = start.model_from_merge && earlier ? earlier : start;
+    return { videoModel: kept.video_model, modelFromMerge: kept.model_from_merge };
+  }
+  const own = new Set(from.map((source) => source.video_model));
+  return { videoModel: own.size === 1 ? start.video_model : null, modelFromMerge: true };
 }
 
 function mustGet<K, V>(map: ReadonlyMap<K, V>, key: K | undefined): V {
@@ -164,6 +188,7 @@ export async function previewRegroup(
 
   const costs: string[] = [];
   const gains: string[] = [];
+  const turnsReal: string[] = [];
   const merged = plan.groups.filter(({ from }) => from.length > 1);
   for (const { id, shotIds } of plan.sources) {
     const { count = 0, selected = false } = made.get(id) ?? {};
@@ -185,26 +210,72 @@ export async function previewRegroup(
         `${label(source.shotIds)}写的开场站位用不上了：站位只管一段开头的第一帧。拆开之后还在`,
       );
     }
-    if (new Set(group.from.map((source) => source.video_model)).size > 1) {
-      costs.push(`各段选的视频模型不同，合起来之后用作品默认的 ${content.videoModel.label}`);
-    }
+    costs.push(...describeModel(group, content, inOrder, label));
+    turnsReal.push(...findTurnsReal(group, content, inOrder, label));
     costs.push(...describeLength(content, label(group.shotIds)));
     if (merged.includes(group)) {
       const { cents } = toPart(content);
       costs.push(`以后有一处不满意，要整段一起重做，每个候选 ${(cents / 100).toFixed(2)} 元`);
     }
   }
-  const used = [...inOrder, ...after].map(({ videoModel }) => videoModel);
-  const labels = new Set(used.map((model) => model.label));
   return {
     before: inOrder.map(toPart),
     after: after.map(toPart),
-    modelLabel: labels.size === 1 ? ([...labels][0] ?? '') : '',
-    simulated: used.every((model) => model.simulated),
     problems: await findProblems(db, plan, after),
+    turnsReal,
     costs,
     gains,
   };
+}
+
+type LabelOf = (ids: readonly string[]) => string;
+
+/** 前面接中文时，英文的名称空一格。 */
+const named = ({ label }: { label: string }) => (/^[\x21-\x7e]/.test(label) ? ` ${label}` : label);
+
+/** 换了模型的写明：原来各用哪个，改了之后用哪个。 */
+function describeModel(
+  { from, earlier, videoModel }: Group,
+  content: SegmentContent,
+  before: readonly SegmentContent[],
+  label: LabelOf,
+): string[] {
+  const now = content.videoModel;
+  const [start] = from;
+  const old = earlier && start && findVideoModel(earlier.video_model ?? start.work_model);
+  if (from.length === 1 && old && old !== now) {
+    const which = label(content.shots.map((shot) => shot.id));
+    return [`${which}以前用${named(old)}，合成一段之后又选了${named(now)}，拆开之后用后来选的`];
+  }
+  const changed = from.flatMap(({ id, shotIds }) => {
+    const old = before.find((one) => one.id === id)?.videoModel;
+    return old && old !== now ? `${label(shotIds)}现在用${named(old)}` : [];
+  });
+  if (changed.length === 0) return [];
+  const which = videoModel === null ? '作品默认的' : '';
+  return [
+    from.length > 1
+      ? `各段用的视频模型不同，${changed.join('，')}。合起来之后都用${which}${named(now)}`
+      : `${changed.join('，')}，改了之后${label(content.shots.map((shot) => shot.id))}用${which}${named(now)}`,
+  ];
+}
+
+/** 原来是模拟的，改了之后变成真的花钱。 */
+function findTurnsReal(
+  { from, shotIds }: Group,
+  content: SegmentContent,
+  before: readonly SegmentContent[],
+  label: LabelOf,
+): string[] {
+  if (content.videoModel.simulated) return [];
+  const old = from.filter(
+    ({ id }) => before.find((one) => one.id === id)?.videoModel.simulated === true,
+  );
+  if (old.length === 0) return [];
+  const which = label(old.flatMap((source) => source.shotIds.filter((id) => shotIds.includes(id))));
+  return [
+    `${which}现在用模拟的，不花钱。改了之后用${named(content.videoModel)}，生成视频会真的花钱`,
+  ];
 }
 
 /** 时长还不合适的，分好之后要先改时长。 */
@@ -241,6 +312,8 @@ function toPart({ shots, videoModel, videoMode, snapshot }: SegmentContent): Reg
     shots: shots.map(({ id, number }) => ({ id, number })),
     seconds: length,
     cents: modeOf(videoModel, videoMode).cents({ seconds: length, images }),
+    modelLabel: videoModel.label,
+    simulated: videoModel.simulated,
   };
 }
 
@@ -254,22 +327,11 @@ async function findProblems(
   plan: Plan,
   after: readonly SegmentContent[],
 ): Promise<string[]> {
-  const pending = await readPendingVideosOf(
+  const busy = await findBusy(
     db,
-    plan.sources.map(({ id }) => id),
-    'all',
+    plan.sources.map(({ id, shotIds }) => ({ id, label: labelOf(plan, shotIds) })),
+    '改',
   );
-  const busy = plan.sources.flatMap(({ id, shotIds }) => {
-    const { waiting = [], paid = [] } = pending.get(id) ?? {};
-    if (waiting.length + paid.length === 0) return [];
-    const label = labelOf(plan, shotIds);
-    if (waiting.some(({ status }) => ['queued', 'submitting', 'submitted'].includes(status))) {
-      return `${label}正在生成视频，等它有了结果再改，不然做好了也不能选用`;
-    }
-    return waiting.length > 0
-      ? `${label}上一次生成可能还会扣费，先到生成记录里处理好`
-      : `${label}有已经付费、还没有下载好的视频，先处理好它`;
-  });
   const over = plan.groups.flatMap((group, index) => {
     const content = after[index];
     // 拆开只会变少，原来就超过的也要能拆。
@@ -277,6 +339,38 @@ async function findProblems(
     return [...checkMerged(content.videoModel, content.snapshot), ...findTwoLooks(content)];
   });
   return [...busy, ...over];
+}
+
+const HOUR_MS = 60 * 60 * 1000;
+
+/** 还有视频没有结果、或者付了钱还没拿到的段，不能动：动了之后，做好的就不能选用了。 */
+export async function findBusy(
+  db: Kysely<Database>,
+  segments: readonly { id: string; label: string }[],
+  action: '改' | '删',
+): Promise<string[]> {
+  const pending = await readPendingVideosOf(
+    db,
+    segments.map(({ id }) => id),
+    'all',
+  );
+  return segments.flatMap(({ id, label }) => {
+    const { waiting = [], paid = [] } = pending.get(id) ?? {};
+    if (waiting.length + paid.length === 0) return [];
+    if (waiting.some(({ status }) => ['queued', 'submitting', 'submitted'].includes(status))) {
+      return `${label}正在生成视频，等它有了结果再${action}，不然做好了也不能选用`;
+    }
+    if (waiting.some(({ status }) => status === 'unknown')) {
+      return `${label}上一次生成有没有成功还不知道，先到生成记录里处理好`;
+    }
+    // 由人结束的，供应商可能还在做。没有要人处理的，只能等。
+    const until = Math.max(...waiting.map((row) => row.overdue_at?.getTime() ?? 0));
+    if (waiting.length > 0) {
+      const hours = Math.max(1, Math.ceil((until - Date.now()) / HOUR_MS));
+      return `${label}上一次生成虽然不再等了，供应商可能还在做，做完会扣费。大约再过 ${hours} 小时就不会了，到时再${action}`;
+    }
+    return `${label}有已经付费、还没有下载好的视频，先到生成记录里处理好`;
+  });
 }
 
 /** 同一个人在一段里只能有一个造型。 */
@@ -313,9 +407,32 @@ async function countCandidates(db: Kysely<Database>, segmentIds: string[]) {
 
 // ---- 真的去改 ----
 
-/** 合成一段、拆开、调序、新建和删除镜头，都先锁住这一场，一个一个来。 */
-export async function lockScene(trx: Transaction<Database>, sceneId: string) {
-  await trx.selectFrom('scenes').select('id').where('id', '=', sceneId).forNoKeyUpdate().execute();
+/**
+ * 会改生成段里有哪些镜头的操作（合成一段、拆开、新建和删除镜头），都先用它锁住：先是作品，再是场，最后是
+ * 场里的各段。锁住之后再读、再核对。
+ *
+ * 提交任务时锁的是作品，所以要先锁它，否则会一边改分法，一边为原来的段花钱。段也要锁，否则正在保存的站位和
+ * 正在换的模型会留在不再用的段上。先后都要一样，不然会互相等。
+ */
+export async function lockSegments(trx: Transaction<Database>, sceneId: string): Promise<void> {
+  const scene = await trx
+    .selectFrom('scenes')
+    .select('work_id')
+    .where('id', '=', sceneId)
+    .executeTakeFirst();
+  // 没有这一场时，由后面的步骤说明。
+  if (!scene) return;
+  const lock = (table: 'works' | 'scenes', id: string) =>
+    trx.selectFrom(table).select('id').where('id', '=', id).forNoKeyUpdate().execute();
+  await lock('works', scene.work_id);
+  await lock('scenes', sceneId);
+  await trx
+    .selectFrom('segments')
+    .select('id')
+    .where('scene_id', '=', sceneId)
+    .orderBy('id')
+    .forNoKeyUpdate()
+    .execute();
 }
 
 /** 一段现在的镜头，按先后。 */
@@ -341,7 +458,7 @@ export async function regroup(db: Kysely<Database>, input: RegroupInput): Promis
       .where('id', '=', input.groups[0]?.[0] ?? '')
       .executeTakeFirst();
     if (!scene) throw changedElsewhere();
-    await lockScene(trx, scene.scene_id);
+    await lockSegments(trx, scene.scene_id);
     const plan = await planRegroup(trx, input);
     const problems = await findProblems(trx, plan, await readGroups(trx, plan));
     if (problems.length > 0) {
@@ -357,11 +474,12 @@ export async function regroup(db: Kysely<Database>, input: RegroupInput): Promis
 async function putInUse(
   trx: Transaction<Database>,
   { scene_id, work_id }: { scene_id: string; work_id: string },
-  group: Pick<Group, 'shotIds' | 'earlier' | 'blocking' | 'videoModel'>,
+  group: Pick<Group, 'shotIds' | 'earlier' | 'blocking' | 'videoModel' | 'modelFromMerge'>,
 ) {
   const content = {
     blocking: group.blocking,
     video_model: group.videoModel,
+    model_from_merge: group.modelFromMerge,
     save_id: crypto.randomUUID(),
   };
   const { id } = group.earlier
@@ -400,6 +518,24 @@ async function readParts(db: Kysely<Database>, { wanted }: Plan): Promise<Regrou
   }));
 }
 
+/** 和别的镜头合成一段、那一段还没有结果时，不能删其中一个。 */
+export async function requireIdle(
+  trx: Transaction<Database>,
+  segmentId: string,
+  shotIds: string[],
+) {
+  if (shotIds.length < 2) return;
+  const rows = await trx
+    .selectFrom('shots')
+    .select('number')
+    .where('id', '=', anyOf(shotIds))
+    .orderBy('position')
+    .execute();
+  const label = `镜头 ${rows.map(({ number }) => number).join('、')} 合成了一段，`;
+  const [busy] = await findBusy(trx, [{ id: segmentId, label }], '删');
+  if (busy) throw new ApiError(409, 'not_ready', busy);
+}
+
 /**
  * 删掉一个镜头之后。段里没有镜头了就一起删；剩下的镜头以前自己就是一段时，换回那一段，它的候选又能选。
  * 不再用的段，镜头全都删掉了才删，候选仍在作品的生成记录里。
@@ -423,22 +559,20 @@ export async function tidySegments(
   } else {
     const current = await trx
       .selectFrom('segments')
-      .select(['work_id', 'blocking', 'video_model'])
+      .select(['work_id', 'blocking', 'video_model', 'model_from_merge'])
       .where('id', '=', segmentId)
       .executeTakeFirstOrThrow();
     const earlier = await trx
       .selectFrom('segments')
-      .select(['id', 'blocking'])
+      .select(['id', 'blocking', 'video_model', 'model_from_merge'])
       .where('scene_id', '=', scene_id)
       .where('retired_shots', '=', sql<string[]>`${left}::uuid[]`)
       .orderBy('updated_at', 'desc')
       .limit(1)
       .executeTakeFirst();
-    const pending = (await readPendingVideosOf(trx, [segmentId], 'all')).get(segmentId);
-    // 还在生成的，做好了要能选，先不换。
-    const isIdle = pending?.waiting.length === 0 && pending.paid.length === 0;
-    if (earlier && isIdle) {
+    if (earlier) {
       const isStart = before[0] === left[0];
+      const kept = current.model_from_merge ? earlier : current;
       await putInUse(
         trx,
         { scene_id, work_id: current.work_id },
@@ -446,7 +580,8 @@ export async function tidySegments(
           shotIds: left,
           earlier,
           blocking: isStart ? current.blocking : earlier.blocking,
-          videoModel: current.video_model,
+          videoModel: kept.video_model,
+          modelFromMerge: kept.model_from_merge,
         },
       );
       await retire(trx, segmentId, before);

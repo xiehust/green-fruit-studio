@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import { readHeldReasons } from '@green-fruit/api/held';
 import { recoverInterrupted, transitions, WORKER_LOCK } from '@green-fruit/jobs';
 import { TextModelError } from '@green-fruit/models';
 import type { JobKind } from '@green-fruit/shared';
@@ -152,7 +153,7 @@ function findDue(
       ? query.where('status', 'in', ['submitted', 'downloading'])
       : query.where('kind', 'in', which.toSubmit).where((eb) =>
           eb.or([
-            eb('status', '=', 'queued'),
+            eb.and([eb('status', '=', 'queued'), eb('confirm_reasons', 'is', null)]),
             // 上一次没有收到回答，但供应商保证重复提交只算一次，还能放心再交。
             eb.and([
               eb('status', '=', 'submitting'),
@@ -188,10 +189,28 @@ async function handle(context: Context, job: JobRow): Promise<void> {
   }
   const vendor = await context.openVideo(job);
   if ('problem' in vendor) return refuse(context, job, vendor.problem);
+  if (isToSubmit(job) && (await isHeldBack(context, job))) return;
   if (isToSubmit(job)) return submitVideo(context, job, vendor);
   return job.status === 'submitted'
     ? pollVideo(context, job, vendor)
     : downloadVideo(context, job, vendor);
+}
+
+/**
+ * 还在排队、但不该再交的：人已经要取消的，直接取消；余额不足停下之后又变了的，等人确认。返回 true 表示
+ * 这次不交。
+ */
+async function isHeldBack({ db }: Context, job: JobRow): Promise<boolean> {
+  if (job.status !== 'queued') return false;
+  if (job.cancel_requested_at) {
+    await transitions.cancelUnsent(db, job.id);
+    return true;
+  }
+  if (!job.paused_at) return false;
+  const reasons = await readHeldReasons(db, job);
+  if (reasons.length === 0) return false;
+  await transitions.askToConfirm(db, job.id, reasons);
+  return true;
 }
 
 /**

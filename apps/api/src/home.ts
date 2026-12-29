@@ -7,6 +7,8 @@ import {
   ATTENTION_STATUSES,
   ATTENTIONS,
   type Attention,
+  CONFIRM_REASON_LABELS,
+  CONFIRM_REASONS,
   type Dismissal,
   type Home,
   type HomeEpisode,
@@ -325,6 +327,7 @@ async function readUnfinished(db: Kysely<Database>) {
   const rows = await selectJobs(db)
     .select(['created_at', 'received_chars', 'script_episode_id', 'cost_cents', 'problem'])
     .select(['attempts', 'overdue_at', 'provider_status', 'video_mode', 'expires_at'])
+    .select('confirm_reasons')
     .where('status', 'in', [...ACTIVE_STATUSES, ...ATTENTION_STATUSES])
     .orderBy('created_at', 'desc')
     .orderBy('id', 'desc')
@@ -358,6 +361,14 @@ function toActive(
       }),
     ),
   };
+}
+
+/** 几个任务要确认的原因合在一起。 */
+function describeConfirm(jobs: readonly Pick<UnfinishedJob, 'confirm_reasons'>[]): string {
+  const found = CONFIRM_REASONS.filter((reason) =>
+    jobs.some((job) => job.confirm_reasons?.includes(reason)),
+  );
+  return `余额不足停下之后，${found.map((reason) => CONFIRM_REASON_LABELS[reason]).join('，')}`;
 }
 
 const selectJobs = (db: Kysely<Database>) =>
@@ -598,10 +609,11 @@ async function readTodos(
     });
     const waitingFor = (why: Attention): HomeTodo[] => {
       const rows = attention.filter((job) => job.why === why);
-      const isAlike = why === 'paused';
-      const groups = Map.groupBy(rows, (row) =>
-        isAlike ? JSON.stringify([row.kind, row.simulated, row.problem]) : row.id,
-      );
+      const groups = Map.groupBy(rows, (row) => {
+        // 一起确认，所以不管原因是不是一样，都合成一件。
+        if (why === 'confirm') return why;
+        return why === 'paused' ? JSON.stringify([row.kind, row.simulated, row.problem]) : row.id;
+      });
       return [...groups.values()].flatMap((alike) => {
         const [first] = alike;
         if (!first) return [];
@@ -610,7 +622,7 @@ async function readTodos(
           kind: 'job',
           jobs: alike.length,
           why,
-          problem: first.problem,
+          problem: why === 'confirm' ? describeConfirm(alike) : first.problem,
           job: toJob(first),
           cents: alike.reduce((sum, row) => sum + row.cost_cents, 0),
         };

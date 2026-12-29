@@ -150,6 +150,7 @@ export interface BatchQuote {
 /** 一次提交做到哪里了。 */
 export interface BatchProgress {
   requestId: string;
+  workId: string;
   createdAt: string;
   jobs: number;
   speech: number;
@@ -173,6 +174,8 @@ export interface BatchProgress {
 /** 取消一批里还在排队的。 */
 export interface BatchCancellation {
   cancelled: number;
+  /** 正好在提交的，还不知道供应商收到没有：没有交成就会取消。 */
+  submitting: number;
   /** 已经提交、不能在这里取消的。 */
   submitted: number;
   progress: BatchProgress;

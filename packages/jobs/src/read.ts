@@ -77,6 +77,7 @@ export async function readJobs(
 
   return rows.map((row) => ({
     id: row.id,
+    workId: row.work_id,
     requestId: row.request_id,
     kind: row.kind,
     simulated: row.simulated,
@@ -93,6 +94,7 @@ export async function readJobs(
     canStopWaiting: isStuck(row),
     consoleUrl: videoModelOf(row)?.consoleUrl ?? null,
     mayStillCharge: row.status === 'submitted' && !isOverdue(row),
+    confirmReasons: row.confirm_reasons ?? [],
     stopped: row.stopped_at !== null,
     claimed: row.claimed,
     canResume:

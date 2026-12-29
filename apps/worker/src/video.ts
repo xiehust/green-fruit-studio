@@ -101,10 +101,12 @@ export async function submitVideo(
       if (!isRepeat && error instanceof NeedsTopUpError) {
         const delayMs = context.retryMs * TOP_UP_RETRIES;
         await transitions.returnToQueue(db, sent, reason, delayMs, { paused: true });
+        await transitions.cancelUnsent(db, job.id);
         return transitions.holdQueue(db, job, delayMs, reason);
       }
       if (!isRepeat && isNotSent) {
         await transitions.returnToQueue(db, sent, reason, retryMs);
+        await transitions.cancelUnsent(db, job.id);
         return error instanceof RateLimitedError ? slowDown(context, job) : undefined;
       }
       if (!vendor.repeatable || isRefused) return transitions.markUnknown(db, job.id, reason);

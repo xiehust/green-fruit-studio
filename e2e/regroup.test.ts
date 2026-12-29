@@ -117,3 +117,25 @@ for (const color of THEMES) {
     await checkAccessibility(color)(page, '以前的候选');
   });
 }
+
+test('原来用模拟的，合起来会真的花钱：改之前写明，模拟和真实的金额不加在一起', async ({ page }) => {
+  const story = await openReadyShot(page, { name: '模拟变真的', durationMs: 4000 });
+  const next = await story.addShot({ action: '转身' });
+  await story.send('patch', `/api/works/${story.workId}`, {
+    version: 1,
+    saveId: crypto.randomUUID(),
+    videoModel: 'magi-2',
+  });
+  const url = `/api/segments/${next.segment.id}/video-model`;
+  await story.send('post', url, { videoModel: 'simulated:magi-2', replaces: null });
+  await page.reload();
+  await box(page).getByRole('button', { name: '和后面的镜头 2 合成一段' }).click();
+  const dialog = page.getByRole('dialog', { name: MERGE });
+  const warning = dialog.getByRole('region', { name: '会变成真的花钱' });
+  await expect(warning).toContainText('镜头 2 现在用模拟的，不花钱。改了之后用 MAGI-2');
+  await expect(warning).toBeInViewport();
+  await expect(dialog).toContainText('不能比较省不省');
+  await expect(dialog.getByRole('row', { name: /^现在/ })).toContainText('（模拟，没有花钱）');
+  await dialog.getByRole('button', { name: '先不改' }).click();
+  await expect(box(page)).toContainText('这个镜头自己一段');
+});
