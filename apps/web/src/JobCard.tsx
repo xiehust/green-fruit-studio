@@ -5,6 +5,7 @@ import {
   type Job,
   type JobStatus,
   jobStatusLabel,
+  MACHINE_WAIT_MINUTES,
   needsPerson,
   PROVIDER_JOB_ID_MAX_LENGTH,
   type ReceivedDecision,
@@ -26,6 +27,7 @@ import { MediaPlayer } from './MediaPlayer.tsx';
 import { describeCost, formatYuan } from './money.ts';
 import { type Offer, PriceHold } from './PriceHold.tsx';
 import { Problem } from './Problems.tsx';
+import { describeStall } from './stages.ts';
 import { Badge, type Tone } from './ui/Badge.tsx';
 import { Button } from './ui/Button.tsx';
 import { type Question, useConfirm } from './ui/Dialog.tsx';
@@ -58,8 +60,9 @@ function explain(job: Job, workerRunning: boolean): string {
     case 'queued':
       // 为什么停着、怎么办，另外写在下面。
       if (job.providerStatus === 'paused') return '还没有发给供应商。';
-      if (job.machineOff && workerRunning)
-        return '还没有交给你的机器，先在这里排着。开好就自动接着交。';
+      if (job.stall && workerRunning) {
+        return `还没有交给你的机器，先在这里排着。开好就自动接着交，最多等 ${MACHINE_WAIT_MINUTES.start} 分钟。`;
+      }
       return workerRunning
         ? '在后台排队，还没有发给供应商。前面的提交完就轮到它。'
         : '后台任务进程没有在运行，还没有发给供应商。启动后会自动继续。';
@@ -81,6 +84,9 @@ function explain(job: Job, workerRunning: boolean): string {
       if (job.providerStatus === 'running') return '供应商正在生成。关掉页面不影响。';
       return '供应商已收到，正在查询进展。';
     case 'downloading':
+      if (job.stall) {
+        return `已经生成好，还没有下载下来。过一会儿自动再试，${MACHINE_WAIT_MINUTES.result} 分钟还不行就先停下。`;
+      }
       if (job.kind === 'image') return '已经画好，正在保存。';
       return job.kind === 'speech' ? '已经合成好，正在保存。' : '已经生成好，正在下载保存。';
     case 'unknown':
@@ -112,11 +118,12 @@ function explain(job: Job, workerRunning: boolean): string {
 /** 交给自己部署的模型之后。机器一次只做一条，随时可能关掉。 */
 function explainFree(job: Job): string {
   if (job.cancelRequested) return '正在让机器取消。';
-  // 连不上时，原因写在下面。
-  if (job.machineOff)
-    return '已经交给你的机器，现在查不到进展。过一会儿自动再查，一直连不上就先停下。';
+  // 原因写在下面。
+  if (job.stall) {
+    return `已经交给你的机器，现在查不到进展。过一会儿自动再查，${MACHINE_WAIT_MINUTES.result} 分钟还不行就先停下。`;
+  }
   if (job.canStopWaiting) {
-    return '开始生成之后，已经一个小时没有结果，不太正常。可以看看机器上的日志，或者取消它再生成。';
+    return `开始生成之后，已经 ${MACHINE_WAIT_MINUTES.run} 分钟没有结果，不太正常。可以看看机器上的日志，取消它，或者不再等。`;
   }
   if (job.providerStatus === 'running') return '你的机器正在生成。关掉页面不影响。';
   return '已经交给你的机器，正在排队：它一次只做一条，前面的做完就轮到它。关掉页面不影响。';
@@ -165,6 +172,16 @@ export function JobCard({
         await onChanged();
       }
     });
+  /** 自己的机器不收钱，所以不用问有没有扣费，点了就结束，之后还能接着查。 */
+  const end = () =>
+    run('结束', async () => {
+      try {
+        const body: StopWaitingInput = { charged: false };
+        await api('POST', `/api/jobs/${job.id}/stop-waiting`, { body });
+      } finally {
+        await onChanged();
+      }
+    });
   // 提交、查询和下载暂时没有成功时，状态不变，但要说明。
   const isActive = ACTIVE_STATUSES.includes(job.status);
   // 暂停之后又一直查不到时，先处理查不到的。
@@ -184,9 +201,7 @@ export function JobCard({
     >
       <header className="job-header">
         <Badge
-          tone={
-            isStopped ? undefined : needsPerson(job) || job.machineOff ? 'warn' : TONES[job.status]
-          }
+          tone={isStopped ? undefined : needsPerson(job) || job.stall ? 'warn' : TONES[job.status]}
         >
           {isStopped
             ? '不再等了'
@@ -196,10 +211,8 @@ export function JobCard({
                 : job.status === 'submitted'
                   ? '供应商已暂停'
                   : '已暂停'
-              : job.machineOff
-                ? job.status === 'queued'
-                  ? '等机器打开'
-                  : '查不到进展'
+              : job.stall
+                ? describeStall(job.stall)
                 : job.canStopWaiting
                   ? '一直没有结果'
                   : jobStatusLabel(job)}
@@ -217,7 +230,7 @@ export function JobCard({
       {isActive &&
         !isPaused &&
         !job.canStopWaiting &&
-        !job.machineOff &&
+        !job.stall &&
         !(isFinal && job.mode === 'batch') && (
           <ProgressBar label={`${title}：${jobStatusLabel(job)}`} value={null} />
         )}
@@ -257,7 +270,7 @@ export function JobCard({
       {job.canStopWaiting && !job.free && <StopWaiting job={job} onChanged={onChanged} />}
       {job.canResume && <Resume job={job} onChanged={onChanged} />}
       <Problem text={problem} />
-      {(job.canCancel || job.canDownloadAgain) && (
+      {(job.canCancel || job.canEnd || job.canDownloadAgain) && (
         <div className="actions">
           {job.canCancel && (
             <Button
@@ -267,6 +280,11 @@ export function JobCard({
               onClick={() => void act('取消', 'cancel')}
             >
               取消
+            </Button>
+          )}
+          {job.canEnd && (
+            <Button size="small" disabled={busy} onClick={() => void end()}>
+              结束，不再等
             </Button>
           )}
           {job.canDownloadAgain && (
@@ -404,7 +422,7 @@ function Resume({ job, onChanged }: { job: Job; onChanged: () => Promise<void> }
             {job.costState === 'settled'
               ? '有了结果会取回来，按实际用量结算。发现其实没有扣费，也从这里改。'
               : job.free
-                ? '隧道接好之后，做好了的会取回来。'
+                ? '机器还留着它的话，做好了的会取回来。'
                 : '有了结果会取回来，按实际用量结算。'}
           </span>
         </div>

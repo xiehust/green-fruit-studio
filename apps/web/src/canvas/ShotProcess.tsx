@@ -281,7 +281,7 @@ function Line({
 }
 
 function CandidateTile({
-  candidate: { result, costCents, simulated, expired },
+  candidate: { result, costCents, simulated, free, expired },
   name,
   isSelected,
   isPlaying,
@@ -350,7 +350,7 @@ function CandidateTile({
         {isSelected ? '已选用' : '选用'}
       </Button>
       <span className="muted">
-        {!simulated && costCents === 0 ? '不另外计费' : formatYuan(costCents)}
+        {free ? '不另外计费' : formatYuan(costCents)}
         {simulated && '（模拟）'}
       </span>
     </li>

@@ -1,6 +1,6 @@
 import { openAsBlob } from 'node:fs';
 import type { MediaStore } from '@green-fruit/media';
-import type { AspectRatio } from '@green-fruit/shared';
+import { type AspectRatio, MACHINE_WAIT_MINUTES } from '@green-fruit/shared';
 import { FormData } from 'undici';
 import { type DownloadLimits, downloadFile } from '../sand-ai/download.ts';
 import { type Answer, askServer, NoAnswerError, type SandAiRequest } from '../sand-ai/request.ts';
@@ -22,8 +22,6 @@ const SIZES: Record<AspectRatio, string> = { '16:9': '1280x720', '9:16': '720x12
 const FRAME_RATE = 25;
 const STEPS = 16;
 
-/** 开始生成之后，这么久还没有结果就不正常了，让人决定还等不等。平常几分钟就好。 */
-const RUN_MS = 60 * 60_000;
 /** 等得越久查得越少，最少半分钟查一次。 */
 const SLOWEST_POLL_MS = 30_000;
 
@@ -80,14 +78,15 @@ export function createSelfHostedVendor(options: SelfHostedOptions): VideoVendor 
     pollIntervalMs: runtime.selfHosted.pollIntervalMs,
     slowestPollMs: SLOWEST_POLL_MS,
     giveUpAfterMs: runtime.selfHosted.giveUpAfterMs,
+    overdueAfterMs: MACHINE_WAIT_MINUTES.run * 60_000,
     cancelsRunning: true,
-    lostReason: '机器重新开过，这个任务已经跟着没了。没有另外花钱，请重新生成一次',
+    lostReason:
+      '机器说没有这个任务，多半是重新开过，任务跟着没了。没有另外花钱，请重新生成一次。想再确认一次，可以点“接着查”',
 
     async submit(submission) {
       const body = await toForm(media, submission);
       // 隧道的这一头可能还开着：能连上，但发过去没有回答，就分不清收到没有。所以先看看机器在不在。
-      const off = await checkMachine(runtime, options, limits.healthMs);
-      if (off) throw new MachineOffError(off);
+      await checkMachine(runtime, options, limits.healthMs);
       const answer = await ask({
         method: 'POST',
         path: '/v1/videos',
@@ -98,10 +97,9 @@ export function createSelfHostedVendor(options: SelfHostedOptions): VideoVendor 
         if (error instanceof NoAnswerError) throw new Error('发给你的机器之后，没有收到回答');
         throw toRetry(explain(error));
       });
-      if (answer.status === 429 || answer.status === 503) {
-        throw new RetryLaterError(describe(answer));
-      }
-      // 建任务时出错，就没有这个任务。
+      if (answer.status === 429) throw new RetryLaterError(describe(answer));
+      // 可能是建好任务之后才出错的，也可能是中间的一层替它回答的，所以分不清有没有收下。
+      if (answer.status >= 500) throw new Error(`${describe(answer)}，不知道收下了没有`);
       if (!answer.ok) throw new RejectedError(describe(answer));
       const id = readId(answer.body.id);
       if (!id) throw new Error('机器收下了，但没有返回任务编号');
@@ -205,6 +203,9 @@ const REFUSED = {
   insecure: '这个地址没有加密，没有发出请求',
 };
 
+const WEB_PAGE = '服务器返回的是网页，不是接口的回答，请核对地址';
+const REDIRECT = '服务器要求跳转到别处，没有跟过去，请核对地址';
+
 /** 分清是被我们拒绝，还是连不上。经过隧道时，机器关了可能是连不上，也可能是连上之后没有回答，都算连不上。 */
 function explainFailure(error: unknown, name: string): unknown {
   if (error instanceof NotConnectedError || error instanceof NoAnswerError) {
@@ -212,8 +213,8 @@ function explainFailure(error: unknown, name: string): unknown {
   }
   if (!(error instanceof RefusedError)) return error;
   const { refusal } = error;
-  if (refusal === 'web_page') return new Error('服务器返回的是网页，不是接口的回答，请核对地址');
-  if (refusal === 'redirect') return new Error('服务器要求跳转到别处，没有跟过去，请核对地址');
+  if (refusal === 'web_page') return new Error(WEB_PAGE);
+  if (refusal === 'redirect') return new Error(REDIRECT);
   return new RejectedError(REFUSED[refusal]);
 }
 
@@ -238,8 +239,7 @@ function describe({ status }: Answer): string {
 function toStatus(body: Record<string, unknown>, resultUrl: string): VideoStatus {
   switch (body.status) {
     case 'queued':
-      // 前面有多少条、要等多久都不知道，所以从最后一次看到它在排队算起。
-      return { status: 'queued', overdueAt: new Date(Date.now() + RUN_MS) };
+      return { status: 'queued' };
     case 'in_progress':
       return { status: 'running' };
     case 'completed':
@@ -264,33 +264,46 @@ function explainFailed(error: unknown): string {
     : '机器说生成失败。可以再试一次，还不行就看看机器上的日志';
 }
 
-/** 机器现在能不能用，能用时为 null。不生成。 */
+type Machine = Pick<SelfHostedOptions, 'name' | 'baseUrl' | 'key'>;
+
+/**
+ * 看看机器现在能不能用，不生成。没有开或者还在启动时抛出 MachineOffError，等一会儿就好；地址或密钥不对时抛出
+ * RejectedError，等多久都一样，要人先改好。
+ */
 export async function checkMachine(
   runtime: ModelRuntime,
-  { name, baseUrl, key }: Pick<SelfHostedOptions, 'name' | 'baseUrl' | 'key'>,
+  { name, baseUrl, key }: Machine,
   timeoutMs = LIMITS.healthMs,
-): Promise<string | null> {
-  try {
-    const { ok, status } = await askServer(
-      runtime,
-      { baseUrl, key, allowsLoopback: true },
-      { method: 'GET', path: '/health', timeoutMs },
-    );
-    return ok ? null : `“${name}”还没有准备好（HTTP ${status}），可能正在启动`;
-  } catch (error) {
+  signal?: AbortSignal,
+): Promise<void> {
+  const answer = await askServer(
+    runtime,
+    { baseUrl, key, allowsLoopback: true },
+    { method: 'GET', path: '/health', timeoutMs, ...(signal ? { signal } : {}) },
+  ).catch((error) => {
+    if (signal?.aborted) throw error;
     const reason = explainFailure(error, name);
-    if (reason instanceof RejectedError) throw reason;
-    return reason instanceof Error ? reason.message : describeOff(name);
+    if (reason instanceof UnreachableError) throw new MachineOffError(reason.message);
+    throw reason instanceof RejectedError ? reason : new RejectedError(messageOf(reason));
+  });
+  if (answer.ok) return;
+  if (answer.status >= 500 || answer.status === 429) {
+    throw new MachineOffError(`“${name}”还没有准备好（HTTP ${answer.status}），可能正在启动`);
   }
+  throw new RejectedError(describe(answer));
 }
 
-/** 测试连接：连不连得上，服务器上是不是 MAGI-2。不生成。 */
+const messageOf = (reason: unknown) => (reason instanceof Error ? reason.message : String(reason));
+
+/** 测试连接：连不连得上，准备好了没有，服务器上是不是 MAGI-2。不生成。 */
 export async function findSelfHostedModel(
   runtime: ModelRuntime,
-  { name, baseUrl, key }: Pick<SelfHostedOptions, 'name' | 'baseUrl' | 'key'>,
+  machine: Machine,
   signal?: AbortSignal,
 ): Promise<{ ok: boolean; message: string }> {
   try {
+    await checkMachine(runtime, machine, LIMITS.healthMs, signal);
+    const { baseUrl, key } = machine;
     const answer = await askServer(
       runtime,
       { baseUrl, key, allowsLoopback: true },
@@ -311,7 +324,6 @@ export async function findSelfHostedModel(
       : { ok: false, message: '能连上，但机器上的模型不是 MAGI-2，请核对地址' };
   } catch (error) {
     if (signal?.aborted) throw error;
-    const reason = explainFailure(error, name);
-    return { ok: false, message: reason instanceof Error ? reason.message : describeOff(name) };
+    return { ok: false, message: messageOf(explainFailure(error, machine.name)) };
   }
 }

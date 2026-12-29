@@ -176,11 +176,8 @@ export interface VideoSubmission {
 
 export type VideoStatus =
   | { status: 'cancelled' }
-  /**
-   * expiresAt：最晚到什么时候。没有期限时不填。overdueAt：到什么时候还没有结果，就让人决定还等不等，不填就
-   * 不改。
-   */
-  | { status: 'queued' | 'running'; expiresAt?: Date; overdueAt?: Date }
+  /** expiresAt：最晚到什么时候。没有期限时不填。 */
+  | { status: 'queued' | 'running'; expiresAt?: Date }
   /** reason：查得到，但不是这个任务的，或者证明不了。 */
   | { status: 'not_found'; reason?: string }
   /** resultUrl 为 null 表示已经生成、也扣了费，但供应商现在不给下载地址。 */
@@ -243,15 +240,17 @@ export interface VideoVendor extends VendorIdentity {
   /** 上传过的素材不能再用了，忘掉它们。 */
   forgetUploads?(mediaIds: readonly string[]): Promise<void>;
   /**
-   * 查不到就是没有了，不用人去核对有没有扣费：不收钱，而且重新启动就会清空记录。写的是给人看的原因。
-   * 没有这一项的，查不到时标为状态不明，由人决定。
+   * 查不到就是没有了，不用人去核对有没有扣费：不收钱，而且重新启动就会清空记录。写的是给人看的原因。连续几次都
+   * 查不到才算，免得把一时的差错当成没有了。没有这一项的，查不到时标为状态不明，由人决定。
    */
   lostReason?: string;
   /**
-   * 一直连不上时，等多久就不再等：还没有交出去的，和交出去之后等结果的。不填就一直等，由人决定。只有不收钱、
-   * 随时可能关掉的才填，例如自部署的：机器没了，任务也没了，再等也没有结果。
+   * 一直没有进展时，等多久就不再等。submit：还没有交出去的。query：交出去之后一直查不到的，不管是连不上还是一直
+   * 出错。不填就一直等，由人决定。只有不收钱、随时可能关掉的才填，例如自部署的：再等也没有结果，结束了也不会再扣费。
    */
   giveUpAfterMs?: { submit: number; query: number };
+  /** 开始生成之后，这么久还没有结果就不正常了，让人决定还等不等。不填就按最晚时间算。 */
+  overdueAfterMs?: number;
   /** expiresAt：最晚到什么时候，过期不收费。没有期限时不填。 */
   submit(submission: VideoSubmission): Promise<{ providerJobId: string; expiresAt?: Date }>;
   query(providerJobId: string, signal: AbortSignal, context: QueryContext): Promise<VideoStatus>;
@@ -263,7 +262,7 @@ export interface VideoVendor extends VendorIdentity {
   download(resultUrl: string, signal: AbortSignal): Promise<Download>;
 }
 
-/** 查询时连不上。一直连不上时，见 VideoVendor.giveUpAfterMs。message 可以直接显示。 */
+/** 查询时连不上，也就取消不了。message 可以直接显示。 */
 export class UnreachableError extends Error {}
 /** 供应商明确拒绝，确定没有执行。message 可以直接显示。 */
 export class RejectedError extends Error {}

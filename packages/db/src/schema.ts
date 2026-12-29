@@ -21,6 +21,7 @@ import type {
   ScriptFormat,
   ShotSize,
   SourceLine,
+  Stall,
   StyleType,
   VideoMode,
 } from '@green-fruit/shared';
@@ -310,8 +311,11 @@ export interface JobsTable {
   video_mode: FixedNullable<VideoMode>;
   expires_at: Date | null;
   overdue_at: Date | null;
-  /** 自部署的机器从什么时候开始一直连不上。连上一次就清空。 */
-  unreachable_since: Date | null;
+  /** 自己部署的机器为什么查不到进展，从什么时候开始。查到一次就清空。 */
+  stall: Stall | null;
+  stalled_since: Date | null;
+  /** 机器连续几次说没有这个任务。 */
+  missing_times: Generated<number>;
   stopped_at: Date | null;
   claimed: Generated<boolean>;
   resubmit_until: Date | null;

@@ -200,9 +200,10 @@ function Loaded({ open, onClose, title, scope, initial, onChanged }: BatchDialog
             {quote.queued.map((batch) => (
               <section key={batch.requestId} className="batch-queued" aria-label="还在排队的一批">
                 <p>
-                  {timeOf(batch.createdAt)} 提交的 {batch.jobs} 个任务：{describeProgress(batch)}
-                  。占用和花掉
-                  {formatPrice(batch.costCents, batch.simulated)}
+                  {timeOf(batch.createdAt)} 提交的 {batch.jobs} 个任务：{describeProgress(batch)}。
+                  {batch.free
+                    ? '不另外计费'
+                    : `占用和花掉 ${formatPrice(batch.costCents, batch.simulated)}`}
                 </p>
                 <CancelBatch batch={batch} onChanged={readAll} />
               </section>
@@ -420,14 +421,19 @@ function Footer({
   const confirm = useConfirm();
   const confirmReal = useRealModelConfirm(workId, budget.limitCents);
   const isReal = real.cents > 0;
+  /** 真的生成的全部用自己部署的模型。 */
+  const isFree =
+    real.jobs > 0 &&
+    quote.items.every(
+      ({ included, video }) => !included || !video || video.simulated || video.free,
+    );
   const isShort = [simulated, real].some(
     ({ leftCents, cents }) => cents > 0 && (leftCents ?? 0) < 0,
   );
   const count = describeCount(quote);
   const later = countLater(quote);
-  const isFree = real.jobs > 0 && !isReal;
   const price = [
-    real.jobs > 0 && formatPrice(real.cents, false),
+    real.jobs > 0 && formatPrice(real.cents, false, isFree),
     simulated.jobs > 0 && formatPrice(simulated.cents, true),
   ]
     .filter(Boolean)
@@ -459,7 +465,7 @@ function Footer({
     );
     const [first] = warned;
     const risks = first
-      ? `有 ${warned.length} 段要注意，例如镜头 ${first.shots[0]?.number}：${first.warnings[0]}。`
+      ? `有 ${warned.length} 段要注意，例如镜头 ${first.shots[0]?.number}：${first.warnings[0]?.text}。`
       : '';
     const pay = `${risks ? '仍然' : ''}花 ${formatYuan(real.cents)} 生成`;
     const model = models.find(({ id }) => id === realItem?.video?.model);
@@ -507,7 +513,8 @@ function Footer({
               ({ label, total, isSimulated }) =>
                 total.jobs > 0 && (
                   <p key={label}>
-                    {label} <strong>{formatPrice(total.cents, isSimulated)}</strong>
+                    {label}{' '}
+                    <strong>{formatPrice(total.cents, isSimulated, !isSimulated && isFree)}</strong>
                     {total.speechCents > 0 && total.videoCents > 0 && (
                       <span className="muted">
                         ：配音 {formatYuan(total.speechCents)}，视频 {formatYuan(total.videoCents)}

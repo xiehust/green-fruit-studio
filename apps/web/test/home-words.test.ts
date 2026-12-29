@@ -1,5 +1,7 @@
+import type { ActiveJob, Stall } from '@green-fruit/shared';
 import { expect, test } from 'vitest';
-import { describeAmount, describeTodo } from '../src/home/words.ts';
+import { describeActive, describeAmount, describeTodo } from '../src/home/words.ts';
+import { ACTIVITY_LABELS } from '../src/stages.ts';
 
 test('作品卡片上的金额：还在占用的写明是占用，不说成花掉的', () => {
   const amount = (reservedCents: number, settledCents: number) =>
@@ -60,4 +62,31 @@ test('供应商暂停的写明是供应商；要确认的镜头已经删掉时�
     reason: '占用 2.50 元 · 做出来也没有镜头能选用',
     action: '去取消',
   });
+});
+
+test('自己的机器上的任务：不说占用和花了多少，写明能做什么', () => {
+  const job = {
+    ...{ id: 'a', shotId: 'b', shotNumber: 3, text: '', reference: null, isBusy: false },
+    ...{ kind: 'video' as const, status: 'submitted' as const, simulated: false, free: true },
+  };
+  const say = (why: 'unknown' | 'undelivered' | 'stuck', problem = '') => {
+    const { title, reason } = describeTodo({
+      ...{ work: { id: 'w', name: '青果' }, kind: 'job', why, problem, job, jobs: 1, cents: 0 },
+    });
+    return `${title}：${reason}`;
+  };
+  expect(say('stuck')).toBe('镜头 3 的视频一直没有结果：看看机器，或者结束它');
+  expect(say('undelivered')).toBe('镜头 3 的视频已经生成，没有下载好：可以重新下载');
+  for (const why of ['unknown', 'undelivered', 'stuck'] as const) {
+    expect(say(why, '取消暂时失败')).not.toMatch(/占用|已花|计费|扣费/);
+  }
+});
+
+test('首页写的进展和列表、记录里一样：没开就是没开，查不到就是查不到', () => {
+  const say = (stall: Stall | null) =>
+    describeActive({ stall, status: 'submitted', mode: 'realtime', receivedChars: 0 } as ActiveJob);
+  expect(say('off')).toBe(ACTIVITY_LABELS.off);
+  expect(say('error')).toBe(ACTIVITY_LABELS.stalled);
+  expect(say('missing')).toBe(ACTIVITY_LABELS.stalled);
+  expect(say(null)).not.toMatch(/没开|查不到/);
 });

@@ -169,8 +169,8 @@ test.each([
 
 test.each([
   [400, '不合要求'],
+  [413, '素材太大'],
   [422, '不合要求'],
-  [500, '服务器出错'],
 ])('提交时就被拒绝（%d）：直接结束，不再试', async (status, reason) => {
   context.omni.next('create', () => ({ status, body: { detail: 'secret-in-message' } }));
   await start();

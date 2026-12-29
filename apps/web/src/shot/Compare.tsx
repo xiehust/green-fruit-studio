@@ -1,4 +1,4 @@
-import { type Candidate, needsPerson } from '@green-fruit/shared';
+import { type Candidate, type Job, needsPerson } from '@green-fruit/shared';
 import { Clapperboard, Columns3, GitCompare, Maximize } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { formatDeadline } from '../generate/ModeCards.tsx';
@@ -8,6 +8,7 @@ import { expiredCandidate } from '../NextSteps.tsx';
 import { PausedJobs } from '../PausedJobs.tsx';
 import { Problem } from '../Problems.tsx';
 import { RetiredCandidates } from '../segment/RetiredCandidates.tsx';
+import { describeStall } from '../stages.ts';
 import { classes } from '../ui/classes.ts';
 import { EmptyState } from '../ui/EmptyState.tsx';
 import { Segmented } from '../ui/Field.tsx';
@@ -328,22 +329,36 @@ function Strip({
   );
 }
 
+const describeIdle = ({ stall }: Job) =>
+  stall === 'off' ? '在等：机器没开' : stall ? describeStall(stall) : '一直没有结果';
+
 /** 正在进行的。批量要等很久，所以写明最晚到什么时候，不显示一直在动的进度条。 */
 function Running() {
   const { running } = useShot();
   if (running.length === 0) return null;
-  const isWaiting = running.every((job) => job.mode === 'batch');
-  const isOff = running.every((job) => job.machineOff);
-  const deadline = running.flatMap((job) => job.expiresAt ?? []).sort()[0];
-  const text = isOff
-    ? `有 ${running.length} 个在等：机器没有开，或者隧道断了`
-    : isWaiting
-      ? `有 ${running.length} 个批量任务在等，闲时生成${deadline ? `，最晚到 ${formatDeadline(deadline)}` : ''}`
-      : `正在生成 ${running.length} 个候选`;
+  // 查不到进展的、一直没有结果的，都不能算正在生成。
+  const idle = running.filter((job) => job.stall !== null || job.canStopWaiting);
+  const going = running.filter((job) => !idle.includes(job));
+  const isWaiting = going.every((job) => job.mode === 'batch');
+  const deadline = going.flatMap((job) => job.expiresAt ?? []).sort()[0];
+  const parts = [
+    ...(going.length === 0
+      ? []
+      : [
+          isWaiting
+            ? `有 ${going.length} 个批量任务在等，闲时生成${deadline ? `，最晚到 ${formatDeadline(deadline)}` : ''}`
+            : `正在生成 ${going.length} 个候选`,
+        ]),
+    ...[...Map.groupBy(idle, describeIdle)].map(([what, jobs]) => `${jobs.length} 个${what}`),
+  ];
+  const text = parts.join('，');
   return (
     <div className="generating">
-      <span>{text}</span>
-      {!isWaiting && !isOff && <ProgressBar label={text} value={null} />}
+      <span>
+        {text}
+        {idle[0] && <JumpButton to={`job-${idle[0].id}`}>去看看</JumpButton>}
+      </span>
+      {!isWaiting && <ProgressBar label={text} value={null} />}
     </div>
   );
 }

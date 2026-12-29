@@ -6,7 +6,7 @@ import type {
 } from '@green-fruit/shared';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'vitest';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
-import { type Omni, startOmni } from '../../../test/support/vllm-omni.ts';
+import { type Omni, startOmni, webPage } from '../../../test/support/vllm-omni.ts';
 import { change, settingsClient } from './support.ts';
 
 let omni: Omni;
@@ -123,14 +123,24 @@ test('测试连接：分清连不上、不是 MAGI-2；不生成', async () => {
     ok: false,
     message: expect.stringContaining('“我的机器”没有开，或者隧道断了'),
   });
-  expect(omni.requests.every(({ endpoint }) => endpoint === 'models')).toBe(true);
+  omni.state.isGone = false;
+  omni.next('health', () => ({ status: 503, body: {} }));
+  expect(await run()).toMatchObject({
+    ok: false,
+    message: expect.stringContaining('可能正在启动'),
+  });
+  omni.next('health', () => ({ status: 401, body: {} }));
+  expect(await run()).toMatchObject({ ok: false, message: expect.stringContaining('密钥不对') });
+  const asked = omni.requests.map(({ endpoint }) => endpoint);
+  expect(asked.every((endpoint) => endpoint === 'health' || endpoint === 'models')).toBe(true);
   const member = await studio.signedIn('member', 'member');
   expect((await member.send('POST', `/api/providers/${saved.id}/test`)).statusCode).toBe(403);
 });
 
 test('提交之前就能看出机器没有开；没有设置、停用了时不说', async () => {
-  const problem = async () =>
-    (await me.send('GET', '/api/video-models/self-hosted/status')).json<MachineStatus>().problem;
+  const read = async () =>
+    (await me.send('GET', '/api/video-models/self-hosted/status')).json<MachineStatus>();
+  const problem = async () => (await read()).problem;
   expect(await problem()).toBeNull();
   expect(omni.requests).toHaveLength(0);
   const saved = await add({ name: 'B200' });
@@ -139,7 +149,19 @@ test('提交之前就能看出机器没有开；没有设置、停用了时不�
   expect(await problem()).toContain('“B200”没有开，或者隧道断了');
   omni.state.isGone = false;
   omni.next('health', () => ({ status: 503, body: {} }));
-  expect(await problem()).toContain('可能正在启动');
+  expect(await read()).toEqual({
+    problem: expect.stringContaining('可能正在启动'),
+    waits: true,
+  });
+  // 等多久都一样的，不说等一会儿就好。
+  for (const [override, reason] of [
+    [() => ({ status: 401, body: {} }), '密钥不对'],
+    [() => ({ status: 404, body: {} }), '没有这个接口'],
+    [webPage(200), '返回的是网页'],
+  ] as const) {
+    omni.next('health', override);
+    expect(await read()).toEqual({ problem: expect.stringContaining(reason), waits: false });
+  }
   await me.send('POST', `/api/providers/${saved.id}/disable`);
   omni.state.isGone = true;
   expect(await problem()).toBeNull();

@@ -32,6 +32,12 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     create unique index providers_one_per_video_protocol on providers (protocol)
       where protocol in ('sand_ai', 'self_hosted_magi')`.execute(db);
 
-  // 从什么时候开始一直连不上。连上一次就清空。
-  await sql`alter table jobs add column unreachable_since timestamptz`.execute(db);
+  // 自己部署的机器为什么查不到进展，从什么时候开始。查到一次就清空。
+  await sql`
+    alter table jobs
+      add column stall text check (stall in ('off', 'error', 'missing')),
+      add column stalled_since timestamptz,
+      -- 机器连续几次说没有这个任务。
+      add column missing_times integer not null default 0 check (missing_times >= 0),
+      add constraint jobs_stall check ((stall is null) = (stalled_since is null))`.execute(db);
 }

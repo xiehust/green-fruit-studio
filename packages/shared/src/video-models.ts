@@ -70,7 +70,23 @@ export const isPaidModel = ({
   free,
 }: Pick<VideoModelOption, 'simulated'> & { free?: boolean }) => !simulated && !free;
 
-/** 自己部署的机器现在能不能用。能用，或者没有设置过时，problem 为 null。 */
+/** 怎么算钱：模拟的不花钱，自己部署的不另外计费，其余的从供应商账户扣。金额只能和同一种的加在一起。 */
+export type Billing = 'simulated' | 'free' | 'paid';
+export const billingOf = (model: Parameters<typeof isPaidModel>[0]): Billing =>
+  model.simulated ? 'simulated' : model.free ? 'free' : 'paid';
+
+/**
+ * 用自己部署的机器时，各等多少分钟。界面上写的和实际做的用同一份。
+ * - start：还没有交出去，机器没开时最多等这么久。开机要十几分钟，开好就自动接着交。
+ * - result：交出去之后一直查不到进展，最多等这么久。隧道断了一般几秒就接好。
+ * - run：开始生成之后，这么久还没有结果就不正常了，让人决定还等不等。平常几分钟就好。
+ */
+export const MACHINE_WAIT_MINUTES = { start: 30, result: 5, run: 60 } as const;
+
+/** 自己部署的机器现在能不能用。 */
 export interface MachineStatus {
+  /** 能用，或者没有设置过时为 null。 */
   problem: string | null;
+  /** 现在提交的话，等它一会儿有没有用。密钥不对之类的，要先改好。 */
+  waits: boolean;
 }

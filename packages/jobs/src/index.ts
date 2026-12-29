@@ -13,7 +13,7 @@ export {
   readPendingVideosOf,
   readSeenImages,
 } from './pending.ts';
-export { imageInputOf, isBusy, readJobs, referenceOf } from './read.ts';
+export { imageInputOf, isBusy, readJobs, referenceOf, stallOf } from './read.ts';
 export {
   concludeBreakdown,
   concludeImagePrompt,
@@ -36,5 +36,5 @@ export {
   submitJobs,
 } from './submit.ts';
 export * as transitions from './transitions.ts';
-export { isMachineOff, isStuck, type ReceivedInfo, type ResultFile } from './transitions.ts';
+export { isStuck, type ReceivedInfo, type ResultFile } from './transitions.ts';
 export { isWorkerRunning, WORKER_LOCK } from './worker-lock.ts';

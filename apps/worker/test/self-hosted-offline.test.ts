@@ -31,7 +31,7 @@ test.each(['off', 'gone'] as const)(
     await start();
     const job = await context.me.submitVideo(context.shot);
     const waiting = await until(job, ({ problem }) => problem.includes('连不上'));
-    expect(waiting).toMatchObject({ status: 'queued', canCancel: true, machineOff: true });
+    expect(waiting).toMatchObject({ status: 'queued', canCancel: true, stall: 'off' });
     expect(waiting.problem).toContain('“我的机器”没有开，或者隧道断了');
     if (how === 'off') await context.omni.turnOnAgain();
     else context.omni.state.isGone = false;
@@ -53,7 +53,7 @@ test('提交时一直连不上：到时间就结束，不一直等', async () =>
   await context.omni.turnOff();
   await start(300);
   const failed = await wait(await context.me.submitVideo(context.shot), 'failed');
-  expect(failed.problem).toContain('先不再试，没有交上去');
+  expect(failed.problem).toContain('等了 1 分钟，先不再试，没有交上去');
   expect(costOf(failed)).toEqual(RELEASED);
 });
 
@@ -64,7 +64,7 @@ test('生成途中隧道断了：说清原因，接好后把结果取回来，�
   await until(job, ({ providerStatus }) => providerStatus === 'running');
   await context.omni.turnOff();
   const lost = await until(job, ({ problem }) => problem !== '');
-  expect(lost).toMatchObject({ status: 'submitted', machineOff: true, canStopWaiting: false });
+  expect(lost).toMatchObject({ status: 'submitted', stall: 'off', canEnd: true });
   const { rows } = await context.studio.pool.query(
     'select episode_id as id from shots join scenes on scenes.id = shots.scene_id where shots.id = $1',
     [context.shot.id],
@@ -78,7 +78,7 @@ test('生成途中隧道断了：说清原因，接好后把结果取回来，�
   expect(lost.problem).toContain('“我的机器”没有开，或者隧道断了');
   context.omni.finishRunning();
   await context.omni.reconnect();
-  expect(await wait(job, 'succeeded')).toMatchObject({ problem: '', machineOff: false });
+  expect(await wait(job, 'succeeded')).toMatchObject({ problem: '', stall: null });
   expect(context.omni.count('create')).toBe(1);
 });
 
@@ -90,7 +90,7 @@ test('一直连不上：到时间就停下，马上能重新生成；隧道接�
   context.omni.state.isGone = true;
   const stopped = await wait(job, 'failed');
   expect(stopped).toMatchObject({ stopped: true, canResume: true, ...RELEASED });
-  expect(stopped.problem).toContain('先不等了');
+  expect(stopped.problem).toContain('等了 1 分钟，先不等了');
   // 不会再扣费，所以不算还在等。
   expect((await context.me.preview(context.shot)).pending.count).toBe(0);
   context.omni.state.isGone = false;
@@ -111,8 +111,8 @@ test('机器重开过，旧的编号查不到：标成失败，可以重新生�
   await context.omni.turnOnAgain();
   for (const job of [running, queued]) {
     const failed = await wait(job, 'failed');
-    expect(failed.problem).toContain('机器重新开过');
-    expect(failed).toMatchObject({ canResume: false, canDownloadAgain: false, ...RELEASED });
+    expect(failed.problem).toContain('机器说没有这个任务，多半是重新开过');
+    expect(failed).toMatchObject({ canResume: true, canDownloadAgain: false, ...RELEASED });
   }
   context.omni.state.runMs = 50;
   await wait(await context.me.submitVideo(context.shot), 'succeeded');
@@ -126,7 +126,7 @@ test('做好了还没有下载，机器就没了：也标成失败，可以重�
   });
   await start();
   const failed = await wait(await context.me.submitVideo(context.shot), 'failed');
-  expect(failed.problem).toContain('机器重新开过');
+  expect(failed.problem).toContain('机器说没有这个任务，多半是重新开过');
   expect(failed).toMatchObject({ canDownloadAgain: false, ...RELEASED });
 });
 
@@ -138,7 +138,7 @@ test('连不上时取消：马上结束，不用等机器回来', async () => {
   await context.omni.turnOff();
   await until(job, ({ problem }) => problem.includes('连不上'));
   await act(job, 'cancel');
-  expect(messages(await wait(job, 'cancelled'))).toContain('没有通知到它');
+  expect(messages(await wait(job, 'cancelled'))).toContain('没有通知到机器');
 });
 
 test('后台重新启动：接着查同一个任务，不重新提交', async () => {

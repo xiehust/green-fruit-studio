@@ -168,9 +168,8 @@ export function CandidateInfo({
 }) {
   const { shot, refresh } = useShot();
   const jobs = useJobs();
-  const { jobId, number, createdAt, modelLabel, mode, costCents, simulated, result } = candidate;
-  // 真的生成、又没有花钱的，是自己部署的模型。
-  const isFree = !simulated && costCents === 0;
+  const { jobId, number, createdAt, modelLabel, mode, costCents, simulated, free, result } =
+    candidate;
   const { selection } = jobs;
   const isSelected = selection?.jobId === jobId;
   const name = `候选 ${number}`;
@@ -197,8 +196,8 @@ export function CandidateInfo({
           </p>
           <p className="muted" title={`${time} 生成，${seconds(result.durationMs)} 秒`}>
             {describeTime(createdAt)} 生成 · {modelLabel}
-            {isFree ? ' · ' : `（${VIDEO_MODE_LABELS[mode]}）· 花费 `}
-            {formatPrice(costCents, simulated)}
+            {free ? ' · ' : `（${VIDEO_MODE_LABELS[mode]}）· 花费 `}
+            {formatPrice(costCents, simulated, free)}
           </p>
         </div>
         <div className="tile-actions">

@@ -5,6 +5,7 @@ import {
   SCENARIOS,
   type Scenario,
   type SegmentPreview,
+  unrecordedWarning,
   VIDEO_MODE_LABELS,
   type VideoMode,
   type VideoModelOption,
@@ -12,6 +13,7 @@ import {
 } from '@green-fruit/shared';
 import { RotateCw, Sparkles, Wallet } from 'lucide-react';
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { BudgetSummary } from '../BudgetSummary.tsx';
 import { JumpButton } from '../JumpButton.tsx';
 import { FREE_NOTE, formatPrice, formatYuan } from '../money.ts';
@@ -97,13 +99,14 @@ export function GeneratePanel({
   const usual = preview.modelChoice.usualMode;
   const mode = chosen && modes.includes(chosen) ? chosen : usual;
   const offer = preview.offers.find((one) => one.mode === mode);
+  const billable = billableOf(preview);
   const isReal = model !== undefined && !model.simulated;
   /** 自己部署的模型真的生成，但不收钱：不用付费的按钮和确认，照样防重复提交。 */
   const isPaid = model !== undefined && isPaidModel(model);
   const isFree = isReal && !isPaid;
   const what =
     model && offer
-      ? `${model.label}${isFree ? '' : `（${VIDEO_MODE_LABELS[mode]}）`}，${formatPrice(offer.cents, model.simulated)}`
+      ? `${model.label}${isFree ? '' : `（${VIDEO_MODE_LABELS[mode]}）`}，${formatPrice(offer.cents, model.simulated, isFree)}`
       : null;
   const isQuoting = quoted === null;
   const disabled =
@@ -167,6 +170,20 @@ export function GeneratePanel({
           </div>
         </Notice>
       )}
+      {preview.unrecorded[0] && (
+        <Notice tone="warning" label="有的台词还没有录音">
+          <p>{unrecordedWarning(preview.unrecorded)}。</p>
+          <div className="actions">
+            {preview.unrecorded.some((line) => line.shotId === shotId) || !shotId ? (
+              <JumpButton to="speech">去补录音</JumpButton>
+            ) : (
+              <Link to={`/shots/${preview.unrecorded[0].shotId}#speech`}>
+                去镜头 {preview.unrecorded[0].shotNumber} 补录音
+              </Link>
+            )}
+          </div>
+        </Notice>
+      )}
       {isReal && preview.quietSpeech && (
         <Notice tone="warning">
           <p>
@@ -185,7 +202,9 @@ export function GeneratePanel({
               这一段还有{isFree ? ` ${preview.pending.count} 个任务` : describePending(preview)}
               没有结果。
             </strong>
-            {isPaid ? '再提交一次，每一份都可能扣费。' : '再提交会另外排一个。'}
+            {isPaid && billable.count > 0
+              ? '再提交一次，每一份都可能扣费。'
+              : '再提交会另外排一个。'}
           </p>
           {paused.length > 0 && <PausedJobs jobs={paused} />}
         </Notice>
@@ -194,10 +213,10 @@ export function GeneratePanel({
         <Notice tone="warning">
           <p>
             <strong>
-              这一段有 {preview.pending.paid} 个视频已经{isFree ? '生成好' : '付费'}
+              这一段有 {preview.pending.paid} 个视频已经{billable.paid > 0 ? '付费' : '生成好'}
               ，还没有下载下来。
             </strong>
-            先等它下载好，不用再{isFree ? '生成' : '花钱'}。
+            先等它下载好，不用再{billable.paid > 0 ? '花钱' : '生成'}。
           </p>
         </Notice>
       )}
@@ -337,28 +356,44 @@ function factsOf(
 
 /** 自己的机器一次只做一条，所以写明几个在做、几个在排队。 */
 function describeQueue(jobs: readonly Job[]): string {
-  if (jobs.every(({ machineOff }) => machineOff)) return `${jobs.length} 个在等机器打开。`;
-  const doing = jobs.filter(({ providerStatus }) => providerStatus === 'running').length;
-  const saving = jobs.filter(({ status }) => status === 'downloading').length;
+  const off = jobs.filter(({ stall }) => stall === 'off').length;
+  const stalled = jobs.filter(({ stall }) => stall !== null).length - off;
+  const going = jobs.filter(({ stall }) => stall === null);
+  const late = going.filter(({ canStopWaiting }) => canStopWaiting).length;
+  const doing = going.filter((job) => job.providerStatus === 'running').length - late;
+  const saving = going.filter(({ status }) => status === 'downloading').length;
   const parts = [
     doing > 0 && `${doing} 个正在生成`,
     saving > 0 && `${saving} 个正在保存`,
-    jobs.length > doing + saving && `${jobs.length - doing - saving} 个在排队`,
+    going.length > doing + saving + late && `${going.length - doing - saving - late} 个在排队`,
+    late > 0 && `${late} 个一直没有结果`,
+    off > 0 && `${off} 个在等机器打开`,
+    stalled > 0 && `${stalled} 个查不到进展`,
   ].filter(Boolean);
-  return `${parts.join('，')}。好了会出现在“候选”里。`;
+  return `${parts.join('，')}。${going.length > late ? '好了会出现在“候选”里。' : ''}`;
 }
 
 const describePending = ({ pending }: SegmentPreview) =>
   ` ${pending.count} 个任务（${pending.modes.map((mode) => VIDEO_MODE_LABELS[mode]).join('、')}）`;
 
+/** 还没有结果的里面，会从供应商账户扣钱的。用自己部署的模型的不算。 */
+const billableOf = ({ pending: { count, paid, free } }: SegmentPreview) => ({
+  count: count - free.count,
+  paid: paid - free.paid,
+});
+
 /** 明知道可能白花钱时，点了再问一次。 */
 function describeRisk(preview: SegmentPreview, unfinished: readonly Job[], cents: number) {
+  const billable = billableOf(preview);
+  const { free } = preview.pending;
+  const onOwnMachine = free.count + free.paid;
   // 还在本机排队的，发给供应商之前都能取消。
-  const canCancel = unfinished.some((job) => !job.simulated && job.canCancel);
+  const canCancel = unfinished.some((job) => isPaidModel(job) && job.canCancel);
   const reasons = [
-    preview.pending.paid > 0 &&
-      `这一段有 ${preview.pending.paid} 个视频已经付费，只是还没有下载下来，先把它下载好就不用再花钱。`,
-    preview.pending.count > 0 &&
+    billable.paid > 0 &&
+      `这一段有 ${billable.paid} 个视频已经付费，只是还没有下载下来，先把它下载好就不用再花钱。`,
+    onOwnMachine > 0 && `这一段还有 ${onOwnMachine} 个在你自己的机器上，好了就不用花钱。`,
+    billable.count > 0 &&
       `这一段还有${describePending(preview)}没有结果，${canCancel ? '还在排队的可以先到生成记录里取消，' : '提交之后都不能取消，'}两份都可能扣费。`,
     preview.simulatedSpeech && '配音只是模拟的提示音，生成出来的对白和口型都不能用。',
   ].filter((text) => text !== false);

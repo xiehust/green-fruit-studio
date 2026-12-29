@@ -13,9 +13,9 @@ export const FREE_NOTE = '按你自己的机器计时，studio 不另外计费';
 const withNote = (text: string, simulated: boolean) =>
   simulated ? `${text}（${SIMULATED_NOTE}）` : text;
 
-/** 真的生成、又不要钱的，只有自己部署的模型。 */
-export const formatPrice = (cents: number, simulated: boolean) =>
-  !simulated && cents === 0 ? '不另外计费' : withNote(formatYuan(cents), simulated);
+/** free：用自己部署的模型。要由模型来定，不能看金额是不是 0：要花钱的全部取消之后也是 0。 */
+export const formatPrice = (cents: number, simulated: boolean, free = false) =>
+  free ? '不另外计费' : withNote(formatYuan(cents), simulated);
 
 /** 一个任务的费用现在算在哪里。 */
 export function describeCost({ costState, costCents, simulated, uploaded, free }: Job): string {

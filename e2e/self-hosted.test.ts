@@ -1,7 +1,9 @@
+import type { LineSpeech } from '@green-fruit/shared';
 import { expect, type Page, test } from '@playwright/test';
 import { makeRecording } from '../test/support/recordings.ts';
 import { type Omni, startOmni } from '../test/support/vllm-omni.ts';
 import { checkAccessibility, THEMES } from './accessibility.ts';
+import { SAND_AI_KEY } from './sand-ai.ts';
 import { inStudio, SELF_HOSTED, SELF_HOSTED_PROVIDER_PORT } from './studios.ts';
 import { answer, choose, comeBack, listedShot, openReadyShot, openTab, signIn } from './support.ts';
 
@@ -15,6 +17,7 @@ test.beforeAll(async () => {
 test.afterAll(() => omni.stop());
 test.beforeEach(() => {
   omni.state.runMs = 300;
+  omni.repair();
 });
 
 const region = (page: Page, name: string) =>
@@ -95,6 +98,8 @@ test('生成：没有付费的按钮和确认；看得出在排队；再排一�
   await answer(page, '再排一个吗？', '再生成一个');
   await expect(records(page)).toContainText('正在排队：它一次只做一条', SLOW);
   await expect(panel(page)).toContainText('1 个正在生成，1 个在排队');
+  // 正在淡出的提示，对比度是不够的。
+  await expect(page.locator('.toast-text')).toHaveCount(0, SLOW);
   for (const theme of THEMES) {
     await page.evaluate((value) => {
       document.documentElement.dataset.theme = value;
@@ -121,16 +126,17 @@ test('机器关了：不一直转，写清原因；重开后旧的标成失败�
   await expect(records(page)).toContainText('你的机器正在生成', SLOW);
   await omni.turnOff();
   await openTab(page, '记录');
-  await expect(records(page)).toContainText('查不到进展', SLOW);
+  await expect(records(page)).toContainText('机器没开', SLOW);
   await expect(records(page)).toContainText('“我的机器”没有开，或者隧道断了');
   // 哪里都不能一直转，也不能写成正在生成。
   await expect(page.getByRole('progressbar')).toHaveCount(0);
-  await expect(page.getByText('有 1 个在等：机器没有开')).toBeVisible();
+  await expect(page.locator('.generating')).toContainText('1 个在等：机器没开');
   await expect(listedShot(page, 1)).toContainText('机器没开');
   await openTab(page, '生成');
-  await expect(panel(page)).toContainText('半小时之内开好就自动接着交', SLOW);
+  await expect(panel(page)).toContainText('30 分钟之内开好就自动接着交', SLOW);
   await omni.turnOnAgain();
-  await expect(records(page)).toContainText('机器重新开过，这个任务已经跟着没了', SLOW);
+  await expect(records(page)).toContainText('机器说没有这个任务，多半是重新开过', SLOW);
+  await expect(records(page)).toContainText('不再等了', SLOW);
   await comeBack(page);
   omni.state.runMs = 300;
   await openTab(page, '生成');
@@ -157,4 +163,133 @@ test('补齐：几段一起交给机器，不用付费的按钮，没有开就�
   await expect(dialog.getByRole('status').filter({ hasText: '2 个任务' })).toBeVisible();
   await omni.reconnect();
   await expect(dialog.getByRole('status').filter({ hasText: '2 个做好了' })).toBeVisible(SLOW);
+});
+
+test('机器开着但一直出错：各处都写查不到进展，不转；可以马上结束，修好之后接着查', async ({
+  page,
+}) => {
+  test.slow();
+  omni.state.runMs = null;
+  const story = await openReadyShot(page, { name: '一直出错' });
+  await pick(page);
+  await generate(page).click();
+  await expect(records(page)).toContainText('你的机器正在生成', SLOW);
+  omni.break('query', () => ({ status: 500, body: {} }));
+  await openTab(page, '记录');
+  await expect(records(page)).toContainText('查不到进展：服务器出错（HTTP 500）', SLOW);
+  await expect(page.locator('.generating')).toContainText('1 个查不到进展');
+  await expect(listedShot(page, 1)).toContainText('查不到进展');
+  await expect(page.getByRole('progressbar')).toHaveCount(0);
+  await expect(page.locator('main')).not.toContainText(/正在生成 \d|小时没有结果/);
+  for (const theme of THEMES) {
+    await page.evaluate((value) => {
+      document.documentElement.dataset.theme = value;
+    }, theme);
+    await checkAccessibility(theme)(page, `自部署查不到进展，${theme}`);
+  }
+  await page.goto('/');
+  const active = page.getByRole('region', { name: '正在生成' }).getByRole('listitem');
+  await expect(active.filter({ hasText: '一直出错' })).toContainText('查不到进展');
+  await expect(active.filter({ hasText: '一直出错' }).getByRole('progressbar')).toHaveCount(0);
+
+  await page.goto(`/shots/${story.shotId}`);
+  await openTab(page, '记录');
+  await records(page).getByRole('button', { name: '结束，不再等' }).click();
+  await expect(records(page)).toContainText('不再等了');
+  await expect(records(page)).toContainText('已经由人结束');
+  omni.repair();
+  omni.finishRunning();
+  await records(page).getByRole('button', { name: '接着查' }).click();
+  await expect(page.getByRole('article', { name: '候选 1', exact: true })).toBeVisible(SLOW);
+});
+
+test('有的有录音、有的没有：生成和补齐之前都写明哪一句，带去补录音', async ({ page }) => {
+  test.slow();
+  const story = await openReadyShot(page, { name: '混着录音', text: '你来了。' });
+  const shot = await (await page.request.get(`/api/shots/${story.shotId}`)).json();
+  const [line] = shot.lines;
+  await story.change(`/api/shots/${story.shotId}`, shot.version, {
+    lines: [line, { ...line, id: crypto.randomUUID(), text: '等很久了。' }],
+  });
+  const { lines } = await (await page.request.get(`/api/shots/${story.shotId}/jobs`)).json();
+  await story.create(`/api/shots/${story.shotId}/speech`, {
+    lines: lines.map(({ lineId, fingerprint }: LineSpeech) => ({ lineId, fingerprint })),
+  });
+  await page.reload();
+  const speech = region(page, '配音');
+  await openTab(page, '画面和台词');
+  // 先等提示音都做好，否则上传时看到的已经不是最新的，会被拒绝。
+  await expect(speech.getByText('自动用最新的')).toHaveCount(2, SLOW);
+  await speech
+    .getByLabel('给“等很久了。”上传录音')
+    .setInputFiles({ name: '录音.wav', mimeType: 'audio/wav', buffer: await makeRecording() });
+  await expect(speech.getByText('自己上传', { exact: true })).toBeVisible(SLOW);
+  await pick(page);
+  const warning = panel(page).getByRole('region', { name: '有的台词还没有录音' });
+  await expect(warning).toContainText('镜头 1 的“你来了。”还没有录音');
+  await expect(warning).toContainText('全部由模型自己念');
+  await warning.getByRole('button', { name: '去补录音' }).click();
+  await expect(speech).toBeFocused();
+
+  await page.goto(`/episodes/${story.episodeId}/shots`);
+  await page.getByRole('button', { name: '补齐整集' }).click();
+  const dialog = page.getByRole('dialog', { name: '补齐整集' });
+  await expect(dialog).toContainText('镜头 1 的“你来了。”还没有录音');
+  await dialog.getByRole('link', { name: '去补录音' }).click();
+  await expect(page).toHaveURL(new RegExp(`/shots/${story.shotId}#speech$`));
+});
+
+test('从自己的机器换成官方：换镜头的模型、换默认、补齐、合成一段，都先说清会真的花钱', async ({
+  page,
+}) => {
+  test.slow();
+  const before = omni.count('create');
+  const story = await openReadyShot(page, { name: '换成官方', durationMs: 4000 });
+  await story.create('/api/providers', {
+    ...{ name: 'Sand.ai', protocol: 'sand_ai', auth: 'bearer', key: SAND_AI_KEY },
+  });
+  const next = await story.addShot({ action: '转身' });
+  const setModel = (url: string, data: object) => story.send('post', url, data);
+  await story.change(`/api/works/${story.workId}`, 1, { videoModel: 'self-hosted-magi-2' });
+  const ASK = 'MAGI-2 会真的花钱，要用它吗？';
+
+  await page.reload();
+  await openTab(page, '生成');
+  await expect(generate(page)).toBeEnabled(SLOW);
+  await choose(panel(page).getByLabel('视频模型'), 'MAGI-2');
+  await answer(page, ASK, '取消');
+  await expect(generate(page)).toBeVisible();
+
+  await page.goto(`/episodes/${story.episodeId}/shots`);
+  await page.getByRole('button', { name: '补齐整集' }).click();
+  const batch = page.getByRole('dialog', { name: '补齐整集' });
+  await expect(batch.locator('.batch-total').getByRole('button')).toHaveText(
+    '做 2 个视频，不另外计费',
+  );
+  await choose(batch.getByLabel('视频模型'), 'MAGI-2');
+  const pay = batch.locator('.batch-total').getByRole('button', { name: /^花 .* 元/ });
+  await expect(pay).toHaveClass(/paid/);
+  await expect(pay).toBeEnabled();
+  await pay.click();
+  await answer(page, ASK, '取消');
+
+  await page.goto(`/works/${story.workId}`);
+  await choose(page.getByLabel('默认的视频模型（镜头里可以另选）'), 'MAGI-2');
+  await answer(page, ASK, '取消');
+
+  await story.change(`/api/works/${story.workId}`, 2, { videoModel: 'magi-2' });
+  await setModel(`/api/segments/${next.segment.id}/video-model`, {
+    ...{ videoModel: 'self-hosted-magi-2', replaces: null },
+  });
+  await page.goto(`/shots/${story.shotId}`);
+  await page.getByRole('button', { name: '和后面的镜头 2 合成一段' }).click();
+  const merge = page.getByRole('dialog', { name: '镜头 1、2 合成一段' });
+  const warning = merge.getByRole('region', { name: '会变成真的花钱' });
+  await expect(warning).toContainText('镜头 2 现在用自己部署的，不另外计费。改了之后用 MAGI-2');
+  await expect(warning).toBeInViewport();
+  await expect(merge.getByRole('row', { name: /^现在/ })).toContainText('不另外计费');
+  await expect(merge).toContainText('不能比较省不省');
+  await merge.getByRole('button', { name: '先不改' }).click();
+  // 从头到尾没有交给谁。
+  expect(omni.count('create')).toBe(before);
 });

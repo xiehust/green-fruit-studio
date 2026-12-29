@@ -33,6 +33,15 @@ const detail = (text: string) => ({ detail: `secret-in-message ${text}` });
 const invalid = (text: string): Reply => ({ status: 400, body: detail(text) });
 const kindOf = (type: string) => type.split('/')[0] as 'image' | 'audio' | 'video';
 
+/** 中间的一层替机器回答的网页，例如登录页。 */
+export const webPage =
+  (status: number): Override =>
+  ({ response }) => {
+    response.writeHead(status, { 'content-type': 'text/html' });
+    response.end('<html>secret-in-page</html>');
+    return null;
+  };
+
 /**
  * 假的 vLLM-Omni，照它的文档和源码写，只监听本机。和真的一样：没有密钥，一次只做一条，别的排队；没有做完时下载是
  * 404 加 JSON；重新启动之后以前的编号都查不到；成片比请求的长两帧。
@@ -41,6 +50,7 @@ export async function startOmni({ port: wanted = 0 }: { port?: number } = {}) {
   const jobs = new Map<string, OmniJob>();
   const requests: { endpoint: Endpoint; authorization: string | undefined }[] = [];
   const overrides = new Map<Endpoint, Override[]>();
+  const broken = new Map<Endpoint, Override>();
   const directory = await mkdtemp(join(tmpdir(), 'green-fruit-omni-'));
   const state = {
     models: ['/models/MAGI-2'],
@@ -219,7 +229,8 @@ export async function startOmni({ port: wanted = 0 }: { port?: number } = {}) {
       proceed = () => ({ status: 200, body: video });
     } else proceed = () => ({ status: 404, body: { detail: 'Generation is still in-progress' } });
 
-    const [override] = overrides.get(endpoint)?.splice(0, 1) ?? [];
+    const [once] = overrides.get(endpoint)?.splice(0, 1) ?? [];
+    const override = once ?? broken.get(endpoint);
     const reply = override ? override({ response, proceed }) : proceed();
     if (reply) send(reply);
   }
@@ -252,6 +263,9 @@ export async function startOmni({ port: wanted = 0 }: { port?: number } = {}) {
         ...(overrides.get(endpoint) ?? []),
         ...Array.from({ length: times }, () => override),
       ]),
+    /** 从现在起一直这样回答，直到 repair。 */
+    break: (endpoint: Endpoint, override: Override) => broken.set(endpoint, override),
+    repair: () => broken.clear(),
     /** 现在正在做的做完。 */
     finishRunning: () => running && finish(running),
     /** 机器关了：端口没有人听。 */

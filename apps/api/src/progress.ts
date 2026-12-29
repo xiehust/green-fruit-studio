@@ -1,5 +1,5 @@
 import type { Database } from '@green-fruit/db';
-import { isMachineOff, readSpendingOfShots } from '@green-fruit/jobs';
+import { readSpendingOfShots } from '@green-fruit/jobs';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   ACTIVE_STATUSES,
@@ -87,7 +87,6 @@ export async function readEpisodeProgressIn(
           jobs.map((job) => ({
             ...job,
             providerStatus: job.provider_status,
-            machineOff: isMachineOff(job),
           })),
         ),
         attentionJobId: waiting?.id ?? null,
@@ -161,7 +160,7 @@ async function readUnfinished(db: Kysely<Database>, shots: { id: string; segment
       'provider_status',
       'confirm_reasons',
       'video_mode as mode',
-      'unreachable_since',
+      'stall',
     ])
     .where('status', 'in', [...ACTIVE_STATUSES, ...ATTENTION_STATUSES])
     .where((eb) =>

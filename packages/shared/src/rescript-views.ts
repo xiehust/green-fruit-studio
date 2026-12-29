@@ -32,6 +32,8 @@ export interface ChangeEffect {
 export interface ModeCents {
   simulated: number;
   real: number;
+  /** 有用自己部署的模型做的，不收钱，没有算在上面。以前的记录里没有。 */
+  free?: boolean;
 }
 
 /** 要换剧本的那一集。 */
@@ -118,6 +120,8 @@ export interface RescriptSummary {
   };
   /** 合成的一段分开之后，不能再选用的候选。合回去才能再选。 */
   unusable: { candidates: number; selected: number };
+  /** 合成的一段分开之后，换回以前的模型，从不花钱变成真的花钱的。以前的记录里没有。 */
+  turnsReal?: string[];
   /** 过期的和不能再选用的各重做一次，大约多少钱。 */
   redo: ModeCents;
   /** 新镜头各做一次，大约多少钱。 */

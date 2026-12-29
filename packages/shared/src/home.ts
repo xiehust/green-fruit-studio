@@ -194,7 +194,7 @@ export type ActiveJob = Pick<
   | 'createdAt'
   | 'receivedChars'
   | 'mode'
-  | 'machineOff'
+  | 'stall'
   | 'expiresAt'
   | 'providerStatus'
   | 'problem'

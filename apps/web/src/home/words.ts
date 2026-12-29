@@ -13,6 +13,7 @@ import {
   type WorkPosition,
 } from '@green-fruit/shared';
 import { formatPrice, formatYuan } from '../money.ts';
+import { describeStall } from '../stages.ts';
 
 /** 首页各处的文字。都由数据拼出，写在一起才好核对口径。 */
 
@@ -36,39 +37,39 @@ function describeWaiting(todo: Extract<HomeTodo, { kind: 'job' }>): TodoWords {
   // 出图的不属于哪个镜头。
   const name = job.shotNumber === null ? job.text : `镜头 ${job.shotNumber} `;
   const what = jobs > 1 ? `${name}等 ${jobs} 个${kind}` : `${name}的${kind}`;
-  const price = formatPrice(cents, job.simulated);
+  const price = formatPrice(cents, job.simulated, job.free);
+  // 不收钱的，说占用和花了多少都没有意义。
+  const held = (...others: string[]) =>
+    [job.free ? '' : `占用 ${price}`, ...others].filter(Boolean).join(' · ');
   const at = (title: string, reason: string) => ({ title, reason, action: '处理' });
   switch (why) {
     case 'unknown':
       if (job.free) return at(`${what}不确定有没有交到机器上`, '看看它，或者重新生成');
       return job.isBusy
-        ? at(`${what}没有出成：供应商太忙`, `占用 ${price} · 不确定有没有扣费`)
-        : at(`${what}不确定有没有扣费`, `占用 ${price}`);
+        ? at(`${what}没有出成：供应商太忙`, held('不确定有没有扣费'))
+        : at(`${what}不确定有没有扣费`, held());
     case 'undelivered':
       return at(
         `${what}已经生成，${isDelivered(job.kind) ? '没有保存好' : '没有下载好'}`,
-        `已花 ${price}`,
+        job.free ? '可以重新下载' : `已花 ${price}`,
       );
     case 'stuck':
-      return at(`${what}一直查不到结果`, `占用 ${price} · ${problem}`);
+      return at(`${what}一直没有结果`, held(problem || (job.free ? '看看机器，或者结束它' : '')));
     case 'confirm':
       if (!job.shotId) {
         return {
           title: `${what}停着，镜头已经删掉，只能取消`,
-          reason: `占用 ${price} · 做出来也没有镜头能选用`,
+          reason: held('做出来也没有镜头能选用'),
           action: '去取消',
         };
       }
       return {
         title: `${what}要你确认才接着交`,
-        reason: `占用 ${price} · ${problem}`,
+        reason: held(problem),
         action: '去确认',
       };
     case 'paused':
-      return at(
-        `${what}${job.status === 'submitted' ? '被供应商' : ''}暂停了`,
-        `占用 ${price} · ${problem}`,
-      );
+      return at(`${what}${job.status === 'submitted' ? '被供应商' : ''}暂停了`, held(problem));
   }
 }
 
@@ -198,6 +199,9 @@ export function findStop({ shots, progress }: LatestEpisode): {
   if (active.length === 0) return { ...nothing, text: '全部镜头都选好了' };
   // 只剩批量时，供应商可能还没开始做，不说正在生成。
   if (active.every((one) => one === 'off')) return { ...nothing, text: '剩下的镜头在等机器打开' };
+  if (active.every((one) => one === 'off' || one === 'stalled')) {
+    return { ...nothing, text: '剩下的镜头查不到进展，后台还在再查' };
+  }
   const isBusy = active.includes('busy');
   return { ...nothing, text: isBusy ? '剩下的镜头正在生成' : '剩下的镜头批量在等' };
 }
@@ -234,7 +238,7 @@ export const isWaitingBatch = ({ mode, status }: ActiveJob) =>
 
 /** 正在进行的任务做到哪里。批量写明最晚什么时候，免得以为卡住了。 */
 export function describeActive(job: ActiveJob): string {
-  if (job.machineOff) return '在等机器打开';
+  if (job.stall) return describeStall(job.stall);
   if (!isWaitingBatch(job)) {
     return `${jobStatusLabel(job)}${job.receivedChars > 0 ? `，已收到 ${job.receivedChars} 字` : ''}`;
   }

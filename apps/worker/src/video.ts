@@ -15,6 +15,7 @@ import {
   type VideoVendor,
   videoModelOf,
 } from '@green-fruit/models';
+import type { Stall } from '@green-fruit/shared';
 import { type Context, isDatabaseError, type JobRow, messageOf, persist } from './context.ts';
 import { materialIds, prepareMaterials } from './materials.ts';
 import { backoff, findReceived, saveResult } from './results.ts';
@@ -26,6 +27,11 @@ const TOP_UP_RETRIES = 150;
 const SLOW_DOWN_RETRIES = 5;
 /** 查询次数的上限只用这么多，留一些给刚提交的和要下载的。 */
 const QUERY_SHARE = 0.8;
+/** 自己部署的机器连续几次说没有这个任务，才当成真的没有了。每次隔开平常的两倍，免得把一时的差错当真。 */
+const LOST_AFTER = 4;
+const LOST_CHECK_SLOWDOWN = 2;
+/** 自己部署的机器还在回答，但一直取消不了：再试这么多次，就不再等它。 */
+const MAX_FAILED_CANCELS = 3;
 
 /**
  * 准备素材，上传，然后提交。只有 submitting 这一步保存成功之后，才会请供应商建任务。
@@ -112,16 +118,15 @@ export async function submitVideo(
         await transitions.cancelUnsent(db, job.id);
         return transitions.holdQueue(db, job, delayMs, reason);
       }
-      if (!isRepeat && isNotSent && isOverLimit(vendor.giveUpAfterMs?.submit, job.refused_since)) {
-        return transitions.fail(
-          db,
-          sent,
-          `${reason}。等了很久，先不再试，没有交上去。开好之后请重新生成`,
-        );
+      const limitMs = vendor.giveUpAfterMs?.submit;
+      if (!isRepeat && isNotSent && isOverLimit(limitMs, job.refused_since)) {
+        const waited = `等了 ${minutesOf(limitMs)} 分钟，先不再试，没有交上去`;
+        return transitions.fail(db, sent, `${reason}。${waited}。开好之后请重新生成`);
       }
       if (!isRepeat && isNotSent) {
-        const unreachable = error instanceof MachineOffError;
-        await transitions.returnToQueue(db, sent, reason, retryMs, { unreachable });
+        const stall = error instanceof MachineOffError ? 'off' : undefined;
+        const delayMs = Math.min(retryMs, leftOf(limitMs, job.refused_since));
+        await transitions.returnToQueue(db, sent, reason, delayMs, { stall });
         await transitions.cancelUnsent(db, job.id);
         return error instanceof RateLimitedError ? slowDown(context, job) : undefined;
       }
@@ -163,7 +168,7 @@ export async function pollVideo(context: Context, job: JobRow, vendor: VideoVend
         {
           problem: status.status === 'paused' ? status.reason : '',
           expiresAt: status.expiresAt,
-          overdueAt: status.status === 'paused' ? undefined : status.overdueAt,
+          overdueAt: overdueOf(job, vendor, status.status),
         },
       );
     }
@@ -175,7 +180,7 @@ export async function pollVideo(context: Context, job: JobRow, vendor: VideoVend
       if (isOtherAccount(job, vendor)) {
         await transitions.postpone(db, job, OTHER_ACCOUNT, await retryAfter(context, job, vendor));
       } else if (vendor.lostReason) {
-        await transitions.failLost(db, job, vendor.lostReason);
+        await confirmLost(context, job, vendor, vendor.lostReason);
       } else {
         await transitions.loseTrack(db, job, status.reason);
       }
@@ -232,10 +237,7 @@ export async function downloadVideo(
       const { durationSeconds } = (job.input as VideoInput).request;
       return saveResult(context, job, { ...received, expectedMs: durationSeconds * 1000 });
     }
-    if (vendor.lostReason) {
-      await transitions.failLost(context.db, job, vendor.lostReason);
-      return;
-    }
+    if (vendor.lostReason) return confirmLost(context, job, vendor, vendor.lostReason);
   }
   const reason =
     status.status === 'not_found'
@@ -322,8 +324,13 @@ async function queryOrPostpone(
     if (error instanceof RateLimitedError) {
       // 整体太快了，所以比平常还要慢，也不算这个任务的失败。
       await transitions.postpone(db, job, problem, delayMs * 2, { counts: false });
-    } else if (error instanceof UnreachableError && job.status === 'submitted') {
-      await waitForMachine(context, job, vendor, { problem: messageOf(error), delayMs });
+    } else if (vendor.giveUpAfterMs) {
+      const isOff = error instanceof UnreachableError;
+      await waitForMachine(context, job, vendor, {
+        stall: isOff ? 'off' : 'error',
+        problem: isOff ? messageOf(error) : `查不到进展：${messageOf(error)}`,
+        delayMs,
+      });
     } else {
       await postponeQuery(context, job, problem, delayMs);
     }
@@ -331,28 +338,95 @@ async function queryOrPostpone(
   }
 }
 
-/** 一直连不上，已经超过这个供应商最多等的时间。 */
-const isOverLimit = (limitMs: number | undefined, since: Date | null) =>
+/** 一直没有进展，已经超过这个供应商最多等的时间。 */
+const isOverLimit = (limitMs: number | undefined, since: Date | null): limitMs is number =>
   limitMs !== undefined && since !== null && Date.now() - since.getTime() >= limitMs;
+/** 离时限还有多久。隔得越来越久的重试不能越过它，否则停下的时间会比写的晚。 */
+const leftOf = (limitMs: number | undefined, since: Date | null) =>
+  limitMs === undefined
+    ? Number.POSITIVE_INFINITY
+    : Math.max(0, limitMs - (since ? Date.now() - since.getTime() : 0));
+const minutesOf = (ms: number) => Math.max(1, Math.round(ms / 60_000));
 
-/** 自部署的机器连不上。人已经不要了的马上结束；一直连不上的，到时间也结束，不让人一直等。 */
-async function waitForMachine(
-  { db }: Context,
+/**
+ * 到什么时候还没有结果，就让人决定还等不等。前面有多少条、要等多久都不知道，所以从开始生成算起：还在排队的一直往后
+ * 推，开始之后就不再变。
+ */
+const overdueOf = (
   job: JobRow,
-  { giveUpAfterMs }: VideoVendor,
-  { problem, delayMs }: { problem: string; delayMs: number },
+  { overdueAfterMs }: VideoVendor,
+  status: 'queued' | 'running' | 'paused',
+): Date | undefined =>
+  overdueAfterMs === undefined || (status === 'running' && job.provider_status === 'running')
+    ? undefined
+    : new Date(Date.now() + overdueAfterMs);
+
+/**
+ * 自己部署的机器查不到进展：连不上，一直出错，或者说没有这个任务。人已经不要了的马上结束，结束之前再请它取消一次；
+ * 一直这样的，到时间也结束，不让人一直等。不收钱，所以结束了也不会再扣费。
+ */
+export async function waitForMachine(
+  { db, signal }: Context,
+  job: JobRow,
+  /** 供应商打不开时没有 cancel，例如密钥解不开。 */
+  { giveUpAfterMs, cancel }: Pick<VideoVendor, 'giveUpAfterMs'> & Partial<VideoVendor>,
+  { stall, problem, delayMs }: { stall: Stall; problem: string; delayMs: number },
 ): Promise<void> {
-  if (job.cancel_requested_at) {
-    await transitions.confirmCancelled(
-      db,
-      job,
-      `已取消。${problem}，没有通知到它；它还开着的话，会把这一条做完，不影响这里`,
-    );
-  } else if (isOverLimit(giveUpAfterMs?.query, job.unreachable_since)) {
-    const next = '机器关过的话，这个任务已经没了，请重新生成；只是隧道断了的话，接好之后点“接着查”';
-    await transitions.failUnreachable(db, job, `${problem}。等了几分钟，先不等了。${next}`);
+  if (job.status === 'submitted' && job.cancel_requested_at) {
+    // 连不上的也通知不到。连得上、只是查询出错的，取消可能还是好的。
+    const isTold =
+      stall === 'error' &&
+      cancel !== undefined &&
+      (await cancel(job.provider_job_id ?? '', signal).then(
+        () => true,
+        () => false,
+      ));
+    if (signal.aborted) return;
+    await transitions.confirmCancelled(db, job, isTold ? CANCELLED : describeUntold(problem));
+    return;
+  }
+  const limitMs = giveUpAfterMs?.query;
+  if (!isOverLimit(limitMs, job.stalled_since)) {
+    const nextMs = Math.min(delayMs, leftOf(limitMs, job.stalled_since));
+    await transitions.postpone(db, job, problem, nextMs, { stall });
+    return;
+  }
+  const waited = `${problem}。等了 ${minutesOf(limitMs)} 分钟，先不等了`;
+  if (job.status === 'downloading') {
+    await transitions.failDownload(db, job, waited);
+    return;
+  }
+  const next =
+    stall === 'off'
+      ? '机器关过的话，这个任务已经没了，请重新生成；只是隧道断了的话，接好之后点“接着查”'
+      : '改好之后点“接着查”，做好了的会取回来；机器重新开过的话，这个任务已经没了，请重新生成';
+  await transitions.stopFree(db, job, `${waited}。${next}`);
+}
+
+const CANCELLED = '机器已取消，没有另外花钱';
+const describeUntold = (problem: string) =>
+  `已取消。${problem}，没有通知到机器；它还开着的话，会把这一条做完，不影响这里`;
+
+/**
+ * 机器说没有这个任务。要取消的就是已经取消了，例如上一次取消其实成功了，只是没有收到回答。其余的隔一段时间再问，
+ * 连续几次都这样才算没有了，之后人还可以接着查。
+ */
+async function confirmLost(
+  context: Context,
+  job: JobRow,
+  vendor: VideoVendor,
+  reason: string,
+): Promise<void> {
+  const { db } = context;
+  if (job.status === 'submitted' && job.cancel_requested_at) {
+    await transitions.confirmCancelled(db, job, '已取消，机器上已经没有这个任务，没有另外花钱');
+  } else if (job.missing_times + 1 >= LOST_AFTER) {
+    await transitions.stopFree(db, job, reason);
   } else {
-    await transitions.postpone(db, job, problem, delayMs, { unreachable: true });
+    // 之前连不上时已经隔得很久了，这里不接着加长，免得迟迟定不下来。
+    const delayMs = (await pollIntervalOf(context, job, vendor)) * LOST_CHECK_SLOWDOWN;
+    const problem = '机器说没有这个任务，会再问几次，确认之后再决定';
+    await waitForMachine(context, job, vendor, { stall: 'missing', problem, delayMs });
   }
 }
 
@@ -413,7 +487,12 @@ async function cancelAtVendor(
     await vendor.cancel(job.provider_job_id ?? '', signal);
   } catch (error) {
     if (signal.aborted) return;
-    if (error instanceof RejectedError) {
+    // 自己的机器不收钱，也就不用等它答应。
+    if (vendor.giveUpAfterMs && job.attempts + 1 >= MAX_FAILED_CANCELS) {
+      await transitions.confirmCancelled(db, job, describeUntold(`取消不了：${messageOf(error)}`));
+      return;
+    }
+    if (error instanceof RejectedError && !vendor.giveUpAfterMs) {
       await transitions.refuseCancel(db, job, messageOf(error));
       return;
     }
@@ -422,5 +501,5 @@ async function cancelAtVendor(
     await transitions.postpone(db, job, problem, vendor.pollIntervalMs);
     return;
   }
-  await transitions.confirmCancelled(db, job);
+  await transitions.confirmCancelled(db, job, vendor.giveUpAfterMs && CANCELLED);
 }

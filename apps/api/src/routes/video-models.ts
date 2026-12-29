@@ -1,5 +1,5 @@
 import type { Database } from '@green-fruit/db';
-import { RejectedError } from '@green-fruit/models';
+import { MachineOffError, RejectedError } from '@green-fruit/models';
 import { checkMachine, type ModelRuntime, openVideoKey } from '@green-fruit/models/sand-ai';
 import {
   type MachineStatus,
@@ -31,14 +31,17 @@ export function videoModelRoutes(
       .executeTakeFirst();
     const opened = provider && openVideoKey(provider, runtime);
     // 没有设置、停用了、密钥不对的，选模型的地方已经写明。
-    if (!opened || 'problem' in opened) return { problem: null };
+    if (!opened || 'problem' in opened) return { problem: null, waits: false };
     const { name, base_url: baseUrl } = provider;
     const machine = { name, baseUrl: baseUrl ?? '', key: opened.key };
-    const problem = await checkMachine(runtime, machine).catch((error) => {
-      if (error instanceof RejectedError) return error.message;
+    try {
+      await checkMachine(runtime, machine);
+      return { problem: null, waits: false };
+    } catch (error) {
+      if (error instanceof MachineOffError) return { problem: error.message, waits: true };
+      if (error instanceof RejectedError) return { problem: error.message, waits: false };
       throw error;
-    });
-    return { problem };
+    }
   });
   // 只影响以后新建和导入的作品。选了真实的也不会马上花钱，每部作品第一次生成之前仍会先问。
   app.patch(

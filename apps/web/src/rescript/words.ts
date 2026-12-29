@@ -134,11 +134,18 @@ const describeExpiring = ({
 const describeUnusable = (count: number, selected = 0) =>
   `合成的一段会分开，原来的 ${count} 个候选不能再选用${selected > 0 ? `（${selected} 个正在选用）` : ''}，合回去才能再选`;
 
+/** 重做或者新做一次要多少钱，接在“各重做一次”后面。没有要做的时为空。 */
+function describeWork(cents: ModeCents): string {
+  const priced = describeCents(cents);
+  if (!cents.free) return priced && `约 ${priced}`;
+  return priced ? `约 ${priced}，用自己部署的模型的不另外计费` : '不另外计费';
+}
+
 /** 照着改这一处会怎样，一句一条。 */
 export function describeEffect(effect: ChangeEffect | undefined): string[] {
   if (!effect) return [];
-  const redo = describeCents(effect.redo);
-  const again = redo && `，各重做一次约 ${redo}`;
+  const redo = describeWork(effect.redo);
+  const again = redo && `，各重做一次${redo}`;
   const expiring = describeExpiring(effect);
   const { unusable, active, held, spent } = effect;
   return [
@@ -173,19 +180,19 @@ function describeSpent({ spent }: ChangeEffect): string {
 /** 预览和记录里的几条。 */
 export function describeSummary(summary: RescriptSummary): string[] {
   const { expiring, unusable, redo, create, removed } = summary;
-  const again = describeCents(redo);
+  const again = describeWork(redo);
   const expired = describeExpiring(expiring);
-  const made = describeCents(create);
+  const made = describeWork(create);
   const lost = spentCents(removed.simulated) > 0 || spentCents(removed.real) > 0;
   return [
     expired || '没有配音和候选会过期',
     ...(unusable && unusable.candidates > 0
       ? [describeUnusable(unusable.candidates, unusable.selected)]
       : []),
-    ...(again ? [`上面这些各重做一次约 ${again}`] : []),
+    ...(again ? [`上面这些各重做一次${again}`] : []),
     ...(expiring.active > 0 ? [`${expiring.active} 个正在生成的，做完之后也可能过期`] : []),
     ...(expiring.held ? [`${expiring.held} 个停着的，接着做完之后也可能过期`] : []),
-    ...(made ? [`新镜头各做一次约 ${made}`] : []),
+    ...(made ? [`新镜头各做一次${made}`] : []),
     ...(lost ? [`删掉的镜头已经${describeBoth(removed)}，结果在“生成记录”里`] : []),
     ...(summary.newCharacters.length > 0 ? [`新建角色：${summary.newCharacters.join('、')}`] : []),
     ...(summary.newLocations.length > 0 ? [`新建地点：${summary.newLocations.join('、')}`] : []),

@@ -1,3 +1,4 @@
+import { MACHINE_WAIT_MINUTES } from '@green-fruit/shared';
 import { bareHost, isAllowed } from '../text/address.ts';
 import { type TextRuntime, textRuntimeFromEnv } from '../text/store.ts';
 
@@ -10,10 +11,6 @@ const DOWNLOAD_DOMAINS = ['sandai.cn', 'sand.ai', 'magi.world'];
 export const POLL_INTERVAL_MS = 10_000;
 /** 自部署的单个任务每 5 秒查一次，等得久了更慢。 */
 const SELF_HOSTED_POLL_MS = 5000;
-/** 还没有交出去的，机器没开时最多等这么久：开机要十几分钟，开好就自动接着交。 */
-const WAIT_FOR_START_MS = 30 * 60_000;
-/** 交出去之后一直连不上，最多等这么久。隧道断了一般几秒就接好，再久多半是机器关了，任务也跟着没了。 */
-const WAIT_FOR_RESULT_MS = 5 * 60_000;
 /** 官方的默认值。 */
 const BATCH_HOURS = 72;
 
@@ -32,7 +29,7 @@ export interface ModelRuntime extends TextRuntime {
   selfHosted: {
     /** 单个任务隔多久查一次。只在测试时改。 */
     pollIntervalMs: number;
-    /** 一直连不上时，等多久就不再等，见 VideoVendor.giveUpAfterMs。只在测试时改。 */
+    /** 一直没有进展时，等多久就不再等，见 VideoVendor.giveUpAfterMs。只在测试时改。 */
     giveUpAfterMs: { submit: number; query: number };
   };
 }
@@ -73,8 +70,8 @@ export function modelRuntimeFromEnv(env: NodeJS.ProcessEnv = process.env): Model
     selfHosted: {
       pollIntervalMs: selfHostedPollMs,
       giveUpAfterMs: {
-        submit: giveUpMs || WAIT_FOR_START_MS,
-        query: giveUpMs || WAIT_FOR_RESULT_MS,
+        submit: giveUpMs || MACHINE_WAIT_MINUTES.start * 60_000,
+        query: giveUpMs || MACHINE_WAIT_MINUTES.result * 60_000,
       },
     },
     sandAi: {

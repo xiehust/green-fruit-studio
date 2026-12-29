@@ -1,6 +1,7 @@
 import type { RescriptSummary } from '@green-fruit/shared';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
+import { Notice } from '../ui/Notice.tsx';
 import { describeShotEdits, describeSummary } from './words.ts';
 
 /** 改了哪些，几个结果会过期。确认前和记录里都用它。linked 时镜头能点开。children 放在改动的前面，改动可能有很多行。 */
@@ -13,10 +14,19 @@ export function Summary({
   linked?: boolean;
   children?: ReactNode;
 }) {
-  const { title, scenes, shots } = summary;
+  const { title, scenes, shots, turnsReal = [] } = summary;
   const isEmpty = !title && scenes.length === 0 && shots.length === 0;
   return (
     <div className="rescript-summary">
+      {turnsReal.length > 0 && (
+        <Notice tone="warning" label="会变成真的花钱">
+          {turnsReal.map((text) => (
+            <p key={text}>
+              <strong>{text}</strong>
+            </p>
+          ))}
+        </Notice>
+      )}
       <ul aria-label="影响">
         {describeSummary(summary).map((text) => (
           <li key={text}>{text}</li>

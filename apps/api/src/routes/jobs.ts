@@ -180,7 +180,15 @@ export function jobRoutes(
         '供应商没有取消接口，任务可能还在它那边，现在没有扣费不等于以后不会扣。可以先按已经扣费记账结束，以后有了结果再接着查，会按实际用量重新结算';
       throw new ApiError(409, 'not_ready', message, { latest: job });
     }
-    const stopped = await transitions.stopWaiting(db, job, charged, currentUser(request).id);
+    const userId = currentUser(request).id;
+    const stopped = job.canEnd
+      ? await transitions.stopFree(
+          db,
+          { id: job.id, status: job.status, provider_job_id: job.providerJobId },
+          '已经由人结束，不再等。机器还开着的话，会把这一条做完，想要的话可以点“接着查”',
+          userId,
+        )
+      : await transitions.stopWaiting(db, job, charged, userId);
     const latest = await findJob(db, job.id);
     if (!stopped) throw movedOn(latest, '没有结束。请看过最新的情况再决定');
     return latest;

@@ -128,7 +128,7 @@ test('报价同时给出两种方式；这一次可以改用实时，还没有�
   const slow = (await post(batch?.fingerprint, 'batch')).json<Job>();
   await wait(slow, 'submitted');
   const { pending, offers: latest } = await me.preview(shot);
-  expect(pending).toEqual({ count: 1, modes: ['batch'], paid: 0 });
+  expect(pending).toEqual({ count: 1, modes: ['batch'], paid: 0, free: { count: 0, paid: 0 } });
   // 提醒之前的报价不能再用。
   expect((await post(realtime?.fingerprint, 'realtime')).statusCode).toBe(409);
   const fast = (await post(latest[1]?.fingerprint, 'realtime')).json<Job>();

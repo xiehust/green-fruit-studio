@@ -81,6 +81,9 @@ export type VideoJobIdentity = VendorIdentity & {
   video_mode: VideoMode | null;
 };
 
+/** 现在不能用的原因，以及已经交出去的最多等多久，见 VideoVendor.giveUpAfterMs。 */
+export type UnusableVendor = { problem: string } & Pick<VideoVendor, 'giveUpAfterMs'>;
+
 /**
  * 按任务提交时的供应商，打开真实的视频接口。不能用时返回原因。
  * 停用只挡住还没有提交的：已经提交的花了钱，要接着查询和下载。
@@ -90,7 +93,7 @@ export async function openVideoVendor(
   media: MediaStore,
   runtime: ModelRuntime,
   job: VideoJobIdentity,
-): Promise<VideoVendor | { problem: string }> {
+): Promise<VideoVendor | UnusableVendor> {
   const provider =
     job.provider_id &&
     (await db
@@ -106,14 +109,17 @@ export async function openVideoVendor(
     return { problem: `供应商“${provider.name}”已经停用` };
   }
   const opened = openVideoKey(provider, runtime);
-  if ('problem' in opened) return opened;
   if (protocol === 'self_hosted_magi') {
+    if ('problem' in opened) {
+      return { problem: opened.problem, giveUpAfterMs: runtime.selfHosted.giveUpAfterMs };
+    }
     return createSelfHostedVendor({
       ...{ runtime, media, key: opened.key, account: accountOf(provider) },
       name: provider.name,
       baseUrl: provider.base_url ?? '',
     });
   }
+  if ('problem' in opened) return opened;
   return createSandAiVendor({
     ...{ runtime, media, key: opened.key ?? '', account: accountOf(provider) },
     mode: job.video_mode ?? 'realtime',

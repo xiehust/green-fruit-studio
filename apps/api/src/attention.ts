@@ -5,7 +5,7 @@ import type { Selectable } from 'kysely';
 
 type Row = Pick<
   Selectable<Database['jobs']>,
-  'status' | 'attempts' | 'overdue_at' | 'unreachable_since' | 'provider_status' | 'confirm_reasons'
+  'status' | 'attempts' | 'overdue_at' | 'stall' | 'provider_status' | 'confirm_reasons'
 >;
 
 /**

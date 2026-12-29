@@ -5,6 +5,7 @@ export {
   checkVideoModel,
   openVideoKey,
   openVideoVendor,
+  type UnusableVendor,
   type VideoJobIdentity,
 } from './open.ts';
 export { downloadProblem, type ModelRuntime, modelRuntimeFromEnv } from './settings.ts';
