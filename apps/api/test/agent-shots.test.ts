@@ -1,8 +1,15 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { AgentOverview, Episode, Reference, Shot, ShotJobs } from '@green-fruit/shared';
+import {
+  ACTIVE_STATUSES,
+  type AgentOverview,
+  type Episode,
+  type Reference,
+  type Shot,
+  type ShotJobs,
+} from '@green-fruit/shared';
 import sharp from 'sharp';
-import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest';
+import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { type AgentClient, connectAgent } from '../../../test/support/agent.ts';
 import { chooseImages, MANUAL } from '../../../test/support/image-settings.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
@@ -30,6 +37,10 @@ afterAll(async () => {
   await worker?.stop();
   await studio.stop();
 });
+
+/** 机器忙的时候，模拟的视频也要十几秒。 */
+const SLOW = { timeout: 40_000 };
+vi.setConfig({ testTimeout: 100_000 });
 
 const WORDS = { owner_words: '可以，就这样' };
 const overview = async (workId: string): Promise<AgentOverview> =>
@@ -273,7 +284,7 @@ test('台词的字要主人说过才能改；有录音的台词不能去掉；�
 test('可能过期的，主人说继续用才算；选用和继续用一起说，只有选用能改回去', async () => {
   const { work, shot } = await me.newReadyShot();
   await me.submitVideo(shot);
-  await expect.poll(async () => (await jobsOf(shot.id)).candidates.length).toBe(1);
+  await expect.poll(async () => (await jobsOf(shot.id)).candidates.length, SLOW).toBe(1);
   const { version } = await shotOf(shot.id);
   await agent.use('edit_shot', { shotId: shot.id, version, action: '低头' });
   const [candidate] = (await jobsOf(shot.id)).candidates;
@@ -425,6 +436,11 @@ test('撤回定稿和提交视频同时来，只有一个成功', async () => {
     if (undone.statusCode === 200) withdrawn += 1;
   }
   expect(withdrawn).toBeLessThan(12);
+  // 交上去的一串视频还在排队，后台一个一个做。不取消的话，后面的测试要等很久才轮到。
+  const unfinished = async () =>
+    (await jobsOf(shot.id)).jobs.filter(({ status }) => ACTIVE_STATUSES.includes(status));
+  for (const { id } of await unfinished()) await me.send('POST', `/api/jobs/${id}/cancel`);
+  await expect.poll(async () => (await unfinished()).length, SLOW).toBe(0);
 });
 
 // ---- 候选的编号 ----
@@ -432,9 +448,9 @@ test('撤回定稿和提交视频同时来，只有一个成功', async () => {
 test('候选的编号和网页一样，按生成的先后；编号和候选对不上时不选', async () => {
   const { shot } = await me.newReadyShot();
   await me.submitVideo(shot);
-  await expect.poll(async () => (await jobsOf(shot.id)).candidates.length).toBe(1);
+  await expect.poll(async () => (await jobsOf(shot.id)).candidates.length, SLOW).toBe(1);
   await me.submitVideo(shot);
-  await expect.poll(async () => (await jobsOf(shot.id)).candidates.length).toBe(2);
+  await expect.poll(async () => (await jobsOf(shot.id)).candidates.length, SLOW).toBe(2);
   const [newer, older] = (await jobsOf(shot.id)).candidates;
   const { data } = await agent.use('read_shot', { shotId: shot.id });
   expect(
