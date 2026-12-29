@@ -325,6 +325,8 @@ async function placeFigure(
   // 横屏里站着的人可以占得更高。
   const grown = standing && frame.width > frame.height ? 1.2 : 1;
   let height = frame.height * (half ? framing.face : framing.body) * zoom * grown;
+  // 全景要看得到整个人，放得再大也不能把头切掉。
+  if (standing) height = Math.min(height, frame.height * 0.84);
   // 几个人并排时，每个人最多比自己的位置宽一点，肩膀可以稍微重叠。
   const widest = slot * (alone ? 1.7 : 1.32);
   height = Math.min(height, (widest / wide) * tall);

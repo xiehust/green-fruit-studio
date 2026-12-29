@@ -595,11 +595,14 @@ test.each([
   expect((await me.shotJobs(shot.id)).spending.simulated.settledCents).toBe(cents * 2);
 });
 
-/** 时长和大小都不变，但中间有一处坏了。 */
+/**
+ * 时长和大小都不变，但中间有一处坏了。坏的地方要跨过好几帧：只坏一帧里的几十个字节时，
+ * 解码器可能照样解得出来，不报错。
+ */
 async function damage(content: Readable) {
   const all = Buffer.concat(await content.toArray());
   const at = Math.floor(all.length * 0.6);
-  all.fill(0xff, at, at + 40);
+  all.fill(0xff, at, at + 8192);
   return Readable.from([all]);
 }
 const VERSIONS: Record<string, (content: Readable) => Readable | Promise<Readable>> = {

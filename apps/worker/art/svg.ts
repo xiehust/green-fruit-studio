@@ -160,7 +160,7 @@ export function picture(
     ...BLURS.map((size) =>
       tag(
         'filter',
-        { id: `blur${size}`, x: '-60%', y: '-60%', width: '220%', height: '220%' },
+        { id: `blur${size}`, x: '-300%', y: '-300%', width: '700%', height: '700%' },
         `<feGaussianBlur stdDeviation="${size}"/>`,
       ),
     ),

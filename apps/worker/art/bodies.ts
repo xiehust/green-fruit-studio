@@ -49,7 +49,7 @@ const folds = (list: readonly string[], ink: string, width = 2.4, opacity = 0.5)
 /** 领子在脖子后面的那一截，正面从脖子两边看得到里子。 */
 const backCollar = (reach: number, top: number, color: string) =>
   path(
-    `M${-reach},${top} C-30,${top + 14} 30,${top + 14} ${reach},${top} L${reach - 6},${top + 70} L${6 - reach},${top + 70}Z`,
+    `M${-reach},${top} C-30,${top + 14} 30,${top + 14} ${reach},${top} L${reach + 1},${top + 76} L${-reach - 1},${top + 76}Z`,
     color,
   );
 /** 大块的暗面，边缘柔和。 */
@@ -748,14 +748,14 @@ export function zhouRaincoatFront(): Body {
           ellipse(2, y, 9, 9, '#6e5d38', { stroke: '#3a2f18', 'stroke-width': 1.8 }) +
           ellipse(0, y - 2, 3.4, 3.4, '#e6d8b0', { opacity: 0.8 }),
       ),
-      backCollar(54, 88, '#5d4b25'),
+      backCollar(50, 84, '#5d4b25'),
       path('M-40,130 C-16,154 16,154 40,130 L52,196 L0,280 L-52,196Z', '#5b6260'),
       folds(['M-42,150 C-16,178 16,178 42,150'], '#363c3a', 3, 0.9),
     ].join(''),
     // 放下来的雨帽堆在脖子两边。
     over: both(
       path(
-        'M-50,108 C-86,110 -118,136 -122,172 C-124,204 -104,226 -72,236 C-44,246 -18,262 0,286 C-8,250 -34,216 -46,184 C-52,158 -52,132 -50,108Z',
+        'M-50,90 C-90,94 -118,130 -122,172 C-124,204 -104,226 -72,236 C-44,246 -18,262 0,286 C-8,250 -34,216 -46,184 C-52,158 -52,124 -50,90Z',
         '#b89c62',
         {
           stroke: ink,

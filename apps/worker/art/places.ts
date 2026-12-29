@@ -784,8 +784,8 @@ export function dock(): string {
         rectangle(0, 0, w * 0.16, h, dark.fill),
       ),
       rectangle(0, 0, w, h, '#a9bac6', { opacity: 0.12, ...SHADE }),
-      // 写在最上边：铺满 16:9 的画面时会被裁掉，不会出现在视频里。
-      text('示意图', w - 116, 80, 60, '#3f4d58'),
+      // 写在最上边：封面和缩略图里看得到，铺满 16:9 的视频时正好裁掉。
+      text('示意图', w - 96, 92, 48, '#3f4d58'),
     ].join(''),
     { vignette: 0.24 },
   );
