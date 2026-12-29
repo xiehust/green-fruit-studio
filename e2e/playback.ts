@@ -157,9 +157,10 @@ export function reportPlayback(timeline: EpisodeTimeline, recording: Recording):
     const before = timeline.shots[indexOf(samples[index - 1]?.shotId ?? '')];
     // 前后都在动时才算：停在最后一帧的，和地点图，本来就不动。
     const wasMoving = before?.picture.kind === 'video' && filled(before);
-    const near = frames
-      .filter(({ at }) => at > cutAt - 250 && at < cutAt + 350)
-      .map(({ at }) => at);
+    // 换上来的第一帧早就在下面准备好了，不会再报一次，所以把换上来的那一刻也算进去。
+    const near = [...frames.map(({ at }) => at), seen.at]
+      .filter((at) => at > cutAt - 250 && at < cutAt + 350)
+      .sort((a, b) => a - b);
     const gaps = near.slice(1).map((at, position) => at - (near[position] ?? at));
     switches.push({
       number: shot.number,

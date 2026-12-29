@@ -2,8 +2,10 @@ import { expect, test } from '@playwright/test';
 import { buildEpisode, type PlannedShot } from './episode.ts';
 import { reportPlayback, watchPlayback } from './playback.ts';
 
-/** 换镜头最多晚这么多，声音和画面最多差这么多。 */
-const LIMITS = { lateMs: 50, driftMs: 80 };
+/**
+ * 换镜头最多晚这么多，声音和画面最多差这么多。24 帧的视频平常每 42 毫秒动一次，换的前后最多再多停 50 毫秒。
+ */
+const LIMITS = { lateMs: 50, driftMs: 80, stillMs: 42 + 50 };
 
 /** 选用的、没选用的、没有视频的都有，还有一个台词比画面长的。 */
 const PLAN: PlannedShot[] = [
@@ -41,7 +43,10 @@ test('做好的一集从头播到尾：换镜头没有停顿和黑屏，声音�
   expect(report.order).toEqual(timeline.shots.map(({ number }) => number));
   expect(report.blackFrames).toBe(0);
   expect(report.soundErrorMs).toBeLessThan(LIMITS.driftMs);
-  for (const { lateMs } of report.switches) expect(Math.abs(lateMs)).toBeLessThan(LIMITS.lateMs);
+  for (const { lateMs, stillMs } of report.switches) {
+    expect(Math.abs(lateMs)).toBeLessThan(LIMITS.lateMs);
+    expect(stillMs ?? 0).toBeLessThan(LIMITS.stillMs);
+  }
   for (const { worstMs } of report.drifts) {
     expect(Math.abs(worstMs)).toBeLessThan(LIMITS.driftMs);
   }
