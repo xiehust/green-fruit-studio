@@ -34,13 +34,7 @@ import { fingerprintOf } from '../freshness.ts';
 import { readHeldJobs } from '../held-jobs.ts';
 import { readImageContext, readImageGeneration } from '../image-generation.ts';
 import { findReference } from '../routes/settings.ts';
-import {
-  addAllowance,
-  lockWork,
-  readAllowance,
-  requireGrantPermission,
-  whyNotCovered,
-} from './allowances.ts';
+import { addAllowance, lockWork, readAllowance, whyNotCovered } from './allowances.ts';
 import {
   describeWhat,
   type Entry,
@@ -196,7 +190,10 @@ export function createApprovals({
       .execute();
     const allowance = proposal.kind === 'submit' ? await readAllowance(db, workId) : null;
     const saved = await find(id);
-    const why = allowance && whyNotCovered(allowance, items, saved.cents);
+    const isRepeat = allowance !== null && (await findRepeats(saved)).length > 0;
+    const why = isRepeat
+      ? '恢复备份之前提过一样的，可能已经花过钱，要主人先核对'
+      : allowance && whyNotCovered(allowance, items, saved.cents);
     if (allowance && !why) {
       const { granted_by: decidedBy } = await db
         .selectFrom('agent_allowances')
@@ -530,7 +527,6 @@ export function createApprovals({
         if (row.fingerprint !== fingerprint) {
           throw new ApiError(409, 'quote_changed', '这一页是旧的，没有批准。请刷新再看一遍');
         }
-        if (grant) requireGrantPermission(user);
         await execute(row, user, { decidedBy: user.id });
         if (grant) await addAllowance(db, workId, user, grant);
       });
@@ -624,7 +620,11 @@ export function createApprovals({
 
   async function find(id: string): Promise<NamedRow> {
     const row = await query().where('approval.id', '=', id).executeTakeFirst();
-    if (!row) throw new ApiError(404, 'not_found', '没有这一份，作品可能已经删掉了');
+    if (!row) {
+      const message =
+        '没有这一份。作品可能已经删掉了，也可能是恢复过备份：在那之后提的、批准过的，恢复之后都看不到。先到供应商的控制台核对有没有花过钱，再决定要不要重新做';
+      throw new ApiError(404, 'not_found', message);
+    }
     return row;
   }
 

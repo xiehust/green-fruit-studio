@@ -1416,6 +1416,15 @@ export const cancelHeld = (db: Db, workId: string, jobIds: readonly string[], us
     userId,
   );
 
+/** 这几个配音和视频，还没有交给供应商的一起取消。 */
+export const cancelMany = (db: Db, jobIds: readonly string[], userId: string) =>
+  cancelUnsubmitted(
+    db,
+    sql<boolean>`kind in ('video', 'speech') and id = any(${jobIds}::uuid[])`,
+    '主人把 agent 提的、还没交出去的一起取消，已释放预算',
+    userId,
+  );
+
 /** 正在提交时要求过取消，结果没有交成，现在回到了排队。 */
 export const cancelUnsent = async (db: Db, id: string): Promise<boolean> =>
   (await stopAfterBusy(db, { id, from: ['queued'], why: '不再自动试了' })) ||

@@ -146,6 +146,8 @@ test('密钥、供应商、预算、成员、花钱和状态不明的处理都�
     ['POST', '/api/works/:id/allowance'],
     ['DELETE', '/api/works/:id/allowance'],
     ['GET', '/api/allowances'],
+    ['GET', '/api/agent/unfinished'],
+    ['POST', '/api/agent/unfinished/cancel'],
     // 主人在网页上用的，也不能自己放开自己、自己改回去。
     ['GET', '/api/agent'],
     ['POST', '/api/agent/stop'],

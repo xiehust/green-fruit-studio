@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { AgentTarget } from './agent.ts';
-import { type Allowance, allowanceTermsSchema } from './allowances.ts';
+import { type Allowance, allowanceInputSchema } from './allowances.ts';
 import { batchQuoteSchema } from './batch.ts';
 import { fingerprintSchema, type JobStatus } from './jobs.ts';
 import { textSchema } from './text.ts';
@@ -42,10 +42,13 @@ export const proposalSchema = z.discriminatedUnion('kind', [
 ]);
 export type Proposal = z.input<typeof proposalSchema>;
 
-/** fingerprint 是页面上看到的那一份。grant 是顺手给的额度，已经有一笔时加上去。 */
+/**
+ * fingerprint 是页面上看到的那一份。grant 是顺手给的额度：已经有一笔时，cents 加上去，期限和自己部署的要不要问照填的
+ * 来，seen 是看到的那一笔。
+ */
 export const approveSchema = z.strictObject({
   fingerprint: fingerprintSchema,
-  grant: allowanceTermsSchema.nullable().default(null),
+  grant: allowanceInputSchema.nullable().default(null),
 });
 export type Approving = z.input<typeof approveSchema>;
 export const declineSchema = z.strictObject({

@@ -1,6 +1,14 @@
-import type { Allowance, AllowanceInput, Work } from '@green-fruit/shared';
+import {
+  type AgentUnfinished,
+  type Allowance,
+  type AllowanceInput,
+  seenOf,
+  type Work,
+} from '@green-fruit/shared';
 import { PiggyBank } from 'lucide-react';
 import { useState } from 'react';
+import { Link } from 'react-router';
+import { UnfinishedJobs, unfinishedUrl } from '../agent/UnfinishedJobs.tsx';
 import { ApiFailure, api } from '../api.ts';
 import { formatYuan } from '../money.ts';
 import { Problem } from '../Problems.tsx';
@@ -11,6 +19,7 @@ import { Button } from '../ui/Button.tsx';
 import { useConfirm } from '../ui/Dialog.tsx';
 import { Checkbox, TextField } from '../ui/Field.tsx';
 import { Modal } from '../ui/Modal.tsx';
+import { Notice } from '../ui/Notice.tsx';
 import { Panel } from '../ui/Panel.tsx';
 import { Select } from '../ui/Select.tsx';
 import { useUnsaved } from '../unsaved.tsx';
@@ -25,7 +34,8 @@ import {
   today,
 } from './allowance-draft.ts';
 
-const AFFECTS = changesOf('agent', 'works', 'jobs');
+export const ALLOWANCES_URL = '/api/allowances';
+export const AFFECTS = changesOf('agent', 'works', 'jobs');
 
 /** 正在给或者改的是哪一笔。seen 是打开时看到的，没有为 null。 */
 interface Editing {
@@ -35,9 +45,11 @@ interface Editing {
 
 /** 给一部作品的额度，或者全部作品的。能看还剩多少，给、改、收回。 */
 export function Allowances({ work }: { work?: { id: string; name: string } }) {
-  const { data, failed, retry } = useBackground<Allowance[]>('/api/allowances', AFFECTS);
+  const { data, failed, retry } = useBackground<Allowance[]>(ALLOWANCES_URL, AFFECTS);
   const isAdmin = useSession().user.role === 'admin';
   const [editing, setEditing] = useState<Editing | null>(null);
+  /** 刚收回的。那一笔不见了，还会照常扣费的几个要留着说明。 */
+  const [ended, setEnded] = useState<Allowance['work'][]>([]);
   const shown = data?.filter((one) => !work || one.work.id === work.id) ?? [];
   const canAdd = isAdmin && data !== null && (!work || shown.length === 0);
   return (
@@ -53,7 +65,17 @@ export function Allowances({ work }: { work?: { id: string; name: string } }) {
           showWork={!work}
           canEdit={isAdmin}
           onEdit={() => setEditing({ work: allowance.work, seen: allowance })}
+          onEnded={() => {
+            setEnded((before) => [
+              ...before.filter(({ id }) => id !== allowance.work.id),
+              allowance.work,
+            ]);
+            retry();
+          }}
         />
+      ))}
+      {ended.map((one) => (
+        <UnfinishedJobs key={one.id} work={one} />
       ))}
       {canAdd && (
         <Button
@@ -88,22 +110,35 @@ function Item({
   showWork,
   canEdit,
   onEdit,
+  onEnded,
 }: {
   allowance: Allowance;
   showWork: boolean;
   canEdit: boolean;
   onEdit: () => void;
+  onEnded: () => void;
 }) {
-  const { work, limitCents, usedCents, leftCents, isCappedByBudget, includesFree } = allowance;
+  const { work, limitCents, usedCents, leftCents, isCappedByBudget, includesFree, busyJobs } =
+    allowance;
   const { run, busy, problem } = useAction();
   const confirm = useConfirm();
   const takeBack = async () => {
-    const isSure = await confirm({
-      title: `收回《${work.name}》的额度吗？`,
-      body: '收回之后，每次花真钱都要你批准。已经提交的照常做完。',
-      confirm: '收回',
+    await run('收回', async () => {
+      const { unsent, sent } = await api<AgentUnfinished>('GET', unfinishedUrl(work.id));
+      const left = [unsent, sent].reduce((sum, { jobs }) => sum + jobs, 0);
+      const isSure = await confirm({
+        title: `收回《${work.name}》的额度吗？`,
+        body: `收回之后，每次花真钱都要你批准。${
+          left > 0
+            ? `已经提交的 ${left} 个照常做、照常扣费；收回之后，还没交给供应商的 ${unsent.jobs} 个可以在这里一起取消。`
+            : ''
+        }`,
+        confirm: '收回',
+      });
+      if (!isSure) return;
+      await api('DELETE', `/api/works/${work.id}/allowance`);
+      onEnded();
     });
-    if (isSure) await run('收回', () => api('DELETE', `/api/works/${work.id}/allowance`));
   };
   return (
     <div className="allowance">
@@ -122,6 +157,15 @@ function Item({
         {describeUntil(allowance)}
         {includesFree ? '；用你自己的机器不用问' : ''}
       </p>
+      {busyJobs > 0 && (
+        <Notice tone="warning">
+          <p>
+            有 {busyJobs} 张图因为供应商太忙没有收，可能扣过费，按最坏的占着
+            {usedCents > limitCents && '，所以用掉的超过了给的'}。
+            <Link to={`/works/${work.id}/jobs`}>处理好</Link>之前，不再从额度里花新的。
+          </p>
+        </Notice>
+      )}
       {canEdit && (
         <div className="actions">
           <Button size="small" disabled={busy} onClick={onEdit}>
@@ -147,13 +191,13 @@ function Form({ work, seen, onDone }: Editing & { onDone: () => void }) {
   const { run, busy, problem } = useAction();
   useUnsaved(!busy && JSON.stringify(draft) !== JSON.stringify(saved));
   const save = () => {
-    const parsed = termsOf(draft);
+    const parsed = termsOf(draft, basis);
     const wrong = !workId ? '请选择给哪部作品' : 'problem' in parsed ? parsed.problem : '';
     setInvalid(wrong);
     if (wrong || 'problem' in parsed) return;
     const body: AllowanceInput = {
       terms: parsed.terms,
-      seen: basis && { id: basis.id, limitCents: basis.limitCents },
+      seen: basis && seenOf(basis),
     };
     void run('保存', async () => {
       try {
@@ -184,7 +228,7 @@ function Form({ work, seen, onDone }: Editing & { onDone: () => void }) {
       <Problem text={invalid || problem} />
       <div className="dialog-actions">
         <Button variant="primary" disabled={busy} onClick={save}>
-          {seen ? '保存' : '给额度'}
+          {basis ? '保存' : '给额度'}
         </Button>
       </div>
     </div>

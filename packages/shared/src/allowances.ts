@@ -13,11 +13,23 @@ export const allowanceTermsSchema = z
   .refine(({ cents, includesFree }) => cents > 0 || includesFree, '请填写额度');
 export type AllowanceTerms = z.input<typeof allowanceTermsSchema>;
 
+/** 页面上看到的那一笔是什么样。 */
+const seenAllowanceSchema = z.strictObject({
+  id: z.uuid(),
+  limitCents: z.int().min(0),
+  expiresAt: z.iso.datetime({ offset: true }).nullable(),
+  includesFree: z.boolean(),
+});
+export type SeenAllowance = z.input<typeof seenAllowanceSchema>;
+export const seenOf = ({ id, limitCents, expiresAt, includesFree }: Allowance): SeenAllowance => ({
+  ...{ id, limitCents, expiresAt, includesFree },
+});
+
 /** 给一笔，或者改现在这一笔：cents 是一共多少，用掉的也算在里面。 */
 export const allowanceInputSchema = z.strictObject({
   terms: allowanceTermsSchema,
-  /** 页面上看到的那一笔和它的总数，别处改过就先看新的。没有时为 null。 */
-  seen: z.strictObject({ id: z.uuid(), limitCents: z.int().min(0) }).nullable(),
+  /** 别处改过就先看新的。没有时为 null。 */
+  seen: seenAllowanceSchema.nullable(),
 });
 export type AllowanceInput = z.input<typeof allowanceInputSchema>;
 
@@ -33,6 +45,8 @@ export interface Allowance {
   leftCents: number;
   /** 作品的预算剩得更少，所以 leftCents 是预算剩下的。 */
   isCappedByBudget: boolean;
+  /** 里面有几张图因为供应商太忙没有收，可能扣过费，按最坏的占着，所以用掉的可能超过给的。处理好之前不能再花。 */
+  busyJobs: number;
   includesFree: boolean;
   expiresAt: string | null;
   grantedBy: string;

@@ -44,7 +44,7 @@ test('批准一次、给一次额度，一集做到全部选用：供应商收�
     ).json<Approval>();
     await me.post(`/api/approvals/${asked.approvalId}/approve`, {
       fingerprint,
-      grant: { cents: 500, expiresAt: null, includesFree: false },
+      grant: { terms: { cents: 500, expiresAt: null, includesFree: false }, seen: null },
     });
     await wait((await agent.use('check_approval', { approvalId: asked.approvalId })).data.batchId);
     const { data: spent } = await make(shots.slice(1), '不错，剩下的也这样做');

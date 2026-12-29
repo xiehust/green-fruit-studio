@@ -25,19 +25,25 @@ export const draftOf = ({ limitCents, expiresAt, includesFree }: Allowance): All
 });
 
 /** 换成要提交的。到那一天的最后一刻为止，当天还能用。 */
-export function termsOf({
-  yuan,
-  until,
-  includesFree,
-}: AllowanceDraft): { terms: AllowanceTerms } | { problem: string } {
+export function termsOf(
+  { yuan, until, includesFree }: AllowanceDraft,
+  /** 现在这一笔。日子没有改过的，照原来的时间，一秒都不变。 */
+  now: Allowance | null = null,
+): { terms: AllowanceTerms } | { problem: string } {
   const amount = parseYuan(yuan, '额度', '20 或 20.50');
   if ('problem' in amount) return amount;
   const cents = amount.cents ?? 0;
   if (cents === 0 && !includesFree) return { problem: '请填写额度' };
   if (until && until < today()) return { problem: '到期的日子已经过了' };
-  const expiresAt = until ? new Date(`${until}T23:59:59.999`).toISOString() : null;
+  const isKept = now?.expiresAt && dayOf(now.expiresAt) === until;
+  const lastMoment = until ? new Date(`${until}T23:59:59.999`).toISOString() : null;
+  const expiresAt = isKept ? now.expiresAt : lastMoment;
   return { terms: { cents, expiresAt, includesFree } };
 }
+
+/** 顺手再给一笔时先填好的：期限和自己的机器要不要问，都照原来的。 */
+export const draftToAdd = (now: Allowance | null): AllowanceDraft =>
+  now ? { ...draftOf(now), yuan: EMPTY_DRAFT.yuan } : EMPTY_DRAFT;
 
 export const describeUntil = ({ expiresAt }: Pick<Allowance, 'expiresAt'>): string =>
   expiresAt ? `到 ${new Date(expiresAt).toLocaleDateString('zh-CN')} 为止` : '没有期限';

@@ -1,11 +1,22 @@
 import { transitions } from '@green-fruit/jobs';
 import { modelRuntimeFromEnv } from '@green-fruit/models/sand-ai';
-import type { Allowance, AllowanceTerms, Approval, Provider, Shot } from '@green-fruit/shared';
+import {
+  type AgentCancellation,
+  type AgentUnfinished,
+  type Allowance,
+  type AllowanceTerms,
+  type Approval,
+  type Provider,
+  type Shot,
+  seenOf,
+} from '@green-fruit/shared';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { type AgentClient, connectAgent } from '../../../test/support/agent.ts';
+import { chooseImages } from '../../../test/support/image-settings.ts';
 import { overlap, slowly } from '../../../test/support/overlap.ts';
 import { type SandAi, startSandAi } from '../../../test/support/sand-ai.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
+import { chooseTextModel } from '../../../test/support/text-settings.ts';
 import { settingsClient } from './support.ts';
 
 /** 实时的 5 秒一个 2.50 元。不启动后台，提交了的都停在排队中。 */
@@ -45,7 +56,7 @@ const current = async (workId: string): Promise<Allowance | null> => {
 const trySet = async (workId: string, wanted: AllowanceTerms, seen?: Allowance | null) => {
   const now = seen === undefined ? await current(workId) : seen;
   return me.send('POST', `/api/works/${workId}/allowance`, {
-    body: { terms: wanted, seen: now && { id: now.id, limitCents: now.limitCents } },
+    body: { terms: wanted, seen: now && seenOf(now) },
   });
 };
 async function give(workId: string, wanted: AllowanceTerms): Promise<Allowance> {
@@ -75,10 +86,14 @@ const generate = (shots: readonly Shot[], changes: object = {}, by = agent) =>
   by.use('generate', optionsFor(shots, changes));
 const read = async (id: string): Promise<Approval> =>
   (await me.send('GET', `/api/approvals/${id}`)).json();
-const approve = async (id: string, grant: AllowanceTerms | null = null) =>
-  me.send('POST', `/api/approvals/${id}/approve`, {
-    body: { fingerprint: (await read(id)).fingerprint, grant },
+/** grant 是顺手给的，seen 不写就是现在的那一笔。 */
+async function approve(id: string, grant: AllowanceTerms | null = null, seen?: Allowance | null) {
+  const { fingerprint, work } = await read(id);
+  const now = seen === undefined ? await current(work.id) : seen;
+  return me.send('POST', `/api/approvals/${id}/approve`, {
+    body: { fingerprint, grant: grant && { terms: grant, seen: now && seenOf(now) } },
   });
+}
 const realJobs = () =>
   studio.db.selectFrom('jobs').selectAll().where('simulated', '=', false).orderBy('id').execute();
 
@@ -267,7 +282,10 @@ test('别处改过的先看新的再改；没收到回答再发一次没有关�
 
   const { data } = await generate(shots);
   const member = await studio.signedIn('friend', 'member');
-  const body = { fingerprint: (await read(data.approvalId)).fingerprint, grant: terms(500) };
+  const body = {
+    fingerprint: (await read(data.approvalId)).fingerprint,
+    grant: { terms: terms(500), seen: null },
+  };
   const refused = await member.send('POST', `/api/approvals/${data.approvalId}/approve`, { body });
   expect(refused.statusCode).toBe(403);
   // 不能给额度的，这一份也不当作批准了。
@@ -301,4 +319,129 @@ test('恢复备份之后额度全部收回；取消和再试不能从额度里�
   expect(said.text).toContain('提了一份等主人批准');
   await transitions.settleRestored(studio.db, '今天 10:00');
   expect(await current(workId)).toBeNull();
+});
+
+const unfinished = async (workId: string) =>
+  (await me.send('GET', `/api/agent/unfinished?workId=${workId}`)).json<AgentUnfinished>();
+const cancelUnsent = (workId: string) =>
+  me.post<AgentCancellation>('/api/agent/unfinished/cancel', { workId });
+
+test('停下、收回之后，写明还有几个照常交、多少钱，agent 也照实说；主人能把还没交出去的一起取消', async () => {
+  const { workId, shots } = await newShots(4);
+  await give(workId, terms(1000));
+  const { data } = await generate(shots.slice(0, 3));
+  // 主人自己点的，不算在里面，也不会一起取消。
+  await me.post(`/api/segments/${shots[3]?.segment.id}/video-model`, {
+    ...{ videoModel: 'magi-2', replaces: null },
+  });
+  const mine = await me.submitVideo(shots[3] as Shot);
+  const [sent, sending] = data.jobIds as [string, string, string];
+  await transitions.startSubmitting(studio.db, sent);
+  await transitions.saveProviderJobId(studio.db, sent, 'at-vendor');
+  await transitions.startSubmitting(studio.db, sending);
+  await me.send('POST', '/api/agent/stop');
+  expect(await unfinished(workId)).toEqual({
+    unsent: { jobs: 2, free: 0, cents: EACH * 2 },
+    sent: { jobs: 1, free: 0, cents: EACH },
+  });
+  const told = await agent.tryUse('generate', optionsFor(shots));
+  expect(told.text).toContain('2 个还没有交给供应商（占用 5.00 元），会照常交、照常扣费');
+  expect(told.text).toContain('1 个已经交给供应商（2.50 元），会做完');
+  expect(told.text).not.toContain('模拟');
+
+  await takeBack(workId);
+  expect(await cancelUnsent(workId)).toEqual({
+    ...{ cancelled: 1, submitting: 1, submitted: 0, submittedCents: 0, unknown: 0, ended: 0 },
+  });
+  expect((await me.readJob(mine.id)).status).toBe('queued');
+  expect((await me.readJob(sent)).status).toBe('submitted');
+  // 正好在提交的，没有交成就取消。
+  expect((await me.readJob(sending)).cancelRequested).toBe(true);
+  expect((await cancelUnsent(workId)).cancelled).toBe(0);
+});
+
+test('一起取消时，图片太忙被拒绝过的不当成没有花钱，留着等主人决定', async () => {
+  await chooseImages(me);
+  await chooseTextModel(me, { baseUrl: 'https://models.example.com/v1' });
+  const story = await me.newReadyShot();
+  const workId = story.work.id;
+  await give(workId, terms(50_000));
+  const said = await agent.use('generate', {
+    images: [{ lookId: story.look.id, count: 2 }],
+    ...WORDS,
+  });
+  const jobs = (await realJobs()).filter(({ kind }) => kind === 'image');
+  const { data } = said;
+  expect(data.jobIds).toHaveLength(3);
+  const busy = jobs[0]?.id ?? '';
+  // 提示词写好了，图交过两次，供应商都太忙。
+  await studio.pool.query(`
+    update jobs set status = 'succeeded', cost_state = 'settled' where kind = 'image_prompt';
+    update jobs set final_input = input where kind = 'image'`);
+  await studio.db.updateTable('jobs').set({ busy_refusals: 2 }).where('id', '=', busy).execute();
+  // 太忙的占着时，不再从额度里花新的，整份等批准。
+  const asked = await agent.use('generate', {
+    images: [{ locationId: story.location.id }],
+    ...WORDS,
+  });
+  expect(asked.text).toContain('因为供应商太忙停着');
+  expect((await current(workId))?.busyJobs).toBe(1);
+
+  expect(await cancelUnsent(workId)).toMatchObject({ cancelled: 1, unknown: 1, submitted: 0 });
+  expect((await me.readJob(busy)).costCents).toBe((jobs[0]?.estimated_cents ?? 0) * 2);
+});
+
+test('顺手再加一笔：期限照页面上写的来；加之前别处改过、收回了，就不批准也不加', async () => {
+  const { workId, shots } = await newShots(2);
+  const expiresAt = new Date(Date.now() + 5 * 24 * 60 * 60_000).toISOString();
+  const seen = await give(workId, terms(100, { expiresAt, includesFree: true }));
+  const { data: first } = await generate(shots.slice(0, 1));
+  const same = terms(500, { expiresAt, includesFree: true });
+  expect((await approve(first.approvalId, same)).statusCode).toBe(200);
+  expect(await current(workId)).toMatchObject({ limitCents: 600, expiresAt, includesFree: true });
+
+  await give(workId, terms(100));
+  const { data: second } = await generate(shots.slice(1));
+  const stale = await approve(second.approvalId, same, seen);
+  expect(stale.json()).toMatchObject({ error: 'version_conflict', latest: { limitCents: 100 } });
+  const now = await current(workId);
+  await takeBack(workId);
+  const gone = await approve(second.approvalId, same, now);
+  expect(gone.json().message).toContain('刚刚收回了');
+  expect((await read(second.approvalId)).status).toBe('pending');
+  expect(await realJobs()).toHaveLength(1);
+  expect(await current(workId)).toBeNull();
+});
+
+test('到期看真正花的那一刻：开始时没有到期、等到到期之后的，不能花；给的人停用了也不能用', async () => {
+  const { workId, shots } = await newShots(1);
+  await give(workId, terms(600, { expiresAt: new Date(Date.now() + 1500).toISOString() }));
+  const holder = await studio.pool.connect();
+  await holder.query('begin');
+  await holder.query('select from works where id = $1 for update', [workId]);
+  const said = generate(shots);
+  await new Promise((resolve) => setTimeout(resolve, 2000));
+  await holder.query('commit');
+  holder.release();
+  expect((await said).text).toContain('现在什么都没有提交');
+  expect(await realJobs()).toEqual([]);
+
+  await give(workId, terms(600));
+  await studio.addAccount('second', 'admin');
+  await studio.pool.query(`update users set disabled_at = now() where username = 'owner'`);
+  await expect.poll(async () => (await generate(shots)).text).toContain('现在什么都没有提交');
+});
+
+test('恢复过备份之后，那一份整个没有了：先请主人核对，不直接重来；可能做过的也不从额度里花', async () => {
+  const { workId, shots } = await newShots(1);
+  const missing = await agent.tryUse('check_approval', { approvalId: crypto.randomUUID() });
+  expect(missing.text).toContain('也可能是恢复过备份：先不要重新提，请主人到供应商的控制台核对');
+  const lost = await agent.tryUse('check_jobs', { batchId: crypto.randomUUID() });
+  expect(lost.text).toContain('也可能是恢复过备份');
+
+  await generate(shots);
+  await transitions.settleRestored(studio.db, '今天 10:00');
+  await give(workId, terms(600));
+  expect((await generate(shots)).text).toContain('可能已经花过钱，要主人先核对');
+  expect(await realJobs()).toEqual([]);
 });

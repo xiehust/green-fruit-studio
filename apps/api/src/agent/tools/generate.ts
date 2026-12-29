@@ -236,7 +236,9 @@ export const generateTools: Tool[] = [
     run: async ({ call }, { approvalId, waitSeconds }) => {
       const deadline = Date.now() + waitSeconds * 1000;
       for (;;) {
-        const approval = await call<Approval>('GET', `/api/approvals/${approvalId}`);
+        const approval = await call<Approval>('GET', `/api/approvals/${approvalId}`).catch(
+          orMaybeRestored('这一份'),
+        );
         const isWaiting =
           approval.status === 'pending' && !approval.isExpired && approval.changes.length === 0;
         if (!isWaiting || Date.now() >= deadline) return describeApproval(approval);
@@ -277,7 +279,9 @@ export const generateTools: Tool[] = [
     run: async ({ call }, { batchId, jobIds, workId, waitSeconds }) => {
       const deadline = Date.now() + waitSeconds * 1000;
       for (;;) {
-        const state = await readJobs(call, { batchId, jobIds, workId });
+        const state = await readJobs(call, { batchId, jobIds, workId }).catch(
+          orMaybeRestored('这些任务'),
+        );
         if (state.unfinished === 0 || Date.now() >= deadline) {
           return {
             text:
@@ -303,6 +307,15 @@ const NEEDS_WORDS =
 function requireWords(words: string) {
   if (!/[\p{L}\p{N}]/u.test(words)) throw new ApiError(400, 'invalid_input', NEEDS_WORDS);
 }
+
+/** 恢复过备份，之后提的、做的整个都没有了。可能已经花过钱，不能让它当作没有做过、直接重来。 */
+const orMaybeRestored =
+  (what: string) =>
+  (error: unknown): never => {
+    if (!(error instanceof ApiError) || error.code !== 'not_found') throw error;
+    const message = `没有${what}。编号可能不对，作品可能已经删掉了，也可能是恢复过备份：先不要重新提，请主人到供应商的控制台核对有没有花过钱，再决定要不要重新做`;
+    throw new ApiError(404, 'not_found', message);
+  };
 
 // ---- 等主人批准 ----
 

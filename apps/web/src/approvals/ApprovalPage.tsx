@@ -1,9 +1,11 @@
-import type {
-  AllowanceTerms,
-  Approval,
-  ApprovalDetails,
-  ApprovalList,
-  Approving,
+import {
+  type Allowance,
+  type AllowanceTerms,
+  type Approval,
+  type ApprovalDetails,
+  type ApprovalList,
+  type Approving,
+  seenOf,
 } from '@green-fruit/shared';
 import { Check, Wallet } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -33,9 +35,9 @@ import { useAction } from '../useAction.ts';
 import { changesInWork, useKeepFresh } from '../useKeepFresh.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
-import { AllowanceFields, Allowances } from './Allowances.tsx';
+import { AFFECTS, ALLOWANCES_URL, AllowanceFields, Allowances } from './Allowances.tsx';
 import { ApprovalLinks } from './ApprovalsPage.tsx';
-import { type AllowanceDraft, EMPTY_DRAFT, termsOf } from './allowance-draft.ts';
+import { type AllowanceDraft, describeUntil, draftToAdd, termsOf } from './allowance-draft.ts';
 import { Items } from './Items.tsx';
 import {
   approveLabel,
@@ -251,15 +253,29 @@ function Decision({
   const { fingerprint, changes, limitCents, leftCents, free, work, id } = approval;
   const { run, busy, problem } = useAction();
   const [isDeclining, setDeclining] = useState(false);
-  /** 顺手给的额度。null 是只批准这一次。 */
-  const [grant, setGrant] = useState<AllowanceDraft | null>(null);
-  const terms = grant && termsOf(grant);
-  const wrong = terms && 'problem' in terms ? terms.problem : '';
+  const { data: allowances } = useBackground<Allowance[]>(ALLOWANCES_URL, AFFECTS);
+  const current = allowances?.find((one) => one.work.id === work.id) ?? null;
+  /** 顺手给的额度，和选的时候看到的那一笔。null 是只批准这一次。 */
+  const [grant, setGrant] = useState<Granting | null>(null);
+  const terms = grant && termsOf(grant.draft, grant.now);
+  // 上面写的“加上之后一共多少”已经不对了，不能照着点。
+  const isStale = grant !== null && keyOfSeen(grant.now) !== keyOfSeen(current);
+  const wrong = isStale
+    ? '额度刚刚在别处改过。请先选“只批准这一次”，再重新选'
+    : terms && 'problem' in terms
+      ? terms.problem
+      : '';
   const isAdmin = useSession().user.role === 'admin';
   // 重复点、没收到回答再点，服务器都只提交一次，返回第一次的结果。
   const approve = () => {
     if (wrong) return;
-    const body: Approving = { fingerprint, grant: terms && 'terms' in terms ? terms.terms : null };
+    const body: Approving = {
+      fingerprint,
+      grant:
+        grant && terms && 'terms' in terms
+          ? { terms: terms.terms, seen: grant.now && seenOf(grant.now) }
+          : null,
+    };
     void run('批准', async () => {
       try {
         await api('POST', `${url}/approve`, { body });
@@ -293,7 +309,13 @@ function Decision({
         )
       )}
       {isAdmin && !needsBudget && approval.kind !== 'cancel' && (
-        <Grant workName={work.name} draft={grant} onChange={setGrant} />
+        <Grant
+          workName={work.name}
+          current={current}
+          isReady={allowances !== null}
+          grant={grant}
+          onChange={setGrant}
+        />
       )}
       <Problem text={wrong || problem} />
       <PriceHold
@@ -329,35 +351,90 @@ function Decision({
   );
 }
 
+interface Granting {
+  draft: AllowanceDraft;
+  /** 选的时候这部作品已经有的那一笔。没有为 null。 */
+  now: Allowance | null;
+}
+const keyOfSeen = (now: Allowance | null) => JSON.stringify(now && seenOf(now));
+
 /** 只批准这一次，或者顺手给这部作品一笔额度。 */
 function Grant({
   workName,
-  draft,
+  current,
+  isReady,
+  grant,
   onChange,
 }: {
   workName: string;
-  draft: AllowanceDraft | null;
-  onChange: (draft: AllowanceDraft | null) => void;
+  current: Allowance | null;
+  /** 知道现在有没有额度了，才能选。 */
+  isReady: boolean;
+  grant: Granting | null;
+  onChange: (grant: Granting | null) => void;
 }) {
   const name = useId();
   return (
     <fieldset className="panel approval-grant">
       <legend className="visually-hidden">只批准这一次，还是顺手给一笔额度</legend>
       <label className="choice">
-        <input type="radio" name={name} checked={!draft} onChange={() => onChange(null)} />
+        <input type="radio" name={name} checked={!grant} onChange={() => onChange(null)} />
         <span>只批准这一次</span>
       </label>
       <label className="choice">
-        <input type="radio" name={name} checked={!!draft} onChange={() => onChange(EMPTY_DRAFT)} />
+        <input
+          type="radio"
+          name={name}
+          checked={!!grant}
+          disabled={!isReady}
+          onChange={() => onChange({ draft: draftToAdd(current), now: current })}
+        />
         <span>
-          批准，并给《{workName}》一笔额度
+          {current
+            ? `批准，并在《${workName}》的额度上再加一笔`
+            : `批准，并给《${workName}》一笔额度`}
           <span className="hint">
-            额度以内它直接花，每次告诉你还剩多少；用完再来问。随时能收回，不会超过这部作品的上限。已经有一笔的，加在上面。
+            额度以内它直接花，每次告诉你还剩多少；用完再来问。随时能收回，不会超过这部作品的上限。
           </span>
         </span>
       </label>
-      {draft && <AllowanceFields draft={draft} onChange={onChange} label="给多少（元）" />}
+      {grant && (
+        <>
+          <AllowanceFields
+            draft={grant.draft}
+            onChange={(draft) => onChange({ ...grant, draft })}
+            label={grant.now ? '再加多少（元）' : '给多少（元）'}
+          />
+          {grant.now && <Added now={grant.now} draft={grant.draft} />}
+        </>
+      )}
     </fieldset>
+  );
+}
+
+/** 加上之后一共多少、到哪天。期限和勾选和原来不一样时，写明从什么改成什么。 */
+function Added({ now, draft }: { now: Allowance; draft: AllowanceDraft }) {
+  const parsed = termsOf(draft, now);
+  if ('problem' in parsed) return null;
+  const { cents, expiresAt, includesFree } = parsed.terms;
+  const changes = [
+    expiresAt !== now.expiresAt &&
+      `期限从“${describeUntil(now)}”改成“${describeUntil({ expiresAt })}”`,
+    includesFree !== now.includesFree &&
+      `用你自己的机器，从${now.includesFree ? '不用问' : '要问'}改成${includesFree ? '不用问' : '要问'}`,
+  ].filter((change) => change !== false);
+  return (
+    <div className="approval-added" role="status">
+      <p>
+        现在一共 {formatYuan(now.limitCents)}，还能花 {formatYuan(now.leftCents)}。加上之后一共{' '}
+        <strong>{formatYuan(now.limitCents + cents)}</strong>，{describeUntil({ expiresAt })}。
+      </p>
+      {changes.map((change) => (
+        <p key={change} className="warning-text">
+          {change}，原来剩下的也一样。
+        </p>
+      ))}
+    </div>
   );
 }
 

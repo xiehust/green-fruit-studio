@@ -277,6 +277,16 @@
   display: block;
 }
 
+.approval-added {
+  display: grid;
+  gap: 4px;
+  padding-left: 26px;
+}
+
+.approval-added p {
+  margin: 0;
+}
+
 .approval-grant > .allowance-fields {
   padding-left: 26px;
 }
