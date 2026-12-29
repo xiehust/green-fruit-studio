@@ -1,24 +1,28 @@
 import type { Database } from '@green-fruit/db';
-import { isStuck, readSpendingOfShots } from '@green-fruit/jobs';
+import { readSpendingOfShots } from '@green-fruit/jobs';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   ACTIVE_STATUSES,
   ATTENTION_STATUSES,
   activityOf,
-  type Candidate,
   type EpisodeProgress,
-  type JobStatus,
-  type Selection,
   type ShotProgress,
-  type ShotStage,
 } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
-import { readCandidates } from './candidates.ts';
-import { quoteVideo, type VideoQuote } from './quotes.ts';
-import { readSegment } from './segments.ts';
+import { needsPerson } from './attention.ts';
+import { readConsistently } from './consistent-read.ts';
+import { listFailures, stillFails, toShotFailure } from './failures.ts';
+import { readSegments } from './segments.ts';
+import { readStages, type SegmentStage } from './stages.ts';
 
-/** 一集里每个镜头做到了哪一步，以及一共花了多少。 */
-export async function readEpisodeProgress(
+export const readEpisodeProgress = (
+  db: Kysely<Database>,
+  runtime: ModelRuntime,
+  episodeId: string,
+) => readConsistently(db, (snapshot) => readEpisodeProgressIn(snapshot, runtime, episodeId));
+
+/** 一集里每个镜头做到了哪一步，以及一共花了多少。要在 readConsistently 里调用。 */
+export async function readEpisodeProgressIn(
   db: Kysely<Database>,
   runtime: ModelRuntime,
   episodeId: string,
@@ -45,22 +49,14 @@ export async function readEpisodeProgress(
 
   // 同一段里的镜头一起生成，进展也相同，每段只算一次。
   const segments = [...new Set(shots.map((shot) => shot.segment_id))];
-  const stages = new Map(
-    await Promise.all(
-      segments.map(async (id) => {
-        const content = await readSegment(db, id);
-        const found = await readCandidates(db, id, content);
-        const shown =
-          found.candidates.find((one) => one.jobId === found.selection?.jobId) ??
-          found.candidates[0];
-        const stage = {
-          ...stageOf(await quoteVideo(db, runtime, content), found),
-          videoId: shown?.result.mediaId ?? null,
-        };
-        return [id, stage] as const;
-      }),
-    ),
-  );
+  const contents = await readSegments(db, segments);
+  const stages = await readStages(db, runtime, contents);
+  const failures = (
+    await listFailures(
+      db,
+      shots.map((shot) => shot.id),
+    )
+  ).filter((failure) => stillFails(failure, contents));
   return {
     spending,
     budgetLimitCents: work?.budget_limit_cents ?? null,
@@ -68,35 +64,18 @@ export async function readEpisodeProgress(
       const jobs = unfinished.filter(
         (job) => job.shot_id === shot.id || job.segment_id === shot.segment_id,
       );
-      const needsPerson = (job: (typeof jobs)[number]) =>
-        !isActive(job) || isStuck(job) || job.provider_status === 'paused';
-      const isActive = ({ status }: { status: JobStatus }) => ACTIVE_STATUSES.includes(status);
+      const failure = failures.find((one) =>
+        one.kind === 'video' ? one.segmentId === shot.segment_id : one.shotId === shot.id,
+      );
       return {
         shotId: shot.id,
-        ...(stages.get(shot.segment_id) as Pick<ShotProgress, 'stage' | 'reasons' | 'videoId'>),
+        ...(stages.get(shot.segment_id) as SegmentStage),
         active: activityOf(jobs),
         attentionJobId: jobs.find(needsPerson)?.id ?? null,
+        failure: toShotFailure(failure),
       };
     }),
   };
-}
-
-/** 选用了的看它有没有过期；还没有选用的，看差哪一步。 */
-function stageOf(
-  { preview, unfilled, unspoken }: VideoQuote,
-  { candidates, selection }: { candidates: Candidate[]; selection: Selection | null },
-): Pick<ShotProgress, 'stage' | 'reasons'> {
-  const changesOf = (candidate: Candidate | undefined) => [
-    ...new Set(candidate?.changes.map((change) => change.what)),
-  ];
-  const at = (stage: ShotStage, reasons: string[] = []) => ({ stage, reasons });
-  const selected = candidates.find((one) => one.jobId === selection?.jobId);
-  if (selected) return selected.expired ? at('expired', changesOf(selected)) : at('selected');
-  if (candidates.some((one) => !one.expired)) return at('to_select');
-  if (candidates.length > 0) return at('expired', changesOf(candidates[0]));
-  if (unfilled.length > 0) return at('incomplete', unfilled);
-  if (unspoken.length > 0) return at('no_speech', unspoken);
-  return preview.quote ? at('not_generated') : at('incomplete', preview.problems);
 }
 
 async function readUnfinished(db: Kysely<Database>, shots: { id: string; segment_id: string }[]) {

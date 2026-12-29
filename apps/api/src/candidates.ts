@@ -5,7 +5,6 @@ import {
   type DetectedChange,
   type Origin,
   type SegmentSnapshot,
-  type SpeechInput,
   type VideoInput,
   type VideoModel,
   videoModelOf,
@@ -21,23 +20,88 @@ import {
   STYLE_TYPE_LABELS,
   seconds,
 } from '@green-fruit/shared';
-import type { Kysely } from 'kysely';
+import { type Kysely, sql } from 'kysely';
+import { anyOf } from './any-of.ts';
 import { readAcceptances, readSelections, toFreshness } from './freshness.ts';
 import type { SegmentContent } from './segments.ts';
-import { voiceOf } from './takes.ts';
+import { isTrue, voiceOf } from './takes.ts';
+
+export interface SegmentCandidates {
+  /** 新的在前。 */
+  candidates: Candidate[];
+  selection: Selection | null;
+  /** 每个候选的改动，包括不给人看的部分，确认时存下来。 */
+  detected: Map<string, DetectedChange[]>;
+}
 
 /** 一个生成段的全部视频候选，各自和现在的内容比较，以及选用了哪个。 */
 export async function readCandidates(
   db: Kysely<Database>,
   segmentId: string,
   content: SegmentContent,
-): Promise<{
-  candidates: Candidate[];
+): Promise<SegmentCandidates> {
+  const contents = new Map([[segmentId, content]]);
+  const listed = (await listCandidates(db, [segmentId])).get(segmentId);
+  const compared = await compareCandidates(db, contents, listed?.jobIds ?? []);
+  return {
+    candidates: (listed?.jobIds ?? []).flatMap((id) => compared.get(id)?.candidate ?? []),
+    selection: listed?.selection ?? null,
+    detected: new Map([...compared].map(([id, { changes }]) => [id, changes])),
+  };
+}
+
+export interface ListedCandidates {
+  /** 新的在前。 */
+  jobIds: string[];
+  /** 每个候选的视频。 */
+  mediaIds: Map<string, string>;
+  /** 每个候选生成时那份内容的哈希。以前的任务没有。 */
+  hashes: Map<string, string | null>;
   selection: Selection | null;
-  /** 每个候选的改动，包括不给人看的部分，确认时存下来。 */
-  detected: Map<string, DetectedChange[]>;
-}> {
-  const detected = new Map<string, DetectedChange[]>();
+}
+
+/** 每段有哪些候选，选用了哪个。不和现在的内容比较，所以很快。没有候选、也没有选用的不返回。 */
+export async function listCandidates(
+  db: Kysely<Database>,
+  segmentIds: readonly string[],
+): Promise<Map<string, ListedCandidates>> {
+  const rows = await db
+    .selectFrom('jobs')
+    .innerJoin('job_files as file', (join) =>
+      join.onRef('file.job_id', '=', 'jobs.id').on('file.role', '=', 'result'),
+    )
+    .select(['jobs.id', 'jobs.segment_id', 'jobs.snapshot_hash', 'file.media_id'])
+    .where('jobs.kind', '=', 'video')
+    .where('jobs.status', '=', 'succeeded')
+    .where('jobs.segment_id', '=', anyOf(segmentIds))
+    .orderBy('jobs.created_at', 'desc')
+    .orderBy('jobs.id', 'desc')
+    .execute();
+  const selections = await readSelections(db, 'segment_id', [...segmentIds]);
+  const rowsOf = Map.groupBy(rows, (row) => row.segment_id ?? '');
+  return new Map(
+    [...new Set([...rowsOf.keys(), ...selections.keys()])].map((segmentId) => {
+      const own = rowsOf.get(segmentId) ?? [];
+      return [
+        segmentId,
+        {
+          jobIds: own.map((row) => row.id),
+          mediaIds: new Map(own.map((row) => [row.id, row.media_id])),
+          hashes: new Map(own.map((row) => [row.id, row.snapshot_hash])),
+          selection: selections.get(segmentId) ?? null,
+        },
+      ];
+    }),
+  );
+}
+
+/** 指定的几个候选，各自和它那一段现在的内容比较。contents 里没有的段不比较。 */
+export async function compareCandidates(
+  db: Kysely<Database>,
+  contents: ReadonlyMap<string, SegmentContent>,
+  jobIds: readonly string[],
+): Promise<Map<string, { candidate: Candidate; changes: DetectedChange[] }>> {
+  if (jobIds.length === 0) return new Map();
   const rows = await db
     .selectFrom('jobs')
     .innerJoin('job_files as file', (join) =>
@@ -46,6 +110,7 @@ export async function readCandidates(
     .innerJoin('media_files as media', 'media.id', 'file.media_id')
     .select([
       'jobs.id',
+      'jobs.segment_id',
       'jobs.input',
       'jobs.model',
       'jobs.model_label',
@@ -57,31 +122,19 @@ export async function readCandidates(
       'media.content_type',
       'media.duration_ms',
     ])
-    .where('jobs.kind', '=', 'video')
-    .where('jobs.status', '=', 'succeeded')
-    .where('jobs.segment_id', '=', segmentId)
-    .orderBy('jobs.created_at', 'desc')
-    .orderBy('jobs.id', 'desc')
+    .where('jobs.id', '=', anyOf(jobIds))
     .execute();
-  const selection = (await readSelections(db, 'segment_id', [segmentId])).get(segmentId) ?? null;
-  if (rows.length === 0) return { candidates: [], selection, detected };
-
   const inputs = new Map(rows.map((row) => [row.id, row.input as VideoInput]));
   const snapshots = [...inputs.values()].map((input) => input.snapshot);
   const origins = await readOrigins(db, snapshots);
   const voices = await readVoices(db, snapshots);
   const acceptances = await readAcceptances(db, [...inputs.keys()]);
-  const { snapshot, location, looks } = content;
-  // 会带上哪几张参考图因模型而异，所以按候选自己的模型比较。只换模型不算过期。
-  const nowFor = (model: VideoModel): ComparedSegment => ({
-    segment: snapshot,
-    location,
-    looks,
-    imageIds: imagesOf(model.prepare(snapshot).request.materials),
-    speech: content.speech,
-  });
+  /** 会带上哪几张参考图因模型而异，所以按候选自己的模型比较。只换模型不算过期。 */
+  const nowFor = memoizeNow();
 
-  const candidates = rows.map((row): Candidate => {
+  const compared = rows.flatMap((row) => {
+    const content = contents.get(row.segment_id ?? '');
+    if (!content) return [];
     const { snapshot: then, request } = inputs.get(row.id) as VideoInput;
     const before: ComparedSegment = {
       segment: then,
@@ -104,10 +157,9 @@ export async function readCandidates(
       ),
     };
     const model = videoModelOf(row);
-    const now = nowFor(model ?? content.videoModel);
+    const now = nowFor(content, model ?? content.videoModel);
     const changes = compareSegments(before, now);
-    detected.set(row.id, changes);
-    return {
+    const candidate: Candidate = {
       jobId: row.id,
       modelLabel: row.model_label,
       mode: row.video_mode ?? 'realtime',
@@ -128,8 +180,40 @@ export async function readCandidates(
         withoutSettled(accepted, changes, before, now),
       ),
     };
+    return [[row.id, { candidate, changes }] as const];
   });
-  return { candidates, selection, detected };
+  return new Map(compared);
+}
+
+/** 同一段、同一个模型只算一次。 */
+function memoizeNow() {
+  const nows = new Map<SegmentContent, Map<VideoModel, ComparedSegment>>();
+  return (content: SegmentContent, model: VideoModel): ComparedSegment => {
+    const own = nows.get(content) ?? new Map<VideoModel, ComparedSegment>();
+    nows.set(content, own);
+    const now = own.get(model) ?? toCompared(content, model);
+    own.set(model, now);
+    return now;
+  };
+}
+
+/** 现在的内容，写成可以和生成时比较的样子。 */
+function toCompared(
+  { snapshot, location, looks, speech }: SegmentContent,
+  model: VideoModel,
+): ComparedSegment {
+  let imageIds: Set<string> | undefined;
+  return {
+    segment: snapshot,
+    location,
+    looks,
+    speech,
+    // 要拼一次提示词才知道会发送哪几张图。内容没变时用不到，所以用到才算。
+    get imageIds() {
+      imageIds ??= imagesOf(model.prepare(snapshot).request.materials);
+      return imageIds;
+    },
+  };
 }
 
 /** 定稿不能删除，所以正常不会用到。 */
@@ -152,7 +236,7 @@ async function readOrigins(
   const rows = await db
     .selectFrom('approved_references')
     .select(['id', 'look_id', 'location_id', 'number'])
-    .where('id', 'in', [...ids])
+    .where('id', '=', anyOf([...ids]))
     .execute();
   return new Map(
     rows.map((row) => [
@@ -174,10 +258,12 @@ async function readVoices(
   if (ids.size === 0) return new Map();
   const rows = await db
     .selectFrom('jobs')
-    .select(['id', 'input'])
-    .where('id', 'in', [...ids])
+    .select(['id', sql<string>`input->>'voiceId'`.as('voice_id'), isTrue('uploaded')])
+    .where('id', '=', anyOf([...ids]))
     .execute();
-  return new Map(rows.map((row) => [row.id, voiceOf(row.input as SpeechInput)]));
+  return new Map(
+    rows.map((row) => [row.id, voiceOf({ voiceId: row.voice_id, uploaded: row.uploaded })]),
+  );
 }
 
 function describeApprovals({ segment, location, looks }: ComparedSegment): string[] {

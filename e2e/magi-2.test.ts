@@ -1,13 +1,14 @@
 /// <reference lib="dom" />
 import { expect, type Page, test } from '@playwright/test';
 import { makeRecording } from '../test/support/recordings.ts';
-import { checkAccessibility } from './axe.ts';
+import { checkAccessibility, THEMES } from './accessibility.ts';
 import { setStep } from './sand-ai.ts';
 import {
   answer,
   choose,
   dropNextRequest,
   loseNextResponse,
+  openFromMenu,
   openReadyShot,
   save,
   signInWithPassword,
@@ -27,8 +28,7 @@ async function pickMagi(page: Page) {
 }
 async function openWorkSettings(page: Page, name: string) {
   await page.goto('/works');
-  await page.getByRole('link', { name }).first().click();
-  await page.getByRole('link', { name: '作品设置' }).click();
+  await openFromMenu(page, name, '作品设置');
   await expect(page.getByLabel('默认的视频模型')).toBeVisible();
 }
 async function uploadRecording(page: Page, text: string, bytes?: Buffer) {
@@ -173,7 +173,7 @@ test('没收到回答、其实没有送到：弄清之前换了方式也不能�
   await panel(page).getByRole('radio', { name: /批量/ }).check();
   await expect(pay(page)).toHaveText('花 1.50 元 生成视频（批量）');
   await expect(pay(page)).toBeDisabled();
-  await checkAccessibility(page, '不确定上次有没有提交成功');
+  await checkAccessibility('dark')(page, '不确定上次有没有提交成功');
   await unclear.getByRole('button', { name: '再试上次那一份（MAGI-2（实时），2.50 元）' }).click();
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
   await expect(records(page)).toContainText('MAGI-2（实时）', SLOW);
@@ -452,7 +452,8 @@ test('模型页：视频供应商停用之后，说明已经提交的照常完�
   await expect(page.getByRole('menuitem', { name: '恢复使用' })).toBeVisible();
 });
 
-for (const color of ['dark', 'light'] as const) {
+for (const color of THEMES) {
+  const check = checkAccessibility(color);
   test(`无障碍检查（${color === 'dark' ? '深色' : '浅色'}）：真实模型的面板、录音、暂停、一直查不到、作品设置`, async ({
     page,
   }) => {
@@ -466,10 +467,10 @@ for (const color of ['dark', 'light'] as const) {
       .click();
     await expect(speech(page).getByText('自动用最新的')).toBeVisible(SLOW);
     await pickMagi(page);
-    await checkAccessibility(page, '真实模型，配音是模拟的');
+    await check(page, '真实模型，配音是模拟的');
     await panel(page).getByLabel('视频模型').click();
     await expect(page.getByRole('option').first()).toBeVisible();
-    await checkAccessibility(page, '选模型', { popup: true });
+    await check(page, '选模型', { popup: true });
     await page.keyboard.press('Escape');
     await uploadRecording(page, '你来了。');
     await expect(speech(page).getByText('自己上传', { exact: true })).toBeVisible(SLOW);
@@ -478,29 +479,29 @@ for (const color of ['dark', 'light'] as const) {
     await expect(records(page).getByText('已暂停')).toBeVisible(SLOW);
     await pay(page).click();
     await expect(page.getByRole('alertdialog')).toBeVisible();
-    await checkAccessibility(page, '再花一次钱', { popup: true });
+    await check(page, '再花一次钱', { popup: true });
     await answer(page, '两份都可能扣费', '取消');
-    await checkAccessibility(page, '暂停');
+    await check(page, '暂停');
     await setStep(action, 'broken');
     await expect(page.getByRole('region', { name: '处理一直没有的结果' })).toBeVisible({
       timeout: 60_000,
     });
-    await checkAccessibility(page, '一直查不到');
+    await check(page, '一直查不到');
     await page.getByRole('button', { name: '按扣费记账，不再等' }).click();
     await answer(page, '可以回来点“接着查”', '记账，不再等');
     await records(page).getByText('换一个供应商编号接着查').click();
     await expect(records(page).getByLabel('供应商编号')).toBeVisible();
-    await checkAccessibility(page, '不再等之后');
+    await check(page, '不再等之后');
     await openWorkSettings(page, `检查真实花费 ${color}`);
     await choose(page.getByLabel('默认的视频模型'), 'MAGI-2');
-    await checkAccessibility(page, '作品设置');
+    await check(page, '作品设置');
     await page.goto('/models');
     await page.getByRole('link', { name: /^Sand\.ai/ }).click();
     await page.getByRole('button', { name: '测试连接' }).click();
     await expect(page.getByText('密钥可以用')).toBeVisible();
-    await checkAccessibility(page, '模型页的 Sand.ai');
+    await check(page, '模型页的 Sand.ai');
     await page.getByRole('link', { name: '添加供应商' }).click();
     await expect(page.getByRole('heading', { name: '文字模型', exact: true })).toBeVisible();
-    await checkAccessibility(page, '添加供应商');
+    await check(page, '添加供应商');
   });
 }

@@ -8,6 +8,7 @@ import {
   createLook,
   dropNextRequest,
   loseNextResponse,
+  openFromMenu,
   openReadyShot,
   openStep,
   save,
@@ -148,8 +149,7 @@ test('状态不明：说明情况，找到供应商编号接着查，最后播�
   // 在作品的总表里也能看到，提醒要处理。
   const shotPage = page.url();
   await page.goto('/works');
-  await page.getByRole('link', { name: '状态不明' }).click();
-  await page.getByRole('link', { name: '生成记录' }).click();
+  await openFromMenu(page, '状态不明', '生成记录');
   await expect(page.getByRole('region', { name: '等你处理' })).toContainText('镜头 1');
   await page.goto(shotPage);
 

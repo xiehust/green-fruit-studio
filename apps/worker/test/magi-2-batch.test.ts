@@ -1,9 +1,16 @@
 import { recoverInterrupted, transitions } from '@green-fruit/jobs';
-import { type Job, SAMPLE_SCRIPT } from '@green-fruit/shared';
+import {
+  type EpisodeProgress,
+  groupSegments,
+  type Home,
+  type Job,
+  SAMPLE_SCRIPT,
+  type Work,
+} from '@green-fruit/shared';
 import { sql } from 'kysely';
 import { expect, test } from 'vitest';
 import { sandAiError } from '../../../test/support/sand-ai.ts';
-import { scriptClient } from '../../../test/support/script-client.ts';
+import { runBreakdowns, scriptClient } from '../../../test/support/script-client.ts';
 import { change, expectRecordsHaveFiles } from '../../api/test/support.ts';
 import { KEY, magiForEachTest, messages } from './magi-support.ts';
 import { costOf } from './support.ts';
@@ -51,6 +58,51 @@ test('默认用批量：一个任务一批，按批量的价格结算，给出�
   expect(candidates[0]).toMatchObject({ mode: 'batch', modelLabel: 'MAGI-2', upscale: null });
   expect(spending.real).toEqual({ reservedCents: 0, settledCents: CENTS });
   await expectRecordsHaveFiles(context.studio);
+});
+
+test('报价、整集估价、首页和集的页面，按作品默认的模型和方式算，金额对得上', async () => {
+  const { me, shot, studio } = context;
+  const url = `/api/works/${shot.work.id}`;
+  const { version } = (await me.send('GET', url)).json<Work>();
+  const defaults = { videoModel: 'magi-2', videoMode: 'batch' };
+  expect((await me.send('PATCH', url, { body: change(version, defaults) })).statusCode).toBe(200);
+  await choose(shot, null);
+  const { quote } = await me.preview(shot);
+  expect(quote).toMatchObject({ mode: 'batch', cents: CENTS });
+
+  // 同一部作品里的拆分稿：每秒的单价和报价一样，每段按 3 个候选算。
+  const scripts = scriptClient(me);
+  const { episodes } = await scripts.paste(shot.work.id, SAMPLE_SCRIPT.text);
+  const [id = ''] = episodes.map((episode) => episode.id);
+  await scripts.submit(shot.work.id, [id]);
+  await runBreakdowns(studio);
+  const { content, limits, estimate } = await scripts.latest(id);
+  const seconds = content.scenes
+    .flatMap(({ shots }) => groupSegments(shots, limits))
+    .map((shots) => shots.reduce((sum, one) => sum + one.durationMs, 0) / 1000)
+    .reduce((sum, length) => sum + Math.max(4, Math.ceil(length)), 0);
+  const video = estimate.parts.find(({ label }) => label.includes('MAGI-2（批量）'));
+  expect(video?.cents).toBe(seconds * (CENTS / 5) * 3);
+
+  const read = async () => {
+    const query = new URLSearchParams({ monthStart: '2020-01-01T00:00:00+08:00' });
+    const { works, latest, month } = (await me.send('GET', `/api/home?${query}`)).json<Home>();
+    const { spending } = (
+      await me.send('GET', `/api/episodes/${shot.episode.id}/progress`)
+    ).json<EpisodeProgress>();
+    return [
+      works[0]?.spending.real,
+      latest?.progress.spending.real,
+      month.real.video,
+      spending.real,
+      (await me.shotJobs(shot.id)).budget.spending.real,
+    ];
+  };
+  const job = await submit();
+  expect(await read()).toEqual(Array(5).fill({ reservedCents: CENTS, settledCents: 0 }));
+  await start();
+  await wait(job, 'succeeded');
+  expect(await read()).toEqual(Array(5).fill({ reservedCents: 0, settledCents: CENTS }));
 });
 
 test('报价同时给出两种方式；这一次可以改用实时，还没有结果的会提醒', async () => {

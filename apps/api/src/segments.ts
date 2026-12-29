@@ -14,14 +14,14 @@ import {
   type ProblemLink,
   type Reference,
   type Segment,
-  type Shot,
+  type ShotContent,
   type VideoMode,
 } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
+import { anyOf } from './any-of.ts';
 import { readConsistently } from './consistent-read.ts';
-import { findShot } from './episodes.ts';
 import { ApiError } from './errors.ts';
-import { findReference } from './routes/settings.ts';
+import { readReferences } from './references.ts';
 import { type LineTakes, readLineTakes, voiceName } from './takes.ts';
 
 export async function findSegment(db: Kysely<Database>, id: string): Promise<Segment> {
@@ -34,6 +34,11 @@ export async function findSegment(db: Kysely<Database>, id: string): Promise<Seg
   return segment;
 }
 
+export interface SegmentShot extends ShotContent {
+  id: string;
+  number: number;
+}
+
 export interface SegmentContent {
   id: string;
   workId: string;
@@ -44,7 +49,7 @@ export interface SegmentContent {
   /** 这一段单独选的，没有另选时为 null；以及作品默认的。 */
   modelChoice: { own: string | null; workDefault: string };
   /** 这一段的镜头，按顺序。 */
-  shots: Shot[];
+  shots: SegmentShot[];
   /**
    * 现在的内容，用来和候选生成时的比较。还没有定稿的造型和地点是空的，所以 ready 为 false 时
    * 不能拿去生成。
@@ -67,19 +72,32 @@ export interface SegmentContent {
 export const readSegment = (db: Kysely<Database>, segmentId: string) =>
   readConsistently(db, (snapshot) => readSegmentIn(snapshot, segmentId));
 
-/**
- * 收集生成一段视频所依据的全部内容。造型和地点只读当前定稿，不读正在改的内容。
- * 要在 readConsistently 里调用，平常用 readSegment。
- */
+/** 要在 readConsistently 里调用，平常用 readSegment。 */
 export async function readSegmentIn(
   db: Kysely<Database>,
   segmentId: string,
 ): Promise<SegmentContent> {
-  const source = await db
+  const content = (await readSegments(db, [segmentId])).get(segmentId);
+  if (!content) throw new ApiError(404, 'not_found', '没有这个生成段');
+  return content;
+}
+
+/**
+ * 收集生成每段视频所依据的全部内容。造型和地点只读当前定稿，不读正在改的内容。
+ *
+ * 不管几段，查询的次数都一样，所以一集、几十部作品都一次读完，不要一段一段地读。
+ * 已经不在的段不返回。要在 readConsistently 里调用，几次查询才对得上。
+ */
+export async function readSegments(
+  db: Kysely<Database>,
+  segmentIds: readonly string[],
+): Promise<Map<string, SegmentContent>> {
+  const sources = await db
     .selectFrom('segments')
     .innerJoin('scenes', 'scenes.id', 'segments.scene_id')
     .innerJoin('works', 'works.id', 'segments.work_id')
     .select([
+      'segments.id',
       'segments.scene_id',
       'segments.blocking',
       'segments.video_model as own_video_model',
@@ -92,10 +110,134 @@ export async function readSegmentIn(
       'works.style_type',
       'works.style_description',
     ])
-    .where('segments.id', '=', segmentId)
-    .executeTakeFirst();
-  if (!source) throw new ApiError(404, 'not_found', '没有这个生成段');
+    .where('segments.id', '=', anyOf(segmentIds))
+    .execute();
+  if (sources.length === 0) return new Map();
+  const unique = (ids: string[]) => [...new Set(ids)];
+  const workIds = unique(sources.map((source) => source.work_id));
 
+  const sceneShots = await db
+    .selectFrom('shots')
+    .select(['id', 'scene_id', 'segment_id', 'number', 'duration_ms', 'size', 'camera_move'])
+    .select(['action', 'camera_position', 'lens', 'composition', 'eyeline', 'focus'])
+    .where('scene_id', '=', anyOf(unique(sources.map((source) => source.scene_id))))
+    .orderBy('position')
+    .execute();
+  const wanted = new Set(sources.map((source) => source.id));
+  const shotIds = sceneShots.flatMap((shot) => (wanted.has(shot.segment_id) ? shot.id : []));
+  const cast = await db
+    .selectFrom('shot_cast')
+    .select(['shot_id', 'character_id as characterId', 'look_id as lookId'])
+    .where('shot_id', '=', anyOf(shotIds))
+    .orderBy('position')
+    .execute();
+  const lines = await db
+    .selectFrom('lines')
+    .select(['shot_id', 'id', 'character_id as characterId', 'text', 'tone', 'offscreen'])
+    .where('shot_id', '=', anyOf(shotIds))
+    .orderBy('position')
+    .execute();
+  const characters = await db
+    .selectFrom('characters')
+    .select(['id', 'work_id', 'name', 'aliases', 'voice_id', 'disabled_at'])
+    .where('work_id', '=', anyOf(workIds))
+    .orderBy('id')
+    .execute();
+  const characterOf = new Map(characters.map((character) => [character.id, character]));
+  const looks = await readReferences(db, 'look', {
+    ids: unique(cast.map((member) => member.lookId)),
+  });
+  const locations = await readReferences(db, 'location', {
+    ids: unique(sources.map((source) => source.location_id)),
+  });
+  const takes = await readLineTakes(
+    db,
+    lines.map(({ id, text, characterId }) => ({
+      id,
+      text,
+      voiceId: characterOf.get(characterId)?.voice_id ?? null,
+    })),
+  );
+
+  const shotsOf = Map.groupBy(sceneShots, (shot) => shot.scene_id);
+  const castOf = Map.groupBy(cast, (member) => member.shot_id);
+  const linesOf = Map.groupBy(lines, (line) => line.shot_id);
+  const toShot = (row: (typeof sceneShots)[number]): SegmentShot => ({
+    id: row.id,
+    number: row.number,
+    durationMs: row.duration_ms,
+    size: row.size,
+    cameraMove: row.camera_move,
+    action: row.action,
+    cameraPosition: row.camera_position,
+    lens: row.lens,
+    composition: row.composition,
+    eyeline: row.eyeline,
+    focus: row.focus,
+    cast: (castOf.get(row.id) ?? []).map(({ characterId, lookId }) => ({ characterId, lookId })),
+    lines: (linesOf.get(row.id) ?? []).map(({ shot_id, ...line }) => line),
+  });
+  const rows: SegmentRows = {
+    characters: characterOf,
+    references: new Map([...looks, ...locations].map((one) => [one.id, one])),
+    takes,
+    names: await readNames(db, workIds, characters),
+  };
+  return new Map(
+    sources.map((source) => {
+      const around = shotsOf.get(source.scene_id) ?? [];
+      const indexes = around.flatMap((shot, index) => (shot.segment_id === source.id ? index : []));
+      const isBroken = indexes.some(
+        (value, index) => index > 0 && value !== (indexes[index - 1] ?? 0) + 1,
+      );
+      const shots = around.filter((shot) => shot.segment_id === source.id).map(toShot);
+      return [source.id, assembleSegment({ ...source, shots, isBroken }, rows)];
+    }),
+  );
+}
+
+/** 各段共用的内容，按编号取。 */
+interface SegmentRows {
+  characters: ReadonlyMap<string, CharacterRow>;
+  references: ReadonlyMap<string, Reference>;
+  takes: ReadonlyMap<string, LineTakes>;
+  /** 按作品。 */
+  names: ReadonlyMap<string, NameEntry[]>;
+}
+interface CharacterRow {
+  id: string;
+  work_id: string;
+  name: string;
+  aliases: string[];
+  voice_id: string | null;
+  disabled_at: Date | null;
+}
+interface SegmentSource {
+  id: string;
+  work_id: string;
+  own_video_model: string | null;
+  video_model: string;
+  video_mode: VideoMode;
+  blocking: string;
+  time: string;
+  location_id: string;
+  aspect_ratio: SegmentSnapshot['aspectRatio'];
+  style_type: SegmentSnapshot['style']['type'];
+  style_description: string;
+  shots: SegmentShot[];
+  /** 段里的镜头中间隔着别的镜头。 */
+  isBroken: boolean;
+}
+
+/** 外键保证引用的东西都在，正常不会用到。 */
+function mustGet<T>(rows: ReadonlyMap<string, T>, id: string): T {
+  const row = rows.get(id);
+  if (row === undefined) throw new Error('镜头引用的造型、地点或角色不存在');
+  return row;
+}
+
+/** 把读到的拼成一段，并找出还缺什么。只计算，不查数据库。 */
+function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentContent {
   const problems: string[] = [];
   let videoModel = findVideoModel(source.own_video_model ?? source.video_model);
   if (!videoModel) {
@@ -129,25 +271,11 @@ export async function readSegmentIn(
     return { approvedId: id, name, description, images };
   };
 
-  const sceneShots = await db
-    .selectFrom('shots')
-    .select(['id', 'segment_id'])
-    .where('scene_id', '=', source.scene_id)
-    .orderBy('position')
-    .execute();
-  const indexes = sceneShots.flatMap((shot, index) => (shot.segment_id === segmentId ? index : []));
-  if (indexes.some((value, index) => index > 0 && value !== (indexes[index - 1] ?? 0) + 1)) {
+  const { shots } = source;
+  if (source.isBroken) {
     problems.push('同一个生成段里的镜头必须前后相连，现在中间隔着别的镜头');
   }
-  const shots = [];
-  for (const index of indexes) shots.push(await findShot(db, sceneShots[index]?.id ?? ''));
-
-  const allCharacters = await db
-    .selectFrom('characters')
-    .select(['id', 'name', 'voice_id', 'disabled_at'])
-    .where('work_id', '=', source.work_id)
-    .execute();
-  const nameOf = (id: string) => allCharacters.find((one) => one.id === id)?.name ?? '';
+  const nameOf = (id: string) => rows.characters.get(id)?.name ?? '';
 
   // 先出场的排在前面，只在画外说话的排在最后。
   const looks = new Map<string, string>();
@@ -165,7 +293,7 @@ export async function readSegmentIn(
     number: approved[0]?.number ?? null,
   });
   for (const [characterId, lookId] of looks) {
-    const reference = await findReference(db, 'look', lookId);
+    const reference = mustGet(rows.references, lookId);
     const approved = approvedOf(reference, `造型“${reference.characterName}·${reference.name}”`);
     origins.set(characterId, originOf(reference));
     characters.push({
@@ -181,19 +309,21 @@ export async function readSegmentIn(
   const speakers = new Set(shots.flatMap((shot) => shot.lines.map((line) => line.characterId)));
   for (const characterId of speakers) {
     if (looks.has(characterId)) continue;
-    if (allCharacters.find(({ id }) => id === characterId)?.disabled_at) {
+    if (rows.characters.get(characterId)?.disabled_at) {
       notes.push(`角色“${nameOf(characterId)}”已停用，这个镜头里仍然有它的台词`);
     }
     characters.push({ characterId, name: nameOf(characterId), look: null });
   }
 
-  const place = await findReference(db, 'location', source.location_id);
+  const place = mustGet(rows.references, source.location_id);
   const location = approvedOf(place, `地点“${place.name}”`);
-  const voiceOf = (id: string) => allCharacters.find((one) => one.id === id)?.voice_id ?? null;
+  const voiceOf = (id: string) => rows.characters.get(id)?.voice_id ?? null;
   const lines = shots.flatMap((shot) => shot.lines);
-  const takes = await readLineTakes(
-    db,
-    lines.map(({ id, text, characterId }) => ({ id, text, voiceId: voiceOf(characterId) })),
+  const takes = new Map(
+    lines.flatMap(({ id }) => {
+      const found = rows.takes.get(id);
+      return found ? [[id, found]] : [];
+    }),
   );
   /** 过期又没有确认的不能用：声音和提示词里的原文会对不上。 */
   const usable = (lineId: string) => {
@@ -220,7 +350,7 @@ export async function readSegmentIn(
   for (const text of speechProblems) links.push({ text, kind: 'speech', id: null });
 
   return {
-    id: segmentId,
+    id: source.id,
     workId: source.work_id,
     videoMode: source.video_mode,
     videoModel,
@@ -278,37 +408,42 @@ export async function readSegmentIn(
           };
         }),
       })),
-      names: await readNames(db, source.work_id),
+      names: rows.names.get(source.work_id) ?? [],
     },
   };
 }
 
 /** 作品里全部角色现在的称呼和别名，以及历次定稿时用过的旧名：镜头里可能还写着旧名。 */
-async function readNames(db: Kysely<Database>, workId: string): Promise<NameEntry[]> {
-  const current = await db
-    .selectFrom('characters')
-    .select(['id', 'name', 'aliases'])
-    .where('work_id', '=', workId)
-    .orderBy('id')
-    .execute();
+async function readNames(
+  db: Kysely<Database>,
+  workIds: string[],
+  characters: CharacterRow[],
+): Promise<Map<string, NameEntry[]>> {
   const approved = await db
     .selectFrom('approved_references as approved')
     .innerJoin('looks', 'looks.id', 'approved.look_id')
-    .select(['looks.character_id', 'approved.character_name'])
+    .select(['approved.work_id', 'looks.character_id', 'approved.character_name'])
     .distinct()
-    .where('approved.work_id', '=', workId)
+    .where('approved.work_id', '=', anyOf(workIds))
     .orderBy('looks.character_id')
     .orderBy('approved.character_name')
     .execute();
-  const old = approved.flatMap(({ character_id, character_name }) => {
-    if (!character_name) return [];
-    const owner = current.find(({ id }) => id === character_id);
-    const isOld = owner && ![owner.name, ...owner.aliases].includes(character_name);
-    return isOld ? [{ name: character_name, characterId: character_id, current: false }] : [];
-  });
-  const names = current.flatMap(({ id, name, aliases }) => [
-    { name, characterId: id, current: true },
-    ...aliases.map((alias) => ({ name: alias, characterId: id, current: true, alias: true })),
-  ]);
-  return [...names, ...old];
+  const currentOf = Map.groupBy(characters, (character) => character.work_id);
+  const approvedOf = Map.groupBy(approved, (one) => one.work_id);
+  return new Map(
+    workIds.map((workId) => {
+      const current = currentOf.get(workId) ?? [];
+      const old = (approvedOf.get(workId) ?? []).flatMap(({ character_id, character_name }) => {
+        if (!character_name) return [];
+        const owner = current.find(({ id }) => id === character_id);
+        const isOld = owner && ![owner.name, ...owner.aliases].includes(character_name);
+        return isOld ? [{ name: character_name, characterId: character_id, current: false }] : [];
+      });
+      const names = current.flatMap(({ id, name, aliases }) => [
+        { name, characterId: id, current: true },
+        ...aliases.map((alias) => ({ name: alias, characterId: id, current: true, alias: true })),
+      ]);
+      return [workId, [...names, ...old]];
+    }),
+  );
 }

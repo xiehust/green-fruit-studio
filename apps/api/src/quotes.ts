@@ -25,7 +25,7 @@ export interface VideoQuote {
   /** 能提交时才有。 */
   job: {
     input: Omit<VideoInput, 'scenario'>;
-    shot: Shot;
+    shot: Pick<Shot, 'id' | 'number'>;
     /** 用哪个供应商的密钥。模拟的为 null。 */
     providerId: string | null;
     /** 报价时看到的、还没有结果或没有下载下来的真实任务。 */
@@ -42,8 +42,19 @@ export interface VideoQuote {
 export async function quoteVideo(
   db: Kysely<Database>,
   runtime: ModelRuntime,
+  content: SegmentContent,
+): Promise<VideoQuote> {
+  const { simulated } = content.videoModel;
+  return assembleQuote(runtime, content, {
+    access: await checkVideoModel(db, runtime, content.videoModel),
+    pending: simulated ? NOTHING_PENDING : await readPending(db, content.id),
+  });
+}
+
+/** 只计算，不查数据库，所以一次看很多段时可以反复用。 */
+export function assembleQuote(
+  runtime: ModelRuntime,
   {
-    id,
     videoModel,
     modelChoice,
     videoMode,
@@ -56,7 +67,16 @@ export async function quoteVideo(
     links,
     takes,
   }: SegmentContent,
-): Promise<VideoQuote> {
+  {
+    access,
+    pending = NOTHING_PENDING,
+  }: {
+    /** 这个模型现在能不能用。 */
+    access: Awaited<ReturnType<typeof checkVideoModel>>;
+    /** 同一段里还没有结果的真实任务。只影响指纹和提醒，不影响能不能生成。 */
+    pending?: Pending;
+  },
+): VideoQuote {
   const { label: modelLabel, simulated } = videoModel;
   const usual = modeOf(videoModel, videoMode);
   const model = {
@@ -100,7 +120,6 @@ export async function quoteVideo(
       audio: materials.some((one) => one.kind === 'audio'),
     },
   };
-  const access = await checkVideoModel(db, runtime, videoModel);
   const allProblems = [
     ...prepared.problems,
     ...speechProblems,
@@ -112,7 +131,6 @@ export async function quoteVideo(
   const simulatedSpeech = !simulated && inUse.some((take) => take.simulated);
   // 称呼和别名只影响提示词，提示词已经算在里面。只改了别名、提示词没有变时，报价仍然有效。
   const { names, ...content } = snapshot;
-  const pending = simulated ? NOTHING_PENDING : await readPending(db, id);
   const offers = [usual, ...videoModel.modes.filter((mode) => mode !== usual)].map((spec) => {
     const cents = spec.cents({ seconds: durationSeconds, images: imageIds.length });
     const { model: name } = videoModel;

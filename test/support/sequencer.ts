@@ -18,6 +18,7 @@ const SLOW_FILES: Record<string, number> = {
   'packages/models/test/simulated-video.test.ts': 27,
   'packages/shared/test/breakdown-options.test.ts': 19,
   'apps/worker/test/write-back.test.ts': 16,
+  'apps/api/test/home.test.ts': 15,
   'apps/worker/test/unknown.test.ts': 11,
   'apps/api/test/home-speed.test.ts': 10,
   'apps/api/test/script-files.test.ts': 10,

@@ -3,6 +3,7 @@ import {
   type BreakdownInput,
   RECORDING_MODEL,
   type SpeechInput,
+  snapshotHash,
   type VideoInput,
 } from '@green-fruit/models';
 import { spentCents, type VideoMode } from '@green-fruit/shared';
@@ -143,6 +144,7 @@ export async function submitJobs(
                 shot_id: job.shotId,
                 line_id: job.lineId,
                 shot_number: job.shotNumber,
+                snapshot_hash: 'snapshot' in job.input ? snapshotHash(job.input.snapshot) : null,
               }),
           input: JSON.stringify(job.input),
           estimated_cents: job.estimatedCents,

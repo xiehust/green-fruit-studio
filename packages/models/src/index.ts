@@ -30,13 +30,14 @@ export {
   videoModelOf,
 } from './registry.ts';
 export { scheduleLines } from './schedule.ts';
-export type {
-  ApprovedSnapshot,
-  CharacterSnapshot,
-  LineSnapshot,
-  NameEntry,
-  SegmentSnapshot,
-  ShotSnapshot,
+export {
+  type ApprovedSnapshot,
+  type CharacterSnapshot,
+  type LineSnapshot,
+  type NameEntry,
+  type SegmentSnapshot,
+  type ShotSnapshot,
+  snapshotHash,
 } from './snapshot.ts';
 export type { SpeechModel, SpeechRequest, SpeechVendor } from './speech.ts';
 export {

@@ -22,6 +22,8 @@ import type {
 import type { ColumnType, Generated, JSONColumnType } from 'kysely';
 
 type CreatedAt = ColumnType<Date, never, never>;
+/** 由数据库的触发器写，程序不用管。 */
+type UpdatedAt = ColumnType<Date, never, Date>;
 /** 写入后不能改的列。 */
 type Fixed<T> = ColumnType<T, T, never>;
 type FixedNullable<T> = ColumnType<T | null, T | null | undefined, never>;
@@ -82,6 +84,7 @@ export interface CharactersTable {
   version: Generated<number>;
   save_id: string;
   created_at: CreatedAt;
+  updated_at: UpdatedAt;
 }
 
 /** 每个角色的称呼和全部别名。由触发器维护，只读取，不写入。 */
@@ -101,6 +104,7 @@ export interface LocationsTable {
   version: Generated<number>;
   save_id: string;
   created_at: CreatedAt;
+  updated_at: UpdatedAt;
 }
 
 export interface LooksTable extends LocationsTable {
@@ -165,6 +169,7 @@ export interface EpisodesTable {
   version: Generated<number>;
   save_id: string;
   created_at: CreatedAt;
+  updated_at: UpdatedAt;
 }
 
 export interface ScenesTable {
@@ -178,6 +183,7 @@ export interface ScenesTable {
   version: Generated<number>;
   save_id: string;
   created_at: CreatedAt;
+  updated_at: UpdatedAt;
 }
 
 export interface SegmentsTable {
@@ -190,6 +196,7 @@ export interface SegmentsTable {
   version: Generated<number>;
   save_id: string;
   created_at: CreatedAt;
+  updated_at: UpdatedAt;
 }
 
 export interface ShotsTable {
@@ -212,6 +219,7 @@ export interface ShotsTable {
   version: Generated<number>;
   save_id: string;
   created_at: CreatedAt;
+  updated_at: UpdatedAt;
 }
 
 export interface ShotCastTable {
@@ -260,6 +268,8 @@ export interface JobsTable {
   received_chars: Generated<number>;
   /** 提交时的完整快照，类型见 @green-fruit/models 的 VideoInput、SpeechInput 和 BreakdownInput。 */
   input: JSONColumnType<object, string, never>;
+  /** input.snapshot 的哈希，用 snapshotHash 算。只有视频才有，以前的任务也没有。 */
+  snapshot_hash: FixedNullable<string>;
   estimated_cents: Fixed<number>;
   cost_cents: number;
   cost_state: CostState;
@@ -321,6 +331,16 @@ export interface AcceptedChangesTable {
   fingerprint: Fixed<string>;
   changes: ColumnType<unknown, string, never>;
   accepted_by: Fixed<string>;
+  created_at: CreatedAt;
+}
+
+/** 首页收起的提醒，任务和拆分稿正好有一个。 */
+export interface DismissedRemindersTable {
+  id: Generated<string>;
+  work_id: Fixed<string>;
+  job_id: FixedNullable<string>;
+  breakdown_id: FixedNullable<string>;
+  dismissed_by: Fixed<string>;
   created_at: CreatedAt;
 }
 
@@ -513,6 +533,7 @@ export interface Database {
   job_files: JobFilesTable;
   selections: SelectionsTable;
   accepted_changes: AcceptedChangesTable;
+  dismissed_reminders: DismissedRemindersTable;
   received_results: ReceivedResultsTable;
   simulated_requests: SimulatedRequestsTable;
   scripts: ScriptsTable;

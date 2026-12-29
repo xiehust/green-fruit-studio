@@ -14,6 +14,7 @@ import type { AppConfig } from './config.ts';
 import { ApiError, handleError } from './errors.ts';
 import { candidateRoutes } from './routes/candidates.ts';
 import { episodeRoutes } from './routes/episodes.ts';
+import { homeRoutes } from './routes/home.ts';
 import { jobRoutes } from './routes/jobs.ts';
 import { mediaRoutes } from './routes/media.ts';
 import { memberRoutes } from './routes/members.ts';
@@ -115,6 +116,7 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
   });
   sessionRoutes(app, { db, pool, appOrigin: config.appOrigin });
   memberRoutes(app, { db });
+  homeRoutes(app, { db, runtime });
   workRoutes(app, { db, runtime });
   videoModelRoutes(app, { db, runtime });
   settingRoutes(app, { db });
@@ -142,7 +144,10 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
       setHeaders(reply, path) {
         // assets/ 里的文件名带指纹，内容变了名字就变，可以一直缓存。其余的每次都要核对。
         const isFingerprinted = path.startsWith(join(webRoot, 'assets') + sep);
-        const cache = isFingerprinted ? 'public, max-age=31536000, immutable' : 'no-cache';
+        // 每个响应都会延长登录，带着会话的 cookie，所以只让浏览器自己存，不让中间的代理存。
+        const cache = isFingerprinted
+          ? 'private, max-age=31536000, immutable'
+          : 'private, no-cache';
         reply.header('cache-control', cache);
       },
     });

@@ -7,10 +7,19 @@ export const busiest = (items: readonly { active: Activity | null }[]): Activity
     ? 'busy'
     : (items.find(({ active }) => active)?.active ?? null);
 
-const INTERVALS_MS: Record<Activity, number> = { busy: 2000, waiting: 15_000 };
+const BUSY_MS = 2000;
+const WAITING_MS = 15_000;
 
-/** 还有任务没有结束时，每隔一会儿刷新一次，要等很久的隔得久一些。上一次读完才开始等下一次，不会堆在一起。 */
-export function usePolling(activity: Activity | null, refresh: () => Promise<void>) {
+/**
+ * 还有任务没有结束时，每隔一会儿刷新一次，要等很久的隔得久一些，隔多久由 waitingMs 定。上一次读完才开始
+ * 等下一次，不会堆在一起。
+ */
+export function usePolling(
+  activity: Activity | null,
+  refresh: () => Promise<void>,
+  waitingMs = WAITING_MS,
+) {
+  const intervalMs = activity === 'busy' ? BUSY_MS : waitingMs;
   useEffect(() => {
     if (!activity) return;
     let stopped = false;
@@ -19,12 +28,12 @@ export function usePolling(activity: Activity | null, refresh: () => Promise<voi
       timer = setTimeout(async () => {
         await refresh();
         if (!stopped) wait();
-      }, INTERVALS_MS[activity]);
+      }, intervalMs);
     };
     wait();
     return () => {
       stopped = true;
       clearTimeout(timer);
     };
-  }, [activity, refresh]);
+  }, [activity, refresh, intervalMs]);
 }
