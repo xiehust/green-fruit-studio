@@ -35,7 +35,7 @@ import { Slider } from '../ui/Slider.tsx';
 import { changesInEpisode } from '../useKeepFresh.ts';
 import { busiest } from '../usePolling.ts';
 import { useAttachedPreview, useFullPreview } from './FullPreview.tsx';
-import type { PreviewPlayer, PreviewState } from './player.ts';
+import type { PreviewPlayer, PreviewState, ShotPlace } from './player.ts';
 import { setPreferences, usePreferences } from './preferences.ts';
 import { TimelineTrack } from './TimelineTrack.tsx';
 import { useImmersive } from './useImmersive.ts';
@@ -61,7 +61,7 @@ interface Props {
   /** 一开始停在整集里的哪个时间，比 currentShotId 优先。 */
   startMs?: number | undefined;
   /** 放到哪里了，每一帧都会说。 */
-  onPosition?: ((ms: number) => void) | undefined;
+  onPosition?: ((place: ShotPlace) => void) | undefined;
 }
 
 /**
@@ -130,7 +130,14 @@ function Loaded({
   });
   const tellPosition = useRef(onPosition);
   tellPosition.current = onPosition;
-  useEffect(() => player?.onTick((ms) => tellPosition.current?.(ms)), [player]);
+  useEffect(
+    () =>
+      player?.onTick(() => {
+        const { place } = player;
+        if (place) tellPosition.current?.(place);
+      }),
+    [player],
+  );
   const openFull = useFullPreview();
   useAttachedPreview(shown.episodeId, isFull ? null : player);
   // 打开时内容还没读到，对话框没有按钮可以放焦点。读到之后放到播放按钮上，快捷键马上能用。

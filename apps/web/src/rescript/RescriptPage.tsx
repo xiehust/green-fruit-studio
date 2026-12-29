@@ -1,9 +1,9 @@
 import type { EpisodeRescripts, Rescript, WorkScripts } from '@green-fruit/shared';
 import { FileUp } from 'lucide-react';
-import { useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router';
+import { useEffect, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { LoadedView } from '../LoadedView.tsx';
-import { canvasPath, comparePath, scriptPath } from '../links.ts';
+import { canvasPath, comparePath, type RescriptState, scriptPath } from '../links.ts';
 import { ImportDialog } from '../script/ImportDialog.tsx';
 import { Page } from '../shell/Page.tsx';
 import { useEnterWork } from '../shell/place.tsx';
@@ -34,6 +34,7 @@ export function RescriptPage() {
   );
 }
 
+/** 换好、撤销、导入之后，哪一份正在用会变，所以写过之后重新读取，在别处改了也一样。 */
 function Scripts({
   loaded,
   url,
@@ -46,7 +47,10 @@ function Scripts({
   to: string | null;
 }) {
   const { latest: scripts, read } = useLatest(loaded, url);
-  useKeepFresh(read, changesInWork(loaded.work.id, 'scripts', 'episodes'), { loaded });
+  useKeepFresh(read, changesInWork(loaded.work.id, 'scripts', 'episodes'), {
+    loaded,
+    afterWrites: true,
+  });
   return to ? (
     <Comparison key={`${episodeId}:${to}`} episodeId={episodeId} to={to} scripts={scripts} />
   ) : (
@@ -114,8 +118,16 @@ function HistoryView({
   useKeepFresh(read, changesInEpisode(work.id, latest.episode.id, 'episodes', 'scripts', 'shots'), {
     loaded,
   });
-  const [importing, setImporting] = useState(false);
   const { episode, records } = latest;
+  /** 从别处点“换剧本”过来的，直接打开；以前换过的，先看得到记录。只在来的那一次，刷新和后退不算。 */
+  const { state } = useLocation() as { state: RescriptState | null };
+  const [importing, setImporting] = useState(
+    state?.isImporting === true && loaded.records.length === 0,
+  );
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (state?.isImporting) void navigate(comparePath(work.id, episode.id), { replace: true });
+  }, [state, navigate, work.id, episode.id]);
   const others = scripts.flatMap((script) =>
     script.episodes
       .filter((one) => one.usedBy !== episode.id)

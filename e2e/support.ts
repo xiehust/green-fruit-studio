@@ -60,8 +60,15 @@ export async function openFromMenu(page: Page, name: string, item: '作品设置
 }
 
 /** 顶栏里一集的步骤。 */
-export const openStep = (page: Page, name: '设定' | '分镜') =>
-  page.getByRole('navigation', { name: '这一集的步骤' }).getByRole('link', { name }).click();
+export const stepLink = (page: Page, name: '设定' | '分镜') =>
+  page.getByRole('navigation', { name: '这一集的步骤' }).getByRole('link', { name });
+export async function openStep(page: Page, name: '设定' | '分镜') {
+  await stepLink(page, name).click();
+  // 地址先变，原来的页面要等新的准备好才换掉，这时上面还有同名的角色和地点。
+  if (name === '设定') {
+    await expect(page.getByRole('heading', { level: 1, name: '设定', exact: true })).toBeVisible();
+  }
+}
 
 /** 点开下拉或菜单，选一项。数字表示第几项，从 0 开始。 */
 export async function choose(control: Locator, option: string | number) {

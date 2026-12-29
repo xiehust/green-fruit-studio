@@ -79,6 +79,10 @@ export async function openConfirmed(
 /** 从剧本页点“换剧本”，粘贴新的，停在对照页。 */
 export async function openCompare(page: Page, text = NEW) {
   await page.getByRole('button', { name: '换剧本' }).click();
+  await importNew(page, text);
+}
+/** 换剧本的框已经打开了，粘贴新的，停在对照页。 */
+export async function importNew(page: Page, text = NEW) {
   const dialog = page.getByRole('dialog', { name: /^换剧本/ });
   await dialog.getByRole('button', { name: '粘贴文字' }).click();
   await dialog.getByLabel('剧本', { exact: true }).fill(text);

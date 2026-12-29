@@ -56,7 +56,7 @@ export interface ImageModel {
 const STABILITY_USD_CENTS = 7;
 const stability = (name: string, label: string): ImageEndpoint => ({
   model: `us.stability.stable-image-${name}-v1:0`,
-  label: `Stability ${label}`,
+  label: `Stability 图片服务（${label}）`,
   cents: usdCentsToCents(STABILITY_USD_CENTS),
 });
 

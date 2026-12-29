@@ -96,8 +96,6 @@ test('从建镜头到播放视频：定稿、写台词、配音、看报价、�
   await expect(page.getByText('还没有设置预算上限')).toHaveCount(0);
   await expect(page).toHaveURL(shotPage);
   await openStep(page, '设定');
-  // 换过去之前，分镜页上也有叫这个名字的链接。
-  await expect(page).toHaveURL(/\/settings$/);
   await page.getByRole('link', { name: '阿栀' }).click();
   await choose(page.getByLabel('音色'), 1);
   await save(page);
@@ -215,6 +213,8 @@ test('状态不明：确认没有提交，释放预算；先问清楚，不同�
   await answer(page, '确认供应商没有收到这次提交？', '没有收到，释放预算');
   await expect(job.locator('.badge')).toHaveText('已取消');
   await expect(videoCard(page)).toContainText('还能用 2.50 元');
+  // 那句里写的数已经不对了，不再留着。
+  await expect(videoCard(page).getByText('超过预算')).toHaveCount(0);
 });
 
 test('失败和下载失败：说明原因和花费，下载失败可以手动重试', async ({ page }) => {
@@ -292,6 +292,7 @@ test('删除有生成记录的镜头后，记录和花费仍在作品的生成�
 });
 
 test('视频通不过检查：看过后确认能用，照常完成；先问清楚，不同意就不处理', async ({ page }) => {
+  test.slow();
   await openReadyShot(page, { name: '确认能用' });
   await scenario(page, '内容完整，但通不过检查');
   await submit(page);

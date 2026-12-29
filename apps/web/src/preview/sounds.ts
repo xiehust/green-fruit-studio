@@ -3,8 +3,8 @@ import { mediaUrl, type TimelineLine } from '@green-fruit/shared';
 interface SoundEvents {
   /** 有一句下载好了，或者确定读不到。 */
   onLoaded: () => void;
-  /** 又收到了一点。 */
-  onProgress: () => void;
+  /** 哪个文件又收到了一点。 */
+  onProgress: (mediaId: string) => void;
 }
 
 interface Sound {
@@ -59,7 +59,7 @@ export class Sounds {
     try {
       const response = await fetch(mediaUrl(mediaId), { signal: controller.signal });
       if (!response.ok) throw new Error(`读取配音：${response.status}`);
-      sound.buffer = await this.#context.decodeAudioData(await this.#receive(response));
+      sound.buffer = await this.#context.decodeAudioData(await this.#receive(response, mediaId));
     } catch {
       sound.failed = true;
     }
@@ -67,12 +67,12 @@ export class Sounds {
   }
 
   /** 一段一段地收，每收到一段说一声，网络慢时才知道还有没有进展。 */
-  async #receive(response: Response): Promise<ArrayBuffer> {
+  async #receive(response: Response, mediaId: string): Promise<ArrayBuffer> {
     const parts: Uint8Array<ArrayBuffer>[] = [];
     const reader = response.body?.getReader();
     for (let read = await reader?.read(); read && !read.done; read = await reader?.read()) {
       parts.push(read.value);
-      this.#events.onProgress();
+      this.#events.onProgress(mediaId);
     }
     return new Blob(parts).arrayBuffer();
   }
@@ -89,9 +89,12 @@ export class Sounds {
     return speech !== null && this.#loaded.get(speech.mediaId)?.failed === true;
   }
 
-  /** 等得太久，还没下载好的都当作读不到。 */
-  giveUp() {
-    for (const { buffer, controller } of this.#loaded.values()) if (!buffer) controller.abort();
+  /** 等得太久，这几句里还没下载好的当作读不到。别的可能还在慢慢收，不动。 */
+  giveUp(lines: readonly TimelineLine[]) {
+    for (const { speech } of lines) {
+      const sound = speech && this.#loaded.get(speech.mediaId);
+      if (sound && !sound.buffer) sound.controller.abort();
+    }
   }
 
   /** 忘掉没有读到的，下次再下载。 */

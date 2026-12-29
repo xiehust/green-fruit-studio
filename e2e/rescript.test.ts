@@ -46,7 +46,7 @@ test('从剧本页换剧本：逐处决定，看清楚会改什么，一次改�
   await expect(bar(page)).toContainText('都决定好了');
   await bar(page).getByRole('button', { name: '看看会改什么' }).click();
   const dialog = page.getByRole('dialog', { name: '确认之前，看一遍会改什么' });
-  await expect(dialog).toContainText('照新的改 2 处，自己写 2 处');
+  await expect(dialog).toContainText('照新的改 2 处，自己写或者用模型拆的 2 处');
   await expect(dialog.getByRole('list', { name: '影响' })).toContainText('新建角色：护士');
   await expect(dialog.getByRole('list', { name: '改动' }).getByRole('listitem')).toHaveText([
     '新的一场 · 医院天台：新加',

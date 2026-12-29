@@ -381,6 +381,11 @@
   font-size: 14px;
 }
 
+/* 放不下时先缩它，不切掉是哪一场。 */
+.canvas-scene-size {
+  flex-shrink: 1000;
+}
+
 .canvas-scene-counts {
   display: flex;
   gap: 6px;

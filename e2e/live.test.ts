@@ -105,6 +105,28 @@ test('价格在别处变了：付费按钮马上停住，写明刚才和现在�
   await expect(page.locator('.price-hold')).toContainText('价格或要做的内容刚刚变了');
 });
 
+test('补齐的报价框开着时别处改了：付费按钮马上停住，写明变了什么；关掉再开照常', async ({
+  page,
+}) => {
+  const { shotId, episodeId, workId, change, addShot, send } = await openReadyShot(page, {
+    name: '报价框开着',
+  });
+  await addShot();
+  const { version } = await read<{ version: number }>(page, `/api/works/${workId}`);
+  const saveId = crypto.randomUUID();
+  await send('patch', `/api/works/${workId}`, { version, saveId, videoModel: 'magi-2' });
+  await openLive(page, `/episodes/${episodeId}/shots`);
+  await page.getByRole('button', { name: '补齐整集' }).click();
+  const dialog = page.getByRole('dialog', { name: '补齐整集' });
+  const pay = dialog.getByRole('button', { name: /^花 3\.00 元/ });
+  await expect(pay).toBeEnabled();
+  await change(`/api/shots/${shotId}`, 2, { durationMs: 10_000 });
+  await expect(dialog.getByRole('button', { name: '按现在的价格' })).toBeVisible(SOON);
+  await expect(dialog.getByRole('button', { name: /^花 4\.50 元/ })).toBeDisabled();
+  await dialog.getByRole('button', { name: '按现在的价格' }).click();
+  await expect(dialog.getByRole('button', { name: /^花 4\.50 元/ })).toBeEnabled();
+});
+
 test('首页、设定、造型、作品设置和生成记录也一样', async ({ page }) => {
   const other = await anotherBrowser(page);
   await signIn(page);

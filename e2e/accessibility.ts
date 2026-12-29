@@ -18,6 +18,8 @@ export const checkAccessibility =
         (button) => !button.checkVisibility({ visibilityProperty: true }),
       ),
     );
+    // 检查要好几秒，这时通知可能正好到时间淡出，会查到一半透明的字。减少动画之后，它一下就不见了。
+    await page.emulateMedia({ reducedMotion: 'reduce' });
     // 弹出层淡入完成之前，算出的对比度不对。
     await page.evaluate(() =>
       Promise.all(
@@ -32,6 +34,7 @@ export const checkAccessibility =
       .disableRules(popup ? ['region'] : [])
       .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'])
       .analyze();
+    await page.emulateMedia({ reducedMotion: null });
     const found = violations.map(({ id, nodes }) => ({
       id,
       nodes: nodes.map((node) => `${node.html}\n${node.failureSummary}`),
