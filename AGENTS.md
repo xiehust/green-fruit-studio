@@ -40,8 +40,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 列表里的小图用 `MediaPlayer.tsx` 的 `Picture`、`VideoThumb` 和 `ImageThumb`，它们读 `/api/media/:id/thumbnail`：图片缩小，视频取开头一帧，做好后存在媒体目录的 `.thumbnails` 里。不要在列表里直接放原图或 `<video>`。只有 `THUMBNAIL_WIDTHS` 里的几种宽度。
 - 画布（`apps/web/src/canvas`）的位置全部由 `layout.ts` 算出，不保存。加了新的内容，先加进 `/api/episodes/:id/canvas` 和 `layout.ts`，再在 `nodes.tsx` 里画。节点的 `data` 里只放能写成 JSON 的内容，没有变的节点才不会重画；操作放在 `BoardContext`。不能拖的节点 React Flow 不让点，要在 `canvas.css` 里打开 `pointer-events`。进度只用顶栏已经在刷新的那一份（`usePlace`），整张画布只在写操作之后重新读。
 - 选中了哪个镜头写在地址里：`canvasPath(集, 镜头)`。集、镜头和画布的地址都用 `links.ts` 里的函数。一个镜头现在怎么样，用 `stages.ts` 的 `lookOfShot`，各处说法一致。
-- 点了会真的花钱的按钮用 `variant="paid"`，旁边写清金额和能不能取消；模拟的不能用它。生成视频用 `apps/web/src/generate/GeneratePanel.tsx`，不在页面里另写。
-- 会花钱的按钮不能自己变成另一个镜头或另一个价格还照样能按：人正要点下去时，刷新、播放、别的窗口的改动都可能发生。选中的镜头只有人能换；价格用 `useSteadyPrice` 看着，自己变了就先不能按，下面用 `PriceChanged` 写明原来和现在，人确认之后才能按。人自己选的、自己改的写进 `basis`，不用再问。配音现在只有模拟的，接真的供应商时也要加上。
+- 点了会真的花钱的按钮用 `variant="paid"`，旁边写清金额和能不能取消；模拟的不能用它。每个都要用 `usePriceHold`，并在按钮上面放 `<PriceHoldNotice>`：刷新、任务做完、别的窗口改动，都不能让按钮在原位换成另一个价格、个数、模型或镜头，还能直接点。人在这里选的写进 `choice`，它变了才不用再点一次。生成视频用 `apps/web/src/generate/GeneratePanel.tsx`，不在页面里另写。
 - 一个镜头的画面和台词、生成、记录用 `apps/web/src/shot/ShotInspector.tsx`，只要镜头编号。同一页里还要候选的，外面放 `ShotProvider`，里面用 `ShotTabs` 和 `useShot`，两边看到的才是同一份。标签都一直在页面里，没打开的只是看不见；移到某一处用 `JumpButton` 或 `useJump`，会先打开那个标签。地址后面写 `#` 加编号，打开时也会直接到那里。
 - 分镜页是 `pages/ShotPage.tsx`，`/episodes/:id/shots` 只负责打开要处理的那个镜头。左边的列表是 `shot/ShotList.tsx`，新建、挪动和删除场、镜头都在这里；它和“下一个要处理的”看到的是同一份 `useEpisodeShots`，哪些算要处理的由 `isTodo` 决定。镜头的任务、报价和模型列表可能没读到（`useShot` 里是 `null`），用到它们的地方显示 `NotRead`，不能挡住画面和台词。
 - 几个候选一起放用 `shot/sync-player.ts`，不依赖 React：以有声音的那个为准，别的稍微调快调慢跟上，差不能超过 40 毫秒。改了它，跑 `e2e/compare.test.ts` 的第一条，它从外面量。候选的编号按生成的先后，数字键和它一致；快捷键在 `useShotKeys.ts`，写字时、打开对话框时和焦点在整集预演里时都不起作用。

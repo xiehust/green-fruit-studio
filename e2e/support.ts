@@ -179,6 +179,10 @@ export async function uploadLookImages(page: Page) {
 
 export const approveButton = (page: Page) => page.getByRole('button', { name: '确认定稿' });
 
+/** 从别的窗口回到这个页面：页面会重新读取一次。 */
+export const comeBack = (page: Page) =>
+  page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+
 /**
  * 直接用接口建好一个可以生成视频的镜头：定稿、音色和预算都有，停在镜头页。
  * 界面上怎么一步步建，由 jobs.test.ts 的第一条测。

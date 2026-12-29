@@ -14,6 +14,7 @@ import { BudgetSummary } from '../BudgetSummary.tsx';
 import { JumpButton } from '../JumpButton.tsx';
 import { formatPrice, formatYuan } from '../money.ts';
 import { PreviewDetails } from '../PreviewDetails.tsx';
+import { PriceHoldNotice, usePriceHold } from '../PriceHold.tsx';
 import { Problem } from '../Problems.tsx';
 import { ScenarioSelect } from '../ScenarioSelect.tsx';
 import { UnconfirmedNotice } from '../UnconfirmedNotice.tsx';
@@ -47,6 +48,11 @@ export interface GeneratePanelProps {
   stale: string;
   /** 换了模型或提交之后，不管成不成功都调用，重新读取报价和任务，返回有没有真的读到。 */
   read: () => Promise<boolean>;
+  /**
+   * 报价是按第几次保存的内容算的。自己刚保存过，价格跟着变，不用再问。为 null 时正在按刚保存的重新算，
+   * 还不能提交。
+   */
+  quoted: number | null;
 }
 
 /** 生成一段视频：选模型和方式，看报价和检查，提交。只依赖传进来的内容，别的页面也能用。 */
@@ -63,6 +69,7 @@ export function GeneratePanel({
   stale,
   read,
   models,
+  quoted,
 }: GeneratePanelProps) {
   const [scenario, setScenario] = useState<Scenario>('success');
   /** 这一次改用的方式。没有改就用作品默认的。 */
@@ -77,11 +84,30 @@ export function GeneratePanel({
   const mode = chosen && modes.includes(chosen) ? chosen : usual;
   const offer = preview.offers.find((one) => one.mode === mode);
   const isReal = model !== undefined && !model.simulated;
+  /** 在这里换过几次模型。 */
+  const [picks, setPicks] = useState(0);
+  const what =
+    model && offer
+      ? `${model.label}（${VIDEO_MODE_LABELS[mode]}），${formatPrice(offer.cents, model.simulated)}`
+      : null;
+  const hold = usePriceHold({
+    text: quoted === null ? null : what,
+    key: `${preview.videoModel} ${mode} ${offer?.cents}`,
+    isReal,
+    choice: `${chosen} ${picks} ${quoted}`,
+  });
   const disabled =
-    busy || blocked || unsaved || stale !== '' || !offer || budget.limitCents === null;
+    busy ||
+    blocked ||
+    unsaved ||
+    stale !== '' ||
+    !offer ||
+    quoted === null ||
+    hold.isHeld ||
+    budget.limitCents === null;
 
   async function generate() {
-    if (!offer || !model) return;
+    if (!offer || !what) return;
     const risk = isReal && describeRisk(preview, running, offer.cents);
     const pay = `${risk ? '仍然' : ''}花 ${formatYuan(offer.cents)} 生成`;
     // 默认的模型可能是别人、或者在别的浏览器里换的，所以提交之前也要问过。
@@ -90,12 +116,9 @@ export function GeneratePanel({
     if (risk && !agree.asked && !(await confirm({ ...risk, confirm: pay, paid: true }))) return;
     agree.remember();
     const { fingerprint } = offer;
+    hold.forget();
     // 只有模拟模型能演示出问题时的样子。
-    const price = formatPrice(offer.cents, model.simulated);
-    await submit(
-      { mode, fingerprint, ...(isReal ? {} : { scenario }) },
-      `${model.label}（${VIDEO_MODE_LABELS[mode]}），${price}`,
-    );
+    await submit({ mode, fingerprint, ...(isReal ? {} : { scenario }) }, what);
   }
 
   return (
@@ -112,7 +135,10 @@ export function GeneratePanel({
         segmentId={segmentId}
         preview={preview}
         models={models}
-        onChanged={read}
+        onChanged={async (isPicked) => {
+          await read();
+          if (isPicked) setPicks((count) => count + 1);
+        }}
       />
       {model && modes.length > 1 && (
         <ModeCards
@@ -185,6 +211,7 @@ export function GeneratePanel({
           </span>
         </p>
       )}
+      <PriceHoldNotice hold={hold} />
       <div className="actions submit">
         {isReal ? (
           <Button
