@@ -1088,7 +1088,8 @@ button.script-issue-title::after {
   font-size: var(--size-small);
 }
 
-.script-confirm-text .script-confirm-problem {
+.script-confirm-text .script-confirm-problem,
+.script-confirm-text .script-confirm-problem p {
   color: var(--bad);
 }
 
