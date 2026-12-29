@@ -106,6 +106,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 模型拆剧本的回答只由 `packages/models` 的 `readAnswer` 读取，它不相信任何字段。改了提示词或格式，就把 `BREAKDOWN_PROMPT_VERSION` 加 1。拆分任务的回答先用 `saveAnswer` 存下，再由 `concludeBreakdown` 建成拆分稿；存下之前，核对出什么错都不能抛出。它没有“状态不明”，中断就是失败；一直处理不了的，`recoverInterrupted` 试满次数后也标为失败。花费按 `job_answers` 里每一次的用量逐次算，没有给用量、或者给的离谱（`isPlausibleUsage`）的，按一次预计。
 - 上传的剧本只用 `apps/api/src/script-file-thread.ts` 的 `readUploadedScript` 读：解析在单独的线程里，超过时间就结束，排队有上限，对方断开就不再读。`script-files.ts` 限制解压后的大小、标签的个数和层数，并拒绝 DOCTYPE。
 - 用正则处理用户的文字之前先限制长度，不写连着的两段 `\s*`，也不在循环里反复找到行尾：接口服务只有一个线程，算几秒就会挡住所有人。加了新的，在 `script.test.ts` 的“特别长”里加一条。循环里找名字用 `mentionFinder`，不反复调用 `mentionedNames`；新的问题和办法会在 `breakdown-limits.test.ts` 里用到上限的拆分稿试一遍，编号里不要接上个数不定的内容。
+- 接口里要知道对方断开了没有，用 `apps/api/src/on-closed.ts` 的 `onClosed`，不直接监听 `reply.raw` 的 `close`：查登录和数据库的时候就断开的，之后再监听收不到，占的名额永远还不回来。
 - 后台逐个处理任务时，一个出错就记日志、接着处理下一个，不能让它挡住别的。来自供应商的数字写库前要封顶。
 - 候选就是成功的任务，不另存一份。自己上传的录音也是一个成功的配音任务（`addRecording`），花费 0，`input.uploaded` 为真，和角色的音色没有关系。人上传的音频先用 `convertRecording` 转成 WAV，不直接保存原文件；同时转换几个、最多收几个都有上限，见 `routes/recordings.ts`。没有选用时，录音排在生成的配音前面。选用（`selections`）和“继续用”的确认（`accepted_changes`）只增不改，都不影响 `version`。
 - 有没有过期每次现算，不存状态：`compareSegments` 比较任务快照和现在的内容。镜头、场、定稿或作品加了会写进提示词、或会发给模型的字段时，也要加进去；换上或加进来的东西，把它自己的内容用 `within` 记下，否则确认之后再改不会提示。并在 `candidates.test.ts` 的两张表里各加一条：会过期的，和不该过期的（[ADR 0011](docs/adr/0011-expiry-is-computed-from-snapshots.md)）。
@@ -121,7 +122,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 一段里有的有录音、有的没有时，录音用不上，用 `unrecorded` 写明，不能悄悄丢掉。
   - 没有设置过时，`readVideoModels` 不列出它。
 - 一集的时间怎么排，只写在 `packages/shared/src/timeline.ts`：台词念不完时镜头延长，视频长了裁掉、短了停在最后一帧，合成一段的各用自己那一截。整集预演和成片用同一份，视频请求里台词的时间也由它的 `layOutLines` 排，不要在别处另算。没有选用时该看哪个候选，用 `stages.ts` 的 `pickCandidates`。
-- 整集预演用 `apps/web/src/preview` 的 `<EpisodePreview>`，放在换镜头时不会重建的地方，例如 `WorkspaceLayout` 的 `footer`。**播放不能换页面选中的镜头**：换了的话，手边的付费按钮会变成另一个镜头的，点下去就花错钱。`onShotChange` 只在人自己选的时候调用；页面要标出正在放哪个，用 `usePlayingShot`，样子要和选中分得清。播放器（`player.ts`）不依赖 React，以声卡的时钟为准；视频一直静音，声音只用配音。改了它，跑 `e2e/preview-playback.test.ts`，它从外面量换镜头晚了多少、声音和画面差多少，机器很忙时不准，要单独跑；再用 `PREVIEW_LONG=1` 跑 `e2e/preview-long.test.ts`，看 60 个镜头时内存会不会涨。别的页面要打开全屏的预演，用 `useFullPreview`，写明从哪个时间开始：顶栏的总是从头，窄条和抽屉放大时接着现在的位置。页面里有这一集的窄条或抽屉时，它会先让那里停下，关掉后让那里停在看到的地方。
+- 整集预演用 `apps/web/src/preview` 的 `<EpisodePreview>`，放在换镜头时不会重建的地方，例如 `WorkspaceLayout` 的 `footer`。**播放不能换页面选中的镜头**：换了的话，手边的付费按钮会变成另一个镜头的，点下去就花错钱。`onShotChange` 只在人自己选的时候调用；页面要标出正在放哪个，用 `usePlayingShot`，样子要和选中分得清。播放器（`player.ts`）不依赖 React，以声卡的时钟为准；视频一直静音，声音只用配音。改了它，跑 `e2e/preview-playback.test.ts`，它从外面量换镜头晚了多少、声音和画面差多少，机器很忙时不准，要单独跑（GitHub 上带 `@单独跑` 标记的不和别的一起跑，再有这样的测试也加上）；再用 `PREVIEW_LONG=1` 跑 `e2e/preview-long.test.ts`，看 60 个镜头时内存会不会涨。别的页面要打开全屏的预演，用 `useFullPreview`，写明从哪个时间开始：顶栏的总是从头，窄条和抽屉放大时接着现在的位置。页面里有这一集的窄条或抽屉时，它会先让那里停下，关掉后让那里停在看到的地方。
 - 示例作品的插画和“模拟画面”的标记由 `apps/worker/art` 里的程序画出，画好的图片提交进仓库。不要直接改图片：改程序，再执行 `npm run demo:draw`（用 Playwright 的 Chromium），把图片一起提交。只用自己写的画法，不放第三方图片。
 - 模拟视频（`packages/models/src/simulated`）和真的供应商一样，只从提示词得知每张图是什么。改了提示词的拼法，`simulated-direction.test.ts` 会查出它看不懂的地方。
 - 金额一律是以分为单位的整数，字段名以 `Cents` 结尾。

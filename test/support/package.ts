@@ -1,8 +1,9 @@
 import { execFile } from 'node:child_process';
-import { mkdir } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { download } from '../../apps/cli/src/download.ts';
+import { download, fileNameOf } from '../../apps/cli/src/download.ts';
 import tools from '../../apps/cli/src/tools.json' with { type: 'json' };
 import { currentPlatform } from '../../apps/cli/src/tools.ts';
 
@@ -31,13 +32,25 @@ export async function buildWeb(out: string): Promise<string> {
   return out;
 }
 
-/** Node 和 PostgreSQL 的压缩包，只下载一次，`npm ci` 会清掉。安装时用 --files 指给它。 */
+/**
+ * Node 和 PostgreSQL 的压缩包，只下载一次，`npm ci` 会清掉。安装时用 --files 指给它。几个测试文件会同时
+ * 来要，没下载完的不能写在一起，所以各自下载到自己的目录，下好了再放进来。
+ */
 export async function downloadedFiles(): Promise<string> {
   const directory = join(ROOT, 'node_modules/.cache/green-fruit/files');
   await mkdir(directory, { recursive: true });
   for (const tool of ['node', 'postgres'] as const) {
     for (const file of tools[tool].files[currentPlatform()]) {
-      await download(file, directory, { say: () => {} });
+      if (existsSync(join(directory, fileNameOf(file)))) continue;
+      const own = await mkdtemp(`${directory}-`);
+      try {
+        await rename(
+          await download(file, own, { say: () => {} }),
+          join(directory, fileNameOf(file)),
+        );
+      } finally {
+        await rm(own, { recursive: true });
+      }
     }
   }
   return directory;

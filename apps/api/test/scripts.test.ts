@@ -11,6 +11,7 @@ import {
 } from '@green-fruit/shared';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { expectSound } from '../../../test/support/breakdowns.ts';
+import { leaveWhileReading } from '../../../test/support/disconnect.ts';
 import { documentXml, docxOf, makeDocx } from '../../../test/support/docx.ts';
 import { correctAnswer, MARKED_SCRIPTS, saidIn } from '../../../test/support/marked-scripts.ts';
 import {
@@ -195,6 +196,29 @@ test('同时上传太多时，多出来的马上说明现在太忙；断开的�
     .poll(async () => (await upload(makeDocx('雨。'))).status, { timeout: 10_000 })
     .toBe(201);
   expect(performance.now() - started).toBeLessThan(1000 + (oneMs * QUEUE_MAX) / 4);
+});
+
+test('还没开始读就断开的，不会再去读，也不占位置', async () => {
+  const work = await me.newWork();
+  const path = () =>
+    `/api/works/${work.id}/scripts/file?${new URLSearchParams({
+      requestId: crypto.randomUUID(),
+      fileName: '剧本.docx',
+    })}`;
+  if (!studio.app.server.listening) await studio.app.listen({ host: '127.0.0.1', port: 0 });
+  // 一份要读一秒左右。都还占着位置的话，读的和排队的正好满了。
+  await leaveWhileReading(studio, {
+    table: 'works',
+    count: 2 + QUEUE_MAX + 4,
+    path,
+    cookies: me.cookies,
+    body: docxOf(documentXml('<w:t/>'.repeat(900_000))),
+  });
+  const next = await me.send('POST', path(), {
+    body: makeDocx('雨。'),
+    headers: { 'content-type': 'application/octet-stream' },
+  });
+  expect(next.statusCode, next.body).toBe(201);
 });
 
 // ---- 提交 ----

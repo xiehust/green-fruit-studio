@@ -30,6 +30,7 @@ import { confirmBreakdown, findBreakdown, reviseBreakdown } from '../breakdowns.
 import { violatesUnique } from '../database-errors.ts';
 import { findEpisode } from '../episodes.ts';
 import { ApiError } from '../errors.ts';
+import { onClosed } from '../on-closed.ts';
 import { readUploadedScript, TooBusyError } from '../script-file-thread.ts';
 import { ScriptFileError } from '../script-files.ts';
 import {
@@ -95,8 +96,9 @@ export function scriptRoutes(
         throw new ApiError(400, 'invalid_input', '没有收到文件');
       }
       const connection = new AbortController();
-      const onClose = () => connection.abort(new ApiError(400, 'request_failed', '连接已经断开'));
-      reply.raw.once('close', onClose);
+      const forget = onClosed(reply, () =>
+        connection.abort(new ApiError(400, 'request_failed', '连接已经断开')),
+      );
       const { signal } = connection;
       const file = await readUploadedScript(request.body, fileName, { signal })
         .catch((error) => {
@@ -107,7 +109,7 @@ export function scriptRoutes(
           if (!(error instanceof ScriptFileError)) throw error;
           throw new ApiError(400, 'unreadable_file', error.message);
         })
-        .finally(() => reply.raw.off('close', onClose));
+        .finally(forget);
       const { id, created } = await importScript(db, {
         workId: work.id,
         userId: currentUser(request).id,
