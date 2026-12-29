@@ -7,11 +7,12 @@ import {
   type Provider,
 } from '@green-fruit/shared';
 import { ChevronRight } from 'lucide-react';
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { CreateProblems } from '../Problems.tsx';
 import { Button, ButtonLink } from '../ui/Button.tsx';
 import { useCreate } from '../useCreate.ts';
+import { contains } from '../useVersionedForm.ts';
 import { PROTOCOL_GUIDES } from './describe.ts';
 import { connectionOf, emptyProvider, KeyFields, ProviderFields } from './ProviderFields.tsx';
 import { ProviderMark } from './ProviderMark.tsx';
@@ -74,6 +75,7 @@ export function NewProvider({
   const [form, setForm] = useState(() => emptyProvider(protocol));
   // 密钥不放进表单，离开这一页就没有了。
   const [key, setKey] = useState('');
+  const edits = useRef(0);
   const { create, busy, problem, setProblem, earlier } = useCreate<Provider>(
     '/api/providers',
     form,
@@ -87,14 +89,9 @@ export function NewProvider({
     const content = { name: form.name.trim(), ...connectionOf(form) };
     const provider = await create(content, {
       secrets: withKey ? { key: typed } : {},
-      // 地址会整理成统一的写法，密钥只返回末 4 位，所以不能逐项比较。
+      // 接口只返回密钥的末 4 位，太短的连末 4 位也没有，所以能比较的才比较。
       matches: (created) =>
-        created.name === content.name &&
-        created.protocol === content.protocol &&
-        created.auth === content.auth &&
-        created.region === content.region &&
-        (content.baseUrl ?? '').toLowerCase().startsWith((created.baseUrl ?? '').toLowerCase()) &&
-        (!created.key?.last4 || typed.endsWith(created.key.last4)),
+        contains(created, content) && (!created.key?.last4 || typed.endsWith(created.key.last4)),
     });
     if (!provider) return;
     setKey('');
@@ -120,7 +117,8 @@ export function NewProvider({
         value={key}
         onChange={(next) => {
           setKey(next);
-          setForm({ ...form, newKey: next.trim() !== '' });
+          edits.current += 1;
+          setForm({ ...form, newKey: next.trim() === '' ? 0 : edits.current });
         }}
       />
       <CreateProblems

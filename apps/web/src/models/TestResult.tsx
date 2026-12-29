@@ -28,44 +28,64 @@ function describeNoUsage({ problem, steps }: ConnectionTest): string {
   return steps.model === 'ok' ? '供应商没有给' : '没有用掉';
 }
 
-/** 一次测试连接的结果，一步步说明。正在测试时显示进行中。 */
+/**
+ * 一次测试连接的结果，一步步说明。正在测试时显示进行中。
+ * 说明文字始终是同一个元素，只换里面的字，读屏软件才会念出来，所以没有结果时也留着它。
+ */
 export function TestResult({
   model,
   testing,
   now,
 }: {
-  model: TextModelSettings;
+  model: TextModelSettings | null;
   testing: boolean;
   now: number;
 }) {
-  const test = model.lastTest;
+  const test = testing ? null : (model?.lastTest ?? null);
+  const isIdle = !testing && !test;
   // 按钮可能在下面的模型列表里，开始测试时滚到结果这里；刚打开页面时不滚。
   const box = useRef<HTMLElement>(null);
   useEffect(() => {
     if (testing) box.current?.scrollIntoView({ block: 'nearest' });
   }, [testing]);
-  if (testing) {
-    return (
-      <section ref={box} className="test-result" aria-label="测试结果">
-        <p role="status">
-          正在用 <strong>{model.name}</strong> 测试，一般几秒，第一次用可能要一两分钟…
-        </p>
-        <ProgressBar label="正在测试连接" value={null} />
-      </section>
-    );
-  }
-  if (!test) return null;
+  return (
+    <section
+      ref={box}
+      className={isIdle ? 'visually-hidden' : 'test-result'}
+      aria-label={isIdle ? undefined : '测试结果'}
+    >
+      <p role="status" className={test && !test.ok ? 'test-problem' : undefined}>
+        {testing && `正在用 ${model?.name ?? '模型'} 测试，一般几秒，第一次用可能要一两分钟…`}
+        {test?.message.replace(/。?$/, '。')}
+      </p>
+      {testing && <ProgressBar label="正在测试连接" value={null} />}
+      {test && model && <Details model={model} test={test} now={now} />}
+    </section>
+  );
+}
+
+function Details({
+  model,
+  test,
+  now,
+}: {
+  model: TextModelSettings;
+  test: ConnectionTest;
+  now: number;
+}) {
   const { usage } = test;
   const facts = [
+    ['模型', model.name],
     ...(test.formatLevel ? [['格式约束', FORMAT_LEVEL_LABELS[test.formatLevel]]] : []),
     [
       '用量',
       usage ? `输入 ${usage.inputTokens}、输出 ${usage.outputTokens} token` : describeNoUsage(test),
     ],
     ['耗时', test.durationMs < 100 ? '不到 0.1 秒' : `${(test.durationMs / 1000).toFixed(1)} 秒`],
+    ['时间', ago(test.testedAt, now)],
   ];
   return (
-    <section className="test-result" aria-label="测试结果">
+    <>
       <ol className="test-steps">
         {TEST_STEPS.map((step) => {
           const { icon: Icon, text } = LOOKS[test.steps[step]];
@@ -82,26 +102,14 @@ export function TestResult({
           );
         })}
       </ol>
-      <p role="status" className={test.ok ? undefined : 'test-problem'}>
-        {test.message}
-        {test.message.endsWith('。') ? '' : '。'}
-      </p>
       <dl className="test-facts">
-        <div>
-          <dt>模型</dt>
-          <dd>{model.name}</dd>
-        </div>
         {facts.map(([label, value]) => (
           <div key={label}>
             <dt>{label}</dt>
             <dd>{value}</dd>
           </div>
         ))}
-        <div>
-          <dt>时间</dt>
-          <dd>{ago(test.testedAt, now)}</dd>
-        </div>
       </dl>
-    </section>
+    </>
   );
 }

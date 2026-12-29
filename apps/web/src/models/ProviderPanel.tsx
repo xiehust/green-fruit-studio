@@ -14,7 +14,7 @@ import { describeProvider } from './describe.ts';
 import { KeyFields, ProviderFields } from './ProviderFields.tsx';
 import { ProviderMark } from './ProviderMark.tsx';
 import { TestResult } from './TestResult.tsx';
-import { useProviderEditor } from './useProviderEditor.ts';
+import { type ProviderEditor, toForm } from './useProviderEditor.ts';
 
 const describe = (provider: Omit<Provider, 'key'> & { key: SavedKey | null | true }) => [
   { label: '名称', value: provider.name },
@@ -33,10 +33,12 @@ const describeKey = (key: SavedKey | null | true) => {
 /** 选中的供应商：连接方式、密钥、测试连接、停用和删除。 */
 export function ProviderPanel({
   provider,
+  editor,
   keyProblem,
   testModel,
   shownModel,
   testing,
+  cannotTest,
   busy,
   now,
   onSaved,
@@ -45,12 +47,15 @@ export function ProviderPanel({
   onRemove,
 }: {
   provider: Provider;
+  editor: ProviderEditor;
   keyProblem: string | null;
   /** “测试连接”用哪个模型，还没有启用的模型时为 null。 */
   testModel: TextModelSettings | null;
   /** 显示哪个模型的测试结果。 */
   shownModel: TextModelSettings | null;
   testing: boolean;
+  /** 现在不能测试的原因，能测试时为 null。 */
+  cannotTest: string | null;
   busy: boolean;
   now: number;
   onSaved: () => void;
@@ -58,14 +63,8 @@ export function ProviderPanel({
   onSetDisabled: (disabled: boolean) => void;
   onRemove: () => void;
 }) {
-  const editor = useProviderEditor(provider);
   const { tone, full } = describeProvider(provider, now);
   const disabled = provider.disabledAt !== null;
-  const cannotTest = editor.changed
-    ? '有修改还没保存，先保存再测试'
-    : !testModel
-      ? '先加一个模型，才能测试'
-      : null;
 
   return (
     <section className="panel provider" aria-label="连接方式">
@@ -109,7 +108,7 @@ export function ProviderPanel({
         {cannotTest ??
           `测试会用“${testModel?.name}”发一到三次很短的请求，按供应商的价格收一点点钱，通常不到一分。`}
       </p>
-      {shownModel && <TestResult model={shownModel} testing={testing} now={now} />}
+      <TestResult model={shownModel} testing={testing} now={now} />
       <form
         className="group"
         onSubmit={async (event) => {
@@ -118,10 +117,8 @@ export function ProviderPanel({
           onSaved();
         }}
       >
-        <ProviderFields form={editor.form} onChange={editor.edit} />
+        <ProviderFields form={editor.form} original={toForm(editor.saved)} onChange={editor.edit} />
         <KeyFields
-          // 保存之后回到“尾号”的样子。
-          key={editor.saved.version}
           auth={editor.form.auth}
           protocol={editor.form.protocol}
           saved={editor.saved.key}
@@ -130,6 +127,10 @@ export function ProviderPanel({
           keyProblem={keyProblem}
           value={editor.key}
           onChange={editor.changeKey}
+          replacing={editor.replacing}
+          dropped={editor.dropped}
+          onReplace={editor.replace}
+          onKeep={editor.keepSavedKey}
         />
         <SaveSection
           editor={editor}

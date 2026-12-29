@@ -373,6 +373,29 @@ test('打开页面后，不用先点一下，按 PageDown 和空格就能滚动�
   expect(await theme(page)).toBe('light');
 });
 
+test('页面显示出错时写中文、能重试，导航还能用；连外壳也显示不出来时也一样', async ({ page }) => {
+  await signIn(page);
+  await page.route('**/api/works', (route) => route.fulfill({ json: [null] }));
+  await page.reload();
+  const title = page.getByRole('heading', { level: 1 });
+  await expect(title).toHaveText('这一页显示不出来');
+  await expect(page.getByText('已经保存的内容没有受影响')).toBeVisible();
+  await page.getByRole('link', { name: '成员' }).click();
+  await expect(title).toHaveText('成员');
+  await page.getByRole('link', { name: '作品', exact: true }).click();
+  await expect(title).toHaveText('这一页显示不出来');
+  await page.unroute('**/api/works');
+  await page.getByRole('button', { name: '重试' }).click();
+  await expect(title).toHaveText('作品');
+
+  await page.route('**/api/session', (route) => route.fulfill({ json: null }));
+  await page.reload();
+  await expect(title).toHaveText('这一页显示不出来');
+  await page.unroute('**/api/session');
+  await page.getByRole('button', { name: '重试' }).click();
+  await expect(title).toHaveText('作品');
+});
+
 test('按钮点过之后变灰，焦点还在原处', async ({ page }) => {
   await signIn(page);
   await createWork(page, '焦点');
@@ -493,6 +516,11 @@ for (const color of THEMES) {
       await check(page, '成员');
       await page.goto('/no-such-page');
       await check(page, '没有这个页面');
+      await page.route('**/api/works', (route) => route.fulfill({ json: [null] }));
+      await page.goto('/works');
+      await expect(page.getByText('已经保存的内容没有受影响')).toBeVisible();
+      await check(page, '页面显示出错');
+      await page.unroute('**/api/works');
       await page.route('**/api/works', (route) => route.abort());
       await page.goto('/works');
       await expect(page.getByRole('alert')).toBeVisible();
@@ -572,6 +600,9 @@ for (const color of THEMES) {
       await page.getByLabel('接口地址').fill('https://other.example');
       await expect(page.getByText('要重新填写密钥。')).toBeVisible();
       await check(page, '测试没通过，要重新填密钥，正在修改模型');
+      await choose(page.getByLabel('鉴权方式'), '不需要密钥');
+      await expect(page.getByText('会删除已经保存的密钥')).toBeVisible();
+      await check(page, '改成不需要密钥');
       await page.getByRole('button', { name: '更多操作' }).click();
       await expect(page.getByRole('menuitem', { name: '删除供应商' })).toBeVisible();
       await check(page, '供应商的菜单', { popup: true });

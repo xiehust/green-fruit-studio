@@ -65,6 +65,12 @@ const WORKS: Record<FormatLevel, string> = {
   prompt: '连接正常。它不支持格式约束，只能在提示词里要求，出错会多一些，由程序核对',
 };
 
+/** 测试的内容是固定的，不能照平时那样请主人改动或分开内容。 */
+const PROBE_HINTS: Partial<Record<TextErrorCode, string>> = {
+  truncated: `能连上，但模型用完了 ${PROBE_MAX_OUTPUT_TOKENS} 个 token 还没有答完，多半是一直在思考。可以再试一次，或者换一个模型`,
+  refused: '能连上，但模型拒绝回答测试用的问题。可以再试一次，或者换一个模型',
+};
+
 function matches(value: unknown): boolean {
   const answer = value as { studio_ready?: unknown; studio_mark?: unknown } | null | undefined;
   return typeof answer?.studio_ready === 'boolean' && answer.studio_mark === MARK;
@@ -171,7 +177,10 @@ export async function probeTextModel(
     const { code, hint, tryLowerLevel, notSent } = attempt.explained;
     // 写不出合格的内容，不一定是换低一级也不行。正式使用时不自动再发，测试时本来就说明了会发几次。
     if ((tryLowerLevel || code === 'invalid_json') && !isLast) continue;
-    return done({ ok: false, problem: code, message: hint, formatLevel: null }, notSent);
+    return done(
+      { ok: false, problem: code, message: PROBE_HINTS[code] ?? hint, formatLevel: null },
+      notSent,
+    );
   }
   throw new Error('没有可用的格式约束');
 }

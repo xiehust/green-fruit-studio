@@ -162,7 +162,8 @@ test.describe('从添加到用起来', () => {
     const focused = page.locator(':focus');
     const tabTo = async (name: string | RegExp, role: Parameters<Page['getByRole']>[0]) => {
       const target = page.getByRole(role, { name });
-      for (let step = 0; step < 40; step += 1) {
+      // 别的测试也在添加供应商，左边的列表可能很长。
+      for (let step = 0; step < 150; step += 1) {
         await page.keyboard.press('Tab');
         // 走到页面末尾会绕回开头，中间有一下不在页面里。
         if ((await focused.count()) === 0) continue;
@@ -309,6 +310,285 @@ test('密钥不对时说清楚下一步，供应商把密钥写进错误信息�
   expect(await responses()).not.toContain(WRONG_KEY);
 });
 
+test('没收到回答之后换成另一把密钥，存下来的是后填的那一把', async ({ page }) => {
+  await signIn(page);
+  await createProvider(page);
+  await page.getByRole('button', { name: '更换' }).click();
+  await keyInput(page).fill('first-try-key-1111');
+  await loseNextResponse(page, '**/api/providers/*', 'PATCH');
+  await save(page);
+  await expect(page.getByText('不确定有没有保存成功')).toBeInViewport();
+  await keyInput(page).fill('second-try-key-2222');
+  await save(page);
+  await expect(page.getByText('已保存', { exact: true })).toBeVisible();
+  await expect(page.getByText('尾号 2222')).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('尾号 2222')).toBeVisible();
+});
+
+test('保存途中又换了一把密钥，后填的不会丢，会提示还没保存', async ({ page }) => {
+  await signIn(page);
+  await createProvider(page);
+  const release = Promise.withResolvers<void>();
+  await page.route('**/api/providers/*', async (route) => {
+    if (route.request().method() === 'PATCH') await release.promise;
+    await route.continue();
+  });
+  await page.getByRole('button', { name: '更换' }).click();
+  await keyInput(page).fill('first-try-key-1111');
+  await save(page);
+  await expect(page.getByText('正在保存…')).toBeVisible();
+  await keyInput(page).fill('second-try-key-2222');
+  release.resolve();
+  await expect(page.getByText('有未保存的修改')).toBeVisible();
+  await expect(keyInput(page)).toHaveValue('second-try-key-2222');
+  await expect(keyInput(page)).toBeFocused();
+  await save(page);
+  await expect(page.getByText('尾号 2222')).toBeVisible();
+  await expect(keyInput(page)).toBeHidden();
+});
+
+test('冲突时对方改了地址，刚填的密钥就清空，重新填了才能保存', async ({ page, context }) => {
+  await signIn(page);
+  await createProvider(page);
+  const other = await context.newPage();
+  await other.goto(page.url());
+  const moved = `http://${new URL(baseUrlOf('openai')).host}/moved`;
+  await other.getByLabel('接口地址').fill(moved);
+  await keyInput(other).fill('others-key-3333');
+  await save(other);
+  await expect(other.getByText('尾号 3333')).toBeVisible();
+
+  let keysSent = 0;
+  page.on('request', (request) => {
+    if (request.method() === 'PATCH' && request.postData()?.includes('my-own-key')) keysSent += 1;
+  });
+  await page.getByRole('button', { name: '更换' }).click();
+  await keyInput(page).fill('my-own-key-4444');
+  await save(page);
+  await page.getByRole('button', { name: /^保留我的修改/ }).click();
+  await expect(page.getByLabel('接口地址')).toHaveValue(moved);
+  await expect(page.getByText('你刚填的密钥没有保存，已经清空')).toBeVisible();
+  await expect(keyInput(page)).toHaveValue('');
+  await expect(page.getByRole('button', { name: '保存', exact: true })).toBeDisabled();
+  await expectNoKey(page, 'my-own-key-4444');
+  // 只有被拒绝的那一次带过它，没有发到新的地址。
+  expect(keysSent).toBe(1);
+
+  await keyInput(page).fill('typed-again-5555');
+  await expect(page.getByText('你刚填的密钥没有保存')).toBeHidden();
+  await save(page);
+  await expect(page.getByText('尾号 5555')).toBeVisible();
+});
+
+test('只是地址的写法不同，不用重填密钥；接口类型切走再切回来，地址还在；改成不需要密钥时说明会删掉', async ({
+  page,
+}) => {
+  await signIn(page);
+  await createProvider(page);
+  const address = page.getByLabel('接口地址');
+  await address.fill(`${baseUrlOf('openai')}/`);
+  await expect(page.getByText('尾号 9c1d')).toBeVisible();
+  await save(page);
+  await expect(page.getByText('已保存', { exact: true })).toBeVisible();
+  await expect(address).toHaveValue(baseUrlOf('openai'));
+
+  await choose(page.getByLabel('接口类型'), 'Anthropic Messages');
+  await expect(address).toHaveValue('https://api.anthropic.com');
+  await choose(page.getByLabel('接口类型'), 'OpenAI 兼容');
+  await expect(address).toHaveValue(baseUrlOf('openai'));
+  await expect(page.getByText('尾号 9c1d')).toBeVisible();
+
+  await choose(page.getByLabel('鉴权方式'), '不需要密钥');
+  await expect(page.getByText('会删除已经保存的密钥（尾号 9c1d）')).toBeVisible();
+  await save(page);
+  await expect(page.getByText('已保存', { exact: true })).toBeVisible();
+  await expect(page.getByText('会删除已经保存的密钥')).toBeHidden();
+});
+
+test('新建时，写法特别的地址也能一次建好', async ({ page }) => {
+  await signIn(page);
+  await openNew(page, 'OpenAI 兼容');
+  const name = unique('写法特别');
+  await page.getByLabel('名称').fill(name);
+  await page
+    .getByLabel('接口地址')
+    .fill(` ${baseUrlOf('openai').replace('http', 'HTTP').replace('/v1', '/v0/../v1/')} `);
+  await keyInput(page).fill(KEY);
+  await page.getByRole('button', { name: /^保存，/ }).click();
+  await expect(heading(page)).toContainText(name);
+  await expect(page.getByLabel('接口地址')).toHaveValue(baseUrlOf('openai'));
+});
+
+for (const [what, first, second] of [
+  ['太短、没有尾号', 'short-01', 'short-02'],
+  ['只差开头、尾号相同', 'k-wrong-same-tail-7777', 'k-right-same-tail-7777'],
+] as const) {
+  test(`新建没收到回答后换了密钥（${what}），会说明已经建好，不说成存的是后一把`, async ({
+    page,
+  }) => {
+    await signIn(page);
+    await openNew(page, 'OpenAI 兼容');
+    const name = unique('换密钥');
+    await page.getByLabel('名称').fill(name);
+    await page.getByLabel('接口地址').fill(baseUrlOf('openai'));
+    await keyInput(page).fill(first);
+    await loseNextResponse(page, '**/api/providers', 'POST');
+    const submit = page.getByRole('button', { name: /^保存，/ });
+    await submit.click();
+    await expect(page.getByText('请再点一次刚才的按钮，不会重复建')).toBeVisible();
+    await keyInput(page).fill(second);
+    await submit.click();
+    await expect(page.getByText('之前那次其实已经建好了')).toBeVisible();
+    // 换回当时那一把，就是同一次。
+    await expect(page.getByRole('link', { name: `打开“${name}”` })).toBeVisible();
+  });
+}
+
+test('读屏软件能听到测试结果：说明始终是同一个元素，只换里面的字', async ({ page }) => {
+  await signIn(page);
+  await createProvider(page);
+  await addModel(page, 'slow-writer');
+  const status = page.getByRole('region', { name: '连接方式' }).getByRole('status').first();
+  await status.evaluate((element) => element.setAttribute('data-same', 'yes'));
+  await testButton(page).click();
+  await expect(result(page).locator('[data-same]')).toContainText('正在用 slow-writer 测试');
+  await expect(result(page).locator('[data-same]')).toContainText('连接正常');
+});
+
+test('测试途中去别的供应商或别的页面再回来，仍然显示正在测试，不会再发一次', async ({ page }) => {
+  await signIn(page);
+  const first = await createProvider(page);
+  await addModel(page, 'very-slow-writer');
+  const url = page.url();
+  const second = await createProvider(page);
+  await addModel(page, 'writer');
+  let tests = 0;
+  page.on('request', (request) => {
+    if (request.url().endsWith('/test')) tests += 1;
+  });
+  await page.getByRole('link', { name: new RegExp(first) }).click();
+  await testButton(page).click();
+  await expect(page.getByRole('button', { name: '正在测试…' })).toBeDisabled();
+  await page.getByRole('link', { name: new RegExp(second) }).click();
+  await expect(testButton(page)).toBeDisabled();
+  await expect(page.getByText('正在测试另一个供应商的模型')).toBeVisible();
+  await page.getByRole('link', { name: '作品', exact: true }).click();
+  await expect(heading(page)).toHaveText('作品');
+  await page.getByRole('link', { name: '模型', exact: true }).click();
+  await page.getByRole('link', { name: new RegExp(first) }).click();
+  await expect(page).toHaveURL(url);
+  await expect(page.getByRole('button', { name: '正在测试…' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '测试 very-slow-writer' })).toBeDisabled();
+  await expect(result(page)).toContainText('连接正常', { timeout: 10_000 });
+  await expect(testButton(page)).toBeEnabled();
+  expect(tests).toBe(1);
+});
+
+test('没有收到测试结果时，说明可能已经花了钱、结果可能已经在下面', async ({ page }) => {
+  await signIn(page);
+  await createProvider(page);
+  await addModel(page, 'writer');
+  await page.route('**/api/text-models/*/test', async (route) => {
+    await route.fetch();
+    await route.fulfill({ status: 504, body: 'Gateway Timeout' });
+  });
+  await testButton(page).click();
+  const problem = page.getByRole('alert');
+  await expect(problem).toContainText('可能已经花了一点钱');
+  await expect(problem).toContainText('结果也可能已经记在下面');
+  await expect(problem).toBeInViewport();
+  await expect(result(page)).toContainText('连接正常');
+});
+
+test('以前保存的测试结果缺少后来才加的内容时，页面照常打开', async ({ page }) => {
+  await signIn(page);
+  const name = await createProvider(page);
+  await addModel(page, 'writer');
+  await testButton(page).click();
+  await expect(result(page)).toContainText('连接正常');
+  let keep: string[] = [];
+  await withSettings(page, (settings) => ({
+    ...settings,
+    providers: settings.providers.map((provider) => ({
+      ...provider,
+      models: provider.models.map((model) => ({
+        ...model,
+        lastTest:
+          model.lastTest &&
+          Object.fromEntries(Object.entries(model.lastTest).filter(([key]) => keep.includes(key))),
+      })),
+    })),
+  }));
+  // 合并 PR #13 之后、有 steps 之前保存的样子，以及什么都缺的样子。
+  for (keep of [
+    ['ok', 'problem', 'message', 'formatLevel', 'usage', 'durationMs', 'testedAt'],
+    ['ok'],
+  ]) {
+    await page.reload();
+    await expect(heading(page)).toContainText(name);
+    await expect(result(page).getByRole('listitem')).toHaveText([
+      '连上供应商没测到',
+      '身份和权限没测到',
+      '模型名没测到',
+      '按格式回答没测到',
+    ]);
+  }
+});
+
+test('右边出错时，左边的列表还在，可以去别处，也可以重试', async ({ page }) => {
+  await signIn(page);
+  const name = await createProvider(page);
+  // 不认识的接口类型，只有右边会用到它。
+  await withSettings(page, (settings) => ({
+    ...settings,
+    providers: settings.providers.map((provider) =>
+      provider.name === name ? { ...provider, protocol: 'unknown' } : provider,
+    ),
+  }));
+  await page.reload();
+  await expect(heading(page)).toHaveText('这一页显示不出来');
+  await expect(page.getByText('Unexpected Application Error')).toBeHidden();
+  await page.getByRole('link', { name: '添加供应商' }).click();
+  await expect(heading(page)).toHaveText('添加供应商');
+  await page.getByRole('link', { name: new RegExp(name) }).click();
+  await expect(heading(page)).toHaveText('这一页显示不出来');
+  await page.unroute('**/api/model-settings');
+  await page.getByRole('button', { name: '重试' }).click();
+  await expect(heading(page)).toContainText(name);
+});
+
+test('供应商很多时，“添加供应商”一直看得到，选中的会滚到看得见的地方', async ({ page }) => {
+  await signIn(page);
+  const name = await createProvider(page);
+  await withSettings(page, (settings) => {
+    const mine = settings.providers.find((provider) => provider.name === name);
+    const others = Array.from({ length: 40 }, (_, index) => ({
+      ...mine,
+      id: crypto.randomUUID(),
+      name: `别的 ${index}`,
+    }));
+    return { ...settings, providers: [...others, mine] };
+  });
+  await page.reload();
+  await expect(page.getByRole('link', { name: '添加供应商' })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole('link', { name: new RegExp(name) })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole('link', { name: /^别的 0/ })).not.toBeInViewport();
+});
+
+test('浏览器不能遮住普通输入框里的字时，改用密码框', async ({ page }) => {
+  await page.addInitScript(() => {
+    const supports = CSS.supports.bind(CSS);
+    CSS.supports = ((...args: [string, string]) =>
+      args[0] === '-webkit-text-security' ? false : supports(...args)) as typeof CSS.supports;
+  });
+  await signIn(page);
+  await openNew(page, 'OpenAI 兼容');
+  const input = page.getByLabel('密钥', { exact: true });
+  await expect(input).toHaveAttribute('type', 'password');
+  await expect(input).toHaveAttribute('autocomplete', 'new-password');
+});
+
 test('测试途中不能再点，只发一次；改了还没保存时先提醒保存', async ({ page }) => {
   await signIn(page);
   await createProvider(page);
@@ -326,6 +606,7 @@ test('测试途中不能再点，只发一次；改了还没保存时先提醒�
   expect(tests).toBe(1);
   await page.getByLabel('名称').fill('改了一半');
   await expect(testButton(page)).toBeDisabled();
+  await expect(page.getByRole('button', { name: '测试 slow-writer' })).toBeDisabled();
   await expect(page.getByText('有修改还没保存，先保存再测试')).toBeVisible();
 });
 
@@ -352,6 +633,7 @@ test('两个页面同时改同一个供应商：后保存的看得到别人改�
   await expect(conflict).toContainText('名称：别人改的');
   await expect(conflict).toContainText('密钥：尾号 3333');
   await conflict.getByRole('button', { name: /^保留我的修改/ }).click();
+  // 对方没有改地址，填好的密钥还在。
   await save(page);
   await expect(page.getByText('尾号 4444')).toBeVisible();
   await expect(page.getByLabel('名称')).toHaveValue(/别人改的/);
@@ -455,6 +737,9 @@ test('第一次打开、还没有供应商时，引导从哪里开始；没有�
 test('返回的地址只认剧本所在的页面，不会被链接带到别处', async ({ page }) => {
   await signIn(page);
   for (const from of [
+    '/works/1/script?next=https://evil.example',
+    '/works/1/script?episode=1&next=2',
+    '/works/1/script?episode=//evil.example',
     'https://evil.example/',
     '//evil.example/works/1',
     '/models',
@@ -464,6 +749,9 @@ test('返回的地址只认剧本所在的页面，不会被链接带到别处',
     await expect(heading(page)).toContainText('模拟模型');
     await expect(page.getByRole('link', { name: '回到剧本' })).toBeHidden();
   }
+  const from = `/works/${crypto.randomUUID()}/script?episode=${crypto.randomUUID()}`;
+  await page.goto(`/models/simulated?from=${encodeURIComponent(from)}`);
+  await expect(page.getByRole('link', { name: '回到剧本' })).toHaveAttribute('href', from);
 });
 
 test('成员看不到“模型”，直接打开地址也不行', async ({ page }) => {

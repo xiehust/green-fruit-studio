@@ -72,12 +72,14 @@ export interface ReportedContext {
   started: boolean;
   /** 用的是服务器自己的 AWS 身份，没有密钥可以重新填。 */
   awsIdentity: boolean;
+  /** Bedrock 填的是区域，没有接口地址。 */
+  isBedrock: boolean;
 }
 
 /** 供应商明确回答的错误是哪一类。 */
 export function explainReported(
   error: ReportedError,
-  { started, awsIdentity }: ReportedContext,
+  { started, awsIdentity, isBedrock }: ReportedContext,
 ): Explained {
   const { status, codes, text } = error;
   const is = (pattern: RegExp) => codes.some((code) => pattern.test(code));
@@ -96,7 +98,8 @@ export function explainReported(
   if (NEEDS_PROFILE.test(text)) return { code: 'model_not_found', hint: HINTS.needsProfile };
   const isFormat404 = status === 404 && !is(MODEL_CODES) && FORMAT_FIELD.test(text);
   if (is(MODEL_CODES) || (status === 404 && !isFormat404) || MODEL_MISSING.test(text)) {
-    return { code: 'model_not_found', hint: HINTS.modelNotFound };
+    const hint = isBedrock ? HINTS.bedrockModelNotFound : HINTS.modelNotFound;
+    return { code: 'model_not_found', hint };
   }
   if (status === 401 || status === 403 || is(AUTH_CODES)) {
     return {
@@ -115,7 +118,7 @@ export function explainReported(
     const limit = OUTPUT_LIMIT.test([...codes, text].join('\n')) ? HINTS.outputLimit : '';
     return {
       code: 'rejected',
-      hint: `供应商没有接受这个请求${reason(error)}。${limit}请核对接口类型、地址和模型名`,
+      hint: `供应商没有接受这个请求${reason(error)}。${limit}请核对${isBedrock ? '区域和模型编号' : '接口类型、地址和模型名'}`,
       tryLowerLevel: MAY_BE_FORMAT.has(status),
     };
   }
@@ -204,6 +207,8 @@ export const HINTS = {
   awsDenied: `服务器的 AWS 身份没有权限用这个模型。请在 AWS 的 IAM 控制台给它加上 bedrock:InvokeModelWithResponseStream 权限，范围要包括这个模型和它的推理配置，并确认账号能用这个模型。${AWS_CHECK}`,
   modelNotFound:
     '没有这个模型，或账号还没有开通它。请照供应商的文档核对模型名；模型名没问题的话，再检查接口地址有没有少写一段，例如 /v1',
+  bedrockModelNotFound:
+    '没有这个模型，或者账号在这个区域还不能用它。请核对模型编号和区域；新模型要填推理配置编号，例如以 global. 或 us. 开头的那种',
   needsProfile: '这个模型不能直接用模型编号，请改填推理配置编号，例如以 global. 或 us. 开头的那种',
   busy: '供应商现在太忙，或者用得太快了。这次没有执行，请过几分钟再试',
   balance: '账户余额或额度不够，请到供应商那里充值或提高额度',

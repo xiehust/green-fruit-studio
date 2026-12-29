@@ -14,6 +14,7 @@ export function ModelTable({
   provider,
   defaultId,
   testingId,
+  cannotTest,
   busy,
   now,
   onChanged,
@@ -24,6 +25,8 @@ export function ModelTable({
   provider: Provider;
   defaultId: string | null;
   testingId: string | null;
+  /** 有别的原因现在不能测试，例如上面的修改还没保存。 */
+  cannotTest: boolean;
   busy: boolean;
   now: number;
   onChanged: () => void;
@@ -125,7 +128,9 @@ export function ModelTable({
                           icon={Plug}
                           size="small"
                           label={`测试 ${model.name}`}
-                          disabled={busy || testingId !== null || model.disabledAt !== null}
+                          disabled={
+                            cannotTest || busy || testingId !== null || model.disabledAt !== null
+                          }
                           onClick={() => onTest(model)}
                         />
                         <IconButton

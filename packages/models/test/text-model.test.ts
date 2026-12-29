@@ -485,6 +485,29 @@ describe.each(['openai', 'anthropic', 'bedrock'] as const)('%s', (protocol) => {
       expect(provider.requests).toHaveLength(1);
     });
 
+    test('测试的内容改不了，到了输出上限或被拒绝时，不叫人改动内容', async () => {
+      provider.respondWith({ text: '', finish: 'truncated' });
+      const truncated = await probe();
+      expect(truncated).toMatchObject({ problem: 'truncated' });
+      expect(truncated.message).toContain('一直在思考');
+      expect(truncated.message).not.toContain('内容分开');
+      provider.respondWith({ text: '', finish: 'refused' });
+      const refused = await probe();
+      expect(refused).toMatchObject({ problem: 'refused' });
+      expect(refused.message).not.toContain('改动内容');
+    });
+
+    test('没有这个模型时，只有要填接口地址的才提示检查地址', async () => {
+      const type = TYPES[protocol].model;
+      provider.respondWith({
+        status: 404,
+        body: { ...errorBody(protocol, type, 'x'), __type: type },
+      });
+      const { message } = await probe();
+      expect(message.includes('/v1')).toBe(protocol !== 'bedrock');
+      expect(message.includes('区域')).toBe(protocol === 'bedrock');
+    });
+
     test('没有执行过的请求不提扣费', async () => {
       provider.respondWith({ status: 429, body: errorBody(protocol, 'x', 'x') });
       expect((await probe()).message).not.toContain('扣费');

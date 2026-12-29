@@ -26,6 +26,8 @@ export function useCreate<T extends object>(url: string, form: unknown) {
   /** 之前那次其实已经建好，但内容和现在填的不同。 */
   const [earlier, setEarlier] = useState<T | null>(null);
   const [busy, setBusy] = useState(false);
+  /** 发出去但没收到回答的那几次。其中一次可能已经建好了。 */
+  const unsure = useRef<{ form: unknown; matches: (created: T) => boolean }[]>([]);
 
   /**
    * 建好后返回它。没建成，或建好的内容和这次填的不同，返回 null，原因由 CreateProblems 显示。
@@ -45,12 +47,21 @@ export function useCreate<T extends object>(url: string, form: unknown) {
   ): Promise<T | null> {
     setBusy(true);
     setProblem('');
+    // 201 表示就是这一次建好的；200 表示之前那次已经建好，返回的是那时的内容。
+    let isNew = false;
     try {
       const created = await api<T>('POST', url, {
         body: { requestId, ...content, ...secrets },
+        onStatus: (status) => {
+          isNew = status === 201;
+        },
       });
       if (left.current) return null;
-      if (matches(created)) {
+      // 密钥之类的看不到，只能从表单里的记号知道：如果可能是另一次建好的，就不能说是这次填的。
+      const isEarlier = unsure.current.some(
+        (attempt) => attempt.matches(created) && !sameContent(attempt.form, form),
+      );
+      if (isNew || (matches(created) && !isEarlier)) {
         // 调用的页面接着就会跳转，要立即生效，否则会被当成还没保存而拦住。
         flushSync(() => setSettled(form));
         return created;
@@ -58,9 +69,10 @@ export function useCreate<T extends object>(url: string, form: unknown) {
       setEarlier(created);
     } catch (error) {
       if (!(error instanceof ApiFailure)) throw error;
+      if (error.uncertain) unsure.current.push({ form, matches });
       setProblem(
         error.uncertain
-          ? `不确定有没有建好，请再点一次“新建”，不会重复建：${error.message}`
+          ? `不确定有没有建好，请再点一次刚才的按钮，不会重复建：${error.message}`
           : `没有新建成功：${error.message}`,
       );
     }

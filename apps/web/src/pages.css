@@ -1302,6 +1302,23 @@ details.inspector-section[open] > summary {
   font-weight: 500;
 }
 
+.providers {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* 供应商很多时只滚动这一段，“添加供应商”一直看得到。 */
+.providers-list {
+  flex: 0 1 auto;
+  min-height: 80px;
+  overflow-y: auto;
+}
+
+.providers > :not(.providers-list) {
+  flex: none;
+}
+
 .providers .side-heading {
   margin-inline: 20px 10px;
 }
@@ -1464,6 +1481,10 @@ code {
 
 [data-theme="light"] .test-result {
   background: var(--bg-control);
+}
+
+.test-result > .test-steps {
+  order: -1;
 }
 
 .test-steps {

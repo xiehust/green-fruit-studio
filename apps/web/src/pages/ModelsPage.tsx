@@ -1,4 +1,5 @@
 import {
+  completeConnectionTest,
   type ModelSettings,
   PROTOCOLS,
   type Protocol,
@@ -6,7 +7,7 @@ import {
   type TextModelSettings,
 } from '@green-fruit/shared';
 import { ArrowLeft, Check, CircleHelp, ShieldCheck, Undo2 } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router';
 import { api } from '../api.ts';
 import { LoadedView } from '../LoadedView.tsx';
@@ -25,9 +26,12 @@ import { ChooseProtocol, NewProvider } from '../models/NewProvider.tsx';
 import { ProviderMark } from '../models/ProviderMark.tsx';
 import { ProviderPanel } from '../models/ProviderPanel.tsx';
 import { PurposePanel } from '../models/PurposePanel.tsx';
+import { settleTest, startTest, useTesting } from '../models/testing.ts';
+import { useProviderEditor } from '../models/useProviderEditor.ts';
 import { Problem } from '../Problems.tsx';
 import { RefreshProblem } from '../RefreshProblem.tsx';
 import { useTitle } from '../shell/Page.tsx';
+import { PageBoundary } from '../shell/PageBoundary.tsx';
 import { Badge, type Tone } from '../ui/Badge.tsx';
 import { Button, ButtonLink } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
@@ -52,8 +56,14 @@ export function ModelsPage() {
 }
 
 function Models({ loaded }: { loaded: ModelSettings }) {
-  const { latest: settings, refresh, problem } = useLatest(loaded, URL);
-  const { search } = useLocation();
+  const { latest, refresh, problem } = useLatest(loaded, URL);
+  const settings = useMemo(() => completeSettings(latest), [latest]);
+  const { pathname, search } = useLocation();
+  const testing = useTesting();
+  // 有了结果就读最新内容，读到之后才算测试结束，中间不会闪一下旧的结果。
+  useEffect(() => {
+    if (testing.finished) void refresh().then(settleTest);
+  }, [testing.finished, refresh]);
   const now = useNow();
   const { providers } = settings;
   const usedId = defaultModelId(settings);
@@ -66,59 +76,73 @@ function Models({ loaded }: { loaded: ModelSettings }) {
       <div className="page-scroll" tabIndex={-1}>
         <div className="models-main">
           <RefreshProblem problem={problem} refresh={refresh} />
-          <Routes>
-            <Route
-              index
-              element={
-                first ? (
-                  <Navigate to={{ pathname: `/models/${first.id}`, search }} replace />
-                ) : (
-                  <ChooseProtocol first search={search} />
-                )
-              }
-            />
-            <Route
-              path="new"
-              element={<ChooseProtocol first={providers.length === 0} search={search} />}
-            />
-            {PROTOCOLS.map((protocol: Protocol) => (
+          <PageBoundary resetKey={pathname} onRetry={refresh}>
+            <Routes>
               <Route
-                key={protocol}
-                path={`new/${protocol}`}
+                index
                 element={
-                  <NewProvider
-                    key={protocol}
-                    protocol={protocol}
-                    settings={settings}
-                    search={search}
-                    onCreated={refresh}
-                  />
+                  first ? (
+                    <Navigate to={{ pathname: `/models/${first.id}`, search }} replace />
+                  ) : (
+                    <ChooseProtocol first search={search} />
+                  )
                 }
               />
-            ))}
-            <Route
-              path="simulated"
-              element={
-                <>
-                  <SimulatedModel />
-                  {purposes}
-                </>
-              }
-            />
-            <Route
-              path=":id"
-              element={
-                <SelectedProvider settings={settings} refresh={refresh} search={search} now={now}>
-                  {purposes}
-                </SelectedProvider>
-              }
-            />
-          </Routes>
+              <Route
+                path="new"
+                element={<ChooseProtocol first={providers.length === 0} search={search} />}
+              />
+              {PROTOCOLS.map((protocol: Protocol) => (
+                <Route
+                  key={protocol}
+                  path={`new/${protocol}`}
+                  element={
+                    <NewProvider
+                      key={protocol}
+                      protocol={protocol}
+                      settings={settings}
+                      search={search}
+                      onCreated={refresh}
+                    />
+                  }
+                />
+              ))}
+              <Route
+                path="simulated"
+                element={
+                  <>
+                    <SimulatedModel />
+                    {purposes}
+                  </>
+                }
+              />
+              <Route
+                path=":id"
+                element={
+                  <SelectedProvider settings={settings} refresh={refresh} search={search} now={now}>
+                    {purposes}
+                  </SelectedProvider>
+                }
+              />
+            </Routes>
+          </PageBoundary>
         </div>
       </div>
     </div>
   );
 }
+
+/** 以前保存的测试结果里可能缺少后来才加的内容，先补齐，后面各处就不用再管。 */
+const completeSettings = (settings: ModelSettings): ModelSettings => ({
+  ...settings,
+  providers: settings.providers.map((provider) => ({
+    ...provider,
+    models: provider.models.map((model) => ({
+      ...model,
+      lastTest: completeConnectionTest(model.lastTest),
+    })),
+  })),
+});
 
 /** 左边的列表。以后加了别的种类的供应商，也排在这里。 */
 function ProviderList({
@@ -146,29 +170,31 @@ function ProviderList({
       <div className="side-heading">
         <h2>供应商</h2>
       </div>
-      {providers.map((provider) => {
-        const { tone, short } = describeProvider(provider, now);
-        const count = provider.models.length;
-        return (
-          <ListLink
-            key={provider.id}
-            to={`/models/${provider.id}`}
-            search={search}
-            mark={<ProviderMark kind={provider.protocol} name={provider.name} />}
-            name={provider.name}
-            note={count === 0 ? '还没有模型' : `文字，${count} 个模型`}
-            badge={{ tone, text: short }}
-          />
-        );
-      })}
-      <ListLink
-        to="/models/simulated"
-        search={search}
-        mark={<ProviderMark kind="simulated" name="模拟" />}
-        name="模拟模型"
-        note="不联网，不花钱"
-        badge={{ text: '内置' }}
-      />
+      <div className="providers-list">
+        {providers.map((provider) => {
+          const { tone, short } = describeProvider(provider, now);
+          const count = provider.models.length;
+          return (
+            <ListLink
+              key={provider.id}
+              to={`/models/${provider.id}`}
+              search={search}
+              mark={<ProviderMark kind={provider.protocol} name={provider.name} />}
+              name={provider.name}
+              note={count === 0 ? '还没有模型' : `文字，${count} 个模型`}
+              badge={{ tone, text: short }}
+            />
+          );
+        })}
+        <ListLink
+          to="/models/simulated"
+          search={search}
+          mark={<ProviderMark kind="simulated" name="模拟" />}
+          name="模拟模型"
+          note="不联网，不花钱"
+          badge={{ text: '内置' }}
+        />
+      </div>
       <hr className="providers-line" />
       <ListLink
         to="/models/new"
@@ -198,8 +224,13 @@ function ListLink({
 }) {
   const { pathname } = useLocation();
   const active = pathname === to || pathname.startsWith(`${to}/`);
+  const link = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    if (active) link.current?.scrollIntoView({ block: 'nearest' });
+  }, [active]);
   return (
     <Link
+      ref={link}
       to={{ pathname: to, search }}
       className={classes('side-item', active && 'active')}
       aria-current={active ? 'page' : undefined}
@@ -269,20 +300,27 @@ function ProviderDetail({
   const navigate = useNavigate();
   const confirm = useConfirm();
   const { run, busy, problem } = useAction();
-  const [testingId, setTestingId] = useState<string | null>(null);
+  const editor = useProviderEditor(provider);
+  const { modelId: testingId, failure } = useTesting();
+  const isHere = (id: string | null) => provider.models.some((model) => model.id === id);
   /** 被拒绝的删除：用过的只能停用，在这里说明并给出停用。 */
   const [kept, setKept] = useState<{ what: Item; reason: string } | null>(null);
   const defaultId = defaultModelId(settings);
   const shown =
     provider.models.find((model) => model.id === testingId) ?? latestTest(provider)?.model ?? null;
 
-  async function test(model: TextModelSettings) {
-    setTestingId(model.id);
+  const testModel = modelToTest(provider, defaultId);
+  const cannotTest = editor.changed
+    ? '有修改还没保存，先保存再测试'
+    : testingId && !isHere(testingId)
+      ? '正在测试另一个供应商的模型，结束之后再测试这一个'
+      : !testModel
+        ? '先加一个模型，才能测试'
+        : null;
+  const test = (model: TextModelSettings) => {
     setKept(null);
-    await run('完成测试', () => api('POST', `/api/text-models/${model.id}/test`));
-    await refresh();
-    setTestingId(null);
-  }
+    void startTest(model.id);
+  };
 
   type Item = { label: '供应商' | '模型'; name: string; url: string; isDefault: boolean };
   const providerItem: Item = {
@@ -349,6 +387,7 @@ function ProviderDetail({
     <>
       <NextStep provider={provider} defaultId={defaultId} search={search} />
       <Problem text={problem} />
+      <Problem text={failure && isHere(failure.modelId) ? failure.text : ''} />
       {kept && (
         <InView>
           <Notice tone="warning" role="alert">
@@ -376,14 +415,16 @@ function ProviderDetail({
       )}
       <ProviderPanel
         provider={provider}
+        editor={editor}
         keyProblem={settings.keyProblem}
-        testModel={modelToTest(provider, defaultId)}
+        testModel={testModel}
         shownModel={shown}
-        testing={testingId !== null}
+        testing={isHere(testingId)}
+        cannotTest={cannotTest}
         busy={busy}
         now={now}
         onSaved={() => void refresh()}
-        onTest={(model) => void test(model)}
+        onTest={test}
         onSetDisabled={(disable) => void setDisabled(providerItem, disable)}
         onRemove={() => void remove(providerItem)}
       />
@@ -391,10 +432,11 @@ function ProviderDetail({
         provider={provider}
         defaultId={defaultId}
         testingId={testingId}
+        cannotTest={cannotTest !== null}
         busy={busy}
         now={now}
         onChanged={() => void refresh()}
-        onTest={(model) => void test(model)}
+        onTest={test}
         onSetDisabled={(model, disable) =>
           void keepFocus(() => setDisabled(itemOf(model), disable))
         }

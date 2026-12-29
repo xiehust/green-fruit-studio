@@ -96,8 +96,8 @@ export function useNow() {
   return Math.max(now, Date.now());
 }
 
-/** 从哪一页过来的，设置好之后回去。只认自己网站里的页面，不能被链接带到别处。 */
+/** 从哪一页过来的，设置好之后回去。只认自己网站里的页面，不能被链接带到别处；参数只认是哪一集。 */
 export function returnPath(search: string): string | null {
   const from = new URLSearchParams(search).get('from');
-  return from && /^\/(works|episodes)\/[\w/-]+$/.test(from) ? from : null;
+  return from && /^\/(works|episodes)\/[\w/-]+(\?episode=[\w-]+)?$/.test(from) ? from : null;
 }
