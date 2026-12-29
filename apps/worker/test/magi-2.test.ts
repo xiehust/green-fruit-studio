@@ -380,6 +380,32 @@ test('下载的域名不认识：不下载，写明怎么办；放行之后接�
   expect(context.fake.count('create')).toBe(1);
 });
 
+test('付过费的视频，决定不要了之后还能重新下载，不再花钱；也不能当成没有扣费', async () => {
+  await start({ SAND_AI_DOWNLOAD_DOMAINS: '' });
+  const stopped = await wait(await context.me.submitVideo(context.shot), 'download_failed');
+  await act(stopped, 'received', { action: 'give_up' });
+  const ended = await wait(stopped, 'failed');
+  expect(ended).toMatchObject({ canDownloadAgain: true, canResume: false, stopped: false });
+  expect(costOf(ended)).toEqual({ costCents: CENTS, costState: 'settled' });
+  // 已经决定不要，再报价时不再提醒。
+  expect((await context.me.preview(context.shot)).pending).toMatchObject({ count: 0, paid: 0 });
+  expect((await act(ended, 'stop-waiting', { charged: false })).statusCode).toBe(409);
+  await stop();
+  await start();
+  expect((await act(ended, 'retry-download')).statusCode).toBe(200);
+  const done = await wait(ended, 'succeeded');
+  expect(costOf(done)).toEqual({ costCents: CENTS, costState: 'settled' });
+  expect(context.fake.count('create')).toBe(1);
+});
+
+test('没有生成出来的，不能重新下载', async () => {
+  context.fake.next('create', ({ reply }) => reply(400, sandAiError('invalid_request')));
+  await start();
+  const failed = await wait(await context.me.submitVideo(context.shot), 'failed');
+  expect(failed.canDownloadAgain).toBe(false);
+  expect((await act(failed, 'retry-download')).statusCode).toBe(409);
+});
+
 test.each(['upload', 'query', 'download'] as const)(
   '后台在这一步被强行结束：%s。重新启动后接着来，只生成一次',
   async (endpoint) => {

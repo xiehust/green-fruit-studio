@@ -5,7 +5,7 @@ import {
   type BreakdownInput,
   estimateUsage,
   maxBreakdownCents,
-  SEGMENT_LIMITS,
+  segmentLimitsOf,
   textCents,
   writeBreakdownRequest,
 } from '@green-fruit/models';
@@ -23,6 +23,7 @@ import {
   type ScriptEpisode,
   type ScriptEpisodeSummary,
   type ScriptFormat,
+  type SegmentLimits,
   shotsOf,
   splitEpisodes,
   type TextModelQuote,
@@ -34,6 +35,7 @@ import { ApiError } from './errors.ts';
 import { fingerprintOf } from './freshness.ts';
 import { findWork } from './routes/settings.ts';
 import { type ChosenTextModel, chooseTextModel } from './text-model.ts';
+import { readVideoDefaults } from './video-models.ts';
 
 const lengthOf = (paragraphs: readonly string[]) =>
   paragraphs.reduce((sum, text) => sum + [...text.replace(/\s/g, '')].length, 0);
@@ -215,7 +217,8 @@ async function readScripts(
     .execute();
   const jobs = await readJobs(db, { workId: first.work_id, kind: 'breakdown' });
   const known = await readKnown(db, first.work_id);
-  const breakdowns = await readSummaries(db, episodes, known);
+  const { videoModel } = await readVideoDefaults(db, first.work_id);
+  const breakdowns = await readSummaries(db, episodes, known, segmentLimitsOf(videoModel));
 
   const toSummary = (row: (typeof episodes)[number]): ScriptEpisodeSummary => {
     // 没有填单价时不显示金额。
@@ -246,6 +249,7 @@ async function readSummaries(
   db: Kysely<Database>,
   episodes: readonly { id: string; paragraphs: string[] }[],
   known: KnownSettings,
+  limits: SegmentLimits,
 ): Promise<Map<string, BreakdownSummary[]>> {
   const rows = await db
     .selectFrom('breakdowns as draft')
@@ -270,7 +274,7 @@ async function readSummaries(
     const { paragraphs = [] } = episodes.find(({ id }) => id === row.script_episode_id) ?? {};
     const { content } = row;
     const source = readSource(paragraphs);
-    const issues = checkBreakdown({ source, content, known, limits: SEGMENT_LIMITS });
+    const issues = checkBreakdown({ source, content, known, limits });
     return issues.filter((issue) => issue.blocking).length;
   };
   return new Map(

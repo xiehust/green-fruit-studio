@@ -215,6 +215,8 @@ export interface JobResult {
 
 export interface Job {
   id: string;
+  /** 是哪一次提交的。没收到回答时，用它认出上一次其实成功了。 */
+  requestId: string;
   kind: JobKind;
   /** 模拟的任务不花钱，也不占用真实预算。 */
   simulated: boolean;
@@ -250,6 +252,8 @@ export interface Job {
    * 编号是人填的，还在等的时候也能改填。
    */
   canResume: boolean;
+  /** 已经付费、没有保存下来的，可以重新下载，不会再花钱。视频由人结束之后也可以。 */
+  canDownloadAgain: boolean;
   /** 没有供应商编号时，人到哪里去找。配音为空。 */
   whereToFindId: string;
   /** 供应商的控制台，在那里充值、核对扣费。模拟的和配音没有。 */
@@ -353,6 +357,8 @@ export interface Take extends Freshness {
   simulated: boolean;
   /** 自己上传的录音。 */
   uploaded: boolean;
+  /** 上传的录音几乎听不到声音，可能没有录上。 */
+  quiet: boolean;
   costCents: number;
   createdAt: string;
   text: string;
@@ -366,7 +372,7 @@ export interface LineSpeech {
   /** 全部候选，新的在前。 */
   takes: Take[];
   selection: Selection | null;
-  /** 现在用的候选：选用的那个；没有选用时，自动用最新的、没有过期的。 */
+  /** 现在用的候选：选用的那个；没有选用时，自动用没有过期的，先用录音，再用最新的。 */
   currentId: string | null;
   /** 现在能用来生成视频的配音。过期又没有确认时为 null。 */
   take: JobResult | null;

@@ -10,6 +10,7 @@ export type ApiErrorCode =
   | 'not_signed_in'
   | 'sign_in_failed'
   | 'too_many_attempts'
+  | 'too_many_uploads'
   | 'forbidden'
   | 'not_found'
   | 'username_taken'

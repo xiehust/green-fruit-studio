@@ -1,4 +1,10 @@
-import { type Breakdown, linesOf, SAMPLE_SCRIPT, shotsOf } from '@green-fruit/shared';
+import {
+  type Breakdown,
+  groupSegments,
+  linesOf,
+  SAMPLE_SCRIPT,
+  shotsOf,
+} from '@green-fruit/shared';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import {
   runBreakdowns,
@@ -472,4 +478,51 @@ test('加别名的同时，别处改了这个角色：两边的修改都在', as
   const aliases = characters.find((one) => one.id === character.id)?.aliases;
   // 先保存的那边成功；人的修改晚一步时会收到冲突，不会悄悄盖掉别名。
   expect(aliases).toEqual(saved.statusCode === 200 ? ['栀栀', '小栀'] : ['小栀']);
+});
+
+test('整集的估价和一次最长多久，按作品默认的视频模型和生成方式算', async () => {
+  const work = await me.newWork();
+  const draft = await me.settle(await draftOf(work.id));
+  const setDefaults = (video_model: string, video_mode: 'batch' | 'realtime') =>
+    studio.db
+      .updateTable('works')
+      .set({ video_model, video_mode })
+      .where('id', '=', work.id)
+      .execute();
+  const partsOf = ({ estimate }: Breakdown) =>
+    Object.fromEntries(estimate.parts.map(({ label, cents }) => [label, cents]));
+  const seconds = draft.content.scenes
+    .flatMap(({ shots }) => groupSegments(shots, draft.limits))
+    .map((shots) => shots.reduce((sum, shot) => sum + shot.durationMs, 0) / 1000)
+    .reduce((sum, length) => sum + Math.max(4, Math.ceil(length)), 0);
+
+  const h3 = partsOf(draft);
+  expect(h3['视频候选，模拟 MiniMax H3（实时），平均每段 3 个']).toBe(seconds * 50 * 3);
+  expect(h3['选用后的 2K 版']).toBe(seconds * 30);
+
+  await setDefaults('magi-2', 'batch');
+  const batch = await me.readBreakdown(draft.id);
+  expect(partsOf(batch)['视频候选，MAGI-2（批量），平均每段 3 个']).toBe(seconds * 30 * 3);
+  // 直接就是 1080p，不用再生成一次。
+  expect(partsOf(batch)).not.toHaveProperty('选用后的 2K 版');
+  expect(batch.estimate.cents).toBe(
+    batch.estimate.parts.reduce((sum, { cents }) => sum + cents, 0),
+  );
+  await setDefaults('magi-2', 'realtime');
+  const realtime = partsOf(await me.readBreakdown(draft.id));
+  expect(realtime['视频候选，MAGI-2（实时），平均每段 3 个']).toBe(seconds * 50 * 3);
+
+  // 20 秒的镜头，MAGI-2 能一次生成，H3 不行。
+  const [shot] = shotsOf(batch.content);
+  const long = await me.edit(batch, {
+    type: 'edit_shot',
+    shotId: shot?.id ?? '',
+    changes: { durationMs: 20_000 },
+  });
+  const tooLong = ({ issues }: Breakdown) => issues.some(({ code }) => code === 'over_limit');
+  expect([long.limits.maxMs, tooLong(long)]).toEqual([30_000, false]);
+  await setDefaults('simulated:MiniMax-H3', 'batch');
+  const same = await me.readBreakdown(draft.id);
+  expect([same.limits.maxMs, tooLong(same)]).toEqual([15_000, true]);
+  expect(same.estimate.cents).toBeGreaterThan(long.estimate.cents);
 });

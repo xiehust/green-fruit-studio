@@ -3,7 +3,15 @@ import { expect, type Page, test } from '@playwright/test';
 import { makeRecording } from '../test/support/recordings.ts';
 import { checkAccessibility } from './axe.ts';
 import { setStep } from './sand-ai.ts';
-import { answer, choose, loseNextResponse, openReadyShot, save } from './support.ts';
+import {
+  answer,
+  choose,
+  dropNextRequest,
+  loseNextResponse,
+  openReadyShot,
+  save,
+  signInWithPassword,
+} from './support.ts';
 
 /** 用按官方文档写的假供应商，走一遍真实模型的界面。批次停在哪一步，由各条测试自己定。 */
 const panel = (page: Page) => page.getByRole('region', { name: '生成视频' });
@@ -45,7 +53,7 @@ test('上传录音，选 MAGI-2，用批量生成，看到真实花费，选用�
   await uploadRecording(page, '你来了。');
   await expect(speech(page).getByText('自己上传', { exact: true })).toBeVisible(SLOW);
   await expect(speech(page)).toContainText('没有花费');
-  await expect(speech(page)).toContainText('自动用最新的');
+  await expect(speech(page)).toContainText('自动用录音');
 
   await pickMagi(page);
   await expect(panel(page)).toContainText('1080p · 一次 4–30 秒 · 最多 10 张参考图');
@@ -119,6 +127,184 @@ test('配音只是提示音、还有一个没出结果时，花钱之前再问�
   });
 });
 
+const UNCLEAR = '弄清上次的提交';
+const videosUrl = '**/api/segments/*/videos';
+
+test('没收到回答、其实已经提交成功，换了方式再点：先说明上次是哪一份、多少钱，再问要不要另外花', async ({
+  page,
+}) => {
+  const action = '抬起伞沿，没有收到回答';
+  await setStep(action, 'running');
+  await openReadyShot(page, { name: '没收到回答', action });
+  await pickMagi(page);
+  await panel(page).getByRole('radio', { name: /实时/ }).check();
+  await loseNextResponse(page, videosUrl, 'POST');
+  await pay(page).click();
+  const landed = panel(page).getByText('上次已经提交成功：MAGI-2（实时），2.50 元');
+  await expect(landed).toBeVisible();
+  await expect(landed).toBeInViewport();
+  await expect(records(page).getByRole('article')).toHaveCount(1);
+
+  await panel(page).getByRole('radio', { name: /批量/ }).check();
+  await expect(landed).toBeVisible();
+  await expect(pay(page)).toHaveText('花 1.50 元 生成视频（批量）');
+  await pay(page).click();
+  await answer(page, '还要再花 1.50 元', '仍然花 1.50 元 生成');
+  // 这次真的另外提交了一份批量的，和按钮上写的一样。
+  await expect(records(page).getByRole('article')).toHaveCount(2, SLOW);
+  await expect(records(page).getByText(/^MAGI-2（批量）/)).toContainText('1.50 元');
+  await expect(records(page).getByText(/^MAGI-2（实时）/)).toContainText('2.50 元');
+  await expect(landed).toHaveCount(0);
+});
+
+test('没收到回答、其实没有送到：弄清之前换了方式也不能提交；再试的还是原来那一份', async ({
+  page,
+}) => {
+  const action = '抬起伞沿，没有送到';
+  await setStep(action, 'running');
+  await openReadyShot(page, { name: '没有送到', action });
+  await pickMagi(page);
+  await panel(page).getByRole('radio', { name: /实时/ }).check();
+  await dropNextRequest(page, videosUrl);
+  await pay(page).click();
+  const unclear = panel(page).getByRole('region', { name: UNCLEAR });
+  await expect(unclear).toContainText('不确定上次有没有提交成功：MAGI-2（实时），2.50 元');
+  await expect(unclear).toBeInViewport();
+  await panel(page).getByRole('radio', { name: /批量/ }).check();
+  await expect(pay(page)).toHaveText('花 1.50 元 生成视频（批量）');
+  await expect(pay(page)).toBeDisabled();
+  await checkAccessibility(page, '不确定上次有没有提交成功');
+  await unclear.getByRole('button', { name: '再试上次那一份（MAGI-2（实时），2.50 元）' }).click();
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect(records(page)).toContainText('MAGI-2（实时）', SLOW);
+  await expect(records(page).getByRole('article')).toHaveCount(1);
+  await expect(unclear).toHaveCount(0);
+});
+
+test('没收到回答时可以不要那一份：没有送到的就能改交别的；其实已经提交成功的会说明', async ({
+  page,
+}) => {
+  const action = '抬起伞沿，不要那一份';
+  await setStep(action, 'running');
+  await openReadyShot(page, { name: '不要那一份', action });
+  await pickMagi(page);
+  await panel(page).getByRole('radio', { name: /实时/ }).check();
+  await dropNextRequest(page, videosUrl);
+  await pay(page).click();
+  const unclear = panel(page).getByRole('region', { name: UNCLEAR });
+  await unclear.getByRole('button', { name: '不要那一份了' }).click();
+  await expect(unclear).toHaveCount(0);
+  await panel(page).getByRole('radio', { name: /批量/ }).check();
+
+  // 服务器收下了，但是提交的回答和之后的读取都断了。
+  let offline = false;
+  await page.route('**/api/shots/*/jobs', (route) => (offline ? route.abort() : route.fallback()));
+  await page.route(videosUrl, async (route) => {
+    offline = true;
+    await route.fetch();
+    await route.abort();
+  });
+  await pay(page).click();
+  await expect(unclear).toContainText('MAGI-2（批量），1.50 元');
+  offline = false;
+  await unclear.getByRole('button', { name: '不要那一份了' }).click();
+  await expect(panel(page)).toContainText('上次已经提交成功：MAGI-2（批量），1.50 元');
+  await expect(records(page).getByRole('article')).toHaveCount(1);
+});
+
+test('默认的模型被别人换成会花钱的：提交之前要问；换了账户、上限变高都再问一次', async ({
+  page,
+}) => {
+  test.slow();
+  const action = '抬起伞沿，别人换了模型';
+  await setStep(action, 'running');
+  const { workId } = await openReadyShot(page, { name: '默认被换掉', action, budgetYuan: '5' });
+  const shot = page.url();
+  // 在作品设置里同意了，却没有保存，不算问过。
+  await openWorkSettings(page, '默认被换掉');
+  await choose(page.getByLabel('默认的视频模型'), 'MAGI-2');
+  await answer(page, '预算上限是 5.00 元', '用 MAGI-2');
+  await page.getByRole('link', { name: '生成记录' }).click();
+  await answer(page, '有未保存的修改', '离开，不保存');
+
+  const change = async (changes: object) => {
+    const url = `/api/works/${workId}`;
+    const { version } = await (await page.request.get(url)).json();
+    const response = await page.request.patch(url, {
+      headers: { origin: new URL(shot).origin },
+      data: { version, saveId: crypto.randomUUID(), ...changes },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+  };
+  await change({ videoModel: 'magi-2' });
+  await page.goto(shot);
+  await pay(page).click();
+  await answer(page, '预算上限是 5.00 元，从现在起也是真实花费的上限', '取消');
+  await expect(records(page).getByRole('article')).toHaveCount(0);
+  await pay(page).click();
+  await answer(page, 'MAGI-2 会真的花钱，要用它吗？', '花 1.50 元 生成');
+  await expect(records(page).getByRole('article')).toHaveCount(1, SLOW);
+  // 问过了，再交一份只问要不要再花一次。
+  await pay(page).click();
+  await answer(page, '还要再花 1.50 元', '取消');
+
+  await change({ budgetLimitCents: 500_000 });
+  await page.reload();
+  await pay(page).click();
+  // 只弹一个框，把两件事一起问完：连着弹两个，双击就会都点过去。
+  const question = await answer(page, '预算上限是 5000.00 元', '取消');
+  expect(question).toContain('两份都可能扣费');
+  await pay(page).click();
+  await answer(page, '预算上限是 5000.00 元', '仍然花 1.50 元 生成');
+  await expect(records(page).getByRole('article')).toHaveCount(2, SLOW);
+  await pay(page).click();
+  await answer(page, '还要再花 1.50 元', '取消');
+
+  const username = `m${crypto.randomUUID().slice(0, 8)}`;
+  const password = 'correct horse battery staple';
+  const created = await page.request.post('/api/members', {
+    headers: { origin: new URL(shot).origin },
+    data: { username, password },
+  });
+  expect(created.ok()).toBe(true);
+  await signInWithPassword(page, username, password);
+  await page.goto(shot);
+  await pay(page).click();
+  await answer(page, 'MAGI-2 会真的花钱，要用它吗？', '取消');
+  await expect(records(page).getByRole('article')).toHaveCount(2);
+});
+
+test('录音几乎没有声音：在录音旁边和花钱之前都提醒先听一遍，但不拦', async ({ page }) => {
+  await openReadyShot(page, { name: '没录上声音', text: '你来了。' });
+  await uploadRecording(
+    page,
+    '你来了。',
+    await makeRecording({ format: 'm4a', options: ['-af', 'volume=0'] }),
+  );
+  await expect(speech(page)).toContainText('几乎听不到声音，可能没有录上', SLOW);
+  await pickMagi(page);
+  await expect(panel(page)).toContainText('花钱之前请先听一遍');
+  await expect(pay(page)).toBeEnabled();
+  await uploadRecording(page, '你来了。');
+  await expect(panel(page)).not.toContainText('花钱之前请先听一遍', SLOW);
+});
+
+test('很长的、没有空格的错误信息不会撑出任务卡片', async ({ page }) => {
+  await openReadyShot(page, { name: '很长的错误' });
+  await page.route('**/api/shots/*/jobs', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    for (const job of body.jobs) Object.assign(job, { status: 'failed', problem: 'x'.repeat(600) });
+    await route.fulfill({ response, json: body });
+  });
+  await panel(page)
+    .getByRole('button', { name: /^生成视频/ })
+    .click();
+  const card = records(page).getByRole('article');
+  await expect(card).toContainText('xxxx');
+  expect(await card.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+});
+
 test('余额不足时暂停，告诉主人去充值，充值后自动继续；到期没做完不收费', async ({ page }) => {
   test.slow();
   const action = '抬起伞沿，余额不足';
@@ -135,7 +321,7 @@ test('余额不足时暂停，告诉主人去充值，充值后自动继续；�
   await expect(page.getByText('有生成任务等你处理。')).toHaveCount(0);
 
   await setStep(action, 'expired');
-  await expect(records(page)).toContainText('可以重新提交，或者改用实时', { timeout: 45_000 });
+  await expect(records(page)).toContainText('急用时可以改用实时', { timeout: 45_000 });
   await expect(records(page)).toContainText('没有花费，预算已释放');
 });
 
@@ -256,6 +442,10 @@ test('模型页：视频供应商停用之后，说明已经提交的照常完�
     }
     await route.fulfill({ response, json: settings });
   });
+  // 停用之前先问，写明还在排队的会结束。
+  await page.getByRole('button', { name: '更多操作' }).click();
+  await page.getByRole('menuitem', { name: '停用供应商' }).click();
+  await answer(page, '还在排队、没有发给供应商的会马上结束', '取消');
   await page.reload();
   await expect(page.getByText('停用之后不能再提交新的任务')).toBeVisible();
   await page.getByRole('button', { name: '更多操作' }).click();

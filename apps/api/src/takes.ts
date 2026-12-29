@@ -24,7 +24,8 @@ export interface LineTakes {
 
 /**
  * 每句台词的全部配音候选，以及现在用哪一个。选用过的一直用它，新的不会自动替换。
- * 没有选用时，自动用最新的、没有过期的，这样平常不用一句句去选。
+ * 没有选用时自动用没有过期的，这样平常不用一句句去选：先用自己上传的录音，再用生成的，都是新的在前。
+ * 录音不能被模拟的提示音自动换掉。
  */
 export async function readLineTakes(
   db: Kysely<Database>,
@@ -79,6 +80,7 @@ export async function readLineTakes(
             },
             simulated: row.simulated,
             uploaded: input.uploaded === true,
+            quiet: input.quiet === true,
             costCents: row.cost_cents,
             createdAt: row.created_at.toISOString(),
             text: input.text,
@@ -89,7 +91,9 @@ export async function readLineTakes(
       const selection = selections.get(line.id) ?? null;
       const current = selection
         ? takes.find((take) => take.jobId === selection.jobId)
-        : (takes.find((take) => !take.expired) ?? takes[0]);
+        : (takes.find((take) => take.uploaded && !take.expired) ??
+          takes.find((take) => !take.expired) ??
+          takes[0]);
       return [line.id, { takes, selection, current: current ?? null, detected }];
     }),
   );

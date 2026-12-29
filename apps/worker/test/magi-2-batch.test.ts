@@ -117,6 +117,23 @@ test('提交后没有收到回答，其实已经收到：用同一个键自动�
   expect(done.costCents).toBe(CENTS);
 });
 
+test('一直查不到结果、按扣费结束的，不能当成已经付费来重新下载，要接着查', async () => {
+  context.fake.state.batchProgress = ['running'];
+  await start();
+  const job = await submit();
+  await wait(job, 'submitted');
+  await stop();
+  await context.studio.db
+    .updateTable('jobs')
+    .set({ attempts: 5 })
+    .where('id', '=', job.id)
+    .execute();
+  expect((await act(job, 'stop-waiting', { charged: true })).statusCode).toBe(200);
+  const ended = await context.me.readJob(job.id);
+  expect(ended).toMatchObject({ canDownloadAgain: false, canResume: true });
+  expect((await act(ended, 'retry-download')).statusCode).toBe(409);
+});
+
 test('过了能放心再交的时间：标为状态不明，由人决定', async () => {
   context.fake.next('batch', ({ response }) => response.destroy(), 1000);
   await start();
@@ -546,6 +563,10 @@ test('填成还在做的别的批次：不用等它结束，马上能改填；�
   expect([same.statusCode, same.json().events.length]).toEqual([200, waiting.events.length]);
   expect((await act(job, 'resume', { providerJobId: latest.providerJobId })).statusCode).toBe(409);
   const changed = await act(job, 'resume', { providerJobId: own.id });
+  // 预算一直占着，没有释放过，不能说成“重新占用”。
+  const steps = messages(await context.me.readJob(job.id));
+  expect(steps).toContain('预算照旧占用');
+  expect(steps).not.toContain('重新占用');
   expect(changed.json()).toMatchObject({
     status: 'submitted',
     providerJobId: own.id,
@@ -632,15 +653,19 @@ test('在跑的时候换成另一个账户的密钥：编号留着，换回来�
   await wait(job, 'succeeded');
 });
 
-test.each<[string, number | null]>([
-  ['没有给时长', null],
-  ['给的时长比模型能生成的还长', 1e12],
-])('供应商%s：视频照样下载，按请求的时长结算并写明', async (_what, duration) => {
+test.each<[number | null, string]>([
+  [null, '供应商没有给时长'],
+  [0, '供应商没有给时长'],
+  // 没有超过模型能生成的，但和请求的差很多。
+  [30, '供应商说有 30 秒，和请求的差太多'],
+  [2, '供应商说有 2 秒，和请求的差太多'],
+  [1e12, '供应商说有 1000000000000 秒，和请求的差太多'],
+])('供应商给的时长是 %s：视频照样下载，按请求的时长结算并写明', async (duration, why) => {
   context.fake.state.outputDuration = duration;
   await start();
   const done = await wait(await submit(), 'succeeded');
   expect(costOf(done)).toEqual({ costCents: CENTS, costState: 'settled' });
-  expect(messages(done)).toContain('供应商没有给能用的时长，按请求的 5 秒结算 1.50 元');
+  expect(messages(done)).toContain(`${why}，按请求的 5 秒结算 1.50 元`);
   expect(messages(done)).toContain('文件实际');
 });
 

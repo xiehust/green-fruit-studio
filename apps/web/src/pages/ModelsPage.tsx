@@ -355,6 +355,14 @@ function ProviderDetail({
       });
       if (!confirmed) return;
     }
+    if (disable && isVideo) {
+      const confirmed = await confirm({
+        title: `停用${what.label}“${what.name}”？`,
+        body: '停用后不能再提交新的视频任务。还在排队、没有发给供应商的会马上结束，不花钱；已经提交的照常查询和下载。',
+        confirm: '停用',
+      });
+      if (!confirmed) return;
+    }
     setKept(null);
     await run(disable ? '停用' : '恢复', () =>
       api('POST', `${what.url}/${disable ? 'disable' : 'restore'}`),

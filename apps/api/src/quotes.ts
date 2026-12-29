@@ -81,6 +81,7 @@ export async function quoteVideo(
         quote: null,
         pending: NOTHING_PENDING.summary,
         simulatedSpeech: false,
+        quietSpeech: false,
         offers: [],
       },
     };
@@ -105,8 +106,10 @@ export async function quoteVideo(
     ...speechProblems,
     ...('problem' in access ? [access.problem] : []),
   ];
-  const simulatedSpeech =
-    !simulated && [...takes.values()].some(({ current }) => current?.simulated && !current.expired);
+  const inUse = [...takes.values()].flatMap(({ current }) =>
+    current && !current.expired ? [current] : [],
+  );
+  const simulatedSpeech = !simulated && inUse.some((take) => take.simulated);
   // 称呼和别名只影响提示词，提示词已经算在里面。只改了别名、提示词没有变时，报价仍然有效。
   const { names, ...content } = snapshot;
   const pending = simulated ? NOTHING_PENDING : await readPending(db, id);
@@ -142,6 +145,7 @@ export async function quoteVideo(
       quote: isReady ? { mode, cents, fingerprint, simulated } : null,
       pending: pending.summary,
       simulatedSpeech,
+      quietSpeech: inUse.some((take) => take.quiet),
       offers: isReady ? offers : [],
     },
   };

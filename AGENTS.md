@@ -34,7 +34,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 版本不匹配时返回 409 和最新内容 `latest`，里面要有这两项。
 - 编辑页用 `useVersionedForm` 和 `SaveSection`，照着 `EditWorkPage.tsx` 写，`send` 把收到的 `body` 原样发出去。`toChanges` 只返回和 `saved` 不同的字段，字段名与数据类型一致。遇到冲突时只有保存编号能证明是自己存的，不要比较内容去猜；宁可多提示一次，也不能悄悄覆盖。
 - 用了 `useVersionedForm` 或 `useCreate` 的页面，有未保存的内容时，点链接、后退或关闭页面都会先确认，不用另外写。`useCreate` 的第二个参数传表单现在的全部内容，没有表单时传 `null`。两个都不用的表单，自己调用 `useUnsaved`。
-- 新建和其他不能重复执行的请求，由界面带上 `requestId`，重试时不变；数据库用唯一约束保证只执行一次，重复请求返回第一次的结果。照着新建作品写（`NewWorkPage.tsx`、`useCreate.ts`、`routes/works.ts`）。没收到回答时，提示“不确定有没有成功”，不能说失败。
+- 新建和其他不能重复执行的请求，由界面带上 `requestId`，重试时不变；数据库用唯一约束保证只执行一次，重复请求返回第一次的结果。照着新建作品写（`NewWorkPage.tsx`、`useCreate.ts`、`routes/works.ts`）。没收到回答时，提示“不确定有没有成功”，不能说失败。花钱的请求用 `useSubmission`：没收到回答时，弄清那一份之前不能提交别的，再试也原样重发，因为服务器对同一个编号只认第一次的内容。要问人的事一次问完，不连着弹两个确认框，双击会把两个都点过去。
 - 界面的颜色、字号和圆角只写在 `apps/web/src/styles/tokens.css` 的变量里，深浅两色各一套，别处不写死颜色。改颜色后跑 `e2e/shell.test.ts`，它用 axe 在两种颜色下检查每个页面；新页面要加进去。
 - 点了会真的花钱的按钮用 `variant="paid"`，旁边写清金额和能不能取消；模拟的不能用它。生成视频用 `apps/web/src/generate/GeneratePanel.tsx`，不在页面里另写。
 - 按钮、输入框、下拉、菜单、确认框等用 `apps/web/src/ui/` 里的，不要在页面里另写。弹出层、下拉和确认框用的是 Base UI，焦点和键盘由它管。先问一句再做的事用 `useConfirm`，不用 `window.confirm`。`notify` 只说做好了，或者和当前页面无关的失败；要人处理的、不确定的和冲突，写在页面里。
@@ -62,7 +62,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 上传的剧本只用 `apps/api/src/script-file-thread.ts` 的 `readUploadedScript` 读：解析在单独的线程里，超过时间就结束。`script-files.ts` 限制解压后的大小、标签的个数和层数，并拒绝 DOCTYPE。
 - 用正则处理用户的文字之前先限制长度，不写连着的两段 `\s*`，也不在循环里反复找到行尾：接口服务只有一个线程，算几秒就会挡住所有人。加了新的，在 `script.test.ts` 的“特别长”里加一条。循环里找名字用 `mentionFinder`，不反复调用 `mentionedNames`；新的问题和办法会在 `breakdown-limits.test.ts` 里用到上限的拆分稿试一遍，编号里不要接上个数不定的内容。
 - 后台逐个处理任务时，一个出错就记日志、接着处理下一个，不能让它挡住别的。来自供应商的数字写库前要封顶。
-- 候选就是成功的任务，不另存一份。自己上传的录音也是一个成功的配音任务（`addRecording`），花费 0，`input.uploaded` 为真，和角色的音色没有关系。人上传的音频先用 `convertRecording` 转成 WAV，不直接保存原文件。选用（`selections`）和“继续用”的确认（`accepted_changes`）只增不改，都不影响 `version`。
+- 候选就是成功的任务，不另存一份。自己上传的录音也是一个成功的配音任务（`addRecording`），花费 0，`input.uploaded` 为真，和角色的音色没有关系。人上传的音频先用 `convertRecording` 转成 WAV，不直接保存原文件；同时转换几个、最多收几个都有上限，见 `routes/recordings.ts`。没有选用时，录音排在生成的配音前面。选用（`selections`）和“继续用”的确认（`accepted_changes`）只增不改，都不影响 `version`。
 - 有没有过期每次现算，不存状态：`compareSegments` 比较任务快照和现在的内容。镜头、场、定稿或作品加了会写进提示词、或会发给模型的字段时，也要加进去；换上或加进来的东西，把它自己的内容用 `within` 记下，否则确认之后再改不会提示。并在 `candidates.test.ts` 的两张表里各加一条：会过期的，和不该过期的（[ADR 0011](docs/adr/0011-expiry-is-computed-from-snapshots.md)）。
 - 接新的模型时实现 `VideoVendor` 或 `SpeechVendor`，登记在 `packages/models/src/registry.ts`，`simulated` 填 `false`。视频按任务自己的模型、生成方式和供应商（`provider_id`）处理，用 `videoModelOf` 和 `modeOf` 找，不能假定只有一个模型。照着 `packages/models/src/sand-ai` 写，并在 `test/support` 加一个按官方文档写的假服务器。模拟的花费和真实的分开算，界面上凡是模拟的金额都要写明“模拟，没有花钱”。
 - 示例作品的插画和“模拟画面”的标记由 `apps/worker/art` 里的程序画出，画好的图片提交进仓库。不要直接改图片：改程序，再执行 `npm run demo:draw`（用 Playwright 的 Chromium），把图片一起提交。只用自己写的画法，不放第三方图片。

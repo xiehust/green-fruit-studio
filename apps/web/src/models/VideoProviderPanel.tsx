@@ -129,7 +129,9 @@ export function VideoProviderPanel({
         <Problem text={problem} />
         {disabled && (
           <Notice tone="info">
-            <p>停用之后不能再提交新的任务。已经提交的照常查询和下载，因为可能已经花了钱。</p>
+            <p>
+              停用之后不能再提交新的任务，还在排队、没有发给供应商的也会结束。已经提交的照常查询和下载，因为可能已经花了钱。
+            </p>
           </Notice>
         )}
         <form

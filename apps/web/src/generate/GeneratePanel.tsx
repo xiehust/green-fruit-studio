@@ -16,6 +16,7 @@ import { formatPrice, formatYuan } from '../money.ts';
 import { PreviewDetails } from '../PreviewDetails.tsx';
 import { Problem } from '../Problems.tsx';
 import { ScenarioSelect } from '../ScenarioSelect.tsx';
+import { UnconfirmedNotice } from '../UnconfirmedNotice.tsx';
 import { Button } from '../ui/Button.tsx';
 import { useConfirm } from '../ui/Dialog.tsx';
 import { Notice } from '../ui/Notice.tsx';
@@ -23,6 +24,7 @@ import { Panel } from '../ui/Panel.tsx';
 import { useSubmission } from '../useSubmission.ts';
 import { ModeCards } from './ModeCards.tsx';
 import { ModelPicker } from './ModelPicker.tsx';
+import { useRealModelConfirm } from './useRealModelConfirm.ts';
 
 export interface GeneratePanelProps {
   segmentId: string;
@@ -31,6 +33,8 @@ export interface GeneratePanelProps {
   models: VideoModelOption[];
   preview: SegmentPreview;
   budget: Budget;
+  /** 全部任务，用来认出没收到回答的那次其实成功了。 */
+  jobs: readonly Job[];
   /** 正在进行的视频任务。 */
   running: readonly Job[];
   /** 上一次生成还等人处理。 */
@@ -47,6 +51,7 @@ export function GeneratePanel({
   workId,
   preview,
   budget,
+  jobs,
   running,
   unsettled,
   unsaved,
@@ -56,28 +61,34 @@ export function GeneratePanel({
   const [scenario, setScenario] = useState<Scenario>('success');
   /** 这一次改用的方式。没有改就用作品默认的。 */
   const [chosen, setChosen] = useState<VideoMode | null>(null);
-  const { submit, busy, problem } = useSubmission(`/api/segments/${segmentId}/videos`, onChanged);
+  const url = `/api/segments/${segmentId}/videos`;
+  const { submit, busy, problem, unconfirmed, blocked } = useSubmission(url, jobs, onChanged);
   const confirm = useConfirm();
+  const confirmReal = useRealModelConfirm(workId, budget.limitCents);
   const model = models.find(({ id }) => id === preview.videoModel);
   const modes = model?.modes.map(({ mode }) => mode) ?? [];
   const usual = preview.modelChoice.usualMode;
   const mode = chosen && modes.includes(chosen) ? chosen : usual;
   const offer = preview.offers.find((one) => one.mode === mode);
   const isReal = model !== undefined && !model.simulated;
-  const disabled = busy || unsaved || !offer || budget.limitCents === null;
+  const disabled = busy || blocked || unsaved || !offer || budget.limitCents === null;
 
   async function generate() {
-    if (!offer) return;
-    const risk = isReal && describeRisk(preview, offer.cents);
-    if (
-      risk &&
-      !(await confirm({ ...risk, confirm: `仍然花 ${formatYuan(offer.cents)} 生成`, paid: true }))
-    ) {
-      return;
-    }
+    if (!offer || !model) return;
+    const risk = isReal && describeRisk(preview, running, offer.cents);
+    const pay = `${risk ? '仍然' : ''}花 ${formatYuan(offer.cents)} 生成`;
+    // 默认的模型可能是别人、或者在别的浏览器里换的，所以提交之前也要问过。
+    const agree = await confirmReal(model, { risks: risk ? risk.body : '', confirm: pay });
+    if (!agree) return;
+    if (risk && !agree.asked && !(await confirm({ ...risk, confirm: pay, paid: true }))) return;
+    agree.remember();
     const { fingerprint } = offer;
     // 只有模拟模型能演示出问题时的样子。
-    await submit({ mode, fingerprint, ...(isReal ? {} : { scenario }) });
+    const price = formatPrice(offer.cents, model.simulated);
+    await submit(
+      { mode, fingerprint, ...(isReal ? {} : { scenario }) },
+      `${model.label}（${VIDEO_MODE_LABELS[mode]}），${price}`,
+    );
   }
 
   return (
@@ -117,6 +128,17 @@ export function GeneratePanel({
           </div>
         </Notice>
       )}
+      {isReal && preview.quietSpeech && (
+        <Notice tone="warning">
+          <p>
+            <strong>这一段用的录音里，有几乎听不到声音的。</strong>
+            可能没有录上，花钱之前请先听一遍。
+          </p>
+          <div className="actions">
+            <JumpButton to="speech">去听录音</JumpButton>
+          </div>
+        </Notice>
+      )}
       {preview.pending.count > 0 && (
         <Notice tone="warning">
           <p>
@@ -135,6 +157,7 @@ export function GeneratePanel({
       )}
       <BudgetSummary budget={budget} workId={workId} real={isReal} />
       <Problem text={problem} />
+      <UnconfirmedNotice unconfirmed={unconfirmed} busy={busy} />
       {unsettled && <Unsettled job={unsettled} />}
       {isReal && offer && (
         <p className="paid-note">
@@ -190,12 +213,14 @@ const describePending = ({ pending }: SegmentPreview) =>
   ` ${pending.count} 个任务（${pending.modes.map((mode) => VIDEO_MODE_LABELS[mode]).join('、')}）`;
 
 /** 明知道可能白花钱时，点了再问一次。 */
-function describeRisk(preview: SegmentPreview, cents: number) {
+function describeRisk(preview: SegmentPreview, running: readonly Job[], cents: number) {
+  // 还在本机排队的，发给供应商之前都能取消。
+  const canCancel = running.some((job) => !job.simulated && job.canCancel);
   const reasons = [
     preview.pending.paid > 0 &&
       `这一段有 ${preview.pending.paid} 个视频已经付费，只是还没有下载下来，先把它下载好就不用再花钱。`,
     preview.pending.count > 0 &&
-      `这一段还有${describePending(preview)}没有结果，提交之后都不能取消，两份都可能扣费。`,
+      `这一段还有${describePending(preview)}没有结果，${canCancel ? '还在排队的可以先到生成记录里取消，' : '提交之后都不能取消，'}两份都可能扣费。`,
     preview.simulatedSpeech && '配音只是模拟的提示音，生成出来的对白和口型都不能用。',
   ].filter((text) => text !== false);
   if (reasons.length === 0) return null;

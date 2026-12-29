@@ -203,15 +203,38 @@ export async function mixSpeech(
   );
 }
 
+/** 比这还轻，就几乎听不到。平常说话在 -35 到 -15 之间，没有录上声音的手机录音在 -60 以下。 */
+const QUIET_LUFS = -50;
+
+/** 有没有听得到的声音。按人耳听到的响度算，中间停顿不影响。 */
+async function isQuiet(path: string): Promise<boolean> {
+  const output = await run('ffmpeg', [
+    ...['-hide_banner', '-nostdin', '-v', 'error', '-protocol_whitelist', 'file', '-i', path],
+    // 每 0.4 秒量一次，很短的录音要补足长度才量得到。
+    ...['-af', 'apad=whole_dur=1,ebur128=metadata=1,ametadata=mode=print:key=lavfi.r128.I:file=-'],
+    ...['-f', 'null', '-'],
+  ]);
+  const last = [...output.matchAll(/^lavfi\.r128\.I=(.+)$/gm)].at(-1);
+  const loudness = Number(last?.[1]);
+  return !(loudness > QUIET_LUFS);
+}
+
+export type RecordingInfo = AudioVideoInfo & {
+  /** 几乎听不到声音，可能没有录上。照样收下，但要提醒。 */
+  quiet: boolean;
+};
+
 /** 录音能用的容器。别的格式连试都不试，例如会去读别的文件的播放列表。 */
 const RECORDING_DEMUXERS = 'wav,mp3,mov';
 const WRONG_FORMAT = `不是能识别的录音。请上传 ${RECORDING_FORMATS}`;
+/** 有的录音自己听着是好的，只是文件写得不规范，所以要写明怎么办。 */
+const RECORD_AGAIN = '请用手机的录音功能重新录，或者另存为 M4A 再传';
 
 /**
  * 把人上传的录音转成一段干净的 WAV：只取声音，去掉封面、位置等附带信息。返回转好之后的真实时长。
  * 转换时从头到尾解码一遍，中间有损坏就不收。
  */
-export async function convertRecording(path: string, output: string): Promise<AudioVideoInfo> {
+export async function convertRecording(path: string, output: string): Promise<RecordingInfo> {
   const input = [
     '-protocol_whitelist',
     'file',
@@ -252,7 +275,9 @@ export async function convertRecording(path: string, output: string): Promise<Au
     ],
     output,
   ).catch((error) => {
-    throw new UnsuitableMediaError('录音不完整或已损坏，不能从头播放到尾', { cause: error });
+    throw new UnsuitableMediaError(`录音不完整或已损坏，不能从头播放到尾。${RECORD_AGAIN}`, {
+      cause: error,
+    });
   });
   const info = await inspectAudioVideo(output);
   if (info.durationMs > maxMs) {
@@ -263,7 +288,8 @@ export async function convertRecording(path: string, output: string): Promise<Au
   const declaredMs = Number(format?.duration ?? 0) * 1000;
   const isExact = !format?.format_name?.split(',').includes('mp3');
   if (isExact && declaredMs - info.durationMs > DURATION_TOLERANCE_MS) {
-    throw incomplete('文件自己写的', Math.round(declaredMs), info.durationMs);
+    const { message } = incomplete('文件自己写的', Math.round(declaredMs), info.durationMs);
+    throw new UnsuitableMediaError(`${message}。${RECORD_AGAIN}`);
   }
-  return info;
+  return { ...info, quiet: await isQuiet(output) };
 }

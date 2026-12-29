@@ -58,6 +58,21 @@ test('带封面的 M4A 是录音，不是视频', async () => {
   expect((await convert(await readFile(at('covered.m4a')))).info.contentType).toBe('audio/wav');
 });
 
+test.each<[string, boolean, { seconds?: number; options?: string[] }]>([
+  ['平常的音量', false, {}],
+  ['轻声说话', false, { options: ['-af', 'volume=-20dB'] }],
+  ['很短的一个字', false, { seconds: 0.35 }],
+  [
+    '大部分时间在停顿',
+    false,
+    { seconds: 10, options: ['-af', "volume='if(lt(t,9),0,1)':eval=frame"] },
+  ],
+  ['没有录上声音', true, { options: ['-af', 'volume=0'] }],
+  ['只有很轻的底噪', true, { options: ['-af', 'volume=-50dB'] }],
+])('几乎没有声音的录音照样收下，但要标出来：%s', async (_what, quiet, options) => {
+  expect((await convert(await makeRecording(options))).info.quiet).toBe(quiet);
+});
+
 test('太长、太短、截断、不是录音的都不收，说清楚要什么', async () => {
   const reasonOf = async (bytes: Buffer | string) => {
     const error = await convert(bytes).then(
@@ -70,7 +85,8 @@ test('太长、太短、截断、不是录音的都不收，说清楚要什么',
   expect(await reasonOf(await makeRecording({ seconds: 31 }))).toContain('最多 30 秒');
   expect(await reasonOf(await makeRecording({ seconds: 0.1 }))).toContain('太短');
   const wav = await makeRecording({ seconds: 4 });
-  expect(await reasonOf(wav.subarray(0, wav.length / 2))).toContain('不完整');
+  // 自己听着可能是好的，所以要写明怎么办。
+  expect(await reasonOf(wav.subarray(0, wav.length / 2))).toMatch(/不完整.*另存为 M4A 再传/);
   const m4a = await makeRecording({ format: 'm4a', seconds: 4 });
   expect(await reasonOf(m4a.subarray(0, m4a.length / 2))).toContain('WAV、MP3 或 M4A');
   expect(await reasonOf(await makeImage())).toContain('WAV、MP3 或 M4A');

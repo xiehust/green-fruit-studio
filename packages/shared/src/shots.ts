@@ -342,6 +342,8 @@ export interface SegmentPreview {
   pending: { count: number; modes: VideoMode[]; paid: number };
   /** 会真的花钱，但配音只是模拟的提示音，对白和口型都不能用。 */
   simulatedSpeech: boolean;
+  /** 用着的录音里，有几乎听不到声音的，可能没有录上。 */
+  quietSpeech: boolean;
   /** 没有问题时，每种生成方式的报价，默认的在前。quote 是其中默认的那个。 */
   offers: VideoOffer[];
 }

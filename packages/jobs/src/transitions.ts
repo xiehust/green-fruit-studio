@@ -792,9 +792,20 @@ export const confirmCancelled = (db: Db, sent: Sent) =>
     set: { provider_status: null, ...RELEASED },
   });
 
+type Ended = Pick<Selectable<Database['jobs']>, 'kind' | 'status' | 'cost_state' | 'stopped_at'>;
+/**
+ * 视频已经付费，但没有下载下来，人决定不要了，见 giveUpResult。供应商那里可能还有，所以之后还能重新下载。
+ * 一直查不到结果、由人结束的不算，它还没有真正结算，要用 resumeWaiting 接着查。
+ */
+export const isGivenUp = ({ kind, status, cost_state, stopped_at }: Ended) =>
+  kind === 'video' && status === 'failed' && cost_state === 'settled' && stopped_at === null;
+const GIVEN_UP = sql<boolean>`(kind = 'video' and cost_state = 'settled' and stopped_at is null)`;
+
+/** 钱已经花了，所以费用不变，只重新下载。 */
 export const retryDownload = (db: Db, id: string, userId: string) =>
   move(db, id, {
-    from: ['download_failed'],
+    from: ['download_failed', 'failed'],
+    onlyIf: sql<boolean>`(status = 'download_failed' or ${GIVEN_UP})`,
     to: 'downloading',
     message: '再试一次',
     set: FRESH,
@@ -835,7 +846,7 @@ export async function acceptReceived(
   }
 }
 
-/** 人确认结果不能用。钱已经花了，所以费用照记；收到的内容还留着，不删。 */
+/** 人确认结果不能用，或者不想再等下载。钱已经花了，所以费用照记；收到的内容还留着，不删。 */
 export const giveUpResult = (db: Db, job: { id: string; costCents: number }, userId: string) =>
   move(db, job.id, {
     from: ['download_failed'],
@@ -874,22 +885,31 @@ export const stopWaiting = (
   });
 
 /**
- * 由人结束的视频任务，接着查。人填的编号可能填错，所以还在等的时候也能改填。钱可能已经花了，所以重新占用预计费用，不检查上限；有了结果再按实际
- * 用量结算。没有编号的要填一个。
+ * 由人结束的视频任务，接着查。人填的编号可能填错，所以还在等的时候也能改填。钱可能已经花了，所以重新
+ * 占用预计费用，不检查上限；有了结果再按实际用量结算。没有编号的要填一个。
  */
 export const resumeWaiting = (
   db: Db,
-  job: { id: string; estimatedCents: number; providerJobId: string | null },
+  job: {
+    id: string;
+    status: JobStatus;
+    estimatedCents: number;
+    providerJobId: string | null;
+  },
   /** 改填的编号，以及现在的密钥属于哪个账户。不填就接着查原来的。 */
   claim: { providerJobId: string; account: string | null } | null,
   userId: string,
-) =>
-  move(db, job.id, {
-    from: ['failed', 'cancelled', ...(claim ? (['submitted'] as const) : [])],
+) => {
+  // 还在等的，预算一直占着，没有释放过。
+  const isWaiting = job.status === 'submitted';
+  return move(db, job.id, {
+    from: isWaiting ? (claim ? ['submitted'] : []) : ['failed', 'cancelled'],
     onlyIf: sql<boolean>`(stopped_at is not null or claimed)`,
     providerJobId: job.providerJobId,
     to: 'submitted',
-    message: `接着查询编号 ${claim?.providerJobId ?? job.providerJobId}，重新占用预算 ${yuan(job.estimatedCents)}`,
+    message: isWaiting
+      ? `改填编号 ${claim?.providerJobId}，接着查询。预算照旧占用 ${yuan(job.estimatedCents)}`
+      : `接着查询编号 ${claim?.providerJobId ?? job.providerJobId}，重新占用预算 ${yuan(job.estimatedCents)}`,
     set: {
       ...(claim
         ? {
@@ -908,6 +928,7 @@ export const resumeWaiting = (
     },
     userId,
   });
+};
 
 /** 人对“状态不明”的决定。三种都不会自动重新提交。 */
 export function resolveUnknown(

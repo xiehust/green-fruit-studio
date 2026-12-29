@@ -8,7 +8,7 @@ import {
 } from '@green-fruit/models';
 import type { Job, JobKind, JobResult, TextTokens } from '@green-fruit/shared';
 import type { Kysely, Selectable } from 'kysely';
-import { isOverdue, isStuck, type ReceivedInfo } from './transitions.ts';
+import { isGivenUp, isOverdue, isStuck, type ReceivedInfo } from './transitions.ts';
 
 /** 按条件读取任务，新的在前，附带全部步骤和结果。 */
 export async function readJobs(
@@ -69,6 +69,7 @@ export async function readJobs(
 
   return rows.map((row) => ({
     id: row.id,
+    requestId: row.request_id,
     kind: row.kind,
     simulated: row.simulated,
     uploaded: row.model === RECORDING_MODEL.model,
@@ -93,6 +94,7 @@ export async function readJobs(
         row.status === 'cancelled' ||
         // 编号是人填的，可能填错，不用等查完才能改。
         row.status === 'submitted'),
+    canDownloadAgain: row.status === 'download_failed' || isGivenUp(row),
     whereToFindId: whereToFindId(row),
     shotNumber: row.shot_number,
     shotId: row.shot_id,

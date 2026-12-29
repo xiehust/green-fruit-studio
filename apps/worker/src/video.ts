@@ -161,7 +161,12 @@ export async function pollVideo(context: Context, job: JobRow, vendor: VideoVend
       // 没有给用量时，视频也已经在了，不能因此丢掉它：按请求的时长结算，并写明。
       const usage = isKnown ? status.usage : requestedUsage(job);
       const cents = modeOf(model, job.video_mode).cents(usage);
-      const basis = isKnown ? undefined : `供应商没有给能用的时长，按请求的 ${usage.seconds} 秒`;
+      const said = Number(status.usage?.seconds);
+      const why =
+        said > 0 && Number.isFinite(said)
+          ? `供应商说有 ${said} 秒，和请求的差太多`
+          : '供应商没有给时长';
+      const basis = isKnown ? undefined : `${why}，按请求的 ${usage.seconds} 秒`;
       const started = await transitions.startDownloading(db, job, cents, basis);
       if (started && !signal.aborted) {
         await download(context, { ...job, status: 'downloading', attempts: 0 }, vendor, status);
@@ -232,13 +237,16 @@ const isOtherAccount = (job: JobRow, vendor: VideoVendor) =>
 const OTHER_ACCOUNT =
   '提交之后换过密钥，现在的密钥查不到这个任务，它可能属于另一个账户。请换回原来的密钥，会自动接着查';
 
+/** 供应商说的时长和请求的相差不超过这么多秒，才照它结算。 */
+const USAGE_TOLERANCE_SECONDS = 1;
+
 /**
- * 用量来自供应商，可能缺失，也可能离谱。比模型能生成的还长，就不能拿来结算：金额会占满预算，
- * 太大时还存不进数据库，任务就一直卡在那里。缺了也不能当成 0。
+ * 用量来自供应商，可能缺失，也可能不对。每次都写明了要多长，所以差得多就不能拿来结算：请求 5 秒却按
+ * 30 秒算，会平白占掉预算；太大时还存不进数据库，任务就一直卡在那里。缺了也不能当成 0。
  */
 const isUsage = (job: JobRow, usage: Partial<VideoUsage> | undefined): usage is VideoUsage =>
   Number(usage?.seconds) > 0 &&
-  Number(usage?.seconds) <= (videoModelOf(job)?.capabilities.maxSeconds ?? 0) &&
+  Math.abs(Number(usage?.seconds) - requestedUsage(job).seconds) <= USAGE_TOLERANCE_SECONDS &&
   Number.isInteger(usage?.images) &&
   Number(usage?.images) >= 0;
 

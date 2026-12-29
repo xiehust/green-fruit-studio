@@ -1,4 +1,5 @@
 import type { VideoMode, VideoModelOption } from '@green-fruit/shared';
+import { useEffect, useRef } from 'react';
 import { Segmented } from '../ui/Field.tsx';
 import { Select } from '../ui/Select.tsx';
 import { useRealModelConfirm } from './useRealModelConfirm.ts';
@@ -8,6 +9,7 @@ import { describeModel, UnavailableModels } from './VideoModels.tsx';
 export function VideoDefaults({
   workId,
   limitCents,
+  savedModel,
   models,
   videoModel,
   videoMode,
@@ -16,6 +18,8 @@ export function VideoDefaults({
   workId: string;
   /** 已经保存的预算上限。 */
   limitCents: number | null;
+  /** 已经保存的默认模型。 */
+  savedModel: string;
   models: VideoModelOption[];
   videoModel: string;
   videoMode: VideoMode;
@@ -23,8 +27,18 @@ export function VideoDefaults({
 }) {
   const current = models.find(({ id }) => id === videoModel);
   const confirmReal = useRealModelConfirm(workId, limitCents);
+  /** 同意了、还没有保存。没有保存就离开，不算问过。 */
+  const agreed = useRef<{ model: string; remember: () => void } | null>(null);
+  useEffect(() => {
+    if (agreed.current?.model !== savedModel) return;
+    agreed.current.remember();
+    agreed.current = null;
+  }, [savedModel]);
   const pick = async (next: string) => {
-    if (await confirmReal(models.find(({ id }) => id === next))) onChange({ videoModel: next });
+    const agree = await confirmReal(models.find(({ id }) => id === next));
+    if (!agree) return;
+    agreed.current = { model: next, remember: agree.remember };
+    onChange({ videoModel: next });
   };
   const mode = current?.modes.find((one) => one.mode === videoMode);
   return (

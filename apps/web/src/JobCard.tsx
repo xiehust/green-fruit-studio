@@ -71,8 +71,11 @@ function explain(job: Job, workerRunning: boolean): string {
         : `视频已经生成，但没有下载下来：${job.problem}。重新下载不会再花钱。`;
     case 'failed':
       if (job.stopped) return `${job.problem}。`;
+      if (job.canDownloadAgain) {
+        return `${job.problem}。供应商那里可能还有，想要的话可以重新下载，不会再花钱。`;
+      }
       if (job.claimed) return `${job.problem}。编号是你填的，如果填错了，可以改填之后接着查。`;
-      return `${job.problem}。${job.costState === 'released' ? '没有花钱，修改后可以再提交。' : ''}`;
+      return `${job.problem}。${job.costState === 'released' ? '没有花钱，可以原样或修改后再提交。' : ''}`;
     case 'cancelled':
       return '已经取消。';
     case 'succeeded':
@@ -184,7 +187,7 @@ export function JobCard({
       {job.canStopWaiting && <StopWaiting job={job} onChanged={onChanged} />}
       {job.canResume && <Resume job={job} onChanged={onChanged} />}
       <Problem text={problem} />
-      {(job.canCancel || job.status === 'download_failed') && (
+      {(job.canCancel || job.canDownloadAgain) && (
         <div className="actions">
           {job.canCancel && (
             <Button
@@ -196,7 +199,7 @@ export function JobCard({
               取消
             </Button>
           )}
-          {job.status === 'download_failed' && (
+          {job.canDownloadAgain && (
             <Button
               size="small"
               icon={RotateCw}
@@ -429,7 +432,10 @@ function DecideReceived({ job, onChanged }: { job: Job; onChanged: () => Promise
             void decide(
               {
                 title: '确认不要这次的结果？',
-                body: `${cost}，不能再改。之后可以重新生成，会另外算一次花费。`,
+                body:
+                  job.kind === 'video'
+                    ? `${cost}。之后又想要，可以回来重新下载，不会再花钱；重新生成会另外算一次花费。`
+                    : `${cost}，不能再改。之后可以重新生成，会另外算一次花费。`,
                 confirm: '不要，结束任务',
                 danger: true,
               },
@@ -529,7 +535,7 @@ function ResolveUnknown({ job, onChanged }: { job: Job; onChanged: () => Promise
             void confirmed(
               {
                 title: '确认供应商已经扣费，但结果找不回来？',
-                body: `会按 ${amount} 记账，不能再改。`,
+                body: `会按 ${amount} 记账。${job.kind === 'video' ? '之后又找到了，可以填上编号接回来，会按实际用量重新结算。' : '不能再改。'}`,
                 confirm: '已经扣费，记账',
                 danger: true,
               },

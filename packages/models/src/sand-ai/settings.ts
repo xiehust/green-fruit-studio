@@ -82,5 +82,5 @@ export function downloadProblem(value: string, runtime: ModelRuntime): string | 
     (domain) => host === domain || host.endsWith(`.${domain}`),
   );
   if (known) return null;
-  return `供应商给的下载地址在 ${host}，不在允许的域名里，没有下载。请到官方文档或控制台核对，确认是它的域名之后，在服务器的环境变量 SAND_AI_DOWNLOAD_DOMAINS 里加上，重新启动后台任务进程，再重新下载。重新下载不会再花钱`;
+  return `供应商给的下载地址在 ${host}，不在允许的域名里，没有下载。请到官方文档或控制台核对，确认是它的域名之后，在服务器的环境变量 SAND_AI_DOWNLOAD_DOMAINS 里加上，重新启动后台任务进程，再重新下载`;
 }

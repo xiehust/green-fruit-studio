@@ -5,11 +5,13 @@ export {
   describeAudioVideo,
   inspectAudioVideo,
   mixSpeech,
+  type RecordingInfo,
   requireFfmpeg,
   runFfmpeg,
   UnsuitableMediaError,
 } from './audio-video.ts';
 export { fitImage, inspectImage, UnsuitableImageError } from './image.ts';
+export { limitConcurrency } from './limit.ts';
 export {
   type ByteRange,
   createDiskMediaStore,

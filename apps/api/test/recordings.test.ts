@@ -1,4 +1,6 @@
 import { readdir } from 'node:fs/promises';
+import { request } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import type { Shot, ShotJobs } from '@green-fruit/shared';
 import { afterEach, beforeEach, expect, test } from 'vitest';
@@ -156,4 +158,89 @@ test('没有登录、来自别的网站时不能上传', async () => {
   const crossSite = await post({ origin: 'https://evil.example' }, Object.fromEntries(me.cookies));
   expect(crossSite.statusCode).toBe(403);
   expect((await lineOf(shot)).takes).toEqual([]);
+});
+
+test('没有选用过时，录音不会被后来生成的提示音自动换掉；台词改了，录音不能用才换', async () => {
+  const { shot } = await me.newReadyShot({ texts: ['你来了。'] });
+  await me.speak(shot.id);
+  await completeJobs(studio);
+  await upload(shot, await makeRecording());
+  const recorded = await lineOf(shot);
+  expect(recorded.currentId).toBe(recorded.takes[0]?.jobId);
+  await me.speak(shot.id);
+  await completeJobs(studio);
+  const after = await lineOf(shot);
+  expect(after.takes.map(({ uploaded }) => uploaded)).toEqual([false, true, false]);
+  expect(after.currentId).toBe(recorded.currentId);
+  expect(after.take).not.toBeNull();
+  // 两段录音时用新的。
+  await upload(shot, await makeRecording());
+  const newest = await lineOf(shot);
+  expect(newest.currentId).toBe(newest.takes[0]?.jobId);
+
+  await saveText(shot, '你终于来了。');
+  await me.speak(shot.id);
+  await completeJobs(studio);
+  const changed = await lineOf(shot);
+  expect(changed.takes.find(({ jobId }) => jobId === changed.currentId)?.uploaded).toBe(false);
+});
+
+test('几乎没有声音的录音照样收下，在候选和报价里提醒；换上正常的就不再提醒', async () => {
+  const { shot } = await me.newReadyShot({ texts: ['你来了。'] });
+  const silent = await makeRecording({ options: ['-af', 'volume=0'] });
+  expect((await upload(shot, silent)).statusCode).toBe(204);
+  expect((await lineOf(shot)).takes[0]).toMatchObject({ uploaded: true, quiet: true });
+  const { quietSpeech, quote } = await me.preview(shot);
+  expect([quietSpeech, quote !== null]).toEqual([true, true]);
+  await upload(shot, await makeRecording());
+  expect((await lineOf(shot)).takes[0]?.quiet).toBe(false);
+  expect((await me.preview(shot)).quietSpeech).toBe(false);
+});
+
+test('同时传很多个：收下的都成功，太多的马上拒绝；传完之后又能传', async () => {
+  const { shot } = await me.newReadyShot({ texts: ['你来了。'] });
+  const bytes = await makeRecording();
+  const { fingerprint } = await lineOf(shot);
+  const all = await Promise.all(
+    Array.from({ length: 30 }, () => upload(shot, bytes, { fingerprint })),
+  );
+  const accepted = all.filter(({ statusCode }) => statusCode === 204).length;
+  const refused = all.filter(({ statusCode }) => statusCode !== 204);
+  expect(accepted).toBeGreaterThanOrEqual(1);
+  expect(refused.length).toBeGreaterThan(0);
+  for (const { statusCode, body } of refused) {
+    // 第一个传好之后报价就变了，之后收到的要看过最新的再传。
+    expect([409, 429]).toContain(statusCode);
+    if (statusCode === 429) expect(body).toContain('同时上传的录音太多');
+  }
+  expect(refused.some(({ statusCode }) => statusCode === 429)).toBe(true);
+  expect((await upload(shot, bytes)).statusCode).toBe(204);
+  expect(await readdir(join(studio.mediaDirectory, '.tmp'))).toEqual([]);
+});
+
+test('传到一半断开的，名额会还回来', async () => {
+  const { shot } = await me.newReadyShot({ texts: ['你来了。'] });
+  const { lineId, fingerprint } = await lineOf(shot);
+  await studio.app.listen({ host: '127.0.0.1', port: 0 });
+  const { port } = studio.app.server.address() as AddressInfo;
+  const cookie = [...me.cookies].map(([name, value]) => `${name}=${value}`).join('; ');
+  for (let count = 0; count < 15; count += 1) {
+    const upload = request({
+      ...{ host: '127.0.0.1', port, method: 'POST' },
+      path: `/api/lines/${lineId}/recordings?requestId=${crypto.randomUUID()}&fingerprint=${fingerprint}`,
+      headers: {
+        ...{ origin: ORIGIN, cookie, 'content-length': 100_000 },
+        'content-type': 'application/octet-stream',
+      },
+    });
+    upload.on('error', () => {});
+    upload.write(Buffer.alloc(1000));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const closed = new Promise((resolve) => upload.on('close', resolve));
+    upload.destroy();
+    await closed;
+  }
+  await expect
+    .poll(async () => (await upload(shot, await makeRecording())).statusCode, { timeout: 5000 })
+    .toBe(204);
 });

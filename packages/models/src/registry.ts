@@ -63,6 +63,8 @@ export interface SpeechInput {
   voiceId: string;
   /** 自己上传的录音。 */
   uploaded?: true;
+  /** 上传的录音几乎听不到声音，可能没有录上。只用来提醒。 */
+  quiet?: true;
   characterId: string;
   scenario: Scenario;
 }

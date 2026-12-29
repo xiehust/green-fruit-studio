@@ -29,6 +29,7 @@ import { Problem } from './Problems.tsx';
 import { RefreshProblem } from './RefreshProblem.tsx';
 import { ScenarioSelect } from './ScenarioSelect.tsx';
 import { describeSelection, SelectButton } from './SelectButton.tsx';
+import { UnconfirmedNotice } from './UnconfirmedNotice.tsx';
 import { RecordingRules, UploadRecording } from './UploadRecording.tsx';
 import { Badge } from './ui/Badge.tsx';
 import { Button } from './ui/Button.tsx';
@@ -180,6 +181,7 @@ function Production({
         models={models}
         preview={preview.latest}
         budget={jobs.latest.budget}
+        jobs={jobs.latest.jobs}
         running={running}
         unsettled={unsettled}
         unsaved={unsaved}
@@ -238,9 +240,15 @@ function SpeechCard({
   onSubmitted: () => Promise<void>;
 }) {
   const [scenario, setScenario] = useState<Scenario>('success');
-  const { submit, busy, problem } = useSubmission(`/api/shots/${shot.id}/speech`, onSubmitted);
+  const {
+    submit,
+    busy,
+    problem,
+    unconfirmed,
+    blocked: isUnclear,
+  } = useSubmission(`/api/shots/${shot.id}/speech`, jobs.jobs, onSubmitted);
   const noBudget = jobs.budget.limitCents === null;
-  const blocked = busy || unsaved || noBudget;
+  const blocked = busy || isUnclear || unsaved || noBudget;
   const rows = shot.lines.flatMap((line) => {
     const speech = jobs.lines.find((one) => one.lineId === line.id);
     const name = characters.find((one) => one.id === line.characterId)?.name ?? '';
@@ -260,10 +268,13 @@ function SpeechCard({
   // 视频没有过期时，过期的配音可以先放着。
   const settled = jobs.candidates.length > 0 && !expiredCandidate(jobs);
   const speak = (chosen: typeof rows) =>
-    submit({
-      scenario,
-      lines: chosen.map(({ speech: { lineId, fingerprint } }) => ({ lineId, fingerprint })),
-    });
+    submit(
+      {
+        scenario,
+        lines: chosen.map(({ speech: { lineId, fingerprint } }) => ({ lineId, fingerprint })),
+      },
+      `${chosen.length} 句配音，${priceOf(chosen)}`,
+    );
 
   return (
     <Panel id="speech" tabIndex={-1} aria-label="配音" title="配音">
@@ -323,6 +334,7 @@ function SpeechCard({
         })}
       </ul>
       <Problem text={problem} />
+      <UnconfirmedNotice unconfirmed={unconfirmed} busy={busy} />
       <div className="actions submit">
         {missing.length > 0 && (
           <Button
@@ -388,7 +400,9 @@ function Takes({
             已选用
           </Badge>
         )}
-        {take === current && !selection && !take.expired && <Badge tone="ok">自动用最新的</Badge>}
+        {take === current && !selection && !take.expired && (
+          <Badge tone="ok">{take.uploaded ? '自动用录音' : '自动用最新的'}</Badge>
+        )}
         {take.uploaded && <Badge icon={Upload}>自己上传</Badge>}
         {take.expired && (
           <Badge tone="warn" icon={History}>
@@ -396,6 +410,9 @@ function Takes({
           </Badge>
         )}
         <MediaPlayer result={take.result} label={`${nameOf(take)}：${text}`} />
+        {take.quiet && (
+          <span className="warning-text">几乎听不到声音，可能没有录上。用它之前请先听一遍</span>
+        )}
         <span className="muted">
           {!take.uploaded && `${take.voice}，`}
           {new Date(take.createdAt).toLocaleString('zh-CN')}，

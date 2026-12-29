@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import {
   createDiskMediaStore,
   inspectAudioVideo,
+  limitConcurrency,
   type MediaStore,
   runFfmpeg,
 } from '@green-fruit/media';
@@ -13,7 +14,6 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { cutOut, type Layer } from '../src/simulated/cut-out.ts';
 import { compose } from '../src/simulated/picture.ts';
 import { renderVideo } from '../src/simulated/render.ts';
-import { limitConcurrency } from '../src/simulated.ts';
 
 // 每个用例都要运行几次 FFmpeg，机器忙的时候比较慢。
 vi.setConfig({ testTimeout: 60_000 });

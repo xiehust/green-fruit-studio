@@ -117,6 +117,7 @@ function WorkEditor({ loaded, models }: { loaded: Work; models: VideoModelOption
         <VideoDefaults
           workId={loaded.id}
           limitCents={editor.saved.budgetLimitCents}
+          savedModel={editor.saved.videoModel}
           models={models}
           videoModel={editor.form.videoModel}
           videoMode={editor.form.videoMode}

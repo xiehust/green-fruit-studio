@@ -1,7 +1,9 @@
 import type { Database } from '@green-fruit/db';
 import {
+  DEFAULT_VIDEO_MODEL_ID,
   findVideoModel,
   VIDEO_MODELS,
+  type VideoModel,
   type VideoModeSpec,
   videoModelId,
 } from '@green-fruit/models';
@@ -13,6 +15,17 @@ import {
 } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
 import { ApiError } from './errors.ts';
+
+/** 作品默认的视频模型和生成方式。模型已经没有了，就按新作品的默认模型算。 */
+export async function readVideoDefaults(db: Kysely<Database>, workId: string) {
+  const { video_model, video_mode } = await db
+    .selectFrom('works')
+    .select(['video_model', 'video_mode'])
+    .where('id', '=', workId)
+    .executeTakeFirstOrThrow();
+  const fallback = findVideoModel(DEFAULT_VIDEO_MODEL_ID) as VideoModel;
+  return { videoModel: findVideoModel(video_model) ?? fallback, videoMode: video_mode };
+}
 
 /** 全部视频模型，以及现在能不能选。 */
 export const readVideoModels = (

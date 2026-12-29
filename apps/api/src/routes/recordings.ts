@@ -5,6 +5,7 @@ import type { Database } from '@green-fruit/db';
 import { addRecording, type ResultFile } from '@green-fruit/jobs';
 import {
   convertRecording,
+  limitConcurrency,
   type MediaStore,
   StorageFullError,
   UnsuitableMediaError,
@@ -20,12 +21,32 @@ import { ApiError } from '../errors.ts';
 import { quoteSpeech } from '../quotes.ts';
 import { idParamsSchema } from './settings.ts';
 
+/** 同时转换几段录音，每段要开几个 FFmpeg。其余的排队。 */
+const MAX_CONVERTING = 3;
+/** 连同排队的，最多同时收几个。每个都占着内存里的整个文件，所以多的不收。 */
+const MAX_UPLOADS = 12;
+
 /** 给一句台词上传自己的录音，成为它的一个配音候选。 */
 export function recordingRoutes(
   app: FastifyInstance,
   { db, media }: { db: Kysely<Database>; media: MediaStore },
 ) {
+  const convert = limitConcurrency(MAX_CONVERTING);
+  let uploading = 0;
   app.register(async (uploads) => {
+    // 在读入文件之前就数，否则多的文件还是会占内存。登录已经先查过。
+    uploads.addHook('onRequest', async (_request, reply) => {
+      if (uploading >= MAX_UPLOADS) {
+        // 用 429，不用 5xx：界面把 5xx 当作“不确定有没有成功”，而这里确定没有保存。
+        const message = '同时上传的录音太多，请等前面的传好再试';
+        throw new ApiError(429, 'too_many_uploads', message);
+      }
+      uploading += 1;
+      // 中途断开的也会触发，所以名额一定会还回来。
+      reply.raw.once('close', () => {
+        uploading -= 1;
+      });
+    });
     // 录音直接放在请求内容里。类型固定，因为浏览器按扩展名填写的类型不可信。
     uploads.addContentTypeParser(
       'application/octet-stream',
@@ -52,10 +73,16 @@ export function recordingRoutes(
       const text = shot.lines.find((one) => one.id === lineId)?.text;
       if (!quote || text === undefined || quote.fingerprint !== fingerprint) throw changed();
 
+      const body = request.body;
+      const { quiet, ...file } = await convert(
+        () => store(media, body),
+        new AbortController().signal,
+      );
       const input: SpeechInput = {
         text,
         voiceId: '',
         uploaded: true,
+        ...(quiet ? { quiet } : {}),
         characterId: line.character_id,
         scenario: 'success',
       };
@@ -66,7 +93,7 @@ export function recordingRoutes(
         shot,
         lineId,
         input,
-        file: await store(media, request.body),
+        file,
       }).catch((error) => {
         // 核对之后、写入之前，这句台词刚好被删掉了。
         throw violatesForeignKey(error) ? changed() : error;
@@ -77,7 +104,7 @@ export function recordingRoutes(
 }
 
 /** 转成 WAV 并写好文件。之后写库出错时多出的文件，由 media:clean 清理。 */
-async function store(media: MediaStore, bytes: Buffer): Promise<ResultFile> {
+async function store(media: MediaStore, bytes: Buffer): Promise<ResultFile & { quiet: boolean }> {
   const directory = await media.createTemporary();
   try {
     const source = join(directory, 'recording');

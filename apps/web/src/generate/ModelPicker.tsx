@@ -32,12 +32,14 @@ export function ModelPicker({
     const videoModel = value || null;
     if (busy || videoModel === own) return;
     const next = models.find(({ id }) => id === (videoModel ?? workDefault));
-    if (!(await confirmReal(next))) return;
+    const agree = await confirmReal(next);
+    if (!agree) return;
     await run('换模型', async () => {
       try {
         await api('POST', `/api/segments/${segmentId}/video-model`, {
           body: { videoModel, replaces: own },
         });
+        agree.remember();
       } finally {
         await onChanged();
       }
