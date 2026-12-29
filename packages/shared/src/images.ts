@@ -11,6 +11,13 @@ export interface ImageInfo {
 
 export const mediaUrl = (id: string) => `/api/media/${id}`;
 
+/** 小图只有这几种宽度，按原来的比例缩小，不放大。写死几种，缓存才用得上，也不会被要求做出无数张。 */
+export const THUMBNAIL_WIDTHS = [160, 320, 640] as const;
+export type ThumbnailWidth = (typeof THUMBNAIL_WIDTHS)[number];
+/** 图片缩小之后的样子，或者视频开头的一帧。列表里都用它，不要用原图。 */
+export const thumbnailUrl = (id: string, width: ThumbnailWidth) =>
+  `/api/media/${id}/thumbnail?width=${width}`;
+
 const MB = 1024 * 1024;
 
 /** MiniMax H3 对参考图的要求，见 docs/research/minimax-api.md。过大的由系统缩小，其余要换图。 */

@@ -9,6 +9,7 @@ import { Layers } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { LoadedView } from '../LoadedView.tsx';
+import { canvasPath, episodeShotsPath } from '../links.ts';
 import { OrderActions } from '../OrderActions.tsx';
 import { CreateProblems } from '../Problems.tsx';
 import { RefreshProblem } from '../RefreshProblem.tsx';
@@ -59,7 +60,7 @@ function Episodes({ loaded, url }: { loaded: WorkEpisodes; url: string }) {
               return (
                 <tr key={episode.id}>
                   <td>
-                    <Link to={`/episodes/${episode.id}`} className="strong-link">
+                    <Link to={canvasPath(episode.id)} className="strong-link">
                       {name}
                     </Link>
                   </td>
@@ -95,7 +96,7 @@ function NewEpisode({ url }: { url: string }) {
   async function submit(event: FormEvent) {
     event.preventDefault();
     const created = await create({ title: title.trim() });
-    if (created) await navigate(`/episodes/${created.id}`);
+    if (created) await navigate(episodeShotsPath(created.id));
   }
   return (
     <form className="panel form" onSubmit={submit} inert={busy}>
@@ -116,7 +117,7 @@ function NewEpisode({ url }: { url: string }) {
         earlier={
           earlier && {
             name: episodeLabel(earlier.order, earlier.title),
-            path: `/episodes/${earlier.id}`,
+            path: episodeShotsPath(earlier.id),
           }
         }
       />

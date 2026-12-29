@@ -454,6 +454,10 @@ export interface ShotProgress {
   reasons: string[];
   /** 有几个视频候选。 */
   candidates: number;
+  /** 有没有选用一个。选用的也可能过期，所以和 stage 分开。 */
+  hasSelection: boolean;
+  /** 这个镜头有几句台词，其中几句有能用的配音。 */
+  speech: { lines: number; ready: number };
   /** 列表里显示的画面：选用的候选，还没有选用时是最新的。没有视频时为 null。 */
   videoId: string | null;
   /** 有任务正在进行。 */

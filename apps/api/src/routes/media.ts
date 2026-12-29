@@ -1,9 +1,20 @@
 import type { Database } from '@green-fruit/db';
-import type { ByteRange, MediaStore } from '@green-fruit/media';
+import {
+  type ByteRange,
+  createThumbnails,
+  type MediaStore,
+  NoPictureError,
+} from '@green-fruit/media';
+import { THUMBNAIL_WIDTHS } from '@green-fruit/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
+import { z } from 'zod';
 import { ApiError } from '../errors.ts';
 import { idParamsSchema } from './settings.ts';
+
+const thumbnailQuerySchema = z.strictObject({
+  width: z.coerce.number().pipe(z.literal(THUMBNAIL_WIDTHS, '小图没有这种宽度')),
+});
 
 /** 读取媒体文件，和其他接口一样必须先登录。 */
 export function mediaRoutes(
@@ -25,7 +36,41 @@ export function mediaRoutes(
       byteSize: file.byte_size,
     });
   });
+
+  const thumbnails = createThumbnails(media);
+  app.get('/api/media/:id/thumbnail', async (request, reply) => {
+    const { id } = idParamsSchema.parse(request.params);
+    const { width } = thumbnailQuerySchema.parse(request.query);
+    const file = await db
+      .selectFrom('media_files')
+      .select(['id', 'content_type'])
+      .where('id', '=', id)
+      .executeTakeFirst();
+    if (!file) throw new ApiError(404, 'not_found', '没有这个文件');
+
+    // 媒体文件写好后不再变，所以小图也不变。浏览器可以留着，但每次都来问一声：退出登录之后，
+    // 或者文件已经删掉时，就不再给看。
+    const tag = `"${id}-${width}"`;
+    reply.header('etag', tag).header('cache-control', 'private, no-cache');
+    if (request.headers['if-none-match'] === tag) return reply.code(304).send();
+    try {
+      const bytes = await thumbnails.read({ id, contentType: file.content_type }, width);
+      return sealed(reply).header('content-type', 'image/webp').send(bytes);
+    } catch (error) {
+      reply.removeHeader('etag').header('cache-control', 'no-store');
+      if (error instanceof NoPictureError) throw new ApiError(404, 'not_found', error.message);
+      request.log.error({ mediaId: id, err: error }, '没有做成小图');
+      throw new ApiError(404, 'not_found', '这个文件的小图做不出来');
+    }
+  });
 }
+
+/** 类型只能是检查过的图片、音频和视频。即使有人想办法让浏览器把它当成网页，也不能执行脚本或读取数据。 */
+const sealed = (reply: FastifyReply) =>
+  reply
+    .header('content-disposition', 'inline')
+    .header('x-content-type-options', 'nosniff')
+    .header('content-security-policy', "default-src 'none'; frame-ancestors 'none'; sandbox");
 
 /** 传出一个文件，支持只读其中一段。contentType 必须是检查内容得到的，不能用供应商或用户说的。 */
 export async function sendMedia(
@@ -48,15 +93,11 @@ export async function sendMedia(
     reply.code(206).header('content-range', `bytes ${range.start}-${range.end}/${file.byteSize}`);
   }
   return (
-    reply
+    sealed(reply)
       .header('content-type', file.contentType)
       .header('content-length', range ? range.end - range.start + 1 : file.byteSize)
       // 浏览器播放视频时按需要一段一段地读，拖动进度条也靠它。
       .header('accept-ranges', 'bytes')
-      .header('content-disposition', 'inline')
-      // 类型只能是检查过的图片、音频和视频。即使有人想办法让浏览器把它当成网页，也不能执行脚本或读取数据。
-      .header('x-content-type-options', 'nosniff')
-      .header('content-security-policy', "default-src 'none'; frame-ancestors 'none'; sandbox")
       .send(content)
   );
 }
