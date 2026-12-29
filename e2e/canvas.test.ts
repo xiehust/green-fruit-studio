@@ -479,9 +479,10 @@ test('制作过程和整集预演不会一起出声；移到看不见的地方�
   test.slow();
   await page.setViewportSize({ width: 1280, height: 640 });
   const canvas = await openCanvas(page, '一起出声', 12);
+  await page.getByRole('button', { name: /个镜头可以生成视频了/ }).click();
+  await expect(process(page)).toBeVisible();
   await produce(page, canvas, 1);
-  await page.reload();
-  await page.getByRole('button', { name: /1 个镜头等你选候选/ }).click();
+  await page.goto(`${canvas.url}?shot=${canvas.shots[0].id}`);
   const steps = process(page);
   const candidate = steps.locator('video');
   const preview = page.getByRole('region', { name: '整集预演' });

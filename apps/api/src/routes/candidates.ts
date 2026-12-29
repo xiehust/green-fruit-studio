@@ -6,6 +6,7 @@ import {
   type EpisodeProgress,
   type Freshness,
   selectionInputSchema,
+  selectOnlySchema,
 } from '@green-fruit/shared';
 import type { FastifyInstance } from 'fastify';
 import type { Kysely } from 'kysely';
@@ -15,6 +16,7 @@ import { findShot } from '../episodes.ts';
 import { ApiError } from '../errors.ts';
 import { readEpisodeProgress } from '../progress.ts';
 import { findSegment, readSegment } from '../segments.ts';
+import { selectOnly } from '../select-only.ts';
 import { idParamsSchema } from './settings.ts';
 
 /** 候选的选用，以及“没影响，继续用”。都不删除候选，也不会重新生成。 */
@@ -89,6 +91,14 @@ export function candidateRoutes(
       return reply.code(204).send();
     });
   }
+
+  // 只有一个候选的几段，一起选用。
+  app.post('/api/episodes/:id/selections', async (request, reply) => {
+    const { id } = idParamsSchema.parse(request.params);
+    const { choices } = selectOnlySchema.parse(request.body);
+    await selectOnly(db, { episodeId: id, choices, userId: currentUser(request).id });
+    return reply.code(204).send();
+  });
 
   app.post('/api/jobs/:id/accept-changes', async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params);

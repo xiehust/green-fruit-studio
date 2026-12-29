@@ -633,6 +633,7 @@
 }
 
 .canvas-step:hover {
+  text-decoration: none;
   background: var(--bg-control);
 }
 

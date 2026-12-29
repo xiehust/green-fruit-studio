@@ -50,6 +50,7 @@ import { discardUnsaved, useConfirmLeave } from '../unsaved.tsx';
 import { ignoreNotFound, useAction } from '../useAction.ts';
 import { useCreate } from '../useCreate.ts';
 import { isTodo, type ListedShot, useEpisodeShots } from './EpisodeShots.tsx';
+import { OnlyCandidates } from './OnlyCandidates.tsx';
 import { EpisodeDialog, NewSceneDialog, SceneDialog } from './SceneDialogs.tsx';
 
 /** 停下来这么久才打开，按住方向键时不会把路过的每一个都读一遍。 */
@@ -159,6 +160,7 @@ export function ShotList() {
           <BudgetMissing workId={episode.work.id} />
         </div>
       )}
+      <OnlyCandidates />
       <div {...keys} className="shot-list-body">
         {episode?.scenes.map((scene, index) => {
           const own = shown.filter((shot) => shot.scene.id === scene.id);

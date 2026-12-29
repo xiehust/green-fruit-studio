@@ -488,6 +488,20 @@ export const selectionInputSchema = z.strictObject({
   jobId: z.uuid().nullable(),
   replaces: z.uuid().nullable(),
 });
+/** 一次最多选用这么多段，和批量生成一样。 */
+const SELECTIONS_MAX = 300;
+/** 一起选用几段各自唯一的候选。jobId 是看到的那一个，对不上时一个都不选用。 */
+export const selectOnlySchema = z.strictObject({
+  choices: z
+    .array(z.strictObject({ segmentId: z.uuid(), jobId: z.uuid() }))
+    .min(1, '没有要选用的')
+    .max(SELECTIONS_MAX, `一次最多选用 ${SELECTIONS_MAX} 段`)
+    .refine(
+      (choices) => new Set(choices.map(({ segmentId }) => segmentId)).size === choices.length,
+      '同一段写了两次',
+    ),
+});
+export type SelectOnly = z.infer<typeof selectOnlySchema>;
 export const acceptanceInputSchema = z.strictObject({ fingerprint: fingerprintSchema });
 
 /** 镜头做到哪一步。 */
@@ -518,6 +532,11 @@ export interface ShotProgress {
   candidates: number;
   /** 有没有选用一个。选用的也可能过期，所以和 stage 分开。 */
   hasSelection: boolean;
+  /**
+   * 唯一的候选，可以和别的镜头的一起选用。不止一个、可能过期、已经选用，或者选用过又取消的，都是 null：
+   * 这些要由人单独看。
+   */
+  onlyCandidate: string | null;
   /** 这个镜头有几句台词，其中几句有能用的配音。 */
   speech: { lines: number; ready: number };
   /** 列表里显示的画面：选用的候选，还没有选用时是最新的。没有视频时为 null。 */

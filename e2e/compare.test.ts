@@ -134,7 +134,8 @@ test('只用键盘：空格播放，左右逐帧，数字选用；写字时不�
   await expect(heading(page)).toHaveText('镜头 1');
   await expect(
     compare(page).getByRole('link', { name: '下一个要处理的：镜头 2（1 个候选，待选用）' }),
-  ).toBeVisible();
+  ).toBeInViewport({ ratio: 1 });
+  await expect(compare(page)).toContainText('用的是候选 2，随时可以换');
   await page.keyboard.press('1');
   await expect(tile(page, 1)).toContainText('已选用');
   await expect(tile(page, 2)).not.toContainText('已选用');

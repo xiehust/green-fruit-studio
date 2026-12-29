@@ -12,6 +12,9 @@ import type { ModelKind } from './models/kinds.ts';
 export const canvasPath = (episodeId: string, shotId?: string) =>
   `/episodes/${episodeId}${shotId ? `?shot=${shotId}` : ''}`;
 
+/** 一个镜头的分镜页。 */
+export const shotPagePath = (shotId: string) => `/shots/${shotId}`;
+
 /** 一集的场和镜头：新建、调整先后和删除。 */
 export const episodeShotsPath = (episodeId: string) => `/episodes/${episodeId}/shots`;
 

@@ -15,8 +15,9 @@ import {
   UsersRound,
 } from 'lucide-react';
 import { Fragment } from 'react';
+import { Link } from 'react-router';
 import { BudgetMissing } from '../BudgetSummary.tsx';
-import { comparePath, episodeShotsPath } from '../links.ts';
+import { comparePath, episodeShotsPath, shotPagePath } from '../links.ts';
 import { describeBoth } from '../money.ts';
 import { STAGE_LOOKS } from '../stages.ts';
 import { Badge, type Tone } from '../ui/Badge.tsx';
@@ -35,6 +36,8 @@ interface NextStep {
   target: NonNullable<Target>;
   /** 要在制作过程里做的，直接展开。没填完的在右边填。 */
   expands: boolean;
+  /** 不在画布上做，去这里。 */
+  to?: string;
 }
 
 /** 没有选中镜头时，右边写这一集做到哪里、下一步做什么。 */
@@ -100,18 +103,7 @@ export function Overview({
               <Fragment key={step.key}>
                 {index === 0 && <h3>下一步</h3>}
                 {index === 1 && <h3>还有</h3>}
-                <button
-                  type="button"
-                  className={classes('canvas-step', index === 0 && 'first')}
-                  onClick={() => onSelect(step.target, step.expands)}
-                >
-                  <step.icon size={16} aria-hidden className={`tone-${step.tone ?? 'none'}`} />
-                  <span>
-                    {step.text}
-                    <span className="muted">{step.which}</span>
-                  </span>
-                  <ChevronRight size={15} aria-hidden />
-                </button>
+                <Step step={step} isFirst={index === 0} onSelect={onSelect} />
               </Fragment>
             ))}
           </div>
@@ -126,6 +118,37 @@ export function Overview({
         )}
       </section>
     </>
+  );
+}
+
+function Step({
+  step,
+  isFirst,
+  onSelect,
+}: {
+  step: NextStep;
+  isFirst: boolean;
+  onSelect: (target: Target, expand?: boolean) => void;
+}) {
+  const look = classes('canvas-step', isFirst && 'first');
+  const content = (
+    <>
+      <step.icon size={16} aria-hidden className={`tone-${step.tone ?? 'none'}`} />
+      <span>
+        {step.text}
+        <span className="muted">{step.which}</span>
+      </span>
+      <ChevronRight size={15} aria-hidden />
+    </>
+  );
+  return step.to ? (
+    <Link to={step.to} className={look}>
+      {content}
+    </Link>
+  ) : (
+    <button type="button" className={look} onClick={() => onSelect(step.target, step.expands)}>
+      {content}
+    </button>
   );
 }
 
@@ -164,6 +187,8 @@ export function nextSteps(
         tone: look.tone,
         target: { kind: 'shot', id: first.shotId },
         expands: key !== 'incomplete',
+        // 分镜页能并排比较，只有一个候选的能在列表上面一起选用。
+        ...(key === 'to_select' && { to: shotPagePath(first.shotId) }),
       },
     ];
   };
