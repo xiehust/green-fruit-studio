@@ -114,7 +114,7 @@ npm run demo:create -- --username 用户名
 | DeepSeek            | OpenAI 兼容        | `https://api.deepseek.com`            | `Authorization: Bearer` | `deepseek-flash`                   |
 | MiniMax             | Anthropic Messages | `https://api.minimax.cn/anthropic`    | `Authorization: Bearer` | `MiniMax-M4`                       |
 | Claude              | Anthropic Messages | `https://api.anthropic.com`           | `x-api-key`             | `claude-opus-5-6`                  |
-| 本机的 Ollama       | OpenAI 兼容        | `http://127.0.0.1:11434/v1`，要先放行 | 不需要密钥              | 执行 `ollama ls` 看到的名字      |
+| 本机的 Ollama       | OpenAI 兼容        | `http://127.0.0.1:11434/v1`，要先放行 | 不需要密钥              | 执行 `ollama ls` 看到的名字        |
 | Bedrock 上的 Claude | Amazon Bedrock     | `us-east-1`                           | 服务器的 AWS 身份       | `global.anthropic.claude-opus-5-6` |
 
 - **密钥加密保存**，需要在 `.env` 里填 `SECRETS_KEY`。以前建好的 `.env` 没有这一项，加上 `SECRETS_KEY=` 再执行一次上面第 1 步的命令，然后重新启动。
