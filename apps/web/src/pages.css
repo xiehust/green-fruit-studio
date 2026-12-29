@@ -2045,7 +2045,8 @@ details.inspector-section[open] > summary {
   background: var(--mark-bedrock);
 }
 
-.provider-mark.sand_ai {
+.provider-mark.sand_ai,
+.provider-mark.self_hosted_magi {
   background: var(--mark-sand-ai);
 }
 

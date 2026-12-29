@@ -1,0 +1,94 @@
+import type { Job, Provider, Shot } from '@green-fruit/shared';
+import { afterEach, beforeEach, expect, vi } from 'vitest';
+import { type Studio, startStudio } from '../../../test/support/studio.ts';
+import { type Omni, startOmni } from '../../../test/support/vllm-omni.ts';
+import { startWorker, type Worker, waitForJob } from '../../../test/support/worker.ts';
+import { settingsClient } from '../../api/test/support.ts';
+
+export const MODEL = 'self-hosted-magi-2';
+export const FREE = { costCents: 0, costState: 'settled' };
+export const RELEASED = { costCents: 0, costState: 'released' };
+
+/** 用假的 vLLM-Omni，从提交走到保存。后台是真实的进程，每个用例有自己的数据库、机器和一个可以提交的镜头。 */
+export function selfHostedForEachTest() {
+  vi.setConfig({ testTimeout: 60_000 });
+  const context = {} as {
+    omni: Omni;
+    studio: Studio;
+    me: ReturnType<typeof settingsClient>;
+    provider: Provider;
+    shot: Shot;
+  };
+  let worker: Worker | null = null;
+  let output = '';
+
+  /** 平常等得足够久，不会因为机器忙就不等了。 */
+  const start = async (giveUpMs = 60_000) => {
+    worker = await startWorker(context.studio, {
+      env: { SELF_HOSTED_POLL_MS: '50', SELF_HOSTED_GIVE_UP_MS: String(giveUpMs) },
+    });
+  };
+  async function stop(how: 'stop' | 'kill' = 'stop') {
+    await worker?.[how]();
+    output += worker?.output() ?? '';
+    worker = null;
+  }
+  async function choose({ id, segment }: Shot) {
+    const { me } = context;
+    const { videoModel: replaces } = (await me.readShot(id)).segment;
+    await me.post(`/api/segments/${segment.id}/video-model`, { videoModel: MODEL, replaces });
+  }
+
+  beforeEach(async () => {
+    const omni = await startOmni();
+    context.omni = omni;
+    output = '';
+    // 不在 MODEL_ALLOWED_HOSTS 里放行，也没有主密钥：本机的地址直接能用，密钥可以没有。
+    context.studio = await startStudio();
+    const me = settingsClient(await context.studio.signedIn('owner', 'admin'));
+    context.me = me;
+    context.provider = await me.post<Provider>('/api/providers', {
+      requestId: crypto.randomUUID(),
+      name: '我的机器',
+      protocol: 'self_hosted_magi',
+      auth: 'none',
+      baseUrl: omni.url,
+    });
+    context.shot = (await me.newReadyShot()).shot;
+    await choose(context.shot);
+  });
+  afterEach(async () => {
+    const { studio, omni } = context;
+    await stop();
+    // 机器的原文可能带着请求内容和里面的路径，不能留下来。
+    expect(output).not.toMatch(/secret-in/);
+    const { rows } = await studio.pool.query('select row_to_json(t)::text as line from jobs t');
+    expect(rows.map(({ line }) => line).join('')).not.toMatch(/secret-in/);
+    await studio.stop();
+    await omni.stop();
+  });
+
+  return {
+    context,
+    start,
+    stop,
+    choose,
+    wait: (job: Pick<Job, 'id'>, status: Job['status']) =>
+      waitForJob(context.me.readJob, job.id, status),
+    until: async (job: Pick<Job, 'id'>, isReady: (job: Job) => boolean) => {
+      let latest = await context.me.readJob(job.id);
+      await expect
+        .poll(
+          async () => {
+            latest = await context.me.readJob(job.id);
+            return isReady(latest);
+          },
+          { timeout: 20_000 },
+        )
+        .toBe(true);
+      return latest;
+    },
+    act: (job: Pick<Job, 'id'>, action: string, body: object = {}) =>
+      context.me.send('POST', `/api/jobs/${job.id}/${action}`, { body }),
+  };
+}

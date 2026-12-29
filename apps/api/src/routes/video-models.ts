@@ -1,6 +1,8 @@
 import type { Database } from '@green-fruit/db';
-import type { ModelRuntime } from '@green-fruit/models/sand-ai';
+import { MachineOffError, RejectedError } from '@green-fruit/models';
+import { checkMachine, type ModelRuntime, openVideoKey } from '@green-fruit/models/sand-ai';
 import {
+  type MachineStatus,
   type VideoDefault,
   type VideoModelOption,
   videoDefaultChangesSchema,
@@ -18,6 +20,28 @@ export function videoModelRoutes(
   // 登录的人都能看，里面没有密钥的内容。
   app.get('/api/video-models', async (): Promise<VideoModelOption[]> => {
     return readVideoModels(db, runtime);
+  });
+  // 自己部署的机器平时可能关着，提交之前先看看。登录的人都能看，只说能不能用，不说地址。
+  app.get('/api/video-models/self-hosted/status', async (): Promise<MachineStatus> => {
+    const provider = await db
+      .selectFrom('providers')
+      .selectAll()
+      .where('protocol', '=', 'self_hosted_magi')
+      .where('disabled_at', 'is', null)
+      .executeTakeFirst();
+    const opened = provider && openVideoKey(provider, runtime);
+    // 没有设置、停用了、密钥不对的，选模型的地方已经写明。
+    if (!opened || 'problem' in opened) return { problem: null, waits: false };
+    const { name, base_url: baseUrl } = provider;
+    const machine = { name, baseUrl: baseUrl ?? '', key: opened.key };
+    try {
+      await checkMachine(runtime, machine);
+      return { problem: null, waits: false };
+    } catch (error) {
+      if (error instanceof MachineOffError) return { problem: error.message, waits: true };
+      if (error instanceof RejectedError) return { problem: error.message, waits: false };
+      throw error;
+    }
   });
   // 只影响以后新建和导入的作品。选了真实的也不会马上花钱，每部作品第一次生成之前仍会先问。
   app.patch(

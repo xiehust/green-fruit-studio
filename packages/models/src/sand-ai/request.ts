@@ -19,7 +19,7 @@ export interface Answer {
 }
 
 export interface SandAiRequest {
-  method: 'GET' | 'POST';
+  method: 'GET' | 'POST' | 'DELETE';
   path: string;
   body?: FormData | object;
   headers?: Record<string, string>;
@@ -30,27 +30,44 @@ export interface SandAiRequest {
 /** 等得太久，或者中途断开。不知道供应商有没有执行。 */
 export class NoAnswerError extends Error {}
 
+/** 发到哪个服务器。 */
+export interface Server {
+  baseUrl: string;
+  /** 没有密钥时为 null。 */
+  key: string | null;
+  /** 写明是本机的地址不用放行，见 connection.ts。 */
+  allowsLoopback?: boolean;
+}
+
+export const askSandAi = (runtime: ModelRuntime, key: string, request: SandAiRequest) =>
+  askServer(runtime, { baseUrl: runtime.sandAi.baseUrl, key }, request);
+
 /**
  * 发一次请求。错误能分清三种：
  * - NotConnectedError、RefusedError：没有连上，或者被我们拒绝，请求没有发出去。
  * - NoAnswerError：发出去了，没有得到能用的回答。
  * - 供应商回答了错误，返回 ok 为 false 的 Answer。
  */
-export async function askSandAi(
-  runtime: ModelRuntime,
-  key: string,
+export async function askServer(
+  runtime: Pick<ModelRuntime, 'allowedHosts' | 'resolve'>,
+  { baseUrl, key, allowsLoopback }: Server,
   { method, path, body, headers, timeoutMs, signal }: SandAiRequest,
 ): Promise<Answer> {
   const timeout = AbortSignal.timeout(timeoutMs);
   const isForm = body !== undefined && Symbol.toStringTag in body;
   try {
     return await withConnection(
-      { allowedHosts: runtime.allowedHosts, resolve: runtime.resolve, onBytes: () => {} },
+      {
+        allowedHosts: runtime.allowedHosts,
+        resolve: runtime.resolve,
+        allowsLoopback,
+        onBytes: () => {},
+      },
       async (fetch) => {
-        const response = await fetch(`${runtime.sandAi.baseUrl}${path}`, {
+        const response = await fetch(`${baseUrl}${path}`, {
           method,
           headers: {
-            authorization: `Bearer ${key}`,
+            ...(key === null ? {} : { authorization: `Bearer ${key}` }),
             accept: 'application/json',
             ...headers,
             ...(body && !isForm ? { 'content-type': 'application/json' } : {}),

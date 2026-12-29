@@ -114,6 +114,12 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 底图和自带的画风图也由程序画：改 `apps/worker/art/sheets.ts`，再执行 `npm run demo:draw -- sheets`。
 - 端到端测试里的 Bedrock 都是假的（`e2e/api.ts`、`e2e/worker.ts`），用真实图片模型的测试放在 `IMAGES` 这一套 studio。
 - 接新的模型时实现 `VideoVendor` 或 `SpeechVendor`，登记在 `packages/models/src/registry.ts`，`simulated` 填 `false`。视频按任务自己的模型、生成方式和供应商（`provider_id`）处理，用 `videoModelOf` 和 `modeOf` 找，不能假定只有一个模型。照着 `packages/models/src/sand-ai` 写，并在 `test/support` 加一个按官方文档写的假服务器。模拟的花费和真实的分开算，界面上凡是模拟的金额都要写明“模拟，没有花钱”。
+- 自己部署的模型（`packages/models/src/self-hosted`，[调研](docs/research/magi-2-self-hosted.md)）真的生成，但不收钱：`simulated` 是 `false`，`free` 是 `true`。要不要用付费的按钮和确认，看 `isPaidModel`，不看 `simulated`；防重复提交照旧。金额写“不另外计费”（`formatPrice`），由模型的 `free` 决定，不看金额是不是 0；分开合计时用 `billingOf`。换模型、改分法之后会从不花钱变成真的花钱的，都要先写明（`describeTurnsReal`）。机器平时是关着的，也可能一直出错：
+  - 提交之前先用 `checkMachine`：没有开抛 `MachineOffError`，等它；地址或密钥不对抛 `RejectedError`，马上结束。`POST` 回答 5xx 是状态不明，不重交。
+  - 交出去之后查不到进展的，都经过 `apps/worker/src/video.ts` 的 `waitForMachine`：原因和开始的时间记在 `jobs.stall`、`stalled_since`，人已经要取消的马上结束，到时间用 `stopFree` 停下，之后能接着查。编号查不到时先 `confirmLost`，连续几次才算。新的一种出错也要走这里，不能一直等。
+  - 界面用 `job.stall`、`describeStall` 和 `activityOf` 的 `off`、`stalled`，各处说法一致，不显示进度条；`job.canEnd` 时给“结束，不再等”。写时限用 `MACHINE_WAIT_MINUTES`，不另写数字。
+  - 一段里有的有录音、有的没有时，录音用不上，用 `unrecorded` 写明，不能悄悄丢掉。
+  - 没有设置过时，`readVideoModels` 不列出它。
 - 一集的时间怎么排，只写在 `packages/shared/src/timeline.ts`：台词念不完时镜头延长，视频长了裁掉、短了停在最后一帧，合成一段的各用自己那一截。整集预演和成片用同一份，视频请求里台词的时间也由它的 `layOutLines` 排，不要在别处另算。没有选用时该看哪个候选，用 `stages.ts` 的 `pickCandidates`。
 - 整集预演用 `apps/web/src/preview` 的 `<EpisodePreview>`，放在换镜头时不会重建的地方，例如 `WorkspaceLayout` 的 `footer`。**播放不能换页面选中的镜头**：换了的话，手边的付费按钮会变成另一个镜头的，点下去就花错钱。`onShotChange` 只在人自己选的时候调用；页面要标出正在放哪个，用 `usePlayingShot`，样子要和选中分得清。播放器（`player.ts`）不依赖 React，以声卡的时钟为准；视频一直静音，声音只用配音。改了它，跑 `e2e/preview-playback.test.ts`，它从外面量换镜头晚了多少、声音和画面差多少，机器很忙时不准，要单独跑；再用 `PREVIEW_LONG=1` 跑 `e2e/preview-long.test.ts`，看 60 个镜头时内存会不会涨。别的页面要打开全屏的预演，用 `useFullPreview`，写明从哪个时间开始：顶栏的总是从头，窄条和抽屉放大时接着现在的位置。页面里有这一集的窄条或抽屉时，它会先让那里停下，关掉后让那里停在看到的地方。
 - 示例作品的插画和“模拟画面”的标记由 `apps/worker/art` 里的程序画出，画好的图片提交进仓库。不要直接改图片：改程序，再执行 `npm run demo:draw`（用 Playwright 的 Chromium），把图片一起提交。只用自己写的画法，不放第三方图片。
@@ -123,7 +129,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 迁移只能追加，已合并的不改；几个分支同时在做时编号先分好，合并的先后不一定照编号，所以不能依赖还没有合并的另一条；同时更新 `packages/db/src/schema.ts`。
 - 服务器自己的密钥（数据库密码、`SESSION_SECRET`、主密钥 `SECRETS_KEY`）只从环境变量读取，新变量写进 `.env.example`（不含真实值）。日志和错误信息里不能出现密钥、密码和它们的哈希。
 - 供应商的密钥由主人在网页里填，加密存在 `providers` 表（[ADR 0013](docs/adr/0013-provider-keys-in-database.md)）。只用 `@green-fruit/models/text` 的 `sealKey` 写、`connectionOf` 读，解密后只留在内存里；接口只返回末 4 位。密钥会发到哪里（接口类型、鉴权方式、地址、区域）写在附加的校验内容里，增加会影响去向的设置时，也要加进去，并要求重新填密钥。
-- 访问由人填写的地址，只用 `packages/models/src/text/connection.ts` 的 `withConnection`，不直接用 `fetch`：它在建立连接时检查实际的 IP，不跟随跳转。供应商返回的下载地址也一样，还要先用 `downloadProblem` 核对域名。
+- 访问由人填写的地址，只用 `packages/models/src/text/connection.ts` 的 `withConnection`，不直接用 `fetch`：它在建立连接时检查实际的 IP，不跟随跳转。供应商返回的下载地址也一样，还要先用 `downloadProblem` 核对域名。只有自己部署的模型（`allowsLoopback`）能直接连写明是本机的地址，别的都要在 `MODEL_ALLOWED_HOSTS` 里放行，不要放宽。
 - 使用语言模型：用 `openDefaultTextModel` 打开某个用途的默认模型，再调用 `generateJson`。它不自动重试；错误是 `TextModelError`，`hint` 可以直接显示。模型运行之后才失败的，也可能用 400 之类的状态码返回；拿不准时当成可能已经扣费（`interrupted`），不自动再发。停止原因只有认识的才算写完。供应商的原文不能放进 `hint`、日志或 `cause`，因为有的供应商会把请求头写进去。用过模型的任务要用外键引用 `text_models (id)`，不级联删除，这样用过的就只能停用。
 - 语言模型的 `format_level`（哪一级格式约束能用）和 `last_test` 由系统记录，不影响 `version`；只用 `recordObservation` 写，它会锁住供应商、核对版本没有变。改了连接方式或模型名就清空。
 - 接新的文字接口时实现 `Protocol`（`packages/models/src/text/protocol.ts`），并加进 `test/support/text-provider.ts` 的假供应商，`text-model.test.ts` 里的全部情况会自动对它再跑一遍。不发 `temperature` 之类的参数，新模型会拒绝。

@@ -104,6 +104,7 @@ test('未登录时，其他接口都返回 401，包括忘记配置权限的新�
     ['POST', `/api/breakdowns/${id}/confirm`],
     ['GET', '/api/voices'],
     ['GET', '/api/video-models'],
+    ['GET', '/api/video-models/self-hosted/status'],
     ['PATCH', '/api/video-default'],
     ['POST', `/api/providers/${id}/test`],
     ['GET', '/api/model-settings'],

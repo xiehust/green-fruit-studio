@@ -36,8 +36,9 @@ export function RetiredCandidates({
             </header>
             <p>{whyNot(candidate, segment)}</p>
             <p className="muted">
-              {candidate.modelLabel}，{new Date(candidate.createdAt).toLocaleString('zh-CN')}{' '}
-              生成，花费 {formatPrice(candidate.costCents, candidate.simulated)}
+              {candidate.modelLabel}，{new Date(candidate.createdAt).toLocaleString('zh-CN')} 生成，
+              {candidate.free ? '' : '花费 '}
+              {formatPrice(candidate.costCents, candidate.simulated, candidate.free)}
             </p>
           </article>
         ))}

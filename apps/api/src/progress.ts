@@ -165,6 +165,7 @@ async function readUnfinished(db: Kysely<Database>, shots: { id: string; segment
       'provider_status',
       'confirm_reasons',
       'video_mode as mode',
+      'stall',
     ])
     .where('status', 'in', [...ACTIVE_STATUSES, ...ATTENTION_STATUSES])
     .where((eb) =>

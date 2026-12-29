@@ -1,5 +1,6 @@
 import {
   AUTH_METHOD_LABELS,
+  hasFixedUrl,
   isVideoProtocol,
   PROTOCOL_LABELS,
   type Provider,
@@ -82,7 +83,7 @@ export function Connection({
         onReplace={editor.replace}
         onKeep={editor.keepSavedKey}
       />
-      {replacing && isVideo && (
+      {replacing && hasFixedUrl(provider.protocol) && (
         <p className="hint">
           还有任务在等结果时，请只换同一个账户的密钥。换成别的账户，正在等的任务会查不到，要换回来才能接着查。
         </p>

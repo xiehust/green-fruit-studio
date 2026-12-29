@@ -6,6 +6,8 @@ import {
   VIDEO_MODELS,
   type VideoModel,
   videoModelId,
+  videoModelOf,
+  withSeed,
 } from '@green-fruit/models';
 import { checkVideoModel, type ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
@@ -19,19 +21,28 @@ import {
   type BatchReason,
   type BatchScope,
   type BatchTotal,
+  type BatchWarning,
   type Budget,
   type batchQuoteSchema,
+  type SegmentPreview,
   type ShotLink,
   sceneLabel,
   spentCents,
-  VIDEO_MODES,
+  unrecordedWarning,
 } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import type { z } from 'zod';
 import { anyOf } from './any-of.ts';
 import { ApiError } from './errors.ts';
 import { fingerprintOf } from './freshness.ts';
-import { assembleQuote, quoteLines, type SpeechQuote, type VideoQuote } from './quotes.ts';
+import {
+  assembleQuote,
+  quoteLines,
+  SPOKEN_BY_MODEL,
+  type SpeechQuote,
+  summarizePending,
+  type VideoQuote,
+} from './quotes.ts';
 import { readSegments, type SegmentContent } from './segments.ts';
 import { readMadeStages, type SegmentStage } from './stages.ts';
 
@@ -241,6 +252,8 @@ interface Unfinished {
   needsPerson: boolean;
   /** 余额不足停在队里，还没有交给供应商。 */
   isHeld: boolean;
+  /** 在自己部署的机器上，不收钱。 */
+  isFree: boolean;
 }
 interface Known {
   workId: string;
@@ -385,7 +398,9 @@ class Planner {
       }
     }
     const warnings =
-      replaced > 0 ? [`有 ${replaced} 句选用过旧的配音，新的做好之后，要在“配音”里换上`] : [];
+      replaced > 0
+        ? [plainly(`有 ${replaced} 句选用过旧的配音，新的做好之后，要在“配音”里换上`)]
+        : [];
     return { todo, reasons, warnings };
   }
 
@@ -427,7 +442,7 @@ class Planner {
       isLater: false,
       isExpired: false,
       reasons: [] as Reason[],
-      warnings: [] as string[],
+      warnings: [] as BatchWarning[],
     };
     if (!this.#options.video) return nothing;
     const stage = this.#known.stages.get(content.id)?.stage;
@@ -439,21 +454,11 @@ class Planner {
 
     const { videoModel } = content;
     const access = this.#known.accesses.get(videoModel) ?? { problem: '现在不能用这个模型' };
-    const { waiting = [], paid = [], seen = [] } = this.#known.pending.get(content.id) ?? {};
+    const pending = this.#known.pending.get(content.id) ?? { waiting: [], paid: [], seen: [] };
     const quote = assembleQuote(
       this.#runtime,
       { ...content, videoMode: this.#options.mode ?? content.videoMode },
-      {
-        access,
-        pending: {
-          seen,
-          summary: {
-            count: waiting.length,
-            modes: VIDEO_MODES.filter((mode) => waiting.some((row) => row.video_mode === mode)),
-            paid: paid.length,
-          },
-        },
-      },
+      { access, pending: summarizePending(pending) },
     );
     const { preview, unfilled, unspoken } = quote;
     const toReason = (text: string): Reason => {
@@ -487,16 +492,19 @@ class Planner {
       quote,
       warnings: [
         ...(preview.simulatedSpeech
-          ? ['配音是模拟的提示音，不是人在说话。现在生成要花钱，但对白和口型都不能用']
+          ? [plainly('配音是模拟的提示音，不是人在说话。现在生成要花钱，但对白和口型都不能用')]
           : []),
+        ...(preview.notes.includes(SPOKEN_BY_MODEL) ? [plainly(SPOKEN_BY_MODEL)] : []),
+        ...describeUnrecorded(preview.unrecorded),
         ...(preview.quietSpeech && !videoModel.simulated
-          ? ['用的录音里有几乎听不到声音的，可能没有录上，请先听一遍']
+          ? [plainly('用的录音里有几乎听不到声音的，可能没有录上，请先听一遍')]
           : []),
       ],
       item: {
         model: videoModelId(videoModel),
         modelLabel: videoModel.label,
         simulated: videoModel.simulated,
+        free: videoModel.free,
         mode: offer.mode,
         modeLabel: offer.label,
         seconds,
@@ -521,7 +529,7 @@ class Planner {
     }
     if (job) {
       const text = job.needsPerson
-        ? '上一次生成还等你处理，先处理它，免得付两次钱'
+        ? `上一次生成还等你处理，先处理它${job.isFree ? '' : '，免得付两次钱'}`
         : '正在生成视频';
       return { text, place: { kind: 'job', id: job.id } };
     }
@@ -531,6 +539,14 @@ class Planner {
       '上一次生成虽然不再等了，供应商可能还在做，做完仍会扣费。要再做，请到镜头页单独提交';
     return { text, place: { kind: 'job', id: stopped.id } };
   }
+}
+
+const plainly = (text: string): BatchWarning => ({ text, speechShotId: null });
+
+/** 一段里有的有录音、有的没有时，录音也用不上。写明是哪几句，去哪里补。 */
+function describeUnrecorded(lines: SegmentPreview['unrecorded']): BatchWarning[] {
+  const [first] = lines;
+  return first ? [{ text: unrecordedWarning(lines), speechShotId: first.shotId }] : [];
 }
 
 /** 主人写的内容。配音做好了、改了时长，不算改了画面和台词。 */
@@ -586,7 +602,7 @@ async function readUnfinished(
   const rows = await db
     .selectFrom('jobs')
     .select(['id', 'kind', 'segment_id', 'line_id', 'status', 'attempts', 'overdue_at'])
-    .select('provider_status')
+    .select(['provider_status', 'stall', 'model', 'simulated'])
     .where('work_id', '=', workId)
     .where('status', 'in', [...UNFINISHED])
     .where(ofSegments(segmentIds, lines))
@@ -603,7 +619,10 @@ async function readUnfinished(
     const isHeld = row.status === 'queued' && row.provider_status === 'paused';
     const [target, key] = row.kind === 'video' ? [videos, row.segment_id] : [speech, row.line_id];
     if (!key) continue;
-    if (!target.has(key) || needsPerson) target.set(key, { id: row.id, needsPerson, isHeld });
+    if (!target.has(key) || needsPerson) {
+      const isFree = videoModelOf(row)?.free ?? false;
+      target.set(key, { id: row.id, needsPerson, isHeld, isFree });
+    }
   }
   return { videos, lines: speech };
 }
@@ -637,7 +656,7 @@ function toJobs(chosen: readonly Planned[], candidates: number): NewJob[] {
           shotId: job.shot.id,
           lineId: null,
           shotNumber: job.shot.number,
-          input: { ...job.input, scenario: 'success' },
+          input: withSeed(video.model, { ...job.input, scenario: 'success' }),
           estimatedCents: item.video.cents,
           videoMode: item.video.mode,
         },
@@ -754,6 +773,9 @@ async function readBatches(
       count(sql`kind = 'speech'`).as('speech'),
       count(sql`kind = 'video'`).as('video'),
       sql<boolean>`bool_and(simulated)`.as('simulated'),
+      sql<string[]>`coalesce(array_agg(distinct model) filter (where not simulated), '{}')`.as(
+        'realModels',
+      ),
       count(sql`status = 'queued'`).as('queued'),
       count(sql`status in ('submitting', 'submitted', 'downloading')`).as('submitted'),
       count(sql`status = 'succeeded'`).as('succeeded'),
@@ -769,5 +791,11 @@ async function readBatches(
     .orderBy((eb) => eb.fn.min('created_at'), 'desc')
     .orderBy('request_id')
     .execute();
-  return rows.map((row) => ({ ...row, createdAt: row.createdAt.toISOString() }));
+  return rows.map(({ realModels, ...row }) => ({
+    ...row,
+    free:
+      realModels.length > 0 &&
+      realModels.every((model) => videoModelOf({ model, simulated: false })?.free),
+    createdAt: row.createdAt.toISOString(),
+  }));
 }
