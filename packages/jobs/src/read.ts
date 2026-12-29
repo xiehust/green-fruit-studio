@@ -3,6 +3,7 @@ import {
   type BreakdownInput,
   modeOf,
   RECORDING_MODEL,
+  resumesOnTopUp,
   type SpeechInput,
   type VideoInput,
   videoModelOf,
@@ -98,6 +99,8 @@ export async function readJobs(
     consoleUrl: videoModelOf(row)?.consoleUrl ?? null,
     mayStillCharge: row.status === 'submitted' && !isOverdue(row),
     confirmReasons: row.confirm_reasons ?? [],
+    resumesOnTopUp:
+      row.provider_status === 'paused' && (row.status === 'queued' || resumesOnTopUp(row.problem)),
     stopped: row.stopped_at !== null,
     claimed: row.claimed,
     canResume:

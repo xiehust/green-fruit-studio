@@ -61,9 +61,10 @@ export function HeldJobsPanel({
   const left = held?.jobs.filter((job) => !deleted.includes(job)) ?? [];
   const toConfirm = left.filter(({ reasons }) => reasons.length > 0);
   const waiting = left.filter(({ reasons }) => reasons.length === 0);
-  // 又有几个变了、别处动过时，按钮上的个数和金额会自己变；原来没有要确认的，这一块也会突然冒出来。
+  // 又有几个变了、别处动过时，按钮上的个数和金额会自己变；原来没有要确认的、一个都没有停下的，这一块也会突然
+  // 冒出来，所以那时也要写明是“没有”，不能当成还没有读到。
   const hold = usePriceHold({
-    text: held && (toConfirm.length > 0 ? describeOffer(held, toConfirm) : '没有要确认的'),
+    text: held && toConfirm.length > 0 ? describeOffer(held, toConfirm) : '没有要确认的',
     key: JSON.stringify(toConfirm.map(({ id, cents }) => [id, cents])),
     isReal: toConfirm.length > 0,
     choice: '',
@@ -98,7 +99,12 @@ export function HeldJobsPanel({
             <p>
               另外有 {atVendor.jobs} 个已经交给供应商，被它暂停着，一共 {formatYuan(atVendor.cents)}
               。<strong>充值后它会接着做并扣费</strong>
-              ，改过内容也一样，我们拦不住。在下面“等你处理”里。
+              ，改过内容也一样，我们拦不住。
+              {atVendor.elsewhere === 0
+                ? '在下面“等你处理”里。'
+                : atVendor.elsewhere === atVendor.jobs
+                  ? '都在别的作品里。'
+                  : `其中 ${atVendor.elsewhere} 个在别的作品里，其余的在下面“等你处理”里。`}
             </p>
           </Notice>
         )}

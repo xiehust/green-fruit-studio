@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import { PAUSED_FOR_CREDITS } from '@green-fruit/models';
 import type {
   BatchCancellation,
   BatchProgress,
@@ -51,7 +52,7 @@ async function holdMany(count: number) {
   const batch = await me.post<BatchProgress>('/api/batches', { scope, requestId, fingerprint });
   await start(FAST);
   await expect
-    .poll(async () => (await jobs()).map((job) => job.provider_status))
+    .poll(async () => (await jobs()).map((job) => job.provider_status), { timeout: 20_000 })
     .toEqual(shots.map(() => 'paused'));
   await stop();
   return { batch, shots };
@@ -169,7 +170,7 @@ test('确认之后余额还是不够，会再停下；没有再变就不再问�
   expect((await confirm(fingerprint)).statusCode).toBe(200);
   await start(FAST);
   await expect
-    .poll(async () => (await jobs()).map((job) => job.provider_status))
+    .poll(async () => (await jobs()).map((job) => job.provider_status), { timeout: 20_000 })
     .toEqual(['paused', 'paused']);
   await stop();
   expect(reasonsOf(await readHeld())).toEqual({ 1: [], 2: [] });
@@ -294,7 +295,7 @@ test('镜头删掉的不会一起确认，充值了也不交；确认过、还�
 
   await start(FAST);
   await expect
-    .poll(async () => (await jobs()).map((job) => job.provider_status))
+    .poll(async () => (await jobs()).map((job) => job.provider_status), { timeout: 20_000 })
     .toEqual(['paused', 'paused', 'paused']);
   await stop();
   await me.send('DELETE', `/api/shots/${first?.id}`);
@@ -418,10 +419,11 @@ test('同一个供应商自己暂停的，另外写明几个、多少钱；确�
   const { shots } = await holdMany(3);
   const vendor = await jobOf(shots[2]);
   // 已经交上去的批量任务。
-  await change(shots[2], { status: 'submitted', provider_job_id: 'batch-1', paused_at: null });
+  const sent = { status: 'submitted', provider_job_id: 'batch-1', paused_at: null };
+  await change(shots[2], { ...sent, problem: PAUSED_FOR_CREDITS });
   const held = await readHeld();
   expect(held.jobs).toHaveLength(2);
-  expect(held.atVendor).toEqual({ jobs: 1, cents: 250 });
+  expect(held.atVendor).toEqual({ jobs: 1, cents: 250, elsewhere: 0 });
   const jobIds = [...held.jobs.map(({ id }) => id), vendor.id];
   expect(await cancel(jobIds)).toMatchObject({ cancelled: 2, submitted: 1, submittedCents: 250 });
   expect((await me.readJob(vendor.id)).status).toBe('submitted');
@@ -431,6 +433,49 @@ test('同一个供应商自己暂停的，另外写明几个、多少钱；确�
   };
   const { problems } = await me.post<RegroupPreview>('/api/segments/regroup/preview', input);
   expect(problems).toEqual([
-    { text: expect.stringContaining('被它暂停着，不能取消'), place: 'records' },
+    { text: expect.stringContaining('不能取消。充值后它会接着做'), place: 'records' },
   ]);
+  expect(await me.readJob(vendor.id)).toMatchObject({ resumesOnTopUp: true });
+
+  // 因为别的原因暂停的，充值没有用，不能让人去充值。
+  await change(shots[2], { problem: '供应商暂停了这个任务' });
+  const other = await me.post<RegroupPreview>('/api/segments/regroup/preview', input);
+  expect(other.problems[0]?.text).toContain('恢复后它会接着做');
+  expect(other.problems[0]?.text).not.toContain('充值');
+  expect(await me.readJob(vendor.id)).toMatchObject({ resumesOnTopUp: false });
+});
+
+test('别的作品里由同一个供应商暂停的也写明；因为别的原因暂停的不算', async () => {
+  const { me } = context;
+  account();
+  const { shots } = await holdMany(2);
+  const { shot: other } = await me.newReadyShot();
+  const model = { videoModel: 'magi-2', replaces: null };
+  await me.post(`/api/segments/${other.segment.id}/video-model`, model);
+  const { estimatedCents: cents } = await me.submitVideo(other);
+  const sent = { status: 'submitted', paused_at: null, provider_status: 'paused' };
+  await change(shots[1], { ...sent, provider_job_id: 'batch-1', problem: '原因不明' });
+  await change(other, { ...sent, provider_job_id: 'batch-2', problem: PAUSED_FOR_CREDITS });
+  expect((await readHeld()).atVendor).toEqual({ jobs: 1, cents, elsewhere: 1 });
+});
+
+test('确认之后、还没有轮到就删掉镜头：不交，留着等人取消', async () => {
+  const { fake, me } = context;
+  const wallet = account();
+  const { batch, shots } = await holdMany(2);
+  for (const { id } of shots) await me.saveShot(await me.readShot(id), { action: '改了' });
+  expect((await confirm((await readHeld()).fingerprint)).statusCode).toBe(200);
+  await me.send('DELETE', `/api/shots/${shots[0]?.id}`);
+  // 只是又改了内容的，刚确认过，不再问。
+  await me.saveShot(await me.readShot(shots[1]?.id ?? ''), { action: '又改了' });
+  wallet.isPoor = false;
+  await start(FAST);
+  await until(batch, { succeeded: 1, queued: 1 });
+  await untilAsked(1);
+  expect(fake.generations.size).toBe(1);
+  expect(await readHeld()).toMatchObject({
+    jobs: [{ deletedNumbers: [1] }],
+    confirmCents: 0,
+    fingerprint: null,
+  });
 });

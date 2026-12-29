@@ -1,6 +1,12 @@
 import type { Database } from '@green-fruit/db';
 import { readPendingVideosOf } from '@green-fruit/jobs';
-import { billedSeconds, checkMerged, findVideoModel, modeOf } from '@green-fruit/models';
+import {
+  billedSeconds,
+  checkMerged,
+  findVideoModel,
+  modeOf,
+  resumesOnTopUp,
+} from '@green-fruit/models';
 import {
   type Regrouped,
   type RegroupedPart,
@@ -364,8 +370,10 @@ export async function findBusy(
       const text = `${label}有视频因为余额不足停着，还没有交给供应商，等是等不到的。先取消它，或者充值、确认之后等它做好，再${action}`;
       return { text, place: 'held' };
     }
-    if (paused.some(({ status }) => status === 'submitted')) {
-      const text = `${label}的视频已经交给供应商，被它暂停着，不能取消。充值后它会接着做，等有了结果，或者到期没有做完，再${action}`;
+    const atVendor = paused.find(({ status }) => status === 'submitted');
+    if (atVendor) {
+      const when = resumesOnTopUp(atVendor.problem) ? '充值后' : '恢复后';
+      const text = `${label}的视频已经交给供应商，被它暂停着，不能取消。${when}它会接着做，等有了结果，或者到期没有做完，再${action}`;
       return { text, place: 'records' };
     }
     if (waiting.some(({ status }) => ['queued', 'submitting', 'submitted'].includes(status))) {

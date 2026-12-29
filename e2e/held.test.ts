@@ -3,7 +3,7 @@ import { expect, type Page, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
 import { SAND_AI_KEY, setStep } from './sand-ai.ts';
 import { inStudio, SPLITTING } from './studios.ts';
-import { comeBack, loseNextResponse, openReadyShot, openTab, signIn } from './support.ts';
+import { answer, comeBack, loseNextResponse, openReadyShot, openTab, signIn } from './support.ts';
 
 /**
  * 余额不足停下的真实视频。停下会让同一个供应商的其余任务都等着，所以不用主要的那一套，也不同时跑。
@@ -196,6 +196,64 @@ test('又有一个变了，金额自己变：付费按钮先停住，鼠标不�
   await expect(
     page.getByRole('region', { name: '全部记录' }).getByText('花费 2.50 元'),
   ).toBeVisible(SLOW);
+});
+
+test('页面开着、原来一个都没有停下：付费按钮第一次冒出来就停住，点过“按现在的价格”才能付', async ({
+  page,
+}) => {
+  test.slow();
+  const action = '钱不够，突然冒出来';
+  const story = await holdThree(page, action);
+  let isHidden = true;
+  await page.route('**/api/works/*/jobs', async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    if (isHidden) body.held = null;
+    await route.fulfill({ response, json: body });
+  });
+  let confirmed = 0;
+  page.on('request', (request) => {
+    if (request.url().endsWith('/held-jobs/confirm')) confirmed += 1;
+  });
+  await page.reload();
+  await expect(page.getByRole('region', { name: '全部记录' })).toBeVisible();
+  await expect(held(page)).toHaveCount(0);
+  isHidden = false;
+  await comeBack(page);
+  const pay = asking(page).getByRole('button', { name: /^花/ });
+  await expect(pay).toHaveText('花 2.50 元，接着交 1 个');
+  await expect(pay).toBeDisabled();
+  await expect(asking(page)).toContainText('刚才是 没有要确认的；现在是 1 个，2.50 元');
+  await pay.click({ force: true });
+  await asking(page).getByRole('button', { name: '按现在的价格' }).click();
+  await expect(pay).toBeEnabled();
+  expect(confirmed).toBe(0);
+  await asking(page).getByRole('button', { name: '都不要了，取消 1 个' }).click();
+  await waiting(page).getByRole('button', { name: '取消这 2 个' }).click();
+  await expect(held(page)).toHaveCount(0);
+
+  // 合着的一段停着时删其中一个镜头：不让删，写明原因，能直接过去。
+  const segments = [story.second.segment.id, story.third.segment.id];
+  const groups = [[story.second.id, story.third.id]];
+  await story.send('post', '/api/segments/regroup', { segments, groups });
+  const options = {
+    scope: { kind: 'scene', id: story.sceneId },
+    ...{ videoModel: 'magi-2', mode: 'realtime' },
+  };
+  const { fingerprint } = await story.send('post', '/api/batches/quote', options);
+  const requestId = crypto.randomUUID();
+  await story.send('post', '/api/batches', { ...options, requestId, fingerprint });
+  await page.reload();
+  await expect(waiting(page).getByRole('listitem')).toHaveCount(2, SLOW);
+  await page.goto(`/episodes/${story.episodeId}/shots`);
+  await page.getByRole('button', { name: '删除镜头 2' }).click();
+  await answer(page, '删除镜头 2？', '删除');
+  const refused = page.getByRole('alert').filter({ hasText: '余额不足停着' });
+  await expect(refused).toBeInViewport();
+  await refused.getByRole('link', { name: '去处理停下的视频' }).click();
+  await expect(waiting(page)).toBeInViewport();
+  await waiting(page).getByRole('button', { name: '取消这 2 个' }).click();
+  await expect(held(page)).toHaveCount(0);
 });
 
 for (const color of THEMES) {

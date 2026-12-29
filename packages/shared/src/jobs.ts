@@ -255,6 +255,8 @@ export interface Job {
   mayStillCharge: boolean;
   /** 余额不足停下之后又变了，要人确认才接着交。不用确认时为空。 */
   confirmReasons: ConfirmReason[];
+  /** 停着的，充值就会接着做。供应商因为别的原因暂停的是 false，充值没有用。 */
+  resumesOnTopUp: boolean;
   /** 由人结束的，不是供应商给了结论。 */
   stopped: boolean;
   /** 编号是人填的，可能填错。 */
@@ -544,8 +546,11 @@ export interface HeldJob {
 /** 一部作品里停下的任务，按先后。 */
 export interface HeldJobs {
   jobs: HeldJob[];
-  /** 同一个供应商那里，已经交上去、由它自己暂停的。充值后它会接着做，我们拦不住。 */
-  atVendor: { jobs: number; cents: number };
+  /**
+   * 同一个供应商那里，已经交上去、因为余额不足由它暂停的。充值后它会接着做，我们拦不住。账户是共用的，所以
+   * 别的作品的也算，elsewhere 是其中有几个。
+   */
+  atVendor: { jobs: number; cents: number; elsewhere: number };
   /** 要人确认的一共多少钱。只能取消的不算。 */
   confirmCents: number;
   /** 确认时带上，证明看到的就是这些。没有要确认的时为 null。 */
@@ -560,7 +565,7 @@ export const heldCancellationSchema = z.strictObject({
 /** 取消停下的几个之后，各有几个怎么样了。看到的时候还停着，点的时候可能已经交上去了。 */
 export interface HeldCancellation {
   cancelled: number;
-  /** 正好在提交，已经记下要取消：没有交成就取消，交成了照常生成。 */
+  /** 正好在提交，已经记下要取消：没有交成就取消，交成了照常生成，弄不清的由人决定。 */
   submitting: number;
   /** 已经交给供应商，或者已经做好，取消不了。 */
   submitted: number;

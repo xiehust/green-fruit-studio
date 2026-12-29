@@ -55,7 +55,7 @@ function explain(job: Job, workerRunning: boolean): string {
         : '后台任务进程没有在运行，还没有发给供应商。启动后会自动继续。';
     case 'submitting':
       if (job.cancelRequested) {
-        return '正在发给供应商，已经记下要取消：没有交成就取消，交成了会照常生成并扣费。';
+        return '正在发给供应商，已经记下要取消：没有交成就取消，交成了会照常生成并扣费，弄不清的会请你决定。';
       }
       if (job.kind === 'breakdown') return '模型正在拆这一集。关掉页面不影响。';
       return job.kind === 'speech' ? '供应商正在合成。' : '正在发给供应商。';

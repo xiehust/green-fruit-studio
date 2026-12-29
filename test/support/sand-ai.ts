@@ -37,6 +37,8 @@ export interface FakeBatch {
   key: string;
   window: string;
   customId: string;
+  /** 一共几行。 */
+  total: number;
   body: CreateBody;
   queries: number;
   expiresAt: string;
@@ -221,13 +223,15 @@ export async function startSandAi({
     return state.batchProgress[Math.min(queries, state.batchProgress.length) - 1] ?? 'pending';
   };
 
-  async function createBatch(request: IncomingMessage): Promise<{ status: number; body: unknown }> {
+  /** 先读完内容，返回的函数才真的建。没有调用它，就是没有收到。 */
+  async function createBatch(
+    request: IncomingMessage,
+  ): Promise<() => { status: number; body: unknown }> {
     const headers = { 'content-type': request.headers['content-type'] ?? '' };
     const form = await new Response(request as never, { headers }).formData();
     const key = String(request.headers['idempotency-key'] ?? '');
-    const invalid = { status: 400, body: sandAiError('invalid_request') };
+    const invalid = () => ({ status: 400, body: sandAiError('invalid_request') });
     if (!/^[\w.-]{1,128}$/.test(key)) return invalid;
-    const same = [...batches.values()].find((batch) => batch.key === key);
     const file = form.get('file');
     const window = String(form.get('completionWindow'));
     if (![...form.keys()].every((name) => ['file', 'completionWindow'].includes(name))) {
@@ -235,27 +239,35 @@ export async function startSandAi({
     }
     if (!(file instanceof File) || !/^\d{1,3}h$/.test(window)) return invalid;
     const lines = (await file.text()).split('\n').filter(Boolean);
-    const row = JSON.parse(lines[0] ?? '{}') as { custom_id: string; body: CreateBody };
-    if (lines.length !== 1 || Object.keys(row).join() !== 'custom_id,body') return invalid;
-    const id = same?.id ?? nextId();
-    if (!same) {
+    const rows = lines.map((line) => JSON.parse(line) as { custom_id: string; body: CreateBody });
+    const [row] = rows;
+    // custom_id 不能重复。我们真的提交时只有一行。
+    const isValid =
+      new Set(rows.map((one) => one.custom_id)).size === rows.length &&
+      rows.every((one) => Object.keys(one).join() === 'custom_id,body');
+    if (!row || !isValid) return invalid;
+    return () => {
+      // 同一个键返回原来那一批，不管这次的内容是什么。
+      const same = [...batches.values()].find((batch) => batch.key === key);
+      const id = same?.id ?? nextId();
       const { custom_id: customId, body } = row;
       const expiresAt = new Date(Date.now() + Number.parseInt(window, 10) * 3_600_000);
-      batches.set(id, {
-        ...{ id, key, window, customId, body, queries: 0, started: null },
+      const batch = same ?? {
+        ...{ id, key, window, customId, body, queries: 0, started: null, total: rows.length },
         expiresAt: expiresAt.toISOString(),
-      });
-    }
-    return {
-      status: 202,
-      body: {
-        id,
-        status: 'running',
-        totalCount: 1,
-        completionWindow: window,
-        createdAt: new Date().toISOString(),
-        expiresAt: batches.get(id)?.expiresAt,
-      },
+      };
+      batches.set(id, batch);
+      return {
+        status: 202,
+        body: {
+          id,
+          status: 'running',
+          totalCount: batch.total,
+          completionWindow: batch.window,
+          createdAt: new Date().toISOString(),
+          expiresAt: batch.expiresAt,
+        },
+      };
     };
   }
 
@@ -382,14 +394,11 @@ export async function startSandAi({
     if (authorization !== `Bearer ${state.key}`) return reply(401, sandAiError('invalid_api_key'));
 
     const text = endpoint === 'create' ? await new Response(request as never).text() : '';
-    const uploaded =
-      endpoint === 'upload'
-        ? await upload(request)
-        : endpoint === 'batch'
-          ? await createBatch(request)
-          : null;
+    const uploaded = endpoint === 'upload' ? await upload(request) : null;
+    const buildBatch = endpoint === 'batch' ? await createBatch(request) : null;
     const proceed = () => {
       if (uploaded) return uploaded;
+      if (buildBatch) return buildBatch();
       if (endpoint === 'create') {
         const body = JSON.parse(text) as CreateBody;
         const isPoor = [...scripts].some(

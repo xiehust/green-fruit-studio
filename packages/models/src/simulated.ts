@@ -99,7 +99,18 @@ export function createSimulatedVideoVendor(
     model,
     simulated: true,
     pollIntervalMs: Math.min(2000, stepMs),
-    ...(mode === 'batch' ? { account: 'simulated', repeatable: { forMs: HOUR_MS } } : {}),
+    ...(mode === 'batch'
+      ? {
+          account: 'simulated',
+          repeatable: { forMs: HOUR_MS },
+          async askReceived(jobId) {
+            const found = await findByJob(jobId);
+            return found
+              ? { state: 'received', providerJobId: found.id }
+              : { state: 'not_received' };
+          },
+        }
+      : {}),
 
     async submit({ scenario, files, ...request }) {
       const problems = checkMaterials(label, capabilities, files);
