@@ -7,11 +7,13 @@ import type { Reporter, Suite, TestCase } from '@playwright/test/reporter';
  */
 const SLOW_FILES: Record<string, number> = {
   'flow.test.ts': 42,
+  'preview-playback.test.ts': 40,
   'magi-2.test.ts': 19,
   'candidates.test.ts': 15,
   'jobs.test.ts': 12,
   'paid-button.test.ts': 12,
   'paid-guard.test.ts': 12,
+  'preview.test.ts': 9,
   'script-failure.test.ts': 8,
   'shell.test.ts': 6.5,
   'script.test.ts': 5,

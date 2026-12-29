@@ -1336,6 +1336,16 @@ label.button:focus-within {
   font-size: var(--size-small);
 }
 
+.side-playing {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  align-items: center;
+  margin-left: auto;
+  color: var(--run);
+  font-size: var(--size-small);
+}
+
 .active .side-note {
   color: var(--text-2);
 }

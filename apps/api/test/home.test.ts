@@ -272,6 +272,7 @@ test('要你处理：和钱有关的在前，再是待选用、可能过期、�
   expect(todoOf(result, 'job')).toEqual({
     work: { id: work.id, name: '青果' },
     kind: 'job',
+    jobs: 1,
     why: 'unknown',
     problem: '等待供应商回答超时',
     job: {

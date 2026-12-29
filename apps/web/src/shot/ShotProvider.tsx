@@ -71,6 +71,8 @@ interface ShotContext {
   /** 重新读取任务和报价，返回有没有真的读到。 */
   read: () => Promise<boolean>;
   refresh: () => Promise<void>;
+  /** 整个重新读取，没保存的内容会丢。合成一段或拆开之后用：站位、候选和报价都换成另一段的了。 */
+  reload: () => void;
   tab: ShotTab;
   /** 换一个标签。画面和台词还没保存时先问。 */
   openTab: (tab: ShotTab) => void;
@@ -103,16 +105,28 @@ export function ShotProvider(props: Props) {
     if (hasJustActed()) price.current = null;
   }, [shotId]);
   const { state, reload } = useLoad<Shot>(`/api/shots/${encodeURIComponent(props.shotId)}`);
+  /** 人在这里合成一段或拆开之后才会用，新的价格是自己改出来的。 */
+  const reloadByPerson = useCallback(() => {
+    price.current = null;
+    reload();
+  }, [reload]);
   return (
     <PriceMemoryContext value={price}>
       <LoadedView state={state} reload={reload}>
-        {(shot) => <WithRest key={shot.id} {...props} loaded={shot} />}
+        {(shot) => (
+          <WithRest
+            key={`${shot.id} ${shot.segment.id}`}
+            {...props}
+            loaded={shot}
+            reload={reloadByPerson}
+          />
+        )}
       </LoadedView>
     </PriceMemoryContext>
   );
 }
 
-function WithRest({ loaded, ...props }: Props & { loaded: Shot }) {
+function WithRest({ loaded, ...props }: Props & { loaded: Shot; reload: () => void }) {
   const urls = {
     jobs: `/api/shots/${loaded.id}/jobs`,
     preview: `/api/segments/${loaded.segment.id}/preview`,
@@ -155,10 +169,12 @@ function WithRest({ loaded, ...props }: Props & { loaded: Shot }) {
 function Ready({
   loaded,
   urls,
+  reload,
   tab,
   onTab,
   children,
 }: Omit<Props, 'shotId'> & {
+  reload: () => void;
   loaded: Pick<ShotContext, 'shot' | 'characters' | 'jobs' | 'preview' | 'models'>;
   urls: { jobs: string; preview: string };
 }) {
@@ -225,6 +241,7 @@ function Ready({
     onPicked: countSave,
     read,
     refresh,
+    reload,
     tab,
     openTab,
   };
@@ -317,13 +334,14 @@ function useShotTabs({
 }) {
   const [asking, setAsking] = useState<Destination | null>(null);
   /** 标签打开之后要移过去的地方。每次都是新的一份，所以同一个地方可以去两次。 */
-  const [target, setTarget] = useState<{ id: string } | null>(null);
+  const [target, setTarget] = useState<{ id: string; isNewTab: boolean } | null>(null);
   const navigate = useNavigate();
 
   const go = useCallback(
     ({ tab: next, id }: Destination) => {
+      const isNewTab = !(id && document.getElementById(id)?.checkVisibility());
       onTab(next);
-      if (id) setTarget({ id });
+      if (id) setTarget({ id, isNewTab });
     },
     [onTab],
   );
@@ -346,7 +364,9 @@ function useShotTabs({
     [open, navigate, shotId],
   );
   useEffect(() => {
-    if (target) moveTo(document.getElementById(target.id));
+    if (!target) return;
+    // 刚打开的标签比原来的短时，浏览器会先把滚动条挪回来，慢慢滚的就被打断了，停在看不到的地方。
+    moveTo(document.getElementById(target.id), target.isNewTab ? 'instant' : 'smooth');
   }, [target]);
 
   // 从别处点“有任务等你处理”过来时，直接打开那一条。

@@ -48,6 +48,12 @@ interface Agreed {
 export type PriceMemory = RefObject<Agreed | null>;
 export const PriceMemoryContext = createContext<PriceMemory | null>(null);
 
+/** 眼前还没有付费按钮。把它记下来，之后按钮自己冒出来时也会停住。text 写给人看的，例如“没有要你确认的”。 */
+export const nothingToPay = (text: string): Agreed => ({
+  ...{ text, key: '', choice: '', facts: {} },
+  ...{ before: null, changes: [] },
+});
+
 /** 现在有、原来也有，但是不一样了的。新加的和不要了的不算，那是人选的。 */
 const describeChanges = (before: Facts, now: Facts) =>
   Object.entries(now).flatMap(([name, value]) => {
