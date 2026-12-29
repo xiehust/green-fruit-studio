@@ -184,7 +184,9 @@ test('没收到回答、其实没有送到：弄清之前换了方式也不能�
   // 字再长也不把右边一栏撑宽，不然整栏会滚到一边，左边的字看不到。
   const pane = page.locator('.inspector').filter({ has: unclear });
   expect(await pane.evaluate((box) => box.scrollWidth - box.clientWidth)).toBe(0);
-  await unclear.getByRole('button', { name: '再试上次那一份（MAGI-2（实时），2.50 元）' }).click();
+  await clickPaid(
+    unclear.getByRole('button', { name: '再试上次那一份（MAGI-2（实时），2.50 元）' }),
+  );
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
   await expect(records(page)).toContainText('MAGI-2（实时）', SLOW);
   await expect(records(page).locator('article')).toHaveCount(1);
@@ -296,7 +298,7 @@ test('没有送到之后换成别的模型，再试原来那一份：写明没�
   const unclear = panel(page).getByRole('region', { name: UNCLEAR });
   await expect(unclear).toBeVisible();
   await choose(panel(page).getByLabel('视频模型'), '模拟 MiniMax H3');
-  await unclear.getByRole('button', { name: /^再试上次那一份/ }).click();
+  await clickPaid(unclear.getByRole('button', { name: /^再试上次那一份/ }));
   await expect(panel(page).getByRole('alert')).toContainText(
     '上次那一份（MAGI-2（批量），1.50 元）没有提交：',
   );

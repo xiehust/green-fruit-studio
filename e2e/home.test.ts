@@ -8,6 +8,7 @@ import { HOME, inStudio } from './studios.ts';
 import {
   answer,
   choose,
+  clickPaid,
   createWork,
   openFromMenu,
   openReadyShot,
@@ -377,9 +378,7 @@ test('真实的任务一直查不到、不再等、付了钱没下载下来：�
   await openTab(page, '生成');
   await choose(videos(page).getByLabel('视频模型'), 'MAGI-2');
   await answer(page, 'MAGI-2 会真的花钱', '用 MAGI-2');
-  await videos(page)
-    .getByRole('button', { name: /^花 1\.50 元 生成视频/ })
-    .click();
+  await clickPaid(videos(page).getByRole('button', { name: /^花 1\.50 元 生成视频/ }));
   const records = recordsOf(page);
   await expect(records.locator('article')).toHaveCount(1);
 

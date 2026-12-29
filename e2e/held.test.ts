@@ -215,7 +215,7 @@ test('又有一个变了，金额自己变：付费按钮先停住，鼠标不�
   await expect(pay).toBeDisabled();
   await setStep(action, 'finished');
   await accept.click();
-  await pay.click();
+  await clickPaid(pay);
   await expect(held(page)).toHaveCount(0);
   expect(confirmed).toBe(1);
   await expect(

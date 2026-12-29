@@ -2,7 +2,15 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import { checkAccessibility } from './accessibility.ts';
 import { setStep } from './sand-ai.ts';
-import { answer, choose, comeBack, listedShot, openReadyShot, openTab } from './support.ts';
+import {
+  answer,
+  choose,
+  clickPaid,
+  comeBack,
+  listedShot,
+  openReadyShot,
+  openTab,
+} from './support.ts';
 
 /**
  * 付费按钮上的价格、个数或模型不是人在这里改的时，先停住，在另一个位置点一下才恢复。拆剧本的见
@@ -91,7 +99,7 @@ test('别的窗口改了时长、换了模型，付费按钮先停住；鼠标�
   await expect(pay).toBeDisabled();
   await expect(records(page)).toHaveCount(0);
   await acceptTwice(page, pay);
-  await pay.click();
+  await clickPaid(pay);
   await expect(records(page)).toHaveCount(1, SLOW);
   await expect(accept(page)).toHaveCount(0);
 });
@@ -169,7 +177,7 @@ test('第一步配音时选的真的模型和方式，第二步还在，但不�
   await choose(dialog.getByLabel('生成方式'), '实时');
   await dialog.getByText('2 个', { exact: true }).click();
   await expect(pay).toHaveText('做 1 句配音，预计 0.01 元（模拟，没有花钱）');
-  await pay.click();
+  await clickPaid(pay);
   await expect(dialog.getByRole('status')).toContainText('1 个做好了', SLOW);
   await dialog.getByRole('button', { name: '关掉' }).click();
   let submissions = 0;
@@ -203,7 +211,7 @@ test('第一步配音时选的真的模型和方式，第二步还在，但不�
   await page.getByRole('button', { name: '补齐整集' }).click();
   await dialog.getByRole('checkbox', { name: '镜头 2' }).uncheck();
   await expect(pay).toHaveText('做 1 句配音，预计 0.01 元（模拟，没有花钱）');
-  await pay.click();
+  await clickPaid(pay);
   await expect(dialog.getByRole('status')).toContainText('1 个做好了', SLOW);
   await dialog.getByRole('button', { name: '再看还能做什么' }).click();
   await expect(pay).toHaveText('花 5.00 元 做 2 个视频');

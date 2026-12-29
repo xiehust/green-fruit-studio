@@ -2,7 +2,7 @@
 import { expect, type Page, test } from '@playwright/test';
 import { checkAccessibility } from './accessibility.ts';
 import { setStep } from './sand-ai.ts';
-import { answer, choose, openReadyShot } from './support.ts';
+import { answer, choose, clickPaid, openReadyShot } from './support.ts';
 
 /** 写了还没保存就去补齐：报价框先问，没有选之前不能付钱。 */
 const SLOW = { timeout: 30_000 };
@@ -49,7 +49,7 @@ test('真的花钱：没有选之前付不了；保存再报价，按新的内�
   // 是自己存的，价格变了不用再点一次。
   await expect(pay(page)).toBeEnabled();
   expect(submissions).toBe(0);
-  await pay(page).click();
+  await clickPaid(pay(page));
   await answer(page, 'MAGI-2 会真的花钱', '花 4.50 元 生成');
   await expect(dialog(page)).toContainText('2 个任务', SLOW);
   const [job] = await jobs();
@@ -81,7 +81,7 @@ test('选了不保存：写明按原来的做，改动还留着；勾掉那个�
   await expect(notice(page)).toContainText('镜头 1 有没保存的改动');
   await expect(pay(page)).toBeDisabled();
   await keep(page).click();
-  await pay(page).click();
+  await clickPaid(pay(page));
   await expect(dialog(page)).toContainText('2 个任务', SLOW);
   expect(await jobs()).toHaveLength(1);
   await dialog(page).getByRole('button', { name: '关掉' }).click();

@@ -5,6 +5,7 @@ import { setStep } from './sand-ai.ts';
 import {
   answer,
   choose,
+  clickPaid,
   dropNextRequest,
   fillBudget,
   listedShot,
@@ -52,7 +53,7 @@ test('看报价、改做法、勾掉一段、提交，看到进度，配音好�
   await choose(dialog(page).getByLabel('视频模型'), '按每段现在选的');
   await dialog(page).getByText('1 个', { exact: true }).click();
   await expect(pay(page)).toContainText('1 句配音、1 个视频，预计 2.51 元');
-  await pay(page).click();
+  await clickPaid(pay(page));
   await expect(dialog(page).getByRole('status')).toContainText('2 个任务');
   await expect(dialog(page).getByRole('status')).toContainText('2 个做好了', SLOW);
 
@@ -70,7 +71,7 @@ test('没收到回答时先弄清那一份，关掉再打开也记得；不会�
   await openBatch(page, '批量断网');
   const notice = dialog(page).getByRole('region', { name: '弄清上次的提交' });
   await dropNextRequest(page, BATCHES);
-  await pay(page).click();
+  await clickPaid(pay(page));
   await expect(notice).toContainText('1 句配音、2 个视频，5.01 元（模拟，没有花钱）');
   await expect(notice).toBeInViewport();
   await expect(pay(page)).toBeDisabled();
@@ -78,14 +79,14 @@ test('没收到回答时先弄清那一份，关掉再打开也记得；不会�
   await page.getByRole('button', { name: '补齐整集' }).click();
   await expect(notice).toBeVisible();
   await expect(pay(page)).toBeDisabled();
-  await notice.getByRole('button', { name: /再试上次那一份/ }).click();
+  await clickPaid(notice.getByRole('button', { name: /再试上次那一份/ }));
   await expect(dialog(page).getByRole('status')).toContainText('3 个任务');
 });
 
 test('其实已经提交成功、只是没收到回答：马上认出来，不用再交', async ({ page }) => {
   await openBatch(page, '批量丢回答');
   await loseNextResponse(page, BATCHES, 'POST');
-  await pay(page).click();
+  await clickPaid(pay(page));
   await expect(dialog(page)).toContainText('上次已经提交成功');
   await expect(dialog(page)).toContainText('3 个任务');
 });
@@ -98,7 +99,7 @@ test('连点两下只交一份；别处交过之后旧的报价不能再用', as
   await expect(pay(other)).toContainText('5.01 元');
   await pay(page).dblclick();
   await expect(dialog(page).getByRole('status')).toContainText('3 个任务');
-  await pay(other).click();
+  await clickPaid(pay(other));
   await expect(dialog(other).getByRole('alert')).toContainText('没有提交');
   await expect(dialog(other).getByRole('alert')).toBeInViewport();
 });
@@ -223,10 +224,10 @@ test('真的花钱的：橙色按钮写明金额，第一次用先问；配音�
   await choose(dialog(page).getByLabel('生成方式'), '实时');
   await expect(pay(page)).toHaveText('花 2.50 元 做 1 个视频');
   await choose(dialog(page).getByLabel('生成方式'), '批量');
-  await pay(page).click();
+  await clickPaid(pay(page));
   await answer(page, 'MAGI-2 会真的花钱，要用它吗？', '取消');
   await expect(pay(page)).toBeEnabled();
-  await pay(page).click();
+  await clickPaid(pay(page));
   await answer(page, '真实花费的上限', '花 1.50 元 生成');
   await expect(dialog(page).getByRole('status')).toContainText('1 个任务');
   await expect(dialog(page).getByRole('status')).toContainText('1 个已经提交', SLOW);

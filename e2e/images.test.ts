@@ -139,7 +139,7 @@ test('给地点出全景，再照着它出其他角度；自己写的英文没�
   await button(page, /^出 1 张/).click();
   await expect(page.getByText('不确定').first()).toBeInViewport();
   await expect(button(page, /^出 1 张/)).toBeDisabled();
-  await button(page, /^再试上次那一份/).click();
+  await clickPaid(button(page, /^再试上次那一份/));
   await expect(thumb(page, 1)).toBeVisible(SLOW);
 
   await bar(page).getByRole('radio', { name: '其他角度' }).check();
@@ -509,7 +509,7 @@ test.describe('用真实的模型', () => {
     await expect(main).toContainText(
       '供应商太忙，试了 3 次都没有收，没有出图。可能没有扣费，也可能有。',
     );
-    await box.getByRole('button', { name: '花 0.56 元 再试一次' }).click();
+    await clickPaid(box.getByRole('button', { name: '花 0.56 元 再试一次' }));
     await answer(page, '再花 0.56 元 试一次？', '取消');
     await box.getByRole('button', { name: '不出了' }).click();
     await answer(page, '不出这一张了？', '不出了，记 1.68 元');

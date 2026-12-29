@@ -19,6 +19,7 @@ import {
 import {
   answer,
   approveButton,
+  clickPaid,
   createWork,
   dropNextRequest,
   loseNextResponse,
@@ -604,6 +605,6 @@ test('开始拆没收到回答：弄清之前不能再点；没有读到就不�
   await expect(unclear).toContainText('没有查到上次的结果');
   await expect(start).toBeDisabled();
   offline = false;
-  await unclear.getByRole('button', { name: /^再试上次那一份/ }).click();
+  await clickPaid(unclear.getByRole('button', { name: /^再试上次那一份/ }));
   await expect(heading(page)).toBeVisible(SLOW);
 });

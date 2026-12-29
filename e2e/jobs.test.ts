@@ -4,6 +4,7 @@ import {
   answer,
   approveButton,
   choose,
+  clickPaid,
   createItem,
   createLook,
   dropNextRequest,
@@ -270,7 +271,7 @@ test('配音没收到回答，而且没有送到：弄清之前不能提交别�
   await speech.getByRole('button', { name: /^生成 1 句/ }).click();
   await expect(speech.getByRole('alert')).toContainText('不确定上次有没有提交成功：1 句配音');
   await expect(speech.getByRole('button', { name: /^生成 1 句/ })).toBeDisabled();
-  await speech.getByRole('button', { name: /^再试上次那一份/ }).click();
+  await clickPaid(speech.getByRole('button', { name: /^再试上次那一份/ }));
   await expect(speech.getByText('自动用最新的')).toBeVisible(SLOW);
   await expect(speech.getByRole('alert')).toHaveCount(0);
 });
