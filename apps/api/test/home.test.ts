@@ -1,0 +1,337 @@
+import { transitions } from '@green-fruit/jobs';
+import {
+  type Home,
+  type HomeTodo,
+  type HomeWork,
+  type Reference,
+  SAMPLE_SCRIPT,
+  type Shot,
+} from '@green-fruit/shared';
+import { sql } from 'kysely';
+import { beforeEach, expect, onTestFinished, test } from 'vitest';
+import {
+  runBreakdowns,
+  type ScriptClient,
+  scriptClient,
+} from '../../../test/support/script-client.ts';
+import { type Studio, startStudio } from '../../../test/support/studio.ts';
+import { change, completeJobs, settingsClient } from './support.ts';
+
+// 首页看的是全部作品，所以每条测试各用一个空的 studio。
+let studio: Studio;
+let me: ReturnType<typeof settingsClient>;
+let scripts: ScriptClient;
+beforeEach(async () => {
+  const started = await startStudio();
+  studio = started;
+  onTestFinished(() => started.stop());
+  const client = await studio.signedIn('owner', 'admin');
+  me = settingsClient(client);
+  scripts = scriptClient(client);
+});
+
+const LONG_AGO = '2020-01-01T00:00:00+08:00';
+async function home(monthStart = LONG_AGO): Promise<Home> {
+  const query = new URLSearchParams({ monthStart });
+  const response = await me.send('GET', `/api/home?${query}`);
+  expect([response.statusCode, response.body]).toEqual([200, expect.anything()]);
+  return response.json();
+}
+const workOf = ({ works }: Home, id: string) => works.find((work) => work.id === id) as HomeWork;
+const kinds = ({ todos }: Home) => todos.items.map(({ kind }) => kind);
+const todoOf = <K extends HomeTodo['kind']>({ todos }: Home, kind: K) =>
+  todos.items.find((todo) => todo.kind === kind) as Extract<HomeTodo, { kind: K }>;
+
+const select = (shot: Shot, jobId: string | null) =>
+  me.send('POST', `/api/segments/${shot.segment.id}/selection`, {
+    body: { jobId, replaces: null },
+  });
+async function generate(shot: Shot): Promise<string> {
+  const { id } = await me.submitVideo(shot);
+  await completeJobs(studio);
+  return id;
+}
+/** 场和生成段不能单独读，要写明是第几版。 */
+const rename = async (url: string, changes: object, seen?: number) => {
+  const version = seen ?? (await me.send('GET', url)).json().version;
+  const response = await me.send('PATCH', url, { body: change(version, changes) });
+  expect([response.statusCode, response.body]).toEqual([200, expect.anything()]);
+};
+/** 提交之后停在“状态不明”。 */
+async function loseJob(shot: Shot): Promise<string> {
+  const { id } = await me.submitVideo(shot);
+  await transitions.startSubmitting(studio.db, id);
+  await transitions.markUnknown(studio.db, id, '等待供应商回答超时');
+  return id;
+}
+
+test('一部作品都没有时，各项都是空的', async () => {
+  const nothing = { reservedCents: 0, settledCents: 0 };
+  const none = { video: nothing, speech: nothing, breakdown: nothing };
+  expect(await home()).toEqual({
+    works: [],
+    latest: null,
+    todos: { total: 0, items: [] },
+    active: { total: 0, items: [] },
+    month: { simulated: none, real: none },
+    workerRunning: false,
+  });
+  const wrong = await me.send('GET', '/api/home?monthStart=这个月');
+  expect(wrong.statusCode).toBe(400);
+});
+
+test('接着上次做：最近改过的那一集，改了镜头里的字也算；镜头和进度和集的页面一样', async () => {
+  const first = await me.newReadyShot();
+  const second = await me.newReadyShot();
+  expect((await home()).latest?.episode).toEqual({
+    id: second.episode.id,
+    order: 1,
+    title: '重逢',
+  });
+
+  // 只改文字，别的地方都没有留下时间。
+  await me.saveShot(await me.readShot(first.shot.id), { action: '低头' });
+  const { latest, works } = await home();
+  expect(latest).toMatchObject({
+    episode: { id: first.episode.id },
+    aspectRatio: '9:16',
+    coverId: first.location.images[0]?.id,
+    shots: [{ id: first.shot.id, number: 1 }],
+  });
+  expect(works.map(({ id }) => id)).toEqual([first.work.id, second.work.id]);
+  const read = async (url: string) => (await me.send('GET', url)).json();
+  expect(latest?.progress).toEqual(await read(`/api/episodes/${first.episode.id}/progress`));
+  expect(latest?.summary).toEqual(await read(`/api/works/${first.work.id}/summary`));
+
+  // 同一部作品里新建一集，再回去改第一集，停在第一集。
+  const later = await me.newEpisode(first.work.id, '后来');
+  expect((await home()).latest?.episode).toEqual({ id: later.id, order: 2, title: '后来' });
+  await rename(`/api/segments/${first.shot.segment.id}`, { blocking: '阿栀在左' }, 1);
+  const now = await home();
+  expect(now.latest?.episode.id).toBe(first.episode.id);
+  expect(workOf(now, first.work.id).position).toMatchObject({
+    kind: 'episode',
+    episode: { id: first.episode.id, order: 1 },
+    episodes: 2,
+    shots: 1,
+  });
+});
+
+test('做到哪一步：没有剧本、导入了、正在拆、没拆成、等确认，确认之后就是那一集', async () => {
+  const work = await scripts.newWork();
+  const position = async () => workOf(await home(), work.id).position;
+  expect(await position()).toEqual({ kind: 'script', state: 'none', scriptEpisodeId: null });
+  const script = await scripts.paste(work.id, SAMPLE_SCRIPT.text);
+  const scriptEpisodeId = script.episodes[0]?.id ?? '';
+  expect(await position()).toEqual({ kind: 'script', state: 'imported', scriptEpisodeId });
+
+  await scripts.submit(work.id, [scriptEpisodeId]);
+  expect(await position()).toMatchObject({ state: 'running' });
+  const { active, todos } = await home();
+  expect(active).toMatchObject({
+    total: 1,
+    items: [{ kind: 'breakdown', status: 'queued', text: '重逢', scriptEpisodeId, shotId: null }],
+  });
+  expect(todos.total).toBe(0);
+
+  const job = await studio.db.selectFrom('jobs').select('id').executeTakeFirstOrThrow();
+  await transitions.startSubmitting(studio.db, job.id);
+  await transitions.failBreakdown(studio.db, job.id, '中断了，可能已经花了一点钱', 1);
+  const failed = await home();
+  expect(workOf(failed, work.id)).toMatchObject({ position: { state: 'failed' }, todos: 1 });
+  expect(todoOf(failed, 'breakdown_failed')).toMatchObject({
+    work: { id: work.id, name: '雨夜站台' },
+    scriptEpisode: { id: scriptEpisodeId, order: 1, title: '重逢' },
+    problem: '中断了，可能已经花了一点钱',
+  });
+
+  // 重试拆好了，之前那次没拆成的不再提。
+  await scripts.submit(work.id, [scriptEpisodeId]);
+  await runBreakdowns(studio);
+  const drafted = await home();
+  expect(kinds(drafted)).toEqual(['breakdown']);
+  const draft = await scripts.latest(scriptEpisodeId);
+  expect(todoOf(drafted, 'breakdown')).toMatchObject({
+    scriptEpisode: { id: scriptEpisodeId },
+    scenes: draft.content.scenes.length,
+    shots: draft.content.scenes.flatMap((scene) => scene.shots).length,
+  });
+  expect(await position()).toMatchObject({ state: 'draft', scriptEpisodeId });
+
+  const episode = await scripts.confirm(await scripts.settle(draft));
+  const confirmed = await home();
+  expect(workOf(confirmed, work.id).position).toMatchObject({
+    kind: 'episode',
+    episode: { id: episode.id },
+    selected: 0,
+  });
+  // 新建的角色和地点都还没有定稿，合成一件。
+  expect(kinds(confirmed)).toEqual(['unapproved']);
+  const { references, shots } = todoOf(confirmed, 'unapproved');
+  expect(references.map(({ name }) => name)).toEqual(
+    expect.arrayContaining(['阿栀·默认造型', '陆沉·默认造型', '旧站台']),
+  );
+  expect(shots).toBe(episode.scenes.flatMap((scene) => scene.shots).length);
+
+  // 又导入了一份，只看新的这份，旧的不会一直催。
+  await scripts.paste(work.id, SAMPLE_SCRIPT.text);
+  expect(kinds(await home())).toEqual(['unapproved']);
+});
+
+test('要你处理：和钱有关的在前，再是待选用、可能过期、没定稿；同一集的合成一件', async () => {
+  const story = await me.newReadyShot();
+  const { work, scene, character, look, shot } = story;
+  const more = async () =>
+    me.saveShot(await me.newShot(scene.id), {
+      cast: [{ characterId: character.id, lookId: look.id }],
+      action: '抬头',
+    });
+  const [second, third, fourth] = [await more(), await more(), await more()];
+  await generate(shot);
+  await generate(shot);
+  await generate(second);
+  await select(third, await generate(third));
+  await me.saveShot(await me.readShot(third.id), { action: '低头' });
+  const lost = await loseJob(fourth);
+  const other = await me.newStory();
+
+  const result = await home();
+  expect(result.todos.total).toBe(4);
+  expect(kinds(result)).toEqual(['job', 'to_select', 'expired', 'unapproved']);
+  expect(todoOf(result, 'job')).toEqual({
+    work: { id: work.id, name: '青果' },
+    kind: 'job',
+    job: {
+      id: lost,
+      kind: 'video',
+      status: 'unknown',
+      shotId: fourth.id,
+      shotNumber: 4,
+      text: '',
+      simulated: true,
+    },
+    cents: 250,
+  });
+  expect(todoOf(result, 'to_select')).toMatchObject({
+    episode: { id: story.episode.id, order: 1, title: '重逢' },
+    shots: [
+      { id: shot.id, number: 1, candidates: 2 },
+      { id: second.id, number: 2, candidates: 1 },
+    ],
+  });
+  expect(todoOf(result, 'expired')).toMatchObject({
+    shots: [{ id: third.id, number: 3 }],
+    reasons: ['动作改了'],
+  });
+  expect(todoOf(result, 'unapproved')).toEqual({
+    work: { id: other.work.id, name: '青果' },
+    kind: 'unapproved',
+    references: [{ kind: 'location', id: other.location.id, name: '旧站台' }],
+    shots: 1,
+  });
+  expect(workOf(result, work.id).todos).toBe(3);
+
+  // 镜头删掉之后，和钱有关的仍然要处理。
+  await me.send('DELETE', `/api/shots/${fourth.id}`);
+  expect(todoOf(await home(), 'job').job).toMatchObject({ shotId: null, shotNumber: 4 });
+});
+
+test('可能过期的判断和集的页面一样，不管有没有记下哈希', async () => {
+  const story = await me.newReadyShot({ texts: ['你来了。'] });
+  const { shot, look, location, character } = story;
+  await me.speak(shot.id);
+  await completeJobs(studio);
+  await select(shot, await generate(shot));
+  const stages = async () => {
+    const progress = await me.send('GET', `/api/episodes/${story.episode.id}/progress`);
+    const { stage, reasons } = progress.json().shots[0];
+    const result = await home();
+    const { position } = workOf(result, story.work.id);
+    if (position.kind !== 'episode') throw new Error('应该在集里');
+    expect(position.selected).toBe(stage === 'selected' ? 1 : 0);
+    expect(result.todos.items.flatMap((todo) => ('reasons' in todo ? todo.reasons : []))).toEqual(
+      reasons,
+    );
+    return [stage, ...reasons];
+  };
+  const steps: [() => Promise<unknown>, string[]][] = [
+    [async () => {}, ['selected']],
+    // 加了别的角色，名单变了，但和这个镜头无关。
+    [() => me.newCharacter(story.work.id, '老周'), ['selected']],
+    [() => rename(`/api/characters/${character.id}`, { aliases: ['小栀'] }), ['selected']],
+    [() => rename(`/api/scenes/${story.scene.id}`, { time: '清晨' }, 1), ['expired']],
+    [() => rename(`/api/scenes/${story.scene.id}`, { time: '雨夜' }, 2), ['selected']],
+    [
+      async () => {
+        await rename(me.urlOf(location), { description: '着火了' });
+        await me.approve(await me.read(location));
+      },
+      ['expired'],
+    ],
+  ];
+  for (const isOld of [false, true]) {
+    if (isOld) await sql`update jobs set snapshot_hash = null`.execute(studio.db);
+    for (const [apply, expected] of isOld ? steps.slice(-1) : steps) {
+      await apply();
+      expect((await stages()).slice(0, 1)).toEqual(expected);
+    }
+  }
+  expect(look.approved).toHaveLength(1);
+});
+
+test('正在生成：写明是哪个镜头；做完就不在了，花费算进作品', async () => {
+  const { work, shot } = await me.newReadyShot();
+  await me.submitVideo(shot);
+  const running = await home();
+  expect(running.active).toEqual({
+    total: 1,
+    items: [
+      expect.objectContaining({
+        kind: 'video',
+        status: 'queued',
+        shotId: shot.id,
+        shotNumber: 1,
+        work: { id: work.id, name: '青果' },
+      }),
+    ],
+  });
+  expect(workOf(running, work.id).spending.simulated).toEqual({
+    reservedCents: 250,
+    settledCents: 0,
+  });
+  await completeJobs(studio);
+  const done = await home();
+  expect(done.active).toEqual({ total: 0, items: [] });
+  expect(workOf(done, work.id).spending.simulated.settledCents).toBe(250);
+});
+
+test('本月花费按种类分开，模拟和真实分开；上个月的不算', async () => {
+  const { shot } = await me.newReadyShot({ texts: ['你来了。'] });
+  await me.speak(shot.id);
+  await completeJobs(studio);
+  await generate(shot);
+  await me.submitVideo(shot);
+  const { month } = await home();
+  expect(month.simulated).toEqual({
+    video: { reservedCents: 250, settledCents: 250 },
+    speech: { reservedCents: 0, settledCents: 1 },
+    breakdown: { reservedCents: 0, settledCents: 0 },
+  });
+  expect(month.real.video).toEqual({ reservedCents: 0, settledCents: 0 });
+  const next = await home(new Date(Date.now() + 60_000).toISOString());
+  expect(next.month.simulated.video).toEqual({ reservedCents: 0, settledCents: 0 });
+});
+
+test('封面是最近定稿的地点全景，换图后没有重新定稿时不变', async () => {
+  const work = await me.newWork();
+  const cover = async () => workOf(await home(), work.id).coverId;
+  const location = await me.upload(await me.newLocation(work.id), 'wide');
+  expect(await cover()).toBeNull();
+  await me.approve(location);
+  const [image] = location.images;
+  expect(await cover()).toBe(image?.id);
+  const changed: Reference = await me.upload(location, 'wide', { replaces: image?.id });
+  expect(await cover()).toBe(image?.id);
+  await me.approve(changed);
+  expect(await cover()).toBe(changed.images[0]?.id);
+});

@@ -1,0 +1,119 @@
+import { z } from 'zod';
+import type { EpisodeProgress, Job, JobKind, Spending, SpendingByMode } from './jobs.ts';
+import type { ReferenceKind } from './settings.ts';
+import type { ShotLink } from './shots.ts';
+import type { AspectRatio, StyleType, WorkSummary } from './works.ts';
+
+/** 首页读到的数据，一次读完。 */
+export interface Home {
+  /** 全部作品，最近改过的在前。 */
+  works: HomeWork[];
+  /** 最近改过的一集。一集都没有时为 null。 */
+  latest: LatestEpisode | null;
+  /** 等人处理的事，要紧的在前。items 只有前几件，total 是总数。 */
+  todos: { total: number; items: HomeTodo[] };
+  /** 正在进行的任务，新的在前。items 只有前几个。 */
+  active: { total: number; items: ActiveJob[] };
+  /** 从 monthStart 到现在的花费，按种类。模拟和真实的分开。 */
+  month: { simulated: Record<JobKind, Spending>; real: Record<JobKind, Spending> };
+  workerRunning: boolean;
+}
+
+/** monthStart 是主人那里这个月开始的时刻，由界面给出，因为服务器不知道主人在哪个时区。 */
+export const homeQuerySchema = z.strictObject({ monthStart: z.iso.datetime({ offset: true }) });
+
+export interface HomeWork {
+  id: string;
+  name: string;
+  aspectRatio: AspectRatio;
+  styleType: StyleType;
+  /** 封面用最近定稿的地点全景。还没有时为 null。 */
+  coverId: string | null;
+  /** 作品里任何内容最近一次改动的时间。 */
+  changedAt: string;
+  spending: SpendingByMode;
+  /** 有几件事等人处理。 */
+  todos: number;
+  position: WorkPosition;
+}
+
+/** 做到哪里了，也就是点作品时要去的地方。 */
+export type WorkPosition =
+  | {
+      kind: 'episode';
+      episode: HomeEpisode;
+      /** 一共几集。 */
+      episodes: number;
+      shots: number;
+      /** 选用了、而且没有过期的。 */
+      selected: number;
+    }
+  | {
+      kind: 'script';
+      /** 还没有剧本、导入了还没有拆、正在拆、拆好了等人确认、没有拆成。 */
+      state: 'none' | 'imported' | 'running' | 'draft' | 'failed';
+      scriptEpisodeId: string | null;
+    };
+
+export interface HomeEpisode {
+  id: string;
+  order: number;
+  title: string;
+}
+
+export interface LatestEpisode {
+  episode: HomeEpisode;
+  aspectRatio: AspectRatio;
+  styleType: StyleType;
+  coverId: string | null;
+  /** 按先后，和 progress.shots 一一对应。 */
+  shots: (ShotLink & { durationMs: number })[];
+  /** 和顶栏用的是同一份，所以两边的数字一定一样。 */
+  summary: WorkSummary;
+  progress: EpisodeProgress;
+}
+
+export type HomeTodo = { work: { id: string; name: string } } & (
+  | {
+      /** 状态不明，或者下载、保存失败：可能已经花了钱。 */
+      kind: 'job';
+      job: Pick<Job, 'id' | 'kind' | 'status' | 'shotId' | 'shotNumber' | 'text' | 'simulated'>;
+      cents: number;
+    }
+  | {
+      /** 没有拆成，要人重试。 */
+      kind: 'breakdown_failed';
+      scriptEpisode: HomeEpisode;
+      problem: string;
+    }
+  | { kind: 'breakdown'; scriptEpisode: HomeEpisode; scenes: number; shots: number }
+  | {
+      kind: 'to_select' | 'expired';
+      episode: HomeEpisode;
+      shots: (ShotLink & { candidates: number })[];
+      /** 过期的原因，去掉重复的。 */
+      reasons: string[];
+    }
+  | {
+      /** 镜头用到了、但还没有定稿的，不定稿就不能生成。 */
+      kind: 'unapproved';
+      references: { kind: ReferenceKind; id: string; name: string }[];
+      shots: number;
+    }
+);
+
+export type ActiveJob = Pick<
+  Job,
+  | 'id'
+  | 'kind'
+  | 'status'
+  | 'shotId'
+  | 'shotNumber'
+  | 'text'
+  | 'simulated'
+  | 'createdAt'
+  | 'receivedChars'
+> & {
+  work: { id: string; name: string };
+  scriptEpisodeId: string | null;
+};

@@ -3,6 +3,7 @@ export * from './breakdown.ts';
 export * from './breakdown-check.ts';
 export * from './breakdown-edit.ts';
 export * from './errors.ts';
+export * from './home.ts';
 export * from './images.ts';
 export * from './jobs.ts';
 export * from './media.ts';

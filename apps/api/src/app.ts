@@ -14,6 +14,7 @@ import type { AppConfig } from './config.ts';
 import { ApiError, handleError } from './errors.ts';
 import { candidateRoutes } from './routes/candidates.ts';
 import { episodeRoutes } from './routes/episodes.ts';
+import { homeRoutes } from './routes/home.ts';
 import { jobRoutes } from './routes/jobs.ts';
 import { mediaRoutes } from './routes/media.ts';
 import { memberRoutes } from './routes/members.ts';
@@ -112,6 +113,7 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
   });
   sessionRoutes(app, { db, pool, appOrigin: config.appOrigin });
   memberRoutes(app, { db });
+  homeRoutes(app, { db });
   workRoutes(app, { db });
   settingRoutes(app, { db });
   referenceRoutes(app, { db, media });

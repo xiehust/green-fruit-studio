@@ -48,6 +48,7 @@ test('未登录时，其他接口都返回 401，包括忘记配置权限的新�
           ['POST', `/api/${table}/${id}/approvals`],
         ] as const,
     ),
+    ['GET', '/api/home'],
     ['GET', `/api/works/${id}/summary`],
     ['GET', `/api/works/${id}/episodes`],
     ['POST', `/api/works/${id}/episodes`],
