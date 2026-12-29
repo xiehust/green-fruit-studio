@@ -6,37 +6,57 @@ import type { Reporter, Suite, TestCase } from '@playwright/test/reporter';
  * 有一份明显比别的慢时，照 CI 日志更新。
  */
 const SLOW_FILES: Record<string, number> = {
-  'flow.test.ts': 45,
-  'preview-playback.test.ts': 43,
-  'one-sound.test.ts': 23,
-  'select-only.test.ts': 21,
-  'images.test.ts': 20,
+  'preview-playback.test.ts': 45,
+  'flow.test.ts': 43,
+  'select-only.test.ts': 22,
   'candidates.test.ts': 18,
+  'images.test.ts': 17,
   'held.test.ts': 15,
   'jobs.test.ts': 14,
-  'magi-2.test.ts': 14,
-  'compare.test.ts': 14,
+  'one-sound.test.ts': 14,
   'paid-button.test.ts': 12,
-  'together.test.ts': 11,
-  'canvas.test.ts': 11,
-  'home.test.ts': 11,
+  'compare.test.ts': 11,
   'script-failure.test.ts': 11,
-  'shot-sync.test.ts': 11,
-  'unsaved-batch.test.ts': 11,
-  'preview.test.ts': 10,
-  'preview-full.test.ts': 10,
+  'together.test.ts': 11,
+  'canvas.test.ts': 9,
   'paid-guard.test.ts': 8,
-  'shell.test.ts': 8,
+  'preview.test.ts': 8,
+  'shot-sync.test.ts': 8,
   'batch.test.ts': 8,
-  'regroup.test.ts': 8,
-  'shots.test.ts': 6.5,
+  'magi-2.test.ts': 8,
+  'preview-full.test.ts': 7,
+  'regroup.test.ts': 7,
+  'shots.test.ts': 7,
+  'shell.test.ts': 7,
+  'home.test.ts': 6,
   'rescript.test.ts': 6,
   'script.test.ts': 6,
   'settings.test.ts': 6,
+  'unsaved-batch.test.ts': 5,
   'leaving.test.ts': 5,
   'script-editing.test.ts': 5,
 };
 const OTHER_SECONDS = 4;
+/**
+ * 比同一个文件里别的慢得多的，按名字的开头单独记，上面的平均里不算它们。不单独记的话，几条碰巧分到
+ * 一起，那一份就会慢一两分钟。
+ */
+const SLOW_TESTS: [string, number][] = [
+  ['真实的任务一直查不到、不再等、付了钱没下载下来', 67],
+  ['无障碍检查（深色）：真实模型的面板', 49],
+  ['无障碍检查（浅色）：真实模型的面板', 49],
+  ['供应商太忙：自动试几次就停下', 46],
+  ['视频半分钟没有回答', 43],
+  ['任务记录里的播放器也算', 38],
+  ['余额不足时暂停，告诉主人去充值', 36],
+  ['网络很慢但一直在收的视频', 33],
+  ['候选多的时候，最右边的不会被小地图盖住', 32],
+  ['正在放的这个镜头自己有了更新', 32],
+  ['集、镜头、生成记录，包括可能过期和状态不明', 31],
+  ['一直查不到结果：先按扣费记账', 30],
+  ['点开镜头看制作过程', 28],
+  ['没保存的镜头这次不会做的', 27],
+];
 
 /**
  * 用 --shard 拆成几份时按耗时分，每份差不多久。Playwright 自带的只看条数，会把慢的分到一起。
@@ -70,7 +90,10 @@ export default class BalancedShards implements Reporter {
       }
     }
 
-    const secondsOf = (test: TestCase) => SLOW_FILES[basename(test.location.file)] ?? OTHER_SECONDS;
+    const secondsOf = ({ title, location }: TestCase) =>
+      SLOW_TESTS.find(([start]) => title.startsWith(start))?.[1] ??
+      SLOW_FILES[basename(location.file)] ??
+      OTHER_SECONDS;
     const all = [...units.values()]
       .map((tests) => ({
         tests,
