@@ -493,6 +493,161 @@ test('别的句子里碰巧有这几个字：一个字都不删，提醒主人�
   }
 });
 
+test('标台词时，还没有问清楚的字先留在动作里：答不用念，动作还是完整的；答有人念，才去掉', () => {
+  const text = '林晚推门说走吧。';
+  const { source, content, shotId } = oneShot([text, '雨。'], `${text}雨。`);
+  const line: BreakdownOperation = {
+    type: 'add_line',
+    shotId,
+    paragraph: 2,
+    start: text.indexOf('走吧'),
+    end: text.indexOf('。'),
+    characterId: null,
+  };
+  const added = applyOperations(source, content, [line]);
+  const actionOf = (one: BreakdownContent) => shotsOf(one)[0]?.action;
+  expect(actionOf(added)).toBe('林晚推门说。雨。');
+  const asked = check(source, added).find((one) => one.code === 'missing_line');
+  expect(asked?.words).toEqual(['林晚推门说']);
+  const [spoken, silent] = asked?.options ?? [];
+  if (!spoken || !silent || !('operations' in spoken) || !('operations' in silent)) {
+    throw new Error('没有两种办法');
+  }
+  expect(silent.label).toBe('对，不用念');
+  expect(actionOf(applyOperations(source, added, silent.operations))).toBe('林晚推门说。雨。');
+  expect(actionOf(applyOperations(source, added, spoken.operations))).toBe('雨。');
+});
+
+test('台词带走了句号时，剩下的动作和后面一句隔开；只剩称呼时不留下', () => {
+  const spoken = '林晚推门，低声说走吧。';
+  const first = oneShot([spoken, '雨。'], `${spoken}雨。`);
+  const lineOf = (text: string, shotId: string): BreakdownOperation => {
+    const start = text.indexOf('走吧。');
+    return { type: 'add_line', shotId, paragraph: 2, start, end: start + 3, characterId: null };
+  };
+  expect(first.after(lineOf(spoken, first.shotId))).toEqual([['林晚推门，低声说；雨。'], []]);
+
+  // 用一段空白代替冒号的，放进镜头时当作叙述写了进去。
+  const spaced = '陆沉　　走吧。';
+  const { shotId, after, takeOut } = oneShot([spaced, '雨。'], '雨。');
+  const place: BreakdownOperation = { type: 'place_paragraphs', paragraphs: [2], shotId };
+  expect(after(takeOut(2), place)).toEqual([[`雨。${spaced}`], []]);
+  expect(after(takeOut(2), place, lineOf(spaced, shotId))).toEqual([['雨。'], []]);
+});
+
+test('动作里还写着台词、又没有去掉的，提醒主人看；放在两个镜头里、写了两份的也提醒', () => {
+  const text = '林晚推门说走吧。';
+  const own = oneShot([text], '林晚推门。');
+  const line: BreakdownOperation = {
+    type: 'add_line',
+    shotId: own.shotId,
+    paragraph: 2,
+    start: 5,
+    end: 7,
+    characterId: null,
+  };
+  expect(own.after(own.rewrite('她喊着走吧，出了门'), line)).toEqual([['她喊着走吧，出了门'], [2]]);
+  const titles = check(
+    own.source,
+    applyOperations(own.source, own.content, [own.rewrite('她喊着走吧，出了门'), line]),
+  ).map((one) => `${one.title}${one.detail}`);
+  expect(titles.join()).toContain('可能还写着台词');
+  expect(titles.join()).toContain('“走吧”');
+  // 没有写着台词的，不提醒。
+  expect(own.after(own.rewrite('她出了门'), line)).toEqual([['她出了门'], []]);
+
+  const twice = oneShot(['雨下大了。', '灯灭了。'], '雨下大了。灯灭了。雨下大了。');
+  expect(twice.after(twice.takeOut(2))).toEqual([['灯灭了。雨下大了。'], [2]]);
+
+  // 从中间拆给两个镜头，再整段不要：两边都只写着一部分。
+  const both = oneShot(['林晚推门进来，陆沉站起身来。'], '林晚推门进来，陆沉站起身来。');
+  const [actions, asked] = both.after(both.split(2, 7), both.skip(2));
+  expect(actions).toEqual(['林晚推门进来，', '陆沉站起身来。']);
+  expect(asked).toEqual([2, 2]);
+  // 整段放在两个镜头里的，都能去掉。
+  const { source, content, shotId } = oneShot(['林晚推门说：“走吧。”', '灯灭了。'], '林晚推门说');
+  const [scene] = content.scenes;
+  const copied = applyOperations(source, content, [
+    { type: 'add_shot', sceneId: scene?.id ?? '', after: shotId, paragraphs: [2] },
+  ]);
+  const skipped = applyOperations(source, copied, [both.skip(2)]);
+  expect(shotsOf(copied).map((shot) => shot.action)).toEqual(['林晚推门说', '林晚推门说']);
+  expect(shotsOf(skipped).map((shot) => shot.action.includes('推门'))).toEqual([false, false]);
+});
+
+test('一段从中间拆两次，每个镜头只写自己的那一部分', () => {
+  const { source, content, split } = oneShot(
+    ['林晚推门，陆沉起身，苏晚回头。', '灯灭了。'],
+    '林晚推门，陆沉起身，苏晚回头。灯灭了。',
+  );
+  const once = applyOperations(source, content, [split(2, 5)]);
+  const second = shotsOf(once)[1]?.id ?? '';
+  const twice = applyOperations(source, once, [
+    { type: 'split_shot', shotId: second, paragraph: 2, at: 10 },
+  ]);
+  expect(shotsOf(twice).map((shot) => shot.action)).toEqual([
+    '林晚推门，',
+    '陆沉起身，',
+    '苏晚回头。灯灭了。',
+  ]);
+  expect(check(source, twice).filter((one) => one.code === 'left_in_action')).toEqual([]);
+});
+
+test('去掉中间一句之后，不留下“。；”；只剩一个称呼的不问', () => {
+  const middle = oneShot(['风停了。', '雨停了。', '灯灭了'], '风停了。雨停了。；灯灭了');
+  expect(middle.after(middle.takeOut(3))).toEqual([['风停了。灯灭了'], []]);
+  const named = oneShot(['陆沉　　去南边挣大钱。', '灯灭了。'], '陆沉站在灯下。');
+  const line: BreakdownOperation = {
+    type: 'add_line',
+    shotId: named.shotId,
+    paragraph: 2,
+    start: 4,
+    end: 11,
+    characterId: null,
+  };
+  expect(named.after(line, named.takeOut(2))).toEqual([['陆沉站在灯下。'], []]);
+});
+
+test('选了说话的人，冒号前面又不是以他的称呼开头：前面的字留在动作里，提醒主人看', () => {
+  for (const [text, words, kept, asked] of [
+    ['门外传来敲门声，有人喊：开门！', '开门！', '门外传来敲门声，有人喊', [1]],
+    ['他把信拍在桌上：你自己看。', '你自己看。', '他把信拍在桌上', [1]],
+    ['陆沉把信拍在桌上：你自己看。', '你自己看。', '陆沉把信拍在桌上', []],
+    ['陆沉：你自己看。', '你自己看。', '', []],
+  ] as const) {
+    const source = readSource([text, '灯灭了。']);
+    const { content } = readAnswer(source, '', {
+      characters: [{ name: '陆沉', aliases: [] }],
+      scenes: [{ location: '屋里', shots: [{ paragraphs: [1, 2], action: `${text}灯灭了。` }] }],
+    });
+    const shotId = shotsOf(content)[0]?.id ?? '';
+    const characterId = content.characters[0]?.id ?? '';
+    const start = text.indexOf(words);
+    const end = start + words.length;
+    const added = applyOperations(source, content, [
+      { type: 'add_line', shotId, paragraph: 1, start, end, characterId },
+    ]);
+    expect(shotsOf(added)[0]?.action).toBe(kept ? `${kept}；灯灭了。` : '灯灭了。');
+    const issues = check(source, added).filter((one) => one.code === 'left_in_action');
+    expect([text, issues.flatMap((one) => one.paragraphs)]).toEqual([text, [...asked]]);
+    if (asked.length > 0) expect(issues[0]?.detail).toContain('台词前面的“');
+  }
+});
+
+test('标错台词再取消：去掉的字回到动作里；台词也写进动作的，拿走那一段时提醒', () => {
+  const text = '林晚推门说走吧。';
+  const { source, content, shotId } = oneShot([text, '雨。'], `${text}雨。`);
+  const added = applyOperations(source, content, [
+    { type: 'add_line', shotId, paragraph: 2, start: 5, end: 7, characterId: null },
+  ]);
+  const [line] = linesOf(added);
+  const removed = applyOperations(source, added, [{ type: 'remove_line', lineId: line?.id ?? '' }]);
+  expect(shotsOf(removed)[0]?.action).toBe(`${text}雨。`);
+
+  const written = oneShot(['林晚：快跟我走吧！', '雨。'], '林晚喊着快跟我走吧！雨。');
+  expect(written.after(written.takeOut(2))).toEqual([['林晚喊着快跟我走吧！雨。'], [2]]);
+});
+
 test('主人改写过的动作，一个字都不去掉；改写、放回去或者说不用改，提醒就没有了', () => {
   const own = '雨越下越大。灯灭了。';
   const { source, content, shotId, after, takeOut, split, rewrite } = oneShot(

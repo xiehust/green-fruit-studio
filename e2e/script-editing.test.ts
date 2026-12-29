@@ -2,6 +2,7 @@
 import {
   type Breakdown,
   type BreakdownOperation,
+  type Home,
   SCRIPT_FILE_MAX_BYTES,
 } from '@green-fruit/shared';
 import { expect, type Page, test } from '@playwright/test';
@@ -18,7 +19,7 @@ import {
   source,
   steps,
 } from './script.ts';
-import { answer, signIn } from './support.ts';
+import { answer, signIn, workCard } from './support.ts';
 
 /** 剧本页：写的字不会悄悄丢掉，也不会盖掉别处的。每一种都是评审时真的丢过的。 */
 
@@ -490,6 +491,195 @@ test('选了读不了的文件：说明原因，不留下空的作品，也不�
   await expect(dialog).toContainText('拖进来的.txt');
   expect(page.url()).toBe(url);
   await expect(submit).toBeEnabled();
+});
+
+/** 打开首页的导入对话框。 */
+async function openImport(page: Page) {
+  await signIn(page);
+  await page.getByRole('button', { name: '导入剧本' }).click();
+  const dialog = page.getByRole('dialog', { name: '导入剧本' });
+  const choose = (name: string, text = FISH) =>
+    dialog.getByLabel('剧本文件').setInputFiles({ name, mimeType: '', buffer: Buffer.from(text) });
+  return { dialog, choose };
+}
+
+test('粘贴了一半又选了文件：关掉前照样先问，粘贴的字还在', async ({ page }) => {
+  const { dialog, choose } = await openImport(page);
+  await dialog.getByRole('button', { name: '粘贴文字' }).click();
+  await dialog.getByLabel('剧本', { exact: true }).fill(FISH);
+  await dialog.getByRole('button', { name: '改用文件' }).click();
+  await choose('别的.txt');
+  await expect(dialog).toContainText('别的.txt');
+  await page.keyboard.press('Escape');
+  await answer(page, '粘贴的内容还没有导入', '接着填');
+  await dialog.getByRole('button', { name: '粘贴文字' }).click();
+  await expect(dialog.getByLabel('剧本', { exact: true })).toHaveValue(FISH);
+});
+
+test('连着选两个文件，前一个检查得慢，也以最后一个为准', async ({ page }) => {
+  const { dialog, choose } = await openImport(page);
+  await page.evaluate(() => {
+    const read = File.prototype.text;
+    File.prototype.text = async function text() {
+      if (this.name === '慢的.txt') await new Promise((resolve) => setTimeout(resolve, 600));
+      const content = await read.call(this);
+      document.body.dataset.checked = `${document.body.dataset.checked ?? ''}${this.name}`;
+      return content;
+    };
+  });
+  await choose('慢的.txt');
+  await choose('最后的.txt');
+  await expect(page.locator('body')).toHaveAttribute('data-checked', '最后的.txt慢的.txt');
+  await expect(dialog).toContainText('最后的.txt');
+  await expect(dialog.getByLabel('作品名称')).toHaveValue('最后的');
+});
+
+test('正在导入时关掉对话框：做完后首页自己更新；没有导入成的写在首页上', async ({ page }) => {
+  const { dialog, choose } = await openImport(page);
+  let release = () => {};
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/scripts/file?*', async (route) => {
+    await waiting;
+    await route.continue();
+  });
+  const close = async (name: string) => {
+    await choose(`${name}.txt`);
+    const sent = page.waitForRequest('**/scripts/file?*');
+    await dialog.getByRole('button', { name: '新建作品并导入' }).click();
+    await sent;
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+  };
+  await close('关掉也会导入');
+  await expect(workCard(page, '关掉也会导入')).toContainText('还没有剧本');
+  release();
+  await expect(workCard(page, '关掉也会导入')).toContainText('剧本已导入，还没有拆');
+
+  await page.unroute('**/scripts/file?*');
+  let fail = () => {};
+  const broken = new Promise<void>((resolve) => {
+    fail = resolve;
+  });
+  await page.route('**/scripts/file?*', async (route) => {
+    await broken;
+    await route.fulfill({ status: 400, json: { error: 'unreadable_file', message: '读不出来' } });
+  });
+  await page.getByRole('button', { name: '导入剧本' }).click();
+  await close('关掉之后失败');
+  fail();
+  const problem = page.getByRole('main').getByRole('alert');
+  await expect(problem).toContainText('“关掉之后失败.txt”没有导入：读不出来');
+  await expect(problem).toBeInViewport();
+});
+
+/** 让导入停在半路，由测试决定什么时候失败。 */
+async function holdImport(page: Page, url: string) {
+  let fail = () => {};
+  const waiting = new Promise<void>((resolve) => {
+    fail = resolve;
+  });
+  await page.route(url, async (route) => {
+    await waiting;
+    await route.fulfill({ status: 400, json: { error: 'unreadable_file', message: '读不出来' } });
+  });
+  return fail;
+}
+
+test('关掉导入之后去了别的页面才失败：先说一声，回到首页写明原因，看过才收起', async ({ page }) => {
+  const { dialog, choose } = await openImport(page);
+  const fail = await holdImport(page, '**/scripts/file?*');
+  await choose('走开之后.txt');
+  const sent = page.waitForRequest('**/scripts/file?*');
+  await dialog.getByRole('button', { name: '新建作品并导入' }).click();
+  await sent;
+  await page.keyboard.press('Escape');
+  await page.getByRole('link', { name: '成员', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: '成员' })).toBeVisible();
+  fail();
+  await expect(page.getByRole('region', { name: '通知' })).toContainText(
+    '刚才的剧本可能没有导入，回到首页看原因',
+  );
+  await page.getByRole('link', { name: '作品', exact: true }).click();
+  const problem = page.getByRole('main').getByRole('alert');
+  await expect(problem).toContainText('“走开之后.txt”没有导入：读不出来');
+  await expect(problem).toBeInViewport();
+  await problem.getByRole('button', { name: '知道了' }).click();
+  await expect(problem).toHaveCount(0);
+});
+
+test('问要不要关掉的时候就失败了：收起问题，写明原因，粘贴的字还在', async ({ page }) => {
+  const { dialog } = await openImport(page);
+  const fail = await holdImport(page, '**/api/works/*/scripts');
+  await dialog.getByRole('button', { name: '粘贴文字' }).click();
+  await dialog.getByLabel('剧本', { exact: true }).fill(FISH);
+  await dialog.getByLabel('作品名称').fill('问的时候失败');
+  const sent = page.waitForRequest(/\/works\/[^/]+\/scripts$/);
+  await dialog.getByRole('button', { name: '新建作品并导入' }).click();
+  await sent;
+  await page.keyboard.press('Escape');
+  const question = page.getByRole('alertdialog');
+  await expect(question).toContainText('正在导入，要关掉吗？');
+  fail();
+  await expect(question).toBeHidden();
+  await expect(dialog.getByRole('alert')).toContainText('剧本还没有导入：读不出来');
+  await expect(dialog.getByLabel('剧本', { exact: true })).toHaveValue(FISH);
+});
+
+test('网络慢时点作品，马上写明正在读取', async ({ page }) => {
+  let release = () => {};
+  const waiting = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route('**/assets/ScriptPage-*.js', async (route) => {
+    await waiting;
+    await route.continue();
+  });
+  const { dialog, choose } = await openImport(page);
+  await choose('很慢的网络.txt');
+  await dialog.getByRole('button', { name: '新建作品并导入' }).click();
+  await dialog.getByRole('button', { name: '关闭' }).click();
+  await page.getByRole('link', { name: '很慢的网络', exact: true }).click();
+  await expect(page.getByRole('main').getByText('正在读取…')).toBeVisible();
+  await expect(page.getByRole('region', { name: '全部作品' })).toHaveCount(0);
+  release();
+  await expect(source(page)).toContainText('十二一斤');
+});
+
+test('作品卡片上写明哪些是占用的', async ({ page }) => {
+  await openScript(page, '占用的金额', FISH);
+  await page.route('**/api/home?*', async (route) => {
+    const response = await route.fetch();
+    const home: Home = await response.json();
+    const work = home.works.find((one) => one.name === '占用的金额');
+    if (work) work.spending.real = { reservedCents: 250, settledCents: 0 };
+    await route.fulfill({ response, json: home });
+  });
+  await page.goto('/works');
+  await expect(workCard(page, '占用的金额')).toContainText('占用 2.50 元');
+});
+
+test('标台词之后，还没有问清楚的字留在动作里，答不用念也不会少', async ({ page }) => {
+  await openScript(page, '标台词', '1-1 屋里 夜 内\n林晚推门说走吧。\n灯灭了。');
+  await source(page)
+    .getByRole('button', { name: /林晚推门说走吧/ })
+    .click();
+  await source(page)
+    .getByRole('button', { name: /段的更多操作$/ })
+    .click();
+  await page.getByRole('menuitem', { name: '标出里面的台词…' }).click();
+  const dialog = page.getByRole('dialog', { name: '标出台词' });
+  const text = dialog.getByLabel(/在原文里选中/);
+  await text.press('Home');
+  for (let step = 0; step < 5; step += 1) await page.keyboard.press('ArrowRight');
+  for (let step = 0; step < 2; step += 1) await page.keyboard.press('Shift+ArrowRight');
+  await expect(dialog).toContainText('选中了：“走吧”');
+  await dialog.getByRole('button', { name: '这是台词' }).click();
+  await expect(card(page, 1)).toHaveAccessibleName(/林晚推门说/);
+  await issues(page).getByRole('button', { name: '对，不用念' }).click();
+  await expect(card(page, 1)).toHaveAccessibleName(/林晚推门说/);
+  await expect(card(page, 1)).not.toHaveAccessibleName(/走吧/);
 });
 
 test('地点名很长时，镜头卡片不会比中间一栏宽', async ({ page }) => {

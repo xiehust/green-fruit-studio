@@ -4,20 +4,18 @@ import {
   type HomeWork,
   mediaUrl,
   STYLE_TYPE_LABELS,
-  spentCents,
 } from '@green-fruit/shared';
 import { Clapperboard, Ellipsis, Layers, ListChecks, Settings, Upload } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { positionPath } from '../links.ts';
-import { formatYuan } from '../money.ts';
 import { Badge } from '../ui/Badge.tsx';
 import { IconButton } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { Segmented } from '../ui/Field.tsx';
 import { Menu, MenuItem, MenuLink } from '../ui/Menu.tsx';
 import { Select } from '../ui/Select.tsx';
-import { describePosition } from './words.ts';
+import { describeAmount, describePosition } from './words.ts';
 
 type Ratio = 'all' | AspectRatio;
 type Order = 'changed' | 'name';
@@ -80,8 +78,8 @@ export function WorkList({
 function WorkCard({ work, onImport }: { work: HomeWork; onImport: () => void }) {
   const { id, name, coverId, position, spending } = work;
   const path = positionPath(id, position);
-  const real = spentCents(spending.real);
-  const simulated = spentCents(spending.simulated);
+  const real = describeAmount(spending.real);
+  const simulated = describeAmount(spending.simulated);
   return (
     <li className="work">
       <div className={classes('work-cover', !coverId && 'blank')}>
@@ -126,9 +124,7 @@ function WorkCard({ work, onImport }: { work: HomeWork; onImport: () => void }) 
       <div className="work-facts">
         <span>{describePosition(position)}</span>
         <span className="muted">
-          {[real > 0 && formatYuan(real), simulated > 0 && `${formatYuan(simulated)}（模拟）`]
-            .filter(Boolean)
-            .join('，')}
+          {[real, simulated && `${simulated}（模拟）`].filter(Boolean).join('，')}
         </span>
         {work.todos > 0 && (
           <div className="work-todos">

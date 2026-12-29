@@ -1,4 +1,4 @@
-import { type ComponentType, lazy } from 'react';
+import { type ComponentType, createElement, lazy, Suspense } from 'react';
 
 const RETRY_AFTER_MS = 1000;
 const loaders: (() => Promise<unknown>)[] = [];
@@ -6,10 +6,13 @@ const loaders: (() => Promise<unknown>)[] = [];
 /** 这一页的脚本没下载下来。React 会记住失败，所以只有刷新网页才会重新下载。 */
 export class PageNotDownloadedError extends Error {}
 
-/** 用到哪一页才下载哪一页的脚本。没下载下来时再试一次，还不行就由 PageBoundary 说明。 */
+/**
+ * 用到哪一页才下载哪一页的脚本。没下载下来时再试一次，还不行就由 PageBoundary 说明。每一页有自己的
+ * Suspense：换页时 React 会留着已经显示的内容，共用一个的话，网络慢时点了就一直没有反应。
+ */
 function page<P extends object>(load: () => Promise<ComponentType<P>>) {
   loaders.push(load);
-  return lazy(async () => {
+  const Loaded = lazy(async () => {
     try {
       return { default: await load() };
     } catch {
@@ -21,6 +24,11 @@ function page<P extends object>(load: () => Promise<ComponentType<P>>) {
       throw new PageNotDownloadedError('这一页的脚本没下载下来', { cause });
     }
   });
+  const fallback = createElement('p', { className: 'loading' }, '正在读取…');
+  // biome-ignore lint/correctness/noComponentHookFactories: 每一页在下面只建一次，不会反复重建
+  return function DownloadedPage(props: P) {
+    return createElement(Suspense, { fallback }, createElement(Loaded, props));
+  };
 }
 
 export const HomePage = page(async () => (await import('./pages/HomePage.tsx')).HomePage);

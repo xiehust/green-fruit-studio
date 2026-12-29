@@ -27,7 +27,9 @@ import {
   nameKey,
   speakerLabels,
   splitLongSpan,
+  spokenInAction,
   unspokenIn,
+  unsureLabels,
 } from './breakdown-edit.ts';
 import { hasOnlyKnownWords, readStandardHeading, type SceneHeading } from './scene-heading.ts';
 import {
@@ -251,13 +253,35 @@ function checkLeftover(source: ScriptSource, content: BreakdownContent): Breakdo
   return shotsOf(content).flatMap((shot) => {
     const { leftover = [] } = shot;
     if (leftover.length === 0) return [];
-    const words = leftover.map((number) => source.paragraphs[number - 1] ?? '').join('');
-    const key = `left_in_action:${shot.id}:${digest(leftover.map(String))}`;
+    const spoken = leftover.flatMap((number) => spokenInAction(source, shot, number));
+    const labels = leftover.flatMap((number) => unsureLabels(source, content, shot, number));
+    const taken = leftover.filter(
+      (number) =>
+        spokenInAction(source, shot, number).length === 0 &&
+        unsureLabels(source, content, shot, number).length === 0,
+    );
+    const words = taken.map((number) => source.paragraphs[number - 1] ?? '').join('');
+    const what = [
+      ...(taken.length > 0 ? [`第 ${taken.join('、')} 段：“${excerpt(words)}”`] : []),
+      ...(spoken.length > 0 ? [`已经是台词的${quoted(spoken.map((one) => excerpt(one)))}`] : []),
+      ...(labels.length > 0 ? [`台词前面的${quoted(labels.map((one) => excerpt(one)))}`] : []),
+    ].join('；');
+    const title =
+      taken.length > 0
+        ? '动作里可能还写着拿走的原文'
+        : spoken.length > 0
+          ? '动作里可能还写着台词'
+          : '动作里留着台词前面的几个字';
+    const reason =
+      taken.length + spoken.length > 0
+        ? '分不清是照抄的还是你写的，所以没有去掉'
+        : '分不清是动作还是称呼，所以没有去掉';
+    const key = `left_in_action:${shot.id}:${digest([...taken.map(String), ...spoken, ...labels])}`;
     return issue(
       key,
       'left_in_action',
-      `镜头 ${numberOf(content, shot)} 的动作里可能还写着拿走的原文，请看一下`,
-      `第 ${leftover.join('、')} 段：“${excerpt(words)}”。分不清是照抄的还是你写的，所以没有去掉`,
+      `镜头 ${numberOf(content, shot)} 的${title}，请看一下`,
+      `${what}。${reason}`,
       {
         shotIds: [shot.id],
         paragraphs: leftover,

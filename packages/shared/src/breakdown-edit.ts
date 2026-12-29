@@ -151,7 +151,12 @@ function apply(source: ScriptSource, content: BreakdownContent, operation: Break
       const left = [...(shot.leftover ?? []), ...(next.leftover ?? [])];
       setLeftover(
         shot,
-        left.filter((one) => !shot.paragraphs.includes(one)),
+        left.filter(
+          (one) =>
+            !shot.paragraphs.includes(one) ||
+            spokenInAction(source, shot, one).length > 0 ||
+            unsureLabels(source, content, shot, one).length > 0,
+        ),
       );
       return;
     }
@@ -189,8 +194,10 @@ function apply(source: ScriptSource, content: BreakdownContent, operation: Break
       const rest = content.skipped.filter((one) => !operation.paragraphs.includes(one));
       content.skipped = operation.skipped ? union(rest, operation.paragraphs) : rest;
       if (!operation.skipped) return;
-      for (const shot of shotsOf(content)) {
-        for (const paragraph of operation.paragraphs) unplace(source, content, shot, paragraph);
+      for (const paragraph of operation.paragraphs) {
+        // 先都写下来，再一起拿走：拿走前一个镜头的台词之后，剩下的叙述就不一样了。
+        const written = writtenOf(source, content, paragraph);
+        for (const shot of shotsOf(content)) unplace(source, content, shot, paragraph, written);
       }
       return;
     }
@@ -208,7 +215,7 @@ function apply(source: ScriptSource, content: BreakdownContent, operation: Break
       }
       const { shot } = findShot(content, shotId);
       const like = describeSpeech(source, content, paragraph, span.start);
-      const before = narrationOf(source, content, paragraph);
+      const before = writtenOf(source, content, paragraph);
       content.skipped = content.skipped.filter((one) => one !== paragraph);
       addLine(content, shot, {
         paragraph,
@@ -216,8 +223,17 @@ function apply(source: ScriptSource, content: BreakdownContent, operation: Break
         ...like,
         characterId: characterId ?? like.characterId,
       });
-      // 这一段原来当作叙述写进了动作，现在有一部分是台词，不再写在动作里。
-      replaceCopied(content, shot, before, narrationOf(source, content, paragraph));
+      // 这一段原来当作叙述写进了动作，现在这几个字是台词，不再写在动作里。
+      const after = writtenOf(source, content, paragraph);
+      before.some((one, index) => replaceCopied(content, shot, one, after[index] ?? ''));
+      // 没能去掉的，提醒主人看。叙述里本来就还有同样几个字的，不算。
+      const isNarrated = after.some((one) => one !== '' && shot.action.includes(one));
+      const words = text.slice(span.start, span.end);
+      const isLeft = spokenInAction(source, shot, paragraph).includes(words);
+      const isUnsure = unsureLabels(source, content, shot, paragraph).length > 0;
+      if (isUnsure || (isLeft && !(isNarrated && after.some((one) => one.includes(words))))) {
+        setLeftover(shot, [...(shot.leftover ?? []), paragraph]);
+      }
       return;
     }
     case 'edit_line':
@@ -239,7 +255,11 @@ function apply(source: ScriptSource, content: BreakdownContent, operation: Break
     }
     case 'remove_line': {
       const { shot, line } = findLine(content, operation.lineId);
+      const before = writtenOf(source, content, line.paragraph);
       shot.lines.splice(shot.lines.indexOf(line), 1);
+      // 标成台词时从动作里去掉的字，现在又是叙述了，放回原来的地方。
+      const after = writtenOf(source, content, line.paragraph);
+      before.some((one, index) => replaceCopied(content, shot, one, after[index] ?? ''));
       return;
     }
 
@@ -543,26 +563,60 @@ function describeSpeech(
   return { characterId: character?.id ?? null, tone, offscreen };
 }
 
-/** 冒号前面除了称呼，还写着动作。不知道是谁说的时，分不出来，不是现成的称呼就当作动作留下。 */
+/**
+ * 冒号前面除了称呼，还写着动作。不知道是谁说的，或者不是以他的称呼开头（“有人喊：开门！”是陆沉说的），
+ * 就分不出来：不是现成的称呼就当作动作留下。
+ */
 function isActionLabel(content: BreakdownContent, characterId: string | null, label: string) {
-  if (characterId === null) {
-    return hasWord(label) && !findWritten(content, label) && !OFFSCREEN.test(label);
-  }
   const speaker = content.characters.find((one) => one.id === characterId);
   const name = speaker && writtenNamesOf(speaker).find((one) => label.startsWith(one));
-  const rest = name ? label.slice(name.length) : '';
+  if (name === undefined) {
+    return hasWord(label) && !findWritten(content, label) && !OFFSCREEN.test(label);
+  }
+  const rest = label.slice(name.length);
   return [...rest].length >= 2 && !OFFSCREEN.test(rest.normalize('NFKC'));
+}
+
+/** 台词前面、不是以说话人的称呼开头的几个字，动作里留着。可能是动作，也可能是没有记下来的称呼。 */
+export function unsureLabels(
+  source: ScriptSource,
+  content: BreakdownContent,
+  shot: DraftShot,
+  paragraph: number,
+): string[] {
+  const text = source.paragraphs[paragraph - 1] ?? '';
+  let previous = 0;
+  return linesIn(content, paragraph).flatMap((line) => {
+    const label = labelBefore(text, previous, line.start)?.label;
+    previous = line.end;
+    const isUnsure =
+      label !== undefined &&
+      line.characterId !== null &&
+      shot.lines.includes(line) &&
+      !isNamed(content, line.characterId)(label) &&
+      isActionLabel(content, line.characterId, label);
+    return isUnsure && shot.action.includes(label) ? [label] : [];
+  });
+}
+
+const wordCount = (text: string) => text.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
+
+/** 除了角色的称呼，没有别的字。 */
+function isOnlyNames(content: BreakdownContent, text: string): boolean {
+  const names = content.characters.flatMap(writtenNamesOf).sort((a, b) => b.length - a.length);
+  return !hasWord(names.reduce((rest, name) => rest.replaceAll(name, ' '), text));
 }
 
 /**
  * 一段里叙述的部分，从 from 开始：去掉已经是台词的、台词前面的称呼和引号。一句台词都没有时，
- * 是整段。
+ * 是整段。还没有人念的字会另外问主人；没有问清楚之前仍算叙述，不然答“不用念”之后，动作就缺了这几个字。
  */
 export function narrationOf(
   source: ScriptSource,
   content: BreakdownContent,
   paragraph: number,
   from = 0,
+  { withoutAsked = false } = {},
 ): string {
   const text = source.paragraphs[paragraph - 1] ?? '';
   const spoken = linesIn(content, paragraph);
@@ -580,17 +634,34 @@ export function narrationOf(
       isQuoted ? { start: line.start - 1, end: line.end + 1 } : line,
     ];
   });
-  // 台词里还没有人念的，会单独问，不写进动作。
-  const left = [...holes, ...unspokenIn(source, content, paragraph, spoken)].sort(
-    (a, b) => a.start - b.start,
-  );
+  const asked = withoutAsked ? unspokenIn(source, content, paragraph, spoken) : [];
+  const left = [...holes, ...asked].sort((a, b) => a.start - b.start);
   const words = without([{ start: from, end: text.length }], left)
     .map(({ start, end }) => text.slice(start, end))
     .join('')
     .replace(/^[^\p{L}\p{N}“「『"＂（(【[]+/u, '')
     .trim();
+  // “阿诚　　走吧。”没有冒号，台词之外只剩一个称呼，不是动作。
+  if (spoken.length > 0 && isOnlyNames(content, words)) return '';
   return hasWord(words) ? words : '';
 }
+
+/** 动作里可能怎么照抄这一段：还没有人念的字，程序会写进去，模型多半不写。 */
+const writtenOf = (source: ScriptSource, content: BreakdownContent, paragraph: number) => [
+  narrationOf(source, content, paragraph),
+  narrationOf(source, content, paragraph, 0, { withoutAsked: true }),
+];
+
+/** 这个镜头里已经是台词、动作里却还写着的字。只有一个字的到处都是，不算。 */
+export const spokenInAction = (
+  source: ScriptSource,
+  { action, lines }: DraftShot,
+  paragraph: number,
+): string[] =>
+  lines
+    .filter((line) => line.paragraph === paragraph)
+    .map((line) => lineText(source, line))
+    .filter((words) => wordCount(words) >= 2 && action.includes(words));
 
 function placeParagraphs(
   source: ScriptSource,
@@ -694,12 +765,17 @@ function unplace(
   content: BreakdownContent,
   shot: DraftShot,
   paragraph: number,
+  written = writtenOf(source, content, paragraph),
 ) {
   if (!shot.paragraphs.includes(paragraph)) return;
-  const narration = narrationOf(source, content, paragraph);
+  const spoken = spokenInAction(source, shot, paragraph);
   shot.paragraphs = shot.paragraphs.filter((one) => one !== paragraph);
   shot.lines = shot.lines.filter((line) => line.paragraph !== paragraph);
-  takeOut(source, content, shot, paragraph, narration);
+  takeOut(source, content, shot, paragraph, written);
+  // 台词也写进了动作的，跟着这一段走了，动作里却还有。
+  if (spoken.some((words) => shot.action.includes(words))) {
+    setLeftover(shot, [...(shot.leftover ?? []), paragraph]);
+  }
 }
 
 /** 一句到这里结束。省略号和引号后面常常还接着同一句，分不清，不算。 */
@@ -712,14 +788,14 @@ function findCopies(action: string, narration: string): number[] {
     const before = action.slice(0, at);
     const after = action.slice(at + narration.length);
     const isStart = before === '' || ENDED.test(before);
-    const isEnd =
-      after === '' ||
-      /^[；;]/.test(after) ||
-      (ENDED.test(narration) && !/^[。！？!?…”"』」）)]/.test(after));
-    if (isStart && isEnd) places.push(at);
+    if (isStart && isEnd(narration, after)) places.push(at);
   }
   return places;
 }
+const isEnd = (narration: string, after: string) =>
+  after === '' ||
+  /^[；;]/.test(after) ||
+  (ENDED.test(narration) && !/^[。！？!?…”"』」）)]/.test(after));
 
 /**
  * 把动作里照抄的一段叙述换掉，after 为空就是去掉。只有程序或模型照抄的、前后都分得清的才换；主人改写过
@@ -738,10 +814,16 @@ function replaceCopied(
   let tail = shot.action.slice(at + before.length);
   if (after === '') {
     // 去掉之后，不留下用来隔开的分号。
-    if (head === '' || /[；;]$/.test(head)) tail = tail.replace(/^[；;]/, '');
+    if (head === '' || ENDED.test(head)) tail = tail.replace(/^[；;]/, '');
     if (tail === '') head = head.replace(/[；;]$/, '');
+  } else if (/^[^；;]/.test(tail) && /[\p{L}\p{N}]$/u.test(after)) {
+    // 句号跟着台词一起走了，和后面一句隔开。
+    tail = `；${tail}`;
   }
-  shot.action = `${head}${after}${tail}` || speakingAction(content, shot);
+  const action = `${head}${after}${tail}`;
+  // 本来就到上限的，多一个分号也放不下。
+  if (action.length > SHOT_ACTION_MAX_LENGTH) return false;
+  shot.action = action || speakingAction(content, shot);
   return true;
 }
 
@@ -751,14 +833,54 @@ function takeOut(
   content: BreakdownContent,
   shot: DraftShot,
   paragraph: number,
-  narration: string,
+  written: readonly string[],
 ) {
-  if (narration === '' || !shot.action.includes(narration)) return;
+  const remind = () => setLeftover(shot, [...(shot.leftover ?? []), paragraph]);
+  const narration = written.find((one) => one !== '' && shot.action.includes(one));
+  if (narration === undefined) {
+    if (hasPiece(shot.action, written[0] ?? '')) remind();
+    return;
+  }
   // 两段写得一样、动作里只有一份时，那一份属于还在的那段。
-  const same = shot.paragraphs.filter((one) => narrationOf(source, content, one) === narration);
-  if (same.length > 0 && findCopies(shot.action, narration).length <= same.length) return;
-  if (replaceCopied(content, shot, narration, '')) return;
-  setLeftover(shot, [...(shot.leftover ?? []), paragraph]);
+  const same = shot.paragraphs.filter((one) =>
+    writtenOf(source, content, one).includes(narration),
+  ).length;
+  const copies = () => findCopies(shot.action, narration).length;
+  if (same > 0 && copies() <= same) return;
+  // 同一句写了几份时，只去掉一份，多的让主人看。
+  if (!replaceCopied(content, shot, narration, '') || copies() > same) remind();
+}
+
+/** 只写着这一段的一部分，例如它从中间拆给了几个镜头。太短的多半是碰巧，不算。 */
+const hasPiece = (action: string, narration: string) =>
+  (narration.match(/[^，,。！？!?；;]+/g) ?? []).some(
+    (piece) => wordCount(piece) >= 4 && action.includes(piece.trim()),
+  );
+
+/**
+ * 一段从中间拆开，后半句给了后一个镜头，这里只留前半句。这个镜头写的可能也只是这一段的一部分（已经拆过
+ * 一次），所以从后半句往回找，看前面接着的是不是同一段的字。找不准时不动，返回 false。
+ */
+function dropMoved(shot: DraftShot, whole: string, moved: string): boolean {
+  if (shot.isRewritten || !whole.endsWith(moved)) return false;
+  const before = whole.slice(0, -moved.length);
+  const { action } = shot;
+  for (let at = action.indexOf(moved); at !== -1; at = action.indexOf(moved, at + 1)) {
+    let length = 0;
+    while (
+      length < at &&
+      length < before.length &&
+      action.at(at - length - 1) === before.at(-length - 1)
+    ) {
+      length += 1;
+    }
+    const head = action.slice(0, at - length);
+    const tail = action.slice(at + moved.length);
+    if (length === 0 || !(head === '' || ENDED.test(head)) || !isEnd(moved, tail)) continue;
+    shot.action = `${action.slice(0, at)}${tail}`;
+    return true;
+  }
+  return false;
 }
 
 function setLeftover(shot: DraftShot, paragraphs: readonly number[]) {
@@ -844,16 +966,15 @@ function splitShot(
     delete next.isRewritten;
     delete next.leftover;
   }
-  // 后一个镜头写了的，前一个不再写一遍。
-  for (const number of next.paragraphs) {
-    const whole = narrationOf(source, content, number);
-    if (!shot.paragraphs.includes(number)) takeOut(source, content, shot, number, whole);
-    else {
+  // 后一个镜头写了的，前一个不再写一遍。从最后一段开始，前面还是完整的句子时才找得准。
+  for (const number of next.paragraphs.toReversed()) {
+    if (!shot.paragraphs.includes(number)) {
+      takeOut(source, content, shot, number, writtenOf(source, content, number));
+    } else {
       // 一段从中间拆开，前一个只留前半句。
       const moved = narrationOf(source, content, number, at);
       if (moved === '' || !shot.action.includes(moved)) continue;
-      const kept = whole.endsWith(moved) ? whole.slice(0, -moved.length) : '';
-      if (kept && replaceCopied(content, shot, whole, kept)) continue;
+      if (dropMoved(shot, narrationOf(source, content, number), moved)) continue;
       setLeftover(shot, [...(shot.leftover ?? []), number]);
     }
   }

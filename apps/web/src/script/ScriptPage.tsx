@@ -23,6 +23,7 @@ import { usePolling } from '../usePolling.ts';
 import { useRefreshOnReturn } from '../useRefreshOnReturn.ts';
 import { BreakdownView } from './BreakdownView.tsx';
 import { ImportDialog } from './ImportDialog.tsx';
+import { LateImportProblem } from './LateImportProblem.tsx';
 import { ScriptWorkspace } from './ScriptWorkspace.tsx';
 import { SourcePane } from './SourcePane.tsx';
 import { isSplitting, SplitState } from './SplitState.tsx';
@@ -69,6 +70,7 @@ function Scripts({ loaded, url }: { loaded: WorkScripts; url: string }) {
         setImporting(null);
         void refresh();
       }}
+      onImported={() => void refresh()}
     />
   );
   if (!episodeId) {
@@ -84,6 +86,7 @@ function Scripts({ loaded, url }: { loaded: WorkScripts; url: string }) {
         >
           还没有剧本。导入一份写好的，自动拆成场和镜头；也可以不用剧本，直接在“分镜”里一集集建。
         </EmptyState>
+        <LateImportProblem />
         {dialog}
       </Page>
     );
@@ -158,7 +161,12 @@ function EpisodeView({
       onOpenList={() => void onListChanged()}
     />
   );
-  const trouble = <RefreshProblem problem={problem || listProblem} refresh={refresh} />;
+  const trouble = (
+    <>
+      <LateImportProblem />
+      <RefreshProblem problem={problem || listProblem} refresh={refresh} />
+    </>
+  );
 
   if (draftId) {
     return (
