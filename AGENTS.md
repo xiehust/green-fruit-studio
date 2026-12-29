@@ -104,6 +104,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 模型拆剧本的回答只由 `packages/models` 的 `readAnswer` 读取，它不相信任何字段。改了提示词或格式，就把 `BREAKDOWN_PROMPT_VERSION` 加 1。拆分任务的回答先用 `saveAnswer` 存下，再由 `concludeBreakdown` 建成拆分稿；存下之前，核对出什么错都不能抛出。它没有“状态不明”，中断就是失败；一直处理不了的，`recoverInterrupted` 试满次数后也标为失败。花费按 `job_answers` 里每一次的用量逐次算，没有给用量、或者给的离谱（`isPlausibleUsage`）的，按一次预计。
 - 上传的剧本只用 `apps/api/src/script-file-thread.ts` 的 `readUploadedScript` 读：解析在单独的线程里，超过时间就结束，排队有上限，对方断开就不再读。`script-files.ts` 限制解压后的大小、标签的个数和层数，并拒绝 DOCTYPE。
 - 用正则处理用户的文字之前先限制长度，不写连着的两段 `\s*`，也不在循环里反复找到行尾：接口服务只有一个线程，算几秒就会挡住所有人。加了新的，在 `script.test.ts` 的“特别长”里加一条。循环里找名字用 `mentionFinder`，不反复调用 `mentionedNames`；新的问题和办法会在 `breakdown-limits.test.ts` 里用到上限的拆分稿试一遍，编号里不要接上个数不定的内容。
+- 接口里要知道对方断开了没有，用 `apps/api/src/on-closed.ts` 的 `onClosed`，不直接监听 `reply.raw` 的 `close`：查登录和数据库的时候就断开的，之后再监听收不到，占的名额永远还不回来。
 - 后台逐个处理任务时，一个出错就记日志、接着处理下一个，不能让它挡住别的。来自供应商的数字写库前要封顶。
 - 候选就是成功的任务，不另存一份。自己上传的录音也是一个成功的配音任务（`addRecording`），花费 0，`input.uploaded` 为真，和角色的音色没有关系。人上传的音频先用 `convertRecording` 转成 WAV，不直接保存原文件；同时转换几个、最多收几个都有上限，见 `routes/recordings.ts`。没有选用时，录音排在生成的配音前面。选用（`selections`）和“继续用”的确认（`accepted_changes`）只增不改，都不影响 `version`。
 - 有没有过期每次现算，不存状态：`compareSegments` 比较任务快照和现在的内容。镜头、场、定稿或作品加了会写进提示词、或会发给模型的字段时，也要加进去；换上或加进来的东西，把它自己的内容用 `within` 记下，否则确认之后再改不会提示。并在 `candidates.test.ts` 的两张表里各加一条：会过期的，和不该过期的（[ADR 0011](docs/adr/0011-expiry-is-computed-from-snapshots.md)）。
