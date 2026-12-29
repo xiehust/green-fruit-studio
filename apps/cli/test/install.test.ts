@@ -21,7 +21,7 @@ import { afterAll, beforeAll, expect, test as plain, vi } from 'vitest';
 import { gfs, gfsOk, processesOf, query } from '../../../test/support/gfs.ts';
 import { test } from '../../../test/support/home-test.ts';
 import { PASSWORD } from '../../../test/support/password.ts';
-import { download } from '../src/download.ts';
+import { type Download, download, fileNameOf } from '../src/download.ts';
 import { whatFfmpegLacks } from '../src/ffmpeg.ts';
 import { homeAt } from '../src/home.ts';
 import { checkSocketPath } from '../src/postgres.ts';
@@ -129,6 +129,57 @@ plain('内容和写死的校验值不一样时不用它，也不留下；离线�
   site.stop();
 });
 
+plain('官方的说太忙、断了、太慢时，换下一个地址接着下；内容不对的也换，从头来', async () => {
+  const good = await website((request, response) => {
+    const from = Number(/bytes=(\d+)-/.exec(request.headers.range ?? '')?.[1] ?? 0);
+    response.writeHead(from ? 206 : 200).end(content.subarray(from));
+  });
+  const half = content.subarray(0, 100_000);
+  const cases: [string, Parameters<typeof website>[0], (string | undefined)[]][] = [
+    ['busy', (_, response) => response.writeHead(429).end(), [undefined]],
+    [
+      'cut',
+      (_, response) =>
+        response
+          .writeHead(200, { 'content-length': content.length })
+          .write(half, () => setTimeout(() => response.destroy(), 50)),
+      ['bytes=100000-'],
+    ],
+    // 一直有内容，但是慢得不像话。
+    [
+      'slow',
+      (_, response) => {
+        response.writeHead(200);
+        const timer = setInterval(() => response.write('慢'), 20);
+        response.on('close', () => clearInterval(timer));
+      },
+      [expect.stringMatching(/^bytes=\d+-$/), undefined],
+    ],
+    ['wrong', (_, response) => response.end(randomBytes(content.length)), [undefined]],
+  ];
+  for (const [name, answer, asked] of cases) {
+    const official = await website(answer);
+    const said: string[] = [];
+    good.ranges.length = 0;
+    const to = join(directory, `mirror-${name}`);
+    const file = { ...official.file, mirrors: [good.file.url] };
+    await download(file, to, { say: (text) => said.push(text), stalledMs: 300 });
+    official.stop();
+    expect(readdirSync(to), name).toEqual(['tool.tar.xz']);
+    expect(good.ranges, name).toEqual(asked);
+    expect(said.at(-1), name).toContain('换一个地址下载：127.0.0.1');
+  }
+  good.stop();
+
+  // 都不行时，把几个地址都写出来。
+  const busy = await website((_, response) => response.writeHead(429).end());
+  const file = { ...busy.file, mirrors: [`${busy.file.url}?2`] };
+  await expect(download(file, join(directory, 'all-busy'), quiet)).rejects.toThrow(
+    /网站回答 429.*tool\.tar\.xz\n或者 .*tool\.tar\.xz\?2/s,
+  );
+  busy.stop();
+});
+
 plain('四种系统都写明了从哪里下载、多大、校验值', () => {
   expect(PLATFORMS.toSorted()).toEqual(['darwin-arm64', 'darwin-x64', 'linux-arm64', 'linux-x64']);
   for (const tool of Object.values(tools)) {
@@ -137,6 +188,12 @@ plain('四种系统都写明了从哪里下载、多大、校验值', () => {
       expect(file.url).toMatch(/^https:\/\//);
       expect(file.sha256).toMatch(/^[0-9a-f]{64}$/);
       expect(file.bytes).toBeGreaterThan(1_000_000);
+      // 离线安装按文件名找，换了地址也要是同一个名字。
+      for (const mirror of (file as Download).mirrors ?? []) {
+        expect(mirror).toMatch(/^https:\/\//);
+        expect(new URL(mirror).host).not.toBe(new URL(file.url).host);
+        expect(fileNameOf({ url: mirror })).toBe(fileNameOf(file));
+      }
     }
   }
 });

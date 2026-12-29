@@ -293,11 +293,11 @@ plugins/green-fruit/skills/green-fruit-studio/SKILL.md
   | 下载                    | 可能慢吗             | 国内镜像                                                                |
   | ----------------------- | -------------------- | ----------------------------------------------------------------------- |
   | studio、Linux 的 FFmpeg | **会，在 GitHub 上** | 没有，要自己放一份                                                      |
-  | PostgreSQL              | 可能                 | 阿里云和华为云的 Maven 镜像都有，大小一致。npmmirror 上没有 Mac 的 18.7 |
-  | Node                    | 可能                 | npmmirror 有，大小一致                                                  |
+  | PostgreSQL              | 可能                 | 阿里云和华为云的 Maven 镜像都有，内容一致。npmmirror 上没有 Mac 的 18.7 |
+  | Node                    | 可能                 | npmmirror 有，内容一致                                                  |
   | Mac 的 FFmpeg           | 可能，服务器在国外   | npmmirror 只有另一家的 6.1 版，能用 Homebrew 的更省事                   |
 
-  安装脚本按顺序试几个地址，**不管从哪里下载，都核对写在脚本里的校验值**。也要支持从一个现成的压缩包离线安装。
+  PostgreSQL 和 Node 的四种系统都下载下来核对过校验值，已经写进 `tools.json`。安装脚本按顺序试几个地址，**不管从哪里下载，都核对写在脚本里的校验值**。也要支持从一个现成的压缩包离线安装。
 
 ### 6. 许可证
 
