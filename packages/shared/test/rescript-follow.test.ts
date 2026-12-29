@@ -4,19 +4,21 @@ import {
   followAll,
   mixedUnits,
   PEOPLE,
+  type PlainParagraph,
   plainEpisode,
   plainHeading,
   plainParagraph,
   plainScript,
+  plainText,
   storyOf,
 } from '../../../test/support/plain-episode.ts';
 import { createRandom, type Random } from '../../../test/support/random.ts';
 import { inputOf, toEpisode } from '../../../test/support/rescripts.ts';
 
 /** 全部照新的改，和直接照新剧本做的比一比。 */
-function follow(old: string[], next: string[]) {
+function follow(old: PlainParagraph[], next: PlainParagraph[]) {
   const state = plainEpisode(old);
-  const input = inputOf(state, old, next);
+  const input = inputOf(state, old.map(plainText), next.map(plainText));
   const plan = planRescript(input);
   const target = applyRescript(input, followAll(plan));
   const after = toEpisode(target, state.known);
@@ -77,41 +79,56 @@ describe('照新的改完，和直接照新剧本做的一样', () => {
     expect(held).toBeLessThan(SEEDS.length / 20);
   });
 
-  test('一段里有叙述和几个人的话，改一处：不会把别人的名字和引号写进去，分不清的不给照新的改', () => {
-    let followed = 0;
-    for (const seed of SEEDS.flatMap((one) =>
-      Array.from({ length: TURNS }, (_, at) => one * TURNS + at),
-    )) {
-      const random = createRandom(seed);
-      const units = mixedUnits(random, 2 + random.int(4));
-      if (!units.some((unit) => unit.includes('“'))) continue;
-      const next = [...units];
-      const at = random.int(units.length);
-      const [added = ''] = mixedUnits(random, 1);
-      const how = random.int(4);
-      if (how === 0) next.splice(at, 0, added);
-      if (how === 1) next.splice(at, 1, added);
-      if (how === 2) next.splice(at, 1);
-      if (how === 3) next.splice(random.int(next.length), 0, ...next.splice(at, 1));
-      const [heading, rest] = ['1-1 天台 夜 外', '黑猫停在了门口。'];
-      const old = [heading, units.join(''), rest];
-      const { plan, got, want } = follow(old, [heading, next.join('') || rest, rest]);
-      for (const change of plan.changes) {
-        if (!change.choices.includes('follow')) continue;
-        if (change.kind === 'action') {
-          expect([seed, PEOPLE.filter((name) => change.after?.includes(name))]).toEqual([seed, []]);
+  test.each([
+    ['都写了引号', 1],
+    ['都没有写引号', 0],
+    ['有的写了，有的没有', 0.5],
+  ])(
+    '一段里有叙述和几个人的话，改一处，%s：不会带进别人的名字，分不清的不给照新的改',
+    (_, quoted) => {
+      let followed = 0;
+      let given = 0;
+      for (const seed of SEEDS.flatMap((one) =>
+        Array.from({ length: TURNS }, (_unused, at) => one * TURNS + at),
+      )) {
+        const random = createRandom(seed);
+        const units = mixedUnits(random, 2 + random.int(4), quoted);
+        if (!units.some((unit) => unit.includes('：'))) continue;
+        const next = [...units];
+        const at = random.int(units.length);
+        const [added = ''] = mixedUnits(random, 1, quoted);
+        const how = random.int(4);
+        if (how === 0) next.splice(at, 0, added);
+        if (how === 1) next.splice(at, 1, added);
+        if (how === 2) next.splice(at, 1);
+        if (how === 3) next.splice(random.int(next.length), 0, ...next.splice(at, 1));
+        const [heading, rest] = ['1-1 天台 夜 外', '黑猫停在了门口。'];
+        const after = next.length > 0 ? next : [rest];
+        const { plan, got, want } = follow([heading, units, rest], [heading, after, rest]);
+        const said = next.map((unit) => unit.replace(/^..：“?|”$/g, ''));
+        for (const change of plan.changes) {
+          if (!change.choices.includes('follow')) continue;
+          given += 1;
+          if (change.kind === 'action') {
+            expect([seed, PEOPLE.filter((name) => change.after?.includes(name))]).toEqual([
+              seed,
+              [],
+            ]);
+          }
+          // 照着改的，一定是新剧本里完整的一句。
+          if (change.kind === 'line' || change.kind === 'line_added') {
+            expect([seed, said]).toEqual([seed, expect.arrayContaining([change.after.text])]);
+          }
         }
-        if (change.kind === 'line' || change.kind === 'line_added') {
-          expect([seed, change.after.text]).toEqual([seed, expect.not.stringMatching(/[“”：]/)]);
-        }
+        if (plan.changes.some((change) => isHeld(change) || change.kind === 'shot_gone')) continue;
+        followed += 1;
+        // 一个镜头里叙述的先后不算，它们都在动作里。
+        expect([seed, units, next, toBag(got)]).toEqual([seed, units, next, toBag(want)]);
       }
-      if (plan.changes.some((change) => isHeld(change) || change.kind === 'shot_gone')) continue;
-      followed += 1;
-      // 一个镜头里叙述的先后不算，它们都在动作里。
-      expect([seed, old, next, toBag(got)]).toEqual([seed, old, next, toBag(want)]);
-    }
-    expect(followed).toBeGreaterThan(SEEDS.length);
-  });
+      expect(followed).toBeGreaterThan(SEEDS.length);
+      expect(given).toBeGreaterThan(SEEDS.length / 2);
+    },
+  );
 });
 /** 台词的先后要一样，动作只看写了哪些字。 */
 const toBag = (story: ReturnType<typeof storyOf>) =>
@@ -230,6 +247,48 @@ test('一段里插一句别人的话：只多一句台词，动作不变', () =>
   ]);
   expect(got).toEqual([
     ['咖啡馆 夜，内景', ['雨水落下来', '林晚：你怎么还在这里？', '陆沉：我在等人。']],
+  ]);
+});
+
+test('没有写引号的两个人，只把第二句换给别人：第一句不问，也不会多一个名字', () => {
+  for (const [before, after] of [
+    ['陆沉：我再等一会儿。', '阿栀：我再等一会儿。'],
+    ['陆沉：“我再等一会儿。”', '阿栀：“我再等一会儿。”'],
+  ] as const) {
+    const first = '林晚：走吧，车要开了。';
+    const { plan, got, want } = follow([headA, [first, before]], [headA, [first, after]]);
+    expect(kindsOf(plan.changes)).toEqual(['line']);
+    expect(got).toEqual(want);
+  }
+});
+
+test.each([
+  ['不认识的称呼隔开的，不知道前一句到哪里为止', '林晚：走吧。', '她看着远处说：再等等。'],
+  ['没有写引号的话后面又有一句引号', '林晚：走吧。', '“再等等。”'],
+  ['引号里只有一个词，后面还有字', '林晚：“嗯”灯灭了。', '陆沉：“好。”'],
+])('一段里几个人的话分不清：%s，整段都不给照新的改，写明原因', (_, first, second) => {
+  const old = [headA, ['林晚：走吧。', '陆沉：“好。”']];
+  const texts = [headA, `${first}${second}灯又亮了。`];
+  const input = inputOf(plainEpisode(old), old.map(plainText), texts);
+  const { changes } = planRescript(input);
+  expect(changes.length).toBeGreaterThan(0);
+  for (const change of changes) {
+    expect(change.choices).toEqual(['keep', 'own']);
+    expect(change.problems).toEqual(['mixed']);
+    // 说不准的时候不给建议，免得主人照着点。
+    if (change.kind === 'line') expect(change.after).toEqual(change.before);
+  }
+});
+
+test.each([
+  ['只剩一个字', '林晚：你怎么还在这里？', '林晚：你'],
+  ['句首多了称呼', '林晚：你怎么还在这里？', '林晚：陆沉，你怎么还在这里？'],
+  ['句尾多了称呼', '林晚：你怎么还在这里？', '林晚：你怎么还在这里？陆沉'],
+  ['多了一句，不知道是不是叙述', '林晚：你怎么还在这里？', '林晚：你怎么还在这里？灯灭了。'],
+])('照着改之前再检查结果：%s，要主人核对，写好建议', (_, before, after) => {
+  const { plan } = follow([headA, before], [headA, after]);
+  expect(plan.changes).toMatchObject([
+    { kind: 'line', choices: ['keep', 'own'], problems: ['doubtful'] },
   ]);
 });
 

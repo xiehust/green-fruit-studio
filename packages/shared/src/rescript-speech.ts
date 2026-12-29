@@ -17,20 +17,15 @@ import { align, similarity, spanMapper, withoutSpaces } from './script-diff.ts';
 /**
  * 一段改过之后，原来的每句台词到了哪里，还有哪些字像在说话、没有人念。
  *
- * 台词原来都写在引号里时，一对引号一对引号地对，不按字对：同一段里有几个人的话时，按字对会把别人的
- * 名字和引号也带进来。分不清的写进 problem，由人决定。
+ * 一段里不止一处在说话时，只看符号：每一句从哪里开始、到哪里结束，要么由成对的引号定，要么从“称呼：”
+ * 到下一个“称呼：”之前。这样一句一句地对，不按字对，否则会把别人的名字也带进来。有一句定不下来，整段都
+ * 不替主人改。只有一处在说话时才按字对。
  */
 
 export interface PlacedLine {
   span: Span;
   problem: RescriptProblem | null;
 }
-/** 像在说话、还没有人念的一处。 */
-export interface LooseSpeech extends Span {
-  /** 冒号后面没有引号，说不准说到哪里为止。 */
-  isLoose: boolean;
-}
-
 interface Paragraph {
   text: string;
   shape: ParagraphShape;
@@ -38,93 +33,228 @@ interface Paragraph {
 const textOf = (text: string, { start, end }: Span) => text.slice(start, end);
 const isInside = (inner: Span, outer: Span) => outer.start <= inner.start && inner.end <= outer.end;
 
-/** 台词是不是都写在引号里，两边都是。 */
-export const isAllQuoted = (old: Paragraph, next: Paragraph, lines: readonly Span[]) =>
-  lines.length > 0 &&
-  lines.every((line) => old.shape.quotes.some((quote) => isInside(line, quote))) &&
-  next.shape.quotes.some((quote) => hasWord(textOf(next.text, quote)));
+/** 由符号定下来的一处话。 */
+interface Speech extends Span {
+  /** 去掉空白和括号之后的字。 */
+  words: string;
+  /** 前面写的是谁。没有写的跟着前一处。 */
+  label: string | null;
+  isQuoted: boolean;
+}
+/** 每一处话从哪里到哪里。有一处定不下来时 all 为 null。 */
+interface Reading {
+  count: number;
+  all: Speech[] | null;
+}
+
+/** 引号里是一整句话：最后有标点。没有的多半只是一个词，例如招牌上的“归鸟”。 */
+const isSentence = (words: string) => /[。！？!?…~～—，,；;][\s’'』」]*$/.test(words);
+
+function readSpeech({ text, shape }: Paragraph, isName: (label: string) => boolean): Reading {
+  const { colons, quotes, asides } = shape;
+  const all: Speech[] = [];
+  let isSure = true;
+  let count = 0;
+  let from = 0;
+  let label: string | null = null;
+  /** 没有写引号的一处，还不知道到哪里结束。 */
+  let open: number | null = null;
+  const add = (start: number, end: number, isQuoted: boolean) => {
+    count += 1;
+    const span = trimAsides(text, asides, { start, end });
+    if (span) all.push({ ...span, label, isQuoted, words: spokenWords(text, asides, span) });
+  };
+  const used = new Set<Span>();
+  const marks = [
+    ...colons.map((at) => ({ at, quote: null })),
+    ...quotes.map((quote) => ({ at: quote.start, quote })),
+  ].sort((a, b) => a.at - b.at || (a.quote ? 1 : -1));
+  for (const { at, quote } of marks) {
+    if (quote) {
+      if (used.has(quote)) continue;
+      const words = textOf(text, quote);
+      if (!isSentence(words) || !hasWord(words)) continue;
+      // 没有写引号的话后面又有一句引号，分不清是不是同一个人接着说。
+      if (open !== null) isSure = false;
+      else add(quote.start, quote.end, true);
+      from = Math.max(from, quote.end);
+      continue;
+    }
+    const lead = labelBefore(text, from, at);
+    if (open !== null) {
+      // 前一处到下一个称呼为止。不是认识的称呼时，说不准称呼从哪个字开始。
+      if (!lead || !isName(lead.label)) isSure = false;
+      add(open, lead?.start ?? at, false);
+      open = null;
+    }
+    label = lead?.label ?? label;
+    const start = skipAsides(text, asides, at);
+    const direct = quotes.find((one) => one.start - 1 === start);
+    if (!direct) {
+      open = start;
+      from = start;
+      continue;
+    }
+    used.add(direct);
+    add(direct.start, direct.end, true);
+    from = direct.end;
+    // “好”是什么意思？这样的，引号后面可能还在说。
+    if (!isSentence(textOf(text, direct))) {
+      const next = marks.find((one) => one.at > direct.end)?.at ?? text.length;
+      const until = labelBefore(text, direct.end, next)?.start ?? next;
+      if (hasWord(text.slice(direct.end, until))) isSure = false;
+    }
+  }
+  if (open !== null) add(open, text.length, false);
+  if (quotes.some((quote) => quote.end === text.length)) isSure = false;
+  return { count, all: isSure ? all : null };
+}
+/** 每一句去掉标点之后的字。 */
+const sentencesIn = (text: string, spans: readonly Span[]) =>
+  spans.flatMap((span) =>
+    textOf(text, span)
+      .split(/[。！？!?…；;\n]/)
+      .map((one) => one.replace(/[^\p{L}\p{N}]+/gu, ''))
+      .filter((one) => one !== ''),
+  );
+function skipAsides(text: string, asides: readonly Span[], from: number): number {
+  let at = from;
+  while (at < text.length) {
+    const aside = asides.find((one) => one.start === at);
+    if (aside) at = aside.end;
+    else if (/[\s*_]/.test(text[at] ?? '')) at += 1;
+    else break;
+  }
+  return at;
+}
+/** 去掉首尾的空白和括号。 */
+function trimAsides(text: string, asides: readonly Span[], span: Span): Span | null {
+  const parts = without([span], asides).filter((part) => hasWord(textOf(text, part)));
+  const [first, last] = [parts[0], parts.at(-1)];
+  return first && last ? trimSpan(text, { start: first.start, end: last.end }) : null;
+}
+const spokenWords = (text: string, asides: readonly Span[], span: Span) =>
+  withoutSpaces(
+    without([span], asides)
+      .map((part) => textOf(text, part))
+      .join(''),
+  );
+
+export type Placed =
+  /** 最多一处在说话，按字对。 */
+  | { kind: 'single'; places: (PlacedLine | null)[] }
+  /** 几处都定得下来，一句一句对好了。old、next 是两边的每一处话。 */
+  | { kind: 'sure'; places: (PlacedLine | null)[]; old: Span[]; next: Span[] }
+  /** 有一处定不下来，整段都要主人自己改。 */
+  | { kind: 'unsure' };
 
 /** 每句台词在新的一段里的位置，没有了的为 null。lines 按先后排好。 */
 export function placeLines(
   old: Paragraph,
   next: Paragraph,
   lines: readonly Span[],
-): (PlacedLine | null)[] {
-  const spans = isAllQuoted(old, next, lines)
-    ? placeByQuotes(old, next, lines)
-    : spanMapper(old.text, next.text)(lines);
+  isName: (label: string) => boolean,
+): Placed {
+  const [was, now] = [readSpeech(old, isName), readSpeech(next, isName)];
+  const isPlain = lines.length === 0 && was.count > 0;
+  // 原来是叙述的一句，现在跟在没有写引号的话后面，说不准那句话说到哪里为止。
+  const narration = sentencesIn(
+    old.text,
+    without([{ start: 0, end: old.text.length }], was.all ?? []),
+  );
+  const isBlurred = now.all?.some(
+    (one) =>
+      !one.isQuoted && sentencesIn(next.text, [one]).some((each) => narration.includes(each)),
+  );
+  if (was.all && isBlurred && !isPlain) return { kind: 'unsure' };
+  const isQuoted = [was, now].every(({ all }) => all?.length && all.every((one) => one.isQuoted));
+  if ((was.count < 2 && now.count < 2 && !isQuoted) || isPlain) {
+    const spans = spanMapper(old.text, next.text)(lines);
+    const places = spans.map((span, index) => {
+      const line = lines[index];
+      return span && line ? refine(old, line, next, span) : null;
+    });
+    return {
+      kind: 'single',
+      places: places.map((place, index) => {
+        const overlaps = places.some(
+          (one, at) =>
+            one &&
+            place &&
+            at !== index &&
+            one.span.start < place.span.end &&
+            place.span.start < one.span.end,
+        );
+        return place && overlaps ? { ...place, problem: 'mixed' as const } : place;
+      }),
+    };
+  }
+  if (!was.all || !now.all) return { kind: 'unsure' };
+  const spans = placeBySpeech(old, next, lines, was.all, now.all);
+  if (!spans) return { kind: 'unsure' };
   const places = spans.map((span, index) => {
     const line = lines[index];
     return span && line ? refine(old, line, next, span) : null;
   });
-  return places.map((place, index) => {
-    if (!place) return null;
-    const { span } = place;
-    const overlaps = places.some(
-      (one, at) => one && at !== index && one.span.start < span.end && span.start < one.span.end,
-    );
-    return overlaps ? { span, problem: 'mixed' as const } : place;
-  });
-}
-
-/** 一对引号，和它前面写的是谁。没有写的跟着前一对。 */
-interface Quote extends Span {
-  words: string;
-  label: string | null;
-}
-function readQuotes({ text, shape }: Paragraph): Quote[] {
-  let label: string | null = null;
-  let from = 0;
-  return shape.quotes.flatMap((quote) => {
-    label = labelBefore(text, from, quote.start)?.label ?? label;
-    from = quote.end;
-    const words = withoutSpaces(textOf(text, quote));
-    return hasWord(words) ? [{ ...quote, words, label }] : [];
-  });
+  return { kind: 'sure', places, old: was.all, next: now.all };
 }
 
 /** 换了先后、又改了字的，要更像才算同一句。 */
 const SIMILAR = 0.5;
 const SIMILAR_MOVED = 0.7;
 
-function placeByQuotes(old: Paragraph, next: Paragraph, lines: readonly Span[]): (Span | null)[] {
-  const all = readQuotes(old);
-  const owned = all.filter((quote) => lines.some((line) => isInside(line, quote)));
-  const signs = new Set(all.flatMap((quote) => (owned.includes(quote) ? [] : quote.words)));
+/** 台词对不上哪一处话时返回 null。 */
+function placeBySpeech(
+  old: Paragraph,
+  next: Paragraph,
+  lines: readonly Span[],
+  was: readonly Speech[],
+  now: readonly Speech[],
+): (Span | null)[] | null {
+  const homes = lines.map((line) => was.find((one) => isInside(line, one)));
+  if (homes.includes(undefined)) return null;
+  const owned = was.filter((one) => homes.includes(one));
+  const linesOf = (one: Speech) => lines.filter((_, index) => homes[index] === one);
+  // 没有写引号的，要一个字不差地都在台词里，否则说不准后面有没有混着叙述。
+  const isWhole = (one: Speech) =>
+    linesOf(one)
+      .map((line) => spokenWords(old.text, old.shape.asides, line))
+      .join('') === one.words;
+  if (owned.some((one) => !one.isQuoted && !isWhole(one))) return null;
+  const signs = new Set(was.flatMap((one) => (owned.includes(one) ? [] : one.words)));
   // 原来就没有人念的，例如招牌上的字，不和台词对上。
-  const fresh = readQuotes(next).filter(
-    ({ words }) => !signs.has(words) || owned.some((quote) => quote.words === words),
+  const fresh = now.filter(
+    ({ words }) => !signs.has(words) || owned.some((one) => one.words === words),
   );
-  const pairs = matchQuotes(owned, fresh);
-  return lines.map((line) => {
-    const quote = owned.find((one) => isInside(line, one));
-    const to = quote && pairs.get(quote);
-    if (!quote || !to) return null;
-    if (withoutSpaces(textOf(old.text, line)) === quote.words)
-      return { start: to.start, end: to.end };
-    // 一对引号里有几句，或者有一部分不念。
-    const inner = lines.filter((one) => isInside(one, quote));
+  const pairs = matchSpeech(owned, fresh);
+  return lines.map((line, index) => {
+    const home = homes[index];
+    const to = home && pairs.get(home);
+    if (!home || !to) return null;
+    const own = linesOf(home);
+    if (own.length === 1 && isWhole(home)) return { start: to.start, end: to.end };
+    // 一处话分成了几句，或者有一部分不念。
     const mapped = spanMapper(
-      textOf(old.text, quote),
+      textOf(old.text, home),
       textOf(next.text, to),
-    )(inner.map(({ start, end }) => ({ start: start - quote.start, end: end - quote.start })))[
-      inner.indexOf(line)
+    )(own.map(({ start, end }) => ({ start: start - home.start, end: end - home.start })))[
+      own.indexOf(line)
     ];
     return mapped ? { start: mapped.start + to.start, end: mapped.end + to.start } : null;
   });
 }
 
-function matchQuotes(old: readonly Quote[], next: readonly Quote[]): Map<Quote, Quote> {
-  const pairs = new Map<Quote, Quote>();
-  const used = new Set<Quote>();
-  const link = (a: Quote | undefined, b: Quote | undefined) => {
+function matchSpeech(old: readonly Speech[], next: readonly Speech[]): Map<Speech, Speech> {
+  const pairs = new Map<Speech, Speech>();
+  const used = new Set<Speech>();
+  const link = (a: Speech | undefined, b: Speech | undefined) => {
     if (!a || !b) return;
     pairs.set(a, b);
     used.add(b);
   };
-  const isSame = (a: Quote, b: Quote) => a.words === b.words && a.label === b.label;
-  const left = () => old.filter((quote) => !pairs.has(quote));
-  const free = () => next.filter((quote) => !used.has(quote));
+  const isSame = (a: Speech, b: Speech) => a.words === b.words && a.label === b.label;
+  const left = () => old.filter((one) => !pairs.has(one));
+  const free = () => next.filter((one) => !used.has(one));
 
   const kept = align(old.length, next.length, (x, y) => {
     const [a, b] = [old[x], next[y]];
@@ -132,14 +262,14 @@ function matchQuotes(old: readonly Quote[], next: readonly Quote[]): Map<Quote, 
   });
   for (const [x, y] of kept) link(old[x], next[y]);
   const anchors = [...pairs];
-  for (const quote of left()) {
+  for (const speech of left()) {
     link(
-      quote,
-      free().find((one) => isSame(quote, one)),
+      speech,
+      free().find((one) => isSame(speech, one)),
     );
   }
   // 改了字的：前后没有变的之间，按先后对上。
-  const likeness = (a: Quote, b: Quote) => {
+  const likeness = (a: Speech, b: Speech) => {
     const score = similarity(a.words, b.words);
     if (score >= SIMILAR) return score + (a.label === b.label ? 0.5 : 0);
     return a.label !== null && a.label === b.label ? 0.4 : 0;
@@ -150,8 +280,8 @@ function matchQuotes(old: readonly Quote[], next: readonly Quote[]): Map<Quote, 
     ...anchors.map(([a, b]) => [old.indexOf(a), next.indexOf(b)] as const),
     end,
   ]) {
-    const a = old.slice(i, toI).filter((quote) => !pairs.has(quote));
-    const b = next.slice(j, toJ).filter((quote) => !used.has(quote));
+    const a = old.slice(i, toI).filter((one) => !pairs.has(one));
+    const b = next.slice(j, toJ).filter((one) => !used.has(one));
     for (const [x, y] of align(a.length, b.length, (x, y) => {
       const [one, other] = [a[x], b[y]];
       return one && other ? likeness(one, other) : 0;
@@ -160,10 +290,10 @@ function matchQuotes(old: readonly Quote[], next: readonly Quote[]): Map<Quote, 
     }
     [i, j] = [toI + 1, toJ + 1];
   }
-  for (const quote of left()) {
+  for (const speech of left()) {
     link(
-      quote,
-      free().find((one) => similarity(quote.words, one.words) >= SIMILAR_MOVED),
+      speech,
+      free().find((one) => similarity(speech.words, one.words) >= SIMILAR_MOVED),
     );
   }
   return pairs;
@@ -219,38 +349,17 @@ const crossesQuote = ({ quotes }: ParagraphShape, span: Span) =>
     return isStartInside !== isEndInside && span.start !== start - 1;
   });
 
-/** 像在说话、还没有人念的字。isQuoted 时只看引号里面，和后面没有引号的冒号；引号外面的是叙述。 */
+/** 像在说话、还没有人念的字。speech 是由符号定下来的每一处话，不为空时只看它们，其余的是叙述。 */
 export function looseSpeech(
   { text, shape }: Paragraph,
   spoken: readonly SpokenSpan[],
-  isQuoted: boolean,
-): LooseSpeech[] {
-  if (!isQuoted) {
-    const found =
-      spoken.length > 0 ? unspokenSpans(text, shape, spoken) : possibleSpeech(text, shape);
-    return trimAll(text, found).map((span) => ({ ...span, isLoose: false }));
-  }
-  const quoted = without(shape.quotes, [...spoken, ...shape.asides].sort(byStart));
-  const loose = shape.colons.flatMap((colon) => {
-    const quote = shape.quotes.find((one) => one.start > colon);
-    const words = text.slice(colon, quote ? quote.start - 1 : text.length);
-    const isDirect =
-      quote &&
-      !hasWord(
-        without([{ start: colon, end: quote.start - 1 }], shape.asides)
-          .map((span) => textOf(text, span))
-          .join(''),
-      );
-    if (isDirect || !hasWord(words)) return [];
-    const end = quote
-      ? (labelBefore(text, colon, quote.start)?.start ?? quote.start - 1)
-      : text.length;
-    return without([{ start: colon, end }], shape.asides);
-  });
-  return [
-    ...trimAll(text, quoted).map((span) => ({ ...span, isLoose: false })),
-    ...trimAll(text, loose).map((span) => ({ ...span, isLoose: true })),
-  ].sort(byStart);
+  speech: readonly Span[] | null,
+): Span[] {
+  if (speech) return trimAll(text, without(speech, [...spoken, ...shape.asides].sort(byStart)));
+  return trimAll(
+    text,
+    spoken.length > 0 ? unspokenSpans(text, shape, spoken) : possibleSpeech(text, shape),
+  );
 }
 const byStart = (a: Span, b: Span) => a.start - b.start;
 const trimAll = (text: string, spans: readonly Span[]) =>

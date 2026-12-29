@@ -517,6 +517,26 @@ test('新加的镜头生成过之后，不能再撤销，写明原因；花过�
   expect((await settings.shotJobs(fresh.id)).candidates.map((one) => one.jobId)).toEqual([job.id]);
 });
 
+test('新镜头的生成失败了、取消了，又没有花钱的，不挡住撤销', async () => {
+  const story = await newProduced();
+  const { episode } = story;
+  const nextId = await importNext(story, (text) => {
+    text.splice(4, 0, spoken);
+  });
+  const [added] = (await compare(story, nextId)).plan.changes;
+  if (added?.kind !== 'added') throw new Error('应该是新加的一处');
+  const { records } = await rescript(episode.id, nextId, [
+    { key: added.key, choice: 'own', own: { shots: added.draft } },
+  ]);
+  const { id } = await settings.submitVideo(shotWith(await shotsOf(episode), '那只黑猫又回来了'));
+  expect((await recordsOf(episode.id))[0]?.undo?.can).toBe(false);
+  expect((await me.send('POST', `/api/jobs/${id}/cancel`, { body: {} })).statusCode).toBeLessThan(
+    300,
+  );
+  expect((await recordsOf(episode.id))[0]?.undo).toEqual({ can: true, why: '' });
+  expect((await undo(records[0]?.id ?? '')).statusCode).toBe(200);
+});
+
 /** 头两个镜头合成一段、做好视频并选用；中间插进一段新的，会把它们分开。 */
 async function newMerged() {
   const story = await newProduced();

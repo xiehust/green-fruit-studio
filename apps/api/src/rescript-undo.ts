@@ -94,6 +94,13 @@ export async function whyNotUndo(
     )
     .select('shots.number')
     .distinct()
+    // 没有结果、也没有花钱的，不用留着。自己上传的录音不花钱，但是有结果。
+    .where((eb) =>
+      eb.or([
+        eb('jobs.status', 'not in', ['failed', 'cancelled']),
+        eb('jobs.cost_state', '<>', 'released'),
+      ]),
+    )
     .where((eb) =>
       eb.or([
         eb('jobs.segment_id', '=', anyOf(added('segments'))),
