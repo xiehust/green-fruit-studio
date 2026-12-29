@@ -19,7 +19,6 @@ import {
 import { Fragment } from 'react';
 import { Link } from 'react-router';
 import { BudgetMissing } from '../BudgetSummary.tsx';
-import { describeCount } from '../batch/words.ts';
 import { attentionPath, comparePath, episodeShotsPath, shotPagePath } from '../links.ts';
 import { describeShots } from '../money.ts';
 import { STATE_TONES } from '../preview/words.ts';
@@ -27,7 +26,8 @@ import { STAGE_LOOKS } from '../stages.ts';
 import { Badge, type Tone } from '../ui/Badge.tsx';
 import { ButtonLink } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
-import { type FillQuote, priceOf } from './prices.ts';
+import type { FillQuote } from './prices.ts';
+import { secondStepOf } from './second-step.ts';
 import { countStates, type Target } from './state.ts';
 
 interface NextStep {
@@ -38,7 +38,7 @@ interface NextStep {
   /** 具体是哪几个。 */
   which: string;
   /** 点了之后选中哪一个。 */
-  target: NonNullable<Target>;
+  target: Target;
   /** 要在制作过程里做的，直接展开。没填完的在右边填。 */
   expands: boolean;
   /** 有任务等人处理的，直接去那里，不只是选中。 */
@@ -224,11 +224,14 @@ export function nextSteps(
   const rest = idle.filter(({ failure }) => !failure);
   const unapproved = references.filter(({ status }) => status === 'none');
   const [firstUnapproved] = unapproved;
+  const second = secondStepOf(progress, quote);
   const steps = STAGE_STEPS.flatMap(({ stage, text }) => {
-    const shots = rest.filter((shot) => shot.stage === stage);
+    // 报价框里已经包括的不再写一遍，剩下的是还做不了的。
+    const isCovered = ({ shotId }: ShotProgress) =>
+      (stage === 'no_speech' || stage === 'not_generated') && second?.covered.has(shotId);
+    const shots = rest.filter((shot) => shot.stage === stage && !isCovered(shot));
     return step(stage, shots, text(shots.length), STAGE_LOOKS[stage]);
   });
-  const videos = videosAfterSpeech(progress, quote, numberOf);
   const isUrgent = ({ key }: NextStep) => key === 'to_select' || key === 'expired';
   return [
     ...step('waiting', waiting, `${waiting.length} 个镜头有任务等你处理`, {
@@ -239,7 +242,21 @@ export function nextSteps(
       icon: CircleAlert,
       tone: 'bad',
     }),
-    ...videos,
+    ...(second
+      ? [
+          {
+            key: 'videos',
+            icon: Zap,
+            tone: undefined,
+            text: second.text,
+            which: `${second.count} · ${second.price}`,
+            target: null,
+            expands: false,
+            path: null,
+            fills: true as const,
+          },
+        ]
+      : []),
     ...steps.filter(isUrgent),
     ...(firstUnapproved
       ? [
@@ -255,42 +272,6 @@ export function nextSteps(
           },
         ]
       : []),
-    // 报价框里已经包括可以生成视频的，不再写一遍。
-    ...steps.filter((one) => !isUrgent(one) && !(videos.length > 0 && one.key === 'not_generated')),
-  ];
-}
-
-/**
- * 补齐分两步：先配音，配音好了才知道视频多少钱，要再点一次。第一步做完之后，醒目地写在下一步里。
- * 还有正在配音的，等它们都好了再说，免得个数和金额一直变。
- */
-function videosAfterSpeech(
-  progress: readonly ShotProgress[],
-  quote: FillQuote,
-  numberOf: ReadonlyMap<string, number>,
-): NextStep[] {
-  if (!quote || quote === 'unread') return [];
-  if (progress.some(({ stage, active }) => stage === 'no_speech' && active === 'busy')) return [];
-  const spoken = new Set(
-    progress.filter(({ speech }) => speech.lines > 0).map(({ shotId }) => shotId),
-  );
-  const ready = quote.items.filter(
-    ({ speech, video, shots }) => video && !speech && shots.some(({ id }) => spoken.has(id)),
-  );
-  const first = ready[0]?.shots[0];
-  const price = priceOf(quote);
-  if (!first || !price || !numberOf.has(first.id)) return [];
-  return [
-    {
-      key: 'videos',
-      icon: Zap,
-      tone: undefined,
-      text: '配音好了，接着生成视频',
-      which: `${describeCount(quote)} · ${price.text}`,
-      target: { kind: 'shot', id: first.id },
-      expands: false,
-      path: null,
-      fills: true,
-    },
+    ...steps.filter((one) => !isUrgent(one)),
   ];
 }

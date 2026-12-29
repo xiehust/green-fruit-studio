@@ -13,7 +13,7 @@ import { attentionPath } from '../links.ts';
 import { lookOfShot } from '../stages.ts';
 import type { Tone } from '../ui/Badge.tsx';
 import { type CanvasLayout, referenceKey } from './layout.ts';
-import { type FillPrice, type FillQuote, priceOf } from './prices.ts';
+import { type FillPrice, type FillQuotes, priceOf } from './prices.ts';
 import { countStates, findSelection, shotsUsing, type Target, usedBy } from './state.ts';
 
 /** 选中了别的东西时，用不到的淡掉，用到的亮起来。 */
@@ -96,7 +96,7 @@ export function buildNodes({
   target,
   drag,
   playingShotId,
-  quote,
+  quotes,
 }: {
   canvas: EpisodeCanvas;
   progress: EpisodeProgress;
@@ -104,7 +104,7 @@ export function buildNodes({
   target: Target;
   drag: { shotId: string; position: { x: number; y: number } } | null;
   playingShotId: string | null;
-  quote: FillQuote;
+  quotes: FillQuotes;
 }): BoardNode[] {
   const { episode, references, script } = canvas;
   const { scenes } = episode;
@@ -176,7 +176,7 @@ export function buildNodes({
         totalMs: totalOf(shots),
         counts: countStates(shots.flatMap(({ id }) => progressOf.get(id) ?? [])),
         episodeId: episode.id,
-        fill: priceOf(quote, scene.id),
+        fill: priceOf(quotes.own[scene.id] ?? quotes.scenes, scene.id),
       },
     });
     for (const segment of layout.segments) {

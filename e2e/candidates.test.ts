@@ -269,6 +269,8 @@ test('等你处理的任务，直接到那一个；没有预算时早早提醒�
   await page.getByRole('link', { name: '集和镜头' }).click();
   await page.getByRole('link', { name: '第 1 集 · 重逢' }).click();
   await openStep(page, '分镜');
+  // 先等它打开镜头：填到一半时换页，会先问要不要保存。
+  await expect(page).toHaveURL(/\/shots\/[^/]+$/);
   await expect(shotList(page).getByText('还没有设置预算上限，不能生成')).toBeVisible();
   // 不是金额的不收，写明怎么填；回车也能保存。
   const field = shotList(page).getByRole('region', { name: '设置预算上限' });
