@@ -13,7 +13,7 @@ import type { Kysely } from 'kysely';
 import { currentUser } from '../access.ts';
 import { findBatch, planBatch } from '../batches.ts';
 import { readConsistently } from '../consistent-read.ts';
-import { isSubmitted, quoteChanged, submit } from '../submission.ts';
+import { quoteChanged, submit, submitOnce } from '../submission.ts';
 import { idParamsSchema } from './settings.ts';
 
 /** 一次给很多镜头报价、提交和取消。一次提交就是同一个请求编号的全部任务，不另外存一份。 */
@@ -29,7 +29,7 @@ export function batchRoutes(
 
   app.post('/api/batches', async (request, reply): Promise<BatchProgress> => {
     const { requestId, fingerprint, ...options } = batchSubmissionSchema.parse(request.body);
-    if (!(await isSubmitted(db, requestId))) {
+    const isNew = await submitOnce(db, requestId, async () => {
       const { quote, jobs, pending } = await readConsistently(db, (snapshot) =>
         planBatch(snapshot, runtime, options),
       );
@@ -42,8 +42,8 @@ export function batchRoutes(
         pendingScope: 'all',
         jobs,
       });
-      reply.code(201);
-    }
+    });
+    if (isNew) reply.code(201);
     return findBatch(db, requestId);
   });
 

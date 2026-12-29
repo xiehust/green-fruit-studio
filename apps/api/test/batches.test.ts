@@ -14,6 +14,7 @@ import { createManyWorks } from '../../../test/support/many-works.ts';
 import { makeRecording } from '../../../test/support/recordings.ts';
 import { type SandAi, startSandAi } from '../../../test/support/sand-ai.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
+import { quoteChanged, submitOnce } from '../src/submission.ts';
 import { completeJobs, settingsClient } from './support.ts';
 
 /** 只测报价、提交和取消，不启动后台进程，所以任务都停在排队中。 */
@@ -179,6 +180,23 @@ test('一次提交全部任务；重复的请求返回第一次的结果，内�
   ]);
   // 没收到回答时，靠它认出其实成功了。
   expect((await readQuote(scope)).recent).toEqual([{ requestId }]);
+});
+
+test('同一个编号几乎同时到两次：第一次在第二次报价之前写完，也返回第一次的结果', async () => {
+  const { scope } = await newScene([[]]);
+  const requestId = crypto.randomUUID();
+  // 第二次已经查过“没有交过”，报价之前第一次才写完，所以对不上指纹。
+  const isNew = await submitOnce(studio.db, requestId, async () => {
+    await submit(scope, await readQuote(scope), {}, requestId);
+    throw quoteChanged();
+  });
+  expect(isNew).toBe(false);
+  // 真的没有交过的，照样说清楚。
+  const refused = submitOnce(studio.db, crypto.randomUUID(), async () => {
+    throw quoteChanged();
+  });
+  await expect(refused).rejects.toMatchObject({ code: 'quote_changed' });
+  expect(await jobCount()).toBe(1);
 });
 
 test('两个窗口各交一次，只有一份；旧的报价都不能再用，做完、失败之后也一样', async () => {
