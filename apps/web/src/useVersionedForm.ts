@@ -17,6 +17,14 @@ interface Attempt<F> {
   changes: object;
 }
 
+/** 不知道结果的那几次保存，后来弄清的结果。 */
+export interface Outcome {
+  /** 生效的那一次提交的字段，都没有生效时为 null，分不清时为 undefined。 */
+  applied: object | null | undefined;
+  /** 现在的内容是别人改过的，不能说成是自己原来的。 */
+  byOthers: boolean;
+}
+
 export interface VersionedFormOptions<T extends Versioned, F extends object> {
   /** 读取成功后得到的内容。 */
   loaded: T;
@@ -36,11 +44,8 @@ export interface VersionedFormOptions<T extends Versioned, F extends object> {
     isNeeded: (form: F, attempts: object[]) => boolean;
     /** 不改变内容、只让版本前进的字段。 */
     unchanged: (saved: T) => object;
-    /**
-     * 弄清之后告诉人的话。applied 是生效的那一次提交的字段，都没有生效时为 null；别人也改过、
-     * 分不清时为 undefined。
-     */
-    describe: (latest: T, applied: object | null | undefined) => string;
+    /** 弄清之后告诉人的话。latest 是现在服务器上的内容。 */
+    describe: (latest: T, outcome: Outcome) => string;
   };
 }
 
@@ -98,6 +103,7 @@ export function useVersionedForm<T extends Versioned, F extends object>({
     let attempts = unconfirmed;
     /** 弄清了什么，和保存的结果一起说。 */
     let settled = '';
+    let applied: Outcome['applied'];
     const report = (kind: 'success' | 'error', text: string) =>
       setMessage({ kind, text: [settled, text].filter(Boolean).join('。') });
 
@@ -140,7 +146,8 @@ export function useVersionedForm<T extends Versioned, F extends object>({
           confirm(latest, attempt);
           if (!settling) return report('success', '已保存');
           // 这一次生效了，所以之前的都没有，晚到也不会再生效。
-          settled = settling.describe(latest, null);
+          applied = null;
+          settled = settling.describe(latest, { applied, byOthers: false });
         } catch (error) {
           if (!(error instanceof ApiFailure)) throw error;
           if (error.code !== 'version_conflict') {
@@ -154,13 +161,18 @@ export function useVersionedForm<T extends Versioned, F extends object>({
             [...attempts, attempt].find(({ saveId }) => saveId === latest.saveId);
           if (!own) {
             // 正好前进 1 时，是别人的修改占了这一版，自己的都没有生效。
-            const isLost = latest.version === base.version + 1;
-            const note = settling ? settling.describe(latest, isLost ? null : undefined) : settled;
-            if (note) setMessage({ kind: 'error', text: note });
+            if (settling) applied = latest.version === base.version + 1 ? null : undefined;
+            if (settle && (settling || settled)) {
+              const text = settle.describe(latest, { applied, byOthers: true });
+              setMessage({ kind: 'error', text });
+            }
             return setConflict(latest);
           }
           confirm(latest, own);
-          if (settling) settled = settling.describe(latest, own === attempt ? null : own.changes);
+          if (settling) {
+            applied = own === attempt ? null : own.changes;
+            settled = settling.describe(latest, { applied, byOthers: false });
+          }
         }
       }
     } finally {

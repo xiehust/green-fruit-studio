@@ -413,23 +413,44 @@ test.describe('换密钥没收到回答，之后又不换了', () => {
     await expect(status(page)).toHaveText(KEPT);
   });
 
+  /** 另一个管理员同时改了这个供应商。 */
+  async function changeByOther(page: Page, changes: object) {
+    const url = `/api/providers/${page.url().split('/').at(-1)}`;
+    const { version } = await (await page.request.get(url)).json();
+    const response = await page.request.patch(url, {
+      headers: { origin: new URL(page.url()).origin },
+      data: { version, saveId: crypto.randomUUID(), ...changes },
+    });
+    expect(response.status()).toBe(200);
+  }
+
+  for (const [what, changes, now] of [
+    ['换了密钥', { key: 'someone-else-9999' }, '现在保存的密钥尾号 9999'],
+    ['改成不需要密钥', { auth: 'none' }, '现在没有密钥'],
+  ] as const) {
+    test(`没有换上，别人同时${what}：不说成仍用原来的`, async ({ page }) => {
+      await signIn(page);
+      await createProvider(page);
+      await page.route('**/api/providers/*', (route) => route.abort(), { times: 1 });
+      await giveUp(page);
+      await changeByOther(page, changes);
+      await save(page);
+      await expect(page.getByText(`上次新填的密钥没有换上。${now}`)).toBeInViewport();
+      await expect(page.getByText('仍用原来的')).toHaveCount(0);
+      await expect(page.getByText('别人刚改过，你的修改还没有保存。')).toBeInViewport();
+    });
+  }
+
   test('别人这时也改过：分不清时照实说，不说成换上了或没换上', async ({ page }) => {
     await signIn(page);
     await createProvider(page);
     await loseNextResponse(page, '**/api/providers/*', 'PATCH');
     await giveUp(page);
-    const url = `/api/providers/${page.url().split('/').at(-1)}`;
-    const { version } = await (await page.request.get(url)).json();
-    const name = `别人改的 ${crypto.randomUUID().slice(0, 8)}`;
-    const response = await page.request.patch(url, {
-      headers: { origin: new URL(page.url()).origin },
-      data: { version, saveId: crypto.randomUUID(), name },
-    });
-    expect(response.status()).toBe(200);
+    await changeByOther(page, { name: `别人改的 ${crypto.randomUUID().slice(0, 8)}` });
     await save(page);
     await expect(page.getByText('别人刚改过，你的修改还没有保存。')).toBeInViewport();
     await expect(
-      page.getByText('上次新填的密钥有没有换上，分不清了。请核对现在保存的，尾号 2222'),
+      page.getByText('上次新填的密钥有没有换上，分不清了。现在保存的密钥尾号 2222，请核对'),
     ).toBeInViewport();
     await page.getByRole('button', { name: '放弃我的修改，使用最新内容' }).click();
     await expect(page.locator('.saved-key')).toContainText('尾号 2222');
