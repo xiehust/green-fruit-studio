@@ -130,6 +130,7 @@ export function returnPath(search: string): string | null {
 export function describeReturn(path: string): string {
   if (/^\/works\/[\w-]+\/script/.test(path)) return '回到剧本';
   if (/^\/works\/[\w-]+$/.test(path)) return '回到作品设置';
+  if (/^\/episodes\/[\w-]+$/.test(path)) return '回到画布';
   if (path.startsWith('/shots/')) return '回到镜头';
   if (/^\/(looks|locations|characters)\/|\/settings$/.test(path)) return '回到设定';
   return '回到刚才的页面';

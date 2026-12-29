@@ -1,4 +1,12 @@
-import { type JobResult, mediaUrl, seconds } from '@green-fruit/shared';
+import {
+  type JobResult,
+  mediaUrl,
+  seconds,
+  type ThumbnailWidth,
+  thumbnailUrl,
+} from '@green-fruit/shared';
+import { useState } from 'react';
+import { classes } from './ui/classes.ts';
 
 /** 播放生成的配音或视频。 */
 export function MediaPlayer({
@@ -27,24 +35,39 @@ export function MediaPlayer({
 }
 
 /** 列表里的一小格画面，只给人认，不能播放。没有视频时是空格子。 */
-export function VideoThumb({ videoId }: { videoId: string | null | undefined }) {
-  if (!videoId) return <span className="thumb blank" />;
-  // 从开头一点点的地方取一帧，避免有的视频第一帧是黑的。
+export const VideoThumb = ({ videoId }: { videoId: string | null | undefined }) => (
+  <Picture id={videoId} width={160} className="thumb" />
+);
+
+/** 列表里的一小格参考图。 */
+export const ImageThumb = ({ imageId }: { imageId: string | null }) => (
+  <Picture id={imageId} width={160} className="thumb" />
+);
+
+/**
+ * 图片或视频的小图，由服务器缩小，不下载原图。没有内容、或者小图做不出来时是空格子。
+ * 旁边都写着它是什么，所以不用再念一遍。width 至少要有显示宽度的两倍，高分屏上才清楚。
+ */
+export function Picture({
+  id,
+  width,
+  className,
+}: {
+  id: string | null | undefined;
+  width: ThumbnailWidth;
+  className?: string;
+}) {
+  const [broken, setBroken] = useState<string | null>(null);
+  if (!id || broken === id) return <span className={classes(className, 'blank')} />;
   return (
-    <video
-      className="thumb"
-      src={`${mediaUrl(videoId)}#t=0.1`}
-      preload="metadata"
-      muted
-      playsInline
-      tabIndex={-1}
-      aria-hidden="true"
+    <img
+      className={className}
+      src={thumbnailUrl(id, width)}
+      alt=""
+      loading="lazy"
+      decoding="async"
+      draggable={false}
+      onError={() => setBroken(id)}
     />
   );
-}
-
-/** 列表里的一小格参考图。名字就在旁边，所以不用再念一遍。 */
-export function ImageThumb({ imageId }: { imageId: string | null }) {
-  if (!imageId) return <span className="thumb blank" />;
-  return <img className="thumb" src={mediaUrl(imageId)} alt="" loading="lazy" />;
 }

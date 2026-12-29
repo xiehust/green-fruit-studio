@@ -10,6 +10,7 @@ import {
   type VideoOffer,
 } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
+import { anyOf } from './any-of.ts';
 import { fingerprintOf } from './freshness.ts';
 import type { SegmentContent } from './segments.ts';
 import { readLineTakes } from './takes.ts';
@@ -169,7 +170,7 @@ export function assembleQuote(
   };
 }
 
-interface Pending {
+export interface Pending {
   seen: string[];
   summary: SegmentPreview['pending'];
 }
@@ -190,40 +191,47 @@ async function readPending(db: Kysely<Database>, segmentId: string): Promise<Pen
 
 export interface SpeechQuote extends LineSpeech {
   /** 能生成时才有。 */
-  job: NewJobBase | null;
+  job: SpeechJobBase | null;
 }
-type NewJobBase = Omit<NewShotJob, 'input'> & {
+type SpeechJobBase = Omit<NewShotJob, 'input'> & {
   input: { text: string; voiceId: string; characterId: string };
 };
 
 /** 一个镜头每句台词的配音：现在用哪一次，重新生成要多少钱，为什么不能生成。 */
-export async function quoteSpeech(db: Kysely<Database>, shot: Shot): Promise<SpeechQuote[]> {
-  if (shot.lines.length === 0) return [];
+export const quoteSpeech = (db: Kysely<Database>, shot: Shot): Promise<SpeechQuote[]> =>
+  quoteLines(db, shot.work.id, [shot]);
+
+/** 几个镜头的全部台词，按先后。不管几个镜头，查询的次数都一样。 */
+export async function quoteLines(
+  db: Kysely<Database>,
+  workId: string,
+  shots: readonly Pick<Shot, 'id' | 'number' | 'lines'>[],
+): Promise<SpeechQuote[]> {
+  if (shots.every((shot) => shot.lines.length === 0)) return [];
   const characters = await db
     .selectFrom('characters')
     .select(['id', 'name', 'voice_id'])
-    .where('work_id', '=', shot.work.id)
+    .where('work_id', '=', workId)
     .execute();
-  const lines = shot.lines.map((line) => {
-    const character = characters.find(({ id }) => id === line.characterId);
-    return { ...line, name: character?.name ?? '', voiceId: character?.voice_id ?? null };
-  });
+  const characterOf = new Map(characters.map((character) => [character.id, character]));
+  const lines = shots.flatMap((shot) =>
+    shot.lines.map((line) => {
+      const character = characterOf.get(line.characterId);
+      return { ...line, shot, name: character?.name ?? '', voiceId: character?.voice_id ?? null };
+    }),
+  );
   const takes = await readLineTakes(db, lines);
   const pending = await db
     .selectFrom('jobs')
     .select('line_id')
-    .where(
-      'line_id',
-      'in',
-      lines.map(({ id }) => id),
-    )
+    .where('line_id', '=', anyOf(lines.map(({ id }) => id)))
     .where('status', 'in', ['queued', 'submitting', 'unknown', 'downloading', 'download_failed'])
     .execute();
+  const pendingIds = new Set(pending.map((job) => job.line_id));
 
-  return lines.map(({ id, text, name, voiceId, characterId }) => {
+  return lines.map(({ id, text, name, voiceId, characterId, shot }) => {
     const characterCount = SPEECH_MODEL.characters(text);
     const cents = SPEECH_MODEL.cents(characterCount);
-    const isPending = pending.some((job) => job.line_id === id);
     const known = VOICES.some((voice) => voice.id === voiceId);
     const problem = !voiceId
       ? `${name}还没有选音色`
@@ -239,7 +247,7 @@ export async function quoteSpeech(db: Kysely<Database>, shot: Shot): Promise<Spe
       selection,
       currentId: current?.jobId ?? null,
       take: current && !current.expired ? current.result : null,
-      pending: isPending,
+      pending: pendingIds.has(id),
       cents,
       problem,
       fingerprint: fingerprintOf([
@@ -256,6 +264,7 @@ export async function quoteSpeech(db: Kysely<Database>, shot: Shot): Promise<Spe
         voiceId && !problem
           ? {
               item: id,
+              model: SPEECH_MODEL,
               kind: 'speech',
               segmentId: null,
               shotId: shot.id,

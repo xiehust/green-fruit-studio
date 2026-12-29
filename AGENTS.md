@@ -37,6 +37,9 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 用了 `useVersionedForm` 或 `useCreate` 的页面，有未保存的内容时，点链接、后退或关闭页面都会先确认，只换地址里问号后面的部分也算，不用另外写。`useCreate` 的第二个参数传表单现在的全部内容，没有表单时传 `null`。两个都不用的表单，自己调用 `useUnsaved`。
 - 新建和其他不能重复执行的请求，由界面带上 `requestId`，重试时不变；数据库用唯一约束保证只执行一次，重复请求返回第一次的结果。照着新建作品写（`NewWorkPage.tsx`、`useCreate.ts`、`routes/works.ts`）。没收到回答时，提示“不确定有没有成功”，不能说失败。花钱的请求用 `useSubmission`：没收到回答时，弄清那一份之前不能提交别的，再试也原样重发，因为服务器对同一个编号只认第一次的内容。凡是靠重新读一次来决定能不能花钱的，用 `useLatest` 的 `read`，它返回有没有真的读到；没读到就不能当成没有变化，也不能提交。要问人的事一次问完，不连着弹两个确认框，双击会把两个都点过去。
 - 界面的颜色、字号和圆角只写在 `apps/web/src/styles/tokens.css` 的变量里，深浅两色各一套，别处不写死颜色。改颜色后跑 `e2e/shell.test.ts`，它用 axe 在两种颜色下检查每个页面；新页面要加进去，或者照着 `script.test.ts` 用 `e2e/accessibility.ts`。
+- 列表里的小图用 `MediaPlayer.tsx` 的 `Picture`、`VideoThumb` 和 `ImageThumb`，它们读 `/api/media/:id/thumbnail`：图片缩小，视频取开头一帧，做好后存在媒体目录的 `.thumbnails` 里。不要在列表里直接放原图或 `<video>`。只有 `THUMBNAIL_WIDTHS` 里的几种宽度。
+- 画布（`apps/web/src/canvas`）的位置全部由 `layout.ts` 算出，不保存。加了新的内容，先加进 `/api/episodes/:id/canvas` 和 `layout.ts`，再在 `nodes.tsx` 里画。节点的 `data` 里只放能写成 JSON 的内容，没有变的节点才不会重画；操作放在 `BoardContext`。不能拖的节点 React Flow 不让点，要在 `canvas.css` 里打开 `pointer-events`。进度只用顶栏已经在刷新的那一份（`usePlace`），整张画布只在写操作之后重新读。
+- 选中了哪个镜头写在地址里：`canvasPath(集, 镜头)`。集、镜头和画布的地址都用 `links.ts` 里的函数。一个镜头现在怎么样，用 `stages.ts` 的 `lookOfShot`，各处说法一致。
 - 点了会真的花钱的按钮用 `variant="paid"`，旁边写清金额和能不能取消；模拟的不能用它。生成视频用 `apps/web/src/generate/GeneratePanel.tsx`，不在页面里另写。
 - 一个镜头的画面和台词、生成、记录用 `apps/web/src/shot/ShotInspector.tsx`，只要镜头编号。同一页里还要候选的，外面放 `ShotProvider`，里面用 `ShotTabs` 和 `useShot`，两边看到的才是同一份。标签都一直在页面里，没打开的只是看不见；移到某一处用 `JumpButton` 或 `useJump`，会先打开那个标签。地址后面写 `#` 加编号，打开时也会直接到那里。
 - 按钮、输入框、下拉、菜单、确认框等用 `apps/web/src/ui/` 里的，不要在页面里另写。弹出层、下拉和确认框用的是 Base UI，焦点和键盘由它管。先问一句再做的事用 `useConfirm`，不用 `window.confirm`。`notify` 只说做好了，或者和当前页面无关的失败；要人处理的、不确定的和冲突，写在页面里。
@@ -44,10 +47,10 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 首页按 `updated_at` 和各种记录的时间找“上次做到哪里”。加了主人会改的新表，或者只删不改的操作，都要让 `readChangedAt` 和 `readEpisodes` 看得到。只是先后变了的不算，由 `moveAfter` 写明移动的是哪一个。
 - 密钥之类的内容不放进 `useVersionedForm` 和 `useCreate` 的表单，表单的内容会拿去比较、合并和说明冲突。照着 `models/useProviderEditor.ts` 写：表单里只放一个记号，每改一次换一个数（只记“填了没有”会分不出换了一把），发出去时才换成真的，保存或放弃后立刻清空。它没有“改回去”可以提交，所以没收到回答之后又不换了时，用 `useVersionedForm` 的 `settle` 先弄清上次换成了没有，再保存别的。输入框不用 `type="password"`，浏览器会提出保存密码；用 `className="secret"` 遮住内容。
 - 模型页（`apps/web/src/models`）分语言、图片、视频三类，地址是 `/models/类别`，展开一家的连接时后面接它的编号。类别、每种接口能提供哪几类、一家停用会影响哪些用途，都在 `kinds.ts`；加一类就从 `MODEL_KINDS` 开始，再给 `PurposeCards.tsx` 加用途的卡片，给 `ProviderSection.tsx` 加它的模型表。停用、删除、换连接之前要用 `usesOf` 列出影响，加了会用到供应商的新用途，也要让它数得到。
-- 从别的页面去设置模型时，链接用 `links.ts` 的 `modelSettingsPath(类别, 现在的地址)`，设置好之后会给出回来的按钮。只认作品、集、镜头和设定的地址，参数只认 `?episode=` 加一个编号，见 `models/describe.ts` 的 `returnPath`。
+- 从别的页面去设置模型时，链接用 `links.ts` 的 `modelSettingsPath(类别, 现在的地址)`，设置好之后会给出回来的按钮。只认作品、画布、镜头和设定的地址，参数只认 `?episode=` 加一个编号，见 `models/describe.ts` 的 `returnPath`。
 - 新建作品时没有写明视频模型的，照整个 studio 的默认（`video_default` 表）来，它可能是会花钱的。只能用模拟的地方，例如示例作品，要自己写明 `videoModel`。
 - 单价存的是每百万 token 多少分人民币。美元换算和常用模型的官方单价在 `models/unit-price.ts`，官方单价只用来提醒填错，不参加计算。
-- 顶栏的步骤在 `shell/steps.ts`，左边窄栏的入口在 `shell/Rail.tsx`，都是加一项就行；没做好的页面不加。页面用 `Page` 或 `Workspace` 排版。属于某部作品、地址里又没有作品编号的页面，读到内容后调用 `useEnterWork`，顶栏才知道在哪里。`useBackground` 只用在顶栏和侧栏，没读到时用 `NotLoaded` 写明。左边有列表的页面放进 `App.tsx` 的 `WorkspaceLayout` 里，换一项时列表才不会重建。
+- 顶栏的步骤在 `shell/steps.ts`，画布是总览，用 `isOverview` 和后面的步骤隔开；左边窄栏的入口在 `shell/Rail.tsx`，都是加一项就行；没做好的页面不加。页面用 `Page` 或 `Workspace` 排版。属于某部作品、地址里又没有作品编号的页面，读到内容后调用 `useEnterWork`，顶栏才知道在哪里。`useBackground` 只用在顶栏和侧栏，没读到时用 `NotLoaded` 写明。左边有列表的页面放进 `App.tsx` 的 `WorkspaceLayout` 里，换一项时列表才不会重建。
 - 存成 JSON 的内容后来加了字段时，旧的数据里没有它。读出来先补齐，照着 `completeConnectionTest` 写，不要让页面自己去判断。页面显示出错时由 `PageBoundary` 接住，写中文、能重试；页面里有自己的列表时，把右边的内容单独包一层。
 - 没有保存、没有做成的提示要在看得见的地方：表单用 `SaveSection`，其余用 `Problem`。测试时用 `toBeInViewport`，`toBeVisible` 在屏幕外也算通过。
 - 内容安全策略不允许写在网页里的脚本和样式，也不允许 `data:` 字体，不要为界面放宽它。
@@ -64,6 +67,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 生成任务的状态只用 `packages/jobs` 的 `transitions` 改：先核对现在的状态，再在同一个事务里改状态、费用并留下记录。联系供应商之前必须先 `startSubmitting`；供应商的错误只有 `RejectedError` 和 `RetryLaterError` 表示确定没有执行：前者结束任务，后者回到排队自动再试。其他都当作不知道结果，标为状态不明，不自动重交；只有供应商书面保证重复提交只算一次的（`repeatable`），才在限定时间内用同一个账户再交。先联系供应商、再写回来的步骤，都传入发出请求时的任务（`Sent`），状态和编号变了就丢弃（[ADR 0006](docs/adr/0006-no-automatic-resubmission.md)、[ADR 0010](docs/adr/0010-jobs-are-the-only-ledger.md)）。
 - 拿到供应商结果之后，只能用 `apps/worker/src/results.ts` 的 `saveResult` 保存；没有编号的先 `receiveResult`。不要在别处写文件后直接入库，否则中途失败会丢掉已经付费的结果。接真实接口前先看[清单](docs/real-models.md)。
 - 提交会花钱的请求都要经过 `submitJobs`，由它检查并占用预算。界面带上看过的报价的指纹，内容或价格变了就不提交。真实视频的指纹里还有报价时看过哪些任务（`readPendingVideos` 的 `seen`），所以又提交过一个之后，不管做完没有，旧页面都不能再提交。拆剧本也一样，每一集都带上看到的最近一次拆分（`lastJobId`），对不上就不提交。提交时把完整快照存进 `jobs.input`，执行时只读它，不读镜头现在的内容。
+- 一次给很多镜头报价和提交，用 `packages/shared/src/batch.ts` 的接口和界面的 `<BatchDialog>`，不在页面里另写。能做什么、多少钱、不能做的原因，都由 `apps/api/src/batches.ts` 的 `planBatch` 一次算出，报价和要建的任务来自同一次计算；新的原因要给出去哪里处理（`BatchPlace`）。一批就是同一个 `request_id` 的全部任务，不另外存。缺配音的段这一次只做配音，不自动接着出视频。只读的 POST 请求给 `api` 传 `isRead`。
 - 会改“拆剧本”默认模型的端到端测试，和要看全部作品的首页测试，用 `test.use(inStudio(…))` 换到 `e2e/studios.ts` 里的另一套 studio。主要的那一套一直用模拟的，别的测试靠它。测试途中不启动或停止容器，会让别的测试正在打开的页面失败。
 - 剧本页（`apps/web/src/script`）的保存都在 `breakdown-editing.ts`，不依赖 React：先用 `applyOperations` 在界面上算出来，再依次发给服务器。改了它，照着 `apps/api/test/breakdown-editing.test.ts` 加一条，那里接的是真的接口。
   - 页面上的操作用 `useRewriting` 的 `act`，会让正在改写的镜头消失时它先问；要关掉表单的先调用 `leave`。对话框和表单用 `tryRun`：没做成时返回原因，写在里面，不关掉，填的内容留着。

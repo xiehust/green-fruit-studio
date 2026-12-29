@@ -1,6 +1,6 @@
 import type { EpisodeProgress, Home } from '@green-fruit/shared';
-import pg from 'pg';
 import { expect, onTestFinished, test } from 'vitest';
+import { countQueries } from '../../../test/support/count-queries.ts';
 import { createManyWorks } from '../../../test/support/many-works.ts';
 import { startStudio } from '../../../test/support/studio.ts';
 import { settingsClient } from './support.ts';
@@ -34,21 +34,6 @@ async function measure(size: typeof SMALL) {
   const times = [];
   for (let round = 0; round < 5; round += 1) times.push((await open()).ms);
   return { home: home as unknown as Home, queries, ms: times.sort((a, b) => a - b)[2] ?? 0 };
-}
-
-async function countQueries(work: () => Promise<unknown>): Promise<number> {
-  const original = pg.Client.prototype.query;
-  let queries = 0;
-  pg.Client.prototype.query = function (this: pg.Client, ...args: unknown[]) {
-    queries += 1;
-    return (original as (...all: unknown[]) => unknown).apply(this, args);
-  } as typeof original;
-  try {
-    await work();
-    return queries;
-  } finally {
-    pg.Client.prototype.query = original;
-  }
 }
 
 test('50 部作品、3000 个镜头时，首页仍然很快，查询次数和只有 2 部时一样', {

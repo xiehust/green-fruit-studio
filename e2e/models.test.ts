@@ -958,6 +958,7 @@ test('返回的地址只认自己的页面，不会被链接带到别处；写�
   for (const [from, text] of [
     [`/works/${id}/script?episode=${id}`, '回到剧本'],
     [`/works/${id}`, '回到作品设置'],
+    [`/episodes/${id}`, '回到画布'],
     [`/shots/${id}`, '回到镜头'],
     [`/looks/${id}`, '回到设定'],
   ] as const) {

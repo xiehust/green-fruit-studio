@@ -1,0 +1,179 @@
+import { z } from 'zod';
+import { type Budget, fingerprintSchema } from './jobs.ts';
+import type { ShotLink } from './shots.ts';
+import { type VideoMode, videoModelSchema, videoModeSchema } from './video-models.ts';
+
+/** 一次最多选这么多段。一集一般不超过 60 个镜头。 */
+export const BATCH_SEGMENTS_MAX = 300;
+/** 一次最多提交这么多个任务，配音和视频都算。 */
+export const BATCH_JOBS_MAX = 1000;
+/** 每段一次最多出几个候选。 */
+export const BATCH_CANDIDATES_MAX = 3;
+
+const segmentIds = z.array(z.uuid()).max(BATCH_SEGMENTS_MAX);
+
+/** 给哪些镜头做：一集、一场，或者选中的几段。 */
+export const batchScopeSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('episode'), id: z.uuid() }),
+  z.strictObject({ kind: z.literal('scene'), id: z.uuid() }),
+  z.strictObject({ kind: z.literal('segments'), ids: segmentIds.min(1, '请至少选一段') }),
+]);
+export type BatchScope = z.infer<typeof batchScopeSchema>;
+
+const batchFields = {
+  scope: batchScopeSchema,
+  /** 补齐配音：没有能用的配音的台词。用着录音的不动。 */
+  speech: z.boolean().default(true),
+  /** 补齐视频：还没有候选的段。 */
+  video: z.boolean().default(true),
+  /** 可能过期的也再做一个。不勾的话只列出来，不做。 */
+  remakeExpired: z.boolean().default(false),
+  /** 每段出几个候选。 */
+  candidates: z.int().min(1).max(BATCH_CANDIDATES_MAX).default(1),
+  /** 这一次统一用的视频模型。null 表示按每段现在的设置，不会改掉每段的设置。 */
+  videoModel: videoModelSchema.nullable().default(null),
+  /** 这一次统一用的生成方式。null 表示按作品默认的；模型没有这种方式时，用它自己的。 */
+  mode: videoModeSchema.nullable().default(null),
+  /** 勾掉的段，配音和视频都不做。 */
+  exclude: segmentIds.default([]),
+};
+/** 要一份报价。只算，不提交。 */
+export const batchQuoteSchema = z.strictObject(batchFields);
+export type BatchOptions = z.input<typeof batchQuoteSchema>;
+/** 在报价框里选的做法，每一项都有值。 */
+export type BatchChoice = Omit<z.output<typeof batchQuoteSchema>, 'scope' | 'exclude'>;
+/** 提交一批。选项要和报价时的一样，再带上报价的指纹；内容、价格或已有的任务变了，就一个都不提交。 */
+export const batchSubmissionSchema = z.strictObject({
+  ...batchFields,
+  requestId: z.uuid(),
+  fingerprint: fingerprintSchema,
+});
+export type BatchSubmission = z.input<typeof batchSubmissionSchema>;
+
+/** 去哪里处理。id 是对应的造型、地点、角色或任务。为 null 时在镜头页上，或者“模型”页。 */
+export interface BatchPlace {
+  kind: 'shot' | 'speech' | 'job' | 'look' | 'location' | 'character' | 'models';
+  id: string | null;
+}
+export interface BatchReason {
+  text: string;
+  place: BatchPlace;
+  /** 说的是哪个镜头。整段的问题写第一个。 */
+  shotId: string;
+}
+
+interface BatchSegment {
+  segmentId: string;
+  sceneId: string;
+  /** 例如“第 1 场 · 旧站台”。 */
+  sceneLabel: string;
+  /** 这一段的镜头，按先后。 */
+  shots: ShotLink[];
+}
+
+export interface BatchVideo {
+  model: string;
+  modelLabel: string;
+  simulated: boolean;
+  mode: VideoMode;
+  modeLabel: string;
+  seconds: number;
+  /** 参考图几张。 */
+  images: number;
+  candidates: number;
+  /** 一个候选的钱，等于 lengthCents 加 imageCents。 */
+  cents: number;
+  /** 按时长算的部分。 */
+  lengthCents: number;
+  /** 参考图另外收的部分。 */
+  imageCents: number;
+  priceNote: string;
+  /** 已有的候选可能过期，这是再做一个。 */
+  remake: boolean;
+}
+
+/** 这一次能做的一段。 */
+export interface BatchItem extends BatchSegment {
+  /** 没有被勾掉。 */
+  included: boolean;
+  /** 要配几句，一共多少钱。不用配时为 null。 */
+  speech: { lines: number; characters: number; cents: number; simulated: boolean } | null;
+  video: BatchVideo | null;
+  /** 还缺配音，这一次只做配音。配音好了之后要再来报一次价，不会自动接着做。 */
+  videoLater: boolean;
+  /** 这一段一共多少钱，几个候选都算上。 */
+  cents: number;
+  /** 提交之前要知道的事，例如配音只是模拟的提示音。 */
+  warnings: string[];
+}
+
+/** 不能做的一段。同一段可能一部分台词能配，一部分不能，那时两边都有它。 */
+export interface BatchBlocked extends BatchSegment {
+  reasons: BatchReason[];
+}
+
+/** 一类花费的合计。模拟和真实分开。 */
+export interface BatchTotal {
+  jobs: number;
+  speechCents: number;
+  videoCents: number;
+  /** 视频里参考图另外收的部分，已经算在 videoCents 里。 */
+  imageCents: number;
+  cents: number;
+  /** 提交之后预算还剩多少。没有设置上限时为 null，小于 0 就是不够。 */
+  leftCents: number | null;
+}
+
+export interface BatchQuote {
+  workId: string;
+  /** 能做的，按先后，包括勾掉的。 */
+  items: BatchItem[];
+  blocked: BatchBlocked[];
+  /** 已经有了、不用做的有几段。 */
+  done: number;
+  /** 已经有候选、但可能过期的段有几个。没有勾“也再做一个”时用来提醒。 */
+  expired: number;
+  /** 只算没有勾掉的。 */
+  simulated: BatchTotal;
+  real: BatchTotal;
+  budget: Budget;
+  /** 真实的视频要多少分钟才能全部交给供应商，按它每分钟的上限估计。不限制时为 null。 */
+  submitMinutes: number | null;
+  /** 提交时带上。没有能做的时为 null。 */
+  fingerprint: string | null;
+  /** 这几段最近的提交，用来认出没收到回答的那次其实成功了。 */
+  recent: { requestId: string }[];
+  /** 还有任务在排队的提交，可以取消。 */
+  queued: BatchProgress[];
+}
+
+/** 一次提交做到哪里了。 */
+export interface BatchProgress {
+  requestId: string;
+  createdAt: string;
+  jobs: number;
+  speech: number;
+  video: number;
+  simulated: boolean;
+  /** 还在排队，可以取消。 */
+  queued: number;
+  /** 正在提交，或者已经交给供应商，还没有结果。 */
+  submitted: number;
+  succeeded: number;
+  failed: number;
+  cancelled: number;
+  /** 状态不明、下载失败，等人处理。 */
+  attention: number;
+  /** 排队的任务为什么停着，例如余额不足。 */
+  problem: string;
+  /** 现在计入预算的金额。 */
+  costCents: number;
+}
+
+/** 取消一批里还在排队的。 */
+export interface BatchCancellation {
+  cancelled: number;
+  /** 已经提交、不能在这里取消的。 */
+  submitted: number;
+  progress: BatchProgress;
+}

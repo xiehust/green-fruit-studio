@@ -13,6 +13,7 @@ const simulated = (model: Omit<VideoModel, 'simulated'>): VideoModel => ({
   label: `模拟 ${model.label}`,
   simulated: true,
   protocol: null,
+  submitsPerMinute: null,
   consoleUrl: null,
 });
 
