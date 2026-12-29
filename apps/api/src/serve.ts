@@ -2,6 +2,7 @@ import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { createPool, waitForDatabase } from '@green-fruit/db';
 import { createDiskMediaStore } from '@green-fruit/media';
+import { openDoor } from './agent/door.ts';
 import { buildApp } from './app.ts';
 import type { loadConfig } from './config.ts';
 
@@ -33,12 +34,25 @@ export async function serve(config: ReturnType<typeof loadConfig>) {
     onWait: () => console.log('数据库还没有准备好，正在等它启动'),
     signal: stop.signal,
   });
+  let door: Awaited<ReturnType<typeof openDoor>> | null = null;
   if (!stop.signal.aborted) {
     await app.listen({ host: config.host, port: config.port });
+    if (config.agentSocket) {
+      // 打不开时网页照常能用，只是 agent 连不上，原因写在日志里。
+      door = await openDoor({
+        path: config.agentSocket,
+        agent: app.agentService,
+        log: app.log,
+      }).catch((error) => {
+        app.log.error({ err: error }, '没有打开给 agent 用的门');
+        return null;
+      });
+    }
     // 告诉管理进程，这个端口上回答的真的是我们。不是由它启动的没有这个办法。
     process.send?.('listening');
   }
   if (!stop.signal.aborted) await once(stop.signal, 'abort');
+  await door?.close();
   await app.close();
   await pool.end();
 }
