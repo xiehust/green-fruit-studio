@@ -1,11 +1,20 @@
 import { existsSync } from 'node:fs';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { describeBytes, freeBytes, LOW_DISK_BYTES } from './files.ts';
 import type { Home } from './home.ts';
 import { isStudioLocked } from './lock.ts';
+import { readPending } from './pending.ts';
 import { messageOf } from './problem.ts';
 import { readSecrets, readSettings } from './settings.ts';
 import { describeAddress } from './ssh.ts';
-import { describeProblem, describeStopping } from './start.ts';
+import {
+  describeLost,
+  describeProblem,
+  describeStopping,
+  isLost,
+  isWebHealthy,
+  UNHEALTHY,
+} from './start.ts';
 import { PART_LABELS, PART_NAMES, readState, type State } from './state.ts';
 import { findLeftovers } from './supervisor.ts';
 
@@ -53,24 +62,42 @@ export interface StatusReport {
 }
 
 export async function reportStatus(home: Home): Promise<StatusReport> {
-  if (!existsSync(home.database)) {
+  if (!existsSync(home.database) && !existsSync(home.pending)) {
     return { isRunning: false, text: `${home.root} 里还没有装好 studio。请先执行 install.sh` };
   }
-  const state = readState(home);
-  const isLocked = isStudioLocked(home);
+  let state = readState(home);
+  let isLocked = isStudioLocked(home);
+  // 刚启动的一瞬间，状态还是上次的。
+  for (let tries = 0; tries < 10 && isLocked && isLost(state); tries += 1) {
+    await sleep(200);
+    state = readState(home);
+    isLocked = isStudioLocked(home);
+  }
+  const pending = readPending(home);
   const isRunning = isLocked && state?.status === 'running';
   const lines: string[] = [];
-  if (isLocked && state) {
+  if (pending) {
+    lines.push(
+      pending.kind === 'swap'
+        ? '正在换数据。要是没有别的窗口在做，就是上次中断了，执行 gfs start 会接着做完'
+        : `正在更新到 ${pending.to.version}。要是没有别的窗口在做，就是上次中断了，执行 gfs start 会接着做完，或者换回 ${pending.from.version}`,
+    );
+  }
+  const isBroken = isRunning && Boolean(state?.port) && !(await isWebHealthy(state?.port ?? 0));
+  if (isLocked && (!state || isLost(state))) {
+    lines.push(describeLost(home));
+  } else if (isLocked && state) {
     const words = { starting: '正在启动', running: '正在运行', stopping: '正在停止' } as const;
     const status = state.status in words ? words[state.status as keyof typeof words] : '正在停止';
     lines.push(`${status}，版本 ${state.version}`);
+    if (isBroken) lines.push(UNHEALTHY);
     if (isRunning) lines.push(...describeParts(state));
     if (state.waiting) lines.push(`  ${state.waiting}`);
     if (state.status === 'stopping') {
       lines.push(`  ${describeStopping(home)}`);
     }
     if (state.portNote) lines.push(state.portNote);
-    if (isRunning && state.port) lines.push('', describeAddress(state.port));
+    if (isRunning && !isBroken && state.port) lines.push('', describeAddress(state.port));
   } else if (state?.status === 'failed') {
     lines.push(`停下了。${describeProblem(state)}`, '看详细的日志：gfs logs');
   } else if (state && state.status !== 'stopped') {
@@ -86,5 +113,5 @@ export async function reportStatus(home: Home): Promise<StatusReport> {
   if (!isLocked) lines.push(...findBrokenFiles(home));
   lines.push('', `数据在 ${home.data}，磁盘还剩 ${describeBytes(freeBytes(home.root))}`);
   lines.push(...warnAboutDisk(home));
-  return { isRunning, text: lines.join('\n') };
+  return { isRunning: isRunning && !isBroken, text: lines.join('\n') };
 }

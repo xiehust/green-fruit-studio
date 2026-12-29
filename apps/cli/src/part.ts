@@ -149,7 +149,14 @@ export class Part {
 
 const DISK_FULL = '磁盘满了。请腾出一些空间，再执行 gfs start';
 /** 磁盘满的时候，日志常常也写不进去，所以要直接看还剩多少。 */
-const isDiskFull = (path: string) => freeBytes(dirname(path)) < FULL_DISK_BYTES / 4;
+const isDiskFull = (path: string) => {
+  try {
+    return freeBytes(dirname(path)) < FULL_DISK_BYTES / 4;
+  } catch {
+    // 日志目录刚好被删掉了。不能因为这个让管理进程自己也退出。
+    return false;
+  }
+};
 
 /** 从日志里认出常见的原因，认不出就给最后几行。 */
 export function explain(log: string, how: string): string {

@@ -484,6 +484,105 @@ export const failCharged = (db: Db, sent: Sent, reason: string, cents: number) =
     set: { problem: reason, cost_cents: cents, cost_state: 'settled' },
   });
 
+// ---- 恢复备份 ----
+
+/**
+ * 刚恢复了一份旧的备份，还没有启动后台时用。备份里还没有交给供应商的真实任务，备份之后可能已经交过，也可能扣了
+ * 费，这里看不出来，所以一个都不能再自动交：
+ *
+ * - 视频、配音和图片标为状态不明，占用保留，由人核对之后决定。
+ * - 拆剧本和整理提示词没有“状态不明”，标为失败，照“中断了”的规矩按预计的记账。
+ * - 等着提示词的图片还没有定下要发什么，数据库不让它变成状态不明，也标为失败，按预计的记账。
+ *
+ * - 供应商太忙停下、等人决定的图，状态和占用都不变，只写明备份之后可能又试过。
+ *
+ * 已经有编号的照常接着取，不动。模拟的不花钱，也不动。正在提交的拆剧本和整理提示词，本来就由
+ * recoverInterrupted 结束，不会再交。
+ */
+export async function settleRestored(
+  db: Db,
+  /** 备份是什么时候的，写进记录给人看。 */
+  takenAt: string,
+): Promise<Settled> {
+  const rows = await db
+    .selectFrom('jobs')
+    .select(['id', 'kind', 'status', 'prompt_job_id', 'final_input'])
+    .where('simulated', '=', false)
+    .where('status', 'in', ['queued', 'submitting'])
+    // 图片在前：提示词标为失败时，会把还在等它的图片当成没有花钱的释放掉。
+    .orderBy(sql`kind = 'image_prompt'`)
+    .orderBy('id')
+    .execute();
+  const count: Settled = { unknown: 0, failed: 0, retried: 0 };
+  const why = `恢复了 ${takenAt} 的备份，这个任务当时还没有交给供应商，之后可能已经交过、扣过费`;
+  const cleared = {
+    provider_status: null,
+    resubmit_until: null,
+    confirm_reasons: null,
+    paused_at: null,
+    confirmed_key: null,
+    cancel_requested_at: null,
+  } as const;
+  for (const { id, kind, status, prompt_job_id, final_input } of rows) {
+    const isText = kind === 'breakdown' || kind === 'image_prompt';
+    if (isText && status === 'submitting') continue;
+    if (isText || (prompt_job_id !== null && final_input === null)) {
+      const problem = `${why}，所以没有再做。可以重新来一次`;
+      await move(db, id, {
+        from: ['queued'],
+        to: 'failed',
+        message: `${problem}。不确定有没有扣费，先按预计的记`,
+        set: { ...cleared, problem, cost_state: 'settled', cost_cents: sql`estimated_cents` },
+      });
+      count.failed += 1;
+      continue;
+    }
+    const problem = `${why}。请到控制台核对`;
+    await move(db, id, {
+      from: ['queued', 'submitting'],
+      to: 'unknown',
+      message: problem,
+      set: {
+        ...cleared,
+        problem,
+        // 先前太忙被拒绝过的，每一次都可能扣了费，和 markUnknown 一样一起占着。
+        cost_cents: sql<number>`greatest(cost_cents, estimated_cents * (busy_refusals + 1))`,
+        busy_refusals: 0,
+      },
+    });
+    count.unknown += 1;
+  }
+  const busy = await db
+    .selectFrom('jobs')
+    .select(['id', 'work_id', 'problem'])
+    .where('simulated', '=', false)
+    .where('status', '=', 'unknown')
+    .where('busy_refusals', '>', 0)
+    .orderBy('id')
+    .execute();
+  for (const { id, work_id, problem } of busy) {
+    const note = `恢复了 ${takenAt} 的备份，这张图之后可能又试过，也可能已经花钱做好了。再试之前，先到控制台核对`;
+    count.retried += 1;
+    // 恢复过再恢复的，只留最近这一次的说明。
+    const [before] = problem.split('恢复了 ');
+    const problemNow = `${before}${before && !/[。\s]$/.test(before) ? '。' : ''}${note}`;
+    await db.transaction().execute(async (trx) => {
+      await trx.updateTable('jobs').set({ problem: problemNow }).where('id', '=', id).execute();
+      await recordEvent(trx, { id, workId: work_id, status: 'unknown', message: note });
+    });
+  }
+  return count;
+}
+
+export interface Settled {
+  /** 改成“状态不明”的。 */
+  unknown: number;
+  /** 改成“没有成功”的。 */
+  failed: number;
+  /** 供应商太忙停下的图，备份之后可能又试过。 */
+  retried: number;
+}
+
 // ---- 查询 ----
 
 /** 供应商那边的进展。查询成功了，之前的失败说明也不再需要。 */

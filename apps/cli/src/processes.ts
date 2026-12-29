@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { realpath } from 'node:fs/promises';
+import { readFile, realpath } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 
@@ -17,8 +17,19 @@ export function isAlive(pid: number): boolean {
 
 /**
  * 进程的开始时间，没有这个进程时返回 null。编号会重复使用，编号加上开始时间才认得出是不是同一个。
+ *
+ * Linux 上读内核记的，精确到百分之一秒，从开机算起，所以要加上这次开机的编号。Mac 上只有 ps 写的，精确到秒。
  */
 export async function startTimeOf(pid: number): Promise<string | null> {
+  if (process.platform === 'linux') {
+    const [stat, boot] = await Promise.all([
+      readFile(`/proc/${pid}/stat`, 'utf8').catch(() => null),
+      readFile('/proc/sys/kernel/random/boot_id', 'utf8'),
+    ]);
+    // 第二项是程序的名字，里面可能有空格和括号，所以从最后一个括号往后数。开始时间是第 22 项。
+    const ticks = stat?.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
+    return ticks ? `${boot.trim()} ${ticks}` : null;
+  }
   const options = { env: { PATH: process.env.PATH, LC_ALL: 'C', TZ: 'UTC' } };
   const { stdout } = await run('ps', ['-o', 'lstart=', '-p', String(pid)], options).catch(() => ({
     stdout: '',

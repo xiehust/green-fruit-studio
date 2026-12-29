@@ -19,6 +19,9 @@ export type Tool = keyof typeof tools;
 export type Platform = keyof (typeof tools)['node']['files'];
 export const PLATFORMS = Object.keys(tools.node.files) as Platform[];
 
+/** PostgreSQL 的大版本。数据库的文件只能用同一个大版本打开。 */
+export const POSTGRES_MAJOR = tools.postgres.version.split('.')[0] ?? '';
+
 export function currentPlatform(): Platform {
   const name = `${process.platform}-${process.arch}`;
   const found = PLATFORMS.find((one) => one === name);

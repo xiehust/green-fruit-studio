@@ -59,6 +59,8 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
   const logger: FastifyServerOptions['logger'] = {
     // PostgreSQL 的错误详情可能带出整行数据，包括密码哈希。
     redact: ['err.detail', 'err.where', 'err.parameters'],
+    // 日志会发给别人看，不写电脑的名字。
+    base: { pid: process.pid },
     ...(logStream ? { stream: logStream } : {}),
   };
   const app = Fastify({
