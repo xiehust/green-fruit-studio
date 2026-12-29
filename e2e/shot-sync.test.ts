@@ -271,6 +271,78 @@ test('并排的有一个一直没有回答：很快就放别的，进度照样�
     .toBe(3);
 });
 
+test('带着写的换过去时正好没读到：再点别的镜头先问，留下来重新读到之后写的还在', async ({
+  page,
+}) => {
+  const { addShot, send, shotId } = await openReadyShot(page, { name: '没读到也要问' });
+  const second = await addShot();
+  await page.reload();
+  const action = page.getByLabel('动作');
+  await action.fill('写到一半');
+  const first = await (await page.request.get(`/api/shots/${shotId}`)).json();
+  await send('post', '/api/segments/regroup', {
+    segments: [first.segment.id, second.segment.id],
+    groups: [[shotId, second.id]],
+  });
+  await comeBack(page);
+  const url = `**/api/shots/${shotId}`;
+  await expect(page.getByText('镜头 1 的分法在别处改过了')).toBeVisible();
+  await page.route(url, (route) => route.abort());
+  await page.getByRole('button', { name: '换成最新的，写的都留着' }).click();
+  await expect(action).toBeHidden();
+  await listedShot(page, 2).click();
+  const question = page.getByRole('alertdialog', { name: '有未保存的修改' });
+  await question.getByRole('button', { name: '留在这里' }).click();
+  await page.unroute(url);
+  await page.getByRole('main').getByRole('button', { name: '重试' }).click();
+  await expect(action).toHaveValue('写到一半');
+
+  // 说了不要，就不再问，也不会又冒出来。
+  await listedShot(page, 2).click();
+  await question.getByRole('button', { name: '离开，不保存' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('镜头 2');
+  await listedShot(page, 1).click();
+  await expect(action).toHaveValue('抬起伞沿');
+});
+
+test('视频半分钟没有回答：给出“重试”，重新请求；只有这一个候选时也一样', async ({ page }) => {
+  test.slow();
+  const { addShot, addCandidates, shotId } = await openReadyShot(page, { name: '半分钟没有回答' });
+  const single = await addShot();
+  await Promise.all([addCandidates(2), addCandidates(1, single)]);
+  const alone = await page.context().newPage();
+  for (const [one, id] of [
+    [page, shotId],
+    [alone, single.id],
+  ] as const) {
+    const { candidates } = await (await page.request.get(`/api/shots/${id}/jobs`)).json();
+    let asked = 0;
+    await one.route(`**/api/media/${candidates[0].result.mediaId}`, async (route) => {
+      asked += 1;
+      // 第一次一直挂着。
+      if (asked > 1) await route.fallback();
+    });
+    await one.goto(`/shots/${id}`);
+  }
+  await expect.poll(async () => (await playable(page)).filter(({ ready }) => ready).length).toBe(1);
+  await page.getByRole('button', { name: '同步播放' }).click();
+  await alone.getByRole('button', { name: '播放', exact: true }).first().click();
+  await expect(tile(page, 2).getByRole('alert')).toContainText('候选 2还没有读到');
+  for (const [one, number] of [
+    [page, 2],
+    [alone, 1],
+  ] as const) {
+    const problem = tile(one, number).getByRole('alert');
+    await expect(problem).toContainText(`候选 ${number}的视频没有读到`, SLOW);
+    await problem.getByRole('button', { name: '重试' }).click();
+    await expect(problem).toBeHidden();
+    await expect.poll(async () => (await playable(one)).every(({ ready }) => ready)).toBe(true);
+  }
+  const play = middle(alone).getByRole('button', { name: '播放', exact: true });
+  await play.click();
+  await expect.poll(async () => (await playable(alone))[0]?.paused).toBe(false);
+});
+
 test('名字很长、窗口只有 1280 宽时，定稿不盖住中间，花费的字不挤到旁边', async ({ page }) => {
   test.slow();
   await page.setViewportSize({ width: 1280, height: 800 });

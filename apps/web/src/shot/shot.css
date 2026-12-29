@@ -222,6 +222,7 @@
 }
 
 .candidate-tile {
+  container-type: inline-size;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
@@ -400,6 +401,13 @@
   flex-wrap: wrap;
   gap: 4px;
   align-items: center;
+}
+
+/* 画面很窄时字要写好几行，“选用”先放，不会被下面的播放盖住。 */
+@container (width < 240px) {
+  .tile-actions {
+    order: -1;
+  }
 }
 
 .tile-info .notice {
@@ -798,6 +806,9 @@
 
 /* 列表上面的一行：只有一个候选的一起选用 */
 .only-candidates {
+  position: sticky;
+  top: 50px;
+  z-index: 1;
   display: flex;
   flex: none;
   gap: 8px;
@@ -805,8 +816,13 @@
   justify-content: space-between;
   padding: 8px 8px 8px 16px;
   font-size: var(--size-small);
-  background: var(--warn-soft);
+  background: linear-gradient(var(--warn-soft), var(--warn-soft)) var(--bg-panel);
   border-bottom: 1px solid var(--line);
+}
+
+/* 它和标题一起固定在上面，当前的镜头要让开。 */
+.shot-list:has(.only-candidates) .shot-row {
+  scroll-margin-top: 106px;
 }
 
 .only-list li {

@@ -154,7 +154,7 @@ export function Compare({
   const tiles = (below: number) =>
     fitTiles({
       width,
-      height: Math.max(300, room.height - 184 - above),
+      height: Math.max(270, room.height - 184 - above),
       count: Math.max(1, view === 'overlay' ? 1 : shown.length),
       ratio,
       gap: GAP,

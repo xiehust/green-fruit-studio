@@ -37,7 +37,7 @@ const RATE_RANGE = 0.25;
 const STALL_MS = 120;
 /** 点了播放，等这么久还没读到的先不等，让别的先放；它读到了再加进来。 */
 const PATIENCE_MS = 1000;
-/** 一个都没有读到，最多等这么久。 */
+/** 一直没有读到，等这么久就当成读不到，让人重试。请求可能一直挂着，不会自己报错。 */
 const GIVE_UP_MS = 30_000;
 const HAVE_FUTURE_DATA = 3;
 
@@ -86,6 +86,8 @@ export class SyncPlayer {
   #stalledSince = 0;
   /** 刚读到、正在跟上的。跟上之前不让别的停下来等。 */
   #joining = new Set<string>();
+  /** 还在读的，等到什么时候就不等了。 */
+  #deadlines = new Map<string, ReturnType<typeof setTimeout>>();
   #changed = new Set<() => void>();
   #moved = new Set<(time: number) => void>();
   readonly #nextFrame: Frame;
@@ -169,6 +171,15 @@ export class SyncPlayer {
 
   #mark(id: string, state: 'failed' | 'loading' | null) {
     if (this.#state.broken[id] === (state ?? undefined)) return;
+    clearTimeout(this.#deadlines.get(id));
+    this.#deadlines.delete(id);
+    const video = this.#videos.get(id);
+    if (state === 'loading' && video) {
+      this.#deadlines.set(
+        id,
+        setTimeout(() => this.#break(id, video), GIVE_UP_MS),
+      );
+    }
     const { [id]: _, ...rest } = this.#state.broken;
     this.#set({ broken: state ? { ...rest, [id]: state } : rest });
   }
@@ -281,8 +292,8 @@ export class SyncPlayer {
     const isStarted = await this.#gather(turn);
     if (turn !== this.#turn) return;
     if (!isStarted) {
-      this.pause();
-      this.#set({ problem: '视频一直没有读到，请检查网络后再点播放' });
+      // 每一个都写明没有读到，给出“重试”：旧的请求还挂着，再点播放也没有用。
+      for (const [id, video] of this.#healthy()) this.#break(id, video);
       return;
     }
     let isRefused = false;
