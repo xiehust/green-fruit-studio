@@ -559,7 +559,8 @@ for (const color of THEMES) {
         ['jobs', '还没有生成过'],
       ] as const) {
         await page.goto(`${work}/${path}`);
-        await expect(page.getByText(text)).toBeVisible();
+        // 顶栏里“还不能做”的原因也有这几个字。
+        await expect(page.getByRole('main').getByText(text)).toBeVisible();
         await check(page, text);
       }
       await page.goto('/members');

@@ -73,8 +73,11 @@ async function createProvider(page: Page, { key = KEY, name = unique('供应商'
   await expect(opened(page)).toHaveAccessibleName(name);
   return name;
 }
-const openConnection = (page: Page, name: string) =>
-  provider(page, name).getByRole('link', { name: '修改连接' }).click();
+async function openConnection(page: Page, name: string) {
+  await provider(page, name).getByRole('link', { name: '修改连接' }).click();
+  // 原来展开的是另一家，要等换过来，不然会点到它的按钮。
+  await expect(opened(page)).toHaveAccessibleName(name);
+}
 
 async function addModel(page: Page, name: string, prices?: [string, string]) {
   await opened(page).getByRole('button', { name: '添加模型' }).click();
