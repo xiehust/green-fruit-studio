@@ -1,0 +1,123 @@
+/// <reference lib="dom" />
+import { expect, type Page, test } from '@playwright/test';
+import { checkAccessibility, THEMES } from './accessibility.ts';
+import { choose, dropNextRequest, loseNextResponse, openReadyShot } from './support.ts';
+
+/** 等模拟供应商排队、生成和下载。 */
+const SLOW = { timeout: 45_000 };
+const dialog = (page: Page, name = '补齐整集') => page.getByRole('dialog', { name });
+const total = (page: Page) => dialog(page).locator('.batch-total');
+const pay = (page: Page) => total(page).getByRole('button');
+const BATCHES = '**/api/batches';
+
+/** 一集里四个镜头：两个能直接出视频，一个缺配音，一个什么都没填。停在集的页面，打开报价框。 */
+async function openBatch(page: Page, name: string, budgetYuan = '300') {
+  const story = await openReadyShot(page, { name, budgetYuan });
+  await story.addShot({ action: '转身' });
+  await story.addShot({ action: '回头', text: '这么晚，还有车吗？' });
+  await story.addShot({ action: '' });
+  await page.goto(`/episodes/${story.episodeId}`);
+  await page.getByRole('button', { name: '补齐整集' }).click();
+  await expect(pay(page)).toHaveText('做 1 句配音、2 个视频，预计 5.01 元（模拟，没有花钱）');
+  return story;
+}
+
+test('看报价、改做法、勾掉一段、提交，看到进度，配音好了再出视频', async ({ page }) => {
+  test.slow();
+  await openBatch(page, '批量');
+  const list = dialog(page).getByRole('region', { name: /第 1 场/ });
+  await expect(list.getByRole('listitem').nth(2)).toContainText(
+    '配 1 句台词。配音好了之后再出视频，到时要另外确认',
+  );
+  await expect(dialog(page).getByRole('region', { name: '现在不能做的' })).toContainText(
+    '镜头 4 的动作和台词都是空的，请至少写一样 去处理',
+  );
+  await dialog(page).getByText('3 个', { exact: true }).click();
+  await expect(pay(page)).toContainText('6 个视频，预计 15.01 元');
+  await expect(total(page)).toContainText('提交之后预算还剩 284.99 元');
+  await dialog(page).getByRole('checkbox', { name: '镜头 2' }).uncheck();
+  await expect(pay(page)).toContainText('1 句配音、3 个视频，预计 7.51 元');
+  await choose(dialog(page).getByLabel('视频模型'), '模拟 MAGI-2');
+  await expect(pay(page)).toContainText('预计 4.51 元');
+  await choose(dialog(page).getByLabel('视频模型'), '按每段现在选的');
+  await dialog(page).getByText('1 个', { exact: true }).click();
+  await expect(pay(page)).toContainText('1 句配音、1 个视频，预计 2.51 元');
+  await pay(page).click();
+  await expect(dialog(page).getByRole('status')).toContainText('2 个任务');
+  await expect(dialog(page).getByRole('status')).toContainText('2 个做好了', SLOW);
+
+  await dialog(page).getByRole('button', { name: '再看还能做什么' }).click();
+  await expect(pay(page)).toHaveText('做 1 个视频，预计 2.50 元（模拟，没有花钱）');
+  await dialog(page).getByRole('button', { name: '关闭' }).click();
+  await expect(page.getByRole('row', { name: /镜头 1/ })).toContainText('待选用');
+  // 关掉之后再打开，重新选，不记着上次勾掉的。
+  await page.getByRole('button', { name: '补齐整集' }).click();
+  await expect(pay(page)).toContainText('2 个视频，预计 5.00 元');
+});
+
+test('没收到回答时先弄清那一份，关掉再打开也记得；不会多交一份', async ({ page }) => {
+  await openBatch(page, '批量断网');
+  const notice = dialog(page).getByRole('region', { name: '弄清上次的提交' });
+  await dropNextRequest(page, BATCHES);
+  await pay(page).click();
+  await expect(notice).toContainText('1 句配音、2 个视频，5.01 元（模拟，没有花钱）');
+  await expect(notice).toBeInViewport();
+  await expect(pay(page)).toBeDisabled();
+  await dialog(page).getByRole('button', { name: '关闭' }).click();
+  await page.getByRole('button', { name: '补齐整集' }).click();
+  await expect(notice).toBeVisible();
+  await expect(pay(page)).toBeDisabled();
+  await notice.getByRole('button', { name: /再试上次那一份/ }).click();
+  await expect(dialog(page).getByRole('status')).toContainText('3 个任务');
+});
+
+test('其实已经提交成功、只是没收到回答：马上认出来，不用再交', async ({ page }) => {
+  await openBatch(page, '批量丢回答');
+  await loseNextResponse(page, BATCHES, 'POST');
+  await pay(page).click();
+  await expect(dialog(page)).toContainText('上次已经提交成功');
+  await expect(dialog(page)).toContainText('3 个任务');
+});
+
+test('连点两下只交一份；别处交过之后旧的报价不能再用', async ({ page, context }) => {
+  const { episodeId } = await openBatch(page, '批量连点');
+  const other = await context.newPage();
+  await other.goto(`/episodes/${episodeId}`);
+  await other.getByRole('button', { name: '补齐整集' }).click();
+  await expect(pay(other)).toContainText('5.01 元');
+  await pay(page).dblclick();
+  await expect(dialog(page).getByRole('status')).toContainText('3 个任务');
+  await pay(other).click();
+  await expect(dialog(other).getByRole('alert')).toContainText('没有提交');
+  await expect(dialog(other).getByRole('alert')).toBeInViewport();
+});
+
+test('预算不够时写明差多少，不能提交；少做一些就可以', async ({ page }) => {
+  await openBatch(page, '批量超预算', '5');
+  await expect(total(page)).toContainText('超过预算，还差 0.01 元');
+  await expect(pay(page)).toBeDisabled();
+  await dialog(page).getByRole('checkbox', { name: '还没有的配音' }).uncheck();
+  await expect(total(page)).toContainText('提交之后预算还剩 0.00 元');
+  await expect(pay(page)).toBeEnabled();
+});
+
+for (const color of THEMES) {
+  test(`报价框的${color === 'dark' ? '深色' : '浅色'}通过无障碍检查，只用键盘也能提交`, async ({
+    page,
+  }) => {
+    await page.addInitScript((theme) => localStorage.setItem('theme', theme), color);
+    await openBatch(page, `批量${color}`);
+    await checkAccessibility(color)(page, '报价框', { popup: true });
+    for (let step = 0; step < 40; step += 1) {
+      await page.keyboard.press('Tab');
+      if (await pay(page).evaluate((element) => element === document.activeElement)) break;
+    }
+    await expect(pay(page)).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(dialog(page).getByRole('status')).toContainText('3 个任务');
+    await checkAccessibility(color)(page, '提交之后', { popup: true });
+    await page.keyboard.press('Escape');
+    await expect(dialog(page)).toBeHidden();
+    await expect(page.getByRole('button', { name: '补齐整集' })).toBeFocused();
+  });
+}

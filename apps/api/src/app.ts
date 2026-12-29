@@ -12,6 +12,7 @@ import { z } from 'zod';
 import { addAccessControl } from './access.ts';
 import type { AppConfig } from './config.ts';
 import { ApiError, handleError } from './errors.ts';
+import { batchRoutes } from './routes/batches.ts';
 import { candidateRoutes } from './routes/candidates.ts';
 import { episodeRoutes } from './routes/episodes.ts';
 import { homeRoutes } from './routes/home.ts';
@@ -125,6 +126,7 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
   shotRoutes(app, { db, runtime });
   scriptRoutes(app, { db, runtime });
   jobRoutes(app, { db, media, runtime });
+  batchRoutes(app, { db, runtime });
   recordingRoutes(app, { db, media });
   candidateRoutes(app, { db, runtime });
   providerRoutes(app, { db, runtime });

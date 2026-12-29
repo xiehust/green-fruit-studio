@@ -36,6 +36,7 @@ import { LeaveGuard, useConfirmLeave } from './unsaved.tsx';
 import { useLoad } from './useLoad.ts';
 import './shell/shell.css';
 import './pages.css';
+import './batch/batch.css';
 import './script/script.css';
 
 export function App() {
