@@ -65,11 +65,11 @@ async function readMaterials({ db }: Context, job: JobRow): Promise<MaterialFile
 }
 
 /** 返回能直接发送的图片：原图合适就是原图，否则是转正、缩小后的那一份，同一张图只处理一次。 */
-async function fitForModel(
+export async function fitForModel(
   { db, media, signal }: Context,
   workId: string,
   sourceId: string,
-  limits: VideoCapabilities['image'],
+  limits: Pick<VideoCapabilities['image'], 'maxSide' | 'maxPixels' | 'maxBytes'>,
 ) {
   signal.throwIfAborted();
   const { maxSide, maxPixels, maxBytes } = limits;

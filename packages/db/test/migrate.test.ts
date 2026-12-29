@@ -33,6 +33,7 @@ test('同时执行和重复执行迁移都安全，已有数据保留', async ()
     '0010_home',
     '0011_segments_and_held_jobs',
     '0012_rescripts',
+    '0013_images',
     '0014_video_default',
   ]);
 

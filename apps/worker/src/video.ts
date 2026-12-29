@@ -43,6 +43,11 @@ export async function submitVideo(
     await transitions.markUnknown(db, job.id, reason);
     return;
   }
+  // 人已经不要了，就不能再交，也不用别的办法去试探供应商：官方没有写明的，不能拿来判断有没有花钱。
+  if (isRepeat && job.cancel_requested_at) {
+    await transitions.markUnknown(db, job.id, '没有收到供应商的回答，也没有再交');
+    return;
+  }
   const giveUp = (reason: string) =>
     isRepeat ? transitions.markUnknown(db, job.id, reason) : transitions.fail(db, job, reason);
 
@@ -109,7 +114,10 @@ export async function submitVideo(
         await transitions.cancelUnsent(db, job.id);
         return error instanceof RateLimitedError ? slowDown(context, job) : undefined;
       }
-      if (!vendor.repeatable || isRefused) return transitions.markUnknown(db, job.id, reason);
+      const isDone = !vendor.repeatable || isRefused;
+      if (isDone || (await transitions.isCancelRequested(db, job.id))) {
+        return transitions.markUnknown(db, job.id, reason);
+      }
       // 过了能放心再交的时间，会由 recoverInterrupted 标为状态不明。
       const problem = `还没有收到供应商的回答，会自动再交，不会重复扣费：${reason}`;
       return transitions.postpone(db, sent, problem, retryMs);

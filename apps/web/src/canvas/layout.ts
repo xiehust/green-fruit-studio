@@ -22,6 +22,8 @@ export interface LayoutInput {
   landscape: boolean;
   /** 画布看得见的宽度，决定一行放几个镜头。 */
   paneWidth: number;
+  /** 展开了制作过程的镜头，下面的行往下让。 */
+  openedShotId?: string | null;
 }
 
 export interface PlacedShot {
@@ -50,6 +52,8 @@ export interface CanvasLayout {
   /** 按整集的先后。 */
   shots: PlacedShot[];
   segments: PlacedSegment[];
+  /** 展开的制作过程，在那个镜头所在的一行下面。pointerX 是指向镜头的小三角在里面的位置。 */
+  process: { shotId: string; box: Box; pointerX: number } | null;
 }
 
 export const SCRIPT_KEY = 'script';
@@ -70,6 +74,9 @@ const COLUMN_GAP = 16;
 /** 要放得下“合成一段”的标签。 */
 const ROW_GAP = 28;
 const SEGMENT_MARGIN = 7;
+/** 展开的制作过程，和它离上面镜头多远。 */
+const PROCESS_HEIGHT = 244;
+const PROCESS_GAP = 14;
 
 /** 镜头卡片：画面按画幅，下面是一句动作和三个标记。 */
 export const cardSize = (landscape: boolean) =>
@@ -111,27 +118,42 @@ export function layoutCanvas(input: LayoutInput): CanvasLayout {
 
   const scenes: PlacedScene[] = [];
   const shots: PlacedShot[] = [];
+  let process: CanvasLayout['process'] = null;
   let y = 0;
   for (const scene of input.scenes) {
     const rows = Math.ceil(scene.shots.length / columns);
-    const inside = rows > 0 ? rows * card.height + (rows - 1) * ROW_GAP : EMPTY_SCENE;
+    const opened = scene.shots.findIndex(({ id }) => id === input.openedShotId);
+    const openedRow = opened === -1 ? null : Math.floor(opened / columns);
+    const extra = openedRow === null ? 0 : PROCESS_GAP + PROCESS_HEIGHT;
+    const inside = rows > 0 ? rows * card.height + (rows - 1) * ROW_GAP + extra : EMPTY_SCENE;
     const box = {
       x: sceneX,
       y,
       width: sceneWidth,
       height: SCENE_HEADER + inside + SCENE_PADDING,
     };
+    const left = sceneX + SCENE_PADDING;
     for (const [index, shot] of scene.shots.entries()) {
-      shots.push({
-        id: shot.id,
-        sceneId: scene.id,
+      const row = Math.floor(index / columns);
+      const isBelow = openedRow !== null && row > openedRow;
+      const place = {
+        x: left + (index % columns) * (card.width + COLUMN_GAP),
+        y: y + SCENE_HEADER + row * (card.height + ROW_GAP) + (isBelow ? extra : 0),
+        width: card.width,
+        height: card.height,
+      };
+      shots.push({ id: shot.id, sceneId: scene.id, box: place });
+      if (index !== opened) continue;
+      process = {
+        shotId: shot.id,
         box: {
-          x: sceneX + SCENE_PADDING + (index % columns) * (card.width + COLUMN_GAP),
-          y: y + SCENE_HEADER + Math.floor(index / columns) * (card.height + ROW_GAP),
-          width: card.width,
-          height: card.height,
+          x: left,
+          y: place.y + card.height + PROCESS_GAP,
+          width: sceneWidth - 2 * SCENE_PADDING,
+          height: PROCESS_HEIGHT,
         },
-      });
+        pointerX: place.x + card.width / 2 - left,
+      };
     }
     scenes.push({ id: scene.id, box, ports: placePorts(input, scene, box) });
     y += box.height + SCENE_GAP;
@@ -146,6 +168,7 @@ export function layoutCanvas(input: LayoutInput): CanvasLayout {
     scenes,
     shots,
     segments: placeSegments(input, shots),
+    process,
   };
 }
 

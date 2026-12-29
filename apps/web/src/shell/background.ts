@@ -2,6 +2,7 @@ import type { Activity } from '@green-fruit/shared';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiFailure, api, onWrite } from '../api.ts';
 import { usePolling } from '../usePolling.ts';
+import { useRefreshOnReturn } from '../useRefreshOnReturn.ts';
 
 export interface Background<T> {
   /** 还没读到时为 null。之后读取失败，也还是上次读到的。 */
@@ -15,7 +16,7 @@ const FIRST_RETRY_MS = 4000;
 const LAST_RETRY_MS = 60_000;
 
 /**
- * 读取顶栏和侧栏里只供查看的内容，并保持更新：任何写操作之后，以及还在变化的时候。
+ * 读取顶栏和侧栏里只供查看的内容，并保持更新：任何写操作之后、回到这个页面时，以及还在变化的时候。
  * 没读到时隔一会儿自己再试，越试隔得越久。页面的主要内容用 useLoad，失败时要整块说明。
  */
 export function useBackground<T>(
@@ -51,6 +52,8 @@ export function useBackground<T>(
       current.current?.abort();
     };
   }, [refresh]);
+
+  useRefreshOnReturn(refresh);
 
   const times = failure?.url === url ? failure.times : 0;
   useEffect(() => {

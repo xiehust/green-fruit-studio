@@ -3,8 +3,6 @@ import {
   CAMERA_MOVES,
   type CastMember,
   type Character,
-  LINE_TEXT_MAX_LENGTH,
-  LINE_TONE_MAX_LENGTH,
   type Line,
   SHOT_ACTION_MAX_LENGTH,
   SHOT_DETAIL_MAX_LENGTH,
@@ -15,10 +13,10 @@ import {
   type ShotTextField,
   seconds,
 } from '@green-fruit/shared';
-import { ArrowDown, ArrowUp, Plus, Trash2, X } from 'lucide-react';
+import { Plus, X } from 'lucide-react';
 import { ImageThumb } from './MediaPlayer.tsx';
 import { Button, IconButton } from './ui/Button.tsx';
-import { Switch, TextArea, TextField } from './ui/Field.tsx';
+import { Segmented, TextArea, TextField } from './ui/Field.tsx';
 import { Menu, MenuItem } from './ui/Menu.tsx';
 import { Select } from './ui/Select.tsx';
 
@@ -123,16 +121,8 @@ export function MainFields({ form, onChange }: Props) {
         rows={3}
         placeholder="这几秒里看得见的动作，例如：阿栀缓慢抬起伞沿，看向右边的陆沉"
       />
-      <div className="columns three">
-        <Select
-          label="景别"
-          value={form.size}
-          options={[
-            UNSET,
-            ...SHOT_SIZES.map((size) => ({ value: size, label: SHOT_SIZE_LABELS[size] })),
-          ]}
-          onChange={(size) => onChange({ ...form, size })}
-        />
+      <SizeField value={form.size} onChange={(size) => onChange({ ...form, size })} />
+      <div className="columns">
         <Select
           label="运镜"
           value={form.cameraMove}
@@ -154,6 +144,24 @@ export function MainFields({ form, onChange }: Props) {
   );
 }
 
+/** 景别，从远到近排开。可以不指定，由模型决定。 */
+function SizeField({ value, onChange }: { value: string; onChange: (size: string) => void }) {
+  return (
+    <div className="size-field">
+      <Segmented
+        label="景别"
+        value={value}
+        options={SHOT_SIZES.map((size) => ({ value: size, label: SHOT_SIZE_LABELS[size] }))}
+        onChange={onChange}
+      />
+      {value !== '' && (
+        <Button size="small" variant="quiet" onClick={() => onChange('')}>
+          不指定景别
+        </Button>
+      )}
+    </div>
+  );
+}
 const DETAILS: { field: ShotTextField; placeholder: string }[] = [
   { field: 'cameraPosition', placeholder: '对着谁、什么角度，例如：平视，正对阿栀' },
   { field: 'lens', placeholder: '例如：85mm 长焦，浅景深' },
@@ -246,111 +254,4 @@ export function nextSpeaker({ lines, cast }: Pick<ShotForm, 'lines' | 'cast'>): 
     ...cast.map((member) => member.characterId),
   ];
   return others.find((one) => one !== last) ?? last;
-}
-
-/** 台词，一句一条，按说话的先后。 */
-export function LineFields({ form, onChange, characters }: Props & { characters: Character[] }) {
-  const { lines } = form;
-  const setLines = (next: Line[]) => onChange({ ...form, lines: next });
-  const edit = (index: number, changes: Partial<Line>) =>
-    setLines(lines.map((line, at) => (at === index ? { ...line, ...changes } : line)));
-  const swap = (index: number) => {
-    const next = [...lines];
-    next.splice(index, 2, ...lines.slice(index, index + 2).reverse());
-    setLines(next);
-  };
-  const speaker = nextSpeaker(form) ?? characters[0]?.id;
-
-  return (
-    <fieldset className="field">
-      <legend>台词</legend>
-      <div className="lines">
-        {lines.map((line, index) => (
-          <fieldset key={line.id} className="line" aria-label={`第 ${index + 1} 句台词`}>
-            <TextArea
-              label="台词原文"
-              value={line.text}
-              // 一句台词不能换行，粘贴进来的换行当作空格。
-              onChange={(text) => edit(index, { text: text.replaceAll(/[\r\n]+/g, ' ') })}
-              // 台词长了会折行显示，但回车仍然是保存。
-              onKeyDown={(event) => {
-                if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
-                event.preventDefault();
-                event.currentTarget.form?.requestSubmit();
-              }}
-              maxLength={LINE_TEXT_MAX_LENGTH}
-              rows={1}
-              required
-            />
-            <div className="columns">
-              <Select
-                label="说话的角色"
-                value={line.characterId}
-                options={characters.map(({ id, name }) => ({ value: id, label: name }))}
-                onChange={(characterId) => edit(index, { characterId })}
-              />
-              <TextField
-                label="语气"
-                value={line.tone}
-                onChange={(tone) => edit(index, { tone })}
-                maxLength={LINE_TONE_MAX_LENGTH}
-                placeholder="例如：克制"
-              />
-            </div>
-            <div className="line-footer">
-              <Switch checked={line.offscreen} onChange={(offscreen) => edit(index, { offscreen })}>
-                画外音（不对口型）
-              </Switch>
-              <div className="order-buttons">
-                <IconButton
-                  icon={ArrowUp}
-                  size="small"
-                  label={`上移第 ${index + 1} 句`}
-                  disabled={index === 0}
-                  onClick={() => swap(index - 1)}
-                />
-                <IconButton
-                  icon={ArrowDown}
-                  size="small"
-                  label={`下移第 ${index + 1} 句`}
-                  disabled={index === lines.length - 1}
-                  onClick={() => swap(index)}
-                />
-                <IconButton
-                  icon={Trash2}
-                  size="small"
-                  label={`删除第 ${index + 1} 句`}
-                  onClick={() => setLines(lines.filter((one) => one !== line))}
-                />
-              </div>
-            </div>
-          </fieldset>
-        ))}
-      </div>
-      {speaker ? (
-        <div>
-          <Button
-            size="small"
-            icon={Plus}
-            onClick={() =>
-              setLines([
-                ...lines,
-                {
-                  id: crypto.randomUUID(),
-                  characterId: speaker,
-                  text: '',
-                  tone: '',
-                  offscreen: false,
-                },
-              ])
-            }
-          >
-            加一句台词
-          </Button>
-        </div>
-      ) : (
-        <p className="hint">这部作品还没有角色，先建好角色才能写台词。</p>
-      )}
-    </fieldset>
-  );
 }

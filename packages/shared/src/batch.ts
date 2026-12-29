@@ -50,9 +50,12 @@ export const batchSubmissionSchema = z.strictObject({
 });
 export type BatchSubmission = z.input<typeof batchSubmissionSchema>;
 
-/** 去哪里处理。id 是对应的造型、地点、角色或任务。为 null 时在镜头页上，或者“模型”页。 */
+/**
+ * 去哪里处理。id 是对应的造型、地点、角色或任务；held 是作品里余额不足停下的，id 是作品。为 null 时在镜头
+ * 页上，或者“模型”页。
+ */
 export interface BatchPlace {
-  kind: 'shot' | 'speech' | 'job' | 'look' | 'location' | 'character' | 'models';
+  kind: 'shot' | 'speech' | 'job' | 'held' | 'look' | 'location' | 'character' | 'models';
   id: string | null;
 }
 export interface BatchReason {
@@ -112,6 +115,21 @@ export interface BatchBlocked extends BatchSegment {
   reasons: BatchReason[];
 }
 
+/**
+ * 这一范围里的一段，写的都和报价的选项无关：换了选项它不变，变了就是别处改过。界面靠它分清新的价格是主人自己
+ * 选出来的，还是别处改出来的。
+ */
+export interface BatchBasis {
+  segmentId: string;
+  shots: ShotLink[];
+  /** 这一段自己用的视频模型，没有另选时是作品默认的。 */
+  modelLabel: string;
+  /** 作品默认的生成方式。 */
+  mode: VideoMode;
+  /** 除了上面两样，会影响能不能做、要多少钱的全部内容的指纹。 */
+  fingerprint: string;
+}
+
 /** 一类花费的合计。模拟和真实分开。 */
 export interface BatchTotal {
   jobs: number;
@@ -129,6 +147,8 @@ export interface BatchQuote {
   /** 能做的，按先后，包括勾掉的。 */
   items: BatchItem[];
   blocked: BatchBlocked[];
+  /** 范围里的每一段，不管这一次做不做。 */
+  basis: BatchBasis[];
   /** 已经有了、不用做的有几段。 */
   done: number;
   /** 已经有候选、但可能过期的段有几个。没有勾“也再做一个”时用来提醒。 */

@@ -3,11 +3,11 @@ import { ApiFailure, api } from './api.ts';
 
 /**
  * 已经显示的内容，每次操作后重新读取。读取时页面照常显示，不会清掉正在填写的内容。
- * 只采用最后一次读取的结果，先发后到的不会盖掉新的。
+ * 只采用最后一次读取的结果，先发后到的不会盖掉新的。打开页面时就没有读到的，用 failure 写明原因。
  */
-export function useLatest<T>(loaded: T, url: string) {
+export function useLatest<T>(loaded: T, url: string, failure = '') {
   const [latest, setLatest] = useState(loaded);
-  const [problem, setProblem] = useState('');
+  const [problem, setProblem] = useState(failure);
   const current = useRef<{ controller: AbortController; done: Promise<boolean> } | null>(null);
 
   /**

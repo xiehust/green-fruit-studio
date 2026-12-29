@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 import { expect, type Page, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
-import { loseNextResponse, openReadyShot, openTab } from './support.ts';
+import { listedShot, loseNextResponse, openReadyShot, openTab } from './support.ts';
 
 /** 等模拟供应商排队、生成和下载。 */
 const SLOW = { timeout: 45_000 };
@@ -62,7 +62,7 @@ test('合成一段：先写明省多少和代价，旧的候选留着、写明�
   await expect(split).toContainText('镜头 1 以前这样分的时候做过 1 个候选，又能选了');
   await split.getByRole('button', { name: '拆开镜头 1、2' }).click();
   await expect(box(page)).toContainText('这个镜头自己一段');
-  await page.getByRole('link', { name: '上一个：镜头 1' }).click();
+  await listedShot(page, 1).click();
   await expect(candidates(page)).toContainText('已选用');
 });
 
@@ -99,7 +99,7 @@ for (const color of THEMES) {
     await page.addInitScript((theme) => localStorage.setItem('theme', theme), color);
     await openTwo(page, `合成一段${color}`, 4000);
     await generate(page);
-    await expect(candidates(page)).toContainText('候选（1）', SLOW);
+    await expect(page.getByRole('article', { name: '候选 1', exact: true })).toBeVisible(SLOW);
     await box(page).getByRole('button').focus();
     await page.keyboard.press('Enter');
     const dialog = page.getByRole('dialog', { name: MERGE });

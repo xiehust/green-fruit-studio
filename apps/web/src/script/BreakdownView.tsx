@@ -194,6 +194,7 @@ function Editor({
             issues={issues}
             budget={budget}
             confirmedElsewhere={confirmedElsewhere}
+            usedBy={episode.usedBy}
             isEditing={rewriting.isDirty}
             onShowIssue={(issue) => selectIssue(issue, null)}
             onShowEditing={() => {

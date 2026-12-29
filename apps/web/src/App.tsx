@@ -8,7 +8,7 @@ import {
   CanvasPage,
   CharacterPage,
   EditWorkPage,
-  EpisodePage,
+  EpisodeShotsPage,
   EpisodesPage,
   HomePage,
   MembersPage,
@@ -17,14 +17,15 @@ import {
   NewWorkPage,
   preloadPages,
   ReferencePage,
+  RescriptPage,
   ScriptPage,
   SettingsPage,
   ShotPage,
   WorkJobsPage,
 } from './pages.ts';
+import { FullPreviewProvider } from './preview/FullPreview.tsx';
 import { ShotPreview } from './preview/ShotPreview.tsx';
 import { SettingsSide } from './SettingsSide.tsx';
-import { ShotsSide } from './ShotsSide.tsx';
 import { SessionContext } from './session.tsx';
 import { Page, WorkspaceLayout } from './shell/Page.tsx';
 import { PageBoundary } from './shell/PageBoundary.tsx';
@@ -32,6 +33,8 @@ import { PlaceProvider, usePlace } from './shell/place.tsx';
 import { Rail } from './shell/Rail.tsx';
 import { TopBar } from './shell/TopBar.tsx';
 import { useScrollKeys } from './shell/useScrollKeys.ts';
+import { EpisodeShotsProvider } from './shot/EpisodeShots.tsx';
+import { ShotList } from './shot/ShotList.tsx';
 import { notify } from './ui/Toast.tsx';
 import { UiProvider } from './ui/UiProvider.tsx';
 import { LeaveGuard, useConfirmLeave } from './unsaved.tsx';
@@ -41,6 +44,8 @@ import './pages.css';
 import './batch/batch.css';
 import './segment/segment.css';
 import './script/script.css';
+import './shot/shot.css';
+import './images/images.css';
 
 export function App() {
   return (
@@ -84,7 +89,9 @@ function Studio({ user, onSignedOut }: { user: CurrentUser; onSignedOut: () => v
     <SessionContext value={session}>
       <PlaceProvider>
         <LeaveGuard />
-        <Frame user={user} onSignOut={() => void signOut()} />
+        <FullPreviewProvider>
+          <Frame user={user} onSignOut={() => void signOut()} />
+        </FullPreviewProvider>
       </PlaceProvider>
     </SessionContext>
   );
@@ -119,12 +126,19 @@ function Frame({ user, onSignOut }: { user: CurrentUser; onSignOut: () => void }
               <Route path="/works/new" element={<NewWorkPage />} />
               <Route path="/works/:id" element={<EditWorkPage />} />
               <Route path="/works/:id/script" element={<ScriptPage />} />
+              <Route path="/works/:id/script/compare" element={<RescriptPage />} />
               <Route path="/works/:id/settings" element={<SettingsPage />} />
               <Route path="/works/:id/episodes" element={<EpisodesPage />} />
               <Route path="/works/:id/jobs" element={<WorkJobsPage />} />
               <Route path="/episodes/:id" element={<CanvasPage />} />
-              <Route path="/episodes/:id/shots" element={<EpisodePage />} />
-              <Route element={<WorkspaceLayout side={<ShotsSide />} footer={<ShotPreview />} />}>
+              <Route
+                element={
+                  <EpisodeShotsProvider>
+                    <WorkspaceLayout side={<ShotList />} footer={<ShotPreview />} />
+                  </EpisodeShotsProvider>
+                }
+              >
+                <Route path="/episodes/:id/shots" element={<EpisodeShotsPage />} />
                 <Route path="/shots/:id" element={<ShotPage />} />
               </Route>
               <Route

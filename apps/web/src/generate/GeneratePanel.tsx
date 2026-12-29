@@ -7,16 +7,19 @@ import {
   VIDEO_MODE_LABELS,
   type VideoMode,
   type VideoModelOption,
+  type VideoOffer,
 } from '@green-fruit/shared';
 import { RotateCw, Sparkles, Wallet } from 'lucide-react';
 import { useState } from 'react';
 import { BudgetSummary } from '../BudgetSummary.tsx';
 import { JumpButton } from '../JumpButton.tsx';
 import { formatPrice, formatYuan } from '../money.ts';
+import { PausedJobs } from '../PausedJobs.tsx';
 import { PreviewDetails } from '../PreviewDetails.tsx';
-import { PriceHoldNotice, usePriceHold } from '../PriceHold.tsx';
+import { type Facts, PriceHold } from '../PriceHold.tsx';
 import { Problem } from '../Problems.tsx';
 import { ScenarioSelect } from '../ScenarioSelect.tsx';
+import type { OwnChanges } from '../shot/ShotProvider.tsx';
 import { UnconfirmedNotice } from '../UnconfirmedNotice.tsx';
 import { Button } from '../ui/Button.tsx';
 import { useConfirm } from '../ui/Dialog.tsx';
@@ -40,6 +43,8 @@ export interface GeneratePanelProps {
   jobs: readonly Job[];
   /** 正在进行的视频任务。 */
   running: readonly Job[];
+  /** 停着的视频任务。 */
+  paused: readonly Job[];
   /** 上一次生成还等人处理。 */
   unsettled: Job | undefined;
   /** 有没保存的改动，生成的会是旧内容。 */
@@ -48,6 +53,15 @@ export interface GeneratePanelProps {
   stale: string;
   /** 换了模型或提交之后，不管成不成功都调用，重新读取报价和任务，返回有没有真的读到。 */
   read: () => Promise<boolean>;
+  /**
+   * 报价是按第几次在这里保存的内容算的。自己刚改过，价格跟着变，不用再问。为 null 时正在按刚保存的重新算，
+   * 还不能提交。
+   */
+  quoted: number | null;
+  /** 现在的报价里，有多少是人在这里改出来的。 */
+  own: OwnChanges;
+  /** 在这里换了模型，要重新算价格。 */
+  onPicked: (videoModel: string) => void;
 }
 
 /** 生成一段视频：选模型和方式，看报价和检查，提交。只依赖传进来的内容，别的页面也能用。 */
@@ -59,11 +73,15 @@ export function GeneratePanel({
   budget,
   jobs,
   running,
+  paused,
   unsettled,
   unsaved,
   stale,
   read,
   models,
+  quoted,
+  own,
+  onPicked,
 }: GeneratePanelProps) {
   const [scenario, setScenario] = useState<Scenario>('success');
   /** 这一次改用的方式。没有改就用作品默认的。 */
@@ -78,30 +96,17 @@ export function GeneratePanel({
   const mode = chosen && modes.includes(chosen) ? chosen : usual;
   const offer = preview.offers.find((one) => one.mode === mode);
   const isReal = model !== undefined && !model.simulated;
-  /** 在这里换过几次模型。 */
-  const [picks, setPicks] = useState(0);
   const what =
     model && offer
       ? `${model.label}（${VIDEO_MODE_LABELS[mode]}），${formatPrice(offer.cents, model.simulated)}`
       : null;
-  const hold = usePriceHold({
-    text: what,
-    key: `${preview.videoModel} ${mode} ${offer?.cents}`,
-    isReal,
-    choice: `${chosen} ${picks}`,
-  });
+  const isQuoting = quoted === null;
   const disabled =
-    busy ||
-    blocked ||
-    unsaved ||
-    stale !== '' ||
-    !offer ||
-    hold.isHeld ||
-    budget.limitCents === null;
+    busy || blocked || unsaved || stale !== '' || !offer || isQuoting || budget.limitCents === null;
 
   async function generate() {
     if (!offer || !what) return;
-    const risk = isReal && describeRisk(preview, running, offer.cents);
+    const risk = isReal && describeRisk(preview, [...running, ...paused], offer.cents);
     const pay = `${risk ? '仍然' : ''}花 ${formatYuan(offer.cents)} 生成`;
     // 默认的模型可能是别人、或者在别的浏览器里换的，所以提交之前也要问过。
     const agree = await confirmReal(model, { risks: risk ? risk.body : '', confirm: pay });
@@ -109,9 +114,8 @@ export function GeneratePanel({
     if (risk && !agree.asked && !(await confirm({ ...risk, confirm: pay, paid: true }))) return;
     agree.remember();
     const { fingerprint } = offer;
-    hold.forget();
     // 只有模拟模型能演示出问题时的样子。
-    await submit({ mode, fingerprint, ...(isReal ? {} : { scenario }) }, what);
+    await submit({ mode, fingerprint, ...(isReal ? {} : { scenario }) }, { what, isReal });
   }
 
   return (
@@ -128,9 +132,9 @@ export function GeneratePanel({
         segmentId={segmentId}
         preview={preview}
         models={models}
-        onChanged={async (isPicked) => {
+        onChanged={async (picked) => {
+          if (picked) onPicked(picked);
           await read();
-          if (isPicked) setPicks((count) => count + 1);
         }}
       />
       {model && modes.length > 1 && (
@@ -171,6 +175,7 @@ export function GeneratePanel({
             <strong>这一段还有 {describePending(preview)}没有结果。</strong>
             再提交一次，每一份都可能扣费。
           </p>
+          {paused.length > 0 && <PausedJobs jobs={paused} />}
         </Notice>
       )}
       {preview.pending.paid > 0 && !unsettled && (
@@ -204,36 +209,48 @@ export function GeneratePanel({
           </span>
         </p>
       )}
-      <PriceHoldNotice hold={hold} />
-      <div className="actions submit">
-        {isReal ? (
-          <Button
-            size="large"
-            icon={Wallet}
-            variant="paid"
-            disabled={disabled}
-            onClick={() => void generate()}
-          >
-            {offer
-              ? `花 ${formatYuan(offer.cents)} 生成视频（${VIDEO_MODE_LABELS[mode]}）`
-              : '花钱生成视频'}
-          </Button>
-        ) : (
-          <>
+      <PriceHold
+        offer={{
+          text: isQuoting ? null : what,
+          items: [segmentId, preview.videoModel, mode],
+          isReal,
+          isPicked: own.videoModel === preview.videoModel,
+          choice: `${chosen} ${quoted}`,
+          facts: factsOf(preview, offer, own, chosen !== null && modes.includes(chosen)),
+        }}
+      >
+        <div className="actions submit">
+          {isReal ? (
             <Button
               size="large"
-              icon={Sparkles}
-              // 上一次还没有结果时，再生成一个不是该先做的事。
-              variant={unsettled || running.length > 0 ? undefined : 'primary'}
+              icon={Wallet}
+              variant="paid"
               disabled={disabled}
               onClick={() => void generate()}
             >
-              {offer ? `生成视频，预计 ${formatPrice(offer.cents, true)}` : '生成视频'}
+              {isQuoting && stale === ''
+                ? '正在算价格…'
+                : offer
+                  ? `花 ${formatYuan(offer.cents)} 生成视频（${VIDEO_MODE_LABELS[mode]}）`
+                  : '花钱生成视频'}
             </Button>
-            <ScenarioSelect options={SCENARIOS} value={scenario} onChange={setScenario} />
-          </>
-        )}
-      </div>
+          ) : (
+            <>
+              <Button
+                size="large"
+                icon={Sparkles}
+                // 上一次还没有结果时，再生成一个不是该先做的事。
+                variant={unsettled || running.length + paused.length > 0 ? undefined : 'primary'}
+                disabled={disabled}
+                onClick={() => void generate()}
+              >
+                {offer ? `生成视频，预计 ${formatPrice(offer.cents, true)}` : '生成视频'}
+              </Button>
+              <ScenarioSelect options={SCENARIOS} value={scenario} onChange={setScenario} />
+            </>
+          )}
+        </div>
+      </PriceHold>
       {running.length > 0 && (
         <p role="status">
           {running.every((job) => job.mode === 'batch')
@@ -246,13 +263,44 @@ export function GeneratePanel({
   );
 }
 
+/** 价格是由哪些事情定的。方式是人在这里选定的时，不用写。 */
+function factsOf(
+  preview: SegmentPreview,
+  offer: VideoOffer | undefined,
+  own: OwnChanges,
+  isModeChosen: boolean,
+): Facts {
+  const { videoModel, modelLabel, request } = preview;
+  const facts: Record<string, Facts[string]> = {
+    model: {
+      name: '视频模型',
+      value: modelLabel,
+      isPicked: own.videoModel === videoModel,
+    },
+  };
+  if (!offer || !request) return facts;
+  const { mode, label, cents } = offer;
+  const seconds = request.durationSeconds;
+  if (!isModeChosen) facts[`mode ${videoModel}`] = { name: '生成方式', value: label };
+  facts.seconds = {
+    name: '时长',
+    value: `${seconds} 秒`,
+    // 按毫秒算，免得小数算不准。
+    basis: String(Math.round(seconds * 1000) - own.addedMs),
+  };
+  // 条件都一样，价格却变了：例如单价改了，或者按张收费的参考图多了一张。
+  const terms = `${videoModel} ${mode} ${seconds}`;
+  facts[`price ${terms}`] = { name: '价格', value: formatYuan(cents) };
+  return facts;
+}
+
 const describePending = ({ pending }: SegmentPreview) =>
   ` ${pending.count} 个任务（${pending.modes.map((mode) => VIDEO_MODE_LABELS[mode]).join('、')}）`;
 
 /** 明知道可能白花钱时，点了再问一次。 */
-function describeRisk(preview: SegmentPreview, running: readonly Job[], cents: number) {
+function describeRisk(preview: SegmentPreview, unfinished: readonly Job[], cents: number) {
   // 还在本机排队的，发给供应商之前都能取消。
-  const canCancel = running.some((job) => !job.simulated && job.canCancel);
+  const canCancel = unfinished.some((job) => !job.simulated && job.canCancel);
   const reasons = [
     preview.pending.paid > 0 &&
       `这一段有 ${preview.pending.paid} 个视频已经付费，只是还没有下载下来，先把它下载好就不用再花钱。`,

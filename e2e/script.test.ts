@@ -85,7 +85,12 @@ test('导入示例剧本，拆开，处理问题，确认一，接着做设定',
   await expect(page.getByRole('heading', { name: '已经确认，镜头建好了' })).toBeVisible();
   await expect(page.getByRole('button', { name: '改写' })).toHaveCount(0);
   await page.getByRole('link', { name: '去看镜头' }).click();
-  await expect(page).toHaveURL(/\/episodes\//);
+  await expect(page).toHaveURL(/\/episodes\/[^/]+$/);
+  const script = page.getByRole('article', { name: '剧本' });
+  await expect(script).toContainText('已确认');
+  await expect(script).toContainText(`${shots} 个镜头`);
+  await script.getByRole('link', { name: '剧本' }).click();
+  await expect(page).toHaveURL(/\/script\?episode=/);
 });
 
 test('确认之后的通知不挡住确认定稿；下一集写明用上了已有的角色和地点', async ({ page }) => {

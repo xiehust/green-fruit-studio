@@ -130,7 +130,18 @@ export type HomeTodo = { work: { id: string; name: string } } & (
       why: Attention;
       /** 查不到、没有下载好或者暂停的原因。 */
       problem: string;
-      job: Pick<Job, 'id' | 'kind' | 'status' | 'shotId' | 'shotNumber' | 'text' | 'simulated'>;
+      job: Pick<
+        Job,
+        | 'id'
+        | 'kind'
+        | 'status'
+        | 'shotId'
+        | 'shotNumber'
+        | 'text'
+        | 'simulated'
+        | 'reference'
+        | 'isBusy'
+      >;
       /** 合起来占用或花了多少。 */
       cents: number;
     }
@@ -184,6 +195,7 @@ export type ActiveJob = Pick<
   | 'expiresAt'
   | 'providerStatus'
   | 'problem'
+  | 'reference'
 > & {
   work: { id: string; name: string };
   scriptEpisodeId: string | null;

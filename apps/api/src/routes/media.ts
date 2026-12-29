@@ -5,7 +5,7 @@ import {
   type MediaStore,
   NoPictureError,
 } from '@green-fruit/media';
-import { THUMBNAIL_WIDTHS } from '@green-fruit/shared';
+import { THUMBNAIL_STEP_MS, THUMBNAIL_WIDTHS } from '@green-fruit/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import { z } from 'zod';
@@ -14,6 +14,8 @@ import { idParamsSchema } from './settings.ts';
 
 const thumbnailQuerySchema = z.strictObject({
   width: z.coerce.number().pipe(z.literal(THUMBNAIL_WIDTHS, '小图没有这种宽度')),
+  /** 从视频的哪里取，单位是毫秒。 */
+  at: z.coerce.number().pipe(z.int().min(0).multipleOf(THUMBNAIL_STEP_MS)).default(0),
 });
 
 /** 读取媒体文件，和其他接口一样必须先登录。 */
@@ -40,26 +42,36 @@ export function mediaRoutes(
   const thumbnails = createThumbnails(media);
   app.get('/api/media/:id/thumbnail', async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params);
-    const { width } = thumbnailQuerySchema.parse(request.query);
+    const { width, at } = thumbnailQuerySchema.parse(request.query);
     const file = await db
       .selectFrom('media_files')
-      .select(['id', 'content_type'])
+      .select(['id', 'content_type', 'duration_ms'])
       .where('id', '=', id)
       .executeTakeFirst();
     if (!file) throw new ApiError(404, 'not_found', '没有这个文件');
+    // 只有视频里真有的那些地方，缓存才不会没完没了。图片没有先后。
+    if (at > 0 && at >= (file.duration_ms ?? 0)) {
+      throw new ApiError(404, 'not_found', '视频没有这么长');
+    }
 
     // 媒体文件写好后不再变，所以小图也不变。浏览器可以留着，但每次都来问一声：退出登录之后，
     // 或者文件已经删掉时，就不再给看。
-    const tag = `"${id}-${width}"`;
+    const tag = `"${id}-${width}-${at}"`;
     reply.header('etag', tag).header('cache-control', 'private, no-cache');
     if (request.headers['if-none-match'] === tag) return reply.code(304).send();
+    const gone = new AbortController();
+    reply.raw.once('close', () => gone.abort());
     try {
-      const bytes = await thumbnails.read({ id, contentType: file.content_type }, width);
+      const media = { id, contentType: file.content_type };
+      const bytes = await thumbnails.read(media, { width, atMs: at }, gone.signal);
       return sealed(reply).header('content-type', 'image/webp').send(bytes);
     } catch (error) {
       reply.removeHeader('etag').header('cache-control', 'no-store');
       if (error instanceof NoPictureError) throw new ApiError(404, 'not_found', error.message);
-      request.log.error({ mediaId: id, err: error }, '没有做成小图');
+      // 人已经走了，没有人在等这个回答。
+      if (!gone.signal.aborted) {
+        request.log.error({ mediaId: id, err: error }, '没有做成小图');
+      }
       throw new ApiError(404, 'not_found', '这个文件的小图做不出来');
     }
   });

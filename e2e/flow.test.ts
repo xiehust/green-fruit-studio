@@ -3,6 +3,9 @@ import {
   approveButton,
   choose,
   createItem,
+  listedShot,
+  newScene,
+  newShot,
   openStep,
   openTab,
   save,
@@ -123,12 +126,10 @@ for (const story of STORIES) {
     await openStep(page, '分镜');
     await page.getByLabel('标题（可以不填）').fill('第一夜');
     await page.getByRole('button', { name: '新建' }).click();
-    const form = page.locator('form').filter({ hasText: '新建一场' });
-    await choose(form.getByLabel('地点'), story.place);
-    await form.getByRole('button', { name: '新建' }).click();
+    await newScene(page, story.place);
 
     // 镜头 1：双人对白。
-    await page.getByRole('button', { name: '新建镜头' }).click();
+    await newShot(page);
     await page.getByLabel('时长（秒）').fill('6');
     await page.getByLabel('动作').fill(`${first.name}看向${second.name}`);
     for (const { name, look } of story.people) {
@@ -154,13 +155,22 @@ for (const story of STORIES) {
       await expect(video).toHaveJSProperty('videoWidth', story.size[0]);
       await expect(video).toHaveJSProperty('videoHeight', story.size[1]);
     }
-    await expect(candidate(page, 1)).toContainText(
+    /** 打开“生成时的内容”，看完关掉。 */
+    const basisOf = async (number: number) => {
+      await page.getByRole('button', { name: `候选 ${number}生成时的内容和提示词` }).click();
+      const dialog = page.getByRole('dialog', { name: `候选 ${number}生成时的内容` });
+      const text = await dialog.innerText();
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+      return text;
+    };
+    expect(await basisOf(1)).toContain(
       `${first.name}·${first.look} 第 1 版；${second.name}·${second.look} 第 1 版；${story.place} 第 1 版`,
     );
     await expect(page.locator('.candidate').getByText('已选用')).toHaveCount(0);
     await page.getByRole('button', { name: '选用候选 1' }).click();
     await expect(candidate(page, 1)).toContainText('已选用');
-    await expect(candidate(page, 1)).toContainText(/admin 于 .* 选用/);
+    expect(await basisOf(1)).toMatch(/admin 于 .* 选用/);
     // 再生成一个，不会替换。
     await generate(page, 3);
     await expect(candidate(page, 1)).toContainText('已选用');
@@ -168,11 +178,10 @@ for (const story of STORIES) {
     await page.getByRole('button', { name: '选用候选 2' }).click();
     await expect(candidate(page, 2)).toContainText('已选用');
     await expect(candidate(page, 1)).not.toContainText('已选用');
-    await expect(page.locator('.candidate')).toHaveCount(3);
-    await back(page, '第 1 集 · 第一夜');
-
-    // 镜头 2：没有台词。
-    await page.getByRole('button', { name: '新建镜头' }).click();
+    await expect(page.locator('.candidate-tile')).toHaveCount(3);
+    // 镜头 2：没有台词。刚才看的是“生成”，新的镜头从写内容开始。
+    await newShot(page);
+    await expect(page.getByRole('heading', { name: '镜头 2' })).toBeVisible();
     await page.getByLabel('动作').fill(story.second);
     await choose(
       page.getByRole('button', { name: '添加出场角色' }),
@@ -183,14 +192,13 @@ for (const story of STORIES) {
     await generate(page, 1);
     await page.getByRole('button', { name: '选用候选 1' }).click();
     await expect(candidate(page, 1)).toContainText('已选用');
-    await back(page, '第 1 集 · 第一夜');
-
-    const row = (number: number) => page.getByRole('row', { name: new RegExp(`镜头 ${number} `) });
-    const progress = page.getByRole('region', { name: '这一集的进展' });
-    await expect(progress).toContainText('已选用 2');
+    const row = (number: number) => listedShot(page, number);
+    await expect(row(1)).toContainText('已选用');
+    await expect(row(2)).toContainText('已选用');
 
     // 改镜头 1 的一句台词，只有它过期。
-    await page.getByRole('link', { name: '镜头 1' }).click();
+    await row(1).click();
+    await expect(page.getByRole('heading', { name: '镜头 1' })).toBeVisible();
     await openTab(page, '画面和台词');
     await page.getByLabel('台词原文').first().fill(story.changed);
     await page.getByRole('button', { name: '保存' }).first().click();
@@ -202,15 +210,10 @@ for (const story of STORIES) {
       `生成时${story.dialogue[0]}现在${story.changed}`,
     );
     // 当时的内容还看得到。
-    await selected.getByText('生成时的镜头内容和提示词').click();
-    await expect(selected.locator('.prompt')).toContainText(story.dialogue[0] as string);
+    expect(await basisOf(2)).toContain(`开口说：“${story.dialogue[0]}”`);
     await expect(speech).toContainText('可能过期：台词改了');
-    await back(page, '第 1 集 · 第一夜');
-    await expect(row(1)).toContainText('可能过期');
-    await expect(row(1)).toContainText('台词改了');
+    await expect(row(1)).toContainText('可能过期：台词改了');
     await expect(row(2)).toContainText('已选用');
     await expect(row(2)).not.toContainText('可能过期');
-    await expect(progress).toContainText('已选用 1');
-    await expect(progress).toContainText('可能过期 1');
   });
 }

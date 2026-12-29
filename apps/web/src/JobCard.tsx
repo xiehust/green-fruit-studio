@@ -1,5 +1,6 @@
 import {
   ACTIVE_STATUSES,
+  isDelivered,
   JOB_KIND_LABELS,
   type Job,
   type JobStatus,
@@ -14,7 +15,7 @@ import {
   type VendorClue,
   VIDEO_MODE_LABELS,
 } from '@green-fruit/shared';
-import { Check, RotateCw, X } from 'lucide-react';
+import { Check, RotateCw, Wallet, X } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { api } from './api.ts';
@@ -23,11 +24,13 @@ import { LoadedView } from './LoadedView.tsx';
 import { heldPath } from './links.ts';
 import { MediaPlayer } from './MediaPlayer.tsx';
 import { describeCost, formatYuan } from './money.ts';
+import { type Offer, PriceHold } from './PriceHold.tsx';
 import { Problem } from './Problems.tsx';
 import { Badge, type Tone } from './ui/Badge.tsx';
 import { Button } from './ui/Button.tsx';
 import { type Question, useConfirm } from './ui/Dialog.tsx';
 import { TextField } from './ui/Field.tsx';
+import { scrollByPage } from './ui/movement.ts';
 import { Notice } from './ui/Notice.tsx';
 import { ProgressBar } from './ui/Progress.tsx';
 import { useAction } from './useAction.ts';
@@ -44,6 +47,11 @@ const TONES: Partial<Record<JobStatus, Tone>> = {
   failed: 'bad',
 };
 
+const RESULT_PLACES: Partial<Record<Job['kind'], string>> = {
+  speech: '配音',
+  image: '出好的图',
+};
+
 /** 用一句话说明现在在做什么，或者为什么停下、接下来怎么办。 */
 function explain(job: Job, workerRunning: boolean): string {
   switch (job.status) {
@@ -54,21 +62,31 @@ function explain(job: Job, workerRunning: boolean): string {
         ? '在后台排队，还没有发给供应商。前面的提交完就轮到它。'
         : '后台任务进程没有在运行，还没有发给供应商。启动后会自动继续。';
     case 'submitting':
+      if (job.cancelRequested) {
+        return '正在发给供应商，已经记下要取消：没有交成就取消，交成了会照常生成并扣费，弄不清的会请你决定。';
+      }
       if (job.kind === 'breakdown') return '模型正在拆这一集。关掉页面不影响。';
+      if (job.kind === 'image_prompt') return '语言模型正在整理。关掉页面不影响。';
+      if (job.kind === 'image') return '供应商正在画，一般半分钟左右。关掉页面不影响。';
       return job.kind === 'speech' ? '供应商正在合成。' : '正在发给供应商。';
     case 'submitted':
       if (job.cancelRequested) return '正在请供应商取消。';
       if (job.canStopWaiting) return '一直没有结果。后台还会接着查，你也可以决定不再等。';
-      if (job.providerStatus === 'paused') return '供应商暂停了这个任务，等你处理。';
+      if (job.providerStatus === 'paused') return '已经交给供应商，它暂停了这个任务。';
       if (job.mode === 'batch') return explainBatch(job);
       if (job.providerStatus === 'queued') return '供应商已收到，正在排队。关掉页面不影响。';
       if (job.providerStatus === 'running') return '供应商正在生成。关掉页面不影响。';
       return '供应商已收到，正在查询进展。';
     case 'downloading':
+      if (job.kind === 'image') return '已经画好，正在保存。';
       return job.kind === 'speech' ? '已经合成好，正在保存。' : '已经生成好，正在下载保存。';
     case 'unknown':
+      if (job.isBusy) return `${job.problem}。`;
       return `${job.problem}。为了不重复花钱，系统不会自动重交，请你决定怎么处理。`;
     case 'download_failed':
+      if (job.kind === 'image') {
+        return `图片已经画好，但没有保存下来：${job.problem}。收到的内容还留着，再试一次不会再花钱。`;
+      }
       return job.kind === 'speech'
         ? `配音已经合成，但没有保存下来：${job.problem}。收到的内容还留着，再试一次不会再花钱。`
         : `视频已经生成，但没有下载下来：${job.problem}。重新下载不会再花钱。`;
@@ -116,7 +134,7 @@ export function JobCard({
   const card = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!wanted) return;
-    card.current?.scrollIntoView({ block: 'start' });
+    scrollByPage(card.current, { block: 'start' });
     card.current?.focus({ preventScroll: true });
   }, [wanted]);
   const part = job.paragraphs ? `，只拆新加的 ${job.paragraphs.length} 段` : '';
@@ -153,7 +171,9 @@ export function JobCard({
             : isPaused
               ? job.confirmReasons.length > 0
                 ? '要你确认'
-                : '已暂停'
+                : job.status === 'submitted'
+                  ? '供应商已暂停'
+                  : '已暂停'
               : job.canStopWaiting
                 ? '一直没有结果'
                 : jobStatusLabel(job)}
@@ -184,7 +204,11 @@ export function JobCard({
           {job.status === 'queued' && (
             <p>
               <Link to={heldPath(job.workId)}>
-                {job.confirmReasons.length > 0 ? '去确认，或者取消' : '看这部作品停下的全部视频'}
+                {!job.shotId
+                  ? '镜头已经删掉，只能取消'
+                  : job.confirmReasons.length > 0
+                    ? '去确认，或者取消'
+                    : '看这部作品停下的全部视频'}
               </Link>
             </p>
           )}
@@ -192,11 +216,14 @@ export function JobCard({
         </Notice>
       )}
       {job.result && !showResult && (
-        <p className="muted">结果在“{job.kind === 'video' ? '候选' : '配音'}”里。</p>
+        <p className="muted">结果在“{RESULT_PLACES[job.kind] ?? '候选'}”里。</p>
       )}
       {job.result && showResult && <MediaPlayer result={job.result} label={title} />}
       {job.status === 'download_failed' && <DecideReceived job={job} onChanged={onChanged} />}
-      {job.status === 'unknown' && <ResolveUnknown job={job} onChanged={onChanged} />}
+      {job.isBusy && <DecideBusy job={job} onChanged={onChanged} />}
+      {job.status === 'unknown' && !job.isBusy && (
+        <ResolveUnknown job={job} onChanged={onChanged} />
+      )}
       {job.canStopWaiting && <StopWaiting job={job} onChanged={onChanged} />}
       {job.canResume && <Resume job={job} onChanged={onChanged} />}
       <Problem text={problem} />
@@ -219,7 +246,7 @@ export function JobCard({
               disabled={busy}
               onClick={() => void act('重试', 'retry-download')}
             >
-              {job.kind === 'speech' ? '再试一次' : '重新下载'}
+              {isDelivered(job.kind) ? '再试一次' : '重新下载'}
             </Button>
           )}
         </div>
@@ -464,6 +491,104 @@ function DecideReceived({ job, onChanged }: { job: Job; onChanged: () => Promise
   );
 }
 
+/** 供应商太忙，停下来了：再花一次钱试，还是不出了。 */
+function DecideBusy({ job, onChanged }: { job: Job; onChanged: () => Promise<void> }) {
+  const { run, busy, problem } = useAction();
+  const confirm = useConfirm();
+  const price = formatYuan(job.estimatedCents);
+  const held = formatYuan(job.costCents);
+  const offer: Offer = {
+    text: `再试一次，${price}`,
+    items: [job.id, job.estimatedCents],
+    isReal: true,
+    // 这里没有可以选的，变了都要停。
+    isPicked: false,
+    choice: '',
+    facts: {},
+  };
+  const decide = async (question: Question, what: string, path: string, body?: Resolution) => {
+    if (!(await confirm(question))) return;
+    await run(what, async () => {
+      try {
+        await api('POST', `/api/jobs/${job.id}/${path}`, body && { body });
+      } finally {
+        await onChanged();
+      }
+    });
+  };
+  return (
+    <Notice tone="warning" label="供应商太忙，等你决定">
+      <p>
+        供应商没有写明这种情况收不收费，所以试过的每一次都先按扣费算，占用预算 {held}
+        。实际以账单为准。
+      </p>
+      <PriceHold offer={offer}>
+        <div className="actions">
+          <Button
+            size="small"
+            icon={Wallet}
+            variant="paid"
+            disabled={busy}
+            onClick={() =>
+              void decide(
+                {
+                  title: `再花 ${price} 试一次？`,
+                  body: `出成了按 ${price} 记账。还是太忙的话，会自动再试两次，然后停下来问你。`,
+                  confirm: `花 ${price} 再试一次`,
+                  paid: true,
+                },
+                '再试一次',
+                'retry',
+              )
+            }
+          >
+            花 {price} 再试一次
+          </Button>
+          <Button
+            size="small"
+            disabled={busy}
+            onClick={() =>
+              void decide(
+                {
+                  title: '不出这一张了？',
+                  body: `不确定有没有扣费，会先按扣费记 ${held}，不能再改。账单里没有扣的，请选“账单里没有扣费”。`,
+                  confirm: `不出了，记 ${held}`,
+                  danger: true,
+                },
+                '结束',
+                'resolve',
+                { action: 'charged' },
+              )
+            }
+          >
+            不出了
+          </Button>
+          <Button
+            size="small"
+            variant="quiet"
+            disabled={busy}
+            onClick={() =>
+              void decide(
+                {
+                  title: '看过账单，确认没有扣费？',
+                  body: `会结束这一张，释放预算 ${held}。如果其实扣了，花费会漏记。`,
+                  confirm: '没有扣费，释放预算',
+                },
+                '释放预算',
+                'resolve',
+                { action: 'not_submitted' },
+              )
+            }
+          >
+            账单里没有扣费
+          </Button>
+        </div>
+      </PriceHold>
+      <Problem text={problem} />
+    </Notice>
+  );
+}
+
 /** “状态不明”只能由人决定。先说明怎么判断，再给出几种处理，每种都写明后果。 */
 function ResolveUnknown({ job, onChanged }: { job: Job; onChanged: () => Promise<void> }) {
   const { run, busy, problem } = useAction();
@@ -480,7 +605,7 @@ function ResolveUnknown({ job, onChanged }: { job: Job; onChanged: () => Promise
   const confirmed = async (question: Question, what: string, resolution: Resolution) => {
     if (await confirm(question)) await resolve(what, resolution);
   };
-  const amount = formatYuan(job.estimatedCents);
+  const amount = formatYuan(job.costCents);
 
   return (
     <Notice tone="warning" label="处理状态不明">
@@ -521,7 +646,7 @@ function ResolveUnknown({ job, onChanged }: { job: Job; onChanged: () => Promise
       <p>
         {job.kind === 'video'
           ? '如果供应商那里没有：'
-          : '配音没有编号，取不回这一次的结果。请按供应商的账单选择：'}
+          : `${JOB_KIND_LABELS[job.kind]}没有编号，取不回这一次的结果。请按供应商的账单选择：`}
       </p>
       <div className="actions">
         <Button

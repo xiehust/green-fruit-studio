@@ -37,6 +37,9 @@ export const EditWorkPage = page(
   async () => (await import('./pages/EditWorkPage.tsx')).EditWorkPage,
 );
 export const ScriptPage = page(async () => (await import('./script/ScriptPage.tsx')).ScriptPage);
+export const RescriptPage = page(
+  async () => (await import('./rescript/RescriptPage.tsx')).RescriptPage,
+);
 export const SettingsPage = page(
   async () => (await import('./pages/SettingsPage.tsx')).SettingsPage,
 );
@@ -47,7 +50,9 @@ export const WorkJobsPage = page(
   async () => (await import('./pages/WorkJobsPage.tsx')).WorkJobsPage,
 );
 export const CanvasPage = page(async () => (await import('./canvas/CanvasPage.tsx')).CanvasPage);
-export const EpisodePage = page(async () => (await import('./pages/EpisodePage.tsx')).EpisodePage);
+export const EpisodeShotsPage = page(
+  async () => (await import('./pages/EpisodeShotsPage.tsx')).EpisodeShotsPage,
+);
 export const ShotPage = page(async () => (await import('./pages/ShotPage.tsx')).ShotPage);
 export const NewSettingPage = page(
   async () => (await import('./pages/NewSettingPage.tsx')).NewSettingPage,

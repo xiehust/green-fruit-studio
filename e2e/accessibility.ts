@@ -12,6 +12,12 @@ export const checkAccessibility =
   (color: Theme) =>
   async (page: Page, what: string, { popup = false } = {}) => {
     expect(await theme(page)).toBe(color);
+    // 付费按钮刚出现时要过一会儿才能点，样子会从灰变成橙色，等它变好。
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll('.button.paid[aria-disabled="true"]:not(:focus)')].every(
+        (button) => !button.checkVisibility({ visibilityProperty: true }),
+      ),
+    );
     // 弹出层淡入完成之前，算出的对比度不对。
     await page.evaluate(() =>
       Promise.all(

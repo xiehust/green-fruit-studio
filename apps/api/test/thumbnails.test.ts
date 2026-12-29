@@ -1,7 +1,7 @@
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runFfmpeg } from '@green-fruit/media';
+import { createThumbnails, runFfmpeg } from '@green-fruit/media';
 import sharp from 'sharp';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { makeImage } from '../../../test/support/images.ts';
@@ -102,6 +102,57 @@ test('视频取开头的一帧，同时要几次只做一次', async () => {
   expect([(red?.mean ?? 0) > 200, (green?.mean ?? 255) < 40]).toEqual([true, true]);
   expect(await saved()).toEqual([`${id}-320.webp`]);
   expect(await readdir(join(studio.mediaDirectory, '.tmp'))).toEqual([]);
+});
+
+test('从视频中间取一帧：几个镜头合成一段时，后面的不会和第一个一样；超出视频的不做', async () => {
+  // 前半秒是红的，后半秒是蓝的。
+  const source = [
+    ...['-f', 'lavfi', '-i', 'color=c=red:s=360x640:d=0.5:r=24'],
+    ...['-f', 'lavfi', '-i', 'color=c=blue:s=360x640:d=0.5:r=24'],
+    ...['-filter_complex', '[0:v][1:v]concat=n=2:v=1[v]', '-map', '[v]', '-pix_fmt', 'yuv420p'],
+  ];
+  const id = await addMedia(await makeFile('two.mp4', source), 'video/mp4');
+  const colorAt = async (at: number) => {
+    const { rawPayload } = await read(id, `160&at=${at}`);
+    const [red, , blue] = (await sharp(rawPayload).stats()).channels;
+    return (red?.mean ?? 0) > (blue?.mean ?? 0) ? 'red' : 'blue';
+  };
+  expect([await colorAt(0), await colorAt(500)]).toEqual(['red', 'blue']);
+  expect(await saved()).toHaveLength(2);
+  expect((await read(id, '160&at=1000')).statusCode).toBe(404);
+  for (const at of ['50', '-100', 'abc', '1.5']) {
+    expect([at, (await read(id, `160&at=${at}`)).statusCode]).toEqual([at, 400]);
+  }
+  // 图片没有先后。
+  expect((await read(await addImage(await makeImage()), '160&at=100')).statusCode).toBe(404);
+  await studio.media.remove(id);
+  expect(await saved()).toEqual([]);
+});
+
+test('还在排队的，人都走了就不做；还有人在等的照样做好', async () => {
+  const source = ['-f', 'lavfi', '-i', 'testsrc=s=360x640:d=5:r=24', '-pix_fmt', 'yuv420p'];
+  const bytes = await makeFile('long.mp4', source);
+  const ids = Array.from({ length: 12 }, () => crypto.randomUUID());
+  for (const id of ids) await studio.media.write(id, bytes);
+  const thumbnails = createThumbnails(studio.media);
+  const frame = { width: 160, atMs: 0 } as const;
+  const gone = new AbortController();
+  const stay = new AbortController();
+  const get = (id: string, { signal }: AbortController) =>
+    thumbnails.read({ id, contentType: 'video/mp4' }, frame, signal);
+  const all = Promise.allSettled(ids.map((id) => get(id, gone)));
+  // 最后一张还有另一个人在等。
+  const last = get(ids.at(-1) ?? '', stay);
+  await expect.poll(async () => (await saved()).length).toBeGreaterThan(0);
+  gone.abort();
+  expect((await last).length).toBeGreaterThan(0);
+  const results = await all;
+  // 已经开始做的几张会做完，其余的没有做。
+  expect(results.filter(({ status }) => status === 'rejected').length).toBeGreaterThan(0);
+  expect((await saved()).length).toBeLessThan(ids.length);
+  // 之后再要，重新做一张，不受上次中断的影响。
+  const undone = ids[results.findIndex(({ status }) => status === 'rejected')] ?? '';
+  expect((await get(undone, stay)).length).toBeGreaterThan(0);
 });
 
 test('声音没有画面；文件坏了或者找不到时说明，不留下缓存', async () => {
