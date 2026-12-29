@@ -46,7 +46,15 @@ export async function readEpisodeProgress(
     await Promise.all(
       segments.map(async (id) => {
         const content = await readSegment(db, id);
-        return [id, stageOf(quoteVideo(content), await readCandidates(db, id, content))] as const;
+        const found = await readCandidates(db, id, content);
+        const shown =
+          found.candidates.find((one) => one.jobId === found.selection?.jobId) ??
+          found.candidates[0];
+        const stage = {
+          ...stageOf(quoteVideo(content), found),
+          videoId: shown?.result.mediaId ?? null,
+        };
+        return [id, stage] as const;
       }),
     ),
   );
@@ -60,7 +68,7 @@ export async function readEpisodeProgress(
       const isActive = ({ status }: { status: JobStatus }) => ACTIVE_STATUSES.includes(status);
       return {
         shotId: shot.id,
-        ...(stages.get(shot.segment_id) as Pick<ShotProgress, 'stage' | 'reasons'>),
+        ...(stages.get(shot.segment_id) as Pick<ShotProgress, 'stage' | 'reasons' | 'videoId'>),
         active: jobs.some(isActive),
         attentionJobId: jobs.find((job) => !isActive(job))?.id ?? null,
       };

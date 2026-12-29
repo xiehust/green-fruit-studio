@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { Budget } from './jobs.ts';
 import { INTEGER_MAX, saveIdSchema, textSchema, versionSchema } from './text.ts';
 
 /** 画幅，建好后不能改。 */
@@ -70,4 +71,22 @@ export interface Work {
   saveId: string;
   createdAt: string;
   updatedAt: string;
+}
+
+/** 作品列表里的一部。 */
+export interface WorkListItem extends Work {
+  /** 封面用最近定稿的地点全景。还没有时为 null。 */
+  coverId: string | null;
+}
+
+/** 顶栏要显示的内容：在哪部作品的哪一集，每一步做到哪里，预算还剩多少。 */
+export interface WorkSummary {
+  work: { id: string; name: string };
+  /** 按先后排列。 */
+  episodes: { id: string; title: string }[];
+  /** 使用中的造型和地点里，有几个已经定稿。还没有造型的角色也算一个没做好的。 */
+  references: { approved: number; total: number };
+  budget: Budget;
+  /** 有任务正在进行，花费还会变。 */
+  active: boolean;
 }

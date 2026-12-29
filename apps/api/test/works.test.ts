@@ -1,6 +1,7 @@
-import type { NewWorkInput, Work } from '@green-fruit/shared';
+import type { NewWorkInput, Work, WorkListItem, WorkSummary } from '@green-fruit/shared';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
+import { settingsClient } from './support.ts';
 
 let studio: Studio;
 let admin: Awaited<ReturnType<Studio['signedIn']>>;
@@ -47,7 +48,10 @@ test('成员可以新建、查看、列出和修改作品', async () => {
   const work: Work = created.json();
   expect(work).toMatchObject({ ...content, budgetLimitCents: null, version: 1 });
   expect(await read(work.id)).toEqual(work);
-  expect((await member.send('GET', '/api/works')).json()).toContainEqual(work);
+  expect((await member.send('GET', '/api/works')).json()).toContainEqual({
+    ...work,
+    coverId: null,
+  });
 
   const changed = await member.send('PATCH', `/api/works/${work.id}`, {
     body: change(1, { name: '青果 第二稿' }),
@@ -191,4 +195,55 @@ test('作品不存在时返回 404', async () => {
   expect((await admin.send('GET', url)).statusCode).toBe(404);
   const response = await admin.send('PATCH', url, { body: change(1, { name: '没有' }) });
   expect(response.statusCode).toBe(404);
+});
+
+test('顶栏的摘要：集的先后、定稿进度和预算；停用的不算，没有造型的角色也算没做好', async () => {
+  const me = settingsClient(member);
+  const work = await newWork({ name: '摘要', budgetLimitCents: 30_000 });
+  const summary = async (): Promise<WorkSummary> =>
+    (await member.send('GET', `/api/works/${work.id}/summary`)).json();
+  const none = { reservedCents: 0, settledCents: 0 };
+  expect(await summary()).toEqual({
+    work: { id: work.id, name: '摘要' },
+    episodes: [],
+    references: { approved: 0, total: 0 },
+    budget: { limitCents: 30_000, spending: { simulated: none, real: none } },
+    active: false,
+  });
+
+  const first = await me.newEpisode(work.id, '重逢');
+  const second = await me.newEpisode(work.id);
+  const character = await me.newCharacter(work.id);
+  expect((await summary()).references).toEqual({ approved: 0, total: 1 });
+  await me.approve(await me.readyLook(character.id));
+  const location = await me.newLocation(work.id);
+  expect(await summary()).toMatchObject({
+    episodes: [
+      { id: first.id, title: '重逢' },
+      { id: second.id, title: '' },
+    ],
+    references: { approved: 1, total: 2 },
+  });
+  await member.send('POST', `/api/locations/${location.id}/disable`);
+  expect((await summary()).references).toEqual({ approved: 1, total: 1 });
+  await member.send('POST', `/api/characters/${character.id}/disable`);
+  expect((await summary()).references).toEqual({ approved: 0, total: 0 });
+
+  const unknown = await member.send('GET', `/api/works/${crypto.randomUUID()}/summary`);
+  expect(unknown.statusCode).toBe(404);
+});
+
+test('作品的封面是最近定稿的地点全景，换图后没有重新定稿时不变', async () => {
+  const me = settingsClient(member);
+  const work = await newWork({ name: '封面' });
+  const cover = async () => {
+    const works: WorkListItem[] = (await member.send('GET', '/api/works')).json();
+    return works.find(({ id }) => id === work.id)?.coverId;
+  };
+  const location = await me.upload(await me.newLocation(work.id), 'wide');
+  expect(await cover()).toBeNull();
+  await me.approve(location);
+  expect(await cover()).toBe(location.images[0]?.id);
+  await me.upload(location, 'wide', { replaces: location.images[0]?.id });
+  expect(await cover()).toBe(location.images[0]?.id);
 });
