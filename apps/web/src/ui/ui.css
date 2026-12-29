@@ -718,6 +718,12 @@ body:has(.modal) .layer {
   bottom: 96px;
 }
 
+/* 开着对话框时放到左下角：框里的付费按钮在右下，不能压住。 */
+:root:has(.modal) .toasts {
+  right: auto;
+  left: 24px;
+}
+
 .toast {
   position: absolute;
   right: 0;

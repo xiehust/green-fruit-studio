@@ -23,6 +23,8 @@ export function BlockingFields() {
   const { blocking: editor, editor: shotEditor, replacedBlocking } = useShot();
   // 两人以上同场。不写站位的话，谁在哪边由模型决定，所以自动展开。
   const crowded = shotEditor.form.cast.length >= 2;
+  /** 换成原来的那份之前，自己写的是什么。 */
+  const [mine, setMine] = useState<string | null>(null);
   return (
     <details
       className="inspector-section"
@@ -41,11 +43,31 @@ export function BlockingFields() {
           <Notice tone="warning">
             <p>下面是你写的，还没有保存。新的分法里原来写的是：“{replacedBlocking}”</p>
             <div className="actions">
-              <Button size="small" onClick={() => editor.edit({ blocking: replacedBlocking })}>
+              <Button
+                size="small"
+                onClick={() => {
+                  setMine(editor.form.blocking);
+                  editor.edit({ blocking: replacedBlocking });
+                }}
+              >
                 用原来写的
               </Button>
             </div>
           </Notice>
+        )}
+        {mine !== null && editor.form.blocking === replacedBlocking && (
+          <div>
+            <Button
+              size="small"
+              icon={RotateCcw}
+              onClick={() => {
+                editor.edit({ blocking: mine });
+                setMine(null);
+              }}
+            >
+              改回自己写的
+            </Button>
+          </div>
         )}
         <TextArea
           label="开场站位"

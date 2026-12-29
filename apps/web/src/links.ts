@@ -25,6 +25,12 @@ export const episodeShotsPath = (episodeId: string) => `/episodes/${episodeId}/s
 export const scriptPath = (workId: string, scriptEpisodeId?: string | null) =>
   `/works/${workId}/script${scriptEpisodeId ? `?episode=${scriptEpisodeId}` : ''}`;
 
+/** 点“换剧本”过去时带上，还没有换过的就直接打开导入。 */
+export interface RescriptState {
+  isImporting: boolean;
+}
+export const IMPORTING: RescriptState = { isImporting: true };
+
 /** 换剧本：逐处对照。不写 to 时，看以前换过的，或者选一份新的。 */
 export const comparePath = (workId: string, episodeId: string, to?: string) =>
   `/works/${workId}/script/compare?of=${episodeId}${to ? `&to=${to}` : ''}`;
