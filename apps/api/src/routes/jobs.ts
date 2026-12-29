@@ -5,12 +5,10 @@ import {
   readBudget,
   readJobs,
   readSpendingByShot,
-  SubmissionError,
-  submitJobs,
   transitions,
 } from '@green-fruit/jobs';
 import type { MediaStore } from '@green-fruit/media';
-import { SPEECH_MODEL, type VideoInput } from '@green-fruit/models';
+import type { VideoInput } from '@green-fruit/models';
 import { accountOf, type ModelRuntime } from '@green-fruit/models/sand-ai';
 import { listSimulatedVideos } from '@green-fruit/models/simulated';
 import {
@@ -33,11 +31,12 @@ import { z } from 'zod';
 import { currentUser } from '../access.ts';
 import { readCandidates } from '../candidates.ts';
 import { readConsistently } from '../consistent-read.ts';
-import { violatesForeignKey, violatesUnique } from '../database-errors.ts';
+import { violatesUnique } from '../database-errors.ts';
 import { findShot } from '../episodes.ts';
 import { ApiError } from '../errors.ts';
 import { quoteSpeech, quoteVideo } from '../quotes.ts';
 import { readSegment, readSegmentIn } from '../segments.ts';
+import { isSubmitted, quoteChanged, speechPending, submit } from '../submission.ts';
 import { sendMedia } from './media.ts';
 import { findWork, idParamsSchema } from './settings.ts';
 
@@ -82,7 +81,6 @@ export function jobRoutes(
       requestId,
       workId: shot.work.id,
       userId: currentUser(request).id,
-      model: SPEECH_MODEL,
       jobs,
     });
     reply.code(201);
@@ -108,12 +106,12 @@ export function jobRoutes(
         requestId,
         workId: content.workId,
         userId: currentUser(request).id,
-        model: content.videoModel,
-        providerId: job.providerId,
-        ...(content.videoModel.simulated ? {} : { pending: { segmentId: id, seen: job.seenIds } }),
+        pending: content.videoModel.simulated ? [] : [{ segmentId: id, seen: job.seenIds }],
         jobs: [
           {
             item: '',
+            model: content.videoModel,
+            providerId: job.providerId,
             kind: 'video',
             segmentId: id,
             shotId: job.shot.id,
@@ -358,39 +356,7 @@ async function findJob(db: Kysely<Database>, id: string): Promise<Job> {
   return job;
 }
 
-async function isSubmitted(db: Kysely<Database>, requestId: string): Promise<boolean> {
-  const row = await db
-    .selectFrom('jobs')
-    .select('id')
-    .where('request_id', '=', requestId)
-    .executeTakeFirst();
-  return row !== undefined;
-}
-
-const submit = (...args: Parameters<typeof submitJobs>) =>
-  submitJobs(...args).catch((error) => {
-    if (error instanceof SubmissionError) {
-      throw error.code === 'quote_changed'
-        ? quoteChanged()
-        : new ApiError(409, error.code, error.message);
-    }
-    if (violatesUnique(error, 'jobs_one_pending_speech_per_line')) throw speechPending();
-    // 报价之后、写入之前，镜头或台词刚好被删掉了。
-    if (violatesForeignKey(error)) throw quoteChanged();
-    throw error;
-  });
-
-const speechPending = () =>
-  new ApiError(409, 'not_ready', '有台词正在生成，或状态不明还没有处理，没有提交');
-
 const noJob = () => new ApiError(404, 'not_found', '没有这个任务');
-
-const quoteChanged = () =>
-  new ApiError(
-    409,
-    'quote_changed',
-    '内容、价格，或者还没有结果的任务刚刚变了，没有提交。请看过最新的报价再确认',
-  );
 
 const movedOn = (latest: Job, what: string) =>
   new ApiError(409, 'job_moved_on', `任务的状态已经变了，${what}`, { latest });

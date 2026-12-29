@@ -13,6 +13,7 @@ interface Attempt {
 
 /** 上一次没收到回答时，现在知道的情况。 */
 export interface Unconfirmed {
+  requestId: string;
   what: string;
   reason: string;
   /**
@@ -36,6 +37,8 @@ export function useSubmission(
   jobs: readonly Pick<Job, 'requestId'>[],
   /** 提交之后重新读取任务和报价，返回有没有真的读到。 */
   read: () => Promise<boolean>,
+  /** 服务器收下了，不管是第一次还是再试的。 */
+  onAccepted?: (requestId: string) => void,
 ) {
   const [attempt, setAttempt] = useState<Attempt | null>(null);
   const [isDropped, setDropped] = useState(false);
@@ -48,8 +51,10 @@ export function useSubmission(
     setProblem('');
     let unknown: Attempt | null = null;
     let refused = '';
+    let accepted = false;
     try {
       await api('POST', url, { body: { requestId: next.requestId, ...next.body } });
+      accepted = true;
     } catch (error) {
       if (!(error instanceof ApiFailure)) throw error;
       const { uncertain, message } = error;
@@ -63,6 +68,7 @@ export function useSubmission(
     setAttempt(unknown);
     setDropped(false);
     setBusy(false);
+    if (accepted) onAccepted?.(next.requestId);
   }
   async function drop() {
     setBusy(true);
@@ -76,6 +82,7 @@ export function useSubmission(
 
   const state = landed ? 'landed' : isDropped ? 'dropped' : 'unsure';
   const unconfirmed: Unconfirmed | null = attempt && {
+    requestId: attempt.requestId,
     what: attempt.what,
     reason: attempt.reason,
     state,
@@ -87,6 +94,10 @@ export function useSubmission(
     busy,
     problem,
     unconfirmed,
+    /** 上一次的结果已经弄清、也给人看过了，不用再提。还没有弄清时没有作用。 */
+    settle: () => {
+      if (state !== 'unsure') setAttempt(null);
+    },
     /** 还没有弄清上一次的结果，不能提交别的。 */
     blocked: unconfirmed?.state === 'unsure',
   };

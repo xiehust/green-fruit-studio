@@ -91,6 +91,12 @@ export async function readSegmentIn(
 export async function readSegments(
   db: Kysely<Database>,
   segmentIds: readonly string[],
+  {
+    videoModel,
+  }: {
+    /** 这一次统一用的模型，不管各段选的是什么。只影响算出来的结果，不会改掉各段的选择。 */
+    videoModel?: string | null | undefined;
+  } = {},
 ): Promise<Map<string, SegmentContent>> {
   const sources = await db
     .selectFrom('segments')
@@ -191,7 +197,8 @@ export async function readSegments(
         (value, index) => index > 0 && value !== (indexes[index - 1] ?? 0) + 1,
       );
       const shots = around.filter((shot) => shot.segment_id === source.id).map(toShot);
-      return [source.id, assembleSegment({ ...source, shots, isBroken }, rows)];
+      const model = videoModel ? { own_video_model: videoModel } : {};
+      return [source.id, assembleSegment({ ...source, ...model, shots, isBroken }, rows)];
     }),
   );
 }

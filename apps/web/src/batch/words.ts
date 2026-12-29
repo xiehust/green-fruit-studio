@@ -1,0 +1,63 @@
+import type { BatchItem, BatchProgress, BatchQuote, BatchTotal } from '@green-fruit/shared';
+import { formatYuan } from '../money.ts';
+
+/** 报价框里的文字，都由报价算出。 */
+
+export const shotsLabel = (shots: readonly { number: number }[]) =>
+  `镜头 ${shots.map(({ number }) => number).join('、')}`;
+
+/** 这一段要做什么。 */
+export function describeWork({ speech, video, videoLater }: BatchItem): string {
+  const parts = [
+    speech && `配 ${speech.lines} 句台词`,
+    video && `${video.remake ? '再出' : '出'} ${video.candidates} 个视频候选`,
+  ].filter(Boolean);
+  const later = videoLater ? '。配音好了之后再出视频，到时要另外确认' : '';
+  return `${parts.join('，')}${later}`;
+}
+
+/** 这一段的钱怎么算出来的。 */
+export function describePrice({ speech, video }: BatchItem): string {
+  const parts: string[] = [];
+  if (speech) parts.push(`配音 ${speech.characters} 个计费字符，${formatYuan(speech.cents)}`);
+  if (video) {
+    const { seconds, images, candidates, lengthCents, imageCents, cents } = video;
+    const extra = imageCents > 0 ? `，${images} 张参考图另加 ${formatYuan(imageCents)}` : '';
+    const each = `${seconds} 秒 ${formatYuan(lengthCents)}${extra}`;
+    parts.push(candidates > 1 ? `${each}，每个 ${formatYuan(cents)} × ${candidates} 个` : each);
+  }
+  return parts.join('；');
+}
+
+/** 一共有什么，例如“5 句配音、12 个视频”。 */
+export function describeCount({ items }: BatchQuote): string {
+  const chosen = items.filter(({ included }) => included);
+  const lines = chosen.reduce((sum, { speech }) => sum + (speech?.lines ?? 0), 0);
+  const videos = chosen.reduce((sum, { video }) => sum + (video?.candidates ?? 0), 0);
+  return [lines > 0 && `${lines} 句配音`, videos > 0 && `${videos} 个视频`]
+    .filter(Boolean)
+    .join('、');
+}
+
+/** 预算够不够。没有设上限时为空，另外提醒。 */
+export function describeLeft({ leftCents, jobs }: BatchTotal): string {
+  if (leftCents === null || jobs === 0) return '';
+  return leftCents >= 0
+    ? `提交之后预算还剩 ${formatYuan(leftCents)}`
+    : `超过预算，还差 ${formatYuan(-leftCents)}`;
+}
+
+/** 一批做到哪里了。 */
+export function describeProgress(batch: BatchProgress): string {
+  const { queued, submitted, succeeded, failed, cancelled, attention } = batch;
+  return [
+    queued > 0 && `${queued} 个在排队`,
+    submitted > 0 && `${submitted} 个已经提交`,
+    succeeded > 0 && `${succeeded} 个做好了`,
+    attention > 0 && `${attention} 个等你处理`,
+    failed > 0 && `${failed} 个没有成功`,
+    cancelled > 0 && `${cancelled} 个取消了`,
+  ]
+    .filter(Boolean)
+    .join('，');
+}

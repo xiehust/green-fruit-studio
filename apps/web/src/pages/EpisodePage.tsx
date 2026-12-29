@@ -1,4 +1,5 @@
 import {
+  type BatchScope,
   EPISODE_TITLE_MAX_LENGTH,
   type Episode,
   type EpisodeProgress,
@@ -18,12 +19,13 @@ import {
   spentCents,
   type WorkSettings,
 } from '@green-fruit/shared';
-import { Clapperboard, Hourglass, LoaderCircle, MapPin, Plus } from 'lucide-react';
-import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
+import { Clapperboard, Hourglass, LoaderCircle, MapPin, Plus, Sparkles } from 'lucide-react';
+import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { ApprovalBadge } from '../ApprovalBadge.tsx';
 import { api } from '../api.ts';
 import { BudgetMissing } from '../BudgetSummary.tsx';
+import { BatchDialog } from '../batch/BatchDialog.tsx';
 import { LoadedView } from '../LoadedView.tsx';
 import { VideoThumb } from '../MediaPlayer.tsx';
 import { describeBoth, formatYuan } from '../money.ts';
@@ -104,9 +106,9 @@ function EpisodeEditor({
     if (!loadedProgress) void refreshProgress();
   }, [loadedProgress, refreshProgress]);
   usePolling(busiest(progress.latest?.shots ?? []), refreshProgress);
-  const refresh = async () => {
+  const refresh = useCallback(async () => {
     await Promise.all([refreshEpisode(), refreshProgress()]);
-  };
+  }, [refreshEpisode, refreshProgress]);
   const [round, setRound] = useState(0);
   const editor = useVersionedForm<Episode, TitleForm>({
     loaded,
@@ -125,7 +127,13 @@ function EpisodeEditor({
       <RefreshProblem problem={problem || progress.problem} refresh={refresh} />
       {progress.latest?.budgetLimitCents === null && <BudgetMissing workId={latest.work.id} />}
       {progress.latest && progress.latest.shots.length > 0 && (
-        <ProgressSummary progress={progress.latest} />
+        <ProgressSummary progress={progress.latest}>
+          <FillGaps
+            label="补齐整集"
+            scope={{ kind: 'episode', id: loaded.id }}
+            onChanged={refresh}
+          />
+        </ProgressSummary>
       )}
       <details className="fold">
         <summary>修改标题</summary>
@@ -178,7 +186,13 @@ function EpisodeEditor({
 }
 
 /** 这一集的镜头各做到哪一步，一共花了多少。 */
-function ProgressSummary({ progress }: { progress: EpisodeProgress }) {
+function ProgressSummary({
+  progress,
+  children,
+}: {
+  progress: EpisodeProgress;
+  children: ReactNode;
+}) {
   const counts = SHOT_STAGES.map((stage) => ({
     stage,
     count: progress.shots.filter((shot) => shot.stage === stage).length,
@@ -202,7 +216,36 @@ function ProgressSummary({ progress }: { progress: EpisodeProgress }) {
         {describeBoth(progress.spending)}
         <span className="muted">。已删除镜头的花费在作品的“生成记录”里</span>
       </p>
+      <div className="actions">{children}</div>
     </Panel>
+  );
+}
+
+/** 打开报价框，给很多镜头一起配音、出视频。 */
+function FillGaps({
+  label,
+  scope,
+  onChanged,
+}: {
+  label: string;
+  scope: BatchScope;
+  onChanged: () => Promise<void>;
+}) {
+  const [open, setOpen] = useState(false);
+  const changed = useCallback(() => void onChanged(), [onChanged]);
+  return (
+    <>
+      <Button icon={Sparkles} onClick={() => setOpen(true)}>
+        {label}
+      </Button>
+      <BatchDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        title={label}
+        scope={scope}
+        onChanged={changed}
+      />
+    </>
   );
 }
 
@@ -324,6 +367,13 @@ function SceneSection({
         <Button icon={Plus} disabled={busy} onClick={() => void addShot()}>
           新建镜头
         </Button>
+        {scene.shots.length > 0 && (
+          <FillGaps
+            label={`补齐第 ${index + 1} 场`}
+            scope={{ kind: 'scene', id: scene.id }}
+            onChanged={onChanged}
+          />
+        )}
         <span className="muted">镜头的编号固定不变，删掉的编号不会再用。</span>
       </div>
       <details className="fold">
