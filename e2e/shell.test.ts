@@ -406,6 +406,25 @@ test('打开页面后，不用先点一下，按 PageDown 和空格就能滚动�
   expect(await theme(page)).toBe('light');
 });
 
+test('更新之后还开着的旧页面，去没下载过的一页时提示刷新，刷新后就是新版本', async ({ page }) => {
+  await signIn(page);
+  // 更新后文件名变了，旧页面要的那个在服务器上已经没有。让服务器自己回答。
+  const answers: number[] = [];
+  await page.route('**/assets/NewWorkPage-*.js', async (route) => {
+    const response = await route.fetch({ url: route.request().url().replace('.js', '-old.js') });
+    answers.push(response.status());
+    await route.fulfill({ response });
+  });
+  await page.getByRole('link', { name: '新建空白作品' }).click();
+  const alert = page.getByRole('main').getByRole('alert');
+  await expect(alert).toContainText('刚刚更新过版本，刷新一般就好', { timeout: 10_000 });
+  await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible();
+  expect(new Set(answers)).toEqual(new Set([404]));
+  await page.unroute('**/assets/NewWorkPage-*.js');
+  await alert.getByRole('button', { name: '刷新' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: '新建作品' })).toBeVisible();
+});
+
 test('一页的脚本没下载下来时说明怎么办，不会整页空白；刷新就好', async ({ page }) => {
   await signIn(page);
   await page.route('**/assets/NewWorkPage-*.js', (route) => route.abort());
