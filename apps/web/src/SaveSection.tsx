@@ -1,3 +1,6 @@
+import { CircleCheck } from 'lucide-react';
+import { Button } from './ui/Button.tsx';
+import { Notice } from './ui/Notice.tsx';
 import type { useVersionedForm, Versioned } from './useVersionedForm.ts';
 
 /** 编辑页底部的冲突提示、保存结果和保存按钮，和 useVersionedForm 配合使用。 */
@@ -19,7 +22,7 @@ export function SaveSection<T extends Versioned, F extends object>({
   return (
     <>
       {conflict && (
-        <div className="notice warning" role="alert">
+        <Notice tone="warning" role="alert">
           <p>
             <strong>别人刚改过，你的修改还没有保存。</strong>你的输入还在上面的表单里。
           </p>
@@ -38,39 +41,46 @@ export function SaveSection<T extends Versioned, F extends object>({
             </>
           )}
           <div className="actions">
-            <button type="button" onClick={() => resolveConflict(true)}>
+            <Button size="small" onClick={() => resolveConflict(true)}>
               保留我的修改，继续编辑
-            </button>
-            <button type="button" onClick={() => resolveConflict(false)}>
+            </Button>
+            <Button size="small" onClick={() => resolveConflict(false)}>
               放弃我的修改，使用最新内容
-            </button>
+            </Button>
           </div>
-        </div>
+        </Notice>
       )}
-      {message && (
-        <p
-          className={`notice ${message.kind}`}
-          role={message.kind === 'error' ? 'alert' : 'status'}
-        >
-          {message.text}
-        </p>
-      )}
-      <div className="actions">
-        <button
-          type="submit"
-          className="primary"
-          disabled={saving || !changed || conflict !== null}
-        >
-          保存
-        </button>
-        {saving ? (
-          <span className="muted">正在保存…</span>
-        ) : (
-          changed &&
-          !conflict && (
-            <span className="muted">{uncertain ? '还不确定上次有没有保存' : '有未保存的修改'}</span>
-          )
+      <div className="save-bar">
+        {message?.kind === 'error' && (
+          <Notice tone="error">
+            <p>{message.text}</p>
+          </Notice>
         )}
+        <div className="actions">
+          <Button
+            type="submit"
+            variant="primary"
+            disabled={saving || !changed || conflict !== null}
+          >
+            保存
+          </Button>
+          {message?.kind === 'success' && (
+            <p className="saved" role="status">
+              <CircleCheck size={15} aria-hidden />
+              {message.text}
+            </p>
+          )}
+          {saving ? (
+            <span className="muted">正在保存…</span>
+          ) : (
+            changed &&
+            !conflict && (
+              <span className="unsaved">
+                {uncertain ? '还不确定上次有没有保存' : '有未保存的修改'}
+              </span>
+            )
+          )}
+        </div>
       </div>
     </>
   );

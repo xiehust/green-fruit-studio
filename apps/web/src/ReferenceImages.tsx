@@ -11,8 +11,14 @@ import {
   type Reference,
   type ReferenceImage,
 } from '@green-fruit/shared';
+import { ImagePlus, RefreshCw, RotateCw, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { ApiFailure, api } from './api.ts';
+import { Problem } from './Problems.tsx';
+import { Button } from './ui/Button.tsx';
+import { classes } from './ui/classes.ts';
+import { useConfirm } from './ui/Dialog.tsx';
+import { Notice } from './ui/Notice.tsx';
 
 /** 一次上传。重试时用同一个编号，不会重复放上去。 */
 interface Upload {
@@ -34,16 +40,8 @@ export function ReferenceImages({
   const { kind, images } = reference;
   const of = (purpose: ImagePurpose) => images.filter((image) => image.purpose === purpose);
   return (
-    <section className="card wide block">
-      <h2>参考图</h2>
-      <p className="notice warning">
-        只能使用虚构人物。不要上传真实演员或其他真人的照片，也不要上传看得出是某个真人的图。
-      </p>
-      <p className="muted">
-        PNG、JPEG 或 WebP，每张不超过 {IMAGE_LIMITS.maxBytes / 1024 / 1024} MB，宽和高都在{' '}
-        {IMAGE_LIMITS.minSide} 到 {IMAGE_LIMITS.maxSide} 像素之间。
-      </p>
-      <div className="images">
+    <section className="references" aria-label="参考图">
+      <div className={classes('images', kind)}>
         {REQUIRED_PURPOSES[kind].map((purpose) => (
           <ImageSlot
             key={purpose}
@@ -70,6 +68,16 @@ export function ReferenceImages({
           ),
         ])}
       </div>
+      <Notice tone="warning">
+        <p>
+          <strong>只能使用虚构人物。</strong>
+          不要上传真实演员或其他真人的照片，也不要上传看得出是某个真人的图。
+        </p>
+      </Notice>
+      <p className="muted">
+        PNG、JPEG 或 WebP，每张不超过 {IMAGE_LIMITS.maxBytes / 1024 / 1024} MB，宽和高都在{' '}
+        {IMAGE_LIMITS.minSide} 到 {IMAGE_LIMITS.maxSide} 像素之间。点图片看原图。
+      </p>
     </section>
   );
 }
@@ -121,21 +129,28 @@ function ImageSlot({
 
   return (
     <figure>
-      {image ? <Picture image={image} /> : <div className="no-image">还没有图</div>}
+      <div className="picture-frame">
+        {image ? (
+          <Picture image={image} />
+        ) : (
+          <div className="no-image">
+            <ImagePlus size={22} strokeWidth={1.6} aria-hidden />
+            还没有图
+          </div>
+        )}
+        <span className="picture-label">{label}</span>
+      </div>
       <figcaption>
-        <strong>{label}</strong> <span className="muted">（{note}）</span>
+        <span className="muted">{note}</span>
         {image && <ImageDetails image={image} />}
       </figcaption>
-      {problem && (
-        <p className="notice error" role="alert">
-          {problem}
-        </p>
-      )}
+      <Problem text={problem} />
       <div className="actions">
         {busy ? (
           <span className="muted">正在上传…</span>
         ) : (
-          <label className="button">
+          <label className="button small">
+            {image ? <RefreshCw size={14} aria-hidden /> : <ImagePlus size={14} aria-hidden />}
             {image ? '更换' : '上传'}
             {label}
             <input
@@ -154,9 +169,9 @@ function ImageSlot({
           </label>
         )}
         {unconfirmed && !busy && (
-          <button type="button" onClick={() => void upload(unconfirmed)}>
+          <Button size="small" icon={RotateCw} onClick={() => void upload(unconfirmed)}>
             再试一次
-          </button>
+          </Button>
         )}
       </div>
     </figure>
@@ -176,8 +191,16 @@ function ExtraImage({
   const [busy, setBusy] = useState(false);
   const label = IMAGE_PURPOSE_LABELS[image.purpose];
 
+  const confirm = useConfirm();
+
   async function remove() {
-    if (!window.confirm(`移除这张${label}图？已有的定稿不受影响。`)) return;
+    const confirmed = await confirm({
+      title: `移除这张${label}图？`,
+      body: '已有的定稿不受影响。',
+      confirm: '移除',
+      danger: true,
+    });
+    if (!confirmed) return;
     setBusy(true);
     setProblem('');
     try {
@@ -193,20 +216,18 @@ function ExtraImage({
 
   return (
     <figure>
-      <Picture image={image} />
+      <div className="picture-frame">
+        <Picture image={image} />
+        <span className="picture-label">{label}</span>
+      </div>
       <figcaption>
-        <strong>{label}</strong>
         <ImageDetails image={image} />
       </figcaption>
-      {problem && (
-        <p className="notice error" role="alert">
-          {problem}
-        </p>
-      )}
+      <Problem text={problem} />
       <div className="actions">
-        <button type="button" disabled={busy} onClick={() => void remove()}>
+        <Button size="small" icon={Trash2} disabled={busy} onClick={() => void remove()}>
           移除
-        </button>
+        </Button>
       </div>
     </figure>
   );
@@ -215,7 +236,7 @@ function ExtraImage({
 /** 缩小显示，点开看原图。 */
 export function Picture({ image }: { image: ReferenceImage }) {
   return (
-    <a href={mediaUrl(image.id)} target="_blank" rel="noreferrer">
+    <a href={mediaUrl(image.id)} target="_blank" rel="noreferrer" className="picture">
       <img
         src={mediaUrl(image.id)}
         alt={IMAGE_PURPOSE_LABELS[image.purpose]}
@@ -231,7 +252,6 @@ function ImageDetails({ image }: { image: ReferenceImage }) {
   return (
     <>
       <span className="muted">
-        {' '}
         {image.width}×{image.height}
       </span>
       {imageWarnings(image).map((warning) => (

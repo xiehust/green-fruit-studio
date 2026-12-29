@@ -1,9 +1,13 @@
-import { ACTIVE_STATUSES, ATTENTION_STATUSES, type WorkJobs } from '@green-fruit/shared';
-import { Link, useParams } from 'react-router';
+import { ACTIVE_STATUSES, ATTENTION_STATUSES, type Job, type WorkJobs } from '@green-fruit/shared';
+import { ListChecks } from 'lucide-react';
+import { useParams } from 'react-router';
 import { BudgetSummary } from '../BudgetSummary.tsx';
 import { JobCard } from '../JobCard.tsx';
 import { LoadedView } from '../LoadedView.tsx';
 import { RefreshProblem } from '../RefreshProblem.tsx';
+import { Page } from '../shell/Page.tsx';
+import { EmptyState } from '../ui/EmptyState.tsx';
+import { Panel } from '../ui/Panel.tsx';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { usePolling } from '../usePolling.ts';
@@ -15,14 +19,9 @@ export function WorkJobsPage() {
   const url = `/api/works/${encodeURIComponent(id)}/jobs`;
   const { state, reload } = useLoad<WorkJobs>(url);
   return (
-    <>
-      <p>
-        <Link to="/works">← 全部作品</Link>
-      </p>
-      <LoadedView state={state} reload={reload}>
-        {(loaded) => <Jobs key={loaded.work.id} loaded={loaded} url={url} />}
-      </LoadedView>
-    </>
+    <LoadedView state={state} reload={reload}>
+      {(loaded) => <Jobs key={loaded.work.id} loaded={loaded} url={url} />}
+    </LoadedView>
   );
 }
 
@@ -35,44 +34,32 @@ function Jobs({ loaded, url }: { loaded: WorkJobs; url: string }) {
   );
   const waiting = jobs.filter((job) => ATTENTION_STATUSES.includes(job.status));
   const rest = jobs.filter((job) => !waiting.includes(job));
+  const show = (job: Job) => (
+    <JobCard key={job.id} job={job} workerRunning={workerRunning} showShot onChanged={refresh} />
+  );
   return (
-    <>
-      <h1>{work.name}</h1>
+    <Page title={work.name}>
       <WorkTabs workId={work.id} />
       <RefreshProblem problem={problem} refresh={refresh} />
-      <section className="card wide block">
-        <h2>预算</h2>
+      <Panel title="预算">
         <BudgetSummary budget={budget} workId={work.id} />
-      </section>
+      </Panel>
       {waiting.length > 0 && (
-        <section className="card wide block" aria-label="等你处理">
-          <h2>等你处理（{waiting.length}）</h2>
-          {waiting.map((job) => (
-            <JobCard
-              key={job.id}
-              job={job}
-              workerRunning={workerRunning}
-              showShot
-              onChanged={refresh}
-            />
-          ))}
-        </section>
+        <Panel title={`等你处理（${waiting.length}）`} aria-label="等你处理">
+          {waiting.map(show)}
+        </Panel>
       )}
-      <section className="card wide block" aria-label="全部记录">
-        <h2>生成记录</h2>
+      <Panel title="生成记录" aria-label="全部记录">
         {jobs.length === 0 && (
-          <p className="muted">还没有生成过。在镜头页面生成配音和视频后，会显示在这里。</p>
+          <EmptyState icon={ListChecks}>
+            还没有生成过。在镜头页面生成配音和视频后，会显示在这里。
+          </EmptyState>
         )}
-        {rest.map((job) => (
-          <JobCard
-            key={job.id}
-            job={job}
-            workerRunning={workerRunning}
-            showShot
-            onChanged={refresh}
-          />
-        ))}
-      </section>
-    </>
+        {jobs.length > 0 && rest.length === 0 && (
+          <p className="muted">其余的都在上面，等你处理。</p>
+        )}
+        {rest.map(show)}
+      </Panel>
+    </Page>
   );
 }

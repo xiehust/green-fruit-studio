@@ -1,14 +1,24 @@
 import { ALIAS_SEPARATORS, type Character, type Voice } from '@green-fruit/shared';
+import { Plus, Shirt } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
-import { ReferenceState } from '../ApprovalBadge.tsx';
+import { DisabledBadge } from '../ApprovalBadge.tsx';
 import { api } from '../api.ts';
 import { ItemActions } from '../ItemActions.tsx';
 import { LoadedView } from '../LoadedView.tsx';
 import { SaveSection } from '../SaveSection.tsx';
 import { SettingFields, type SettingForm, ShortNameHint } from '../SettingFields.tsx';
+import { SettingsSide } from '../SettingsSide.tsx';
+import { Workspace } from '../shell/Page.tsx';
+import { useEnterWork } from '../shell/place.tsx';
+import { ButtonLink } from '../ui/Button.tsx';
+import { EmptyState } from '../ui/EmptyState.tsx';
+import { Checkbox, TextField } from '../ui/Field.tsx';
+import { PanelHeader } from '../ui/Panel.tsx';
+import { Select } from '../ui/Select.tsx';
 import { useLoad } from '../useLoad.ts';
 import { sameContent, useVersionedForm } from '../useVersionedForm.ts';
+import { SettingTile } from './SettingsPage.tsx';
 
 export function CharacterPage() {
   const { id = '' } = useParams();
@@ -71,6 +81,7 @@ function toChanges(form: CharacterForm, saved: Character) {
 
 function CharacterEditor({ loaded, voices }: { loaded: Character; voices: Voice[] }) {
   const url = `/api/characters/${loaded.id}`;
+  useEnterWork(loaded.work.id);
   const [disabled, setDisabled] = useState(loaded.disabledAt !== null);
   const editor = useVersionedForm<Character, CharacterForm>({
     loaded,
@@ -92,119 +103,114 @@ function CharacterEditor({ loaded, voices }: { loaded: Character; voices: Voice[
     return voices.find((voice) => voice.id === id)?.name ?? '原来的音色已不在列表里，请重新选择';
   };
 
+  const listed = voices.some((voice) => voice.id === form.voiceId);
+
   return (
-    <>
-      <p>
-        <Link to={`/works/${loaded.work.id}/settings`}>← {loaded.work.name}：角色和地点</Link>
-      </p>
-      <h1>
-        {saved.name}
-        {disabled && <span className="badge">已停用</span>}
-      </h1>
-      <section className="block">
-        <div className="title-row">
-          <h2>造型</h2>
-          <Link to={`/characters/${loaded.id}/looks/new`} className="button">
-            新建造型
-          </Link>
-        </div>
-        {saved.looks.length === 0 ? (
-          <p className="empty">还没有造型。新建造型后，上传参考图并定稿。</p>
-        ) : (
-          <table>
-            <tbody>
-              {saved.looks.map((look) => (
-                <tr key={look.id}>
-                  <td>
-                    <Link to={`/looks/${look.id}`}>{look.name}</Link>
-                  </td>
-                  <td>
-                    <ReferenceState item={look} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </section>
-      <form
-        className="card block"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void editor.save();
-        }}
-      >
-        <SettingFields kind="character" form={form} onChange={editFields} />
-        {renamed && (
-          <label className="choice">
-            <input
-              type="checkbox"
-              checked={splitAliases(form.aliases).includes(saved.name)}
-              onChange={(event) =>
-                edit({
-                  ...form,
-                  aliases: withAlias(form.aliases, saved.name, event.target.checked),
-                })
+    <Workspace
+      title={saved.name}
+      side={<SettingsSide workId={loaded.work.id} />}
+      inspectorLabel="角色资料"
+      inspector={
+        <>
+          <form
+            className="inspector-section"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void editor.save();
+            }}
+          >
+            <h2>固定资料</h2>
+            <SettingFields kind="character" form={form} onChange={editFields} />
+            {renamed && (
+              <Checkbox
+                checked={splitAliases(form.aliases).includes(saved.name)}
+                onChange={(checked) =>
+                  edit({ ...form, aliases: withAlias(form.aliases, saved.name, checked) })
+                }
+              >
+                把旧称呼“{saved.name}”留作别名（“女孩”这样的普通词语建议不留）
+              </Checkbox>
+            )}
+            <p className="hint">
+              修改称呼或外貌后，这个角色的造型需要重新定稿；在那之前，镜头仍用原来的定稿，也不会提示可能过期。改别名和音色不用。
+            </p>
+            <TextField
+              label="别名（可以不填，几个之间用顿号隔开）"
+              value={form.aliases}
+              onChange={(aliases) => edit({ ...form, aliases })}
+              placeholder="例如林小雨的别名：小雨、小林"
+              hint="写镜头时，别名和称呼一样会认成这个角色。"
+            />
+            <ShortNameHint names={splitAliases(form.aliases)} />
+            <Select
+              label="音色"
+              value={form.voiceId}
+              options={[
+                { value: '', label: '暂不选' },
+                ...(form.voiceId && !listed
+                  ? [{ value: form.voiceId, label: voiceName(form.voiceId) }]
+                  : []),
+                ...voices.map((voice) => ({
+                  value: voice.id,
+                  label: `${voice.simulated ? '［模拟］' : ''}${voice.name}：${voice.description}`,
+                })),
+              ]}
+              onChange={(voiceId) => edit({ ...form, voiceId })}
+              hint={
+                voices.some((voice) => voice.simulated) &&
+                '标有“模拟”的音色只用来走通流程：能听出是不同的人，但只是起伏的单音，不是说话。换音色后，已有的配音要重做。'
               }
             />
-            把旧称呼“{saved.name}”留作别名（“女孩”这样的普通词语建议不留）
-          </label>
-        )}
-        <p className="muted">
-          修改称呼或外貌后，这个角色的造型需要重新定稿；在那之前，镜头仍用原来的定稿，也不会提示可能过期。改别名和音色不用。
-        </p>
-        <label>
-          别名（可以不填，几个之间用顿号隔开）
-          <input
-            value={form.aliases}
-            onChange={(event) => edit({ ...form, aliases: event.target.value })}
-            placeholder="例如林小雨的别名：小雨、小林"
+            <SaveSection
+              editor={editor}
+              describe={(character) => [
+                { label: '固定称呼', value: character.name },
+                { label: '别名', value: character.aliases.join('、') },
+                { label: '关键外貌描述', value: character.appearance },
+                { label: '音色', value: voiceName(character.voiceId) },
+              ]}
+            />
+          </form>
+          <ItemActions
+            label="角色"
+            name={saved.name}
+            url={url}
+            disabled={disabled}
+            hasApproved={saved.looks.some((look) => look.status !== 'none')}
+            parentPath={`/works/${loaded.work.id}/settings`}
+            onChanged={() => setDisabled(!disabled)}
           />
-        </label>
-        <ShortNameHint names={splitAliases(form.aliases)} />
-        <p className="muted">写镜头时，别名和称呼一样会认成这个角色。</p>
-        <label>
-          音色
-          <select
-            value={form.voiceId}
-            onChange={(event) => edit({ ...form, voiceId: event.target.value })}
-          >
-            <option value="">暂不选</option>
-            {form.voiceId && !voices.some((voice) => voice.id === form.voiceId) && (
-              <option value={form.voiceId}>{voiceName(form.voiceId)}</option>
-            )}
-            {voices.map((voice) => (
-              <option key={voice.id} value={voice.id}>
-                {voice.simulated && '［模拟］'}
-                {voice.name}：{voice.description}
-              </option>
-            ))}
-          </select>
-        </label>
-        {voices.some((voice) => voice.simulated) && (
-          <p className="muted">
-            标有“模拟”的音色只用来走通流程：能听出是不同的人，但只是起伏的单音，不是说话。换音色后，已有的配音要重做。
-          </p>
-        )}
-        <SaveSection
-          editor={editor}
-          describe={(character) => [
-            { label: '固定称呼', value: character.name },
-            { label: '别名', value: character.aliases.join('、') },
-            { label: '关键外貌描述', value: character.appearance },
-            { label: '音色', value: voiceName(character.voiceId) },
-          ]}
+        </>
+      }
+    >
+      <div className="back">
+        <Link to={`/works/${loaded.work.id}/settings`}>← {loaded.work.name}：角色和地点</Link>
+      </div>
+      <header className="page-header">
+        <h1>
+          {saved.name}
+          {disabled && <DisabledBadge />}
+        </h1>
+      </header>
+      <section className="group">
+        <PanelHeader
+          title="造型"
+          actions={
+            <ButtonLink to={`/characters/${loaded.id}/looks/new`} size="small" icon={Plus}>
+              新建造型
+            </ButtonLink>
+          }
         />
-      </form>
-      <ItemActions
-        label="角色"
-        name={saved.name}
-        url={url}
-        disabled={disabled}
-        hasApproved={saved.looks.some((look) => look.status !== 'none')}
-        parentPath={`/works/${loaded.work.id}/settings`}
-        onChanged={() => setDisabled(!disabled)}
-      />
-    </>
+        {saved.looks.length === 0 ? (
+          <EmptyState icon={Shirt}>还没有造型。新建造型后，上传参考图并定稿。</EmptyState>
+        ) : (
+          <ul className="look-cards">
+            {saved.looks.map((look) => (
+              <SettingTile key={look.id} item={look} to={`/looks/${look.id}`} />
+            ))}
+          </ul>
+        )}
+      </section>
+    </Workspace>
   );
 }
