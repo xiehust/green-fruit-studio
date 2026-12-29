@@ -350,6 +350,10 @@ async function findProblems(
 type Obstacle = RegroupPreview['problems'][number];
 const HOUR_MS = 60 * 60 * 1000;
 
+/** 因为还有视频没有结果而拒绝。能去处理的，写明去哪里。 */
+export const notIdle = ({ text, place }: Obstacle) =>
+  new ApiError(409, 'not_ready', text, place ? { place } : {});
+
 /** 还有视频没有结果、或者付了钱还没拿到的段，不能动：动了之后，做好的就不能选用了。 */
 export async function findBusy(
   db: Kysely<Database>,
@@ -498,11 +502,11 @@ export async function regroup(db: Kysely<Database>, input: RegroupInput): Promis
 }
 
 /** 让这几个镜头成为一段：接着用以前的，没有就新建。版本加 1，还开着的旧页面就不会盖掉站位。 */
-async function putInUse(
+export async function putInUse(
   trx: Transaction<Database>,
   { scene_id, work_id }: { scene_id: string; work_id: string },
   group: Pick<Group, 'shotIds' | 'earlier' | 'blocking' | 'videoModel' | 'modelFromMerge'>,
-) {
+): Promise<string> {
   const content = {
     blocking: group.blocking,
     video_model: group.videoModel,
@@ -527,9 +531,11 @@ async function putInUse(
     .set({ segment_id: id })
     .where('id', '=', anyOf(group.shotIds))
     .execute();
+  return id;
 }
 
-const retire = (trx: Transaction<Database>, id: string, shotIds: string[]) =>
+/** 不再用了，写明它拍的是哪几个镜头。 */
+export const retire = (trx: Transaction<Database>, id: string, shotIds: string[]) =>
   trx.updateTable('segments').set({ retired_shots: shotIds }).where('id', '=', id).execute();
 
 async function readParts(db: Kysely<Database>, { wanted }: Plan): Promise<Regrouped['segments']> {
@@ -560,9 +566,7 @@ export async function requireIdle(
     .execute();
   const label = `镜头 ${rows.map(({ number }) => number).join('、')} 合成了一段，`;
   const [busy] = await findBusy(trx, [{ id: segmentId, label }], '删');
-  if (!busy) return;
-  const { text, place } = busy;
-  throw new ApiError(409, 'not_ready', text, place ? { place } : {});
+  if (busy) throw notIdle(busy);
 }
 
 /**

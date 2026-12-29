@@ -792,10 +792,10 @@ export async function saveAnswer(db: Db, id: string, answer: TextAnswer): Promis
   });
 }
 
-/** 拆好了：按用量结算，同时建好拆分稿，都在一个事务里。 */
+/** 拆好了：按用量结算，同时建好拆分稿，都在一个事务里。only 不为 null 时只拆了几段，另外存。 */
 export const finishBreakdown = (
   db: Db,
-  job: { id: string; createdBy: string; scriptEpisodeId: string },
+  job: { id: string; createdBy: string; scriptEpisodeId: string; only: number[] | null },
   draft: { content: BreakdownContent; problems: string[] },
   cents: number,
   message: string,
@@ -806,6 +806,21 @@ export const finishBreakdown = (
     message,
     set: { problem: '', cost_cents: cents, cost_state: 'settled' },
     attach: async (trx, { workId }) => {
+      const problems = JSON.stringify(draft.problems.map(toStorable));
+      if (job.only) {
+        await trx
+          .insertInto('partial_breakdowns')
+          .values({
+            job_id: job.id,
+            work_id: workId,
+            script_episode_id: job.scriptEpisodeId,
+            paragraphs: job.only,
+            content: JSON.stringify(draft.content),
+            problems,
+          })
+          .execute();
+        return;
+      }
       const saveId = crypto.randomUUID();
       const { id } = await trx
         .insertInto('breakdowns')
@@ -813,7 +828,7 @@ export const finishBreakdown = (
           work_id: workId,
           script_episode_id: job.scriptEpisodeId,
           job_id: job.id,
-          problems: JSON.stringify(draft.problems.map(toStorable)),
+          problems,
           save_id: saveId,
           episode_id: null,
           confirm_request_id: null,

@@ -50,10 +50,14 @@ export async function readPendingVideos(db: Kysely<Database>, segmentId: string)
   return found ?? { waiting: [], paid: [], seen: [] };
 }
 
+/** 换剧本时只拆几段的任务。它不是完整的一集，所以和整集的分开看。 */
+export const isPartialSplit = sql<boolean>`jobs.input ? 'only'`;
+
 /** 每一集最近一次拆分，不管拆成没有。没有拆过的不在里面。先后和 readJobs 一样。 */
 export async function readLastBreakdowns(
   db: Kysely<Database>,
   scriptEpisodeIds: readonly string[],
+  { isPartial = false } = {},
 ): Promise<Map<string | null, string>> {
   const rows = await db
     .selectFrom('jobs')
@@ -61,6 +65,7 @@ export async function readLastBreakdowns(
     .select(['id', 'script_episode_id'])
     .where('kind', '=', 'breakdown')
     .where('script_episode_id', 'in', scriptEpisodeIds)
+    .where(isPartialSplit, '=', isPartial)
     .orderBy('script_episode_id')
     .orderBy('created_at', 'desc')
     .orderBy('id', 'desc')

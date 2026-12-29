@@ -10,6 +10,7 @@ import {
 } from '@green-fruit/models';
 import type { Job, JobKind, JobResult, TextTokens } from '@green-fruit/shared';
 import { type Kysely, type Selectable, sql } from 'kysely';
+import { isPartialSplit } from './pending.ts';
 import { isGivenUp, isOverdue, isStuck, type ReceivedInfo } from './transitions.ts';
 
 /** 按条件读取任务，新的在前，附带全部步骤和结果。 */
@@ -19,7 +20,7 @@ export async function readJobs(
     | { id: string }
     | { ids: readonly string[] }
     | { workId: string; kind?: JobKind }
-    | { scriptEpisodeId: string }
+    | { scriptEpisodeId: string; isPartial?: boolean }
     | { shotId: string; segmentId: string },
 ): Promise<Job[]> {
   const query = db
@@ -40,7 +41,9 @@ export async function readJobs(
               own.where('jobs.kind', '=', filter.kind as JobKind),
             )
         : 'scriptEpisodeId' in filter
-          ? query.where('jobs.script_episode_id', '=', filter.scriptEpisodeId)
+          ? query
+              .where('jobs.script_episode_id', '=', filter.scriptEpisodeId)
+              .where(isPartialSplit, '=', filter.isPartial ?? false)
           : query.where((eb) =>
               eb.or([
                 eb('jobs.shot_id', '=', filter.shotId),
@@ -117,6 +120,7 @@ export async function readJobs(
     shotId: row.shot_id,
     text: textOf(row),
     scriptEpisodeId: row.script_episode_id,
+    paragraphs: (row.input as Partial<BreakdownInput>).only ?? null,
     usage: row.usage as TextTokens | null,
     receivedChars: row.received_chars,
     lineId: row.line_id,
