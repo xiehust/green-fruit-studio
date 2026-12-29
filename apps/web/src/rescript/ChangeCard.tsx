@@ -14,18 +14,21 @@ import { Link } from 'react-router';
 import { Badge } from '../ui/Badge.tsx';
 import { Button } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
+import { useConfirm } from '../ui/Dialog.tsx';
 import { Segmented, TextArea, TextField } from '../ui/Field.tsx';
-import { type Decisions, linesOf, type OwnDraft } from './decisions.ts';
+import { type Decisions, hasWritten, linesOf, type OwnDraft } from './decisions.ts';
 import { OwnLines } from './OwnLines.tsx';
 import { OwnShotsForm } from './OwnShotsForm.tsx';
 import {
   choiceLabel,
   describeEffect,
+  describeLeftSpeaker,
   describePlace,
   isOnlyHeading,
   kindLabel,
-  nameShots,
-  PROBLEMS,
+  namesOf,
+  problemText,
+  titleOf,
 } from './words.ts';
 
 type Actions = Pick<Decisions, 'choose' | 'write' | 'writeAction'>;
@@ -35,6 +38,7 @@ export const ChangeCard = memo(function ChangeCard({
   change,
   rescript,
   choice,
+  isStale,
   draft,
   actionText,
   combined,
@@ -46,6 +50,8 @@ export const ChangeCard = memo(function ChangeCard({
   change: RescriptChange;
   rescript: Rescript;
   choice: RescriptChoice | null;
+  /** 决定之后又在别处变过。 */
+  isStale: boolean;
   draft: OwnDraft | undefined;
   /** 这个镜头自己写的动作。 */
   actionText: string | undefined;
@@ -57,7 +63,12 @@ export const ChangeCard = memo(function ChangeCard({
   /** 交给模型拆这几段。 */
   onSplit: (key: string) => void;
 }) {
-  const effects = describeEffect(rescript.effects[change.key]);
+  const left = describeLeftSpeaker(change, rescript);
+  const effects = [
+    ...describeEffect(rescript.effects[change.key]),
+    ...(left && change.choices.includes('follow') ? [left] : []),
+  ];
+  const ask = useConfirm();
   const title = titleOf(change, rescript);
   return (
     <section
@@ -71,13 +82,15 @@ export const ChangeCard = memo(function ChangeCard({
           <Target change={change} rescript={rescript} />
           {kindLabel(change)}
         </h3>
-        {choice === null && <Badge tone="warn">还没决定</Badge>}
+        {choice === null && (
+          <Badge tone="warn">{isStale ? '刚在别处变过，请重新决定' : '还没决定'}</Badge>
+        )}
       </header>
       <Details change={change} rescript={rescript} />
       {change.problems.map((problem) => (
         <p key={problem} className="rescript-problem">
           <TriangleAlert size={14} aria-hidden />
-          <span>{PROBLEMS[problem]}</span>
+          <span>{problemText(change, problem)}</span>
         </p>
       ))}
       {effects.map((text) => (
@@ -97,7 +110,18 @@ export const ChangeCard = memo(function ChangeCard({
           change={change}
           rescript={rescript}
           onSplit={onSplit}
-          onUse={(shots) => {
+          onUse={async (shots) => {
+            const given = [change.draft, rescript.split.proposals[change.key]?.shots];
+            if (hasWritten(draft?.shots, given)) {
+              const confirmed = await ask({
+                title: '换成模型拆的？',
+                body: '你在这里写过的会没有，不能找回。',
+                confirm: '换成模型拆的',
+                cancel: '留着我写的',
+                danger: true,
+              });
+              if (!confirmed) return;
+            }
             onWrite(change, { shots });
             onChoose(change, 'own');
           }}
@@ -121,18 +145,6 @@ export const ChangeCard = memo(function ChangeCard({
 });
 
 const shotOf = ({ shots }: Rescript, id: string) => shots.find((shot) => shot.id === id);
-
-function titleOf(change: RescriptChange, rescript: Rescript): string {
-  const label = kindLabel(change);
-  if ('shotId' in change) {
-    return `镜头 ${shotOf(rescript, change.shotId)?.number ?? '?'} ${label}`;
-  }
-  if (change.kind === 'added') return `${label}第 ${change.next.join('、')} 段`;
-  if (change.kind === 'moved') return `${label}：${namesOf(change.shotIds, rescript)}`;
-  return label;
-}
-const namesOf = (ids: readonly string[], rescript: Rescript) =>
-  nameShots(rescript.shots.filter((shot) => ids.includes(shot.id)));
 
 /** 是哪个镜头。在新标签页打开，这里写到一半的不会丢。 */
 function Target({ change, rescript }: { change: RescriptChange; rescript: Rescript }) {
@@ -187,7 +199,7 @@ function Details({ change, rescript }: { change: RescriptChange; rescript: Rescr
           {change.edited && (
             <p className="rescript-problem">
               <TriangleAlert size={14} aria-hidden />
-              <span>这一句你在镜头里改过，和原来的剧本已经不同。</span>
+              <span>这一句在镜头里改过，和原来的剧本已经不同。</span>
             </p>
           )}
         </>
@@ -201,7 +213,12 @@ function Details({ change, rescript }: { change: RescriptChange; rescript: Rescr
         <Compare before={null} after={speak(change.after)} />
       );
     case 'action':
-      return <Compare before={change.before || '没有写动作'} after={change.after} />;
+      return (
+        <Compare
+          before={change.before || '没有写动作'}
+          after={change.after === '' ? <span className="muted">（整段去掉）</span> : change.after}
+        />
+      );
     case 'shot_gone': {
       const shot = shotOf(rescript, change.shotId);
       const words = [shot?.action, ...(shot?.lines.map((line) => line.text) ?? [])];
@@ -386,7 +403,7 @@ function SplitOffer({
   change: Extract<RescriptChange, { kind: 'added' }>;
   rescript: Rescript;
   onSplit: (key: string) => void;
-  onUse: (shots: Rescript['split']['proposals'][string]['shots']) => void;
+  onUse: (shots: Rescript['split']['proposals'][string]['shots']) => Promise<void>;
 }) {
   const { job, proposals } = split;
   const proposal = proposals[change.key];
@@ -416,7 +433,7 @@ function SplitOffer({
       )}
       <div className="actions">
         {proposal && count > 0 && (
-          <Button size="small" onClick={() => onUse(proposal.shots)}>
+          <Button size="small" onClick={() => void onUse(proposal.shots)}>
             用模型拆的
           </Button>
         )}
@@ -448,6 +465,7 @@ function OwnEditor({
   onWrite: (draft: OwnDraft) => void;
   onWriteAction: Actions['writeAction'];
 }) {
+  const ask = useConfirm();
   switch (change.kind) {
     case 'title':
       return (
@@ -494,7 +512,23 @@ function OwnEditor({
       const others = rescript.plan.changes.filter(
         (one) => one.kind === 'action' && one.shotId === change.shotId,
       );
-      const words = change.next.map((one) => rescript.next.paragraphs[one - 1]?.trim()).join('');
+      const words = change.next
+        .map((one) => rescript.next.paragraphs[one - 1]?.trim())
+        .join('')
+        .slice(0, SHOT_ACTION_MAX_LENGTH);
+      const replace = async () => {
+        const isWritten = ![change.after ?? change.before, words, ''].includes(text.trim());
+        const confirmed =
+          !isWritten ||
+          (await ask({
+            title: '换成新剧本的这一段？',
+            body: '你在这里写过的动作会没有，不能找回。',
+            confirm: '换成新剧本的',
+            cancel: '留着我写的',
+            danger: true,
+          }));
+        if (confirmed) onWriteAction(change.shotId, words);
+      };
       return (
         <div className="rescript-own-action">
           <TextArea
@@ -506,11 +540,7 @@ function OwnEditor({
             hint={others.length > 1 ? '这个镜头有几处动作要改，自己写的是同一份' : undefined}
           />
           {words && (
-            <Button
-              size="small"
-              variant="quiet"
-              onClick={() => onWriteAction(change.shotId, words.slice(0, SHOT_ACTION_MAX_LENGTH))}
-            >
+            <Button size="small" variant="quiet" onClick={() => void replace()}>
               换成新剧本的这一段
             </Button>
           )}

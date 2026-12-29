@@ -393,9 +393,20 @@
 }
 
 .rescript-shots {
-  max-height: 260px;
-  overflow-y: auto;
   color: var(--text-2);
+}
+
+.rescript-kept ul {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rescript-kept li {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
 }
 
 .rescript-records {

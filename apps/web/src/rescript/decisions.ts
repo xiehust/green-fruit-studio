@@ -27,62 +27,76 @@ interface Made {
   seen: string;
 }
 
-/** 建议放在哪里会跟着别的镜头变，不影响已经写的内容，所以不算变过。 */
-const seenOf = (change: RescriptChange) =>
-  JSON.stringify(change.kind === 'added' ? { ...change, draft: null, place: null } : change);
+/** 建议放在哪里会跟着别的镜头变，不影响已经写的内容，所以不算变过。要删掉的镜头，里面写着什么也要看。 */
+const seenOf = (change: RescriptChange, shots: Rescript['shots']) => {
+  if (change.kind === 'added') return JSON.stringify({ ...change, draft: null, place: null });
+  if (change.kind !== 'shot_gone') return JSON.stringify(change);
+  return JSON.stringify([change, shots.find((shot) => shot.id === change.shotId)]);
+};
 
 /**
  * 每一处的决定。同一个镜头的几处动作共用一份自己写的内容，因为动作是整个写的。确认之前都只在页面上，
  * 什么都不会存。
  */
-export function useDecisions({ plan }: Rescript) {
+export function useDecisions({ plan, shots }: Rescript) {
   const [made, setMade] = useState<Record<string, Made>>({});
   const [own, setOwn] = useState<Record<string, OwnDraft>>({});
   const [actions, setActions] = useState<Record<string, string>>({});
 
   const changes = useMemo(() => new Map(plan.changes.map((one) => [one.key, one])), [plan]);
-  /** 决定之后又变过、或者已经没有了的。 */
+  /** 决定之后又在别处变过的，要重新决定，不能退回到默认的办法。 */
+  const isStale = useCallback(
+    (change: RescriptChange) => {
+      const decision = made[change.key];
+      return decision !== undefined && decision.seen !== seenOf(change, shots);
+    },
+    [made, shots],
+  );
+  /** 上面这些，加上已经没有了的。主人说过知道了的不算。 */
   const stale = useMemo(
     () =>
       Object.entries(made).filter(([key, { seen }]) => {
         const change = changes.get(key);
-        return !change || seenOf(change) !== seen;
+        return seen !== '' && (!change || isStale(change));
       }).length,
-    [made, changes],
+    [made, changes, isStale],
   );
   const choiceOf = useCallback(
-    (change: RescriptChange): RescriptChoice | null => {
-      const decision = made[change.key];
-      return decision && decision.seen === seenOf(change) ? decision.choice : change.preset;
-    },
-    [made],
+    (change: RescriptChange): RescriptChoice | null =>
+      isStale(change) ? null : (made[change.key]?.choice ?? change.preset),
+    [made, isStale],
   );
-  const choose = useCallback((change: RescriptChange, choice: RescriptChoice) => {
-    setMade((now) => ({ ...now, [change.key]: { choice, seen: seenOf(change) } }));
-  }, []);
-  const chooseAll = useCallback((all: readonly RescriptChange[], choice: RescriptChoice) => {
-    setMade((now) => ({
-      ...now,
-      ...Object.fromEntries(all.map((one) => [one.key, { choice, seen: seenOf(one) }])),
-    }));
-  }, []);
+  const chooseAll = useCallback(
+    (all: readonly RescriptChange[], choice: RescriptChoice) => {
+      setMade((now) => ({
+        ...now,
+        ...Object.fromEntries(all.map((one) => [one.key, { choice, seen: seenOf(one, shots) }])),
+      }));
+    },
+    [shots],
+  );
+  const choose = useCallback(
+    (change: RescriptChange, choice: RescriptChoice) => chooseAll([change], choice),
+    [chooseAll],
+  );
   const write = useCallback((change: RescriptChange, draft: OwnDraft) => {
     setOwn((now) => ({ ...now, [change.key]: { ...now[change.key], ...draft } }));
   }, []);
   const writeAction = useCallback((shotId: string, text: string) => {
     setActions((now) => ({ ...now, [shotId]: text }));
   }, []);
-  /** 去掉已经对不上的决定。写过的内容留着。 */
+  /** 主人知道了。变过的仍然要重新决定，写过的内容留着。 */
   const dropStale = useCallback(() => {
     setMade((now) =>
       Object.fromEntries(
-        Object.entries(now).filter(([key, { seen }]) => {
+        Object.entries(now).flatMap(([key, decision]) => {
           const change = changes.get(key);
-          return change && seenOf(change) === seen;
+          if (!change) return [];
+          return [[key, isStale(change) ? { ...decision, seen: '' } : decision]];
         }),
       ),
     );
-  }, [changes]);
+  }, [changes, isStale]);
 
   const open = plan.changes.filter((change) => choiceOf(change) === null);
   const plain = open.filter(isPlainEdit);
@@ -126,13 +140,20 @@ export function useDecisions({ plan }: Rescript) {
   }
 
   return {
-    ...{ choiceOf, choose, chooseAll, write, writeAction, dropStale, collect, combinedOf },
+    ...{ choiceOf, isStale, choose, chooseAll, write, writeAction, dropStale, collect, combinedOf },
     ...{ own, actions, open, plain, stale },
     /** 有没有决定过什么，离开前要不要问。 */
     isDirty: Object.keys(made).length > 0,
   };
 }
 export type Decisions = ReturnType<typeof useDecisions>;
+
+/** 主人自己写过、换掉就没有了的。照着建议的或者模型拆的、没有动过的不算。 */
+export const hasWritten = (
+  shots: OwnShots | undefined,
+  given: readonly (OwnShots | undefined)[],
+): boolean =>
+  shots !== undefined && !given.some((one) => JSON.stringify(one) === JSON.stringify(shots));
 
 /** 打开“我自己来”时先填好的内容。 */
 export const linesOf = (change: RescriptChange, draft: OwnDraft | undefined): OwnLine[] => {

@@ -67,7 +67,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 删除媒体文件只用 `packages/jobs` 的 `removeIfUnreferenced`，不直接调用 `media.remove`。它在删之前马上用一条查询核对全部记录，有任何记录引用就不删；分几次读会漏掉正在移动的引用。查不出来、拿不准的都留下，以后由 `media:clean` 清理。不通过外键、直接记下文件编号的新表，要加进 `findUnreferenced`。换掉一个结果之前，先确认新的更好（`keepRejected`）。
 - 生成任务的状态只用 `packages/jobs` 的 `transitions` 改：先核对现在的状态，再在同一个事务里改状态、费用并留下记录。联系供应商之前必须先 `startSubmitting`；供应商的错误只有 `RejectedError` 和 `RetryLaterError` 表示确定没有执行：前者结束任务，后者回到排队自动再试；其中 `NeedsTopUpError`（余额不足）会让同一个供应商其余排队的也停下，提醒主人充值。停下的再交之前，都先用 `readHeldReasons`（`apps/api/src/held-content.ts`，后台也用它）核对：超过 24 小时、内容或价格变了，就用 `askToConfirm` 等主人确认，不能直接交；`jobs.input` 里加了会发给模型的内容时，也要加进那里的 `keyOf`。其他都当作不知道结果，标为状态不明，不自动重交；只有供应商书面保证重复提交只算一次的（`repeatable`），才在限定时间内用同一个账户再交。先联系供应商、再写回来的步骤，都传入发出请求时的任务（`Sent`），状态和编号变了就丢弃（[ADR 0006](docs/adr/0006-no-automatic-resubmission.md)、[ADR 0010](docs/adr/0010-jobs-are-the-only-ledger.md)）。
 - 拿到供应商结果之后，只能用 `apps/worker/src/results.ts` 的 `saveResult` 保存；没有编号的先 `receiveResult`。不要在别处写文件后直接入库，否则中途失败会丢掉已经付费的结果。接真实接口前先看[清单](docs/real-models.md)。
-- 提交会花钱的请求都要经过 `submitJobs`，由它检查并占用预算。界面带上看过的报价的指纹，内容或价格变了就不提交。真实视频的指纹里还有报价时看过哪些任务（`readPendingVideos` 的 `seen`），所以又提交过一个之后，不管做完没有，旧页面都不能再提交。拆剧本也一样，每一集都带上看到的最近一次拆分（`lastJobId`），对不上就不提交。提交时把完整快照存进 `jobs.input`，执行时只读它，不读镜头现在的内容。
+- 提交会花钱的请求都要经过 `submitJobs`，由它检查并占用预算。界面带上看过的报价的指纹，内容或价格变了就不提交。真实视频的指纹里还有报价时看过哪些任务（`readPendingVideos` 的 `seen`），所以又提交过一个之后，不管做完没有，旧页面都不能再提交。拆剧本也一样，每一集都带上看到的最近一次拆分（`lastJobId`），对不上就不提交。锁住作品之后，`submitJobs` 的 `recheck` 再报一次价：报价和提交之间内容刚好被改掉的，不能照旧的交。镜头的配音和视频用 `apps/api/src/submission.ts` 的 `submit`，它先锁住镜头和所在的段、场、集；新的会花钱的提交也要传 `recheck`。提交时把完整快照存进 `jobs.input`，执行时只读它，不读镜头现在的内容。
 - 一次给很多镜头报价和提交，用 `packages/shared/src/batch.ts` 的接口和界面的 `<BatchDialog>`，不在页面里另写。能做什么、多少钱、不能做的原因，都由 `apps/api/src/batches.ts` 的 `planBatch` 一次算出，报价和要建的任务来自同一次计算；新的原因要给出去哪里处理（`BatchPlace`）。一批就是同一个 `request_id` 的全部任务，不另外存。缺配音的段这一次只做配音，不自动接着出视频。只读的 POST 请求给 `api` 传 `isRead`。
 - 会改“拆剧本”默认模型的端到端测试，和要看全部作品的首页测试，用 `test.use(inStudio(…))` 换到 `e2e/studios.ts` 里的另一套 studio。主要的那一套一直用模拟的，别的测试靠它。测试途中不启动或停止容器，会让别的测试正在打开的页面失败。
 - 剧本页（`apps/web/src/script`）的保存都在 `breakdown-editing.ts`，不依赖 React：先用 `applyOperations` 在界面上算出来，再依次发给服务器。改了它，照着 `apps/api/test/breakdown-editing.test.ts` 加一条，那里接的是真的接口。
@@ -82,9 +82,9 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - `shot_sources` 的段落编号按 `episodes.script_episode_id` 那份剧本算。会过期多少只在事务里真的改一遍再比较，不另算；预览和确认用同一个 `apply`。
   - 确认和撤销都先用 `lockEpisode` 锁住，锁住之后再读和核对。合成的一段要分开时，由 `rescript-write.ts` 的 `SegmentSplitter` 处理，规则和 `regroup.ts` 一样。
   - 撤销靠 `rescript-undo.ts` 存下的整行。场、段、镜头或台词的表加了换剧本会改的列时，要加进它的 `COLUMNS`；加了引用镜头、段或台词的表时，要在 `readLinks` 里记下，删掉的才接得回来；里面有花过钱的结果的，也要加进 `whyNotUndo`，它们挂在换剧本时新加的镜头、段或台词上时不能撤销。
-  - 镜头在哪一场由 `rescript-scenes.ts` 按标题算，一段里几个人的话由 `rescript-speech.ts` 只按引号和“称呼：”对，定不下来的不猜。改了它们，用 `SEEDS=2000` 跑 `rescript-follow.test.ts`：全部照新的改完，要和直接照新剧本做的一样。
+  - 镜头在哪一场由 `rescript-scenes.ts` 按标题算，一段里几个人的话由 `rescript-speech.ts` 只按引号和“称呼：”对，定不下来的不猜。没有冒号的称呼由 `rescript-names.ts` 照着旧的一段里认好的台词来认，不另加写法。改了它们，用 `SEEDS=2000` 跑 `rescript-follow.test.ts`：全部照新的改完，要和直接照新剧本做的一样。
   - 比较在接口服务里直接算，写满 8000 字的一集也要在一秒左右算完：一段拆给很多镜头时只逐字比一遍，按编号查表，不在循环里找。
-  - 对照页在 `apps/web/src/rescript`：决定和写过的内容确认之前只在页面上（`useDecisions`），按 `key` 记，重新读取后仍然对得上；决定过的一处变了，就要重新决定，写过的留着。新的一种差异要在 `words.ts` 和 `ChangeCard.tsx` 里写明，也加进 `collect`。
+  - 对照页在 `apps/web/src/rescript`：决定和写过的内容确认之前只在页面上（`useDecisions`），按 `key` 记，重新读取后仍然对得上；决定过的一处变了，就要重新决定，写过的留着，不退回默认的办法。会照着决定删掉或盖掉的内容，都要算进它的 `seenOf`。预览要带 `seen`，别处改过就先重新读。换掉主人写过的之前先问。新的一种差异要在 `words.ts` 和 `ChangeCard.tsx` 里写明，也加进 `collect`。
   - 只拆几段的任务 `input.only` 不为空，读整集的拆分任务时用 `isPartialSplit` 去掉它们。
 - 模型拆剧本的回答只由 `packages/models` 的 `readAnswer` 读取，它不相信任何字段。改了提示词或格式，就把 `BREAKDOWN_PROMPT_VERSION` 加 1。拆分任务的回答先用 `saveAnswer` 存下，再由 `concludeBreakdown` 建成拆分稿；存下之前，核对出什么错都不能抛出。它没有“状态不明”，中断就是失败；一直处理不了的，`recoverInterrupted` 试满次数后也标为失败。花费按 `job_answers` 里每一次的用量逐次算，没有给用量、或者给的离谱（`isPlausibleUsage`）的，按一次预计。
 - 上传的剧本只用 `apps/api/src/script-file-thread.ts` 的 `readUploadedScript` 读：解析在单独的线程里，超过时间就结束，排队有上限，对方断开就不再读。`script-files.ts` 限制解压后的大小、标签的个数和层数，并拒绝 DOCTYPE。

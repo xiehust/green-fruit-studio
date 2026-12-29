@@ -70,12 +70,10 @@ async function readUsedReferences(
 
 async function readScript(db: Kysely<Database>, episodeId: string) {
   const row = await db
-    .selectFrom('breakdowns')
-    .innerJoin('script_episodes as script', 'script.id', 'breakdowns.script_episode_id')
+    .selectFrom('episodes')
+    .innerJoin('script_episodes as script', 'script.id', 'episodes.script_episode_id')
     .select(['script.id', 'script.paragraphs'])
-    .where('breakdowns.episode_id', '=', episodeId)
-    .orderBy('breakdowns.confirmed_at', 'desc')
-    .limit(1)
+    .where('episodes.id', '=', episodeId)
     .executeTakeFirst();
   if (!row) return null;
   const text = row.paragraphs.join(' ').trim();

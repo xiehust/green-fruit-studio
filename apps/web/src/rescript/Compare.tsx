@@ -8,13 +8,13 @@ import {
   type WorkScripts,
 } from '@green-fruit/shared';
 import { ArrowRight, CircleAlert, CircleCheck, ListChecks } from 'lucide-react';
-import { memo, type ReactNode, useCallback, useMemo, useRef, useState } from 'react';
+import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { comparePath } from '../links.ts';
 import { RefreshProblem } from '../RefreshProblem.tsx';
-import { useTitle } from '../shell/Page.tsx';
+import { Page, useTitle } from '../shell/Page.tsx';
 import { Badge } from '../ui/Badge.tsx';
-import { Button } from '../ui/Button.tsx';
+import { Button, ButtonLink } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { Notice } from '../ui/Notice.tsx';
 import { Select } from '../ui/Select.tsx';
@@ -45,7 +45,9 @@ export function Compare({
   const navigate = useNavigate();
   const decisions = useDecisions(rescript);
   const { open, plain, isDirty } = decisions;
-  useUnsaved(isDirty);
+  /** 已经换成这一份了：没收到回答的那次其实成了，或者别处换好了。决定不用再留着。 */
+  const isDone = old.id === next.id;
+  useUnsaved(isDirty && !isDone);
   const isSplitting = split.job !== null && ACTIVE_STATUSES.includes(split.job.status);
   usePolling(isSplitting ? 'busy' : null, refresh);
   useRefreshOnReturn(refresh);
@@ -85,6 +87,14 @@ export function Compare({
   }
   const total = plan.changes.length;
   const [first] = open;
+  // 正在看会改什么的时候，别处又改过、有要重新决定的，就先回来。
+  const mustReturn = confirming !== null && (first !== undefined || decisions.stale > 0);
+  useEffect(() => {
+    if (!mustReturn) return;
+    setConfirming(null);
+    setProblem('这一集刚在别处变过，一处都没有改。变过的几处请重新决定，写过的还留着');
+  }, [mustReturn]);
+  if (isDone) return <Replaced rescript={rescript} />;
 
   return (
     <div className="rescript" ref={page}>
@@ -101,7 +111,7 @@ export function Compare({
           <div className="actions">
             {plain.length > 0 && (
               <Button icon={ListChecks} onClick={() => decisions.chooseAll(plain, 'follow')}>
-                只改了字的台词都照新的改（{plain.length}）
+                只改了字的都照新的改（{plain.length}）
               </Button>
             )}
             {open.length > 0 && (
@@ -186,11 +196,19 @@ export function Compare({
         onClose={closeSplit}
       />
       <PreviewDialog
-        episodeId={episode.id}
-        scriptEpisodeId={next.id}
-        seen={rescript.fingerprint}
+        rescript={rescript}
         decisions={confirming}
-        onClose={() => setConfirming(null)}
+        onClose={(isUncertain) => {
+          setConfirming(null);
+          // 没收到回答的那次可能已经改好了。
+          if (isUncertain) void refresh();
+        }}
+        onShow={(key) => {
+          setConfirming(null);
+          // 等窗口关上，焦点才能放到那一处。
+          setTimeout(() => show(key));
+        }}
+        onStale={read}
         onChanged={(reason) => {
           setConfirming(null);
           setProblem(reason);
@@ -199,6 +217,25 @@ export function Compare({
         onDone={() => void done()}
       />
     </div>
+  );
+}
+
+/** 打开对照之后，这一集已经换成了这份剧本。 */
+function Replaced({ rescript: { work, episode, next } }: { rescript: Rescript }) {
+  return (
+    <Page title={`换剧本 · ${episode.label}`}>
+      <Notice tone="success" role="status">
+        <p>
+          这一集已经换成“{scriptName(next)}
+          ”了，是你刚才确认的，或者别处换的。不用再确认，改了什么在记录里，也能撤销。
+        </p>
+        <div className="actions">
+          <ButtonLink size="small" to={comparePath(work.id, episode.id)}>
+            看改了什么
+          </ButtonLink>
+        </div>
+      </Notice>
+    </Page>
   );
 }
 
@@ -288,6 +325,7 @@ function Rows({
         change={change}
         rescript={rescript}
         choice={decisions.choiceOf(change)}
+        isStale={decisions.isStale(change)}
         draft={decisions.own[change.key]}
         actionText={'shotId' in change ? decisions.actions[change.shotId] : undefined}
         combined={change.kind === 'action' ? decisions.combinedOf(change.shotId) : undefined}

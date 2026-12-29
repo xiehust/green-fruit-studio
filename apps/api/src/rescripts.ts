@@ -11,6 +11,7 @@ import {
   ACTIVE_STATUSES,
   applyRescript,
   type ChangeEffect,
+  chooseLook,
   compareScripts,
   type EpisodeRescripts,
   episodeLabel,
@@ -48,7 +49,7 @@ import {
   whyNotUndo,
 } from './rescript-undo.ts';
 import { type Written, writeTarget } from './rescript-write.ts';
-import { readSegments, type SegmentContent } from './segments.ts';
+import { type Joining, readJoining, readSegments, type SegmentContent } from './segments.ts';
 
 const noSpending = (): SpendingByMode => ({
   simulated: { reservedCents: 0, settledCents: 0 },
@@ -254,7 +255,7 @@ async function readActive(
 /** 一处一处单独看，照着改之后哪些会过期。几处在同一段里时，各自都会写上，合计以预览为准。 */
 async function readEffects(
   db: Kysely<Database>,
-  { input }: RescriptState,
+  { input, workId }: RescriptState,
   changes: readonly RescriptChange[],
 ): Promise<Rescript['effects']> {
   const shots = new Map(
@@ -335,6 +336,19 @@ async function readEffects(
     change.kind === 'shot_gone' ? (shots.get(change.shotId) ?? []) : [],
   );
   const spending = await readSpendingByShot(db, gone);
+  // 换成了原来不在镜头里的人，照着改会让他出场，参考图也跟着多。
+  const joining = await readJoining(db, joinsOf(changes, shots, input.known.characters));
+  const voices = new Map(
+    (
+      await db
+        .selectFrom('characters')
+        .select(['id', 'voice_id'])
+        .where('work_id', '=', workId)
+        .execute()
+    ).map((one) => [one.id, one.voice_id]),
+  );
+  // 配音只看台词和音色。换了人、音色一样的，原来的还能用。
+  const voiceOf = (id: string) => voices.get(id) ?? null;
 
   const effects: Rescript['effects'] = {};
   for (const change of changes) {
@@ -346,7 +360,7 @@ async function readEffects(
     const isRespoken =
       change.kind === 'line' &&
       (change.after.text !== change.before.text ||
-        change.after.characterId !== change.before.characterId);
+        voiceOf(change.after.characterId) !== voiceOf(change.before.characterId));
     const broken = new Set(brokenBy(change));
     const videosOf = (ids: readonly string[]) =>
       [...candidates].flatMap(([jobId, id]) => (ids.includes(id) ? jobId : []));
@@ -360,7 +374,8 @@ async function readEffects(
       const content = contents.get(id);
       const hasVideo = [...candidates.values()].includes(id);
       if (content && hasVideo) {
-        addCents(redo, content.videoModel.simulated, videoCents(content));
+        const after = joining.get(change.key) ?? content;
+        addCents(redo, after.videoModel.simulated, videoCents(after));
       }
     }
     if (isRespoken && speeches.length > 0) {
@@ -386,13 +401,32 @@ async function readEffects(
   return effects;
 }
 
+/** 换了说话的人、那个人原来又不出场的，照着改之后镜头里会多一个人。造型和写库时选的一样。 */
+function joinsOf(
+  changes: readonly RescriptChange[],
+  shots: ReadonlyMap<string, RescriptShot>,
+  characters: RescriptState['input']['known']['characters'],
+): Joining[] {
+  return changes.flatMap((change) => {
+    if (change.kind !== 'line' && change.kind !== 'line_added') return [];
+    const shot = shots.get(change.shotId);
+    const { characterId, offscreen } = change.after;
+    if (!shot || offscreen || shot.cast.some((one) => one.characterId === characterId)) return [];
+    const character = characters.find((one) => one.id === characterId);
+    const look = character && chooseLook({ lookId: null }, character);
+    if (!look) return [];
+    const member = { characterId, lookId: look.id };
+    return [{ key: change.key, segmentId: shot.segmentId, shotId: shot.id, member }];
+  });
+}
+
 // ---- 预览和确认 ----
 
 interface RescriptRequest {
   episodeId: string;
   scriptEpisodeId: string;
   decisions: RescriptDecision[];
-  /** 决定时看的那份对照。 */
+  /** 预览时，决定的人看的那份对照。确认时核对的是预览的指纹，里面也有这一集的内容。 */
   seen?: string | undefined;
 }
 interface Applied extends RescriptPreview {
@@ -414,8 +448,10 @@ async function apply(
     throw new ApiError(409, 'not_ready', '这一集已经在用这份剧本');
   }
   const rows = await readRows(trx, episodeId);
+  // 对照页打开之后，别处可能刚存好别的内容。照着旧的决定改，会把它盖掉。
+  if (seen !== undefined && seen !== seenOf(state, rows)) throw changed();
   const plan = compareScripts(state.input);
-  const target = tryApply();
+  const target = applyRescript(state.input, decisions, plan);
   const segmentIds = rows.segments.flatMap(({ id, retired_shots }) => (retired_shots ? [] : id));
   const fresh = await readFresh(trx, segmentIds);
   const active = await readActive(trx, {
@@ -480,16 +516,6 @@ async function apply(
       { ...summary, shots: summary.shots.map(({ number, what }) => [number, what]) },
     ]),
   };
-
-  function tryApply() {
-    try {
-      return applyRescript(state.input, decisions, plan);
-    } catch (error) {
-      // 决定的时候是对的，是别处改过了，不是主人漏了。
-      const isStale = seen !== undefined && seen !== seenOf(state, rows);
-      throw error instanceof RescriptError && isStale ? changed() : error;
-    }
-  }
 }
 
 /** 视频的花费算在整段上。段里还有别的镜头留着时，那一段的不算进删掉的。 */

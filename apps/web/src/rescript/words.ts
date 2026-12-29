@@ -57,7 +57,7 @@ export function choiceLabel(change: RescriptChange, choice: RescriptChoice): str
   return '保持原样';
 }
 
-export const PROBLEMS: Record<RescriptProblem, string> = {
+const PROBLEMS: Record<RescriptProblem, string> = {
   speaker: '不确定现在是谁说的，要你来选。',
   aside: '中间多了括号或引号外面的字，不确定要不要念，要你来写。',
   colon: '里面可能有另一个人说的话，要你来分。',
@@ -72,6 +72,12 @@ export const PROBLEMS: Record<RescriptProblem, string> = {
   within: '这一段拆给了几个镜头，段里的先后变了。需要时，请在画布上自己调整先后。',
 };
 
+/** 台词原来有人念，所以多半是换了人。 */
+export const problemText = (change: RescriptChange, problem: RescriptProblem): string =>
+  change.kind === 'line' && problem === 'speaker'
+    ? '说话的人可能变了，不确定现在是谁，要你来选。'
+    : PROBLEMS[problem];
+
 export const REASONS: Record<UnaffectedReason, string> = {
   already: '镜头已经和它一样',
   no_shot: '原来就没有做成镜头',
@@ -84,8 +90,17 @@ export const REASONS: Record<UnaffectedReason, string> = {
   heading_asked: '后面的镜头要进新的一场，在那里一起问',
 };
 
-/** 只改了字、照着改就行的台词，可以一次全部接受。主人在镜头里改过的不算。 */
+/**
+ * 只改了字、照着改就行的台词和动作，可以一次全部接受。主人在镜头里改过的不算；动作要整句照抄、只换掉那
+ * 几句，只是删掉的不算。
+ */
 export const isPlainEdit = (change: RescriptChange) =>
+  isPlainLine(change) ||
+  (change.kind === 'action' &&
+    change.choices.includes('follow') &&
+    change.problems.length === 0 &&
+    change.edits?.every(({ text }) => text !== '') === true);
+const isPlainLine = (change: RescriptChange) =>
   change.kind === 'line' &&
   change.choices.includes('follow') &&
   !change.edited &&
@@ -178,6 +193,67 @@ export function countSummary({ followed, written, kept }: RescriptSummary): stri
     ...(written > 0 ? [`自己写 ${written} 处`] : []),
     ...(kept > 0 ? [`保持原样 ${kept} 处`] : []),
   ].join('，');
+}
+
+const shotOf = ({ shots }: Rescript, id: string) => shots.find((shot) => shot.id === id);
+/** 是哪一处。 */
+export function titleOf(change: RescriptChange, rescript: Rescript): string {
+  const label = kindLabel(change);
+  if ('shotId' in change) {
+    return `镜头 ${shotOf(rescript, change.shotId)?.number ?? '?'} ${label}`;
+  }
+  if (change.kind === 'added') return `${label}第 ${change.next.join('、')} 段`;
+  if (change.kind === 'moved') return `${label}：${namesOf(change.shotIds, rescript)}`;
+  return label;
+}
+export const namesOf = (ids: readonly string[], rescript: Rescript) =>
+  nameShots(rescript.shots.filter((shot) => ids.includes(shot.id)));
+
+const EXCERPT_LENGTH = 40;
+/** 这一处写着什么，只写开头。看标题就知道的为空。 */
+export function excerptOf(change: RescriptChange, rescript: Rescript): string {
+  const words = wordsIn(change, rescript).replace(/\s+/g, ' ').trim();
+  return words.length > EXCERPT_LENGTH ? `${words.slice(0, EXCERPT_LENGTH)}……` : words;
+}
+function wordsIn(change: RescriptChange, rescript: Rescript): string {
+  switch (change.kind) {
+    case 'title':
+      return change.before;
+    case 'scene':
+      return [change.before.location, change.before.time].filter(Boolean).join(' · ');
+    case 'line':
+    case 'line_gone':
+      return change.before.text;
+    case 'line_added':
+      return change.after.text;
+    case 'action':
+      return change.before;
+    case 'shot_gone': {
+      const shot = shotOf(rescript, change.shotId);
+      return [shot?.action, ...(shot?.lines.map((line) => line.text) ?? [])]
+        .filter(Boolean)
+        .join(' ');
+    }
+    case 'added':
+      return change.next.map((one) => rescript.next.paragraphs[one - 1] ?? '').join(' ');
+    default:
+      return '';
+  }
+}
+
+/** 换了说话的人之后，原来那个人还留在镜头里的哪里。程序不替主人去掉。 */
+export function describeLeftSpeaker(change: RescriptChange, rescript: Rescript): string | null {
+  if (change.kind !== 'line' || change.before.characterId === change.after.characterId) return null;
+  const { characterId } = change.before;
+  const shot = shotOf(rescript, change.shotId);
+  const person = rescript.known.characters.find((one) => one.id === characterId);
+  const others = shot?.lines.filter(({ id }) => id !== change.lineId) ?? [];
+  if (!shot || !person || others.some((line) => line.characterId === characterId)) return null;
+  const inCast = shot.cast.some((one) => one.characterId === characterId);
+  const inAction = [person.name, ...person.aliases].some((name) => shot.action.includes(name));
+  if (!inCast && !inAction) return null;
+  const where = [...(inCast ? ['出场的人'] : []), ...(inAction ? ['动作'] : [])].join('和');
+  return `${person.name}还写在${where}里。不再需要时，换好之后请到镜头里去掉`;
 }
 
 export const scriptName = ({ name, order }: { name: string; order: number }) =>
