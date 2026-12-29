@@ -209,6 +209,7 @@ function describe(platform: Platform, built: Built): string {
     package_bytes: built.bytes,
     package_kb: built.installedKb,
     node_url: node?.url,
+    node_mirrors: tools.node.files[platform][0]?.mirrors.join(' '),
     node_sha256: node?.sha256,
     node_bytes: node?.bytes,
     node_kb: kb('node'),

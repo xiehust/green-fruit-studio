@@ -29,11 +29,13 @@ import { messageOf, Problem } from './problem.ts';
 import { signalTo, startTimeOf, waitForExit } from './processes.ts';
 import { DEFAULT_PORT, readSettings, saveSettings, serviceEnv } from './settings.ts';
 import {
+  type Leftover,
   PART_LABELS,
   type PartName,
   type PartState,
   readState,
   type State,
+  servicesIn,
   writeState,
 } from './state.ts';
 import { programVersion } from './version.ts';
@@ -72,6 +74,8 @@ export async function supervise(home: Home, { check = false } = {}): Promise<num
     port: readSettings(home).port ?? null,
     portNote: null,
     parts: {},
+    // 第一次写下状态就会盖掉上次的，所以先接着记，核对过再去掉不在了的。
+    leftovers: servicesIn(before),
     problem: null,
   };
   const publish = () => {
@@ -157,16 +161,19 @@ export async function supervise(home: Home, { check = false } = {}): Promise<num
     if (!existsSync(home.database)) {
       giveUp('database', `找不到数据库 ${home.database}。可能还没有安装好，请再执行一次安装`);
     } else {
-      const leftovers = await askLeftoversToStop(home, before);
+      const leftovers = await askLeftoversToStop(home, state.leftovers ?? []);
+      state.leftovers = leftovers.services;
+      publish();
       await mkdir(home.media, { recursive: true, mode: 0o700 });
       database.start();
       await Promise.race([database.whenReady(), aborted(stop.signal)]);
       // 上次的后台任务进程可能拿着一份已经花了钱、还没有存下的结果，等数据库好了它才能存完退出。
-      if (database.isReady && leftovers.count > 0) {
+      if (database.isReady && leftovers.services.length > 0) {
         state.waiting = '上次的后台还在等供应商回答一份已经提交的请求，等它记下来再启动';
         publish();
         await leftovers.finish();
         state.waiting = null;
+        state.leftovers = [];
         publish();
       }
       if (!stop.signal.aborted) {
@@ -288,9 +295,8 @@ export async function isStillThere(part: PartState | undefined): Promise<boolean
 /** 管理进程被强行结束之后，还留在那里的网页服务和后台任务进程。 */
 export async function findServices(state: State | null): Promise<number[]> {
   const found: number[] = [];
-  for (const name of ['worker', 'api'] as const) {
-    const part = state?.parts[name];
-    if (part && (await isStillThere(part))) found.push(part.pid);
+  for (const service of servicesIn(state)) {
+    if (await isStillThere(service)) found.push(service.pid);
   }
   return found;
 }
@@ -306,14 +312,13 @@ export async function findLeftovers(home: Home, state: State | null): Promise<nu
  * 管理进程上次被强行结束时，它管的几个可能还在。请它们停下，数据库马上停好、由我们重新启动；另外两个等数据
  * 库好了再等它们退出，因为后台任务进程可能要先把结果存进去。
  */
-async function askLeftoversToStop(home: Home, before: State | null) {
-  const services: { name: PartName; pid: number }[] = [];
-  for (const name of ['worker', 'api'] as const) {
-    const part = before?.parts[name];
-    if (!part || !(await isStillThere(part))) continue;
-    console.log(`上次的${PART_LABELS[name]}（${part.pid}）还在，请它先停下`);
-    signalTo(part.pid, 'SIGTERM');
-    services.push({ name, pid: part.pid });
+async function askLeftoversToStop(home: Home, before: readonly Leftover[]) {
+  const services: Leftover[] = [];
+  for (const service of before) {
+    if (!(await isStillThere(service))) continue;
+    console.log(`上次的${PART_LABELS[service.name]}（${service.pid}）还在，请它先停下`);
+    signalTo(service.pid, 'SIGTERM');
+    services.push(service);
   }
   const postmaster = await findPostmaster(home.database);
   if (postmaster) {
@@ -321,7 +326,7 @@ async function askLeftoversToStop(home: Home, before: State | null) {
     await stopPostmaster(postmaster);
   }
   return {
-    count: services.length,
+    services,
     async finish() {
       for (const { name, pid } of services) {
         // 后台任务进程一直等；网页服务手上没有不能丢的，太久就强行结束。

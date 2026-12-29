@@ -34,12 +34,14 @@ export async function buildWeb(out: string): Promise<string> {
 
 /**
  * Node 和 PostgreSQL 的压缩包，只下载一次，`npm ci` 会清掉。安装时用 --files 指给它。几个测试文件会同时
- * 来要，没下载完的不能写在一起，所以各自下载到自己的目录，下好了再放进来。
+ * 来要，没下载完的不能写在一起，所以各自下载到自己的目录，下好了再放进来。GitHub 上由 ci.yml 缓存这个目录。
  */
-export async function downloadedFiles(): Promise<string> {
+export async function downloadedFiles(
+  wanted: readonly ('node' | 'postgres')[] = ['node', 'postgres'],
+): Promise<string> {
   const directory = join(ROOT, 'node_modules/.cache/green-fruit/files');
   await mkdir(directory, { recursive: true });
-  for (const tool of ['node', 'postgres'] as const) {
+  for (const tool of wanted) {
     for (const file of tools[tool].files[currentPlatform()]) {
       if (existsSync(join(directory, fileNameOf(file)))) continue;
       const own = await mkdtemp(`${directory}-`);

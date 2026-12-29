@@ -275,6 +275,8 @@ else
   has_ffmpeg=''
   plan FFmpeg 'GitHub 等，见 --urls' "$ffmpeg_urls" "$ffmpeg_bytes" "$ffmpeg_kb" "$home/tools/ffmpeg"
 fi
+[ $download = 0 ] ||
+  say '  Node 和 PostgreSQL 连不上或者太慢时，自动换国内的镜像下载（npmmirror、阿里云、华为云），内容照样核对。'
 # 空的数据库，加上它写日志要用的。
 space=$((space + 102400))
 if [ -n "$from_docker" ]; then
@@ -330,41 +332,82 @@ say '核对程序的压缩包'
 [ "$(sha256_of "$package")" = "$package_sha256" ] ||
   stop "$package 的校验值不对，没有用它。可能没有下载完，或者和这个 install.sh 不是一对。请重新下载这两个文件。"
 
-# 下载到 .part，接着上次的下。核对之后才改成正式的名字。
-fetch() {
-  failed=''
-  given=''
-  target=$home/downloads/${1##*/}
-  if [ -n "$files" ] && [ -f "$files/${1##*/}" ]; then
-    cp "$files/${1##*/}" "$target.part" || stop '复制不了，可能是磁盘满了。请腾出一些空间，再执行一次会接着装。'
-    given=1
+# 从 $1 下载，接着上次的下。$2 不为空时后面还有地址可以换：太忙、太慢都不等。最后一个再慢也等。
+get() {
+  if command -v curl >/dev/null 2>&1; then
+    if [ -n "$2" ]; then set -- "$1" 20000 0; else set -- "$1" 1 3; fi
+    curl -fL --proto '=https' --retry "$3" --retry-max-time 60 --connect-timeout 30 \
+      --speed-time 60 --speed-limit "$2" --progress-bar -C - -o "$target.part" "$1"
+  elif command -v wget >/dev/null 2>&1; then
+    wget --https-only --tries=2 -c -T 60 -O "$target.part" "$1"
   else
-    say "下载 ${1##*/}（$(megabytes "$3")）"
-    if command -v curl >/dev/null 2>&1; then
-      curl -fL --proto '=https' --retry 3 --connect-timeout 30 --speed-time 60 --speed-limit 1 \
-        --progress-bar -C - -o "$target.part" "$1" || failed=1
-    elif command -v wget >/dev/null 2>&1; then
-      wget --https-only -c -T 60 -O "$target.part" "$1" || failed=1
-    else
-      stop '这台机器上没有 curl，也没有 wget，下载不了。'
+    stop '这台机器上没有 curl，也没有 wget，下载不了。'
+  fi
+}
+# 用法：fetch '几个地址，先试前面的' 校验值 大小。下载到 .part，核对之后才改成正式的名字。
+fetch() {
+  name=${1%% *}
+  name=${name##*/}
+  target=$home/downloads/$name
+  is_right() { [ "$(sha256_of "$target.part" 2>/dev/null)" = "$1" ]; }
+  if [ -n "$files" ] && [ -f "$files/$name" ]; then
+    cp "$files/$name" "$target.part" || stop '复制不了，可能是磁盘满了。请腾出一些空间，再执行一次会接着装。'
+    if ! is_right "$2"; then
+      rm -f "$target.part"
+      stop "$files/$name 的内容不对，没有用它。请重新下载这个文件，放回去再试。"
     fi
+    mv "$target.part" "$target"
+    return
+  fi
+  say "下载 $name（$(megabytes "$3")）"
+  left=$1
+  while :; do
+    url=${left%% *}
+    left=${left#"$url"}
+    left=${left# }
+    resumed=''
+    [ ! -s "$target.part" ] || resumed=1
+    failed=''
+    get "$url" "$left" || failed=$?
     # 上次已经下完、只差核对时，有的网站会回答没有更多内容，所以以校验值为准。
-    if [ -n "$failed" ] && [ "$(sha256_of "$target.part" 2>/dev/null)" != "$2" ]; then
-      stop "下载 ${1##*/} 时断了。已经下载的留着，再执行一次会接着下。
-一直连不上时，可以在别的电脑上下载好，放进一个目录，用 --files 指给它：$1"
+    if is_right "$2"; then break; fi
+    [ -z "$failed" ] || [ ! -f "$target.part" ] || [ "$(wc -c <"$target.part")" -lt "$3" ] || failed=''
+    if [ -z "$failed" ]; then
+      # 下完了但是不对。前面那一段可能是坏的，从头再来一次。
+      rm -f "$target.part"
+      if [ -n "$resumed" ]; then
+        get "$url" "$left" || failed=$?
+        if is_right "$2"; then break; fi
+        [ -n "$failed" ] || rm -f "$target.part"
+      fi
     fi
-  fi
-  if [ "$(sha256_of "$target.part")" != "$2" ]; then
-    rm -f "$target.part"
-    [ -z "$given" ] || stop "$files/${1##*/} 的内容不对，没有用它。请重新下载这个文件，放回去再试。"
-    stop "${1##*/} 的内容不对，已经删掉，没有用它。请换个网络再试一次。"
-  fi
+    # curl 的 22 和 wget 的 8 是网站回答了错误，curl 的 28 是超时或者太慢。
+    case $failed in
+      '') why='内容不对，已经删掉' ;;
+      8 | 22) why='网站没有给，可能是太忙' ;;
+      28) why='太慢，或者太久没有收到内容' ;;
+      *) why='连不上，或者中途断了' ;;
+    esac
+    if [ -n "$left" ]; then
+      next=${left%% *}
+      next=${next#https://}
+      say "换一个地址下载：${next%%/*}（前一个$why）"
+    elif [ -n "$failed" ]; then
+      again='再执行一次会重新下载'
+      [ ! -s "$target.part" ] || again='已经下载的留着，再执行一次会接着下'
+      stop "下载 $name 没有成功：$why。$again。
+一直连不上时，可以在别的电脑上下载好，放进一个目录，用 --files 指给它。几个地址都一样：
+$(printf '%s\n' $1)"
+    else
+      stop "$name 的内容不对，已经删掉，没有用它。请换个网络再试一次。"
+    fi
+  done
   mv "$target.part" "$target"
 }
 
 # 先解到旁边，全部做好才改成正式的名字，中途断了不会把一半当成好的。
 if [ ! -e "$node_home" ]; then
-  fetch "$node_url" "$node_sha256" "$node_bytes"
+  fetch "$node_url $node_mirrors" "$node_sha256" "$node_bytes"
   rm -rf "$node_home.unfinished"
   mkdir -p "$node_home.unfinished"
   top=${node_url##*/}

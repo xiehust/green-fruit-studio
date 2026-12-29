@@ -300,7 +300,7 @@ test.concurrent('下载到一半断了，再执行一次接着下、接着装', 
   const user = join(directory, 'resume');
   const [node] = tools.node.files[currentPlatform()];
   const name = node?.url.split('/').at(-1) as string;
-  // 只放 PostgreSQL，Node 要下载。假的 curl 第一次写一半就断，第二次照 -C - 接着写。
+  // 只放 PostgreSQL，Node 要下载。假的 curl 写一半就断，换了地址也连不上；第二次执行时照 -C - 接着写。
   const some = join(directory, 'only-postgres');
   await mkdir(some);
   for (const file of readdirSync(files)) {
@@ -312,11 +312,15 @@ test.concurrent('下载到一半断了，再执行一次接着下、接着装', 
 had=$(wc -c <"$out" 2>/dev/null || echo 0)
 echo "$1 $had" >>"${directory}/asked"
 if [ "$had" = 0 ]; then head -c 1000000 "${join(files, name)}" >"$out"; exit 56; fi
+[ -e "${directory}/online" ] || exit 7
 tail -c +$((had + 1)) "${join(files, name)}" >>"$out"`,
   );
   const args = ['--yes', '--files', some, '--username', 'owner'];
   const first = await install(user, args, { bin, input: `${PASSWORD}\n` });
   expect([first.code, first.output]).toEqual([1, expect.stringContaining('再执行一次会接着下')]);
+  const [mirror] = node?.mirrors ?? [];
+  expect(first.output).toContain(`几个地址都一样：\n${node?.url}\n${mirror}\n`);
+  await writeFile(join(directory, 'online'), '');
   const home = homeAt(join(user, '.green-fruit'));
   expect(readdirSync(home.tools)).toEqual([]);
   // 解压到一半断电留下的。
@@ -324,9 +328,52 @@ tail -c +$((had + 1)) "${join(files, name)}" >>"$out"`,
   const second = await install(user, args, { bin, input: `${PASSWORD}\n` });
   expect(second.code, second.output).toBe(0);
   expect(readFileSync(join(directory, 'asked'), 'utf8')).toBe(
-    `${node?.url} 0\n${node?.url} 1000000\n`,
+    `${node?.url} 0\n${mirror} 1000000\n${node?.url} 1000000\n`,
   );
   expect(readdirSync(home.programs).toSorted()).toEqual([VERSION, 'current']);
+});
+
+test.concurrent('官方的说太忙时换镜像；从镜像来的不对，也不用', async () => {
+  const [node] = tools.node.files[currentPlatform()];
+  const name = node?.url.split('/').at(-1) as string;
+  const some = join(directory, 'only-postgres-too');
+  await mkdir(some);
+  for (const file of readdirSync(files)) {
+    if (file !== name) await copyFile(join(files, file), join(some, file));
+  }
+  // 429 时 curl -f 的结果是 22。
+  const fake = (mirrored: string) => `while [ $# -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done
+case $1 in https://nodejs.org/*) exit 22 ;; esac
+${mirrored} >"$out"`;
+  const args = ['--yes', '--files', some, '--username', 'owner'];
+  const good = await install(join(directory, 'mirrored'), args, {
+    bin: await brokenNetwork('mirror-bin', fake(`cat "${join(files, name)}"`)),
+    input: `${PASSWORD}\n`,
+  });
+  expect(good.code, good.output).toBe(0);
+  expect(good.output).toContain(
+    '换一个地址下载：cdn.npmmirror.com（前一个网站没有给，可能是太忙）',
+  );
+
+  const user = join(directory, 'bad-mirror');
+  const bad = await install(user, args, {
+    bin: await brokenNetwork('bad-mirror-bin', fake('echo bad')),
+  });
+  expect([bad.code, bad.output]).toEqual([1, expect.stringContaining('内容不对，已经删掉')]);
+
+  // 反过来，官方的不对、已经删掉，镜像又太忙：不能说还留着。
+  const none = await install(user, args, {
+    bin: await brokenNetwork(
+      'nothing-left-bin',
+      `while [ $# -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done
+case $1 in https://nodejs.org/*) echo bad >"$out" ;; *) exit 22 ;; esac`,
+    ),
+  });
+  expect(none.output).toContain('（前一个内容不对，已经删掉）');
+  expect(none.output).toContain('可能是太忙。再执行一次会重新下载');
+  expect(none.output).not.toContain('留着');
+  const home = homeAt(join(user, '.green-fruit'));
+  expect([readdirSync(home.downloads), readdirSync(home.tools)]).toEqual([[], []]);
 });
 
 test.concurrent('下载来的内容不对时删掉，不用它', async () => {
