@@ -1,5 +1,4 @@
 import type { Database, WorksTable } from '@green-fruit/db';
-import { DEFAULT_VIDEO_MODEL_ID } from '@green-fruit/models';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   newWorkInputSchema,
@@ -12,7 +11,7 @@ import { type Kysely, type Selectable, sql } from 'kysely';
 import { z } from 'zod';
 import { currentUser } from '../access.ts';
 import { ApiError } from '../errors.ts';
-import { requireVideoModel } from '../video-models.ts';
+import { readVideoDefault, requireVideoModel } from '../video-models.ts';
 import { readWorkSummary } from '../work-summary.ts';
 
 const paramsSchema = z.object({ id: z.uuid() });
@@ -68,6 +67,8 @@ export function workRoutes(
     const before = await findExisting();
     if (before) return toWork(before);
     if (input.videoModel) await requireVideoModel(db, runtime, input.videoModel);
+    // 没有写明时照整个 studio 的默认。它现在用不了也照样记下，生成时会说明原因，不悄悄换成模拟的。
+    const video = input.videoModel ? input : await readVideoDefault(db);
     const created = await db
       .insertInto('works')
       .values({
@@ -77,8 +78,8 @@ export function workRoutes(
         style_type: input.styleType,
         style_description: input.styleDescription,
         budget_limit_cents: input.budgetLimitCents ?? null,
-        video_model: input.videoModel ?? DEFAULT_VIDEO_MODEL_ID,
-        video_mode: input.videoMode,
+        video_model: video.videoModel,
+        video_mode: input.videoMode ?? video.videoMode,
         save_id: input.requestId,
       })
       .onConflict((conflict) => conflict.column('request_id').doNothing())

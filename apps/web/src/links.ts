@@ -1,4 +1,5 @@
 import type { HomeTodo, WorkPosition } from '@green-fruit/shared';
+import type { ModelKind } from './models/kinds.ts';
 
 /**
  * 剧本页。scriptEpisodeId 是导入后那一集自己的编号；不写时打开最近导入的那份里第一个还没确认的集。
@@ -6,9 +7,8 @@ import type { HomeTodo, WorkPosition } from '@green-fruit/shared';
 export const scriptPath = (workId: string, scriptEpisodeId?: string | null) =>
   `/works/${workId}/script${scriptEpisodeId ? `?episode=${scriptEpisodeId}` : ''}`;
 
-/** 去设置文字模型，设置好之后能回到剧本的这一集。只有管理员能打开。 */
-export const modelSettingsPath = (workId: string, scriptEpisodeId?: string | null) =>
-  `/models?from=${scriptPath(workId, scriptEpisodeId)}`;
+/** 去设置某一类模型，设置好之后能回到 from。只有管理员能打开。能回哪些页面见 returnPath。 */
+export const modelSettingsPath = (kind: ModelKind, from: string) => `/models/${kind}?from=${from}`;
 
 /** 上次停下的地方。为 null 时还没有剧本，要打开导入对话框。 */
 export function positionPath(workId: string, position: WorkPosition): string | null {

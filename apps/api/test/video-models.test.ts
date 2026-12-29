@@ -2,6 +2,7 @@ import { transitions } from '@green-fruit/jobs';
 import { findVideoModel, type VideoModel } from '@green-fruit/models';
 import { checkVideoModel, modelRuntimeFromEnv } from '@green-fruit/models/sand-ai';
 import type {
+  ModelSettings,
   Provider,
   SegmentPreview,
   VideoModelOption,
@@ -111,6 +112,65 @@ test('作品选默认模型和方式，生成段可以另选；不能用的、�
   expect((await me.preview(shot)).videoModel).toBe('simulated:MiniMax-H3');
   await patchSegment(null);
   expect((await me.preview(shot)).videoModel).toBe('magi-2');
+});
+
+test('整个 studio 的默认：新作品照它来，已有的不变；写明了的以写明的为准', async () => {
+  const settings = async () => (await me.send('GET', '/api/model-settings')).json<ModelSettings>();
+  const setDefault = async (changes: object) => {
+    const { version } = (await settings()).videoDefault;
+    return me.send('PATCH', '/api/video-default', { body: change(version, changes) });
+  };
+  const newWork = (changes: object = {}) =>
+    me.post<Work>('/api/works', {
+      requestId: crypto.randomUUID(),
+      name: '青果',
+      aspectRatio: '9:16',
+      styleType: 'anime',
+      styleDescription: '',
+      ...changes,
+    });
+  const videoOf = ({ videoModel, videoMode }: Work) => [videoModel, videoMode];
+
+  const old = await newWork();
+  expect(videoOf(old)).toEqual(['simulated:MiniMax-H3', 'batch']);
+  // 和作品里一样，现在用不了的、不认识的都不能选。
+  expect((await setDefault({ videoModel: 'magi-2' })).statusCode).toBe(409);
+  expect((await setDefault({ videoModel: 'nonsense' })).statusCode).toBe(400);
+  expect((await setDefault({})).statusCode).toBe(400);
+
+  const saved = await addProvider();
+  const set = await setDefault({ videoModel: 'magi-2', videoMode: 'realtime' });
+  expect(set.json()).toMatchObject({ videoModel: 'magi-2', videoMode: 'realtime', version: 2 });
+  // 看着旧的内容改，不会覆盖。
+  const stale = await me.send('PATCH', '/api/video-default', {
+    body: change(1, { videoMode: 'batch' }),
+  });
+  expect([stale.statusCode, stale.json().latest.videoMode]).toEqual([409, 'realtime']);
+
+  // 普通成员新建的也一样。
+  const member = settingsClient(await studio.signedIn('member', 'member'));
+  const body = { ...(await newWork()), requestId: crypto.randomUUID() };
+  expect(videoOf(body)).toEqual(['magi-2', 'realtime']);
+  const { name, aspectRatio, styleType, styleDescription, requestId } = body;
+  const theirs = await member.post<Work>('/api/works', {
+    ...{ name, aspectRatio, styleType, styleDescription, requestId },
+  });
+  expect(videoOf(theirs)).toEqual(['magi-2', 'realtime']);
+  expect(videoOf(await newWork({ videoModel: 'simulated:magi-2' }))).toEqual([
+    'simulated:magi-2',
+    'batch',
+  ]);
+  expect(videoOf((await me.send('GET', `/api/works/${old.id}`)).json())).toEqual(videoOf(old));
+  expect((await settings()).works.find(({ id }) => id === old.id)).toEqual({
+    id: old.id,
+    name: '青果',
+    videoModel: 'simulated:MiniMax-H3',
+    videoMode: 'batch',
+  });
+
+  // 供应商停用之后仍然照默认的来，不悄悄换成模拟的。
+  await me.post(`/api/providers/${saved.id}/disable`);
+  expect(videoOf(await newWork())).toEqual(['magi-2', 'realtime']);
 });
 
 test('另选模型不影响正在写的站位；在别处换过时不覆盖，重复提交没有关系', async () => {

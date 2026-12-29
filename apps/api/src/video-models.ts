@@ -10,6 +10,7 @@ import {
 import { checkVideoModel, type ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   VIDEO_MODE_LABELS,
+  type VideoDefault,
   type VideoModelOption,
   type VideoModeOption,
 } from '@green-fruit/shared';
@@ -27,6 +28,17 @@ export async function readVideoDefaults(db: Kysely<Database>, workId: string) {
   return { videoModel: findVideoModel(video_model) ?? fallback, videoMode: video_mode };
 }
 
+/** 新建和导入的作品用哪个视频模型、哪种方式。 */
+export async function readVideoDefault(db: Kysely<Database>): Promise<VideoDefault> {
+  const row = await db.selectFrom('video_default').selectAll().executeTakeFirstOrThrow();
+  return {
+    videoModel: row.video_model,
+    videoMode: row.video_mode,
+    version: row.version,
+    saveId: row.save_id,
+  };
+}
+
 /** 全部视频模型，以及现在能不能选。 */
 export const readVideoModels = (
   db: Kysely<Database>,
@@ -41,6 +53,7 @@ export const readVideoModels = (
         id: videoModelId(model),
         label: model.label,
         simulated: model.simulated,
+        protocol: model.protocol,
         minSeconds,
         maxSeconds,
         maxImages,
