@@ -1,9 +1,10 @@
 import type { EpisodeRescripts, Rescript, WorkScripts } from '@green-fruit/shared';
 import { FileUp } from 'lucide-react';
-import { useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router';
+import { useEffect, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
+import { onWrite } from '../api.ts';
 import { LoadedView } from '../LoadedView.tsx';
-import { canvasPath, comparePath, scriptPath } from '../links.ts';
+import { canvasPath, comparePath, type RescriptState, scriptPath } from '../links.ts';
 import { ImportDialog } from '../script/ImportDialog.tsx';
 import { Page } from '../shell/Page.tsx';
 import { useEnterWork } from '../shell/place.tsx';
@@ -24,19 +25,33 @@ export function RescriptPage() {
   const episodeId = params.get('of') ?? '';
   const to = params.get('to');
   useEnterWork(workId, episodeId || undefined);
-  const { state, reload } = useLoad<WorkScripts>(
-    `/api/works/${encodeURIComponent(workId)}/scripts`,
-  );
+  const url = `/api/works/${encodeURIComponent(workId)}/scripts`;
+  const { state, reload } = useLoad<WorkScripts>(url);
   return (
     <LoadedView state={state} reload={reload}>
-      {(scripts) =>
-        to ? (
-          <Comparison key={`${episodeId}:${to}`} episodeId={episodeId} to={to} scripts={scripts} />
-        ) : (
-          <History key={episodeId} episodeId={episodeId} scripts={scripts} />
-        )
-      }
+      {(loaded) => <Scripts url={url} loaded={loaded} episodeId={episodeId} to={to} />}
     </LoadedView>
+  );
+}
+
+/** 换好、撤销、导入之后，哪一份正在用会变，所以写过之后重新读取。 */
+function Scripts({
+  url,
+  loaded,
+  episodeId,
+  to,
+}: {
+  url: string;
+  loaded: WorkScripts;
+  episodeId: string;
+  to: string | null;
+}) {
+  const { latest: scripts, refresh } = useLatest(loaded, url);
+  useEffect(() => onWrite(() => void refresh()), [refresh]);
+  return to ? (
+    <Comparison key={`${episodeId}:${to}`} episodeId={episodeId} to={to} scripts={scripts} />
+  ) : (
+    <History key={episodeId} episodeId={episodeId} scripts={scripts} />
   );
 }
 
@@ -97,8 +112,16 @@ function HistoryView({
   scripts: WorkScripts;
 }) {
   const { latest, refresh } = useLatest(loaded, url);
-  const [importing, setImporting] = useState(false);
   const { episode, records } = latest;
+  /** 从别处点“换剧本”过来的，直接打开；以前换过的，先看得到记录。只在来的那一次，刷新和后退不算。 */
+  const { state } = useLocation() as { state: RescriptState | null };
+  const [importing, setImporting] = useState(
+    state?.isImporting === true && loaded.records.length === 0,
+  );
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (state?.isImporting) void navigate(comparePath(work.id, episode.id), { replace: true });
+  }, [state, navigate, work.id, episode.id]);
   const others = scripts.flatMap((script) =>
     script.episodes
       .filter((one) => one.usedBy !== episode.id)

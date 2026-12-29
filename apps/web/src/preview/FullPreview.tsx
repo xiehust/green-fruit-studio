@@ -13,7 +13,7 @@ import {
 import { useLocation } from 'react-router';
 import { PageBoundary } from '../shell/PageBoundary.tsx';
 import { EpisodePreview } from './EpisodePreview.tsx';
-import type { PreviewPlayer } from './player.ts';
+import type { PreviewPlayer, ShotPlace } from './player.ts';
 
 interface FullRequest {
   episodeId: string;
@@ -58,7 +58,7 @@ export function FullPreviewProvider({ children }: { children: ReactNode }) {
   const [request, setRequest] = useState<FullRequest | null>(null);
   const attached = useRef(new Set<PagePreview>());
   /** 全屏里看到了哪里。还没读到内容时为 null，这时关掉不能动页面里的那个。 */
-  const seen = useRef<number | null>(null);
+  const seen = useRef<ShotPlace | null>(null);
   const onPageOf = useCallback(
     (episodeId: string) => [...attached.current].findLast((one) => one.episodeId === episodeId),
     [],
@@ -83,7 +83,7 @@ export function FullPreviewProvider({ children }: { children: ReactNode }) {
   }, []);
   const finish = () => {
     // 停在看到的地方。页面选中的不变，要去那个镜头再点“去这个镜头”。
-    if (request && seen.current !== null) onPageOf(request.episodeId)?.player.seek(seen.current);
+    if (request && seen.current) onPageOf(request.episodeId)?.player.seekTo(seen.current);
     close();
   };
   /** 按钮的说明正显示着时，Esc 默认只收起说明，要再按一次。这里一次就关掉。 */
@@ -116,8 +116,8 @@ export function FullPreviewProvider({ children }: { children: ReactNode }) {
                   currentShotId={null}
                   startMs={request.startMs}
                   onShotChange={() => {}}
-                  onPosition={(ms) => {
-                    seen.current = ms;
+                  onPosition={(place) => {
+                    seen.current = place;
                   }}
                   onCollapse={finish}
                   variant="full"

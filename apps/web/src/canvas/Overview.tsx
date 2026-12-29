@@ -19,7 +19,7 @@ import {
 import { Fragment } from 'react';
 import { Link } from 'react-router';
 import { BudgetMissing } from '../BudgetSummary.tsx';
-import { attentionPath, comparePath, episodeShotsPath, shotPagePath } from '../links.ts';
+import { attentionPath, comparePath, episodeShotsPath, IMPORTING, shotPagePath } from '../links.ts';
 import { describeShots } from '../money.ts';
 import { STATE_TONES } from '../preview/words.ts';
 import { STAGE_LOOKS } from '../stages.ts';
@@ -39,7 +39,7 @@ interface NextStep {
   which: string;
   /** 点了之后选中哪一个。 */
   target: Target;
-  /** 要在制作过程里做的，直接展开。没填完的在右边填。 */
+  /** 要在制作过程里做的，直接展开。还不能生成的在右边看。 */
   expands: boolean;
   /** 有任务等人处理的，直接去那里，不只是选中。 */
   path: string | null;
@@ -135,7 +135,12 @@ export function Overview({
           新建、删除场和镜头
         </ButtonLink>
         {canvas.script && (
-          <ButtonLink to={comparePath(episode.work.id, episode.id)} icon={FileUp} size="small">
+          <ButtonLink
+            to={comparePath(episode.work.id, episode.id)}
+            state={IMPORTING}
+            icon={FileUp}
+            size="small"
+          >
             换剧本
           </ButtonLink>
         )}
@@ -179,7 +184,7 @@ function Step({
 const STAGE_STEPS: readonly { stage: ShotStage; text: (count: number) => string }[] = [
   { stage: 'to_select', text: (count) => `${count} 个镜头等你选候选` },
   { stage: 'expired', text: (count) => `${count} 个镜头可能过期，看要不要重做` },
-  { stage: 'incomplete', text: (count) => `${count} 个镜头没填完` },
+  { stage: 'incomplete', text: (count) => `${count} 个镜头还不能生成，看还缺什么` },
   { stage: 'no_speech', text: (count) => `${count} 个镜头还没有配音` },
   { stage: 'not_generated', text: (count) => `${count} 个镜头可以生成视频了` },
 ];

@@ -51,6 +51,8 @@ const GAP = 14;
 /** 画面下面的时间、模型、花费和按钮。 */
 const BELOW = { wide: 58, narrow: 96 };
 const NARROW = 240;
+/** 算画面多大时，下面多留的一点。 */
+const SPARE = 24;
 /** 左边的定稿。 */
 const REFERENCES = 128;
 
@@ -151,10 +153,11 @@ export function Compare({
     ((shown[0]?.shots.length ?? 0) > 1 ? 16 : 0);
   const ratio = candidates[0]?.aspectRatio === '16:9' ? 16 / 9 : 9 / 16;
   const width = room.width - REFERENCES - GAP - 48;
+  const height = Math.max(270, room.height - 184 - above);
   const tiles = (below: number) =>
     fitTiles({
       width,
-      height: Math.max(270, room.height - 184 - above),
+      height,
       count: Math.max(1, view === 'overlay' ? 1 : shown.length),
       ratio,
       gap: GAP,
@@ -208,7 +211,11 @@ export function Compare({
             <PausedJobs jobs={paused} />
           </Notice>
         )}
-        <div className="compare-stage">
+        {/* 画面矮时也占满到最下面，播放那一行和“下一个要处理的”才一直在同一个地方，可以接着点。 */}
+        <div
+          className="compare-stage"
+          style={shown.length > 0 ? { minHeight: height + SPARE } : undefined}
+        >
           <References references={references} onZoom={(imageId) => setZoom({ imageId })} />
           {shown.length === 0 ? (
             <div className="nothing-yet">

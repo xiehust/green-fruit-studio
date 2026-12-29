@@ -239,14 +239,23 @@ function Ready({
   const countSave = (own: Partial<Saves> = {}) =>
     setSaves((now) => ({ ...now, ...own, count: now.count + 1 }));
   const onPicked = (videoModel: string) => countSave({ pick: { videoModel } });
-  const save = async <T,>(url: string, body: object, own: Partial<Saves> = {}): Promise<T> => {
+  /** 没收到回答的保存里填的时长，按保存的编号记。之后弄清真的存上了，才算是在这里填的。 */
+  const unanswered = useRef(new Map<string, Partial<Saves>>());
+  const save = async <T,>(
+    url: string,
+    body: { saveId: string },
+    own: Partial<Saves> = {},
+  ): Promise<T> => {
     try {
       const saved = await api<T>('PATCH', url, { body });
       countSave(own);
       return saved;
     } catch (error) {
       // 没收到回答的，可能已经存上了。没有存上的，多半是别处先改过，新的价格不是在这里改出来的，不能算。
-      if (error instanceof ApiFailure && error.uncertain) countSave();
+      if (error instanceof ApiFailure && error.uncertain) {
+        unanswered.current.set(body.saveId, own);
+        countSave();
+      }
       throw error;
     }
   };
@@ -261,6 +270,14 @@ function Ready({
       return save(`/api/shots/${loaded.shot.id}`, body, own);
     },
   });
+  const { saveId } = editor.saved;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 只在换成另一次保存的内容时看
+  useEffect(() => {
+    const own = unanswered.current.get(saveId);
+    if (!own) return;
+    unanswered.current.clear();
+    countSave(own);
+  }, [saveId]);
   const blocking = useVersionedForm<Segment, BlockingForm>({
     loaded: loaded.shot.segment,
     draft: draft?.blocking ?? undefined,

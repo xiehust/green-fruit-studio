@@ -63,7 +63,9 @@ test('从定稿到镜头：写画面和台词，说明还缺配音，看到拼�
   // 不常用的字段默认收起。
   await expect(page.getByLabel('焦距和景深')).toBeHidden();
   await openTab(page, '生成');
-  await expect(page.getByText('地点“旧站台”还没有定稿')).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: '生成视频' }).getByText('地点“旧站台”还没有定稿'),
+  ).toBeVisible();
   await openTab(page, '画面和台词');
 
   await page.getByRole('radio', { name: '近景', exact: true }).check();
@@ -105,7 +107,35 @@ test('从定稿到镜头：写画面和台词，说明还缺配音，看到拼�
     .fill('你说过会等我的，可是我等了整整三年，你一次也没有回来过。');
   await save(page);
   await openTab(page, '生成');
-  await expect(page.getByText('镜头 1 的台词要')).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: '生成视频' }).getByText('镜头 1 的台词要'),
+  ).toBeVisible();
+});
+
+test('写好了却还不能生成：列表和打开的标签里都写明缺什么，能直接去处理', async ({ page }) => {
+  const { change, create, characterId, shotId, addShot } = await openReadyShot(page, {
+    name: '缺什么',
+  });
+  const look = await create(`/api/characters/${characterId}/looks`, {
+    name: '雨衣',
+    description: '黄色雨衣',
+  });
+  await change(`/api/shots/${shotId}`, 2, { cast: [{ characterId, lookId: look.id }] });
+  await addShot({ durationMs: 3000 });
+  await page.reload();
+  const content = page.getByRole('tabpanel', { name: '画面和台词' });
+  await expect(listedShot(page, 1)).toContainText('还不能生成：造型“阿栀·雨衣”还没有定稿');
+  await expect(content).toContainText('还不能生成视频');
+  await expect(content.getByRole('link', { name: '去看造型' })).toHaveAttribute(
+    'href',
+    `/looks/${look.id}`,
+  );
+  await listedShot(page, 2).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('镜头 2');
+  await expect(listedShot(page, 2)).toContainText(
+    '还不能生成：MiniMax H3 只能生成 4 到 15 的整数秒',
+  );
+  await expect(content).toContainText('还不能生成视频');
 });
 
 test('双人对白：台词轮换说话人，站位自动展开，列出换掉的名字，能去下一个镜头', async ({ page }) => {
@@ -164,7 +194,9 @@ test('双人对白：台词轮换说话人，站位自动展开，列出换掉�
   await generate.click();
   await answer(page, '画面和台词还没有保存', '保存并继续');
   await expect(unsaved).toBeHidden();
-  await expect(page.getByText('请把时长改成 5')).toBeVisible();
+  await expect(
+    page.getByRole('region', { name: '生成视频' }).getByText('请把时长改成 5'),
+  ).toBeVisible();
   const replaced = page.getByRole('region', { name: '角色名的替换' });
   await expect(replaced).toContainText('小雨 → 人物2，共 2 处');
   await expect(replaced).toContainText('镜头 1 的动作：夜里小雨撑伞走进小雨里');
@@ -312,8 +344,13 @@ for (const [what, url] of [
     await page.getByRole('tab', { name: /^生成/ }).click();
     await answer(page, '画面和台词还没有保存', '先不保存');
     await restore();
-    await page.getByRole('tabpanel').getByRole('button', { name: '重试' }).click();
-    await expect(page.getByRole('button', { name: /^生成视频，预计/ })).toBeVisible();
+    // 网好了之后页面也会自己再读，读到了就不用点“重试”。
+    const retry = page.getByRole('tabpanel').getByRole('button', { name: '重试' });
+    await expect(async () => {
+      if (await retry.isVisible()) await retry.click({ timeout: 1000 });
+      const generate = page.getByRole('button', { name: /^生成视频，预计/ });
+      await expect(generate).toBeVisible({ timeout: 1000 });
+    }).toPass();
     await openTab(page, '画面和台词');
     await expect(action).toHaveValue('写到一半');
     await expect(page.getByRole('region', { name: '候选', exact: true })).toBeVisible();
