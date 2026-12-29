@@ -35,6 +35,7 @@ import { violatesUnique } from '../database-errors.ts';
 import { findShot } from '../episodes.ts';
 import { ApiError } from '../errors.ts';
 import { quoteSpeech, quoteVideo } from '../quotes.ts';
+import { readRetiredCandidates } from '../retired-candidates.ts';
 import { readSegment, readSegmentIn } from '../segments.ts';
 import { isSubmitted, quoteChanged, speechPending, submit } from '../submission.ts';
 import { sendMedia } from './media.ts';
@@ -342,6 +343,7 @@ const readShotJobs = (db: Kysely<Database>, shotId: string): Promise<ShotJobs> =
     const content = await readSegmentIn(snapshot, segmentId);
     return {
       ...(await readCandidates(snapshot, segmentId, content)),
+      retired: await readRetiredCandidates(snapshot, shot),
       lines: quotes.map(({ job, ...line }) => line),
       jobs: await readJobs(snapshot, { shotId: shot.id, segmentId }),
       spending: spending.get(shot.id) as SpendingByMode,

@@ -5,7 +5,7 @@ import type {
   ShotProgress,
   ShotSummary,
 } from '@green-fruit/shared';
-import { createContext, type ReactNode, useContext, useMemo } from 'react';
+import { createContext, type ReactNode, useCallback, useContext, useMemo, useState } from 'react';
 import { useBackground } from '../shell/background.ts';
 import { usePlace } from '../shell/place.tsx';
 import { lookOfShot } from '../stages.ts';
@@ -26,6 +26,9 @@ interface EpisodeShots {
   shots: ListedShot[];
   failed: boolean;
   retry: () => void;
+  /** 合成一段或拆开过几次。正在看的镜头要跟着重新读取。 */
+  regrouped: number;
+  onRegrouped: () => void;
 }
 const Context = createContext<EpisodeShots | null>(null);
 
@@ -43,13 +46,15 @@ export function EpisodeShotsProvider({ children }: { children: ReactNode }) {
     failed,
     retry,
   } = useBackground<Episode>(episodeId && `/api/episodes/${episodeId}`);
+  const [regrouped, setRegrouped] = useState(0);
+  const onRegrouped = useCallback(() => setRegrouped((count) => count + 1), []);
   const value = useMemo(() => {
     const progressOf = new Map(progress?.shots.map((shot) => [shot.shotId, shot]));
     const shots = (episode?.scenes ?? []).flatMap((scene) =>
       scene.shots.map((shot) => ({ ...shot, scene, progress: progressOf.get(shot.id) })),
     );
-    return { episodeId, episode, progress, shots, failed, retry };
-  }, [episodeId, episode, progress, failed, retry]);
+    return { episodeId, episode, progress, shots, failed, retry, regrouped, onRegrouped };
+  }, [episodeId, episode, progress, failed, retry, regrouped, onRegrouped]);
   return <Context value={value}>{children}</Context>;
 }
 

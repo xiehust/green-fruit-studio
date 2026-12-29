@@ -227,6 +227,8 @@ export interface Shot extends ShotContent, Versioned {
   previous: ShotLink | null;
   next: ShotLink | null;
   segment: Segment;
+  /** 同一场里前后各一段。没有时为 null。 */
+  neighbors: { before: NeighborSegment | null; after: NeighborSegment | null };
 }
 
 export type ShotLink = Pick<Shot, 'id' | 'number'>;
@@ -237,6 +239,14 @@ export interface Segment extends Versioned {
   blocking: string;
   /** 单独选的视频模型。null 表示用作品的默认模型。 */
   videoModel: string | null;
+  /** 这一段的镜头，按先后。多于一个时一起生成。 */
+  shots: ShotLink[];
+}
+
+/** 同一场里挨着的一段，可以和它合成一段。 */
+export interface NeighborSegment {
+  id: string;
+  shots: ShotLink[];
 }
 
 export type ShotSummary = Pick<Shot, 'id' | 'number' | 'durationMs' | 'size' | 'action'> & {
@@ -307,11 +317,11 @@ export interface NameReplacement {
   places: { where: string; sentence: string; positions: number[] }[];
 }
 
-/** 一条问题或提醒要去哪里处理。speech 是同一页的配音。 */
+/** 一条问题或提醒要去哪里处理。speech 是镜头页的配音，这时 id 是镜头的编号。 */
 export interface ProblemLink {
   text: string;
   kind: 'look' | 'location' | 'speech';
-  id: string | null;
+  id: string;
 }
 
 /** 生成段带上的一份当前定稿：出场的人各自的造型，和地点。 */

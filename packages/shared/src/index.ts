@@ -11,6 +11,7 @@ export * from './images.ts';
 export * from './jobs.ts';
 export * from './media.ts';
 export * from './providers.ts';
+export * from './regroup.ts';
 export * from './sample-script.ts';
 export * from './scene-heading.ts';
 export * from './script.ts';

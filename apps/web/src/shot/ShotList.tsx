@@ -9,6 +9,7 @@ import {
 import {
   ArrowDown,
   ArrowUp,
+  Combine,
   Ellipsis,
   Link2,
   ListChecks,
@@ -24,16 +25,21 @@ import { Link, useLocation, useNavigate } from 'react-router';
 import { api } from '../api.ts';
 import { BudgetMissing } from '../BudgetSummary.tsx';
 import { BatchDialog, type BatchDialogProps } from '../batch/BatchDialog.tsx';
+import { shotsLabel } from '../batch/words.ts';
+import { planMove } from '../canvas/moving.ts';
 import { canvasPath, episodeShotsPath } from '../links.ts';
 import { VideoThumb } from '../MediaPlayer.tsx';
 import { describeBoth } from '../money.ts';
 import { Problem } from '../Problems.tsx';
+import { RegroupDialog } from '../segment/RegroupDialog.tsx';
+import { mergeInput } from '../segment/regroup.ts';
 import { NotLoaded } from '../shell/NotLoaded.tsx';
 import { lookOfShot } from '../stages.ts';
 import { Button, IconButton } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { useConfirm } from '../ui/Dialog.tsx';
 import { Menu, MenuItem } from '../ui/Menu.tsx';
+import { notify } from '../ui/Toast.tsx';
 import { discardUnsaved, useConfirmLeave } from '../unsaved.tsx';
 import { ignoreNotFound, useAction } from '../useAction.ts';
 import { useCreate } from '../useCreate.ts';
@@ -52,7 +58,7 @@ type Batch = Pick<BatchDialogProps, 'title' | 'scope'>;
  * 选几个一起生成，都在这里。
  */
 export function ShotList() {
-  const { episodeId, episode, progress, shots, failed, retry } = useEpisodeShots();
+  const { episodeId, episode, progress, shots, failed, retry, onRegrouped } = useEpisodeShots();
   const { pathname } = useLocation();
   const currentId = /^\/shots\/([^/]+)/.exec(pathname)?.[1] ?? null;
   const [onlyTodo, setOnlyTodo] = useState(false);
@@ -61,7 +67,14 @@ export function ShotList() {
   const [dialog, setDialog] = useState<Dialog>(null);
   const [batch, setBatch] = useState<Batch | null>(null);
   const [isBatchOpen, setBatchOpen] = useState(false);
+  /** 要合成一段的，按先后。 */
+  const [merge, setMerge] = useState<ListedShot[] | null>(null);
+  const confirmLeave = useConfirmLeave();
   const { run, busy, problem } = useAction();
+  /** 合成之后，正在看的镜头要重新读取，所以写到一半的先问。 */
+  const askMerge = async (next: ListedShot[]) => {
+    if (await confirmLeave()) setMerge(next);
+  };
   const openBatch = (next: Batch) => {
     setBatch(next);
     setBatchOpen(true);
@@ -185,6 +198,7 @@ export function ShotList() {
       {chosen && (
         <ChosenBar
           shots={shots.filter((shot) => chosen.has(shot.id))}
+          onMerge={(next) => void askMerge(next)}
           onAll={() => setChosen(new Set(shown.map((shot) => shot.id)))}
           onBatch={openBatch}
           onClose={() => setChosen(null)}
@@ -200,6 +214,18 @@ export function ShotList() {
           onClose={() => setBatchOpen(false)}
           // 有写操作时，列表和进度自己会更新。
           onChanged={ignore}
+        />
+      )}
+      {merge && (
+        <RegroupDialog
+          open
+          title={`${shotsLabel(merge)} 合成一段`}
+          input={mergeInput(segmentsOf(merge))}
+          onClose={() => setMerge(null)}
+          onDone={() => {
+            setChosen(null);
+            onRegrouped();
+          }}
         />
       )}
       {episode && (
@@ -227,18 +253,34 @@ export function ShotList() {
 }
 const ignore = () => {};
 
+const segmentsOf = (shots: readonly ListedShot[]) =>
+  [...Map.groupBy(shots, (shot) => shot.segmentId)].map(([id, own]) => ({ id, shots: own }));
+
+/** 选中的能不能合成一段：同一场里挨着的，而且还不是一段。 */
+function canMerge(chosen: readonly ListedShot[], all: readonly ListedShot[]): boolean {
+  const [first] = chosen;
+  if (!first || segmentsOf(chosen).length < 2) return false;
+  const start = all.indexOf(first);
+  return chosen.every(
+    (shot, index) => shot.scene.id === first.scene.id && all[start + index] === shot,
+  );
+}
+
 function ChosenBar({
   shots,
+  onMerge,
   onAll,
   onBatch,
   onClose,
 }: {
   shots: ListedShot[];
+  onMerge: (shots: ListedShot[]) => void;
   onAll: () => void;
   onBatch: (batch: Batch) => void;
   onClose: () => void;
 }) {
-  const ids = [...new Set(shots.map((shot) => shot.segmentId))];
+  const { shots: all } = useEpisodeShots();
+  const ids = segmentsOf(shots).map(({ id }) => id);
   return (
     <section className="chosen-bar" aria-label="选中的镜头">
       <p role="status">{shots.length === 0 ? '点镜头来选' : `选了 ${shots.length} 个镜头`}</p>
@@ -257,6 +299,11 @@ function ChosenBar({
         >
           一起生成…
         </Button>
+        {canMerge(shots, all) && (
+          <Button size="small" icon={Combine} onClick={() => onMerge(shots)}>
+            合成一段…
+          </Button>
+        )}
         <Button size="small" onClick={onAll}>
           全选
         </Button>
@@ -361,7 +408,6 @@ function SceneGroup({
           isStop={shot.id === currentId || (currentId === null && index === 0 && at === 0)}
           isJoined={shots[at - 1]?.segmentId === shot.segmentId}
           chosen={chosen?.has(shot.id) ?? null}
-          siblings={scene.shots.map((one) => one.id)}
           busy={busy}
           run={run}
           onToggle={onToggle}
@@ -443,7 +489,6 @@ function Item({
   isStop,
   isJoined,
   chosen,
-  siblings,
   busy,
   run,
   onToggle,
@@ -456,7 +501,6 @@ function Item({
   isJoined: boolean;
   /** 选中了没有。null 表示不在多选。 */
   chosen: boolean | null;
-  siblings: string[];
   busy: boolean;
   run: Run;
   onToggle: (shot: ListedShot) => void;
@@ -522,9 +566,7 @@ function Item({
           {content}
         </button>
       )}
-      {chosen === null && (
-        <ShotMenu shot={shot} siblings={siblings} busy={busy} run={run} tabIndex={tabIndex} />
-      )}
+      {chosen === null && <ShotMenu shot={shot} busy={busy} run={run} tabIndex={tabIndex} />}
     </div>
   );
 }
@@ -539,13 +581,11 @@ function stateOf({ progress }: ListedShot) {
 
 function ShotMenu({
   shot,
-  siblings,
   busy,
   run,
   tabIndex,
 }: {
   shot: ListedShot;
-  siblings: string[];
   busy: boolean;
   run: Run;
   tabIndex: number;
@@ -555,7 +595,19 @@ function ShotMenu({
   const { shots, episodeId } = useEpisodeShots();
   const { pathname } = useLocation();
   const name = `镜头 ${shot.number}`;
-  const moves = useMoves(`/api/shots/${shot.id}`, siblings.indexOf(shot.id), siblings, run);
+  const own = shots.filter((one) => one.scene.id === shot.scene.id);
+  const at = own.findIndex((one) => one.id === shot.id);
+  async function move(to: number) {
+    const plan = planMove(own, shot.id, to);
+    if (!plan) return;
+    if (plan.kind === 'blocked') return notify(plan.reason, 'bad');
+    // 平常的挪动不影响别的，只有段里换先后才要先问。
+    const isInside = own.filter((one) => one.segmentId === shot.segmentId).length > 1;
+    if (isInside && !(await confirm(plan.question))) return;
+    await run('移动', () =>
+      api('POST', `/api/shots/${shot.id}/move`, { body: { after: plan.after } }),
+    );
+  }
   async function remove() {
     const confirmed = await confirm({
       title: `删除${name}？`,
@@ -593,13 +645,13 @@ function ShotMenu({
           />
         }
       >
-        {moves.up && (
-          <MenuItem icon={ArrowUp} onSelect={moves.up}>
+        {at > 0 && (
+          <MenuItem icon={ArrowUp} onSelect={() => void move(at - 1)}>
             上移{name}
           </MenuItem>
         )}
-        {moves.down && (
-          <MenuItem icon={ArrowDown} onSelect={moves.down}>
+        {at < own.length - 1 && (
+          <MenuItem icon={ArrowDown} onSelect={() => void move(at + 1)}>
             下移{name}
           </MenuItem>
         )}

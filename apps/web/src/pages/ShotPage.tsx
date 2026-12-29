@@ -1,11 +1,12 @@
 import { needsPerson } from '@green-fruit/shared';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router';
 import { JumpButton } from '../JumpButton.tsx';
 import { expiredCandidate } from '../NextSteps.tsx';
 import { Workspace } from '../shell/Page.tsx';
 import { useEnterWork } from '../shell/place.tsx';
 import { Compare, type CompareChoices } from '../shot/Compare.tsx';
+import { useEpisodeShots } from '../shot/EpisodeShots.tsx';
 import { ShotTabs } from '../shot/ShotInspector.tsx';
 import { ShotProvider, type ShotTab, useShot } from '../shot/ShotProvider.tsx';
 import type { SyncPlayer } from '../shot/sync-player.ts';
@@ -39,7 +40,15 @@ function ShotView({
   choices: CompareChoices;
   onChoices: (choices: CompareChoices) => void;
 }) {
-  const { shot, isLeaving } = useShot();
+  const { shot, isLeaving, reload } = useShot();
+  // 在左边合成了一段，这里的段和候选也跟着换。
+  const { regrouped } = useEpisodeShots();
+  const seen = useRef(regrouped);
+  useEffect(() => {
+    if (seen.current === regrouped) return;
+    seen.current = regrouped;
+    reload();
+  }, [regrouped, reload]);
   useEnterWork(shot.work.id, shot.episode.id);
   const main = useRef<HTMLDivElement>(null);
   const room = useSize(main);

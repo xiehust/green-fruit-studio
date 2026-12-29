@@ -6,6 +6,7 @@ import { JumpButton } from '../JumpButton.tsx';
 import { VideoThumb } from '../MediaPlayer.tsx';
 import { expiredCandidate } from '../NextSteps.tsx';
 import { Problem } from '../Problems.tsx';
+import { RetiredCandidates } from '../segment/RetiredCandidates.tsx';
 import { classes } from '../ui/classes.ts';
 import { EmptyState } from '../ui/EmptyState.tsx';
 import { Segmented } from '../ui/Field.tsx';
@@ -244,6 +245,7 @@ export function Compare({
         )}
         <Problem text={problem} />
         <NextShot />
+        <RetiredCandidates candidates={jobs.retired} segment={shot.segment} />
       </section>
       {zoom && (
         <Zoom

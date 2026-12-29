@@ -40,6 +40,7 @@ import { useLoad } from './useLoad.ts';
 import './shell/shell.css';
 import './pages.css';
 import './batch/batch.css';
+import './segment/segment.css';
 import './script/script.css';
 import './shot/shot.css';
 

@@ -4,6 +4,7 @@ import {
   modeOf,
   RECORDING_MODEL,
   type SpeechInput,
+  type VideoInput,
   videoModelOf,
 } from '@green-fruit/models';
 import type { Job, JobKind, JobResult, TextTokens } from '@green-fruit/shared';
@@ -43,6 +44,13 @@ export async function readJobs(
               eb.or([
                 eb('jobs.shot_id', '=', filter.shotId),
                 eb('jobs.segment_id', '=', filter.segmentId),
+                // 合成一段或拆开之前，拍过这个镜头的。
+                eb('jobs.segment_id', 'in', (inner) =>
+                  inner
+                    .selectFrom('segments')
+                    .select('segments.id')
+                    .where('retired_shots', '@>', sql<string[]>`array[${filter.shotId}]::uuid[]`),
+                ),
               ]),
             )
   ).execute();
@@ -100,6 +108,7 @@ export async function readJobs(
     canDownloadAgain: row.status === 'download_failed' || isGivenUp(row),
     whereToFindId: whereToFindId(row),
     shotNumber: row.shot_number,
+    shotNumbers: shotNumbersOf(row),
     shotId: row.shot_id,
     text: textOf(row),
     scriptEpisodeId: row.script_episode_id,
@@ -135,6 +144,11 @@ const canCancel = (row: Selectable<Database['jobs']>) =>
   (row.status === 'submitted' &&
     row.cancel_requested_at === null &&
     videoModelOf(row)?.canCancel === true);
+
+function shotNumbersOf({ kind, input, shot_number }: Selectable<Database['jobs']>): number[] {
+  if (kind === 'video') return (input as VideoInput).snapshot.shots.map(({ number }) => number);
+  return shot_number === null ? [] : [shot_number];
+}
 
 function textOf({ kind, input }: { kind: Job['kind']; input: object }): string {
   if (kind === 'speech') return (input as SpeechInput).text;

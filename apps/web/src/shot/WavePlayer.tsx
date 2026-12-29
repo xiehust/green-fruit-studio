@@ -1,10 +1,8 @@
 import { type JobResult, mediaUrl, seconds } from '@green-fruit/shared';
 import { Pause, Play } from 'lucide-react';
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
+import { useOneSound } from '../one-sound.ts';
 import { BARS, peaksOf } from './waveform.ts';
-
-/** 同时只放一句，点另一句时前一句停下。 */
-let playing: HTMLAudioElement | null = null;
 
 /** 一句配音：播放、波形和时长。拖波形能从中间听。 */
 export function WavePlayer({
@@ -44,12 +42,12 @@ export function WavePlayer({
     return () => cancelAnimationFrame(frame);
   }, [isPlaying, durationMs]);
 
+  useOneSound(isPlaying, () => audio.current?.pause());
+
   function toggle() {
     const element = audio.current;
     if (!element) return;
     if (!element.paused) return element.pause();
-    playing?.pause();
-    playing = element;
     void element.play().catch(() => {});
   }
   const source = { src: mediaUrl(mediaId), preload: 'metadata' as const };

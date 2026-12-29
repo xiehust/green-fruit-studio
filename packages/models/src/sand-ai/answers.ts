@@ -2,6 +2,7 @@ import { MAGI_2 } from '../magi-2.ts';
 import { NotConnectedError, RefusedError } from '../text/connection.ts';
 import {
   type MaterialFile,
+  NeedsTopUpError,
   type QueryContext,
   RateLimitedError,
   RejectedError,
@@ -117,10 +118,14 @@ const toPart = (role: MaterialFile['role'], assetId: string) => {
   throw new RejectedError('MAGI-2 的这个接口不支持首帧和尾帧');
 };
 
+const TOP_UP =
+  'Sand.ai 账户余额不足，先停在这里，没有交上去，也没有扣费。充值之后几分钟内会自动继续；不想等可以取消';
+
 /** 建任务时的错误。4xx 都是在建任务之前拒绝的；5xx 时官方要求不要自动重发。 */
 export function submitError(answer: Answer): Error {
   const { status } = answer;
   if (status === 429) return new RateLimitedError(describe(answer));
+  if (answer.code === 'insufficient_credits') return new NeedsTopUpError(TOP_UP);
   if (status >= 400 && status < 500 && status !== 408) return new RejectedError(describe(answer));
   return new Error(describe(answer));
 }
@@ -128,7 +133,8 @@ export function submitError(answer: Answer): Error {
 /** 上传时还没有建任务，所以除了内容本身有问题，都可以过一会儿再试。 */
 export function uploadError(answer: Answer): Error {
   const { status } = answer;
-  const isTemporary = status === 429 || status === 408 || status >= 500;
+  if (status === 429) return new RateLimitedError(describe(answer));
+  const isTemporary = status === 408 || status >= 500;
   return isTemporary ? new RetryLaterError(describe(answer)) : new RejectedError(describe(answer));
 }
 

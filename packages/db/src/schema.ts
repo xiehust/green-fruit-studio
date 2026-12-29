@@ -193,6 +193,8 @@ export interface SegmentsTable {
   blocking: Generated<string>;
   /** 单独选的视频模型。null 表示用作品的默认模型。 */
   video_model: string | null;
+  /** 合成一段或拆开之后，不再用的段原来的镜头，按先后。正在用的为 null。 */
+  retired_shots: ColumnType<string[] | null, string[] | null | undefined>;
   version: Generated<number>;
   save_id: string;
   created_at: CreatedAt;

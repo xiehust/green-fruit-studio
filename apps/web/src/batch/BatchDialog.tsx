@@ -267,7 +267,9 @@ function Footer({
     if (!fingerprint) return;
     const chosen = quote.items.filter(({ included }) => included);
     const realItem = chosen.find(({ video }) => video && !video.simulated);
-    const warned = chosen.filter(({ video, warnings }) => !video?.simulated && warnings.length > 0);
+    const warned = chosen.filter(
+      ({ video, warnings }) => video && !video.simulated && warnings.length > 0,
+    );
     const [first] = warned;
     const risks = first
       ? `有 ${warned.length} 段要注意，例如镜头 ${first.shots[0]?.number}：${first.warnings[0]}。`
@@ -332,8 +334,7 @@ function Footer({
           {!fingerprint && <p className="muted">没有要做的。</p>}
           {submitMinutes !== null && (
             <p className="muted">
-              供应商限制每分钟提交几次，全部交上去大约要 {submitMinutes} 分钟，之前都可以取消；
-              交上去之后不能取消。
+              {`供应商限制每分钟提交几次，全部交上去大约要 ${submitMinutes} 分钟。还没交的可以取消，交上去之后不能取消。`}
             </p>
           )}
         </div>

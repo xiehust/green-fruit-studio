@@ -14,7 +14,7 @@ import { readCandidates } from '../candidates.ts';
 import { findShot } from '../episodes.ts';
 import { ApiError } from '../errors.ts';
 import { readEpisodeProgress } from '../progress.ts';
-import { readSegment } from '../segments.ts';
+import { findSegment, readSegment } from '../segments.ts';
 import { idParamsSchema } from './settings.ts';
 
 /** 候选的选用，以及“没影响，继续用”。都不删除候选，也不会重新生成。 */
@@ -51,6 +51,8 @@ export function candidateRoutes(
           .forNoKeyUpdate()
           .executeTakeFirst();
         if (!owner) throw new ApiError(404, 'not_found', `这个${label}已经不在了，请刷新`);
+        // 合成一段或拆开之前的候选，拍的镜头和现在的段不一样。
+        if (kind === 'video') await findSegment(trx, id);
         const current = await trx
           .selectFrom('selections')
           .select('job_id')
@@ -131,6 +133,7 @@ async function readFreshness(
 ): Promise<(Freshness & { detected: DetectedChange[] }) | undefined> {
   if (job.segment_id) {
     const content = await readSegment(db, job.segment_id);
+    if (content.shots.length === 0) return undefined;
     const { candidates, detected } = await readCandidates(db, job.segment_id, content);
     return withDetected(candidates, detected);
   }

@@ -60,6 +60,8 @@ interface ShotContext {
   /** 重新读取任务和报价，返回有没有真的读到。 */
   read: () => Promise<boolean>;
   refresh: () => Promise<void>;
+  /** 连镜头一起重新读取，表单也从头开始。 */
+  reload: () => void;
   /** 正在换到另一个镜头，眼前的还是上一个。 */
   isLeaving: boolean;
   tab: ShotTab;
@@ -88,7 +90,11 @@ export function ShotProvider({ shotId, ...props }: Props) {
   // 换镜头时先留着上一个，读好了再一起换过来，不会闪一下空白。这时它不接受操作。
   const isLeaving = state.status === 'loading';
   const data = state.status === 'ready' ? state.data : isLeaving ? latest : null;
-  if (data) return <Ready key={data.shot.id} {...props} loaded={data} isLeaving={isLeaving} />;
+  if (data) {
+    // 合成一段或拆开之后，站位和候选都换了，重新来过。
+    const key = `${data.shot.id} ${data.shot.segment.id}`;
+    return <Ready key={key} {...props} loaded={data} isLeaving={isLeaving} reload={reload} />;
+  }
   return (
     <LoadedView state={state} reload={reload}>
       {() => null}
@@ -99,6 +105,7 @@ export function ShotProvider({ shotId, ...props }: Props) {
 function Ready({
   loaded,
   isLeaving,
+  reload,
   tab,
   onTab,
   children,
@@ -106,6 +113,7 @@ function Ready({
   loaded: ShotData;
   /** 正在换到另一个镜头。 */
   isLeaving: boolean;
+  reload: () => void;
 }) {
   const { characters, models } = loaded;
   /** 每次保存后加 1，重新检查。 */
@@ -157,6 +165,7 @@ function Ready({
     stale,
     read,
     refresh,
+    reload,
     isLeaving,
     tab,
     openTab,

@@ -131,6 +131,8 @@ export const startSubmitting = (
     to: 'submitting',
     message: '正在提交给供应商',
     set: {
+      problem: '',
+      provider_status: null,
       resubmit_until: repeatable ? after(repeatable.forMs) : null,
       vendor_account: account ?? null,
     },
@@ -235,20 +237,53 @@ export const markUnknown = (db: Db, id: string, reason: string) =>
     set: { problem: reason, resubmit_until: null },
   });
 
-/** 确定这一次没有执行，例如太频繁：回到排队，过一会儿自动再交。预算一直占着。 */
-export const returnToQueue = (db: Db, sent: Sent, reason: string, delayMs: number) =>
+/**
+ * 确定这一次没有执行，例如太频繁：回到排队，过一会儿自动再交。预算一直占着。
+ * paused：要人先处理，例如充值，所以标成暂停，提醒他。
+ */
+export const returnToQueue = (
+  db: Db,
+  sent: Sent,
+  reason: string,
+  delayMs: number,
+  { paused = false } = {},
+) =>
   writeBack(db, sent, {
     from: ['submitting'],
     to: 'queued',
-    message: `这次没有提交成，过一会儿自动再试：${reason}`,
+    message: paused ? reason : `这次没有提交成，过一会儿自动再试：${reason}`,
     set: {
       resubmit_until: null,
       vendor_account: null,
-      problem: `还没有提交，会自动再试：${reason}`,
+      problem: paused ? reason : `还没有提交，会自动再试：${reason}`,
+      provider_status: paused ? 'paused' : null,
       attempts: sql<number>`attempts + 1`,
       next_attempt_at: after(delayMs),
     },
   });
+
+/**
+ * 同一个供应商其余还在排队的，也先等这么久再交：这时交上去结果一样，还会让供应商觉得太频繁。
+ * paused 是要人先处理的原因，写在每一个上面；只是太频繁时不写。
+ */
+export async function holdQueue(
+  db: Db,
+  { id, provider_id }: Pick<Selectable<Database['jobs']>, 'id' | 'provider_id'>,
+  delayMs: number,
+  paused?: string,
+) {
+  if (!provider_id) return;
+  await db
+    .updateTable('jobs')
+    .set({
+      next_attempt_at: sql<Date>`greatest(next_attempt_at, ${after(delayMs)})`,
+      ...(paused ? { problem: paused, provider_status: 'paused' as const } : {}),
+    })
+    .where('provider_id', '=', provider_id)
+    .where('status', '=', 'queued')
+    .where('id', '<>', id)
+    .execute();
+}
 
 /** 确定没有结果，也没有扣费：供应商拒绝、生成失败、审核不通过，或者素材准备不了。 */
 export const fail = (db: Db, sent: Sent, reason: string) =>
@@ -751,7 +786,7 @@ export const cancelQueued = (db: Db, id: string, userId: string) =>
     from: ['queued'],
     to: 'cancelled',
     message: '提交前取消，已释放预算',
-    set: RELEASED,
+    set: { ...RELEASED, provider_status: null },
     userId,
   });
 
@@ -760,7 +795,7 @@ export const cancelQueuedOf = (db: Db, requestId: string, userId: string): Promi
   db.transaction().execute(async (trx) => {
     const rows = await trx
       .updateTable('jobs')
-      .set({ ...RELEASED, status: 'cancelled' })
+      .set({ ...RELEASED, provider_status: null, status: 'cancelled' })
       .where('request_id', '=', requestId)
       .where('status', '=', 'queued')
       .returning(['id', 'work_id'])

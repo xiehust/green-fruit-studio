@@ -4,7 +4,14 @@ import { JumpButton } from './JumpButton.tsx';
 import { Notice } from './ui/Notice.tsx';
 
 /** 还要解决的问题、提醒、换掉的角色名，以及将要发给视频模型的提示词和素材。 */
-export function PreviewDetails({ preview }: { preview: SegmentPreview }) {
+export function PreviewDetails({
+  preview,
+  shotId,
+}: {
+  preview: SegmentPreview;
+  /** 现在在哪个镜头的页面。同一段的别的镜头缺配音时，要过去才能处理。 */
+  shotId?: string | undefined;
+}) {
   const { request, modelLabel, problems, notes, links, replacements, estimated } = preview;
   /** 要去别处处理的，后面带上去那里的入口。 */
   const withLink = (text: string) => {
@@ -13,8 +20,10 @@ export function PreviewDetails({ preview }: { preview: SegmentPreview }) {
     return (
       <>
         {text}{' '}
-        {link.kind === 'speech' ? (
+        {link.kind === 'speech' && (shotId === undefined || link.id === shotId) ? (
           <JumpButton to="speech">去看配音</JumpButton>
+        ) : link.kind === 'speech' ? (
+          <Link to={`/shots/${link.id}#speech`}>去那个镜头看配音</Link>
         ) : (
           <Link to={`/${link.kind === 'look' ? 'looks' : 'locations'}/${link.id}`}>
             {link.kind === 'look' ? '去看造型' : '去看地点'}

@@ -10,6 +10,7 @@ import { expiredCandidate, NextSteps } from '../NextSteps.tsx';
 import { RefreshProblem } from '../RefreshProblem.tsx';
 import { SaveSection } from '../SaveSection.tsx';
 import { CastFields, DetailFields, describeShot, MainFields } from '../ShotFields.tsx';
+import { SegmentBox } from '../segment/SegmentBox.tsx';
 import { Badge } from '../ui/Badge.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
@@ -89,7 +90,7 @@ const Dot = ({ text }: { text: string }) => (
 );
 
 function ContentTab() {
-  const { characters, editor, jobs, preview } = useShot();
+  const { shot, characters, editor, unsaved, jobs, preview, reload } = useShot();
   const fields = { form: editor.form, onChange: editor.edit };
   const count = jobs.candidates.length;
   return (
@@ -114,6 +115,7 @@ function ContentTab() {
         )}
         <SaveSection editor={editor} describe={(saved) => describeShot(saved, characters)} />
       </form>
+      <SegmentBox shot={shot} unsaved={unsaved} onChanged={reload} />
       <BlockingFields />
     </>
   );
@@ -167,6 +169,7 @@ function GenerateTab() {
       />
       <GeneratePanel
         segmentId={shot.segment.id}
+        shotId={shot.id}
         workId={shot.work.id}
         models={models}
         preview={preview}
