@@ -901,14 +901,14 @@ export const resumeWaiting = (
   userId: string,
 ) => {
   // 还在等的，预算一直占着，没有释放过。
-  const isWaiting = job.status === 'submitted';
+  const isRefilled = claim !== null && job.status === 'submitted';
   return move(db, job.id, {
-    from: isWaiting ? (claim ? ['submitted'] : []) : ['failed', 'cancelled'],
+    from: isRefilled ? ['submitted'] : ['failed', 'cancelled'],
     onlyIf: sql<boolean>`(stopped_at is not null or claimed)`,
     providerJobId: job.providerJobId,
     to: 'submitted',
-    message: isWaiting
-      ? `改填编号 ${claim?.providerJobId}，接着查询。预算照旧占用 ${yuan(job.estimatedCents)}`
+    message: isRefilled
+      ? `改填编号 ${claim.providerJobId}，接着查询。预算照旧占用 ${yuan(job.estimatedCents)}`
       : `接着查询编号 ${claim?.providerJobId ?? job.providerJobId}，重新占用预算 ${yuan(job.estimatedCents)}`,
     set: {
       ...(claim

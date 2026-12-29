@@ -161,12 +161,9 @@ export async function pollVideo(context: Context, job: JobRow, vendor: VideoVend
       // 没有给用量时，视频也已经在了，不能因此丢掉它：按请求的时长结算，并写明。
       const usage = isKnown ? status.usage : requestedUsage(job);
       const cents = modeOf(model, job.video_mode).cents(usage);
-      const said = Number(status.usage?.seconds);
-      const why =
-        said > 0 && Number.isFinite(said)
-          ? `供应商说有 ${said} 秒，和请求的差太多`
-          : '供应商没有给时长';
-      const basis = isKnown ? undefined : `${why}，按请求的 ${usage.seconds} 秒`;
+      const basis = isKnown
+        ? undefined
+        : `${doubtOf(job, status.usage)}，按请求的 ${usage.seconds} 秒`;
       const started = await transitions.startDownloading(db, job, cents, basis);
       if (started && !signal.aborted) {
         await download(context, { ...job, status: 'downloading', attempts: 0 }, vendor, status);
@@ -245,10 +242,19 @@ const USAGE_TOLERANCE_SECONDS = 1;
  * 30 秒算，会平白占掉预算；太大时还存不进数据库，任务就一直卡在那里。缺了也不能当成 0。
  */
 const isUsage = (job: JobRow, usage: Partial<VideoUsage> | undefined): usage is VideoUsage =>
+  isLengthAsRequested(job, usage) && Number.isInteger(usage?.images) && Number(usage?.images) >= 0;
+
+const isLengthAsRequested = (job: JobRow, usage: Partial<VideoUsage> | undefined) =>
   Number(usage?.seconds) > 0 &&
-  Math.abs(Number(usage?.seconds) - requestedUsage(job).seconds) <= USAGE_TOLERANCE_SECONDS &&
-  Number.isInteger(usage?.images) &&
-  Number(usage?.images) >= 0;
+  Math.abs(Number(usage?.seconds) - requestedUsage(job).seconds) <= USAGE_TOLERANCE_SECONDS;
+
+/** 供应商给的用量为什么不能用。 */
+function doubtOf(job: JobRow, usage: Partial<VideoUsage> | undefined): string {
+  const seconds = Number(usage?.seconds);
+  if (!(seconds > 0)) return '供应商没有给时长';
+  if (!isLengthAsRequested(job, usage)) return `供应商说有 ${seconds} 秒，和请求的差太多`;
+  return '供应商没有给全用量';
+}
 
 async function queryOrPostpone(
   context: Context,

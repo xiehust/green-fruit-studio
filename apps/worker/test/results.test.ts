@@ -123,7 +123,7 @@ test('大小或时长和供应商说的不同，也不当成完成', async () =>
       query: async (...args) => {
         const status = await real.query(...args);
         if (round !== 1 || status.status !== 'succeeded') return status;
-        return { ...status, usage: { ...status.usage, seconds: 9 } };
+        return { ...status, usage: { ...status.usage, seconds: 6 } };
       },
     }),
   });
@@ -133,7 +133,7 @@ test('大小或时长和供应商说的不同，也不当成完成', async () =>
   await me.post(`/api/jobs/${job.id}/retry-download`);
   await expect
     .poll(async () => (await me.readJob(job.id)).problem, { timeout: 15_000 })
-    .toMatch(/供应商说的是 9 秒$/);
+    .toMatch(/供应商说的是 6 秒$/);
   expect((await wait(job, 'download_failed')).result).toBeNull();
   round = 2;
   await me.post(`/api/jobs/${job.id}/retry-download`);
@@ -344,9 +344,14 @@ test('按实际用量结算，不是按预计：少了、多了都照供应商�
   expect((await wait(speech, 'succeeded')).costCents).toBe(4);
 });
 
-test.each([undefined, {}, { seconds: 0, images: 4 }, { seconds: 5 }])(
+test.each([
+  [undefined, '供应商没有给时长'],
+  [{}, '供应商没有给时长'],
+  [{ seconds: 0, images: 4 }, '供应商没有给时长'],
+  [{ seconds: 5 }, '供应商没有给全用量'],
+])(
   '供应商说成功但用量是 %j：视频已经在了，按请求的时长结算并写明，把实际时长也记下来',
-  async (usage) => {
+  async (usage, why) => {
     const { shot } = await me.newReadyShot();
     start({
       video: (real) => ({
@@ -359,7 +364,7 @@ test.each([undefined, {}, { seconds: 0, images: 4 }, { seconds: 5 }])(
     const done = await wait(await me.submitVideo(shot), 'succeeded');
     expect(done.costCents).toBe(250);
     const steps = done.events.map(({ message }) => message).join();
-    expect(steps).toContain('供应商没有给时长，按请求的 5 秒结算 2.50 元');
+    expect(steps).toContain(`${why}，按请求的 5 秒结算 2.50 元`);
     expect(steps).toMatch(/文件实际 5(\.\d+)? 秒，之前按请求的 5 秒结算/);
   },
 );
