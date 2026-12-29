@@ -502,8 +502,10 @@ test('制作过程和整集预演不会一起出声；移到看不见的地方�
   await steps.getByRole('button', { name: '播放候选 1' }).click();
   await expect(candidate).toHaveCount(1);
   await card(page, 1).hover();
-  await page.mouse.wheel(0, 900);
-  await expect(candidate).toHaveCount(0);
+  await page.mouse.wheel(0, 2500);
+  await expect(steps).not.toBeInViewport();
+  // 视频有 5 秒，不是自己放完的。
+  await expect(candidate).toHaveCount(0, { timeout: 2000 });
 });
 
 test('整集预演在下面：点一格就选中那个镜头；播放时选中的镜头和付费按钮都不变', async ({ page }) => {
