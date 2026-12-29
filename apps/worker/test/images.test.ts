@@ -7,6 +7,7 @@ import {
   type Job,
   jobStatusLabel,
   type Reference,
+  SAMPLE_SCRIPT,
 } from '@green-fruit/shared';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { type BedrockImages, startBedrockImages } from '../../../test/support/bedrock-images.ts';
@@ -18,6 +19,7 @@ import {
   parts,
   WRITTEN,
 } from '../../../test/support/image-settings.ts';
+import { scriptClient } from '../../../test/support/script-client.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { startTextProvider, type TextProvider } from '../../../test/support/text-provider.ts';
 import { chooseTextModel } from '../../../test/support/text-settings.ts';
@@ -709,6 +711,40 @@ test('整理途中后台中断：提示词按预计的记，等着它的图结�
   await wait(ofKind(state, 'image_prompt')[0], 'failed');
   expect(await wait(ofKind(state, 'image')[0], 'failed')).toMatchObject({ costState: 'released' });
   expect(bedrock.calls).toHaveLength(0);
+});
+
+test('恢复备份之后：还没有交上去的真实任务都不自动再交，按种类停下等人决定；模拟的照常做', async () => {
+  // 模拟的，不花钱。
+  const free = await newLook();
+  const simulated = ofKind(await free.images.generate(), 'image')[0];
+  await chooseImages(me);
+  await chooseTextModel(me, { baseUrl: text.baseUrl });
+  answering();
+  const manual = await newLook({ budgetCents: 100_000 });
+  const written = ofKind(await manual.images.generate({ manual: MANUAL }), 'image')[0];
+  const waiting = await (await newLook({ budgetCents: 100_000 })).images.generate();
+  const script = scriptClient(me);
+  const { episodes } = await script.paste(manual.work.id, SAMPLE_SCRIPT.text);
+  await script.submit(manual.work.id, [episodes[0]?.id ?? '']);
+  const breakdown = (await script.readEpisode(episodes[0]?.id ?? '')).jobs[0];
+
+  const takenAt = '2026-12-29 15:30';
+  expect(await transitions.settleRestored(studio.db, takenAt)).toEqual({ unknown: 1, failed: 3 });
+  // 再做一遍也不变。
+  expect(await transitions.settleRestored(studio.db, takenAt)).toEqual({ unknown: 0, failed: 0 });
+  start();
+  await wait(simulated, 'succeeded');
+  const problem = expect.stringContaining(`恢复了 ${takenAt} 的备份`);
+  expect(await me.readJob(written?.id ?? '')).toMatchObject({
+    ...{ status: 'unknown', costState: 'reserved', costCents: 56, problem },
+  });
+  for (const job of [...waiting.jobs, breakdown]) {
+    const now = await me.readJob(job?.id ?? '');
+    expect(now, now.kind).toMatchObject({ status: 'failed', costState: 'settled', problem });
+    expect(now.costCents).toBe(now.estimatedCents);
+  }
+  expect(bedrock.calls).toHaveLength(0);
+  expect(text.requests).toHaveLength(0);
 });
 
 test('没有整理好的图，数据库不让它开始；整理好的内容写过就不能再改', async () => {

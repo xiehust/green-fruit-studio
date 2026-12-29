@@ -39,10 +39,22 @@ const migrations: Record<string, Migration> = {
  * 执行还没执行过的迁移，返回它们的名字。可以重复执行，也可以同时执行：
  * Kysely 用数据库锁保证同一时间只有一个在跑，并把全部迁移放在一次事务里。
  */
-export async function migrateToLatest(db: Kysely<Database>): Promise<string[]> {
+export const migrateToLatest = (db: Kysely<Database>) => migrate(db, migrations);
+
+/**
+ * 只执行这几条，做出和另一个数据库一样的结构。从旧的数据库搬内容过来时用：先做一个一样的，搬完再升级。有不
+ * 认识的就报错。
+ */
+export async function migrateExactly(db: Kysely<Database>, names: string[]): Promise<void> {
+  const wanted = Object.entries(migrations).filter(([name]) => names.includes(name));
+  if (wanted.length !== names.length) throw new Error('有不认识的迁移');
+  await migrate(db, Object.fromEntries(wanted));
+}
+
+async function migrate(db: Kysely<Database>, chosen: Record<string, Migration>) {
   const migrator = new Migrator({
     db,
-    provider: { getMigrations: async () => migrations },
+    provider: { getMigrations: async () => chosen },
     // 编号小的后合并时，已经执行过后面几条的数据库也要能升级。
     allowUnorderedMigrations: true,
   });
