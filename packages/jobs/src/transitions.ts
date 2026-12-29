@@ -304,7 +304,13 @@ export const refuseBusy = (
       from: ['submitting'],
       to: 'unknown',
       message: `${problem}。先占用预算 ${yuan(sent.estimated_cents * times)}`,
-      set: { problem, busy_refusals: times, cost_cents: sent.estimated_cents * times },
+      set: {
+        problem,
+        busy_refusals: times,
+        cost_cents: sent.estimated_cents * times,
+        // 已经停下等人决定。留着的话，人决定再试时又会马上取消。
+        cancel_requested_at: null,
+      },
     });
   }
   const problem = `${reason}，过一会儿自动再试。${MAYBE}`;
@@ -322,12 +328,24 @@ export const refuseBusy = (
  */
 const stopAfterBusy = (
   db: Db,
-  { id, from, why, userId }: { id: string; from: JobStatus[]; why: string; userId?: string },
+  {
+    id,
+    from,
+    why,
+    userId,
+    onlyIf = sql<boolean>`true`,
+  }: {
+    id: string;
+    from: JobStatus[];
+    why: string;
+    userId?: string;
+    onlyIf?: RawBuilder<boolean>;
+  },
 ) =>
   move(db, id, {
     from,
     to: 'unknown',
-    onlyIf: sql<boolean>`busy_refusals > 0`,
+    onlyIf: sql<boolean>`busy_refusals > 0 and ${onlyIf}`,
     message: `${why}。先前供应商太忙，没有收，可能没有扣费，也可能有，等人决定`,
     set: {
       problem: `${why}。先前供应商太忙，没有收，可能没有扣费，也可能有`,
@@ -1425,9 +1443,26 @@ export const cancelMany = (db: Db, jobIds: readonly string[], userId: string) =>
     userId,
   );
 
+/**
+ * 图正好在提交时要求取消：先记下。没有交成、或者供应商太忙的不再试，见 cancelUnsent；交成了照常保存。已经不在提交
+ * 的返回 false。
+ */
+export const cancelSendingImage = (db: Db, id: string, userId: string): Promise<boolean> =>
+  move(db, id, {
+    from: ['submitting'],
+    to: 'submitting',
+    onlyIf: sql<boolean>`kind = 'image' and cancel_requested_at is null`,
+    message: '要求取消，但正好在提交。没有交成的话就取消，供应商太忙也不再试',
+    set: { cancel_requested_at: NOW },
+    userId,
+  });
+
 /** 正在提交时要求过取消，结果没有交成，现在回到了排队。 */
 export const cancelUnsent = async (db: Db, id: string): Promise<boolean> =>
-  (await stopAfterBusy(db, { id, from: ['queued'], why: '不再自动试了' })) ||
+  (await stopAfterBusy(db, {
+    ...{ id, from: ['queued'], why: '不再自动试了' },
+    onlyIf: sql<boolean>`cancel_requested_at is not null`,
+  })) ||
   move(db, id, {
     from: ['queued'],
     to: 'cancelled',

@@ -355,6 +355,45 @@ test('太忙之后取消，或者之后又被拒绝：前面的可能扣了费�
   expect(released).toMatchObject({ status: 'cancelled', costCents: 0 });
 });
 
+test('正好在提交时要求取消：太忙不再试，留着占用等人决定；限流的直接取消；交成了照常保存', async () => {
+  await chooseImages(me);
+  const picture = await readImageAsset('sheets/woman-coat-long.png');
+  const { images } = await newLook();
+  const { id: userId } = await studio.db.selectFrom('users').select('id').executeTakeFirstOrThrow();
+  let answer: { image: Buffer } | { status: number; type: string } = BUSY;
+  bedrock.respondWith(async () => {
+    // 请求已经发出去，还没有回答。
+    const { id } = await studio.db
+      .selectFrom('jobs')
+      .select('id')
+      .where('status', '=', 'submitting')
+      .executeTakeFirstOrThrow();
+    expect(await transitions.cancelSendingImage(studio.db, id, userId)).toBe(true);
+    return answer;
+  });
+  start();
+  const make = async () => {
+    const calls = bedrock.calls.length;
+    const [job] = ofKind(await images.generate({ manual: MANUAL }), 'image');
+    return { job, calls };
+  };
+  const busy = await make();
+  const stopped = await wait(busy.job, 'unknown');
+  expect(stopped).toMatchObject({ isBusy: true, costCents: 56, cancelRequested: false });
+  // 平常 10 秒之后会再试，测试里很快。
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(bedrock.calls).toHaveLength(busy.calls + 1);
+
+  answer = { status: 429, type: 'ThrottlingException' };
+  const limited = await make();
+  expect(await wait(limited.job, 'cancelled')).toMatchObject({ costCents: 0 });
+  expect(bedrock.calls).toHaveLength(limited.calls + 1);
+
+  answer = { image: picture };
+  const done = await make();
+  expect(await wait(done.job, 'succeeded')).toMatchObject({ costCents: 56 });
+});
+
 test('限流一直不好，过了 10 分钟就结束，没有扣费', async () => {
   await chooseImages(me);
   bedrock.respondWith(async () => {
