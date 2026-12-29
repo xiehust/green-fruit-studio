@@ -2,7 +2,6 @@ import type { EpisodeRescripts, Rescript, WorkScripts } from '@green-fruit/share
 import { FileUp } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
-import { onWrite } from '../api.ts';
 import { LoadedView } from '../LoadedView.tsx';
 import { canvasPath, comparePath, type RescriptState, scriptPath } from '../links.ts';
 import { ImportDialog } from '../script/ImportDialog.tsx';
@@ -11,6 +10,7 @@ import { useEnterWork } from '../shell/place.tsx';
 import { Button, ButtonLink } from '../ui/Button.tsx';
 import { EmptyState } from '../ui/EmptyState.tsx';
 import { Panel } from '../ui/Panel.tsx';
+import { changesInEpisode, changesInWork, useKeepFresh } from '../useKeepFresh.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { Compare } from './Compare.tsx';
@@ -29,25 +29,28 @@ export function RescriptPage() {
   const { state, reload } = useLoad<WorkScripts>(url);
   return (
     <LoadedView state={state} reload={reload}>
-      {(loaded) => <Scripts url={url} loaded={loaded} episodeId={episodeId} to={to} />}
+      {(loaded) => <Scripts key={loaded.work.id} {...{ loaded, url, episodeId, to }} />}
     </LoadedView>
   );
 }
 
-/** 换好、撤销、导入之后，哪一份正在用会变，所以写过之后重新读取。 */
+/** 换好、撤销、导入之后，哪一份正在用会变，所以写过之后重新读取，在别处改了也一样。 */
 function Scripts({
-  url,
   loaded,
+  url,
   episodeId,
   to,
 }: {
-  url: string;
   loaded: WorkScripts;
+  url: string;
   episodeId: string;
   to: string | null;
 }) {
-  const { latest: scripts, refresh } = useLatest(loaded, url);
-  useEffect(() => onWrite(() => void refresh()), [refresh]);
+  const { latest: scripts, read } = useLatest(loaded, url);
+  useKeepFresh(read, changesInWork(loaded.work.id, 'scripts', 'episodes'), {
+    loaded,
+    afterWrites: true,
+  });
   return to ? (
     <Comparison key={`${episodeId}:${to}`} episodeId={episodeId} to={to} scripts={scripts} />
   ) : (
@@ -111,7 +114,10 @@ function HistoryView({
   url: string;
   scripts: WorkScripts;
 }) {
-  const { latest, refresh } = useLatest(loaded, url);
+  const { latest, read, refresh } = useLatest(loaded, url);
+  useKeepFresh(read, changesInEpisode(work.id, latest.episode.id, 'episodes', 'scripts', 'shots'), {
+    loaded,
+  });
   const { episode, records } = latest;
   /** 从别处点“换剧本”过来的，直接打开；以前换过的，先看得到记录。只在来的那一次，刷新和后退不算。 */
   const { state } = useLocation() as { state: RescriptState | null };

@@ -51,6 +51,7 @@ const SLOW_FILES: Record<string, number> = {
   'apps/api/test/home.test.ts': 11,
   'packages/shared/test/rescript-random.test.ts': 11,
   'apps/api/test/media.test.ts': 10,
+  'apps/api/test/changes.test.ts': 8,
   'apps/worker/test/speech.test.ts': 10,
   'packages/media/test/audio-video.test.ts': 8,
   'apps/api/test/select-only.test.ts': 8,

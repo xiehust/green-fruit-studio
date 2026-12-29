@@ -15,6 +15,7 @@ import * as rescripts from './migrations/0012_rescripts.ts';
 import * as images from './migrations/0013_images.ts';
 import * as videoDefault from './migrations/0014_video_default.ts';
 import * as selfHostedVideo from './migrations/0015_self_hosted_video.ts';
+import * as changes from './migrations/0016_changes.ts';
 import * as agent from './migrations/0017_agent.ts';
 import * as withdrawnApprovals from './migrations/0018_withdrawn_approvals.ts';
 import type { Database } from './schema.ts';
@@ -37,6 +38,7 @@ const migrations: Record<string, Migration> = {
   '0013_images': images,
   '0014_video_default': videoDefault,
   '0015_self_hosted_video': selfHostedVideo,
+  '0016_changes': changes,
   '0017_agent': agent,
   '0018_withdrawn_approvals': withdrawnApprovals,
 };

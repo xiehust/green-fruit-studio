@@ -135,8 +135,8 @@ plain('官方的说太忙、断了、太慢时，换下一个地址接着下；�
     response.writeHead(from ? 206 : 200).end(content.subarray(from));
   });
   const half = content.subarray(0, 100_000);
-  const cases: [string, Parameters<typeof website>[0], (string | undefined)[]][] = [
-    ['busy', (_, response) => response.writeHead(429).end(), [undefined]],
+  const cases: [string, Parameters<typeof website>[0], (string | undefined)[], string][] = [
+    ['busy', (_, response) => response.writeHead(429).end(), [undefined], '网站回答 429'],
     [
       'cut',
       (_, response) =>
@@ -144,6 +144,7 @@ plain('官方的说太忙、断了、太慢时，换下一个地址接着下；�
           .writeHead(200, { 'content-length': content.length })
           .write(half, () => setTimeout(() => response.destroy(), 50)),
       ['bytes=100000-'],
+      '',
     ],
     // 一直有内容，但是慢得不像话。
     [
@@ -154,10 +155,16 @@ plain('官方的说太忙、断了、太慢时，换下一个地址接着下；�
         response.on('close', () => clearInterval(timer));
       },
       [expect.stringMatching(/^bytes=\d+-$/), undefined],
+      '太慢，或者太久没有收到内容',
     ],
-    ['wrong', (_, response) => response.end(randomBytes(content.length)), [undefined]],
+    [
+      'wrong',
+      (_, response) => response.end(randomBytes(content.length)),
+      [undefined],
+      '内容不对，已经删掉',
+    ],
   ];
-  for (const [name, answer, asked] of cases) {
+  for (const [name, answer, asked, why] of cases) {
     const official = await website(answer);
     const said: string[] = [];
     good.ranges.length = 0;
@@ -167,7 +174,8 @@ plain('官方的说太忙、断了、太慢时，换下一个地址接着下；�
     official.stop();
     expect(readdirSync(to), name).toEqual(['tool.tar.xz']);
     expect(good.ranges, name).toEqual(asked);
-    expect(said.at(-1), name).toContain('换一个地址下载：127.0.0.1');
+    expect(said.at(-1), name).toMatch(/^换一个地址下载：127\.0\.0\.1:\d+（前一个.+）$/);
+    expect(said.at(-1), name).toContain(why);
   }
   good.stop();
 
@@ -177,6 +185,13 @@ plain('官方的说太忙、断了、太慢时，换下一个地址接着下；�
   await expect(download(file, join(directory, 'all-busy'), quiet)).rejects.toThrow(
     /网站回答 429.*tool\.tar\.xz\n或者 .*tool\.tar\.xz\?2/s,
   );
+  // 前一个给的内容不对、已经删掉，就不能说还留着。
+  const wrong = await website((_, response) => response.end(randomBytes(content.length)));
+  const mixed = { ...wrong.file, mirrors: [busy.file.url] };
+  const failed = await download(mixed, join(directory, 'nothing-left'), quiet).catch(String);
+  expect(failed).toContain('网站回答 429。再执行一次会重新下载');
+  expect(failed).not.toContain('留着');
+  wrong.stop();
   busy.stop();
 });
 

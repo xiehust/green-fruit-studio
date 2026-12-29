@@ -351,13 +351,27 @@ ${mirrored} >"$out"`;
     input: `${PASSWORD}\n`,
   });
   expect(good.code, good.output).toBe(0);
-  expect(good.output).toContain('换一个地址下载：cdn.npmmirror.com');
+  expect(good.output).toContain(
+    '换一个地址下载：cdn.npmmirror.com（前一个网站没有给，可能是太忙）',
+  );
 
   const user = join(directory, 'bad-mirror');
   const bad = await install(user, args, {
     bin: await brokenNetwork('bad-mirror-bin', fake('echo bad')),
   });
   expect([bad.code, bad.output]).toEqual([1, expect.stringContaining('内容不对，已经删掉')]);
+
+  // 反过来，官方的不对、已经删掉，镜像又太忙：不能说还留着。
+  const none = await install(user, args, {
+    bin: await brokenNetwork(
+      'nothing-left-bin',
+      `while [ $# -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done
+case $1 in https://nodejs.org/*) echo bad >"$out" ;; *) exit 22 ;; esac`,
+    ),
+  });
+  expect(none.output).toContain('（前一个内容不对，已经删掉）');
+  expect(none.output).toContain('可能是太忙。再执行一次会重新下载');
+  expect(none.output).not.toContain('留着');
   const home = homeAt(join(user, '.green-fruit'));
   expect([readdirSync(home.downloads), readdirSync(home.tools)]).toEqual([[], []]);
 });

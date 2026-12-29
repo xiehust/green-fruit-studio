@@ -18,6 +18,7 @@ import { Button } from '../ui/Button.tsx';
 import { EmptyState } from '../ui/EmptyState.tsx';
 import { TextField } from '../ui/Field.tsx';
 import { useCreate } from '../useCreate.ts';
+import { changesInWork, useKeepFresh } from '../useKeepFresh.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { WorkTabs } from '../WorkTabs.tsx';
@@ -35,8 +36,9 @@ export function EpisodesPage() {
 }
 
 function Episodes({ loaded, url }: { loaded: WorkEpisodes; url: string }) {
-  const { latest, refresh, problem } = useLatest(loaded, url);
+  const { latest, read, refresh, problem } = useLatest(loaded, url);
   const { work, episodes } = latest;
+  useKeepFresh(read, changesInWork(work.id, 'works', 'episodes', 'shots'), { loaded });
   return (
     <Page title={work.name}>
       <WorkTabs workId={work.id} />

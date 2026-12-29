@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import { ApiFailure, api } from './api.ts';
+import { untilReleased } from './ui/pointer.ts';
 
 /**
  * 已经显示的内容，每次操作后重新读取。读取时页面照常显示，不会清掉正在填写的内容。
@@ -21,6 +22,7 @@ export function useLatest<T>(loaded: T, url: string, failure = '') {
     const load = async () => {
       try {
         const data = await api<T>('GET', url, { signal: controller.signal });
+        await untilReleased();
         if (controller.signal.aborted) return newer();
         setLatest(data);
         setProblem('');

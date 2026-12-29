@@ -12,7 +12,7 @@ import { expect, type Page, test } from '@playwright/test';
 import { startTextProvider, type TextProvider } from '../test/support/text-provider.ts';
 import { card, heading, SLOW, saved } from './script.ts';
 import { inStudio, SPLITTING, SPLITTING_PROVIDER_PORT } from './studios.ts';
-import { answer, comeBack, signIn, workCard } from './support.ts';
+import { answer, comeBack, signIn, stayBehind, workCard } from './support.ts';
 
 /** 用主人设置的文字模型拆：写明价格，没有拆成时说清有没有花钱，再试一次。连的是本机的假供应商。 */
 
@@ -206,6 +206,7 @@ test('两个窗口开着同一集：在一个里拆完，另一个没有刷新�
   context,
 }) => {
   test.slow();
+  await stayBehind(page);
   await chooseModel(page, true);
   const dialog = await importSample(page, '两个窗口');
   await dialog.getByRole('button', { name: '先看原文' }).click();
@@ -247,6 +248,7 @@ test('导入的对话框还开着时，在别处拆完了：不会再花一次�
   page,
   context,
 }) => {
+  await stayBehind(page);
   test.slow();
   await chooseModel(page, true);
   const dialog = await importSample(page, '对话框还开着');
@@ -302,6 +304,7 @@ test('在别处改了单价：开始拆先停住，看过现在的价格、在�
 });
 
 test('正在拆的时候别处改了单价：没有拆成之后，“再试一次”先停住', async ({ page }) => {
+  await stayBehind(page);
   test.slow();
   const setPrice = await chooseModel(page, true);
   const dialog = await importSample(page, '途中改了单价');

@@ -17,6 +17,7 @@ import {
   save,
   shotList,
   signIn,
+  stayBehind,
 } from './support.ts';
 import { baseUrlOf } from './text-providers.ts';
 
@@ -219,6 +220,7 @@ test('顶栏跟着变：定稿进度、选用了几个、预算；换到别的�
 });
 
 test('保存遇到冲突，或者不确定有没有成功时，提示就在看得见的地方', async ({ page, context }) => {
+  await stayBehind(page);
   await openReadyShot(page, { name: '看得见提示' });
   // 两句台词，右边的表单就比屏幕长。
   for (const text of ['你来了。', '我来了。']) {

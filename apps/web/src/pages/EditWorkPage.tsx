@@ -6,14 +6,18 @@ import {
   type VideoModelOption,
   type Work,
 } from '@green-fruit/shared';
+import { useEffect } from 'react';
 import { useParams } from 'react-router';
 import { api } from '../api.ts';
 import { budgetToInput, formatBudget, parseBudget } from '../budget.ts';
 import { VideoDefaults } from '../generate/VideoDefaults.tsx';
 import { LoadedView } from '../LoadedView.tsx';
+import { RefreshProblem } from '../RefreshProblem.tsx';
 import { SaveSection } from '../SaveSection.tsx';
 import { Page } from '../shell/Page.tsx';
 import { Notice } from '../ui/Notice.tsx';
+import { changesInWork, useKeepFresh } from '../useKeepFresh.ts';
+import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { useVersionedForm } from '../useVersionedForm.ts';
 import { WorkFields, type WorkForm } from '../WorkFields.tsx';
@@ -83,15 +87,21 @@ function WithModels({ work }: { work: Work }) {
 }
 
 function WorkEditor({ loaded, models }: { loaded: Work; models: VideoModelOption[] }) {
+  const url = `/api/works/${loaded.id}`;
+  const { latest, read, refresh, problem } = useLatest(loaded, url);
+  useKeepFresh(read, changesInWork(loaded.id, 'works'), { loaded });
   const editor = useVersionedForm<Work, EditForm>({
     loaded,
     toForm,
     toChanges,
-    send: (body) => api('PATCH', `/api/works/${loaded.id}`, { body }),
+    send: (body) => api('PATCH', url, { body }),
   });
+  // 在别处改过、这里没有写到一半的，直接换成最新的。
+  useEffect(() => editor.adopt(latest));
   return (
     <Page title={editor.saved.name}>
       <WorkTabs workId={loaded.id} />
+      <RefreshProblem problem={problem} refresh={refresh} />
       {editor.saved.budgetLimitCents === null && (
         <Notice tone="warning">
           <p>

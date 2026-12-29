@@ -17,6 +17,7 @@ import {
   save,
   shotList,
   signIn,
+  stayBehind,
   stepLink,
   uploadImage,
   uploadLookImages,
@@ -271,6 +272,7 @@ test('新建镜头没收到回答，再点一次不会多建', async ({ page }) 
 });
 
 test('两个页面改同一个镜头，提示冲突，不会互相覆盖；站位分开保存', async ({ page, context }) => {
+  await stayBehind(page);
   await signIn(page);
   await createScene(page, '镜头冲突');
   await newShot(page);

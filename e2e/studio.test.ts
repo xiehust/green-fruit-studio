@@ -7,8 +7,12 @@ import {
   save,
   signIn,
   signInWithPassword,
+  stayBehind,
   workCard,
 } from './support.ts';
+
+// 要让这里停在旧的内容上，才会有冲突。推送来了会怎样，由 live.test.ts 测。
+test.beforeEach(({ page }) => stayBehind(page));
 
 test('登录，新建一部竖屏动漫作品，修改，刷新后仍在', async ({ page }) => {
   await signInWithPassword(page);

@@ -368,7 +368,7 @@ fetch() {
     resumed=''
     [ ! -s "$target.part" ] || resumed=1
     failed=''
-    get "$url" "$left" || failed=1
+    get "$url" "$left" || failed=$?
     # 上次已经下完、只差核对时，有的网站会回答没有更多内容，所以以校验值为准。
     if is_right "$2"; then break; fi
     [ -z "$failed" ] || [ ! -f "$target.part" ] || [ "$(wc -c <"$target.part")" -lt "$3" ] || failed=''
@@ -376,17 +376,26 @@ fetch() {
       # 下完了但是不对。前面那一段可能是坏的，从头再来一次。
       rm -f "$target.part"
       if [ -n "$resumed" ]; then
-        get "$url" "$left" || failed=1
+        get "$url" "$left" || failed=$?
         if is_right "$2"; then break; fi
         [ -n "$failed" ] || rm -f "$target.part"
       fi
     fi
+    # curl 的 22 和 wget 的 8 是网站回答了错误，curl 的 28 是超时或者太慢。
+    case $failed in
+      '') why='内容不对，已经删掉' ;;
+      8 | 22) why='网站没有给，可能是太忙' ;;
+      28) why='太慢，或者太久没有收到内容' ;;
+      *) why='连不上，或者中途断了' ;;
+    esac
     if [ -n "$left" ]; then
       next=${left%% *}
       next=${next#https://}
-      say "换一个地址下载：${next%%/*}"
+      say "换一个地址下载：${next%%/*}（前一个$why）"
     elif [ -n "$failed" ]; then
-      stop "下载 $name 时断了。已经下载的留着，再执行一次会接着下。
+      again='再执行一次会重新下载'
+      [ ! -s "$target.part" ] || again='已经下载的留着，再执行一次会接着下'
+      stop "下载 $name 没有成功：$why。$again。
 一直连不上时，可以在别的电脑上下载好，放进一个目录，用 --files 指给它。几个地址都一样：
 $(printf '%s\n' $1)"
     else

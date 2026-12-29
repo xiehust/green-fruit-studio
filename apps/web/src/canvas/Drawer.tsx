@@ -12,7 +12,9 @@ import { Badge } from '../ui/Badge.tsx';
 import { Button } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { EmptyState } from '../ui/EmptyState.tsx';
+import { changesInEpisode } from '../useKeepFresh.ts';
 import { useRemembered } from '../useRemembered.ts';
+import { countActive } from './state.ts';
 
 type DrawerTab = 'preview' | 'tasks';
 
@@ -34,7 +36,7 @@ export function Drawer({
   const [isOpen, setOpen] = useRemembered('canvas-drawer', window.innerHeight >= TALL_ENOUGH);
   const [tab, setTab] = useState<DrawerTab>('preview');
   const waiting = progress.shots.filter(({ attentionJobId }) => attentionJobId).length;
-  const active = progress.shots.filter((shot) => shot.active && shot.active !== 'paused').length;
+  const { going, idle } = countActive(progress.shots);
   const show = (next: DrawerTab) => {
     setTab(next);
     setOpen(true);
@@ -58,7 +60,12 @@ export function Drawer({
         'tasks',
         '任务',
         <>
-          {active > 0 && <Badge tone="run">{active} 个镜头在做</Badge>}
+          {going > 0 && <Badge tone="run">{going} 个镜头在做</Badge>}
+          {idle.map((text) => (
+            <Badge key={text} tone="warn">
+              {text}
+            </Badge>
+          ))}
           {waiting > 0 && <Badge tone="warn">{waiting} 个镜头等你处理</Badge>}
         </>,
       )}
@@ -102,6 +109,7 @@ function Tasks({ episodeId }: { episodeId: string }) {
   const { workId } = usePlace();
   const { data, failed, retry } = useBackground<EpisodeJobs>(
     `/api/episodes/${episodeId}/jobs`,
+    changesInEpisode(workId, episodeId, 'jobs', 'shots'),
     ({ jobs }) => activityOf(jobs),
   );
   return (

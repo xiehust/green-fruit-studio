@@ -20,6 +20,7 @@ import {
   save,
   signIn,
   signInWithPassword,
+  stayBehind,
 } from './support.ts';
 import { baseUrlOf, WRONG_KEY } from './text-providers.ts';
 
@@ -96,7 +97,10 @@ async function addModel(page: Page, name: string, prices?: [string, string]) {
 function recordResponses(page: Page) {
   const bodies: Promise<string>[] = [];
   page.on('response', (response) => {
-    if (response.url().includes('/api/')) bodies.push(response.text().catch(() => ''));
+    // 一直开着的那个连接没有结束的时候，里面也只有哪里变了。
+    const isEndless = response.headers()['content-type']?.startsWith('text/event-stream');
+    if (response.url().includes('/api/') && !isEndless)
+      bodies.push(response.text().catch(() => ''));
   });
   return async () => (await Promise.all(bodies)).join('\n');
 }
@@ -539,6 +543,7 @@ test('保存途中又换了一把密钥，后填的不会丢，会提示还没�
 });
 
 test('冲突时对方改了地址，刚填的密钥就清空，重新填了才能保存', async ({ page, context }) => {
+  await stayBehind(page);
   await signIn(page);
   await createProvider(page);
   const other = await context.newPage();
@@ -828,6 +833,7 @@ test('两个页面同时改同一个供应商：后保存的看得到别人改�
   page,
   context,
 }) => {
+  await stayBehind(page);
   await signIn(page);
   await createProvider(page);
   const other = await context.newPage();
@@ -1074,6 +1080,7 @@ test.describe('按美元换算时又有别的修改，不会算两次，也不�
   }
 
   test('两个窗口都点了换算，后保存的选“保留我的修改”', async ({ page, context }) => {
+    await stayBehind(page);
     await startConverting(page);
     const other = await context.newPage();
     await other.goto(page.url());

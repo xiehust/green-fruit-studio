@@ -26,11 +26,13 @@ import {
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef } from 'react';
 import { useBackground } from '../shell/background.ts';
 import { NotLoaded } from '../shell/NotLoaded.tsx';
+import { usePlace } from '../shell/place.tsx';
 import { Badge } from '../ui/Badge.tsx';
 import { Button, ButtonLink, IconButton } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { EmptyState } from '../ui/EmptyState.tsx';
 import { Slider } from '../ui/Slider.tsx';
+import { changesInEpisode } from '../useKeepFresh.ts';
 import { busiest } from '../usePolling.ts';
 import { useAttachedPreview, useFullPreview } from './FullPreview.tsx';
 import type { PreviewPlayer, PreviewState, ShotPlace } from './player.ts';
@@ -68,8 +70,10 @@ interface Props {
 export function EpisodePreview(props: Props) {
   const { episodeId, variant, heading, onCollapse } = props;
   const isFull = variant === 'full';
+  const { workId } = usePlace();
   const { data, failed, retry } = useBackground<EpisodeTimeline>(
     `/api/episodes/${encodeURIComponent(episodeId)}/timeline`,
+    changesInEpisode(workId, episodeId, 'works', 'settings', 'shots', 'jobs', 'choices'),
     ({ shots }) => busiest(shots),
   );
   if (data && data.shots.length > 0) return <Loaded key={episodeId} latest={data} {...props} />;

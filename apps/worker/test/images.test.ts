@@ -731,12 +731,14 @@ test('恢复备份之后：还没有交上去的真实任务都不自动再交�
   const takenAt = '2026-12-29 15:30';
   expect(await transitions.settleRestored(studio.db, takenAt)).toEqual({
     unknown: 1,
+    onOwnMachine: 0,
     failed: 3,
     retried: 0,
   });
   // 再做一遍也不变。
   expect(await transitions.settleRestored(studio.db, takenAt)).toEqual({
     unknown: 0,
+    onOwnMachine: 0,
     failed: 0,
     retried: 0,
   });

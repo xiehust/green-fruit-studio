@@ -1,5 +1,6 @@
 import {
   type Candidate,
+  type Job,
   type LineSpeech,
   mediaUrl,
   needsPerson,
@@ -28,6 +29,7 @@ import { candidateName } from '../NextSteps.tsx';
 import { MANAGED, useOneSound } from '../one-sound.ts';
 import { Problem } from '../Problems.tsx';
 import { NotRead, useJobs, useShot } from '../shot/ShotProvider.tsx';
+import { describeStall } from '../stages.ts';
 import { Button, IconButton } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { useAction } from '../useAction.ts';
@@ -117,12 +119,7 @@ function Steps({ landscape, onShowPanel }: { landscape: boolean; onShowPanel: ()
             <ArrowRight size={16} className="canvas-process-arrow" aria-hidden />
           </>
         )}
-        <Step
-          icon={Video}
-          title="候选"
-          of={shot.number}
-          note={describeCandidates(jobs, running.length)}
-        >
+        <Step icon={Video} title="候选" of={shot.number} note={describeCandidates(jobs, running)}>
           <ul className={classes('canvas-candidates nowheel nodrag', landscape && 'landscape')}>
             {jobs.candidates.map((candidate) => (
               <CandidateTile
@@ -178,8 +175,11 @@ function useStopUnseen<E extends HTMLElement>(isPlaying: boolean, onStop: () => 
   return place;
 }
 
-function describeCandidates({ candidates, selection }: ShotJobs, running: number) {
-  if (running > 0) return `${running} 个正在做`;
+function describeCandidates({ candidates, selection }: ShotJobs, running: readonly Job[]) {
+  const [idle] = running.flatMap(({ stall }) => stall ?? []);
+  const going = running.filter(({ stall }) => stall === null).length;
+  if (going > 0) return `${going} 个正在做`;
+  if (idle) return describeStall(idle);
   if (candidates.length === 0) return '还没有';
   return selection ? '可以随时换' : '选用一个';
 }

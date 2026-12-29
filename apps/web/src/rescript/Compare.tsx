@@ -1,5 +1,6 @@
 import {
   ACTIVE_STATUSES,
+  type Change,
   type RecordsPlace,
   type Rescript,
   type RescriptChange,
@@ -22,15 +23,18 @@ import { scrollByPage } from '../ui/movement.ts';
 import { Notice } from '../ui/Notice.tsx';
 import { Select } from '../ui/Select.tsx';
 import { discardUnsaved, useUnsaved } from '../unsaved.tsx';
+import { changesInEpisode, plainJobsIn, useKeepFresh } from '../useKeepFresh.ts';
 import { useLatest } from '../useLatest.ts';
 import { usePolling } from '../usePolling.ts';
-import { useRefreshOnReturn } from '../useRefreshOnReturn.ts';
 import { useSubmission } from '../useSubmission.ts';
 import { ChangeCard } from './ChangeCard.tsx';
 import { type Decisions, useDecisions } from './decisions.ts';
 import { PreviewDialog } from './PreviewDialog.tsx';
 import { SplitDialog } from './SplitDialog.tsx';
 import { nameShots, REASONS, scriptName } from './words.ts';
+
+const isContent = (change: Change, workId: string, episodeId: string) =>
+  changesInEpisode(workId, episodeId, 'episodes', 'shots', 'settings', 'scripts')(change);
 
 /** 新旧剧本逐处对照：左边旧的，中间受影响的镜头，右边新的。确认之前什么都不改。 */
 export function Compare({
@@ -53,7 +57,13 @@ export function Compare({
   useUnsaved(isDirty && !isDone);
   const isSplitting = split.job !== null && ACTIVE_STATUSES.includes(split.job.status);
   usePolling(isSplitting ? 'busy' : null, refresh);
-  useRefreshOnReturn(refresh);
+  // 逐处比较要算一会儿，隔得久一点。任务只看有没有拆好，镜头的配音和视频不用管。
+  useKeepFresh(
+    read,
+    (change) =>
+      isContent(change, work.id, episode.id) || (isSplitting && plainJobsIn(work.id)(change)),
+    { loaded, every: 3000 },
+  );
 
   const [problem, setRefusal] = useState<{ text: string; place: RecordsPlace | null } | null>(null);
   const setProblem = useCallback(

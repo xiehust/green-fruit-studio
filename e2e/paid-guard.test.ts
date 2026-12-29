@@ -11,7 +11,11 @@ import {
   openReadyShot,
   openTab,
   save,
+  stayBehind,
 } from './support.ts';
+
+// 别处改了、这里还没看到时，人同时又自己改：先后要由测试定，所以不接推送。推送来了也停住，由 live.test.ts 测。
+test.beforeEach(({ page }) => stayBehind(page));
 
 /**
  * 付费按钮自己出现、刚刚能点或移到鼠标下面时，双击的第二下不能点中它；自己改的价格不用多点一次；页面自己换了

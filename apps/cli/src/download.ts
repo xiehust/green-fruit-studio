@@ -20,7 +20,7 @@ const STALLED_MS = 60_000;
 /** 后面还有地址可以换时，这段时间平均每秒不到这么多，也不等了。 */
 const SLOW_BYTES_PER_SECOND = 20_000;
 
-/** 这个地址下载不了，可以换下一个。磁盘满了之类的换了也没用，不算。 */
+/** 这个地址下载不了，可以换下一个，message 只写为什么。磁盘满了之类的换了也没用，不算。 */
 class SourceError extends Error {}
 
 export async function sha256Of(path: string): Promise<string> {
@@ -60,9 +60,10 @@ export async function download(
   }
   say(`下载 ${name}（${describeBytes(file.bytes)}）`);
   const sources = [file.url, ...(file.mirrors ?? [])];
+  let why = '';
   for (const [index, url] of sources.entries()) {
     const isLast = index === sources.length - 1;
-    if (index > 0) say(`换一个地址下载：${new URL(url).host}`);
+    if (index > 0) say(`换一个地址下载：${new URL(url).host}（前一个${why}）`);
     try {
       const minimumBytes = isLast ? 1 : (SLOW_BYTES_PER_SECOND * stalledMs) / 1000;
       const options = { stalledMs, minimumBytes };
@@ -74,10 +75,20 @@ export async function download(
         await fetchRest(url, file, unfinished, options);
         if (await keepIfRight(unfinished, path, file)) return path;
       }
-      throw new SourceError(`${name} 下载下来的内容不对，已经删掉，没有用它。请换个网络再试一次`);
+      throw new SourceError('内容不对，已经删掉');
     } catch (error) {
       if (!(error instanceof SourceError)) throw error;
-      if (isLast) throw new Problem(error.message, { cause: error.cause });
+      why = error.message;
+      if (!isLast) continue;
+      // 前面几个地址给的可能不对、已经删掉，所以看现在还在不在。
+      const again =
+        (await sizeOf(unfinished)) > 0
+          ? '已经下载的留着，再执行一次会接着下'
+          : '再执行一次会重新下载';
+      throw new Problem(
+        `下载 ${name} 没有成功：${why}。${again}。一直不行时，可以在别的电脑上下载好，放进一个目录，用 --files 指给它：${sources.join('\n或者 ')}`,
+        { cause: error.cause },
+      );
     }
   }
   throw new Error('没有下载的地址');
@@ -138,12 +149,10 @@ async function fetchRest(
       });
     }
     const cause = error instanceof Error && error.cause ? `（${messageOf(error.cause)}）` : '';
-    const why = stalled.signal.aborted ? '太久没有收到内容' : `${messageOf(error)}${cause}`;
-    const addresses = [file.url, ...(file.mirrors ?? [])].join('\n或者 ');
-    throw new SourceError(
-      `下载 ${basename(url)} 时断了：${why}。已经下载的留着，再执行一次会接着下。连不上时，可以在别的电脑上下载好，放进一个目录，用 --files 指给它：${addresses}`,
-      { cause: error },
-    );
+    const slow = minimumBytes > 1 ? '太慢，或者太久没有收到内容' : '太久没有收到内容';
+    throw new SourceError(stalled.signal.aborted ? slow : `${messageOf(error)}${cause}`, {
+      cause: error,
+    });
   } finally {
     clearInterval(timer);
   }

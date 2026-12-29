@@ -9,6 +9,7 @@ import {
   useState,
 } from 'react';
 import { matchPath, useLocation } from 'react-router';
+import { changesInEpisode, changesInWork } from '../useKeepFresh.ts';
 import { busiest } from '../usePolling.ts';
 import { useBackground } from './background.ts';
 
@@ -59,6 +60,9 @@ export function useEnterScript(workId: string, scriptEpisodeId: string | null) {
   );
 }
 
+/** 镜头做到哪一步，由这几类决定。 */
+const PROGRESS = ['shots', 'jobs', 'choices', 'models'] as const;
+
 /** 属于某部作品的页面。 */
 const IN_WORK = /^\/(works\/(?!new(\/|$))[^/]+|episodes|shots|characters|looks|locations)(\/|$)/;
 
@@ -88,6 +92,7 @@ export function PlaceProvider({ children }: { children: ReactNode }) {
     retry: retrySummary,
   } = useBackground<WorkSummary>(
     workId && `/api/works/${encodeURIComponent(workId)}/summary`,
+    changesInWork(workId, 'works', 'episodes', 'scripts', 'settings', ...PROGRESS),
     ({ active }) => active,
   );
   const { episodeId, script } = locate(summary, opened[workId ?? ''] ?? null);
@@ -97,6 +102,7 @@ export function PlaceProvider({ children }: { children: ReactNode }) {
     retry: retryProgress,
   } = useBackground<EpisodeProgress>(
     episodeId && `/api/episodes/${episodeId}/progress`,
+    changesInEpisode(workId, episodeId, 'works', 'settings', ...PROGRESS),
     ({ shots }) => busiest(shots),
   );
   const failed = summaryFailed || progressFailed;

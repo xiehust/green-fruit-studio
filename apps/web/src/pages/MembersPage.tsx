@@ -4,17 +4,21 @@ import { type FormEvent, useState } from 'react';
 import { ApiFailure, api } from '../api.ts';
 import { LoadedView } from '../LoadedView.tsx';
 import { Problem } from '../Problems.tsx';
+import { RefreshProblem } from '../RefreshProblem.tsx';
 import { useSession } from '../session.tsx';
 import { Page } from '../shell/Page.tsx';
 import { Badge } from '../ui/Badge.tsx';
 import { Button } from '../ui/Button.tsx';
 import { useConfirm } from '../ui/Dialog.tsx';
 import { TextField } from '../ui/Field.tsx';
+import { changesOf, useKeepFresh } from '../useKeepFresh.ts';
+import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 
+const URL = '/api/members';
+
 export function MembersPage() {
-  const { user } = useSession();
-  const { state, reload } = useLoad<Account[]>('/api/members');
+  const { state, reload } = useLoad<Account[]>(URL);
   const confirm = useConfirm();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -60,42 +64,7 @@ export function MembersPage() {
       <div className="split">
         <LoadedView state={state} reload={reload}>
           {(accounts) => (
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>用户名</th>
-                  <th>角色</th>
-                  <th>状态</th>
-                  <th>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {accounts.map((account) => (
-                  <tr key={account.id}>
-                    <td>
-                      <strong>{account.username}</strong>
-                      {account.id === user.id && <span className="muted">（你自己）</span>}
-                    </td>
-                    <td>{ROLE_LABELS[account.role]}</td>
-                    <td>
-                      {account.disabledAt ? <Badge>已停用</Badge> : <Badge tone="ok">使用中</Badge>}
-                    </td>
-                    <td>
-                      {!account.disabledAt && account.id !== user.id && (
-                        <Button
-                          size="small"
-                          icon={Ban}
-                          disabled={busy}
-                          onClick={() => void disable(account)}
-                        >
-                          停用
-                        </Button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <Accounts loaded={accounts} busy={busy} onDisable={(one) => void disable(one)} />
           )}
         </LoadedView>
 
@@ -125,5 +94,60 @@ export function MembersPage() {
         </form>
       </div>
     </Page>
+  );
+}
+
+function Accounts({
+  loaded,
+  busy,
+  onDisable,
+}: {
+  loaded: Account[];
+  busy: boolean;
+  onDisable: (account: Account) => void;
+}) {
+  const { user } = useSession();
+  const { latest: accounts, read, refresh, problem } = useLatest(loaded, URL);
+  useKeepFresh(read, changesOf('members'), { loaded });
+  return (
+    <div>
+      <RefreshProblem problem={problem} refresh={refresh} />
+      <table className="table">
+        <thead>
+          <tr>
+            <th>用户名</th>
+            <th>角色</th>
+            <th>状态</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {accounts.map((account) => (
+            <tr key={account.id}>
+              <td>
+                <strong>{account.username}</strong>
+                {account.id === user.id && <span className="muted">（你自己）</span>}
+              </td>
+              <td>{ROLE_LABELS[account.role]}</td>
+              <td>
+                {account.disabledAt ? <Badge>已停用</Badge> : <Badge tone="ok">使用中</Badge>}
+              </td>
+              <td>
+                {!account.disabledAt && account.id !== user.id && (
+                  <Button
+                    size="small"
+                    icon={Ban}
+                    disabled={busy}
+                    onClick={() => onDisable(account)}
+                  >
+                    停用
+                  </Button>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }

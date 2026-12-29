@@ -10,7 +10,9 @@ import {
   shotsOf,
 } from '@green-fruit/shared';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ApiFailure, api } from '../api.ts';
 import { LoadedView } from '../LoadedView.tsx';
+import { untilReleased } from '../ui/pointer.ts';
 import { useLoad } from '../useLoad.ts';
 import { ConfirmBar } from './ConfirmBar.tsx';
 import { type OpenDialog, ScriptDialog } from './dialogs.tsx';
@@ -70,6 +72,7 @@ function Editor({
   const run = useCallback((operations: BreakdownOperation[]) => void act(operations), [act]);
   const [selection, setSelection] = useState<Selection>(NO_SELECTION);
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
+  useNewest(editor, episode, rewriting.isDirty || dialog !== null);
   const { known, limits } = saved;
   const issues = useMemo(
     () => (readOnly ? [] : checkBreakdown({ source, content, known, limits })),
@@ -133,8 +136,9 @@ function Editor({
     void open(shot, kind === 'line' ? id : undefined);
   }
   const undo = useCallback(async () => {
-    if (await rewriting.leave()) await editor.undo();
-  }, [rewriting.leave, editor.undo]);
+    // 撤不了的只是说明原因，写到一半的不用先问。
+    if (editor.isUndoBlocked || (await rewriting.leave())) await editor.undo();
+  }, [rewriting.leave, editor.undo, editor.isUndoBlocked]);
   const redo = useCallback(async () => {
     if (await rewriting.leave()) await editor.redo();
   }, [rewriting.leave, editor.redo]);
@@ -261,9 +265,44 @@ function Editor({
   );
 }
 
+/**
+ * 列表里的版本比手上的新，就是在别处改过或确认了：等手上的存好，换成最新的。确认之后就不能改，表单会收起来，所以
+ * 正写着时先不换，写的内容不会突然没有；点了保存，照常说明没有存上，把写的列出来。
+ */
+function useNewest(
+  { saved, adopt, isSettled }: BreakdownEditor,
+  { breakdowns }: ScriptEpisode,
+  isWriting: boolean,
+) {
+  const listed = breakdowns.find(({ id }) => id === saved.id);
+  const isConfirmedElsewhere =
+    listed !== undefined && listed.episodeId !== null && !saved.confirmed;
+  const isBehind =
+    listed !== undefined && (isConfirmedElsewhere ? !isWriting : listed.version > saved.version);
+  const { id } = saved;
+  const version = listed?.version;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 又改了一版时要再读一次
+  useEffect(() => {
+    if (!isBehind || !isSettled) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    api<Breakdown>('GET', `/api/breakdowns/${id}`, { signal }).then(
+      async (latest) => {
+        await untilReleased();
+        if (!signal.aborted) adopt(latest);
+      },
+      (error) => {
+        // 没有读到时，下一次变了再读；保存时也会核对，不会盖掉别处的。
+        if (!(error instanceof ApiFailure)) throw error;
+      },
+    );
+    return () => controller.abort();
+  }, [id, version, isBehind, isSettled, adopt]);
+}
+
 /** Ctrl + Z 撤销，Ctrl + Shift + Z 重做。正在输入文字时，由浏览器撤销输入的字。 */
 function useShortcuts(
-  { readOnly, canUndo, canRedo }: BreakdownEditor,
+  { readOnly, canUndo, canRedo, isUndoBlocked }: BreakdownEditor,
   undo: () => Promise<void>,
   redo: () => Promise<void>,
 ) {
@@ -275,9 +314,10 @@ function useShortcuts(
         event.target instanceof Element && event.target.closest('input, textarea, [role=dialog]');
       if (isTyping) return;
       event.preventDefault();
-      if (event.shiftKey ? canRedo : canUndo) void (event.shiftKey ? redo() : undo());
+      if (event.shiftKey ? canRedo : canUndo || isUndoBlocked)
+        void (event.shiftKey ? redo() : undo());
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [readOnly, undo, redo, canUndo, canRedo]);
+  }, [readOnly, undo, redo, canUndo, canRedo, isUndoBlocked]);
 }

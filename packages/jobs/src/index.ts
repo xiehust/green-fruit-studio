@@ -37,5 +37,5 @@ export {
   submitJobs,
 } from './submit.ts';
 export * as transitions from './transitions.ts';
-export { isStuck, type ReceivedInfo, type ResultFile } from './transitions.ts';
+export { isFreeJob, isStuck, type ReceivedInfo, type ResultFile } from './transitions.ts';
 export { isWorkerRunning, WORKER_LOCK } from './worker-lock.ts';

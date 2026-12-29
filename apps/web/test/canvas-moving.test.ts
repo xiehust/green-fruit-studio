@@ -2,7 +2,7 @@ import type { BatchQuote, EpisodeCanvas, ShotProgress } from '@green-fruit/share
 import { expect, test } from 'vitest';
 import { planMove, stepOver } from '../src/canvas/moving.ts';
 import { nextSteps } from '../src/canvas/Overview.tsx';
-import { countStates } from '../src/canvas/state.ts';
+import { countActive, countStates, describeRest, marksOf } from '../src/canvas/state.ts';
 
 /** 每个字符是一个镜头，相同的字符合成一段。 */
 const row = (segments: string) =>
@@ -92,6 +92,23 @@ test('一场里每个镜头只算进一处，正在生成的不算待处理', ()
     progress('6', { stage: 'incomplete' }),
   ];
   expect(countStates(shots)).toEqual({ selected: 1, todo: 3, busy: 1, none: 1 });
+});
+
+test('机器没开、查不到进展的不算生成中，写明在等什么', () => {
+  const off = progress('1', { active: 'off' });
+  const stalled = progress('2', { active: 'stalled' });
+  const busy = progress('3', { active: 'busy' });
+  expect(countStates([off, stalled, busy])).toEqual({ selected: 0, todo: 2, busy: 1, none: 0 });
+  expect(countActive([off, stalled, busy, progress('4', { active: 'paused' })])).toEqual({
+    going: 1,
+    idle: ['1 个镜头机器没开', '1 个镜头查不到进展'],
+  });
+  expect(describeRest([off])).toMatch(/^1 个镜头机器没开，恢复之后会自动接着做/);
+  expect(describeRest([off])).not.toContain('正在做');
+  expect(describeRest([off, busy])).toContain('其余的正在做');
+  expect(describeRest([busy])).toBe('剩下的正在做，做好了再选用。');
+  expect(marksOf(off).video).toEqual({ tone: 'warn', text: '机器没开' });
+  expect(marksOf(busy).video.text).toBe('正在做');
 });
 
 test('下一步：先处理停下来的，再选用，再补缺的；一个镜头只算进一件', () => {
