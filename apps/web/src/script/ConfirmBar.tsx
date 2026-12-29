@@ -21,22 +21,26 @@ import { Popover } from '../ui/Popover.tsx';
 import { notify } from '../ui/Toast.tsx';
 import type { BreakdownEditor } from './useBreakdown.ts';
 
-/** 会新建什么。对上作品里已有的不算新建。 */
+/** 会新建什么，用上哪些已有的。对上作品里已有的不算新建。 */
 function describeNew({ content, saved: { known } }: BreakdownEditor): string {
   const people = content.characters.filter((one) => matchKnown(known, one).length === 0).length;
-  const places = locationsOf(content).filter(
+  const locations = locationsOf(content);
+  const places = locations.filter(
     (name) => !known.locations.some((one) => one.name === name),
   ).length;
-  const matched = content.characters.length - people;
+  const count = (characters: number, locationCount: number) => [
+    ...(characters > 0 ? [`${characters} 个角色`] : []),
+    ...(locationCount > 0 ? [`${locationCount} 个地点`] : []),
+  ];
+  const matched = count(content.characters.length - people, locations.length - places).join('、');
   return [
     '1 集',
     `${content.scenes.length} 场`,
     `${shotsOf(content).length} 个镜头`,
-    ...(people > 0 ? [`${people} 个角色`] : []),
-    ...(places > 0 ? [`${places} 个地点`] : []),
+    ...count(people, places),
   ]
     .join('、')
-    .concat(matched > 0 ? `，用上已有的 ${matched} 个角色` : '');
+    .concat(matched && `，用上已有的 ${matched}`);
 }
 
 /** 确认一：把拆分稿变成正式的集、场和镜头。还有必须处理的问题时，说清差什么。 */

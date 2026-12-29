@@ -48,7 +48,11 @@ export function addAccessControl(
   app.addHook('onRequest', async (request) => {
     // 跨站请求防护：浏览器发出的写请求一定带 Origin，对不上或没有都拒绝。登录也包括在内。
     if (!SAFE_METHODS.has(request.method) && request.headers.origin !== appOrigin) {
-      throw new ApiError(403, 'bad_origin', '请求来源不正确，请从 studio 页面操作');
+      throw new ApiError(
+        403,
+        'bad_origin',
+        `打开的地址不对，没有执行。请改用 ${appOrigin} 打开 studio`,
+      );
     }
 
     if (PUBLIC_ROUTES.has(`${request.method} ${request.routeOptions.url}`)) return;

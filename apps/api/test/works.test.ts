@@ -230,3 +230,19 @@ test('顶栏的摘要：集的先后、定稿进度和预算；停用的不算�
   const unknown = await member.send('GET', `/api/works/${crypto.randomUUID()}/summary`);
   expect(unknown.statusCode).toBe(404);
 });
+
+test('更新之前打开的页面少发或多发了字段，提示刷新；填错的照样说明错在哪里', async () => {
+  const send = async (body: object) => {
+    const response = await admin.send('POST', '/api/works', { body });
+    return [response.statusCode, response.json().message];
+  };
+  const old = [400, 'studio 更新过，这个页面还是旧的，这次没有执行。请刷新页面再试'];
+  expect(await send(newInput({ title: '以前的字段' }))).toEqual(old);
+  expect(await send(newInput({ requestId: undefined }))).toEqual(old);
+
+  for (const wrong of [{ name: '' }, { styleType: undefined }]) {
+    const [status, message] = await send(newInput(wrong));
+    expect(status).toBe(400);
+    expect(message).not.toContain('刷新');
+  }
+});
