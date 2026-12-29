@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import {
   createDiskMediaStore,
@@ -13,7 +13,7 @@ import {
   UnsuitableMediaError,
 } from '@green-fruit/media';
 import sharp from 'sharp';
-import { afterAll, beforeAll, expect, test } from 'vitest';
+import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import { makeImage } from '../../../test/support/images.ts';
 
 const run = promisify(execFile);
@@ -223,4 +223,20 @@ test('画面完整、只缺声音结尾的视频也查得出来', async () => {
   const end = Number.parseInt(stdout.trim().split('\n').at(-60) ?? '', 10);
   await writeFile(at('sound-cut.mp4'), bytes.subarray(0, end));
   await expect(inspectAudioVideo(at('sound-cut.mp4'), 6000)).rejects.toThrow('写明的声音');
+});
+
+test('调用 FFmpeg 时不把服务器的密钥传给它', async () => {
+  const command = at('ffmpeg');
+  await writeFile(command, '#!/bin/sh\nenv > "$(dirname "$0")/env.txt"\n', { mode: 0o755 });
+  vi.stubEnv('PATH', `${dirname(command)}:${process.env.PATH}`);
+  vi.stubEnv('SECRETS_KEY', 'secrets-key-value');
+  vi.stubEnv('PGPASSWORD', 'database-password-value');
+  try {
+    await runFfmpeg([], at('unused'));
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  const passed = await readFile(at('env.txt'), 'utf8');
+  expect(passed).toContain('PATH=');
+  expect(passed).not.toMatch(/SECRETS_KEY|secrets-key-value|database-password-value/);
 });

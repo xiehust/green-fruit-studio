@@ -16,6 +16,7 @@ import { episodeRoutes } from './routes/episodes.ts';
 import { jobRoutes } from './routes/jobs.ts';
 import { mediaRoutes } from './routes/media.ts';
 import { memberRoutes } from './routes/members.ts';
+import { providerRoutes } from './routes/providers.ts';
 import { referenceRoutes } from './routes/references.ts';
 import { sessionRoutes } from './routes/session.ts';
 import { settingRoutes } from './routes/settings.ts';
@@ -116,6 +117,7 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
   shotRoutes(app, { db });
   jobRoutes(app, { db, media });
   candidateRoutes(app, { db });
+  providerRoutes(app, { db, runtime: config.text });
   mediaRoutes(app, { db, media });
   // 未知接口也要先登录，并且不会落到下面的界面文件上。
   app.all('/api/*', async () => {

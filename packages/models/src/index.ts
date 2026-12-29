@@ -25,6 +25,15 @@ export type {
 } from './snapshot.ts';
 export type { SpeechModel, SpeechRequest, SpeechVendor } from './speech.ts';
 export {
+  type TextErrorCode,
+  type TextModel,
+  TextModelError,
+  type TextPartial,
+  type TextRequest,
+  type TextResult,
+  type TextUsage,
+} from './text.ts';
+export {
   checkMaterials,
   type Download,
   LinkExpiredError,

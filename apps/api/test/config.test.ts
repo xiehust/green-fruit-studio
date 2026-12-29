@@ -49,3 +49,18 @@ test.each([
   const load = () => loadConfig({ ...env, APP_ORIGIN: 'https://studio.example', TRUSTED_PROXIES });
   expect(load).toThrow('TRUSTED_PROXIES');
 });
+
+test('主密钥可以不填；写错时拒绝启动，不输出它的值', () => {
+  const load = (extra: object) => loadConfig({ ...env, ...extra }).app.text;
+  expect(load({}).secrets).toBeNull();
+  expect(load({ SECRETS_KEY: '' }).secrets).toBeNull();
+  expect(load({ SECRETS_KEY: 'ab'.repeat(32) }).secrets).not.toBeNull();
+  expect(() => load({ SECRETS_KEY: 'too-short-value' })).toThrow('SECRETS_KEY');
+  expect(() => load({ SECRETS_KEY: 'too-short-value' })).not.toThrow('too-short-value');
+});
+
+test('放行的模型地址写错时拒绝启动', () => {
+  expect(() => loadConfig({ ...env, MODEL_ALLOWED_HOSTS: '127.0.0.1' })).toThrow(
+    'MODEL_ALLOWED_HOSTS',
+  );
+});

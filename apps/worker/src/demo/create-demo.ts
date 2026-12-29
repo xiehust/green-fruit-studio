@@ -7,6 +7,7 @@ import {
   createSimulatedSpeechVendor,
   createSimulatedVideoVendor,
 } from '@green-fruit/models/simulated';
+import { textRuntimeFromEnv } from '@green-fruit/models/text';
 import {
   ACTIVE_STATUSES,
   type Character,
@@ -91,6 +92,7 @@ async function main() {
         sessionSecret: randomBytes(32).toString('hex'),
         appOrigin: ORIGIN,
         trustedProxies: [],
+        text: textRuntimeFromEnv({}),
       },
       logStream: { write: () => {} },
     });
