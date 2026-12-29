@@ -38,6 +38,21 @@ class FakeVideo extends EventTarget {
   pause() {
     this.paused = true;
   }
+  error: object | null = null;
+  /** 读不到。 */
+  fail() {
+    this.error = {};
+    this.readyState = 0;
+    this.dispatchEvent(new Event('error'));
+  }
+  /** 重新读，这次读到了。 */
+  load() {
+    this.error = null;
+    this.#time = 0;
+    this.readyState = 4;
+    this.dispatchEvent(new Event('loadedmetadata'));
+    this.dispatchEvent(new Event('canplay'));
+  }
   pass(seconds: number) {
     if (this.paused) return;
     this.#time = Math.min(this.duration, this.#time + seconds * this.playbackRate);
@@ -183,4 +198,65 @@ test('点了播放又马上暂停，不会等一会儿自己放起来；拿掉�
   await settle();
   for (const remove of detach) remove();
   expect(player.getState().playing).toBe(false);
+});
+
+test('有一个读不到时，其余的照样一起放、逐帧、拖进度；重新读到之后又跟上', async () => {
+  const bad = new FakeVideo(9);
+  const { player } = start(new FakeVideo(5), bad, new FakeVideo(5, 0.05));
+  player.setSound('1');
+  bad.fail();
+  expect(player.getState()).toMatchObject({ broken: { 2: 'failed' }, duration: 5, problem: '' });
+  player.play();
+  await settle();
+  expect(player.getState()).toMatchObject({ playing: true, problem: '' });
+  await pass(1);
+  expect(player.time).toBeCloseTo(1, 1);
+  expect(all[2]?.currentTime).toBeCloseTo(1, 1);
+  expect(bad.paused).toBe(true);
+
+  player.retry('2');
+  expect(player.getState().broken).toEqual({});
+  await pass(0.5);
+  expect(bad.paused).toBe(false);
+  expect(spread()).toBeLessThan(0.03);
+
+  // 放到一半读不到了，也不停。
+  bad.fail();
+  await pass(0.5);
+  expect(player.getState()).toMatchObject({ playing: true, broken: { 2: 'failed' } });
+  expect(player.time).toBeCloseTo(2, 1);
+  player.pause();
+  player.seek(3);
+  player.step(1, 24);
+  expect(all[0]?.currentTime).toBe(all[2]?.currentTime);
+});
+
+test('放的时候才发现放不了的，也只去掉它；全都读不到时不会一直转', async () => {
+  const bad = new FakeVideo(5);
+  bad.play = () => Promise.reject(new Error('The element has no supported sources.'));
+  const { player } = start(new FakeVideo(5), bad);
+  player.play();
+  await settle();
+  expect(player.getState()).toMatchObject({
+    playing: true,
+    broken: { 2: 'failed' },
+    problem: '',
+  });
+  all[0]?.fail();
+  expect(player.getState()).toMatchObject({ playing: false, waiting: false });
+  player.play();
+  expect(player.getState()).toMatchObject({ playing: false, waiting: false });
+});
+
+test('浏览器不让出声时用中文说明，不当成视频坏了', async () => {
+  const video = new FakeVideo(5);
+  video.play = () => Promise.reject(new DOMException('play() failed', 'NotAllowedError'));
+  const { player } = start(video);
+  player.play();
+  await settle();
+  expect(player.getState()).toMatchObject({
+    playing: false,
+    broken: {},
+    problem: '浏览器没有让它开始放，请再点一次播放',
+  });
 });

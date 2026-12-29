@@ -133,8 +133,9 @@ export function LineSpeechView({
   all: Speech;
 }) {
   const { unsaved, refresh } = useShot();
+  const number = all.rows.findIndex((row) => row.line.id === line.id) + 1;
   return (
-    <section className="speech-line" aria-label={`配音：${line.text}`}>
+    <section className="speech-line" aria-label={`第 ${number} 句的配音：${line.text}`}>
       {speech.problem && (
         <span className="warning-text">
           {speech.problem} <Link to={`/characters/${line.characterId}`}>去{name}的角色页</Link>

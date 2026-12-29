@@ -98,6 +98,18 @@
   background: var(--bg-card);
 }
 
+/* 放不下时先缩短景别，时长和花费要看得全。 */
+.shot-list :is(.side-note:not(.cut), .side-spent) {
+  flex: none;
+  white-space: nowrap;
+}
+
+.side-spent {
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: var(--size-small);
+}
+
 .shot-row .side-item.active {
   background: var(--bg-control);
   border-color: var(--accent-line);
@@ -211,6 +223,7 @@
 
 .candidate-tile {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   align-content: start;
   min-width: 0;
@@ -311,8 +324,42 @@
   pointer-events: none;
 }
 
+/* 视频没有读到：盖住画面，留出上面的编号。 */
+.video-problem {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  gap: 10px;
+  align-content: center;
+  justify-items: center;
+  padding: 40px 10px 10px;
+  color: var(--on-media);
+  text-align: center;
+  background: var(--media-back);
+}
+
+.tile-number {
+  z-index: 3;
+}
+
+.overlay-half {
+  position: absolute;
+  inset: 0 50% 0 0;
+  pointer-events: none;
+}
+
+.overlay-half + .overlay-half {
+  inset: 0 0 0 50%;
+}
+
+.overlay-half .video-problem {
+  pointer-events: auto;
+}
+
 .tile-info {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   min-width: 0;
 }
@@ -356,7 +403,7 @@
 }
 
 .tile-info .notice {
-  padding: 10px 12px;
+  padding: 10px 8px;
 }
 
 /* 全部候选的小图 */
@@ -438,6 +485,7 @@
 /* 左边的定稿 */
 .references {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   min-width: 0;
   font-size: var(--size-small);
@@ -447,6 +495,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+  min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
@@ -799,6 +848,12 @@
   min-height: 0;
 }
 
+.zoom-pane > .video-problem {
+  position: relative;
+  grid-area: 2 / 1;
+  border-radius: 10px;
+}
+
 .zoom-pane header {
   display: flex;
   gap: 8px;
@@ -1142,7 +1197,8 @@
 }
 
 /* 图上画的不是真的写着的站位。 */
-.blocking-stage[data-guess="true"] .blocking-person {
+.blocking-stage[data-guess="true"] .blocking-person,
+.blocking-person.guess {
   opacity: 0.72;
 }
 
@@ -1163,6 +1219,10 @@
 }
 
 @media (max-width: 1360px) {
+  .workspace:has(> .shot-list) {
+    grid-template-columns: 248px minmax(0, 1fr) 324px;
+  }
+
   .shot-list .side-header .button:not(.icon-only) svg {
     display: none;
   }

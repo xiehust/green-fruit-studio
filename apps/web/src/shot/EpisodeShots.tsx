@@ -5,7 +5,16 @@ import type {
   ShotProgress,
   ShotSummary,
 } from '@green-fruit/shared';
-import { createContext, type ReactNode, useCallback, useContext, useMemo, useState } from 'react';
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useBackground } from '../shell/background.ts';
 import { usePlace } from '../shell/place.tsx';
 import { lookOfShot } from '../stages.ts';
@@ -46,6 +55,15 @@ export function EpisodeShotsProvider({ children }: { children: ReactNode }) {
     failed,
     retry,
   } = useBackground<Episode>(episodeId && `/api/episodes/${episodeId}`);
+  // 每个镜头的花费在这一份里。总数变了，就是有的结算了，重新读一次。
+  const total = progress && JSON.stringify(progress.spending);
+  const seen = useRef(total);
+  useEffect(() => {
+    const isFirst = seen.current === null;
+    if (seen.current === total) return;
+    seen.current = total;
+    if (!isFirst && total) retry();
+  }, [total, retry]);
   const [regrouped, setRegrouped] = useState(0);
   const onRegrouped = useCallback(() => setRegrouped((count) => count + 1), []);
   const value = useMemo(() => {

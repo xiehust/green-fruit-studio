@@ -30,7 +30,7 @@ import { shotsLabel } from '../batch/words.ts';
 import { planMove } from '../canvas/moving.ts';
 import { canvasPath, episodeShotsPath } from '../links.ts';
 import { VideoThumb } from '../MediaPlayer.tsx';
-import { describeBoth } from '../money.ts';
+import { describeBoth, describeBriefly } from '../money.ts';
 import { Problem } from '../Problems.tsx';
 import { usePlayingShot } from '../preview/usePreviewPlayer.ts';
 import { RegroupDialog } from '../segment/RegroupDialog.tsx';
@@ -408,6 +408,7 @@ function SceneGroup({
           // 没有打开任何一个时，按 Tab 先到第一个。
           isStop={shot.id === currentId || (currentId === null && index === 0 && at === 0)}
           isJoined={shots[at - 1]?.segmentId === shot.segmentId}
+          isShared={scene.shots.filter((one) => one.segmentId === shot.segmentId).length > 1}
           chosen={chosen?.has(shot.id) ?? null}
           busy={busy}
           run={run}
@@ -490,6 +491,7 @@ function Item({
   isCurrent,
   isStop,
   isJoined,
+  isShared,
   chosen,
   busy,
   run,
@@ -501,6 +503,8 @@ function Item({
   isStop: boolean;
   /** 和上面那个合成一段。 */
   isJoined: boolean;
+  /** 和别的镜头合成一段，视频的花费是整段的。 */
+  isShared: boolean;
   /** 选中了没有。null 表示不在多选。 */
   chosen: boolean | null;
   busy: boolean;
@@ -518,6 +522,7 @@ function Item({
     if (isCurrent) row.current?.scrollIntoView({ block: 'nearest' });
   }, [isCurrent, isReady]);
   const { icon: Icon, tone, text } = stateOf(shot);
+  const spent = describeBriefly(shot.spending);
   const tabIndex = isStop ? 0 : -1;
   const content = (
     <>
@@ -529,11 +534,20 @@ function Item({
             {shot.number}
             {shot.size && ` · ${SHOT_SIZE_LABELS[shot.size]}`}
           </span>
-          {isPlaying && (
+          {isPlaying ? (
             <span className="side-playing">
               <Volume2 size={12} aria-hidden />
               正在放
             </span>
+          ) : (
+            spent && (
+              <span
+                className="side-spent"
+                title={`${describeBoth(shot.spending)}${isShared ? '。合成一段的一起算' : ''}`}
+              >
+                {spent}
+              </span>
+            )
           )}
           <span className="side-note">{seconds(shot.durationMs)} 秒</span>
         </span>

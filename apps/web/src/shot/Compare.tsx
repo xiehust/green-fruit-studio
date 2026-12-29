@@ -101,10 +101,11 @@ export function Compare({
   const view = choices.view === 'overlay' && candidates.length < 2 ? 'side' : choices.view;
   const shown = candidates.filter(({ jobId }) => stage[view].includes(jobId));
 
-  const { sound } = usePlayerState(player);
-  // 没有选过声音，或者选的那个拿下去了，就放第一个的。
-  const first = shown.find(({ jobId }) => jobId === selection?.jobId) ?? shown[0];
-  const isSoundShown = shown.some(({ jobId }) => jobId === sound);
+  const { sound, broken } = usePlayerState(player);
+  // 没有选过声音，或者选的那个拿下去了、读不到，就放第一个的。
+  const playable = shown.filter(({ jobId }) => broken[jobId] === undefined);
+  const first = playable.find(({ jobId }) => jobId === selection?.jobId) ?? playable[0];
+  const isSoundShown = playable.some(({ jobId }) => jobId === sound);
   const { muted } = choices;
   useEffect(() => {
     if (muted) player.setSound(null);

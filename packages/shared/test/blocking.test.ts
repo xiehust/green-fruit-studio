@@ -4,6 +4,7 @@ import {
   BLOCKING_PLACES,
   type BlockingSpot,
   defaultBlocking,
+  fillBlocking,
   readBlocking,
   writeBlocking,
 } from '../src/blocking.ts';
@@ -45,7 +46,7 @@ test('写出来的都能原样读回来，包括站在同一处的、名字里�
   }
 });
 
-test('主人自己写的、改过一个字的、少了人或者多了人的，都读不出来', () => {
+test('主人自己写的、改过一个字的、写了不认识的人的，都读不出来', () => {
   const text = '阿栀在左侧，朝右；陆沉在右侧，朝左。阿栀和陆沉相隔两步。';
   expect(readBlocking(text, ['阿栀', '陆沉'])).not.toBeNull();
   for (const [changed, names] of [
@@ -53,7 +54,6 @@ test('主人自己写的、改过一个字的、少了人或者多了人的，�
     [text.replace('两步', '三步'), ['阿栀', '陆沉']],
     [`${text}中间有一张长椅`, ['阿栀', '陆沉']],
     [text, ['阿栀']],
-    [text, ['阿栀', '陆沉', '小雨']],
     [text, ['小栀', '陆沉']],
     ['', ['阿栀']],
     ['。', ['阿栀']],
@@ -73,4 +73,28 @@ test('还没写站位时先均匀摆开，两边的人朝里看，不会摆到�
       expect(BLOCKING_PLACES[place]).toBeDefined();
     }
   }
+});
+
+test('摆好之后又加了人、去掉了人：摆好的都不动，新来的站到空的地方，朝里看', () => {
+  const placed = [
+    spot('阿栀', 0, { isBack: true, facing: '背对镜头' }),
+    spot('陆沉', 2, { facing: '朝左' }),
+  ];
+  const everyone = ['阿栀', '陆沉', '小雨', '老周'];
+  // 只写了其中两个人，也读得出来。
+  const read = readBlocking(writeBlocking(placed), everyone);
+  expect(read).toEqual(placed);
+  expect(fillBlocking(placed, ['小雨', '阿栀', '陆沉'])).toEqual([
+    spot('小雨', 1, { facing: '朝右' }),
+    ...placed,
+  ]);
+  expect(fillBlocking(placed, everyone).slice(0, 2)).toEqual(placed);
+  expect(new Set(fillBlocking(placed, everyone).map(({ place }) => place)).size).toBe(4);
+  expect(fillBlocking(placed, ['陆沉'])).toEqual([placed[1]]);
+  // 五处都有人了，也有地方站。
+  const many = Array.from({ length: 9 }, (_, index) => `${index}`);
+  for (const { place } of fillBlocking([spot('0', 2)], many)) {
+    expect(BLOCKING_PLACES[place]).toBeDefined();
+  }
+  expect(fillBlocking(placed, ['小雨', '老周'])).toEqual(defaultBlocking(['小雨', '老周']));
 });

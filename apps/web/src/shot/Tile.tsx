@@ -1,17 +1,18 @@
 import { mediaUrl, seconds, VIDEO_MODE_LABELS } from '@green-fruit/shared';
-import { Check, FileText, History, Maximize2, Volume2, VolumeX } from 'lucide-react';
+import { Check, FileText, History, Maximize2, RotateCw, Volume2, VolumeX } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { FreshnessNotice } from '../FreshnessNotice.tsx';
 import { JumpButton } from '../JumpButton.tsx';
 import { formatPrice } from '../money.ts';
 import { describeSelection, SelectButton } from '../SelectButton.tsx';
 import { Badge } from '../ui/Badge.tsx';
-import { IconButton } from '../ui/Button.tsx';
+import { Button, IconButton } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { Modal } from '../ui/Modal.tsx';
 import type { NamedCandidate } from './Compare.tsx';
 import { useJobs, useShot } from './ShotProvider.tsx';
 import type { SyncPlayer } from './sync-player.ts';
+import { usePlayerState } from './useSyncPlayer.ts';
 
 /** 一个候选：画面、字幕、写明的依据，和选用。 */
 export function Tile({
@@ -64,6 +65,7 @@ export function Tile({
           />
         </div>
         {captions && <CaptionLine player={player} captions={candidate.captions} />}
+        <VideoProblem candidate={candidate} player={player} />
       </div>
       <CandidateInfo candidate={candidate} isExpired={isExpired} />
     </article>
@@ -92,6 +94,28 @@ export function SyncedVideo({
   );
   const source = { src: mediaUrl(result.mediaId), preload: 'auto' as const, playsInline: true };
   return <video ref={attach} {...source} aria-label={`候选 ${number}的视频`} />;
+}
+
+/** 这个候选的视频没有读到。别的照样能放。 */
+export function VideoProblem({
+  candidate: { jobId, number },
+  player,
+}: {
+  candidate: NamedCandidate;
+  player: SyncPlayer;
+}) {
+  const state = usePlayerState(player).broken[jobId];
+  if (!state) return null;
+  return (
+    <div className="video-problem" role="alert">
+      <p>{state === 'loading' ? '正在重新读取…' : `候选 ${number}的视频没有读到`}</p>
+      {state === 'failed' && (
+        <Button size="small" icon={RotateCw} onClick={() => player.retry(jobId)}>
+          重试
+        </Button>
+      )}
+    </div>
+  );
 }
 
 /** 说到哪一句，就显示哪一句。 */

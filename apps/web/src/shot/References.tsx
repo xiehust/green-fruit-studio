@@ -40,6 +40,7 @@ export function References({
               type="button"
               className={classes(one === person && 'active')}
               aria-pressed={one === person}
+              title={one.characterName}
               onClick={() => setChosen(one.id)}
             >
               {one.characterName}

@@ -21,6 +21,7 @@ export interface ShotData {
   models: Part<VideoModelOption[]>;
 }
 
+export const shotUrl = (shotId: string) => `/api/shots/${encodeURIComponent(shotId)}`;
 export const jobsUrl = (shotId: string) => `/api/shots/${encodeURIComponent(shotId)}/jobs`;
 export const previewUrl = (segmentId: string) => `/api/segments/${segmentId}/preview`;
 export const MODELS_URL = '/api/video-models';
@@ -37,7 +38,7 @@ async function readShot(shotId: string, signal: AbortSignal): Promise<ShotData> 
     );
   // 任务和模型不用等镜头读到再读。
   const [shot, jobs, models] = await Promise.all([
-    get<Shot>(`/api/shots/${encodeURIComponent(shotId)}`),
+    get<Shot>(shotUrl(shotId)),
     getPart<ShotJobs>(jobsUrl(shotId)),
     getPart<VideoModelOption[]>(MODELS_URL),
   ]);

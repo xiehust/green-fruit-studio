@@ -20,6 +20,7 @@ import { Modal } from '../ui/Modal.tsx';
 import type { NamedCandidate } from './Compare.tsx';
 import { useJobs, useShot } from './ShotProvider.tsx';
 import type { SyncPlayer } from './sync-player.ts';
+import { VideoProblem } from './Tile.tsx';
 
 /** 看画面的哪一处、放大几倍。x 和 y 是中间那一点，从左上角算起，0 到 1。 */
 interface Spot {
@@ -169,6 +170,7 @@ export function Zoom({
             }
             spot={spot}
             onSpot={setSpot}
+            over={<VideoProblem candidate={candidate} player={player} />}
           >
             <Frame player={player} jobId={candidate.jobId} />
           </Pane>
@@ -183,12 +185,15 @@ function Pane({
   title,
   spot,
   onSpot,
+  over,
   children,
 }: {
   label: string;
   title: ReactNode;
   spot: Spot;
   onSpot: (spot: Spot) => void;
+  /** 盖在画面上、不跟着放大的说明。 */
+  over?: ReactNode;
   children: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
@@ -269,6 +274,7 @@ function Pane({
           {children}
         </div>
       </div>
+      {over}
     </section>
   );
 }

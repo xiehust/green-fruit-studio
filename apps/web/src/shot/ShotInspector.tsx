@@ -1,5 +1,5 @@
 import { needsPerson, type SegmentReference } from '@green-fruit/shared';
-import { History, Lock } from 'lucide-react';
+import { History, Lock, RotateCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { GeneratePanel } from '../generate/GeneratePanel.tsx';
@@ -39,7 +39,7 @@ export function ShotInspector({ shotId }: { shotId: string }) {
 
 /** 同一页里还有候选时用它，和候选放在同一个 ShotProvider 里。 */
 export function ShotTabs() {
-  const { jobs, preview, unsaved, running, stale, refresh, tab, openTab } = useShot();
+  const { jobs, preview, unsaved, running, stale, isOutdated, refresh, tab, openTab } = useShot();
   const finished = useFinished(running.length > 0, jobs?.candidates.length ?? 0);
   const waiting = jobs?.jobs.filter(needsPerson).length ?? 0;
   const tabs: TabItem<ShotTab>[] = [
@@ -79,16 +79,41 @@ export function ShotTabs() {
         tabs={tabs}
         notice={
           // 从来没有读到的，在要用它的地方写明。
-          stale &&
-          jobs &&
-          preview && (
+          isOutdated ? (
             <div className="inspector-problem">
-              <RefreshProblem problem={stale} refresh={refresh} />
+              <Outdated />
             </div>
+          ) : (
+            stale &&
+            jobs &&
+            preview && (
+              <div className="inspector-problem">
+                <RefreshProblem problem={stale} refresh={refresh} />
+              </div>
+            )
           )
         }
       />
     </>
+  );
+}
+
+/** 分法在别处改过。换过去之后价格也不同，所以由人来点。 */
+function Outdated() {
+  const { shot, unsaved, reload } = useShot();
+  return (
+    <Notice tone="warning">
+      <p>
+        <strong>镜头 {shot.number} 的分法在别处改过了。</strong>
+        这里显示的还是原来的，先不能生成。
+        {unsaved && '你写的还没有保存，请先保存或放弃。'}
+      </p>
+      <div className="actions">
+        <Button size="small" icon={RotateCw} disabled={unsaved} onClick={reload}>
+          换成最新的
+        </Button>
+      </div>
+    </Notice>
   );
 }
 

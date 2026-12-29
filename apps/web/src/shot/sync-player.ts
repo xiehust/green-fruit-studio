@@ -16,8 +16,10 @@ export type Playable = Pick<
   | 'playbackRate'
   | 'readyState'
   | 'seeking'
+  | 'error'
   | 'play'
   | 'pause'
+  | 'load'
   | 'addEventListener'
   | 'removeEventListener'
 >;
@@ -53,8 +55,10 @@ export interface PlayerState {
   sound: string | null;
   /** 最长的那个有多长，单位是秒。 */
   duration: number;
-  /** 有视频放不出来时的说明。 */
+  /** 一个都没有放出来时的说明。 */
   problem: string;
+  /** 没有读到的那几个。别的照样一起放，不等它们。loading 是正在重新读。 */
+  broken: Readonly<Record<string, 'failed' | 'loading'>>;
 }
 
 type Frame = (callback: () => void) => number;
@@ -68,6 +72,7 @@ export class SyncPlayer {
     sound: null,
     duration: 0,
     problem: '',
+    broken: {},
   };
   /** 停着的时候以它为准。播放时以领头的那个视频为准。 */
   #time = 0;
@@ -116,21 +121,61 @@ export class SyncPlayer {
       this.#measure();
       if (!this.#state.playing) this.#place(video);
     };
-    const onError = () => this.#set({ problem: '有一个候选的视频没有读到，请刷新再试' });
+    const onError = () => this.#break(id, video);
+    // 重新读到了，能放了才加回来，不让别的停下来等它。
+    const onRecovered = () => {
+      if (this.#state.broken[id] === undefined) return;
+      this.#mark(id, null);
+      onReady();
+    };
     video.addEventListener('loadedmetadata', onReady);
+    video.addEventListener('canplay', onRecovered);
     video.addEventListener('error', onError);
-    if (video.readyState > 0) onReady();
+    this.#mark(id, null);
+    if (video.error) onError();
+    else if (video.readyState > 0) onReady();
     return () => {
       video.removeEventListener('loadedmetadata', onReady);
+      video.removeEventListener('canplay', onRecovered);
       video.removeEventListener('error', onError);
       video.pause();
-      if (this.#videos.get(id) === video) this.#videos.delete(id);
+      if (this.#videos.get(id) === video) {
+        this.#videos.delete(id);
+        this.#mark(id, null);
+      }
       if (this.#videos.size === 0) this.pause();
       this.#measure();
     };
   }
 
   videoOf = (id: string): Playable | undefined => this.#videos.get(id);
+
+  /** 没有读到的那个再读一次。 */
+  retry = (id: string) => {
+    const video = this.#videos.get(id);
+    if (!video) return;
+    this.#mark(id, 'loading');
+    video.load();
+  };
+
+  #mark(id: string, state: 'failed' | 'loading' | null) {
+    if (this.#state.broken[id] === (state ?? undefined)) return;
+    const { [id]: _, ...rest } = this.#state.broken;
+    this.#set({ broken: state ? { ...rest, [id]: state } : rest });
+  }
+
+  #break(id: string, video: Playable) {
+    if (this.#videos.get(id) !== video) return;
+    video.pause();
+    this.#mark(id, 'failed');
+    this.#measure();
+    if (this.#healthy().length === 0) this.pause();
+  }
+
+  /** 读到了的，一起放的就是它们。 */
+  #healthy(): [string, Playable][] {
+    return [...this.#videos].filter(([id]) => this.#state.broken[id] === undefined);
+  }
 
   /** 换了镜头，从 time 开始，循环的选择留着。这时视频可能还没读到，读到之后会自己放过去。 */
   reset(time: number) {
@@ -142,7 +187,7 @@ export class SyncPlayer {
   toggle = () => (this.#state.playing || this.#state.waiting ? this.pause() : this.play());
 
   play = () => {
-    if (this.#videos.size === 0) return;
+    if (this.#healthy().length === 0) return;
     const isAtEnd = this.#time >= this.#state.duration - 0.05;
     void this.#start(isAtEnd ? 0 : this.#time);
   };
@@ -196,7 +241,7 @@ export class SyncPlayer {
   }
 
   #measure() {
-    const lengths = [...this.#videos.values()].map(({ duration }) => duration || 0);
+    const lengths = this.#healthy().map(([, { duration }]) => duration || 0);
     const duration = Math.max(0, ...lengths);
     if (Number.isFinite(duration)) this.#set({ duration });
   }
@@ -208,7 +253,7 @@ export class SyncPlayer {
   }
 
   #align(time: number) {
-    for (const video of this.#videos.values()) this.#place(video, time);
+    for (const [, video] of this.#healthy()) this.#place(video, time);
     this.#move(time);
   }
 
@@ -223,19 +268,30 @@ export class SyncPlayer {
     }
     this.#set({ playing: false, waiting: true });
     this.#align(time);
-    const videos = [...this.#videos.values()];
-    await Promise.all(videos.map((video) => untilReady(video)));
+    await Promise.all(this.#healthy().map(([, video]) => untilReady(video)));
     if (turn !== this.#turn) return;
-    try {
-      await Promise.all(videos.filter((video) => time < endOf(video)).map((video) => video.play()));
-    } catch (error) {
-      // 马上又点了暂停时，浏览器会中断播放，不算出错。
-      if (turn !== this.#turn) return;
+    let isRefused = false;
+    await Promise.all(
+      this.#healthy()
+        .filter(([, video]) => time < endOf(video))
+        .map(([id, video]) =>
+          video.play().catch((error: unknown) => {
+            // 马上又点了暂停时，浏览器会中断播放，不算出错。
+            if (turn !== this.#turn) return;
+            // 正在重新读的，会自己加回来。
+            if (error instanceof Error && error.name === 'AbortError') return;
+            // 浏览器不让自动出声，和视频好不好没有关系。
+            if (error instanceof Error && error.name === 'NotAllowedError') isRefused = true;
+            else this.#break(id, video);
+          }),
+        ),
+    );
+    if (turn !== this.#turn) return;
+    if (isRefused) {
       this.pause();
-      this.#set({ problem: `没有放出来：${error instanceof Error ? error.message : error}` });
+      this.#set({ problem: '浏览器没有让它开始放，请再点一次播放' });
       return;
     }
-    if (turn !== this.#turn) return;
     this.#stalledSince = 0;
     this.#set({ playing: true, waiting: false, problem: '' });
     this.#tick(turn);
@@ -243,7 +299,7 @@ export class SyncPlayer {
 
   /** 以谁为准：有声音的那个；它放完了就用还没放完的里面最长的。 */
   #leader(): Playable | undefined {
-    const active = [...this.#videos].filter(([, video]) => !video.ended);
+    const active = this.#healthy().filter(([, video]) => !video.ended);
     const sounding = active.find(([id]) => id === this.#state.sound);
     if (sounding) return sounding[1];
     return active.map(([, video]) => video).sort((a, b) => b.duration - a.duration)[0];
@@ -256,7 +312,7 @@ export class SyncPlayer {
     const { currentTime } = leader;
     this.#move(currentTime);
     const waiting: Playable[] = [];
-    for (const video of this.#videos.values()) {
+    for (const [, video] of this.#healthy()) {
       if (video.readyState < HAVE_FUTURE_DATA && currentTime < endOf(video) - 0.1) {
         waiting.push(video);
       }

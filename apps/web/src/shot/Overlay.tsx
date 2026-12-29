@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { classes } from '../ui/classes.ts';
 import type { NamedCandidate } from './Compare.tsx';
 import type { SyncPlayer } from './sync-player.ts';
-import { CandidateInfo, CaptionLine, SyncedVideo } from './Tile.tsx';
+import { CandidateInfo, CaptionLine, SyncedVideo, VideoProblem } from './Tile.tsx';
 
 /** 两个候选叠在一起，拖中间的线，左边看一个、右边看另一个，同一处的差别最明显。 */
 export function Overlay({
@@ -51,6 +51,11 @@ export function Overlay({
           onChange={(event) => setSplit(Number(event.target.value))}
         />
         {captions && <CaptionLine player={player} captions={left.captions} />}
+        {[left, right].map((candidate) => (
+          <div key={candidate.jobId} className="overlay-half">
+            <VideoProblem candidate={candidate} player={player} />
+          </div>
+        ))}
       </div>
       <div className="overlay-info">
         {[

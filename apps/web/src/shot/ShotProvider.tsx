@@ -21,16 +21,24 @@ import {
   useState,
 } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { api } from '../api.ts';
+import { api, onWrite } from '../api.ts';
 import { JumpContext, moveTo } from '../jump.ts';
 import { LoadedView, LoadFailure } from '../LoadedView.tsx';
 import { type ShotForm, toShotChanges, toShotForm } from '../ShotFields.tsx';
+import { usePlace } from '../shell/place.tsx';
 import { useLatest } from '../useLatest.ts';
 import { usePolling } from '../usePolling.ts';
 import { useRefreshOnReturn } from '../useRefreshOnReturn.ts';
 import { useVersionedForm } from '../useVersionedForm.ts';
 import { UnsavedTab } from './UnsavedTab.tsx';
-import { jobsUrl, MODELS_URL, previewUrl, type ShotData, useShotData } from './useShotData.ts';
+import {
+  jobsUrl,
+  MODELS_URL,
+  previewUrl,
+  type ShotData,
+  shotUrl,
+  useShotData,
+} from './useShotData.ts';
 
 export const SHOT_TABS = ['content', 'generate', 'records'] as const;
 export type ShotTab = (typeof SHOT_TABS)[number];
@@ -67,6 +75,8 @@ interface ShotContext {
   refresh: () => Promise<void>;
   /** 连镜头一起重新读取，表单也从头开始。 */
   reload: () => void;
+  /** 在别的窗口合成了一段或拆开了，眼前的还是原来的分法。换成新的要由人来点，付费按钮不能自己变。 */
+  isOutdated: boolean;
   /** 正在换到另一个镜头，眼前的还是上一个。 */
   isLeaving: boolean;
   tab: ShotTab;
@@ -160,10 +170,16 @@ function Ready({
   });
   const unsaved = editor.changed || blocking.changed;
 
-  const { read, refresh, stale, failure, quoted, jobs, preview, models } = useProduction(
+  const { read, refresh, stale, failure, quoted, jobs, preview, models, latest } = useProduction(
     loaded,
     saves,
   );
+  // 在别处改过、这里没有写到一半的，直接换成最新的。
+  const isOutdated = latest.segment.id !== loaded.shot.segment.id;
+  useEffect(() => {
+    editor.adopt(latest);
+    if (!isOutdated) blocking.adopt(latest.segment);
+  });
   const videos = jobs?.jobs.filter((job) => job.kind === 'video') ?? [];
   const { asking, openTab, jump, settle } = useShotTabs({
     shotId: loaded.shot.id,
@@ -173,7 +189,7 @@ function Ready({
   });
 
   const value: ShotContext = {
-    shot: editor.saved,
+    shot: isOutdated ? editor.saved : withSurroundings(editor.saved, latest),
     characters,
     editor,
     blocking,
@@ -183,12 +199,13 @@ function Ready({
     models,
     running: videos.filter((job) => ACTIVE_STATUSES.includes(job.status)),
     unsettled: videos.find((job) => ATTENTION_STATUSES.includes(job.status)),
-    stale,
+    stale: isOutdated ? '这个镜头的分法在别处改过了' : stale,
     failure,
     quoted,
     read,
     refresh,
     reload,
+    isOutdated: isOutdated && !isLeaving,
     isLeaving,
     tab,
     openTab,
@@ -208,6 +225,24 @@ function Ready({
   );
 }
 
+/** 镜头自己的内容以保存过的为准，周围的（场、前后镜头、怎么分段）用刚读到的。 */
+const withSurroundings = (saved: Shot, latest: Shot): Shot => ({
+  ...saved,
+  episode: latest.episode,
+  scene: latest.scene,
+  previous: latest.previous,
+  next: latest.next,
+  segment: latest.segment,
+  neighbors: latest.neighbors,
+});
+
+/** 左边的列表里，这个镜头做到了哪一步。变了，中间和右边就要跟着重新读。 */
+function useListedState(shotId: string): string {
+  const { progress } = usePlace();
+  const own = progress?.shots.find((shot) => shot.shotId === shotId);
+  return own ? JSON.stringify(own) : '';
+}
+
 /** 变了才做，第一次不做：刚打开时读到的就是最新的。 */
 function useOnChange(key: string, act: () => Promise<void>) {
   const before = useRef(key);
@@ -218,8 +253,12 @@ function useOnChange(key: string, act: () => Promise<void>) {
   }, [key, act]);
 }
 
-/** 任务和报价，一直保持最新。模型列表只在没有读到时再读。 */
+/**
+ * 镜头、任务和报价，一直保持最新：页面里任何地方写过之后（批量、改场、合成一段），左边的列表变了之后，
+ * 回到这个页面时，以及任务还在进行时。模型列表只在没有读到时再读。
+ */
 function useProduction(loaded: ShotData, saves: number) {
+  const shot = useLatest(loaded.shot, shotUrl(loaded.shot.id));
   const jobs = useLatest(loaded.jobs.data, jobsUrl(loaded.shot.id), loaded.jobs.failure);
   const preview = useLatest(
     loaded.preview.data,
@@ -227,6 +266,7 @@ function useProduction(loaded: ShotData, saves: number) {
     loaded.preview.failure,
   );
   const models = useLatest(loaded.models.data, MODELS_URL, loaded.models.failure);
+  const { read: readShot } = shot;
   const { refresh: refreshJobs, read: readJobs } = jobs;
   const { refresh: refreshPreview, read: readPreview } = preview;
   const { read: readModels } = models;
@@ -243,7 +283,6 @@ function useProduction(loaded: ShotData, saves: number) {
     setQuoted(saves);
   }, [refreshPreview, saves]);
   useOnChange([saves, takes, unfinished].join(), requote);
-  useOnChange(String(saves), refreshJobs);
   usePolling(activityOf(all), refreshJobs);
 
   const read = useCallback(async () => {
@@ -253,8 +292,22 @@ function useProduction(loaded: ShotData, saves: number) {
   const refresh = useCallback(async () => {
     await Promise.all([read(), hasModels || readModels()]);
   }, [read, hasModels, readModels]);
-  useRefreshOnReturn(refresh);
+  const refreshAll = useCallback(async () => {
+    await Promise.all([readShot(), refresh()]);
+  }, [readShot, refresh]);
+  useRefreshOnReturn(refreshAll);
+  useEffect(() => onWrite(() => void refreshAll()), [refreshAll]);
+  const listed = useListedState(loaded.shot.id);
+  const seen = useRef(listed);
+  useEffect(() => {
+    // 第一次读到时，和刚打开的这一份是同时的。
+    const isFirst = seen.current === '';
+    if (seen.current === listed) return;
+    seen.current = listed;
+    if (!isFirst) void refreshAll();
+  }, [listed, refreshAll]);
   return {
+    latest: shot.latest,
     jobs: jobs.latest,
     preview: preview.latest,
     models: models.latest,

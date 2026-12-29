@@ -4,16 +4,18 @@ import {
   BLOCKING_PLACES,
   type BlockingSpot,
   defaultBlocking,
+  fillBlocking,
   readBlocking,
   writeBlocking,
 } from '@green-fruit/shared';
-import { ArrowLeft, ArrowRight, Camera, RotateCcw, UserRound } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Camera, Check, RotateCcw, UserRound } from 'lucide-react';
 import { type KeyboardEvent, type PointerEvent, useRef, useState } from 'react';
 import { ImageThumb } from '../MediaPlayer.tsx';
 import { SaveSection } from '../SaveSection.tsx';
 import { Button } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { TextArea } from '../ui/Field.tsx';
+import { Notice } from '../ui/Notice.tsx';
 import { useShot } from './ShotProvider.tsx';
 
 /** 开场站位：在图上拖，或者自己写。存下来的只有文字，图是照文字画的。 */
@@ -71,8 +73,14 @@ function Stage() {
   });
   const names = people.map(({ name }) => name);
   const text = editor.form.blocking.trim();
-  const read = readBlocking(text, names);
-  const spots = read ?? defaultBlocking(names);
+  // 文字里可能还有后来不出场的人，所以按全部角色的名字读。
+  const read = readBlocking(
+    text,
+    characters.map(({ name }) => name),
+  );
+  const spots = read ? fillBlocking(read, names) : defaultBlocking(names);
+  const added = read ? names.filter((name) => !read.some((spot) => spot.name === name)) : [];
+  const gone = read ? read.filter(({ name }) => !names.includes(name)).map((one) => one.name) : [];
   /** 主人自己写的，拖了之后会换掉，留着好改回去。 */
   const [replaced, setReplaced] = useState<string | null>(null);
   const change = (name: string, changes: Partial<BlockingSpot>) => {
@@ -93,11 +101,30 @@ function Stage() {
             spot={spot}
             // 站在同一处的错开一点，不会完全盖住。
             shift={spots.slice(0, index).filter((one) => one.place === spot.place).length}
+            isGuess={added.includes(spot.name)}
             imageId={people.find(({ name }) => name === spot.name)?.imageId ?? null}
             onChange={(changes) => change(spot.name, changes)}
           />
         ))}
       </div>
+      {added.length + gone.length > 0 && (
+        <Notice tone="warning">
+          <p>
+            {added.length > 0 && `${added.join('、')}还没有写进站位，图上先放在空的地方。`}
+            {gone.length > 0 && `站位里还写着${gone.join('、')}，已经不出场了。`}
+            拖一下，或者按下面的按钮，文字就和图上一样；别人的位置不变。
+          </p>
+          <div className="actions">
+            <Button
+              size="small"
+              icon={Check}
+              onClick={() => editor.edit({ blocking: writeBlocking(spots) })}
+            >
+              照图上的写
+            </Button>
+          </div>
+        </Notice>
+      )}
       <p className="hint">
         {read
           ? '拖动人物换位置，点一下换朝向。键盘：← → 换位置，↑ ↓ 前后，回车换朝向。'
@@ -127,11 +154,14 @@ function Stage() {
 function Person({
   spot,
   shift,
+  isGuess,
   imageId,
   onChange,
 }: {
   spot: BlockingSpot;
   shift: number;
+  /** 文字里还没有写到。 */
+  isGuess: boolean;
   imageId: string | null;
   onChange: (changes: Partial<BlockingSpot>) => void;
 }) {
@@ -169,7 +199,7 @@ function Person({
     <button
       type="button"
       role="slider"
-      className={classes('blocking-person', isBack && 'back')}
+      className={classes('blocking-person', isBack && 'back', isGuess && 'guess')}
       style={{ left: `calc(${xOf(place)}% + ${shift * 12}px)` }}
       aria-label={`${name}的位置`}
       aria-valuemin={0}
