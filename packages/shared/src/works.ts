@@ -97,6 +97,8 @@ export interface ScriptStep {
    */
   state: 'new' | 'splitting' | 'failed' | 'draft' | 'confirmed';
   episodeId: string | null;
+  /** episodeId 那一集现在用的就是它，没有换成别的剧本。 */
+  isCurrent: boolean;
 }
 
 /** 顶栏要显示的内容：在哪部作品的哪一集，每一步做到哪里，预算还剩多少。 */

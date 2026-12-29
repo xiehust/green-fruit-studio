@@ -1,4 +1,4 @@
-import type { Database, ShotSourceLine } from '@green-fruit/db';
+import type { Database } from '@green-fruit/db';
 import { estimateEpisode, segmentLimitsOf } from '@green-fruit/models';
 import {
   addedAliases,
@@ -16,10 +16,10 @@ import {
   locationsOf,
   matchKnown,
   readSource,
-  SCENE_SETTING_LABELS,
-  SCENE_TIME_MAX_LENGTH,
   type ScriptSource,
   type SegmentLimits,
+  type SourceLine,
+  sceneTimeOf,
 } from '@green-fruit/shared';
 import { type Kysely, sql, type Transaction } from 'kysely';
 import { readConsistently } from './consistent-read.ts';
@@ -287,6 +287,7 @@ export async function confirmBreakdown(
           work_id: workId,
           position,
           title: content.title,
+          script_episode_id: draft.script_episode_id,
         })
         .returning('id')
         .executeTakeFirstOrThrow();
@@ -322,7 +323,7 @@ export async function confirmBreakdown(
     });
 }
 
-interface CastMember {
+export interface CastMember {
   characterId: string;
   lookId: string;
 }
@@ -357,14 +358,25 @@ async function createOrMatchCharacter(
       lookId: look?.id ?? (await createLook(trx, workId, match.id, taken)),
     };
   }
+  const { name, aliases } = character;
+  return createCharacter(trx, workId, name, { aliases: aliases.map((alias) => alias.name) });
+}
+
+/** 新角色带一个还没有定稿的默认造型。 */
+export async function createCharacter(
+  trx: Transaction<Database>,
+  workId: string,
+  name: string,
+  { aliases = [] }: { aliases?: string[] } = {},
+): Promise<CastMember> {
   const { id } = await trx
     .insertInto('characters')
     .values({
       request_id: crypto.randomUUID(),
-      save_id: saveId,
+      save_id: crypto.randomUUID(),
       work_id: workId,
-      name: character.name,
-      aliases: character.aliases.map((alias) => alias.name),
+      name,
+      aliases,
       appearance: '',
       voice_id: null,
     })
@@ -373,7 +385,7 @@ async function createOrMatchCharacter(
   return { characterId: id, lookId: await createLook(trx, workId, id, []) };
 }
 
-async function createLook(
+export async function createLook(
   trx: Transaction<Database>,
   workId: string,
   characterId: string,
@@ -405,20 +417,28 @@ async function createLocations(
   const ids = new Map(known.locations.map(({ name, id }) => [name, id]));
   for (const name of locationsOf(content)) {
     if (ids.has(name)) continue;
-    const { id } = await trx
-      .insertInto('locations')
-      .values({
-        request_id: crypto.randomUUID(),
-        save_id: crypto.randomUUID(),
-        work_id: workId,
-        name,
-        description: '',
-      })
-      .returning('id')
-      .executeTakeFirstOrThrow();
-    ids.set(name, id);
+    ids.set(name, await createLocation(trx, workId, name));
   }
   return ids;
+}
+
+export async function createLocation(
+  trx: Transaction<Database>,
+  workId: string,
+  name: string,
+): Promise<string> {
+  const { id } = await trx
+    .insertInto('locations')
+    .values({
+      request_id: crypto.randomUUID(),
+      save_id: crypto.randomUUID(),
+      work_id: workId,
+      name,
+      description: '',
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  return id;
 }
 
 interface Target {
@@ -432,13 +452,6 @@ interface Target {
   /** 作品默认的视频模型，一次最短和最长能生成多久。 */
   limits: SegmentLimits;
 }
-
-/** 正式的场没有内外景这一项，写进时间和光线。 */
-const timeOf = ({ time, setting }: DraftScene) =>
-  [time, setting && SCENE_SETTING_LABELS[setting]]
-    .filter(Boolean)
-    .join('，')
-    .slice(0, SCENE_TIME_MAX_LENGTH);
 
 async function createScene(
   target: Target,
@@ -455,7 +468,7 @@ async function createScene(
       episode_id: episodeId,
       location_id: locationId,
       position,
-      time: timeOf(scene),
+      time: sceneTimeOf(scene),
     })
     .returning('id')
     .executeTakeFirstOrThrow();
@@ -540,7 +553,7 @@ async function createShot(
   });
   if (lines.length > 0) await trx.insertInto('lines').values(lines).execute();
   const places = shot.lines.map(
-    ({ paragraph, start, end }, index): ShotSourceLine => ({
+    ({ paragraph, start, end }, index): SourceLine => ({
       lineId: lines[index]?.id ?? '',
       paragraph,
       start,
@@ -555,6 +568,7 @@ async function createShot(
       breakdown_id: breakdownId,
       paragraphs: shot.paragraphs,
       lines: JSON.stringify(places),
+      action: shot.isRewritten ? null : shot.action,
     })
     .execute();
 }

@@ -1,5 +1,11 @@
 export { readBudget, readSpending, readSpendingByShot, readSpendingOfShots } from './budget.ts';
-export { type PendingScope, readPendingVideos, readPendingVideosOf } from './pending.ts';
+export {
+  isPartialSplit,
+  type PendingScope,
+  readLastBreakdowns,
+  readPendingVideos,
+  readPendingVideosOf,
+} from './pending.ts';
 export { readJobs } from './read.ts';
 export {
   concludeBreakdown,
