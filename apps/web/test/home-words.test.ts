@@ -19,6 +19,7 @@ test('因为同一个原因暂停的合成一件，写明一共几个、占用�
     shotNumber: 3,
     text: '',
     reference: null,
+    isBusy: false,
   };
   const todo = (jobs: number) =>
     describeTodo({

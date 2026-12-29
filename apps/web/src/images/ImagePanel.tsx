@@ -99,7 +99,7 @@ function Loaded({
   usePolling(activityOf(jobs), refresh);
 
   const [target, setTarget] = useState<ImageTarget>(TARGETS_OF[reference.kind][0] ?? 'sheet');
-  const [count, setCount] = useState('2');
+  const [count, setCount] = useState('3');
   const [scenario, setScenario] = useState<Scenario>('success');
   const quote = latest.targets.find((one) => one.target === target);
 

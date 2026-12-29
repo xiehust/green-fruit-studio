@@ -1,7 +1,7 @@
 import type { ModelSettings } from '@green-fruit/shared';
 import { expect, type Page, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
-import { DISCONNECTS, FILTERED, THROTTLED } from './image-provider.ts';
+import { BUSY, DISCONNECTS, FILTERED, THROTTLED } from './image-provider.ts';
 import { IMAGES, inStudio, PICKING } from './studios.ts';
 import {
   answer,
@@ -56,7 +56,7 @@ test('模拟的：点一次就出三视图，整套放进图位，只换一格�
   // 三张是一起出的，所以图位上没有分开的“生成”。没有预算不能出图，写明去哪里设。
   await expect(page.getByRole('heading', { name: '生成三张图' })).toBeVisible();
   await expect(button(page, /^生成/)).toHaveCount(0);
-  await expect(button(page, /^出 2 套/)).toBeDisabled();
+  await expect(button(page, /^出 3 套/)).toBeDisabled();
   await expect(bar(page)).toContainText('还没有设置预算上限');
   await setBudget(page);
 
@@ -70,6 +70,9 @@ test('模拟的：点一次就出三视图，整套放进图位，只换一格�
     'src',
     /woman-coat-long/,
   );
+  // 大约一半能直接用，所以默认多出几套来挑。
+  await expect(button(page, '出 3 套，预计 1.68 元（模拟，没有花钱）')).toBeEnabled();
+  await bar(page).getByRole('radio', { name: '2 套' }).check();
   await button(page, '出 2 套，预计 1.12 元（模拟，没有花钱）').click();
   // 进度就在按钮旁边。
   await expect(bar(page).getByRole('status').filter({ hasText: '正在出 2 套' })).toBeVisible();
@@ -124,7 +127,7 @@ test('给地点出全景，再照着它出其他角度；自己写的英文没�
 
   await writeEnglish(page, '雨后的站台');
   await expect(bar(page)).toContainText('用的是你改过的英文提示词');
-  await button(page, /^出 2 张/).click();
+  await button(page, /^出 3 张/).click();
   await expect(page.getByRole('main').getByRole('alert')).toContainText('雨后的站台');
   await expect(page.getByRole('main').getByRole('alert')).toBeInViewport();
 
@@ -204,7 +207,8 @@ test.describe('从还没有选图片模型开始', () => {
     await expect(page).toHaveURL(look);
 
     // 图片能用了，还没有语言模型：能去选一个，也能自己写英文。
-    await expect(button(page, /^花 1\.12 元 出 2 套$/)).toBeDisabled();
+    await expect(button(page, /^花 1\.68 元 出 3 套$/)).toBeDisabled();
+    await bar(page).getByRole('radio', { name: '2 套' }).check();
     await expect(bar(page)).toContainText('还没有选语言模型');
     await expect(page.getByRole('link', { name: '或者去选一个' })).toHaveAttribute(
       'href',
@@ -295,6 +299,7 @@ test.describe('用真实的模型', () => {
       await expect(page.getByRole('status').filter({ hasText: '已保存' })).toBeVisible();
     }
     await setBudget(page);
+    await bar(page).getByRole('radio', { name: '2 套' }).check();
   }
 
   const PAY = /^花 [\d.]+ 元 出 \d 套$/;
@@ -466,8 +471,33 @@ test.describe('用真实的模型', () => {
     // 供应商限流时会自动再试，写明为什么一直在排队。
     await writeEnglish(page, `young woman, ${THROTTLED}`);
     await pay(page, '还要再花', '仍然花');
-    await expect(bar(page).getByRole('status').last()).toContainText('供应商现在太忙', SLOW);
+    await expect(bar(page).getByRole('status').last()).toContainText('供应商限流', SLOW);
     await expect(thumb(page, 1)).toBeVisible(SLOW);
+  });
+
+  test('供应商太忙：自动试几次就停下，写明可能扣了费；能再花钱试一次，也能不出了', async ({
+    page,
+  }) => {
+    test.slow();
+    const LONG = { timeout: 60_000 };
+    await openLook(page, '太忙');
+    await bar(page).getByRole('radio', { name: '1 套' }).check();
+    await writeEnglish(page, `young woman, ${BUSY}`);
+    await pay(page, '会真的花钱');
+    const status = bar(page).getByRole('status').last();
+    await expect(status).toContainText('过一会儿自动再试', SLOW);
+    const box = page.getByRole('region', { name: '供应商太忙，等你决定' });
+    await expect(box).toContainText('占用预算 1.68 元', LONG);
+    const main = page.getByRole('main');
+    await expect(main).toContainText(
+      '供应商太忙，试了 3 次都没有收，没有出图。可能没有扣费，也可能有。',
+    );
+    await box.getByRole('button', { name: '花 0.56 元 再试一次' }).click();
+    await answer(page, '再花 0.56 元 试一次？', '取消');
+    await box.getByRole('button', { name: '不出了' }).click();
+    await answer(page, '不出这一张了？', '不出了，记 1.68 元');
+    await expect(box).toHaveCount(0);
+    await expect(main.getByRole('alert')).toContainText('不再试了');
   });
 
   for (const color of THEMES) {

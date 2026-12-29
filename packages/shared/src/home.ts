@@ -132,7 +132,15 @@ export type HomeTodo = { work: { id: string; name: string } } & (
       problem: string;
       job: Pick<
         Job,
-        'id' | 'kind' | 'status' | 'shotId' | 'shotNumber' | 'text' | 'simulated' | 'reference'
+        | 'id'
+        | 'kind'
+        | 'status'
+        | 'shotId'
+        | 'shotNumber'
+        | 'text'
+        | 'simulated'
+        | 'reference'
+        | 'isBusy'
       >;
       /** 合起来占用或花了多少。 */
       cents: number;

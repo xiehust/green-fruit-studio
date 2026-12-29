@@ -5,6 +5,7 @@ import {
   readBudget,
   readJobs,
   readSpendingByShot,
+  retryBusyJob,
   transitions,
 } from '@green-fruit/jobs';
 import type { MediaStore } from '@green-fruit/media';
@@ -38,7 +39,7 @@ import { readHeldJobs } from '../held-jobs.ts';
 import { quoteSpeech, quoteVideo } from '../quotes.ts';
 import { readRetiredCandidates } from '../retired-candidates.ts';
 import { readSegment, readSegmentIn } from '../segments.ts';
-import { quoteChanged, speechPending, submit, submitOnce } from '../submission.ts';
+import { explainRefusal, quoteChanged, speechPending, submit, submitOnce } from '../submission.ts';
 import { sendMedia } from './media.ts';
 import { findWork, idParamsSchema } from './settings.ts';
 
@@ -242,6 +243,15 @@ export function jobRoutes(
       .catch(explainTakenId);
     const latest = await findJob(db, job.id);
     if (!resolved) throw movedOn(latest, '不用再处理');
+    return latest;
+  });
+
+  /** 供应商太忙停下的，再试一次。只有还停着的才行，所以重复点、没收到回答再点，都不会多试。 */
+  app.post('/api/jobs/:id/retry', async (request): Promise<Job> => {
+    const job = await findJob(db, idParamsSchema.parse(request.params).id);
+    const isRetried = await retryBusyJob(db, job, currentUser(request).id).catch(explainRefusal);
+    const latest = await findJob(db, job.id);
+    if (!isRetried) throw movedOn(latest, '没有再试。请看过最新的情况再决定');
     return latest;
   });
 

@@ -109,6 +109,7 @@ export async function readJobs(
     consoleUrl: videoModelOf(row)?.consoleUrl ?? null,
     mayStillCharge: row.status === 'submitted' && !isOverdue(row),
     confirmReasons: row.confirm_reasons ?? [],
+    isBusy: isBusy(row),
     stopped: row.stopped_at !== null,
     claimed: row.claimed,
     canResume:
@@ -159,6 +160,10 @@ const whereToFindId = (row: Selectable<Database['jobs']>) => {
 };
 
 /** 还没有提交的都能取消。提交之后要看供应商有没有取消接口。 */
+/** 供应商太忙，试了几次都没有收，停下等人决定。 */
+export const isBusy = (row: Pick<Selectable<Database['jobs']>, 'status' | 'busy_refusals'>) =>
+  row.status === 'unknown' && row.busy_refusals > 0;
+
 const canCancel = (row: Selectable<Database['jobs']>) =>
   row.status === 'queued' ||
   (row.status === 'submitted' &&

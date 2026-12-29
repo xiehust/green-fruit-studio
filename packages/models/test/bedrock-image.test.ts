@@ -1,6 +1,8 @@
 import {
+  BusyError,
   type ImageRequest,
   NoImageError,
+  RateLimitedError,
   RejectedError,
   RetryLaterError,
 } from '@green-fruit/models';
@@ -115,7 +117,7 @@ test.each([
     'bedrock:InvokeModel',
   ],
   ['参数不对', 400, 'ValidationException', 'secret detail', RejectedError, '改一改提示词'],
-  ['太频繁', 429, 'ThrottlingException', '', RetryLaterError, '错误码 429'],
+  ['太频繁', 429, 'ThrottlingException', '', RateLimitedError, '限流'],
 ] as const)('确定没有执行：%s', async (_name, status, type, message, kind, words) => {
   fake.respondWith({ status, type, message });
   const error = await open()
@@ -125,6 +127,17 @@ test.each([
   expect(error.message).toContain(words);
   expect(error.message).not.toContain('secret detail');
   // 不自动重试。
+  expect(fake.calls).toHaveLength(1);
+});
+
+test('供应商太忙和限流分开：没有写明收不收费，不当成确定没有执行', async () => {
+  fake.respondWith({ status: 503, type: 'ServiceUnavailableException', message: 'secret detail' });
+  const error = await open()
+    .generate(request())
+    .catch((reason) => reason);
+  expect(error).toBeInstanceOf(BusyError);
+  expect(error).not.toBeInstanceOf(RetryLaterError);
+  expect(error.message).toBe('供应商太忙，没有收这次请求（错误码 503）');
   expect(fake.calls).toHaveLength(1);
 });
 

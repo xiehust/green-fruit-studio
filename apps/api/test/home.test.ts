@@ -290,6 +290,7 @@ test('要你处理：和钱有关的在前，再是待选用、可能过期、�
       text: '',
       simulated: true,
       reference: null,
+      isBusy: false,
     },
     cents: 250,
   });
