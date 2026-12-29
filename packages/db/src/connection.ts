@@ -9,12 +9,15 @@ export function postgresConfigFromEnv(env: NodeJS.ProcessEnv = process.env): pg.
     if (!value) throw new Error(`缺少环境变量 ${name}，请参考 .env.example`);
     return value;
   };
+  const host = required('PGHOST');
+  // 以 / 开头的是 Unix socket 所在的目录，由系统核对是不是同一个用户，不用密码。
+  const password = host.startsWith('/') ? env.PGPASSWORD : required('PGPASSWORD');
   return {
-    host: required('PGHOST'),
+    host,
     port: Number(env.PGPORT || 5432),
     user: required('PGUSER'),
     database: required('PGDATABASE'),
-    password: required('PGPASSWORD'),
+    ...(password ? { password } : {}),
   };
 }
 

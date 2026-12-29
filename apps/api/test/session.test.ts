@@ -1,8 +1,9 @@
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest';
-import { ORIGIN, PASSWORD, type Studio, startStudio } from '../../../test/support/studio.ts';
+import { FROM_PAGE, PASSWORD, type Studio, startStudio } from '../../../test/support/studio.ts';
 import { MAX_FAILURES_PER_ACCOUNT, MAX_FAILURES_PER_IP } from '../src/sign-in-limit.ts';
 
 const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
 let studio: Studio;
 
 beforeAll(async () => {
@@ -153,7 +154,7 @@ test('用旧会话同时登录两次都成功，两个新会话都能用，旧�
     studio.app.inject({
       method: 'POST',
       url: '/api/session',
-      headers: { origin: ORIGIN },
+      headers: FROM_PAGE,
       cookies: old,
       payload: { username: 'double', password: PASSWORD },
     });
@@ -197,7 +198,7 @@ test('用户名含空字符时返回 400', async () => {
   expect([response.statusCode, response.json().error]).toEqual([400, 'invalid_input']);
 });
 
-test('8 小时没有操作要重新登录，期间有操作则顺延', async () => {
+test('登录一次保持 30 天，中间一次都不用也行', async () => {
   const member = await studio.signedIn('idler', 'member');
   const start = Date.now();
   const expiresAt = async () => {
@@ -208,13 +209,12 @@ test('8 小时没有操作要重新登录，期间有操作则顺延', async () 
       .executeTakeFirstOrThrow();
     return row.expires_at.getTime();
   };
-  expect(Math.abs((await expiresAt()) - start - 8 * HOUR)).toBeLessThan(5000);
+  expect(Math.abs((await expiresAt()) - start - 30 * DAY)).toBeLessThan(5000);
 
-  vi.useFakeTimers({ toFake: ['Date'], now: start + 5 * HOUR });
+  vi.useFakeTimers({ toFake: ['Date'], now: start + 30 * DAY - HOUR });
   expect((await member.send('GET', '/api/session')).statusCode).toBe(200);
-  expect(Math.abs((await expiresAt()) - start - 13 * HOUR)).toBeLessThan(5000);
-
-  vi.setSystemTime(start + 14 * HOUR);
+  // 刚才用过，但从登录那时算起已经满 30 天。
+  vi.setSystemTime(start + 30 * DAY + 1000);
   expect((await member.send('GET', '/api/session')).statusCode).toBe(401);
 });
 
@@ -228,15 +228,15 @@ test('数据库里已过期的会话不能再用', async () => {
   expect((await member.send('GET', '/api/session')).statusCode).toBe(401);
 });
 
-test('一直在用，登录满 7 天后也要重新登录', async () => {
+test('一直在用，登录满 30 天后也要重新登录', async () => {
   const member = await studio.signedIn('always-on', 'member');
   const start = Date.now();
   vi.useFakeTimers({ toFake: ['Date'], now: start });
-  for (let hours = 7; hours < 7 * 24; hours += 7) {
-    vi.setSystemTime(start + hours * HOUR);
+  for (let days = 1; days < 30; days += 1) {
+    vi.setSystemTime(start + days * DAY);
     expect((await member.send('GET', '/api/session')).statusCode).toBe(200);
   }
-  vi.setSystemTime(start + 7 * 24 * HOUR + 1000);
+  vi.setSystemTime(start + 30 * DAY + 1000);
   expect((await member.send('GET', '/api/session')).statusCode).toBe(401);
 });
 

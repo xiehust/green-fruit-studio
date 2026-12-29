@@ -1,5 +1,5 @@
 import { readdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { brotliCompress, constants, gzip } from 'node:zlib';
 import react from '@vitejs/plugin-react';
@@ -32,7 +32,7 @@ function precompress(): Plugin {
     name: 'precompress',
     apply: 'build',
     configResolved(config) {
-      outDir = join(config.root, config.build.outDir);
+      outDir = resolve(config.root, config.build.outDir);
     },
     async closeBundle() {
       const files = await readdir(outDir, { recursive: true });
@@ -69,6 +69,9 @@ export default defineConfig({
     host: '127.0.0.1',
     port: Number(process.env.WEB_PORT || 5173),
     strictPort: true,
-    proxy: { '/api': `http://127.0.0.1:${process.env.PORT || 4100}` },
+    // 保留浏览器里的地址：接口服务拿它和请求的来源比对。
+    proxy: {
+      '/api': { target: `http://127.0.0.1:${process.env.PORT || 4100}`, changeOrigin: false },
+    },
   },
 });

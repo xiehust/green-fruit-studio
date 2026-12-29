@@ -25,6 +25,9 @@ export async function serve(runtime: ModelRuntime): Promise<void> {
   // 按一次 Ctrl+C，终端、npm 和 concurrently 会各发一次信号，所以要一直接住，不能只接第一次。
   // 关掉终端（SIGHUP）也一样。
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.on(signal, requestStop);
+  // 由 gfs 启动时，管理进程没有了也要停下，不能留在那里没有人管。通道不能让进程一直不退出。
+  process.on('disconnect', requestStop);
+  process.channel?.unref();
   // 终端或上级进程先退出时，输出没有地方去。不能因为写不出日志就丢掉正在等的结果。
   for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
 
@@ -48,6 +51,9 @@ export async function serve(runtime: ModelRuntime): Promise<void> {
     );
     explainedAt = Date.now();
   }
+
+  // 刚启动、还没有听到这里，它就已经没有了。不是由它启动的，这一项是 undefined。
+  if (process.connected === false) requestStop();
 
   try {
     // 启动时缺了什么就直接退出，由进程管理器重启；运行中数据库断开则等它恢复。

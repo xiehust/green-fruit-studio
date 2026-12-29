@@ -1,11 +1,16 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { type AddressInfo, createServer } from 'node:net';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import pg from 'pg';
+import { LOCALE_OPTIONS } from '../../apps/cli/src/postgres.ts';
+import { bundledPostgres } from './bundled.ts';
 import { NAME_PREFIX, OWNER_LABEL, ownerOf, removeLeftovers } from './leftovers.ts';
+import { freePort } from './ports.ts';
 
 const run = promisify(execFile);
 
@@ -13,8 +18,9 @@ const run = promisify(execFile);
 const IMAGE = 'postgres:18.7-alpine3.25';
 
 export interface TestPostgres {
-  /** 容器的名字，用来直接控制里面的进程。 */
-  container: string;
+  /** 容器的名字，用来直接控制里面的进程。用自带的数据库时是 null，进程就在这台机器上。 */
+  container: string | null;
+  /** 主机名，或者 Unix socket 所在的目录。 */
   host: string;
   port: number;
   user: string;
@@ -29,21 +35,62 @@ export interface TestPostgres {
  */
 const sharesNetwork = process.platform === 'linux';
 
-/** 问系统要一个现在没有人用的端口。 */
-async function freePort(): Promise<number> {
-  const server = createServer().listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const { port } = server.address() as AddressInfo;
-  server.close();
-  await once(server, 'close');
-  return port;
+/** 平常用 Docker；`npm run test:bundled` 换成 studio 自带的那份程序，跑同一份测试。 */
+export const usesBundled = process.env.TEST_POSTGRES === 'bundled';
+export const startPostgres = () => (usesBundled ? startBundled() : startContainer());
+
+/** 用 studio 自带的程序，和装好之后一样只开 Unix socket、同样的排序；另外要密码，有的测试要试密码不对。 */
+async function startBundled() {
+  const bin = join(await bundledPostgres(), 'bin');
+  const directory = await mkdtemp(join(tmpdir(), 'green-fruit-pg-'));
+  const data = join(directory, 'db');
+  const password = randomBytes(16).toString('hex');
+  const passwordFile = join(directory, 'password');
+  await writeFile(passwordFile, password, { mode: 0o600 });
+  const env = { PATH: process.env.PATH, LC_ALL: 'C', TZ: 'UTC' };
+  await run(
+    join(bin, 'initdb'),
+    [
+      ...['-D', data, '-U', 'postgres', ...LOCALE_OPTIONS],
+      ...['--auth-local=scram-sha-256', '--auth-host=reject', `--pwfile=${passwordFile}`],
+    ],
+    { env },
+  );
+  const server = spawn(
+    join(bin, 'postgres'),
+    [
+      ...['-D', data, '-k', directory, '-c', 'listen_addresses=', '-c', 'timezone=UTC'],
+      ...['-c', 'fsync=off', '-c', 'max_connections=200'],
+    ],
+    { env, stdio: 'ignore' },
+  );
+  const exited = once(server, 'exit');
+  const stop = async () => {
+    server.kill('SIGINT');
+    await exited;
+    await rm(directory, { recursive: true });
+  };
+  const connection: TestPostgres = {
+    container: null,
+    host: directory,
+    port: 5432,
+    user: 'postgres',
+    password,
+    database: 'postgres',
+  };
+  await waitUntilReady(connection);
+  return { connection, stop };
 }
+
+/** 给 net.connect 用的地址。 */
+export const addressOf = ({ host, port }: TestPostgres) =>
+  host.startsWith('/') ? { path: `${host}/.s.PGSQL.${port}` } : { host, port };
 
 /**
  * 启动一个临时的真实 PostgreSQL 容器：名字和端口随机，只监听本机，数据放在内存里，停止后自动删除。
  * 以前的测试被强行中断时留下的，先清掉。
  */
-export async function startPostgres() {
+async function startContainer() {
   await removeLeftovers();
   const name = `${NAME_PREFIX}${randomBytes(4).toString('hex')}`;
   const owner = await ownerOf(process.pid);
@@ -114,7 +161,11 @@ async function waitUntilReady(connection: TestPostgres) {
 /**
  * 让一些连接不再有回应，或恢复。暂停的是 PostgreSQL 里处理这些连接的进程，新连接不受影响。
  */
-export async function setBackendsFrozen(container: string, pids: number[], frozen: boolean) {
+export async function setBackendsFrozen(container: string | null, pids: number[], frozen: boolean) {
+  if (container === null) {
+    for (const pid of pids) process.kill(pid, frozen ? 'SIGSTOP' : 'SIGCONT');
+    return;
+  }
   const signal = frozen ? '-STOP' : '-CONT';
   await run('docker', ['exec', container, 'kill', signal, ...pids.map(String)]);
 }
