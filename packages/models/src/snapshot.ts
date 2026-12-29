@@ -1,3 +1,4 @@
+import { hash } from 'node:crypto';
 import type { AspectRatio, ReferenceImage, ShotContent, StyleType } from '@green-fruit/shared';
 
 /** 用到的那一版定稿。 */
@@ -64,3 +65,9 @@ export interface SegmentSnapshot {
   /** 作品里全部角色的称呼，包括没有出场的，以及定稿时用过的旧名。 */
   names: NameEntry[];
 }
+
+/**
+ * 一份内容的哈希。相同就说明内容一模一样；不同不一定真的有改动，例如程序改了字段的先后，
+ * 所以不同时要用 compareSegments 细看。
+ */
+export const snapshotHash = (snapshot: SegmentSnapshot) => hash('md5', JSON.stringify(snapshot));

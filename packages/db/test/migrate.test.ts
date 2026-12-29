@@ -21,6 +21,7 @@ test('同时执行和重复执行迁移都安全，已有数据保留', async ()
     '0006_selections',
     '0007_providers',
     '0008_scripts',
+    '0010_home',
   ]);
 
   await db

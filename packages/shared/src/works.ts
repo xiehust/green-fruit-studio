@@ -73,12 +73,6 @@ export interface Work {
   updatedAt: string;
 }
 
-/** 作品列表里的一部。 */
-export interface WorkListItem extends Work {
-  /** 封面用最近定稿的地点全景。还没有时为 null。 */
-  coverId: string | null;
-}
-
 /** 顶栏要显示的内容：在哪部作品的哪一集，每一步做到哪里，预算还剩多少。 */
 export interface WorkSummary {
   work: { id: string; name: string };
