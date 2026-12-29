@@ -1856,6 +1856,11 @@ details.inspector-section[open] > summary {
   margin-top: 2px;
 }
 
+/* 平时是空的，不占排版的间隔；读屏软件要它一直在，才会念后来出现的。 */
+.price-hold:empty {
+  position: absolute;
+}
+
 .plain-list {
   display: grid;
   gap: 4px;
