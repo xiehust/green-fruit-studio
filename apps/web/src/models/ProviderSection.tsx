@@ -127,6 +127,7 @@ export function ProviderSection({ kind, provider, settings, refresh, open, searc
       title: `删除${what.label}“${what.name}”？`,
       body: [
         others.length > 0 && `会影响：${others.join('、')}。删除后都不能生成，直到换一个。`,
+        what.label === '供应商' && kind === 'video' && '单独选了它的镜头也不能再生成。',
         what.label === '供应商'
           ? '它的模型和保存的密钥会一起删除，不能恢复。用过的不能删除，只能停用。'
           : '不能恢复。用过的模型不能删除，只能停用。',

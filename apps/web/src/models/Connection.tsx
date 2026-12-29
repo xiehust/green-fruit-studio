@@ -52,6 +52,7 @@ export function Connection({
     onEditing(changed);
     return () => onEditing(false);
   }, [changed, onEditing]);
+  const isVideo = isVideoProtocol(provider.protocol);
   const isTested = describeProvider(provider, now).tone === 'ok';
   return (
     <form
@@ -81,14 +82,15 @@ export function Connection({
         onReplace={editor.replace}
         onKeep={editor.keepSavedKey}
       />
-      {replacing && isVideoProtocol(provider.protocol) && (
+      {replacing && isVideo && (
         <p className="hint">
           还有任务在等结果时，请只换同一个账户的密钥。换成别的账户，正在等的任务会查不到，要换回来才能接着查。
         </p>
       )}
-      {uses && (replacing || moved) && (
+      {(uses || isVideo) && (replacing || moved) && (
         <p className="hint warning-text" role="status">
-          保存之后马上换成新的连接，会影响：{uses}。
+          保存之后马上换成新的连接
+          {[uses && `，会影响：${uses}`, isVideo && '。单独选了它的镜头也会用新的']}。
         </p>
       )}
       <SaveSection

@@ -4,7 +4,6 @@ import {
   type ModelSettings,
   type Protocol,
   type Provider,
-  type TextModelSettings,
 } from '@green-fruit/shared';
 import { useEffect, useState } from 'react';
 import type { Tone } from '../ui/Badge.tsx';
@@ -58,9 +57,6 @@ export function suggestName(protocol: Protocol, providers: readonly Pick<Provide
   for (let next = 2; taken.has(suggested.toLowerCase()); next += 1) suggested = `${name} ${next}`;
   return suggested;
 }
-
-export const isOff = (provider: Provider, model: TextModelSettings) =>
-  Boolean(provider.disabledAt || model.disabledAt);
 
 export const defaultModelId = (settings: ModelSettings) =>
   purposeOf(settings, 'split_script')?.modelId ?? null;
@@ -131,6 +127,7 @@ export function describeReturn(path: string): string {
   if (/^\/works\/[\w-]+\/script/.test(path)) return '回到剧本';
   if (/^\/works\/[\w-]+$/.test(path)) return '回到作品设置';
   if (/^\/episodes\/[\w-]+$/.test(path)) return '回到画布';
+  if (/^\/episodes\/[\w-]+\/shots$/.test(path)) return '回到这一集';
   if (path.startsWith('/shots/')) return '回到镜头';
   if (/^\/(looks|locations|characters)\/|\/settings$/.test(path)) return '回到设定';
   return '回到刚才的页面';
