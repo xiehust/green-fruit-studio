@@ -109,8 +109,8 @@ function describeUsage(
   const without = answers.filter((answer) => answer.usage === null).length;
   const estimated = price ? '，按预计的记' : '';
   const count = usage
-    ? `用量：输入 ${usage.inputTokens}，输出 ${usage.outputTokens}${without > 0 ? `；另有 ${without} 次供应商没有给用量${estimated}` : ''}`
-    : `供应商没有给用量${estimated}`;
+    ? `用量：输入 ${usage.inputTokens}，输出 ${usage.outputTokens}${without > 0 ? `；另有 ${without} 次供应商没有给能用的用量${estimated}` : ''}`
+    : `供应商没有给能用的用量${estimated}`;
   return price ? count : `${count}。没有填单价，只记用量`;
 }
 

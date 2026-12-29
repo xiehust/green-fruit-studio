@@ -24,7 +24,7 @@ export function describeSplitCost(job: Job): string {
 export const describeTokens = ({ usage }: Job): string =>
   usage
     ? `输入 ${usage.inputTokens.toLocaleString()}，输出 ${usage.outputTokens.toLocaleString()} token`
-    : '供应商没有给用量';
+    : '供应商没有给能用的用量';
 
 /** 拆分经过的几步，现在在第几步，从 0 开始。 */
 export const SPLIT_STEPS = ['排队', '模型在拆', '核对和改正', '存成拆分稿'] as const;

@@ -7,6 +7,7 @@ import {
 import {
   BREAKDOWN_REQUESTS_MAX,
   type BreakdownInput,
+  isPlausibleUsage,
   readAnswer,
   type TextErrorCode,
   type TextModel,
@@ -49,7 +50,8 @@ export async function splitScript(
       unanswered = answer.unanswered;
       break;
     }
-    const { raw, value, usage } = answer;
+    const { raw, value } = answer;
+    const usage = usableUsage(job.id, request, answer.usage);
     const checked = answer.failure === null ? check(source, input.title, value) : null;
     const failure = checked ? null : (answer.failure ?? CHECK_FAILED);
     const problems = checked ?? [failure ?? ''];
@@ -63,6 +65,17 @@ export async function splitScript(
   await persist(`任务 ${job.id} 的拆分稿`, () => concludeBreakdown(db, job.id, unanswered), {
     onlyWhileUnavailable: true,
   });
+}
+
+/** 离谱的用量当作没有给，按预计的记账。 */
+function usableUsage(
+  jobId: string,
+  request: BreakdownInput['request'],
+  usage: TextResult['usage'],
+): TextResult['usage'] {
+  if (!usage || isPlausibleUsage(request, usage)) return usage;
+  console.error(`任务 ${jobId}：供应商报告的用量不合理，按预计的记`, usage);
+  return null;
 }
 
 const CHECK_FAILED = '程序核对这次回答时出错了';

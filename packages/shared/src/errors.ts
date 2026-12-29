@@ -35,5 +35,6 @@ export type ApiErrorCode =
   | 'unsuitable_image'
   | 'file_too_large'
   | 'storage_full'
+  | 'busy'
   | 'request_failed'
   | 'internal';

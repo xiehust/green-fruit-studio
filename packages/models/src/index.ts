@@ -48,6 +48,7 @@ export {
   addUsage,
   BREAKDOWN_REQUESTS_MAX,
   estimateUsage,
+  isPlausibleUsage,
   maxBreakdownCents,
   type TextModelChoice,
   type TextPrice,
