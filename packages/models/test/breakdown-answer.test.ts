@@ -17,7 +17,7 @@ import {
 } from '../../../test/support/breakdowns.ts';
 import { correctAnswer, MARKED_SCRIPTS, saidIn } from '../../../test/support/marked-scripts.ts';
 import { createRandom, type Random, TRICKY } from '../../../test/support/random.ts';
-import { isBetterAnswer, readAnswer } from '../src/index.ts';
+import { isBetterAnswer, readAnswer, writeBreakdownRequest } from '../src/index.ts';
 
 type Line = {
   paragraph: unknown;
@@ -239,7 +239,14 @@ test('引用带上了称呼或引号时去掉；漏掉的标点补回来；带�
   expect(read(quote(0, '这么晚，还有车吗')).lines[0]).toBe('这么晚，还有车吗？');
   const wide = read(quote(1, '“末班车，还有七分钟。”她又低下头'));
   expect(wide.lines[1]).toBe('“末班车，还有七分钟。”她又低下头。');
-  expect(wide.problems.join()).toMatch(/括号里、引号外的字也要念出来吗？.*不念的不要写进 quote/);
+  // 引号外面的要不要念，只问主人。告诉模型的话，它会把本来对的也改短。
+  expect(wide.problems).toEqual([]);
+  expect(
+    check(readSource(TEXT), wide.content).find((one) => one.code === 'outside_quotes'),
+  ).toMatchObject({
+    undecided: true,
+    options: [{ label: '只念“末班车，还有七分钟。”' }, { label: '都要念' }],
+  });
 });
 
 test('quote 填 null 是第一个冒号之后的全部，一个字都不去掉', () => {
@@ -275,7 +282,7 @@ test('一句台词分给几个镜头，同样的字各用各的', () => {
   expect(lines.slice(2)).toEqual(['好，', '好，', '好。']);
 });
 
-test('模型说不是台词的，听模型的；冒号前面整个就是它自己列出的角色时才问', () => {
+test('模型说不是台词的，合成一条请主人确认；冒号前面整个就是它自己列出的角色时单独问', () => {
   const denied = (text: string) =>
     speakers([text], {
       characters: people('沈清'),
@@ -287,7 +294,7 @@ test('模型说不是台词的，听模型的；冒号前面整个就是它自�
     said: [],
     names: [['沈清']],
     problems: [],
-    issues: [],
+    issues: ['not_dialogue'],
   });
   expect(denied('沈清：十年了。').issues).toEqual(['possible_line']);
   // 说不用拍也一样，不混在标题里一起问。
@@ -373,6 +380,61 @@ const oneScene = (lines: Line[], paragraphs: number[], action = '说话') => [
   { location: '菜市场', time: '', setting: null, shots: [shot({ paragraphs, lines, action })] },
 ];
 const people = (...names: string[]) => names.map((name) => ({ name, aliases: [] }));
+
+test('写进 notDialogue 的字都看得到，可以单独加成台词；重问时不会教模型这样写', () => {
+  const { source, content, problems } = speakers(
+    ['林晚：加班。你管得着吗？', '林晚看着陆沉：别等我了。', '她们都叫他“小栀”。'],
+    {
+      characters: people('林晚', '陆沉'),
+      scenes: oneScene([line(1, '加班。', '林晚')], [1, 2, 3]),
+      withoutShot: [],
+      notDialogue: [1, 2, 3],
+    },
+  );
+  expect(problems).toEqual([]);
+  const [issue] = check(source, content).filter((one) => one.code === 'not_dialogue');
+  expect(issue?.title).toBe('模型认为这 3 段里的字不是台词，对吗？');
+  expect(issue?.items?.map(({ paragraph, words }) => [paragraph, words])).toEqual([
+    [1, ['你管得着吗？']],
+    [2, ['别等我了。']],
+    [3, ['小栀']],
+  ]);
+  const missed = speakers(['林晚看着陆沉：别等我了。'], {
+    characters: people('林晚', '陆沉'),
+    scenes: oneScene([], [1]),
+    withoutShot: [],
+  });
+  expect(missed.problems.join()).toContain('先确认是不是漏了，漏了就放进 lines');
+});
+
+test('台词以引号里的词开头，或者引号里有冒号：答对时不问，漏了的一个字都不少', () => {
+  const ask = (text: string, name: string, quote: string | null | undefined) =>
+    speakers([text], {
+      characters: people(name),
+      scenes: oneScene(quote === undefined ? [] : [line(1, quote, name)], [1]),
+      withoutShot: [],
+    });
+  const wordsOf = ({ source, content }: ReturnType<typeof ask>) =>
+    check(source, content).flatMap((one) => one.words ?? []);
+  for (const [text, name, quote] of [
+    ['记者：“归鸟”这个名字，是您起的吗？', '记者', null],
+    ['江月：“清者自清”，这四个字我还给你们。', '江月', '“清者自清”，这四个字我还给你们。'],
+    ['“我只问你一句：当年是不是你？”沈砚盯着他。', '沈砚', '我只问你一句：当年是不是你？'],
+    ['路人1：3块钱一个？', '路人1', null],
+  ] as const) {
+    const right = ask(text, name, quote);
+    expect([text, right.problems, right.issues]).toEqual([text, [], []]);
+    const missed = ask(text, name, undefined);
+    expect([text, missed.issues, wordsOf(missed)]).toEqual([
+      text,
+      ['possible_line'],
+      [quote ?? text.slice(text.indexOf('：') + 1)],
+    ]);
+  }
+  expect(wordsOf(ask('记者：“归鸟”这个名字，是您起的吗？', '记者', '归鸟'))).toEqual([
+    '这个名字，是您起的吗？',
+  ]);
+});
 
 test('一行里两个人说话：听模型的分法；漏了一个人就会问', () => {
   const text = ['阿梅：鱼怎么卖？老周：十二一斤，不还价。'];
@@ -503,6 +565,21 @@ test('模型把任何写法的台词漏了，都会重问，也会问主人', ()
   }
 });
 
+test('提示词里的例子自己能通过核对', () => {
+  const { system } = writeBreakdownRequest({
+    source: readSource([]),
+    known: { characters: [], locations: [] },
+  });
+  const paragraphs = [...system.matchAll(/^\{"n":\d+,"text":(".*")\}$/gm)].map(
+    ([, text = '']) => JSON.parse(text) as string,
+  );
+  const answer = JSON.parse(/^\{"characters".*$/m.exec(system)?.[0] ?? '') as unknown;
+  const source = readSource(paragraphs);
+  const { content, problems } = readAnswer(source, '', answer);
+  expect(problems).toEqual([]);
+  expect(check(source, content).map((issue) => issue.code)).toEqual(['not_dialogue']);
+});
+
 // ---- 评审写的剧本 ----
 
 test('模型完全答对时：说话的人和台词一字不差，不用重问，除了确认别名几乎没有提醒', () => {
@@ -539,8 +616,10 @@ test('模型完全答对时：说话的人和台词一字不差，不用重问�
     // 都是真的别名，要主人确认；“阿沉”是模型没有列出来的一个。
     alias_unconfirmed: 12,
     maybe_alias: 1,
+    // “特写：”这样写着冒号、又不是台词的，每份剧本最多一条。
+    not_dialogue: 4,
     // 闪回、字幕、道具这样的说明，每份剧本最多一条。
-    without_shot: 5,
+    without_shot: 6,
   });
 });
 

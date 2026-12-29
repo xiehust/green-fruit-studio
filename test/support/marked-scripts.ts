@@ -2,7 +2,7 @@ import type { BreakdownAnswer } from '@green-fruit/models';
 import { possibleSpeech, readSource, type SceneSetting } from '@green-fruit/shared';
 
 /**
- * 评审写的 21 份剧本，都是漫剧里常见、又容易认错的写法。每一行都标明了实际是什么、谁说的，
+ * 评审写的 27 份剧本，都是漫剧里常见、又容易认错的写法。每一行都标明了实际是什么、谁说的，
  * 用来造一个完全答对的模型回答，和检查存下来的对不对。
  */
 type Said = [speaker: string, quote: string | null, offscreen?: boolean];
@@ -480,6 +480,93 @@ export const MARKED_SCRIPTS: Record<string, MarkedScript> = {
       D('沈砚：我赎。', '沈砚'),
     ],
   },
+
+  J小说体无称呼: {
+    characters: [
+      ['沈砚', []],
+      ['苏晚', []],
+    ],
+    lines: [
+      H('第一章 书房', '书房'),
+      M(
+        '“你终于来了。”苏晚放下茶杯，“我等了三年。”',
+        ['苏晚', '你终于来了。'],
+        ['苏晚', '我等了三年。'],
+      ),
+      N('沈砚没有说话，手按在剑柄上。', '沈砚'),
+      M('“账册呢？”', ['沈砚', '账册呢？']),
+      M('苏晚笑了，指指身后：“在火里。”', ['苏晚', '在火里。']),
+      N('桌上摆着一本《归鸟》，旁边写着“赠故人”三个字。'),
+    ],
+  },
+  K台词以引号词开头: {
+    characters: [
+      ['江月', []],
+      ['记者', []],
+    ],
+    lines: [
+      H('1-1 发布会 日 内', '发布会', '日', 'interior'),
+      D('记者：“归鸟”这个名字，是您起的吗？', '记者', false, '“归鸟”这个名字，是您起的吗？'),
+      D(
+        '江月：“清者自清”，这四个字我还给你们。别再来了。',
+        '江月',
+        false,
+        '“清者自清”，这四个字我还给你们。别再来了。',
+      ),
+      N('全场哗然，江月起身离席。', '江月'),
+    ],
+  },
+  L冒号离开头很远: {
+    characters: [
+      ['林晚', []],
+      ['陆沉', []],
+    ],
+    lines: [
+      H('1-1 书房 夜 内', '书房', '夜', 'interior'),
+      D('陆沉把那份签好字的离婚协议推到她面前，头也不抬地说：签字。', '陆沉'),
+      D('林晚拿起笔，又慢慢放下，看着他的眼睛一字一句地问：你爱过我吗？', '林晚'),
+      N('窗外一声闷雷。'),
+    ],
+  },
+  M编号的群演: {
+    characters: [
+      ['路人1', []],
+      ['路人2', []],
+      ['小贩', []],
+    ],
+    lines: [
+      H('1-1 夜市 夜 外', '夜市', '夜', 'exterior'),
+      N('小贩支起摊子，热气腾腾。', '小贩'),
+      D('路人1：3块钱一个？', '路人1'),
+      D('路人2：2块卖不卖？', '路人2'),
+      D('小贩：5块两个，不讲价。', '小贩'),
+    ],
+  },
+  N中间有动作括号: {
+    characters: [
+      ['林晚', []],
+      ['陆沉', []],
+    ],
+    lines: [
+      H('1-1 客厅 夜 内', '客厅', '夜', 'interior'),
+      D('林晚：（冷笑）你配吗？（把戒指扔过去）还给你！', '林晚'),
+      D('陆沉（拦住她）：别走。（停顿）我错了。', '陆沉'),
+      D('林晚：晚了。（转身）', '林晚'),
+    ],
+  },
+  O英文好莱坞: {
+    characters: [
+      ['MARY', []],
+      ['JOHN', []],
+    ],
+    lines: [
+      H('INT. KITCHEN - NIGHT', 'KITCHEN', 'NIGHT', 'interior'),
+      N('MARY stands by the sink. JOHN enters.', 'MARY', 'JOHN'),
+      D("MARY: You're late. Again.", 'MARY'),
+      D("JOHN: Traffic was a nightmare, I'm sorry.", 'JOHN'),
+      D('MARY (V.O.): He was lying, of course.', 'MARY', true),
+    ],
+  },
 };
 
 /** 5 秒念得完的长度：一句 20 个字，两句 17 个字。 */
@@ -494,17 +581,13 @@ function cut(words: string): string[] {
   return pieces.map((piece) => piece.trim());
 }
 
-/** 实际说出来的话，从原文里照抄。 */
+/** 实际说出来的话，从原文里照抄。括号里的动作不念，前后分成两句。 */
 export const saidIn = ({ t, say = [] }: MarkedLine): { speaker: string; words: string }[] =>
-  say.map(([speaker, quote]) => ({
-    speaker,
-    words:
-      quote ??
-      t
-        .slice(t.search(/[：:]/) + 1)
-        .replace(/^\s*[（(][^）)]*[）)]/, '')
-        .trim(),
-  }));
+  say.flatMap(([speaker, quote]) =>
+    (quote === null ? t.slice(t.search(/[：:]/) + 1).split(/[（(][^）)]*[）)]/) : [quote])
+      .map((words) => ({ speaker, words: words.trim() }))
+      .filter(({ words }) => words !== ''),
+  );
 
 /** 完全照提示词、全部答对的回答。 */
 export function correctAnswer({ characters, lines }: MarkedScript): BreakdownAnswer {
@@ -547,8 +630,8 @@ export function correctAnswer({ characters, lines }: MarkedScript): BreakdownAns
       if (shape && possibleSpeech(t, shape).length > 0) notDialogue.push(paragraph);
     }
     for (const [at, { speaker, words }] of saidIn(line).entries()) {
-      const offscreen = line.say?.[at]?.[2] ?? false;
-      const isWhole = words === t.slice(t.search(/[：:]/) + 1).trim() && line.say?.length === 1;
+      const offscreen = (line.say?.[at] ?? line.say?.[0])?.[2] ?? false;
+      const isWhole = words === t.slice(t.search(/[：:]/) + 1).trim();
       const pieces = words.length <= 20 ? [words] : cut(words);
       for (const piece of pieces) {
         let shot = scenes.at(-1)?.shots.at(-1);

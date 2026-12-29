@@ -1,5 +1,6 @@
 import { readAnswer } from '@green-fruit/models';
 import {
+  ALIASES_MAX,
   applyOperations,
   type BreakdownContent,
   type BreakdownIssue,
@@ -331,6 +332,50 @@ test('已有的角色或地点停用了、一个人对上两个角色：不解�
     { characters: [first, { ...first, id: 'known-2', name: '小栀' }], locations: [] },
   );
   expect(both[0]).toMatchObject({ code: 'known_conflict', blocking: true });
+});
+
+test('已有的角色加上新的叫法之后，别名超过上限：不解决就不能确认', async () => {
+  const started = await start();
+  const aliases = Array.from({ length: ALIASES_MAX }, (_, index) => `别名${index}`);
+  const content = edit(started, {
+    type: 'add_alias',
+    characterId: characterOf(started.content, '阿栀').id,
+    alias: '小栀',
+  });
+  const issue = checkWith({ ...started, content }, known({ aliases })).find(
+    (one) => one.code === 'too_many_aliases',
+  );
+  expect(issue).toMatchObject({ title: '阿栀的别名太多', blocking: true });
+});
+
+test('当作叙述放进镜头、又加成台词的，动作里不再留着那句话', () => {
+  const started = arrange(
+    ['雨。', '林晚看着陆沉：别等我了。'],
+    [{ location: '站台', shots: [{ of: [1], action: '雨。' }] }],
+    [{ name: '林晚', aliases: [] }],
+  );
+  const [shot] = shotsOf(started.content);
+  const placed = edit(started, {
+    type: 'place_paragraphs',
+    paragraphs: [2],
+    shotId: shot?.id ?? '',
+  });
+  expect(shotsOf(placed)[0]?.action).toContain('别等我了');
+  const issue = check(started.source, placed).find((one) => one.code === 'possible_line');
+  const added = choose({ ...started, content: placed }, issue, '是，加进镜头 1');
+  expect(shotsOf(added)[0]?.action).not.toContain('别等我了');
+  expect(shotsOf(added)[0]?.action).toContain('雨。');
+});
+
+test('单独做一个镜头：前面的镜头还对应更后面的段落时，先后也不会错', () => {
+  const started = arrange(
+    ['风。', '雨。', '雪。', '云。'],
+    [{ location: '站台', shots: [{ of: [1, 4] }, { of: [2] }] }],
+  );
+  const issue = check(started.source, started.content).find((one) => one.code === 'uncovered');
+  const added = choose(started, issue, '单独做一个镜头');
+  expect(shotsOf(added).map((shot) => shot.paragraphs)).toEqual([[1, 4], [2], [3]]);
+  expect(codes(check(started.source, added))).not.toContain('shot_order');
 });
 
 test('疑似同一个人的称呼', async () => {
@@ -672,7 +717,9 @@ test('台词只念了一半、括号里的动作也念了：都会问，点一�
   expect(words(whole.content)).toEqual(['（冷笑）你滚！别再来了。', '“走吧。”她转身离开。']);
   let now = whole;
   for (const label of ['只念“你滚！别再来了。”', '只念“走吧。”']) {
-    const issue = check(source, now.content).find((one) => one.code === 'aside_in_line');
+    const issue = check(source, now.content).find(
+      (one) => one.code === 'aside_in_line' || one.code === 'outside_quotes',
+    );
     now = { ...now, content: choose(now, issue, label) };
   }
   expect(words(now.content)).toEqual(['你滚！别再来了。', '走吧。']);

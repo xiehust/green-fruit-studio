@@ -85,11 +85,15 @@ export function findLost(source: ScriptSource, content: BreakdownContent): strin
     } else {
       for (const words of issue.words ?? []) add(issue.paragraphs[0] ?? 0, words);
     }
-    for (const { paragraph, text } of issue.items ?? []) add(paragraph, text);
+    for (const { paragraph, text, words = [text] } of issue.items ?? []) {
+      for (const one of words) add(paragraph, one);
+    }
   }
   const answered = new Set(
     content.dismissed.flatMap((key) => {
       const paragraph = /^(?:missing|possible)_line:(\d+)/.exec(key)?.[1];
+      // 主人同意了模型说的“不是台词”。
+      if (key.startsWith('not_dialogue:')) return content.notDialogue;
       return paragraph ? [Number(paragraph)] : [];
     }),
   );
@@ -131,21 +135,26 @@ export function findLost(source: ScriptSource, content: BreakdownContent): strin
       const isTitle = /^\s*(?:第\s*\S{1,4}\s*集|EP)/.test(text);
       return missing((at) => isTitle || known.has(at));
     }
-    if (answered.has(number) || content.notDialogue.includes(number)) return [];
+    if (answered.has(number)) return [];
 
     const lines = linesOf(content)
       .filter((line) => line.paragraph === number)
       .sort((a, b) => a.start - b.start);
     const spoken = (at: number) => lines.some((line) => line.start <= at && at < line.end);
     const quoted = insideOf(text, QUOTES, true);
-    const aside = insideOf(text, BRACKETS, false);
-    const colon = text.search(/[：:]/);
-    const isFree =
-      colon !== -1 &&
-      !Object.keys(QUOTES).includes(
-        text.slice(colon + 1).replace(/^(?:\s|（[^（）]*）|\([^()]*\)|【[^【】]*】)*/, '')[0] ??
-          '“',
-      );
+    // 里面有冒号的括号，例如“（旁白：三年前……）”，不是动作。
+    const aside = insideOf(
+      text.replace(/[（(【[][^）)】\]]*[：:][^）)】\]]*[）)】\]]/g, (one) =>
+        ' '.repeat(one.length),
+      ),
+      BRACKETS,
+      false,
+    );
+    const isColon = (at: number) =>
+      /[：:]/.test(text[at] ?? '') &&
+      !quoted[at] &&
+      !text.startsWith('//', at + 1) &&
+      !/^\s*\d{1,2}[：:]\d\d(?!\d)/.test(at < 5 ? text.slice(0, at + 4) : '');
     /** 台词前面的“老周：”，说话的人写在里面，或者还不知道是谁。 */
     const leads = lines.map((line, at) => {
       const from = lines[at - 1]?.end ?? 0;
@@ -164,16 +173,31 @@ export function findLost(source: ScriptSource, content: BreakdownContent): strin
       leads.some((lead) => lead && (lead[0] ?? 0) <= at && at < (lead[1] ?? 0));
     /** 用一段空白代替冒号的，前面是称呼。 */
     const spaced = /^\s*[^\s\p{P}]{1,8}(?:　|\t| {2})\s*/u.exec(text)?.[0].length ?? 0;
+    const colonPlaces = Array.from({ length: text.length }, (_, at) => at).filter(isColon);
+    /** 冒号后面不是一整句带引号的话，所以后面全都在说话。 */
+    const free = colonPlaces.find((at) => {
+      const rest = text
+        .slice(at + 1)
+        .replace(/^(?:[\s*_]|（[^（）：]*）|\([^():]*\)|【[^【】：]*】)*/, '');
+      const close = QUOTES[rest[0] ?? ''];
+      if (!close) return true;
+      const end = rest.indexOf(close, 1);
+      return end !== -1 && !/[。！？!?…~～—，,；;][\s’'』」]*$/.test(rest.slice(1, end));
+    });
+    /** 台词伸到了引号外面。 */
+    const isWide = lines.some((line) =>
+      Array.from({ length: line.end - line.start }, (_, at) => line.start + at).some(
+        (at) => isWord(text, at) && !quoted[at],
+      ),
+    );
+    const hasMarks = colonPlaces.length > 0 || quoted.some(Boolean);
+    const start = hasMarks ? -1 : spaced - 1;
+    const from = isWide ? (colonPlaces[0] ?? start) : (free ?? text.length);
     return missing((at) => {
       if (spoken(at) || aside[at] || isLead(at)) return true;
-      if (isFree && at > colon) {
-        const label = text.slice(0, colon).replace(/（[^（）]*）|【[^【】]*】|\([^()]*\)|\s/g, '');
-        // 离开头很远的冒号，多半是叙述里的。
-        return lines.length === 0 && label.length > 20 && !quoted[at];
-      }
-      if (quoted[at]) return false;
-      const hasShape = isFree || quoted.some(Boolean);
-      return hasShape || at < spaced || (lines.length === 0 && spaced === 0);
+      if (quoted[at] || at > from) return false;
+      // 没有冒号也没有引号：前面的称呼之外，念了一部分的就都要念。
+      return hasMarks || at < spaced || (lines.length === 0 && spaced === 0);
     });
   });
 }

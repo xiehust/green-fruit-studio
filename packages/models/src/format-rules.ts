@@ -1,10 +1,12 @@
 import {
+  afterColon,
   hasWord,
   isPronoun,
   labelBefore,
   mentionFinder,
   type OmitReason,
   parseEpisodeHeading,
+  quoteAfter,
   readHeadingParts,
   readSource,
   type SceneHeading,
@@ -68,7 +70,7 @@ const isName = (label: string) => /^[\p{L}\p{N}·~ ]{1,8}$/u.test(label) && !isP
 export function guessParagraphs(paragraphs: readonly string[], known: readonly string[]) {
   const { shapes } = readSource(paragraphs);
   const labels = paragraphs.map((text, index) => {
-    const label = labelBefore(text, 0, shapes[index]?.after ?? 0)?.label ?? '';
+    const label = labelBefore(text, 0, shapes[index]?.colons[0] ?? 0)?.label ?? '';
     const name = label.replace(ANNOTATION, '') || label;
     return { label, name: isName(name) && !NOT_SPEAKERS.test(name) ? name : null };
   });
@@ -100,7 +102,7 @@ export function guessParagraphs(paragraphs: readonly string[], known: readonly s
     if (readCast(text)) return { kind: 'omit', why: 'cast' };
 
     const { label = '', name = null } = labels[index] ?? {};
-    const after = shape.after ?? 0;
+    const after = afterColon(shape) ?? 0;
     const speaker = name && (byLength.find((one) => name.startsWith(one)) ?? name);
     // “手机忽然亮起，来电显示：”冒号前面是一句叙述。
     const isDescription = NOT_SPEAKERS.test(label) || /[，,]/.test(label);
@@ -120,9 +122,7 @@ export function guessParagraphs(paragraphs: readonly string[], known: readonly s
           return { ...span, speaker: who(span), tone, offscreen };
         });
 
-    const [quote] = shape.quotes;
-    const isQuoted = quote !== undefined && !hasWord(text.slice(after, quote.start));
-    if (speaker && !isQuoted) {
+    if (speaker && quoteAfter(text, shape, after) === null) {
       return {
         kind: 'speech',
         lines: toLines([{ start: after, end: text.length }], () => speaker),

@@ -31,6 +31,7 @@ import {
 } from './breakdown-edit.ts';
 import { hasOnlyKnownWords, readStandardHeading, type SceneHeading } from './scene-heading.ts';
 import {
+  asidesIn,
   hasWord,
   labelBefore,
   mentionedNames,
@@ -61,7 +62,9 @@ export type IssueCode =
   | 'without_shot'
   | 'missing_line'
   | 'possible_line'
+  | 'not_dialogue'
   | 'aside_in_line'
+  | 'outside_quotes'
   | 'line_order'
   | 'shot_order'
   | 'scene_spans_headings'
@@ -119,9 +122,12 @@ export interface BreakdownIssue {
 }
 export interface IssueItem {
   paragraph: number;
+  /** 整段原文。 */
   text: string;
-  /** 模型为什么不拍这一段。 */
-  why: OmitReason;
+  /** 只问其中几处时，是哪几处。 */
+  words?: string[];
+  /** 模型为什么不拍这一段。问是不是台词时没有。 */
+  why: OmitReason | null;
   options: IssueOption[];
 }
 
@@ -253,7 +259,7 @@ function unplacedParagraphs({ paragraphs }: ScriptSource, content: BreakdownCont
 const isNamedSpeech = ({ paragraphs, shapes }: ScriptSource, content: BreakdownContent) => {
   const names = new Set(content.characters.flatMap(namesOf));
   return (paragraph: number) => {
-    const after = shapes[paragraph - 1]?.after ?? 0;
+    const [after = 0] = shapes[paragraph - 1]?.colons ?? [];
     return names.has(labelBefore(paragraphs[paragraph - 1] ?? '', 0, after)?.label ?? '');
   };
 };
@@ -284,9 +290,9 @@ function placements(content: BreakdownContent, paragraphs: number[]): IssueOptio
   const shot = nearestShot(content, first);
   const scene = content.scenes.find((one) => shot && one.shots.includes(shot));
   if (!shot || !scene) return [];
-  const isBefore = (shot.paragraphs[0] ?? 0) > first;
-  const at = scene.shots.indexOf(shot) - (isBefore ? 1 : 0);
-  const after = scene.shots[at]?.id ?? null;
+  // 单独的一个排在最后一个从更前面开始的镜头后面，先后才和原文一样。
+  const places = content.scenes.flatMap((one) => one.shots.map((own) => ({ scene: one, own })));
+  const last = places.findLast(({ own }) => (own.paragraphs[0] ?? first) < first);
   return [
     {
       label: `放进镜头 ${numberOf(content, shot)}`,
@@ -294,7 +300,14 @@ function placements(content: BreakdownContent, paragraphs: number[]): IssueOptio
     },
     {
       label: '单独做一个镜头',
-      operations: [{ type: 'add_shot', sceneId: scene.id, after, paragraphs }],
+      operations: [
+        {
+          type: 'add_shot',
+          sceneId: last?.scene.id ?? scene.id,
+          after: last?.own.id ?? null,
+          paragraphs,
+        },
+      ],
     },
   ];
 }
@@ -406,18 +419,19 @@ const describeRange = (numbers: number[]) =>
 
 // ---- 台词 ----
 
-/** 问一段里还没有人念的字。加进去时放在最合适的镜头里。 */
-function askSpeech(
+/** 没有去处的几处，原样写出来。 */
+const quoted = (words: readonly string[]) =>
+  words.map((one) => `“${excerpt(one, 200)}”`).join('、');
+
+/** 把没有人念的字加成台词，放在最合适的镜头里。 */
+function addSpeech(
   source: ScriptSource,
   content: BreakdownContent,
-  code: 'missing_line' | 'possible_line',
   paragraph: number,
   spans: readonly Span[],
-): BreakdownIssue {
+): IssueOption {
   const text = source.paragraphs[paragraph - 1] ?? '';
-  const words = spans.map((span) => text.slice(span.start, span.end));
   const shot = nearestShotOf(content, paragraph, spans[0]?.start ?? 0);
-  const key = `${code}:${paragraph}:${digest(spans.map(({ start, end }) => `${start}-${end}`))}`;
   // 这个镜头装不下的留到下一次，会接着提醒。
   const room = Math.max(0, SHOT_LINES_MAX - (shot?.lines.length ?? 0));
   const operations = spans
@@ -433,24 +447,76 @@ function askSpeech(
       end,
       characterId: null,
     }));
-  const isPossible = code === 'possible_line';
   const number = shot ? numberOf(content, shot) : 0;
-  const add: IssueOption =
-    operations.length > 0
-      ? { label: `${isPossible ? '是，' : ''}加进镜头 ${number}`, operations }
-      : { label: `镜头 ${number} 的台词满了，先拆开`, edit: { kind: 'shot', id: shot?.id ?? '' } };
+  return operations.length > 0
+    ? { label: `加进镜头 ${number}`, operations }
+    : { label: `镜头 ${number} 的台词满了，先拆开`, edit: { kind: 'shot', id: shot?.id ?? '' } };
+}
+
+/** 问一段里还没有人念的字。 */
+function askSpeech(
+  source: ScriptSource,
+  content: BreakdownContent,
+  code: 'missing_line' | 'possible_line',
+  paragraph: number,
+  spans: readonly Span[],
+): BreakdownIssue {
+  const text = source.paragraphs[paragraph - 1] ?? '';
+  const words = spans.map((span) => text.slice(span.start, span.end));
+  const shot = nearestShotOf(content, paragraph, spans[0]?.start ?? 0);
+  const key = `${code}:${paragraph}:${digest(spans.map(({ start, end }) => `${start}-${end}`))}`;
+  const isPossible = code === 'possible_line';
+  const add = addSpeech(source, content, paragraph, spans);
   return issue(
     key,
     code,
     isPossible ? '这一句是不是台词？' : '这几个字没有人念，对吗？',
-    `第 ${paragraph} 段：${words.map((one) => `“${excerpt(one, 200)}”`).join('、')}`,
+    `第 ${paragraph} 段：${quoted(words)}`,
     {
       paragraphs: [paragraph],
       shotIds: shot ? [shot.id] : [],
       words,
-      options: [add, dismiss(isPossible ? '不是台词' : '对，不用念', key)],
+      options: [
+        isPossible && 'operations' in add ? { ...add, label: `是，${add.label}` } : add,
+        dismiss(isPossible ? '不是台词' : '对，不用念', key),
+      ],
     },
   );
+}
+
+/** 模型认为没有人说的那些字，合成一条问，每段可以单独加成台词。 */
+function askDenied(
+  source: ScriptSource,
+  content: BreakdownContent,
+  denied: readonly { paragraph: number; spans: Span[] }[],
+): BreakdownIssue[] {
+  const items = denied.slice(0, OPERATION_PARAGRAPHS_MAX).map(({ paragraph, spans }) => {
+    const text = source.paragraphs[paragraph - 1] ?? '';
+    const words = spans.map(({ start, end }) => text.slice(start, end));
+    const options = [addSpeech(source, content, paragraph, spans)];
+    return { paragraph, text, words, why: null, options };
+  });
+  const [first] = items;
+  if (!first) return [];
+  const places = denied.map(
+    ({ paragraph, spans }) =>
+      `${paragraph}:${spans.map(({ start, end }) => `${start}-${end}`).join()}`,
+  );
+  const key = `not_dialogue:${digest(places)}`;
+  const paragraphs = items.map((item) => item.paragraph);
+  return [
+    issue(
+      key,
+      'not_dialogue',
+      items.length > 1
+        ? `模型认为这 ${items.length} 段里的字不是台词，对吗？`
+        : '模型认为这几个字不是台词，对吗？',
+      items.length > 1
+        ? `第 ${paragraphs.slice(0, 5).join('、')} 段${paragraphs.length > 5 ? '等' : ''}，点开看是哪些`
+        : `第 ${first.paragraph} 段：${quoted(first.words)}`,
+      { paragraphs, options: [dismiss('对，都不是台词', key)], items },
+    ),
+  ];
 }
 
 function checkLines({ source, content }: CheckInput): BreakdownIssue[] {
@@ -459,13 +525,12 @@ function checkLines({ source, content }: CheckInput): BreakdownIssue[] {
   const lines = linesByParagraph(content);
   const covered = new Set(shots.flatMap((shot) => shot.paragraphs));
   const denied = new Set(content.notDialogue);
+  const deniedSpans: { paragraph: number; spans: Span[] }[] = [];
   const isSpeech = isNamedSpeech(source, content);
   for (const paragraph of [...covered].sort((a, b) => a - b)) {
     const shape = source.shapes[paragraph - 1];
     const own = lines.get(paragraph) ?? [];
     const text = source.paragraphs[paragraph - 1] ?? '';
-    // 模型写明不是台词的不问，除非冒号前面整个就是它自己列出的角色。
-    if (denied.has(paragraph) && (own.length > 0 || !isSpeech(paragraph))) continue;
     const code = own.length > 0 ? 'missing_line' : 'possible_line';
     const spans =
       own.length > 0
@@ -473,8 +538,13 @@ function checkLines({ source, content }: CheckInput): BreakdownIssue[] {
         : shape
           ? possibleSpeech(text, shape)
           : [];
-    if (spans.length > 0) issues.push(askSpeech(source, content, code, paragraph, spans));
+    if (spans.length === 0) continue;
+    // 模型写明不是台词的合成一条问。冒号前面整个就是它自己列出的角色时，单独问。
+    if (denied.has(paragraph) && (own.length > 0 || !isSpeech(paragraph))) {
+      deniedSpans.push({ paragraph, spans });
+    } else issues.push(askSpeech(source, content, code, paragraph, spans));
   }
+  issues.push(...askDenied(source, content, deniedSpans));
 
   const labels = speakerLabels(source, content);
   for (const shot of shots) {
@@ -559,7 +629,7 @@ const addToCast = (shot: DraftShot, characterId: string): BreakdownOperation => 
   changes: { cast: [...shot.cast, characterId] },
 });
 
-/** 台词的开头或结尾是括号，或者引号外面还有字：多半是动作，念出来就错了。 */
+/** 台词里有括号，或者引号外面还有字：多半是动作，念出来就错了；也可能就是要念的，所以两种都给。 */
 function askAside(
   source: ScriptSource,
   content: BreakdownContent,
@@ -569,24 +639,21 @@ function askAside(
   const text = source.paragraphs[line.paragraph - 1] ?? '';
   const shape = source.shapes[line.paragraph - 1];
   if (!shape) return null;
-  const inside = shape.asides.filter(({ start, end }) => start >= line.start && end <= line.end);
-  const edges = inside.filter(({ start, end }) => start === line.start || end === line.end);
-  const opening = shape.quotes.find(({ start }) => start - 1 === line.start);
-  const spoken = without([opening && opening.end + 1 < line.end ? opening : line], edges).flatMap(
-    (span) => (hasWord(text.slice(span.start, span.end)) ? [span] : []),
-  );
-  const rest = without([line], spoken).map((span) => text.slice(span.start, span.end));
-  if (spoken.length === 0 || !hasWord(rest.join(''))) return null;
-  const key = `aside_in_line:${line.id}`;
+  const found = asidesIn(text, shape, line);
+  if (!found) return null;
+  const { spoken, hasAside } = found;
+  const code = hasAside ? 'aside_in_line' : 'outside_quotes';
+  const key = `${code}:${line.id}`;
   const { characterId } = line;
   return issue(
     key,
-    'aside_in_line',
-    '括号里、引号外的字也要念出来吗？',
+    code,
+    hasAside ? '括号里的字也要念出来吗？' : '引号外的字也要念出来吗？',
     `镜头 ${numberOf(content, shot)}：“${excerpt(lineText(source, line), 200)}”`,
     {
       paragraphs: [line.paragraph],
       shotIds: [shot.id],
+      undecided: true,
       options: [
         {
           label: `只念“${excerpt(spoken.map((span) => text.slice(span.start, span.end)).join(''))}”`,

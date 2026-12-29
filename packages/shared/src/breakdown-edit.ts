@@ -22,6 +22,7 @@ import {
   writtenNamesOf,
 } from './breakdown.ts';
 import {
+  afterColon,
   hasWord,
   labelBefore,
   nameFinder,
@@ -195,6 +196,7 @@ function apply(source: ScriptSource, content: BreakdownContent, operation: Break
       }
       const { shot } = findShot(content, shotId);
       const like = describeSpeech(source, content, paragraph, span.start);
+      const before = narrationOf(source, content, paragraph);
       content.skipped = content.skipped.filter((one) => one !== paragraph);
       addLine(content, shot, {
         paragraph,
@@ -202,6 +204,12 @@ function apply(source: ScriptSource, content: BreakdownContent, operation: Break
         ...like,
         characterId: characterId ?? like.characterId,
       });
+      // 这一段原来当作叙述写进了动作，现在有一部分是台词，不再写在动作里。
+      if (before !== '' && shot.action.includes(before)) {
+        shot.action =
+          shot.action.replace(before, () => narrationOf(source, content, paragraph)) ||
+          speakingAction(content, shot);
+      }
       return;
     }
     case 'edit_line':
@@ -527,6 +535,14 @@ function describeSpeech(
   return { characterId: character?.id ?? null, tone, offscreen };
 }
 
+/** 冒号前面除了称呼，还写着动作。 */
+function isActionLabel(content: BreakdownContent, characterId: string | null, label: string) {
+  const speaker = content.characters.find((one) => one.id === characterId);
+  const name = speaker && writtenNamesOf(speaker).find((one) => label.startsWith(one));
+  const rest = name ? label.slice(name.length) : '';
+  return [...rest].length >= 2 && !OFFSCREEN.test(rest.normalize('NFKC'));
+}
+
 /**
  * 一段里叙述的部分，从 from 开始：去掉已经是台词的、台词前面的称呼和引号。一句台词都没有时，
  * 是整段。
@@ -546,8 +562,10 @@ export function narrationOf(
     const isQuoted = source.shapes[paragraph - 1]?.quotes.some(
       (quote) => quote.start <= line.start && line.end <= quote.end,
     );
+    // “林晚看着陆沉：”是动作，留下；“老周：”“林晚（OS）：”只是称呼。
+    const isAction = lead !== null && isActionLabel(content, line.characterId, lead.label);
     return [
-      ...(lead ? [{ start: lead.start, end: line.start }] : []),
+      ...(lead ? [{ start: isAction ? lead.colon : lead.start, end: line.start }] : []),
       isQuoted ? { start: line.start - 1, end: line.end + 1 } : line,
     ];
   });
@@ -593,7 +611,7 @@ function draftLines(
   const shape = source.shapes[paragraph - 1];
   const existing = linesIn(content, paragraph);
   if (!shape) return;
-  const label = labelBefore(text, 0, shape.after ?? 0)?.label ?? '';
+  const label = labelBefore(text, 0, afterColon(shape) ?? 0)?.label ?? '';
   const isCertain = label !== '' && findWritten(content, label) !== undefined;
   const spans =
     existing.length > 0
