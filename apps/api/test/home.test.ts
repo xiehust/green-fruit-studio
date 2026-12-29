@@ -191,11 +191,45 @@ test('做到哪一步：没有剧本、导入了、正在拆、没拆成、等�
   });
   expect(await position()).toMatchObject({ state: 'draft', scriptEpisodeId });
 
+  const splitAgain = () => scripts.submit(work.id, [scriptEpisodeId]);
+  const failAgain = async (problem: string) => {
+    const { id } = await studio.db
+      .selectFrom('jobs')
+      .select('id')
+      .where('status', '=', 'queued')
+      .executeTakeFirstOrThrow();
+    await transitions.startSubmitting(studio.db, id);
+    await transitions.failBreakdown(studio.db, id, problem, null);
+  };
+  // 手上有拆分稿时，重新拆没有拆成不要紧；收起拆分稿时，也不会因此又冒出一件。
+  await splitAgain();
+  await failAgain('网络断了');
+  expect(kinds(await home())).toEqual(['breakdown']);
+
   // 拆分稿收起之后也还能确认。
   await dismiss(todoOf(drafted, 'breakdown'));
   expect(workOf(await home(), work.id)).toMatchObject({ position: { state: 'draft' }, todos: 0 });
 
-  const episode = await scripts.confirm(await scripts.settle(draft));
+  // 收起之后重新拆，又没有拆成，要重新提醒；再收起就不提了。
+  await splitAgain();
+  expect(await position()).toMatchObject({ state: 'running' });
+  await failAgain('模型没有回答');
+  const refailed = await home();
+  expect(kinds(refailed)).toEqual(['breakdown_failed']);
+  expect(todoOf(refailed, 'breakdown_failed')).toMatchObject({ problem: '模型没有回答' });
+  expect(await position()).toMatchObject({ state: 'failed', scriptEpisodeId });
+  await dismiss(todoOf(refailed, 'breakdown_failed'));
+  expect(kinds(await home())).toEqual([]);
+
+  // 又去改那份收起的拆分稿，说明还是要做，重新提醒；改完还能再收起，之前的失败不会冒出来。
+  const edited = await scripts.edit(draft, { type: 'add_character', name: '沈砚' });
+  const revived = await home();
+  expect(kinds(revived)).toEqual(['breakdown']);
+  expect(await position()).toMatchObject({ state: 'draft', scriptEpisodeId });
+  await dismiss(todoOf(revived, 'breakdown'));
+  expect(kinds(await home())).toEqual([]);
+
+  const episode = await scripts.confirm(await scripts.settle(edited));
   const confirmed = await home();
   expect(workOf(confirmed, work.id).position).toMatchObject({
     kind: 'episode',

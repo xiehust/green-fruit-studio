@@ -88,7 +88,7 @@ export function Todos({
     run('收起', async () => {
       await api('POST', '/api/home/dismissals', { body: dismissal });
       await refresh();
-      notify('已收起。再试一次又没有成功时，会重新提醒');
+      notify('已收起，其他成员也不再看到。再试一次又没有成功，或者改了拆分稿时，会重新提醒');
     });
   return (
     <Panel
