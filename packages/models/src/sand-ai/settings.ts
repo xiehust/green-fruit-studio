@@ -1,3 +1,4 @@
+import { MACHINE_WAIT_MINUTES } from '@green-fruit/shared';
 import { bareHost, isAllowed } from '../text/address.ts';
 import { type TextRuntime, textRuntimeFromEnv } from '../text/store.ts';
 
@@ -8,6 +9,8 @@ const DOWNLOAD_DOMAINS = ['sandai.cn', 'sand.ai', 'magi.world'];
 
 /** 官方建议单个任务每 10 秒查一次。 */
 export const POLL_INTERVAL_MS = 10_000;
+/** 自部署的单个任务每 5 秒查一次，等得久了更慢。 */
+const SELF_HOSTED_POLL_MS = 5000;
 /** 官方的默认值。 */
 const BATCH_HOURS = 72;
 
@@ -21,6 +24,13 @@ export interface ModelRuntime extends TextRuntime {
     pollIntervalMs: number;
     /** 批量任务最多等多少小时，到时没有做完就算过期，不收费。 */
     batchHours: number;
+  };
+  /** 自己部署的 MAGI-2。地址由主人在网页里填，存在 providers 表。 */
+  selfHosted: {
+    /** 单个任务隔多久查一次。只在测试时改。 */
+    pollIntervalMs: number;
+    /** 一直没有进展时，等多久就不再等，见 VideoVendor.giveUpAfterMs。只在测试时改。 */
+    giveUpAfterMs: { submit: number; query: number };
   };
 }
 
@@ -51,8 +61,19 @@ export function modelRuntimeFromEnv(env: NodeJS.ProcessEnv = process.env): Model
   if (!Number.isInteger(batchHours) || batchHours < 1 || batchHours > 168) {
     throw new Error('SAND_AI_BATCH_HOURS 必须是 1 到 168 的整数，单位是小时');
   }
+  const selfHostedPollMs = Number(env.SELF_HOSTED_POLL_MS || SELF_HOSTED_POLL_MS);
+  if (!(selfHostedPollMs > 0)) throw new Error('SELF_HOSTED_POLL_MS 必须是大于 0 的毫秒数');
+  const giveUpMs = Number(env.SELF_HOSTED_GIVE_UP_MS || 0);
+  if (!(giveUpMs >= 0)) throw new Error('SELF_HOSTED_GIVE_UP_MS 必须是大于 0 的毫秒数');
   return {
     ...runtime,
+    selfHosted: {
+      pollIntervalMs: selfHostedPollMs,
+      giveUpAfterMs: {
+        submit: giveUpMs || MACHINE_WAIT_MINUTES.start * 60_000,
+        query: giveUpMs || MACHINE_WAIT_MINUTES.result * 60_000,
+      },
+    },
     sandAi: {
       baseUrl,
       downloadDomains: [...DOWNLOAD_DOMAINS, ...extra],

@@ -8,14 +8,30 @@ import {
 import { findNames, hideNames, mapTexts } from './names.ts';
 import { type ScheduledShot, scheduleLines } from './schedule.ts';
 import type { ApprovedSnapshot, SegmentSnapshot } from './snapshot.ts';
-import { checkMaterials, type PreparedVideo, type VideoCapabilities } from './video.ts';
+import {
+  checkMaterials,
+  type PreparedVideo,
+  type PrepareOptions,
+  type VideoCapabilities,
+} from './video.ts';
 
 /** 拼提示词要用的全部内容。segment 里的角色名已经换成身份。 */
 export interface PromptContent {
   segment: SegmentSnapshot;
   timeline: ScheduledShot[];
   images: ChosenImage[];
+  /** 参考音色的声音样本，每人一段。只有 speech 是 voices 的才有。 */
+  voices: VoiceSample[];
   hasLines: boolean;
+}
+
+/** 一个人的声音样本：把他这一段里的几句配音接在一起。 */
+export interface VoiceSample {
+  characterId: string;
+  name: string;
+  /** 配音的文件编号，按先后。 */
+  clips: string[];
+  seconds: number;
 }
 
 /** 一个模型的提示词怎么写。写法不同，但挑图、排时间和提交前的检查都一样，放在这个文件里。 */
@@ -26,6 +42,17 @@ export interface PromptSpec {
   freeImages: number;
   /** 指代第几张图、第几段音频的写法，后面跟编号。 */
   marks: { image: string; audio: string };
+  /** 图片和声音放在一起编号，图片在前。不写就各编各的。 */
+  sharedNumbers?: true;
+  /**
+   * 配音怎么用。不写就是 reference。
+   * - reference：按时间排好的整段配音，当作一份参考音频，提示词里有编号。
+   * - locked：整段配音原样留在成片里，模型只照着它画画面，所以没有编号，也不占参考素材的名额。
+   * - voices：每个说话的人发一段他自己的，只参考音色，台词靠提示词里写的来念。每段最多 maxVoiceSeconds 秒，
+   *   最短见 minClipSeconds。
+   */
+  speech?: 'reference' | 'locked' | 'voices';
+  maxVoiceSeconds?: number;
   /** 模型也认得的别的写法。系统不用，但人可能写在动作里。 */
   otherMarks?: { image: string[]; audio: string[] };
   /** 从哪一行开始是分镜。 */
@@ -36,17 +63,33 @@ export interface PromptSpec {
 }
 
 /** 把生成段翻译成一次请求。提示词全部由程序拼出，拼好后逐项检查。problems 不为空时不能提交。 */
-export function prepareVideo(spec: PromptSpec, segment: SegmentSnapshot): PreparedVideo {
+export function prepareVideo(
+  spec: PromptSpec,
+  segment: SegmentSnapshot,
+  { withoutSpeech = false }: PrepareOptions = {},
+): PreparedVideo {
   const { segment: hidden, replacements, ...names } = hideNames(segment);
   const timeline = scheduleLines(hidden.shots);
   const { images, omitted } = chooseImages(spec, segment);
+  const voices = withoutSpeech ? [] : chooseVoices(spec, segment);
   const hasLines = segment.shots.some((shot) => shot.lines.length > 0);
   const request = {
     durationSeconds: (timeline.at(-1)?.endMs ?? 0) / 1000,
-    prompt: spec.write({ segment: hidden, timeline, images, hasLines }),
+    prompt: spec.write({ segment: hidden, timeline, images, voices, hasLines }),
     materials: [
       ...images.map(({ mediaId, label }) => ({ kind: 'image' as const, mediaId, label })),
-      ...(hasLines ? [{ kind: 'audio' as const, label: '按时间排好的整段配音' }] : []),
+      ...voices.map(({ name, clips }) => ({
+        kind: 'audio' as const,
+        label: `${name} 的声音样本，只参考音色`,
+        clips,
+      })),
+      ...(hasLines && spec.speech !== 'voices' && !withoutSpeech
+        ? [
+            spec.speech === 'locked'
+              ? LOCKED_SPEECH
+              : { kind: 'audio' as const, label: '按时间排好的整段配音' },
+          ]
+        : []),
     ],
   };
   return {
@@ -56,9 +99,9 @@ export function prepareVideo(spec: PromptSpec, segment: SegmentSnapshot): Prepar
       ...names.problems,
       ...checkSpeakers(segment),
       ...checkDuration(spec, segment, timeline),
-      ...checkLimits(spec, segment, request),
+      ...checkLimits(spec, segment, request, voices),
       ...checkLinesFit(spec, timeline),
-      ...checkPrompt(spec, segment, request),
+      ...checkPrompt(spec, segment, request, voices),
     ],
     notes: [
       ...names.notes,
@@ -132,6 +175,37 @@ function chooseImages(
   };
 }
 
+// ---- 声音样本 ----
+
+const LOCKED_SPEECH = {
+  kind: 'audio' as const,
+  label: '按时间排好的整段配音，原样留在视频里，只照着它画口型',
+  locked: true as const,
+};
+
+/** 每个说话的人一段，按出场的先后。太长时用前面几句。 */
+function chooseVoices(
+  { speech: use, maxVoiceSeconds = 30, capabilities }: PromptSpec,
+  { characters, shots }: SegmentSnapshot,
+): VoiceSample[] {
+  if (use !== 'voices') return [];
+  const lines = shots.flatMap((shot) => shot.lines);
+  return characters.flatMap(({ characterId, name }) => {
+    const clips: string[] = [];
+    let ms = 0;
+    for (const { characterId: speaker, speech, durationMs } of lines) {
+      if (speaker !== characterId || !speech) continue;
+      if (clips.length > 0 && ms + durationMs > maxVoiceSeconds * 1000) break;
+      clips.push(speech.mediaId);
+      ms += durationMs;
+    }
+    if (clips.length === 0) return [];
+    // 太短的后面补静音，太长的截掉，见后台的 mixVoice。
+    const length = Math.min(maxVoiceSeconds, Math.max(capabilities.minClipSeconds, ms / 1000));
+    return [{ characterId, name, clips, seconds: length }];
+  });
+}
+
 // ---- 拼提示词时共用的 ----
 
 /** 补上句号。空的返回空字符串。 */
@@ -151,6 +225,7 @@ function checkLimits(
   { label, capabilities }: PromptSpec,
   segment: SegmentSnapshot,
   request: VideoRequest,
+  voices: readonly VoiceSample[],
 ): string[] {
   const { minSeconds, maxSeconds, maxPromptLength, image } = capabilities;
   const problems: string[] = [];
@@ -162,11 +237,16 @@ function checkLimits(
   }
   // 整段配音和视频等长。时长不合适由 checkDuration 说明，这里不重复。
   const audioSeconds = Math.min(maxSeconds, Math.max(minSeconds, durationSeconds));
-  const roles = materials.map(({ kind }) =>
-    kind === 'image'
-      ? ({ role: 'reference_image' } as const)
-      : ({ role: 'reference_audio', seconds: audioSeconds } as const),
-  );
+  const roles = [
+    ...materials.flatMap((material) =>
+      material.kind === 'image'
+        ? { role: 'reference_image' as const }
+        : material.clips || material.locked
+          ? []
+          : { role: 'reference_audio' as const, seconds: audioSeconds },
+    ),
+    ...voices.map(({ seconds: length }) => ({ role: 'reference_audio' as const, seconds: length })),
+  ];
   problems.push(...checkMaterials(label, capabilities, roles));
 
   const used = new Set(materials.map((material) => material.kind === 'image' && material.mediaId));
@@ -341,6 +421,7 @@ export function checkPrompt(
   spec: PromptSpec,
   segment: SegmentSnapshot,
   request: VideoRequest,
+  voices: readonly VoiceSample[] = [],
 ): string[] {
   const problems: string[] = [];
   const { prompt, materials, durationSeconds } = request;
@@ -373,30 +454,42 @@ export function checkPrompt(
     new Set(
       [...withoutLines.matchAll(new RegExp(`${mark}(\\d+)`, 'g'))].map((match) => Number(match[1])),
     );
-  for (const kind of ['image', 'audio'] as const) {
+  const kinds = spec.sharedNumbers
+    ? [
+        {
+          name: '素材',
+          mark: spec.marks.image,
+          others: spec.otherMarks?.image ?? [],
+          count: materials.filter((one) => one.kind === 'image' || one.clips).length,
+        },
+      ]
+    : (['image', 'audio'] as const).map((kind) => ({
+        name: kind === 'image' ? '图片' : '音频',
+        mark: spec.marks[kind],
+        others: spec.otherMarks?.[kind] ?? [],
+        count: countOf(kind),
+      }));
+  for (const { others, count } of kinds) {
     // 系统只用一种写法。别的写法都是人写的，编号不存在时同样要说明。
-    for (const mark of spec.otherMarks?.[kind] ?? []) {
-      const unknown = [...numbersOf(mark)].filter((number) => number < 1 || number > countOf(kind));
+    for (const mark of others) {
+      const unknown = [...numbersOf(mark)].filter((number) => number < 1 || number > count);
       problems.push(...unknown.flatMap((number) => findWritten(segment, `${mark}${number}`)));
     }
   }
-  for (const [kind, mark] of [
-    ['image', spec.marks.image],
-    ['audio', spec.marks.audio],
-  ] as const) {
+  for (const { name, mark, count } of kinds) {
     const mentioned = numbersOf(mark);
-    const expected = Array.from({ length: countOf(kind) }, (_, index) => index + 1);
+    const expected = Array.from({ length: count }, (_, index) => index + 1);
     const unknown = [...mentioned].filter((number) => !expected.includes(number));
     const written = unknown.flatMap((number) => findWritten(segment, `${mark}${number}`));
     problems.push(...written);
     // 多出来的编号都是用户写的，上面已经说明在哪里，不用再笼统地说一遍。
     const explained = unknown.length > 0 && written.length >= unknown.length;
     if (!expected.every((number) => mentioned.has(number)) || (unknown.length > 0 && !explained)) {
-      problems.push(`提示词里的${kind === 'image' ? '图片' : '音频'}编号和实际发送的对不上`);
+      problems.push(`提示词里的${name}编号和实际发送的对不上`);
     }
   }
 
-  const leaked = findLeakedNames(spec, segment, withoutLines);
+  const leaked = findLeakedNames(spec, segment, withoutLines, voices);
   if (leaked.length > 0) problems.push(`提示词里漏进了角色名：${leaked.join('、')}`);
   return problems;
 }
@@ -423,12 +516,20 @@ const removeLines = ({ shots }: SegmentSnapshot, prompt: string) =>
  * 出场角色的名字有没有漏进提示词。身份换成换行再找，免得前后的字连成一个名字。名字可能恰好是模板里的字，例如“明”，所以要和模板比较：
  * 把用户填写的文字都换成占位符再拼一次，得到的就是模板。
  */
-function findLeakedNames(spec: PromptSpec, segment: SegmentSnapshot, prompt: string): string[] {
+function findLeakedNames(
+  spec: PromptSpec,
+  segment: SegmentSnapshot,
+  prompt: string,
+  voices: readonly VoiceSample[],
+): string[] {
   const blank = mapTexts(segment, () => '□');
   const timeline = scheduleLines(blank.shots);
   const hasLines = segment.shots.some((shot) => shot.lines.length > 0);
   const { images } = chooseImages(spec, segment);
-  const template = removeLines(segment, spec.write({ segment: blank, timeline, images, hasLines }));
+  const template = removeLines(
+    segment,
+    spec.write({ segment: blank, timeline, images, voices: [...voices], hasLines }),
+  );
   const present = new Set(segment.characters.map(({ characterId }) => characterId));
   const count = (text: string) => {
     const counts = new Map<string, number>();

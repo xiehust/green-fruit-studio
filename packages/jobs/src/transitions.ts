@@ -3,6 +3,7 @@ import { type AudioVideoInfo, DURATION_TOLERANCE_MS } from '@green-fruit/media';
 import {
   addUsage,
   completeImage,
+  videoModelOf,
   type WaitingImageInput,
   type WrittenImagePrompt,
 } from '@green-fruit/models';
@@ -14,6 +15,7 @@ import {
   type JobStatus,
   jobStatusLabel,
   type Resolution,
+  type Stall,
   type TextTokens,
   toStorable,
 } from '@green-fruit/shared';
@@ -40,8 +42,10 @@ type Changes = UpdateObject<Database, 'jobs'>;
 
 const RELEASED = { cost_cents: 0, cost_state: 'released' } as const;
 const NOW = sql<Date>`now()`;
+/** 自己部署的机器有了进展，见 Stall。 */
+const NOT_STALLED = { stall: null, stalled_since: null, missing_times: 0 } as const;
 /** 重新开始计算重试次数，并且马上处理。 */
-const FRESH = { attempts: 0, next_attempt_at: NOW, problem: '' } as const;
+const FRESH = { attempts: 0, next_attempt_at: NOW, problem: '', ...NOT_STALLED } as const;
 
 const yuan = (cents: number) => `${(cents / 100).toFixed(2)} 元`;
 
@@ -386,7 +390,7 @@ export const returnToQueue = (
   sent: Sent,
   reason: string,
   delayMs: number,
-  { paused = false } = {},
+  { paused = false, stall }: { paused?: boolean; stall?: Stall | undefined } = {},
 ) =>
   writeBack(db, sent, {
     from: ['submitting'],
@@ -401,11 +405,21 @@ export const returnToQueue = (
       attempts: sql<number>`attempts + 1`,
       next_attempt_at: after(delayMs),
       refused_since: sql<Date>`coalesce(refused_since, now())`,
+      ...stalledBy(stall),
     },
   });
 
 /** 停了又试、试了又停，也从第一次停下算起。 */
 const PAUSED_AT = sql<Date>`coalesce(paused_at, now())`;
+/** 查不到进展从第一次算起，中间换了原因也接着算。只有连续说没有这个任务的次数，别的回答一来就重新数。 */
+const stalledBy = (stall: Stall | undefined) =>
+  stall
+    ? {
+        stall,
+        stalled_since: sql<Date>`coalesce(stalled_since, now())`,
+        missing_times: stall === 'missing' ? sql<number>`missing_times + 1` : 0,
+      }
+    : NOT_STALLED;
 
 /** 余额不足停下之后又变了，不自动接着交，等人确认。预算一直占着，取消才释放。 */
 export const askToConfirm = (db: Db, id: string, reasons: readonly ConfirmReason[]) => {
@@ -475,6 +489,28 @@ export const fail = async (db: Db, sent: Sent, reason: string): Promise<boolean>
     },
   });
 
+/**
+ * 不收钱的不再等：机器一直连不上、一直出错，或者说没有这个任务，也可能是人不要了。都不会再扣费，所以直接释放。
+ * 可能只是隧道断了、地址填错了，编号留着，之后还能用 resumeWaiting 接着查。
+ */
+export const stopFree = (db: Db, sent: Sent, reason: string, userId?: string) =>
+  writeBack(db, sent, {
+    from: ['submitted', 'downloading'],
+    to: 'failed',
+    message: reason,
+    set: {
+      problem: reason,
+      provider_status: null,
+      cancel_requested_at: null,
+      stopped_at: NOW,
+      // 不会再扣费，所以不算还在等的，马上能重新生成。
+      overdue_at: null,
+      ...NOT_STALLED,
+      ...RELEASED,
+    },
+    ...(userId ? { userId } : {}),
+  });
+
 /** 供应商处理过了，但没有给结果，也没有写明收不收费。按已经扣费记，宁可多算。 */
 export const failCharged = (db: Db, sent: Sent, reason: string, cents: number) =>
   writeBack(db, sent, {
@@ -506,7 +542,7 @@ export async function settleRestored(
 ): Promise<Settled> {
   const rows = await db
     .selectFrom('jobs')
-    .select(['id', 'kind', 'status', 'prompt_job_id', 'final_input'])
+    .select(['id', 'kind', 'status', 'prompt_job_id', 'final_input', 'model', 'simulated'])
     .where('simulated', '=', false)
     .where('status', 'in', ['queued', 'submitting'])
     // 图片在前：提示词标为失败时，会把还在等它的图片当成没有花钱的释放掉。
@@ -522,8 +558,10 @@ export async function settleRestored(
     paused_at: null,
     confirmed_key: null,
     cancel_requested_at: null,
+    ...NOT_STALLED,
   } as const;
-  for (const { id, kind, status, prompt_job_id, final_input } of rows) {
+  for (const row of rows) {
+    const { id, kind, status, prompt_job_id, final_input } = row;
     const isText = kind === 'breakdown' || kind === 'image_prompt';
     if (isText && status === 'submitting') continue;
     if (isText || (prompt_job_id !== null && final_input === null)) {
@@ -537,7 +575,10 @@ export async function settleRestored(
       count.failed += 1;
       continue;
     }
-    const problem = `${why}。请到控制台核对`;
+    // 自己部署的不收钱，也没有控制台。
+    const problem = videoModelOf(row)?.free
+      ? `恢复了 ${takenAt} 的备份，这个任务当时还没有交给你的机器，之后可能已经交过`
+      : `${why}。请到控制台核对`;
     await move(db, id, {
       from: ['queued', 'submitting'],
       to: 'unknown',
@@ -594,11 +635,14 @@ export async function updateProgress(
   {
     problem = '',
     expiresAt,
+    overdueAt: overdue,
   }: {
     /** 暂停的原因和怎么办。 */
     problem?: string;
     /** 供应商说的最晚时间。 */
     expiresAt?: Date | undefined;
+    /** 到什么时候还没有结果，就让人决定。不填就按最晚时间算。 */
+    overdueAt?: Date | undefined;
   } = {},
 ) {
   const written = await db.transaction().execute(async (trx) => {
@@ -616,8 +660,10 @@ export async function updateProgress(
         provider_status: providerStatus,
         problem,
         attempts: 0,
+        ...NOT_STALLED,
         next_attempt_at: after(delayMs),
         ...(expiresAt ? { expires_at: expiresAt, overdue_at: overdueAt(expiresAt) } : {}),
+        ...(overdue ? { overdue_at: overdue } : {}),
       })
       .where('id', '=', sent.id)
       .execute();
@@ -642,8 +688,15 @@ export async function postpone(
   sent: Sent,
   problem: string,
   delayMs: number,
-  /** 算不算任务自己的一次失败。例如被限流就不算，是我们问得太多。 */
-  { counts = true } = {},
+  {
+    counts = true,
+    stall,
+  }: {
+    /** 算不算任务自己的一次失败。例如被限流就不算，是我们问得太多。 */
+    counts?: boolean;
+    /** 自己部署的机器查不到进展，记下从什么时候开始。 */
+    stall?: Stall;
+  } = {},
 ) {
   const { numUpdatedRows } = await db
     .updateTable('jobs')
@@ -651,6 +704,7 @@ export async function postpone(
       problem,
       attempts: eb('attempts', '+', counts ? 1 : 0),
       next_attempt_at: after(delayMs),
+      ...stalledBy(stall),
     }))
     .where(unchanged(sent))
     .where('status', 'in', ['queued', 'submitting', 'submitted', 'downloading'])
@@ -684,13 +738,18 @@ const OWN_LIMITS = {
 const KEEP_OVERDUE = sql<Date>`coalesce(overdue_at, ${overdueAt(null, 'created_at')})`;
 const OWN_OVERDUE = sql<Date>`coalesce(${OWN_LIMITS.overdue_at}, ${overdueAt(null, 'created_at')})`;
 
-type Waiting = Pick<Selectable<Database['jobs']>, 'status' | 'attempts' | 'overdue_at'>;
+type Waiting = Pick<Selectable<Database['jobs']>, 'status' | 'attempts' | 'overdue_at' | 'stall'>;
 /** 早就该有结果了。在这之前供应商都可能还在做，做完就会扣费。 */
 export const isOverdue = ({ overdue_at }: Pick<Waiting, 'overdue_at'>) =>
   overdue_at !== null && overdue_at.getTime() < Date.now();
-/** 一直查不到结果，例如密钥失效。后台还会接着查，但要让人知道，也能由人结束。 */
+/**
+ * 一直查不到结果，例如密钥失效。后台还会接着查，但要让人知道，也能由人结束。自己部署的机器查不到进展的不算：
+ * 等几分钟会自己停下，见 stopFree。
+ */
 export const isStuck = (job: Waiting) =>
-  job.status === 'submitted' && (job.attempts >= STUCK_ATTEMPTS || isOverdue(job));
+  job.status === 'submitted' &&
+  job.stall === null &&
+  (job.attempts >= STUCK_ATTEMPTS || isOverdue(job));
 const OVERDUE = sql<boolean>`overdue_at < now()`;
 const STUCK = sql<boolean>`(attempts >= ${STUCK_ATTEMPTS} or overdue_at < now())`;
 
@@ -752,7 +811,7 @@ export const startDownloading = (
   writeBack(db, sent, {
     from: ['submitted'],
     to: 'downloading',
-    message: `已生成，${basis}结算 ${yuan(cents)}，开始下载`,
+    message: cents > 0 ? `已生成，${basis}结算 ${yuan(cents)}，开始下载` : '已生成，开始下载',
     set: {
       cost_cents: cents,
       cost_state: 'settled',
@@ -1317,11 +1376,15 @@ export const refuseCancel = (db: Db, sent: Sent, reason: string) =>
     set: { cancel_requested_at: null },
   });
 
-export const confirmCancelled = (db: Db, sent: Sent) =>
+export const confirmCancelled = (
+  db: Db,
+  sent: Sent,
+  message = '供应商已取消，没有扣费，已释放预算',
+) =>
   writeBack(db, sent, {
     from: ['submitted'],
     to: 'cancelled',
-    message: '供应商已取消，没有扣费，已释放预算',
+    message,
     set: { provider_status: null, ...RELEASED },
   });
 
@@ -1428,6 +1491,7 @@ export const resumeWaiting = (
     status: JobStatus;
     estimatedCents: number;
     providerJobId: string | null;
+    free: boolean;
   },
   /** 改填的编号，以及现在的密钥属于哪个账户。不填就接着查原来的。 */
   claim: { providerJobId: string; account: string | null } | null,
@@ -1442,7 +1506,9 @@ export const resumeWaiting = (
     to: 'submitted',
     message: isRefilled
       ? `改填编号 ${claim.providerJobId}，接着查询。预算照旧占用 ${yuan(job.estimatedCents)}`
-      : `接着查询编号 ${claim?.providerJobId ?? job.providerJobId}，重新占用预算 ${yuan(job.estimatedCents)}`,
+      : `接着查询编号 ${claim?.providerJobId ?? job.providerJobId}${
+          job.free ? '' : `，重新占用预算 ${yuan(job.estimatedCents)}`
+        }`,
     set: {
       ...(claim
         ? {
@@ -1456,7 +1522,8 @@ export const resumeWaiting = (
       cost_cents: job.estimatedCents,
       cost_state: 'reserved',
       stopped_at: null,
-      overdue_at: claim ? OWN_OVERDUE : KEEP_OVERDUE,
+      // 不收钱的，查到它开始生成时再重新算。
+      overdue_at: job.free ? null : claim ? OWN_OVERDUE : KEEP_OVERDUE,
       ...FRESH,
     },
     userId,

@@ -1,5 +1,5 @@
 import type { Database } from '@green-fruit/db';
-import type { SegmentSnapshot } from '@green-fruit/models';
+import { type SegmentSnapshot, videoModelOf } from '@green-fruit/models';
 import type { RetiredCandidate, Shot } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import { anyOf } from './any-of.ts';
@@ -18,6 +18,7 @@ export async function readRetiredCandidates(
     )
     .innerJoin('media_files as media', 'media.id', 'file.media_id')
     .select(['jobs.id', 'segments.id as segment_id', 'jobs.model_label', 'jobs.simulated'])
+    .select('jobs.model')
     .select(['jobs.cost_cents', 'jobs.created_at'])
     .select(['media.id as media_id', 'media.content_type', 'media.duration_ms'])
     .select([
@@ -54,6 +55,7 @@ export async function readRetiredCandidates(
     aspectRatio: row.ratio,
     modelLabel: row.model_label,
     simulated: row.simulated,
+    free: videoModelOf(row)?.free ?? false,
     costCents: row.cost_cents,
     createdAt: row.created_at.toISOString(),
     shots: row.shots.map(({ id, number }) => ({ number, deleted: !isLeft.has(id) })),

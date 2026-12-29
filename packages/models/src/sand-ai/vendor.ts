@@ -1,14 +1,11 @@
 import { openAsBlob } from 'node:fs';
-import { Readable } from 'node:stream';
 import type { MediaStore } from '@green-fruit/media';
 import type { VideoMode } from '@green-fruit/shared';
 import { FormData } from 'undici';
 import { MAGI_2 } from '../magi-2.ts';
-import { NotConnectedError, openConnection, RefusedError } from '../text/connection.ts';
-import { startWatch } from '../text/watch.ts';
+import { NotConnectedError, RefusedError } from '../text/connection.ts';
 import {
   type Download,
-  LinkExpiredError,
   type MaterialFile,
   NeedsPersonError,
   RejectedError,
@@ -31,6 +28,7 @@ import {
   uploadError,
 } from './answers.ts';
 import { createBatchCalls, REPEAT_MS } from './batch.ts';
+import { type DownloadLimits, downloadFile } from './download.ts';
 import { askSandAi } from './request.ts';
 import { downloadProblem, type ModelRuntime, POLL_INTERVAL_MS } from './settings.ts';
 
@@ -41,14 +39,10 @@ export interface AssetCache {
   forget(mediaIds: readonly string[]): Promise<void>;
 }
 
-export interface SandAiLimits {
+export interface SandAiLimits extends DownloadLimits {
   submitMs: number;
   queryMs: number;
   uploadMs: number;
-  /** 下载时这么久没有收到新内容，就算失败。 */
-  downloadSilentMs: number;
-  /** 一次下载最多这么久。 */
-  downloadMs: number;
 }
 const LIMITS: SandAiLimits = {
   submitMs: 60_000,
@@ -192,9 +186,7 @@ function createRealtimeCalls(
   };
 }
 
-// ---- 下载 ----
-
-/** 下载地址由供应商给出，不带密钥。连接要到内容读完才能关，所以不用 withConnection。 */
+/** 下载地址由供应商给出，不带密钥。 */
 async function download(
   resultUrl: string,
   signal: AbortSignal,
@@ -203,69 +195,7 @@ async function download(
 ): Promise<Download> {
   const problem = downloadProblem(resultUrl, runtime);
   if (problem) throw new NeedsPersonError(problem);
-
-  const watch = startWatch(
-    {
-      silentMs: limits.downloadSilentMs,
-      stalledMs: limits.downloadMs,
-      // 大小由保存结果的地方限制。
-      maxBytes: Number.MAX_SAFE_INTEGER,
-    },
-    signal,
-  );
-  const connection = openConnection({
-    allowedHosts: runtime.allowedHosts,
-    resolve: runtime.resolve,
-    onBytes: watch.onBytes,
-  });
-  const finish = async () => {
-    watch.end();
-    await connection.close();
-  };
-  const explain = (error: unknown) => {
-    if (signal.aborted) return error;
-    if (watch.cause() === 'timeout') return new Error('下载太久没有收到新内容，已经停止');
-    const refusal = connection.refusal();
-    if (refusal === 'blocked_address') {
-      return new NeedsPersonError('供应商给的下载地址指向本机或内网，已经拦下，没有下载');
-    }
-    if (refusal === 'insecure') return new NeedsPersonError('供应商给的下载地址没有加密，没有下载');
-    if (refusal === 'redirect') return new Error('供应商的下载地址要跳转到别处，没有跟过去');
-    if (refusal === 'web_page') return new Error('供应商的下载地址给的是网页，不是视频');
-    return new Error('下载中途断开');
-  };
-
-  try {
-    const response = await connection.fetch(resultUrl, {
-      // 不压缩，这样收到的大小才能和对方说的核对。
-      headers: { 'accept-encoding': 'identity' },
-      signal: watch.signal,
-    });
-    if ([401, 403, 404, 410].includes(response.status)) {
-      throw new LinkExpiredError(`下载链接已经失效（HTTP ${response.status}），会重新要一个`);
-    }
-    if (response.status !== 200 || !response.body) {
-      throw new LinkExpiredError(`下载失败（HTTP ${response.status}）`);
-    }
-    const length = Number(response.headers.get('content-length') ?? Number.NaN);
-    const { body } = response;
-    async function* read() {
-      try {
-        for await (const chunk of body) yield chunk as Uint8Array;
-      } catch (error) {
-        throw explain(error);
-      } finally {
-        await finish();
-      }
-    }
-    return {
-      content: Readable.from(read()),
-      bytes: Number.isSafeInteger(length) ? length : null,
-    };
-  } catch (error) {
-    await finish();
-    throw error instanceof LinkExpiredError ? error : explain(error);
-  }
+  return downloadFile(runtime, { url: resultUrl }, signal, limits);
 }
 
 /** 查余额，用来测试密钥，不花钱。 */

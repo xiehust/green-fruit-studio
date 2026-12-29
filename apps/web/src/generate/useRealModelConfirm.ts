@@ -1,4 +1,4 @@
-import type { VideoModelOption } from '@green-fruit/shared';
+import { isPaidModel, type VideoModelOption } from '@green-fruit/shared';
 import { formatYuan } from '../money.ts';
 import { useSession } from '../session.tsx';
 import { useConfirm } from '../ui/Dialog.tsx';
@@ -27,11 +27,11 @@ export function useRealModelConfirm(workId: string, limitCents: number | null) {
    * 提交时还有别的要问，就用 submitting 一起问完，不连着弹两个框：按钮在同一个位置，双击会把两个都点过去。
    */
   return async (
-    model: Pick<VideoModelOption, 'label' | 'simulated'> | undefined,
+    model: (Parameters<typeof isPaidModel>[0] & Pick<VideoModelOption, 'label'>) | undefined,
     submitting?: { risks: string; confirm: string },
   ): Promise<Agreement | null> => {
     const agreed = readAgreed(key);
-    if (!model || model.simulated || (agreed !== null && limit <= agreed))
+    if (!model || !isPaidModel(model) || (agreed !== null && limit <= agreed))
       return { asked: false, remember: () => {} };
     const about =
       limitCents === null

@@ -1,7 +1,13 @@
 import { lookup as dnsLookup, type LookupAddress, type LookupOptions } from 'node:dns';
 import { isIP, type LookupFunction } from 'node:net';
 import { Agent, buildConnector, fetch, type RequestInfo, type RequestInit } from 'undici';
-import { type AllowedHosts, bareHost, canConnect, isAllowed } from './address.ts';
+import {
+  type AllowedHosts,
+  accessOf,
+  bareHost,
+  canConnect,
+  type PrivateAccess,
+} from './address.ts';
 
 const CONNECT_TIMEOUT_MS = 10_000;
 
@@ -27,6 +33,8 @@ export interface Connection {
 export interface ConnectionOptions {
   allowedHosts: AllowedHosts;
   resolve?: Resolve | undefined;
+  /** 写明是本机的地址不用放行，见 accessOf。只给自己部署的模型用。 */
+  allowsLoopback?: boolean | undefined;
   /** 每收到一段数据就调用。 */
   onBytes(size: number): void;
 }
@@ -38,6 +46,7 @@ export function openConnection({
   allowedHosts,
   resolve = (hostname, options, callback) =>
     dnsLookup(hostname, { ...options, all: true }, callback),
+  allowsLoopback = false,
   onBytes,
 }: ConnectionOptions): Connection {
   let connected = false;
@@ -49,12 +58,12 @@ export function openConnection({
 
   /** 解析和检查是同一次查询，得到的地址直接拿去连接。有一个不允许的，就整个拒绝。 */
   const lookupFor =
-    (allowPrivate: boolean): LookupFunction =>
+    (access: PrivateAccess): LookupFunction =>
     (hostname, options, callback) =>
       resolve(hostname, options, (error, addresses) => {
         if (error) return callback(error, []);
         const [first] = addresses;
-        if (!first || !addresses.every(({ address }) => canConnect(address, allowPrivate))) {
+        if (!first || !addresses.every(({ address }) => canConnect(address, access))) {
           return callback(refuse('blocked_address'), []);
         }
         if (options.all) callback(null, addresses);
@@ -63,22 +72,22 @@ export function openConnection({
 
   const connect: buildConnector.connector = (options, callback) => {
     const target = new URL(`${options.protocol}//${options.hostname}:${options.port || ''}`);
-    const allowPrivate = isAllowed(target, allowedHosts);
+    const access = accessOf(target, { allowed: allowedHosts, allowsLoopback });
     // 保存地址之后，放行可能又去掉了，所以这里也要检查。
-    if (target.protocol === 'http:' && !allowPrivate) return callback(refuse('insecure'), null);
+    if (target.protocol === 'http:' && access === 'none') return callback(refuse('insecure'), null);
     const host = bareHost(options.hostname);
     // 直接写 IP 时不会查域名，所以单独检查。
-    if (isIP(host) && !canConnect(host, allowPrivate)) {
+    if (isIP(host) && !canConnect(host, access)) {
       return callback(refuse('blocked_address'), null);
     }
     const connector = buildConnector({
-      lookup: lookupFor(allowPrivate),
+      lookup: lookupFor(access),
       timeout: CONNECT_TIMEOUT_MS,
       allowH2: false,
     });
     connector(options, (error, socket) => {
       if (!socket) return callback(error ?? new Error('没有连上'), null);
-      if (!canConnect(socket.remoteAddress ?? '', allowPrivate)) {
+      if (!canConnect(socket.remoteAddress ?? '', access)) {
         socket.destroy();
         return callback(refuse('blocked_address'), null);
       }

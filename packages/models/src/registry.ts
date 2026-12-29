@@ -1,7 +1,9 @@
+import { randomInt } from 'node:crypto';
 import type { KnownSettings, Scenario } from '@green-fruit/shared';
 import type { StoredTextRequest } from './breakdown-prompt.ts';
 import { MAGI_2 } from './magi-2.ts';
 import { MINIMAX_H3 } from './minimax-h3.ts';
+import { SELF_HOSTED_MAGI_2 } from './self-hosted-magi-2.ts';
 import { SIMULATED_FRAME_RATE } from './simulated/frame-rate.ts';
 import type { SegmentSnapshot } from './snapshot.ts';
 import { SPEECH_28_HD, type SpeechModel } from './speech.ts';
@@ -25,6 +27,7 @@ export const VIDEO_MODELS: readonly VideoModel[] = [
   simulated(MINIMAX_H3),
   simulated(MAGI_2),
   { ...MAGI_2, simulated: false },
+  { ...SELF_HOSTED_MAGI_2, simulated: false },
 ];
 
 /** 存在作品和生成段里的编号。模拟的和真实的是两个不同的选择。 */
@@ -54,9 +57,26 @@ export interface VideoInput {
     imageIds: string[];
     /** 有没有整段配音。 */
     audio: boolean;
+    /** 整段配音要原样留在视频里，不是当作参考音频。 */
+    locked?: true;
+    /** 每个人一段声音样本，各由他的哪几句配音接成，排在参考图后面。只有这样参考音色的模型才有。 */
+    voices?: string[][];
+    /** 这一次用的随机种子，每个候选都不同。只有自己选种子的模型才有。 */
+    seed?: number;
   };
   scenario: Scenario;
 }
+
+/**
+ * 自己选种子的模型，提交时给每个候选换一个新的。同一个种子会画出同一个样子，参考图又是同一个种子画的时，画面还会
+ * 过度锐化。不能在报价时就选：那样每次报价的指纹都不同。
+ */
+export const withSeed = (identity: VendorIdentity, input: VideoInput): VideoInput =>
+  identity.model === SELF_HOSTED_MAGI_2.model
+    ? { ...input, request: { ...input.request, seed: randomInt(SEED_LIMIT) } }
+    : input;
+/** 种子是 32 位的正整数。 */
+const SEED_LIMIT = 2 ** 31;
 
 /** 人上传的录音也是一个配音候选，但没有请模型生成，不花钱。 */
 export const RECORDING_MODEL = { model: 'recording', label: '自己上传', simulated: false };

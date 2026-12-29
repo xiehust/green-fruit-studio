@@ -1,6 +1,8 @@
 import {
   AUTH_METHOD_LABELS,
   type AuthMethod,
+  allowsLoopback,
+  hasFixedUrl,
   isVideoProtocol,
   needsKey,
   normalizeBaseUrl,
@@ -41,8 +43,8 @@ export const emptyProvider = (protocol: Protocol): ProviderForm => ({
 
 /** 发给接口的写法：用不到的那一项写 null，地址整理成保存时的写法。 */
 export function connectionOf({ protocol, auth, baseUrl, region }: ProviderForm) {
-  // 视频供应商的地址是固定的，由接口服务填，所以不发。
-  if (isVideoProtocol(protocol)) return { protocol, auth };
+  // 固定的地址由接口服务填，所以不发。
+  if (protocol === 'sand_ai') return { protocol, auth };
   if (protocol === 'bedrock') return { protocol, auth, baseUrl: null, region: region.trim() };
   return {
     protocol,
@@ -56,6 +58,7 @@ const AUTH_HINTS: Partial<Record<Protocol, string>> = {
   openai: '自己运行、不检查密钥的服务，选“不需要密钥”',
   anthropic: '官方用 x-api-key；兼容服务照它的文档选',
   bedrock: '用服务器的身份就不用保存密钥',
+  self_hosted_magi: '部署时没有设密钥，就选“不需要密钥”',
 };
 
 /** 名称和连接方式。新建和修改共用。 */
@@ -75,6 +78,7 @@ export function ProviderFields({
   const guide = PROTOCOL_GUIDES[form.protocol];
   const auths = PROTOCOL_AUTH_METHODS[form.protocol];
   const isVideo = isVideoProtocol(form.protocol);
+  const isFixed = hasFixedUrl(form.protocol);
   return (
     <div className="columns provider-fields">
       <TextField
@@ -101,7 +105,7 @@ export function ProviderFields({
           }}
         />
       )}
-      {isVideo ? null : form.protocol === 'bedrock' ? (
+      {isFixed ? null : form.protocol === 'bedrock' ? (
         <TextField
           label="区域"
           value={form.region}
@@ -115,7 +119,7 @@ export function ProviderFields({
         <TextField
           label="接口地址"
           value={form.baseUrl}
-          placeholder="https://"
+          placeholder={allowsLoopback(form.protocol) ? 'http://127.0.0.1:8000' : 'https://'}
           hint={guide.address}
           inputMode="url"
           autoComplete="off"
@@ -124,7 +128,7 @@ export function ProviderFields({
           onChange={(baseUrl) => onChange({ ...form, baseUrl })}
         />
       )}
-      {!isVideo && (
+      {!isFixed && (
         <Select
           label="鉴权方式"
           value={form.auth}
@@ -191,7 +195,7 @@ export function KeyFields({
             </p>
           </Notice>
         )}
-        {auth === 'aws' ? <AwsNote works={works} /> : <NoKeyNote />}
+        {auth === 'aws' ? <AwsNote works={works} /> : <NoKeyNote protocol={protocol} />}
       </div>
     );
   }
@@ -272,10 +276,12 @@ export function KeyFields({
 /** 浏览器能不能把普通输入框里的字遮成圆点。 */
 const canMask = () => CSS.supports('-webkit-text-security', 'disc');
 
-const NoKeyNote = () => (
+const NoKeyNote = ({ protocol }: { protocol: Protocol }) => (
   <p className="hint">
-    不会发送密钥。本机或内网的地址，要先在服务器的环境变量 <code>MODEL_ALLOWED_HOSTS</code>{' '}
-    里放行，例如 <code>127.0.0.1:11434</code>，再重新启动。
+    {allowsLoopback(protocol) && '不会发送密钥。本机的地址可以直接用；内网的地址，'}
+    {!allowsLoopback(protocol) && '不会发送密钥。本机或内网的地址，'}
+    要先在服务器的环境变量 <code>MODEL_ALLOWED_HOSTS</code> 里放行，例如{' '}
+    <code>127.0.0.1:11434</code>，再重新启动。
   </p>
 );
 

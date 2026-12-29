@@ -170,7 +170,9 @@ export function ProviderSection({ kind, provider, settings, refresh, open, searc
   const testNote =
     kind === 'text'
       ? `测试会用“${testModel?.name}”发一到三次很短的请求，按供应商的价格收一点点钱，通常不到一分。`
-      : '测试只查一次账户余额，不花钱。';
+      : provider.protocol === 'self_hosted_magi'
+        ? '测试只看连不连得上、机器上有没有 MAGI-2，不生成。'
+        : '测试只查一次账户余额，不花钱。';
   const test = (model: TextModelSettings) => {
     setKept(null);
     void startTest(model.id);
@@ -337,7 +339,7 @@ function useBalance(provider: Provider) {
       setTest({ version, result });
     } catch (error) {
       if (!(error instanceof ApiFailure)) throw error;
-      setProblem(`没有测成：${error.message}。查余额不花钱，可以再试一次`);
+      setProblem(`没有测成：${error.message}。测试不花钱，可以再试一次`);
     } finally {
       setTesting(false);
     }
@@ -450,7 +452,11 @@ function VideoModels({ provider, settings }: { provider: Provider; settings: Mod
   const models = settings.videoModels.filter(({ protocol }) => protocol === provider.protocol);
   return (
     <section className="models-part" aria-label={`${provider.name} 的视频模型`}>
-      <PanelHeader heading="h4" title="视频模型" note="单价来自官方价目，不用自己填" />
+      <PanelHeader
+        heading="h4"
+        title="视频模型"
+        note={models.every(({ free }) => free) ? undefined : '单价来自官方价目，不用自己填'}
+      />
       <table className="table models-table">
         <thead>
           <tr>
