@@ -1,3 +1,4 @@
+import { normalizeBaseUrl } from '@green-fruit/shared';
 import ipaddr from 'ipaddr.js';
 
 /** 服务器会主动去访问主人填写的地址，所以只连公网。放行名单里的“主机:端口”才能连本机和内网。 */
@@ -56,12 +57,6 @@ export function parseAllowedHosts(value: string): AllowedHosts {
   );
 }
 
-/** 多粘贴的部分：程序会自己加上具体的接口路径。 */
-const EXTRA_PATHS = {
-  openai: /\/chat\/completions$/,
-  anthropic: /(\/v1)?(\/messages)?$/,
-};
-
 /** 整理并检查主人填的接口地址。problem 是可以直接显示的说明。 */
 export function checkBaseUrl(
   value: string,
@@ -86,8 +81,7 @@ export function checkBaseUrl(
   if (ipaddr.isValid(host) && !canConnect(host, isPrivateAllowed)) {
     return { problem: BLOCKED_HINT };
   }
-  const path = url.pathname.replace(/\/+$/, '').replace(EXTRA_PATHS[protocol], '');
-  return { url: url.origin + path };
+  return { url: normalizeBaseUrl(value, protocol) ?? url.origin };
 }
 
 export const BLOCKED_HINT =

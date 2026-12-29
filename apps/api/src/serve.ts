@@ -1,0 +1,35 @@
+import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
+import { createPool, waitForDatabase } from '@green-fruit/db';
+import { createDiskMediaStore } from '@green-fruit/media';
+import { buildApp } from './app.ts';
+import type { loadConfig } from './config.ts';
+
+/** 按配置启动接口服务，收到停止信号时收尾。 */
+export async function serve(config: ReturnType<typeof loadConfig>) {
+  const pool = createPool(config.postgres, (error) => {
+    console.error('数据库连接断开', error.message);
+  });
+  const app = await buildApp({
+    pool,
+    media: await createDiskMediaStore(config.mediaDirectory),
+    config: config.app,
+    webRoot: fileURLToPath(new URL('../../web/dist', import.meta.url)),
+  });
+
+  // 启动到一半也可能收到停止信号，例如刚启动就按 Ctrl+C。所以这里只记下来，等手上这一步做完再关：
+  // 如果在开始监听的途中就关，监听仍然会成功，进程就再也不会退出。
+  const stop = new AbortController();
+  for (const signal of ['SIGTERM', 'SIGINT'] as const) process.on(signal, () => stop.abort());
+
+  // 刚启动数据库就启动服务时，等它准备好。
+  await waitForDatabase(pool, {
+    timeoutMs: 30_000,
+    onWait: () => console.log('数据库还没有准备好，正在等它启动'),
+    signal: stop.signal,
+  });
+  if (!stop.signal.aborted) await app.listen({ host: config.host, port: config.port });
+  if (!stop.signal.aborted) await once(stop.signal, 'abort');
+  await app.close();
+  await pool.end();
+}

@@ -541,6 +541,29 @@ test('停止服务时不等正在进行的测试连接', async () => {
   await stopping.stop();
 });
 
+test('以前保存的测试结果没有后来才加的字段时，读出来是补齐的', async () => {
+  const provider = await newProvider();
+  const model = await newModel(provider.id);
+  const old = {
+    ok: true,
+    problem: null,
+    message: '连接正常。格式约束：按给定格式输出',
+    formatLevel: 'json_schema',
+    usage: null,
+    durationMs: 12,
+    testedAt: '2026-12-29T02:30:00.000Z',
+  };
+  await studio.db
+    .updateTable('text_models')
+    .set({ last_test: JSON.stringify(old) })
+    .where('id', '=', model.id)
+    .execute();
+  expect((await read(provider.id)).models[0]?.lastTest).toEqual({
+    ...old,
+    steps: { connect: 'unknown', auth: 'unknown', model: 'unknown', format: 'unknown' },
+  });
+});
+
 test('测试期间设置被改过时，不保存这次的结果', async () => {
   const provider = await newProvider();
   const model = await newModel(provider.id);
