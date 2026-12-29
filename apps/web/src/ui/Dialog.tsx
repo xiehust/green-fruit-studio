@@ -1,5 +1,15 @@
 import { AlertDialog } from '@base-ui/react/alert-dialog';
-import { createContext, type ReactNode, useCallback, useContext, useRef, useState } from 'react';
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { useLocation } from 'react-router';
 import { Button } from './Button.tsx';
 
 export interface Question {
@@ -50,7 +60,7 @@ export function ConfirmDialog({
 }
 
 type Ask = (question: Question) => Promise<boolean>;
-const ConfirmContext = createContext<Ask | null>(null);
+const ConfirmContext = createContext<{ ask: Ask; cancel: () => void } | null>(null);
 
 export function ConfirmProvider({ children }: { children: ReactNode }) {
   const [question, setQuestion] = useState<Question>({ title: '', confirm: '' });
@@ -62,6 +72,11 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
     waiting.current?.(confirmed);
     waiting.current = undefined;
   }, []);
+  const cancel = useCallback(() => answer(false), [answer]);
+  // 换了地址，问的就不再是眼前的内容，一律当作取消。不然后退之后点“删除”，删的是另一页的东西。
+  const { key } = useLocation();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: key 变化表示换了地址
+  useLayoutEffect(() => cancel, [cancel, key]);
   const ask = useCallback<Ask>((next) => {
     // 一次只问一件事。前一个还没回答就又问，前一个算取消。
     waiting.current?.(false);
@@ -71,17 +86,23 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
       waiting.current = resolve;
     });
   }, []);
+  const value = useMemo(() => ({ ask, cancel }), [ask, cancel]);
   return (
-    <ConfirmContext value={ask}>
+    <ConfirmContext value={value}>
       {children}
       <ConfirmDialog open={open} question={question} onAnswer={answer} />
     </ConfirmContext>
   );
 }
 
-/** 返回一个函数：弹出对话框，等人回答。取消时为 false。 */
-export function useConfirm(): Ask {
-  const ask = useContext(ConfirmContext);
-  if (!ask) throw new Error('外面缺少 UiProvider');
-  return ask;
+function useConfirmContext() {
+  const value = useContext(ConfirmContext);
+  if (!value) throw new Error('外面缺少 UiProvider');
+  return value;
 }
+
+/** 返回一个函数：弹出对话框，等人回答。取消，或者回答之前换了地址，都是 false。 */
+export const useConfirm = (): Ask => useConfirmContext().ask;
+
+/** 返回一个函数：有问题还没回答时，当作取消。 */
+export const useCancelConfirm = () => useConfirmContext().cancel;

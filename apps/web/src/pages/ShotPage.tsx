@@ -23,7 +23,6 @@ import {
   toShotForm,
 } from '../ShotFields.tsx';
 import { type Reminder, ShotProduction } from '../ShotProduction.tsx';
-import { ShotsSide } from '../ShotsSide.tsx';
 import { Workspace } from '../shell/Page.tsx';
 import { useEnterWork } from '../shell/place.tsx';
 import { ButtonLink } from '../ui/Button.tsx';
@@ -83,7 +82,6 @@ function ShotView({ shot, characters }: { shot: Shot; characters: Character[] })
   return (
     <Workspace
       title={`镜头 ${shot.number}`}
-      side={<ShotsSide episodeId={shot.episode.id} />}
       inspectorLabel="画面和台词"
       inspector={
         <>

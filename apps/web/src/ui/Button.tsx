@@ -1,5 +1,11 @@
 import type { LucideIcon } from 'lucide-react';
-import type { ComponentProps, ReactNode } from 'react';
+import {
+  type ComponentProps,
+  type FocusEvent,
+  type MouseEvent,
+  type ReactNode,
+  useState,
+} from 'react';
 import { Link, type LinkProps } from 'react-router';
 import { classes } from './classes.ts';
 import { Tooltip } from './Tooltip.tsx';
@@ -21,6 +27,36 @@ const content = ({ icon: Icon, size, children }: Look) => (
   </>
 );
 
+/**
+ * 点过之后变灰的按钮，焦点还在上面时不能真的停用，否则浏览器会丢掉焦点，用键盘的人要从头找。
+ * 这时只标成不可用、点了没反应，焦点移走之后才真的停用。
+ */
+function useDisabled({
+  disabled = false,
+  onFocus,
+  onBlur,
+  onClick,
+}: Pick<ComponentProps<'button'>, 'disabled' | 'onFocus' | 'onBlur' | 'onClick'>) {
+  const [focused, setFocused] = useState(false);
+  const isHeld = disabled && focused;
+  return {
+    disabled: disabled && !isHeld,
+    'aria-disabled': isHeld || undefined,
+    onFocus: (event: FocusEvent<HTMLButtonElement>) => {
+      setFocused(true);
+      onFocus?.(event);
+    },
+    onBlur: (event: FocusEvent<HTMLButtonElement>) => {
+      setFocused(false);
+      onBlur?.(event);
+    },
+    onClick: (event: MouseEvent<HTMLButtonElement>) => {
+      if (isHeld) event.preventDefault();
+      else onClick?.(event);
+    },
+  };
+}
+
 /** 按钮。默认不提交表单，要提交时写 type="submit"。 */
 export function Button({
   variant,
@@ -32,7 +68,12 @@ export function Button({
   ...props
 }: Look & ComponentProps<'button'>) {
   return (
-    <button {...props} type={type} className={classes('button', variant, size, className)}>
+    <button
+      {...props}
+      {...useDisabled(props)}
+      type={type}
+      className={classes('button', variant, size, className)}
+    >
       {content({ size, icon, children })}
     </button>
   );
@@ -70,6 +111,7 @@ export function IconButton({
     <Tooltip text={label}>
       <button
         {...props}
+        {...useDisabled(props)}
         type="button"
         aria-label={label}
         className={classes('button', 'icon-only', variant, size, className)}

@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect } from 'react';
+import { Outlet } from 'react-router';
 import { classes } from '../ui/classes.ts';
 
 /** 浏览器标签页上的名字。 */
@@ -27,7 +28,7 @@ export function Page({
 }) {
   useTitle(title);
   return (
-    <div className="page-scroll">
+    <div className="page-scroll" tabIndex={-1}>
       <div className={classes('page', narrow && 'narrow')}>
         {back && <div className="back">{back}</div>}
         <header className="page-header">
@@ -40,10 +41,12 @@ export function Page({
   );
 }
 
-/** 工作区：左边列表，中间主要内容，右边要填的，各自滚动。下面可以有一条确认用的操作栏。 */
+/**
+ * 工作区：左边列表，中间主要内容，右边要填的，各自滚动。下面可以有一条确认用的操作栏。
+ * 左边的列表由 WorkspaceLayout 放，换到同一个列表里的另一项时，它不会重建。
+ */
 export function Workspace({
   title,
-  side,
   inspector,
   inspectorLabel,
   footer,
@@ -51,23 +54,37 @@ export function Workspace({
   children,
 }: {
   title: string;
-  side: ReactNode;
   inspector: ReactNode;
   inspectorLabel: string;
   footer?: ReactNode;
-  /** 正在提交，整页不接受操作。 */
+  /** 正在提交，不接受操作。 */
   inert?: boolean;
   children: ReactNode;
 }) {
   useTitle(title);
   return (
-    <div className="workspace" inert={inert}>
-      {side}
-      <div className="workspace-main">{children}</div>
-      <section className="inspector" aria-label={inspectorLabel}>
+    <>
+      <div className="workspace-main" tabIndex={-1} inert={inert}>
+        {children}
+      </div>
+      <section className="inspector" aria-label={inspectorLabel} inert={inert}>
         {inspector}
       </section>
-      {footer}
+      {footer && (
+        <div className="workspace-footer" inert={inert}>
+          {footer}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** 镜头页，或者角色、造型和地点的页面：左边是同一份列表，右边随地址换。 */
+export function WorkspaceLayout({ side }: { side: ReactNode }) {
+  return (
+    <div className="workspace">
+      {side}
+      <Outlet />
     </div>
   );
 }

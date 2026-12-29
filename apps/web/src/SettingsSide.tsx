@@ -1,21 +1,29 @@
 import type { ReferenceSummary, WorkSettings } from '@green-fruit/shared';
 import { Plus } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
 import { Link, useLocation } from 'react-router';
 import { APPROVAL_LOOKS, DisabledBadge } from './ApprovalBadge.tsx';
 import { ImageThumb } from './MediaPlayer.tsx';
-import { useBackground } from './shell/place.tsx';
+import { useBackground } from './shell/background.ts';
+import { NotLoaded } from './shell/NotLoaded.tsx';
+import { usePlace } from './shell/place.tsx';
 import { classes } from './ui/classes.ts';
 
-/** 角色和地点各页左边的列表：看得到每一个有没有定稿，点一下就换过去。读不到时不显示，不影响正在做的事。 */
-export function SettingsSide({ workId }: { workId: string }) {
-  const settings = useBackground<WorkSettings>(`/api/works/${workId}/settings`);
+/** 角色和地点各页左边的列表：看得到每一个有没有定稿，点一下就换过去。 */
+export function SettingsSide() {
+  const { workId } = usePlace();
+  const {
+    data: settings,
+    failed,
+    retry,
+  } = useBackground<WorkSettings>(workId && `/api/works/${workId}/settings`);
   return (
     <nav className="side" aria-label="角色和地点">
       <header className="side-header">
-        <Link to={`/works/${workId}/settings`}>全部设定</Link>
+        {workId ? <Link to={`/works/${workId}/settings`}>全部设定</Link> : '全部设定'}
       </header>
-      {settings && (
+      {failed && <NotLoaded what={settings ? '最新的列表' : '列表'} onRetry={retry} />}
+      {settings && workId && (
         <>
           <Heading title="角色" add="新建角色" to={`/works/${workId}/characters/new`} />
           {settings.characters.map((character) => (
@@ -64,7 +72,7 @@ function Item({ item, to }: { item: ReferenceSummary; to: string }) {
   );
 }
 
-/** 列表里的一行，标出现在看的是哪一个。 */
+/** 列表里的一行，标出现在看的是哪一个，并让它留在看得见的地方。 */
 export function SideLink({
   to,
   className,
@@ -75,8 +83,13 @@ export function SideLink({
   children: ReactNode;
 }) {
   const active = useLocation().pathname === to;
+  const link = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    if (active) link.current?.scrollIntoView({ block: 'nearest' });
+  }, [active]);
   return (
     <Link
+      ref={link}
       to={to}
       className={classes(className, active && 'active')}
       aria-current={active ? 'page' : undefined}

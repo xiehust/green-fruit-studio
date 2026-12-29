@@ -1,4 +1,4 @@
-import type { Candidate, Selection } from '@green-fruit/shared';
+import { type Candidate, type Selection, seconds } from '@green-fruit/shared';
 import { Check, Clapperboard, History } from 'lucide-react';
 import { FreshnessNotice } from './FreshnessNotice.tsx';
 import { JumpButton } from './JumpButton.tsx';
@@ -99,7 +99,7 @@ function CandidateCard({
       className={classes('candidate', selected && 'selected')}
       aria-label={name}
     >
-      <MediaPlayer result={result} label={`${name}的视频`} />
+      <MediaPlayer result={result} label={`${name}的视频`} showDuration={false} />
       <header className="candidate-header">
         <strong>{name}</strong>
         {selected && (
@@ -128,7 +128,8 @@ function CandidateCard({
         )}
       </FreshnessNotice>
       <p className="muted">
-        {new Date(createdAt).toLocaleString('zh-CN')} 生成，花费 {formatPrice(costCents, simulated)}
+        {seconds(result.durationMs)} 秒，{new Date(createdAt).toLocaleString('zh-CN')} 生成，花费{' '}
+        {formatPrice(costCents, simulated)}
         <br />
         定稿：{approvals.join('；')}
         {selected && (

@@ -6,18 +6,21 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from 'react';
 import { matchPath, useLocation } from 'react-router';
-import { ApiFailure, api, onWrite } from '../api.ts';
-import { usePolling } from '../usePolling.ts';
+import { useBackground } from './background.ts';
 
 /** 现在在哪部作品的哪一集，以及顶栏和侧栏要显示的进度。 */
 interface Place {
+  /** 现在的页面属于某部作品，要显示顶栏。刚打开时可能还不知道是哪一部。 */
+  isInWork: boolean;
   workId: string | null;
-  /** 没有读到，或者读取失败时为 null。外壳不显示错误，由页面自己说明。 */
+  /** 还没读到时为 null。 */
   summary: WorkSummary | null;
+  /** 顶栏的内容没有读到，正在自己再试。 */
+  failed: boolean;
+  retry: () => void;
   /** 正在做的那一集。没有打开过时是第一集，一集都没有时为 null。 */
   episodeId: string | null;
   progress: EpisodeProgress | null;
@@ -39,8 +42,8 @@ export function useEnterWork(workId: string, episodeId?: string) {
   useEffect(() => enter(workId, episodeId), [enter, workId, episodeId]);
 }
 
-/** 不属于任何作品的页面。 */
-const OUTSIDE = ['/', '/works', '/works/new', '/members'];
+/** 属于某部作品的页面。 */
+const IN_WORK = /^\/(works\/(?!new(\/|$))[^/]+|episodes|shots|characters|looks|locations)(\/|$)/;
 
 export function PlaceProvider({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
@@ -52,11 +55,21 @@ export function PlaceProvider({ children }: { children: ReactNode }) {
     if (episode) setOpened((current) => ({ ...current, [work]: episode }));
   }, []);
 
-  const outside = OUTSIDE.some((path) => matchPath(path, pathname));
-  const inUrl = matchPath('/works/:id/*', pathname)?.params.id;
-  const workId = outside ? null : (inUrl ?? entered);
+  const isInWork = IN_WORK.test(pathname);
+  const inUrl = isInWork ? matchPath('/works/:id/*', pathname)?.params.id : undefined;
+  // 记住现在在哪部作品；出了作品就忘掉。镜头、集的地址里看不出是哪部作品，这时宁可先空着，
+  // 也不能显示上一部的。
+  useEffect(() => {
+    if (!isInWork) setEntered(null);
+    else if (inUrl) setEntered(inUrl);
+  }, [isInWork, inUrl]);
+  const workId = isInWork ? (inUrl ?? entered) : null;
 
-  const summary = useBackground<WorkSummary>(
+  const {
+    data: summary,
+    failed: summaryFailed,
+    retry: retrySummary,
+  } = useBackground<WorkSummary>(
     workId && `/api/works/${encodeURIComponent(workId)}/summary`,
     ({ active }) => active,
   );
@@ -65,50 +78,23 @@ export function PlaceProvider({ children }: { children: ReactNode }) {
   const episodeId = summary
     ? ((summary.episodes.find(({ id }) => id === last) ?? summary.episodes[0])?.id ?? null)
     : last;
-  const progress = useBackground<EpisodeProgress>(
+  const {
+    data: progress,
+    failed: progressFailed,
+    retry: retryProgress,
+  } = useBackground<EpisodeProgress>(
     episodeId && `/api/episodes/${episodeId}/progress`,
     ({ shots }) => shots.some((shot) => shot.active),
   );
+  const failed = summaryFailed || progressFailed;
+  const retry = useCallback(() => {
+    retrySummary();
+    retryProgress();
+  }, [retrySummary, retryProgress]);
 
   const value = useMemo(
-    () => ({ workId, summary, episodeId, progress, enter }),
-    [workId, summary, episodeId, progress, enter],
+    () => ({ isInWork, workId, summary, failed, retry, episodeId, progress, enter }),
+    [isInWork, workId, summary, failed, retry, episodeId, progress, enter],
   );
   return <PlaceContext value={value}>{children}</PlaceContext>;
-}
-
-/**
- * 读取外壳和侧栏里只供查看的内容，并保持更新：任何写操作之后，以及还在变化的时候。
- * 读取失败时保留上次读到的，也不提示，所以不能用来读页面的主要内容，那要用 useLoad。
- */
-export function useBackground<T>(
-  url: string | null,
-  isChanging: (data: T) => boolean = () => false,
-): T | null {
-  const [loaded, setLoaded] = useState<{ url: string; data: T } | null>(null);
-  const current = useRef<AbortController | null>(null);
-  const refresh = useCallback(async () => {
-    // 只采用最后一次读取的结果，先发后到的不会盖掉新的。
-    current.current?.abort();
-    if (!url) return;
-    const controller = new AbortController();
-    current.current = controller;
-    try {
-      const data = await api<T>('GET', url, { signal: controller.signal });
-      if (!controller.signal.aborted) setLoaded({ url, data });
-    } catch (error) {
-      if (!(error instanceof ApiFailure)) throw error;
-    }
-  }, [url]);
-  useEffect(() => {
-    void refresh();
-    const stop = onWrite(() => void refresh());
-    return () => {
-      stop();
-      current.current?.abort();
-    };
-  }, [refresh]);
-  const data = loaded?.url === url ? loaded.data : null;
-  usePolling(data !== null && isChanging(data), refresh);
-  return data;
 }

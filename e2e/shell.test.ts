@@ -7,6 +7,7 @@ import {
   createItem,
   createLook,
   createWork,
+  loseNextResponse,
   openReadyShot,
   openStep,
   save,
@@ -171,6 +172,226 @@ test('顶栏跟着变：定稿进度、选用了几个、预算；换到别的�
   await createWork(page, '另一部');
   await expect(steps.getByRole('link', { name: '分镜' })).toHaveText('分镜');
   await expect(page.getByRole('button', { name: /^预算/ })).toContainText('还没设预算');
+});
+
+test('保存遇到冲突，或者不确定有没有成功时，提示就在看得见的地方', async ({ page, context }) => {
+  await openReadyShot(page, { name: '看得见提示' });
+  // 两句台词，右边的表单就比屏幕长。
+  for (const text of ['你来了。', '我来了。']) {
+    await page.getByRole('button', { name: '加一句台词' }).click();
+    await page.getByLabel('台词原文').last().fill(text);
+  }
+  await save(page);
+  await expect(page.getByRole('status')).toHaveText('已保存');
+  const other = await context.newPage();
+  await other.goto(page.url());
+  await other.getByLabel('动作').fill('另一页写的动作');
+  await save(other);
+  await expect(other.getByRole('status')).toHaveText('已保存');
+
+  const action = page.getByLabel('动作');
+  await action.fill('这一页写的动作');
+  await save(page);
+  const alert = page.getByRole('alert');
+  await expect(alert).toContainText('你的修改还没有保存');
+  await expect(alert).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText('还没有保存，请先在上面选一种处理办法')).toBeInViewport();
+  await page.getByRole('button', { name: '保留我的修改' }).click();
+  await loseNextResponse(page, '**/api/shots/*', 'PATCH');
+  await save(page);
+  await expect(alert).toContainText('不确定有没有保存成功');
+  await expect(alert).toBeInViewport({ ratio: 1 });
+  await page.unroute('**/api/shots/*');
+
+  // 不在固定的保存栏里的也一样，例如作品设置，屏幕很矮时。
+  await page.getByRole('link', { name: '看得见提示', exact: true }).click();
+  await answer(page, '有未保存的修改', '离开，不保存');
+  await page.getByRole('link', { name: '作品设置' }).click();
+  await page.setViewportSize({ width: 1280, height: 420 });
+  await page.getByLabel('名称').fill('');
+  await page.getByLabel('预算上限').fill('不是数字');
+  await page.getByLabel('名称').fill('改名');
+  await save(page);
+  await expect(page.getByRole('alert')).toContainText('预算上限请填写金额');
+  await expect(page.getByRole('alert')).toBeInViewport({ ratio: 1 });
+});
+
+test('确认框开着时按后退，问题就取消，不会删掉另一页的东西', async ({ page }) => {
+  await openReadyShot(page, { name: '后退时' });
+  await openStep(page, '分镜');
+  await page.getByRole('link', { name: '← 后退时：集和镜头' }).click();
+  await page.getByLabel('标题（可以不填）').fill('第二夜');
+  await page.getByRole('button', { name: '新建' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('第二夜');
+  await page.getByRole('button', { name: /换一集$/ }).click();
+  await page.getByRole('menuitem', { name: '第 1 集 · 重逢' }).click();
+  await expect(page.getByRole('link', { name: '镜头 1' })).toBeVisible();
+  let deleted = 0;
+  page.on('request', (request) => {
+    if (request.method() === 'DELETE') deleted += 1;
+  });
+
+  const dialog = page.getByRole('alertdialog');
+  await page.getByRole('button', { name: '删除镜头 1' }).click();
+  await expect(dialog).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('第二夜');
+  await expect(dialog).toBeHidden();
+
+  // 还有没保存的内容时，只问要不要离开，不会两个框叠在一起。
+  await page.goForward();
+  await page.locator('form').filter({ hasText: '新建一场' }).getByLabel('时间和光线').fill('雨');
+  await page.getByRole('button', { name: '删除镜头 1' }).click();
+  await expect(dialog).toContainText('删除镜头 1？');
+  await page.goBack();
+  await answer(page, '有未保存的修改', '留在这里');
+  await expect(dialog).toBeHidden();
+  await expect(page.getByRole('link', { name: '镜头 1' })).toBeVisible();
+  expect(deleted).toBe(0);
+});
+
+test('换到另一部作品，读得慢或者读不到时，顶栏也不会显示、链接到上一部', async ({ page }) => {
+  await openReadyShot(page, { name: '乙作品' });
+  const episode =
+    (await page.getByRole('link', { name: '← 第 1 集 · 重逢' }).getAttribute('href')) ?? '';
+  await openReadyShot(page, { name: '甲作品' });
+  const topbar = page.getByRole('banner');
+  await expect(topbar).toContainText('甲作品');
+  await page.getByRole('link', { name: '作品', exact: true }).click();
+  await page.getByRole('link', { name: '乙作品' }).click();
+  await expect(topbar).toContainText('乙作品');
+
+  await page.route(`**/api${episode}`, (route) => route.abort());
+  await openStep(page, '分镜');
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('读取失败');
+  await expect(topbar).toContainText('乙作品');
+  await expect(topbar).not.toContainText('甲作品');
+
+  // 直接从别处打开这一集，还不知道属于哪部作品，就先空着。
+  await page.getByRole('link', { name: '作品', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '作品', exact: true })).toBeVisible();
+  await page.evaluate((path) => {
+    history.pushState({}, '', path);
+    dispatchEvent(new PopStateEvent('popstate'));
+  }, episode);
+  await expect(page.getByRole('main').getByRole('alert')).toContainText('读取失败');
+  await expect(topbar).not.toContainText('作品');
+});
+
+/** 在现在这个镜头所在的场里，再加一些镜头。 */
+async function addShots(page: Page, count: number) {
+  const shot = await (await page.request.get(`/api${new URL(page.url()).pathname}`)).json();
+  const episode = await (await page.request.get(`/api/episodes/${shot.episode.id}`)).json();
+  const headers = { origin: new URL(page.url()).origin };
+  for (let index = 0; index < count; index += 1) {
+    await page.request.post(`/api/scenes/${episode.scenes[0].id}/shots`, {
+      headers,
+      data: { requestId: crypto.randomUUID() },
+    });
+  }
+}
+
+test('镜头很多时，左边的列表跟着走，换镜头时不会跳回顶部', async ({ page }) => {
+  await openReadyShot(page, { name: '很多镜头' });
+  await addShots(page, 24);
+  await page.reload();
+  const list = page.getByRole('navigation', { name: '这一集的镜头' });
+  const item = (number: number) => list.getByRole('link', { name: new RegExp(`^${number} `) });
+  const scrollTop = () => list.evaluate((element) => element.scrollTop);
+  await item(20).click();
+  await expect(page.getByRole('heading', { name: '镜头 20' })).toBeVisible();
+  await expect(item(20)).toBeInViewport({ ratio: 1 });
+  const before = await scrollTop();
+  expect(before).toBeGreaterThan(0);
+  // 换成旁边看得见的一个，列表不动。
+  await item(21).click();
+  await expect(page.getByRole('heading', { name: '镜头 21' })).toBeVisible();
+  await expect(item(21)).toBeInViewport({ ratio: 1 });
+  expect(Math.abs((await scrollTop()) - before)).toBeLessThan(120);
+  // 直接打开靠后的一个，也看得到它在哪里。
+  await page.reload();
+  await expect(item(21)).toHaveAttribute('aria-current', 'page');
+  await expect(item(21)).toBeInViewport({ ratio: 1 });
+});
+
+test('顶栏和列表没读到时说清楚，会自己再试；读取途中网络断一下，不会报错', async ({ page }) => {
+  await openReadyShot(page, { name: '没读到' });
+  const shot = page.url();
+  const topbar = page.getByRole('banner');
+  const list = page.getByRole('navigation', { name: '这一集的镜头' });
+  await page.route('**/summary', (route) => route.abort());
+  await page.route(/\/api\/episodes\/[^/]+$/, (route) => route.abort());
+  await page.reload();
+  await expect(topbar).toContainText('没读到作品信息');
+  await page.unroute('**/summary');
+  await topbar.getByRole('button', { name: '现在再试' }).click();
+  await expect(topbar.getByRole('link', { name: '没读到' })).toBeVisible();
+  await expect(list).toContainText('没读到列表');
+  await page.unroute(/\/api\/episodes\/[^/]+$/);
+  // 不用点，过几秒自己会好。
+  await expect(list).toContainText('1 个镜头', { timeout: 15_000 });
+  await expect(list).not.toContainText('没读到');
+
+  // 换了网络时，浏览器会中断正在进行的请求。读取自动再试一次，页面上看不出来。
+  const seen = new Set<string>();
+  await page.route('**/api/**', async (route) => {
+    const { pathname } = new URL(route.request().url());
+    if (seen.has(pathname)) return route.continue();
+    seen.add(pathname);
+    await route.abort('internetdisconnected');
+  });
+  await page.goto(shot);
+  await expect(page.getByRole('heading', { name: '镜头 1' })).toBeVisible();
+  await expect(topbar.getByRole('link', { name: '没读到' })).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+});
+
+test('打开页面后，不用先点一下，按 PageDown 和空格就能滚动；点过导航之后也一样', async ({
+  page,
+}) => {
+  await openReadyShot(page, { name: '滚动' });
+  await page.reload();
+  await expect(page.getByRole('region', { name: '生成视频' })).toBeVisible();
+  const main = page.locator('.workspace-main');
+  const top = () => main.evaluate((element) => element.scrollTop);
+  await page.keyboard.press('PageDown');
+  await expect.poll(top).toBeGreaterThan(100);
+  const middle = await top();
+  await page.keyboard.press('PageUp');
+  await expect.poll(top).toBeLessThan(middle);
+
+  await openStep(page, '分镜');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('第 1 集 · 重逢');
+  await page.setViewportSize({ width: 1280, height: 420 });
+  await page.keyboard.press('PageDown');
+  const scroller = page.locator('.page-scroll');
+  await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBeGreaterThan(50);
+  // 空格在按钮上仍然是按下。
+  await page.getByRole('button', { name: '换成浅色' }).focus();
+  await page.keyboard.press('Space');
+  expect(await theme(page)).toBe('light');
+});
+
+test('按钮点过之后变灰，焦点还在原处', async ({ page }) => {
+  await signIn(page);
+  await createWork(page, '焦点');
+  await page.getByLabel('画风描述').fill('改一下');
+  const button = page.getByRole('button', { name: '保存' });
+  await button.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('status')).toHaveText('已保存');
+  await expect(button).toBeDisabled();
+  await expect(button).toBeFocused();
+  // 变灰时再按没有反应。
+  let saves = 0;
+  page.on('request', (request) => {
+    if (request.method() === 'PATCH') saves += 1;
+  });
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Space');
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.getByLabel('预算上限')).toBeFocused();
+  expect(saves).toBe(0);
 });
 
 /** 收集被内容安全策略拦下的样式和字体。脚本里 Zod 会试一次能不能动态生成代码，不行就换别的办法，不算。 */

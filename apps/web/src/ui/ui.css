@@ -22,7 +22,7 @@
     border-color 0.12s;
 }
 
-.button:hover:not(:disabled) {
+.button:hover:not(:disabled, [aria-disabled]) {
   text-decoration: none;
   background: var(--bg-active);
 }
@@ -34,7 +34,7 @@
   border-color: transparent;
 }
 
-.button.primary:hover:not(:disabled) {
+.button.primary:hover:not(:disabled, [aria-disabled]) {
   background: var(--accent-hover);
 }
 
@@ -44,7 +44,7 @@
   border-color: transparent;
 }
 
-.button.quiet:hover:not(:disabled),
+.button.quiet:hover:not(:disabled, [aria-disabled]),
 .button.quiet[data-popup-open] {
   color: var(--text);
   background: var(--bg-control);
@@ -56,7 +56,7 @@
   border-color: transparent;
 }
 
-.button.danger:hover:not(:disabled) {
+.button.danger:hover:not(:disabled, [aria-disabled]) {
   background: var(--bad-soft);
   border-color: currentColor;
 }
@@ -85,12 +85,12 @@
   width: var(--control-small);
 }
 
-.button:disabled {
+.button:is(:disabled, [aria-disabled]) {
   cursor: not-allowed;
   opacity: 0.5;
 }
 
-.button.primary:disabled {
+.button.primary:is(:disabled, [aria-disabled]) {
   color: var(--text-2);
   background: var(--bg-active);
   opacity: 0.7;
@@ -568,10 +568,14 @@ textarea.input {
   color: var(--accent-text);
 }
 
-.menu-separator {
-  height: 1px;
-  margin: 5px;
-  background: var(--line-strong);
+/* 列表很长时也一直看得到的几项。 */
+.menu-footer {
+  position: sticky;
+  bottom: -5px;
+  margin: 5px -5px -5px;
+  padding: 5px;
+  background: var(--bg-card);
+  border-top: 1px solid var(--line-strong);
 }
 
 .menu-heading {

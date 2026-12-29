@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { Notice } from './ui/Notice.tsx';
 
 /** 新建页的错误，以及“之前那次其实已经建好”的提示，和 useCreate 配合使用。 */
@@ -10,11 +11,7 @@ export function CreateProblems({
 }) {
   return (
     <>
-      {problem && (
-        <Notice tone="error">
-          <p>{problem}</p>
-        </Notice>
-      )}
+      <Problem text={problem} />
       {earlier && (
         <Notice tone="warning" role="alert">
           <p>
@@ -31,12 +28,18 @@ export function CreateProblems({
   );
 }
 
-/** 一次操作没有成功的原因，写在按钮旁边。没有问题时不显示。 */
+/** 一次操作没有成功的原因，写在按钮旁边。没有问题时不显示；出现时如果在屏幕外，就滚过去。 */
 export function Problem({ text }: { text: string }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (text) box.current?.scrollIntoView({ block: 'nearest' });
+  }, [text]);
   if (!text) return null;
   return (
-    <Notice tone="error">
-      <p>{text}</p>
-    </Notice>
+    <div ref={box} className="problem">
+      <Notice tone="error">
+        <p>{text}</p>
+      </Notice>
+    </div>
   );
 }

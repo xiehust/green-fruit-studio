@@ -1,10 +1,64 @@
+import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { brotliCompress, constants, gzip } from 'node:zlib';
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
+
+const FONTS = ['inter', 'noto-sans-sc'];
+
+/** 字体随界面一起发出去，许可要求附上原文。 */
+function fontLicenses(): Plugin {
+  return {
+    name: 'font-licenses',
+    apply: 'build',
+    async generateBundle() {
+      for (const font of FONTS) {
+        const file = new URL(import.meta.resolve(`@fontsource-variable/${font}/LICENSE`));
+        this.emitFile({
+          type: 'asset',
+          fileName: `licenses/${font}-OFL.txt`,
+          source: await readFile(file),
+        });
+      }
+    },
+  };
+}
+
+/** 构建时就压缩好，接口服务直接发，不用每次现压。图片和字体本来就压过。 */
+function precompress(): Plugin {
+  let outDir = '';
+  return {
+    name: 'precompress',
+    apply: 'build',
+    configResolved(config) {
+      outDir = join(config.root, config.build.outDir);
+    },
+    async closeBundle() {
+      const files = await readdir(outDir, { recursive: true });
+      const texts = files.filter((file) => /\.(js|css|html|svg|txt|md)$/.test(file));
+      await Promise.all(
+        texts.map(async (file) => {
+          const content = await readFile(join(outDir, file));
+          const quality = { params: { [constants.BROTLI_PARAM_QUALITY]: 11 } };
+          await writeFile(
+            join(outDir, `${file}.br`),
+            await promisify(brotliCompress)(content, quality),
+          );
+          await writeFile(join(outDir, `${file}.gz`), await promisify(gzip)(content));
+        }),
+      );
+    },
+  };
+}
 
 export default defineConfig({
-  plugins: [react()],
-  // 小文件也不写进样式里：内容安全策略不允许 data: 形式的字体，最小的几个字体分片会加载不出来。
-  build: { assetsInlineLimit: 0 },
+  plugins: [react(), fontLicenses(), precompress()],
+  build: {
+    // 小文件也不写进样式里：内容安全策略不允许 data: 形式的字体，最小的几个字体分片会加载不出来。
+    assetsInlineLimit: 0,
+    license: { fileName: 'licenses/scripts.md' },
+  },
   server: {
     host: '127.0.0.1',
     port: Number(process.env.WEB_PORT || 5173),

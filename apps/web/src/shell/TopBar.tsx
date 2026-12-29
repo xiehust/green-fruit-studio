@@ -14,19 +14,23 @@ import { BudgetSummary } from '../BudgetSummary.tsx';
 import { Badge } from '../ui/Badge.tsx';
 import { ButtonLink } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
-import { Menu, MenuLink, MenuSeparator } from '../ui/Menu.tsx';
+import { Menu, MenuFooter, MenuLink } from '../ui/Menu.tsx';
 import { Popover } from '../ui/Popover.tsx';
 import { Meter } from '../ui/Progress.tsx';
+import { NotLoaded } from './NotLoaded.tsx';
 import { usePlace } from './place.tsx';
 import { STEPS, type StepMark } from './steps.ts';
 
 /** 顶栏：作品和集的位置、一集的步骤、预算。只在一部作品里面显示。 */
 export function TopBar() {
   const place = usePlace();
-  const { workId, summary } = place;
+  const { workId, summary, failed, retry } = place;
   return (
     <header className="topbar">
-      <div className="crumbs">{workId && summary && <Crumbs workId={workId} />}</div>
+      <div className="crumbs">
+        {workId && summary && <Crumbs workId={workId} />}
+        {failed && <NotLoaded what={summary ? '最新进度' : '作品信息'} onRetry={retry} />}
+      </div>
       {workId && <Steps context={{ ...place, workId }} />}
       <div className="topbar-end">{summary && <BudgetPill />}</div>
     </header>
@@ -69,10 +73,11 @@ function Crumbs({ workId }: { workId: string }) {
                 {episodeLabel(at + 1, episode.title)}
               </MenuLink>
             ))}
-            <MenuSeparator />
-            <MenuLink to={all} icon={Layers} current={pathname === all}>
-              管理全部集
-            </MenuLink>
+            <MenuFooter>
+              <MenuLink to={all} icon={Layers} current={pathname === all}>
+                管理全部集
+              </MenuLink>
+            </MenuFooter>
           </Menu>
         </>
       )}

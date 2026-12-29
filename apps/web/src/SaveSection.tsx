@@ -1,4 +1,5 @@
 import { CircleCheck } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import { Button } from './ui/Button.tsx';
 import { Notice } from './ui/Notice.tsx';
 import type { useVersionedForm, Versioned } from './useVersionedForm.ts';
@@ -19,8 +20,14 @@ export function SaveSection<T extends Versioned, F extends object>({
   const differences = conflict
     ? describe(conflict).filter(({ value }, index) => value !== input?.[index]?.value)
     : [];
+  const bar = useRef<HTMLDivElement>(null);
+  const failed = conflict !== null || message?.kind === 'error';
+  // 右栏的保存栏固定在底部，提示就在里面；别处的可能在屏幕外，出现时滚过去。
+  useEffect(() => {
+    if (failed) bar.current?.scrollIntoView({ block: 'nearest' });
+  }, [failed]);
   return (
-    <>
+    <div ref={bar} className="save-bar">
       {conflict && (
         <Notice tone="warning" role="alert">
           <p>
@@ -31,7 +38,8 @@ export function SaveSection<T extends Versioned, F extends object>({
           ) : (
             <>
               <p>最新内容里和你现在填的不同的地方：</p>
-              <ul>
+              {/* biome-ignore lint/a11y/noNoninteractiveTabindex: 内容多时要能用键盘滚动 */}
+              <ul className="differences" tabIndex={0}>
                 {differences.map(({ label, value }) => (
                   <li key={label}>
                     {label}：{value || '（空）'}
@@ -50,38 +58,27 @@ export function SaveSection<T extends Versioned, F extends object>({
           </div>
         </Notice>
       )}
-      <div className="save-bar">
-        {message?.kind === 'error' && (
-          <Notice tone="error">
-            <p>{message.text}</p>
-          </Notice>
+      {message?.kind === 'error' && (
+        <Notice tone="error">
+          <p>{message.text}</p>
+        </Notice>
+      )}
+      <div className="actions">
+        <Button type="submit" variant="primary" disabled={saving || !changed || conflict !== null}>
+          保存
+        </Button>
+        {message?.kind === 'success' && (
+          <p className="saved" role="status">
+            <CircleCheck size={15} aria-hidden />
+            {message.text}
+          </p>
         )}
-        <div className="actions">
-          <Button
-            type="submit"
-            variant="primary"
-            disabled={saving || !changed || conflict !== null}
-          >
-            保存
-          </Button>
-          {message?.kind === 'success' && (
-            <p className="saved" role="status">
-              <CircleCheck size={15} aria-hidden />
-              {message.text}
-            </p>
-          )}
-          {saving ? (
-            <span className="muted">正在保存…</span>
-          ) : (
-            changed &&
-            !conflict && (
-              <span className="unsaved">
-                {uncertain ? '还不确定上次有没有保存' : '有未保存的修改'}
-              </span>
-            )
-          )}
-        </div>
+        {saving && <span className="muted">正在保存…</span>}
+        {conflict && <span className="unsaved">还没有保存，请先在上面选一种处理办法</span>}
+        {!saving && !conflict && changed && (
+          <span className="unsaved">{uncertain ? '还不确定上次有没有保存' : '有未保存的修改'}</span>
+        )}
       </div>
-    </>
+    </div>
   );
 }
