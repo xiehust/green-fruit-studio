@@ -47,6 +47,10 @@ async function openCanvas(page: Page, name: string, more = 0) {
   return { url, episode, scene, shots, send };
 }
 
+/** 离开一会儿，又回到这个页面。 */
+const comeBack = (page: Page) =>
+  page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+
 /** 用接口按现在的报价提交一个视频。 */
 async function submitVideo(
   page: Page,
@@ -193,16 +197,14 @@ test('生成时不用刷新就能看到进度和画面，也不重新读整张�
   });
   const drawer = page.getByRole('region', { name: '任务' });
   await expect(drawer).toContainText('现在没有任务');
+  // 任务是在别的窗口提交的，回到这个页面时重新读一次，之后跟着刷新，不用重新打开。
   await submitVideo(page, canvas);
-  // 任务是在别处提交的，回到这个页面时会重新读一次。
-  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await comeBack(page);
+  await expect(card(page, 1)).toHaveAccessibleName(/正在生成/);
   await expect.poll(() => reads).toBe(1);
-  await page.reload();
-  await expect(card(page, 1)).toBeVisible();
-  reads = 0;
   await expect(card(page, 1)).toHaveAccessibleName(/1 个候选，待选用/, SLOW);
   await expect(card(page, 1).locator('img')).toHaveJSProperty('naturalWidth', 320);
-  expect(reads).toBe(0);
+  expect(reads).toBe(1);
   const scene = board(page).getByRole('region', { name: /^第 1 场/ });
   await expect(scene).toContainText('1 待处理');
 
@@ -215,6 +217,35 @@ test('生成时不用刷新就能看到进度和画面，也不重新读整张�
   await steps.getByRole('button', { name: /^1 个镜头有任务等你处理/ }).click();
   await expect(selected(page)).toHaveAccessibleName(/^镜头 1\b.*有任务等你处理/);
   await expect(page.getByRole('link', { name: '去看这个任务' })).toBeVisible();
+});
+
+test('别的窗口做好了视频、又加了镜头：回到画布，或者从镜头页退回来，看到的都是新的', async ({
+  page,
+}) => {
+  const canvas = await openCanvas(page, '两个窗口', 1);
+  const { scene, shots, send } = canvas;
+  const isDone = async () => {
+    const { candidates } = await (await page.request.get(`/api/shots/${shots[0].id}/jobs`)).json();
+    return candidates.length;
+  };
+  const frame = board(page).getByRole('region', { name: /^第 1 场/ });
+  await submitVideo(page, canvas);
+  await expect.poll(isDone, SLOW).toBe(1);
+  await send('post', `/api/scenes/${scene.id}/shots`, { requestId: crypto.randomUUID() });
+  await expect(card(page, 1)).toContainText('没生成');
+  await comeBack(page);
+  await expect(card(page, 1)).toContainText('1 个候选，待选用');
+  await expect(card(page, 3)).toContainText('没填完');
+  await expect(frame).toContainText('1 待处理');
+  await expect(frame).toContainText('2 没生成');
+
+  // 在镜头页时，别的窗口又做好一个。
+  await card(page, 2).dblclick();
+  await expect(page.getByRole('heading', { level: 1, name: '镜头 2' })).toBeVisible();
+  await submitVideo(page, canvas);
+  await expect.poll(isDone, SLOW).toBe(2);
+  await page.goBack();
+  await expect(card(page, 1)).toContainText('2 个候选，待选用');
 });
 
 test('平时只下载小图，鼠标停在镜头上才下载视频', async ({ page }) => {
