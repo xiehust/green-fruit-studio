@@ -151,7 +151,7 @@ function viewOf(move: CameraMove): View {
     case 'static':
       return between(inset(far), inset(far * 3.5));
     case 'handheld':
-      return between(inset(0.02), inset(0.026), 0.006);
+      return between(inset(0.014), inset(0.036), 0.008);
     default:
       return between(inset(far), inset(near));
   }
@@ -321,12 +321,14 @@ async function placeFigure(
   const [wide, tall] = [figure.right - figure.left, figure.bottom - figure.top];
   // 全身图里身体没有画完的，和脸部特写一样当成半身。
   const half = source === 'face' || figure.cropped;
-  let height = frame.height * (half ? framing.face : framing.body) * zoom;
+  const standing = framing.body < 1 && !half;
+  // 横屏里站着的人可以占得更高。
+  const grown = standing && frame.width > frame.height ? 1.2 : 1;
+  let height = frame.height * (half ? framing.face : framing.body) * zoom * grown;
   // 几个人并排时，每个人最多比自己的位置宽一点，肩膀可以稍微重叠。
   const widest = slot * (alone ? 1.7 : 1.32);
   height = Math.min(height, (widest / wide) * tall);
   const scale = height / tall;
-  const standing = framing.body < 1 && !half;
   let top = standing
     ? frame.height * (frame.width > frame.height ? 0.95 : 0.93) - height
     : frame.height * framing.top + (1 - zoom) * height * 0.3;

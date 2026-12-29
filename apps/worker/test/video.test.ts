@@ -92,6 +92,18 @@ test('删除镜头后，任务继续做完，花费和结果都还在作品里',
   expect((await context.me.send('GET', `/api/media/${done.result?.mediaId}`)).statusCode).toBe(200);
 });
 
+test('同一个镜头再生成一次，拍法和上一个候选不同', async () => {
+  const { me } = context;
+  const { shot } = await me.newReadyShot();
+  const pictures = [];
+  for (let count = 0; count < 2; count += 1) {
+    const { result } = await wait(await me.submitVideo(shot), 'succeeded');
+    pictures.push((await me.send('GET', `/api/media/${result?.mediaId}`)).rawPayload);
+  }
+  // 同样的素材、同样的拍法，画出来的文件会一模一样。
+  expect(pictures[0]?.equals(pictures[1] as Buffer)).toBe(false);
+});
+
 test('参考图发送前转正，另存一份并重复使用，原图不变；清理时都保留', async () => {
   const { me, studio } = context;
   const { shot, location } = await me.newReadyShot();

@@ -112,7 +112,14 @@ async function main() {
       stop.signal,
       100,
     );
-    for (const story of STORIES) await createStory(call, story);
+    // 作品按顺序建，列表里的先后才固定；里面的内容互不相关，同时建更快。
+    const works: Work[] = [];
+    for (const { work } of STORIES) {
+      works.push(await call('POST', '/api/works', { requestId: crypto.randomUUID(), ...work }));
+    }
+    await Promise.all(
+      STORIES.map((story, index) => createStory(call, works[index] as Work, story)),
+    );
     await call('DELETE', '/api/session');
     await app.close();
     console.log(`示例作品已建好。启动后用 ${username.data} 登录，就能在作品列表里看到`);
@@ -158,7 +165,7 @@ async function signIn(
   return call as Call;
 }
 
-async function createStory(call: Call, story: DemoStory) {
+async function createStory(call: Call, work: Work, story: DemoStory) {
   const create = <T>(url: string, body: object) =>
     call<T>('POST', url, { requestId: crypto.randomUUID(), ...body });
   const change = <T>(url: string, version: number, body: object) =>
@@ -176,8 +183,7 @@ async function createStory(call: Call, story: DemoStory) {
     });
   };
 
-  console.log(`正在建“${story.work.name}”`);
-  const work = await create<Work>('/api/works', story.work);
+  console.log(`正在建“${work.name}”`);
   const people = new Map<string, { characterId: string; lookId: string }>();
   for (const { name, aliases, appearance, voiceId, look, description, picture } of story.people) {
     const character = await create<Character>(`/api/works/${work.id}/characters`, {
@@ -225,7 +231,7 @@ async function createStory(call: Call, story: DemoStory) {
 
   for (const plan of story.shots) {
     const empty = await create<Shot>(`/api/scenes/${scene.id}/shots`, {});
-    console.log(`  镜头 ${empty.number}`);
+    console.log(`${work.name}  镜头 ${empty.number}`);
     if (!plan.action) continue;
     const lines = (plan.lines ?? []).map(({ speaker, text, tone = '' }) => ({
       id: crypto.randomUUID(),
