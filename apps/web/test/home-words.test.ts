@@ -11,7 +11,15 @@ test('作品卡片上的金额：还在占用的写明是占用，不说成花�
 });
 
 test('因为同一个原因暂停的合成一件，写明一共几个、占用多少', () => {
-  const job = { id: 'a', kind: 'video', status: 'queued', shotId: 'b', shotNumber: 3, text: '' };
+  const job = {
+    id: 'a',
+    kind: 'video',
+    status: 'queued',
+    shotId: 'b',
+    shotNumber: 3,
+    text: '',
+    reference: null,
+  };
   const todo = (jobs: number) =>
     describeTodo({
       work: { id: 'w', name: '青果' },
@@ -30,7 +38,10 @@ test('因为同一个原因暂停的合成一件，写明一共几个、占用�
 });
 
 test('供应商暂停的写明是供应商；要确认的镜头已经删掉时，只说去取消', () => {
-  const job = { id: 'a', shotId: 'b' as string | null, shotNumber: 3, text: '', simulated: false };
+  const job = {
+    ...{ id: 'a', shotId: 'b' as string | null, shotNumber: 3 },
+    ...{ text: '', simulated: false, reference: null },
+  };
   const say = (why: 'paused' | 'confirm', status: 'queued' | 'submitted', shotId: string | null) =>
     describeTodo({
       work: { id: 'w', name: '青果' },

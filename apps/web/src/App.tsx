@@ -44,6 +44,7 @@ import './batch/batch.css';
 import './segment/segment.css';
 import './script/script.css';
 import './shot/shot.css';
+import './images/images.css';
 
 export function App() {
   return (

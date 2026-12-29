@@ -1,5 +1,6 @@
 import {
   ACTIVE_STATUSES,
+  isDelivered,
   JOB_KIND_LABELS,
   type Job,
   type JobStatus,
@@ -45,6 +46,11 @@ const TONES: Partial<Record<JobStatus, Tone>> = {
   failed: 'bad',
 };
 
+const RESULT_PLACES: Partial<Record<Job['kind'], string>> = {
+  speech: '配音',
+  image: '出好的图',
+};
+
 /** 用一句话说明现在在做什么，或者为什么停下、接下来怎么办。 */
 function explain(job: Job, workerRunning: boolean): string {
   switch (job.status) {
@@ -59,6 +65,8 @@ function explain(job: Job, workerRunning: boolean): string {
         return '正在发给供应商，已经记下要取消：没有交成就取消，交成了会照常生成并扣费。';
       }
       if (job.kind === 'breakdown') return '模型正在拆这一集。关掉页面不影响。';
+      if (job.kind === 'image_prompt') return '语言模型正在整理。关掉页面不影响。';
+      if (job.kind === 'image') return '供应商正在画，一般半分钟左右。关掉页面不影响。';
       return job.kind === 'speech' ? '供应商正在合成。' : '正在发给供应商。';
     case 'submitted':
       if (job.cancelRequested) return '正在请供应商取消。';
@@ -69,10 +77,14 @@ function explain(job: Job, workerRunning: boolean): string {
       if (job.providerStatus === 'running') return '供应商正在生成。关掉页面不影响。';
       return '供应商已收到，正在查询进展。';
     case 'downloading':
+      if (job.kind === 'image') return '已经画好，正在保存。';
       return job.kind === 'speech' ? '已经合成好，正在保存。' : '已经生成好，正在下载保存。';
     case 'unknown':
       return `${job.problem}。为了不重复花钱，系统不会自动重交，请你决定怎么处理。`;
     case 'download_failed':
+      if (job.kind === 'image') {
+        return `图片已经画好，但没有保存下来：${job.problem}。收到的内容还留着，再试一次不会再花钱。`;
+      }
       return job.kind === 'speech'
         ? `配音已经合成，但没有保存下来：${job.problem}。收到的内容还留着，再试一次不会再花钱。`
         : `视频已经生成，但没有下载下来：${job.problem}。重新下载不会再花钱。`;
@@ -202,7 +214,7 @@ export function JobCard({
         </Notice>
       )}
       {job.result && !showResult && (
-        <p className="muted">结果在“{job.kind === 'video' ? '候选' : '配音'}”里。</p>
+        <p className="muted">结果在“{RESULT_PLACES[job.kind] ?? '候选'}”里。</p>
       )}
       {job.result && showResult && <MediaPlayer result={job.result} label={title} />}
       {job.status === 'download_failed' && <DecideReceived job={job} onChanged={onChanged} />}
@@ -229,7 +241,7 @@ export function JobCard({
               disabled={busy}
               onClick={() => void act('重试', 'retry-download')}
             >
-              {job.kind === 'speech' ? '再试一次' : '重新下载'}
+              {isDelivered(job.kind) ? '再试一次' : '重新下载'}
             </Button>
           )}
         </div>
@@ -531,7 +543,7 @@ function ResolveUnknown({ job, onChanged }: { job: Job; onChanged: () => Promise
       <p>
         {job.kind === 'video'
           ? '如果供应商那里没有：'
-          : '配音没有编号，取不回这一次的结果。请按供应商的账单选择：'}
+          : `${JOB_KIND_LABELS[job.kind]}没有编号，取不回这一次的结果。请按供应商的账单选择：`}
       </p>
       <div className="actions">
         <Button

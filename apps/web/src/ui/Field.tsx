@@ -14,6 +14,8 @@ interface FieldProps {
 type ControlProps<T extends 'input' | 'textarea'> = FieldProps & {
   value: string;
   onChange: (value: string) => void;
+  /** 一看就知道是什么时，名字只给读屏软件。 */
+  hideLabel?: boolean;
 } & Omit<ComponentProps<T>, 'value' | 'onChange' | 'id'>;
 
 /** 一行文字。 */

@@ -1,4 +1,5 @@
 import type { Database } from '@green-fruit/db';
+import { ACTIVE_STATUSES, ATTENTION_STATUSES, type ReferenceKind } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import { isOverdue } from './transitions.ts';
 
@@ -71,4 +72,25 @@ export async function readLastBreakdowns(
     .orderBy('id', 'desc')
     .execute();
   return new Map(rows.map((row) => [row.script_episode_id, row.id]));
+}
+
+/**
+ * 报价时看过这个造型或地点的哪些出图任务，和视频的 seen 一样：还没有结果的、不知道结果的、付了钱没有保存
+ * 下来的，以及最近的一个。之后又提交过，或者有了结果，旧报价都不能再用，要先看过。
+ */
+export async function readSeenImages(
+  db: Kysely<Database>,
+  { reference: { kind, id } }: { reference: { kind: ReferenceKind; id: string } },
+): Promise<string[]> {
+  const rows = await db
+    .selectFrom('jobs')
+    .select(['id', 'status'])
+    .where('kind', '=', 'image')
+    .where(kind === 'look' ? 'look_id' : 'location_id', '=', id)
+    .orderBy('created_at', 'desc')
+    .orderBy('id', 'desc')
+    .execute();
+  const isUnsettled = ({ status }: (typeof rows)[number]) =>
+    ACTIVE_STATUSES.includes(status) || ATTENTION_STATUSES.includes(status);
+  return rows.filter((row, index) => index === 0 || isUnsettled(row)).map(({ id }) => id);
 }

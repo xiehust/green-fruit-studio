@@ -1,10 +1,16 @@
 import type { Database } from '@green-fruit/db';
 import { type AudioVideoInfo, DURATION_TOLERANCE_MS } from '@green-fruit/media';
-import { addUsage } from '@green-fruit/models';
+import {
+  addUsage,
+  completeImage,
+  type WaitingImageInput,
+  type WrittenImagePrompt,
+} from '@green-fruit/models';
 import {
   type BreakdownContent,
   CONFIRM_REASON_LABELS,
   type ConfirmReason,
+  type ImageContentType,
   type JobStatus,
   jobStatusLabel,
   type Resolution,
@@ -52,12 +58,15 @@ interface Step {
   onlyIf?: RawBuilder<boolean>;
   /** 编号也必须还是这个。 */
   providerJobId?: string | null;
+  /** 在同一个事务里，改状态之前执行，用来按固定的先后上锁。 */
+  prepare?: (trx: Transaction<Database>) => Promise<void>;
   /** 在同一个事务里，状态改好之后执行。 */
   attach?: (trx: Transaction<Database>, job: { id: string; workId: string }) => Promise<void>;
 }
 
 async function move(db: Db, id: string, step: Step): Promise<boolean> {
   return db.transaction().execute(async (trx) => {
+    await step.prepare?.(trx);
     const row = await trx
       .updateTable('jobs')
       .set({ ...step.set, status: step.to })
@@ -67,7 +76,7 @@ async function move(db: Db, id: string, step: Step): Promise<boolean> {
         query.where('provider_job_id', 'is not distinct from', step.providerJobId ?? null),
       )
       .$if(step.onlyIf !== undefined, (query) => query.where(step.onlyIf as RawBuilder<boolean>))
-      .returning('work_id')
+      .returning(['work_id', 'kind'])
       .executeTakeFirst();
     if (!row) return false;
     const job = { id, workId: row.work_id };
@@ -78,8 +87,32 @@ async function move(db: Db, id: string, step: Step): Promise<boolean> {
       message: step.message,
       userId: step.userId,
     });
+    if (row.kind === 'image_prompt' && (step.to === 'failed' || step.to === 'cancelled')) {
+      await releaseWaiting(trx, id, step.to);
+    }
     return true;
   });
+}
+
+/** 等着它的图片还没有开始，也不会再开始：和提示词在同一个事务里结束，释放预算。 */
+async function releaseWaiting(
+  trx: Transaction<Database>,
+  promptJobId: string,
+  to: 'failed' | 'cancelled',
+) {
+  const problem = to === 'failed' ? '提示词没有整理好，没有出图' : '提示词取消了，没有出图';
+  const rows = await trx
+    .updateTable('jobs')
+    .set({ status: to, problem, ...RELEASED })
+    .where('prompt_job_id', '=', promptJobId)
+    .where('status', '=', 'queued')
+    .returning(['id', 'work_id'])
+    .execute();
+  const message = `${problem}。已释放预算`;
+  await recordEvents(
+    trx,
+    rows.map((row) => ({ id: row.id, workId: row.work_id, status: to, message })),
+  );
 }
 
 /** 按供应商的回答改状态。任务已经不是发出请求时的样子，就丢弃。 */
@@ -289,6 +322,9 @@ export const askToConfirm = (db: Db, id: string, reasons: readonly ConfirmReason
 /**
  * 同一个供应商其余还在排队的，也先等这么久再交：这时交上去结果一样，还会让供应商觉得太频繁。
  * paused 是要人先处理的原因，写在每一个上面；只是太频繁时不写。
+ *
+ * 只停视频。出图和整理提示词是一次请求就有结果，没有“余额不足停下、充值后要你确认”这一套：停下来的内容由
+ * held-content.ts 按生成段核对，图片没有生成段。它们交不上去时，按各自的错误结束或者自己再试。
  */
 export async function holdQueue(
   db: Db,
@@ -306,6 +342,7 @@ export async function holdQueue(
         : {}),
     })
     .where('provider_id', '=', provider_id)
+    .where('kind', '=', 'video')
     .where('status', '=', 'queued')
     // 等着人确认的，原因写的是别的。
     .where('confirm_reasons', 'is', null)
@@ -326,6 +363,15 @@ export const fail = (db: Db, sent: Sent, reason: string) =>
       confirm_reasons: null,
       ...RELEASED,
     },
+  });
+
+/** 供应商处理过了，但没有给结果，也没有写明收不收费。按已经扣费记，宁可多算。 */
+export const failCharged = (db: Db, sent: Sent, reason: string, cents: number) =>
+  writeBack(db, sent, {
+    from: ['submitting'],
+    to: 'failed',
+    message: `${reason}。供应商没有写明这种情况收不收费，先按扣费记 ${yuan(cents)}`,
+    set: { problem: reason, cost_cents: cents, cost_state: 'settled' },
   });
 
 // ---- 查询 ----
@@ -621,11 +667,18 @@ async function forgetReceived(trx: Kysely<Database>, id: string) {
 
 /** intact：从头到尾解码没有出错，只是和供应商说的对不上。 */
 export type ReceivedInfo = AudioVideoInfo & { byteSize: number; intact: boolean };
-export type ResultFile = AudioVideoInfo & { byteSize: number; mediaId: string };
+/** 图片没有时长。 */
+interface PictureInfo {
+  contentType: ImageContentType;
+  durationMs: null;
+  width: number;
+  height: number;
+}
+export type ResultFile = (AudioVideoInfo | PictureInfo) & { byteSize: number; mediaId: string };
 
 /**
  * 文件已经写好，也通过了检查。加上记录、挂到任务上、标为完成、删掉先前留下的内容，
- * 都在同一个事务里。视频、配音和以后的图片都走这里。
+ * 都在同一个事务里。视频、配音和图片都走这里。
  */
 export const saveResult = (db: Db, sent: Sent, file: ResultFile, note = '') =>
   writeBack(db, sent, {
@@ -815,7 +868,52 @@ export const finishBreakdown = (
     },
   });
 
-/** 没有拆成。cents 为 null 表示确定没有执行，没有花钱。 */
+/**
+ * 图片提示词整理好了，按用量结算。写了什么在 job_answers 里。等着它的图片在同一个事务里补上实际要发的
+ * 内容，接着就能开始；这之前取消的不受影响。
+ */
+export const finishImagePrompt = (
+  db: Db,
+  id: string,
+  written: WrittenImagePrompt,
+  cents: number,
+  message: string,
+) =>
+  move(db, id, {
+    from: ['submitting'],
+    to: 'succeeded',
+    message,
+    set: { problem: '', cost_cents: cents, cost_state: 'settled' },
+    attach: async (trx, { workId }) => {
+      const waiting = await trx
+        .selectFrom('jobs')
+        .select(['id', 'input'])
+        .where('prompt_job_id', '=', id)
+        .where('status', '=', 'queued')
+        .orderBy('id')
+        .forUpdate()
+        .execute();
+      for (const image of waiting) {
+        const input = completeImage(image.input as WaitingImageInput, written);
+        await trx
+          .updateTable('jobs')
+          .set({ final_input: JSON.stringify(input), next_attempt_at: NOW })
+          .where('id', '=', image.id)
+          .execute();
+      }
+      await recordEvents(
+        trx,
+        waiting.map((image) => ({
+          id: image.id,
+          workId,
+          status: 'queued',
+          message: '提示词整理好了，等着出图',
+        })),
+      );
+    },
+  });
+
+/** 没有拆成，或者提示词没有整理成。cents 为 null 表示确定没有执行，没有花钱。 */
 export const failBreakdown = (db: Db, id: string, problem: string, cents: number | null) =>
   move(db, id, {
     from: ['submitting'],
@@ -829,7 +927,7 @@ export const failBreakdown = (db: Db, id: string, problem: string, cents: number
 
 // ---- 人的操作 ----
 
-/** 还没有提交的直接取消。 */
+/** 还没有提交的直接取消。等着同一份提示词的图全部取消了，还没有开始的整理也一起取消，不为它花钱。 */
 export const cancelQueued = (db: Db, id: string, userId: string) =>
   move(db, id, {
     from: ['queued'],
@@ -837,6 +935,46 @@ export const cancelQueued = (db: Db, id: string, userId: string) =>
     message: '提交前取消，已释放预算',
     set: { ...RELEASED, provider_status: null, confirm_reasons: null },
     userId,
+    // 先锁提示词再改图，和 releaseWaiting 的先后一样；同时取消两张时，后一张才看得到前一张已经取消。
+    prepare: async (trx) => {
+      await trx
+        .selectFrom('jobs')
+        .select('id')
+        .where('id', '=', (eb) =>
+          eb.selectFrom('jobs as image').select('image.prompt_job_id').where('image.id', '=', id),
+        )
+        .forNoKeyUpdate()
+        .execute();
+    },
+    attach: async (trx) => {
+      const prompt = await trx
+        .updateTable('jobs')
+        .set({ ...RELEASED, status: 'cancelled' })
+        .where('id', '=', (eb) =>
+          eb.selectFrom('jobs as image').select('image.prompt_job_id').where('image.id', '=', id),
+        )
+        .where('status', '=', 'queued')
+        .where(({ not, exists, selectFrom }) =>
+          not(
+            exists(
+              selectFrom('jobs as image')
+                .select('image.id')
+                .whereRef('image.prompt_job_id', '=', 'jobs.id')
+                .where('image.status', '=', 'queued'),
+            ),
+          ),
+        )
+        .returning(['id', 'work_id'])
+        .executeTakeFirst();
+      if (!prompt) return;
+      await recordEvent(trx, {
+        id: prompt.id,
+        workId: prompt.work_id,
+        status: 'cancelled',
+        message: '等着它的图都取消了，没有整理，已释放预算',
+        userId,
+      });
+    },
   });
 
 const CANCELLED = { ...RELEASED, provider_status: null, confirm_reasons: null } as const;

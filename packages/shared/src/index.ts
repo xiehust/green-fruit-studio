@@ -7,6 +7,7 @@ export * from './breakdown-edit.ts';
 export * from './canvas.ts';
 export * from './errors.ts';
 export * from './home.ts';
+export * from './image-generation.ts';
 export * from './images.ts';
 export * from './jobs.ts';
 export * from './media.ts';

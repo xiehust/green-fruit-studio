@@ -41,7 +41,8 @@ const content = ({ icon: Icon, size, children }: Look) => (
 
 /**
  * 点过之后变灰的按钮，焦点还在上面时不能真的停用，否则浏览器会丢掉焦点，用键盘的人要从头找。
- * 这时只标成不可用、点了没反应，焦点移走之后才真的停用。
+ * 这时只标成不可用、点了没反应，焦点移走之后才真的停用。点完要先回答确认框的也一样：确认框关掉时焦点要回到
+ * 按钮上，所以焦点进了确认框不算移走。
  */
 function useDisabled(
   {
@@ -63,7 +64,7 @@ function useDisabled(
       onFocus?.(event);
     },
     onBlur: (event: FocusEvent<HTMLButtonElement>) => {
-      setFocused(false);
+      if (!isAsking(event.relatedTarget)) setFocused(false);
       onBlur?.(event);
     },
     onClick: (event: MouseEvent<HTMLButtonElement>) => {
@@ -92,6 +93,9 @@ function useBothRefs<T>(own: { current: T | null }, outer: Ref<T> | undefined) {
     [own, outer],
   );
 }
+
+const isAsking = (focused: EventTarget | null) =>
+  focused instanceof Element && focused.closest('[role="alertdialog"]') !== null;
 
 /** 按钮。默认不提交表单，要提交时写 type="submit"。 */
 export function Button({

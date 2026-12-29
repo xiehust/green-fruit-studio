@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Database } from '@green-fruit/db';
-import { TextModelError } from '@green-fruit/models';
+import { describeRetirement, findImageModel, isRetired, TextModelError } from '@green-fruit/models';
 import { type ModelRuntime, openVideoKey, readSandAiBalance } from '@green-fruit/models/sand-ai';
 import { connectionOf, probeTextModel, recordObservation } from '@green-fruit/models/text';
 import {
@@ -9,8 +9,11 @@ import {
   type ModelSettings,
   newProviderInputSchema,
   newTextModelInputSchema,
+  PICTURE_PURPOSES,
   type Provider,
+  PURPOSE_LABELS,
   type PurposeSettings,
+  picturePurposeChangesSchema,
   providerChangesSchema,
   purposeChangesSchema,
   TEXT_PURPOSES,
@@ -302,6 +305,55 @@ export function providerRoutes(
     if (!result.ok) return { ok: false, message: result.message, balanceCents: null };
     return { ok: true, message: '密钥可以用', balanceCents: result.cents };
   });
+
+  /** 图片用途用哪家的哪个图片模型。图片模型的列表写在程序里，和供应商的接口类型对得上就能选。 */
+  for (const purpose of PICTURE_PURPOSES) {
+    app.patch(`/api/purposes/${purpose}`, adminOnly, async (request): Promise<PurposeSettings> => {
+      const { version, saveId, image } = picturePurposeChangesSchema.parse(request.body);
+      if (image) {
+        const model = findImageModel(image.modelId);
+        if (!model) throw new ApiError(404, 'not_found', '没有这个图片模型');
+        if (isRetired(model, new Date())) {
+          throw new ApiError(409, 'disabled', describeRetirement(model, new Date()) ?? '');
+        }
+        const provider = await findProvider(image.providerId);
+        if (provider.protocol !== model.protocol) {
+          throw new ApiError(400, 'invalid_input', `供应商“${provider.name}”没有这个图片模型`);
+        }
+        if (!model.operations[purpose === 'look_image' ? 'sheet' : 'place']) {
+          const message = `${model.label} 画不了${PURPOSE_LABELS[purpose]}，请换一个`;
+          throw new ApiError(400, 'invalid_input', message);
+        }
+        if (provider.disabledAt) {
+          throw new ApiError(409, 'disabled', '这个供应商已经停用，请先恢复或换一个');
+        }
+      }
+      const row = await db
+        .updateTable('purpose_models')
+        .set({
+          provider_id: image?.providerId ?? null,
+          image_model: image?.modelId ?? null,
+          save_id: saveId,
+        })
+        .set((eb) => ({ version: eb('version', '+', 1) }))
+        .where('purpose', '=', purpose)
+        .where('version', '=', version)
+        .returningAll()
+        .executeTakeFirst()
+        .catch((error) => {
+          // 查到之后、写入之前，供应商刚好被删掉了。
+          if (!violatesForeignKey(error)) throw error;
+          throw new ApiError(404, 'not_found', '没有这个供应商');
+        });
+      if (row) return toPurpose(row);
+      const latest = await db
+        .selectFrom('purpose_models')
+        .selectAll()
+        .where('purpose', '=', purpose)
+        .executeTakeFirstOrThrow();
+      throw versionConflict('默认模型', toPurpose(latest));
+    });
+  }
 
   app.patch('/api/purposes/:purpose', adminOnly, async (request): Promise<PurposeSettings> => {
     const { purpose } = z.object({ purpose: z.enum(TEXT_PURPOSES) }).parse(request.params);

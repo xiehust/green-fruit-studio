@@ -5,10 +5,12 @@ export {
   readLastBreakdowns,
   readPendingVideos,
   readPendingVideosOf,
+  readSeenImages,
 } from './pending.ts';
-export { readJobs } from './read.ts';
+export { imageInputOf, readJobs, referenceOf } from './read.ts';
 export {
   concludeBreakdown,
+  concludeImagePrompt,
   INTERRUPTED,
   RECOVER_ATTEMPTS_MAX,
   recoverInterrupted,
@@ -19,6 +21,8 @@ export {
   addRecording,
   confirmHeldJobs,
   type NewBreakdownJob,
+  type NewImageJob,
+  type NewImagePromptJob,
   type NewJob,
   type NewShotJob,
   SubmissionError,

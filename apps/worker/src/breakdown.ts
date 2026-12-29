@@ -68,7 +68,7 @@ export async function splitScript(
 }
 
 /** 离谱的用量当作没有给，按预计的记账。报告的是多少写进任务记录，之后能拿去问供应商。 */
-function usableUsage(
+export function usableUsage(
   jobId: string,
   request: BreakdownInput['request'],
   usage: TextResult['usage'],
@@ -98,7 +98,8 @@ type Answer =
   /** 什么都没有收到。 */
   | { unanswered: UnansweredRequest };
 
-async function ask(
+/** 问一次。不抛出，因为没有收到和收到了不能用的，之后的处理不同。 */
+export async function ask(
   model: TextModel,
   request: Parameters<TextModel['generateJson']>[0],
 ): Promise<Answer> {

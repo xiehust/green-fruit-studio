@@ -1,16 +1,29 @@
 import type { Database } from '@green-fruit/db';
 import {
   type BreakdownInput,
+  type ImageInput,
+  type ImagePromptInput,
   RECORDING_MODEL,
   type SpeechInput,
   snapshotHash,
   type VideoInput,
+  type WaitingImageInput,
 } from '@green-fruit/models';
-import { spentCents, type VideoMode } from '@green-fruit/shared';
+import {
+  type ImageTarget,
+  type ReferenceKind,
+  spentCents,
+  type VideoMode,
+} from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import { readSpending } from './budget.ts';
 import { recordEvents } from './events.ts';
-import { type PendingScope, readLastBreakdowns, readPendingVideosOf } from './pending.ts';
+import {
+  type PendingScope,
+  readLastBreakdowns,
+  readPendingVideosOf,
+  readSeenImages,
+} from './pending.ts';
 import { attachResult, type ResultFile } from './transitions.ts';
 
 interface JobBase {
@@ -42,7 +55,25 @@ export interface NewBreakdownJob extends JobBase {
   textModelId: string | null;
   input: BreakdownInput;
 }
-export type NewJob = NewShotJob | NewBreakdownJob;
+/** 为哪个造型或地点出图。 */
+interface ForReference {
+  reference: { kind: ReferenceKind; id: string };
+}
+export interface NewImageJob extends JobBase, ForReference {
+  kind: 'image';
+  target: ImageTarget;
+  /** 报价时看过哪些出图任务，见 readSeenImages。锁住作品之后再核对，免得旧页面又花一次。 */
+  seen: readonly string[];
+  /** 要等同一次提交的提示词整理好的，是 WaitingImageInput。 */
+  input: ImageInput | WaitingImageInput;
+}
+/** 把中文的描述整理成英文提示词。一次提交最多一个，等着它的图片整理好才开始。 */
+export interface NewImagePromptJob extends JobBase, ForReference {
+  kind: 'image_prompt';
+  textModelId: string;
+  input: ImagePromptInput;
+}
+export type NewJob = NewShotJob | NewBreakdownJob | NewImageJob | NewImagePromptJob;
 
 /** 因为预算，或者刚刚又提交过，不能提交。message 可以直接显示。 */
 export class SubmissionError extends Error {
@@ -123,6 +154,11 @@ export async function submitJobs(
         throw new SubmissionError('quote_changed', message);
       }
     }
+    // 一次提交的图都是为同一个造型或地点出的，看过的也一样。
+    const image = jobs.find((job) => job.kind === 'image');
+    if (image && (await readSeenImages(trx, image)).join() !== image.seen.join()) {
+      throw new SubmissionError('quote_changed', '刚刚在别处又出过图，没有提交');
+    }
     // 拆剧本只花一毛钱左右，没有预算上限也能提交，否则刚导入就卡住。设了上限就照样检查。
     if (limit === null && jobs.some((job) => job.kind !== 'breakdown')) {
       throw new SubmissionError(
@@ -144,10 +180,14 @@ export async function submitJobs(
     }
     if (jobs.length === 0) return;
 
+    const isWaiting = (job: NewJob) => job.kind === 'image' && 'waiting' in job.input;
+    const promptJobId = jobs.some(isWaiting) ? await newJobId(trx) : null;
     const rows = await trx
       .insertInto('jobs')
       .values(
         jobs.map((job) => ({
+          ...(promptJobId && job.kind === 'image_prompt' ? { id: promptJobId } : {}),
+          prompt_job_id: isWaiting(job) ? promptJobId : null,
           request_id: requestId,
           request_item: job.item,
           work_id: workId,
@@ -156,20 +196,7 @@ export async function submitJobs(
           model_label: job.model.label,
           simulated: job.model.simulated,
           provider_id: job.providerId ?? null,
-          ...(job.kind === 'breakdown'
-            ? {
-                shot_number: null,
-                script_episode_id: job.scriptEpisodeId,
-                text_model_id: job.textModelId,
-              }
-            : {
-                video_mode: job.videoMode ?? null,
-                segment_id: job.segmentId,
-                shot_id: job.shotId,
-                line_id: job.lineId,
-                shot_number: job.shotNumber,
-                snapshot_hash: 'snapshot' in job.input ? snapshotHash(job.input.snapshot) : null,
-              }),
+          ...columnsOf(job),
           input: JSON.stringify(job.input),
           estimated_cents: job.estimatedCents,
           cost_cents: job.estimatedCents,
@@ -192,6 +219,43 @@ export async function submitJobs(
     );
   });
 }
+
+/** 先拿到编号，同一次写入的别的任务才能引用它。由数据库产生，先后才和别的任务一致。 */
+async function newJobId(trx: Kysely<Database>): Promise<string> {
+  const { rows } = await sql<{ id: string }>`select uuidv7() as id`.execute(trx);
+  return (rows[0] as { id: string }).id;
+}
+
+/** 每种任务自己的几列：属于哪个镜头、哪一集剧本，还是哪个造型或地点。 */
+function columnsOf(job: NewJob) {
+  switch (job.kind) {
+    case 'breakdown':
+      return {
+        shot_number: null,
+        script_episode_id: job.scriptEpisodeId,
+        text_model_id: job.textModelId,
+      };
+    case 'image':
+      return { shot_number: null, image_target: job.target, ...ownerColumns(job.reference) };
+    case 'image_prompt':
+      return {
+        shot_number: null,
+        text_model_id: job.textModelId,
+        ...ownerColumns(job.reference),
+      };
+    default:
+      return {
+        video_mode: job.videoMode ?? null,
+        segment_id: job.segmentId,
+        shot_id: job.shotId,
+        line_id: job.lineId,
+        shot_number: job.shotNumber,
+        snapshot_hash: 'snapshot' in job.input ? snapshotHash(job.input.snapshot) : null,
+      };
+  }
+}
+const ownerColumns = ({ kind, id }: ForReference['reference']) =>
+  kind === 'look' ? { look_id: id } : { location_id: id };
 
 /**
  * 主人看过之后，让余额不足停下的几个接着交，按现在的价格重新占用。交的仍是提交时的那份内容。
