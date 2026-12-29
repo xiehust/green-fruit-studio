@@ -30,6 +30,8 @@ export interface RegroupedPart {
   modelLabel: string;
   /** 价格是模拟的，不是真的花钱。模拟和真实的不能加在一起。 */
   simulated: boolean;
+  /** 真的生成，但不收钱，例如用自己部署的模型。 */
+  free: boolean;
 }
 
 /** 重新分组之前先看：省多少，有什么代价。 */
@@ -38,7 +40,7 @@ export interface RegroupPreview {
   after: RegroupedPart[];
   /** 不能这样分的原因，和去哪里处理。为空就可以。 */
   problems: { text: string; place: RecordsPlace | null }[];
-  /** 改了之后，原来用模拟的镜头会变成真的花钱。为空就没有。 */
+  /** 改了之后，原来不花钱的镜头会变成真的花钱：用模拟的，或者用自己部署的。为空就没有。 */
   turnsReal: string[];
   /** 会失去什么、要注意什么。 */
   costs: string[];

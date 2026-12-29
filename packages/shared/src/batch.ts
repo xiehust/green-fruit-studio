@@ -78,6 +78,8 @@ export interface BatchVideo {
   model: string;
   modelLabel: string;
   simulated: boolean;
+  /** 真的生成，但不收钱，例如用自己部署的模型。 */
+  free: boolean;
   mode: VideoMode;
   modeLabel: string;
   seconds: number;
@@ -107,7 +109,13 @@ export interface BatchItem extends BatchSegment {
   /** 这一段一共多少钱，几个候选都算上。 */
   cents: number;
   /** 提交之前要知道的事，例如配音只是模拟的提示音。 */
-  warnings: string[];
+  warnings: BatchWarning[];
+}
+
+/** speechShotId：去哪个镜头的配音那里能改好。没有要改的为 null。 */
+export interface BatchWarning {
+  text: string;
+  speechShotId: string | null;
 }
 
 /** 不能做的一段。同一段可能一部分台词能配，一部分不能，那时两边都有它。 */
@@ -178,6 +186,8 @@ export interface BatchProgress {
   speech: number;
   video: number;
   simulated: boolean;
+  /** 真的生成的，全部是用自己部署的模型做的，不收钱。 */
+  free: boolean;
   /** 还在排队，可以取消。 */
   queued: number;
   /** 正在提交，或者已经交给供应商，还没有结果。 */

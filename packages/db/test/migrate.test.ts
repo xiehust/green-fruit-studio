@@ -35,6 +35,7 @@ test('同时执行和重复执行迁移都安全，已有数据保留', async ()
     '0012_rescripts',
     '0013_images',
     '0014_video_default',
+    '0015_self_hosted_video',
     '0017_agent',
   ]);
 

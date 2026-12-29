@@ -6,19 +6,22 @@ import type { Work } from './works.ts';
 /** 文字模型的接口。 */
 export const TEXT_PROTOCOLS = ['openai', 'anthropic', 'bedrock'] as const;
 export type TextProtocol = (typeof TEXT_PROTOCOLS)[number];
-/** 视频模型的接口。地址是固定的，不由人填；模型也是固定的，不用另外添加。每种最多一个供应商。 */
-export const VIDEO_PROTOCOLS = ['sand_ai'] as const;
+/** 视频模型的接口。模型是固定的，不用另外添加。每种最多一个供应商。官方的地址也是固定的，自部署的由人填。 */
+export const VIDEO_PROTOCOLS = ['sand_ai', 'self_hosted_magi'] as const;
 export type VideoProtocol = (typeof VIDEO_PROTOCOLS)[number];
 /** 供应商用哪种接口。 */
 export const PROTOCOLS = [...TEXT_PROTOCOLS, ...VIDEO_PROTOCOLS] as const;
 export type Protocol = (typeof PROTOCOLS)[number];
 export const isVideoProtocol = (protocol: Protocol): protocol is VideoProtocol =>
   (VIDEO_PROTOCOLS as readonly string[]).includes(protocol);
+/** 接口地址是固定的，由程序填，不发给界面填。 */
+export const hasFixedUrl = (protocol: Protocol) => protocol === 'sand_ai';
 export const PROTOCOL_LABELS: Record<Protocol, string> = {
   openai: 'OpenAI 兼容',
   anthropic: 'Anthropic Messages',
   bedrock: 'Amazon Bedrock',
   sand_ai: 'Sand.ai（MAGI-2 视频）',
+  self_hosted_magi: '自部署 MAGI-2',
 };
 
 /** 怎样证明身份。bearer 是 Authorization: Bearer，aws 是服务器自己的 AWS 身份。 */
@@ -36,6 +39,7 @@ export const PROTOCOL_AUTH_METHODS: Record<Protocol, readonly AuthMethod[]> = {
   anthropic: ['x_api_key', 'bearer', 'none'],
   bedrock: ['aws', 'bearer'],
   sand_ai: ['bearer'],
+  self_hosted_magi: ['none', 'bearer'],
 };
 export const needsKey = (auth: AuthMethod) => auth === 'bearer' || auth === 'x_api_key';
 
@@ -43,16 +47,16 @@ export const needsKey = (auth: AuthMethod) => auth === 'bearer' || auth === 'x_a
 const EXTRA_PATHS = {
   openai: /\/chat\/completions$/,
   anthropic: /(\/v1)?(\/messages)?$/,
+  self_hosted_magi: /\/v1(\/(videos|models))?$/,
 };
+/** 地址由人填写的接口。 */
+export type AddressedProtocol = keyof typeof EXTRA_PATHS;
 
 /**
  * 把接口地址整理成保存时的写法。只是写法不同的地址，整理之后相同。写得不对时返回 null，
  * 由接口服务说明原因。
  */
-export function normalizeBaseUrl(
-  value: string,
-  protocol: Exclude<TextProtocol, 'bedrock'>,
-): string | null {
+export function normalizeBaseUrl(value: string, protocol: AddressedProtocol): string | null {
   let url: URL;
   try {
     url = new URL(value.trim());
@@ -63,6 +67,9 @@ export function normalizeBaseUrl(
   if (url.username || url.password || url.search || url.hash) return null;
   return url.origin + url.pathname.replace(/\/+$/, '').replace(EXTRA_PATHS[protocol], '');
 }
+
+/** 地址写明是本机时，不用在服务器上放行也能用。自己部署的模型常常经过隧道连。 */
+export const allowsLoopback = (protocol: Protocol) => protocol === 'self_hosted_magi';
 
 /** 流程里需要模型的一步。每个用途有一个默认模型，按要用哪一类模型分开。 */
 export const TEXT_PURPOSES = ['split_script', 'image_prompt'] as const;
@@ -105,7 +112,7 @@ const providerFields = {
   name: nameSchema,
   protocol: z.enum(PROTOCOLS, '请选择接口类型'),
   auth: z.enum(AUTH_METHODS, '请选择鉴权方式'),
-  /** 接口地址。Bedrock 不填，由区域决定；视频供应商也不填，地址是固定的。 */
+  /** 接口地址。Bedrock 不填，由区域决定；Sand.ai 也不填，地址是固定的。 */
   baseUrl: textSchema().max(500, '接口地址最多 500 个字符').nullable(),
   /** 只有 Bedrock 填。 */
   region: z
@@ -206,11 +213,11 @@ export interface ConnectionTest {
   testedAt: string;
 }
 
-/** 测试视频供应商的结果。只查余额，不花钱。 */
+/** 测试视频供应商的结果。官方的只查余额，自部署的只看有没有这个模型，都不花钱。 */
 export interface VideoProviderTest {
   ok: boolean;
   message: string;
-  /** 供应商账户里的余额，以分为单位。没有查到时为 null。 */
+  /** 供应商账户里的余额，以分为单位。没有查到，或者没有余额这回事时为 null。 */
   balanceCents: number | null;
 }
 

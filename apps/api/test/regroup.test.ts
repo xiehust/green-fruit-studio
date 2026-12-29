@@ -523,6 +523,47 @@ test('随便合、随便拆很多次：每个镜头总在一段里，候选一�
   expect(jobIds.size).toBeGreaterThan(5);
 });
 
+test('原来用自己部署的，分法变了之后变成官方付费：合起来和拆开都写明会真的花钱', async () => {
+  const { shots, work } = await newShots([5, 5]);
+  const [first, second] = shots as [Shot, Shot];
+  const { db } = studio;
+  const setDefault = (video_model: string) =>
+    db.updateTable('works').set({ video_model }).where('id', '=', work.id).execute();
+  const setOwn = ({ segment }: Shot, video_model: string | null) =>
+    db.updateTable('segments').set({ video_model }).where('id', '=', segment.id).execute();
+
+  await setDefault('magi-2');
+  await setOwn(second, 'self-hosted-magi-2');
+  const merging = await preview(shots, [2]);
+  expect(merging).toMatchObject({
+    before: [{ free: false }, { free: true, cents: 0 }],
+    after: [{ free: false, simulated: false }],
+  });
+  expect(merging.turnsReal).toEqual([
+    '镜头 2 现在用自己部署的，不另外计费。改了之后用 MAGI-2，生成视频会真的花钱',
+  ]);
+
+  // 模拟的和自己部署的都有，各写一句。
+  await setOwn(first, 'simulated:magi-2');
+  expect((await preview(shots, [2])).turnsReal).toEqual([
+    expect.stringContaining('镜头 1 现在用模拟的，不花钱'),
+    expect.stringContaining('镜头 2 现在用自己部署的，不另外计费'),
+  ]);
+
+  // 合起来都用自己部署的，拆开之后换回以前选的官方。
+  await setDefault('self-hosted-magi-2');
+  await setOwn(first, 'magi-2');
+  await setOwn(second, null);
+  const free = await preview(shots, [2]);
+  expect(free).toMatchObject({ after: [{ free: true }], turnsReal: [] });
+  expect(free.costs.join()).toContain('要整段一起重做');
+  expect(free.costs.join()).not.toMatch(/每个候选|0\.00 元/);
+  await regroup(shots, [2]);
+  expect((await preview(shots, [1, 1])).turnsReal).toEqual([
+    '镜头 1 现在用自己部署的，不另外计费。改了之后用 MAGI-2，生成视频会真的花钱',
+  ]);
+});
+
 test('台词在同一段的另一个镜头里：正在配音时，两个镜头都算正在做', async () => {
   const { shots, episode } = await newShots([5, 5], ['你来了。']);
   await regroup(shots, [2]);

@@ -289,6 +289,7 @@ test('要你处理：和钱有关的在前，再是待选用、可能过期、�
       shotNumber: 4,
       text: '',
       simulated: true,
+      free: false,
       reference: null,
       isBusy: false,
     },

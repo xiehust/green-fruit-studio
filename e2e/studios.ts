@@ -29,12 +29,15 @@ export const IMAGES = studioAt('images', 60);
 export const IMAGE_PROVIDER_PORT = port + 61;
 /** 从还没有选图片模型开始，在网页里选好再出图。也用上面那个假的 Bedrock。 */
 export const PICKING = studioAt('picking', 70);
+/** 用自己部署的视频模型，假的 vLLM-Omni 在测试进程里，见 self-hosted.test.ts。 */
+export const SELF_HOSTED = studioAt('self_hosted', 80);
+export const SELF_HOSTED_PROVIDER_PORT = port + 81;
 /** 外面的 agent 连得上的一套：它一让停下，对整个 studio 都有效，所以不和别的共用。 */
-export const AGENT = studioAt('agent', 80);
+export const AGENT = studioAt('agent', 90);
 /** 只有这个用户能进的目录，由 server.ts 建好。 */
 export const AGENT_DOOR = join(tmpdir(), `gf-e2e-door-${port}`);
 export const AGENT_SOCKET = join(AGENT_DOOR, 'agent.sock');
-export const STUDIOS = [MAIN, MODELS, SPLITTING, HOME, IMAGES, PICKING, AGENT];
+export const STUDIOS = [MAIN, MODELS, SPLITTING, HOME, IMAGES, PICKING, SELF_HOSTED, AGENT];
 
 /** 测试文件用 test.use(inStudio(MODELS)) 换到另一套。 */
 export const inStudio = ({ url, session }: (typeof STUDIOS)[number]) => ({

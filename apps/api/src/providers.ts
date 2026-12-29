@@ -13,8 +13,8 @@ import {
 import {
   type AuthMethod,
   completeConnectionTest,
+  hasFixedUrl,
   type ImageModelOption,
-  isVideoProtocol,
   type ModelSettings,
   needsKey,
   PROTOCOL_AUTH_METHODS,
@@ -146,8 +146,8 @@ export function mergeConnection(
 ): ConnectionInput {
   const protocol = changes.protocol ?? before.protocol;
   const isBedrock = protocol === 'bedrock';
-  // 视频供应商的地址是固定的，由 checkConnection 填。
-  const hasNoUrl = isBedrock || isVideoProtocol(protocol);
+  // 固定的地址由 checkConnection 填。
+  const hasNoUrl = isBedrock || hasFixedUrl(protocol);
   return {
     protocol,
     auth: changes.auth ?? before.auth,
@@ -176,8 +176,8 @@ export function checkConnection(
     if (baseUrl) throw invalid('Amazon Bedrock 不用填接口地址，填区域就可以');
     return { protocol, auth, region, base_url: null };
   }
-  if (isVideoProtocol(protocol)) {
-    if (baseUrl || region) throw invalid('视频供应商的接口地址是固定的，不用填');
+  if (hasFixedUrl(protocol)) {
+    if (baseUrl || region) throw invalid('这个供应商的接口地址是固定的，不用填');
     return { protocol, auth, region: null, base_url: sandAi.baseUrl };
   }
   if (region) throw invalid('只有 Amazon Bedrock 需要填区域');

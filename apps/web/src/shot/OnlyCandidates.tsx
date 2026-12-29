@@ -117,6 +117,8 @@ export function OnlyCandidates() {
 /** 还在再出一个，或者有任务停着的，也可以先选用，但要让人知道。 */
 function OtherJob({ shot }: { shot: ListedShot | undefined }) {
   const { active, attentionJobId } = shot?.progress ?? {};
-  const text = attentionJobId ? '还有任务等你处理' : active && `另有任务${ACTIVITY_LABELS[active]}`;
+  const text = attentionJobId
+    ? '还有任务等你处理'
+    : active && `另有任务：${ACTIVITY_LABELS[active]}`;
   return text && <p className="warning-text">{text}</p>;
 }

@@ -6,8 +6,11 @@ import {
   findVideoModel,
   modeOf,
   resumesOnTopUp,
+  type VideoModel,
 } from '@green-fruit/models';
 import {
+  billingOf,
+  isPaidModel,
   type Regrouped,
   type RegroupedPart,
   type RegroupInput,
@@ -220,8 +223,9 @@ export async function previewRegroup(
     turnsReal.push(...findTurnsReal(group, content, inOrder, label));
     costs.push(...describeLength(content, label(group.shotIds)));
     if (merged.includes(group)) {
-      const { cents } = toPart(content);
-      costs.push(`以后有一处不满意，要整段一起重做，每个候选 ${(cents / 100).toFixed(2)} 元`);
+      const { cents, free } = toPart(content);
+      const price = free ? '' : `，每个候选 ${(cents / 100).toFixed(2)} 元`;
+      costs.push(`以后有一处不满意，要整段一起重做${price}`);
     }
   }
   return {
@@ -266,22 +270,38 @@ function describeModel(
   ];
 }
 
-/** 原来是模拟的，改了之后变成真的花钱。 */
-function findTurnsReal(
+/** 原来不花钱的，改了之后变成真的花钱。 */
+const findTurnsReal = (
   { from, shotIds }: Group,
   content: SegmentContent,
   before: readonly SegmentContent[],
   label: LabelOf,
-): string[] {
-  if (content.videoModel.simulated) return [];
-  const old = from.filter(
-    ({ id }) => before.find((one) => one.id === id)?.videoModel.simulated === true,
+): string[] =>
+  describeTurnsReal(
+    from.flatMap(({ id, shotIds: own }) => {
+      const old = before.find((one) => one.id === id)?.videoModel;
+      return old ? [{ ids: own.filter((shot) => shotIds.includes(shot)), old }] : [];
+    }),
+    content.videoModel,
+    label,
   );
-  if (old.length === 0) return [];
-  const which = label(old.flatMap((source) => source.shotIds.filter((id) => shotIds.includes(id))));
-  return [
-    `${which}现在用模拟的，不花钱。改了之后用${named(content.videoModel)}，生成视频会真的花钱`,
-  ];
+
+const NOT_PAID = [
+  ['simulated', '现在用模拟的，不花钱'],
+  ['free', '现在用自己部署的，不另外计费'],
+] as const;
+/** 分法变了，模型也跟着变，例如换回以前用的：哪些镜头从不花钱变成真的花钱。换剧本时也用。 */
+export function describeTurnsReal(
+  groups: readonly { ids: readonly string[]; old: VideoModel }[],
+  now: VideoModel,
+  label: LabelOf,
+): string[] {
+  if (!isPaidModel(now)) return [];
+  return NOT_PAID.flatMap(([billing, text]) => {
+    const ids = groups.flatMap((one) => (billingOf(one.old) === billing ? one.ids : []));
+    if (ids.length === 0) return [];
+    return [`${label(ids)}${text}。改了之后用${named(now)}，生成视频会真的花钱`];
+  });
 }
 
 /** 时长还不合适的，分好之后要先改时长。 */
@@ -320,6 +340,7 @@ function toPart({ shots, videoModel, videoMode, snapshot }: SegmentContent): Reg
     cents: modeOf(videoModel, videoMode).cents({ seconds: length, images }),
     modelLabel: videoModel.label,
     simulated: videoModel.simulated,
+    free: videoModel.free,
   };
 }
 

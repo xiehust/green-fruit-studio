@@ -49,6 +49,8 @@ export const MAGI_2: Omit<VideoModel, 'simulated'> = {
   canCancel: false,
   submitsPerMinute: 20,
   consoleUrl: 'https://platform.sandai.cn',
+  free: false,
+  speaks: false,
   prepare: (segment) => prepareVideo(MAGI_2_PROMPT, segment),
   modes: [
     {
@@ -69,7 +71,7 @@ export const MAGI_2: Omit<VideoModel, 'simulated'> = {
   ],
 };
 
-const STYLES: Record<StyleType, string> = {
+export const STYLES: Record<StyleType, string> = {
   anime: '动画，不要真人实拍的质感',
   realistic: '写实，真人实拍的质感，自然光线和自然肤质，人物全部是虚构的',
 };
@@ -95,7 +97,7 @@ export const CAMERA_PHRASES: Record<CameraMove, string> = {
   handheld: '摄影师手持拍摄，画面轻微晃动',
 };
 
-const PROCESS_HEADING = '【分镜过程】';
+export const PROCESS_HEADING = '【分镜过程】';
 
 /**
  * 按国内站的提示词指南写：先逐份说明素材，再概括，然后是首尾相接的分镜，最后是全片的声音和画面要求。
@@ -148,7 +150,9 @@ function writePrompt({ segment, timeline, images, hasLines }: PromptContent): st
     ...overview.filter((text) => text !== ''),
     '',
     PROCESS_HEADING,
-    ...timeline.flatMap((scheduled, index) => describeShot(scheduled, index, segment, identify)),
+    ...timeline.flatMap((scheduled, index) =>
+      describeShot(scheduled, index, segment, identify, describeLine),
+    ),
     '',
     '【声音】',
     hasLines
@@ -160,11 +164,19 @@ function writePrompt({ segment, timeline, images, hasLines }: PromptContent): st
   ].join('\n');
 }
 
-function describeShot(
+type DescribeLine = (
+  line: ScheduledLine,
+  peopleInFrame: number,
+  identify: (characterId: string) => string,
+) => string;
+
+/** 一个镜头的画面和台词。自部署的也用它，只有台词的写法不同。 */
+export function describeShot(
   { shot, startMs, endMs, lines }: ScheduledShot,
   index: number,
   { characters }: PromptContent['segment'],
   identify: (characterId: string) => string,
+  describeLine: DescribeLine,
 ): string[] {
   const detail = (field: 'cameraPosition' | 'lens' | 'composition' | 'eyeline' | 'focus') =>
     shot[field] && `${SHOT_TEXT_LABELS[field]}：${say(shot[field])}`;
@@ -190,11 +202,7 @@ function describeShot(
   ];
 }
 
-function describeLine(
-  line: ScheduledLine,
-  peopleInFrame: number,
-  identify: (characterId: string) => string,
-): string {
+const describeLine: DescribeLine = (line, peopleInFrame, identify) => {
   const who = identify(line.characterId);
   const tone = line.tone ? `语气：${say(line.tone)}` : '';
   const when = `第 ${seconds(line.startMs)} 秒到第 ${seconds(line.endMs)} 秒`;
@@ -204,7 +212,10 @@ function describeLine(
   }
   const others = peopleInFrame > 1 ? '其他人闭着嘴听。' : '';
   return `${when}，${who}开口说：${quote(line.text)}${tone}口型和 @音频1 里的这一句同步，嘴部没有遮挡。${others}`;
-}
+};
+
+/** 镜头的起止时间，和 describeShot 写的一致。 */
+export const SHOT_TIME = /^镜头 \d+｜([\d.]+)–([\d.]+) 秒$/gm;
 
 export const MAGI_2_PROMPT: PromptSpec = {
   label: 'MAGI-2',
@@ -215,6 +226,6 @@ export const MAGI_2_PROMPT: PromptSpec = {
   // 官方提示词工具的中文例子用的是“@图片1”，人也可能这样写。
   otherMarks: { image: ['@图片'], audio: [] },
   processHeading: PROCESS_HEADING,
-  shotTime: /^镜头 \d+｜([\d.]+)–([\d.]+) 秒$/gm,
+  shotTime: SHOT_TIME,
   write: writePrompt,
 };
