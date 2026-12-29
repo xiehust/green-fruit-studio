@@ -1,5 +1,5 @@
 import type { BatchBlocked, BatchItem, BatchQuote } from '@green-fruit/shared';
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import { batchReasonPath } from '../links.ts';
 import { formatPrice } from '../money.ts';
 import { Checkbox } from '../ui/Field.tsx';
@@ -84,6 +84,7 @@ const priceNote = ({ modelLabel, modeLabel, priceNote: note }: NonNullable<Batch
   `${modelLabel}（${modeLabel}）：${note}`;
 
 function Blocked({ blocked }: { blocked: BatchBlocked[] }) {
+  const { pathname } = useLocation();
   return (
     <section aria-label="现在不能做的" className="batch-blocked">
       <h3>现在不能做的（{blocked.length} 段）</h3>
@@ -94,7 +95,7 @@ function Blocked({ blocked }: { blocked: BatchBlocked[] }) {
             <ul className="plain-list">
               {reasons.map((reason) => (
                 <li key={reason.text}>
-                  {reason.text} <Link to={batchReasonPath(reason)}>去处理</Link>
+                  {reason.text} <Link to={batchReasonPath(reason, pathname)}>去处理</Link>
                 </li>
               ))}
             </ul>
