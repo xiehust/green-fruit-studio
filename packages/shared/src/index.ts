@@ -1,4 +1,5 @@
 export * from './accounts.ts';
+export * from './agent.ts';
 export * from './batch.ts';
 export * from './blocking.ts';
 export * from './breakdown.ts';

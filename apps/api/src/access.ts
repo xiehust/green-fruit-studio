@@ -63,6 +63,7 @@ export function addAccessControl(
   { db, appOrigin }: { db: Kysely<Database>; appOrigin: string },
 ) {
   app.decorateRequest('user', null);
+  app.decorateRequest('agent', null);
 
   app.addHook('onRequest', async (request) => {
     // 跨站请求防护：浏览器发出的写请求一定带 Origin，对不上或没有都拒绝。登录也包括在内。

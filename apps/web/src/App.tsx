@@ -1,6 +1,9 @@
 import type { CurrentUser } from '@green-fruit/shared';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router';
+import { AgentInvite } from './agent/AgentInvite.tsx';
+import { AgentPanel } from './agent/AgentPanel.tsx';
+import { AgentProvider } from './agent/AgentProvider.tsx';
 import { ApiFailure, api } from './api.ts';
 import { LoadFailure } from './LoadedView.tsx';
 import { live } from './live.ts';
@@ -95,7 +98,9 @@ function Studio({ user, onSignedOut }: { user: CurrentUser; onSignedOut: () => v
       <PlaceProvider>
         <LeaveGuard />
         <FullPreviewProvider>
-          <Frame user={user} onSignOut={() => void signOut()} />
+          <AgentProvider>
+            <Frame user={user} onSignOut={() => void signOut()} />
+          </AgentProvider>
         </FullPreviewProvider>
       </PlaceProvider>
     </SessionContext>
@@ -175,6 +180,8 @@ function Frame({ user, onSignOut }: { user: CurrentUser; onSignOut: () => void }
           </PageBoundary>
         </main>
       </div>
+      <AgentPanel />
+      <AgentInvite />
     </div>
   );
 }

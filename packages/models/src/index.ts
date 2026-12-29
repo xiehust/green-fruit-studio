@@ -1,7 +1,9 @@
 export { isBetterAnswer, type ReadAnswer, readAnswer } from './breakdown-answer.ts';
 export {
   BREAKDOWN_PROMPT_VERSION,
+  BREAKDOWN_RULES,
   type BreakdownAnswer,
+  breakdownAnswerSchema,
   type StoredTextRequest,
   writeBreakdownRequest,
   writeRetryRequest,
@@ -72,6 +74,7 @@ export {
   writeImagePromptRequest,
 } from './image-prompt.ts';
 export {
+  type AgentBreakdownInput,
   type BreakdownInput,
   DEFAULT_VIDEO_MODEL_ID,
   findVideoModel,

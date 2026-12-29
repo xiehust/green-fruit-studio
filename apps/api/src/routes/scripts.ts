@@ -1,5 +1,6 @@
 import type { Database } from '@green-fruit/db';
-import { SubmissionError, submitJobs } from '@green-fruit/jobs';
+import { addAgentBreakdown, SubmissionError, submitJobs } from '@green-fruit/jobs';
+import { readAnswer } from '@green-fruit/models';
 import type { TextRuntime } from '@green-fruit/models/text';
 import {
   applyOperations,
@@ -8,19 +9,22 @@ import {
   breakdownConfirmSchema,
   breakdownRevertSchema,
   breakdownSubmissionSchema,
+  type ConfirmedEpisode,
   describeOperations,
-  type Episode,
   OperationError,
   pastedScriptSchema,
+  readSource,
   SCRIPT_FILE_MAX_BYTES,
   SCRIPT_MAX_LENGTH,
   type Script,
   type ScriptEpisode,
   scriptUploadQuerySchema,
+  shotsOf,
   type WorkScripts,
 } from '@green-fruit/shared';
 import type { FastifyInstance } from 'fastify';
 import type { Kysely } from 'kysely';
+import { z } from 'zod';
 import { currentUser } from '../access.ts';
 import { confirmBreakdown, findBreakdown, reviseBreakdown } from '../breakdowns.ts';
 import { violatesUnique } from '../database-errors.ts';
@@ -42,6 +46,15 @@ import { findWork, idParamsSchema } from './settings.ts';
 
 /** JSON 里一个字最多占 6 个字节（\uXXXX）。 */
 const PASTE_MAX_BYTES = SCRIPT_MAX_LENGTH * 6 + 10_000;
+
+/** 一集拆好的结果。最长的一集也用不到这么多，只防止出错。 */
+const AGENT_ANSWER_MAX_BYTES = 4_000_000;
+const agentAnswerSchema = z.strictObject({
+  requestId: z.uuid(),
+  /** 格式由 readAnswer 逐项核对，这里不相信任何字段。 */
+  answer: z.unknown(),
+  acceptProblems: z.boolean(),
+});
 
 /** 导入剧本，拆成拆分稿，修改和确认。拆分在后台任务进程里执行。 */
 export function scriptRoutes(
@@ -170,6 +183,48 @@ export function scriptRoutes(
     return readWorkScripts(db, runtime, work.id);
   });
 
+  /**
+   * 外面的 agent 读完剧本，自己拆好的一份。核对和模型拆的完全一样；有不合格的就退回去让它改，它确定原文就是这样
+   * 时才收下，问题留给主人看。
+   */
+  app.post(
+    '/api/script-episodes/:id/agent-breakdowns',
+    { bodyLimit: AGENT_ANSWER_MAX_BYTES },
+    async (request, reply): Promise<Breakdown> => {
+      const { agent } = request;
+      if (!agent) throw new ApiError(403, 'forbidden', '只有连上来的 agent 能这样交');
+      const { id } = idParamsSchema.parse(request.params);
+      const { requestId, answer, acceptProblems } = agentAnswerSchema.parse(request.body);
+      const episode = await db
+        .selectFrom('script_episodes')
+        .select(['id', 'work_id', 'title', 'paragraphs'])
+        .where('id', '=', id)
+        .executeTakeFirst();
+      if (!episode) throw new ApiError(404, 'not_found', '没有这一集剧本');
+      const { title, paragraphs } = episode;
+      const { content, problems } = readAnswer(readSource(paragraphs), title, answer);
+      if (shotsOf(content).length === 0) {
+        throw new ApiError(400, 'invalid_input', '没有一个能用的镜头，没有保存', { problems });
+      }
+      if (problems.length > 0 && !acceptProblems) {
+        throw new ApiError(409, 'not_ready', '和原文核对不上，没有保存', { problems });
+      }
+      const draft = await addAgentBreakdown(db, {
+        requestId,
+        activityId: agent.activityId,
+        client: agent.client,
+        workId: episode.work_id,
+        scriptEpisodeId: id,
+        userId: currentUser(request).id,
+        input: { title, paragraphs, known: await readKnown(db, episode.work_id) },
+        content,
+        problems,
+      });
+      if (draft.created) reply.code(201);
+      return findBreakdown(db, draft.id);
+    },
+  );
+
   app.get('/api/breakdowns/:id', async (request): Promise<Breakdown> => {
     return findBreakdown(db, idParamsSchema.parse(request.params).id);
   });
@@ -201,15 +256,15 @@ export function scriptRoutes(
   });
 
   /** 确认一。返回新建的那一集；重复提交返回同一集。 */
-  app.post('/api/breakdowns/:id/confirm', async (request, reply): Promise<Episode> => {
+  app.post('/api/breakdowns/:id/confirm', async (request, reply): Promise<ConfirmedEpisode> => {
     const { id } = idParamsSchema.parse(request.params);
     const input = breakdownConfirmSchema.parse(request.body);
-    const { episodeId, created } = await confirmBreakdown(db, {
+    const { episodeId, created, added } = await confirmBreakdown(db, {
       id,
       ...input,
       userId: currentUser(request).id,
     });
     if (created) reply.code(201);
-    return findEpisode(db, episodeId);
+    return { ...(await findEpisode(db, episodeId)), added };
   });
 }

@@ -14,6 +14,7 @@ import {
   pidsOf,
   processesOf,
   query,
+  startGfs,
 } from '../../../test/support/gfs.ts';
 import { test } from '../../../test/support/home-test.ts';
 import { KEY, readyToSubmit } from '../../../test/support/magi-home.ts';
@@ -207,14 +208,15 @@ test.concurrent('停止时后台正好在提交真实任务：等它记下来才
     });
     const job = await me.submitVideo(shot);
     await reached.promise;
-    const stopping = gfs(home.root, ['stop']);
-    await sleep(6000);
+    const stopping = startGfs(home.root, ['stop']);
+    // 等满 5 秒才说在等什么，机器忙时命令本身也要一会儿才启动。
+    await expect.poll(stopping.output, { timeout: 30_000 }).toContain('漏记已经花掉的钱');
     // 网页已经停了，后台和数据库还在等。
     expect((await gfs(home.root, ['status'])).output).toContain('后台在等供应商回答');
     expect(pidsOf(home).worker).not.toBe(0);
     answer.resolve();
-    const { code, output } = await stopping;
-    expect([code, output]).toEqual([0, expect.stringContaining('漏记已经花掉的钱')]);
+    const { code, output } = await stopping.finished;
+    expect(code, output).toBe(0);
     expect(output).toContain('已经停好了');
     expect(processesOf(home.root)).toEqual([]);
 

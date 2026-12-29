@@ -23,7 +23,9 @@ const SLOW_POLL_MS = 30_000;
 const ACTIVITIES = { soon: 'busy', later: 'waiting', never: null } as const;
 
 const HOME_EVERY_MS = 2000;
-const ANYTHING = changesOf(...CHANGE_KINDS.filter((kind) => kind !== 'members'));
+const ANYTHING = changesOf(
+  ...CHANGE_KINDS.filter((kind) => kind !== 'members' && kind !== 'agent'),
+);
 
 /** 首页的地址。月初按这台电脑的时区算，服务器不知道主人在哪里。 */
 function homeUrl(): string {

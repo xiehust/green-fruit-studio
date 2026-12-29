@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-/** 哪一类内容变了，由数据库的触发器写（迁移 0016）。以后别处加的新的一类，也照样转给网页。 */
+/** 哪一类内容变了，由数据库的触发器写（迁移 0016 和 0017）。以后别处加的新的一类，也照样转给网页。 */
 export const CHANGE_KINDS = [
   /** 作品的设置和预算。 */
   'works',
@@ -19,6 +19,8 @@ export const CHANGE_KINDS = [
   'reminders',
   'models',
   'members',
+  /** agent 连上或断开、做了一步、被叫停，由迁移 0017 的触发器发。 */
+  'agent',
 ] as const;
 export type ChangeKind = (typeof CHANGE_KINDS)[number];
 

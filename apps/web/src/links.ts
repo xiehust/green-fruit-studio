@@ -1,4 +1,5 @@
 import type {
+  AgentTarget,
   BatchReason,
   HomeTodo,
   Job,
@@ -119,6 +120,29 @@ export function todoPath(todo: HomeTodo): string | null {
       if (!only || others.length > 0) return `/works/${workId}/settings`;
       return referencePath(only);
     }
+  }
+}
+
+/** agent 那一步改的内容在哪里，或者它想带主人看的地方。 */
+export function agentPath(target: AgentTarget): string {
+  switch (target.page) {
+    case 'work':
+      return `/works/${target.workId}`;
+    case 'script':
+      return scriptPath(target.workId, target.scriptEpisodeId);
+    case 'settings':
+      return `/works/${target.workId}/settings`;
+    case 'character':
+      return `/characters/${target.id}`;
+    case 'look':
+    case 'location':
+      return referencePath({ kind: target.page, id: target.id });
+    case 'episode':
+      return canvasPath(target.episodeId, target.shotId);
+    case 'shot':
+      return shotPagePath(target.shotId);
+    case 'jobs':
+      return `/works/${target.workId}/jobs`;
   }
 }
 

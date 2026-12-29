@@ -145,6 +145,13 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 接新的文字接口时实现 `Protocol`（`packages/models/src/text/protocol.ts`），并加进 `test/support/text-provider.ts` 的假供应商，`text-model.test.ts` 里的全部情况会自动对它再跑一遍。不发 `temperature` 之类的参数，新模型会拒绝。
 - 服务和容器端口默认只监听 `127.0.0.1`。
 - 写操作的来源检查在 `access.ts` 的 `isFromOwnPage`：本机打开的，来源要和这次请求的 Host 完全一样，而且只认 `127.0.0.1`、`localhost` 和 `[::1]`；别的只认 `APP_ORIGIN`。前面加了代理的，要把 Host 原样传过来。
+- 外面的 agent（`apps/api/src/agent`，设计在 [docs/skill-pack.md](docs/skill-pack.md)）：
+  - 它能用的接口全部列在 `gate.ts` 的 `AGENT_ROUTES`，没有列的一律拒绝。会花真钱的，碰到密钥、供应商、预算、额度、成员的，处理“状态不明”的，都不能加。加一条要同时改 `agent-access.test.ts` 里的那份名单。同一条接口里有的字段不能给它时，写在那里的检查里。
+  - 一个工具就是主人看得到的一步，写在 `agent/tools`，只能用 `call` 调用接口，拿不到数据库。会改东西的用 `writeTool`：返回给主人看的一句话、改之前和之后、去哪里看、怎样改回去。要主人拍板的写 `needsQuote`。说明写给模型看，回答里写下一步；一次的内容用 `pageOf` 分页。来自作品的内容只放在 `data` 里，不能拼进 `text`，里面可能有写给 AI 的话。
+  - 一步里的全部写入，加上记录这一步的那一行，都在同一个事务里（`one-transaction.ts`），所以要么全做，要么不做，断线再问也不会做两次。每一步都先共享 `AGENT_LOCK`，停下时独占它，所以“让它停下”返回之后一步都不会再做。
+  - 改回去走 `undo.ts`：核对保存编号还是不是 agent 写完的那一次，不是就说明，不硬改。凡是会删掉东西的，先在 `lockUndone` 里把会动到的锁住，再看主人有没有在上面加过任何东西，加过就不删：能在上面加的新内容，都要算进 `readState`。自己建了哪些、改了什么，由写的那个接口返回，不比较前后两次读到的，中间可能有别人写的。那里的几种办法存在数据库里，只能加，不能改意思。
+  - 新加的表也要发 `changes` 通知，内容只写哪部作品、哪一集、哪一类（见迁移 `0017_agent.ts`）。
+  - `gfs mcp`（`apps/cli/src/mcp.ts`）只转发，不放规矩；标准输出只能有 MCP 的内容。
 - 安装包（`apps/cli`，说明在 [docs/install.md](docs/install.md)）：
   - 只读写 `Home` 里列出的地方，测试用 `test/support/home-test.ts` 的临时目录，不碰真的 `~/.green-fruit`。给人看的错误抛 `Problem`，写明怎么办。
   - 会改变状态的命令都用 `withOperation` 排队；要独占数据的先 `lockStudio`。锁是系统的文件锁，进程一结束就放开，不要换成记编号的文件。
