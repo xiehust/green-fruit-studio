@@ -285,13 +285,14 @@ function useShotTabs({
 }) {
   const [asking, setAsking] = useState<Destination | null>(null);
   /** 标签打开之后要移过去的地方。每次都是新的一份，所以同一个地方可以去两次。 */
-  const [target, setTarget] = useState<{ id: string } | null>(null);
+  const [target, setTarget] = useState<{ id: string; isNewTab: boolean } | null>(null);
   const navigate = useNavigate();
 
   const go = useCallback(
     ({ tab: next, id }: Destination) => {
+      const isNewTab = !(id && document.getElementById(id)?.checkVisibility());
       onTab(next);
-      if (id) setTarget({ id });
+      if (id) setTarget({ id, isNewTab });
     },
     [onTab],
   );
@@ -314,7 +315,9 @@ function useShotTabs({
     [open, navigate, shotId],
   );
   useEffect(() => {
-    if (target) moveTo(document.getElementById(target.id));
+    if (!target) return;
+    // 刚打开的标签比原来的短时，浏览器会先把滚动条挪回来，慢慢滚的就被打断了，停在看不到的地方。
+    moveTo(document.getElementById(target.id), target.isNewTab ? 'instant' : 'smooth');
   }, [target]);
 
   // 从别处点“有任务等你处理”过来时，直接打开那一条。

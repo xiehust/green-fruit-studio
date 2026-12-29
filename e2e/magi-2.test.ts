@@ -37,13 +37,14 @@ async function openWorkSettings(page: Page, name: string) {
   await expect(page.getByLabel('默认的视频模型')).toBeVisible();
 }
 async function uploadRecording(page: Page, text: string, bytes?: Buffer) {
-  await speech(page)
-    .getByLabel(`给“${text}”上传录音`)
-    .setInputFiles({
-      name: '新录音 3.m4a',
-      mimeType: 'audio/x-m4a',
-      buffer: bytes ?? (await makeRecording({ format: 'm4a' })),
-    });
+  const input = speech(page).getByLabel(`给“${text}”上传录音`);
+  // 上一次的结果写出来之后，还要重新读一遍才算完，这时按钮写着“正在上传”，人也选不了下一个。
+  await expect(input.locator('..')).toHaveText('上传录音');
+  await input.setInputFiles({
+    name: '新录音 3.m4a',
+    mimeType: 'audio/x-m4a',
+    buffer: bytes ?? (await makeRecording({ format: 'm4a' })),
+  });
 }
 
 test('上传录音，选 MAGI-2，用批量生成，看到真实花费，选用；改台词后录音和视频都可能过期', async ({

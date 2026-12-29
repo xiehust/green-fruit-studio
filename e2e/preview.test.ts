@@ -186,7 +186,11 @@ for (const color of THEMES) {
       { seconds: 4, text: '你来了。', video: 'none' },
       { seconds: 4, video: 'none' },
     ]);
+    // 页面刚刷新过。窄条、左边的列表和镜头各读各的，都显示出来了才检查，不然查到的是一张空的页面。
     await heading(page, 1);
+    await expect(list(page).getByRole('link', { name: / 秒/ })).toHaveCount(2);
+    await at(page, 1);
+    await expect(play(page)).toBeEnabled();
     await checkAccessibility(color)(page, '镜头页下面的窄条');
   });
 }
