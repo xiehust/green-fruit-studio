@@ -1,5 +1,12 @@
+import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { createServer as createHttpsServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import { startTextProvider, type TextProvider } from '../../../test/support/text-provider.ts';
 import type { TextModelError, TextRequest } from '../src/index.ts';
@@ -256,6 +263,41 @@ describe('连接时检查实际的地址', () => {
     );
     expect(lost.hint).toContain('找不到这个地址');
   });
+});
+
+test('HTTPS 证书有问题时不发密钥，并说清楚', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'green-fruit-tls-'));
+  const [key, cert] = [join(directory, 'key'), join(directory, 'cert')];
+  await promisify(execFile)('openssl', [
+    ...['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes'],
+    ...['-keyout', key, '-out', cert, '-days', '1', '-subj', '/CN=model.example'],
+  ]);
+  let requests = 0;
+  const server = createHttpsServer(
+    { key: await readFile(key), cert: await readFile(cert) },
+    (_request, response) => {
+      requests++;
+      response.end('{}');
+    },
+  ).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const { port } = server.address() as AddressInfo;
+    for (const protocol of ['openai', 'anthropic'] as const) {
+      const error = await failure(
+        ask(
+          { protocol, baseUrl: `https://model.example:${port}` },
+          { allowed: [`model.example:${port}`], resolve: resolvesTo(['127.0.0.1']) },
+        ),
+      );
+      expect(error).toMatchObject({ code: 'unreachable', partial: null });
+      expect(error.hint).toContain('证书');
+    }
+    expect(requests).toBe(0);
+  } finally {
+    server.close();
+    await rm(directory, { recursive: true });
+  }
 });
 
 describe('各家的特别之处', () => {

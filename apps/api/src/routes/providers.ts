@@ -38,6 +38,10 @@ export function providerRoutes(
   app: FastifyInstance,
   { db, runtime }: { db: Kysely<Database>; runtime: TextRuntime },
 ) {
+  // 停止服务时不等测试连接，它最长要几分钟。
+  const closing = new AbortController();
+  app.addHook('preClose', async () => closing.abort());
+
   const findProvider = async (id: string): Promise<Provider> => {
     const [provider] = await readProviders(db, runtime, id);
     if (!provider) throw new ApiError(404, 'not_found', '没有这个供应商');
@@ -224,7 +228,11 @@ export function providerRoutes(
 
     let result: Omit<ConnectionTest, 'testedAt'>;
     try {
-      result = await probeTextModel(connectionOf(provider, model, runtime.secrets), runtime);
+      result = await probeTextModel(
+        connectionOf(provider, model, runtime.secrets),
+        runtime,
+        closing.signal,
+      );
     } catch (error) {
       // 没有填密钥或解不开，还没有发出请求。
       if (!(error instanceof TextModelError)) throw error;

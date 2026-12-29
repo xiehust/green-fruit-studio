@@ -66,6 +66,7 @@ function isJson(raw: string): boolean {
 export async function probeTextModel(
   connection: TextConnection,
   options: ClientOptions,
+  signal?: AbortSignal,
 ): Promise<ProbeResult> {
   const startedAt = performance.now();
   const client = createClient(connection, {
@@ -82,7 +83,7 @@ export async function probeTextModel(
   for (const [index, level] of client.levels.entries()) {
     const isLast = index === client.levels.length - 1;
     const { prompt, works } = CHECKS[level];
-    const attempt = await client.attempt(level, prompt);
+    const attempt = await client.attempt(level, prompt, signal ? { signal } : {});
     usage = add(usage, attempt.reply.usage);
     if (attempt.ok && works(attempt.reply.text)) {
       return done({

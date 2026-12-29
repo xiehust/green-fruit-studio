@@ -380,6 +380,29 @@ test('测试连接：保存结果和能用的格式约束，不影响正在编�
   expect((await read(provider.id)).models[0]).toMatchObject({ formatLevel: null, lastTest: null });
 });
 
+test('停止服务时不等正在进行的测试连接', async () => {
+  const stopping = await startStudio({ config: { text: runtime() } });
+  const client = await stopping.signedIn('admin', 'admin');
+  const provider: Provider = (
+    await client.send('POST', '/api/providers', { body: newInput() })
+  ).json();
+  const model: TextModelSettings = (
+    await client.send('POST', `/api/providers/${provider.id}/models`, {
+      body: { requestId: randomUUID(), name: 'slow' },
+    })
+  ).json();
+  const arrived = Promise.withResolvers<void>();
+  fake.respondWith(() => {
+    arrived.resolve();
+    return { text: '{', after: 'hang' };
+  });
+  const testing = client.send('POST', `/api/text-models/${model.id}/test`);
+  await arrived.promise;
+  await stopping.app.close();
+  expect((await testing).json().lastTest).toMatchObject({ ok: false, problem: 'interrupted' });
+  await stopping.stop();
+});
+
 test('测试期间设置被改过时，不保存这次的结果', async () => {
   const provider = await newProvider();
   const model = await newModel(provider.id);
