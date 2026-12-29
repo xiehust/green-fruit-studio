@@ -77,6 +77,14 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 动作里的字，只有整段照抄原文、前后都是句子的分界、主人又没有改写过（`isRewritten`）时，程序才能去掉；其余的不动，记进 `leftover` 提醒主人看。还没有人念、正在问主人的字，问清楚之前仍算叙述，留在动作里。
 - 剧本页加了新的问题，要在 `IssuesPane.tsx` 的 `KINDS` 里写图标和合在一起时的说法；有几种办法、程序又没有倾向的，按 `undecided` 显示。
 - 剧本的原文写入后不改。拆分稿里的台词只存在原文的哪里，文字用 `lineText` 取；要改拆分稿，就在 `breakdown.ts` 加一种操作，在 `breakdown-edit.ts` 实现，不接受整份内容。核对和编辑都是 `packages/shared` 里的纯函数，界面和服务器用同一份。模型来读、程序来审：哪些是标题和台词、谁说的，都听模型的，程序不猜也不改，只保证引用逐字一致，并按冒号、引号和括号的位置逐字对账，没有去处的字列出来问主人。发现认不出的写法时，不要加认词的规则，把它加进 `test/support/random.ts` 的 `TRICKY`，看它会不会被问到；猜格式的规则只给模拟的模型用（`packages/models/src/format-rules.ts`）。加了新的操作或问题，也加进 `test/support/breakdowns.ts` 的随机操作：它检查原文不会丢、台词不会变，每个处理办法都真的有用（[ADR 0015](docs/adr/0015-breakdowns-point-at-the-script.md)）。
+- 换剧本（[ADR 0017](docs/adr/0017-changing-the-script-of-an-episode.md)）的比较和修改都是 `packages/shared` 里的纯函数：`planRescript` 找出要决定的，`applyRescript` 按决定算出改好的一集，`apps/api/src/rescript-write.ts` 只负责写库。
+  - 不确定的写进 `problems`，不给“照新的改”，不要加认词的规则。没有做成要决定的一处，也要进 `unaffected`：`rescript-random.test.ts` 会查每一处不同都列了出来，没有动过的镜头一个字不变，换回旧剧本不再问。
+  - `shot_sources` 的段落编号按 `episodes.script_episode_id` 那份剧本算。会过期多少只在事务里真的改一遍再比较，不另算；预览和确认用同一个 `apply`。
+  - 确认和撤销都先用 `lockEpisode` 锁住，锁住之后再读和核对。合成的一段要分开时，由 `rescript-write.ts` 的 `SegmentSplitter` 处理，规则和 `regroup.ts` 一样。
+  - 撤销靠 `rescript-undo.ts` 存下的整行。场、段、镜头或台词的表加了换剧本会改的列时，要加进它的 `COLUMNS`；加了引用镜头、段或台词的表时，要在 `readLinks` 里记下，删掉的才接得回来；里面有花过钱的结果的，也要加进 `whyNotUndo`，它们挂在换剧本时新加的镜头、段或台词上时不能撤销。
+  - 镜头在哪一场由 `rescript-scenes.ts` 按标题算，一段里几个人的话由 `rescript-speech.ts` 只按引号和“称呼：”对，定不下来的不猜。改了它们，用 `SEEDS=2000` 跑 `rescript-follow.test.ts`：全部照新的改完，要和直接照新剧本做的一样。
+  - 比较在接口服务里直接算，写满 8000 字的一集也要在一秒左右算完：一段拆给很多镜头时只逐字比一遍，按编号查表，不在循环里找。
+  - 只拆几段的任务 `input.only` 不为空，读整集的拆分任务时用 `isPartialSplit` 去掉它们。
 - 模型拆剧本的回答只由 `packages/models` 的 `readAnswer` 读取，它不相信任何字段。改了提示词或格式，就把 `BREAKDOWN_PROMPT_VERSION` 加 1。拆分任务的回答先用 `saveAnswer` 存下，再由 `concludeBreakdown` 建成拆分稿；存下之前，核对出什么错都不能抛出。它没有“状态不明”，中断就是失败；一直处理不了的，`recoverInterrupted` 试满次数后也标为失败。花费按 `job_answers` 里每一次的用量逐次算，没有给用量、或者给的离谱（`isPlausibleUsage`）的，按一次预计。
 - 上传的剧本只用 `apps/api/src/script-file-thread.ts` 的 `readUploadedScript` 读：解析在单独的线程里，超过时间就结束，排队有上限，对方断开就不再读。`script-files.ts` 限制解压后的大小、标签的个数和层数，并拒绝 DOCTYPE。
 - 用正则处理用户的文字之前先限制长度，不写连着的两段 `\s*`，也不在循环里反复找到行尾：接口服务只有一个线程，算几秒就会挡住所有人。加了新的，在 `script.test.ts` 的“特别长”里加一条。循环里找名字用 `mentionFinder`，不反复调用 `mentionedNames`；新的问题和办法会在 `breakdown-limits.test.ts` 里用到上限的拆分稿试一遍，编号里不要接上个数不定的内容。

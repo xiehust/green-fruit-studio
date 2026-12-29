@@ -115,6 +115,7 @@ export async function submitJobs(
       const last = await readLastBreakdowns(
         trx,
         breakdowns.map((job) => job.scriptEpisodeId),
+        { isPartial: breakdowns.some((job) => job.input.only !== undefined) },
       );
       if (breakdowns.some((job) => job.lastJobId !== (last.get(job.scriptEpisodeId) ?? null))) {
         const which = breakdowns.length > 1 ? '有一集' : '这一集';
