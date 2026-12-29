@@ -3,7 +3,14 @@ import { expect, type Page, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
 import { SAND_AI_KEY, setStep } from './sand-ai.ts';
 import { inStudio, SPLITTING } from './studios.ts';
-import { comeBack, loseNextResponse, openReadyShot, openTab, signIn } from './support.ts';
+import {
+  clickPaid,
+  comeBack,
+  loseNextResponse,
+  openReadyShot,
+  openTab,
+  signIn,
+} from './support.ts';
 
 /**
  * 余额不足停下的真实视频。停下会让同一个供应商的其余任务都等着，所以不用主要的那一套，也不同时跑。
@@ -97,9 +104,7 @@ test('别的窗口已经确认、交上去之后再点取消：写明没有取�
   const other = await context.newPage();
   await other.goto(`/works/${story.workId}/jobs#held`);
   await setStep(action, 'finished');
-  await asking(other)
-    .getByRole('button', { name: /^花 2\.50 元/ })
-    .click();
+  await clickPaid(asking(other).getByRole('button', { name: /^花 2\.50 元/ }));
   await expect(
     other.getByRole('region', { name: '全部记录' }).getByText('花费 2.50 元'),
   ).toBeVisible(SLOW);
