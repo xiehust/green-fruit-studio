@@ -44,6 +44,13 @@ async function addCommand({ root }: Home) {
   await writeFile(join(root, 'bin/gfs'), command, { mode: 0o700 });
 }
 
+/** 接 agent 之前的版本，没有 mcp 这个命令。 */
+async function addOldCommand({ root }: Home) {
+  await mkdir(join(root, 'bin'), { recursive: true });
+  await mkdir(join(root, 'programs/current'), { recursive: true });
+  await writeFile(join(root, 'bin/gfs'), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+}
+
 const SCRIPT = ['1-1 站台 夜 外', '阿栀抱着伞，看向空荡荡的铁轨。', '阿栀：末班车，还有七分钟。'];
 const shotAt = (paragraph: number, quote: string[]) => ({
   paragraphs: [paragraph],
@@ -81,8 +88,16 @@ for (const name of ['claude', 'codex'] as const) {
     expect,
   }) => {
     const home = await installedHome('.green-fruit');
-    await addCommand(home);
+    await addOldCommand(home);
     const client = await open(name, home);
+    // 装着旧版时试过一次，更新之后新开对话就有全部工具，不会还记着旧的清单。
+    await client.say('启动漫剧 studio', async (turn) => {
+      expect((await turn.use('start_studio')).text).toContain('sh install.sh');
+      return '要先更新';
+    });
+    await rm(join(home.root, 'programs'), { recursive: true });
+    await addCommand(home);
+    client.startOver();
     const owner = browserOf(home);
     const ids = { work: '', scriptEpisode: '', breakdown: '', look: '', location: '', shot: '' };
 
@@ -253,10 +268,7 @@ for (const name of ['claude', 'codex'] as const) {
     });
     expect(said).toContain('还没有装 studio');
 
-    // 接 agent 之前的版本，没有 mcp 这个命令。
-    await mkdir(join(home.root, 'bin'), { recursive: true });
-    await mkdir(join(home.root, 'programs/current'), { recursive: true });
-    await writeFile(join(home.root, 'bin/gfs'), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+    await addOldCommand(home);
     await client.say('再试一次', async (turn) => {
       expect(await start(turn)).toContain('sh install.sh');
       return '要先更新';

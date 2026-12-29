@@ -145,7 +145,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 看候选用 `contact-sheets.ts` 拼成一张图，图里不写字，哪一行是什么由文字说明。和候选有关的回答和参数都带网页上的编号，用 `numbered` 算（按生成的先后），选用时用 `requireNumber` 和 `jobId` 核对，不然主人说“用候选 2”会选错。
   - 改回去走 `undo.ts`：核对保存编号还是不是 agent 写完的那一次，不是就说明，不硬改。凡是会删掉东西的，先在 `lockUndone` 里把会动到的锁住，再看主人有没有在上面加过任何东西，加过就不删：能在上面加的新内容，都要算进 `readState`。自己建了哪些、改了什么，由写的那个接口返回，不比较前后两次读到的，中间可能有别人写的。那里的几种办法存在数据库里，只能加，不能改意思。
   - 新加的表也要发 `changes` 通知，内容只写哪部作品、哪一集、哪一类（见迁移 `0017_agent.ts`）。
-  - 插件在 `plugins/green-fruit`，Claude Code 和 Codex 用同一份。`SKILL.md` 只写怎样做一集、什么时候停下来等主人，细节放 `references`，怎样调用写在工具自己的说明里，不写两遍；每次改了插件，`plugin.json` 的 `version` 要加，不然更新不会生效。`.mcp.json` 里不写 `${…}`，Codex 不展开它；接不上时由那段 `sh` 自己回答为什么，靠 `apps/cli/src/mcp.ts` 在不在认出旧版，所以这个文件不能改名。Codex 不等启动慢的 MCP 服务，`gfs mcp` 启动时不要多做事。改了工具、插件或 `gfs mcp`，先 `npm ci --prefix test/agents`，再跑 `npm run test:agents`：它用真的两家接假的模型，从剧本做到选用。新的命令和设置也写进 `docs/install.md`，网页上的在 `AgentSetup.tsx`。
+  - 插件在 `plugins/green-fruit`，Claude Code 和 Codex 用同一份。`SKILL.md` 只写怎样做一集、什么时候停下来等主人，细节放 `references`，怎样调用写在工具自己的说明里，不写两遍；每次改了插件，`plugin.json` 的 `version` 要加，不然更新不会生效。`.mcp.json` 里不写 `${…}`，Codex 不展开它；接不上时由那段 `sh` 自己回答为什么，靠 `apps/cli/src/mcp.ts` 在不在认出旧版，所以这个文件不能改名。Codex 不等启动慢的 MCP 服务，所以 `gfs mcp` 在 `main.ts` 里单独走，不加载别的命令，没有在运行时的工具清单读 `agent-tools.jsonl`；改了工具之后，用 `npx vitest run apps/cli/test/mcp.test.ts -u` 重新生成它。改了工具、插件或 `gfs mcp`，先 `npm ci --prefix test/agents`，再跑 `npm run test:agents`：它用真的两家接假的模型，从剧本做到选用。新的命令和设置也写进 `docs/install.md`，网页上的在 `AgentSetup.tsx`。
   - 不花钱、agent 也能做的事，网页上缺了条件时写明可以让它做，照着 `AgentCanSplit`；从代码启动的没有给它用的门（`canConnect`），就不写。
   - `gfs mcp`（`apps/cli/src/mcp.ts`）只转发，不放规矩；标准输出只能有 MCP 的内容。
 - 安装包（`apps/cli`，说明在 [docs/install.md](docs/install.md)）：

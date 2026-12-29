@@ -1,4 +1,5 @@
 import { readdirSync, statSync } from 'node:fs';
+import { describeTools } from '@green-fruit/api/agent';
 import type { AgentOverview } from '@green-fruit/shared';
 import { vi } from 'vitest';
 import { browserOf, gfsOk, kill, pidsOf } from '../../../test/support/gfs.ts';
@@ -7,6 +8,12 @@ import { startMcp } from '../../../test/support/mcp.ts';
 import { agentSocketOf } from '../src/home.ts';
 
 vi.setConfig({ testTimeout: 120_000 });
+
+test('没有在运行时用的工具清单，和程序里的一样', async ({ expect }) => {
+  const lines = describeTools().map((tool) => `${JSON.stringify(tool)}\n`);
+  // 改了工具之后，加上 -u 执行这个文件，重新生成。
+  await expect(lines.join('')).toMatchFileSnapshot('../src/agent-tools.jsonl');
+});
 
 test.concurrent('没有装过、没有在运行时，也列得出工具，并说明怎么办', async ({
   emptyHome,

@@ -189,6 +189,10 @@ export async function openClient(name: ClientName, root: string, userHome: strin
       if (model.problems.length > 0) throw new Error(model.problems.splice(0).join('\n'));
       return output;
     },
+    /** 新开一个对话。 */
+    startOver: () => {
+      hasTalked = false;
+    },
     stop: model.stop,
   };
 }
