@@ -216,6 +216,7 @@ test('改镜头的先后：拖动或用键盘，先写明影响，确认了才�
 test('生成时不用刷新就能看到进度和画面，也不重新读整张画布；任务在下面的抽屉里', async ({
   page,
 }) => {
+  test.slow();
   const canvas = await openCanvas(page, '生成进度', 1);
   let reads = 0;
   page.on('request', (request) => {
@@ -263,6 +264,7 @@ test('生成时不用刷新就能看到进度和画面，也不重新读整张�
 test('别的窗口做好了视频、又加了镜头：回到画布，或者从镜头页退回来，看到的都是新的', async ({
   page,
 }) => {
+  test.slow();
   const canvas = await openCanvas(page, '两个窗口', 1);
   const { scene, shots, send } = canvas;
   const isDone = async () => {

@@ -105,6 +105,8 @@ test('模拟的：点一次就出三视图，整套放进图位，只换一格�
   // 换上自己的图之后，再换掉就找不回来了，先问。用键盘，焦点还在原处。
   await uploadImage(page, '更换正面');
   await expect(slot(page, '正面')).not.toHaveAttribute('src', front ?? '');
+  // 图先换上，按钮要等候选也重新读完才能点。还不能点时焦点移不过去，回车会按到原来那一个。
+  await expect(button(page, '放进图位')).toBeEnabled();
   await button(page, '放进图位').focus();
   await page.keyboard.press('Enter');
   await answer(page, '换掉现在的正面？', '换掉');

@@ -39,7 +39,7 @@ jobs:
       fail-fast: false
       matrix:
         # 要增减份数只改这里，总数由下面的 job-total 得出。怎么分见 test/support/sequencer.ts。
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -61,7 +61,7 @@ jobs:
       fail-fast: false
       matrix:
         # 要增减份数只改这里，新加的测试自动归入。怎么分见 e2e/shards.ts。
-        part: [1, 2, 3, 4, 5]
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,7 +76,8 @@ jobs:
           browser: chromium
       - run: npm run test:e2e -- --shard=${{ matrix.part }}/${{ strategy.job-total }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
+        # 超过时间的算取消，不算失败，也要留下记录才查得到原因。
+        if: failure() || cancelled()
         with:
           name: playwright-report-${{ matrix.part }}
           path: |

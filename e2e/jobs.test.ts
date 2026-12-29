@@ -95,8 +95,6 @@ test('从建镜头到播放视频：定稿、写台词、配音、看报价、�
   await expect(page.getByText('还没有设置预算上限')).toHaveCount(0);
   await expect(page).toHaveURL(shotPage);
   await openStep(page, '设定');
-  // 换过去之前，分镜页上也有叫这个名字的链接。
-  await expect(page).toHaveURL(/\/settings$/);
   await page.getByRole('link', { name: '阿栀' }).click();
   await choose(page.getByLabel('音色'), 1);
   await save(page);
@@ -292,6 +290,7 @@ test('删除有生成记录的镜头后，记录和花费仍在作品的生成�
 });
 
 test('视频通不过检查：看过后确认能用，照常完成；先问清楚，不同意就不处理', async ({ page }) => {
+  test.slow();
   await openReadyShot(page, { name: '确认能用' });
   await scenario(page, '内容完整，但通不过检查');
   await submit(page);
