@@ -2,6 +2,7 @@ import {
   episodeLabel,
   type Scene,
   SHOT_SIZE_LABELS,
+  SHOT_STAGE_LABELS,
   type Shot,
   sceneLabel,
   seconds,
@@ -29,7 +30,7 @@ import { BudgetMissing } from '../BudgetSummary.tsx';
 import { BatchDialog, type BatchDialogProps } from '../batch/BatchDialog.tsx';
 import { shotsLabel } from '../batch/words.ts';
 import { planMove } from '../canvas/moving.ts';
-import { attentionPath, canvasPath, comparePath, episodeShotsPath } from '../links.ts';
+import { attentionPath, canvasPath, comparePath, episodeShotsPath, IMPORTING } from '../links.ts';
 import { VideoThumb } from '../MediaPlayer.tsx';
 import { describeBoth, describeBriefly, describeShots } from '../money.ts';
 import { Problem } from '../Problems.tsx';
@@ -141,7 +142,7 @@ export function ShotList() {
             改这一集的标题…
           </MenuItem>
           {workId && episodeId && script?.episodeId === episodeId && (
-            <MenuLink icon={FileUp} to={comparePath(workId, episodeId)}>
+            <MenuLink icon={FileUp} to={comparePath(workId, episodeId)} state={IMPORTING}>
               换剧本
             </MenuLink>
           )}
@@ -622,11 +623,15 @@ function Item({
   );
 }
 
-/** 做到哪一步。过期的加上哪里改了。 */
+/** 做到哪一步。过期的加上哪里改了，还不能生成的加上缺什么。 */
 function stateOf({ progress }: ListedShot) {
   if (!progress) return { icon: null, tone: undefined, text: '' };
   const { icon, tone, text } = lookOfShot(progress);
-  const reason = progress.stage === 'expired' && tone === 'warn' ? progress.reasons[0] : undefined;
+  const isExpired = progress.stage === 'expired' && tone === 'warn';
+  const isIncomplete = progress.stage === 'incomplete' && text === SHOT_STAGE_LABELS.incomplete;
+  // 是哪个镜头，这一行已经写了。
+  const reason =
+    isExpired || isIncomplete ? progress.reasons[0]?.replace(/^镜头 \d+ 的?/, '') : undefined;
   return { icon, tone, text: reason ? `${text}：${reason}` : text };
 }
 

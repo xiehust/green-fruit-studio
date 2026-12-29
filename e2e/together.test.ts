@@ -1,5 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
-import { bar, OLD, openCompare, openConfirmed } from './rescript.ts';
+import { bar, importNew, OLD, openConfirmed } from './rescript.ts';
 import { answer, choose, listedShot, openReadyShot, save } from './support.ts';
 
 /** 画布、分镜页和整集预演放在一起用：在一处做了，换到另一处看到的是新的；同时只有一处出声。 */
@@ -158,11 +158,18 @@ test('画布和分镜页都能去换剧本；换好之后两边都是新的', as
   const { episode } = await openConfirmed(page, '两边换剧本');
   await page.goto(`/episodes/${episode.id}`);
   await page.getByRole('link', { name: '换剧本', exact: true }).click();
-  await openCompare(page, OLD.replace('不进去躲一躲雨', '不进去躲一躲'));
+  // 直接打开导入的框，不用到了那一页再点一次。
+  await importNew(page, OLD.replace('不进去躲一躲雨', '不进去躲一躲'));
   await page.getByRole('button', { name: '只改了字的都照新的改（1）' }).click();
   await bar(page).getByRole('button', { name: '看看会改什么' }).click();
   await page.getByRole('button', { name: '全部改好' }).click();
   await expect(page.getByRole('button', { name: '撤销这一次' })).toBeVisible();
+  // 换上的那份不再列在可以换的里面，原来的列了出来，不用刷新。
+  const link = page.locator('.rescript-others a');
+  await expect(link).toHaveCount(1);
+  const before = await link.getAttribute('href');
+  await page.reload();
+  await expect(link).toHaveAttribute('href', before ?? '');
 
   await step(page, '画布');
   await expect(card(page, 1)).toBeVisible();
@@ -170,5 +177,7 @@ test('画布和分镜页都能去换剧本；换好之后两边都是新的', as
   await listedShot(page, 1).click();
   await expect(page.getByLabel('台词原文').first()).toHaveValue('你怎么还站在这里，不进去躲一躲？');
   await choose(page.getByRole('button', { name: '这一集的更多操作' }), '换剧本');
+  // 换过的先看记录，不挡住。
   await expect(page.getByRole('button', { name: '撤销这一次' })).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
 });

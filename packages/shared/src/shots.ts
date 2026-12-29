@@ -368,7 +368,7 @@ export interface UnrecordedLine {
 
 export interface SegmentPreview {
   /** 这一段的镜头和各自的时长，和报价是同一时刻读的。 */
-  shots: { id: string; durationMs: number }[];
+  shots: { id: string; number: number; durationMs: number }[];
   request: VideoRequest | null;
   /** 现在的定稿，先是人、后是地点。和候选放在一起比。 */
   references: SegmentReference[];

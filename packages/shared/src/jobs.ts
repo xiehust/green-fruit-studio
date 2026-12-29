@@ -537,7 +537,7 @@ export const SHOT_STAGES = [
 ] as const;
 export type ShotStage = (typeof SHOT_STAGES)[number];
 export const SHOT_STAGE_LABELS: Record<ShotStage, string> = {
-  incomplete: '没填完',
+  incomplete: '还不能生成',
   no_speech: '没配音',
   not_generated: '没生成',
   to_select: '待选用',

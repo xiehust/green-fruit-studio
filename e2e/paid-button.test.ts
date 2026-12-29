@@ -221,6 +221,133 @@ test('第一步配音时选的真的模型和方式，第二步还在，但不�
   await expect(pay).toBeDisabled();
 });
 
+/** 两个有台词的镜头，停在补齐整集的报价框。 */
+async function openTwoSpoken(page: Page, name: string) {
+  const text = `${name}。`;
+  await setStep(text, 'running');
+  const story = await openReadyShot(page, { name, text });
+  const second = await story.addShot({ text });
+  await page.goto(`/episodes/${story.episodeId}/shots`);
+  const dialog = page.getByRole('dialog', { name: '补齐整集' });
+  const pay = dialog.locator('.batch-total').getByRole('button');
+  const open = () => page.getByRole('button', { name: '补齐整集' }).click();
+  const close = () => dialog.getByRole('button', { name: '关闭' }).click();
+  /** 第一步：只配音，等它做好。 */
+  const speak = async () => {
+    await expect(pay).toHaveText('做 2 句配音，预计 0.02 元（模拟，没有花钱）');
+    await clickPaid(pay);
+    await expect(dialog.getByRole('status')).toContainText('2 个做好了', SLOW);
+  };
+  await open();
+  return { story, second, dialog, pay, open, close, speak };
+}
+
+test('第二步点过“按现在的价格”之后，关掉再开、刷新都不再停；之后别处又改了才停，“刚才”是点过的那份', async ({
+  page,
+}) => {
+  test.slow();
+  const { story, second, dialog, pay, open, close, speak } = await openTwoSpoken(
+    page,
+    '点过不再停',
+  );
+  await choose(dialog.getByLabel('视频模型'), 'MAGI-2');
+  await speak();
+  await close();
+  await open();
+  await expect(dialog).toContainText('刚才是 2 句配音，0.02 元');
+  await expect(pay).toHaveText('花 3.00 元 做 2 个视频');
+  await acceptTwice(page, pay);
+  await close();
+  await open();
+  await expect(pay).toHaveText('花 3.00 元 做 2 个视频');
+  await expect(pay).toBeEnabled();
+  await expect(accept(page)).toHaveCount(0);
+  await page.reload();
+  await open();
+  await expect(pay).toHaveText('花 3.00 元 做 2 个视频');
+  await expect(pay).toBeEnabled();
+  await close();
+
+  const { version } = await (await page.request.get(`/api/shots/${second.id}`)).json();
+  await story.send('patch', `/api/shots/${second.id}`, {
+    ...{ version, saveId: crypto.randomUUID() },
+    durationMs: 20_000,
+  });
+  await open();
+  await expect(pay).toHaveText('花 7.50 元 做 2 个视频');
+  await expect(dialog).toContainText('刚才是 2 个视频，3.00 元；现在是 2 个视频，7.50 元');
+  await expect(pay).toBeDisabled();
+});
+
+test('第一步统一选了模拟，第二步只交一部分：剩下的再打开还是模拟；都交完了才回到每段自己的', async ({
+  page,
+}) => {
+  test.slow();
+  const { story, second, dialog, pay, open, close, speak } = await openTwoSpoken(page, '分几次交');
+  for (const shotId of [story.shotId, second.id]) {
+    const { segment } = await (await page.request.get(`/api/shots/${shotId}`)).json();
+    const change = { videoModel: 'magi-2', replaces: null };
+    await story.send('post', `/api/segments/${segment.id}/video-model`, change);
+  }
+  await choose(dialog.getByLabel('视频模型'), '模拟 MAGI-2');
+  await speak();
+  await close();
+  await open();
+  await expect(pay).toHaveText('做 2 个视频，预计 3.00 元（模拟，没有花钱）');
+  await dialog.getByRole('checkbox', { name: '镜头 2' }).uncheck();
+  await clickPaid(pay);
+  await expect(dialog.getByRole('status')).toContainText('1 个任务');
+  await close();
+  await page.reload();
+  await open();
+  await expect(dialog.getByLabel('视频模型')).toContainText('模拟 MAGI-2');
+  await expect(pay).toHaveText('做 1 个视频，预计 1.50 元（模拟，没有花钱）');
+  await clickPaid(pay);
+  await expect(dialog.getByRole('status')).toContainText('1 个任务');
+  await close();
+  await open();
+  await expect(dialog.getByLabel('视频模型')).toContainText('按每段现在选的');
+});
+
+test('第一步做完不关掉，直接再看：别处加了真的镜头，也先停住说明', async ({ page }) => {
+  test.slow();
+  const { story, dialog, pay, speak } = await openTwoSpoken(page, '不关掉再看');
+  await choose(dialog.getByLabel('视频模型'), 'MAGI-2');
+  await speak();
+  await story.addShot();
+  await dialog.getByRole('button', { name: '再看还能做什么' }).click();
+  await expect(pay).toHaveText('花 4.50 元 做 3 个视频');
+  await expect(dialog).toContainText('刚才是 2 句配音，0.02 元');
+  await expect(pay).toBeDisabled();
+  await acceptTwice(page, pay);
+});
+
+test('第一步选的模型后来没有了：照样打得开，说明之后按每段自己的算，变成真的仍然先停', async ({
+  page,
+}) => {
+  test.slow();
+  const { story, dialog, pay, open, close, speak } = await openTwoSpoken(page, '模型没有了');
+  await choose(dialog.getByLabel('视频模型'), '模拟 MAGI-2');
+  await speak();
+  await close();
+  await page.evaluate(() => {
+    const stored = sessionStorage.getItem('batch-carried') ?? '';
+    sessionStorage.setItem(
+      'batch-carried',
+      stored.replace(/"videoModel":"[^"]*"/, '"videoModel":"gone"'),
+    );
+  });
+  const { segment } = await (await page.request.get(`/api/shots/${story.shotId}`)).json();
+  const change = { videoModel: 'magi-2', replaces: null };
+  await story.send('post', `/api/segments/${segment.id}/video-model`, change);
+  await page.reload();
+  await open();
+  await expect(dialog).toContainText('第一步选的视频模型已经没有了');
+  await expect(pay).toHaveText('花 1.50 元 做 2 个视频');
+  await expect(pay).toBeDisabled();
+  await acceptTwice(page, pay);
+});
+
 test('自己改了时长再去生成：价格是新的，不用再点一次；播放整集预演时，按钮还是打开的这个镜头的', async ({
   page,
 }) => {

@@ -750,6 +750,9 @@ test('以前保存的测试结果缺少后来才加的内容时，页面照常�
 
 test('一家供应商显示不出来时，别的还在，也可以重试', async ({ page }) => {
   await signIn(page);
+  // 一个模型都没有时，“拆剧本”只有去加模型的链接，没有下拉，所以先在另一家加一个。
+  const other = await createProvider(page);
+  await addModel(page, 'writer');
   const name = await createProvider(page);
   // 名称不是文字，只有显示这一家时会用到。
   await withSettings(page, (settings) => ({
@@ -762,9 +765,9 @@ test('一家供应商显示不出来时，别的还在，也可以重试', async
   await expect(page.getByRole('heading', { name: '这一页显示不出来' })).toBeVisible();
   await expect(page.getByText('Unexpected Application Error')).toBeHidden();
   await expect(provider(page, name)).toHaveCount(0);
+  await expect(provider(page, other)).toBeVisible();
   await expect(provider(page, '模拟模型')).toBeVisible();
-  // 只看这一块还在。能不能选模型，要看别的测试有没有先加过。
-  await expect(page.getByRole('region', { name: '拆剧本', exact: true })).toBeVisible();
+  await expect(purpose(page)).toBeVisible();
   await page.unroute('**/api/model-settings');
   await page.getByRole('button', { name: '重试' }).click();
   await expect(opened(page)).toHaveAccessibleName(name);

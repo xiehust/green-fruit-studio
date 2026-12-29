@@ -7,6 +7,7 @@ import { JobCard } from '../JobCard.tsx';
 import { ImageThumb } from '../MediaPlayer.tsx';
 import { describeBoth } from '../money.ts';
 import { expiredCandidate, NextSteps } from '../NextSteps.tsx';
+import { ProblemList } from '../PreviewDetails.tsx';
 import { RefreshProblem } from '../RefreshProblem.tsx';
 import { SaveSection } from '../SaveSection.tsx';
 import { CastFields, DetailFields, describeShot, MainFields } from '../ShotFields.tsx';
@@ -136,6 +137,7 @@ function ContentTab() {
   const count = jobs?.candidates.length ?? 0;
   return (
     <>
+      <Missing />
       <form
         id="content"
         tabIndex={-1}
@@ -161,6 +163,25 @@ function ContentTab() {
       <SegmentBox shot={shot} unsaved={unsaved} onChanged={reload} />
       <BlockingFields />
     </>
+  );
+}
+
+/**
+ * 写好了却还不能生成的原因，例如造型没有定稿、镜头太短：左边写着“还不能生成”，点进来停在这里，要看得到缺什么。
+ * 还没有写的一眼就看得出来，配音在台词旁边写，都不在这里说。
+ */
+function Missing() {
+  const { shot, preview } = useShot();
+  if (!preview || (shot.action === '' && shot.lines.length === 0)) return null;
+  const { problems, links } = preview;
+  const isSpeech = (text: string) =>
+    links.some((link) => link.text === text && link.kind === 'speech');
+  const missing = problems.filter((problem) => !isSpeech(problem));
+  if (missing.length === 0) return null;
+  return (
+    <div className="inspector-problem">
+      <ProblemList problems={missing} links={links} shotId={shot.id} />
+    </div>
   );
 }
 

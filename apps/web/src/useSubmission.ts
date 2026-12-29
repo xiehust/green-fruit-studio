@@ -1,5 +1,5 @@
 import type { Job } from '@green-fruit/shared';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { ApiFailure, api } from './api.ts';
 
 /** 没收到回答的那一次提交。 */
@@ -42,16 +42,25 @@ export function useSubmission(
   read: () => Promise<boolean>,
   /** 服务器收下了，不管是第一次还是再试的。 */
   onAccepted?: (requestId: string) => void,
+  /** 现在的预算和花费。变了之后，“超过预算”那句里写的数就不对了，不再显示。 */
+  budgetKey = '',
 ) {
   const [attempt, setAttempt] = useState<Attempt | null>(null);
   const [isDropped, setDropped] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
+  /** 因为超过预算没有提交时，是照着怎样的预算说的。 */
+  const [overBudgetAt, setOverBudgetAt] = useState<string | null>(null);
+  const budget = useRef(budgetKey);
+  useLayoutEffect(() => {
+    budget.current = budgetKey;
+  }, [budgetKey]);
   const landed = attempt !== null && jobs.some((job) => job.requestId === attempt.requestId);
 
   async function send(next: Omit<Attempt, 'reason'>, isAgain = false) {
     setBusy(true);
     setProblem('');
+    let isOverBudget = false;
     let unknown: Attempt | null = null;
     let refused = '';
     let accepted = false;
@@ -64,10 +73,12 @@ export function useSubmission(
       if (uncertain) unknown = { ...next, reason: message };
       // 现在选的可能已经不是那一份，所以写明说的是哪一份。
       else refused = isAgain ? `上次那一份（${next.what}）没有提交：${message}` : message;
+      isOverBudget = error.code === 'over_budget';
     }
     // 先重新读取，多半马上就知道其实成功了，不用先说“不确定”。没有读到时不能再提交，见 stale。
     await read();
     setProblem(refused);
+    setOverBudgetAt(isOverBudget ? budget.current : null);
     setAttempt(unknown);
     setDropped(false);
     setBusy(false);
@@ -97,7 +108,7 @@ export function useSubmission(
     submit: (body: object, { what, isReal }: { what: string; isReal: boolean }) =>
       send({ requestId: crypto.randomUUID(), body, what, isReal }),
     busy,
-    problem,
+    problem: overBudgetAt !== null && overBudgetAt !== budgetKey ? '' : problem,
     unconfirmed,
     /** 上一次的结果已经弄清、也给人看过了，不用再提。还没有弄清时没有作用。 */
     settle: () => {

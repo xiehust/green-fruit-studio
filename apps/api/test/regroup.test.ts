@@ -1,4 +1,11 @@
-import type { BatchQuote, Regrouped, RegroupPreview, Shot, ShotJobs } from '@green-fruit/shared';
+import type {
+  BatchQuote,
+  EpisodeProgress,
+  Regrouped,
+  RegroupPreview,
+  Shot,
+  ShotJobs,
+} from '@green-fruit/shared';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { overlap, slowly } from '../../../test/support/overlap.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
@@ -554,5 +561,28 @@ test('原来用自己部署的，分法变了之后变成官方付费：合起�
   await regroup(shots, [2]);
   expect((await preview(shots, [1, 1])).turnsReal).toEqual([
     '镜头 1 现在用自己部署的，不另外计费。改了之后用 MAGI-2，生成视频会真的花钱',
+  ]);
+});
+
+test('台词在同一段的另一个镜头里：正在配音时，两个镜头都算正在做', async () => {
+  const { shots, episode } = await newShots([5, 5], ['你来了。']);
+  await regroup(shots, [2]);
+  const read = async () => {
+    const response = await me.send('GET', `/api/episodes/${episode.id}/progress`);
+    return response.json<EpisodeProgress>().shots.map(({ stage, active }) => [stage, active]);
+  };
+  expect(await read()).toEqual([
+    ['no_speech', null],
+    ['no_speech', null],
+  ]);
+  await me.speak(shots[0]?.id ?? '');
+  expect(await read()).toEqual([
+    ['no_speech', 'busy'],
+    ['no_speech', 'busy'],
+  ]);
+  await completeJobs(studio);
+  expect(await read()).toEqual([
+    ['not_generated', null],
+    ['not_generated', null],
   ]);
 });

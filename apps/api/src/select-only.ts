@@ -61,7 +61,10 @@ export async function selectOnly(
     if (problems.length > 0) {
       const named = problems.slice(0, NAMED).join('；');
       const more = problems.length > NAMED ? `；另有 ${problems.length - NAMED} 处` : '';
-      const message = `${named}${more}。所以一个都没有选用，请看过最新的再选`;
+      // 上一次其实成功了、只是没收到回答时，别的已经选用着，不能说一个都没有。
+      const done = choices.length - left.length;
+      const rest = done > 0 ? `别的 ${done} 段已经选用了` : '所以一个都没有选用';
+      const message = `${named}${more}。${rest}，请看过最新的再选`;
       throw new ApiError(409, 'version_conflict', message);
     }
     if (left.length === 0) return;
