@@ -74,7 +74,7 @@ export const newProviderInputSchema = z.strictObject({
 export type NewProviderInput = z.input<typeof newProviderInputSchema>;
 
 const hasChanges = (input: object) => Object.keys(input).length > 2;
-/** 改接口类型、地址或鉴权方式时，要同时带上新密钥。 */
+/** 改接口类型、地址、区域或鉴权方式时，要同时带上新密钥。 */
 export const providerChangesSchema = z
   .strictObject({
     version: versionSchema,

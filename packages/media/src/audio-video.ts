@@ -4,13 +4,23 @@ import type { AudioContentType, VideoContentType } from '@green-fruit/shared';
 /** 每次调用最多这么久，避免坏文件让 FFmpeg 一直运行。 */
 const TIMEOUT_MS = 5 * 60 * 1000;
 
+/** 只传运行程序需要的环境变量，不把数据库密码和主密钥交给外部程序。 */
+const PASSED_VARIABLES = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'LD_LIBRARY_PATH'];
+const passedEnv = () =>
+  Object.fromEntries(PASSED_VARIABLES.map((name) => [name, process.env[name]]));
+
 /** 直接传参数，不经过 shell。只许读写本机文件，文件内容里写的网址不会被打开。 */
 function run(command: 'ffmpeg' | 'ffprobe', args: string[], signal?: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(
       command,
       args,
-      { timeout: TIMEOUT_MS, maxBuffer: 10 * 1024 * 1024, ...(signal ? { signal } : {}) },
+      {
+        timeout: TIMEOUT_MS,
+        maxBuffer: 10 * 1024 * 1024,
+        env: passedEnv(),
+        ...(signal ? { signal } : {}),
+      },
       (error, stdout, stderr) => {
         if (!error) return resolve(stdout);
         reject(new Error(`${command} 失败：${stderr.trim().slice(-500)}`, { cause: error }));

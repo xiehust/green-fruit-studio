@@ -13,7 +13,7 @@ export type Resolve = (
 ) => void;
 
 /** 由我们拒绝、没有发出请求内容的原因，或者一看就不是模型接口的回答。 */
-export type Refusal = 'blocked_address' | 'redirect' | 'web_page';
+export type Refusal = 'blocked_address' | 'insecure' | 'redirect' | 'web_page';
 
 export interface Connection {
   /** 用法和标准的 fetch 一样，但只连允许的地址，不跟随跳转。 */
@@ -64,6 +64,8 @@ export function openConnection({
   const connect: buildConnector.connector = (options, callback) => {
     const target = new URL(`${options.protocol}//${options.hostname}:${options.port || ''}`);
     const allowPrivate = isAllowed(target, allowedHosts);
+    // 保存地址之后，放行可能又去掉了，所以这里也要检查。
+    if (target.protocol === 'http:' && !allowPrivate) return callback(refuse('insecure'), null);
     const host = bareHost(options.hostname);
     // 直接写 IP 时不会查域名，所以单独检查。
     if (isIP(host) && !canConnect(host, allowPrivate)) {
