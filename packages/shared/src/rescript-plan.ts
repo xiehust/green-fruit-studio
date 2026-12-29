@@ -507,7 +507,17 @@ class Comparison {
     }
 
     // 台词之外的字。正好是称呼的不算，它们已经在台词里比过。
-    const narrationOf = ({ text, shape }: Paragraph, units: readonly Unit[], leads: Lead[]) =>
+    // 删掉一句之后，留在别的话后面的括号不是新加的动作。
+    const [oldAsides, newAsides] = movedAsides(
+      { paragraph: was, units: oldUnits, leads: oldLeads },
+      { paragraph: now, units: newUnits, leads: newLeads },
+    );
+    const narrationOf = (
+      { text, shape }: Paragraph,
+      units: readonly Unit[],
+      leads: Lead[],
+      asides: readonly Span[],
+    ) =>
       cut(
         text,
         units
@@ -518,14 +528,15 @@ class Comparison {
             return [...(lead?.asides ?? []), { start, end: unit.end }];
           })
           .map((span) => withQuotes(text, shape, span))
+          .concat(asides)
           .sort((a, b) => a.start - b.start),
       );
-    const narration = narrationOf(was, oldUnits, oldLeads);
+    const narration = narrationOf(was, oldUnits, oldLeads, oldAsides);
     const isSure = this.askLoose({
       ...{ old, next, parts, now, newUnits, newLeads, asLabel },
       hasNarration: narration !== '',
     });
-    const changed = narrationOf(now, newUnits, newLeads);
+    const changed = narrationOf(now, newUnits, newLeads, newAsides);
     this.compareNarration({
       old: [old],
       next: [next],
@@ -561,7 +572,8 @@ class Comparison {
   ): Lead[] {
     const { text } = paragraph;
     let isHinted = false;
-    return leadsOf(paragraph, units).map((lead, index) => {
+    const leads = leadsOf(paragraph, units);
+    return leads.map((lead, index) => {
       const unit = units[index];
       if (lead.own !== null || !unit) {
         isHinted = false;
@@ -569,7 +581,11 @@ class Comparison {
       }
       const { start, end } = unit;
       const from = units[index - 1]?.end ?? 0;
-      const until = units[index + 1]?.start ?? text.length;
+      // 引号后面的“林晚说。”可能也列成了没有人念的一处，它不是下一句话。
+      const following = units.find(
+        (one, at) => at > index && (one.line !== null || leads[at]?.own !== null),
+      );
+      const until = following?.start ?? text.length;
       const rest = /^[”」』"＂\s]{0,9}([^。！？!?…；;“「『"＂\n]*)([。！？!?…；;\n]|$)/.exec(
         text.slice(end, until),
       );
@@ -1732,6 +1748,50 @@ const toUnits = (
     ...loose.map((span) => ({ ...span, line: null, isKnown: span.isKnown ?? true })),
   ].sort(byStart);
 const byStart = (a: Span, b: Span) => a.start - b.start;
+
+/**
+ * 台词旁边的括号，有的跟着后一句算（见 leadsOf），没有后一句时才留在叙述里。所以删掉一句之后，同一个括号
+ * 会从跟着台词变成叙述。返回两边这样的括号：另一边也有，只是那时跟着台词。
+ */
+function movedAsides(old: AsideSide, next: AsideSide): [Span[], Span[]] {
+  const [a, b] = [old, next].map((side) => ({
+    all: groupAsides(side),
+    left: leftAsides(side),
+  })) as [GroupedAsides, GroupedAsides];
+  const extra = (own: GroupedAsides, other: GroupedAsides) =>
+    [...own.left].flatMap(([words, spans]) => {
+      const count = spans.length - (other.left.get(words)?.length ?? 0);
+      const isThere = (other.all.get(words)?.length ?? 0) >= (own.all.get(words)?.length ?? 0);
+      return count > 0 && isThere ? spans.slice(-count) : [];
+    });
+  return [extra(a, b), extra(b, a)];
+}
+interface AsideSide {
+  paragraph: Paragraph;
+  units: readonly Unit[];
+  leads: readonly Lead[];
+}
+interface GroupedAsides {
+  all: Map<string, Span[]>;
+  left: Map<string, Span[]>;
+}
+const groupAsides = (
+  { paragraph: { text, shape } }: AsideSide,
+  asides: readonly Span[] = shape.asides,
+) => Map.groupBy(asides, ({ start, end }) => text.slice(start + 1, end - 1).trim());
+/** 紧挨着台词、又没有跟着后一句算的。整段只剩括号时也是。只看最近的一句，括号很多时也不慢。 */
+function leftAsides(side: AsideSide) {
+  const { paragraph, units, leads } = side;
+  const { text, shape } = paragraph;
+  const taken = new Set(leads.flatMap((lead) => lead.asides.map(({ start }) => start)));
+  const isAlone = isBeside(text, shape, 0, text.length);
+  const left = shape.asides.filter((aside) => {
+    if (taken.has(aside.start)) return false;
+    const before = units.findLast(({ end }) => end <= aside.start);
+    return isAlone || (before && isBeside(text, shape, before.end, aside.start));
+  });
+  return groupAsides(side, left);
+}
 
 const isInQuotes = ({ shape }: Paragraph, span: Span) =>
   shape.quotes.some((quote) => quote.start <= span.start && span.end <= quote.end);

@@ -248,6 +248,38 @@ test('后面写着“陆沉说”的，不当成前一个称呼接着说', async
   ]);
 });
 
+test('一段里混着“谁：”和“谁说”：前面的换了人，后面写着是谁说的不跟着换；写的是别人就要主人选', async () => {
+  const mixed = (who: string, words: string) =>
+    words.startsWith('我忘') ? `${who}：${words}` : later(who, words);
+  const said: [string, string][] = [
+    ['阿栀', '我忘了。'],
+    ['阿栀', '我从来没有骗过你。'],
+  ];
+  expect(await speakIn(mixed, said, '陆沉：我忘了。“我从来没有骗过你。”阿栀说。')).toEqual([
+    ['line', '陆沉', '我忘了。'],
+  ]);
+  const found = await speakIn(mixed, said, '阿栀：我忘了。“我从来没有骗过你。”陆沉说。');
+  expect(found[0]).toEqual(['line', '阿栀', '我从来没有骗过你。', 'speaker']);
+});
+
+test('删掉一句台词：前面那句后面的括号不当成新加的动作；真的多了括号的照样列出来', async () => {
+  const pause = (who: string, words: string) =>
+    who === '阿栀' ? `${who}：${words}（停了一下）` : `${who}：“${words}”`;
+  const said: [string, string][] = [
+    ['阿栀', '我忘了。'],
+    ['陆沉', '你走吧。'],
+  ];
+  expect(await speakIn(pause, said, '阿栀：我忘了。（停了一下）')).toEqual([['line_gone']]);
+  expect(await speakIn(pause, said, '阿栀：我忘了。（转身就走）')).toEqual([
+    ['line_gone'],
+    ['action'],
+  ]);
+  // 两句换了先后，也一样。
+  expect(await speakIn(pause, said, '陆沉：“你走吧。”阿栀：我忘了。（停了一下）')).toEqual([
+    ['line_order'],
+  ]);
+});
+
 test('叙述改了：整句照抄的能照着改，主人改写过的只能自己来，一个字都不替他动', async () => {
   const change = (paragraphs: string[]) => {
     paragraphs[6] = '阿栀靠着车窗坐下。她望着窗外发呆。';
