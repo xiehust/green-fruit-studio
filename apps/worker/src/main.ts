@@ -9,7 +9,9 @@ import {
   createSimulatedSpeechVendor,
   createSimulatedVideoVendor,
 } from '@green-fruit/models/simulated';
+import { textRuntimeFromEnv } from '@green-fruit/models/text';
 import { unsaved } from './context.ts';
+import { textModelOpener } from './text-model.ts';
 import { runWorker } from './worker.ts';
 
 /** 模拟供应商排队和生成各要多久。 */
@@ -65,6 +67,11 @@ try {
       media,
       video: createSimulatedVideoVendor(vendor),
       speech: createSimulatedSpeechVendor(vendor),
+      openTextModel: textModelOpener({
+        db,
+        runtime: textRuntimeFromEnv(),
+        simulatedDelayMs: stepMs,
+      }),
     },
     pool,
     stop.signal,

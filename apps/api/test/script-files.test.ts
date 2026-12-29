@@ -1,0 +1,127 @@
+import { SAMPLE_SCRIPT, splitParagraphs } from '@green-fruit/shared';
+import { expect, test } from 'vitest';
+import { documentXml, docxOf, makeDocx, zip } from '../../../test/support/docx.ts';
+import { SCRIPTS } from '../../../test/support/scripts.ts';
+import { readScriptFile } from '../src/script-files.ts';
+
+const contentOf = async (bytes: Buffer, name: string) =>
+  (await readScriptFile(bytes, name)).content;
+
+test('docx、txt 和 md 读出来的文字和原文一样', async () => {
+  for (const text of Object.values(SCRIPTS)) {
+    expect(await contentOf(makeDocx(text), '剧本.docx')).toBe(text);
+    expect(await contentOf(Buffer.from(text), '剧本.txt')).toBe(text);
+    expect(await contentOf(Buffer.from(text), '剧本.MD')).toBe(text);
+  }
+});
+
+/** 用系统的 TextDecoder 反过来查，得到编码后的内容，不用另外的库。 */
+function encode(text: string, encoding: 'gbk' | 'big5'): Buffer {
+  const decoder = new TextDecoder(encoding);
+  const table = new Map<string, number[]>();
+  for (let high = 0x81; high <= 0xfe; high += 1) {
+    for (let low = 0x40; low <= 0xfe; low += 1) {
+      const character = decoder.decode(Uint8Array.of(high, low));
+      if ([...character].length === 1 && character !== '\ufffd' && !table.has(character)) {
+        table.set(character, [high, low]);
+      }
+    }
+  }
+  return Buffer.from(
+    [...text].flatMap((character) => {
+      const code = character.charCodeAt(0);
+      const bytes = code < 0x80 ? [code] : table.get(character);
+      if (!bytes) throw new Error(`${encoding} 里没有 ${character}`);
+      return bytes;
+    }),
+  );
+}
+
+test('txt 认得 GBK、Big5、UTF-16 和带标记的 UTF-8', async () => {
+  const text = SAMPLE_SCRIPT.text;
+  expect(await contentOf(encode(text, 'gbk'), '剧本.txt')).toBe(text);
+  const traditional = SCRIPTS.繁體 ?? '';
+  expect(await contentOf(encode(traditional, 'gbk'), '剧本.txt')).toBe(traditional);
+  expect(await contentOf(encode(traditional, 'big5'), '剧本.txt')).toBe(traditional);
+  expect(await contentOf(Buffer.from(`\ufeff${text}`), '剧本.txt')).toBe(text);
+  expect(await contentOf(Buffer.from(`\ufeff${text}`, 'utf16le'), '剧本.txt')).toBe(text);
+  const bigEndian = Buffer.from(`\ufeff${text}`, 'utf16le').swap16();
+  expect(await contentOf(bigEndian, '剧本.txt')).toBe(text);
+});
+
+test('docx：换行、制表符、修订、文本框和没有导入的内容', async () => {
+  const run = (text: string) => `<w:r><w:t>${text}</w:t></w:r>`;
+  const file = docxOf(
+    documentXml(`
+      <w:p>${run('第一行')}<w:r><w:br/></w:r>${run('第二行')}<w:r><w:tab/></w:r>${run('后面')}</w:p>
+      <w:p>${run('留下')}<w:del><w:r><w:delText>删掉</w:delText></w:r></w:del><w:moveFrom>${run('移走')}</w:moveFrom><w:ins>${run('加上')}</w:ins></w:p>
+      <w:p><mc:AlternateContent><mc:Choice><w:txbxContent><w:p>${run('文本框')}</w:p></w:txbxContent></mc:Choice><mc:Fallback><w:p>${run('文本框')}</w:p></mc:Fallback></mc:AlternateContent>${run('外面')}</w:p>
+      <w:p><w:pPr><w:numPr/></w:pPr>${run('A &amp; B &lt;C&gt;')}<w:r><w:drawing/><w:footnoteReference/></w:r></w:p>
+      <w:tbl><w:tr><w:tc><w:p>${run('格子一')}</w:p></w:tc><w:tc><w:p>${run('格子二')}</w:p></w:tc></w:tr></w:tbl>`),
+  );
+  const { content, notes } = await readScriptFile(file, '剧本.docx');
+  expect(splitParagraphs(content)).toEqual([
+    '第一行',
+    '第二行\t后面',
+    '留下加上',
+    '文本框',
+    '外面',
+    'A & B <C>',
+    '格子一',
+    '格子二',
+  ]);
+  expect(notes).toEqual(['自动编号', '图片', '脚注和尾注']);
+});
+
+test('外部实体、自定义实体和 DOCTYPE 都不收', async () => {
+  const attacks = [
+    '<!DOCTYPE w:document [<!ENTITY x SYSTEM "file:///etc/passwd">]>',
+    '<!DOCTYPE w:document SYSTEM "http://127.0.0.1:1/evil.dtd">',
+    '<!DOCTYPE w:document [<!ENTITY a "哈哈"><!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;">]>',
+  ];
+  for (const doctype of attacks) {
+    const file = docxOf(documentXml('<w:p><w:r><w:t>&x;&b;</w:t></w:r></w:p>', doctype));
+    await expect(readScriptFile(file, '剧本.docx')).rejects.toThrow('不安全的内容');
+  }
+  const unknown = docxOf(documentXml('<w:p><w:r><w:t>&x;</w:t></w:r></w:p>'));
+  await expect(readScriptFile(unknown, '剧本.docx')).rejects.toThrow('打不开');
+});
+
+test('压缩炸弹：不管有没有谎报大小，都在上限处停下', async () => {
+  const bomb = Buffer.alloc(200 * 1024 * 1024, 0x20);
+  for (const claimedSize of [bomb.length, 1000]) {
+    const file = zip([{ name: 'word/document.xml', content: bomb, claimedSize }]);
+    expect(file.length).toBeLessThan(1024 * 1024);
+    const before = process.memoryUsage().arrayBuffers;
+    await expect(readScriptFile(file, '剧本.docx')).rejects.toThrow(/太大|打不开/);
+    expect(process.memoryUsage().arrayBuffers - before).toBeLessThan(100 * 1024 * 1024);
+  }
+  const crowded = zip(
+    Array.from({ length: 6000 }, (_, index) => ({ name: `word/${index}.xml`, content: '' })),
+  );
+  await expect(readScriptFile(crowded, '剧本.docx')).rejects.toThrow('内容太多');
+});
+
+test('标签套得太深、属性太多的文件很快就被拒绝，不会卡住服务', async () => {
+  const attributes = Array.from({ length: 200_000 }, (_, index) => `a${index}="1"`).join(' ');
+  const started = performance.now();
+  for (const body of ['<w:r>'.repeat(1_000_000), `<w:p ${attributes}/>`]) {
+    const file = docxOf(documentXml(body));
+    await expect(readScriptFile(file, '剧本.docx')).rejects.toThrow('不安全的内容');
+  }
+  expect(performance.now() - started).toBeLessThan(5000);
+});
+
+test.each<[string, Buffer, string, string]>([
+  ['旧的 .doc', Buffer.from('d0cf11e0a1b11ae1', 'hex'), '剧本.doc', '另存为 .docx'],
+  ['加了密码的 docx', Buffer.from('d0cf11e0a1b11ae1', 'hex'), '剧本.docx', '加了密码'],
+  ['扩展名是 txt 的压缩包', makeDocx('雨。'), '剧本.txt', '这是压缩文件'],
+  ['内容不是 docx', Buffer.from('雨。'), '剧本.docx', '打不开'],
+  ['只有一半的 docx', makeDocx('雨。').subarray(0, 200), '剧本.docx', '打不开'],
+  ['普通的压缩包', zip([{ name: 'a.txt', content: '雨。' }]), '剧本.docx', '不是 Word 文档'],
+  ['图片', Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'), '剧本.txt', '文字编码'],
+  ['不支持的类型', Buffer.from('雨。'), '剧本.pdf', '只能导入'],
+  ['没有扩展名', Buffer.from('雨。'), '剧本', '只能导入'],
+])('打不开的文件说明原因：%s', async (_name, bytes, fileName, message) => {
+  await expect(readScriptFile(bytes, fileName)).rejects.toThrow(message);
+});

@@ -24,6 +24,8 @@ export type ApiErrorCode =
   | 'quote_changed'
   | 'not_ready'
   | 'job_moved_on'
+  | 'already_confirmed'
+  | 'unreadable_file'
   | 'disabled'
   | 'key_required'
   | 'secrets_key_missing'

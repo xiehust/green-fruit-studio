@@ -1,13 +1,18 @@
 import type { Database } from '@green-fruit/db';
-import {
-  type ApprovedSnapshot,
-  estimateSpeechMs,
-  type LineSpeechState,
-  type NameEntry,
-  type Origin,
-  type SegmentSnapshot,
+import type {
+  ApprovedSnapshot,
+  LineSpeechState,
+  NameEntry,
+  Origin,
+  SegmentSnapshot,
 } from '@green-fruit/models';
-import type { ProblemLink, Reference, Segment, Shot } from '@green-fruit/shared';
+import {
+  estimateSpeechMs,
+  type ProblemLink,
+  type Reference,
+  type Segment,
+  type Shot,
+} from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
 import { readConsistently } from './consistent-read.ts';
 import { findShot } from './episodes.ts';

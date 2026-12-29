@@ -1,7 +1,9 @@
-import type { Scenario } from '@green-fruit/shared';
+import type { KnownSettings, Scenario } from '@green-fruit/shared';
+import type { StoredTextRequest } from './breakdown-prompt.ts';
 import { MINIMAX_H3 } from './minimax-h3.ts';
 import type { SegmentSnapshot } from './snapshot.ts';
 import { SPEECH_28_HD, type SpeechModel } from './speech.ts';
+import type { TextPrice } from './text-price.ts';
 import type { VideoModel, VideoSubmission } from './video.ts';
 
 /**
@@ -36,4 +38,17 @@ export interface SpeechInput {
   voiceId: string;
   characterId: string;
   scenario: Scenario;
+}
+
+/** 拆剧本的任务提交时保存的全部内容。 */
+export interface BreakdownInput {
+  title: string;
+  paragraphs: string[];
+  /** 提交时作品里已有的角色和地点。 */
+  known: KnownSettings;
+  promptVersion: number;
+  /** 实际发出的内容，包括提示词。 */
+  request: StoredTextRequest;
+  /** 没有填单价时为 null，只记用量。 */
+  price: TextPrice | null;
 }

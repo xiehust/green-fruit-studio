@@ -1,21 +1,21 @@
 import { readdir } from 'node:fs/promises';
 import { transitions } from '@green-fruit/jobs';
-import { estimateSpeechMs } from '@green-fruit/models';
-import type {
-  Character,
-  Episode,
-  ImagePurpose,
-  Job,
-  JobStatus,
-  Reference,
-  ReferenceKind,
-  Scenario,
-  Scene,
-  SegmentPreview,
-  Shot,
-  ShotJobs,
-  Work,
-  WorkSettings,
+import {
+  type Character,
+  type Episode,
+  estimateSpeechMs,
+  type ImagePurpose,
+  type Job,
+  type JobStatus,
+  type Reference,
+  type ReferenceKind,
+  type Scenario,
+  type Scene,
+  type SegmentPreview,
+  type Shot,
+  type ShotJobs,
+  type Work,
+  type WorkSettings,
 } from '@green-fruit/shared';
 import { expect } from 'vitest';
 import { makeImage } from '../../../test/support/images.ts';

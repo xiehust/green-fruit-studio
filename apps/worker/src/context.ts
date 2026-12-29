@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Database } from '@green-fruit/db';
 import type { MediaStore } from '@green-fruit/media';
-import type { SpeechVendor, VideoVendor } from '@green-fruit/models';
+import type { SpeechVendor, TextModel, VideoVendor } from '@green-fruit/models';
 import type { Kysely, Selectable } from 'kysely';
 import pg from 'pg';
 
@@ -10,6 +10,10 @@ export interface Context {
   media: MediaStore;
   video: VideoVendor;
   speech: SpeechVendor;
+  /** 打开任务提交时选的文字模型。现在用不了时抛出 TextModelError，还没有联系供应商。 */
+  openTextModel(
+    job: Pick<JobRow, 'model' | 'model_label' | 'simulated' | 'text_model_id'>,
+  ): Promise<TextModel>;
   /** 停止时中断查询、下载和准备素材，它们之后都能重新来。已经发给供应商的请求不受它影响。 */
   signal: AbortSignal;
 }

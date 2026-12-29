@@ -33,6 +33,7 @@ function explain(job: Job, workerRunning: boolean): string {
         ? '在后台排队，还没有发给供应商。前面的提交完就轮到它。'
         : '后台任务进程没有在运行，还没有发给供应商。启动后会自动继续。';
     case 'submitting':
+      if (job.kind === 'breakdown') return '模型正在拆这一集。关掉页面不影响。';
       return job.kind === 'speech' ? '供应商正在合成。' : '正在发给供应商。';
     case 'submitted':
       if (job.cancelRequested) return '正在请供应商取消。';
@@ -108,6 +109,7 @@ export function JobCard({
         <span className={`badge ${TONES[job.status] ?? ''}`}>{jobStatusLabel(job)}</span>
         <strong>{title}</strong>
         {showShot &&
+          job.shotNumber !== null &&
           (job.shotId ? (
             <Link to={`/shots/${job.shotId}`}>镜头 {job.shotNumber}</Link>
           ) : (

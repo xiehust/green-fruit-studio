@@ -13,6 +13,8 @@ const SLOW_FILES: Record<string, number> = {
   'apps/worker/test/demo.test.ts': 37,
   'apps/worker/test/video.test.ts': 35,
   'apps/worker/test/write-back.test.ts': 16,
+  'apps/worker/test/breakdown-process.test.ts': 25,
+  'packages/shared/test/breakdown-options.test.ts': 25,
 };
 const OTHER_SECONDS = 4;
 

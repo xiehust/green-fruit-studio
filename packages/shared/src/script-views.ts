@@ -1,0 +1,129 @@
+import { z } from 'zod';
+import type { BreakdownContent, SegmentLimits } from './breakdown.ts';
+import type { BreakdownIssue, KnownSettings } from './breakdown-check.ts';
+import { type Budget, fingerprintSchema, type Job } from './jobs.ts';
+import { SCRIPT_EPISODES_MAX, type ScriptFormat } from './script.ts';
+
+/** 剧本页读到和提交的数据。 */
+
+/** 拆分几集，每集一个任务。带上看到的报价的指纹，模型或单价变了就不提交。 */
+export const breakdownSubmissionSchema = z.strictObject({
+  requestId: z.uuid(),
+  fingerprint: fingerprintSchema,
+  scriptEpisodeIds: z
+    .array(z.uuid())
+    .min(1, '请选择要拆的集')
+    .max(SCRIPT_EPISODES_MAX)
+    .refine((ids) => new Set(ids).size === ids.length, '同一集选了两次'),
+});
+
+/** 现在用哪个文字模型来拆。 */
+export interface TextModelQuote {
+  modelLabel: string;
+  /** 只按格式拆，不花钱。 */
+  simulated: boolean;
+  /** 有没有填单价。没有时只记用量，不显示金额。 */
+  priced: boolean;
+  /** 选好的模型现在用不了的原因，例如已经停用、密钥解不开。能用时为 null。 */
+  problem: string | null;
+  fingerprint: string;
+}
+
+export interface BreakdownSummary {
+  id: string;
+  createdAt: string;
+  modelLabel: string;
+  simulated: boolean;
+  version: number;
+  scenes: number;
+  shots: number;
+  /** 确认之后建好的集。还没有确认，或者那一集已经删除时为 null。 */
+  episodeId: string | null;
+}
+
+export interface ScriptEpisodeSummary {
+  id: string;
+  /** 剧本里的第几集。 */
+  order: number;
+  title: string;
+  /** 字数，不算空白。 */
+  characters: number;
+  /** 拆这一集大约要多少分。没有填单价时为 null。 */
+  estimatedCents: number | null;
+  /** 最近一次拆分任务。 */
+  job: Job | null;
+  /** 全部拆分稿，新的在前。 */
+  breakdowns: BreakdownSummary[];
+}
+
+export interface Script {
+  id: string;
+  name: string;
+  format: ScriptFormat;
+  /** 文件里没有导入的内容，例如“图片”“脚注和尾注”。 */
+  notes: string[];
+  createdAt: string;
+  createdBy: string;
+  episodes: ScriptEpisodeSummary[];
+}
+
+export interface WorkScripts {
+  work: { id: string; name: string };
+  /** 新的在前。 */
+  scripts: Script[];
+  model: TextModelQuote;
+  budget: Budget;
+  workerRunning: boolean;
+}
+
+/** 一集的原文，还没有拆的时候也能看。 */
+export interface ScriptEpisode extends ScriptEpisodeSummary {
+  work: { id: string; name: string };
+  script: { id: string; name: string; format: ScriptFormat; notes: string[] };
+  /** 第 n 段是 paragraphs[n - 1]。每段是什么用 readSource 认。 */
+  paragraphs: string[];
+  /** 全部拆分任务，新的在前。 */
+  jobs: Job[];
+  model: TextModelQuote;
+  workerRunning: boolean;
+}
+
+export interface BreakdownVersion {
+  version: number;
+  label: string;
+  at: string;
+  by: string;
+}
+
+/** 按现在的拆分稿，做完这一集大约要多少钱。 */
+export interface EpisodeEstimate {
+  cents: number;
+  parts: { label: string; cents: number }[];
+}
+
+export interface Breakdown {
+  id: string;
+  work: { id: string; name: string };
+  scriptEpisode: { id: string; order: number; title: string; scriptName: string };
+  modelLabel: string;
+  simulated: boolean;
+  createdAt: string;
+  paragraphs: string[];
+  content: BreakdownContent;
+  version: number;
+  saveId: string;
+  /** 由 checkBreakdown 得出。界面编辑时用同一个函数马上重新算，不用等保存。 */
+  issues: BreakdownIssue[];
+  /** checkBreakdown 和 groupSegments 要用的。 */
+  known: KnownSettings;
+  limits: SegmentLimits;
+  /** 模型回答里没有做好的地方，拆好之后不再变。 */
+  problems: string[];
+  estimate: EpisodeEstimate;
+  /** 确认之后不能再改。那一集删除之后，可以重新确认。 */
+  confirmed: { episodeId: string; at: string; by: string } | null;
+  /** 同一集剧本的另一份拆分稿已经确认成了哪一集。再确认会多出一集。 */
+  otherEpisodeId: string | null;
+  /** 每一版，新的在前。 */
+  history: BreakdownVersion[];
+}

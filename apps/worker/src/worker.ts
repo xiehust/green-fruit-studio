@@ -1,7 +1,8 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { transitions, WORKER_LOCK } from '@green-fruit/jobs';
-import type { VendorIdentity } from '@green-fruit/models';
+import { recoverInterrupted, transitions, WORKER_LOCK } from '@green-fruit/jobs';
+import { TextModelError, type VendorIdentity } from '@green-fruit/models';
 import type pg from 'pg';
+import { splitScript } from './breakdown.ts';
 import { type Context, type JobRow, messageOf } from './context.ts';
 import { backoff } from './results.ts';
 import { resumeSpeech, synthesize } from './speech.ts';
@@ -47,8 +48,8 @@ export async function runWorker(
     waiting = false;
     const signal = AbortSignal.any([stop, lock.lost]);
     try {
-      const interrupted = await transitions.recoverInterrupted(context.db);
-      if (interrupted > 0) console.log(`${interrupted} 个任务上次在提交途中中断，已标为状态不明`);
+      const interrupted = await recoverInterrupted(context.db);
+      if (interrupted > 0) console.log(`${interrupted} 个任务上次在提交途中中断，已标出来等人处理`);
       console.log('开始处理任务');
       await context.media.clearTemporary(new Date(Date.now() - TEMPORARY_AGE_MS));
       await processJobs({ ...context, signal }, tickMs, waitingForVendor);
@@ -107,7 +108,7 @@ async function processJobs(context: Context, tickMs: number, waiting: Waiting): 
         }
         if (Date.now() >= recoverAt) {
           recoverAt = Date.now() + RECOVER_INTERVAL_MS;
-          await transitions.recoverInterrupted(context.db, new Set(running.keys()));
+          await recoverInterrupted(context.db, new Set(running.keys()));
         }
       } catch (error) {
         console.error('读取任务失败，稍后再试', messageOf(error));
@@ -132,6 +133,15 @@ function findDue({ db }: Context, which: 'queued' | 'started', limit: number): P
 }
 
 async function handle(context: Context, job: JobRow): Promise<void> {
+  if (job.kind === 'breakdown') {
+    const model = await context.openTextModel(job).catch((error) => {
+      if (error instanceof TextModelError) return error;
+      throw error;
+    });
+    if (!(model instanceof TextModelError)) return splitScript(context, job, model);
+    await transitions.fail(context.db, job, `${model.hint}。没有提交`);
+    return;
+  }
   const vendor = context[job.kind];
   if (!isFor(vendor, job)) return refuse(context, job, vendor);
   if (job.status === 'queued') {

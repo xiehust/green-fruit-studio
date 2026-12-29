@@ -1,6 +1,13 @@
 import type { Database } from '@green-fruit/db';
 import { type AudioVideoInfo, DURATION_TOLERANCE_MS } from '@green-fruit/media';
-import { type JobStatus, jobStatusLabel, type Resolution } from '@green-fruit/shared';
+import { addUsage } from '@green-fruit/models';
+import {
+  type BreakdownContent,
+  type JobStatus,
+  jobStatusLabel,
+  type Resolution,
+  type TextTokens,
+} from '@green-fruit/shared';
 import { type Kysely, type Selectable, sql, type Transaction, type UpdateObject } from 'kysely';
 import { recordEvent } from './events.ts';
 
@@ -181,24 +188,6 @@ export const markUnknown = (db: Db, id: string, reason: string) =>
     message: `不确定供应商有没有收到：${reason}`,
     set: { problem: reason },
   });
-
-/**
- * 停在“提交中”、却没有人在处理的，都不知道结果。except 是正在处理的任务。启动时、以及之后每隔
- * 一会儿检查一次：记下“提交中”之后，如果确认没有传回来，任务就会停在那里。
- */
-export async function recoverInterrupted(
-  db: Db,
-  except: ReadonlySet<string> = new Set(),
-): Promise<number> {
-  const rows = await db
-    .selectFrom('jobs')
-    .select('id')
-    .where('status', '=', 'submitting')
-    .execute();
-  const stuck = rows.filter(({ id }) => !except.has(id));
-  for (const { id } of stuck) await markUnknown(db, id, '提交途中后台中断了');
-  return stuck.length;
-}
 
 /** 确定没有结果，也没有扣费：供应商拒绝、生成失败、审核不通过，或者素材准备不了。 */
 export const fail = (db: Db, sent: Sent, reason: string) =>
@@ -449,6 +438,129 @@ export async function insertMedia(trx: Kysely<Database>, workId: string, file: R
     })
     .execute();
 }
+
+// ---- 拆剧本 ----
+
+/** 文字模型正在回答，已经收到多少字。只用来显示进度，丢了也没有关系。 */
+export async function updateReceived(db: Db, id: string, receivedChars: number) {
+  await db
+    .updateTable('jobs')
+    .set({ received_chars: receivedChars })
+    .where('id', '=', id)
+    .where('status', '=', 'submitting')
+    .execute();
+}
+
+export interface TextAnswer {
+  /** 第几次请求。 */
+  number: number;
+  raw: string;
+  /** 不是合法 JSON 时为 undefined。 */
+  value: unknown;
+  problems: string[];
+  usage: TextTokens | null;
+}
+
+/** 收到一次回答，先原样存下并记上用量，再决定用不用、要不要重问。 */
+export async function saveAnswer(db: Db, id: string, answer: TextAnswer): Promise<void> {
+  const { number, raw, value, problems, usage } = answer;
+  await db.transaction().execute(async (trx) => {
+    const job = await trx
+      .selectFrom('jobs')
+      .select(['work_id', 'status', 'usage'])
+      .where('id', '=', id)
+      .forUpdate()
+      .executeTakeFirstOrThrow();
+    const added = await trx
+      .insertInto('job_answers')
+      .values({
+        job_id: id,
+        work_id: job.work_id,
+        number,
+        raw: storable(raw),
+        value: value === undefined ? null : JSON.stringify(value),
+        problems: JSON.stringify(problems),
+      })
+      .onConflict((conflict) => conflict.columns(['job_id', 'number']).doNothing())
+      .returning('number')
+      .executeTakeFirst();
+    // 上一次其实已经存好了，用量不能再加一遍。
+    if (!added) return;
+    const total = addUsage(job.usage as TextTokens | null, usage);
+    await trx
+      .updateTable('jobs')
+      .set({ usage: total && JSON.stringify(total), received_chars: raw.length })
+      .where('id', '=', id)
+      .execute();
+    const found =
+      value === undefined
+        ? `不能用：${problems.join('；')}`
+        : problems.length > 0
+          ? `有 ${problems.length} 处不合格`
+          : '全部合格';
+    const message = `第 ${number} 次回答${found}`;
+    await recordEvent(trx, { id, workId: job.work_id, status: job.status, message });
+  });
+}
+
+/** 数据库存不了空字符和不成对的代理项。 */
+const storable = (text: string) => text.replaceAll('\0', '').toWellFormed();
+
+/** 拆好了：按用量结算，同时建好拆分稿，都在一个事务里。 */
+export const finishBreakdown = (
+  db: Db,
+  job: { id: string; createdBy: string; scriptEpisodeId: string },
+  draft: { content: BreakdownContent; problems: string[] },
+  cents: number,
+  message: string,
+) =>
+  move(db, job.id, {
+    from: ['submitting'],
+    to: 'succeeded',
+    message,
+    set: { problem: '', cost_cents: cents, cost_state: 'settled' },
+    attach: async (trx, { workId }) => {
+      const saveId = crypto.randomUUID();
+      const { id } = await trx
+        .insertInto('breakdowns')
+        .values({
+          work_id: workId,
+          script_episode_id: job.scriptEpisodeId,
+          job_id: job.id,
+          problems: JSON.stringify(draft.problems),
+          save_id: saveId,
+          episode_id: null,
+          confirm_request_id: null,
+          confirmed_by: null,
+        })
+        .returning('id')
+        .executeTakeFirstOrThrow();
+      await trx
+        .insertInto('breakdown_versions')
+        .values({
+          breakdown_id: id,
+          work_id: workId,
+          version: 1,
+          save_id: saveId,
+          label: '拆好时的样子',
+          content: JSON.stringify(draft.content),
+          created_by: job.createdBy,
+        })
+        .execute();
+    },
+  });
+
+/** 没有拆成。cents 为 null 表示确定没有执行，没有花钱。 */
+export const failBreakdown = (db: Db, id: string, problem: string, cents: number | null) =>
+  move(db, id, {
+    from: ['submitting'],
+    to: 'failed',
+    message: cents === null ? `${problem}。没有花钱` : `${problem}。记下花费 ${yuan(cents)}`,
+    set: {
+      problem,
+      ...(cents === null ? RELEASED : { cost_cents: cents, cost_state: 'settled' }),
+    },
+  });
 
 // ---- 人的操作 ----
 
