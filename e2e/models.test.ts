@@ -1215,6 +1215,8 @@ test('整个 studio 默认的视频：新作品照它来，已有的不变；第
 test('视频模型用不了时，作品设置里的链接直接到视频那一类，还能回来', async ({ page }) => {
   await signIn(page);
   await createWork(page, unique('去设置视频'));
+  // 等这一页读完再换掉回答，不然刷新时正在读的那一次会中断。
+  await expect(page.getByLabel('默认的视频模型')).toBeVisible();
   await page.route('**/api/video-models', async (route) => {
     const response = await route.fetch();
     const models: VideoModelOption[] = await response.json();
