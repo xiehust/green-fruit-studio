@@ -28,7 +28,7 @@ export async function readBudget(db: Kysely<Database>, workId: string): Promise<
 }
 
 /**
- * 每个镜头花了多少：它自己的配音，加上它所在的生成段的视频。
+ * 每个镜头花了多少：它自己的配音，加上它所在的生成段的视频，包括合成一段或拆开之前的那些段。
  * 几个镜头合成一段时，视频的花费算在整段上，每个镜头看到的都是整段的。
  */
 export async function readSpendingByShot(
@@ -40,7 +40,10 @@ export async function readSpendingByShot(
   const rows = await readCosts(db, shots);
   for (const { id, segmentId } of shots) {
     for (const row of rows) {
-      const mine = row.kind === 'video' ? row.segment_id === segmentId : row.shot_id === id;
+      const mine =
+        row.kind === 'video'
+          ? row.segment_id === segmentId || row.retired_shots?.includes(id)
+          : row.shot_id === id;
       if (mine) add(result.get(id) ?? noSpending(), row);
     }
   }
@@ -57,22 +60,16 @@ export async function readSpendingOfShots(
 }
 
 function readCosts(db: Kysely<Database>, shots: readonly { id: string; segmentId: string }[]) {
+  const shotIds = sql<string[]>`${shots.map(({ id }) => id)}::uuid[]`;
+  const segmentIds = sql<string[]>`${[...new Set(shots.map((shot) => shot.segmentId))]}::uuid[]`;
   return db
     .selectFrom('jobs')
-    .select(['kind', 'shot_id', 'segment_id', 'simulated', 'cost_state', 'cost_cents as cents'])
-    .where((eb) =>
-      eb.or([
-        eb(
-          'shot_id',
-          'in',
-          shots.map(({ id }) => id),
-        ),
-        eb(
-          'segment_id',
-          'in',
-          shots.map(({ segmentId }) => segmentId),
-        ),
-      ]),
+    .leftJoin('segments', 'segments.id', 'jobs.segment_id')
+    .select(['jobs.kind', 'jobs.shot_id', 'jobs.segment_id', 'segments.retired_shots'])
+    .select(['jobs.simulated', 'jobs.cost_state', 'jobs.cost_cents as cents'])
+    .where(
+      sql<boolean>`(jobs.shot_id = any(${shotIds}) or jobs.segment_id = any(${segmentIds})
+        or jobs.segment_id in (select id from segments where retired_shots && ${shotIds}))`,
     )
     .execute();
 }

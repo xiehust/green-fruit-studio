@@ -29,6 +29,7 @@ export {
   videoModelId,
   videoModelOf,
 } from './registry.ts';
+export { billedSeconds, checkMerged } from './regroup.ts';
 export { scheduleLines } from './schedule.ts';
 export {
   type ApprovedSnapshot,
@@ -68,6 +69,7 @@ export {
   type MaterialFile,
   modeOf,
   NeedsPersonError,
+  NeedsTopUpError,
   type QueryContext,
   RateLimitedError,
   RejectedError,
