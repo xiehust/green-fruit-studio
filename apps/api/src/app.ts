@@ -16,6 +16,7 @@ import { batchRoutes } from './routes/batches.ts';
 import { candidateRoutes } from './routes/candidates.ts';
 import { canvasRoutes } from './routes/canvas.ts';
 import { episodeRoutes } from './routes/episodes.ts';
+import { heldJobRoutes } from './routes/held-jobs.ts';
 import { homeRoutes } from './routes/home.ts';
 import { jobRoutes } from './routes/jobs.ts';
 import { mediaRoutes } from './routes/media.ts';
@@ -135,6 +136,7 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
   jobRoutes(app, { db, media, runtime });
   batchRoutes(app, { db, runtime });
   regroupRoutes(app, { db });
+  heldJobRoutes(app, { db });
   recordingRoutes(app, { db, media });
   candidateRoutes(app, { db, runtime });
   timelineRoutes(app, { db, runtime });

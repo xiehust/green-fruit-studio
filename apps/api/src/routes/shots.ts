@@ -21,7 +21,7 @@ import { findShot } from '../episodes.ts';
 import { ApiError } from '../errors.ts';
 import { moveAfter, nextPosition } from '../ordering.ts';
 import { quoteVideo } from '../quotes.ts';
-import { lockScene, readShotIds, tidySegments } from '../regroup.ts';
+import { lockSegments, readShotIds, requireIdle, tidySegments } from '../regroup.ts';
 import { findSegment, readSegment } from '../segments.ts';
 import { requireVideoModel } from '../video-models.ts';
 import { changedByOthers } from './episodes.ts';
@@ -41,6 +41,7 @@ export function shotRoutes(
       '镜头',
       () =>
         db.transaction().execute(async (trx) => {
+          await lockSegments(trx, sceneId);
           const position = await nextPosition(trx, 'shots', sceneId);
           // 已经锁住这一场，同一个请求不会同时执行两次。先查，避免白占一个编号。
           if (await findExisting(trx)) return undefined;
@@ -107,20 +108,26 @@ export function shotRoutes(
         .select(['segment_id', 'scene_id'])
         .where('id', '=', id)
         .executeTakeFirst();
-      // 和合成一段、调序一样先锁住这一场，段里有哪些镜头才不会同时变。
-      if (shot) await lockScene(trx, shot.scene_id);
-      const segment = shot && (await readShotIds(trx, shot.segment_id));
+      if (!shot) throw new ApiError(404, 'not_found', '没有这个镜头');
+      await lockSegments(trx, shot.scene_id);
+      // 等锁的时候可能刚合成一段或拆开，所以锁住之后再看它在哪一段。
+      const now = await trx
+        .selectFrom('shots')
+        .select('segment_id')
+        .where('id', '=', id)
+        .executeTakeFirst();
+      const segmentId = now?.segment_id ?? shot.segment_id;
+      const before = await readShotIds(trx, segmentId);
+      await requireIdle(trx, segmentId, before);
       const deleted = await trx.deleteFrom('shots').where('id', '=', id).executeTakeFirst();
-      if (!shot || !segment || deleted.numDeletedRows === 0n) {
-        throw new ApiError(404, 'not_found', '没有这个镜头');
-      }
+      if (deleted.numDeletedRows === 0n) throw new ApiError(404, 'not_found', '没有这个镜头');
       // 镜头已经不在了，由所在的场记下这次改动，首页才知道刚才在做哪一集。
       await trx
         .updateTable('scenes')
         .set({ updated_at: sql<Date>`now()` })
         .where('id', '=', shot.scene_id)
         .execute();
-      await tidySegments(trx, { ...shot, before: segment });
+      await tidySegments(trx, { segment_id: segmentId, scene_id: shot.scene_id, before });
     });
     return reply.code(204).send();
   });
@@ -147,7 +154,8 @@ export function shotRoutes(
     if (videoModel) await requireVideoModel(db, runtime, videoModel);
     const { numUpdatedRows } = await db
       .updateTable('segments')
-      .set({ video_model: videoModel })
+      // 人选的，拆开时以它为准。
+      .set({ video_model: videoModel, model_from_merge: false })
       .where('id', '=', id)
       .where('retired_shots', 'is', null)
       // 重复的请求，或者别处已经选了同一个，也算成功。

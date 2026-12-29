@@ -20,6 +20,7 @@ import { Link, useLocation } from 'react-router';
 import { api } from './api.ts';
 import { formatDeadline } from './generate/ModeCards.tsx';
 import { LoadedView } from './LoadedView.tsx';
+import { heldPath } from './links.ts';
 import { MediaPlayer } from './MediaPlayer.tsx';
 import { describeCost, formatYuan } from './money.ts';
 import { Problem } from './Problems.tsx';
@@ -149,7 +150,9 @@ export function JobCard({
           {isStopped
             ? '不再等了'
             : isPaused
-              ? '已暂停'
+              ? job.confirmReasons.length > 0
+                ? '要你确认'
+                : '已暂停'
               : job.canStopWaiting
                 ? '一直没有结果'
                 : jobStatusLabel(job)}
@@ -177,6 +180,13 @@ export function JobCard({
       {isPaused && (
         <Notice tone="warning">
           <p>{job.problem}</p>
+          {job.status === 'queued' && (
+            <p>
+              <Link to={heldPath(job.workId)}>
+                {job.confirmReasons.length > 0 ? '去确认，或者取消' : '看这部作品停下的全部视频'}
+              </Link>
+            </p>
+          )}
           <ConsoleLink url={job.consoleUrl} />
         </Notice>
       )}

@@ -34,6 +34,7 @@ import { readConsistently } from '../consistent-read.ts';
 import { violatesUnique } from '../database-errors.ts';
 import { findShot } from '../episodes.ts';
 import { ApiError } from '../errors.ts';
+import { readHeldJobs } from '../held-jobs.ts';
 import { quoteSpeech, quoteVideo } from '../quotes.ts';
 import { readRetiredCandidates } from '../retired-candidates.ts';
 import { readSegment, readSegmentIn } from '../segments.ts';
@@ -56,6 +57,7 @@ export function jobRoutes(
       work: await findWork(snapshot, id),
       budget: await readBudget(snapshot, id),
       jobs: await readJobs(snapshot, { workId: id }),
+      held: await readHeld(snapshot, id),
       workerRunning: await isWorkerRunning(snapshot),
     }));
   });
@@ -291,6 +293,11 @@ export function jobRoutes(
       .execute();
     return clues.filter((clue) => !known.some((job) => job.provider_job_id === clue.providerJobId));
   });
+}
+
+async function readHeld(db: Kysely<Database>, workId: string): Promise<WorkJobs['held']> {
+  const { held } = await readHeldJobs(db, workId);
+  return held.jobs.length > 0 ? held : null;
 }
 
 const receivedParamsSchema = idParamsSchema.extend({ mediaId: z.uuid() });

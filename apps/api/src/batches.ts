@@ -633,6 +633,8 @@ async function readBatches(
     .selectFrom('jobs')
     .select((eb) => [
       'request_id as requestId',
+      // 一次提交只属于一部作品。
+      sql<string>`min(work_id::text)`.as('workId'),
       eb.fn.min('created_at').as('createdAt'),
       sql<number>`count(*)::int`.as('jobs'),
       count(sql`kind = 'speech'`).as('speech'),

@@ -119,7 +119,7 @@ const toPart = (role: MaterialFile['role'], assetId: string) => {
 };
 
 const TOP_UP =
-  'Sand.ai 账户余额不足，先停在这里，没有交上去，也没有扣费。充值之后几分钟内会自动继续；不想等可以取消';
+  'Sand.ai 账户余额不足，先停在这里，没有交上去，也没有扣费。充值之后几分钟内会自动继续；停得太久，或者内容、价格变了，会先问你。不想等可以取消';
 
 /** 建任务时的错误。4xx 都是在建任务之前拒绝的；5xx 时官方要求不要自动重发。 */
 export function submitError(answer: Answer): Error {

@@ -112,17 +112,17 @@ export interface LatestEpisode {
 }
 
 /**
- * 任务为什么停下来等人：不知道有没有扣费；付了钱没有下载好；一直查不到结果；供应商那边暂停了，
- * 例如余额不足。按要紧的先后排。
+ * 任务为什么停下来等人：不知道有没有扣费；付了钱没有下载好；一直查不到结果；余额不足停下之后又变了，
+ * 要确认才接着交；供应商那边暂停了，例如余额不足。按要紧的先后排。
  */
-export const ATTENTIONS = ['unknown', 'undelivered', 'stuck', 'paused'] as const;
+export const ATTENTIONS = ['unknown', 'undelivered', 'stuck', 'confirm', 'paused'] as const;
 export type Attention = (typeof ATTENTIONS)[number];
 
 export type HomeTodo = { work: { id: string; name: string } } & (
   | {
       /**
        * 和钱有关，等人决定：可能已经花了钱，或者一直占着预算。因为同一个原因暂停的合成一件，例如余额
-       * 不足，充值一次就都好了；job 是其中一个。
+       * 不足，充值一次就都好了；要确认才接着交的也合成一件。job 是其中一个。
        */
       kind: 'job';
       /** 合起来有几个任务。 */

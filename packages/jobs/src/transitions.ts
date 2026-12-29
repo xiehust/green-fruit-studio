@@ -3,6 +3,8 @@ import { type AudioVideoInfo, DURATION_TOLERANCE_MS } from '@green-fruit/media';
 import { addUsage } from '@green-fruit/models';
 import {
   type BreakdownContent,
+  CONFIRM_REASON_LABELS,
+  type ConfirmReason,
   type JobStatus,
   jobStatusLabel,
   type Resolution,
@@ -129,6 +131,8 @@ export const startSubmitting = (
   move(db, id, {
     from: ['queued'],
     to: 'submitting',
+    // 等着人确认的、已经要取消的，不能交。
+    onlyIf: sql<boolean>`confirm_reasons is null and cancel_requested_at is null`,
     message: '正在提交给供应商',
     set: {
       problem: '',
@@ -202,6 +206,8 @@ export async function saveProviderJobId(
       provider_job_id: providerJobId,
       claimed: false,
       provider_status: null,
+      paused_at: null,
+      confirmed_key: null,
       expires_at: expiresAt,
       overdue_at: overdueAt(expiresAt),
       resubmit_until: null,
@@ -234,7 +240,8 @@ export const markUnknown = (db: Db, id: string, reason: string) =>
     from: ['submitting'],
     to: 'unknown',
     message: `不确定供应商有没有收到：${reason}`,
-    set: { problem: reason, resubmit_until: null },
+    // 不知道收到没有，就不能再照“取消”处理，由人决定。
+    set: { problem: reason, resubmit_until: null, cancel_requested_at: null },
   });
 
 /**
@@ -257,10 +264,27 @@ export const returnToQueue = (
       vendor_account: null,
       problem: paused ? reason : `还没有提交，会自动再试：${reason}`,
       provider_status: paused ? 'paused' : null,
+      ...(paused ? { paused_at: PAUSED_AT } : {}),
       attempts: sql<number>`attempts + 1`,
       next_attempt_at: after(delayMs),
     },
   });
+
+/** 停了又试、试了又停，也从第一次停下算起。 */
+const PAUSED_AT = sql<Date>`coalesce(paused_at, now())`;
+
+/** 余额不足停下之后又变了，不自动接着交，等人确认。预算一直占着，取消才释放。 */
+export const askToConfirm = (db: Db, id: string, reasons: readonly ConfirmReason[]) => {
+  const why = reasons.map((reason) => CONFIRM_REASON_LABELS[reason]).join('，');
+  const problem = `余额不足停下之后，${why}，所以没有自动接着交，要你确认`;
+  return move(db, id, {
+    from: ['queued'],
+    to: 'queued',
+    onlyIf: sql<boolean>`paused_at is not null and confirm_reasons is null`,
+    message: problem,
+    set: { problem, confirm_reasons: [...reasons], provider_status: 'paused' },
+  });
+};
 
 /**
  * 同一个供应商其余还在排队的，也先等这么久再交：这时交上去结果一样，还会让供应商觉得太频繁。
@@ -277,10 +301,14 @@ export async function holdQueue(
     .updateTable('jobs')
     .set({
       next_attempt_at: sql<Date>`greatest(next_attempt_at, ${after(delayMs)})`,
-      ...(paused ? { problem: paused, provider_status: 'paused' as const } : {}),
+      ...(paused
+        ? { problem: paused, provider_status: 'paused' as const, paused_at: PAUSED_AT }
+        : {}),
     })
     .where('provider_id', '=', provider_id)
     .where('status', '=', 'queued')
+    // 等着人确认的，原因写的是别的。
+    .where('confirm_reasons', 'is', null)
     .where('id', '<>', id)
     .execute();
 }
@@ -291,7 +319,13 @@ export const fail = (db: Db, sent: Sent, reason: string) =>
     from: ['queued', 'submitting', 'submitted'],
     to: 'failed',
     message: `${reason}。已释放预算`,
-    set: { problem: reason, provider_status: null, resubmit_until: null, ...RELEASED },
+    set: {
+      problem: reason,
+      provider_status: null,
+      resubmit_until: null,
+      confirm_reasons: null,
+      ...RELEASED,
+    },
   });
 
 // ---- 查询 ----
@@ -786,31 +820,89 @@ export const cancelQueued = (db: Db, id: string, userId: string) =>
     from: ['queued'],
     to: 'cancelled',
     message: '提交前取消，已释放预算',
-    set: { ...RELEASED, provider_status: null },
+    set: { ...RELEASED, provider_status: null, confirm_reasons: null },
     userId,
   });
 
-/** 一次提交里还在排队的，一起取消。返回取消了几个。正在提交的不动，因为不知道供应商收到没有。 */
-export const cancelQueuedOf = (db: Db, requestId: string, userId: string): Promise<number> =>
+const CANCELLED = { ...RELEASED, provider_status: null, confirm_reasons: null } as const;
+
+/** 还在排队的一起取消，返回取消了几个。which 写明是哪些。 */
+async function cancelWhere(
+  trx: Transaction<Database>,
+  which: RawBuilder<boolean>,
+  message: string,
+  userId: string,
+): Promise<number> {
+  const rows = await trx
+    .updateTable('jobs')
+    .set({ ...CANCELLED, status: 'cancelled' })
+    .where('status', '=', 'queued')
+    .where(which)
+    .returning(['id', 'work_id'])
+    .execute();
+  await recordEvents(
+    trx,
+    rows.map(({ id, work_id }) => ({ id, workId: work_id, status: 'cancelled', message, userId })),
+  );
+  return rows.length;
+}
+
+/**
+ * 一次提交里还没有交给供应商的，一起取消。正好在提交的，不知道供应商收到没有，所以先记下：没交成、要回到
+ * 排队时就直接取消；交成了，能取消的再请供应商取消。
+ */
+export const cancelQueuedOf = (
+  db: Db,
+  requestId: string,
+  userId: string,
+): Promise<{ cancelled: number; submitting: number }> =>
   db.transaction().execute(async (trx) => {
-    const rows = await trx
+    const marked = await trx
       .updateTable('jobs')
-      .set({ ...RELEASED, provider_status: null, status: 'cancelled' })
+      .set({ cancel_requested_at: NOW })
       .where('request_id', '=', requestId)
-      .where('status', '=', 'queued')
+      .where('status', '=', 'submitting')
+      .where('cancel_requested_at', 'is', null)
       .returning(['id', 'work_id'])
       .execute();
     await recordEvents(
       trx,
-      rows.map(({ id, work_id }) => ({
+      marked.map(({ id, work_id }) => ({
         id,
         workId: work_id,
-        status: 'cancelled',
-        message: '提交前和同一批的一起取消，已释放预算',
+        status: 'submitting',
+        message: '要求取消，但正好在提交。没有交成的话就取消',
         userId,
       })),
     );
-    return rows.length;
+    const which = sql<boolean>`request_id = ${requestId}`;
+    const message = '提交前和同一批的一起取消，已释放预算';
+    const cancelled = await cancelWhere(trx, which, message, userId);
+    const { count } = await trx
+      .selectFrom('jobs')
+      .select((eb) => eb.fn.countAll<string>().as('count'))
+      .where('request_id', '=', requestId)
+      .where('status', '=', 'submitting')
+      .executeTakeFirstOrThrow();
+    return { cancelled, submitting: Number(count) };
+  });
+
+/** 因为余额不足停下的几个，一起取消。 */
+export const cancelHeld = (db: Db, workId: string, jobIds: readonly string[], userId: string) =>
+  db.transaction().execute((trx) => {
+    const which = sql<boolean>`work_id = ${workId} and id = any(${jobIds}::uuid[])
+      and provider_status = 'paused'`;
+    return cancelWhere(trx, which, '停着的时候取消，已释放预算', userId);
+  });
+
+/** 正在提交时要求过取消，结果没有交成，现在回到了排队。 */
+export const cancelUnsent = (db: Db, id: string) =>
+  move(db, id, {
+    from: ['queued'],
+    to: 'cancelled',
+    onlyIf: sql<boolean>`cancel_requested_at is not null`,
+    message: '这次没有交成，按之前的要求取消，已释放预算',
+    set: CANCELLED,
   });
 
 /** 已经在供应商那边的，记下来由后台去取消。能不能取消要看供应商有没有开始生成。 */

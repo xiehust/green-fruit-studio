@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { BatchQuote, Regrouped, RegroupPreview, Shot, ShotJobs } from '@green-fruit/shared';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
@@ -85,8 +86,8 @@ test('合成一段再拆开：候选和选用原样回来；期间留着，写�
   const before = await preview(shots, [2]);
   expect(before).toMatchObject({
     before: [{ cents: 250 }, { cents: 250 }],
-    after: [{ shots: [{ number: 1 }, { number: 2 }], seconds: 10, cents: 500 }],
-    simulated: true,
+    after: [{ shots: [{ number: 1 }, { number: 2 }], seconds: 10, cents: 500, simulated: true }],
+    turnsReal: [],
     problems: [],
     gains: [],
   });
@@ -216,7 +217,7 @@ test('站位跟着第一个镜头走；模型选得不一样时用作品默认�
   });
   expect((await preview(shots, [2])).costs).toEqual([
     '镜头 2 写的开场站位用不上了：站位只管一段开头的第一帧。拆开之后还在',
-    '各段选的视频模型不同，合起来之后用作品默认的 模拟 MiniMax H3',
+    '各段用的视频模型不同，镜头 2 现在用模拟 MAGI-2。合起来之后都用作品默认的模拟 MiniMax H3',
     '以后有一处不满意，要整段一起重做，每个候选 4.00 元',
   ]);
   await regroup(shots, [2]);
@@ -260,16 +261,142 @@ test('看过报价之后刚合成一段，旧报价一个都不提交，不会�
   expect(next.items).toMatchObject([{ shots: [{ number: 1 }, { number: 2 }], cents: 400 }]);
 });
 
-test('同时合成一段和提交视频，只有一边成', async () => {
-  for (let round = 0; round < 5; round += 1) {
-    const { shots } = await newShots([4, 4]);
-    const [first] = shots as [Shot, Shot];
-    const input = await inputFor(shots, [2]);
-    const [merged, submitted] = await Promise.all([tryRegroup(input), me.trySubmitVideo(first)]);
-    expect([merged.statusCode === 200, submitted.statusCode === 201]).not.toEqual([true, true]);
-    expect([merged.statusCode === 200, submitted.statusCode === 201]).toContain(true);
-    await completeJobs(studio);
+test('各自选过的模型，合成一段再拆开之后都恢复；合着的时候又选过的，以后来选的为准', async () => {
+  const { shots } = await newShots([5, 5, 5]);
+  const [first, second] = shots as [Shot, Shot];
+  const choose = async (shot: Shot, videoModel: string | null) => {
+    const { segment } = await me.readShot(shot.id);
+    const body = { videoModel, replaces: segment.videoModel };
+    await me.post(`/api/segments/${segment.id}/video-model`, body);
+  };
+  const modelsNow = async () => (await now(shots)).map(({ segment }) => segment.videoModel);
+  const own = [null, 'simulated:magi-2', 'simulated:MiniMax-H3'];
+  await choose(second, 'simulated:magi-2');
+  await choose(shots[2] as Shot, 'simulated:MiniMax-H3');
+  expect(await modelsNow()).toEqual(own);
+  const prices = (await preview(shots.slice(0, 2), [2])).before.map(({ cents }) => cents);
+
+  // 一次合三个，也可以先合两个再加一个；怎么拆都回到各自选的。
+  await regroup(shots, [3]);
+  expect(await modelsNow()).toEqual([null, null, null]);
+  const back = await preview(shots, [1, 1, 1]);
+  expect(back.after.map(({ modelLabel }) => modelLabel)).toEqual([
+    '模拟 MiniMax H3',
+    '模拟 MAGI-2',
+    '模拟 MiniMax H3',
+  ]);
+  expect(back.costs.join()).toContain('镜头 2 用模拟 MAGI-2');
+  await regroup(shots, [1, 1, 1]);
+  expect(await modelsNow()).toEqual(own);
+  await regroup(shots, [2, 1]);
+  await regroup(shots, [3]);
+  await regroup(shots, [2, 1]);
+  await regroup(shots, [1, 1, 1]);
+  expect(await modelsNow()).toEqual(own);
+  expect((await preview(shots.slice(0, 2), [2])).before.map(({ cents }) => cents)).toEqual(prices);
+
+  await regroup(shots, [2, 1]);
+  await choose(first, 'simulated:MiniMax-H3');
+  expect((await preview(shots.slice(0, 2), [1, 1])).costs.join()).toContain(
+    '镜头 2 以前用模拟 MAGI-2，合成一段之后又选了模拟 MiniMax H3，拆开之后用后来选的',
+  );
+  await regroup(shots.slice(0, 2), [1, 1]);
+  expect((await modelsNow()).slice(0, 2)).toEqual(['simulated:MiniMax-H3', 'simulated:MiniMax-H3']);
+});
+
+/** 让这种写入多花半秒，执行期间另一边一定碰得上。 */
+async function slowly<T>(when: string, act: () => Promise<T>): Promise<T> {
+  await studio.pool.query(`create function test_slow() returns trigger language plpgsql as
+    $$ begin perform pg_sleep(0.5); if tg_op = 'DELETE' then return old; end if; return new; end $$`);
+  await studio.pool.query(
+    `create trigger test_slow before ${when} for each row execute function test_slow()`,
+  );
+  try {
+    return await act();
+  } finally {
+    await studio.pool.query('drop function test_slow cascade');
   }
+}
+/** 先开始 one，它写到一半时再开始 two。 */
+async function overlap<A, B>(one: () => Promise<A>, two: () => Promise<B>): Promise<[A, B]> {
+  const first = one();
+  await sleep(200);
+  return Promise.all([first, two()]);
+}
+
+test('提交视频时，正好在合成一段、拆开或者删掉镜头：后到的等先到的做完，不会两边都成', async () => {
+  const merged = await newShots([4, 4]);
+  const [first] = merged.shots as [Shot];
+  const merge = await inputFor(merged.shots, [2]);
+  const [done, late] = await slowly('insert on segments', () =>
+    overlap(
+      () => tryRegroup(merge),
+      () => me.trySubmitVideo(first),
+    ),
+  );
+  expect([done.statusCode, late.statusCode]).toEqual([200, 409]);
+
+  const split = await inputFor(merged.shots, [1, 1]);
+  const whole = await me.readShot(first.id);
+  const [parted, lateWhole] = await slowly('update of segment_id on shots', () =>
+    overlap(
+      () => tryRegroup(split),
+      () => me.trySubmitVideo(whole),
+    ),
+  );
+  expect([parted.statusCode, lateWhole.statusCode]).toEqual([200, 409]);
+
+  await regroup(merged.shots, [2]);
+  const pair = await me.readShot(first.id);
+  const [removed, lateRemoved] = await slowly('delete on shots', () =>
+    overlap(
+      () => me.send('DELETE', `/api/shots/${merged.shots[1]?.id}`),
+      () => me.trySubmitVideo(pair),
+    ),
+  );
+  expect([removed.statusCode, lateRemoved.statusCode]).toEqual([204, 409]);
+  expect((await me.shotJobs(first.id)).jobs).toEqual([]);
+});
+
+test('合成一段、拆开或者删掉镜头时，正好在提交视频：后到的不成，写明在生成', async () => {
+  const { shots } = await newShots([4, 4]);
+  const [first, second] = shots as [Shot, Shot];
+  const during = async (act: () => ReturnType<typeof tryRegroup>) => {
+    const shot = await me.readShot(first.id);
+    const [submitted, late] = await slowly('insert on jobs', () =>
+      overlap(() => me.trySubmitVideo(shot), act),
+    );
+    expect([submitted.statusCode, late.statusCode]).toEqual([201, 409]);
+    expect(late.json().message).toContain('正在生成视频');
+    await completeJobs(studio);
+  };
+  const merge = await inputFor(shots, [2]);
+  await during(() => tryRegroup(merge));
+  await regroup(shots, [2]);
+  const split = await inputFor(shots, [1, 1]);
+  await during(() => tryRegroup(split));
+  await during(() => me.send('DELETE', `/api/shots/${second.id}`));
+  expect(await partsOf(shots)).toEqual(['1,2']);
+});
+
+test('合着的一段正在生成时不能删镜头；有了结果再删，剩下的镜头以前的候选还能选', async () => {
+  const { shots } = await newShots([4, 4]);
+  const [first, second] = shots as [Shot, Shot];
+  const [made] = (await generate(first)).candidates;
+  await regroup(shots, [2]);
+  await me.submitVideo(await me.readShot(first.id));
+  const remove = () => me.send('DELETE', `/api/shots/${second.id}`);
+  const refused = await remove();
+  expect([refused.statusCode, refused.json().message]).toEqual([
+    409,
+    expect.stringContaining('正在生成视频'),
+  ]);
+  await completeJobs(studio);
+  expect((await remove()).statusCode).toBe(204);
+  const { candidates } = await me.shotJobs(first.id);
+  expect(candidates).toMatchObject([{ jobId: made?.jobId }]);
+  const at = await me.readShot(first.id);
+  expect((await select(at.segment.id, made?.jobId ?? '')).statusCode).toBeLessThan(300);
 });
 
 test('同一段里别的镜头缺配音，指给那个镜头；花费和记录在每个镜头都看得到，拆开之后也是', async () => {

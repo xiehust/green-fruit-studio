@@ -215,6 +215,7 @@ export interface JobResult {
 
 export interface Job {
   id: string;
+  workId: string;
   /** 是哪一次提交的。没收到回答时，用它认出上一次其实成功了。 */
   requestId: string;
   kind: JobKind;
@@ -243,6 +244,8 @@ export interface Job {
    * 只能按“已经扣费”；以后有了结果，接着查时会按实际用量重新结算。
    */
   mayStillCharge: boolean;
+  /** 余额不足停下之后又变了，要人确认才接着交。不用确认时为空。 */
+  confirmReasons: ConfirmReason[];
   /** 由人结束的，不是供应商给了结论。 */
   stopped: boolean;
   /** 编号是人填的，可能填错。 */
@@ -512,11 +515,53 @@ export interface WorkJobs {
   work: { id: string; name: string };
   budget: Budget;
   jobs: Job[];
+  /** 余额不足停下的。没有时为 null。 */
+  held: HeldJobs | null;
   workerRunning: boolean;
 }
 
 export const spentCents = ({ reservedCents, settledCents }: Spending) =>
   reservedCents + settledCents;
+
+/** 余额不足停下的任务，为什么不能自动接着交：停太久，内容或价格和提交时不一样。 */
+export const CONFIRM_REASONS = ['waited', 'content', 'price'] as const;
+export type ConfirmReason = (typeof CONFIRM_REASONS)[number];
+export const CONFIRM_REASON_LABELS: Record<ConfirmReason, string> = {
+  waited: '停了超过 24 小时',
+  content: '内容和提交时不一样了',
+  price: '价格和提交时不一样了',
+};
+/** 停了这么久之后，充值了也不自动交。 */
+export const HELD_HOURS_MAX = 24;
+
+/** 因为余额不足，停在队里、还没有交给供应商的一个视频。 */
+export interface HeldJob {
+  id: string;
+  shotId: string | null;
+  shotNumbers: number[];
+  modelLabel: string;
+  mode: VideoMode | null;
+  pausedAt: string;
+  /** 现在占用的，也就是主人确认过的。 */
+  reservedCents: number;
+  /** 按现在的单价要多少。 */
+  cents: number;
+  /** 为空时，充值之后会自动接着交。 */
+  reasons: ConfirmReason[];
+}
+/** 一部作品里停下的任务，按先后。 */
+export interface HeldJobs {
+  jobs: HeldJob[];
+  /** 要人确认的一共多少钱。 */
+  confirmCents: number;
+  /** 确认时带上，证明看到的就是这些。没有要确认的时为 null。 */
+  fingerprint: string | null;
+}
+export const heldConfirmationSchema = z.strictObject({ fingerprint: fingerprintSchema });
+/** 取消停下的几个。只取消还没有交的。 */
+export const heldCancellationSchema = z.strictObject({
+  jobIds: z.array(z.uuid()).min(1).max(1000),
+});
 
 /** 供应商任务列表里的一条，帮人判断“状态不明”的任务是不是它。没有提示词，所以不自动认领。 */
 export interface VendorClue {

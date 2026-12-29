@@ -28,12 +28,15 @@ export function positionPath(workId: string, position: WorkPosition): string | n
 export const jobPath = (workId: string, job: { id: string; shotId: string | null }) =>
   `${job.shotId ? `/shots/${job.shotId}` : `/works/${workId}/jobs`}#job-${job.id}`;
 
+/** 余额不足停下的几个，一起确认或者取消。 */
+export const heldPath = (workId: string) => `/works/${workId}/jobs#held`;
+
 /** 去哪里处理。为 null 时打开导入对话框。 */
 export function todoPath(todo: HomeTodo): string | null {
   const workId = todo.work.id;
   switch (todo.kind) {
     case 'job':
-      return jobPath(workId, todo.job);
+      return todo.why === 'confirm' ? heldPath(workId) : jobPath(workId, todo.job);
     case 'breakdown_failed':
     case 'breakdown':
       return scriptPath(workId, todo.scriptEpisode.id);

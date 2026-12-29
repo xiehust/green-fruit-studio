@@ -73,11 +73,20 @@ function Content({
   }, [read]);
   if (failure) return <LoadFailure failure={failure} reload={() => void read()} />;
   if (!preview) return <p className="loading">正在看会有什么变化…</p>;
-  const { problems, costs, gains } = preview;
+  const { problems, turnsReal, costs, gains } = preview;
   const isMerging = preview.after.length < preview.before.length;
   return (
     <div className="stack regroup">
       <Prices preview={preview} />
+      {turnsReal.length > 0 && (
+        <Notice tone="warning" label="会变成真的花钱">
+          {turnsReal.map((text) => (
+            <p key={text}>
+              <strong>{text}</strong>
+            </p>
+          ))}
+        </Notice>
+      )}
       {problems.length > 0 && (
         <Notice tone="warning">
           <p>
@@ -131,9 +140,25 @@ function Content({
 
 const sumOf = (parts: readonly RegroupedPart[]) => parts.reduce((sum, { cents }) => sum + cents, 0);
 
-function Prices({ preview }: { preview: RegroupPreview }) {
-  const { before, after, simulated, modelLabel } = preview;
+/** 模拟的和真实的分开写，不加在一起。 */
+const describeSum = (parts: readonly RegroupedPart[]) =>
+  [false, true]
+    .map((simulated) => ({ simulated, parts: parts.filter((one) => one.simulated === simulated) }))
+    .filter((one) => one.parts.length > 0)
+    .map((one) => formatPrice(sumOf(one.parts), one.simulated));
+
+function Prices({ preview: { before, after } }: { preview: RegroupPreview }) {
+  const all = [...before, ...after];
+  const labels = new Set(all.map(({ modelLabel }) => modelLabel));
+  const isMixed = new Set(all.map(({ simulated }) => simulated)).size > 1;
   const saved = sumOf(before) - sumOf(after);
+  const compared = isMixed
+    ? '有的是模拟、有的真的花钱，不能比较省不省。'
+    : saved > 0
+      ? `每轮省 ${formatYuan(saved)}。`
+      : saved < 0
+        ? `每轮多花 ${formatYuan(-saved)}。`
+        : '价格一样，不省钱。';
   return (
     <>
       <table className="table regroup-prices">
@@ -152,27 +177,26 @@ function Prices({ preview }: { preview: RegroupPreview }) {
             <tr key={label}>
               <td>{label}</td>
               <td>
-                {parts.map(({ shots, seconds, cents }) => (
+                {parts.map(({ shots, seconds, cents, modelLabel }) => (
                   <p key={shots[0]?.id}>
                     {shotsLabel(shots)}：{seconds} 秒，{formatYuan(cents)}
+                    {labels.size > 1 && <span className="muted">，{modelLabel}</span>}
                   </p>
                 ))}
               </td>
-              <td className="nowrap">{formatPrice(sumOf(parts), simulated)}</td>
+              <td className="nowrap">
+                {describeSum(parts).map((text) => (
+                  <p key={text}>{text}</p>
+                ))}
+              </td>
             </tr>
           ))}
         </tbody>
       </table>
       <p>
-        <strong>
-          {saved > 0
-            ? `每轮省 ${formatYuan(saved)}。`
-            : saved < 0
-              ? `每轮多花 ${formatYuan(-saved)}。`
-              : '价格一样，不省钱。'}
-        </strong>
+        <strong>{compared}</strong>
         <span className="muted">
-          {modelLabel && `按 ${modelLabel} 算，`}这一步本身不花钱，也不会自动生成。
+          {labels.size === 1 && `按 ${[...labels][0]} 算，`}这一步本身不花钱，也不会自动生成。
         </span>
       </p>
     </>

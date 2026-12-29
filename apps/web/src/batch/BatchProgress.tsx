@@ -1,8 +1,10 @@
 import type { BatchCancellation, BatchProgress } from '@green-fruit/shared';
 import { CircleX } from 'lucide-react';
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { api } from '../api.ts';
 import { LoadedView } from '../LoadedView.tsx';
+import { heldPath } from '../links.ts';
 import { formatPrice } from '../money.ts';
 import { Problem } from '../Problems.tsx';
 import { RefreshProblem } from '../RefreshProblem.tsx';
@@ -75,7 +77,7 @@ export function CancelBatch({
 }) {
   const { run, busy, problem } = useAction();
   const [done, setDone] = useState<BatchCancellation | null>(null);
-  const { requestId, queued, problem: stuck, simulated } = batch;
+  const { requestId, workId, queued, problem: stuck, simulated } = batch;
   const cancel = () =>
     run('取消', async () => {
       try {
@@ -89,12 +91,20 @@ export function CancelBatch({
       {queued > 0 && stuck && (
         <Notice tone="warning">
           <p>{stuck}</p>
+          {/* 只有真实的会因为余额不足停下，模拟的没有要确认的。 */}
+          {!simulated && (
+            <p>
+              <Link to={heldPath(workId)}>看停下的几个</Link>
+            </p>
+          )}
         </Notice>
       )}
       <Problem text={problem} />
       {done && (
         <p role="status">
           取消了 {done.cancelled} 个，预算已经释放。
+          {done.submitting > 0 &&
+            `有 ${done.submitting} 个正好在提交，没有交成的话也会取消；已经交成的不能取消，会照常生成。`}
           {done.submitted > 0 && `另外 ${done.submitted} 个已经提交，不能在这里取消。`}
           现在占用和花掉的是 {formatPrice(done.progress.costCents, simulated)}。
         </p>
