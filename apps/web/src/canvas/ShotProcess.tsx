@@ -46,13 +46,21 @@ export function ShotProcess({
 }) {
   const { shot, jobs } = useShot();
   return (
-    <>
+    // biome-ignore lint/a11y/noStaticElementInteractions: 按键都来自里面的按钮，这里只是统一处理
+    <div
+      className="canvas-process-body"
+      onKeyDown={(event) => {
+        if (event.key !== 'Escape' || event.defaultPrevented) return;
+        event.preventDefault();
+        onClose();
+      }}
+    >
       <header className="canvas-process-header">
         <h3>镜头 {shot.number} 的制作过程</h3>
         <IconButton icon={X} label="收起制作过程" size="small" onClick={onClose} />
       </header>
       {jobs ? <Steps landscape={landscape} onShowPanel={onShowPanel} /> : <NotRead />}
-    </>
+    </div>
   );
 }
 
@@ -79,7 +87,12 @@ function Steps({ landscape, onShowPanel }: { landscape: boolean; onShowPanel: ()
       <div className="canvas-process-steps">
         {shot.lines.length > 0 && (
           <>
-            <Step icon={Mic} title="配音" note={spokenMs > 0 && `${seconds(spokenMs)} 秒`}>
+            <Step
+              icon={Mic}
+              title="配音"
+              of={shot.number}
+              note={spokenMs > 0 && `${seconds(spokenMs)} 秒`}
+            >
               {/* biome-ignore lint/a11y/noNoninteractiveTabindex: 台词多时要能用键盘滚动 */}
               <ul className="canvas-lines nowheel nodrag" tabIndex={0} aria-label="台词的配音">
                 {shot.lines.map((line) => (
@@ -97,7 +110,12 @@ function Steps({ landscape, onShowPanel }: { landscape: boolean; onShowPanel: ()
             <ArrowRight size={16} className="canvas-process-arrow" aria-hidden />
           </>
         )}
-        <Step icon={Video} title="候选" note={describeCandidates(jobs, running.length)}>
+        <Step
+          icon={Video}
+          title="候选"
+          of={shot.number}
+          note={describeCandidates(jobs, running.length)}
+        >
           <ul className={classes('canvas-candidates nowheel nodrag', landscape && 'landscape')}>
             {jobs.candidates.map((candidate) => (
               <CandidateTile
@@ -124,6 +142,26 @@ function Steps({ landscape, onShowPanel }: { landscape: boolean; onShowPanel: ()
   );
 }
 
+/**
+ * 移到看不见的地方就停下：看不见的还在响，人找不到从哪里关。返回的 ref 放在正在放的那一个上。
+ */
+function useStopUnseen<E extends HTMLElement>(isPlaying: boolean, onStop: () => void) {
+  const place = useRef<E>(null);
+  const stop = useRef(onStop);
+  useEffect(() => {
+    stop.current = onStop;
+  });
+  useEffect(() => {
+    if (!isPlaying || !place.current) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry && !entry.isIntersecting) stop.current();
+    });
+    observer.observe(place.current);
+    return () => observer.disconnect();
+  }, [isPlaying]);
+  return place;
+}
+
 function describeCandidates({ candidates, selection }: ShotJobs, running: number) {
   if (running > 0) return `${running} 个正在做`;
   if (candidates.length === 0) return '还没有';
@@ -133,16 +171,19 @@ function describeCandidates({ candidates, selection }: ShotJobs, running: number
 function Step({
   icon: Icon,
   title,
+  of,
   note,
   children,
 }: {
   icon: LucideIcon;
   title: string;
+  /** 哪个镜头的。右边也有一块叫“配音”，读屏软件要分得清。 */
+  of: number;
   note: ReactNode;
   children: ReactNode;
 }) {
   return (
-    <section className="canvas-process-step" aria-label={title}>
+    <section className="canvas-process-step" aria-label={`镜头 ${of} 的${title}`}>
       <h4>
         <Icon size={13} strokeWidth={2.1} aria-hidden />
         {title}
@@ -175,8 +216,9 @@ function Line({
       : speech?.take
         ? `${seconds(current.result.durationMs)} 秒`
         : '可能过期';
+  const place = useStopUnseen<HTMLLIElement>(isPlaying, () => onPlay(false));
   return (
-    <li>
+    <li ref={place}>
       {current ? (
         <IconButton
           icon={isPlaying ? Pause : Play}
@@ -225,14 +267,14 @@ function CandidateTile({
   onPlay: (on: boolean) => void;
   onChoose: () => void;
 }) {
-  const tile = useRef<HTMLLIElement>(null);
+  const tile = useStopUnseen<HTMLLIElement>(isPlaying, () => onPlay(false));
   // 选用的可能排在后面，先露出来。只动这一条，不带着画布滚。
   useEffect(() => {
     const own = tile.current;
     const list = own?.parentElement;
     if (!isSelected || !own || !list) return;
     list.scrollLeft = own.offsetLeft - (list.clientWidth - own.offsetWidth) / 2;
-  }, [isSelected]);
+  }, [isSelected, tile]);
   return (
     <li ref={tile} className={classes('canvas-candidate', isSelected && 'selected')}>
       <div className="canvas-candidate-picture">

@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { api, onWrite } from '../api.ts';
 import { BatchDialog } from '../batch/BatchDialog.tsx';
 import { shotsLabel } from '../batch/words.ts';
@@ -79,13 +79,17 @@ function Canvas({ loaded, url }: { loaded: EpisodeCanvas; url: string }) {
   const selection = findSelection(latest, target);
   const select = useCallback(
     (next: Target, expand = false) => {
-      setExpanded(expand);
-      void setParams(next ? { [next.kind]: next.id } : {}, { replace: true });
+      const state: ViewState = { isExpanded: expand };
+      void setParams(next ? { [next.kind]: next.id } : {}, { replace: true, state });
     },
     [setParams],
   );
-  /** 选中的镜头下面，制作过程有没有展开。从别的页面带着镜头过来时，直接展开。 */
-  const [isExpanded, setExpanded] = useState(target?.kind === 'shot');
+  /**
+   * 选中的镜头下面，制作过程有没有展开。从别的页面带着镜头过来时，直接展开。和选中的一起记在地址那一条
+   * 里：有没保存的内容、问过之后留在这里时，两样都不变。
+   */
+  const { state } = useLocation() as { state: ViewState | null };
+  const isExpanded = target?.kind === 'shot' && (state?.isExpanded ?? true);
   const selectedShotId = selection?.kind === 'shot' ? selection.shot.id : null;
   /** 画布上给制作过程留的位置，内容由右边一栏放进去，两边是同一份。 */
   const [slot, setSlot] = useState<HTMLElement | null>(null);
@@ -105,7 +109,8 @@ function Canvas({ loaded, url }: { loaded: EpisodeCanvas; url: string }) {
     clear();
     flushSync(() => setPanelOpen(true));
     if (shotId === selectedShotId) moveTo(document.getElementById(SEGMENT_BOX));
-    void navigate(`${canvasPath(episode.id, shotId)}#${SEGMENT_BOX}`, { replace: true });
+    const to = `${canvasPath(episode.id, shotId)}#${SEGMENT_BOX}`;
+    void navigate(to, { replace: true, state });
   };
   const isEmpty = episode.scenes.length === 0;
   return (
@@ -141,7 +146,7 @@ function Canvas({ loaded, url }: { loaded: EpisodeCanvas; url: string }) {
         <div className="canvas-notices">
           <RefreshProblem problem={problem} refresh={refresh} />
           <Problem text={moveProblem} />
-          {blocked && <Blocked plan={blocked} onSplit={goSplit} />}
+          {blocked && <Blocked plan={blocked} selectedId={selectedShotId} onSplit={goSplit} />}
         </div>
         {!isPanelOpen && (
           <div className="canvas-reopen">
@@ -161,7 +166,12 @@ function Canvas({ loaded, url }: { loaded: EpisodeCanvas; url: string }) {
         selection={selection}
         slot={isExpanded ? slot : null}
         onSelect={select}
-        onCollapseProcess={() => setExpanded(false)}
+        onCollapseProcess={() => {
+          select(target);
+          // 焦点原来在里面，回到这个镜头上，接着按方向键就能走。
+          const card = document.querySelector<HTMLElement>(`[data-shot="${selectedShotId}"]`);
+          card?.focus({ preventScroll: true });
+        }}
         onOpenChange={setPanelOpen}
       />
       <Drawer
@@ -218,23 +228,30 @@ function useMove({ episode }: EpisodeCanvas) {
   };
   return { move, problem, blocked, clear: () => setBlocked(null) };
 }
+/** 跟着地址一起记的，刷新之后还在。 */
+interface ViewState {
+  isExpanded: boolean;
+}
 type BlockedPlan = Extract<MovePlan, { kind: 'blocked' }>;
 
 /** 合成一段的镜头不能隔开。写明怎么办，可以直接去拆开。 */
 function Blocked({
   plan: { reason, together },
+  selectedId,
   onSplit,
 }: {
   plan: BlockedPlan;
+  selectedId: string | null;
   onSplit: (shotId: string) => void;
 }) {
-  const [first] = together;
+  // 已经在其中一个上面，就不用换，写到一半的也不用问。
+  const from = together.find(({ id }) => id === selectedId) ?? together[0];
   return (
     <Notice tone="error">
       <p>{reason}。</p>
-      {first && (
+      {from && (
         <div className="actions">
-          <Button size="small" icon={Scissors} onClick={() => onSplit(first.id)}>
+          <Button size="small" icon={Scissors} onClick={() => onSplit(from.id)}>
             去拆开{shotsLabel(together)}
           </Button>
         </div>

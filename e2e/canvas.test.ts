@@ -380,6 +380,13 @@ test('点开镜头看制作过程：听配音、看候选、选用；右边和�
   expect(submitted).toBe(1);
   await steps.getByRole('button', { name: '收起制作过程' }).click();
   await expect(process(page)).toHaveCount(0);
+  // 焦点回到镜头上。从里面按 Esc 也一样。
+  await expect(card(page, 1)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await steps.getByRole('button', { name: '再出几个' }).focus();
+  await page.keyboard.press('Escape');
+  await expect(process(page)).toHaveCount(0);
+  await expect(card(page, 1)).toBeFocused();
   await expect(selected(page)).toHaveCount(1);
 });
 
@@ -393,11 +400,13 @@ test('右边写到一半时换镜头、点定稿、不选，都先问；留下�
   await card(page, 3).click();
   await answer(page, '有未保存的修改', '留在这里');
   await expect(selected(page)).toHaveAccessibleName(/^镜头 2\b/);
+  await expect(process(page)).toContainText('镜头 2 的制作过程');
   await expect(action).toHaveValue('写到一半的动作');
   await board(page)
     .getByRole('button', { name: /^旧站台/ })
     .click();
   await answer(page, '有未保存的修改', '留在这里');
+  await expect(process(page)).toContainText('镜头 2 的制作过程');
   await page.getByRole('button', { name: '收起右边一栏' }).click();
   await expect(action).toBeHidden();
   await page.getByRole('button', { name: '展开右边一栏' }).click();
@@ -428,6 +437,75 @@ test('补齐一场和整集：按钮上写着多少钱，和报价框里的一�
   await expect(card(page, 3)).toContainText('正在生成');
   await expect(scene).toContainText('3 待处理', SLOW);
   await expect(whole).toHaveCount(0);
+});
+
+test('没有读到报价时，补齐的按钮还在，只是不写金额，照样能打开', async ({ page }) => {
+  await page.route('**/api/batches/quote', (route) => route.abort());
+  await openCanvas(page, '没有报价', 1);
+  const whole = board(page).getByRole('button', { name: /^补齐整集/ });
+  await expect(whole).toHaveText('补齐整集');
+  await expect(board(page).getByRole('button', { name: /^补齐\s*第 1 场/ })).toBeVisible();
+  await page.unroute('**/api/batches/quote');
+  await whole.click();
+  await expect(page.getByRole('dialog', { name: '补齐整集' })).toContainText('预计 5.00 元');
+  await page.keyboard.press('Escape');
+  await comeBack(page);
+  await expect(whole).toHaveText('补齐整集 · 5.00 元（模拟）');
+});
+
+test('双击下面几行的镜头也去分镜页，不会点到别处', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { url } = await openCanvas(page, '双击下面', 14);
+  for (const number of [8, 11]) {
+    const box = await card(page, number).boundingBox();
+    if (!box) throw new Error('看不见这个镜头');
+    const at = [box.x + 40, box.y + Math.min(20, box.height / 2)] as const;
+    await page.mouse.click(...at);
+    // 人的双击没有那么快。
+    await page.waitForTimeout(200);
+    await page.mouse.click(...at, { clickCount: 2 });
+    await expect(page.getByRole('heading', { level: 1, name: `镜头 ${number}` })).toBeVisible();
+    // 回来时停在这个镜头，展开的制作过程也看得全。
+    await page.goBack();
+    await expect(process(page)).toBeInViewport({ ratio: 0.99 });
+    await page.goto(url);
+    await expect(card(page, 1)).toBeInViewport({ ratio: 0.99 });
+  }
+});
+
+test('制作过程和整集预演不会一起出声；移到看不见的地方就停下；从下一步过来直接展开', async ({
+  page,
+}) => {
+  test.slow();
+  await page.setViewportSize({ width: 1280, height: 640 });
+  const canvas = await openCanvas(page, '一起出声', 12);
+  await produce(page, canvas, 1);
+  await page.reload();
+  await page.getByRole('button', { name: /1 个镜头等你选候选/ }).click();
+  const steps = process(page);
+  const candidate = steps.locator('video');
+  const preview = page.getByRole('region', { name: '整集预演' });
+  await drawerTab(page, '整集预演').click();
+  await steps.getByRole('button', { name: '播放候选 1' }).click();
+  await expect(candidate).toHaveCount(1);
+  await preview.getByRole('button', { name: '播放', exact: true }).click();
+  await expect(preview.getByRole('button', { name: '暂停' })).toBeVisible();
+  await expect(candidate).toHaveCount(0);
+  await expect(steps.getByRole('button', { name: '播放候选 1' })).toBeVisible();
+  await steps.getByRole('button', { name: '播放候选 1' }).click();
+  await expect(preview.getByRole('button', { name: '播放', exact: true })).toBeVisible();
+  await expect(candidate).toHaveCount(1);
+
+  await preview.getByRole('button', { name: '收起' }).click();
+  await steps.getByRole('button', { name: '播放：你来了。' }).click();
+  await expect(steps.locator('audio')).toHaveCount(1);
+  await steps.getByRole('button', { name: '播放候选 1' }).click();
+  await expect(candidate).toHaveCount(1);
+  await card(page, 1).hover();
+  await page.mouse.wheel(0, 2500);
+  await expect(steps).not.toBeInViewport();
+  // 视频有 5 秒，不是自己放完的。
+  await expect(candidate).toHaveCount(0, { timeout: 2000 });
 });
 
 test('整集预演在下面：点一格就选中那个镜头；播放时选中的镜头和付费按钮都不变', async ({ page }) => {
@@ -475,8 +553,10 @@ test('合成一段的镜头挪不动时，直接去右边拆开；拆开之后�
   await page.keyboard.press('Alt+ArrowRight');
   const notice = page.getByRole('alert').filter({ hasText: '没有移动。镜头 1、2 合成了一段' });
   await expect(notice).toBeInViewport();
+  // 已经在镜头 2 上，不用换到镜头 1，写到一半的也就不用问。
   await notice.getByRole('button', { name: '去拆开镜头 1、2' }).click();
-  await answer(page, '有未保存的修改', '留在这里');
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect(selected(page)).toHaveAccessibleName(/^镜头 2\b/);
   await expect(page.getByLabel('动作')).toHaveValue('还没有保存');
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await expect(page.getByRole('button', { name: '保存', exact: true })).toBeDisabled();

@@ -43,7 +43,7 @@ import { type Mark, marksOf, type Target } from './state.ts';
 export const BoardContext = createContext<{
   onSelect: (target: Target) => void;
   /** 选中一个镜头，展开它的制作过程。 */
-  onExpand: (shotId: string) => void;
+  onExpand: (shotId: string, byMouse: boolean) => void;
   onOpen: (shotId: string) => void;
   /** 打开一场的报价框。 */
   onFill: (sceneId: string) => void;
@@ -153,12 +153,12 @@ const SceneFrame = memo(function SceneFrame({
           {counts.active > 0 && <Badge tone="run">{counts.active} 生成中</Badge>}
           {counts.untouched > 0 && <Badge>{counts.untouched} 没生成</Badge>}
         </span>
-        {fill && (fill.text || fill.blocked > 0) && (
+        {fill && shots > 0 && (fill.text || fill.blocked > 0 || !fill.isRead) && (
           <Button size="small" icon={Zap} onClick={() => onFill(scene.id)}>
             <span>
-              {fill.text && '补齐'}
+              {(fill.text || !fill.isRead) && '补齐'}
               <span className="canvas-scene-number">第 {number} 场</span>
-              {fill.text ? ` · ${fill.text}` : '还缺什么'}
+              {fill.text ? ` · ${fill.text}` : fill.isRead && '还缺什么'}
             </span>
           </Button>
         )}
@@ -203,7 +203,7 @@ const ShotCard = memo(function ShotCard({
       tabIndex={tabbable ? 0 : -1}
       aria-pressed={selected}
       className={classes('canvas-shot', landscape && 'landscape', selected && 'selected', emphasis)}
-      onClick={() => onExpand(id)}
+      onClick={({ detail }) => onExpand(id, detail > 0)}
       onDoubleClick={() => onOpen(id)}
       {...hover}
     >

@@ -796,6 +796,11 @@
   color: var(--text-2);
 }
 
+/* 只用来接按键，排版照旧。 */
+.canvas-process-body {
+  display: contents;
+}
+
 .canvas-process-header {
   display: flex;
   align-items: center;

@@ -1,5 +1,4 @@
 import type {
-  BatchQuote,
   CanvasReference,
   EpisodeCanvas,
   EpisodeProgress,
@@ -12,7 +11,7 @@ import { useRef } from 'react';
 import { lookOfShot } from '../stages.ts';
 import type { Tone } from '../ui/Badge.tsx';
 import { type CanvasLayout, referenceKey } from './layout.ts';
-import { type FillPrice, priceOf } from './prices.ts';
+import { type FillPrice, type FillQuote, priceOf } from './prices.ts';
 import {
   countScene,
   findSelection,
@@ -108,7 +107,7 @@ export function buildNodes({
   target: Target;
   drag: { shotId: string; position: { x: number; y: number } } | null;
   playingShotId: string | null;
-  quote: BatchQuote | null;
+  quote: FillQuote;
 }): BoardNode[] {
   const { episode, references, script } = canvas;
   const { scenes } = episode;
@@ -180,7 +179,7 @@ export function buildNodes({
         totalMs: totalOf(shots),
         counts: countScene(shots.flatMap(({ id }) => progressOf.get(id) ?? [])),
         episodeId: episode.id,
-        fill: quote && priceOf(quote, scene.id),
+        fill: priceOf(quote, scene.id),
       },
     });
     for (const segment of layout.segments) {
