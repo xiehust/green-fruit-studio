@@ -1,9 +1,8 @@
 # 连不上，启动不了
 
-**没有 `start_studio` 这个工具。** 用命令看一下 `~/.green-fruit/bin/gfs` 在不在，只看在不在：
+**它说还没有装，或者版本太旧。** 照它写的告诉主人。装和更新都要主人自己来，说明在 <https://github.com/xiehust/green-fruit-studio/blob/main/docs/install.md>。弄好之后开一个新的对话。
 
-- 不在：这台电脑上还没有装 studio。请主人照 <https://github.com/xiehust/green-fruit-studio/blob/main/docs/install.md> 装，要自己设登录密码，所以由他来做。装好之后开一个新的对话。装在别的目录的，那一页的“接上 agent”里写了怎么办。
-- 在：MCP 服务没有连上。请主人新开一个对话；在 Claude Code 里用 `/mcp` 能看到原因。
+**没有 `start_studio` 这个工具。** 插件里的 MCP 服务没有连上。对话刚打开时可能慢一两秒，请主人再说一次；不行就新开一个对话；还是没有，在 Claude Code 里用 `/mcp`、在 Codex 里用 `codex mcp list` 看原因。studio 是旧版的，也要先更新。
 
 **`start_studio` 没有成功。** 把它说的原因和办法告诉主人。日志由他执行 `~/.green-fruit/bin/gfs logs` 看。
 

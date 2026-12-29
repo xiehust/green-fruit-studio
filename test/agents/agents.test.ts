@@ -8,6 +8,7 @@ import type { Home } from '../../apps/cli/src/home.ts';
 import { browserOf } from '../support/gfs.ts';
 import { test as base } from '../support/home-test.ts';
 import { type ClientName, openClient } from './clients.ts';
+import type { Turn } from './fake-model.ts';
 
 /*
  * 用真的 Claude Code 和 Codex，接假的模型，照给主人的说明装上插件，从一段剧本做到选用。假的模型只照写好的
@@ -231,7 +232,7 @@ for (const name of ['claude', 'codex'] as const) {
     expect(jobs.budget.spending.real).toEqual({ reservedCents: 0, settledCents: 0 });
   });
 
-  test.concurrent(`${name}：没有装 studio 时照样能对话，读得到去哪里装`, async ({
+  test.concurrent(`${name}：没有装 studio、装的是旧版时，照样能对话，说得出怎么办`, async ({
     emptyHome,
     open,
     expect,
@@ -239,13 +240,26 @@ for (const name of ['claude', 'codex'] as const) {
     const home = await emptyHome('.green-fruit');
     expect(existsSync(join(home.root, 'bin/gfs'))).toBe(false);
     const client = await open(name, home);
+    const start = async (turn: Turn) => {
+      const { text } = await turn.use('start_studio');
+      return text;
+    };
     const said = await client.say('启动漫剧 studio', async (turn) => {
-      expect(turn.request).not.toContain('start_studio');
+      expect(await start(turn)).toContain('还没有装 studio');
       const { skill, trouble } = await client.readSkill(turn);
       expect(skill).toContain('references/trouble.md');
       expect(trouble).toContain('/docs/install.md');
       return '还没有装 studio';
     });
     expect(said).toContain('还没有装 studio');
+
+    // 接 agent 之前的版本，没有 mcp 这个命令。
+    await mkdir(join(home.root, 'bin'), { recursive: true });
+    await mkdir(join(home.root, 'programs/current'), { recursive: true });
+    await writeFile(join(home.root, 'bin/gfs'), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+    await client.say('再试一次', async (turn) => {
+      expect(await start(turn)).toContain('sh install.sh');
+      return '要先更新';
+    });
   });
 }

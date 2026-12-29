@@ -122,6 +122,8 @@ export GREEN_FRUIT_HOME="$HOME/gf"
 
 ## 接上 Claude Code 或 Codex
 
+要用新一点的 studio：执行 `gfs help`，里面有 `mcp` 这一行的才行。没有的，先照[更新](#更新)做。
+
 装好 studio 之后，可以在 Claude Code 或 Codex 里说着话做漫剧：它读剧本、拆镜头、写角色和地点、改镜头、看候选，你在网页上看，网页马上跟着变。拆剧本不用另外设置语言模型，用的是它自己的额度。
 
 1. 在装了 studio 的这台电脑上，用哪一家就执行哪两条。
@@ -172,7 +174,19 @@ export GREEN_FRUIT_HOME="$HOME/gf"
 - 给它能操作浏览器的工具时，不要让它碰已经登录的 studio 网页：在网页上，它点的和你点的分不出来。
 - 装在别的目录的，要让它找得到：把 `export GREEN_FRUIT_HOME="$HOME/gf"` 写进 `~/.zshrc` 或 `~/.bashrc`，再从新的终端打开 Claude Code 或 Codex。
 - 更新 studio 之后，也更新一下插件，再新开一个对话。Claude Code：`claude plugin marketplace update green-fruit`，再 `claude plugin update green-fruit@green-fruit`；Codex：`codex plugin marketplace upgrade`。
+- 它说 studio 版本太旧：照[更新](#更新)做，再新开一个对话。
 - 它说没有 studio 的工具：先看 `~/.green-fruit/bin/gfs status` 能不能执行。能执行的，在 Claude Code 里输入 `/mcp` 看原因。
+- 不想用了，用哪一家就执行哪两条，作品不受影响。删掉 `~/.green-fruit` 之前也要先做，不然每次开对话都会去连：
+
+  ```sh
+  claude plugin uninstall green-fruit@green-fruit
+  claude plugin marketplace remove green-fruit
+  ```
+
+  ```sh
+  codex plugin remove green-fruit@green-fruit
+  codex plugin marketplace remove green-fruit
+  ```
 
 ## 备份
 

@@ -51,6 +51,7 @@ const HELP = `用法：gfs 命令
   import     从 Docker 版搬过来，后面写旧的代码目录。要在还没有作品时用。
              少了文件也照样搬：--ignore-missing
   setup      检查要用的程序，缺了就补上
+  mcp        接上 Claude Code 和 Codex，由插件启动，不用自己执行
   version    看版本`;
 
 async function main(args: string[]): Promise<number> {

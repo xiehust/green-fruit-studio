@@ -1,5 +1,13 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describeTools } from '@green-fruit/api/agent';
@@ -42,24 +50,57 @@ test('SKILL.md 够短，只用两家都认的字段，指的文件都在，写�
   }
 });
 
-test('没有装 studio 时说明去哪里装；装在默认的或者别的目录，都找得到', () => {
+test('没有装、版本太旧时说明怎么办；装在默认的或者别的目录，都找得到', () => {
   const { command, args } = JSON.parse(read(PLUGIN, '.mcp.json')).mcpServers.studio;
   // Codex 不展开 ${…}，Claude Code 会，所以不能写。
   expect(args.join(' ')).not.toContain('${');
   const home = mkdtempSync(join(tmpdir(), 'gf plugin-'));
   directories.push(home);
-  const run = (env: NodeJS.ProcessEnv = {}) =>
+  const run = (env: NodeJS.ProcessEnv = {}, input = '') =>
     spawnSync(command, args, {
       env: { PATH: process.env.PATH, HOME: home, ...env },
+      input,
       encoding: 'utf8',
     });
-  const missing = run();
-  expect([missing.status, missing.stdout]).toEqual([1, '']);
-  expect(missing.stderr).toContain('docs/install.md');
-
-  for (const root of [join(home, '.green-fruit'), join(home, '别的 目录')]) {
+  const write = (root: string, script: string) => {
     mkdirSync(join(root, 'bin'), { recursive: true });
-    writeFileSync(join(root, 'bin/gfs'), `#!/bin/sh\necho "$0 $*"\n`, { mode: 0o700 });
+    writeFileSync(join(root, 'bin/gfs'), `#!/bin/sh\n${script}\n`, { mode: 0o700 });
+  };
+  /** 接不上时它自己回答，好让 agent 说得出原因。 */
+  const ask = () => {
+    const messages = [
+      { id: 0, method: 'initialize', params: { protocolVersion: '2025-06-18' } },
+      { method: 'notifications/initialized' },
+      { id: 'a-1', method: 'tools/list' },
+      { id: 2, method: 'tools/call', params: { name: 'start_studio', arguments: {} } },
+      { id: 3, method: 'resources/list' },
+    ].map((one) => `${JSON.stringify({ jsonrpc: '2.0', ...one })}\n`);
+    const { status, stdout, stderr } = run({}, messages.join(''));
+    const answers = stdout
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    expect(answers.map(({ id }) => id)).toEqual([0, 'a-1', 2, 3]);
+    const [hello, list, called, unknown] = answers;
+    expect([status, hello.result.protocolVersion]).toEqual([0, '2025-06-18']);
+    expect(list.result.tools.map(({ name }: { name: string }) => name)).toEqual(['start_studio']);
+    expect(unknown.error.code).toBe(-32601);
+    const [{ text }] = called.result.content;
+    expect([called.result.isError, stderr.trim()]).toEqual([true, text]);
+    return text;
+  };
+  expect(ask()).toMatch(/还没有装 studio.*docs\/install\.md/);
+  // 接 agent 之前的版本，没有 mcp 这个命令。
+  const program = join(home, '.green-fruit/programs/current/apps/cli/src');
+  mkdirSync(program, { recursive: true });
+  write(join(home, '.green-fruit'), 'exit 1');
+  expect(ask()).toMatch(/旧版.*sh install\.sh/);
+
+  // 靠这个文件认出新旧，不多启动一次程序：Codex 不等启动慢的，第一句话就用不上。
+  expect(existsSync(join(ROOT, 'apps/cli/src/mcp.ts'))).toBe(true);
+  writeFileSync(join(program, 'mcp.ts'), '');
+  for (const root of [join(home, '.green-fruit'), join(home, '别的 目录')]) {
+    write(root, 'echo "$0 $*"');
   }
   expect(run().stdout).toBe(`${home}/.green-fruit/bin/gfs mcp\n`);
   expect(run({ GREEN_FRUIT_HOME: join(home, '别的 目录') }).stdout).toBe(
