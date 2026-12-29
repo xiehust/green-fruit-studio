@@ -29,6 +29,12 @@ export function handleError(error: unknown, request: FastifyRequest, reply: Fast
     return send(error.status, { error: error.code, message: error.message, ...error.extra });
   }
   if (error instanceof ZodError) {
+    if (isFromOldPage(error, request.body)) {
+      const issues = error.issues.map(({ code, path }) => ({ code, path }));
+      request.log.warn({ issues }, '收到的字段对不上，可能是更新之前打开的页面');
+      const message = 'studio 更新过，这个页面还是旧的，这次没有执行。请刷新页面再试';
+      return send(400, { error: 'invalid_input', message });
+    }
     const message = [...new Set(error.issues.map((issue) => issue.message))].join('；');
     return send(400, { error: 'invalid_input', message });
   }
@@ -41,4 +47,15 @@ export function handleError(error: unknown, request: FastifyRequest, reply: Fast
   }
   request.log.error({ err: error }, '处理请求时出错');
   return send(500, { error: 'internal', message: '服务器出错，请稍后再试' });
+}
+
+/** 少了字段，或者有不认识的字段。现在的页面不会这样发，多半是更新之前就打开着的。 */
+function isFromOldPage(error: ZodError, body: unknown): boolean {
+  const valueAt = (path: PropertyKey[]) =>
+    path.reduce<unknown>((value, key) => (value as Record<PropertyKey, unknown>)?.[key], body);
+  return error.issues.some(
+    ({ code, path }) =>
+      code === 'unrecognized_keys' ||
+      (code === 'invalid_type' && path.length > 0 && valueAt(path) === undefined),
+  );
 }
