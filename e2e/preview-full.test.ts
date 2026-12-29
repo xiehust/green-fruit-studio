@@ -270,3 +270,64 @@ test('视频一直没有回答，等 15 秒就写明并跳过', async ({ page })
   await at(page, 3);
   await expect(pause(page)).toBeVisible();
 });
+
+test('这一句配音卡住、后面的还在慢慢收：只等 15 秒，写明之后往下放', async ({ page }) => {
+  test.setTimeout(80_000);
+  const { timeline } = await buildEpisode(page, '一句卡住', [
+    { seconds: 3, text: '你来了。', video: 'none' },
+    { seconds: 3, text: '走吧。', video: 'none' },
+  ]);
+  const [stuck, slow] = timeline.shots.map(({ lines }) => lines[0]?.speech?.mediaId ?? '');
+  await page.addInitScript(
+    (ids) => {
+      const real = window.fetch;
+      window.fetch = (input, init) => {
+        const url = String(input);
+        if (!ids.some((id) => url.includes(id))) return real(input, init);
+        const isSlow = url.includes(ids[1] ?? '');
+        const body = new ReadableStream({
+          start(controller) {
+            const timer = isSlow
+              ? setInterval(() => controller.enqueue(new Uint8Array(10)), 2500)
+              : undefined;
+            init?.signal?.addEventListener('abort', () => {
+              clearInterval(timer);
+              controller.error(new Error('aborted'));
+            });
+          },
+        });
+        return Promise.resolve(new Response(body));
+      };
+    },
+    [stuck ?? '', slow ?? ''],
+  );
+  await page.reload();
+  await play(page).click();
+  const started = Date.now();
+  await expect(strip(page).getByRole('status')).toContainText('镜头 1 的配音没有读到', {
+    timeout: 25_000,
+  });
+  expect(Date.now() - started).toBeGreaterThan(14_000);
+  // 后面那句还在收，没有跟着放弃：放到它时接着等。
+  await at(page, 2);
+  await expect(strip(page).getByText('正在读取…')).toBeVisible();
+  await expect(strip(page).getByRole('status')).toHaveCount(0);
+});
+
+test('全屏里的内容比窄条新：关掉之后，窄条仍停在刚才看的那个镜头', async ({ page }) => {
+  const { timeline, shotIds, send } = await buildEpisode(page, '两边不一样新', stills(4, 20, 20));
+  await at(page, 1);
+  const { version } = await (await page.request.get(`/api/shots/${shotIds[0]}`)).json();
+  await send('patch', `/api/shots/${shotIds[0]}`, {
+    ...{ version, saveId: crypto.randomUUID() },
+    durationMs: 30_000,
+  });
+  expect(timeline.shots[1]?.startMs).toBe(4000);
+  await topButton(page).click();
+  await expect(full(page).getByRole('button', { name: '暂停' })).toBeVisible();
+  await page.keyboard.press('ArrowRight');
+  await expect(fullTrack(page)).toHaveAttribute('aria-valuetext', /^镜头 2 /);
+  await page.keyboard.press('Escape');
+  await expect(full(page)).toBeHidden();
+  await at(page, 2);
+});

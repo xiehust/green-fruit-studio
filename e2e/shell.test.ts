@@ -360,6 +360,27 @@ test('镜头很多时，左边的列表跟着走，换镜头时不会跳回顶�
   await expect(item(21)).toBeInViewport({ ratio: 1 });
 });
 
+test('窗口窄、名字长时没读到最新进度：顶栏不变高，“现在再试”和预算都看得全', async ({ page }) => {
+  await openReadyShot(page, { name: '一个名字特别特别长的作品，看看顶栏放不放得下它' });
+  const topbar = page.getByRole('banner');
+  const pill = topbar.getByRole('button', { name: /^预算/ });
+  await expect(pill).toBeVisible();
+  const before = await pill.boundingBox();
+  await page.route('**/summary', (route) => route.abort());
+  // 改一下内容，顶栏就会重新读取。
+  await page.getByLabel('动作').fill('转身');
+  await save(page);
+  const again = topbar.getByRole('button', { name: '现在再试' });
+  await expect(again).toBeVisible();
+  for (const width of [1440, 1280, 1080]) {
+    await page.setViewportSize({ width, height: 720 });
+    await expect(again).toBeInViewport({ ratio: 1 });
+    expect((await pill.boundingBox())?.y).toBe(before?.y);
+    const fits = await topbar.evaluate((one) => one.scrollHeight <= one.clientHeight);
+    expect(fits, `${width}`).toBe(true);
+  }
+});
+
 test('顶栏和列表没读到时说清楚，会自己再试；读取途中网络断一下，不会报错', async ({ page }) => {
   await openReadyShot(page, { name: '没读到' });
   const shot = page.url();

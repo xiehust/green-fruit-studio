@@ -27,6 +27,12 @@ const DISPLAY_LEAD_MS = 8;
 const REWIND_AFTER_MS = 1000;
 const RESUME_MS = 1500;
 
+/** 一个镜头，和在它里面放了多久。 */
+export interface ShotPlace {
+  shotId: string;
+  insideMs: number;
+}
+
 export interface PreviewState {
   /** 人按了播放，还没有停。在等下载时也是 true。 */
   isPlaying: boolean;
@@ -196,6 +202,22 @@ export class PreviewPlayer {
     if (shot) this.seek(shot.startMs);
   }
 
+  /** 移到一个镜头里的某个地方。清单里没有这个镜头时不动。 */
+  seekTo({ shotId, insideMs }: ShotPlace) {
+    const shot = this.#timeline.shots.find((one) => one.shotId === shotId);
+    if (!shot) return;
+    // 只有最后一个镜头能停在结尾，别的停在结尾就是下一个镜头了。
+    const last = shot === this.#timeline.shots.at(-1) ? shot.endMs : shot.endMs - 1;
+    this.seek(Math.min(shot.startMs + insideMs, last));
+  }
+
+  /** 放到哪个镜头的哪里。两边的清单不一样新时，只有它对得上，整集里的时间对不上。 */
+  get place(): ShotPlace | null {
+    const at = this.position;
+    const shot = this.#shotAt(at);
+    return shot ? { shotId: shot.shotId, insideMs: at - shot.startMs } : null;
+  }
+
   /** 上一个或下一个镜头。放过一会儿之后按“上一个”，先回到这个镜头的开头。 */
   step(by: 1 | -1) {
     const { shots } = this.#timeline;
@@ -298,8 +320,11 @@ export class PreviewPlayer {
     const context = new AudioContext({ latencyHint: 'interactive' });
     this.#sounds = new Sounds(context, {
       onLoaded: () => this.#onSoundLoaded(),
-      onProgress: () => {
-        if (this.#state.isWaiting && !this.#awaited) this.#beginPatience();
+      onProgress: (mediaId) => {
+        if (!this.#state.isWaiting || this.#awaited) return;
+        // 只认正在等的这个镜头的。后面几句还在慢慢收，不能说明这一句还会来。
+        const lines = this.#shotAt(this.#position)?.lines ?? [];
+        if (lines.some(({ speech }) => speech?.mediaId === mediaId)) this.#beginPatience();
       },
     });
     this.#sounds.setVolume(this.#volume);
@@ -373,7 +398,7 @@ export class PreviewPlayer {
     clearTimeout(this.#patience);
     this.#patience = setTimeout(() => {
       if (this.#awaited) this.#awaited.fail();
-      else this.#sounds?.giveUp();
+      else this.#sounds?.giveUp(this.#shotAt(this.#position)?.lines ?? []);
     }, PATIENCE_MS);
   }
 

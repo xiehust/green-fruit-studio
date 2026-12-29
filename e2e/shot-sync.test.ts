@@ -118,12 +118,14 @@ test('别的窗口合成了一段：付费的地方不会自己变，点了才�
 });
 
 test('站位写到一半时别处合成了一段：写的能带过去存上，也能放弃', async ({ page }) => {
-  const { addShot, send, shotId } = await openReadyShot(page, { name: '站位带过去' });
+  const { addShot, change, send, shotId } = await openReadyShot(page, { name: '站位带过去' });
   const second = await addShot();
+  const { segment } = await (await page.request.get(`/api/shots/${shotId}`)).json();
+  const blocking = '原来写好的站位';
+  await change(`/api/segments/${segment.id}`, segment.version, { blocking });
   await page.reload();
   const text = page.getByLabel('开场站位', { exact: true });
   const action = page.getByLabel('动作');
-  await page.getByText('开场站位（可以留空').click();
   await text.fill('阿栀靠着柱子');
   await action.fill('写到一半');
   const read = async (id: string) =>
@@ -141,6 +143,12 @@ test('站位写到一半时别处合成了一段：写的能带过去存上，�
   await expect(page.getByRole('region', { name: '和谁一起生成' })).toContainText('合成了一段');
   await expect(text).toHaveValue('阿栀靠着柱子');
   await expect(action).toHaveValue('写到一半');
+  // 换成原来写的，还能再换回自己的。
+  await page.getByRole('button', { name: '用原来写的' }).click();
+  await expect(text).toHaveValue('原来写好的站位');
+  await page.getByRole('button', { name: '改回自己写的' }).click();
+  await expect(text).toHaveValue('阿栀靠着柱子');
+  await expect(page.getByRole('button', { name: '用原来写的' })).toBeVisible();
   const form = page.locator('form').filter({ has: text });
   await form.getByRole('button', { name: '保存' }).click();
   await expect(form.getByRole('status')).toHaveText('已保存');

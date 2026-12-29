@@ -1,6 +1,7 @@
 {
   "name": "green-fruit-studio",
   "private": true,
+  "license": "PolyForm-Strict-1.0.0",
   "type": "module",
   "engines": {
     "node": ">=26.15.0 <27"

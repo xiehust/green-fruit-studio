@@ -62,13 +62,20 @@ export function MenuItem({
 export function MenuLink({
   to,
   current = false,
+  state,
   ...content
-}: ItemProps & { to: string /** 就是现在所在的地方。 */; current?: boolean }) {
+}: ItemProps & {
+  to: string;
+  /** 就是现在所在的地方。 */
+  current?: boolean;
+  /** 带给那一页的，见 react-router。 */
+  state?: unknown;
+}) {
   return (
     <Base.LinkItem
       closeOnClick
       className={classes('menu-item', current && 'current')}
-      render={<Link to={to} aria-current={current ? 'true' : undefined} />}
+      render={<Link to={to} state={state} aria-current={current ? 'true' : undefined} />}
     >
       {itemContent(content)}
     </Base.LinkItem>

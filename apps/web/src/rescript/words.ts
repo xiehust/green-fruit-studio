@@ -198,7 +198,7 @@ export const describeShotEdits = ({ number, what }: RescriptSummary['shots'][num
 export function countSummary({ followed, written, kept }: RescriptSummary): string {
   return [
     `照新的改 ${followed} 处`,
-    ...(written > 0 ? [`自己写 ${written} 处`] : []),
+    ...(written > 0 ? [`自己写或者用模型拆的 ${written} 处`] : []),
     ...(kept > 0 ? [`保持原样 ${kept} 处`] : []),
   ].join('，');
 }

@@ -7,6 +7,7 @@ import {
   comeBack,
   dropNextRequest,
   listedShot,
+  loseNextResponse,
   openReadyShot,
   openTab,
   save,
@@ -273,6 +274,46 @@ async function lengthenElsewhere(
   const change = { version, saveId: crypto.randomUUID(), durationMs };
   await story.send('patch', `/api/shots/${story.shotId}`, change);
 }
+
+test('自己改时长时没收到回答，再存一次弄清了：不说成别处改的，不用多点', async ({ page }) => {
+  test.slow();
+  const story = await openReal(page, '没收到回答再存');
+  await openTab(page, '画面和台词');
+  await loseNextResponse(page, `**/api/shots/${story.shotId}`, 'PATCH');
+  await page.getByLabel('时长（秒）').fill('10');
+  await save(page);
+  await expect(page.getByText('不确定有没有保存成功')).toBeVisible();
+  await save(page);
+  await expect(page.getByText('已保存', { exact: true }).first()).toBeVisible();
+  await openTab(page, '生成');
+  await expect(pay(page)).toHaveText('花 3.00 元 生成视频（批量）');
+  await expect(pay(page)).toBeEnabled();
+  await expect(accept(page)).toHaveCount(0);
+});
+
+test('别处把它和别的镜头合成了一段：停住，说明的是合成，不说时长从 0 秒变成了几秒', async ({
+  page,
+}) => {
+  test.slow();
+  const story = await openReal(page, '别处合成一段');
+  const second = await story.addShot();
+  const picker = panel(page).getByLabel('视频模型');
+  await choose(picker, '模拟 MAGI-2');
+  await expect(panel(page).getByRole('button', { name: /^生成视频，预计/ })).toBeEnabled();
+  const { segment } = await (await page.request.get(`/api/shots/${story.shotId}`)).json();
+  await story.send('post', '/api/segments/regroup', {
+    segments: [segment.id, second.segment.id],
+    groups: [[story.shotId, second.id]],
+  });
+  await comeBack(page);
+  await page.getByRole('button', { name: '换成最新的' }).click();
+  await expect(panel(page).getByRole('button', { name: /^生成视频，预计/ })).toBeEnabled();
+  await choose(picker, 'MAGI-2');
+  await expect(pay(page)).toHaveText('花 3.00 元 生成视频（批量）');
+  await expect(panel(page)).toContainText('别处还变了：它和镜头 2 合成了一段');
+  await expect(panel(page)).not.toContainText('从 0 秒');
+  await expect(pay(page)).toBeDisabled();
+});
 
 test('换成模拟、别处改了时长、再换回真的：停住，写清楚；一直是模拟的，第一次换成真的不停', async ({
   page,

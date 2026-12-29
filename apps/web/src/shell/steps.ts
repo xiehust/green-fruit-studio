@@ -1,4 +1,9 @@
-import type { EpisodeProgress, ScriptStep, WorkSummary } from '@green-fruit/shared';
+import {
+  type EpisodeProgress,
+  type ScriptStep,
+  timelineStateOf,
+  type WorkSummary,
+} from '@green-fruit/shared';
 import { Clapperboard, FileText, type LucideIcon, UsersRound, Workflow } from 'lucide-react';
 import { canvasPath, episodeShotsPath, scriptPath, shotPagePath } from '../links.ts';
 
@@ -14,7 +19,9 @@ export interface StepContext {
 }
 
 /** 步骤名字后面的标记：做完了、还要处理，或者做到第几个。text 是给读屏软件和鼠标提示的说明。 */
-export type StepMark = { kind: 'done' | 'todo'; text: string } | { kind: 'count'; text: string };
+export type StepMark =
+  | { kind: 'done' | 'todo'; text: string }
+  | { kind: 'count'; text: string /** 写在鼠标提示里的说明。 */; note: string };
 
 interface Step {
   label: string;
@@ -88,7 +95,12 @@ export const STEPS: readonly Step[] = [
     mark: ({ progress }) => {
       if (!progress || progress.shots.length === 0) return null;
       const selected = progress.shots.filter(({ stage }) => stage === 'selected').length;
-      return { kind: 'count', text: `${selected} / ${progress.shots.length}` };
+      const total = progress.shots.length;
+      const again = progress.shots.filter(
+        (shot) => shot.stage === 'selected' && timelineStateOf(shot) !== 'selected',
+      ).length;
+      const note = `${total} 个镜头里有 ${selected} 个选用过${again > 0 ? `，其中 ${again} 个又在重做，或者等你处理` : ''}`;
+      return { kind: 'count', text: `${selected} / ${total}`, note };
     },
   },
 ];
