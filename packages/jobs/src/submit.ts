@@ -1,22 +1,33 @@
 import type { Database } from '@green-fruit/db';
-import type { SpeechInput, VideoInput } from '@green-fruit/models';
-import { type JobKind, spentCents } from '@green-fruit/shared';
+import type { BreakdownInput, SpeechInput, VideoInput } from '@green-fruit/models';
+import { spentCents } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
 import { readSpending } from './budget.ts';
 import { recordEvent } from './events.ts';
 
-export interface NewJob {
+interface JobBase {
   /** 同一次提交里的哪一项。 */
   item: string;
-  kind: JobKind;
+  estimatedCents: number;
+}
+/** 为镜头生成配音或视频。 */
+export interface NewShotJob extends JobBase {
+  kind: 'video' | 'speech';
   segmentId: string | null;
   shotId: string;
   lineId: string | null;
   shotNumber: number;
   /** 完整的快照。提交之后镜头、定稿怎么改，任务都不受影响。 */
   input: VideoInput | SpeechInput;
-  estimatedCents: number;
 }
+export interface NewBreakdownJob extends JobBase {
+  kind: 'breakdown';
+  scriptEpisodeId: string;
+  /** text_models 的编号。模拟的为 null。 */
+  textModelId: string | null;
+  input: BreakdownInput;
+}
+export type NewJob = NewShotJob | NewBreakdownJob;
 
 /** 因为预算不能提交。message 可以直接显示。 */
 export class SubmissionError extends Error {
@@ -65,7 +76,8 @@ export async function submitJobs(
       .execute();
     if (existing.length > 0) return;
 
-    if (limit === null) {
+    // 拆剧本只花一毛钱左右，没有预算上限也能提交，否则刚导入就卡住。设了上限就照样检查。
+    if (limit === null && jobs.some((job) => job.kind !== 'breakdown')) {
       throw new SubmissionError(
         'no_budget',
         '这部作品还没有设置预算上限，不能生成。请先在作品设置里填写',
@@ -74,7 +86,7 @@ export async function submitJobs(
     const spending = await readSpending(trx, workId);
     const used = spentCents(model.simulated ? spending.simulated : spending.real);
     const wanted = jobs.reduce((sum, job) => sum + job.estimatedCents, 0);
-    if (used + wanted > limit) {
+    if (limit !== null && wanted > 0 && used + wanted > limit) {
       const kind = model.simulated ? '模拟' : '';
       throw new SubmissionError(
         'over_budget',
@@ -93,10 +105,18 @@ export async function submitJobs(
           model: model.model,
           model_label: model.label,
           simulated: model.simulated,
-          segment_id: job.segmentId,
-          shot_id: job.shotId,
-          line_id: job.lineId,
-          shot_number: job.shotNumber,
+          ...(job.kind === 'breakdown'
+            ? {
+                shot_number: null,
+                script_episode_id: job.scriptEpisodeId,
+                text_model_id: job.textModelId,
+              }
+            : {
+                segment_id: job.segmentId,
+                shot_id: job.shotId,
+                line_id: job.lineId,
+                shot_number: job.shotNumber,
+              }),
           input: JSON.stringify(job.input),
           estimated_cents: job.estimatedCents,
           cost_cents: job.estimatedCents,

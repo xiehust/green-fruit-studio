@@ -7,6 +7,9 @@ export const textSchema = () =>
     .trim()
     .refine((value) => !value.includes('\0'), '不能包含空字符');
 
+/** 去掉数据库存不了的空字符，把不成对的代理项（例如半个表情符号）换成 �。只用在不能拒绝的文字上，例如模型的回答。 */
+export const toStorable = (text: string): string => text.replaceAll('\0', '').toWellFormed();
+
 /** PostgreSQL 的 integer 能存的最大值。 */
 export const INTEGER_MAX = 2_147_483_647;
 

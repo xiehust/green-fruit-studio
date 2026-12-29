@@ -5,10 +5,9 @@ import { Readable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Database } from '@green-fruit/db';
 import { type MediaStore, runFfmpeg } from '@green-fruit/media';
-import type { Scenario, VendorClue } from '@green-fruit/shared';
+import { estimateSpeechMs, type Scenario, type VendorClue } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import { SPEECH_MODEL, VIDEO_MODEL } from './registry.ts';
-import { estimateSpeechMs } from './schedule.ts';
 import { renderVideo, type VideoPayload } from './simulated/render.ts';
 import type { SpeechVendor } from './speech.ts';
 import {

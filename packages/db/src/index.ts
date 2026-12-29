@@ -3,6 +3,7 @@ export { migrateToLatest } from './migrate.ts';
 export type {
   Database,
   ProvidersTable,
+  ShotSourceLine,
   TextModelsTable,
   UsersTable,
   WorksTable,
