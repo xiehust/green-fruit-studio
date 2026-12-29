@@ -45,6 +45,8 @@ export const MINIMAX_H3: Omit<VideoModel, 'simulated'> = {
   canCancel: true,
   submitsPerMinute: null,
   consoleUrl: null,
+  free: false,
+  speaks: false,
   prepare: (segment) => prepareVideo(H3_PROMPT, segment),
   modes: [
     {

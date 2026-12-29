@@ -47,12 +47,19 @@ export function BatchList({
                     {describePrice(item)}
                   </p>
                   {item.warnings.map((warning) => (
-                    <p key={warning} className="warning-text">
-                      {warning}
+                    <p key={warning.text} className="warning-text">
+                      {warning.text}
+                      {warning.speechShotId && (
+                        <>
+                          。<Link to={`/shots/${warning.speechShotId}#speech`}>去补录音</Link>
+                        </>
+                      )}
                     </p>
                   ))}
                 </div>
-                <span className="nowrap">{formatPrice(item.cents, isSimulated(item))}</span>
+                <span className="nowrap">
+                  {formatPrice(item.cents, isSimulated(item), isFree(item))}
+                </span>
               </li>
             ))}
           </ul>
@@ -80,6 +87,8 @@ export function BatchList({
 }
 
 const isSimulated = ({ speech, video }: BatchItem) => (video ?? speech)?.simulated ?? true;
+/** 配音也要做的，写配音的钱。 */
+const isFree = ({ speech, video }: BatchItem) => video?.free === true && !speech?.cents;
 const priceNote = ({ modelLabel, modeLabel, priceNote: note }: NonNullable<BatchItem['video']>) =>
   `${modelLabel}（${modeLabel}）：${note}`;
 

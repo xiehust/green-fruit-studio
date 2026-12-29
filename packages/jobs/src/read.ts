@@ -9,7 +9,14 @@ import {
   type VideoInput,
   videoModelOf,
 } from '@green-fruit/models';
-import type { Job, JobKind, JobResult, ReferenceKind, TextTokens } from '@green-fruit/shared';
+import {
+  ACTIVE_STATUSES,
+  type Job,
+  type JobKind,
+  type JobResult,
+  type ReferenceKind,
+  type TextTokens,
+} from '@green-fruit/shared';
 import { type Kysely, type Selectable, sql } from 'kysely';
 import { isPartialSplit } from './pending.ts';
 import { isGivenUp, isOverdue, isStuck, type ReceivedInfo } from './transitions.ts';
@@ -96,6 +103,8 @@ export async function readJobs(
     requestId: row.request_id,
     kind: row.kind,
     simulated: row.simulated,
+    free: videoModelOf(row)?.free ?? false,
+    stall: stallOf(row),
     uploaded: row.model === RECORDING_MODEL.model,
     modelLabel: row.model_label,
     mode: row.video_mode,
@@ -107,8 +116,10 @@ export async function readJobs(
     cancelRequested: row.cancel_requested_at !== null,
     canCancel: canCancel(row),
     canStopWaiting: isStuck(row),
+    canEnd: canEnd(row),
     consoleUrl: videoModelOf(row)?.consoleUrl ?? null,
-    mayStillCharge: row.status === 'submitted' && !isOverdue(row),
+    mayStillCharge:
+      row.status === 'submitted' && !isOverdue(row) && videoModelOf(row)?.free !== true,
     confirmReasons: row.confirm_reasons ?? [],
     isBusy: isBusy(row),
     resumesOnTopUp:
@@ -153,6 +164,19 @@ export async function readJobs(
       })),
   }));
 }
+
+/** 结束之后，留在记录里的原因不算。 */
+export const stallOf = ({
+  status,
+  stall,
+}: Pick<Selectable<Database['jobs']>, 'status' | 'stall'>) =>
+  ACTIVE_STATUSES.includes(status) ? stall : null;
+
+/** 自己部署的机器，交出去之后没有进展，或者还没有答应取消。不收钱，所以人随时能结束。 */
+const canEnd = (row: Selectable<Database['jobs']>) =>
+  row.status === 'submitted' &&
+  videoModelOf(row)?.free === true &&
+  (row.stall !== null || row.cancel_requested_at !== null || isStuck(row));
 
 const isWaitingForPrompt = (row: Selectable<Database['jobs']>) =>
   row.status === 'queued' && row.prompt_job_id !== null && row.final_input === null;

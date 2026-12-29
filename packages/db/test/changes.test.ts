@@ -229,6 +229,9 @@ test('任务写明是哪一集的；只改了网页上看不到的列，不发',
     changesOf(() => db.updateTable('jobs').set(set).where('id', '=', jobId).execute());
   expect(await update({ next_attempt_at: new Date() })).toEqual([]);
   expect(await update({ provider_status: 'running' })).toEqual([ofShot]);
+  // 自己部署的机器没开：网页上写着。查了几次还没有这个任务：看不到。
+  expect(await update({ stall: 'off', stalled_since: new Date() })).toEqual([ofShot]);
+  expect(await update({ missing_times: 1 })).toEqual([]);
 });
 
 test('退出登录会发，登录和延长登录不发', async () => {

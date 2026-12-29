@@ -21,7 +21,8 @@ export function describePrice({ speech, video }: BatchItem): string {
   const parts: string[] = [];
   if (speech) parts.push(`配音 ${speech.characters} 个计费字符，${formatYuan(speech.cents)}`);
   if (video) {
-    const { seconds, images, candidates, lengthCents, imageCents, cents } = video;
+    const { seconds, images, candidates, lengthCents, imageCents, cents, free } = video;
+    if (free) return [...parts, `${seconds} 秒，不另外计费`].join('；');
     const extra = imageCents > 0 ? `，${images} 张参考图另加 ${formatYuan(imageCents)}` : '';
     const each = `${seconds} 秒 ${formatYuan(lengthCents)}${extra}`;
     parts.push(candidates > 1 ? `${each}，每个 ${formatYuan(cents)} × ${candidates} 个` : each);

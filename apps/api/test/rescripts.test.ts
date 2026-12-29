@@ -631,6 +631,30 @@ test('合成的一段被隔开：原来的候选写明不能再选用，还找�
   ]);
 });
 
+test('合成的一段分开之后换回以前的官方模型：预览和记录都写明会真的花钱', async () => {
+  const story = await newMerged();
+  await story.generate();
+  const { db } = studio;
+  await db
+    .updateTable('works')
+    .set({ video_model: 'self-hosted-magi-2' })
+    .where('id', '=', story.first.work.id)
+    .execute();
+  await db
+    .updateTable('segments')
+    .set({ video_model: 'magi-2' })
+    .where('id', '=', story.first.segment.id)
+    .execute();
+  const { summary } = await preview(story.episode.id, story.nextId, await story.decide());
+  const turnsReal = [
+    expect.stringMatching(/现在用自己部署的，不另外计费。改了之后用 MAGI-2，.*真的花钱/),
+  ];
+  expect(summary).toMatchObject({ turnsReal, redo: { free: true, simulated: 0 } });
+  expect(summary.redo.real).toBeGreaterThan(0);
+  const { records } = await rescript(story.episode.id, story.nextId, await story.decide());
+  expect(records[0]?.summary.turnsReal).toEqual(turnsReal);
+});
+
 test('删掉合成一段里的一个镜头：剩下的换回以前的一段，合着的候选还找得到', async () => {
   const story = await newMerged();
   const { episode, first, second } = story;

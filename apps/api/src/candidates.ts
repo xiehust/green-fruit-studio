@@ -177,6 +177,7 @@ export async function compareCandidates(
       frameRate: model?.frameRate ?? DEFAULT_FRAME_RATE,
       ...describeTimes(then),
       simulated: row.simulated,
+      free: model?.free ?? false,
       costCents: row.cost_cents,
       createdAt: row.created_at.toISOString(),
       approvals: describeApprovals(before),

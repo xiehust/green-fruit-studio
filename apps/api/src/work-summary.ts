@@ -21,7 +21,7 @@ export async function readWorkSummary(db: Kysely<Database>, id: string): Promise
     .execute();
   const active = await db
     .selectFrom('jobs')
-    .select(['status', 'video_mode as mode', 'provider_status as providerStatus'])
+    .select(['status', 'video_mode as mode', 'provider_status as providerStatus', 'stall'])
     .distinct()
     .where('work_id', '=', id)
     .where('status', 'in', [...ACTIVE_STATUSES])

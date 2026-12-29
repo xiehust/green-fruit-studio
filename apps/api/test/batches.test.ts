@@ -411,7 +411,7 @@ test('真实的模型没有密钥时不能做，写明去“模型”页；用�
   await me.speak(shots[0]?.id ?? '');
   await completeJobs(studio);
   expect((await readQuote(scope)).items[0]?.warnings).toEqual([
-    expect.stringContaining('模拟的提示音'),
+    { text: expect.stringContaining('模拟的提示音'), speechShotId: null },
   ]);
   expect((await me.send('DELETE', `/api/providers/${id}`)).statusCode).toBe(204);
   expect((await readQuote(scope)).blocked[0]?.reasons).toMatchObject([
@@ -525,4 +525,98 @@ test('怎么换选项，各段的指纹都不变；别处的改动会影响能�
   expect(await changedBy(() => save(first, { durationMs: 6000 }))).toEqual([1]);
   expect(await changedBy(() => save(stuck, { durationMs: 20_000 }))).toEqual([3]);
   expect(await changedBy(() => me.newShot(scene.id))).toEqual([5]);
+});
+
+/** 给一句台词上传录音。 */
+async function record({ id }: Shot, index: number) {
+  const line = (await me.shotJobs(id)).lines[index];
+  if (!line) throw new Error('没有台词');
+  const query = new URLSearchParams({
+    requestId: crypto.randomUUID(),
+    fingerprint: line.fingerprint,
+  });
+  const response = await me.send('POST', `/api/lines/${line.lineId}/recordings?${query}`, {
+    body: await makeRecording(),
+    headers: { 'content-type': 'application/octet-stream' },
+  });
+  expect(response.statusCode, response.body).toBe(204);
+}
+
+test('自己部署的：真录音和提示音混在一段时，单个和补齐都写明哪一句没有录音、去哪里补；补齐就不提', async () => {
+  await me.post('/api/providers', {
+    ...{ requestId: crypto.randomUUID(), name: '我的机器', protocol: 'self_hosted_magi' },
+    ...{ auth: 'none', baseUrl: 'http://127.0.0.1:9' },
+  });
+  const { shots, scope } = await newScene([['第一句。', '第二句。']]);
+  const [shot] = shots as [Shot];
+  await pickModel(shot, 'self-hosted-magi-2');
+  await me.speak(shot.id);
+  await completeJobs(studio);
+  const warningsOf = async () => (await readQuote(scope)).items[0]?.warnings;
+
+  // 一句录音都没有：没有录音会被丢掉，只说由模型自己念。
+  expect((await me.preview(shot)).unrecorded).toEqual([]);
+  expect(await warningsOf()).toEqual([
+    { text: expect.stringContaining('台词由它自己念'), speechShotId: null },
+  ]);
+
+  await record(shot, 0);
+  const mixed = await me.preview(shot);
+  expect(mixed.unrecorded).toEqual([{ shotId: shot.id, shotNumber: 1, text: '第二句。' }]);
+  expect(mixed.request?.materials.some(({ kind }) => kind === 'audio')).toBe(false);
+  expect(mixed.notes.join()).not.toContain('台词由它自己念');
+  const [warning, ...others] = (await warningsOf()) ?? [];
+  expect(others).toEqual([]);
+  expect(warning?.speechShotId).toBe(shot.id);
+  expect(warning?.text).toMatch(/镜头 1 的“第二句。”还没有录音.*全部由模型自己念/);
+
+  await record(shot, 1);
+  expect(await me.preview(shot)).toMatchObject({
+    unrecorded: [],
+    request: { materials: expect.arrayContaining([expect.objectContaining({ locked: true })]) },
+  });
+  expect(await warningsOf()).toEqual([]);
+});
+
+test('一批算不算不收钱，看用的模型：官方的全部取消之后是 0，也不是不收钱', async () => {
+  await addKey();
+  await me.post('/api/providers', {
+    ...{ requestId: crypto.randomUUID(), name: '我的机器', protocol: 'self_hosted_magi' },
+    ...{ auth: 'none', baseUrl: 'http://127.0.0.1:9' },
+  });
+  const { scope } = await newScene([[]]);
+  for (const [videoModel, free] of [
+    ['magi-2', false],
+    ['self-hosted-magi-2', true],
+    ['simulated:magi-2', false],
+  ] as const) {
+    const { requestId } = await submit(scope, await readQuote(scope, { videoModel }), {
+      videoModel,
+    });
+    const { cancelled, progress } = await me.post<BatchCancellation>(
+      `/api/batches/${requestId}/cancel`,
+    );
+    expect(cancelled).toBe(1);
+    expect(progress).toMatchObject({ costCents: 0, free });
+  }
+});
+
+test('这一段在自己的机器上还没有结果，再用官方的：写明不会两份都扣费', async () => {
+  await addKey();
+  await me.post('/api/providers', {
+    ...{ requestId: crypto.randomUUID(), name: '我的机器', protocol: 'self_hosted_magi' },
+    ...{ auth: 'none', baseUrl: 'http://127.0.0.1:9' },
+  });
+  const { shots } = await newScene([[]]);
+  const [shot] = shots as [Shot];
+  await pickModel(shot, 'self-hosted-magi-2');
+  await me.submitVideo(shot);
+  await me.post(`/api/segments/${shot.segment.id}/video-model`, {
+    videoModel: 'magi-2',
+    replaces: 'self-hosted-magi-2',
+  });
+  const read = async () => (await me.preview(shot)).pending;
+  expect(await read()).toMatchObject({ count: 1, free: { count: 1, paid: 0 } });
+  await me.submitVideo(await me.readShot(shot.id));
+  expect(await read()).toMatchObject({ count: 2, free: { count: 1, paid: 0 } });
 });

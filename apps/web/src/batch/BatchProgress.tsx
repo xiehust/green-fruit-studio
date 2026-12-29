@@ -84,7 +84,7 @@ export function CancelBatch({
 }) {
   const { run, busy, problem } = useAction();
   const [done, setDone] = useState<BatchCancellation | null>(null);
-  const { requestId, workId, queued, problem: stuck, simulated } = batch;
+  const { requestId, workId, queued, problem: stuck, simulated, free } = batch;
   const cancel = () =>
     run('取消', async () => {
       try {
@@ -99,7 +99,7 @@ export function CancelBatch({
         <Notice tone="warning">
           <p>{stuck}</p>
           {/* 只有真实的会因为余额不足停下，模拟的没有要确认的。 */}
-          {!simulated && (
+          {!simulated && !free && (
             <p>
               <Link to={heldPath(workId)}>看停下的几个</Link>
             </p>
@@ -109,11 +109,11 @@ export function CancelBatch({
       <Problem text={problem} />
       {done && (
         <p role="status">
-          取消了 {done.cancelled} 个，预算已经释放。
+          取消了 {done.cancelled} 个{free ? '' : '，预算已经释放'}。
           {done.submitting > 0 &&
             `有 ${done.submitting} 个正好在提交，没有交成的话也会取消；已经交成的不能取消，会照常生成；弄不清的会请你决定。`}
           {done.submitted > 0 && `另外 ${done.submitted} 个已经提交，不能在这里取消。`}
-          现在占用和花掉的是 {formatPrice(done.progress.costCents, simulated)}。
+          {!free && `现在占用和花掉的是 ${formatPrice(done.progress.costCents, simulated)}。`}
         </p>
       )}
       {queued > 0 && (

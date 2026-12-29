@@ -90,17 +90,25 @@ export const isHeld = (job: Pick<Job, 'status' | 'providerStatus'>) =>
 
 /**
  * busy：很快会有变化。waiting：只剩批量在供应商那里等，可能要几个小时，不用一直盯着。paused：都停着，等
- * 是等不到的，见 isPaused。
+ * 是等不到的，见 isPaused。off 和 stalled：自己部署的机器没有开，或者一直出错，查不到进展，见 Stall。
  */
-export type Activity = 'busy' | 'waiting' | 'paused';
+export type Activity = 'busy' | 'waiting' | 'paused' | 'off' | 'stalled';
+/**
+ * 自己部署的机器为什么没有进展。off：连不上，多半是没有开。error：连得上，但一直出错，例如密钥不对。missing：说
+ * 没有这个任务，还在再确认。都有时限，到时间自己停下。
+ */
+export type Stall = 'off' | 'error' | 'missing';
 /** 几个任务合起来的情况。都已经结束时为 null。 */
 export function activityOf(
-  jobs: readonly Pick<Job, 'status' | 'mode' | 'providerStatus'>[],
+  jobs: readonly Pick<Job, 'status' | 'mode' | 'providerStatus' | 'stall'>[],
 ): Activity | null {
   const unfinished = jobs.filter(({ status }) => ACTIVE_STATUSES.includes(status));
   if (unfinished.length === 0) return null;
   const active = unfinished.filter((job) => !isPaused(job));
   if (active.length === 0) return 'paused';
+  if (active.every(({ stall }) => stall !== null)) {
+    return active.every(({ stall }) => stall === 'off') ? 'off' : 'stalled';
+  }
   const isWaiting = active.every((job) => job.mode === 'batch' && job.status === 'submitted');
   return isWaiting ? 'waiting' : 'busy';
 }
@@ -254,6 +262,10 @@ export interface Job {
   kind: JobKind;
   /** 模拟的任务不花钱，也不占用真实预算。 */
   simulated: boolean;
+  /** 真的生成，但不收钱，例如用自己部署的模型。 */
+  free: boolean;
+  /** 自己部署的机器现在查不到进展，或者还没有交出去，见 Stall。正常时为 null。 */
+  stall: Stall | null;
   /** 自己上传的录音，没有请模型生成，也没有花费。 */
   uploaded: boolean;
   modelLabel: string;
@@ -272,6 +284,8 @@ export interface Job {
   canCancel: boolean;
   /** 连续很多次查不到结果，例如密钥失效。人可以决定不再等，见 stopWaitingSchema。 */
   canStopWaiting: boolean;
+  /** 不收钱的，没有进展时人马上就能结束，不用核对扣费。也用 stopWaitingSchema，charged 填 false。 */
+  canEnd: boolean;
   /**
    * 供应商可能还在做，做完就会扣费。没有取消接口，所以这时不能按“没有扣费”结束，
    * 只能按“已经扣费”；以后有了结果，接着查时会按实际用量重新结算。
@@ -410,6 +424,8 @@ export interface Candidate extends Freshness {
   /** 视频里的各个镜头，各占哪一段时间。只有一个镜头时就是整段。 */
   shots: CandidateShot[];
   simulated: boolean;
+  /** 用自己部署的模型做的，不收钱。 */
+  free: boolean;
   costCents: number;
   createdAt: string;
   /** 用的是哪几版定稿，例如“阿栀·校服 第 2 版”。 */
@@ -429,6 +445,8 @@ export interface RetiredCandidate {
   aspectRatio: AspectRatio;
   modelLabel: string;
   simulated: boolean;
+  /** 用自己部署的模型做的，不收钱。 */
+  free: boolean;
   costCents: number;
   createdAt: string;
   /** 它拍的是哪几个镜头，按先后。后来删掉的也在里面。 */

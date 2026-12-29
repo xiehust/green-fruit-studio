@@ -5,6 +5,7 @@ import {
   type Job,
   type JobStatus,
   jobStatusLabel,
+  MACHINE_WAIT_MINUTES,
   needsPerson,
   PROVIDER_JOB_ID_MAX_LENGTH,
   type ReceivedDecision,
@@ -26,6 +27,7 @@ import { MediaPlayer } from './MediaPlayer.tsx';
 import { describeCost, formatYuan } from './money.ts';
 import { type Offer, PriceHold } from './PriceHold.tsx';
 import { Problem } from './Problems.tsx';
+import { describeStall } from './stages.ts';
 import { Badge, type Tone } from './ui/Badge.tsx';
 import { Button } from './ui/Button.tsx';
 import { type Question, useConfirm } from './ui/Dialog.tsx';
@@ -58,6 +60,9 @@ function explain(job: Job, workerRunning: boolean): string {
     case 'queued':
       // 为什么停着、怎么办，另外写在下面。
       if (job.providerStatus === 'paused') return '还没有发给供应商。';
+      if (job.stall && workerRunning) {
+        return `还没有交给你的机器，先在这里排着。开好就自动接着交，最多等 ${MACHINE_WAIT_MINUTES.start} 分钟。`;
+      }
       return workerRunning
         ? '在后台排队，还没有发给供应商。前面的提交完就轮到它。'
         : '后台任务进程没有在运行，还没有发给供应商。启动后会自动继续。';
@@ -70,6 +75,7 @@ function explain(job: Job, workerRunning: boolean): string {
       if (job.kind === 'image') return '供应商正在画，一般半分钟左右。关掉页面不影响。';
       return job.kind === 'speech' ? '供应商正在合成。' : '正在发给供应商。';
     case 'submitted':
+      if (job.free) return explainFree(job);
       if (job.cancelRequested) return '正在请供应商取消。';
       if (job.canStopWaiting) return '一直没有结果。后台还会接着查，你也可以决定不再等。';
       if (job.providerStatus === 'paused') return '已经交给供应商，它暂停了这个任务。';
@@ -78,9 +84,13 @@ function explain(job: Job, workerRunning: boolean): string {
       if (job.providerStatus === 'running') return '供应商正在生成。关掉页面不影响。';
       return '供应商已收到，正在查询进展。';
     case 'downloading':
+      if (job.stall) {
+        return `已经生成好，还没有下载下来。过一会儿自动再试，${MACHINE_WAIT_MINUTES.result} 分钟还不行就先停下。`;
+      }
       if (job.kind === 'image') return '已经画好，正在保存。';
       return job.kind === 'speech' ? '已经合成好，正在保存。' : '已经生成好，正在下载保存。';
     case 'unknown':
+      if (job.free) return `${job.problem}。系统不会自动重交，请你决定。`;
       if (job.isBusy) return `${job.problem}。`;
       return `${job.problem}。为了不重复花钱，系统不会自动重交，请你决定怎么处理。`;
     case 'download_failed':
@@ -89,9 +99,10 @@ function explain(job: Job, workerRunning: boolean): string {
       }
       return job.kind === 'speech'
         ? `配音已经合成，但没有保存下来：${job.problem}。收到的内容还留着，再试一次不会再花钱。`
-        : `视频已经生成，但没有下载下来：${job.problem}。重新下载不会再花钱。`;
+        : `视频已经生成，但没有下载下来：${job.problem}。${job.free ? '可以重新下载。' : '重新下载不会再花钱。'}`;
     case 'failed':
       if (job.stopped) return `${job.problem}。`;
+      if (job.free) return `${job.problem}。`;
       if (job.canDownloadAgain) {
         return `${job.problem}。供应商那里可能还有，想要的话可以重新下载，不会再花钱。`;
       }
@@ -102,6 +113,20 @@ function explain(job: Job, workerRunning: boolean): string {
     case 'succeeded':
       return '';
   }
+}
+
+/** 交给自己部署的模型之后。机器一次只做一条，随时可能关掉。 */
+function explainFree(job: Job): string {
+  if (job.cancelRequested) return '正在让机器取消。';
+  // 原因写在下面。
+  if (job.stall) {
+    return `已经交给你的机器，现在查不到进展。过一会儿自动再查，${MACHINE_WAIT_MINUTES.result} 分钟还不行就先停下。`;
+  }
+  if (job.canStopWaiting) {
+    return `开始生成之后，已经 ${MACHINE_WAIT_MINUTES.run} 分钟没有结果，不太正常。可以看看机器上的日志，取消它，或者不再等。`;
+  }
+  if (job.providerStatus === 'running') return '你的机器正在生成。关掉页面不影响。';
+  return '已经交给你的机器，正在排队：它一次只做一条，前面的做完就轮到它。关掉页面不影响。';
 }
 
 /** 批量不知道什么时候好，所以写明最晚的时间，以及过期会怎样。 */
@@ -147,6 +172,16 @@ export function JobCard({
         await onChanged();
       }
     });
+  /** 自己的机器不收钱，所以不用问有没有扣费，点了就结束，之后还能接着查。 */
+  const end = () =>
+    run('结束', async () => {
+      try {
+        const body: StopWaitingInput = { charged: false };
+        await api('POST', `/api/jobs/${job.id}/stop-waiting`, { body });
+      } finally {
+        await onChanged();
+      }
+    });
   // 提交、查询和下载暂时没有成功时，状态不变，但要说明。
   const isActive = ACTIVE_STATUSES.includes(job.status);
   // 暂停之后又一直查不到时，先处理查不到的。
@@ -165,7 +200,9 @@ export function JobCard({
       aria-label={title}
     >
       <header className="job-header">
-        <Badge tone={isStopped ? undefined : needsPerson(job) ? 'warn' : TONES[job.status]}>
+        <Badge
+          tone={isStopped ? undefined : needsPerson(job) || job.stall ? 'warn' : TONES[job.status]}
+        >
           {isStopped
             ? '不再等了'
             : isPaused
@@ -174,9 +211,11 @@ export function JobCard({
                 : job.status === 'submitted'
                   ? '供应商已暂停'
                   : '已暂停'
-              : job.canStopWaiting
-                ? '一直没有结果'
-                : jobStatusLabel(job)}
+              : job.stall
+                ? describeStall(job.stall)
+                : job.canStopWaiting
+                  ? '一直没有结果'
+                  : jobStatusLabel(job)}
         </Badge>
         <strong className="job-title">{title}</strong>
         {showShot &&
@@ -188,12 +227,16 @@ export function JobCard({
           ))}
         <span className="muted job-time">{new Date(job.createdAt).toLocaleString('zh-CN')}</span>
       </header>
-      {isActive && !isPaused && !job.canStopWaiting && !(isFinal && job.mode === 'batch') && (
-        <ProgressBar label={`${title}：${jobStatusLabel(job)}`} value={null} />
-      )}
+      {isActive &&
+        !isPaused &&
+        !job.canStopWaiting &&
+        !job.stall &&
+        !(isFinal && job.mode === 'batch') && (
+          <ProgressBar label={`${title}：${jobStatusLabel(job)}`} value={null} />
+        )}
       <p className="muted">
         {job.modelLabel}
-        {job.mode && `（${VIDEO_MODE_LABELS[job.mode]}）`}，{describeCost(job)}
+        {job.mode && !job.free && `（${VIDEO_MODE_LABELS[job.mode]}）`}，{describeCost(job)}
         {isFinal && '。提交之后不能取消'}
       </p>
       {explain(job, workerRunning) && <p>{explain(job, workerRunning)}</p>}
@@ -224,10 +267,10 @@ export function JobCard({
       {job.status === 'unknown' && !job.isBusy && (
         <ResolveUnknown job={job} onChanged={onChanged} />
       )}
-      {job.canStopWaiting && <StopWaiting job={job} onChanged={onChanged} />}
+      {job.canStopWaiting && !job.free && <StopWaiting job={job} onChanged={onChanged} />}
       {job.canResume && <Resume job={job} onChanged={onChanged} />}
       <Problem text={problem} />
-      {(job.canCancel || job.canDownloadAgain) && (
+      {(job.canCancel || job.canEnd || job.canDownloadAgain) && (
         <div className="actions">
           {job.canCancel && (
             <Button
@@ -237,6 +280,11 @@ export function JobCard({
               onClick={() => void act('取消', 'cancel')}
             >
               取消
+            </Button>
+          )}
+          {job.canEnd && (
+            <Button size="small" disabled={busy} onClick={() => void end()}>
+              结束，不再等
             </Button>
           )}
           {job.canDownloadAgain && (
@@ -373,39 +421,43 @@ function Resume({ job, onChanged }: { job: Job; onChanged: () => Promise<void> }
           <span className="muted">
             {job.costState === 'settled'
               ? '有了结果会取回来，按实际用量结算。发现其实没有扣费，也从这里改。'
-              : '有了结果会取回来，按实际用量结算。'}
+              : job.free
+                ? '机器还留着它的话，做好了的会取回来。'
+                : '有了结果会取回来，按实际用量结算。'}
           </span>
         </div>
       )}
-      <details>
-        <summary>
-          {job.providerJobId ? '换一个供应商编号接着查' : '后来又在供应商那里找到了'}
-        </summary>
-        <div className="stack below">
-          <p>填上它的编号，取回结果，不会再花一次钱。</p>
-          {!job.simulated && (
-            <p>{job.whereToFindId}。会先核对是不是同一个视频，不是就不取回，也不记账。</p>
-          )}
-          <form
-            className="provider-id"
-            onSubmit={(event: FormEvent) => {
-              event.preventDefault();
-              void resume({ providerJobId });
-            }}
-          >
-            <TextField
-              label="供应商编号"
-              value={providerJobId}
-              onChange={setProviderJobId}
-              maxLength={PROVIDER_JOB_ID_MAX_LENGTH}
-              required
-            />
-            <Button type="submit" disabled={busy}>
-              按编号接着查
-            </Button>
-          </form>
-        </div>
-      </details>
+      {!job.free && (
+        <details>
+          <summary>
+            {job.providerJobId ? '换一个供应商编号接着查' : '后来又在供应商那里找到了'}
+          </summary>
+          <div className="stack below">
+            <p>填上它的编号，取回结果，不会再花一次钱。</p>
+            {!job.simulated && (
+              <p>{job.whereToFindId}。会先核对是不是同一个视频，不是就不取回，也不记账。</p>
+            )}
+            <form
+              className="provider-id"
+              onSubmit={(event: FormEvent) => {
+                event.preventDefault();
+                void resume({ providerJobId });
+              }}
+            >
+              <TextField
+                label="供应商编号"
+                value={providerJobId}
+                onChange={setProviderJobId}
+                maxLength={PROVIDER_JOB_ID_MAX_LENGTH}
+                required
+              />
+              <Button type="submit" disabled={busy}>
+                按编号接着查
+              </Button>
+            </form>
+          </div>
+        </details>
+      )}
       <Problem text={problem} />
     </>
   );
@@ -427,7 +479,9 @@ function DecideReceived({ job, onChanged }: { job: Job; onChanged: () => Promise
   };
   const { received } = job;
   const [played, verb] = job.kind === 'speech' ? ['听过', '听'] : ['看过', '看'];
-  const cost = `花费 ${formatYuan(job.costCents)}${job.simulated ? '（模拟，没有花钱）' : ''}照记`;
+  const cost = job.free
+    ? '没有另外花钱'
+    : `花费 ${formatYuan(job.costCents)}${job.simulated ? '（模拟，没有花钱）' : ''}照记`;
 
   return (
     <Notice tone="warning" label="处理没有保存好的结果">
@@ -474,7 +528,9 @@ function DecideReceived({ job, onChanged }: { job: Job; onChanged: () => Promise
                 title: '确认不要这次的结果？',
                 body:
                   job.kind === 'video'
-                    ? `${cost}。之后又想要，可以回来重新下载，不会再花钱；重新生成会另外算一次花费。`
+                    ? job.free
+                      ? '之后可以重新生成。'
+                      : `${cost}。之后又想要，可以回来重新下载，不会再花钱；重新生成会另外算一次花费。`
                     : `${cost}，不能再改。之后可以重新生成，会另外算一次花费。`,
                 confirm: '不要，结束任务',
                 danger: true,
@@ -606,6 +662,26 @@ function ResolveUnknown({ job, onChanged }: { job: Job; onChanged: () => Promise
     if (await confirm(question)) await resolve(what, resolution);
   };
   const amount = formatYuan(job.costCents);
+  if (job.free) {
+    return (
+      <Notice tone="warning" label="处理状态不明">
+        <p>
+          <strong>没有收到机器的回答，不知道它收下没有。</strong>
+          收下了的话，它会把这一条做完，但结果取不回来。没有另外花钱，结束它再生成一次就行。
+        </p>
+        <div className="actions">
+          <Button
+            size="small"
+            disabled={busy}
+            onClick={() => void resolve('结束', { action: 'not_submitted' })}
+          >
+            结束这个任务
+          </Button>
+        </div>
+        <Problem text={problem} />
+      </Notice>
+    );
+  }
 
   return (
     <Notice tone="warning" label="处理状态不明">

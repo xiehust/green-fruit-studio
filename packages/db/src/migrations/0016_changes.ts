@@ -121,6 +121,8 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     'vendor_account',
     'confirmed_key',
     'refused_since',
+    'stalled_since',
+    'missing_times',
   ]);
   for (const table of ['job_events', 'job_files', 'job_answers', 'received_results']) {
     await watch(table, 'jobs', `${ofJob('jobs')} where jobs.id in (select job_id from changed)`);

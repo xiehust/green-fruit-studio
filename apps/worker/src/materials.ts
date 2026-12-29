@@ -27,7 +27,10 @@ export async function prepareMaterials(context: Context, job: JobRow): Promise<M
   for (const id of request.imageIds) {
     mediaIds.push(await fitForModel(context, job.work_id, id, image));
   }
-  if (request.audio) mediaIds.push(await mixDialogue(context, job));
+  for (const clips of request.voices ?? []) {
+    mediaIds.push(await mixVoice(context, job, clips, model.capabilities.minClipSeconds));
+  }
+  if (request.audio && !request.voices) mediaIds.push(await mixDialogue(context, job));
   await context.db
     .insertInto('job_files')
     .values(
@@ -56,8 +59,13 @@ async function readMaterials({ db }: Context, job: JobRow): Promise<MaterialFile
     .where('file.role', '=', 'material')
     .orderBy('file.position')
     .execute();
+  const { locked } = (job.input as VideoInput).request;
   return rows.map((row) => ({
-    role: row.content_type.startsWith('image/') ? 'reference_image' : 'reference_audio',
+    role: row.content_type.startsWith('image/')
+      ? 'reference_image'
+      : locked
+        ? 'source_audio'
+        : 'reference_audio',
     mediaId: row.id,
     contentType: row.content_type,
     ...(row.duration_ms === null ? {} : { seconds: row.duration_ms / 1000 }),
@@ -108,19 +116,60 @@ export async function fitForModel(
   return (await findFitted())?.id ?? id;
 }
 
+/**
+ * 录音原样留在视频里时，后面多补这么长的静音。成片比请求的长一两帧，录音不够长的地方会由模型自己编出声音。
+ * 多出来的服务器会裁掉。
+ */
+const LOCKED_TAIL_MS = 500;
+
 /** 把这一段的台词按时间排成一条和视频等长的音轨，两句之间是静音。 */
-async function mixDialogue({ db, media, signal }: Context, job: JobRow): Promise<string> {
+async function mixDialogue(context: Context, job: JobRow): Promise<string> {
   const { snapshot, request } = job.input as VideoInput;
+  const { media } = context;
   const clips = scheduleLines(snapshot.shots)
     .flatMap(({ lines }) => lines)
     .map(({ speech, startMs, text }) => {
       if (!speech) throw new Error(`这句台词没有配音：${text}`);
       return { path: media.localPath(speech.mediaId), startMs };
     });
+  const tailMs = request.locked ? LOCKED_TAIL_MS : 0;
+  return mix(context, job, clips, request.durationSeconds * 1000 + tailMs);
+}
+
+/** 一段最多这么长，太长的截掉。 */
+const VOICE_MAX_MS = 30_000;
+
+/** 把一个人的几句配音接在一起，当作他的声音样本。太短的后面补静音。 */
+async function mixVoice(
+  context: Context,
+  job: JobRow,
+  mediaIds: readonly string[],
+  minSeconds: number,
+): Promise<string> {
+  let endMs = 0;
+  const clips: Clip[] = [];
+  for (const id of mediaIds) {
+    const path = context.media.localPath(id);
+    clips.push({ path, startMs: endMs });
+    endMs += (await inspectAudioVideo(path)).durationMs;
+  }
+  const totalMs = Math.min(VOICE_MAX_MS, Math.max(minSeconds * 1000, endMs));
+  return mix(context, job, clips, totalMs);
+}
+
+type Clip = Parameters<typeof mixSpeech>[0][number];
+
+/** 合成一条音轨，另存为新文件。 */
+async function mix(
+  { db, media, signal }: Context,
+  job: JobRow,
+  clips: Clip[],
+  totalMs: number,
+): Promise<string> {
   const directory = await media.createTemporary();
   try {
     const path = join(directory, 'dialogue.wav');
-    await mixSpeech(clips, request.durationSeconds * 1000, path, signal);
+    await mixSpeech(clips, totalMs, path, signal);
     const info = await inspectAudioVideo(path);
     const id = crypto.randomUUID();
     await media.write(id, createReadStream(path));
