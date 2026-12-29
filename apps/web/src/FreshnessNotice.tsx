@@ -1,6 +1,9 @@
 import { type ContentChange, type Freshness, mediaUrl } from '@green-fruit/shared';
 import type { ReactNode } from 'react';
 import { api } from './api.ts';
+import { Problem } from './Problems.tsx';
+import { Button } from './ui/Button.tsx';
+import { Notice } from './ui/Notice.tsx';
 import { useAction } from './useAction.ts';
 
 const describe = (changes: ContentChange[]) =>
@@ -40,19 +43,10 @@ export function FreshnessNotice({
         await onChanged();
       }
     });
-  return (
-    <div className={expired ? 'notice warning' : 'muted'}>
-      <p>
-        {expired ? (
-          <>
-            <strong>可能过期</strong>：{summarizeChanges(freshness)}
-          </>
-        ) : (
-          `生成后改动过（${describe(changes)}），${accepted?.by} 确认不影响`
-        )}
-      </p>
-      <details>
-        <summary>看改动前后</summary>
+  const details = (
+    <details>
+      <summary>看改动前后</summary>
+      <div className="changes">
         {since && since.changes.length > 0 && (
           <>
             <p>上次确认之后：</p>
@@ -65,21 +59,34 @@ export function FreshnessNotice({
         {changes.map((change) => (
           <Change key={`${change.what} ${change.before}`} change={change} from="生成时" />
         ))}
-      </details>
-      {expired && (
-        <div className="actions small">
-          <button type="button" disabled={busy} onClick={() => void accept()}>
-            没影响，继续用
-          </button>
-          {children}
-        </div>
-      )}
-      {problem && (
-        <p className="notice error" role="alert">
-          {problem}
+      </div>
+    </details>
+  );
+  if (!expired) {
+    return (
+      <div className="freshness muted">
+        <p>
+          生成后改动过（{describe(changes)}），{accepted?.by} 确认不影响
         </p>
-      )}
-    </div>
+        {details}
+        <Problem text={problem} />
+      </div>
+    );
+  }
+  return (
+    <Notice tone="warning">
+      <p>
+        <strong>可能过期</strong>：{summarizeChanges(freshness)}
+      </p>
+      {details}
+      <div className="actions">
+        <Button size="small" disabled={busy} onClick={() => void accept()}>
+          没影响，继续用
+        </Button>
+        {children}
+      </div>
+      <Problem text={problem} />
+    </Notice>
   );
 }
 
@@ -91,9 +98,9 @@ function Change({ change, from }: { change: ContentChange; from: string }) {
   return (
     <section className="change">
       <strong>{change.what}</strong>
-      <dl>
+      <dl className="pairs">
         {sides.map(({ label, text, images = [] }) => (
-          <div key={label} className="pair">
+          <div key={label}>
             <dt>{label}</dt>
             <dd>
               {text || (images.length === 0 && '（空）')}

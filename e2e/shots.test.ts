@@ -1,10 +1,13 @@
 import { expect, type Page, test } from '@playwright/test';
 import {
+  answer,
   approveButton,
+  choose,
   createItem,
   createLook,
   createWork,
   loseNextResponse,
+  openStep,
   save,
   signIn,
   uploadImage,
@@ -14,14 +17,15 @@ import {
 /** 作品里有一个地点，建好一集和一场，停在这一集的页面。 */
 async function createScene(page: Page, work: string) {
   await createWork(page, work);
-  await page.getByRole('link', { name: '角色和地点' }).click();
+  await openStep(page, '设定');
   await createItem(page, '新建地点', '旧站台', '雨后积水');
   await page.getByRole('link', { name: `← ${work}` }).click();
   await openEpisodes(page);
   await newEpisode(page, '重逢');
   await newScene(page, '雨夜');
 }
-const openEpisodes = (page: Page) => page.getByRole('link', { name: '集和镜头' }).click();
+/** 还没有集的时候，分镜这一步就是新建集的地方。 */
+const openEpisodes = (page: Page) => openStep(page, '分镜');
 
 async function newEpisode(page: Page, title: string) {
   await page.getByLabel('标题（可以不填）').fill(title);
@@ -31,7 +35,7 @@ async function newEpisode(page: Page, title: string) {
 
 async function newScene(page: Page, time: string) {
   const form = page.locator('form').filter({ hasText: '新建一场' });
-  await form.getByLabel('地点').selectOption({ index: 1 });
+  await choose(form.getByLabel('地点'), 1);
   await form.getByLabel('时间和光线').fill(time);
   await form.getByRole('button', { name: '新建' }).click();
   await expect(page.getByRole('region', { name: time })).toBeVisible();
@@ -60,10 +64,10 @@ test('从定稿到镜头：写画面和台词，说明还缺配音，看到拼�
   await expect(page.getByLabel('焦距和景深')).toBeHidden();
   await expect(page.getByText('地点“旧站台”还没有定稿')).toBeVisible();
 
-  await page.getByLabel('景别').selectOption('近景');
-  await page.getByLabel('运镜').selectOption('推近');
+  await choose(page.getByLabel('景别'), '近景');
+  await choose(page.getByLabel('运镜'), '推近');
   await page.getByLabel('动作').fill('阿栀微抬伞沿');
-  await page.getByLabel('添加出场角色').selectOption('阿栀 · 校服');
+  await choose(page.getByRole('button', { name: '添加出场角色' }), '阿栀 · 校服');
   await page.getByRole('button', { name: '加一句台词' }).click();
   await page.getByLabel('台词原文').fill('你说过会等我的。');
   await page.getByLabel('语气').fill('克制');
@@ -75,7 +79,7 @@ test('从定稿到镜头：写画面和台词，说明还缺配音，看到拼�
   const shotPage = page.url();
   await page.goto(shotPage.replace(/shots.*/, 'works'));
   await page.getByRole('link', { name: '镜头流程' }).click();
-  await page.getByRole('link', { name: '角色和地点' }).click();
+  await openStep(page, '设定');
   await page.getByRole('link', { name: '旧站台' }).click();
   await uploadImage(page, '上传全景');
   await approveButton(page).click();
@@ -127,8 +131,8 @@ test('双人对白：台词轮换说话人，站位自动展开，列出换掉�
   const blocking = page.getByLabel('开场站位', { exact: true });
   await expect(blocking).toBeHidden();
 
-  await page.getByLabel('添加出场角色').selectOption('阿栀 · 校服');
-  await page.getByLabel('添加出场角色').selectOption('小雨 · 雨衣');
+  await choose(page.getByRole('button', { name: '添加出场角色' }), '阿栀 · 校服');
+  await choose(page.getByRole('button', { name: '添加出场角色' }), '小雨 · 雨衣');
   await expect(blocking).toBeVisible();
   await page.getByLabel('动作').fill('夜里小雨撑伞走进小雨里');
   for (const text of ['你来了。', '我来了。', '走吧。']) {
@@ -137,7 +141,7 @@ test('双人对白：台词轮换说话人，站位自动展开，列出换掉�
   }
   const speakers = page.getByLabel('说话的角色');
   for (const [index, name] of ['阿栀', '小雨', '阿栀'].entries()) {
-    await expect(speakers.nth(index).locator('option:checked')).toHaveText(name);
+    await expect(speakers.nth(index)).toHaveText(name);
   }
   // 没保存时，说明检查的不是现在看到的内容。
   await expect(page.getByText('下面检查和生成的都是上次保存的内容')).toBeVisible();
@@ -176,14 +180,16 @@ test('调整镜头顺序和删除后，编号不变；没写完的内容还在',
   await expect.poll(numbers).toEqual(['镜头 1', '镜头 3', '镜头 2']);
   await page.getByRole('button', { name: '下移镜头 1' }).click();
   await expect.poll(numbers).toEqual(['镜头 3', '镜头 1', '镜头 2']);
-  page.on('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: '删除镜头 1' }).click();
+  await answer(page, '删除镜头 1？它的台词也会一起删除', '删除');
   await expect.poll(numbers).toEqual(['镜头 3', '镜头 2']);
   await expect(draft).toHaveValue('写到一半');
 
   await page.getByRole('button', { name: '删除第 1 场' }).click();
+  await answer(page, '删除第 1 场？', '删除');
   await expect(page.getByRole('alert')).toContainText('这一场里还有镜头，请先删除它们');
   await addShot(page);
+  await answer(page, '有未保存的修改', '离开，不保存');
   await expect(page.getByRole('heading', { name: '镜头 4' })).toBeVisible();
 });
 
@@ -191,37 +197,28 @@ test('新建一集或一场写到一半时，离开前先确认，不同意就�
   await signIn(page);
   await createScene(page, '离开确认');
   const episode = page.url();
-  let accept = false;
-  const asked: string[] = [];
-  page.on('dialog', async (dialog) => {
-    asked.push(dialog.message());
-    await (accept ? dialog.accept() : dialog.dismiss());
-  });
   const draft = page.locator('form').filter({ hasText: '新建一场' }).getByLabel('时间和光线');
   await draft.fill('写到一半');
   await addShot(page);
-  await expect.poll(() => asked.length).toBe(1);
+  await answer(page, '有未保存的修改', '留在这里');
   await expect(page).toHaveURL(episode);
   await expect(draft).toHaveValue('写到一半');
   await expect(page.getByText('还没有镜头')).toBeVisible();
 
-  accept = true;
   await addShot(page);
+  await answer(page, '有未保存的修改', '离开，不保存');
+  // 只问一次，之后直接到新镜头。
   await expect(page.getByRole('heading', { name: '镜头 1' })).toBeVisible();
-  // 只问一次。
-  expect(asked).toHaveLength(2);
 
   await page.goto(episode);
   await page.getByRole('link', { name: '← 离开确认：集和镜头' }).click();
-  accept = false;
   await page.getByLabel('标题（可以不填）').fill('写到一半');
-  await page.getByRole('link', { name: '角色和地点' }).click();
-  await expect.poll(() => asked.length).toBe(3);
+  await openStep(page, '设定');
+  await answer(page, '有未保存的修改', '留在这里');
   await expect(page.getByLabel('标题（可以不填）')).toHaveValue('写到一半');
   // 建好以后离开，不用再确认。
   await page.getByRole('button', { name: '新建' }).click();
   await expect(page.getByRole('heading', { level: 1 })).toContainText('写到一半');
-  expect(asked).toHaveLength(3);
 });
 
 test('新建镜头没收到回答，再点一次不会多建', async ({ page }) => {

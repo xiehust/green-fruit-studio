@@ -1,5 +1,6 @@
 import { useEffect, useId } from 'react';
 import { useBlocker } from 'react-router';
+import { ConfirmDialog, type Question, useCancelConfirm, useConfirm } from './ui/Dialog.tsx';
 
 /** 正在显示的、有未保存内容的表单。 */
 const unsavedForms = new Set<string>();
@@ -25,9 +26,18 @@ export function useUnsaved(unsaved: boolean) {
   }, [id, unsaved]);
 }
 
-/** 没有未保存的内容，或者用户同意放弃时，返回 true。 */
-export function confirmLeave(): boolean {
-  return unsavedForms.size === 0 || window.confirm('有未保存的修改，离开后会丢失。确定要离开吗？');
+const LEAVE_QUESTION: Question = {
+  title: '有未保存的修改',
+  body: '离开后会丢失。确定要离开吗？',
+  confirm: '离开，不保存',
+  cancel: '留在这里',
+  danger: true,
+};
+
+/** 返回一个函数：没有未保存的内容，或者用户同意放弃时，得到 true。 */
+export function useConfirmLeave() {
+  const confirm = useConfirm();
+  return async () => unsavedForms.size === 0 || confirm(LEAVE_QUESTION);
 }
 
 /** 用户已经在别处确认过，例如删除正在编辑的内容，离开时不再询问。 */
@@ -35,15 +45,23 @@ export function discardUnsaved() {
   unsavedForms.clear();
 }
 
-/** 点链接、前进和后退时先确认。整个界面只用一次，因为 React Router 只支持一个拦截。 */
-export function useLeaveGuard() {
+/** 点链接、前进和后退时先确认。整个界面只放一个，因为 React Router 只支持一个拦截。 */
+export function LeaveGuard() {
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) =>
       unsavedForms.size > 0 && currentLocation.pathname !== nextLocation.pathname,
   );
+  const cancelConfirm = useCancelConfirm();
+  const isBlocked = blocker.state === 'blocked';
+  // 正在问别的事时按了后退，先收起那一个，只问要不要离开。
   useEffect(() => {
-    if (blocker.state !== 'blocked') return;
-    if (confirmLeave()) blocker.proceed();
-    else blocker.reset();
-  }, [blocker]);
+    if (isBlocked) cancelConfirm();
+  }, [isBlocked, cancelConfirm]);
+  return (
+    <ConfirmDialog
+      open={isBlocked}
+      question={LEAVE_QUESTION}
+      onAnswer={(leave) => (leave ? blocker.proceed?.() : blocker.reset?.())}
+    />
+  );
 }
