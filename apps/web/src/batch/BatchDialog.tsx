@@ -16,7 +16,6 @@ import { useRealModelConfirm } from '../generate/useRealModelConfirm.ts';
 import { UnavailableModels } from '../generate/VideoModels.tsx';
 import { LoadedView, LoadFailure } from '../LoadedView.tsx';
 import { formatPrice, formatYuan } from '../money.ts';
-import { PriceChanged } from '../PriceChanged.tsx';
 import { Problem } from '../Problems.tsx';
 import { UnconfirmedNotice } from '../UnconfirmedNotice.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -27,7 +26,6 @@ import { Notice } from '../ui/Notice.tsx';
 import { Select } from '../ui/Select.tsx';
 import { useLoad } from '../useLoad.ts';
 import { useRefreshOnReturn } from '../useRefreshOnReturn.ts';
-import { useSteadyPrice } from '../useSteadyPrice.ts';
 import { useSubmission } from '../useSubmission.ts';
 import { BatchList } from './BatchList.tsx';
 import { CancelBatch, SubmittedBatch } from './BatchProgress.tsx';
@@ -74,7 +72,6 @@ function Loaded({ open, onClose, title, scope, initial, onChanged }: BatchDialog
   const [excluded, setExcluded] = useState<string[]>([]);
   /** 刚刚提交成功的那一次。 */
   const [submitted, setSubmitted] = useState<string | null>(null);
-  const [isReading, setReading] = useState(false);
   const options: BatchOptions = { scope, ...choice, exclude: excluded };
   const { quote, isCurrent, failure, read } = useBatchQuote(options, open);
   const readAll = useCallback(async () => {
@@ -109,14 +106,10 @@ function Loaded({ open, onClose, title, scope, initial, onChanged }: BatchDialog
           <SubmittedBatch requestId={requestId} onChanged={onChanged} />
           <div className="dialog-actions">
             <Button
-              disabled={isReading}
-              onClick={async () => {
-                // 先读到新的价格，再显示付费按钮。
-                setReading(true);
-                await read();
-                setReading(false);
+              onClick={() => {
                 setSubmitted(null);
                 settle();
+                void read();
               }}
             >
               再看还能做什么
@@ -276,23 +269,9 @@ function Footer({
   const confirmReal = useRealModelConfirm(workId, budget.limitCents);
   const isReal = real.cents > 0;
   const isShort = [simulated, real].some(({ leftCents, jobs }) => jobs > 0 && (leftCents ?? 0) < 0);
-  const count = describeCount(quote);
-  const label = isReal
-    ? `花 ${formatYuan(real.cents)} 做 ${count}`
-    : `做 ${count}，预计 ${formatPrice(simulated.cents, true)}`;
-  // 同样的价格、同样的个数，换了镜头也算变了。
-  const segments = quote.items.filter(({ included }) => included).map((item) => item.segmentId);
-  const price = isCurrent && fingerprint ? { key: `${label} ${segments}`, label } : null;
-  const steady = useSteadyPrice(price, JSON.stringify(options));
-
   const disabled =
-    busy ||
-    blocked ||
-    !isCurrent ||
-    !fingerprint ||
-    steady.before !== null ||
-    isShort ||
-    budget.limitCents === null;
+    busy || blocked || !isCurrent || !fingerprint || isShort || budget.limitCents === null;
+  const count = describeCount(quote);
 
   async function generate() {
     if (!fingerprint) return;
@@ -376,10 +355,13 @@ function Footer({
           disabled={disabled}
           onClick={() => void generate()}
         >
-          {fingerprint ? label : '没有要做的'}
+          {isReal
+            ? `花 ${formatYuan(real.cents)} 做 ${count}`
+            : fingerprint
+              ? `做 ${count}，预计 ${formatPrice(simulated.cents, true)}`
+              : '没有要做的'}
         </Button>
       </div>
-      <PriceChanged steady={steady} price={price} />
     </footer>
   );
 }
