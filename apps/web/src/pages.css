@@ -105,6 +105,9 @@ h1:has(.badge) {
 .load-failure {
   padding: 24px;
 }
+.load-failure > p + .button {
+  margin-top: 12px;
+}
 
 .page .loading,
 .page .load-failure,

@@ -65,6 +65,18 @@ async function loseJob(shot: Shot): Promise<string> {
   return id;
 }
 
+/** 生成好了，也扣了费，文件没有下载下来。 */
+async function failDownload(shot: Shot): Promise<string> {
+  const { id } = await me.submitVideo(shot);
+  const provider_job_id = `模拟-${id}`;
+  await transitions.startSubmitting(studio.db, id);
+  await transitions.saveProviderJobId(studio.db, id, provider_job_id);
+  const sent = { id, provider_job_id };
+  await transitions.startDownloading(studio.db, { ...sent, status: 'submitted' }, 240);
+  await transitions.failDownload(studio.db, { ...sent, status: 'downloading' }, '文件不完整');
+  return id;
+}
+
 test('一部作品都没有时，各项都是空的', async () => {
   const nothing = { reservedCents: 0, settledCents: 0 };
   const none = { video: nothing, speech: nothing, breakdown: nothing };
@@ -230,6 +242,12 @@ test('要你处理：和钱有关的在前，再是待选用、可能过期、�
     shots: 1,
   });
   expect(workOf(result, work.id).todos).toBe(3);
+
+  // 都和钱有关时，不知道有没有扣费的在前，就算没下载下来的更晚。
+  const undelivered = await failDownload(fourth);
+  expect(
+    (await home()).todos.items.flatMap((todo) => (todo.kind === 'job' ? todo.job.id : [])),
+  ).toEqual([lost, undelivered]);
 
   // 镜头删掉之后，和钱有关的仍然要处理。
   await me.send('DELETE', `/api/shots/${fourth.id}`);

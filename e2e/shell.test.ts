@@ -30,8 +30,10 @@ test('默认深色；换成浅色后刷新仍是浅色，界面的脚本还没�
   const light = await background(page);
   expect(light).not.toBe(dark);
 
-  // 拦住界面的脚本，只剩页面开头那一小段，颜色仍然要对。
-  await page.route('**/assets/*.js', (route) => route.abort());
+  // 把界面的脚本换成空的，只剩页面开头那一小段，颜色仍然要对。
+  await page.route('**/assets/*.js', (route) =>
+    route.fulfill({ contentType: 'text/javascript', body: '' }),
+  );
   await page.reload();
   expect(await theme(page)).toBe('light');
   expect(await background(page)).toBe(light);
@@ -42,6 +44,31 @@ test('默认深色；换成浅色后刷新仍是浅色，界面的脚本还没�
   await page.reload();
   await expect(page.getByRole('button', { name: '换成浅色' })).toBeVisible();
   expect(await background(page)).toBe(dark);
+});
+
+for (const file of ['vendor-*.js', 'index-*.css']) {
+  test(`打开时 ${file} 没下载下来，会自动刷新再试，不会一直空白`, async ({ page }) => {
+    await page.route(`**/assets/${file}`, (route) => route.abort(), { times: 1 });
+    await page.goto('/');
+    await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible(SLOW);
+    await expect(page.locator('body')).toHaveCSS('margin', '0px');
+  });
+}
+
+test('打开时一直下载不下来，就写明并能刷新，不会不停地刷新', async ({ page }) => {
+  let opened = 0;
+  page.on('request', (request) => {
+    if (request.isNavigationRequest()) opened += 1;
+  });
+  await page.route('**/assets/vendor-*.js', (route) => route.abort());
+  await page.goto('/');
+  await expect(page.getByRole('alert')).toContainText('页面没有下载完', SLOW);
+  await page.waitForTimeout(1500);
+  expect(opened).toBe(3);
+
+  await page.unroute('**/assets/vendor-*.js');
+  await page.getByRole('button', { name: '刷新' }).click();
+  await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible();
 });
 
 test('同时开着的另一个页面也跟着换颜色', async ({ page, context }) => {
