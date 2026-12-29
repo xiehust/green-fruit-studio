@@ -109,7 +109,7 @@ export function JobCard({
   onChanged: () => Promise<void>;
 }) {
   const { run, busy, problem } = useAction();
-  // 从集的总览点“有任务等你处理”过来时，直接移到这一个。
+  // 从别处点“有任务等你处理”过来时，直接移到这一个。在标签里的由 ShotProvider 先打开标签。
   const id = `job-${job.id}`;
   const wanted = useLocation().hash === `#${id}`;
   const card = useRef<HTMLElement>(null);
@@ -181,7 +181,7 @@ export function JobCard({
         </Notice>
       )}
       {job.result && !showResult && (
-        <p className="muted">结果在上面的“{job.kind === 'video' ? '候选' : '配音'}”里。</p>
+        <p className="muted">结果在“{job.kind === 'video' ? '候选' : '配音'}”里。</p>
       )}
       {job.result && showResult && <MediaPlayer result={job.result} label={title} />}
       {job.status === 'download_failed' && <DecideReceived job={job} onChanged={onChanged} />}

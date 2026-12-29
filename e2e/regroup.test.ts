@@ -1,13 +1,18 @@
 /// <reference lib="dom" />
 import { expect, type Page, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
-import { loseNextResponse, openReadyShot } from './support.ts';
+import { loseNextResponse, openReadyShot, openTab } from './support.ts';
 
 /** 等模拟供应商排队、生成和下载。 */
 const SLOW = { timeout: 45_000 };
 const box = (page: Page) => page.getByRole('region', { name: '和谁一起生成' });
 const candidates = (page: Page) => page.getByRole('region', { name: '候选', exact: true });
-const generate = (page: Page) => page.getByRole('button', { name: /^生成视频/ });
+/** 生成一个候选，再回到画面和台词。 */
+async function generate(page: Page) {
+  await openTab(page, '生成');
+  await page.getByRole('button', { name: /^生成视频/ }).click();
+  await openTab(page, '画面和台词');
+}
 const MERGE = '镜头 1、2 合成一段';
 
 /** 两个各 2 秒的镜头，停在第一个。 */
@@ -24,7 +29,7 @@ test('合成一段：先写明省多少和代价，旧的候选留着、写明�
 }) => {
   test.slow();
   await openTwo(page, '合成一段', 4000);
-  await generate(page).click();
+  await generate(page);
   await candidates(page).getByRole('button', { name: '选用候选 1' }).click(SLOW);
   await expect(candidates(page)).toContainText('已选用');
 
@@ -41,10 +46,16 @@ test('合成一段：先写明省多少和代价，旧的候选留着、写明�
   await expect(old).toContainText('现在镜头 1、2 合成一段，和它拍的不一样，所以不能选用');
   await expect(old).toContainText('以前选用的');
   // 缺的配音在另一个镜头里，要带过去。
+  await openTab(page, '生成');
   const speech = page.getByRole('region', { name: '生成视频' });
   await expect(speech).toContainText('镜头 2 有 1 句台词还没有配音');
   await speech.getByRole('link', { name: '去那个镜头看配音' }).first().click();
   await expect(page.getByRole('heading', { name: '镜头 2', level: 1 })).toBeVisible();
+  await expect(page.getByRole('tab', { name: /^画面和台词/ })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(page.getByRole('region', { name: '配音', exact: true })).toBeInViewport();
 
   await box(page).getByRole('button', { name: '拆开，每个镜头一段' }).click();
   const split = page.getByRole('dialog', { name: '拆开镜头 1、2' });
@@ -87,7 +98,7 @@ for (const color of THEMES) {
     test.slow();
     await page.addInitScript((theme) => localStorage.setItem('theme', theme), color);
     await openTwo(page, `合成一段${color}`, 4000);
-    await generate(page).click();
+    await generate(page);
     await expect(candidates(page)).toContainText('候选（1）', SLOW);
     await box(page).getByRole('button').focus();
     await page.keyboard.press('Enter');

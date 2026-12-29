@@ -11,18 +11,29 @@ import {
   openFromMenu,
   openReadyShot,
   openStep,
+  openTab,
   save,
   signIn,
   uploadImage,
   uploadLookImages,
 } from './support.ts';
 
-const videoCard = (page: Page) => page.getByRole('region', { name: '生成视频' });
-const speechCard = (page: Page) => page.getByRole('region', { name: '配音', exact: true });
-const records = (page: Page) => page.getByRole('region', { name: '这个镜头的生成记录' });
+/** 没打开的标签里的也找得到，只看文字时不用先打开。要点的先用 openTab。 */
+const region = (page: Page, name: string) =>
+  page.getByRole('region', { name, exact: true, includeHidden: true });
+const videoCard = (page: Page) => region(page, '生成视频');
+const speechCard = (page: Page) => region(page, '配音');
+const records = (page: Page) => region(page, '这个镜头的生成记录');
 const generate = (page: Page) => videoCard(page).getByRole('button', { name: /^生成视频/ });
-const scenario = (page: Page, label: string) =>
-  choose(videoCard(page).getByLabel('模拟哪种情况'), label);
+const submit = async (page: Page) => {
+  await openTab(page, '生成');
+  await generate(page).click();
+  await openTab(page, '记录');
+};
+const scenario = async (page: Page, label: string) => {
+  await openTab(page, '生成');
+  await choose(videoCard(page).getByLabel('模拟哪种情况'), label);
+};
 /** 等模拟供应商排队、生成和下载。 */
 const SLOW = { timeout: 30_000 };
 
@@ -68,6 +79,7 @@ test('从建镜头到播放视频：定稿、写台词、配音、看报价、�
   await save(page);
   // 缺什么，一样一样说清楚。
   await expect(speechCard(page)).toContainText('阿栀还没有选音色');
+  await openTab(page, '生成');
   await expect(videoCard(page)).toContainText('还没有设置预算上限，不能生成');
   await expect(generate(page)).toBeDisabled();
   await expect(speechCard(page)).toContainText('还没有设置预算上限，不能生成');
@@ -91,9 +103,10 @@ test('从建镜头到播放视频：定稿、写台词、配音、看报价、�
   await expect(audio).toBeVisible(SLOW);
   await expect(audio).toHaveJSProperty('readyState', 4);
 
+  await openTab(page, '生成');
   await expect(videoCard(page)).toContainText('内容齐全，提示词检查通过');
   await expect(generate(page)).toHaveText('生成视频，预计 2.50 元（模拟，没有花钱）');
-  await generate(page).click();
+  await submit(page);
   const job = records(page).getByRole('article', { name: '视频' });
   await expect(job).toContainText('占用预算 2.50 元（模拟，没有花钱）');
   await expect(videoCard(page)).toContainText('占用 2.50 元，上限 10.00 元，还能用 7.49 元');
@@ -110,23 +123,28 @@ test('从建镜头到播放视频：定稿、写台词、配音、看报价、�
 test('刷新进度时，正在填写的内容还在；没保存的改动不能生成', async ({ page }) => {
   await openReadyShot(page, { name: '进度刷新' });
   await scenario(page, '排队很久');
-  await generate(page).click();
+  await submit(page);
   const job = records(page).getByRole('article', { name: '视频' });
   await expect(job).toContainText('供应商已收到，正在排队');
+  await openTab(page, '画面和台词');
   const action = page.getByLabel('动作');
   await action.fill('写到一半的动作');
-  await expect(page.getByText('请先保存')).toBeVisible();
-  await expect(generate(page)).toBeDisabled();
   const refreshed = () => page.waitForResponse((response) => response.url().endsWith('/jobs'));
   await refreshed();
   await refreshed();
   await expect(action).toHaveValue('写到一半的动作');
   await expect(action).toBeFocused();
+  await page.getByRole('tab', { name: /^生成/ }).click();
+  await answer(page, '画面和台词还没有保存', '先不保存');
+  await expect(page.getByText('请先保存')).toBeVisible();
+  await expect(generate(page)).toBeDisabled();
   await expect(videoCard(page).getByLabel('模拟哪种情况')).toHaveText('排队很久');
 
+  await openTab(page, '记录');
   await job.getByRole('button', { name: '取消' }).click();
   await expect(job.locator('.badge')).toHaveText('已取消', SLOW);
   await expect(job).toContainText('没有花费，预算已释放');
+  await openTab(page, '画面和台词');
   await expect(action).toHaveValue('写到一半的动作');
 });
 
@@ -135,12 +153,13 @@ test('状态不明：说明情况，找到供应商编号接着查，最后播�
   // 时长和别的用例不同，供应商的任务列表里就只有这一个对得上。
   await openReadyShot(page, { name: '状态不明', durationMs: 7000 });
   await scenario(page, '提交超时，但其实已经收到');
-  await generate(page).click();
+  await submit(page);
   const job = records(page).getByRole('article', { name: '视频' });
   await expect(job.locator('.badge')).toHaveText('状态不明', SLOW);
   await expect(job).toContainText('系统不会自动重交，请你决定怎么处理');
   await expect(job).toContainText('会一直占用预算 3.50 元');
   // 生成按钮旁边提醒可能付两次钱，先带去处理上一次。
+  await openTab(page, '生成');
   await expect(videoCard(page)).toContainText('可能会付两次钱');
   await expect(generate(page)).not.toHaveClass(/primary/);
   await videoCard(page).getByRole('button', { name: '去处理上一次生成' }).click();
@@ -153,6 +172,7 @@ test('状态不明：说明情况，找到供应商编号接着查，最后播�
   await expect(page.getByRole('region', { name: '等你处理' })).toContainText('镜头 1');
   await page.goto(shotPage);
 
+  await openTab(page, '记录');
   await job.getByRole('button', { name: '填入这个编号' }).click();
   await expect(job.getByLabel('供应商编号')).toHaveValue(/^sim-/);
   // 别的用例也在提交，还没有拿到编号时，系统不让填，提示过一会儿再点。
@@ -170,12 +190,14 @@ test('状态不明：说明情况，找到供应商编号接着查，最后播�
 test('状态不明：确认没有提交，释放预算；先问清楚，不同意就不处理', async ({ page }) => {
   await openReadyShot(page, { name: '释放预算', budgetYuan: '2.5' });
   await scenario(page, '提交超时，但其实已经收到');
-  await generate(page).click();
+  await submit(page);
   const job = records(page).getByRole('article', { name: '视频' });
   await expect(job.locator('.badge')).toHaveText('状态不明', SLOW);
   // 预算被占住，不能再提交。
+  await openTab(page, '生成');
   await generate(page).click();
   await expect(videoCard(page).getByRole('alert')).toContainText('超过预算，没有提交');
+  await openTab(page, '记录');
 
   const release = job.getByRole('button', { name: '确认没有提交，释放预算' });
   await release.click();
@@ -191,7 +213,7 @@ test('失败和下载失败：说明原因和花费，下载失败可以手动�
   test.slow();
   await openReadyShot(page, { name: '失败处理' });
   await scenario(page, '审核不通过');
-  await generate(page).click();
+  await submit(page);
   const first = records(page).getByRole('article', { name: '视频' }).last();
   await expect(first.locator('.badge')).toHaveText('失败', SLOW);
   await expect(first).toContainText(
@@ -199,7 +221,7 @@ test('失败和下载失败：说明原因和花费，下载失败可以手动�
   );
 
   await scenario(page, '第一次下载不下来，要手动重试');
-  await generate(page).click();
+  await submit(page);
   const second = records(page).getByRole('article', { name: '视频' }).first();
   await expect(second.locator('.badge')).toHaveText('下载失败', SLOW);
   await expect(second).toContainText('重新下载不会再花钱');
@@ -211,18 +233,18 @@ test('失败和下载失败：说明原因和花费，下载失败可以手动�
 test('提交后没收到回答：其实已经收到的，查到之后马上说明，不会提交两个', async ({ page }) => {
   await openReadyShot(page, { name: '提交重试' });
   await loseNextResponse(page, '**/api/segments/*/videos', 'POST');
-  await generate(page).click();
+  await submit(page);
   await expect(videoCard(page)).toContainText('上次已经提交成功：模拟 MiniMax H3（实时），2.50 元');
   await expect(records(page).getByRole('article')).toHaveCount(1);
   // 得到回答后再点，就是新的一个。
-  await generate(page).click();
+  await submit(page);
   await expect(records(page).getByRole('article')).toHaveCount(2);
 });
 
 test('视频下载不下来，决定不要了，之后又想要：还能重新下载，不再花钱', async ({ page }) => {
   await openReadyShot(page, { name: '结束后又想要' });
   await scenario(page, '第一次下载不下来，要手动重试');
-  await generate(page).click();
+  await submit(page);
   const job = records(page).getByRole('article', { name: '视频' });
   await expect(job.locator('.badge')).toHaveText('下载失败', SLOW);
   await job.getByRole('button', { name: '不等了，结束这个任务' }).click();
@@ -250,7 +272,7 @@ test('配音没收到回答，而且没有送到：弄清之前不能提交别�
 
 test('删除有生成记录的镜头后，记录和花费仍在作品的生成记录里', async ({ page }) => {
   await openReadyShot(page, { name: '删除镜头' });
-  await generate(page).click();
+  await submit(page);
   await expect(records(page).locator('.badge')).toHaveText('完成', SLOW);
   await page.getByRole('link', { name: '← 第 1 集 · 重逢' }).click();
   await page.getByRole('button', { name: '删除镜头 1' }).click();
@@ -266,7 +288,7 @@ test('删除有生成记录的镜头后，记录和花费仍在作品的生成�
 test('视频通不过检查：看过后确认能用，照常完成；先问清楚，不同意就不处理', async ({ page }) => {
   await openReadyShot(page, { name: '确认能用' });
   await scenario(page, '内容完整，但通不过检查');
-  await generate(page).click();
+  await submit(page);
   const job = records(page).getByRole('article', { name: '视频' });
   await expect(job.locator('.badge')).toHaveText('下载失败', SLOW);
   await expect(job).toContainText('供应商说有');
@@ -295,15 +317,17 @@ test('配音通不过检查：听过后结束，花费照记，这句台词可�
   await choose(speechCard(page).getByLabel('模拟哪种情况'), '内容完整，但通不过检查');
   const speak = speechCard(page).getByRole('button', { name: /^生成 1 句配音/ });
   await speak.click();
+  await openTab(page, '记录');
   const first = records(page).getByRole('article', { name: '配音“你来了。”' }).last();
   await expect(first.locator('.badge')).toHaveText('保存失败', SLOW);
   await expect(first.locator('audio')).toHaveJSProperty('readyState', 4);
-  await expect(speak).toBeHidden();
+  await expect(speechCard(page)).not.toContainText('生成 1 句配音');
 
   await first.getByRole('button', { name: '不能用，结束这个任务' }).click();
   await answer(page, '确认不要这次的结果？', '不要，结束任务');
   await expect(first.locator('.badge')).toHaveText('失败');
   await expect(first).toContainText('结果不能用，已经结束，花费照记');
+  await openTab(page, '画面和台词');
   await choose(speechCard(page).getByLabel('模拟哪种情况'), '成功');
   await speak.click();
   await expect(speechCard(page).locator('audio')).toBeVisible(SLOW);
