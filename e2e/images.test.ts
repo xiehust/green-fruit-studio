@@ -11,6 +11,7 @@ import {
   createItem,
   createLook,
   dropNextRequest,
+  fillBudget,
   openStep,
   save,
   signIn,
@@ -58,7 +59,8 @@ test('模拟的：点一次就出三视图，整套放进图位，只换一格�
   await expect(button(page, /^生成/)).toHaveCount(0);
   await expect(button(page, /^出 3 套/)).toBeDisabled();
   await expect(bar(page)).toContainText('还没有设置预算上限');
-  await setBudget(page);
+  await fillBudget(bar(page), '100');
+  await expect(button(page, /^出 3 套/)).toBeEnabled();
 
   await expect(bar(page)).toContainText('现在是模拟的，图只用来走通流程');
   // 按钮上的字最长的时候，也不会撑到卡片外面。

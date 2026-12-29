@@ -36,6 +36,9 @@ export function onWrite(listener: () => void) {
   return () => writes.removeEventListener('write', listener);
 }
 
+/** 发现别处已经写过了，不用再写，也通知一声，让页面换成最新的。 */
+export const noticeWrite = () => writes.dispatchEvent(new Event('write'));
+
 type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 
 function encodeBody(body: unknown): RequestInit {
@@ -92,7 +95,7 @@ export async function api<T>(
   } catch {
     throw new ApiFailure('network', '连不上服务器，请检查网络后重试');
   } finally {
-    if (!isRead) writes.dispatchEvent(new Event('write'));
+    if (!isRead) noticeWrite();
   }
   onStatus?.(response.status);
   if (response.ok) return content as T;

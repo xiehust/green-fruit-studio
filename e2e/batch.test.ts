@@ -6,9 +6,11 @@ import {
   answer,
   choose,
   dropNextRequest,
+  fillBudget,
   listedShot,
   loseNextResponse,
   openReadyShot,
+  signIn,
 } from './support.ts';
 
 /** 等模拟供应商排队、生成和下载。 */
@@ -99,6 +101,78 @@ test('连点两下只交一份；别处交过之后旧的报价不能再用', as
   await pay(other).click();
   await expect(dialog(other).getByRole('alert')).toContainText('没有提交');
   await expect(dialog(other).getByRole('alert')).toBeInViewport();
+});
+
+test('还没有预算时，在框里当场填好就能提交；别人正好设好的不动；不能改预算的照旧说明', async ({
+  page,
+  browser,
+}) => {
+  test.slow();
+  const story = await openBatch(page, '当场填预算');
+  const readWork = async () => (await page.request.get(`/api/works/${story.workId}`)).json();
+  const setLimit = async (budgetLimitCents: number | null) => {
+    const { version } = await readWork();
+    const change = { version, saveId: crypto.randomUUID(), budgetLimitCents };
+    await story.send('patch', `/api/works/${story.workId}`, change);
+  };
+  await setLimit(null);
+  await page.reload();
+  await page.getByRole('button', { name: '补齐整集' }).click();
+  await expect(pay(page)).toBeDisabled();
+  await checkAccessibility('dark')(page, '当场填预算', { popup: true });
+  await fillBudget(dialog(page), '20.5');
+  await expect(total(page)).toContainText('提交之后预算还剩 15.49 元');
+  await expect(pay(page)).toBeEnabled();
+  expect((await readWork()).budgetLimitCents).toBe(2050);
+
+  await setLimit(null);
+  await page.reload();
+  await page.getByRole('button', { name: '补齐整集' }).click();
+  await expect(dialog(page).getByLabel('预算上限（元）')).toBeVisible();
+  await setLimit(5000);
+  await fillBudget(dialog(page), '1');
+  await expect(page.getByText('别人刚设好了预算上限：50 元，没有改动它')).toBeVisible();
+  await expect(pay(page)).toBeEnabled();
+  expect((await readWork()).budgetLimitCents).toBe(5000);
+
+  await setLimit(null);
+  const username = `budget-${crypto.randomUUID().slice(0, 8)}`;
+  const password = 'budget pass phrase';
+  const created = await page.request.post('/api/members', {
+    headers: { origin: new URL(page.url()).origin },
+    data: { username, password },
+  });
+  expect(created.ok(), await created.text()).toBe(true);
+  const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+  const member = await context.newPage();
+  await signIn(member, username, password);
+  await member.goto(page.url());
+  await member.getByRole('button', { name: '补齐整集' }).click();
+  await expect(dialog(member)).toContainText('还没有设置预算上限，不能生成。去作品设置里填写');
+  await expect(dialog(member).getByLabel('预算上限（元）')).toHaveCount(0);
+  await context.close();
+});
+
+test('不能选的模型写在选项下面，占满一行，不把列表往下推', async ({ page }) => {
+  await page.route('**/api/video-models', async (route) => {
+    const models = await (await route.fetch()).json();
+    const problem =
+      '还不能用 MAGI-2：没有密钥。请管理员在“模型”页添加供应商“Sand.ai（视频生成）”并填写密钥';
+    await route.fulfill({
+      json: models.map((model: { simulated: boolean }) =>
+        model.simulated ? model : { ...model, available: false, problem },
+      ),
+    });
+  });
+  await openBatch(page, '不能选的模型');
+  const reason = dialog(page).getByRole('listitem').filter({ hasText: '还不能用 MAGI-2' });
+  const [line, choices] = [
+    await reason.boundingBox(),
+    await dialog(page).locator('.batch-choices').boundingBox(),
+  ];
+  expect(line?.width).toBe(choices?.width);
+  // 最多两行。
+  expect(line?.height).toBeLessThan(48);
 });
 
 test('预算不够时写明差多少，不能提交；少做一些就可以', async ({ page }) => {

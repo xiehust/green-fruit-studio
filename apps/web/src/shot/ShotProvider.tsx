@@ -56,14 +56,14 @@ export interface BlockingForm {
 export interface OwnChanges {
   /** 亲手选的视频模型。别处又换掉之后就不算了，为 null。 */
   videoModel: string | null;
-  /** 一共把时长加了多少，减少的是负数。 */
-  addedMs: number;
+  /** 在这里填的时长。别处又改掉之后就不算了，为 null。 */
+  durationMs: number | null;
 }
-/** 第几次在这里保存或换模型，以及一共改了什么。每次选模型都是新的一份 pick。 */
+/** 第几次在这里保存或换模型。每次选模型、填时长都是新的一份。 */
 interface Saves {
   count: number;
   pick: { videoModel: string } | null;
-  addedMs: number;
+  filled: { durationMs: number } | null;
 }
 
 interface ShotContext {
@@ -199,30 +199,29 @@ function Ready({
 }) {
   const { characters } = loaded;
   /** 每次在这里保存或换模型之后，重新算价格。 */
-  const [saves, setSaves] = useState<Saves>({ count: 0, pick: null, addedMs: 0 });
-  const countSave = (addedMs = 0) =>
-    setSaves((now) => ({ ...now, count: now.count + 1, addedMs: now.addedMs + addedMs }));
-  const onPicked = (videoModel: string) =>
-    setSaves((now) => ({ ...now, count: now.count + 1, pick: { videoModel } }));
-  const save = async <T,>(url: string, body: object, addedMs = 0): Promise<T> => {
+  const [saves, setSaves] = useState<Saves>({ count: 0, pick: null, filled: null });
+  const countSave = (own: Partial<Saves> = {}) =>
+    setSaves((now) => ({ ...now, ...own, count: now.count + 1 }));
+  const onPicked = (videoModel: string) => countSave({ pick: { videoModel } });
+  const save = async <T,>(url: string, body: object, own: Partial<Saves> = {}): Promise<T> => {
     try {
       const saved = await api<T>('PATCH', url, { body });
-      countSave(addedMs);
+      countSave(own);
       return saved;
     } catch (error) {
-      // 没收到回答的，可能已经存上了；存没存上还不知道，所以改了多少先不算。没有存上的，多半是别处先改过，新的
-      // 价格不是在这里改出来的，不能算。
+      // 没收到回答的，可能已经存上了。没有存上的，多半是别处先改过，新的价格不是在这里改出来的，不能算。
       if (error instanceof ApiFailure && error.uncertain) countSave();
       throw error;
     }
   };
-  const editor: ReturnType<typeof useVersionedForm<Shot, ShotForm>> = useVersionedForm({
+  const editor = useVersionedForm<Shot, ShotForm>({
     loaded: loaded.shot,
     toForm: toShotForm,
     toChanges: toShotChanges,
     send: (body: { version: number; saveId: string; durationMs?: number }) => {
-      const { durationMs = editor.saved.durationMs } = body;
-      return save(`/api/shots/${loaded.shot.id}`, body, durationMs - editor.saved.durationMs);
+      const { durationMs } = body;
+      const own = durationMs === undefined ? {} : { filled: { durationMs } };
+      return save(`/api/shots/${loaded.shot.id}`, body, own);
     },
   });
   const blocking = useVersionedForm<Segment, BlockingForm>({
@@ -312,6 +311,16 @@ function useListedState(shotId: string): string {
   return own ? JSON.stringify(own) : '';
 }
 
+/**
+ * 在这里选的、填的（choice）还算不算。报价里又不是它了，就是别处改掉的；之后再变回来，也不是在这里选的。
+ */
+function useStillMine<T extends object>(choice: T | null, isSame: boolean): boolean {
+  const [replaced, setReplaced] = useState<T | null>(null);
+  const isReplaced = choice !== null && !isSame;
+  if (isReplaced && replaced !== choice) setReplaced(choice);
+  return choice !== null && !isReplaced && replaced !== choice;
+}
+
 /** 变了才做，第一次不做：刚打开时读到的就是最新的。 */
 function useOnChange(key: string, act: () => Promise<void>) {
   const before = useRef(key);
@@ -363,12 +372,15 @@ function useProduction(loaded: ShotData, saves: Saves) {
   }, [readPreview]);
   useOnChange([saves.count, takes, unfinished].join(), requote);
   usePolling(activityOf(all), refreshJobs);
-  // 亲手选的模型，报价里又不是它了，就是别处换掉的。之后再变回来，也不是在这里选的。
-  const { pick } = quote;
-  const [replaced, setReplaced] = useState<Saves['pick']>(null);
-  const isReplaced =
-    pick !== null && preview.latest !== null && pick.videoModel !== preview.latest.videoModel;
-  if (isReplaced && replaced !== pick) setReplaced(pick);
+  const durationMs = preview.latest?.shots.find(({ id }) => id === loaded.shot.id)?.durationMs;
+  const hasPick = useStillMine(
+    quote.pick,
+    !preview.latest || quote.pick?.videoModel === preview.latest.videoModel,
+  );
+  const hasFilled = useStillMine(
+    quote.filled,
+    !preview.latest || quote.filled?.durationMs === durationMs,
+  );
 
   const read = useCallback(async () => {
     const results = await Promise.all([readJobs(), readPreview()]);
@@ -398,8 +410,8 @@ function useProduction(loaded: ShotData, saves: Saves) {
     models: models.latest,
     quoted: quote.count === saves.count ? quote.count : null,
     own: {
-      videoModel: pick && !isReplaced && replaced !== pick ? pick.videoModel : null,
-      addedMs: quote.addedMs,
+      videoModel: hasPick ? (quote.pick?.videoModel ?? null) : null,
+      durationMs: hasFilled ? (quote.filled?.durationMs ?? null) : null,
     },
     stale: jobs.problem || preview.problem,
     failure: jobs.problem || preview.problem || models.problem,

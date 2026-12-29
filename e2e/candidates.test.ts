@@ -218,7 +218,7 @@ test('过期后的引导：没有预算时指向作品设置；有新候选、�
   await expect(step).toContainText('还没有设置预算上限，设好之后才能生成');
   await expect(step.getByRole('button')).toHaveCount(0);
   await step.getByRole('link', { name: '去作品设置里填写' }).click();
-  await expect(page.getByLabel(/预算上限/)).toBeVisible();
+  await expect(page.getByLabel(/^预算上限（元，/)).toBeVisible();
   await page.goto(shotPage);
   await setBudget('300');
 
@@ -261,8 +261,14 @@ test('等你处理的任务，直接到那一个；没有预算时早早提醒�
   await page.getByRole('link', { name: '第 1 集 · 重逢' }).click();
   await openStep(page, '分镜');
   await expect(shotList(page).getByText('还没有设置预算上限，不能生成')).toBeVisible();
-  await shotList(page).getByRole('link', { name: '去作品设置里填写' }).click();
-  await expect(page.getByLabel(/预算上限/)).toBeVisible();
+  // 不是金额的不收，写明怎么填；回车也能保存。
+  const field = shotList(page).getByRole('region', { name: '设置预算上限' });
+  await field.getByLabel('预算上限（元）').fill('三百');
+  await field.getByRole('button', { name: '保存预算上限' }).click();
+  await expect(field.getByRole('alert')).toContainText('请填写金额，最多两位小数');
+  await field.getByLabel('预算上限（元）').fill('300');
+  await field.getByLabel('预算上限（元）').press('Enter');
+  await expect(field).toHaveCount(0);
 
   await openStep(page, '设定');
   await page.getByRole('link', { name: '旧站台' }).click();

@@ -124,6 +124,7 @@ export async function planBatch(
             modelLabel: findVideoModel(model)?.label ?? '已经没有的模型',
             mode: content.videoMode,
             fingerprint: fingerprintOf(planner.basisOf(content)),
+            contentFingerprint: fingerprintOf(writtenOf(content.snapshot)),
           },
         ];
       }),
@@ -531,6 +532,15 @@ class Planner {
     return { text, place: { kind: 'job', id: stopped.id } };
   }
 }
+
+/** 主人写的内容。配音做好了、改了时长，不算改了画面和台词。 */
+const writtenOf = ({ shots, ...rest }: SegmentContent['snapshot']) => [
+  rest,
+  shots.map(({ durationMs, lines, ...shot }) => [
+    shot,
+    lines.map(({ durationMs: _, speech, ...line }) => line),
+  ]),
+];
 
 type VideoSize = { seconds: number; images: number } | null;
 /**

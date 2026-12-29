@@ -1943,6 +1943,18 @@ details.inspector-section[open] > summary {
   padding: 10px 0 0 20px;
 }
 
+.budget-field {
+  display: flex;
+  gap: 10px;
+  align-items: end;
+}
+
+.budget-field .field {
+  flex: 1;
+  min-width: 0;
+  max-width: 220px;
+}
+
 .provider-id {
   display: flex;
   gap: 10px;

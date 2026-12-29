@@ -7,6 +7,7 @@ import {
   createItem,
   createLook,
   dropNextRequest,
+  fillBudget,
   fromShotMenu,
   loseNextResponse,
   newScene,
@@ -87,10 +88,11 @@ test('从建镜头到播放视频：定稿、写台词、配音、看报价、�
   await expect(speechCard(page)).toContainText('还没有设置预算上限，不能生成');
   const shotPage = page.url();
 
-  await videoCard(page).getByRole('link', { name: '去作品设置里填写' }).click();
-  await page.getByLabel(/预算上限/).fill('10');
-  await save(page);
-  await expect(page.getByRole('status')).toHaveText('已保存');
+  // 当场填好，三处的提醒一起收起，人还在原来的地方。
+  await fillBudget(videoCard(page), '10');
+  await expect(videoCard(page)).toContainText('上限 10.00 元');
+  await expect(page.getByText('还没有设置预算上限')).toHaveCount(0);
+  await expect(page).toHaveURL(shotPage);
   await openStep(page, '设定');
   await page.getByRole('link', { name: '阿栀' }).click();
   await choose(page.getByLabel('音色'), 1);

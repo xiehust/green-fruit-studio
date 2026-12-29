@@ -55,9 +55,9 @@ interface Fact {
   name: string;
   /** 给人看的。 */
   value: string;
-  /** 去掉人在这里改的部分之后是多少，例如时长减去人加的。不写就拿 value 比。 */
+  /** 拿什么来比，和给人看的不一样时才写，例如名字没有变、连接换了的模型。 */
   basis?: string;
-  /** 现在的值正好是人刚刚在这里选的。 */
+  /** 现在的值正好是人在这里选的、填的。 */
   isPicked?: boolean;
   /** 人这次统一选了别的，它现在不起作用，先不比。 */
   isUnused?: boolean;
@@ -68,6 +68,8 @@ interface Agreed {
   text: string;
   key: string;
   isReal: boolean;
+  /** 之前看过会真的花钱的价格。 */
+  wasReal: boolean;
   choice: string;
   /** 见过的都留着：换了选项又换回来时，还能和当时的比。 */
   facts: Facts;
@@ -86,7 +88,7 @@ export const PriceMemoryContext = createContext<PriceMemory | null>(null);
 
 /** 眼前还没有付费按钮。把它记下来，之后按钮自己冒出来时也会停住。text 写给人看的，例如“没有要你确认的”。 */
 export const nothingToPay = (text: string): Agreed => ({
-  ...{ text, key: '', isReal: false, choice: '', facts: {}, basis: {} },
+  ...{ text, key: '', isReal: false, wasReal: false, choice: '', facts: {}, basis: {} },
   ...{ before: null, changes: [] },
 });
 
@@ -96,14 +98,26 @@ const keyOf = ({ text, items }: Offer) => JSON.stringify([text, items]);
 export const seenBefore = (offer: Offer): Agreed | null =>
   offer.text === null
     ? null
-    : { basis: {}, ...offer, text: offer.text, key: keyOf(offer), before: null, changes: [] };
+    : {
+        ...{ basis: {}, ...offer, text: offer.text, key: keyOf(offer) },
+        ...{ wasReal: offer.isReal, before: null, changes: [] },
+      };
 
 const basisOf = ({ value, basis = value }: Fact) => basis;
+const isExplained = (old: Fact | undefined, fact: Fact) =>
+  !old || fact.isPicked === true || fact.isUnused === true || basisOf(old) === basisOf(fact);
+const pickExplained = (before: Facts, now: Facts): Facts =>
+  Object.fromEntries(
+    Object.entries(now).filter(([key, fact]) => {
+      const old = before[key];
+      return isExplained(old, fact) && !(old && fact.isUnused);
+    }),
+  );
 /** 人这次的改动解释不了的变化。原来没有见过的不算。 */
 const findUnexplained = (before: Facts, now: Facts): string[] =>
   Object.entries(now).flatMap(([key, fact]) => {
     const old = before[key];
-    if (!old || fact.isPicked || fact.isUnused || basisOf(old) === basisOf(fact)) return [];
+    if (!old || isExplained(old, fact)) return [];
     const gap = /[\w.]$/.test(old.value) ? ' ' : '';
     return [`${fact.name}从 ${old.value}${gap}变成了 ${fact.value}`];
   });
@@ -167,9 +181,14 @@ export function PriceHold({ offer, children }: { offer: Offer; children: ReactNo
   const agree = (before: string | null, changed: readonly string[] = []) => {
     if (text === null) return;
     const seen = remember(agreed, offer, isChanged || !agreed);
+    const wasReal = isReal || agreed?.wasReal === true;
     // 模拟的变了不停，所以别处改过什么先不算看过，换成真的时还要说。
-    if (agreed && !isReal) seen.basis = agreed.basis;
-    setAgreed({ text, key, isReal, choice, ...seen, before, changes: changed });
+    if (agreed && !isReal) {
+      seen.basis = agreed.basis;
+      // 一直是模拟的，还没有看过真的价格，没有什么可比。人自己改的照样算看过。
+      if (wasReal) seen.facts = { ...agreed.facts, ...pickExplained(agreed.facts, facts) };
+    }
+    setAgreed({ text, key, isReal, wasReal, choice, ...seen, before, changes: changed });
   };
   if (text !== null && !isHeld && (!agreed || isChanged || isChosen)) agree(null);
   const price = {
