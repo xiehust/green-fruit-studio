@@ -48,7 +48,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 生成任务的状态只用 `packages/jobs` 的 `transitions` 改：先核对现在的状态，再在同一个事务里改状态、费用并留下记录。联系供应商之前必须先 `startSubmitting`；供应商的错误只有 `RejectedError` 表示确定没有执行，其他都当作不知道结果，标为状态不明，不自动重交。先联系供应商、再写回来的步骤，都传入发出请求时的任务（`Sent`），状态和编号变了就丢弃（[ADR 0006](docs/adr/0006-no-automatic-resubmission.md)、[ADR 0010](docs/adr/0010-jobs-are-the-only-ledger.md)）。
 - 拿到供应商结果之后，只能用 `apps/worker/src/results.ts` 的 `saveResult` 保存；没有编号的先 `receiveResult`。不要在别处写文件后直接入库，否则中途失败会丢掉已经付费的结果。接真实接口前先看[清单](docs/real-models.md)。
 - 提交会花钱的请求都要经过 `submitJobs`，由它检查并占用预算。界面带上看过的报价的指纹，内容或价格变了就不提交。提交时把完整快照存进 `jobs.input`，执行时只读它，不读镜头现在的内容。
-- 剧本的原文写入后不改。拆分稿里的台词只存在原文的哪里，文字用 `lineText` 取；要改拆分稿，就在 `breakdown.ts` 加一种操作，在 `breakdown-edit.ts` 实现，不接受整份内容。认段落、核对和编辑都是 `packages/shared` 里的纯函数，界面和服务器用同一份。加了新的操作或问题，也加进 `test/support/breakdowns.ts` 的随机操作：它检查原文不会丢、台词不会变，每个处理办法都真的有用（[ADR 0015](docs/adr/0015-breakdowns-point-at-the-script.md)）。
+- 剧本的原文写入后不改。拆分稿里的台词只存在原文的哪里，文字用 `lineText` 取；要改拆分稿，就在 `breakdown.ts` 加一种操作，在 `breakdown-edit.ts` 实现，不接受整份内容。认段落、核对和编辑都是 `packages/shared` 里的纯函数，界面和服务器用同一份。认格式时拿不准就当作叙述（`maybe` 或 `text`），由模型决定并列出来，不要悄悄当成标题或改掉模型的回答；容易认错的写法加进 `test/support/random.ts` 的 `TRICKY`。加了新的操作或问题，也加进 `test/support/breakdowns.ts` 的随机操作：它检查原文不会丢、台词不会变，每个处理办法都真的有用（[ADR 0015](docs/adr/0015-breakdowns-point-at-the-script.md)）。
 - 模型拆剧本的回答只由 `packages/models` 的 `readAnswer` 读取，它不相信任何字段。改了提示词或格式，就把 `BREAKDOWN_PROMPT_VERSION` 加 1。拆分任务的回答先用 `saveAnswer` 存下，再由 `concludeBreakdown` 建成拆分稿；它没有“状态不明”，中断就是失败。
 - 上传的剧本只用 `apps/api/src/script-files.ts` 读，它限制解压后的大小、标签的层数，并拒绝 DOCTYPE。
 - 候选就是成功的任务，不另存一份。选用（`selections`）和“继续用”的确认（`accepted_changes`）只增不改，都不影响 `version`。

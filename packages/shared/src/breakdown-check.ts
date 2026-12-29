@@ -5,24 +5,40 @@ import {
   DRAFT_SHOT_MAX_MS,
   DRAFT_SHOT_MIN_MS,
   type DraftCharacter,
+  type DraftLine,
+  type DraftScene,
   type DraftShot,
-  findByName,
+  findWritten,
+  groupSegments,
+  linesOf,
   lineText,
   locationsOf,
   namesOf,
   neededMs,
   type SegmentLimits,
   shotsOf,
+  writtenNamesOf,
 } from './breakdown.ts';
 import {
+  differentKey,
+  findByLabel,
   findOverlap,
   findSplit,
   nameKey,
   splitLongSpan,
+  spokenAt,
   unplacedSpeech,
 } from './breakdown-edit.ts';
-import { mentionedNames, needsShot, type ScriptSource, type Span } from './script.ts';
-import { ALIASES_MAX } from './settings.ts';
+import {
+  mentionedNames,
+  narrationOf,
+  needsShot,
+  type SceneHeading,
+  type ScriptSource,
+  type SpeechSpan,
+  speaksAs,
+} from './script.ts';
+import { ALIASES_MAX, isSingleCharacter } from './settings.ts';
 import { seconds } from './shots.ts';
 
 /** 作品里已经有的角色和地点，用来和拆分稿对上。 */
@@ -42,6 +58,14 @@ export type IssueCode =
   | 'missing_line'
   | 'possible_line'
   | 'line_order'
+  | 'shot_order'
+  | 'mixed_speakers'
+  | 'format_in_shot'
+  | 'scene_spans_headings'
+  | 'location_differs'
+  | 'absent_in_action'
+  | 'uneven_duration'
+  | 'too_short'
   | 'no_speaker'
   | 'speaker_differs'
   | 'speaker_not_visible'
@@ -61,7 +85,6 @@ export type IssueCode =
   | 'known_character'
   | 'known_conflict'
   | 'character_disabled'
-  | 'choose_look'
   | 'too_many_aliases';
 
 /**
@@ -99,7 +122,11 @@ export function checkBreakdown(input: CheckInput): BreakdownIssue[] {
     ...checkShape(input),
     ...checkCoverage(input),
     ...checkLines(input),
+    ...checkOrder(input),
+    ...checkHeadings(input),
+    ...checkActions(input),
     ...checkDurations(input),
+    ...checkSegments(input),
     ...checkCharacters(input),
     ...checkLocations(input),
   ].filter((issue) => issue.blocking || !input.content.dismissed.includes(issue.key));
@@ -211,10 +238,17 @@ function checkCoverage({ source, content }: CheckInput): BreakdownIssue[] {
   const groups: number[][] = [];
   const isBetween = (from: number, to: number) =>
     source.infos.slice(from, to - 1).every((info) => !needsShot(info));
+  const isOmitted = (number: number) => content.withoutShot.includes(number);
   for (const number of uncoveredParagraphs(source, content)) {
     const last = groups.at(-1);
     const previous = last?.at(-1);
-    if (last && previous !== undefined && isBetween(previous, number)) last.push(number);
+    if (
+      last &&
+      previous !== undefined &&
+      isBetween(previous, number) &&
+      isOmitted(previous) === isOmitted(number)
+    )
+      last.push(number);
     else groups.push([number]);
   }
   return groups.map((paragraphs) => {
@@ -222,11 +256,22 @@ function checkCoverage({ source, content }: CheckInput): BreakdownIssue[] {
     const words = paragraphs.map((number) => source.paragraphs[number - 1] ?? '');
     const shot = nearestShot(content, first);
     const scene = content.scenes.find((one) => shot && one.shots.includes(shot));
-    const hasSpeech = paragraphs.some((number) => source.infos[number - 1]?.kind === 'dialogue');
-    const options: IssueOption[] = [];
+    const hasSpeech = paragraphs.some(
+      (number) => (source.infos[number - 1]?.speech.length ?? 0) > 0,
+    );
+    const omitted = isOmitted(first);
+    const many = paragraphs.length > 1;
+    const skip: IssueOption = {
+      label: omitted ? '对，不用镜头' : many ? '这几段都不要' : '不要这一段',
+      operations: [{ type: 'skip_paragraphs', paragraphs, skipped: true }],
+    };
+    const options: IssueOption[] = omitted ? [skip] : [];
     if (shot && scene) {
+      const hasNarration = paragraphs.some((number) => narrationOf(source, number) !== '');
       options.push({
-        label: `加进镜头 ${numberOf(content, shot)}`,
+        label: hasNarration
+          ? `接到镜头 ${numberOf(content, shot)} 的动作后面`
+          : `加进镜头 ${numberOf(content, shot)}`,
         operations: [{ type: 'place_paragraphs', paragraphs, shotId: shot.id }],
       });
       const isBefore = (shot.paragraphs[0] ?? 0) > first;
@@ -243,14 +288,15 @@ function checkCoverage({ source, content }: CheckInput): BreakdownIssue[] {
         ],
       });
     }
-    options.push({
-      label: paragraphs.length > 1 ? '这几段都不要' : '不要这一段',
-      operations: [{ type: 'skip_paragraphs', paragraphs, skipped: true }],
-    });
+    if (!omitted) options.push(skip);
     return issue(
       `uncovered:${paragraphs.join(',')}`,
       'uncovered',
-      paragraphs.length > 1 ? `有 ${paragraphs.length} 段原文没有镜头` : '有一段原文没有镜头',
+      omitted
+        ? `模型认为这${many ? '几' : '一'}段不用镜头，对吗？`
+        : many
+          ? `有 ${paragraphs.length} 段原文没有镜头`
+          : '有一段原文没有镜头',
       `第 ${describeRange(paragraphs)} 段：“${excerpt(words.join(''))}”${hasSpeech ? '，里面有台词' : ''}`,
       { paragraphs, options },
     );
@@ -264,80 +310,65 @@ const describeRange = (numbers: number[]) =>
 
 function checkLines({ source, content }: CheckInput): BreakdownIssue[] {
   const issues: BreakdownIssue[] = [];
-  const covered = new Set(shotsOf(content).flatMap((shot) => shot.paragraphs));
-  const ask = (code: 'missing_line' | 'possible_line', paragraph: number, spans: Span[]) => {
+  const shots = shotsOf(content);
+  const covered = new Set(shots.flatMap((shot) => shot.paragraphs));
+  const ask = (code: 'missing_line' | 'possible_line', paragraph: number, spans: SpeechSpan[]) => {
     const text = source.paragraphs[paragraph - 1] ?? '';
     const [first] = spans;
     const last = spans.at(-1);
     if (!first || !last) return;
     const words = spans.map((span) => text.slice(span.start, span.end)).join('');
-    const speaker = source.infos[paragraph - 1]?.speaker;
     const shot = nearestShotOf(content, paragraph, first.start);
     const key = `${code}:${paragraph}:${first.start}-${last.end}`;
+    const denied = content.notDialogue.includes(paragraph);
+    const no = dismiss('不是台词', key);
     const operations = spans
       .flatMap((span) => splitLongSpan(text, span))
-      .map((span) => ({
+      .map(({ start, end }) => ({
         type: 'add_line' as const,
         shotId: shot?.id ?? '',
         paragraph,
-        ...span,
+        start,
+        end,
         characterId: null,
       }));
+    const yes = shot ? [{ label: `加进镜头 ${numberOf(content, shot)}`, operations }] : [];
     issues.push(
       issue(
         key,
         code,
-        code === 'missing_line' ? '有一句台词没有人念' : '这一句是不是台词？',
-        `第 ${paragraph} 段${speaker ? `，${speaker}` : ''}：“${excerpt(words)}”`,
+        denied
+          ? '模型认为这不是台词，对吗？'
+          : code === 'missing_line'
+            ? '有一句台词没有人念'
+            : '这一句是不是台词？',
+        `第 ${paragraph} 段${first.speaker ? `，${first.speaker}` : ''}：“${excerpt(words)}”`,
         {
           paragraphs: [paragraph],
           shotIds: shot ? [shot.id] : [],
-          options: [
-            ...(shot ? [{ label: `加进镜头 ${numberOf(content, shot)}`, operations }] : []),
-            dismiss('不是台词', key),
-          ],
+          options: denied ? [no, ...yes] : [...yes, no],
         },
       ),
     );
   };
   for (const paragraph of [...covered].sort((a, b) => a - b)) {
-    ask('missing_line', paragraph, unplacedSpeech(source, content, paragraph));
-    for (const span of source.infos[paragraph - 1]?.quotes ?? []) {
-      if (!findOverlap(content, { paragraph, ...span })) ask('possible_line', paragraph, [span]);
+    // 一行里有几个人时，一个人一条，各加各的。
+    const left = unplacedSpeech(source, content, paragraph);
+    for (const own of Map.groupBy(left, ({ speaker, label }) => speaker ?? label).values()) {
+      ask('missing_line', paragraph, own);
     }
-  }
-
-  const shots = shotsOf(content);
-  let latest: { line: (typeof shots)[number]['lines'][number]; shot: DraftShot } | null = null;
-  for (const shot of shots) {
-    const [line] = shot.lines;
-    if (line && latest && comparePlaces(latest.line, line) > 0) {
-      const key = `line_order:${line.id}`;
-      const previous = latest.shot;
-      issues.push(
-        issue(
-          key,
-          'line_order',
-          `镜头 ${numberOf(content, shot)} 的台词，先后和原文不同`,
-          `“${excerpt(lineText(source, line))}”在原文里，排在镜头 ${numberOf(content, previous)} 的“${excerpt(lineText(source, latest.line))}”前面`,
-          {
-            paragraphs: [line.paragraph, latest.line.paragraph],
-            shotIds: [shot.id, previous.id],
-            options: [
-              { label: '按原文的先后放回去', operations: [moveBack(content, shot)] },
-              dismiss('就按现在的先后', key),
-            ],
-          },
-        ),
-      );
+    const info = source.infos[paragraph - 1];
+    for (const span of info?.maybe ?? []) {
+      if (!findOverlap(content, { paragraph, start: span.start, end: span.end })) {
+        ask('possible_line', paragraph, [span]);
+      }
     }
-    const last = shot.lines.at(-1);
-    if (last && (!latest || comparePlaces(latest.line, last) < 0)) latest = { line: last, shot };
+    if (info?.mixed) issues.push(askMixed(source, content, paragraph));
   }
 
   for (const shot of shots) {
     for (const line of shot.lines) {
-      const speaker = source.infos[line.paragraph - 1]?.speaker ?? null;
+      const spoken = spokenAt(source, line.paragraph, line);
       const words = excerpt(lineText(source, line));
       const where = { paragraphs: [line.paragraph], shotIds: [shot.id] };
       const assign = (character: DraftCharacter): IssueOption => ({
@@ -384,40 +415,74 @@ function checkLines({ source, content }: CheckInput): BreakdownIssue[] {
                 },
                 {
                   label: `${now.name}也在画面里`,
-                  operations: [
-                    {
-                      type: 'edit_shot',
-                      shotId: shot.id,
-                      changes: { cast: [...shot.cast, now.id] },
-                    },
-                  ],
+                  operations: [addToCast(shot, now.id)],
                 },
               ],
             },
           ),
         );
       }
-      const written = speaker === null ? undefined : findByName(content, speaker);
-      if (speaker === null || written?.id === line.characterId) continue;
+      if (!spoken?.label || !now) continue;
+      // “林晚看着顾北辰：”是林晚说的；改过称呼的，原文里还是旧称呼。
+      const names = writtenNamesOf(now);
+      if (names.includes(spoken.speaker ?? '') || speaksAs(spoken.label, names)) continue;
+      const written = spoken.speaker
+        ? (findWritten(content, spoken.speaker) ?? findByLabel(content, spoken.label))
+        : undefined;
+      if (written?.id === now.id) continue;
       const key = `speaker_differs:${line.id}:${line.characterId}`;
+      const keep = dismiss(`就是${now.name}`, key);
+      const back = written ? [{ ...assign(written), label: `改成${written.name}` }] : [];
       issues.push(
         issue(
           key,
           'speaker_differs',
-          `原文写的是${speaker}说的，现在是${now?.name ?? ''}`,
+          `原文写的是“${spoken.label}”，现在算${now.name}说的`,
           `镜头 ${numberOf(content, shot)}：“${words}”`,
-          {
-            ...where,
-            options: [
-              ...(written ? [{ ...assign(written), label: `改回${written.name}` }] : []),
-              dismiss(`就是${now?.name ?? ''}`, key),
-            ],
-          },
+          { ...where, options: spoken.sure ? [...back, keep] : [keep, ...back] },
         ),
       );
     }
   }
   return issues;
+}
+
+const addToCast = (shot: DraftShot, characterId: string): BreakdownOperation => ({
+  type: 'edit_shot',
+  shotId: shot.id,
+  changes: { cast: [...shot.cast, characterId] },
+});
+
+/** 一行里好像有几个人说话，程序拿不准，用的是模型的分法，请主人看一眼。 */
+function askMixed(
+  source: ScriptSource,
+  content: BreakdownContent,
+  paragraph: number,
+): BreakdownIssue {
+  const lines = linesOf(content).filter((line) => line.paragraph === paragraph);
+  const who = (id: string | null) =>
+    content.characters.find((character) => character.id === id)?.name ?? '还不知道是谁';
+  const now = lines.map((line) => `${who(line.characterId)}：“${excerpt(lineText(source, line))}”`);
+  // 换了说话的人或分法，就再问一次。
+  const key = `mixed_speakers:${paragraph}:${lines.map((line) => `${line.start}-${line.characterId}`).join(',')}`;
+  const shots = shotsOf(content).filter((shot) => shot.paragraphs.includes(paragraph));
+  const [first] = lines;
+  return issue(
+    key,
+    'mixed_speakers',
+    `第 ${paragraph} 段好像有几个人说话，分得对吗？`,
+    now.length > 0
+      ? `现在是${now.join('；')}`
+      : `“${excerpt(source.paragraphs[paragraph - 1] ?? '')}”`,
+    {
+      paragraphs: [paragraph],
+      shotIds: shots.map((shot) => shot.id),
+      options: [
+        dismiss('对', key),
+        ...(first ? [{ label: '改说话的人', edit: { kind: 'line' as const, id: first.id } }] : []),
+      ],
+    },
+  );
 }
 
 /** 包含这一段的镜头里，最合适放这句台词的一个。 */
@@ -428,16 +493,106 @@ function nearestShotOf(content: BreakdownContent, paragraph: number, start: numb
   return shots.find(isAfter) ?? shots.at(-1);
 }
 
-/** 放回去的位置：最后一个台词在它前面的镜头之后。 */
-function moveBack(content: BreakdownContent, shot: DraftShot): BreakdownOperation {
-  const [first] = shot.lines;
-  const others = content.scenes.flatMap((scene) =>
+// ---- 先后 ----
+
+function checkOrder({ source, content }: CheckInput): BreakdownIssue[] {
+  const issues: BreakdownIssue[] = [];
+  const shots = shotsOf(content);
+  let latest: { line: DraftLine; shot: DraftShot } | null = null;
+  const disordered = new Set<string>();
+  for (const shot of shots) {
+    const [line] = shot.lines;
+    if (line && latest && comparePlaces(latest.line, line) > 0) {
+      disordered.add(shot.id);
+      issues.push(askLineOrder({ source, content }, shot, line, latest));
+    }
+    const last = shot.lines.at(-1);
+    if (last && (!latest || comparePlaces(latest.line, last) < 0)) latest = { line: last, shot };
+  }
+
+  // 没有台词的镜头看对应的原文。已经按台词提醒过的不重复。
+  let previous: DraftShot | null = null;
+  for (const shot of shots) {
+    const [first] = shot.paragraphs;
+    if (first === undefined) continue;
+    const before = previous?.paragraphs[0] ?? 0;
+    if (previous && first < before && !disordered.has(shot.id)) {
+      const key = `shot_order:${shot.id}:${previous.id}`;
+      issues.push(
+        issue(
+          key,
+          'shot_order',
+          `镜头 ${numberOf(content, shot)} 的先后和原文不同`,
+          `它对应第 ${first} 段，却排在第 ${before} 段的镜头 ${numberOf(content, previous)} 后面`,
+          {
+            paragraphs: [first, before],
+            shotIds: [shot.id, previous.id],
+            options: [
+              {
+                label: '按原文的先后放回去',
+                operations: [moveBefore(content, shot, (one) => (one.paragraphs[0] ?? 0) > first)],
+              },
+              dismiss('就按现在的先后', key),
+            ],
+          },
+        ),
+      );
+      continue;
+    }
+    previous = shot;
+  }
+  return issues;
+}
+
+function askLineOrder(
+  { source, content }: Pick<CheckInput, 'source' | 'content'>,
+  shot: DraftShot,
+  line: DraftLine,
+  latest: { line: DraftLine; shot: DraftShot },
+): BreakdownIssue {
+  const { shot: previous } = latest;
+  // 编号带上前后两句，挪到别的错位置时会重新提醒。
+  const key = `line_order:${line.id}:${latest.line.id}`;
+  // 两个镜头的台词互相交叉时，整个镜头怎么挪都不对，要挪的是后面那几句。
+  const [first] = previous.lines;
+  const later = previous.lines.filter((one) => comparePlaces(one, line) > 0);
+  const isCrossed = first !== undefined && comparePlaces(first, line) < 0;
+  const fix: IssueOption = isCrossed
+    ? {
+        label: `把后面 ${later.length} 句挪到镜头 ${numberOf(content, shot)}`,
+        operations: later.map((one) => ({ type: 'move_line', lineId: one.id, shotId: shot.id })),
+      }
+    : {
+        label: '按原文的先后放回去',
+        operations: [
+          moveBefore(content, shot, (one) =>
+            one.lines.some((other) => comparePlaces(other, line) > 0),
+          ),
+        ],
+      };
+  return issue(
+    key,
+    'line_order',
+    `镜头 ${numberOf(content, shot)} 的台词，先后和原文不同`,
+    `“${excerpt(lineText(source, line))}”在原文里，排在镜头 ${numberOf(content, previous)} 的“${excerpt(lineText(source, latest.line))}”前面`,
+    {
+      paragraphs: [line.paragraph, latest.line.paragraph],
+      shotIds: [shot.id, previous.id],
+      options: [fix, dismiss('就按现在的先后', key)],
+    },
+  );
+}
+
+/** 移到第一个应该排在它后面的镜头的前面。 */
+function moveBefore(
+  content: BreakdownContent,
+  shot: DraftShot,
+  isLater: (other: DraftShot) => boolean,
+): BreakdownOperation {
+  const places = content.scenes.flatMap((scene) =>
     scene.shots.map((one, index) => ({ scene, one, index })),
   );
-  const isLater = (one: DraftShot) =>
-    one !== shot && first && one.lines.some((line) => comparePlaces(line, first) > 0);
-  // 第一个排在它后面的镜头的前面。
-  const target = others.find(({ one }) => isLater(one));
+  const target = places.find(({ one }) => one !== shot && isLater(one));
   const before = target?.scene.shots.slice(0, target.index).filter((one) => one !== shot);
   return {
     type: 'move_shot',
@@ -445,6 +600,185 @@ function moveBack(content: BreakdownContent, shot: DraftShot): BreakdownOperatio
     sceneId: target?.scene.id ?? '',
     after: before?.at(-1)?.id ?? null,
   };
+}
+
+// ---- 场次标题 ----
+
+/** 这一段上面最近的场次标题，写了地点的才算。 */
+function headingOf({ infos }: ScriptSource, paragraph: number) {
+  for (let index = paragraph - 1; index >= 0; index -= 1) {
+    const heading = infos[index]?.heading;
+    if (heading?.location) return { ...heading, paragraph: index + 1 };
+  }
+  return null;
+}
+const isSamePlace = (a: string, b: string) => a.includes(b) || b.includes(a);
+
+/** 原文写了场次标题的，拿来和拆好的场对一遍；标题被放进镜头的，也问一声。 */
+function checkHeadings({ source, content }: CheckInput): BreakdownIssue[] {
+  const issues: BreakdownIssue[] = [];
+  for (const [index, scene] of content.scenes.entries()) {
+    const starts = scene.shots.flatMap((shot) => {
+      const number = shot.paragraphs.find((one) => {
+        const info = source.infos[one - 1];
+        return info && needsShot(info);
+      });
+      const heading = number === undefined ? null : headingOf(source, number);
+      return heading ? [{ shot, heading }] : [];
+    });
+    const [first] = starts;
+    if (!first) continue;
+    const changes = starts.filter(
+      ({ heading }, at) => at > 0 && heading.paragraph !== starts[at - 1]?.heading.paragraph,
+    );
+    const where = {
+      paragraphs: [first.heading.paragraph, ...changes.map(({ heading }) => heading.paragraph)],
+      shotIds: [first.shot.id, ...changes.map(({ shot }) => shot.id)],
+    };
+    if (changes.length > 0) {
+      const key = `scene_spans_headings:${scene.id}:${where.shotIds.join(',')}`;
+      issues.push(
+        issue(
+          key,
+          'scene_spans_headings',
+          `第 ${index + 1} 场包括了原文的几场`,
+          `原文在这里有 ${changes.length + 1} 个场次标题：${[first, ...changes].map(({ heading }) => heading.location).join('、')}`,
+          {
+            ...where,
+            options: [
+              { label: '按标题分开', operations: splitByHeadings(content, scene, first, changes) },
+              dismiss('就算一场', key),
+            ],
+          },
+        ),
+      );
+      continue;
+    }
+    const { location } = first.heading;
+    if (scene.location === '' || isSamePlace(scene.location, location)) continue;
+    const key = `location_differs:${scene.id}:${scene.location}`;
+    issues.push(
+      issue(
+        key,
+        'location_differs',
+        `第 ${index + 1} 场的地点和原文的标题不同`,
+        `标题写的是${location}，现在是${scene.location}`,
+        {
+          ...where,
+          options: [
+            {
+              label: `改成${location}`,
+              operations: [{ type: 'edit_scene', sceneId: scene.id, changes: { location } }],
+            },
+            dismiss(`就是${scene.location}`, key),
+          ],
+        },
+      ),
+    );
+  }
+
+  for (const shot of shotsOf(content)) {
+    for (const paragraph of shot.paragraphs) {
+      const info = source.infos[paragraph - 1];
+      if (!info || needsShot(info) || info.kind === 'divider') continue;
+      const key = `format_in_shot:${shot.id}:${paragraph}`;
+      issues.push(
+        issue(
+          key,
+          'format_in_shot',
+          `第 ${paragraph} 段像是${info.kind === 'cast' ? '人物表' : '标题'}，要不要留在镜头里？`,
+          `“${excerpt(source.paragraphs[paragraph - 1] ?? '')}”，现在在镜头 ${numberOf(content, shot)}`,
+          {
+            paragraphs: [paragraph],
+            shotIds: [shot.id],
+            options: [
+              {
+                label: '拿出来',
+                operations: [{ type: 'unplace_paragraph', paragraph, shotId: shot.id }],
+              },
+              dismiss('留着', key),
+            ],
+          },
+        ),
+      );
+    }
+  }
+  return issues;
+}
+
+interface Start {
+  shot: DraftShot;
+  heading: SceneHeading;
+}
+/** 新的一场的编号依次分配，所以能提前写出来。 */
+function splitByHeadings(
+  content: BreakdownContent,
+  scene: DraftScene,
+  first: Start,
+  changes: readonly Start[],
+): BreakdownOperation[] {
+  const describe = ({ heading }: Start, sceneId: string): BreakdownOperation => ({
+    type: 'edit_scene',
+    sceneId,
+    changes: {
+      location: heading.location,
+      ...(heading.time ? { time: heading.time } : {}),
+      ...(heading.setting ? { setting: heading.setting } : {}),
+    },
+  });
+  return [
+    ...(isSamePlace(scene.location, first.heading.location) && scene.location !== ''
+      ? []
+      : [describe(first, scene.id)]),
+    ...changes.flatMap((change, index): BreakdownOperation[] => [
+      { type: 'split_scene', shotId: change.shot.id },
+      describe(change, `scene${content.nextId + index}`),
+    ]),
+  ];
+}
+
+// ---- 动作 ----
+
+/** 动作里写到了、同一段里却没有出场也没有说话的人。确认之后会挡住生成视频，所以先问。 */
+function checkActions({ content, limits }: CheckInput): BreakdownIssue[] {
+  const names = content.characters.flatMap(namesOf);
+  return content.scenes.flatMap((scene) =>
+    groupSegments(scene.shots, limits).flatMap((group) => {
+      const present = new Set(
+        group.flatMap((shot) => [...shot.cast, ...shot.lines.map((line) => line.characterId)]),
+      );
+      return group.flatMap((shot) => {
+        const words = [shot.action, ...shot.lines.map((line) => line.tone)].join('\n');
+        const mentioned = mentionedNames(words, names);
+        const isInAction = (character: DraftCharacter) =>
+          namesOf(character).some((name) => shot.action.includes(name));
+        const absent = content.characters.filter(
+          (character) =>
+            !present.has(character.id) &&
+            // 一个字的称呼多半是普通的字。
+            namesOf(character).some((name) => mentioned.has(name) && !isSingleCharacter(name)),
+        );
+        return absent.map((character) => {
+          const { id, name } = character;
+          const where = isInAction(character) ? '动作' : '语气';
+          return issue(
+            `absent_in_action:${shot.id}:${id}`,
+            'absent_in_action',
+            `镜头 ${numberOf(content, shot)} 的${where}写到了${name}，但${name}没有出场`,
+            `“${excerpt(where === '动作' ? shot.action : shot.lines.map((line) => line.tone).join('；'))}”。不处理的话，之后不能生成视频`,
+            {
+              paragraphs: shot.paragraphs,
+              shotIds: [shot.id],
+              options: [
+                { label: `${name}也在画面里`, operations: [addToCast(shot, id)] },
+                { label: `改${where}`, edit: { kind: 'shot', id: shot.id } },
+              ],
+            },
+          );
+        });
+      });
+    }),
+  );
 }
 
 /** 原文这几段里提到的，和前后镜头里说话的，最多三个。 */
@@ -527,6 +861,44 @@ function checkDurations({ source, content, limits }: CheckInput): BreakdownIssue
   });
 }
 
+/** 每个生成段的总时长，要够长，而且是整秒。 */
+function checkSegments({ content, limits }: CheckInput): BreakdownIssue[] {
+  return content.scenes.flatMap((scene) =>
+    groupSegments(scene.shots, limits).flatMap((group) => {
+      const total = group.reduce((sum, shot) => sum + shot.durationMs, 0);
+      const last = group.at(-1);
+      if (!last || total > limits.maxMs) return [];
+      const wanted = Math.max(limits.minMs, Math.ceil(total / limits.stepMs) * limits.stepMs);
+      if (wanted === total) return [];
+      const durationMs = last.durationMs + wanted - total;
+      const which =
+        group.length > 1
+          ? `镜头 ${group.map((shot) => numberOf(content, shot)).join('、')} 合起来`
+          : `镜头 ${numberOf(content, last)} `;
+      const isShort = total < limits.minMs;
+      const code = isShort ? 'too_short' : 'uneven_duration';
+      return issue(
+        `${code}:${last.id}`,
+        code,
+        isShort ? `${which}太短` : `${which}不是整秒`,
+        isShort
+          ? `只有 ${seconds(total)} 秒，视频模型一次至少生成 ${seconds(limits.minMs)} 秒`
+          : `是 ${seconds(total)} 秒，视频模型只能生成整秒`,
+        {
+          shotIds: group.map((shot) => shot.id),
+          paragraphs: last.paragraphs,
+          options: [
+            {
+              label: `把镜头 ${numberOf(content, last)} 改成 ${seconds(durationMs)} 秒`,
+              operations: [{ type: 'edit_shot', shotId: last.id, changes: { durationMs } }],
+            },
+          ],
+        },
+      );
+    }),
+  );
+}
+
 // ---- 角色 ----
 
 export type KnownCharacter = KnownSettings['characters'][number];
@@ -564,12 +936,8 @@ const isGivenName = (full: string, short: string) =>
 function checkCharacters({ source, content, known }: CheckInput): BreakdownIssue[] {
   const issues: BreakdownIssue[] = [];
   const all = content.characters.flatMap(namesOf);
-  const places = new Map<string, number[]>();
-  for (const [index, text] of source.paragraphs.entries()) {
-    for (const name of mentionedNames(text, all)) {
-      places.set(name, [...(places.get(name) ?? []), index + 1]);
-    }
-  }
+  const places = placesOf(source, all);
+  const alone = standaloneNames(source);
   const describe = (name: string) => {
     const paragraphs = places.get(name) ?? [];
     return paragraphs.length === 0
@@ -580,13 +948,19 @@ function checkCharacters({ source, content, known }: CheckInput): BreakdownIssue
   for (const character of content.characters) {
     const { id, name } = character;
     for (const alias of character.aliases.filter((one) => !one.confirmed)) {
+      // 两个称呼都单独说过话、或都在人物表里，很可能是两个人，合错了台词都会记错。
+      const blocking = alone.has(alias.name) && alone.has(name);
+      const consequence = blocking
+        ? '两个称呼都单独出现过，请先确认'
+        : `不处理的话，记成${name}的别名`;
       issues.push(
         issue(
           `alias_unconfirmed:${id}:${alias.name}`,
           'alias_unconfirmed',
           `“${alias.name}”是不是${name}？`,
-          `${describe(alias.name)}。不处理的话，记成${name}的别名`,
+          `${describe(alias.name)}。${consequence}`,
           {
+            blocking,
             paragraphs: places.get(alias.name) ?? [],
             options: [
               {
@@ -604,7 +978,7 @@ function checkCharacters({ source, content, known }: CheckInput): BreakdownIssue
     }
 
     const key = nameKey(name);
-    if (!places.has(name)) {
+    if ((places.get(name) ?? []).length === 0) {
       issues.push(
         issue(key, 'name_not_in_script', `原文里没有“${name}”`, '这个称呼可能是模型自己起的', {
           options: [{ label: '改称呼', edit: { kind: 'character', id } }, dismiss('就用这个', key)],
@@ -613,13 +987,14 @@ function checkCharacters({ source, content, known }: CheckInput): BreakdownIssue
     }
     issues.push(...checkKnown(character, matchKnown(known, character)));
   }
+  issues.push(...askSameNames(content, known));
 
   for (const [index, one] of content.characters.entries()) {
     for (const other of content.characters.slice(index + 1)) {
       if (!looksSame(one.name, other.name)) continue;
       const [main, extra] =
         [...one.name].length >= [...other.name].length ? [one, other] : [other, one];
-      const key = `maybe_same_person:${[one.id, other.id].sort().join(':')}`;
+      const key = differentKey(one.name, other.name);
       issues.push(
         issue(
           key,
@@ -645,13 +1020,18 @@ function checkCharacters({ source, content, known }: CheckInput): BreakdownIssue
 
 /** 原文里有、但没有列出来的叫法，例如角色是“阿栀”，原文里还写了“小栀”。 */
 function findUnlistedNames(source: ScriptSource, content: BreakdownContent): BreakdownIssue[] {
-  const all = content.characters.flatMap(namesOf);
+  const all = content.characters.flatMap(writtenNamesOf);
   return content.characters.flatMap((character) => {
     const last = [...character.name].at(-1) ?? '';
     if ([...character.name].length < 2 || !/\p{Script=Han}/u.test(last)) return [];
     const candidates = [...PREFIXES]
       .map((prefix) => prefix + last)
-      .filter((name) => !all.includes(name) && !COMMON_WORDS.has(name));
+      .filter(
+        (name) =>
+          !all.includes(name) &&
+          !COMMON_WORDS.has(name) &&
+          !content.dismissed.includes(differentKey(character.name, name)),
+      );
     return candidates.flatMap((name) => {
       const paragraphs = source.paragraphs.flatMap((text, index) =>
         mentionedNames(text, [...all, name]).has(name) ? [index + 1] : [],
@@ -670,13 +1050,81 @@ function findUnlistedNames(source: ScriptSource, content: BreakdownContent): Bre
               label: '是，记成别名',
               operations: [{ type: 'add_alias', characterId: character.id, alias: name }],
             },
-            { label: '不是，是另一个人', operations: [{ type: 'add_character', name }] },
+            {
+              label: '不是，是另一个人',
+              // 说过是两个人之后，不再问他们是不是同一个人。
+              operations: [
+                { type: 'add_character', name },
+                { type: 'dismiss', key: differentKey(character.name, name) },
+              ],
+            },
             dismiss('不是人名', key),
           ],
         },
       );
     });
   });
+}
+
+/**
+ * 每个名字写在原文的哪几段。“小雨”不算写在“林小雨”里的；但只出现在更长的名字里时也算有，
+ * 不能说“原文里没有”。
+ */
+function placesOf({ paragraphs }: ScriptSource, names: readonly string[]): Map<string, number[]> {
+  const mentioned = paragraphs.map((text) => mentionedNames(text, names));
+  const where = (matches: (text: string, index: number) => boolean) =>
+    paragraphs.flatMap((text, index) => (matches(text, index) ? [index + 1] : []));
+  return new Map(
+    names.map((name) => {
+      const alone = where((_, index) => mentioned[index]?.has(name) ?? false);
+      return [name, alone.length > 0 ? alone : where((text) => text.includes(name))];
+    }),
+  );
+}
+
+/** 单独说过话，或者写在人物表里的称呼。 */
+function standaloneNames({ infos }: ScriptSource): Set<string> {
+  return new Set(
+    infos.flatMap(({ names, speech }) => [...names, ...speech.map(({ label }) => label)]),
+  );
+}
+
+/** 称呼完全相同的都是同一个人，合成一条问，不然每一集都要一个个点。 */
+function askSameNames(content: BreakdownContent, known: KnownSettings): BreakdownIssue[] {
+  const same = content.characters.flatMap((character) => {
+    const matches = matchKnown(known, character);
+    const [match] = matches;
+    return match && matches.length === 1 && match.name === character.name && !match.disabled
+      ? [{ character, match }]
+      : [];
+  });
+  if (same.length === 0) return [];
+  const names = same.map(({ character }) => character.name);
+  const key = `known_character:${same.map(({ match }) => match.id).join(',')}`;
+  const looks = same.flatMap(({ character, match }) => {
+    const usable = match.looks.filter((look) => !look.disabled);
+    const chosen = chooseLook(character, match);
+    return usable.length > 1 && chosen && character.lookId === null
+      ? [`${match.name}用“${chosen.name}”`]
+      : [];
+  });
+  return [
+    issue(
+      key,
+      'known_character',
+      same.length > 1 ? `这 ${same.length} 个角色作品里已经有了` : `作品里已经有“${names[0]}”`,
+      `${names.length > 1 ? `${names.join('、')}。` : ''}按同一个人处理；不是同一个人的，请改称呼${looks.length > 0 ? `。有几个造型的：${looks.join('，')}` : ''}`,
+      {
+        options: [
+          dismiss(same.length > 1 ? '都是同一个人' : '是同一个人', key),
+          ...same.slice(0, 6).map(({ character }) => ({
+            label: `改${character.name}`,
+            edit: { kind: 'character' as const, id: character.id },
+          })),
+        ],
+      },
+    ),
+  ];
 }
 
 function checkKnown(character: DraftCharacter, matches: KnownCharacter[]): BreakdownIssue[] {
@@ -712,35 +1160,20 @@ function checkKnown(character: DraftCharacter, matches: KnownCharacter[]): Break
   if (new Set([...match.aliases, ...addedAliases(character, match)]).size > ALIASES_MAX) {
     issues.push(tooManyAliases(character));
   }
+  // 称呼完全相同的合在一起问，见 askSameNames。
+  if (match.name === name) return issues;
   const key = `known_character:${id}:${match.id}`;
+  const looks = match.looks.filter((look) => !look.disabled);
+  const chosen = chooseLook(character, match);
   issues.push(
     issue(
       key,
       'known_character',
-      match.name === name ? `作品里已经有“${name}”` : `“${name}”就是作品里的${match.name}`,
-      '同一部作品里不能有两个人共用一个叫法，所以按同一个人处理。如果不是同一个人，请改称呼',
+      `“${name}”就是作品里的${match.name}`,
+      `同一部作品里不能有两个人共用一个叫法，所以按同一个人处理。如果不是同一个人，请改称呼${looks.length > 1 && chosen && character.lookId === null ? `。有几个造型，用“${chosen.name}”` : ''}`,
       { options: [dismiss('是同一个人', key), rename] },
     ),
   );
-  const looks = match.looks.filter((look) => !look.disabled);
-  const chosen = chooseLook(character, match);
-  const lookKey = `choose_look:${id}`;
-  if (looks.length > 1 && chosen && character.lookId === null) {
-    issues.push(
-      issue(
-        lookKey,
-        'choose_look',
-        `${match.name}穿哪一套？`,
-        `有 ${looks.length} 个造型。不处理的话，用“${chosen.name}”`,
-        {
-          options: looks.slice(0, 5).map((look) => ({
-            label: look.name,
-            operations: [{ type: 'choose_look', characterId: id, lookId: look.id }],
-          })),
-        },
-      ),
-    );
-  }
   return issues;
 }
 

@@ -261,6 +261,52 @@ test('必须处理的问题没有解决，就不能确认，什么都不写', as
   expect(await countsOf(work.id)).toEqual(NOTHING);
 });
 
+test('列表里写明还剩几个必须处理的问题，处理完和确认后都是 0', async () => {
+  const work = await me.newWork();
+  const draft = await draftOf(work.id, '“谁在那里？”黑暗里有人问。');
+  const blocking = async () => {
+    const { breakdowns } = await me.readEpisode(draft.scriptEpisode.id);
+    return breakdowns[0]?.blocking;
+  };
+  expect(await blocking()).toBe(2);
+  const settled = await me.settle(draft);
+  expect(await blocking()).toBe(0);
+  await me.confirm(settled);
+  expect(await blocking()).toBe(0);
+});
+
+test('作品里已有的服务员是另一个人：改称呼之后，台词都记给新的，不会记给原来那个', async () => {
+  const work = await me.newWork();
+  const old = await settings.newCharacter(work.id, '服务员');
+  const seen = await draftOf(
+    work.id,
+    '1-1 餐厅 日 内\n客人坐下。\n服务员：您吃点什么？\n客人：一碗面。\n服务员：好的，马上来。',
+  );
+  const mine = seen.content.characters.find((one) => one.name === '服务员')?.id ?? '';
+  const renamed = await me.edit(seen, {
+    type: 'rename_character',
+    characterId: mine,
+    name: '面馆服务员',
+  });
+  expect(renamed.issues.map((issue) => issue.code)).toEqual([]);
+  const removed = await me.edit(renamed, {
+    type: 'remove_line',
+    lineId: linesOf(renamed.content)[0]?.id ?? '',
+  });
+  const add = removed.issues.find((issue) => issue.code === 'missing_line')?.options[0];
+  if (!add || !('operations' in add)) throw new Error('没有提醒漏掉的台词');
+  await me.confirm(await me.edit(removed, ...add.operations));
+  const { characters, lines } = await formalData(work.id);
+  expect(lines.filter((line) => 'character_id' in line && line.character_id === old.id)).toEqual(
+    [],
+  );
+  expect(characters.map(({ name, aliases }) => [name, aliases]).sort()).toEqual([
+    ['客人', []],
+    ['服务员', []],
+    ['面馆服务员', []],
+  ]);
+});
+
 test('看到的不是最新一版时不确认', async () => {
   const work = await me.newWork();
   const draft = await draftOf(work.id);

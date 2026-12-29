@@ -10,14 +10,16 @@ import {
   type DraftScene,
   type DraftShot,
   findByName,
+  findWritten,
   linesOf,
   lineText,
   mentionedIn,
   namesOf,
   shotsOf,
   suggestDurationMs,
+  writtenNamesOf,
 } from './breakdown.ts';
-import { type ScriptSource, type Span, trimSpan } from './script.ts';
+import { narrationOf, type ScriptSource, type Span, type SpeechSpan, trimSpan } from './script.ts';
 import { ALIAS_SEPARATORS, ALIASES_MAX, isSingleCharacter } from './settings.ts';
 import {
   LINE_TEXT_MAX_LENGTH,
@@ -96,8 +98,8 @@ function apply(source: ScriptSource, content: BreakdownContent, operation: Break
       insertAfter(scene.shots, operation.after, shot, '镜头');
       if (operation.paragraphs.length === 0) return;
       placeParagraphs(source, content, shot, operation.paragraphs);
-      shot.action = textOf(source, shot);
       addMentioned(source, content, shot);
+      if (shot.action === '') shot.action = speakingAction(content, shot);
       shot.durationMs = suggestDurationMs(source, shot);
       return;
     }
@@ -144,6 +146,8 @@ function apply(source: ScriptSource, content: BreakdownContent, operation: Break
       const { shot } = findShot(content, operation.shotId);
       placeParagraphs(source, content, shot, operation.paragraphs);
       addMentioned(source, content, shot);
+      // 内容多了，时长也要够。主人定得更长时不改短。
+      shot.durationMs = Math.max(shot.durationMs, suggestDurationMs(source, shot));
       return;
     }
     case 'unplace_paragraph': {
@@ -176,16 +180,15 @@ function apply(source: ScriptSource, content: BreakdownContent, operation: Break
       if (findOverlap(content, { paragraph, ...span })) {
         throw new OperationError('这几个字已经是别的台词了');
       }
-      const info = source.infos[paragraph - 1];
-      const speech = info?.speech.find((one) => one.start < span.end && span.start < one.end);
+      const spoken = spokenAt(source, paragraph, span);
       const { shot } = findShot(content, shotId);
       content.skipped = content.skipped.filter((one) => one !== paragraph);
       addLine(content, shot, {
         paragraph,
         ...span,
-        characterId: characterId ?? speakerOf(source, content, paragraph),
-        tone: speech?.tone ?? '',
-        offscreen: info?.offscreen ?? false,
+        characterId: characterId ?? (spoken ? speakerOf(content, spoken) : null),
+        tone: spoken?.tone ?? '',
+        offscreen: spoken?.offscreen ?? false,
       });
       return;
     }
@@ -212,9 +215,15 @@ function apply(source: ScriptSource, content: BreakdownContent, operation: Break
       return;
     }
 
-    case 'add_character':
-      addCharacter(content, operation.name);
+    case 'add_character': {
+      const { id } = addCharacter(content, operation.name);
+      // 原文写到他的镜头，他多半在画面里。
+      for (const shot of shotsOf(content)) {
+        const isThere = mentionedIn(content, source, shot).has(operation.name);
+        if (isThere && shot.cast.length < SHOT_CAST_MAX) shot.cast.push(id);
+      }
       return;
+    }
     case 'rename_character': {
       const character = findCharacter(content, operation.characterId);
       const { name } = operation;
@@ -231,6 +240,8 @@ function apply(source: ScriptSource, content: BreakdownContent, operation: Break
       }
       character.name = name;
       character.aliases = character.aliases.filter((alias) => alias.name !== name);
+      // 原文没有变，仍然写着旧称呼。
+      character.written = union(character.written, [before]).filter((one) => one !== name);
       // 是主人起的名字，原文里没有也不用再问。
       dismiss(content, nameKey(name));
       return;
@@ -244,6 +255,7 @@ function apply(source: ScriptSource, content: BreakdownContent, operation: Break
       if (from === into) throw new OperationError('不能和自己合并');
       for (const name of namesOf(from)) addAlias(into, name);
       into.lookId ??= from.lookId;
+      into.written = union(into.written, from.written);
       replaceCharacter(content, from.id, into.id);
       return;
     }
@@ -316,6 +328,9 @@ function dismiss(content: BreakdownContent, key: string) {
   if (!content.dismissed.includes(key)) content.dismissed.push(key);
 }
 
+/** 不是同一个人。按名字记，所以重新建了角色也不会再问。 */
+export const differentKey = (a: string, b: string) => `different:${[a, b].sort().join(':')}`;
+
 export const emptyShot = (id: string): DraftShot => ({
   id,
   durationMs: suggestDurationMs({ paragraphs: [], infos: [] }, { lines: [], action: '' }),
@@ -327,8 +342,8 @@ export const emptyShot = (id: string): DraftShot => ({
   cast: [],
 });
 
-const union = (a: readonly number[], b: readonly number[]) =>
-  [...new Set([...a, ...b])].sort((one, other) => one - other);
+const union = <T extends string | number>(a: readonly T[], b: readonly T[]): T[] =>
+  [...new Set([...a, ...b])].sort((one, other) => (one < other ? -1 : one > other ? 1 : 0));
 
 /** 没有传的字段是 undefined，不能把原来的值盖掉。 */
 const defined = <T extends object>(changes: T) =>
@@ -413,15 +428,16 @@ export function unplacedSpeech(source: ScriptSource, content: BreakdownContent, 
   const placed = linesOf(content)
     .filter((line) => line.paragraph === number)
     .sort(comparePlaces);
-  return (source.infos[number - 1]?.speech ?? []).flatMap(({ tone, ...speech }) => {
-    const left: (Span & { tone: string })[] = [];
+  return (source.infos[number - 1]?.speech ?? []).flatMap((speech) => {
+    const left: SpeechSpan[] = [];
     let { start } = speech;
     for (const line of [...placed, { start: speech.end, end: speech.end }]) {
       const gap =
         start < line.start
           ? trimSpan(text, { start, end: Math.min(line.start, speech.end) })
           : null;
-      if (gap && /[\p{L}\p{N}]/u.test(text.slice(gap.start, gap.end))) left.push({ ...gap, tone });
+      if (gap && /[\p{L}\p{N}]/u.test(text.slice(gap.start, gap.end)))
+        left.push({ ...speech, ...gap });
       start = Math.max(start, line.end);
     }
     return left;
@@ -438,19 +454,37 @@ function placeParagraphs(
   content.skipped = content.skipped.filter((one) => !numbers.includes(one));
   shot.paragraphs = union(shot.paragraphs, numbers);
   for (const paragraph of shot.paragraphs.filter((one) => numbers.includes(one))) {
+    // 叙述接在动作后面，否则放进来的内容不会出现在画面里。
+    const narration = narrationOf(source, paragraph);
+    if (narration && !shot.action.includes(narration)) {
+      shot.action = joinAction(shot.action, narration);
+    }
     const text = source.paragraphs[paragraph - 1] ?? '';
-    const spans = unplacedSpeech(source, content, paragraph).flatMap(({ tone, ...speech }) =>
-      splitLongSpan(text, speech).map((span) => ({ ...span, tone })),
-    );
-    for (const span of spans) {
-      addLine(content, shot, {
-        paragraph,
-        ...span,
-        characterId: speakerOf(source, content, paragraph),
-        offscreen: source.infos[paragraph - 1]?.offscreen ?? false,
-      });
+    for (const speech of unplacedSpeech(source, content, paragraph)) {
+      const characterId = speakerOf(content, speech);
+      for (const span of splitLongSpan(text, speech)) {
+        const { tone, offscreen } = speech;
+        addLine(content, shot, { paragraph, ...span, characterId, tone, offscreen });
+      }
     }
   }
+}
+
+function joinAction(action: string, added: string): string {
+  const joined = [action.replace(/[，,；;]$/, ''), added]
+    .filter(Boolean)
+    .join(/[。！？!?…]$/.test(action) || action === '' ? '' : '；');
+  if (joined.length > SHOT_ACTION_MAX_LENGTH) {
+    throw new OperationError('加进去之后，这个镜头的动作太长了，请单独做一个镜头');
+  }
+  return joined.toWellFormed();
+}
+
+/** 只有台词的镜头，动作写谁在说话。 */
+function speakingAction(content: BreakdownContent, shot: DraftShot): string {
+  const visible = shot.lines.filter((line) => !line.offscreen).map((line) => line.characterId);
+  const names = content.characters.filter(({ id }) => visible.includes(id)).map(({ name }) => name);
+  return names.length > 0 ? `${names.join('和')}说话` : '';
 }
 
 /** 太长的台词在标点处分成几句，因为一句有长度上限。合起来还是原来的文字。 */
@@ -476,31 +510,34 @@ export function addLine(content: BreakdownContent, shot: DraftShot, line: Omit<D
   shot.lines.sort(comparePlaces);
 }
 
-/** 按格式写明的说话的人。还不在角色里就加上。 */
-function speakerOf(
-  source: ScriptSource,
-  content: BreakdownContent,
-  paragraph: number,
-): string | null {
-  const speaker = source.infos[paragraph - 1]?.speaker;
+/** 原文的这几个字，按格式是谁说的哪一句。 */
+export const spokenAt = ({ infos }: ScriptSource, paragraph: number, span: Span) => {
+  const info = infos[paragraph - 1];
+  return [...(info?.speech ?? []), ...(info?.maybe ?? [])].find(
+    (one) => one.start < span.end && span.start < one.end,
+  );
+};
+
+/** 按格式写明的说话的人。还不在角色里、又有把握时就加上；没有把握时由主人选。 */
+function speakerOf(content: BreakdownContent, { speaker, label, sure }: SpeechSpan): string | null {
   if (!speaker) return null;
-  return (findByName(content, speaker) ?? addCharacter(content, speaker)).id;
+  const known = findWritten(content, speaker) ?? findByLabel(content, label);
+  return known?.id ?? (sure || label === speaker ? addCharacter(content, speaker).id : null);
+}
+
+/** “林晚看着顾北辰”是林晚。名字长的优先。 */
+export function findByLabel(content: BreakdownContent, label: string) {
+  const matches = content.characters.flatMap((character) =>
+    writtenNamesOf(character)
+      .filter((name) => label.startsWith(name))
+      .map((name) => ({ character, length: name.length })),
+  );
+  return matches.sort((a, b) => b.length - a.length)[0]?.character;
 }
 
 function unplace(shot: DraftShot, paragraph: number) {
   shot.paragraphs = shot.paragraphs.filter((one) => one !== paragraph);
   shot.lines = shot.lines.filter((line) => line.paragraph !== paragraph);
-}
-
-/** 新镜头的动作先用原文，台词除外。 */
-function textOf({ paragraphs, infos }: ScriptSource, shot: DraftShot): string {
-  return shot.paragraphs
-    .filter((number) => infos[number - 1]?.kind === 'text')
-    .map((number) => paragraphs[number - 1]?.trim())
-    .join('')
-    .slice(0, SHOT_ACTION_MAX_LENGTH)
-    .toWellFormed()
-    .trim();
 }
 
 function addMentioned(source: ScriptSource, content: BreakdownContent, shot: DraftShot) {
@@ -510,7 +547,7 @@ function addMentioned(source: ScriptSource, content: BreakdownContent, shot: Dra
       (line) => line.characterId === character.id && !line.offscreen,
     );
     const isMentioned =
-      namesOf(character).some((name) => mentioned.has(name) && !isSingleCharacter(name)) &&
+      writtenNamesOf(character).some((name) => mentioned.has(name) && !isSingleCharacter(name)) &&
       shot.lines.every((line) => line.characterId !== character.id);
     if ((isSpeaking || isMentioned) && !shot.cast.includes(character.id))
       shot.cast.push(character.id);
@@ -562,7 +599,17 @@ function splitShot(
   }
   shot.lines = first;
   next.lines = second;
-  if (second.length > 0) next.action = '';
+  // 后一个镜头的动作和出场的人按它自己的原文重新写，不照抄前一个。
+  const narration = next.paragraphs
+    .map((number) => narrationOf(source, number, number === paragraph ? at : 0))
+    .join('')
+    .slice(0, SHOT_ACTION_MAX_LENGTH)
+    .toWellFormed();
+  const before = next.cast;
+  next.cast = [];
+  addMentioned(source, content, next);
+  if (next.cast.length === 0) next.cast = before;
+  next.action = narration || speakingAction(content, next) || shot.action;
   shot.durationMs = suggestDurationMs(source, shot);
   next.durationMs = suggestDurationMs(source, next);
   scene.shots.splice(index + 1, 0, next);
@@ -591,14 +638,40 @@ export function findSplit(
     (chosen, place) => (chosen && distance(chosen) <= distance(place) ? chosen : place),
     null,
   );
-  return best && { paragraph: best.paragraph, at: best.at };
+  if (best) return { paragraph: best.paragraph, at: best.at };
+  return splitMiddle(source, shot);
 }
+
+/** 没有标点的长台词：在正中间拆开，不切断英文单词。 */
+function splitMiddle(source: ScriptSource, { lines }: DraftShot) {
+  const [line] = lines;
+  if (!line) return null;
+  const text = lineText(source, line);
+  const middle = Math.floor(text.length / 2);
+  for (let distance = 0; distance < middle; distance += 1) {
+    for (const at of [middle + distance, middle - distance]) {
+      const isInWord = /[A-Za-z]/.test(text[at - 1] ?? '') && /[A-Za-z]/.test(text[at] ?? '');
+      const hasBoth = HAS_WORD.test(text.slice(0, at)) && HAS_WORD.test(text.slice(at));
+      if (isBoundary(text, at) && !isInWord && hasBoth) {
+        return { paragraph: line.paragraph, at: line.start + at };
+      }
+    }
+  }
+  return null;
+}
+const HAS_WORD = /[\p{L}\p{N}]/u;
 
 // ---- 角色 ----
 
 export function addCharacter(content: BreakdownContent, name: string): DraftCharacter {
   if (findByName(content, name)) throw taken_(name);
-  const character = { id: newId(content, 'character'), name, aliases: [], lookId: null };
+  const character = {
+    id: newId(content, 'character'),
+    name,
+    aliases: [],
+    written: [],
+    lookId: null,
+  };
   content.characters.push(character);
   return character;
 }
@@ -637,9 +710,10 @@ function separateAlias(
   }
   original.aliases = original.aliases.filter((one) => one.name !== alias);
   const other = addCharacter(content, alias);
+  dismiss(content, differentKey(original.name, alias));
   for (const shot of shotsOf(content)) {
     for (const line of shot.lines) {
-      const speaker = source.infos[line.paragraph - 1]?.speaker;
+      const speaker = spokenAt(source, line.paragraph, line)?.speaker;
       if (line.characterId === original.id && speaker === alias) line.characterId = other.id;
     }
     const mentioned = mentionedIn(content, source, shot);
@@ -745,6 +819,9 @@ export function findDamage(source: ScriptSource, content: BreakdownContent): str
   const names = content.characters.flatMap(namesOf);
   if (names.some((name) => name.trim() === '')) problems.push('角色没有称呼');
   if (new Set(names).size !== names.length) problems.push('两个角色的称呼或别名重复');
+  if (![...content.withoutShot, ...content.notDialogue].every(exists)) {
+    problems.push('模型说明的段落不存在');
+  }
   if (content.characters.some((character) => character.aliases.length > ALIASES_MAX)) {
     problems.push(`一个角色最多 ${ALIASES_MAX} 个别名`);
   }

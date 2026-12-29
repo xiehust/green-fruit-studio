@@ -1,20 +1,24 @@
+import { readAnswer } from '@green-fruit/models';
 import {
   applyOperations,
   type BreakdownContent,
   type BreakdownIssue,
   type BreakdownOperation,
   checkBreakdown,
+  estimateSpeechMs,
+  findSplit,
   groupSegments,
   type KnownSettings,
   linesOf,
   lineText,
   neededMs,
   OperationError,
+  readSource,
   shotsOf,
   summarizeCharacters,
 } from '@green-fruit/shared';
 import { expect, test } from 'vitest';
-import { breakDown, check, LIMITS } from '../../../test/support/breakdowns.ts';
+import { breakDown, check, LIMITS, RANDOM_EPISODES } from '../../../test/support/breakdowns.ts';
 
 const TEXT = [
   '1-1　旧站台　夜　外',
@@ -62,8 +66,8 @@ test('拆好时的样子', async () => {
     ['末班车厢', '7｜那天我没有上车，是因为医院打来电话。'],
   ]);
   expect(summarizeCharacters(started.content)).toMatchObject([
-    { name: '陆沉', shots: 1, lines: 1, offscreenLines: 0 },
-    { name: '阿栀', shots: 2, lines: 1, offscreenLines: 1 },
+    { name: '陆沉', shots: 1, lines: 1, innerLines: 0, offscreenLines: 0 },
+    { name: '阿栀', shots: 2, lines: 1, innerLines: 1, offscreenLines: 0 },
   ]);
 });
 
@@ -87,7 +91,8 @@ test('模型说是同一个人、主人还没有确认的别名：确认，或�
   for (const alias of characterOf(content, '阿栀').aliases) alias.confirmed = false;
   const asked = { ...started, content };
   const issue = check(asked.source, content).find((one) => one.code === 'alias_unconfirmed');
-  expect(issue).toMatchObject({ title: '“小栀”是不是阿栀？', paragraphs: [2], blocking: false });
+  expect(issue).toMatchObject({ title: '“小栀”是不是阿栀？', paragraphs: [2], blocking: true });
+  expect(issue?.detail).toContain('两个称呼都单独出现过，请先确认');
   const same = choose(asked, issue, '是，记成别名');
   expect(characterOf(same, '阿栀').aliases).toEqual([{ name: '小栀', confirmed: true }]);
   const other = choose(asked, issue, '不是，是另一个人');
@@ -135,11 +140,11 @@ test('没有镜头的原文：放进某个镜头、单独一个镜头，或者�
     paragraphs: [4, 5],
   });
   expect(issue?.options.map(({ label }) => label)).toEqual([
-    '加进镜头 1',
+    '接到镜头 1 的动作后面',
     '单独做一个镜头',
     '这几段都不要',
   ]);
-  expect(show(started, choose(removed, issue, '加进镜头 1'))[0]).toEqual([
+  expect(show(started, choose(removed, issue, '接到镜头 1 的动作后面'))[0]).toEqual([
     '旧站台',
     '2+3+4+5｜这么晚，还有车吗？/原来他都记得。',
   ]);
@@ -286,15 +291,13 @@ const known = (changes: Partial<KnownSettings['characters'][number]> = {}): Know
 const checkWith = ({ source, content }: Started, settings: KnownSettings) =>
   checkBreakdown({ source, content, known: settings, limits: LIMITS });
 
-test('和已有角色同名：按同一个人处理，列出来让主人决定；有几个造型时选一个', async () => {
+test('和已有角色同名：按同一个人处理，列出来让主人决定；写明先用哪个造型', async () => {
   const started = await start();
   const issues = checkWith(started, known());
   const same = issues.find((one) => one.code === 'known_character');
   expect(same).toMatchObject({ title: '作品里已经有“阿栀”', blocking: false });
-  expect(same?.options.map(({ label }) => label)).toEqual(['是同一个人', '改称呼']);
-  const look = issues.find((one) => one.code === 'choose_look');
-  expect(look?.detail).toBe('有 2 个造型。不处理的话，用“校服”');
-  expect(look?.options.map(({ label }) => label)).toEqual(['校服', '便装']);
+  expect(same?.options.map(({ label }) => label)).toEqual(['是同一个人', '改阿栀']);
+  expect(same?.detail).toContain('有几个造型的：阿栀用“校服”');
 });
 
 test('用的是已有角色的别名，也算同一个人', async () => {
@@ -384,4 +387,285 @@ test.each([
   const result = groupSegments(shots, LIMITS);
   expect(result.map((group) => group.length)).toEqual(groups);
   expect(result.flat()).toEqual(shots);
+});
+
+// ---- 评审里发现过的问题 ----
+
+/** 用给定的镜头安排拆好，说话的人和角色照格式来。 */
+function arrange(
+  paragraphs: string[],
+  scenes: { location: string; shots: { of: number[]; action?: string; cast?: string[] }[] }[],
+  characters: { name: string; aliases: string[] }[] = [],
+) {
+  const source = readSource(paragraphs);
+  const { content, problems } = readAnswer(source, '', {
+    characters,
+    props: [],
+    scenes: scenes.map(({ location, shots }) => ({
+      location,
+      time: '',
+      setting: null,
+      shots: shots.map(({ of, action = '动作', cast = [] }) => ({
+        paragraphs: of,
+        size: 'medium',
+        camera: 'static',
+        action,
+        cast,
+        lines: of
+          .filter((number) => (source.infos[number - 1]?.speech.length ?? 0) > 0)
+          .map((paragraph) => ({
+            paragraph,
+            quote: null,
+            speaker: null,
+            tone: '',
+            offscreen: false,
+          })),
+      })),
+    })),
+    withoutShot: [],
+    notDialogue: [],
+  });
+  return { source, content, problems };
+}
+const order = (started: Pick<Started, 'content'>) =>
+  shotsOf(started.content).map((shot) => shot.lines.map((line) => line.paragraph).join('+'));
+
+test('改了称呼之后，原文里的旧称呼还是他：不会误报，再加回台词也不会记给别人', async () => {
+  const started = await breakDown(['客人坐下。', '服务员：您吃点什么？', '服务员：马上来。']);
+  const renamed = edit(started, {
+    type: 'rename_character',
+    characterId: characterOf(started.content, '服务员').id,
+    name: '面馆服务员',
+  });
+  // 作品里原来就有一个服务员，不会对上他。
+  const settings = known({ name: '服务员', aliases: [] });
+  const now = { ...started, content: renamed };
+  expect(codes(checkWith(now, settings))).toEqual(['no_location']);
+
+  const removed = edit(now, { type: 'remove_line', lineId: linesOf(renamed)[0]?.id ?? '' });
+  const missing = check(started.source, removed).find((one) => one.code === 'missing_line');
+  const back = choose({ ...started, content: removed }, missing, '加进镜头 1');
+  expect(back.characters.map(({ name }) => name)).toEqual(['面馆服务员']);
+  expect(linesOf(back).map((line) => line.characterId)).toEqual([
+    characterOf(back, '面馆服务员').id,
+    characterOf(back, '面馆服务员').id,
+  ]);
+});
+
+test('放进来的叙述接到动作后面，时长也跟着变', async () => {
+  const started = await breakDown(['阿栀抬头。', '广播里传来沙沙的电流声，听不清在说什么。']);
+  const removed = edit(started, { type: 'remove_shot', shotId: shotAt(started, 1) });
+  const issue = check(started.source, removed).find((one) => one.code === 'uncovered');
+  const placed = choose({ ...started, content: removed }, issue, '接到镜头 1 的动作后面');
+  expect(shotsOf(placed)[0]).toMatchObject({
+    action: '阿栀抬头。广播里传来沙沙的电流声，听不清在说什么。',
+    durationMs: 4000,
+  });
+});
+
+test('拆开之后，后一个镜头的动作和出场的人按它自己的原文写', async () => {
+  const started = await breakDown(['林晚推门进来。', '顾北辰站在窗前。', '顾北辰：你来了。']);
+  const merged = edit(started, { type: 'merge_shot', shotId: shotAt(started, 0) });
+  const split = applyOperations(started.source, merged, [
+    { type: 'split_shot', shotId: shotAt(started, 0), paragraph: 2, at: 0 },
+  ]);
+  const [first, second] = shotsOf(split);
+  expect(first?.paragraphs).toEqual([1]);
+  expect(second).toMatchObject({
+    action: '顾北辰站在窗前。',
+    cast: [characterOf(split, '顾北辰').id],
+  });
+});
+
+test('没有标点的长台词也能拆开，英文单词不会切断', async () => {
+  const long = '今天天气真好我们去公园散步吧'.repeat(6);
+  const started = await breakDown([`甲某：${long}`]);
+  const issue = check(started.source, started.content).find(
+    (one) => one.code === 'speech_too_long',
+  );
+  const split = choose(started, issue, '拆成两个镜头');
+  expect(
+    linesOf(split)
+      .map((line) => lineText(started.source, line))
+      .join(''),
+  ).toBe(long);
+  const english = await breakDown([`Mary：${'wonderful '.repeat(12)}`]);
+  const [shot] = shotsOf(english.content);
+  const place = shot && findSplit(english.source, shot);
+  expect(english.source.paragraphs[0]?.slice(0, place?.at)).toMatch(/wonderful ?$/);
+});
+
+test('回答过“是另一个人”之后，不再问他们是不是同一个人', async () => {
+  const started = await start();
+  const issue = check(started.source, started.content).find((one) => one.code === 'maybe_alias');
+  const other = choose(started, issue, '不是，是另一个人');
+  expect(codes(check(started.source, other))).toEqual([]);
+  // 原文写到他的镜头，他也出场。
+  expect(shotsOf(other)[1]?.cast).toContain(characterOf(other, '小栀').id);
+});
+
+test('动作里写到没有出场的人：列出来，可以加进画面', () => {
+  const started = arrange(
+    ['阿栀望着陆沉离开的方向。'],
+    [{ location: '站台', shots: [{ of: [1], action: '阿栀望着陆沉离开的方向', cast: ['阿栀'] }] }],
+    [
+      { name: '阿栀', aliases: [] },
+      { name: '陆沉', aliases: [] },
+    ],
+  );
+  const issue = check(started.source, started.content).find(
+    (one) => one.code === 'absent_in_action',
+  );
+  expect(issue?.title).toBe('镜头 1 的动作写到了陆沉，但陆沉没有出场');
+  expect(started.problems.join()).toContain('出场的人都要写进 cast');
+  const added = choose(started, issue, '陆沉也在画面里');
+  expect(codes(check(started.source, added))).not.toContain('absent_in_action');
+});
+
+test('原文写了场次标题：几场合成一场、地点对不上、叙述颠倒，都列出来并能改对', () => {
+  const text = ['1-1 旧站台 夜 外', '雨。', '1-2 末班车厢 夜 内', '两人坐下。', '灯灭了。'];
+  const joined = arrange(text, [
+    { location: '旧站台', shots: [{ of: [2] }, { of: [4] }, { of: [5] }] },
+  ]);
+  const spans = check(joined.source, joined.content).find(
+    (one) => one.code === 'scene_spans_headings',
+  );
+  const split = choose(joined, spans, '按标题分开');
+  expect(
+    split.scenes.map(({ location, setting, shots }) => [location, setting, shots.length]),
+  ).toEqual([
+    ['旧站台', null, 1],
+    ['末班车厢', 'interior', 2],
+  ]);
+
+  const swapped = arrange(text, [
+    { location: '末班车厢', shots: [{ of: [2] }] },
+    { location: '旧站台', shots: [{ of: [5] }, { of: [4] }] },
+  ]);
+  const issues = check(swapped.source, swapped.content);
+  expect(codes(issues).filter((code) => code === 'location_differs')).toHaveLength(2);
+  const reversed = issues.find((one) => one.code === 'shot_order');
+  expect(
+    shotsOf(choose(swapped, reversed, '按原文的先后放回去')).map((shot) => shot.paragraphs),
+  ).toEqual([[2], [4], [5]]);
+});
+
+test('台词先后：互相交叉时挪后面的几句，几次就能改对，不会来回跳', () => {
+  const text = ['甲某：一。', '乙某：二。', '甲某：三。', '乙某：四。', '甲某：五。', '乙某：六。'];
+  for (const groups of [
+    [
+      [1, 4],
+      [2, 5],
+      [3, 6],
+    ],
+    [[6], [1], [2], [3], [4], [5]],
+    [[1, 5], [2], [3], [4], [6]],
+  ]) {
+    let now = arrange(text, [{ location: '屋', shots: groups.map((of) => ({ of })) }]);
+    for (let clicks = 0; ; clicks += 1) {
+      const issue = check(now.source, now.content).find((one) => one.code === 'line_order');
+      if (!issue) break;
+      expect(clicks).toBeLessThan(6);
+      now = { ...now, content: choose(now, issue, issue.options[0]?.label ?? '') };
+    }
+    expect(order(now).join('+').split('+').filter(Boolean)).toEqual(['1', '2', '3', '4', '5', '6']);
+  }
+});
+
+test('说过“就按现在的先后”，再挪到别的错位置会重新提醒', () => {
+  const text = ['甲某：一。', '乙某：二。', '甲某：三。', '乙某：四。'];
+  const started = arrange(text, [
+    { location: '屋', shots: [[2], [1], [3], [4]].map((of) => ({ of })) },
+  ]);
+  const issue = check(started.source, started.content).find((one) => one.code === 'line_order');
+  const kept = choose(started, issue, '就按现在的先后');
+  expect(codes(check(started.source, kept))).not.toContain('line_order');
+  const [first, second, , last] = shotsOf(kept);
+  const moved = applyOperations(started.source, kept, [
+    {
+      type: 'move_shot',
+      shotId: second?.id ?? '',
+      sceneId: kept.scenes[0]?.id ?? '',
+      after: last?.id ?? null,
+    },
+  ]);
+  expect(first).toBeDefined();
+  expect(codes(check(started.source, moved))).toContain('line_order');
+});
+
+test('模型说明不用镜头、不是台词的，写清楚是它的判断，同意放在第一个', () => {
+  const source = readSource(['雨。', '【闪回】', '提示：请保持安静。']);
+  const { content } = readAnswer(source, '', {
+    characters: [],
+    props: [],
+    scenes: [
+      {
+        location: '站台',
+        time: '',
+        setting: null,
+        shots: [
+          {
+            paragraphs: [1, 3],
+            size: 'wide',
+            camera: 'static',
+            action: '下雨',
+            cast: [],
+            lines: [],
+          },
+        ],
+      },
+    ],
+    withoutShot: [2],
+    notDialogue: [3],
+  });
+  expect(
+    check(source, content)
+      .filter((one) => one.code === 'uncovered' || one.code === 'possible_line')
+      .map(({ title, options }) => [title, options[0]?.label]),
+  ).toEqual([
+    ['模型认为这一段不用镜头，对吗？', '对，不用镜头'],
+    ['模型认为这不是台词，对吗？', '不是台词'],
+  ]);
+});
+
+test('时长取整秒；主人填了半秒，或者一段太短时提醒', async () => {
+  for (const { paragraphs } of RANDOM_EPISODES) {
+    const { source, content } = await breakDown(paragraphs);
+    expect(shotsOf(content).filter((shot) => shot.durationMs % 1000 !== 0)).toEqual([]);
+    expect(codes(check(source, content))).not.toContain('too_short');
+  }
+  const started = await start();
+  const change = (durationMs: number) => ({
+    ...started,
+    content: edit(started, {
+      type: 'edit_shot',
+      shotId: shotAt(started, 2),
+      changes: { durationMs },
+    }),
+  });
+  const half = change(5500);
+  const issue = check(half.source, half.content).find((one) => one.code === 'uneven_duration');
+  expect(issue?.title).toBe('镜头 3 不是整秒');
+  expect(shotsOf(choose(half, issue, '把镜头 3 改成 6 秒'))[2]?.durationMs).toBe(6000);
+});
+
+test('英文按单词估时长，不按字母', () => {
+  expect(estimateSpeechMs('末班车，还有七分钟。')).toBe(2300);
+  expect(estimateSpeechMs('Excuse me, are you the new CEO?')).toBe(3300);
+  expect(estimateSpeechMs('OK，Leo，今天必须 sign。')).toBe(2800);
+});
+
+test('每集都出现的角色合成一条，不用一个个点', async () => {
+  const names = ['江月', '主持人', '记者甲', '记者乙'];
+  const started = await breakDown(names.map((name) => `${name}：你好。`));
+  const settings: KnownSettings = {
+    characters: names.map((name) => ({ id: name, name, aliases: [], disabled: false, looks: [] })),
+    locations: [],
+  };
+  const issues = checkWith(started, settings).filter((one) => one.code === 'known_character');
+  expect(issues.map(({ title }) => title)).toEqual(['这 4 个角色作品里已经有了']);
+  const kept = choose(started, issues[0], '都是同一个人');
+  expect(codes(checkWith({ ...started, content: kept }, settings))).not.toContain(
+    'known_character',
+  );
 });

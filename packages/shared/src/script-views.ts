@@ -37,6 +37,8 @@ export interface BreakdownSummary {
   version: number;
   scenes: number;
   shots: number;
+  /** 还剩几个必须处理的问题，处理完才能确认。确认过的为 0。 */
+  blocking: number;
   /** 确认之后建好的集。还没有确认，或者那一集已经删除时为 null。 */
   episodeId: string | null;
 }

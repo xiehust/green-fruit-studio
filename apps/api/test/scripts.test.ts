@@ -242,8 +242,8 @@ test.each(Object.entries(SCRIPTS))(
         .orderBy('shots.position')
         .orderBy('lines.position')
         .execute();
-      const spoken = readSource(paragraphs).infos.flatMap(({ speech, quotes }, at) =>
-        [...speech, ...quotes].map(({ start, end }) => paragraphs[at]?.slice(start, end)),
+      const spoken = readSource(paragraphs).infos.flatMap(({ speech, maybe }, at) =>
+        [...speech, ...maybe].map(({ start, end }) => paragraphs[at]?.slice(start, end)),
       );
       expect(lines.map((line) => line.text).join('')).toBe(spoken.join(''));
     }

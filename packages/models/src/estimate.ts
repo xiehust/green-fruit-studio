@@ -16,6 +16,7 @@ import { SPEECH_28_HD } from './speech.ts';
 export const SEGMENT_LIMITS: SegmentLimits = {
   minMs: MINIMAX_H3.capabilities.minSeconds * 1000,
   maxMs: MINIMAX_H3.capabilities.maxSeconds * 1000,
+  stepMs: 1000,
 };
 
 /** 平均每段生成几个候选才选定。 */
