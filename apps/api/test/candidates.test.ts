@@ -108,6 +108,20 @@ test('每次成功的视频是一个候选，新的在前，列出依据；没�
   expect(content).not.toHaveProperty('景别');
 });
 
+test('候选带上字幕的时间：是生成时的台词，之后改了台词也不变', async () => {
+  const { shot, first } = await newDialogue();
+  const takes = (await me.shotJobs(shot.id)).lines.map((line) => line.take?.durationMs ?? 0);
+  const [one = 0, two = 0] = takes;
+  await edit(shot, { lines: shot.lines.map((line) => ({ ...line, text: '改过了。' })) });
+  const { captions, shots, frameRate } = await candidateOf(shot, first);
+  expect(captions).toEqual([
+    { text: '你说过会等我的。', startMs: 300, endMs: 300 + one },
+    { text: '我等了三年。', startMs: 600 + one, endMs: 600 + one + two },
+  ]);
+  expect(shots).toEqual([{ id: shot.id, number: shot.number, startMs: 0, endMs: 8000 }]);
+  expect(frameRate).toBe(24);
+});
+
 test('选用、换一个、取消，都记下是谁在什么时候，候选一个也不少；新候选不会自动替换', async () => {
   const { shot, first } = await newDialogue();
   const before = Date.now();

@@ -105,6 +105,8 @@ export interface VideoModel {
   resolution: string;
   /** 选用之后还要不要再生成更清晰的一版。直接出成片清晰度的为 null。 */
   upscale: string | null;
+  /** 每秒几帧。逐帧看的时候用。 */
+  frameRate: number;
   /** 提交之后还能不能取消。 */
   canCancel: boolean;
   /** 每分钟最多提交几次，上传素材也各按这个数算。没有这个限制时为 null。 */

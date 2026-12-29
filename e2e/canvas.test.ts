@@ -530,7 +530,7 @@ test('还没有场时写明去哪里建；建集之后先到场和镜头，再�
   await page.getByLabel('标题（可以不填）').fill('第一夜');
   await page.getByRole('button', { name: '新建' }).click();
   await expect(page).toHaveURL(/\/episodes\/[^/]+\/shots$/);
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('第 1 集 · 第一夜');
+  await expect(page.getByRole('banner')).toContainText('第 1 集 · 第一夜');
   await steps.getByRole('link', { name: '画布' }).click();
   await expect(board(page)).toContainText('这一集还没有场和镜头');
   await board(page).getByRole('link', { name: '去新建场和镜头' }).click();

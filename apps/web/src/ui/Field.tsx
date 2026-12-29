@@ -7,6 +7,8 @@ interface FieldProps {
   label: string;
   /** 输入框下面的说明，读屏软件也会念。 */
   hint?: ReactNode;
+  /** 一看就知道是什么时，名字只给读屏软件。 */
+  hideLabel?: boolean;
 }
 
 type ControlProps<T extends 'input' | 'textarea'> = FieldProps & {
@@ -15,11 +17,20 @@ type ControlProps<T extends 'input' | 'textarea'> = FieldProps & {
 } & Omit<ComponentProps<T>, 'value' | 'onChange' | 'id'>;
 
 /** 一行文字。 */
-export function TextField({ label, hint, onChange, className, ...props }: ControlProps<'input'>) {
+export function TextField({
+  label,
+  hint,
+  hideLabel = false,
+  onChange,
+  className,
+  ...props
+}: ControlProps<'input'>) {
   const id = useId();
   return (
     <div className={classes('field', className)}>
-      <label htmlFor={id}>{label}</label>
+      <label htmlFor={id} className={hideLabel ? 'visually-hidden' : undefined}>
+        {label}
+      </label>
       <input
         {...props}
         id={id}
@@ -36,6 +47,7 @@ export function TextField({ label, hint, onChange, className, ...props }: Contro
 export function TextArea({
   label,
   hint,
+  hideLabel = false,
   onChange,
   className,
   rows = 2,
@@ -44,7 +56,9 @@ export function TextArea({
   const id = useId();
   return (
     <div className={classes('field', className)}>
-      <label htmlFor={id}>{label}</label>
+      <label htmlFor={id} className={hideLabel ? 'visually-hidden' : undefined}>
+        {label}
+      </label>
       <textarea
         {...props}
         id={id}
@@ -80,8 +94,6 @@ export function Segmented<T extends string>({
   value: T;
   options: readonly { value: T; label: string; icon?: LucideIcon }[];
   onChange: (value: T) => void;
-  /** 一看就知道是什么时，名字只给读屏软件。 */
-  hideLabel?: boolean;
 }) {
   const name = useId();
   return (

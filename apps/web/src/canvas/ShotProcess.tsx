@@ -25,7 +25,7 @@ import { Picture } from '../MediaPlayer.tsx';
 import { formatYuan } from '../money.ts';
 import { candidateName } from '../NextSteps.tsx';
 import { Problem } from '../Problems.tsx';
-import { useShot } from '../shot/ShotProvider.tsx';
+import { NotRead, useJobs, useShot } from '../shot/ShotProvider.tsx';
 import { Button, IconButton } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { useAction } from '../useAction.ts';
@@ -44,7 +44,21 @@ export function ShotProcess({
   onShowPanel: () => void;
   onClose: () => void;
 }) {
-  const { shot, jobs, characters, running, refresh } = useShot();
+  const { shot, jobs } = useShot();
+  return (
+    <>
+      <header className="canvas-process-header">
+        <h3>镜头 {shot.number} 的制作过程</h3>
+        <IconButton icon={X} label="收起制作过程" size="small" onClick={onClose} />
+      </header>
+      {jobs ? <Steps landscape={landscape} onShowPanel={onShowPanel} /> : <NotRead />}
+    </>
+  );
+}
+
+function Steps({ landscape, onShowPanel }: { landscape: boolean; onShowPanel: () => void }) {
+  const { shot, characters, running, refresh } = useShot();
+  const jobs = useJobs();
   const { choose, busy, problem } = useChoose(shot.segment.id, jobs, refresh);
   /** 正在放哪一个：一句配音，或者一个候选。一次只放一个。 */
   const [playing, setPlaying] = useState<string | null>(null);
@@ -61,10 +75,6 @@ export function ShotProcess({
   const nameOf = (id: string) => characters.find((one) => one.id === id)?.name ?? '';
   return (
     <>
-      <header className="canvas-process-header">
-        <h3>镜头 {shot.number} 的制作过程</h3>
-        <IconButton icon={X} label="收起制作过程" size="small" onClick={onClose} />
-      </header>
       {problem && <Problem text={problem} />}
       <div className="canvas-process-steps">
         {shot.lines.length > 0 && (

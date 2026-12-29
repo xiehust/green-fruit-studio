@@ -53,7 +53,15 @@ export function lookOfShot({
   tone: Tone | undefined;
   text: string;
 } {
-  if (attentionJobId) return { icon: CircleAlert, tone: 'warn', text: '有任务等你处理' };
+  if (attentionJobId) {
+    const text = '有任务等你处理';
+    if (active !== 'paused') return { icon: CircleAlert, tone: 'warn', text };
+    return {
+      icon: ACTIVITY_ICONS.paused,
+      tone: 'warn',
+      text: `${ACTIVITY_LABELS.paused}，${text}`,
+    };
+  }
   if (active) {
     const icon = ACTIVITY_ICONS[active];
     return { icon, tone: 'run', text: ACTIVITY_LABELS[active] };

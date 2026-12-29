@@ -1,9 +1,12 @@
-import { useEffect, useId } from 'react';
+import { createContext, useContext, useEffect, useId } from 'react';
 import { useBlocker } from 'react-router';
 import { ConfirmDialog, type Question, useCancelConfirm, useConfirm } from './ui/Dialog.tsx';
 
 /** 正在显示的、有未保存内容的表单。 */
 const unsavedForms = new Set<string>();
+
+/** 只看某一处里面的表单，例如一个对话框，关掉之前要先问。里面的表单会自己登记。 */
+export const UnsavedScope = createContext<Set<string> | null>(null);
 
 /**
  * 登记一个表单有没有未保存的内容。有的话，离开页面前会先确认。
@@ -11,9 +14,11 @@ const unsavedForms = new Set<string>();
  */
 export function useUnsaved(unsaved: boolean) {
   const id = useId();
+  const scope = useContext(UnsavedScope);
   useEffect(() => {
     if (!unsaved) return;
     unsavedForms.add(id);
+    scope?.add(id);
     // 关闭、刷新或跳到别的网站时，由浏览器询问，文字由浏览器决定。
     const askBrowser = (event: BeforeUnloadEvent) => {
       if (unsavedForms.has(id)) event.preventDefault();
@@ -21,9 +26,10 @@ export function useUnsaved(unsaved: boolean) {
     window.addEventListener('beforeunload', askBrowser);
     return () => {
       unsavedForms.delete(id);
+      scope?.delete(id);
       window.removeEventListener('beforeunload', askBrowser);
     };
-  }, [id, unsaved]);
+  }, [id, unsaved, scope]);
 }
 
 const LEAVE_QUESTION: Question = {
