@@ -95,7 +95,7 @@ test('提交前中断（正在准备素材）：还在排队，重启后只提�
   await expectFinishedOnce(job, shot.id);
 });
 
-test('请求还没送到厂商时中断：不知道送到没有，标为状态不明，不自动重交', async () => {
+test('请求还没送到供应商时中断：不知道送到没有，标为状态不明，不自动重交', async () => {
   const { shot } = await me.newReadyShot();
   const job = await me.submitVideo(shot);
   const release = await lockTable('simulated_requests', 'share');
@@ -120,7 +120,7 @@ test('请求还没送到厂商时中断：不知道送到没有，标为状态�
   expect(await requests()).toHaveLength(0);
 });
 
-test('厂商已经收到、编号还没保存时中断：状态不明，填上编号后接着完成，只提交过一次', async () => {
+test('供应商已经收到、编号还没保存时中断：状态不明，填上编号后接着完成，只提交过一次', async () => {
   const { shot } = await me.newReadyShot();
   await restart({ stepMs: 1000 });
   const job = await me.submitVideo(shot, 'submit_timeout');
@@ -205,10 +205,10 @@ test('配音途中中断：状态不明，占用预算，不自动重做', async
   expect(await requests()).toHaveLength(1);
 });
 
-test('厂商返回编号时数据库断开：恢复后编号仍然保存，任务接着完成', async () => {
+test('供应商返回编号时数据库断开：恢复后编号仍然保存，任务接着完成', async () => {
   const { shot } = await me.newReadyShot();
   await restart({ stepMs: 1500 });
-  // 提交要先进到厂商那里，再断开：配音的模拟会在收到之后停一会儿才回答。
+  // 提交要先进到供应商那里，再断开：配音的模拟会在收到之后停一会儿才回答。
   const { shot: speaking } = await me.newReadyShot({ texts: ['好。'] });
   const [speech] = (await me.speak(speaking.id)).jobs as [Job];
   await expect.poll(async () => (await requests()).length, { timeout: 10_000 }).toBe(1);
@@ -290,7 +290,7 @@ test('忙的时候数据库连接反复断开：后台进程不退出，任务�
   }
   for (const job of [...speeches, video]) {
     const latest = await me.readJob(job.id);
-    // 断开时如果正在记“提交中”，会变成状态不明，那时还没有联系厂商。其余都要完成。
+    // 断开时如果正在记“提交中”，会变成状态不明，那时还没有联系供应商。其余都要完成。
     if (latest.status !== 'unknown') await wait(job, 'succeeded');
   }
   expect(worker?.output()).not.toContain('Unhandled');

@@ -308,7 +308,7 @@ export interface ReceivedResultsTable {
   created_at: CreatedAt;
 }
 
-/** 模拟厂商自己的记录。 */
+/** 模拟供应商自己的记录。 */
 export interface SimulatedRequestsTable {
   id: Fixed<string>;
   kind: Fixed<JobKind>;

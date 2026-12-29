@@ -22,7 +22,7 @@ const env = {
   PORT: process.env.E2E_PORT,
   SESSION_SECRET: randomBytes(32).toString('hex'),
   MEDIA_DIR: mediaDirectory,
-  // 让模拟厂商快一点，但仍然看得到中间的状态。
+  // 让模拟供应商快一点，但仍然看得到中间的状态。
   SIMULATED_STEP_MS: '1000',
 };
 

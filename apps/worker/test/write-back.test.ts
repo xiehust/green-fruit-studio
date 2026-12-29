@@ -13,7 +13,7 @@ import { mediaFiles, settingsClient } from '../../api/test/support.ts';
 import { runWorker } from '../src/worker.ts';
 
 /**
- * 联系厂商要等一会儿。等的时候，编号可能已经还给了别的任务，人也可能给它填了新的编号。
+ * 联系供应商要等一会儿。等的时候，编号可能已经还给了别的任务，人也可能给它填了新的编号。
  * 这时才到的回答说的是旧编号，不能写到任务上。
  */
 vi.setConfig({ testTimeout: 60_000 });
@@ -77,7 +77,7 @@ function holdFirst() {
   };
 }
 
-/** A 填了其实属于 B 的编号，正在厂商处理中。B 还不知道自己的编号。 */
+/** A 填了其实属于 B 的编号，正在供应商处理中。B 还不知道自己的编号。 */
 async function twoJobs() {
   const { shot } = await me.newReadyShot();
   const [a, b] = [await me.submitVideo(shot), await me.submitVideo(shot)];
@@ -172,7 +172,7 @@ test.each<[string, () => Promise<void>]>([
       throw new Error('断线');
     },
   ],
-])('等厂商取消时编号换了，取消%s：不影响换了编号的任务', async (_name, answer) => {
+])('等供应商取消时编号换了，取消%s：不影响换了编号的任务', async (_name, answer) => {
   const { a, correct } = await twoJobs();
   const hold = holdFirst();
   await transitions.requestCancel(studio.db, a.id, me.account.id);
@@ -189,7 +189,7 @@ test.each<[string, () => Promise<void>]>([
   await settle();
   const latest = await me.readJob(a.id);
   expect(latest).toMatchObject({ ...untouched, cancelRequested: false });
-  expect(latest.events.map((event) => event.message).join()).not.toMatch(/没有取消|厂商已取消/);
+  expect(latest.events.map((event) => event.message).join()).not.toMatch(/没有取消|供应商已取消/);
 });
 
 test.each<[string, Buffer]>([

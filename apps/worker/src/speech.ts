@@ -25,7 +25,7 @@ export async function synthesize(context: Context, job: JobRow): Promise<void> {
     return;
   }
 
-  // 厂商没有给用量时按提交的文字算，计费规则是公开的，不能因此丢掉结果。
+  // 供应商没有给用量时按提交的文字算，计费规则是公开的，不能因此丢掉结果。
   const characters = result.characters > 0 ? result.characters : SPEECH_MODEL.characters(text);
   const received = await persist(`任务 ${job.id} 的配音`, () =>
     transitions.receiveResult(

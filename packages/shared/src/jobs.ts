@@ -13,7 +13,7 @@ export const JOB_KIND_LABELS: Record<JobKind, string> = { video: '视频', speec
  *   queued → submitting → submitted → downloading → succeeded
  *
  * - 配音一次请求就有结果，从 submitting 直接到 downloading，也就是保存。
- * - submitting 途中断开，不知道厂商有没有收到，就是 unknown，由人决定。
+ * - submitting 途中断开，不知道供应商有没有收到，就是 unknown，由人决定。
  * - downloading 之前已经按实际用量结算，下载或保存失败不退费，只重试这一步。
  */
 export const JOB_STATUSES = [
@@ -31,7 +31,7 @@ export type JobStatus = (typeof JOB_STATUSES)[number];
 export const JOB_STATUS_LABELS: Record<JobStatus, string> = {
   queued: '排队中',
   submitting: '提交中',
-  submitted: '厂商处理中',
+  submitted: '供应商处理中',
   unknown: '状态不明',
   downloading: '下载中',
   download_failed: '下载失败',
@@ -120,17 +120,17 @@ export const speechSubmissionSchema = z.strictObject({
 export const PROVIDER_JOB_ID_MAX_LENGTH = 200;
 /** 人对“状态不明”的任务做的决定。 */
 export const resolutionSchema = z.discriminatedUnion('action', [
-  /** 确认厂商没有收到，释放预算。 */
+  /** 确认供应商没有收到，释放预算。 */
   z.strictObject({ action: z.literal('not_submitted') }),
-  /** 在厂商那里找到了，按编号接着查。只有视频可以。 */
+  /** 在供应商那里找到了，按编号接着查。只有视频可以。 */
   z.strictObject({
     action: z.literal('provider_id'),
     providerJobId: textSchema()
-      .min(1, '请填写厂商编号')
+      .min(1, '请填写供应商编号')
       .max(PROVIDER_JOB_ID_MAX_LENGTH)
-      .regex(/^[\w.:-]+$/, '厂商编号只能包含字母、数字和 . _ : -'),
+      .regex(/^[\w.:-]+$/, '供应商编号只能包含字母、数字和 . _ : -'),
   }),
-  /** 厂商已经扣费，但结果找不回来，按预计费用记账。 */
+  /** 供应商已经扣费，但结果找不回来，按预计费用记账。 */
   z.strictObject({ action: z.literal('charged') }),
 ]);
 export type Resolution = z.input<typeof resolutionSchema>;
@@ -167,7 +167,7 @@ export interface Job {
   status: JobStatus;
   /** 失败原因，或者查询、下载暂时失败的说明。 */
   problem: string;
-  /** 厂商那边是在排队还是在生成。 */
+  /** 供应商那边是在排队还是在生成。 */
   providerStatus: 'queued' | 'running' | null;
   providerJobId: string | null;
   cancelRequested: boolean;
@@ -357,7 +357,7 @@ export interface WorkJobs {
 export const spentCents = ({ reservedCents, settledCents }: Spending) =>
   reservedCents + settledCents;
 
-/** 厂商任务列表里的一条，帮人判断“状态不明”的任务是不是它。没有提示词，所以不自动认领。 */
+/** 供应商任务列表里的一条，帮人判断“状态不明”的任务是不是它。没有提示词，所以不自动认领。 */
 export interface VendorClue {
   providerJobId: string;
   receivedAt: string;

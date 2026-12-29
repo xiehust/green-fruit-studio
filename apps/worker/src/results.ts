@@ -22,10 +22,10 @@ export const backoff = ({ video }: Context, attempts: number) =>
 export interface ResultSource {
   open(): Promise<{
     content: Uint8Array | AsyncIterable<Uint8Array>;
-    /** 厂商说的大小，没有说时为 null。 */
+    /** 供应商说的大小，没有说时为 null。 */
     bytes: number | null;
   }>;
-  /** 厂商说的时长，没有说时不填。 */
+  /** 供应商说的时长，没有说时不填。 */
   expectedMs?: number | undefined;
 }
 
@@ -48,7 +48,7 @@ export async function saveResult(
     const path = media.localPath(mediaId);
     const { size } = await stat(path);
     if (bytes !== null && size !== bytes) {
-      throw new UnsuitableMediaError(`文件不完整：收到 ${size} 字节，厂商说有 ${bytes} 字节`);
+      throw new UnsuitableMediaError(`文件不完整：收到 ${size} 字节，供应商说有 ${bytes} 字节`);
     }
     const info = await inspectAudioVideo(path, source.expectedMs);
     requireKind(job.kind, info.contentType);

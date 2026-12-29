@@ -8,7 +8,7 @@ import { recordEvent } from './events.ts';
  * 任务状态只在这个文件里改。每次都先核对现在的状态，对不上就不改并返回 false，
  * 所以同一步重复执行、或者人和后台同时操作，都只有一个生效。每一步都留下记录。
  *
- * 联系厂商要等，等的时候编号可能已经还给了别的任务，人也可能填了新的。所以先联系厂商、再写回来的
+ * 联系供应商要等，等的时候编号可能已经还给了别的任务，人也可能填了新的。所以先联系供应商、再写回来的
  * 每一步，都要传入发出请求时的任务（Sent），状态和编号都没有变才写，否则丢弃并记日志。
  */
 
@@ -22,7 +22,7 @@ const FRESH = { attempts: 0, next_attempt_at: NOW, problem: '' } as const;
 
 const yuan = (cents: number) => `${(cents / 100).toFixed(2)} 元`;
 
-/** 发出请求时的任务。厂商的回答说的是那时的编号，不一定是现在的。 */
+/** 发出请求时的任务。供应商的回答说的是那时的编号，不一定是现在的。 */
 export type Sent = Pick<Selectable<Database['jobs']>, 'id' | 'status' | 'provider_job_id'>;
 
 interface Step {
@@ -62,7 +62,7 @@ async function move(db: Db, id: string, step: Step): Promise<boolean> {
   });
 }
 
-/** 按厂商的回答改状态。任务已经不是发出请求时的样子，就丢弃。 */
+/** 按供应商的回答改状态。任务已经不是发出请求时的样子，就丢弃。 */
 async function writeBack(
   db: Db,
   sent: Sent,
@@ -99,14 +99,14 @@ async function logDiscarded(db: Db, sent: Sent, what: string, to?: JobStatus) {
 
 // ---- 提交 ----
 
-/** 马上就要发出请求。这一步提交之后才能联系厂商。 */
+/** 马上就要发出请求。这一步提交之后才能联系供应商。 */
 export const startSubmitting = (db: Db, id: string) =>
-  move(db, id, { from: ['queued'], to: 'submitting', message: '正在提交给厂商' });
+  move(db, id, { from: ['queued'], to: 'submitting', message: '正在提交给供应商' });
 
 /**
- * 拿到厂商编号，立即保存。已经被标成状态不明时也接受：编号就是证据。
+ * 拿到供应商编号，立即保存。已经被标成状态不明时也接受：编号就是证据。
  *
- * 编号已经被人填给了别的任务时，以厂商的回答为准，还给这个任务，那一个回到状态不明。
+ * 编号已经被人填给了别的任务时，以供应商的回答为准，还给这个任务，那一个回到状态不明。
  * 那一个已经完成了就不动它，把这个任务标为状态不明。两边都留下记录。
  */
 export async function saveProviderJobId(
@@ -134,7 +134,7 @@ export async function saveProviderJobId(
     });
     const still = await findHolder(db, id, providerJobId);
     if (still) {
-      const conflict = `厂商给的编号 ${providerJobId} 已经记在另一个任务上（${jobStatusLabel(still)}），请核对两边的结果`;
+      const conflict = `供应商给的编号 ${providerJobId} 已经记在另一个任务上（${jobStatusLabel(still)}），请核对两边的结果`;
       await note(db, still.id, `这个编号和另一个任务的相同：${providerJobId}，请核对结果`);
       return markUnknown(db, id, conflict);
     }
@@ -150,11 +150,11 @@ export async function saveProviderJobId(
   const saved = await move(db, id, {
     from: ['submitting', 'unknown'],
     to: 'submitted',
-    message: `厂商已收到，编号 ${providerJobId}`,
+    message: `供应商已收到，编号 ${providerJobId}`,
     set: { provider_job_id: providerJobId, provider_status: null, ...FRESH },
   });
   // 等待时已经有人处理过了。编号也要记下来，不能悄悄丢掉。
-  if (!saved) await note(db, id, `厂商编号到得太晚，没有采用：${providerJobId}`);
+  if (!saved) await note(db, id, `供应商编号到得太晚，没有采用：${providerJobId}`);
   return saved;
 }
 
@@ -173,12 +173,12 @@ const findHolder = (db: Db, id: string, providerJobId: string) =>
     .where('jobs.id', '<>', id)
     .executeTakeFirst();
 
-/** 不知道厂商有没有收到，继续占用预算，等人决定，不自动重交。 */
+/** 不知道供应商有没有收到，继续占用预算，等人决定，不自动重交。 */
 export const markUnknown = (db: Db, id: string, reason: string) =>
   move(db, id, {
     from: ['submitting'],
     to: 'unknown',
-    message: `不确定厂商有没有收到：${reason}`,
+    message: `不确定供应商有没有收到：${reason}`,
     set: { problem: reason },
   });
 
@@ -200,7 +200,7 @@ export async function recoverInterrupted(
   return stuck.length;
 }
 
-/** 确定没有结果，也没有扣费：厂商拒绝、生成失败、审核不通过，或者素材准备不了。 */
+/** 确定没有结果，也没有扣费：供应商拒绝、生成失败、审核不通过，或者素材准备不了。 */
 export const fail = (db: Db, sent: Sent, reason: string) =>
   writeBack(db, sent, {
     from: ['queued', 'submitting', 'submitted'],
@@ -211,7 +211,7 @@ export const fail = (db: Db, sent: Sent, reason: string) =>
 
 // ---- 查询 ----
 
-/** 厂商那边的进展。查询成功了，之前的失败说明也不再需要。 */
+/** 供应商那边的进展。查询成功了，之前的失败说明也不再需要。 */
 export async function updateProgress(
   db: Db,
   sent: Sent,
@@ -229,7 +229,7 @@ export async function updateProgress(
     .where(unchanged(sent))
     .where('status', '=', 'submitted')
     .executeTakeFirstOrThrow();
-  if (numUpdatedRows === 0n) await logDiscarded(db, sent, '厂商那边的进展');
+  if (numUpdatedRows === 0n) await logDiscarded(db, sent, '供应商那边的进展');
 }
 
 /** 查询或下载暂时失败，过一会儿再试。只是推迟，不改状态。 */
@@ -247,21 +247,21 @@ export async function postpone(db: Db, sent: Sent, problem: string, delayMs: num
   if (numUpdatedRows === 0n) await logDiscarded(db, sent, problem);
 }
 
-/** 厂商那边没有这个编号。可能是填错了，也可能已经过了 7 天，还是由人决定。 */
+/** 供应商那边没有这个编号。可能是填错了，也可能已经过了 7 天，还是由人决定。 */
 export const loseTrack = (db: Db, sent: Sent) =>
   writeBack(db, sent, {
     from: ['submitted'],
     to: 'unknown',
-    message: '厂商那里查不到这个编号',
+    message: '供应商那里查不到这个编号',
     set: {
-      problem: '厂商那里查不到这个编号',
+      problem: '供应商那里查不到这个编号',
       provider_job_id: null,
       provider_status: null,
       cancel_requested_at: null,
     },
   });
 
-/** 厂商已经生成好，按实际用量结算，接着下载。钱在这时已经花了，下载失败也不退。 */
+/** 供应商已经生成好，按实际用量结算，接着下载。钱在这时已经花了，下载失败也不退。 */
 export const startDownloading = (db: Db, sent: Sent, cents: number) =>
   writeBack(db, sent, {
     from: ['submitted'],
@@ -287,7 +287,7 @@ export async function receiveResult(
   id: string,
   content: Uint8Array,
   cents: number,
-  /** 厂商说的时长。之后每次重新检查都要用，不然只有一半的 MP3 查不出来。 */
+  /** 供应商说的时长。之后每次重新检查都要用，不然只有一半的 MP3 查不出来。 */
   expectedMs?: number,
 ): Promise<boolean> {
   const keep = (trx: Kysely<Database>, job: { id: string; workId: string }) =>
@@ -388,7 +388,7 @@ async function forgetReceived(trx: Kysely<Database>, id: string) {
   await trx.deleteFrom('received_results').where('job_id', '=', id).execute();
 }
 
-/** intact：从头到尾解码没有出错，只是和厂商说的对不上。 */
+/** intact：从头到尾解码没有出错，只是和供应商说的对不上。 */
 export type ReceivedInfo = AudioVideoInfo & { byteSize: number; intact: boolean };
 export type ResultFile = AudioVideoInfo & { byteSize: number; mediaId: string };
 
@@ -462,7 +462,7 @@ export const cancelQueued = (db: Db, id: string, userId: string) =>
     userId,
   });
 
-/** 已经在厂商那边的，记下来由后台去取消。能不能取消要看厂商有没有开始生成。 */
+/** 已经在供应商那边的，记下来由后台去取消。能不能取消要看供应商有没有开始生成。 */
 export async function requestCancel(db: Db, id: string, userId: string): Promise<boolean> {
   return db.transaction().execute(async (trx) => {
     const row = await trx
@@ -478,7 +478,7 @@ export async function requestCancel(db: Db, id: string, userId: string): Promise
       id,
       workId: row.work_id,
       status: 'submitted',
-      message: '请求厂商取消',
+      message: '请求供应商取消',
       userId,
     });
     return true;
@@ -497,7 +497,7 @@ export const confirmCancelled = (db: Db, sent: Sent) =>
   writeBack(db, sent, {
     from: ['submitted'],
     to: 'cancelled',
-    message: '厂商已取消，没有扣费，已释放预算',
+    message: '供应商已取消，没有扣费，已释放预算',
     set: { provider_status: null, ...RELEASED },
   });
 
@@ -567,7 +567,7 @@ export function resolveUnknown(
       return move(db, job.id, {
         from,
         to: 'cancelled',
-        message: '确认厂商没有收到，已释放预算',
+        message: '确认供应商没有收到，已释放预算',
         set: { problem: '', ...RELEASED },
         userId,
       });
@@ -575,7 +575,7 @@ export function resolveUnknown(
       return move(db, job.id, {
         from,
         to: 'submitted',
-        message: `填写厂商编号 ${resolution.providerJobId}，接着查询`,
+        message: `填写供应商编号 ${resolution.providerJobId}，接着查询`,
         set: { provider_job_id: resolution.providerJobId, ...FRESH },
         userId,
       });
@@ -583,7 +583,7 @@ export function resolveUnknown(
       return move(db, job.id, {
         from,
         to: 'failed',
-        message: `确认厂商已经扣费但找不回结果，按预计费用 ${yuan(job.estimatedCents)} 记账`,
+        message: `确认供应商已经扣费但找不回结果，按预计费用 ${yuan(job.estimatedCents)} 记账`,
         set: { problem: '已经扣费，结果找不回来', cost_state: 'settled' },
         userId,
       });

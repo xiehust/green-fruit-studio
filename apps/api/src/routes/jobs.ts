@@ -137,7 +137,7 @@ export function jobRoutes(
       (await transitions.cancelQueued(db, job.id, userId)) ||
       (await transitions.requestCancel(db, job.id, userId));
     const latest = await findJob(db, job.id);
-    // 只有还在排队的能取消。正在提交时不行，因为不知道厂商收到没有。
+    // 只有还在排队的能取消。正在提交时不行，因为不知道供应商收到没有。
     if (!accepted && !latest.cancelRequested) throw movedOn(latest, '不能取消');
     return latest;
   });
@@ -183,13 +183,13 @@ export function jobRoutes(
     const job = await findJob(db, idParamsSchema.parse(request.params).id);
     const resolution = resolutionSchema.parse(request.body);
     if (resolution.action === 'provider_id' && job.kind !== 'video') {
-      throw new ApiError(400, 'invalid_input', '配音没有厂商编号，不能接着查');
+      throw new ApiError(400, 'invalid_input', '配音没有供应商编号，不能接着查');
     }
     if (resolution.action === 'provider_id') {
       // 正在提交的任务也还没有编号。这时填的编号可能是它的，填错就会取走它的结果。
       const [waiting] = await readSubmitting(db, job.id);
       if (waiting) {
-        const message = `镜头 ${waiting.shot_number} 正在等厂商给编号，你填的可能是它的。请等它有了结果再填，一般不到一分钟`;
+        const message = `镜头 ${waiting.shot_number} 正在等供应商给编号，你填的可能是它的。请等它有了结果再填，一般不到一分钟`;
         throw new ApiError(409, 'not_ready', message);
       }
     }
@@ -197,7 +197,7 @@ export function jobRoutes(
       .resolveUnknown(db, job, resolution, currentUser(request).id)
       .catch((error) => {
         if (!violatesUnique(error, 'jobs_provider_job_unique')) throw error;
-        throw new ApiError(409, 'invalid_input', '这个厂商编号已经属于另一个任务，请核对');
+        throw new ApiError(409, 'invalid_input', '这个供应商编号已经属于另一个任务，请核对');
       });
     const latest = await findJob(db, job.id);
     if (!resolved) throw movedOn(latest, '不用再处理');
@@ -205,7 +205,7 @@ export function jobRoutes(
   });
 
   /**
-   * 厂商可能对应的请求，供人对照：在这个任务提交途中收到，时长和画幅相同，还不属于任何任务。
+   * 供应商可能对应的请求，供人对照：在这个任务提交途中收到，时长和画幅相同，还不属于任何任务。
    * 仍然可能不止一个，所以不自动认领。
    */
   app.get('/api/jobs/:id/clues', async (request): Promise<VendorClue[]> => {

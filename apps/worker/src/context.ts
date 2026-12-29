@@ -10,7 +10,7 @@ export interface Context {
   media: MediaStore;
   video: VideoVendor;
   speech: SpeechVendor;
-  /** 停止时中断查询、下载和准备素材，它们之后都能重新来。已经发给厂商的请求不受它影响。 */
+  /** 停止时中断查询、下载和准备素材，它们之后都能重新来。已经发给供应商的请求不受它影响。 */
   signal: AbortSignal;
 }
 

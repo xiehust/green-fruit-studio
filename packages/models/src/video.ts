@@ -79,7 +79,7 @@ export function checkMaterials(
   return checks.filter(([broken]) => broken).map(([, problem]) => problem);
 }
 
-/** 实际用量。厂商只给用量，不给金额，按价格表换算。 */
+/** 实际用量。供应商只给用量，不给金额，按价格表换算。 */
 export interface VideoUsage {
   seconds: number;
   images: number;
@@ -100,7 +100,7 @@ export type PreparedVideo = Pick<SegmentPreview, 'problems' | 'notes' | 'replace
   request: VideoRequest;
 };
 
-/** 已经处理好、要发给厂商的一份文件。 */
+/** 已经处理好、要发给供应商的一份文件。 */
 export interface MaterialFile {
   role: Material['role'];
   mediaId: string;
@@ -123,7 +123,7 @@ export type VideoStatus =
   | { status: 'succeeded'; resultUrl: string; usage: VideoUsage }
   | { status: 'failed'; reason: string };
 
-/** 是哪个模型、是不是模拟的。只处理为它提交的任务，免得模拟的任务发给真实的厂商。 */
+/** 是哪个模型、是不是模拟的。只处理为它提交的任务，免得模拟的任务发给真实的供应商。 */
 export interface VendorIdentity {
   model: string;
   simulated: boolean;
@@ -132,14 +132,14 @@ export interface VendorIdentity {
 /** 下载到的内容。 */
 export interface Download {
   content: Readable;
-  /** 厂商说的文件大小，例如 Content-Length。没有说时为 null。 */
+  /** 供应商说的文件大小，例如 Content-Length。没有说时为 null。 */
   bytes: number | null;
 }
 
 /**
- * 和厂商通信，只有后台任务进程使用。每个方法自己规定最多等多久，到时间就抛出错误。
- * submit 不能从外面中断，因为中断了也不知道厂商有没有收到。submit 的错误要分清：
- * - RejectedError：厂商明确拒绝，确定没有生成、没有扣费。
+ * 和供应商通信，只有后台任务进程使用。每个方法自己规定最多等多久，到时间就抛出错误。
+ * submit 不能从外面中断，因为中断了也不知道供应商有没有收到。submit 的错误要分清：
+ * - RejectedError：供应商明确拒绝，确定没有生成、没有扣费。
  * - 其他任何错误，包括超时和断线：不知道有没有收到。
  */
 export interface VideoVendor extends VendorIdentity {
@@ -153,6 +153,6 @@ export interface VideoVendor extends VendorIdentity {
   download(resultUrl: string, signal: AbortSignal): Promise<Download>;
 }
 
-/** 厂商明确拒绝，确定没有执行。message 可以直接显示。 */
+/** 供应商明确拒绝，确定没有执行。message 可以直接显示。 */
 export class RejectedError extends Error {}
 export class LinkExpiredError extends Error {}

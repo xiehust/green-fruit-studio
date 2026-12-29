@@ -32,7 +32,7 @@ import { runWorker } from '../worker.ts';
 import { drawFigure } from './pictures.ts';
 import { type DemoStory, STORIES } from './stories.ts';
 
-/** 示例里的模拟厂商快一些，不用等很久。 */
+/** 示例里的模拟供应商快一些，不用等很久。 */
 const STEP_MS = 300;
 const ORIGIN = 'http://127.0.0.1';
 

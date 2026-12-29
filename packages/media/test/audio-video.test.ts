@@ -162,7 +162,7 @@ test('只有一部分的文件都查得出来，哪怕开头写的时长是完�
         UnsuitableMediaError,
       );
     }
-    await expect(inspectAudioVideo(at(name), 9000), name).rejects.toThrow('厂商说的是 9 秒');
+    await expect(inspectAudioVideo(at(name), 9000), name).rejects.toThrow('供应商说的是 9 秒');
   }
 });
 

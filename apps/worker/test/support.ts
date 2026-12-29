@@ -26,7 +26,7 @@ export function studioForEachTest() {
     context,
     wait: (job: Pick<Job, 'id'>, status: Job['status']) =>
       waitForJob(context.me.readJob, job.id, status),
-    /** 厂商实际收到了几次。 */
+    /** 供应商实际收到了几次。 */
     received: async (kind: 'video' | 'speech' = 'video') => {
       const rows = await context.studio.db
         .selectFrom('simulated_requests')
