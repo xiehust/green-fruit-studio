@@ -343,8 +343,13 @@ for (const [what, url] of [
     await page.getByRole('tab', { name: /^生成/ }).click();
     await answer(page, '画面和台词还没有保存', '先不保存');
     await restore();
-    await page.getByRole('tabpanel').getByRole('button', { name: '重试' }).click();
-    await expect(page.getByRole('button', { name: /^生成视频，预计/ })).toBeVisible();
+    // 网好了之后页面也会自己再读，读到了就不用点“重试”。
+    const retry = page.getByRole('tabpanel').getByRole('button', { name: '重试' });
+    await expect(async () => {
+      if (await retry.isVisible()) await retry.click({ timeout: 1000 });
+      const generate = page.getByRole('button', { name: /^生成视频，预计/ });
+      await expect(generate).toBeVisible({ timeout: 1000 });
+    }).toPass();
     await openTab(page, '画面和台词');
     await expect(action).toHaveValue('写到一半');
     await expect(page.getByRole('region', { name: '候选', exact: true })).toBeVisible();
