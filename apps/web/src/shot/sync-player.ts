@@ -1,0 +1,320 @@
+/**
+ * 几个视频一起播放：同时开始、同时停、一起逐帧，拖到哪里都一起到。
+ *
+ * 浏览器各放各的，开始得有先有后，放久了也会错开。这里以一个为准（有声音的那个，它的速度不能动，
+ * 不然听得出来），其余的每一帧和它比，差一点就稍微放快或放慢，差得多才直接跳过去。
+ */
+
+/** 只用得到这些，测试时可以换成假的。 */
+export type Playable = Pick<
+  HTMLVideoElement,
+  | 'currentTime'
+  | 'duration'
+  | 'ended'
+  | 'paused'
+  | 'muted'
+  | 'playbackRate'
+  | 'readyState'
+  | 'seeking'
+  | 'play'
+  | 'pause'
+  | 'addEventListener'
+  | 'removeEventListener'
+>;
+
+/** 差得比这个少就不管：不到半帧，看不出来。 */
+const IGNORED_SECONDS = 0.008;
+/** 差得比这个多，调速度要很久才追得上，直接跳过去。 */
+const JUMP_SECONDS = 0.2;
+/** 想在多久之内追上。 */
+const CATCH_UP_SECONDS = 0.25;
+const RATE_RANGE = 0.25;
+/** 有一个卡住了，等这么久还没好才让大家一起停下来等它，免得一抖就停。 */
+const STALL_MS = 120;
+const HAVE_FUTURE_DATA = 3;
+
+/** 落后时放快，超前时放慢。返回 null 表示差得太多，要直接跳过去。 */
+export function rateFor(drift: number): number | null {
+  const size = Math.abs(drift);
+  if (size > JUMP_SECONDS) return null;
+  if (size < IGNORED_SECONDS) return 1;
+  const rate = 1 - drift / CATCH_UP_SECONDS;
+  return Math.min(1 + RATE_RANGE, Math.max(1 - RATE_RANGE, rate));
+}
+
+export interface PlayerState {
+  playing: boolean;
+  /** 点了播放，但还没有准备好。 */
+  waiting: boolean;
+  loop: boolean;
+  /** 放哪一个的声音。null 是都不放。 */
+  sound: string | null;
+  /** 最长的那个有多长，单位是秒。 */
+  duration: number;
+  /** 有视频放不出来时的说明。 */
+  problem: string;
+}
+
+type Frame = (callback: () => void) => number;
+
+export class SyncPlayer {
+  #videos = new Map<string, Playable>();
+  #state: PlayerState = {
+    playing: false,
+    waiting: false,
+    loop: false,
+    sound: null,
+    duration: 0,
+    problem: '',
+  };
+  /** 停着的时候以它为准。播放时以领头的那个视频为准。 */
+  #time = 0;
+  #frame = 0;
+  /** 每次开始、停下或跳转都换一个，旧的等待就不再算数。 */
+  #turn = 0;
+  #stalledSince = 0;
+  #changed = new Set<() => void>();
+  #moved = new Set<(time: number) => void>();
+  readonly #nextFrame: Frame;
+  readonly #cancelFrame: (id: number) => void;
+
+  constructor(
+    nextFrame: Frame = (callback) => requestAnimationFrame(callback),
+    cancelFrame: (id: number) => void = (id) => cancelAnimationFrame(id),
+  ) {
+    this.#nextFrame = nextFrame;
+    this.#cancelFrame = cancelFrame;
+  }
+
+  get time() {
+    return this.#time;
+  }
+  getState = () => this.#state;
+  /** 播放、循环、声音之类变了。给 useSyncExternalStore 用。 */
+  subscribe = (listener: () => void) => {
+    this.#changed.add(listener);
+    return () => {
+      this.#changed.delete(listener);
+    };
+  };
+  /** 时间变了，每一帧都会叫。只用来直接改画面，不要在里面更新整个页面。 */
+  onTime = (listener: (time: number) => void) => {
+    this.#moved.add(listener);
+    listener(this.#time);
+    return () => {
+      this.#moved.delete(listener);
+    };
+  };
+
+  /** 加进来一个视频，返回拿掉它的办法。正在播放时加进来的会自己跟上。 */
+  attach(id: string, video: Playable) {
+    this.#videos.set(id, video);
+    video.muted = id !== this.#state.sound;
+    const onReady = () => {
+      this.#measure();
+      if (!this.#state.playing) this.#place(video);
+    };
+    const onError = () => this.#set({ problem: '有一个候选的视频没有读到，请刷新再试' });
+    video.addEventListener('loadedmetadata', onReady);
+    video.addEventListener('error', onError);
+    if (video.readyState > 0) onReady();
+    return () => {
+      video.removeEventListener('loadedmetadata', onReady);
+      video.removeEventListener('error', onError);
+      video.pause();
+      if (this.#videos.get(id) === video) this.#videos.delete(id);
+      if (this.#videos.size === 0) this.pause();
+      this.#measure();
+    };
+  }
+
+  /** 换镜头时从头开始，循环和声音的选择留着。 */
+  reset() {
+    this.pause();
+    this.#set({ problem: '' });
+    this.seek(0);
+  }
+
+  toggle = () => (this.#state.playing || this.#state.waiting ? this.pause() : this.play());
+
+  play = () => {
+    if (this.#videos.size === 0) return;
+    const isAtEnd = this.#time >= this.#state.duration - 0.05;
+    void this.#start(isAtEnd ? 0 : this.#time);
+  };
+
+  pause = () => {
+    this.#turn += 1;
+    this.#cancelFrame(this.#frame);
+    for (const video of this.#videos.values()) video.pause();
+    const wasPlaying = this.#state.playing;
+    this.#set({ playing: false, waiting: false });
+    // 停下来的先后也差一点，放到同一帧上。
+    if (wasPlaying) this.#align(this.#time);
+  };
+
+  seek = (time: number) => {
+    const target = Math.min(Math.max(0, time), this.#state.duration || 0);
+    if (this.#state.playing || this.#state.waiting) void this.#start(target);
+    else this.#align(target);
+  };
+
+  /** 前进或后退几帧，先停下来。 */
+  step = (frames: number, frameRate: number) => {
+    if (this.#state.playing || this.#state.waiting) this.pause();
+    const now = Math.floor(this.#time * frameRate + 0.001);
+    // 放在一帧的中间，不会因为一点误差落到旁边的一帧。最后一帧也不超过结尾。
+    const last = Math.max(0, Math.ceil(this.#state.duration * frameRate) - 1);
+    const next = Math.min(last, Math.max(0, now + frames));
+    this.#align((next + 0.5) / frameRate);
+  };
+
+  setLoop = (loop: boolean) => this.#set({ loop });
+
+  setSound = (sound: string | null) => {
+    this.#set({ sound });
+    for (const [id, video] of this.#videos) video.muted = id !== sound;
+  };
+
+  #set(changes: Partial<PlayerState>) {
+    const next = { ...this.#state, ...changes };
+    const isSame = (Object.keys(next) as (keyof PlayerState)[]).every(
+      (key) => next[key] === this.#state[key],
+    );
+    if (isSame) return;
+    this.#state = next;
+    for (const listener of this.#changed) listener();
+  }
+
+  #move(time: number) {
+    this.#time = time;
+    for (const listener of this.#moved) listener(time);
+  }
+
+  #measure() {
+    const lengths = [...this.#videos.values()].map(({ duration }) => duration || 0);
+    const duration = Math.max(0, ...lengths);
+    if (Number.isFinite(duration)) this.#set({ duration });
+  }
+
+  /** 一个视频放到现在的时间。短的停在它的最后一帧。 */
+  #place(video: Playable, time = this.#time) {
+    const target = Math.min(time, endOf(video));
+    if (Math.abs(video.currentTime - target) > 0.001) video.currentTime = target;
+  }
+
+  #align(time: number) {
+    for (const video of this.#videos.values()) this.#place(video, time);
+    this.#move(time);
+  }
+
+  /** 全部跳到同一处，都准备好了再一起开始。 */
+  async #start(time: number) {
+    this.#turn += 1;
+    const turn = this.#turn;
+    this.#cancelFrame(this.#frame);
+    for (const video of this.#videos.values()) {
+      video.pause();
+      video.playbackRate = 1;
+    }
+    this.#set({ playing: false, waiting: true });
+    this.#align(time);
+    const videos = [...this.#videos.values()];
+    await Promise.all(videos.map((video) => untilReady(video)));
+    if (turn !== this.#turn) return;
+    try {
+      await Promise.all(
+        videos.filter((video) => time < endOf(video)).map((video) => video.play()),
+      );
+    } catch (error) {
+      // 马上又点了暂停时，浏览器会中断播放，不算出错。
+      if (turn !== this.#turn) return;
+      this.pause();
+      this.#set({ problem: `没有放出来：${error instanceof Error ? error.message : error}` });
+      return;
+    }
+    if (turn !== this.#turn) return;
+    this.#stalledSince = 0;
+    this.#set({ playing: true, waiting: false, problem: '' });
+    this.#tick(turn);
+  }
+
+  /** 以谁为准：有声音的那个；它放完了就用还没放完的里面最长的。 */
+  #leader(): Playable | undefined {
+    const active = [...this.#videos].filter(([, video]) => !video.ended);
+    const sounding = active.find(([id]) => id === this.#state.sound);
+    if (sounding) return sounding[1];
+    return active.map(([, video]) => video).sort((a, b) => b.duration - a.duration)[0];
+  }
+
+  #tick(turn: number) {
+    if (turn !== this.#turn) return;
+    const leader = this.#leader();
+    if (!leader) return this.#finish();
+    const { currentTime } = leader;
+    this.#move(currentTime);
+    const waiting: Playable[] = [];
+    for (const video of this.#videos.values()) {
+      if (video.readyState < HAVE_FUTURE_DATA && currentTime < endOf(video) - 0.1) {
+        waiting.push(video);
+      }
+      if (video === leader) {
+        if (video.playbackRate !== 1) video.playbackRate = 1;
+        continue;
+      }
+      if (video.ended || video.seeking) continue;
+      if (video.paused) {
+        // 播放途中加进来的。
+        this.#place(video, currentTime);
+        if (currentTime < endOf(video)) void video.play().catch(() => {});
+        continue;
+      }
+      const rate = rateFor(video.currentTime - currentTime);
+      if (rate === null) this.#place(video, currentTime);
+      else if (Math.abs(video.playbackRate - rate) > 0.004) video.playbackRate = rate;
+    }
+    if (waiting.length === 0) this.#stalledSince = 0;
+    else if (this.#stalledSince === 0) this.#stalledSince = performance.now();
+    else if (performance.now() - this.#stalledSince > STALL_MS) {
+      // 有一个跟不上了，一起停下来等它，再一起接着放。
+      void this.#start(currentTime);
+      return;
+    }
+    this.#frame = this.#nextFrame(() => this.#tick(turn));
+  }
+
+  #finish() {
+    if (this.#state.loop) {
+      void this.#start(0);
+      return;
+    }
+    this.#turn += 1;
+    this.#set({ playing: false, waiting: false });
+    this.#move(this.#state.duration);
+  }
+}
+
+/** 停在结尾之前一点点。正好放到结尾时，有的浏览器什么都不显示。 */
+const endOf = ({ duration }: Playable) =>
+  Number.isFinite(duration) ? Math.max(0, duration - 0.02) : Number.POSITIVE_INFINITY;
+
+/** 等到能播放为止。一直没有好的不拖着别的，先放。 */
+function untilReady(video: Playable, limitMs = 4000): Promise<void> {
+  const isReady = () =>
+    !video.seeking &&
+    (video.readyState >= HAVE_FUTURE_DATA || video.currentTime >= endOf(video) - 0.1);
+  if (isReady()) return Promise.resolve();
+  return new Promise((resolve) => {
+    const events = ['seeked', 'canplay', 'canplaythrough', 'error'] as const;
+    const finish = () => {
+      clearTimeout(timer);
+      for (const event of events) video.removeEventListener(event, check);
+      resolve();
+    };
+    const check = (event: Event) => {
+      if (event.type === 'error' || isReady()) finish();
+    };
+    const timer = setTimeout(finish, limitMs);
+    for (const event of events) video.addEventListener(event, check);
+  });
+}
