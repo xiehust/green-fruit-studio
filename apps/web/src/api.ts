@@ -18,6 +18,16 @@ export class ApiFailure extends Error {
   }
 }
 
+/**
+ * 每次写操作有了结果之后通知一声，不管成不成功。顶栏靠它更新预算和进度，
+ * 不用每个页面都记得去通知。
+ */
+const writes = new EventTarget();
+export function onWrite(listener: () => void) {
+  writes.addEventListener('write', listener);
+  return () => writes.removeEventListener('write', listener);
+}
+
 type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 
 function encodeBody(body: unknown): RequestInit {
@@ -29,16 +39,39 @@ function encodeBody(body: unknown): RequestInit {
   return { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) };
 }
 
+/** 读取没有收到回答时，等这么久再试。 */
+const RETRY_AFTER_MS = [300, 1000];
+
+/**
+ * 读取重复几次都没有关系，所以没收到回答时自动再试。换了网络、开关 VPN 时，浏览器会中断正在进行的
+ * 请求，再试一次就好。写操作不自动重试，由各处带着请求编号，让人决定。
+ */
+async function send(path: string, init: RequestInit): Promise<Response> {
+  for (const delay of init.method === 'GET' ? RETRY_AFTER_MS : []) {
+    try {
+      return await fetch(path, init);
+    } catch (error) {
+      if (init.signal?.aborted) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+  return fetch(path, init);
+}
+
 /** 调用接口。失败时抛出 ApiFailure，它的 message 可以直接显示。 */
 export async function api<T>(
   method: Method,
   path: string,
-  { body, signal }: { body?: unknown; signal?: AbortSignal } = {},
+  {
+    body,
+    signal,
+    onStatus,
+  }: { body?: unknown; signal?: AbortSignal; onStatus?: (status: number) => void } = {},
 ): Promise<T> {
   let response: Response;
   let content: unknown;
   try {
-    response = await fetch(path, {
+    response = await send(path, {
       method,
       ...(signal ? { signal } : {}),
       ...encodeBody(body),
@@ -46,7 +79,10 @@ export async function api<T>(
     content = response.status === 204 ? undefined : await response.json();
   } catch {
     throw new ApiFailure('network', '连不上服务器，请检查网络后重试');
+  } finally {
+    if (method !== 'GET') writes.dispatchEvent(new Event('write'));
   }
+  onStatus?.(response.status);
   if (response.ok) return content as T;
   // 5xx 也可能来自中间的网关，这时服务器也许已经处理完了，内容的格式也不一定是我们的。
   if (response.status >= 500) throw new ApiFailure('internal', '服务器出错，请稍后再试');

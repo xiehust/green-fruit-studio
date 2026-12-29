@@ -327,6 +327,8 @@ export interface ShotProgress {
   stage: ShotStage;
   /** 具体的原因，例如还缺什么、哪里改了。 */
   reasons: string[];
+  /** 列表里显示的画面：选用的候选，还没有选用时是最新的。没有视频时为 null。 */
+  videoId: string | null;
   /** 有任务正在进行。 */
   active: boolean;
   /** 等人处理的任务：状态不明，或下载失败。没有时为 null。 */

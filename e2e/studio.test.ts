@@ -1,5 +1,12 @@
 import { type Browser, expect, type Page, type Request, test } from '@playwright/test';
-import { createWork, loseNextResponse, save, signIn, signInWithPassword } from './support.ts';
+import {
+  answer,
+  createWork,
+  loseNextResponse,
+  save,
+  signIn,
+  signInWithPassword,
+} from './support.ts';
 
 test('登录，新建一部竖屏动漫作品，修改，刷新后仍在', async ({ page }) => {
   await signInWithPassword(page);
@@ -18,8 +25,8 @@ test('登录，新建一部竖屏动漫作品，修改，刷新后仍在', async
   await expect(page.getByLabel('动漫')).toBeChecked();
   await expect(page.getByText('画幅：竖屏 9:16')).toBeVisible();
 
-  await page.getByRole('link', { name: '全部作品' }).click();
-  const row = page.getByRole('row', { name: /青果 定名/ });
+  await page.getByRole('link', { name: '作品', exact: true }).click();
+  const row = page.getByRole('listitem').filter({ hasText: '青果 定名' });
   await expect(row).toContainText('竖屏 9:16');
   await expect(row).toContainText('动漫');
   await expect(row).toContainText('375.50 元');
@@ -111,8 +118,8 @@ test('管理员新增成员；成员不能改预算；停用后成员回到登�
   await save(member);
   await expect(member.getByRole('status')).toHaveText('已保存');
 
-  page.on('dialog', (dialog) => dialog.accept());
   await row.getByRole('button', { name: '停用' }).click();
+  await answer(page, '停用 painter？对方会立即退出', '停用账号');
   await expect(row).toContainText('已停用');
   await member.reload();
   await expect(member.getByRole('button', { name: '登录' })).toBeVisible();

@@ -1,9 +1,11 @@
 import { ASPECT_RATIO_LABELS, STYLE_TYPE_LABELS, type Work } from '@green-fruit/shared';
-import { Link, useParams } from 'react-router';
+import { useParams } from 'react-router';
 import { api } from '../api.ts';
 import { budgetToInput, formatBudget, parseBudget } from '../budget.ts';
 import { LoadedView } from '../LoadedView.tsx';
 import { SaveSection } from '../SaveSection.tsx';
+import { Page } from '../shell/Page.tsx';
+import { Notice } from '../ui/Notice.tsx';
 import { useLoad } from '../useLoad.ts';
 import { useVersionedForm } from '../useVersionedForm.ts';
 import { WorkFields, type WorkForm } from '../WorkFields.tsx';
@@ -13,14 +15,9 @@ export function EditWorkPage() {
   const { id = '' } = useParams();
   const { state, reload } = useLoad<Work>(`/api/works/${encodeURIComponent(id)}`);
   return (
-    <>
-      <p>
-        <Link to="/works">← 全部作品</Link>
-      </p>
-      <LoadedView state={state} reload={reload}>
-        {(work) => <WorkEditor key={work.id} loaded={work} />}
-      </LoadedView>
-    </>
+    <LoadedView state={state} reload={reload}>
+      {(work) => <WorkEditor key={work.id} loaded={work} />}
+    </LoadedView>
   );
 }
 
@@ -62,16 +59,17 @@ function WorkEditor({ loaded }: { loaded: Work }) {
     send: (body) => api('PATCH', `/api/works/${loaded.id}`, { body }),
   });
   return (
-    <>
-      <h1>{editor.saved.name}</h1>
+    <Page title={editor.saved.name}>
       <WorkTabs workId={loaded.id} />
       {editor.saved.budgetLimitCents === null && (
-        <p className="notice warning">
-          还没有设置预算上限。现在可以先写内容，但要设置之后才能生成配音和视频。请在下面的“预算上限”里填写。
-        </p>
+        <Notice tone="warning">
+          <p>
+            还没有设置预算上限。现在可以先写内容，但要设置之后才能生成配音和视频。请在下面的“预算上限”里填写。
+          </p>
+        </Notice>
       )}
       <form
-        className="card"
+        className="panel form"
         onSubmit={(event) => {
           event.preventDefault();
           void editor.save();
@@ -84,6 +82,6 @@ function WorkEditor({ loaded }: { loaded: Work }) {
         <WorkFields form={editor.form} onChange={editor.edit} />
         <SaveSection editor={editor} describe={describe} />
       </form>
-    </>
+    </Page>
   );
 }

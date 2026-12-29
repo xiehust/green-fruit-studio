@@ -15,7 +15,7 @@
 | `apps/worker`     | 后台任务进程：提交、查询、下载，准备素材            |
 | `apps/web`        | React 界面                                          |
 | `test/support`    | 测试用的临时 PostgreSQL 和接口服务                  |
-| `e2e`             | 浏览器端到端测试                                    |
+| `e2e`             | 浏览器端到端测试，文字模型的供应商用假的            |
 
 ## 提交前检查
 
@@ -35,6 +35,14 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 编辑页用 `useVersionedForm` 和 `SaveSection`，照着 `EditWorkPage.tsx` 写，`send` 把收到的 `body` 原样发出去。`toChanges` 只返回和 `saved` 不同的字段，字段名与数据类型一致。遇到冲突时只有保存编号能证明是自己存的，不要比较内容去猜；宁可多提示一次，也不能悄悄覆盖。
 - 用了 `useVersionedForm` 或 `useCreate` 的页面，有未保存的内容时，点链接、后退或关闭页面都会先确认，不用另外写。`useCreate` 的第二个参数传表单现在的全部内容，没有表单时传 `null`。两个都不用的表单，自己调用 `useUnsaved`。
 - 新建和其他不能重复执行的请求，由界面带上 `requestId`，重试时不变；数据库用唯一约束保证只执行一次，重复请求返回第一次的结果。照着新建作品写（`NewWorkPage.tsx`、`useCreate.ts`、`routes/works.ts`）。没收到回答时，提示“不确定有没有成功”，不能说失败。
+- 界面的颜色、字号和圆角只写在 `apps/web/src/styles/tokens.css` 的变量里，深浅两色各一套，别处不写死颜色。改颜色后跑 `e2e/shell.test.ts`，它用 axe 在两种颜色下检查每个页面；新页面要加进去。
+- 按钮、输入框、下拉、菜单、确认框等用 `apps/web/src/ui/` 里的，不要在页面里另写。弹出层、下拉和确认框用的是 Base UI，焦点和键盘由它管。先问一句再做的事用 `useConfirm`，不用 `window.confirm`。`notify` 只说做好了，或者和当前页面无关的失败；要人处理的、不确定的和冲突，写在页面里。
+- 密钥之类的内容不放进 `useVersionedForm` 和 `useCreate` 的表单，表单的内容会拿去比较、合并和说明冲突。照着 `models/useProviderEditor.ts` 写：表单里只放一个记号，每改一次换一个数（只记“填了没有”会分不出换了一把），发出去时才换成真的，保存或放弃后立刻清空。输入框不用 `type="password"`，浏览器会提出保存密码；用 `className="secret"` 遮住内容。
+- 从别的页面去设置模型时，链接写成 `/models?from=现在的地址`，设置好之后会给出回来的按钮。只认 `/works/` 和 `/episodes/` 下的地址，参数只认 `?episode=` 加一个编号，见 `models/describe.ts` 的 `returnPath`。
+- 顶栏的步骤在 `shell/steps.ts`，左边窄栏的入口在 `shell/Rail.tsx`，都是加一项就行；没做好的页面不加。页面用 `Page` 或 `Workspace` 排版。属于某部作品、地址里又没有作品编号的页面，读到内容后调用 `useEnterWork`，顶栏才知道在哪里。`useBackground` 只用在顶栏和侧栏，没读到时用 `NotLoaded` 写明。左边有列表的页面放进 `App.tsx` 的 `WorkspaceLayout` 里，换一项时列表才不会重建。
+- 存成 JSON 的内容后来加了字段时，旧的数据里没有它。读出来先补齐，照着 `completeConnectionTest` 写，不要让页面自己去判断。页面显示出错时由 `PageBoundary` 接住，写中文、能重试；页面里有自己的列表时，把右边的内容单独包一层。
+- 没有保存、没有做成的提示要在看得见的地方：表单用 `SaveSection`，其余用 `Problem`。测试时用 `toBeInViewport`，`toBeVisible` 在屏幕外也算通过。
+- 内容安全策略不允许写在网页里的脚本和样式，也不允许 `data:` 字体，不要为界面放宽它。
 - 界面读取数据用 `useLoad` 和 `LoadedView`，分开显示“没有数据”和“读取失败”，读取失败时不显示表单。
 - 属于某部作品的表都带 `work_id`，并放进外键：`foreign key (work_id, xxx_id)`，由数据库拒绝跨作品引用。照着 `0002_characters_and_locations.ts` 写。
 - `version` 和 `saveId` 只管文字。参考图每次更换都是新的编号，换图时用 `replaces`、定稿时用 `imageIds` 核对，不改 `version`，所以换图不会和正在编辑的文字冲突。

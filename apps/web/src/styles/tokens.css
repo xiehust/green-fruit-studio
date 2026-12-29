@@ -1,0 +1,119 @@
+/* 全部颜色都在这里，别处只用变量。改动后要保证文字和背景的对比度达到 WCAG AA（4.5:1）。 */
+:root {
+  color-scheme: dark;
+
+  /* 背景：页面、面板、面板里的卡片、输入框和按钮、按下的样子。 */
+  --bg-page: #0a0b0d;
+  --bg-panel: #111316;
+  --bg-card: #171a1e;
+  --bg-control: #20242a;
+  --bg-active: #2a2f37;
+  --line: rgb(255 255 255 / 7%);
+  --line-strong: rgb(255 255 255 / 14%);
+
+  /* 文字：正文、次要、说明。说明文字不能放在 --bg-active 上。 */
+  --text: #eceef1;
+  --text-2: #a3a9b3;
+  --text-3: #8a919c;
+
+  /* 主色：按钮底色、按钮上的字、文字、淡底、描边。 */
+  --accent: #b8f04a;
+  --accent-hover: #c6f76a;
+  --on-accent: #131a06;
+  --accent-text: #c5f56b;
+  --accent-soft: rgb(184 240 74 / 13%);
+  --accent-line: rgb(184 240 74 / 42%);
+
+  /* 状态：完成、进行中、要人处理、出错。-bar 只用来填色块，不能写字。 */
+  --ok: #58d68d;
+  --ok-soft: rgb(88 214 141 / 14%);
+  --run: #6cb2ff;
+  --run-soft: rgb(108 178 255 / 15%);
+  --warn: #f7b955;
+  --warn-soft: rgb(247 185 85 / 14%);
+  --bad: #ff7d86;
+  --bad-soft: rgb(255 125 134 / 14%);
+  --ok-bar: #58d68d;
+  --warn-bar: #f7b955;
+
+  /* 压在画面上的字和底，两种颜色下相同。 */
+  --on-media: #fff;
+  --media-shade: rgb(5 6 8 / 62%);
+  --media-back: #000;
+
+  /* 供应商标志的底色，上面是白字，两种颜色下相同。 */
+  --on-mark: #fff;
+  --mark-openai: linear-gradient(135deg, #0f7a5a, #1467b3);
+  --mark-anthropic: linear-gradient(135deg, #b5452f, #7a3fc4);
+  --mark-bedrock: linear-gradient(135deg, #a85208, #8a3412);
+  --mark-simulated: linear-gradient(135deg, #6d7683, #4d555f);
+
+  --backdrop: rgb(4 5 7 / 66%);
+  --shadow: 0 12px 36px rgb(0 0 0 / 50%);
+  --shadow-small: 0 1px 2px rgb(0 0 0 / 30%);
+  --glow: rgb(184 240 74 / 10%);
+  --logo-from: #d3ff6e;
+  --logo-to: #5fae1f;
+  --logo-leaf: #8fd63c;
+  --logo-play: #16210a;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  --bg-page: #eef0eb;
+  --bg-panel: #fff;
+  --bg-card: #fff;
+  --bg-control: #f1f3ee;
+  --bg-active: #e4e8df;
+  --line: rgb(24 32 16 / 11%);
+  --line-strong: rgb(24 32 16 / 20%);
+
+  --text: #181c14;
+  --text-2: #4f5646;
+  --text-3: #5f6655;
+
+  --accent: #357d15;
+  --accent-hover: #2d6c11;
+  --on-accent: #fff;
+  --accent-text: #2f6d0d;
+  --accent-soft: rgb(63 143 27 / 11%);
+  --accent-line: rgb(53 125 21 / 48%);
+
+  --ok: #146c3a;
+  --ok-soft: rgb(31 157 85 / 12%);
+  --run: #1d5fb8;
+  --run-soft: rgb(37 115 217 / 11%);
+  --warn: #855000;
+  --warn-soft: rgb(200 125 0 / 13%);
+  --bad: #b32633;
+  --bad-soft: rgb(207 53 65 / 11%);
+  --ok-bar: #1f9d55;
+  --warn-bar: #dc9315;
+
+  --backdrop: rgb(30 36 24 / 38%);
+  --shadow: 0 12px 32px rgb(30 40 20 / 16%);
+  --shadow-small: 0 1px 2px rgb(20 30 10 / 16%);
+  --glow: rgb(63 143 27 / 12%);
+}
+
+/* 大小、圆角和间距，两种颜色共用。 */
+:root {
+  --font:
+    "Inter Variable", "Noto Sans SC Variable", system-ui, "PingFang SC", "Microsoft YaHei",
+    sans-serif;
+  --size-small: 12px;
+  --size: 13px;
+  --size-title: 15px;
+  --size-page: 20px;
+
+  --radius-small: 6px;
+  --radius: 8px;
+  --radius-card: 12px;
+  --radius-panel: 16px;
+
+  --control: 34px;
+  --control-small: 28px;
+  --rail: 64px;
+  --topbar: 54px;
+}

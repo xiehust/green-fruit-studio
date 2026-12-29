@@ -1,7 +1,9 @@
 import { expect, type Page, test } from '@playwright/test';
 import {
   approveButton,
+  choose,
   createItem,
+  openStep,
   save,
   signIn,
   uploadImage,
@@ -95,11 +97,10 @@ for (const story of STORIES) {
     await page.getByRole('button', { name: '新建' }).click();
     await expect(page.getByRole('heading', { name: story.work })).toBeVisible();
 
-    await page.getByRole('link', { name: '角色和地点' }).click();
+    await openStep(page, '设定');
     for (const { name, look, voice } of story.people) {
       await createItem(page, '新建角色', name, `${name}的外貌`);
-      const option = page.getByLabel('音色').locator('option', { hasText: voice });
-      await page.getByLabel('音色').selectOption(await option.getAttribute('value'));
+      await choose(page.getByLabel('音色'), `［模拟］${voice}`);
       await save(page);
       await expect(page.getByRole('status')).toHaveText('已保存');
       await createItem(page, '新建造型', look, `${look}的样子`);
@@ -114,11 +115,11 @@ for (const story of STORIES) {
     await back(page, `${story.work}：角色和地点`);
     await expect(page.getByText('使用中的角色和地点都已定稿')).toBeVisible();
 
-    await page.getByRole('link', { name: '集和镜头' }).click();
+    await openStep(page, '分镜');
     await page.getByLabel('标题（可以不填）').fill('第一夜');
     await page.getByRole('button', { name: '新建' }).click();
     const form = page.locator('form').filter({ hasText: '新建一场' });
-    await form.getByLabel('地点').selectOption({ label: story.place });
+    await choose(form.getByLabel('地点'), story.place);
     await form.getByRole('button', { name: '新建' }).click();
 
     // 镜头 1：双人对白。
@@ -126,7 +127,7 @@ for (const story of STORIES) {
     await page.getByLabel('时长（秒）').fill('6');
     await page.getByLabel('动作').fill(`${first.name}看向${second.name}`);
     for (const { name, look } of story.people) {
-      await page.getByLabel('添加出场角色').selectOption(`${name} · ${look}`);
+      await choose(page.getByRole('button', { name: '添加出场角色' }), `${name} · ${look}`);
     }
     for (const text of story.dialogue) {
       await page.getByRole('button', { name: '加一句台词' }).click();
@@ -168,7 +169,10 @@ for (const story of STORIES) {
     // 镜头 2：没有台词。
     await page.getByRole('button', { name: '新建镜头' }).click();
     await page.getByLabel('动作').fill(story.second);
-    await page.getByLabel('添加出场角色').selectOption(`${first.name} · ${first.look}`);
+    await choose(
+      page.getByRole('button', { name: '添加出场角色' }),
+      `${first.name} · ${first.look}`,
+    );
     await page.getByRole('button', { name: '保存' }).first().click();
     await expect(region(page, '生成视频')).toContainText('内容齐全，提示词检查通过');
     await generate(page, 1);

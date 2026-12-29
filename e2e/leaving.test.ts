@@ -1,12 +1,36 @@
+/// <reference lib="dom" />
 import { type Dialog, expect, type Page, test } from '@playwright/test';
-import { createItem, createWork, loseNextResponse, save, signIn } from './support.ts';
+import { createItem, createWork, loseNextResponse, openStep, save, signIn } from './support.ts';
 
-/** 记下每次确认的内容，并按 answer 回答。 */
-function answerDialogs(page: Page) {
+/** 页面里每出现一个确认框，就报告一次。同一个框只报一次。 */
+function reportDialogs() {
+  let open: Element | null = null;
+  const report = (window as unknown as { dialogOpened: () => void }).dialogOpened;
+  new MutationObserver(() => {
+    const dialog = document.querySelector('[role=alertdialog][data-open]');
+    if (dialog && dialog !== open) report();
+    open = dialog;
+  }).observe(document, { subtree: true, childList: true, attributes: true });
+}
+
+/** 记下每次确认的内容，并按 answer 回答：页面里的确认框，以及关闭和刷新时浏览器自己的询问。 */
+async function answerDialogs(page: Page) {
   const asked: string[] = [];
   const control = { asked, answer: false };
+  await page.exposeFunction('dialogOpened', async () => {
+    const dialog = page.getByRole('alertdialog');
+    asked.push(await dialog.innerText());
+    // 第一个是取消，第二个是确定。
+    await dialog
+      .getByRole('button')
+      .nth(control.answer ? 1 : 0)
+      .click();
+  });
+  await page.addInitScript(reportDialogs);
+  await page.evaluate(reportDialogs);
   page.on('dialog', async (dialog: Dialog) => {
-    asked.push(dialog.type() === 'beforeunload' ? '浏览器询问' : dialog.message());
+    expect(dialog.type()).toBe('beforeunload');
+    asked.push('浏览器询问');
     await (control.answer ? dialog.accept() : dialog.dismiss());
   });
   return control;
@@ -16,7 +40,7 @@ function answerDialogs(page: Page) {
 async function createEverything(page: Page) {
   await createWork(page, '离开前确认');
   const work = page.url();
-  await page.getByRole('link', { name: '角色和地点' }).click();
+  await openStep(page, '设定');
   await createItem(page, '新建地点', '旧站台', '雨后');
   const location = page.url();
   await page.getByRole('link', { name: '← 离开前确认' }).click();
@@ -24,7 +48,7 @@ async function createEverything(page: Page) {
   const character = page.url();
   await createItem(page, '新建造型', '校服', '白衬衫');
   return [
-    { url: work, field: '画风描述', link: '角色和地点' },
+    { url: work, field: '画风描述', link: '设定' },
     { url: location, field: '描述', link: '← 离开前确认' },
     { url: character, field: '关键外貌描述', link: '新建造型' },
     { url: page.url(), field: '外观描述', link: '去角色页修改' },
@@ -33,7 +57,7 @@ async function createEverything(page: Page) {
 
 test('作品、角色、造型和地点页有未保存的内容时，点链接先确认，取消后输入还在', async ({ page }) => {
   await signIn(page);
-  const dialogs = answerDialogs(page);
+  const dialogs = await answerDialogs(page);
   for (const { url, field, link } of await createEverything(page)) {
     await page.goto(url);
     const input = page.getByLabel(field);
@@ -57,14 +81,15 @@ test('后退、退出登录、刷新和关闭页面时也先确认', async ({ pa
   await signIn(page);
   await createWork(page, '其他离开方式');
   const url = page.url();
-  const dialogs = answerDialogs(page);
+  const dialogs = await answerDialogs(page);
   const input = page.getByLabel('画风描述');
   await input.click();
   await input.fill('写到一半');
 
   await page.evaluate('history.back()');
   await expect.poll(() => dialogs.asked).toHaveLength(1);
-  await page.getByRole('button', { name: '退出' }).click();
+  await page.getByRole('button', { name: /^账号：/ }).click();
+  await page.getByRole('menuitem', { name: '退出' }).click();
   await expect.poll(() => dialogs.asked).toHaveLength(2);
   await page.evaluate('location.reload()').catch(() => {});
   await expect.poll(() => dialogs.asked).toHaveLength(3);
@@ -83,10 +108,10 @@ test('没有改动、改回原样或已经保存时，离开不询问', async ({
   await signIn(page);
   await createWork(page, '不用确认');
   const url = page.url();
-  const dialogs = answerDialogs(page);
+  const dialogs = await answerDialogs(page);
   const input = page.getByLabel('画风描述');
   const leave = async () => {
-    await page.getByRole('link', { name: '角色和地点' }).click();
+    await openStep(page, '设定');
     await expect(page.getByRole('heading', { name: '地点' })).toBeVisible();
     await page.goto(url);
   };
@@ -105,9 +130,9 @@ test('没有改动、改回原样或已经保存时，离开不询问', async ({
 test('删除正在编辑的内容，只确认一次删除', async ({ page }) => {
   await signIn(page);
   await createWork(page, '删除时');
-  await page.getByRole('link', { name: '角色和地点' }).click();
+  await openStep(page, '设定');
   await createItem(page, '新建地点', '旧站台', '雨后');
-  const dialogs = answerDialogs(page);
+  const dialogs = await answerDialogs(page);
   dialogs.answer = true;
   await page.getByLabel('描述').fill('写到一半');
   await page.getByRole('button', { name: '删除' }).click();
@@ -119,7 +144,7 @@ test('删除正在编辑的内容，只确认一次删除', async ({ page }) => 
 async function newPages(page: Page, work: string) {
   await createWork(page, work);
   const workUrl = page.url();
-  await page.getByRole('link', { name: '角色和地点' }).click();
+  await openStep(page, '设定');
   await createItem(page, '新建角色', '阿栀', '长发');
   return [
     { url: '/works/new', field: '画风描述' },
@@ -131,7 +156,7 @@ async function newPages(page: Page, work: string) {
 
 test('新建作品、角色、造型和地点，写到一半离开先确认，取消后输入还在', async ({ page }) => {
   await signIn(page);
-  const dialogs = answerDialogs(page);
+  const dialogs = await answerDialogs(page);
   for (const { url, field } of await newPages(page, '新建时离开')) {
     await page.goto(url);
     const input = page.getByLabel(field);
@@ -164,7 +189,7 @@ test('新建作品、角色、造型和地点，写到一半离开先确认，�
 
 test('新建作品时只改了画幅，离开也先确认', async ({ page }) => {
   await signIn(page);
-  const dialogs = answerDialogs(page);
+  const dialogs = await answerDialogs(page);
   await page.getByRole('link', { name: '新建作品' }).click();
   await page.getByLabel('横屏 16:9').check();
   await page.getByRole('link', { name: '取消' }).click();
@@ -174,9 +199,9 @@ test('新建作品时只改了画幅，离开也先确认', async ({ page }) => 
 
 test('新建成功后跳转不询问；没收到回答时离开要问，重试成功后不问', async ({ page }) => {
   await signIn(page);
-  const dialogs = answerDialogs(page);
+  const dialogs = await answerDialogs(page);
   await createWork(page, '新建后跳转');
-  await page.getByRole('link', { name: '角色和地点' }).click();
+  await openStep(page, '设定');
   await createItem(page, '新建地点', '旧站台', '雨后');
   await page.getByRole('link', { name: '← 新建后跳转' }).click();
   await createItem(page, '新建角色', '阿栀', '长发');
@@ -200,7 +225,7 @@ test('等待新建时确认离开，建好后不会被带走，也不打断正�
   await signIn(page);
   await createWork(page, '已有的作品');
   await page.getByRole('link', { name: '作品', exact: true }).click();
-  const dialogs = answerDialogs(page);
+  const dialogs = await answerDialogs(page);
   dialogs.answer = true;
   const release = Promise.withResolvers<void>();
   await page.route('**/api/works', async (route) => {

@@ -1,11 +1,14 @@
 import { expect, test } from '@playwright/test';
 import { makeImage } from '../test/support/images.ts';
 import {
+  answer,
   approveButton,
+  choose,
   createItem,
   createLook,
   createWork,
   loseNextResponse,
+  openStep,
   save,
   signIn,
   uploadImage,
@@ -41,7 +44,9 @@ test('建角色和造型，上传三张图，定稿，再改描述后显示有�
   // 在作品的总览里也能看出来。
   await page.getByRole('link', { name: '← 阿栀' }).click();
   await page.getByRole('link', { name: '← 定稿流程' }).click();
-  await expect(page.getByRole('row', { name: /阿栀/ })).toContainText('有改动，还没有重新定稿');
+  await expect(page.getByRole('listitem').filter({ hasText: '阿栀' })).toContainText(
+    '有改动，还没有重新定稿',
+  );
   await expect(page.getByText('还有 1 个没有定稿：阿栀 · 校服')).toBeVisible();
 });
 
@@ -105,7 +110,7 @@ test('上传图片时，没保存的文字还在；伪装的图片被拒并说�
 test('上传成功但没收到回答，再试一次不会误报，也不会多传', async ({ page }) => {
   await signIn(page);
   await createWork(page, '上传重试');
-  await page.getByRole('link', { name: '角色和地点' }).click();
+  await openStep(page, '设定');
   await createItem(page, '新建地点', '旧站台', '雨后');
   await loseNextResponse(page, '**/images?*', 'POST');
   await uploadImage(page, '上传其他角度');
@@ -118,18 +123,18 @@ test('上传成功但没收到回答，再试一次不会误报，也不会多�
 test('选音色；没定稿的地点可以删除，有定稿的只能停用', async ({ page }) => {
   await signIn(page);
   await createWork(page, '音色和停用');
-  await page.getByRole('link', { name: '角色和地点' }).click();
+  await openStep(page, '设定');
   await createItem(page, '新建角色', '陆沉', '');
-  await page.getByLabel('音色').selectOption({ index: 1 });
+  await choose(page.getByLabel('音色'), 1);
   await expect(page.getByLabel('音色')).toContainText('［模拟］');
   await save(page);
   await expect(page.getByRole('status')).toHaveText('已保存');
   await page.getByRole('link', { name: '← 音色和停用' }).click();
-  await expect(page.getByRole('row', { name: /陆沉/ })).toContainText('已选');
+  await expect(page.getByRole('listitem').filter({ hasText: '陆沉' })).toContainText('已选');
 
-  page.on('dialog', (dialog) => dialog.accept());
   await createItem(page, '新建地点', '临时地点', '');
   await page.getByRole('button', { name: '删除' }).click();
+  await answer(page, '删除地点“临时地点”？', '删除地点');
   await expect(page.getByText('还没有地点')).toBeVisible();
 
   await createItem(page, '新建地点', '旧站台', '雨后');
@@ -149,7 +154,7 @@ test('给角色加别名：几种分隔符都行，和别人重复时说明是�
 }) => {
   await signIn(page);
   await createWork(page, '别名');
-  await page.getByRole('link', { name: '角色和地点' }).click();
+  await openStep(page, '设定');
   await createItem(page, '新建角色', '林小雨', '');
   const rain = page.url();
   const alias = page.getByLabel('别名');
@@ -182,7 +187,7 @@ test('给角色加别名：几种分隔符都行，和别人重复时说明是�
 test('改称呼时默认把旧称呼留作别名，可以取消；改回去就不加', async ({ page }) => {
   await signIn(page);
   await createWork(page, '改称呼');
-  await page.getByRole('link', { name: '角色和地点' }).click();
+  await openStep(page, '设定');
   await createItem(page, '新建角色', '小雨', '');
   const name = page.getByLabel('固定称呼');
   const alias = page.getByRole('textbox', { name: '别名' });
