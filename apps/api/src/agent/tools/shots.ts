@@ -16,9 +16,10 @@ import {
   type WorkSettings,
 } from '@green-fruit/shared';
 import { z } from 'zod';
+import { numbered } from '../../candidate-numbers.ts';
 import { ApiError } from '../../errors.ts';
 import type { Call } from '../call.ts';
-import type { UndoDraft } from '../undo.ts';
+import { readSpokenLines, type UndoDraft } from '../undo.ts';
 import { edit } from './edit.ts';
 import {
   cut,
@@ -202,12 +203,15 @@ export const shotTools: Tool[] = [
                 : own?.take
                   ? '有配音'
                   : (own?.problem ?? '还没有配音'),
-              takes: own?.takes.slice(0, 4).map((take) => ({
-                jobId: take.jobId,
-                voice: take.voice,
-                inUse: take.jobId === own.currentId,
-                expired: take.expired,
-              })),
+              takes: numbered(own?.takes ?? [])
+                .slice(0, 4)
+                .map(([number, take]) => ({
+                  number,
+                  jobId: take.jobId,
+                  voice: take.voice,
+                  inUse: take.jobId === own?.currentId,
+                  expired: take.expired,
+                })),
             };
           }),
           segment: {
@@ -216,15 +220,18 @@ export const shotTools: Tool[] = [
             blocking: shot.segment.blocking,
             shots: shot.segment.shots.map(({ number }) => number),
           },
-          candidates: jobs.candidates.slice(0, 8).map((candidate) => ({
-            jobId: candidate.jobId,
-            model: candidate.modelLabel,
-            simulated: candidate.simulated,
-            selected: candidate.jobId === jobs.selection?.jobId,
-            ...(candidate.expired
-              ? { expiredBecause: candidate.changes.slice(0, 4).map(({ what }) => cut(what, 80)) }
-              : {}),
-          })),
+          candidates: numbered(jobs.candidates)
+            .slice(0, 8)
+            .map(([number, candidate]) => ({
+              number,
+              jobId: candidate.jobId,
+              model: candidate.modelLabel,
+              simulated: candidate.simulated,
+              selected: candidate.jobId === jobs.selection?.jobId,
+              ...(candidate.expired
+                ? { expiredBecause: candidate.changes.slice(0, 4).map(({ what }) => cut(what, 80)) }
+                : {}),
+            })),
           moreCandidates: Math.max(0, jobs.candidates.length - 8),
           problems: preview.problems.map((problem) => cut(problem, 200)),
           videoModel: preview.modelLabel,
@@ -392,13 +399,15 @@ async function requireLineRules(
 ): Promise<void> {
   const removed = before.lines.filter(({ id }) => lines.every((line) => line.id !== id));
   if (removed.length > 0) {
-    const jobs = await call<ShotJobs>('GET', `/api/shots/${before.id}/jobs`);
-    const recorded = removed.filter(({ id }) =>
-      jobs.lines.some((line) => line.lineId === id && line.takes.length > 0),
-    );
+    const spoken = await readSpokenLines(call, before.id);
+    const recorded = removed.filter(({ id }) => spoken.includes(id));
     if (recorded.length > 0) {
       const which = recorded.map(({ text }) => `“${cut(text, 20)}”`).join('、');
-      throw new ApiError(409, 'in_use', `${which}已经有配音，删了就接不回来，请主人在网页上删`);
+      throw new ApiError(
+        409,
+        'in_use',
+        `${which}已经有配音或者正在生成，删了就接不回来，请主人在网页上删`,
+      );
     }
   }
   const rewritten = lines.some(

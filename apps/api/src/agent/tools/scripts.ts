@@ -4,8 +4,9 @@ import {
   type BreakdownIssue,
   type BreakdownOperation,
   breakdownOperationSchema,
+  type ConfirmAdded,
+  type ConfirmedEpisode,
   describeOperations,
-  type Episode,
   lineText,
   pastedScriptSchema,
   readSource,
@@ -346,79 +347,53 @@ edit_props props[]；dismiss key（看过，不用处理）。`,
       if (draft.confirmed) {
         throw new ApiError(409, 'already_confirmed', '这份拆分稿已经确认过了，那一集已经在作品里');
       }
-      const settingsUrl = `/api/works/${draft.work.id}/settings`;
-      const before = await call<WorkSettings>('GET', settingsUrl);
-      const episode = await call<Episode>('POST', `/api/breakdowns/${breakdownId}/confirm`, {
-        requestId: crypto.randomUUID(),
-        version,
-        again,
-      });
-      const after = await call<WorkSettings>('GET', settingsUrl);
+      const { added, ...episode } = await call<ConfirmedEpisode>(
+        'POST',
+        `/api/breakdowns/${breakdownId}/confirm`,
+        {
+          requestId: crypto.randomUUID(),
+          version,
+          again,
+        },
+      );
+      const settings = await call<WorkSettings>('GET', `/api/works/${draft.work.id}/settings`);
       const shots = episode.scenes.flatMap((scene) => scene.shots);
-      const added = {
-        characters: after.characters.filter(({ id }) =>
-          before.characters.every((one) => one.id !== id),
-        ),
-        locations: after.locations.filter(({ id }) =>
-          before.locations.every((one) => one.id !== id),
-        ),
-      };
+      const characters = settings.characters.filter(({ id }) => added.characters.includes(id));
+      const locations = settings.locations.filter(({ id }) => added.locations.includes(id));
       return {
         text: `建好了第 ${episode.order} 集。下一步给新的角色和地点写描述：外貌写进 save_character，地点写进 save_location，写完请主人看。`,
         data: {
           episodeId: episode.id,
           scenes: episode.scenes.length,
           shots: shots.length,
-          newCharacters: added.characters.slice(0, 40).map(({ id, name, looks }) => ({
+          newCharacters: characters.slice(0, 40).map(({ id, name, looks }) => ({
             characterId: id,
             name,
             lookId: looks[0]?.id,
           })),
-          newLocations: added.locations
-            .slice(0, 40)
-            .map(({ id, name }) => ({ locationId: id, name })),
+          newLocations: locations.slice(0, 40).map(({ id, name }) => ({ locationId: id, name })),
         },
         activity: {
           workId: episode.work.id,
           episodeId: episode.id,
           summary: `确认了剧本，建好第 ${episode.order} 集：${episode.scenes.length} 场、${shots.length} 个镜头`,
           target: { page: 'episode', episodeId: episode.id },
-          undo: undoConfirm(episode.id, before, after, added),
+          undo: undoConfirm(episode.id, added),
         },
       };
     },
   }),
 ];
 
-/** 删掉新的一集、没有动过的新角色和新地点，并把加进已有角色的别名去掉。倒着执行，所以集写在最后。 */
-function undoConfirm(
-  episodeId: string,
-  before: WorkSettings,
-  after: WorkSettings,
-  added: { characters: { id: string }[]; locations: { id: string }[] },
-): UndoDraft[] {
-  const changed = after.characters.flatMap((character): UndoDraft[] => {
-    const old = before.characters.find(({ id }) => id === character.id);
-    if (!old || old.version === character.version) return [];
-    return [
-      {
-        kind: 'edit',
-        what: 'characters',
-        id: character.id,
-        saveId: character.saveId,
-        before: { aliases: old.aliases },
-        beforeSaveId: old.saveId,
-      },
-    ];
-  });
+/** 删掉新的一集、没有动过的新角色、造型和地点，并去掉加进已有角色的别名。倒着执行，所以集写在最后。 */
+function undoConfirm(episodeId: string, added: ConfirmAdded): UndoDraft[] {
+  const created = (what: 'characters' | 'looks' | 'locations') =>
+    added[what].map((id): UndoDraft => ({ kind: 'create_if_untouched', what, id }));
   return [
-    ...changed,
-    ...added.characters.map(
-      ({ id }): UndoDraft => ({ kind: 'create_if_untouched', what: 'characters', id }),
-    ),
-    ...added.locations.map(
-      ({ id }): UndoDraft => ({ kind: 'create_if_untouched', what: 'locations', id }),
-    ),
+    ...added.aliases.map((one): UndoDraft => ({ kind: 'aliases', ...one })),
+    ...created('characters'),
+    ...created('looks'),
+    ...created('locations'),
     { kind: 'create', what: 'episodes', id: episodeId },
   ];
 }

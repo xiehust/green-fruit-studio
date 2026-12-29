@@ -96,6 +96,7 @@ export const AGENT_ROUTES: ReadonlyMap<string, Guard> = new Map([
 /** 主人点“改回去”时，程序替他调用的接口。也是只能用列出来的。 */
 export const UNDO_ROUTES: ReadonlyMap<string, Guard> = new Map([
   ['PATCH /api/works/:id', noMoney],
+  ['GET /api/characters/:id', ANY],
   ['GET /api/breakdowns/:id', ANY],
   ['POST /api/breakdowns/:id/revert', ANY],
   ...['characters', 'looks', 'locations', 'episodes', 'scenes', 'shots'].flatMap((table) => [
@@ -103,6 +104,7 @@ export const UNDO_ROUTES: ReadonlyMap<string, Guard> = new Map([
     [`DELETE /api/${table}/:id`, ANY] as const,
   ]),
   ['PATCH /api/segments/:id', ANY],
+  ['GET /api/shots/:id/jobs', ANY],
   ['POST /api/scenes/:id/move', ANY],
   ['POST /api/shots/:id/move', ANY],
   ['POST /api/segments/regroup', ANY],

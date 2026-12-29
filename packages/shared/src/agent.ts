@@ -84,4 +84,6 @@ export interface ContactSheet {
   base64: string;
   /** 从上到下，每一行是什么。 */
   rows: string[];
+  /** 没有放进来的，和为什么。 */
+  notes: string[];
 }

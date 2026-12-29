@@ -51,6 +51,9 @@ class RepeatedError extends Error {}
 
 export type AgentService = ReturnType<typeof createAgentService>;
 
+/** 每一步都共享它，停下时独占。行锁不行：共享的行锁后来的也能接着拿，一直有人拿着时，停下永远轮不到。 */
+const AGENT_LOCK = 4_100_002;
+
 /** agent 的每一步都从这里走：核对有没有让它停下、照名单调用接口、记下做了什么。 */
 export function createAgentService({
   app,
@@ -134,10 +137,11 @@ export function createAgentService({
       return await transaction.run(() =>
         callAs(caller, async () => {
           await LOCK_TIMEOUT.execute(db);
+          // 几步可以同时做，但主人点了停下就排在前面，后来的都等它，所以最多再做完正在做的。
+          await sql`select pg_advisory_xact_lock_shared(${AGENT_LOCK})`.execute(db);
           const control = await db
             .selectFrom('agent_control')
             .select('stopped_at')
-            .forShare()
             .executeTakeFirstOrThrow();
           if (control.stopped_at) throw new StoppedError();
           // 先占住这个编号，同一步同时来两次时，后到的等到第一次做完。
@@ -175,11 +179,15 @@ export function createAgentService({
       if (error instanceof RepeatedError) return readAnswer(db, callId);
       const isStopped = error instanceof StoppedError;
       const reason = isStopped ? STOPPED : explain(error);
+      const problems = problemsOf(error);
       if (!isStopped && !(error instanceof ApiError)) {
         app.log.error({ err: error }, `agent 的 ${tool.name} 出错了，什么都没有改`);
       }
-      const result = failure(isStopped ? reason : `没有做成，什么都没有改。${reason}`);
-      await db
+      const result = failure(
+        isStopped ? reason : `没有做成，什么都没有改。${reason}`,
+        problems.length > 0 ? { problems } : undefined,
+      );
+      const added = await db
         .insertInto('agent_activities')
         .values({
           ...row,
@@ -187,22 +195,30 @@ export function createAgentService({
           work_id: await findWorkId(db, fields),
           summary: isStopped
             ? `想${tool.title}，你让它停下了，没有做`
-            : cut(`${tool.title}，没有做成：${reason}`, SUMMARY_MAX_LENGTH),
+            : cut(
+                [`${tool.title}，没有做成：${reason}`, ...problems].join('；'),
+                SUMMARY_MAX_LENGTH,
+              ),
           answer: JSON.stringify(result),
         })
         .onConflict((conflict) => conflict.column('id').doNothing())
-        .execute();
-      return result;
+        .returning('id')
+        .executeTakeFirst();
+      // 其实已经做好了，只是数据库的回答丢了。
+      return added ? result : readAnswer(db, callId);
     }
   }
 
   /** 正在做的那一步做完才返回；返回之后，一步都不会再做。 */
   const stop = (user: CurrentUser) =>
-    db
-      .updateTable('agent_control')
-      .set({ stopped_at: sql<Date>`now()`, stopped_by: user.id })
-      .where('stopped_at', 'is', null)
-      .execute();
+    db.transaction().execute(async (trx) => {
+      await sql`select pg_advisory_xact_lock(${AGENT_LOCK})`.execute(trx);
+      await trx
+        .updateTable('agent_control')
+        .set({ stopped_at: sql<Date>`now()`, stopped_by: user.id })
+        .where('stopped_at', 'is', null)
+        .execute();
+    });
   const resume = () =>
     db.updateTable('agent_control').set({ stopped_at: null, stopped_by: null }).execute();
 
@@ -256,7 +272,10 @@ export function createAgentService({
           throw new ApiError(409, 'not_ready', message);
         }
         if (state === 'no') throw new ApiError(409, 'not_ready', '这一步不能改回去');
-        const kept = await applyUndo({ db, call, userId: user.id }, row.undo as UndoStep[]);
+        const kept = await applyUndo(
+          { db, call, userId: user.id, workId: row.work_id },
+          row.undo as UndoStep[],
+        );
         await db
           .updateTable('agent_activities')
           .set({ undone_at: sql<Date>`now()`, undone_by: user.id })
@@ -284,19 +303,21 @@ function success({ text, data, image }: ToolAnswer, isStopped: boolean): ToolRes
     isError: false,
     content: [
       { type: 'text', text: said },
-      ...(data === undefined
-        ? []
-        : [{ type: 'text' as const, text: `${DATA_HEADER}\n${JSON.stringify(data)}` }]),
+      ...toData(data),
       ...(image
         ? [{ type: 'image' as const, data: image.base64, mimeType: image.contentType }]
         : []),
     ],
   };
 }
-const failure = (text: string): ToolResult => ({
+const failure = (text: string, data?: unknown): ToolResult => ({
   isError: true,
-  content: [{ type: 'text', text }],
+  content: [{ type: 'text', text }, ...toData(data)],
 });
+const toData = (data: unknown) =>
+  data === undefined
+    ? []
+    : [{ type: 'text' as const, text: `${DATA_HEADER}\n${JSON.stringify(data)}` }];
 
 /** 为什么没有做成，和接下来怎么办。 */
 function explain(error: unknown): string {
@@ -305,12 +326,16 @@ function explain(error: unknown): string {
   if (code === 'version_conflict') {
     return '这里刚在别处改过，多半是主人在网页上改的。重新读一遍最新的，再决定还要不要改';
   }
-  const problems = Array.isArray(extra.problems) ? (extra.problems as string[]) : [];
-  if (problems.length === 0) return message;
-  const listed = problems.slice(0, 40).map((problem) => `\n- ${cut(problem, 300)}`);
-  const more = problems.length - listed.length;
-  return `${message}。只改这些地方再交，没有问题的不用重写（mode: replace）：${listed.join('')}${more > 0 ? `\n- 还有 ${more} 处` : ''}`;
+  if (!Array.isArray(extra.problems)) return message;
+  const more = extra.problems.length - PROBLEMS_MAX;
+  return `${message}。只改 problems 里的地方再交，没有问题的不用重写（mode: replace）${more > 0 ? `。先列出 ${PROBLEMS_MAX} 处，还有 ${more} 处` : ''}`;
 }
+const PROBLEMS_MAX = 40;
+/** 和原文对不上的地方，里面引用了剧本的字，所以和说明分开放。 */
+const problemsOf = (error: unknown): string[] =>
+  error instanceof ApiError && Array.isArray(error.extra.problems)
+    ? error.extra.problems.slice(0, PROBLEMS_MAX).map((problem) => cut(String(problem), 300))
+    : [];
 
 /** agent 用主人的账号写。主人就是最早的那个管理员。 */
 async function findOwner(db: Kysely<Database>): Promise<CurrentUser> {
