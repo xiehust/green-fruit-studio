@@ -129,7 +129,7 @@ export function scriptRoutes(
     const model = await chooseTextModel(db, runtime);
     if (model.problem) throw new ApiError(409, 'not_ready', model.problem);
     if (toQuote(model).fingerprint !== fingerprint) {
-      const message = '文字模型或单价刚刚变了，没有提交。请看过最新的再确认';
+      const message = '语言模型或单价刚刚变了，没有提交。请看过最新的再确认';
       throw new ApiError(409, 'quote_changed', message);
     }
     const lastJobIds = new Map(scriptEpisodes.map(({ id, lastJobId }) => [id, lastJobId]));

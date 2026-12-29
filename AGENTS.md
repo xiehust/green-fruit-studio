@@ -15,7 +15,7 @@
 | `apps/worker`     | 后台任务进程：提交、查询、下载，准备素材            |
 | `apps/web`        | React 界面                                          |
 | `test/support`    | 测试用的临时 PostgreSQL 和接口服务                  |
-| `e2e`             | 浏览器端到端测试，文字模型的供应商用假的            |
+| `e2e`             | 浏览器端到端测试，语言模型的供应商用假的            |
 
 ## 提交前检查
 
@@ -47,7 +47,10 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 新页面在 `pages.ts` 里登记，用到时才下载它的脚本。首页的文字都在 `home/words.ts`，去哪里处理都在 `links.ts`；多了一种要主人处理的事，就加进 `HomeTodo` 和 `apps/api/src/home.ts` 的 `readTodos`；可以不管的，再加进 `dismissalOf`，让人能收起，和钱有关的不能收起。收起是所有成员共用的，收起之后又有新的失败或改动时要重新提醒。没有生成成功的由 `failures.ts` 列出，内容改过或又提交过就不再提。
 - 首页按 `updated_at` 和各种记录的时间找“上次做到哪里”。加了主人会改的新表，或者只删不改的操作，都要让 `readChangedAt` 和 `readEpisodes` 看得到。只是先后变了的不算，由 `moveAfter` 写明移动的是哪一个。
 - 密钥之类的内容不放进 `useVersionedForm` 和 `useCreate` 的表单，表单的内容会拿去比较、合并和说明冲突。照着 `models/useProviderEditor.ts` 写：表单里只放一个记号，每改一次换一个数（只记“填了没有”会分不出换了一把），发出去时才换成真的，保存或放弃后立刻清空。它没有“改回去”可以提交，所以没收到回答之后又不换了时，用 `useVersionedForm` 的 `settle` 先弄清上次换成了没有，再保存别的。输入框不用 `type="password"`，浏览器会提出保存密码；用 `className="secret"` 遮住内容。
-- 从别的页面去设置模型时，链接写成 `/models?from=现在的地址`，设置好之后会给出回来的按钮。只认 `/works/` 和 `/episodes/` 下的地址，参数只认 `?episode=` 加一个编号，见 `models/describe.ts` 的 `returnPath`。
+- 模型页（`apps/web/src/models`）分语言、图片、视频三类，地址是 `/models/类别`，展开一家的连接时后面接它的编号。类别、每种接口能提供哪几类、一家停用会影响哪些用途，都在 `kinds.ts`；加一类就从 `MODEL_KINDS` 开始，再给 `PurposeCards.tsx` 加用途的卡片，给 `ProviderSection.tsx` 加它的模型表。停用、删除、换连接之前要用 `usesOf` 列出影响，加了会用到供应商的新用途，也要让它数得到。
+- 从别的页面去设置模型时，链接用 `links.ts` 的 `modelSettingsPath(类别, 现在的地址)`，设置好之后会给出回来的按钮。只认作品、画布、镜头和设定的地址，参数只认 `?episode=` 加一个编号，见 `models/describe.ts` 的 `returnPath`。
+- 新建作品时没有写明视频模型的，照整个 studio 的默认（`video_default` 表）来，它可能是会花钱的。只能用模拟的地方，例如示例作品，要自己写明 `videoModel`。
+- 单价存的是每百万 token 多少分人民币。美元换算和常用模型的官方单价在 `models/unit-price.ts`，官方单价只用来提醒填错，不参加计算。
 - 顶栏的步骤在 `shell/steps.ts`，画布是总览，用 `isOverview` 和后面的步骤隔开；左边窄栏的入口在 `shell/Rail.tsx`，都是加一项就行；没做好的页面不加。页面用 `Page` 或 `Workspace` 排版。属于某部作品、地址里又没有作品编号的页面，读到内容后调用 `useEnterWork`，顶栏才知道在哪里。`useBackground` 只用在顶栏和侧栏，没读到时用 `NotLoaded` 写明。左边有列表的页面放进 `App.tsx` 的 `WorkspaceLayout` 里，换一项时列表才不会重建。
 - 存成 JSON 的内容后来加了字段时，旧的数据里没有它。读出来先补齐，照着 `completeConnectionTest` 写，不要让页面自己去判断。页面显示出错时由 `PageBoundary` 接住，写中文、能重试；页面里有自己的列表时，把右边的内容单独包一层。
 - 没有保存、没有做成的提示要在看得见的地方：表单用 `SaveSection`，其余用 `Problem`。测试时用 `toBeInViewport`，`toBeVisible` 在屏幕外也算通过。
@@ -88,12 +91,12 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 模拟视频（`packages/models/src/simulated`）和真的供应商一样，只从提示词得知每张图是什么。改了提示词的拼法，`simulated-direction.test.ts` 会查出它看不懂的地方。
 - 金额一律是以分为单位的整数，字段名以 `Cents` 结尾。
 - 用户输入的文字用 `textSchema()`，整数要有上限，否则会在写库时才出错。
-- 迁移只能追加，已合并的不改；同时更新 `packages/db/src/schema.ts`。
+- 迁移只能追加，已合并的不改；几个分支同时在做时编号先分好，合并的先后不一定照编号，所以不能依赖还没有合并的另一条；同时更新 `packages/db/src/schema.ts`。
 - 服务器自己的密钥（数据库密码、`SESSION_SECRET`、主密钥 `SECRETS_KEY`）只从环境变量读取，新变量写进 `.env.example`（不含真实值）。日志和错误信息里不能出现密钥、密码和它们的哈希。
 - 供应商的密钥由主人在网页里填，加密存在 `providers` 表（[ADR 0013](docs/adr/0013-provider-keys-in-database.md)）。只用 `@green-fruit/models/text` 的 `sealKey` 写、`connectionOf` 读，解密后只留在内存里；接口只返回末 4 位。密钥会发到哪里（接口类型、鉴权方式、地址、区域）写在附加的校验内容里，增加会影响去向的设置时，也要加进去，并要求重新填密钥。
 - 访问由人填写的地址，只用 `packages/models/src/text/connection.ts` 的 `withConnection`，不直接用 `fetch`：它在建立连接时检查实际的 IP，不跟随跳转。供应商返回的下载地址也一样，还要先用 `downloadProblem` 核对域名。
-- 使用文字模型：用 `openDefaultTextModel` 打开某个用途的默认模型，再调用 `generateJson`。它不自动重试；错误是 `TextModelError`，`hint` 可以直接显示。模型运行之后才失败的，也可能用 400 之类的状态码返回；拿不准时当成可能已经扣费（`interrupted`），不自动再发。停止原因只有认识的才算写完。供应商的原文不能放进 `hint`、日志或 `cause`，因为有的供应商会把请求头写进去。用过模型的任务要用外键引用 `text_models (id)`，不级联删除，这样用过的就只能停用。
-- 文字模型的 `format_level`（哪一级格式约束能用）和 `last_test` 由系统记录，不影响 `version`；只用 `recordObservation` 写，它会锁住供应商、核对版本没有变。改了连接方式或模型名就清空。
+- 使用语言模型：用 `openDefaultTextModel` 打开某个用途的默认模型，再调用 `generateJson`。它不自动重试；错误是 `TextModelError`，`hint` 可以直接显示。模型运行之后才失败的，也可能用 400 之类的状态码返回；拿不准时当成可能已经扣费（`interrupted`），不自动再发。停止原因只有认识的才算写完。供应商的原文不能放进 `hint`、日志或 `cause`，因为有的供应商会把请求头写进去。用过模型的任务要用外键引用 `text_models (id)`，不级联删除，这样用过的就只能停用。
+- 语言模型的 `format_level`（哪一级格式约束能用）和 `last_test` 由系统记录，不影响 `version`；只用 `recordObservation` 写，它会锁住供应商、核对版本没有变。改了连接方式或模型名就清空。
 - 接新的文字接口时实现 `Protocol`（`packages/models/src/text/protocol.ts`），并加进 `test/support/text-provider.ts` 的假供应商，`text-model.test.ts` 里的全部情况会自动对它再跑一遍。不发 `temperature` 之类的参数，新模型会拒绝。
 - 服务和容器端口默认只监听 `127.0.0.1`。
 - 测试写行为，用真实 PostgreSQL，不用内存替代品，也不模拟数据库。
