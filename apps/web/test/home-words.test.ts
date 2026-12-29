@@ -41,7 +41,7 @@ test('因为同一个原因暂停的合成一件，写明一共几个、占用�
 test('供应商暂停的写明是供应商；要确认的镜头已经删掉时，只说去取消', () => {
   const job = {
     ...{ id: 'a', shotId: 'b' as string | null, shotNumber: 3 },
-    ...{ text: '', simulated: false, reference: null },
+    ...{ text: '', simulated: false, reference: null, isBusy: false },
   };
   const say = (why: 'paused' | 'confirm', status: 'queued' | 'submitted', shotId: string | null) =>
     describeTodo({
