@@ -7,13 +7,17 @@ import { postgresEnv } from './postgres.ts';
 import type { Studio } from './studio.ts';
 
 /** 用真实的命令启动后台任务进程，和接口服务用同一个数据库和媒体目录。 */
-export async function startWorker(studio: Studio, { stepMs = 100 } = {}) {
+export async function startWorker(
+  studio: Studio,
+  { stepMs = 100, env = {} }: { stepMs?: number; env?: Record<string, string> } = {},
+) {
   const child = spawn(process.execPath, ['apps/worker/src/main.ts'], {
     env: {
       PATH: process.env.PATH,
       ...postgresEnv(studio.connection),
       MEDIA_DIR: studio.mediaDirectory,
       SIMULATED_STEP_MS: String(stepMs),
+      ...env,
     },
   });
   let output = '';

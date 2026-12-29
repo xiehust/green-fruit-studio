@@ -1,4 +1,4 @@
-import type { FormatLevel, Protocol } from '@green-fruit/shared';
+import type { FormatLevel, TextProtocol } from '@green-fruit/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
 import {
   errorBody,
@@ -29,7 +29,7 @@ const REQUEST: TextRequest = {
 const VALUE = { title: '旧站台', shots: [1, 2], size: 'near' };
 const JSON_TEXT = JSON.stringify(VALUE);
 
-const LEVELS: Record<Protocol, FormatLevel[]> = {
+const LEVELS: Record<TextProtocol, FormatLevel[]> = {
   openai: ['json_schema', 'json_object', 'prompt'],
   anthropic: ['json_schema', 'prompt'],
   bedrock: ['json_schema', 'prompt'],
@@ -186,7 +186,7 @@ describe.each(['openai', 'anthropic', 'bedrock'] as const)('%s', (protocol) => {
     expect(provider.requests).toHaveLength(1);
   });
 
-  const TYPES: Record<Protocol, Record<'auth' | 'model' | 'busy' | 'overloaded', string>> = {
+  const TYPES: Record<TextProtocol, Record<'auth' | 'model' | 'busy' | 'overloaded', string>> = {
     openai: {
       auth: 'invalid_api_key',
       model: 'model_not_found',
@@ -224,7 +224,7 @@ describe.each(['openai', 'anthropic', 'bedrock'] as const)('%s', (protocol) => {
     expect(provider.requests).toHaveLength(1);
   });
 
-  const AFTER_RUN: Record<Protocol, [number, string, string][]> = {
+  const AFTER_RUN: Record<TextProtocol, [number, string, string][]> = {
     openai: [
       [400, 'json_validate_failed', 'Failed to generate JSON'],
       [400, 'invalid_request_error', 'Generated JSON does not match the expected schema'],
@@ -275,7 +275,7 @@ describe.each(['openai', 'anthropic', 'bedrock'] as const)('%s', (protocol) => {
     },
   );
 
-  const STOPPED: Record<Protocol, string[]> = {
+  const STOPPED: Record<TextProtocol, string[]> = {
     openai: ['insufficient_system_resource', 'aborted', 'abort', 'tool_calls'],
     anthropic: ['pause_turn', 'tool_use', 'something_new'],
     bedrock: ['tool_use', 'malformed_tool_use', 'something_new'],

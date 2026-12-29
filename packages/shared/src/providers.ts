@@ -1,13 +1,22 @@
 import { z } from 'zod';
 import { INTEGER_MAX, saveIdSchema, textSchema, versionSchema } from './text.ts';
 
+/** 文字模型的接口。 */
+export const TEXT_PROTOCOLS = ['openai', 'anthropic', 'bedrock'] as const;
+export type TextProtocol = (typeof TEXT_PROTOCOLS)[number];
+/** 视频模型的接口。地址是固定的，不由人填；模型也是固定的，不用另外添加。每种最多一个供应商。 */
+export const VIDEO_PROTOCOLS = ['sand_ai'] as const;
+export type VideoProtocol = (typeof VIDEO_PROTOCOLS)[number];
 /** 供应商用哪种接口。 */
-export const PROTOCOLS = ['openai', 'anthropic', 'bedrock'] as const;
+export const PROTOCOLS = [...TEXT_PROTOCOLS, ...VIDEO_PROTOCOLS] as const;
 export type Protocol = (typeof PROTOCOLS)[number];
+export const isVideoProtocol = (protocol: Protocol): protocol is VideoProtocol =>
+  (VIDEO_PROTOCOLS as readonly string[]).includes(protocol);
 export const PROTOCOL_LABELS: Record<Protocol, string> = {
   openai: 'OpenAI 兼容',
   anthropic: 'Anthropic Messages',
   bedrock: 'Amazon Bedrock',
+  sand_ai: 'Sand.ai（MAGI-2 视频）',
 };
 
 /** 怎样证明身份。bearer 是 Authorization: Bearer，aws 是服务器自己的 AWS 身份。 */
@@ -24,6 +33,7 @@ export const PROTOCOL_AUTH_METHODS: Record<Protocol, readonly AuthMethod[]> = {
   openai: ['bearer', 'none'],
   anthropic: ['x_api_key', 'bearer', 'none'],
   bedrock: ['aws', 'bearer'],
+  sand_ai: ['bearer'],
 };
 export const needsKey = (auth: AuthMethod) => auth === 'bearer' || auth === 'x_api_key';
 
@@ -53,7 +63,7 @@ const providerFields = {
   name: nameSchema,
   protocol: z.enum(PROTOCOLS, '请选择接口类型'),
   auth: z.enum(AUTH_METHODS, '请选择鉴权方式'),
-  /** 接口地址。Bedrock 不填，由区域决定。 */
+  /** 接口地址。Bedrock 不填，由区域决定；视频供应商也不填，地址是固定的。 */
   baseUrl: textSchema().max(500, '接口地址最多 500 个字符').nullable(),
   /** 只有 Bedrock 填。 */
   region: z
@@ -136,6 +146,14 @@ export interface ConnectionTest {
   usage: { inputTokens: number; outputTokens: number; cachedInputTokens: number } | null;
   durationMs: number;
   testedAt: string;
+}
+
+/** 测试视频供应商的结果。只查余额，不花钱。 */
+export interface VideoProviderTest {
+  ok: boolean;
+  message: string;
+  /** 供应商账户里的余额，以分为单位。没有查到时为 null。 */
+  balanceCents: number | null;
 }
 
 export interface TextModelSettings {

@@ -7,4 +7,5 @@ export * from './providers.ts';
 export * from './settings.ts';
 export * from './shots.ts';
 export * from './text.ts';
+export * from './video-models.ts';
 export * from './works.ts';

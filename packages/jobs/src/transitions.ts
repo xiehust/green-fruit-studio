@@ -1,7 +1,14 @@
 import type { Database } from '@green-fruit/db';
 import { type AudioVideoInfo, DURATION_TOLERANCE_MS } from '@green-fruit/media';
 import { type JobStatus, jobStatusLabel, type Resolution } from '@green-fruit/shared';
-import { type Kysely, type Selectable, sql, type Transaction, type UpdateObject } from 'kysely';
+import {
+  type Kysely,
+  type RawBuilder,
+  type Selectable,
+  sql,
+  type Transaction,
+  type UpdateObject,
+} from 'kysely';
 import { recordEvent } from './events.ts';
 
 /**
@@ -31,6 +38,8 @@ interface Step {
   message: string;
   set?: Changes;
   userId?: string;
+  /** 另外还要满足的条件。 */
+  onlyIf?: RawBuilder<boolean>;
   /** 编号也必须还是这个。 */
   providerJobId?: string | null;
   /** 在同一个事务里，状态改好之后执行。 */
@@ -47,6 +56,7 @@ async function move(db: Db, id: string, step: Step): Promise<boolean> {
       .$if(step.providerJobId !== undefined, (query) =>
         query.where('provider_job_id', 'is not distinct from', step.providerJobId ?? null),
       )
+      .$if(step.onlyIf !== undefined, (query) => query.where(step.onlyIf as RawBuilder<boolean>))
       .returning('work_id')
       .executeTakeFirst();
     if (!row) return false;
@@ -99,9 +109,32 @@ async function logDiscarded(db: Db, sent: Sent, what: string, to?: JobStatus) {
 
 // ---- 提交 ----
 
-/** 马上就要发出请求。这一步提交之后才能联系供应商。 */
-export const startSubmitting = (db: Db, id: string) =>
-  move(db, id, { from: ['queued'], to: 'submitting', message: '正在提交给供应商' });
+/**
+ * 马上就要发出请求。这一步提交之后才能联系供应商。repeatable：供应商保证同一个任务重复提交只算
+ * 一次，所以没有收到回答时，在 forMs 之内可以自动再交，见 ADR 0006。
+ */
+export const startSubmitting = (
+  db: Db,
+  id: string,
+  repeatable?: { forMs: number; account: string },
+) =>
+  move(db, id, {
+    from: ['queued'],
+    to: 'submitting',
+    message: '正在提交给供应商',
+    set: {
+      resubmit_until: repeatable ? after(repeatable.forMs) : null,
+      vendor_account: repeatable?.account ?? null,
+    },
+  });
+
+/** 没有收到上一次的回答，马上再交一次。预算和“提交中”都不变，人不能取消，因为可能已经收到了。 */
+export const startResubmitting = (db: Db, sent: Sent) =>
+  writeBack(db, sent, {
+    from: ['submitting'],
+    to: 'submitting',
+    message: '没有收到上一次的回答，再交一次。同一个任务重复提交，供应商只算一次',
+  });
 
 /**
  * 拿到供应商编号，立即保存。已经被标成状态不明时也接受：编号就是证据。
@@ -113,6 +146,8 @@ export async function saveProviderJobId(
   db: Db,
   id: string,
   providerJobId: string,
+  /** 最晚到什么时候，过期不收费。 */
+  expiresAt: Date | null = null,
 ): Promise<boolean> {
   const holder = await findHolder(db, id, providerJobId);
   if (holder) {
@@ -150,8 +185,14 @@ export async function saveProviderJobId(
   const saved = await move(db, id, {
     from: ['submitting', 'unknown'],
     to: 'submitted',
-    message: `供应商已收到，编号 ${providerJobId}`,
-    set: { provider_job_id: providerJobId, provider_status: null, ...FRESH },
+    message: `供应商已收到，编号 ${providerJobId}${expiresAt ? '。闲时生成，过期不收费' : ''}`,
+    set: {
+      provider_job_id: providerJobId,
+      provider_status: null,
+      expires_at: expiresAt,
+      resubmit_until: null,
+      ...FRESH,
+    },
   });
   // 等待时已经有人处理过了。编号也要记下来，不能悄悄丢掉。
   if (!saved) await note(db, id, `供应商编号到得太晚，没有采用：${providerJobId}`);
@@ -179,12 +220,27 @@ export const markUnknown = (db: Db, id: string, reason: string) =>
     from: ['submitting'],
     to: 'unknown',
     message: `不确定供应商有没有收到：${reason}`,
-    set: { problem: reason },
+    set: { problem: reason, resubmit_until: null },
+  });
+
+/** 确定这一次没有执行，例如太频繁：回到排队，过一会儿自动再交。预算一直占着。 */
+export const returnToQueue = (db: Db, sent: Sent, reason: string, delayMs: number) =>
+  writeBack(db, sent, {
+    from: ['submitting'],
+    to: 'queued',
+    message: `这次没有提交成，过一会儿自动再试：${reason}`,
+    set: {
+      resubmit_until: null,
+      problem: `还没有提交，会自动再试：${reason}`,
+      attempts: sql<number>`attempts + 1`,
+      next_attempt_at: after(delayMs),
+    },
   });
 
 /**
  * 停在“提交中”、却没有人在处理的，都不知道结果。except 是正在处理的任务。启动时、以及之后每隔
- * 一会儿检查一次：记下“提交中”之后，如果确认没有传回来，任务就会停在那里。
+ * 一会儿检查一次：记下“提交中”之后，如果确认没有传回来，任务就会停在那里。还能放心再交的不算，
+ * 后台会接着交。
  */
 export async function recoverInterrupted(
   db: Db,
@@ -194,6 +250,7 @@ export async function recoverInterrupted(
     .selectFrom('jobs')
     .select('id')
     .where('status', '=', 'submitting')
+    .where((eb) => eb.or([eb('resubmit_until', 'is', null), eb('resubmit_until', '<=', NOW)]))
     .execute();
   const stuck = rows.filter(({ id }) => !except.has(id));
   for (const { id } of stuck) await markUnknown(db, id, '提交途中后台中断了');
@@ -206,7 +263,7 @@ export const fail = (db: Db, sent: Sent, reason: string) =>
     from: ['queued', 'submitting', 'submitted'],
     to: 'failed',
     message: `${reason}。已释放预算`,
-    set: { problem: reason, provider_status: null, ...RELEASED },
+    set: { problem: reason, provider_status: null, resubmit_until: null, ...RELEASED },
   });
 
 // ---- 查询 ----
@@ -215,24 +272,46 @@ export const fail = (db: Db, sent: Sent, reason: string) =>
 export async function updateProgress(
   db: Db,
   sent: Sent,
-  providerStatus: 'queued' | 'running',
+  providerStatus: 'queued' | 'running' | 'paused',
   delayMs: number,
+  /** 暂停的原因和怎么办。 */
+  problem = '',
 ) {
-  const { numUpdatedRows } = await db
-    .updateTable('jobs')
-    .set({
-      provider_status: providerStatus,
-      problem: '',
-      attempts: 0,
-      next_attempt_at: after(delayMs),
-    })
-    .where(unchanged(sent))
-    .where('status', '=', 'submitted')
-    .executeTakeFirstOrThrow();
-  if (numUpdatedRows === 0n) await logDiscarded(db, sent, '供应商那边的进展');
+  const written = await db.transaction().execute(async (trx) => {
+    const before = await trx
+      .selectFrom('jobs')
+      .select(['work_id', 'provider_status'])
+      .where(unchanged(sent))
+      .where('status', '=', 'submitted')
+      .forNoKeyUpdate()
+      .executeTakeFirst();
+    if (!before) return false;
+    await trx
+      .updateTable('jobs')
+      .set({
+        provider_status: providerStatus,
+        problem,
+        attempts: 0,
+        next_attempt_at: after(delayMs),
+      })
+      .where('id', '=', sent.id)
+      .execute();
+    // 暂停要人处理，所以什么时候暂停、什么时候恢复都留下记录。
+    const isPaused = providerStatus === 'paused';
+    if (isPaused !== (before.provider_status === 'paused')) {
+      await recordEvent(trx, {
+        id: sent.id,
+        workId: before.work_id,
+        status: 'submitted',
+        message: isPaused ? problem : '供应商已经恢复处理',
+      });
+    }
+    return true;
+  });
+  if (!written) await logDiscarded(db, sent, '供应商那边的进展');
 }
 
-/** 查询或下载暂时失败，过一会儿再试。只是推迟，不改状态。 */
+/** 上传素材、再次提交、查询或下载暂时失败，过一会儿再试。只是推迟，不改状态。 */
 export async function postpone(db: Db, sent: Sent, problem: string, delayMs: number) {
   const { numUpdatedRows } = await db
     .updateTable('jobs')
@@ -242,10 +321,26 @@ export async function postpone(db: Db, sent: Sent, problem: string, delayMs: num
       next_attempt_at: after(delayMs),
     }))
     .where(unchanged(sent))
-    .where('status', 'in', ['submitted', 'downloading'])
+    .where('status', 'in', ['queued', 'submitting', 'submitted', 'downloading'])
     .executeTakeFirstOrThrow();
   if (numUpdatedRows === 0n) await logDiscarded(db, sent, problem);
 }
+
+/** 连续查询失败这么多次之后，人可以决定不再等。暂时的故障一般在这之前就恢复了。 */
+const STUCK_ATTEMPTS = 5;
+/** 过了最晚的时间，供应商应该很快给出结果。这么久还没有，也算查不到。 */
+const OVERDUE_MS = 60 * 60_000;
+/** 一直查不到结果，例如密钥失效。后台还会接着查，但要让人知道，也能由人结束。 */
+export const isStuck = ({
+  status,
+  attempts,
+  expires_at,
+}: Pick<Selectable<Database['jobs']>, 'status' | 'attempts' | 'expires_at'>) =>
+  status === 'submitted' &&
+  (attempts >= STUCK_ATTEMPTS ||
+    (expires_at !== null && expires_at.getTime() + OVERDUE_MS < Date.now()));
+const STUCK = sql<boolean>`(attempts >= ${STUCK_ATTEMPTS}
+  or expires_at + ${OVERDUE_MS} * interval '1 millisecond' < now())`;
 
 /** 供应商那边没有这个编号。可能是填错了，也可能已经过了 7 天，还是由人决定。 */
 export const loseTrack = (db: Db, sent: Sent) =>
@@ -551,6 +646,33 @@ export const giveUpResult = (db: Db, job: { id: string; costCents: number }, use
     to: 'failed',
     message: `确认结果不能用，结束这个任务，花费 ${yuan(job.costCents)} 照记`,
     set: { problem: '结果不能用，已经结束，花费照记' },
+    userId,
+  });
+
+/**
+ * 一直查不到结果，人决定不再等。有没有扣费由人到供应商那里核对。供应商编号留在记录里。
+ * 查询恢复之后就不能这样结束，因为马上就会有结果。
+ */
+export const stopWaiting = (
+  db: Db,
+  job: { id: string; estimatedCents: number; providerJobId: string | null },
+  charged: boolean,
+  userId: string,
+) =>
+  move(db, job.id, {
+    from: ['submitted'],
+    onlyIf: STUCK,
+    providerJobId: job.providerJobId,
+    to: 'failed',
+    message: charged
+      ? `一直查不到结果，不再等。确认已经扣费，按预计费用 ${yuan(job.estimatedCents)} 记账`
+      : '一直查不到结果，不再等。确认没有扣费，已释放预算',
+    set: {
+      problem: `一直查不到结果，已经由人结束。供应商编号 ${job.providerJobId}`,
+      provider_status: null,
+      cancel_requested_at: null,
+      ...(charged ? { cost_state: 'settled' as const } : RELEASED),
+    },
     userId,
   });
 

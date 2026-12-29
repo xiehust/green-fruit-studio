@@ -1,6 +1,6 @@
 import type { Database } from '@green-fruit/db';
 import type { SpeechInput, VideoInput } from '@green-fruit/models';
-import { type JobKind, spentCents } from '@green-fruit/shared';
+import { type JobKind, spentCents, type VideoMode } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
 import { readSpending } from './budget.ts';
 import { recordEvent } from './events.ts';
@@ -16,6 +16,8 @@ export interface NewJob {
   /** 完整的快照。提交之后镜头、定稿怎么改，任务都不受影响。 */
   input: VideoInput | SpeechInput;
   estimatedCents: number;
+  /** 视频的生成方式。配音没有。 */
+  videoMode?: VideoMode;
 }
 
 /** 因为预算不能提交。message 可以直接显示。 */
@@ -42,12 +44,15 @@ export async function submitJobs(
     workId,
     userId,
     model,
+    providerId = null,
     jobs,
   }: {
     requestId: string;
     workId: string;
     userId: string;
     model: { model: string; label: string; simulated: boolean };
+    /** 用哪个供应商的密钥。模拟的没有。 */
+    providerId?: string | null;
     jobs: NewJob[];
   },
 ): Promise<void> {
@@ -93,6 +98,8 @@ export async function submitJobs(
           model: model.model,
           model_label: model.label,
           simulated: model.simulated,
+          provider_id: providerId,
+          video_mode: job.videoMode ?? null,
           segment_id: job.segmentId,
           shot_id: job.shotId,
           line_id: job.lineId,

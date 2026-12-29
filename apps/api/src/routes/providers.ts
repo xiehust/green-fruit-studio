@@ -1,14 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { Database } from '@green-fruit/db';
 import { TextModelError } from '@green-fruit/models';
-import {
-  connectionOf,
-  probeTextModel,
-  recordObservation,
-  type TextRuntime,
-} from '@green-fruit/models/text';
+import { type ModelRuntime, openVideoKey, readSandAiBalance } from '@green-fruit/models/sand-ai';
+import { connectionOf, probeTextModel, recordObservation } from '@green-fruit/models/text';
 import {
   type ConnectionTest,
+  isVideoProtocol,
   type ModelSettings,
   newProviderInputSchema,
   newTextModelInputSchema,
@@ -19,12 +16,13 @@ import {
   purposeChangesSchema,
   type TextModelSettings,
   textModelChangesSchema,
+  type VideoProviderTest,
 } from '@green-fruit/shared';
 import type { FastifyInstance } from 'fastify';
 import { type Kysely, sql } from 'kysely';
 import { z } from 'zod';
 import { createOnce } from '../create-once.ts';
-import { isNameTaken, nameTaken, violatesForeignKey } from '../database-errors.ts';
+import { isNameTaken, nameTaken, violatesForeignKey, violatesUnique } from '../database-errors.ts';
 import { ApiError } from '../errors.ts';
 import {
   checkConnection,
@@ -43,7 +41,7 @@ const adminOnly = { config: { adminOnly: true } };
 /** 供应商、文字模型和每个用途的默认模型。全部只有管理员能用，读取也一样。 */
 export function providerRoutes(
   app: FastifyInstance,
-  { db, runtime }: { db: Kysely<Database>; runtime: TextRuntime },
+  { db, runtime }: { db: Kysely<Database>; runtime: ModelRuntime },
 ) {
   // 停止服务时不等测试连接，它最长要几分钟。
   const closing = new AbortController();
@@ -69,6 +67,7 @@ export function providerRoutes(
     const input = newProviderInputSchema.parse(request.body);
     const destination = { id: randomUUID(), ...checkConnection(input, runtime) };
     const key = keyColumns(input.key, destination, runtime);
+    let alreadyHasOne = false;
     const { row, created } = await createOnce(
       '供应商',
       () =>
@@ -83,13 +82,22 @@ export function providerRoutes(
           })
           .onConflict((conflict) => conflict.column('request_id').doNothing())
           .returning('id')
-          .executeTakeFirst(),
+          .executeTakeFirst()
+          .catch((error) => {
+            if (!violatesUnique(error, 'providers_one_per_video_protocol')) throw error;
+            alreadyHasOne = true;
+            return undefined;
+          }),
       () =>
         db
           .selectFrom('providers')
           .select('id')
           .where('request_id', '=', input.requestId)
-          .executeTakeFirst(),
+          .executeTakeFirst()
+          .then((row) => {
+            if (!row && alreadyHasOne) throw onlyOne();
+            return row;
+          }),
     );
     if (created) reply.code(201);
     return findProvider(row.id);
@@ -111,6 +119,13 @@ export function providerRoutes(
         .forUpdate()
         .executeTakeFirst();
       if (!before || before.version !== version) return false;
+      // 用过它的任务按接口类型找模型，所以这两类之间不能互相改。
+      if (
+        isVideoProtocol(changes.protocol ?? before.protocol) !== isVideoProtocol(before.protocol)
+      ) {
+        const message = '文字供应商和视频供应商不能互相改，请另外添加一个';
+        throw new ApiError(400, 'invalid_input', message);
+      }
       const { name, ...connectionChanges } = changes;
       const connection =
         key || Object.keys(connectionChanges).length > 0
@@ -129,6 +144,8 @@ export function providerRoutes(
         .catch((error) => {
           throw isNameTaken(error) ? nameTaken('供应商') : error;
         });
+      // 上传过的素材属于原来密钥的账户，新密钥可能是另一个账户的。
+      if (key) await trx.deleteFrom('vendor_assets').where('provider_id', '=', id).execute();
       if (key || isMoved(before, destination)) {
         await trx
           .updateTable('text_models')
@@ -146,6 +163,10 @@ export function providerRoutes(
   app.post('/api/providers/:id/models', adminOnly, async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params);
     const input = newTextModelInputSchema.parse(request.body);
+    if (isVideoProtocol((await findProvider(id)).protocol)) {
+      const message = '视频供应商的模型是固定的，不用添加';
+      throw new ApiError(400, 'invalid_input', message);
+    }
     const { row, created } = await createOnce(
       '模型',
       () =>
@@ -253,6 +274,27 @@ export function providerRoutes(
     return latest;
   });
 
+  /** 测试视频供应商的密钥：查一次余额，不花钱。文字供应商要测试具体的模型。 */
+  app.post('/api/providers/:id/test', adminOnly, async (request): Promise<VideoProviderTest> => {
+    const { id } = idParamsSchema.parse(request.params);
+    const row = await db
+      .selectFrom('providers')
+      .selectAll()
+      .where('id', '=', id)
+      .executeTakeFirst();
+    if (!row) throw new ApiError(404, 'not_found', '没有这个供应商');
+    if (!isVideoProtocol(row.protocol)) {
+      throw new ApiError(400, 'invalid_input', '请测试这个供应商下面的具体模型');
+    }
+    const opened = openVideoKey(row, runtime);
+    // 没有填密钥或解不开，还没有发出请求。
+    if ('problem' in opened) return { ok: false, message: opened.problem, balanceCents: null };
+    const result = await readSandAiBalance(runtime, opened.key, closing.signal);
+    request.log.info({ provider: id, ok: result.ok }, '测试视频供应商');
+    if (!result.ok) return { ok: false, message: result.message, balanceCents: null };
+    return { ok: true, message: '密钥可以用', balanceCents: result.cents };
+  });
+
   app.patch('/api/purposes/:purpose', adminOnly, async (request): Promise<PurposeSettings> => {
     const { purpose } = z.object({ purpose: z.enum(PURPOSES) }).parse(request.params);
     const { version, saveId, modelId } = purposeChangesSchema.parse(request.body);
@@ -328,6 +370,9 @@ export function providerRoutes(
     });
   }
 }
+
+const onlyOne = () =>
+  new ApiError(409, 'name_taken', '已经有这种视频供应商了，请直接修改它，例如换密钥');
 
 const versionConflict = (what: string, latest: object) =>
   new ApiError(409, 'version_conflict', `这个${what}刚被别人改过，你的修改还没有保存`, { latest });

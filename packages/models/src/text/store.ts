@@ -3,6 +3,7 @@ import {
   type AuthMethod,
   type ConnectionTest,
   type FormatLevel,
+  isVideoProtocol,
   needsKey,
   type Protocol,
   PURPOSE_LABELS,
@@ -74,8 +75,8 @@ export const NO_KEY = {
   key_last4: null,
 };
 
-/** 解开保存的密钥。解不开时说明原因，不抛出。 */
-function openKey(
+/** 解开保存的密钥。解不开时说明原因，不抛出。没有填过时为 null。 */
+export function openKey(
   row: ProviderRow,
   secrets: SecretBox | null,
 ): { key: string } | { problem: string } | null {
@@ -124,6 +125,9 @@ export function connectionOf(
     return { ...common, protocol: 'bedrock', region: provider.region ?? '' };
   }
   const { protocol, auth, base_url } = provider;
+  if (isVideoProtocol(protocol)) {
+    throw new TextModelError('rejected', `供应商“${provider.name}”是视频供应商，没有文字模型`);
+  }
   return { ...common, protocol, auth, baseUrl: base_url ?? '' };
 }
 

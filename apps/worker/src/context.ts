@@ -2,14 +2,20 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { Database } from '@green-fruit/db';
 import type { MediaStore } from '@green-fruit/media';
 import type { SpeechVendor, VideoVendor } from '@green-fruit/models';
+import type { VideoJobIdentity } from '@green-fruit/models/sand-ai';
 import type { Kysely, Selectable } from 'kysely';
 import pg from 'pg';
+
+/** 打开任务自己的视频供应商。不能用时返回原因，例如密钥已经删掉。 */
+export type OpenVideo = (job: VideoJobIdentity) => Promise<VideoVendor | { problem: string }>;
 
 export interface Context {
   db: Kysely<Database>;
   media: MediaStore;
-  video: VideoVendor;
+  openVideo: OpenVideo;
   speech: SpeechVendor;
+  /** 失败之后，第一次隔多久再试。之后每次加倍。 */
+  retryMs: number;
   /** 停止时中断查询、下载和准备素材，它们之后都能重新来。已经发给供应商的请求不受它影响。 */
   signal: AbortSignal;
 }

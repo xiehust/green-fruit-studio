@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./sand-ai": "./src/sand-ai/index.ts",
     "./simulated": "./src/simulated.ts",
     "./text": "./src/text/index.ts"
   },

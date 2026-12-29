@@ -1,5 +1,6 @@
 import type { Database } from '@green-fruit/db';
 import type { DetectedChange } from '@green-fruit/models';
+import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   acceptanceInputSchema,
   type EpisodeProgress,
@@ -17,7 +18,10 @@ import { readSegment } from '../segments.ts';
 import { idParamsSchema } from './settings.ts';
 
 /** 候选的选用，以及“没影响，继续用”。都不删除候选，也不会重新生成。 */
-export function candidateRoutes(app: FastifyInstance, { db }: { db: Kysely<Database> }) {
+export function candidateRoutes(
+  app: FastifyInstance,
+  { db, runtime }: { db: Kysely<Database>; runtime: ModelRuntime },
+) {
   for (const { url, table, column, kind, label } of [
     {
       url: '/api/segments/:id/selection',
@@ -116,7 +120,7 @@ export function candidateRoutes(app: FastifyInstance, { db }: { db: Kysely<Datab
   });
 
   app.get('/api/episodes/:id/progress', async (request): Promise<EpisodeProgress> => {
-    return readEpisodeProgress(db, idParamsSchema.parse(request.params).id);
+    return readEpisodeProgress(db, runtime, idParamsSchema.parse(request.params).id);
   });
 }
 

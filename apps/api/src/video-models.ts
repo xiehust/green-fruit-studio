@@ -1,0 +1,66 @@
+import type { Database } from '@green-fruit/db';
+import {
+  findVideoModel,
+  VIDEO_MODELS,
+  type VideoModeSpec,
+  videoModelId,
+} from '@green-fruit/models';
+import { checkVideoModel, type ModelRuntime } from '@green-fruit/models/sand-ai';
+import {
+  VIDEO_MODE_LABELS,
+  type VideoModelOption,
+  type VideoModeOption,
+} from '@green-fruit/shared';
+import type { Kysely } from 'kysely';
+import { ApiError } from './errors.ts';
+
+/** 全部视频模型，以及现在能不能选。 */
+export const readVideoModels = (
+  db: Kysely<Database>,
+  runtime: ModelRuntime,
+): Promise<VideoModelOption[]> =>
+  Promise.all(
+    VIDEO_MODELS.map(async (model) => {
+      const access = await checkVideoModel(db, runtime, model);
+      const problem = 'problem' in access ? access.problem : null;
+      const { minSeconds, maxSeconds, maxImages } = model.capabilities;
+      return {
+        id: videoModelId(model),
+        label: model.label,
+        simulated: model.simulated,
+        minSeconds,
+        maxSeconds,
+        maxImages,
+        resolution: model.resolution,
+        modes: model.modes.map((mode) => describeMode(mode, runtime)),
+        upscale: model.upscale,
+        canCancel: model.canCancel,
+        available: problem === null,
+        problem,
+      };
+    }),
+  );
+
+/** 给人看的一种生成方式。 */
+export const describeMode = (
+  { mode, priceNote, waitNote }: VideoModeSpec,
+  { sandAi }: ModelRuntime,
+): VideoModeOption => ({
+  mode,
+  label: VIDEO_MODE_LABELS[mode],
+  priceNote,
+  waitNote,
+  maxWaitHours: mode === 'batch' ? sandAi.batchHours : null,
+});
+
+/** 选模型时核对。现在不能用的不能选。 */
+export async function requireVideoModel(
+  db: Kysely<Database>,
+  runtime: ModelRuntime,
+  id: string,
+): Promise<void> {
+  const model = findVideoModel(id);
+  if (!model) throw new ApiError(400, 'invalid_input', '没有这个视频模型，请重新选择');
+  const access = await checkVideoModel(db, runtime, model);
+  if ('problem' in access) throw new ApiError(409, 'not_ready', access.problem);
+}

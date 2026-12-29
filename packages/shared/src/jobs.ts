@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { textSchema } from './text.ts';
+import { type VideoMode, videoModeSchema } from './video-models.ts';
 import type { AspectRatio } from './works.ts';
 
 /** 生成任务的种类。 */
@@ -104,6 +105,8 @@ const fingerprintSchema = z.string().regex(/^[0-9a-f]{64}$/);
 export const videoSubmissionSchema = z.strictObject({
   requestId: z.uuid(),
   fingerprint: fingerprintSchema,
+  /** 用哪种生成方式。不填就是默认的。指纹要是这种方式的。 */
+  mode: videoModeSchema.optional(),
   scenario: scenarioSchema,
 });
 /** 为几句台词生成配音，每句是一个任务，一起成功或一起不提交。 */
@@ -144,6 +147,12 @@ export const receivedDecisionSchema = z.discriminatedUnion('action', [
 ]);
 export type ReceivedDecision = z.input<typeof receivedDecisionSchema>;
 
+/** 供应商一直查不到结果时，人决定不再等。charged：到供应商那里核对过，已经扣费。 */
+export const stopWaitingSchema = z.strictObject({
+  charged: z.boolean('请选择供应商有没有扣费'),
+});
+export type StopWaiting = z.input<typeof stopWaitingSchema>;
+
 export interface JobEvent {
   at: string;
   status: JobStatus;
@@ -164,13 +173,23 @@ export interface Job {
   /** 模拟的任务不花钱，也不占用真实预算。 */
   simulated: boolean;
   modelLabel: string;
+  /** 视频的生成方式。配音为 null。 */
+  mode: VideoMode | null;
+  /** 批量最晚到什么时候，过期不收费。还没有提交，或者没有期限时为 null。 */
+  expiresAt: string | null;
   status: JobStatus;
   /** 失败原因，或者查询、下载暂时失败的说明。 */
   problem: string;
-  /** 供应商那边是在排队还是在生成。 */
-  providerStatus: 'queued' | 'running' | null;
+  /** 供应商那边是在排队、在生成，还是暂停了等人处理，例如余额不足。暂停的原因在 problem 里。 */
+  providerStatus: 'queued' | 'running' | 'paused' | null;
   providerJobId: string | null;
   cancelRequested: boolean;
+  /** 现在能不能取消。有的模型提交之后就不能取消。 */
+  canCancel: boolean;
+  /** 连续很多次查不到结果，例如密钥失效。人可以决定不再等，见 stopWaitingSchema。 */
+  canStopWaiting: boolean;
+  /** 没有供应商编号时，人到哪里去找。配音为空。 */
+  whereToFindId: string;
   /** 提交时的镜头编号。镜头删除后仍保留。 */
   shotNumber: number;
   shotId: string | null;
@@ -241,6 +260,10 @@ export interface Selection extends Decision {
 /** 视频候选：一次成功的视频任务。 */
 export interface Candidate extends Freshness {
   jobId: string;
+  modelLabel: string;
+  mode: VideoMode;
+  /** 选用之后还要再生成更清晰的一版时，写明是什么。直接就是成片清晰度时为 null。 */
+  upscale: string | null;
   result: JobResult;
   aspectRatio: AspectRatio;
   simulated: boolean;

@@ -10,7 +10,8 @@ import {
   transitions,
 } from '@green-fruit/jobs';
 import type { MediaStore } from '@green-fruit/media';
-import { SPEECH_MODEL, VIDEO_MODEL, type VideoInput } from '@green-fruit/models';
+import { SPEECH_MODEL, type VideoInput } from '@green-fruit/models';
+import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import { listSimulatedVideos } from '@green-fruit/models/simulated';
 import {
   type Job,
@@ -20,6 +21,7 @@ import {
   SPEECH_SCENARIOS,
   type SpendingByMode,
   speechSubmissionSchema,
+  stopWaitingSchema,
   type VendorClue,
   videoSubmissionSchema,
   type WorkJobs,
@@ -41,7 +43,7 @@ import { findWork, idParamsSchema } from './settings.ts';
 /** 配音和视频的提交、查看和人工处理。实际执行在后台任务进程里。 */
 export function jobRoutes(
   app: FastifyInstance,
-  { db, media }: { db: Kysely<Database>; media: MediaStore },
+  { db, media, runtime }: { db: Kysely<Database>; media: MediaStore; runtime: ModelRuntime },
 ) {
   app.get('/api/shots/:id/jobs', async (request): Promise<ShotJobs> => {
     return readShotJobs(db, idParamsSchema.parse(request.params).id);
@@ -88,19 +90,25 @@ export function jobRoutes(
 
   app.post('/api/segments/:id/videos', async (request, reply): Promise<Job> => {
     const { id } = idParamsSchema.parse(request.params);
-    const { requestId, fingerprint, scenario } = videoSubmissionSchema.parse(request.body);
+    const { requestId, fingerprint, mode, scenario } = videoSubmissionSchema.parse(request.body);
     if (!(await isSubmitted(db, requestId))) {
       const content = await readSegment(db, id);
-      const { preview, job } = quoteVideo(content);
+      const { preview, job } = await quoteVideo(db, runtime, content);
       if (!job) {
         throw new ApiError(409, 'not_ready', `现在不能生成：${preview.problems.join('；')}`);
       }
-      if (preview.quote?.fingerprint !== fingerprint) throw quoteChanged();
+      const offer = mode ? preview.offers.find((one) => one.mode === mode) : preview.offers[0];
+      if (!offer) {
+        const message = `${preview.modelLabel} 没有这种生成方式，请重新选择`;
+        throw new ApiError(400, 'invalid_input', message);
+      }
+      if (offer.fingerprint !== fingerprint) throw quoteChanged();
       await submit(db, {
         requestId,
         workId: content.workId,
         userId: currentUser(request).id,
-        model: VIDEO_MODEL,
+        model: content.videoModel,
+        providerId: job.providerId,
         jobs: [
           {
             item: '',
@@ -110,7 +118,8 @@ export function jobRoutes(
             lineId: null,
             shotNumber: job.shot.number,
             input: { ...job.input, scenario },
-            estimatedCents: job.cents,
+            estimatedCents: offer.cents,
+            videoMode: offer.mode,
           },
         ],
       });
@@ -131,6 +140,10 @@ export function jobRoutes(
   app.post('/api/jobs/:id/cancel', async (request): Promise<Job> => {
     const job = await findJob(db, idParamsSchema.parse(request.params).id);
     const userId = currentUser(request).id;
+    if (job.status === 'submitted' && !job.canCancel && !job.cancelRequested) {
+      const message = `${job.modelLabel} 没有取消接口，提交之后不能取消，生成好会按实际用量收费`;
+      throw new ApiError(409, 'not_ready', message, { latest: job });
+    }
     const accepted =
       job.status === 'cancelled' ||
       job.cancelRequested ||
@@ -139,6 +152,16 @@ export function jobRoutes(
     const latest = await findJob(db, job.id);
     // 只有还在排队的能取消。正在提交时不行，因为不知道供应商收到没有。
     if (!accepted && !latest.cancelRequested) throw movedOn(latest, '不能取消');
+    return latest;
+  });
+
+  /** 一直查不到结果时，人决定不再等，不让它永远占着预算。 */
+  app.post('/api/jobs/:id/stop-waiting', async (request): Promise<Job> => {
+    const job = await findJob(db, idParamsSchema.parse(request.params).id);
+    const { charged } = stopWaitingSchema.parse(request.body);
+    const stopped = await transitions.stopWaiting(db, job, charged, currentUser(request).id);
+    const latest = await findJob(db, job.id);
+    if (!stopped) throw movedOn(latest, '没有结束。请看过最新的情况再决定');
     return latest;
   });
 
@@ -212,10 +235,11 @@ export function jobRoutes(
     const { id } = idParamsSchema.parse(request.params);
     const row = await db
       .selectFrom('jobs')
-      .select(['kind', 'simulated', 'input'])
+      .select(['kind', 'model', 'simulated', 'input'])
       .where('id', '=', id)
       .executeTakeFirst();
     if (!row) throw noJob();
+    // 真实的 MAGI-2 没有列出任务的接口，只能请人到控制台找，见任务的 whereToFindId。
     if (row.kind !== 'video' || !row.simulated) return [];
     const { from, to } = await db
       .selectFrom('job_events')
@@ -231,7 +255,7 @@ export function jobRoutes(
     const isWaitedFor = (clue: VendorClue) =>
       waiting.some(({ since }) => since !== null && Date.parse(clue.receivedAt) >= since.getTime());
     const { durationSeconds, aspectRatio } = (row.input as VideoInput).request;
-    const clues = (await listSimulatedVideos(db, { from, to })).filter(
+    const clues = (await listSimulatedVideos(db, { model: row.model, from, to })).filter(
       (clue) =>
         clue.durationSeconds === durationSeconds &&
         clue.aspectRatio === aspectRatio &&
@@ -242,6 +266,7 @@ export function jobRoutes(
       .selectFrom('jobs')
       .select('provider_job_id')
       .where('simulated', '=', true)
+      .where('model', '=', row.model)
       .where(
         'provider_job_id',
         'in',

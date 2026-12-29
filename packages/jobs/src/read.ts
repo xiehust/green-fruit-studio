@@ -1,8 +1,8 @@
 import type { Database } from '@green-fruit/db';
-import type { SpeechInput } from '@green-fruit/models';
+import { type SpeechInput, videoModelOf } from '@green-fruit/models';
 import type { Job, JobResult } from '@green-fruit/shared';
-import type { Kysely } from 'kysely';
-import type { ReceivedInfo } from './transitions.ts';
+import type { Kysely, Selectable } from 'kysely';
+import { isStuck, type ReceivedInfo } from './transitions.ts';
 
 /** 按条件读取任务，新的在前，附带全部步骤和结果。 */
 export async function readJobs(
@@ -56,11 +56,16 @@ export async function readJobs(
     kind: row.kind,
     simulated: row.simulated,
     modelLabel: row.model_label,
+    mode: row.video_mode,
+    expiresAt: row.expires_at?.toISOString() ?? null,
     status: row.status,
     problem: row.problem,
     providerStatus: row.provider_status,
     providerJobId: row.provider_job_id,
     cancelRequested: row.cancel_requested_at !== null,
+    canCancel: canCancel(row),
+    canStopWaiting: isStuck(row),
+    whereToFindId: row.kind === 'video' ? (videoModelOf(row)?.whereToFindId ?? '') : '',
     shotNumber: row.shot_number,
     shotId: row.shot_id,
     text: row.kind === 'speech' ? (row.input as SpeechInput).text : '',
@@ -82,6 +87,13 @@ export async function readJobs(
       })),
   }));
 }
+
+/** 还没有提交的都能取消。提交之后要看供应商有没有取消接口。 */
+const canCancel = (row: Selectable<Database['jobs']>) =>
+  row.status === 'queued' ||
+  (row.status === 'submitted' &&
+    row.cancel_requested_at === null &&
+    videoModelOf(row)?.canCancel === true);
 
 async function readResults(
   db: Kysely<Database>,

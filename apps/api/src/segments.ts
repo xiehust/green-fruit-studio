@@ -1,13 +1,16 @@
 import type { Database } from '@green-fruit/db';
 import {
   type ApprovedSnapshot,
+  DEFAULT_VIDEO_MODEL_ID,
   estimateSpeechMs,
+  findVideoModel,
   type LineSpeechState,
   type NameEntry,
   type Origin,
   type SegmentSnapshot,
+  type VideoModel,
 } from '@green-fruit/models';
-import type { ProblemLink, Reference, Segment, Shot } from '@green-fruit/shared';
+import type { ProblemLink, Reference, Segment, Shot, VideoMode } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
 import { readConsistently } from './consistent-read.ts';
 import { findShot } from './episodes.ts';
@@ -18,7 +21,7 @@ import { type LineTakes, readLineTakes, voiceName } from './takes.ts';
 export async function findSegment(db: Kysely<Database>, id: string): Promise<Segment> {
   const segment = await db
     .selectFrom('segments')
-    .select(['id', 'blocking', 'version', 'save_id as saveId'])
+    .select(['id', 'blocking', 'video_model as videoModel', 'version', 'save_id as saveId'])
     .where('id', '=', id)
     .executeTakeFirst();
   if (!segment) throw new ApiError(404, 'not_found', '没有这个生成段');
@@ -26,7 +29,12 @@ export async function findSegment(db: Kysely<Database>, id: string): Promise<Seg
 }
 
 export interface SegmentContent {
+  id: string;
   workId: string;
+  /** 作品默认的生成方式。模型可能没有这种方式。 */
+  videoMode: VideoMode;
+  /** 会用哪个模型：单独选的，或者作品默认的。 */
+  videoModel: VideoModel;
   /** 这一段的镜头，按顺序。 */
   shots: Shot[];
   /**
@@ -66,6 +74,9 @@ export async function readSegmentIn(
     .select([
       'segments.scene_id',
       'segments.blocking',
+      'segments.video_model as own_video_model',
+      'works.video_model',
+      'works.video_mode',
       'scenes.time',
       'scenes.location_id',
       'works.id as work_id',
@@ -78,6 +89,11 @@ export async function readSegmentIn(
   if (!source) throw new ApiError(404, 'not_found', '没有这个生成段');
 
   const problems: string[] = [];
+  let videoModel = findVideoModel(source.own_video_model ?? source.video_model);
+  if (!videoModel) {
+    videoModel = findVideoModel(DEFAULT_VIDEO_MODEL_ID) as VideoModel;
+    problems.push('选的视频模型已经没有了，请重新选择');
+  }
   const notes: string[] = [];
   const links: ProblemLink[] = [];
   /** 当前定稿。没有时记下问题，返回空的一份。 */
@@ -196,7 +212,10 @@ export async function readSegmentIn(
   for (const text of speechProblems) links.push({ text, kind: 'speech', id: null });
 
   return {
+    id: segmentId,
     workId: source.work_id,
+    videoMode: source.video_mode,
+    videoModel,
     shots,
     problems,
     speechProblems,

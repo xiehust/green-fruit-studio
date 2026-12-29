@@ -1,5 +1,5 @@
 import type { Readable } from 'node:stream';
-import type { SegmentPreview, VideoRequest } from '@green-fruit/shared';
+import type { SegmentPreview, VideoMode, VideoProtocol, VideoRequest } from '@green-fruit/shared';
 import type { SegmentSnapshot } from './snapshot.ts';
 
 /** 一个视频模型能接受什么。写成数据，镜头和生成段的规则里不出现这些数字。 */
@@ -22,8 +22,15 @@ export interface VideoCapabilities {
   audioNeedsPicture: boolean;
   /** 首帧、尾帧不能和参考图、参考视频、参考音频一起用。 */
   framesExcludeReferences: boolean;
-  /** 边长超过 maxSide 的由系统缩小，其余不合格的要换图。 */
-  image: { minSide: number; maxSide: number; maxRatio: number };
+  /** 边长、总像素或文件超过上限的由系统缩小，其余不合格的要换图。 */
+  image: {
+    minSide: number;
+    maxSide: number;
+    maxRatio: number;
+    maxPixels: number | null;
+    /** 要小于这么多字节。 */
+    maxBytes: number;
+  };
 }
 
 /** 一份素材在请求里的作用。seconds 只有视频和音频才有。 */
@@ -91,11 +98,35 @@ export interface VideoModel {
   label: string;
   /** 模拟的模型不花钱，费用和真实的分开算。 */
   simulated: boolean;
+  /** 用哪种供应商的接口，也就是要用谁的密钥。模拟的不用，为 null。 */
+  protocol: VideoProtocol | null;
   capabilities: VideoCapabilities;
+  /** 生成出来的清晰度，给人看。 */
+  resolution: string;
+  /** 选用之后还要不要再生成更清晰的一版。直接出成片清晰度的为 null。 */
+  upscale: string | null;
+  /** 提交之后还能不能取消。 */
+  canCancel: boolean;
+  /** 不确定供应商有没有收到时，人到哪里去找编号。 */
+  whereToFindId: string;
   prepare(segment: SegmentSnapshot): PreparedVideo;
+  /** 能用哪些生成方式，第一个是默认的。 */
+  modes: readonly [VideoModeSpec, ...VideoModeSpec[]];
+}
+/** 一种生成方式的价格和等待情况。 */
+export interface VideoModeSpec {
+  mode: VideoMode;
+  /** 怎么收费，给人看。 */
+  priceNote: string;
+  /** 要等多久，给人看。 */
+  waitNote: string;
   /** 以分为单位，不足一分按一分算。 */
   cents(usage: VideoUsage): number;
 }
+/** 模型没有这种方式时，用它默认的。 */
+export const modeOf = ({ modes }: Pick<VideoModel, 'modes'>, mode: VideoMode | null) =>
+  modes.find((one) => one.mode === mode) ?? modes[0];
+
 export type PreparedVideo = Pick<SegmentPreview, 'problems' | 'notes' | 'replacements'> & {
   request: VideoRequest;
 };
@@ -116,12 +147,25 @@ export interface VideoSubmission {
   /** 按提示词里的编号排列。 */
   files: MaterialFile[];
   scenario: string;
+  /** upload 返回的引用，和 files 一一对应。供应商不用先上传时没有。 */
+  uploads?: string[];
 }
 
 export type VideoStatus =
   | { status: 'queued' | 'running' | 'cancelled' | 'not_found' }
-  | { status: 'succeeded'; resultUrl: string; usage: VideoUsage }
-  | { status: 'failed'; reason: string };
+  /** resultUrl 为 null 表示已经生成、也扣了费，但供应商现在不给下载地址。 */
+  | { status: 'succeeded'; resultUrl: string | null; usage: VideoUsage }
+  /** 供应商暂停了，等人处理，例如充值，之后会自动继续。还没有扣费。 */
+  | { status: 'paused'; reason: string }
+  /** staleUploads：上传过的素材在供应商那边已经没有了，下次要重新上传。 */
+  | { status: 'failed'; reason: string; staleUploads?: boolean };
+
+export interface QueryContext {
+  /** 我们的任务编号。 */
+  jobId: string;
+  /** 上一个下载链接不能用，要一个新的。 */
+  freshLink: boolean;
+}
 
 /** 是哪个模型、是不是模拟的。只处理为它提交的任务，免得模拟的任务发给真实的供应商。 */
 export interface VendorIdentity {
@@ -139,14 +183,32 @@ export interface Download {
 /**
  * 和供应商通信，只有后台任务进程使用。每个方法自己规定最多等多久，到时间就抛出错误。
  * submit 不能从外面中断，因为中断了也不知道供应商有没有收到。submit 的错误要分清：
- * - RejectedError：供应商明确拒绝，确定没有生成、没有扣费。
+ * - RejectedError：供应商明确拒绝，确定没有生成、没有扣费，再交一次也一样。
+ * - RetryLaterError：这一次确定没有执行，过一会儿再交就可能成功，例如太频繁。
  * - 其他任何错误，包括超时和断线：不知道有没有收到。
  */
 export interface VideoVendor extends VendorIdentity {
   /** 隔多久查询一次。 */
   pollIntervalMs: number;
-  submit(submission: VideoSubmission): Promise<{ providerJobId: string }>;
-  query(providerJobId: string, signal: AbortSignal): Promise<VideoStatus>;
+  /** 全部任务加起来，每分钟最多查询多少次。没有这个限制时不填。 */
+  queriesPerMinute?: number;
+  /** 等得越久查得越少，最少多久查一次。不填就一直按 pollIntervalMs。 */
+  slowestPollMs?: number;
+  /**
+   * 供应商书面保证，同一个任务重复提交只算一次。有它时，不确定有没有收到，可以在 forMs 之内
+   * 自动再交，见 ADR 0006。只在同一个账户里有效，所以换了账户就不能这样做。
+   */
+  repeatable?: { forMs: number; account: string };
+  /**
+   * 建任务之前先上传素材，返回引用。这时还没有建任务，所以任何错误都表示确定没有提交。
+   * 可以重复执行。
+   */
+  upload?(files: readonly MaterialFile[], signal: AbortSignal): Promise<string[]>;
+  /** 上传过的素材不能再用了，忘掉它们。 */
+  forgetUploads?(mediaIds: readonly string[]): Promise<void>;
+  /** expiresAt：最晚到什么时候，过期不收费。没有期限时不填。 */
+  submit(submission: VideoSubmission): Promise<{ providerJobId: string; expiresAt?: Date }>;
+  query(providerJobId: string, signal: AbortSignal, context: QueryContext): Promise<VideoStatus>;
   /** 只能取消还在排队的。不能取消时抛出 RejectedError。 */
   cancel(providerJobId: string, signal: AbortSignal): Promise<void>;
   /** 链接过期时抛出 LinkExpiredError，重新查询能拿到新的。 */
@@ -155,4 +217,8 @@ export interface VideoVendor extends VendorIdentity {
 
 /** 供应商明确拒绝，确定没有执行。message 可以直接显示。 */
 export class RejectedError extends Error {}
+/** 这一次确定没有执行，过一会儿自动再试。message 可以直接显示。 */
+export class RetryLaterError extends Error {}
+/** 要人先处理，自动重试没有用，例如下载地址不在允许的域名里。message 写明怎么办。 */
+export class NeedsPersonError extends Error {}
 export class LinkExpiredError extends Error {}

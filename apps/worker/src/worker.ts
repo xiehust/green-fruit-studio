@@ -1,15 +1,17 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { transitions, WORKER_LOCK } from '@green-fruit/jobs';
-import type { VendorIdentity } from '@green-fruit/models';
 import type pg from 'pg';
 import { type Context, type JobRow, messageOf } from './context.ts';
 import { backoff } from './results.ts';
 import { resumeSpeech, synthesize } from './speech.ts';
-import { downloadVideo, pollVideo, submitVideo } from './video.ts';
+import { pickVendor } from './vendors.ts';
+import { downloadVideo, pollVideo, postponeQuery, submitVideo } from './video.ts';
 
 /** 同时准备和提交的任务。MiniMax 允许更多，一个人用不需要。 */
 const MAX_SUBMISSIONS = 4;
 const LOCK_RETRY_MS = 1000;
+/** 供应商现在不能用时，隔多久再看一次。 */
+const REFUSED_RETRY_MS = 60_000;
 /** 隔多久找一次没有人在处理的“提交中”。 */
 const RECOVER_INTERVAL_MS = 5000;
 /** 比这更早的临时目录，都是进程被强行结束时留下的。 */
@@ -70,7 +72,7 @@ async function processJobs(context: Context, tickMs: number, waiting: Waiting): 
   let recoverAt = Date.now() + RECOVER_INTERVAL_MS;
 
   const start = (job: JobRow) => {
-    const submitting = job.status === 'queued';
+    const submitting = isToSubmit(job);
     if (submitting) waiting.count += 1;
     const work = handle(context, job)
       .catch(async (error) => {
@@ -123,7 +125,18 @@ function findDue({ db }: Context, which: 'queued' | 'started', limit: number): P
   return db
     .selectFrom('jobs')
     .selectAll()
-    .where('status', 'in', which === 'queued' ? ['queued'] : ['submitted', 'downloading'])
+    .where((eb) =>
+      which === 'started'
+        ? eb('status', 'in', ['submitted', 'downloading'])
+        : eb.or([
+            eb('status', '=', 'queued'),
+            // 上一次没有收到回答，但供应商保证重复提交只算一次，还能放心再交。
+            eb.and([
+              eb('status', '=', 'submitting'),
+              eb('resubmit_until', '>', eb.fn<Date>('now')),
+            ]),
+          ]),
+    )
     .where('next_attempt_at', '<=', (eb) => eb.fn<Date>('now'))
     .orderBy('next_attempt_at')
     .orderBy('id')
@@ -131,31 +144,38 @@ function findDue({ db }: Context, which: 'queued' | 'started', limit: number): P
     .execute();
 }
 
+/** 等着提交，包括要再交一次的。 */
+const isToSubmit = ({ status }: JobRow) => status === 'queued' || status === 'submitting';
+
 async function handle(context: Context, job: JobRow): Promise<void> {
-  const vendor = context[job.kind];
-  if (!isFor(vendor, job)) return refuse(context, job, vendor);
-  if (job.status === 'queued') {
-    return job.kind === 'video' ? submitVideo(context, job) : synthesize(context, job);
+  if (job.kind === 'speech') {
+    const vendor = pickVendor([context.speech], job);
+    if ('problem' in vendor) return refuse(context, job, vendor.problem);
+    return job.status === 'queued' ? synthesize(context, job) : resumeSpeech(context, job);
   }
-  if (job.kind === 'speech') return resumeSpeech(context, job);
-  return job.status === 'submitted' ? pollVideo(context, job) : downloadVideo(context, job);
+  const vendor = await context.openVideo(job);
+  if ('problem' in vendor) return refuse(context, job, vendor.problem);
+  if (isToSubmit(job)) return submitVideo(context, job, vendor);
+  return job.status === 'submitted'
+    ? pollVideo(context, job, vendor)
+    : downloadVideo(context, job, vendor);
 }
 
-const isFor = (vendor: VendorIdentity, job: JobRow) =>
-  vendor.model === job.model && vendor.simulated === job.simulated;
-
 /**
- * 任务是为别的模型提交的，例如接上真实模型之后，还有排队的模拟任务。不能发给现在的供应商：
- * 会真的花钱，却记成模拟。还没有提交的直接结束，已经提交的等接回原来的供应商。
+ * 任务自己的供应商现在不能用，例如密钥已经删掉。还没有提交的直接结束，已经提交的过一会儿再看，
+ * 重新填好密钥就能接着来。
  */
-async function refuse({ db }: Context, job: JobRow, vendor: VendorIdentity) {
-  const nameOf = ({ model, simulated }: VendorIdentity) => `${simulated ? '模拟 ' : ''}${model}`;
-  const reason = `这个任务要用 ${nameOf(job)}，现在接的是 ${nameOf(vendor)}`;
+async function refuse(context: Context, job: JobRow, problem: string) {
   if (job.status === 'queued') {
-    await transitions.fail(db, job, `${reason}，没有提交`);
+    await transitions.fail(context.db, job, `${problem}，没有提交`);
     return;
   }
-  await transitions.postpone(db, job, `${reason}，暂时不能继续`, 60_000);
+  // 上一次没有收到回答，现在又不能再交了。
+  if (job.status === 'submitting') {
+    await transitions.markUnknown(context.db, job.id, problem);
+    return;
+  }
+  await postponeQuery(context, job, `${problem}，暂时不能继续`, REFUSED_RETRY_MS);
 }
 
 /** 锁跟着这一条数据库连接。连接断了锁就没了，lost 会中断，要重新拿。 */

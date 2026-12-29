@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { SpendingByMode } from './jobs.ts';
 import type { ApprovalStatus } from './settings.ts';
 import { saveIdSchema, textSchema, versionSchema } from './text.ts';
+import { type VideoModeOption, videoModelSchema } from './video-models.ts';
 
 /** 景别，从远到近。 */
 export const SHOT_SIZES = [
@@ -174,6 +175,8 @@ export const shotChangesSchema = changesOf(shotFields);
 export const segmentChangesSchema = changesOf({
   /** 开场站位：谁在左、谁在右、朝向、间距。 */
   blocking: text('开场站位', BLOCKING_MAX_LENGTH),
+  /** null 表示用作品的默认模型。 */
+  videoModel: videoModelSchema.nullable(),
 });
 
 /** 移到同一级的哪一个后面。null 表示移到最前。重复执行结果不变。 */
@@ -225,6 +228,8 @@ export type ShotLink = Pick<Shot, 'id' | 'number'>;
 export interface Segment extends Versioned {
   id: string;
   blocking: string;
+  /** 单独选的视频模型。null 表示用作品的默认模型。 */
+  videoModel: string | null;
 }
 
 export type ShotSummary = Pick<Shot, 'id' | 'number' | 'durationMs' | 'size' | 'action'> & {
@@ -299,8 +304,16 @@ export interface ProblemLink {
 }
 
 /** 生成段现在会发出什么。缺定稿之类的问题没有解决时，拼不出请求，request 为 null。 */
+/** 用一种生成方式要多少钱、等多久。 */
+export interface VideoOffer extends VideoModeOption {
+  cents: number;
+  fingerprint: string;
+}
+
 export interface SegmentPreview {
   request: VideoRequest | null;
+  /** 会用哪个视频模型：生成段单独选的，或者作品默认的。 */
+  videoModel: string;
   modelLabel: string;
   /** 不解决就不能提交的问题。 */
   problems: string[];
@@ -312,5 +325,7 @@ export interface SegmentPreview {
   /** 有没有哪句台词还没有配音，时长是按字数估计的。 */
   estimated: boolean;
   /** 没有问题时的报价。提交时带上指纹，证明提交的就是看到的。 */
-  quote: { cents: number; fingerprint: string; simulated: boolean } | null;
+  quote: (Pick<VideoOffer, 'mode' | 'cents' | 'fingerprint'> & { simulated: boolean }) | null;
+  /** 没有问题时，每种生成方式的报价，默认的在前。quote 是其中默认的那个。 */
+  offers: VideoOffer[];
 }

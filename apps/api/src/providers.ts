@@ -1,4 +1,5 @@
 import type { Database, ProvidersTable, TextModelsTable } from '@green-fruit/db';
+import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   checkBaseUrl,
   describeKey,
@@ -10,6 +11,7 @@ import {
 } from '@green-fruit/models/text';
 import {
   type AuthMethod,
+  isVideoProtocol,
   type ModelSettings,
   needsKey,
   PROTOCOL_AUTH_METHODS,
@@ -108,10 +110,12 @@ export function mergeConnection(
 ): ConnectionInput {
   const protocol = changes.protocol ?? before.protocol;
   const isBedrock = protocol === 'bedrock';
+  // 视频供应商的地址是固定的，由 checkConnection 填。
+  const hasNoUrl = isBedrock || isVideoProtocol(protocol);
   return {
     protocol,
     auth: changes.auth ?? before.auth,
-    baseUrl: changes.baseUrl ?? (isBedrock ? null : before.base_url),
+    baseUrl: changes.baseUrl ?? (hasNoUrl ? null : before.base_url),
     region: changes.region ?? (isBedrock ? before.region : null),
   };
 }
@@ -125,7 +129,7 @@ export const isMoved = (before: ProviderRow, after: Omit<KeyDestination, 'id'>) 
 /** 核对连接方式，得到要保存的几列。地址会整理成统一的写法。 */
 export function checkConnection(
   { protocol, auth, baseUrl, region }: ConnectionInput,
-  { allowedHosts }: TextRuntime,
+  { allowedHosts, sandAi }: ModelRuntime,
 ) {
   const invalid = (message: string) => new ApiError(400, 'invalid_input', message);
   if (!PROTOCOL_AUTH_METHODS[protocol].includes(auth)) {
@@ -135,6 +139,10 @@ export function checkConnection(
     if (!region) throw invalid('请填写区域，例如 us-east-1');
     if (baseUrl) throw invalid('Amazon Bedrock 不用填接口地址，填区域就可以');
     return { protocol, auth, region, base_url: null };
+  }
+  if (isVideoProtocol(protocol)) {
+    if (baseUrl || region) throw invalid('视频供应商的接口地址是固定的，不用填');
+    return { protocol, auth, region: null, base_url: sandAi.baseUrl };
   }
   if (region) throw invalid('只有 Amazon Bedrock 需要填区域');
   if (!baseUrl) throw invalid('请填写接口地址');

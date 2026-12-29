@@ -9,10 +9,14 @@ export {
   withoutSettled,
 } from './changes.ts';
 export {
+  DEFAULT_VIDEO_MODEL_ID,
+  findVideoModel,
   SPEECH_MODEL,
   type SpeechInput,
-  VIDEO_MODEL,
+  VIDEO_MODELS,
   type VideoInput,
+  videoModelId,
+  videoModelOf,
 } from './registry.ts';
 export { estimateSpeechMs, scheduleLines } from './schedule.ts';
 export type {
@@ -39,10 +43,15 @@ export {
   LinkExpiredError,
   type Material,
   type MaterialFile,
+  modeOf,
+  NeedsPersonError,
+  type QueryContext,
   RejectedError,
+  RetryLaterError,
   type VendorIdentity,
   type VideoCapabilities,
   type VideoModel,
+  type VideoModeSpec,
   type VideoStatus,
   type VideoSubmission,
   type VideoUsage,

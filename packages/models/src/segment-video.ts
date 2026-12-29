@@ -1,0 +1,433 @@
+import {
+  IMAGE_PURPOSE_LABELS,
+  type ImagePurpose,
+  SHOT_TEXT_FIELDS,
+  seconds,
+  type VideoRequest,
+} from '@green-fruit/shared';
+import { findNames, hideNames, mapTexts } from './names.ts';
+import { type ScheduledShot, scheduleLines } from './schedule.ts';
+import type { ApprovedSnapshot, SegmentSnapshot } from './snapshot.ts';
+import { checkMaterials, type PreparedVideo, type VideoCapabilities } from './video.ts';
+
+/** 拼提示词要用的全部内容。segment 里的角色名已经换成身份。 */
+export interface PromptContent {
+  segment: SegmentSnapshot;
+  timeline: ScheduledShot[];
+  images: ChosenImage[];
+  hasLines: boolean;
+}
+
+/** 一个模型的提示词怎么写。写法不同，但挑图、排时间和提交前的检查都一样，放在这个文件里。 */
+export interface PromptSpec {
+  label: string;
+  capabilities: VideoCapabilities;
+  /** 参考图不超过这么多张时不另外收费。 */
+  freeImages: number;
+  /** 指代第几张图、第几段音频的写法，后面跟编号。 */
+  marks: { image: string; audio: string };
+  /** 从哪一行开始是分镜。 */
+  processHeading: string;
+  /** 从分镜里认出每个镜头的起止时间：第 1、2 组依次是开始和结束的秒数。 */
+  shotTime: RegExp;
+  write(content: PromptContent): string;
+}
+
+/** 把生成段翻译成一次请求。提示词全部由程序拼出，拼好后逐项检查。problems 不为空时不能提交。 */
+export function prepareVideo(spec: PromptSpec, segment: SegmentSnapshot): PreparedVideo {
+  const { segment: hidden, replacements, ...names } = hideNames(segment);
+  const timeline = scheduleLines(hidden.shots);
+  const { images, omitted } = chooseImages(spec, segment);
+  const hasLines = segment.shots.some((shot) => shot.lines.length > 0);
+  const request = {
+    durationSeconds: (timeline.at(-1)?.endMs ?? 0) / 1000,
+    prompt: spec.write({ segment: hidden, timeline, images, hasLines }),
+    materials: [
+      ...images.map(({ mediaId, label }) => ({ kind: 'image' as const, mediaId, label })),
+      ...(hasLines ? [{ kind: 'audio' as const, label: '按时间排好的整段配音' }] : []),
+    ],
+  };
+  return {
+    request,
+    problems: [
+      ...checkContent(segment),
+      ...names.problems,
+      ...checkSpeakers(segment),
+      ...checkDuration(spec, segment, timeline),
+      ...checkLimits(spec, segment, request),
+      ...checkLinesFit(spec, timeline),
+      ...checkPrompt(spec, segment, request),
+    ],
+    notes: [
+      ...names.notes,
+      ...remindOfForgottenCast(segment),
+      ...remindOfSpeechInAction(segment),
+      ...remindOfVoicesInAction(segment),
+      ...remindOfStyle(segment),
+      ...(omitted.length > 0
+        ? [`参考图最多 ${spec.capabilities.maxImages} 张，这次没有带：${omitted.join('、')}`]
+        : []),
+    ],
+    replacements,
+  };
+}
+
+// ---- 参考图 ----
+
+export interface ChosenImage {
+  mediaId: string;
+  label: string;
+  purpose: ImagePurpose;
+  /** null 表示地点。 */
+  characterId: string | null;
+}
+
+/**
+ * 最重要的先选：地点全景、每人正面、每人脸部特写、每人侧面。地点的其他角度只在有空位、又不另外收费时带上。
+ * 选好后按人物和地点排列，同一个人的图连在一起。
+ */
+function chooseImages(
+  { capabilities: { maxImages }, freeImages }: PromptSpec,
+  segment: SegmentSnapshot,
+): { images: ChosenImage[]; omitted: string[] } {
+  const of = (
+    source: ApprovedSnapshot,
+    purpose: ImagePurpose,
+    characterId: string | null,
+    owner: string,
+  ): ChosenImage[] =>
+    source.images
+      .filter((image) => image.purpose === purpose)
+      .map((image) => ({
+        mediaId: image.id,
+        purpose,
+        characterId,
+        label: `${owner} ${IMAGE_PURPOSE_LABELS[purpose]}`,
+      }));
+  const people = segment.characters.flatMap(({ characterId, name, look }) =>
+    look ? [{ characterId, look, owner: `${name}·${look.name}` }] : [],
+  );
+  const ofPeople = (purpose: ImagePurpose) =>
+    people.flatMap(({ look, characterId, owner }) => of(look, purpose, characterId, owner));
+  const { location } = segment;
+  const wanted = [
+    ...of(location, 'wide', null, location.name),
+    ...ofPeople('front'),
+    ...ofPeople('face'),
+    ...ofPeople('side'),
+  ];
+  const chosen = wanted.slice(0, maxImages);
+  const extra = of(location, 'other', null, location.name).slice(
+    0,
+    Math.max(0, Math.min(freeImages, maxImages) - chosen.length),
+  );
+  chosen.push(...extra);
+  return {
+    images: [...people.map(({ characterId }) => characterId), null].flatMap((owner) =>
+      chosen.filter((image) => image.characterId === owner),
+    ),
+    omitted: wanted.slice(maxImages).map((image) => image.label),
+  };
+}
+
+// ---- 拼提示词时共用的 ----
+
+/** 补上句号。空的返回空字符串。 */
+export const say = (text: string) => (text && !/[。！？…!?]$/.test(text) ? `${text}。` : text);
+
+/** 给台词加上引号，原文不变。台词里已经有引号时换一种，避免套在一起分不清哪里结束。 */
+export function quote(text: string): string {
+  const pairs = ['“”', '「」', '『』', '《》'];
+  const [open, close] =
+    pairs.find((pair) => ![...pair].some((mark) => text.includes(mark))) ?? '“”';
+  return `${open}${text}${close}`;
+}
+
+// ---- 提交前的检查 ----
+
+function checkLimits(
+  { label, capabilities }: PromptSpec,
+  segment: SegmentSnapshot,
+  request: VideoRequest,
+): string[] {
+  const { minSeconds, maxSeconds, maxPromptLength, image } = capabilities;
+  const problems: string[] = [];
+  const { durationSeconds, prompt, materials } = request;
+  if (prompt.length > maxPromptLength) {
+    problems.push(
+      `提示词有 ${prompt.length} 个字符，${label} 最多 ${maxPromptLength} 个。请缩短描述`,
+    );
+  }
+  // 整段配音和视频等长。时长不合适由 checkDuration 说明，这里不重复。
+  const audioSeconds = Math.min(maxSeconds, Math.max(minSeconds, durationSeconds));
+  const roles = materials.map(({ kind }) =>
+    kind === 'image'
+      ? ({ role: 'reference_image' } as const)
+      : ({ role: 'reference_audio', seconds: audioSeconds } as const),
+  );
+  problems.push(...checkMaterials(label, capabilities, roles));
+
+  const used = new Set(materials.map((material) => material.kind === 'image' && material.mediaId));
+  const people = segment.characters.flatMap(({ name, look }) => (look ? [{ name, look }] : []));
+  // 每个出场的人至少要有正面图，否则模型不知道这个人长什么样。
+  for (const { name, look } of people) {
+    if (!look.images.some(({ id }) => used.has(id))) {
+      problems.push(`参考图放不下全部人物，${name}没有图。请减少同场的角色`);
+    }
+  }
+  for (const source of [segment.location, ...people.map(({ look }) => look)]) {
+    for (const { id, purpose, width, height } of source.images) {
+      if (!used.has(id)) continue;
+      const tooSmall = Math.min(width, height) < image.minSide;
+      const tooNarrow = Math.max(width, height) / Math.min(width, height) > image.maxRatio;
+      if (!tooSmall && !tooNarrow) continue;
+      const rule = tooSmall
+        ? `宽和高都至少要 ${image.minSide} 像素`
+        : `长边不能超过短边的 ${image.maxRatio} 倍`;
+      problems.push(
+        `“${source.name}”的${IMAGE_PURPOSE_LABELS[purpose]}图是 ${width}×${height}，${label} 要求${rule}。请换图后重新定稿`,
+      );
+    }
+  }
+  return problems;
+}
+
+function checkSpeakers({ shots, characters }: SegmentSnapshot): string[] {
+  return shots.flatMap(({ number, lines, cast }) =>
+    lines
+      .filter((line) => !line.offscreen && !cast.includes(line.characterId))
+      .map((line) => {
+        const name = characters.find((one) => one.characterId === line.characterId)?.name;
+        return `镜头 ${number} 里，${name}有台词但没有出场。请加进出场角色，或把台词改成画外音`;
+      }),
+  );
+}
+
+function checkContent({ shots }: SegmentSnapshot): string[] {
+  return shots
+    .filter((shot) => !shot.action.trim() && shot.lines.length === 0)
+    .map(({ number }) => `镜头 ${number} 的动作和台词都是空的，请至少写一样`);
+}
+
+/** 总时长是模型能生成的整数秒。 */
+function isAllowedLength({ capabilities }: PromptSpec, total: number): boolean {
+  const { minSeconds, maxSeconds } = capabilities;
+  return Number.isInteger(total) && total >= minSeconds && total <= maxSeconds;
+}
+
+/**
+ * 台词装不下时，这个镜头该改成几秒。只有一个镜头时，连同模型的最短时长一起算。
+ * 装得下，或者加长也没用时为 null。
+ */
+function neededSeconds(
+  { capabilities }: PromptSpec,
+  { shot, neededMs }: ScheduledShot,
+  alone: boolean,
+): number | null {
+  if (neededMs <= shot.durationMs) return null;
+  const target = Math.max(Math.ceil(neededMs / 1000), alone ? capabilities.minSeconds : 0);
+  return target <= capabilities.maxSeconds ? target : null;
+}
+
+/** 只给一条提示，直接说该改成多少。台词也装不下时，按改好台词那一条之后算，不给两个不同的数字。 */
+function checkDuration(
+  spec: PromptSpec,
+  { shots }: SegmentSnapshot,
+  timeline: ScheduledShot[],
+): string[] {
+  const { minSeconds, maxSeconds } = spec.capabilities;
+  const total = shots.reduce((sum, shot) => sum + shot.durationMs, 0) / 1000;
+  // 先按毫秒加，避免小数误差。
+  const fixed =
+    timeline.reduce((sum, one) => {
+      const needed = neededSeconds(spec, one, shots.length === 1);
+      return sum + (needed === null ? one.shot.durationMs : needed * 1000);
+    }, 0) / 1000;
+  if (isAllowedLength(spec, total) || isAllowedLength(spec, fixed)) return [];
+  // 加长也装不下台词时，先减台词，减完再看时长。
+  const hopeless = timeline.some(
+    (one) =>
+      one.neededMs > one.shot.durationMs && neededSeconds(spec, one, shots.length === 1) === null,
+  );
+  if (hopeless) return [];
+  const numbers = shots.map((shot) => shot.number).join('、');
+  const what = shots.length === 1 ? `镜头 ${numbers} ` : `镜头 ${numbers} 合起来`;
+  const target = Math.min(maxSeconds, Math.max(minSeconds, Math.ceil(fixed)));
+  const extra =
+    fixed < minSeconds ? '，多出的部分以后裁掉' : fixed > maxSeconds ? '，或者拆成几个镜头' : '';
+  return [
+    `${spec.label} 只能生成 ${minSeconds} 到 ${maxSeconds} 的整数秒，${what}现在是 ${total} 秒。请把${shots.length === 1 ? '' : '总'}时长改成 ${target}${extra}`,
+  ];
+}
+
+function checkLinesFit(spec: PromptSpec, timeline: ScheduledShot[]): string[] {
+  return timeline
+    .filter(({ neededMs, shot }) => neededMs > shot.durationMs)
+    .map((scheduled) => {
+      const { neededMs, shot } = scheduled;
+      const target = neededSeconds(spec, scheduled, timeline.length === 1);
+      const advice = target
+        ? `请把时长改成 ${target}，或减少台词`
+        : '请减少台词，或把它们分到几个镜头里';
+      return `镜头 ${shot.number} 的台词要 ${seconds(neededMs)} 秒才说得完，镜头只有 ${seconds(shot.durationMs)} 秒。${advice}`;
+    });
+}
+
+// ---- 不拦，但要提醒的 ----
+
+/** 动作里出现引号，或“某某说：”，多半是把对白写在了这里。 */
+function remindOfSpeechInAction({ shots }: SegmentSnapshot): string[] {
+  const speech = /[“”"「」『』]|[说喊问答道叫念喃](?:道|着)?\s*[：:]/;
+  return shots
+    .filter((shot) => speech.test(shot.action))
+    .map(
+      ({ number }) =>
+        `镜头 ${number} 的动作里像是写了对白。要说出来的话请写进“台词”，写在动作里不会配音，也对不上口型`,
+    );
+}
+
+function remindOfVoicesInAction({ shots, characters, names }: SegmentSnapshot): string[] {
+  const voices = new Set(
+    characters.filter(({ look }) => !look).map(({ characterId }) => characterId),
+  );
+  return shots.flatMap(({ number, action }) => {
+    const mentioned = findNames(action, names).filter(
+      ({ characterId }) => characterId && voices.has(characterId),
+    );
+    return [...new Set(mentioned.map(({ name }) => name))].map(
+      (name) =>
+        `镜头 ${number} 的动作提到了“${name}”，但这个角色只有声音，没有出场。如果要出现在画面里，请加进出场角色`,
+    );
+  });
+}
+
+/** 用代词或统称指人。“其他”“吉他”“第三人称”不是。 */
+const REFERS_TO_PEOPLE =
+  /她|(?<![其吉])他|俩|(?<!第)[两二三四五六七八九十几]个?人|众人|大家|所有人|每个人|彼此|对方|双方/;
+
+/**
+ * 出场的人在这个镜头的文字和台词里都没提到，也没有说话，可能是写了别的称呼。
+ * 画面文字用了“她”“两人”之类的词时不提醒：这种写法很常见，提醒多了，真正有用的反而没人看。
+ */
+function remindOfForgottenCast({ shots, characters, names, blocking }: SegmentSnapshot): string[] {
+  return shots.flatMap((shot) => {
+    const picture = [blocking, ...SHOT_TEXT_FIELDS.map((field) => shot[field])];
+    if (picture.some((text) => REFERS_TO_PEOPLE.test(text))) return [];
+    const texts = [...picture, ...shot.lines.flatMap(({ text, tone }) => [text, tone])];
+    const mentioned = new Set([
+      ...texts.flatMap((text) => findNames(text, names).flatMap(({ owners }) => owners)),
+      ...shot.lines.map((line) => line.characterId),
+    ]);
+    const forgotten = characters
+      .filter(({ characterId }) => shot.cast.includes(characterId) && !mentioned.has(characterId))
+      .map(({ name }) => name);
+    if (forgotten.length === 0) return [];
+    return [
+      `镜头 ${shot.number} 里${forgotten.join('、')}出场了，但文字和台词都没有提到，模型可能不知道要做什么。如果写的是别的称呼，可以在角色页加成别名`,
+    ];
+  });
+}
+
+function remindOfStyle({ style }: SegmentSnapshot): string[] {
+  const written = /二维|平面|赛璐|手绘|线稿|水墨|三维|建模|2d|3d|cg/i;
+  if (style.type !== 'anime' || written.test(style.description)) return [];
+  return ['作品的画风描述没有写明是二维还是三维，模型可能会自己选'];
+}
+
+/** 只看拼好的文字，不看它是怎么拼的，所以拼接出错也能查出来。 */
+export function checkPrompt(
+  spec: PromptSpec,
+  segment: SegmentSnapshot,
+  request: VideoRequest,
+): string[] {
+  const problems: string[] = [];
+  const { prompt, materials, durationSeconds } = request;
+  const process = prompt.slice(prompt.indexOf(spec.processHeading));
+
+  let from = 0;
+  for (const line of segment.shots.flatMap((shot) => shot.lines)) {
+    const quoted = quote(line.text);
+    const at = process.indexOf(quoted, from);
+    if (at === -1) problems.push(`提示词里缺少这句台词，或者先后不对：${line.text}`);
+    else from = at + quoted.length;
+  }
+
+  const spans = [...process.matchAll(spec.shotTime)].map((match) => ({
+    start: Number(match[1]),
+    end: Number(match[2]),
+  }));
+  const continuous = spans.every(({ start }, index) => start === (spans[index - 1]?.end ?? 0));
+  if (spans.length !== segment.shots.length || !continuous) {
+    problems.push('提示词里各镜头的时间没有首尾相接');
+  }
+  if (spans.at(-1)?.end !== durationSeconds) {
+    problems.push(`提示词里的总时长和请求的 ${durationSeconds} 秒不一致`);
+  }
+
+  const withoutLines = removeLines(segment, prompt);
+  for (const [kind, mark] of [
+    ['image', spec.marks.image],
+    ['audio', spec.marks.audio],
+  ] as const) {
+    const count = materials.filter((material) => material.kind === kind).length;
+    const mentioned = new Set(
+      [...withoutLines.matchAll(new RegExp(`${mark}(\\d+)`, 'g'))].map((match) => Number(match[1])),
+    );
+    const expected = Array.from({ length: count }, (_, index) => index + 1);
+    const unknown = [...mentioned].filter((number) => !expected.includes(number));
+    const written = unknown.flatMap((number) => findWritten(segment, `${mark}${number}`));
+    problems.push(...written);
+    // 多出来的编号都是用户写的，上面已经说明在哪里，不用再笼统地说一遍。
+    const explained = unknown.length > 0 && written.length >= unknown.length;
+    if (!expected.every((number) => mentioned.has(number)) || (unknown.length > 0 && !explained)) {
+      problems.push(`提示词里的${kind === 'image' ? '图片' : '音频'}编号和实际发送的对不上`);
+    }
+  }
+
+  const leaked = findLeakedNames(spec, segment, withoutLines);
+  if (leaked.length > 0) problems.push(`提示词里漏进了角色名：${leaked.join('、')}`);
+  return problems;
+}
+
+/** 用户在哪些文字里自己写了这个素材编号。 */
+function findWritten(segment: SegmentSnapshot, ref: string): string[] {
+  const found: string[] = [];
+  mapTexts(segment, (text, { where }) => {
+    if (new RegExp(`${ref}(?!\\d)`).test(text)) {
+      found.push(`${where}里写了“${ref}”：${text}。素材编号由系统填写，这一次没有这个编号，请删掉`);
+    }
+    return text;
+  });
+  return found;
+}
+
+/** 台词原文里可以有角色名，检查其他文字时先去掉。 */
+const removeLines = ({ shots }: SegmentSnapshot, prompt: string) =>
+  shots
+    .flatMap((shot) => shot.lines)
+    .reduce((rest, line) => rest.replaceAll(quote(line.text), ''), prompt);
+
+/**
+ * 出场角色的名字有没有漏进提示词。身份换成换行再找，免得前后的字连成一个名字。名字可能恰好是模板里的字，例如“明”，所以要和模板比较：
+ * 把用户填写的文字都换成占位符再拼一次，得到的就是模板。
+ */
+function findLeakedNames(spec: PromptSpec, segment: SegmentSnapshot, prompt: string): string[] {
+  const blank = mapTexts(segment, () => '□');
+  const timeline = scheduleLines(blank.shots);
+  const hasLines = segment.shots.some((shot) => shot.lines.length > 0);
+  const { images } = chooseImages(spec, segment);
+  const template = removeLines(segment, spec.write({ segment: blank, timeline, images, hasLines }));
+  const present = new Set(segment.characters.map(({ characterId }) => characterId));
+  const count = (text: string) => {
+    const counts = new Map<string, number>();
+    for (const { name, characterId } of findNames(text.replace(/人物\d+/g, '\n'), segment.names)) {
+      if (!characterId || !present.has(characterId)) continue;
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    return counts;
+  };
+  const allowed = count(template);
+  return [...count(prompt)]
+    .filter(([name, times]) => times > (allowed.get(name) ?? 0))
+    .map(([name]) => name);
+}

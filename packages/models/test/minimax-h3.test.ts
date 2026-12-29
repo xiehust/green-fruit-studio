@@ -1,7 +1,8 @@
 import type { VideoRequest } from '@green-fruit/shared';
 import { expect, test } from 'vitest';
 import type { CharacterSnapshot, SegmentSnapshot } from '../src/index.ts';
-import { checkPrompt } from '../src/minimax-h3.ts';
+import { H3_PROMPT } from '../src/minimax-h3.ts';
+import { checkPrompt } from '../src/segment-video.ts';
 import { line, person, picture, prepare, segment, shot } from './fixtures.ts';
 
 const imagesOf = (request: VideoRequest) =>
@@ -241,10 +242,10 @@ test('台词刚好装得下时没有问题', () => {
 
 test('检查只看拼好的文字：台词、时间、编号被改动都能查出来', () => {
   const { request } = prepare(dialogue);
-  expect(checkPrompt(dialogue, request)).toEqual([]);
+  expect(checkPrompt(H3_PROMPT, dialogue, request)).toEqual([]);
   const tamper = (from: string, to: string) => {
     expect(request.prompt).toContain(from);
-    return checkPrompt(dialogue, {
+    return checkPrompt(H3_PROMPT, dialogue, {
       ...request,
       prompt: request.prompt.replaceAll(from, to),
     }).join();
@@ -263,5 +264,5 @@ test('检查只看拼好的文字：台词、时间、编号被改动都能查�
       lines: dialogue.shots[1 - index]?.lines ?? [],
     })),
   };
-  expect(checkPrompt(swapped, request).join()).toContain('先后不对');
+  expect(checkPrompt(H3_PROMPT, swapped, request).join()).toContain('先后不对');
 });

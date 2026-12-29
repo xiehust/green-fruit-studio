@@ -7,26 +7,25 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import type { Database } from '@green-fruit/db';
 import { type MediaStore, runFfmpeg } from '@green-fruit/media';
-import type { AspectRatio, Scenario, VendorClue } from '@green-fruit/shared';
+import type { AspectRatio, Scenario, VendorClue, VideoMode } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
-import { SPEECH_MODEL, VIDEO_MODEL } from './registry.ts';
+import { DEFAULT_VIDEO_MODEL_ID, findVideoModel, SPEECH_MODEL } from './registry.ts';
 import { estimateSpeechMs } from './schedule.ts';
 import type { SpeechVendor } from './speech.ts';
 import {
   checkMaterials,
   LinkExpiredError,
   RejectedError,
+  type VideoModel,
   type VideoStatus,
   type VideoVendor,
 } from './video.ts';
 
+const HOUR_MS = 60 * 60_000;
 const LABEL_IMAGE = fileURLToPath(new URL('../assets/simulated-label.png', import.meta.url));
 
-/** 768P 的画面。官方没有写明具体像素，按短边 768 取偶数。 */
-const SIZES: Record<AspectRatio, { width: number; height: number }> = {
-  '16:9': { width: 1366, height: 768 },
-  '9:16': { width: 768, height: 1366 },
-};
+/** 画面的短边和长边。768P 官方没有写明具体像素，按短边 768 取偶数。 */
+const SIDES: Record<string, [number, number]> = { '768P': [768, 1366], '1080p': [1080, 1920] };
 
 const BACKGROUNDS = ['0x24303a', '0x3a2a24', '0x2a3a28', '0x352640', '0x3a3520', '0x1f3a3a'];
 
@@ -36,6 +35,8 @@ const LONG_QUEUE_STEPS = 20;
 const BROKEN_DOWNLOADS = 3;
 
 interface VideoPayload {
+  /** 早期的记录没有，都是 MiniMax H3。 */
+  model?: string;
   jobId: string;
   prompt: string;
   durationSeconds: number;
@@ -51,11 +52,17 @@ export interface SimulatedOptions {
   stepMs: number;
 }
 
+const DEFAULT_MODEL = findVideoModel(DEFAULT_VIDEO_MODEL_ID) as VideoModel;
+
 /**
  * 模拟的视频供应商：按官方文档的规则接收、排队、生成和返回，不联网，也不花钱。
  * 收到的请求记在 simulated_requests 里，和真的供应商一样，不受我们的进程重启影响。
  */
-export function createSimulatedVideoVendor({ db, media, stepMs }: SimulatedOptions): VideoVendor {
+export function createSimulatedVideoVendor(
+  { db, media, stepMs }: SimulatedOptions,
+  { model, label, capabilities, canCancel, resolution }: VideoModel = DEFAULT_MODEL,
+  mode: VideoMode = 'realtime',
+): VideoVendor {
   const find = async (id: string) => {
     const row = await db
       .selectFrom('simulated_requests')
@@ -66,16 +73,23 @@ export function createSimulatedVideoVendor({ db, media, stepMs }: SimulatedOptio
       .executeTakeFirst();
     return row && { ...row, payload: row.payload as VideoPayload, age_ms: Number(row.age_ms) };
   };
+  const findByJob = (jobId: string) =>
+    db
+      .selectFrom('simulated_requests')
+      .select('id')
+      .where('kind', '=', 'video')
+      .where(sql<string>`payload->>'jobId'`, '=', jobId)
+      .executeTakeFirst();
   const queueMs = (scenario: Scenario) =>
     scenario === 'long_queue' ? stepMs * LONG_QUEUE_STEPS : stepMs;
 
   return {
-    model: VIDEO_MODEL.model,
+    model,
     simulated: true,
     pollIntervalMs: Math.min(2000, stepMs),
+    ...(mode === 'batch' ? { repeatable: { forMs: HOUR_MS, account: 'simulated' } } : {}),
 
     async submit({ scenario, files, ...request }) {
-      const { label, capabilities } = VIDEO_MODEL;
       const problems = checkMaterials(label, capabilities, files);
       const { durationSeconds, prompt } = request;
       if (
@@ -88,16 +102,22 @@ export function createSimulatedVideoVendor({ db, media, stepMs }: SimulatedOptio
       }
       if (problems.length > 0) throw new RejectedError(`参数错误（2013）：${problems.join('；')}`);
 
+      // 批量和真的一样：同一个任务重复提交只算一次。
+      const expiry = mode === 'batch' ? { expiresAt: new Date(Date.now() + 72 * HOUR_MS) } : {};
+      const before = mode === 'batch' && (await findByJob(request.jobId));
+      if (before) return { providerJobId: before.id, ...expiry };
+
       const id = `sim-${randomUUID()}`;
       const of = (role: string) => files.filter((file) => file.role === role);
       const payload: VideoPayload = {
         ...request,
+        model,
         images: of('reference_image').map((file) => file.mediaId),
         audio: of('reference_audio')[0]?.mediaId ?? null,
       };
       await receive(db, { id, kind: 'video', scenario: scenario as Scenario, payload });
       if (scenario === 'submit_timeout') await neverAnswer(stepMs);
-      return { providerJobId: id };
+      return { providerJobId: id, ...expiry };
     },
 
     async query(id): Promise<VideoStatus> {
@@ -134,6 +154,7 @@ export function createSimulatedVideoVendor({ db, media, stepMs }: SimulatedOptio
     },
 
     async cancel(id) {
+      if (!canCancel) throw new RejectedError(`${label} 提交之后不能取消`);
       const request = await find(id);
       if (!request || request.age_ms >= queueMs(request.scenario)) {
         throw new RejectedError('已经开始生成，不能取消');
@@ -164,7 +185,7 @@ export function createSimulatedVideoVendor({ db, media, stepMs }: SimulatedOptio
       const slowMs = request.scenario === 'slow_download' ? stepMs : 0;
       // 断开时没有报错，也没有说总大小，只有检查内容才能发现。
       const truncated = request.scenario === 'download_truncated' && downloads === 1;
-      const { path, size, remove } = await renderVideo(request.payload, media, signal);
+      const { path, size, remove } = await renderVideo(request.payload, resolution, media, signal);
       const end = truncated ? Math.floor(size * 0.45) : size - 1;
       return {
         content: Readable.from(readFileSlowly(path, end, slowMs, remove, signal)),
@@ -206,12 +227,13 @@ export function createSimulatedSpeechVendor({ db, media, stepMs }: SimulatedOpti
  */
 export async function listSimulatedVideos(
   db: Kysely<Database>,
-  { from, to }: { from: Date; to: Date },
+  { model, from, to }: { model: string; from: Date; to: Date },
 ): Promise<VendorClue[]> {
   const rows = await db
     .selectFrom('simulated_requests')
     .select(['id', 'received_at', 'payload'])
     .where('kind', '=', 'video')
+    .where(sql<string>`coalesce(payload->>'model', ${DEFAULT_MODEL.model})`, '=', model)
     .where('received_at', '>=', from)
     .where('received_at', '<=', to)
     .orderBy('received_at')
@@ -247,10 +269,12 @@ async function neverAnswer(stepMs: number): Promise<never> {
 /** 深色背景上放第一张参考图和“模拟画面”的字样，底部有进度块，声音就是送来的整段配音。 */
 async function renderVideo(
   { jobId, durationSeconds, aspectRatio, images, audio }: VideoPayload,
+  resolution: string,
   media: MediaStore,
   signal: AbortSignal,
 ): Promise<{ path: string; size: number; remove: () => Promise<void> }> {
-  const { width, height } = SIZES[aspectRatio];
+  const [short, long] = SIDES[resolution] ?? [768, 1366];
+  const [width, height] = aspectRatio === '16:9' ? [long, short] : [short, long];
   const local = (id: string) => ['-protocol_whitelist', 'file', '-i', media.localPath(id)];
   const picture = images[0];
   // 每个任务一种底色，并排比较时分得清。

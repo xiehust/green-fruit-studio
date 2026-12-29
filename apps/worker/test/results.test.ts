@@ -14,6 +14,7 @@ import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { waitForJob } from '../../../test/support/worker.ts';
 import { cleanMedia } from '../../api/src/clean-media.ts';
 import { expectRecordsHaveFiles, mediaFiles, settingsClient } from '../../api/test/support.ts';
+import { onlyVendors } from '../src/vendors.ts';
 import { runWorker } from '../src/worker.ts';
 
 /**
@@ -53,7 +54,8 @@ function start(changes: Changes = {}) {
     {
       db: changes.db ?? db,
       media: { ...media, ...changes.media?.(media) },
-      video: { ...video, ...changes.video?.(video) },
+      openVideo: onlyVendors({ ...video, ...changes.video?.(video) }),
+      retryMs: 50,
       speech: { ...speech, ...changes.speech?.(speech) },
     },
     pool,

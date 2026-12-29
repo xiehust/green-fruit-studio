@@ -6,8 +6,9 @@ import {
   type Origin,
   type SegmentSnapshot,
   type SpeechInput,
-  VIDEO_MODEL,
   type VideoInput,
+  type VideoModel,
+  videoModelOf,
   withoutSettled,
 } from '@green-fruit/models';
 import {
@@ -46,6 +47,9 @@ export async function readCandidates(
     .select([
       'jobs.id',
       'jobs.input',
+      'jobs.model',
+      'jobs.model_label',
+      'jobs.video_mode',
       'jobs.simulated',
       'jobs.cost_cents',
       'jobs.created_at',
@@ -68,13 +72,14 @@ export async function readCandidates(
   const voices = await readVoices(db, snapshots);
   const acceptances = await readAcceptances(db, [...inputs.keys()]);
   const { snapshot, location, looks } = content;
-  const now: ComparedSegment = {
+  // 会带上哪几张参考图因模型而异，所以按候选自己的模型比较。只换模型不算过期。
+  const nowFor = (model: VideoModel): ComparedSegment => ({
     segment: snapshot,
     location,
     looks,
-    imageIds: imagesOf(VIDEO_MODEL.prepare(snapshot).request.materials),
+    imageIds: imagesOf(model.prepare(snapshot).request.materials),
     speech: content.speech,
-  };
+  });
 
   const candidates = rows.map((row): Candidate => {
     const { snapshot: then, request } = inputs.get(row.id) as VideoInput;
@@ -98,10 +103,15 @@ export async function readCandidates(
         ),
       ),
     };
+    const model = videoModelOf(row);
+    const now = nowFor(model ?? content.videoModel);
     const changes = compareSegments(before, now);
     detected.set(row.id, changes);
     return {
       jobId: row.id,
+      modelLabel: row.model_label,
+      mode: row.video_mode ?? 'realtime',
+      upscale: model?.upscale ?? null,
       result: {
         mediaId: row.media_id,
         contentType: row.content_type,

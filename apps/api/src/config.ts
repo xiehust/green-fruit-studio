@@ -1,6 +1,6 @@
 import { postgresConfigFromEnv } from '@green-fruit/db';
 import { mediaDirectoryFromEnv } from '@green-fruit/media';
-import { type TextRuntime, textRuntimeFromEnv } from '@green-fruit/models/text';
+import { type ModelRuntime, modelRuntimeFromEnv } from '@green-fruit/models/sand-ai';
 import { z } from 'zod';
 import { parseTrustedProxies } from './proxy.ts';
 
@@ -24,8 +24,8 @@ export interface AppConfig {
   appOrigin: string;
   /** 可信的反向代理地址。空数组表示不相信任何转发头。 */
   trustedProxies: string[];
-  /** 文字模型的主密钥和放行的地址。 */
-  text: TextRuntime;
+  /** 真实模型的主密钥和放行的地址。 */
+  models: ModelRuntime;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
@@ -53,7 +53,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     sessionSecret: SESSION_SECRET,
     appOrigin: origin.origin,
     trustedProxies,
-    text: textRuntimeFromEnv(env),
+    models: modelRuntimeFromEnv(env),
   };
   return {
     host: HOST,

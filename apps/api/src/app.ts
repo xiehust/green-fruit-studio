@@ -21,6 +21,7 @@ import { referenceRoutes } from './routes/references.ts';
 import { sessionRoutes } from './routes/session.ts';
 import { settingRoutes } from './routes/settings.ts';
 import { shotRoutes } from './routes/shots.ts';
+import { videoModelRoutes } from './routes/video-models.ts';
 import { workRoutes } from './routes/works.ts';
 import { createSessionStore } from './session-store.ts';
 
@@ -44,6 +45,7 @@ export interface AppOptions {
 
 export async function buildApp({ pool, media, config, webRoot, logStream }: AppOptions) {
   const db = createDatabase(pool);
+  const runtime = config.models;
   const https = config.appOrigin.startsWith('https:');
 
   const logger: FastifyServerOptions['logger'] = {
@@ -110,14 +112,15 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
   });
   sessionRoutes(app, { db, pool, appOrigin: config.appOrigin });
   memberRoutes(app, { db });
-  workRoutes(app, { db });
+  workRoutes(app, { db, runtime });
+  videoModelRoutes(app, { db, runtime });
   settingRoutes(app, { db });
   referenceRoutes(app, { db, media });
   episodeRoutes(app, { db });
-  shotRoutes(app, { db });
-  jobRoutes(app, { db, media });
-  candidateRoutes(app, { db });
-  providerRoutes(app, { db, runtime: config.text });
+  shotRoutes(app, { db, runtime });
+  jobRoutes(app, { db, media, runtime });
+  candidateRoutes(app, { db, runtime });
+  providerRoutes(app, { db, runtime });
   mediaRoutes(app, { db, media });
   // 未知接口也要先登录，并且不会落到下面的界面文件上。
   app.all('/api/*', async () => {

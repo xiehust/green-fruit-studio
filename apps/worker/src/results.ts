@@ -6,6 +6,7 @@ import {
   StorageFullError,
   UnsuitableMediaError,
 } from '@green-fruit/media';
+import { NeedsPersonError } from '@green-fruit/models';
 import type { JobKind } from '@green-fruit/shared';
 import { type Context, type JobRow, messageOf, persist } from './context.ts';
 
@@ -15,8 +16,8 @@ const MAX_BACKOFF_MS = 60_000;
 /** 只防止意外写满磁盘，15 秒的 2K 视频远小于它。 */
 const MAX_BYTES = 2 * 1024 ** 3;
 
-export const backoff = ({ video }: Context, attempts: number) =>
-  Math.min(MAX_BACKOFF_MS, video.pollIntervalMs * 2 ** Math.min(attempts, 10));
+export const backoff = ({ retryMs }: Pick<Context, 'retryMs'>, attempts: number) =>
+  Math.min(MAX_BACKOFF_MS, retryMs * 2 ** Math.min(attempts, 10));
 
 /** 一份已经付了钱的结果从哪里来。 */
 export interface ResultSource {
@@ -62,7 +63,8 @@ export async function saveResult(
     if (signal.aborted && !written) throw error;
     if (written) await keep(context, job, mediaId, messageOf(error));
     const reason = messageOf(error);
-    if (job.attempts + 1 >= MAX_ATTEMPTS || error instanceof StorageFullError) {
+    const needsPerson = error instanceof StorageFullError || error instanceof NeedsPersonError;
+    if (job.attempts + 1 >= MAX_ATTEMPTS || needsPerson) {
       await transitions.failDownload(db, job, reason);
       return;
     }

@@ -10,6 +10,7 @@ import type { Job } from '@green-fruit/shared';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { mediaFiles, settingsClient } from '../../api/test/support.ts';
+import { onlyVendors } from '../src/vendors.ts';
 import { runWorker } from '../src/worker.ts';
 
 /**
@@ -46,7 +47,8 @@ function start(video: Partial<VideoVendor>) {
     {
       db,
       media,
-      video: { ...createSimulatedVideoVendor(options), ...video },
+      openVideo: onlyVendors({ ...createSimulatedVideoVendor(options), ...video }),
+      retryMs: 50,
       speech: createSimulatedSpeechVendor(options),
     },
     pool,
