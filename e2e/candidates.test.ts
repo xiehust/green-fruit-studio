@@ -1,5 +1,14 @@
 import { expect, type Page, test } from '@playwright/test';
-import { choose, listedShot, openReadyShot, openStep, openTab, save, shotList } from './support.ts';
+import {
+  choose,
+  fillBudget,
+  listedShot,
+  openReadyShot,
+  openStep,
+  openTab,
+  save,
+  shotList,
+} from './support.ts';
 
 const SLOW = { timeout: 30_000 };
 const candidate = (page: Page, number: number) =>
@@ -215,12 +224,12 @@ test('过期后的引导：没有预算时指向作品设置；有新候选、�
   await expect(step).toContainText('按现在的内容再生成一个候选');
 
   await setBudget('');
-  await expect(step).toContainText('还没有设置预算上限，设好之后才能生成');
-  await expect(step.getByRole('button')).toHaveCount(0);
-  await step.getByRole('link', { name: '去作品设置里填写' }).click();
-  await expect(page.getByLabel(/^预算上限（元，/)).toBeVisible();
-  await page.goto(shotPage);
-  await setBudget('300');
+  await expect(step).toContainText('还没有设置预算上限，在“生成视频”那里填好就能生成');
+  await step.getByRole('button', { name: '去生成视频' }).click();
+  const making = page.getByRole('region', { name: '生成视频' });
+  await expect(making.getByLabel('预算上限（元）')).toBeInViewport();
+  await fillBudget(making, '300');
+  await expect(step).toContainText('按现在的内容再生成一个候选');
 
   const scenario = page.getByRole('region', { name: '生成视频' }).getByLabel('模拟哪种情况');
   await choose(scenario, '提交超时，但其实已经收到');

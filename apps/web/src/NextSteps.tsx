@@ -1,5 +1,4 @@
 import type { Candidate, Job, ShotJobs } from '@green-fruit/shared';
-import { Link } from 'react-router';
 import { summarizeChanges } from './FreshnessNotice.tsx';
 import { JumpButton } from './JumpButton.tsx';
 import { Badge } from './ui/Badge.tsx';
@@ -22,7 +21,6 @@ export function NextSteps({
   generating,
   paused,
   unsettled,
-  workId,
 }: {
   jobs: ShotJobs;
   generating: boolean;
@@ -30,7 +28,6 @@ export function NextSteps({
   paused: Job | undefined;
   /** 上一次生成还等人处理，先处理它，免得付两次钱。 */
   unsettled: Job | undefined;
-  workId: string;
 }) {
   const { candidates, selection, lines, budget } = jobs;
   const expired = expiredCandidate(jobs);
@@ -69,10 +66,10 @@ export function NextSteps({
             how: generating
               ? '正在生成，好了会多一个候选'
               : noBudget
-                ? '还没有设置预算上限，设好之后才能生成'
+                ? '还没有设置预算上限，在“生成视频”那里填好就能生成'
                 : '按现在的内容再生成一个候选',
-            // 正在生成时等着就行；没有预算时过去也不能点。
-            to: generating || noBudget ? '' : 'generate',
+            // 正在生成时等着就行。没有预算的，过去当场就能填。
+            to: generating ? '' : 'generate',
             done: fresh !== undefined,
           },
     {
@@ -110,9 +107,6 @@ export function NextSteps({
               <span className={index === current ? '' : 'muted'}>{how}</span>
             )}
             {index === current && to && <JumpButton to={to}>去{what}</JumpButton>}
-            {index === current && what === '生成视频' && noBudget && !generating && (
-              <Link to={`/works/${workId}`}>去作品设置里填写</Link>
-            )}
           </li>
         ))}
       </ol>

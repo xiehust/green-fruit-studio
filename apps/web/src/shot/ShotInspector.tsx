@@ -211,7 +211,6 @@ function GenerateTab() {
         generating={running.length > 0}
         paused={paused[0]}
         unsettled={unsettled}
-        workId={shot.work.id}
       />
       <GeneratePanel
         segmentId={shot.segment.id}
