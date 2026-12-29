@@ -1,13 +1,20 @@
 import type { Database, WorksTable } from '@green-fruit/db';
 import { DEFAULT_VIDEO_MODEL_ID } from '@green-fruit/models';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
-import { newWorkInputSchema, type Work, workChangesSchema } from '@green-fruit/shared';
+import {
+  newWorkInputSchema,
+  type Work,
+  type WorkListItem,
+  type WorkSummary,
+  workChangesSchema,
+} from '@green-fruit/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { type Kysely, type Selectable, sql } from 'kysely';
 import { z } from 'zod';
 import { currentUser } from '../access.ts';
 import { ApiError } from '../errors.ts';
 import { requireVideoModel } from '../video-models.ts';
+import { readWorkSummary } from '../work-summary.ts';
 
 const paramsSchema = z.object({ id: z.uuid() });
 
@@ -44,9 +51,21 @@ export function workRoutes(
     return toWork(row);
   };
 
-  app.get('/api/works', async (): Promise<Work[]> => {
+  app.get('/api/works', async (): Promise<WorkListItem[]> => {
     const rows = await db.selectFrom('works').selectAll().orderBy('updated_at', 'desc').execute();
-    return rows.map(toWork);
+    const covers = await db
+      .selectFrom('approved_reference_images as image')
+      .innerJoin('approved_references as approved', 'approved.id', 'image.approved_id')
+      .distinctOn('approved.work_id')
+      .select(['approved.work_id', 'image.media_id'])
+      .where('image.purpose', '=', 'wide')
+      .orderBy('approved.work_id')
+      .orderBy('approved.created_at', 'desc')
+      .execute();
+    return rows.map((row) => ({
+      ...toWork(row),
+      coverId: covers.find((cover) => cover.work_id === row.id)?.media_id ?? null,
+    }));
   });
 
   app.post('/api/works', async (request, reply): Promise<Work> => {
@@ -88,6 +107,10 @@ export function workRoutes(
 
   app.get('/api/works/:id', async (request): Promise<Work> => {
     return findWork(paramsSchema.parse(request.params).id);
+  });
+
+  app.get('/api/works/:id/summary', async (request): Promise<WorkSummary> => {
+    return readWorkSummary(db, paramsSchema.parse(request.params).id);
   });
 
   app.patch('/api/works/:id', async (request): Promise<Work> => {

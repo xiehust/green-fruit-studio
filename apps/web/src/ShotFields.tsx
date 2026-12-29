@@ -15,6 +15,12 @@ import {
   type ShotTextField,
   seconds,
 } from '@green-fruit/shared';
+import { ArrowDown, ArrowUp, Plus, Trash2, X } from 'lucide-react';
+import { ImageThumb } from './MediaPlayer.tsx';
+import { Button, IconButton } from './ui/Button.tsx';
+import { Switch, TextArea, TextField } from './ui/Field.tsx';
+import { Menu, MenuItem } from './ui/Menu.tsx';
+import { Select } from './ui/Select.tsx';
 
 export interface ShotForm extends Record<ShotTextField, string> {
   durationSeconds: string;
@@ -103,59 +109,47 @@ interface Props {
   onChange: (form: ShotForm) => void;
 }
 
+const UNSET = { value: '', label: '不指定' };
+
 /** 常用的几项。 */
 export function MainFields({ form, onChange }: Props) {
   return (
     <>
-      <div className="columns">
-        <label>
-          时长（秒）
-          <input
-            value={form.durationSeconds}
-            onChange={(event) => onChange({ ...form, durationSeconds: event.target.value })}
-            inputMode="decimal"
-            required
-          />
-        </label>
-        <label>
-          景别
-          <select
-            value={form.size}
-            onChange={(event) => onChange({ ...form, size: event.target.value })}
-          >
-            <option value="">不指定</option>
-            {SHOT_SIZES.map((size) => (
-              <option key={size} value={size}>
-                {SHOT_SIZE_LABELS[size]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          运镜
-          <select
-            value={form.cameraMove}
-            onChange={(event) => onChange({ ...form, cameraMove: event.target.value })}
-          >
-            <option value="">不指定</option>
-            {CAMERA_MOVES.map((move) => (
-              <option key={move} value={move}>
-                {CAMERA_MOVE_LABELS[move]}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <label>
-        {SHOT_TEXT_LABELS.action}
-        <textarea
-          value={form.action}
-          onChange={(event) => onChange({ ...form, action: event.target.value })}
-          maxLength={SHOT_ACTION_MAX_LENGTH}
-          rows={3}
-          placeholder="这几秒里看得见的动作，例如：阿栀缓慢抬起伞沿，看向右边的陆沉"
+      <TextArea
+        label={SHOT_TEXT_LABELS.action}
+        value={form.action}
+        onChange={(action) => onChange({ ...form, action })}
+        maxLength={SHOT_ACTION_MAX_LENGTH}
+        rows={3}
+        placeholder="这几秒里看得见的动作，例如：阿栀缓慢抬起伞沿，看向右边的陆沉"
+      />
+      <div className="columns three">
+        <Select
+          label="景别"
+          value={form.size}
+          options={[
+            UNSET,
+            ...SHOT_SIZES.map((size) => ({ value: size, label: SHOT_SIZE_LABELS[size] })),
+          ]}
+          onChange={(size) => onChange({ ...form, size })}
         />
-      </label>
+        <Select
+          label="运镜"
+          value={form.cameraMove}
+          options={[
+            UNSET,
+            ...CAMERA_MOVES.map((move) => ({ value: move, label: CAMERA_MOVE_LABELS[move] })),
+          ]}
+          onChange={(cameraMove) => onChange({ ...form, cameraMove })}
+        />
+        <TextField
+          label="时长（秒）"
+          value={form.durationSeconds}
+          onChange={(durationSeconds) => onChange({ ...form, durationSeconds })}
+          inputMode="decimal"
+          required
+        />
+      </div>
     </>
   );
 }
@@ -175,20 +169,22 @@ export function DetailFields({ form, onChange }: Props) {
       <summary>更多画面设置（都可以留空）</summary>
       <div className="fields">
         {DETAILS.map(({ field, placeholder }) => (
-          <label key={field}>
-            {SHOT_TEXT_LABELS[field]}
-            <input
-              value={form[field]}
-              onChange={(event) => onChange({ ...form, [field]: event.target.value })}
-              maxLength={SHOT_DETAIL_MAX_LENGTH}
-              placeholder={placeholder}
-            />
-          </label>
+          <TextField
+            key={field}
+            label={SHOT_TEXT_LABELS[field]}
+            value={form[field]}
+            onChange={(value) => onChange({ ...form, [field]: value })}
+            maxLength={SHOT_DETAIL_MAX_LENGTH}
+            placeholder={placeholder}
+          />
         ))}
       </div>
     </details>
   );
 }
+
+const lookOf = ({ characterId, lookId }: CastMember, characters: Character[]) =>
+  characters.find((one) => one.id === characterId)?.looks.find((one) => one.id === lookId);
 
 /** 出场角色和各自的造型。 */
 export function CastFields({ form, onChange, characters }: Props & { characters: Character[] }) {
@@ -201,42 +197,43 @@ export function CastFields({ form, onChange, characters }: Props & { characters:
         .map((look) => ({ characterId: character.id, lookId: look.id, status: look.status })),
     );
   return (
-    <fieldset className="stack">
+    <fieldset className="field">
       <legend>出场角色</legend>
-      {cast.length === 0 && <p className="muted">没有人出场，是空镜头。</p>}
-      {cast.map((member) => {
-        const label = castLabel(member, characters);
-        return (
-          <div key={member.characterId} className="actions">
-            <span>{label}</span>
-            <button
-              type="button"
-              aria-label={`移除${label}`}
-              onClick={() => onChange({ ...form, cast: cast.filter((one) => one !== member) })}
+      {cast.length === 0 && <p className="hint">没有人出场，是空镜头。</p>}
+      <div className="cast">
+        {cast.map((member) => {
+          const label = castLabel(member, characters);
+          return (
+            <span key={member.characterId} className="cast-member">
+              <ImageThumb imageId={lookOf(member, characters)?.imageId ?? null} />
+              {label}
+              <IconButton
+                icon={X}
+                size="small"
+                label={`移除${label}`}
+                onClick={() => onChange({ ...form, cast: cast.filter((one) => one !== member) })}
+              />
+            </span>
+          );
+        })}
+        <Menu
+          trigger={
+            <Button size="small" icon={Plus} disabled={options.length === 0}>
+              添加出场角色
+            </Button>
+          }
+        >
+          {options.map(({ characterId, lookId, status }) => (
+            <MenuItem
+              key={lookId}
+              note={status === 'none' && '还没定稿'}
+              onSelect={() => onChange({ ...form, cast: [...cast, { characterId, lookId }] })}
             >
-              移除
-            </button>
-          </div>
-        );
-      })}
-      <select
-        aria-label="添加出场角色"
-        value=""
-        onChange={(event) => {
-          const added = options.find((option) => option.lookId === event.target.value);
-          if (!added) return;
-          const { characterId, lookId } = added;
-          onChange({ ...form, cast: [...cast, { characterId, lookId }] });
-        }}
-      >
-        <option value="">添加角色和造型…</option>
-        {options.map((option) => (
-          <option key={option.lookId} value={option.lookId}>
-            {castLabel(option, characters)}
-            {option.status === 'none' && '（还没定稿）'}
-          </option>
-        ))}
-      </select>
+              {castLabel({ characterId, lookId }, characters)}
+            </MenuItem>
+          ))}
+        </Menu>
+      </div>
     </fieldset>
   );
 }
@@ -265,68 +262,76 @@ export function LineFields({ form, onChange, characters }: Props & { characters:
   const speaker = nextSpeaker(form) ?? characters[0]?.id;
 
   return (
-    <fieldset className="stack">
+    <fieldset className="field">
       <legend>台词</legend>
-      {lines.map((line, index) => (
-        <fieldset key={line.id} className="line" aria-label={`第 ${index + 1} 句台词`}>
-          <div className="columns">
-            <label>
-              说话的角色
-              <select
-                value={line.characterId}
-                onChange={(event) => edit(index, { characterId: event.target.value })}
-              >
-                {characters.map((character) => (
-                  <option key={character.id} value={character.id}>
-                    {character.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              语气
-              <input
-                value={line.tone}
-                onChange={(event) => edit(index, { tone: event.target.value })}
-                maxLength={LINE_TONE_MAX_LENGTH}
-                placeholder="例如：克制，压低声音"
-              />
-            </label>
-          </div>
-          <label>
-            台词原文
-            <input
+      <div className="lines">
+        {lines.map((line, index) => (
+          <fieldset key={line.id} className="line" aria-label={`第 ${index + 1} 句台词`}>
+            <TextArea
+              label="台词原文"
               value={line.text}
-              onChange={(event) => edit(index, { text: event.target.value })}
+              // 一句台词不能换行，粘贴进来的换行当作空格。
+              onChange={(text) => edit(index, { text: text.replaceAll(/[\r\n]+/g, ' ') })}
+              // 台词长了会折行显示，但回车仍然是保存。
+              onKeyDown={(event) => {
+                if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+                event.preventDefault();
+                event.currentTarget.form?.requestSubmit();
+              }}
               maxLength={LINE_TEXT_MAX_LENGTH}
+              rows={1}
               required
             />
-          </label>
-          <div className="actions">
-            <label className="choice">
-              <input
-                type="checkbox"
-                checked={line.offscreen}
-                onChange={(event) => edit(index, { offscreen: event.target.checked })}
+            <div className="columns">
+              <Select
+                label="说话的角色"
+                value={line.characterId}
+                options={characters.map(({ id, name }) => ({ value: id, label: name }))}
+                onChange={(characterId) => edit(index, { characterId })}
               />
-              画外音（不对口型）
-            </label>
-            <button type="button" disabled={index === 0} onClick={() => swap(index - 1)}>
-              上移
-            </button>
-            <button type="button" disabled={index === lines.length - 1} onClick={() => swap(index)}>
-              下移
-            </button>
-            <button type="button" onClick={() => setLines(lines.filter((one) => one !== line))}>
-              删除
-            </button>
-          </div>
-        </fieldset>
-      ))}
+              <TextField
+                label="语气"
+                value={line.tone}
+                onChange={(tone) => edit(index, { tone })}
+                maxLength={LINE_TONE_MAX_LENGTH}
+                placeholder="例如：克制"
+              />
+            </div>
+            <div className="line-footer">
+              <Switch checked={line.offscreen} onChange={(offscreen) => edit(index, { offscreen })}>
+                画外音（不对口型）
+              </Switch>
+              <div className="order-buttons">
+                <IconButton
+                  icon={ArrowUp}
+                  size="small"
+                  label={`上移第 ${index + 1} 句`}
+                  disabled={index === 0}
+                  onClick={() => swap(index - 1)}
+                />
+                <IconButton
+                  icon={ArrowDown}
+                  size="small"
+                  label={`下移第 ${index + 1} 句`}
+                  disabled={index === lines.length - 1}
+                  onClick={() => swap(index)}
+                />
+                <IconButton
+                  icon={Trash2}
+                  size="small"
+                  label={`删除第 ${index + 1} 句`}
+                  onClick={() => setLines(lines.filter((one) => one !== line))}
+                />
+              </div>
+            </div>
+          </fieldset>
+        ))}
+      </div>
       {speaker ? (
         <div>
-          <button
-            type="button"
+          <Button
+            size="small"
+            icon={Plus}
             onClick={() =>
               setLines([
                 ...lines,
@@ -341,10 +346,10 @@ export function LineFields({ form, onChange, characters }: Props & { characters:
             }
           >
             加一句台词
-          </button>
+          </Button>
         </div>
       ) : (
-        <p className="muted">这部作品还没有角色，先建好角色才能写台词。</p>
+        <p className="hint">这部作品还没有角色，先建好角色才能写台词。</p>
       )}
     </fieldset>
   );

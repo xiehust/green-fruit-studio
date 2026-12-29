@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { makeImage } from '../test/support/images.ts';
 
 const ADMIN_PASSWORD = process.env.E2E_ADMIN_PASSWORD ?? '';
@@ -38,6 +38,33 @@ export async function createWork(page: Page, name: string) {
   await expect(page.getByRole('heading', { name })).toBeVisible();
 }
 
+/** 顶栏里一集的步骤。 */
+export const openStep = (page: Page, name: '设定' | '分镜') =>
+  page.getByRole('navigation', { name: '这一集的步骤' }).getByRole('link', { name }).click();
+
+/** 点开下拉或菜单，选一项。数字表示第几项，从 0 开始。 */
+export async function choose(control: Locator, option: string | number) {
+  await control.click();
+  const items = control.page().getByRole('option').or(control.page().getByRole('menuitem'));
+  const item =
+    typeof option === 'number'
+      ? items.nth(option)
+      : items.filter({ hasText: new RegExp(`^${option}(：|还没定稿|$)`) });
+  await item.click();
+  // 收起之后再做下一步，弹出层才不会挡住别处。
+  await expect(items).toHaveCount(0);
+}
+
+/** 弹出的确认框：核对问的是什么，再点一个按钮。返回问题的全部文字。 */
+export async function answer(page: Page, question: string, button: string) {
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText(question);
+  const text = await dialog.innerText();
+  await dialog.getByRole('button', { name: button, exact: true }).click();
+  await expect(dialog).toBeHidden();
+  return text;
+}
+
 /** 填好名称和描述并新建，停在新建好的那一页。 */
 export async function createItem(page: Page, link: string, name: string, description: string) {
   await page.getByRole('link', { name: link }).click();
@@ -71,7 +98,7 @@ export async function uploadImage(page: Page, button: string, color = '#3f7a28')
 /** 从作品页进入角色和地点，建好一个角色和它的造型，停在造型页。 */
 export async function createLook(page: Page, work: string) {
   await createWork(page, work);
-  await page.getByRole('link', { name: '角色和地点' }).click();
+  await openStep(page, '设定');
   await createItem(page, '新建角色', '阿栀', '黑色长发，左眼下有一颗痣');
   await createItem(page, '新建造型', '校服', '白衬衫，袖口挽起');
 }

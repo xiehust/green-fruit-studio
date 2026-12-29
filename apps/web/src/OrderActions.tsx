@@ -1,4 +1,8 @@
+import { ArrowDown, ArrowUp, Trash2 } from 'lucide-react';
 import { api } from './api.ts';
+import { Problem } from './Problems.tsx';
+import { IconButton } from './ui/Button.tsx';
+import { useConfirm } from './ui/Dialog.tsx';
 import { ignoreNotFound, useAction } from './useAction.ts';
 
 /** 一集、一场或一个镜头的上移、下移和删除。 */
@@ -21,46 +25,51 @@ export function OrderActions({
   onChanged: () => Promise<void>;
 }) {
   const { run, busy, problem } = useAction();
+  const confirm = useConfirm();
   const move = (after: string | null) =>
     run('移动', async () => {
       await api('POST', `${url}/move`, { body: { after } });
       await onChanged();
     });
-  function remove() {
-    if (!window.confirm(`删除${name}？${warning}`)) return;
-    void run('删除', async () => {
+  async function remove() {
+    const confirmed = await confirm({
+      title: `删除${name}？`,
+      body: warning,
+      confirm: '删除',
+      danger: true,
+    });
+    if (!confirmed) return;
+    await run('删除', async () => {
       await api('DELETE', url).catch(ignoreNotFound);
       await onChanged();
     });
   }
   return (
-    <>
-      <div className="actions small">
-        <button
-          type="button"
-          aria-label={`上移${name}`}
+    <div className="order">
+      <div className="order-buttons">
+        <IconButton
+          icon={ArrowUp}
+          size="small"
+          label={`上移${name}`}
           disabled={busy || index === 0}
           onClick={() => void move(siblings[index - 2] ?? null)}
-        >
-          ↑
-        </button>
-        <button
-          type="button"
-          aria-label={`下移${name}`}
+        />
+        <IconButton
+          icon={ArrowDown}
+          size="small"
+          label={`下移${name}`}
           disabled={busy || index === siblings.length - 1}
           onClick={() => void move(siblings[index + 1] ?? null)}
-        >
-          ↓
-        </button>
-        <button type="button" aria-label={`删除${name}`} disabled={busy} onClick={remove}>
-          删除
-        </button>
+        />
+        <IconButton
+          icon={Trash2}
+          size="small"
+          label={`删除${name}`}
+          disabled={busy}
+          onClick={() => void remove()}
+        />
       </div>
-      {problem && (
-        <p className="notice error" role="alert">
-          {problem}
-        </p>
-      )}
-    </>
+      <Problem text={problem} />
+    </div>
   );
 }

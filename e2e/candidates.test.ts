@@ -1,5 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
-import { openReadyShot, save } from './support.ts';
+import { choose, openReadyShot, openStep, save } from './support.ts';
 
 const SLOW = { timeout: 30_000 };
 const candidate = (page: Page, number: number) =>
@@ -20,13 +20,13 @@ test('确认改动不影响后不再提示，再改又提示；取消选用后�
   await first.getByRole('button', { name: '没影响，继续用' }).click();
   await expect(first).toContainText('生成后改动过（动作改了），admin 确认不影响');
   await expect(first).not.toContainText('可能过期');
-  await page.getByLabel('景别').selectOption('特写');
+  await choose(page.getByLabel('景别'), '特写');
   await save(page);
   // 只说确认之后又改了什么，不把看过的再说一遍。
   await expect(first).toContainText('可能过期：admin 上次确认不影响之后，又改了：景别改了');
   await expect(first).not.toContainText('又改了：景别改了；动作改了');
 
-  await page.getByLabel('景别').selectOption('不指定');
+  await choose(page.getByLabel('景别'), '不指定');
   await page.getByLabel('动作').fill('抬起伞沿');
   await save(page);
   await expect(first.locator('.badge')).toHaveText(['已选用']);
@@ -170,10 +170,10 @@ test('改了台词，先确认视频、再确认配音：视频不会又变成�
   await save(page);
   const step = next.locator('[aria-current=step]');
   await expect(step).toContainText('生成视频');
-  await page
-    .getByRole('region', { name: '生成视频' })
-    .getByLabel('模拟哪种情况')
-    .selectOption('排队很久');
+  await choose(
+    page.getByRole('region', { name: '生成视频' }).getByLabel('模拟哪种情况'),
+    '排队很久',
+  );
   await page.getByRole('button', { name: /^生成视频，/ }).click();
   await expect(step).toContainText('正在生成');
   await expect(step.getByRole('button')).toHaveCount(0);
@@ -212,10 +212,10 @@ test('过期后的引导：没有预算时指向作品设置；有新候选、�
   await setBudget('300');
 
   const scenario = page.getByRole('region', { name: '生成视频' }).getByLabel('模拟哪种情况');
-  await scenario.selectOption('提交超时，但其实已经收到');
+  await choose(scenario, '提交超时，但其实已经收到');
   await page.getByRole('button', { name: /^生成视频，/ }).click();
   await expect(step).toContainText('处理上一次生成', SLOW);
-  await scenario.selectOption('成功');
+  await choose(scenario, '成功');
   await generate(page, 2);
   await expect(step).toContainText('看过候选 2，满意就选用它');
   await expect(next.getByRole('listitem').filter({ hasText: '已完成' })).toHaveText(/^生成视频/);
@@ -229,7 +229,7 @@ test('集页的“有任务等你处理”直接到那一个；没有预算时�
 }) => {
   await openReadyShot(page, { name: '早点提醒', budgetYuan: '10' });
   const video = page.getByRole('region', { name: '生成视频' });
-  await video.getByLabel('模拟哪种情况').selectOption('提交超时，但其实已经收到');
+  await choose(video.getByLabel('模拟哪种情况'), '提交超时，但其实已经收到');
   await video.getByRole('button', { name: /^生成视频，/ }).click();
   const records = page.getByRole('region', { name: '这个镜头的生成记录' });
   await expect(records.locator('.badge')).toHaveText('状态不明', SLOW);
@@ -252,7 +252,7 @@ test('集页的“有任务等你处理”直接到那一个；没有预算时�
   await page.getByRole('link', { name: '去作品设置里填写' }).click();
   await expect(page.getByLabel(/预算上限/)).toBeVisible();
 
-  await page.getByRole('link', { name: '角色和地点' }).click();
+  await openStep(page, '设定');
   await page.getByRole('link', { name: '旧站台' }).click();
   await page.getByLabel('描述').fill('着火了');
   await save(page);
