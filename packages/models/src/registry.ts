@@ -31,7 +31,7 @@ export const VIDEO_MODELS: readonly VideoModel[] = [
 export const videoModelId = ({ model, simulated: isSimulated }: VendorIdentity) =>
   isSimulated ? `simulated:${model}` : model;
 
-/** 新作品用的视频模型，不花钱。 */
+/** 主人还没有另选时，新作品用的视频模型，不花钱。 */
 export const DEFAULT_VIDEO_MODEL_ID = videoModelId({ model: MINIMAX_H3.model, simulated: true });
 
 export const findVideoModel = (id: string): VideoModel | undefined =>

@@ -1,4 +1,5 @@
 import type { BatchReason, HomeTodo, WorkPosition } from '@green-fruit/shared';
+import type { ModelKind } from './models/kinds.ts';
 
 /** 一集的画布，可以直接选中一个镜头。 */
 export const canvasPath = (episodeId: string, shotId?: string) =>
@@ -13,9 +14,8 @@ export const episodeShotsPath = (episodeId: string) => `/episodes/${episodeId}/s
 export const scriptPath = (workId: string, scriptEpisodeId?: string | null) =>
   `/works/${workId}/script${scriptEpisodeId ? `?episode=${scriptEpisodeId}` : ''}`;
 
-/** 去设置文字模型，设置好之后能回到剧本的这一集。只有管理员能打开。 */
-export const modelSettingsPath = (workId: string, scriptEpisodeId?: string | null) =>
-  `/models?from=${scriptPath(workId, scriptEpisodeId)}`;
+/** 去设置某一类模型，设置好之后能回到 from。只有管理员能打开。能回哪些页面见 returnPath。 */
+export const modelSettingsPath = (kind: ModelKind, from: string) => `/models/${kind}?from=${from}`;
 
 /** 上次停下的地方。为 null 时还没有剧本，要打开导入对话框。 */
 export function positionPath(workId: string, position: WorkPosition): string | null {
@@ -57,8 +57,8 @@ export function todoPath(todo: HomeTodo): string | null {
   }
 }
 
-/** 一次做很多镜头时，不能做的去哪里处理。 */
-export function batchReasonPath({ place, shotId }: BatchReason): string {
+/** 一次做很多镜头时，不能做的去哪里处理。from 是现在的地址，设置好模型之后回来。 */
+export function batchReasonPath({ place, shotId }: BatchReason, from: string): string {
   switch (place.kind) {
     case 'look':
       return `/looks/${place.id}`;
@@ -67,7 +67,7 @@ export function batchReasonPath({ place, shotId }: BatchReason): string {
     case 'character':
       return `/characters/${place.id}`;
     case 'models':
-      return '/models';
+      return modelSettingsPath('video', from);
     case 'job':
       return `/shots/${shotId}#job-${place.id}`;
     case 'speech':

@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { INTEGER_MAX, saveIdSchema, textSchema, versionSchema } from './text.ts';
+import type { VideoDefault, VideoModelOption } from './video-models.ts';
+import type { Work } from './works.ts';
 
 /** 文字模型的接口。 */
 export const TEXT_PROTOCOLS = ['openai', 'anthropic', 'bedrock'] as const;
@@ -62,10 +64,25 @@ export function normalizeBaseUrl(
   return url.origin + url.pathname.replace(/\/+$/, '').replace(EXTRA_PATHS[protocol], '');
 }
 
-/** 流程里需要模型的一步。每个用途有一个默认模型。 */
-export const PURPOSES = ['split_script'] as const;
+/** 流程里需要模型的一步。每个用途有一个默认模型，按要用哪一类模型分开。 */
+export const TEXT_PURPOSES = ['split_script', 'image_prompt'] as const;
+export type TextPurpose = (typeof TEXT_PURPOSES)[number];
+export const PICTURE_PURPOSES = ['look_image', 'location_image'] as const;
+export type PicturePurpose = (typeof PICTURE_PURPOSES)[number];
+export const PURPOSES = [...TEXT_PURPOSES, ...PICTURE_PURPOSES] as const;
 export type Purpose = (typeof PURPOSES)[number];
-export const PURPOSE_LABELS: Record<Purpose, string> = { split_script: '拆剧本' };
+export const isPicturePurpose = (purpose: Purpose): purpose is PicturePurpose =>
+  (PICTURE_PURPOSES as readonly string[]).includes(purpose);
+export const PURPOSE_LABELS: Record<Purpose, string> = {
+  split_script: '拆剧本',
+  image_prompt: '整理生图提示词',
+  look_image: '角色定稿图',
+  location_image: '地点定稿图',
+};
+/** 没有单独选时跟着哪个用途。没有写的就是还没选。 */
+export const PURPOSE_FOLLOWS: Partial<Record<Purpose, TextPurpose>> = {
+  image_prompt: 'split_script',
+};
 
 /** 要求模型只输出 JSON 的三种办法，从最可靠的排起。 */
 export const FORMAT_LEVELS = ['json_schema', 'json_object', 'prompt'] as const;
@@ -155,10 +172,19 @@ export type TextModelChanges = z.input<typeof textModelChangesSchema>;
 export const purposeChangesSchema = z.strictObject({
   version: versionSchema,
   saveId: saveIdSchema,
-  /** null 表示不设默认模型。 */
+  /** null 表示不单独选：拆剧本用模拟的，整理生图提示词跟着拆剧本。 */
   modelId: z.uuid().nullable(),
 });
 export type PurposeChanges = z.input<typeof purposeChangesSchema>;
+
+/** 一个图片用途用哪家的哪个图片模型。图片模型的列表写在程序里，不用另外添加，见 ImageModelOption。 */
+export const picturePurposeChangesSchema = z.strictObject({
+  version: versionSchema,
+  saveId: saveIdSchema,
+  /** null 表示用模拟的。 */
+  image: z.strictObject({ providerId: z.uuid(), modelId: z.string().min(1).max(100) }).nullable(),
+});
+export type PicturePurposeChanges = z.input<typeof picturePurposeChangesSchema>;
 
 /** 测试连接时依次核对的几件事。 */
 export const TEST_STEPS = ['connect', 'auth', 'model', 'format'] as const;
@@ -256,7 +282,10 @@ export interface Provider {
 
 export interface PurposeSettings {
   purpose: Purpose;
+  /** 文字模型的编号。图片用途不用它，总是 null。 */
   modelId: string | null;
+  /** 图片用途选的供应商和图片模型，null 是用模拟的。文字用途总是 null。 */
+  image: { providerId: string; modelId: string } | null;
   version: number;
   saveId: string;
 }
@@ -268,4 +297,31 @@ export interface ModelSettings {
   keyProblem: string | null;
   providers: Provider[];
   purposes: PurposeSettings[];
+  /** 能选的真实图片模型，跟着供应商的接口类型走。 */
+  imageModels: ImageModelOption[];
+  /** 全部视频模型，包括模拟的。 */
+  videoModels: VideoModelOption[];
+  /** 新建和导入的作品用哪个视频模型。 */
+  videoDefault: VideoDefault;
+  /** 已有的作品各自默认的视频模型，不跟着 videoDefault 变。最近改过的在前。 */
+  works: Pick<Work, 'id' | 'name' | 'videoModel' | 'videoMode'>[];
+}
+
+/** 一个图片模型：在哪种供应商下面能用，在哪里运行，多少钱。 */
+export interface ImageModelOption {
+  id: string;
+  label: string;
+  protocol: Protocol;
+  /** 用哪个区域。和供应商填的区域无关。 */
+  region: string;
+  /** 每个用途一张多少分。为 null 是做不了这一种，不能选。 */
+  cents: Record<PicturePurpose, number | null>;
+  /** 是怎么换算的，例如“0.07 美元一张，按 1 美元 = 8 元算”。 */
+  priceNote: string;
+  /** 供应商停用它的日期，例如 2027-05-09。没有公布时为 null。 */
+  retiresOn: string | null;
+  /** 已经停用，不能选。 */
+  retired: boolean;
+  /** 快停用时的提醒，可以直接显示。 */
+  notice: string | null;
 }

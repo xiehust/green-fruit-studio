@@ -41,7 +41,7 @@ const answerAs =
     if (model.includes('prompt-only') && request.level !== 'prompt') {
       return refuse(400, 'invalid_request_error');
     }
-    if (model.includes('very-slow')) return { text: READY, delayMs: 5000 };
+    if (model.includes('very-slow')) return { text: READY, delayMs: 8000 };
     if (model.includes('slow')) return { text: READY, delayMs: 1500 };
     return { text: READY };
   };

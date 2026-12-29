@@ -542,9 +542,9 @@ test('只用键盘选模型、换方式、确认并提交', async ({ page }) => 
 test('模型页：视频供应商停用之后，说明已经提交的照常完成，可以恢复', async ({ page }) => {
   // 供应商是全部用例共用的，所以停用只在页面上看，不真的停用。
   await openReadyShot(page, { name: '供应商停用' });
-  await page.getByRole('link', { name: '模型', exact: true }).click();
-  await page.getByRole('link', { name: /^Sand\.ai/ }).click();
-  await expect(page.getByRole('link', { name: /^Sand\.ai/ })).toContainText('视频，MAGI-2');
+  await page.goto('/models/video');
+  const panel = page.getByRole('region', { name: 'Sand.ai', exact: true });
+  await expect(panel).toContainText('MAGI-2');
   await page.route('**/api/model-settings', async (route) => {
     const response = await route.fetch();
     const settings = await response.json();
@@ -554,13 +554,12 @@ test('模型页：视频供应商停用之后，说明已经提交的照常完�
     await route.fulfill({ response, json: settings });
   });
   // 停用之前先问，写明还在排队的会结束。
-  await page.getByRole('button', { name: '更多操作' }).click();
-  await page.getByRole('menuitem', { name: '停用供应商' }).click();
-  await answer(page, '还在排队、没有发给供应商的会马上结束', '取消');
+  const enabled = page.getByRole('switch', { name: '启用 Sand.ai' });
+  await enabled.click();
+  await answer(page, '还在排队、没有发给供应商的视频会马上结束', '取消');
   await page.reload();
   await expect(page.getByText('停用之后不能再提交新的任务')).toBeVisible();
-  await page.getByRole('button', { name: '更多操作' }).click();
-  await expect(page.getByRole('menuitem', { name: '恢复使用' })).toBeVisible();
+  await expect(enabled).not.toBeChecked();
 });
 
 for (const color of THEMES) {
@@ -612,13 +611,13 @@ for (const color of THEMES) {
     await openWorkSettings(page, `检查真实花费 ${color}`);
     await choose(page.getByLabel('默认的视频模型'), 'MAGI-2');
     await check(page, '作品设置');
-    await page.goto('/models');
-    await page.getByRole('link', { name: /^Sand\.ai/ }).click();
+    await page.goto('/models/video');
+    await page.getByRole('link', { name: '修改连接' }).click();
     await page.getByRole('button', { name: '测试连接' }).click();
     await expect(page.getByText('密钥可以用')).toBeVisible();
     await check(page, '模型页的 Sand.ai');
     await page.getByRole('link', { name: '添加供应商' }).click();
-    await expect(page.getByRole('heading', { name: '文字模型', exact: true })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '添加视频供应商' })).toBeVisible();
     await check(page, '添加供应商');
   });
 }
