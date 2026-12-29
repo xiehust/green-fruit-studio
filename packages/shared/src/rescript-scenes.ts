@@ -186,7 +186,10 @@ export function mapScenes(input: Input): SceneMap {
     // 镜头本来就在写着这个地点和时间的场里：以前删掉又回来了，或者有两个一样的标题，认错了一个。
     const words = next[heading - 1] ?? '';
     const isThere = likenessOf(words, shot.scene) === 2;
-    if (isThere && (home === 'new' ? from === null : likenessOf(words, home) < 2)) return [];
+    // 改过的标题不算：它就是要把那一场改成这样。
+    const isKept = words === old[(oldOf.get(heading) ?? 0) - 1];
+    const isMistaken = home !== 'new' && isKept && likenessOf(words, home) < 2;
+    if (isThere && (isMistaken || (home === 'new' && from === null))) return [];
     return [{ shot, heading, from, home }];
   });
   const homeless = new Set(

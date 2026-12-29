@@ -79,7 +79,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - `shot_sources` 的段落编号按 `episodes.script_episode_id` 那份剧本算。会过期多少只在事务里真的改一遍再比较，不另算；预览和确认用同一个 `apply`。
   - 确认和撤销都先用 `lockEpisode` 锁住，锁住之后再读和核对。合成的一段要分开时，由 `rescript-write.ts` 的 `SegmentSplitter` 处理，规则和 `regroup.ts` 一样。
   - 撤销靠 `rescript-undo.ts` 存下的整行。场、段、镜头或台词的表加了换剧本会改的列时，要加进它的 `COLUMNS`；加了引用镜头、段或台词的表时，要在 `readLinks` 里记下，删掉的才接得回来；里面有花过钱的结果的，也要加进 `whyNotUndo`，它们挂在换剧本时新加的镜头、段或台词上时不能撤销。
-  - 镜头在哪一场由 `rescript-scenes.ts` 按标题算，一段里几个人的话由 `rescript-speech.ts` 按引号对。改了它们，用 `SEEDS=2000` 跑 `rescript-follow.test.ts`：全部照新的改完，要和直接照新剧本做的一样。
+  - 镜头在哪一场由 `rescript-scenes.ts` 按标题算，一段里几个人的话由 `rescript-speech.ts` 只按引号和“称呼：”对，定不下来的不猜。改了它们，用 `SEEDS=2000` 跑 `rescript-follow.test.ts`：全部照新的改完，要和直接照新剧本做的一样。
   - 比较在接口服务里直接算，写满 8000 字的一集也要在一秒左右算完：一段拆给很多镜头时只逐字比一遍，按编号查表，不在循环里找。
   - 对照页在 `apps/web/src/rescript`：决定和写过的内容确认之前只在页面上（`useDecisions`），按 `key` 记，重新读取后仍然对得上；决定过的一处变了，就要重新决定，写过的留着。新的一种差异要在 `words.ts` 和 `ChangeCard.tsx` 里写明，也加进 `collect`。
   - 只拆几段的任务 `input.only` 不为空，读整集的拆分任务时用 `isPartialSplit` 去掉它们。

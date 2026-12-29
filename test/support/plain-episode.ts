@@ -36,13 +36,14 @@ export const PLAIN_KNOWN: KnownSettings = {
 };
 const nameOf = (id: string) => PLAIN_KNOWN.characters.find((one) => one.id === id)?.name ?? id;
 
-export function plainEpisode(paragraphs: readonly string[]): {
+export function plainEpisode(all: readonly PlainParagraph[]): {
   episode: RescriptEpisode;
   known: KnownSettings;
 } {
   const scenes: RescriptEpisode['scenes'] = [];
   let number = 0;
-  for (const [index, text] of paragraphs.entries()) {
+  for (const [index, paragraph] of all.entries()) {
+    const text = plainText(paragraph);
     const heading = readStandardHeading(text);
     if (heading) {
       const { location } = heading;
@@ -51,8 +52,7 @@ export function plainEpisode(paragraphs: readonly string[]): {
       continue;
     }
     number += 1;
-    const paragraph = index + 1;
-    const { action, lines } = readPlain(text);
+    const { action, lines } = readPlain(paragraph);
     const own = lines.map((line) => ({ ...line, id: uuid() }));
     const shot: RescriptShot = {
       id: uuid(),
@@ -77,8 +77,8 @@ export function plainEpisode(paragraphs: readonly string[]): {
         offscreen: false,
       })),
       source: {
-        paragraphs: [paragraph],
-        lines: own.map(({ id, start, end }) => ({ lineId: id, paragraph, start, end })),
+        paragraphs: [index + 1],
+        lines: own.map(({ id, start, end }) => ({ lineId: id, paragraph: index + 1, start, end })),
         action,
         former: [],
       },
@@ -88,18 +88,31 @@ export function plainEpisode(paragraphs: readonly string[]): {
   return { episode: { title: '', version: 1, scenes }, known: PLAIN_KNOWN };
 }
 
-function readPlain(text: string) {
-  const plain = /^(\S{2})：([^“]+)$/.exec(text);
-  if (plain?.[1]) return { action: '', lines: [{ name: plain[1], start: 3, end: text.length }] };
-  const quoted = [...text.matchAll(/(\S{2})：“([^”]*)”/g)];
-  return {
-    action: quoted.reduce((left, [all]) => left.replace(all, ''), text),
-    lines: quoted.map(({ index, 1: name = '', 2: words = '' }) => ({
-      name,
-      start: index + 4,
-      end: index + 4 + words.length,
-    })),
-  };
+/** 一段，或者写成一句一句的，这样没有引号也知道哪些是台词。 */
+export type PlainParagraph = string | readonly string[];
+export const plainText = (one: PlainParagraph) => (typeof one === 'string' ? one : one.join(''));
+
+const SAID = /^(\S{2})：(“?)([^”]*)”?$/;
+function readPlain(paragraph: PlainParagraph) {
+  // 一整段的，引号里的都是台词；没有引号时，冒号后面都是。
+  const units =
+    typeof paragraph !== 'string'
+      ? paragraph
+      : paragraph.includes('“')
+        ? paragraph.split(/(\S{2}：“[^”]*”)/)
+        : [paragraph];
+  let at = 0;
+  let action = '';
+  const lines: { name: string; start: number; end: number }[] = [];
+  for (const unit of units) {
+    const said = SAID.exec(unit);
+    if (said) {
+      const start = at + 3 + (said[2]?.length ?? 0);
+      lines.push({ name: said[1] ?? '', start, end: start + (said[3]?.length ?? 0) });
+    } else action += unit;
+    at += unit.length;
+  }
+  return { action, lines };
 }
 
 /** 只看剧情：每场的地点和时间，每个镜头的动作和台词。空的场不算。标点不同不算。 */
@@ -136,10 +149,12 @@ export function plainParagraph(random: Random): string {
   if (chance(0.4)) return sentence(random) + sentence(random);
   return mixedUnits(random, 2 + int(3)).join('');
 }
-export const mixedUnits = (random: Random, length: number): string[] =>
-  Array.from({ length }, () =>
-    random.chance(0.6) ? `${random.pick(PEOPLE)}：“${speech(random)}”` : sentence(random),
-  );
+export const mixedUnits = (random: Random, length: number, quoted = 1): string[] =>
+  Array.from({ length }, () => {
+    if (!random.chance(0.6)) return sentence(random);
+    const [who, words] = [random.pick(PEOPLE), speech(random)];
+    return random.chance(quoted) ? `${who}：“${words}”` : `${who}：${words}`;
+  });
 export function plainScript(random: Random): string[] {
   return Array.from({ length: 1 + random.int(3) }, () => [
     plainHeading(random),

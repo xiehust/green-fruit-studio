@@ -20,13 +20,7 @@ import type {
 } from './rescript.ts';
 import { editAction } from './rescript-action.ts';
 import { isHeading, mapScenes, type PlacedShot, type SceneMap } from './rescript-scenes.ts';
-import {
-  isAllQuoted,
-  type LooseSpeech,
-  looseSpeech,
-  type PlacedLine,
-  placeLines,
-} from './rescript-speech.ts';
+import { looseSpeech, type Placed, type PlacedLine, placeLines } from './rescript-speech.ts';
 import { readHeadingParts, readStandardHeading } from './scene-heading.ts';
 import {
   asidesIn,
@@ -453,8 +447,14 @@ class Comparison {
       .flatMap((part) => part.lines.map((line) => ({ part, line })))
       .sort((a, b) => a.line.start - b.line.start);
     const lines = owned.map(({ line }) => line);
-    const places = placeLines(was, now, lines);
-    const isQuoted = isAllQuoted(was, now, lines);
+    const isNamed = (label: string) => this.people.has(label);
+    const placed = placeLines(was, now, lines, isNamed);
+    if (placed.kind === 'unsure') {
+      this.holdParagraph({ old, next, parts, was, now, owned });
+      return;
+    }
+    const { places } = placed;
+    const tail = this.readTail(was, now, lines, placed);
     for (const [index, { part, line }] of owned.entries()) {
       const place = places[index];
       if (place) part.places.set(line.lineId, place.span);
@@ -463,8 +463,14 @@ class Comparison {
     this.noteOrder(old, next, owned, places);
 
     const isExact = (label: string | null) => label !== null && this.people.has(label);
-    const isNamed = (label: string) => this.people.has(label);
-    const loose = this.findLoose({ was, now, lines, places, isQuoted, isNamed });
+    const found = this.findLoose({ was, now, lines, placed, isNamed });
+    // 冒号后面、台词之外的字原来就是叙述，改过之后也按叙述比。
+    const loose = tail
+      ? {
+          old: found.old.filter((span) => span.start < tail.old),
+          new: found.new.filter((span) => span.start < tail.next),
+        }
+      : found;
     const oldUnits = toUnits(lines, loose.old);
     const newUnits = toUnits(
       places.map((place) => place?.span ?? null),
@@ -483,10 +489,17 @@ class Comparison {
         new: leadAt(newUnits, newLeads, index),
       };
       const place = places[index] ?? null;
-      const asks = this.compareLine({ old, next, part, line, before, after, place, lead });
+      const isOpen = place !== null && !isInQuotes(now, place.span);
+      const isDoubtful =
+        (tail && !tail.isSame) ||
+        (isOpen &&
+          lines.some((one) => hasMore(before.slice(one.start, one.end), after, place.span)));
+      const problems: RescriptProblem[] = isDoubtful ? ['doubtful'] : [];
+      const asks = this.compareLine({
+        ...{ old, next, part, line, before, after, place, lead, problems },
+      });
       if (asks) asLabel.add(lead.new?.own ?? null);
     }
-    const isSure = this.askLoose({ old, next, parts, now, newUnits, newLeads, asLabel });
 
     // 台词之外的字。正好是称呼的不算，它们已经在台词里比过。
     const narrationOf = ({ text, shape }: typeof was, units: readonly Unit[], leads: Lead[]) =>
@@ -502,18 +515,167 @@ class Comparison {
           .map((span) => withQuotes(text, shape, span))
           .sort((a, b) => a.start - b.start),
       );
-    const [narration, changed] = [
-      narrationOf(was, oldUnits, oldLeads),
-      narrationOf(now, newUnits, newLeads),
-    ];
+    const narration = narrationOf(was, oldUnits, oldLeads);
+    const isSure = this.askLoose({
+      ...{ old, next, parts, now, newUnits, newLeads, asLabel },
+      hasNarration: narration !== '',
+    });
+    const changed = narrationOf(now, newUnits, newLeads);
     this.compareNarration({
       old: [old],
       next: [next],
       parts,
       before: narration,
       after: changed,
-      isMixed: !isSure || this.hasSpeech(changed, narration),
+      isMixed: !isSure || (tail && !tail.isSame) || this.hasSpeech(changed, narration),
     });
+  }
+
+  /**
+   * 没有写引号的一句话后面还有字，而且原来就是叙述。改过之后还一样，才知道这句话到哪里为止。没有这样的字
+   * 时返回 null。
+   */
+  private readTail(
+    was: Paragraph,
+    now: Paragraph,
+    lines: readonly Span[],
+    placed: Placed,
+  ): { old: number; next: number; isSame: boolean } | null {
+    const last = lines.at(-1);
+    if (placed.kind !== 'single' || !last || isInQuotes(was, last)) return null;
+    const words = wordsOf(was.text.slice(last.end));
+    if (words === '') return null;
+    const next = placed.places.at(-1)?.span.end ?? 0;
+    return { old: last.end, next, isSame: next > 0 && words === wordsOf(now.text.slice(next)) };
+  }
+
+  /** 照着改之前再看一遍结果：多带进来了别的字，或者只剩下几个字。 */
+  private isDoubtful(before: string, after: string): boolean {
+    const marks = (text: string) => (text.match(/[“”"「」『』＂：:]/g) ?? []).length;
+    const [was, now] = [wordsOf(before), wordsOf(after)];
+    const names = [...this.people.keys()].filter((name) => name !== '');
+    return (
+      marks(after) > marks(before) ||
+      names.some(
+        (name) =>
+          (now.startsWith(name) && !was.startsWith(name)) ||
+          (now.endsWith(name) && !was.endsWith(name)),
+      ) ||
+      (now.length <= 2 && was.length >= 6)
+    );
+  }
+
+  /**
+   * 一段里不止一处在说话，有一处靠符号定不下来：整段的字都不给“照新的改”。连称呼都一字不差的台词不用问，
+   * 只看先后；其余的由主人看着新旧两边自己改。
+   */
+  private holdParagraph({
+    old,
+    next,
+    parts,
+    was,
+    now,
+    owned,
+  }: {
+    old: number;
+    next: number;
+    parts: readonly Part[];
+    was: Paragraph;
+    now: Paragraph;
+    owned: readonly { part: Part; line: Span & { lineId: string } }[];
+  }) {
+    const leads = leadsOf(
+      was.text,
+      was.shape,
+      owned.map(({ line }) => line),
+    );
+    const pieces: { old: Span[]; next: Span[] } = { old: [], next: [] };
+    const places: (PlacedLine | null)[] = [];
+    let isAsked = false;
+    for (const [index, { part, line }] of owned.entries()) {
+      const lead = leads[index];
+      const whole = withQuotes(was.text, was.shape, { start: line.start, end: line.end });
+      const from = { start: lead?.start ?? whole.start, end: whole.end };
+      pieces.old.push(from);
+      const words = was.text.slice(from.start, from.end);
+      const at = now.text.indexOf(words);
+      const isOnce = (text: string) => text.indexOf(words) === text.lastIndexOf(words);
+      const isKept =
+        lead?.start !== undefined &&
+        at !== -1 &&
+        isOnce(now.text) &&
+        isOnce(was.text) &&
+        isEdge(now.text[at + words.length - 1]);
+      if (isKept) {
+        pieces.next.push({ start: at, end: at + words.length });
+        const start = at + line.start - from.start;
+        const span = { start, end: start + line.end - line.start };
+        part.places.set(line.lineId, span);
+        places.push({ span, problem: null });
+        continue;
+      }
+      places.push(null);
+      part.places.delete(line.lineId);
+      const shot = this.shot(part.shotId);
+      const current = shot.lines.find(({ id }) => id === line.lineId);
+      if (!current) {
+        this.unaffected.push({ old, next, reason: 'line_removed' });
+        continue;
+      }
+      const { id: lineId, ...before } = current;
+      isAsked = true;
+      this.add(
+        {
+          kind: 'line',
+          key: `line:${lineId}`,
+          ...{ old: [old], next: [next], shotId: shot.id, lineId, before },
+          choices: NOT_FOLLOW,
+          preset: null,
+          problems: ['mixed'],
+          after: { ...before },
+          edited: !same(before.text, was.text.slice(line.start, line.end)),
+        },
+        [part],
+      );
+    }
+    this.noteOrder(old, next, owned, places);
+    const narration = cut(was.text, pieces.old.sort(byStart));
+    const rest = cut(now.text, pieces.next.sort(byStart));
+    const isThere = sentencesOf(narration).every((one) => now.text.includes(bare(one)));
+    if (!isThere) {
+      isAsked = true;
+      this.compareNarration({
+        old: [old],
+        next: [next],
+        parts,
+        before: narration,
+        after: rest,
+        isMixed: true,
+      });
+    }
+    const [part] = parts;
+    const more = isAsked || !part || wordsOf(rest) === wordsOf(narration) ? '' : rest;
+    if (!part || more === '') return;
+    this.add(
+      {
+        kind: 'line_added',
+        key: `words:${part.shotId}:${old}:rest`,
+        old: [old],
+        next: [next],
+        choices: NOT_FOLLOW,
+        preset: null,
+        problems: ['mixed'],
+        shotId: part.shotId,
+        paragraph: next,
+        after: {
+          characterId: '',
+          text: more.replace(/\n/g, '').slice(0, LINE_TEXT_MAX_LENGTH).toWellFormed(),
+          tone: '',
+          offscreen: false,
+        },
+      },
+      [part],
+    );
   }
 
   /** 剩下的叙述里多了引号，或者多了“某人：”，说明台词没有分干净，不能写进动作。 */
@@ -587,6 +749,7 @@ class Comparison {
     after: newText,
     place,
     lead,
+    problems: extra,
   }: {
     old: number;
     next: number;
@@ -596,6 +759,8 @@ class Comparison {
     after: string;
     place: PlacedLine | null;
     lead: { old: Lead | undefined; new: Lead | undefined };
+    /** 台词改了字时要加上的。 */
+    problems: readonly RescriptProblem[];
   }): boolean {
     const shot = this.shot(part.shotId);
     const current = shot.lines.find(({ id }) => id === line.lineId);
@@ -618,6 +783,10 @@ class Comparison {
     if (!same(was, now)) after.text = now;
     if (!same(was, now) && place?.problem) problems.push(place.problem);
     if (now.length > LINE_TEXT_MAX_LENGTH) problems.push('long');
+    if (!same(was, now) && this.isDoubtful(was, now)) problems.push('doubtful');
+    else if (!same(was, now)) problems.push(...extra);
+    // 分不清的不给建议。
+    if (problems.includes('mixed')) after.text = before.text;
 
     const [oldLabel, newLabel] = [lead.old?.label ?? null, lead.new?.label ?? null];
     if (oldLabel !== newLabel) {
@@ -691,20 +860,21 @@ class Comparison {
     was,
     now,
     lines,
-    places,
-    isQuoted,
+    placed,
     isNamed,
   }: {
     was: Paragraph;
     now: Paragraph;
     lines: readonly Span[];
-    places: readonly (PlacedLine | null)[];
-    isQuoted: boolean;
+    placed: Exclude<Placed, { kind: 'unsure' }>;
     isNamed: (label: string) => boolean;
-  }): { old: LooseSpeech[]; new: (LooseSpeech & { isKnown: boolean })[] } {
+  }): { old: Span[]; new: (Span & { isKnown: boolean })[] } {
     const toSpoken = (span: Span): SpokenSpan => ({ start: span.start, end: span.end, isNamed });
-    const spoken = places.flatMap((place) => (place ? toSpoken(place.span) : [])).sort(byStart);
-    const old = looseSpeech(was, lines.map(toSpoken), isQuoted);
+    const spoken = placed.places
+      .flatMap((place) => (place ? toSpoken(place.span) : []))
+      .sort(byStart);
+    const isSure = placed.kind === 'sure';
+    const old = looseSpeech(was, lines.map(toSpoken), isSure ? placed.old : null);
     // 原来就写着冒号或引号、但没有人说的（“特写：……”），整段都算叙述。
     if (lines.length === 0 && old.length > 0) return { old: [], new: [] };
     const wordsIn = (text: string, span: Span) => withoutSpaces(text.slice(span.start, span.end));
@@ -713,7 +883,7 @@ class Comparison {
     const narration = new Set(
       sentencesOf(cut(was.text, [...lines, ...old].sort(byStart))).map((one) => wordsOf(one)),
     );
-    const found = looseSpeech(now, spoken, isQuoted).flatMap((span) => {
+    const found = looseSpeech(now, spoken, isSure ? placed.next : null).flatMap((span) => {
       const words = now.text.slice(span.start, span.end);
       const isKnown = known.has(wordsIn(now.text, span));
       const isNarration = sentencesOf(words).every((one) => narration.has(wordsOf(one)));
@@ -731,6 +901,7 @@ class Comparison {
     newUnits,
     newLeads,
     asLabel,
+    hasNarration,
   }: {
     old: number;
     next: number;
@@ -739,6 +910,8 @@ class Comparison {
     newUnits: readonly Unit[];
     newLeads: readonly Lead[];
     asLabel: Set<string | null>;
+    /** 原来这一段里有没有叙述。 */
+    hasNarration: boolean;
   }): boolean {
     let isSure = true;
     let lineId: string | undefined;
@@ -769,9 +942,12 @@ class Comparison {
       const guess = known ?? (lead.label === null ? (like?.characterId ?? '') : '');
       const isSpeakerSure = guess !== '' && (lead.own !== null || isJoined);
       const text = after.slice(unit.start, unit.end);
+      // 没有写引号的好几句，后面几句可能是改过的叙述。
+      const isBlurred =
+        hasNarration && !isInQuotes({ text: after, shape }, unit) && sentencesOf(text).length > 1;
       const problems: RescriptProblem[] = [
         ...(isSpeakerSure ? [] : (['speaker'] as const)),
-        ...(unit.isLoose ? (['mixed'] as const) : []),
+        ...(isBlurred || this.isDoubtful('', text) ? (['doubtful'] as const) : []),
         ...(asidesIn(after, shape, unit) ? (['aside'] as const) : []),
         ...(text.length > LINE_TEXT_MAX_LENGTH ? (['long'] as const) : []),
       ];
@@ -913,12 +1089,17 @@ class Comparison {
       const scene = oldHeadings.get(old);
       return scene && (scene === homes.get(0) || replaced.some((one) => one.scene === scene));
     };
+    const asked = new Set(
+      this.scenes.strays.flatMap(({ from, home }) => (home === 'new' && from ? from : [])),
+    );
     for (const old of this.deleted) {
       if (listed.has(old)) continue;
-      this.unaffected.push({ old, next: null, reason: isKept(old) ? 'no_heading' : 'no_shot' });
+      const reason = asked.has(old) ? 'heading_asked' : isKept(old) ? 'no_heading' : 'no_shot';
+      this.unaffected.push({ old, next: null, reason });
     }
     for (const { old, next, moved } of this.pairs) {
-      if (moved && !listed.has(old)) this.unaffected.push({ old, next, reason: 'no_shot' });
+      if (!moved || listed.has(old)) continue;
+      this.unaffected.push({ old, next, reason: asked.has(old) ? 'heading_asked' : 'no_shot' });
     }
   }
 
@@ -1448,20 +1629,27 @@ function leadsOf(text: string, shape: ParagraphShape, lines: readonly Span[]): L
 interface Unit extends Span {
   /** 第几句台词。不是台词的为 null。 */
   line: number | null;
-  isLoose: boolean;
   isKnown: boolean;
 }
 const toUnits = (
   lines: readonly (Span | null)[],
-  loose: readonly (LooseSpeech & { isKnown?: boolean })[],
+  loose: readonly (Span & { isKnown?: boolean })[],
 ): Unit[] =>
   [
     ...lines.flatMap((span, line) =>
-      span ? { start: span.start, end: span.end, line, isLoose: false, isKnown: true } : [],
+      span ? { start: span.start, end: span.end, line, isKnown: true } : [],
     ),
     ...loose.map((span) => ({ ...span, line: null, isKnown: span.isKnown ?? true })),
   ].sort(byStart);
 const byStart = (a: Span, b: Span) => a.start - b.start;
+
+const isInQuotes = ({ shape }: Paragraph, span: Span) =>
+  shape.quotes.some((quote) => quote.start <= span.start && span.end <= quote.end);
+/** 原来的几句都在，又多了别的：没有写引号，说不准多的是台词还是叙述。 */
+function hasMore(before: string, text: string, { start, end }: Span): boolean {
+  const [was, now] = [before, text.slice(start, end)].map((one) => sentencesOf(one).map(wordsOf));
+  return !!was && !!now && now.length > was.length && was.every((one) => now.includes(one));
+}
 
 /** 比这长的，冒号前面多半是一句叙述，不是称呼。 */
 const LABEL_MAX = 8;
