@@ -10,6 +10,7 @@ import {
 } from '@green-fruit/shared';
 import {
   CircleHelp,
+  CircleX,
   Columns3,
   DownloadCloud,
   FileCheck,
@@ -33,6 +34,8 @@ function lookOf(todo: HomeTodo): { icon: LucideIcon; tone: 'bad' | 'warn' } {
       return { icon: todo.job.status === 'unknown' ? CircleHelp : DownloadCloud, tone: 'bad' };
     case 'breakdown_failed':
       return { icon: FileWarning, tone: 'bad' };
+    case 'failed':
+      return { icon: CircleX, tone: 'bad' };
     case 'breakdown':
       return { icon: FileCheck, tone: 'warn' };
     case 'to_select':
@@ -89,15 +92,17 @@ export function Todos({
                     {todo.work.name} · {reason}
                   </span>
                 </div>
-                {path ? (
-                  <ButtonLink to={path} size="small" aria-label={label}>
-                    {action}
-                  </ButtonLink>
-                ) : (
-                  <Button size="small" aria-label={label} onClick={() => onImport(todo.work.id)}>
-                    {action}
-                  </Button>
-                )}
+                <div className="todo-actions">
+                  {path ? (
+                    <ButtonLink to={path} size="small" aria-label={label}>
+                      {action}
+                    </ButtonLink>
+                  ) : (
+                    <Button size="small" aria-label={label} onClick={() => onImport(todo.work.id)}>
+                      {action}
+                    </Button>
+                  )}
+                </div>
               </li>
             );
           })}
@@ -168,9 +173,14 @@ export function MonthSpending({ month }: { month: Home['month'] }) {
     KINDS.reduce((sum, kind) => sum + spentCents(kinds[kind]), 0);
   const [real, simulated] = [totalOf(month.real), totalOf(month.simulated)];
   return (
-    <Panel title="本月花费" aria-label="本月花费" className="side-panel">
-      {(real > 0 || simulated === 0) && (
-        <Amounts label="真实花费" kinds={month.real} total={real} />
+    <Panel
+      title="本月花费"
+      aria-label="本月花费"
+      actions={<span className="muted">按提交的时间算</span>}
+      className="side-panel"
+    >
+      {(real > 0 || month.unpriced > 0 || simulated === 0) && (
+        <Amounts label="真实花费" kinds={month.real} total={real} unpriced={month.unpriced} />
       )}
       {simulated > 0 && (
         <Amounts label={SIMULATED_NOTE} kinds={month.simulated} total={simulated} />
@@ -183,11 +193,17 @@ function Amounts({
   label,
   kinds,
   total,
+  unpriced = 0,
 }: {
   label: string;
   kinds: Record<JobKind, Spending>;
   total: number;
+  /** 没有填单价、算不出花了多少的拆剧本有几次。 */
+  unpriced?: number;
 }) {
+  // 只有没填单价的，写 0.00 元会像是免费。
+  const isUnknown = (kind: JobKind) =>
+    kind === 'breakdown' && unpriced > 0 && spentCents(kinds[kind]) === 0;
   const reserved = KINDS.reduce((sum, kind) => sum + kinds[kind].reservedCents, 0);
   return (
     <div className="month">
@@ -212,10 +228,13 @@ function Amounts({
               <span className={`month-dot kind-${kind}`} aria-hidden="true" />
               {JOB_KIND_LABELS[kind]}
             </dt>
-            <dd>{formatYuan(spentCents(kinds[kind]))}</dd>
+            <dd>{isUnknown(kind) ? '没填单价' : formatYuan(spentCents(kinds[kind]))}</dd>
           </div>
         ))}
       </dl>
+      {unpriced > 0 && (
+        <p className="muted">有 {unpriced} 次拆剧本用的模型没填单价，花费没有算进来。</p>
+      )}
       {reserved > 0 && (
         <p className="muted">其中 {formatYuan(reserved)}还在占用，等有了结果再结算。</p>
       )}

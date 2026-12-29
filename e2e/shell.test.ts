@@ -72,6 +72,14 @@ test('打开时一直下载不下来，就写明并能刷新，不会不停地�
   await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible();
 });
 
+test('样式一直下载不下来，界面照样能用，也写明为什么', async ({ page }) => {
+  await page.route('**/assets/index-*.css', (route) => route.abort());
+  await page.goto('/');
+  await expect(page.getByText('页面没有下载完')).toBeVisible(SLOW);
+  await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible();
+  await expect(page.getByText('页面没有下载完')).toBeInViewport();
+});
+
 test('同时开着的另一个页面也跟着换颜色', async ({ page, context }) => {
   await signIn(page);
   const other = await context.newPage();

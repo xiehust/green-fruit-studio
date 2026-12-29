@@ -1183,6 +1183,7 @@ test('集的总览：每一步都分得清，花费是这一集现有镜头的�
       videoId: (await candidateOf(shot, first)).result.mediaId,
       active: false,
       attentionJobId: null,
+      failure: null,
     },
     {
       shotId: empty.id,
@@ -1192,6 +1193,7 @@ test('集的总览：每一步都分得清，花费是这一集现有镜头的�
       videoId: null,
       active: false,
       attentionJobId: null,
+      failure: null,
     },
     {
       shotId: silent.id,
@@ -1201,6 +1203,7 @@ test('集的总览：每一步都分得清，花费是这一集现有镜头的�
       videoId: null,
       active: false,
       attentionJobId: null,
+      failure: null,
     },
     {
       shotId: ready.id,
@@ -1210,6 +1213,7 @@ test('集的总览：每一步都分得清，花费是这一集现有镜头的�
       videoId: null,
       active: false,
       attentionJobId: null,
+      failure: null,
     },
   ]);
   expect(progress.spending.simulated).toEqual({ reservedCents: 0, settledCents: 442 });

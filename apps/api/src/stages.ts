@@ -4,17 +4,16 @@ import type { Candidate, ShotProgress, ShotStage } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
 import { compareCandidates, listCandidates } from './candidates.ts';
 import { quoteVideo } from './quotes.ts';
-import { readSegments, type SegmentContent } from './segments.ts';
+import type { SegmentContent } from './segments.ts';
 
 /** 一段做到了哪一步。同一段里的镜头都一样。 */
 export type SegmentStage = Pick<ShotProgress, 'stage' | 'reasons' | 'videoId' | 'candidates'>;
 
-/** 每段做到了哪一步。已经不在的段不返回。要在 readConsistently 里调用。 */
+/** 每段做到了哪一步。要在 readConsistently 里调用。 */
 export async function readStages(
   db: Kysely<Database>,
-  segmentIds: string[],
+  contents: ReadonlyMap<string, SegmentContent>,
 ): Promise<Map<string, SegmentStage>> {
-  const contents = await readSegments(db, segmentIds);
   const made = await readMadeStages(db, contents);
   return new Map(
     [...contents].map(([id, content]) => [id, made.get(id) ?? stageOfUnmade(content)]),

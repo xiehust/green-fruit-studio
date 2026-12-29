@@ -563,16 +563,21 @@ form.inspector-section > .save-bar {
   align-items: center;
 }
 
+/* 镜头多时横着滚动，每格都放得下编号。四周留出焦点框的位置。 */
 .strip {
+  position: relative;
   display: flex;
   gap: 3px;
-  padding: 2px 0;
+  margin: 0 -4px;
+  padding: 4px;
+  overflow-x: auto;
+  scrollbar-width: thin;
   list-style: none;
 }
 
 .strip li {
   flex-basis: 0;
-  min-width: 14px;
+  min-width: 40px;
 }
 
 .strip a {
@@ -599,6 +604,10 @@ form.inspector-section > .save-bar {
 
 .strip .warn::after {
   background: var(--warn-bar);
+}
+
+.strip .bad::after {
+  background: var(--bad);
 }
 
 .strip .run::after {
@@ -676,6 +685,13 @@ form.inspector-section > .save-bar {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.todo-actions {
+  display: grid;
+  flex: none;
+  gap: 2px;
+  justify-items: stretch;
 }
 
 .todo-text .muted {

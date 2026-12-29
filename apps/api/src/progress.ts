@@ -9,6 +9,8 @@ import {
 } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
 import { readConsistently } from './consistent-read.ts';
+import { listFailures, stillFails } from './failures.ts';
+import { readSegments } from './segments.ts';
 import { readStages, type SegmentStage } from './stages.ts';
 
 export const readEpisodeProgress = (db: Kysely<Database>, episodeId: string) =>
@@ -41,7 +43,14 @@ export async function readEpisodeProgressIn(
 
   // 同一段里的镜头一起生成，进展也相同，每段只算一次。
   const segments = [...new Set(shots.map((shot) => shot.segment_id))];
-  const stages = await readStages(db, segments);
+  const contents = await readSegments(db, segments);
+  const stages = await readStages(db, contents);
+  const failures = (
+    await listFailures(
+      db,
+      shots.map((shot) => shot.id),
+    )
+  ).filter((failure) => stillFails(failure, contents));
   return {
     spending,
     budgetLimitCents: work?.budget_limit_cents ?? null,
@@ -50,11 +59,17 @@ export async function readEpisodeProgressIn(
         (job) => job.shot_id === shot.id || job.segment_id === shot.segment_id,
       );
       const isActive = ({ status }: { status: JobStatus }) => ACTIVE_STATUSES.includes(status);
+      const failure = failures.find((one) =>
+        one.kind === 'video' ? one.segmentId === shot.segment_id : one.shotId === shot.id,
+      );
       return {
         shotId: shot.id,
         ...(stages.get(shot.segment_id) as SegmentStage),
         active: jobs.some(isActive),
         attentionJobId: jobs.find((job) => !isActive(job))?.id ?? null,
+        failure: failure
+          ? { jobId: failure.jobId, kind: failure.kind, problem: failure.problem }
+          : null,
       };
     }),
   };

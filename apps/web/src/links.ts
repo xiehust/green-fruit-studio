@@ -29,6 +29,10 @@ export function todoPath(todo: HomeTodo): string | null {
     case 'breakdown_failed':
     case 'breakdown':
       return HAS_SCRIPT_PAGE ? scriptPath(workId, todo.scriptEpisode.id) : null;
+    case 'failed': {
+      const [first] = todo.failures;
+      return first ? jobPath(workId, { id: first.jobId, shotId: first.shot.id }) : null;
+    }
     case 'to_select':
     case 'expired':
       return `/shots/${todo.shots[0]?.id}`;

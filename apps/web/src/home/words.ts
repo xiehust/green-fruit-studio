@@ -37,6 +37,21 @@ export function describeTodo(todo: HomeTodo): TodoWords {
       const saved = job.kind === 'speech' ? '没有保存好' : '没有下载好';
       return { title: `${what}已经生成，${saved}`, reason: `已花 ${price}`, action: '处理' };
     }
+    case 'failed': {
+      const { failures, episode } = todo;
+      const [first] = failures;
+      const shots = [...new Map(failures.map(({ shot }) => [shot.id, shot])).values()];
+      const kinds = [...new Set(failures.map(({ kind }) => JOB_KIND_LABELS[kind]))].join('和');
+      const problems = [...new Set(failures.map(({ problem }) => problem))];
+      const what = shots.length === 1 ? `镜头 ${first?.shot.number} ` : `${shots.length} 个镜头`;
+      const which = shots.length === 1 ? '' : ` · ${shotNumbers(shots)}`;
+      const more = problems.length > 1 ? ` 等 ${problems.length} 种原因` : '';
+      return {
+        title: `${what}的${kinds}没有生成成功`,
+        reason: `第 ${episode.order} 集${which} · ${problems[0]}${more}`,
+        action: '查看',
+      };
+    }
     case 'breakdown_failed': {
       const { order, title } = todo.scriptEpisode;
       return {
@@ -122,7 +137,7 @@ export function findStop({ shots, progress }: LatestEpisode): {
   if (shot && found) {
     return {
       shotId: shot.id,
-      jobId: found.attentionJobId,
+      jobId: found.attentionJobId ?? found.failure?.jobId ?? null,
       text: `停在镜头 ${shot.number}：${describeStop(found)}`,
     };
   }
@@ -133,8 +148,10 @@ export function findStop({ shots, progress }: LatestEpisode): {
     : { ...nothing, text: '全部镜头都选好了' };
 }
 
-function describeStop({ stage, reasons, candidates, attentionJobId }: ShotProgress): string {
+function describeStop(progress: ShotProgress): string {
+  const { stage, reasons, candidates, attentionJobId, failure } = progress;
   if (attentionJobId) return '有任务等你处理';
+  if (failure) return `上次的${JOB_KIND_LABELS[failure.kind]}没有生成成功，${failure.problem}`;
   switch (stage) {
     case 'to_select':
       return `${candidates} 个候选等你选`;

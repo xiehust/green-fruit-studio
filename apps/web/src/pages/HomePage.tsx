@@ -1,6 +1,6 @@
 import { type Home, SAMPLE_SCRIPT } from '@green-fruit/shared';
 import { FilePlus2, Upload } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ContinueCard } from '../home/ContinueCard.tsx';
 import { FirstImport, ImportZone, useFileDrop } from '../home/ImportZone.tsx';
 import { ActiveJobs, MonthSpending, Todos } from '../home/SidePanels.tsx';
@@ -13,6 +13,8 @@ import { Button, ButtonLink } from '../ui/Button.tsx';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { usePolling } from '../usePolling.ts';
+
+const MONTH_CHECK_MS = 60_000;
 
 /** 首页的地址。月初按这台电脑的时区算，服务器不知道主人在哪里。 */
 function homeUrl(): string {
@@ -28,7 +30,12 @@ interface Importing {
 }
 
 export function HomePage() {
-  const [url] = useState(homeUrl);
+  const [url, setUrl] = useState(homeUrl);
+  // 一直开着跨过月底时，换成新的月份重新读。
+  useEffect(() => {
+    const timer = setInterval(() => setUrl(homeUrl()), MONTH_CHECK_MS);
+    return () => clearInterval(timer);
+  }, []);
   const { state, reload } = useLoad<Home>(url);
   const [importing, setImporting] = useState<Importing | null>(null);
   const isOver = useFileDrop((file) => setImporting({ file }));

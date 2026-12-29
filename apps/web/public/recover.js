@@ -24,7 +24,8 @@
     button.textContent = '刷新';
     button.addEventListener('click', () => location.reload());
     box.append(text, button);
-    root()?.replaceChildren(box);
+    // 放在界面外面：只是样式没下载下来时，界面照样会显示，不能盖掉这段说明。
+    document.body.prepend(box);
   }
 
   // 下载失败的事件不冒泡，要在捕获阶段听。

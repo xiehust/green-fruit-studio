@@ -18,6 +18,7 @@ import {
 } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import { anyOf } from './any-of.ts';
+import { type Failure, listFailures, stillFails } from './failures.ts';
 import { readEpisodeProgressIn } from './progress.ts';
 import { readSegments } from './segments.ts';
 import { readMadeStages, type SegmentStage } from './stages.ts';
@@ -43,9 +44,9 @@ export async function readHome(db: Kysely<Database>, monthStart: Date): Promise<
 
   const episodes = await readEpisodes(db);
   const shots = await readShots(db);
-  const stages = await readStagesOfAll(db);
+  const { stages, failures } = await readStagesOfAll(db);
   const scripts = await readScripts(db);
-  const todos = await readTodos(db, { works, episodes, shots, stages, scripts });
+  const todos = await readTodos(db, { works, episodes, shots, stages, failures, scripts });
   const spending = await readSpendingByWork(db);
   const covers = await readCovers(db);
 
@@ -142,12 +143,16 @@ async function readChangedAt(db: Kysely<Database>): Promise<Map<string, Date>> {
       union all select work_id, max(updated_at) from characters group by work_id
       union all select work_id, max(updated_at) from looks group by work_id
       union all select work_id, max(updated_at) from locations group by work_id
+      union all
+        select image.work_id, max(media.created_at) from reference_images as image
+        join media_files as media on media.id = image.media_id group by image.work_id
       union all select work_id, max(created_at) from approved_references group by work_id
       union all select work_id, max(updated_at) from episodes group by work_id
       union all select work_id, max(updated_at) from scenes group by work_id
       union all select work_id, max(updated_at) from segments group by work_id
       union all select work_id, max(updated_at) from shots group by work_id
       union all select work_id, max(created_at) from selections group by work_id
+      union all select work_id, max(created_at) from accepted_changes group by work_id
       union all select work_id, max(created_at) from jobs group by work_id
       union all select work_id, max(created_at) from scripts group by work_id
       union all select work_id, max(created_at) from breakdown_versions group by work_id
@@ -155,7 +160,7 @@ async function readChangedAt(db: Kysely<Database>): Promise<Map<string, Date>> {
   return new Map(rows.map((row) => [row.work_id, row.at]));
 }
 
-/** 全部的集，以及各自最近一次改动的时间：改集、场、镜头和站位，提交生成，选用，都算。 */
+/** 全部的集，以及各自最近一次改动的时间：改集、场、镜头和站位，提交生成，选用，确认没影响，都算。 */
 async function readEpisodes(db: Kysely<Database>): Promise<EpisodeRow[]> {
   const { rows } = await sql<EpisodeRow>`
     with inside as (
@@ -173,6 +178,12 @@ async function readEpisodes(db: Kysely<Database>): Promise<EpisodeRow[]> {
       union all
         select inside.episode_id, selections.created_at from selections
         join inside on inside.segment_id = selections.segment_id
+      union all
+        select inside.episode_id, selections.created_at from selections
+        join lines on lines.id = selections.line_id join inside on inside.shot_id = lines.shot_id
+      union all
+        select inside.episode_id, accepted.created_at from accepted_changes as accepted
+        join jobs on jobs.id = accepted.job_id join inside on inside.shot_id = jobs.shot_id
     )
     select episodes.id, episodes.work_id, episodes.title,
       row_number() over (partition by episodes.work_id order by episodes.position)::int as "order",
@@ -196,8 +207,13 @@ const readShots = (db: Kysely<Database>): Promise<ShotRow[]> =>
     .orderBy('shots.position')
     .execute();
 
-/** 有候选的各段做到了哪一步。还没有候选的，首页用不到差在哪里，所以不算。 */
-async function readStagesOfAll(db: Kysely<Database>): Promise<Map<string, SegmentStage>> {
+/**
+ * 有候选的各段做到了哪一步，以及没有生成成功的。还没有候选的，首页用不到差在哪里，所以不算。
+ */
+async function readStagesOfAll(
+  db: Kysely<Database>,
+): Promise<{ stages: Map<string, SegmentStage>; failures: Failure[] }> {
+  const listed = await listFailures(db);
   const rows = await db
     .selectFrom('jobs')
     .select('segment_id')
@@ -206,11 +222,16 @@ async function readStagesOfAll(db: Kysely<Database>): Promise<Map<string, Segmen
     .where('status', '=', 'succeeded')
     .where('segment_id', 'is not', null)
     .execute();
-  const contents = await readSegments(
-    db,
-    rows.flatMap((row) => row.segment_id ?? []),
-  );
-  return readMadeStages(db, contents);
+  const contents = await readSegments(db, [
+    ...new Set([
+      ...rows.flatMap((row) => row.segment_id ?? []),
+      ...listed.flatMap((failure) => (failure.kind === 'video' ? failure.segmentId : [])),
+    ]),
+  ]);
+  return {
+    stages: await readMadeStages(db, contents),
+    failures: listed.filter((failure) => stillFails(failure, contents)),
+  };
 }
 
 async function readSpendingByWork(db: Kysely<Database>): Promise<Map<string, SpendingByMode>> {
@@ -250,7 +271,17 @@ async function readMonth(db: Kysely<Database>, monthStart: Date): Promise<Home['
     speech: noCost(),
     breakdown: noCost(),
   });
-  const month = { simulated: byKind(), real: byKind() };
+  // 只记用量的，花费写的是 0，要另外说明，不然看起来像免费。
+  const { unpriced } = await db
+    .selectFrom('jobs')
+    .select(sql<number>`count(*)::int`.as('unpriced'))
+    .where('kind', '=', 'breakdown')
+    .where('simulated', '=', false)
+    .where('cost_state', '=', 'settled')
+    .where('created_at', '>=', monthStart)
+    .where(sql`input->>'price'`, 'is', null)
+    .executeTakeFirstOrThrow();
+  const month = { simulated: byKind(), real: byKind(), unpriced };
   for (const { kind, simulated, cost_state, cents } of rows) {
     addCost((simulated ? month.simulated : month.real)[kind], cost_state, cents);
   }
@@ -317,9 +348,9 @@ const toJob = (row: Awaited<ReturnType<ReturnType<typeof selectJobs>['execute']>
 interface ScriptEpisodeState {
   episode: HomeEpisode;
   /** 最近一次拆分任务。 */
-  job: { status: string; problem: string } | null;
+  job: { id: string; status: string; problem: string } | null;
   /** 最近一份还没有确认的拆分稿。已经确认过一份之后，不再催。 */
-  draft: { scenes: number; shots: number } | null;
+  draft: { id: string; scenes: number; shots: number } | null;
   isConfirmed: boolean;
 }
 
@@ -345,7 +376,7 @@ async function readScripts(db: Kysely<Database>): Promise<Map<string, ScriptEpis
   const jobs = await db
     .selectFrom('jobs')
     .distinctOn('script_episode_id')
-    .select(['script_episode_id', 'status', 'problem'])
+    .select(['id', 'script_episode_id', 'status', 'problem'])
     .where('script_episode_id', '=', anyOf(ids))
     .orderBy('script_episode_id')
     .orderBy('created_at', 'desc')
@@ -369,16 +400,23 @@ async function readScripts(db: Kysely<Database>): Promise<Map<string, ScriptEpis
         .onRef('draft.id', '=', 'version.breakdown_id')
         .onRef('draft.version', '=', 'version.version'),
     )
-    .select(['draft.script_episode_id', 'version.content'])
+    .select(['draft.id', 'draft.script_episode_id', 'version.content'])
     .where('draft.id', '=', anyOf(waiting.map((draft) => draft.id)))
     .execute();
   const states = episodes.map((row) => {
-    const content = contents.find((one) => one.script_episode_id === row.id)?.content;
+    const found = contents.find((one) => one.script_episode_id === row.id);
+    const job = jobs.find((one) => one.script_episode_id === row.id);
     return {
       workId: row.work_id,
       episode: toEpisode(row),
-      job: jobs.find((job) => job.script_episode_id === row.id) ?? null,
-      draft: content ? { scenes: content.scenes.length, shots: shotsOf(content).length } : null,
+      job: job ?? null,
+      draft: found
+        ? {
+            id: found.id,
+            scenes: found.content.scenes.length,
+            shots: shotsOf(found.content).length,
+          }
+        : null,
       isConfirmed: (draftsOf.get(row.id) ?? []).some((draft) => draft.confirmed_at !== null),
     };
   });
@@ -410,8 +448,8 @@ function stateOfScript(
 // ---- 等人处理的事 ----
 
 /**
- * 跨作品汇总，要紧的在前：和钱有关的，拆分稿，待选用，可能过期，挡住生成的未定稿。
- * 同一类里最近改过的作品在前。同一集里待选用的镜头合成一件，不然一集就能占满整列。
+ * 跨作品汇总，要紧的在前：和钱有关的，没有拆成和没有生成成功的，拆分稿，待选用，可能过期，挡住
+ * 生成的未定稿。同一类里最近改过的作品在前。同一集里的合成一件，不然一集就能占满整列。
  */
 async function readTodos(
   db: Kysely<Database>,
@@ -420,12 +458,14 @@ async function readTodos(
     episodes,
     shots,
     stages,
+    failures,
     scripts,
   }: {
     works: { id: string; name: string }[];
     episodes: EpisodeRow[];
     shots: ShotRow[];
     stages: ReadonlyMap<string, SegmentStage>;
+    failures: readonly Failure[];
     scripts: ReadonlyMap<string, ScriptEpisodeState[]>;
   },
 ): Promise<HomeTodo[]> {
@@ -439,6 +479,7 @@ async function readTodos(
   const jobsOf = Map.groupBy(jobs, (job) => job.work_id);
   const episodesOf = Map.groupBy(episodes, (episode) => episode.work_id);
   const shotsOf = Map.groupBy(shots, (shot) => shot.episode_id);
+  const failuresOf = Map.groupBy(failures, (failure) => failure.shotId);
 
   const groups = works.map(({ id, name }) => {
     const work = { id, name };
@@ -464,6 +505,19 @@ async function readTodos(
           },
         ];
       });
+    /** 同一集里没有生成成功的，按镜头的先后。 */
+    const failed = (episodesOf.get(id) ?? []).flatMap((episode): HomeTodo[] => {
+      const inside = (shotsOf.get(episode.id) ?? []).flatMap((shot) =>
+        (failuresOf.get(shot.id) ?? []).map(({ jobId, kind, problem }) => ({
+          jobId,
+          kind,
+          problem,
+          shot: toLink(shot),
+        })),
+      );
+      if (inside.length === 0) return [];
+      return [{ work, kind: 'failed', episode: toEpisode(episode), failures: inside }];
+    });
     const toJobTodo = (job: (typeof jobs)[number]): HomeTodo => ({
       work,
       kind: 'job',
@@ -474,17 +528,19 @@ async function readTodos(
     return [
       attention.filter((job) => job.status === 'unknown').map(toJobTodo),
       attention.filter((job) => job.status !== 'unknown').map(toJobTodo),
-      own.filter(isFailed).map(
-        ({ episode, job }): HomeTodo => ({
-          work,
-          kind: 'breakdown_failed',
-          scriptEpisode: episode,
-          problem: job?.problem ?? '',
-        }),
-      ),
-      own.flatMap(({ episode, draft }): HomeTodo[] =>
-        draft ? [{ work, kind: 'breakdown', scriptEpisode: episode, ...draft }] : [],
-      ),
+      own.flatMap((state): HomeTodo[] => {
+        const { episode: scriptEpisode, job } = state;
+        if (!isFailed(state) || !job) return [];
+        return [
+          { work, kind: 'breakdown_failed', jobId: job.id, scriptEpisode, problem: job.problem },
+        ];
+      }),
+      failed,
+      own.flatMap(({ episode: scriptEpisode, draft }): HomeTodo[] => {
+        if (!draft) return [];
+        const { id: breakdownId, scenes, shots } = draft;
+        return [{ work, kind: 'breakdown', breakdownId, scriptEpisode, scenes, shots }];
+      }),
       waiting('to_select'),
       waiting('expired'),
       blocking ? [{ work, kind: 'unapproved', ...blocking } satisfies HomeTodo] : [],

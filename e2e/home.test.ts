@@ -1,4 +1,5 @@
 /// <reference lib="dom" />
+import type { Home } from '@green-fruit/shared';
 import { expect, type Page, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
 import {
@@ -138,12 +139,78 @@ test('正在生成的会自己更新；和钱有关的排在最前，按钮直�
   await expect(active.getByRole('listitem')).toContainText('天台来信');
 });
 
+test('没有生成成功的写明原因，按钮直接到那一条', async ({ page }) => {
+  test.slow();
+  await signInWithPassword(page);
+  await openReadyShot(page, { name: '七年之后' });
+  await choose(videos(page).getByLabel('模拟哪种情况'), '审核不通过');
+  await videos(page)
+    .getByRole('button', { name: /^生成视频，/ })
+    .click();
+  await openHome(page);
+  const todos = region(page, '要你处理');
+  const failed = todos.getByRole('listitem').filter({ hasText: '七年之后' });
+  await expect(failed).toContainText('镜头 1 的视频没有生成成功', SLOW);
+  await expect(failed).toContainText('内容审核不通过');
+  const card = region(page, '接着上次做');
+  await expect(card).toContainText('停在镜头 1：上次的视频没有生成成功，内容审核不通过');
+  await expect(card.getByRole('link', { name: '镜头 1：上次没有生成成功' })).toBeVisible();
+  await failed.getByRole('link', { name: /^查看：七年之后/ }).click();
+  await expect(page.getByRole('article', { name: '视频' })).toBeFocused();
+});
+
+for (const width of [1280, 1440]) {
+  test(`${width} 宽、一集 40 个镜头时，镜头条不超出卡片，编号完整，停下的镜头看得见`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await signInWithPassword(page);
+    await page.route('**/api/home?*', async (route) => {
+      const response = await route.fetch();
+      const home: Home = await response.json();
+      const [shot] = home.latest?.shots ?? [];
+      const [progress] = home.latest?.progress.shots ?? [];
+      if (!home.latest || !shot || !progress) throw new Error('还没有镜头');
+      const numbers = Array.from({ length: 40 }, (_, index) => index + 1);
+      home.latest.shots = numbers.map((number) => ({ ...shot, id: `${shot.id}${number}`, number }));
+      home.latest.progress.shots = numbers.map((number) => ({
+        ...progress,
+        shotId: `${shot.id}${number}`,
+        failure: null,
+        stage: number < 30 ? 'selected' : 'to_select',
+      }));
+      await route.fulfill({ response, json: home });
+    });
+    await page.reload();
+    const card = region(page, '接着上次做');
+    await expect(card).toContainText('停在镜头 30');
+    await expect(card.getByRole('link', { name: /^镜头 30：/ })).toBeInViewport({ ratio: 1 });
+    const strip = card.getByRole('list', { name: '这一集的镜头' });
+    const { fits, clipped } = await strip.evaluate((list) => {
+      const box = list.getBoundingClientRect();
+      const panel = list.closest('section')?.getBoundingClientRect();
+      const numbers = [...list.querySelectorAll('.strip-number')];
+      return {
+        fits: panel !== undefined && box.right <= panel.right && box.left >= panel.left,
+        clipped: numbers.filter((one) => {
+          const inside = one.getBoundingClientRect();
+          const item = one.closest('li')?.getBoundingClientRect();
+          return !item || inside.right > item.right || one.scrollWidth > one.clientWidth + 1;
+        }).length,
+      };
+    });
+    expect({ fits, clipped }).toEqual({ fits: true, clipped: 0 });
+    await checkAccessibility('dark')(page, '40 个镜头');
+  });
+}
+
 test('本月花费写明是模拟的；按画幅筛选、按名称排序；作品设置从菜单进', async ({ page }) => {
   await signInWithPassword(page);
   const month = region(page, '本月花费');
   await expect(month).toContainText('模拟，没有花钱');
   await expect(month).not.toContainText('真实');
   await expect(month.getByRole('definition').nth(2)).toHaveText('0.00 元');
+  await expect(month).toContainText('按提交的时间算');
 
   await page.getByRole('link', { name: '新建空白作品' }).click();
   await expect(page.getByRole('heading', { name: '新建作品' })).toBeVisible();
@@ -161,9 +228,9 @@ test('本月花费写明是模拟的；按画幅筛选、按名称排序；作�
       .then((all) => all.join());
   await expect.poll(names).toMatch(/^横着的,/);
   await works.getByLabel('竖屏').check();
-  await expect.poll(names).toBe('天台来信,雨夜站台,空白的');
+  await expect.poll(names).toBe('七年之后,天台来信,雨夜站台,空白的');
   await choose(works.getByLabel('排序'), '名称');
-  await expect.poll(names).toBe('空白的,天台来信,雨夜站台');
+  await expect.poll(names).toBe('空白的,七年之后,天台来信,雨夜站台');
   await works.getByLabel('横屏').check();
   await expect.poll(names).toBe('横着的');
   await works.getByLabel('全部', { exact: true }).check();

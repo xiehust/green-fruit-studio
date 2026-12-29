@@ -22,7 +22,7 @@ import type { ColumnType, Generated, JSONColumnType } from 'kysely';
 
 type CreatedAt = ColumnType<Date, never, never>;
 /** 由数据库的触发器写，程序不用管。 */
-type UpdatedAt = ColumnType<Date, never, never>;
+type UpdatedAt = ColumnType<Date, never, Date>;
 /** 写入后不能改的列。 */
 type Fixed<T> = ColumnType<T, T, never>;
 type FixedNullable<T> = ColumnType<T | null, T | null | undefined, never>;

@@ -2,7 +2,8 @@ import { randomBytes } from 'node:crypto';
 import { defineConfig, devices } from '@playwright/test';
 
 const port = Number(process.env.E2E_PORT || 4199);
-const homePort = port + 1;
+// 每个 studio 后面的三个端口给假的文字模型供应商用，见 e2e/text-providers.ts。
+const homePort = port + 10;
 // 管理员密码每次随机生成，通过环境变量传给测试服务和测试用例。
 process.env.E2E_ADMIN_PASSWORD ??= randomBytes(16).toString('hex');
 

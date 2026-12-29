@@ -23,7 +23,7 @@ export async function nextPosition(
 
 /**
  * 移到 after 后面，after 为 null 时移到最前。只改 position，不改 version，
- * 所以不会和正在编辑的内容冲突。重复执行结果不变。
+ * 所以不会和正在编辑的内容冲突。重复执行结果不变。只有移动的这一个算改过，被挤动的不算。
  */
 export async function moveAfter(
   db: Kysely<Database>,
@@ -51,7 +51,8 @@ export async function moveAfter(
     );
     // 唯一约束在提交时才检查，所以中途可以重复。
     await sql`
-      update ${sql.table(table)} as item set position = ordered.position
+      update ${sql.table(table)} as item set position = ordered.position,
+        updated_at = case when item.id = ${id} then now() else item.updated_at end
       from unnest(${order}::uuid[]) with ordinality as ordered (id, position)
       where item.id = ordered.id and item.position <> ordered.position`.execute(trx);
   });

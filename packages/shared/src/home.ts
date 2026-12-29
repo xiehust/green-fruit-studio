@@ -1,5 +1,12 @@
 import { z } from 'zod';
-import type { EpisodeProgress, Job, JobKind, Spending, SpendingByMode } from './jobs.ts';
+import type {
+  EpisodeProgress,
+  Job,
+  JobKind,
+  ShotFailure,
+  Spending,
+  SpendingByMode,
+} from './jobs.ts';
 import type { ReferenceKind } from './settings.ts';
 import type { ShotLink } from './shots.ts';
 import type { AspectRatio, StyleType, WorkSummary } from './works.ts';
@@ -15,7 +22,12 @@ export interface Home {
   /** 正在进行的任务，新的在前。items 只有前几个。 */
   active: { total: number; items: ActiveJob[] };
   /** 从 monthStart 到现在的花费，按种类。模拟和真实的分开。 */
-  month: { simulated: Record<JobKind, Spending>; real: Record<JobKind, Spending> };
+  month: {
+    simulated: Record<JobKind, Spending>;
+    real: Record<JobKind, Spending>;
+    /** 花了钱、但模型没有填单价的拆剧本有几次。算不出花了多少，所以没有算在 real 里。 */
+    unpriced: number;
+  };
   workerRunning: boolean;
 }
 
@@ -83,10 +95,23 @@ export type HomeTodo = { work: { id: string; name: string } } & (
   | {
       /** 没有拆成，要人重试。 */
       kind: 'breakdown_failed';
+      jobId: string;
       scriptEpisode: HomeEpisode;
       problem: string;
     }
-  | { kind: 'breakdown'; scriptEpisode: HomeEpisode; scenes: number; shots: number }
+  | {
+      kind: 'breakdown';
+      breakdownId: string;
+      scriptEpisode: HomeEpisode;
+      scenes: number;
+      shots: number;
+    }
+  | {
+      /** 没有生成成功，之后没有再试过。同一集的合成一件。 */
+      kind: 'failed';
+      episode: HomeEpisode;
+      failures: (ShotFailure & { shot: ShotLink })[];
+    }
   | {
       kind: 'to_select' | 'expired';
       episode: HomeEpisode;

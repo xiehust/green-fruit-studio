@@ -355,6 +355,14 @@ export interface ShotProgress {
   active: boolean;
   /** 等人处理的任务：状态不明，或下载失败。没有时为 null。 */
   attentionJobId: string | null;
+  /** 最近一次没有生成成功，之后没有再试过，内容也没有改。没有时为 null。 */
+  failure: ShotFailure | null;
+}
+
+export interface ShotFailure {
+  jobId: string;
+  kind: 'video' | 'speech';
+  problem: string;
 }
 
 export interface EpisodeProgress {

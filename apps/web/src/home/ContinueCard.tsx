@@ -4,18 +4,31 @@ import {
   type LatestEpisode,
   mediaUrl,
   SHOT_STAGE_LABELS,
+  type ShotProgress,
   STYLE_TYPE_LABELS,
   spentCents,
 } from '@green-fruit/shared';
 import { ArrowRight, CircleAlert, CircleCheck } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import { Link } from 'react-router';
 import { VideoThumb } from '../MediaPlayer.tsx';
 import { formatYuan, SIMULATED_NOTE } from '../money.ts';
 import { STEPS } from '../shell/steps.ts';
 import { STAGE_LOOKS } from '../stages.ts';
+import type { Tone } from '../ui/Badge.tsx';
 import { ButtonLink } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { findStop } from './words.ts';
+
+function lookOf({ stage, active, attentionJobId, failure }: ShotProgress): {
+  tone?: Tone | 'run' | undefined;
+  state: string;
+} {
+  if (attentionJobId) return { tone: 'warn', state: '有任务等你处理' };
+  if (active) return { tone: 'run', state: '正在生成' };
+  if (failure) return { tone: 'bad', state: '上次没有生成成功' };
+  return { tone: STAGE_LOOKS[stage].tone, state: SHOT_STAGE_LABELS[stage] };
+}
 
 /** 接着上次做：最近改过的一集，停在哪里，一下就能接着做。 */
 export function ContinueCard({ latest }: { latest: LatestEpisode }) {
@@ -24,6 +37,15 @@ export function ContinueCard({ latest }: { latest: LatestEpisode }) {
   const here = `/episodes/${episode.id}`;
   const target = shotId ? `/shots/${shotId}${jobId ? `#job-${jobId}` : ''}` : here;
   const { simulated, real } = progress.spending;
+  // 镜头多时要横着滚动，先露出停下的那一个。只动这一条，不带着整页滚。
+  const strip = useRef<HTMLOListElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 停下的镜头变了才重新露出来
+  useEffect(() => {
+    const list = strip.current;
+    const item = list?.querySelector<HTMLElement>('.here');
+    if (!list || !item) return;
+    list.scrollLeft = item.offsetLeft - (list.clientWidth - item.offsetWidth) / 2;
+  }, [shotId, shots.length]);
   return (
     <section className="panel continue" aria-label="接着上次做">
       <div className={classes('continue-cover', !coverId && 'blank')}>
@@ -51,18 +73,17 @@ export function ContinueCard({ latest }: { latest: LatestEpisode }) {
           </ButtonLink>
         </header>
         {shots.length > 0 && (
-          <ol className="strip" aria-label="这一集的镜头">
+          <ol className="strip" aria-label="这一集的镜头" ref={strip}>
             {shots.map((shot, index) => {
               const found = progress.shots[index];
-              const tone = found?.attentionJobId
-                ? 'warn'
-                : found?.active
-                  ? 'run'
-                  : found && STAGE_LOOKS[found.stage].tone;
-              const state = found?.active ? '正在生成' : found && SHOT_STAGE_LABELS[found.stage];
+              const { tone, state } = found ? lookOf(found) : {};
               const name = `镜头 ${shot.number}：${state ?? ''}`;
               return (
-                <li key={shot.id} style={{ flexGrow: shot.durationMs }}>
+                <li
+                  key={shot.id}
+                  className={classes(shot.id === shotId && 'here')}
+                  style={{ flexGrow: shot.durationMs }}
+                >
                   <Link
                     to={`/shots/${shot.id}`}
                     className={classes(tone, shot.id === shotId && 'current')}

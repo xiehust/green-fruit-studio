@@ -1,5 +1,7 @@
 import { transitions } from '@green-fruit/jobs';
+import { textRuntimeFromEnv } from '@green-fruit/models/text';
 import {
+  type EpisodeProgress,
   type Home,
   type HomeTodo,
   type HomeWork,
@@ -15,6 +17,7 @@ import {
   scriptClient,
 } from '../../../test/support/script-client.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
+import { chooseTextModel } from '../../../test/support/text-settings.ts';
 import { change, completeJobs, settingsClient } from './support.ts';
 
 // 首页看的是全部作品，所以每条测试各用一个空的 studio。
@@ -22,7 +25,9 @@ let studio: Studio;
 let me: ReturnType<typeof settingsClient>;
 let scripts: ScriptClient;
 beforeEach(async () => {
-  const started = await startStudio();
+  const started = await startStudio({
+    config: { text: textRuntimeFromEnv({ MODEL_ALLOWED_HOSTS: '127.0.0.1:9' }) },
+  });
   studio = started;
   onTestFinished(() => started.stop());
   const client = await studio.signedIn('owner', 'admin');
@@ -65,6 +70,12 @@ async function loseJob(shot: Shot): Promise<string> {
   return id;
 }
 
+/** 供应商说没有生成成功，没有扣费。 */
+async function failJob(id: string, problem: string) {
+  await transitions.startSubmitting(studio.db, id);
+  const sent = { id, status: 'submitting', provider_job_id: null } as const;
+  await transitions.fail(studio.db, sent, problem);
+}
 /** 生成好了，也扣了费，文件没有下载下来。 */
 async function failDownload(shot: Shot): Promise<string> {
   const { id } = await me.submitVideo(shot);
@@ -85,7 +96,7 @@ test('一部作品都没有时，各项都是空的', async () => {
     latest: null,
     todos: { total: 0, items: [] },
     active: { total: 0, items: [] },
-    month: { simulated: none, real: none },
+    month: { simulated: none, real: none, unpriced: 0 },
     workerRunning: false,
   });
   const wrong = await me.send('GET', '/api/home?monthStart=这个月');
@@ -158,6 +169,7 @@ test('做到哪一步：没有剧本、导入了、正在拆、没拆成、等�
   });
 
   // 重试拆好了，之前那次没拆成的不再提。
+
   await scripts.submit(work.id, [scriptEpisodeId]);
   await runBreakdowns(studio);
   const drafted = await home();
@@ -254,6 +266,105 @@ test('要你处理：和钱有关的在前，再是待选用、可能过期、�
   expect(todoOf(await home(), 'job').job).toMatchObject({ shotId: null, shotNumber: 4 });
 });
 
+test('没有生成成功的要提醒：同一集合成一件；重试或改内容之后不再提', async () => {
+  const story = await me.newReadyShot({ texts: ['你来了。'] });
+  const { shot, scene, episode, character, look } = story;
+  const second = await me.saveShot(await me.newShot(scene.id), {
+    cast: [{ characterId: character.id, lookId: look.id }],
+    action: '抬头',
+  });
+  const progress = async () =>
+    (await me.send('GET', `/api/episodes/${episode.id}/progress`))
+      .json<EpisodeProgress>()
+      .shots.map(({ failure }) => failure);
+
+  const [speech] = (await me.speak(shot.id)).jobs;
+  await failJob(speech?.id ?? '', '音色下架了');
+  const video = await me.submitVideo(second);
+  await failJob(video.id, '内容审核不通过');
+  const both = await home();
+  expect(kinds(both)).toEqual(['failed']);
+  expect(todoOf(both, 'failed')).toMatchObject({
+    episode: { id: episode.id, order: 1 },
+    failures: [
+      {
+        jobId: speech?.id,
+        kind: 'speech',
+        problem: '音色下架了',
+        shot: { id: shot.id, number: 1 },
+      },
+      { jobId: video.id, kind: 'video', problem: '内容审核不通过', shot: { number: 2 } },
+    ],
+  });
+  expect(await progress()).toEqual([
+    { jobId: speech?.id, kind: 'speech', problem: '音色下架了' },
+    { jobId: video.id, kind: 'video', problem: '内容审核不通过' },
+  ]);
+  expect(both.latest?.progress.shots.map(({ failure }) => failure)).toEqual(await progress());
+
+  // 配音重试成功了；画面改了，下次提交的已经不是同一份内容，再改回去又提醒。
+  await me.speak(shot.id);
+  await completeJobs(studio);
+  const changed = await me.saveShot(await me.readShot(second.id), { action: '低头' });
+  expect(await progress()).toEqual([null, null]);
+  expect(kinds(await home())).toEqual([]);
+  await me.saveShot(changed, { action: '抬头' });
+  expect(await progress()).toEqual([null, expect.objectContaining({ jobId: video.id })]);
+
+  // 再试一次又没有成功，提醒的是新的那一次。
+  const again = await me.submitVideo(second);
+  expect(await progress()).toEqual([null, null]);
+  await failJob(again.id, '内容审核不通过');
+  expect(todoOf(await home(), 'failed').failures.map(({ jobId }) => jobId)).toEqual([again.id]);
+  // 有了候选之后，就等着选。
+  await generate(second);
+  expect(kinds(await home())).toEqual(['to_select']);
+});
+
+test('由人结束的任务不再提醒', async () => {
+  const { shot } = await me.newReadyShot();
+  const lost = await loseJob(shot);
+  expect(kinds(await home())).toEqual(['job']);
+  await me.send('POST', `/api/jobs/${lost}/resolve`, { body: { action: 'charged' } });
+  expect((await me.readJob(lost)).status).toBe('failed');
+  expect(kinds(await home())).toEqual([]);
+});
+
+test('接着上次做：换参考图、确认没影响、删镜头也算；移动一集时只算移动的那一集', async () => {
+  const first = await me.newReadyShot();
+  const { work, episode, shot, scene } = first;
+  const second = await me.newEpisode(work.id, '后来');
+  const third = await me.newEpisode(work.id, '最后');
+  const other = await me.newReadyShot();
+  const latest = async () => (await home()).latest?.episode.id;
+  const newest = async () => (await home()).works[0]?.id;
+
+  expect(await newest()).toBe(other.work.id);
+  await me.upload(first.location, 'wide', { replaces: first.location.images[0]?.id });
+  expect(await newest()).toBe(work.id);
+
+  await me.send('POST', `/api/episodes/${second.id}/move`, { body: { after: null } });
+  expect(await latest()).toBe(second.id);
+  await me.send('POST', `/api/episodes/${third.id}/move`, { body: { after: second.id } });
+  expect(await latest()).toBe(third.id);
+
+  const jobId = await generate(shot);
+  await me.saveShot(await me.readShot(shot.id), { action: '低头' });
+  await rename(`/api/episodes/${second.id}`, { title: '再后来' }, 1);
+  expect(await latest()).toBe(second.id);
+  const { candidates } = await me.shotJobs(shot.id);
+  await me.send('POST', `/api/jobs/${jobId}/accept-changes`, {
+    body: { fingerprint: candidates[0]?.changesFingerprint },
+  });
+  expect(await latest()).toBe(episode.id);
+
+  const spare = await me.newShot(scene.id);
+  await rename(`/api/episodes/${second.id}`, { title: '后来' }, 2);
+  expect(await latest()).toBe(second.id);
+  await me.send('DELETE', `/api/shots/${spare.id}`);
+  expect(await latest()).toBe(episode.id);
+});
+
 test('可能过期的判断和集的页面一样，不管有没有记下哈希', async () => {
   const story = await me.newReadyShot({ texts: ['你来了。'] });
   const { shot, look, location, character } = story;
@@ -338,6 +449,23 @@ test('本月花费按种类分开，模拟和真实分开；上个月的不算',
   expect(month.real.video).toEqual({ reservedCents: 0, settledCents: 0 });
   const next = await home(new Date(Date.now() + 60_000).toISOString());
   expect(next.month.simulated.video).toEqual({ reservedCents: 0, settledCents: 0 });
+});
+
+test('拆剧本用的模型没填单价时，写明有几次没算进来', async () => {
+  await chooseTextModel(scripts, {
+    baseUrl: 'http://127.0.0.1:9/v1',
+    prices: { inputPerMillionCents: null, outputPerMillionCents: null },
+  });
+  const work = await scripts.newWork();
+  const script = await scripts.paste(work.id, SAMPLE_SCRIPT.text);
+  await scripts.submit(work.id, [script.episodes[0]?.id ?? '']);
+  expect((await home()).month.unpriced).toBe(0);
+  const job = await studio.db.selectFrom('jobs').select('id').executeTakeFirstOrThrow();
+  await transitions.startSubmitting(studio.db, job.id);
+  await transitions.failBreakdown(studio.db, job.id, '写到一半停了', 0);
+  const { month } = await home();
+  expect(month.unpriced).toBe(1);
+  expect(month.real.breakdown).toEqual({ reservedCents: 0, settledCents: 0 });
 });
 
 test('封面是最近定稿的地点全景，换图后没有重新定稿时不变', async () => {
