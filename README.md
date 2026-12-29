@@ -16,7 +16,7 @@
 
 ## 安装
 
-只是想用，不改代码的，照[安装和使用](docs/install.md)做：一条命令装好，不需要 Docker。安装包这样打，结果在 `release/` 里，把 `install.sh` 和压缩包一起给对方：
+只是想用，不改代码的，照[安装和使用](docs/install.md)做：一条命令装好，不需要 Docker。备份、恢复、更新，以及从下面这种 Docker 版搬过来，也各是一条命令。备份、恢复、更新，以及从下面这种 Docker 版搬过来，也各是一条命令。安装包这样打，结果在 `release/` 里，把 `install.sh` 和压缩包一起给对方：
 
 ```sh
 npm run package                      # 现在这种系统用的
