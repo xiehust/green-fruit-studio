@@ -16,7 +16,7 @@ async function openBatch(page: Page, name: string, budgetYuan = '300') {
   await story.addShot({ action: '转身' });
   await story.addShot({ action: '回头', text: '这么晚，还有车吗？' });
   await story.addShot({ action: '' });
-  await page.goto(`/episodes/${story.episodeId}`);
+  await page.goto(`/episodes/${story.episodeId}/shots`);
   await page.getByRole('button', { name: '补齐整集' }).click();
   await expect(pay(page)).toHaveText('做 1 句配音、2 个视频，预计 5.01 元（模拟，没有花钱）');
   return story;
@@ -82,7 +82,7 @@ test('其实已经提交成功、只是没收到回答：马上认出来，不�
 test('连点两下只交一份；别处交过之后旧的报价不能再用', async ({ page, context }) => {
   const { episodeId } = await openBatch(page, '批量连点');
   const other = await context.newPage();
-  await other.goto(`/episodes/${episodeId}`);
+  await other.goto(`/episodes/${episodeId}/shots`);
   await other.getByRole('button', { name: '补齐整集' }).click();
   await expect(pay(other)).toContainText('5.01 元');
   await pay(page).dblclick();

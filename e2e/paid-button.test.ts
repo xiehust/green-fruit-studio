@@ -1,0 +1,154 @@
+/// <reference lib="dom" />
+import { expect, type Locator, type Page, test } from '@playwright/test';
+import { checkAccessibility } from './accessibility.ts';
+import { setStep } from './sand-ai.ts';
+import { answer, choose, comeBack, openReadyShot, openTab } from './support.ts';
+
+/**
+ * 付费按钮上的价格、个数或模型不是人在这里改的时，先停住，在另一个位置点一下才恢复。拆剧本的见
+ * script-failure.test.ts。
+ */
+const SLOW = { timeout: 30_000 };
+const region = (page: Page, name: string) =>
+  page.getByRole('region', { name, exact: true, includeHidden: true });
+const panel = (page: Page) => region(page, '生成视频');
+const records = (page: Page) => region(page, '这个镜头的生成记录').locator('article');
+const accept = (page: Page) => page.getByRole('button', { name: '按现在的价格' });
+
+/** 鼠标停在按钮上不动。返回的函数在它自己变过之后，马上在原来的位置双击。 */
+async function restOn(page: Page, button: Locator) {
+  await button.hover();
+  const box = await button.boundingBox();
+  if (!box) throw new Error('看不见付费按钮');
+  const at = [box.x + box.width / 2, box.y + box.height / 2] as const;
+  return () => page.mouse.dblclick(...at);
+}
+/** 双击确认：按钮不能移到鼠标下面，第二下不能付钱。 */
+async function acceptTwice(page: Page, pay: Locator) {
+  await accept(page).scrollIntoViewIfNeeded();
+  await expect(accept(page)).toBeEnabled();
+  const before = await pay.boundingBox();
+  await accept(page).dblclick();
+  expect(await pay.boundingBox()).toEqual(before);
+  await expect(accept(page)).toBeDisabled();
+  await expect(accept(page)).toBeFocused();
+  await expect(pay).toBeEnabled();
+}
+
+test('别的窗口改了时长、换了模型，付费按钮先停住；鼠标不动点下去不会付钱', async ({ page }) => {
+  test.slow();
+  const action = '抬起伞沿，价格自己变了';
+  await setStep(action, 'running');
+  const story = await openReadyShot(page, { name: '价格自己变了', action });
+  await openTab(page, '生成');
+  await choose(panel(page).getByLabel('视频模型'), 'MAGI-2');
+  await answer(page, 'MAGI-2 会真的花钱，要用它吗？', '用 MAGI-2');
+  const pay = panel(page).getByRole('button', { name: /^花 .* 生成视频/ });
+  await expect(pay).toHaveText('花 1.50 元 生成视频（批量）');
+  // 自己换的模型，不用再点一次。
+  await expect(pay).toBeEnabled();
+  await expect(accept(page)).toHaveCount(0);
+
+  let click = await restOn(page, pay);
+  await story.send('patch', `/api/shots/${story.shotId}`, {
+    version: 2,
+    saveId: crypto.randomUUID(),
+    durationMs: 20_000,
+  });
+  await comeBack(page);
+  await expect(pay).toHaveText('花 6.00 元 生成视频（批量）');
+  await click();
+  await expect(panel(page)).toContainText(
+    '刚才是 MAGI-2（批量），1.50 元；现在是 MAGI-2（批量），6.00 元',
+  );
+  await expect(accept(page)).toBeInViewport();
+  await expect(pay).toBeDisabled();
+  await checkAccessibility('dark')(page, '价格或要做的内容刚刚变了');
+  await acceptTwice(page, pay);
+  await expect(records(page)).toHaveCount(0);
+
+  // 自己换方式，也不用再点一次。
+  await panel(page).getByRole('radio', { name: /实时/ }).check();
+  await expect(pay).toHaveText('花 10.00 元 生成视频（实时）');
+  await expect(pay).toBeEnabled();
+  await expect(accept(page)).toHaveCount(0);
+
+  await choose(panel(page).getByLabel('视频模型'), '模拟 MAGI-2');
+  const pretend = panel(page).getByRole('button', { name: /^生成视频，预计/ });
+  await expect(pretend).toBeEnabled();
+  click = await restOn(page, pretend);
+  const shot = await (await page.request.get(`/api/shots/${story.shotId}`)).json();
+  const preview = await (await page.request.get(`/api/segments/${shot.segment.id}/preview`)).json();
+  await story.send('post', `/api/segments/${shot.segment.id}/video-model`, {
+    videoModel: 'magi-2',
+    replaces: preview.modelChoice.own,
+  });
+  await comeBack(page);
+  await expect(pay).toBeVisible();
+  await click();
+  await expect(panel(page)).toContainText(/刚才是 模拟 MAGI-2.*（模拟.*）；现在是 MAGI-2/);
+  await expect(accept(page)).toBeInViewport();
+  await expect(pay).toBeDisabled();
+  await expect(records(page)).toHaveCount(0);
+  await acceptTwice(page, pay);
+  await pay.click();
+  await expect(records(page)).toHaveCount(1, SLOW);
+  await expect(accept(page)).toHaveCount(0);
+});
+
+test('报价框里的总价和镜头自己变了，也先停住；自己勾掉的不用再点', async ({ page }) => {
+  test.slow();
+  const action = '转身，总价自己变了';
+  await page.addInitScript(() => localStorage.setItem('theme', 'light'));
+  await setStep(action, 'running');
+  const story = await openReadyShot(page, { name: '总价自己变了', action });
+  const second = await story.addShot({ action });
+  await page.goto(`/episodes/${story.episodeId}/shots`);
+  await page.getByRole('button', { name: '补齐整集' }).click();
+  const dialog = page.getByRole('dialog', { name: '补齐整集' });
+  const pay = dialog.locator('.batch-total').getByRole('button');
+  await choose(dialog.getByLabel('视频模型'), 'MAGI-2');
+  await expect(pay).toHaveText('花 3.00 元 做 2 个视频');
+  await expect(pay).toBeEnabled();
+  let submissions = 0;
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && request.url().endsWith('/api/batches')) submissions++;
+  });
+
+  const click = await restOn(page, pay);
+  const changed = await story.send('patch', `/api/shots/${second.id}`, {
+    version: 2,
+    saveId: crypto.randomUUID(),
+    durationMs: 20_000,
+  });
+  await comeBack(page);
+  await expect(pay).toHaveText('花 7.50 元 做 2 个视频');
+  await click();
+  await expect(dialog).toContainText('刚才是 2 个视频，3.00 元；现在是 2 个视频，7.50 元');
+  await expect(accept(page)).toBeInViewport();
+  await checkAccessibility('light')(page, '价格或要做的内容刚刚变了', { popup: true });
+  await expect(pay).toBeDisabled();
+  await acceptTwice(page, pay);
+
+  // 金额一样，要做的镜头换了：第 1 个长了多少，第 2 个就短了多少。
+  await story.send('patch', `/api/shots/${second.id}`, {
+    version: changed.version,
+    saveId: crypto.randomUUID(),
+    durationMs: 5000,
+  });
+  await story.send('patch', `/api/shots/${story.shotId}`, {
+    version: 2,
+    saveId: crypto.randomUUID(),
+    durationMs: 20_000,
+  });
+  await comeBack(page);
+  await expect(dialog).toContainText('要做的内容刚刚变了，金额没有变：2 个视频，7.50 元');
+  await expect(pay).toBeDisabled();
+  await acceptTwice(page, pay);
+
+  await dialog.getByRole('checkbox', { name: '镜头 1' }).uncheck();
+  await expect(pay).toHaveText('花 1.50 元 做 1 个视频');
+  await expect(pay).toBeEnabled();
+  await expect(accept(page)).toHaveCount(0);
+  expect(submissions).toBe(0);
+});
