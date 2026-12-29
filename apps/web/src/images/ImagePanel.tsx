@@ -126,16 +126,17 @@ function Loaded({
   const isRevision = useRef(false);
   /** 在这里提交过几次。 */
   const [submissions, setSubmissions] = useState(0);
-  const images = useSubmission(`${url}/generated-images`, jobs, read, () => {
+  const budgetKey = JSON.stringify(budget);
+  const onImages = () => {
     setSubmissions((times) => times + 1);
     setSelected(null);
     if (isRevision.current) return setNote('');
     setEdited(undefined);
     setPicked(undefined);
-  });
-  const prompts = useSubmission(`${url}/image-prompts`, jobs, read, () =>
-    setSubmissions((times) => times + 1),
-  );
+  };
+  const images = useSubmission(`${url}/generated-images`, jobs, read, onImages, budgetKey);
+  const onPrompts = () => setSubmissions((times) => times + 1);
+  const prompts = useSubmission(`${url}/image-prompts`, jobs, read, onPrompts, budgetKey);
   const blocked = stale !== '' || images.blocked || prompts.blocked;
   const busy = images.busy || prompts.busy;
   const isWriting = jobs.some((job) => job.kind === 'image_prompt' && activityOf([job]) !== null);
@@ -154,16 +155,18 @@ function Loaded({
     });
     const imageCents = (quote?.cents ?? 0) * Number(count);
     const writingCents = isToWrite ? (writer?.cents ?? 0) : 0;
+    const isUnsaved = manual === null && unsaved && !revising;
     const obstacle =
       latest.sourceProblem ??
+      // 写了还没保存时，服务器看到的仍是空的，会说“先写描述”，所以先说这个。
+      (isUnsaved ? '描述有没保存的修改，请先在右边保存' : null) ??
       quote?.problem ??
       (isToWrite && writer?.problem ? `${writer.problem}` : null) ??
       (isToWrite && !writer
         ? revising
           ? '还没有选语言模型，不能按中文的要求改'
           : '还没有选语言模型，不能自动整理成英文'
-        : null) ??
-      (manual === null && unsaved && !revising ? '描述有没保存的修改，请先在右边保存' : null);
+        : null);
     return {
       ...{ isToWrite, imageCents, writingCents, obstacle },
       cents: imageCents + writingCents,

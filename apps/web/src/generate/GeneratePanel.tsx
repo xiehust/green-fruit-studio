@@ -87,7 +87,13 @@ export function GeneratePanel({
   /** 这一次改用的方式。没有改就用作品默认的。 */
   const [chosen, setChosen] = useState<VideoMode | null>(null);
   const url = `/api/segments/${segmentId}/videos`;
-  const { submit, busy, problem, unconfirmed, blocked } = useSubmission(url, jobs, read);
+  const { submit, busy, problem, unconfirmed, blocked } = useSubmission(
+    url,
+    jobs,
+    read,
+    undefined,
+    JSON.stringify(budget),
+  );
   const confirm = useConfirm();
   const confirmReal = useRealModelConfirm(workId, budget.limitCents);
   const model = models.find(({ id }) => id === preview.videoModel);

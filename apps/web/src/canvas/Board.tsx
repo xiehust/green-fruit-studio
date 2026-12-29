@@ -342,7 +342,7 @@ function Flow({
           <Overall layout={layout} pane={pane} />
         </ReactFlow>
         <div className="canvas-dock">
-          {whole && (whole.text || !whole.isRead) && (
+          {whole && (whole.text || !whole.isRead || whole.expired > 0) && (
             <Button
               variant="primary"
               icon={Zap}

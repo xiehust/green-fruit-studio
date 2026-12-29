@@ -213,6 +213,8 @@ test('状态不明：确认没有提交，释放预算；先问清楚，不同�
   await answer(page, '确认供应商没有收到这次提交？', '没有收到，释放预算');
   await expect(job.locator('.badge')).toHaveText('已取消');
   await expect(videoCard(page)).toContainText('还能用 2.50 元');
+  // 那句里写的数已经不对了，不再留着。
+  await expect(videoCard(page).getByText('超过预算')).toHaveCount(0);
 });
 
 test('失败和下载失败：说明原因和花费，下载失败可以手动重试', async ({ page }) => {

@@ -221,7 +221,7 @@ test.describe('从还没有选图片模型开始', () => {
     await answer(page, '会真的花钱', '花 1.12 元 出图');
     await expect(thumb(page, 2)).toBeVisible(SLOW);
     await results(page).getByText('怎么画的').click();
-    await expect(results(page)).toContainText('Stability Control Structure');
+    await expect(results(page)).toContainText('Stability 图片服务（Control Structure）');
     await button(page, '换颜色').click();
     const recolor = page.getByRole('region', { name: '换颜色' });
     await choose(recolor.getByLabel('给什么换', { exact: true }), '头发');
@@ -311,6 +311,16 @@ test.describe('用真实的模型', () => {
     await clickPaid(button(page, PAY));
     return answer(page, question, `${word} ${label} 出图`);
   }
+
+  test('描述写了还没保存：说先保存，不说先写', async ({ page }) => {
+    await openLook(page, '还没保存');
+    await openStep(page, '设定');
+    await createItem(page, '新建地点', '空地方', '');
+    await expect(bar(page)).toContainText('先写描述');
+    await page.getByLabel(/^描述/).fill('雨后的站台');
+    await expect(bar(page)).toContainText('描述有没保存的修改，请先在右边保存');
+    await expect(bar(page)).not.toContainText('先写描述');
+  });
 
   test('点一次就整理好英文再出图，一次确认；用中文说想改哪里，再出；换颜色', async ({ page }) => {
     test.slow();

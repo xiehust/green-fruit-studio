@@ -123,7 +123,13 @@ function Loaded({ open, onClose, title, scope, initial, onChanged }: BatchDialog
   }, [open, read]);
   useRefreshOnReturn(refresh);
   const unsaved = useUnsavedChoice(quote, open, read);
-  const submission = useSubmission('/api/batches', quote?.recent ?? [], readAll, setSubmitted);
+  const submission = useSubmission(
+    '/api/batches',
+    quote?.recent ?? [],
+    readAll,
+    setSubmitted,
+    JSON.stringify(quote?.budget),
+  );
   const { unconfirmed, blocked, settle } = submission;
   const landed = unconfirmed?.state === 'landed' ? unconfirmed.requestId : null;
   const requestId = submitted ?? landed;

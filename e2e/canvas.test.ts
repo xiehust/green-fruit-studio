@@ -276,7 +276,7 @@ test('别的窗口做好了视频、又加了镜头：回到画布，或者从�
   await expect(card(page, 1)).toContainText('没生成');
   await comeBack(page);
   await expect(card(page, 1)).toContainText('1 个候选，待选用');
-  await expect(card(page, 3)).toContainText('没填完');
+  await expect(card(page, 3)).toContainText('还不能生成');
   await expect(frame).toContainText('1 待处理');
   await expect(frame).toContainText('2 还没有');
 
@@ -287,6 +287,26 @@ test('别的窗口做好了视频、又加了镜头：回到画布，或者从�
   await expect.poll(isDone, SLOW).toBe(2);
   await page.goBack();
   await expect(card(page, 1)).toContainText('2 个候选，待选用');
+});
+
+test('只剩可能过期的镜头时，下面仍有“补齐整集”，打开之后勾上就能再做', async ({ page }) => {
+  test.slow();
+  const canvas = await openCanvas(page, '只剩过期的');
+  await submitVideo(page, canvas);
+  const { id } = canvas.shots[0];
+  const jobs = async () => (await page.request.get(`/api/shots/${id}/jobs`)).json();
+  await expect.poll(async () => (await jobs()).candidates.length, SLOW).toBe(1);
+  const { version } = await (await page.request.get(`/api/shots/${id}`)).json();
+  await canvas.send('patch', `/api/shots/${id}`, {
+    ...{ version, saveId: crypto.randomUUID() },
+    action: '转身走开',
+  });
+  await page.reload();
+  await expect(card(page, 1)).toContainText('可能过期');
+  await board(page).getByRole('button', { name: '补齐整集', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: '补齐整集' });
+  await dialog.getByRole('checkbox', { name: /可能过期的也再做一个/ }).check();
+  await expect(dialog.getByRole('button', { name: /^做 1 个视频/ })).toBeEnabled();
 });
 
 test('平时只下载小图，鼠标停在镜头上才下载视频', async ({ page }) => {

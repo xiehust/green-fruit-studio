@@ -116,6 +116,14 @@ test.each([
     RejectedError,
     'bedrock:InvokeModel',
   ],
+  [
+    '付款方式不行',
+    403,
+    'AccessDeniedException',
+    'Model access is denied due to INVALID_PAYMENT_INSTRUMENT:A valid payment instrument must be provided.',
+    RejectedError,
+    '付款方式有问题',
+  ],
   ['参数不对', 400, 'ValidationException', 'secret detail', RejectedError, '改一改提示词'],
   ['太频繁', 429, 'ThrottlingException', '', RateLimitedError, '限流'],
 ] as const)('确定没有执行：%s', async (_name, status, type, message, kind, words) => {

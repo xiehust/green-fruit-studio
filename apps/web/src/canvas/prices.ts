@@ -18,6 +18,8 @@ export interface FillPrice {
   text: string;
   /** 有几段还不能做，要先处理别的。 */
   blocked: number;
+  /** 整个报价里有几段可能过期。没有别的能做时，也能打开报价框，勾上再做。 */
+  expired: number;
 }
 
 /** 还没有读过时为 null。 */
@@ -101,7 +103,7 @@ export function useFillPrices(canvas: EpisodeCanvas, progress: EpisodeProgress):
 /** 一场的价格；不写是哪一场，就是整集的。 */
 export function priceOf(quote: FillQuote, sceneId?: string): FillPrice | null {
   if (!quote) return null;
-  if (quote === 'unread') return { isRead: false, text: '', blocked: 0 };
+  if (quote === 'unread') return { isRead: false, text: '', blocked: 0, expired: 0 };
   const isHere = (item: { sceneId: string }) => sceneId === undefined || item.sceneId === sceneId;
   const totals = { simulated: 0, real: 0 };
   const items = quote.items.filter((item) => item.included && isHere(item));
@@ -117,5 +119,6 @@ export function priceOf(quote: FillQuote, sceneId?: string): FillPrice | null {
     isRead: true,
     text: items.length > 0 ? text.filter(Boolean).join('，另有 ') : '',
     blocked: quote.blocked.filter(isHere).length,
+    expired: quote.expired,
   };
 }
