@@ -1,5 +1,5 @@
 import type { Database } from '@green-fruit/db';
-import { readSpendingOfShots } from '@green-fruit/jobs';
+import { isMachineOff, readSpendingOfShots } from '@green-fruit/jobs';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   ACTIVE_STATUSES,
@@ -83,7 +83,13 @@ export async function readEpisodeProgressIn(
         ...(stages.get(shot.segment_id) as SegmentStage),
         videoAtMs: starts.get(shot.id) ?? 0,
         speech: countSpeech(contents.get(shot.segment_id), shot.id),
-        active: activityOf(jobs.map((job) => ({ ...job, providerStatus: job.provider_status }))),
+        active: activityOf(
+          jobs.map((job) => ({
+            ...job,
+            providerStatus: job.provider_status,
+            machineOff: isMachineOff(job),
+          })),
+        ),
         attentionJobId: waiting?.id ?? null,
         attentionHeld:
           waiting !== undefined && isHeld({ ...waiting, providerStatus: waiting.provider_status }),
@@ -155,6 +161,7 @@ async function readUnfinished(db: Kysely<Database>, shots: { id: string; segment
       'provider_status',
       'confirm_reasons',
       'video_mode as mode',
+      'unreachable_since',
     ])
     .where('status', 'in', [...ACTIVE_STATUSES, ...ATTENTION_STATUSES])
     .where((eb) =>

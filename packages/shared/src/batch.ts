@@ -78,6 +78,8 @@ export interface BatchVideo {
   model: string;
   modelLabel: string;
   simulated: boolean;
+  /** 真的生成，但不收钱，例如用自己部署的模型。 */
+  free: boolean;
   mode: VideoMode;
   modeLabel: string;
   seconds: number;

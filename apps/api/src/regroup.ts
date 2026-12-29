@@ -8,6 +8,7 @@ import {
   resumesOnTopUp,
 } from '@green-fruit/models';
 import {
+  isPaidModel,
   type Regrouped,
   type RegroupedPart,
   type RegroupInput,
@@ -273,7 +274,7 @@ function findTurnsReal(
   before: readonly SegmentContent[],
   label: LabelOf,
 ): string[] {
-  if (content.videoModel.simulated) return [];
+  if (!isPaidModel(content.videoModel)) return [];
   const old = from.filter(
     ({ id }) => before.find((one) => one.id === id)?.videoModel.simulated === true,
   );

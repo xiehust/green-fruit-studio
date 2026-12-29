@@ -1,9 +1,10 @@
-/** 真实的视频模型：MAGI-2 官方接口。会联网，只在服务器上用。 */
+/** 真实的视频模型：MAGI-2 的官方接口，和自己部署的。会联网，只在服务器上用。 */
+export { checkMachine, findSelfHostedModel } from '../self-hosted/vendor.ts';
 export {
   accountOf,
   checkVideoModel,
-  openSandAiVendor,
   openVideoKey,
+  openVideoVendor,
   type VideoJobIdentity,
 } from './open.ts';
 export { downloadProblem, type ModelRuntime, modelRuntimeFromEnv } from './settings.ts';

@@ -6,7 +6,7 @@ import {
   type ScriptStep,
   type WorkSummary,
 } from '@green-fruit/shared';
-import type { Kysely } from 'kysely';
+import { type Kysely, sql } from 'kysely';
 import { readReferences } from './references.ts';
 import { findWork } from './routes/settings.ts';
 
@@ -22,6 +22,7 @@ export async function readWorkSummary(db: Kysely<Database>, id: string): Promise
   const active = await db
     .selectFrom('jobs')
     .select(['status', 'video_mode as mode', 'provider_status as providerStatus'])
+    .select(sql<boolean>`unreachable_since is not null`.as('machineOff'))
     .distinct()
     .where('work_id', '=', id)
     .where('status', 'in', [...ACTIVE_STATUSES])

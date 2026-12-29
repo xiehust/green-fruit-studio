@@ -7,6 +7,7 @@ import {
   type WrittenImagePrompt,
 } from '@green-fruit/models';
 import {
+  ACTIVE_STATUSES,
   type BreakdownContent,
   CONFIRM_REASON_LABELS,
   type ConfirmReason,
@@ -41,7 +42,12 @@ type Changes = UpdateObject<Database, 'jobs'>;
 const RELEASED = { cost_cents: 0, cost_state: 'released' } as const;
 const NOW = sql<Date>`now()`;
 /** 重新开始计算重试次数，并且马上处理。 */
-const FRESH = { attempts: 0, next_attempt_at: NOW, problem: '' } as const;
+const FRESH = {
+  attempts: 0,
+  next_attempt_at: NOW,
+  problem: '',
+  unreachable_since: null,
+} as const;
 
 const yuan = (cents: number) => `${(cents / 100).toFixed(2)} 元`;
 
@@ -386,7 +392,7 @@ export const returnToQueue = (
   sent: Sent,
   reason: string,
   delayMs: number,
-  { paused = false } = {},
+  { paused = false, unreachable = false } = {},
 ) =>
   writeBack(db, sent, {
     from: ['submitting'],
@@ -401,11 +407,14 @@ export const returnToQueue = (
       attempts: sql<number>`attempts + 1`,
       next_attempt_at: after(delayMs),
       refused_since: sql<Date>`coalesce(refused_since, now())`,
+      unreachable_since: unreachable ? UNREACHABLE_SINCE : null,
     },
   });
 
 /** 停了又试、试了又停，也从第一次停下算起。 */
 const PAUSED_AT = sql<Date>`coalesce(paused_at, now())`;
+/** 连不上从第一次算起，连上一次就清空。 */
+const UNREACHABLE_SINCE = sql<Date>`coalesce(unreachable_since, now())`;
 
 /** 余额不足停下之后又变了，不自动接着交，等人确认。预算一直占着，取消才释放。 */
 export const askToConfirm = (db: Db, id: string, reasons: readonly ConfirmReason[]) => {
@@ -475,6 +484,32 @@ export const fail = async (db: Db, sent: Sent, reason: string): Promise<boolean>
     },
   });
 
+/** 自部署的机器重新开过，任务跟着没了。不收钱，也不可能再有结果，所以直接结束，让人重新生成。 */
+export const failLost = (db: Db, sent: Sent, reason: string) =>
+  writeBack(db, sent, {
+    from: ['submitted', 'downloading'],
+    to: 'failed',
+    message: reason,
+    set: { problem: reason, provider_status: null, cancel_requested_at: null, ...RELEASED },
+  });
+
+/** 一直连不上自部署的机器，不再等。可能只是隧道断了，所以之后还能用 resumeWaiting 接着查。 */
+export const failUnreachable = (db: Db, sent: Sent, reason: string) =>
+  writeBack(db, sent, {
+    from: ['submitted'],
+    to: 'failed',
+    message: reason,
+    set: {
+      problem: reason,
+      provider_status: null,
+      cancel_requested_at: null,
+      stopped_at: NOW,
+      // 不会再扣费，所以不算还在等的，马上能重新生成。
+      overdue_at: null,
+      ...RELEASED,
+    },
+  });
+
 /** 供应商处理过了，但没有给结果，也没有写明收不收费。按已经扣费记，宁可多算。 */
 export const failCharged = (db: Db, sent: Sent, reason: string, cents: number) =>
   writeBack(db, sent, {
@@ -495,11 +530,14 @@ export async function updateProgress(
   {
     problem = '',
     expiresAt,
+    overdueAt: overdue,
   }: {
     /** 暂停的原因和怎么办。 */
     problem?: string;
     /** 供应商说的最晚时间。 */
     expiresAt?: Date | undefined;
+    /** 到什么时候还没有结果，就让人决定。不填就按最晚时间算。 */
+    overdueAt?: Date | undefined;
   } = {},
 ) {
   const written = await db.transaction().execute(async (trx) => {
@@ -517,8 +555,10 @@ export async function updateProgress(
         provider_status: providerStatus,
         problem,
         attempts: 0,
+        unreachable_since: null,
         next_attempt_at: after(delayMs),
         ...(expiresAt ? { expires_at: expiresAt, overdue_at: overdueAt(expiresAt) } : {}),
+        ...(overdue ? { overdue_at: overdue } : {}),
       })
       .where('id', '=', sent.id)
       .execute();
@@ -543,8 +583,15 @@ export async function postpone(
   sent: Sent,
   problem: string,
   delayMs: number,
-  /** 算不算任务自己的一次失败。例如被限流就不算，是我们问得太多。 */
-  { counts = true } = {},
+  {
+    counts = true,
+    unreachable = false,
+  }: {
+    /** 算不算任务自己的一次失败。例如被限流就不算，是我们问得太多。 */
+    counts?: boolean;
+    /** 连不上，记下从什么时候开始。 */
+    unreachable?: boolean;
+  } = {},
 ) {
   const { numUpdatedRows } = await db
     .updateTable('jobs')
@@ -552,6 +599,7 @@ export async function postpone(
       problem,
       attempts: eb('attempts', '+', counts ? 1 : 0),
       next_attempt_at: after(delayMs),
+      unreachable_since: unreachable ? UNREACHABLE_SINCE : null,
     }))
     .where(unchanged(sent))
     .where('status', 'in', ['queued', 'submitting', 'submitted', 'downloading'])
@@ -585,15 +633,30 @@ const OWN_LIMITS = {
 const KEEP_OVERDUE = sql<Date>`coalesce(overdue_at, ${overdueAt(null, 'created_at')})`;
 const OWN_OVERDUE = sql<Date>`coalesce(${OWN_LIMITS.overdue_at}, ${overdueAt(null, 'created_at')})`;
 
-type Waiting = Pick<Selectable<Database['jobs']>, 'status' | 'attempts' | 'overdue_at'>;
+type Waiting = Pick<
+  Selectable<Database['jobs']>,
+  'status' | 'attempts' | 'overdue_at' | 'unreachable_since'
+>;
 /** 早就该有结果了。在这之前供应商都可能还在做，做完就会扣费。 */
 export const isOverdue = ({ overdue_at }: Pick<Waiting, 'overdue_at'>) =>
   overdue_at !== null && overdue_at.getTime() < Date.now();
-/** 一直查不到结果，例如密钥失效。后台还会接着查，但要让人知道，也能由人结束。 */
+/**
+ * 一直查不到结果，例如密钥失效。后台还会接着查，但要让人知道，也能由人结束。自部署的机器没有开不算：等几分钟会自己
+ * 停下，见 failUnreachable。
+ */
 export const isStuck = (job: Waiting) =>
-  job.status === 'submitted' && (job.attempts >= STUCK_ATTEMPTS || isOverdue(job));
+  job.status === 'submitted' &&
+  !isMachineOff(job) &&
+  (job.attempts >= STUCK_ATTEMPTS || isOverdue(job));
 const OVERDUE = sql<boolean>`overdue_at < now()`;
 const STUCK = sql<boolean>`(attempts >= ${STUCK_ATTEMPTS} or overdue_at < now())`;
+
+/** 自己部署的机器一直连不上，任务停在那里等它。 */
+export const isMachineOff = ({
+  status,
+  unreachable_since,
+}: Pick<Selectable<Database['jobs']>, 'status' | 'unreachable_since'>) =>
+  ACTIVE_STATUSES.includes(status) && unreachable_since !== null;
 
 /** 供应商那边已经结束，但拿不到视频，有没有扣费要人去核对。不用再等，人马上就能决定。 */
 export async function needsChecking(db: Db, sent: Sent, problem: string, delayMs: number) {
@@ -653,7 +716,7 @@ export const startDownloading = (
   writeBack(db, sent, {
     from: ['submitted'],
     to: 'downloading',
-    message: `已生成，${basis}结算 ${yuan(cents)}，开始下载`,
+    message: cents > 0 ? `已生成，${basis}结算 ${yuan(cents)}，开始下载` : '已生成，开始下载',
     set: {
       cost_cents: cents,
       cost_state: 'settled',
@@ -1218,11 +1281,15 @@ export const refuseCancel = (db: Db, sent: Sent, reason: string) =>
     set: { cancel_requested_at: null },
   });
 
-export const confirmCancelled = (db: Db, sent: Sent) =>
+export const confirmCancelled = (
+  db: Db,
+  sent: Sent,
+  message = '供应商已取消，没有扣费，已释放预算',
+) =>
   writeBack(db, sent, {
     from: ['submitted'],
     to: 'cancelled',
-    message: '供应商已取消，没有扣费，已释放预算',
+    message,
     set: { provider_status: null, ...RELEASED },
   });
 

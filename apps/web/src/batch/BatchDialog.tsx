@@ -14,10 +14,11 @@ import {
 import { Info, RotateCw, Sparkles, Wallet } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BudgetMissing } from '../BudgetSummary.tsx';
+import { MachineStatus } from '../generate/MachineStatus.tsx';
 import { useRealModelConfirm } from '../generate/useRealModelConfirm.ts';
 import { UnavailableModels } from '../generate/VideoModels.tsx';
 import { LoadedView, LoadFailure } from '../LoadedView.tsx';
-import { formatPrice, formatYuan } from '../money.ts';
+import { FREE_NOTE, formatPrice, formatYuan } from '../money.ts';
 import {
   type Basis,
   type Facts,
@@ -419,11 +420,14 @@ function Footer({
   const confirm = useConfirm();
   const confirmReal = useRealModelConfirm(workId, budget.limitCents);
   const isReal = real.cents > 0;
-  const isShort = [simulated, real].some(({ leftCents, jobs }) => jobs > 0 && (leftCents ?? 0) < 0);
+  const isShort = [simulated, real].some(
+    ({ leftCents, cents }) => cents > 0 && (leftCents ?? 0) < 0,
+  );
   const count = describeCount(quote);
   const later = countLater(quote);
+  const isFree = real.jobs > 0 && !isReal;
   const price = [
-    isReal && formatYuan(real.cents),
+    real.jobs > 0 && formatPrice(real.cents, false),
     simulated.jobs > 0 && formatPrice(simulated.cents, true),
   ]
     .filter(Boolean)
@@ -449,7 +453,7 @@ function Footer({
 
   async function generate() {
     if (!fingerprint) return;
-    const realItem = chosen.find(({ video }) => video && !video.simulated);
+    const realItem = chosen.find(({ video }) => video && !video.simulated && !video.free);
     const warned = chosen.filter(
       ({ video, warnings }) => video && !video.simulated && warnings.length > 0,
     );
@@ -486,6 +490,7 @@ function Footer({
           </div>
         </Notice>
       )}
+      {isFree && <MachineStatus />}
       <PriceHold offer={offer}>
         {edited.length > 0 && (
           <p role="status" className="batch-edited">
@@ -496,7 +501,7 @@ function Footer({
         <div className="batch-total">
           <div aria-live="polite">
             {[
-              { label: '真实花费', total: real, isSimulated: false },
+              { label: isFree ? '自己的机器' : '真实花费', total: real, isSimulated: false },
               { label: '预计', total: simulated, isSimulated: true },
             ].map(
               ({ label, total, isSimulated }) =>
@@ -511,7 +516,10 @@ function Footer({
                     {total.imageCents > 0 && (
                       <span className="muted">，其中参考图 {formatYuan(total.imageCents)}</span>
                     )}
-                    {budget.limitCents !== null && (
+                    {isFree && !isSimulated && (
+                      <span className="muted">。{FREE_NOTE}。一次只做一条，多的排队</span>
+                    )}
+                    {budget.limitCents !== null && total.cents > 0 && (
                       <span className={(total.leftCents ?? 0) < 0 ? 'warning-text' : 'muted'}>
                         。{describeLeft(total)}
                       </span>
@@ -542,7 +550,7 @@ function Footer({
             {isReal
               ? `花 ${formatYuan(real.cents)} 做 ${count}`
               : fingerprint
-                ? `做 ${count}，预计 ${formatPrice(simulated.cents, true)}`
+                ? `做 ${count}，${isFree ? price : `预计 ${formatPrice(simulated.cents, true)}`}`
                 : '没有要做的'}
           </Button>
         </div>

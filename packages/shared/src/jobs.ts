@@ -90,17 +90,18 @@ export const isHeld = (job: Pick<Job, 'status' | 'providerStatus'>) =>
 
 /**
  * busy：很快会有变化。waiting：只剩批量在供应商那里等，可能要几个小时，不用一直盯着。paused：都停着，等
- * 是等不到的，见 isPaused。
+ * 是等不到的，见 isPaused。off：自己部署的机器没有开，开了才会往下走。
  */
-export type Activity = 'busy' | 'waiting' | 'paused';
+export type Activity = 'busy' | 'waiting' | 'paused' | 'off';
 /** 几个任务合起来的情况。都已经结束时为 null。 */
 export function activityOf(
-  jobs: readonly Pick<Job, 'status' | 'mode' | 'providerStatus'>[],
+  jobs: readonly Pick<Job, 'status' | 'mode' | 'providerStatus' | 'machineOff'>[],
 ): Activity | null {
   const unfinished = jobs.filter(({ status }) => ACTIVE_STATUSES.includes(status));
   if (unfinished.length === 0) return null;
   const active = unfinished.filter((job) => !isPaused(job));
   if (active.length === 0) return 'paused';
+  if (active.every((job) => job.machineOff)) return 'off';
   const isWaiting = active.every((job) => job.mode === 'batch' && job.status === 'submitted');
   return isWaiting ? 'waiting' : 'busy';
 }
@@ -254,6 +255,10 @@ export interface Job {
   kind: JobKind;
   /** 模拟的任务不花钱，也不占用真实预算。 */
   simulated: boolean;
+  /** 真的生成，但不收钱，例如用自己部署的模型。 */
+  free: boolean;
+  /** 自己部署的机器现在连不上，多半是没有开：没有交出去，或者查不到进展。 */
+  machineOff: boolean;
   /** 自己上传的录音，没有请模型生成，也没有花费。 */
   uploaded: boolean;
   modelLabel: string;

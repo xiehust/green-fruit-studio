@@ -9,7 +9,7 @@ import {
   transitions,
 } from '@green-fruit/jobs';
 import type { MediaStore } from '@green-fruit/media';
-import type { VideoInput } from '@green-fruit/models';
+import { type VideoInput, withSeed } from '@green-fruit/models';
 import { accountOf, type ModelRuntime } from '@green-fruit/models/sand-ai';
 import { listSimulatedVideos } from '@green-fruit/models/simulated';
 import {
@@ -133,7 +133,7 @@ export function jobRoutes(
             shotId: job.shot.id,
             lineId: null,
             shotNumber: job.shot.number,
-            input: { ...job.input, scenario },
+            input: withSeed(content.videoModel, { ...job.input, scenario }),
             estimatedCents: offer.cents,
             videoMode: offer.mode,
           },
@@ -352,7 +352,7 @@ async function readAccount(db: Kysely<Database>, jobId: string): Promise<string 
   const row = await db
     .selectFrom('jobs')
     .innerJoin('providers', 'providers.id', 'jobs.provider_id')
-    .select('providers.key_nonce')
+    .select(['providers.id', 'providers.protocol', 'providers.key_nonce'])
     .where('jobs.id', '=', jobId)
     .executeTakeFirst();
   return row ? accountOf(row) : null;

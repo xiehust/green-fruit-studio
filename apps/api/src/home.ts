@@ -1,5 +1,12 @@
 import type { Database } from '@green-fruit/db';
-import { isBusy, isPartialSplit, isWorkerRunning, referenceOf } from '@green-fruit/jobs';
+import {
+  isBusy,
+  isMachineOff,
+  isPartialSplit,
+  isWorkerRunning,
+  referenceOf,
+} from '@green-fruit/jobs';
+import { videoModelOf } from '@green-fruit/models';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   ACTIVE_STATUSES,
@@ -328,6 +335,7 @@ async function readUnfinished(db: Kysely<Database>) {
   const rows = await selectJobs(db)
     .select(['created_at', 'received_chars', 'script_episode_id', 'cost_cents', 'problem'])
     .select(['attempts', 'overdue_at', 'provider_status', 'video_mode', 'expires_at'])
+    .select('unreachable_since')
     .select('confirm_reasons')
     .where('status', 'in', [...ACTIVE_STATUSES, ...ATTENTION_STATUSES])
     .orderBy('created_at', 'desc')
@@ -356,6 +364,7 @@ function toActive(
         receivedChars: row.received_chars,
         scriptEpisodeId: row.script_episode_id,
         mode: row.video_mode,
+        machineOff: isMachineOff(row),
         expiresAt: row.expires_at?.toISOString() ?? null,
         providerStatus: row.provider_status,
         problem: row.problem,
@@ -375,7 +384,7 @@ function describeConfirm(jobs: readonly Pick<UnfinishedJob, 'confirm_reasons'>[]
 const selectJobs = (db: Kysely<Database>) =>
   db
     .selectFrom('jobs')
-    .select(['id', 'work_id', 'kind', 'status', 'shot_id', 'shot_number', 'simulated'])
+    .select(['id', 'work_id', 'kind', 'status', 'shot_id', 'shot_number', 'model', 'simulated'])
     .select(['look_id', 'location_id', 'busy_refusals'])
     // 配音是台词原文，拆剧本是集名，图片是画的是什么，视频没有。
     .select(sql<string>`coalesce(input->>'text', input->>'title', '')`.as('text'));
@@ -387,6 +396,7 @@ const toJob = (row: UnfinishedJob) => ({
   shotId: row.shot_id,
   shotNumber: row.shot_number,
   simulated: row.simulated,
+  free: videoModelOf(row)?.free ?? false,
   text: row.text,
   reference: referenceOf(row),
   isBusy: isBusy(row),

@@ -333,14 +333,17 @@ function Running() {
   const { running } = useShot();
   if (running.length === 0) return null;
   const isWaiting = running.every((job) => job.mode === 'batch');
+  const isOff = running.every((job) => job.machineOff);
   const deadline = running.flatMap((job) => job.expiresAt ?? []).sort()[0];
-  const text = isWaiting
-    ? `有 ${running.length} 个批量任务在等，闲时生成${deadline ? `，最晚到 ${formatDeadline(deadline)}` : ''}`
-    : `正在生成 ${running.length} 个候选`;
+  const text = isOff
+    ? `有 ${running.length} 个在等：机器没有开，或者隧道断了`
+    : isWaiting
+      ? `有 ${running.length} 个批量任务在等，闲时生成${deadline ? `，最晚到 ${formatDeadline(deadline)}` : ''}`
+      : `正在生成 ${running.length} 个候选`;
   return (
     <div className="generating">
       <span>{text}</span>
-      {!isWaiting && <ProgressBar label={text} value={null} />}
+      {!isWaiting && !isOff && <ProgressBar label={text} value={null} />}
     </div>
   );
 }

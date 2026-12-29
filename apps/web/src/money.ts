@@ -7,15 +7,20 @@ export const formatYuan = (cents: number) => `${(cents / 100).toFixed(2)} 元`;
 /** 凡是显示模拟的金额，都要带上这句。 */
 export const SIMULATED_NOTE = '模拟，没有花钱';
 
+/** 用自己部署的模型时，在选模型和提交的地方写明。 */
+export const FREE_NOTE = '按你自己的机器计时，studio 不另外计费';
+
 const withNote = (text: string, simulated: boolean) =>
   simulated ? `${text}（${SIMULATED_NOTE}）` : text;
 
+/** 真的生成、又不要钱的，只有自己部署的模型。 */
 export const formatPrice = (cents: number, simulated: boolean) =>
-  withNote(formatYuan(cents), simulated);
+  !simulated && cents === 0 ? '不另外计费' : withNote(formatYuan(cents), simulated);
 
 /** 一个任务的费用现在算在哪里。 */
-export function describeCost({ costState, costCents, simulated, uploaded }: Job): string {
+export function describeCost({ costState, costCents, simulated, uploaded, free }: Job): string {
   if (uploaded) return '没有花费';
+  if (free) return '不另外计费';
   if (costState === 'released') return '没有花费，预算已释放';
   const label = costState === 'reserved' ? '占用预算' : '花费';
   return withNote(`${label} ${formatYuan(costCents)}`, simulated);

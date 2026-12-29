@@ -40,6 +40,8 @@ export interface VideoModelOption {
   upscale: string | null;
   /** 提交之后还能不能取消。 */
   canCancel: boolean;
+  /** 会真的生成，但不收钱，例如自部署的。不用付费的确认。 */
+  free: boolean;
   /** 现在能不能选。不能时 problem 写明原因和怎么办。 */
   available: boolean;
   problem: string | null;
@@ -61,3 +63,14 @@ export const videoDefaultChangesSchema = z
   })
   .refine((input) => Object.keys(input).length > 2, '没有要修改的内容');
 export type VideoDefaultChanges = z.input<typeof videoDefaultChangesSchema>;
+
+/** 会从供应商账户扣钱，要用付费的按钮和确认。自己部署的真的生成，但不收钱。 */
+export const isPaidModel = ({
+  simulated,
+  free,
+}: Pick<VideoModelOption, 'simulated'> & { free?: boolean }) => !simulated && !free;
+
+/** 自己部署的机器现在能不能用。能用，或者没有设置过时，problem 为 null。 */
+export interface MachineStatus {
+  problem: string | null;
+}

@@ -302,7 +302,12 @@ export const seconds = (ms: number) => String(Math.round(ms / 100) / 10);
 
 /** 发给视频模型的一份参考素材，按发送的顺序。整段配音在提交时才合成，所以没有编号。 */
 export type RequestMaterial =
-  { kind: 'image'; mediaId: string; label: string } | { kind: 'audio'; label: string };
+  | { kind: 'image'; mediaId: string; label: string }
+  /**
+   * clips：只参考一个人的音色时，用他的哪几句配音接成一段。没有写的是按时间排好的整段配音。locked：整段配音
+   * 原样留在视频里，不当作参考。
+   */
+  | { kind: 'audio'; label: string; clips?: string[]; locked?: true };
 
 /** 由程序拼好的一次视频请求。 */
 export interface VideoRequest {

@@ -350,7 +350,7 @@ function CandidateTile({
         {isSelected ? '已选用' : '选用'}
       </Button>
       <span className="muted">
-        {formatYuan(costCents)}
+        {!simulated && costCents === 0 ? '不另外计费' : formatYuan(costCents)}
         {simulated && '（模拟）'}
       </span>
     </li>

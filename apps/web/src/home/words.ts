@@ -40,6 +40,7 @@ function describeWaiting(todo: Extract<HomeTodo, { kind: 'job' }>): TodoWords {
   const at = (title: string, reason: string) => ({ title, reason, action: '处理' });
   switch (why) {
     case 'unknown':
+      if (job.free) return at(`${what}不确定有没有交到机器上`, '看看它，或者重新生成');
       return job.isBusy
         ? at(`${what}没有出成：供应商太忙`, `占用 ${price} · 不确定有没有扣费`)
         : at(`${what}不确定有没有扣费`, `占用 ${price}`);
@@ -196,6 +197,7 @@ export function findStop({ shots, progress }: LatestEpisode): {
   const active = progress.shots.map((one) => one.active).filter((one) => one !== null);
   if (active.length === 0) return { ...nothing, text: '全部镜头都选好了' };
   // 只剩批量时，供应商可能还没开始做，不说正在生成。
+  if (active.every((one) => one === 'off')) return { ...nothing, text: '剩下的镜头在等机器打开' };
   const isBusy = active.includes('busy');
   return { ...nothing, text: isBusy ? '剩下的镜头正在生成' : '剩下的镜头批量在等' };
 }
@@ -232,6 +234,7 @@ export const isWaitingBatch = ({ mode, status }: ActiveJob) =>
 
 /** 正在进行的任务做到哪里。批量写明最晚什么时候，免得以为卡住了。 */
 export function describeActive(job: ActiveJob): string {
+  if (job.machineOff) return '在等机器打开';
   if (!isWaitingBatch(job)) {
     return `${jobStatusLabel(job)}${job.receivedChars > 0 ? `，已收到 ${job.receivedChars} 字` : ''}`;
   }

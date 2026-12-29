@@ -6,6 +6,7 @@ import {
   VIDEO_MODELS,
   type VideoModel,
   videoModelId,
+  withSeed,
 } from '@green-fruit/models';
 import { checkVideoModel, type ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
@@ -497,6 +498,7 @@ class Planner {
         model: videoModelId(videoModel),
         modelLabel: videoModel.label,
         simulated: videoModel.simulated,
+        free: videoModel.free,
         mode: offer.mode,
         modeLabel: offer.label,
         seconds,
@@ -586,7 +588,7 @@ async function readUnfinished(
   const rows = await db
     .selectFrom('jobs')
     .select(['id', 'kind', 'segment_id', 'line_id', 'status', 'attempts', 'overdue_at'])
-    .select('provider_status')
+    .select(['provider_status', 'unreachable_since'])
     .where('work_id', '=', workId)
     .where('status', 'in', [...UNFINISHED])
     .where(ofSegments(segmentIds, lines))
@@ -637,7 +639,7 @@ function toJobs(chosen: readonly Planned[], candidates: number): NewJob[] {
           shotId: job.shot.id,
           lineId: null,
           shotNumber: job.shot.number,
-          input: { ...job.input, scenario: 'success' },
+          input: withSeed(video.model, { ...job.input, scenario: 'success' }),
           estimatedCents: item.video.cents,
           videoMode: item.video.mode,
         },

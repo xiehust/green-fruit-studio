@@ -39,13 +39,19 @@ export async function readVideoDefault(db: Kysely<Database>): Promise<VideoDefau
   };
 }
 
-/** 全部视频模型，以及现在能不能选。 */
-export const readVideoModels = (
+/** 全部视频模型，以及现在能不能选。自部署的要有自己的机器，没有设置过就不列出来，免得处处提醒去设置。 */
+export async function readVideoModels(
   db: Kysely<Database>,
   runtime: ModelRuntime,
-): Promise<VideoModelOption[]> =>
-  Promise.all(
-    VIDEO_MODELS.map(async (model) => {
+): Promise<VideoModelOption[]> {
+  const own = await db
+    .selectFrom('providers')
+    .select('id')
+    .where('protocol', '=', 'self_hosted_magi')
+    .executeTakeFirst();
+  const listed = VIDEO_MODELS.filter(({ protocol }) => own || protocol !== 'self_hosted_magi');
+  return Promise.all(
+    listed.map(async (model) => {
       const access = await checkVideoModel(db, runtime, model);
       const problem = 'problem' in access ? access.problem : null;
       const { minSeconds, maxSeconds, maxImages } = model.capabilities;
@@ -61,11 +67,13 @@ export const readVideoModels = (
         modes: model.modes.map((mode) => describeMode(mode, runtime)),
         upscale: model.upscale,
         canCancel: model.canCancel,
+        free: model.free,
         available: problem === null,
         problem,
       };
     }),
   );
+}
 
 /** 给人看的一种生成方式。 */
 export const describeMode = (

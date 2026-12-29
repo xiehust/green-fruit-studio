@@ -12,7 +12,7 @@ import {
 import type { Job, JobKind, JobResult, ReferenceKind, TextTokens } from '@green-fruit/shared';
 import { type Kysely, type Selectable, sql } from 'kysely';
 import { isPartialSplit } from './pending.ts';
-import { isGivenUp, isOverdue, isStuck, type ReceivedInfo } from './transitions.ts';
+import { isGivenUp, isMachineOff, isOverdue, isStuck, type ReceivedInfo } from './transitions.ts';
 
 /** 按条件读取任务，新的在前，附带全部步骤和结果。 */
 export async function readJobs(
@@ -96,6 +96,8 @@ export async function readJobs(
     requestId: row.request_id,
     kind: row.kind,
     simulated: row.simulated,
+    free: videoModelOf(row)?.free ?? false,
+    machineOff: isMachineOff(row),
     uploaded: row.model === RECORDING_MODEL.model,
     modelLabel: row.model_label,
     mode: row.video_mode,

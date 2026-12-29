@@ -4,6 +4,7 @@ import { modeOf, SPEECH_MODEL, type VideoInput, videoModelId } from '@green-frui
 import { checkVideoModel, type ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   type LineSpeech,
+  type RequestMaterial,
   type SegmentPreview,
   type SegmentReference,
   type Shot,
@@ -113,7 +114,13 @@ export function assembleQuote(
     };
   }
 
-  const prepared = videoModel.prepare(snapshot);
+  const inUse = [...takes.values()].flatMap(({ current }) =>
+    current && !current.expired ? [current] : [],
+  );
+  const hasSimulated = !simulated && inUse.some((take) => take.simulated);
+  // 模拟的提示音不能留在视频里，也听不出音色。自己会念台词的就不发给它。
+  const withoutSpeech = hasSimulated && videoModel.speaks;
+  const prepared = videoModel.prepare(snapshot, { withoutSpeech });
   const { prompt, durationSeconds, materials } = prepared.request;
   const imageIds = materials.flatMap((one) => (one.kind === 'image' ? [one.mediaId] : []));
   const input = {
@@ -123,7 +130,7 @@ export function assembleQuote(
       durationSeconds,
       aspectRatio: snapshot.aspectRatio,
       imageIds,
-      audio: materials.some((one) => one.kind === 'audio'),
+      ...describeAudio(materials),
     },
   };
   const allProblems = [
@@ -131,10 +138,6 @@ export function assembleQuote(
     ...speechProblems,
     ...('problem' in access ? [access.problem] : []),
   ];
-  const inUse = [...takes.values()].flatMap(({ current }) =>
-    current && !current.expired ? [current] : [],
-  );
-  const simulatedSpeech = !simulated && inUse.some((take) => take.simulated);
   // 称呼和别名只影响提示词，提示词已经算在里面。只改了别名、提示词没有变时，报价仍然有效。
   const { names, ...content } = snapshot;
   const offers = [usual, ...videoModel.modes.filter((mode) => mode !== usual)].map((spec) => {
@@ -164,14 +167,28 @@ export function assembleQuote(
       problems: allProblems,
       links,
       ...model,
-      notes: [...notes, ...prepared.notes],
+      notes: [...notes, ...(withoutSpeech ? [SPOKEN_BY_MODEL] : []), ...prepared.notes],
       estimated: snapshot.shots.some((one) => one.lines.some((line) => line.speech === null)),
       quote: isReady ? { mode, cents, fingerprint, simulated } : null,
       pending: pending.summary,
-      simulatedSpeech,
+      simulatedSpeech: hasSimulated && !withoutSpeech,
       quietSpeech: inUse.some((take) => take.quiet),
       offers: isReady ? offers : [],
     },
+  };
+}
+
+const SPOKEN_BY_MODEL =
+  '配音只是模拟的提示音，这次不发给模型。台词由它自己念，不是角色的音色；整集预演里仍然是提示音';
+
+/** 声音怎么发。voices 和 locked 只有用得到时才写，别的模型的报价不会因此变。 */
+function describeAudio(materials: readonly RequestMaterial[]) {
+  const audios = materials.flatMap((one) => (one.kind === 'audio' ? [one] : []));
+  const voices = audios.flatMap(({ clips }) => (clips ? [clips] : []));
+  return {
+    audio: audios.length > 0,
+    ...(voices.length > 0 ? { voices } : {}),
+    ...(audios.some(({ locked }) => locked) ? { locked: true as const } : {}),
   };
 }
 

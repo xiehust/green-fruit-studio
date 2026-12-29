@@ -1,12 +1,14 @@
 import { transitions } from '@green-fruit/jobs';
 import { DURATION_TOLERANCE_MS } from '@green-fruit/media';
 import {
+  MachineOffError,
   type MaterialFile,
   modeOf,
   NeedsTopUpError,
   RateLimitedError,
   RejectedError,
   RetryLaterError,
+  UnreachableError,
   type VideoInput,
   type VideoStatus,
   type VideoUsage,
@@ -95,6 +97,7 @@ export async function submitVideo(
       aspectRatio: request.aspectRatio,
       files,
       scenario,
+      ...(request.seed === undefined ? {} : { seed: request.seed }),
       ...(uploads ? { uploads } : {}),
     });
   } catch (error) {
@@ -109,8 +112,16 @@ export async function submitVideo(
         await transitions.cancelUnsent(db, job.id);
         return transitions.holdQueue(db, job, delayMs, reason);
       }
+      if (!isRepeat && isNotSent && isOverLimit(vendor.giveUpAfterMs?.submit, job.refused_since)) {
+        return transitions.fail(
+          db,
+          sent,
+          `${reason}。等了很久，先不再试，没有交上去。开好之后请重新生成`,
+        );
+      }
       if (!isRepeat && isNotSent) {
-        await transitions.returnToQueue(db, sent, reason, retryMs);
+        const unreachable = error instanceof MachineOffError;
+        await transitions.returnToQueue(db, sent, reason, retryMs, { unreachable });
         await transitions.cancelUnsent(db, job.id);
         return error instanceof RateLimitedError ? slowDown(context, job) : undefined;
       }
@@ -152,6 +163,7 @@ export async function pollVideo(context: Context, job: JobRow, vendor: VideoVend
         {
           problem: status.status === 'paused' ? status.reason : '',
           expiresAt: status.expiresAt,
+          overdueAt: status.status === 'paused' ? undefined : status.overdueAt,
         },
       );
     }
@@ -162,6 +174,8 @@ export async function pollVideo(context: Context, job: JobRow, vendor: VideoVend
       // 编号还要用，所以留着，不标为状态不明。换回原来的密钥就能接着查。
       if (isOtherAccount(job, vendor)) {
         await transitions.postpone(db, job, OTHER_ACCOUNT, await retryAfter(context, job, vendor));
+      } else if (vendor.lostReason) {
+        await transitions.failLost(db, job, vendor.lostReason);
       } else {
         await transitions.loseTrack(db, job, status.reason);
       }
@@ -217,6 +231,10 @@ export async function downloadVideo(
     if (received) {
       const { durationSeconds } = (job.input as VideoInput).request;
       return saveResult(context, job, { ...received, expectedMs: durationSeconds * 1000 });
+    }
+    if (vendor.lostReason) {
+      await transitions.failLost(context.db, job, vendor.lostReason);
+      return;
     }
   }
   const reason =
@@ -304,10 +322,37 @@ async function queryOrPostpone(
     if (error instanceof RateLimitedError) {
       // 整体太快了，所以比平常还要慢，也不算这个任务的失败。
       await transitions.postpone(db, job, problem, delayMs * 2, { counts: false });
+    } else if (error instanceof UnreachableError && job.status === 'submitted') {
+      await waitForMachine(context, job, vendor, { problem: messageOf(error), delayMs });
     } else {
       await postponeQuery(context, job, problem, delayMs);
     }
     return null;
+  }
+}
+
+/** 一直连不上，已经超过这个供应商最多等的时间。 */
+const isOverLimit = (limitMs: number | undefined, since: Date | null) =>
+  limitMs !== undefined && since !== null && Date.now() - since.getTime() >= limitMs;
+
+/** 自部署的机器连不上。人已经不要了的马上结束；一直连不上的，到时间也结束，不让人一直等。 */
+async function waitForMachine(
+  { db }: Context,
+  job: JobRow,
+  { giveUpAfterMs }: VideoVendor,
+  { problem, delayMs }: { problem: string; delayMs: number },
+): Promise<void> {
+  if (job.cancel_requested_at) {
+    await transitions.confirmCancelled(
+      db,
+      job,
+      `已取消。${problem}，没有通知到它；它还开着的话，会把这一条做完，不影响这里`,
+    );
+  } else if (isOverLimit(giveUpAfterMs?.query, job.unreachable_since)) {
+    const next = '机器关过的话，这个任务已经没了，请重新生成；只是隧道断了的话，接好之后点“接着查”';
+    await transitions.failUnreachable(db, job, `${problem}。等了几分钟，先不等了。${next}`);
+  } else {
+    await transitions.postpone(db, job, problem, delayMs, { unreachable: true });
   }
 }
 
@@ -360,7 +405,7 @@ async function cancelAtVendor(
   status: 'queued' | 'running' | 'paused',
 ) {
   const { db, signal } = context;
-  if (status === 'running') {
+  if (status === 'running' && !vendor.cancelsRunning) {
     await transitions.refuseCancel(db, job, '供应商已经开始生成');
     return;
   }

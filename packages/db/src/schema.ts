@@ -310,6 +310,8 @@ export interface JobsTable {
   video_mode: FixedNullable<VideoMode>;
   expires_at: Date | null;
   overdue_at: Date | null;
+  /** 自部署的机器从什么时候开始一直连不上。连上一次就清空。 */
+  unreachable_since: Date | null;
   stopped_at: Date | null;
   claimed: Generated<boolean>;
   resubmit_until: Date | null;
