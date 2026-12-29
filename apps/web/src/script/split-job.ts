@@ -28,8 +28,10 @@ export const splitOffer = (
   text: model ? `${model.modelLabel}，${describeEstimate(model, episodes)}` : null,
   items: [model?.fingerprint, episodes.map(({ id }) => id)],
   isReal: model?.simulated === false,
-  // 这里没有可以选的。
+  // 这里没有可以选的，变了都要停。
+  isPicked: false,
   choice: '',
+  facts: {},
 });
 
 /** 这一次拆分花了多少。没有拆成时也要说清楚有没有花钱。 */

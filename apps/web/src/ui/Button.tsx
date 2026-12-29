@@ -4,6 +4,7 @@ import {
   type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
+  type PointerEvent,
   type ReactNode,
   type Ref,
   useCallback,
@@ -107,18 +108,23 @@ export function Button({
   type = 'button',
   ref,
   onKeyDown,
+  onPointerDown,
   onClick,
   ...props
 }: Look & ComponentProps<'button'>) {
   const element = useRef<HTMLButtonElement>(null);
   const isPaid = variant === 'paid';
+  /** 这一下是什么时候按下去的。用读屏软件点的没有按下去这一步，为 null。 */
+  const pressedAt = useRef<number | null>(null);
   const guard = usePaidGuard(element, { isPaid, disabled: props.disabled === true });
   const state = useDisabled(
     {
       ...props,
       disabled: props.disabled === true || guard.isHeld,
       onClick: (event) => {
-        if (guard.take()) onClick?.(event);
+        const at = pressedAt.current ?? event.timeStamp;
+        pressedAt.current = null;
+        if (guard.take(at)) onClick?.(event);
         else event.preventDefault();
       },
     },
@@ -129,8 +135,13 @@ export function Button({
       {...props}
       {...state}
       ref={useBothRefs(element, ref)}
+      onPointerDown={(event: PointerEvent<HTMLButtonElement>) => {
+        pressedAt.current = event.timeStamp;
+        onPointerDown?.(event);
+      }}
       // 按住回车不放会一直点，付费的只认重新按下去的。
       onKeyDown={(event: KeyboardEvent<HTMLButtonElement>) => {
+        pressedAt.current = null;
         if (isPaid && event.repeat && event.key === 'Enter') event.preventDefault();
         onKeyDown?.(event);
       }}

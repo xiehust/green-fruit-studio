@@ -1,6 +1,7 @@
 import {
   BATCH_CANDIDATES_MAX,
   type BatchChoice,
+  type BatchItem,
   type BatchOptions,
   type BatchQuote,
   type BatchScope,
@@ -16,7 +17,7 @@ import { useRealModelConfirm } from '../generate/useRealModelConfirm.ts';
 import { UnavailableModels } from '../generate/VideoModels.tsx';
 import { LoadedView, LoadFailure } from '../LoadedView.tsx';
 import { formatPrice, formatYuan } from '../money.ts';
-import { PriceHold } from '../PriceHold.tsx';
+import { type Facts, type Offer, PriceHold } from '../PriceHold.tsx';
 import { Problem } from '../Problems.tsx';
 import { UnconfirmedNotice } from '../UnconfirmedNotice.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -252,15 +253,39 @@ function Choices({
   );
 }
 
-/** 要做的每段的时长，这里怎么选都不会变。 */
-const durationsOf = (items: BatchQuote['items']) =>
-  Object.fromEntries(
-    items.flatMap(({ shots, video }) =>
-      video
-        ? [[`镜头 ${shots.map(({ number }) => number).join('、')} 的时长`, `${video.seconds} 秒`]]
-        : [],
-    ),
-  );
+/** 价格是由哪些事情定的。这次统一选定的模型和方式不用写，键里带着选项的，换了选项就不拿来比。 */
+function factsOf(quote: BatchQuote, options: BatchOptions): Facts {
+  const { items, blocked, done, expired } = quote;
+  const { speech, video: isWithVideo, remakeExpired, videoModel, mode } = options;
+  const label = ({ shots }: Pick<BatchItem, 'shots'>) =>
+    `镜头 ${shots.map(({ number }) => number).join('、')}`;
+  const listed = new Set([...items, ...blocked].map(({ segmentId }) => segmentId));
+  const doing = [speech, isWithVideo, remakeExpired].join();
+  const facts: Record<string, Facts[string]> = {
+    [`total ${doing}`]: {
+      name: '这里的段数',
+      value: `${listed.size + done + expired} 段`,
+    },
+    [`doable ${doing} ${videoModel} ${mode}`]: {
+      name: '能做的',
+      value: items.map(label).join('，') || '没有',
+    },
+  };
+  for (const item of items.filter(({ included }) => included)) {
+    const { segmentId: id, video, speech: lines } = item;
+    const add = (key: string, name: string, value: string) => {
+      facts[`${id} ${key}`] = { name: `${label(item)} 的${name}`, value };
+    };
+    if (lines) add('speech', '配音', `${lines.lines} 句 ${formatYuan(lines.cents)}`);
+    if (!video) continue;
+    if (!videoModel) add('model', '视频模型', video.modelLabel);
+    if (!mode) add(`mode ${video.model}`, '生成方式', video.modeLabel);
+    add('seconds', '时长', `${video.seconds} 秒`);
+    const terms = `${video.model} ${video.mode} ${video.seconds}`;
+    add(`price ${terms}`, '价格', `每个 ${formatYuan(video.cents)}`);
+  }
+  return facts;
+}
 
 function Footer({
   quote,
@@ -294,12 +319,15 @@ function Footer({
     .filter(Boolean)
     .join('，另有 ');
   const chosen = quote.items.filter(({ included }) => included);
-  const offer = {
+  const offer: Offer = {
     text: isCurrent ? `${count}，${price}` : null,
     items: chosen.map(({ segmentId, speech, video }) => [segmentId, speech, video]),
     isReal,
     choice: JSON.stringify(options),
-    facts: durationsOf(chosen),
+    isPicked:
+      options.videoModel != null &&
+      chosen.every(({ video }) => !video || video.simulated || video.model === options.videoModel),
+    facts: factsOf(quote, options),
   };
   const disabled =
     busy || blocked || !isCurrent || !fingerprint || isShort || budget.limitCents === null;

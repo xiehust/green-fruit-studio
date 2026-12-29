@@ -17,7 +17,7 @@ import { Notice } from '../ui/Notice.tsx';
 import { Select } from '../ui/Select.tsx';
 import { useSubmission } from '../useSubmission.ts';
 import { usePayConfirm } from './usePayConfirm.ts';
-import { countsOf, unitOf } from './words.ts';
+import { countsOf, modelFacts, unitOf } from './words.ts';
 
 /** 选“自己写英文”。 */
 const OTHER = '另外';
@@ -105,7 +105,10 @@ export function RecolorForm({
           text: busy ? null : what,
           items: [candidate.jobId, model.where],
           isReal,
+          // 用哪个图片模型不在这里选。
+          isPicked: false,
           choice: count,
+          facts: modelFacts(state, candidate.target, recolor.cents),
         }}
       >
         <div className="actions">

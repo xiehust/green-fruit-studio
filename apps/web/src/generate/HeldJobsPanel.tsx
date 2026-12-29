@@ -127,8 +127,10 @@ export function HeldJobsPanel({
                   // 只看是哪几个、各多少钱。多了一条原因、又停了一次时，要付的没有变，不用再问。
                   items: toConfirm.map(({ id, cents }) => [id, cents]),
                   isReal: true,
-                  // 这里没有可以选的。
+                  // 这里没有可以选的，变了都要停。
+                  isPicked: false,
                   choice: '',
+                  facts: {},
                 }}
               >
                 <div className="actions">

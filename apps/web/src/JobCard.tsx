@@ -501,7 +501,10 @@ function DecideBusy({ job, onChanged }: { job: Job; onChanged: () => Promise<voi
     text: `再试一次，${price}`,
     items: [job.id, job.estimatedCents],
     isReal: true,
+    // 这里没有可以选的，变了都要停。
+    isPicked: false,
     choice: '',
+    facts: {},
   };
   const decide = async (question: Question, what: string, path: string, body?: Resolution) => {
     if (!(await confirm(question))) return;

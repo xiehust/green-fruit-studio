@@ -27,6 +27,8 @@ export const FIXED_PRICE: PaidPrice = { isHeld: false, onPaid: () => {} };
  */
 const STEADY_MS = 700;
 const LOOK_EVERY_MS = 100;
+/** 这么久没有轮到看，就是页面卡住了，或者一直在后台。人这段时间看不到变化，要重新等。 */
+const STUCK_MS = 500;
 /** 移动几个像素不会正好移到鼠标下面。 */
 const TOLERANCE = 4;
 
@@ -98,24 +100,28 @@ export function usePaidGuard(
   const isHeld = isPaid && price?.isHeld === true;
   const isWatched = isPaid && !disabled && !isHeld;
   const [isSteady, setSteady] = useState(false);
-  const look = useRef<() => boolean>(() => false);
+  const look = useRef<(at: number) => boolean>(() => false);
   useEffect(() => {
     if (!isWatched || !button.current) return;
     const element = button.current;
     let place = placeOf(element);
     let since = performance.now();
-    look.current = () => {
+    let lookedAt = since;
+    look.current = (at) => {
       const now = placeOf(element);
       if (!isSamePlace(place, now)) {
         if (!isOnlyScrolled(place, now)) since = performance.now();
         place = now;
       }
+      const time = performance.now();
+      if (time - lookedAt > STUCK_MS) since = time;
+      lookedAt = time;
       // 看不见时就当成还不能点，打开标签时才不会先亮一下。
-      const isReady = place !== null && performance.now() - since >= STEADY_MS;
+      const isReady = place !== null && at - since >= STEADY_MS;
       setSteady(isReady);
       return isReady;
     };
-    const timer = setInterval(() => look.current(), LOOK_EVERY_MS);
+    const timer = setInterval(() => look.current(performance.now()), LOOK_EVERY_MS);
     return () => {
       clearInterval(timer);
       look.current = () => false;
@@ -126,12 +132,18 @@ export function usePaidGuard(
     isHeld,
     /** 还不能点，样子和停用时一样。 */
     isWaiting: isWatched && !isSteady,
-    /** 点的时候再看一次：可能刚刚移过来，还没有轮到看。返回能不能算数。 */
-    take: useCallback(() => {
-      if (!isPaid) return true;
-      if (!look.current()) return false;
-      price?.onPaid();
-      return true;
-    }, [isPaid, price]),
+    /**
+     * 点的时候再看一次：可能刚刚移过来，还没有轮到看。返回能不能算数。pressedAt 是按下去的时间（事件的
+     * timeStamp），不是处理它的时间：页面卡住时点的会排队，处理时可能早就过了 0.7 秒。
+     */
+    take: useCallback(
+      (pressedAt: number) => {
+        if (!isPaid) return true;
+        if (!look.current(pressedAt)) return false;
+        price?.onPaid();
+        return true;
+      },
+      [isPaid, price],
+    ),
   };
 }

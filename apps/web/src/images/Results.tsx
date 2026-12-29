@@ -248,9 +248,10 @@ export function Results({
       {viewed && (
         <div className="image-tools">
           <Problem text={problem} />
-          {isReal ? (
-            <div className="image-revise">
-              <PriceHold offer={offer}>
+          {/* 用模拟的模型时也留着它，变成真的那一下才认得出来。 */}
+          <PriceHold offer={offer}>
+            {isReal ? (
+              <div className="image-revise">
                 <TextField
                   label={`想改这一${unit}的哪里，用中文写`}
                   hideLabel
@@ -271,14 +272,14 @@ export function Results({
                 >
                   花 {formatYuan(revising.cents)} 照着改，出 {count} {unit}
                 </Button>
-              </PriceHold>
-              {revising.obstacle && note.trim() !== '' && (
-                <p className="warning-text">{revising.obstacle}。</p>
-              )}
-            </div>
-          ) : (
-            <p className="hint">用真实的图片模型时，可以在这里用中文写想改哪里，再出几{unit}。</p>
-          )}
+                {revising.obstacle && note.trim() !== '' && (
+                  <p className="warning-text">{revising.obstacle}。</p>
+                )}
+              </div>
+            ) : (
+              <p className="hint">用真实的图片模型时，可以在这里用中文写想改哪里，再出几{unit}。</p>
+            )}
+          </PriceHold>
           {isRecoloring && state.recolor && (
             <RecolorForm
               key={viewed.jobId}

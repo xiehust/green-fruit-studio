@@ -34,7 +34,7 @@ import { GenerateBar, type Plan } from './GenerateBar.tsx';
 import { PromptSection } from './PromptSection.tsx';
 import { Results } from './Results.tsx';
 import { usePayConfirm } from './usePayConfirm.ts';
-import { unitOf } from './words.ts';
+import { modelFacts, unitOf } from './words.ts';
 
 interface Props {
   reference: Reference;
@@ -170,18 +170,31 @@ function Loaded({
       disabled: obstacle !== null || blocked || busy || !isQuoted || budget.limitCents === null,
     };
   }
-  /** 价格、个数或模型不是人在这里改出来的，付费按钮先停住。 */
-  const offer = (name: string, { cents, isToWrite }: Plan): Offer => ({
-    text: isQuoted
-      ? `${model.label}，${count} ${unit}${IMAGE_TARGET_LABELS[target]}，${formatPrice(cents, !isReal)}`
-      : null,
-    items: [name, model.where, target, count, isToWrite],
-    isReal,
-    choice: JSON.stringify([
-      ...[target, count, Boolean(edited), edited === null, carried?.jobId],
-      ...[submissions, saves],
-    ]),
-  });
+  /** 不是人在这里改出来的价格，付费按钮先停住。source 是照着哪一张改，没有时为 null。 */
+  const offer = (name: string, plan: Plan, source: string | null): Offer => {
+    /** 人做了这些，就可能要重新整理英文，或者不用了。 */
+    const writing = [Boolean(edited), edited === null, carried?.jobId, submissions, saves];
+    return {
+      text: isQuoted
+        ? `${model.label}，${count} ${unit}${IMAGE_TARGET_LABELS[target]}，${formatPrice(plan.cents, !isReal)}`
+        : null,
+      items: [name, model.where, target, count, plan.isToWrite, source],
+      isReal,
+      // 用哪个图片模型不在这里选。
+      isPicked: false,
+      choice: JSON.stringify([target, count, writing, source === null ? null : selected]),
+      facts: {
+        ...modelFacts(latest, target, quote?.cents ?? 0),
+        [`writing ${JSON.stringify(writing)}`]: {
+          name: '先整理成英文这一步',
+          value: plan.isToWrite ? '要做' : '不用做',
+        },
+        ...(plan.isToWrite && {
+          writer: { name: '整理成英文的价格', value: formatYuan(plan.writingCents) },
+        }),
+      },
+    };
+  };
   const main = plan(false);
   const revising = plan(true);
 
@@ -248,7 +261,7 @@ function Loaded({
         reference={reference}
         state={latest}
         plan={main}
-        offer={offer('出图', main)}
+        offer={offer('出图', main, null)}
         {...{ target, count, scenario, manual, sheet }}
         ready={ready}
         isCarrying={carried !== null}
@@ -304,7 +317,8 @@ function Loaded({
           viewed={viewed}
           onView={setSelected}
           revising={revising}
-          offer={offer('照着改', revising)}
+          // 写好了要求，又出来了新的一张时，照着改的就换了一张，也要停住。
+          offer={offer('照着改', revising, note.trim() === '' ? null : (viewed?.jobId ?? null))}
           onNote={setNote}
           onRevise={(jobId) => void generate({ jobId, note: note.trim() })}
           onChanged={async () => {

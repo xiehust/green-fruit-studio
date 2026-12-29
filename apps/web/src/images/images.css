@@ -266,7 +266,6 @@
   align-items: center;
 }
 
-.image-revise .price-hold,
 .image-revise .warning-text {
   grid-column: 1 / -1;
 }

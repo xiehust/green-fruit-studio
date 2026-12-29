@@ -97,7 +97,15 @@ export function PromptSection({
         </div>
         {isWaiting && writer && !model.simulated && (
           <PriceHold
-            offer={{ text: `${writer.label}，${price}`, items: null, isReal: true, choice: '' }}
+            offer={{
+              text: `${writer.label}，${price}`,
+              items: null,
+              isReal: true,
+              // 这里没有可以选的，变了都要停。
+              isPicked: false,
+              choice: '',
+              facts: {},
+            }}
           >
             <div className="actions">
               <Button
