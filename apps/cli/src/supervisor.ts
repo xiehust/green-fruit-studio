@@ -149,7 +149,13 @@ export async function supervise(home: Home): Promise<number> {
       database.start();
       await Promise.race([database.whenReady(), aborted(stop.signal)]);
       // 上次的后台任务进程可能拿着一份已经花了钱、还没有存下的结果，等数据库好了它才能存完退出。
-      if (database.isReady) await leftovers.finish();
+      if (database.isReady && leftovers.count > 0) {
+        state.waiting = '上次的后台还在等供应商回答一份已经提交的请求，等它记下来再启动';
+        publish();
+        await leftovers.finish();
+        state.waiting = null;
+        publish();
+      }
       if (!stop.signal.aborted) {
         await refuseNewerDatabase(db);
         const applied = await migrateToLatest(db);
@@ -295,6 +301,7 @@ async function askLeftoversToStop(home: Home, before: State | null) {
     await stopPostmaster(postmaster);
   }
   return {
+    count: services.length,
     async finish() {
       for (const { name, pid } of services) {
         // 后台任务进程一直等；网页服务手上没有不能丢的，太久就强行结束。

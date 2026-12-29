@@ -8,7 +8,7 @@ import { isStudioLocked } from './lock.ts';
 import { lastLines, logPath, openLog, readFrom, sizeOf } from './logs.ts';
 import { checkSocketPath, hasPostgres } from './postgres.ts';
 import { Problem } from './problem.ts';
-import { waitForExit } from './processes.ts';
+import { isAlive, waitForExit } from './processes.ts';
 import { passedEnv, readSettings, saveSettings } from './settings.ts';
 import { PART_LABELS, readState, type State } from './state.ts';
 import { ALREADY_RUNNING, findLeftovers } from './supervisor.ts';
@@ -25,7 +25,7 @@ export function requireInstalled(home: Home): void {
  */
 export async function start(
   home: Home,
-  { port }: { port?: number | undefined } = {},
+  { port, onWait = () => {} }: { port?: number | undefined; onWait?: OnWait } = {},
 ): Promise<State> {
   requireInstalled(home);
   checkSocketPath(home);
@@ -33,7 +33,7 @@ export async function start(
     throw new Problem(`${home.tools} 里缺了数据库的程序。执行 gfs setup 会补上，作品不受影响`);
   }
   if (isStudioLocked(home)) {
-    const state = await waitUntilSettled(home);
+    const state = await waitUntilSettled(home, onWait);
     if (state?.status === 'running') {
       if (port && port !== state.port) {
         throw new Problem(`已经在运行，端口是 ${state.port}。要换端口，先执行 gfs stop`);
@@ -61,8 +61,10 @@ export async function start(
   });
   closeSync(log);
   child.unref();
+  const tell = everyFewSeconds(onWait);
   while (true) {
     const state = readState(home);
+    tell(state?.waiting ?? '还没有启动好');
     const isNew = state !== null && state.startedAt !== before;
     if (isNew && state.status === 'running') return state;
     const exited = child.exitCode !== null || child.signalCode !== null;
@@ -78,10 +80,40 @@ export async function start(
   }
 }
 
+/** 等的时候每隔几秒说一次在等什么。 */
+export type OnWait = (what: string, seconds: number) => void;
+
+function everyFewSeconds(onWait: OnWait): (what: string) => void {
+  const from = Date.now();
+  let told = from;
+  return (what) => {
+    if (Date.now() - told < 5000) return;
+    told = Date.now();
+    onWait(what, Math.round((told - from) / 1000));
+  };
+}
+
+/** 停的时候在等什么，照后台自己说的写，它没有说就不猜。 */
+export function describeStopping(home: Home): string {
+  const log = readFrom(logPath(home, 'worker'), 0);
+  const said = log.slice(Math.max(0, log.lastIndexOf('后台任务进程已启动')));
+  if (/个请求在等供应商的结果/.test(said)) {
+    return '后台在等供应商回答一份已经提交的请求，记下来才停，免得漏记已经花掉的钱';
+  }
+  if (/个结果已经拿到，但数据库连不上/.test(said)) {
+    return '后台拿到了结果，还没有存进数据库，存好才停';
+  }
+  return '还没有全部停好';
+}
+
 /** 正在启动或正在停止时，等它有结果。 */
-async function waitUntilSettled(home: Home): Promise<State | null> {
+async function waitUntilSettled(home: Home, onWait: OnWait): Promise<State | null> {
+  const tell = everyFewSeconds(onWait);
   while (true) {
     const state = readState(home);
+    tell(
+      state?.waiting ?? (state?.status === 'stopping' ? describeStopping(home) : '还没有启动好'),
+    );
     if (!isStudioLocked(home)) return null;
     if (state?.status === 'running') return state;
     await sleep(100);
@@ -101,16 +133,16 @@ export function describeProblem({ problem }: Pick<State, 'problem'>): string {
  */
 export async function stop(
   home: Home,
-  { onWait = () => {} }: { onWait?: (seconds: number, state: State | null) => void } = {},
+  { onWait = () => {} }: { onWait?: OnWait } = {},
 ): Promise<boolean> {
   if (!isStudioLocked(home)) {
     // 管理进程没有了，它管的几个可能还在。后台可能还拿着结果，要有数据库才存得下，所以先好好启动，再停。
     if ((await findLeftovers(home, readState(home))).length === 0) return false;
-    await start(home);
+    await start(home, { onWait });
   }
-  const from = Date.now();
+  const tell = everyFewSeconds(onWait);
   let asked = 0;
-  let told = from;
+  let lostSince = Date.now();
   while (isStudioLocked(home)) {
     const state = readState(home);
     if (state && state.pid !== asked) {
@@ -122,10 +154,13 @@ export async function stop(
         if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
       }
     }
-    if (Date.now() - told > 5000) {
-      told = Date.now();
-      onWait(Math.round((told - from) / 1000), state);
+    if (state && isAlive(state.pid)) lostSince = Date.now();
+    if (Date.now() - lostSince > 10_000) {
+      throw new Problem(
+        `还在运行，但是找不到它的编号，可能 ${home.state} 被删掉了。请执行 pkill -TERM -f "cli/src/main.ts supervise"，等它停好，再试一次。数据不受影响`,
+      );
     }
+    tell(describeStopping(home));
     await sleep(50);
   }
   // 锁放开之后，管理进程还要一小会儿才真的退出。

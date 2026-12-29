@@ -2,8 +2,10 @@ import { existsSync } from 'node:fs';
 import { describeBytes, freeBytes, LOW_DISK_BYTES } from './files.ts';
 import type { Home } from './home.ts';
 import { isStudioLocked } from './lock.ts';
+import { messageOf } from './problem.ts';
+import { readSecrets, readSettings } from './settings.ts';
 import { describeAddress } from './ssh.ts';
-import { describeProblem } from './start.ts';
+import { describeProblem, describeStopping } from './start.ts';
 import { PART_LABELS, PART_NAMES, readState, type State } from './state.ts';
 import { findLeftovers } from './supervisor.ts';
 
@@ -33,6 +35,18 @@ function describeParts(state: State): string[] {
   });
 }
 
+/** 坏了的设置和密钥文件，启动之前就看得出来。 */
+function findBrokenFiles(home: Home): string[] {
+  return [readSettings, readSecrets].flatMap((read) => {
+    try {
+      read(home);
+      return [];
+    } catch (error) {
+      return [`启动不了：${messageOf(error)}`];
+    }
+  });
+}
+
 export interface StatusReport {
   isRunning: boolean;
   text: string;
@@ -51,8 +65,9 @@ export async function reportStatus(home: Home): Promise<StatusReport> {
     const status = state.status in words ? words[state.status as keyof typeof words] : '正在停止';
     lines.push(`${status}，版本 ${state.version}`);
     if (isRunning) lines.push(...describeParts(state));
+    if (state.waiting) lines.push(`  ${state.waiting}`);
     if (state.status === 'stopping') {
-      lines.push('  后台可能在等供应商回答一份已经提交的请求，记下来之后才停');
+      lines.push(`  ${describeStopping(home)}`);
     }
     if (state.portNote) lines.push(state.portNote);
     if (isRunning && state.port) lines.push('', describeAddress(state.port));
@@ -68,6 +83,7 @@ export async function reportStatus(home: Home): Promise<StatusReport> {
   } else {
     lines.push('没有在运行。执行 gfs start 启动');
   }
+  if (!isLocked) lines.push(...findBrokenFiles(home));
   lines.push('', `数据在 ${home.data}，磁盘还剩 ${describeBytes(freeBytes(home.root))}`);
   lines.push(...warnAboutDisk(home));
   return { isRunning, text: lines.join('\n') };

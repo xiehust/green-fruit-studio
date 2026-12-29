@@ -52,6 +52,9 @@ export async function serve(runtime: ModelRuntime): Promise<void> {
     explainedAt = Date.now();
   }
 
+  // 刚启动、还没有听到这里，它就已经没有了。不是由它启动的，这一项是 undefined。
+  if (process.connected === false) requestStop();
+
   try {
     // 启动时缺了什么就直接退出，由进程管理器重启；运行中数据库断开则等它恢复。
     await waitForDatabase(pool, {

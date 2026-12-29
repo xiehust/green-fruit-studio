@@ -161,6 +161,9 @@ export function explain(log: string, how: string): string {
   if (/找不到 FFmpeg/.test(log)) {
     return '找不到 FFmpeg，可能被卸载或挪走了。执行 gfs setup 会重新找，或者下载一份';
   }
+  // 程序自己说的原因，后面跟着的一长串是给写程序的人看的。
+  const said = [...log.matchAll(/^\s*(?:\w*Error|Problem)(?: \[\w+\])?: (.+)$/gm)].at(-1)?.[1];
+  if (said) return `原因是：${said}`;
   const lines = lastLines(log, 3);
-  return lines ? `最后的日志是：${lines}` : `没有留下日志，${how}`;
+  return lines ? `最后的日志是：${lines}` : how;
 }

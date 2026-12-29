@@ -17,3 +17,6 @@ export function isDiskFull(error: unknown): boolean {
     /No space left on device|Disk quota exceeded/.test(messageOf(error))
   );
 }
+
+export const isForbidden = (error: unknown) =>
+  ['EACCES', 'EPERM'].includes(String((error as { code?: unknown }).code));

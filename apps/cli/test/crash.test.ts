@@ -240,7 +240,7 @@ test.concurrent('停止时后台正好在提交真实任务：等它记下来才
     const stopping = gfs(home.root, ['stop']);
     await sleep(6000);
     // 网页已经停了，后台和数据库还在等。
-    expect((await gfs(home.root, ['status'])).output).toContain('后台可能在等供应商回答');
+    expect((await gfs(home.root, ['status'])).output).toContain('后台在等供应商回答');
     expect(pidsOf(home).worker).not.toBe(0);
     answer.resolve();
     const { code, output } = await stopping;
@@ -289,11 +289,13 @@ test.concurrent('正在提交真实任务时管理进程被强行结束：再启
     kill(before.gfs);
     await sleep(1000);
     const starting = gfs(home.root, ['start']);
-    await sleep(4000);
+    await sleep(6500);
     expect(existsSync(`/proc/${before.worker}`)).toBe(true);
+    expect((await gfs(home.root, ['status'])).output).toContain('上次的后台还在等供应商回答');
     answer.resolve();
     const { code, output } = await starting;
     expect(code, output).toBe(0);
+    expect(output).toContain('上次的后台还在等供应商回答');
     await expect
       .poll(async () => (await me.readJob(job.id)).status, { timeout: 40_000 })
       .toBe('succeeded');
@@ -302,6 +304,51 @@ test.concurrent('正在提交真实任务时管理进程被强行结束：再启
   } finally {
     await fake.stop();
   }
+});
+
+test.concurrent('运行时删掉了 run 和 logs：还是只有一套，停得下来，再启动就好', async ({
+  installedHome,
+  expect,
+}) => {
+  const home = await installedHome();
+  await gfsOk(home.root, ['start']);
+  const before = pidsOf(home);
+  await rm(home.run, { recursive: true });
+  await rm(home.logs, { recursive: true });
+  await gfsOk(home.root, ['start']);
+  expect(pidsOf(home).gfs).toBe(before.gfs);
+  await gfsOk(home.root, ['stop']);
+  expect(processesOf(home.root)).toEqual([]);
+  await gfsOk(home.root, ['start']);
+  expect(await isHealthy(home)).toBe(true);
+
+  // 连状态也删掉了，就说明怎么办，不一直等。
+  await rm(home.state);
+  const { code, output } = await gfs(home.root, ['stop']);
+  expect([code, output]).toEqual([1, expect.stringContaining('pkill -TERM')]);
+  kill(pidsOf(home).gfs || before.gfs, 'SIGTERM');
+  for (const { pid, command } of processesOf(home.root)) {
+    if (command.includes('supervise')) kill(pid, 'SIGTERM');
+  }
+  await expect.poll(() => processesOf(home.root), WAIT).toEqual([]);
+});
+
+test.concurrent('options.env 填错、密钥文件不见了：start 和 status 都写明原因', async ({
+  installedHome,
+  expect,
+}) => {
+  const home = await installedHome();
+  await writeFile(home.options, 'SIMULATED_STEP_MS=abc\n');
+  const reason = '后台任务起不来，所以全部停下了。原因是：SIMULATED_STEP_MS 必须是大于 0 的毫秒数';
+  for (const command of ['start', 'status']) {
+    const { code, output } = await gfs(home.root, [command]);
+    expect([code, output]).toEqual([1, expect.stringContaining(reason)]);
+    expect(output).not.toContain('processTicksAndRejections');
+  }
+  await writeFile(home.options, '');
+  await writeFile(home.settings, '{');
+  const status = await gfs(home.root, ['status']);
+  expect(status.output).toContain(`启动不了：${home.settings} 的内容不对`);
 });
 
 test.concurrent('网页服务卡住不动时，也停得下来', async ({ installedHome, expect }) => {

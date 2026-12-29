@@ -21,8 +21,14 @@ export interface Home {
   tools: string;
   downloads: string;
   programs: string;
-  /** 正在运行时才有意义的东西：数据库的 socket、锁和现在的状态。 */
+  /** 数据库的 socket。 */
   run: string;
+  /**
+   * 正在运行时拿着的锁、改变状态的命令排队用的锁，和现在的状态。不放在 run 和 logs 里：运行时把那两个删掉了，也还
+   * 找得到、停得下。也不放在 data 里，它会整个换掉。
+   */
+  studioLock: string;
+  operationLock: string;
   state: string;
   logs: string;
   /** 只有我们建的目录里有它，免得误删别人的东西。 */
@@ -65,7 +71,9 @@ export function homeAt(path: string): Home {
     downloads: join(root, 'downloads'),
     programs: join(root, 'programs'),
     run,
-    state: join(run, 'state.json'),
+    studioLock: join(root, 'studio.lock'),
+    operationLock: join(root, 'operation.lock'),
+    state: join(root, 'state.json'),
     logs: join(root, 'logs'),
     marker: join(root, '.green-fruit-home'),
   };

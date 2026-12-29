@@ -1,5 +1,4 @@
 import { mkdirSync } from 'node:fs';
-import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { readIfExists, replaceFile } from './files.ts';
@@ -34,8 +33,8 @@ function take(path: string): Lock | null {
 
 /** 管理进程从启动到结束一直拿着。拿得到，就说明没有在运行。 */
 export function lockStudio(home: Home): Lock | null {
-  mkdirSync(home.run, { recursive: true, mode: 0o700 });
-  return take(join(home.run, 'studio.lock'));
+  mkdirSync(home.root, { recursive: true, mode: 0o700 });
+  return take(home.studioLock);
 }
 
 export function isStudioLocked(home: Home): boolean {
@@ -53,13 +52,13 @@ export async function withOperation<T>(
   action: () => Promise<T>,
   { say = console.log }: { say?: (text: string) => void } = {},
 ): Promise<T> {
-  mkdirSync(home.run, { recursive: true, mode: 0o700 });
-  const name = join(home.run, 'operation.txt');
-  let lock = take(join(home.run, 'operation.lock'));
+  mkdirSync(home.root, { recursive: true, mode: 0o700 });
+  const name = `${home.operationLock}.txt`;
+  let lock = take(home.operationLock);
   if (!lock) say(`另一个窗口正在${readIfExists(name) ?? '操作'}，等它做完`);
   while (!lock) {
     await sleep(200);
-    lock = take(join(home.run, 'operation.lock'));
+    lock = take(home.operationLock);
   }
   try {
     try {

@@ -3,7 +3,7 @@ import { changePassword } from './accounts.ts';
 import { homeFromEnv } from './home.ts';
 import { withOperation } from './lock.ts';
 import { logNamesOf, showLogs } from './logs.ts';
-import { isAborted, isDiskFull, messageOf, Problem } from './problem.ts';
+import { isAborted, isDiskFull, isForbidden, messageOf, Problem } from './problem.ts';
 import { claimHome, commandOf, isPackaged, refuseRoot, setUp } from './setup.ts';
 import { describeAddress } from './ssh.ts';
 import { requireInstalled, start, stop } from './start.ts';
@@ -40,7 +40,12 @@ async function main(args: string[]): Promise<number> {
       }
       refuseRoot();
       requireInstalled(home);
-      const state = await withOperation(home, '启动', () => start(home, { port }));
+      const state = await withOperation(home, '启动', () =>
+        start(home, {
+          port,
+          onWait: (what, seconds) => console.log(`已经等了 ${seconds} 秒。${what}`),
+        }),
+      );
       console.log('studio 正在运行，关掉这个窗口也不会停。\n');
       if (state.portNote) console.log(`${state.portNote}\n`);
       console.log(describeAddress(state.port ?? 0));
@@ -51,10 +56,8 @@ async function main(args: string[]): Promise<number> {
       requireInstalled(home);
       const stopped = await withOperation(home, '停止', () =>
         stop(home, {
-          onWait: (seconds) =>
-            console.log(
-              `已经等了 ${seconds} 秒。后台在等供应商回答一份已经提交的请求，记下来才停，免得漏记已经花掉的钱。可以关掉这个窗口，它会自己停好`,
-            ),
+          onWait: (what, seconds) =>
+            console.log(`已经等了 ${seconds} 秒。${what}。可以关掉这个窗口，它会自己停好`),
         }),
       );
       console.log(stopped ? '已经停好了' : '本来就没有在运行');
@@ -130,6 +133,10 @@ try {
     process.exitCode = 130;
   } else if (isDiskFull(error)) {
     console.error('磁盘满了，没有做完。请腾出一些空间，再执行一次会接着做。已经有的作品不受影响');
+  } else if (isForbidden(error)) {
+    console.error(
+      `没有权限读写 ${(error as NodeJS.ErrnoException).path ?? '安装目录'}。它应该是你自己的，可能用 sudo 执行过别的命令，改了它的主人`,
+    );
   } else {
     console.error(error instanceof Problem ? error.message : error);
   }

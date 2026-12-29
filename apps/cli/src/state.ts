@@ -30,6 +30,8 @@ const stateSchema = z.object({
   port: z.number().nullable(),
   /** 端口和上次不一样时，写明为什么。 */
   portNote: z.string().nullable(),
+  /** 正在等什么，所以还没有启动好。 */
+  waiting: z.string().nullish(),
   parts: z.partialRecord(z.enum(PART_NAMES), partSchema),
   /** 停下的原因：哪一个，为什么。 */
   problem: z.object({ part: z.enum(PART_NAMES).nullable(), reason: z.string() }).nullable(),
