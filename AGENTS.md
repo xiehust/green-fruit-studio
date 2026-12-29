@@ -156,7 +156,8 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
     - `submitJobs` 要写明 `agent`，新的提交入口也要传。真实的没有 `approvalId`、或者批准的不是这一次，都拒绝，数据库的约束再拦一次。真实的任务没有批准也不能取消（`ownerOnly`）。
     - 批准就是在一个事务里，以 `approval` 的身份把提的时候写定的请求再发一遍，不另写花钱的规矩。能发的接口列在 `gate.ts` 的 `APPROVAL_ROUTES`。加一种能提的，要加进 `proposalSchema`、`prepare`，写好 `seen` 里记什么、`changesOf` 怎样说变了什么，并在 `approvals.test.ts` 和 `approvals-crash.test.ts` 里各测一遍。
     - 提的时候用 `rehearse` 真的做一遍再撤销，给人看的价格和内容都从建出来的任务里读，不另算。
-    - 批准和不批准的接口只登记在网页那一份（`approvalRoutes`），不要挪进 `addRoutes`。
+    - 额度（`agent/allowances.ts`，[ADR 0023](docs/adr/0023-allowance-approves-on-the-spot.md)）是当场替主人批准那一份，不另走一条花钱的路。用掉多少只从任务加总，不存。给、改、收回和花之前都先 `lockWork`，锁住之后再读还剩多少。只管新的提交。
+    - 批准、不批准、给额度、改和收回的接口只登记在网页那一份（`approvalRoutes` 和 `allowanceRoutes`），不要挪进 `addRoutes`。
   - 看候选用 `contact-sheets.ts` 拼成一张图，图里不写字，哪一行是什么由文字说明。和候选有关的回答和参数都带网页上的编号，用 `numbered` 算（按生成的先后），选用时用 `requireNumber` 和 `jobId` 核对，不然主人说“用候选 2”会选错。
   - 改回去走 `undo.ts`：核对保存编号还是不是 agent 写完的那一次，不是就说明，不硬改。凡是会删掉东西的，先在 `lockUndone` 里把会动到的锁住，再看主人有没有在上面加过任何东西，加过就不删：能在上面加的新内容，都要算进 `readState`。自己建了哪些、改了什么，由写的那个接口返回，不比较前后两次读到的，中间可能有别人写的。那里的几种办法存在数据库里，只能加，不能改意思。
   - 新加的表照别的表一样，在迁移里调用 `watch_changes`，类别用 `agent`；右边一栏和“去看”靠它马上更新，不定时读取。主人在看哪里由 `viewing.ts` 记在内存里，只在 `studio_status` 里给，而且只给主人自己的。

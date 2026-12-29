@@ -198,6 +198,24 @@
   flex: none;
 }
 
+.agent-allowance {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 16px;
+  color: var(--text-2);
+  font-size: var(--size-small);
+  border-bottom: 1px solid var(--line);
+}
+
+.agent-allowance b {
+  color: var(--text);
+}
+
+.agent-allowance a {
+  margin-left: auto;
+}
+
 /* 窄栏里的入口。 */
 .agent-button {
   position: relative;

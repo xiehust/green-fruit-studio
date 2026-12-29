@@ -21,6 +21,7 @@ import { ago, useNow } from '../ago.ts';
 import { ApiFailure, api } from '../api.ts';
 import { describeTotal } from '../approvals/words.ts';
 import { agentPath, approvalPath } from '../links.ts';
+import { formatYuan } from '../money.ts';
 import { Problem } from '../Problems.tsx';
 import { NotLoaded } from '../shell/NotLoaded.tsx';
 import { Badge } from '../ui/Badge.tsx';
@@ -53,6 +54,12 @@ export function AgentPanel() {
         </div>
       )}
       <Waiting approvals={data.approvals.here} />
+      {data.allowance && (
+        <p className="agent-allowance">
+          额度还能花 <b>{formatYuan(data.allowance.leftCents)}</b>
+          <Link to="/approvals">改或收回</Link>
+        </p>
+      )}
       {data.activities.length === 0 ? (
         <p className="muted agent-empty">
           它在这里还没有做过什么。做了的都会列出来，不花钱的能改回去。

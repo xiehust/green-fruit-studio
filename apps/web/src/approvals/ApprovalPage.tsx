@@ -1,6 +1,12 @@
-import type { Approval, ApprovalDetails, ApprovalList } from '@green-fruit/shared';
+import type {
+  AllowanceTerms,
+  Approval,
+  ApprovalDetails,
+  ApprovalList,
+  Approving,
+} from '@green-fruit/shared';
 import { Check, Wallet } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { ago, useNow } from '../ago.ts';
 import { api } from '../api.ts';
@@ -11,6 +17,7 @@ import { formatYuan } from '../money.ts';
 import { PriceHold } from '../PriceHold.tsx';
 import { Problem } from '../Problems.tsx';
 import { RefreshProblem } from '../RefreshProblem.tsx';
+import { useSession } from '../session.tsx';
 import { useBackground } from '../shell/background.ts';
 import { NotLoaded } from '../shell/NotLoaded.tsx';
 import { Page } from '../shell/Page.tsx';
@@ -25,7 +32,9 @@ import { useAction } from '../useAction.ts';
 import { changesInWork, useKeepFresh } from '../useKeepFresh.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
+import { AllowanceFields, Allowances } from './Allowances.tsx';
 import { ApprovalLinks } from './ApprovalsPage.tsx';
+import { type AllowanceDraft, EMPTY_DRAFT, termsOf } from './allowance-draft.ts';
 import { Items } from './Items.tsx';
 import { approveLabel, describeBilling, lookOf, titleOf, totalsOf } from './words.ts';
 import './approvals.css';
@@ -75,7 +84,10 @@ function Proposal({ loaded, url }: { loaded: Approval; url: string }) {
           <Items approval={latest} details={details.status === 'ready' ? details.data : null} />
           {isOpen && <Decision approval={latest} url={url} refresh={refresh} />}
         </div>
-        <Recent workId={work.id} except={latest.id} />
+        <aside className="approval-side" aria-label="这部作品的额度和别的几份">
+          <Allowances work={work} />
+          <Recent workId={work.id} except={latest.id} />
+        </aside>
       </div>
     </Page>
   );
@@ -98,13 +110,14 @@ function Models({ approval: { items, kind } }: { approval: Approval }) {
 
 /** 已经有结果的，或者现在不能批准的，写明为什么。 */
 function Outcome({ approval }: { approval: Approval }) {
-  const { status, isExpired, reason, changes, decidedBy, jobs, work, kind } = approval;
+  const { status, isExpired, reason, changes, decidedBy, jobs, work, kind, fromAllowance } =
+    approval;
   if (status === 'approved') {
     const done = jobs.filter((job) => job.status === 'succeeded').length;
     return (
       <Notice tone="success" role="status">
         <p>
-          {decidedBy} 批准了，
+          {fromAllowance ? `从 ${decidedBy} 给的额度里花的，` : `${decidedBy} 批准了，`}
           {kind === 'submit' ? `提交了 ${jobs.length} 个，做好了 ${done} 个。` : '已经照做。'}
           {reason}
         </p>
@@ -155,19 +168,27 @@ function Decision({
   const { fingerprint, changes, limitCents, leftCents, free, work, id } = approval;
   const { run, busy, problem } = useAction();
   const [isDeclining, setDeclining] = useState(false);
+  /** 顺手给的额度。null 是只批准这一次。 */
+  const [grant, setGrant] = useState<AllowanceDraft | null>(null);
+  const terms = grant && termsOf(grant);
+  const wrong = terms && 'problem' in terms ? terms.problem : '';
+  const isAdmin = useSession().user.role === 'admin';
   // 重复点、没收到回答再点，服务器都只提交一次，返回第一次的结果。
-  const approve = () =>
+  const approve = () => {
+    if (wrong) return;
+    const body: Approving = { fingerprint, grant: terms && 'terms' in terms ? terms.terms : null };
     void run('批准', async () => {
       try {
-        await api('POST', `${url}/approve`, { body: { fingerprint } });
+        await api('POST', `${url}/approve`, { body });
       } finally {
         await refresh();
       }
     });
+  };
   const needsBudget = approval.kind !== 'cancel' && limitCents === null;
   const isShort = approval.kind !== 'cancel' && leftCents !== null && leftCents < 0;
-  const disabled = busy || changes.length > 0 || needsBudget || isShort;
-  const label = approveLabel(approval);
+  const disabled = busy || changes.length > 0 || needsBudget || isShort || wrong !== '';
+  const label = `${approveLabel(approval)}${describeGrant(terms && 'terms' in terms ? terms.terms : null)}`;
   return (
     <>
       {needsBudget ? (
@@ -187,16 +208,19 @@ function Decision({
           </p>
         )
       )}
-      <Problem text={problem} />
+      {isAdmin && !needsBudget && approval.kind !== 'cancel' && (
+        <Grant workName={work.name} draft={grant} onChange={setGrant} />
+      )}
+      <Problem text={wrong || problem} />
       <PriceHold
         offer={{
           text: label,
           items: [id, fingerprint],
           isReal: !free,
-          // 这里没有可以选的，变了都要停。
+          // 只有顺手给的额度是在这里选的，这一份本身变了都要停。
           isPicked: false,
-          choice: '',
-          facts: {},
+          choice: JSON.stringify(grant),
+          facts: { approval: { name: '这一份', value: fingerprint } },
         }}
       >
         <div className="approval-actions">
@@ -220,6 +244,43 @@ function Decision({
     </>
   );
 }
+
+/** 只批准这一次，或者顺手给这部作品一笔额度。 */
+function Grant({
+  workName,
+  draft,
+  onChange,
+}: {
+  workName: string;
+  draft: AllowanceDraft | null;
+  onChange: (draft: AllowanceDraft | null) => void;
+}) {
+  const name = useId();
+  return (
+    <fieldset className="panel approval-grant">
+      <legend className="visually-hidden">只批准这一次，还是顺手给一笔额度</legend>
+      <label className="choice">
+        <input type="radio" name={name} checked={!draft} onChange={() => onChange(null)} />
+        <span>只批准这一次</span>
+      </label>
+      <label className="choice">
+        <input type="radio" name={name} checked={!!draft} onChange={() => onChange(EMPTY_DRAFT)} />
+        <span>
+          批准，并给《{workName}》一笔额度
+          <span className="hint">
+            额度以内它直接花，每次告诉你还剩多少；用完再来问。随时能收回，不会超过这部作品的上限。已经有一笔的，加在上面。
+          </span>
+        </span>
+      </label>
+      {draft && <AllowanceFields draft={draft} onChange={onChange} label="给多少（元）" />}
+    </fieldset>
+  );
+}
+
+const describeGrant = (terms: AllowanceTerms | null): string => {
+  if (!terms) return '';
+  return terms.cents > 0 ? `，再给 ${formatYuan(terms.cents)}额度` : '，以后用自己的机器不用问';
+};
 
 function Declining({
   url,
@@ -264,7 +325,7 @@ function Declining({
   );
 }
 
-/** 旁边一栏：这部作品还有哪几份等着，最近批准过什么。 */
+/** 这部作品还有哪几份等着，最近批准过什么。 */
 function Recent({ workId, except }: { workId: string; except: string }) {
   const { data, failed, retry } = useBackground<ApprovalList>(
     `/api/approvals?workId=${encodeURIComponent(workId)}`,
@@ -274,7 +335,7 @@ function Recent({ workId, except }: { workId: string; except: string }) {
   const recent = data?.recent.filter(({ id }) => id !== except).slice(0, 5) ?? [];
   const [next] = others;
   return (
-    <aside className="approval-side" aria-label="这部作品别的">
+    <>
       {failed && <NotLoaded what="别的几份" onRetry={retry} />}
       {next && (
         <Panel title={`还有 ${others.length} 份等你批准`}>
@@ -289,6 +350,6 @@ function Recent({ workId, except }: { workId: string; except: string }) {
           <ApprovalLinks approvals={recent} />
         </Panel>
       )}
-    </aside>
+    </>
   );
 }

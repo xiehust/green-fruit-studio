@@ -12,6 +12,7 @@ import { Panel } from '../ui/Panel.tsx';
 import { changesOf, useKeepFresh } from '../useKeepFresh.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
+import { Allowances } from './Allowances.tsx';
 import { describeTotal, lookOf } from './words.ts';
 import './approvals.css';
 
@@ -44,6 +45,7 @@ function Lists({ loaded }: { loaded: ApprovalList }) {
           <ApprovalLinks approvals={pending} />
         </Panel>
       )}
+      <Allowances />
       {recent.length > 0 && (
         <Panel title="最近的">
           <ApprovalLinks approvals={recent} />

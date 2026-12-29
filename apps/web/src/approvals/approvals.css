@@ -222,6 +222,56 @@
   align-items: center;
 }
 
+/* 额度 */
+.allowances,
+.allowance-form {
+  display: grid;
+  gap: 12px;
+}
+
+.allowances > .button {
+  justify-self: start;
+}
+
+.allowance {
+  display: grid;
+  gap: 6px;
+}
+
+.allowance + .allowance {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.allowance p,
+.allowance-form > p {
+  margin: 0;
+}
+
+.allowance-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.allowance-fields > .choice {
+  grid-column: 1 / -1;
+}
+
+.approval-grant {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+}
+
+.approval-grant .hint {
+  display: block;
+}
+
+.approval-grant > .allowance-fields {
+  padding-left: 26px;
+}
+
 @media (width < 1200px) {
   .approval {
     grid-template-columns: minmax(0, 720px);
@@ -266,6 +316,10 @@
   .fits-phone .agent-invite {
     top: 8px;
     width: calc(100% - 16px);
+  }
+
+  .allowance-fields {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .approval-actions {

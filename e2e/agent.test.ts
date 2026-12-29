@@ -397,3 +397,61 @@ test('手机宽度也看得清楚、点得准：不用左右滚动，按钮够�
   await expect(page.getByText('admin 批准了，提交了 1 个')).toBeVisible();
   agent.leave();
 });
+
+test('批准时顺手给一笔额度：以内的直接花，看得到还剩多少；能改能收回，收回之后又要批准', async ({
+  page,
+}) => {
+  const { workId, addShot, propose } = await readyToPropose(page, '顺手给一笔');
+  const agent = connect();
+  const first = await propose(agent);
+  await page.goto(`/approvals/${first.approvalId}`);
+  await page.getByRole('radio', { name: /^批准，并给《顺手给一笔》一笔额度/ }).check();
+  await page.getByLabel('给多少（元）').fill('4.00');
+  for (const color of THEMES) {
+    await toColor(page, color);
+    await checkAccessibility(color)(page, `顺手给额度，${color}`);
+  }
+  await clickPaid(page.getByRole('button', { name: '批准，花 1.50 元，再给 4.00 元额度' }));
+  await expect(page.getByText('admin 批准了，提交了 1 个')).toBeVisible();
+  const card = page.getByRole('region', { name: '额度', exact: true });
+  await expect(card).toContainText('还能花 4.00 元');
+
+  // 额度以内的，不用再点。
+  const add = async (action: string) => {
+    await setStep(action, 'pending');
+    await addShot({ action });
+  };
+  await add('额度里的一个');
+  const spent = await propose(agent);
+  expect(spent).toMatchObject({ spent: '1.50 元', allowanceLeft: '2.50 元' });
+  await expect(card).toContainText('还能花 2.50 元，一共 4.00 元，用掉 1.50 元', SOON);
+  await expect(item(page, '从额度里花的：做 1 个视频，一共 1.50 元')).toBeVisible(SOON);
+  await page.goto(`/works/${workId}/jobs`);
+  await expect(page.getByText('Claude Code 提的，从你给的 额度里花的')).toBeVisible();
+  await expect(panel(page)).toContainText('额度还能花 2.50 元');
+
+  await page.goto('/approvals');
+  const mine = card.locator('.allowance').filter({ hasText: '《顺手给一笔》' });
+  await mine.getByRole('button', { name: '改' }).click();
+  const dialog = page.getByRole('dialog', { name: '改额度' });
+  await expect(dialog).toContainText('现在一共 4.00 元，已经用掉 1.50 元');
+  await dialog.getByLabel('一共多少（元）').fill('2');
+  await checkAccessibility(await theme(page))(page, '改额度', { popup: true });
+  await dialog.getByRole('button', { name: '保存' }).click();
+  await expect(mine).toContainText('还能花 0.50 元');
+  await mine.getByRole('button', { name: '收回' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: '收回' }).click();
+  await expect(mine).toHaveCount(0);
+
+  await add('收回之后的一个');
+  const asked = await propose(agent);
+  expect(asked.url).toContain('/approvals/');
+  // 没有等着批准的时候，也能在这里单独给。
+  await card.getByRole('button', { name: '给一笔额度…' }).click();
+  const giving = page.getByRole('dialog', { name: '给一笔额度' });
+  await giving.getByLabel('给哪部作品').click();
+  await page.getByRole('option', { name: '顺手给一笔' }).click();
+  await giving.getByRole('button', { name: '给额度' }).click();
+  await expect(mine).toContainText('还能花 20.00 元，一共 20.00 元');
+  agent.leave();
+});

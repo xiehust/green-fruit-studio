@@ -47,6 +47,7 @@ export const approveSchema = z.strictObject({
   fingerprint: fingerprintSchema,
   grant: allowanceTermsSchema.nullable().default(null),
 });
+export type Approving = z.input<typeof approveSchema>;
 export const declineSchema = z.strictObject({
   reason: textSchema().max(APPROVAL_REASON_MAX_LENGTH, '最多写 300 个字').default(''),
 });
