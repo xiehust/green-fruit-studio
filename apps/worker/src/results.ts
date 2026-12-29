@@ -1,8 +1,9 @@
-import { stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { removeIfUnreferenced, transitions } from '@green-fruit/jobs';
 import {
   describeAudioVideo,
   inspectAudioVideo,
+  inspectImage,
   StorageFullError,
   UnsuitableMediaError,
 } from '@green-fruit/media';
@@ -35,7 +36,7 @@ export interface ResultSource {
 }
 
 /**
- * 保存一份结果：写文件 → 核对大小 → 从头到尾解码 → 入库并标为完成。视频、配音和以后的图片都走
+ * 保存一份结果：写文件 → 核对大小 → 从头到尾解码 → 入库并标为完成。视频、配音和图片都走
  * 这里。钱已经花了，所以哪一步失败都留着收到的内容，过一会儿再试；试了几次还不行就等人处理。
  */
 export async function saveResult(
@@ -55,14 +56,17 @@ export async function saveResult(
     if (bytes !== null && size !== bytes) {
       throw new UnsuitableMediaError(`文件不完整：收到 ${size} 字节，供应商说有 ${bytes} 字节`);
     }
-    const info = await inspectAudioVideo(path, source.expectedMs, source.expectedBy);
+    const info =
+      job.kind === 'image'
+        ? { ...(await inspectImage(await readFile(path))), durationMs: null }
+        : await inspectAudioVideo(path, source.expectedMs, source.expectedBy);
     requireKind(job.kind, info.contentType);
     const saved = await persist(`任务 ${job.id} 的结果`, () =>
       transitions.saveResult(
         db,
         job,
         { ...info, mediaId, byteSize: size },
-        source.describe?.(info.durationMs),
+        source.describe?.(info.durationMs ?? 0),
       ),
     );
     // 没有写成。可能是任务已经变了，也可能上一次其实写好了、只是确认没有传回来，以记录为准。
@@ -93,7 +97,8 @@ async function discard({ db, media }: Context, mediaId: string) {
 async function keep(context: Context, job: JobRow, mediaId: string, problem: string) {
   const { db, media } = context;
   const path = media.localPath(mediaId);
-  const playable = await describeAudioVideo(path);
+  // 图片通不过检查就是打不开或者尺寸不对，没有“放一遍看看能不能用”这回事。
+  const playable = job.kind === 'image' ? null : await describeAudioVideo(path);
   const info =
     playable && isOfKind(job.kind, playable.contentType)
       ? {
@@ -136,8 +141,12 @@ export async function findReceived({ db, media }: Context, job: JobRow) {
   } satisfies ResultSource;
 }
 
-/** 拆剧本的结果是文字，直接存进数据库，不会走到这里。 */
-const TYPES: Partial<Record<JobKind, string>> = { video: 'video/', speech: 'audio/' };
+/** 拆剧本和写提示词的结果是文字，直接存进数据库，不会走到这里。 */
+const TYPES: Partial<Record<JobKind, string>> = {
+  video: 'video/',
+  speech: 'audio/',
+  image: 'image/',
+};
 const isOfKind = (kind: JobKind, contentType: string) =>
   contentType.startsWith(TYPES[kind] ?? 'none/');
 function requireKind(kind: JobKind, contentType: string) {

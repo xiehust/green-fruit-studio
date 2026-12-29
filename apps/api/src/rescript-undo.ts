@@ -123,7 +123,7 @@ export async function whyNotUndo(
         : [],
     );
     const [busy] = await findBusy(db, changed, '改');
-    return busy ?? null;
+    return busy?.text ?? null;
   }
   const which = numbers.map(({ number }) => number).join('、');
   return `换剧本时新加或分出来的内容，在镜头 ${which} 里已经生成过视频或配音，撤销之后就选不回来了`;

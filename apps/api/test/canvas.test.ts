@@ -2,6 +2,7 @@ import type { EpisodeCanvas, EpisodeJobs } from '@green-fruit/shared';
 import pg from 'pg';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { createManyWorks } from '../../../test/support/many-works.ts';
+import { runBreakdowns, scriptClient } from '../../../test/support/script-client.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { completeJobs, settingsClient } from './support.ts';
 
@@ -83,6 +84,56 @@ test('每个镜头写明配音好了几句、有没有选用', async () => {
   // 选用之后改了内容：过期了，但还是选用着。
   await me.saveShot(await me.readShot(shot.id), { action: '转身走开' });
   expect(await progress()).toMatchObject({ stage: 'expired', hasSelection: true });
+});
+
+test('合成一段的镜头，各写明自己从那个视频的哪里开始，按生成时的时长算', async () => {
+  const { episode, scene, shot, character, look } = await me.newReadyShot();
+  const cast = [{ characterId: character.id, lookId: look.id }];
+  const added = await me.newShot(scene.id);
+  await studio.db
+    .updateTable('shots')
+    .set({ segment_id: shot.segment.id })
+    .where('id', '=', added.id)
+    .execute();
+  await me.saveShot(await me.readShot(added.id), { cast, action: '转身', durationMs: 3000 });
+  await me.submitVideo(await me.readShot(shot.id));
+  await completeJobs(studio);
+  const starts = async () =>
+    (await readCanvas(episode.id)).progress.shots.map(({ videoAtMs, videoId }) => [
+      videoAtMs,
+      videoId !== null,
+    ]);
+  expect(await starts()).toEqual([
+    [0, true],
+    [shot.durationMs, true],
+  ]);
+  // 之后改了时长，画面在视频里的位置不变。
+  await me.saveShot(await me.readShot(shot.id), { durationMs: 8000 });
+  expect(await starts()).toEqual([
+    [0, true],
+    [shot.durationMs, true],
+  ]);
+});
+
+test('由剧本建好的集，写上剧本开头的几句，和是剧本里的哪一集', async () => {
+  const script = scriptClient(me);
+  const work = await script.newWork();
+  const { episodes } = await script.paste(
+    work.id,
+    '第1集 重逢\n1-1 旧站台 夜 外\n雨夜的旧站台只亮着一盏灯。\n阿栀：你来了。',
+  );
+  const id = episodes[0]?.id ?? '';
+  await script.submit(work.id, [id]);
+  await runBreakdowns(studio);
+  const episode = await script.confirm(await script.latest(id));
+  const canvas = await readCanvas(episode.id);
+  expect(canvas.script?.id).toBe(id);
+  expect(canvas.script?.excerpt).toBe('雨夜的旧站台只亮着一盏灯。 阿栀：你来了。');
+  // 默认造型和地点都还没有图，也没有定稿。
+  expect(canvas.references.map(({ status, images }) => [status, images])).toEqual([
+    ['none', []],
+    ['none', []],
+  ]);
 });
 
 test('任务只列这一集还没有结束的，和等人处理的', async () => {

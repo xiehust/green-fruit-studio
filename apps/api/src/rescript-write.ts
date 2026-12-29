@@ -15,7 +15,7 @@ import { sql, type Transaction } from 'kysely';
 import { anyOf } from './any-of.ts';
 import { type CastMember, createCharacter, createLocation, createLook } from './breakdowns.ts';
 import { ApiError } from './errors.ts';
-import { findBusy, putInUse, retire } from './regroup.ts';
+import { findBusy, notIdle, putInUse, retire } from './regroup.ts';
 import type { RescriptState } from './rescript-state.ts';
 
 /** 写好之后，新的编号都分配好了的镜头。 */
@@ -290,7 +290,7 @@ class SegmentSplitter {
         : [],
     );
     const [busy] = await findBusy(trx, broken, '改');
-    if (busy) throw new ApiError(409, 'not_ready', busy);
+    if (busy) throw notIdle(busy);
     const before = new Map(
       [...own].map(([id, inside]) => [id, inside.map((shot) => shot.id)] as const),
     );

@@ -12,6 +12,7 @@ import { Link, useParams } from 'react-router';
 import { ApprovalBadge } from '../ApprovalBadge.tsx';
 import { ApiFailure, api } from '../api.ts';
 import { ItemActions } from '../ItemActions.tsx';
+import { ImagePanel } from '../images/ImagePanel.tsx';
 import { LoadedView } from '../LoadedView.tsx';
 import { Problem } from '../Problems.tsx';
 import { Picture, ReferenceImages } from '../ReferenceImages.tsx';
@@ -86,13 +87,17 @@ function ReferenceEditor({
   // 名称和描述以表单为准，其余内容以这里为准。
   const { latest, refresh, problem: refreshProblem } = useLatest(loaded, url);
   const [approving, setApproving] = useState(false);
+  /** 在这一页保存过几次。 */
+  const [saves, setSaves] = useState(0);
   const editor = useVersionedForm<Reference, SettingForm>({
     loaded,
     toForm,
     toChanges,
     send: async (body) => {
       try {
-        return await api<Reference>('PATCH', url, { body });
+        const saved = await api<Reference>('PATCH', url, { body });
+        setSaves((times) => times + 1);
+        return saved;
       } finally {
         void refresh();
       }
@@ -179,7 +184,15 @@ function ReferenceEditor({
           </p>
         </Notice>
       )}
-      <ReferenceImages reference={latest} url={url} onChanged={refresh} />
+      <ImagePanel
+        reference={latest}
+        url={url}
+        unsaved={editor.changed || editor.saving || editor.conflict !== null}
+        saves={saves}
+        onChanged={refresh}
+      >
+        <ReferenceImages reference={latest} url={url} onChanged={refresh} />
+      </ImagePanel>
     </Workspace>
   );
 }

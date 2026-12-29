@@ -5,6 +5,7 @@ import { checkVideoModel, type ModelRuntime } from '@green-fruit/models/sand-ai'
 import {
   type LineSpeech,
   type SegmentPreview,
+  type SegmentReference,
   type Shot,
   VIDEO_MODES,
   type VideoOffer,
@@ -61,6 +62,8 @@ export function assembleQuote(
     videoMode,
     shots,
     snapshot,
+    location,
+    looks,
     ready: approved,
     problems,
     speechProblems,
@@ -84,6 +87,7 @@ export function assembleQuote(
     videoModel: videoModelId(videoModel),
     modelChoice: { ...modelChoice, usualMode: usual.mode },
     modelLabel,
+    references: describeReferences({ snapshot, location, looks }),
   };
   const [shot] = shots;
   if (!approved || !shot) {
@@ -168,6 +172,29 @@ export function assembleQuote(
       offers: isReady ? offers : [],
     },
   };
+}
+
+/** 会用到的定稿。只在画外说话的人没有造型，不列。 */
+function describeReferences({
+  snapshot,
+  location,
+  looks,
+}: Pick<SegmentContent, 'snapshot' | 'location' | 'looks'>): SegmentReference[] {
+  const people = snapshot.characters.flatMap(({ characterId, name, look }) => {
+    const origin = looks.get(characterId);
+    return look && origin ? [{ kind: 'look' as const, characterName: name, look, origin }] : [];
+  });
+  return [
+    ...people,
+    { kind: 'location' as const, characterName: '', look: snapshot.location, origin: location },
+  ].map(({ kind, characterName, look: { name, images }, origin }) => ({
+    kind,
+    id: origin.ownerId,
+    characterName,
+    name,
+    number: origin.number,
+    images,
+  }));
 }
 
 export interface Pending {

@@ -18,6 +18,7 @@ import { canvasRoutes } from './routes/canvas.ts';
 import { episodeRoutes } from './routes/episodes.ts';
 import { heldJobRoutes } from './routes/held-jobs.ts';
 import { homeRoutes } from './routes/home.ts';
+import { imageRoutes } from './routes/images.ts';
 import { jobRoutes } from './routes/jobs.ts';
 import { mediaRoutes } from './routes/media.ts';
 import { memberRoutes } from './routes/members.ts';
@@ -130,6 +131,7 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
   videoModelRoutes(app, { db, runtime });
   settingRoutes(app, { db });
   referenceRoutes(app, { db, media });
+  imageRoutes(app, { db, media, runtime });
   episodeRoutes(app, { db });
   canvasRoutes(app, { db, runtime });
   shotRoutes(app, { db, runtime });

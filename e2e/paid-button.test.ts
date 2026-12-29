@@ -2,7 +2,7 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import { checkAccessibility } from './accessibility.ts';
 import { setStep } from './sand-ai.ts';
-import { answer, choose, comeBack, openReadyShot, openTab } from './support.ts';
+import { answer, choose, comeBack, listedShot, openReadyShot, openTab } from './support.ts';
 
 /**
  * 付费按钮上的价格、个数或模型不是人在这里改的时，先停住，在另一个位置点一下才恢复。拆剧本的见
@@ -151,4 +151,31 @@ test('报价框里的总价和镜头自己变了，也先停住；自己勾掉�
   await expect(pay).toBeEnabled();
   await expect(accept(page)).toHaveCount(0);
   expect(submissions).toBe(0);
+});
+
+test('自己改了时长再去生成：价格是新的，不用再点一次；播放整集预演时，按钮还是打开的这个镜头的', async ({
+  page,
+}) => {
+  test.slow();
+  const action = '抬起伞沿，自己改时长';
+  const story = await openReadyShot(page, { name: '自己改时长', action });
+  await story.addShot({ action, durationMs: 10_000 });
+  await openTab(page, '生成');
+  await choose(panel(page).getByLabel('视频模型'), 'MAGI-2');
+  await answer(page, 'MAGI-2 会真的花钱，要用它吗？', '用 MAGI-2');
+  const pay = panel(page).getByRole('button', { name: /^花 .* 生成视频/ });
+  await expect(pay).toHaveText('花 1.50 元 生成视频（批量）');
+  await openTab(page, '画面和台词');
+  await page.getByLabel('时长（秒）').fill('6');
+  await page.getByRole('tab', { name: /^生成/ }).click();
+  await answer(page, '画面和台词还没有保存', '保存并继续');
+  await expect(pay).toHaveText('花 1.80 元 生成视频（批量）');
+  await expect(pay).toBeEnabled();
+  await expect(accept(page)).toHaveCount(0);
+
+  const strip = page.getByRole('region', { name: '整集预演' });
+  await strip.getByRole('button', { name: '播放', exact: true }).click();
+  await expect(listedShot(page, 2)).toContainText('正在放', SLOW);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('镜头 1');
+  await expect(pay).toHaveText('花 1.80 元 生成视频（批量）');
 });

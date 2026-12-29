@@ -181,6 +181,14 @@ export function useVersionedForm<T extends Versioned, F extends object>({
     }
   }
 
+  /** 在别处改过，这里又没有没保存的内容：直接换成最新的。有没保存的就不动，保存时会提示冲突。 */
+  function adopt(latest: T) {
+    if (changed || saving || conflict || latest.version <= saved.version) return;
+    setSaved(latest);
+    setForm(toForm(latest));
+    setMessage(null);
+  }
+
   function resolveConflict(keepInput: boolean) {
     if (!conflict) return;
     const latest = toForm(conflict);
@@ -221,6 +229,7 @@ export function useVersionedForm<T extends Versioned, F extends object>({
     conflict,
     conflictInput: inputOverConflict(),
     resolveConflict,
+    adopt,
     message,
   };
 }

@@ -1,4 +1,11 @@
-import type { BatchReason, HomeTodo, WorkPosition } from '@green-fruit/shared';
+import type {
+  BatchReason,
+  HomeTodo,
+  Job,
+  RecordsPlace,
+  Reference,
+  WorkPosition,
+} from '@green-fruit/shared';
 import type { ModelKind } from './models/kinds.ts';
 
 /** 一集的画布，可以直接选中一个镜头。 */
@@ -21,6 +28,10 @@ export const comparePath = (workId: string, episodeId: string, to?: string) =>
 /** 去设置某一类模型，设置好之后能回到 from。只有管理员能打开。能回哪些页面见 returnPath。 */
 export const modelSettingsPath = (kind: ModelKind, from: string) => `/models/${kind}?from=${from}`;
 
+type AnyReference = Pick<Reference, 'kind' | 'id'>;
+/** 造型页或地点页。 */
+export const referencePath = ({ kind, id }: AnyReference) =>
+  `/${kind === 'look' ? 'looks' : 'locations'}/${id}`;
 /** 上次停下的地方。为 null 时还没有剧本，要打开导入对话框。 */
 export function positionPath(workId: string, position: WorkPosition): string | null {
   if (position.kind === 'episode') return canvasPath(position.episode.id);
@@ -28,12 +39,27 @@ export function positionPath(workId: string, position: WorkPosition): string | n
   return scriptPath(workId, position.scriptEpisodeId);
 }
 
-/** 一个任务所在的地方，直接移到那一条。镜头删了就去作品的生成记录。 */
-export const jobPath = (workId: string, job: { id: string; shotId: string | null }) =>
-  `${job.shotId ? `/shots/${job.shotId}` : `/works/${workId}/jobs`}#job-${job.id}`;
+/** 一个任务所在的地方，直接移到那一条。镜头、造型或地点删了就去作品的生成记录。 */
+export function jobPath(
+  workId: string,
+  { id, shotId, reference }: Pick<Job, 'id' | 'shotId' | 'reference'>,
+): string {
+  const page = shotId
+    ? `/shots/${shotId}`
+    : reference
+      ? referencePath(reference)
+      : `/works/${workId}/jobs`;
+  return `${page}#job-${id}`;
+}
 
 /** 余额不足停下的几个，一起确认或者取消。 */
 export const heldPath = (workId: string) => `/works/${workId}/jobs#held`;
+
+/** 去作品的“生成记录”处理，和链接上写什么。 */
+export const recordsLink = (workId: string, place: RecordsPlace) =>
+  place === 'held'
+    ? { to: heldPath(workId), text: '去处理停下的视频' }
+    : { to: `/works/${workId}/jobs`, text: '去看生成记录' };
 
 /** 去哪里处理。为 null 时打开导入对话框。 */
 export function todoPath(todo: HomeTodo): string | null {
@@ -46,15 +72,19 @@ export function todoPath(todo: HomeTodo): string | null {
       return scriptPath(workId, todo.scriptEpisode.id);
     case 'failed': {
       const [first] = todo.failures;
-      return first ? jobPath(workId, { id: first.jobId, shotId: first.shot.id }) : null;
+      return first
+        ? jobPath(workId, { id: first.jobId, shotId: first.shot.id, reference: null })
+        : null;
     }
     case 'to_select':
-    case 'expired':
       return `/shots/${todo.shots[0]?.id}`;
+    case 'expired':
+      // 直接打开怎么处理的那几步。
+      return `/shots/${todo.shots[0]?.id}#next`;
     case 'unapproved': {
       const [only, ...others] = todo.references;
       if (!only || others.length > 0) return `/works/${workId}/settings`;
-      return `/${only.kind === 'look' ? 'looks' : 'locations'}/${only.id}`;
+      return referencePath(only);
     }
   }
 }
@@ -72,6 +102,8 @@ export function batchReasonPath({ place, shotId }: BatchReason, from: string): s
       return modelSettingsPath('video', from);
     case 'job':
       return `/shots/${shotId}#job-${place.id}`;
+    case 'held':
+      return heldPath(place.id ?? '');
     case 'speech':
       return `/shots/${shotId}#speech`;
     case 'shot':

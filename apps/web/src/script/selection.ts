@@ -1,3 +1,5 @@
+import { scrollByPage } from '../ui/movement.ts';
+
 /** 三栏互相定位：现在看的是哪个镜头、哪几段原文，由哪一栏点出来的。 */
 export interface Selection {
   shotId: string | null;
@@ -20,5 +22,5 @@ export function reveal(element: Element | null | undefined) {
   if (!element || !pane) return;
   const [box, view] = [element.getBoundingClientRect(), pane.getBoundingClientRect()];
   const isVisible = box.top >= view.top + 48 && box.bottom <= view.bottom - 16;
-  if (!isVisible) element.scrollIntoView({ block: 'center' });
+  if (!isVisible) scrollByPage(element, { block: 'center' });
 }

@@ -3,13 +3,13 @@ import {
   ATTENTION_STATUSES,
   activityOf,
   type Character,
+  isPaused,
   type Job,
   type Segment,
   type SegmentPreview,
   type Shot,
   type ShotJobs,
   type VideoModelOption,
-  type WorkSettings,
 } from '@green-fruit/shared';
 import {
   createContext,
@@ -17,26 +17,53 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { api } from '../api.ts';
+import { ApiFailure, api, onWrite } from '../api.ts';
 import { JumpContext, moveTo } from '../jump.ts';
-import { LoadedView } from '../LoadedView.tsx';
+import { LoadedView, LoadFailure } from '../LoadedView.tsx';
+import { type PriceMemory, PriceMemoryContext } from '../PriceHold.tsx';
 import { type ShotForm, toShotChanges, toShotForm } from '../ShotFields.tsx';
+import { usePlace } from '../shell/place.tsx';
+import { hasJustActed } from '../ui/movement.ts';
 import { useLatest } from '../useLatest.ts';
-import { useLoad } from '../useLoad.ts';
 import { usePolling } from '../usePolling.ts';
 import { useRefreshOnReturn } from '../useRefreshOnReturn.ts';
 import { useVersionedForm } from '../useVersionedForm.ts';
+import { ReportUnsaved } from './UnsavedShot.tsx';
 import { UnsavedTab } from './UnsavedTab.tsx';
+import {
+  jobsUrl,
+  MODELS_URL,
+  previewUrl,
+  type ShotData,
+  shotUrl,
+  useShotData,
+} from './useShotData.ts';
 
 export const SHOT_TABS = ['content', 'generate', 'records'] as const;
 export type ShotTab = (typeof SHOT_TABS)[number];
 
 export interface BlockingForm {
   blocking: string;
+}
+
+/** 人在这里改过的、会影响价格的内容。用来分清新的价格是自己改出来的，还是别处变了。 */
+export interface OwnChanges {
+  /** 亲手选的视频模型。别处又换掉之后就不算了，为 null。 */
+  videoModel: string | null;
+  /** 一共把时长加了多少，减少的是负数。 */
+  addedMs: number;
+}
+/** 第几次在这里保存或换模型，以及一共改了什么。每次选模型都是新的一份 pick。 */
+interface Saves {
+  count: number;
+  pick: { videoModel: string } | null;
+  addedMs: number;
 }
 
 interface ShotContext {
@@ -48,20 +75,40 @@ interface ShotContext {
   blocking: ReturnType<typeof useVersionedForm<Segment, BlockingForm>>;
   /** 画面、台词或站位有没保存的改动。 */
   unsaved: boolean;
-  jobs: ShotJobs;
-  preview: SegmentPreview;
-  models: VideoModelOption[];
-  /** 正在进行的视频任务，好了会多一个候选。 */
+  /** 任务、报价和模型列表。没有读到的是 null，画面和台词照样能改，要用到它的地方显示 NotRead。 */
+  jobs: ShotJobs | null;
+  preview: SegmentPreview | null;
+  models: VideoModelOption[] | null;
+  /** 正在进行的视频任务，好了会多一个候选。停着的不在里面。 */
   running: readonly Job[];
+  /** 停着的视频任务：等不到，要人充值、确认或者取消。 */
+  paused: readonly Job[];
   /** 上一次生成还等人处理。 */
   unsettled: Job | undefined;
   /** 没有读到最新的任务或报价时的原因。这时不能提交会花钱的请求。 */
   stale: string;
+  /** 任务、报价或模型列表没有读到的原因。 */
+  failure: string;
+  /**
+   * 报价是按第几次在这里保存的内容算的。自己刚改过，价格跟着变，不用再问。为 null 时正在按刚保存的重新算，
+   * 还不能提交。
+   */
+  quoted: number | null;
+  /** 现在的报价里，有多少是在这里改出来的。 */
+  own: OwnChanges;
+  /** 在这里换了视频模型，和保存内容一样，要重新算价格。 */
+  onPicked: (videoModel: string) => void;
   /** 重新读取任务和报价，返回有没有真的读到。 */
   read: () => Promise<boolean>;
   refresh: () => Promise<void>;
-  /** 整个重新读取，没保存的内容会丢。合成一段或拆开之后用：站位、候选和报价都换成另一段的了。 */
+  /** 人在这里改了分法之后用：连镜头一起重新读取，表单也从头开始。 */
   reload: () => void;
+  /** 分法在别处改过，换成最新的。新的价格不是在这里改出来的，付费按钮还要先停住。 */
+  renew: () => void;
+  /** 在别的窗口合成了一段或拆开了，眼前的还是原来的分法。换成新的要由人来点，付费按钮不能自己变。 */
+  isOutdated: boolean;
+  /** 正在换到另一个镜头，眼前的还是上一个。 */
+  isLeaving: boolean;
   tab: ShotTab;
   /** 换一个标签。画面和台词还没保存时先问。 */
   openTab: (tab: ShotTab) => void;
@@ -74,6 +121,19 @@ export function useShot(): ShotContext {
   return value;
 }
 
+/** 只在已经读到任务的地方用，例如候选。 */
+export function useJobs(): ShotJobs {
+  const { jobs } = useShot();
+  if (!jobs) throw new Error('还没有读到任务');
+  return jobs;
+}
+
+/** 这里要用的任务、报价或模型列表没有读到。重试时，右边正在写的内容不受影响。 */
+export function NotRead() {
+  const { failure, refresh } = useShot();
+  return <LoadFailure failure={{ message: failure }} reload={() => void refresh()} />;
+}
+
 interface Props {
   shotId: string;
   /** 现在打开的标签。换镜头时留着，所以由外面记。 */
@@ -83,84 +143,87 @@ interface Props {
 }
 
 /** 一个镜头的全部内容：读取、保存、刷新都在这里。右边一栏和中间的候选看到的是同一份。 */
-export function ShotProvider(props: Props) {
-  const { state, reload } = useLoad<Shot>(`/api/shots/${encodeURIComponent(props.shotId)}`);
+export function ShotProvider({ shotId, ...props }: Props) {
+  // 换镜头时下面整块重建，看过的价格记在这里：页面自己换的，付费按钮要停住；人自己换的，当成第一次看到。
+  const price: PriceMemory = useRef(null);
+  const before = useRef(shotId);
+  useEffect(() => {
+    if (before.current === shotId) return;
+    before.current = shotId;
+    if (hasJustActed()) price.current = null;
+  }, [shotId]);
+  const { state, latest, reload } = useShotData(shotId);
+  /** 人在这里合成一段或拆开之后才会用，新的价格是自己改出来的。 */
+  const reloadByPerson = useCallback(() => {
+    price.current = null;
+    reload();
+  }, [reload]);
+  // 换镜头时先留着上一个，读好了再一起换过来，不会闪一下空白。这时它不接受操作。
+  const isLeaving = state.status === 'loading';
+  const data = state.status === 'ready' ? state.data : isLeaving ? latest : null;
   return (
-    <LoadedView state={state} reload={reload}>
-      {(shot) => (
-        <WithRest key={`${shot.id} ${shot.segment.id}`} {...props} loaded={shot} reload={reload} />
-      )}
-    </LoadedView>
-  );
-}
-
-function WithRest({ loaded, ...props }: Props & { loaded: Shot; reload: () => void }) {
-  const urls = {
-    jobs: `/api/shots/${loaded.id}/jobs`,
-    preview: `/api/segments/${loaded.segment.id}/preview`,
-  };
-  const settings = useLoad<WorkSettings>(`/api/works/${loaded.work.id}/settings`);
-  const jobs = useLoad<ShotJobs>(urls.jobs);
-  const preview = useLoad<SegmentPreview>(urls.preview);
-  const models = useLoad<VideoModelOption[]>('/api/video-models');
-  return (
-    <LoadedView {...settings}>
-      {({ characters }) => (
-        <LoadedView {...jobs}>
-          {(loadedJobs) => (
-            <LoadedView {...preview}>
-              {(loadedPreview) => (
-                <LoadedView {...models}>
-                  {(loadedModels) => (
-                    <Ready
-                      {...props}
-                      urls={urls}
-                      loaded={{
-                        shot: loaded,
-                        characters,
-                        jobs: loadedJobs,
-                        preview: loadedPreview,
-                        models: loadedModels,
-                      }}
-                    />
-                  )}
-                </LoadedView>
-              )}
-            </LoadedView>
-          )}
+    <PriceMemoryContext value={price}>
+      {data ? (
+        <Ready
+          // 合成一段或拆开之后，站位和候选都换了，重新来过。
+          key={`${data.shot.id} ${data.shot.segment.id}`}
+          {...props}
+          loaded={data}
+          isLeaving={isLeaving}
+          reload={reloadByPerson}
+          renew={reload}
+        />
+      ) : (
+        <LoadedView state={state} reload={reload}>
+          {() => null}
         </LoadedView>
       )}
-    </LoadedView>
+    </PriceMemoryContext>
   );
 }
 
 function Ready({
   loaded,
-  urls,
+  isLeaving,
   reload,
+  renew,
   tab,
   onTab,
   children,
 }: Omit<Props, 'shotId'> & {
+  loaded: ShotData;
+  /** 正在换到另一个镜头。 */
+  isLeaving: boolean;
   reload: () => void;
-  loaded: Pick<ShotContext, 'shot' | 'characters' | 'jobs' | 'preview' | 'models'>;
-  urls: { jobs: string; preview: string };
+  renew: () => void;
 }) {
-  const { characters, models } = loaded;
-  /** 每次保存后加 1，重新检查。 */
-  const [saves, setSaves] = useState(0);
-  const save = async <T,>(url: string, body: object): Promise<T> => {
+  const { characters } = loaded;
+  /** 每次在这里保存或换模型之后，重新算价格。 */
+  const [saves, setSaves] = useState<Saves>({ count: 0, pick: null, addedMs: 0 });
+  const countSave = (addedMs = 0) =>
+    setSaves((now) => ({ ...now, count: now.count + 1, addedMs: now.addedMs + addedMs }));
+  const onPicked = (videoModel: string) =>
+    setSaves((now) => ({ ...now, count: now.count + 1, pick: { videoModel } }));
+  const save = async <T,>(url: string, body: object, addedMs = 0): Promise<T> => {
     try {
-      return await api<T>('PATCH', url, { body });
-    } finally {
-      setSaves((count) => count + 1);
+      const saved = await api<T>('PATCH', url, { body });
+      countSave(addedMs);
+      return saved;
+    } catch (error) {
+      // 没收到回答的，可能已经存上了；存没存上还不知道，所以改了多少先不算。没有存上的，多半是别处先改过，新的
+      // 价格不是在这里改出来的，不能算。
+      if (error instanceof ApiFailure && error.uncertain) countSave();
+      throw error;
     }
   };
-  const editor = useVersionedForm<Shot, ShotForm>({
+  const editor: ReturnType<typeof useVersionedForm<Shot, ShotForm>> = useVersionedForm({
     loaded: loaded.shot,
     toForm: toShotForm,
     toChanges: toShotChanges,
-    send: (body) => save(`/api/shots/${loaded.shot.id}`, body),
+    send: (body: { version: number; saveId: string; durationMs?: number }) => {
+      const { durationMs = editor.saved.durationMs } = body;
+      return save(`/api/shots/${loaded.shot.id}`, body, durationMs - editor.saved.durationMs);
+    },
   });
   const blocking = useVersionedForm<Segment, BlockingForm>({
     loaded: loaded.shot.segment,
@@ -173,8 +236,15 @@ function Ready({
   });
   const unsaved = editor.changed || blocking.changed;
 
-  const { read, refresh, stale, jobs, preview } = useProduction(loaded, urls, saves);
-  const videos = jobs.jobs.filter((job) => job.kind === 'video');
+  const { read, refresh, stale, failure, quoted, own, jobs, preview, models, latest } =
+    useProduction(loaded, saves);
+  // 在别处改过、这里没有写到一半的，直接换成最新的。
+  const isOutdated = latest.segment.id !== loaded.shot.segment.id;
+  useEffect(() => {
+    editor.adopt(latest);
+    if (!isOutdated) blocking.adopt(latest.segment);
+  });
+  const videos = jobs?.jobs.filter((job) => job.kind === 'video') ?? [];
   const { asking, openTab, jump, settle } = useShotTabs({
     shotId: loaded.shot.id,
     tab,
@@ -183,7 +253,7 @@ function Ready({
   });
 
   const value: ShotContext = {
-    shot: editor.saved,
+    shot: isOutdated ? editor.saved : withSurroundings(editor.saved, latest),
     characters,
     editor,
     blocking,
@@ -191,12 +261,20 @@ function Ready({
     jobs,
     preview,
     models,
-    running: videos.filter((job) => ACTIVE_STATUSES.includes(job.status)),
+    running: videos.filter((job) => ACTIVE_STATUSES.includes(job.status) && !isPaused(job)),
+    paused: videos.filter(isPaused),
     unsettled: videos.find((job) => ATTENTION_STATUSES.includes(job.status)),
-    stale,
+    stale: isOutdated ? '这个镜头的分法在别处改过了' : stale,
+    failure,
+    quoted,
+    own,
+    onPicked,
     read,
     refresh,
     reload,
+    renew,
+    isOutdated: isOutdated && !isLeaving,
+    isLeaving,
     tab,
     openTab,
   };
@@ -210,48 +288,121 @@ function Ready({
           movesFocus={asking?.id != null}
           onSettled={settle}
         />
+        <ReportUnsaved shot={editor.saved} editors={[editor, blocking]} />
       </JumpContext>
     </Context>
   );
 }
 
-/** 任务和报价，一直保持最新。 */
-function useProduction(
-  loaded: Pick<ShotContext, 'jobs' | 'preview'>,
-  urls: { jobs: string; preview: string },
-  saves: number,
-) {
-  const jobs = useLatest(loaded.jobs, urls.jobs);
-  const preview = useLatest(loaded.preview, urls.preview);
+/** 镜头自己的内容以保存过的为准，周围的（场、前后镜头、怎么分段）用刚读到的。 */
+const withSurroundings = (saved: Shot, latest: Shot): Shot => ({
+  ...saved,
+  episode: latest.episode,
+  scene: latest.scene,
+  previous: latest.previous,
+  next: latest.next,
+  segment: latest.segment,
+  neighbors: latest.neighbors,
+});
+
+/** 左边的列表里，这个镜头做到了哪一步。变了，中间和右边就要跟着重新读。 */
+function useListedState(shotId: string): string {
+  const { progress } = usePlace();
+  const own = progress?.shots.find((shot) => shot.shotId === shotId);
+  return own ? JSON.stringify(own) : '';
+}
+
+/** 变了才做，第一次不做：刚打开时读到的就是最新的。 */
+function useOnChange(key: string, act: () => Promise<void>) {
+  const before = useRef(key);
+  useEffect(() => {
+    if (before.current === key) return;
+    before.current = key;
+    void act();
+  }, [key, act]);
+}
+
+/**
+ * 镜头、任务和报价，一直保持最新：页面里任何地方写过之后（批量、改场、合成一段），左边的列表变了之后，
+ * 回到这个页面时，以及任务还在进行时。模型列表只在没有读到时再读。
+ */
+function useProduction(loaded: ShotData, saves: Saves) {
+  const shot = useLatest(loaded.shot, shotUrl(loaded.shot.id));
+  const jobs = useLatest(loaded.jobs.data, jobsUrl(loaded.shot.id), loaded.jobs.failure);
+  const preview = useLatest(
+    loaded.preview.data,
+    previewUrl(loaded.shot.segment.id),
+    loaded.preview.failure,
+  );
+  const models = useLatest(loaded.models.data, MODELS_URL, loaded.models.failure);
+  const { read: readShot } = shot;
   const { refresh: refreshJobs, read: readJobs } = jobs;
-  const { refresh: refreshPreview, read: readPreview } = preview;
+  const { read: readLatestPreview } = preview;
+  const { read: readModels } = models;
+  const hasModels = models.latest !== null;
+  const all = jobs.latest?.jobs ?? [];
   // 保存后，有了新的配音，或者视频任务有了结果，报价和检查都会变。
-  const takes = jobs.latest.lines
+  const takes = jobs.latest?.lines
     .map((line) => [line.take?.mediaId, line.takes[0]?.jobId].join())
     .join();
-  const unfinished = jobs.latest.jobs.filter((job) => ACTIVE_STATUSES.includes(job.status)).length;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 这几项变化表示要重新读取
-  useEffect(() => {
-    void refreshPreview();
-  }, [refreshPreview, saves, takes, unfinished]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: saves 变化表示要重新读取
-  useEffect(() => {
-    void refreshJobs();
-  }, [refreshJobs, saves]);
-  usePolling(activityOf(jobs.latest.jobs), refreshJobs);
+  const unfinished = all.filter((job) => ACTIVE_STATUSES.includes(job.status)).length;
+  const now = useRef(saves);
+  useLayoutEffect(() => {
+    now.current = saves;
+  }, [saves]);
+  const [quote, setQuote] = useState(saves);
+  /** 真的读到了，才算按那次保存的内容算过。 */
+  const readPreview = useCallback(async () => {
+    const saved = now.current;
+    const isRead = await readLatestPreview();
+    if (isRead) setQuote((before) => (saved.count >= before.count ? saved : before));
+    return isRead;
+  }, [readLatestPreview]);
+  const requote = useCallback(async () => {
+    await readPreview();
+  }, [readPreview]);
+  useOnChange([saves.count, takes, unfinished].join(), requote);
+  usePolling(activityOf(all), refreshJobs);
+  // 亲手选的模型，报价里又不是它了，就是别处换掉的。之后再变回来，也不是在这里选的。
+  const { pick } = quote;
+  const [replaced, setReplaced] = useState<Saves['pick']>(null);
+  const isReplaced =
+    pick !== null && preview.latest !== null && pick.videoModel !== preview.latest.videoModel;
+  if (isReplaced && replaced !== pick) setReplaced(pick);
 
   const read = useCallback(async () => {
     const results = await Promise.all([readJobs(), readPreview()]);
     return results.every(Boolean);
   }, [readJobs, readPreview]);
   const refresh = useCallback(async () => {
-    await read();
-  }, [read]);
-  useRefreshOnReturn(refresh);
+    await Promise.all([read(), hasModels || readModels()]);
+  }, [read, hasModels, readModels]);
+  const refreshAll = useCallback(async () => {
+    await Promise.all([readShot(), refresh()]);
+  }, [readShot, refresh]);
+  useRefreshOnReturn(refreshAll);
+  useEffect(() => onWrite(() => void refreshAll()), [refreshAll]);
+  const listed = useListedState(loaded.shot.id);
+  const seen = useRef(listed);
+  useEffect(() => {
+    // 第一次读到时，和刚打开的这一份是同时的。
+    const isFirst = seen.current === '';
+    if (seen.current === listed) return;
+    seen.current = listed;
+    if (!isFirst) void refreshAll();
+  }, [listed, refreshAll]);
   return {
+    latest: shot.latest,
     jobs: jobs.latest,
     preview: preview.latest,
+    models: models.latest,
+    quoted: quote.count === saves.count ? quote.count : null,
+    own: {
+      videoModel: pick && !isReplaced && replaced !== pick ? pick.videoModel : null,
+      addedMs: quote.addedMs,
+    },
     stale: jobs.problem || preview.problem,
+    failure: jobs.problem || preview.problem || models.problem,
     read,
     refresh,
   };

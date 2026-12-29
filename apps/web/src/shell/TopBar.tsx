@@ -7,14 +7,16 @@ import {
   Layers,
   Lock,
   type LucideIcon,
+  Play,
   Wallet,
 } from 'lucide-react';
 import { Fragment } from 'react';
-import { Link, useLocation } from 'react-router';
+import { Link, useLocation, useMatch, useSearchParams } from 'react-router';
 import { BudgetSummary } from '../BudgetSummary.tsx';
 import { canvasPath, scriptPath } from '../links.ts';
+import { useFullPreview } from '../preview/FullPreview.tsx';
 import { Badge } from '../ui/Badge.tsx';
-import { ButtonLink } from '../ui/Button.tsx';
+import { Button, ButtonLink } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { Menu, MenuFooter, MenuHeading, MenuLink } from '../ui/Menu.tsx';
 import { Popover } from '../ui/Popover.tsx';
@@ -35,7 +37,10 @@ export function TopBar() {
         {failed && <NotLoaded what={summary ? '最新进度' : '作品信息'} onRetry={retry} />}
       </div>
       {workId && <Steps context={{ ...place, workId }} />}
-      <div className="topbar-end">{summary && <BudgetPill />}</div>
+      <div className="topbar-end">
+        {summary && <BudgetPill />}
+        <PreviewButton />
+      </div>
     </header>
   );
 }
@@ -153,6 +158,22 @@ function Mark({ mark }: { mark: StepMark }) {
       <Icon size={14} strokeWidth={2.2} className={`step-${mark.kind}`} aria-hidden />
       <span className="visually-hidden">{mark.text}</span>
     </>
+  );
+}
+
+/** 从现在的镜头开始看整集。这一集还没有镜头时不显示。 */
+function PreviewButton() {
+  const { episodeId, progress } = usePlace();
+  const open = useFullPreview();
+  const inPath = useMatch('/shots/:id')?.params.id;
+  const [params] = useSearchParams();
+  // 镜头页的地址里有镜头；总览的页面把选中的镜头写在 ?shot= 里。
+  const shotId = inPath ?? params.get('shot');
+  if (!episodeId || !progress || progress.shots.length === 0) return null;
+  return (
+    <Button icon={Play} onClick={() => open({ episodeId, shotId })}>
+      整集预演
+    </Button>
   );
 }
 

@@ -1,20 +1,25 @@
-import { BLOCKING_MAX_LENGTH, needsPerson } from '@green-fruit/shared';
+import { needsPerson, type SegmentReference } from '@green-fruit/shared';
+import { History, Lock, RotateCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router';
 import { GeneratePanel } from '../generate/GeneratePanel.tsx';
 import { JobCard } from '../JobCard.tsx';
+import { ImageThumb } from '../MediaPlayer.tsx';
 import { describeBoth } from '../money.ts';
 import { expiredCandidate, NextSteps } from '../NextSteps.tsx';
 import { RefreshProblem } from '../RefreshProblem.tsx';
 import { SaveSection } from '../SaveSection.tsx';
-import { CastFields, DetailFields, describeShot, LineFields, MainFields } from '../ShotFields.tsx';
+import { CastFields, DetailFields, describeShot, MainFields } from '../ShotFields.tsx';
 import { SegmentBox } from '../segment/SegmentBox.tsx';
+import { Badge } from '../ui/Badge.tsx';
 import { Button } from '../ui/Button.tsx';
-import { TextArea } from '../ui/Field.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { Panel } from '../ui/Panel.tsx';
 import { type TabItem, Tabs } from '../ui/Tabs.tsx';
-import { ShotProvider, type ShotTab, useShot } from './ShotProvider.tsx';
-import { SpeechCard } from './Speech.tsx';
+import { BlockingFields } from './BlockingFields.tsx';
+import { Lines } from './Lines.tsx';
+import { referencePath } from './References.tsx';
+import { NotRead, ShotProvider, type ShotTab, useShot } from './ShotProvider.tsx';
 
 /**
  * 一个镜头的右边一栏：画面和台词、生成、记录。只要镜头编号，自己读取和保存。
@@ -34,9 +39,10 @@ export function ShotInspector({ shotId }: { shotId: string }) {
 
 /** 同一页里还有候选时用它，和候选放在同一个 ShotProvider 里。 */
 export function ShotTabs() {
-  const { jobs, unsaved, running, stale, refresh, tab, openTab } = useShot();
-  const finished = useFinished(running.length > 0, jobs.candidates.length);
-  const waiting = jobs.jobs.filter(needsPerson).length;
+  const { jobs, preview, unsaved, running, paused, tab, openTab } = useShot();
+  const { stale, isOutdated, refresh } = useShot();
+  const finished = useFinished(running.length + paused.length > 0, jobs?.candidates.length ?? 0);
+  const waiting = jobs?.jobs.filter(needsPerson).length ?? 0;
   const tabs: TabItem<ShotTab>[] = [
     {
       value: 'content',
@@ -47,7 +53,7 @@ export function ShotTabs() {
     {
       value: 'generate',
       label: '生成',
-      note: expiredCandidate(jobs) && <Dot text="，视频可能过期了" />,
+      note: jobs && expiredCandidate(jobs) && <Dot text="，视频可能过期了" />,
       children: <GenerateTab />,
     },
     {
@@ -55,7 +61,7 @@ export function ShotTabs() {
       label: '记录',
       note: (
         <>
-          {jobs.jobs.length > 0 && <span className="tab-note">{jobs.jobs.length}</span>}
+          {jobs && jobs.jobs.length > 0 && <span className="tab-note">{jobs.jobs.length}</span>}
           {waiting > 0 && <Dot text={`，有 ${waiting} 个等你处理`} />}
         </>
       ),
@@ -67,13 +73,48 @@ export function ShotTabs() {
       <p className="visually-hidden" aria-live="polite">
         {finished}
       </p>
-      <Tabs label="镜头的内容和生成" value={tab} onChange={openTab} tabs={tabs} />
-      {stale && (
-        <div className="inspector-problem">
-          <RefreshProblem problem={stale} refresh={refresh} />
-        </div>
-      )}
+      <Tabs
+        label="镜头的内容和生成"
+        value={tab}
+        onChange={openTab}
+        tabs={tabs}
+        notice={
+          // 从来没有读到的，在要用它的地方写明。
+          isOutdated ? (
+            <div className="inspector-problem">
+              <Outdated />
+            </div>
+          ) : (
+            stale &&
+            jobs &&
+            preview && (
+              <div className="inspector-problem">
+                <RefreshProblem problem={stale} refresh={refresh} />
+              </div>
+            )
+          )
+        }
+      />
     </>
+  );
+}
+
+/** 分法在别处改过。换过去之后价格也不同，所以由人来点。 */
+function Outdated() {
+  const { shot, unsaved, renew } = useShot();
+  return (
+    <Notice tone="warning">
+      <p>
+        <strong>镜头 {shot.number} 的分法在别处改过了。</strong>
+        这里显示的还是原来的，先不能生成。
+        {unsaved && '你写的还没有保存，请先保存或放弃。'}
+      </p>
+      <div className="actions">
+        <Button size="small" icon={RotateCw} disabled={unsaved} onClick={renew}>
+          换成最新的
+        </Button>
+      </div>
+    </Notice>
   );
 }
 
@@ -85,11 +126,14 @@ const Dot = ({ text }: { text: string }) => (
 );
 
 function ContentTab() {
-  const { shot, characters, editor, unsaved, jobs, stale, read, refresh, reload } = useShot();
+  const { shot, characters, editor, unsaved, jobs, preview, reload } = useShot();
   const fields = { form: editor.form, onChange: editor.edit };
+  const count = jobs?.candidates.length ?? 0;
   return (
     <>
       <form
+        id="content"
+        tabIndex={-1}
         className="inspector-section"
         onSubmit={(event) => {
           event.preventDefault();
@@ -97,65 +141,52 @@ function ContentTab() {
         }}
       >
         <MainFields {...fields} />
+        <Lines />
         <CastFields {...fields} characters={characters} />
-        <LineFields {...fields} characters={characters} />
+        <PlaceField references={preview?.references ?? []} />
         <DetailFields {...fields} />
+        {count > 0 && (
+          <p className="inspector-note">
+            <History size={15} aria-hidden />
+            改了会让已有的 {count} 个候选标为“可能过期”，不会自动重做。
+          </p>
+        )}
         <SaveSection editor={editor} describe={(saved) => describeShot(saved, characters)} />
       </form>
       <SegmentBox shot={shot} unsaved={unsaved} onChanged={reload} />
       <BlockingFields />
-      {shot.lines.length > 0 && (
-        <SpeechCard
-          shot={shot}
-          characters={characters}
-          jobs={jobs}
-          unsaved={unsaved}
-          stale={stale !== ''}
-          read={read}
-          onChanged={refresh}
-        />
-      )}
     </>
   );
 }
 
-function BlockingFields() {
-  const { blocking: editor, editor: shotEditor } = useShot();
-  // 两人以上同场。不写站位的话，谁在哪边由模型决定，所以自动展开。
-  const crowded = shotEditor.form.cast.length >= 2;
+/** 镜头在哪里。地点属于这一场，在左边的列表里改。 */
+function PlaceField({ references }: { references: readonly SegmentReference[] }) {
+  const place = references.find(({ kind }) => kind === 'location');
+  if (!place) return null;
   return (
-    <details
-      className="inspector-section"
-      open={crowded || editor.changed || editor.saved.blocking !== ''}
-    >
-      <summary>开场站位（可以留空，两人以上同场时建议填写）</summary>
-      <form
-        className="form"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void editor.save();
-        }}
-      >
-        <TextArea
-          label="开场站位"
-          value={editor.form.blocking}
-          onChange={(blocking) => editor.edit({ blocking })}
-          maxLength={BLOCKING_MAX_LENGTH}
-          rows={2}
-          placeholder="例如：阿栀站在左侧朝右看，陆沉在右侧背对镜头，中间隔着一张长椅"
-        />
-        <SaveSection
-          editor={editor}
-          describe={({ blocking }) => [{ label: '开场站位', value: blocking }]}
-        />
-      </form>
-    </details>
+    <div className="field">
+      <span className="field-label">地点</span>
+      <Link to={referencePath(place)} className="place-field">
+        <ImageThumb imageId={place.images[0]?.id ?? null} />
+        <span className="cut">{place.name}</span>
+        {place.number === null ? (
+          <Badge tone="warn">还没定稿</Badge>
+        ) : (
+          <Badge tone="ok" icon={Lock}>
+            第 {place.number} 版
+          </Badge>
+        )}
+      </Link>
+      <p className="hint">地点跟着这一场走，在分镜页左边场的菜单里改。</p>
+    </div>
   );
 }
 
 function GenerateTab() {
-  const { shot, jobs, preview, models, running, unsettled, unsaved, stale, read, openTab } =
+  const { shot, jobs, preview, models, running, paused, unsettled, unsaved, stale, read, openTab } =
     useShot();
+  const { quoted, own, onPicked } = useShot();
+  if (!jobs || !preview || !models) return <NotRead />;
   return (
     <>
       {unsaved && (
@@ -173,6 +204,7 @@ function GenerateTab() {
       <NextSteps
         jobs={jobs}
         generating={running.length > 0}
+        paused={paused[0]}
         unsettled={unsettled}
         workId={shot.work.id}
       />
@@ -185,10 +217,14 @@ function GenerateTab() {
         budget={jobs.budget}
         jobs={jobs.jobs}
         running={running}
+        paused={paused}
         unsettled={unsettled}
         unsaved={unsaved}
         stale={stale}
         read={read}
+        quoted={quoted}
+        own={own}
+        onPicked={onPicked}
       />
     </>
   );
@@ -196,6 +232,7 @@ function GenerateTab() {
 
 function RecordsTab() {
   const { jobs, refresh } = useShot();
+  if (!jobs) return <NotRead />;
   return (
     <Panel
       aria-label="这个镜头的生成记录"

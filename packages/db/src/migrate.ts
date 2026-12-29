@@ -12,6 +12,7 @@ import * as videoModels from './migrations/0009_video_models.ts';
 import * as home from './migrations/0010_home.ts';
 import * as segmentsAndHeldJobs from './migrations/0011_segments_and_held_jobs.ts';
 import * as rescripts from './migrations/0012_rescripts.ts';
+import * as images from './migrations/0013_images.ts';
 import * as videoDefault from './migrations/0014_video_default.ts';
 import type { Database } from './schema.ts';
 
@@ -30,6 +31,7 @@ const migrations: Record<string, Migration> = {
   '0010_home': home,
   '0011_segments_and_held_jobs': segmentsAndHeldJobs,
   '0012_rescripts': rescripts,
+  '0013_images': images,
   '0014_video_default': videoDefault,
 };
 

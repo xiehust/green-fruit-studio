@@ -8,6 +8,8 @@ interface Attempt {
   body: object;
   /** 提交的是什么、多少钱，例如“实时，2.50 元”。 */
   what: string;
+  /** 会真的花钱。 */
+  isReal: boolean;
   reason: string;
 }
 
@@ -15,6 +17,7 @@ interface Attempt {
 export interface Unconfirmed {
   requestId: string;
   what: string;
+  isReal: boolean;
   reason: string;
   /**
    * unsure：还不知道。landed：已经在任务记录里找到，确定提交成功了。
@@ -84,13 +87,15 @@ export function useSubmission(
   const unconfirmed: Unconfirmed | null = attempt && {
     requestId: attempt.requestId,
     what: attempt.what,
+    isReal: attempt.isReal,
     reason: attempt.reason,
     state,
     resend: () => send(attempt, true),
     drop,
   };
   return {
-    submit: (body: object, what: string) => send({ requestId: crypto.randomUUID(), body, what }),
+    submit: (body: object, { what, isReal }: { what: string; isReal: boolean }) =>
+      send({ requestId: crypto.randomUUID(), body, what, isReal }),
     busy,
     problem,
     unconfirmed,

@@ -1,10 +1,18 @@
-import type { RegroupedPart, RegroupInput, RegroupPreview } from '@green-fruit/shared';
+import type {
+  RecordsPlace,
+  RegroupedPart,
+  RegroupInput,
+  RegroupPreview,
+} from '@green-fruit/shared';
 import { useCallback, useEffect, useState } from 'react';
+import { Link } from 'react-router';
 import { ApiFailure, api } from '../api.ts';
 import { shotsLabel } from '../batch/words.ts';
 import { LoadFailure } from '../LoadedView.tsx';
+import { recordsLink } from '../links.ts';
 import { formatPrice, formatYuan } from '../money.ts';
 import { Problem } from '../Problems.tsx';
+import { usePlace } from '../shell/place.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Modal } from '../ui/Modal.tsx';
 import { Notice } from '../ui/Notice.tsx';
@@ -93,8 +101,16 @@ function Content({
             <strong>现在不能{isMerging ? '合成一段' : '拆开'}：</strong>
           </p>
           <ul>
-            {problems.map((text) => (
-              <li key={text}>{text}</li>
+            {problems.map(({ text, place }) => (
+              <li key={text}>
+                {text}
+                {place && (
+                  <>
+                    {' '}
+                    <RecordsLink place={place} />
+                  </>
+                )}
+              </li>
             ))}
           </ul>
         </Notice>
@@ -125,7 +141,11 @@ function Content({
           data-first-focus
           onClick={() =>
             void run(isMerging ? '合成一段' : '拆开', async () => {
-              await api('POST', '/api/segments/regroup', { body: input });
+              await api('POST', '/api/segments/regroup', { body: input }).catch((error) => {
+                // 看过之后刚变了。重新读，写明现在为什么不能、去哪里处理。
+                void read();
+                throw error;
+              });
               onClose();
               onDone();
             })
@@ -136,6 +156,13 @@ function Content({
       </div>
     </div>
   );
+}
+
+function RecordsLink({ place }: { place: RecordsPlace }) {
+  const { workId } = usePlace();
+  if (!workId) return null;
+  const { to, text } = recordsLink(workId, place);
+  return <Link to={to}>{text}</Link>;
 }
 
 const sumOf = (parts: readonly RegroupedPart[]) => parts.reduce((sum, { cents }) => sum + cents, 0);

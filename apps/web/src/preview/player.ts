@@ -15,8 +15,8 @@ const SLOTS = 3;
 const SOUND_SHOTS = 4;
 /** 从开始到真的出画面要一点时间，所以下一个提前这么久在下面开始放，换上来时正好在动。 */
 const PREROLL_MS = 40;
-/** 按下播放到真的开始，留给画面启动的时间。 */
-const START_DELAY_S = 0.04;
+/** 按下播放之后，等画面真的动起来再对时，最多等这么久。 */
+const LAUNCH_MS = 300;
 /** 等下载最多等这么久，还没有就当作读不到。 */
 const PATIENCE_MS = 15_000;
 /** 拖动时停下来这么久，才去下载那里的画面。 */
@@ -24,6 +24,7 @@ const DRAG_SETTLE_MS = 120;
 /** 现在画的，要到下一次刷新屏幕才看得见，所以按稍后一点的时间画。 */
 const DISPLAY_LEAD_MS = 8;
 const REWIND_AFTER_MS = 1000;
+const RESUME_MS = 1500;
 
 export interface PreviewState {
   /** 人按了播放，还没有停。在等下载时也是 true。 */
@@ -54,6 +55,15 @@ export const IDLE: PreviewState = {
 
 /** 同时只有一处在放。 */
 let active: PreviewPlayer | null = null;
+
+/** 页面里别处会出声的，例如候选和配音。预演自己的画面、列表里静音的都不算。 */
+const isOtherSound = (target: EventTarget | null): target is HTMLMediaElement =>
+  target instanceof HTMLMediaElement && !target.muted;
+function silenceOthers() {
+  for (const media of document.querySelectorAll('video, audio')) {
+    if (isOtherSound(media) && !media.paused) media.pause();
+  }
+}
 
 let playingShot: string | null = null;
 const playingListeners = new Set<() => void>();
@@ -103,6 +113,8 @@ export class PreviewPlayer {
     this.#timeline = timeline;
     this.#clips = clipsOf(timeline.shots);
     document.addEventListener('visibilitychange', this.#onVisibility);
+    // 播放事件不会往外传，要在传下去的途中接住。
+    document.addEventListener('play', this.#onOtherPlay, true);
     this.#prepare();
     this.#report();
   }
@@ -125,18 +137,23 @@ export class PreviewPlayer {
   /** 看到的和听到的位置。 */
   get position(): number {
     if (!this.#anchor) return this.#position;
-    return Math.min(this.#end, Math.max(this.#anchor.ms, this.#heard()));
+    return Math.min(this.#end, Math.max(this.#anchor.ms, this.#episodeMs(this.#heardContextS())));
   }
 
   async play() {
     if (this.#state.isPlaying || this.#clips.length === 0) return;
     if (active !== this) active?.pause();
     active = this;
+    silenceOthers();
     if (this.position >= this.#end) this.#position = this.#start;
     this.#set({ isPlaying: true });
     this.#context ??= this.#openSound();
-    // 浏览器只许在人点过之后出声，所以到这时才打开。
-    await this.#context.resume();
+    // 浏览器只许在人点过之后出声，所以到这时才打开。不许的时候它不报错，只是一直等，这时退回暂停，让人再点。
+    await Promise.race([
+      this.#context.resume(),
+      new Promise((resolve) => setTimeout(resolve, RESUME_MS)),
+    ]);
+    if (this.#context.state !== 'running') return this.pause();
     if (this.#state.isPlaying && !this.#anchor) this.#begin();
   }
 
@@ -153,7 +170,10 @@ export class PreviewPlayer {
     else void this.play();
   }
 
-  /** 移到整集里的某个时间。拖动时只在停下来之后才下载，不把经过的都下载一遍。 */
+  /**
+   * 移到整集里的某个时间。拖动途中不出声，只看画面；经过的地方不下载，停下来一会儿才去下载。放开时
+   * 要再调用一次，isDragging 为 false，原来在放就接着放。
+   */
   seek(ms: number, { isDragging = false } = {}) {
     if (this.#clips.length === 0) return;
     const to = Math.max(0, Math.min(ms, this.#timeline.durationMs));
@@ -161,13 +181,12 @@ export class PreviewPlayer {
     if (this.#loop && this.#sceneAt(to)?.sceneId !== this.#loop) this.#loop = null;
     this.#halt(to);
     clearTimeout(this.#dragging);
-    const hasPicture = this.#slots.some((slot) => slot.clip === this.#clipAt(to) && slot.isReady);
-    if (isDragging && !hasPicture) {
-      this.#dragging = setTimeout(() => this.#resume(), DRAG_SETTLE_MS);
-      this.#report();
-      return;
-    }
-    this.#resume();
+    if (!isDragging) return this.#resume();
+    const clip = this.#clipAt(to);
+    const isLoaded = this.#slots.some((slot) => slot.clip === clip);
+    if (isLoaded) this.#prepare();
+    else this.#dragging = setTimeout(() => this.#prepare(), DRAG_SETTLE_MS);
+    this.#report();
   }
 
   seekToShot(index: number) {
@@ -226,6 +245,7 @@ export class PreviewPlayer {
     this.#halt(this.position);
     clearTimeout(this.#dragging);
     document.removeEventListener('visibilitychange', this.#onVisibility);
+    document.removeEventListener('play', this.#onOtherPlay, true);
     for (const slot of this.#slots) slot.release();
     void this.#context?.close();
     if (active === this) {
@@ -257,16 +277,19 @@ export class PreviewPlayer {
     return anchor.ms + (contextS - anchor.contextS) * 1000;
   }
 
-  /** 音箱里正在响的是哪里。送给声卡之后要过一会儿才听得到，蓝牙耳机可能要 0.2 秒。 */
-  #heard(): number {
+  /** 声卡已经真的在出声，能对时了。刚打开时要等几十毫秒。 */
+  get #isSounding(): boolean {
+    return (this.#context?.getOutputTimestamp().performanceTime ?? 0) > 0;
+  }
+
+  /** 音箱里正在响的，是声卡时钟的哪个时间。送给声卡之后要过一会儿才听得到，蓝牙耳机可能要 0.2 秒。 */
+  #heardContextS(): number {
     const context = this.#context;
-    if (!context) return this.#position;
+    if (!context) return 0;
     const { contextTime = 0, performanceTime = 0 } = context.getOutputTimestamp();
-    // 刚打开时还没有。不能只用 currentTime：它一次跳十几毫秒。
-    if (performanceTime === 0) {
-      return this.#episodeMs(context.currentTime - (context.outputLatency || 0));
-    }
-    return this.#episodeMs(contextTime) + performance.now() - performanceTime + DISPLAY_LEAD_MS;
+    // 有的浏览器没有。不能总用 currentTime：它一次跳十几毫秒。
+    if (performanceTime === 0) return context.currentTime - (context.outputLatency || 0);
+    return contextTime + (performance.now() - performanceTime + DISPLAY_LEAD_MS) / 1000;
   }
 
   #openSound(): AudioContext {
@@ -310,9 +333,25 @@ export class PreviewPlayer {
     }
     clearTimeout(this.#patience);
     this.#show(slot);
-    this.#anchor = { contextS: (this.#context?.currentTime ?? 0) + START_DELAY_S, ms: at };
     this.#set({ isWaiting: false });
-    this.#tick();
+    this.#launch(slot, at - clip.startMs);
+  }
+
+  /** 视频从开始放到画面动要几十毫秒，每次不一样。等它真的动了再对时，声音和画面从一开始就对得上。 */
+  #launch(slot: Slot, elapsedMs: number) {
+    const moved = slot.launch(elapsedMs);
+    const since = performance.now();
+    const check = () => {
+      const movedMs = moved?.() ?? 0;
+      const isRolling = this.#isSounding && (!moved || movedMs > 0);
+      if (!isRolling && performance.now() - since < LAUNCH_MS) {
+        this.#frame = requestAnimationFrame(check);
+        return;
+      }
+      this.#anchor = { contextS: this.#heardContextS(), ms: this.#position + movedMs };
+      this.#tick();
+    };
+    check();
   }
 
   #wait(slot: Slot | undefined) {
@@ -320,6 +359,7 @@ export class PreviewPlayer {
     clearTimeout(this.#patience);
     this.#patience = setTimeout(() => {
       if (slot && !slot.isReady) slot.fail();
+      else this.#sounds?.giveUp();
     }, PATIENCE_MS);
     this.#report();
   }
@@ -367,9 +407,7 @@ export class PreviewPlayer {
       this.#prepare();
     }
     const front = this.#front;
-    // 声音还没有从音箱里出来时，画面先不动。
-    const isAudible = this.#heard() >= this.#anchor.ms - PREROLL_MS;
-    if (front?.clip && !front.sync(at - front.clip.startMs, isAudible)) {
+    if (front?.clip && !front.sync(at - front.clip.startMs, true)) {
       front.aim(mediaMsAt(front.clip, at));
       this.#halt(at);
       return this.#begin();
@@ -503,6 +541,11 @@ export class PreviewPlayer {
     if (this.#state.isWaiting) this.#begin();
     else this.#report();
   }
+
+  /** 页面里别的视频或配音开始出声时让给它，不两边一起响。 */
+  readonly #onOtherPlay = ({ target }: Event) => {
+    if (isOtherSound(target)) this.pause();
+  };
 
   readonly #onVisibility = () => {
     if (document.hidden) this.pause();

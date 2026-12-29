@@ -2,7 +2,12 @@
 export interface ApiErrorBody {
   error: ApiErrorCode;
   message: string;
+  /** 能去作品的“生成记录”里处理时，写明去哪一块。 */
+  place?: RecordsPlace;
 }
+
+/** 作品的“生成记录”里的一块：余额不足停下的，或者全部记录。 */
+export type RecordsPlace = 'held' | 'records';
 
 export type ApiErrorCode =
   | 'invalid_input'

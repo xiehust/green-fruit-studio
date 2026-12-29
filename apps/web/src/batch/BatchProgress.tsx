@@ -104,7 +104,7 @@ export function CancelBatch({
         <p role="status">
           取消了 {done.cancelled} 个，预算已经释放。
           {done.submitting > 0 &&
-            `有 ${done.submitting} 个正好在提交，没有交成的话也会取消；已经交成的不能取消，会照常生成。`}
+            `有 ${done.submitting} 个正好在提交，没有交成的话也会取消；已经交成的不能取消，会照常生成；弄不清的会请你决定。`}
           {done.submitted > 0 && `另外 ${done.submitted} 个已经提交，不能在这里取消。`}
           现在占用和花掉的是 {formatPrice(done.progress.costCents, simulated)}。
         </p>

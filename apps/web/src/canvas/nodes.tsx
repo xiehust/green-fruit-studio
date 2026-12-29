@@ -14,8 +14,10 @@ import {
   Lock,
   MapPin,
   Mic,
+  Play,
   UserRound,
   Video,
+  Zap,
 } from 'lucide-react';
 import { createContext, memo, useContext, useEffect, useState } from 'react';
 import { Link } from 'react-router';
@@ -24,14 +26,30 @@ import { episodeShotsPath, scriptPath } from '../links.ts';
 import { Picture } from '../MediaPlayer.tsx';
 import { lookOfShot } from '../stages.ts';
 import { Badge } from '../ui/Badge.tsx';
+import { Button } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
-import type { ReferenceNode, SceneNode, ScriptNode, SegmentNode, ShotNode } from './board-nodes.ts';
+import type {
+  ProcessNode,
+  ReferenceNode,
+  SceneNode,
+  ScriptNode,
+  SegmentNode,
+  ShotNode,
+} from './board-nodes.ts';
+import { referenceKey } from './layout.ts';
 import { type Mark, marksOf, type Target } from './state.ts';
 
 /** 节点里的操作。不放进节点的数据里，数据才能直接比较有没有变。 */
 export const BoardContext = createContext<{
   onSelect: (target: Target) => void;
+  /** 选中一个镜头，展开它的制作过程。 */
+  onExpand: (shotId: string, byMouse: boolean) => void;
   onOpen: (shotId: string) => void;
+  /** 打开一场的报价框。 */
+  onFill: (sceneId: string) => void;
+  onSlot: (slot: HTMLElement | null) => void;
+  /** 焦点到了一份定稿，要让它看得见。 */
+  onReach: (key: string) => void;
 } | null>(null);
 function useBoard() {
   const board = useContext(BoardContext);
@@ -70,7 +88,7 @@ const ScriptCard = memo(function ScriptCard({
 const ReferenceCard = memo(function ReferenceCard({
   data: { reference, color, uses, selected, emphasis },
 }: NodeProps<ReferenceNode>) {
-  const { onSelect } = useBoard();
+  const { onSelect, onReach } = useBoard();
   const { kind, id, name, approvedNumber, status, voice } = reference;
   const Icon = kind === 'look' ? UserRound : MapPin;
   return (
@@ -79,12 +97,15 @@ const ReferenceCard = memo(function ReferenceCard({
       className={classes('canvas-card', 'canvas-reference', selected && 'selected', emphasis)}
       aria-pressed={selected}
       onClick={() => onSelect(selected ? null : { kind, id })}
+      onFocus={() => onReach(referenceKey(reference))}
     >
       <span className="canvas-card-header">
         <Icon size={14} strokeWidth={2.1} style={{ color }} aria-hidden />
         <strong className="cut">{name}</strong>
         <Badge tone={APPROVAL_LOOKS[status].tone} icon={approvedNumber === null ? undefined : Lock}>
-          {approvedNumber === null ? '没定稿' : `第 ${approvedNumber} 版`}
+          {approvedNumber === null
+            ? '没定稿'
+            : `第 ${approvedNumber} 版${status === 'changed' ? '，有改动' : ''}`}
         </Badge>
       </span>
       <span className="canvas-card-pictures">
@@ -109,8 +130,9 @@ function ReferencePictures({ reference: { kind, images } }: { reference: CanvasR
 }
 
 const SceneFrame = memo(function SceneFrame({
-  data: { scene, number, shots, totalMs, counts, episodeId },
+  data: { scene, number, shots, totalMs, counts, episodeId, fill },
 }: NodeProps<SceneNode>) {
+  const { onFill } = useBoard();
   const label = sceneLabel(number, scene.location.name, scene.time);
   return (
     <section className="canvas-scene" aria-label={label}>
@@ -118,7 +140,7 @@ const SceneFrame = memo(function SceneFrame({
         <h2 className="cut" title={label}>
           {label}
         </h2>
-        <span className="muted">
+        <span className="muted cut canvas-scene-size">
           {shots} 个镜头 · {seconds(totalMs)} 秒
         </span>
         <span className="canvas-scene-counts">
@@ -131,6 +153,15 @@ const SceneFrame = memo(function SceneFrame({
           {counts.active > 0 && <Badge tone="run">{counts.active} 生成中</Badge>}
           {counts.untouched > 0 && <Badge>{counts.untouched} 没生成</Badge>}
         </span>
+        {fill && shots > 0 && (fill.text || fill.blocked > 0 || !fill.isRead) && (
+          <Button size="small" icon={Zap} onClick={() => onFill(scene.id)}>
+            <span>
+              {(fill.text || !fill.isRead) && '补齐'}
+              <span className="canvas-scene-number">第 {number} 场</span>
+              {fill.text ? ` · ${fill.text}` : fill.isRead && '还缺什么'}
+            </span>
+          </Button>
+        )}
       </header>
       {shots === 0 && (
         <p className="muted">
@@ -155,9 +186,9 @@ const SegmentFrame = memo(function SegmentFrame({ data: { label } }: NodeProps<S
 });
 
 const ShotCard = memo(function ShotCard({
-  data: { shot, progress, selected, emphasis, tabbable, landscape },
+  data: { shot, together, progress, selected, emphasis, tabbable, landscape, playing },
 }: NodeProps<ShotNode>) {
-  const { onSelect, onOpen } = useBoard();
+  const { onExpand, onOpen } = useBoard();
   const { id, number, size, durationMs, action } = shot;
   const look = progress && lookOfShot(progress);
   const marks = progress && marksOf(progress);
@@ -172,15 +203,15 @@ const ShotCard = memo(function ShotCard({
       tabIndex={tabbable ? 0 : -1}
       aria-pressed={selected}
       className={classes('canvas-shot', landscape && 'landscape', selected && 'selected', emphasis)}
-      onClick={() => onSelect({ kind: 'shot', id })}
+      onClick={({ detail }) => onExpand(id, detail > 0)}
       onDoubleClick={() => onOpen(id)}
       {...hover}
     >
       <span className={classes('canvas-shot-picture', !videoId && 'empty')}>
-        <Picture id={videoId} width={landscape ? 640 : 320} />
+        <Picture id={videoId} width={landscape ? 640 : 320} atMs={progress?.videoAtMs ?? 0} />
         {videoId && isHovering && (
           <video
-            src={mediaUrl(videoId)}
+            src={`${mediaUrl(videoId)}#t=${(progress?.videoAtMs ?? 0) / 1000}`}
             autoPlay
             loop
             muted
@@ -195,6 +226,12 @@ const ShotCard = memo(function ShotCard({
           {sizeLabel && ` · ${sizeLabel}`}
         </span>
         <span className="canvas-shot-length">{length}</span>
+        {playing && (
+          <span className="canvas-shot-playing">
+            <Play size={11} aria-hidden />
+            正在放
+          </span>
+        )}
         {look && (
           <span className={classes('canvas-shot-state', look.tone)}>
             <look.icon size={13} strokeWidth={2.2} aria-hidden />
@@ -202,6 +239,9 @@ const ShotCard = memo(function ShotCard({
           </span>
         )}
       </span>
+      {together.length > 0 && (
+        <span className="visually-hidden">和镜头 {together.join('、')} 合成一段</span>
+      )}
       <span className="canvas-shot-action">{action || '还没有填写动作'}</span>
       {marks && (
         <span className="canvas-shot-marks">
@@ -211,6 +251,28 @@ const ShotCard = memo(function ShotCard({
         </span>
       )}
     </button>
+  );
+});
+
+/** 这么久还没有放进内容，多半是没有读到。原因写在右边一栏，它可能收起着。 */
+const TOO_LONG_MS = 8000;
+
+/** 展开的制作过程，读到之前先占好位置。 */
+const ProcessFrame = memo(function ProcessFrame({ data: { pointerX } }: NodeProps<ProcessNode>) {
+  const { onSlot } = useBoard();
+  const [isLate, setLate] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(true), TOO_LONG_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <section className="canvas-process" aria-label="制作过程">
+      <span className="canvas-process-pointer" style={{ left: pointerX }} />
+      <div ref={onSlot} className="canvas-process-content" />
+      <p className="canvas-process-waiting">
+        {isLate ? '还没有读到，原因写在右边一栏。' : '正在读取…'}
+      </p>
+    </section>
   );
 });
 
@@ -249,4 +311,5 @@ export const NODE_TYPES: NodeTypes = {
   scene: SceneFrame,
   segment: SegmentFrame,
   shot: ShotCard,
+  process: ProcessFrame,
 };

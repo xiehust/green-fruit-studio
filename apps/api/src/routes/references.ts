@@ -134,7 +134,7 @@ export function referenceRoutes(
 }
 
 /** 锁住造型或地点，造型还会锁住所属的角色。改图和定稿都要先锁，一个一个来。 */
-async function lockReference(trx: Transaction<Database>, kind: ReferenceKind, id: string) {
+export async function lockReference(trx: Transaction<Database>, kind: ReferenceKind, id: string) {
   if (kind === 'look') {
     // 先锁角色再锁造型，和删除角色时的顺序一致。
     await trx
@@ -166,10 +166,10 @@ const toMediaRow = (info: ImageInfo) => ({
 });
 
 /**
- * 把一个已经保存的媒体文件用作参考图。上传的图走这里，以后 AI 生成的图也走这里。
+ * 把一个已经保存的媒体文件用作参考图。上传的图和出好的图都走这里。
  * replaces 是用户看到的旧图，和现在的对不上，说明别人刚换过。
  */
-async function placeImage(
+export async function placeImage(
   trx: Transaction<Database>,
   kind: ReferenceKind,
   ownerId: string,
@@ -182,6 +182,8 @@ async function placeImage(
   const { images, work } = await findReference(trx, kind, ownerId);
   const samePurpose = images.filter((image) => image.purpose === purpose);
   const label = IMAGE_PURPOSE_LABELS[purpose];
+  // 已经放在这里了，重复点一次没有影响。
+  if (samePurpose.some(({ id }) => id === mediaId)) return;
   if (REQUIRED_PURPOSES[kind].includes(purpose)) {
     if (samePurpose[0]?.id !== replaces) {
       const message = `${label}图刚被别人换过，你的图没有放上去。请看过现在的图再决定`;

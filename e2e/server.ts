@@ -7,8 +7,16 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createPool } from '@green-fruit/db';
 import { postgresEnv, startPostgres } from '../test/support/postgres.ts';
+import { startImageProvider } from './image-provider.ts';
 import { startE2eSandAi } from './sand-ai.ts';
-import { MAIN, SPLITTING_PROVIDER_PORT, STUDIOS } from './studios.ts';
+import {
+  IMAGE_PROVIDER_PORT,
+  IMAGES,
+  MAIN,
+  PICKING,
+  SPLITTING_PROVIDER_PORT,
+  STUDIOS,
+} from './studios.ts';
 import { allowedHosts, startTextProviders } from './text-providers.ts';
 
 /**
@@ -24,10 +32,11 @@ const stopRequested = new Promise<void>((resolve) => {
 const { connection, stop } = await startPostgres();
 const sandAi = await startE2eSandAi();
 const stopTextProviders = await startTextProviders();
+const imageProvider = await startImageProvider();
 const mediaRoot = await mkdtemp(join(tmpdir(), 'green-fruit-media-'));
 
 type Studio = (typeof STUDIOS)[number];
-const envOf = ({ name, port }: Studio) => ({
+const envOf = ({ name, port }: Studio): NodeJS.ProcessEnv & { MEDIA_DIR: string } => ({
   PATH: process.env.PATH,
   ...postgresEnv({ ...connection, database: name }),
   PORT: String(port),
@@ -39,6 +48,9 @@ const envOf = ({ name, port }: Studio) => ({
   ...sandAi.env,
   MODEL_ALLOWED_HOSTS: `${allowedHosts()},127.0.0.1:${SPLITTING_PROVIDER_PORT},${sandAi.host}`,
   E2E_PORT: process.env.E2E_PORT,
+  ...([IMAGES.name, PICKING.name].includes(name)
+    ? { E2E_BEDROCK: `http://127.0.0.1:${IMAGE_PROVIDER_PORT}` }
+    : {}),
 });
 type Env = ReturnType<typeof envOf>;
 
@@ -63,7 +75,7 @@ async function prepare(studio: Studio): Promise<Env> {
 
 const services: { service: ChildProcess; exited: Promise<unknown> }[] = [];
 const start = (env: Env) => {
-  for (const script of ['e2e/api.ts', 'apps/worker/src/main.ts']) {
+  for (const script of ['e2e/api.ts', 'e2e/worker.ts']) {
     const service = spawn(process.execPath, [script], {
       env,
       stdio: ['ignore', 'ignore', 'inherit'],
@@ -97,5 +109,6 @@ try {
   await stop();
   await sandAi.stop();
   await stopTextProviders();
+  await imageProvider.stop();
   await rm(mediaRoot, { recursive: true });
 }

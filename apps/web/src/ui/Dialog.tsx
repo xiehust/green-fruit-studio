@@ -11,6 +11,7 @@ import {
 } from 'react';
 import { useLocation } from 'react-router';
 import { Button } from './Button.tsx';
+import { FIXED_PRICE, PaidPriceContext } from './paid.ts';
 
 export interface Question {
   title: string;
@@ -51,12 +52,15 @@ export function ConfirmDialog({
           )}
           <div className="dialog-actions">
             <AlertDialog.Close render={<Button>{cancel}</Button>} />
-            <Button
-              variant={paid ? 'paid' : danger ? 'danger' : 'primary'}
-              onClick={() => onAnswer(true)}
-            >
-              {confirm}
-            </Button>
+            {/* 问的话写定了，不会自己变。 */}
+            <PaidPriceContext value={FIXED_PRICE}>
+              <Button
+                variant={paid ? 'paid' : danger ? 'danger' : 'primary'}
+                onClick={() => onAnswer(true)}
+              >
+                {confirm}
+              </Button>
+            </PaidPriceContext>
           </div>
         </AlertDialog.Popup>
       </AlertDialog.Portal>

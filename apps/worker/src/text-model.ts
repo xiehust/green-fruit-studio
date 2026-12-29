@@ -26,6 +26,6 @@ export const textModelOpener =
     }
     throw new TextModelError(
       'model_not_found',
-      `这个任务要用“${job.model_label}”，现在的设置已经改了，请重新拆`,
+      `这个任务要用“${job.model_label}”，现在的设置已经改了，请再试一次`,
     );
   };

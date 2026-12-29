@@ -2,7 +2,7 @@ import type { PartialQuote, Rescript } from '@green-fruit/shared';
 import { useEffect, useState } from 'react';
 import { ApiFailure, api } from '../api.ts';
 import { formatYuan } from '../money.ts';
-import { PriceHoldNotice, usePriceHold } from '../PriceHold.tsx';
+import { type Offer, PriceHold } from '../PriceHold.tsx';
 import { Problem } from '../Problems.tsx';
 import { ModelNotice } from '../script/ModelNotice.tsx';
 import { describeEstimate } from '../script/split-job.ts';
@@ -87,18 +87,30 @@ function SplitForm({
 
   const estimate = quote ? describeEstimate(quote.model, [quote]) : '';
   const isPaid = quote !== null && !quote.model.simulated;
-  const hold = usePriceHold({
+  const offer: Offer = {
     text: quote && `用 ${quote.model.modelLabel} 拆 ${paragraphs.length} 段，${estimate}`,
-    key: quote?.fingerprint ?? '',
+    items: quote?.fingerprint,
     isReal: isPaid,
+    // 用哪个模型不在这里选。
+    isPicked: false,
     choice: wanted,
-  });
+    // 单价没有单独写出来，和模型一起比。
+    facts: quote
+      ? {
+          model: {
+            name: '语言模型或它的单价',
+            value: quote.model.modelLabel,
+            basis: quote.model.fingerprint,
+          },
+        }
+      : {},
+  };
   async function submit() {
-    if (!quote || hold.isHeld) return;
+    if (!quote) return;
     const { fingerprint, lastJobId: seen } = quote;
     await submission.submit(
       { fingerprint, lastJobId: seen, paragraphs },
-      `拆第 ${paragraphs.join('、')} 段，${estimate}`,
+      { what: `拆第 ${paragraphs.join('、')} 段，${estimate}`, isReal: isPaid },
     );
     setTries((now) => now + 1);
   }
@@ -141,19 +153,20 @@ function SplitForm({
       </p>
       <Problem text={problem || submission.problem} />
       <UnconfirmedNotice unconfirmed={unconfirmed} busy={busy} />
-      <PriceHoldNotice hold={hold} />
-      <div className="dialog-actions">
-        <Button onClick={onClose}>先不拆</Button>
-        <Button
-          variant={isPaid ? 'paid' : 'primary'}
-          disabled={!quote || quote.model.problem !== null || hold.isHeld || busy || blocked}
-          onClick={() => void submit()}
-        >
-          {isPaid && quote?.estimatedCents !== null && quote
-            ? `拆，约 ${formatYuan(quote.estimatedCents ?? 0)}`
-            : '开始拆'}
-        </Button>
-      </div>
+      <PriceHold offer={offer}>
+        <div className="dialog-actions">
+          <Button onClick={onClose}>先不拆</Button>
+          <Button
+            variant={isPaid ? 'paid' : 'primary'}
+            disabled={!quote || quote.model.problem !== null || busy || blocked}
+            onClick={() => void submit()}
+          >
+            {isPaid && quote?.estimatedCents !== null && quote
+              ? `拆，约 ${formatYuan(quote.estimatedCents ?? 0)}`
+              : '开始拆'}
+          </Button>
+        </div>
+      </PriceHold>
     </div>
   );
 }
