@@ -60,6 +60,7 @@ export function ModelTable({
   return (
     <section ref={table} className="models-part" aria-label={`${provider.name} 的语言模型`}>
       <PanelHeader
+        heading="h4"
         title="语言模型"
         note="单价由你填写，用来算花费；不填就只记用量"
         actions={

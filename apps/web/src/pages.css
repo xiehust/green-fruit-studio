@@ -2067,7 +2067,7 @@ details.inspector-section[open] > summary {
   gap: 10px;
 }
 
-.models-part .panel-header h2 {
+.models-part .panel-header h4 {
   font-size: 13px;
 }
 

@@ -388,7 +388,7 @@ function ImageModels({ provider, settings }: { provider: Provider; settings: Mod
     );
   return (
     <section className="models-part" aria-label={`${provider.name} 的图片模型`}>
-      <PanelHeader title="图片模型" note="单价来自官方价目，不用自己填" />
+      <PanelHeader heading="h4" title="图片模型" note="单价来自官方价目，不用自己填" />
       <table className="table models-table">
         <thead>
           <tr>
@@ -441,7 +441,7 @@ function VideoModels({ provider, settings }: { provider: Provider; settings: Mod
   const models = settings.videoModels.filter(({ protocol }) => protocol === provider.protocol);
   return (
     <section className="models-part" aria-label={`${provider.name} 的视频模型`}>
-      <PanelHeader title="视频模型" note="单价来自官方价目，不用自己填" />
+      <PanelHeader heading="h4" title="视频模型" note="单价来自官方价目，不用自己填" />
       <table className="table models-table">
         <thead>
           <tr>

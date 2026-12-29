@@ -32,7 +32,7 @@ const unique = (name: string) => `${name} ${crypto.randomUUID().slice(0, 6)}-${+
 
 const heading = (page: Page) => page.getByRole('heading', { level: 1 });
 /** 正在添加的供应商，或者正在选接口类型。 */
-const adding = (page: Page) => page.getByRole('heading', { level: 2 });
+const adding = (page: Page) => page.getByRole('heading', { level: 2, name: /^添加/ });
 /** 列表里的一家。几个测试共用一个数据库，所以列表里还有别人的。 */
 const provider = (page: Page, name: string) => page.getByRole('region', { name, exact: true });
 /** 正在看怎么连接的那一家，同时只有一家。外面的区域排在前面，最里面的才是它。 */
