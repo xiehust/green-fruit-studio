@@ -15,6 +15,7 @@ import {
   createWork,
   loseNextResponse,
   openReadyShot,
+  openTab,
   save,
   signIn,
   signInWithPassword,
@@ -1192,6 +1193,7 @@ test('整个 studio 默认的视频：新作品照它来，已有的不变；第
 
   // 默认已经是真实的，也不能因此少问一次。
   await openReadyShot(page, { name: unique('要花钱的') });
+  await openTab(page, '生成');
   const videos: string[] = [];
   page.on('request', (request) => {
     if (request.method() === 'POST' && request.url().endsWith('/videos'))
@@ -1218,7 +1220,7 @@ test('视频模型用不了时，作品设置里的链接直接到视频那一�
       ),
     });
   });
-  await page.getByRole('link', { name: '作品设置' }).click();
+  await page.reload();
   const { pathname } = new URL(page.url());
   await page.getByRole('link', { name: '去“模型”页' }).click();
   await expect(page).toHaveURL(/\/models\/video\?from=/);

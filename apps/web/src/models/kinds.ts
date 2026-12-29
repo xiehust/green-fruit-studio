@@ -67,7 +67,7 @@ export interface Uses {
   others: string[];
 }
 
-/** 哪些用途在用这个供应商，或者只看它的一个文字模型。 */
+/** 哪些用途在用这个供应商，或者只看它的一个语言模型。 */
 export function usesOf(settings: ModelSettings, provider: Provider, modelId?: string): Uses {
   const hasModel = (id: string | null) =>
     id !== null && (modelId ? id === modelId : provider.models.some((model) => model.id === id));

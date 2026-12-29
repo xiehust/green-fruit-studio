@@ -47,7 +47,7 @@ interface Props {
   now: number;
 }
 
-/** 可以停用和删除的：供应商，或者它的一个文字模型。 */
+/** 可以停用和删除的：供应商，或者它的一个语言模型。 */
 interface Item {
   label: '供应商' | '模型';
   name: string;
@@ -101,7 +101,8 @@ export function ProviderSection({ kind, provider, settings, refresh, open, searc
         title: `停用${what.label}“${what.name}”？`,
         body: [
           uses && `会影响：${uses}。停用后都不能用，直到恢复它或换一个；不会自动换成模拟模型。`,
-          isVideo && '还在排队、没有发给供应商的视频会马上结束，不花钱；已经提交的照常查询和下载。',
+          isVideo &&
+            '单独选了它的镜头也不能再生成。还在排队、没有发给供应商的视频会马上结束，不花钱；已经提交的照常查询和下载。',
         ]
           .filter(Boolean)
           .join(''),
