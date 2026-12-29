@@ -1,7 +1,7 @@
 import {
   BATCH_CANDIDATES_MAX,
+  type BatchBasis,
   type BatchChoice,
-  type BatchItem,
   type BatchOptions,
   type BatchQuote,
   type BatchScope,
@@ -17,7 +17,7 @@ import { useRealModelConfirm } from '../generate/useRealModelConfirm.ts';
 import { UnavailableModels } from '../generate/VideoModels.tsx';
 import { LoadedView, LoadFailure } from '../LoadedView.tsx';
 import { formatPrice, formatYuan } from '../money.ts';
-import { type Facts, type Offer, PriceHold } from '../PriceHold.tsx';
+import { type Basis, type Facts, type Offer, PriceHold } from '../PriceHold.tsx';
 import { Problem } from '../Problems.tsx';
 import { UnconfirmedNotice } from '../UnconfirmedNotice.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -247,38 +247,48 @@ function Choices({
   );
 }
 
-/** 价格是由哪些事情定的。这次统一选定的模型和方式不用写，键里带着选项的，换了选项就不拿来比。 */
-function factsOf(quote: BatchQuote, options: BatchOptions): Facts {
-  const { items, blocked, done, expired } = quote;
-  const { speech, video: isWithVideo, remakeExpired, videoModel, mode } = options;
-  const label = ({ shots }: Pick<BatchItem, 'shots'>) =>
-    `镜头 ${shots.map(({ number }) => number).join('、')}`;
-  const listed = new Set([...items, ...blocked].map(({ segmentId }) => segmentId));
-  const doing = [speech, isWithVideo, remakeExpired].join();
-  const facts: Record<string, Facts[string]> = {
-    [`total ${doing}`]: {
-      name: '这里的段数',
-      value: `${listed.size + done + expired} 段`,
-    },
-    [`doable ${doing} ${videoModel} ${mode}`]: {
-      name: '能做的',
-      value: items.map(label).join('，') || '没有',
-    },
-  };
-  for (const item of items.filter(({ included }) => included)) {
-    const { segmentId: id, video, speech: lines } = item;
-    const add = (key: string, name: string, value: string) => {
-      facts[`${id} ${key}`] = { name: `${label(item)} 的${name}`, value };
-    };
-    if (lines) add('speech', '配音', `${lines.lines} 句 ${formatYuan(lines.cents)}`);
-    if (!video) continue;
-    if (!videoModel) add('model', '视频模型', video.modelLabel);
-    if (!mode) add(`mode ${video.model}`, '生成方式', video.modeLabel);
-    add('seconds', '时长', `${video.seconds} 秒`);
-    const terms = `${video.model} ${video.mode} ${video.seconds}`;
-    add(`price ${terms}`, '价格', `每个 ${formatYuan(video.cents)}`);
-  }
-  return facts;
+const labelOf = ({ shots }: Pick<BatchBasis, 'shots'>) =>
+  `镜头 ${shots.map(({ number }) => number).join('、')}`;
+
+/** 每段自己的模型和生成方式。这次统一选了的，它不起作用。 */
+const factsOf = ({ basis }: BatchQuote, { videoModel, mode }: BatchOptions): Facts =>
+  Object.fromEntries(
+    basis.flatMap((one) => [
+      [
+        `${one.segmentId} model`,
+        {
+          name: `${labelOf(one)} 的视频模型`,
+          value: one.modelLabel,
+          isUnused: videoModel != null,
+        },
+      ],
+      [
+        `${one.segmentId} mode`,
+        {
+          name: `${labelOf(one)} 的生成方式`,
+          value: VIDEO_MODE_LABELS[one.mode],
+          isUnused: mode != null,
+        },
+      ],
+    ]),
+  );
+
+/** 别处改没改过，看服务器给的指纹；这里再写上看得出来的几样，用来说明变了什么。 */
+function basisOf({ basis, items, blocked }: BatchQuote): Basis {
+  const videoOf = new Map(items.map(({ segmentId, video }) => [segmentId, video]));
+  const stuck = new Set(blocked.map(({ segmentId }) => segmentId));
+  return Object.fromEntries(
+    basis.map((one) => {
+      const name = labelOf(one);
+      const video = videoOf.get(one.segmentId);
+      const details: Record<string, Facts[string]> = {};
+      if (video) details.seconds = { name: `${name} 的时长`, value: `${video.seconds} 秒` };
+      if (video || stuck.has(one.segmentId)) {
+        details.able = { name: `${name} 的视频`, value: video ? '能做' : '不能做' };
+      }
+      return [one.segmentId, { name, fingerprint: one.fingerprint, details }];
+    }),
+  );
 }
 
 function Footer({
@@ -322,6 +332,7 @@ function Footer({
       options.videoModel != null &&
       chosen.every(({ video }) => !video || video.simulated || video.model === options.videoModel),
     facts: factsOf(quote, options),
+    basis: basisOf(quote),
   };
   const disabled =
     busy || blocked || !isCurrent || !fingerprint || isShort || budget.limitCents === null;

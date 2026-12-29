@@ -32,7 +32,23 @@ export interface Offer {
    * 人在这里选定的（例如批量里统一用的模型）不用写。
    */
   facts: Facts;
+  /**
+   * 服务器给的，和人的选择无关的内容，按段。它没有变，新的价格就都是人自己选出来的；变了就要停，不管人选了什么。
+   * 报价的选项很多、靠 facts 比不全时用它。
+   */
+  basis?: Basis;
 }
+export type Basis = Readonly<
+  Record<
+    string,
+    {
+      name: string;
+      fingerprint: string;
+      /** 只用来说明这一段变了什么。 */
+      details: Facts;
+    }
+  >
+>;
 /** 键用来认出是同一件事，条件不同的（例如换了模型之后的单价）要用不同的键，才不会拿来比。 */
 export type Facts = Readonly<Record<string, Fact>>;
 interface Fact {
@@ -43,6 +59,8 @@ interface Fact {
   basis?: string;
   /** 现在的值正好是人刚刚在这里选的。 */
   isPicked?: boolean;
+  /** 人这次统一选了别的，它现在不起作用，先不比。 */
+  isUnused?: boolean;
 }
 
 /** 人看过、可以付的是哪一份。 */
@@ -53,6 +71,7 @@ interface Agreed {
   choice: string;
   /** 见过的都留着：换了选项又换回来时，还能和当时的比。 */
   facts: Facts;
+  basis: Basis;
   /** 刚刚按新的价格点过时，原来的是什么，以及同时变了什么。 */
   before: string | null;
   changes: readonly string[];
@@ -67,7 +86,7 @@ export const PriceMemoryContext = createContext<PriceMemory | null>(null);
 
 /** 眼前还没有付费按钮。把它记下来，之后按钮自己冒出来时也会停住。text 写给人看的，例如“没有要你确认的”。 */
 export const nothingToPay = (text: string): Agreed => ({
-  ...{ text, key: '', isReal: false, choice: '', facts: {} },
+  ...{ text, key: '', isReal: false, choice: '', facts: {}, basis: {} },
   ...{ before: null, changes: [] },
 });
 
@@ -77,17 +96,47 @@ const keyOf = ({ text, items }: Offer) => JSON.stringify([text, items]);
 export const seenBefore = (offer: Offer): Agreed | null =>
   offer.text === null
     ? null
-    : { ...offer, text: offer.text, key: keyOf(offer), before: null, changes: [] };
+    : { basis: {}, ...offer, text: offer.text, key: keyOf(offer), before: null, changes: [] };
 
 const basisOf = ({ value, basis = value }: Fact) => basis;
 /** 人这次的改动解释不了的变化。原来没有见过的不算。 */
 const findUnexplained = (before: Facts, now: Facts): string[] =>
   Object.entries(now).flatMap(([key, fact]) => {
     const old = before[key];
-    if (!old || fact.isPicked || basisOf(old) === basisOf(fact)) return [];
+    if (!old || fact.isPicked || fact.isUnused || basisOf(old) === basisOf(fact)) return [];
     const gap = /[\w.]$/.test(old.value) ? ' ' : '';
     return [`${fact.name}从 ${old.value}${gap}变成了 ${fact.value}`];
   });
+
+/** 哪些段多了、少了、变了。变了的尽量说清楚是什么。 */
+function describeBasis(before: Basis, now: Basis): string[] {
+  const list = (verb: string, names: string[]) =>
+    names.length > 3
+      ? [`${verb} ${names.length} 段`]
+      : names.length > 0
+        ? [`${verb}${names.join('、')}`]
+        : [];
+  const missingFrom = (one: Basis, other: Basis) =>
+    Object.entries(other).flatMap(([id, { name }]) => (one[id] ? [] : [name]));
+  const changed = Object.entries(now).flatMap(([id, { name, fingerprint, details }]) => {
+    const old = before[id];
+    if (!old || old.fingerprint === fingerprint) return [];
+    const found = findUnexplained(old.details, details);
+    return found.length > 0 ? found : [`${name}改过`];
+  });
+  return [
+    ...list('多了', missingFrom(before, now)),
+    ...list('少了', missingFrom(now, before)),
+    ...changed,
+  ];
+}
+
+/** 记下看过的。没有变过价格的，还和原来的比：别处的改动可能要换一个选项才看得到。 */
+function remember(agreed: Agreed | null, { facts, basis = {} }: Offer, isShown: boolean) {
+  const used = Object.entries(facts).filter(([, { isUnused }]) => !isUnused);
+  const known = { ...facts, ...agreed?.facts, ...(isShown ? Object.fromEntries(used) : {}) };
+  return { facts: known, basis: agreed && !isShown ? agreed.basis : basis };
+}
 
 /**
  * 付费按钮和它的说明，都放在这里面。
@@ -96,7 +145,7 @@ const findUnexplained = (before: Facts, now: Facts): string[] =>
  * 的人来不及看。这时在按钮上面说明，在另一个位置点一下才恢复。里面的付费按钮自己会停，不用另外写。
  */
 export function PriceHold({ offer, children }: { offer: Offer; children: ReactNode }) {
-  const { text, isReal, isPicked, choice, facts } = offer;
+  const { text, isReal, isPicked, choice, facts, basis = {} } = offer;
   const key = keyOf(offer);
   const memory = useContext(PriceMemoryContext);
   // 重建不是人选的，所以原来选的不算变过。
@@ -110,12 +159,15 @@ export function PriceHold({ offer, children }: { offer: Offer; children: ReactNo
   const isChanged = text !== null && agreed !== null && agreed.key !== key;
   const isChosen = agreed?.choice !== choice;
   const becameReal = isReal && agreed?.isReal === false && !isPicked;
-  const changes = agreed && isChosen ? findUnexplained(agreed.facts, facts) : [];
+  const changes =
+    agreed && isChosen
+      ? [...describeBasis(agreed.basis, basis), ...findUnexplained(agreed.facts, facts)]
+      : [];
   const isHeld = isChanged && isReal && (!isChosen || becameReal || changes.length > 0);
   const agree = (before: string | null, changed: readonly string[] = []) => {
     if (text === null) return;
-    const known = { ...agreed?.facts, ...facts };
-    setAgreed({ text, key, isReal, choice, facts: known, before, changes: changed });
+    const seen = remember(agreed, offer, isChanged || !agreed);
+    setAgreed({ text, key, isReal, choice, ...seen, before, changes: changed });
   };
   if (text !== null && !isHeld && (!agreed || isChanged || isChosen)) agree(null);
   const price = {

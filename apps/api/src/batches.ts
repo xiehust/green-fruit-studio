@@ -1,6 +1,12 @@
 import type { Database } from '@green-fruit/db';
 import { isStuck, type NewJob, readBudget, readPendingVideosOf } from '@green-fruit/jobs';
-import { findVideoModel, SPEECH_MODEL, type VideoModel, videoModelId } from '@green-fruit/models';
+import {
+  findVideoModel,
+  SPEECH_MODEL,
+  VIDEO_MODELS,
+  type VideoModel,
+  videoModelId,
+} from '@green-fruit/models';
 import { checkVideoModel, type ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   BATCH_JOBS_MAX,
@@ -70,11 +76,12 @@ export async function planBatch(
     workId,
     [...contents.values()].flatMap(({ shots }) => shots),
   );
-  const stages = options.video ? await readMadeStages(db, contents) : new Map();
+  const stages = await readMadeStages(db, contents);
   const pending = await readPendingVideosOf(db, ids, 'all');
   const unfinished = await readUnfinished(db, workId, ids, lines);
   const accesses = new Map<VideoModel, Awaited<ReturnType<typeof checkVideoModel>>>();
-  for (const model of new Set([...contents.values()].map(({ videoModel }) => videoModel))) {
+  // 没有用到的也查，这样换了选项，basis 也不变。模型只有几个。
+  for (const model of VIDEO_MODELS) {
     accesses.set(model, await checkVideoModel(db, runtime, model));
   }
 
@@ -89,6 +96,7 @@ export async function planBatch(
     const content = contents.get(segment.segmentId);
     return content ? [planner.plan(segment, content)] : [];
   });
+  const ownModels = await readOwnModels(db, ids);
   const chosen = planned.filter(({ item }) => item?.included);
   const jobs = toJobs(chosen, options.candidates);
   if (jobs.length > BATCH_JOBS_MAX) {
@@ -105,6 +113,19 @@ export async function planBatch(
       workId,
       items: planned.flatMap(({ item }) => item ?? []),
       blocked: planned.flatMap(({ blocked }) => blocked ?? []),
+      basis: segments.flatMap(({ segmentId, shots }) => {
+        const content = contents.get(segmentId);
+        const model = ownModels.get(segmentId);
+        if (!content || !model) return [];
+        return [
+          {
+            ...{ segmentId, shots },
+            modelLabel: findVideoModel(model)?.label ?? '已经没有的模型',
+            mode: content.videoMode,
+            fingerprint: fingerprintOf(planner.basisOf(content)),
+          },
+        ];
+      }),
       done: planned.filter(({ item, blocked, isExpired }) => !item && !blocked && !isExpired)
         .length,
       expired: planned.filter(({ isExpired }) => isExpired).length,
@@ -190,6 +211,23 @@ async function findOwner(db: Kysely<Database>, scope: BatchScope): Promise<strin
     .where('id', '=', scope.id)
     .executeTakeFirst();
   return row?.work_id;
+}
+
+/** 每段自己用的视频模型，没有另选时是作品默认的。选项里统一换了模型时，读到的内容里就没有它了。 */
+async function readOwnModels(
+  db: Kysely<Database>,
+  segmentIds: readonly string[],
+): Promise<Map<string, string>> {
+  const rows = await db
+    .selectFrom('segments')
+    .innerJoin('works', 'works.id', 'segments.work_id')
+    .select((eb) => [
+      'segments.id',
+      eb.fn.coalesce('segments.video_model', 'works.video_model').as('model'),
+    ])
+    .where('segments.id', '=', anyOf(segmentIds))
+    .execute();
+  return new Map(rows.map(({ id, model }) => [id, model]));
 }
 
 // ---- 逐段看要做什么 ----
@@ -281,6 +319,37 @@ class Planner {
     };
   }
 
+  /**
+   * 不管选项怎么选，这一段能不能做、要多少钱，都由这里面的内容决定，所以不能看 #options。只写结果，不写原因和
+   * 文字：别处改了几个字、价格和能不能做都没有变时，不用打断主人。
+   */
+  basisOf(content: SegmentContent): unknown {
+    const lines = content.shots.flatMap((shot) =>
+      shot.lines.flatMap(({ id, characterId }) => {
+        const line = this.#known.lines.get(id);
+        if (!line || line.take) return [];
+        const canSpeak = [false, true].map(
+          (remake) => this.#whyNotSpeak({ ...line, characterId }, remake) === null,
+        );
+        return [[id, canSpeak, canSpeak.includes(true) && line.cents]];
+      }),
+    );
+    const stage = this.#known.stages.get(content.id)?.stage;
+    const isDone = (stage && stage !== 'expired') || this.#whyWait(content.id);
+    if (isDone) return [lines, null];
+    const isSpoken = content.speechProblems.length === 0;
+    const contentKey = fingerprintOf(content.snapshot);
+    const offers = VIDEO_MODELS.map((model) => {
+      const access = this.#known.accesses.get(model);
+      if (!content.ready || !access || 'problem' in access) return null;
+      const size = sizeOf(model, content.snapshot, contentKey);
+      if (!size) return null;
+      const { seconds, images } = size;
+      return [seconds, model.modes.map((spec) => [spec.mode, spec.cents({ seconds, images })])];
+    });
+    return [lines, [stage === 'expired', isSpoken, offers]];
+  }
+
   /** 没有能用的配音的台词：能配的，和不能配的原因。 */
   #planSpeech({ shots }: SegmentContent) {
     const todo: SpeechQuote[] = [];
@@ -293,7 +362,7 @@ class Planner {
         return line && !line.take ? [{ ...line, characterId }] : [];
       });
       const byReason = Map.groupBy(waiting, (line) => {
-        const reason = this.#whyNotSpeak(line);
+        const reason = this.#whyNotSpeak(line, this.#options.remakeExpired);
         return reason && JSON.stringify([reason.text, reason.place]);
       });
       for (const [key, own] of byReason) {
@@ -315,7 +384,7 @@ class Planner {
     return { todo, reasons, warnings };
   }
 
-  #whyNotSpeak(line: SpeechQuote & { characterId: string }): Reason | null {
+  #whyNotSpeak(line: SpeechQuote & { characterId: string }, remakeExpired: boolean): Reason | null {
     const speech: BatchPlace = { kind: 'speech', id: null };
     const job = this.#known.unfinished.lines.get(line.lineId);
     if (line.pending) {
@@ -333,7 +402,7 @@ class Planner {
     if (line.takes.some((take) => !take.expired)) {
       return { text: '已经有新的配音，请选用它', place: speech };
     }
-    if (line.takes.length > 0 && !this.#options.remakeExpired) {
+    if (line.takes.length > 0 && !remakeExpired) {
       return { text: '的配音可能过期，请确认继续用，或者重做', place: speech };
     }
     if (line.problem) {
@@ -452,6 +521,31 @@ class Planner {
       '上一次生成虽然不再等了，供应商可能还在做，做完仍会扣费。要再做，请到镜头页单独提交';
     return { text, place: { kind: 'job', id: stopped.id } };
   }
+}
+
+type VideoSize = { seconds: number; images: number } | null;
+/**
+ * 每份内容拼成请求之后多长、几张图，不能做的是 null。每段对每个模型都要拼一遍，几百段要半秒，而换选项时内容
+ * 都没有变，所以按内容记住。记满了就从头来。
+ */
+const sizes = new Map<string, VideoSize>();
+const SIZES_MAX = 10_000;
+
+function sizeOf(
+  { model, prepare }: VideoModel,
+  snapshot: SegmentContent['snapshot'],
+  contentKey: string,
+): VideoSize {
+  // 模拟的和真实的是同一份规格，所以只看 model。
+  const key = `${model} ${contentKey}`;
+  const known = sizes.get(key);
+  if (known !== undefined) return known;
+  const { problems, request } = prepare(snapshot);
+  const images = request.materials.filter(({ kind }) => kind === 'image').length;
+  const size = problems.length > 0 ? null : { seconds: request.durationSeconds, images };
+  if (sizes.size >= SIZES_MAX) sizes.clear();
+  sizes.set(key, size);
+  return size;
 }
 
 const UNFINISHED = [

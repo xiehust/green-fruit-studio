@@ -45,7 +45,8 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - **不是人自己改出来的价格，先停住**。别的窗口、别的人和外面的 agent 随时会改同一份内容，所以规矩是：
     1. 从模拟变成真的，一律停，不管人同时改了什么。只有报价里真的模型正好是人刚刚在这里亲手选的那个（`isPicked`）才不停；批量里统一选了一个真的模型，也算亲手选的。
     2. 其余的变化，只有能由人这次的改动完全解释的才不停，例如他把时长加了 5 秒，报价正好也多了 5 秒。解释不了的都停，并写明别处变了什么。
-  - 付费按钮外面要有 `<PriceHold offer={…}>`（没有就报错），说明会出现在里面内容的上方。`text` 写全模型、个数和价格，`items` 写要做的是哪些。人选的、改的写进 `choice`，它没有变过就都要停；要重新读价格的（保存内容、换模型），读到之后才能变，之前 `text` 给 `null`、按钮不能点，照着 `ShotProvider` 的 `quoted` 写。定价格的每一件事（模型、方式、时长、单价、有几段）都写进 `facts`，加了会影响价格的新内容也要加；其中人自己改的部分用 `basis` 去掉，照着 `GeneratePanel` 和 `BatchDialog` 的 `factsOf` 写。
+  - 付费按钮外面要有 `<PriceHold offer={…}>`（没有就报错），说明会出现在里面内容的上方。`text` 写全模型、个数和价格，`items` 写要做的是哪些。人选的、改的写进 `choice`，它没有变过就都要停；要重新读价格的（保存内容、换模型），读到之后才能变，之前 `text` 给 `null`、按钮不能点，照着 `ShotProvider` 的 `quoted` 写。定价格的每一件事（模型、方式、时长、单价、有几段）都写进 `facts`，加了会影响价格的新内容也要加；其中人自己改的部分用 `basis` 去掉，照着 `GeneratePanel` 的 `factsOf` 写。
+  - 批量的选项多，靠 `facts` 比不全，所以报价里每一段都带一个和选项无关的指纹（`batches.ts` 的 `basisOf`），界面写进 `basis`：它没有变，价格的变化就都是人自己选出来的。加了会影响批量里能不能做、要多少钱的内容，也要加进 `basisOf`；它不能看选项，`batches.test.ts` 会把选项都换一遍检查。
   - 所在的内容会整块重建，或者付费按钮会暂时收起来时，在不重建的地方放 `PriceMemoryContext`，照着 `SplitState` 写；平时不在、会自己冒出来的，没有它时在里面记上 `nothingToPay`，照着 `HeldJobsPanel` 写。价格写定了、不会自己变的，用 `FIXED_PRICE`。
 - 一个镜头的画面和台词、生成、记录用 `apps/web/src/shot/ShotInspector.tsx`，只要镜头编号。同一页里还要候选的，外面放 `ShotProvider`，里面用 `ShotTabs` 和 `useShot`，两边看到的才是同一份。标签都一直在页面里，没打开的只是看不见；移到某一处用 `JumpButton` 或 `useJump`，会先打开那个标签。地址后面写 `#` 加编号，打开时也会直接到那里。
 - 按钮、输入框、下拉、菜单、确认框等用 `apps/web/src/ui/` 里的，不要在页面里另写。弹出层、下拉和确认框用的是 Base UI，焦点和键盘由它管。先问一句再做的事用 `useConfirm`，不用 `window.confirm`。`notify` 只说做好了，或者和当前页面无关的失败；要人处理的、不确定的和冲突，写在页面里。
