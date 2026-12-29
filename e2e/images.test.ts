@@ -7,6 +7,7 @@ import {
   answer,
   approveButton,
   choose,
+  clickPaid,
   createItem,
   createLook,
   dropNextRequest,
@@ -210,7 +211,7 @@ test.describe('从还没有选图片模型开始', () => {
       /^\/models\/text\?from=\/looks\//,
     );
     await writeEnglish(page, 'young woman, (long black hair:1.4)');
-    await button(page, '花 1.12 元 出 2 套').click();
+    await clickPaid(button(page, '花 1.12 元 出 2 套'));
     await answer(page, '会真的花钱', '花 1.12 元 出图');
     await expect(thumb(page, 2)).toBeVisible(SLOW);
     await results(page).getByText('怎么画的').click();
@@ -219,7 +220,7 @@ test.describe('从还没有选图片模型开始', () => {
     const recolor = page.getByRole('region', { name: '换颜色' });
     await choose(recolor.getByLabel('给什么换', { exact: true }), '头发');
     await choose(recolor.getByLabel('换成什么颜色', { exact: true }), '酒红');
-    await recolor.getByRole('button', { name: '花 0.56 元 换颜色' }).click();
+    await clickPaid(recolor.getByRole('button', { name: '花 0.56 元 换颜色' }));
     await expect(thumb(page, 3)).toBeVisible(SLOW);
     await button(page, '放进图位').click();
     await expect(slot(page, '脸部特写')).toBeVisible();
@@ -300,7 +301,7 @@ test.describe('用真实的模型', () => {
   /** 点付款，确认框里写明按钮上的那一笔。 */
   async function pay(page: Page, question: string, word = '花') {
     const label = (await button(page, PAY).innerText()).match(/[\d.]+ 元/)?.[0];
-    await button(page, PAY).click();
+    await clickPaid(button(page, PAY));
     return answer(page, question, `${word} ${label} 出图`);
   }
 
@@ -324,7 +325,7 @@ test.describe('用真实的模型', () => {
     await expect(button(page, '花 1.12 元 出 2 套')).toBeEnabled();
 
     await results(page).getByLabel('想改这一套的哪里，用中文写').fill('大衣再长一点');
-    await button(page, /照着改，出 2 套$/).click();
+    await clickPaid(button(page, /照着改，出 2 套$/));
     await expect(thumb(page, 4)).toBeVisible(SLOW);
     await results(page).getByText('怎么画的').click();
     await expect(results(page)).toContainText('大衣再长一点');
@@ -335,7 +336,7 @@ test.describe('用真实的模型', () => {
     await expect(bar(page)).toContainText('这次带着你说过的“大衣再长一点”');
     await expect(button(page, '花 1.12 元 出 2 套')).toBeEnabled();
     const sent = page.waitForRequest('**/generated-images');
-    await button(page, '花 1.12 元 出 2 套').click();
+    await clickPaid(button(page, '花 1.12 元 出 2 套'));
     expect((await sent).postDataJSON().carry).toMatch(/^[\da-f-]{36}$/);
     await expect(thumb(page, 6)).toBeVisible(SLOW);
     await button(page, '去掉，只按描述画').click();
@@ -345,7 +346,7 @@ test.describe('用真实的模型', () => {
     const recolor = page.getByRole('region', { name: '换颜色' });
     await choose(recolor.getByLabel('给什么换', { exact: true }), '头发');
     await choose(recolor.getByLabel('换成什么颜色', { exact: true }), '深蓝');
-    await recolor.getByRole('button', { name: '花 0.56 元 换颜色' }).click();
+    await clickPaid(recolor.getByRole('button', { name: '花 0.56 元 换颜色' }));
     await expect(thumb(page, 7)).toBeVisible(SLOW);
 
     // 描述没有保存时不能出图；改了之后会先重新整理。
@@ -361,10 +362,14 @@ test.describe('用真实的模型', () => {
     test.slow();
     await openLook(page, '键盘付款', `白衬衫，${BLOCKED}`);
     await button(page, PAY).focus();
+    // 刚出现的付费按钮，过一会儿才能点。
+    await expect(button(page, PAY)).toBeEnabled();
     await page.keyboard.press('Enter');
     const dialog = page.getByRole('alertdialog');
     await expect(dialog).toContainText('会真的花钱');
-    await dialog.getByRole('button', { name: /出图$/ }).focus();
+    const agree = dialog.getByRole('button', { name: /出图$/ });
+    await agree.focus();
+    await expect(agree).toBeEnabled();
     await page.keyboard.press('Enter');
     await expect(dialog).toBeHidden();
     await expect(button(page, PAY)).toBeFocused();
@@ -385,7 +390,7 @@ test.describe('用真实的模型', () => {
       if (request.method() === 'POST' && request.url().endsWith('/generated-images'))
         submitted += 1;
     });
-    await button(page, PAY).click();
+    await clickPaid(button(page, PAY));
     const dialog = page.getByRole('alertdialog');
     await expect(dialog).toContainText('还要再花 1.12 元 出图吗？');
     await expect(dialog).toContainText('上次的 2 套三视图还没有出来');
@@ -394,7 +399,7 @@ test.describe('用真实的模型', () => {
     await expect(thumb(page, 2)).toBeVisible(SLOW);
     await expect(thumb(page, 3)).toHaveCount(0);
     // 都有结果之后，就不用再问。
-    await button(page, PAY).click();
+    await clickPaid(button(page, PAY));
     await expect(thumb(page, 4)).toBeVisible(SLOW);
   });
 
@@ -414,7 +419,7 @@ test.describe('用真实的模型', () => {
     await expect(bar(page)).toContainText('先整理成英文，约');
     await expect(button(page, PAY)).toBeEnabled();
     await expect(held).toHaveCount(0);
-    await button(page, PAY).click();
+    await clickPaid(button(page, PAY));
     await expect(thumb(page, 4)).toBeVisible(SLOW);
     await expect(button(page, '花 1.12 元 出 2 套')).toBeEnabled();
 
@@ -426,13 +431,13 @@ test.describe('用真实的模型', () => {
       data: { version, saveId: crypto.randomUUID(), description: '红色围巾' },
     });
     expect(changed.ok()).toBe(true);
-    await button(page, '花 1.12 元 出 2 套').click();
+    await clickPaid(button(page, '花 1.12 元 出 2 套'));
     await expect(page.getByRole('main').getByRole('alert').first()).toContainText('刚刚变了');
     await expect(bar(page)).toContainText('刚才是');
     await expect(button(page, PAY)).toBeDisabled();
     await expect(thumb(page, 5)).toHaveCount(0);
     await held.click();
-    await button(page, PAY).click();
+    await clickPaid(button(page, PAY));
     await expect(thumb(page, 6)).toBeVisible(SLOW);
   });
 
@@ -452,7 +457,7 @@ test.describe('用真实的模型', () => {
     await expect(page.getByRole('button', { name: '按现在的价格' })).toHaveCount(0);
 
     await writeEnglish(page, `young woman, ${DISCONNECTS}`);
-    await button(page, PAY).click();
+    await clickPaid(button(page, PAY));
     await expect(main).toContainText('状态不明', SLOW);
     await writeEnglish(page, `young woman, ${FILTERED}`);
     expect(await pay(page, '还要再花', '仍然花')).toContain('不知道出成没有');
