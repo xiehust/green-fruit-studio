@@ -65,6 +65,10 @@ export const ACTIVE_STATUSES: readonly JobStatus[] = [
 export const isPaused = ({ status, providerStatus }: Pick<Job, 'status' | 'providerStatus'>) =>
   ACTIVE_STATUSES.includes(status) && providerStatus === 'paused';
 
+/** 停着、还没有交给供应商的：余额不足，或者之后又变了要确认。已经交出去、被供应商暂停的不算。 */
+export const isHeld = (job: Pick<Job, 'status' | 'providerStatus'>) =>
+  job.status === 'queued' && isPaused(job);
+
 /**
  * busy：很快会有变化。waiting：只剩批量在供应商那里等，可能要几个小时，不用一直盯着。paused：都停着，等
  * 是等不到的，见 isPaused。
@@ -496,8 +500,10 @@ export interface ShotProgress {
   videoAtMs: number;
   /** 有任务正在进行。 */
   active: Activity | null;
-  /** 等人处理的任务：状态不明，或下载失败。没有时为 null。 */
+  /** 等人处理的任务：状态不明、下载失败，或者停着。没有时为 null。 */
   attentionJobId: string | null;
+  /** 上面那个是余额不足停下、还没有交给供应商的，见 isHeld。它们在“生成记录”里一起处理。 */
+  attentionHeld: boolean;
   /** 最近一次没有结果，之后没有再试过，内容也没有改。没有时为 null。 */
   failure: ShotFailure | null;
 }

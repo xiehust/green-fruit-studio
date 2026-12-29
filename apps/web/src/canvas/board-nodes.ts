@@ -8,6 +8,7 @@ import type {
 } from '@green-fruit/shared';
 import type { Node } from '@xyflow/react';
 import { useRef } from 'react';
+import { attentionPath } from '../links.ts';
 import { lookOfShot } from '../stages.ts';
 import type { Tone } from '../ui/Badge.tsx';
 import { type CanvasLayout, referenceKey } from './layout.ts';
@@ -70,6 +71,8 @@ export type ShotNode = Node<
     landscape: boolean;
     /** 整集预演正在放它。 */
     playing: boolean;
+    /** 有任务等人处理时，去哪里处理。 */
+    attend: string | null;
   },
   'shot'
 >;
@@ -230,6 +233,7 @@ export function buildNodes({
           tabbable: shot.id === stop,
           landscape,
           playing: shot.id === playingShotId,
+          attend: (own && attentionPath(episode.work.id, own, episode.id)) ?? null,
         },
       });
       // 紧跟在镜头后面，按 Tab 就能从镜头走进来。

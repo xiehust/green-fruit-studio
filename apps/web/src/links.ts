@@ -1,4 +1,10 @@
-import type { BatchReason, HomeTodo, RecordsPlace, WorkPosition } from '@green-fruit/shared';
+import type {
+  BatchReason,
+  HomeTodo,
+  RecordsPlace,
+  ShotProgress,
+  WorkPosition,
+} from '@green-fruit/shared';
 import type { ModelKind } from './models/kinds.ts';
 
 /** 一集的画布，可以直接选中一个镜头。 */
@@ -31,6 +37,26 @@ export const jobPath = (workId: string, job: { id: string; shotId: string | null
 /** 余额不足停下的几个，一起确认或者取消。 */
 export const heldPath = (workId: string) => `/works/${workId}/jobs#held`;
 
+/**
+ * 直接到处理那个任务的地方，不用先打开镜头再找。停下、还没有交出去的一起处理；其余的到它自己那一条。
+ * 在画布上的写 episodeId，不离开画布。没有要处理的时为 null。
+ */
+export function attentionPath(
+  workId: string,
+  {
+    shotId,
+    attentionJobId,
+    attentionHeld,
+  }: Pick<ShotProgress, 'shotId' | 'attentionJobId' | 'attentionHeld'>,
+  episodeId?: string,
+): string | null {
+  if (!attentionJobId) return null;
+  if (attentionHeld) return heldPath(workId);
+  return episodeId
+    ? `${canvasPath(episodeId, shotId)}#job-${attentionJobId}`
+    : jobPath(workId, { id: attentionJobId, shotId });
+}
+
 /** 去作品的“生成记录”处理，和链接上写什么。 */
 export const recordsLink = (workId: string, place: RecordsPlace) =>
   place === 'held'
@@ -42,7 +68,10 @@ export function todoPath(todo: HomeTodo): string | null {
   const workId = todo.work.id;
   switch (todo.kind) {
     case 'job':
-      return todo.why === 'confirm' ? heldPath(workId) : jobPath(workId, todo.job);
+      // 余额不足停下的，也在那里充值之后接着交，或者取消。
+      return todo.why === 'confirm' || (todo.why === 'paused' && todo.job.status === 'queued')
+        ? heldPath(workId)
+        : jobPath(workId, todo.job);
     case 'breakdown_failed':
     case 'breakdown':
       return scriptPath(workId, todo.scriptEpisode.id);

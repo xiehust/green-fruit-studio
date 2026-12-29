@@ -75,6 +75,7 @@ const progress = (id: string, changes: Partial<ShotProgress>): ShotProgress => (
   videoAtMs: 0,
   active: null,
   attentionJobId: null,
+  attentionHeld: false,
   failure: null,
   ...changes,
 });
@@ -103,7 +104,11 @@ test('下一步：先处理停下来的，再选用，再补缺的；一个镜�
     progress('7', { stage: 'incomplete' }),
   ];
   const canvas = {
-    episode: { scenes: [{ shots: shots.map(({ shotId }) => ({ id: shotId, number: +shotId })) }] },
+    episode: {
+      id: 'e',
+      work: { id: 'w' },
+      scenes: [{ shots: shots.map(({ shotId }) => ({ id: shotId, number: +shotId })) }],
+    },
     references: [
       { kind: 'look', id: 'zhi', name: '阿栀 · 校服', status: 'none' },
       { kind: 'location', id: 'station', name: '旧站台', status: 'approved' },

@@ -1200,6 +1200,7 @@ test('集的总览：每一步都分得清，花费是这一集现有镜头的�
       videoAtMs: 0,
       active: null,
       attentionJobId: null,
+      attentionHeld: false,
       failure: null,
     },
     {
@@ -1213,6 +1214,7 @@ test('集的总览：每一步都分得清，花费是这一集现有镜头的�
       videoAtMs: 0,
       active: null,
       attentionJobId: null,
+      attentionHeld: false,
       failure: null,
     },
     {
@@ -1226,6 +1228,7 @@ test('集的总览：每一步都分得清，花费是这一集现有镜头的�
       videoAtMs: 0,
       active: null,
       attentionJobId: null,
+      attentionHeld: false,
       failure: null,
     },
     {
@@ -1239,6 +1242,7 @@ test('集的总览：每一步都分得清，花费是这一集现有镜头的�
       videoAtMs: 0,
       active: null,
       attentionJobId: null,
+      attentionHeld: false,
       failure: null,
     },
   ]);
@@ -1258,6 +1262,7 @@ test('集的总览：每一步都分得清，花费是这一集现有镜头的�
   expect((await progressOf(episode.id)).shots[3]).toMatchObject({
     active: null,
     attentionJobId: waiting.id,
+    attentionHeld: false,
   });
   // 全部候选都过期、也没有选用时，同样标出来。
   await select(shot, null, first);

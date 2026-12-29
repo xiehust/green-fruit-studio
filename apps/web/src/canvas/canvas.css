@@ -105,6 +105,11 @@
   box-shadow: var(--shadow-small);
 }
 
+.canvas-board .react-flow__minimap.in-way {
+  /* 正盖着展开的制作过程。不卸载，正拖着它移动画布时才不会断。 */
+  visibility: hidden;
+}
+
 .react-flow__minimap-node {
   fill: var(--text-3);
   opacity: 0.55;
@@ -559,6 +564,14 @@
   display: flex;
   gap: 10px;
   margin: auto 9px 9px;
+}
+
+.canvas-shot-attend {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  /* 画布缩小之后，点得到的地方也要够大。 */
+  padding: 7px 8px;
 }
 
 /* 右边一栏 */

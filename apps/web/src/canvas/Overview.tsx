@@ -9,7 +9,7 @@ import {
 import { ChevronRight, CircleAlert, Clapperboard, type LucideIcon, UsersRound } from 'lucide-react';
 import { Fragment } from 'react';
 import { BudgetMissing } from '../BudgetSummary.tsx';
-import { episodeShotsPath } from '../links.ts';
+import { attentionPath, episodeShotsPath } from '../links.ts';
 import { describeBoth } from '../money.ts';
 import { STAGE_LOOKS } from '../stages.ts';
 import { Badge, type Tone } from '../ui/Badge.tsx';
@@ -28,6 +28,8 @@ interface NextStep {
   target: NonNullable<Target>;
   /** 要在制作过程里做的，直接展开。没填完的在右边填。 */
   expands: boolean;
+  /** 有任务等人处理的，直接去那里，不只是选中。 */
+  path: string | null;
 }
 
 /** 没有选中镜头时，右边写这一集做到哪里、下一步做什么。 */
@@ -35,10 +37,13 @@ export function Overview({
   canvas,
   progress,
   onSelect,
+  onAttend,
 }: {
   canvas: EpisodeCanvas;
   progress: EpisodeProgress;
   onSelect: (target: Target, expand?: boolean) => void;
+  /** 直接去处理一个任务。 */
+  onAttend: (path: string) => void;
 }) {
   const { episode } = canvas;
   const { shots } = progress;
@@ -96,7 +101,9 @@ export function Overview({
                 <button
                   type="button"
                   className={classes('canvas-step', index === 0 && 'first')}
-                  onClick={() => onSelect(step.target, step.expands)}
+                  onClick={() =>
+                    step.path ? onAttend(step.path) : onSelect(step.target, step.expands)
+                  }
                 >
                   <step.icon size={16} aria-hidden className={`tone-${step.tone ?? 'none'}`} />
                   <span>
@@ -152,6 +159,7 @@ export function nextSteps(
         tone: look.tone,
         target: { kind: 'shot', id: first.shotId },
         expands: key !== 'incomplete',
+        path: attentionPath(episode.work.id, first, episode.id),
       },
     ];
   };
@@ -186,6 +194,7 @@ export function nextSteps(
             which: unapproved.map(({ name }) => name).join('、'),
             target: { kind: firstUnapproved.kind, id: firstUnapproved.id },
             expands: false,
+            path: null,
           },
         ]
       : []),

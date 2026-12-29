@@ -124,3 +124,34 @@ test('分镜页的补齐也一样：先问，保存之后按新的价格', async
   await page.keyboard.press('Escape');
   await expect(page.getByRole('button', { name: '保存', exact: true })).toBeDisabled();
 });
+
+test('没保存的镜头这次不会做的，不用问：正在做的，和已经有候选的', async ({ page }) => {
+  test.slow();
+  const action = '抬起伞沿，这次不做';
+  const story = await openReadyShot(page, { name: '这次不做', action });
+  await story.addShot({ action: '转身' });
+  const { segment } = await (await page.request.get(`/api/shots/${story.shotId}`)).json();
+  const { quote } = await (await page.request.get(`/api/segments/${segment.id}/preview`)).json();
+  await story.send('post', `/api/segments/${segment.id}/videos`, {
+    requestId: crypto.randomUUID(),
+    fingerprint: quote.fingerprint,
+    scenario: 'long_queue',
+  });
+  const open = async () => {
+    await page.goto(`/episodes/${story.episodeId}?shot=${story.shotId}`);
+    await page.getByLabel('动作').fill('写到一半');
+    await page.getByRole('button', { name: /^补齐整集/ }).click();
+    await expect(pay(page)).toHaveText('做 1 个视频，预计 2.50 元（模拟，没有花钱）');
+    await expect(pay(page)).toBeEnabled();
+    await expect(notice(page)).toHaveCount(0);
+  };
+  await open();
+  await expect(dialog(page)).toContainText('正在生成视频');
+  await page.keyboard.press('Escape');
+  const jobs = async () =>
+    (await (await page.request.get(`/api/shots/${story.shotId}/jobs`)).json()).candidates.length;
+  await expect.poll(jobs, { timeout: 60_000 }).toBe(1);
+  page.on('dialog', (asked) => void asked.accept());
+  await open();
+  await expect(dialog(page)).not.toContainText('正在生成视频');
+});

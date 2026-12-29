@@ -6,7 +6,9 @@ import {
   Panel,
   ReactFlow,
   ReactFlowProvider,
+  useOnViewportChange,
   useReactFlow,
+  type Viewport,
 } from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
 import { Zap } from 'lucide-react';
@@ -39,6 +41,8 @@ interface Props {
   onFill: (scope: string) => void;
   /** 放制作过程的位置，展开时才有。 */
   onSlot: (slot: HTMLElement | null) => void;
+  /** 要去右边处理任务。 */
+  onAttend: () => void;
 }
 
 /** 画布本身：节点、连线、小地图和缩放。知道自己有多宽之后才排。 */
@@ -79,6 +83,7 @@ function Flow({
   onMove,
   onFill,
   onSlot,
+  onAttend,
   pane,
 }: Props & { pane: { width: number; height: number } }) {
   const flow = useReactFlow();
@@ -156,6 +161,24 @@ function Flow({
     );
     center({ x: 0, y: 0, width, height }, Math.max(zoom, ZOOM.min));
   };
+
+  /** 小地图正盖着展开的制作过程，候选和价格点不到，所以先让开。移开了就回来。 */
+  const [isMapInWay, setMapInWay] = useState(false);
+  const process = layout.process?.box;
+  const checkMap = ({ x, y, zoom }: Viewport) => {
+    const left = (process?.x ?? 0) * zoom + x;
+    const top = (process?.y ?? 0) * zoom + y;
+    setMapInWay(
+      process !== undefined &&
+        left + process.width * zoom > pane.width - MAP.left &&
+        left < pane.width - MAP.right &&
+        top + process.height * zoom > pane.height - MAP.top &&
+        top < pane.height - MAP.bottom,
+    );
+  };
+  useOnViewportChange({ onChange: checkMap });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 展开、收起、换了排法或窗口变了时也看一次
+  useEffect(() => checkMap(flow.getViewport()), [layout, pane.width, pane.height]);
 
   const board = useRef<HTMLDivElement>(null);
   const before = useRef(layout);
@@ -250,9 +273,10 @@ function Flow({
       onOpen,
       onFill,
       onSlot,
+      onAttend,
       onReach: (key: string) => reach.current(key),
     }),
-    [onSelect, onOpen, onFill, onSlot],
+    [onSelect, onOpen, onFill, onSlot, onAttend],
   );
   const whole = priceOf(quote);
   const selectedBox = selectedShot ? boxOf(selectedShot) : undefined;
@@ -296,17 +320,16 @@ function Flow({
           <Background gap={20} size={1.5} />
           <Wires layout={layout} canvas={canvas} target={target} />
           {drag && <DropMark siblings={scene(drag.shotId)} drag={drag} />}
-          {(!openedShotId || pane.width >= ROOM_FOR_MAP) && (
-            <MiniMap<BoardNode>
-              ariaLabel="小地图"
-              pannable
-              zoomable
-              nodeClassName={(node) => node.className ?? ''}
-              nodeBorderRadius={12}
-              width={168}
-              height={116}
-            />
-          )}
+          <MiniMap<BoardNode>
+            className={isMapInWay ? 'in-way' : ''}
+            ariaLabel="小地图"
+            pannable
+            zoomable
+            nodeClassName={(node) => node.className ?? ''}
+            nodeBorderRadius={12}
+            width={168}
+            height={116}
+          />
           {whole && (whole.text || !whole.isRead) && (
             <Panel position="bottom-center" className="canvas-fill">
               <Button variant="primary" icon={Zap} onClick={() => onFill('episode')}>
@@ -326,13 +349,13 @@ function Flow({
 
 /** 第一下和第二下隔得比这短，算双击。 */
 const DOUBLE_CLICK_MS = 350;
-/** 画布比这窄时，小地图会盖住展开的候选和价格，先收起来。 */
-const ROOM_FOR_MAP = 1000;
+/** 小地图在右下角占着的地方，从画布的右边和下边量。 */
+const MAP = { left: 184, right: 15, top: 182, bottom: 64 };
 
 /** 移过去之后，离边上留这么多。 */
 const EDGE = 16;
 /** 下面一排按钮盖住的部分，不算看得见。 */
-const FOOT = 44;
+const FOOT = 60;
 
 /** 移过去的时候滑一下，看得出是往哪边走。系统里选了减少动态效果时直接到。 */
 const moving = () => ({

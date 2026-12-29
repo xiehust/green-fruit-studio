@@ -243,6 +243,21 @@ test('生成时不用刷新就能看到进度和画面，也不重新读整张�
   await steps.getByRole('button', { name: /^1 个镜头有任务等你处理/ }).click();
   await expect(selected(page)).toHaveAccessibleName(/^镜头 1\b.*有任务等你处理/);
   await expect(side(page, 1).getByRole('tab', { name: /^记录/ })).toContainText('1 个等你处理');
+  // 直接停在那个任务上，不用再找。
+  const job = side(page, 1).locator('article.job').filter({ hasText: '状态不明' });
+  await expect(job).toBeFocused();
+  await expect(job).toBeInViewport();
+  // 右边收起着，从卡片上也能直接过去；再点一次还会过去。
+  await side(page, 1).getByRole('tab', { name: '画面和台词' }).click();
+  await page.getByRole('button', { name: '收起右边一栏' }).click();
+  for (let round = 0; round < 2; round += 1) {
+    await board(page)
+      .getByRole('link', { name: /^去处理\s*镜头 1 的任务$/ })
+      .click();
+    await expect(job).toBeFocused();
+    await expect(job).toBeInViewport();
+    await side(page, 1).getByRole('tab', { name: '画面和台词' }).click();
+  }
 });
 
 test('别的窗口做好了视频、又加了镜头：回到画布，或者从镜头页退回来，看到的都是新的', async ({
@@ -496,6 +511,18 @@ test('制作过程和整集预演不会一起出声；移到看不见的地方�
   await expect(preview.getByRole('button', { name: '播放', exact: true })).toBeVisible();
   await expect(candidate).toHaveCount(1);
 
+  // 右边的配音也一样，两个方向都停。
+  const wave = (action: '播放' | '暂停') =>
+    side(page, 1).getByRole('button', { name: `${action}配音候选 1：你来了。` });
+  await wave('播放').click();
+  await expect(wave('暂停')).toBeVisible();
+  await expect(candidate).toHaveCount(0);
+  await steps.getByRole('button', { name: '播放：你来了。' }).click();
+  await expect(steps.locator('audio')).toHaveCount(1);
+  await expect(wave('播放')).toBeVisible();
+  await wave('播放').click();
+  await expect(steps.locator('audio')).toHaveCount(0);
+
   await preview.getByRole('button', { name: '收起' }).click();
   await steps.getByRole('button', { name: '播放：你来了。' }).click();
   await expect(steps.locator('audio')).toHaveCount(1);
@@ -506,6 +533,24 @@ test('制作过程和整集预演不会一起出声；移到看不见的地方�
   await expect(steps).not.toBeInViewport();
   // 视频有 5 秒，不是自己放完的。
   await expect(candidate).toHaveCount(0, { timeout: 2000 });
+});
+
+test('候选多的时候，最右边的不会被小地图盖住；收起制作过程，小地图就回来', async ({ page }) => {
+  test.slow();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const canvas = await openCanvas(page, '四个候选', 1);
+  await produce(page, canvas, 4);
+  await page.reload();
+  const map = page.getByRole('img', { name: '小地图' });
+  await expect(map).toBeVisible();
+  await card(page, 1).click();
+  const last = process(page).getByRole('button', { name: '选用候选 1', exact: true });
+  await expect(page.getByRole('region', { name: '整集预演' })).toBeVisible();
+  await expect(map).toBeHidden();
+  await last.click();
+  await expect(process(page).getByRole('button', { name: '取消选用候选 1' })).toBeVisible();
+  await process(page).getByRole('button', { name: '收起制作过程' }).click();
+  await expect(map).toBeVisible();
 });
 
 test('整集预演在下面：点一格就选中那个镜头；播放时选中的镜头和付费按钮都不变', async ({ page }) => {
@@ -674,6 +719,8 @@ for (const color of THEMES) {
       .click();
     await expect(page.getByRole('region', { name: '阿栀 · 校服' })).toBeVisible();
     await check(page, '选中定稿');
+    // 抽屉打开之后，第一行的卡片也要看得全，不被截掉一截。
+    await page.setViewportSize({ width: 1440, height: 1000 });
     await submitVideo(page, canvas, 'submit_timeout');
     await page.reload();
     await expect(drawerTab(page, '任务')).toContainText('等你处理', SLOW);

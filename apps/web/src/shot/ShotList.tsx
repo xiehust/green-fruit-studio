@@ -28,7 +28,7 @@ import { BudgetMissing } from '../BudgetSummary.tsx';
 import { BatchDialog, type BatchDialogProps } from '../batch/BatchDialog.tsx';
 import { shotsLabel } from '../batch/words.ts';
 import { planMove } from '../canvas/moving.ts';
-import { canvasPath, episodeShotsPath } from '../links.ts';
+import { attentionPath, canvasPath, episodeShotsPath } from '../links.ts';
 import { VideoThumb } from '../MediaPlayer.tsx';
 import { describeBoth, describeBriefly } from '../money.ts';
 import { Problem } from '../Problems.tsx';
@@ -523,6 +523,8 @@ function Item({
     if (isCurrent) scrollByPage(row.current, { block: 'nearest' });
   }, [isCurrent, isReady]);
   const { icon: Icon, tone, text } = stateOf(shot);
+  const { episode } = useEpisodeShots();
+  const attend = episode && progress && attentionPath(episode.work.id, progress);
   const spent = describeBriefly(shot.spending);
   const tabIndex = isStop ? 0 : -1;
   const content = (
@@ -595,6 +597,11 @@ function Item({
         </button>
       )}
       {chosen === null && <ShotMenu shot={shot} busy={busy} run={run} tabIndex={tabIndex} />}
+      {chosen === null && attend && (
+        <Link to={attend} className="attend-link shot-attend" tabIndex={tabIndex}>
+          去处理<span className="visually-hidden">镜头 {shot.number} 的任务</span>
+        </Link>
+      )}
     </div>
   );
 }

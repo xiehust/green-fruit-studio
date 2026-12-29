@@ -1,5 +1,6 @@
 import type { ShotProgress, ShotStage } from '@green-fruit/shared';
 import { expect, test } from 'vitest';
+import { attentionPath } from '../src/links.ts';
 import {
   firstShot,
   isTodo,
@@ -57,4 +58,13 @@ test('停着的任务和没生成成功的也算要处理，直接到那一条',
   expect(shotPath(shot('1', 'to_select', { attentionJobId: 'other' }))).toBe('/shots/1#job-other');
   expect(shotPath(shot('1', 'expired'))).toBe('/shots/1#next');
   expect(shotPath(shot('1', 'to_select'))).toBe('/shots/1');
+});
+
+test('等人处理的任务直接到能处理的地方：停下的一起处理，其余的到自己那一条', () => {
+  const none = { shotId: '1', attentionJobId: null, attentionHeld: false };
+  const unknown = { ...none, attentionJobId: 'j' };
+  expect(attentionPath('w', none)).toBeNull();
+  expect(attentionPath('w', unknown)).toBe('/shots/1#job-j');
+  expect(attentionPath('w', unknown, 'e')).toBe('/episodes/e?shot=1#job-j');
+  expect(attentionPath('w', { ...unknown, attentionHeld: true }, 'e')).toBe('/works/w/jobs#held');
 });

@@ -1,4 +1,4 @@
-import type { BatchQuote } from '@green-fruit/shared';
+import type { BatchBlocked, BatchPlace, BatchQuote } from '@green-fruit/shared';
 import { Save } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { type UnsavedShot, useUnsavedShots } from '../shot/UnsavedShot.tsx';
@@ -12,6 +12,13 @@ type Answer = { kind: 'original' | 'saved'; shots: readonly UnsavedShot[]; conte
 const contentOf = (shots: readonly UnsavedShot[]) =>
   JSON.stringify(shots.map(({ id, content }) => [id, content]));
 
+/** 改了镜头的内容就可能解决的原因。用不了模型之类的，保存了也没有用。 */
+const FIXABLE: readonly BatchPlace['kind'][] = ['shot', 'speech', 'look', 'character'];
+/** 现在不能做，但保存之后可能就能做了。已经有任务在做、或者停着的，这一次怎么都不会做。 */
+const mayBeFixed = ({ reasons }: BatchBlocked) =>
+  !reasons.some(({ place }) => place.kind === 'job' || place.kind === 'held') &&
+  reasons.some(({ place }) => FIXABLE.includes(place.kind));
+
 /**
  * 要做的镜头里，有写了还没保存的：先问是保存再报价，还是按上次保存的内容做。没有选之前不能提交，
  * 不然花了钱，做出来的是旧内容，保存之后马上又过期。
@@ -24,11 +31,12 @@ export function useUnsavedChoice(
   const all = useUnsavedShots();
   const [answer, setAnswer] = useState<Answer | null>(null);
   const [saving, setSaving] = useState(false);
-  // 勾掉的、已经做好了不用做的，这一次都不会用到。现在不能做的，保存之后可能就能做了。
+  // 勾掉的、已经有候选的、正在做的，这一次都不会做，不用问。
   const inQuote = new Set(
-    [...(quote?.items.filter(({ included }) => included) ?? []), ...(quote?.blocked ?? [])].flatMap(
-      ({ shots }) => shots.map(({ id }) => id),
-    ),
+    [
+      ...(quote?.items.filter(({ included }) => included) ?? []),
+      ...(quote?.blocked.filter(mayBeFixed) ?? []),
+    ].flatMap(({ shots }) => shots.map(({ id }) => id)),
   );
   const shots = all.filter(({ id }) => inQuote.has(id));
   const isAnswered = answer?.kind === 'original' && answer.content === contentOf(shots);
