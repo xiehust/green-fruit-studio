@@ -1,5 +1,5 @@
 import type { Database } from '@green-fruit/db';
-import { isWorkerRunning, readBudget, readJobs, readLastImage } from '@green-fruit/jobs';
+import { isWorkerRunning, readBudget, readJobs, readSeenImages } from '@green-fruit/jobs';
 import {
   BASE_IMAGE_MAX_RATIO,
   type CurrentPrompt,
@@ -40,7 +40,7 @@ import {
   type StyleType,
   TARGETS_OF,
 } from '@green-fruit/shared';
-import { type Kysely, type Selectable, sql } from 'kysely';
+import { type Expression, type Kysely, type Selectable, sql } from 'kysely';
 import { fingerprintOf } from './freshness.ts';
 import { OWNER_COLUMNS } from './references.ts';
 import { chooseTextModel } from './text-model.ts';
@@ -57,8 +57,8 @@ export interface ImageContext {
   /** 最近一次自动整理好的英文。 */
   auto: AutoPrompt | null;
   names: NameEntry[];
-  /** 最近一次出图，写进指纹：别处又出过之后，旧页面不能再提交。 */
-  lastJobId: string | null;
+  /** 看过哪些出图任务，写进指纹：别处又出过，或者有了结果之后，旧页面不能再提交。 */
+  seen: string[];
   /** 不能出图的原因，和画什么无关。 */
   problem: string | null;
   sourceProblem: string | null;
@@ -153,15 +153,13 @@ export async function readImageContext(
       { name, characterId: id, current: true },
       ...aliases.map((alias) => ({ name: alias, characterId: id, current: true, alias: true })),
     ]),
-    lastJobId: await readLastImage(db, { reference }),
+    seen: await readSeenImages(db, { reference }),
     problem:
       chosen.problem ??
       (reference.disabledAt || reference.character?.disabledAt
         ? '已经停用，恢复使用后才能出图'
         : null),
-    sourceProblem: sourceProblem(
-      [basis.appearance, basis.description, style.description].join('\n'),
-    ),
+    sourceProblem: sourceProblem(reference.kind, basis),
   };
 }
 
@@ -180,12 +178,19 @@ type Based = { base: ImageBase; basis: string } | { problem: string };
 /** 地点照着谁的画风：全景照着作品里已有的别的全景，其他角度照着自己的全景，这样全剧的画风才一致。 */
 export async function findStyleBase(
   db: Kysely<Database>,
-  { reference, style }: ImageContext,
+  { reference, style, chosen }: ImageContext,
   target: Exclude<ImageTarget, 'sheet'>,
 ): Promise<Based> {
+  // 模拟的图不是真的画风，用真实的模型时不照着它画。
+  const skipsSimulated = !chosen.model.simulated;
   if (target === 'other') {
     const own = reference.images.find(({ purpose }) => purpose === 'wide');
     if (!own) return { problem: '先放好全景，其他角度要照着它的画风画' };
+    if (skipsSimulated && (await isSimulated(db, own.id))) {
+      return {
+        problem: '现在的全景是模拟的图，不能花钱照着它画。请先换成真实的，或者自己上传一张',
+      };
+    }
     if (isTooNarrow(own)) return { problem: '现在的全景太窄长，不能照着它画，请换一张' };
     return { base: { mediaId: own.id }, basis: '照着这个地点的全景的画风' };
   }
@@ -208,6 +213,9 @@ export async function findStyleBase(
     .where('image.purpose', '=', 'wide')
     .where('locations.id', '<>', reference.id)
     .where('locations.disabled_at', 'is', null)
+    .$if(skipsSimulated, (query) =>
+      query.where(({ not, exists }) => not(exists(simulatedJobOf(db, sql.ref('media.id'))))),
+    )
     .orderBy('is_approved', 'desc')
     .orderBy('image.placed_at')
     .orderBy('media.id')
@@ -218,6 +226,17 @@ export async function findStyleBase(
   }
   return { base: { asset: styleAsset(style.type) }, basis: '照着自带的画风图' };
 }
+/** 这个文件是哪个模拟的出图任务画的。 */
+const simulatedJobOf = (db: Kysely<Database>, mediaId: Expression<unknown>) =>
+  db
+    .selectFrom('job_files as made')
+    .innerJoin('jobs as maker', 'maker.id', 'made.job_id')
+    .select('maker.id')
+    .where('made.role', '=', 'result')
+    .where('maker.simulated', '=', true)
+    .where(sql<boolean>`made.media_id = ${mediaId}`);
+const isSimulated = async (db: Kysely<Database>, mediaId: string) =>
+  (await simulatedJobOf(db, sql`${mediaId}::uuid`).executeTakeFirst()) !== undefined;
 const isTooNarrow = ({ width, height }: { width: number | null; height: number | null }) =>
   Math.max(width ?? 0, height ?? 0) > Math.min(width ?? 1, height ?? 1) * BASE_IMAGE_MAX_RATIO;
 
@@ -245,7 +264,7 @@ export async function quoteTarget(
     cents,
     fingerprint: fingerprintOf([
       ...[target, endpoint?.model, model.simulated, provider?.id, cents, based],
-      ...[context.lastJobId, context.auto?.jobId, quoteWriter(context)?.fingerprint],
+      ...[context.seen, context.auto?.jobId, quoteWriter(context)?.fingerprint],
     ]),
   };
 }
@@ -261,7 +280,7 @@ export function quoteRecolor(context: ImageContext) {
     problem: context.problem,
     fingerprint: fingerprintOf([
       ...['recolor', endpoint.model, model.simulated, provider?.id, cents],
-      context.lastJobId,
+      context.seen,
     ]),
   };
 }
@@ -423,9 +442,11 @@ export async function readImageGeneration(
   /** 出图时会用哪一份英文和底图。主人自己改过的，接着用，直到主人改回自动的。 */
   function readDraft(): ImageGeneration['draft'] {
     const { auto } = context;
-    const last = rows
+    const drawn = rows
       .map(imageInputOf)
-      .find((input) => input !== null && input.operation !== 'recolor')?.written;
+      .filter((input) => input !== null && input.operation !== 'recolor');
+    // 照着别的图改出来的，不算主人把自己改过的英文换掉了。
+    const last = drawn.find((input) => input?.note === null || input?.written.manual)?.written;
     return {
       auto: auto && {
         ...{ description: auto.description, avoid: auto.avoid },
@@ -438,7 +459,7 @@ export async function readImageGeneration(
           }
         : null,
       sheet: (auto?.current && auto.sheet) || guessedSheet(context),
-      picked: last?.picked ? last.sheet : null,
+      picked: drawn[0]?.written.picked ? drawn[0].written.sheet : null,
       avoid: fixedAvoidOf(context),
     };
   }

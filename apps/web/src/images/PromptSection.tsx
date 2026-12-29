@@ -19,6 +19,7 @@ export function PromptSection({
   readOnly,
   canWrite,
   onEdit,
+  onAutomatic,
   onWrite,
 }: {
   open: boolean;
@@ -29,8 +30,9 @@ export function PromptSection({
   manual: ManualPrompt | null;
   readOnly: boolean;
   canWrite: boolean;
-  /** null 是改回自动的。 */
-  onEdit: (prompt: ManualPrompt | null) => void;
+  onEdit: (prompt: ManualPrompt) => void;
+  /** 不用改过的了。 */
+  onAutomatic: () => void;
   onWrite: () => void;
 }) {
   const { auto } = draft;
@@ -71,7 +73,7 @@ export function PromptSection({
                   : '描述改过了，下面还是以前的，出图时会重新整理。'}
           </p>
           {manual && (
-            <Button size="small" onClick={() => onEdit(null)}>
+            <Button size="small" onClick={onAutomatic}>
               改回自动整理的
             </Button>
           )}

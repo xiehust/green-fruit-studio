@@ -283,3 +283,9 @@
   height: auto;
   border-radius: var(--radius-small);
 }
+
+.image-progress {
+  display: grid;
+  gap: 6px;
+  color: var(--run);
+}

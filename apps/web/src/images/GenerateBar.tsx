@@ -3,6 +3,8 @@ import {
   IMAGE_TARGET_LABELS,
   type ImageGeneration,
   type ImageTarget,
+  type Job,
+  jobStatusLabel,
   type ManualPrompt,
   type Reference,
   type Scenario,
@@ -20,6 +22,7 @@ import { useSession } from '../session.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Segmented } from '../ui/Field.tsx';
 import { Notice } from '../ui/Notice.tsx';
+import { ProgressBar } from '../ui/Progress.tsx';
 import { SheetPicker } from './SheetPicker.tsx';
 import { countsOf, unitOf } from './words.ts';
 
@@ -46,6 +49,9 @@ export function GenerateBar({
   sheet,
   isPicked,
   isFirst,
+  running,
+  isWriting,
+  workerRunning,
   onTarget,
   onCount,
   onScenario,
@@ -64,6 +70,11 @@ export function GenerateBar({
   isPicked: boolean;
   /** 还没有出过。 */
   isFirst: boolean;
+  /** 还没有出来的，不管是哪一种。 */
+  running: readonly Job[];
+  /** 正在把描述整理成英文。 */
+  isWriting: boolean;
+  workerRunning: boolean;
   onTarget: (target: ImageTarget) => void;
   onCount: (count: string) => void;
   onScenario: (scenario: Scenario) => void;
@@ -139,6 +150,27 @@ export function GenerateBar({
           ? `花 ${formatYuan(plan.cents)} 出 ${count} ${unit}`
           : `出 ${count} ${unit}，预计 ${formatPrice(plan.cents, true)}`}
       </Button>
+      {/* 点完之后就在按钮旁边看得到，免得以为没有点上，再花一次。 */}
+      <div role="status">
+        {(running.length > 0 || isWriting) && (
+          <div className="image-progress">
+            <p>
+              {running.length > 0 ? (
+                <>
+                  <strong>
+                    已提交，正在出 {running.length} {unit}：
+                  </strong>
+                  {[...new Set(running.map(jobStatusLabel))].join('、')}
+                </>
+              ) : (
+                '正在把描述整理成英文'
+              )}
+              {workerRunning ? '，好了就显示在下面' : '。后台任务进程没有在运行，要先启动它'}。
+            </p>
+            <ProgressBar label="正在出图" value={null} />
+          </div>
+        )}
+      </div>
       {limitCents === null ? (
         <BudgetMissing workId={reference.work.id} />
       ) : (

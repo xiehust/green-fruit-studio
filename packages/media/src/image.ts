@@ -22,8 +22,7 @@ export class UnsuitableImageError extends Error {}
  * 所以很小的文件声称有巨大的画面时，不会占用内存。
  */
 export async function inspectImage(bytes: Uint8Array): Promise<ImageInfo> {
-  const notAnImage = () =>
-    new UnsuitableImageError('这不是能识别的图片。请上传 PNG、JPEG 或 WebP 图片');
+  const notAnImage = () => new UnsuitableImageError('这不是能识别的 PNG、JPEG 或 WebP 图片');
   const metadata = await readHeader(bytes).catch(() => {
     throw notAnImage();
   });

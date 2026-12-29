@@ -39,6 +39,12 @@ import { drawImage } from '../src/simulated/image.ts';
 const [STABILITY] = IMAGE_MODELS;
 if (!STABILITY) throw new Error('没有图片模型');
 
+const basis = {
+  appearance: '深蓝长发',
+  description: '米色大衣',
+  style: { type: 'anime' as const, description: '赛璐璐' },
+};
+
 test('按张收费，美元按偏高的汇率换算，不少算', () => {
   expect(YUAN_PER_USD).toBe(8);
   for (const operation of ['sheet', 'place', 'recolor'] as const) {
@@ -103,13 +109,37 @@ test('参数是真接口试出来的那一组', () => {
   expect(recipeOf('other', 'anime').layouts.woman).toContain('another angle');
 });
 
-test('要求像真人的不接受，普通的比喻不拦', () => {
-  for (const text of ['长得像某某明星', '参考女演员的长相', '照着真人照片画', '酷似当红歌手']) {
-    expect(sourceProblem(text), text).toContain('只能画虚构的人物');
+test('要求像真人的不接受，写明在哪一栏；普通的说法不拦', () => {
+  const written = (description: string) => sourceProblem('look', { ...basis, description });
+  for (const text of [
+    '长得像某某明星',
+    '参考女演员的长相',
+    '照着真人照片画',
+    '酷似当红歌手',
+    '脸照着某演员本人画',
+  ]) {
+    expect(written(text), text).toContain('造型的“外观描述”里写着“');
+    expect(written(text), text).toContain('只能画虚构的人物');
   }
-  for (const text of ['像猫一样的眼睛', '职业是演员，二十岁', '眼睛像星星', '']) {
-    expect(sourceProblem(text), text).toBeNull();
+  for (const text of [
+    '像猫一样的眼睛',
+    '职业是演员，二十岁',
+    '职业演员，长相清秀',
+    '真人质感，脸部皮肤有毛孔',
+    '像真人一样的皮肤',
+    '参考真人电影的布光',
+    '墙上贴着明星海报和照片',
+    '墙上的画像是一位明星',
+    '似乎当过演员',
+    '眼睛像星星，曾经是歌手',
+    '',
+  ]) {
+    expect(written(text), text).toBeNull();
   }
+  const style = { type: 'anime' as const, description: '人物长得像某某明星' };
+  expect(sourceProblem('location', { appearance: null, description: '', style })).toMatch(
+    /^作品设置里的“画风描述”里写着“长得像某某明星”/,
+  );
 });
 
 test('要发出去的只能是英文，没有称呼，不像真人', () => {
@@ -130,11 +160,6 @@ test('提示词先写版式，再写内容，不留多余的标点', () => {
   expect(joinPrompt('', 'young woman')).toBe('young woman');
 });
 
-const basis = {
-  appearance: '深蓝长发',
-  description: '米色大衣',
-  style: { type: 'anime' as const, description: '赛璐璐' },
-};
 test('整理提示词：把中文、不能写的称呼和主人的要求都交代清楚', () => {
   const first = writeImagePromptRequest('look', {
     basis,
@@ -188,6 +213,12 @@ test('不相信文字模型的回答', () => {
   });
   expect(readImagePrompt('look', { ...good, realPerson: '像刘某某', description: '' })).toEqual({
     problem: '只能画虚构的人物，请改掉“像刘某某”，直接写长什么样',
+  });
+  const fields = [{ where: '造型的“外观描述”', text: '二十岁，像刘某某' }];
+  expect(
+    readImagePrompt('look', { ...good, realPerson: '像刘某某', description: '' }, fields),
+  ).toEqual({
+    problem: '只能画虚构的人物，请改掉造型的“外观描述”里的“像刘某某”，直接写长什么样',
   });
   for (const bad of [null, [], {}, { ...good, hair: 'bald' }, { ...good, description: ' ' }]) {
     expect(readImagePrompt('look', bad)).toHaveProperty('problem');

@@ -76,3 +76,25 @@ export async function persist<T>(
     unsaved.delete(what);
   }
 }
+
+/** 排队的时候，造型或地点删掉了，或者停用了：不再为它花钱。返回原因，照常时为 null。 */
+export async function findRemoved(
+  { db }: Pick<Context, 'db'>,
+  { look_id: lookId, location_id: locationId }: Pick<JobRow, 'look_id' | 'location_id'>,
+): Promise<string | null> {
+  if (!lookId && !locationId) return '造型或地点已经删掉，没有提交';
+  const row = lookId
+    ? await db
+        .selectFrom('looks')
+        .innerJoin('characters', 'characters.id', 'looks.character_id')
+        .select((eb) => eb.fn.coalesce('looks.disabled_at', 'characters.disabled_at').as('at'))
+        .where('looks.id', '=', lookId)
+        .executeTakeFirst()
+    : await db
+        .selectFrom('locations')
+        .select('disabled_at as at')
+        .where('id', '=', locationId ?? '')
+        .executeTakeFirst();
+  if (!row) return '造型或地点已经删掉，没有提交';
+  return row.at ? '已经停用，没有提交' : null;
+}

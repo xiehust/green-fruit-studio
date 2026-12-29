@@ -16,13 +16,13 @@ import {
 } from '@green-fruit/shared';
 import { RotateCw } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
-import { useRealModelConfirm } from '../generate/useRealModelConfirm.ts';
 import { JobCard } from '../JobCard.tsx';
 import { LoadedView } from '../LoadedView.tsx';
 import { formatPrice, formatYuan } from '../money.ts';
 import { Problem } from '../Problems.tsx';
 import { UnconfirmedNotice } from '../UnconfirmedNotice.tsx';
 import { Button } from '../ui/Button.tsx';
+import { useConfirm } from '../ui/Dialog.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { useUnsaved } from '../unsaved.tsx';
 import { useLatest } from '../useLatest.ts';
@@ -32,6 +32,7 @@ import { useSubmission } from '../useSubmission.ts';
 import { GenerateBar } from './GenerateBar.tsx';
 import { PromptSection } from './PromptSection.tsx';
 import { Results } from './Results.tsx';
+import { usePayConfirm } from './usePayConfirm.ts';
 import { unitOf } from './words.ts';
 
 interface Props {
@@ -93,7 +94,8 @@ function Loaded({
   const sheet = sheetPick ?? draft.sheet;
   useUnsaved(Boolean(edited) || note !== '');
 
-  const confirmReal = useRealModelConfirm(reference.work.id, budget.limitCents);
+  const confirmPay = usePayConfirm(latest, reference.work.id);
+  const confirm = useConfirm();
   /** 刚提交的是照着某一张改，还是上面的按钮。没收到回答、再试的也是同一份。 */
   const isRevision = useRef(false);
   const images = useSubmission(`${url}/generated-images`, jobs, read, () => {
@@ -128,12 +130,11 @@ function Loaded({
           ? '还没有选语言模型，不能按中文的要求改'
           : '还没有选语言模型，不能自动整理成英文'
         : null) ??
-      (manual === null && unsaved && !revising ? '描述有没保存的修改，请先在右边保存' : null) ??
-      (isWriting ? '正在整理提示词，等它写好' : null);
+      (manual === null && unsaved && !revising ? '描述有没保存的修改，请先在右边保存' : null);
     return {
       ...{ isToWrite, imageCents, writingCents, obstacle },
       cents: imageCents + writingCents,
-      disabled: obstacle !== null || blocked || busy || budget.limitCents === null,
+      disabled: obstacle !== null || isWriting || blocked || busy || budget.limitCents === null,
     };
   }
   const main = plan(false);
@@ -142,16 +143,18 @@ function Loaded({
   async function generate(revise: ImageSubmission['revise']) {
     if (!quote) return;
     const { cents, isToWrite, writingCents } = revise ? revising : main;
-    const agree = await confirmReal(model, {
-      risks: isToWrite
-        ? writer?.cents == null
-          ? '整理提示词的语言模型没有填单价，它的花费另算。'
-          : `其中整理提示词约 ${formatYuan(writingCents)}，用 ${writer.label}。`
-        : '',
-      confirm: `花 ${formatYuan(cents)} 出图`,
+    const agreed = await confirmPay({
+      cents,
+      what: '出图',
+      notes: !isToWrite
+        ? []
+        : [
+            writer?.cents == null
+              ? '整理提示词的语言模型没有填单价，它的花费另算。'
+              : `其中整理提示词约 ${formatYuan(writingCents)}，用 ${writer.label}。`,
+          ],
     });
-    if (!agree) return;
-    agree.remember();
+    if (!agreed) return;
     const body: Omit<ImageSubmission, 'requestId'> = {
       ...{ fingerprint: quote.fingerprint, target, revise, count: Number(count) },
       manual:
@@ -164,6 +167,15 @@ function Loaded({
     const what = `${IMAGE_TARGET_LABELS[target]} ${count} ${unit}，${formatPrice(cents, !isReal)}`;
     isRevision.current = revise !== null;
     await images.submit(body, what);
+  }
+  /** 手工写的英文换掉就找不回来，所以先问。 */
+  async function automatic() {
+    const agreed = await confirm({
+      title: '不用你改过的英文了？',
+      body: '改过的内容会去掉，以后出图用自动整理的。已经出好的图不受影响，“怎么画的”里还能看到当时用的英文。',
+      confirm: '改回自动的',
+    });
+    if (agreed) setEdited(null);
   }
   async function writeOnly() {
     if (!writer) return;
@@ -189,6 +201,9 @@ function Loaded({
         {...{ target, count, scenario, manual, sheet }}
         isPicked={sheetPick !== null}
         isFirst={shown.length === 0}
+        running={jobs.filter((job) => job.kind === 'image' && activityOf([job]) !== null)}
+        isWriting={isWriting}
+        workerRunning={latest.workerRunning}
         onTarget={(value) => {
           setTarget(value);
           setSelected(null);
@@ -196,7 +211,7 @@ function Loaded({
         onCount={setCount}
         onScenario={setScenario}
         onPick={setPicked}
-        onAutomatic={() => setEdited(null)}
+        onAutomatic={() => void automatic()}
         onGenerate={() => void generate(null)}
       />
       <div className="image-rest">
@@ -259,6 +274,7 @@ function Loaded({
             budget.limitCents !== null
           }
           onEdit={setEdited}
+          onAutomatic={() => void automatic()}
           onWrite={() => void writeOnly()}
         />
       </div>

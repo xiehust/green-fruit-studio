@@ -86,6 +86,33 @@ test('看过报价之后，别处又出过图、换了模型，旧的报价不�
   expect((await images.tryGenerate({ fingerprint: seen })).json().error).toBe('quote_changed');
 });
 
+test('报价之后，状态不明的有了结论，旧的报价也不能再用', async () => {
+  const { images } = await newLook();
+  await images.generate();
+  const [job] = (await images.read()).jobs;
+  await transitions.startSubmitting(studio.db, job?.id ?? '');
+  await transitions.markUnknown(studio.db, job?.id ?? '', '断开');
+  await images.generate();
+  const old = (await images.read()).targets[0]?.fingerprint;
+  await me.post(`/api/jobs/${job?.id}/resolve`, { action: 'charged' });
+  expect((await images.tryGenerate({ fingerprint: old })).json().error).toBe('quote_changed');
+});
+
+test('真实的图不照着模拟的图画：全景跳过它，其他角度要先换掉', async () => {
+  const work = await me.newWork();
+  await me.setBudget(work.id, 10_000);
+  const station = await me.newLocation(work.id, '旧站台');
+  const one = imageClient(me, station);
+  await one.generate({}, 'wide');
+  await finish();
+  await one.tryPlace((await one.read()).candidates[0]?.jobId, [{ purpose: 'wide' }]);
+  const two = imageClient(me, await me.newLocation(work.id, '天台'));
+  expect((await two.read()).targets[0]?.basis).toBe('照着“旧站台”的画风');
+  await chooseImages(me);
+  expect((await two.read()).targets[0]?.basis).toBe('照着自带的画风图');
+  expect((await one.read()).targets[1]?.problem).toContain('是模拟的图');
+});
+
 test('同时提交两次，只有一次成功', async () => {
   const { images } = await newLook();
   const fingerprint = (await images.read()).targets[0]?.fingerprint;
@@ -120,7 +147,7 @@ test('提示词里有中文、称呼，或者描述要求像真人，都不提�
     body: { version: 1, saveId: crypto.randomUUID(), appearance: '长得像某某明星' },
   });
   const state = await images.read();
-  expect(state.sourceProblem).toContain('像某某明星');
+  expect(state.sourceProblem).toContain('角色的“关键外貌”里写着“长得像某某明星”');
   expect(state.targets[0]?.problem).toBe(state.sourceProblem);
   expect((await images.tryGenerate()).statusCode).toBe(409);
   await me.post(`/api/looks/${look.id}/disable`);

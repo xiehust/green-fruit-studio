@@ -1,9 +1,9 @@
 export { readBudget, readSpending, readSpendingByShot, readSpendingOfShots } from './budget.ts';
 export {
   type PendingScope,
-  readLastImage,
   readPendingVideos,
   readPendingVideosOf,
+  readSeenImages,
 } from './pending.ts';
 export { readJobs, referenceOf } from './read.ts';
 export {

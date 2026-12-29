@@ -21,8 +21,8 @@ import { recordEvents } from './events.ts';
 import {
   type PendingScope,
   readLastBreakdowns,
-  readLastImage,
   readPendingVideosOf,
+  readSeenImages,
 } from './pending.ts';
 import { attachResult, type ResultFile } from './transitions.ts';
 
@@ -62,8 +62,8 @@ interface ForReference {
 export interface NewImageJob extends JobBase, ForReference {
   kind: 'image';
   target: ImageTarget;
-  /** 提交的人看到的最近一次出图，没有出过为 null。锁住作品之后再核对，免得旧页面又花一次。 */
-  lastJobId: string | null;
+  /** 报价时看过哪些出图任务，见 readSeenImages。锁住作品之后再核对，免得旧页面又花一次。 */
+  seen: readonly string[];
   /** 要等同一次提交的提示词整理好的，是 WaitingImageInput。 */
   input: ImageInput | WaitingImageInput;
 }
@@ -152,9 +152,9 @@ export async function submitJobs(
         throw new SubmissionError('quote_changed', message);
       }
     }
-    for (const job of jobs) {
-      if (job.kind !== 'image') continue;
-      if ((await readLastImage(trx, job)) === job.lastJobId) continue;
+    // 一次提交的图都是为同一个造型或地点出的，看过的也一样。
+    const image = jobs.find((job) => job.kind === 'image');
+    if (image && (await readSeenImages(trx, image)).join() !== image.seen.join()) {
       throw new SubmissionError('quote_changed', '刚刚在别处又出过图，没有提交');
     }
     // 拆剧本只花一毛钱左右，没有预算上限也能提交，否则刚导入就卡住。设了上限就照样检查。

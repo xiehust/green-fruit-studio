@@ -45,6 +45,7 @@ export {
   sheetAsset,
   sheetBase,
   sheetCells,
+  sourceFields,
   sourceProblem,
   styleAsset,
   type WaitingImageInput,

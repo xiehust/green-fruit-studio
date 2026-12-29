@@ -7,7 +7,6 @@ import {
 } from '@green-fruit/shared';
 import { Palette, Wallet, X } from 'lucide-react';
 import { useState } from 'react';
-import { useRealModelConfirm } from '../generate/useRealModelConfirm.ts';
 import { formatPrice, formatYuan } from '../money.ts';
 import { Problem } from '../Problems.tsx';
 import { UnconfirmedNotice } from '../UnconfirmedNotice.tsx';
@@ -16,6 +15,7 @@ import { Segmented, TextField } from '../ui/Field.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { Select } from '../ui/Select.tsx';
 import { useSubmission } from '../useSubmission.ts';
+import { usePayConfirm } from './usePayConfirm.ts';
 import { countsOf, unitOf } from './words.ts';
 
 /** 选“自己写英文”。 */
@@ -48,19 +48,21 @@ export function RecolorForm({
     jobs,
     read,
   );
-  const confirmReal = useRealModelConfirm(workId, budget.limitCents);
+  const confirmPay = usePayConfirm(state, workId);
   if (!recolor) return null;
   const { fingerprint } = recolor;
   const cents = recolor.cents * Number(count);
   const isReal = !model.simulated;
 
   async function generate() {
-    const agree = await confirmReal(model, {
-      risks: '',
-      confirm: `花 ${formatYuan(cents)} 换颜色`,
+    const agreed = await confirmPay({
+      cents,
+      what: '换颜色',
+      risks: candidate.simulated
+        ? ['这一张是模拟的图，换了颜色也只能用来走流程，花钱不值得。']
+        : [],
     });
-    if (!agree) return;
-    agree.remember();
+    if (!agreed) return;
     const body: Omit<RecolorSubmission, 'requestId'> = {
       ...{ fingerprint, jobId: candidate.jobId, count: Number(count) },
       thing: thing.trim(),

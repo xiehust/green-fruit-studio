@@ -10,7 +10,7 @@ import {
 } from '@green-fruit/shared';
 import { z } from 'zod';
 import type { StoredTextRequest } from './breakdown-prompt.ts';
-import { promptProblems } from './image.ts';
+import { promptProblems, sourceFields } from './image.ts';
 import type { NameEntry } from './snapshot.ts';
 import type { TextPrice } from './text-price.ts';
 
@@ -135,7 +135,11 @@ export function writeImagePromptRequest(
     画风描述: style.description,
     不能写进去的称呼: names,
   };
-  const change = current ? describeRevision(current, note) : '';
+  const change = current
+    ? describeRevision(current, note)
+    : note
+      ? `\n\n主人另外的要求，和上面的描述不一致时以它为准：${JSON.stringify(note)}`
+      : '';
   return {
     system: SYSTEMS[kind],
     user: `${JSON.stringify(material, null, 1)}${change}`,
@@ -172,13 +176,18 @@ export interface WrittenImagePrompt {
 export function readImagePrompt(
   kind: ReferenceKind,
   value: unknown,
+  /** 依据的中文各在哪一栏，用来说明要改哪里。 */
+  fields: readonly { where: string; text: string }[] = [],
 ): WrittenImagePrompt | { problem: string } {
   const parsed = (kind === 'look' ? lookSchema : placeSchema).safeParse(value);
   if (!parsed.success) return { problem: '模型的回答不符合格式，可以再试一次' };
   const { realPerson, description, avoid } = parsed.data;
   if (realPerson?.trim()) {
     const quoted = realPerson.trim().slice(0, 50);
-    return { problem: `只能画虚构的人物，请改掉“${quoted}”，直接写长什么样` };
+    const where = fields.find(({ text }) => text.includes(quoted))?.where;
+    return {
+      problem: `只能画虚构的人物，请改掉${where ? `${where}里的` : ''}“${quoted}”，直接写长什么样`,
+    };
   }
   if (!description.trim()) return { problem: '模型没有写出描述，可以再试一次' };
   if (!('figure' in parsed.data)) return { description, avoid, sheet: null };
@@ -192,10 +201,13 @@ export function readImagePrompt(
  * 要求像真人时，当作没有整理好，不拿去出图。
  */
 export function checkImagePrompt(
-  { kind, names }: Pick<ImagePromptInput, 'kind' | 'names'>,
+  { kind, basis, note, names }: Pick<ImagePromptInput, 'kind' | 'basis' | 'note' | 'names'>,
   value: unknown,
 ): WrittenImagePrompt | { problem: string } {
-  const written = readImagePrompt(kind, value);
+  const written = readImagePrompt(kind, value, [
+    ...sourceFields(kind, basis),
+    { where: '“想改哪里”', text: note },
+  ]);
   if ('problem' in written) return written;
   const problems = promptProblems([written.description, written.avoid], names);
   return problems.length > 0

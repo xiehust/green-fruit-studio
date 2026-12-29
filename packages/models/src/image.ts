@@ -5,6 +5,7 @@ import {
   type ImagePurpose,
   type ImageTarget,
   type Protocol,
+  type ReferenceKind,
   type Scenario,
   SHEET_CELLS,
   SHEET_LABELS,
@@ -240,15 +241,30 @@ const HAN = /\p{Script=Han}+/gu;
  * 文字模型认，见 image-prompt.ts。
  */
 const REAL_PERSON_ZH =
-  /(?:像|似|撞脸|参考|照着|模仿|原型是|扮演者)[^。；\n]{0,15}(?:明星|演员|影星|影后|影帝|歌手|艺人|爱豆|网红|名人|真人|主持人|球星|本人)|(?:明星|演员|真人)[^。；\n]{0,6}(?:脸|长相|照片)/;
+  /(?:长得像|酷似|神似|撞脸|[参照模][考着仿照]|原型是|扮演者|(?<![画头雕塑影录图])像|(?<![类相近])似(?!乎))[^，。、；,;\n]{0,12}(?:(?:明星|演员|影星|影后|影帝|歌手|艺人|爱豆|网红|名人|主持人|球星)(?!海报)|真人的?(?:照片|长相|样子|脸)|本人)/;
 const REAL_PERSON_EN =
   /\b(?:look(?:s|ing)?\s+(?:\w+\s+)?like|resembl\w+|likeness of|lookalike|in the style of)\b[^.\n]{0,40}\b(?:celebrity|actor|actress|movie star|film star|pop star|singer|idol|influencer|politician|model)\b|\bcelebrity\b/i;
 
+/** 整理时依据的几段中文，各在哪一栏。提示里写明，主人才知道去哪里改。 */
+export const sourceFields = (
+  kind: ReferenceKind,
+  { appearance, description, style }: ImagePromptBasis,
+): { where: string; text: string }[] => [
+  ...(appearance === null ? [] : [{ where: '角色的“关键外貌”', text: appearance }]),
+  { where: kind === 'look' ? '造型的“外观描述”' : '地点的“描述”', text: description },
+  { where: '作品设置里的“画风描述”', text: style.description },
+];
+
 /** 中文的描述里有没有要求像真人。没有问题时返回 null。 */
-export const sourceProblem = (text: string): string | null =>
-  REAL_PERSON_ZH.test(text)
-    ? `描述里写着“${REAL_PERSON_ZH.exec(text)?.[0]}”。只能画虚构的人物，请改掉这一处，直接写长什么样`
-    : null;
+export function sourceProblem(kind: ReferenceKind, basis: ImagePromptBasis): string | null {
+  for (const { where, text } of sourceFields(kind, basis)) {
+    const found = REAL_PERSON_ZH.exec(text)?.[0];
+    if (found) {
+      return `${where}里写着“${found}”。只能画虚构的人物，请改掉这一处，直接写长什么样`;
+    }
+  }
+  return null;
+}
 
 /** 要发出去的英文有没有问题，能发时返回空数组。 */
 export function promptProblems(texts: readonly string[], names: readonly NameEntry[]): string[] {

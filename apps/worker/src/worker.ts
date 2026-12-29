@@ -4,7 +4,7 @@ import { TextModelError } from '@green-fruit/models';
 import type { JobKind } from '@green-fruit/shared';
 import type pg from 'pg';
 import { splitScript } from './breakdown.ts';
-import { type Context, type JobRow, messageOf } from './context.ts';
+import { type Context, findRemoved, type JobRow, messageOf } from './context.ts';
 import { writeImagePrompt } from './image-prompt.ts';
 import { generateImage, resumeImage } from './images.ts';
 import { backoff } from './results.ts';
@@ -179,6 +179,13 @@ function findDue(
 const isToSubmit = ({ status }: JobRow) => status === 'queued' || status === 'submitting';
 
 async function handle(context: Context, job: JobRow): Promise<void> {
+  if ((job.kind === 'image' || job.kind === 'image_prompt') && job.status === 'queued') {
+    const removed = await findRemoved(context, job);
+    if (removed) {
+      await transitions.fail(context.db, job, removed);
+      return;
+    }
+  }
   if (job.kind === 'breakdown' || job.kind === 'image_prompt') {
     const model = await context.openTextModel(job).catch((error) => {
       if (error instanceof TextModelError) return error;

@@ -461,6 +461,14 @@ test('主人自己改过的英文不会被自动整理盖掉；照着它再改�
   answering();
   await wait(ofKind(await images.generate(), 'image')[0], 'succeeded');
   expect((await images.read()).draft).toMatchObject({ auto: { current: true }, manual: null });
+
+  // 之后又用自己的，再照着自动的那一张改，也不会把自己的换掉。
+  await wait(ofKind(await images.generate({ manual: MANUAL }), 'image')[0], 'succeeded');
+  const automatic = (await images.read()).candidates.find(({ manual }) => !manual);
+  answering();
+  const collar = { jobId: automatic?.jobId, note: '领子立起来' };
+  await wait(ofKind(await images.generate({ revise: collar }), 'image')[0], 'succeeded');
+  expect((await images.read()).draft.manual).toMatchObject(MANUAL);
 });
 
 test('等着提示词的图能单独取消；取消提示词，图也一起结束', async () => {
@@ -557,6 +565,28 @@ test('任务里存着提交时的全部内容，之后改描述、换设置都�
   const input = row.input as ImageInput;
   expect(row).toMatchObject({ provider_id: provider.id, look_id: look.id, image_target: 'sheet' });
   expect(bedrock.calls[0]?.body).toMatchObject({ prompt: input.prompt, seed: input.seed });
+});
+
+test('排队时删掉或停用了，就不再为它花钱', async () => {
+  await chooseImages(me);
+  const { work, look, images } = await newLook();
+  const deleted = await images.generate({ manual: MANUAL, count: 2 });
+  await me.send('DELETE', me.urlOf(look));
+  const station = await me.newLocation(work.id, '旧站台');
+  const disabled = await imageClient(me, station).generate({ manual: MANUAL }, 'wide');
+  await me.post(`${me.urlOf(station)}/disable`);
+  start();
+  for (const [state, words] of [
+    [deleted, '删掉'],
+    [disabled, '停用'],
+  ] as const) {
+    for (const image of ofKind(state, 'image')) {
+      const job = await wait(image, 'failed');
+      expect(job.costState).toBe('released');
+      expect(job.problem).toContain(words);
+    }
+  }
+  expect(bedrock.calls).toHaveLength(0);
 });
 
 test('供应商停用之后，还没有发出去的结束，不花钱', async () => {

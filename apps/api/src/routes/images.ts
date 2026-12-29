@@ -153,7 +153,7 @@ export function imageRoutes(
             note: revise?.note ?? '',
             manual: isManual,
             current:
-              from && last
+              from && last?.description
                 ? {
                     description: last.description,
                     avoid: isManual ? last.avoid : withoutFixedAvoid(recipe.avoid, last.avoid),
@@ -307,7 +307,7 @@ function promptJob(
 
 /** 几张图各是一个任务，只有种子不同。照着某一张改时，第一张用它的种子，尽量只变要改的地方。 */
 function imageJobs(
-  { reference, chosen, lastJobId }: ImageContext,
+  { reference, chosen, seen }: ImageContext,
   { target, count, endpoint }: { target: ImageTarget; count: number; endpoint: ImageEndpoint },
   input: Omit<ImageInput, 'seed'> | Omit<WaitingImageInput, 'seed'>,
   firstSeed?: number,
@@ -319,7 +319,7 @@ function imageJobs(
     providerId: chosen.provider?.id ?? null,
     reference: { kind: reference.kind, id: reference.id },
     target,
-    lastJobId,
+    seen,
     estimatedCents: endpoint.cents,
     input: { ...input, seed: (index === 0 && firstSeed) || randomInt(1, SEED_MAX) },
   }));
