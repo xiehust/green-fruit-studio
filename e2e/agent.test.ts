@@ -1,0 +1,200 @@
+/// <reference lib="dom" />
+import { type Browser, expect, type Page, test } from '@playwright/test';
+import { AgentDoor } from '../apps/cli/src/agent-door.ts';
+import { readResult } from '../test/support/agent.ts';
+import { correctAnswer, MARKED_SCRIPTS } from '../test/support/marked-scripts.ts';
+import { checkAccessibility, THEMES } from './accessibility.ts';
+import { AGENT, AGENT_SOCKET, inStudio } from './studios.ts';
+import { signIn } from './support.ts';
+
+test.use({ ...inStudio(AGENT), viewport: { width: 1680, height: 1000 } });
+// 让它停下，对整套 studio 都有效，所以一条一条来。
+test.describe.configure({ mode: 'serial' });
+
+/** 像 Claude Code 一样连上来，走真的 socket。 */
+function connect(name = 'claude-code') {
+  const door = new AgentDoor(AGENT_SOCKET);
+  return {
+    // biome-ignore lint/suspicious/noExplicitAny: 每个工具回答的内容不同。
+    use: async (tool: string, input: object = {}): Promise<any> => {
+      const said = readResult(await door.call({ name, version: '1.0.0' }, tool, input));
+      expect([said.isError, said.text]).toEqual([false, expect.anything()]);
+      return said.data;
+    },
+    refused: async (tool: string, input: object = {}) => {
+      const said = readResult(await door.call({ name, version: '1.0.0' }, tool, input));
+      expect(said.isError).toBe(true);
+      return said.text;
+    },
+    leave: () => door.close(),
+  };
+}
+const newWork = async (agent: ReturnType<typeof connect>, name: string): Promise<string> =>
+  (await agent.use('save_work', { name, aspectRatio: '9:16', styleType: 'anime' })).workId;
+
+const panel = (page: Page) => page.getByRole('complementary', { name: 'agent 在做什么' });
+const item = (page: Page, text: string) =>
+  panel(page).getByRole('listitem').filter({ hasText: text });
+/** 一两秒内要看得到。 */
+const SOON = { timeout: 5000 };
+
+test('没有连过 agent 的人看不到那一栏；连上来之后出现，做的每一步马上看得到，能改回去', async ({
+  page,
+}) => {
+  await signIn(page);
+  await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /agent 在做什么/ })).toHaveCount(0);
+
+  const agent = connect();
+  const workId = await newWork(agent, '雨夜站台');
+  await page.goto(`/works/${workId}/settings`);
+  await expect(panel(page)).toContainText('Claude Code 已连接');
+  await expect(item(page, '新建了作品“雨夜站台”')).toBeVisible();
+
+  const { characterId, version } = await agent.use('save_character', {
+    workId,
+    name: '阿栀',
+    appearance: '齐肩短发',
+  });
+  await agent.use('save_character', {
+    characterId,
+    version,
+    appearance: '齐肩短发，左眼下有一颗痣',
+    owner_words: '她左眼下有一颗痣',
+  });
+  const edited = item(page, '改了角色“阿栀”');
+  await expect(edited).toBeVisible(SOON);
+  await expect(edited).toContainText('你说“她左眼下有一颗痣”');
+  await expect(edited).toContainText('齐肩短发 → 齐肩短发，左眼下有一颗痣');
+
+  // 去看它改了什么，再改回去。
+  await edited.getByRole('link', { name: '去看' }).click();
+  await expect(page).toHaveURL(new RegExp(`/characters/${characterId}$`));
+  await edited.getByRole('button', { name: '改回去' }).click();
+  await expect(edited).toContainText('admin 已经改回去了', SOON);
+  await page.reload();
+  await expect(page.getByLabel('关键外貌')).toHaveValue('齐肩短发');
+  agent.leave();
+  await expect(panel(page)).toContainText('现在没有连着', SOON);
+});
+
+test('主人之后又改过的，点了改回去只说明原因，内容不动', async ({ page }) => {
+  const agent = connect();
+  const workId = await newWork(agent, '改过的');
+  const { locationId, version } = await agent.use('save_location', { workId, name: '旧站台' });
+  await agent.use('save_location', { locationId, version, description: '雨后' });
+  await page.goto(`/locations/${locationId}`);
+  await page.getByLabel('描述').fill('主人写的');
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(page.getByText('已保存')).toBeVisible();
+  const edited = item(page, '改了地点“旧站台”');
+  await edited.getByRole('button', { name: '改回去' }).click();
+  await expect(edited.getByRole('alert')).toContainText('之后又改过了，没有改回去');
+  await page.reload();
+  await expect(page.getByLabel('描述')).toHaveValue('主人写的');
+  agent.leave();
+});
+
+test('让它停下：它只能看，收到的回答写明不要重试；放开之后接着做', async ({ page }) => {
+  const agent = connect('codex-mcp-client');
+  const workId = await newWork(agent, '停一下');
+  await page.goto(`/works/${workId}`);
+  await panel(page).getByRole('button', { name: '让它停下' }).click();
+  await expect(panel(page)).toContainText('admin 让它停下了');
+  expect(await agent.refused('save_location', { workId, name: '旧站台' })).toContain('不要重试');
+  await expect(item(page, '你让它停下了，没有做')).toBeVisible(SOON);
+  await agent.use('read_work', { workId });
+  await panel(page).getByRole('button', { name: '让它继续' }).click();
+  await expect(panel(page).getByRole('button', { name: '让它停下' })).toBeVisible();
+  await agent.use('save_location', { workId, name: '旧站台' });
+  await expect(item(page, '新建了地点“旧站台”')).toBeVisible(SOON);
+  agent.leave();
+});
+
+test('带主人去看：只弹一条，点了才换页；写到一半时先问', async ({ page }) => {
+  const agent = connect();
+  const workId = await newWork(agent, '去看');
+  await page.goto('/works');
+  await expect(item(page, '新建了作品“去看”')).toBeVisible();
+  const target = { page: 'work', workId };
+  await agent.use('show_owner', { target, message: '请填一下预算上限' });
+  const invite = page.getByRole('region', { name: 'agent 想带你看' });
+  await expect(invite).toContainText('请填一下预算上限', SOON);
+  await expect(page).toHaveURL(/\/works$/);
+  await invite.getByRole('link', { name: '去看' }).click();
+  await expect(page).toHaveURL(new RegExp(`/works/${workId}$`));
+  await expect(invite).toHaveCount(0);
+
+  await page.getByLabel('名称').fill('写到一半');
+  await agent.use('show_owner', { target: { page: 'settings', workId }, message: '看看角色' });
+  await expect(invite).toContainText('看看角色', SOON);
+  await invite.getByRole('link', { name: '去看' }).click();
+  await expect(page.getByRole('alertdialog')).toBeVisible();
+  await page.getByRole('alertdialog').getByRole('button').first().click();
+  await expect(page.getByLabel('名称')).toHaveValue('写到一半');
+  agent.leave();
+});
+
+test('确认剧本能整个改回去，先问一句；那一栏在两种颜色、宽窄窗口下都看得清', async ({
+  page,
+  browser,
+}: {
+  page: Page;
+  browser: Browser;
+}) => {
+  const agent = connect();
+  const workId = await newWork(agent, '确认');
+  const [, script] = Object.entries(MARKED_SCRIPTS)[0] as [string, (typeof MARKED_SCRIPTS)[string]];
+  const text = script.lines.map(({ t }) => t).join('\n');
+  const { episodes } = await agent.use('add_script', { workId, name: '', text });
+  let draft = await agent.use('submit_breakdown', {
+    scriptEpisodeId: episodes[0].scriptEpisodeId,
+    ...correctAnswer(script),
+  });
+  const { breakdownId } = draft;
+  for (;;) {
+    const issue = draft.issues.find((one: { mustFix: boolean }) => one.mustFix);
+    if (!issue) break;
+    draft = await agent.use('edit_breakdown', {
+      breakdownId,
+      version: draft.version,
+      resolve: [{ key: issue.key, option: 1 }],
+    });
+  }
+  const { episodeId } = await agent.use('confirm_breakdown', {
+    breakdownId,
+    version: draft.version,
+    owner_words: '可以，就按这个来',
+  });
+  await page.goto(`/works/${workId}/episodes`);
+  const done = item(page, '确认了剧本，建好第 1 集');
+  await expect(done).toContainText('你说“可以，就按这个来”');
+  for (const color of THEMES) {
+    const button = page.getByRole('button', { name: color === 'light' ? '换成浅色' : '换成深色' });
+    if (await button.isVisible()) await button.click();
+    await checkAccessibility(color)(page, `agent 那一栏，${color}`);
+  }
+
+  await done.getByRole('button', { name: '改回去' }).click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog).toContainText('拆分稿还在');
+  await dialog.getByRole('button', { name: '改回去' }).click();
+  await expect(done).toContainText('已经改回去了', SOON);
+  expect((await page.request.get(`/api/episodes/${episodeId}`)).status()).toBe(404);
+
+  // 窄窗口里浮在上面，收得起来，再打开还在。
+  const narrow = await browser.newPage({
+    ...inStudio(AGENT),
+    viewport: { width: 1280, height: 800 },
+  });
+  await narrow.goto(`${AGENT.url}/works/${workId}/episodes`);
+  const button = narrow.getByRole('button', { name: /agent 在做什么/ });
+  await expect(button).toBeVisible();
+  await expect(panel(narrow)).toHaveCount(0);
+  await button.click();
+  await expect(panel(narrow)).toBeInViewport({ ratio: 1 });
+  await panel(narrow).getByRole('button', { name: '收起这一栏' }).click();
+  await expect(panel(narrow)).toHaveCount(0);
+  await narrow.close();
+  agent.leave();
+});

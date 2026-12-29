@@ -4,7 +4,7 @@ import { delimiter } from 'node:path';
 import { parseEnv } from 'node:util';
 import { z } from 'zod';
 import { readIfExists, replaceFile } from './files.ts';
-import type { Home } from './home.ts';
+import { agentSocketOf, type Home } from './home.ts';
 import { DATABASE, DATABASE_USER } from './postgres.ts';
 import { Problem } from './problem.ts';
 import { ffmpegOf } from './tools.ts';
@@ -134,6 +134,7 @@ export function serviceEnv(
       HOST: '127.0.0.1',
       PORT: String(port),
       SESSION_SECRET: secrets.sessionSecret,
+      AGENT_SOCKET: agentSocketOf(home),
     },
     worker: shared,
   };

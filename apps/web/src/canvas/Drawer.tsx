@@ -12,8 +12,8 @@ import { Badge } from '../ui/Badge.tsx';
 import { Button } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { EmptyState } from '../ui/EmptyState.tsx';
+import { useRemembered } from '../useRemembered.ts';
 import { countActive } from './state.ts';
-import { useRemembered } from './useRemembered.ts';
 
 type DrawerTab = 'preview' | 'tasks';
 

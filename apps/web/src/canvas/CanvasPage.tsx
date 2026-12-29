@@ -40,6 +40,7 @@ import { useAction } from '../useAction.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { useRefreshOnReturn } from '../useRefreshOnReturn.ts';
+import { useRemembered } from '../useRemembered.ts';
 import { Board } from './Board.tsx';
 import { Drawer } from './Drawer.tsx';
 import { type MovePlan, planMove } from './moving.ts';
@@ -48,7 +49,6 @@ import { type FillQuote, useFillPrices } from './prices.ts';
 import { ReferencePeek } from './ReferencePeek.tsx';
 import { ShotProcess } from './ShotProcess.tsx';
 import { findSelection, readTarget, type Selection, type Target } from './state.ts';
-import { useRemembered } from './useRemembered.ts';
 import './canvas.css';
 
 /** 画布：一集的总览，从这里进入任何一个镜头。 */

@@ -7,9 +7,9 @@ import {
 } from '@green-fruit/shared';
 import { Check, Minus, X } from 'lucide-react';
 import { useEffect, useRef } from 'react';
+import { ago } from '../ago.ts';
 import { scrollByPage } from '../ui/movement.ts';
 import { ProgressBar } from '../ui/Progress.tsx';
-import { ago } from './describe.ts';
 
 const STEP_LABELS: Record<TestStep, string> = {
   connect: '连上供应商',

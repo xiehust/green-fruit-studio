@@ -6,6 +6,7 @@ export {
   readAppliedMigrations,
 } from './migrate.ts';
 export type {
+  AgentActivitiesTable,
   Database,
   ProvidersTable,
   TextModelsTable,

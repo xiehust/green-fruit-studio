@@ -24,6 +24,7 @@ export {
 } from './recover.ts';
 export { findUnreferenced, removeIfUnreferenced } from './remove-media.ts';
 export {
+  addAgentBreakdown,
   addRecording,
   confirmHeldJobs,
   type NewBreakdownJob,

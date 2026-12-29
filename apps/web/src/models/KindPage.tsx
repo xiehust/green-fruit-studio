@@ -1,12 +1,13 @@
 import type { ModelSettings, Provider } from '@green-fruit/shared';
 import { Check, CircleHelp, Plus, ShieldCheck, Undo2 } from 'lucide-react';
 import { Link, useParams } from 'react-router';
+import { useNow } from '../ago.ts';
 import { PageBoundary } from '../shell/PageBoundary.tsx';
 import { Badge } from '../ui/Badge.tsx';
 import { ButtonLink } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { Notice } from '../ui/Notice.tsx';
-import { defaultModelId, describeReturn, returnPath, useNow } from './describe.ts';
+import { defaultModelId, describeReturn, returnPath } from './describe.ts';
 import { KIND_LABELS, kindsOf, type ModelKind } from './kinds.ts';
 import { ProviderMark } from './ProviderMark.tsx';
 import { ProviderSection } from './ProviderSection.tsx';

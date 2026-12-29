@@ -1,0 +1,79 @@
+import { z } from 'zod';
+
+/** 主人的原话最多多少字。一两句就够。 */
+export const AGENT_QUOTE_MAX_LENGTH = 300;
+/** 改之前和之后的内容留多少天。过了就不能改回去，记录本身还在。 */
+export const AGENT_UNDO_DAYS = 30;
+
+/** 改了什么，给人看的。新建的没有 before。 */
+export interface ActivityChange {
+  label: string;
+  before: string | null;
+  after: string;
+}
+
+/**
+ * 能不能改回去。
+ * yes：可以试，之后又被改过的，点了会说明；no：这种做法不能改回去；expired：太久了；undone：已经改回去了。
+ */
+export type UndoState = 'yes' | 'no' | 'expired' | 'undone';
+
+/** 网页上的一个地方。“去看”去那里，地址由网页自己拼，agent 不能随便写地址。 */
+export const agentTargetSchema = z.discriminatedUnion('page', [
+  z.strictObject({ page: z.literal('work'), workId: z.uuid() }),
+  z.strictObject({ page: z.literal('script'), workId: z.uuid(), scriptEpisodeId: z.uuid() }),
+  z.strictObject({ page: z.literal('settings'), workId: z.uuid() }),
+  z.strictObject({ page: z.literal('character'), id: z.uuid() }),
+  z.strictObject({ page: z.literal('look'), id: z.uuid() }),
+  z.strictObject({ page: z.literal('location'), id: z.uuid() }),
+  z.strictObject({ page: z.literal('episode'), episodeId: z.uuid(), shotId: z.uuid().optional() }),
+  z.strictObject({ page: z.literal('shot'), shotId: z.uuid() }),
+  z.strictObject({ page: z.literal('jobs'), workId: z.uuid() }),
+]);
+export type AgentTarget = z.infer<typeof agentTargetSchema>;
+
+/** agent 做的一步。 */
+export interface AgentActivity {
+  id: string;
+  /** 是哪一家的，例如“Claude Code”。 */
+  agent: string;
+  workId: string | null;
+  tool: string;
+  /** done：做好了；failed：没有做成，什么都没有改；refused：不让做，例如主人让它停下了。 */
+  status: 'done' | 'failed' | 'refused';
+  summary: string;
+  /** 因为主人的哪句话，没有填就是空的。 */
+  quote: string;
+  /** 去看这一步改的内容。 */
+  target: AgentTarget | null;
+  changes: ActivityChange[];
+  undo: UndoState;
+  undoneBy: string | null;
+  at: string;
+}
+
+/** 右边“agent 在做什么”那一栏的全部内容。 */
+export interface AgentOverview {
+  /** 从来没有连过的人看不到这一栏。 */
+  hasConnected: boolean;
+  /** 现在连着的，例如 ['Claude Code']。 */
+  connected: string[];
+  stopped: { at: string; by: string } | null;
+  /** 新的在前。 */
+  activities: AgentActivity[];
+}
+
+export const agentOverviewQuerySchema = z.strictObject({ workId: z.uuid().optional() });
+
+/** 连上来时收到的第一行，之后这个回答一直开着。 */
+export interface AgentHello {
+  sessionId: string;
+}
+
+const AGENT_NAMES: Record<string, string> = {
+  'claude-code': 'Claude Code',
+  'codex-mcp-client': 'Codex',
+  codex: 'Codex',
+};
+/** 它自己报的名字换成人认得的。不认识的照样显示。 */
+export const agentName = (client: string): string => AGENT_NAMES[client.toLowerCase()] ?? client;

@@ -1,0 +1,86 @@
+import { readdirSync, statSync } from 'node:fs';
+import type { AgentOverview } from '@green-fruit/shared';
+import { vi } from 'vitest';
+import { browserOf, gfsOk, kill, pidsOf } from '../../../test/support/gfs.ts';
+import { test } from '../../../test/support/home-test.ts';
+import { startMcp } from '../../../test/support/mcp.ts';
+import { agentSocketOf } from '../src/home.ts';
+
+vi.setConfig({ testTimeout: 120_000 });
+
+test.concurrent('没有装过、没有在运行时，也列得出工具，并说明怎么办', async ({
+  emptyHome,
+  installedHome,
+  expect,
+}) => {
+  const nothing = await startMcp((await emptyHome()).root);
+  expect(nothing.hello.instructions).toContain('start_studio');
+  const names = (await nothing.tools()).map(({ name }) => name);
+  expect(names).toEqual(expect.arrayContaining(['start_studio', 'studio_status', 'save_work']));
+  const missing = await nothing.use('start_studio');
+  expect([missing.isError, missing.text]).toEqual([true, expect.stringContaining('install.md')]);
+  expect(await nothing.leave()).toBe(0);
+
+  const stopped = await startMcp((await installedHome()).root);
+  const refused = await stopped.use('list_works');
+  expect([refused.isError, refused.text]).toEqual([true, expect.stringContaining('没有在运行')]);
+  expect(await stopped.leave()).toBe(0);
+});
+
+test.concurrent('启动 studio，做事，网页服务中途没了接着做，主人停下之后说明；走了就不算连着', async ({
+  installedHome,
+  expect,
+}) => {
+  const home = await installedHome('有 空格');
+  const agent = await startMcp(home.root);
+  await agent.tools();
+  const started = await agent.use('start_studio');
+  expect(started.text).toMatch(/http:\/\/127\.0\.0\.1:\d+/);
+  // 只有这个用户能连。
+  expect(statSync(home.run).mode & 0o777).toBe(0o700);
+  expect(statSync(agentSocketOf(home)).mode & 0o777).toBe(0o600);
+  // 两边是同一版，不用请它重新读清单。
+  expect(agent.notifications).toEqual([]);
+
+  expect((await agent.use('studio_status')).isError).toBe(false);
+  const work = { name: '雨夜站台', aspectRatio: '9:16', styleType: 'anime' };
+  expect((await agent.use('save_work', work)).isError).toBe(false);
+  const browser = browserOf(home);
+  await browser.signIn();
+  const read = async () => (await browser.send('GET', '/api/agent')).json<AgentOverview>();
+  expect(await read()).toMatchObject({
+    connected: ['Claude Code'],
+    activities: [{ summary: '新建了作品“雨夜站台”' }],
+  });
+
+  // 网页服务突然没了，由管理进程拉起来，它自己再连上。
+  const { api } = pidsOf(home);
+  const calls = Array.from({ length: 6 }, (_, index) =>
+    agent.use('save_work', { ...work, name: `第 ${index} 部` }),
+  );
+  kill(api);
+  const results = await Promise.all(calls);
+  await expect.poll(() => pidsOf(home).api, { timeout: 30_000 }).not.toBe(api);
+  const again = await expect
+    .poll(async () => (await agent.use('list_works')).data, { timeout: 30_000 })
+    .toMatchObject({ total: expect.any(Number) })
+    .then(() => agent.use<{ works: { name: string }[] }>('list_works'));
+  // 说做好了的都在，每一部只有一份。
+  const names = again.data.works.map(({ name }) => name);
+  for (const [index, { isError }] of results.entries()) {
+    const count = names.filter((name) => name === `第 ${index} 部`).length;
+    expect([index, count]).toEqual([index, isError ? expect.toBeOneOf([0, 1]) : 1]);
+  }
+
+  await expect.poll(read).toMatchObject({ connected: ['Claude Code'] });
+  const other = await startMcp(home.root, 'codex-mcp-client');
+  await other.use('studio_status');
+  expect((await read()).connected.toSorted()).toEqual(['Claude Code', 'Codex']);
+  expect(await other.leave()).toBe(0);
+  await expect.poll(async () => (await read()).connected).toEqual(['Claude Code']);
+
+  await gfsOk(home.root, ['stop']);
+  expect((await agent.use('list_works')).text).toContain('没有在运行');
+  expect(await agent.leave()).toBe(0);
+  expect(readdirSync(home.run)).not.toContain('agent.sock');
+});
