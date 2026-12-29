@@ -3,6 +3,7 @@ import type { Database } from '@green-fruit/db';
 import { changesSince, type DetectedChange, toContentChange } from '@green-fruit/models';
 import type { Decision, Freshness, Selection } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
+import { anyOf } from './any-of.ts';
 
 /** 对内容取指纹。内容相同，指纹就相同。 */
 export const fingerprintOf = (content: unknown) =>
@@ -12,6 +13,9 @@ const fingerprintOfChanges = (changes: DetectedChange[]) =>
   fingerprintOf(
     changes.map(({ key, value }) => [key, value]).sort(([a = ''], [b = '']) => (a < b ? -1 : 1)),
   );
+
+/** 绝大多数候选没有改动，不用每次都算。 */
+const NO_CHANGES = fingerprintOfChanges([]);
 
 type Acceptance = Decision & { changes: DetectedChange[] };
 
@@ -25,7 +29,7 @@ export async function readAcceptances(
     .selectFrom('accepted_changes as accepted')
     .innerJoin('users', 'users.id', 'accepted.accepted_by')
     .select(['accepted.job_id', 'accepted.changes', 'accepted.created_at', 'users.username'])
-    .where('accepted.job_id', 'in', jobIds)
+    .where('accepted.job_id', '=', anyOf(jobIds))
     .orderBy('accepted.created_at')
     .execute();
   const byJob = Map.groupBy(rows, (row) => row.job_id);
@@ -52,16 +56,25 @@ export function toFreshness(
   acceptances: Acceptance[] = [],
   settle = (changes: DetectedChange[]) => changes,
 ): Freshness {
+  if (detected.length === 0) {
+    return {
+      changes: [],
+      changesFingerprint: NO_CHANGES,
+      accepted: null,
+      since: null,
+      expired: false,
+    };
+  }
   const changesFingerprint = fingerprintOfChanges(detected);
   const accepted = acceptances.find(
     ({ changes }) => fingerprintOfChanges(settle(changes)) === changesFingerprint,
   );
   const last = acceptances.at(-1);
-  const expired = detected.length > 0 && !accepted;
+  const expired = !accepted;
   return {
     changes: detected.filter(({ within }) => within === undefined).map(toContentChange),
     changesFingerprint,
-    accepted: detected.length > 0 && accepted ? { by: accepted.by, at: accepted.at } : null,
+    accepted: accepted ? { by: accepted.by, at: accepted.at } : null,
     since:
       expired && last
         ? { by: last.by, at: last.at, changes: changesSince(settle(last.changes), detected) }
@@ -87,7 +100,7 @@ export async function readSelections(
       'users.username',
     ])
     .distinctOn(`selection.${column}`)
-    .where(`selection.${column}`, 'in', ids)
+    .where(`selection.${column}`, '=', anyOf(ids))
     .orderBy(`selection.${column}`)
     .orderBy('selection.created_at', 'desc')
     .orderBy('selection.id', 'desc')

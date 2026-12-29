@@ -3,20 +3,19 @@ import { readSpendingOfShots } from '@green-fruit/jobs';
 import {
   ACTIVE_STATUSES,
   ATTENTION_STATUSES,
-  type Candidate,
   type EpisodeProgress,
   type JobStatus,
-  type Selection,
   type ShotProgress,
-  type ShotStage,
 } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
-import { readCandidates } from './candidates.ts';
-import { quoteVideo } from './quotes.ts';
-import { readSegment } from './segments.ts';
+import { readConsistently } from './consistent-read.ts';
+import { readStages, type SegmentStage } from './stages.ts';
 
-/** 一集里每个镜头做到了哪一步，以及一共花了多少。 */
-export async function readEpisodeProgress(
+export const readEpisodeProgress = (db: Kysely<Database>, episodeId: string) =>
+  readConsistently(db, (snapshot) => readEpisodeProgressIn(snapshot, episodeId));
+
+/** 一集里每个镜头做到了哪一步，以及一共花了多少。要在 readConsistently 里调用。 */
+export async function readEpisodeProgressIn(
   db: Kysely<Database>,
   episodeId: string,
 ): Promise<EpisodeProgress> {
@@ -42,22 +41,7 @@ export async function readEpisodeProgress(
 
   // 同一段里的镜头一起生成，进展也相同，每段只算一次。
   const segments = [...new Set(shots.map((shot) => shot.segment_id))];
-  const stages = new Map(
-    await Promise.all(
-      segments.map(async (id) => {
-        const content = await readSegment(db, id);
-        const found = await readCandidates(db, id, content);
-        const shown =
-          found.candidates.find((one) => one.jobId === found.selection?.jobId) ??
-          found.candidates[0];
-        const stage = {
-          ...stageOf(quoteVideo(content), found),
-          videoId: shown?.result.mediaId ?? null,
-        };
-        return [id, stage] as const;
-      }),
-    ),
-  );
+  const stages = await readStages(db, segments);
   return {
     spending,
     budgetLimitCents: work?.budget_limit_cents ?? null,
@@ -68,30 +52,12 @@ export async function readEpisodeProgress(
       const isActive = ({ status }: { status: JobStatus }) => ACTIVE_STATUSES.includes(status);
       return {
         shotId: shot.id,
-        ...(stages.get(shot.segment_id) as Pick<ShotProgress, 'stage' | 'reasons' | 'videoId'>),
+        ...(stages.get(shot.segment_id) as SegmentStage),
         active: jobs.some(isActive),
         attentionJobId: jobs.find((job) => !isActive(job))?.id ?? null,
       };
     }),
   };
-}
-
-/** 选用了的看它有没有过期；还没有选用的，看差哪一步。 */
-function stageOf(
-  { preview, unfilled, unspoken }: ReturnType<typeof quoteVideo>,
-  { candidates, selection }: { candidates: Candidate[]; selection: Selection | null },
-): Pick<ShotProgress, 'stage' | 'reasons'> {
-  const changesOf = (candidate: Candidate | undefined) => [
-    ...new Set(candidate?.changes.map((change) => change.what)),
-  ];
-  const at = (stage: ShotStage, reasons: string[] = []) => ({ stage, reasons });
-  const selected = candidates.find((one) => one.jobId === selection?.jobId);
-  if (selected) return selected.expired ? at('expired', changesOf(selected)) : at('selected');
-  if (candidates.some((one) => !one.expired)) return at('to_select');
-  if (candidates.length > 0) return at('expired', changesOf(candidates[0]));
-  if (unfilled.length > 0) return at('incomplete', unfilled);
-  if (unspoken.length > 0) return at('no_speech', unspoken);
-  return preview.quote ? at('not_generated') : at('incomplete', preview.problems);
 }
 
 async function readUnfinished(db: Kysely<Database>, shots: { id: string; segment_id: string }[]) {

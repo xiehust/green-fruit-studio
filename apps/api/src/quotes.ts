@@ -15,7 +15,11 @@ export interface VideoQuote {
   /** 还缺能用的配音。 */
   unspoken: string[];
   /** 能提交时才有。 */
-  job: { input: Omit<VideoInput, 'scenario'>; shot: Shot; cents: number } | null;
+  job: {
+    input: Omit<VideoInput, 'scenario'>;
+    shot: Pick<Shot, 'id' | 'number'>;
+    cents: number;
+  } | null;
 }
 
 /**
