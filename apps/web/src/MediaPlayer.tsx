@@ -5,7 +5,7 @@ import {
   type ThumbnailWidth,
   thumbnailUrl,
 } from '@green-fruit/shared';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { classes } from './ui/classes.ts';
 
 /** 播放生成的配音或视频。 */
@@ -35,9 +35,14 @@ export function MediaPlayer({
 }
 
 /** 列表里的一小格画面，只给人认，不能播放。没有视频时是空格子。 */
-export const VideoThumb = ({ videoId }: { videoId: string | null | undefined }) => (
-  <Picture id={videoId} width={160} className="thumb" />
-);
+export const VideoThumb = ({
+  videoId,
+  atMs = 0,
+}: {
+  videoId: string | null | undefined;
+  /** 这个镜头在视频里从哪里开始，见 ShotProgress.videoAtMs。 */
+  atMs?: number | undefined;
+}) => <Picture id={videoId} width={160} atMs={atMs} className="thumb" />;
 
 /** 列表里的一小格参考图。 */
 export const ImageThumb = ({ imageId }: { imageId: string | null }) => (
@@ -51,23 +56,41 @@ export const ImageThumb = ({ imageId }: { imageId: string | null }) => (
 export function Picture({
   id,
   width,
+  atMs = 0,
   className,
 }: {
   id: string | null | undefined;
   width: ThumbnailWidth;
+  /** 从视频的哪里取。几个镜头合成一段时，各取自己那一截。 */
+  atMs?: number;
   className?: string;
 }) {
   const [broken, setBroken] = useState<string | null>(null);
-  if (!id || broken === id) return <span className={classes(className, 'blank')} />;
+  const src = id && thumbnailUrl(id, width, atMs);
+  const isBroken = broken !== null && broken === src;
+  // 可能只是断网：网好了，或者回到这个页面时再试一次。
+  useEffect(() => {
+    if (!isBroken) return;
+    const retry = () => {
+      if (document.visibilityState === 'visible') setBroken(null);
+    };
+    window.addEventListener('online', retry);
+    document.addEventListener('visibilitychange', retry);
+    return () => {
+      window.removeEventListener('online', retry);
+      document.removeEventListener('visibilitychange', retry);
+    };
+  }, [isBroken]);
+  if (!src || isBroken) return <span className={classes(className, 'blank')} />;
   return (
     <img
       className={className}
-      src={thumbnailUrl(id, width)}
+      src={src}
       alt=""
       loading="lazy"
       decoding="async"
       draggable={false}
-      onError={() => setBroken(id)}
+      onError={() => setBroken(src)}
     />
   );
 }

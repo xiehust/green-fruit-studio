@@ -1,6 +1,6 @@
 import type { EpisodeCanvas, ShotProgress } from '@green-fruit/shared';
 import { expect, test } from 'vitest';
-import { planMove } from '../src/canvas/moving.ts';
+import { planMove, stepOver } from '../src/canvas/moving.ts';
 import { nextSteps } from '../src/canvas/Overview.tsx';
 import { countScene } from '../src/canvas/state.ts';
 
@@ -33,7 +33,7 @@ test('不能把合成一段的镜头隔开：别的插进来、自己移出去�
   // 1 | 2 3 | 4
   expect(planMove(row('.aa.'), '1', 1)).toEqual({
     kind: 'blocked',
-    reason: '没有移动。镜头 2、3 合成了一段，必须挨着。要这样排，先把它们拆开',
+    reason: '没有移动。镜头 2、3 合成了一段，必须挨着。可以移到这一段的前面或后面',
   });
   expect(planMove(row('.aa.'), '2', 0)).toMatchObject({ kind: 'blocked' });
   expect(planMove(row('.aa.'), '1', 2)).toMatchObject({ kind: 'move', after: '3' });
@@ -46,6 +46,23 @@ test('在段里换先后，已有的视频会过期，要写明', () => {
   expect(plan?.kind === 'move' && plan.question.body).toContain('可能过期');
 });
 
+test('用键盘挪一格时，碰到合成的一段就整段跳过；自己在段里就在段里换', () => {
+  expect(stepOver(row('....'), '2', 1)).toBe(2);
+  expect(stepOver(row('....'), '2', -1)).toBe(0);
+  // 1 | 2 3 | 4
+  expect(stepOver(row('.aa.'), '1', 1)).toBe(2);
+  expect(stepOver(row('.aa.'), '4', -1)).toBe(1);
+  expect(stepOver(row('.aa.'), '2', 1)).toBe(2);
+  // 三个合成一段，也是一次跳过。
+  expect(stepOver(row('.aaa.'), '1', 1)).toBe(3);
+  // 从段里往外挪，哪里都不行，由 planMove 说明。
+  expect(planMove(row('.aa.'), '2', stepOver(row('.aa.'), '2', -1))).toMatchObject({
+    kind: 'blocked',
+  });
+  // 已经在最边上。
+  expect(planMove(row('..'), '1', stepOver(row('..'), '1', -1))).toBeNull();
+});
+
 const progress = (id: string, changes: Partial<ShotProgress>): ShotProgress => ({
   shotId: id,
   stage: 'not_generated',
@@ -54,6 +71,7 @@ const progress = (id: string, changes: Partial<ShotProgress>): ShotProgress => (
   hasSelection: false,
   speech: { lines: 0, ready: 0 },
   videoId: null,
+  videoAtMs: 0,
   active: null,
   attentionJobId: null,
   failure: null,

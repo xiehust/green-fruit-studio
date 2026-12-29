@@ -30,7 +30,7 @@ export function planMove(shots: readonly MovingShot[], id: string, to: number): 
     const numbers = broken[1].map(({ number }) => number).sort((a, b) => a - b);
     return {
       kind: 'blocked',
-      reason: `没有移动。镜头 ${numbers.join('、')} 合成了一段，必须挨着。要这样排，先把它们拆开`,
+      reason: `没有移动。镜头 ${numbers.join('、')} 合成了一段，必须挨着。可以移到这一段的前面或后面`,
     };
   }
 
@@ -49,4 +49,16 @@ export function planMove(shots: readonly MovingShot[], id: string, to: number): 
     },
     done: `镜头 ${shot.number} 已经移到${place}`,
   };
+}
+
+/**
+ * 用键盘往前或往后挪一格，该移到第几个位置。旁边是合成的一段时，一次跳过整段，不会卡在它中间。
+ * 那一边没有地方可去时，返回紧挨着的位置，由 planMove 说明为什么。
+ */
+export function stepOver(shots: readonly MovingShot[], id: string, by: 1 | -1): number {
+  const from = shots.findIndex((shot) => shot.id === id);
+  for (let to = from + by; to >= 0 && to < shots.length; to += by) {
+    if (planMove(shots, id, to)?.kind === 'move') return to;
+  }
+  return from + by;
 }
