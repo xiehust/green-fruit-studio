@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { textSchema } from './text.ts';
+import type { VideoProtocol } from './providers.ts';
+import { saveIdSchema, textSchema, versionSchema } from './text.ts';
 
 /** 生成方式。批量便宜，用供应商闲时的算力，不保证什么时候好。 */
 export const VIDEO_MODES = ['batch', 'realtime'] as const;
@@ -27,6 +28,8 @@ export interface VideoModelOption {
   label: string;
   /** 模拟的不花钱，花费和真实的分开算。 */
   simulated: boolean;
+  /** 用哪种接口的供应商。模拟的为 null。 */
+  protocol: VideoProtocol | null;
   minSeconds: number;
   maxSeconds: number;
   maxImages: number;
@@ -41,3 +44,20 @@ export interface VideoModelOption {
   available: boolean;
   problem: string | null;
 }
+
+/** 整个 studio 默认的视频模型和生成方式。每种接口只有一个供应商，所以模型定了，供应商也就定了。 */
+export interface VideoDefault {
+  videoModel: string;
+  videoMode: VideoMode;
+  version: number;
+  saveId: string;
+}
+export const videoDefaultChangesSchema = z
+  .strictObject({
+    version: versionSchema,
+    saveId: saveIdSchema,
+    videoModel: videoModelSchema.optional(),
+    videoMode: videoModeSchema.optional(),
+  })
+  .refine((input) => Object.keys(input).length > 2, '没有要修改的内容');
+export type VideoDefaultChanges = z.input<typeof videoDefaultChangesSchema>;

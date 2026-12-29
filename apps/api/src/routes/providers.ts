@@ -10,10 +10,10 @@ import {
   newProviderInputSchema,
   newTextModelInputSchema,
   type Provider,
-  PURPOSES,
   type PurposeSettings,
   providerChangesSchema,
   purposeChangesSchema,
+  TEXT_PURPOSES,
   type TextModelSettings,
   textModelChangesSchema,
   type VideoProviderTest,
@@ -304,7 +304,7 @@ export function providerRoutes(
   });
 
   app.patch('/api/purposes/:purpose', adminOnly, async (request): Promise<PurposeSettings> => {
-    const { purpose } = z.object({ purpose: z.enum(PURPOSES) }).parse(request.params);
+    const { purpose } = z.object({ purpose: z.enum(TEXT_PURPOSES) }).parse(request.params);
     const { version, saveId, modelId } = purposeChangesSchema.parse(request.body);
     if (modelId) {
       const model = await db
