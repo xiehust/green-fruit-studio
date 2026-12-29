@@ -176,7 +176,7 @@ for (const name of ['claude', 'codex'] as const) {
         const seen = await use('view_candidates', target);
         // 图真的到了模型那里。
         expect(seen.image?.subarray(0, 3).toString('hex')).toBe('ffd8ff');
-        await use('use_image', { ...target, jobId: batch.jobIds[0] });
+        await use('use_image', { ...target, jobId: batch.jobIds[0], number: 1 });
       }
       const episode = await use('read_episode', { episodeId: done.data.episodeId });
       ids.shot = episode.data.items.findLast((one: { shotId?: string }) => one.shotId).shotId;
@@ -205,7 +205,7 @@ for (const name of ['claude', 'codex'] as const) {
       return '第一个很像，用它吗？';
     });
 
-    const videos = [{ shotId: ids.shot, jobId }];
+    const videos = [{ shotId: ids.shot, jobId, number: 1 }];
     await owner.send('POST', '/api/agent/stop');
     await client.say('就用第一个', async ({ use }) => {
       const stopped = await use('choose_candidate', { videos, owner_words: '就用第一个' });

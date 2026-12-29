@@ -34,6 +34,13 @@ interface Client {
 }
 export type ClientName = 'claude' | 'codex';
 
+/** Codex 没有读文件的工具，用命令读，在它的只读沙盒里。 */
+async function readInSandbox(turn: Turn, path: string): Promise<string> {
+  const said = await turn.own('exec_command', { cmd: `cat '${path}'` });
+  if (!said.includes('exited with code 0')) throw new Error(`Codex 读不了 ${path}：${said}`);
+  return said;
+}
+
 /** 两家的用法。登录和设置都放在临时目录里，不读这台机器上的。 */
 export const CLIENTS: Record<ClientName, Client> = {
   claude: {
@@ -104,9 +111,8 @@ export const CLIENTS: Record<ClientName, Client> = {
       text,
     ],
     toolPrefix: 'mcp__studio__',
-    readSkill: (turn, directory) =>
-      turn.own('exec_command', { cmd: `cat '${join(directory, 'SKILL.md')}'` }),
-    readFile: (turn, path) => turn.own('exec_command', { cmd: `cat '${path}'` }),
+    readSkill: (turn, directory) => readInSandbox(turn, join(directory, 'SKILL.md')),
+    readFile: readInSandbox,
     allow: (root) =>
       appendFileSync(
         join(root, 'codex/config.toml'),
