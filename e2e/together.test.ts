@@ -70,6 +70,28 @@ test('在画布上补齐、改台词，展开的制作过程跟着变；到分�
   await expect(candidates(page).getByRole('button', { name: /^选用候选 1/ })).toBeVisible();
 });
 
+test('用顶栏在画布和分镜之间来回，一直是同一个镜头；写到一半的先问', async ({ page }) => {
+  const story = await openReadyShot(page, { name: '来回带着镜头' });
+  await story.addShot({ action: '第二个动作' });
+  await story.addShot({ action: '第三个动作' });
+  const selected = page.locator('.canvas-shot[aria-pressed="true"]');
+  await page.goto(`/episodes/${story.episodeId}`);
+  await card(page, 3).click();
+  await expect(selected).toHaveAccessibleName(/^镜头 3\b/);
+  await step(page, '分镜');
+  await expect(listedShot(page, 3)).toHaveAttribute('aria-current', 'page');
+  await listedShot(page, 2).click();
+  await expect(page.getByLabel('动作', { exact: true })).toHaveValue('第二个动作');
+  await page.getByLabel('动作', { exact: true }).fill('写到一半');
+  await step(page, '画布');
+  await answer(page, '有未保存的修改', '留在这里');
+  await expect(page.getByLabel('动作', { exact: true })).toHaveValue('写到一半');
+  await save(page);
+  await step(page, '画布');
+  await expect(selected).toHaveAccessibleName(/^镜头 2\b/);
+  await expect(page.getByLabel('动作', { exact: true })).toHaveValue('写到一半');
+});
+
 test('在画布的任务里处理完，展开的制作过程马上跟着变', async ({ page }) => {
   test.slow();
   const story = await openReadyShot(page, { name: '任务里处理' });

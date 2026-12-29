@@ -1,10 +1,12 @@
 import type { EpisodeProgress, ScriptStep, WorkSummary } from '@green-fruit/shared';
 import { Clapperboard, FileText, type LucideIcon, UsersRound, Workflow } from 'lucide-react';
-import { canvasPath, episodeShotsPath, scriptPath } from '../links.ts';
+import { canvasPath, episodeShotsPath, scriptPath, shotPagePath } from '../links.ts';
 
 export interface StepContext {
   workId: string;
   episodeId: string | null;
+  /** 在画布或分镜页正看着的镜头，两边来回时带过去。没有，或者就在要去的那一步时为 null。 */
+  shotId: string | null;
   summary: WorkSummary | null;
   /** 这一集的剧本。手工建的集没有，为 null。 */
   script: ScriptStep | null;
@@ -44,8 +46,8 @@ export const STEPS: readonly Step[] = [
   {
     label: '画布',
     icon: Workflow,
-    to: ({ workId, episodeId }) =>
-      episodeId ? canvasPath(episodeId) : `/works/${workId}/episodes`,
+    to: ({ workId, episodeId, shotId }) =>
+      episodeId ? canvasPath(episodeId, shotId ?? undefined) : `/works/${workId}/episodes`,
     owns: /^\/episodes\/[^/]+\/?$/,
     locked: (context) => needsConfirm(context) ?? (context.episodeId ? null : '这部作品还没有集'),
     mark: () => null,
@@ -75,8 +77,12 @@ export const STEPS: readonly Step[] = [
   {
     label: '分镜',
     icon: Clapperboard,
-    to: ({ workId, episodeId }) =>
-      episodeId ? episodeShotsPath(episodeId) : `/works/${workId}/episodes`,
+    to: ({ workId, episodeId, shotId }) =>
+      shotId
+        ? shotPagePath(shotId)
+        : episodeId
+          ? episodeShotsPath(episodeId)
+          : `/works/${workId}/episodes`,
     owns: /^\/(episodes\/[^/]+\/shots|shots)(\/|$)/,
     locked: needsConfirm,
     mark: ({ progress }) => {

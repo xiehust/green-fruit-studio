@@ -96,6 +96,7 @@ export function ContinueCard({ latest }: { latest: LatestEpisode }) {
               const found = mark({
                 workId: summary.work.id,
                 episodeId: episode.id,
+                shotId: null,
                 summary,
                 script: summary.scripts.find((one) => one.episodeId === episode.id) ?? null,
                 progress,
