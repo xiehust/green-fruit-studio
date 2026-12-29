@@ -10,14 +10,15 @@
 
 ## 结论
 
-**能做，没有发现做不成的地方。最大的未知是 Mac：我们一次都没有在 Mac 上跑过。** 请先照[Mac 检查清单](#mac-检查清单)跑一遍，再正式动手。
+**能做，没有发现做不成的地方。最大的未知是 Mac：我们一次都没有在 Mac 上跑过。** 请先在 Mac 上执行[那一条命令](#在-mac-上检查)，再正式动手。
 
 1. **数据库不用 Docker。** 换成一份普通的 PostgreSQL 18.7 程序，只开 Unix socket，不开端口。studio 的代码不改就能跑，第一次启动 1.6 秒，以后 0.9 秒。现有的数据库和接口测试 519 条过了 518 条，剩下那条测的是清理 Docker 容器。
 2. **agent 经 MCP 和 studio 说话，不靠命令行。** 两家的沙盒默认都连不上本机的 socket 和端口。MCP 服务由 agent 程序自己在沙盒外启动，不用改设置就能连，还能直接把图片交给模型。
 3. **studio 也由 MCP 服务启动。** 会话结束后它还在，也有网络。在沙盒里用命令启动的，命令一结束就被杀掉。
 4. **一个仓库、一份清单，两家都能装和更新。**
 5. **私有的 Node 26 和其他程序都下载到 `~/.green-fruit`**，不动系统里的。Mac 上下载约 190 MB，占约 550 MB；装完断网能启动。
-6. **能防误操作，防不住同一台机器上的恶意程序。** 不在沙盒里的 agent 和主人是同一个系统用户，读得到主人能读的一切。真正的上限是**供应商账户里只充输得起的钱**。
+6. **登录和批准花钱用通行密钥，Mac 上就是按指纹。** 值得做。agent 能打开网页、能点按钮，但按不了指纹；一次性登录码做不到这一点。网址要从 `127.0.0.1` 换成 `localhost`。见[第 7 条](#7-安全)。
+7. **能防误操作，防不住同一台机器上的恶意程序。** 不在沙盒里的 agent 和主人是同一个系统用户，读得到主人能读的一切。真正的上限是**供应商账户里只充输得起的钱**。
 
 ## 推荐的做法
 
@@ -41,8 +42,12 @@ sh install.sh
 继续吗？[y/N] y
 下载完成，校验值全部一致。
 已装进 Claude Code。已装进 Codex。
-请新开一个会话，说“启动漫剧 studio”。
+给 studio 设一个密码（至少 15 个字，平时用不到）：
+正在打开浏览器，请按指纹。以后登录和批准花钱都按指纹。
+好了。请新开一个会话，说“启动漫剧 studio”。
 ```
+
+密码和指纹都在这时设好。这时没有 agent 参与，不会被它抢先。
 
 脚本最后替用户执行两家各自的安装命令，用户也可以自己执行：
 
@@ -55,125 +60,46 @@ codex  plugin marketplace add <所有者>/<发布仓库> && codex  plugin add   
 
 新开一个会话，说“启动漫剧 studio”，或者在 Claude Code 里输入 `/green-fruit:green-fruit-studio`、在 Codex 里输入 `$` 从列表里选。然后：
 
-1. agent 调用 `studio_start`，studio 在后台启动，浏览器自动打开并且已经登录。agent 只得到“已经启动”，看不到登录链接。
+1. agent 调用 `studio_start`，studio 在后台启动，浏览器自动打开。没有登录时按一次指纹，之后保持 30 天。
 2. Claude Code 的手动模式里，每个工具第一次用时问一次，选第 2 项以后不再问。Codex 没有问。
-3. 要花真钱时，agent 只能提交“等你批准”。网页上出现橙色按钮，写着金额，主人点了才提交。
+3. 要花真钱时，agent 只能提交“等你批准”。网页上出现橙色按钮，写着金额，主人**点了再按一次指纹**才提交。镜头多的时候，可以按一次指纹给一笔额度，例如“这一集最多再花 20 元”，额度以内不再问。
 
 ### 各部分怎么选
 
-| 部分 | 选什么 | 为什么不选别的 |
-| --- | --- | --- |
-| 数据库 | zonky 的 PostgreSQL 程序，直接从 Maven 下载 | npm 的 `embedded-postgres` 里是同一份，但 Mac 的包大 80%，而且它的启动代码会在 Node 退出时关掉数据库 |
-| 通道 | MCP，里面走 Unix socket | 命令行在两家沙盒里都要另外放行；端口谁都能连，还要自己造一个密钥 |
-| 命令行 `gfs` | 留着，给人用：启动、停止、登录、备份、更新 | 不当作 agent 的日常通道，原因见[第 3 条](#3-agent-怎样和-studio-说话) |
-| Node | 下载一份私有的，核对校验和 | 让用户自己装容易版本不对；打成单个文件省不下多少 |
-| FFmpeg | 先用已有的，检查带不带 libx264；没有再下载 | 直接打进包里就要承担 GPL 的提供源码义务 |
-| 仓库 | 另建一个小的发布仓库 | 现在的仓库是私有的，朋友读不到；装插件也不该把整个代码库拉下来 |
+| 部分         | 选什么                                      | 为什么不选别的                                                                                       |
+| ------------ | ------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| 数据库       | zonky 的 PostgreSQL 程序，直接从 Maven 下载 | npm 的 `embedded-postgres` 里是同一份，但 Mac 的包大 80%，而且它的启动代码会在 Node 退出时关掉数据库 |
+| 通道         | MCP，里面走 Unix socket                     | 命令行在两家沙盒里都要另外放行；端口谁都能连，还要自己造一个密钥                                     |
+| 登录和批准   | 通行密钥，没有指纹时退回密码                | 一次性登录码是自己造的秘密，也挡不住会操作浏览器的 agent                                             |
+| 命令行 `gfs` | 留着，给人用：启动、停止、登录、备份、更新  | 不当作 agent 的日常通道，原因见[第 3 条](#3-agent-怎样和-studio-说话)                                |
+| Node         | 下载一份私有的，核对校验和                  | 让用户自己装容易版本不对；打成单个文件省不下多少                                                     |
+| FFmpeg       | 先用已有的，检查带不带 libx264；没有再下载  | 直接打进包里就要承担 GPL 的提供源码义务                                                              |
+| 仓库         | 另建一个小的发布仓库                        | 现在的仓库是私有的，朋友读不到；装插件也不该把整个代码库拉下来                                       |
 
 ### 动手时要改的地方
 
 - `postgresConfigFromEnv` 要求密码不为空。只开 socket 时由系统认人，不需要密码。
-- 端口自动选空闲的，`APP_ORIGIN` 跟着变。
+- 网址换成 `http://localhost:端口`，`127.0.0.1` 和 `[::1]` 两个地址**都要监听**，原因见[第 7 条](#7-安全)。端口第一次选好就记住，被占了再换，`APP_ORIGIN` 跟着变。
 - 时区写死 UTC，排序规则写死 `C.UTF-8`，不跟着用户的系统走。
 - 加“agent”这种身份：只能提交模拟任务和“等你批准”的请求，付费的接口一律拒绝。
 - 启动时认出[过期的 `postmaster.pid`](#1-不用-docker-的数据库)。
 - 更新前先停止，再把整个数据库目录复制一份。这份 PostgreSQL 里没有 `pg_dump`。
 
-## Mac 检查清单
+## 在 Mac 上检查
 
-拿自己的 Mac 照着跑，大约下载 400 MB、占 1.5 GB，结束后删掉 `~/gfs-mac` 就干净了。不会用到现有的 Claude 和 Codex 登录，也不碰正在运行的 studio。**最好在 Apple 芯片和 Intel 上各跑一遍。** 只有 Apple 芯片时，可以先执行 `arch -x86_64 zsh`，再把第 1 步的几个值换成 Intel 的，用转译代替；这只能说明程序能跑，不等于真的 Intel 机器。
-
-**1. 准备**，Apple 芯片：
+主人在自己的 Mac 上执行：
 
 ```sh
-sw_vers -productVersion; uname -m; echo ${#HOME}
-A=arm64;  PGA=darwin-arm64v8; FF=arm64/1795207104_9.1
+tar xf gfs-mac-check.tar.gz && sh gfs-mac-check/check.sh
 ```
 
-Intel 改成 `A=x64; PGA=darwin-amd64; FF=amd64/1795212433_9.1`。
+1. 它先写清楚要做什么、下载多少，按 `y` 开始。
+2. 一两分钟后浏览器打开一个网页，在 Safari 和 Chrome 里各按两次指纹。之后不用管。
+3. 做完把 `~/gfs-mac-result.txt` 这一个文件发回来。
 
-应该看到：系统 13.5 以上，`arm64` 或 `x86_64`，家目录长度远小于 70。
+下载约 270 MB；机器上没有合适的 Claude Code 或 Codex 时，各多约 150 MB。下载以外在我们的 Linux 机器上约 4 分钟。不用 `sudo`，不碰现有的登录、设置和正在运行的 studio，最后问要不要删干净。
 
-**2. 下载并核对。**
-
-```sh
-mkdir ~/gfs-mac && cd ~/gfs-mac
-curl -fsSLO https://nodejs.org/dist/v26.15.1/node-v26.15.1-darwin-$A.tar.xz
-curl -fsSL https://nodejs.org/dist/v26.15.1/SHASUMS256.txt | grep "darwin-$A.tar.xz" | shasum -a 256 -c
-M=https://repo1.maven.org/maven2/io/zonky/test/postgres/embedded-postgres-binaries-$PGA/18.7.0
-curl -fsSL $M/embedded-postgres-binaries-$PGA-18.7.0.jar -o pg.jar; shasum -a 256 pg.jar
-for t in ffmpeg ffprobe; do curl -fsSL https://ffmpeg.martin-riedl.de/download/macos/$FF/$t.zip -o $t.zip; done
-shasum -a 256 ff*.zip
-```
-
-应该看到第一行 `OK`，其余和下表一样：
-
-| 文件 | Apple 芯片 | Intel |
-| --- | --- | --- |
-| `pg.jar` | `42b3812af4fd991ba3b06378590069b082a5912c77ee35b54b25800fcfc52af1` | `b30057b89dcf6d9c45b22d1f9acddd1a0c8999193d00e7fad8058b6863c6620b` |
-| `ffmpeg.zip` | `1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1` | `35b3d82cccc2c1d644d49d15f5e57eb913a08ef68f798042c90eecec62c51f1e` |
-| `ffprobe.zip` | `6ef2df5f575042923a28537ab37adf936f28bf3e7b85de23a1447ed447ec1dbd` | `41ca7b7cba7992e33f1da3f1bf54db8ec103a4d387b1bfac3162062e8b1074ad` |
-
-**3. 解开，看系统拦不拦。**
-
-```sh
-tar xf node-*.tar.xz && mv node-v26.15.1-darwin-$A node
-mkdir pg ff && unzip -q pg.jar -d jar && tar xf jar/*.txz -C pg && unzip -q ffmpeg.zip -d ff && unzip -q ffprobe.zip -d ff
-export PATH=$PWD/node/bin:$PWD/ff:$PATH
-xattr -r pg ff node | grep -c quarantine; node -v; pg/bin/postgres --version; ffmpeg -version | head -1
-```
-
-应该看到 `0`、`v26.15.1`、`postgres (PostgreSQL) 18.7`、`ffmpeg version …9.1…`，**没有弹出“无法验证开发者”**。
-
-**4. 单独试数据库。**
-
-```sh
-git clone -q -b prototype/skill-pack git@github.com:xiehust/green-fruit-studio.git src && cd src && npm ci
-node prototype/pg-trial.mjs ../pg ../t1
-```
-
-应该看到：第一次启动到能连几秒之内，`监听的 TCP： 没有`，最后 `没有丢`。
-
-**5. 启动真的 studio。**
-
-```sh
-npm run build && node prototype/launch.mjs start ../h ../pg .
-lsof -nP -iTCP -sTCP:LISTEN | grep "$(cat ../h/run/api.pid)"
-```
-
-应该看到“网页能打开了”和地址，浏览器能打开登录页；第二条只有 `127.0.0.1`，没有 `*`。**关掉这个终端窗口，刷新网页，应该还能打开。** 再合上盖子几分钟，打开后还能用。最后回到 `src` 执行 `node prototype/launch.mjs stop ../h`（要先重新 `export PATH`）。
-
-**6. 跑现有的测试。**
-
-```sh
-EMBEDDED_PG=$PWD/../pg EMBEDDED_TCP=1 npx vitest run packages/db packages/media apps/api packages/models/test/simulated-video.test.ts
-```
-
-应该只有 `leftovers.test.ts` 失败，它要用 Docker。
-
-**7. 试两家的沙盒和 MCP。** 用假的模型服务，不花钱，约 20 秒：
-
-```sh
-node prototype/try-agents.mjs
-```
-
-Mac 上装的是公司内部的 `claude` 时，它会提示没有跑起来。先把公开版装到临时目录，再跑一遍：
-
-```sh
-npm install --prefix ../cc @anthropic-ai/claude-code && export PATH=$PWD/../cc/node_modules/.bin:$PATH
-```
-
-| 看哪里 | 应该看到 | 不是这样时说明什么 |
-| --- | --- | --- |
-| Codex `:read-only`、`:workspace` | socket、端口、公网都是 ✗，读主密钥 ✓ | 如果能连，命令行也能当通道 |
-| Codex `sock` | 只有 Unix socket 变成 ✓。Linux 上仍是 ✗ | 源码是这样写的，等这一步确认 |
-| 在沙盒里启动的后台进程 | 可能“还在”，但“不能联网” | 正因为这样，不能在沙盒里启动 |
-| 两家“MCP 连上 studio”和“图片交给了模型” | 都是 行 | **不行的话，整个通道要重新想** |
-| 两家经 MCP 启动的后台进程 | “还在；能联网” | **不行的话，要改成在终端里启动** |
-
-**8. 重启电脑**，再做一次第 5 步的启动，应该照样能打开。
-
-请把每一步的输出原样发回来。
+**结果里先看三项**，都符合就可以动手：系统让不让运行下载的程序、Codex 和 Claude Code 能不能连上并启动 studio。最好 Apple 芯片和 Intel 各跑一遍。每一步检查什么，见[最后](#附mac-检查做了什么)。
 
 ## 逐条的证据
 
@@ -181,12 +107,12 @@ npm install --prefix ../cc @anthropic-ai/claude-code && export PATH=$PWD/../cc/n
 
 **来源比较。** PostgreSQL 官方没有给 Mac 和 Linux 提供解开就能用的程序包，下面都是第三方编译的。
 
-| 来源 | Linux 最低 glibc | Mac 最低版本 | 下载大小 | 看法 |
-| --- | --- | --- | --- | --- |
-| zonky（Maven）[P1] | 2.27 | 13.0，两种芯片合在一个文件里 | Linux 14–15 MB，Mac 71 MB | **选它。** 每个文件有校验值和签名（签名没有核对） |
-| npm `embedded-postgres` 18.7 [P2] | 同上 | 同上 | Linux 23 MB，Mac 128 MB | 里面的 `postgres` 和 zonky 的逐字节相同 |
-| theseus-rs [P3] | **2.36** | **15.0** | Linux 40 MB，Mac 89–92 MB | 来源最清楚：有构建证明、软件清单、各依赖的许可证，也带 `pg_dump`。但 Ubuntu 22.04、Amazon Linux 2023 和 macOS 14 都用不了。做备选 |
-| EDB [P4] | 没有 | 没有打开看 | Mac 460 MB | 太大，Linux 的地址返回 403 |
+| 来源                              | Linux 最低 glibc | Mac 最低版本                 | 下载大小                  | 看法                                                                                                                              |
+| --------------------------------- | ---------------- | ---------------------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| zonky（Maven）[P1]                | 2.27             | 13.0，两种芯片合在一个文件里 | Linux 14–15 MB，Mac 71 MB | **选它。** 每个文件有校验值和签名（签名没有核对）                                                                                 |
+| npm `embedded-postgres` 18.7 [P2] | 同上             | 同上                         | Linux 23 MB，Mac 128 MB   | 里面的 `postgres` 和 zonky 的逐字节相同                                                                                           |
+| theseus-rs [P3]                   | **2.36**         | **15.0**                     | Linux 40 MB，Mac 89–92 MB | 来源最清楚：有构建证明、软件清单、各依赖的许可证，也带 `pg_dump`。但 Ubuntu 22.04、Amazon Linux 2023 和 macOS 14 都用不了。做备选 |
+| EDB [P4]                          | 没有             | 没有打开看                   | Mac 460 MB                | 太大，Linux 的地址返回 403                                                                                                        |
 
 - npm 的包靠安装脚本补符号链接，而现在的 npm 默认不执行安装脚本。这也是不用它的理由。
 - 包里只有 `initdb`、`pg_ctl`、`postgres`。没有 `psql` 和 `pg_dump`。
@@ -196,11 +122,13 @@ npm install --prefix ../cc @anthropic-ai/claude-code && export PATH=$PWD/../cc/n
 
 **现有的测试。** 10 个迁移全部通过。
 
-| 用什么跑 | 数据库和接口的测试（519 条） | 后台进程的测试 |
-| --- | --- | --- |
-| 现在的 Docker | 519 过 | 231 条过 230。没过的那条是因为开发用的端口被别人占着 |
-| 新的，只开 socket | 515 过 | 231 条过 230 |
-| 新的，改用本机端口加密码 | **518 过** | 只重跑了没过的那个文件和强行结束的，14 条全过 |
+| 用什么跑                 | 数据库和接口的测试（519 条） | 后台进程的测试                                       |
+| ------------------------ | ---------------------------- | ---------------------------------------------------- |
+| 现在的 Docker            | 519 过                       | 231 条过 230。没过的那条是因为开发用的端口被别人占着 |
+| 新的，只开 socket        | 515 过                       | 231 条过 230                                         |
+| 新的，改用本机端口加密码 | **518 过**                   | 只重跑了没过的那个文件和强行结束的，14 条全过        |
+
+后来在新的 `main`（`125dbe5`）上，去掉清理容器的那个文件，再加上媒体和模拟视频，556 条全过。
 
 没过的都和数据库本身无关：一条清理 Docker 容器，其余几条要经过 TCP 转发，或者故意填错密码，改用端口之后就过了。
 
@@ -209,12 +137,12 @@ npm install --prefix ../cc @anthropic-ai/claude-code && export PATH=$PWD/../cc/n
 
 **时间和占用**（机器很忙，负载 90 以上）：
 
-| | 用时 |
-| --- | --- |
-| 建库 | 0.7 秒 |
-| 只有数据库，第一次、以后启动 | 0.14 秒、0.09 秒 |
-| 整套 studio，第一次、以后启动到网页能打开 | 1.6 秒、0.9 秒 |
-| 一边写一边 `kill -9` 主进程，再启动 | 0.16 秒，已经写成功的一条没丢，试了 3 次 |
+|                                           | 用时                                     |
+| ----------------------------------------- | ---------------------------------------- |
+| 建库                                      | 0.7 秒                                   |
+| 只有数据库，第一次、以后启动              | 0.14 秒、0.09 秒                         |
+| 整套 studio，第一次、以后启动到网页能打开 | 1.6 秒、0.9 秒                           |
+| 一边写一边 `kill -9` 主进程，再启动       | 0.16 秒，已经写成功的一条没丢，试了 3 次 |
 
 数据库目录 45 MB，写入多时日志会再占一些。整套运行时占内存约 290 MB。
 
@@ -225,13 +153,13 @@ npm install --prefix ../cc @anthropic-ai/claude-code && export PATH=$PWD/../cc/n
 
 ### 2. 启动的方式
 
-| 在哪里启动 | 结束后还在吗 | 有网络吗 |
-| --- | --- | --- |
-| Codex 沙盒里的命令 | 命令一结束就被杀 | 没有 |
-| Codex 沙盒外的命令 | 会话结束后还在 | 有 |
-| Claude Code，沙盒关着（默认），脱离终端 | 退出后还在，放前台、后台命令里启动都一样 | 有 |
-| Claude Code，沙盒开着 | 命令一结束就被杀 | 没有 |
-| **MCP 服务启动，两家的沙盒都开着** | **还在** | **有** |
+| 在哪里启动                              | 结束后还在吗                             | 有网络吗 |
+| --------------------------------------- | ---------------------------------------- | -------- |
+| Codex 沙盒里的命令                      | 命令一结束就被杀                         | 没有     |
+| Codex 沙盒外的命令                      | 会话结束后还在                           | 有       |
+| Claude Code，沙盒关着（默认），脱离终端 | 退出后还在，放前台、后台命令里启动都一样 | 有       |
+| Claude Code，沙盒开着                   | 命令一结束就被杀                         | 没有     |
+| **MCP 服务启动，两家的沙盒都开着**      | **还在**                                 | **有**   |
 
 - Claude Code 的文档说，后台任务里用 `setsid` 脱离出去的进程，退出时也会一起停掉 [C1]。我们实测没有停。不要依赖这一点，用 MCP 启动。
 - Mac 上没有 `setsid` 命令，要由 Node 的 `detached: true` 来做。
@@ -241,18 +169,22 @@ npm install --prefix ../cc @anthropic-ai/claude-code && export PATH=$PWD/../cc/n
 
 **默认的沙盒里，Unix socket 和端口都连不上。** 两者没有差别：
 
-| | Unix socket | 本机端口 | 公网 | 能写哪里 |
-| --- | --- | --- | --- | --- |
-| Codex 只读 | ✗ | ✗ | ✗ | 哪里都不行 |
-| Codex 可写工作区（默认） | ✗ | ✗ | ✗ | 工作区和 `/tmp` |
-| Claude Code 沙盒关着（默认） | ✓ | ✓ | ✓ | 主人能写的地方 |
-| Claude Code 沙盒开着 | ✗ | ✗ | 先问 | 工作区和它自己的临时目录 |
-| **MCP，两家沙盒都开着** | **✓** | ✓ | ✓ | 不受沙盒限制 |
+|                              | Unix socket | 本机端口 | 公网 | 能写哪里                 |
+| ---------------------------- | ----------- | -------- | ---- | ------------------------ |
+| Codex 只读                   | ✗           | ✗        | ✗    | 哪里都不行               |
+| Codex 可写工作区（默认）     | ✗           | ✗        | ✗    | 工作区和 `/tmp`          |
+| Claude Code 沙盒关着（默认） | ✓           | ✓        | ✓    | 主人能写的地方           |
+| Claude Code 沙盒开着         | ✗           | ✗        | 先问 | 工作区和它自己的临时目录 |
+| **MCP，两家沙盒都开着**      | **✓**       | ✓        | ✓    | 不受沙盒限制             |
 
 **所以选 MCP，里面走 Unix socket。** socket 只有本用户能连，不用自己造密钥。写在插件里的 `.mcp.json`，两家用同一份：
 
 ```json
-{ "mcpServers": { "studio": { "command": "sh", "args": ["-c", "exec \"$HOME/.green-fruit/bin/gfs\" mcp"] } } }
+{
+  "mcpServers": {
+    "studio": { "command": "sh", "args": ["-c", "exec \"$HOME/.green-fruit/bin/gfs\" mcp"] }
+  }
+}
 ```
 
 不要写 `${CLAUDE_PLUGIN_ROOT}`，Codex 不展开它，服务会起不来。
@@ -300,10 +232,10 @@ Claude Code 的命令行办法，都实测过：
 
 **只放行这一个 socket 行不行。** Mac 上两家都行，Linux 上都不行：
 
-| | Mac | Linux |
-| --- | --- | --- |
-| Codex | `[permissions.名字.network.unix_sockets]` 里写上路径【源码】 | 不支持。只有把整个网络打开才连得上 |
-| Claude Code | `sandbox.network.allowUnixSockets`【文档】[C2] | 不支持。只能用 `allowAllUnixSockets` 放行全部 |
+|             | Mac                                                          | Linux                                         |
+| ----------- | ------------------------------------------------------------ | --------------------------------------------- |
+| Codex       | `[permissions.名字.network.unix_sockets]` 里写上路径【源码】 | 不支持。只有把整个网络打开才连得上            |
+| Claude Code | `sandbox.network.allowUnixSockets`【文档】[C2]               | 不支持。只能用 `allowAllUnixSockets` 放行全部 |
 
 **图片。** 给文件路径行。Claude Code 的 `Read` 和 Codex 的 `view_image` 都能打开工作区外面的图；Claude Code 手动模式会问一次。MCP 直接返回图片更好，不用告诉 agent 文件在哪里，两家都实测到图片进了发给模型的内容。
 
@@ -320,12 +252,12 @@ plugins/green-fruit/.mcp.json
 plugins/green-fruit/skills/green-fruit-studio/SKILL.md
 ```
 
-| | Claude Code 2.1.358（公开版） | Codex 0.180.0 |
-| --- | --- | --- |
-| 从 Git 仓库装 | `claude plugin marketplace add`，再 `install` | `codex plugin marketplace add`，再 `add` |
-| 更新 | `claude plugin update green-fruit@green-fruit`，默认不自动更新 | `codex plugin marketplace upgrade` |
-| 从压缩包装 | `claude --plugin-dir 包.zip`【文档】 | 解开后当本地目录添加，目录实测过 |
-| 装到哪里 | 自己的缓存目录，路径里带版本号 | 同左 |
+|               | Claude Code 2.1.358（公开版）                                  | Codex 0.180.0                            |
+| ------------- | -------------------------------------------------------------- | ---------------------------------------- |
+| 从 Git 仓库装 | `claude plugin marketplace add`，再 `install`                  | `codex plugin marketplace add`，再 `add` |
+| 更新          | `claude plugin update green-fruit@green-fruit`，默认不自动更新 | `codex plugin marketplace upgrade`       |
+| 从压缩包装    | `claude --plugin-dir 包.zip`【文档】                           | 解开后当本地目录添加，目录实测过         |
+| 装到哪里      | 自己的缓存目录，路径里带版本号                                 | 同左                                     |
 
 安装、认出 Skill、从 0.0.1 更新到 0.0.2，都用真的 Git 仓库实测过。要注意：
 
@@ -337,13 +269,13 @@ plugins/green-fruit/skills/green-fruit-studio/SKILL.md
 
 ### 5. 装起来要多少东西
 
-| | Mac Apple 芯片 | Mac Intel | Linux arm64 | Linux x64 |
-| --- | --- | --- | --- | --- |
-| Node（只留 `bin/node`，约 145 MB） | 31 MB | 33 MB | 34 MB | 35 MB |
-| PostgreSQL | 71 MB | 71 MB | 14 MB | 15 MB |
-| FFmpeg 和 ffprobe | 57 MB | 68 MB | 55 MB | 65 MB |
-| studio 和依赖（解开 130 MB） | 约 26 MB | 约 26 MB | 26 MB | 约 26 MB |
-| **下载合计** | **约 185 MB** | **约 198 MB** | **约 129 MB** | **约 141 MB** |
+|                                    | Mac Apple 芯片 | Mac Intel     | Linux arm64   | Linux x64     |
+| ---------------------------------- | -------------- | ------------- | ------------- | ------------- |
+| Node（只留 `bin/node`，约 145 MB） | 31 MB          | 33 MB         | 34 MB         | 35 MB         |
+| PostgreSQL                         | 71 MB          | 71 MB         | 14 MB         | 15 MB         |
+| FFmpeg 和 ffprobe                  | 57 MB          | 68 MB         | 55 MB         | 65 MB         |
+| studio 和依赖（解开 130 MB）       | 约 26 MB       | 约 26 MB      | 26 MB         | 约 26 MB      |
+| **下载合计**                       | **约 185 MB**  | **约 198 MB** | **约 129 MB** | **约 141 MB** |
 
 解开后 Mac 约 550 MB，Linux 约 610 MB。机器上已有 FFmpeg 时，Mac 少 134 MB。Mac 的 PostgreSQL 解开有 326 MB，去掉重复文件后是 143 MB。
 
@@ -358,12 +290,12 @@ plugins/green-fruit/skills/green-fruit-studio/SKILL.md
 - **断网**：装完能启动，在只有回环网卡的环境里实测过。真的生成视频当然要联网。
 - **国内网络**：只查了镜像有没有，没有在国内测速。
 
-  | 下载 | 可能慢吗 | 国内镜像 |
-  | --- | --- | --- |
-  | studio、Linux 的 FFmpeg | **会，在 GitHub 上** | 没有，要自己放一份 |
-  | PostgreSQL | 可能 | 阿里云和华为云的 Maven 镜像都有，大小一致。npmmirror 上没有 Mac 的 18.7 |
-  | Node | 可能 | npmmirror 有，大小一致 |
-  | Mac 的 FFmpeg | 可能，服务器在国外 | npmmirror 只有另一家的 6.1 版，能用 Homebrew 的更省事 |
+  | 下载                    | 可能慢吗             | 国内镜像                                                                |
+  | ----------------------- | -------------------- | ----------------------------------------------------------------------- |
+  | studio、Linux 的 FFmpeg | **会，在 GitHub 上** | 没有，要自己放一份                                                      |
+  | PostgreSQL              | 可能                 | 阿里云和华为云的 Maven 镜像都有，大小一致。npmmirror 上没有 Mac 的 18.7 |
+  | Node                    | 可能                 | npmmirror 有，大小一致                                                  |
+  | Mac 的 FFmpeg           | 可能，服务器在国外   | npmmirror 只有另一家的 6.1 版，能用 Homebrew 的更省事                   |
 
   安装脚本按顺序试几个地址，**不管从哪里下载，都核对写在脚本里的校验值**。也要支持从一个现成的压缩包离线安装。
 
@@ -371,16 +303,16 @@ plugins/green-fruit/skills/green-fruit-studio/SKILL.md
 
 这是工程上的整理，不是法律意见。关键的差别是**谁在分发**：安装脚本让用户从官方地址下载时，我们只要写明用了什么、从哪里来；把文件放进我们自己的包或者自己的下载地址，就要承担下面“自己打包”那一列。
 
-| 东西 | 许可证 | 脚本从官方下载 | 自己打包 |
-| --- | --- | --- | --- |
-| FFmpeg（带 libx264） | GPL 3，两家的编译选项都带 `--enable-gpl --enable-version3` | 写明来源和许可证 | 附许可证全文，并在下载处旁边提供**对应的完整源码**，包括 x264 等依赖和编译脚本 [L1]。**不要打包** |
-| libvips 等（在 `sharp` 里） | LGPL 3 | — | **一定会打包。** 写明用到了它，附 LGPL 和 GPL 全文，保留成可以替换的独立文件 [L2]，并写明源码在哪里。npm 包里只有清单，没有许可证原文 |
-| PostgreSQL | PostgreSQL 许可证 | 写明来源 | 附版权声明。zonky 的包里**没有**，要自己补，连同 OpenSSL、ICU、libxml2 等 |
-| Node | MIT，另含很多第三方 | 写明来源 | 附它自带的 `LICENSE` |
-| 运行依赖，138 个包 | MIT 87，Apache 2.0 30，ISC 8，BlueOak 6，BSD 4，LGPL 1，其他 2 | — | 附每个包的许可证，Apache 的还要保留 `NOTICE`。有 10 个包里没有原文，要手工补 |
-| 界面里的依赖 | 主要是 MIT 和 ISC | — | 构建时已经写进 `licenses/scripts.md` |
-| Inter、Noto Sans SC | OFL 1.1 | — | 已经带了许可证全文，不能单独卖字体 |
-| 示例插画 | 自己画的 | — | 没有要求 |
+| 东西                        | 许可证                                                         | 脚本从官方下载   | 自己打包                                                                                                                              |
+| --------------------------- | -------------------------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| FFmpeg（带 libx264）        | GPL 3，两家的编译选项都带 `--enable-gpl --enable-version3`     | 写明来源和许可证 | 附许可证全文，并在下载处旁边提供**对应的完整源码**，包括 x264 等依赖和编译脚本 [L1]。**不要打包**                                     |
+| libvips 等（在 `sharp` 里） | LGPL 3                                                         | —                | **一定会打包。** 写明用到了它，附 LGPL 和 GPL 全文，保留成可以替换的独立文件 [L2]，并写明源码在哪里。npm 包里只有清单，没有许可证原文 |
+| PostgreSQL                  | PostgreSQL 许可证                                              | 写明来源         | 附版权声明。zonky 的包里**没有**，要自己补，连同 OpenSSL、ICU、libxml2 等                                                             |
+| Node                        | MIT，另含很多第三方                                            | 写明来源         | 附它自带的 `LICENSE`                                                                                                                  |
+| 运行依赖，138 个包          | MIT 87，Apache 2.0 30，ISC 8，BlueOak 6，BSD 4，LGPL 1，其他 2 | —                | 附每个包的许可证，Apache 的还要保留 `NOTICE`。有 10 个包里没有原文，要手工补                                                          |
+| 界面里的依赖                | 主要是 MIT 和 ISC                                              | —                | 构建时已经写进 `licenses/scripts.md`                                                                                                  |
+| Inter、Noto Sans SC         | OFL 1.1                                                        | —                | 已经带了许可证全文，不能单独卖字体                                                                                                    |
+| 示例插画                    | 自己画的                                                       | —                | 没有要求                                                                                                                              |
 
 - 我们的程序是另起一个进程调用 FFmpeg，没有链接它，通常不会因此变成 GPL。
 - **studio 自己还没有写许可证。** 没有写就是保留全部权利，朋友在法律上连使用都没有写明。发布前请主人决定，至少写一句“可以自己使用，不能再分发”。
@@ -392,32 +324,89 @@ plugins/green-fruit/skills/green-fruit-studio/SKILL.md
 
 **已经符合的**：网页只监听 `127.0.0.1`，数据库没有端口，由系统的 `peer` 认人，agent 的 socket 只有本用户能连。
 
-**网页怎样免去记密码。** 建议：
+#### 登录和批准：用通行密钥
 
-1. `gfs` 启动 studio 时，生成一个 60 秒内有效、只能用一次的登录码。
-2. 写进只有本人能读的临时网页文件，用系统命令打开它，由它把登录码提交给 studio，换成现在的登录状态。Jupyter 就是这样做的，为的是不让登录码出现在进程列表里 [S1]。
-3. 登录码**不写进输出和日志，也不返回给 agent**，否则 agent 就能用主人的身份登录并批准花钱。
-4. 打不开浏览器时（例如用 SSH），让主人在自己的终端里执行 `gfs login`。
+**建议做。** 要解决的是两件事，一次性登录码只解决前一件：
 
-> **请主人拍板**：一次性登录码仍然是自己造的秘密，和“不要自己造认证”有出入。理由是只在本机用、立刻换成现有的会话、有 Jupyter 的先例。不接受的话，就留着现在的账号密码，把登录有效期放长，让浏览器记住。
+1. 不想记密码，又不要自己造认证。通行密钥（WebAuthn）是现成的标准，浏览器和系统都带着。
+2. **agent 会操作浏览器。** Claude in Chrome 直接用主人已经登录的浏览器【文档】[C3]，所以“在网页上点了批准”不等于主人点的。批准时再按一次指纹，由服务器核对签名，agent 就代替不了。
 
-浏览器的 cookie 不分端口，同一台机器上别的 `127.0.0.1` 网页服务也会收到它。cookie 的名字要带上这一份安装的编号，避免冲突；这一点防不住恶意的本机服务。
+|                            | 一次性登录码               | 通行密钥                                                                                       |
+| -------------------------- | -------------------------- | ---------------------------------------------------------------------------------------------- |
+| 免去记密码                 | 行                         | 行                                                                                             |
+| agent 用主人的浏览器点批准 | **挡不住**                 | 挡得住                                                                                         |
+| 自己造的秘密               | 有                         | 没有                                                                                           |
+| 要做的                     | 一个接口，一个临时网页文件 | 一张表，登记、登录、批准三组接口，设置页里管理密钥，网址换成 `localhost`，端到端测试用虚拟指纹 |
+| 新的依赖                   | 没有                       | `@simplewebauthn/server` 和 `/browser`，MIT                                                    |
+
+多出来的事不少，但都是常规的，没有难点。小试的服务器部分约 200 行。
+
+**怎样做：**
+
+- **第一次**：在终端里安装时设好密码，用密码登录后登记指纹。这样连“登记码”都不用造，也不会被 agent 抢先。以后再加一把，要先用已有的指纹确认。
+- **登录**：按指纹，保持 30 天。登录之后只能看和改内容。
+- **这些事要再按一次指纹**：批准花真钱、给额度、改预算上限、改供应商的密钥和地址、把“状态不明”的任务算作没有扣费、加成员、加或删指纹。
+- **指纹只对这一次、这一项有效。** 把请求编号、金额和报价的指纹写进验证题，用过就作废。
+- 服务器要求“核对过本人”（`requireUserVerification`），只碰一下安全密钥不算。
+
+**实测**，用 Chromium 161 的虚拟指纹，18 项都符合预期：
+
+| 试什么                                            | 结果                                                             |
+| ------------------------------------------------- | ---------------------------------------------------------------- |
+| 在 `http://localhost:端口` 登记，换一个端口再批准 | 行。通行密钥只认 `localhost`，不管端口                           |
+| 用 `http://127.0.0.1:端口`                        | **不行**，浏览器直接拒绝。Firefox 162 也一样                     |
+| 转发之后两边端口不同（用转发程序代替 SSH）        | 服务器没有列出这个端口时拒绝，列出之后行。两边用同一个端口最省事 |
+| agent 在主人登录着的浏览器里点批准，没有人按      | 等到超时，没有批准                                               |
+| agent 用自己的浏览器，自己造一个虚拟指纹          | 没有登记过，签不了；想登记新的，也被拒绝                         |
+| 把签名用到另一个请求，或者再用一次                | 拒绝                                                             |
+| 改网页，跳过核对本人                              | 服务器拒绝                                                       |
+| 同一台电脑上别的本机网页来骗签名                  | 能骗到签名，但来源里的端口不对，服务器拒绝                       |
+| 现在的 studio 只把 `APP_ORIGIN` 换成 `localhost`  | 能用，旧网址的写操作会被拒绝并说明新网址                         |
+
+- **两个地址都要监听。** `localhost` 有 `127.0.0.1` 和 `[::1]` 两个地址。只监听前一个时，别的程序可以占住 `[::1]` 的同一个端口，实测 Chromium 会连到它，网址看起来完全一样，骗到的签名服务器也会认。
+- **每道验证题要分开记。** 小试里一开始只记最新的一道，结果别的网页一打开，主人的就作废了。
+- `gfs.localhost` 这样的网址，在 Linux 的 Chromium 和 Firefox 上能打开。浏览器的 cookie 不分端口，用 `localhost` 时别的本机网页服务也会收到登录用的 cookie；用这样的网址就能分开。等 Mac 上 Safari 的结果再定。
+
+**各种浏览器**【文档】[W1][W2][W3]，没有在 Mac 上试过，检查里有 Safari 和 Chrome：
+
+|               | 能不能按指纹                                               | 存在哪里，换电脑或清数据之后                                                                      |
+| ------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Mac Safari    | 能，macOS 13 起。14.3 以前要在点击之后马上调用             | Apple 密码，跟着 iCloud 走。要打开 iCloud 钥匙串，公司管理的电脑可能不让开                        |
+| Mac Chrome    | 能                                                         | 可以存 Apple 密码或 Google 密码管理工具，都会同步。只存在 Chrome 里的，清除浏览数据时可能一起删掉 |
+| Mac Firefox   | 能，122 起                                                 | Apple 密码                                                                                        |
+| Linux Chrome  | 没有指纹。用 Google 密码管理工具的 PIN、手机扫码或安全密钥 | 前一种会同步                                                                                      |
+| Linux Firefox | 只能用安全密钥。小试里网址能通过，但没有设备，没有登记成功 | 在安全密钥里                                                                                      |
+
+经 SSH 用另一台机器上的 studio 时，指纹在主人眼前的这台电脑上按，不受影响。
+
+**退路：**
+
+- **没有指纹**：没有登记过的人，批准时再输一次密码。这比指纹弱：在 agent 控制的浏览器里输入密码，它可能看得到。设置页要写明。
+- **登记过的人，密码只能登录，不能批准花钱**，否则指纹就白设了。
+- **指纹丢了**（换电脑、清数据）：用密码登录后重新登记，并清空供应商密钥，要重新填。这样就算别人拿到密码，也花不了钱。
+- **密码也忘了**：在自己的终端里执行 `gfs reset-login`，同样清空供应商密钥。
+
+**挡不住的：**
+
+- 系统弹出的指纹框只写着 `localhost`，不写金额。agent 可以先点批准，主人没看清就按了。网页要用大字写金额和内容；按指纹之前先停一下。
+- 1Password 之类的浏览器插件也能存通行密钥，解锁之后可能不用再按指纹【没验证】。登记时认出这几种，提醒主人换成系统自带的。
+- 同一个系统用户下的程序能直接改数据库，见下面。
 
 **agent 的通道**，由服务端判断，不靠提示词：
 
-| 要做到 | 怎么做 |
-| --- | --- |
-| 能提交 | 从 socket 进来的一律是“agent”身份，只列出允许的操作，没列出的都拒绝 |
-| 不能替人批准花钱 | agent 只能建“等你批准”的请求，里面记下报价的指纹。付费提交只接受网页登录的主人，并且照现在的办法重新核对指纹。改预算上限、确认“状态不明”也只能在网页做 |
-| 读不到供应商密钥 | agent 的接口里没有任何和密钥有关的操作；现在的接口也只返回末 4 位 |
+| 要做到           | 怎么做                                                                                                                                                 |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 能提交           | 从 socket 进来的一律是“agent”身份，只列出允许的操作，没列出的都拒绝                                                                                    |
+| 不能替人批准花钱 | agent 只能建“等你批准”的请求，里面记下报价的指纹。付费提交只接受网页上按过指纹的主人，并且照现在的办法重新核对报价。主人给过额度的，在额度以内可以提交 |
+| 读不到供应商密钥 | agent 的接口里没有任何和密钥有关的操作；现在的接口也只返回末 4 位                                                                                      |
 
 **哪些只能防误操作。** 主密钥、数据库和 agent 都属于同一个系统用户：
 
 - 两家的沙盒默认**都读得到** `~/.green-fruit` 里的主密钥，实测过。有主密钥，又能读数据库，就能解出供应商密钥。
-- 不在沙盒里的 agent 可以直接连数据库改内容，或者伪造登录。
+- 不在沙盒里的 agent 可以直接连数据库改内容，或者伪造登录和批准，绕过指纹。
 - 同一台机器上的恶意程序也一样，放进系统钥匙串也只是多一道坎。
 
-所以要写明白：**这套办法防的是 agent 误解了意思，不防它被恶意内容操纵，也不防恶意程序。** 能做的补救，按有用的程度排：
+所以要写明白：**这套办法防的是 agent 误解了意思，和它顺手在网页上点了批准；不防它在沙盒外存心绕过，也不防恶意程序。** 能做的补救，按有用的程度排：
 
 1. **供应商账户里只充输得起的钱。** Sand.ai 是预付费，余额就是真正的上限。
 2. 主密钥单独放在 `~/.green-fruit/secrets/`，请用户挡住它。Claude Code 写进 `~/.claude/settings.json`【文档】：
@@ -443,7 +432,7 @@ plugins/green-fruit/skills/green-fruit-studio/SKILL.md
 
 ## 还没验证的
 
-- **Mac 上的一切**，见检查清单。
+- **Mac 上的一切**，等检查的结果，包括真的指纹。
 - 真的模型会不会主动用这个 Skill、会不会正确地提交“等你批准”。要用真的登录，会用掉一点额度。
 - Claude Code 自动模式对 MCP 工具放不放行。
 - 国内的下载速度。
@@ -455,7 +444,7 @@ plugins/green-fruit/skills/green-fruit-studio/SKILL.md
 
 按会不会让整个方案做不成排序：
 
-1. **Mac 没有验证过。** 朋友多半用 Mac。真正能推翻方案的是两件事：MCP 在 Mac 上连不上 socket，或者系统拦下没有公证的程序。三样程序里都有开发者证书的签名，用 `curl` 下载的通常不会被拦；如果朋友用浏览器下载压缩包就可能被拦。**先跑清单。**
+1. **Mac 没有验证过。** 朋友多半用 Mac。真正能推翻方案的是两件事：MCP 在 Mac 上连不上 socket，或者系统拦下没有公证的程序。三样程序里都有开发者证书的签名，用 `curl` 下载的通常不会被拦；如果朋友用浏览器下载压缩包就可能被拦。**先跑检查。**
 2. **数据库程序靠个人维护的第三方。** zonky 停更时换 theseus-rs，但要提高系统要求。应对：固定版本和校验值，自己存一份。只有本机 socket，安全更新没有那么急。
 3. **主人以为钱和密钥是绝对安全的。** 实际只防误操作。安装时和“关于”里都要写明，并提醒少充值。
 4. **两家的格式和规则变得很快。** Codex 0.176 刚改过 Skill 的显示方式，权限配置还是测试功能。应对：`try-agents.mjs` 这样的检查在每次发布前跑一遍，插件尽量薄。
@@ -471,9 +460,33 @@ plugins/green-fruit/skills/green-fruit-studio/SKILL.md
 - [P4] [EDB 的程序包](https://www.enterprisedb.com/download-postgresql-binaries)
 - [C1] [Claude Code：后台命令](https://code.claude.com/docs/en/interactive-mode)
 - [C2] Claude Code：[沙盒](https://code.claude.com/docs/en/sandboxing)、[沙盒参考](https://code.claude.com/docs/en/sandbox-reference)、[设置](https://code.claude.com/docs/en/settings-reference)、[插件](https://code.claude.com/docs/en/plugins-reference)、[发布](https://code.claude.com/docs/en/plugins/publish)
+- [C3] [Claude in Chrome](https://code.claude.com/docs/en/chrome)：“shares your browser's login state”
 - [X1] Codex：[Skill](https://learn.chatgpt.com/docs/build-skills)、[规则](https://learn.chatgpt.com/docs/agent-configuration/rules)、[权限](https://learn.chatgpt.com/docs/permissions)、[安全](https://learn.chatgpt.com/docs/agent-approvals-security)，源码 [`rust-v0.180.0`](https://github.com/openai/codex/tree/rust-v0.180.0) 的 `sandboxing/src/seatbelt.rs` 和 `network-proxy/README.md`
 - [A1] [Agent Skills 规范](https://agentskills.io/specification)
 - [F1] [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds)，[martin-riedl.de](https://ffmpeg.martin-riedl.de/)
 - [L1] [GPL 3](https://www.gnu.org/licenses/gpl-3.0.html) 第 6 条
 - [L2] [LGPL 3](https://www.gnu.org/licenses/lgpl-3.0.html) 第 4 条
-- [S1] [Jupyter Server：`use_redirect_file`](https://jupyter-server.readthedocs.io/en/latest/other/full-config.html)
+- [W1] [WebAuthn 规范](https://www.w3.org/TR/webauthn-3/)：`http://localhost:8000` 是合法的来源
+- [W2] [各系统和浏览器的支持情况](https://passkeys.dev/device-support/)，[SimpleWebAuthn：浏览器的差别](https://simplewebauthn.dev/docs/advanced/browser-quirks)
+- [W3] [Chrome：通行密钥存在哪里](https://support.google.com/chrome/answer/13168025)
+
+## 附：Mac 检查做了什么
+
+脚本在分支 `prototype/skill-pack` 的 `prototype/mac-check/`。每一步上次符合的就不再做，不符合的写明意味着什么，然后接着做后面的。
+
+| 步骤                            | 检查什么                                                                | 不符合意味着什么                     |
+| ------------------------------- | ----------------------------------------------------------------------- | ------------------------------------ |
+| 按指纹，Safari 和 Chrome 各一次 | 登记一次，换一个端口批准一次                                            | 这个浏览器要退回密码，别的不受影响   |
+| 下载程序                        | PostgreSQL、FFmpeg，对照写死的校验值                                    | 多半是网络问题                       |
+| 系统让不让运行                  | 四个程序都能执行，没有被系统拦下                                        | **大问题**：要换来源或者自己签名     |
+| 准备 studio                     | 按 `package-lock.json` 装依赖，构建网页                                 | 要看报错                             |
+| 数据库                          | 只开 socket，没有端口；一边写一边强行结束，再启动不丢                   | **大问题**：数据库的方案要改         |
+| 启动真的 studio                 | 网页能打开，只监听本机，能正常停止                                      | 要看日志                             |
+| studio 自己的测试               | 数据库、媒体、接口和模拟视频，556 条                                    | 多半是个别地方要照顾 Mac             |
+| Codex、Claude Code              | 用假的模型服务，经 MCP 连上、看图片、启动后台进程；顺便试沙盒里能连什么 | **大问题**：连接或启动的方式要重新想 |
+
+- 先用机器上装好的 Claude Code 和 Codex，在临时的家目录里跑。公司内部的版本、太旧的和没有装的，换成临时下载的公开版。
+- Codex 的 `sock` 那一行：Mac 上应该只有 Unix socket 是 ✓，Linux 上全是 ✗。
+- 关终端、合盖子、重启写成最后可选的三行。
+- 我们在 Linux 上验证过的：用假的 `uname`、`sw_vers` 走过每条分支；用虚拟指纹从零跑通，10 项都符合；Ctrl+C 和关掉终端之后没有留下程序；下载中断、校验值不对、接着上次做都对。`check.sh` 通过了 `shellcheck`，在 bash 3.2（和 Mac 的 `sh` 同一个版本）、dash 和 BusyBox 上都能运行；压缩包用 BSD 的 `tar` 解得开。
+- 没有验证的：Mac 自带的 `shasum`、`ps`、`lsof`、`open`、`caffeinate`，只核对过用到的参数。
