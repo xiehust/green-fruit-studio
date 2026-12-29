@@ -296,6 +296,11 @@ for (const color of ['dark', 'light'] as const) {
       timeout: 60_000,
     });
     await checkAccessibility(page, '一直查不到');
+    await page.getByRole('button', { name: '按扣费记账，不再等' }).click();
+    await answer(page, '可以回来点“接着查”', '记账，不再等');
+    await records(page).getByText('换一个供应商编号接着查').click();
+    await expect(records(page).getByLabel('供应商编号')).toBeVisible();
+    await checkAccessibility(page, '不再等之后');
     await openWorkSettings(page, `检查真实花费 ${color}`);
     await choose(page.getByLabel('默认的视频模型'), 'MAGI-2');
     await checkAccessibility(page, '作品设置');
