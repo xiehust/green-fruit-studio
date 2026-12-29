@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Database } from '@green-fruit/db';
-import type { Breakdown } from '@green-fruit/shared';
+import type { Breakdown, Character } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import { violatesForeignKey } from '../database-errors.ts';
 import { ApiError } from '../errors.ts';
@@ -26,6 +26,7 @@ const LABELS: Record<Creatable, string> = {
  *   来的 beforeSaveId，因为内容就是那一次的，所以前面的几步还能接着改回去。
  * - create：删掉新建的，必须和刚建好时一模一样，也没有别处用到。
  * - create_if_untouched：同上，但已经改过、用过的就留着，不算没做成。
+ * - aliases：去掉加进这个角色的几个别名。别的都不动，所以之后又写过外貌也能去掉。
  * - revert：拆分稿退回到之前的那一版。
  */
 export type UndoStep =
@@ -38,11 +39,17 @@ export type UndoStep =
       beforeSaveId: string;
     }
   | { kind: 'create' | 'create_if_untouched'; what: Creatable; id: string; seen: string }
+  | { kind: 'aliases'; characterId: string; names: string[] }
   | { kind: 'revert'; breakdownId: string; version: number; to: number };
 
 /** 工具写下的办法。新建的东西是什么样，由程序在这一步做完时记下。 */
 export type UndoDraft =
   Exclude<UndoStep, { seen: string }> | Omit<Extract<UndoStep, { seen: string }>, 'seen'>;
+
+const isCreate = (
+  step: UndoDraft,
+): step is Extract<UndoDraft, { kind: 'create' | 'create_if_untouched' }> =>
+  step.kind === 'create' || step.kind === 'create_if_untouched';
 
 export const completeUndo = (
   db: Kysely<Database>,
@@ -50,7 +57,7 @@ export const completeUndo = (
 ): Promise<UndoStep[]> =>
   Promise.all(
     steps.map(async (step): Promise<UndoStep> => {
-      if (step.kind === 'edit' || step.kind === 'revert') return step;
+      if (!isCreate(step)) return step;
       return { ...step, seen: (await describeState(db, step.what, step.id)) ?? '' };
     }),
   );
@@ -61,14 +68,18 @@ const moved = (what: Creatable, reason: string) =>
 
 /** 倒着一步步改回去。在一个事务里调用，有一步不行就全部不改。返回留下没有删的。 */
 export async function applyUndo(
-  { db, call }: { db: Kysely<Database>; call: Call },
+  { db, call, workId }: { db: Kysely<Database>; call: Call; workId: string | null },
   steps: readonly UndoStep[],
 ): Promise<string[]> {
+  await lockUndone(db, workId, steps);
   const kept: string[] = [];
   for (const step of [...steps].reverse()) {
     switch (step.kind) {
       case 'edit':
         await undoEdit(call, step);
+        break;
+      case 'aliases':
+        await removeAliases(call, step);
         break;
       case 'revert': {
         const { breakdownId, to } = step;
@@ -105,6 +116,56 @@ async function undoEdit(call: Call, step: Extract<UndoStep, { kind: 'edit' }>): 
     if (!(error instanceof ApiError) || error.code !== 'not_found') throw error;
     throw moved(step.what, '已经删除了');
   }
+}
+
+/**
+ * 会动到的先全部锁住，再看有没有人在上面加过东西。不锁的话，看过之后、删掉之前别处刚保存好的会一起被删掉。
+ *
+ * 先后和提交任务、改分法、换剧本时一样，不然会互相等：作品、集、场、段、镜头，再是角色、造型、地点。
+ */
+async function lockUndone(
+  db: Kysely<Database>,
+  workId: string | null,
+  steps: readonly UndoStep[],
+): Promise<void> {
+  const lock = async (
+    table: 'works' | 'episodes' | 'scenes' | 'segments' | 'shots' | Editable,
+    column: string,
+    ids: readonly string[],
+  ): Promise<string[]> => {
+    if (ids.length === 0) return [];
+    const { rows } = await sql<{ id: string }>`
+      select id from ${sql.table(table)} where ${sql.ref(column)} = any(${ids}::uuid[])
+        order by id for update`.execute(db);
+    return rows.map(({ id }) => id);
+  };
+  const idsOf = (what: Creatable) =>
+    steps.flatMap((step) => ('what' in step && step.what === what ? step.id : []));
+  await lock('works', 'id', workId ? [workId] : []);
+  const episodes = await lock('episodes', 'id', idsOf('episodes'));
+  const scenes = await lock('scenes', 'episode_id', episodes);
+  await lock('segments', 'scene_id', scenes);
+  await lock('shots', 'scene_id', scenes);
+  const named = steps.flatMap((step) => (step.kind === 'aliases' ? step.characterId : []));
+  const characters = await lock('characters', 'id', [...idsOf('characters'), ...named]);
+  await lock('looks', 'character_id', characters);
+  await lock('looks', 'id', idsOf('looks'));
+  await lock('locations', 'id', idsOf('locations'));
+}
+
+async function removeAliases(
+  call: Call,
+  { characterId, names }: Extract<UndoStep, { kind: 'aliases' }>,
+): Promise<void> {
+  const url = `/api/characters/${characterId}`;
+  const now = await call<Character>('GET', url).catch((error) => {
+    if (error instanceof ApiError && error.code === 'not_found') return null;
+    throw error;
+  });
+  const aliases = now?.aliases.filter((name) => !names.includes(name));
+  // 角色已经删掉，或者别名已经由主人去掉了。
+  if (!now || aliases?.length === now.aliases.length) return;
+  await call('PATCH', url, { version: now.version, saveId: crypto.randomUUID(), aliases });
 }
 
 /** 改了又退回来的，版本不同，内容一样。 */
@@ -239,8 +300,13 @@ async function readState(db: Kysely<Database>, what: Creatable, id: string) {
       // 有过生成记录的不能删，哪怕没有成功：那是主人已经在做的一集。
       const jobs = await db
         .selectFrom('jobs')
-        .innerJoin('shots', 'shots.id', 'jobs.shot_id')
-        .innerJoin('scenes', 'scenes.id', 'shots.scene_id')
+        .leftJoin('shots', 'shots.id', 'jobs.shot_id')
+        .leftJoin('segments', 'segments.id', 'jobs.segment_id')
+        .innerJoin('scenes', (join) =>
+          join.on((eb) =>
+            eb('scenes.id', '=', eb.fn.coalesce('shots.scene_id', 'segments.scene_id')),
+          ),
+        )
         .select('jobs.id')
         .where('scenes.episode_id', '=', id)
         .execute();

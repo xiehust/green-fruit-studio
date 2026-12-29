@@ -3,6 +3,7 @@ import {
   AGENT_QUOTE_MAX_LENGTH,
   type AgentTarget,
   textSchema,
+  toStorable,
 } from '@green-fruit/shared';
 import { z } from 'zod';
 import type { Call } from '../call.ts';
@@ -88,7 +89,7 @@ export function inputOf(tool: Tool): z.ZodObject {
   return tool.input.extend({
     owner_words: tool.needsQuote
       ? quoteText
-          .min(1, '这件事要主人拍板。先问主人，再把他的原话填进 owner_words')
+          .regex(/[\p{L}\p{N}]/u, '这件事要主人拍板。先问主人，再把他的原话填进 owner_words')
           .describe(REQUIRED_QUOTE)
       : quoteText.default('').describe(OPTIONAL_QUOTE),
   });
@@ -118,8 +119,9 @@ export const fromSchema = z
   .default(1)
   .describe('从第几个开始读，接着读时填上次回答里的 next');
 
-/** 太长的截断，只给人看。 */
-export const cut = (text: string, max: number): string => {
+/** 太长的截断，只给人看。数据库存不了的字去掉。 */
+export const cut = (value: string, max: number): string => {
+  const text = toStorable(value);
   const characters = [...text];
   return characters.length > max ? `${characters.slice(0, max).join('')}……` : text;
 };
