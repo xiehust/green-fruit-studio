@@ -78,8 +78,9 @@ export async function choose(control: Locator, option: string | number) {
 
 /** 弹出的确认框：核对问的是什么，再点一个按钮。返回问题的全部文字。 */
 export async function answer(page: Page, question: string, button: string) {
-  const dialog = page.getByRole('alertdialog');
-  await expect(dialog).toContainText(question);
+  // 上一个问题可能还在淡出，只看问这一句的。
+  const dialog = page.getByRole('alertdialog').filter({ hasText: question });
+  await expect(dialog).toBeVisible();
   const text = await dialog.innerText();
   await dialog.getByRole('button', { name: button, exact: true }).click();
   await expect(dialog).toBeHidden();
