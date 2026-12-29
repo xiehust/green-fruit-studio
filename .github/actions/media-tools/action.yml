@@ -1,0 +1,30 @@
+name: 安装 FFmpeg 和浏览器
+description: 混音、模拟视频和音视频检查要用 FFmpeg，端到端测试还要用浏览器。下载过的都放进缓存。
+inputs:
+  browser:
+    description: 填 chromium 时，也安装浏览器和它要的系统库、字体
+    default: ""
+runs:
+  using: composite
+  steps:
+    - id: image
+      shell: bash
+      run: echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
+    # 安装包和系统镜像的版本对应，镜像更新后重新下载。
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/debs
+        key: apt-packages-${{ inputs.browser }}-${{ steps.image.outputs.version }}-${{ hashFiles('package-lock.json') }}
+    - shell: bash
+      run: sudo env "PATH=$PATH" "$GITHUB_ACTION_PATH/install-packages.sh" "$HOME/debs" ${{ inputs.browser }}
+    - if: inputs.browser != ''
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+    - if: inputs.browser != ''
+      shell: bash
+      # 缓存里有就不下载。卡住时中断，再试一次。
+      run: |
+        timeout --kill-after=10 90 npx playwright install ${{ inputs.browser }} ||
+          timeout --kill-after=10 120 npx playwright install ${{ inputs.browser }}
