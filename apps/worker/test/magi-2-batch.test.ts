@@ -783,6 +783,10 @@ test('模拟的 MAGI-2 也有批量，提交超时会自动再交，不花真钱
   await start();
   const done = await wait(await me.submitVideo(shot, 'submit_timeout'), 'succeeded');
   expect(done).toMatchObject({ mode: 'batch', simulated: true, costCents: CENTS });
+  const made = studio.db.selectFrom('media_files').select(['width', 'height']);
+  expect(await made.where('id', '=', done.result?.mediaId ?? '').executeTakeFirstOrThrow()).toEqual(
+    { width: 1080, height: 1920 },
+  );
   expect(messages(done)).toContain('再交一次');
   const requests = await studio.db.selectFrom('simulated_requests').select('id').execute();
   expect(requests).toHaveLength(1);

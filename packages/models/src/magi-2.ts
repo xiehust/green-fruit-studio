@@ -72,7 +72,7 @@ const STYLES: Record<StyleType, string> = {
 };
 
 /** 指南要求写明摄影机由谁操控、怎么走。幅度和速度统一写成小而慢，要更快、更大时写在动作里。 */
-const CAMERA_PHRASES: Record<CameraMove, string> = {
+export const CAMERA_PHRASES: Record<CameraMove, string> = {
   static: '摄影机固定，机位和画面范围都不动',
   push_in: '摄影机小幅度缓慢向前推近',
   pull_out: '摄影机小幅度缓慢向后拉远',
