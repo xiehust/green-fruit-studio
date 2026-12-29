@@ -459,6 +459,48 @@ test('整集预演在下面：点一格就选中那个镜头；播放时选中�
   await expect(drawerTab(page, '整集预演')).toHaveAttribute('aria-pressed', 'false');
 });
 
+test('合成一段的镜头挪不动时，直接去右边拆开；拆开之后就能挪，没保存的先请人保存', async ({
+  page,
+}) => {
+  const { shots, send } = await openCanvas(page, '画布拆开', 2);
+  await send('post', '/api/segments/regroup', {
+    segments: shots.slice(0, 2).map(({ segment }) => segment.id),
+    groups: [shots.slice(0, 2).map(({ id }) => id)],
+  });
+  await page.reload();
+  await card(page, 2).click();
+  await page.getByLabel('动作').fill('还没有保存');
+  await page.getByRole('button', { name: '收起右边一栏' }).click();
+  await card(page, 2).focus();
+  await page.keyboard.press('Alt+ArrowRight');
+  const notice = page.getByRole('alert').filter({ hasText: '没有移动。镜头 1、2 合成了一段' });
+  await expect(notice).toBeInViewport();
+  await notice.getByRole('button', { name: '去拆开镜头 1、2' }).click();
+  await answer(page, '有未保存的修改', '留在这里');
+  await expect(page.getByLabel('动作')).toHaveValue('还没有保存');
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(page.getByRole('button', { name: '保存', exact: true })).toBeDisabled();
+
+  await card(page, 2).focus();
+  await page.keyboard.press('Alt+ArrowRight');
+  await notice.getByRole('button', { name: '去拆开镜头 1、2' }).click();
+  await expect(notice).toHaveCount(0);
+  const box = page.getByRole('region', { name: '和谁一起生成' });
+  await expect(box).toBeInViewport();
+  await expect(box).toBeFocused();
+  await box.getByRole('button', { name: '拆开，每个镜头一段' }).click();
+  await page
+    .getByRole('dialog', { name: '拆开镜头 1、2' })
+    .getByRole('button', { name: '拆开镜头 1、2' })
+    .click();
+  await expect(box).toContainText('这个镜头自己一段');
+  await expect(board(page)).not.toContainText('合成一段生成');
+  await card(page, 2).focus();
+  await page.keyboard.press('Alt+ArrowRight');
+  await answer(page, '把镜头 2 移到镜头 3 后面？', '移动');
+  await expect.poll(() => order(page)).toBe('1 3 2');
+});
+
 test('窗口很矮时用 Tab 走到看不见的定稿，画布会移过去；小图没读到，网好了自己再试', async ({
   page,
 }) => {

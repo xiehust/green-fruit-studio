@@ -31,9 +31,10 @@ test('移动之前说清楚移到哪里、有什么影响；没有动、或者�
 
 test('不能把合成一段的镜头隔开：别的插进来、自己移出去都不行；整段旁边可以', () => {
   // 1 | 2 3 | 4
-  expect(planMove(row('.aa.'), '1', 1)).toEqual({
+  expect(planMove(row('.aa.'), '1', 1)).toMatchObject({
     kind: 'blocked',
-    reason: '没有移动。镜头 2、3 合成了一段，必须挨着。可以移到这一段的前面或后面',
+    reason: '没有移动。镜头 2、3 合成了一段，必须挨着。可以移到这一段的前面或后面，或者先拆开',
+    together: [{ number: 2 }, { number: 3 }],
   });
   expect(planMove(row('.aa.'), '2', 0)).toMatchObject({ kind: 'blocked' });
   expect(planMove(row('.aa.'), '1', 2)).toMatchObject({ kind: 'move', after: '3' });

@@ -5,25 +5,36 @@ import {
   SHOT_SIZE_LABELS,
   seconds,
 } from '@green-fruit/shared';
-import { Clapperboard, MapPin, Maximize2, PanelRightClose, PanelRightOpen } from 'lucide-react';
+import {
+  Clapperboard,
+  MapPin,
+  Maximize2,
+  PanelRightClose,
+  PanelRightOpen,
+  Scissors,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { api, onWrite } from '../api.ts';
 import { BatchDialog } from '../batch/BatchDialog.tsx';
+import { shotsLabel } from '../batch/words.ts';
+import { moveTo } from '../jump.ts';
 import { LoadedView } from '../LoadedView.tsx';
-import { episodeShotsPath } from '../links.ts';
+import { canvasPath, episodeShotsPath } from '../links.ts';
 import { Problem } from '../Problems.tsx';
 import { usePlayingShot } from '../preview/usePreviewPlayer.ts';
 import { RefreshProblem } from '../RefreshProblem.tsx';
+import { SEGMENT_BOX } from '../segment/regroup.ts';
 import { useTitle } from '../shell/Page.tsx';
 import { useEnterWork, usePlace } from '../shell/place.tsx';
 import { ShotTabs } from '../shot/ShotInspector.tsx';
 import { ShotProvider, type ShotTab } from '../shot/ShotProvider.tsx';
-import { ButtonLink, IconButton } from '../ui/Button.tsx';
+import { Button, ButtonLink, IconButton } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { useConfirm } from '../ui/Dialog.tsx';
 import { EmptyState } from '../ui/EmptyState.tsx';
+import { Notice } from '../ui/Notice.tsx';
 import { notify } from '../ui/Toast.tsx';
 import { Tooltip } from '../ui/Tooltip.tsx';
 import { useAction } from '../useAction.ts';
@@ -32,7 +43,7 @@ import { useLoad } from '../useLoad.ts';
 import { useRefreshOnReturn } from '../useRefreshOnReturn.ts';
 import { Board } from './Board.tsx';
 import { Drawer } from './Drawer.tsx';
-import { planMove } from './moving.ts';
+import { type MovePlan, planMove } from './moving.ts';
 import { Overview } from './Overview.tsx';
 import { useFillPrices } from './prices.ts';
 import { ReferencePeek } from './ReferencePeek.tsx';
@@ -87,8 +98,15 @@ function Canvas({ loaded, url }: { loaded: EpisodeCanvas; url: string }) {
   const openFill = useCallback((scope: string) => setFilling(scope), []);
   const navigate = useNavigate();
   const open = useCallback((shotId: string) => void navigate(`/shots/${shotId}`), [navigate]);
-  const { move, problem: moveProblem } = useMove(latest);
+  const { move, problem: moveProblem, blocked, clear } = useMove(latest);
   const [isPanelOpen, setPanelOpen] = useRemembered('canvas-panel', true);
+  /** 去右边的“和谁一起生成”拆开。那里有没保存的内容时，会请人先保存。 */
+  const goSplit = (shotId: string) => {
+    clear();
+    flushSync(() => setPanelOpen(true));
+    if (shotId === selectedShotId) moveTo(document.getElementById(SEGMENT_BOX));
+    void navigate(`${canvasPath(episode.id, shotId)}#${SEGMENT_BOX}`, { replace: true });
+  };
   const isEmpty = episode.scenes.length === 0;
   return (
     <div className={classes('canvas-page', !isPanelOpen && 'wide')}>
@@ -123,6 +141,7 @@ function Canvas({ loaded, url }: { loaded: EpisodeCanvas; url: string }) {
         <div className="canvas-notices">
           <RefreshProblem problem={problem} refresh={refresh} />
           <Problem text={moveProblem} />
+          {blocked && <Blocked plan={blocked} onSplit={goSplit} />}
         </div>
         {!isPanelOpen && (
           <div className="canvas-reopen">
@@ -185,11 +204,11 @@ function useProgress(episodeId: string, loaded: EpisodeProgress): EpisodeProgres
 function useMove({ episode }: EpisodeCanvas) {
   const confirm = useConfirm();
   const { run, problem } = useAction();
-  const [blocked, setBlocked] = useState('');
+  const [blocked, setBlocked] = useState<BlockedPlan | null>(null);
   const move = async (shotId: string, to: number) => {
     const scene = episode.scenes.find(({ shots }) => shots.some(({ id }) => id === shotId));
     const plan = scene && planMove(scene.shots, shotId, to);
-    setBlocked(plan?.kind === 'blocked' ? plan.reason : '');
+    setBlocked(plan?.kind === 'blocked' ? plan : null);
     if (plan?.kind !== 'move') return;
     if (!(await confirm(plan.question))) return;
     await run('移动', async () => {
@@ -197,7 +216,31 @@ function useMove({ episode }: EpisodeCanvas) {
       notify(plan.done);
     });
   };
-  return { move, problem: blocked || problem };
+  return { move, problem, blocked, clear: () => setBlocked(null) };
+}
+type BlockedPlan = Extract<MovePlan, { kind: 'blocked' }>;
+
+/** 合成一段的镜头不能隔开。写明怎么办，可以直接去拆开。 */
+function Blocked({
+  plan: { reason, together },
+  onSplit,
+}: {
+  plan: BlockedPlan;
+  onSplit: (shotId: string) => void;
+}) {
+  const [first] = together;
+  return (
+    <Notice tone="error">
+      <p>{reason}。</p>
+      {first && (
+        <div className="actions">
+          <Button size="small" icon={Scissors} onClick={() => onSplit(first.id)}>
+            去拆开{shotsLabel(together)}
+          </Button>
+        </div>
+      )}
+    </Notice>
+  );
 }
 
 /** 打开了哪一处的报价框：整集，或者一场的编号。 */
