@@ -154,7 +154,7 @@ test('用 Bedrock 出三视图：发的是底图和看到的提示词，用图�
     prompt: call?.body.prompt,
     avoid: 'belt',
     basis: '底图：女，长外套，长发',
-    modelLabel: 'Stability Control Structure',
+    modelLabel: 'Stability 图片服务（Control Structure）',
   });
   expect((await me.read(look)).images).toEqual([]);
 });

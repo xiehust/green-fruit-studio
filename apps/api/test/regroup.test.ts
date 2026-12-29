@@ -1,4 +1,11 @@
-import type { BatchQuote, Regrouped, RegroupPreview, Shot, ShotJobs } from '@green-fruit/shared';
+import type {
+  BatchQuote,
+  EpisodeProgress,
+  Regrouped,
+  RegroupPreview,
+  Shot,
+  ShotJobs,
+} from '@green-fruit/shared';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { overlap, slowly } from '../../../test/support/overlap.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
@@ -514,4 +521,27 @@ test('随便合、随便拆很多次：每个镜头总在一段里，候选一�
   );
   expect(new Set(kept)).toEqual(jobIds);
   expect(jobIds.size).toBeGreaterThan(5);
+});
+
+test('台词在同一段的另一个镜头里：正在配音时，两个镜头都算正在做', async () => {
+  const { shots, episode } = await newShots([5, 5], ['你来了。']);
+  await regroup(shots, [2]);
+  const read = async () => {
+    const response = await me.send('GET', `/api/episodes/${episode.id}/progress`);
+    return response.json<EpisodeProgress>().shots.map(({ stage, active }) => [stage, active]);
+  };
+  expect(await read()).toEqual([
+    ['no_speech', null],
+    ['no_speech', null],
+  ]);
+  await me.speak(shots[0]?.id ?? '');
+  expect(await read()).toEqual([
+    ['no_speech', 'busy'],
+    ['no_speech', 'busy'],
+  ]);
+  await completeJobs(studio);
+  expect(await read()).toEqual([
+    ['not_generated', null],
+    ['not_generated', null],
+  ]);
 });

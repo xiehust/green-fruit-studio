@@ -13,38 +13,10 @@ export function PreviewDetails({
   shotId?: string | undefined;
 }) {
   const { request, modelLabel, problems, notes, links, replacements, estimated } = preview;
-  /** 要去别处处理的，后面带上去那里的入口。 */
-  const withLink = (text: string) => {
-    const link = links.find((one) => one.text === text);
-    if (!link) return text;
-    return (
-      <>
-        {text}{' '}
-        {link.kind === 'speech' && (shotId === undefined || link.id === shotId) ? (
-          <JumpButton to="speech">去看配音</JumpButton>
-        ) : link.kind === 'speech' ? (
-          <Link to={`/shots/${link.id}#speech`}>去那个镜头看配音</Link>
-        ) : (
-          <Link to={`/${link.kind === 'look' ? 'looks' : 'locations'}/${link.id}`}>
-            {link.kind === 'look' ? '去看造型' : '去看地点'}
-          </Link>
-        )}
-      </>
-    );
-  };
   return (
     <>
       {problems.length > 0 ? (
-        <Notice tone="warning">
-          <p>
-            <strong>还不能生成视频：</strong>
-          </p>
-          <ul>
-            {problems.map((problem) => (
-              <li key={problem}>{withLink(problem)}</li>
-            ))}
-          </ul>
-        </Notice>
+        <ProblemList problems={problems} links={links} shotId={shotId} />
       ) : (
         <Notice tone="success">
           <p>内容齐全，提示词检查通过。</p>
@@ -54,7 +26,9 @@ export function PreviewDetails({
         <Notice tone="info">
           <ul className="notes">
             {notes.map((note) => (
-              <li key={note}>{withLink(note)}</li>
+              <li key={note}>
+                <WithLink text={note} links={links} shotId={shotId} />
+              </li>
             ))}
           </ul>
         </Notice>
@@ -62,6 +36,62 @@ export function PreviewDetails({
       {replacements.length > 0 && <Replacements replacements={replacements} />}
       {estimated && <p className="muted">还没有配音的台词，时间按每秒约 4.5 个字估计。</p>}
       {request && <RequestDetails request={request} modelLabel={modelLabel} />}
+    </>
+  );
+}
+
+type Links = SegmentPreview['links'];
+
+/** 还不能生成视频的原因，逐条列出。 */
+export function ProblemList({
+  problems,
+  links,
+  shotId,
+}: {
+  problems: readonly string[];
+  links: Links;
+  shotId?: string | undefined;
+}) {
+  return (
+    <Notice tone="warning">
+      <p>
+        <strong>还不能生成视频：</strong>
+      </p>
+      <ul>
+        {problems.map((problem) => (
+          <li key={problem}>
+            <WithLink text={problem} links={links} shotId={shotId} />
+          </li>
+        ))}
+      </ul>
+    </Notice>
+  );
+}
+
+/** 要去别处处理的，后面带上去那里的入口。 */
+function WithLink({
+  text,
+  links,
+  shotId,
+}: {
+  text: string;
+  links: Links;
+  shotId?: string | undefined;
+}) {
+  const link = links.find((one) => one.text === text);
+  if (!link) return text;
+  return (
+    <>
+      {text}{' '}
+      {link.kind === 'speech' && (shotId === undefined || link.id === shotId) ? (
+        <JumpButton to="speech">去看配音</JumpButton>
+      ) : link.kind === 'speech' ? (
+        <Link to={`/shots/${link.id}#speech`}>去那个镜头看配音</Link>
+      ) : (
+        <Link to={`/${link.kind === 'look' ? 'looks' : 'locations'}/${link.id}`}>
+          {link.kind === 'look' ? '去看造型' : '去看地点'}
+        </Link>
+      )}
     </>
   );
 }

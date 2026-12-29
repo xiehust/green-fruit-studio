@@ -65,6 +65,8 @@ const NOT_RUN = new Set([
 const MAY_BE_FORMAT = new Set([400, 404, 415, 422, 501]);
 /** 有的网关用 404 表示后面没有哪个模型支持这种格式，而不是没有这个模型。 */
 const FORMAT_FIELD = /response_format|output_config|json_schema|structured output/i;
+/** 账号的付款方式不行，订阅不了这个模型。状态码和没有权限的一样。 */
+const PAYMENT = /INVALID_PAYMENT_INSTRUMENT|valid payment instrument/i;
 const OUTPUT_LIMIT = /max_(completion_)?tokens|maximum tokens|maxTokens/i;
 
 export interface ReportedContext {
@@ -104,6 +106,7 @@ export function explainReported(
       wording?.modelNotFound ?? (isBedrock ? HINTS.bedrockModelNotFound : HINTS.modelNotFound);
     return { code: 'model_not_found', hint };
   }
+  if (isBedrock && PAYMENT.test(text)) return { code: 'rejected', hint: HINTS.awsPayment };
   if (status === 401 || status === 403 || is(AUTH_CODES)) {
     return {
       code: 'unauthorized',
@@ -208,6 +211,8 @@ export const HINTS = {
   awsMissing: `服务器上没有可用的 AWS 身份，没有发出请求。${AWS_CHECK}。没有身份的话，给服务器绑定一个 IAM 角色，或改用 Bedrock API 密钥`,
   awsInvalid: `服务器的 AWS 身份不对或已经过期。${AWS_CHECK}，更新之后再试`,
   awsDenied: `服务器的 AWS 身份没有权限用这个模型。请在 AWS 的 IAM 控制台给它加上 bedrock:InvokeModelWithResponseStream 权限，范围要包括这个模型和它的推理配置，并确认账号能用这个模型。${AWS_CHECK}`,
+  awsPayment:
+    'AWS 账号的付款方式有问题，用不了这个模型，这次没有执行。请到 AWS 的账单页面（Billing）检查付款方式，改好之后过几分钟再试',
   modelNotFound:
     '没有这个模型，或账号还没有开通它。请照供应商的文档核对模型名；模型名没问题的话，再检查接口地址有没有少写一段，例如 /v1',
   bedrockModelNotFound:

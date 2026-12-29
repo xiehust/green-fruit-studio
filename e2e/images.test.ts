@@ -8,6 +8,7 @@ import {
   approveButton,
   choose,
   clickPaid,
+  comeBack,
   createItem,
   createLook,
   dropNextRequest,
@@ -104,6 +105,8 @@ test('模拟的：点一次就出三视图，整套放进图位，只换一格�
   // 换上自己的图之后，再换掉就找不回来了，先问。用键盘，焦点还在原处。
   await uploadImage(page, '更换正面');
   await expect(slot(page, '正面')).not.toHaveAttribute('src', front ?? '');
+  // 图先换上，按钮要等候选也重新读完才能点。还不能点时焦点移不过去，回车会按到原来那一个。
+  await expect(button(page, '放进图位')).toBeEnabled();
   await button(page, '放进图位').focus();
   await page.keyboard.press('Enter');
   await answer(page, '换掉现在的正面？', '换掉');
@@ -221,7 +224,7 @@ test.describe('从还没有选图片模型开始', () => {
     await answer(page, '会真的花钱', '花 1.12 元 出图');
     await expect(thumb(page, 2)).toBeVisible(SLOW);
     await results(page).getByText('怎么画的').click();
-    await expect(results(page)).toContainText('Stability Control Structure');
+    await expect(results(page)).toContainText('Stability 图片服务（Control Structure）');
     await button(page, '换颜色').click();
     const recolor = page.getByRole('region', { name: '换颜色' });
     await choose(recolor.getByLabel('给什么换', { exact: true }), '头发');
@@ -311,6 +314,34 @@ test.describe('用真实的模型', () => {
     await clickPaid(button(page, PAY));
     return answer(page, question, `${word} ${label} 出图`);
   }
+
+  test('描述写了还没保存：说先保存，不说先写', async ({ page }) => {
+    await openLook(page, '还没保存');
+    await openStep(page, '设定');
+    await createItem(page, '新建地点', '空地方', '');
+    await expect(bar(page)).toContainText('先写描述');
+    await page.getByLabel(/^描述/).fill('雨后的站台');
+    await expect(bar(page)).toContainText('描述有没保存的修改，请先在右边保存');
+    await expect(bar(page)).not.toContainText('先写描述');
+  });
+
+  test('预算在别的窗口设好了，切回来就能出图，不用再填', async ({ page }) => {
+    await signIn(page);
+    await createLook(page, '别处设预算');
+    const pay = bar(page).getByRole('button', { name: /出 \d 套/ });
+    await expect(bar(page).getByRole('region', { name: '设置预算上限' })).toBeVisible();
+    await expect(pay).toBeDisabled();
+    const id = new URL(page.url()).pathname;
+    const { work } = await (await page.request.get(`/api${id}`)).json();
+    const { version } = await (await page.request.get(`/api/works/${work.id}`)).json();
+    await page.request.patch(`/api/works/${work.id}`, {
+      headers: { origin: new URL(page.url()).origin },
+      data: { version, saveId: crypto.randomUUID(), budgetLimitCents: 10_000 },
+    });
+    await comeBack(page);
+    await expect(bar(page).getByRole('region', { name: '设置预算上限' })).toHaveCount(0);
+    await expect(pay).toBeEnabled();
+  });
 
   test('点一次就整理好英文再出图，一次确认；用中文说想改哪里，再出；换颜色', async ({ page }) => {
     test.slow();
