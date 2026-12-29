@@ -1,5 +1,5 @@
-import type { Kysely } from 'kysely';
-import { type Migration, Migrator } from 'kysely/migration';
+import { type Kysely, sql } from 'kysely';
+import { DEFAULT_MIGRATION_TABLE, type Migration, Migrator } from 'kysely/migration';
 import * as accountsAndWorks from './migrations/0001_accounts_and_works.ts';
 import * as charactersAndLocations from './migrations/0002_characters_and_locations.ts';
 import * as episodesAndShots from './migrations/0003_episodes_and_shots.ts';
@@ -41,14 +41,42 @@ const migrations: Record<string, Migration> = {
  * 执行还没执行过的迁移，返回它们的名字。可以重复执行，也可以同时执行：
  * Kysely 用数据库锁保证同一时间只有一个在跑，并把全部迁移放在一次事务里。
  */
-export async function migrateToLatest(db: Kysely<Database>): Promise<string[]> {
+export const migrateToLatest = (db: Kysely<Database>) => migrate(db, migrations);
+
+/**
+ * 只执行这几条，做出和另一个数据库一样的结构。从旧的数据库搬内容过来时用：先做一个一样的，搬完再升级。有不
+ * 认识的就报错。
+ */
+export async function migrateExactly(db: Kysely<Database>, names: string[]): Promise<void> {
+  const wanted = Object.entries(migrations).filter(([name]) => names.includes(name));
+  if (wanted.length !== names.length) throw new Error('有不认识的迁移');
+  await migrate(db, Object.fromEntries(wanted));
+}
+
+async function migrate(db: Kysely<Database>, chosen: Record<string, Migration>) {
   const migrator = new Migrator({
     db,
-    provider: { getMigrations: async () => migrations },
+    provider: { getMigrations: async () => chosen },
     // 编号小的后合并时，已经执行过后面几条的数据库也要能升级。
     allowUnorderedMigrations: true,
   });
   const { error, results } = await migrator.migrateToLatest();
   if (error) throw error;
   return (results ?? []).map((result) => result.migrationName);
+}
+
+/** 数据库里执行过、这份程序却不认识的迁移：数据库被更新的程序升级过。空的数据库返回空数组。 */
+export async function findUnknownMigrations(db: Kysely<Database>): Promise<string[]> {
+  const applied = await readAppliedMigrations(db);
+  return applied.filter((name) => !(name in migrations));
+}
+
+/** 这个数据库执行过哪些迁移，按执行的先后。 */
+export async function readAppliedMigrations(db: Kysely<Database>): Promise<string[]> {
+  const { rows } = await sql<{ present: boolean }>`
+    select to_regclass(${DEFAULT_MIGRATION_TABLE}) is not null as present`.execute(db);
+  if (!rows[0]?.present) return [];
+  const applied = await sql<{ name: string }>`
+    select name from ${sql.table(DEFAULT_MIGRATION_TABLE)} order by timestamp, name`.execute(db);
+  return applied.rows.map(({ name }) => name);
 }

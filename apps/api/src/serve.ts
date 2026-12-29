@@ -21,6 +21,11 @@ export async function serve(config: ReturnType<typeof loadConfig>) {
   // 如果在开始监听的途中就关，监听仍然会成功，进程就再也不会退出。
   const stop = new AbortController();
   for (const signal of ['SIGTERM', 'SIGINT'] as const) process.on(signal, () => stop.abort());
+  // 由 gfs 启动时，管理进程没有了也要停下，不能留在那里没有人管。通道不能让进程一直不退出。
+  process.on('disconnect', () => stop.abort());
+  process.channel?.unref();
+  // 刚启动、还没有听到这里，它就已经没有了。不是由它启动的，这一项是 undefined。
+  if (process.connected === false) stop.abort();
 
   // 刚启动数据库就启动服务时，等它准备好。
   await waitForDatabase(pool, {
@@ -28,7 +33,11 @@ export async function serve(config: ReturnType<typeof loadConfig>) {
     onWait: () => console.log('数据库还没有准备好，正在等它启动'),
     signal: stop.signal,
   });
-  if (!stop.signal.aborted) await app.listen({ host: config.host, port: config.port });
+  if (!stop.signal.aborted) {
+    await app.listen({ host: config.host, port: config.port });
+    // 告诉管理进程，这个端口上回答的真的是我们。不是由它启动的没有这个办法。
+    process.send?.('listening');
+  }
   if (!stop.signal.aborted) await once(stop.signal, 'abort');
   await app.close();
   await pool.end();

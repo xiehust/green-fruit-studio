@@ -2,14 +2,17 @@ import { type ChildProcess, execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { promisify } from 'node:util';
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, test as base, expect } from 'vitest';
 import {
   NAME_PREFIX,
   OWNER_LABEL,
   ownerOf,
   removeLeftovers,
 } from '../../../test/support/leftovers.ts';
-import { startPostgres } from '../../../test/support/postgres.ts';
+import { startPostgres, usesBundled } from '../../../test/support/postgres.ts';
+
+/** 这里测的是清理容器，用自带的数据库时没有容器。 */
+const test = base.skipIf(usesBundled);
 
 const run = promisify(execFile);
 const IMAGE = 'postgres:18.7-alpine3.25';

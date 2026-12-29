@@ -161,6 +161,7 @@ async function signIn(
       method,
       url,
       headers: {
+        host: new URL(ORIGIN).host,
         origin: ORIGIN,
         cookie,
         ...(isFile ? { 'content-type': 'application/octet-stream' } : {}),

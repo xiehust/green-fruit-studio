@@ -26,3 +26,24 @@ export async function createAccount(
     .executeTakeFirst();
   return user ? toAccount(user) : null;
 }
+
+/**
+ * 忘了密码时，在服务器上用命令行重设。原来登录着的全部退出，之前输错的次数也清掉，否则可能还要等一刻钟才能登录。
+ */
+export async function resetPassword(
+  db: Kysely<Database>,
+  username: string,
+  password: string,
+): Promise<void> {
+  const password_hash = await hashPassword(password);
+  await db.transaction().execute(async (trx) => {
+    const user = await trx
+      .updateTable('users')
+      .set({ password_hash })
+      .where('username', '=', username)
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    await trx.deleteFrom('sessions').where('user_id', '=', user.id).execute();
+    await trx.deleteFrom('sign_in_attempts').execute();
+  });
+}

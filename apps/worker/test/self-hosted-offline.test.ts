@@ -1,3 +1,4 @@
+import { transitions } from '@green-fruit/jobs';
 import type { EpisodeProgress, Job, Provider } from '@green-fruit/shared';
 import { expect, test } from 'vitest';
 import { messages } from './magi-support.ts';
@@ -171,4 +172,24 @@ test('换了隧道的端口：正在等的任务照样查得到', async () => {
   expect(changed.statusCode, changed.body).toBe(200);
   context.omni.finishRunning();
   await wait(job, 'succeeded');
+});
+
+test('恢复备份之后：还在等机器打开的也不自动再交，不说可能扣过费，结束之后能重新生成', async () => {
+  await context.omni.turnOff();
+  await start();
+  const job = await context.me.submitVideo(context.shot);
+  await until(job, ({ stall }) => stall === 'off');
+  await stop();
+  const { db } = context.studio;
+  expect(await transitions.settleRestored(db, '2026-12-29 15:30')).toMatchObject({ unknown: 1 });
+  const restored = await context.me.readJob(job.id);
+  expect(restored).toMatchObject({ status: 'unknown', stall: null });
+  expect(restored.problem).toContain('恢复了 2026-12-29 15:30 的备份');
+  expect(restored.problem).not.toMatch(/扣|控制台/);
+
+  await context.omni.turnOnAgain();
+  await start();
+  expect((await act(job, 'resolve', { action: 'not_submitted' })).statusCode).toBe(200);
+  await wait(await context.me.submitVideo(context.shot), 'succeeded');
+  expect(context.omni.count('create')).toBe(1);
 });
