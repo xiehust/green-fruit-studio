@@ -153,7 +153,7 @@ for (const story of STORIES) {
     await expect(candidate(page, 1)).toContainText(
       `${first.name}·${first.look} 第 1 版；${second.name}·${second.look} 第 1 版；${story.place} 第 1 版`,
     );
-    await expect(page.getByText('已选用')).toHaveCount(0);
+    await expect(page.locator('.candidate').getByText('已选用')).toHaveCount(0);
     await page.getByRole('button', { name: '选用候选 1' }).click();
     await expect(candidate(page, 1)).toContainText('已选用');
     await expect(candidate(page, 1)).toContainText(/admin 于 .* 选用/);

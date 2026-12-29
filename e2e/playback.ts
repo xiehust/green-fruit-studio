@@ -178,8 +178,6 @@ export function reportPlayback(timeline: EpisodeTimeline, recording: Recording):
       const isPlaying = picture.fromMs + elapsedMs < picture.toMs - 50;
       return isOwn && isPlaying ? [mediaMs - picture.fromMs - elapsedMs] : [];
     });
-    if (process.env.PLAYBACK_DEBUG)
-      console.log(shot.number, own.slice(0, 40).map(Math.round).join(' '));
     const worst = own.reduce((a, b) => (Math.abs(b) > Math.abs(a) ? b : a), 0);
     return [{ number: shot.number, worstMs: Math.round(worst), frames: own.length }];
   });
