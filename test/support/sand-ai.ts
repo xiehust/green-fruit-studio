@@ -15,6 +15,7 @@ export interface CreateBody {
   enhancePrompt: boolean;
   generateAudio: boolean;
   watermark?: boolean;
+  safetyIdentifier?: string;
 }
 export interface FakeAsset {
   id: string;
@@ -77,6 +78,7 @@ const SETTINGS = [
   'resolution',
   'enhancePrompt',
   'generateAudio',
+  'safetyIdentifier',
 ];
 
 /**
@@ -140,6 +142,10 @@ export async function startSandAi({ key }: { key: string }) {
     }
     if (!RATIOS.includes(body.aspectRatio)) return invalid('aspectRatio');
     if (body.resolution !== '1080p') return invalid('resolution');
+    const { safetyIdentifier = null } = body;
+    if (safetyIdentifier !== null && !/^[\x21-\x7e]{1,64}$/.test(safetyIdentifier)) {
+      return invalid('safetyIdentifier');
+    }
     const texts = body.parts.filter((part) => part.type === 'text');
     if (texts.length !== 1 || !texts[0]?.text) return invalid('parts');
     for (const [index, part] of body.parts.entries()) {
@@ -168,8 +174,9 @@ export async function startSandAi({ key }: { key: string }) {
       status: 200,
       body: {
         id,
-        model: 'magi-2',
         status,
+        // 不管什么状态都原样返回，没有传过时为 null。
+        safetyIdentifier: generation.body.safetyIdentifier ?? null,
         ...(status === 'failed' ? { error: sandAiError(state.failure) } : {}),
         ...(status === 'succeeded'
           ? {

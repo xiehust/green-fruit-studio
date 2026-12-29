@@ -211,7 +211,7 @@ test('到期没有做完：算失败，释放预算，提示怎么办', async ()
   expect(failed.canResume).toBe(false);
   const { resumeWaiting } = transitions;
   const { db } = context.studio;
-  expect(await resumeWaiting(db, failed, '123', context.me.account.id)).toBe(false);
+  expect(await resumeWaiting(db, failed, null, context.me.account.id)).toBe(false);
   expect(costOf(failed)).toEqual({ costCents: 0, costState: 'released' });
 });
 
@@ -285,6 +285,164 @@ test('状态不明时，填控制台里单个任务的编号也能接回来；�
   await resolve(taskId);
   const done = await wait(job, 'succeeded');
   expect(costOf(done)).toEqual({ costCents: CENTS, costState: 'settled' });
+});
+
+/** 提交后一直没有收到回答，变成状态不明。供应商其实已经收到了。 */
+async function lost() {
+  const { fake } = context;
+  fake.next('batch', ({ proceed, response }) => {
+    proceed();
+    response.destroy();
+  });
+  fake.next('batch', ({ response }) => response.destroy(), 1000);
+  const job = await submit();
+  await until(job, ({ problem }) => problem.includes('会自动再交'));
+  await setJob(job, { resubmit_until: await ago('1 minute') });
+  return wait(job, 'unknown');
+}
+
+test('填成别的视频的编号：不管那个视频成功还是失败，都不取回、不记账，还能改填', async () => {
+  const { fake } = context;
+  fake.state.batchProgress = ['finished'];
+  await start();
+  const other = await wait(await submit(), 'succeeded');
+  const [otherTask = ''] = [...fake.generations.keys()];
+  const job = await lost();
+  const resolve = (providerJobId: string) =>
+    act(job, 'resolve', { action: 'provider_id', providerJobId });
+  for (const status of ['succeeded', 'failed', 'canceled']) {
+    fake.next('query', ({ reply }) =>
+      reply(200, { status, output: { duration: 5 }, safetyIdentifier: other.id }),
+    );
+    expect((await resolve(otherTask)).statusCode).toBe(200);
+    const back = await until(
+      job,
+      (latest) => latest.status === 'unknown' && latest.problem.includes('另一个视频'),
+    );
+    expect(costOf(back)).toEqual({ costCents: CENTS, costState: 'reserved' });
+    await context.studio.db
+      .updateTable('jobs')
+      .set({ problem: '' })
+      .where('id', '=', job.id)
+      .execute();
+  }
+
+  fake.recover();
+  const own = batches().find(({ customId }) => customId === job.id);
+  expect((await resolve(own?.id ?? '')).statusCode).toBe(200);
+  const done = await wait(job, 'succeeded');
+  expect(costOf(done)).toEqual({ costCents: CENTS, costState: 'settled' });
+});
+
+test('人填过编号的任务，供应商说失败之后也还能改填', async () => {
+  const { fake } = context;
+  fake.state.batchProgress = ['failed'];
+  await start();
+  const job = await lost();
+  const [own] = batches();
+  await act(job, 'resolve', { action: 'provider_id', providerJobId: own?.id });
+  const failed = await wait(job, 'failed');
+  expect(failed.canResume).toBe(true);
+  // 正在提交的另一个任务也还没有编号，这时填的可能是它的。
+  const release = Promise.withResolvers<void>();
+  const reached = Promise.withResolvers<void>();
+  fake.recover();
+  fake.next('batch', async ({ proceed, reply }) => {
+    reached.resolve();
+    await release.promise;
+    const { status, body } = proceed();
+    reply(status, body);
+  });
+  const waiting = await submit();
+  await reached.promise;
+  expect((await act(job, 'resume', { providerJobId: '999' })).statusCode).toBe(409);
+  release.resolve();
+  await wait(waiting, 'failed');
+  expect((await act(job, 'resume', { providerJobId: '999' })).statusCode).toBe(200);
+  await until(job, ({ problem }) => problem.includes('查不到这个编号：999'));
+});
+
+test('换过密钥之后填错编号：说的是查不到这个编号，马上就能改填', async () => {
+  const { fake, me, provider } = context;
+  await start();
+  const job = await lost();
+  await me.send('PATCH', `/api/providers/${provider.id}`, {
+    body: change(provider.version, { key: KEY }),
+  });
+  await act(job, 'resolve', { action: 'provider_id', providerJobId: '999' });
+  const back = await until(job, ({ problem }) => problem.includes('999'));
+  expect(back.status).toBe('unknown');
+  expect(back.problem).not.toContain('换回原来的密钥');
+  fake.state.batchProgress = ['finished'];
+  await act(job, 'resolve', { action: 'provider_id', providerJobId: batches()[0]?.id });
+  await wait(job, 'succeeded');
+});
+
+test('接着查时，时限仍按原来的算；查询时编号已经变了就不接', async () => {
+  const { studio, me } = context;
+  context.fake.state.batchProgress = ['running'];
+  await start();
+  const job = await submit();
+  const running = await until(job, ({ providerStatus }) => providerStatus === 'running');
+  await makeOverdue(job);
+  await act(job, 'stop-waiting', { charged: false });
+  const { resumeWaiting } = transitions;
+  const stale = { ...running, providerJobId: '999' };
+  expect(await resumeWaiting(studio.db, stale, null, me.account.id)).toBe(false);
+  await stop();
+  expect((await act(job, 'resume')).json()).toMatchObject({
+    status: 'submitted',
+    mayStillCharge: false,
+    canStopWaiting: true,
+  });
+});
+
+test('几个页面同时用同一份报价提交：只有一个成功', async () => {
+  const { me, shot } = context;
+  const { offers } = await me.preview(shot);
+  const post = (index: number) =>
+    me.send('POST', `/api/segments/${shot.segment.id}/videos`, {
+      body: {
+        requestId: crypto.randomUUID(),
+        fingerprint: offers[index]?.fingerprint,
+        mode: offers[index]?.mode,
+      },
+    });
+  const all = await Promise.all([0, 1, 0, 1].map(post));
+  expect(all.map(({ statusCode }) => statusCode).sort()).toEqual([201, 409, 409, 409]);
+});
+
+test('成片被下架、不知道有没有扣费：不用再等，核对之后马上能决定', async () => {
+  const { fake } = context;
+  fake.state.batchProgress = ['failed'];
+  fake.state.failure = 'result_unavailable';
+  fake.next('query', ({ reply }) => reply(404, sandAiError('generation_not_found')), 1000);
+  await start();
+  const job = await submit();
+  const ended = await until(job, ({ problem }) => problem.includes('不确定有没有扣费'));
+  expect(ended).toMatchObject({ canStopWaiting: true, mayStillCharge: false });
+  expect((await act(job, 'stop-waiting', { charged: false })).statusCode).toBe(200);
+  expect(costOf(await context.me.readJob(job.id)).costState).toBe('released');
+});
+
+test('没有给时长，文件又比请求的短很多：不直接算完成，让人看过再决定', async () => {
+  const { fake, me } = context;
+  fake.state.outputDuration = null;
+  const short = await fake.makeVideo(4);
+  fake.next(
+    'download',
+    ({ response }) => {
+      response.writeHead(200, { 'content-type': 'video/mp4', 'content-length': short.length });
+      response.end(short);
+    },
+    3,
+  );
+  await start();
+  const stopped = await wait(await submit(), 'download_failed');
+  expect(stopped.problem).toContain('请求的是 5 秒');
+  expect((await me.shotJobs(context.shot.id)).candidates).toEqual([]);
+  await act(stopped, 'received', { action: 'accept', mediaId: stopped.received?.mediaId });
+  await wait(stopped, 'succeeded');
 });
 
 test('人填的编号，查到之后补上最晚的时间', async () => {

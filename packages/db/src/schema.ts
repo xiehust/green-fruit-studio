@@ -268,6 +268,7 @@ export interface JobsTable {
   expires_at: Date | null;
   overdue_at: Date | null;
   stopped_at: Date | null;
+  claimed: Generated<boolean>;
   resubmit_until: Date | null;
   vendor_account: string | null;
 }

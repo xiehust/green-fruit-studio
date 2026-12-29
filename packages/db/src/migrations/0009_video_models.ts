@@ -47,6 +47,8 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       add column overdue_at timestamptz,
       -- 由人结束的时间。供应商没有取消接口，之后仍可能有结果，所以要能接着查。
       add column stopped_at timestamptz,
+      -- 编号是人填的，可能填错，所以查询时要证明是同一个任务，结束之后也能改填。
+      add column claimed boolean not null default false,
       -- 供应商保证重复提交只算一次时，在这之前可以自动再交。只有“提交中”才有。
       add column resubmit_until timestamptz,
       -- 提交时用的是哪个账户的密钥。换了账户就查不到这个任务，重复提交也会算两次。

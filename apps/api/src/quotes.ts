@@ -1,5 +1,5 @@
 import type { Database } from '@green-fruit/db';
-import { isOverdue, type NewJob } from '@green-fruit/jobs';
+import { type NewJob, readPendingVideos } from '@green-fruit/jobs';
 import { modeOf, SPEECH_MODEL, type VideoInput, videoModelId } from '@green-fruit/models';
 import { checkVideoModel, type ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
@@ -28,6 +28,8 @@ export interface VideoQuote {
     shot: Shot;
     /** 用哪个供应商的密钥。模拟的为 null。 */
     providerId: string | null;
+    /** 报价时看到的、还没有结果或没有下载下来的真实任务。 */
+    pendingIds: string[];
   } | null;
 }
 
@@ -119,7 +121,10 @@ export async function quoteVideo(
   return {
     unfilled: prepared.problems,
     unspoken: speechProblems,
-    job: 'providerId' in access && isReady ? { input, shot, providerId: access.providerId } : null,
+    job:
+      'providerId' in access && isReady
+        ? { input, shot, providerId: access.providerId, pendingIds: pending.jobIds }
+        : null,
     preview: {
       ...prepared,
       problems: allProblems,
@@ -139,28 +144,9 @@ interface Pending {
 }
 const NOTHING_PENDING: Pending = { jobIds: [], notes: [] };
 
-/**
- * 同一段里已经花了钱、或者以后可能花钱的真实任务，免得再付一次：还没有结果的、付了钱还没有下载下来的，
- * 以及人不再等、但供应商可能还在做的。批量可能要等几天，容易忘记已经交过一次。
- */
+/** 同一段里已经花了钱、或者以后可能花钱的真实任务。批量可能要等几天，容易忘记已经交过一次。 */
 async function readPending(db: Kysely<Database>, segmentId: string): Promise<Pending> {
-  const rows = await db
-    .selectFrom('jobs')
-    .select(['id', 'video_mode', 'status', 'stopped_at', 'overdue_at'])
-    .where('segment_id', '=', segmentId)
-    .where('kind', '=', 'video')
-    .where('simulated', '=', false)
-    .where('status', 'not in', ['succeeded'])
-    .orderBy('id')
-    .execute();
-  const paid = rows.filter(
-    ({ status }) => status === 'downloading' || status === 'download_failed',
-  );
-  const waiting = rows.filter(
-    (row) =>
-      ['queued', 'submitting', 'submitted', 'unknown'].includes(row.status) ||
-      (row.stopped_at !== null && row.overdue_at !== null && !isOverdue(row)),
-  );
+  const { waiting, paid } = await readPendingVideos(db, segmentId);
   const modes = [...new Set(waiting.map((row) => VIDEO_MODE_LABELS[row.video_mode ?? 'realtime']))];
   return {
     jobIds: [...waiting, ...paid].map(({ id }) => id),

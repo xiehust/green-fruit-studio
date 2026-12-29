@@ -21,6 +21,7 @@ import {
   describe,
   explainFailure,
   ID,
+  notOurs,
   queryError,
   REFUSED,
   RedirectedError,
@@ -174,7 +175,7 @@ function createRealtimeCalls(
       throw submitError(answer);
     },
 
-    async query(providerJobId, signal): Promise<VideoStatus> {
+    async query(providerJobId, signal, context): Promise<VideoStatus> {
       // 编号可能是人填的，不合规的一定查不到，也不能拼进地址里。
       if (!ID.test(providerJobId)) return { status: 'not_found' };
       const answer = await ask({
@@ -185,7 +186,8 @@ function createRealtimeCalls(
       });
       if (answer.code === 'generation_not_found') return { status: 'not_found' };
       if (!answer.ok) throw queryError(answer);
-      return toStatus(answer.body);
+      const reason = notOurs(answer.body, context);
+      return reason ? { status: 'not_found', reason } : toStatus(answer.body);
     },
   };
 }

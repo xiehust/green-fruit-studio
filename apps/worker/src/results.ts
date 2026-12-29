@@ -28,6 +28,8 @@ export interface ResultSource {
   }>;
   /** 供应商说的时长，没有说时不填。 */
   expectedMs?: number | undefined;
+  /** expectedMs 是谁说的。不填就是供应商。 */
+  expectedBy?: string | undefined;
   /** 保存好之后，在步骤记录里另外说明的话。 */
   describe?: ((durationMs: number) => string) | undefined;
 }
@@ -53,7 +55,7 @@ export async function saveResult(
     if (bytes !== null && size !== bytes) {
       throw new UnsuitableMediaError(`文件不完整：收到 ${size} 字节，供应商说有 ${bytes} 字节`);
     }
-    const info = await inspectAudioVideo(path, source.expectedMs);
+    const info = await inspectAudioVideo(path, source.expectedMs, source.expectedBy);
     requireKind(job.kind, info.contentType);
     const saved = await persist(`任务 ${job.id} 的结果`, () =>
       transitions.saveResult(

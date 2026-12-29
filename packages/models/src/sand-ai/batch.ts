@@ -1,6 +1,6 @@
 import { FormData } from 'undici';
 import type { QueryContext, VideoStatus, VideoSubmission, VideoVendor } from '../video.ts';
-import { type Ask, ID, queryError, submitError, toBody, toStatus } from './answers.ts';
+import { type Ask, ID, notOurs, queryError, submitError, toBody, toStatus } from './answers.ts';
 
 const HOUR_MS = 60 * 60_000;
 /**
@@ -66,7 +66,7 @@ export function createBatchCalls(
   async function queryAsTask(
     id: string,
     signal: AbortSignal,
-    durationSeconds: number,
+    context: QueryContext,
   ): Promise<VideoStatus> {
     const answer = await ask({
       method: 'GET',
@@ -76,20 +76,16 @@ export function createBatchCalls(
     });
     if (answer.code === 'generation_not_found') return { status: 'not_found' };
     if (!answer.ok) throw queryError(answer);
-    const status = toStatus(answer.body);
-    // 单个任务里没有我们的编号，只能核对时长，免得取回别的视频。
-    const isOther =
-      status.status === 'succeeded' &&
-      status.usage.seconds > 0 &&
-      status.usage.seconds !== durationSeconds;
-    return isOther ? { status: 'not_found', reason: '这个编号是另一个视频的，时长不一样' } : status;
+    const reason = notOurs(answer.body, context);
+    return reason ? { status: 'not_found', reason } : toStatus(answer.body);
   }
 
   async function query(
     id: string,
     signal: AbortSignal,
-    { jobId, durationSeconds, freshLink }: QueryContext,
+    context: QueryContext,
   ): Promise<VideoStatus> {
+    const { jobId, freshLink } = context;
     if (!ID.test(id)) return { status: 'not_found' };
     const answer = await ask({
       method: 'GET',
@@ -97,7 +93,7 @@ export function createBatchCalls(
       timeoutMs: queryMs,
       signal,
     });
-    if (answer.code === 'batch_not_found') return queryAsTask(id, signal, durationSeconds);
+    if (answer.code === 'batch_not_found') return queryAsTask(id, signal, context);
     if (!answer.ok) throw queryError(answer);
     const { status, pause } = answer.body;
     const progress = (answer.body.progress ?? {}) as { completed?: number; running?: number };
@@ -138,7 +134,10 @@ export function createBatchCalls(
       // 已经生成过，只是给不了文件。单个任务的详情里才有时长，有了它才能结算。
       const task = await readTask(row.task_id, signal);
       if (task?.status === 'succeeded') return task;
-      throw new Error('成片已经被供应商删除或下架，不确定有没有扣费，请到官方控制台的用量明细核对');
+      return {
+        status: 'unavailable',
+        reason: '成片已经被供应商删除或下架，不确定有没有扣费，请到官方控制台的用量明细核对',
+      };
     }
     const status = toStatus(row);
     if (status.status !== 'succeeded') return status;

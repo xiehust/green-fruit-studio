@@ -68,7 +68,7 @@ export async function readJobs(
     mayStillCharge: row.status === 'submitted' && !isOverdue(row),
     canResume:
       row.kind === 'video' &&
-      row.stopped_at !== null &&
+      (row.stopped_at !== null || row.claimed) &&
       (row.status === 'failed' || row.status === 'cancelled'),
     whereToFindId: whereToFindId(row),
     shotNumber: row.shot_number,
