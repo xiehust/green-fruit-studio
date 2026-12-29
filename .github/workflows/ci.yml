@@ -64,8 +64,24 @@ jobs:
           cache: npm
       - run: npm ci
       - uses: ./.github/actions/media-tools
-      # 测试自己启动临时的 PostgreSQL 容器。
-      - run: npm test -- --shard=${{ matrix.part }}/${{ strategy.job-total }}
+      # 安装的测试要用的压缩包。每次都去下载，那边会限制次数，回答 429。npm ci 会清掉，所以放在它后面。
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules/.cache/green-fruit/files
+          key: cli-files-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/cli/src/tools.json') }}
+      # 缓存里有就不下载。
+      - run: node test/support/download-files.ts || { sleep 30; node test/support/download-files.ts; }
+      # 测试自己启动临时的 PostgreSQL 容器。apps/cli 的每个文件都会同时启动好几套 studio，两个碰到一起就互相拖到
+      # 超时，所以一个一个跑；别的在旁边照常跑。
+      - run: |
+          shard=${{ matrix.part }}/${{ strategy.job-total }}
+          npm test -- apps/cli --maxWorkers=1 --shard=$shard > cli.log 2>&1 &
+          cli=$!
+          failed=0
+          npm test -- --exclude 'apps/cli/**' --maxWorkers=2 --shard=$shard || failed=1
+          wait $cli || failed=1
+          cat cli.log
+          exit $failed
 
   e2e:
     name: 浏览器端到端测试（第 ${{ matrix.part }} 份）

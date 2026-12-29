@@ -33,6 +33,7 @@
      Node 26.15.1         下载 32 MB    来自 nodejs.org
      PostgreSQL 18.7      下载 14 MB    来自 Maven 中央仓库
      FFmpeg               用机器上已有的 /usr/bin/ffmpeg
+     Node 和 PostgreSQL 连不上或者太慢时，自动换国内的镜像下载（npmmirror、阿里云、华为云），内容照样核对。
 
    一共下载 46 MB，装好之后占 402 MB。你的作品以后也放在这个目录里。
    开始装吗？[y/N]
@@ -48,7 +49,9 @@
 
 ### 下载太慢，或者连不上
 
-可以在别的电脑上下载。先列出要哪几个文件：
+Node 和 PostgreSQL 会自己换国内的镜像：官方的网站连不上、说太忙，或者一分钟里平均每秒不到 20 KB，就换下一个，已经下载的接着用。FFmpeg 没有合适的镜像，机器上先装好 FFmpeg 就不用下载它。
+
+都不行时，可以在别的电脑上下载。先列出要哪几个文件：
 
 ```sh
 sh install.sh --urls
@@ -239,4 +242,4 @@ studio 的许可是 [PolyForm Strict 1.0.0](../LICENSE)：个人和其他非商�
 
 ## 用到的程序
 
-安装时从官方地址下载，核对过写死的校验值：[Node.js](https://nodejs.org)（MIT 等）、[PostgreSQL](https://www.postgresql.org)（PostgreSQL 许可证，由 [zonky](https://github.com/zonkyio/embedded-postgres-binaries) 编译）、FFmpeg（GPL 3；Linux 的来自 [FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds)，Mac 的来自 [Martin Riedl](https://ffmpeg.martin-riedl.de)，只在机器上没有合适的时候下载）。别的第三方程序和许可证写在 `programs/current/THIRD_PARTY_LICENSES`。
+安装时从官方地址下载，不行时换镜像，都核对写死的校验值：[Node.js](https://nodejs.org)（MIT 等）、[PostgreSQL](https://www.postgresql.org)（PostgreSQL 许可证，由 [zonky](https://github.com/zonkyio/embedded-postgres-binaries) 编译）、FFmpeg（GPL 3；Linux 的来自 [FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds)，Mac 的来自 [Martin Riedl](https://ffmpeg.martin-riedl.de)，只在机器上没有合适的时候下载）。别的第三方程序和许可证写在 `programs/current/THIRD_PARTY_LICENSES`。
