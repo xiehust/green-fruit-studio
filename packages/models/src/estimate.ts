@@ -12,6 +12,7 @@ import {
   type VideoMode,
 } from '@green-fruit/shared';
 import { MINIMAX_H3 } from './minimax-h3.ts';
+import { billedSeconds } from './regroup.ts';
 import { SPEECH_28_HD } from './speech.ts';
 import { modeOf, type VideoModel } from './video.ts';
 
@@ -40,14 +41,15 @@ export function estimateEpisode(
   content: BreakdownContent,
   { videoModel, videoMode }: { videoModel: VideoModel; videoMode: VideoMode },
 ): EpisodeEstimate {
-  const { minSeconds, maxSeconds } = videoModel.capabilities;
   const spec = modeOf(videoModel, videoMode);
   const lengths = content.scenes
     .flatMap((scene) => groupSegments(scene.shots, segmentLimitsOf(videoModel)))
-    .map((shots) => {
-      const total = shots.reduce((sum, shot) => sum + shot.durationMs, 0) / 1000;
-      return Math.min(maxSeconds, Math.max(minSeconds, Math.ceil(total)));
-    });
+    .map((shots) =>
+      billedSeconds(
+        videoModel,
+        shots.reduce((sum, shot) => sum + shot.durationMs, 0),
+      ),
+    );
   const video = lengths.reduce(
     (sum, seconds) => sum + spec.cents({ seconds, images: 0 }) * CANDIDATES,
     0,

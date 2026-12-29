@@ -34,14 +34,18 @@ async function isSubmitted(db: Kysely<Database>, requestId: string): Promise<boo
   return row !== undefined;
 }
 
+/** 预算不够，或者刚刚变了，说成可以直接显示的原因。别的错误照样抛出。 */
+export function explainRefusal(error: unknown): never {
+  if (!(error instanceof SubmissionError)) throw error;
+  throw error.code === 'quote_changed'
+    ? quoteChanged()
+    : new ApiError(409, error.code, error.message);
+}
+
 /** 提交配音和视频任务，不能提交时抛出可以直接显示的原因。 */
 export const submit = (...args: Parameters<typeof submitJobs>) =>
   submitJobs(...args).catch((error) => {
-    if (error instanceof SubmissionError) {
-      throw error.code === 'quote_changed'
-        ? quoteChanged()
-        : new ApiError(409, error.code, error.message);
-    }
+    if (error instanceof SubmissionError) explainRefusal(error);
     if (violatesUnique(error, 'jobs_one_pending_speech_per_line')) throw speechPending();
     // 报价之后、写入之前，镜头或台词刚好被删掉了。
     if (violatesForeignKey(error)) throw quoteChanged();

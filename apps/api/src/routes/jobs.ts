@@ -34,7 +34,9 @@ import { readConsistently } from '../consistent-read.ts';
 import { violatesUnique } from '../database-errors.ts';
 import { findShot } from '../episodes.ts';
 import { ApiError } from '../errors.ts';
+import { readHeldJobs } from '../held-jobs.ts';
 import { quoteSpeech, quoteVideo } from '../quotes.ts';
+import { readRetiredCandidates } from '../retired-candidates.ts';
 import { readSegment, readSegmentIn } from '../segments.ts';
 import { quoteChanged, speechPending, submit, submitOnce } from '../submission.ts';
 import { sendMedia } from './media.ts';
@@ -55,6 +57,7 @@ export function jobRoutes(
       work: await findWork(snapshot, id),
       budget: await readBudget(snapshot, id),
       jobs: await readJobs(snapshot, { workId: id }),
+      held: await readHeld(snapshot, id),
       workerRunning: await isWorkerRunning(snapshot),
     }));
   });
@@ -292,6 +295,11 @@ export function jobRoutes(
   });
 }
 
+async function readHeld(db: Kysely<Database>, workId: string): Promise<WorkJobs['held']> {
+  const { held } = await readHeldJobs(db, workId);
+  return held.jobs.length > 0 ? held : null;
+}
+
 const receivedParamsSchema = idParamsSchema.extend({ mediaId: z.uuid() });
 
 /** 正在提交、还没有拿到编号的其他视频任务，以及从什么时候开始的。 */
@@ -341,6 +349,7 @@ const readShotJobs = (db: Kysely<Database>, shotId: string): Promise<ShotJobs> =
     const content = await readSegmentIn(snapshot, segmentId);
     return {
       ...(await readCandidates(snapshot, segmentId, content)),
+      retired: await readRetiredCandidates(snapshot, shot),
       lines: quotes.map(({ job, ...line }) => line),
       jobs: await readJobs(snapshot, { shotId: shot.id, segmentId }),
       spending: spending.get(shot.id) as SpendingByMode,

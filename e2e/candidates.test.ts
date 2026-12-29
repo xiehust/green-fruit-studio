@@ -117,6 +117,8 @@ test('过期后照提示一路走到重新选用：先配音，再生成视频�
   // 视频的提示也给出两条路，“有影响”带到上面的步骤。
   const expired = candidate(page, 1);
   await expect(expired.getByRole('button', { name: '没影响，继续用' })).toBeVisible();
+  // 右边滚在下面的配音那里。换到的标签短一些，也要停在步骤那里，不能停在它下面。
+  await speech.getByRole('button', { name: /重做/ }).scrollIntoViewIfNeeded();
   await expired.getByRole('button', { name: '有影响，重做' }).click();
   await expect(next).toBeFocused();
   await expect(next).toBeInViewport();

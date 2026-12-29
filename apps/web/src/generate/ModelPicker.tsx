@@ -21,7 +21,8 @@ export function ModelPicker({
   limitCents: number | null;
   preview: SegmentPreview;
   models: VideoModelOption[];
-  onChanged: () => Promise<unknown>;
+  /** 不管成不成功都调用；isPicked 表示真的按这里选的换好了。 */
+  onChanged: (isPicked: boolean) => Promise<unknown>;
 }) {
   const { run, busy, problem } = useAction();
   const { own, workDefault } = preview.modelChoice;
@@ -35,13 +36,15 @@ export function ModelPicker({
     const agree = await confirmReal(next);
     if (!agree) return;
     await run('换模型', async () => {
+      let isPicked = false;
       try {
         await api('POST', `/api/segments/${segmentId}/video-model`, {
           body: { videoModel, replaces: own },
         });
         agree.remember();
+        isPicked = true;
       } finally {
-        await onChanged();
+        await onChanged(isPicked);
       }
     });
   };

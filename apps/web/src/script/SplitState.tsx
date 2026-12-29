@@ -2,6 +2,7 @@ import { ACTIVE_STATUSES, type ScriptEpisode } from '@green-fruit/shared';
 import { Check, RotateCw, Sparkles, X } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../api.ts';
+import { PriceHoldNotice, usePriceHold } from '../PriceHold.tsx';
 import { Problem } from '../Problems.tsx';
 import { UnconfirmedNotice } from '../UnconfirmedNotice.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -18,6 +19,7 @@ import {
   describeTokens,
   SPLIT_STEPS,
   seenEpisode,
+  splitOffer,
   splitStep,
 } from './split-job.ts';
 
@@ -51,6 +53,7 @@ export function useSplit(episode: ScriptEpisode, { read, stale }: EpisodeReader)
 export function SplitState({ episode, reader }: { episode: ScriptEpisode; reader: EpisodeReader }) {
   const { split, busy, blocked, problem, unconfirmed } = useSplit(episode, reader);
   const { job, model } = episode;
+  const hold = usePriceHold(splitOffer(model, [episode]));
   if (isSplitting(episode)) return <Splitting episode={episode} onChanged={reader.read} />;
   const failed = job?.status === 'failed' ? job : null;
   return (
@@ -73,13 +76,17 @@ export function SplitState({ episode, reader }: { episode: ScriptEpisode; reader
       <ModelNotice model={model} workId={episode.work.id} scriptEpisodeId={episode.id} />
       <Problem text={problem} />
       <UnconfirmedNotice unconfirmed={unconfirmed} busy={busy} />
+      <PriceHoldNotice hold={hold} />
       <div className="actions">
         <Button
-          variant="primary"
+          variant={model.simulated ? 'primary' : 'paid'}
           size="large"
           icon={failed ? RotateCw : Sparkles}
-          disabled={blocked || model.problem !== null}
-          onClick={() => void split()}
+          disabled={blocked || hold.isHeld || model.problem !== null}
+          onClick={() => {
+            hold.forget();
+            void split();
+          }}
         >
           {failed ? '再试一次' : '开始拆'}
         </Button>

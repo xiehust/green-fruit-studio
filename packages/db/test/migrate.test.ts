@@ -31,6 +31,7 @@ test('同时执行和重复执行迁移都安全，已有数据保留', async ()
     '0008_scripts',
     '0009_video_models',
     '0010_home',
+    '0011_segments_and_held_jobs',
     '0014_video_default',
   ]);
 

@@ -1336,6 +1336,16 @@ label.button:focus-within {
   font-size: var(--size-small);
 }
 
+.side-playing {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  align-items: center;
+  margin-left: auto;
+  color: var(--run);
+  font-size: var(--size-small);
+}
+
 .active .side-note {
   color: var(--text-2);
 }
@@ -1844,6 +1854,11 @@ details.inspector-section[open] > summary {
 .paid-note > svg {
   flex: none;
   margin-top: 2px;
+}
+
+/* 平时是空的，不占排版的间隔；读屏软件要它一直在，才会念后来出现的。 */
+.price-hold:empty {
+  position: absolute;
 }
 
 .plain-list {

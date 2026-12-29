@@ -16,6 +16,7 @@ import { useRealModelConfirm } from '../generate/useRealModelConfirm.ts';
 import { UnavailableModels } from '../generate/VideoModels.tsx';
 import { LoadedView, LoadFailure } from '../LoadedView.tsx';
 import { formatPrice, formatYuan } from '../money.ts';
+import { PriceHoldNotice, usePriceHold } from '../PriceHold.tsx';
 import { Problem } from '../Problems.tsx';
 import { UnconfirmedNotice } from '../UnconfirmedNotice.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -132,6 +133,8 @@ function Loaded({ open, onClose, title, scope, initial, onChanged }: BatchDialog
               <section key={batch.requestId} className="batch-queued" aria-label="还在排队的一批">
                 <p>
                   {timeOf(batch.createdAt)} 提交的 {batch.jobs} 个任务：{describeProgress(batch)}
+                  。占用和花掉
+                  {formatPrice(batch.costCents, batch.simulated)}
                 </p>
                 <CancelBatch batch={batch} onChanged={readAll} />
               </section>
@@ -158,8 +161,16 @@ function Loaded({ open, onClose, title, scope, initial, onChanged }: BatchDialog
   );
 }
 
-const timeOf = (time: string) =>
-  new Date(time).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+/** 不是今天的要写日期，停在队里的可能是几天前交的。 */
+function timeOf(time: string): string {
+  const at = new Date(time);
+  const isToday = at.toDateString() === new Date().toDateString();
+  return at.toLocaleString('zh-CN', {
+    ...(isToday ? {} : { month: 'numeric', day: 'numeric' }),
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
 
 function Choices({
   choice,
@@ -259,15 +270,35 @@ function Footer({
   const confirmReal = useRealModelConfirm(workId, budget.limitCents);
   const isReal = real.cents > 0;
   const isShort = [simulated, real].some(({ leftCents, jobs }) => jobs > 0 && (leftCents ?? 0) < 0);
-  const disabled =
-    busy || blocked || !isCurrent || !fingerprint || isShort || budget.limitCents === null;
   const count = describeCount(quote);
+  const price = [
+    isReal && formatYuan(real.cents),
+    simulated.jobs > 0 && formatPrice(simulated.cents, true),
+  ]
+    .filter(Boolean)
+    .join('，另有 ');
+  const chosen = quote.items.filter(({ included }) => included);
+  const hold = usePriceHold({
+    text: isCurrent ? `${count}，${price}` : null,
+    key: JSON.stringify(chosen.map(({ segmentId, speech, video }) => [segmentId, speech, video])),
+    isReal,
+    choice: JSON.stringify(options),
+  });
+  const disabled =
+    busy ||
+    blocked ||
+    !isCurrent ||
+    !fingerprint ||
+    isShort ||
+    hold.isHeld ||
+    budget.limitCents === null;
 
   async function generate() {
     if (!fingerprint) return;
-    const chosen = quote.items.filter(({ included }) => included);
     const realItem = chosen.find(({ video }) => video && !video.simulated);
-    const warned = chosen.filter(({ video, warnings }) => !video?.simulated && warnings.length > 0);
+    const warned = chosen.filter(
+      ({ video, warnings }) => video && !video.simulated && warnings.length > 0,
+    );
     const [first] = warned;
     const risks = first
       ? `有 ${warned.length} 段要注意，例如镜头 ${first.shots[0]?.number}：${first.warnings[0]}。`
@@ -281,11 +312,8 @@ function Footer({
       if (!(await confirm({ title, body: risks, confirm: pay, paid: true }))) return;
     }
     agree.remember();
-    const price = [
-      isReal && formatYuan(real.cents),
-      simulated.jobs > 0 && formatPrice(simulated.cents, true),
-    ].filter(Boolean);
-    await submit({ ...options, fingerprint }, `${count}，${price.join('，另有 ')}`);
+    hold.forget();
+    await submit({ ...options, fingerprint }, `${count}，${price}`);
   }
 
   return (
@@ -303,6 +331,7 @@ function Footer({
           </div>
         </Notice>
       )}
+      <PriceHoldNotice hold={hold} />
       <div className="batch-total">
         <div aria-live="polite">
           {[
@@ -332,8 +361,7 @@ function Footer({
           {!fingerprint && <p className="muted">没有要做的。</p>}
           {submitMinutes !== null && (
             <p className="muted">
-              供应商限制每分钟提交几次，全部交上去大约要 {submitMinutes} 分钟，之前都可以取消；
-              交上去之后不能取消。
+              {`供应商限制每分钟提交几次，全部交上去大约要 ${submitMinutes} 分钟。还没交的可以取消，交上去之后不能取消。`}
             </p>
           )}
         </div>

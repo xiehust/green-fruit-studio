@@ -1,0 +1,32 @@
+/* 余额不足停下的视频：一行一个，手机上换行。 */
+.held-group {
+  display: grid;
+  gap: 10px;
+}
+
+.held-group + .held-group {
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+
+.held-list {
+  display: grid;
+  max-height: 320px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.held-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 14px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+#held {
+  scroll-margin-top: 60px;
+}
