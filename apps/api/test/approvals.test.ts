@@ -19,7 +19,7 @@ import { type SandAi, startSandAi } from '../../../test/support/sand-ai.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { chooseTextModel } from '../../../test/support/text-settings.ts';
 import { callAs } from '../src/agent/gate.ts';
-import { settingsClient } from './support.ts';
+import { change, settingsClient } from './support.ts';
 
 /** 不启动后台，所以提交了的都停在排队中，一共占了多少钱看得清清楚楚。 */
 vi.setConfig({ testTimeout: 60_000 });
@@ -247,7 +247,7 @@ test('提了之后镜头删掉了，写明不在了，点了也不提交', async
   const second = await addShot(story);
   const { id } = await propose([story.shot, second]);
   expect((await me.send('DELETE', `/api/shots/${second.id}`)).statusCode).toBe(204);
-  expect((await read(id)).changes).toEqual([expect.stringContaining('已经不在了')]);
+  expect((await read(id)).changes).toEqual(['镜头 2：已经删掉了']);
   expect((await tryApprove(id)).statusCode).toBe(409);
   expect(await spent()).toEqual(NOTHING);
 });
@@ -436,7 +436,10 @@ test('首页写明有几份等着批准；恢复备份之后全部作废', async
     free: false,
   });
   await transitions.settleRestored(studio.db, '今天 10:00');
-  expect(await read(id)).toMatchObject({ status: 'void', reason: expect.stringContaining('备份') });
+  expect(await read(id)).toMatchObject({
+    ...{ status: 'void', maybeDone: true },
+    reason: expect.stringContaining('备份'),
+  });
   expect((await home()).todos.items.filter(({ kind }) => kind === 'approval')).toEqual([]);
   expect((await tryApprove(id)).statusCode).toBe(409);
   expect(await spent()).toEqual(NOTHING);
@@ -562,4 +565,42 @@ test('换回旧版时，恢复的数据库里还没有“等你批准”这张�
   await studio.pool.query(`alter table jobs drop column approval_id cascade;
     drop table agent_approvals`);
   await expect(transitions.settleRestored(studio.db, '今天 10:00')).resolves.toBeDefined();
+});
+
+test('恢复备份之后不说没有花钱：请主人先核对，agent 不直接重提；一样的再提时提醒，批准过就不再提', async () => {
+  const story = await me.newReadyShot();
+  const second = await addShot(story);
+  const old = await propose([story.shot]);
+  await transitions.settleRestored(studio.db, '今天 10:00');
+  const told = await agent.use('check_approval', { approvalId: old.id });
+  expect(told.text).toContain('不确定做没做过、有没有花过钱');
+  expect(told.text).toContain('现在不要重新提');
+  expect(told.text).toContain('https://platform.sandai.cn');
+  expect(told.text).not.toMatch(/没有花钱|再提一份/);
+
+  // 别的镜头不用提醒。
+  const other = await propose([second]);
+  expect((await read(other.id)).mayRepeat).toEqual([]);
+  const again = await propose([story.shot, second]);
+  expect(again.said.text).toContain('恢复备份之前提过一样的（做 1 个视频）');
+  expect((await read(again.id)).mayRepeat).toMatchObject([{ id: old.id, what: '做 1 个视频' }]);
+  // 主人看过提醒，核对过了，照样能批准。
+  await approve(again.id);
+  const { jobs } = await me.shotJobs(story.shot.id);
+  await me.post(`/api/jobs/${jobs[0]?.id}/cancel`);
+  expect((await read((await propose([story.shot])).id)).mayRepeat).toEqual([]);
+});
+
+test('出图那一份：改了描述就说描述改过，不说成价格变了', async () => {
+  await chooseImages(me);
+  await chooseTextModel(me, { baseUrl: 'https://models.example.com/v1' });
+  const { look } = await me.newReadyShot();
+  const said = await agent.use('generate', { images: [{ lookId: look.id }], ...WORDS });
+  const response = await me.send('PATCH', `/api/looks/${look.id}`, {
+    body: change(look.version, { description: '白衬衫，袖口挽起，深蓝色的裙子，旧书包' }),
+  });
+  expect(response.statusCode).toBe(200);
+  expect((await read(said.data.approvalId)).changes).toEqual([
+    expect.stringMatching(/描述、外貌或画风改过$/),
+  ]);
 });

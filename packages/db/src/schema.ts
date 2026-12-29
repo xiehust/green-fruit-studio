@@ -414,6 +414,8 @@ export interface AgentApprovalsTable {
   fingerprint: Fixed<string>;
   status: Generated<AgentApprovalStatus>;
   reason: Generated<string>;
+  /** 恢复备份时作废的，之后可能已经批准过、花过钱。 */
+  maybe_done: Generated<boolean>;
   decided_by: string | null;
   decided_at: Date | null;
   created_at: CreatedAt;

@@ -60,6 +60,8 @@ export interface ApprovalItem {
   free: boolean;
   /** 例如“批量 · 5 秒 · 参考图 3 张”。 */
   how: string;
+  /** 供应商的控制台，在那里核对有没有花过钱。模拟的、自己部署的没有。 */
+  consoleUrl: string | null;
   /** 做几个什么。job 是再试、接着交或取消的一个任务。 */
   makes: { kind: 'video' | 'speech' | 'image' | 'job'; count: number };
   /** 这一项一共多少分。 */
@@ -103,6 +105,8 @@ export interface ApprovalSummary {
   isExpired: boolean;
   /** 主人为什么不批准，或者为什么作废。 */
   reason: string;
+  /** 因为恢复备份作废的：备份之后可能已经批准过，不确定做没做过、有没有花过钱。不能说没有花钱。 */
+  maybeDone: boolean;
   decidedBy: string | null;
   decidedAt: string | null;
   createdAt: string;
@@ -114,6 +118,11 @@ export interface Approval extends ApprovalSummary {
   fingerprint: string;
   /** 提出来之后变了什么。不为空就不能批准，点了会作废。只有还等着的才算。 */
   changes: string[];
+  /**
+   * 恢复备份之前提过、里面有一样的，不确定做没做过，见 maybeDone。批准之前要先核对，不然可能花两次。主人之后又批准
+   * 过的不再提。只有还等着的才算。
+   */
+  mayRepeat: { id: string; what: string; createdAt: string }[];
   /** 作品的预算上限，和批准之后还能花多少。没有上限时都为 null，还能花的小于 0 就是不够。 */
   limitCents: number | null;
   leftCents: number | null;

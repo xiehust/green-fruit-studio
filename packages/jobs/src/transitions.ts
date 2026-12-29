@@ -649,7 +649,8 @@ async function voidApprovals(db: Db, takenAt: string): Promise<void> {
     .updateTable('agent_approvals')
     .set({
       status: 'void',
-      reason: `恢复了 ${takenAt} 的备份，之后可能已经批准过`,
+      reason: `恢复了 ${takenAt} 的备份，在那之后可能已经批准过`,
+      maybe_done: true,
       decided_at: sql<Date>`now()`,
     })
     .where('status', '=', 'pending')

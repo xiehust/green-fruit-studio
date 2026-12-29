@@ -316,6 +316,7 @@ async function propose(
       `提了一份等主人批准：${approval.what}，${cost}。现在什么都没有提交，也没有花钱。`,
       `把做什么、用什么模型、多少钱和这个网址原样告诉主人，请他打开看过再点批准：${url}`,
       '。然后结束这一轮等他。他说批准了，用 check_approval 看结果。',
+      describeRepeats(approval),
       replaced.length > 0
         ? `之前提的${replaced.map((what) => `“${what}”`).join('、')}里有重复的，已经作废，也告诉他。`
         : '',
@@ -335,6 +336,22 @@ async function propose(
     },
   };
 }
+
+const consolesOf = ({ items }: Approval) => [
+  ...new Set(items.flatMap(({ consoleUrl }) => consoleUrl ?? [])),
+];
+/** 去哪里核对。自己部署的不收钱，没有控制台。 */
+const describeCheck = (approval: Approval): string =>
+  approval.free
+    ? '请主人看看机器上有没有做过'
+    : `请主人先到供应商的控制台核对有没有扣过费${consolesOf(approval)
+        .map((url) => ` ${url} `)
+        .join('、')}`;
+/** 恢复备份之前提过一样的，可能已经花过钱。 */
+const describeRepeats = (approval: Approval): string =>
+  approval.mayRepeat.length > 0
+    ? `注意：恢复备份之前提过一样的（${approval.mayRepeat.map(({ what }) => what).join('、')}），不确定做没做过${approval.free ? '' : '、有没有花过钱'}。告诉主人，${describeCheck(approval)}，核对过再批准，不然可能重复。`
+    : '';
 
 const describeCost = ({ kind, cents, free }: Approval) =>
   kind === 'cancel'
@@ -374,12 +391,18 @@ function describeApproval(approval: Approval): ToolAnswer {
       case 'withdrawn':
         return `这一份已经撤回，没有花钱。${again}`;
       case 'void':
+        if (approval.maybeDone && approval.kind === 'cancel') {
+          return `恢复了备份，这一份作废了，不确定有没有取消过。先用 check_jobs 看现在怎么样，再告诉主人。`;
+        }
+        if (approval.maybeDone) {
+          return `恢复了备份，这一份作废了。备份之后主人可能已经批准过，不确定做没做过${approval.free ? '' : '、有没有花过钱'}，生成记录里也看不到。现在不要重新提：把这些告诉主人，${describeCheck(approval)}。他核对过，说要重新做，再提。`;
+        }
         return `这一份作废了，没有提交，没有花钱。为什么见 reason。${again}`;
       default:
         if (isExpired) return `过了 24 小时没有批准，作废了，没有花钱。${again}`;
         return changes.length > 0
           ? `提出来之后内容或价格变了（见 changes），主人已经不能批准这一份。${again}`
-          : '主人还没有批准，什么都没有提交。结束这一轮等他，不要催。';
+          : `主人还没有批准，什么都没有提交。结束这一轮等他，不要催。${describeRepeats(approval)}`;
     }
   })();
   return {

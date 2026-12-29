@@ -397,3 +397,43 @@ test('手机宽度也看得清楚、点得准：不用左右滚动，按钮够�
   await expect(page.getByText('admin 批准了，提交了 1 个')).toBeVisible();
   agent.leave();
 });
+
+test('恢复过备份的：写明不确定有没有花过钱、去哪里核对；用键盘批准之后，焦点在写着结果的地方', async ({
+  page,
+}) => {
+  const { propose } = await readyToPropose(page, '恢复过备份的');
+  const agent = connect();
+  const { approvalId } = await propose(agent);
+  /** 真的恢复一份要停下整套 studio，这里只换掉接口的回答，规矩由 approvals.test.ts 测。 */
+  let changes: object = { status: 'void', maybeDone: true, reason: '恢复了今天的备份' };
+  await page.route(`**/api/approvals/${approvalId}`, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), ...changes } });
+  });
+  const link = page.getByRole('link', { name: '打开供应商的控制台' });
+  await page.goto(`/approvals/${approvalId}`);
+  await expect(page.getByText('不确定有没有花过钱。')).toBeVisible();
+  await expect(link).toHaveAttribute('href', 'https://platform.sandai.cn');
+  await expect(page.getByText('也没有花钱')).toHaveCount(0);
+  await checkAccessibility(await theme(page))(page, '恢复备份之后作废的');
+
+  changes = {
+    mayRepeat: [{ id: approvalId, what: '做 1 个视频', createdAt: new Date().toISOString() }],
+  };
+  await page.reload();
+  await expect(page.getByRole('region', { name: '可能已经做过' })).toContainText('可能花两次');
+  await expect(link).toBeVisible();
+  await checkAccessibility(await theme(page))(page, '可能重复的一份');
+
+  await page.unroute(`**/api/approvals/${approvalId}`);
+  await page.reload();
+  const button = approveButton(page);
+  await expect(button).toBeEnabled();
+  await button.focus();
+  await expect(button).not.toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('admin 批准了，提交了 1 个')).toBeInViewport();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('link', { name: '看生成记录' })).toBeFocused();
+  agent.leave();
+});

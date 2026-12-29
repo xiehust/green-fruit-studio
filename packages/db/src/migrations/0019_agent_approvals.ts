@@ -24,10 +24,13 @@ export async function up(db: Kysely<unknown>): Promise<void> {
         check (status in ('pending', 'approved', 'declined', 'withdrawn', 'void')),
       -- 主人为什么不批准，或者为什么作废。
       reason text not null default '',
+      -- 因为恢复备份作废的：备份之后可能已经批准过、做过、花过钱，这里看不出来。
+      maybe_done boolean not null default false,
       decided_by uuid references users (id),
       decided_at timestamptz,
       created_at timestamptz not null default now(),
       expires_at timestamptz not null default now() + interval '24 hours',
+      check (status = 'void' or not maybe_done),
       check ((status = 'pending') = (decided_at is null)),
       check ((status in ('approved', 'declined')) = (decided_by is not null))
     )`.execute(db);
