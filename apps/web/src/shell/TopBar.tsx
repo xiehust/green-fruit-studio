@@ -5,6 +5,7 @@ import {
   CircleAlert,
   CircleCheck,
   Layers,
+  ListTodo,
   Lock,
   type LucideIcon,
   Play,
@@ -12,8 +13,9 @@ import {
 } from 'lucide-react';
 import { Fragment } from 'react';
 import { Link, matchPath, useLocation } from 'react-router';
+import { useAgent } from '../agent/AgentProvider.tsx';
 import { BudgetSummary } from '../BudgetSummary.tsx';
-import { canvasPath, scriptPath } from '../links.ts';
+import { approvalPath, canvasPath, scriptPath } from '../links.ts';
 import { useFullPreview } from '../preview/FullPreview.tsx';
 import { Badge } from '../ui/Badge.tsx';
 import { Button, ButtonLink } from '../ui/Button.tsx';
@@ -38,6 +40,7 @@ export function TopBar() {
       </div>
       {workId && <Steps context={{ ...place, workId }} />}
       <div className="topbar-end">
+        <ApprovalPill />
         {summary && <BudgetPill />}
         <PreviewButton />
       </div>
@@ -179,6 +182,23 @@ function PreviewButton() {
     <Button icon={Play} onClick={() => open({ episodeId, startMs: 0 })}>
       整集预演
     </Button>
+  );
+}
+
+/** 这部作品里 agent 提的、等着批准的。没有就不显示。 */
+function ApprovalPill() {
+  const { data } = useAgent();
+  const waiting = data?.approvals.here ?? [];
+  const [first, ...others] = waiting;
+  if (!first) return null;
+  return (
+    <Link
+      to={others.length > 0 ? '/approvals' : approvalPath(first.id)}
+      className="budget-pill waiting"
+    >
+      <ListTodo size={15} aria-hidden />
+      {waiting.length} 份等你批准
+    </Link>
   );
 }
 

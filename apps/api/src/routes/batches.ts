@@ -39,7 +39,7 @@ export function batchRoutes(
         requestId,
         workId: quote.workId,
         userId: currentUser(request).id,
-        agentActivityId: request.agent?.activityId ?? null,
+        agent: request.agent,
         pending,
         pendingScope: 'all',
         recheck: async (trx) =>
@@ -59,7 +59,7 @@ export function batchRoutes(
   app.post('/api/batches/:id/cancel', async (request): Promise<BatchCancellation> => {
     const { id } = idParamsSchema.parse(request.params);
     const batch = await findBatch(db, id);
-    if (request.agent && !batch.simulated) throw ownerOnly();
+    if (request.agent && !request.agent.approvalId && !batch.simulated) throw ownerOnly();
     const { cancelled, submitting } = await transitions.cancelQueuedOf(
       db,
       id,

@@ -49,6 +49,8 @@ export interface ImageModel {
   priceNote: string;
   /** 供应商停用它的日期。没有公布时为 null。 */
   retiresOn: string | null;
+  /** 在那里核对有没有扣过费。模拟的没有。 */
+  consoleUrl: string | null;
   /** 不能做的为 null。 */
   operations: Record<ImageOperation, ImageEndpoint | null>;
 }
@@ -74,6 +76,7 @@ export const STABILITY_ON_BEDROCK: ImageModel = {
   region: 'us-west-2',
   priceNote: describeUsd(STABILITY_USD_CENTS, '张'),
   retiresOn: '2027-05-09',
+  consoleUrl: 'https://console.aws.amazon.com/billing/home',
   operations: {
     sheet: stability('control-structure', 'Control Structure'),
     place: stability('style-guide', 'Style Guide'),
@@ -89,10 +92,16 @@ export const SIMULATED_IMAGE_MODEL: ImageModel = {
   simulated: true,
   protocol: null,
   retiresOn: null,
+  consoleUrl: null,
 };
 
 /** 能选的真实图片模型。接新的一家时加在这里，并实现 ImageVendor。 */
 export const IMAGE_MODELS: readonly ImageModel[] = [STABILITY_ON_BEDROCK];
+/** 图片任务记的是具体的接口叫什么，由它找到去哪里核对扣费。 */
+export const imageConsoleOf = (label: string): string | null =>
+  IMAGE_MODELS.find(({ operations }) =>
+    Object.values(operations).some((endpoint) => endpoint?.label === label),
+  )?.consoleUrl ?? null;
 export const findImageModel = (id: string) => IMAGE_MODELS.find((model) => model.id === id);
 
 const DAY_MS = 24 * 60 * 60_000;

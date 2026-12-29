@@ -87,6 +87,12 @@ export class SubmissionError extends Error {
   }
 }
 
+/** agent 提交的，是它的哪一步。approvalId 是主人批准的那一份，没有就只能提交模拟的。 */
+export interface AgentSource {
+  activityId: string;
+  approvalId: string | null;
+}
+
 const yuan = (cents: number) => `${(cents / 100).toFixed(2)} 元`;
 
 /**
@@ -101,7 +107,7 @@ export async function submitJobs(
     requestId,
     workId,
     userId,
-    agentActivityId,
+    agent,
     pending = [],
     pendingScope = 'real',
     recheck,
@@ -110,8 +116,8 @@ export async function submitJobs(
     requestId: string;
     workId: string;
     userId: string;
-    /** 是外面的 agent 的哪一步提交的，主人自己提交的为 null。agent 只能提交模拟的。 */
-    agentActivityId: string | null;
+    /** 是外面的 agent 提的，主人自己提交的为 null。真实的要有主人的批准。 */
+    agent: AgentSource | null;
     /**
      * 报价时看过各段的哪些视频任务，见 readPendingVideos 的 seen。锁住作品之后再核对一次：
      * 两个页面同时提交时，后一个要先看到提醒。
@@ -128,10 +134,6 @@ export async function submitJobs(
     jobs: NewJob[];
   },
 ): Promise<void> {
-  // 接口的名单之外再拦一次：不管从哪个接口进来，agent 都花不了真钱。
-  if (agentActivityId && jobs.some((job) => !job.model.simulated)) {
-    throw new SubmissionError('forbidden', '真实的模型你还不能提交，请主人在网页上点');
-  }
   await db.transaction().execute(async (trx) => {
     const { budget_limit_cents: limit } = await trx
       .selectFrom('works')
@@ -145,6 +147,10 @@ export async function submitJobs(
       .where('request_id', '=', requestId)
       .execute();
     if (existing.length > 0) return;
+    // 接口的名单之外再拦一次：不管从哪个接口进来，没有主人的批准，agent 都花不了真钱。
+    if (agent && jobs.some((job) => !job.model.simulated)) {
+      await requireApproval(trx, agent, { workId, requestId });
+    }
 
     if (pending.length > 0) {
       const now = await readPendingVideosOf(
@@ -222,7 +228,8 @@ export async function submitJobs(
           cost_state: 'reserved' as const,
           status: 'queued' as const,
           created_by: userId,
-          agent_activity_id: agentActivityId,
+          agent_activity_id: agent?.activityId ?? null,
+          approval_id: agent?.approvalId ?? null,
         })),
       )
       .returning([
@@ -245,6 +252,30 @@ export async function submitJobs(
       })),
     );
   });
+}
+
+/** 主人批准的正是这一次提交，而且还没有用过。批准和提交在同一个事务里，所以这时还是 pending。 */
+async function requireApproval(
+  trx: Transaction<Database>,
+  { activityId, approvalId }: AgentSource,
+  { workId, requestId }: { workId: string; requestId: string },
+) {
+  const approval =
+    approvalId &&
+    (await trx
+      .selectFrom('agent_approvals')
+      .select('id')
+      .where('id', '=', approvalId)
+      .where('activity_id', '=', activityId)
+      .where('work_id', '=', workId)
+      .where('status', '=', 'pending')
+      .where('expires_at', '>', sql<Date>`now()`)
+      .where(sql<boolean>`requests @> ${JSON.stringify([{ body: { requestId } }])}::jsonb`)
+      .forUpdate()
+      .executeTakeFirst());
+  if (!approval) {
+    throw new SubmissionError('forbidden', '真实的模型要主人在网页上批准，才能提交');
+  }
 }
 
 /** 先拿到编号，同一次写入的别的任务才能引用它。由数据库产生，先后才和别的任务一致。 */

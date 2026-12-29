@@ -101,6 +101,8 @@ export function todoPath(todo: HomeTodo): string | null {
       return todo.why === 'confirm' || (todo.why === 'paused' && todo.job.status === 'queued')
         ? heldPath(workId)
         : jobPath(workId, todo.job);
+    case 'approval':
+      return approvalPath(todo.approvalId);
     case 'breakdown_failed':
     case 'breakdown':
       return scriptPath(workId, todo.scriptEpisode.id);
@@ -123,6 +125,9 @@ export function todoPath(todo: HomeTodo): string | null {
   }
 }
 
+/** agent 提的、等主人批准的一份。 */
+export const approvalPath = (id: string) => `/approvals/${id}`;
+
 /** agent 那一步改的内容在哪里，或者它想带主人看的地方。 */
 export function agentPath(target: AgentTarget): string {
   switch (target.page) {
@@ -143,6 +148,8 @@ export function agentPath(target: AgentTarget): string {
       return shotPagePath(target.shotId);
     case 'jobs':
       return `/works/${target.workId}/jobs`;
+    case 'approval':
+      return approvalPath(target.id);
   }
 }
 

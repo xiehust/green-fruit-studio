@@ -3,6 +3,7 @@ import {
   AGENT_UNDO_DAYS,
   type AgentActivity,
   type AgentOverview,
+  type ApprovalSummary,
   agentName,
   type CurrentUser,
   type UndoState,
@@ -59,6 +60,7 @@ export function createAgentService({
   app,
   transaction,
   readViewing,
+  readApprovals,
   canConnect,
 }: {
   /** 只在进程里用的那一份接口，见 gate.ts。 */
@@ -66,6 +68,8 @@ export function createAgentService({
   transaction: OneTransaction;
   /** 这个人在网页上看哪里。 */
   readViewing: (userId: string) => Viewing | null;
+  /** 等主人批准的，全部作品的。 */
+  readApprovals: () => Promise<ApprovalSummary[]>;
   canConnect: boolean;
 }) {
   const { db } = transaction;
@@ -234,6 +238,7 @@ export function createAgentService({
   async function readOverview(workId: string | undefined): Promise<AgentOverview> {
     const seen = await db.selectFrom('agent_sessions').select('id').limit(1).executeTakeFirst();
     const control = await readControl(db);
+    const waiting = await readApprovals();
     const rows = await db
       .selectFrom('agent_activities as activity')
       .innerJoin('agent_sessions as session', 'session.id', 'activity.session_id')
@@ -258,12 +263,20 @@ export function createAgentService({
       stopped: control.stopped_at
         ? { at: control.stopped_at.toISOString(), by: control.username ?? '' }
         : null,
+      approvals: {
+        total: waiting.length,
+        here: waiting.filter(({ work }) => workId === undefined || work.id === workId),
+      },
       activities: rows.map(toActivity),
     };
   }
 
   /** 主人点了“改回去”。全部改回去，或者说明为什么不行、一处都不改。返回留下没有删的。 */
-  const undo = (activityId: string, user: CurrentUser): Promise<string[]> =>
+  const undo = (
+    activityId: string,
+    user: CurrentUser,
+    accepted: readonly string[],
+  ): Promise<string[]> =>
     transaction.run(() =>
       callAs({ kind: 'undo', user }, async () => {
         await LOCK_TIMEOUT.execute(db);
@@ -283,7 +296,7 @@ export function createAgentService({
         }
         if (state === 'no') throw new ApiError(409, 'not_ready', '这一步不能改回去');
         const kept = await applyUndo(
-          { db, call, userId: user.id, workId: row.work_id },
+          { db, call, userId: user.id, workId: row.work_id, accepted },
           row.undo as UndoStep[],
         );
         await db

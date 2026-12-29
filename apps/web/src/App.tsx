@@ -9,6 +9,8 @@ import { LoadFailure } from './LoadedView.tsx';
 import { live } from './live.ts';
 import { SignInPage } from './pages/SignInPage.tsx';
 import {
+  ApprovalPage,
+  ApprovalsPage,
   CanvasPage,
   CharacterPage,
   EditWorkPage,
@@ -39,6 +41,7 @@ import { TopBar } from './shell/TopBar.tsx';
 import { useScrollKeys } from './shell/useScrollKeys.ts';
 import { EpisodeShotsProvider } from './shot/EpisodeShots.tsx';
 import { ShotList } from './shot/ShotList.tsx';
+import { classes } from './ui/classes.ts';
 import { notify } from './ui/Toast.tsx';
 import { UiProvider } from './ui/UiProvider.tsx';
 import { LeaveGuard, useConfirmLeave } from './unsaved.tsx';
@@ -107,6 +110,9 @@ function Studio({ user, onSignedOut }: { user: CurrentUser; onSignedOut: () => v
   );
 }
 
+/** 手机上也要看得清楚、点得准的页面。别的页面要大一点的屏幕，窄了就左右滚动。 */
+const FITS_PHONE = /^\/approvals(\/|$)/;
+
 /** 等眼前这一页读完再下载别的页，不和它抢。 */
 const PRELOAD_AFTER_MS = 2000;
 
@@ -122,7 +128,7 @@ function Frame({ user, onSignOut }: { user: CurrentUser; onSignOut: () => void }
     return () => clearTimeout(timer);
   }, []);
   return (
-    <div className="shell">
+    <div className={classes('shell', FITS_PHONE.test(pathname) && 'fits-phone')}>
       <button type="button" className="skip button" onClick={() => main.current?.focus()}>
         跳到页面内容
       </button>
@@ -166,6 +172,8 @@ function Frame({ user, onSignOut }: { user: CurrentUser; onSignOut: () => void }
                   element={<ReferencePage kind="location" key="location" />}
                 />
               </Route>
+              <Route path="/approvals" element={<ApprovalsPage />} />
+              <Route path="/approvals/:id" element={<ApprovalPage />} />
               {user.role === 'admin' && <Route path="/members" element={<MembersPage />} />}
               {user.role === 'admin' && <Route path="/models/*" element={<ModelsPage />} />}
               <Route

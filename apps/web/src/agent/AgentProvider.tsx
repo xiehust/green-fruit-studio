@@ -2,7 +2,7 @@ import type { AgentOverview } from '@green-fruit/shared';
 import { createContext, type ReactNode, useContext, useMemo } from 'react';
 import { type Background, useBackground } from '../shell/background.ts';
 import { usePlace } from '../shell/place.tsx';
-import { changesInWork } from '../useKeepFresh.ts';
+import { changesOf } from '../useKeepFresh.ts';
 import { useRemembered } from '../useRemembered.ts';
 
 interface Agent extends Background<AgentOverview> {
@@ -18,6 +18,8 @@ export function useAgent(): Agent {
   return agent;
 }
 
+const AFFECTS = changesOf('agent', 'works');
+
 /** 窗口够宽时，那一栏放在旁边不挤别的，所以第一次就打开。 */
 const isWide = () => window.innerWidth >= 1600;
 
@@ -26,7 +28,8 @@ export function AgentProvider({ children }: { children: ReactNode }) {
   const { workId } = usePlace();
   const overview = useBackground<AgentOverview>(
     workId ? `/api/agent?workId=${encodeURIComponent(workId)}` : '/api/agent',
-    changesInWork(workId, 'agent'),
+    // 窄栏上写着全部作品一共有几份等着批准，所以别的作品的也看。
+    AFFECTS,
   );
   const [isOpen, setOpen] = useRemembered('agent-panel', isWide());
   const value = useMemo(() => ({ ...overview, isOpen, setOpen }), [overview, isOpen, setOpen]);

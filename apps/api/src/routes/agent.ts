@@ -1,4 +1,4 @@
-import { type AgentOverview, agentOverviewQuerySchema } from '@green-fruit/shared';
+import { type AgentOverview, agentOverviewQuerySchema, agentUndoSchema } from '@green-fruit/shared';
 import type { FastifyInstance } from 'fastify';
 import { currentUser } from '../access.ts';
 import type { AgentService } from '../agent/service.ts';
@@ -22,6 +22,7 @@ export function agentRoutes(app: FastifyInstance, { agent }: { agent: AgentServi
   /** kept：建好之后又改过或者用上了，所以留下没有删的。 */
   app.post('/api/agent/activities/:id/undo', async (request): Promise<{ kept: string[] }> => {
     const { id } = idParamsSchema.parse(request.params);
-    return { kept: await agent.undo(id, currentUser(request)) };
+    const { accepted } = agentUndoSchema.parse(request.body ?? {});
+    return { kept: await agent.undo(id, currentUser(request), accepted) };
   });
 }

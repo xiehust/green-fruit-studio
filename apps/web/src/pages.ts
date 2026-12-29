@@ -66,6 +66,13 @@ export const ReferencePage = page(
 export const ModelsPage = page(async () => (await import('./pages/ModelsPage.tsx')).ModelsPage);
 export const MembersPage = page(async () => (await import('./pages/MembersPage.tsx')).MembersPage);
 
+export const ApprovalsPage = page(
+  async () => (await import('./approvals/ApprovalsPage.tsx')).ApprovalsPage,
+);
+export const ApprovalPage = page(
+  async () => (await import('./approvals/ApprovalPage.tsx')).ApprovalPage,
+);
+
 /** 先显示眼前这一页，空下来再把其余的下载好，之后换页就不用等。没下载下来不要紧，用到时会再下载。 */
 export function preloadPages() {
   for (const load of loaders) load().catch(() => {});

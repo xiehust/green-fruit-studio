@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ApprovalSummary } from './approvals.ts';
 
 /** 主人的原话最多多少字。一两句就够。 */
 export const AGENT_QUOTE_MAX_LENGTH = 300;
@@ -29,6 +30,8 @@ export const agentTargetSchema = z.discriminatedUnion('page', [
   z.strictObject({ page: z.literal('episode'), episodeId: z.uuid(), shotId: z.uuid().optional() }),
   z.strictObject({ page: z.literal('shot'), shotId: z.uuid() }),
   z.strictObject({ page: z.literal('jobs'), workId: z.uuid() }),
+  /** 等主人批准的一份。 */
+  z.strictObject({ page: z.literal('approval'), id: z.uuid() }),
 ]);
 export type AgentTarget = z.infer<typeof agentTargetSchema>;
 
@@ -61,11 +64,21 @@ export interface AgentOverview {
   /** 现在连着的，例如 ['Claude Code']。 */
   connected: string[];
   stopped: { at: string; by: string } | null;
+  /** 等主人批准的。total 是全部作品的份数，here 是在看的这部作品的，没有在作品里时是全部。 */
+  approvals: { total: number; here: ApprovalSummary[] };
   /** 新的在前。 */
   activities: AgentActivity[];
 }
 
 export const agentOverviewQuerySchema = z.strictObject({ workId: z.uuid().optional() });
+
+/**
+ * 把一步改回去。改了会让不花钱的变成真的花钱时，第一次不做，返回 turnsReal；主人看过，再把它原样放在 accepted 里
+ * 发一次。
+ */
+export const agentUndoSchema = z.strictObject({
+  accepted: z.array(z.string().max(1000)).max(100).default([]),
+});
 
 /** 连上来时收到的第一行，之后这个回答一直开着。 */
 export interface AgentHello {

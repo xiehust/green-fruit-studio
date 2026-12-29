@@ -1,5 +1,6 @@
 import {
   type ActiveJob,
+  describeStall,
   episodeLabel,
   type HomeTodo,
   isDelivered,
@@ -13,7 +14,6 @@ import {
   type WorkPosition,
 } from '@green-fruit/shared';
 import { formatPrice, formatYuan } from '../money.ts';
-import { describeStall } from '../stages.ts';
 
 /** 首页各处的文字。都由数据拼出，写在一起才好核对口径。 */
 
@@ -80,6 +80,12 @@ export function describeTodo(todo: HomeTodo): TodoWords {
   switch (todo.kind) {
     case 'job':
       return describeWaiting(todo);
+    case 'approval':
+      return {
+        title: `${todo.agent} 等你批准：${todo.what}`,
+        reason: todo.free ? '不另外收费' : `${formatYuan(todo.cents)}，批准了才会花`,
+        action: '去看',
+      };
     case 'failed': {
       const { failures, episode } = todo;
       const [first] = failures;

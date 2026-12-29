@@ -25,14 +25,23 @@ import {
   writeTool,
 } from './tool.ts';
 
-const TODO_TEXT: Record<HomeTodo['kind'], string> = {
-  job: '生成任务停下来了，和钱有关，只能由主人在网页上处理',
+const TODO_TEXT: Record<Exclude<HomeTodo['kind'], 'job'>, string> = {
+  approval: '你提的，等主人在网页上批准',
   breakdown_failed: '剧本没有拆成',
   breakdown: '拆分稿还没有确认',
   failed: '有镜头没有生成成功',
   to_select: '有镜头等着选用候选',
   expired: '有镜头的画面可能过期了',
   unapproved: '镜头用到的造型或地点还没有定稿',
+};
+
+const describeTodo = (todo: HomeTodo): string => {
+  if (todo.kind !== 'job') return TODO_TEXT[todo.kind];
+  const { simulated, free } = todo.job;
+  if (simulated) return '模拟的生成任务停下来了，没有花钱，由主人在网页上处理';
+  return free
+    ? '用主人自己机器的生成任务停下来了，不收钱，由主人在网页上处理'
+    : '生成任务停下来了，和钱有关，只能由主人在网页上处理';
 };
 
 const yuan = (cents: number) => `${(cents / 100).toFixed(2)} 元`;
@@ -46,7 +55,7 @@ const WORK_LABELS = {
 const fields = newWorkInputSchema.shape;
 
 const TARGETS =
-  '打开哪里，page 和要填的编号。work（workId）：作品设置，填预算也在这里；script（workId、scriptEpisodeId）：剧本页；settings（workId）：全部角色和地点；character、look、location（id）：其中一个；episode（episodeId，可以加 shotId）：一集的画布；shot（shotId）：分镜页；jobs（workId）：生成记录';
+  '打开哪里，page 和要填的编号。work（workId）：作品设置，填预算也在这里；script（workId、scriptEpisodeId）：剧本页；settings（workId）：全部角色和地点；character、look、location（id）：其中一个；episode（episodeId，可以加 shotId）：一集的画布；shot（shotId）：分镜页；jobs（workId）：生成记录；approval（id）：等他批准的一份';
 
 /** 剧本页看的是哪一集剧本，只写在地址里。 */
 function describeViewing(viewing: Viewing | null) {
@@ -68,7 +77,8 @@ export const workTools: Tool[] = [
       const todos = home.todos.items.slice(0, 15).map((todo) => ({
         work: todo.work.name,
         workId: todo.work.id,
-        what: TODO_TEXT[todo.kind],
+        what: describeTodo(todo),
+        ...(todo.kind === 'approval' ? { approvalId: todo.approvalId } : {}),
         ...('breakdownId' in todo ? { breakdownId: todo.breakdownId } : {}),
         ...('scriptEpisode' in todo ? { scriptEpisodeId: todo.scriptEpisode.id } : {}),
         ...('episode' in todo ? { episodeId: todo.episode.id } : {}),
@@ -240,7 +250,7 @@ export const workTools: Tool[] = [
       target: agentTargetSchema,
       message: z.string().trim().min(1).max(100).describe('一句话说明请主人看什么'),
     }),
-    // 按页面分成九种写太长，这里合成一种，收的时候照样逐种核对。
+    // 按页面分成十种写太长，这里合成一种，收的时候照样逐种核对。
     shown: {
       target: {
         type: 'object',
@@ -281,6 +291,7 @@ async function workOf(
       : target.page === 'shot'
         ? `/api/shots/${target.shotId}`
         : `/api/${target.page}s/${target.id}`;
+  // 角色、造型、地点和等批准的一份，返回的内容里都有属于哪部作品。
   return (await call<{ work: { id: string } }>('GET', url)).work.id;
 }
 

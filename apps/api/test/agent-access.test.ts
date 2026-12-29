@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { connectAgent } from '../../../test/support/agent.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
-import { AGENT_ROUTES, callAs, UNDO_ROUTES } from '../src/agent/gate.ts';
+import { AGENT_ROUTES, APPROVAL_ROUTES, callAs, UNDO_ROUTES } from '../src/agent/gate.ts';
 import { describeTools, TOOLS } from '../src/agent/tools/index.ts';
 
 let studio: Studio;
@@ -90,6 +90,11 @@ test('名单就是这些，多一条都要在这里写明', () => {
       'GET /api/works/:id/jobs',
       'GET /api/jobs/:id',
       'POST /api/jobs/:id/cancel',
+      'POST /api/approvals',
+      'GET /api/approvals',
+      'GET /api/approvals/:id',
+      'POST /api/approvals/:id/withdraw',
+      'GET /api/works/:id/held-jobs',
       'POST /api/segments/:id/selection',
       'POST /api/lines/:id/selection',
       'POST /api/jobs/:id/accept-changes',
@@ -106,7 +111,7 @@ test('没有列出来的接口，一条都不能用；列出来的都真的有',
     const response = await asAgent(method, url, method === 'GET' ? undefined : {});
     expect([route, response.statusCode]).toEqual([route, 403]);
   }
-  for (const route of [...AGENT_ROUTES.keys(), ...UNDO_ROUTES.keys()]) {
+  for (const route of [...AGENT_ROUTES.keys(), ...UNDO_ROUTES.keys(), ...APPROVAL_ROUTES.keys()]) {
     expect(registeredRoutes).toContain(route);
   }
 });
@@ -133,6 +138,9 @@ test('密钥、供应商、预算、成员、花钱和状态不明的处理都�
     ['DELETE', '/api/episodes/:id'],
     ['DELETE', '/api/characters/:id'],
     ['POST', '/api/works/:id/held-jobs/confirm'],
+    // 批准只能由主人在网页上点。
+    ['POST', '/api/approvals/:id/approve'],
+    ['POST', '/api/approvals/:id/decline'],
     // 主人在网页上用的，也不能自己放开自己、自己改回去。
     ['GET', '/api/agent'],
     ['POST', '/api/agent/stop'],
@@ -198,5 +206,5 @@ test('工具如实写明会不会改东西；要拍板的都要主人的原话',
   }
   await agent.leave();
   // 每次对话都要带着全部说明，所以不能一直变长。
-  expect(JSON.stringify(describeTools()).length).toBeLessThan(27_000);
+  expect(JSON.stringify(describeTools()).length).toBeLessThan(29_000);
 });

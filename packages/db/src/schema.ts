@@ -1,6 +1,10 @@
 import type {
   ActivityChange,
+  AgentApprovalStatus,
   AgentTarget,
+  ApprovalDetails,
+  ApprovalItem,
+  ApprovalKind,
   AspectRatio,
   AuthMethod,
   BreakdownContent,
@@ -334,6 +338,8 @@ export interface JobsTable {
   confirmed_key: string | null;
   /** agent 的哪一步提交的。主人自己提交的为 null。 */
   agent_activity_id: FixedNullable<string>;
+  /** 主人在哪一份里批准的。真实的任务由 agent 提出时才有。 */
+  approval_id: FixedNullable<string>;
 }
 
 export interface JobEventsTable {
@@ -391,6 +397,29 @@ export interface AgentActivitiesTable {
   undone_by: string | null;
   answer: string;
   created_at: CreatedAt;
+}
+
+/** agent 提的、要主人批准的一份。提出来之后内容不能改，决定了也不能反悔。 */
+export interface AgentApprovalsTable {
+  id: Generated<string>;
+  work_id: Fixed<string>;
+  activity_id: Fixed<string>;
+  kind: Fixed<ApprovalKind>;
+  /** 类型是 apps/api 的 ApprovedRequest[]。 */
+  requests: ColumnType<unknown, string, never>;
+  targets: Fixed<string[]>;
+  items: ColumnType<ApprovalItem[], string, never>;
+  details: ColumnType<(ApprovalDetails | null)[], string, never>;
+  cents: Fixed<number>;
+  fingerprint: Fixed<string>;
+  status: Generated<AgentApprovalStatus>;
+  reason: Generated<string>;
+  /** 恢复备份时作废的，之后可能已经批准过、花过钱。 */
+  maybe_done: Generated<boolean>;
+  decided_by: string | null;
+  decided_at: Date | null;
+  created_at: CreatedAt;
+  expires_at: ColumnType<Date, never, never>;
 }
 
 /** 只有一行：主人有没有让 agent 停下。 */
@@ -689,5 +718,6 @@ export interface Database {
   vendor_assets: VendorAssetsTable;
   agent_sessions: AgentSessionsTable;
   agent_activities: AgentActivitiesTable;
+  agent_approvals: AgentApprovalsTable;
   agent_control: AgentControlTable;
 }

@@ -1,0 +1,148 @@
+import { z } from 'zod';
+import type { AgentTarget } from './agent.ts';
+import { batchQuoteSchema } from './batch.ts';
+import { fingerprintSchema, type JobStatus } from './jobs.ts';
+import { textSchema } from './text.ts';
+
+/** 这么久没有批准就作废，和余额不足停下的一样。 */
+export const APPROVAL_HOURS = 24;
+export const APPROVAL_REASON_MAX_LENGTH = 300;
+/** 一份里最多给几个造型和地点出图。 */
+export const APPROVAL_IMAGES_MAX = 20;
+/** 一份里最多再试或取消几个。 */
+export const APPROVAL_JOBS_MAX = 200;
+
+/** submit：提交新的；retry：供应商太忙停下的再试；resume：余额不足停下、又变了的接着交；cancel：取消。 */
+export type ApprovalKind = 'submit' | 'retry' | 'resume' | 'cancel';
+/** withdrawn：agent 撤回了；void：内容或价格变了、恢复了备份，不能再批准。 */
+export type AgentApprovalStatus = 'pending' | 'approved' | 'declined' | 'withdrawn' | 'void';
+
+const jobIds = z.array(z.uuid()).min(1).max(APPROVAL_JOBS_MAX);
+/** agent 提出来的。只写做什么，多少钱、指纹都由服务器算。 */
+export const proposalSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('submit'),
+    /** 给镜头做的。videoModel 和 mode 只在这一份里有效，不改作品和每段的设置。 */
+    shots: batchQuoteSchema.optional(),
+    images: z
+      .array(
+        z.strictObject({
+          kind: z.enum(['look', 'location']),
+          id: z.uuid(),
+          count: z.int().min(1).max(4),
+        }),
+      )
+      .max(APPROVAL_IMAGES_MAX)
+      .default([]),
+  }),
+  z.strictObject({ kind: z.literal('retry'), jobIds }),
+  z.strictObject({ kind: z.literal('resume'), workId: z.uuid() }),
+  z.strictObject({ kind: z.literal('cancel'), jobIds }),
+]);
+export type Proposal = z.input<typeof proposalSchema>;
+
+/** fingerprint 是页面上看到的那一份。 */
+export const approveSchema = z.strictObject({ fingerprint: fingerprintSchema });
+export const declineSchema = z.strictObject({
+  reason: textSchema().max(APPROVAL_REASON_MAX_LENGTH, '最多写 300 个字').default(''),
+});
+export const approvalsQuerySchema = z.strictObject({ workId: z.uuid().optional() });
+
+/** 里面的一项：一段视频、一个镜头的配音、一个造型的图，或者要再试、要取消的一个任务。 */
+export interface ApprovalItem {
+  /** 例如“镜头 4、5”“阿栀 · 校服 · 三视图”。 */
+  name: string;
+  /** 在哪一场，或者现在是什么情况。 */
+  note: string;
+  modelLabel: string;
+  simulated: boolean;
+  /** 真的生成，但不收钱。 */
+  free: boolean;
+  /** 例如“批量 · 5 秒 · 参考图 3 张”。 */
+  how: string;
+  /** 供应商的控制台，在那里核对有没有花过钱。模拟的、自己部署的没有。 */
+  consoleUrl: string | null;
+  /** 做几个什么。job 是再试、接着交或取消的一个任务。 */
+  makes: { kind: 'video' | 'speech' | 'image' | 'job'; count: number };
+  /** 这一项一共多少分。 */
+  cents: number;
+  /** 提交之前要知道的事。 */
+  warnings: string[];
+  /** 去那里看。 */
+  target: AgentTarget | null;
+  /** 能点开看提示词、定稿和台词。 */
+  hasDetails: boolean;
+}
+
+/** 点开一项看到的：买的到底是什么。提出来时就定下了，和提交的一样。 */
+export interface ApprovalDetails {
+  /** 参考的定稿图，按发出去的先后。 */
+  references: { mediaId: string; label: string }[];
+  lines: { speaker: string; text: string }[];
+  /** 发给模型的提示词。要先请语言模型整理的图，这时还没有，为空。 */
+  prompt: string;
+  /** 用来写提示词的中文，或者别的说明。 */
+  notes: string[];
+}
+
+/** 列表里的一份。 */
+export interface ApprovalSummary {
+  id: string;
+  work: { id: string; name: string };
+  /** 是哪一家提的，例如“Claude Code”。 */
+  agent: string;
+  /** 因为主人的哪句话。没有填就是空的。 */
+  quote: string;
+  kind: ApprovalKind;
+  /** 要做什么，例如“做 2 个视频”。 */
+  what: string;
+  /** 真实的一共多少分。 */
+  cents: number;
+  /** 全部都不收钱：用自己部署的模型，或者只是取消。 */
+  free: boolean;
+  status: AgentApprovalStatus;
+  /** 过了时间，不能再批准。status 还是 pending。 */
+  isExpired: boolean;
+  /** 主人为什么不批准，或者为什么作废。 */
+  reason: string;
+  /** 因为恢复备份作废的：备份之后可能已经批准过，不确定做没做过、有没有花过钱。不能说没有花钱。 */
+  maybeDone: boolean;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface Approval extends ApprovalSummary {
+  items: ApprovalItem[];
+  fingerprint: string;
+  /** 提出来之后变了什么。不为空就不能批准，点了会作废。只有还等着的才算。 */
+  changes: string[];
+  /**
+   * 恢复备份之前提过、里面有一样的，不确定做没做过，见 maybeDone。批准之前要先核对，不然可能花两次。主人之后又批准
+   * 过的不再提。只有还等着的才算。
+   */
+  mayRepeat: { id: string; what: string; createdAt: string }[];
+  /** 作品的预算上限，和批准之后还能花多少。没有上限时都为 null，还能花的小于 0 就是不够。 */
+  limitCents: number | null;
+  leftCents: number | null;
+  /** 给镜头做的那一批的提交编号，没有就是 null。 */
+  batchId: string | null;
+  /** 批准之后建的任务，按提交的先后。 */
+  jobs: { id: string; status: JobStatus; simulated: boolean; costCents: number }[];
+}
+/** agent 提的时候得到的。 */
+export interface Proposed {
+  approval: Approval;
+  /** 主人在哪里批准。 */
+  url: string;
+  /** 和这一份有重复，所以作废了的，例如“做 2 个视频”。 */
+  replaced: string[];
+}
+
+export interface ApprovalList {
+  /** 等着批准的，先提的在前。 */
+  pending: ApprovalSummary[];
+  /** 已经有结果的，和过了时间的，新的在前。 */
+  recent: ApprovalSummary[];
+}

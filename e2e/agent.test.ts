@@ -3,9 +3,10 @@ import { type Browser, expect, type Page, test } from '@playwright/test';
 import { AgentDoor } from '../apps/cli/src/agent-door.ts';
 import { readResult } from '../test/support/agent.ts';
 import { correctAnswer, MARKED_SCRIPTS } from '../test/support/marked-scripts.ts';
-import { checkAccessibility, THEMES } from './accessibility.ts';
+import { checkAccessibility, THEMES, theme } from './accessibility.ts';
+import { SAND_AI_KEY, setStep } from './sand-ai.ts';
 import { AGENT, AGENT_SOCKET, inStudio } from './studios.ts';
-import { signIn } from './support.ts';
+import { clickPaid, loseNextResponse, openReadyShot, signIn } from './support.ts';
 
 test.use({ ...inStudio(AGENT), viewport: { width: 1680, height: 1000 } });
 // 让它停下，对整套 studio 都有效，所以一条一条来。
@@ -266,5 +267,173 @@ test('确认剧本能整个改回去，先问一句；那一栏在两种颜色�
   await panel(narrow).getByRole('button', { name: '收起这一栏' }).click();
   await expect(panel(narrow)).toHaveCount(0);
   await narrow.close();
+  agent.leave();
+});
+
+// ---- 要花真钱的，等主人批准 ----
+
+/** 一个可以做视频的镜头，和请 agent 提一份的办法。假的供应商把它一直留在排队里。 */
+async function readyToPropose(page: Page, name: string) {
+  await setStep(name, 'pending');
+  const story = await openReadyShot(page, { name, action: name });
+  const headers = { origin: new URL(page.url()).origin };
+  const { providers } = await (await page.request.get('/api/model-settings')).json();
+  if (!providers.some((one: { protocol: string }) => one.protocol === 'sand_ai')) {
+    const data = { name: 'Sand.ai', protocol: 'sand_ai', auth: 'bearer', key: SAND_AI_KEY };
+    const added = await page.request.post('/api/providers', {
+      headers,
+      data: { requestId: crypto.randomUUID(), ...data },
+    });
+    expect(added.ok(), await added.text()).toBe(true);
+  }
+  const propose = (agent: ReturnType<typeof connect>) =>
+    agent.use('generate', {
+      scope: { kind: 'episode', id: story.episodeId },
+      videoModel: 'magi-2',
+      mode: 'batch',
+      owner_words: '用真的做这一个',
+    });
+  return { ...story, propose };
+}
+const approveButton = (page: Page) => page.getByRole('button', { name: /^批准，花 .* 元$/ });
+const toColor = async (page: Page, color: (typeof THEMES)[number]) => {
+  const button = page.getByRole('button', { name: color === 'light' ? '换成浅色' : '换成深色' });
+  if (await button.isVisible()) await button.click();
+};
+
+test('agent 提一份要花真钱的：到处看得到，点开看得到买的是什么，点一下批准就提交，记录里查得到', async ({
+  page,
+}) => {
+  const { workId, propose } = await readyToPropose(page, '等主人点头');
+  const agent = connect();
+  const proposed = await propose(agent);
+  const invite = page.getByRole('region', { name: 'agent 想带你看' });
+  await expect(invite).toContainText('提了一份等你批准：做 1 个视频，一共 1.50 元', SOON);
+  await expect(page.getByRole('link', { name: '1 份等你批准' })).toBeVisible();
+  await expect(page.getByRole('link', { name: /^批准，\d+ 份等着$/ })).toBeVisible();
+  await expect(panel(page).getByRole('region', { name: '等你批准' })).toContainText('1.50 元');
+
+  await invite.getByRole('link', { name: '去看' }).click();
+  await expect(page).toHaveURL(new RegExp(`/approvals/${proposed.approvalId}$`));
+  expect(new URL(proposed.url).pathname).toBe(new URL(page.url()).pathname);
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('花 1.50 元，做 1 个视频');
+  await expect(page.getByRole('list', { name: '用的模型' })).toContainText('真的花钱，1.50 元');
+  await expect(page.getByText('因为你说：“用真的做这一个”')).toBeVisible();
+  await expect(page.getByText('还能花 298.50 元（上限 300.00 元）')).toBeVisible();
+  await page.getByRole('button', { name: /^看提示词、定稿和台词/ }).click();
+  const items = page.getByRole('region', { name: '要做的' });
+  await expect(items).toContainText('发给模型的提示词');
+  await expect(items.getByRole('list', { name: '参考的图' })).toContainText('阿栀 · 校服 · 正面');
+  for (const color of THEMES) {
+    await toColor(page, color);
+    await checkAccessibility(color)(page, `等你批准，${color}`);
+  }
+
+  await clickPaid(approveButton(page));
+  await expect(page.getByText('admin 批准了，提交了 1 个')).toBeVisible();
+  await expect(approveButton(page)).toHaveCount(0);
+  await expect(page.getByRole('link', { name: /份等着$/ })).toHaveCount(0);
+  const told = await agent.use('check_approval', { approvalId: proposed.approvalId });
+  expect(told).toMatchObject({ status: 'approved', jobs: 1 });
+  await page.getByRole('link', { name: '看生成记录' }).click();
+  await expect(page).toHaveURL(new RegExp(`/works/${workId}/jobs$`));
+  await expect(
+    page.getByText('Claude Code 提的，admin 批准的，因为你说“用真的做这一个”'),
+  ).toBeVisible();
+  agent.leave();
+});
+
+test('开着的批准页：内容在别处变了马上停住；不批准写的原因 agent 看得到；没收到回答再点只提交一次', async ({
+  page,
+}) => {
+  const { change, shotId, propose } = await readyToPropose(page, '开着的那一页');
+  const agent = connect();
+  const first = await propose(agent);
+  await page.goto(`/approvals/${first.approvalId}`);
+  await expect(approveButton(page)).toBeEnabled(SOON);
+  const { version } = await (await page.request.get(`/api/shots/${shotId}`)).json();
+  await change(`/api/shots/${shotId}`, version, { durationMs: 8000 });
+  await expect(page.getByText('镜头 1：5 秒变成 8 秒')).toBeVisible(SOON);
+  await expect(approveButton(page)).toBeDisabled();
+  await page.getByRole('button', { name: '不批准…' }).click();
+  const dialog = page.getByRole('dialog', { name: '不批准这一份' });
+  await dialog.getByLabel('为什么，或者想怎么改（可以不写）').fill('我改成 8 秒了，重新报一次');
+  await checkAccessibility(await theme(page))(page, '不批准的对话框', { popup: true });
+  await dialog.getByRole('button', { name: '不批准' }).click();
+  await expect(page.getByText('你写的原因：我改成 8 秒了，重新报一次')).toBeVisible();
+  const told = await agent.use('check_approval', { approvalId: first.approvalId });
+  expect(told.reason).toBe('我改成 8 秒了，重新报一次');
+
+  const second = await propose(agent);
+  await page.goto(`/approvals/${second.approvalId}`);
+  await loseNextResponse(page, '**/approve', 'POST');
+  await clickPaid(page.getByRole('button', { name: '批准，花 2.40 元' }));
+  await expect(page.getByText('admin 批准了，提交了 1 个')).toBeVisible(SOON);
+  const { jobs } = await (await page.request.get(`/api/shots/${shotId}/jobs`)).json();
+  expect(jobs).toHaveLength(1);
+  agent.leave();
+});
+
+test('手机宽度也看得清楚、点得准：不用左右滚动，按钮够大，一直看得到', async ({ page }) => {
+  const { propose } = await readyToPropose(page, '在手机上点');
+  const agent = connect();
+  const { approvalId } = await propose(agent);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/approvals/${approvalId}`);
+  const button = approveButton(page);
+  await expect(button).toBeInViewport({ ratio: 1 });
+  expect((await button.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+  const isWide = () =>
+    page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+  expect(await isWide()).toBe(false);
+  for (const color of THEMES) {
+    await toColor(page, color);
+    await checkAccessibility(color)(page, `手机上的批准页，${color}`);
+  }
+  await page.goto('/approvals');
+  expect(await isWide()).toBe(false);
+  await page.getByRole('region', { name: '等你批准' }).getByRole('link').first().click();
+  await clickPaid(button);
+  await expect(page.getByText('admin 批准了，提交了 1 个')).toBeVisible();
+  agent.leave();
+});
+
+test('恢复过备份的：写明不确定有没有花过钱、去哪里核对；用键盘批准之后，焦点在写着结果的地方', async ({
+  page,
+}) => {
+  const { propose } = await readyToPropose(page, '恢复过备份的');
+  const agent = connect();
+  const { approvalId } = await propose(agent);
+  /** 真的恢复一份要停下整套 studio，这里只换掉接口的回答，规矩由 approvals.test.ts 测。 */
+  let changes: object = { status: 'void', maybeDone: true, reason: '恢复了今天的备份' };
+  await page.route(`**/api/approvals/${approvalId}`, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), ...changes } });
+  });
+  const link = page.getByRole('link', { name: '打开供应商的控制台' });
+  await page.goto(`/approvals/${approvalId}`);
+  await expect(page.getByText('不确定有没有花过钱。')).toBeVisible();
+  await expect(link).toHaveAttribute('href', 'https://platform.sandai.cn');
+  await expect(page.getByText('也没有花钱')).toHaveCount(0);
+  await checkAccessibility(await theme(page))(page, '恢复备份之后作废的');
+
+  changes = {
+    mayRepeat: [{ id: approvalId, what: '做 1 个视频', createdAt: new Date().toISOString() }],
+  };
+  await page.reload();
+  await expect(page.getByRole('region', { name: '可能已经做过' })).toContainText('可能花两次');
+  await expect(link).toBeVisible();
+  await checkAccessibility(await theme(page))(page, '可能重复的一份');
+
+  await page.unroute(`**/api/approvals/${approvalId}`);
+  await page.reload();
+  const button = approveButton(page);
+  await expect(button).toBeEnabled();
+  await button.focus();
+  await expect(button).not.toHaveAttribute('aria-disabled', 'true');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('admin 批准了，提交了 1 个')).toBeInViewport();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('link', { name: '看生成记录' })).toBeFocused();
   agent.leave();
 });

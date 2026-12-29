@@ -15,13 +15,16 @@ import type { Kysely } from 'kysely';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { addAccessControl, SESSION_MAX_AGE_MS } from './access.ts';
+import { type ApprovalService, createApprovals } from './agent/approvals.ts';
+import { callerOf } from './agent/call.ts';
 import { addAgentGate } from './agent/gate.ts';
-import { createOneTransaction } from './agent/one-transaction.ts';
+import { createOneTransaction, type OneTransaction } from './agent/one-transaction.ts';
 import { type AgentService, createAgentService } from './agent/service.ts';
 import { createChangeFeed } from './change-feed.ts';
 import type { AppConfig } from './config.ts';
 import { ApiError, handleError } from './errors.ts';
 import { agentRoutes } from './routes/agent.ts';
+import { approvalRoutes, proposalRoutes } from './routes/approvals.ts';
 import { batchRoutes } from './routes/batches.ts';
 import { candidateRoutes } from './routes/candidates.ts';
 import { canvasRoutes } from './routes/canvas.ts';
@@ -91,13 +94,18 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
     exposeHeadRoutes: false,
   });
   const transaction = createOneTransaction(pool);
-  const agentApp = await buildAgentApp({ db: transaction.db, pool, media, config }, app.log);
+  const { agentApp, approvals } = await buildAgentApp(
+    transaction,
+    { db: transaction.db, pool, media, config },
+    app.log,
+  );
   // 主人在看哪里：网页告诉它，agent 问的时候才给。
   const viewing = createViewing();
   const agent = createAgentService({
     app: agentApp,
     transaction,
     readViewing: viewing.readViewing,
+    readApprovals: approvals.readPending,
     canConnect: config.hasAgentDoor,
   });
   app.addHook('onClose', () => agentApp.close());
@@ -159,6 +167,8 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
   });
   addRoutes(app, { db, pool, media, config });
   agentRoutes(app, { agent });
+  // 批准的接口只在网页这一份里登记，agent 的那一份里没有。
+  approvalRoutes(app, { approvals });
   changeRoutes(app, { db, feed: createChangeFeed(pool, app.log), viewing });
   // 未知接口也要先登录，并且不会落到下面的界面文件上。
   app.all('/api/*', async () => {
@@ -232,7 +242,11 @@ function addRoutes(app: FastifyInstance, { db, pool, media, config }: RouteOptio
 }
 
 /** agent 用的那一份接口，只在进程里面用，不监听。 */
-async function buildAgentApp(options: RouteOptions, log: FastifyBaseLogger) {
+async function buildAgentApp(
+  transaction: OneTransaction,
+  options: RouteOptions,
+  log: FastifyBaseLogger,
+): Promise<{ agentApp: FastifyInstance; approvals: ApprovalService }> {
   const app = Fastify({
     // 每一步已经由门记了一次，里面调用了哪些接口不再记，只记出错的。
     loggerInstance: log.child({}, { level: 'warn' }),
@@ -241,8 +255,11 @@ async function buildAgentApp(options: RouteOptions, log: FastifyBaseLogger) {
   app.setErrorHandler(handleError);
   addAgentGate(app);
   addRoutes(app, options);
+  const { models: runtime, appOrigin } = options.config;
+  const approvals = createApprovals({ call: callerOf(app), transaction, runtime, appOrigin });
+  proposalRoutes(app, { approvals });
   await app.ready();
-  return app;
+  return { agentApp: app, approvals };
 }
 
 async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {

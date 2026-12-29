@@ -18,8 +18,9 @@ import {
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { ago, useNow } from '../ago.ts';
-import { api } from '../api.ts';
-import { agentPath } from '../links.ts';
+import { ApiFailure, api } from '../api.ts';
+import { describeTotal } from '../approvals/words.ts';
+import { agentPath, approvalPath } from '../links.ts';
 import { Problem } from '../Problems.tsx';
 import { NotLoaded } from '../shell/NotLoaded.tsx';
 import { Badge } from '../ui/Badge.tsx';
@@ -51,6 +52,7 @@ export function AgentPanel() {
           <NotLoaded what="它最近做了什么" onRetry={retry} />
         </div>
       )}
+      <Waiting approvals={data.approvals.here} />
       {data.activities.length === 0 ? (
         <p className="muted agent-empty">
           它在这里还没有做过什么。做了的都会列出来，不花钱的能改回去。
@@ -63,6 +65,26 @@ export function AgentPanel() {
         </ol>
       )}
     </aside>
+  );
+}
+
+/** 等主人批准的几份，放在最上面。 */
+function Waiting({ approvals }: { approvals: AgentOverview['approvals']['here'] }) {
+  if (approvals.length === 0) return null;
+  return (
+    <section className="agent-waiting" aria-label="等你批准">
+      <h3>等你批准（{approvals.length}）</h3>
+      <ul>
+        {approvals.map((approval) => (
+          <li key={approval.id}>
+            <Link to={approvalPath(approval.id)}>
+              <span>{approval.what}</span>
+              <b>{describeTotal(approval)}</b>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -123,6 +145,7 @@ const ICONS: Record<string, LucideIcon> = {
   use_image: ImageIcon,
   approve_reference: Lock,
   generate: Video,
+  change_jobs: Video,
   choose_candidate: CircleCheck,
 };
 
@@ -184,6 +207,12 @@ function Changes({ changes }: Pick<AgentActivity, 'changes'>) {
   );
 }
 
+/** 改回去之后会从不花钱变成真的花钱的，服务先不做，写明是哪几个镜头。 */
+const turnsRealOf = (error: unknown): string[] | null =>
+  error instanceof ApiFailure && error.code === 'quote_changed'
+    ? (error.latest as { turnsReal: string[] }).turnsReal
+    : null;
+
 function Undo({ activity: { id, undo, tool } }: { activity: AgentActivity }) {
   const { run, busy, problem } = useAction();
   const confirm = useConfirm();
@@ -208,7 +237,20 @@ function Undo({ activity: { id, undo, tool } }: { activity: AgentActivity }) {
       if (!isSure) return;
     }
     await run('改回去', async () => {
-      const { kept } = await api<{ kept: string[] }>('POST', `/api/agent/activities/${id}/undo`);
+      const send = (accepted: string[]) =>
+        api<{ kept: string[] }>('POST', `/api/agent/activities/${id}/undo`, { body: { accepted } });
+      const done = await send([]).catch(async (error) => {
+        const turnsReal = turnsRealOf(error);
+        if (!turnsReal) throw error;
+        const isSure = await confirm({
+          title: '改回去之后，这几个镜头会真的花钱',
+          body: turnsReal.join('；'),
+          confirm: '改回去',
+        });
+        return isSure ? send(turnsReal) : null;
+      });
+      if (!done) return;
+      const { kept } = done;
       notify(
         kept.length > 0 ? `改回去了。${kept.join('、')}已经改过或用上了，留着没有删` : '改回去了',
       );

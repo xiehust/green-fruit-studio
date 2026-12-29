@@ -49,6 +49,8 @@ function lookOf(todo: HomeTodo): { icon: LucideIcon; tone: 'bad' | 'warn' } {
   switch (todo.kind) {
     case 'job':
       return { icon: JOB_ICONS[todo.why], tone: 'bad' };
+    case 'approval':
+      return { icon: Wallet, tone: 'warn' };
     case 'breakdown_failed':
       return { icon: FileWarning, tone: 'bad' };
     case 'failed':
@@ -69,6 +71,7 @@ const keyOf = (todo: HomeTodo) =>
     todo.kind,
     todo.work.id,
     'job' in todo && todo.job.id,
+    'approvalId' in todo && todo.approvalId,
     'episode' in todo && todo.episode.id,
     'scriptEpisode' in todo && todo.scriptEpisode.id,
   ].join();

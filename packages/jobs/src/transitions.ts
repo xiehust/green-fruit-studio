@@ -552,6 +552,8 @@ export const failCharged = (db: Db, sent: Sent, reason: string, cents: number) =
  *
  * - 供应商太忙停下、等人决定的图，状态和占用都不变，只写明备份之后可能又试过。
  *
+ * agent 提的、等主人批准的也全部作废：备份之后可能已经批准过、花过钱了。
+ *
  * 已经有编号的照常接着取，不动。模拟的不花钱，也不动。正在提交的拆剧本和整理提示词，本来就由
  * recoverInterrupted 结束，不会再交。
  */
@@ -615,6 +617,7 @@ export async function settleRestored(
     if (isFree) count.onOwnMachine += 1;
     else count.unknown += 1;
   }
+  await voidApprovals(db, takenAt);
   const busy = await db
     .selectFrom('jobs')
     .select(['id', 'work_id', 'problem'])
@@ -635,6 +638,23 @@ export async function settleRestored(
     });
   }
   return count;
+}
+
+/** 更新没有成功、换回旧版时，恢复的是旧的结构，那时可能还没有这张表。 */
+async function voidApprovals(db: Db, takenAt: string): Promise<void> {
+  const { rows } = await sql<{ exists: boolean }>`
+    select to_regclass('agent_approvals') is not null as exists`.execute(db);
+  if (!rows[0]?.exists) return;
+  await db
+    .updateTable('agent_approvals')
+    .set({
+      status: 'void',
+      reason: `恢复了 ${takenAt} 的备份，在那之后可能已经批准过`,
+      maybe_done: true,
+      decided_at: sql<Date>`now()`,
+    })
+    .where('status', '=', 'pending')
+    .execute();
 }
 
 export interface Settled {

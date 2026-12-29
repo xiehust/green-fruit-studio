@@ -1,10 +1,10 @@
 import {
+  ACTIVITY_LABELS,
   type Activity,
   isIdle,
   SHOT_STAGE_LABELS,
   type ShotProgress,
   type ShotStage,
-  type Stall,
 } from '@green-fruit/shared';
 import {
   CircleAlert,
@@ -33,16 +33,6 @@ export const STAGE_LOOKS: Record<ShotStage, { icon: LucideIcon; tone?: Tone }> =
   expired: { icon: History, tone: 'warn' },
 };
 
-/** 有任务在进行时怎么写。批量可能要等几天，停着的等不到，机器没开的不会动，都不能写成正在生成。 */
-export const ACTIVITY_LABELS: Record<Activity, string> = {
-  busy: '正在生成',
-  waiting: '批量在等',
-  paused: '停着',
-  off: '机器没开',
-  stalled: '查不到进展',
-};
-/** 自己部署的机器为什么没有进展，记录、候选和首页都用这个说法。 */
-export const describeStall = (stall: Stall) => ACTIVITY_LABELS[stall === 'off' ? 'off' : 'stalled'];
 export const ACTIVITY_ICONS: Record<Activity, LucideIcon> = {
   busy: LoaderCircle,
   waiting: Hourglass,

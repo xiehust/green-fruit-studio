@@ -19,7 +19,10 @@ export function AgentInvite() {
     setSince(data.activities[0]?.at ?? '');
     return null;
   }
-  const invite = data.activities.find(isInvite);
+  const waiting = new Set(data.approvals.here.map(({ id }) => id));
+  const invite = data.activities.find((activity): activity is Invite =>
+    isInvite(activity, waiting),
+  );
   if (!invite || invite.at <= since || invite.id === closed) return null;
   if (Date.now() - Date.parse(invite.at) > FRESH_MS) return null;
   const close = () => setClosed(invite.id);
@@ -27,7 +30,8 @@ export function AgentInvite() {
     <section className="popup agent-invite" aria-label="agent 想带你看">
       <Bot size={16} aria-hidden />
       <p role="status">
-        agent 想带你看：<b>{invite.summary}</b>
+        {invite.tool === 'show_owner' ? 'agent 想带你看：' : 'agent '}
+        <b>{invite.summary}</b>
       </p>
       <ButtonLink to={agentPath(invite.target)} size="small" variant="primary" onClick={close}>
         去看
@@ -37,7 +41,7 @@ export function AgentInvite() {
   );
 }
 
-const isInvite = (
-  activity: AgentActivity,
-): activity is AgentActivity & { target: NonNullable<AgentActivity['target']> } =>
-  activity.tool === 'show_owner' && activity.target !== null;
+type Invite = AgentActivity & { target: NonNullable<AgentActivity['target']> };
+/** 它特地请主人看的，和还等着批准的。 */
+const isInvite = ({ tool, target }: AgentActivity, waiting: ReadonlySet<string>): boolean =>
+  target?.page === 'approval' ? waiting.has(target.id) : tool === 'show_owner' && target !== null;
