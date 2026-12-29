@@ -9,7 +9,7 @@
 | `packages/shared` | 界面和服务共用的输入规则（Zod）、数据类型和中文名称 |
 | `packages/db`     | 数据库连接、表的类型、迁移                          |
 | `packages/media`  | 媒体文件的存取，图片检查                            |
-| `packages/models` | 模型的能力表、价格、提示词和检查，以及供应商接口      |
+| `packages/models` | 模型的能力表、价格、提示词和检查，以及供应商接口    |
 | `packages/jobs`   | 生成任务的提交、预算、状态变化和读取                |
 | `apps/api`        | Fastify 接口服务，也提供构建好的界面                |
 | `apps/worker`     | 后台任务进程：提交、查询、下载，准备素材            |
