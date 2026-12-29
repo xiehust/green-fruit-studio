@@ -634,6 +634,8 @@ export interface TextAnswer {
   /** 不能再问的原因：没有正常写完，或者程序核对不了。只是不合格时为 null。 */
   failure: string | null;
   usage: TextTokens | null;
+  /** 还要写进任务记录的话，例如供应商报告的用量不合理。 */
+  note?: string;
 }
 
 /**
@@ -641,7 +643,7 @@ export interface TextAnswer {
  * 和原文一样可能有数据库存不了的字符。
  */
 export async function saveAnswer(db: Db, id: string, answer: TextAnswer): Promise<void> {
-  const { number, raw, value, failure, usage } = answer;
+  const { number, raw, value, failure, usage, note } = answer;
   const problems = answer.problems.map(toStorable);
   await db.transaction().execute(async (trx) => {
     const job = await trx
@@ -679,7 +681,7 @@ export async function saveAnswer(db: Db, id: string, answer: TextAnswer): Promis
         : problems.length > 0
           ? `有 ${problems.length} 处不合格`
           : '全部合格';
-    const message = `第 ${number} 次回答${found}`;
+    const message = `第 ${number} 次回答${found}${note ? `。${note}` : ''}`;
     await recordEvent(trx, { id, workId: job.work_id, status: job.status, message });
   });
 }

@@ -421,6 +421,7 @@ test('台词以引号里的词开头，或者引号里有冒号：答对时不�
     ['江月：“清者自清”，这四个字我还给你们。', '江月', '“清者自清”，这四个字我还给你们。'],
     ['“我只问你一句：当年是不是你？”沈砚盯着他。', '沈砚', '我只问你一句：当年是不是你？'],
     ['路人1：3块钱一个？', '路人1', null],
+    ['小满　　你写的“归鸟”，我看过了。', '小满', '你写的“归鸟”，我看过了。'],
   ] as const) {
     const right = ask(text, name, quote);
     expect([text, right.problems, right.issues]).toEqual([text, [], []]);
@@ -434,6 +435,24 @@ test('台词以引号里的词开头，或者引号里有冒号：答对时不�
   expect(wordsOf(ask('记者：“归鸟”这个名字，是您起的吗？', '记者', '归鸟'))).toEqual([
     '这个名字，是您起的吗？',
   ]);
+});
+
+test('冒号前面引号里的话漏了就会问，分不出是台词还是名称的也问', () => {
+  for (const [text, name, quote, missing] of [
+    ['“走吧”，陆沉说：“车在外面。”', '陆沉', '车在外面。', '走吧'],
+    ['“别碰我”林晚后退一步，冷笑：“脏。”', '林晚', '脏。', '别碰我'],
+    ['林晚喊“救命”，陆沉回头：“谁？”', '陆沉', '谁？', '救命'],
+    ['陆沉指着“归鸟”的招牌：“就是这儿。”', '陆沉', '就是这儿。', '归鸟'],
+  ] as const) {
+    const { source, content, problems } = speakers([text], {
+      characters: people('陆沉', '林晚'),
+      scenes: oneScene([line(1, quote, name)], [1]),
+      withoutShot: [],
+    });
+    expect(problems.join()).toContain(missing);
+    const asked = check(source, content).flatMap((one) => one.words ?? []);
+    expect([text, asked]).toEqual([text, [missing]]);
+  }
 });
 
 test('一行里两个人说话：听模型的分法；漏了一个人就会问', () => {

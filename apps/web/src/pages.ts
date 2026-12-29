@@ -28,6 +28,7 @@ export const NewWorkPage = page(async () => (await import('./pages/NewWorkPage.t
 export const EditWorkPage = page(
   async () => (await import('./pages/EditWorkPage.tsx')).EditWorkPage,
 );
+export const ScriptPage = page(async () => (await import('./script/ScriptPage.tsx')).ScriptPage);
 export const SettingsPage = page(
   async () => (await import('./pages/SettingsPage.tsx')).SettingsPage,
 );

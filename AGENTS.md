@@ -33,9 +33,9 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 更新时用 `where version = …`，`version` 加 1，同时写入这次的 `saveId`。任何地方改了内容，包括后台任务，都要两个一起更新：漏了 `version` 会覆盖别人，漏了 `saveId` 会多提示冲突。
   - 版本不匹配时返回 409 和最新内容 `latest`，里面要有这两项。
 - 编辑页用 `useVersionedForm` 和 `SaveSection`，照着 `EditWorkPage.tsx` 写，`send` 把收到的 `body` 原样发出去。`toChanges` 只返回和 `saved` 不同的字段，字段名与数据类型一致。遇到冲突时只有保存编号能证明是自己存的，不要比较内容去猜；宁可多提示一次，也不能悄悄覆盖。
-- 用了 `useVersionedForm` 或 `useCreate` 的页面，有未保存的内容时，点链接、后退或关闭页面都会先确认，不用另外写。`useCreate` 的第二个参数传表单现在的全部内容，没有表单时传 `null`。两个都不用的表单，自己调用 `useUnsaved`。
+- 用了 `useVersionedForm` 或 `useCreate` 的页面，有未保存的内容时，点链接、后退或关闭页面都会先确认，只换地址里问号后面的部分也算，不用另外写。`useCreate` 的第二个参数传表单现在的全部内容，没有表单时传 `null`。两个都不用的表单，自己调用 `useUnsaved`。
 - 新建和其他不能重复执行的请求，由界面带上 `requestId`，重试时不变；数据库用唯一约束保证只执行一次，重复请求返回第一次的结果。照着新建作品写（`NewWorkPage.tsx`、`useCreate.ts`、`routes/works.ts`）。没收到回答时，提示“不确定有没有成功”，不能说失败。
-- 界面的颜色、字号和圆角只写在 `apps/web/src/styles/tokens.css` 的变量里，深浅两色各一套，别处不写死颜色。改颜色后跑 `e2e/shell.test.ts`，它用 axe 在两种颜色下检查每个页面；新页面要加进去。
+- 界面的颜色、字号和圆角只写在 `apps/web/src/styles/tokens.css` 的变量里，深浅两色各一套，别处不写死颜色。改颜色后跑 `e2e/shell.test.ts`，它用 axe 在两种颜色下检查每个页面；新页面要加进去，或者照着 `script.test.ts` 用 `e2e/accessibility.ts`。
 - 按钮、输入框、下拉、菜单、确认框等用 `apps/web/src/ui/` 里的，不要在页面里另写。弹出层、下拉和确认框用的是 Base UI，焦点和键盘由它管。先问一句再做的事用 `useConfirm`，不用 `window.confirm`。`notify` 只说做好了，或者和当前页面无关的失败；要人处理的、不确定的和冲突，写在页面里。
 - 新页面在 `pages.ts` 里登记，用到时才下载它的脚本。首页的文字都在 `home/words.ts`，去哪里处理都在 `links.ts`；多了一种要主人处理的事，就加进 `HomeTodo` 和 `apps/api/src/home.ts` 的 `readTodos`；可以不管的，再加进 `dismissalOf`，让人能收起，和钱有关的不能收起。收起是所有成员共用的，收起之后又有新的失败或改动时要重新提醒。没有生成成功的由 `failures.ts` 列出，内容改过或又提交过就不再提。
 - 首页按 `updated_at` 和各种记录的时间找“上次做到哪里”。加了主人会改的新表，或者只删不改的操作，都要让 `readChangedAt` 和 `readEpisodes` 看得到。只是先后变了的不算，由 `moveAfter` 写明移动的是哪一个。
@@ -58,9 +58,16 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 生成任务的状态只用 `packages/jobs` 的 `transitions` 改：先核对现在的状态，再在同一个事务里改状态、费用并留下记录。联系供应商之前必须先 `startSubmitting`；供应商的错误只有 `RejectedError` 和 `RetryLaterError` 表示确定没有执行：前者结束任务，后者回到排队自动再试。其他都当作不知道结果，标为状态不明，不自动重交；只有供应商书面保证重复提交只算一次的（`repeatable`），才在限定时间内用同一个账户再交。先联系供应商、再写回来的步骤，都传入发出请求时的任务（`Sent`），状态和编号变了就丢弃（[ADR 0006](docs/adr/0006-no-automatic-resubmission.md)、[ADR 0010](docs/adr/0010-jobs-are-the-only-ledger.md)）。
 - 拿到供应商结果之后，只能用 `apps/worker/src/results.ts` 的 `saveResult` 保存；没有编号的先 `receiveResult`。不要在别处写文件后直接入库，否则中途失败会丢掉已经付费的结果。接真实接口前先看[清单](docs/real-models.md)。
 - 提交会花钱的请求都要经过 `submitJobs`，由它检查并占用预算。界面带上看过的报价的指纹，内容或价格变了就不提交。提交时把完整快照存进 `jobs.input`，执行时只读它，不读镜头现在的内容。
+- 会改“拆剧本”默认模型的端到端测试，和要看全部作品的首页测试，用 `test.use(inStudio(…))` 换到 `e2e/studios.ts` 里的另一套 studio。主要的那一套一直用模拟的，别的测试靠它。测试途中不启动或停止容器，会让别的测试正在打开的页面失败。
+- 剧本页（`apps/web/src/script`）的保存都在 `breakdown-editing.ts`，不依赖 React：先用 `applyOperations` 在界面上算出来，再依次发给服务器。改了它，照着 `apps/api/test/breakdown-editing.test.ts` 加一条，那里接的是真的接口。
+  - 页面上的操作用 `useRewriting` 的 `act`，会让正在改写的镜头消失时它先问；要关掉表单的先调用 `leave`。对话框和表单用 `tryRun`：没做成时返回原因，写在里面，不关掉，填的内容留着。
+  - 没有存上的、冲突的都写在 `EditNotices` 里，它不跟着镜头滚走，新的修改也不能清掉它。没收到回答时先按 `saveId` 在历史里查清楚。会新建东西的、碰到的东西在别处变过的，不提供“再做一次”，把写的内容列出来（加了新的操作，也写进 `lost.ts`）。
+  - 改写镜头的表单和对话框只记主人改过的字段和它原来的内容（`edits.ts`，对话框用 `useEdits`），不和现在的内容比较去猜改了什么；两边都改了就让主人选。
+  - 动作里的字，只有整段照抄原文、前后都是句子的分界、主人又没有改写过（`isRewritten`）时，程序才能去掉；其余的不动，记进 `leftover` 提醒主人看。
+- 剧本页加了新的问题，要在 `IssuesPane.tsx` 的 `KINDS` 里写图标和合在一起时的说法；有几种办法、程序又没有倾向的，按 `undecided` 显示。
 - 剧本的原文写入后不改。拆分稿里的台词只存在原文的哪里，文字用 `lineText` 取；要改拆分稿，就在 `breakdown.ts` 加一种操作，在 `breakdown-edit.ts` 实现，不接受整份内容。核对和编辑都是 `packages/shared` 里的纯函数，界面和服务器用同一份。模型来读、程序来审：哪些是标题和台词、谁说的，都听模型的，程序不猜也不改，只保证引用逐字一致，并按冒号、引号和括号的位置逐字对账，没有去处的字列出来问主人。发现认不出的写法时，不要加认词的规则，把它加进 `test/support/random.ts` 的 `TRICKY`，看它会不会被问到；猜格式的规则只给模拟的模型用（`packages/models/src/format-rules.ts`）。加了新的操作或问题，也加进 `test/support/breakdowns.ts` 的随机操作：它检查原文不会丢、台词不会变，每个处理办法都真的有用（[ADR 0015](docs/adr/0015-breakdowns-point-at-the-script.md)）。
-- 模型拆剧本的回答只由 `packages/models` 的 `readAnswer` 读取，它不相信任何字段。改了提示词或格式，就把 `BREAKDOWN_PROMPT_VERSION` 加 1。拆分任务的回答先用 `saveAnswer` 存下，再由 `concludeBreakdown` 建成拆分稿；存下之前，核对出什么错都不能抛出。它没有“状态不明”，中断就是失败；一直处理不了的，`recoverInterrupted` 试满次数后也标为失败。花费按 `job_answers` 里每一次的用量逐次算，没有给用量的按一次预计。
-- 上传的剧本只用 `apps/api/src/script-file-thread.ts` 的 `readUploadedScript` 读：解析在单独的线程里，超过时间就结束。`script-files.ts` 限制解压后的大小、标签的个数和层数，并拒绝 DOCTYPE。
+- 模型拆剧本的回答只由 `packages/models` 的 `readAnswer` 读取，它不相信任何字段。改了提示词或格式，就把 `BREAKDOWN_PROMPT_VERSION` 加 1。拆分任务的回答先用 `saveAnswer` 存下，再由 `concludeBreakdown` 建成拆分稿；存下之前，核对出什么错都不能抛出。它没有“状态不明”，中断就是失败；一直处理不了的，`recoverInterrupted` 试满次数后也标为失败。花费按 `job_answers` 里每一次的用量逐次算，没有给用量、或者给的离谱（`isPlausibleUsage`）的，按一次预计。
+- 上传的剧本只用 `apps/api/src/script-file-thread.ts` 的 `readUploadedScript` 读：解析在单独的线程里，超过时间就结束，排队有上限，对方断开就不再读。`script-files.ts` 限制解压后的大小、标签的个数和层数，并拒绝 DOCTYPE。
 - 用正则处理用户的文字之前先限制长度，不写连着的两段 `\s*`，也不在循环里反复找到行尾：接口服务只有一个线程，算几秒就会挡住所有人。加了新的，在 `script.test.ts` 的“特别长”里加一条。循环里找名字用 `mentionFinder`，不反复调用 `mentionedNames`；新的问题和办法会在 `breakdown-limits.test.ts` 里用到上限的拆分稿试一遍，编号里不要接上个数不定的内容。
 - 后台逐个处理任务时，一个出错就记日志、接着处理下一个，不能让它挡住别的。来自供应商的数字写库前要封顶。
 - 候选就是成功的任务，不另存一份。选用（`selections`）和“继续用”的确认（`accepted_changes`）只增不改，都不影响 `version`。

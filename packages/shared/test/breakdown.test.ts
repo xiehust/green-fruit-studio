@@ -367,6 +367,181 @@ test('当作叙述放进镜头、又加成台词的，动作里不再留着那�
   expect(shotsOf(added)[0]?.action).toContain('雨。');
 });
 
+test('加成台词时，冒号前面的动作留着，也不留下多余的分号', () => {
+  for (const [text, before, action] of [
+    ['林晚把信撕了，说：“我不信。”她转身就走。', '', '林晚把信撕了，说她转身就走。'],
+    ['林晚看着陆沉：别等我了。', '下雨', '下雨；林晚看着陆沉'],
+    ['林晚：别等我了。', '下雨', '下雨'],
+  ] as const) {
+    const source = readSource([text]);
+    // 当作叙述，整段写在动作里。
+    const shots = [{ paragraphs: [1], action: before ? `${before}；${text}` : text }];
+    const { content: plain } = readAnswer(source, '', {
+      characters: [{ name: '林晚', aliases: [] }],
+      scenes: [{ location: '站台', shots }],
+    });
+    const started = { source, content: plain, problems: [] };
+    const issue = check(started.source, plain).find((one) => one.code === 'possible_line');
+    const added = choose(started, issue, '是，加进镜头 1');
+    expect(shotsOf(added)[0]?.action).toBe(action);
+  }
+});
+
+/** 一个镜头对应后面全部段落，动作照给的写；每一段里冒号后面的都是林晚的台词。 */
+function oneShot(paragraphs: string[], action: string) {
+  const source = readSource(['1-1 屋里 夜 内', ...paragraphs]);
+  const lines = paragraphs.flatMap((text, index) =>
+    text.includes('：') ? [{ paragraph: index + 2, quote: null, speaker: '林晚' }] : [],
+  );
+  const { content } = readAnswer(source, '', {
+    characters: [
+      { name: '林晚', aliases: [] },
+      { name: '陆沉', aliases: [] },
+    ],
+    scenes: [
+      {
+        location: '屋里',
+        shots: [{ paragraphs: paragraphs.map((_, index) => index + 2), action, lines }],
+      },
+    ],
+    withoutShot: [{ paragraph: 1, why: 'heading' }],
+  });
+  const shotId = shotsOf(content)[0]?.id ?? '';
+  return {
+    source,
+    content,
+    shotId,
+    takeOut: (paragraph: number): BreakdownOperation => ({
+      type: 'unplace_paragraph',
+      paragraph,
+      shotId,
+    }),
+    skip: (paragraph: number): BreakdownOperation => ({
+      type: 'skip_paragraphs',
+      paragraphs: [paragraph],
+      skipped: true,
+    }),
+    split: (paragraph: number, at = 0): BreakdownOperation => ({
+      type: 'split_shot',
+      shotId,
+      paragraph,
+      at,
+    }),
+    rewrite: (text: string): BreakdownOperation => ({
+      type: 'edit_shot',
+      shotId,
+      changes: { action: text },
+    }),
+    /** 做完之后各个镜头的动作，和提醒要看的是哪几段。 */
+    after: (...operations: BreakdownOperation[]) => {
+      const next = applyOperations(source, content, operations);
+      const asked = check(source, next).filter((one) => one.code === 'left_in_action');
+      return [
+        shotsOf(next).map((shot) => shot.action),
+        asked.flatMap((one) => one.paragraphs),
+      ] as const;
+    },
+  };
+}
+
+test('拿出来、不要、拆开之后，动作里照抄的那一段也去掉，不影响别的；放回去又有了', () => {
+  const both = oneShot(['雨越下越大。', '林晚：走吧。', '灯灭了。'], '雨越下越大。灯灭了。');
+  expect(both.after(both.takeOut(2))).toEqual([['灯灭了。'], []]);
+  expect(both.after(both.takeOut(2), both.takeOut(4))).toEqual([['林晚说话'], []]);
+  expect(both.after(both.split(4))).toEqual([['雨越下越大。', '灯灭了。'], []]);
+  const back: BreakdownOperation = {
+    type: 'place_paragraphs',
+    paragraphs: [2],
+    shotId: both.shotId,
+  };
+  expect(both.after(both.takeOut(2), back)).toEqual([['灯灭了。雨越下越大。'], []]);
+
+  const joined = oneShot(['林晚推门', '风起', '雨停'], '林晚推门；风起；雨停');
+  expect(joined.after(joined.skip(3))).toEqual([['林晚推门；雨停'], []]);
+  expect(joined.after(joined.skip(4))).toEqual([['林晚推门；风起'], []]);
+  expect(joined.after(joined.skip(2))).toEqual([['风起；雨停'], []]);
+
+  const middle = oneShot(['林晚推门，陆沉起身。'], '林晚推门，陆沉起身。');
+  expect(middle.after(middle.split(2, 5))).toEqual([['林晚推门，', '陆沉起身。'], []]);
+});
+
+test('两段写得一样：只去掉一份；动作里只有一份时，留给还在的那段', () => {
+  const two = oneShot(['雨。', '雨。', '林晚推门。'], '雨。雨。林晚推门。');
+  expect(two.after(two.takeOut(3))).toEqual([['雨。林晚推门。'], []]);
+  const one = oneShot(['雨。', '雨。', '林晚推门。'], '雨。林晚推门。');
+  expect(one.after(one.takeOut(3))).toEqual([['雨。林晚推门。'], []]);
+  expect(one.after(one.takeOut(3), one.takeOut(2))).toEqual([['林晚推门。'], []]);
+});
+
+test('别的句子里碰巧有这几个字：一个字都不删，提醒主人看一下', () => {
+  for (const [paragraphs, action] of [
+    [['林晚推门。', '雨。'], '林晚推门，窗外下着大雨。她没有回头。'],
+    [['林晚推门。', '沉默。'], '林晚推门，看见陆沉坐着，两人沉默。'],
+    [['林晚站在门口。', '她哭了。'], '林晚站在门口，没人知道她哭了。'],
+    [['两人进屋。', '林晚看着陆沉：你走。'], '林晚看着陆沉，眼眶发红'],
+    [['两人进屋。', '林晚看着陆沉：你走。'], '两人进屋，林晚看着陆沉，眼眶发红'],
+    [['两人进屋。', '她喊“快跑。”'], '两人进屋。她喊“快跑。”了一声'],
+    [['两人进屋。', '她喊。'], '“快跑。”她喊。'],
+    [['两人进屋。', '林晚看着窗外……'], '林晚看着窗外……然后转身。'],
+    [['两人进屋。', '走了。'], '她……走了。'],
+  ] as const) {
+    const { after, takeOut, skip, split } = oneShot([...paragraphs], action);
+    expect(after(takeOut(3))).toEqual([[action], [3]]);
+    expect(after(skip(3))).toEqual([[action], [3]]);
+    const [[first], asked] = after(split(3));
+    expect([first, asked]).toEqual([action, [3]]);
+  }
+});
+
+test('主人改写过的动作，一个字都不去掉；改写、放回去或者说不用改，提醒就没有了', () => {
+  const own = '雨越下越大。灯灭了。';
+  const { source, content, shotId, after, takeOut, split, rewrite } = oneShot(
+    ['雨越下越大。', '灯灭了。'],
+    '雨很大，灯灭了。',
+  );
+  expect(after(rewrite(own), takeOut(3))).toEqual([[own], [3]]);
+  expect(after(rewrite(own), split(3))).toEqual([[own, '灯灭了。'], [3]]);
+  // 合并之后，两边只要有一边是主人写的，也不动。
+  expect(after(rewrite(own), split(3), { type: 'merge_shot', shotId }, takeOut(3))).toEqual([
+    ['雨越下越大。灯灭了。灯灭了。'],
+    [3],
+  ]);
+
+  expect(after(rewrite(own), takeOut(3), rewrite('雨越下越大。'))).toEqual([['雨越下越大。'], []]);
+  const back: BreakdownOperation = { type: 'place_paragraphs', paragraphs: [3], shotId };
+  expect(after(rewrite(own), takeOut(3), back)).toEqual([[own], []]);
+  const asked = check(source, applyOperations(source, content, [rewrite(own), takeOut(3)]));
+  const option = asked
+    .find((one) => one.code === 'left_in_action')
+    ?.options.find((one) => one.label === '不用改');
+  if (!option || !('operations' in option)) throw new Error('没有“不用改”');
+  expect(after(rewrite(own), takeOut(3), ...option.operations)).toEqual([[own], []]);
+});
+
+test('漏了一场的第一段时，单独做的镜头放在后一场的开头，标题不标准也一样', () => {
+  for (const heading of ['1-2 走廊 夜 内', '第二场 走廊']) {
+    const source = readSource(['1-1 站台 夜 外', '雨。', heading, '风。', '雪。']);
+    const { content } = readAnswer(source, '', {
+      scenes: [
+        { location: '站台', shots: [{ paragraphs: [2], action: '下雨' }] },
+        { location: '走廊', shots: [{ paragraphs: [5], action: '下雪' }] },
+      ],
+      withoutShot: [
+        { paragraph: 1, why: 'heading' },
+        { paragraph: 3, why: 'heading' },
+      ],
+    });
+    const started = { source, content, problems: [] };
+    const issue = check(source, content).find((one) => one.code === 'uncovered');
+    expect(issue?.options[0]?.label).toBe('放进镜头 2');
+    const added = choose(started, issue, '单独做一个镜头');
+    expect(added.scenes.map(({ shots }) => shots.map((shot) => shot.paragraphs))).toEqual([
+      [[2]],
+      [[4], [5]],
+    ]);
+  }
+});
+
 test('单独做一个镜头：前面的镜头还对应更后面的段落时，先后也不会错', () => {
   const started = arrange(
     ['风。', '雨。', '雪。', '云。'],

@@ -3,16 +3,17 @@ import type { HomeTodo, WorkPosition } from '@green-fruit/shared';
 /**
  * 剧本页。scriptEpisodeId 是导入后那一集自己的编号；不写时打开最近导入的那份里第一个还没确认的集。
  */
-export const scriptPath = (workId: string, scriptEpisodeId: string | null = null) =>
+export const scriptPath = (workId: string, scriptEpisodeId?: string | null) =>
   `/works/${workId}/script${scriptEpisodeId ? `?episode=${scriptEpisodeId}` : ''}`;
 
-/** 剧本页还没有合并进来，先打开导入对话框，不放走不通的链接。合并时删掉它和用到它的地方。 */
-export const HAS_SCRIPT_PAGE = false;
+/** 去设置文字模型，设置好之后能回到剧本的这一集。只有管理员能打开。 */
+export const modelSettingsPath = (workId: string, scriptEpisodeId?: string | null) =>
+  `/models?from=${scriptPath(workId, scriptEpisodeId)}`;
 
 /** 上次停下的地方。为 null 时还没有剧本，要打开导入对话框。 */
 export function positionPath(workId: string, position: WorkPosition): string | null {
   if (position.kind === 'episode') return `/episodes/${position.episode.id}`;
-  if (position.state === 'none' || !HAS_SCRIPT_PAGE) return null;
+  if (position.state === 'none') return null;
   return scriptPath(workId, position.scriptEpisodeId);
 }
 
@@ -28,7 +29,7 @@ export function todoPath(todo: HomeTodo): string | null {
       return jobPath(workId, todo.job);
     case 'breakdown_failed':
     case 'breakdown':
-      return HAS_SCRIPT_PAGE ? scriptPath(workId, todo.scriptEpisode.id) : null;
+      return scriptPath(workId, todo.scriptEpisode.id);
     case 'failed': {
       const [first] = todo.failures;
       return first ? jobPath(workId, { id: first.jobId, shotId: first.shot.id }) : null;

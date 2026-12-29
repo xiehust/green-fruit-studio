@@ -491,6 +491,11 @@ textarea.input {
   outline: none;
 }
 
+/* 对话框里的下拉列表也画在页面最外层，要盖在对话框上面，不然看不见也点不到。 */
+body:has(.modal) .layer {
+  z-index: 32;
+}
+
 .popup {
   color: var(--text);
   background: var(--bg-card);
@@ -717,4 +722,30 @@ textarea.input {
   flex: 1;
   font-weight: 500;
   overflow-wrap: anywhere;
+}
+
+/* 可以填写的对话框 */
+.modal {
+  top: 50%;
+  gap: 16px;
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+}
+
+.modal.wide {
+  width: min(640px, calc(100vw - 48px));
+}
+
+.modal-header {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.modal > form,
+.modal-body {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
 }

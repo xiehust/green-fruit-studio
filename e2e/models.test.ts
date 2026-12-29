@@ -1,7 +1,11 @@
 import type { ModelSettings } from '@green-fruit/shared';
 import { expect, type Page, test } from '@playwright/test';
+import { inStudio, MODELS } from './studios.ts';
 import { answer, choose, loseNextResponse, save, signIn, signInWithPassword } from './support.ts';
 import { baseUrlOf, WRONG_KEY } from './text-providers.ts';
+
+// 这里会换“拆剧本”的默认模型，不能影响别的测试。
+test.use(inStudio(MODELS));
 
 const KEY = 'e2e-secret-Qw42-9c1d';
 let counter = 0;

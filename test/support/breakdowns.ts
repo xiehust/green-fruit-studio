@@ -191,7 +191,7 @@ export function findLost(source: ScriptSource, content: BreakdownContent): strin
       ),
     );
     const hasMarks = colonPlaces.length > 0 || quoted.some(Boolean);
-    const start = hasMarks ? -1 : spaced - 1;
+    const start = spaced - 1;
     const from = isWide ? (colonPlaces[0] ?? start) : (free ?? text.length);
     return missing((at) => {
       if (spoken(at) || aside[at] || isLead(at)) return true;

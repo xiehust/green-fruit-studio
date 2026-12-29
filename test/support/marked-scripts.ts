@@ -2,7 +2,7 @@ import type { BreakdownAnswer } from '@green-fruit/models';
 import { possibleSpeech, readSource, type SceneSetting } from '@green-fruit/shared';
 
 /**
- * 评审写的 27 份剧本，都是漫剧里常见、又容易认错的写法。每一行都标明了实际是什么、谁说的，
+ * 评审写的 28 份剧本，都是漫剧里常见、又容易认错的写法。每一行都标明了实际是什么、谁说的，
  * 用来造一个完全答对的模型回答，和检查存下来的对不对。
  */
 type Said = [speaker: string, quote: string | null, offscreen?: boolean];
@@ -565,6 +565,18 @@ export const MARKED_SCRIPTS: Record<string, MarkedScript> = {
       D("MARY: You're late. Again.", 'MARY'),
       D("JOHN: Traffic was a nightmare, I'm sorry.", 'JOHN'),
       D('MARY (V.O.): He was lying, of course.', 'MARY', true),
+    ],
+  },
+  '28台词在冒号前面': {
+    characters: [
+      ['陆沉', []],
+      ['林晚', []],
+    ],
+    lines: [
+      H('1-1 走廊 夜 内', '走廊', '夜', 'interior'),
+      M('“走吧”，陆沉说：“车在外面。”', ['陆沉', '走吧'], ['陆沉', '车在外面。']),
+      M('“别碰我”林晚后退一步，冷笑：“脏。”', ['林晚', '别碰我'], ['林晚', '脏。']),
+      M('林晚喊“救命”，陆沉回头：“谁？”', ['林晚', '救命'], ['陆沉', '谁？']),
     ],
   },
 };
