@@ -30,15 +30,15 @@ function explain(job: Job, workerRunning: boolean): string {
   switch (job.status) {
     case 'queued':
       return workerRunning
-        ? '在后台排队，还没有发给厂商。前面的提交完就轮到它。'
-        : '后台任务进程没有在运行，还没有发给厂商。启动后会自动继续。';
+        ? '在后台排队，还没有发给供应商。前面的提交完就轮到它。'
+        : '后台任务进程没有在运行，还没有发给供应商。启动后会自动继续。';
     case 'submitting':
-      return job.kind === 'speech' ? '厂商正在合成。' : '正在发给厂商。';
+      return job.kind === 'speech' ? '供应商正在合成。' : '正在发给供应商。';
     case 'submitted':
-      if (job.cancelRequested) return '正在请厂商取消。';
-      if (job.providerStatus === 'queued') return '厂商已收到，正在排队。关掉页面不影响。';
-      if (job.providerStatus === 'running') return '厂商正在生成。关掉页面不影响。';
-      return '厂商已收到，正在查询进展。';
+      if (job.cancelRequested) return '正在请供应商取消。';
+      if (job.providerStatus === 'queued') return '供应商已收到，正在排队。关掉页面不影响。';
+      if (job.providerStatus === 'running') return '供应商正在生成。关掉页面不影响。';
+      return '供应商已收到，正在查询进展。';
     case 'downloading':
       return job.kind === 'speech' ? '已经合成好，正在保存。' : '已经生成好，正在下载保存。';
     case 'unknown':
@@ -253,7 +253,7 @@ function ResolveUnknown({ job, onChanged }: { job: Job; onChanged: () => Promise
       </p>
       {job.kind === 'video' && (
         <>
-          <p>如果厂商其实已经收到，填上它的编号，系统会接着查询并取回结果，不会再花一次钱：</p>
+          <p>如果供应商其实已经收到，填上它的编号，系统会接着查询并取回结果，不会再花一次钱：</p>
           <Clues job={job} onChoose={setProviderJobId} />
           <form
             className="actions"
@@ -263,11 +263,11 @@ function ResolveUnknown({ job, onChanged }: { job: Job; onChanged: () => Promise
             }}
           >
             <input
-              aria-label="厂商编号"
+              aria-label="供应商编号"
               value={providerJobId}
               onChange={(event) => setProviderJobId(event.target.value)}
               maxLength={PROVIDER_JOB_ID_MAX_LENGTH}
-              placeholder="厂商编号"
+              placeholder="供应商编号"
               required
             />
             <button type="submit" disabled={busy} className="nowrap">
@@ -278,8 +278,8 @@ function ResolveUnknown({ job, onChanged }: { job: Job; onChanged: () => Promise
       )}
       <p>
         {job.kind === 'video'
-          ? '如果厂商那里没有：'
-          : '配音没有编号，取不回这一次的结果。请按厂商的账单选择：'}
+          ? '如果供应商那里没有：'
+          : '配音没有编号，取不回这一次的结果。请按供应商的账单选择：'}
       </p>
       <div className="actions">
         <button
@@ -287,7 +287,7 @@ function ResolveUnknown({ job, onChanged }: { job: Job; onChanged: () => Promise
           disabled={busy}
           onClick={() =>
             confirmed(
-              `确认厂商没有收到这次提交？会释放预算 ${amount}。如果其实已经收到，花费会漏记。`,
+              `确认供应商没有收到这次提交？会释放预算 ${amount}。如果其实已经收到，花费会漏记。`,
               '释放预算',
               { action: 'not_submitted' },
             )
@@ -299,9 +299,13 @@ function ResolveUnknown({ job, onChanged }: { job: Job; onChanged: () => Promise
           type="button"
           disabled={busy}
           onClick={() =>
-            confirmed(`确认厂商已经扣费，但结果找不回来？会按 ${amount} 记账，不能再改。`, '记账', {
-              action: 'charged',
-            })
+            confirmed(
+              `确认供应商已经扣费，但结果找不回来？会按 ${amount} 记账，不能再改。`,
+              '记账',
+              {
+                action: 'charged',
+              },
+            )
           }
         >
           已经扣费但找不回，照记费用
@@ -316,18 +320,18 @@ function ResolveUnknown({ job, onChanged }: { job: Job; onChanged: () => Promise
   );
 }
 
-/** 厂商那边可能对应的请求。只给线索，不替人认领。 */
+/** 供应商那边可能对应的请求。只给线索，不替人认领。 */
 function Clues({ job, onChoose }: { job: Job; onChoose: (providerJobId: string) => void }) {
   const { state, reload } = useLoad<VendorClue[]>(`/api/jobs/${job.id}/clues`);
   return (
     <LoadedView state={state} reload={reload}>
       {(clues) =>
         clues.length === 0 ? (
-          <p>在厂商的任务列表里，没有找到可能对应的请求。</p>
+          <p>在供应商的任务列表里，没有找到可能对应的请求。</p>
         ) : (
           <>
             <p>
-              厂商在这次提交途中收到、时长和画幅相同、还没有归属的请求
+              供应商在这次提交途中收到、时长和画幅相同、还没有归属的请求
               {clues.length > 1 && '（不止一个，请核对时间，填错会取回别的视频）'}：
             </p>
             <ul>

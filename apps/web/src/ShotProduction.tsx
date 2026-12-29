@@ -422,7 +422,7 @@ function VideoCard({
       {unsettled && (
         <p className="notice warning">
           {unsettled.status === 'unknown'
-            ? '上一次生成有没有成功还不知道，厂商可能已经收了钱。请先处理它；现在再生成一个，可能会付两次钱。'
+            ? '上一次生成有没有成功还不知道，供应商可能已经收了钱。请先处理它；现在再生成一个，可能会付两次钱。'
             : '上一次的视频已经生成，也花了钱，只是还没有保存好。请先处理它，不用再花一次钱。'}{' '}
           <JumpButton to={`job-${unsettled.id}`}>去处理上一次生成</JumpButton>
         </p>

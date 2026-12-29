@@ -51,7 +51,7 @@ export interface ShotSnapshot extends Omit<ShotContent, 'cast' | 'lines'> {
   lines: LineSnapshot[];
 }
 
-/** 生成一段视频所依据的全部内容，不依赖具体厂商。只取自定稿和已保存的镜头。 */
+/** 生成一段视频所依据的全部内容，不依赖具体供应商。只取自定稿和已保存的镜头。 */
 export interface SegmentSnapshot {
   aspectRatio: AspectRatio;
   style: { type: StyleType; description: string };

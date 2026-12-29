@@ -12,7 +12,7 @@ async function unknownVideo() {
   return { shot, job };
 }
 
-test('状态不明：填写厂商编号后接着查，不重新提交，结果和费用都正确', async () => {
+test('状态不明：填写供应商编号后接着查，不重新提交，结果和费用都正确', async () => {
   const { me } = context;
   const { shot } = await me.newReadyShot();
   const other = await me.newReadyShot();
@@ -33,7 +33,7 @@ test('状态不明：填写厂商编号后接着查，不重新提交，结果�
   const done = await wait(job, 'succeeded');
   expect(done.providerJobId).toBe(providerJobId);
   expect(
-    done.events.find((event) => event.by === 'owner' && event.message.includes('填写厂商编号')),
+    done.events.find((event) => event.by === 'owner' && event.message.includes('填写供应商编号')),
   ).toBeDefined();
   expect(await received()).toBe(3);
   expect(await spendingOf(shot.id)).toEqual({ reservedCents: 250, settledCents: 250 });
@@ -60,7 +60,7 @@ test('状态不明：填错编号时回到状态不明，继续占用预算；�
   });
   expect([response.statusCode, response.json().message]).toEqual([
     409,
-    '这个厂商编号已经属于另一个任务，请核对',
+    '这个供应商编号已经属于另一个任务，请核对',
   ]);
 });
 

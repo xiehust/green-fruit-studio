@@ -23,7 +23,7 @@ export interface SpeechVendor extends VendorIdentity {
   synthesize(request: SpeechRequest): Promise<{
     audio: Uint8Array;
     characters: number;
-    /** 厂商说的时长，没有说时不填。用来核对文件完整。 */
+    /** 供应商说的时长，没有说时不填。用来核对文件完整。 */
     durationMs?: number;
   }>;
 }

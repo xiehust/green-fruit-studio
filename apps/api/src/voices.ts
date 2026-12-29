@@ -1,7 +1,7 @@
 import type { Voice } from '@green-fruit/shared';
 
 /**
- * 可选的音色。目前没有厂商账号，全部是模拟的。
+ * 可选的音色。目前没有供应商账号，全部是模拟的。
  * 接入真实音色时换掉这份列表即可：角色只记录编号，编号不在列表里的，界面会提示重新选择。
  */
 export const VOICES: readonly Voice[] = [

@@ -27,7 +27,7 @@ export function mediaRoutes(
   });
 }
 
-/** 传出一个文件，支持只读其中一段。contentType 必须是检查内容得到的，不能用厂商或用户说的。 */
+/** 传出一个文件，支持只读其中一段。contentType 必须是检查内容得到的，不能用供应商或用户说的。 */
 export async function sendMedia(
   request: FastifyRequest,
   reply: FastifyReply,

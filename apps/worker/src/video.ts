@@ -11,7 +11,7 @@ import { type Context, isDatabaseError, type JobRow, messageOf, persist } from '
 import { prepareMaterials } from './materials.ts';
 import { backoff, findReceived, saveResult } from './results.ts';
 
-/** 准备素材，然后提交。只有 submitting 这一步保存成功之后，才会联系厂商。 */
+/** 准备素材，然后提交。只有 submitting 这一步保存成功之后，才会联系供应商。 */
 export async function submitVideo(context: Context, job: JobRow): Promise<void> {
   const { db, video, signal } = context;
   let files: MaterialFile[];
@@ -47,7 +47,7 @@ export async function submitVideo(context: Context, job: JobRow): Promise<void> 
     );
     return;
   }
-  await persist(`任务 ${job.id} 的厂商编号 ${providerJobId}`, () =>
+  await persist(`任务 ${job.id} 的供应商编号 ${providerJobId}`, () =>
     transitions.saveProviderJobId(db, job.id, providerJobId),
   );
 }
@@ -73,7 +73,7 @@ export async function pollVideo(context: Context, job: JobRow): Promise<void> {
       return;
     case 'succeeded': {
       if (!isUsage(status.usage)) {
-        const problem = '厂商说已经生成好，但没有给用量，还不能结算，会继续查';
+        const problem = '供应商说已经生成好，但没有给用量，还不能结算，会继续查';
         await transitions.postpone(db, job, problem, backoff(context, job.attempts));
         return;
       }
@@ -87,7 +87,7 @@ export async function pollVideo(context: Context, job: JobRow): Promise<void> {
 }
 
 /**
- * 重新查询得到新的链接，再下载。中断后、下载失败后都从这里接着来。厂商那里已经没有了，
+ * 重新查询得到新的链接，再下载。中断后、下载失败后都从这里接着来。供应商那里已经没有了，
  * 就用先前留下的文件再检查一次。
  */
 export async function downloadVideo(context: Context, job: JobRow): Promise<void> {
@@ -103,8 +103,8 @@ export async function downloadVideo(context: Context, job: JobRow): Promise<void
   }
   const reason =
     status.status === 'not_found'
-      ? '厂商那里已经找不到这个任务，可能过了保存期限'
-      : `厂商返回的状态不对：${status.status}`;
+      ? '供应商那里已经找不到这个任务，可能过了保存期限'
+      : `供应商返回的状态不对：${status.status}`;
   await transitions.failDownload(context.db, job, reason);
 }
 
@@ -118,7 +118,7 @@ const download = (
     expectedMs: isUsage(usage) ? usage.seconds * 1000 : undefined,
   });
 
-/** 用量来自厂商，可能缺失。缺了就不能结算，不能当成 0。 */
+/** 用量来自供应商，可能缺失。缺了就不能结算，不能当成 0。 */
 const isUsage = (usage: Partial<VideoUsage> | undefined): usage is VideoUsage =>
   Number(usage?.seconds) > 0 && Number.isInteger(usage?.images) && Number(usage?.images) >= 0;
 
@@ -137,7 +137,7 @@ async function queryOrPostpone(context: Context, job: JobRow): Promise<VideoStat
 async function cancelAtVendor(context: Context, job: JobRow, status: 'queued' | 'running') {
   const { db, video, signal } = context;
   if (status === 'running') {
-    await transitions.refuseCancel(db, job, '厂商已经开始生成');
+    await transitions.refuseCancel(db, job, '供应商已经开始生成');
     return;
   }
   try {

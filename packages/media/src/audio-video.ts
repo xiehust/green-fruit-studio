@@ -46,14 +46,14 @@ export type AudioVideoInfo =
 /** 音频或视频不能用。message 可以直接显示给用户。 */
 export class UnsuitableMediaError extends Error {}
 
-/** 文件自己写的时长、厂商说的时长和真正能播放的时长，相差不能超过这么多。 */
+/** 文件自己写的时长、供应商说的时长和真正能播放的时长，相差不能超过这么多。 */
 export const DURATION_TOLERANCE_MS = 500;
 
 /**
- * 按内容判断是不是能用的音频或视频，读出真实时长和画面尺寸。不看文件名和厂商说的类型。
+ * 按内容判断是不是能用的音频或视频，读出真实时长和画面尺寸。不看文件名和供应商说的类型。
  *
  * 会从头到尾解码一遍：只下载了一半的文件，开头写的时长仍然是完整的，不解码看不出来。
- * expectedMs 是厂商说的时长，给了就一起核对。
+ * expectedMs 是供应商说的时长，给了就一起核对。
  */
 export async function inspectAudioVideo(
   path: string,
@@ -66,7 +66,7 @@ export async function inspectAudioVideo(
   const playableMs = played[0] ?? 0;
   for (const [name, duration] of [
     ['文件自己写的', info.durationMs],
-    ['厂商说的', expectedMs ?? playableMs],
+    ['供应商说的', expectedMs ?? playableMs],
   ] as const) {
     if (Math.abs(duration - playableMs) > DURATION_TOLERANCE_MS) {
       throw incomplete(name, duration, playableMs);

@@ -17,14 +17,14 @@ import { expectRecordsHaveFiles, mediaFiles, settingsClient } from '../../api/te
 import { runWorker } from '../src/worker.ts';
 
 /**
- * 在同一个进程里运行后台循环，把厂商或磁盘换成会出问题的，测拿到结果之后的每一步。
+ * 在同一个进程里运行后台循环，把供应商或磁盘换成会出问题的，测拿到结果之后的每一步。
  * 其余都是真实的：数据库、文件和 FFmpeg。
  */
 vi.setConfig({ testTimeout: 60_000 });
 let studio: Studio;
 let me: ReturnType<typeof settingsClient>;
 let stop: () => Promise<void> = async () => {};
-/** 放开正在等的厂商。用例中途失败时也要放开，否则停止时会一直等它。 */
+/** 放开正在等的供应商。用例中途失败时也要放开，否则停止时会一直等它。 */
 let unblock = () => {};
 
 beforeEach(async () => {
@@ -108,7 +108,7 @@ test.each([0.9, 0.5, 0.2])(
   },
 );
 
-test('大小或时长和厂商说的不同，也不当成完成', async () => {
+test('大小或时长和供应商说的不同，也不当成完成', async () => {
   const { shot } = await me.newReadyShot();
   let round = 0;
   start({
@@ -125,24 +125,24 @@ test('大小或时长和厂商说的不同，也不当成完成', async () => {
     }),
   });
   const job = await me.submitVideo(shot);
-  expect((await wait(job, 'download_failed')).problem).toContain('厂商说有');
+  expect((await wait(job, 'download_failed')).problem).toContain('供应商说有');
   round = 1;
   await me.post(`/api/jobs/${job.id}/retry-download`);
   await expect
     .poll(async () => (await me.readJob(job.id)).problem, { timeout: 15_000 })
-    .toMatch(/厂商说的是 9 秒$/);
+    .toMatch(/供应商说的是 9 秒$/);
   expect((await wait(job, 'download_failed')).result).toBeNull();
   round = 2;
   await me.post(`/api/jobs/${job.id}/retry-download`);
   await wait(job, 'succeeded');
 });
 
-test('没通过检查的文件先留着，清理时也不删；厂商那里没有了，还能用它再检查', async () => {
+test('没通过检查的文件先留着，清理时也不删；供应商那里没有了，还能用它再检查', async () => {
   const { shot } = await me.newReadyShot();
   let expired = false;
   start({
     video: (real) => ({
-      // 内容其实完整，只是厂商说的大小不对。
+      // 内容其实完整，只是供应商说的大小不对。
       download: async (...args) => ({ ...(await real.download(...args)), bytes: 1 }),
       query: async (...args) =>
         expired ? ({ status: 'not_found' } as VideoStatus) : real.query(...args),
@@ -296,7 +296,7 @@ test('入库失败时结果也留着，之后能重试', async () => {
   expect([await requests(), await received()]).toEqual([2, []]);
 });
 
-test('按实际用量结算，不是按预计：少了、多了都照厂商给的算', async () => {
+test('按实际用量结算，不是按预计：少了、多了都照供应商给的算', async () => {
   const { shot } = await me.newReadyShot();
   const { shot: speaking } = await me.newReadyShot({ texts: ['好。'] });
   const usages = [
@@ -342,7 +342,7 @@ test('按实际用量结算，不是按预计：少了、多了都照厂商给�
 });
 
 test.each([undefined, {}, { seconds: 0, images: 4 }, { seconds: 5 }])(
-  '厂商说成功但用量是 %j：放慢再查并说明，不结算；给了之后正常完成',
+  '供应商说成功但用量是 %j：放慢再查并说明，不结算；给了之后正常完成',
   async (usage) => {
     const { shot } = await me.newReadyShot();
     let missing = true;
@@ -369,7 +369,7 @@ test.each([undefined, {}, { seconds: 0, images: 4 }, { seconds: 5 }])(
   },
 );
 
-test('为别的模型提交的任务不发给现在的厂商：没提交的结束并释放，已提交的等着', async () => {
+test('为别的模型提交的任务不发给现在的供应商：没提交的结束并释放，已提交的等着', async () => {
   const { shot } = await me.newReadyShot();
   const { shot: speaking } = await me.newReadyShot({ texts: ['好。'] });
   const queued = await me.submitVideo(shot);
@@ -408,7 +408,7 @@ test('为别的模型提交的任务不发给现在的厂商：没提交的结�
   expect(contacted).toBe(0);
 });
 
-/** 第一个提交后超时，变成状态不明；第二个和它同时提交，一直在等厂商给编号。 */
+/** 第一个提交后超时，变成状态不明；第二个和它同时提交，一直在等供应商给编号。 */
 async function takeWrongNumber(changes: Partial<VideoVendor> = {}) {
   const { shot } = await me.newReadyShot();
   const waiting = Promise.withResolvers<void>();
@@ -417,7 +417,7 @@ async function takeWrongNumber(changes: Partial<VideoVendor> = {}) {
     waiting.resolve();
     secondReceived.resolve();
   };
-  // 固定先后：厂商先收到第一个，第二个才开始提交；第二个也收到了，第一个才超时。
+  // 固定先后：供应商先收到第一个，第二个才开始提交；第二个也收到了，第一个才超时。
   start({
     video: (real) => ({
       submit: async (submission) => {
@@ -450,7 +450,7 @@ async function takeWrongNumber(changes: Partial<VideoVendor> = {}) {
   return { shot, first, second, providerJobId, answer: waiting.resolve };
 }
 
-test('编号填给了别的任务：厂商把它给了谁就是谁的，填错的回到状态不明', async () => {
+test('编号填给了别的任务：供应商把它给了谁就是谁的，填错的回到状态不明', async () => {
   const { first, second, providerJobId, answer } = await takeWrongNumber();
   // 还在等编号的那个不列为线索，只列真正属于第一个的；也不能这时候填。
   const clues = (await me.send('GET', `/api/jobs/${first.id}/clues`)).json();
@@ -461,7 +461,7 @@ test('编号填给了别的任务：厂商把它给了谁就是谁的，填错�
     body: { action: 'provider_id', providerJobId },
   });
   expect([refused.statusCode, refused.json().error]).toEqual([409, 'not_ready']);
-  expect(refused.json().message).toContain('正在等厂商给编号');
+  expect(refused.json().message).toContain('正在等供应商给编号');
 
   // 就算绕过了界面，也不会让第一个拿走第二个的结果。
   const taken = { action: 'provider_id', providerJobId } as const;
@@ -507,7 +507,7 @@ test('归还编号时，那一个已经结算过的，恢复成占用预计费�
   });
 });
 
-test('等厂商回答的时间再长，只要还在等，就不会标为状态不明', async () => {
+test('等供应商回答的时间再长，只要还在等，就不会标为状态不明', async () => {
   const { second, answer } = await takeWrongNumber();
   await new Promise((resolve) => setTimeout(resolve, 6000));
   expect((await me.readJob(second.id)).status).toBe('submitting');
@@ -516,7 +516,7 @@ test('等厂商回答的时间再长，只要还在等，就不会标为状态�
   expect(done.events.some((event) => event.status === 'unknown')).toBe(false);
 });
 
-/** 厂商说的大小或时长不对，其实是完整的。 */
+/** 供应商说的大小或时长不对，其实是完整的。 */
 async function rejectedBy(kind: Job['kind']) {
   if (kind === 'video') {
     const { shot } = await me.newReadyShot();
@@ -633,7 +633,7 @@ test.each([
           await (await (VERSIONS[version] as (typeof VERSIONS)[string])(content)).toArray(),
         );
         sizes.set(version, bytes.length);
-        // 厂商说的大小总是不对，所以完整的也通不过检查。
+        // 供应商说的大小总是不对，所以完整的也通不过检查。
         return { content: Readable.from([bytes]), bytes: bytes.length + 1 };
       },
     }),
@@ -726,7 +726,7 @@ test('收到的打不开，或者什么都没收到：不能确认能用，但�
   }
 });
 
-test('没有写总时长的 MP3 只收到一半：重试时仍然和厂商说的时长核对，不会变成完成', async () => {
+test('没有写总时长的 MP3 只收到一半：重试时仍然和供应商说的时长核对，不会变成完成', async () => {
   const { job } = await speakOne();
   const directory = await studio.media.createTemporary();
   const path = join(directory, 'a.mp3');
@@ -743,7 +743,7 @@ test('没有写总时长的 MP3 只收到一半：重试时仍然和厂商说的
     }),
   });
   const failed = await wait(job, 'download_failed');
-  expect(failed.problem).toContain('厂商说的是 6 秒');
+  expect(failed.problem).toContain('供应商说的是 6 秒');
   expect(Math.abs(receivedOf(failed).durationMs - 3000)).toBeLessThan(200);
 });
 
