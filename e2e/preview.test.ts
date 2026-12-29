@@ -1,25 +1,22 @@
 /// <reference lib="dom" />
 import type { EpisodeTimeline } from '@green-fruit/shared';
-import { expect, type Page, test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
-import { buildEpisode, type PlannedShot } from './episode.ts';
+import { buildEpisode } from './episode.ts';
+import {
+  at,
+  full,
+  fullTrack,
+  heading,
+  list,
+  pause,
+  play,
+  stills,
+  strip,
+  topButton,
+  track,
+} from './preview.ts';
 import { answer, openStep } from './support.ts';
-
-const strip = (page: Page) => page.getByRole('region', { name: '整集预演' });
-const play = (page: Page) => strip(page).getByRole('button', { name: '播放', exact: true });
-const pause = (page: Page) => strip(page).getByRole('button', { name: '暂停', exact: true });
-const track = (page: Page) => strip(page).getByRole('slider', { name: '时间条' });
-const heading = (page: Page, number: number) =>
-  expect(page.getByRole('heading', { level: 1 })).toHaveText(`镜头 ${number}`);
-const at = (page: Page, number: number, timeout = 5000) =>
-  expect(track(page)).toHaveAttribute('aria-valuetext', new RegExp(`^镜头 ${number}( |，)`), {
-    timeout,
-  });
-
-const stills = (...seconds: number[]): PlannedShot[] =>
-  seconds.map((one, index) => ({ seconds: one, video: 'none', startsScene: index === 2 }));
-
-const list = (page: Page) => page.getByRole('navigation', { name: '这一集的镜头' });
 
 test('在窄条里选镜头，页面跟着换；在页面上选，窄条移过去；按得很快也对得上', async ({ page }) => {
   await buildEpisode(page, '互相跟着', stills(1, 1, 2, 3));
@@ -196,7 +193,7 @@ test('看的时候有镜头刚生成好：不打断，提示一下，点了才�
   await expect(message).toBeHidden();
   await expect(pause(page)).toBeVisible();
   await at(page, 1);
-  await track(page).focus();
+  // 按钮没了，快捷键照样能用，不用先点一下别处。
   await page.keyboard.press('ArrowRight');
   await expect(strip(page)).toContainText('最新的视频，还没选用');
   await expect(strip(page).locator('.preview-slot.front')).toHaveAttribute('data-kind', 'video');
@@ -230,11 +227,6 @@ test('正在放的这个镜头自己有了更新：换上新的，接着放，�
   await at(page, 3, 25_000);
   await expect(play(page)).toBeVisible({ timeout: 10_000 });
 });
-
-const full = (page: Page) => page.getByRole('dialog', { name: '整集预演' });
-const fullTrack = (page: Page) => full(page).getByRole('slider', { name: '时间条' });
-const topButton = (page: Page) =>
-  page.getByRole('banner').getByRole('button', { name: '整集预演' });
 
 test('顶栏的“整集预演”哪一页都能打开，从现在的镜头开始放；键盘能做完全部操作', async ({ page }) => {
   await buildEpisode(page, '顶栏预演', stills(20, 20, 20));
@@ -407,3 +399,19 @@ for (const color of THEMES) {
     await check(page, '全屏的预演', { popup: true });
   });
 }
+
+test('窗口窄时，顶栏的步骤、预算和“整集预演”也不叠在一起', async ({ page }) => {
+  await buildEpisode(page, '一个名字比较长的作品，看看顶栏放不放得下', stills(4));
+  await expect(topButton(page)).toBeVisible();
+  for (const width of [1440, 1280, 1180, 1080]) {
+    await page.setViewportSize({ width, height: 720 });
+    const parts = await page
+      .locator('.crumbs, .steps, .budget-pill, .topbar-end > button:last-child')
+      .evaluateAll((all) => all.map((one) => one.getBoundingClientRect().toJSON()));
+    expect(parts).toHaveLength(4);
+    for (const [index, { right }] of parts.entries()) {
+      const next = parts[index + 1]?.left ?? width;
+      expect(right, `${width} 宽时第 ${index + 1} 块`).toBeLessThanOrEqual(next);
+    }
+  }
+});

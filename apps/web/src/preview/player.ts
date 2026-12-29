@@ -17,7 +17,7 @@ const SOUND_SHOTS = 4;
 const PREROLL_MS = 40;
 /** 按下播放之后，等画面真的动起来再对时，最多等这么久。 */
 const LAUNCH_MS = 300;
-/** 等下载最多等这么久，还没有就当作读不到。 */
+/** 等下载时，这么久没有收到一点新的内容，就当作读不到。慢但是一直在收的接着等。 */
 const PATIENCE_MS = 15_000;
 /** 拖动时停下来这么久，才去下载那里的画面。 */
 const DRAG_SETTLE_MS = 120;
@@ -102,13 +102,24 @@ export class PreviewPlayer {
   #frame = 0;
   #isPreparing = false;
   #patience: ReturnType<typeof setTimeout> | undefined;
+  /** 正在等哪一层下载。等的是配音，或者没有在等时为 undefined。 */
+  #awaited: Slot | undefined;
   #dragging: ReturnType<typeof setTimeout> | undefined;
   readonly #failedClips = new Set<string>();
   readonly #listeners = new Set<() => void>();
   readonly #tickListeners = new Set<(ms: number) => void>();
 
   constructor(host: HTMLElement, timeline: EpisodeTimeline) {
-    this.#slots = Array.from({ length: SLOTS }, () => new Slot((slot) => this.#onSettled(slot)));
+    this.#slots = Array.from(
+      { length: SLOTS },
+      () =>
+        new Slot(
+          (slot) => this.#onSettled(slot),
+          (slot) => {
+            if (slot === this.#awaited) this.#beginPatience();
+          },
+        ),
+    );
     host.replaceChildren(...this.#slots.map((slot) => slot.root));
     this.#timeline = timeline;
     this.#clips = clipsOf(timeline.shots);
@@ -294,7 +305,12 @@ export class PreviewPlayer {
 
   #openSound(): AudioContext {
     const context = new AudioContext({ latencyHint: 'interactive' });
-    this.#sounds = new Sounds(context, () => this.#onSoundLoaded());
+    this.#sounds = new Sounds(context, {
+      onLoaded: () => this.#onSoundLoaded(),
+      onProgress: () => {
+        if (this.#state.isWaiting && !this.#awaited) this.#beginPatience();
+      },
+    });
     this.#sounds.setVolume(this.#volume);
     // 系统打断声音时，例如电脑睡眠，时钟会停住。
     context.addEventListener('statechange', () => {
@@ -308,7 +324,7 @@ export class PreviewPlayer {
     this.#position = ms;
     this.#anchor = null;
     cancelAnimationFrame(this.#frame);
-    clearTimeout(this.#patience);
+    this.#endPatience();
     this.#sounds?.stop();
     for (const slot of this.#slots) slot.stop();
   }
@@ -331,7 +347,7 @@ export class PreviewPlayer {
     if (!slot?.isReady || !this.#sounds?.isSettled(this.#shotAt(at)?.lines ?? [])) {
       return this.#wait(slot);
     }
-    clearTimeout(this.#patience);
+    this.#endPatience();
     this.#show(slot);
     this.#set({ isWaiting: false });
     this.#launch(slot, at - clip.startMs);
@@ -356,12 +372,23 @@ export class PreviewPlayer {
 
   #wait(slot: Slot | undefined) {
     this.#set({ isWaiting: true });
+    this.#awaited = slot?.isReady ? undefined : slot;
+    this.#beginPatience();
+    this.#report();
+  }
+
+  /** 开始等，或者又收到了一点，重新数起。 */
+  #beginPatience() {
     clearTimeout(this.#patience);
     this.#patience = setTimeout(() => {
-      if (slot && !slot.isReady) slot.fail();
+      if (this.#awaited) this.#awaited.fail();
       else this.#sounds?.giveUp();
     }, PATIENCE_MS);
-    this.#report();
+  }
+
+  #endPatience() {
+    clearTimeout(this.#patience);
+    this.#awaited = undefined;
   }
 
   /** 这一截的视频没有读到，从下一截接着放。后面没有了就停下来。 */
