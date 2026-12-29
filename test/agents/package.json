@@ -1,0 +1,10 @@
+{
+  "name": "green-fruit-agents-test",
+  "private": true,
+  "type": "module",
+  "description": "真的 Claude Code 和 Codex，只给 npm run test:agents 用，不进安装包",
+  "dependencies": {
+    "@anthropic-ai/claude-code": "2.1.358",
+    "@openai/codex": "0.180.0"
+  }
+}

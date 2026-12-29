@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "studio": {
+      "command": "sh",
+      "args": [
+        "-c",
+        "home=$GREEN_FRUIT_HOME; [ -n \"$home\" ] || home=$HOME/.green-fruit; [ -x \"$home/bin/gfs\" ] && exec \"$home/bin/gfs\" mcp; echo '这台电脑上还没有装好 studio。照 https://github.com/xiehust/green-fruit-studio/blob/main/docs/install.md 装好，再开一个新的对话。' >&2; exit 1"
+      ],
+      "env_vars": ["GREEN_FRUIT_HOME", "SSH_CONNECTION"]
+    }
+  }
+}

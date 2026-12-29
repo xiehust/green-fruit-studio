@@ -94,6 +94,7 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
     transaction,
     // 网页报告主人在看哪里的那一半接上之前，都当作不知道。
     readViewing: () => null,
+    canConnect: config.hasAgentDoor,
   });
   app.addHook('onClose', () => agentApp.close());
   app.decorate('agentApp', agentApp);

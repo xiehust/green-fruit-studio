@@ -54,6 +54,8 @@ export interface AgentActivity {
 
 /** 右边“agent 在做什么”那一栏的全部内容。 */
 export interface AgentOverview {
+  /** 这一份 studio 有没有给 agent 用的门。装好的都有，从代码启动的没有。 */
+  canConnect: boolean;
   /** 从来没有连过的人看不到这一栏。 */
   hasConnected: boolean;
   /** 现在连着的，例如 ['Claude Code']。 */

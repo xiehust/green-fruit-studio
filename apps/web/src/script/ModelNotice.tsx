@@ -1,5 +1,6 @@
 import type { ScriptEpisodeSummary, TextModelQuote } from '@green-fruit/shared';
 import { Link } from 'react-router';
+import { AgentCanSplit } from '../agent/AgentSetup.tsx';
 import { modelSettingsPath, scriptPath } from '../links.ts';
 import { useSession } from '../session.tsx';
 import { Notice } from '../ui/Notice.tsx';
@@ -20,13 +21,22 @@ function useModelSettings({ workId, scriptEpisodeId }: ReturnTo) {
 }
 
 /** 没有设置语言模型，或者设置了但用不了时的说明。都正常时不显示。 */
-export function ModelNotice({ model, ...from }: { model: TextModelQuote } & ReturnTo) {
+export function ModelNotice({
+  model,
+  agentCanDo = true,
+  ...from
+}: {
+  model: TextModelQuote;
+  /** 这件事 agent 也能做。换剧本时只拆几段的，它还不能。 */
+  agentCanDo?: boolean;
+} & ReturnTo) {
   const settings = useModelSettings(from);
   const link = settings && (
     <p>
       <Link to={settings}>去设置语言模型</Link>
     </p>
   );
+  const agent = agentCanDo && <AgentCanSplit say="把我正在看的这一集剧本拆成镜头" />;
   if (model.problem) {
     return (
       <Notice tone="warning">
@@ -34,6 +44,7 @@ export function ModelNotice({ model, ...from }: { model: TextModelQuote } & Retu
           选好的模型“{model.modelLabel}”现在用不了：{model.problem}
         </p>
         {link}
+        {agent}
       </Notice>
     );
   }
@@ -44,6 +55,7 @@ export function ModelNotice({ model, ...from }: { model: TextModelQuote } & Retu
         还没有设置语言模型，现在用的是<strong>模拟的</strong>
         ：只按格式拆，不理解剧情，动作直接用原文，也不认道具。适合先走通流程，不花钱。
       </p>
+      {agent}
       {link}
     </Notice>
   );

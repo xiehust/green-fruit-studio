@@ -99,6 +99,7 @@ async function main() {
         appOrigin: ORIGIN,
         trustedProxies: [],
         models: modelRuntimeFromEnv({}),
+        hasAgentDoor: false,
       },
       logStream: { write: () => {} },
     });

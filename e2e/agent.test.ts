@@ -38,6 +38,43 @@ const item = (page: Page, text: string) =>
 /** 一两秒内要看得到。 */
 const SOON = { timeout: 5000 };
 
+test('没有设置语言模型、也没有连过 agent：剧本页和模型页写明可以让它拆，看得到怎样接上', async ({
+  page,
+}) => {
+  await signIn(page);
+  const send = async (url: string, data: object) => {
+    const headers = { origin: new URL(page.url()).origin };
+    const response = await page.request.post(url, {
+      headers,
+      data: { requestId: crypto.randomUUID(), ...data },
+    });
+    expect([url, response.ok()]).toEqual([url, true]);
+    return response.json();
+  };
+  const work = await send('/api/works', {
+    name: '怎样接上',
+    aspectRatio: '9:16',
+    styleType: 'anime',
+    styleDescription: '',
+  });
+  await send(`/api/works/${work.id}/scripts`, { name: '', text: '阿栀：末班车，还有七分钟。' });
+  for (const [color, path] of [
+    ['dark', `/works/${work.id}/script`],
+    ['light', '/models/text'],
+  ] as const) {
+    await page.goto(path);
+    const button = page.getByRole('button', { name: color === 'light' ? '换成浅色' : '换成深色' });
+    if (await button.isVisible()) await button.click();
+    await expect(page.getByText('不设置也能真的拆')).toBeVisible();
+    await page.getByRole('button', { name: '怎样接上' }).click();
+    const dialog = page.getByRole('dialog', { name: '接上 Claude Code 或 Codex' });
+    await expect(dialog.getByRole('region', { name: 'Codex' })).toContainText('codex plugin add');
+    await checkAccessibility(color)(page, `怎样接上，${path}`, { popup: true });
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+  }
+});
+
 test('没有连过 agent 的人看不到那一栏；连上来之后出现，做的每一步马上看得到，能改回去', async ({
   page,
 }) => {

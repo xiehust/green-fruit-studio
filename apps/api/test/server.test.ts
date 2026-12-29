@@ -120,6 +120,7 @@ test('数据库卡住、连接没有回应时，健康检查约 3 秒内返回 5
       appOrigin: ORIGIN,
       trustedProxies: [],
       models: modelRuntimeFromEnv({}),
+      hasAgentDoor: false,
     },
     logStream: { write: () => {} },
   });

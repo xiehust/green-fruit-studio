@@ -27,6 +27,8 @@ export interface AppConfig {
   trustedProxies: string[];
   /** 真实模型的主密钥和放行的地址。 */
   models: ModelRuntime;
+  /** 有没有给 agent 用的门。网页据此写不写“可以让 agent 拆”。 */
+  hasAgentDoor: boolean;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
@@ -55,6 +57,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     appOrigin: origin.origin,
     trustedProxies,
     models: modelRuntimeFromEnv(env),
+    hasAgentDoor: AGENT_SOCKET !== undefined,
   };
   return {
     host: HOST,

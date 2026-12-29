@@ -212,3 +212,12 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+.agent-setup section {
+  display: grid;
+  gap: 6px;
+}
+
+.agent-setup h3 {
+  font-size: var(--size);
+}

@@ -56,11 +56,13 @@ export function createAgentService({
   app,
   transaction,
   readViewing,
+  canConnect,
 }: {
   /** 只在进程里用的那一份接口，见 gate.ts。 */
   app: FastifyInstance;
   transaction: OneTransaction;
   readViewing: () => Viewing | null;
+  canConnect: boolean;
 }) {
   const { db } = transaction;
   const call = callerOf(app);
@@ -227,6 +229,7 @@ export function createAgentService({
       .limit(ACTIVITIES_SHOWN)
       .execute();
     return {
+      canConnect,
       hasConnected: seen !== undefined,
       connected: [...new Set([...sessions.values()].map(({ client }) => agentName(client)))],
       stopped: control.stopped_at

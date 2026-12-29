@@ -1,0 +1,188 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { type Play, startFakeModel, type Turn } from './fake-model.ts';
+
+const REPOSITORY = resolve(import.meta.dirname, '../..');
+const BIN = join(import.meta.dirname, 'node_modules/.bin');
+
+interface Client {
+  /** studio 的网页上写的名字。 */
+  label: string;
+  vendor: 'anthropic' | 'openai';
+  env: (root: string, url: string) => NodeJS.ProcessEnv;
+  /** 照说明装上插件。 */
+  install: string[][];
+  /** 说一句话。接着上次说时 again 为真。 */
+  say: (text: string, again: boolean) => string[];
+  prepare: (root: string, url: string) => void;
+  /** 它的工具叫什么开头。 */
+  toolPrefix: string;
+  /** 像它平时那样读 Skill：先读 SKILL.md，再读里面指的文件。directory 是插件装到的地方。 */
+  readSkill: (turn: Turn, directory: string) => Promise<string>;
+  readFile: (turn: Turn, path: string) => Promise<string>;
+  /** 照 docs/install.md 写的，让 studio 的工具不用每次都问。 */
+  allow: (root: string) => void;
+}
+export type ClientName = 'claude' | 'codex';
+
+/** 两家的用法。登录和设置都放在临时目录里，不读这台机器上的。 */
+export const CLIENTS: Record<ClientName, Client> = {
+  claude: {
+    label: 'Claude Code',
+    vendor: 'anthropic',
+    env: (root, url) => ({
+      CLAUDE_CONFIG_DIR: join(root, 'claude'),
+      ANTHROPIC_API_KEY: 'fake-not-real',
+      ANTHROPIC_BASE_URL: url,
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+      DISABLE_AUTOUPDATER: '1',
+    }),
+    prepare: () => {},
+    install: [
+      ['plugin', 'marketplace', 'add', REPOSITORY],
+      ['plugin', 'install', 'green-fruit@green-fruit'],
+    ],
+    say: (text, again) => [
+      '-p',
+      text,
+      ...(again ? ['--continue'] : []),
+      '--allowedTools',
+      'Skill',
+      'Read',
+    ],
+    toolPrefix: 'mcp__plugin_green-fruit_studio__',
+    readSkill: async (turn, directory) => {
+      await turn.own('Skill', { skill: 'green-fruit:green-fruit-studio' });
+      return turn.own('Read', { file_path: join(directory, 'SKILL.md') });
+    },
+    readFile: (turn, path) => turn.own('Read', { file_path: path }),
+    allow: (root) =>
+      writeFileSync(
+        join(root, 'claude/settings.json'),
+        JSON.stringify({
+          ...JSON.parse(readFileSync(join(root, 'claude/settings.json'), 'utf8')),
+          permissions: { allow: ['mcp__plugin_green-fruit_studio__*'] },
+        }),
+      ),
+  },
+  codex: {
+    label: 'Codex',
+    vendor: 'openai',
+    env: (root) => ({ CODEX_HOME: join(root, 'codex') }),
+    prepare: (root, url) =>
+      writeFileSync(
+        join(root, 'codex/config.toml'),
+        [
+          'cli_auth_credentials_store = "file"',
+          'model = "fake"',
+          'model_provider = "fake"',
+          '[model_providers.fake]',
+          'name = "fake"',
+          `base_url = "${url}/v1"`,
+          'wire_api = "responses"',
+          '',
+        ].join('\n'),
+      ),
+    install: [
+      ['plugin', 'marketplace', 'add', REPOSITORY],
+      ['plugin', 'add', 'green-fruit@green-fruit'],
+    ],
+    say: (text, again) => [
+      'exec',
+      ...(again ? ['resume', '--last'] : []),
+      '--skip-git-repo-check',
+      ...(again ? [] : ['-s', 'read-only']),
+      text,
+    ],
+    toolPrefix: 'mcp__studio__',
+    readSkill: (turn, directory) =>
+      turn.own('exec_command', { cmd: `cat '${join(directory, 'SKILL.md')}'` }),
+    readFile: (turn, path) => turn.own('exec_command', { cmd: `cat '${path}'` }),
+    allow: (root) =>
+      appendFileSync(
+        join(root, 'codex/config.toml'),
+        [
+          '',
+          '[plugins."green-fruit@green-fruit".mcp_servers.studio]',
+          'default_tools_approval_mode = "approve"',
+          '',
+        ].join('\n'),
+      ),
+  },
+};
+
+/** 在一个全新的家目录里装好插件，接上假的模型。userHome 里有没有 .green-fruit 由调用的人定。 */
+export async function openClient(name: ClientName, root: string, userHome: string) {
+  const client = CLIENTS[name];
+  const program = join(BIN, name);
+  if (!existsSync(program)) throw new Error('先执行 npm ci --prefix test/agents');
+  const model = await startFakeModel(client.vendor);
+  const work = join(root, 'work');
+  for (const directory of [work, join(root, name)]) mkdirSync(directory, { recursive: true });
+  client.prepare(root, model.url);
+  const env = {
+    PATH: process.env.PATH,
+    HOME: userHome,
+    TERM: 'dumb',
+    LANG: 'C.UTF-8',
+    // Codex 一启动就去下载官方的插件清单，用不到。
+    GIT_ALLOW_PROTOCOL: 'file',
+    // 像用 SSH 登录在用。
+    SSH_CONNECTION: '192.0.2.1 50000 192.0.2.2 22',
+    ...client.env(root, model.url),
+  };
+  async function run(args: string[]) {
+    const child = spawn(program, args, { cwd: work, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let output = '';
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.setEncoding('utf8').on('data', (chunk: string) => {
+        output += chunk;
+      });
+    }
+    const timer = setTimeout(() => child.kill('SIGKILL'), 200_000);
+    const [code] = await once(child, 'close');
+    clearTimeout(timer);
+    if (code !== 0) throw new Error(`${name} ${args[0]} 没有成功：\n${output}`);
+    return output;
+  }
+  for (const args of client.install) await run(args);
+  client.allow(root);
+
+  const files = readdirSync(join(root, name), { recursive: true, encoding: 'utf8' });
+  const skill = files.find((path) => /plugins\/cache\/.*green-fruit-studio\/SKILL\.md$/.test(path));
+  if (!skill) throw new Error('插件里没有 SKILL.md');
+  const directory = dirname(join(root, name, skill));
+
+  let hasTalked = false;
+  return {
+    label: client.label,
+    vendor: client.vendor,
+    toolPrefix: client.toolPrefix,
+    readSkill: async (turn: Turn) => {
+      const read = (path: string) => client.readFile(turn, join(directory, 'references', path));
+      return {
+        skill: await client.readSkill(turn, directory),
+        reference: await read('breakdown.md'),
+        trouble: await read('trouble.md'),
+      };
+    },
+    /** 主人说一句话，假的模型照 play 做，返回 agent 最后说的。 */
+    say: async (text: string, play: Play) => {
+      model.play(play);
+      const output = await run(client.say(text, hasTalked));
+      hasTalked = true;
+      if (model.problems.length > 0) throw new Error(model.problems.splice(0).join('\n'));
+      return output;
+    },
+    stop: model.stop,
+  };
+}

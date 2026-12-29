@@ -547,6 +547,7 @@ test('没有连过 agent 时，网页知道不用显示那一栏；断开之后�
     const client = await fresh.signedIn('owner', 'admin');
     const read = async () => (await client.send('GET', '/api/agent')).json<AgentOverview>();
     expect(await read()).toEqual({
+      canConnect: true,
       hasConnected: false,
       connected: [],
       stopped: null,

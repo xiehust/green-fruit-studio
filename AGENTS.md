@@ -17,6 +17,8 @@
 | `apps/cli`        | 安装包里的 `gfs` 命令：安装、启停、备份、更新、搬家 |
 | `packaging`       | 打安装包，`install.sh`，补上的许可证原文            |
 | `test/support`    | 测试用的临时 PostgreSQL 和接口服务                  |
+| `test/agents`     | 用真的 Claude Code 和 Codex 接假的模型来测插件      |
+| `plugins`         | 给 Claude Code 和 Codex 装的插件                    |
 | `e2e`             | 浏览器端到端测试，语言模型的供应商用假的            |
 
 ## 提交前检查
@@ -137,6 +139,8 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 看候选用 `contact-sheets.ts` 拼成一张图，图里不写字，哪一行是什么由文字说明。
   - 改回去走 `undo.ts`：核对保存编号还是不是 agent 写完的那一次，不是就说明，不硬改。那里的几种办法存在数据库里，只能加，不能改意思。
   - 新加的表也要发 `changes` 通知，内容只写哪部作品、哪一集、哪一类（见迁移 `0017_agent.ts`）。
+  - 插件在 `plugins/green-fruit`，Claude Code 和 Codex 用同一份。`SKILL.md` 只写怎样做一集、什么时候停下来等主人，细节放 `references`，怎样调用写在工具自己的说明里，不写两遍；每次改了插件，`plugin.json` 的 `version` 要加，不然更新不会生效。`.mcp.json` 里不写 `${…}`，Codex 不展开它。改了工具、插件或 `gfs mcp`，先 `npm ci --prefix test/agents`，再跑 `npm run test:agents`：它用真的两家接假的模型，从剧本做到选用。新的命令和设置也写进 `docs/install.md`，网页上的在 `AgentSetup.tsx`。
+  - 不花钱、agent 也能做的事，网页上缺了条件时写明可以让它做，照着 `AgentCanSplit`；从代码启动的没有给它用的门（`canConnect`），就不写。
   - `gfs mcp`（`apps/cli/src/mcp.ts`）只转发，不放规矩；标准输出只能有 MCP 的内容。
 - 安装包（`apps/cli`，说明在 [docs/install.md](docs/install.md)）：
   - 只读写 `Home` 里列出的地方，测试用 `test/support/home-test.ts` 的临时目录，不碰真的 `~/.green-fruit`。给人看的错误抛 `Problem`，写明怎么办。
