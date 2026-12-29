@@ -96,6 +96,7 @@ test.concurrent('离线装好，路径里有空格和中文；用自带的程序
   const { code, output } = await install(user, args, { input: `${PASSWORD}\n`, bin });
   expect(code, output).toBe(0);
   expect(output).toContain(`要把 studio 装到 ${user}/.green-fruit`);
+  expect(output).toContain('许可是 PolyForm Strict 1.0.0：个人和其他非商业用途可以使用');
   expect(output).toMatch(/一共下载 0 MB，装好之后占 \d+ MB/);
   expect(output).toContain(`"${user}/.green-fruit/bin/gfs" start`);
   expect(readdirSync(user)).toEqual(['.green-fruit']);
@@ -141,6 +142,7 @@ test.concurrent('包里有许可证和迁移，没有测试、密钥和打包的
   const names = lines.map((line) => line.replace(/^.*?\d\d:\d\d /, '').replace(/ -> .*/, ''));
   expect(names.every((name) => name.startsWith(`${VERSION}/`))).toBe(true);
   for (const path of [
+    'LICENSE',
     'THIRD_PARTY_LICENSES',
     'release.json',
     'apps/web/dist/index.html',

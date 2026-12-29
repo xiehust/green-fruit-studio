@@ -232,6 +232,7 @@ plan() {
 
 say "要把 studio 装到 $home"
 say '不用管理员权限，不改终端的设置，不动系统里的 Node、数据库和 FFmpeg。'
+say '许可是 PolyForm Strict 1.0.0：个人和其他非商业用途可以使用，不能商用，不能再分发。全文装好后在 programs/current/LICENSE。'
 say ''
 printf '  %-20s 用 %s\n' studio "$package"
 [ -e "$program" ] || space=$((space + package_kb))

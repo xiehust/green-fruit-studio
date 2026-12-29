@@ -79,7 +79,14 @@ async function copySources(stage: string): Promise<void> {
     /^(apps\/(api|worker|cli)|packages\/[^/]+)\/(src|assets)\//.test(path),
   );
   const manifests = files.filter((path) => /^(apps|packages)\/[^/]+\/package\.json$/.test(path));
-  for (const path of [...wanted, ...manifests, 'package.json', 'package-lock.json', '.npmrc']) {
+  for (const path of [
+    ...wanted,
+    ...manifests,
+    'package.json',
+    'package-lock.json',
+    '.npmrc',
+    'LICENSE',
+  ]) {
     await mkdir(dirname(join(stage, path)), { recursive: true });
     await cp(join(ROOT, path), join(stage, path));
   }

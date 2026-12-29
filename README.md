@@ -245,3 +245,9 @@ docker compose run --rm api node apps/api/src/cli/create-admin.ts --username 用
 - 停用后，对方已登录的会话立即失效。不能停用自己，所以总会有至少一个管理员。目前没有恢复账号的功能，网页上也不能改密码；用安装包装好的，可以用 [`gfs password`](docs/install.md#忘了密码) 重设。
 - 同一账号 15 分钟内登录失败 10 次，或同一地址（IPv6 按 /64 网段）失败 30 次，要等这 15 分钟过去才能再试。
 - 登录一次保持 30 天，之后要重新登录。
+
+## 许可
+
+Copyright (c) 2026 xiehust。用的是 [PolyForm Strict 1.0.0](LICENSE)：个人和其他非商业用途可以使用，不能商用，不能再分发，也不能改了再用。以英文原文为准。
+
+用到的第三方内容按各自的许可，见 [docs/third-party](docs/third-party)。
