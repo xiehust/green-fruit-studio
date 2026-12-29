@@ -1,6 +1,13 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { AgentOverview, Episode, Reference, Shot, ShotJobs } from '@green-fruit/shared';
+import {
+  ACTIVE_STATUSES,
+  type AgentOverview,
+  type Episode,
+  type Reference,
+  type Shot,
+  type ShotJobs,
+} from '@green-fruit/shared';
 import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { type AgentClient, connectAgent } from '../../../test/support/agent.ts';
@@ -429,6 +436,11 @@ test('撤回定稿和提交视频同时来，只有一个成功', async () => {
     if (undone.statusCode === 200) withdrawn += 1;
   }
   expect(withdrawn).toBeLessThan(12);
+  // 交上去的一串视频还在排队，后台一个一个做。不取消的话，后面的测试要等很久才轮到。
+  const unfinished = async () =>
+    (await jobsOf(shot.id)).jobs.filter(({ status }) => ACTIVE_STATUSES.includes(status));
+  for (const { id } of await unfinished()) await me.send('POST', `/api/jobs/${id}/cancel`);
+  await expect.poll(async () => (await unfinished()).length, SLOW).toBe(0);
 });
 
 // ---- 候选的编号 ----
