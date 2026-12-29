@@ -178,7 +178,7 @@ test('同时上传太多时，多出来的马上说明现在太忙；断开的�
   const refused = await Promise.any(
     waiting.map(async (sending) => {
       const sent = await sending;
-      if (sent?.status !== 503) throw new Error('没有被拒绝');
+      if (sent?.status !== 429) throw new Error('没有被拒绝');
       return sent.json();
     }),
   );

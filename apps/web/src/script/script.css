@@ -304,6 +304,37 @@ button.script-file[data-popup-open] {
   white-space: nowrap;
 }
 
+.script-save-state.unsaved {
+  color: var(--bad);
+  font-weight: 500;
+}
+
+/* 在滚动的内容外面，所以一直看得见。列出来的修改很多时自己滚，不挤掉下面的镜头。 */
+.script-notices {
+  display: grid;
+  flex: none;
+  gap: 8px;
+  max-height: 45%;
+  padding: 10px 22px;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--line);
+}
+
+.script-lost,
+.script-clashes {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+
+.script-clashes {
+  gap: 10px;
+  padding-left: 0;
+  list-style: none;
+}
+
 .script-origin-facts,
 .script-estimate-parts {
   display: grid;
@@ -340,6 +371,8 @@ button.script-file[data-popup-open] {
 
 .script-main {
   display: grid;
+  /* 不写时，长的地点名会把整列撑得比这一栏还宽。 */
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   align-content: start;
   padding: 14px 22px 40px;
@@ -403,11 +436,13 @@ button.script-file[data-popup-open] {
 /* 场 */
 .script-scenes {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
 }
 
 .script-scene {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   min-width: 0;
 }
@@ -461,6 +496,7 @@ button.script-file[data-popup-open] {
 /* 镜头卡片 */
 .script-shots {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   margin: 0;
   padding: 0;
@@ -1296,11 +1332,6 @@ button.script-issue-title::after {
 @container script-main (width < 680px) {
   .script-origin-more {
     display: none;
-  }
-
-  .script-save-state {
-    position: absolute;
-    clip-path: inset(50%);
   }
 
   .script-editor-header {

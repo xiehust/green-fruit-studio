@@ -31,8 +31,8 @@ import { markStyle } from './marks.ts';
 /** 镜头卡片要用的操作。整个页面里不变，所以改一个镜头不会重画其他的。 */
 export interface ShotActions {
   select: (shotId: string) => void;
-  run: (operations: BreakdownOperation[]) => boolean;
-  edit: (shotId: string | null, lineId?: string) => void;
+  run: (operations: BreakdownOperation[]) => void;
+  edit: (shotId: string, lineId?: string) => void;
   split: (shotId: string) => void;
   remove: (shotId: string) => void;
   moveBy: (shotId: string, step: 1 | -1) => void;

@@ -3,93 +3,41 @@ import {
   type BreakdownOperation,
   CAMERA_MOVE_LABELS,
   CAMERA_MOVES,
-  type CameraMove,
-  type DraftLine,
   type DraftShot,
   LINE_TONE_MAX_LENGTH,
   lineText,
   type ScriptSource,
   SHOT_ACTION_MAX_LENGTH,
-  SHOT_DURATION_MAX_MS,
   SHOT_SIZE_LABELS,
   SHOT_SIZES,
-  type ShotSize,
-  seconds,
   shotsOf,
 } from '@green-fruit/shared';
 import { ArrowDown, ArrowUp, MessageSquareX } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { Problem } from '../Problems.tsx';
 import { Button, IconButton } from '../ui/Button.tsx';
 import { Checkbox, TextArea, TextField } from '../ui/Field.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { Select } from '../ui/Select.tsx';
-import { useUnsaved } from '../unsaved.tsx';
+import {
+  type Clash,
+  changeLine,
+  changeShot,
+  findClashes,
+  isDurationValid,
+  type ShotEdits,
+  shownLine,
+  shownShot,
+  toOperations,
+} from './shot-edits.ts';
 
-type LineForm = Pick<DraftLine, 'characterId' | 'tone' | 'offscreen'>;
-interface Form {
-  action: string;
-  size: ShotSize | '';
-  cameraMove: CameraMove | '';
-  duration: string;
-  cast: string[];
-  lines: Record<string, LineForm>;
-}
-
-const toForm = (shot: DraftShot): Form => ({
-  action: shot.action,
-  size: shot.size ?? '',
-  cameraMove: shot.cameraMove ?? '',
-  duration: seconds(shot.durationMs),
-  cast: shot.cast,
-  lines: Object.fromEntries(
-    shot.lines.map(({ id, characterId, tone, offscreen }) => [
-      id,
-      { characterId, tone, offscreen },
-    ]),
-  ),
-});
-
-/** 秒换算成毫秒，最多一位小数。填得不对时返回 null。 */
-function parseSeconds(text: string): number | null {
-  if (!/^\d{1,3}(\.\d)?$/.test(text.trim())) return null;
-  const value = Math.round(Number(text) * 10) * 100;
-  return value >= 100 && value <= SHOT_DURATION_MAX_MS ? value : null;
-}
-
-/** 只列出改过的，一起算一步。 */
-function toOperations(shot: DraftShot, form: Form, durationMs: number): BreakdownOperation[] {
-  const next = {
-    action: form.action.trim(),
-    size: form.size || null,
-    cameraMove: form.cameraMove || null,
-    durationMs,
-  };
-  const changes = {
-    ...(next.action !== shot.action ? { action: next.action } : {}),
-    ...(next.size !== shot.size ? { size: next.size } : {}),
-    ...(next.cameraMove !== shot.cameraMove ? { cameraMove: next.cameraMove } : {}),
-    ...(next.durationMs !== shot.durationMs ? { durationMs: next.durationMs } : {}),
-    ...(form.cast.join() !== shot.cast.join() ? { cast: form.cast } : {}),
-  };
-  const lines = shot.lines.flatMap((line): BreakdownOperation[] => {
-    const edited = form.lines[line.id];
-    if (!edited) return [];
-    const tone = edited.tone.trim();
-    const own = {
-      ...(edited.characterId !== line.characterId ? { characterId: edited.characterId } : {}),
-      ...(tone !== line.tone ? { tone } : {}),
-      ...(edited.offscreen !== line.offscreen ? { offscreen: edited.offscreen } : {}),
-    };
-    return Object.keys(own).length > 0
-      ? [{ type: 'edit_line', lineId: line.id, changes: own }]
-      : [];
-  });
-  return [
-    ...(Object.keys(changes).length > 0
-      ? [{ type: 'edit_shot' as const, shotId: shot.id, changes }]
-      : []),
-    ...lines,
-  ];
+/** 正在改写的镜头填了什么。放在页面上，因为镜头挪到别的场时表单会重新建一遍。 */
+export interface ShotDraft {
+  edits: ShotEdits;
+  /** 改好了会做什么。镜头在别处没了时，靠它写出主人填过的内容。 */
+  operations: BreakdownOperation[];
+  /** 有没有还没点“改好了”的内容。 */
+  dirty: boolean;
 }
 
 /** 在卡片里改写一个镜头：画面、出场的人和台词。台词的文字取自原文，不能改。 */
@@ -98,6 +46,8 @@ export function ShotForm({
   content,
   source,
   lineId,
+  draft,
+  onDraft,
   onRun,
   onClose,
 }: {
@@ -106,17 +56,28 @@ export function ShotForm({
   source: ScriptSource;
   /** 打开时直接移到这句台词。 */
   lineId: string | undefined;
-  onRun: (operations: BreakdownOperation[]) => boolean;
+  /** 接着上次填的。 */
+  draft: ShotEdits;
+  onDraft: (draft: ShotDraft) => void;
+  /** 做不了时返回原因，表单留着。 */
+  onRun: (operations: BreakdownOperation[]) => string | null;
   onClose: () => void;
 }) {
-  const [form, setForm] = useState(() => toForm(shot));
+  const [edits, setEdits] = useState(draft);
   const [problem, setProblem] = useState('');
   const root = useRef<HTMLFormElement>(null);
-  const set = (change: Partial<Form>) => setForm({ ...form, ...change });
-  const durationMs = parseSeconds(form.duration);
-  const operations = toOperations(shot, form, durationMs ?? shot.durationMs);
-  const dirty = operations.length > 0 || durationMs === null;
-  useUnsaved(dirty);
+  const form = shownShot(shot, edits);
+  const update = (next: ShotEdits) => {
+    setProblem('');
+    setEdits(next);
+  };
+  const set = (change: Parameters<typeof changeShot>[2]) => update(changeShot(shot, edits, change));
+  const operations = toOperations(content, shot, edits);
+  const clashes = findClashes(source, content, shot, edits);
+  const isValid = isDurationValid(edits);
+  const dirty = operations.length > 0 || clashes.length > 0 || !isValid;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: operations 由另外几个算出来
+  useEffect(() => onDraft({ edits, operations, dirty }), [edits, shot, content, dirty, onDraft]);
 
   useEffect(() => {
     if (lineId) {
@@ -129,20 +90,21 @@ export function ShotForm({
     action?.setSelectionRange(action.value.length, action.value.length);
   }, [lineId]);
 
+  /** 存下改过的，再做 more。没做成时写明原因，不关表单。 */
+  function save(...more: BreakdownOperation[]) {
+    if (!isValid) return setProblem('时长请填写秒数，最多一位小数，例如 4 或 4.5');
+    if (clashes.length > 0) return setProblem('上面有写得不一样的地方，请先选用哪一个');
+    const wanted = [...operations, ...more];
+    const failure = wanted.length > 0 ? onRun(wanted) : null;
+    if (failure) setProblem(failure);
+    else onClose();
+  }
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (durationMs === null) {
-      setProblem('时长请填写秒数，最多一位小数，例如 4 或 4.5');
-      return;
-    }
-    if (operations.length === 0 || onRun(operations)) onClose();
+    save();
   }
   const shots = shotsOf(content);
   const index = shots.indexOf(shot);
-  /** 先存下表单里改过的，再做这一步，不然会丢。 */
-  const also = (operation: BreakdownOperation) => {
-    if (onRun([...operations, operation])) onClose();
-  };
   const people = content.characters.map(({ id, name }) => ({ value: id, label: name }));
 
   return (
@@ -185,12 +147,9 @@ export function ShotForm({
         <TextField
           label="时长（秒）"
           value={form.duration}
-          onChange={(duration) => {
-            setProblem('');
-            set({ duration });
-          }}
+          onChange={(duration) => set({ duration })}
           inputMode="decimal"
-          aria-invalid={problem !== ''}
+          aria-invalid={!isValid}
         />
       </div>
       {content.characters.length > 0 && (
@@ -214,9 +173,9 @@ export function ShotForm({
         </fieldset>
       )}
       {shot.lines.map((line) => {
-        const edited = form.lines[line.id] ?? line;
-        const change = (part: Partial<LineForm>) =>
-          set({ lines: { ...form.lines, [line.id]: { ...edited, ...part } } });
+        const edited = shownLine(line, edits);
+        const change = (part: Parameters<typeof changeLine>[2]) =>
+          update(changeLine(line, edits, part));
         const text = lineText(source, line);
         return (
           <fieldset key={line.id} className="script-form-line" data-line={line.id}>
@@ -252,7 +211,7 @@ export function ShotForm({
                         icon={icon}
                         label={`${label}：“${text}”`}
                         onClick={() =>
-                          also({ type: 'move_line', lineId: line.id, shotId: target.id })
+                          save({ type: 'move_line', lineId: line.id, shotId: target.id })
                         }
                       />
                     ),
@@ -261,18 +220,15 @@ export function ShotForm({
                   size="small"
                   icon={MessageSquareX}
                   label={`不当台词：“${text}”`}
-                  onClick={() => also({ type: 'remove_line', lineId: line.id })}
+                  onClick={() => save({ type: 'remove_line', lineId: line.id })}
                 />
               </div>
             </div>
           </fieldset>
         );
       })}
-      {problem && (
-        <Notice tone="error">
-          <p>{problem}</p>
-        </Notice>
-      )}
+      {clashes.length > 0 && <Clashes clashes={clashes} onChoose={update} />}
+      <Problem text={problem} />
       <div className="actions">
         <Button type="submit" variant="primary" size="small">
           改好了
@@ -285,5 +241,41 @@ export function ShotForm({
         )}
       </div>
     </form>
+  );
+}
+
+/** 改写的时候，同一个地方在别处也改过。两边的都写出来，由主人选，不悄悄盖掉哪一个。 */
+function Clashes({
+  clashes,
+  onChoose,
+}: {
+  clashes: readonly Clash[];
+  onChoose: (edits: ShotEdits) => void;
+}) {
+  return (
+    <Notice tone="warning" role="alert">
+      <p>你改写的时候，这里在别处也改过。用哪一个？</p>
+      <ul className="script-clashes">
+        {clashes.map(({ key, label, mine, theirs, keepMine, takeTheirs }) => (
+          <li key={key}>
+            <p>
+              <strong>{label}</strong>
+            </p>
+            <p>你写的：{mine}</p>
+            <p>{theirs === null ? '现在已经没有这一句了' : `现在的：${theirs}`}</p>
+            <div className="actions">
+              {theirs !== null && (
+                <Button size="small" onClick={() => onChoose(keepMine())}>
+                  用我写的
+                </Button>
+              )}
+              <Button size="small" onClick={() => onChoose(takeTheirs())}>
+                {theirs === null ? '不改这一句了' : '用现在的'}
+              </Button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Notice>
   );
 }

@@ -1,6 +1,6 @@
 import { Dialog as Base } from '@base-ui/react/dialog';
 import { X } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useRef } from 'react';
 import { classes } from './classes.ts';
 
 /**
@@ -20,6 +20,7 @@ export function Modal({
   wide?: boolean;
   children: ReactNode;
 }) {
+  const popup = useRef<HTMLDivElement>(null);
   return (
     <Base.Root
       open={open}
@@ -29,7 +30,14 @@ export function Modal({
     >
       <Base.Portal>
         <Base.Backdrop className="backdrop" />
-        <Base.Popup className={classes('popup', 'dialog', 'modal', wide && 'wide')}>
+        <Base.Popup
+          ref={popup}
+          className={classes('popup', 'dialog', 'modal', wide && 'wide')}
+          // 不写时焦点会放在“关闭”上。
+          initialFocus={() =>
+            popup.current?.querySelector<HTMLElement>('[data-first-focus]') ?? true
+          }
+        >
           <header className="modal-header">
             <Base.Title className="dialog-title">{title}</Base.Title>
             <Base.Close className="button quiet small icon-only" aria-label="关闭">

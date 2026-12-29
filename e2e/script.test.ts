@@ -1,76 +1,24 @@
 /// <reference lib="dom" />
-import { SAMPLE_SCRIPT, type Work, type WorkScripts } from '@green-fruit/shared';
-import { expect, type Page, test } from '@playwright/test';
+import { SAMPLE_SCRIPT } from '@green-fruit/shared';
+import { expect, test } from '@playwright/test';
 import { makeDocx } from '../test/support/docx.ts';
 import { accessibilityCheck, THEMES } from './accessibility.ts';
+import {
+  card,
+  confirmButton,
+  count,
+  FISH,
+  heading,
+  issues,
+  openScript,
+  SLOW,
+  saved,
+  source,
+  steps,
+} from './script.ts';
 import { answer, createWork, loseNextResponse, signIn } from './support.ts';
 
 /** 剧本：导入、拆分、修改和确认一。用的是模拟的模型，不花钱。真实接口的失败和重试见 script-failure.test.ts。 */
-
-const SLOW = { timeout: 30_000 };
-const FISH = `第1集 鱼摊
-1-1 菜市场 日 外
-人物：阿梅、老周
-清晨的菜市场，人声鼎沸。
-阿梅：鱼怎么卖？
-老周低头刮鳞。
-老周：十二一斤，不还价。
-“走吧。”他转身离开。
-第2集 天台
-2-1 天台 夜 外
-阿梅：你走吧。`;
-
-const heading = (page: Page) => page.getByRole('heading', { name: /^拆成 \d+ 场、\d+ 个镜头$/ });
-const steps = (page: Page) => page.getByRole('navigation', { name: '这一集的步骤' });
-const cards = (page: Page) => page.getByRole('region', { name: /^第 \d+ 场$/ });
-const card = (page: Page, number: number) =>
-  cards(page).getByRole('button', { name: new RegExp(`^镜头 ${number}：`) });
-const source = (page: Page) => page.getByRole('region', { name: '原文' });
-const issues = (page: Page) => page.getByRole('region', { name: '要你看一眼' });
-const confirmButton = (page: Page) => page.getByRole('button', { name: '确认，去做设定' });
-const count = async (page: Page) =>
-  Number(/(\d+) 个镜头/.exec(await heading(page).innerText())?.[1]);
-/** 等手上的修改都存好。 */
-const saved = (page: Page) => expect(page.getByText('已保存', { exact: true })).toBeAttached();
-
-/** 直接用接口建作品、导入并拆好，停在剧本页。界面上怎么一步步做，由第一条测。 */
-async function openScript(page: Page, name: string, text: string = SAMPLE_SCRIPT.text, order = 1) {
-  await signIn(page);
-  const send = async <T>(url: string, data: object): Promise<T> => {
-    const headers = { origin: new URL(page.url()).origin };
-    const response = await page.request.post(url, { headers, data });
-    expect([url, response.ok()]).toEqual([url, true]);
-    return response.json();
-  };
-  const read = async (id: string): Promise<WorkScripts> =>
-    (await page.request.get(`/api/works/${id}/scripts`)).json();
-  const id = () => crypto.randomUUID();
-  const work = await send<Work>('/api/works', {
-    requestId: id(),
-    name,
-    aspectRatio: '9:16',
-    styleType: 'anime',
-    styleDescription: '',
-  });
-  await send(`/api/works/${work.id}/scripts`, { requestId: id(), name: '', text });
-  const { model, scripts } = await read(work.id);
-  const episodes = scripts[0]?.episodes ?? [];
-  await send(`/api/works/${work.id}/breakdowns`, {
-    requestId: id(),
-    fingerprint: model.fingerprint,
-    scriptEpisodeIds: episodes.map((episode) => episode.id),
-  });
-  await expect
-    .poll(async () => {
-      const { scripts: all } = await read(work.id);
-      return all[0]?.episodes.every((episode) => episode.breakdowns.length > 0);
-    }, SLOW)
-    .toBe(true);
-  const url = `/works/${work.id}/script?episode=${episodes[order - 1]?.id}`;
-  await page.goto(url);
-  await expect(heading(page)).toBeVisible();
-  return { work, url, episodes };
-}
 
 test('导入示例剧本，拆开，处理问题，确认一，接着做设定', async ({ page }) => {
   await signIn(page);
@@ -148,7 +96,7 @@ test('手工建的作品没有剧本，后面的步骤不锁；可以从空的�
   // 读不出来的文件说清原因，内容还能换。
   const choose = (name: string, buffer: Buffer) =>
     dialog.getByLabel('剧本文件').setInputFiles({ name, mimeType: '', buffer });
-  await choose('坏的.docx', Buffer.from('不是文档'));
+  await choose('坏的.docx', Buffer.from('PK，但不是文档'));
   await dialog.getByRole('button', { name: '导入', exact: true }).click();
   await expect(dialog.getByRole('alert')).toBeVisible();
   await choose('鱼摊.docx', makeDocx(FISH));
@@ -193,6 +141,8 @@ test('有必须处理的问题时不能确认，说明差什么；处理完就�
   );
   // 选别的角色：打开那个镜头的表单，焦点在这一句的“谁说的”上。
   await issue.getByRole('button', { name: '选别的角色' }).click();
+  await expect(page.getByRole('menuitem', { name: '阿梅' })).toBeVisible();
+  await page.getByRole('menuitem', { name: '打开这个镜头改写…' }).click();
   const form = page.getByRole('form', { name: /^改写镜头/ });
   await expect(form.getByRole('combobox', { name: '谁说的' })).toBeFocused();
   await page.keyboard.press('Escape');
@@ -430,7 +380,8 @@ test('两个页面同时改：后存的不会盖掉先存的，可以在最新�
   await issues(other).getByRole('button', { name: '是，记成别名' }).click();
   const alert = other.getByRole('alert');
   await expect(alert).toContainText('这份拆分稿刚在别处改过');
-  await expect(alert).toContainText('没有保存');
+  await expect(alert).toContainText('没有存上');
+  await expect(alert.getByRole('listitem')).toHaveText(['“小栀”是“阿栀”的别名']);
   // 已经显示别处改好的内容。
   await expect(heading(other)).toContainText(`${before - 1} 个镜头`);
   await expect(issues(other)).toContainText('“小栀”是不是阿栀？');
@@ -447,25 +398,19 @@ test('两个页面同时改：后存的不会盖掉先存的，可以在最新�
   await card(page, 1).click();
   await page.getByRole('button', { name: '和下一个合并' }).click();
   await expect(page.getByRole('heading', { name: '已经确认，镜头建好了' })).toBeVisible();
+  await expect(page.getByRole('alert')).toContainText('镜头 1和下一个合并');
 });
 
 test('没收到保存的回答时说清楚，再存一次不会做两遍；确认也一样', async ({ page }) => {
   await openScript(page, '没有回答');
   const before = await count(page);
+  // 存好了、只是没收到回答：页面自己查清楚，不用人管。
   await loseNextResponse(page, '**/api/breakdowns/*', 'PATCH');
   await card(page, 1).click();
   await page.getByRole('button', { name: '和下一个合并' }).click();
-  await expect(page.getByRole('alert')).toContainText('修改还没有保存');
-  // 还没存好就离开，先问。
-  await page.getByRole('link', { name: '作品', exact: true }).click();
-  await page
-    .getByRole('alertdialog')
-    .getByRole('button', { name: /留|取消/ })
-    .click();
-  await page.getByRole('button', { name: '再保存一次' }).click();
   await saved(page);
-  await expect(heading(page)).toContainText(`${before - 1} 个镜头`);
   await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(heading(page)).toContainText(`${before - 1} 个镜头`);
 
   await loseNextResponse(page, '**/api/breakdowns/*/confirm', 'POST');
   await confirmButton(page).click();

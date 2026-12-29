@@ -16,7 +16,6 @@ import { useEnterScript } from '../shell/place.tsx';
 import { Button } from '../ui/Button.tsx';
 import { EmptyState } from '../ui/EmptyState.tsx';
 import { Menu, MenuHeading, MenuLink } from '../ui/Menu.tsx';
-import { useConfirmLeave } from '../unsaved.tsx';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { usePolling } from '../usePolling.ts';
@@ -130,7 +129,6 @@ function EpisodeView({
 }: EpisodeProps & { loaded: ScriptEpisode; url: string }) {
   const { latest: episode, refresh: refreshEpisode, problem } = useLatest(loaded, url);
   const [params, setParams] = useSearchParams();
-  const confirmLeave = useConfirmLeave();
   const refresh = useCallback(async () => {
     await Promise.all([refreshEpisode(), onListChanged()]);
   }, [refreshEpisode, onListChanged]);
@@ -143,10 +141,8 @@ function EpisodeView({
   const [opened, setOpened] = useState(first?.id);
   if (first && !opened) setOpened(first.id);
   const draftId = [wanted, opened, first?.id].find((id) => breakdowns.some((one) => one.id === id));
-  const showDraft = async (id: string) => {
-    if (!(await confirmLeave())) return;
-    setParams({ episode: episode.id, draft: id });
-  };
+  // 打开页面时还没有拆分稿，就是在这里看着它拆好的。
+  const [startedEmpty] = useState(first === undefined);
   const header = (
     <SourceHeader
       episode={episode}
@@ -164,10 +160,12 @@ function EpisodeView({
         id={draftId}
         episode={episode}
         budget={scripts.budget}
+        confirmedElsewhere={confirmedElsewhere(scripts, episode)}
+        justSplit={startedEmpty}
         sourceHeader={header}
         trouble={trouble}
         onEpisodeChanged={refresh}
-        onShowDraft={(id) => void showDraft(id)}
+        onShowDraft={(id) => setParams({ episode: episode.id, draft: id })}
       />
     );
   }
@@ -177,6 +175,22 @@ function EpisodeView({
       <SplitState episode={episode} onChanged={refresh} />
     </SourceOnly>
   );
+}
+
+/**
+ * 这部作品的另一份剧本里，已经确认过的同一集。标题一样就是同一集；有一边没有标题时，看是第几集。
+ * 每集一个文件分开导入的，都是第 1 集，靠标题分开。
+ */
+function confirmedElsewhere({ scripts }: WorkScripts, { id, order, title }: ScriptEpisode): string {
+  const same = scripts
+    .flatMap((script) => script.episodes)
+    .find(
+      (one) =>
+        one.id !== id &&
+        one.breakdowns.some((draft) => draft.episodeId !== null) &&
+        (one.title && title ? one.title === title : one.order === order),
+    );
+  return same ? `第 ${same.order} 集${same.title && `“${same.title}”`}` : '';
 }
 
 /** 还没有拆分稿：左边先看原文，中间写现在能做什么。 */

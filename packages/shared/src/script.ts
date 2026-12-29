@@ -220,9 +220,8 @@ function speechStarts(text: string, { colons }: ParagraphShape): number[] {
 /** 可能在说话的范围：引号里面，和后面不是引号的那个冒号之后。都没有时返回空的。 */
 function speechRegions(text: string, shape: ParagraphShape): Span[] {
   const starts = speechStarts(text, shape);
-  const [first = 0] = starts;
-  // “陆沉指着“归鸟”的招牌：”冒号前面引号里的一个词是动作的一部分；一整句的（“走吧。”他说：）不是。
-  const quotes = shape.quotes.filter((quote) => quote.end >= first || isSentence(text, quote));
+  // 冒号前面引号里的词也算：“走吧”，陆沉说：“车在外面。”分不出是台词还是“归鸟”的招牌，宁可多问。
+  const { quotes } = shape;
   const free = starts.find((start) => quoteAfter(text, shape, start) === null);
   if (free !== undefined) {
     const before = quotes.filter((quote) => quote.end < free);
@@ -257,7 +256,9 @@ export function unspokenSpans(
   const possible = speechRegions(text, shape);
   const [from = 0] = speechStarts(text, shape);
   const regions =
-    isOutside || possible.length === 0 ? [{ start: from, end: text.length }] : possible;
+    isOutside || possible.length === 0
+      ? [...shape.quotes.filter((quote) => quote.end < from), { start: from, end: text.length }]
+      : possible;
   const left = regions.flatMap((region) => {
     const gaps: Span[] = [];
     let { start } = region;

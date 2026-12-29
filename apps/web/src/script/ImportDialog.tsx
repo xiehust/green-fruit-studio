@@ -4,6 +4,7 @@ import {
   type AspectRatio,
   SAMPLE_SCRIPT,
   SCRIPT_FILE_MAX_BYTES,
+  SCRIPT_MAX_LENGTH,
   type Script,
   STYLE_TYPE_LABELS,
   STYLE_TYPES,
@@ -20,7 +21,7 @@ import {
   Sparkles,
   Upload,
 } from 'lucide-react';
-import { type DragEvent, type FormEvent, useEffect, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { ApiFailure, api } from '../api.ts';
 import { Problem } from '../Problems.tsx';
@@ -159,13 +160,21 @@ function Choose({
       : null
     : content;
   useEffect(() => onDirty(pasting && text.trim() !== ''), [onDirty, pasting, text]);
+  const isDragging = useFileDrop((dropped) => {
+    if (!busy) void chooseFile(dropped);
+  });
+
+  /** 先看看读不读得了，不等建好作品才发现。读不了的不留着，免得导入的还是上一个。 */
+  async function chooseFile(next: File) {
+    const wrong = await findFileProblem(next);
+    if (!wrong) return choose({ kind: 'file', file: next });
+    setPasting(false);
+    setContent(null);
+    setProblem(wrong);
+  }
 
   function choose(next: Content) {
     setProblem('');
-    if (next.kind === 'file' && next.file.size > SCRIPT_FILE_MAX_BYTES) {
-      setProblem(`文件太大，最多 ${SCRIPT_FILE_MAX_BYTES / 1024 / 1024} MB`);
-      return;
-    }
     requests.current.script = crypto.randomUUID();
     setPasting(false);
     setContent(next);
@@ -175,6 +184,10 @@ function Choose({
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!chosen) return;
+    if (chosen.kind === 'text' && chosen.text.length > SCRIPT_MAX_LENGTH) {
+      setProblem(`剧本太长，一次最多 ${SCRIPT_MAX_LENGTH / 10_000} 万字，请分几次导入`);
+      return;
+    }
     setBusy(true);
     setProblem('');
     let target = workId ?? created;
@@ -218,11 +231,11 @@ function Choose({
             setText(next);
           }}
           rows={10}
-          autoFocus
+          data-first-focus
           placeholder={'1-1　旧站台　夜　外\n陆沉：这么晚，还有车吗？'}
         />
       ) : (
-        <DropZone content={content} onChoose={choose} />
+        <DropZone content={content} over={isDragging} onChoose={(next) => void chooseFile(next)} />
       )}
       <div className="import-ways">
         {pasting ? (
@@ -285,6 +298,63 @@ function Choose({
   );
 }
 
+/** 界面上就能看出读不了的原因。里面的内容仍然由服务器检查。 */
+async function findFileProblem(file: File): Promise<string> {
+  if (!ACCEPT.split(',').some((one) => file.name.toLowerCase().endsWith(one))) {
+    return `读不了“${file.name}”。请用 .docx、.txt 或 .md，或者把文字复制出来，直接粘贴`;
+  }
+  if (file.size === 0) return `“${file.name}”是空的，请换一个文件`;
+  if (file.size > SCRIPT_FILE_MAX_BYTES) {
+    return `“${file.name}”太大，最多 ${SCRIPT_FILE_MAX_BYTES / 1024 / 1024} MB`;
+  }
+  if (!/\.docx$/i.test(file.name)) return '';
+  // docx 是 zip，开头是固定的。
+  const start = await file.slice(0, 2).text();
+  return start === 'PK'
+    ? ''
+    : `“${file.name}”不是能读的 Word 文件，请另存为 .docx 再试，或者直接粘贴`;
+}
+
+/** 打开着的时候，文件放在窗口的哪里都算，不会放歪了就离开页面去打开它。返回是不是正拖着文件。 */
+function useFileDrop(onFile: (file: File) => void) {
+  const [over, setOver] = useState(false);
+  const receive = useRef(onFile);
+  receive.current = onFile;
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const hasFiles = (event: DragEvent) => event.dataTransfer?.types.includes('Files') ?? false;
+    window.addEventListener(
+      'dragover',
+      (event) => {
+        if (!hasFiles(event)) return;
+        event.preventDefault();
+        setOver(true);
+      },
+      { signal },
+    );
+    window.addEventListener(
+      'dragleave',
+      // 离开窗口时没有下一个元素。
+      (event) => event.relatedTarget === null && setOver(false),
+      { signal },
+    );
+    window.addEventListener(
+      'drop',
+      (event) => {
+        if (!hasFiles(event)) return;
+        event.preventDefault();
+        setOver(false);
+        const [file] = event.dataTransfer?.files ?? [];
+        if (file) receive.current(file);
+      },
+      { signal },
+    );
+    return () => controller.abort();
+  }, []);
+  return over;
+}
+
 function send(workId: string, content: Content, requestId: string): Promise<Script> {
   const url = `/api/works/${workId}/scripts`;
   if (content.kind === 'text') {
@@ -297,35 +367,22 @@ function send(workId: string, content: Content, requestId: string): Promise<Scri
 
 function DropZone({
   content,
+  over,
   onChoose,
 }: {
   content: Content | null;
-  onChoose: (content: Content) => void;
+  /** 正拖着文件。整个窗口都能放，这里只是标出来。 */
+  over: boolean;
+  onChoose: (file: File) => void;
 }) {
-  const [over, setOver] = useState(false);
   const input = useRef<HTMLInputElement>(null);
-  function onDrop(event: DragEvent) {
-    event.preventDefault();
-    setOver(false);
-    const [file] = event.dataTransfer.files;
-    if (file) onChoose({ kind: 'file', file });
-  }
   const name = content && (content.kind === 'file' ? content.file.name : `示例：${content.name}`);
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: 只接收拖进来的文件，键盘用里面的按钮
-    <div
-      className={classes('import-drop', over && 'over', content !== null && 'chosen')}
-      onDragOver={(event) => {
-        event.preventDefault();
-        setOver(true);
-      }}
-      onDragLeave={() => setOver(false)}
-      onDrop={onDrop}
-    >
+    <div className={classes('import-drop', over && 'over', content !== null && 'chosen')}>
       <FileText size={26} strokeWidth={1.6} aria-hidden />
       {name ? <strong className="import-name">{name}</strong> : <strong>把剧本拖到这里</strong>}
       <span className="muted">.docx、.txt 或 .md，最多 10 MB</span>
-      <Button size="small" onClick={() => input.current?.click()}>
+      <Button size="small" data-first-focus onClick={() => input.current?.click()}>
         {content ? '换一个文件' : '选择文件'}
       </Button>
       <input
@@ -339,7 +396,7 @@ function DropZone({
           const [file] = target.files ?? [];
           // 选同一个文件也要能再选一次。
           target.value = '';
-          if (file) onChoose({ kind: 'file', file });
+          if (file) onChoose(file);
         }}
       />
     </div>
@@ -356,6 +413,8 @@ function Imported({
   script: Script;
   onDone: () => void;
 }) {
+  // 已经导入了，再拖进来的不收，但也不离开页面。
+  useFileDrop(() => {});
   const navigate = useNavigate();
   const [scripts, setScripts] = useState<WorkScripts | null>(null);
   const [problem, setProblem] = useState('');

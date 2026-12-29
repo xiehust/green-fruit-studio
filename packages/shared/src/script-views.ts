@@ -99,6 +99,8 @@ export interface ScriptEpisode extends ScriptEpisodeSummary {
 
 export interface BreakdownVersion {
   version: number;
+  /** 没收到回答时，靠它查清楚那一次到底存了没有，不管后面又改过几次。 */
+  saveId: string;
   label: string;
   at: string;
   by: string;

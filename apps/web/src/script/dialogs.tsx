@@ -1,6 +1,7 @@
 import {
   type BreakdownContent,
   type BreakdownOperation,
+  DRAFT_PROPS_MAX,
   type DraftCharacter,
   EPISODE_TITLE_MAX_LENGTH,
   type KnownSettings,
@@ -16,12 +17,16 @@ import {
   shotsOf,
 } from '@green-fruit/shared';
 import { X } from 'lucide-react';
-import { type FormEvent, type ReactNode, useRef, useState } from 'react';
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { Problem } from '../Problems.tsx';
 import { Button } from '../ui/Button.tsx';
+import { useConfirm } from '../ui/Dialog.tsx';
 import { TextField } from '../ui/Field.tsx';
 import { Modal } from '../ui/Modal.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { Select } from '../ui/Select.tsx';
+import { useUnsaved } from '../unsaved.tsx';
+import { temporaryName } from './lost.ts';
 import { splitPlaces } from './splits.ts';
 
 /** 打开着的对话框，以及它说的是哪一个。 */
@@ -38,11 +43,31 @@ interface Props {
   content: BreakdownContent;
   source: ScriptSource;
   known: KnownSettings;
-  onRun: (operations: BreakdownOperation[]) => boolean;
+  /** 做不了时返回原因，对话框留着，填的内容还在。 */
+  onRun: (operations: BreakdownOperation[]) => string | null;
+  /** 前面有没存上的修改时，再存一次。它的提示被对话框挡住了，所以这里也要能点。 */
+  onResend: (() => Promise<void>) | null;
   onClose: () => void;
+  /** 有没有填了还没存的内容。 */
+  onDirty: (dirty: boolean) => void;
 }
 
-export function ScriptDialog({ dialog, ...props }: Props & { dialog: OpenDialog | null }) {
+const DISCARD = {
+  title: '不改了？',
+  body: '填写的内容还没有保存，关掉就没有了。',
+  confirm: '不要了',
+  cancel: '接着填',
+  danger: true,
+};
+
+export function ScriptDialog({
+  dialog,
+  onClose,
+  ...props
+}: Omit<Props, 'onDirty'> & { dialog: OpenDialog | null }) {
+  const ask = useConfirm();
+  const [dirty, setDirty] = useState(false);
+  useUnsaved(dirty);
   const titles: Record<OpenDialog['kind'], string> = {
     title: '这一集的标题',
     split: '从哪里拆开？',
@@ -55,11 +80,15 @@ export function ScriptDialog({ dialog, ...props }: Props & { dialog: OpenDialog 
   return (
     <Modal
       open={dialog !== null}
-      onClose={props.onClose}
+      onClose={() => {
+        // 误按 Esc 或者点到外面时，先问一句。
+        if (!dirty) onClose();
+        else void ask(DISCARD).then((confirmed) => confirmed && onClose());
+      }}
       title={dialog ? titles[dialog.kind] : ''}
       wide={dialog?.kind === 'split' || dialog?.kind === 'line'}
     >
-      {dialog && <Body dialog={dialog} {...props} />}
+      {dialog && <Body dialog={dialog} {...props} onClose={onClose} onDirty={setDirty} />}
     </Modal>
   );
 }
@@ -83,32 +112,67 @@ function Body({ dialog, ...props }: Props & { dialog: OpenDialog }) {
   }
 }
 
-/** 填完一起算一步。做不了时原因由页面显示，对话框也关掉，免得挡住。 */
+/** 做一步，做成了才关掉对话框。 */
+function useAttempt({ onRun, onClose }: Pick<Props, 'onRun' | 'onClose'>) {
+  const [problem, setProblem] = useState('');
+  const attempt = (operations: BreakdownOperation[]) => {
+    const failure = operations.length > 0 ? onRun(operations) : null;
+    setProblem(failure ?? '');
+    if (!failure) onClose();
+  };
+  return { problem, setProblem, attempt };
+}
+
+/** 没有做成的原因。前面的修改没存上时，可以在这里再存一次。 */
+function Failure({ problem, onResend }: { problem: string } & Pick<Props, 'onResend'>) {
+  return (
+    <>
+      <Problem text={problem} />
+      {problem && onResend && (
+        <Button size="small" onClick={() => void onResend()}>
+          再保存一次
+        </Button>
+      )}
+    </>
+  );
+}
+
+/** 填完一起算一步。 */
 function DialogForm({
   submit,
   disabled = false,
   operations,
+  check,
   onRun,
+  onResend,
   onClose,
+  onDirty,
   children,
-}: {
+}: Pick<Props, 'onRun' | 'onResend' | 'onClose' | 'onDirty'> & {
   submit: string;
   disabled?: boolean;
-  operations: () => BreakdownOperation[];
-  onRun: Props['onRun'];
-  onClose: () => void;
+  operations: BreakdownOperation[];
+  /** 填得不对的原因。 */
+  check?: () => string;
   children: ReactNode;
 }) {
+  const { problem, setProblem, attempt } = useAttempt({ onRun, onClose });
+  const dirty = operations.length > 0;
+  useEffect(() => {
+    onDirty(dirty);
+    return () => onDirty(false);
+  }, [dirty, onDirty]);
   return (
     <form
       onSubmit={(event: FormEvent) => {
         event.preventDefault();
-        const wanted = operations();
-        if (wanted.length > 0) onRun(wanted);
-        onClose();
+        const wrong = check?.();
+        if (wrong) setProblem(wrong);
+        else attempt(operations);
       }}
     >
       {children}
+      <Failure problem={problem} onResend={onResend} />
       <div className="dialog-actions">
         <Button onClick={onClose}>取消</Button>
         <Button type="submit" variant="primary" disabled={disabled}>
@@ -119,14 +183,13 @@ function DialogForm({
   );
 }
 
-function TitleForm({ content, onRun, onClose }: Props) {
+function TitleForm({ content, ...props }: Props) {
   const [title, setTitle] = useState(content.title);
   return (
     <DialogForm
       submit="改好了"
-      onRun={onRun}
-      onClose={onClose}
-      operations={() =>
+      {...props}
+      operations={
         title.trim() === content.title ? [] : [{ type: 'edit_title', title: title.trim() }]
       }
     >
@@ -141,7 +204,15 @@ function TitleForm({ content, onRun, onClose }: Props) {
   );
 }
 
-function SplitForm({ content, source, shotId, onRun, onClose }: Props & { shotId: string }) {
+function SplitForm({
+  content,
+  source,
+  shotId,
+  onRun,
+  onResend,
+  onClose,
+}: Props & { shotId: string }) {
+  const { problem, attempt } = useAttempt({ onRun, onClose });
   const shots = shotsOf(content);
   const shot = shots.find((one) => one.id === shotId);
   if (!shot) return null;
@@ -172,10 +243,7 @@ function SplitForm({ content, source, shotId, onRun, onClose }: Props & { shotId
             <li key={`${paragraph}:${at}`}>
               <button
                 type="button"
-                onClick={() => {
-                  onRun([{ type: 'split_shot', shotId, paragraph, at }]);
-                  onClose();
-                }}
+                onClick={() => attempt([{ type: 'split_shot', shotId, paragraph, at }])}
               >
                 {speaker && <span className="muted">{speaker}：……</span>}
                 {text}
@@ -184,11 +252,12 @@ function SplitForm({ content, source, shotId, onRun, onClose }: Props & { shotId
           );
         })}
       </ul>
+      <Failure problem={problem} onResend={onResend} />
     </div>
   );
 }
 
-function SceneForm({ content, known, sceneId, onRun, onClose }: Props & { sceneId: string }) {
+function SceneForm({ content, known, sceneId, ...props }: Props & { sceneId: string }) {
   const scene = content.scenes.find((one) => one.id === sceneId);
   const [location, setLocation] = useState(scene?.location ?? '');
   const [time, setTime] = useState(scene?.time ?? '');
@@ -205,11 +274,8 @@ function SceneForm({ content, known, sceneId, onRun, onClose }: Props & { sceneI
   return (
     <DialogForm
       submit="改好了"
-      onRun={onRun}
-      onClose={onClose}
-      operations={() =>
-        Object.keys(changes).length > 0 ? [{ type: 'edit_scene', sceneId, changes }] : []
-      }
+      {...props}
+      operations={Object.keys(changes).length > 0 ? [{ type: 'edit_scene', sceneId, changes }] : []}
     >
       <TextField
         label="地点"
@@ -253,9 +319,9 @@ function CharacterForm({
   content,
   known,
   characterId,
-  onRun,
-  onClose,
+  ...props
 }: Props & { characterId: string | null }) {
+  const { problem, attempt } = useAttempt(props);
   const character = content.characters.find((one) => one.id === characterId);
   const [name, setName] = useState(character?.name ?? '');
   const [alias, setAlias] = useState('');
@@ -265,27 +331,31 @@ function CharacterForm({
   const looks = match?.looks.filter((look) => !look.disabled) ?? [];
   const others = content.characters.filter((one) => one.id !== characterId);
 
-  const operations = (): BreakdownOperation[] => {
-    if (!character) return [{ type: 'add_character', name: name.trim() }];
-    if (mergeInto) return [{ type: 'merge_characters', from: character.id, into: mergeInto }];
-    return [
-      ...(name.trim() !== character.name
-        ? [{ type: 'rename_character' as const, characterId: character.id, name: name.trim() }]
-        : []),
-      ...(alias.trim()
-        ? [{ type: 'add_alias' as const, characterId: character.id, alias: alias.trim() }]
-        : []),
-      ...((lookId || null) !== character.lookId
-        ? [{ type: 'choose_look' as const, characterId: character.id, lookId: lookId || null }]
-        : []),
-    ];
-  };
+  const edits: BreakdownOperation[] = character
+    ? [
+        ...(name.trim() !== character.name
+          ? [{ type: 'rename_character' as const, characterId: character.id, name: name.trim() }]
+          : []),
+        ...(alias.trim()
+          ? [{ type: 'add_alias' as const, characterId: character.id, alias: alias.trim() }]
+          : []),
+        ...((lookId || null) !== character.lookId
+          ? [{ type: 'choose_look' as const, characterId: character.id, lookId: lookId || null }]
+          : []),
+      ]
+    : name.trim()
+      ? [{ type: 'add_character', name: name.trim() }]
+      : [];
+  /** 合并之后这个角色就没有了，别的都不用填。 */
+  const isMerging = character !== undefined && mergeInto !== '';
+  const operations: BreakdownOperation[] = isMerging
+    ? [{ type: 'merge_characters', from: character.id, into: mergeInto }]
+    : edits;
   return (
     <DialogForm
       submit={character ? '改好了' : '加上'}
-      disabled={name.trim() === ''}
-      onRun={onRun}
-      onClose={onClose}
+      disabled={!isMerging && name.trim() === ''}
+      {...props}
       operations={operations}
     >
       <TextField
@@ -294,15 +364,16 @@ function CharacterForm({
         onChange={setName}
         maxLength={SETTING_NAME_MAX_LENGTH}
         required
+        disabled={isMerging}
         hint={character && '各个镜头的动作里写到的称呼会一起改'}
       />
-      {character && (
+      {character && !isMerging && (
         <Aliases
           character={character}
-          onSeparate={(one) => {
-            onRun([{ type: 'separate_alias', characterId: character.id, alias: one }]);
-            onClose();
-          }}
+          // 填了一半的一起存下，不会丢。
+          onSeparate={(one) =>
+            attempt([...edits, { type: 'separate_alias', characterId: character.id, alias: one }])
+          }
         />
       )}
       {character && (
@@ -311,10 +382,11 @@ function CharacterForm({
           value={alias}
           onChange={setAlias}
           maxLength={SETTING_NAME_MAX_LENGTH}
+          disabled={isMerging}
           hint="原文里对同一个人的别的叫法"
         />
       )}
-      {looks.length > 1 && (
+      {looks.length > 1 && !isMerging && (
         <Select
           label="穿哪一套"
           value={lookId}
@@ -334,7 +406,10 @@ function CharacterForm({
             ...others.map((one) => ({ value: one.id, label: `就是${one.name}` })),
           ]}
           onChange={setMergeInto}
-          hint={mergeInto && `“${character.name}”会记成别名，台词和出场都归过去`}
+          hint={
+            isMerging &&
+            `“${character.name}”会记成别名，台词和出场都归过去。${edits.length > 0 ? '上面改的不会保存，要改就先存好，再来合并' : ''}`
+          }
         />
       )}
       {character && (
@@ -342,15 +417,13 @@ function CharacterForm({
           <Button
             variant="danger"
             size="small"
-            onClick={() => {
-              onRun([{ type: 'remove_character', characterId: character.id }]);
-              onClose();
-            }}
+            onClick={() => attempt([{ type: 'remove_character', characterId: character.id }])}
           >
             删除这个角色
           </Button>
         </div>
       )}
+      <Failure problem={problem} onResend={props.onResend} />
     </DialogForm>
   );
 }
@@ -383,7 +456,7 @@ function Aliases({
   );
 }
 
-function LocationsForm({ content, onRun, onClose }: Props) {
+function LocationsForm({ content, ...props }: Props) {
   const locations = locationsOf(content);
   const [names, setNames] = useState<Record<string, string>>(() =>
     Object.fromEntries(locations.map((name) => [name, name])),
@@ -393,9 +466,8 @@ function LocationsForm({ content, onRun, onClose }: Props) {
     <DialogForm
       submit="改好了"
       disabled={renamed.some((from) => (names[from] ?? '').trim() === '')}
-      onRun={onRun}
-      onClose={onClose}
-      operations={() =>
+      {...props}
+      operations={
         // 先换成不会重名的临时名字，两个地点互换名称时才不会合到一起。
         renamed.length < 2
           ? renamed.map((from) => rename(from, names[from]))
@@ -419,16 +491,15 @@ function LocationsForm({ content, onRun, onClose }: Props) {
     </DialogForm>
   );
 }
-const temporaryName = (index: number) => `\u{e000}${index}`;
 const rename = (from: string, to = ''): BreakdownOperation => ({
   type: 'rename_location',
   from,
   to: to.trim(),
 });
 
-function PropsForm({ content, onRun, onClose }: Props) {
+function PropsForm({ content, ...props }: Props) {
   const [text, setText] = useState(content.props.join('、'));
-  const props = [
+  const names = [
     ...new Set(
       text
         .split(/[、，,；;\n]/)
@@ -439,10 +510,17 @@ function PropsForm({ content, onRun, onClose }: Props) {
   return (
     <DialogForm
       submit="改好了"
-      onRun={onRun}
-      onClose={onClose}
-      operations={() =>
-        props.join('、') === content.props.join('、') ? [] : [{ type: 'edit_props', props }]
+      {...props}
+      check={() => {
+        const long = names.find((one) => one.length > SETTING_NAME_MAX_LENGTH);
+        if (long) {
+          return `“${long.slice(0, 12)}……”有 ${long.length} 个字，每个最多 ${SETTING_NAME_MAX_LENGTH} 个字`;
+        }
+        const extra = names.length - DRAFT_PROPS_MAX;
+        return extra > 0 ? `最多写 ${DRAFT_PROPS_MAX} 个，现在多了 ${extra} 个` : '';
+      }}
+      operations={
+        names.join('、') === content.props.join('、') ? [] : [{ type: 'edit_props', props: names }]
       }
     >
       <TextField
@@ -461,8 +539,7 @@ function LineForm({
   source,
   paragraph,
   shotId,
-  onRun,
-  onClose,
+  ...props
 }: Props & { paragraph: number; shotId: string }) {
   const text = source.paragraphs[paragraph - 1] ?? '';
   const [range, setRange] = useState({ start: 0, end: 0 });
@@ -480,11 +557,12 @@ function LineForm({
     <DialogForm
       submit="这是台词"
       disabled={words === ''}
-      onRun={onRun}
-      onClose={onClose}
-      operations={() => [
-        { type: 'add_line', shotId, paragraph, ...range, characterId: characterId || null },
-      ]}
+      {...props}
+      operations={
+        words === ''
+          ? []
+          : [{ type: 'add_line', shotId, paragraph, ...range, characterId: characterId || null }]
+      }
     >
       <div className="field">
         <label htmlFor="line-text">在原文里选中说出来的那几个字，不带引号</label>

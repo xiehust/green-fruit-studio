@@ -88,7 +88,8 @@ export function scriptRoutes(
       const file = await readUploadedScript(request.body, fileName, { signal })
         .catch((error) => {
           if (error instanceof TooBusyError) {
-            throw new ApiError(503, 'busy', '现在同时导入的太多，请过一会儿再试');
+            // 用 429，不用 503：确定没有导入，页面也要能显示这句话。
+            throw new ApiError(429, 'busy', '现在同时导入的太多，请过一会儿再试');
           }
           if (!(error instanceof ScriptFileError)) throw error;
           throw new ApiError(400, 'unreadable_file', error.message);

@@ -387,6 +387,43 @@ test('加成台词时，冒号前面的动作留着，也不留下多余的分�
   }
 });
 
+test('从镜头里拿出来、标成不要、拆开之后，动作里不再写着那一段；放回去又有了；主人改写过的不动', () => {
+  const source = readSource(['1-1 站台 夜 外', '雨越下越大。', '林晚：走吧。', '灯灭了。']);
+  const { content } = readAnswer(source, '', {
+    characters: [{ name: '林晚', aliases: [] }],
+    scenes: [
+      {
+        location: '站台',
+        shots: [
+          {
+            paragraphs: [2, 3, 4],
+            action: '雨越下越大。灯灭了。',
+            lines: [{ paragraph: 3, quote: null, speaker: '林晚' }],
+          },
+        ],
+      },
+    ],
+    withoutShot: [{ paragraph: 1, why: 'heading' }],
+  });
+  const shotId = shotsOf(content)[0]?.id ?? '';
+  const actions = (...operations: BreakdownOperation[]) =>
+    shotsOf(applyOperations(source, content, operations)).map((shot) => shot.action);
+  const out: BreakdownOperation = { type: 'unplace_paragraph', paragraph: 2, shotId };
+  expect(actions(out)).toEqual(['灯灭了。']);
+  expect(actions({ type: 'skip_paragraphs', paragraphs: [2, 4], skipped: true })).toEqual([
+    '林晚说话',
+  ]);
+  expect(actions(out, { type: 'place_paragraphs', paragraphs: [2], shotId })).toEqual([
+    '灯灭了。雨越下越大。',
+  ]);
+  expect(actions({ type: 'split_shot', shotId, paragraph: 4, at: 0 })).toEqual([
+    '雨越下越大。',
+    '灯灭了。',
+  ]);
+  const rewritten = { action: '大雨，灯灭了' };
+  expect(actions({ type: 'edit_shot', shotId, changes: rewritten }, out)).toEqual(['大雨，灯灭了']);
+});
+
 test('漏了一场的第一段时，单独做的镜头放在后一场的开头，标题不标准也一样', () => {
   for (const heading of ['1-2 走廊 夜 内', '第二场 走廊']) {
     const source = readSource(['1-1 站台 夜 外', '雨。', heading, '风。', '雪。']);

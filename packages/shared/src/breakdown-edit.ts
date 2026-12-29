@@ -169,7 +169,7 @@ function apply(source: ScriptSource, content: BreakdownContent, operation: Break
       if (!shot.paragraphs.includes(operation.paragraph)) {
         throw new OperationError('这个镜头里没有这一段');
       }
-      unplace(shot, operation.paragraph);
+      unplace(source, content, shot, operation.paragraph);
       return;
     }
     case 'skip_paragraphs': {
@@ -178,7 +178,7 @@ function apply(source: ScriptSource, content: BreakdownContent, operation: Break
       content.skipped = operation.skipped ? union(rest, operation.paragraphs) : rest;
       if (!operation.skipped) return;
       for (const shot of shotsOf(content)) {
-        for (const paragraph of operation.paragraphs) unplace(shot, paragraph);
+        for (const paragraph of operation.paragraphs) unplace(source, content, shot, paragraph);
       }
       return;
     }
@@ -205,12 +205,7 @@ function apply(source: ScriptSource, content: BreakdownContent, operation: Break
         characterId: characterId ?? like.characterId,
       });
       // 这一段原来当作叙述写进了动作，现在有一部分是台词，不再写在动作里。
-      if (before !== '' && shot.action.includes(before)) {
-        const rest = shot.action.replace(before, () => narrationOf(source, content, paragraph));
-        // 去掉之后，不留下用来隔开的分号。
-        shot.action =
-          rest.replace(/^[；;]+|[；;]+(?=[；;]|$)/g, '') || speakingAction(content, shot);
-      }
+      rewriteNarration(content, shot, before, narrationOf(source, content, paragraph));
       return;
     }
     case 'edit_line':
@@ -224,7 +219,7 @@ function apply(source: ScriptSource, content: BreakdownContent, operation: Break
       shot.lines.splice(shot.lines.indexOf(line), 1);
       // 这一段的内容都搬走了，就不再算在原来的镜头里。
       const isLeft = shot.lines.some((one) => one.paragraph === line.paragraph);
-      if (!isLeft && isAllSpeech) unplace(shot, line.paragraph);
+      if (!isLeft && isAllSpeech) unplace(source, content, shot, line.paragraph);
       target.paragraphs = union(target.paragraphs, [line.paragraph]);
       target.lines.push(line);
       target.lines.sort(comparePlaces);
@@ -677,9 +672,31 @@ export function addLine(content: BreakdownContent, shot: DraftShot, line: Omit<D
   shot.lines.sort(comparePlaces);
 }
 
-function unplace(shot: DraftShot, paragraph: number) {
+/** 从镜头里拿出一段。动作里照抄的那段叙述也拿走，不然原文说没有镜头，镜头里却还写着它。 */
+function unplace(
+  source: ScriptSource,
+  content: BreakdownContent,
+  shot: DraftShot,
+  paragraph: number,
+) {
+  if (!shot.paragraphs.includes(paragraph)) return;
+  const narration = narrationOf(source, content, paragraph);
   shot.paragraphs = shot.paragraphs.filter((one) => one !== paragraph);
   shot.lines = shot.lines.filter((line) => line.paragraph !== paragraph);
+  rewriteNarration(content, shot, narration, '');
+}
+
+/** 把动作里照抄原文的一段换掉。主人或者模型改写过的，认不出来，就不动。 */
+function rewriteNarration(
+  content: BreakdownContent,
+  shot: DraftShot,
+  before: string,
+  after: string,
+) {
+  if (before === '' || !shot.action.includes(before)) return;
+  const rest = shot.action.replace(before, () => after);
+  // 去掉之后，不留下用来隔开的分号。
+  shot.action = rest.replace(/^[；;]+|[；;]+(?=[；;]|$)/g, '') || speakingAction(content, shot);
 }
 
 function addMentioned(source: ScriptSource, content: BreakdownContent, shot: DraftShot) {
@@ -753,6 +770,11 @@ function splitShot(
   addMentioned(source, content, next);
   if (next.cast.length === 0) next.cast = before;
   next.action = narration || speakingAction(content, next) || shot.action;
+  // 后一个镜头写了的，前一个不再写一遍。
+  for (const number of next.paragraphs) {
+    const moved = narrationOf(source, content, number, number === paragraph ? at : 0);
+    rewriteNarration(content, shot, moved, '');
+  }
   shot.durationMs = suggestDurationMs(source, shot);
   next.durationMs = suggestDurationMs(source, next);
 }

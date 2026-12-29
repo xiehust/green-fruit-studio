@@ -44,6 +44,7 @@ export function ConfirmBar({
   editor,
   issues,
   budget,
+  confirmedElsewhere,
   isEditing,
   onShowIssue,
   onShowEditing,
@@ -52,6 +53,7 @@ export function ConfirmBar({
   editor: BreakdownEditor;
   issues: readonly BreakdownIssue[];
   budget: Budget;
+  confirmedElsewhere: string;
   /** 还有镜头正在改写，没有点“改好了”。 */
   isEditing: boolean;
   onShowIssue: (issue: BreakdownIssue) => void;
@@ -99,6 +101,14 @@ export function ConfirmBar({
       confirm: '再加一集',
     });
 
+  /** 改了剧本再导入的，主人很可能以为会替换原来的。 */
+  const askSame = () =>
+    ask({
+      title: '再加一集？',
+      body: `之前导入的剧本里，${confirmedElsewhere}已经确认过，建成了一集。再确认会多出一集，不会替换，也不会改动原来的。`,
+      confirm: '再加一集',
+    });
+
   async function confirm() {
     if (isEditing) {
       setProblem('还有一个镜头正在改写，请先点“改好了”或者“取消”');
@@ -108,9 +118,10 @@ export function ConfirmBar({
     setBusy(true);
     setProblem('');
     const draft = await editor.settle();
-    if (!draft) setProblem('有修改还没有保存，请先处理上面的提示');
-    else if (!draft.otherEpisodeId) await send(draft, false);
-    else if (await askAgain()) await send(draft, true);
+    if (!draft) setProblem('有修改没有保存，请先处理上面的提示');
+    else if (draft.otherEpisodeId) {
+      if (await askAgain()) await send(draft, true);
+    } else if (!confirmedElsewhere || (await askSame())) await send(draft, false);
     setBusy(false);
   }
 
@@ -166,7 +177,7 @@ export function ConfirmBar({
           variant="primary"
           icon={ArrowRight}
           className="icon-end"
-          disabled={busy || editor.reverting}
+          disabled={busy}
           onClick={() => void confirm()}
         >
           确认，去做设定

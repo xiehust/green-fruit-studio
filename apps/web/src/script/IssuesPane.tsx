@@ -1,4 +1,5 @@
 import {
+  type BreakdownContent,
   type BreakdownIssue,
   type BreakdownOperation,
   type IssueCode,
@@ -22,6 +23,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Badge } from '../ui/Badge.tsx';
 import { Button } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
+import { Menu, MenuItem } from '../ui/Menu.tsx';
 import { reveal, type Selection } from './selection.ts';
 
 /** 每种问题的图标，以及很多个收在一起时的说法。 */
@@ -67,17 +69,24 @@ const FOLD_OVER = 3;
 
 export interface IssueHandlers {
   onSelect: (issue: BreakdownIssue) => void;
-  onRun: (operations: BreakdownOperation[]) => boolean;
-  onEdit: (target: Extract<IssueOption, { edit: unknown }>['edit']) => void;
+  onRun: (operations: BreakdownOperation[]) => void;
+  /** 太多时分几次保存。 */
+  onDismiss: (batches: BreakdownOperation[][]) => void;
+  onEdit: (target: EditTarget) => void;
+  characters: BreakdownContent['characters'];
 }
+type EditTarget = Extract<IssueOption, { edit: unknown }>['edit'];
 
 /** 要主人看的问题：必须处理的在前，其余的不处理也能继续。 */
 export function IssuesPane({
   issues,
+  simulated,
   selection,
   handlers,
 }: {
   issues: readonly BreakdownIssue[];
+  /** 是模拟的模型拆的。 */
+  simulated: boolean;
   selection: Selection;
   handlers: IssueHandlers;
 }) {
@@ -102,7 +111,9 @@ export function IssuesPane({
       {issues.length === 0 && (
         <p className="script-all-good">
           <CircleCheck size={16} aria-hidden />
-          没有要处理的，可以确认了。
+          {simulated
+            ? '没有发现要处理的。这一份只按格式拆，不理解剧情，请自己从头看一遍再确认。'
+            : '没有发现要处理的。程序不理解剧情，请自己看一遍再确认。'}
         </p>
       )}
       {blocking.length > 0 && (
@@ -179,7 +190,7 @@ function FoldedGroup({
           {isOpen ? '收起' : '逐个看'}
         </Button>
         {all && (
-          <Button size="small" variant="quiet" onClick={() => all.batches.every(handlers.onRun)}>
+          <Button size="small" variant="quiet" onClick={() => handlers.onDismiss(all.batches)}>
             全部：{all.label}
           </Button>
         )}
@@ -250,18 +261,35 @@ function Issue({
       </button>
       <p className="script-issue-detail">{issue.detail}</p>
       <div className="script-issue-options">
-        {issue.options.map((option, index) => (
-          <Button
-            key={option.label}
-            size="small"
-            // 几种办法都可能对时，不突出第一个。
-            variant={index === 0 && !issue.undecided ? undefined : 'quiet'}
-            onClick={() => choose(option)}
-          >
-            {option.label}
-            {'edit' in option && '…'}
-          </Button>
-        ))}
+        {issue.options.map((option, index) =>
+          'edit' in option && option.edit.kind === 'line' && handlers.characters.length > 0 ? (
+            <PickSpeaker
+              key={option.label}
+              label={option.label}
+              handlers={handlers}
+              onPick={(characterId) =>
+                choose({
+                  label: option.label,
+                  operations: [
+                    { type: 'edit_line', lineId: option.edit.id, changes: { characterId } },
+                  ],
+                })
+              }
+              onOpen={() => choose(option)}
+            />
+          ) : (
+            <Button
+              key={option.label}
+              size="small"
+              // 几种办法都可能对时，不突出第一个。
+              variant={index === 0 && !issue.undecided ? undefined : 'quiet'}
+              onClick={() => choose(option)}
+            >
+              {option.label}
+              {'edit' in option && '…'}
+            </Button>
+          ),
+        )}
         {issue.items && issue.items.length > 0 && (
           <Button
             size="small"
@@ -281,6 +309,37 @@ function Issue({
         </ul>
       )}
     </li>
+  );
+}
+
+/** 不知道是谁说的：角色都列在菜单里，点一下就好，几十句也不用一句句打开表单。 */
+function PickSpeaker({
+  label,
+  handlers,
+  onPick,
+  onOpen,
+}: {
+  label: string;
+  handlers: IssueHandlers;
+  onPick: (characterId: string) => void;
+  onOpen: () => void;
+}) {
+  return (
+    <Menu
+      align="end"
+      trigger={
+        <button type="button" className="button quiet small">
+          {label}…
+        </button>
+      }
+    >
+      {handlers.characters.map(({ id, name }) => (
+        <MenuItem key={id} onSelect={() => onPick(id)}>
+          {name}
+        </MenuItem>
+      ))}
+      <MenuItem onSelect={onOpen}>打开这个镜头改写…</MenuItem>
+    </Menu>
   );
 }
 

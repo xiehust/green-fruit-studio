@@ -1,6 +1,7 @@
 import {
   type BreakdownContent,
   type BreakdownIssue,
+  type BreakdownOperation,
   type DraftScene,
   type DraftShot,
   groupSegments,
@@ -21,6 +22,7 @@ import { type ShotActions, ShotCard } from './ShotCard.tsx';
 import { ShotForm } from './ShotForm.tsx';
 import { reveal, type Selection } from './selection.ts';
 import type { BreakdownEditor } from './useBreakdown.ts';
+import type { Rewriting } from './useRewriting.ts';
 
 const totalOf = (shots: readonly DraftShot[]) =>
   shots.reduce((sum, shot) => sum + shot.durationMs, 0);
@@ -72,9 +74,8 @@ export function ShotsPane({
   issues,
   selection,
   limits,
-  editing,
+  rewriting,
   onSelect,
-  onEdit,
   onSplit,
   onEditScene,
 }: {
@@ -84,10 +85,8 @@ export function ShotsPane({
   issues: readonly BreakdownIssue[];
   selection: Selection;
   limits: SegmentLimits;
-  /** 正在改写的镜头，以及打开时要移到哪句台词。 */
-  editing: { shotId: string; lineId: string | undefined } | null;
+  rewriting: Rewriting;
   onSelect: (shotId: string) => void;
-  onEdit: (shotId: string | null, lineId?: string) => void;
   onSplit: (shotId: string) => void;
   onEditScene: (sceneId: string) => void;
 }) {
@@ -101,8 +100,8 @@ export function ShotsPane({
   const focusNext = useRef<string | null>(null);
 
   // 卡片用的操作始终是同一个对象，里面再读最新的内容。
-  const now = useRef({ content, shots, editor, source, onSelect, onEdit, onSplit });
-  now.current = { content, shots, editor, source, onSelect, onEdit, onSplit };
+  const now = useRef({ content, shots, rewriting, source, onSelect, onSplit });
+  now.current = { content, shots, rewriting, source, onSelect, onSplit };
   const [actions] = useState<ShotActions>(() => {
     const sceneOf = (shotId: string) =>
       now.current.content.scenes.find((scene) => scene.shots.some((shot) => shot.id === shotId));
@@ -123,22 +122,24 @@ export function ShotsPane({
         sceneId = next.id;
         after = step === 1 ? null : (next.shots.at(-1)?.id ?? null);
       }
-      focusNext.current = shotId;
-      now.current.editor.run([{ type: 'move_shot', shotId, sceneId, after }]);
+      void now.current.rewriting.act([{ type: 'move_shot', shotId, sceneId, after }], () => {
+        focusNext.current = shotId;
+      });
     };
     return {
       select: (shotId) => now.current.onSelect(shotId),
-      run: (operations) => now.current.editor.run(operations),
-      edit: (shotId, lineId) => now.current.onEdit(shotId, lineId),
+      run: (operations) => void now.current.rewriting.act(operations),
+      edit: (shotId, lineId) => void now.current.rewriting.open(shotId, lineId),
       split: (shotId) => now.current.onSplit(shotId),
       remove: (shotId) => {
         const all = now.current.shots;
         const index = all.findIndex((shot) => shot.id === shotId);
         const next = all[index + 1] ?? all[index - 1];
-        if (!now.current.editor.run([{ type: 'remove_shot', shotId }])) return;
-        // 焦点移到相邻的镜头，不会掉回页面开头。
-        focusNext.current = next?.id ?? null;
-        if (next) now.current.onSelect(next.id);
+        void now.current.rewriting.act([{ type: 'remove_shot', shotId }], () => {
+          // 焦点移到相邻的镜头，不会掉回页面开头。
+          focusNext.current = next?.id ?? null;
+          if (next) now.current.onSelect(next.id);
+        });
       },
       moveBy,
       suggest: (shotId) => {
@@ -175,7 +176,22 @@ export function ShotsPane({
     const others = scene.shots.filter((shot) => shot.id !== shotId);
     const at = others.findIndex((shot) => shot.id === drop.shotId);
     const after = others[drop.edge === 'after' ? at : at - 1]?.id ?? null;
-    editor.run([{ type: 'move_shot', shotId, sceneId: scene.id, after }]);
+    void rewriting.act([{ type: 'move_shot', shotId, sceneId: scene.id, after }]);
+  }
+
+  /** 加好之后马上改写它，所以别的镜头写了一半时先问。 */
+  async function addShot(sceneId: string) {
+    if (!(await rewriting.leave())) return;
+    const { content: latest, onSelect: select } = now.current;
+    const scene = latest.scenes.find((one) => one.id === sceneId);
+    const after = scene?.shots.at(-1)?.id ?? null;
+    // 编号由内容里的 nextId 依次分配，所以提前知道新镜头的编号。
+    const id = `shot${latest.nextId}`;
+    await rewriting.act([{ type: 'add_shot', sceneId, after, paragraphs: [] }], () => {
+      focusNext.current = id;
+      select(id);
+      void rewriting.open(id);
+    });
   }
 
   const { shotId: selectedId, from } = selection;
@@ -253,13 +269,10 @@ export function ShotsPane({
             scene={scene}
             index={sceneIndex}
             scenes={content.scenes}
-            editor={editor}
+            readOnly={readOnly}
+            run={(operations) => void rewriting.act(operations)}
             onEdit={() => onEditScene(scene.id)}
-            onAdded={(id) => {
-              focusNext.current = id;
-              onSelect(id);
-              onEdit(id);
-            }}
+            onAddShot={() => void addShot(scene.id)}
           />
           <ol className="script-shots">
             {scene.shots.map((shot, index) => {
@@ -284,16 +297,18 @@ export function ShotsPane({
                   dropEdge={drop?.shotId === shot.id ? drop.edge : null}
                   actions={actions}
                   editor={
-                    editing?.shotId === shot.id ? (
+                    rewriting.opened?.shotId === shot.id ? (
                       <ShotForm
                         shot={shot}
                         content={content}
                         source={source}
-                        lineId={editing.lineId}
-                        onRun={editor.run}
+                        lineId={rewriting.opened.lineId}
+                        draft={rewriting.edits}
+                        onDraft={rewriting.onDraft}
+                        onRun={editor.tryRun}
                         onClose={() => {
                           focusNext.current = shot.id;
-                          onEdit(null);
+                          rewriting.close();
                           root.current
                             ?.querySelector<HTMLElement>(`[data-focus="${shot.id}"]`)
                             ?.focus();
@@ -316,28 +331,23 @@ function SceneHeader({
   scene,
   index,
   scenes,
-  editor,
+  readOnly,
+  run,
   onEdit,
-  onAdded,
+  onAddShot,
 }: {
   scene: DraftScene;
   index: number;
   scenes: readonly DraftScene[];
-  editor: BreakdownEditor;
+  readOnly: boolean;
+  run: (operations: BreakdownOperation[]) => void;
   onEdit: () => void;
-  onAdded: (shotId: string) => void;
+  onAddShot: () => void;
 }) {
-  const { readOnly, run } = editor;
   const name = `第 ${index + 1} 场`;
   const facts = [scene.time, scene.setting && SCENE_SETTING_LABELS[scene.setting]].filter(Boolean);
   const before = scenes[index - 1];
   const after = scenes[index + 1];
-  /** 编号由内容里的 nextId 依次分配，所以提前知道新镜头的编号。 */
-  const addShot = () => {
-    const id = `shot${editor.content.nextId}`;
-    const last = scene.shots.at(-1)?.id ?? null;
-    if (run([{ type: 'add_shot', sceneId: scene.id, after: last, paragraphs: [] }])) onAdded(id);
-  };
   return (
     <header className="script-scene-header">
       <span className="script-place" aria-hidden="true">
@@ -355,7 +365,7 @@ function SceneHeader({
       </div>
       {!readOnly && (
         <>
-          <Button size="small" variant="quiet" icon={Plus} onClick={addShot}>
+          <Button size="small" variant="quiet" icon={Plus} onClick={onAddShot}>
             加镜头
           </Button>
           <Menu

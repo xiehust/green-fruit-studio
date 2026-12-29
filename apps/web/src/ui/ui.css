@@ -491,6 +491,11 @@ textarea.input {
   outline: none;
 }
 
+/* 对话框里的下拉列表也画在页面最外层，要盖在对话框上面，不然看不见也点不到。 */
+body:has(.modal) .layer {
+  z-index: 32;
+}
+
 .popup {
   color: var(--text);
   background: var(--bg-card);
