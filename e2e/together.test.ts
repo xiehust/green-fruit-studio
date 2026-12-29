@@ -26,8 +26,12 @@ test('在画布上补齐、改台词，展开的制作过程跟着变；到分�
   await expect(steps(page)).toContainText('还没有配音');
 
   // 补齐：先做配音，再做视频。制作过程一直开着，不用刷新。
-  for (const done of [/播放：你来了。/, '播放候选 1']) {
-    await page.getByRole('button', { name: /^补齐整集/ }).click();
+  for (const [action, done] of [
+    [/^补齐整集/, /播放：你来了。/],
+    [/^配音好了，接着生成视频/, '播放候选 1'],
+  ] as const) {
+    // 右边的“下一步”和下面那一排都有，做的是同一件事。
+    await page.getByRole('button', { name: action }).last().click();
     const dialog = page.getByRole('dialog', { name: '补齐整集' });
     await dialog.locator('.batch-total').getByRole('button').click();
     await expect(dialog.getByRole('status')).toContainText('任务');
