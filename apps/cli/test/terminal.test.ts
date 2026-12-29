@@ -29,7 +29,7 @@ test('在终端里设账号：输错了会再问；输入时不显示密码', as
     ['setup'],
     [
       ['用户名（', 'Bad Name\n'],
-      ['用户名（', 'river\n'],
+      ['用户名（', 'xiaohe\n'],
       ['密码（', 'short\n'],
       ['再输入一次', 'short\n'],
       ['密码（', `${PASSWORD}\n`],
@@ -41,7 +41,7 @@ test('在终端里设账号：输错了会再问；输入时不显示密码', as
   expect(code, output).toBe(0);
   expect(output).toContain('密码至少 15 个字符');
   expect(output).toContain('两次输入的密码不一致');
-  expect(output).toContain('账号 river 建好了');
+  expect(output).toContain('账号 xiaohe 建好了');
   expect(output).not.toContain(PASSWORD);
 });
 
