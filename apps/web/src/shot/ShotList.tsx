@@ -468,6 +468,7 @@ function Item({
       <span className="side-text">
         <span className="side-row">
           <span className="side-name">
+            <span className="visually-hidden">镜头 </span>
             {shot.number}
             {shot.size && ` · ${SHOT_SIZE_LABELS[shot.size]}`}
           </span>

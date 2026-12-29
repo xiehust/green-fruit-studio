@@ -26,7 +26,7 @@ export function Lines() {
   const speaker = nextSpeaker(form) ?? characters[0]?.id;
   return (
     <section id="speech" tabIndex={-1} className="lines" aria-label="配音">
-      <h3>台词</h3>
+      <h2>台词</h2>
       {lines.map((line, index) => (
         <LineCard
           key={line.id}

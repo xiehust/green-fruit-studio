@@ -57,12 +57,16 @@ export function firstStage(choices: readonly Choice[], selectedId: string | null
 }
 
 /** 又生成好了几个：有空位就放上去，没有就只在上面一排里，不换掉正在看的。 */
-export function withNew(stage: Stage, ids: readonly string[]): Stage {
+export function withNew(
+  stage: Stage,
+  ids: readonly string[],
+  /** 之前就有的，包括主人拿下去的。不写就只看台上的。 */
+  before: readonly string[] = VIEWS.flatMap((view) => stage[view]),
+): Stage {
+  const isNew = (id: string) => !before.includes(id);
   const add = (view: View) => {
     const kept = stage[view].filter((id) => ids.includes(id));
-    const isKnown = (id: string) => VIEWS.some((one) => stage[one].includes(id));
-    const added = ids.filter((id) => !isKnown(id)).slice(0, CAPACITY[view] - kept.length);
-    return [...kept, ...added];
+    return [...kept, ...ids.filter(isNew).slice(0, CAPACITY[view] - kept.length)];
   };
   return { side: add('side'), single: add('single'), overlay: add('overlay') };
 }

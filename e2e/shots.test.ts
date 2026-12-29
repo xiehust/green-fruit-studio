@@ -7,6 +7,7 @@ import {
   createLook,
   createWork,
   loseNextResponse,
+  openEpisode,
   openReadyShot,
   openStep,
   openTab,
@@ -69,7 +70,7 @@ test('从定稿到镜头：写画面和台词，说明还缺配音，看到拼�
   await expect(page.getByText('地点“旧站台”还没有定稿')).toBeVisible();
   await openTab(page, '画面和台词');
 
-  await choose(page.getByLabel('景别'), '近景');
+  await page.getByRole('radio', { name: '近景', exact: true }).check();
   await choose(page.getByLabel('运镜'), '推近');
   await page.getByLabel('动作').fill('阿栀微抬伞沿');
   await choose(page.getByRole('button', { name: '添加出场角色' }), '阿栀 · 校服');
@@ -173,13 +174,14 @@ test('双人对白：台词轮换说话人，站位自动展开，列出换掉�
   await expect(replaced).toContainText('镜头 1 的动作：夜里小雨撑伞走进小雨里');
   await expect(replaced.locator('mark')).toHaveText(['小雨', '小雨']);
 
-  await page.getByRole('link', { name: '← 第 1 集 · 重逢' }).click();
+  await openEpisode(page);
   await addShot(page);
   await expect(page.getByRole('heading', { name: '镜头 2' })).toBeVisible();
-  await page.getByRole('link', { name: '上一个：镜头 1' }).click();
+  const list = page.getByRole('navigation', { name: '这一集的镜头' });
+  await list.getByRole('link', { name: /^镜头 1 / }).click();
   await openTab(page, '画面和台词');
   await expect(page.getByLabel('动作')).toHaveValue('夜里小雨撑伞走进小雨里');
-  await page.getByRole('link', { name: '下一个：镜头 2' }).click();
+  await list.getByRole('link', { name: /^镜头 2 / }).click();
   await expect(page.getByRole('heading', { name: '镜头 2' })).toBeVisible();
   await expect(page.getByLabel('动作')).toHaveValue('');
 });
@@ -190,7 +192,7 @@ test('调整镜头顺序和删除后，编号不变；没写完的内容还在',
   for (const number of [1, 2, 3]) {
     await addShot(page);
     await expect(page.getByRole('heading', { name: `镜头 ${number}` })).toBeVisible();
-    await page.getByRole('link', { name: '← 第 1 集 · 重逢' }).click();
+    await openEpisode(page);
   }
   const numbers = () => page.getByRole('link', { name: /^镜头 \d$/ }).allTextContents();
   const draft = page.locator('form').filter({ hasText: '新建一场' }).getByLabel('时间和光线');
@@ -249,7 +251,7 @@ test('新建镜头没收到回答，再点一次不会多建', async ({ page }) 
   await expect(page.getByRole('alert')).toContainText('不确定有没有建好');
   await addShot(page);
   await expect(page.getByRole('heading', { name: '镜头 1' })).toBeVisible();
-  await page.getByRole('link', { name: '← 第 1 集 · 重逢' }).click();
+  await openEpisode(page);
   await expect(page.getByRole('link', { name: /^镜头 \d$/ })).toHaveCount(1);
 });
 
@@ -282,7 +284,7 @@ test('打开一集时，进展和镜头表一起出现，按钮不会挪走；�
   page,
 }) => {
   await openReadyShot(page, { name: '不挪走' });
-  await page.getByRole('link', { name: '← 第 1 集 · 重逢' }).click();
+  await openEpisode(page);
   await expect(page.getByRole('region', { name: '这一集的进展' })).toBeVisible();
   const release = Promise.withResolvers<void>();
   const asked = Promise.withResolvers<void>();

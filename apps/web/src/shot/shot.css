@@ -98,6 +98,10 @@
   border-color: var(--accent);
 }
 
+.shot-row .chosen :is(.side-note, .tone-none) {
+  color: var(--text-2);
+}
+
 .shot-row .side-stage {
   min-width: 0;
 }
@@ -818,6 +822,17 @@
   padding: 0 8px;
 }
 
+.tab-panel .submit .button {
+  height: auto;
+  min-height: var(--control);
+  padding-block: 6px;
+  white-space: normal;
+}
+
+.tab-panel :is(.inspector-section, .panel, .lines, .line, .stack) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 /* 右边：景别 */
 .size-field {
   position: relative;
@@ -847,7 +862,7 @@
   outline-offset: 6px;
 }
 
-.lines > h3 {
+.lines > h2 {
   color: var(--text-2);
   font-weight: 500;
   font-size: var(--size-small);
@@ -1132,7 +1147,7 @@
 }
 
 @media (max-width: 1360px) {
-  .shot-list .side-header .button svg:not(:only-child) {
+  .shot-list .side-header .button:not(.icon-only) svg {
     display: none;
   }
 }

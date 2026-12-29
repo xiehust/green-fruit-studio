@@ -92,7 +92,7 @@ export function Compare({
   const [seen, setSeen] = useState(ids);
   if (seen.join() !== ids.join()) {
     setSeen(ids);
-    setStage(withNew(stage, ids));
+    setStage(withNew(stage, ids, seen));
   }
   // 只有一个时，叠在一起没有意义。
   const view = choices.view === 'overlay' && candidates.length < 2 ? 'side' : choices.view;

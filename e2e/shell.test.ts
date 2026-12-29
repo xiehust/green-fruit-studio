@@ -8,6 +8,7 @@ import {
   createLook,
   createWork,
   loseNextResponse,
+  openEpisode,
   openFromMenu,
   openReadyShot,
   openStep,
@@ -153,7 +154,7 @@ test('只用键盘走完确认框：先停在取消上，焦点不会跑到后�
   page,
 }) => {
   await openReadyShot(page, { name: '键盘确认' });
-  await openStep(page, '分镜');
+  await openEpisode(page);
   const remove = page.getByRole('button', { name: '删除镜头 1' });
   await remove.focus();
   await page.keyboard.press('Enter');
@@ -201,7 +202,7 @@ test('顶栏跟着变：定稿进度、选用了几个、预算；换到别的�
     '设定 还有 1 个没定稿',
   );
   await openStep(page, '分镜');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('第 1 集 · 重逢');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('镜头 1');
 
   await page.getByRole('link', { name: '作品', exact: true }).click();
   await expect(steps).toBeHidden();
@@ -254,7 +255,7 @@ test('保存遇到冲突，或者不确定有没有成功时，提示就在看�
 
 test('确认框开着时按后退，问题就取消，不会删掉另一页的东西', async ({ page }) => {
   await openReadyShot(page, { name: '后退时' });
-  await openStep(page, '分镜');
+  await openEpisode(page);
   await page.getByRole('link', { name: '← 后退时：集和镜头' }).click();
   await page.getByLabel('标题（可以不填）').fill('第二夜');
   await page.getByRole('button', { name: '新建' }).click();
@@ -288,8 +289,8 @@ test('确认框开着时按后退，问题就取消，不会删掉另一页的�
 
 test('换到另一部作品，读得慢或者读不到时，顶栏也不会显示、链接到上一部', async ({ page }) => {
   await openReadyShot(page, { name: '乙作品' });
-  const episode =
-    (await page.getByRole('link', { name: '← 第 1 集 · 重逢' }).getAttribute('href')) ?? '';
+  const list = page.getByRole('navigation', { name: '这一集的镜头' });
+  const episode = (await list.getByRole('link', { name: '1 个镜头' }).getAttribute('href')) ?? '';
   await openReadyShot(page, { name: '甲作品' });
   const topbar = page.getByRole('banner');
   await expect(topbar).toContainText('甲作品');
@@ -332,7 +333,7 @@ test('镜头很多时，左边的列表跟着走，换镜头时不会跳回顶�
   await addShots(page, 24);
   await page.reload();
   const list = page.getByRole('navigation', { name: '这一集的镜头' });
-  const item = (number: number) => list.getByRole('link', { name: new RegExp(`^${number} `) });
+  const item = (number: number) => list.getByRole('link', { name: new RegExp(`^镜头 ${number} `) });
   const scrollTop = () => list.evaluate((element) => element.scrollTop);
   await item(20).click();
   await expect(page.getByRole('heading', { name: '镜头 20' })).toBeVisible();
@@ -399,7 +400,7 @@ test('打开页面后，不用先点一下，按 PageDown 和空格就能滚动�
   await page.keyboard.press('PageUp');
   await expect.poll(top).toBeLessThan(middle);
 
-  await openStep(page, '分镜');
+  await openEpisode(page);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('第 1 集 · 重逢');
   await page.setViewportSize({ width: 1280, height: 420 });
   await page.keyboard.press('PageDown');
@@ -510,8 +511,8 @@ test('字体由自己的服务器提供，只下载用到的分片；弹出层�
     if (request.resourceType() === 'font') fonts.push(request.url());
   });
   await openReadyShot(page, { name: '字体' });
-  await page.getByLabel('景别').click();
-  await expect(page.getByRole('option', { name: '大远景' })).toBeVisible();
+  await page.getByLabel('运镜').click();
+  await expect(page.getByRole('option', { name: '推近' })).toBeVisible();
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: /^预算/ }).click();
   await expect(page.getByRole('dialog', { name: '预算' })).toBeVisible();
@@ -678,7 +679,7 @@ for (const color of THEMES) {
       test.slow();
       await openReadyShot(page, { name: `检查镜头${label}` });
       const shot = page.url();
-      await expect(page.getByText('还没有候选')).toBeVisible();
+      await expect(page.getByText('内容齐了，还没有生成过')).toBeVisible();
       await check(page, '镜头，还没有候选');
       await page.getByRole('button', { name: '加一句台词' }).click();
       await page.getByLabel('台词原文').fill('你来了。');
@@ -717,7 +718,7 @@ for (const color of THEMES) {
       await check(page, '预算', { popup: true });
 
       await page.goto(shot);
-      await page.getByRole('link', { name: /^← 第 1 集/ }).click();
+      await openEpisode(page);
       await expect(page.getByRole('link', { name: '有任务等你处理' })).toBeVisible();
       await page.getByText('修改标题').click();
       await page.getByText('修改地点和时间').click();

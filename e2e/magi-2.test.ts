@@ -128,7 +128,7 @@ test('配音只是提示音、还有一个没出结果时，花钱之前再问�
   await answer(page, '两份都可能扣费', '仍然花 2.50 元 生成');
   await expect(records(page)).toContainText('MAGI-2（实时）', SLOW);
   await setStep(action, 'finished');
-  await expect(page.getByRole('region', { name: '候选' })).toContainText('候选（2）', {
+  await expect(page.getByRole('region', { name: '候选' })).toContainText('2 个候选', {
     timeout: 45_000,
   });
 });

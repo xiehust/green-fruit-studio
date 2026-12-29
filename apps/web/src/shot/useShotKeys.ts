@@ -1,8 +1,12 @@
 import { useEffect, useRef } from 'react';
 
-/** 这些地方的按键有自己的用处：写字、下拉、滑块、单选。 */
-const OWN_KEYS =
-  'input, textarea, select, audio, video, [contenteditable="true"], [role=combobox], [role=listbox], [role=menu], [role=slider], [role=tablist], [role=application]';
+/** 滑块、单选之类：方向键有自己的用处，数字没有。 */
+const NOT_TYPED = '[type=range], [type=radio], [type=checkbox], [type=button], [type=submit]';
+/** 写字的地方，每个键都是字。 */
+const TYPED = `input:not(${NOT_TYPED}), textarea, select, audio, [contenteditable="true"], [role=combobox]`;
+const OWN_ARROWS = 'input, [role=slider], [role=tablist], [role=application]';
+/** 空格有自己的用处。进度条上没有，所以也用来播放。 */
+const OWN_SPACE = 'input:not([type=range]), [role=slider], [role=tab]';
 const LAYERS = '[role=dialog], [role=alertdialog], [role=menu], [role=listbox]';
 
 /**
@@ -32,18 +36,18 @@ export function useShotKeys(actions: {
       if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return;
       const target = event.target as Element;
       if (document.querySelector(LAYERS)) return;
-      // 进度条上的空格没有别的用处，也用来播放。
-      const isScrubbing = target.matches('input[type=range]') && event.key === ' ';
-      if (target.closest(OWN_KEYS) && !isScrubbing) return;
+      if (target.closest(TYPED)) return;
       const act = () => {
         const { toggle, step, choose } = latest.current;
         if (event.key === ' ') {
+          if (target.closest(OWN_SPACE)) return false;
           const button = target.closest('button, summary');
           if (button && button !== clicked) return false;
           if (!event.repeat) toggle();
           return true;
         }
         if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+          if (target.closest(OWN_ARROWS)) return false;
           step((event.key === 'ArrowLeft' ? -1 : 1) * (event.shiftKey ? 10 : 1));
           return true;
         }

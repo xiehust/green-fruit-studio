@@ -8,6 +8,7 @@ import {
   createLook,
   dropNextRequest,
   loseNextResponse,
+  openEpisode,
   openFromMenu,
   openReadyShot,
   openStep,
@@ -100,7 +101,7 @@ test('从建镜头到播放视频：定稿、写台词、配音、看报价、�
     .getByRole('button', { name: '生成 1 句配音，预计 0.01 元（模拟，没有花钱）' })
     .click();
   const audio = speechCard(page).locator('audio');
-  await expect(audio).toBeVisible(SLOW);
+  await expect(audio).toHaveCount(1, SLOW);
   await expect(audio).toHaveJSProperty('readyState', 4);
 
   await openTab(page, '生成');
@@ -116,7 +117,7 @@ test('从建镜头到播放视频：定稿、写台词、配音、看报价、�
   await expectPlays(page);
   await expect(records(page)).toContainText('一共花费 2.51 元（模拟，没有花钱）');
 
-  await page.getByRole('link', { name: '← 第 1 集 · 重逢' }).click();
+  await openEpisode(page);
   await expect(page.getByRole('row', { name: /镜头 1/ })).toContainText('2.51 元（模拟）');
 });
 
@@ -274,7 +275,7 @@ test('删除有生成记录的镜头后，记录和花费仍在作品的生成�
   await openReadyShot(page, { name: '删除镜头' });
   await submit(page);
   await expect(records(page).locator('.badge')).toHaveText('完成', SLOW);
-  await page.getByRole('link', { name: '← 第 1 集 · 重逢' }).click();
+  await openEpisode(page);
   await page.getByRole('button', { name: '删除镜头 1' }).click();
   await answer(page, '删除镜头 1？', '删除');
   await expect(page.getByText('还没有镜头')).toBeVisible();
@@ -330,6 +331,6 @@ test('配音通不过检查：听过后结束，花费照记，这句台词可�
   await openTab(page, '画面和台词');
   await choose(speechCard(page).getByLabel('模拟哪种情况'), '成功');
   await speak.click();
-  await expect(speechCard(page).locator('audio')).toBeVisible(SLOW);
+  await expect(speechCard(page).locator('audio')).toHaveCount(1, SLOW);
   await expect(records(page)).toContainText('一共花费 0.02 元');
 });

@@ -14,7 +14,7 @@ export function NextShot() {
   return (
     <div className={isDone ? 'next-shot done' : 'next-shot'}>
       {isDone && (
-        <p role="status">
+        <p aria-live="polite">
           <CircleCheck size={15} aria-hidden />
           用的是候选 {jobs.candidates.length - number}，随时可以换，别的候选都留着
           {!next && '。这一集的镜头都选好了'}

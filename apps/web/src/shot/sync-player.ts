@@ -204,7 +204,7 @@ export class SyncPlayer {
   /** 一个视频放到现在的时间。短的停在它的最后一帧。 */
   #place(video: Playable, time = this.#time) {
     const target = Math.min(time, endOf(video));
-    if (Math.abs(video.currentTime - target) > 0.001) video.currentTime = target;
+    if (Math.abs(video.currentTime - target) > 0.00001) video.currentTime = target;
   }
 
   #align(time: number) {

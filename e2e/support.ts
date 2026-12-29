@@ -96,6 +96,13 @@ export async function createItem(page: Page, link: string, name: string, descrip
   await expect(page.getByRole('heading', { level: 1 })).toContainText(name);
 }
 
+/** 从镜头回到它那一集的页面。 */
+export const openEpisode = (page: Page) =>
+  page
+    .getByRole('navigation', { name: '这一集的镜头' })
+    .getByRole('link', { name: /个镜头$/ })
+    .click();
+
 /** 镜头右边的标签。画面和台词还没保存时会先问，这里不处理。 */
 export async function openTab(page: Page, name: '画面和台词' | '生成' | '记录') {
   const tab = page.getByRole('tab', { name: new RegExp(`^${name}`) });
@@ -250,12 +257,31 @@ export async function openReadyShot(
     });
     return added as { id: string; number: number; segment: { id: string } };
   };
+  /** 直接用接口给一个镜头生成几个候选，等全部做好。 */
+  const addCandidates = async (
+    count: number,
+    target = shot as { id: string; segment: { id: string } },
+  ) => {
+    const read = async <T>(url: string) => (await (await page.request.get(url)).json()) as T;
+    for (let index = 0; index < count; index += 1) {
+      const preview = await read<{ offers: { fingerprint: string }[] }>(
+        `/api/segments/${target.segment.id}/preview`,
+      );
+      await create(`/api/segments/${target.segment.id}/videos`, {
+        fingerprint: preview.offers[0]?.fingerprint,
+      });
+    }
+    const made = async () =>
+      (await read<{ candidates: unknown[] }>(`/api/shots/${target.id}/jobs`)).candidates.length;
+    await expect.poll(made, { timeout: 60_000 }).toBeGreaterThanOrEqual(count);
+  };
   return {
     workId: work.id as string,
     episodeId: episode.id as string,
     sceneId: scene.id as string,
     shotId: shot.id as string,
     addShot,
+    addCandidates,
     send,
   };
 }
