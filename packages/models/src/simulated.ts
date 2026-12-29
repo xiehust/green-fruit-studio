@@ -52,8 +52,8 @@ export interface SimulatedOptions {
 }
 
 /**
- * 模拟的视频厂商：按官方文档的规则接收、排队、生成和返回，不联网，也不花钱。
- * 收到的请求记在 simulated_requests 里，和真的厂商一样，不受我们的进程重启影响。
+ * 模拟的视频供应商：按官方文档的规则接收、排队、生成和返回，不联网，也不花钱。
+ * 收到的请求记在 simulated_requests 里，和真的供应商一样，不受我们的进程重启影响。
  */
 export function createSimulatedVideoVendor({ db, media, stepMs }: SimulatedOptions): VideoVendor {
   const find = async (id: string) => {
@@ -111,13 +111,13 @@ export function createSimulatedVideoVendor({ db, media, stepMs }: SimulatedOptio
         .executeTakeFirstOrThrow();
       if (request.cancelled_at) return { status: 'cancelled' };
       if (request.scenario === 'query_errors' && queries <= 3) {
-        throw new Error('模拟厂商暂时没有回应（503）');
+        throw new Error('模拟供应商暂时没有回应（503）');
       }
       const queued = queueMs(request.scenario);
       if (request.age_ms < queued) return { status: 'queued' };
       if (request.age_ms < queued + stepMs) return { status: 'running' };
       if (request.scenario === 'failed') {
-        return { status: 'failed', reason: '模拟厂商生成失败（1000）' };
+        return { status: 'failed', reason: '模拟供应商生成失败（1000）' };
       }
       if (request.scenario === 'moderation') {
         return { status: 'failed', reason: '内容审核不通过：输出涉敏（1027）' };
@@ -159,7 +159,7 @@ export function createSimulatedVideoVendor({ db, media, stepMs }: SimulatedOptio
         throw new LinkExpiredError('链接已经过期（403）');
       }
       if (request.scenario === 'download_broken' && downloads <= BROKEN_DOWNLOADS) {
-        throw new Error('模拟厂商的下载地址连不上');
+        throw new Error('模拟供应商的下载地址连不上');
       }
       const slowMs = request.scenario === 'slow_download' ? stepMs : 0;
       // 断开时没有报错，也没有说总大小，只有检查内容才能发现。
@@ -168,7 +168,7 @@ export function createSimulatedVideoVendor({ db, media, stepMs }: SimulatedOptio
       const end = truncated ? Math.floor(size * 0.45) : size - 1;
       return {
         content: Readable.from(readFileSlowly(path, end, slowMs, remove, signal)),
-        // “通不过检查”：内容是完整的，只是厂商说的大小不对。
+        // “通不过检查”：内容是完整的，只是供应商说的大小不对。
         bytes: truncated ? null : request.scenario === 'check_fails' ? size + 1 : size,
       };
     },
@@ -186,14 +186,14 @@ export function createSimulatedSpeechVendor({ db, media, stepMs }: SimulatedOpti
       await receive(db, { id, kind: 'speech', scenario: scenario as Scenario, payload });
       if (scenario === 'submit_timeout') await neverAnswer(stepMs);
       await sleep(stepMs / 2);
-      if (scenario === 'failed') throw new RejectedError('模拟厂商合成失败（1000）');
+      if (scenario === 'failed') throw new RejectedError('模拟供应商合成失败（1000）');
       if (scenario === 'moderation') {
         throw new RejectedError('内容审核不通过：输入涉敏（1026）');
       }
       return {
         audio: await renderSpeech(text, voiceId, media),
         characters: SPEECH_MODEL.characters(text),
-        // “通不过检查”：内容是完整的，只是厂商说的时长不对。
+        // “通不过检查”：内容是完整的，只是供应商说的时长不对。
         durationMs: estimateSpeechMs(text) + (scenario === 'check_fails' ? 2000 : 0),
       };
     },
@@ -201,8 +201,8 @@ export function createSimulatedSpeechVendor({ db, media, stepMs }: SimulatedOpti
 }
 
 /**
- * 模拟厂商在这段时间里收到的视频请求，用来帮人找回没有记下编号的任务。
- * 和真的厂商一样，只有编号、时间和参数，没有提示词。
+ * 模拟供应商在这段时间里收到的视频请求，用来帮人找回没有记下编号的任务。
+ * 和真的供应商一样，只有编号、时间和参数，没有提示词。
  */
 export async function listSimulatedVideos(
   db: Kysely<Database>,
@@ -241,7 +241,7 @@ async function receive(
 /** 已经收到，但一直不回答，直到我们这边不再等。 */
 async function neverAnswer(stepMs: number): Promise<never> {
   await sleep(stepMs * 3);
-  throw new Error('等待厂商回答超时');
+  throw new Error('等待供应商回答超时');
 }
 
 /** 深色背景上放第一张参考图和“模拟画面”的字样，底部有进度块，声音就是送来的整段配音。 */

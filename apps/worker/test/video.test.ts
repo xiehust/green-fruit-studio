@@ -54,7 +54,7 @@ test('下载几次都不行时变成下载失败，费用照算；手动重试�
   expect(await spendingOf(shot.id)).toEqual({ reservedCents: 0, settledCents: 250 });
 });
 
-test('厂商还在排队时可以取消并释放预算；已经开始生成就不能取消', async () => {
+test('供应商还在排队时可以取消并释放预算；已经开始生成就不能取消', async () => {
   const { shot } = await context.me.newReadyShot();
   const waiting = await context.me.submitVideo(shot, 'long_queue');
   await expect
@@ -74,7 +74,9 @@ test('厂商还在排队时可以取消并释放预算；已经开始生成就�
     .toBe('running');
   await context.me.post(`/api/jobs/${started.id}/cancel`);
   const done = await wait(started, 'succeeded');
-  expect(done.events.map((event) => event.message).join()).toContain('没有取消：厂商已经开始生成');
+  expect(done.events.map((event) => event.message).join()).toContain(
+    '没有取消：供应商已经开始生成',
+  );
   expect(costOf(done)).toEqual({ costCents: 250, costState: 'settled' });
 });
 

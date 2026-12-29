@@ -15,7 +15,7 @@ const RECOVER_INTERVAL_MS = 5000;
 /** 比这更早的临时目录，都是进程被强行结束时留下的。 */
 const TEMPORARY_AGE_MS = 60 * 60 * 1000;
 
-/** 正在等厂商回答的提交有几个。停止时要等它们，也要告诉用户还在等什么。 */
+/** 正在等供应商回答的提交有几个。停止时要等它们，也要告诉用户还在等什么。 */
 export interface Waiting {
   count: number;
 }
@@ -61,7 +61,7 @@ export async function runWorker(
   }
 }
 
-/** 直到 signal 中断。返回前等手上的任务都告一段落，包括已经发给厂商、还没有回答的。 */
+/** 直到 signal 中断。返回前等手上的任务都告一段落，包括已经发给供应商、还没有回答的。 */
 async function processJobs(context: Context, tickMs: number, waiting: Waiting): Promise<void> {
   const { signal } = context;
   const running = new Map<string, Promise<void>>();
@@ -145,8 +145,8 @@ const isFor = (vendor: VendorIdentity, job: JobRow) =>
   vendor.model === job.model && vendor.simulated === job.simulated;
 
 /**
- * 任务是为别的模型提交的，例如接上真实模型之后，还有排队的模拟任务。不能发给现在的厂商：
- * 会真的花钱，却记成模拟。还没有提交的直接结束，已经提交的等接回原来的厂商。
+ * 任务是为别的模型提交的，例如接上真实模型之后，还有排队的模拟任务。不能发给现在的供应商：
+ * 会真的花钱，却记成模拟。还没有提交的直接结束，已经提交的等接回原来的供应商。
  */
 async function refuse({ db }: Context, job: JobRow, vendor: VendorIdentity) {
   const nameOf = ({ model, simulated }: VendorIdentity) => `${simulated ? '模拟 ' : ''}${model}`;

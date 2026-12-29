@@ -12,7 +12,7 @@ import {
 import { unsaved } from './context.ts';
 import { runWorker } from './worker.ts';
 
-/** 模拟厂商排队和生成各要多久。 */
+/** 模拟供应商排队和生成各要多久。 */
 const stepMs = Number(process.env.SIMULATED_STEP_MS || 3000);
 if (!(stepMs > 0)) throw new Error('SIMULATED_STEP_MS 必须是大于 0 的毫秒数');
 
@@ -36,7 +36,7 @@ function requestStop() {
   // 已经拿到结果、在等数据库的，也还算在 waiting 里。
   const asking = waiting.count - unsaved.size;
   const reasons = [
-    ...(asking > 0 ? [`还有 ${asking} 个请求在等厂商的结果，拿到后会自动退出`] : []),
+    ...(asking > 0 ? [`还有 ${asking} 个请求在等供应商的结果，拿到后会自动退出`] : []),
     ...(unsaved.size > 0
       ? [`有 ${unsaved.size} 个结果已经拿到，但数据库连不上，存好后会自动退出，请先恢复数据库`]
       : []),

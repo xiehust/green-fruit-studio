@@ -18,7 +18,7 @@ const records = (page: Page) => page.getByRole('region', { name: '这个镜头�
 const generate = (page: Page) => videoCard(page).getByRole('button', { name: /^生成视频/ });
 const scenario = (page: Page, label: string) =>
   videoCard(page).getByLabel('模拟哪种情况').selectOption(label);
-/** 等模拟厂商排队、生成和下载。 */
+/** 等模拟供应商排队、生成和下载。 */
 const SLOW = { timeout: 30_000 };
 
 /** 真的能播放：读到画面尺寸和时长，播放后时间会前进。 */
@@ -92,7 +92,7 @@ test('从建镜头到播放视频：定稿、写台词、配音、看报价、�
   const job = records(page).getByRole('article', { name: '视频' });
   await expect(job).toContainText('占用预算 2.50 元（模拟，没有花钱）');
   await expect(videoCard(page)).toContainText('占用 2.50 元，上限 10.00 元，还能用 7.49 元');
-  await expect(job).toContainText('厂商处理中');
+  await expect(job).toContainText('供应商处理中');
   await expect(job).toContainText('花费 2.50 元（模拟，没有花钱）', SLOW);
   await expect(job.locator('.badge')).toHaveText('完成', SLOW);
   await expectPlays(page);
@@ -107,7 +107,7 @@ test('刷新进度时，正在填写的内容还在；没保存的改动不能�
   await scenario(page, '排队很久');
   await generate(page).click();
   const job = records(page).getByRole('article', { name: '视频' });
-  await expect(job).toContainText('厂商已收到，正在排队');
+  await expect(job).toContainText('供应商已收到，正在排队');
   const action = page.getByLabel('动作');
   await action.fill('写到一半的动作');
   await expect(page.getByText('请先保存')).toBeVisible();
@@ -125,9 +125,9 @@ test('刷新进度时，正在填写的内容还在；没保存的改动不能�
   await expect(action).toHaveValue('写到一半的动作');
 });
 
-test('状态不明：说明情况，找到厂商编号接着查，最后播放', async ({ page }) => {
+test('状态不明：说明情况，找到供应商编号接着查，最后播放', async ({ page }) => {
   test.slow();
-  // 时长和别的用例不同，厂商的任务列表里就只有这一个对得上。
+  // 时长和别的用例不同，供应商的任务列表里就只有这一个对得上。
   await openReadyShot(page, { name: '状态不明', durationMs: 7000 });
   await scenario(page, '提交超时，但其实已经收到');
   await generate(page).click();
@@ -150,7 +150,7 @@ test('状态不明：说明情况，找到厂商编号接着查，最后播放',
   await page.goto(shotPage);
 
   await job.getByRole('button', { name: '填入这个编号' }).click();
-  await expect(job.getByLabel('厂商编号')).toHaveValue(/^sim-/);
+  await expect(job.getByLabel('供应商编号')).toHaveValue(/^sim-/);
   // 别的用例也在提交，还没有拿到编号时，系统不让填，提示过一会儿再点。
   await expect(async () => {
     await job.getByRole('button', { name: '按编号接着查' }).click({ timeout: 1000 });
@@ -160,7 +160,7 @@ test('状态不明：说明情况，找到厂商编号接着查，最后播放',
   await expect(videoCard(page)).not.toContainText('付两次钱');
   await expectPlays(page);
   await job.getByText('经过的步骤').click();
-  await expect(job).toContainText(/填写厂商编号 sim-.*接着查询（admin）/);
+  await expect(job).toContainText(/填写供应商编号 sim-.*接着查询（admin）/);
 });
 
 test('状态不明：确认没有提交，释放预算；先问清楚，不同意就不处理', async ({ page }) => {
@@ -237,7 +237,7 @@ test('视频通不过检查：看过后确认能用，照常完成；先问清�
   await generate(page).click();
   const job = records(page).getByRole('article', { name: '视频' });
   await expect(job.locator('.badge')).toHaveText('下载失败', SLOW);
-  await expect(job).toContainText('厂商说有');
+  await expect(job).toContainText('供应商说有');
   await expect(job).toContainText('请从头到尾看一遍');
   await expectPlays(page, '处理没有保存好的结果');
 

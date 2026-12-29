@@ -73,7 +73,7 @@ test.each([
   ['dev', 1],
   ['dev', 3],
 ] as const)(
-  'npm run %s 时按 %d 次 Ctrl+C：等到厂商的结果再退出，不会变成状态不明',
+  'npm run %s 时按 %d 次 Ctrl+C：等到供应商的结果再退出，不会变成状态不明',
   async (script, presses) => {
     const { shot } = await me.newReadyShot({ texts: ['好。'] });
     const services = await startServices(script, 10_000);
@@ -84,7 +84,7 @@ test.each([
         'another Vite',
       );
       const [job] = (await me.speak(shot.id)).jobs as [Job];
-      // 已经发给厂商，正在等回答。
+      // 已经发给供应商，正在等回答。
       await expect
         .poll(
           async () =>
@@ -97,7 +97,7 @@ test.each([
         await sleep(1100);
       }
       // 说明在等什么；再按时，说明怎样立刻退出、后果是什么。
-      expect(services.output()).toContain('还有 1 个请求在等厂商的结果');
+      expect(services.output()).toContain('还有 1 个请求在等供应商的结果');
       if (presses > 1) expect(services.output()).toMatch(/kill -9 \d+，这几个任务会变成“状态不明”/);
       await expect.poll(services.stopped, { timeout: 30_000 }).toBe(true);
       const done = await me.readJob(job.id);
@@ -123,7 +123,7 @@ test('拿到结果却连不上数据库时停止：说明在等数据库，恢�
     await expect.poll(services.output, { timeout: 15_000 }).toContain('还没有保存，1 秒后重试');
     services.pressCtrlC();
     await expect.poll(services.output).toContain('有 1 个结果已经拿到，但数据库连不上');
-    expect(services.output()).not.toContain('在等厂商的结果');
+    expect(services.output()).not.toContain('在等供应商的结果');
     await pool.query('drop trigger unavailable on received_results');
     await expect.poll(services.stopped, { timeout: 30_000 }).toBe(true);
     expect((await me.readJob(job.id)).costState).toBe('settled');

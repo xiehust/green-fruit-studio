@@ -11,7 +11,7 @@ import {
 import type { Context, JobRow } from './context.ts';
 
 /**
- * 准备要发给厂商的文件，并记下实际用了哪些、什么顺序。中断后再来时，已经准备好的直接用。
+ * 准备要发给供应商的文件，并记下实际用了哪些、什么顺序。中断后再来时，已经准备好的直接用。
  * 参考图按模型的要求转正和缩小，整段配音按时间排好；都另存为新文件，原文件不变。
  */
 export async function prepareMaterials(context: Context, job: JobRow): Promise<MaterialFile[]> {
