@@ -2,6 +2,7 @@ import {
   BATCH_CANDIDATES_MAX,
   type BatchBasis,
   type BatchChoice,
+  type BatchItem,
   type BatchOptions,
   type BatchQuote,
   type BatchScope,
@@ -10,7 +11,7 @@ import {
   type VideoMode,
   type VideoModelOption,
 } from '@green-fruit/shared';
-import { RotateCw, Sparkles, Wallet } from 'lucide-react';
+import { Info, RotateCw, Sparkles, Wallet } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { BudgetMissing } from '../BudgetSummary.tsx';
 import { useRealModelConfirm } from '../generate/useRealModelConfirm.ts';
@@ -297,6 +298,26 @@ function basisOf({ basis, items, blocked }: BatchQuote): Basis {
   );
 }
 
+/** 打开之后，要做的里面哪些改过画面和台词。价格没有变时按钮不会停住，所以在旁边提一句。 */
+function useEdited(basis: readonly BatchBasis[], chosen: readonly BatchItem[]): BatchBasis[] {
+  const [first, setFirst] = useState<Readonly<Record<string, string>>>({});
+  const added = basis.filter(({ segmentId }) => first[segmentId] === undefined);
+  if (added.length > 0) {
+    const entries = added.map((one) => [one.segmentId, one.contentFingerprint]);
+    setFirst({ ...first, ...Object.fromEntries(entries) });
+  }
+  const doing = new Set(chosen.map(({ segmentId }) => segmentId));
+  return basis.filter(({ segmentId, contentFingerprint }) => {
+    const before = first[segmentId];
+    return doing.has(segmentId) && before !== undefined && before !== contentFingerprint;
+  });
+}
+
+const describeEdited = (edited: readonly BatchBasis[]) =>
+  edited.length > 3
+    ? `${edited.slice(0, 3).map(labelOf).join('，')}等 ${edited.length} 段的`
+    : `${edited.map(labelOf).join('，')} 的`;
+
 function Footer({
   quote,
   options,
@@ -329,6 +350,7 @@ function Footer({
     .filter(Boolean)
     .join('，另有 ');
   const chosen = quote.items.filter(({ included }) => included);
+  const edited = useEdited(quote.basis, chosen);
   const offer: Offer = {
     // 没有要做的时，不算看过一个价格。
     text: isCurrent && fingerprint ? `${count}，${price}` : null,
@@ -368,7 +390,7 @@ function Footer({
 
   return (
     <footer className="batch-footer">
-      {budget.limitCents === null && <BudgetMissing workId={workId} />}
+      {budget.limitCents === null && <BudgetMissing workId={workId} onSaved={read} />}
       <Problem text={problem} />
       <UnconfirmedNotice unconfirmed={unconfirmed} busy={busy} />
       {failure && !blocked && (
@@ -382,6 +404,12 @@ function Footer({
         </Notice>
       )}
       <PriceHold offer={offer}>
+        {edited.length > 0 && (
+          <p role="status" className="batch-edited">
+            <Info size={15} aria-hidden />
+            {describeEdited(edited)}内容刚改过，会按改过的做。
+          </p>
+        )}
         <div className="batch-total">
           <div aria-live="polite">
             {[

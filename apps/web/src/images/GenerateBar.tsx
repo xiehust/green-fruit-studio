@@ -65,6 +65,7 @@ export function GenerateBar({
   onAutomatic,
   onCarry,
   onGenerate,
+  onBudget,
   children,
 }: {
   reference: Reference;
@@ -96,6 +97,8 @@ export function GenerateBar({
   onAutomatic: () => void;
   onCarry: (isWanted: boolean) => void;
   onGenerate: () => void;
+  /** 在这里设好了预算，要重新读取。 */
+  onBudget: () => unknown;
   /** 上一次为什么没有做成，紧跟着按钮，矮的屏幕上也看得到。 */
   children: ReactNode;
 }) {
@@ -208,7 +211,7 @@ export function GenerateBar({
         )}
       </div>
       {budget.limitCents === null ? (
-        <BudgetMissing workId={reference.work.id} />
+        <BudgetMissing workId={reference.work.id} onSaved={onBudget} />
       ) : (
         plan.obstacle && (
           <p className="warning-text" role="status">

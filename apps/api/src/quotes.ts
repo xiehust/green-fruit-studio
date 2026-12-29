@@ -84,6 +84,7 @@ export function assembleQuote(
   const { label: modelLabel, simulated } = videoModel;
   const usual = modeOf(videoModel, videoMode);
   const model = {
+    shots: shots.map(({ id, durationMs }) => ({ id, durationMs })),
     videoModel: videoModelId(videoModel),
     modelChoice: { ...modelChoice, usualMode: usual.mode },
     modelLabel,

@@ -15,6 +15,11 @@
   align-items: start;
 }
 
+/* 不能选的模型各写一句原因，占满一行，不挤在一栏里把下面往下推。 */
+.batch-choices > .plain-list {
+  grid-column: 1 / -1;
+}
+
 .batch-checks {
   display: grid;
   gap: 6px;
@@ -70,6 +75,13 @@
 .batch-footer {
   display: grid;
   gap: 10px;
+}
+
+.batch-edited {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  margin: 0;
 }
 
 .batch-total {
