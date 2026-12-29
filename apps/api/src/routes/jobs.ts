@@ -11,7 +11,7 @@ import {
 } from '@green-fruit/jobs';
 import type { MediaStore } from '@green-fruit/media';
 import { SPEECH_MODEL, type VideoInput } from '@green-fruit/models';
-import type { ModelRuntime } from '@green-fruit/models/sand-ai';
+import { accountOf, type ModelRuntime } from '@green-fruit/models/sand-ai';
 import { listSimulatedVideos } from '@green-fruit/models/simulated';
 import {
   type Job,
@@ -110,6 +110,9 @@ export function jobRoutes(
         userId: currentUser(request).id,
         model: content.videoModel,
         providerId: job.providerId,
+        ...(content.videoModel.simulated
+          ? {}
+          : { pending: { segmentId: id, jobIds: job.pendingIds } }),
         jobs: [
           {
             item: '',
@@ -174,12 +177,16 @@ export function jobRoutes(
   /** 由人结束之后，又想接着查：供应商没有取消接口，结束之后仍可能生成好并扣费。 */
   app.post('/api/jobs/:id/resume', async (request): Promise<Job> => {
     const job = await findJob(db, idParamsSchema.parse(request.params).id);
-    const { providerJobId = job.providerJobId } = resumeSchema.parse(request.body);
+    const { providerJobId } = resumeSchema.parse(request.body);
     if (!job.canResume) throw movedOn(job, '不能接着查');
-    if (!providerJobId) throw new ApiError(400, 'invalid_input', '请填写供应商编号');
-    if (providerJobId !== job.providerJobId) await requireNobodyWaiting(db, job.id);
+    if (!providerJobId && !job.providerJobId) {
+      throw new ApiError(400, 'invalid_input', '请填写供应商编号');
+    }
+    const isNew = providerJobId !== undefined && providerJobId !== job.providerJobId;
+    if (isNew) await requireNobodyWaiting(db, job.id);
+    const claim = isNew ? { providerJobId, account: await readAccount(db, job.id) } : null;
     const resumed = await transitions
-      .resumeWaiting(db, job, providerJobId, currentUser(request).id)
+      .resumeWaiting(db, job, claim, currentUser(request).id)
       .catch(explainTakenId);
     const latest = await findJob(db, job.id);
     if (!resumed) throw movedOn(latest, '没有接着查');
@@ -231,7 +238,7 @@ export function jobRoutes(
     }
     if (resolution.action === 'provider_id') await requireNobodyWaiting(db, job.id);
     const resolved = await transitions
-      .resolveUnknown(db, job, resolution, currentUser(request).id)
+      .resolveUnknown(db, job, resolution, currentUser(request).id, await readAccount(db, job.id))
       .catch(explainTakenId);
     const latest = await findJob(db, job.id);
     if (!resolved) throw movedOn(latest, '不用再处理');
@@ -312,6 +319,17 @@ async function requireNobodyWaiting(db: Kysely<Database>, except: string) {
   throw new ApiError(409, 'not_ready', message);
 }
 
+/** 这个任务的供应商，现在的密钥属于哪个账户。人填的编号是在这个账户里找到的。模拟的为 null。 */
+async function readAccount(db: Kysely<Database>, jobId: string): Promise<string | null> {
+  const row = await db
+    .selectFrom('jobs')
+    .innerJoin('providers', 'providers.id', 'jobs.provider_id')
+    .select('providers.key_nonce')
+    .where('jobs.id', '=', jobId)
+    .executeTakeFirst();
+  return row ? accountOf(row) : null;
+}
+
 function explainTakenId(error: unknown): never {
   if (!violatesUnique(error, 'jobs_provider_job_unique')) throw error;
   throw new ApiError(409, 'invalid_input', '这个供应商编号已经属于另一个任务，请核对');
@@ -351,7 +369,11 @@ async function isSubmitted(db: Kysely<Database>, requestId: string): Promise<boo
 
 const submit = (...args: Parameters<typeof submitJobs>) =>
   submitJobs(...args).catch((error) => {
-    if (error instanceof SubmissionError) throw new ApiError(409, error.code, error.message);
+    if (error instanceof SubmissionError) {
+      throw error.code === 'quote_changed'
+        ? quoteChanged()
+        : new ApiError(409, error.code, error.message);
+    }
     if (violatesUnique(error, 'jobs_one_pending_speech_per_line')) throw speechPending();
     // 报价之后、写入之前，镜头或台词刚好被删掉了。
     if (violatesForeignKey(error)) throw quoteChanged();

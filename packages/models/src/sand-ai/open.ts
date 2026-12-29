@@ -10,6 +10,10 @@ import { type AssetCache, createSandAiVendor } from './vendor.ts';
 
 type ProviderRow = Selectable<ProvidersTable>;
 
+/** 现在的密钥属于哪个账户。每次保存密钥都会换一个随机数，所以它能认出密钥有没有换过，又不透露密钥。 */
+export const accountOf = ({ key_nonce }: Pick<ProviderRow, 'key_nonce'>) =>
+  key_nonce?.toString('hex') ?? '';
+
 /** 解开视频供应商的密钥。不能用时返回可以直接显示的原因。 */
 export function openVideoKey(
   provider: ProviderRow,
@@ -87,8 +91,7 @@ export async function openSandAiVendor(
   return createSandAiVendor({
     runtime,
     key: opened.key,
-    // 每次保存密钥都会换一个随机数，所以它能认出密钥有没有换过，又不透露密钥。
-    account: provider.key_nonce?.toString('hex') ?? '',
+    account: accountOf(provider),
     mode: job.video_mode ?? 'realtime',
     media,
     assets: createAssetCache(db, provider),

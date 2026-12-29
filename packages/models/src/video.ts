@@ -157,20 +157,22 @@ export type VideoStatus =
   | { status: 'cancelled' }
   /** expiresAt：最晚到什么时候。没有期限时不填。 */
   | { status: 'queued' | 'running'; expiresAt?: Date }
-  /** reason：查得到，但看得出不是这个任务的。 */
+  /** reason：查得到，但不是这个任务的，或者证明不了。 */
   | { status: 'not_found'; reason?: string }
   /** resultUrl 为 null 表示已经生成、也扣了费，但供应商现在不给下载地址。 */
   | { status: 'succeeded'; resultUrl: string | null; usage: VideoUsage }
   /** 供应商暂停了，等人处理，例如充值，之后会自动继续。还没有扣费。 */
   | { status: 'paused'; reason: string; expiresAt?: Date }
+  /** 供应商那边已经结束，但拿不到视频，也不知道有没有扣费，要人去核对。 */
+  | { status: 'unavailable'; reason: string }
   /** staleUploads：上传过的素材在供应商那边已经没有了，下次要重新上传。 */
   | { status: 'failed'; reason: string; staleUploads?: boolean };
 
 export interface QueryContext {
   /** 我们的任务编号。 */
   jobId: string;
-  /** 请求生成多少秒，用来核对人填的编号。 */
-  durationSeconds: number;
+  /** 编号是人填的，不是供应商回答的。要能证明是同一个任务才能用，因为可能填错。 */
+  isClaimed: boolean;
   /** 上一个下载链接不能用，要一个新的。 */
   freshLink: boolean;
 }

@@ -190,6 +190,7 @@ export async function saveProviderJobId(
     message: `供应商已收到，编号 ${providerJobId}${expiresAt ? '。闲时生成，过期不收费' : ''}`,
     set: {
       provider_job_id: providerJobId,
+      claimed: false,
       provider_status: null,
       expires_at: expiresAt,
       overdue_at: overdueAt(expiresAt),
@@ -354,11 +355,13 @@ const GRACE_MS = HOUR_MS;
  * 到什么时候还没有结果，就一定不正常了。没有期限的实时任务按 24 小时算，平常几分钟就好；
  * 不知道期限的批量按供应商允许的最长期限 7 天算，查到期限后会改成准确的。
  */
-const overdueAt = (expiresAt: Date | null) =>
+const overdueAt = (expiresAt: Date | null, from: 'now()' | 'created_at' = 'now()') =>
   expiresAt
     ? new Date(expiresAt.getTime() + GRACE_MS)
-    : sql<Date>`now() + case when video_mode = 'batch' then interval '169 hours'
+    : sql<Date>`${sql.raw(from)} + case when video_mode = 'batch' then interval '169 hours'
         else interval '24 hours' end`;
+/** 由人接着查时，时限仍按原来的算；没有记过的，按这个任务是什么时候提交的算，不重新等一遍。 */
+const KEEP_OVERDUE = sql<Date>`coalesce(overdue_at, ${overdueAt(null, 'created_at')})`;
 
 type Waiting = Pick<Selectable<Database['jobs']>, 'status' | 'attempts' | 'overdue_at'>;
 /** 早就该有结果了。在这之前供应商都可能还在做，做完就会扣费。 */
@@ -369,6 +372,22 @@ export const isStuck = (job: Waiting) =>
   job.status === 'submitted' && (job.attempts >= STUCK_ATTEMPTS || isOverdue(job));
 const OVERDUE = sql<boolean>`overdue_at < now()`;
 const STUCK = sql<boolean>`(attempts >= ${STUCK_ATTEMPTS} or overdue_at < now())`;
+
+/** 供应商那边已经结束，但拿不到视频，有没有扣费要人去核对。不用再等，人马上就能决定。 */
+export async function needsChecking(db: Db, sent: Sent, problem: string, delayMs: number) {
+  const { numUpdatedRows } = await db
+    .updateTable('jobs')
+    .set({
+      problem,
+      provider_status: null,
+      overdue_at: sql<Date>`least(overdue_at, now())`,
+      next_attempt_at: after(delayMs),
+    })
+    .where(unchanged(sent))
+    .where('status', '=', 'submitted')
+    .executeTakeFirstOrThrow();
+  if (numUpdatedRows === 0n) await logDiscarded(db, sent, problem);
+}
 
 /** 供应商那边没有这个编号。可能是填错了，也可能已经过了 7 天，还是由人决定。 */
 export const loseTrack = (db: Db, sent: Sent, reason = '供应商那里查不到这个编号') =>
@@ -719,21 +738,24 @@ export const stopWaiting = (
 export const resumeWaiting = (
   db: Db,
   job: { id: string; estimatedCents: number; providerJobId: string | null },
-  providerJobId: string,
+  /** 改填的编号，以及现在的密钥属于哪个账户。不填就接着查原来的。 */
+  claim: { providerJobId: string; account: string | null } | null,
   userId: string,
 ) =>
   move(db, job.id, {
     from: ['failed', 'cancelled'],
-    onlyIf: sql<boolean>`stopped_at is not null`,
+    onlyIf: sql<boolean>`(stopped_at is not null or claimed)`,
     providerJobId: job.providerJobId,
     to: 'submitted',
-    message: `接着查询编号 ${providerJobId}，重新占用预算 ${yuan(job.estimatedCents)}`,
+    message: `接着查询编号 ${claim?.providerJobId ?? job.providerJobId}，重新占用预算 ${yuan(job.estimatedCents)}`,
     set: {
-      provider_job_id: providerJobId,
+      ...(claim
+        ? { provider_job_id: claim.providerJobId, claimed: true, vendor_account: claim.account }
+        : {}),
       cost_cents: job.estimatedCents,
       cost_state: 'reserved',
       stopped_at: null,
-      overdue_at: overdueAt(null),
+      overdue_at: KEEP_OVERDUE,
       ...FRESH,
     },
     userId,
@@ -745,6 +767,8 @@ export function resolveUnknown(
   job: { id: string; estimatedCents: number },
   resolution: Resolution,
   userId: string,
+  /** 现在的密钥属于哪个账户。人填的编号是在这个账户里找到的。模拟的为 null。 */
+  account: string | null,
 ): Promise<boolean> {
   const from: JobStatus[] = ['unknown'];
   switch (resolution.action) {
@@ -763,7 +787,9 @@ export function resolveUnknown(
         message: `填写供应商编号 ${resolution.providerJobId}，接着查询`,
         set: {
           provider_job_id: resolution.providerJobId,
-          overdue_at: overdueAt(null),
+          claimed: true,
+          vendor_account: account,
+          overdue_at: KEEP_OVERDUE,
           ...FRESH,
         },
         userId,

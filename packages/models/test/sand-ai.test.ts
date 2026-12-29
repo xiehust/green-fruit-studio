@@ -83,7 +83,7 @@ const SUBMISSION = {
   aspectRatio: '9:16',
   scenario: 'success',
 } as const;
-const CONTEXT = { jobId: 'job', durationSeconds: 5, freshLink: false };
+const CONTEXT = { jobId: 'job', isClaimed: false, freshLink: false };
 async function submit(options: Parameters<typeof vendor>[0] = {}) {
   const real = vendor(options);
   const uploads = (await real.upload?.(files, signal)) ?? [];
@@ -118,6 +118,7 @@ test('先上传素材，再按官方的格式建任务；同一份素材只上�
     resolution: '1080p',
     enhancePrompt: false,
     generateAudio: true,
+    safetyIdentifier: 'job',
   });
   await submit();
   expect(fake.count('upload')).toBe(2);
@@ -547,8 +548,10 @@ test('成片被下架：能查到时长就结算，查不到就不猜有没有�
   fake.state.failure = 'result_unavailable';
   expect(await queryBatch(providerJobId)).toMatchObject({ status: 'succeeded' });
   fake.next('query', ({ reply }) => reply(404, sandAiError('generation_not_found')));
-  const error = await failureOf(queryBatch(providerJobId));
-  expect(error.message).toContain('不确定有没有扣费');
+  expect(await queryBatch(providerJobId)).toEqual({
+    status: 'unavailable',
+    reason: expect.stringContaining('不确定有没有扣费'),
+  });
 });
 
 test('批量的链接过期后，用单个任务的编号换新的；换不到就用原来的', async () => {
@@ -566,17 +569,37 @@ test('批量的链接过期后，用单个任务的编号换新的；换不到�
   expect(await urlOf()).toContain('-2.mp4');
 });
 
-test('批量也能用单个任务的编号查；时长不一样就不是它', async () => {
+test('批量也能用单个任务的编号查，靠任务编号证明是同一个，不管现在是什么状态', async () => {
   const { providerJobId } = await submitBatch();
   fake.state.batchProgress = ['finished'];
   await queryBatch(providerJobId);
   const [task = ''] = [...fake.generations.keys()];
-  expect(await queryBatch(task)).toMatchObject({ status: 'succeeded', usage: { seconds: 5 } });
-  expect(await queryBatch(task, { durationSeconds: 8 })).toEqual({
+  const claimed = { isClaimed: true };
+  expect(await queryBatch(task, claimed)).toMatchObject({ status: 'succeeded' });
+  const other = { status: 'not_found', reason: expect.stringContaining('另一个视频') };
+  expect(await queryBatch(task, { ...claimed, jobId: 'other' })).toEqual(other);
+  for (const status of ['queued', 'processing', 'failed', 'canceled']) {
+    fake.next('query', ({ reply }) => reply(200, { status, safetyIdentifier: 'other' }));
+    expect(await queryBatch(task, claimed)).toEqual(other);
+  }
+  // 官方网页上生成的视频没有我们的编号，证明不了，不能取回来记账。
+  fake.next('query', ({ reply }) => reply(200, { status: 'failed', safetyIdentifier: null }));
+  expect(await queryBatch(task, claimed)).toEqual({
     status: 'not_found',
-    reason: expect.stringContaining('时长不一样'),
+    reason: expect.stringContaining('证明不了'),
   });
   // 只是这一次没有查到，不能当成没有这个编号。
   fake.next('query', ({ reply }) => reply(503, sandAiError('service_unavailable')));
-  await failureOf(queryBatch(task));
+  await failureOf(queryBatch(task, claimed));
+});
+
+test('实时：人填的编号同样要证明；供应商自己给的编号没有写明时照样用', async () => {
+  const { providerJobId } = await submit();
+  const query = (context = {}) => vendor().query(providerJobId, signal, { ...CONTEXT, ...context });
+  expect(await query({ jobId: 'other' })).toMatchObject({ status: 'not_found' });
+  const silent: Parameters<SandAi['next']>[1] = ({ reply }) => reply(200, { status: 'processing' });
+  fake.next('query', silent);
+  expect(await query()).toEqual({ status: 'running' });
+  fake.next('query', silent);
+  expect(await query({ isClaimed: true })).toMatchObject({ status: 'not_found' });
 });

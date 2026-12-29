@@ -138,6 +138,14 @@ export async function pollVideo(context: Context, job: JobRow, vendor: VideoVend
         await transitions.loseTrack(db, job, status.reason);
       }
       return;
+    case 'unavailable':
+      await transitions.needsChecking(
+        db,
+        job,
+        status.reason,
+        await retryAfter(context, job, vendor),
+      );
+      return;
     case 'failed':
       if (status.staleUploads) await vendor.forgetUploads?.(await materialIds(context, job));
       await transitions.fail(db, job, status.reason);
@@ -201,7 +209,9 @@ const download = (
       if (!resultUrl) throw new Error('供应商说已经生成好，但没有给下载地址');
       return vendor.download(resultUrl, context.signal);
     },
-    expectedMs: isUsage(usage) ? usage.seconds * 1000 : undefined,
+    // 供应商没有给时长时，和请求的比。差得多就停下来让人看过再决定，不能直接算完成。
+    expectedMs: (isUsage(usage) ? usage : requestedUsage(job)).seconds * 1000,
+    expectedBy: isUsage(usage) ? undefined : '请求的',
     // 之前是按请求的时长结算的，把真正的时长也记下来，方便和账单对照。
     describe: isUsage(usage)
       ? undefined
@@ -233,7 +243,7 @@ async function queryOrPostpone(
   try {
     return await vendor.query(job.provider_job_id ?? '', context.signal, {
       jobId: job.id,
-      durationSeconds: requestedUsage(job).seconds,
+      isClaimed: job.claimed,
       // 准备下载时已经试过，再来就是上次的链接不能用。
       freshLink: job.status === 'downloading' && job.attempts > 0,
     });

@@ -486,7 +486,7 @@ test('编号填给了别的任务：供应商把它给了谁就是谁的，填�
 
   // 就算绕过了界面，也不会让第一个拿走第二个的结果。
   const taken = { action: 'provider_id', providerJobId } as const;
-  await transitions.resolveUnknown(studio.db, first, taken, me.account.id);
+  await transitions.resolveUnknown(studio.db, first, taken, me.account.id, null);
   answer();
   const done = await wait(second, 'succeeded');
   expect(done.providerJobId).toBe(providerJobId);
@@ -512,7 +512,7 @@ test('归还编号时，那一个已经结算过的，恢复成占用预计费�
     }),
   });
   const taken = { action: 'provider_id', providerJobId } as const;
-  await transitions.resolveUnknown(studio.db, first, taken, me.account.id);
+  await transitions.resolveUnknown(studio.db, first, taken, me.account.id, null);
   expect((await wait(first, 'download_failed')).costCents).toBe(200);
   answer();
   await wait(second, 'download_failed');

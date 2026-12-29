@@ -69,7 +69,8 @@ function explain(job: Job, workerRunning: boolean): string {
         ? `配音已经合成，但没有保存下来：${job.problem}。收到的内容还留着，再试一次不会再花钱。`
         : `视频已经生成，但没有下载下来：${job.problem}。重新下载不会再花钱。`;
     case 'failed':
-      if (job.canResume) return `${job.problem}。`;
+      if (job.stopped) return `${job.problem}。`;
+      if (job.claimed) return `${job.problem}。编号是你填的，如果填错了，可以改填之后接着查。`;
       return `${job.problem}。${job.costState === 'released' ? '没有花钱，修改后可以再提交。' : ''}`;
     case 'cancelled':
       return '已经取消。';
@@ -125,7 +126,7 @@ export function JobCard({
   // 暂停之后又一直查不到时，先处理查不到的。
   const isPaused = job.providerStatus === 'paused' && !job.canStopWaiting;
   /** 由人结束的，不是供应商说失败。 */
-  const isStopped = job.canResume && job.status === 'failed';
+  const isStopped = job.stopped && job.status === 'failed';
   const hiccup = isActive && !isPaused && job.problem;
   const isFinal = job.status === 'submitted' && !job.canCancel && !job.cancelRequested;
 
@@ -305,55 +306,61 @@ function StopWaiting({ job, onChanged }: { job: Job; onChanged: () => Promise<vo
   );
 }
 
-/** 由人结束之后，又可能有结果的任务：接着查，把结果接回来。 */
+/** 由人结束、或者编号填错了的任务：接着查，把结果接回来。 */
 function Resume({ job, onChanged }: { job: Job; onChanged: () => Promise<void> }) {
   const { run, busy, problem } = useAction();
   const [providerJobId, setProviderJobId] = useState('');
-  const resume = () =>
+  const resume = (body: ResumeInput) =>
     run('接着查', async () => {
       try {
-        const body: ResumeInput = job.providerJobId ? {} : { providerJobId };
         await api('POST', `/api/jobs/${job.id}/resume`, { body });
       } finally {
         await onChanged();
       }
     });
-  const form = (
-    <form
-      className="provider-id"
-      onSubmit={(event: FormEvent) => {
-        event.preventDefault();
-        void resume();
-      }}
-    >
-      {!job.providerJobId && (
-        <TextField
-          label="供应商编号"
-          value={providerJobId}
-          onChange={setProviderJobId}
-          maxLength={PROVIDER_JOB_ID_MAX_LENGTH}
-          required
-        />
-      )}
-      <Button type="submit" size={job.providerJobId ? 'small' : undefined} disabled={busy}>
-        接着查
-      </Button>
-    </form>
-  );
   return (
     <>
-      {job.providerJobId ? (
-        form
-      ) : (
-        <details>
-          <summary>后来又在供应商那里找到了</summary>
-          <div className="stack below">
-            <p>填上它的编号，会取回结果，按实际用量结算，不会再花一次钱。</p>
-            {!job.simulated && <p>{job.whereToFindId}。</p>}
-            {form}
-          </div>
-        </details>
+      {job.providerJobId && job.stopped && (
+        <div className="actions">
+          <Button size="small" icon={RotateCw} disabled={busy} onClick={() => void resume({})}>
+            接着查
+          </Button>
+          <span className="muted">
+            {job.costState === 'settled'
+              ? '有了结果会取回来，按实际用量结算。发现其实没有扣费，也从这里改。'
+              : '有了结果会取回来，按实际用量结算。'}
+          </span>
+        </div>
       )}
+      <details>
+        <summary>
+          {job.providerJobId ? '换一个供应商编号接着查' : '后来又在供应商那里找到了'}
+        </summary>
+        <div className="stack below">
+          <p>填上它的编号，取回结果，不会再花一次钱。</p>
+          {!job.simulated && (
+            <p>{job.whereToFindId}。会先核对是不是同一个视频，不是就不取回，也不记账。</p>
+          )}
+          <form
+            className="provider-id"
+            onSubmit={(event: FormEvent) => {
+              event.preventDefault();
+              void resume({ providerJobId });
+            }}
+          >
+            <TextField
+              label="供应商编号"
+              value={providerJobId}
+              onChange={setProviderJobId}
+              maxLength={PROVIDER_JOB_ID_MAX_LENGTH}
+              required
+            />
+            <Button type="submit" disabled={busy}>
+              按编号接着查
+            </Button>
+          </form>
+        </div>
+      </details>
       <Problem text={problem} />
     </>
   );

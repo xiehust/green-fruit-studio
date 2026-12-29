@@ -93,6 +93,7 @@ async function twoJobs() {
       job,
       { action: 'provider_id', providerJobId },
       me.account.id,
+      null,
     );
   await fill(a, OLD);
   return {
@@ -278,6 +279,7 @@ test.each<[string, Error]>([
     job,
     { action: 'provider_id', providerJobId: NEW },
     me.account.id,
+    null,
   );
   hold.release();
   await settle();

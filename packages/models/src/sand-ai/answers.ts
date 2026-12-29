@@ -2,6 +2,7 @@ import { MAGI_2 } from '../magi-2.ts';
 import { NotConnectedError, RefusedError } from '../text/connection.ts';
 import {
   type MaterialFile,
+  type QueryContext,
   RateLimitedError,
   RejectedError,
   RetryLaterError,
@@ -84,6 +85,7 @@ export function describe({
 
 /** 建任务的参数。实时和批量相同。 */
 export const toBody = ({
+  jobId,
   prompt,
   durationSeconds,
   aspectRatio,
@@ -103,6 +105,8 @@ export const toBody = ({
     // 默认会扩写提示词，台词和镜头就可能被改写。
     enhancePrompt: false,
     generateAudio: true,
+    // 原样保存，查询时原样返回。人填编号时，靠它核对是不是同一个任务。里面只有我们的任务编号。
+    safetyIdentifier: jobId,
   };
 };
 
@@ -126,6 +130,24 @@ export function uploadError(answer: Answer): Error {
   const { status } = answer;
   const isTemporary = status === 429 || status === 408 || status >= 500;
   return isTemporary ? new RetryLaterError(describe(answer)) : new RejectedError(describe(answer));
+}
+
+/**
+ * 单个任务的查询结果是不是这个任务的，不是时返回原因。不管成功、失败还是取消都要先核对：
+ * 同一晚提交的几个视频很像，人看错一行就会填成别的，把别人的视频和费用记过来。
+ */
+export function notOurs(
+  { safetyIdentifier }: Record<string, unknown>,
+  { jobId, isClaimed }: QueryContext,
+): string | null {
+  if (safetyIdentifier === jobId) return null;
+  if (typeof safetyIdentifier === 'string' && safetyIdentifier !== '') {
+    return '这是另一个视频的编号';
+  }
+  // 供应商自己给的编号不会错。人填的就要有证明，例如在官方网页上生成的视频不会带着它。
+  return isClaimed
+    ? '供应商那里没有写明这个编号属于哪个任务，证明不了是同一个视频，没有取回'
+    : null;
 }
 
 /** 查询失败，只是这一次没有查到。 */
