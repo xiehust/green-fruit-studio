@@ -15,13 +15,27 @@ const hostOf = (protocol: TextProtocol) => `127.0.0.1:${portOf(protocol)}`;
 /** 主人会填的接口地址。 */
 export const baseUrlOf = (protocol: 'openai' | 'anthropic') =>
   `http://${hostOf(protocol)}${protocol === 'openai' ? '/v1' : ''}`;
-export const bedrockEndpoint = () => `http://${hostOf('bedrock')}`;
+/** 假的 Amazon Bedrock，身份也是假的。出图的那一套 studio 用另一个会画图的，见 image-provider.ts。 */
+export const fakeBedrock = () => ({
+  endpoint: process.env.E2E_BEDROCK ?? `http://${hostOf('bedrock')}`,
+  credentials: { accessKeyId: 'AKIDEXAMPLE', secretAccessKey: 'fake-for-tests' },
+});
 export const allowedHosts = () => PROTOCOLS.map(hostOf).join(',');
 
 /** 用这个密钥会被拒绝，而且假的供应商会把它原样写进错误信息里。 */
 export const WRONG_KEY = 'wrong-key-Zx81-0bad';
 
 const READY = '{"studio_ready":true,"studio_mark":"green-fruit"}';
+/** 整理提示词时的回答。 */
+export const ENGLISH = {
+  realPerson: null,
+  description:
+    'young woman aged 18, (long straight black hair:1.4), (white shirt:1.4), rolled up sleeves',
+  avoid: 'belt',
+  figure: 'woman',
+  outfit: 'skirt',
+  hair: 'long',
+};
 const modelOf = ({ url, body }: ReceivedRequest) =>
   String(body.model ?? decodeURIComponent(/\/model\/([^/]+)/.exec(url)?.[1] ?? ''));
 
@@ -41,6 +55,7 @@ const answerAs =
     if (model.includes('prompt-only') && request.level !== 'prompt') {
       return refuse(400, 'invalid_request_error');
     }
+    if (model.includes('writer')) return { text: JSON.stringify(ENGLISH) };
     if (model.includes('very-slow')) return { text: READY, delayMs: 5000 };
     if (model.includes('slow')) return { text: READY, delayMs: 1500 };
     return { text: READY };
