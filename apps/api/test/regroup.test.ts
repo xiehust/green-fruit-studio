@@ -421,8 +421,16 @@ test('同一段里别的镜头缺配音，指给那个镜头；花费和记录�
     [401, ['1,2', '2']],
   ];
   expect(await costs()).toEqual(expected);
+  // 列表里按段写，合成一段的写整段的；拆开之后，一起花的只算在前面那个，加起来总是一样多。
+  const listed = async () =>
+    (await me.readEpisode(first.episode.id)).scenes
+      .flatMap((scene) => scene.shots)
+      .filter(({ id }) => shots.some((shot) => shot.id === id))
+      .map(({ segmentSpending }) => segmentSpending.simulated.settledCents);
+  expect(await listed()).toEqual([401, 401]);
   await regroup(shots, [1, 1]);
   expect(await costs()).toEqual(expected);
+  expect(await listed()).toEqual([400, 1]);
 });
 
 test('从一段里删掉一个镜头：剩下的换回以前自己的那一段；全删掉之后，场也能删', async () => {

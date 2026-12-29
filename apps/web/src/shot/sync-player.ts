@@ -35,6 +35,10 @@ const CATCH_UP_SECONDS = 0.25;
 const RATE_RANGE = 0.25;
 /** 有一个卡住了，等这么久还没好才让大家一起停下来等它，免得一抖就停。 */
 const STALL_MS = 120;
+/** 点了播放，等这么久还没读到的先不等，让别的先放；它读到了再加进来。 */
+const PATIENCE_MS = 1000;
+/** 一个都没有读到，最多等这么久。 */
+const GIVE_UP_MS = 30_000;
 const HAVE_FUTURE_DATA = 3;
 
 /** 落后时放快，超前时放慢。now 是现在的速度。返回 null 表示差得太多，要直接跳过去。 */
@@ -57,7 +61,7 @@ export interface PlayerState {
   duration: number;
   /** 一个都没有放出来时的说明。 */
   problem: string;
-  /** 没有读到的那几个。别的照样一起放，不等它们。loading 是正在重新读。 */
+  /** 没有读到的那几个。别的照样一起放，不等它们。loading 是还在读，一直没有好。 */
   broken: Readonly<Record<string, 'failed' | 'loading'>>;
 }
 
@@ -80,6 +84,8 @@ export class SyncPlayer {
   /** 每次开始、停下或跳转都换一个，旧的等待就不再算数。 */
   #turn = 0;
   #stalledSince = 0;
+  /** 刚读到、正在跟上的。跟上之前不让别的停下来等。 */
+  #joining = new Set<string>();
   #changed = new Set<() => void>();
   #moved = new Set<(time: number) => void>();
   readonly #nextFrame: Frame;
@@ -124,12 +130,14 @@ export class SyncPlayer {
     const onError = () => this.#break(id, video);
     // 重新读到了，能放了才加回来，不让别的停下来等它。
     const onRecovered = () => {
-      if (this.#state.broken[id] === undefined) return;
+      if (this.#state.broken[id] === undefined || !isReady(video)) return;
+      if (this.#state.playing) this.#joining.add(id);
       this.#mark(id, null);
       onReady();
     };
     video.addEventListener('loadedmetadata', onReady);
     video.addEventListener('canplay', onRecovered);
+    video.addEventListener('seeked', onRecovered);
     video.addEventListener('error', onError);
     this.#mark(id, null);
     if (video.error) onError();
@@ -137,6 +145,7 @@ export class SyncPlayer {
     return () => {
       video.removeEventListener('loadedmetadata', onReady);
       video.removeEventListener('canplay', onRecovered);
+      video.removeEventListener('seeked', onRecovered);
       video.removeEventListener('error', onError);
       video.pause();
       if (this.#videos.get(id) === video) {
@@ -268,8 +277,14 @@ export class SyncPlayer {
     }
     this.#set({ playing: false, waiting: true });
     this.#align(time);
-    await Promise.all(this.#healthy().map(([, video]) => untilReady(video)));
+    this.#joining.clear();
+    const isStarted = await this.#gather(turn);
     if (turn !== this.#turn) return;
+    if (!isStarted) {
+      this.pause();
+      this.#set({ problem: '视频一直没有读到，请检查网络后再点播放' });
+      return;
+    }
     let isRefused = false;
     await Promise.all(
       this.#healthy()
@@ -297,9 +312,29 @@ export class SyncPlayer {
     this.#tick(turn);
   }
 
+  /** 等到能一起放。有的一直没有读到，就先放读到了的。返回有没有能放的。 */
+  async #gather(turn: number): Promise<boolean> {
+    const videos = this.#healthy();
+    await Promise.all(videos.map(([, video]) => untilReady(video, PATIENCE_MS)));
+    if (turn !== this.#turn) return false;
+    if (!this.#healthy().some(([, video]) => isReady(video))) {
+      // 一个都没有好，等到有一个好了为止。
+      await Promise.race(this.#healthy().map(([, video]) => untilReady(video, GIVE_UP_MS)));
+      if (turn !== this.#turn) return false;
+    }
+    const isAnyReady = this.#healthy().some(([, video]) => isReady(video));
+    if (!isAnyReady) return false;
+    for (const [id, video] of this.#healthy()) if (!isReady(video)) this.#mark(id, 'loading');
+    this.#measure();
+    return true;
+  }
+
   /** 以谁为准：有声音的那个；它放完了就用还没放完的里面最长的。 */
   #leader(): Playable | undefined {
-    const active = this.#healthy().filter(([, video]) => !video.ended);
+    const unfinished = this.#healthy().filter(([, video]) => !video.ended);
+    // 还在跟上的不能作准，除非只剩它们。
+    const settled = unfinished.filter(([id]) => !this.#joining.has(id));
+    const active = settled.length > 0 ? settled : unfinished;
     const sounding = active.find(([id]) => id === this.#state.sound);
     if (sounding) return sounding[1];
     return active.map(([, video]) => video).sort((a, b) => b.duration - a.duration)[0];
@@ -312,8 +347,10 @@ export class SyncPlayer {
     const { currentTime } = leader;
     this.#move(currentTime);
     const waiting: Playable[] = [];
-    for (const [, video] of this.#healthy()) {
-      if (video.readyState < HAVE_FUTURE_DATA && currentTime < endOf(video) - 0.1) {
+    for (const [id, video] of this.#healthy()) {
+      if (this.#joining.has(id)) {
+        if (isReady(video) && !video.paused) this.#joining.delete(id);
+      } else if (video.readyState < HAVE_FUTURE_DATA && currentTime < endOf(video) - 0.1) {
         waiting.push(video);
       }
       if (video === leader) {
@@ -361,12 +398,15 @@ export class SyncPlayer {
 const endOf = ({ duration }: Playable) =>
   Number.isFinite(duration) ? Math.max(0, duration - 0.02) : Number.POSITIVE_INFINITY;
 
-/** 等到能播放为止。一直没有好的不拖着别的，先放。 */
-function untilReady(video: Playable, limitMs = 4000): Promise<void> {
-  const isReady = () =>
-    !video.seeking &&
-    (video.readyState >= HAVE_FUTURE_DATA || video.currentTime >= endOf(video) - 0.1);
-  if (isReady()) return Promise.resolve();
+/** 能马上放：不在跳转，后面的画面也读到了。快到结尾时没有后面的。 */
+const isReady = (video: Playable) =>
+  !video.seeking &&
+  (video.readyState >= HAVE_FUTURE_DATA ||
+    (video.readyState > 0 && video.currentTime >= endOf(video) - 0.1));
+
+/** 等到能播放为止，最多等 limitMs。 */
+function untilReady(video: Playable, limitMs: number): Promise<void> {
+  if (isReady(video)) return Promise.resolve();
   return new Promise((resolve) => {
     const events = ['seeked', 'canplay', 'canplaythrough', 'error'] as const;
     const finish = () => {
@@ -375,7 +415,7 @@ function untilReady(video: Playable, limitMs = 4000): Promise<void> {
       resolve();
     };
     const check = (event: Event) => {
-      if (event.type === 'error' || isReady()) finish();
+      if (event.type === 'error' || isReady(video)) finish();
     };
     const timer = setTimeout(finish, limitMs);
     for (const event of events) video.addEventListener(event, check);

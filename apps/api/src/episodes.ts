@@ -1,5 +1,5 @@
 import type { Database } from '@green-fruit/db';
-import { readSpendingByShot } from '@green-fruit/jobs';
+import { readSpendingByShotAndSegment } from '@green-fruit/jobs';
 import {
   type Episode,
   episodeLabel,
@@ -104,7 +104,7 @@ async function readScenes(
     )
     .orderBy('position')
     .execute();
-  const spending = await readSpendingByShot(
+  const { byShot, bySegment } = await readSpendingByShotAndSegment(
     db,
     shots.map((shot) => ({ id: shot.id, segmentId: shot.segment_id })),
   );
@@ -134,7 +134,8 @@ async function readScenes(
           cast: shot.cast,
           lookIds: shot.look_ids,
           lineCount: shot.line_count,
-          spending: spending.get(shot.id) as SpendingByMode,
+          spending: byShot.get(shot.id) as SpendingByMode,
+          segmentSpending: bySegment.get(shot.segment_id) as SpendingByMode,
         })),
     };
   });

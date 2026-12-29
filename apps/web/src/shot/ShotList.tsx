@@ -522,7 +522,10 @@ function Item({
     if (isCurrent) row.current?.scrollIntoView({ block: 'nearest' });
   }, [isCurrent, isReady]);
   const { icon: Icon, tone, text } = stateOf(shot);
-  const spent = describeBriefly(shot.spending);
+  // 合成一段的只在第一个写整段的，免得看成要加两遍。
+  const spent = describeBriefly(shot.segmentSpending);
+  /** 拆开之前一起生成过，那一笔写在前面的镜头上。 */
+  const isElsewhere = describeBoth(shot.spending) !== describeBoth(shot.segmentSpending);
   const tabIndex = isStop ? 0 : -1;
   const content = (
     <>
@@ -543,9 +546,9 @@ function Item({
             spent && (
               <span
                 className="side-spent"
-                title={`${describeBoth(shot.spending)}${isShared ? '。合成一段的一起算' : ''}`}
+                title={`${describeBoth(shot.segmentSpending)}${isShared ? '。合成一段的一起算' : isElsewhere ? '。以前和前面的镜头一起生成的，算在前面' : ''}`}
               >
-                {spent}
+                {isJoined ? '和上面的一起算' : spent}
               </span>
             )
           )}

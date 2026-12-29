@@ -35,19 +35,32 @@ export async function readSpendingByShot(
   db: Kysely<Database>,
   shots: readonly { id: string; segmentId: string }[],
 ): Promise<Map<string, SpendingByMode>> {
-  const result = new Map(shots.map(({ id }) => [id, noSpending()]));
-  if (shots.length === 0) return result;
-  const rows = await readCosts(db, shots);
-  for (const { id, segmentId } of shots) {
-    for (const row of rows) {
-      const mine =
-        row.kind === 'video'
-          ? row.segment_id === segmentId || row.retired_shots?.includes(id)
-          : row.shot_id === id;
-      if (mine) add(result.get(id) ?? noSpending(), row);
-    }
+  return (await readSpendingByShotAndSegment(db, shots)).byShot;
+}
+
+/**
+ * 每个镜头花了多少，和每一段花了多少。一段的把里面每个镜头的配音都算上，每一笔只算一次，所以各段的可以
+ * 相加，各镜头的不可以。shots 按先后，要有这几段的全部镜头。
+ */
+export async function readSpendingByShotAndSegment(
+  db: Kysely<Database>,
+  shots: readonly { id: string; segmentId: string }[],
+): Promise<{ byShot: Map<string, SpendingByMode>; bySegment: Map<string, SpendingByMode> }> {
+  const byShot = new Map(shots.map(({ id }) => [id, noSpending()]));
+  const bySegment = new Map(shots.map(({ segmentId }) => [segmentId, noSpending()]));
+  if (shots.length === 0) return { byShot, bySegment };
+  for (const row of await readCosts(db, shots)) {
+    const owners = shots.filter(({ id, segmentId }) =>
+      row.kind === 'video'
+        ? row.segment_id === segmentId || row.retired_shots?.includes(id)
+        : row.shot_id === id,
+    );
+    for (const { id } of owners) add(byShot.get(id) as SpendingByMode, row);
+    // 拆开之前一起生成的，拆开之后算在前面那一段里，不重复写。
+    const [first] = owners;
+    if (first) add(bySegment.get(first.segmentId) as SpendingByMode, row);
   }
-  return result;
+  return { byShot, bySegment };
 }
 
 /** 几个镜头一共花了多少。合成一段的视频只算一次。 */

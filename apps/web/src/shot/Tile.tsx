@@ -108,7 +108,11 @@ export function VideoProblem({
   if (!state) return null;
   return (
     <div className="video-problem" role="alert">
-      <p>{state === 'loading' ? '正在重新读取…' : `候选 ${number}的视频没有读到`}</p>
+      <p>
+        {state === 'loading'
+          ? `候选 ${number}还没有读到，读到了会自己跟上`
+          : `候选 ${number}的视频没有读到`}
+      </p>
       {state === 'failed' && (
         <Button size="small" icon={RotateCw} onClick={() => player.retry(jobId)}>
           重试

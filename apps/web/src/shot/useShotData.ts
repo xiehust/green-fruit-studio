@@ -1,5 +1,4 @@
 import type {
-  Character,
   SegmentPreview,
   Shot,
   ShotJobs,
@@ -15,7 +14,8 @@ export type Part<T> = { data: T; failure: '' } | { data: null; failure: string }
 
 export interface ShotData {
   shot: Shot;
-  characters: Character[];
+  /** 作品里的角色和地点。 */
+  settings: WorkSettings;
   jobs: Part<ShotJobs>;
   preview: Part<SegmentPreview>;
   models: Part<VideoModelOption[]>;
@@ -24,6 +24,7 @@ export interface ShotData {
 export const shotUrl = (shotId: string) => `/api/shots/${encodeURIComponent(shotId)}`;
 export const jobsUrl = (shotId: string) => `/api/shots/${encodeURIComponent(shotId)}/jobs`;
 export const previewUrl = (segmentId: string) => `/api/segments/${segmentId}/preview`;
+export const settingsUrl = (workId: string) => `/api/works/${workId}/settings`;
 export const MODELS_URL = '/api/video-models';
 
 async function readShot(shotId: string, signal: AbortSignal): Promise<ShotData> {
@@ -42,11 +43,11 @@ async function readShot(shotId: string, signal: AbortSignal): Promise<ShotData> 
     getPart<ShotJobs>(jobsUrl(shotId)),
     getPart<VideoModelOption[]>(MODELS_URL),
   ]);
-  const [preview, { characters }] = await Promise.all([
+  const [preview, settings] = await Promise.all([
     getPart<SegmentPreview>(previewUrl(shot.segment.id)),
-    get<WorkSettings>(`/api/works/${shot.work.id}/settings`),
+    get<WorkSettings>(settingsUrl(shot.work.id)),
   ]);
-  return { shot, characters, jobs, preview, models };
+  return { shot, settings, jobs, preview, models };
 }
 
 /** 读一个镜头要用到的全部内容。换镜头时 latest 还是上一个，直到新的全部读好。 */
