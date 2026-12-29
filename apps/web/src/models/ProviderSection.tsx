@@ -413,7 +413,9 @@ function ImageModels({ provider, settings }: { provider: Provider; settings: Mod
                     </Badge>
                   ))}
                 </span>
-                {model.notice && <p className="hint warning-text">{model.notice}</p>}
+                {model.retiresOn && !model.retired && (
+                  <p className="hint">供应商会在 {model.retiresOn} 停用它</p>
+                )}
               </td>
               {PICTURE_PURPOSES.map((purpose) => {
                 const cents = model.cents[purpose];
@@ -431,6 +433,11 @@ function ImageModels({ provider, settings }: { provider: Provider; settings: Mod
       </table>
       <p className="hint">
         图片模型没有单独测试，第一次出图时才知道能不能用；用不了时会说明原因，不花钱。
+        {provider.protocol === 'bedrock' && (
+          <>
+            它要的权限和语言模型不同，身份或密钥还要有 <code>bedrock:InvokeModel</code>。
+          </>
+        )}
       </p>
     </section>
   );
