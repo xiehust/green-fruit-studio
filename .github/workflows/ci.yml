@@ -64,6 +64,13 @@ jobs:
           cache: npm
       - run: npm ci
       - uses: ./.github/actions/media-tools
+      # 安装的测试要用的压缩包。每次都去下载，那边会限制次数，回答 429。npm ci 会清掉，所以放在它后面。
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules/.cache/green-fruit/files
+          key: cli-files-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/cli/src/tools.json') }}
+      # 缓存里有就不下载。
+      - run: node test/support/download-files.ts || { sleep 30; node test/support/download-files.ts; }
       # 测试自己启动临时的 PostgreSQL 容器。
       - run: npm test -- --shard=${{ matrix.part }}/${{ strategy.job-total }}
 
