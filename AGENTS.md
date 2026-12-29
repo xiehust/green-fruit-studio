@@ -88,7 +88,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 模拟视频（`packages/models/src/simulated`）和真的供应商一样，只从提示词得知每张图是什么。改了提示词的拼法，`simulated-direction.test.ts` 会查出它看不懂的地方。
 - 金额一律是以分为单位的整数，字段名以 `Cents` 结尾。
 - 用户输入的文字用 `textSchema()`，整数要有上限，否则会在写库时才出错。
-- 迁移只能追加，已合并的不改；同时更新 `packages/db/src/schema.ts`。
+- 迁移只能追加，已合并的不改；几个分支同时在做时编号先分好，合并的先后不一定照编号，所以不能依赖还没有合并的另一条；同时更新 `packages/db/src/schema.ts`。
 - 服务器自己的密钥（数据库密码、`SESSION_SECRET`、主密钥 `SECRETS_KEY`）只从环境变量读取，新变量写进 `.env.example`（不含真实值）。日志和错误信息里不能出现密钥、密码和它们的哈希。
 - 供应商的密钥由主人在网页里填，加密存在 `providers` 表（[ADR 0013](docs/adr/0013-provider-keys-in-database.md)）。只用 `@green-fruit/models/text` 的 `sealKey` 写、`connectionOf` 读，解密后只留在内存里；接口只返回末 4 位。密钥会发到哪里（接口类型、鉴权方式、地址、区域）写在附加的校验内容里，增加会影响去向的设置时，也要加进去，并要求重新填密钥。
 - 访问由人填写的地址，只用 `packages/models/src/text/connection.ts` 的 `withConnection`，不直接用 `fetch`：它在建立连接时检查实际的 IP，不跟随跳转。供应商返回的下载地址也一样，还要先用 `downloadProblem` 核对域名。

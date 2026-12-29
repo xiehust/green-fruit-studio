@@ -1,5 +1,6 @@
 import { createDatabase, migrateToLatest } from '@green-fruit/db';
 import { type Kysely, sql } from 'kysely';
+import { Migrator } from 'kysely/migration';
 import { afterAll, expect, test } from 'vitest';
 import { createTestDatabase } from '../../../test/support/database.ts';
 import * as first from '../src/migrations/0001_accounts_and_works.ts';
@@ -11,6 +12,7 @@ import * as selections from '../src/migrations/0006_selections.ts';
 import * as providers from '../src/migrations/0007_providers.ts';
 import * as scripts from '../src/migrations/0008_scripts.ts';
 import * as videoModels from '../src/migrations/0009_video_models.ts';
+import * as images from '../src/migrations/0013_images.ts';
 
 const { pool } = await createTestDatabase({ migrated: false });
 const db = createDatabase(pool);
@@ -46,6 +48,27 @@ test('同时执行和重复执行迁移都安全，已有数据保留', async ()
     .execute();
   expect(await migrateToLatest(db)).toEqual([]);
   expect(await db.selectFrom('works').select('name').execute()).toEqual([{ name: '青果' }]);
+});
+
+test('编号小的后合并时，执行过后面一条的数据库也能升级', async () => {
+  const { pool: other } = await createTestDatabase({ migrated: false });
+  const upgraded = createDatabase(other);
+  // 还没有 0010 时，已经执行过 0013。
+  const getMigrations = async () => ({
+    '0001_accounts_and_works': first,
+    '0002_characters_and_locations': second,
+    '0003_episodes_and_shots': shots,
+    '0004_character_aliases': aliases,
+    '0005_jobs': tasks,
+    '0006_selections': selections,
+    '0007_providers': providers,
+    '0008_scripts': scripts,
+    '0009_video_models': videoModels,
+    '0013_images': images,
+  });
+  await new Migrator({ db: upgraded, provider: { getMigrations } }).migrateToLatest();
+  expect(await migrateToLatest(upgraded)).toEqual(['0010_home']);
+  await upgraded.destroy();
 });
 
 test('加别名之前已有的角色，称呼也参加查重', async () => {
