@@ -26,7 +26,11 @@ test('每个问题给出的办法都做得了，做完之后这个问题就没�
         if (!(error instanceof OperationError)) throw error;
       }
       for (const issue of check(source, content)) {
-        for (const option of issue.options) {
+        // 合在一起问的，每一段单独的办法也试一遍。
+        for (const option of [
+          ...issue.options,
+          ...(issue.items ?? []).flatMap((one) => one.options),
+        ]) {
           if (!('operations' in option)) continue;
           const where = [index, step, issue.key, option.label];
           for (const one of option.operations) breakdownOperationSchema.parse(one);
@@ -46,14 +50,12 @@ test('每个问题给出的办法都做得了，做完之后这个问题就没�
       'absent_in_action',
       'empty_scene',
       'empty_shot',
-      'format_in_shot',
       'line_order',
       'location_differs',
       'location_not_in_script',
       'maybe_alias',
       'maybe_same_person',
       'missing_line',
-      'mixed_speakers',
       'name_not_in_script',
       'no_location',
       'no_speaker',
@@ -67,6 +69,8 @@ test('每个问题给出的办法都做得了，做完之后这个问题就没�
       'speaker_not_visible',
       'speech_too_long',
       'uncovered',
+      'without_shot',
+      'aside_in_line',
       'unusual_duration',
     ].sort(),
   );

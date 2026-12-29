@@ -1,34 +1,19 @@
 import {
+  hasOnlyKnownWords,
+  labelBefore,
   parseEpisodeHeading,
+  possibleSpeech,
   readSource,
-  type SpeechSpan,
+  readStandardHeading,
+  type Span,
   splitEpisodes,
   splitParagraphs,
+  unspokenSpans,
+  wholeSpeech,
 } from '@green-fruit/shared';
 import { expect, test } from 'vitest';
 import { createRandom, randomScript } from '../../../test/support/random.ts';
 import { SCRIPTS } from '../../../test/support/scripts.ts';
-
-/** 一段认出来的内容，写成容易看的样子。 */
-function read(text: string, others: string[] = []) {
-  const info = readSource([text, ...others]).infos[0];
-  if (!info) throw new Error('没有内容');
-  const words = ({ start, end }: { start: number; end: number }) => text.slice(start, end);
-  const show = (span: SpeechSpan) => [
-    span.speaker,
-    words(span),
-    ...(span.tone || span.offscreen ? [span.tone] : []),
-    ...(span.offscreen ? ['画外'] : []),
-  ];
-  return {
-    kind: info.kind,
-    ...(info.speech.length > 0 ? { speech: info.speech.map(show) } : {}),
-    ...(info.maybe.length > 0 ? { maybe: info.maybe.map(show) } : {}),
-    ...(info.mixed ? { mixed: true } : {}),
-    ...(info.heading ? { heading: Object.values(info.heading) } : {}),
-    ...(info.names.length > 0 ? { names: info.names } : {}),
-  };
-}
 
 test('一行一段，空行不算，其余原样保留', () => {
   expect(splitParagraphs('　　第一段 \r\n\r\n  \t\n第二段\u2028第三段\r')).toEqual([
@@ -49,21 +34,19 @@ test.each([
   ['第 1 集 第 2 场 旧站台', '1', ''],
   ['第1集 重生归来！', '1', '重生归来！'],
   ['第2集 我成了首富？！', '2', '我成了首富？！'],
+  ['第1集 什么？他竟是首富！', '1', '什么？他竟是首富！'],
+  ['第6集 重生归来！（上）', '6', '重生归来！（上）'],
+  ['第3集 她回来了。', '3', '她回来了。'],
 ])('认得集的标题：%s', (line, number, title) => {
   expect(parseEpisodeHeading(line)).toEqual({ number, title });
 });
 
-test.each([
-  '第三集的票房很好',
-  '第一集完',
-  '第 2 集（完）',
-  '第三集完！',
-  '第1集 他来了！他又走了。',
-  '第一集 他终于回来了。',
-  '第一次见面',
-])('不是集的标题：%s', (line) => {
-  expect(parseEpisodeHeading(line)).toBeNull();
-});
+test.each(['第三集的票房很好', '第一集完', '第 2 集（完）', '第三集完！', '第一次见面'])(
+  '不是集的标题：%s',
+  (line) => {
+    expect(parseEpisodeHeading(line)).toBeNull();
+  },
+);
 
 test('按“第 N 集”分集，标题前面的内容放进第一集', () => {
   const episodes = splitEpisodes(SCRIPTS.多集 ?? '');
@@ -90,216 +73,175 @@ test('最后只有一个标题时并进前一集', () => {
   ]);
 });
 
-test.each([
-  ['1-1　旧站台　夜　外', ['旧站台', '夜', 'exterior']],
-  ['第三场 末班车厢 夜 内', ['末班车厢', '夜', 'interior']],
-  ['场景一：山村小院 日 外', ['山村小院', '日', 'exterior']],
-  ['内景 便利店 深夜', ['便利店', '深夜', 'interior']],
-  ['【天台 · 黄昏 · 外】', ['天台', '黄昏', 'exterior']],
-  ['2. INT. COFFEE SHOP - NIGHT', ['COFFEE SHOP', 'NIGHT', 'interior']],
-  ['1-2 夜外 海城医院-天台', ['海城医院-天台', '夜', 'exterior']],
-  ['第1场 车内/车外 日', ['车内/车外', '日', null]],
-  ['1-1 日 内 林家客厅', ['林家客厅', '日', 'interior']],
-  ['第一场：林家大宅客厅（日/内）', ['林家大宅客厅', '日', 'interior']],
-  ['1-2 旧站台（七年前） 夜 外', ['旧站台（七年前）', '夜', 'exterior']],
-  ['1-1 天台 夜 外', ['天台', '夜', 'exterior']],
-  ['1-3 人民医院 日 内', ['人民医院', '日', 'interior']],
-  ['第三场 海城医院住院部', ['海城医院住院部', '', null]],
-  ['1-3 院子 日 内/外', ['院子', '日', 'both']],
-  ['时间：雨夜', ['', '雨夜', null]],
-  ['地点：旧站台', ['旧站台', '', null]],
-  ['第一場　舊書店　夜　內', ['舊書店', '夜', 'interior']],
-])('认得场次标题：%s', (line, heading) => {
-  expect(read(line)).toEqual({ kind: 'heading', heading });
+// ---- 一段的结构：只看符号，不看写的是什么词 ----
+
+const shapeOf = (text: string) => {
+  const [shape] = readSource([text]).shapes;
+  if (!shape) throw new Error('没有内容');
+  return shape;
+};
+const wordsOf = (text: string, spans: readonly Span[]) =>
+  spans.map(({ start, end }) => text.slice(start, end));
+
+test.each<[string, string[]]>([
+  // 冒号后面。不管冒号前面写的是什么，都会问。
+  ['陆沉：走吧。', ['走吧。']],
+  ['林晚对着镜头：家人们！', ['家人们！']],
+  ['特写：沈清的手。', ['沈清的手。']],
+  ['（推门而入）苏念：你给我说清楚！', ['你给我说清楚！']],
+  ['（旁白：三年前，她走了。）', ['三年前，她走了。）']],
+  ['小助理探头进来，手机屏幕亮着：3 missed calls。', ['3 missed calls。']],
+  // 用一段空白代替冒号。
+  ['小满　　哥，你真要走啊？', ['哥，你真要走啊？']],
+  ['　　沈砚推开书房的门。', []],
+  // 冒号后面就是引号时，只有引号里的才是。
+  ['陆沉：“走吧。”他转身离开。', ['走吧。']],
+  ['“沈公子来得真快。”屏风后面的人说，“我等了很久”', ['沈公子来得真快。', '我等了很久']],
+  ['她们都叫他“小栀”，从不叫全名。', ['小栀']],
+  ['「「她说：“走吧。”', ['「她说：“走吧。”']],
+  // 都不是：时间、网址、只有标点，或者冒号离开头很远。
+  ['12:30 列车进站', []],
+  ['https://example.com', []],
+  ['顾言：……', []],
+  ['雨点打在窗上。', []],
+  ['他翻开那本旧账册，一页一页看过去，最后停在一行字上，上面写着：沈家。', []],
+])('一句台词都没有时，可能是台词的部分：%s', (text, expected) => {
+  expect(wordsOf(text, possibleSpeech(text, shapeOf(text)))).toEqual(expected);
 });
 
-test.each([
-  '雨夜，旧站台只亮着一盏昏黄的站灯。',
-  '第二场比赛开始了',
-  '场边的人都站了起来',
-  '他站在门外',
-  '2024-12-29',
-  '10-20人围了上来',
-  '旧站台 夜',
-  '2-3 个黑衣人冲进来，把林小雨按在地上',
-  '3-5 名保镖围上来',
-  '2-3 天后，他回来了',
-  '第二场 大雨里，陆沉跪在门外',
-  '第一幕 陆沉跪在雨里',
-  '1-4 他推开门走了',
-  '时间：不多了，快走',
-  '时间：晚上八点整的钟声敲响',
-  '地点：就在码头，你一个人来',
-])('不是场次标题，不能悄悄略过：%s', (line) => {
-  expect(read(line).kind).toBe('text');
-});
-
-test('人物表、剧名和分隔线不需要镜头', () => {
-  expect(read('人物：阿栀（18岁）、陆沉')).toEqual({ kind: 'cast', names: ['阿栀', '陆沉'] });
-  expect(read('《归鸟》').kind).toBe('title');
-  expect(read('-----').kind).toBe('divider');
-  // 里面有一句话的不是人物表。
-  expect(read('演员：导演，她流血了！')).toEqual({
-    kind: 'dialogue',
-    maybe: [[null, '导演，她流血了！']],
-  });
-  expect(read('角色：谁叫我？').kind).toBe('dialogue');
-});
-
-test.each<[string, unknown[][]]>([
-  ['陆沉：这么晚，还有车吗？', [['陆沉', '这么晚，还有车吗？']]],
-  ['阿栀（心声）：原来他都记得。', [['阿栀', '原来他都记得。', '心声', '画外']]],
-  ['阿栀OS：是他。', [['阿栀', '是他。', 'OS', '画外']]],
-  ['阿栀 OS：是他。', [['阿栀', '是他。', 'OS', '画外']]],
-  ['阿栀（ＯＳ）：是他。', [['阿栀', '是他。', 'ＯＳ', '画外']]],
-  ['陆沉: “走吧。”', [['陆沉', '走吧。']]],
-  ['陆沉：“七年前”是什么意思？', [['陆沉', '“七年前”是什么意思？']]],
-  ['林小雨：（冷笑）堵车？', [['林小雨', '堵车？', '冷笑']]],
+test.each<[string, [name: string, words: string][], string[]]>([
+  ['陆沉：走吧。车在外面。', [['陆沉', '走吧。']], ['车在外面。']],
+  ['导演：卡！情绪不对，再来一条！', [['导演', '卡！']], ['情绪不对，再来一条！']],
+  ['陆沉说：“走吧。车在外面，我送你。”', [['陆沉', '走吧。']], ['车在外面，我送你。']],
   [
-    '顾言：卖了。（停顿）钱都花了。',
-    [
-      ['顾言', '卖了。'],
-      ['顾言', '钱都花了。', '停顿'],
-    ],
+    '（旁白）三年前，她走了。三年后，她回来了。',
+    [['旁白', '三年前，她走了。']],
+    ['三年后，她回来了。'],
   ],
-  ['顾言：我（顾言）发誓。', [['顾言', '我（顾言）发誓。']]],
-  ['顾言：别走。（追上去）', [['顾言', '别走。', '追上去']]],
-  ['**陆沉**（低声）：走。', [['陆沉', '走。', '低声']]],
-  ['旁白：七年过去了。', [['旁白', '七年过去了。', '', '画外']]],
-  ['阿栀低声说：我走了。', [['阿栀', '我走了。']]],
-  ['林小雨冷冷道：你也配？', [['林小雨', '你也配？']]],
-  ['他说：我走了。', [[null, '我走了。']]],
-  ['Mary Ann: Hello.', [['Mary Ann', 'Hello.']]],
-  ['（推门而入）苏念：你给我说清楚！', [['苏念', '你给我说清楚！', '推门而入']]],
-  ['【特写】陆沉：你来了？', [['陆沉', '你来了？']]],
-  ['1. 林小雨：我们离婚吧。', [['林小雨', '我们离婚吧。']]],
-  ['陆沉：时间：八点。地点：码头。', [['陆沉', '时间：八点。地点：码头。']]],
-])('认得台词：%s', (line, speech) => {
-  expect(read(line)).toEqual({ kind: 'dialogue', speech });
-});
-
-test.each<[string, unknown[][]]>([
-  ['林小雨、陆沉：住手！', [[null, '住手！']]],
-  ['林小雨转身，对陆沉说：你也配？', [[null, '你也配？']]],
-  ['导演：卡！再来一条！', [[null, '卡！再来一条！']]],
-  ['小满　　哥，你真要走啊？', [['小满', '哥，你真要走啊？']]],
-  ['（旁白）三年前，她走了。', [['旁白', '三年前，她走了。', '', '画外']]],
-  ['手机屏幕亮着：3 missed calls', [[null, '3 missed calls']]],
-  ['林小雨：25岁，设计师。', [['林小雨', '25岁，设计师。']]],
-])('拿不准的不当成台词，但是会问：%s', (line, maybe) => {
-  expect(read(line)).toMatchObject({ maybe });
-  expect(readSource([line]).infos[0]?.speech).toEqual([]);
-});
-
-test('冒号前面带着动作时，只认名字，其余算语气；名字从整集里看出来', () => {
-  const lines = [
-    '林晚看着顾北辰：你知道那药是谁给我的吗？',
-    '林晚咬着牙：妈，我一直在吃药。',
-    '林晚对顾母说：药渣我留着。',
-    '顾北辰站起来：晚晚，你说什么？',
-    '顾北辰不耐烦：吵什么。',
-    '顾母冷笑：连个蛋都没下。',
-    '顾母拍桌：你什么意思！',
-  ];
-  const { infos } = readSource(lines);
-  expect(infos.flatMap((info) => info.speech.map(({ speaker, tone }) => [speaker, tone]))).toEqual([
-    // 语气里不写别人的名字，否则会被当成他也出场。
-    ['林晚', ''],
-    ['林晚', '咬着牙'],
-    ['林晚', ''],
-    ['顾北辰', '站起来'],
-    ['顾北辰', '不耐烦'],
-    ['顾母', '冷笑'],
-    ['顾母', '拍桌'],
-  ]);
-  // 不是动作的，是另一个人。
-  const people = readSource([
-    '保镖甲：站住！',
-    '保镖乙：别动！',
-    '保镖队长：带走！',
-    '陆沉父亲：慢着。',
-    '陆沉：爸。',
-  ]);
-  expect(people.infos.map((info) => info.speech[0]?.speaker)).toEqual([
-    '保镖甲',
-    '保镖乙',
-    '保镖队长',
-    '陆沉父亲',
-    '陆沉',
-  ]);
-});
-
-test('一行里有几个人说话：在别处也说过话的，就从那里分开', () => {
-  const other = ['老周：来，叔给你个包子。'];
-  expect(read('阿梅：鱼怎么卖？老周：十二一斤，不还价。', other)).toEqual({
-    kind: 'dialogue',
-    speech: [
-      ['阿梅', '鱼怎么卖？'],
-      ['老周', '十二一斤，不还价。'],
-    ],
-  });
-  // 只出现过一次，拿不准：分法只是猜的，以模型的为准，并请主人看一眼。
-  expect(read('阿梅：鱼怎么卖？老周：十二一斤。')).toEqual({
-    kind: 'dialogue',
-    maybe: [
+  ['阿诚　　嗯，去南边挣大钱。', [['阿诚', '嗯，']], ['去南边挣大钱。']],
+  // 换人说话时，前面的“老周：”是称呼；写的不是他，就要问。
+  [
+    '阿梅：鱼怎么卖？老周：十二一斤。',
+    [
       ['阿梅', '鱼怎么卖？'],
       ['老周', '十二一斤。'],
     ],
-    mixed: true,
-  });
-  // 整份没有换行，前面是叙述。
-  expect(read('雨夜。陆沉：有车吗？阿栀：有。陆沉：那就好。阿栀：嗯，上车。')).toEqual({
-    kind: 'text',
-    speech: [
-      ['陆沉', '有车吗？'],
-      ['阿栀', '有。'],
-      ['陆沉', '那就好。'],
-      ['阿栀', '嗯，上车。'],
+    [],
+  ],
+  ['阿梅：鱼怎么卖？老周：十二一斤。', [['阿梅', '鱼怎么卖？']], ['老周：十二一斤。']],
+  [
+    '阿梅：鱼怎么卖？便宜点。老周：十二。',
+    [
+      ['阿梅', '鱼怎么卖？'],
+      ['老周', '十二。'],
     ],
+    ['便宜点。'],
+  ],
+  [
+    '阿梅：我就笑了。我说：“那算了。”',
+    [
+      ['阿梅', '我就笑了。'],
+      ['阿梅', '那算了。'],
+    ],
+    ['我说'],
+  ],
+  [
+    '系统：叮！任务：吃饭。奖励：十块。',
+    [
+      ['系统', '叮！'],
+      ['系统', '吃饭。'],
+      ['系统', '十块。'],
+    ],
+    ['任务', '奖励'],
+  ],
+  // 括号里是动作，引号外面是叙述。
+  [
+    '林晚：（愤怒地）你滚！（砸包）别再来了！',
+    [
+      ['林晚', '你滚！'],
+      ['林晚', '别再来了！'],
+    ],
+    [],
+  ],
+  ['陆沉：“走吧。”他转身离开。', [['陆沉', '走吧。']], []],
+  ['她说：“走。”然后指着“出口”。', [['她', '走。']], ['出口']],
+  ['陆沉：走吧。', [], []],
+])('已经有台词时，还没有人念的字：%s %j', (text, lines, expected) => {
+  let from = 0;
+  const spoken = lines.map(([name, words]) => {
+    const start = text.indexOf(words, from);
+    from = start + words.length;
+    return { start, end: from, isNamed: (label: string) => label.startsWith(name) };
   });
+  const left = wordsOf(text, unspokenSpans(text, shapeOf(text), spoken));
+  expect(left.map((words) => words.replace(/[：:]$/, ''))).toEqual(expected);
 });
 
 test.each([
-  '手机忽然亮起，来电显示：海城医院。',
-  '字幕：七年后',
-  '音效：雷声',
-  '12:30 列车进站',
-  'https://example.com',
-  '顾言：……',
-  '特写：沈清的手指抚过门上的刻痕。',
-  '近景：门开了，老周探出头。',
-  '空镜：雨打在窗户上',
-  '镜头一：陆沉站在窗前',
-  '闪回：七年前',
-  '短信：您的余额为0元。',
-])('不是台词，也不用问：%s', (line) => {
-  expect(read(line)).toEqual({ kind: 'text' });
+  ['陆沉：走吧。', '走吧。'],
+  ['阿梅：我就笑了。我说：“那算了。”', '我就笑了。我说：“那算了。”'],
+  ['陆沉：“走吧。”', '走吧。'],
+  ['陆沉：“走吧。”他转身离开。', '“走吧。”他转身离开。'],
+  ['我等了很久。', '我等了很久。'],
+  ['「你骗我！」', '你骗我！'],
+])('从第一个冒号之后到结尾，没有冒号就是整段：%s', (text, words) => {
+  const span = wholeSpeech(text, shapeOf(text));
+  expect(span && text.slice(span.start, span.end)).toBe(words);
 });
 
-test('叙述里像是在说话的引号，单独列出来', () => {
-  expect(read('“沈公子来得真快。”屏风后面的人说，“我等了很久”')).toEqual({
-    kind: 'text',
-    maybe: [
-      [null, '沈公子来得真快。'],
-      [null, '我等了很久'],
-    ],
-  });
-  expect(read('她们都叫他“小栀”，从不叫全名。')).toEqual({ kind: 'text' });
-  expect(read('陆沉：“走吧。”他转身离开。')).toEqual({
-    kind: 'text',
-    maybe: [['陆沉', '走吧。']],
-  });
+test.each([
+  ['陆沉：', '陆沉'],
+  ['1. **林晚看着顾北辰**（冷笑）：（起身）“', '林晚看着顾北辰'],
+  ['△【特写】陆沉 OS：', '陆沉 OS'],
+  ['鱼怎么卖？　老周：', '老周'],
+])('台词前面、冒号之前的写法：%s', (text, label) => {
+  expect(labelBefore(text, 0, text.length)?.label).toBe(label);
+});
+
+// ---- 场次标题：只核对完全标准的 ----
+
+test.each([
+  ['1-1　旧站台　夜　外', '旧站台', '夜', 'exterior'],
+  ['1-1 日 内 林家客厅', '林家客厅', '日', 'interior'],
+  ['第三场 末班车厢 夜 内', '末班车厢', '夜', 'interior'],
+  ['场景一：山村小院 日 外', '山村小院', '日', 'exterior'],
+  ['第一場　舊書店　夜　內', '舊書店', '夜', 'interior'],
+  ['1-2 夜外 海城医院-天台', '海城医院-天台', '夜', 'exterior'],
+  ['1-3 院子 日 内/外', '院子', '日', 'both'],
+])('标准的场次标题：%s', (line, location, time, setting) => {
+  expect(readStandardHeading(line)).toEqual({ location, time, setting });
+});
+
+test.each([
+  '第三场 走廊',
+  '1-3 医院走廊 夜',
+  '地点：急诊室',
+  '内景 便利店 深夜',
+  '第二场 大雨里，陆沉跪在门外',
+  '2-3 个黑衣人冲进来，把林小雨按在地上',
+  '3-5 名保镖围上来',
+  '1-4 他推开门，走了 夜 外',
+])('不完全标准的不拿来比对：%s', (line) => {
+  expect(readStandardHeading(line)).toBeNull();
+});
+
+test('标题和人物表里的字都已经记下来时，不用再看', () => {
+  const place = (line: string, ...places: string[]) => hasOnlyKnownWords(line, { places });
+  const cast = (line: string, ...names: string[]) => hasOnlyKnownWords(line, { names });
+  expect(place('第三场 走廊', '走廊')).toBe(true);
+  expect(place('1. 傅氏集团 总裁办公室 日 内', '傅氏集团 总裁办公室')).toBe(true);
+  expect(place('时间：同一天', '同一天')).toBe(true);
+  expect(cast('人物：林晚、陆沉', '林晚', '陆沉')).toBe(true);
+  // 只记了一部分的，也要看。
+  expect(place('第一场 顾家餐厅', '家餐厅')).toBe(false);
+  expect(cast('人物：林晚、林晚晴', '林晚晴')).toBe(false);
+  expect(hasOnlyKnownWords('第二场 陆沉昏倒', { places: ['急诊室'], names: ['陆沉'] })).toBe(false);
+  expect(cast('人物：林晚、陆沉、保镖若干', '林晚', '陆沉')).toBe(false);
+  expect(cast('演员：导演，她流血了！', '导演')).toBe(false);
 });
 
 test.each(['EP3', 'EP 3', 'EP.3', 'EP . 3', 'Episode 3'])('认得英文的集名：%s', (line) => {
   expect(parseEpisodeHeading(`${line} 重逢`)).toEqual({ number: '3', title: '重逢' });
-});
-
-test('有几个引号没有合上，也认得后面合上的', () => {
-  expect(read('「「她说：“走吧。”')).toEqual({
-    kind: 'text',
-    maybe: [[null, '走吧。']],
-  });
 });
 
 test('特别长的空白和符号也很快认完，不会卡住服务', () => {
@@ -327,25 +269,12 @@ test('特别长的空白和符号也很快认完，不会卡住服务', () => {
   expect(performance.now() - started).toBeLessThan(5000);
 });
 
-test('随机的剧本：分集和分段之后，一个字都不少，先后不变；认出来的部分都在原文里', () => {
+test('随机的剧本：分集和分段之后，一个字都不少，先后不变', () => {
   for (let seed = 0; seed < 2000; seed += 1) {
     const text = randomScript(createRandom(seed));
     const episodes = splitEpisodes(text);
     const kept = episodes.flatMap(({ paragraphs }) => paragraphs);
     expect([seed, kept]).toEqual([seed, splitParagraphs(text)]);
     expect(kept.join('').replace(/\s/g, '')).toBe(text.replace(/\s/g, ''));
-    for (const { paragraphs } of episodes) {
-      for (const [index, info] of readSource(paragraphs).infos.entries()) {
-        const paragraph = paragraphs[index] ?? '';
-        let last = 0;
-        for (const { start, end } of [...info.speech, ...info.maybe]) {
-          const words = paragraph.slice(start, end);
-          expect([seed, start >= last, words.isWellFormed()]).toEqual([seed, true, true]);
-          expect(words).toBe(words.trim());
-          expect(words).toMatch(/[\p{L}\p{N}]/u);
-          last = end;
-        }
-      }
-    }
   }
 });

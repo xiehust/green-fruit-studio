@@ -22,16 +22,20 @@ import {
   writtenNamesOf,
 } from './breakdown.ts';
 import {
+  hasWord,
+  labelBefore,
   nameFinder,
-  narrationOf,
+  possibleSpeech,
   type ScriptSource,
   type Span,
-  type SpeechSpan,
   trimSpan,
+  unspokenSpans,
+  without,
 } from './script.ts';
 import { ALIAS_SEPARATORS, ALIASES_MAX, isSingleCharacter } from './settings.ts';
 import {
   LINE_TEXT_MAX_LENGTH,
+  LINE_TONE_MAX_LENGTH,
   SHOT_ACTION_MAX_LENGTH,
   SHOT_CAST_MAX,
   SHOT_DURATION_MAX_MS,
@@ -189,15 +193,14 @@ function apply(source: ScriptSource, content: BreakdownContent, operation: Break
       if (findOverlap(content, { paragraph, ...span })) {
         throw new OperationError('这几个字已经是别的台词了');
       }
-      const spoken = spokenAt(source, paragraph, span);
       const { shot } = findShot(content, shotId);
+      const like = describeSpeech(source, content, paragraph, span.start);
       content.skipped = content.skipped.filter((one) => one !== paragraph);
       addLine(content, shot, {
         paragraph,
         ...span,
-        characterId: characterId ?? (spoken ? speakerOf(content, spoken) : null),
-        tone: spoken?.tone ?? '',
-        offscreen: spoken?.offscreen ?? false,
+        ...like,
+        characterId: characterId ?? like.characterId,
       });
       return;
     }
@@ -208,10 +211,10 @@ function apply(source: ScriptSource, content: BreakdownContent, operation: Break
       const { shot, line } = findLine(content, operation.lineId);
       const target = findShot(content, operation.shotId).shot;
       if (target === shot) return;
+      const isAllSpeech = narrationOf(source, content, line.paragraph) === '';
       shot.lines.splice(shot.lines.indexOf(line), 1);
       // 这一段的内容都搬走了，就不再算在原来的镜头里。
       const isLeft = shot.lines.some((one) => one.paragraph === line.paragraph);
-      const isAllSpeech = source.infos[line.paragraph - 1]?.kind === 'dialogue';
       if (!isLeft && isAllSpeech) unplace(shot, line.paragraph);
       target.paragraphs = union(target.paragraphs, [line.paragraph]);
       target.lines.push(line);
@@ -345,7 +348,7 @@ export const differentKey = (a: string, b: string) => `different:${[a, b].sort()
 
 export const emptyShot = (id: string): DraftShot => ({
   id,
-  durationMs: suggestDurationMs({ paragraphs: [], infos: [] }, { lines: [], action: '' }),
+  durationMs: suggestDurationMs({ paragraphs: [], shapes: [] }, { lines: [], action: '' }),
   size: null,
   cameraMove: null,
   action: '',
@@ -434,27 +437,130 @@ export const findOverlap = (content: BreakdownContent, span: Span & { paragraph:
     (line) => line.paragraph === span.paragraph && line.start < span.end && span.start < line.end,
   );
 
-/** 还没有放进任何镜头的台词。已经放了一部分的，只返回剩下的部分。 */
-export function unplacedSpeech(source: ScriptSource, content: BreakdownContent, number: number) {
-  const text = source.paragraphs[number - 1] ?? '';
-  const placed = linesOf(content)
-    .filter((line) => line.paragraph === number)
+/** 每一段里的台词，按先后。要看很多段时只算一次。 */
+export function linesByParagraph(content: BreakdownContent): Map<number, DraftLine[]> {
+  return Map.groupBy(linesOf(content).sort(comparePlaces), (line) => line.paragraph);
+}
+
+const linesIn = (content: BreakdownContent, paragraph: number): DraftLine[] =>
+  linesOf(content)
+    .filter((line) => line.paragraph === paragraph)
     .sort(comparePlaces);
-  return (source.infos[number - 1]?.speech ?? []).flatMap((speech) => {
-    const left: SpeechSpan[] = [];
-    let { start } = speech;
-    const inside = placed.filter((line) => line.start < speech.end && speech.start < line.end);
-    for (const line of [...inside, { start: speech.end, end: speech.end }]) {
-      const gap =
-        start < line.start
-          ? trimSpan(text, { start, end: Math.min(line.start, speech.end) })
-          : null;
-      if (gap && /[\p{L}\p{N}]/u.test(text.slice(gap.start, gap.end)))
-        left.push({ ...speech, ...gap });
-      start = Math.max(start, line.end);
+
+/**
+ * 每句台词前面、冒号之前的写法，例如“林晚看着顾北辰”。同一个人接着说的，和前一句一样；前面没有
+ * 冒号的没有。
+ */
+export function speakerLabels(
+  { paragraphs }: ScriptSource,
+  content: BreakdownContent,
+): Map<string, string> {
+  const labels = new Map<string, string>();
+  for (const [paragraph, lines] of linesByParagraph(content)) {
+    const text = paragraphs[paragraph - 1] ?? '';
+    let current: string | null = null;
+    let from = 0;
+    for (const line of lines) {
+      current = labelBefore(text, from, line.start)?.label ?? current;
+      if (current) labels.set(line.id, current);
+      from = line.end;
     }
-    return left;
+  }
+  return labels;
+}
+
+/** 冒号前面写的是不是他：以他的称呼开头，后面可以有动作，例如“老周笑着说”。 */
+const isNamed = (content: BreakdownContent, characterId: string | null) => (label: string) =>
+  content.characters.some(
+    (one) => one.id === characterId && writtenNamesOf(one).some((name) => label.startsWith(name)),
+  );
+
+/** 已经有台词的一段里，还有哪些字没有人念。 */
+export function unspokenIn(
+  { paragraphs, shapes }: ScriptSource,
+  content: BreakdownContent,
+  paragraph: number,
+  lines: readonly DraftLine[],
+): Span[] {
+  const shape = shapes[paragraph - 1];
+  if (!shape) return [];
+  const spoken = lines.map(({ start, end, characterId }) => ({
+    start,
+    end,
+    // 还不知道是谁时，会先问是谁说的，不用再问一遍前面的称呼。
+    isNamed: characterId === null ? () => true : isNamed(content, characterId),
+  }));
+  return unspokenSpans(paragraphs[paragraph - 1] ?? '', shape, spoken);
+}
+
+const OFFSCREEN =
+  /心声|心聲|内心|內心|心里|心裡|心想|画外|畫外|旁白|独白|獨白|(?:^|[^a-z])(?:o\.?s|v\.?o|o\.?c)(?:$|[^a-z])/i;
+
+/**
+ * 主人把原文里的一句话加成台词时，先填好是谁、什么语气，之后可以改。只在很确定时填：接着同一个人
+ * 前一句说的，或者冒号前面正好是一个角色的称呼。
+ */
+function describeSpeech(
+  source: ScriptSource,
+  content: BreakdownContent,
+  paragraph: number,
+  start: number,
+): Pick<DraftLine, 'characterId' | 'tone' | 'offscreen'> {
+  const text = source.paragraphs[paragraph - 1] ?? '';
+  const others = linesIn(content, paragraph);
+  const before = others.filter((line) => line.end <= start).at(-1);
+  const from = before?.end ?? 0;
+  const lead = labelBefore(text, from, start);
+  if (!lead && before) {
+    const { characterId, tone, offscreen } = before;
+    return { characterId, tone, offscreen };
+  }
+  const asides = source.shapes[paragraph - 1]?.asides ?? [];
+  const tone = asides
+    .filter((aside) => aside.start >= from && aside.end <= start)
+    .map((aside) => text.slice(aside.start + 1, aside.end - 1).trim())
+    .join('，')
+    .slice(0, LINE_TONE_MAX_LENGTH)
+    .toWellFormed();
+  const character = lead ? findWritten(content, lead.label) : undefined;
+  const offscreen = OFFSCREEN.test(`${lead?.label ?? ''}，${tone}`.normalize('NFKC'));
+  return { characterId: character?.id ?? null, tone, offscreen };
+}
+
+/**
+ * 一段里叙述的部分，从 from 开始：去掉已经是台词的、台词前面的称呼和引号。一句台词都没有时，
+ * 是整段。
+ */
+export function narrationOf(
+  source: ScriptSource,
+  content: BreakdownContent,
+  paragraph: number,
+  from = 0,
+): string {
+  const text = source.paragraphs[paragraph - 1] ?? '';
+  const spoken = linesIn(content, paragraph);
+  let previous = 0;
+  const holes = spoken.flatMap((line) => {
+    const lead = labelBefore(text, previous, line.start);
+    previous = line.end;
+    const isQuoted = source.shapes[paragraph - 1]?.quotes.some(
+      (quote) => quote.start <= line.start && line.end <= quote.end,
+    );
+    return [
+      ...(lead ? [{ start: lead.start, end: line.start }] : []),
+      isQuoted ? { start: line.start - 1, end: line.end + 1 } : line,
+    ];
   });
+  // 台词里还没有人念的，会单独问，不写进动作。
+  const left = [...holes, ...unspokenIn(source, content, paragraph, spoken)].sort(
+    (a, b) => a.start - b.start,
+  );
+  const words = without([{ start: from, end: text.length }], left)
+    .map(({ start, end }) => text.slice(start, end))
+    .join('')
+    .replace(/^[^\p{L}\p{N}“「『"＂（(【[]+/u, '')
+    .trim();
+  return hasWord(words) ? words : '';
 }
 
 function placeParagraphs(
@@ -467,18 +573,40 @@ function placeParagraphs(
   content.skipped = content.skipped.filter((one) => !numbers.includes(one));
   shot.paragraphs = union(shot.paragraphs, numbers);
   for (const paragraph of shot.paragraphs.filter((one) => numbers.includes(one))) {
+    draftLines(source, content, shot, paragraph);
     // 叙述接在动作后面，否则放进来的内容不会出现在画面里。
-    const narration = narrationOf(source, paragraph);
+    const narration = narrationOf(source, content, paragraph);
     if (narration && !shot.action.includes(narration)) {
       shot.action = joinAction(shot.action, narration);
     }
-    const text = source.paragraphs[paragraph - 1] ?? '';
-    for (const speech of unplacedSpeech(source, content, paragraph)) {
-      const characterId = speakerOf(content, speech);
-      for (const span of splitLongSpan(text, speech)) {
-        const { tone, offscreen } = speech;
-        addLine(content, shot, { paragraph, ...span, characterId, tone, offscreen });
-      }
+  }
+}
+
+/** 冒号前面正好是一个角色的称呼时，后面的就是他的台词。别的写法不猜，留着问主人。 */
+function draftLines(
+  source: ScriptSource,
+  content: BreakdownContent,
+  shot: DraftShot,
+  paragraph: number,
+) {
+  const text = source.paragraphs[paragraph - 1] ?? '';
+  const shape = source.shapes[paragraph - 1];
+  const existing = linesIn(content, paragraph);
+  if (!shape) return;
+  const label = labelBefore(text, 0, shape.after ?? 0)?.label ?? '';
+  const isCertain = label !== '' && findWritten(content, label) !== undefined;
+  const spans =
+    existing.length > 0
+      ? unspokenIn(source, content, paragraph, existing)
+      : isCertain
+        ? without(possibleSpeech(text, shape), shape.asides)
+        : [];
+  for (const span of spans) {
+    const trimmed = trimSpan(text, span);
+    if (!trimmed || !hasWord(text.slice(trimmed.start, trimmed.end))) continue;
+    const like = describeSpeech(source, content, paragraph, trimmed.start);
+    for (const piece of splitLongSpan(text, trimmed)) {
+      addLine(content, shot, { paragraph, ...piece, ...like });
     }
   }
 }
@@ -525,31 +653,6 @@ export function addLine(content: BreakdownContent, shot: DraftShot, line: Omit<D
   shot.paragraphs = union(shot.paragraphs, [line.paragraph]);
   shot.lines.push({ id: newId(content, 'line'), ...line });
   shot.lines.sort(comparePlaces);
-}
-
-/** 原文的这几个字，按格式是谁说的哪一句。 */
-export const spokenAt = ({ infos }: ScriptSource, paragraph: number, span: Span) => {
-  const info = infos[paragraph - 1];
-  return [...(info?.speech ?? []), ...(info?.maybe ?? [])].find(
-    (one) => one.start < span.end && span.start < one.end,
-  );
-};
-
-/** 按格式写明的说话的人。还不在角色里、又有把握时就加上；没有把握时由主人选。 */
-function speakerOf(content: BreakdownContent, { speaker, label, sure }: SpeechSpan): string | null {
-  if (!speaker) return null;
-  const known = findWritten(content, speaker) ?? findByLabel(content, label);
-  return known?.id ?? (sure || label === speaker ? addCharacter(content, speaker).id : null);
-}
-
-/** “林晚看着顾北辰”是林晚。名字长的优先。 */
-export function findByLabel(content: BreakdownContent, label: string) {
-  const matches = content.characters.flatMap((character) =>
-    writtenNamesOf(character)
-      .filter((name) => label.startsWith(name))
-      .map((name) => ({ character, length: name.length })),
-  );
-  return matches.sort((a, b) => b.length - a.length)[0]?.character;
 }
 
 function unplace(shot: DraftShot, paragraph: number) {
@@ -616,9 +719,10 @@ function splitShot(
   }
   shot.lines = first;
   next.lines = second;
+  scene.shots.splice(index + 1, 0, next);
   // 后一个镜头的动作和出场的人按它自己的原文重新写，不照抄前一个。
   const narration = next.paragraphs
-    .map((number) => narrationOf(source, number, number === paragraph ? at : 0))
+    .map((number) => narrationOf(source, content, number, number === paragraph ? at : 0))
     .join('')
     .slice(0, SHOT_ACTION_MAX_LENGTH)
     .toWellFormed();
@@ -629,7 +733,6 @@ function splitShot(
   next.action = narration || speakingAction(content, next) || shot.action;
   shot.durationMs = suggestDurationMs(source, shot);
   next.durationMs = suggestDurationMs(source, next);
-  scene.shots.splice(index + 1, 0, next);
 }
 
 /** 台词太长时，在哪里拆开最合适：两句之间，或者一句里靠近中间的标点之后。找不到时返回 null。 */
@@ -644,7 +747,7 @@ export function findSplit(
     if (index > 0) places.push({ paragraph: line.paragraph, at: line.start, before: total });
     for (const match of text.matchAll(/[，。！？；、…—,.!?;～~]+/g)) {
       const end = match.index + match[0].length;
-      if (/[\p{L}\p{N}]/u.test(text.slice(0, end)) && /[\p{L}\p{N}]/u.test(text.slice(end))) {
+      if (hasWord(text.slice(0, end)) && hasWord(text.slice(end))) {
         places.push({ paragraph: line.paragraph, at: line.start + end, before: total + end });
       }
     }
@@ -668,7 +771,7 @@ function splitMiddle(source: ScriptSource, { lines }: DraftShot) {
   for (let distance = 0; distance < middle; distance += 1) {
     for (const at of [middle + distance, middle - distance]) {
       const isInWord = /[A-Za-z]/.test(text[at - 1] ?? '') && /[A-Za-z]/.test(text[at] ?? '');
-      const hasBoth = HAS_WORD.test(text.slice(0, at)) && HAS_WORD.test(text.slice(at));
+      const hasBoth = hasWord(text.slice(0, at)) && hasWord(text.slice(at));
       if (isBoundary(text, at) && !isInWord && hasBoth) {
         return { paragraph: line.paragraph, at: line.start + at };
       }
@@ -676,7 +779,6 @@ function splitMiddle(source: ScriptSource, { lines }: DraftShot) {
   }
   return null;
 }
-const HAS_WORD = /[\p{L}\p{N}]/u;
 
 // ---- 角色 ----
 
@@ -728,10 +830,11 @@ function separateAlias(
   original.aliases = original.aliases.filter((one) => one.name !== alias);
   const other = addCharacter(content, alias);
   dismiss(content, differentKey(original.name, alias));
+  const labels = speakerLabels(source, content);
   for (const shot of shotsOf(content)) {
     for (const line of shot.lines) {
-      const speaker = spokenAt(source, line.paragraph, line)?.speaker;
-      if (line.characterId === original.id && speaker === alias) line.characterId = other.id;
+      const label = labels.get(line.id);
+      if (line.characterId === original.id && label === alias) line.characterId = other.id;
     }
     if (!shot.cast.includes(original.id)) continue;
     const mentioned = mentionedIn(content, source, shot);
@@ -842,7 +945,8 @@ export function findDamage(source: ScriptSource, content: BreakdownContent): str
   const names = content.characters.flatMap(namesOf);
   if (names.some((name) => name.trim() === '')) problems.push('角色没有称呼');
   if (new Set(names).size !== names.length) problems.push('两个角色的称呼或别名重复');
-  if (![...content.withoutShot, ...content.notDialogue].every(exists)) {
+  const described = [...content.withoutShot.map((one) => one.paragraph), ...content.notDialogue];
+  if (!described.every(exists)) {
     problems.push('模型说明的段落不存在');
   }
   if (content.characters.some((character) => character.aliases.length > ALIASES_MAX)) {

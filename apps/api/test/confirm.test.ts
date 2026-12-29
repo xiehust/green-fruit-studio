@@ -293,7 +293,7 @@ test('作品里已有的服务员是另一个人：改称呼之后，台词都�
     type: 'remove_line',
     lineId: linesOf(renamed.content)[0]?.id ?? '',
   });
-  const add = removed.issues.find((issue) => issue.code === 'missing_line')?.options[0];
+  const add = removed.issues.find((issue) => issue.code === 'possible_line')?.options[0];
   if (!add || !('operations' in add)) throw new Error('没有提醒漏掉的台词');
   await me.confirm(await me.edit(removed, ...add.operations));
   const { characters, lines } = await formalData(work.id);

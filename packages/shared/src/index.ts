@@ -8,6 +8,7 @@ export * from './jobs.ts';
 export * from './media.ts';
 export * from './providers.ts';
 export * from './sample-script.ts';
+export * from './scene-heading.ts';
 export * from './script.ts';
 export * from './script-views.ts';
 export * from './settings.ts';

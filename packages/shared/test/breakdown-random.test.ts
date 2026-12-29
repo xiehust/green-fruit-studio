@@ -65,5 +65,5 @@ test('没有镜头时，每一段原文都列出来', () => {
   };
   const [first, ...others] = check(source, content);
   expect(first?.code).toBe('no_shots');
-  expect(others.map((issue) => issue.paragraphs)).toEqual([[2, 3, 5]]);
+  expect(others.map((issue) => issue.paragraphs)).toEqual([[1, 2, 3, 4, 5]]);
 });

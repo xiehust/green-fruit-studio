@@ -1,6 +1,7 @@
 export { isBetterAnswer, type ReadAnswer, readAnswer } from './breakdown-answer.ts';
 export {
   BREAKDOWN_PROMPT_VERSION,
+  type BreakdownAnswer,
   type StoredTextRequest,
   writeBreakdownRequest,
   writeRetryRequest,
