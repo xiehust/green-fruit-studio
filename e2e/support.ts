@@ -19,6 +19,8 @@ export async function signInWithPassword(
   username = 'admin',
   password = ADMIN_PASSWORD,
 ) {
+  // 每个回答都会延长会话。先离开页面，否则还没回来的请求会把旧的会话又写回去。
+  await page.goto('about:blank');
   await page.context().clearCookies();
   await page.goto('/');
   await page.getByLabel('用户名').fill(username);

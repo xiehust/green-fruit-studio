@@ -54,6 +54,7 @@ try {
   await waitForDatabase(pool, {
     timeoutMs: 30_000,
     onWait: () => console.log('数据库还没有准备好，正在等它启动'),
+    signal: stop.signal,
   });
   await requireFfmpeg();
   const media = await createDiskMediaStore(mediaDirectoryFromEnv());
