@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { createDatabase, createPool, postgresConfigFromEnv } from '@green-fruit/db';
@@ -29,16 +30,18 @@ import { createAccount } from '../../../api/src/accounts.ts';
 import { buildApp } from '../../../api/src/app.ts';
 import { readPassword } from '../../../api/src/cli/password.ts';
 import { runWorker } from '../worker.ts';
-import { drawFigure } from './pictures.ts';
 import { type DemoStory, STORIES } from './stories.ts';
 
 /** 示例里的模拟供应商快一些，不用等很久。 */
-const STEP_MS = 300;
+const STEP_MS = 100;
 const ORIGIN = 'http://127.0.0.1';
+
+const readPicture = (name: string) =>
+  readFile(new URL(`../../assets/demo/${name}.jpg`, import.meta.url));
 
 /**
  * 在没有作品的数据库里建好两部示例作品，方便试用。走的是和网页一样的接口和后台任务，
- * 所以数据和手工做出来的完全一样。图片由程序画，视频和配音由模拟模型生成，不联网，也不花钱。
+ * 所以数据和手工做出来的完全一样。图片是预先画好的插画，视频和配音由模拟模型生成，不联网，也不花钱。
  */
 async function main() {
   const { values } = parseArgs({ options: { username: { type: 'string' } } });
@@ -176,7 +179,7 @@ async function createStory(call: Call, story: DemoStory) {
   console.log(`正在建“${story.work.name}”`);
   const work = await create<Work>('/api/works', story.work);
   const people = new Map<string, { characterId: string; lookId: string }>();
-  for (const { name, aliases, appearance, voiceId, look, description, figure } of story.people) {
+  for (const { name, aliases, appearance, voiceId, look, description, picture } of story.people) {
     const character = await create<Character>(`/api/works/${work.id}/characters`, {
       name,
       appearance,
@@ -193,22 +196,25 @@ async function createStory(call: Call, story: DemoStory) {
         purposes.map(
           async (purpose): Promise<[ImagePurpose, Buffer]> => [
             purpose,
-            await drawFigure(figure, purpose),
+            await readPicture(`${picture}-${purpose}`),
           ],
         ),
       ),
     );
     people.set(name, { characterId: character.id, lookId: created.id });
   }
-  const { draw, ...place } = story.location;
-  const location = await create<Reference>(`/api/works/${work.id}/locations`, place);
-  await approve(`/api/locations/${location.id}`, [['wide', await draw()]]);
+  const locationIds: string[] = [];
+  for (const { picture, ...place } of story.locations) {
+    const { id } = await create<Reference>(`/api/works/${work.id}/locations`, place);
+    await approve(`/api/locations/${id}`, [['wide', await readPicture(picture)]]);
+    locationIds.push(id);
+  }
 
   const episode = await create<Episode>(`/api/works/${work.id}/episodes`, {
     title: story.episode,
   });
   const scene = await create<Scene>(`/api/episodes/${episode.id}/scenes`, {
-    locationId: location.id,
+    locationId: locationIds[0],
     time: story.time,
   });
   const find = (name: string) => {

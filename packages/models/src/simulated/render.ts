@@ -1,0 +1,123 @@
+import { rm, stat, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { type MediaStore, runFfmpeg } from '@green-fruit/media';
+import type { AspectRatio } from '@green-fruit/shared';
+import { readDirection } from './direction.ts';
+import { compose, RAIN_SLANT, type View } from './picture.ts';
+
+const LABEL_IMAGE = fileURLToPath(new URL('../../assets/simulated-label.png', import.meta.url));
+
+/** 768P 的画面。官方没有写明具体像素，按短边 768 取偶数。 */
+const SIZES: Record<AspectRatio, { width: number; height: number }> = {
+  '16:9': { width: 1366, height: 768 },
+  '9:16': { width: 768, height: 1366 },
+};
+const FPS = 24;
+/** 雨每秒落下几个画面的高度。 */
+const RAIN_SPEED = 1.5;
+
+export interface VideoPayload {
+  jobId: string;
+  prompt: string;
+  durationSeconds: number;
+  aspectRatio: AspectRatio;
+  images: string[];
+  audio: string | null;
+}
+
+/**
+ * 画一段模拟视频：地点图铺满画面，人物在前面，镜头缓慢移动，右上角标明是模拟的。声音就是送来的整段配音。
+ * take 是第几次用这几张参考图生成，每次的取景、位置和色调不同。
+ */
+export async function renderVideo(
+  { prompt, durationSeconds, aspectRatio, images, audio }: VideoPayload,
+  take: number,
+  media: MediaStore,
+  signal: AbortSignal,
+): Promise<{ path: string; size: number; remove: () => Promise<void> }> {
+  const frame = SIZES[aspectRatio];
+  const { width, height } = frame;
+  const picture = await compose(
+    images.map((id) => media.localPath(id)),
+    readDirection(prompt, images.length),
+    frame,
+    take,
+  );
+  signal.throwIfAborted();
+  const directory = await media.createTemporary();
+  const remove = () => rm(directory, { recursive: true, force: true });
+  try {
+    const { scene, people, rain, view } = picture;
+    const layers = [scene, people, rain].filter((layer) => layer !== null);
+    const inputs = await Promise.all(
+      layers.map(async (layer, index) => {
+        const path = join(directory, `layer-${index}.rgba`);
+        await writeFile(path, layer.data);
+        const size = `${layer.width}x${layer.height}`;
+        return ['-f', 'rawvideo', '-pixel_format', 'rgba', '-video_size', size, '-i', path];
+      }),
+    );
+    const frames = durationSeconds * FPS;
+    // 静止的一张反复用，只解码一次。
+    const still = (format: string) =>
+      `scale=out_color_matrix=bt709:out_range=tv,format=${format},loop=-1:1,fps=${FPS},trim=end_frame=${frames}`;
+    const margin = Math.round(Math.min(width, height) * 0.026);
+    const fallen = `mod(t*${RAIN_SPEED},1)`;
+    const enlarge = scene.width < width ? `,scale=${width}:${height}:flags=bilinear` : '';
+    const filters = [
+      `[0:v]${still('yuv420p')},${moving(view, frames)}${enlarge}[scene]`,
+      ...(people ? [`[1:v]${still('yuva420p')}[people]`, '[scene][people]overlay[scene]'] : []),
+      ...(rain
+        ? [
+            `[${layers.indexOf(rain)}:v]${still('yuva420p')}[rain]`,
+            `[scene][rain]overlay=x='-${height * RAIN_SLANT}*${fallen}':y='${height}*(${fallen}-1)'[scene]`,
+          ]
+        : []),
+      `[${layers.length}:v]scale=${Math.round(Math.min(width, height) * 0.36)}:-2[label]`,
+      `[scene][label]overlay=W-w-${margin}:${margin},format=yuv420p[out]`,
+    ];
+    const path = join(directory, 'video.mp4');
+    await runFfmpeg(
+      [
+        ...inputs.flat(),
+        ...['-i', LABEL_IMAGE],
+        ...(audio
+          ? ['-protocol_whitelist', 'file', '-i', media.localPath(audio)]
+          : ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=mono']),
+        ...['-filter_complex', filters.join(';')],
+        ...['-map', '[out]', '-map', `${layers.length + 1}:a`],
+        ...['-t', String(durationSeconds), '-c:v', 'libx264', '-preset', 'veryfast'],
+        ...['-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709'],
+        ...['-c:a', 'aac', '-ac', '2', '-movflags', '+faststart'],
+      ],
+      path,
+      signal,
+    );
+    return { path, size: (await stat(path)).size, remove };
+  } catch (error) {
+    await remove();
+    throw error;
+  }
+}
+
+/** 取景框从开头匀速移到结尾。按小数取样，慢慢移动时不会一格一格地跳。 */
+function moving({ start, end, sway }: View, frames: number): string {
+  const edge = (side: keyof View['start']) =>
+    `(${start[side].toFixed(5)}+${(end[side] - start[side]).toFixed(5)}*in/${frames})`;
+  const [across, down] = [`${sway}*sin(in/9)`, `${sway}*sin(in/6.3+1)`];
+  const [left, right] = [`W*(${edge('left')}+${across})`, `W-W*(${edge('right')}-${across})`];
+  const [top, bottom] = [`H*(${edge('top')}+${down})`, `H-H*(${edge('bottom')}-${down})`];
+  const corners = {
+    x0: left,
+    y0: top,
+    x1: right,
+    y1: top,
+    x2: left,
+    y2: bottom,
+    x3: right,
+    y3: bottom,
+  };
+  const written = Object.entries(corners).map(([name, value]) => `${name}='${value}'`);
+  return `perspective=${written.join(':')}:interpolation=linear:eval=frame`;
+}
