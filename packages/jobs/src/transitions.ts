@@ -1,8 +1,16 @@
 import type { Database } from '@green-fruit/db';
 import { type AudioVideoInfo, DURATION_TOLERANCE_MS } from '@green-fruit/media';
-import { addUsage } from '@green-fruit/models';
+import {
+  addUsage,
+  completeImage,
+  type WaitingImageInput,
+  type WrittenImagePrompt,
+} from '@green-fruit/models';
 import {
   type BreakdownContent,
+  CONFIRM_REASON_LABELS,
+  type ConfirmReason,
+  type ImageContentType,
   type JobStatus,
   jobStatusLabel,
   type Resolution,
@@ -50,12 +58,15 @@ interface Step {
   onlyIf?: RawBuilder<boolean>;
   /** 编号也必须还是这个。 */
   providerJobId?: string | null;
+  /** 在同一个事务里，改状态之前执行，用来按固定的先后上锁。 */
+  prepare?: (trx: Transaction<Database>) => Promise<void>;
   /** 在同一个事务里，状态改好之后执行。 */
   attach?: (trx: Transaction<Database>, job: { id: string; workId: string }) => Promise<void>;
 }
 
 async function move(db: Db, id: string, step: Step): Promise<boolean> {
   return db.transaction().execute(async (trx) => {
+    await step.prepare?.(trx);
     const row = await trx
       .updateTable('jobs')
       .set({ ...step.set, status: step.to })
@@ -65,7 +76,7 @@ async function move(db: Db, id: string, step: Step): Promise<boolean> {
         query.where('provider_job_id', 'is not distinct from', step.providerJobId ?? null),
       )
       .$if(step.onlyIf !== undefined, (query) => query.where(step.onlyIf as RawBuilder<boolean>))
-      .returning('work_id')
+      .returning(['work_id', 'kind'])
       .executeTakeFirst();
     if (!row) return false;
     const job = { id, workId: row.work_id };
@@ -76,8 +87,32 @@ async function move(db: Db, id: string, step: Step): Promise<boolean> {
       message: step.message,
       userId: step.userId,
     });
+    if (row.kind === 'image_prompt' && (step.to === 'failed' || step.to === 'cancelled')) {
+      await releaseWaiting(trx, id, step.to);
+    }
     return true;
   });
+}
+
+/** 等着它的图片还没有开始，也不会再开始：和提示词在同一个事务里结束，释放预算。 */
+async function releaseWaiting(
+  trx: Transaction<Database>,
+  promptJobId: string,
+  to: 'failed' | 'cancelled',
+) {
+  const problem = to === 'failed' ? '提示词没有整理好，没有出图' : '提示词取消了，没有出图';
+  const rows = await trx
+    .updateTable('jobs')
+    .set({ status: to, problem, ...RELEASED })
+    .where('prompt_job_id', '=', promptJobId)
+    .where('status', '=', 'queued')
+    .returning(['id', 'work_id'])
+    .execute();
+  const message = `${problem}。已释放预算`;
+  await recordEvents(
+    trx,
+    rows.map((row) => ({ id: row.id, workId: row.work_id, status: to, message })),
+  );
 }
 
 /** 按供应商的回答改状态。任务已经不是发出请求时的样子，就丢弃。 */
@@ -129,8 +164,12 @@ export const startSubmitting = (
   move(db, id, {
     from: ['queued'],
     to: 'submitting',
+    // 等着人确认的、已经要取消的，不能交。
+    onlyIf: sql<boolean>`confirm_reasons is null and cancel_requested_at is null`,
     message: '正在提交给供应商',
     set: {
+      problem: '',
+      provider_status: null,
       resubmit_until: repeatable ? after(repeatable.forMs) : null,
       vendor_account: account ?? null,
     },
@@ -141,8 +180,8 @@ export const startResubmitting = (db: Db, sent: Sent) =>
   writeBack(db, sent, {
     from: ['submitting'],
     to: 'submitting',
-    // 准备素材可能花了很久，所以发出之前再核对一次。
-    onlyIf: sql<boolean>`resubmit_until > now()`,
+    // 准备素材可能花了很久，所以发出之前再核对一次。人已经不要了的，不能再交。
+    onlyIf: sql<boolean>`resubmit_until > now() and cancel_requested_at is null`,
     message: '没有收到上一次的回答，再交一次。同一个任务重复提交，供应商只算一次',
   });
 
@@ -200,6 +239,8 @@ export async function saveProviderJobId(
       provider_job_id: providerJobId,
       claimed: false,
       provider_status: null,
+      paused_at: null,
+      confirmed_key: null,
       expires_at: expiresAt,
       overdue_at: overdueAt(expiresAt),
       resubmit_until: null,
@@ -226,37 +267,221 @@ const findHolder = (db: Db, id: string, providerJobId: string) =>
     .where('jobs.id', '<>', id)
     .executeTakeFirst();
 
-/** 不知道供应商有没有收到，继续占用预算，等人决定，不自动重交。 */
-export const markUnknown = (db: Db, id: string, reason: string) =>
-  move(db, id, {
+/**
+ * 供应商太忙，没有收。没有写明收不收费，所以记下是第几次。还能再试的回到排队；试够了就停下等人决定，
+ * 和不知道结果一样占着预算，拒绝过的每一次都按扣费算，不当成没有花。
+ */
+export const refuseBusy = (
+  db: Db,
+  sent: Sent & Pick<Selectable<Database['jobs']>, 'busy_refusals' | 'estimated_cents'>,
+  reason: string,
+  /** 过多久再试。null 是不再试。 */
+  delayMs: number | null,
+) => {
+  const times = sent.busy_refusals + 1;
+  const MAYBE = '可能没有扣费，也可能有';
+  if (delayMs === null) {
+    const problem = `供应商太忙，试了 ${times} 次都没有收，没有出图。${MAYBE}`;
+    return writeBack(db, sent, {
+      from: ['submitting'],
+      to: 'unknown',
+      message: `${problem}。先占用预算 ${yuan(sent.estimated_cents * times)}`,
+      set: { problem, busy_refusals: times, cost_cents: sent.estimated_cents * times },
+    });
+  }
+  const problem = `${reason}，过一会儿自动再试。${MAYBE}`;
+  return writeBack(db, sent, {
     from: ['submitting'],
+    to: 'queued',
+    message: problem,
+    set: { problem, busy_refusals: times, next_attempt_at: after(delayMs) },
+  });
+};
+
+/**
+ * 要结束的任务，先前因为太忙被拒绝过，可能扣了费：不能当成没有花、直接释放，停下等人决定。没有被拒绝过的
+ * 返回 false，照常结束。
+ */
+const stopAfterBusy = (
+  db: Db,
+  { id, from, why, userId }: { id: string; from: JobStatus[]; why: string; userId?: string },
+) =>
+  move(db, id, {
+    from,
     to: 'unknown',
-    message: `不确定供应商有没有收到：${reason}`,
-    set: { problem: reason, resubmit_until: null },
+    onlyIf: sql<boolean>`busy_refusals > 0`,
+    message: `${why}。先前供应商太忙，没有收，可能没有扣费，也可能有，等人决定`,
+    set: {
+      problem: `${why}。先前供应商太忙，没有收，可能没有扣费，也可能有`,
+      cost_cents: sql<number>`estimated_cents * busy_refusals`,
+      provider_status: null,
+      cancel_requested_at: null,
+    },
+    ...(userId ? { userId } : {}),
   });
 
-/** 确定这一次没有执行，例如太频繁：回到排队，过一会儿自动再交。预算一直占着。 */
-export const returnToQueue = (db: Db, sent: Sent, reason: string, delayMs: number) =>
+/**
+ * 太忙停下的，由人决定再试一次，再占用一份预算。prepare 在同一个事务里先锁住作品、核对预算。
+ */
+export const retryBusy = (
+  db: Db,
+  { id, estimatedCents }: { id: string; estimatedCents: number },
+  userId: string,
+  prepare: (trx: Transaction<Database>) => Promise<void>,
+) =>
+  move(db, id, {
+    from: ['unknown'],
+    to: 'queued',
+    onlyIf: sql<boolean>`busy_refusals > 0`,
+    message: `由人决定再试一次，再占用预算 ${yuan(estimatedCents)}`,
+    set: { ...FRESH, refused_since: null, cost_cents: sql<number>`cost_cents + estimated_cents` },
+    userId,
+    prepare,
+  });
+
+/** 不知道供应商有没有收到，继续占用预算，等人决定，不自动重交。 */
+export async function markUnknown(db: Db, id: string, reason: string): Promise<boolean> {
+  const mark = (isCancelled: boolean) => {
+    // 取消过的写明，不然人会以为已经取消了，不去处理。
+    const problem = isCancelled ? `你取消过，可能已经扣费，请到控制台核对。${reason}` : reason;
+    return move(db, id, {
+      from: ['submitting'],
+      to: 'unknown',
+      onlyIf: isCancelled
+        ? sql<boolean>`cancel_requested_at is not null`
+        : sql<boolean>`cancel_requested_at is null`,
+      message: `不确定供应商有没有收到：${problem}`,
+      // 不知道收到没有，就不能再照“取消”处理，由人决定。
+      set: {
+        problem,
+        resubmit_until: null,
+        cancel_requested_at: null,
+        // 先前太忙被拒绝过的也可能扣了费，一起占着。之后由人按“状态不明”处理，不再算太忙。
+        cost_cents: sql<number>`greatest(cost_cents, case when busy_refusals > 0
+          then estimated_cents * (busy_refusals + 1) else 0 end)`,
+        busy_refusals: 0,
+      },
+    });
+  };
+  // 最后一次是防两步中间刚好点了取消。
+  return (await mark(true)) || (await mark(false)) || mark(true);
+}
+
+/** 正在提交的，人有没有要求取消。 */
+export async function isCancelRequested(db: Db, id: string): Promise<boolean> {
+  const row = await db
+    .selectFrom('jobs')
+    .select('cancel_requested_at')
+    .where('id', '=', id)
+    .executeTakeFirst();
+  return row?.cancel_requested_at != null;
+}
+
+/**
+ * 确定这一次没有执行，例如太频繁：回到排队，过一会儿自动再交。预算一直占着。
+ * paused：要人先处理，例如充值，所以标成暂停，提醒他。
+ */
+export const returnToQueue = (
+  db: Db,
+  sent: Sent,
+  reason: string,
+  delayMs: number,
+  { paused = false } = {},
+) =>
   writeBack(db, sent, {
     from: ['submitting'],
     to: 'queued',
-    message: `这次没有提交成，过一会儿自动再试：${reason}`,
+    message: paused ? reason : `这次没有提交成，过一会儿自动再试：${reason}`,
     set: {
       resubmit_until: null,
       vendor_account: null,
-      problem: `还没有提交，会自动再试：${reason}`,
+      problem: paused ? reason : `还没有提交，会自动再试：${reason}`,
+      provider_status: paused ? 'paused' : null,
+      ...(paused ? { paused_at: PAUSED_AT } : {}),
       attempts: sql<number>`attempts + 1`,
       next_attempt_at: after(delayMs),
+      refused_since: sql<Date>`coalesce(refused_since, now())`,
     },
   });
 
+/** 停了又试、试了又停，也从第一次停下算起。 */
+const PAUSED_AT = sql<Date>`coalesce(paused_at, now())`;
+
+/** 余额不足停下之后又变了，不自动接着交，等人确认。预算一直占着，取消才释放。 */
+export const askToConfirm = (db: Db, id: string, reasons: readonly ConfirmReason[]) => {
+  const why = reasons.map((reason) => CONFIRM_REASON_LABELS[reason]).join('，');
+  const problem = `余额不足停下之后，${why}，所以没有自动接着交，要你确认`;
+  return move(db, id, {
+    from: ['queued'],
+    to: 'queued',
+    // 确认过、还没有轮到的，paused_at 已经清掉了。
+    onlyIf: sql<boolean>`(paused_at is not null or confirmed_key is not null) and confirm_reasons is null`,
+    message: problem,
+    set: {
+      problem,
+      confirm_reasons: [...reasons],
+      provider_status: 'paused',
+      paused_at: PAUSED_AT,
+    },
+  });
+};
+
+/**
+ * 同一个供应商其余还在排队的，也先等这么久再交：这时交上去结果一样，还会让供应商觉得太频繁。
+ * paused 是要人先处理的原因，写在每一个上面；只是太频繁时不写。
+ *
+ * 只停视频。出图和整理提示词是一次请求就有结果，没有“余额不足停下、充值后要你确认”这一套：停下来的内容由
+ * held-content.ts 按生成段核对，图片没有生成段。它们交不上去时，按各自的错误结束或者自己再试。
+ */
+export async function holdQueue(
+  db: Db,
+  { id, provider_id }: Pick<Selectable<Database['jobs']>, 'id' | 'provider_id'>,
+  delayMs: number,
+  paused?: string,
+) {
+  if (!provider_id) return;
+  await db
+    .updateTable('jobs')
+    .set({
+      next_attempt_at: sql<Date>`greatest(next_attempt_at, ${after(delayMs)})`,
+      ...(paused
+        ? { problem: paused, provider_status: 'paused' as const, paused_at: PAUSED_AT }
+        : {}),
+    })
+    .where('provider_id', '=', provider_id)
+    .where('kind', '=', 'video')
+    .where('status', '=', 'queued')
+    // 等着人确认的，原因写的是别的。
+    .where('confirm_reasons', 'is', null)
+    .where('id', '<>', id)
+    .execute();
+}
+
 /** 确定没有结果，也没有扣费：供应商拒绝、生成失败、审核不通过，或者素材准备不了。 */
-export const fail = (db: Db, sent: Sent, reason: string) =>
+export const fail = async (db: Db, sent: Sent, reason: string): Promise<boolean> =>
+  // 已经交给供应商、有编号的，不会有“太忙”。
+  ((sent.status === 'queued' || sent.status === 'submitting') &&
+    (await stopAfterBusy(db, { id: sent.id, from: [sent.status], why: reason }))) ||
   writeBack(db, sent, {
     from: ['queued', 'submitting', 'submitted'],
     to: 'failed',
     message: `${reason}。已释放预算`,
-    set: { problem: reason, provider_status: null, resubmit_until: null, ...RELEASED },
+    set: {
+      problem: reason,
+      provider_status: null,
+      resubmit_until: null,
+      confirm_reasons: null,
+      ...RELEASED,
+    },
+  });
+
+/** 供应商处理过了，但没有给结果，也没有写明收不收费。按已经扣费记，宁可多算。 */
+export const failCharged = (db: Db, sent: Sent, reason: string, cents: number) =>
+  writeBack(db, sent, {
+    from: ['submitting'],
+    to: 'failed',
+    message: `${reason}。供应商没有写明这种情况收不收费，先按扣费记 ${yuan(cents)}`,
+    set: { problem: reason, cost_cents: cents, cost_state: 'settled' },
   });
 
 // ---- 查询 ----
@@ -552,11 +777,18 @@ async function forgetReceived(trx: Kysely<Database>, id: string) {
 
 /** intact：从头到尾解码没有出错，只是和供应商说的对不上。 */
 export type ReceivedInfo = AudioVideoInfo & { byteSize: number; intact: boolean };
-export type ResultFile = AudioVideoInfo & { byteSize: number; mediaId: string };
+/** 图片没有时长。 */
+interface PictureInfo {
+  contentType: ImageContentType;
+  durationMs: null;
+  width: number;
+  height: number;
+}
+export type ResultFile = (AudioVideoInfo | PictureInfo) & { byteSize: number; mediaId: string };
 
 /**
  * 文件已经写好，也通过了检查。加上记录、挂到任务上、标为完成、删掉先前留下的内容，
- * 都在同一个事务里。视频、配音和以后的图片都走这里。
+ * 都在同一个事务里。视频、配音和图片都走这里。
  */
 export const saveResult = (db: Db, sent: Sent, file: ResultFile, note = '') =>
   writeBack(db, sent, {
@@ -687,10 +919,10 @@ export async function saveAnswer(db: Db, id: string, answer: TextAnswer): Promis
   });
 }
 
-/** 拆好了：按用量结算，同时建好拆分稿，都在一个事务里。 */
+/** 拆好了：按用量结算，同时建好拆分稿，都在一个事务里。only 不为 null 时只拆了几段，另外存。 */
 export const finishBreakdown = (
   db: Db,
-  job: { id: string; createdBy: string; scriptEpisodeId: string },
+  job: { id: string; createdBy: string; scriptEpisodeId: string; only: number[] | null },
   draft: { content: BreakdownContent; problems: string[] },
   cents: number,
   message: string,
@@ -701,6 +933,21 @@ export const finishBreakdown = (
     message,
     set: { problem: '', cost_cents: cents, cost_state: 'settled' },
     attach: async (trx, { workId }) => {
+      const problems = JSON.stringify(draft.problems.map(toStorable));
+      if (job.only) {
+        await trx
+          .insertInto('partial_breakdowns')
+          .values({
+            job_id: job.id,
+            work_id: workId,
+            script_episode_id: job.scriptEpisodeId,
+            paragraphs: job.only,
+            content: JSON.stringify(draft.content),
+            problems,
+          })
+          .execute();
+        return;
+      }
       const saveId = crypto.randomUUID();
       const { id } = await trx
         .insertInto('breakdowns')
@@ -708,7 +955,7 @@ export const finishBreakdown = (
           work_id: workId,
           script_episode_id: job.scriptEpisodeId,
           job_id: job.id,
-          problems: JSON.stringify(draft.problems.map(toStorable)),
+          problems,
           save_id: saveId,
           episode_id: null,
           confirm_request_id: null,
@@ -731,7 +978,52 @@ export const finishBreakdown = (
     },
   });
 
-/** 没有拆成。cents 为 null 表示确定没有执行，没有花钱。 */
+/**
+ * 图片提示词整理好了，按用量结算。写了什么在 job_answers 里。等着它的图片在同一个事务里补上实际要发的
+ * 内容，接着就能开始；这之前取消的不受影响。
+ */
+export const finishImagePrompt = (
+  db: Db,
+  id: string,
+  written: WrittenImagePrompt,
+  cents: number,
+  message: string,
+) =>
+  move(db, id, {
+    from: ['submitting'],
+    to: 'succeeded',
+    message,
+    set: { problem: '', cost_cents: cents, cost_state: 'settled' },
+    attach: async (trx, { workId }) => {
+      const waiting = await trx
+        .selectFrom('jobs')
+        .select(['id', 'input'])
+        .where('prompt_job_id', '=', id)
+        .where('status', '=', 'queued')
+        .orderBy('id')
+        .forUpdate()
+        .execute();
+      for (const image of waiting) {
+        const input = completeImage(image.input as WaitingImageInput, written);
+        await trx
+          .updateTable('jobs')
+          .set({ final_input: JSON.stringify(input), next_attempt_at: NOW })
+          .where('id', '=', image.id)
+          .execute();
+      }
+      await recordEvents(
+        trx,
+        waiting.map((image) => ({
+          id: image.id,
+          workId,
+          status: 'queued',
+          message: '提示词整理好了，等着出图',
+        })),
+      );
+    },
+  });
+
+/** 没有拆成，或者提示词没有整理成。cents 为 null 表示确定没有执行，没有花钱。 */
 export const failBreakdown = (db: Db, id: string, problem: string, cents: number | null) =>
   move(db, id, {
     from: ['submitting'],
@@ -745,37 +1037,154 @@ export const failBreakdown = (db: Db, id: string, problem: string, cents: number
 
 // ---- 人的操作 ----
 
-/** 还没有提交的直接取消。 */
-export const cancelQueued = (db: Db, id: string, userId: string) =>
+/** 还没有提交的直接取消。等着同一份提示词的图全部取消了，还没有开始的整理也一起取消，不为它花钱。 */
+export const cancelQueued = async (db: Db, id: string, userId: string): Promise<boolean> =>
+  (await stopAfterBusy(db, { id, from: ['queued'], why: '不再自动试了', userId })) ||
   move(db, id, {
     from: ['queued'],
     to: 'cancelled',
     message: '提交前取消，已释放预算',
-    set: RELEASED,
+    set: { ...RELEASED, provider_status: null, confirm_reasons: null },
     userId,
+    // 先锁提示词再改图，和 releaseWaiting 的先后一样；同时取消两张时，后一张才看得到前一张已经取消。
+    prepare: async (trx) => {
+      await trx
+        .selectFrom('jobs')
+        .select('id')
+        .where('id', '=', (eb) =>
+          eb.selectFrom('jobs as image').select('image.prompt_job_id').where('image.id', '=', id),
+        )
+        .forNoKeyUpdate()
+        .execute();
+    },
+    attach: async (trx) => {
+      const prompt = await trx
+        .updateTable('jobs')
+        .set({ ...RELEASED, status: 'cancelled' })
+        .where('id', '=', (eb) =>
+          eb.selectFrom('jobs as image').select('image.prompt_job_id').where('image.id', '=', id),
+        )
+        .where('status', '=', 'queued')
+        .where(({ not, exists, selectFrom }) =>
+          not(
+            exists(
+              selectFrom('jobs as image')
+                .select('image.id')
+                .whereRef('image.prompt_job_id', '=', 'jobs.id')
+                .where('image.status', '=', 'queued'),
+            ),
+          ),
+        )
+        .returning(['id', 'work_id'])
+        .executeTakeFirst();
+      if (!prompt) return;
+      await recordEvent(trx, {
+        id: prompt.id,
+        workId: prompt.work_id,
+        status: 'cancelled',
+        message: '等着它的图都取消了，没有整理，已释放预算',
+        userId,
+      });
+    },
   });
 
-/** 一次提交里还在排队的，一起取消。返回取消了几个。正在提交的不动，因为不知道供应商收到没有。 */
-export const cancelQueuedOf = (db: Db, requestId: string, userId: string): Promise<number> =>
+const CANCELLED = { ...RELEASED, provider_status: null, confirm_reasons: null } as const;
+
+/** 要取消的几个，各自怎么样了。 */
+export interface CancelResult {
+  cancelled: number;
+  /** 正好在提交，已经记下要取消。 */
+  submitting: number;
+  /** 取消不了的，锁住之后看到的样子。 */
+  rest: { status: JobStatus; cents: number }[];
+}
+
+/**
+ * 还没有交给供应商的，一起取消。which 写明是哪些。正好在提交的，不知道供应商收到没有，所以先记下：没交成、
+ * 要回到排队时就直接取消；交成了，能取消的再请供应商取消；没收到回答的，不再交，标为状态不明，等人决定。
+ *
+ * 先全部锁住再分开处理。不然刚看过还在排队的，可能在取消之前开始提交，两边都漏掉。
+ */
+const cancelUnsubmitted = (
+  db: Db,
+  which: RawBuilder<boolean>,
+  message: string,
+  userId: string,
+): Promise<CancelResult> =>
   db.transaction().execute(async (trx) => {
     const rows = await trx
-      .updateTable('jobs')
-      .set({ ...RELEASED, status: 'cancelled' })
-      .where('request_id', '=', requestId)
-      .where('status', '=', 'queued')
-      .returning(['id', 'work_id'])
+      .selectFrom('jobs')
+      .select(['id', 'work_id', 'status', 'cost_cents'])
+      .where(which)
+      .orderBy('id')
+      .forUpdate()
       .execute();
-    await recordEvents(
-      trx,
-      rows.map(({ id, work_id }) => ({
-        id,
-        workId: work_id,
-        status: 'cancelled',
-        message: '提交前和同一批的一起取消，已释放预算',
-        userId,
-      })),
-    );
-    return rows.length;
+    const queued = rows.filter(({ status }) => status === 'queued');
+    const submitting = rows.filter(({ status }) => status === 'submitting');
+    const update = async (
+      own: typeof rows,
+      status: 'cancelled' | 'submitting',
+      set: UpdateObject<Database, 'jobs'>,
+      text: string,
+    ) => {
+      if (own.length === 0) return;
+      const changed = await trx
+        .updateTable('jobs')
+        .set({ ...set, status })
+        .where('id', '=', sql<string>`any(${own.map(({ id }) => id)}::uuid[])`)
+        // 已经记下过的，不再记一次。
+        .$if(status === 'submitting', (query) => query.where('cancel_requested_at', 'is', null))
+        .returning(['id', 'work_id'])
+        .execute();
+      await recordEvents(
+        trx,
+        changed.map(({ id, work_id }) => ({ id, workId: work_id, status, message: text, userId })),
+      );
+    };
+    await update(queued, 'cancelled', CANCELLED, message);
+    const asked = '要求取消，但正好在提交。没有交成的话就取消';
+    // 等着再交的也马上处理，不用等到下一次。
+    const mark = { cancel_requested_at: NOW, next_attempt_at: NOW };
+    await update(submitting, 'submitting', mark, asked);
+    return {
+      cancelled: queued.length,
+      submitting: submitting.length,
+      rest: rows
+        .filter((row) => !queued.includes(row) && !submitting.includes(row))
+        .map(({ status, cost_cents }) => ({ status, cents: cost_cents })),
+    };
+  });
+
+/** 一次提交里还没有交给供应商的，一起取消。 */
+export const cancelQueuedOf = (db: Db, requestId: string, userId: string) =>
+  cancelUnsubmitted(
+    db,
+    sql<boolean>`request_id = ${requestId}`,
+    '提交前和同一批的一起取消，已释放预算',
+    userId,
+  );
+
+/**
+ * 因为余额不足停下的几个，一起取消。看到之后可能已经在别处确认过，或者充值后又接着交了：还没有交上去的照样
+ * 取消，交上去的在 rest 里，要告诉人。
+ */
+export const cancelHeld = (db: Db, workId: string, jobIds: readonly string[], userId: string) =>
+  cancelUnsubmitted(
+    db,
+    sql<boolean>`work_id = ${workId} and kind = 'video' and id = any(${jobIds}::uuid[])`,
+    '余额不足停下的一起取消，已释放预算',
+    userId,
+  );
+
+/** 正在提交时要求过取消，结果没有交成，现在回到了排队。 */
+export const cancelUnsent = async (db: Db, id: string): Promise<boolean> =>
+  (await stopAfterBusy(db, { id, from: ['queued'], why: '不再自动试了' })) ||
+  move(db, id, {
+    from: ['queued'],
+    to: 'cancelled',
+    onlyIf: sql<boolean>`cancel_requested_at is not null`,
+    message: '这次没有交成，按之前的要求取消，已释放预算',
+    set: CANCELLED,
   });
 
 /** 已经在供应商那边的，记下来由后台去取消。能不能取消要看供应商有没有开始生成。 */
@@ -958,7 +1367,7 @@ export const resumeWaiting = (
 /** 人对“状态不明”的决定。三种都不会自动重新提交。 */
 export function resolveUnknown(
   db: Db,
-  job: { id: string; estimatedCents: number },
+  job: { id: string; costCents: number; isBusy: boolean },
   resolution: Resolution,
   userId: string,
   /** 现在的密钥属于哪个账户。人填的编号是在这个账户里找到的。模拟的为 null。 */
@@ -970,7 +1379,7 @@ export function resolveUnknown(
       return move(db, job.id, {
         from,
         to: 'cancelled',
-        message: '确认供应商没有收到，已释放预算',
+        message: job.isBusy ? '看过账单，没有扣费，已释放预算' : '确认供应商没有收到，已释放预算',
         set: { problem: '', stopped_at: NOW, ...RELEASED },
         userId,
       });
@@ -992,8 +1401,14 @@ export function resolveUnknown(
       return move(db, job.id, {
         from,
         to: 'failed',
-        message: `确认供应商已经扣费但找不回结果，按预计费用 ${yuan(job.estimatedCents)} 记账`,
-        set: { problem: '已经扣费，结果找不回来', cost_state: 'settled', stopped_at: NOW },
+        message: job.isBusy
+          ? `不再试了。不确定有没有扣费，先按扣费记 ${yuan(job.costCents)}`
+          : `确认供应商已经扣费但找不回结果，按预计费用 ${yuan(job.costCents)} 记账`,
+        set: {
+          problem: job.isBusy ? '供应商太忙，没有出图，不再试了' : '已经扣费，结果找不回来',
+          cost_state: 'settled',
+          stopped_at: NOW,
+        },
         userId,
       });
   }

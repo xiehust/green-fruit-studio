@@ -1,7 +1,15 @@
 /// <reference lib="dom" />
 import { expect, type Page, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
-import { choose, dropNextRequest, loseNextResponse, openReadyShot } from './support.ts';
+import { setStep } from './sand-ai.ts';
+import {
+  answer,
+  choose,
+  dropNextRequest,
+  listedShot,
+  loseNextResponse,
+  openReadyShot,
+} from './support.ts';
 
 /** 等模拟供应商排队、生成和下载。 */
 const SLOW = { timeout: 45_000 };
@@ -49,10 +57,11 @@ test('看报价、改做法、勾掉一段、提交，看到进度，配音好�
   await dialog(page).getByRole('button', { name: '再看还能做什么' }).click();
   await expect(pay(page)).toHaveText('做 1 个视频，预计 2.50 元（模拟，没有花钱）');
   await dialog(page).getByRole('button', { name: '关闭' }).click();
-  await expect(page.getByRole('row', { name: /镜头 1/ })).toContainText('待选用');
   // 关掉之后再打开，重新选，不记着上次勾掉的。
   await page.getByRole('button', { name: '补齐整集' }).click();
   await expect(pay(page)).toContainText('2 个视频，预计 5.00 元');
+  await dialog(page).getByRole('button', { name: '关闭' }).click();
+  await expect(listedShot(page, 1)).toContainText('待选用');
 });
 
 test('没收到回答时先弄清那一份，关掉再打开也记得；不会多交一份', async ({ page }) => {
@@ -121,3 +130,35 @@ for (const color of THEMES) {
     await expect(page.getByRole('button', { name: '补齐整集' })).toBeFocused();
   });
 }
+
+test('真的花钱的：橙色按钮写明金额，第一次用先问；配音是提示音时一起问；能取消还没交的', async ({
+  page,
+}) => {
+  test.slow();
+  const action = '抬起伞沿，一次很多个';
+  await setStep(action, 'running');
+  const story = await openReadyShot(page, { name: '批量真实', action });
+  await story.addShot({ text: '你来了。' });
+  await page.goto(`/episodes/${story.episodeId}/shots`);
+  await page.getByRole('button', { name: '补齐整集' }).click();
+  await choose(dialog(page).getByLabel('视频模型'), 'MAGI-2');
+  await dialog(page).getByRole('checkbox', { name: '还没有的配音' }).uncheck();
+  await expect(pay(page)).toHaveText('花 1.50 元 做 1 个视频');
+  await expect(pay(page)).toHaveClass(/paid/);
+  await expect(total(page)).toContainText('交上去之后不能取消');
+  await choose(dialog(page).getByLabel('生成方式'), '实时');
+  await expect(pay(page)).toHaveText('花 2.50 元 做 1 个视频');
+  await choose(dialog(page).getByLabel('生成方式'), '批量');
+  await pay(page).click();
+  await answer(page, 'MAGI-2 会真的花钱，要用它吗？', '取消');
+  await expect(pay(page)).toBeEnabled();
+  await pay(page).click();
+  await answer(page, '真实花费的上限', '花 1.50 元 生成');
+  await expect(dialog(page).getByRole('status')).toContainText('1 个任务');
+  await expect(dialog(page).getByRole('status')).toContainText('1 个已经提交', SLOW);
+  await dialog(page).getByRole('button', { name: '再看还能做什么' }).click();
+  await expect(dialog(page).getByRole('region', { name: '现在不能做的' })).toContainText(
+    '正在生成视频',
+  );
+  await setStep(action, 'finished');
+});

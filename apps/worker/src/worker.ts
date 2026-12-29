@@ -1,10 +1,13 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import { findHeldToAsk, readHeldReasons } from '@green-fruit/api/held';
 import { recoverInterrupted, transitions, WORKER_LOCK } from '@green-fruit/jobs';
 import { TextModelError } from '@green-fruit/models';
 import type { JobKind } from '@green-fruit/shared';
 import type pg from 'pg';
 import { splitScript } from './breakdown.ts';
-import { type Context, type JobRow, messageOf } from './context.ts';
+import { type Context, findRemoved, type JobRow, messageOf } from './context.ts';
+import { writeImagePrompt } from './image-prompt.ts';
+import { generateImage, resumeImage } from './images.ts';
 import { backoff } from './results.ts';
 import { resumeSpeech, synthesize } from './speech.ts';
 import { pickVendor } from './vendors.ts';
@@ -12,11 +15,12 @@ import { downloadVideo, pollVideo, postponeQuery, submitVideo } from './video.ts
 
 /**
  * 同时准备和提交几个任务。MiniMax 允许更多，一个人用不需要。拆剧本要一两分钟才有回答，所以另外给
- * 名额，否则一次拆很多集会挡住视频和配音。
+ * 名额，否则一次拆很多集会挡住视频和配音；图片一张要半分钟左右，也一样。
  */
 const LANES: readonly { kinds: JobKind[]; max: number }[] = [
   { kinds: ['video', 'speech'], max: 4 },
-  { kinds: ['breakdown'], max: 4 },
+  { kinds: ['image'], max: 4 },
+  { kinds: ['breakdown', 'image_prompt'], max: 4 },
 ];
 const LOCK_RETRY_MS = 1000;
 /** 供应商现在不能用时，隔多久再看一次。 */
@@ -129,6 +133,7 @@ async function processJobs(context: Context, tickMs: number, waiting: Waiting): 
         if (Date.now() >= recoverAt) {
           recoverAt = Date.now() + RECOVER_INTERVAL_MS;
           await recoverInterrupted(context.db, new Set(running.keys()));
+          await askAboutHeld(context);
         }
       } catch (error) {
         console.error('读取任务失败，稍后再试', messageOf(error));
@@ -152,7 +157,12 @@ function findDue(
       ? query.where('status', 'in', ['submitted', 'downloading'])
       : query.where('kind', 'in', which.toSubmit).where((eb) =>
           eb.or([
-            eb('status', '=', 'queued'),
+            eb.and([
+              eb('status', '=', 'queued'),
+              eb('confirm_reasons', 'is', null),
+              // 等着提示词整理好的图片还不能开始。
+              eb.or([eb('prompt_job_id', 'is', null), eb('final_input', 'is not', null)]),
+            ]),
             // 上一次没有收到回答，但供应商保证重复提交只算一次，还能放心再交。
             eb.and([
               eb('status', '=', 'submitting'),
@@ -172,12 +182,23 @@ function findDue(
 const isToSubmit = ({ status }: JobRow) => status === 'queued' || status === 'submitting';
 
 async function handle(context: Context, job: JobRow): Promise<void> {
-  if (job.kind === 'breakdown') {
+  if ((job.kind === 'image' || job.kind === 'image_prompt') && job.status === 'queued') {
+    const removed = await findRemoved(context, job);
+    if (removed) {
+      await transitions.fail(context.db, job, removed);
+      return;
+    }
+  }
+  if (job.kind === 'breakdown' || job.kind === 'image_prompt') {
     const model = await context.openTextModel(job).catch((error) => {
       if (error instanceof TextModelError) return error;
       throw error;
     });
-    if (!(model instanceof TextModelError)) return splitScript(context, job, model);
+    if (!(model instanceof TextModelError)) {
+      return job.kind === 'breakdown'
+        ? splitScript(context, job, model)
+        : writeImagePrompt(context, job, model);
+    }
     await transitions.fail(context.db, job, `${model.hint}。没有提交`);
     return;
   }
@@ -186,12 +207,49 @@ async function handle(context: Context, job: JobRow): Promise<void> {
     if ('problem' in vendor) return refuse(context, job, vendor.problem);
     return job.status === 'queued' ? synthesize(context, job) : resumeSpeech(context, job);
   }
+  if (job.kind === 'image') {
+    if (job.status !== 'queued') return resumeImage(context, job);
+    if (await isHeldBack(context, job)) return;
+    const vendor = await context.openImage(job);
+    return 'problem' in vendor
+      ? refuse(context, job, vendor.problem)
+      : generateImage(context, job, vendor);
+  }
   const vendor = await context.openVideo(job);
   if ('problem' in vendor) return refuse(context, job, vendor.problem);
+  if (isToSubmit(job) && (await isHeldBack(context, job))) return;
   if (isToSubmit(job)) return submitVideo(context, job, vendor);
   return job.status === 'submitted'
     ? pollVideo(context, job, vendor)
     : downloadVideo(context, job, vendor);
+}
+
+/**
+ * 停下之后变了的，马上标出来，首页才会提醒。不能等轮到它再交的时候：一直没有充值时，前面的每试一次，后面的
+ * 就再推迟一次，可能很久都轮不到。
+ */
+async function askAboutHeld({ db }: Context) {
+  for (const { id, reasons } of await findHeldToAsk(db)) {
+    await transitions.askToConfirm(db, id, reasons);
+  }
+}
+
+/**
+ * 还在排队、但不该再交的：人已经要取消的，直接取消；余额不足停下之后又变了的，等人确认。返回 true 表示
+ * 这次不交。图片只会遇到前一种，余额不足只停视频（holdQueue）。
+ */
+async function isHeldBack({ db }: Context, job: JobRow): Promise<boolean> {
+  if (job.status !== 'queued') return false;
+  if (job.cancel_requested_at) {
+    await transitions.cancelUnsent(db, job.id);
+    return true;
+  }
+  // 确认过的不再核对别的，只是镜头在轮到之前删掉了的不能交，做出来也没有地方能选用。
+  if (!job.paused_at && !job.confirmed_key) return false;
+  const reasons = await readHeldReasons(db, job);
+  if (reasons.length === 0) return false;
+  await transitions.askToConfirm(db, job.id, reasons);
+  return true;
 }
 
 /**

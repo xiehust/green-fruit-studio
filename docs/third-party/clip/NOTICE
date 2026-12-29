@@ -1,0 +1,6 @@
+CLIP（https://github.com/openai/CLIP），Copyright (c) 2021 OpenAI，MIT 许可证，见同一目录的 LICENSE。
+
+packages/models/assets/clip/merges.txt.gz 取自 clip/bpe_simple_vocab_16e6.txt.gz（2026-12-29 下载，
+SHA-256 924691ac288e54409236115652ad4aa250f48203de50a9e4722a6ecd48d6804a），只留下 CLIP 实际使用的
+第 2 到 48895 行，重新压缩。packages/models/src/clip-tokens.ts 按 clip/simple_tokenizer.py 的算法用
+TypeScript 重写，用来数图片提示词有多长。

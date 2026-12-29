@@ -3,15 +3,20 @@ import {
   Background,
   MiniMap,
   type OnNodeDrag,
+  Panel,
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
 } from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
-import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { Zap } from 'lucide-react';
+import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Button } from '../ui/Button.tsx';
 import { type BoardNode, buildNodes, useStableNodes } from './board-nodes.ts';
 import { type Box, dropIndex, layoutCanvas, PANE_MARGIN, shotToward } from './layout.ts';
+import { stepOver } from './moving.ts';
 import { BoardContext, NODE_TYPES } from './nodes.tsx';
+import { type FillQuote, priceOf } from './prices.ts';
 import type { Target } from './state.ts';
 import { Toolbar } from './Toolbar.tsx';
 import { usePaneSize } from './usePaneSize.ts';
@@ -21,11 +26,19 @@ interface Props {
   canvas: EpisodeCanvas;
   progress: EpisodeProgress;
   target: Target;
-  onSelect: (target: Target) => void;
+  /** 选中的镜头展开了制作过程。 */
+  isExpanded: boolean;
+  playingShotId: string | null;
+  quote: FillQuote;
+  onSelect: (target: Target, expand?: boolean) => void;
   /** 打开一个镜头的页面。 */
   onOpen: (shotId: string) => void;
   /** 把镜头移到这一场的第几个位置，从 0 开始。 */
   onMove: (shotId: string, to: number) => Promise<void>;
+  /** 打开报价框：一场的编号，或者 episode。 */
+  onFill: (scope: string) => void;
+  /** 放制作过程的位置，展开时才有。 */
+  onSlot: (slot: HTMLElement | null) => void;
 }
 
 /** 画布本身：节点、连线、小地图和缩放。知道自己有多宽之后才排。 */
@@ -58,13 +71,20 @@ function Flow({
   canvas,
   progress,
   target,
+  isExpanded,
+  playingShotId,
+  quote,
   onSelect,
   onOpen,
   onMove,
+  onFill,
+  onSlot,
   pane,
 }: Props & { pane: { width: number; height: number } }) {
   const flow = useReactFlow();
   const landscape = canvas.aspectRatio === '16:9';
+  const selectedShot = target?.kind === 'shot' ? target.id : null;
+  const openedShotId = isExpanded ? selectedShot : null;
   const layout = useMemo(
     () =>
       layoutCanvas({
@@ -73,37 +93,58 @@ function Flow({
         hasScript: canvas.script !== null,
         landscape,
         paneWidth: pane.width,
+        openedShotId,
       }),
-    [canvas, landscape, pane.width],
+    [canvas, landscape, pane.width, openedShotId],
   );
   const [drag, setDrag] = useState<Drag | null>(null);
   const nodes = useStableNodes(
     useMemo(
-      () => buildNodes({ canvas, progress, layout, target, drag }),
-      [canvas, progress, layout, target, drag],
+      () => buildNodes({ canvas, progress, layout, target, drag, playingShotId, quote }),
+      [canvas, progress, layout, target, drag, playingShotId, quote],
     ),
   );
-  const selectedShot = target?.kind === 'shot' ? target.id : null;
   const boxOf = (shotId: string) => layout.shots.find(({ id }) => id === shotId)?.box;
+  /** 选中的镜头，展开着的话连同下面的制作过程。 */
+  const openedBox = (): Box | undefined => {
+    const box = selectedShot ? boxOf(selectedShot) : undefined;
+    const process = layout.process?.box;
+    return box && process ? { ...box, height: process.y + process.height - box.y } : box;
+  };
 
   // 打开时按宽度放好，从上面开始；地址里写着镜头的，直接停在那个镜头。
-  const [initial] = useState(() =>
-    startAt(layout, pane, selectedShot ? boxOf(selectedShot) : undefined),
-  );
+  const [initial] = useState(() => startAt(layout, pane, openedBox()));
 
-  /** 不在看得见的地方时才移过去，不然点一下画布就跳。 */
-  const reveal = (box: Box | undefined) => {
-    if (!box) return;
+  /** 不在看得见的地方时才移过去，刚好露出来就停。上面一行收起来时，下面的不跟着跳。 */
+  const reveal = (box: Box, shiftY: number) => {
     const { x, y, zoom } = flow.getViewport();
     const left = box.x * zoom + x;
-    const top = box.y * zoom + y;
-    const isVisible =
-      left >= 0 &&
-      top >= 0 &&
-      left + box.width * zoom <= pane.width &&
-      top + box.height * zoom <= pane.height;
-    if (!isVisible) center(box, zoom);
+    // 排法变了之后，先让选中的镜头留在屏幕上原来的地方。
+    const top = (box.y - shiftY) * zoom + y;
+    const nudge = (start: number, length: number, room: number) =>
+      start < EDGE || length > room - 2 * EDGE
+        ? EDGE - start
+        : Math.min(0, room - EDGE - start - length);
+    const dx =
+      left < 0 || left + box.width * zoom > pane.width
+        ? nudge(left, box.width * zoom, pane.width)
+        : 0;
+    const dy =
+      top < 0 || top + box.height * zoom > pane.height - FOOT
+        ? nudge(top, box.height * zoom, pane.height - FOOT)
+        : 0;
+    const next = { x, y: y - shiftY * zoom, zoom };
+    if (shiftY !== 0) void flow.setViewport(next);
+    if (dx === 0 && dy === 0) return;
+    const go = () => void flow.setViewport({ x: next.x + dx, y: next.y + dy, zoom }, moving());
+    if (!isClicked.current) return go();
+    isClicked.current = false;
+    waiting.current = setTimeout(go, DOUBLE_CLICK_MS);
   };
+  /** 刚用鼠标点了镜头。可能是双击的第一下，马上移走的话，第二下就点到别处去了。 */
+  const isClicked = useRef(false);
+  const waiting = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(waiting.current), []);
   const center = (box: Box, zoom: number) =>
     void flow.setCenter(box.x + box.width / 2, box.y + box.height / 2, { zoom, ...moving() });
   const fit = () => {
@@ -117,31 +158,52 @@ function Flow({
   };
 
   const board = useRef<HTMLDivElement>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 只在换了镜头时移过去，平移和刷新时不动
-  useEffect(() => {
-    if (selectedShot) reveal(boxOf(selectedShot));
-  }, [selectedShot]);
+  const before = useRef(layout);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 只在换了镜头、展开和收起时移过去，平移和刷新时不动
+  useLayoutEffect(() => {
+    const old = before.current.shots.find(({ id }) => id === selectedShot)?.box;
+    before.current = layout;
+    const now = openedBox();
+    clearTimeout(waiting.current);
+    if (now) reveal(now, old ? now.y - old.y : 0);
+  }, [selectedShot, openedShotId]);
 
   const scene = (shotId: string) => {
     const sceneId = layout.shots.find(({ id }) => id === shotId)?.sceneId;
     return layout.shots.filter((one) => one.sceneId === sceneId);
   };
+  const isGivenUp = useRef(false);
   const onNodeDrag: OnNodeDrag<BoardNode> = (_, node) => {
-    if (node.type !== 'shot') return;
+    if (node.type !== 'shot' || isGivenUp.current) return;
     const { id } = node.data.shot;
     setDrag({ shotId: id, position: node.position, to: dropIndex(scene(id), node.position) });
   };
   const onNodeDragStop: OnNodeDrag<BoardNode> = () => {
     if (drag) void onMove(drag.shotId, drag.to);
     setDrag(null);
+    isGivenUp.current = false;
   };
+  // 拖到一半按 Esc 就算了：卡片马上回到原处，松手时什么都不问。
+  const isDragging = drag !== null;
+  useEffect(() => {
+    if (!isDragging) return;
+    const giveUp = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.stopPropagation();
+      isGivenUp.current = true;
+      setDrag(null);
+    };
+    window.addEventListener('keydown', giveUp, { capture: true });
+    return () => window.removeEventListener('keydown', giveUp, { capture: true });
+  }, [isDragging]);
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.ctrlKey || event.metaKey) return;
+    isClicked.current = false;
     if (event.key === '+' || event.key === '=') void flow.zoomIn();
     else if (event.key === '-') void flow.zoomOut();
     else if (event.key === '0') fit();
-    else if (event.key === 'Escape' && target) onSelect(null);
+    else if (event.key === 'Escape' && target) onSelect(isExpanded ? target : null);
     else if (!onShotKey(event)) return;
     event.preventDefault();
   }
@@ -151,13 +213,16 @@ function Flow({
     const shotId = (element as HTMLElement).dataset.shot;
     if (!shotId) return false;
     if (altKey) {
-      const step = { ArrowLeft: -1, ArrowRight: 1 }[key];
+      const step = ({ ArrowLeft: -1, ArrowRight: 1 } as const)[key as 'ArrowLeft' | 'ArrowRight'];
       if (!step) return false;
-      void onMove(shotId, scene(shotId).findIndex(({ id }) => id === shotId) + step);
+      const own = canvas.episode.scenes.find(({ shots }) => shots.some(({ id }) => id === shotId));
+      if (own) void onMove(shotId, stepOver(own.shots, shotId, step));
       return true;
     }
     if (key === 'Enter') {
-      onOpen(shotId);
+      // 第一下展开制作过程，再按一下去分镜页。
+      if (openedShotId === shotId) onOpen(shotId);
+      else onSelect({ kind: 'shot', id: shotId }, true);
       return true;
     }
     const next = shotToward(layout.shots, shotId, key);
@@ -168,7 +233,28 @@ function Flow({
     return true;
   }
 
-  const actions = useMemo(() => ({ onSelect, onOpen }), [onSelect, onOpen]);
+  // 用 Tab 走到看不见的定稿时，画布移过去。放在 ref 里，换了排法不用重画全部节点。
+  const reach = useRef<(key: string) => void>(() => {});
+  reach.current = (key) => {
+    const box = layout.references.find((one) => one.key === key)?.box;
+    isClicked.current = false;
+    if (box) reveal(box, 0);
+  };
+  const actions = useMemo(
+    () => ({
+      onSelect,
+      onExpand: (id: string, byMouse: boolean) => {
+        isClicked.current = byMouse;
+        onSelect({ kind: 'shot', id }, true);
+      },
+      onOpen,
+      onFill,
+      onSlot,
+      onReach: (key: string) => reach.current(key),
+    }),
+    [onSelect, onOpen, onFill, onSlot],
+  );
+  const whole = priceOf(quote);
   const selectedBox = selectedShot ? boxOf(selectedShot) : undefined;
   return (
     <BoardContext value={actions}>
@@ -200,6 +286,8 @@ function Flow({
           panOnScroll
           zoomOnDoubleClick={false}
           nodeDragThreshold={6}
+          // 自己动手移了画布，就不用再替人移。
+          onMoveStart={(event) => event && clearTimeout(waiting.current)}
           onNodeDrag={onNodeDrag}
           onNodeDragStop={onNodeDragStop}
           onPaneClick={() => target && onSelect(null)}
@@ -208,15 +296,24 @@ function Flow({
           <Background gap={20} size={1.5} />
           <Wires layout={layout} canvas={canvas} target={target} />
           {drag && <DropMark siblings={scene(drag.shotId)} drag={drag} />}
-          <MiniMap<BoardNode>
-            ariaLabel="小地图"
-            pannable
-            zoomable
-            nodeClassName={(node) => node.className ?? ''}
-            nodeBorderRadius={12}
-            width={168}
-            height={116}
-          />
+          {(!openedShotId || pane.width >= ROOM_FOR_MAP) && (
+            <MiniMap<BoardNode>
+              ariaLabel="小地图"
+              pannable
+              zoomable
+              nodeClassName={(node) => node.className ?? ''}
+              nodeBorderRadius={12}
+              width={168}
+              height={116}
+            />
+          )}
+          {whole && (whole.text || !whole.isRead) && (
+            <Panel position="bottom-center" className="canvas-fill">
+              <Button variant="primary" icon={Zap} onClick={() => onFill('episode')}>
+                补齐整集{whole.text && ` · ${whole.text}`}
+              </Button>
+            </Panel>
+          )}
           <Toolbar
             onFit={fit}
             onLocate={selectedBox && (() => center(selectedBox, Math.max(flow.getZoom(), 0.8)))}
@@ -226,6 +323,16 @@ function Flow({
     </BoardContext>
   );
 }
+
+/** 第一下和第二下隔得比这短，算双击。 */
+const DOUBLE_CLICK_MS = 350;
+/** 画布比这窄时，小地图会盖住展开的候选和价格，先收起来。 */
+const ROOM_FOR_MAP = 1000;
+
+/** 移过去之后，离边上留这么多。 */
+const EDGE = 16;
+/** 下面一排按钮盖住的部分，不算看得见。 */
+const FOOT = 44;
 
 /** 移过去的时候滑一下，看得出是往哪边走。系统里选了减少动态效果时直接到。 */
 const moving = () => ({

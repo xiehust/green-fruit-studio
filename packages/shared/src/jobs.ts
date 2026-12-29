@@ -1,15 +1,19 @@
 import { z } from 'zod';
+import type { ImageTarget } from './image-generation.ts';
+import type { ReferenceKind } from './settings.ts';
 import { textSchema } from './text.ts';
 import { type VideoMode, videoModeSchema } from './video-models.ts';
 import type { AspectRatio } from './works.ts';
 
 /** 生成任务的种类。 */
-export const JOB_KINDS = ['video', 'speech', 'breakdown'] as const;
+export const JOB_KINDS = ['video', 'speech', 'image', 'breakdown', 'image_prompt'] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 export const JOB_KIND_LABELS: Record<JobKind, string> = {
   video: '视频',
   speech: '配音',
+  image: '图片',
   breakdown: '拆剧本',
+  image_prompt: '图片提示词',
 };
 
 /**
@@ -17,8 +21,8 @@ export const JOB_KIND_LABELS: Record<JobKind, string> = {
  *
  *   queued → submitting → submitted → downloading → succeeded
  *
- * - 配音一次请求就有结果，从 submitting 直接到 downloading，也就是保存。
- * - 拆剧本也是一次请求就有结果，从 submitting 直接到 succeeded。途中断开就是 failed，写明可能已经
+ * - 配音和图片一次请求就有结果，从 submitting 直接到 downloading，也就是保存。
+ * - 拆剧本和写图片提示词也是一次请求就有结果，从 submitting 直接到 succeeded。途中断开就是 failed，写明可能已经
  *   花了一点钱：一集只花一毛钱左右，不值得让人去查供应商。同样不会自动重交。
  * - submitting 途中断开，不知道供应商有没有收到，就是 unknown，由人决定。
  * - downloading 之前已经按实际用量结算，下载或保存失败不退费，只重试这一步。
@@ -46,11 +50,26 @@ export const JOB_STATUS_LABELS: Record<JobStatus, string> = {
   failed: '失败',
   cancelled: '已取消',
 };
-/** 配音没有下载，结果已经收到，只是保存。 */
-export function jobStatusLabel({ kind, status }: { kind: JobKind; status: JobStatus }): string {
+/** 一次请求就有结果的，没有下载，只是保存。 */
+export const isDelivered = (kind: JobKind) => kind === 'speech' || kind === 'image';
+export function jobStatusLabel({
+  kind,
+  status,
+  waitingForPrompt = false,
+  isBusy = false,
+}: {
+  kind: JobKind;
+  status: JobStatus;
+  waitingForPrompt?: boolean;
+  isBusy?: boolean;
+}): string {
+  if (isBusy) return '供应商太忙';
+  if (waitingForPrompt) return '等提示词写好';
   if (kind === 'breakdown' && status === 'submitting') return '拆分中';
-  if (kind === 'speech' && status === 'downloading') return '保存中';
-  if (kind === 'speech' && status === 'download_failed') return '保存失败';
+  if (kind === 'image_prompt' && status === 'submitting') return '正在写';
+  if (kind === 'image' && status === 'submitting') return '正在出图';
+  if (isDelivered(kind) && status === 'downloading') return '保存中';
+  if (isDelivered(kind) && status === 'download_failed') return '保存失败';
   return JOB_STATUS_LABELS[status];
 }
 /** 后台还会继续处理，界面要接着刷新。 */
@@ -61,14 +80,23 @@ export const ACTIVE_STATUSES: readonly JobStatus[] = [
   'downloading',
 ];
 
-/** busy：很快会有变化。waiting：只剩批量在供应商那里等，可能要几个小时，不用一直盯着。 */
-export type Activity = 'busy' | 'waiting';
+/** 停着，要人充值、确认或者取消才会往下走，不能说成正在生成。 */
+export const isPaused = ({ status, providerStatus }: Pick<Job, 'status' | 'providerStatus'>) =>
+  ACTIVE_STATUSES.includes(status) && providerStatus === 'paused';
+
+/**
+ * busy：很快会有变化。waiting：只剩批量在供应商那里等，可能要几个小时，不用一直盯着。paused：都停着，等
+ * 是等不到的，见 isPaused。
+ */
+export type Activity = 'busy' | 'waiting' | 'paused';
 /** 几个任务合起来的情况。都已经结束时为 null。 */
 export function activityOf(
-  jobs: readonly { status: JobStatus; mode: VideoMode | null }[],
+  jobs: readonly Pick<Job, 'status' | 'mode' | 'providerStatus'>[],
 ): Activity | null {
-  const active = jobs.filter(({ status }) => ACTIVE_STATUSES.includes(status));
-  if (active.length === 0) return null;
+  const unfinished = jobs.filter(({ status }) => ACTIVE_STATUSES.includes(status));
+  if (unfinished.length === 0) return null;
+  const active = unfinished.filter((job) => !isPaused(job));
+  if (active.length === 0) return 'paused';
   const isWaiting = active.every((job) => job.mode === 'batch' && job.status === 'submitted');
   return isWaiting ? 'waiting' : 'busy';
 }
@@ -114,7 +142,7 @@ export const SCENARIO_LABELS: Record<Scenario, string> = {
   download_truncated: '第一次只下载到一半',
   check_fails: '内容完整，但通不过检查',
 };
-/** 配音没有查询和下载，只有这几种。 */
+/** 配音和图片没有查询和下载，只有这几种。 */
 export const SPEECH_SCENARIOS: readonly Scenario[] = [
   'success',
   'failed',
@@ -122,8 +150,9 @@ export const SPEECH_SCENARIOS: readonly Scenario[] = [
   'submit_timeout',
   'check_fails',
 ];
+export const IMAGE_SCENARIOS = SPEECH_SCENARIOS;
 
-const scenarioSchema = z.enum(SCENARIOS).default('success');
+export const scenarioSchema = z.enum(SCENARIOS).default('success');
 export const fingerprintSchema = z.string().regex(/^[0-9a-f]{64}$/);
 
 /** 提交视频。带上看到的报价的指纹，内容或价格变了就不提交。 */
@@ -215,6 +244,7 @@ export interface JobResult {
 
 export interface Job {
   id: string;
+  workId: string;
   /** 是哪一次提交的。没收到回答时，用它认出上一次其实成功了。 */
   requestId: string;
   kind: JobKind;
@@ -243,6 +273,12 @@ export interface Job {
    * 只能按“已经扣费”；以后有了结果，接着查时会按实际用量重新结算。
    */
   mayStillCharge: boolean;
+  /** 余额不足停下之后又变了，要人确认才接着交。不用确认时为空。 */
+  confirmReasons: ConfirmReason[];
+  /** 供应商太忙，试了几次都没有收，停下等人决定再不再试。不确定有没有扣费。 */
+  isBusy: boolean;
+  /** 停着的，充值就会接着做。供应商因为别的原因暂停的是 false，充值没有用。 */
+  resumesOnTopUp: boolean;
   /** 由人结束的，不是供应商给了结论。 */
   stopped: boolean;
   /** 编号是人填的，可能填错。 */
@@ -260,11 +296,21 @@ export interface Job {
   consoleUrl: string | null;
   /** 提交时的镜头编号。镜头删除后仍保留。拆剧本不属于任何镜头，为 null。 */
   shotNumber: number | null;
+  /** 提交时这一段的全部镜头。只有视频可能有几个。 */
+  shotNumbers: number[];
   shotId: string | null;
-  /** 配音的台词原文，或者拆的是哪一集。视频为空。 */
+  /** 配音的台词原文，拆的是哪一集，或者画的是什么。视频为空。 */
   text: string;
+  /** 图片和图片提示词是为哪个造型或地点做的。它被删除后，以及别的任务，为 null。 */
+  reference: { kind: ReferenceKind; id: string } | null;
+  /** 画的是三视图、全景还是其他角度。只有图片才有。 */
+  imageTarget: ImageTarget | null;
+  /** 图片要等同一次提交的提示词整理好才开始。 */
+  waitingForPrompt: boolean;
   /** 拆的是哪一集剧本。 */
   scriptEpisodeId: string | null;
+  /** 换剧本时只拆这几段。拆整集、以及别的任务为 null。 */
+  paragraphs: number[] | null;
   /** 文字模型的用量。供应商没有给时为 null。 */
   usage: TextTokens | null;
   /** 文字模型正在回答时，已经收到多少字。 */
@@ -331,6 +377,19 @@ export interface Selection extends Decision {
   jobId: string;
 }
 
+/** 一句字幕。 */
+export interface Caption {
+  text: string;
+  startMs: number;
+  endMs: number;
+}
+export interface CandidateShot {
+  id: string;
+  number: number;
+  startMs: number;
+  endMs: number;
+}
+
 /** 视频候选：一次成功的视频任务。 */
 export interface Candidate extends Freshness {
   jobId: string;
@@ -340,6 +399,12 @@ export interface Candidate extends Freshness {
   upscale: string | null;
   result: JobResult;
   aspectRatio: AspectRatio;
+  /** 每秒几帧。 */
+  frameRate: number;
+  /** 生成时的台词，各在什么时候说，从视频开头算起。用来显示字幕。 */
+  captions: Caption[];
+  /** 视频里的各个镜头，各占哪一段时间。只有一个镜头时就是整段。 */
+  shots: CandidateShot[];
   simulated: boolean;
   costCents: number;
   createdAt: string;
@@ -348,6 +413,24 @@ export interface Candidate extends Freshness {
   /** 生成时的镜头内容。 */
   content: { label: string; value: string }[];
   prompt: string;
+}
+
+/**
+ * 合成一段或拆开之前的候选。它拍的镜头和现在的段不一样，所以不能选用，但一直留着；拆回或合回原来的
+ * 样子之后，又能选了。
+ */
+export interface RetiredCandidate {
+  jobId: string;
+  result: JobResult;
+  aspectRatio: AspectRatio;
+  modelLabel: string;
+  simulated: boolean;
+  costCents: number;
+  createdAt: string;
+  /** 它拍的是哪几个镜头，按先后。后来删掉的也在里面。 */
+  shots: { number: number; deleted: boolean }[];
+  /** 那时选用的就是它。 */
+  selected: boolean;
 }
 
 /** 配音候选：一句台词的一次成功的配音。 */
@@ -390,6 +473,8 @@ export interface ShotJobs {
   /** 视频候选，新的在前。 */
   candidates: Candidate[];
   selection: Selection | null;
+  /** 合成一段或拆开之前的候选，新的在前。 */
+  retired: RetiredCandidate[];
   /** 新的在前。 */
   jobs: Job[];
   spending: SpendingByMode;
@@ -437,6 +522,8 @@ export interface ShotProgress {
   speech: { lines: number; ready: number };
   /** 列表里显示的画面：选用的候选，还没有选用时是最新的。没有视频时为 null。 */
   videoId: string | null;
+  /** 这个镜头在上面那个视频里从哪里开始。几个镜头合成一段时，后面的不是 0。 */
+  videoAtMs: number;
   /** 有任务正在进行。 */
   active: Activity | null;
   /** 等人处理的任务：状态不明，或下载失败。没有时为 null。 */
@@ -471,11 +558,76 @@ export interface WorkJobs {
   work: { id: string; name: string };
   budget: Budget;
   jobs: Job[];
+  /** 余额不足停下的。没有时为 null。 */
+  held: HeldJobs | null;
   workerRunning: boolean;
 }
 
 export const spentCents = ({ reservedCents, settledCents }: Spending) =>
   reservedCents + settledCents;
+
+/** 余额不足停下的任务，为什么不能自动接着交：停太久，内容或价格和提交时不一样。 */
+export const CONFIRM_REASONS = ['waited', 'content', 'price'] as const;
+export type ConfirmReason = (typeof CONFIRM_REASONS)[number];
+export const CONFIRM_REASON_LABELS: Record<ConfirmReason, string> = {
+  waited: '停了超过 24 小时',
+  content: '内容和提交时不一样了',
+  price: '价格和提交时不一样了',
+};
+/** 停了这么久之后，充值了也不自动交。 */
+export const HELD_HOURS_MAX = 24;
+
+/** 因为余额不足，停在队里、还没有交给供应商的一个视频。 */
+export interface HeldJob {
+  id: string;
+  shotId: string | null;
+  shotNumbers: number[];
+  modelLabel: string;
+  mode: VideoMode | null;
+  pausedAt: string;
+  /** 现在占用的，也就是主人确认过的。 */
+  reservedCents: number;
+  /** 按现在的单价要多少。 */
+  cents: number;
+  /** 为空时，充值之后会自动接着交。 */
+  reasons: ConfirmReason[];
+  /** 里面已经删掉的镜头。有的话做出来也没有镜头能选用，只能取消。 */
+  deletedNumbers: number[];
+}
+/** 一部作品里停下的任务，按先后。 */
+export interface HeldJobs {
+  jobs: HeldJob[];
+  /**
+   * 同一个供应商那里，已经交上去、因为余额不足由它暂停的。充值后它会接着做，我们拦不住。账户是共用的，所以
+   * 别的作品的也算，elsewhere 是其中有几个。
+   */
+  atVendor: { jobs: number; cents: number; elsewhere: number };
+  /** 要人确认的一共多少钱。只能取消的不算。 */
+  confirmCents: number;
+  /** 确认时带上，证明看到的就是这些。没有要确认的时为 null。 */
+  fingerprint: string | null;
+}
+export const heldConfirmationSchema = z.strictObject({ fingerprint: fingerprintSchema });
+/** 取消停下的几个。只取消还没有交的。 */
+export const heldCancellationSchema = z.strictObject({
+  jobIds: z.array(z.uuid()).min(1).max(1000),
+});
+
+/** 取消停下的几个之后，各有几个怎么样了。看到的时候还停着，点的时候可能已经交上去了。 */
+export interface HeldCancellation {
+  cancelled: number;
+  /** 正好在提交，已经记下要取消：没有交成就取消，交成了照常生成，弄不清的由人决定。 */
+  submitting: number;
+  /** 已经交给供应商，或者已经做好，取消不了。 */
+  submitted: number;
+  /** submitted 的一共多少钱。 */
+  submittedCents: number;
+  /** 状态不明，要人决定。 */
+  unknown: number;
+  /** 之前已经取消，或者没有做成。 */
+  ended: number;
+  held: HeldJobs;
+}
 
 /** 供应商任务列表里的一条，帮人判断“状态不明”的任务是不是它。没有提示词，所以不自动认领。 */
 export interface VendorClue {

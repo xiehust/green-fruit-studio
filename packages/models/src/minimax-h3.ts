@@ -40,6 +40,7 @@ export const MINIMAX_H3: Omit<VideoModel, 'simulated'> = {
   protocol: null,
   capabilities: CAPABILITIES,
   resolution: '768P',
+  frameRate: 24,
   upscale: '选用之后再生成 2K',
   canCancel: true,
   submitsPerMinute: null,

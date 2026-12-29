@@ -21,6 +21,7 @@ import { Button, ButtonLink, IconButton } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { useConfirm } from '../ui/Dialog.tsx';
 import { Switch } from '../ui/Field.tsx';
+import { scrollByPage } from '../ui/movement.ts';
 import { Notice } from '../ui/Notice.tsx';
 import { PanelHeader } from '../ui/Panel.tsx';
 import { notify } from '../ui/Toast.tsx';
@@ -69,7 +70,7 @@ export function ProviderSection({ kind, provider, settings, refresh, open, searc
   );
   const section = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (open) section.current?.scrollIntoView({ block: 'nearest' });
+    if (open) scrollByPage(section.current, { block: 'nearest' });
   }, [open]);
 
   const isHere = (id: string | null) => provider.models.some((model) => model.id === id);

@@ -3,19 +3,24 @@ import type {
   AuthMethod,
   BreakdownContent,
   CameraMove,
+  ConfirmReason,
   ConnectionTest,
   CostState,
   FormatLevel,
+  FormerParagraph,
   ImagePurpose,
+  ImageTarget,
   JobKind,
   JobStatus,
   MediaContentType,
   Protocol,
   Purpose,
+  RescriptSummary,
   Role,
   Scenario,
   ScriptFormat,
   ShotSize,
+  SourceLine,
   StyleType,
   VideoMode,
 } from '@green-fruit/shared';
@@ -135,6 +140,8 @@ export interface ReferenceImagesTable {
   look_id: FixedNullable<string>;
   location_id: FixedNullable<string>;
   purpose: Fixed<ImagePurpose>;
+  /** 放上去的时间。换回以前出的图时，比图片本身晚。 */
+  placed_at: CreatedAt;
 }
 
 /** 数据库触发器拒绝修改和删除。 */
@@ -166,6 +173,8 @@ export interface EpisodesTable {
   /** 从小到大排列，中间可以有空号。 */
   position: number;
   title: string;
+  /** 现在用的是哪份剧本的哪一集。自己建的集没有。 */
+  script_episode_id: ColumnType<string | null, string | null | undefined, string | null>;
   version: Generated<number>;
   save_id: string;
   created_at: CreatedAt;
@@ -189,10 +198,14 @@ export interface ScenesTable {
 export interface SegmentsTable {
   id: Generated<string>;
   work_id: Fixed<string>;
-  scene_id: Fixed<string>;
+  scene_id: string;
   blocking: Generated<string>;
   /** 单独选的视频模型。null 表示用作品的默认模型。 */
   video_model: string | null;
+  /** 合成一段或拆开之后，不再用的段原来的镜头，按先后。正在用的为 null。 */
+  retired_shots: ColumnType<string[] | null, string[] | null | undefined>;
+  /** video_model 是合成一段时由程序定的，不是人选的。 */
+  model_from_merge: Generated<boolean>;
   version: Generated<number>;
   save_id: string;
   created_at: CreatedAt;
@@ -203,7 +216,7 @@ export interface ShotsTable {
   id: Generated<string>;
   request_id: Fixed<string>;
   work_id: Fixed<string>;
-  scene_id: Fixed<string>;
+  scene_id: string;
   segment_id: string;
   number: Fixed<number>;
   position: number;
@@ -260,14 +273,23 @@ export interface JobsTable {
   shot_number: Fixed<number | null>;
   /** 拆分的是哪一集剧本。 */
   script_episode_id: FixedNullable<string>;
+  /** 图片和图片提示词是为哪个造型或地点做的，正好一个；它被删除后为空。 */
+  look_id: FixedNullable<string>;
+  location_id: FixedNullable<string>;
+  /** 画的是什么。只有图片才有。 */
+  image_target: FixedNullable<ImageTarget>;
   /** 用了主人设置的哪个文字模型。模拟的为空。 */
   text_model_id: FixedNullable<string>;
   /** 供应商给的用量，几次请求加在一起，只有文字模型才有。算花费要用 job_answers 里每一次的。 */
   usage: ColumnType<unknown, string | null | undefined, string | null>;
   /** 已经收到多少字，用来显示进度。 */
   received_chars: Generated<number>;
-  /** 提交时的完整快照，类型见 @green-fruit/models 的 VideoInput、SpeechInput 和 BreakdownInput。 */
+  /** 提交时的完整快照，类型见 @green-fruit/models 的 VideoInput、SpeechInput、BreakdownInput、ImageInput 和 ImagePromptInput。 */
   input: JSONColumnType<object, string, never>;
+  /** 图片要等这个任务把提示词整理好才能开始。没有整理成，图片也跟着结束，不花钱。 */
+  prompt_job_id: FixedNullable<string>;
+  /** 等提示词的图片，整理好之后实际要用的内容，类型是 ImageInput。只写一次；不用等的一直为空，用 input。 */
+  final_input: ColumnType<object | null, never, string>;
   /** input.snapshot 的哈希，用 snapshotHash 算。只有视频才有，以前的任务也没有。 */
   snapshot_hash: FixedNullable<string>;
   estimated_cents: Fixed<number>;
@@ -291,7 +313,17 @@ export interface JobsTable {
   stopped_at: Date | null;
   claimed: Generated<boolean>;
   resubmit_until: Date | null;
+  /** 供应商太忙拒绝过几次，每一次都可能扣了费。 */
+  busy_refusals: Generated<number>;
+  /** 从什么时候起一直交不上去。 */
+  refused_since: Date | null;
   vendor_account: string | null;
+  /** 余额不足时停下来的时间。 */
+  paused_at: Date | null;
+  /** 停下之后变了什么，要人确认才能交。不用确认的为 null。 */
+  confirm_reasons: ColumnType<ConfirmReason[] | null, string[] | null | undefined, string[] | null>;
+  /** 人确认时，现在的内容是什么样。 */
+  confirmed_key: string | null;
 }
 
 export interface JobEventsTable {
@@ -430,19 +462,55 @@ export interface BreakdownVersionsTable {
   created_at: CreatedAt;
 }
 
-/** 镜头和台词对应剧本的哪几段，以后改剧本时用来对照。 */
+/**
+ * 镜头和台词对应这一集现在那份剧本（episodes.script_episode_id）的哪几段，换剧本时用来对照。
+ * 不能改，换剧本之后整条换成新的。
+ */
 export interface ShotSourcesTable {
   shot_id: Fixed<string>;
   work_id: Fixed<string>;
-  breakdown_id: Fixed<string>;
+  /** 出自哪份拆分稿。换剧本时新加的镜头没有。 */
+  breakdown_id: FixedNullable<string>;
   paragraphs: Fixed<number[]>;
-  lines: JSONColumnType<ShotSourceLine[], string, never>;
+  lines: JSONColumnType<SourceLine[], string, never>;
+  /** 从剧本来的动作，用来看出主人有没有改过。拆分稿里就改写过的为 null。 */
+  action: FixedNullable<string>;
+  /** 换剧本时选了“保持原样”，镜头还照着的旧原文。 */
+  former: ColumnType<FormerParagraph[], string | undefined, never>;
 }
-export interface ShotSourceLine {
-  lineId: string;
-  paragraph: number;
-  start: number;
-  end: number;
+
+/** 每一次换剧本。只有撤销会改它：撤销后一次时，前一次的 after_hash 也跟着变。 */
+export interface RescriptsTable {
+  id: Generated<string>;
+  request_id: Fixed<string>;
+  work_id: Fixed<string>;
+  episode_id: Fixed<string>;
+  from_script_episode_id: Fixed<string>;
+  to_script_episode_id: Fixed<string>;
+  /** 改了什么，给人看的。 */
+  summary: JSONColumnType<RescriptSummary, string, never>;
+  /** 到这一次为止，用过的剧本里没有做成镜头的段落。 */
+  omitted: Fixed<string[]>;
+  /** 改之前的全部内容，撤销时照着恢复。 */
+  before: ColumnType<unknown, string, never>;
+  /** 刚改好时的哈希。对不上说明之后又改过，不能撤销。 */
+  after_hash: string;
+  created_by: Fixed<string>;
+  created_at: CreatedAt;
+  undone_by: string | null;
+  undone_at: ColumnType<Date | null, never, Date>;
+}
+
+/** 只拆了新加的几段，不是完整的一集，所以不放进 breakdowns。 */
+export interface PartialBreakdownsTable {
+  job_id: Fixed<string>;
+  work_id: Fixed<string>;
+  script_episode_id: Fixed<string>;
+  /** 拆了哪几段。content 里的第 n 段是 paragraphs 的第 n 个。 */
+  paragraphs: Fixed<number[]>;
+  content: JSONColumnType<BreakdownContent, string, never>;
+  problems: ColumnType<string[], string, never>;
+  created_at: CreatedAt;
 }
 
 /** 模拟供应商自己的记录。 */
@@ -497,6 +565,9 @@ export interface TextModelsTable {
 export interface PurposeModelsTable {
   purpose: Fixed<Purpose>;
   model_id: string | null;
+  /** 图片用途用哪个供应商的哪个图片模型，见 @green-fruit/models 的 IMAGE_MODELS。都为空时用模拟的。 */
+  provider_id: string | null;
+  image_model: string | null;
   version: Generated<number>;
   save_id: string;
 }
@@ -550,6 +621,8 @@ export interface Database {
   breakdowns: BreakdownsTable;
   breakdown_versions: BreakdownVersionsTable;
   shot_sources: ShotSourcesTable;
+  rescripts: RescriptsTable;
+  partial_breakdowns: PartialBreakdownsTable;
   providers: ProvidersTable;
   text_models: TextModelsTable;
   purpose_models: PurposeModelsTable;

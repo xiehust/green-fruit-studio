@@ -54,6 +54,7 @@ function start(changes: Changes = {}) {
     {
       db: changes.db ?? db,
       media: { ...media, ...changes.media?.(media) },
+      openImage: async () => expect.fail('没有图片任务'),
       openVideo: onlyVendors({ ...video, ...changes.video?.(video) }),
       retryMs: 50,
       speech: { ...speech, ...changes.speech?.(speech) },

@@ -8,7 +8,8 @@ import {
   type EpisodeProgress,
   type ShotProgress,
 } from '@green-fruit/shared';
-import type { Kysely } from 'kysely';
+import { type Kysely, sql } from 'kysely';
+import { anyOf } from './any-of.ts';
 import { needsPerson } from './attention.ts';
 import { readConsistently } from './consistent-read.ts';
 import { listFailures, stillFails, toShotFailure } from './failures.ts';
@@ -55,6 +56,10 @@ export async function readEpisodeProgressIn(
   const segments = [...new Set(shots.map((shot) => shot.segment_id))];
   const contents = read ?? (await readSegments(db, segments));
   const stages = await readStages(db, runtime, contents);
+  const starts = await readVideoStarts(
+    db,
+    [...stages.values()].flatMap(({ videoId }) => videoId ?? []),
+  );
   const failures = (
     await listFailures(
       db,
@@ -74,13 +79,42 @@ export async function readEpisodeProgressIn(
       return {
         shotId: shot.id,
         ...(stages.get(shot.segment_id) as SegmentStage),
+        videoAtMs: starts.get(shot.id) ?? 0,
         speech: countSpeech(contents.get(shot.segment_id), shot.id),
-        active: activityOf(jobs),
+        active: activityOf(jobs.map((job) => ({ ...job, providerStatus: job.provider_status }))),
         attentionJobId: jobs.find(needsPerson)?.id ?? null,
         failure: toShotFailure(failure),
       };
     }),
   };
+}
+
+/**
+ * 几个镜头合成一段的视频里，每个镜头从哪里开始。按生成时的时长算，和预演一样（cutOf）。
+ * 只有一个镜头的不返回。
+ */
+async function readVideoStarts(
+  db: Kysely<Database>,
+  mediaIds: string[],
+): Promise<Map<string, number>> {
+  const rows = await db
+    .selectFrom('job_files as file')
+    .innerJoin('jobs', 'jobs.id', 'file.job_id')
+    .select(sql<{ id: string; durationMs: number }[]>`jobs.input->'snapshot'->'shots'`.as('shots'))
+    .where('file.role', '=', 'result')
+    .where('file.media_id', '=', anyOf(mediaIds))
+    .where(sql<boolean>`jsonb_array_length(jobs.input->'snapshot'->'shots') > 1`)
+    .execute();
+  return new Map(
+    rows.flatMap(({ shots }) => {
+      let next = 0;
+      return shots.map(({ id, durationMs }) => {
+        const start = next;
+        next += durationMs;
+        return [id, start] as const;
+      });
+    }),
+  );
 }
 
 /** 一段里可以有几个镜头，只数这个镜头自己的台词。过期又没有确认的配音不能用。 */
@@ -115,6 +149,7 @@ async function readUnfinished(db: Kysely<Database>, shots: { id: string; segment
       'attempts',
       'overdue_at',
       'provider_status',
+      'confirm_reasons',
       'video_mode as mode',
     ])
     .where('status', 'in', [...ACTIVE_STATUSES, ...ATTENTION_STATUSES])

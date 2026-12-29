@@ -8,7 +8,7 @@ import type {
   EpisodeJobs,
   Reference,
 } from '@green-fruit/shared';
-import type { Kysely } from 'kysely';
+import { type Kysely, sql } from 'kysely';
 import { anyOf } from './any-of.ts';
 import { readConsistently } from './consistent-read.ts';
 import { findEpisode } from './episodes.ts';
@@ -70,15 +70,32 @@ async function readUsedReferences(
 
 async function readScript(db: Kysely<Database>, episodeId: string) {
   const row = await db
-    .selectFrom('breakdowns')
-    .innerJoin('script_episodes as script', 'script.id', 'breakdowns.script_episode_id')
+    .selectFrom('episodes')
+    .innerJoin('script_episodes as script', 'script.id', 'episodes.script_episode_id')
     .select(['script.id', 'script.paragraphs'])
-    .where('breakdowns.episode_id', '=', episodeId)
-    .orderBy('breakdowns.confirmed_at', 'desc')
-    .limit(1)
+    // 从第一个镜头拍的那一段写起，前面是集和场的标题、人物表，看不出讲什么。
+    .select((eb) =>
+      eb
+        .selectFrom('shot_sources as source')
+        .innerJoin('shots', 'shots.id', 'source.shot_id')
+        .innerJoin('scenes', 'scenes.id', 'shots.scene_id')
+        .select('source.paragraphs')
+        .where('scenes.episode_id', '=', episodeId)
+        .where(sql<boolean>`cardinality(source.paragraphs) > 0`)
+        .orderBy('scenes.position')
+        .orderBy('shots.position')
+        .limit(1)
+        .as('first_paragraphs'),
+    )
+    .where('episodes.id', '=', episodeId)
     .executeTakeFirst();
   if (!row) return null;
-  const text = row.paragraphs.join(' ').trim();
+  // 段落从 1 数起。镜头都删掉了时，从头写。
+  const first = row.first_paragraphs?.[0] ?? 1;
+  const text = row.paragraphs
+    .slice(first - 1)
+    .join(' ')
+    .trim();
   const excerpt = text.slice(0, EXCERPT_LENGTH);
   return { id: row.id, excerpt: excerpt === text ? text : `${excerpt}……` };
 }

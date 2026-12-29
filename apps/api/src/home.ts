@@ -1,5 +1,5 @@
 import type { Database } from '@green-fruit/db';
-import { isWorkerRunning } from '@green-fruit/jobs';
+import { isBusy, isPartialSplit, isWorkerRunning, referenceOf } from '@green-fruit/jobs';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   ACTIVE_STATUSES,
@@ -7,6 +7,8 @@ import {
   ATTENTION_STATUSES,
   ATTENTIONS,
   type Attention,
+  CONFIRM_REASON_LABELS,
+  CONFIRM_REASONS,
   type Dismissal,
   type Home,
   type HomeEpisode,
@@ -162,8 +164,7 @@ async function readChangedAt(db: Kysely<Database>): Promise<Map<string, Date>> {
       union all select work_id, max(updated_at) from looks group by work_id
       union all select work_id, max(updated_at) from locations group by work_id
       union all
-        select image.work_id, max(media.created_at) from reference_images as image
-        join media_files as media on media.id = image.media_id group by image.work_id
+        select work_id, max(placed_at) from reference_images group by work_id
       union all select work_id, max(created_at) from approved_references group by work_id
       union all select work_id, max(updated_at) from episodes group by work_id
       union all select work_id, max(updated_at) from scenes group by work_id
@@ -287,7 +288,9 @@ async function readMonth(db: Kysely<Database>, monthStart: Date): Promise<Home['
   const byKind = (): Record<JobKind, Spending> => ({
     video: noCost(),
     speech: noCost(),
+    image: noCost(),
     breakdown: noCost(),
+    image_prompt: noCost(),
   });
   // 只记用量的，花费写的是 0，要另外说明，不然看起来像免费。
   const { unpriced } = await db
@@ -325,6 +328,7 @@ async function readUnfinished(db: Kysely<Database>) {
   const rows = await selectJobs(db)
     .select(['created_at', 'received_chars', 'script_episode_id', 'cost_cents', 'problem'])
     .select(['attempts', 'overdue_at', 'provider_status', 'video_mode', 'expires_at'])
+    .select('confirm_reasons')
     .where('status', 'in', [...ACTIVE_STATUSES, ...ATTENTION_STATUSES])
     .orderBy('created_at', 'desc')
     .orderBy('id', 'desc')
@@ -360,11 +364,20 @@ function toActive(
   };
 }
 
+/** 几个任务要确认的原因合在一起。 */
+function describeConfirm(jobs: readonly Pick<UnfinishedJob, 'confirm_reasons'>[]): string {
+  const found = CONFIRM_REASONS.filter((reason) =>
+    jobs.some((job) => job.confirm_reasons?.includes(reason)),
+  );
+  return `余额不足停下之后，${found.map((reason) => CONFIRM_REASON_LABELS[reason]).join('，')}`;
+}
+
 const selectJobs = (db: Kysely<Database>) =>
   db
     .selectFrom('jobs')
     .select(['id', 'work_id', 'kind', 'status', 'shot_id', 'shot_number', 'simulated'])
-    // 配音是台词原文，拆剧本是集名，视频没有。
+    .select(['look_id', 'location_id', 'busy_refusals'])
+    // 配音是台词原文，拆剧本是集名，图片是画的是什么，视频没有。
     .select(sql<string>`coalesce(input->>'text', input->>'title', '')`.as('text'));
 
 const toJob = (row: UnfinishedJob) => ({
@@ -375,6 +388,8 @@ const toJob = (row: UnfinishedJob) => ({
   shotNumber: row.shot_number,
   simulated: row.simulated,
   text: row.text,
+  reference: referenceOf(row),
+  isBusy: isBusy(row),
 });
 
 // ---- 剧本 ----
@@ -432,6 +447,7 @@ async function readScripts(db: Kysely<Database>): Promise<Map<string, ScriptEpis
         .as('failed_at'),
     )
     .where('script_episode_id', '=', anyOf(ids))
+    .where(isPartialSplit, '=', false)
     .orderBy('script_episode_id')
     .orderBy('created_at', 'desc')
     .orderBy('id', 'desc')
@@ -443,9 +459,18 @@ async function readScripts(db: Kysely<Database>): Promise<Map<string, ScriptEpis
     .orderBy('created_at', 'desc')
     .orderBy('id', 'desc')
     .execute();
+  // 换剧本时用来更新已有的一集的，也不用再拆。
+  const used = await db
+    .selectFrom('episodes')
+    .select('script_episode_id')
+    .where('script_episode_id', '=', anyOf(ids))
+    .execute();
+  const isUsed = (id: string) => used.some((one) => one.script_episode_id === id);
   const draftsOf = Map.groupBy(drafts, (draft) => draft.script_episode_id);
   const waiting = [...draftsOf.values()].flatMap((own) =>
-    own[0] && own.every((draft) => draft.confirmed_at === null) ? own[0] : [],
+    own[0] && own.every((draft) => draft.confirmed_at === null) && !isUsed(own[0].script_episode_id)
+      ? own[0]
+      : [],
   );
   const contents = await db
     .selectFrom('breakdown_versions as version')
@@ -486,7 +511,8 @@ async function readScripts(db: Kysely<Database>): Promise<Map<string, ScriptEpis
             dismissedAt: hiddenAt && hiddenAt >= found.created_at ? hiddenAt : null,
           }
         : null,
-      isConfirmed: (draftsOf.get(row.id) ?? []).some((draft) => draft.confirmed_at !== null),
+      isConfirmed:
+        isUsed(row.id) || (draftsOf.get(row.id) ?? []).some((draft) => draft.confirmed_at !== null),
     };
   });
   return Map.groupBy(states, (state) => state.workId);
@@ -596,21 +622,28 @@ async function readTodos(
       if (inside.length === 0) return [];
       return [{ work, kind: 'failed', episode: toEpisode(episode), failures: inside }];
     });
-    const waitingFor = (why: Attention) =>
-      attention.flatMap((job): HomeTodo[] =>
-        job.why === why
-          ? [
-              {
-                work,
-                kind: 'job',
-                why,
-                problem: job.problem,
-                job: toJob(job),
-                cents: job.cost_cents,
-              },
-            ]
-          : [],
-      );
+    const waitingFor = (why: Attention): HomeTodo[] => {
+      const rows = attention.filter((job) => job.why === why);
+      const groups = Map.groupBy(rows, (row) => {
+        // 一起确认，所以不管原因是不是一样，都合成一件。
+        // 镜头删掉的只能取消，另外说。
+        if (why === 'confirm') return `${why} ${row.shot_id === null}`;
+        return why === 'paused' ? JSON.stringify([row.kind, row.simulated, row.problem]) : row.id;
+      });
+      return [...groups.values()].flatMap((alike) => {
+        const [first] = alike;
+        if (!first) return [];
+        return {
+          work,
+          kind: 'job',
+          jobs: alike.length,
+          why,
+          problem: why === 'confirm' ? describeConfirm(alike) : first.problem,
+          job: toJob(first),
+          cents: alike.reduce((sum, row) => sum + row.cost_cents, 0),
+        };
+      });
+    };
     const blocking = unapproved.get(id);
     return [
       ...ATTENTIONS.map(waitingFor),

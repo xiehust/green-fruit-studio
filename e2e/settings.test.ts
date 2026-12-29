@@ -59,7 +59,9 @@ test('未保存的修改不能定稿；保存后定稿的就是看到的内容',
   await expect(page.getByText('有未保存的修改，保存后才能定稿')).toBeVisible();
   await save(page);
   await approveButton(page).click();
-  await expect(page.getByRole('group')).toContainText('还没保存的描述');
+  await expect(page.getByRole('group').filter({ hasText: '第 1 版' })).toContainText(
+    '还没保存的描述',
+  );
 });
 
 test('别人刚换过图时不能定稿，换成最新内容核对后可以', async ({ page, browser }) => {
@@ -98,7 +100,7 @@ test('上传图片时，没保存的文字还在；伪装的图片被拒并说�
     mimeType: 'image/png',
     buffer: Buffer.from('<!doctype html><script>alert(1)</script>'),
   });
-  await expect(page.getByRole('alert')).toContainText('这不是能识别的图片');
+  await expect(page.getByRole('alert')).toContainText('这不是能识别的 PNG、JPEG 或 WebP 图片');
   await page.getByLabel('上传侧面').setInputFiles({
     name: '侧面.png',
     mimeType: 'image/png',

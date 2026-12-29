@@ -40,6 +40,8 @@ export function batchRoutes(
         userId: currentUser(request).id,
         pending,
         pendingScope: 'all',
+        recheck: async (trx) =>
+          (await planBatch(trx, runtime, options)).quote.fingerprint === fingerprint,
         jobs,
       });
     });
@@ -55,8 +57,14 @@ export function batchRoutes(
   app.post('/api/batches/:id/cancel', async (request): Promise<BatchCancellation> => {
     const { id } = idParamsSchema.parse(request.params);
     await findBatch(db, id);
-    const cancelled = await transitions.cancelQueuedOf(db, id, currentUser(request).id);
+    const { cancelled, submitting } = await transitions.cancelQueuedOf(
+      db,
+      id,
+      currentUser(request).id,
+    );
     const progress = await findBatch(db, id);
-    return { cancelled, submitted: progress.submitted, progress };
+    // 正在提交的也算在 progress.submitted 里，单独说，因为它们可能还取消得掉。
+    const submitted = Math.max(0, progress.submitted - submitting);
+    return { cancelled, submitting, submitted, progress };
   });
 }

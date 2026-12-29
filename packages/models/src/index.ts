@@ -16,7 +16,61 @@ export {
   toContentChange,
   withoutSettled,
 } from './changes.ts';
+export { clipTokens, countTokens, PROMPT_TOKENS_MAX } from './clip-tokens.ts';
 export { estimateEpisode, SEGMENT_LIMITS, segmentLimitsOf } from './estimate.ts';
+export {
+  BASE_IMAGE_FIT,
+  BASE_IMAGE_MAX_RATIO,
+  beyondReach,
+  briefRetirement,
+  completeImage,
+  describeRetirement,
+  describeSheet,
+  type FixedAvoid,
+  findImageModel,
+  guessSheet,
+  IMAGE_MODELS,
+  type ImageBase,
+  type ImageEndpoint,
+  type ImageInput,
+  type ImageModel,
+  type ImageOperation,
+  type ImageRequest,
+  type ImageVendor,
+  isRetired,
+  isRetirementUrgent,
+  joinPrompt,
+  mergeAvoid,
+  NO_FIXED_AVOID,
+  NoImageError,
+  promptProblems,
+  recipeOf,
+  SEED_MAX,
+  SIMULATED_IMAGE_MODEL,
+  sheetAsset,
+  sheetBase,
+  sheetCells,
+  sourceFields,
+  sourceProblem,
+  styleAsset,
+  type WaitingImageInput,
+  type WrittenParts,
+  withoutFixedAvoid,
+} from './image.ts';
+export { readImageAsset } from './image-assets.ts';
+export {
+  type CurrentPrompt,
+  checkImagePrompt,
+  IMAGE_PROMPT_VERSION,
+  type ImagePromptBasis,
+  type ImagePromptInput,
+  isSameBasis,
+  readImagePrompt,
+  restBeyond,
+  shortenRequest,
+  type WrittenImagePrompt,
+  writeImagePromptRequest,
+} from './image-prompt.ts';
 export {
   type BreakdownInput,
   DEFAULT_VIDEO_MODEL_ID,
@@ -29,6 +83,8 @@ export {
   videoModelId,
   videoModelOf,
 } from './registry.ts';
+export { billedSeconds, checkMerged } from './regroup.ts';
+export { PAUSED_FOR_CREDITS, resumesOnTopUp } from './sand-ai/paused.ts';
 export { scheduleLines } from './schedule.ts';
 export {
   type ApprovedSnapshot,
@@ -61,6 +117,7 @@ export {
   textCents,
 } from './text-price.ts';
 export {
+  BusyError,
   checkMaterials,
   type Download,
   LinkExpiredError,
@@ -68,6 +125,7 @@ export {
   type MaterialFile,
   modeOf,
   NeedsPersonError,
+  NeedsTopUpError,
   type QueryContext,
   RateLimitedError,
   RejectedError,

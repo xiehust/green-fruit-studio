@@ -1,78 +1,87 @@
 import { needsPerson } from '@green-fruit/shared';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { useState } from 'react';
-import { Link, useParams } from 'react-router';
-import { Candidates } from '../Candidates.tsx';
+import { useEffect, useRef, useState } from 'react';
+import { useParams } from 'react-router';
 import { JumpButton } from '../JumpButton.tsx';
-import { episodeShotsPath } from '../links.ts';
 import { expiredCandidate } from '../NextSteps.tsx';
 import { Workspace } from '../shell/Page.tsx';
 import { useEnterWork } from '../shell/place.tsx';
+import { Compare, type CompareChoices } from '../shot/Compare.tsx';
+import { useEpisodeShots } from '../shot/EpisodeShots.tsx';
 import { ShotTabs } from '../shot/ShotInspector.tsx';
-import { ShotProvider, type ShotTab, useShot } from '../shot/ShotProvider.tsx';
-import { ButtonLink } from '../ui/Button.tsx';
+import { NotRead, ShotProvider, type ShotTab, useJobs, useShot } from '../shot/ShotProvider.tsx';
+import type { SyncPlayer } from '../shot/sync-player.ts';
+import { useSize } from '../shot/useSize.ts';
+import { useSyncPlayer } from '../shot/useSyncPlayer.ts';
 import { Notice } from '../ui/Notice.tsx';
 
-/** 一个镜头：中间比较候选，右边写画面和台词、生成、看记录。 */
+/** 分镜页：左边是这一集的镜头，中间比较候选并选用，右边写画面和台词、生成、看记录。 */
 export function ShotPage() {
   const { id = '' } = useParams();
   const [tab, setTab] = useState<ShotTab>('content');
+  const [choices, setChoices] = useState<CompareChoices>({
+    view: 'side',
+    captions: true,
+    muted: false,
+  });
+  const player = useSyncPlayer();
   return (
     <ShotProvider shotId={id} tab={tab} onTab={setTab}>
-      <ShotView />
+      <ShotView player={player} choices={choices} onChoices={setChoices} />
     </ShotProvider>
   );
 }
 
-function ShotView() {
-  const { shot, jobs, running, refresh } = useShot();
+function ShotView({
+  player,
+  choices,
+  onChoices,
+}: {
+  player: SyncPlayer;
+  choices: CompareChoices;
+  onChoices: (choices: CompareChoices) => void;
+}) {
+  const { shot, jobs, isLeaving, reload } = useShot();
+  // 在左边合成了一段，这里的段和候选也跟着换。
+  const { regrouped } = useEpisodeShots();
+  const seen = useRef(regrouped);
+  useEffect(() => {
+    if (seen.current === regrouped) return;
+    seen.current = regrouped;
+    reload();
+  }, [regrouped, reload]);
   useEnterWork(shot.work.id, shot.episode.id);
+  const main = useRef<HTMLDivElement>(null);
+  const room = useSize(main);
   return (
     <Workspace
       title={`镜头 ${shot.number}`}
       inspectorLabel="镜头的内容和生成"
       inspector={<ShotTabs />}
+      mainRef={main}
+      inert={isLeaving}
     >
-      <div className="back">
-        <Link to={episodeShotsPath(shot.episode.id)}>← {shot.episode.label}</Link>
-      </div>
-      <header className="page-header">
-        <h1>镜头 {shot.number}</h1>
-        <span className="muted">{shot.scene.label}</span>
-        <nav className="page-actions" aria-label="前后镜头">
-          {shot.previous && (
-            <ButtonLink to={`/shots/${shot.previous.id}`} size="small" icon={ChevronLeft}>
-              上一个：镜头 {shot.previous.number}
-            </ButtonLink>
-          )}
-          {shot.next && (
-            <ButtonLink
-              to={`/shots/${shot.next.id}`}
-              size="small"
-              icon={ChevronRight}
-              className="icon-end"
-            >
-              下一个：镜头 {shot.next.number}
-            </ButtonLink>
-          )}
-        </nav>
-      </header>
-      <Reminders />
-      <Candidates
-        candidates={jobs.candidates}
-        selection={jobs.selection}
-        segmentId={shot.segment.id}
-        expired={expiredCandidate(jobs)}
-        running={running}
-        onChanged={refresh}
-      />
+      {!jobs && (
+        <>
+          <h1>镜头 {shot.number}</h1>
+          <NotRead />
+        </>
+      )}
+      {jobs && room && (
+        <Compare
+          reminders={<Reminders />}
+          room={room}
+          player={player}
+          choices={choices}
+          onChoices={onChoices}
+        />
+      )}
     </Workspace>
   );
 }
 
 /** 要人处理、但在右边没打开的标签里的事，在页面开头提醒。 */
 function Reminders() {
-  const { jobs } = useShot();
+  const jobs = useJobs();
   const waiting = jobs.jobs.find(needsPerson);
   const reminders = [
     expiredCandidate(jobs) && {

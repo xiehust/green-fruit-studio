@@ -12,7 +12,7 @@ import { expect, type Page, test } from '@playwright/test';
 import { startTextProvider, type TextProvider } from '../test/support/text-provider.ts';
 import { card, heading, SLOW, saved } from './script.ts';
 import { inStudio, SPLITTING, SPLITTING_PROVIDER_PORT } from './studios.ts';
-import { answer, signIn, workCard } from './support.ts';
+import { answer, comeBack, signIn, workCard } from './support.ts';
 
 /** 用主人设置的文字模型拆：写明价格，没有拆成时说清有没有花钱，再试一次。连的是本机的假供应商。 */
 
@@ -68,6 +68,17 @@ async function chooseModel(page: Page, priced: boolean) {
     saveId: crypto.randomUUID(),
     modelId: model.id,
   });
+  /** 在别处改单价。 */
+  let { version } = model;
+  return async (perMillionCents: number) => {
+    const changed = await send<TextModelSettings>('patch', `/api/text-models/${model.id}`, {
+      version,
+      saveId: crypto.randomUUID(),
+      inputPerMillionCents: perMillionCents,
+      outputPerMillionCents: perMillionCents,
+    });
+    version = changed.version;
+  };
 }
 
 /** 从作品列表导入示例剧本，停在“导入好了”。 */
@@ -122,6 +133,10 @@ test('价格写大约和最多；没有拆成时说清花了多少，不自动�
   // 重新拆没有成功时，现在这份不受影响。
   provider.respondWith({ status: 429 });
   await page.getByRole('button', { name: '重新拆' }).click();
+  // 会真的花钱，是付费的样子。
+  await expect(page.getByRole('alertdialog').getByRole('button', { name: '重新拆' })).toHaveClass(
+    /paid/,
+  );
   const question = await answer(page, '重新拆这一集？', '重新拆');
   expect(question).toMatch(/大约 [\d.]+ 元，最多 [\d.]+ 元/);
   const notice = page.getByText(/^重新拆没有成功/);
@@ -251,6 +266,121 @@ test('导入的对话框还开着时，在别处拆完了：不会再花一次�
   expect(provider.requests.length).toBe(sent + 1);
   await dialog.getByRole('button', { name: '先看原文' }).click();
   await expect(heading(page)).toBeVisible();
+});
+
+test('在别处改了单价：开始拆先停住，看过现在的价格、在另一个位置点过才能拆', async ({ page }) => {
+  const setPrice = await chooseModel(page, true);
+  provider.respondWith({ text: await goodAnswer() });
+  const sent = provider.requests.length;
+  const dialog = await importSample(page, '单价变了');
+  const accept = page.getByRole('button', { name: '按现在的价格' });
+  const start = page.getByRole('button', { name: '开始拆' });
+  await expect(start).toBeEnabled();
+
+  // 导入的对话框不会自己刷新，点了才知道单价变了。双击的第二下不能按新的价格拆。
+  await setPrice(2_000_000);
+  await start.dblclick();
+  await expect(dialog).toContainText(/刚才是 .*fake-model，大约 .*；现在是 .*fake-model，大约/);
+  await expect(start).toBeDisabled();
+  await accept.dblclick();
+  await expect(start).toBeEnabled();
+  await dialog.getByRole('button', { name: '先看原文' }).click();
+
+  await expect(page.locator('.script-start')).toBeVisible();
+  await expect(start).toBeEnabled();
+  await setPrice(3_000_000);
+  await comeBack(page);
+  await expect(page.locator('.price-hold')).toContainText('价格或要做的内容刚刚变了');
+  await expect(accept).toBeInViewport();
+  await expect(start).toBeDisabled();
+  await accept.dblclick();
+  await expect(start).toBeEnabled();
+  expect(provider.requests.length).toBe(sent);
+  await start.click();
+  await expect(heading(page)).toBeVisible(SLOW);
+  expect(provider.requests.length).toBe(sent + 1);
+});
+
+test('正在拆的时候别处改了单价：没有拆成之后，“再试一次”先停住', async ({ page }) => {
+  test.slow();
+  const setPrice = await chooseModel(page, true);
+  const dialog = await importSample(page, '途中改了单价');
+  provider.respondWith(async () => {
+    await new Promise((done) => setTimeout(done, 3000));
+    return { status: 429 };
+  });
+  await dialog.getByRole('button', { name: '开始拆' }).click();
+  await expect(page.getByRole('heading', { name: '正在拆这一集' })).toBeVisible();
+  await setPrice(3_000_000);
+  await expect(page.getByRole('heading', { name: '这一集没有拆成' })).toBeVisible(SLOW);
+  const again = page.getByRole('button', { name: '再试一次' });
+  await expect(page.locator('.price-hold')).toContainText(
+    /价格或要做的内容刚刚变了：刚才是 .*fake-model，大约 .*；现在是/,
+  );
+  await expect(again).toBeDisabled();
+  await page.getByRole('button', { name: '按现在的价格' }).click();
+  await expect(again).toBeEnabled();
+});
+
+test('往已有作品导入，双击“导入”：第二下不会点中刚出现的“开始拆”', async ({ page }) => {
+  test.slow();
+  await chooseModel(page, true);
+  provider.respondWith({ text: await goodAnswer() });
+  const sent = provider.requests.length;
+  const start = page.getByRole('button', { name: /^开始拆/ });
+  let hits = 0;
+  // 集数不同，对话框高矮不同，按钮正好在鼠标下面的只是其中几种。
+  for (const [height, count, gap] of [
+    [900, 5, 150],
+    [900, 6, 150],
+    [1000, 6, 350],
+    [1200, 6, 150],
+    [900, 7, 150],
+  ] as const) {
+    await page.setViewportSize({ width: 1440, height });
+    const name = `双击导入 ${height} ${count} ${gap}`;
+    const work = await page.request.post('/api/works', {
+      headers: { origin: SPLITTING.url },
+      data: {
+        requestId: crypto.randomUUID(),
+        name,
+        aspectRatio: '9:16',
+        styleType: 'anime',
+        styleDescription: '',
+      },
+    });
+    expect(work.ok()).toBe(true);
+    await page.goto('/works');
+    await page.getByRole('button', { name: `${name}：更多` }).click();
+    await page.getByRole('menuitem', { name: /导入/ }).click();
+    const dialog = page.getByRole('dialog', { name: /导入/ });
+    const text = Array.from(
+      { length: count },
+      (_, index) =>
+        `第${index + 1}集 甲\n${index + 1}-1 菜市场 日 外\n阿梅：鱼怎么卖？\n老周低头刮鳞。`,
+    ).join('\n');
+    await dialog
+      .locator('input[type=file]')
+      .setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from(text) });
+    const go = dialog.getByRole('button', { name: /^导入/ }).last();
+    await expect(go).toBeEnabled();
+    await go.hover();
+    const box = await go.boundingBox();
+    if (!box) throw new Error('看不见“导入”');
+    const at = [box.x + box.width / 2, box.y + box.height / 2] as const;
+    await page.mouse.click(...at);
+    await page.waitForTimeout(gap);
+    await page.mouse.click(...at);
+    await expect(start).toBeEnabled();
+    const isUnder = await start.evaluate(
+      (button, [x, y]) => button.contains(document.elementFromPoint(x, y)),
+      at,
+    );
+    if (isUnder) hits++;
+  }
+  // 不是碰巧没有点中。
+  expect(hits).toBeGreaterThan(0);
+  expect(provider.requests.length).toBe(sent);
 });
 
 test('没有填单价时写明只记用量', async ({ page }) => {

@@ -22,8 +22,7 @@ export class UnsuitableImageError extends Error {}
  * 所以很小的文件声称有巨大的画面时，不会占用内存。
  */
 export async function inspectImage(bytes: Uint8Array): Promise<ImageInfo> {
-  const notAnImage = () =>
-    new UnsuitableImageError('这不是能识别的图片。请上传 PNG、JPEG 或 WebP 图片');
+  const notAnImage = () => new UnsuitableImageError('这不是能识别的 PNG、JPEG 或 WebP 图片');
   const metadata = await readHeader(bytes).catch(() => {
     throw notAnImage();
   });
@@ -119,3 +118,13 @@ export async function fitImage(
     if (bytes.byteLength < maxBytes) return bytes;
   }
 }
+
+/** 从一张图里裁出一块，存成 PNG，不再损失细节。 */
+export const cropImage = (
+  path: string,
+  region: { left: number; top: number; width: number; height: number },
+): Promise<Buffer> =>
+  sharp(path, { failOn: 'error', limitInputPixels: IMAGE_LIMITS.maxPixels })
+    .extract(region)
+    .png()
+    .toBuffer();

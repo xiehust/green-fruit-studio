@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { SpendingByMode } from './jobs.ts';
-import type { ApprovalStatus } from './settings.ts';
+import type { ApprovalStatus, ReferenceImage } from './settings.ts';
 import { saveIdSchema, textSchema, versionSchema } from './text.ts';
 import { type VideoMode, type VideoModeOption, videoModelSchema } from './video-models.ts';
 
@@ -227,6 +227,8 @@ export interface Shot extends ShotContent, Versioned {
   previous: ShotLink | null;
   next: ShotLink | null;
   segment: Segment;
+  /** 同一场里前后各一段。没有时为 null。 */
+  neighbors: { before: NeighborSegment | null; after: NeighborSegment | null };
 }
 
 export type ShotLink = Pick<Shot, 'id' | 'number'>;
@@ -237,6 +239,14 @@ export interface Segment extends Versioned {
   blocking: string;
   /** 单独选的视频模型。null 表示用作品的默认模型。 */
   videoModel: string | null;
+  /** 这一段的镜头，按先后。多于一个时一起生成。 */
+  shots: ShotLink[];
+}
+
+/** 同一场里挨着的一段，可以和它合成一段。 */
+export interface NeighborSegment {
+  id: string;
+  shots: ShotLink[];
 }
 
 export type ShotSummary = Pick<Shot, 'id' | 'number' | 'durationMs' | 'size' | 'action'> & {
@@ -307,11 +317,24 @@ export interface NameReplacement {
   places: { where: string; sentence: string; positions: number[] }[];
 }
 
-/** 一条问题或提醒要去哪里处理。speech 是同一页的配音。 */
+/** 一条问题或提醒要去哪里处理。speech 是镜头页的配音，这时 id 是镜头的编号。 */
 export interface ProblemLink {
   text: string;
   kind: 'look' | 'location' | 'speech';
-  id: string | null;
+  id: string;
+}
+
+/** 生成段带上的一份当前定稿：出场的人各自的造型，和地点。 */
+export interface SegmentReference {
+  kind: 'look' | 'location';
+  /** 造型或地点的编号。 */
+  id: string;
+  /** 造型属于谁。地点为空。 */
+  characterName: string;
+  name: string;
+  /** 第几版。还没有定稿时为 null，也没有图。 */
+  number: number | null;
+  images: Pick<ReferenceImage, 'id' | 'purpose' | 'width' | 'height'>[];
 }
 
 /** 生成段现在会发出什么。缺定稿之类的问题没有解决时，拼不出请求，request 为 null。 */
@@ -323,6 +346,8 @@ export interface VideoOffer extends VideoModeOption {
 
 export interface SegmentPreview {
   request: VideoRequest | null;
+  /** 现在的定稿，先是人、后是地点。和候选放在一起比。 */
+  references: SegmentReference[];
   /** 会用哪个视频模型：生成段单独选的，或者作品默认的。 */
   videoModel: string;
   /** 怎么选到它的。own 为 null 表示这一段没有另选，用作品的默认模型。 */

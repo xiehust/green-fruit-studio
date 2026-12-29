@@ -17,8 +17,8 @@ import type { PreviewPlayer } from './player.ts';
 
 interface FullRequest {
   episodeId: string;
-  /** 从哪个镜头开始。页面里已经有这一集的窄条或抽屉时不用它，接着那里的地方放。 */
-  shotId: string | null;
+  /** 从整集里的哪个时间开始放。 */
+  startMs: number;
 }
 /** 页面里的窄条或抽屉。 */
 interface PagePreview {
@@ -39,8 +39,8 @@ function useFullPreviewContext() {
 }
 
 /**
- * 返回一个函数：打开占满窗口的整集预演，马上开始放。从哪里打开做的事都一样：页面里有这一集的窄条或抽屉时，
- * 接着它的地方放，关掉后它停在看到的地方；没有时从 shotId 开始。
+ * 返回一个函数：打开占满窗口的整集预演，从 startMs 开始放。从哪里打开做的事都一样：页面里有这一集的窄条或
+ * 抽屉时，它先停下，关掉全屏后停在看到的地方。
  */
 export const useFullPreview = () => useFullPreviewContext().open;
 
@@ -55,9 +55,7 @@ export function useAttachedPreview(episodeId: string, player: PreviewPlayer | nu
 
 /** 占满窗口的整集预演，哪一页都能打开。放在外壳外面，换页时才不会重建。 */
 export function FullPreviewProvider({ children }: { children: ReactNode }) {
-  const [request, setRequest] = useState<(FullRequest & { startMs: number | undefined }) | null>(
-    null,
-  );
+  const [request, setRequest] = useState<FullRequest | null>(null);
   const attached = useRef(new Set<PagePreview>());
   /** 全屏里看到了哪里。还没读到内容时为 null，这时关掉不能动页面里的那个。 */
   const seen = useRef<number | null>(null);
@@ -68,15 +66,9 @@ export function FullPreviewProvider({ children }: { children: ReactNode }) {
   const value = useMemo<FullPreviewValue>(
     () => ({
       open: (wanted) => {
-        const player = onPageOf(wanted.episodeId)?.player;
-        player?.pause();
+        onPageOf(wanted.episodeId)?.player.pause();
         seen.current = null;
-        // 有了开始的时间就不再给镜头，否则读到之后又会移回那个镜头的开头。
-        setRequest({
-          episodeId: wanted.episodeId,
-          shotId: player ? null : wanted.shotId,
-          startMs: player?.position,
-        });
+        setRequest(wanted);
       },
       attach: (preview) => {
         attached.current.add(preview);
@@ -121,7 +113,7 @@ export function FullPreviewProvider({ children }: { children: ReactNode }) {
               <PageBoundary resetKey={request.episodeId}>
                 <EpisodePreview
                   episodeId={request.episodeId}
-                  currentShotId={request.shotId}
+                  currentShotId={null}
                   startMs={request.startMs}
                   onShotChange={() => {}}
                   onPosition={(ms) => {

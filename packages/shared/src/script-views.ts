@@ -66,6 +66,8 @@ export interface ScriptEpisodeSummary {
   job: Job | null;
   /** 全部拆分稿，新的在前。 */
   breakdowns: BreakdownSummary[];
+  /** 现在用着它的那一集：由它确认的，或者后来换成了它。换成别的剧本之后为 null。 */
+  usedBy: string | null;
 }
 
 export interface Script {

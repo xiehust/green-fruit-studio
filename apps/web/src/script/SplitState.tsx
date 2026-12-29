@@ -1,7 +1,8 @@
 import { ACTIVE_STATUSES, type ScriptEpisode } from '@green-fruit/shared';
 import { Check, RotateCw, Sparkles, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api.ts';
+import { PriceHold, type PriceMemory, PriceMemoryContext, seenBefore } from '../PriceHold.tsx';
 import { Problem } from '../Problems.tsx';
 import { UnconfirmedNotice } from '../UnconfirmedNotice.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -18,6 +19,7 @@ import {
   describeTokens,
   SPLIT_STEPS,
   seenEpisode,
+  splitOffer,
   splitStep,
 } from './split-job.ts';
 
@@ -42,7 +44,10 @@ export function useSplit(episode: ScriptEpisode, { read, stale }: EpisodeReader)
   const split = () =>
     submit(
       { fingerprint: episode.model.fingerprint, scriptEpisodes: [seenEpisode(episode)] },
-      `拆第 ${episode.order} 集，${describeEstimate(episode.model, [episode])}`,
+      {
+        what: `拆第 ${episode.order} 集，${describeEstimate(episode.model, [episode])}`,
+        isReal: !episode.model.simulated,
+      },
     );
   return { split, busy, blocked: busy || blocked || stale, problem, unconfirmed };
 }
@@ -51,6 +56,12 @@ export function useSplit(episode: ScriptEpisode, { read, stale }: EpisodeReader)
 export function SplitState({ episode, reader }: { episode: ScriptEpisode; reader: EpisodeReader }) {
   const { split, busy, blocked, problem, unconfirmed } = useSplit(episode, reader);
   const { job, model } = episode;
+  const offer = splitOffer(model, [episode]);
+  // 正在拆的时候付费按钮不在页面里。价格记在这里，途中别处改了单价，没有拆成时“再试一次”才会停住。
+  const seen: PriceMemory = useRef(null);
+  useEffect(() => {
+    seen.current ??= seenBefore(offer);
+  });
   if (isSplitting(episode)) return <Splitting episode={episode} onChanged={reader.read} />;
   const failed = job?.status === 'failed' ? job : null;
   return (
@@ -73,23 +84,27 @@ export function SplitState({ episode, reader }: { episode: ScriptEpisode; reader
       <ModelNotice model={model} workId={episode.work.id} scriptEpisodeId={episode.id} />
       <Problem text={problem} />
       <UnconfirmedNotice unconfirmed={unconfirmed} busy={busy} />
-      <div className="actions">
-        <Button
-          variant="primary"
-          size="large"
-          icon={failed ? RotateCw : Sparkles}
-          disabled={blocked || model.problem !== null}
-          onClick={() => void split()}
-        >
-          {failed ? '再试一次' : '开始拆'}
-        </Button>
-        <SplitCost
-          model={model}
-          workId={episode.work.id}
-          scriptEpisodeId={episode.id}
-          episodes={[episode]}
-        />
-      </div>
+      <PriceMemoryContext value={seen}>
+        <PriceHold offer={offer}>
+          <div className="actions">
+            <Button
+              variant={model.simulated ? 'primary' : 'paid'}
+              size="large"
+              icon={failed ? RotateCw : Sparkles}
+              disabled={blocked || model.problem !== null}
+              onClick={() => void split()}
+            >
+              {failed ? '再试一次' : '开始拆'}
+            </Button>
+            <SplitCost
+              model={model}
+              workId={episode.work.id}
+              scriptEpisodeId={episode.id}
+              episodes={[episode]}
+            />
+          </div>
+        </PriceHold>
+      </PriceMemoryContext>
     </div>
   );
 }

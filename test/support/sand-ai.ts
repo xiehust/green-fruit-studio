@@ -46,6 +46,10 @@ export interface FakeBatch {
 /** 批次走到哪一步。partial：还在处理，但我们这一行的结果已经能读了。 */
 export type BatchStep =
   'pending' | 'running' | 'paused' | 'partial' | 'finished' | 'failed' | 'expired';
+/** broken：查询时说密钥不对。poor：实时的建任务时说余额不足。 */
+export type FakeStep = BatchStep | 'broken' | 'poor';
+/** 批次停在这一步时，实时的停在哪个状态。 */
+const WAITING: Partial<Record<string, string>> = { pending: 'queued', running: 'processing' };
 type Endpoint =
   'upload' | 'create' | 'query' | 'balance' | 'download' | 'batch' | 'batchQuery' | 'batchResult';
 type Reply = (status: number, body: unknown) => void;
@@ -176,9 +180,10 @@ export async function startSandAi({
     const generation = generations.get(id);
     if (!generation) return { status: 404, body: sandAiError('generation_not_found') };
     const { duration } = generation.body;
+    const progress = state.progress[Math.min(generation.queries, state.progress.length - 1)];
     const status = generation.inBatch
       ? 'succeeded'
-      : state.progress[Math.min(generation.queries, state.progress.length - 1)];
+      : (WAITING[scriptOf(generation.body) ?? ''] ?? progress);
     generation.queries += 1;
     return {
       status: 200,
@@ -205,22 +210,26 @@ export async function startSandAi({
     };
   }
 
-  /** 提示词里有这几个字的批次，按另外的步骤走。端到端测试同时跑很多条，用它互不影响。 */
-  const scripts = new Map<string, BatchStep | 'broken'>();
+  /** 提示词里有这几个字的批次，按另外的步骤走，实时的在等着的那两步也停住。端到端测试同时跑很多条，用它互不影响。 */
+  const scripts = new Map<string, FakeStep>();
   const promptOf = (body: CreateBody) => body.parts.find((part) => part.text)?.text ?? '';
+  const scriptOf = (body: CreateBody) =>
+    [...scripts].find(([words]) => promptOf(body).includes(words))?.[1];
   const stepOf = ({ queries, body }: FakeBatch) => {
-    const found = [...scripts].find(([words]) => promptOf(body).includes(words));
-    if (found && found[1] !== 'broken') return found[1];
+    const found = scriptOf(body);
+    if (found && found !== 'broken' && found !== 'poor') return found;
     return state.batchProgress[Math.min(queries, state.batchProgress.length) - 1] ?? 'pending';
   };
 
-  async function createBatch(request: IncomingMessage): Promise<{ status: number; body: unknown }> {
+  /** 先读完内容，返回的函数才真的建。没有调用它，就是没有收到。 */
+  async function createBatch(
+    request: IncomingMessage,
+  ): Promise<() => { status: number; body: unknown }> {
     const headers = { 'content-type': request.headers['content-type'] ?? '' };
     const form = await new Response(request as never, { headers }).formData();
     const key = String(request.headers['idempotency-key'] ?? '');
-    const invalid = { status: 400, body: sandAiError('invalid_request') };
+    const invalid = () => ({ status: 400, body: sandAiError('invalid_request') });
     if (!/^[\w.-]{1,128}$/.test(key)) return invalid;
-    const same = [...batches.values()].find((batch) => batch.key === key);
     const file = form.get('file');
     const window = String(form.get('completionWindow'));
     if (![...form.keys()].every((name) => ['file', 'completionWindow'].includes(name))) {
@@ -230,25 +239,28 @@ export async function startSandAi({
     const lines = (await file.text()).split('\n').filter(Boolean);
     const row = JSON.parse(lines[0] ?? '{}') as { custom_id: string; body: CreateBody };
     if (lines.length !== 1 || Object.keys(row).join() !== 'custom_id,body') return invalid;
-    const id = same?.id ?? nextId();
-    if (!same) {
+    return () => {
+      // 同一个键返回原来那一批，不管这次的内容是什么。
+      const same = [...batches.values()].find((batch) => batch.key === key);
+      const id = same?.id ?? nextId();
       const { custom_id: customId, body } = row;
       const expiresAt = new Date(Date.now() + Number.parseInt(window, 10) * 3_600_000);
-      batches.set(id, {
+      const batch = same ?? {
         ...{ id, key, window, customId, body, queries: 0, started: null },
         expiresAt: expiresAt.toISOString(),
-      });
-    }
-    return {
-      status: 202,
-      body: {
-        id,
-        status: 'running',
-        totalCount: 1,
-        completionWindow: window,
-        createdAt: new Date().toISOString(),
-        expiresAt: batches.get(id)?.expiresAt,
-      },
+      };
+      batches.set(id, batch);
+      return {
+        status: 202,
+        body: {
+          id,
+          status: 'running',
+          totalCount: 1,
+          completionWindow: batch.window,
+          createdAt: new Date().toISOString(),
+          expiresAt: batch.expiresAt,
+        },
+      };
     };
   }
 
@@ -375,15 +387,19 @@ export async function startSandAi({
     if (authorization !== `Bearer ${state.key}`) return reply(401, sandAiError('invalid_api_key'));
 
     const text = endpoint === 'create' ? await new Response(request as never).text() : '';
-    const uploaded =
-      endpoint === 'upload'
-        ? await upload(request)
-        : endpoint === 'batch'
-          ? await createBatch(request)
-          : null;
+    const uploaded = endpoint === 'upload' ? await upload(request) : null;
+    const buildBatch = endpoint === 'batch' ? await createBatch(request) : null;
     const proceed = () => {
       if (uploaded) return uploaded;
-      if (endpoint === 'create') return create(JSON.parse(text));
+      if (buildBatch) return buildBatch();
+      if (endpoint === 'create') {
+        const body = JSON.parse(text) as CreateBody;
+        const isPoor = [...scripts].some(
+          ([words, step]) => step === 'poor' && promptOf(body).includes(words),
+        );
+        if (isPoor) return { status: 400, body: sandAiError('insufficient_credits') };
+        return create(body);
+      }
       if (endpoint === 'query') return query(id ?? '');
       if (endpoint === 'batchQuery') return queryBatch(id ?? '');
       if (endpoint === 'batchResult') return batchResult(id ?? '');

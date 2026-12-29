@@ -11,7 +11,9 @@ import {
   VIDEO_MODE_LABELS,
   type VideoMode,
 } from '@green-fruit/shared';
+import { IMAGE_MODELS } from './image.ts';
 import { MINIMAX_H3 } from './minimax-h3.ts';
+import { billedSeconds } from './regroup.ts';
 import { SPEECH_28_HD } from './speech.ts';
 import { modeOf, type VideoModel } from './video.ts';
 
@@ -28,9 +30,14 @@ export const SEGMENT_LIMITS = segmentLimitsOf(MINIMAX_H3);
 
 /** 平均每段生成几个候选才选定。 */
 const CANDIDATES = 3;
-/** H3 选用后的 2K 版每秒 0.3 元，图片每张最多 0.27 元。还没有接入，所以先写在这里，依据见 docs/design.md。 */
+/** H3 选用后的 2K 版每秒 0.3 元。还没有接入，所以先写在这里，依据见 docs/design.md。 */
 const UPSCALE_CENTS_PER_SECOND = 30;
-const IMAGE_CENTS = 27;
+/** 按现在能用的图片模型里最贵的算。画面稿还没有接入，也先按它算。 */
+const IMAGE_CENTS = Math.max(
+  ...IMAGE_MODELS.map(({ operations }) =>
+    Math.max(operations.sheet?.cents ?? 0, operations.place?.cents ?? 0),
+  ),
+);
 /** 每张定稿图、画面稿平均出几次才满意。 */
 const IMAGE_TRIES = 2;
 
@@ -40,14 +47,15 @@ export function estimateEpisode(
   content: BreakdownContent,
   { videoModel, videoMode }: { videoModel: VideoModel; videoMode: VideoMode },
 ): EpisodeEstimate {
-  const { minSeconds, maxSeconds } = videoModel.capabilities;
   const spec = modeOf(videoModel, videoMode);
   const lengths = content.scenes
     .flatMap((scene) => groupSegments(scene.shots, segmentLimitsOf(videoModel)))
-    .map((shots) => {
-      const total = shots.reduce((sum, shot) => sum + shot.durationMs, 0) / 1000;
-      return Math.min(maxSeconds, Math.max(minSeconds, Math.ceil(total)));
-    });
+    .map((shots) =>
+      billedSeconds(
+        videoModel,
+        shots.reduce((sum, shot) => sum + shot.durationMs, 0),
+      ),
+    );
   const video = lengths.reduce(
     (sum, seconds) => sum + spec.cents({ seconds, images: 0 }) * CANDIDATES,
     0,
@@ -57,9 +65,8 @@ export function estimateEpisode(
     (sum, line) => sum + SPEECH_28_HD.cents(SPEECH_28_HD.characters(lineText(source, line))),
     0,
   );
-  // 每个角色三张定稿图，每个地点一张，每个镜头一张画面稿。
-  const images =
-    content.characters.length * 3 + locationsOf(content).length + shotsOf(content).length;
+  // 每个角色一套三视图，三张画在一起，按一张收费；每个地点一张，每个镜头一张画面稿。
+  const images = content.characters.length + locationsOf(content).length + shotsOf(content).length;
   const parts = [
     {
       label: `视频候选，${videoModel.label}（${VIDEO_MODE_LABELS[spec.mode]}），平均每段 ${CANDIDATES} 个`,

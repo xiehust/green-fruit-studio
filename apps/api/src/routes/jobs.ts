@@ -5,6 +5,7 @@ import {
   readBudget,
   readJobs,
   readSpendingByShot,
+  retryBusyJob,
   transitions,
 } from '@green-fruit/jobs';
 import type { MediaStore } from '@green-fruit/media';
@@ -16,6 +17,7 @@ import {
   receivedDecisionSchema,
   resolutionSchema,
   resumeSchema,
+  type SegmentPreview,
   type ShotJobs,
   SPEECH_SCENARIOS,
   type SpendingByMode,
@@ -34,9 +36,11 @@ import { readConsistently } from '../consistent-read.ts';
 import { violatesUnique } from '../database-errors.ts';
 import { findShot } from '../episodes.ts';
 import { ApiError } from '../errors.ts';
+import { readHeldJobs } from '../held-jobs.ts';
 import { quoteSpeech, quoteVideo } from '../quotes.ts';
+import { readRetiredCandidates } from '../retired-candidates.ts';
 import { readSegment, readSegmentIn } from '../segments.ts';
-import { quoteChanged, speechPending, submit, submitOnce } from '../submission.ts';
+import { explainRefusal, quoteChanged, speechPending, submit, submitOnce } from '../submission.ts';
 import { sendMedia } from './media.ts';
 import { findWork, idParamsSchema } from './settings.ts';
 
@@ -55,6 +59,7 @@ export function jobRoutes(
       work: await findWork(snapshot, id),
       budget: await readBudget(snapshot, id),
       jobs: await readJobs(snapshot, { workId: id }),
+      held: await readHeld(snapshot, id),
       workerRunning: await isWorkerRunning(snapshot),
     }));
   });
@@ -79,6 +84,12 @@ export function jobRoutes(
         requestId,
         workId: shot.work.id,
         userId: currentUser(request).id,
+        recheck: async (trx) => {
+          const now = await quoteSpeech(trx, await findShot(trx, id));
+          return lines.every(({ lineId, fingerprint }) =>
+            now.some((one) => one.lineId === lineId && one.fingerprint === fingerprint),
+          );
+        },
         jobs,
       });
     });
@@ -95,7 +106,9 @@ export function jobRoutes(
       if (!job) {
         throw new ApiError(409, 'not_ready', `现在不能生成：${preview.problems.join('；')}`);
       }
-      const offer = mode ? preview.offers.find((one) => one.mode === mode) : preview.offers[0];
+      const choose = ({ offers }: SegmentPreview) =>
+        mode ? offers.find((one) => one.mode === mode) : offers[0];
+      const offer = choose(preview);
       if (!offer) {
         const message = `${preview.modelLabel} 没有这种生成方式，请重新选择`;
         throw new ApiError(400, 'invalid_input', message);
@@ -106,6 +119,10 @@ export function jobRoutes(
         workId: content.workId,
         userId: currentUser(request).id,
         pending: content.videoModel.simulated ? [] : [{ segmentId: id, seen: job.seenIds }],
+        recheck: async (trx) => {
+          const now = await quoteVideo(trx, runtime, await readSegmentIn(trx, id));
+          return choose(now.preview)?.fingerprint === fingerprint;
+        },
         jobs: [
           {
             item: '',
@@ -231,7 +248,7 @@ export function jobRoutes(
     const job = await findJob(db, idParamsSchema.parse(request.params).id);
     const resolution = resolutionSchema.parse(request.body);
     if (resolution.action === 'provider_id' && job.kind !== 'video') {
-      throw new ApiError(400, 'invalid_input', '配音没有供应商编号，不能接着查');
+      throw new ApiError(400, 'invalid_input', '只有视频有供应商编号，别的不能接着查');
     }
     if (resolution.action === 'provider_id') await requireNobodyWaiting(db, job.id);
     const resolved = await transitions
@@ -239,6 +256,15 @@ export function jobRoutes(
       .catch(explainTakenId);
     const latest = await findJob(db, job.id);
     if (!resolved) throw movedOn(latest, '不用再处理');
+    return latest;
+  });
+
+  /** 供应商太忙停下的，再试一次。只有还停着的才行，所以重复点、没收到回答再点，都不会多试。 */
+  app.post('/api/jobs/:id/retry', async (request): Promise<Job> => {
+    const job = await findJob(db, idParamsSchema.parse(request.params).id);
+    const isRetried = await retryBusyJob(db, job, currentUser(request).id).catch(explainRefusal);
+    const latest = await findJob(db, job.id);
+    if (!isRetried) throw movedOn(latest, '没有再试。请看过最新的情况再决定');
     return latest;
   });
 
@@ -292,6 +318,11 @@ export function jobRoutes(
   });
 }
 
+async function readHeld(db: Kysely<Database>, workId: string): Promise<WorkJobs['held']> {
+  const { held } = await readHeldJobs(db, workId);
+  return held.jobs.length > 0 ? held : null;
+}
+
 const receivedParamsSchema = idParamsSchema.extend({ mediaId: z.uuid() });
 
 /** 正在提交、还没有拿到编号的其他视频任务，以及从什么时候开始的。 */
@@ -341,6 +372,7 @@ const readShotJobs = (db: Kysely<Database>, shotId: string): Promise<ShotJobs> =
     const content = await readSegmentIn(snapshot, segmentId);
     return {
       ...(await readCandidates(snapshot, segmentId, content)),
+      retired: await readRetiredCandidates(snapshot, shot),
       lines: quotes.map(({ job, ...line }) => line),
       jobs: await readJobs(snapshot, { shotId: shot.id, segmentId }),
       spending: spending.get(shot.id) as SpendingByMode,

@@ -1,5 +1,6 @@
 import type { Job, ScriptEpisodeSummary, TextModelQuote } from '@green-fruit/shared';
 import { formatYuan, SIMULATED_NOTE } from '../money.ts';
+import type { Offer } from '../PriceHold.tsx';
 
 /** 提交时写明看到的是哪一次拆分：别处又拆过的话，服务器不会再拆一次。 */
 export const seenEpisode = ({ id, job }: Pick<ScriptEpisodeSummary, 'id' | 'job'>) => ({
@@ -18,6 +19,20 @@ export function describeEstimate(
     formatYuan(episodes.reduce((sum, episode) => sum + (episode[key] ?? 0), 0));
   return `大约 ${total('estimatedCents')}，最多 ${total('maxCents')}`;
 }
+
+/** 开始拆的按钮要做的是什么、多少钱，给 PriceHold 用。没有能改的选项，所以变了都不是人在这里改的。 */
+export const splitOffer = (
+  model: TextModelQuote | undefined,
+  episodes: readonly Pick<ScriptEpisodeSummary, 'id' | 'estimatedCents' | 'maxCents'>[],
+): Offer => ({
+  text: model ? `${model.modelLabel}，${describeEstimate(model, episodes)}` : null,
+  items: [model?.fingerprint, episodes.map(({ id }) => id)],
+  isReal: model?.simulated === false,
+  // 这里没有可以选的，变了都要停。
+  isPicked: false,
+  choice: '',
+  facts: {},
+});
 
 /** 这一次拆分花了多少。没有拆成时也要说清楚有没有花钱。 */
 export function describeSplitCost(job: Job): string {

@@ -8,6 +8,7 @@ import {
   full,
   fullTrack,
   heading,
+  list,
   pause,
   play,
   stills,
@@ -41,28 +42,43 @@ async function giveOwnPictures(page: Page, timeline: EpisodeTimeline): Promise<s
   return ids;
 }
 
-test('从顶栏打开和从窄条打开一样：接着窄条放到的地方，关掉后窄条停在看到的地方', async ({
-  page,
-}) => {
-  await buildEpisode(page, '两个入口', stills(3, 20, 20));
+test('顶栏的总是从头放，窄条放大时接着现在的位置；关掉后窄条都停在看到的地方', async ({ page }) => {
+  await buildEpisode(page, '两个入口', stills(20, 20, 20));
+  // 选完最后一个镜头，窄条也在它那里。
+  await list(page).getByRole('link', { name: '镜头 3' }).click();
+  await heading(page, 3);
+  await at(page, 3);
   await play(page).click();
-  await at(page, 2);
   await topButton(page).click();
-  // 窄条放到第 2 个镜头，不从选中的第 1 个重新开始。
-  await expect(fullTrack(page)).toHaveAttribute('aria-valuetext', /^镜头 2 /);
-  await expect(page.locator('.preview-strip .preview-play')).toHaveAttribute('aria-label', '播放');
   await expect(full(page).getByRole('button', { name: '暂停' })).toBeFocused();
+  await expect(fullTrack(page)).toHaveAttribute('aria-valuetext', /^镜头 1，/);
+  await expect(page.locator('.preview-strip .preview-play')).toHaveAttribute('aria-label', '播放');
+  // 真的在从头放，不会又回到选中的镜头。
+  await expect
+    .poll(async () => Number(await fullTrack(page).getAttribute('aria-valuenow')))
+    .toBeGreaterThanOrEqual(1);
+  await expect(fullTrack(page)).toHaveAttribute('aria-valuetext', /^镜头 1，/);
   await page.keyboard.press('ArrowRight');
-  await expect(fullTrack(page)).toHaveAttribute('aria-valuetext', /^镜头 3 /);
+  await expect(fullTrack(page)).toHaveAttribute('aria-valuetext', /^镜头 2 /);
   await page.keyboard.press('Escape');
   await expect(full(page)).toBeHidden();
-  await at(page, 3);
-  expect(await secondsOf(page)).toBeGreaterThanOrEqual(23);
+  await at(page, 2);
+  expect(await secondsOf(page)).toBeGreaterThanOrEqual(20);
   // 页面选中的不变。
+  await heading(page, 3);
+
+  // 从窄条放大，接着它停的地方。
+  await strip(page).getByRole('button', { name: '全屏看' }).click();
+  await expect(fullTrack(page)).toHaveAttribute('aria-valuetext', /^镜头 2 /);
+  await page.keyboard.press('Escape');
+  await expect(full(page)).toBeHidden();
+
+  // 选了别的镜头，窄条自己的播放从它开始。
+  await list(page).getByRole('link', { name: '镜头 1' }).click();
   await heading(page, 1);
-  // 停着时再打开，还是从那里接着放。
-  await topButton(page).click();
-  await expect(fullTrack(page)).toHaveAttribute('aria-valuetext', /^镜头 3 /);
+  await play(page).click();
+  await at(page, 1);
+  await expect(pause(page)).toBeVisible();
 });
 
 test('全屏里点了“换上新的”，快捷键马上能用', async ({ page }) => {

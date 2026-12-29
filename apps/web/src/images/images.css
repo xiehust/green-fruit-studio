@@ -1,0 +1,332 @@
+/* 出图：候选、提示词和报价。 */
+
+.image-desk {
+  display: grid;
+  grid-template-columns: auto minmax(240px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.image-rest {
+  /* 只给读屏软件的文字是绝对定位的，不加这个会把整个页面撑高。 */
+  position: relative;
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* 左边的图位：小一些，点开看原图。大图在下面。 */
+
+.image-desk .references {
+  gap: 10px;
+  width: min-content;
+}
+
+.image-desk .images,
+.image-desk .images.location {
+  grid-template-columns: repeat(3, 112px);
+  gap: 10px;
+}
+
+.image-desk .images.location {
+  grid-template-columns: repeat(2, 173px);
+}
+
+.image-desk .images figure {
+  gap: 5px;
+}
+
+.image-desk .images .actions .button {
+  padding-inline: 7px;
+}
+
+.image-desk .picture-frame {
+  height: 158px;
+  aspect-ratio: auto;
+}
+
+.upload-rules {
+  color: var(--text-3);
+  font-size: var(--size-small);
+}
+
+/* 右边：出图的一条。 */
+
+.image-bar {
+  position: relative;
+  display: grid;
+  /* 不让长的按钮把整块撑到卡片外面。 */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding: 12px 14px;
+  background: var(--bg-card);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+}
+
+.image-bar > .button {
+  height: auto;
+  min-height: 42px;
+  padding-block: 8px;
+  white-space: normal;
+}
+
+.image-count .field,
+.image-count .select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.image-bar header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  align-items: baseline;
+}
+
+.image-bar h2 {
+  font-size: var(--size-title);
+}
+
+.image-count,
+.image-manual {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.sheet-choice {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+}
+
+.sheet-choice > div {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.sheet-choice .muted {
+  display: block;
+  font-size: var(--size-small);
+}
+
+.sheet-choice > img,
+.sheet-picker img {
+  width: 100%;
+  height: auto;
+  border-radius: var(--radius-small);
+}
+
+.sheet-picker {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+}
+
+/* 出好的图：一张大的，右边一列小的。 */
+
+.image-results {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 236px;
+  gap: 10px 12px;
+  align-items: start;
+}
+
+.image-viewer {
+  overflow: hidden;
+  background: var(--bg-card);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+}
+
+.image-viewer a,
+.image-viewer img {
+  display: block;
+}
+
+.image-viewer img {
+  width: 100%;
+  height: auto;
+  max-height: max(260px, calc(100vh - 600px));
+  object-fit: contain;
+}
+
+.image-waiting {
+  display: grid;
+  gap: 6px;
+  align-content: center;
+  justify-items: center;
+  min-height: 260px;
+  padding: 0 24px;
+  color: var(--run);
+}
+
+.image-thumbs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  align-content: start;
+  max-height: 224px;
+  padding: 2px;
+  margin: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.image-thumb {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 4px;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--size-small);
+  text-align: left;
+  cursor: pointer;
+  background: var(--bg-card);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-small);
+}
+
+.image-thumb[aria-pressed="true"] {
+  color: var(--text);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.image-thumb img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 3px;
+}
+
+.image-thumb.running {
+  justify-items: center;
+  padding: 6px;
+  text-align: center;
+  color: var(--run);
+  cursor: default;
+  background: var(--run-soft);
+}
+
+.image-thumb-label {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.image-thumb-label svg {
+  color: var(--ok);
+}
+
+.image-tools {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 10px;
+}
+
+.image-side {
+  display: grid;
+  gap: 10px;
+}
+
+/* 没有内容时不占地方，但一直在，读屏软件才会念出变化。 */
+.image-status:empty {
+  margin-top: -8px;
+}
+
+.image-actions p {
+  display: flex;
+  flex-basis: 100%;
+  gap: 8px;
+  align-items: center;
+}
+
+.image-actions .button {
+  flex: 1 1 auto;
+}
+
+.image-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.image-revise {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.image-revise .warning-text {
+  grid-column: 1 / -1;
+}
+
+.image-tools .pairs dd {
+  overflow-wrap: anywhere;
+}
+
+.image-prompt {
+  padding: 12px 16px;
+  background: var(--bg-card);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+}
+
+.image-prompt summary .muted {
+  margin-left: 10px;
+}
+
+.image-prompt > .stack {
+  margin-top: 12px;
+}
+
+.image-prompt-note {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.recolor {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  background: var(--bg-card);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+}
+
+.recolor-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+.job-picture {
+  display: block;
+  max-width: 420px;
+}
+
+.job-picture img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: var(--radius-small);
+}
+
+.image-progress {
+  display: grid;
+  gap: 6px;
+  color: var(--run);
+}

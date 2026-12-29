@@ -758,6 +758,14 @@ form.inspector-section > .save-bar {
   background: var(--kind-speech);
 }
 
+.kind-image {
+  background: var(--kind-image);
+}
+
+.kind-image_prompt {
+  background: var(--kind-image-prompt);
+}
+
 .kind-breakdown {
   background: var(--kind-breakdown);
 }
@@ -1432,12 +1440,16 @@ details.inspector-section {
 }
 
 /* 没读到最新内容：一直看得到，不跟着滚走。 */
-.tabbed + .inspector-problem {
+.tabs + .inspector-problem {
   position: sticky;
-  bottom: 0;
-  z-index: 3;
+  top: 50px;
+  z-index: 2;
   background: var(--bg-panel);
-  border-top: 1px solid var(--line-strong);
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.inspector:has(.tabs + .inspector-problem) {
+  scroll-padding-top: 120px;
 }
 
 details.inspector-section[open] > summary {
@@ -1854,6 +1866,11 @@ details.inspector-section[open] > summary {
 .paid-note > svg {
   flex: none;
   margin-top: 2px;
+}
+
+/* 平时是空的，不占排版的间隔；读屏软件要它一直在，才会念后来出现的。 */
+.price-hold:empty {
+  position: absolute;
 }
 
 .plain-list {

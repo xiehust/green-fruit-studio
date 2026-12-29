@@ -1,5 +1,5 @@
 import { expect, type Page, test } from '@playwright/test';
-import { choose, openReadyShot, openStep, openTab, save } from './support.ts';
+import { choose, listedShot, openReadyShot, openStep, openTab, save, shotList } from './support.ts';
 
 const SLOW = { timeout: 30_000 };
 const candidate = (page: Page, number: number) =>
@@ -22,13 +22,13 @@ test('确认改动不影响后不再提示，再改又提示；取消选用后�
   await first.getByRole('button', { name: '没影响，继续用' }).click();
   await expect(first).toContainText('生成后改动过（动作改了），admin 确认不影响');
   await expect(first).not.toContainText('可能过期');
-  await choose(page.getByLabel('景别'), '特写');
+  await page.getByRole('radio', { name: '特写', exact: true }).check();
   await save(page);
   // 只说确认之后又改了什么，不把看过的再说一遍。
   await expect(first).toContainText('可能过期：admin 上次确认不影响之后，又改了：景别改了');
   await expect(first).not.toContainText('又改了：景别改了；动作改了');
 
-  await choose(page.getByLabel('景别'), '不指定');
+  await page.getByRole('button', { name: '不指定景别' }).click();
   await page.getByLabel('动作').fill('抬起伞沿');
   await save(page);
   await expect(first.locator('.badge')).toHaveText(['已选用']);
@@ -117,6 +117,8 @@ test('过期后照提示一路走到重新选用：先配音，再生成视频�
   // 视频的提示也给出两条路，“有影响”带到上面的步骤。
   const expired = candidate(page, 1);
   await expect(expired.getByRole('button', { name: '没影响，继续用' })).toBeVisible();
+  // 右边滚在下面的配音那里。换到的标签短一些，也要停在步骤那里，不能停在它下面。
+  await speech.getByRole('button', { name: /重做/ }).scrollIntoViewIfNeeded();
   await expired.getByRole('button', { name: '有影响，重做' }).click();
   await expect(next).toBeFocused();
   await expect(next).toBeInViewport();
@@ -142,8 +144,7 @@ test('过期后照提示一路走到重新选用：先配音，再生成视频�
   await page.getByRole('button', { name: '选用候选 2', exact: true }).click();
   await expect(next).toBeHidden();
   await expect(candidate(page, 2).locator('.badge')).toHaveText(['已选用']);
-  await page.getByRole('link', { name: /^← 第 1 集/ }).click();
-  await expect(page.getByRole('row', { name: /镜头 1 / })).toContainText('已选用');
+  await expect(listedShot(page, 1)).toContainText('已选用');
 });
 
 test('改了台词，先确认视频、再确认配音：视频不会又变成可能过期；重做过程中不催着再生成', async ({
@@ -194,12 +195,10 @@ test('过期后的引导：没有预算时指向作品设置；有新候选、�
   page,
 }) => {
   test.slow();
-  await openReadyShot(page, { name: '引导写对' });
+  const { workId } = await openReadyShot(page, { name: '引导写对' });
   const shotPage = page.url();
   const setBudget = async (yuan: string) => {
-    await page.getByRole('link', { name: /^← 第 1 集/ }).click();
-    await page.getByRole('link', { name: /^← 引导写对/ }).click();
-    await page.getByRole('link', { name: '作品设置' }).click();
+    await page.goto(`/works/${workId}`);
     await page.getByLabel(/预算上限/).fill(yuan);
     await save(page);
     await expect(page.getByRole('status')).toHaveText('已保存');
@@ -237,10 +236,8 @@ test('过期后的引导：没有预算时指向作品设置；有新候选、�
   await expect(page.locator('article.job:focus')).toContainText('状态不明');
 });
 
-test('集页的“有任务等你处理”直接到那一个；没有预算时早早提醒；改了没定稿时说明', async ({
-  page,
-}) => {
-  await openReadyShot(page, { name: '早点提醒', budgetYuan: '10' });
+test('等你处理的任务，直接到那一个；没有预算时早早提醒；改了没定稿时说明', async ({ page }) => {
+  const { workId } = await openReadyShot(page, { name: '早点提醒', budgetYuan: '10' });
   const video = page.getByRole('region', { name: '生成视频' });
   await openTab(page, '生成');
   await choose(video.getByLabel('模拟哪种情况'), '提交超时，但其实已经收到');
@@ -248,23 +245,23 @@ test('集页的“有任务等你处理”直接到那一个；没有预算时�
   await openTab(page, '记录');
   const records = page.getByRole('region', { name: '这个镜头的生成记录' });
   await expect(records.locator('.badge')).toHaveText('状态不明', SLOW);
-  await page.getByRole('link', { name: /^← 第 1 集/ }).click();
-  await page.getByRole('link', { name: '有任务等你处理' }).click();
+  await openTab(page, '画面和台词');
+  await expect(listedShot(page, 1)).toContainText('有任务等你处理');
+  await page.getByRole('button', { name: '去处理', exact: true }).click();
   const job = records.getByRole('article', { name: '视频' });
   await expect(job).toBeFocused();
   await expect(job).toBeInViewport();
   await expect(job.getByRole('button', { name: '按编号接着查' })).toBeVisible();
 
-  await page.getByRole('link', { name: /^← 第 1 集/ }).click();
-  await page.getByRole('link', { name: /^← 早点提醒/ }).click();
-  await page.getByRole('link', { name: '作品设置' }).click();
+  await page.goto(`/works/${workId}`);
   await page.getByLabel(/预算上限/).fill('');
   await save(page);
   await expect(page.getByText('还没有设置预算上限。现在可以先写内容')).toBeVisible();
   await page.getByRole('link', { name: '集和镜头' }).click();
   await page.getByRole('link', { name: '第 1 集 · 重逢' }).click();
-  await expect(page.getByText('还没有设置预算上限，不能生成')).toBeVisible();
-  await page.getByRole('link', { name: '去作品设置里填写' }).click();
+  await openStep(page, '分镜');
+  await expect(shotList(page).getByText('还没有设置预算上限，不能生成')).toBeVisible();
+  await shotList(page).getByRole('link', { name: '去作品设置里填写' }).click();
   await expect(page.getByLabel(/预算上限/)).toBeVisible();
 
   await openStep(page, '设定');
