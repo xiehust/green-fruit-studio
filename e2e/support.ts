@@ -82,7 +82,8 @@ export async function answer(page: Page, question: string, button: string) {
   await expect(dialog).toContainText(question);
   const text = await dialog.innerText();
   await dialog.getByRole('button', { name: button, exact: true }).click();
-  await expect(dialog).toBeHidden();
+  // 刚被取消的上一个可能还在收起来。
+  await expect(dialog).toHaveCount(0);
   return text;
 }
 
