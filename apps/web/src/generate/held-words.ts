@@ -9,7 +9,7 @@ export function describeCancellation(done: HeldCancellation): string[] {
     submitted > 0 &&
       `${submitted} 个已经交上去了，取消不了，花费照算，一共 ${formatYuan(submittedCents)}。`,
     submitting > 0 &&
-      `${submitting} 个正好在提交，已经记下要取消：没有交成就取消，交成了会照常生成并扣费。`,
+      `${submitting} 个正好在提交，已经记下要取消：没有交成就取消，交成了会照常生成并扣费，弄不清的会请你决定。`,
     unknown > 0 && `${unknown} 个不确定有没有交上去，在下面“等你处理”里。`,
     ended > 0 && `${ended} 个之前已经取消，或者没有做成。`,
   ].filter((line) => line !== false);

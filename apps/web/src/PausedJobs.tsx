@@ -20,7 +20,8 @@ export function PausedJobs({ jobs }: { jobs: readonly Job[] }) {
       {vendor && (
         <p>
           <strong>有 {others.length + 1} 个视频已经交给供应商，被它暂停着。</strong>
-          充值后它会接着做并扣费，改过内容也一样，我们拦不住。{' '}
+          {vendor.resumesOnTopUp ? '充值后' : '恢复之后'}
+          它会接着做并扣费，改过内容也一样，我们拦不住。{' '}
           <JumpButton to={`job-${vendor.id}`}>去看原因</JumpButton>
         </p>
       )}

@@ -244,7 +244,8 @@ async function isHeldBack({ db }: Context, job: JobRow): Promise<boolean> {
     await transitions.cancelUnsent(db, job.id);
     return true;
   }
-  if (!job.paused_at) return false;
+  // 确认过的不再核对别的，只是镜头在轮到之前删掉了的不能交，做出来也没有地方能选用。
+  if (!job.paused_at && !job.confirmed_key) return false;
   const reasons = await readHeldReasons(db, job);
   if (reasons.length === 0) return false;
   await transitions.askToConfirm(db, job.id, reasons);

@@ -4,6 +4,7 @@ import {
   type ImageInput,
   modeOf,
   RECORDING_MODEL,
+  resumesOnTopUp,
   type SpeechInput,
   type VideoInput,
   videoModelOf,
@@ -110,6 +111,8 @@ export async function readJobs(
     mayStillCharge: row.status === 'submitted' && !isOverdue(row),
     confirmReasons: row.confirm_reasons ?? [],
     isBusy: isBusy(row),
+    resumesOnTopUp:
+      row.provider_status === 'paused' && (row.status === 'queued' || resumesOnTopUp(row.problem)),
     stopped: row.stopped_at !== null,
     claimed: row.claimed,
     canResume:

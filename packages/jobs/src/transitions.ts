@@ -180,8 +180,8 @@ export const startResubmitting = (db: Db, sent: Sent) =>
   writeBack(db, sent, {
     from: ['submitting'],
     to: 'submitting',
-    // 准备素材可能花了很久，所以发出之前再核对一次。
-    onlyIf: sql<boolean>`resubmit_until > now()`,
+    // 准备素材可能花了很久，所以发出之前再核对一次。人已经不要了的，不能再交。
+    onlyIf: sql<boolean>`resubmit_until > now() and cancel_requested_at is null`,
     message: '没有收到上一次的回答，再交一次。同一个任务重复提交，供应商只算一次',
   });
 
@@ -340,22 +340,52 @@ export const retryBusy = (
   });
 
 /** 不知道供应商有没有收到，继续占用预算，等人决定，不自动重交。 */
-export const markUnknown = (db: Db, id: string, reason: string) =>
-  move(db, id, {
+export async function markUnknown(db: Db, id: string, reason: string): Promise<boolean> {
+  const mark = (isCancelled: boolean) => {
+    // 取消过的写明，不然人会以为已经取消了，不去处理。
+    const problem = isCancelled ? `你取消过，可能已经扣费。${reason}` : reason;
+    return move(db, id, {
+      from: ['submitting'],
+      to: 'unknown',
+      onlyIf: isCancelled
+        ? sql<boolean>`cancel_requested_at is not null`
+        : sql<boolean>`cancel_requested_at is null`,
+      message: `不确定供应商有没有收到：${problem}`,
+      // 不知道收到没有，就不能再照“取消”处理，由人决定。
+      set: {
+        problem,
+        resubmit_until: null,
+        cancel_requested_at: null,
+        // 先前太忙被拒绝过的也可能扣了费，一起占着。之后由人按“状态不明”处理，不再算太忙。
+        cost_cents: sql<number>`greatest(cost_cents, case when busy_refusals > 0
+          then estimated_cents * (busy_refusals + 1) else 0 end)`,
+        busy_refusals: 0,
+      },
+    });
+  };
+  // 最后一次是防两步中间刚好点了取消。
+  return (await mark(true)) || (await mark(false)) || mark(true);
+}
+
+/** 取消过、又没有收到回答的，问过供应商，确定它没有收到。 */
+export const cancelNotReceived = (db: Db, sent: Sent) =>
+  writeBack(db, sent, {
     from: ['submitting'],
-    to: 'unknown',
-    message: `不确定供应商有没有收到：${reason}`,
-    // 不知道收到没有，就不能再照“取消”处理，由人决定。
-    set: {
-      problem: reason,
-      resubmit_until: null,
-      cancel_requested_at: null,
-      // 先前太忙被拒绝过的也可能扣了费，一起占着。之后由人按“状态不明”处理，不再算太忙。
-      cost_cents: sql<number>`greatest(cost_cents, case when busy_refusals > 0
-        then estimated_cents * (busy_refusals + 1) else 0 end)`,
-      busy_refusals: 0,
-    },
+    to: 'cancelled',
+    onlyIf: sql<boolean>`cancel_requested_at is not null`,
+    message: '问过供应商，它没有收到这一次。按你的要求取消，已释放预算',
+    set: { ...CANCELLED, problem: '', resubmit_until: null },
   });
+
+/** 正在提交的，人有没有要求取消。 */
+export async function isCancelRequested(db: Db, id: string): Promise<boolean> {
+  const row = await db
+    .selectFrom('jobs')
+    .select('cancel_requested_at')
+    .where('id', '=', id)
+    .executeTakeFirst();
+  return row?.cancel_requested_at != null;
+}
 
 /**
  * 确定这一次没有执行，例如太频繁：回到排队，过一会儿自动再交。预算一直占着。
@@ -394,9 +424,15 @@ export const askToConfirm = (db: Db, id: string, reasons: readonly ConfirmReason
   return move(db, id, {
     from: ['queued'],
     to: 'queued',
-    onlyIf: sql<boolean>`paused_at is not null and confirm_reasons is null`,
+    // 确认过、还没有轮到的，paused_at 已经清掉了。
+    onlyIf: sql<boolean>`(paused_at is not null or confirmed_key is not null) and confirm_reasons is null`,
     message: problem,
-    set: { problem, confirm_reasons: [...reasons], provider_status: 'paused' },
+    set: {
+      problem,
+      confirm_reasons: [...reasons],
+      provider_status: 'paused',
+      paused_at: PAUSED_AT,
+    },
   });
 };
 
@@ -1075,7 +1111,7 @@ export interface CancelResult {
 
 /**
  * 还没有交给供应商的，一起取消。which 写明是哪些。正好在提交的，不知道供应商收到没有，所以先记下：没交成、
- * 要回到排队时就直接取消；交成了，能取消的再请供应商取消。
+ * 要回到排队时就直接取消；交成了，能取消的再请供应商取消；没收到回答的，不再交，先问供应商收到没有，问不清的标为状态不明，等人决定。
  *
  * 先全部锁住再分开处理。不然刚看过还在排队的，可能在取消之前开始提交，两边都漏掉。
  */
@@ -1117,7 +1153,9 @@ const cancelUnsubmitted = (
     };
     await update(queued, 'cancelled', CANCELLED, message);
     const asked = '要求取消，但正好在提交。没有交成的话就取消';
-    await update(submitting, 'submitting', { cancel_requested_at: NOW }, asked);
+    // 等着再交的也马上处理，不用等到下一次。
+    const mark = { cancel_requested_at: NOW, next_attempt_at: NOW };
+    await update(submitting, 'submitting', mark, asked);
     return {
       cancelled: queued.length,
       submitting: submitting.length,

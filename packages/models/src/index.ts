@@ -84,6 +84,7 @@ export {
   videoModelOf,
 } from './registry.ts';
 export { billedSeconds, checkMerged } from './regroup.ts';
+export { PAUSED_FOR_CREDITS, resumesOnTopUp } from './sand-ai/paused.ts';
 export { scheduleLines } from './schedule.ts';
 export {
   type ApprovedSnapshot,
@@ -127,6 +128,7 @@ export {
   NeedsTopUpError,
   type QueryContext,
   RateLimitedError,
+  type Receipt,
   RejectedError,
   RetryLaterError,
   type VendorIdentity,
