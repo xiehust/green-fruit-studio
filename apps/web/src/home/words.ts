@@ -7,9 +7,11 @@ import {
   type LatestEpisode,
   SHOT_STAGE_LABELS,
   type ShotProgress,
+  type Spending,
+  spentCents,
   type WorkPosition,
 } from '@green-fruit/shared';
-import { formatPrice } from '../money.ts';
+import { formatPrice, formatYuan } from '../money.ts';
 
 /** 首页各处的文字。都由数据拼出，写在一起才好核对口径。 */
 
@@ -135,6 +137,14 @@ export function describePosition(position: WorkPosition): string {
   const which = episodes > 1 ? `${episodes} 集 · 第 ${episode.order} 集` : `第 ${episode.order} 集`;
   if (shots === 0) return `${which}还没有镜头`;
   return selected === shots ? `${which}分镜都选好了` : `${which}分镜 ${selected} / ${shots}`;
+}
+
+/** 作品卡片上的金额。还在占用的没有花掉，要写明，做完才知道实际多少。没有时为空。 */
+export function describeAmount(spending: Spending): string {
+  const { reservedCents, settledCents } = spending;
+  if (reservedCents === 0) return settledCents > 0 ? formatYuan(settledCents) : '';
+  if (settledCents === 0) return `占用 ${formatYuan(reservedCents)}`;
+  return `${formatYuan(spentCents(spending))}，其中占用 ${formatYuan(reservedCents)}`;
 }
 
 /** 接着做的那一集停在哪里：第一个还没选好的镜头。正在生成的不用人管，先跳过。 */

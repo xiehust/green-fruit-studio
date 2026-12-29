@@ -33,6 +33,7 @@ import { Segmented, TextArea, TextField } from '../ui/Field.tsx';
 import { Modal } from '../ui/Modal.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { ProgressBar } from '../ui/Progress.tsx';
+import { notify } from '../ui/Toast.tsx';
 import { useUnsaved } from '../unsaved.tsx';
 import { useFileDrop } from '../useFileDrop.ts';
 import { ModelNotice, SplitCost } from './ModelNotice.tsx';
@@ -47,12 +48,15 @@ type Content = { kind: 'file'; file: File } | { kind: 'text'; name: string; text
 export function ImportDialog({
   open,
   onClose,
+  onImported,
   workId,
   file = null,
   paste = false,
 }: {
   open: boolean;
   onClose: () => void;
+  /** 正在导入时关掉了，之后才有结果：页面要重新读取；problem 不为空时要显示出来。 */
+  onImported: (problem: string) => void;
   /** 有值时导入到这部作品；没有时先新建作品。 */
   workId?: string;
   /** 从首页拖进来的文件。 */
@@ -63,9 +67,10 @@ export function ImportDialog({
   const ask = useConfirm();
   /** 填了一半的内容，关掉前先问。 */
   const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState(false);
   useUnsaved(open && dirty);
   async function close() {
-    if (dirty && !(await ask(DISCARD))) return;
+    if (dirty && !(await ask(busy ? CLOSE_WHILE_BUSY : DISCARD))) return;
     setDirty(false);
     onClose();
   }
@@ -78,6 +83,8 @@ export function ImportDialog({
           file={file}
           paste={paste}
           onDirty={setDirty}
+          onBusy={setBusy}
+          onImportedLater={onImported}
           onDone={() => {
             setDirty(false);
             onClose();
@@ -95,29 +102,37 @@ const DISCARD = {
   danger: true,
 };
 
-function ImportFlow({
-  workId,
-  file,
-  paste,
-  onDirty,
-  onDone,
-}: {
+const CLOSE_WHILE_BUSY = {
+  title: '正在导入，要关掉吗？',
+  body: '关掉之后会接着导入。万一没有成功，粘贴的内容就没有了。',
+  confirm: '关掉',
+  cancel: '等它做完',
+};
+
+interface ChooseProps {
   workId: string | undefined;
+  /** 从首页拖进来的。 */
   file: File | null;
   paste: boolean;
   onDirty: (dirty: boolean) => void;
+  onBusy: (busy: boolean) => void;
+  /** 对话框已经关掉，之后才有结果。 */
+  onImportedLater: (problem: string) => void;
+}
+
+function ImportFlow({
+  onDone,
+  ...props
+}: ChooseProps & {
   onDone: () => void;
 }) {
   const [imported, setImported] = useState<{ workId: string; script: Script } | null>(null);
   if (imported) return <Imported {...imported} onDone={onDone} />;
   return (
     <Choose
-      workId={workId}
-      file={file}
-      paste={paste}
-      onDirty={onDirty}
+      {...props}
       onImported={(work, script) => {
-        onDirty(false);
+        props.onDirty(false);
         setImported({ workId: work, script });
       }}
     />
@@ -132,14 +147,10 @@ function Choose({
   file,
   paste,
   onDirty,
+  onBusy,
+  onImportedLater,
   onImported,
-}: {
-  workId: string | undefined;
-  file: File | null;
-  paste: boolean;
-  onDirty: (dirty: boolean) => void;
-  onImported: (workId: string, script: Script) => void;
-}) {
+}: ChooseProps & { onImported: (workId: string, script: Script) => void }) {
   const [content, setContent] = useState<Content | null>(null);
   const [pasting, setPasting] = useState(paste);
   const [text, setText] = useState('');
@@ -160,14 +171,33 @@ function Choose({
       ? { kind: 'text', name: '', text }
       : null
     : content;
-  useEffect(() => onDirty(pasting && text.trim() !== ''), [onDirty, pasting, text]);
+  // 换成文件之后，粘贴的字还留着，能换回来，所以关掉前一样要问。
+  useEffect(() => onDirty(text.trim() !== ''), [onDirty, text]);
+  useEffect(() => {
+    onBusy(busy);
+    return () => onBusy(false);
+  }, [onBusy, busy]);
+  const isClosed = useRef(false);
+  useEffect(() => {
+    isClosed.current = false;
+    return () => {
+      isClosed.current = true;
+    };
+  }, []);
   const isDragging = useFileDrop((next) => {
     if (!busy) void chooseFile(next);
   });
 
+  /** 选了几次。 */
+  const choices = useRef(0);
   /** 先看看读不读得了，不等建好作品才发现。读不了的不留着，免得导入的还是上一个。 */
   async function chooseFile(next: File) {
+    // 连着选了几个时，检查有快有慢，只认最后一个。检查完之前什么都没选，不会导入上一个。
+    choices.current += 1;
+    const own = choices.current;
+    setContent(null);
     const wrong = await findFileProblem(next);
+    if (own !== choices.current) return;
     if (!wrong) return choose({ kind: 'file', file: next });
     setPasting(false);
     setContent(null);
@@ -182,7 +212,12 @@ function Choose({
     dropped.current = null;
   }, []);
 
+  function openPaste() {
+    choices.current += 1;
+    setPasting(true);
+  }
   function choose(next: Content) {
+    choices.current += 1;
     setProblem('');
     requests.current.script = crypto.randomUUID();
     setPasting(false);
@@ -197,6 +232,7 @@ function Choose({
       setProblem(`剧本太长，一次最多 ${SCRIPT_MAX_LENGTH / 10_000} 万字，请分几次导入`);
       return;
     }
+    choices.current += 1;
     setBusy(true);
     setProblem('');
     let target = workId ?? created;
@@ -214,10 +250,21 @@ function Choose({
         target = work.id;
         setCreated(work.id);
       }
-      onImported(target, await send(target, chosen, requests.current.script));
+      const script = await send(target, chosen, requests.current.script);
+      if (isClosed.current) {
+        notify('剧本导入好了，可以开始拆');
+        return onImportedLater('');
+      }
+      onImported(target, script);
     } catch (error) {
       if (!(error instanceof ApiFailure)) throw error;
       const prefix = target && !workId ? '作品已经建好，剧本还没有导入：' : '';
+      if (isClosed.current) {
+        const result = error.uncertain
+          ? '不确定刚才的剧本有没有导入，请看看作品里有没有'
+          : '刚才的剧本没有导入';
+        return onImportedLater(`${result}：${error.message}`);
+      }
       setProblem(
         error.uncertain
           ? `不确定有没有导入，请再点一次“导入”，不会重复：${error.message}`
@@ -252,7 +299,7 @@ function Choose({
             改用文件
           </Button>
         ) : (
-          <Button size="small" icon={ClipboardPaste} onClick={() => setPasting(true)}>
+          <Button size="small" icon={ClipboardPaste} onClick={openPaste}>
             粘贴文字
           </Button>
         )}

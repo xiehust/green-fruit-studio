@@ -27,6 +27,7 @@ import {
   nameKey,
   speakerLabels,
   splitLongSpan,
+  spokenInAction,
   unspokenIn,
 } from './breakdown-edit.ts';
 import { hasOnlyKnownWords, readStandardHeading, type SceneHeading } from './scene-heading.ts';
@@ -251,13 +252,19 @@ function checkLeftover(source: ScriptSource, content: BreakdownContent): Breakdo
   return shotsOf(content).flatMap((shot) => {
     const { leftover = [] } = shot;
     if (leftover.length === 0) return [];
-    const words = leftover.map((number) => source.paragraphs[number - 1] ?? '').join('');
-    const key = `left_in_action:${shot.id}:${digest(leftover.map(String))}`;
+    const spoken = leftover.flatMap((number) => spokenInAction(source, shot, number));
+    const taken = leftover.filter((number) => spokenInAction(source, shot, number).length === 0);
+    const words = taken.map((number) => source.paragraphs[number - 1] ?? '').join('');
+    const what = [
+      ...(taken.length > 0 ? [`第 ${taken.join('、')} 段：“${excerpt(words)}”`] : []),
+      ...(spoken.length > 0 ? [`已经是台词的${quoted(spoken.map((one) => excerpt(one)))}`] : []),
+    ].join('；');
+    const key = `left_in_action:${shot.id}:${digest([...taken.map(String), ...spoken])}`;
     return issue(
       key,
       'left_in_action',
-      `镜头 ${numberOf(content, shot)} 的动作里可能还写着拿走的原文，请看一下`,
-      `第 ${leftover.join('、')} 段：“${excerpt(words)}”。分不清是照抄的还是你写的，所以没有去掉`,
+      `镜头 ${numberOf(content, shot)} 的动作里可能还写着${taken.length > 0 ? '拿走的原文' : '台词'}，请看一下`,
+      `${what}。分不清是照抄的还是你写的，所以没有去掉`,
       {
         shotIds: [shot.id],
         paragraphs: leftover,

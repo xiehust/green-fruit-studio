@@ -1,5 +1,5 @@
 import { RotateCw } from 'lucide-react';
-import { Component, type ReactNode, Suspense } from 'react';
+import { Component, type ReactNode } from 'react';
 import { PageNotDownloadedError } from '../pages.ts';
 import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
@@ -13,7 +13,7 @@ interface Props {
 }
 
 /**
- * 等里面的脚本下载。没下载下来，或者显示时出错，只换掉这一块，说明情况并能重试。外壳和导航还在，
+ * 里面的脚本没下载下来，或者显示时出错，只换掉这一块，说明情况并能重试。外壳和导航还在，
  * 可以去别的页面。
  */
 export class PageBoundary extends Component<Props, { error: unknown }> {
@@ -31,11 +31,7 @@ export class PageBoundary extends Component<Props, { error: unknown }> {
 
   override render() {
     const { error } = this.state;
-    if (!error) {
-      return (
-        <Suspense fallback={<p className="loading">正在读取…</p>}>{this.props.children}</Suspense>
-      );
-    }
+    if (!error) return this.props.children;
     if (error instanceof PageNotDownloadedError) return <NotDownloaded />;
     return (
       <Crash
