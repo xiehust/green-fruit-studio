@@ -10,6 +10,7 @@ export {
 } from './recover.ts';
 export { findUnreferenced, removeIfUnreferenced } from './remove-media.ts';
 export {
+  addRecording,
   type NewBreakdownJob,
   type NewJob,
   type NewShotJob,
@@ -17,5 +18,5 @@ export {
   submitJobs,
 } from './submit.ts';
 export * as transitions from './transitions.ts';
-export { isStuck, type ReceivedInfo } from './transitions.ts';
+export { isStuck, type ReceivedInfo, type ResultFile } from './transitions.ts';
 export { isWorkerRunning, WORKER_LOCK } from './worker-lock.ts';

@@ -1,3 +1,4 @@
+import { transitions } from '@green-fruit/jobs';
 import { findVideoModel, type VideoModel } from '@green-fruit/models';
 import { checkVideoModel, modelRuntimeFromEnv } from '@green-fruit/models/sand-ai';
 import type {
@@ -82,9 +83,9 @@ test('作品选默认模型和方式，生成段可以另选；不能用的、�
     return me.send('PATCH', `/api/works/${work.id}`, { body: change(version, changes) });
   };
   const patchSegment = async (videoModel: string | null) => {
-    const { version } = (await me.readShot(shot.id)).segment;
-    return me.send('PATCH', `/api/segments/${shot.segment.id}`, {
-      body: change(version, { videoModel }),
+    const { videoModel: replaces } = (await me.readShot(shot.id)).segment;
+    return me.send('POST', `/api/segments/${shot.segment.id}/video-model`, {
+      body: { videoModel, replaces },
     });
   };
   for (const patch of [
@@ -112,6 +113,27 @@ test('作品选默认模型和方式，生成段可以另选；不能用的、�
   expect((await me.preview(shot)).videoModel).toBe('magi-2');
 });
 
+test('另选模型不影响正在写的站位；在别处换过时不覆盖，重复提交没有关系', async () => {
+  const { shot } = await me.newReadyShot();
+  const url = `/api/segments/${shot.segment.id}`;
+  const pick = (videoModel: string | null, replaces: string | null) =>
+    me.send('POST', `${url}/video-model`, { body: { videoModel, replaces } });
+  expect((await pick('simulated:magi-2', null)).statusCode).toBe(200);
+  expect((await pick('simulated:magi-2', null)).statusCode).toBe(200);
+  const refused = await pick(null, 'simulated:MiniMax-H3');
+  expect(refused.statusCode).toBe(409);
+  expect(refused.json().latest.videoModel).toBe('simulated:magi-2');
+  // 站位还是用打开页面时的版本保存。
+  const saved = await me.send('PATCH', url, {
+    body: change(shot.segment.version, { blocking: '阿栀在左' }),
+  });
+  expect(saved.json()).toMatchObject({ blocking: '阿栀在左', videoModel: 'simulated:magi-2' });
+  const missing = await me.send('POST', `/api/segments/${crypto.randomUUID()}/video-model`, {
+    body: { videoModel: null, replaces: null },
+  });
+  expect(missing.statusCode).toBe(404);
+});
+
 test('选好之后密钥没了：不能提交，旧报价也不行', async () => {
   const saved = await addProvider();
   const { work, shot } = await me.newReadyShot();
@@ -133,6 +155,25 @@ test('选好之后密钥没了：不能提交，旧报价也不行', async () =>
   expect(response.json().message).toContain('没有密钥');
 });
 
+test('只剩批量在供应商那里等时，写明是在等，不用一直盯着', async () => {
+  const { shot, work } = await me.newReadyShot();
+  await me.post(`/api/segments/${shot.segment.id}/video-model`, {
+    videoModel: 'simulated:magi-2',
+    replaces: null,
+  });
+  const activity = async () => {
+    const progress = await me.send('GET', `/api/episodes/${shot.episode.id}/progress`);
+    const summary = await me.send('GET', `/api/works/${work.id}/summary`);
+    return [progress.json().shots[0].active, summary.json().active];
+  };
+  expect(await activity()).toEqual([null, null]);
+  const { id } = await me.submitVideo(shot);
+  expect(await activity()).toEqual(['busy', 'busy']);
+  await transitions.startSubmitting(studio.db, id);
+  await transitions.saveProviderJobId(studio.db, id, '123');
+  expect(await activity()).toEqual(['waiting', 'waiting']);
+});
+
 test('换模型不会让已有的候选过期', async () => {
   await addProvider();
   const { shot, location } = await me.newReadyShot();
@@ -141,9 +182,9 @@ test('换模型不会让已有的候选过期', async () => {
   await me.approve(await me.read(location));
   await me.submitVideo(shot);
   await completeJobs(studio);
-  const { version } = (await me.readShot(shot.id)).segment;
-  await me.send('PATCH', `/api/segments/${shot.segment.id}`, {
-    body: change(version, { videoModel: 'magi-2' }),
+  await me.post(`/api/segments/${shot.segment.id}/video-model`, {
+    videoModel: 'magi-2',
+    replaces: null,
   });
   // H3 本来就带不上的图，重新定稿时多了一张，不影响它生成的候选。
   await me.upload(location, 'other');

@@ -113,7 +113,7 @@ const running: VideoStatus = { status: 'running' };
 const succeeded: VideoStatus = {
   status: 'succeeded',
   resultUrl: 'x',
-  usage: { seconds: 4, images: 4 },
+  usage: { seconds: 5, images: 4 },
 };
 /** 给处理完旧回答留出时间。 */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 400));
@@ -208,7 +208,7 @@ test.each<[string, Buffer]>([
   const { providerJobId } = await real.submit({
     jobId: a.id,
     prompt: 'x',
-    durationSeconds: 4,
+    durationSeconds: 5,
     aspectRatio: '9:16',
     files: [],
     scenario: 'success',

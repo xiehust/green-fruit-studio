@@ -16,7 +16,7 @@ import {
   source,
   steps,
 } from './script.ts';
-import { answer, createWork, loseNextResponse, signIn } from './support.ts';
+import { answer, createWork, dropNextRequest, loseNextResponse, signIn } from './support.ts';
 
 /** 剧本：导入、拆分、修改和确认一。用的是模拟的模型，不花钱。真实接口的失败和重试见 script-failure.test.ts。 */
 
@@ -506,3 +506,63 @@ for (const color of THEMES) {
     await check(page, '已经确认');
   });
 }
+
+test('作品默认用 MAGI-2 时：一次最多多少秒、整集预计都按它算，确认之后不变', async ({ page }) => {
+  // 窄的时候这句话收起来。
+  await page.setViewportSize({ width: 1680, height: 1000 });
+  const { work, url } = await openScript(page, '剧本用 MAGI-2');
+  await expect(page.getByText('一次最多生成 15 秒')).toBeVisible();
+  const estimate = page.getByRole('button', { name: /^整集预计/ });
+  const before = await estimate.innerText();
+  const { version } = await (await page.request.get(`/api/works/${work.id}`)).json();
+  const changed = await page.request.patch(`/api/works/${work.id}`, {
+    headers: { origin: new URL(page.url()).origin },
+    data: { version, saveId: crypto.randomUUID(), videoModel: 'magi-2', videoMode: 'batch' },
+  });
+  expect(changed.ok(), await changed.text()).toBe(true);
+  await page.goto(url);
+  await expect(page.getByText('一次最多生成 30 秒')).toBeVisible();
+  const yuan = async () => Number(/约 (\d+) 元/.exec(await estimate.innerText())?.[1]);
+  // 批量每秒 0.3 元，也不用再生成 2K 版，所以比默认的便宜。
+  expect(await yuan()).toBeLessThan(Number(/约 (\d+) 元/.exec(before)?.[1]));
+  const shown = await yuan();
+  await estimate.click();
+  await expect(page.getByText('视频候选，MAGI-2（批量），平均每段 3 个')).toBeVisible();
+  await expect(page.getByText('选用后的 2K 版')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+
+  const confirmed = page.waitForResponse('**/api/breakdowns/*/confirm');
+  await confirmButton(page).click();
+  const id = (await confirmed).url().split('/').at(-2);
+  await expect(page).toHaveURL(/\/settings$/);
+  const after = await (await page.request.get(`/api/breakdowns/${id}`)).json();
+  expect(Math.round(after.estimate.cents / 100)).toBe(shown);
+});
+
+test('开始拆没收到回答：弄清之前不能再点；没有读到就不能当成没有提交', async ({ page }) => {
+  await signIn(page);
+  await createWork(page, '拆的时候断网');
+  const { origin, pathname } = new URL(page.url());
+  const imported = await page.request.post(`/api${pathname}/scripts`, {
+    headers: { origin },
+    data: { requestId: crypto.randomUUID(), name: '', text: FISH },
+  });
+  expect(imported.ok(), await imported.text()).toBe(true);
+  await page.goto(`${pathname}/script`);
+  const start = page.getByRole('button', { name: '开始拆' });
+  const unclear = page.getByRole('region', { name: '弄清上次的提交' });
+  await dropNextRequest(page, '**/api/works/*/breakdowns');
+  await start.click();
+  await expect(unclear).toContainText('不确定上次有没有提交成功：拆第 1 集，不花钱');
+  await expect(start).toBeDisabled();
+  let offline = true;
+  await page.route('**/api/script-episodes/*', (route) =>
+    offline ? route.abort() : route.fallback(),
+  );
+  await unclear.getByRole('button', { name: '不要那一份了' }).click();
+  await expect(unclear).toContainText('没有查到上次的结果');
+  await expect(start).toBeDisabled();
+  offline = false;
+  await unclear.getByRole('button', { name: /^再试上次那一份/ }).click();
+  await expect(heading(page)).toBeVisible(SLOW);
+});

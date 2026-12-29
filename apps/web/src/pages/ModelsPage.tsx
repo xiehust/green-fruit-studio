@@ -2,9 +2,9 @@ import {
   completeConnectionTest,
   isVideoProtocol,
   type ModelSettings,
+  PROTOCOLS,
   type Protocol,
   type Provider,
-  TEXT_PROTOCOLS,
   type TextModelSettings,
 } from '@green-fruit/shared';
 import { ArrowLeft, Check, CircleHelp, ShieldCheck, Undo2 } from 'lucide-react';
@@ -29,6 +29,7 @@ import { ProviderPanel } from '../models/ProviderPanel.tsx';
 import { PurposePanel } from '../models/PurposePanel.tsx';
 import { settleTest, startTest, useTesting } from '../models/testing.ts';
 import { useProviderEditor } from '../models/useProviderEditor.ts';
+import { VideoProviderPanel } from '../models/VideoProviderPanel.tsx';
 import { Problem } from '../Problems.tsx';
 import { RefreshProblem } from '../RefreshProblem.tsx';
 import { useTitle } from '../shell/Page.tsx';
@@ -67,6 +68,8 @@ function Models({ loaded }: { loaded: ModelSettings }) {
   }, [testing.finished, refresh]);
   const now = useNow();
   const { providers } = settings;
+  const added = providers.map(({ protocol }) => protocol);
+  const hasText = added.some((protocol) => !isVideoProtocol(protocol));
   const usedId = defaultModelId(settings);
   const first =
     providers.find(({ models }) => models.some(({ id }) => id === usedId)) ?? providers[0];
@@ -85,15 +88,15 @@ function Models({ loaded }: { loaded: ModelSettings }) {
                   first ? (
                     <Navigate to={{ pathname: `/models/${first.id}`, search }} replace />
                   ) : (
-                    <ChooseProtocol first search={search} />
+                    <ChooseProtocol first search={search} added={added} />
                   )
                 }
               />
               <Route
                 path="new"
-                element={<ChooseProtocol first={providers.length === 0} search={search} />}
+                element={<ChooseProtocol first={!hasText} search={search} added={added} />}
               />
-              {TEXT_PROTOCOLS.map((protocol: Protocol) => (
+              {PROTOCOLS.map((protocol: Protocol) => (
                 <Route
                   key={protocol}
                   path={`new/${protocol}`}
@@ -136,16 +139,13 @@ function Models({ loaded }: { loaded: ModelSettings }) {
 /** 以前保存的测试结果里可能缺少后来才加的内容，先补齐，后面各处就不用再管。 */
 const completeSettings = (settings: ModelSettings): ModelSettings => ({
   ...settings,
-  // 视频供应商的设置还没有做好，先不列出来。
-  providers: settings.providers
-    .filter(({ protocol }) => !isVideoProtocol(protocol))
-    .map((provider) => ({
-      ...provider,
-      models: provider.models.map((model) => ({
-        ...model,
-        lastTest: completeConnectionTest(model.lastTest),
-      })),
+  providers: settings.providers.map((provider) => ({
+    ...provider,
+    models: provider.models.map((model) => ({
+      ...model,
+      lastTest: completeConnectionTest(model.lastTest),
     })),
+  })),
 });
 
 /** 左边的列表。以后加了别的种类的供应商，也排在这里。 */
@@ -185,7 +185,13 @@ function ProviderList({
               search={search}
               mark={<ProviderMark kind={provider.protocol} name={provider.name} />}
               name={provider.name}
-              note={count === 0 ? '还没有模型' : `文字，${count} 个模型`}
+              note={
+                isVideoProtocol(provider.protocol)
+                  ? '视频，MAGI-2'
+                  : count === 0
+                    ? '还没有模型'
+                    : `文字，${count} 个模型`
+              }
               badge={{ tone, text: short }}
             />
           );
@@ -205,7 +211,7 @@ function ProviderList({
         search={search}
         mark={<ProviderMark kind="add" />}
         name="添加供应商"
-        note="接入你自己的文字模型"
+        note="文字模型，或者真实的视频模型"
       />
     </nav>
   );
@@ -349,6 +355,14 @@ function ProviderDetail({
       });
       if (!confirmed) return;
     }
+    if (disable && isVideo) {
+      const confirmed = await confirm({
+        title: `停用${what.label}“${what.name}”？`,
+        body: '停用后不能再提交新的视频任务。还在排队、没有发给供应商的会马上结束，不花钱；已经提交的照常查询和下载。',
+        confirm: '停用',
+      });
+      if (!confirmed) return;
+    }
     setKept(null);
     await run(disable ? '停用' : '恢复', () =>
       api('POST', `${what.url}/${disable ? 'disable' : 'restore'}`),
@@ -387,9 +401,10 @@ function ProviderDetail({
     await refresh();
   }
 
+  const isVideo = isVideoProtocol(provider.protocol);
   return (
     <>
-      <NextStep provider={provider} defaultId={defaultId} search={search} />
+      {!isVideo && <NextStep provider={provider} defaultId={defaultId} search={search} />}
       <Problem text={problem} />
       <Problem text={failure && isHere(failure.modelId) ? failure.text : ''} />
       {kept && (
@@ -417,37 +432,52 @@ function ProviderDetail({
           </Notice>
         </InView>
       )}
-      <ProviderPanel
-        provider={provider}
-        editor={editor}
-        keyProblem={settings.keyProblem}
-        testModel={testModel}
-        shownModel={shown}
-        testing={isHere(testingId)}
-        cannotTest={cannotTest}
-        busy={busy}
-        now={now}
-        onSaved={() => void refresh()}
-        onTest={test}
-        onSetDisabled={(disable) => void setDisabled(providerItem, disable)}
-        onRemove={() => void remove(providerItem)}
-      />
-      <ModelTable
-        provider={provider}
-        defaultId={defaultId}
-        testingId={testingId}
-        cannotTest={cannotTest !== null}
-        busy={busy}
-        now={now}
-        onChanged={() => void refresh()}
-        onTest={test}
-        onSetDisabled={(model, disable) =>
-          void keepFocus(() => setDisabled(itemOf(model), disable))
-        }
-        onRemove={(model) => void remove(itemOf(model))}
-      />
-      {children}
-      <Promises />
+      {isVideo ? (
+        <VideoProviderPanel
+          provider={provider}
+          editor={editor}
+          keyProblem={settings.keyProblem}
+          busy={busy}
+          now={now}
+          onSaved={() => void refresh()}
+          onSetDisabled={(disable) => void setDisabled(providerItem, disable)}
+          onRemove={() => void remove(providerItem)}
+        />
+      ) : (
+        <>
+          <ProviderPanel
+            provider={provider}
+            editor={editor}
+            keyProblem={settings.keyProblem}
+            testModel={testModel}
+            shownModel={shown}
+            testing={isHere(testingId)}
+            cannotTest={cannotTest}
+            busy={busy}
+            now={now}
+            onSaved={() => void refresh()}
+            onTest={test}
+            onSetDisabled={(disable) => void setDisabled(providerItem, disable)}
+            onRemove={() => void remove(providerItem)}
+          />
+          <ModelTable
+            provider={provider}
+            defaultId={defaultId}
+            testingId={testingId}
+            cannotTest={cannotTest !== null}
+            busy={busy}
+            now={now}
+            onChanged={() => void refresh()}
+            onTest={test}
+            onSetDisabled={(model, disable) =>
+              void keepFocus(() => setDisabled(itemOf(model), disable))
+            }
+            onRemove={(model) => void remove(itemOf(model))}
+          />
+          {children}
+        </>
+      )}
+      {!isVideo && <Promises />}
     </>
   );
 }

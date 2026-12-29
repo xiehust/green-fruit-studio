@@ -34,8 +34,9 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 版本不匹配时返回 409 和最新内容 `latest`，里面要有这两项。
 - 编辑页用 `useVersionedForm` 和 `SaveSection`，照着 `EditWorkPage.tsx` 写，`send` 把收到的 `body` 原样发出去。`toChanges` 只返回和 `saved` 不同的字段，字段名与数据类型一致。遇到冲突时只有保存编号能证明是自己存的，不要比较内容去猜；宁可多提示一次，也不能悄悄覆盖。
 - 用了 `useVersionedForm` 或 `useCreate` 的页面，有未保存的内容时，点链接、后退或关闭页面都会先确认，只换地址里问号后面的部分也算，不用另外写。`useCreate` 的第二个参数传表单现在的全部内容，没有表单时传 `null`。两个都不用的表单，自己调用 `useUnsaved`。
-- 新建和其他不能重复执行的请求，由界面带上 `requestId`，重试时不变；数据库用唯一约束保证只执行一次，重复请求返回第一次的结果。照着新建作品写（`NewWorkPage.tsx`、`useCreate.ts`、`routes/works.ts`）。没收到回答时，提示“不确定有没有成功”，不能说失败。
+- 新建和其他不能重复执行的请求，由界面带上 `requestId`，重试时不变；数据库用唯一约束保证只执行一次，重复请求返回第一次的结果。照着新建作品写（`NewWorkPage.tsx`、`useCreate.ts`、`routes/works.ts`）。没收到回答时，提示“不确定有没有成功”，不能说失败。花钱的请求用 `useSubmission`：没收到回答时，弄清那一份之前不能提交别的，再试也原样重发，因为服务器对同一个编号只认第一次的内容。凡是靠重新读一次来决定能不能花钱的，用 `useLatest` 的 `read`，它返回有没有真的读到；没读到就不能当成没有变化，也不能提交。要问人的事一次问完，不连着弹两个确认框，双击会把两个都点过去。
 - 界面的颜色、字号和圆角只写在 `apps/web/src/styles/tokens.css` 的变量里，深浅两色各一套，别处不写死颜色。改颜色后跑 `e2e/shell.test.ts`，它用 axe 在两种颜色下检查每个页面；新页面要加进去，或者照着 `script.test.ts` 用 `e2e/accessibility.ts`。
+- 点了会真的花钱的按钮用 `variant="paid"`，旁边写清金额和能不能取消；模拟的不能用它。生成视频用 `apps/web/src/generate/GeneratePanel.tsx`，不在页面里另写。
 - 按钮、输入框、下拉、菜单、确认框等用 `apps/web/src/ui/` 里的，不要在页面里另写。弹出层、下拉和确认框用的是 Base UI，焦点和键盘由它管。先问一句再做的事用 `useConfirm`，不用 `window.confirm`。`notify` 只说做好了，或者和当前页面无关的失败；要人处理的、不确定的和冲突，写在页面里。
 - 新页面在 `pages.ts` 里登记，用到时才下载它的脚本。首页的文字都在 `home/words.ts`，去哪里处理都在 `links.ts`；多了一种要主人处理的事，就加进 `HomeTodo` 和 `apps/api/src/home.ts` 的 `readTodos`；可以不管的，再加进 `dismissalOf`，让人能收起，和钱有关的不能收起。收起是所有成员共用的，收起之后又有新的失败或改动时要重新提醒。没有生成成功的由 `failures.ts` 列出，内容改过或又提交过就不再提。
 - 首页按 `updated_at` 和各种记录的时间找“上次做到哪里”。加了主人会改的新表，或者只删不改的操作，都要让 `readChangedAt` 和 `readEpisodes` 看得到。只是先后变了的不算，由 `moveAfter` 写明移动的是哪一个。
@@ -47,7 +48,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 内容安全策略不允许写在网页里的脚本和样式，也不允许 `data:` 字体，不要为界面放宽它。
 - 界面读取数据用 `useLoad` 和 `LoadedView`，分开显示“没有数据”和“读取失败”，读取失败时不显示表单。
 - 属于某部作品的表都带 `work_id`，并放进外键：`foreign key (work_id, xxx_id)`，由数据库拒绝跨作品引用。照着 `0002_characters_and_locations.ts` 写。
-- `version` 和 `saveId` 只管文字。参考图每次更换都是新的编号，换图时用 `replaces`、定稿时用 `imageIds` 核对，不改 `version`，所以换图不会和正在编辑的文字冲突。
+- `version` 和 `saveId` 只管文字。参考图每次更换都是新的编号，换图时用 `replaces`、定稿时用 `imageIds` 核对，不改 `version`，所以换图不会和正在编辑的文字冲突。生成段另选的视频模型也一样，用 `replaces` 核对。
 - 镜头和场记录的是造型和地点的编号，生成时只读它们的当前定稿（`readSegmentSnapshot`），不读正在改的内容；生成任务和候选记录用到的那一版 `approved_references`。定稿写入后，数据库拒绝修改和删除。
 - 集、场、镜头的 `id` 和镜头的 `number` 永久不变，先后只存在 `position` 里，用 `ordering.ts` 改，不动 `version`。引用它们时不要用位置。
 - 每个镜头都属于一个生成段（`segments`），新建时各自一段。段内镜头的先后以 `shots.position` 为准。
@@ -57,7 +58,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 删除媒体文件只用 `packages/jobs` 的 `removeIfUnreferenced`，不直接调用 `media.remove`。它在删之前马上用一条查询核对全部记录，有任何记录引用就不删；分几次读会漏掉正在移动的引用。查不出来、拿不准的都留下，以后由 `media:clean` 清理。不通过外键、直接记下文件编号的新表，要加进 `findUnreferenced`。换掉一个结果之前，先确认新的更好（`keepRejected`）。
 - 生成任务的状态只用 `packages/jobs` 的 `transitions` 改：先核对现在的状态，再在同一个事务里改状态、费用并留下记录。联系供应商之前必须先 `startSubmitting`；供应商的错误只有 `RejectedError` 和 `RetryLaterError` 表示确定没有执行：前者结束任务，后者回到排队自动再试。其他都当作不知道结果，标为状态不明，不自动重交；只有供应商书面保证重复提交只算一次的（`repeatable`），才在限定时间内用同一个账户再交。先联系供应商、再写回来的步骤，都传入发出请求时的任务（`Sent`），状态和编号变了就丢弃（[ADR 0006](docs/adr/0006-no-automatic-resubmission.md)、[ADR 0010](docs/adr/0010-jobs-are-the-only-ledger.md)）。
 - 拿到供应商结果之后，只能用 `apps/worker/src/results.ts` 的 `saveResult` 保存；没有编号的先 `receiveResult`。不要在别处写文件后直接入库，否则中途失败会丢掉已经付费的结果。接真实接口前先看[清单](docs/real-models.md)。
-- 提交会花钱的请求都要经过 `submitJobs`，由它检查并占用预算。界面带上看过的报价的指纹，内容或价格变了就不提交。提交时把完整快照存进 `jobs.input`，执行时只读它，不读镜头现在的内容。
+- 提交会花钱的请求都要经过 `submitJobs`，由它检查并占用预算。界面带上看过的报价的指纹，内容或价格变了就不提交。真实视频的指纹里还有报价时看过哪些任务（`readPendingVideos` 的 `seen`），所以又提交过一个之后，不管做完没有，旧页面都不能再提交。提交时把完整快照存进 `jobs.input`，执行时只读它，不读镜头现在的内容。
 - 会改“拆剧本”默认模型的端到端测试，和要看全部作品的首页测试，用 `test.use(inStudio(…))` 换到 `e2e/studios.ts` 里的另一套 studio。主要的那一套一直用模拟的，别的测试靠它。测试途中不启动或停止容器，会让别的测试正在打开的页面失败。
 - 剧本页（`apps/web/src/script`）的保存都在 `breakdown-editing.ts`，不依赖 React：先用 `applyOperations` 在界面上算出来，再依次发给服务器。改了它，照着 `apps/api/test/breakdown-editing.test.ts` 加一条，那里接的是真的接口。
   - 页面上的操作用 `useRewriting` 的 `act`，会让正在改写的镜头消失时它先问；要关掉表单的先调用 `leave`。对话框和表单用 `tryRun`：没做成时返回原因，写在里面，不关掉，填的内容留着。
@@ -70,7 +71,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 上传的剧本只用 `apps/api/src/script-file-thread.ts` 的 `readUploadedScript` 读：解析在单独的线程里，超过时间就结束，排队有上限，对方断开就不再读。`script-files.ts` 限制解压后的大小、标签的个数和层数，并拒绝 DOCTYPE。
 - 用正则处理用户的文字之前先限制长度，不写连着的两段 `\s*`，也不在循环里反复找到行尾：接口服务只有一个线程，算几秒就会挡住所有人。加了新的，在 `script.test.ts` 的“特别长”里加一条。循环里找名字用 `mentionFinder`，不反复调用 `mentionedNames`；新的问题和办法会在 `breakdown-limits.test.ts` 里用到上限的拆分稿试一遍，编号里不要接上个数不定的内容。
 - 后台逐个处理任务时，一个出错就记日志、接着处理下一个，不能让它挡住别的。来自供应商的数字写库前要封顶。
-- 候选就是成功的任务，不另存一份。选用（`selections`）和“继续用”的确认（`accepted_changes`）只增不改，都不影响 `version`。
+- 候选就是成功的任务，不另存一份。自己上传的录音也是一个成功的配音任务（`addRecording`），花费 0，`input.uploaded` 为真，和角色的音色没有关系。人上传的音频先用 `convertRecording` 转成 WAV，不直接保存原文件；同时转换几个、最多收几个都有上限，见 `routes/recordings.ts`。没有选用时，录音排在生成的配音前面。选用（`selections`）和“继续用”的确认（`accepted_changes`）只增不改，都不影响 `version`。
 - 有没有过期每次现算，不存状态：`compareSegments` 比较任务快照和现在的内容。镜头、场、定稿或作品加了会写进提示词、或会发给模型的字段时，也要加进去；换上或加进来的东西，把它自己的内容用 `within` 记下，否则确认之后再改不会提示。并在 `candidates.test.ts` 的两张表里各加一条：会过期的，和不该过期的（[ADR 0011](docs/adr/0011-expiry-is-computed-from-snapshots.md)）。
 - 一次要看很多镜头时，用 `readStages` 或 `readSegments` 一批读完，不要一个镜头一个镜头地查；查询次数不能随数量增加，`home-speed.test.ts` 会检查。`jobs.snapshot_hash` 只用来跳过没有改动的候选，不能拿它判断过期：不同时照样用 `compareSegments` 细看。
 - 接新的模型时实现 `VideoVendor` 或 `SpeechVendor`，登记在 `packages/models/src/registry.ts`，`simulated` 填 `false`。视频按任务自己的模型、生成方式和供应商（`provider_id`）处理，用 `videoModelOf` 和 `modeOf` 找，不能假定只有一个模型。照着 `packages/models/src/sand-ai` 写，并在 `test/support` 加一个按官方文档写的假服务器。模拟的花费和真实的分开算，界面上凡是模拟的金额都要写明“模拟，没有花钱”。

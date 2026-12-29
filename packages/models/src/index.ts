@@ -16,11 +16,12 @@ export {
   toContentChange,
   withoutSettled,
 } from './changes.ts';
-export { estimateEpisode, SEGMENT_LIMITS } from './estimate.ts';
+export { estimateEpisode, SEGMENT_LIMITS, segmentLimitsOf } from './estimate.ts';
 export {
   type BreakdownInput,
   DEFAULT_VIDEO_MODEL_ID,
   findVideoModel,
+  RECORDING_MODEL,
   SPEECH_MODEL,
   type SpeechInput,
   VIDEO_MODELS,

@@ -19,6 +19,7 @@ import { jobRoutes } from './routes/jobs.ts';
 import { mediaRoutes } from './routes/media.ts';
 import { memberRoutes } from './routes/members.ts';
 import { providerRoutes } from './routes/providers.ts';
+import { recordingRoutes } from './routes/recordings.ts';
 import { referenceRoutes } from './routes/references.ts';
 import { scriptRoutes } from './routes/scripts.ts';
 import { sessionRoutes } from './routes/session.ts';
@@ -62,7 +63,7 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
     routerOptions: { ignoreTrailingSlash: true },
     exposeHeadRoutes: false,
   });
-  // 只接受 JSON，上传图片和剧本的路由另外接受 application/octet-stream。浏览器跨站表单能发出的类型都会被拒绝。
+  // 只接受 JSON，上传图片、录音和剧本的路由另外接受 application/octet-stream。浏览器跨站表单能发出的类型都会被拒绝。
   app.removeContentTypeParser('text/plain');
   app.setErrorHandler(handleError);
 
@@ -124,6 +125,7 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
   shotRoutes(app, { db, runtime });
   scriptRoutes(app, { db, runtime });
   jobRoutes(app, { db, media, runtime });
+  recordingRoutes(app, { db, media });
   candidateRoutes(app, { db, runtime });
   providerRoutes(app, { db, runtime });
   mediaRoutes(app, { db, media });

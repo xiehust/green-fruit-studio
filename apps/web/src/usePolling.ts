@@ -1,15 +1,27 @@
+import type { Activity } from '@green-fruit/shared';
 import { useEffect } from 'react';
 
-const INTERVAL_MS = 2000;
+/** 几处合起来，只要有一处很快会变，就看得勤一些。 */
+export const busiest = (items: readonly { active: Activity | null }[]): Activity | null =>
+  items.some(({ active }) => active === 'busy')
+    ? 'busy'
+    : (items.find(({ active }) => active)?.active ?? null);
 
-/** active 期间每隔一会儿刷新一次。上一次读完才开始等下一次，不会堆在一起。 */
+const BUSY_MS = 2000;
+const WAITING_MS = 15_000;
+
+/**
+ * 还有任务没有结束时，每隔一会儿刷新一次，要等很久的隔得久一些，隔多久由 waitingMs 定。上一次读完才开始
+ * 等下一次，不会堆在一起。
+ */
 export function usePolling(
-  active: boolean,
+  activity: Activity | null,
   refresh: () => Promise<void>,
-  intervalMs = INTERVAL_MS,
+  waitingMs = WAITING_MS,
 ) {
+  const intervalMs = activity === 'busy' ? BUSY_MS : waitingMs;
   useEffect(() => {
-    if (!active) return;
+    if (!activity) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     const wait = () => {
@@ -23,5 +35,5 @@ export function usePolling(
       stopped = true;
       clearTimeout(timer);
     };
-  }, [active, refresh, intervalMs]);
+  }, [activity, refresh, intervalMs]);
 }

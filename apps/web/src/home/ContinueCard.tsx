@@ -14,7 +14,7 @@ import { Link } from 'react-router';
 import { VideoThumb } from '../MediaPlayer.tsx';
 import { formatYuan, SIMULATED_NOTE } from '../money.ts';
 import { STEPS } from '../shell/steps.ts';
-import { STAGE_LOOKS } from '../stages.ts';
+import { ACTIVITY_LABELS, STAGE_LOOKS } from '../stages.ts';
 import type { Tone } from '../ui/Badge.tsx';
 import { ButtonLink } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
@@ -25,7 +25,7 @@ function lookOf({ stage, active, attentionJobId, failure }: ShotProgress): {
   state: string;
 } {
   if (attentionJobId) return { tone: 'warn', state: '有任务等你处理' };
-  if (active) return { tone: 'run', state: '正在生成' };
+  if (active) return { tone: 'run', state: ACTIVITY_LABELS[active] };
   if (failure?.stopped) return { tone: 'warn', state: '上次没有等到结果' };
   if (failure) return { tone: 'bad', state: '上次没有生成成功' };
   return { tone: STAGE_LOOKS[stage].tone, state: SHOT_STAGE_LABELS[stage] };

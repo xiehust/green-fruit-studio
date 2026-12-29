@@ -13,7 +13,7 @@ import { SideLink } from './SettingsSide.tsx';
 import { useBackground } from './shell/background.ts';
 import { NotLoaded } from './shell/NotLoaded.tsx';
 import { usePlace } from './shell/place.tsx';
-import { STAGE_LOOKS } from './stages.ts';
+import { ACTIVITY_LABELS, STAGE_LOOKS } from './stages.ts';
 
 /** 镜头页左边的列表：这一集的全部镜头，按场分开，写明各自做到哪一步。 */
 export function ShotsSide() {
@@ -72,7 +72,9 @@ function Item({ shot, progress }: { shot: ShotSummary; progress: ShotProgress | 
           {progress && look ? (
             <>
               <look.icon size={13} aria-hidden />
-              {progress.active ? '正在生成' : SHOT_STAGE_LABELS[progress.stage]}
+              {progress.active
+                ? ACTIVITY_LABELS[progress.active]
+                : SHOT_STAGE_LABELS[progress.stage]}
               {progress.attentionJobId && '，有任务等你处理'}
             </>
           ) : (

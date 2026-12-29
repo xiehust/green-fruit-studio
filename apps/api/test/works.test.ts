@@ -206,7 +206,7 @@ test('顶栏的摘要：集的先后、定稿进度和预算；停用的不算�
     references: { approved: 0, total: 0 },
     scripts: [],
     budget: { limitCents: 30_000, spending: { simulated: none, real: none } },
-    active: false,
+    active: null,
   });
 
   const first = await me.newEpisode(work.id, '重逢');

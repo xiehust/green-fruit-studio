@@ -3,6 +3,7 @@ import { Check, RotateCw, Sparkles, X } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../api.ts';
 import { Problem } from '../Problems.tsx';
+import { UnconfirmedNotice } from '../UnconfirmedNotice.tsx';
 import { Button } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { Notice } from '../ui/Notice.tsx';
@@ -11,6 +12,7 @@ import { useAction } from '../useAction.ts';
 import { useSubmission } from '../useSubmission.ts';
 import { ModelNotice, SplitCost } from './ModelNotice.tsx';
 import {
+  describeEstimate,
   describeProgress,
   describeSplitCost,
   describeTokens,
@@ -21,28 +23,34 @@ import {
 export const isSplitting = ({ job }: Pick<ScriptEpisode, 'job'>) =>
   job !== null && ACTIVE_STATUSES.includes(job.status);
 
+/** 重新读取这一集，用来决定能不能再拆一次。 */
+export interface EpisodeReader {
+  /** 返回有没有真的读到。 */
+  read: () => Promise<boolean>;
+  /** 最近一次没有读到。可能已经在拆了，所以不能再提交。 */
+  stale: boolean;
+}
+
 /** 提交一次拆分。重试和重新拆也用它，都是新的一次请求。 */
-export function useSplit(episode: ScriptEpisode, onChanged: () => Promise<void>) {
-  const { submit, busy, problem } = useSubmission(
+export function useSplit(episode: ScriptEpisode, { read, stale }: EpisodeReader) {
+  const { submit, busy, problem, unconfirmed, blocked } = useSubmission(
     `/api/works/${episode.work.id}/breakdowns`,
-    onChanged,
+    episode.jobs,
+    read,
   );
   const split = () =>
-    submit({ fingerprint: episode.model.fingerprint, scriptEpisodeIds: [episode.id] });
-  return { split, busy, problem };
+    submit(
+      { fingerprint: episode.model.fingerprint, scriptEpisodeIds: [episode.id] },
+      `拆第 ${episode.order} 集，${describeEstimate(episode.model, [episode])}`,
+    );
+  return { split, busy, blocked: busy || blocked || stale, problem, unconfirmed };
 }
 
 /** 还没有拆分稿时，中间显示的内容：开始拆、正在拆，或者没有拆成。 */
-export function SplitState({
-  episode,
-  onChanged,
-}: {
-  episode: ScriptEpisode;
-  onChanged: () => Promise<void>;
-}) {
-  const { split, busy, problem } = useSplit(episode, onChanged);
+export function SplitState({ episode, reader }: { episode: ScriptEpisode; reader: EpisodeReader }) {
+  const { split, busy, blocked, problem, unconfirmed } = useSplit(episode, reader);
   const { job, model } = episode;
-  if (isSplitting(episode)) return <Splitting episode={episode} onChanged={onChanged} />;
+  if (isSplitting(episode)) return <Splitting episode={episode} onChanged={reader.read} />;
   const failed = job?.status === 'failed' ? job : null;
   return (
     <div className="script-start">
@@ -63,12 +71,13 @@ export function SplitState({
       )}
       <ModelNotice model={model} workId={episode.work.id} scriptEpisodeId={episode.id} />
       <Problem text={problem} />
+      <UnconfirmedNotice unconfirmed={unconfirmed} busy={busy} />
       <div className="actions">
         <Button
           variant="primary"
           size="large"
           icon={failed ? RotateCw : Sparkles}
-          disabled={busy || model.problem !== null}
+          disabled={blocked || model.problem !== null}
           onClick={() => void split()}
         >
           {failed ? '再试一次' : '开始拆'}
@@ -89,7 +98,7 @@ function Splitting({
   onChanged,
 }: {
   episode: ScriptEpisode;
-  onChanged: () => Promise<void>;
+  onChanged: () => Promise<unknown>;
 }) {
   const { run, busy, problem } = useAction();
   const { job, workerRunning } = episode;

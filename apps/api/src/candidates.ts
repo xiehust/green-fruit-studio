@@ -24,7 +24,7 @@ import { type Kysely, sql } from 'kysely';
 import { anyOf } from './any-of.ts';
 import { readAcceptances, readSelections, toFreshness } from './freshness.ts';
 import type { SegmentContent } from './segments.ts';
-import { voiceName } from './takes.ts';
+import { isTrue, voiceOf } from './takes.ts';
 
 export interface SegmentCandidates {
   /** 新的在前。 */
@@ -258,10 +258,12 @@ async function readVoices(
   if (ids.size === 0) return new Map();
   const rows = await db
     .selectFrom('jobs')
-    .select(['id', sql<string>`input->>'voiceId'`.as('voice_id')])
+    .select(['id', sql<string>`input->>'voiceId'`.as('voice_id'), isTrue('uploaded')])
     .where('id', '=', anyOf([...ids]))
     .execute();
-  return new Map(rows.map((row) => [row.id, voiceName(row.voice_id)]));
+  return new Map(
+    rows.map((row) => [row.id, voiceOf({ voiceId: row.voice_id, uploaded: row.uploaded })]),
+  );
 }
 
 function describeApprovals({ segment, location, looks }: ComparedSegment): string[] {

@@ -1,34 +1,36 @@
 import {
   ACTIVE_STATUSES,
   ATTENTION_STATUSES,
+  activityOf,
   type Character,
-  type Job,
   type LineSpeech,
-  SCENARIOS,
+  needsPerson,
   type Scenario,
   type SegmentPreview,
   type Shot,
   type ShotJobs,
   SPEECH_SCENARIOS,
   type Take,
+  type VideoModelOption,
 } from '@green-fruit/shared';
-import { Check, History, Mic, RefreshCw, Sparkles } from 'lucide-react';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { Check, History, Mic, RefreshCw, Upload } from 'lucide-react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { BudgetMissing, BudgetSummary } from './BudgetSummary.tsx';
+import { BudgetMissing } from './BudgetSummary.tsx';
 import { Candidates } from './Candidates.tsx';
 import { FreshnessNotice } from './FreshnessNotice.tsx';
+import { GeneratePanel } from './generate/GeneratePanel.tsx';
 import { JobCard } from './JobCard.tsx';
-import { JumpButton } from './JumpButton.tsx';
 import { LoadedView } from './LoadedView.tsx';
 import { MediaPlayer } from './MediaPlayer.tsx';
-import { describeSpending, formatPrice, formatYuan } from './money.ts';
+import { describeBoth, formatPrice, formatYuan } from './money.ts';
 import { expiredCandidate, NextSteps } from './NextSteps.tsx';
-import { PreviewDetails } from './PreviewDetails.tsx';
 import { Problem } from './Problems.tsx';
 import { RefreshProblem } from './RefreshProblem.tsx';
 import { ScenarioSelect } from './ScenarioSelect.tsx';
 import { describeSelection, SelectButton } from './SelectButton.tsx';
+import { UnconfirmedNotice } from './UnconfirmedNotice.tsx';
+import { RecordingRules, UploadRecording } from './UploadRecording.tsx';
 import { Badge } from './ui/Badge.tsx';
 import { Button } from './ui/Button.tsx';
 import { Notice } from './ui/Notice.tsx';
@@ -36,6 +38,7 @@ import { Panel } from './ui/Panel.tsx';
 import { useLatest } from './useLatest.ts';
 import { useLoad } from './useLoad.ts';
 import { usePolling } from './usePolling.ts';
+import { useRefreshOnReturn } from './useRefreshOnReturn.ts';
 import { useSubmission } from './useSubmission.ts';
 
 interface Props {
@@ -58,7 +61,7 @@ export interface Reminder {
 }
 
 function remindersOf(jobs: ShotJobs): Reminder[] {
-  const waiting = jobs.jobs.find(({ status }) => ATTENTION_STATUSES.includes(status));
+  const waiting = jobs.jobs.find(needsPerson);
   return [
     ...(expiredCandidate(jobs)
       ? [{ text: '内容改过，视频可能过期了。', action: '去看怎么处理', to: 'next' }]
@@ -75,16 +78,22 @@ export function ShotProduction(props: Props) {
   const previewUrl = `/api/segments/${props.shot.segment.id}/preview`;
   const jobs = useLoad<ShotJobs>(jobsUrl);
   const preview = useLoad<SegmentPreview>(previewUrl);
+  const models = useLoad<VideoModelOption[]>('/api/video-models');
   return (
     <LoadedView state={jobs.state} reload={jobs.reload}>
       {(loadedJobs) => (
         <LoadedView state={preview.state} reload={preview.reload}>
           {(loadedPreview) => (
-            <Production
-              {...props}
-              jobs={{ loaded: loadedJobs, url: jobsUrl }}
-              preview={{ loaded: loadedPreview, url: previewUrl }}
-            />
+            <LoadedView state={models.state} reload={models.reload}>
+              {(loadedModels) => (
+                <Production
+                  {...props}
+                  jobs={{ loaded: loadedJobs, url: jobsUrl }}
+                  preview={{ loaded: loadedPreview, url: previewUrl }}
+                  models={loadedModels}
+                />
+              )}
+            </LoadedView>
           )}
         </LoadedView>
       )}
@@ -98,46 +107,52 @@ function Production({
   unsaved,
   revision,
   onReminders,
+  models,
   ...initial
 }: Props & {
   jobs: { loaded: ShotJobs; url: string };
   preview: { loaded: SegmentPreview; url: string };
+  models: VideoModelOption[];
 }) {
   const jobs = useLatest(initial.jobs.loaded, initial.jobs.url);
   const preview = useLatest(initial.preview.loaded, initial.preview.url);
   const { refresh: refreshJobs } = jobs;
   const { refresh: refreshPreview } = preview;
-  // 保存后，或者有了新的配音，报价和检查都会变。
+  // 保存后，有了新的配音，或者视频任务有了结果，报价和检查都会变。
   const takes = jobs.latest.lines
     .map((line) => [line.take?.mediaId, line.takes[0]?.jobId].join())
     .join();
-  // biome-ignore lint/correctness/useExhaustiveDependencies: revision 和 takes 变化表示要重新读取
+  const unfinished = jobs.latest.jobs.filter((job) => ACTIVE_STATUSES.includes(job.status)).length;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 这几项变化表示要重新读取
   useEffect(() => {
     void refreshPreview();
-  }, [refreshPreview, revision, takes]);
+  }, [refreshPreview, revision, takes, unfinished]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: revision 变化表示要重新读取
   useEffect(() => {
     void refreshJobs();
   }, [refreshJobs, revision]);
-  usePolling(
-    jobs.latest.jobs.some((job) => ACTIVE_STATUSES.includes(job.status)),
-    refreshJobs,
-  );
+  usePolling(activityOf(jobs.latest.jobs), refreshJobs);
 
   useEffect(() => onReminders(remindersOf(jobs.latest)), [onReminders, jobs.latest]);
-  const generating = jobs.latest.jobs.some(
-    (job) => job.kind === 'video' && ACTIVE_STATUSES.includes(job.status),
-  );
+  const videos = jobs.latest.jobs.filter((job) => job.kind === 'video');
+  const running = videos.filter((job) => ACTIVE_STATUSES.includes(job.status));
+  const generating = running.length > 0;
   const finished = useFinished(generating, jobs.latest.candidates.length);
-  const unsettled = jobs.latest.jobs.find(
-    (job) => job.kind === 'video' && ATTENTION_STATUSES.includes(job.status),
-  );
-  const refresh = async () => {
-    await Promise.all([refreshJobs(), refreshPreview()]);
-  };
+  const unsettled = videos.find((job) => ATTENTION_STATUSES.includes(job.status));
+  const { read: readJobs } = jobs;
+  const { read: readPreview } = preview;
+  const read = useCallback(async () => {
+    const results = await Promise.all([readJobs(), readPreview()]);
+    return results.every(Boolean);
+  }, [readJobs, readPreview]);
+  const refresh = useCallback(async () => {
+    await read();
+  }, [read]);
+  useRefreshOnReturn(refresh);
+  const stale = jobs.problem || preview.problem;
   return (
     <>
-      <RefreshProblem problem={jobs.problem || preview.problem} refresh={refresh} />
+      <RefreshProblem problem={stale} refresh={refresh} />
       <p className="visually-hidden" aria-live="polite">
         {finished}
       </p>
@@ -157,7 +172,7 @@ function Production({
         selection={jobs.latest.selection}
         segmentId={shot.segment.id}
         expired={expiredCandidate(jobs.latest)}
-        generating={generating}
+        running={running}
         onChanged={refresh}
       />
       {shot.lines.length > 0 && (
@@ -166,23 +181,28 @@ function Production({
           characters={characters}
           jobs={jobs.latest}
           unsaved={unsaved}
-          onSubmitted={refresh}
+          stale={stale !== ''}
+          read={read}
+          onChanged={refresh}
         />
       )}
-      <VideoCard
+      <GeneratePanel
         segmentId={shot.segment.id}
         workId={shot.work.id}
+        models={models}
         preview={preview.latest}
-        jobs={jobs.latest}
-        generating={generating}
+        budget={jobs.latest.budget}
+        jobs={jobs.latest.jobs}
+        running={running}
         unsettled={unsettled}
         unsaved={unsaved}
-        onSubmitted={refresh}
+        stale={stale}
+        read={read}
       />
       <Panel
         aria-label="这个镜头的生成记录"
         title="生成记录"
-        note={`这个镜头一共花费 ${describeSpending(jobs.latest.spending.simulated, true)}`}
+        note={`这个镜头一共${describeBoth(jobs.latest.spending)}`}
       >
         {jobs.latest.jobs.length === 0 ? (
           <p className="muted">还没有生成过。</p>
@@ -223,18 +243,29 @@ function SpeechCard({
   characters,
   jobs,
   unsaved,
-  onSubmitted,
+  stale,
+  read,
+  onChanged,
 }: {
   shot: Shot;
   characters: Character[];
   jobs: ShotJobs;
   unsaved: boolean;
-  onSubmitted: () => Promise<void>;
+  /** 没有读到最新的任务，这时不能提交。 */
+  stale: boolean;
+  read: () => Promise<boolean>;
+  onChanged: () => Promise<void>;
 }) {
   const [scenario, setScenario] = useState<Scenario>('success');
-  const { submit, busy, problem } = useSubmission(`/api/shots/${shot.id}/speech`, onSubmitted);
+  const {
+    submit,
+    busy,
+    problem,
+    unconfirmed,
+    blocked: isUnclear,
+  } = useSubmission(`/api/shots/${shot.id}/speech`, jobs.jobs, read);
   const noBudget = jobs.budget.limitCents === null;
-  const blocked = busy || unsaved || noBudget;
+  const blocked = busy || isUnclear || unsaved || stale || noBudget;
   const rows = shot.lines.flatMap((line) => {
     const speech = jobs.lines.find((one) => one.lineId === line.id);
     const name = characters.find((one) => one.id === line.characterId)?.name ?? '';
@@ -254,16 +285,20 @@ function SpeechCard({
   // 视频没有过期时，过期的配音可以先放着。
   const settled = jobs.candidates.length > 0 && !expiredCandidate(jobs);
   const speak = (chosen: typeof rows) =>
-    submit({
-      scenario,
-      lines: chosen.map(({ speech: { lineId, fingerprint } }) => ({ lineId, fingerprint })),
-    });
+    submit(
+      {
+        scenario,
+        lines: chosen.map(({ speech: { lineId, fingerprint } }) => ({ lineId, fingerprint })),
+      },
+      `${chosen.length} 句配音，${priceOf(chosen)}`,
+    );
 
   return (
     <Panel id="speech" tabIndex={-1} aria-label="配音" title="配音">
       <p className="muted">
-        现在是模拟配音：时长按字数算，声音是起伏的单音，不是说话。语气只写进视频提示词，不影响配音。
+        生成的是模拟配音：时长按字数算，声音是起伏的单音，不是说话。语气只写进视频提示词，不影响配音。
       </p>
+      <RecordingRules />
       {noBudget && <BudgetMissing workId={shot.work.id} />}
       {settled && rows.some(({ speech }) => speech.takes.length > 0 && !speech.take) && (
         <p>现在的视频不受影响。要重新生成视频时，才需要处理下面过期的配音。</p>
@@ -288,7 +323,15 @@ function SpeechCard({
               <Takes
                 speech={speech}
                 text={line.text}
-                onChanged={onSubmitted}
+                onChanged={onChanged}
+                upload={
+                  <UploadRecording
+                    speech={speech}
+                    text={line.text}
+                    disabled={unsaved}
+                    onChanged={onChanged}
+                  />
+                }
                 redo={(label) =>
                   !speech.pending &&
                   !speech.problem && (
@@ -308,6 +351,7 @@ function SpeechCard({
         })}
       </ul>
       <Problem text={problem} />
+      <UnconfirmedNotice unconfirmed={unconfirmed} busy={busy} />
       <div className="actions submit">
         {missing.length > 0 && (
           <Button
@@ -340,17 +384,19 @@ function Takes({
   text,
   onChanged,
   redo,
+  upload,
 }: {
   speech: LineSpeech;
   text: string;
   onChanged: () => Promise<void>;
   /** 重做的按钮。现在不能重做时没有。 */
   redo: (label: string) => ReactNode;
+  /** 上传录音的按钮，什么时候都有。 */
+  upload: ReactNode;
 }) {
   const { takes, selection, currentId, lineId } = speech;
   const nameOf = (take: Take) => `配音候选 ${takes.length - takes.indexOf(take)}`;
   const current = takes.find((take) => take.jobId === currentId);
-  if (!current) return <span className="muted">还没有配音</span>;
   const fresh = remade(speech);
   const others = takes.filter((take) => take !== current && take !== fresh);
   /** 觉得有影响时怎么办。 */
@@ -371,16 +417,23 @@ function Takes({
             已选用
           </Badge>
         )}
-        {take === current && !selection && !take.expired && <Badge tone="ok">自动用最新的</Badge>}
+        {take === current && !selection && !take.expired && (
+          <Badge tone="ok">{take.uploaded ? '自动用录音' : '自动用最新的'}</Badge>
+        )}
+        {take.uploaded && <Badge icon={Upload}>自己上传</Badge>}
         {take.expired && (
           <Badge tone="warn" icon={History}>
             可能过期
           </Badge>
         )}
         <MediaPlayer result={take.result} label={`${nameOf(take)}：${text}`} />
+        {take.quiet && (
+          <span className="warning-text">几乎听不到声音，可能没有录上。用它之前请先听一遍</span>
+        )}
         <span className="muted">
-          {take.voice}，{new Date(take.createdAt).toLocaleString('zh-CN')}，
-          {formatPrice(take.costCents, take.simulated)}
+          {!take.uploaded && `${take.voice}，`}
+          {new Date(take.createdAt).toLocaleString('zh-CN')}，
+          {take.uploaded ? '没有花费' : formatPrice(take.costCents, take.simulated)}
           {take === current && selection && `，${describeSelection(selection)}`}
         </span>
         {(takes.length > 1 || selection) && (
@@ -408,79 +461,19 @@ function Takes({
           {show(fresh)}
         </Notice>
       )}
-      {show(current)}
-      {!current.expired && <div>{redo('重做')}</div>}
+      {current ? show(current) : <span className="muted">还没有配音</span>}
+      <div className="actions">
+        {/* 位置固定，有了第一个配音之后，上传的提示和重试还在。 */}
+        {current && !current.expired && redo(current.uploaded ? '生成配音' : '重做')}
+        {upload}
+      </div>
       {others.length > 0 && (
-        <details>
+        // 刚传的、刚生成的不会自动换上选用的，展开才看得到。
+        <details open={others[0] === takes[0]}>
           <summary>其他 {others.length} 个配音候选</summary>
           <div className="stack below">{others.map(show)}</div>
         </details>
       )}
     </div>
-  );
-}
-
-function VideoCard({
-  segmentId,
-  workId,
-  preview,
-  jobs,
-  generating,
-  unsettled,
-  unsaved,
-  onSubmitted,
-}: {
-  segmentId: string;
-  workId: string;
-  preview: SegmentPreview;
-  jobs: ShotJobs;
-  generating: boolean;
-  unsettled: Job | undefined;
-  unsaved: boolean;
-  onSubmitted: () => Promise<void>;
-}) {
-  const [scenario, setScenario] = useState<Scenario>('success');
-  const { submit, busy, problem } = useSubmission(`/api/segments/${segmentId}/videos`, onSubmitted);
-  const { quote } = preview;
-  return (
-    <Panel
-      id="generate"
-      tabIndex={-1}
-      aria-label="生成视频"
-      title="生成视频"
-      note="可以多次生成，每次成功都多一个候选，费用分别计算。"
-    >
-      <PreviewDetails preview={preview} />
-      <BudgetSummary budget={jobs.budget} workId={workId} />
-      <Problem text={problem} />
-      {unsettled && (
-        <Notice tone="warning">
-          <p>
-            {unsettled.status === 'unknown'
-              ? '上一次生成有没有成功还不知道，供应商可能已经收了钱。请先处理它；现在再生成一个，可能会付两次钱。'
-              : '上一次的视频已经生成，也花了钱，只是还没有保存好。请先处理它，不用再花一次钱。'}
-          </p>
-          <div className="actions">
-            <JumpButton to={`job-${unsettled.id}`}>去处理上一次生成</JumpButton>
-          </div>
-        </Notice>
-      )}
-      <div className="actions submit">
-        <Button
-          size="large"
-          icon={Sparkles}
-          // 上一次还没有结果时，再生成一个不是该先做的事。
-          variant={unsettled || generating ? undefined : 'primary'}
-          disabled={busy || unsaved || !quote || jobs.budget.limitCents === null}
-          onClick={() => void submit({ scenario, fingerprint: quote?.fingerprint })}
-        >
-          {quote ? `生成视频，预计 ${formatPrice(quote.cents, quote.simulated)}` : '生成视频'}
-        </Button>
-        <ScenarioSelect options={SCENARIOS} value={scenario} onChange={setScenario} />
-      </div>
-      {generating && (
-        <p role="status">正在生成，好了会出现在上面的“候选”里。再点会另外生成一个，费用另算。</p>
-      )}
-    </Panel>
   );
 }

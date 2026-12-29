@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { Budget } from './jobs.ts';
+import type { Activity, Budget } from './jobs.ts';
 import { INTEGER_MAX, saveIdSchema, textSchema, versionSchema } from './text.ts';
 import { type VideoMode, videoModelSchema, videoModeSchema } from './video-models.ts';
 
@@ -110,5 +110,5 @@ export interface WorkSummary {
   scripts: ScriptStep[];
   budget: Budget;
   /** 有任务正在进行，花费还会变。 */
-  active: boolean;
+  active: Activity | null;
 }

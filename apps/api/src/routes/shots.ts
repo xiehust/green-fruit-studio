@@ -11,6 +11,7 @@ import {
   type Shot,
   segmentChangesSchema,
   shotChangesSchema,
+  videoModelChoiceSchema,
 } from '@green-fruit/shared';
 import type { FastifyInstance } from 'fastify';
 import { type Kysely, sql, type Transaction } from 'kysely';
@@ -126,17 +127,40 @@ export function shotRoutes(
 
   app.patch('/api/segments/:id', async (request): Promise<Segment> => {
     const { id } = idParamsSchema.parse(request.params);
-    const { version, saveId, blocking, videoModel } = segmentChangesSchema.parse(request.body);
-    if (videoModel) await requireVideoModel(db, runtime, videoModel);
+    const { version, saveId, blocking } = segmentChangesSchema.parse(request.body);
     const { numUpdatedRows } = await db
       .updateTable('segments')
-      .set({ blocking, video_model: videoModel, save_id: saveId })
+      .set({ blocking, save_id: saveId })
       .set((eb) => ({ version: eb('version', '+', 1) }))
       .where('id', '=', id)
       .where('version', '=', version)
       .executeTakeFirst();
     const latest = await findSegment(db, id);
-    if (numUpdatedRows === 0n) throw changedByOthers('这个生成段', latest);
+    if (numUpdatedRows === 0n) throw changedByOthers('开场站位', latest);
+    return latest;
+  });
+
+  app.post('/api/segments/:id/video-model', async (request): Promise<Segment> => {
+    const { id } = idParamsSchema.parse(request.params);
+    const { videoModel, replaces } = videoModelChoiceSchema.parse(request.body);
+    if (videoModel) await requireVideoModel(db, runtime, videoModel);
+    const { numUpdatedRows } = await db
+      .updateTable('segments')
+      .set({ video_model: videoModel })
+      .where('id', '=', id)
+      // 重复的请求，或者别处已经选了同一个，也算成功。
+      .where((eb) =>
+        eb.or([
+          eb('video_model', 'is not distinct from', replaces),
+          eb('video_model', 'is not distinct from', videoModel),
+        ]),
+      )
+      .executeTakeFirst();
+    const latest = await findSegment(db, id);
+    if (numUpdatedRows === 0n) {
+      const message = '视频模型刚在别处换过，没有更换。请看过现在选的再决定';
+      throw new ApiError(409, 'version_conflict', message, { latest });
+    }
     return latest;
   });
 

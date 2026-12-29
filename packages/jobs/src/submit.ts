@@ -1,6 +1,7 @@
 import type { Database } from '@green-fruit/db';
 import {
   type BreakdownInput,
+  RECORDING_MODEL,
   type SpeechInput,
   snapshotHash,
   type VideoInput,
@@ -10,6 +11,7 @@ import type { Kysely } from 'kysely';
 import { readSpending } from './budget.ts';
 import { recordEvent } from './events.ts';
 import { readPendingVideos } from './pending.ts';
+import { attachResult, type ResultFile } from './transitions.ts';
 
 interface JobBase {
   /** 同一次提交里的哪一项。 */
@@ -72,10 +74,10 @@ export async function submitJobs(
     /** 用哪个供应商的密钥。模拟的没有。 */
     providerId?: string | null;
     /**
-     * 报价时，这一段还有哪些真实的任务没有结果或没有下载下来。锁住作品之后再核对一次：
+     * 报价时看过这一段的哪些真实任务，见 readPendingVideos 的 seen。锁住作品之后再核对一次：
      * 两个页面同时提交时，后一个要先看到提醒。
      */
-    pending?: { segmentId: string; jobIds: string[] };
+    pending?: { segmentId: string; seen: string[] };
     jobs: NewJob[];
   },
 ): Promise<void> {
@@ -94,9 +96,8 @@ export async function submitJobs(
     if (existing.length > 0) return;
 
     if (pending) {
-      const { waiting, paid } = await readPendingVideos(trx, pending.segmentId);
-      const now = [...waiting, ...paid].map(({ id }) => id);
-      if (now.join() !== pending.jobIds.join()) {
+      const { seen } = await readPendingVideos(trx, pending.segmentId);
+      if (seen.join() !== pending.seen.join()) {
         throw new SubmissionError('quote_changed', '这一段刚刚又提交过一个任务');
       }
     }
@@ -161,5 +162,62 @@ export async function submitJobs(
         userId,
       });
     }
+  });
+}
+
+/**
+ * 人上传的录音，直接就是一个成功的配音任务：没有请模型生成，花费是 0，所以不检查预算。
+ * 文件要先写好。同一个请求编号重复上传时什么都不做，返回 false。
+ */
+export async function addRecording(
+  db: Kysely<Database>,
+  {
+    requestId,
+    workId,
+    userId,
+    shot,
+    lineId,
+    input,
+    file,
+  }: {
+    requestId: string;
+    workId: string;
+    userId: string;
+    shot: { id: string; number: number };
+    lineId: string;
+    input: SpeechInput;
+    file: ResultFile;
+  },
+): Promise<boolean> {
+  return db.transaction().execute(async (trx) => {
+    const added = await trx
+      .insertInto('jobs')
+      .values({
+        request_id: requestId,
+        request_item: lineId,
+        work_id: workId,
+        kind: 'speech',
+        model: RECORDING_MODEL.model,
+        model_label: RECORDING_MODEL.label,
+        simulated: RECORDING_MODEL.simulated,
+        shot_id: shot.id,
+        line_id: lineId,
+        shot_number: shot.number,
+        input: JSON.stringify(input),
+        estimated_cents: 0,
+        cost_cents: 0,
+        cost_state: 'settled',
+        status: 'succeeded',
+        created_by: userId,
+      })
+      .onConflict((conflict) => conflict.constraint('jobs_request_unique').doNothing())
+      .returning('id')
+      .executeTakeFirst();
+    if (!added) return false;
+    const job = { id: added.id, workId };
+    await attachResult(trx, job, file);
+    const message = '自己上传的录音，没有花费';
+    await recordEvent(trx, { ...job, status: 'succeeded', message, userId });
+    return true;
   });
 }

@@ -3,13 +3,14 @@ import { shotsOf } from '@green-fruit/shared';
 import { History, Info, Pencil, Redo2, RefreshCw, Undo2 } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { Problem } from '../Problems.tsx';
+import { UnconfirmedNotice } from '../UnconfirmedNotice.tsx';
 import { Button, IconButton } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { useConfirm } from '../ui/Dialog.tsx';
 import { Menu, MenuHeading, MenuItem } from '../ui/Menu.tsx';
 import { Popover } from '../ui/Popover.tsx';
 import { ModelNotice } from './ModelNotice.tsx';
-import { isSplitting, useSplit } from './SplitState.tsx';
+import { type EpisodeReader, isSplitting, useSplit } from './SplitState.tsx';
 import { describeEstimate, describeSplitCost, describeTokens } from './split-job.ts';
 import type { BreakdownEditor } from './useBreakdown.ts';
 
@@ -25,7 +26,7 @@ export function EditorHeader({
   episode,
   focused,
   onEditTitle,
-  onEpisodeChanged,
+  reader,
   onShowDraft,
   onUndo,
   onRedo,
@@ -36,7 +37,7 @@ export function EditorHeader({
   /** 出现时把焦点放到标题上。 */
   focused: boolean;
   onEditTitle: () => void;
-  onEpisodeChanged: () => Promise<void>;
+  reader: EpisodeReader;
   onShowDraft: (breakdownId: string) => void;
   onUndo: () => Promise<void>;
   onRedo: () => Promise<void>;
@@ -44,7 +45,7 @@ export function EditorHeader({
 }) {
   const { content, saved, readOnly } = editor;
   const ask = useConfirm();
-  const { split, busy, problem } = useSplit(episode, onEpisodeChanged);
+  const { split, busy, blocked, problem, unconfirmed } = useSplit(episode, reader);
   const { model } = episode;
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -104,16 +105,17 @@ export function EditorHeader({
             variant="quiet"
             className="outlined"
             icon={RefreshCw}
-            disabled={busy || isSplitting(episode) || model.problem !== null}
+            disabled={blocked || isSplitting(episode) || model.problem !== null}
             onClick={() => void resplit()}
           >
             重新拆
           </Button>
         </div>
       </header>
-      {(problem || model.problem) && (
+      {(problem || unconfirmed || model.problem) && (
         <div className="script-header-problem">
           <Problem text={problem} />
+          <UnconfirmedNotice unconfirmed={unconfirmed} busy={busy} />
           {model.problem && (
             <ModelNotice model={model} workId={episode.work.id} scriptEpisodeId={episode.id} />
           )}

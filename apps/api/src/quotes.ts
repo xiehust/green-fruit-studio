@@ -6,7 +6,7 @@ import {
   type LineSpeech,
   type SegmentPreview,
   type Shot,
-  VIDEO_MODE_LABELS,
+  VIDEO_MODES,
   type VideoOffer,
 } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
@@ -28,8 +28,8 @@ export interface VideoQuote {
     shot: Pick<Shot, 'id' | 'number'>;
     /** 用哪个供应商的密钥。模拟的为 null。 */
     providerId: string | null;
-    /** 报价时看到的、还没有结果或没有下载下来的真实任务。 */
-    pendingIds: string[];
+    /** 报价时看过的真实任务，见 readPendingVideos 的 seen。 */
+    seenIds: string[];
   } | null;
 }
 
@@ -56,6 +56,7 @@ export function assembleQuote(
   runtime: ModelRuntime,
   {
     videoModel,
+    modelChoice,
     videoMode,
     shots,
     snapshot,
@@ -77,7 +78,12 @@ export function assembleQuote(
   },
 ): VideoQuote {
   const { label: modelLabel, simulated } = videoModel;
-  const model = { videoModel: videoModelId(videoModel), modelLabel };
+  const usual = modeOf(videoModel, videoMode);
+  const model = {
+    videoModel: videoModelId(videoModel),
+    modelChoice: { ...modelChoice, usualMode: usual.mode },
+    modelLabel,
+  };
   const [shot] = shots;
   if (!approved || !shot) {
     return {
@@ -93,6 +99,9 @@ export function assembleQuote(
         replacements: [],
         estimated: false,
         quote: null,
+        pending: NOTHING_PENDING.summary,
+        simulatedSpeech: false,
+        quietSpeech: false,
         offers: [],
       },
     };
@@ -116,21 +125,22 @@ export function assembleQuote(
     ...speechProblems,
     ...('problem' in access ? [access.problem] : []),
   ];
-  const beeps =
-    !simulated && [...takes.values()].some(({ current }) => current?.simulated && !current.expired);
+  const inUse = [...takes.values()].flatMap(({ current }) =>
+    current && !current.expired ? [current] : [],
+  );
+  const simulatedSpeech = !simulated && inUse.some((take) => take.simulated);
   // 称呼和别名只影响提示词，提示词已经算在里面。只改了别名、提示词没有变时，报价仍然有效。
   const { names, ...content } = snapshot;
-  const usual = modeOf(videoModel, videoMode);
   const offers = [usual, ...videoModel.modes.filter((mode) => mode !== usual)].map((spec) => {
     const cents = spec.cents({ seconds: durationSeconds, images: imageIds.length });
     const { model: name } = videoModel;
     return {
       ...describeMode(spec, runtime),
       cents,
-      // 别的页面刚提交过时，旧报价不能再用，这样才看得到“还有任务没有结果”。
+      // 别的页面又提交过时，旧报价不能再用，不管那一个做完没有。
       fingerprint: fingerprintOf([
         ...[name, simulated, spec.mode, content, input.request, cents],
-        pending.jobIds,
+        pending.seen,
       ]),
     };
   });
@@ -141,50 +151,42 @@ export function assembleQuote(
     unspoken: speechProblems,
     job:
       'providerId' in access && isReady
-        ? { input, shot, providerId: access.providerId, pendingIds: pending.jobIds }
+        ? { input, shot, providerId: access.providerId, seenIds: pending.seen }
         : null,
     preview: {
       ...prepared,
       problems: allProblems,
       links,
       ...model,
-      notes: [...notes, ...prepared.notes, ...(beeps ? [SIMULATED_SPEECH] : []), ...pending.notes],
+      notes: [...notes, ...prepared.notes],
       estimated: snapshot.shots.some((one) => one.lines.some((line) => line.speech === null)),
       quote: isReady ? { mode, cents, fingerprint, simulated } : null,
+      pending: pending.summary,
+      simulatedSpeech,
+      quietSpeech: inUse.some((take) => take.quiet),
       offers: isReady ? offers : [],
     },
   };
 }
 
 interface Pending {
-  jobIds: string[];
-  notes: string[];
+  seen: string[];
+  summary: SegmentPreview['pending'];
 }
-const NOTHING_PENDING: Pending = { jobIds: [], notes: [] };
+const NOTHING_PENDING: Pending = { seen: [], summary: { count: 0, modes: [], paid: 0 } };
 
 /** 同一段里已经花了钱、或者以后可能花钱的真实任务。批量可能要等几天，容易忘记已经交过一次。 */
 async function readPending(db: Kysely<Database>, segmentId: string): Promise<Pending> {
-  const { waiting, paid } = await readPendingVideos(db, segmentId);
-  const modes = [...new Set(waiting.map((row) => VIDEO_MODE_LABELS[row.video_mode ?? 'realtime']))];
+  const { waiting, paid, seen } = await readPendingVideos(db, segmentId);
   return {
-    jobIds: [...waiting, ...paid].map(({ id }) => id),
-    notes: [
-      ...(paid.length > 0
-        ? [
-            `这一段有 ${paid.length} 个视频已经付费，还没有下载下来。请先把它下载好，不用再花钱；现在再生成一个，要另外付一次`,
-          ]
-        : []),
-      ...(waiting.length > 0
-        ? [
-            `这一段还有 ${waiting.length} 个任务没有结果（${modes.join('、')}），提交之后不能取消。再提交一次，每一份都可能扣费`,
-          ]
-        : []),
-    ],
+    seen,
+    summary: {
+      count: waiting.length,
+      modes: VIDEO_MODES.filter((mode) => waiting.some((row) => row.video_mode === mode)),
+      paid: paid.length,
+    },
   };
 }
-
-const SIMULATED_SPEECH =
-  '这一段的配音是模拟的提示音，不是人在说话。现在用真实的视频模型生成要花钱，但对白和口型都不能用';
 
 export interface SpeechQuote extends LineSpeech {
   /** 能生成时才有。 */

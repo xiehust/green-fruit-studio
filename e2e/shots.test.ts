@@ -7,6 +7,7 @@ import {
   createLook,
   createWork,
   loseNextResponse,
+  openReadyShot,
   openStep,
   save,
   signIn,
@@ -257,4 +258,36 @@ test('两个页面改同一个镜头，提示冲突，不会互相覆盖；站�
   await page.getByRole('button', { name: '保存' }).first().click();
   await expect(page.getByRole('alert')).toContainText('动作：另一页写的动作');
   await expect(page.getByLabel('动作')).toHaveValue('这一页写的动作');
+});
+
+test('打开一集时，进展和镜头表一起出现，按钮不会挪走；没有读到进展时照样能编辑', async ({
+  page,
+}) => {
+  await openReadyShot(page, { name: '不挪走' });
+  await page.getByRole('link', { name: '← 第 1 集 · 重逢' }).click();
+  await expect(page.getByRole('region', { name: '这一集的进展' })).toBeVisible();
+  const release = Promise.withResolvers<void>();
+  const asked = Promise.withResolvers<void>();
+  await page.route('**/api/episodes/*/progress', async (route) => {
+    asked.resolve();
+    await release.promise;
+    await route.fallback();
+  });
+  await page.reload();
+  const remove = page.getByRole('button', { name: '删除镜头 1' });
+  // 开始读进展时，场和镜头都已经读到了，留一点时间显示出来。
+  await asked.promise;
+  await page.waitForTimeout(500);
+  await expect(page.getByText('正在读取…').first()).toBeVisible();
+  await expect(remove).toHaveCount(0);
+  release.resolve();
+  await expect(remove).toBeVisible();
+  // 第一次看到按钮时，上面的进展已经在了。
+  expect(await page.getByRole('region', { name: '这一集的进展' }).isVisible()).toBe(true);
+
+  await page.route('**/api/episodes/*/progress', (route) => route.abort());
+  await page.reload();
+  await expect(page.getByRole('alert').first()).toContainText('没有读到最新内容');
+  await remove.click();
+  await answer(page, '删除镜头 1？', '取消');
 });

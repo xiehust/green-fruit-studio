@@ -107,6 +107,8 @@ export interface VideoModel {
   upscale: string | null;
   /** 提交之后还能不能取消。 */
   canCancel: boolean;
+  /** 供应商的控制台：充值、看用量和生成记录。模拟的没有。 */
+  consoleUrl: string | null;
   prepare(segment: SegmentSnapshot): PreparedVideo;
   /** 能用哪些生成方式，第一个是默认的。 */
   modes: readonly [VideoModeSpec, ...VideoModeSpec[]];

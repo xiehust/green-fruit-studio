@@ -2,9 +2,11 @@
 import type { Home } from '@green-fruit/shared';
 import { expect, type Page, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
+import { SAND_AI_KEY, setStep } from './sand-ai.ts';
 import { confirmButton, FISH, heading, source } from './script.ts';
 import { HOME, inStudio } from './studios.ts';
 import {
+  answer,
   choose,
   createWork,
   openFromMenu,
@@ -332,6 +334,83 @@ test('从作品菜单导入时，把文件拖到对话框外面，仍然导入�
   await expect(dialog).toContainText('导入好了');
   await dialog.getByRole('button', { name: '关闭' }).click();
   await expect(workCard(page, '空白的')).toContainText('剧本已导入，还没有拆');
+});
+
+test('真实的任务一直查不到、不再等、付了钱没下载下来：从首页一下就到要点的按钮', async ({
+  page,
+}) => {
+  test.slow();
+  await signInWithPassword(page);
+  const { origin } = new URL(page.url());
+  const added = await page.request.post('/api/providers', {
+    headers: { origin },
+    data: {
+      requestId: crypto.randomUUID(),
+      name: 'Sand.ai',
+      protocol: 'sand_ai',
+      auth: 'bearer',
+      key: SAND_AI_KEY,
+    },
+  });
+  expect(added.ok(), await added.text()).toBe(true);
+  const step = (value: 'broken' | 'finished') => setStep('撑伞等人', value);
+  await step('broken');
+  await openReadyShot(page, { name: '断了信号', action: '撑伞等人' });
+  await choose(videos(page).getByLabel('视频模型'), 'MAGI-2');
+  await answer(page, 'MAGI-2 会真的花钱', '用 MAGI-2');
+  await videos(page)
+    .getByRole('button', { name: /^花 1\.50 元 生成视频/ })
+    .click();
+  const records = region(page, '这个镜头的生成记录');
+  await expect(records.getByRole('article')).toHaveCount(1);
+
+  await openHome(page);
+  const todos = region(page, '要你处理');
+  const mine = todos.getByRole('listitem').filter({ hasText: '断了信号' });
+  await expect(mine).toContainText('镜头 1 的视频一直查不到结果', { timeout: 90_000 });
+  await expect(mine).toContainText('占用 1.50 元');
+  await mine.getByRole('link', { name: /^处理/ }).click();
+  const job = page.getByRole('article', { name: '视频' });
+  await expect(job).toBeFocused();
+  const stop = job.getByRole('button', { name: '按扣费记账，不再等' });
+  await expect(stop).toBeInViewport();
+  await stop.click();
+  await answer(page, '可以回来点“接着查”', '记账，不再等');
+  await expect(job).toContainText('不再等了');
+
+  // 不再等的不算“要你处理”，从“接着上次做”回去。
+  await openHome(page);
+  await expect(mine).toHaveCount(0);
+  const card = region(page, '接着上次做');
+  await expect(card).toContainText('停在镜头 1：上次的视频：一直查不到结果');
+  await expect(card).toContainText('这一集花了 1.50 元');
+  await expect(region(page, '本月花费')).toContainText('1.50 元真实花费');
+  await step('finished');
+  await card.getByRole('link', { name: '继续' }).click();
+  await expect(job).toBeFocused();
+  const resume = job.getByRole('button', { name: '接着查', exact: true });
+  await expect(resume).toBeInViewport();
+  await resume.click();
+  await expect(page.getByRole('button', { name: '选用候选 1' })).toBeVisible(SLOW);
+  // 接回来之后按实际用量重新结算，没有多记一份。
+  await openHome(page);
+  await expect(mine).toContainText('镜头 1 选一个候选');
+  await expect(card).toContainText('这一集花了 1.50 元');
+
+  await openReadyShot(page, { name: '没下载下来' });
+  await choose(videos(page).getByLabel('模拟哪种情况'), '第一次下载不下来，要手动重试');
+  await videos(page)
+    .getByRole('button', { name: /^生成视频，/ })
+    .click();
+  await openHome(page);
+  const paid = todos.getByRole('listitem').filter({ hasText: '没下载下来' });
+  await expect(paid).toContainText('镜头 1 的视频已经生成，没有下载好', SLOW);
+  await paid.getByRole('link', { name: /^处理/ }).click();
+  await expect(job).toBeFocused();
+  const again = job.getByRole('button', { name: '重新下载' });
+  await expect(again).toBeInViewport();
+  await again.click();
+  await expect(page.getByRole('button', { name: '选用候选 1' })).toBeVisible(SLOW);
 });
 
 for (const theme of THEMES) {

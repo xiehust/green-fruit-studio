@@ -13,6 +13,7 @@ const simulated = (model: Omit<VideoModel, 'simulated'>): VideoModel => ({
   label: `模拟 ${model.label}`,
   simulated: true,
   protocol: null,
+  consoleUrl: null,
 });
 
 /** 能选的全部视频模型。模拟和真实的花费分开算。 */
@@ -53,9 +54,17 @@ export interface VideoInput {
   scenario: Scenario;
 }
 
+/** 人上传的录音也是一个配音候选，但没有请模型生成，不花钱。 */
+export const RECORDING_MODEL = { model: 'recording', label: '自己上传', simulated: false };
+
 export interface SpeechInput {
   text: string;
+  /** 自己上传的录音没有音色，为空。 */
   voiceId: string;
+  /** 自己上传的录音。 */
+  uploaded?: true;
+  /** 上传的录音几乎听不到声音，可能没有录上。只用来提醒。 */
+  quiet?: true;
   characterId: string;
   scenario: Scenario;
 }
