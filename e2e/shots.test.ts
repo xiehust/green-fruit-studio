@@ -318,3 +318,22 @@ for (const [what, url] of [
     await expect(page.getByRole('region', { name: '候选', exact: true })).toBeVisible();
   });
 }
+
+test('后来没有读到最新的任务时，提示一直看得到，不挡住保存；重新读到就收起', async ({ page }) => {
+  await openReadyShot(page, { name: '后来没读到', text: '你来了。' });
+  const restore = await breakReads(page, '**/api/shots/*/jobs');
+  const action = page.getByLabel('动作');
+  await action.fill('收起伞');
+  await save(page);
+  const problem = page.getByRole('alert').filter({ hasText: '没有读到最新内容' });
+  await expect(problem).toBeInViewport({ ratio: 1 });
+  // 拉到最下面也还在。
+  await page.getByLabel('开场站位').first().scrollIntoViewIfNeeded();
+  await expect(problem).toBeInViewport({ ratio: 1 });
+  await action.fill('撑开伞');
+  await save(page);
+  await expect(status(page).filter({ hasText: '已保存' })).toBeInViewport({ ratio: 1 });
+  await restore();
+  await problem.getByRole('button', { name: '重新读取' }).click();
+  await expect(problem).toBeHidden();
+});

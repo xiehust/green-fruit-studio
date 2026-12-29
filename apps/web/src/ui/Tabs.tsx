@@ -35,11 +35,14 @@ export function Tabs<T extends string>({
   value,
   onChange,
   tabs,
+  notice,
 }: {
   label: string;
   value: T;
   onChange: (value: T) => void;
   tabs: readonly TabItem<T>[];
+  /** 不管打开哪个标签都要看到的提示，在标签名字下面。 */
+  notice?: ReactNode;
 }) {
   return (
     <Base.Root className="tabbed" value={value} onValueChange={(next) => onChange(next as T)}>
@@ -51,6 +54,7 @@ export function Tabs<T extends string>({
           </Base.Tab>
         ))}
       </Base.List>
+      {notice}
       {tabs.map((tab) => (
         <Base.Panel
           key={tab.value}

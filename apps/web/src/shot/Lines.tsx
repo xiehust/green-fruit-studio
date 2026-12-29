@@ -4,7 +4,16 @@ import {
   LINE_TONE_MAX_LENGTH,
   type Line,
 } from '@green-fruit/shared';
-import { ArrowDown, ArrowUp, Ellipsis, MessageCircle, Mic, Plus, Trash2 } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Ellipsis,
+  MessageCircle,
+  Mic,
+  Plus,
+  RotateCw,
+  Trash2,
+} from 'lucide-react';
 import { ImageThumb } from '../MediaPlayer.tsx';
 import { nextSpeaker } from '../ShotFields.tsx';
 import { markColor } from '../script/marks.ts';
@@ -12,13 +21,14 @@ import { Badge } from '../ui/Badge.tsx';
 import { Button, IconButton } from '../ui/Button.tsx';
 import { TextArea, TextField } from '../ui/Field.tsx';
 import { Menu, MenuItem } from '../ui/Menu.tsx';
+import { Notice } from '../ui/Notice.tsx';
 import { Select } from '../ui/Select.tsx';
 import { useShot } from './ShotProvider.tsx';
 import { LineSpeechView, type Speech, SpeechFooter, useSpeech } from './Speech.tsx';
 
 /** 台词和配音，一句一条，按说话的先后。文字和画面一起保存；配音、录音和选用马上算数。 */
 export function Lines() {
-  const { shot, characters, editor, jobs } = useShot();
+  const { shot, characters, editor, jobs, failure, refresh } = useShot();
   const { form, edit } = editor;
   const { lines } = form;
   const speech = useSpeech();
@@ -62,6 +72,16 @@ export function Lines() {
         <p className="hint">这部作品还没有角色，先建好角色才能写台词。</p>
       )}
       {jobs && shot.lines.length > 0 && <SpeechFooter speech={speech} />}
+      {!jobs && shot.lines.length > 0 && (
+        <Notice tone="error">
+          <p>配音没有读到：{failure}。画面和台词照样能改。</p>
+          <div className="actions">
+            <Button size="small" icon={RotateCw} onClick={() => void refresh()}>
+              重试
+            </Button>
+          </div>
+        </Notice>
+      )}
     </section>
   );
 }
@@ -165,11 +185,10 @@ function LineCard({
       {row ? (
         <LineSpeechView row={row} color={color} all={speech} />
       ) : (
-        <span className="muted">
-          {!jobs && shot.lines.some(({ id }) => id === line.id)
-            ? '配音没有读到'
-            : '保存之后才能配音'}
-        </span>
+        // 没有读到时，下面写了。
+        (jobs || shot.lines.every(({ id }) => id !== line.id)) && (
+          <span className="muted">保存之后才能配音</span>
+        )
       )}
     </fieldset>
   );

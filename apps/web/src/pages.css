@@ -1422,12 +1422,16 @@ details.inspector-section {
 }
 
 /* 没读到最新内容：一直看得到，不跟着滚走。 */
-.tabbed + .inspector-problem {
+.tabs + .inspector-problem {
   position: sticky;
-  bottom: 0;
-  z-index: 3;
+  top: 50px;
+  z-index: 2;
   background: var(--bg-panel);
-  border-top: 1px solid var(--line-strong);
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.inspector:has(.tabs + .inspector-problem) {
+  scroll-padding-top: 120px;
 }
 
 details.inspector-section[open] > summary {

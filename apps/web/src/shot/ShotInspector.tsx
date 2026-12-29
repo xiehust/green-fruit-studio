@@ -72,13 +72,22 @@ export function ShotTabs() {
       <p className="visually-hidden" aria-live="polite">
         {finished}
       </p>
-      <Tabs label="镜头的内容和生成" value={tab} onChange={openTab} tabs={tabs} />
-      {/* 一直没有读到的，在要用它的标签里写明。 */}
-      {stale && (tab === 'content' || (jobs && preview)) && (
-        <div className="inspector-problem">
-          <RefreshProblem problem={stale} refresh={refresh} />
-        </div>
-      )}
+      <Tabs
+        label="镜头的内容和生成"
+        value={tab}
+        onChange={openTab}
+        tabs={tabs}
+        notice={
+          // 从来没有读到的，在要用它的地方写明。
+          stale &&
+          jobs &&
+          preview && (
+            <div className="inspector-problem">
+              <RefreshProblem problem={stale} refresh={refresh} />
+            </div>
+          )
+        }
+      />
     </>
   );
 }
