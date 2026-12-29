@@ -12,6 +12,7 @@ import {
   signIn,
   uploadImage,
   uploadLookImages,
+  workCard,
 } from './support.ts';
 
 /** 作品里有一个地点，建好一集和一场，停在这一集的页面。 */
@@ -78,7 +79,7 @@ test('从定稿到镜头：写画面和台词，说明还缺配音，看到拼�
 
   const shotPage = page.url();
   await page.goto(shotPage.replace(/shots.*/, 'works'));
-  await page.getByRole('link', { name: '镜头流程' }).click();
+  await workCard(page, '镜头流程').getByRole('link').click();
   await openStep(page, '设定');
   await page.getByRole('link', { name: '旧站台' }).click();
   await uploadImage(page, '上传全景');
