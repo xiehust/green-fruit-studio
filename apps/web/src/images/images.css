@@ -1,101 +1,259 @@
 /* 出图：候选、提示词和报价。 */
 
-.image-panel {
-  scroll-margin-top: 16px;
-}
-
-.image-candidates {
+.image-desk {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: 14px;
+  grid-template-columns: auto minmax(260px, 1fr);
+  gap: 16px 20px;
   align-items: start;
-  padding: 0;
-  margin: 0;
-  list-style: none;
 }
 
-.image-candidate {
+.image-rest {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 14px;
+  min-width: 0;
+}
+
+/* 左边的图位：小一些，点开看原图。大图在下面。 */
+
+.image-desk .references {
+  gap: 10px;
+  width: min-content;
+}
+
+.image-desk .images,
+.image-desk .images.location {
+  grid-template-columns: repeat(3, 112px);
+  gap: 10px;
+}
+
+.image-desk .images.location {
+  grid-template-columns: repeat(2, 173px);
+}
+
+.image-desk .images figure {
+  gap: 5px;
+}
+
+.image-desk .images .actions .button {
+  padding-inline: 7px;
+}
+
+.image-desk .picture-frame {
+  height: 158px;
+  aspect-ratio: auto;
+}
+
+.upload-rules {
+  color: var(--text-3);
+  font-size: var(--size-small);
+}
+
+/* 右边：出图的一条。 */
+
+.image-bar {
   display: grid;
   gap: 10px;
-  min-width: 0;
-  padding: 10px 10px 12px;
+  padding: 14px 16px;
   background: var(--bg-card);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-card);
 }
 
-.image-candidate.selected {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent);
-}
-
-.candidate-picture {
-  display: block;
-  overflow: hidden;
-  border-radius: var(--radius-small);
-}
-
-.candidate-picture img {
-  display: block;
-  width: 100%;
-  height: auto;
-}
-
-.candidate-line {
+.image-bar header {
   display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  align-items: baseline;
+}
+
+.image-bar h2 {
+  font-size: var(--size-title);
+}
+
+.image-count,
+.image-manual {
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
 }
 
-.image-candidate .pairs dd {
-  overflow-wrap: anywhere;
+.sheet-choice {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
 }
 
-.image-waiting {
+.sheet-choice > div {
   display: grid;
-  gap: 10px;
-  align-content: center;
-  justify-items: center;
-  aspect-ratio: 3 / 2;
-  padding: 0 24px;
-  color: var(--run);
-  background: var(--run-soft);
+  gap: 6px;
+  justify-items: start;
+}
+
+.sheet-choice .muted {
+  display: block;
+  font-size: var(--size-small);
+}
+
+.sheet-choice > img,
+.sheet-picker img {
+  width: 100%;
+  height: auto;
   border-radius: var(--radius-small);
-}
-
-.image-form {
-  display: grid;
-  gap: 22px;
-}
-
-.image-form h3,
-.recolor h3 {
-  font-size: var(--size-title);
-}
-
-.image-writer {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 8px 12px;
-  align-items: end;
-}
-
-.image-writer .hint {
-  grid-column: 1 / -1;
 }
 
 .sheet-picker {
   display: grid;
-  grid-template-columns: minmax(200px, 320px) minmax(0, 1fr);
-  gap: 18px;
+  gap: 12px;
+  justify-items: start;
+  width: 320px;
+}
+
+/* 出好的图：一张大的，右边一列小的。 */
+
+.image-results {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 132px;
+  gap: 10px 12px;
   align-items: start;
 }
 
-.sheet-picker img {
-  width: 100%;
-  height: auto;
+.image-viewer {
+  overflow: hidden;
+  background: var(--bg-card);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-card);
+}
+
+.image-viewer a,
+.image-viewer img {
+  display: block;
+}
+
+.image-viewer img {
+  width: 100%;
+  height: auto;
+  max-height: 56vh;
+  object-fit: contain;
+}
+
+.image-waiting {
+  display: grid;
+  gap: 6px;
+  align-content: center;
+  justify-items: center;
+  min-height: 300px;
+  padding: 0 24px;
+  color: var(--run);
+}
+
+.image-thumbs {
+  display: grid;
+  gap: 8px;
+  max-height: 56vh;
+  padding: 2px;
+  margin: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.image-thumb {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 4px;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--size-small);
+  text-align: left;
+  cursor: pointer;
+  background: var(--bg-card);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-small);
+}
+
+.image-thumb[aria-pressed="true"] {
+  color: var(--text);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.image-thumb img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 3px;
+}
+
+.image-thumb.running {
+  justify-items: center;
+  padding: 10px 8px;
+  color: var(--run);
+  cursor: default;
+  background: var(--run-soft);
+}
+
+.image-thumb-label {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.image-thumb-label svg {
+  color: var(--ok);
+}
+
+.image-tools {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 10px;
+}
+
+.image-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.image-revise {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.image-revise .warning-text {
+  grid-column: 1 / -1;
+}
+
+.image-tools .pairs dd {
+  overflow-wrap: anywhere;
+}
+
+.image-prompt {
+  padding: 12px 16px;
+  background: var(--bg-card);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+}
+
+.image-prompt summary .muted {
+  margin-left: 10px;
+}
+
+.image-prompt > .stack {
+  margin-top: 12px;
+}
+
+.image-prompt-note {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: center;
+  justify-content: space-between;
 }
 
 .recolor {

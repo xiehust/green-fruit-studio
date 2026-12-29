@@ -1,0 +1,191 @@
+import {
+  IMAGE_SCENARIOS,
+  IMAGE_TARGET_LABELS,
+  type ImageGeneration,
+  type ImageTarget,
+  type ManualPrompt,
+  type Reference,
+  type Scenario,
+  type SheetChoice,
+  spentCents,
+  TARGETS_OF,
+} from '@green-fruit/shared';
+import { Sparkles, Wallet } from 'lucide-react';
+import { Link } from 'react-router';
+import { BudgetMissing } from '../BudgetSummary.tsx';
+import { imageModelSettingsPath } from '../links.ts';
+import { formatPrice, formatYuan } from '../money.ts';
+import { ScenarioSelect } from '../ScenarioSelect.tsx';
+import { useSession } from '../session.tsx';
+import { Button } from '../ui/Button.tsx';
+import { Segmented } from '../ui/Field.tsx';
+import { Notice } from '../ui/Notice.tsx';
+import { SheetPicker } from './SheetPicker.tsx';
+import { countsOf, unitOf } from './words.ts';
+
+/** 这样出图要花多少，为什么现在不能。 */
+export interface Plan {
+  /** 要先把描述整理成英文。 */
+  isToWrite: boolean;
+  imageCents: number;
+  writingCents: number;
+  cents: number;
+  obstacle: string | null;
+  disabled: boolean;
+}
+
+/** 出图的一条：照着什么画、几张、一共多少钱，一个按钮。其余的都自动做好。 */
+export function GenerateBar({
+  reference,
+  state: { model, writer, targets, budget },
+  plan,
+  target,
+  count,
+  scenario,
+  manual,
+  sheet,
+  isPicked,
+  isFirst,
+  onTarget,
+  onCount,
+  onScenario,
+  onPick,
+  onAutomatic,
+  onGenerate,
+}: {
+  reference: Reference;
+  state: ImageGeneration;
+  plan: Plan;
+  target: ImageTarget;
+  count: string;
+  scenario: Scenario;
+  manual: (ManualPrompt & { outdated?: boolean }) | null;
+  sheet: SheetChoice;
+  isPicked: boolean;
+  /** 还没有出过。 */
+  isFirst: boolean;
+  onTarget: (target: ImageTarget) => void;
+  onCount: (count: string) => void;
+  onScenario: (scenario: Scenario) => void;
+  onPick: (sheet: SheetChoice | null) => void;
+  /** 不用自己改过的英文了。 */
+  onAutomatic: () => void;
+  onGenerate: () => void;
+}) {
+  const isReal = !model.simulated;
+  const unit = unitOf(target);
+  const kinds = TARGETS_OF[reference.kind];
+  const basis = targets.find((one) => one.target === target)?.basis;
+  const { limitCents, spending } = budget;
+  const left = Math.max(
+    0,
+    (limitCents ?? 0) - spentCents(isReal ? spending.real : spending.simulated),
+  );
+  return (
+    <section className="image-bar" aria-label="出图">
+      <header>
+        <h2>
+          {target === 'sheet'
+            ? isFirst
+              ? '生成三张图'
+              : '再出几套'
+            : `${isFirst ? '生成' : '再出几张'}${IMAGE_TARGET_LABELS[target]}`}
+        </h2>
+        {target === 'sheet' && <span className="muted">三张一起画，是同一个人</span>}
+      </header>
+      {kinds.length > 1 && (
+        <Segmented
+          label="画什么"
+          hideLabel
+          value={target}
+          options={kinds.map((value) => ({ value, label: IMAGE_TARGET_LABELS[value] }))}
+          onChange={onTarget}
+        />
+      )}
+      {target === 'sheet' ? (
+        <SheetPicker sheet={sheet} isPicked={isPicked} onPick={onPick} />
+      ) : (
+        basis && <p className="muted">{basis}画，全剧的画风才一致。</p>
+      )}
+      <div className="image-count">
+        <Segmented
+          label={`一次出几${unit}`}
+          hideLabel
+          value={count}
+          options={countsOf(target)}
+          onChange={onCount}
+        />
+        {!isReal && (
+          <ScenarioSelect options={IMAGE_SCENARIOS} value={scenario} onChange={onScenario} />
+        )}
+      </div>
+      {manual && (
+        <p className="image-manual">
+          用的是你改过的英文提示词{manual.outdated && '，描述后来改过，它没有跟着变'}。
+          <Button size="small" variant="quiet" onClick={onAutomatic}>
+            改回自动的
+          </Button>
+        </p>
+      )}
+      <Button
+        size="large"
+        icon={isReal ? Wallet : Sparkles}
+        variant={isReal ? 'paid' : 'primary'}
+        disabled={plan.disabled}
+        aria-describedby="image-price"
+        onClick={onGenerate}
+      >
+        {isReal
+          ? `花 ${formatYuan(plan.cents)} 出 ${count} ${unit}`
+          : `出 ${count} ${unit}，预计 ${formatPrice(plan.cents, true)}`}
+      </Button>
+      {limitCents === null ? (
+        <BudgetMissing workId={reference.work.id} />
+      ) : (
+        plan.obstacle && (
+          <p className="warning-text" role="status">
+            {plan.obstacle}。
+            {plan.isToWrite && !writer && (
+              <>
+                可以打开下面的“提示词”自己写，
+                <SettingsLink reference={reference}>或者去选一个</SettingsLink>
+              </>
+            )}
+          </p>
+        )
+      )}
+      <p id="image-price" className="hint">
+        {isReal ? (
+          <>
+            {plan.isToWrite &&
+              (writer?.cents == null
+                ? '先把描述整理成英文，它没有填单价，花费另算；'
+                : `先把描述整理成英文，约 ${formatYuan(plan.writingCents)}；`)}
+            出图 {formatYuan(plan.imageCents)}。是真实花费，还能用 {formatYuan(left)}
+            。排队时能取消，发出去之后不能。
+          </>
+        ) : (
+          <>
+            现在是模拟的，图只用来走通流程，不看描述。
+            <SettingsLink reference={reference}>去选真实的图片模型</SettingsLink>
+          </>
+        )}
+      </p>
+      {model.notice &&
+        (model.notice.urgent ? (
+          <Notice tone="warning">
+            <p>{model.notice.text}。</p>
+          </Notice>
+        ) : (
+          <p className="hint">{model.notice.text}。</p>
+        ))}
+    </section>
+  );
+}
+
+/** 只有管理员能设置，别人看不到链接。 */
+export function SettingsLink({ reference, children }: { reference: Reference; children: string }) {
+  const { user } = useSession();
+  if (user.role !== 'admin') return null;
+  return <Link to={imageModelSettingsPath(reference)}>{children}</Link>;
+}

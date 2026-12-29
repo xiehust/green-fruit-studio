@@ -16,7 +16,7 @@ import { Segmented, TextField } from '../ui/Field.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { Select } from '../ui/Select.tsx';
 import { useSubmission } from '../useSubmission.ts';
-import { COUNTS } from './ImageForm.tsx';
+import { countsOf, unitOf } from './words.ts';
 
 /** 选“自己写英文”。 */
 const OTHER = '另外';
@@ -67,7 +67,7 @@ export function RecolorForm({
       color: color.trim(),
     };
     const price = formatPrice(cents, model.simulated);
-    await submit(body, `换颜色 ${count} 张，${price}`);
+    await submit(body, `换颜色 ${count} ${unitOf(candidate.target)}，${price}`);
   }
 
   return (
@@ -82,7 +82,12 @@ export function RecolorForm({
       <div className="recolor-fields">
         <WordPicker label="给什么换" words={RECOLOR_THINGS} value={thing} onChange={setThing} />
         <WordPicker label="换成什么颜色" words={RECOLOR_COLORS} value={color} onChange={setColor} />
-        <Segmented label="一次出几张" value={count} options={COUNTS} onChange={setCount} />
+        <Segmented
+          label={`一次出几${unitOf(candidate.target)}`}
+          value={count}
+          options={countsOf(candidate.target)}
+          onChange={setCount}
+        />
       </div>
       <Problem text={problem} />
       <UnconfirmedNotice unconfirmed={unconfirmed} busy={busy} />

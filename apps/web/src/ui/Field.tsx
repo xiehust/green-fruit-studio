@@ -12,14 +12,25 @@ interface FieldProps {
 type ControlProps<T extends 'input' | 'textarea'> = FieldProps & {
   value: string;
   onChange: (value: string) => void;
+  /** 一看就知道是什么时，名字只给读屏软件。 */
+  hideLabel?: boolean;
 } & Omit<ComponentProps<T>, 'value' | 'onChange' | 'id'>;
 
 /** 一行文字。 */
-export function TextField({ label, hint, onChange, className, ...props }: ControlProps<'input'>) {
+export function TextField({
+  label,
+  hint,
+  onChange,
+  className,
+  hideLabel = false,
+  ...props
+}: ControlProps<'input'>) {
   const id = useId();
   return (
     <div className={classes('field', className)}>
-      <label htmlFor={id}>{label}</label>
+      <label htmlFor={id} className={hideLabel ? 'visually-hidden' : undefined}>
+        {label}
+      </label>
       <input
         {...props}
         id={id}
@@ -38,13 +49,16 @@ export function TextArea({
   hint,
   onChange,
   className,
+  hideLabel = false,
   rows = 2,
   ...props
 }: ControlProps<'textarea'>) {
   const id = useId();
   return (
     <div className={classes('field', className)}>
-      <label htmlFor={id}>{label}</label>
+      <label htmlFor={id} className={hideLabel ? 'visually-hidden' : undefined}>
+        {label}
+      </label>
       <textarea
         {...props}
         id={id}

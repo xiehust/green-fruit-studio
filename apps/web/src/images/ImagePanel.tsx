@@ -3,48 +3,57 @@ import {
   IMAGE_TARGET_LABELS,
   type ImageCandidate,
   type ImageGeneration,
+  type ImageSubmission,
   type ImageTarget,
   type Job,
+  type ManualPrompt,
   needsPerson,
+  needsWriting,
   type Reference,
+  type Scenario,
+  type SheetChoice,
   TARGETS_OF,
 } from '@green-fruit/shared';
 import { RotateCw } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { useRealModelConfirm } from '../generate/useRealModelConfirm.ts';
 import { JobCard } from '../JobCard.tsx';
 import { LoadedView } from '../LoadedView.tsx';
+import { formatPrice, formatYuan } from '../money.ts';
+import { Problem } from '../Problems.tsx';
+import { UnconfirmedNotice } from '../UnconfirmedNotice.tsx';
 import { Button } from '../ui/Button.tsx';
-import { Segmented } from '../ui/Field.tsx';
 import { Notice } from '../ui/Notice.tsx';
-import { Panel } from '../ui/Panel.tsx';
+import { useUnsaved } from '../unsaved.tsx';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { usePolling } from '../usePolling.ts';
-import { Candidates } from './Candidates.tsx';
-import { ImageForm } from './ImageForm.tsx';
-import { RecolorForm } from './RecolorForm.tsx';
-
-export const IMAGE_PANEL_ID = 'images';
+import { useSubmission } from '../useSubmission.ts';
+import { GenerateBar } from './GenerateBar.tsx';
+import { PromptSection } from './PromptSection.tsx';
+import { Results } from './Results.tsx';
+import { unitOf } from './words.ts';
 
 interface Props {
   reference: Reference;
   url: string;
-  /** 描述有没保存的修改，整理提示词用的会是旧内容。 */
+  /** 描述有没保存的修改，出图用的会是旧内容。 */
   unsaved: boolean;
-  /** 从哪个图位过来的，要画哪一种。每点一次都是新的一份。 */
-  wanted: { target: ImageTarget } | null;
   /** 图位变了之后重新读取。 */
   onChanged: () => Promise<void>;
 }
 
-/** 给造型或地点出图：看候选，放进图位，写提示词，再出几张。 */
-export function ImagePanel(props: Props) {
+/** 造型页和地点页的主要内容：左边是图位（children），右边出图，下面是出好的图，提示词收在最后。 */
+export function ImagePanel({ children, ...props }: Props & { children: ReactNode }) {
   const url = `${props.url}/image-generation`;
   const { state, reload } = useLoad<ImageGeneration>(url);
   return (
-    <LoadedView state={state} reload={reload}>
-      {(loaded) => <Loaded {...props} loaded={loaded} stateUrl={url} />}
-    </LoadedView>
+    <div className="image-desk">
+      {children}
+      <LoadedView state={state} reload={reload}>
+        {(loaded) => <Loaded {...props} loaded={loaded} stateUrl={url} />}
+      </LoadedView>
+    </div>
   );
 }
 
@@ -52,13 +61,12 @@ function Loaded({
   reference,
   url,
   unsaved,
-  wanted,
   onChanged,
   loaded,
   stateUrl,
 }: Props & { loaded: ImageGeneration; stateUrl: string }) {
   const { latest, refresh, read, problem: stale } = useLatest(loaded, stateUrl);
-  const { jobs } = latest;
+  const { jobs, model, writer, draft, budget } = latest;
   // 保存了描述，或者换过图位里的图，报价和照着哪张图画都会变。
   const revision = [reference.version, reference.characterAppearance, reference.status]
     .concat(reference.images.map(({ id }) => id))
@@ -69,124 +77,229 @@ function Loaded({
   }, [refresh, revision]);
   usePolling(activityOf(jobs), refresh);
 
-  const targets = TARGETS_OF[reference.kind];
-  const [target, setTarget] = useState<ImageTarget>(targets[0] ?? 'sheet');
-  useEffect(() => {
-    if (!wanted) return;
-    setTarget(wanted.target);
-    const panel = document.getElementById(IMAGE_PANEL_ID);
-    panel?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    panel?.focus({ preventScroll: true });
-  }, [wanted]);
-  /** 正在给哪一张换颜色。 */
-  const [recoloring, setRecoloring] = useState<ImageCandidate | null>(null);
+  const [target, setTarget] = useState<ImageTarget>(TARGETS_OF[reference.kind][0] ?? 'sheet');
+  const [count, setCount] = useState('2');
+  const [scenario, setScenario] = useState<Scenario>('success');
+  const quote = latest.targets.find((one) => one.target === target);
 
-  const images = jobs.filter((job) => job.kind === 'image');
+  // undefined 表示没有动过，用服务器上最近一次用的；null 表示改回自动的。
+  const [edited, setEdited] = useState<ManualPrompt | null>();
+  const [picked, setPicked] = useState<SheetChoice | null>();
+  const [note, setNote] = useState('');
+  /** 正在看哪一张。没有选时看最新的。 */
+  const [selected, setSelected] = useState<string | null>(null);
+  const manual = edited === undefined ? draft.manual : edited;
+  const sheetPick = picked === undefined ? draft.picked : picked;
+  const sheet = sheetPick ?? draft.sheet;
+  useUnsaved(Boolean(edited) || note !== '');
+
+  const confirmReal = useRealModelConfirm(reference.work.id, budget.limitCents);
+  /** 刚提交的是照着某一张改，还是上面的按钮。没收到回答、再试的也是同一份。 */
+  const isRevision = useRef(false);
+  const images = useSubmission(`${url}/generated-images`, jobs, read, () => {
+    setSelected(null);
+    if (isRevision.current) return setNote('');
+    setEdited(undefined);
+    setPicked(undefined);
+  });
+  const prompts = useSubmission(`${url}/image-prompts`, jobs, read);
+  const blocked = stale !== '' || images.blocked || prompts.blocked;
+  const busy = images.busy || prompts.busy;
+  const isWriting = jobs.some((job) => job.kind === 'image_prompt' && activityOf([job]) !== null);
+
+  const isReal = !model.simulated;
+  const unit = unitOf(target);
+  /** 这样出图要花多少，要不要先整理英文，为什么现在不能。 */
+  function plan(revising: boolean) {
+    const isToWrite = needsWriting({
+      simulated: model.simulated,
+      manual: manual !== null,
+      revising,
+      current: draft.auto?.current ?? false,
+    });
+    const imageCents = (quote?.cents ?? 0) * Number(count);
+    const writingCents = isToWrite ? (writer?.cents ?? 0) : 0;
+    const obstacle =
+      latest.sourceProblem ??
+      quote?.problem ??
+      (isToWrite && writer?.problem ? `${writer.problem}` : null) ??
+      (isToWrite && !writer
+        ? revising
+          ? '还没有选语言模型，不能按中文的要求改'
+          : '还没有选语言模型，不能自动整理成英文'
+        : null) ??
+      (manual === null && unsaved && !revising ? '描述有没保存的修改，请先在右边保存' : null) ??
+      (isWriting ? '正在整理提示词，等它写好' : null);
+    return {
+      ...{ isToWrite, imageCents, writingCents, obstacle },
+      cents: imageCents + writingCents,
+      disabled: obstacle !== null || blocked || busy || budget.limitCents === null,
+    };
+  }
+  const main = plan(false);
+  const revising = plan(true);
+
+  async function generate(revise: ImageSubmission['revise']) {
+    if (!quote) return;
+    const { cents, isToWrite, writingCents } = revise ? revising : main;
+    const agree = await confirmReal(model, {
+      risks: isToWrite
+        ? writer?.cents == null
+          ? '整理提示词的语言模型没有填单价，它的花费另算。'
+          : `其中整理提示词约 ${formatYuan(writingCents)}，用 ${writer.label}。`
+        : '',
+      confirm: `花 ${formatYuan(cents)} 出图`,
+    });
+    if (!agree) return;
+    agree.remember();
+    const body: Omit<ImageSubmission, 'requestId'> = {
+      ...{ fingerprint: quote.fingerprint, target, revise, count: Number(count) },
+      manual:
+        revise || !manual
+          ? null
+          : { description: manual.description, layout: manual.layout, avoid: manual.avoid },
+      sheet: target === 'sheet' ? sheetPick : null,
+      ...(isReal ? {} : { scenario }),
+    };
+    const what = `${IMAGE_TARGET_LABELS[target]} ${count} ${unit}，${formatPrice(cents, !isReal)}`;
+    isRevision.current = revise !== null;
+    await images.submit(body, what);
+  }
+  async function writeOnly() {
+    if (!writer) return;
+    const { fingerprint, cents } = writer;
+    const price = cents === null ? '没有填单价，只记用量' : `约 ${formatYuan(cents)}`;
+    await prompts.submit({ fingerprint }, `整理提示词，${price}`);
+  }
+
   const shown = latest.candidates.filter((candidate) => candidate.target === target);
-  const running = images.filter((job) => activityOf([job]) !== null && job.imageTarget === target);
+  const viewed: ImageCandidate | undefined =
+    shown.find(({ jobId }) => jobId === selected) ?? shown[0];
+  const running = jobs.filter(
+    (job) => job.kind === 'image' && job.imageTarget === target && activityOf([job]) !== null,
+  );
   const attention = jobs.filter(needsPerson);
-  const failed = lastFailures(images);
+
   return (
-    <Panel
-      id={IMAGE_PANEL_ID}
-      tabIndex={-1}
-      aria-label="出图"
-      title="出图"
-      note={
-        reference.kind === 'look'
-          ? '正面、侧面和脸部特写一次画在一张上，所以是同一个人。出好的都留着'
-          : '出好的都留着，随时可以换'
-      }
-      className="image-panel"
-    >
-      {targets.length > 1 && (
-        <Segmented
-          label="画什么"
-          hideLabel
-          value={target}
-          options={targets.map((value) => ({ value, label: IMAGE_TARGET_LABELS[value] }))}
-          onChange={(value) => {
-            setTarget(value);
-            setRecoloring(null);
+    <>
+      <GenerateBar
+        reference={reference}
+        state={latest}
+        plan={main}
+        {...{ target, count, scenario, manual, sheet }}
+        isPicked={sheetPick !== null}
+        isFirst={shown.length === 0}
+        onTarget={(value) => {
+          setTarget(value);
+          setSelected(null);
+        }}
+        onCount={setCount}
+        onScenario={setScenario}
+        onPick={setPicked}
+        onAutomatic={() => setEdited(null)}
+        onGenerate={() => void generate(null)}
+      />
+      <div className="image-rest">
+        <Problem text={images.problem || prompts.problem} />
+        <UnconfirmedNotice unconfirmed={images.unconfirmed} busy={busy} />
+        <UnconfirmedNotice unconfirmed={prompts.unconfirmed} busy={busy} />
+        {stale !== '' && (
+          <Notice tone="warning">
+            <p>没有读到最新的情况，先不能提交，免得不知不觉再花一次。</p>
+            <div className="actions">
+              <Button size="small" icon={RotateCw} onClick={() => void read()}>
+                重新读取
+              </Button>
+            </div>
+          </Notice>
+        )}
+        <LastFailure jobs={jobs} />
+        {attention.length > 0 && (
+          <div className="stack">
+            {attention.map((job) => (
+              <JobCard
+                key={job.id}
+                job={job}
+                workerRunning={latest.workerRunning}
+                showResult={false}
+                onChanged={refresh}
+              />
+            ))}
+          </div>
+        )}
+        <Results
+          {...{ reference, url, target, count, note, read, stale, running }}
+          state={latest}
+          candidates={shown}
+          viewed={viewed}
+          onView={setSelected}
+          revising={revising}
+          onNote={setNote}
+          onRevise={(jobId) => void generate({ jobId, note: note.trim() })}
+          onChanged={async () => {
+            await Promise.all([onChanged(), refresh()]);
           }}
         />
-      )}
-      <Candidates
-        candidates={shown}
-        running={running}
-        target={target}
-        reference={reference}
-        url={url}
-        all={latest.candidates}
-        canRecolor={latest.recolor !== null}
-        recoloring={recoloring?.jobId ?? null}
-        onRecolor={setRecoloring}
-        onChanged={async () => {
-          await Promise.all([onChanged(), refresh()]);
-        }}
-      />
-      {recoloring && latest.recolor && (
-        <RecolorForm
-          key={recoloring.jobId}
-          candidate={recoloring}
+        <PromptSection
+          // 没有语言模型时要自己写，所以直接打开。
+          key={String(isReal && writer === null)}
+          open={isReal && writer === null}
+          reference={reference}
           state={latest}
-          url={url}
-          workId={reference.work.id}
-          stale={stale}
-          read={read}
-          onDone={() => setRecoloring(null)}
+          layout={quote?.layouts[sheet.figure] ?? ''}
+          manual={manual}
+          readOnly={isWriting}
+          canWrite={
+            !blocked &&
+            !busy &&
+            !isWriting &&
+            !unsaved &&
+            !writer?.problem &&
+            latest.sourceProblem === null &&
+            budget.limitCents !== null
+          }
+          onEdit={setEdited}
+          onWrite={() => void writeOnly()}
         />
-      )}
-      {attention.length > 0 && (
-        <div className="stack">
-          {attention.map((job) => (
-            <JobCard
-              key={job.id}
-              job={job}
-              workerRunning={latest.workerRunning}
-              showResult={false}
-              onChanged={refresh}
-            />
-          ))}
-        </div>
-      )}
-      {failed.length > 0 && (
-        <Notice tone="error" label="没有出成的">
-          {[...new Set(failed.map(({ problem }) => problem))].map((problem) => (
-            <p key={problem}>{problem}。</p>
-          ))}
-          <p>
-            {failed.some(({ costState }) => costState === 'settled')
-              ? '供应商没有写明这种情况收不收费，先按扣费记账，实际以账单为准。'
-              : '没有扣费。'}
-          </p>
-        </Notice>
-      )}
-      {stale !== '' && (
-        <Notice tone="warning">
-          <p>没有读到最新的情况，先不能提交，免得不知不觉再花一次。</p>
-          <div className="actions">
-            <Button size="small" icon={RotateCw} onClick={() => void read()}>
-              重新读取
-            </Button>
-          </div>
-        </Notice>
-      )}
-      <ImageForm
-        state={latest}
-        reference={reference}
-        target={target}
-        url={url}
-        unsaved={unsaved}
-        stale={stale}
-        read={read}
-      />
-    </Panel>
+      </div>
+    </>
   );
 }
 
-/** 最近一次提交里没有出成的。之后又提交过，就不再提。 */
-function lastFailures(images: readonly Job[]): Job[] {
-  const [last] = images;
-  return images.filter((job) => job.requestId === last?.requestId && job.status === 'failed');
+/** 最近一次提交没有做成的。之后又提交过，就不再提。 */
+function LastFailure({ jobs }: { jobs: readonly Job[] }) {
+  const last = jobs.filter(
+    ({ requestId, status }) => requestId === jobs[0]?.requestId && status === 'failed',
+  );
+  const prompt = last.find((job) => job.kind === 'image_prompt');
+  const images = last.filter((job) => job.kind === 'image');
+  if (prompt) {
+    return (
+      <Notice tone="error" label="没有整理好">
+        <p>
+          <strong>没有把描述整理成英文{images.length > 0 && '，所以没有出图'}。</strong>
+          {prompt.problem}。
+        </p>
+        <p>
+          {images.length > 0 && '出图没有花钱。'}
+          {prompt.costState === 'released'
+            ? '整理也没有花钱。'
+            : `整理记下花费 ${formatYuan(prompt.costCents)}。`}
+        </p>
+      </Notice>
+    );
+  }
+  if (images.length === 0) return null;
+  return (
+    <Notice tone="error" label="没有出成的">
+      {[...new Set(images.map(({ problem }) => problem))].map((problem) => (
+        <p key={problem}>{problem}。</p>
+      ))}
+      <p>
+        {images.some(({ costState }) => costState === 'settled')
+          ? '供应商没有写明这种情况收不收费，先按扣费记账，实际以账单为准。'
+          : '没有扣费。'}
+      </p>
+    </Notice>
+  );
 }
