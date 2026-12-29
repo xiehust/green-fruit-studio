@@ -127,7 +127,7 @@ export function connectionOf(
   }
   const { protocol, auth, base_url } = provider;
   if (isVideoProtocol(protocol)) {
-    throw new TextModelError('rejected', `供应商“${provider.name}”是视频供应商，没有文字模型`);
+    throw new TextModelError('rejected', `供应商“${provider.name}”是视频供应商，没有语言模型`);
   }
   return { ...common, protocol, auth, baseUrl: base_url ?? '' };
 }

@@ -46,7 +46,8 @@ async function revertHome(db: Kysely<never>) {
   ]) {
     await sql`alter table ${sql.table(table)} drop column updated_at`.execute(db);
   }
-  await sql`delete from kysely_migration where name >= '0010_home'`.execute(db);
+  await sql`delete from kysely_migration
+    where name in ('0010_home', '0011_segments_and_held_jobs')`.execute(db);
 }
 
 test('已有作品的旧数据库升级之后，首页和进度和升级之前一样', async () => {

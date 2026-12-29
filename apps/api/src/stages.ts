@@ -35,17 +35,50 @@ export async function readStages(
   return new Map([...made, ...stages]);
 }
 
-/**
- * 已经有候选的各段做到了哪一步：选用了的看它有没有过期；还没有选用的，有没过期的就是等着选。
- * 还没有候选的不返回。
- *
- * 只比较用得着的候选：先看选用的那个，没有选用就看最新的，它过期了才看其余的。哈希和现在的一样，
- * 就一定没有过期，也不用比较。
- */
+/** 已经有候选的各段做到了哪一步。还没有候选的不返回。 */
 export async function readMadeStages(
   db: Kysely<Database>,
   contents: ReadonlyMap<string, SegmentContent>,
 ): Promise<Map<string, SegmentStage>> {
+  const picked = await pickCandidates(db, contents);
+  return new Map(
+    [...picked].map(([id, { isSelected, expired, changes, first, count }]) => [
+      id,
+      {
+        stage: expired ? 'expired' : isSelected ? 'selected' : 'to_select',
+        reasons: changes,
+        videoId: first.mediaId,
+        candidates: count,
+        hasSelection: isSelected,
+      },
+    ]),
+  );
+}
+
+interface PickedCandidate {
+  /** 现在该看哪一个：选用的；没有选用时是最新的、没有过期的；都过期了就是最新的。 */
+  jobId: string;
+  mediaId: string;
+  isSelected: boolean;
+  expired: boolean;
+  /** 过期的话，哪里改了。 */
+  changes: string[];
+  /** 选用的，没有选用时是最新的，不管有没有过期。 */
+  first: { jobId: string; mediaId: string };
+  /** 一共有几个候选。 */
+  count: number;
+}
+
+/**
+ * 每段现在该看哪一个候选，以及它有没有过期。还没有候选的不返回。
+ *
+ * 只比较用得着的候选：先看选用的那个，没有选用就看最新的，它过期了才看其余的。哈希和现在的一样，
+ * 就一定没有过期，也不用比较。
+ */
+export async function pickCandidates(
+  db: Kysely<Database>,
+  contents: ReadonlyMap<string, SegmentContent>,
+): Promise<Map<string, PickedCandidate>> {
   const listed = [...(await listCandidates(db, [...contents.keys()]))].flatMap(
     ([id, { jobIds, mediaIds, hashes, selection }]) => {
       const content = contents.get(id);
@@ -71,18 +104,20 @@ export async function readMadeStages(
   );
   return new Map(
     listed.map(({ id, jobIds, first, isSelected, mediaIds }) => {
-      const candidate = firsts.get(first)?.candidate;
-      const hasFresh = jobIds.some((jobId) => others.get(jobId)?.candidate.expired === false);
-      const stage: ShotStage =
-        expired(first) && !hasFresh ? 'expired' : isSelected ? 'selected' : 'to_select';
+      const fresh = jobIds.find((jobId) => others.get(jobId)?.candidate.expired === false);
+      const jobId = fresh ?? first;
+      const isExpired = !fresh && expired(first);
+      const mediaOf = (one: string) => mediaIds.get(one) as string;
       return [
         id,
         {
-          stage,
-          reasons: stage === 'expired' ? changesOf(candidate) : [],
-          videoId: mediaIds.get(first) ?? null,
-          candidates: jobIds.length,
-          hasSelection: isSelected,
+          jobId,
+          mediaId: mediaOf(jobId),
+          isSelected,
+          expired: isExpired,
+          changes: isExpired ? changesOf(firsts.get(first)?.candidate) : [],
+          first: { jobId: first, mediaId: mediaOf(first) },
+          count: jobIds.length,
         },
       ];
     }),

@@ -5,11 +5,16 @@ import { readSegments } from '../../apps/api/src/segments.ts';
 
 /**
  * 直接往数据库里写很多部做到一半的作品，用来看首页快不快。每部三个角色、三个地点，都已定稿；
- * 每集四场，每个镜头两句台词，都有配音，还有两个视频候选，七成已经选用。媒体文件只有记录。
+ * 每集四场，每个镜头两句台词，都有配音，还有 candidates 个视频候选，七成已经选用。媒体文件只有记录。
  */
 export async function createManyWorks(
   db: Kysely<Database>,
-  { works, episodes, shots }: { works: number; episodes: number; shots: number },
+  {
+    works,
+    episodes,
+    shots,
+    candidates = 2,
+  }: { works: number; episodes: number; shots: number; candidates?: number },
 ): Promise<void> {
   const userId = (await db.selectFrom('users').select('id').executeTakeFirstOrThrow()).id;
   const scenes = 4;
@@ -71,7 +76,7 @@ export async function createManyWorks(
     from shot_cast`.execute(db);
 
   await addSpeech(db, userId);
-  await addVideos(db, userId);
+  await addVideos(db, userId, candidates);
   // 数据是一下子写进去的，统计信息还没有更新。平常数据库自己会做。
   await sql`analyze`.execute(db);
 }
@@ -176,7 +181,7 @@ async function addSpeech(db: Kysely<Database>, userId: string) {
   );
 }
 
-async function addVideos(db: Kysely<Database>, userId: string) {
+async function addVideos(db: Kysely<Database>, userId: string, candidates: number) {
   const segments = await db.selectFrom('segments').select('id').execute();
   const contents = await readSegments(
     db,
@@ -204,7 +209,7 @@ async function addVideos(db: Kysely<Database>, userId: string) {
         },
       },
     };
-    return [job, job];
+    return Array.from({ length: candidates }, () => job);
   });
   await insertJobs(db, userId, 'video', jobs);
   await sql`

@@ -28,14 +28,17 @@ export function PanelHeader({
   title,
   note,
   actions,
+  heading: Heading = 'h2',
 }: {
   title: ReactNode;
   note?: ReactNode;
   actions?: ReactNode;
+  /** 在别的标题下面时，用低一级的。 */
+  heading?: 'h2' | 'h4';
 }) {
   return (
     <header className="panel-header">
-      <h2>{title}</h2>
+      <Heading>{title}</Heading>
       {note && <span className="muted">{note}</span>}
       {actions && <div className="panel-actions">{actions}</div>}
     </header>

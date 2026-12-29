@@ -27,5 +27,7 @@ export * from './settings.ts';
 export * from './shots.ts';
 export * from './speech-timing.ts';
 export * from './text.ts';
+export * from './timeline.ts';
+export * from './usd.ts';
 export * from './video-models.ts';
 export * from './works.ts';

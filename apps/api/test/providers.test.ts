@@ -102,6 +102,7 @@ test('只有管理员能用，读取也一样', async () => {
     ['POST', `/api/text-models/${model.id}/restore`],
     ['POST', `/api/text-models/${model.id}/test`],
     ['PATCH', '/api/purposes/split_script'],
+    ['PATCH', '/api/video-default'],
   ] as const) {
     const response = await member.send(method, url, { body: {} });
     expect([method, url, response.statusCode]).toEqual([method, url, 403]);
