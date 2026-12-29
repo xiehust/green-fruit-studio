@@ -98,6 +98,25 @@
   color: var(--accent-text);
 }
 
+.rail-item:has(.rail-count) {
+  position: relative;
+}
+
+.rail-count {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  min-width: 17px;
+  padding: 0 4px;
+  color: var(--on-paid);
+  font-weight: 700;
+  font-size: 11px;
+  line-height: 17px;
+  text-align: center;
+  background: var(--paid);
+  border-radius: 9px;
+}
+
 .avatar {
   display: grid;
   width: 32px;
@@ -290,7 +309,8 @@ a.crumb:hover {
   font-size: 11px;
 }
 
-.budget-pill.unset {
+.budget-pill.unset,
+.budget-pill.waiting {
   color: var(--warn);
 }
 

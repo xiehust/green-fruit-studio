@@ -1,11 +1,10 @@
-import type { SelectOnly } from '@green-fruit/shared';
+import { ACTIVITY_LABELS, type SelectOnly } from '@green-fruit/shared';
 import { Check, Link2, RotateCw } from 'lucide-react';
 import { useState } from 'react';
 import { ApiFailure, api } from '../api.ts';
 import { shotsLabel } from '../batch/words.ts';
 import { VideoThumb } from '../MediaPlayer.tsx';
 import { Problem } from '../Problems.tsx';
-import { ACTIVITY_LABELS } from '../stages.ts';
 import { Button } from '../ui/Button.tsx';
 import { Modal } from '../ui/Modal.tsx';
 import { notify } from '../ui/Toast.tsx';

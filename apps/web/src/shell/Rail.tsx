@@ -1,7 +1,17 @@
-import { type CurrentUser, ROLE_LABELS } from '@green-fruit/shared';
-import { Boxes, LayoutGrid, LogOut, type LucideIcon, Moon, Sun, UsersRound } from 'lucide-react';
+import { type AgentOverview, type CurrentUser, ROLE_LABELS } from '@green-fruit/shared';
+import {
+  Boxes,
+  LayoutGrid,
+  ListTodo,
+  LogOut,
+  type LucideIcon,
+  Moon,
+  Sun,
+  UsersRound,
+} from 'lucide-react';
 import { Link, useLocation } from 'react-router';
 import { AgentButton } from '../agent/AgentButton.tsx';
+import { useAgent } from '../agent/AgentProvider.tsx';
 import { useTheme } from '../theme.ts';
 import { classes } from '../ui/classes.ts';
 import { Menu, MenuHeading, MenuItem } from '../ui/Menu.tsx';
@@ -15,6 +25,10 @@ interface RailItem {
   /** 哪些页面属于这一项。 */
   owns: RegExp;
   adminOnly?: boolean;
+  /** 连过 agent 的人才看得到。 */
+  agentOnly?: boolean;
+  /** 有几件等着处理，写在图标角上。 */
+  countOf?: (agent: AgentOverview) => number;
 }
 
 /** 左边窄栏的入口。只列做好了的页面，新的页面做好后在这里加一项。 */
@@ -25,6 +39,14 @@ const TOP: readonly RailItem[] = [
     icon: LayoutGrid,
     owns: /^\/(works|episodes|shots|characters|looks|locations)(\/|$)/,
   },
+  {
+    to: '/approvals',
+    label: '批准',
+    icon: ListTodo,
+    owns: /^\/approvals(\/|$)/,
+    agentOnly: true,
+    countOf: ({ approvals }) => approvals.total,
+  },
   { to: '/models', label: '模型', icon: Boxes, owns: /^\/models(\/|$)/, adminOnly: true },
 ];
 /** 靠下的入口，不常用。 */
@@ -33,10 +55,14 @@ const BOTTOM: readonly RailItem[] = [
 ];
 
 export function Rail({ user, onSignOut }: { user: CurrentUser; onSignOut: () => void }) {
+  const { data: agent } = useAgent();
   const show = (items: readonly RailItem[]) =>
     items
       .filter((item) => !item.adminOnly || user.role === 'admin')
-      .map((item) => <RailLink key={item.to} {...item} />);
+      .filter((item) => !item.agentOnly || agent?.hasConnected)
+      .map((item) => (
+        <RailLink key={item.to} {...item} count={agent && item.countOf ? item.countOf(agent) : 0} />
+      ));
   return (
     <nav className="rail" aria-label="主导航">
       <Logo />
@@ -69,7 +95,7 @@ export function Rail({ user, onSignOut }: { user: CurrentUser; onSignOut: () => 
   );
 }
 
-function RailLink({ to, label, icon: Icon, owns }: RailItem) {
+function RailLink({ to, label, icon: Icon, owns, count }: RailItem & { count: number }) {
   const { pathname } = useLocation();
   const active = owns.test(pathname);
   return (
@@ -77,9 +103,15 @@ function RailLink({ to, label, icon: Icon, owns }: RailItem) {
       to={to}
       className={classes('rail-item', active && 'active')}
       aria-current={pathname === to ? 'page' : active ? 'true' : undefined}
+      aria-label={count > 0 ? `${label}，${count} 份等着` : undefined}
     >
       <Icon size={19} strokeWidth={1.8} aria-hidden />
       {label}
+      {count > 0 && (
+        <span className="rail-count" aria-hidden="true">
+          {count > 99 ? '99+' : count}
+        </span>
+      )}
     </Link>
   );
 }

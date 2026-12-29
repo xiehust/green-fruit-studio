@@ -4,8 +4,8 @@ import { expect, type Page } from '@playwright/test';
 
 export type Theme = 'dark' | 'light';
 export const THEMES: Theme[] = ['dark', 'light'];
-export const theme = (page: Page) =>
-  page.evaluate(() => document.documentElement.dataset.theme ?? 'dark');
+export const theme = (page: Page): Promise<Theme> =>
+  page.evaluate(() => (document.documentElement.dataset.theme ?? 'dark') as Theme);
 
 /** 按 WCAG 2.2 AA 检查现在看到的整个页面，颜色要正好是 color。 */
 export const checkAccessibility =

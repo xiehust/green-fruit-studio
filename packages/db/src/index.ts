@@ -8,6 +8,8 @@ export {
 } from './migrate.ts';
 export type {
   AgentActivitiesTable,
+  AgentAllowancesTable,
+  AgentApprovalsTable,
   Database,
   ProvidersTable,
   TextModelsTable,

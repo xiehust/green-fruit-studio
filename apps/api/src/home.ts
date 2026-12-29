@@ -8,6 +8,7 @@ import {
   ATTENTION_STATUSES,
   ATTENTIONS,
   type Attention,
+  agentName,
   CONFIRM_REASON_LABELS,
   CONFIRM_REASONS,
   type Dismissal,
@@ -24,6 +25,7 @@ import {
   type WorkPosition,
 } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
+import { describeWhat, isFreeApproval } from './agent/approval-items.ts';
 import { anyOf } from './any-of.ts';
 import { attentionOf } from './attention.ts';
 import { type Failure, listFailures, stillFails } from './failures.ts';
@@ -560,6 +562,28 @@ function stateOfScript(
  * 跨作品汇总，要紧的在前：和钱有关的，没有拆成和没有生成成功的，拆分稿，待选用，可能过期，挡住
  * 生成的未定稿。同一类里最近改过的作品在前。同一集里的合成一件，不然一集就能占满整列。
  */
+/** agent 提的、还能批准的，先提的在前。 */
+async function readPendingApprovals(db: Kysely<Database>) {
+  const rows = await db
+    .selectFrom('agent_approvals as approval')
+    .innerJoin('agent_activities as activity', 'activity.id', 'approval.activity_id')
+    .innerJoin('agent_sessions as session', 'session.id', 'activity.session_id')
+    .select(['approval.id', 'approval.work_id', 'approval.kind', 'approval.items'])
+    .select(['approval.cents', 'session.client'])
+    .where('approval.status', '=', 'pending')
+    .where('approval.expires_at', '>', sql<Date>`now()`)
+    .orderBy('approval.created_at')
+    .execute();
+  return rows.map(({ id, work_id, kind, items, cents, client }) => ({
+    workId: work_id,
+    approvalId: id,
+    agent: agentName(client),
+    what: describeWhat(kind, items),
+    cents,
+    free: isFreeApproval(kind, items),
+  }));
+}
+
 async function readTodos(
   db: Kysely<Database>,
   {
@@ -588,6 +612,8 @@ async function readTodos(
     failures.filter((failure) => !failure.isDismissed && !failure.endedByPerson),
     (failure) => failure.shotId,
   );
+
+  const approvals = Map.groupBy(await readPendingApprovals(db), ({ workId }) => workId);
 
   const groups = works.map(({ id, name }) => {
     const work = { id, name };
@@ -652,6 +678,9 @@ async function readTodos(
     const blocking = unapproved.get(id);
     return [
       ...ATTENTIONS.map(waitingFor),
+      (approvals.get(id) ?? []).map(
+        ({ workId, ...approval }): HomeTodo => ({ work, kind: 'approval', ...approval }),
+      ),
       own.flatMap((state): HomeTodo[] => {
         const { episode: scriptEpisode, job } = state;
         if (!isFailed(state) || !job || job.isDismissed) return [];

@@ -5,6 +5,7 @@ export {
   readSpendingByShotAndSegment,
   readSpendingOfShots,
 } from './budget.ts';
+export { recordEvents } from './events.ts';
 export {
   isPartialSplit,
   type PendingScope,
@@ -24,6 +25,7 @@ export {
 } from './recover.ts';
 export { findUnreferenced, removeIfUnreferenced } from './remove-media.ts';
 export {
+  type AgentSource,
   addAgentBreakdown,
   addRecording,
   confirmHeldJobs,

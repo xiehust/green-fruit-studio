@@ -39,6 +39,7 @@ export {
   type ImageOperation,
   type ImageRequest,
   type ImageVendor,
+  imageConsoleOf,
   isRetired,
   isRetirementUrgent,
   joinPrompt,

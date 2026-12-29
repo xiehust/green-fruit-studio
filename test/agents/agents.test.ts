@@ -187,7 +187,7 @@ for (const name of ['claude', 'codex'] as const) {
         description: '露天站台，一盏昏黄的灯',
       });
       for (const target of [{ lookId }, { locationId: ids.location }]) {
-        const { data: batch } = await use('generate', { ...target, count: 1 });
+        const { data: batch } = await use('generate', { images: [{ ...target, count: 1 }] });
         await use('check_jobs', { jobIds: batch.jobIds, waitSeconds: 40 });
         const seen = await use('view_candidates', target);
         // 图真的到了模型那里。

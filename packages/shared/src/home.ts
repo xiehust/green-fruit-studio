@@ -120,6 +120,16 @@ export type Attention = (typeof ATTENTIONS)[number];
 
 export type HomeTodo = { work: { id: string; name: string } } & (
   | {
+      /** agent 提的，等人批准。每一份一件。 */
+      kind: 'approval';
+      approvalId: string;
+      agent: string;
+      /** 例如“做 2 个视频”。 */
+      what: string;
+      cents: number;
+      free: boolean;
+    }
+  | {
       /**
        * 和钱有关，等人决定：可能已经花了钱，或者一直占着预算。因为同一个原因暂停的合成一件，例如余额
        * 不足，充值一次就都好了；要确认才接着交的也合成一件。job 是其中一个。

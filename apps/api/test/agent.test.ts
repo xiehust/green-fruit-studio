@@ -715,6 +715,8 @@ test('没有连过 agent 时，网页知道不用显示那一栏；断开之后�
     expect(await read()).toEqual({
       canConnect: true,
       hasConnected: false,
+      approvals: { total: 0, here: [] },
+      allowance: null,
       connected: [],
       stopped: null,
       activities: [],

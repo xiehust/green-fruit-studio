@@ -8,13 +8,16 @@ import { ApiError } from '../errors.ts';
 type Guard = (body: Record<string, unknown>) => string | null;
 const ANY: Guard = () => null;
 
-/** 预算上限只有主人能定；真的视频模型会让以后每一次生成都花钱，也只有主人能选。 */
+/** 预算上限只有主人能定；真实的视频模型以后每一次生成都要花钱，或者占着主人的机器，也只有主人能选。 */
 const noMoney: Guard = ({ budgetLimitCents, videoModel }) => {
   if (budgetLimitCents !== undefined) {
     return '预算上限只能由主人在网页的作品设置里填，请用 show_owner 带主人去填';
   }
-  const isFree = videoModel === undefined || findVideoModel(String(videoModel))?.simulated === true;
-  return isFree ? null : '真实的视频模型会花钱，只能由主人在网页的作品设置里选';
+  if (videoModel === undefined) return null;
+  const model = findVideoModel(String(videoModel));
+  if (model?.simulated) return null;
+  const why = model?.free ? '要用主人自己的机器' : '会花钱';
+  return `真实的视频模型${why}，作品默认用哪个只能由主人在网页的作品设置里选。只这一次要用，可以在 generate 里填 videoModel，等他批准`;
 };
 
 /**
@@ -79,7 +82,7 @@ export const AGENT_ROUTES: ReadonlyMap<string, Guard> = new Map([
   ['POST /api/segments/regroup/preview', ANY],
   ['POST /api/segments/regroup', ANY],
 
-  // 提交的都经过 submitJobs，真实的在那里拒绝；真实的任务也不能由它取消。
+  // 提交的都经过 submitJobs，没有主人批准的真实任务在那里拒绝；真实的任务也不能由它取消。
   ['POST /api/batches/quote', ANY],
   ['POST /api/batches', ANY],
   ['GET /api/batches/:id', ANY],
@@ -87,6 +90,15 @@ export const AGENT_ROUTES: ReadonlyMap<string, Guard> = new Map([
   ['GET /api/works/:id/jobs', ANY],
   ['GET /api/jobs/:id', ANY],
   ['POST /api/jobs/:id/cancel', ANY],
+
+  // 真实的只能提，由主人在网页上批准。批准和不批准的接口只有网页有，这一份里没有登记。
+  ['POST /api/approvals', ANY],
+  ['GET /api/approvals', ANY],
+  ['GET /api/approvals/:id', ANY],
+  ['POST /api/approvals/:id/withdraw', ANY],
+  ['GET /api/works/:id/held-jobs', ANY],
+  // 只看还剩多少。给、改和收回的接口只有网页有。
+  ['GET /api/works/:id/allowance', ANY],
 
   ['POST /api/segments/:id/selection', ANY],
   ['POST /api/lines/:id/selection', ANY],
@@ -112,11 +124,33 @@ export const UNDO_ROUTES: ReadonlyMap<string, Guard> = new Map([
   ['POST /api/lines/:id/selection', ANY],
 ]);
 
+/**
+ * 主人批准之后，程序照着那一份调用的接口。每一次发什么在提出来时就由服务器写定，agent 改不了；用的就是主人自己点
+ * 付费按钮时的那几个接口，核对报价、预算和防重复都在里面。
+ */
+export const APPROVAL_ROUTES: ReadonlyMap<string, Guard> = new Map([
+  ['POST /api/batches', ANY],
+  ['POST /api/looks/:id/generated-images', ANY],
+  ['POST /api/locations/:id/generated-images', ANY],
+  ['POST /api/jobs/:id/retry', ANY],
+  ['POST /api/jobs/:id/cancel', ANY],
+  ['POST /api/works/:id/held-jobs/confirm', ANY],
+]);
+const ROUTES_OF = { agent: AGENT_ROUTES, undo: UNDO_ROUTES, approval: APPROVAL_ROUTES };
+
 /** 这一次是谁在调用。agent 用主人的账号写，但记着是哪一步。 */
 export type Caller =
   | { kind: 'agent'; user: CurrentUser; activityId: string; client: string }
   /** 主人点了“改回去”。 */
-  | { kind: 'undo'; user: CurrentUser };
+  | { kind: 'undo'; user: CurrentUser }
+  /** 主人批准了一份，照着它提交。user 是批准的人。 */
+  | {
+      kind: 'approval';
+      user: CurrentUser;
+      approvalId: string;
+      activityId: string;
+      client: string;
+    };
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -124,8 +158,8 @@ declare module 'fastify' {
     registeredRoutes: ReadonlySet<string>;
   }
   interface FastifyRequest {
-    /** 是 agent 的哪一步。主人自己的请求为 null。 */
-    agent: { activityId: string; client: string } | null;
+    /** 是 agent 的哪一步，照着主人批准的哪一份。主人自己的请求为 null。 */
+    agent: { activityId: string; client: string; approvalId: string | null } | null;
   }
 }
 
@@ -149,16 +183,18 @@ export function addAgentGate(app: FastifyInstance) {
   app.decorateRequest('agent', null);
   app.addHook('preHandler', async (request) => {
     const caller = callers.getStore();
-    const routes = caller?.kind === 'undo' ? UNDO_ROUTES : AGENT_ROUTES;
-    const guard = routes.get(`${request.method} ${request.routeOptions.url}`);
-    if (!caller || !guard) {
+    const route = `${request.method} ${request.routeOptions.url}`;
+    const guard = caller && ROUTES_OF[caller.kind].get(route);
+    if (!guard) {
       throw new ApiError(403, 'forbidden', '这件事 agent 不能做，请主人在网页上做');
     }
     const problem = guard((request.body ?? {}) as Record<string, unknown>);
     if (problem) throw new ApiError(403, 'forbidden', problem);
     request.user = caller.user;
-    if (caller.kind === 'agent') {
-      request.agent = { activityId: caller.activityId, client: caller.client };
+    if (caller.kind !== 'undo') {
+      const { activityId, client } = caller;
+      const approvalId = caller.kind === 'approval' ? caller.approvalId : null;
+      request.agent = { activityId, client, approvalId };
     }
   });
 }

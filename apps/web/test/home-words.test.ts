@@ -1,7 +1,6 @@
-import type { ActiveJob, Stall } from '@green-fruit/shared';
+import { ACTIVITY_LABELS, type ActiveJob, type Stall } from '@green-fruit/shared';
 import { expect, test } from 'vitest';
 import { describeActive, describeAmount, describeTodo } from '../src/home/words.ts';
-import { ACTIVITY_LABELS } from '../src/stages.ts';
 
 test('作品卡片上的金额：还在占用的写明是占用，不说成花掉的', () => {
   const amount = (reservedCents: number, settledCents: number) =>

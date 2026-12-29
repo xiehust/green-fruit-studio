@@ -11,6 +11,7 @@ import {
 } from '@green-fruit/models';
 import {
   ACTIVE_STATUSES,
+  agentName,
   type Job,
   type JobKind,
   type JobResult,
@@ -35,8 +36,12 @@ export async function readJobs(
   const query = db
     .selectFrom('jobs')
     .innerJoin('users', 'users.id', 'jobs.created_by')
+    .leftJoin('agent_activities', 'agent_activities.id', 'jobs.agent_activity_id')
+    .leftJoin('agent_sessions', 'agent_sessions.id', 'agent_activities.session_id')
+    .leftJoin('agent_approvals', 'agent_approvals.id', 'jobs.approval_id')
     .selectAll('jobs')
-    .select('users.username')
+    .select(['users.username', 'agent_activities.quote', 'agent_sessions.client'])
+    .select('agent_approvals.allowance_id')
     .orderBy('jobs.created_at', 'desc')
     .orderBy('jobs.id', 'desc');
   const rows = await ('id' in filter
@@ -152,6 +157,15 @@ export async function readJobs(
     costState: row.cost_state,
     createdAt: row.created_at.toISOString(),
     createdBy: row.username,
+    origin:
+      row.client === null
+        ? null
+        : {
+            agent: agentName(row.client),
+            quote: row.quote ?? '',
+            approvalId: row.approval_id,
+            fromAllowance: row.allowance_id !== null,
+          },
     result: results.get(row.id) ?? null,
     received: receivedOf(row.id),
     events: events

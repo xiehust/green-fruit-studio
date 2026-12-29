@@ -1,5 +1,6 @@
 import {
   type Candidate,
+  describeStall,
   type Job,
   type LineSpeech,
   mediaUrl,
@@ -29,7 +30,6 @@ import { candidateName } from '../NextSteps.tsx';
 import { MANAGED, useOneSound } from '../one-sound.ts';
 import { Problem } from '../Problems.tsx';
 import { NotRead, useJobs, useShot } from '../shot/ShotProvider.tsx';
-import { describeStall } from '../stages.ts';
 import { Button, IconButton } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { useAction } from '../useAction.ts';

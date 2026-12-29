@@ -1,0 +1,356 @@
+/* 等你批准：左边是这一份，右边是这部作品别的几份。 */
+.approval {
+  display: grid;
+  grid-template-columns: minmax(0, 720px) 280px;
+  gap: 32px;
+  align-items: start;
+}
+
+/* 现在怎么样了，紧跟在标题后面。 */
+.page:has(> .approval) .page-actions {
+  margin-left: 0;
+}
+
+.approval-main,
+.approval-side {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.approval-from,
+.approval-left {
+  margin: 0;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.approval-left strong {
+  color: var(--text);
+}
+
+.approval-outcome:empty {
+  display: none;
+}
+
+/* 程序放过来的焦点，不用画框。 */
+.approval-outcome:focus {
+  outline: none;
+}
+
+/* 用哪个模型、是不是真的花钱。 */
+.approval-models {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.approval-models li {
+  display: grid;
+  gap: 2px;
+  padding: 10px 14px;
+  background: var(--bg-card);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+}
+
+.approval-models .paid {
+  background: var(--warn-soft);
+  border-color: var(--warn-bar);
+}
+
+.approval-models .paid span {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.approval-items {
+  gap: 0;
+  padding-block: 0;
+}
+
+.approval-items ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.approval-more {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 0;
+}
+
+.approval-more p {
+  margin: 0;
+}
+
+.approval-item {
+  padding: 14px 0;
+}
+
+.approval-item + .approval-item,
+.approval-more + ul > .approval-item:first-child {
+  border-top: 1px solid var(--line);
+}
+
+.approval-row {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+
+.approval-cover {
+  flex: none;
+  width: 52px;
+  height: 78px;
+  object-fit: cover;
+  background: var(--bg-control);
+  border-radius: var(--radius-small);
+}
+
+.approval-about {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+}
+
+.approval-about p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.approval-about .warning-text svg {
+  vertical-align: -2px;
+}
+
+.approval-price {
+  flex: none;
+  font-size: var(--size-title);
+}
+
+.approval-toggle {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  width: fit-content;
+  min-height: 32px;
+  padding: 4px 0;
+  color: var(--accent-text);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.approval-toggle .open {
+  transform: rotate(180deg);
+}
+
+.approval-details {
+  display: grid;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.approval-details > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.approval-details h3 {
+  font-size: var(--size-small);
+}
+
+.approval-references {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.approval-references li {
+  display: grid;
+  gap: 4px;
+  width: 96px;
+  font-size: var(--size-small);
+}
+
+.approval-references img,
+.approval-references .blank {
+  width: 96px;
+  height: 96px;
+  object-fit: contain;
+  background: var(--bg-control);
+  border-radius: var(--radius-small);
+}
+
+.approval-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.approval-actions > .button:first-child {
+  flex: 1;
+}
+
+.approval-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.approval-list li + li {
+  border-top: 1px solid var(--line);
+}
+
+.approval-list a {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  justify-content: space-between;
+  padding: 12px 0;
+  color: var(--text);
+}
+
+.approval-what {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.approval-cost {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+/* 额度 */
+.allowances,
+.allowance-form {
+  display: grid;
+  gap: 12px;
+}
+
+.allowances > .button {
+  justify-self: start;
+}
+
+.allowance {
+  display: grid;
+  gap: 6px;
+}
+
+.allowance + .allowance {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.allowance p,
+.allowance-form > p {
+  margin: 0;
+}
+
+.allowance-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.allowance-fields > .choice {
+  grid-column: 1 / -1;
+}
+
+.approval-grant {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+}
+
+.approval-grant .hint {
+  display: block;
+}
+
+.approval-added {
+  display: grid;
+  gap: 4px;
+  padding-left: 26px;
+}
+
+.approval-added p {
+  margin: 0;
+}
+
+.approval-grant > .allowance-fields {
+  padding-left: 26px;
+}
+
+@media (width < 1200px) {
+  .approval {
+    grid-template-columns: minmax(0, 720px);
+  }
+}
+
+/* 手机上：窄栏放到下面，批准的按钮固定在它上面，不用找。 */
+@media (width < 720px) {
+  .shell.fits-phone,
+  .shell.fits-phone:has(> .agent-panel) {
+    grid-template-rows: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
+    min-width: 0;
+  }
+
+  .fits-phone > .rail {
+    flex-direction: row;
+    grid-row: 2;
+    justify-content: space-around;
+    padding: 4px 8px calc(4px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line-strong);
+    border-right: 0;
+  }
+
+  .fits-phone > .rail > .logo,
+  .fits-phone > .rail > .rail-space {
+    display: none;
+  }
+
+  .fits-phone > .agent-panel {
+    width: 100%;
+  }
+
+  .fits-phone .page {
+    padding: 16px 16px 24px;
+  }
+
+  .fits-phone .page-header {
+    flex-wrap: wrap;
+  }
+
+  .fits-phone .agent-invite {
+    top: 8px;
+    width: calc(100% - 16px);
+  }
+
+  .allowance-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .approval-actions {
+    position: sticky;
+    bottom: 0;
+    margin-inline: -16px;
+    padding: 12px 16px;
+    background: var(--bg-page);
+    border-top: 1px solid var(--line-strong);
+  }
+
+  .approval-actions > .button {
+    min-height: 48px;
+  }
+}

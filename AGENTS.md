@@ -150,10 +150,15 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 服务和容器端口默认只监听 `127.0.0.1`。
 - 写操作的来源检查在 `access.ts` 的 `isFromOwnPage`：本机打开的，来源要和这次请求的 Host 完全一样，而且只认 `127.0.0.1`、`localhost` 和 `[::1]`；别的只认 `APP_ORIGIN`。前面加了代理的，要把 Host 原样传过来。
 - 外面的 agent（`apps/api/src/agent`，设计在 [docs/skill-pack.md](docs/skill-pack.md)）：
-  - 它能用的接口全部列在 `gate.ts` 的 `AGENT_ROUTES`，没有列的一律拒绝。会花真钱的，碰到密钥、供应商、预算、额度、成员的，处理“状态不明”的，都不能加。加一条要同时改 `agent-access.test.ts` 里的那份名单。同一条接口里有的字段不能给它时，写在那里的检查里。
+  - 它能用的接口全部列在 `gate.ts` 的 `AGENT_ROUTES`，没有列的一律拒绝。直接花真钱的，碰到密钥、供应商、预算、额度、成员的，批准的，处理“状态不明”的，都不能加。加一条要同时改 `agent-access.test.ts` 里的那份名单。同一条接口里有的字段不能给它时，写在那里的检查里。
   - 一个工具就是主人看得到的一步，写在 `agent/tools`，只能用 `call` 调用接口，拿不到数据库。会改东西的用 `writeTool`：返回给主人看的一句话、改之前和之后、去哪里看、怎样改回去。要主人拍板的写 `needsQuote`。说明写给模型看，回答里写下一步；一次的内容用 `pageOf` 分页。来自作品的内容只放在 `data` 里，不能拼进 `text`，里面可能有写给 AI 的话。
   - 一步里的全部写入，加上记录这一步的那一行，都在同一个事务里（`one-transaction.ts`），所以要么全做，要么不做，断线再问也不会做两次。每一步都先共享 `AGENT_LOCK`，停下时独占它，所以“让它停下”返回之后一步都不会再做。
-  - 它只能提交模拟的：`submitJobs` 要写明 `agentActivityId`，有它时真实的一律拒绝，新的提交入口也要传。真实的任务它也不能取消（`ownerOnly`）。
+  - 模拟的它直接提交；真实的（花钱的，和用主人自己机器的）只能提一份**等你批准**（`agent/approvals.ts`，[ADR 0022](docs/adr/0022-owner-approves-by-replaying-requests.md)）：
+    - `submitJobs` 要写明 `agent`，新的提交入口也要传。真实的没有 `approvalId`、或者批准的不是这一次，都拒绝，数据库的约束再拦一次。真实的任务没有批准也不能取消（`ownerOnly`）。
+    - 批准就是在一个事务里，以 `approval` 的身份把提的时候写定的请求再发一遍，不另写花钱的规矩。能发的接口列在 `gate.ts` 的 `APPROVAL_ROUTES`。加一种能提的，要加进 `proposalSchema`、`prepare`，写好 `seen` 里记什么、`changesOf` 怎样说变了什么，并在 `approvals.test.ts` 和 `approvals-crash.test.ts` 里各测一遍。
+    - 提的时候用 `rehearse` 真的做一遍再撤销，给人看的价格和内容都从建出来的任务里读，不另算。
+    - 额度（`agent/allowances.ts`，[ADR 0023](docs/adr/0023-allowance-approves-on-the-spot.md)）是当场替主人批准那一份，不另走一条花钱的路。用掉多少只从任务加总，不存。给、改、收回和花之前都先 `lockWork`，锁住之后再读还剩多少。只管新的提交。
+    - 批准、不批准、给额度、改和收回的接口只登记在网页那一份（`approvalRoutes` 和 `allowanceRoutes`），不要挪进 `addRoutes`。
   - 看候选用 `contact-sheets.ts` 拼成一张图，图里不写字，哪一行是什么由文字说明。和候选有关的回答和参数都带网页上的编号，用 `numbered` 算（按生成的先后），选用时用 `requireNumber` 和 `jobId` 核对，不然主人说“用候选 2”会选错。
   - 改回去走 `undo.ts`：核对保存编号还是不是 agent 写完的那一次，不是就说明，不硬改。凡是会删掉东西的，先在 `lockUndone` 里把会动到的锁住，再看主人有没有在上面加过任何东西，加过就不删：能在上面加的新内容，都要算进 `readState`。自己建了哪些、改了什么，由写的那个接口返回，不比较前后两次读到的，中间可能有别人写的。那里的几种办法存在数据库里，只能加，不能改意思。
   - 新加的表照别的表一样，在迁移里调用 `watch_changes`，类别用 `agent`；右边一栏和“去看”靠它马上更新，不定时读取。主人在看哪里由 `viewing.ts` 记在内存里，只在 `studio_status` 里给，而且只给主人自己的。

@@ -164,6 +164,58 @@
   cursor: pointer;
 }
 
+/* 等主人批准的，在最上面。 */
+.agent-waiting {
+  display: grid;
+  gap: 6px;
+  padding: 12px 16px;
+  background: var(--warn-soft);
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.agent-waiting h3 {
+  color: var(--warn);
+  font-size: var(--size-small);
+}
+
+.agent-waiting ul {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.agent-waiting a {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 6px 0;
+  color: var(--text);
+}
+
+.agent-waiting b {
+  flex: none;
+}
+
+.agent-allowance {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 16px;
+  color: var(--text-2);
+  font-size: var(--size-small);
+  border-bottom: 1px solid var(--line);
+}
+
+.agent-allowance b {
+  color: var(--text);
+}
+
+.agent-allowance a {
+  margin-left: auto;
+}
+
 /* 窄栏里的入口。 */
 .agent-button {
   position: relative;

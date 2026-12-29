@@ -98,6 +98,17 @@ export type Activity = 'busy' | 'waiting' | 'paused' | 'off' | 'stalled';
  * 没有这个任务，还在再确认。都有时限，到时间自己停下。
  */
 export type Stall = 'off' | 'error' | 'missing';
+/** 有任务在进行时怎么写。批量可能要等几天，停着的等不到，机器没开的不会动，都不能写成正在生成。 */
+export const ACTIVITY_LABELS: Record<Activity, string> = {
+  busy: '正在生成',
+  waiting: '批量在等',
+  paused: '停着',
+  off: '机器没开',
+  stalled: '查不到进展',
+};
+/** 自己部署的机器为什么没有进展，记录、候选、首页和 agent 都用这个说法。 */
+export const describeStall = (stall: Stall): string =>
+  ACTIVITY_LABELS[stall === 'off' ? 'off' : 'stalled'];
 /** 自己部署的机器没有进展，不能写成正在做。 */
 export const isIdle = (activity: Activity | null): activity is 'off' | 'stalled' =>
   activity === 'off' || activity === 'stalled';
@@ -257,6 +268,17 @@ export interface JobResult {
   durationMs: number;
 }
 
+/** agent 提的任务，因为主人的哪句话，主人在哪里批准的。 */
+export interface JobOrigin {
+  /** 是哪一家，例如“Claude Code”。 */
+  agent: string;
+  quote: string;
+  /** 主人批准的那一份。模拟的不用批准，为 null。 */
+  approvalId: string | null;
+  /** 从主人给的额度里花的，没有一份一份地问。 */
+  fromAllowance: boolean;
+}
+
 export interface Job {
   id: string;
   workId: string;
@@ -343,6 +365,8 @@ export interface Job {
   costState: CostState;
   createdAt: string;
   createdBy: string;
+  /** 是 agent 提的。主人自己提交的为 null。 */
+  origin: JobOrigin | null;
   result: JobResult | null;
   /** 收到了、能播放，但没有通过检查的文件，等人决定能不能用。从 receivedUrl 读取。 */
   received: JobResult | null;
