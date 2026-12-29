@@ -124,6 +124,8 @@ export async function createBackup(
       missing: (await findMissingMedia(db, home.media)).length,
     })),
   );
+  // 上次被强行结束时留下的半份。别处的不碰，可能是另一套 studio 正在做的。
+  if (parent === home.backups) await removeUnfinished(parent);
   const unfinished = `${target}.unfinished`;
   try {
     const list = await copyAll(home.data, unfinished, {
@@ -149,6 +151,12 @@ export async function createBackup(
   } catch (error) {
     await removeAll(unfinished);
     throw error;
+  }
+}
+
+async function removeUnfinished(parent: string): Promise<void> {
+  for (const name of readdirSync(parent)) {
+    if (/^studio-\d{8}-\d{6}(-\d+)?\.unfinished$/.test(name)) await removeAll(join(parent, name));
   }
 }
 
@@ -189,7 +197,7 @@ export function listBackups(home: Home): { path: string; record: BackupRecord }[
     .toSorted((a, b) => (a.record.takenAt < b.record.takenAt ? 1 : -1));
 }
 
-/** 删掉多出来的自动备份，以及没有做完的。主人自己做的一份也不动。 */
+/** 删掉多出来的自动备份。主人自己做的一份也不动。 */
 export async function removeOldBackups(home: Home): Promise<void> {
   const old = listBackups(home).filter(({ record }) => record.automatic);
   for (const { path } of old.slice(AUTOMATIC_KEPT)) await removeAll(path);

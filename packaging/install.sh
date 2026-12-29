@@ -32,6 +32,7 @@ usage() {
   --username 名字   登录网页用的用户名，不写就问
   --from-docker 目录
                     从 Docker 版搬过来，写旧的代码目录。旧的要先停下，不会改动它
+  --ignore-missing  搬过来时，旧的里面少了图片或视频、密钥解不开，也照样搬
   --yes             不再问，直接装。这时密码从标准输入读一行
 
 装在 ~/.green-fruit。要装在别处：export GREEN_FRUIT_HOME=/完整/路径
@@ -44,6 +45,7 @@ yes=''
 username=''
 only_urls=''
 from_docker=''
+ignore_missing=''
 while [ $# -gt 0 ]; do
   case $1 in
     --package | --files | --username | --from-docker)
@@ -57,6 +59,7 @@ while [ $# -gt 0 ]; do
       shift 2
       ;;
     --yes | -y) yes=1 && shift ;;
+    --ignore-missing) ignore_missing=1 && shift ;;
     --urls) only_urls=1 && shift ;;
     --help | -h) usage && exit 0 ;;
     *) usage >&2 && stop "不认识 $1" ;;
@@ -198,6 +201,7 @@ if [ -z "$package" ]; then
 fi
 [ -f "$package" ] || stop "找不到程序的压缩包 $package_file。请把它和 install.sh 放在同一个目录，或者用 --package 写明在哪里。"
 [ -z "$files" ] || [ -d "$files" ] || stop "没有 $files 这个目录。"
+[ -z "$ignore_missing" ] || [ -n "$from_docker" ] || stop '--ignore-missing 要和 --from-docker 一起用。'
 absolute() { (cd -- "$1" && pwd); }
 if [ -n "$from_docker" ]; then
   [ -f "$from_docker/.env" ] || stop "$from_docker 不像是 studio 的代码目录，里面没有 .env。请写原来执行 npm start 的那个目录。"
@@ -217,7 +221,7 @@ if [ -L "$home/programs/current" ]; then
   fi
 fi
 if [ -L "$home/programs/current" ] && [ -n "$gfs" ]; then
-  if [ -n "$from_docker" ]; then exec "$gfs" import "$from_docker"; fi
+  if [ -n "$from_docker" ]; then exec "$gfs" import "$from_docker" ${ignore_missing:+--ignore-missing}; fi
   if [ "$installed" = "$version" ]; then
     say "$home 里已经装好了，就是这一版。"
     say "启动：\"$gfs\" start"
@@ -386,6 +390,7 @@ if [ -n "$files" ]; then
   set -- "$@" --files "$(absolute "$files")"
 fi
 [ -z "$from_docker" ] || set -- "$@" --from-docker "$from_docker"
+[ -z "$ignore_missing" ] || set -- "$@" --ignore-missing
 # 上面已经说过要下载 FFmpeg 的，不再问一次。原来以为不用下载的，还是要问。
 if [ -n "$yes" ] || [ -z "$has_ffmpeg" ]; then set -- "$@" --yes; fi
 GREEN_FRUIT_HOME=$home

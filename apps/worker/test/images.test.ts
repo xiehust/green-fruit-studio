@@ -729,9 +729,17 @@ test('恢复备份之后：还没有交上去的真实任务都不自动再交�
   const breakdown = (await script.readEpisode(episodes[0]?.id ?? '')).jobs[0];
 
   const takenAt = '2026-12-29 15:30';
-  expect(await transitions.settleRestored(studio.db, takenAt)).toEqual({ unknown: 1, failed: 3 });
+  expect(await transitions.settleRestored(studio.db, takenAt)).toEqual({
+    unknown: 1,
+    failed: 3,
+    retried: 0,
+  });
   // 再做一遍也不变。
-  expect(await transitions.settleRestored(studio.db, takenAt)).toEqual({ unknown: 0, failed: 0 });
+  expect(await transitions.settleRestored(studio.db, takenAt)).toEqual({
+    unknown: 0,
+    failed: 0,
+    retried: 0,
+  });
   start();
   await wait(simulated, 'succeeded');
   const problem = expect.stringContaining(`恢复了 ${takenAt} 的备份`);
@@ -745,6 +753,23 @@ test('恢复备份之后：还没有交上去的真实任务都不自动再交�
   }
   expect(bedrock.calls).toHaveLength(0);
   expect(text.requests).toHaveLength(0);
+});
+
+test('恢复备份之后：太忙停下的图照旧等人决定，写明之后可能又试过；再恢复一次只留最近的说明', async () => {
+  await chooseImages(me);
+  const { images } = await newLook({ budgetCents: 100_000 });
+  const image = ofKind(await images.generate({ manual: MANUAL }), 'image')[0];
+  await studio.pool.query(
+    `update jobs set status = 'unknown', busy_refusals = 3, problem = '供应商太忙' where id = $1`,
+    [image?.id],
+  );
+  for (const takenAt of ['2026-12-28 10:00', '2026-12-29 15:30']) {
+    expect(await transitions.settleRestored(studio.db, takenAt)).toMatchObject({ retried: 1 });
+  }
+  const now = await me.readJob(image?.id ?? '');
+  expect(now).toMatchObject({ status: 'unknown', isBusy: true, costState: 'reserved' });
+  expect(now.problem).toMatch(/^供应商太忙。恢复了 2026-12-29 15:30 的备份.*可能又试过/);
+  expect(now.problem).not.toContain('2026-12-28');
 });
 
 test('没有整理好的图，数据库不让它开始；整理好的内容写过就不能再改', async () => {

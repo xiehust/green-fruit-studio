@@ -31,6 +31,8 @@ const pendingSchema = z.discriminatedUnion('kind', [
     from: programSchema,
     to: programSchema,
     backup: z.string(),
+    /** 已经决定换回来，正在换。中断之后接着换，不再试新的一版。 */
+    undoing: z.boolean().optional(),
   }),
 ]);
 export type Pending = z.infer<typeof pendingSchema>;
@@ -56,6 +58,13 @@ export const writePending = (home: Home, pending: Pending) =>
 export async function clearPending(home: Home): Promise<void> {
   await rm(home.pending, { force: true });
   syncDirectory(home.root);
+}
+
+/** 由管理进程在全部能用之后调用。不是正在更新到这一版的，什么都不做。 */
+export async function finishUpdate(home: Home, version: string): Promise<void> {
+  const pending = readPending(home);
+  if (pending?.kind !== 'update' || pending.step !== 'starting') return;
+  if (pending.to.version === version) await clearPending(home);
 }
 
 /**

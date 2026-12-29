@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { type ParseArgsConfig, parseArgs } from 'node:util';
 import { changePassword } from './accounts.ts';
@@ -18,7 +19,15 @@ import {
   switchToThisProgram,
   thisProgram,
 } from './programs.ts';
-import { backupPathOf, restore } from './restore.ts';
+import {
+  backupPathOf,
+  describeAside,
+  discardIncoming,
+  isAside,
+  listAsides,
+  restore,
+  restoreAside,
+} from './restore.ts';
 import { askYes, claimHome, ensureTools, refuseRoot, setUp } from './setup.ts';
 import { describeAddress } from './ssh.ts';
 import { requireInstalled, start, stop, whileStopped } from './start.ts';
@@ -39,7 +48,8 @@ const HELP = `用法：gfs 命令
   backup     做一份备份。后面可以写放在哪个目录
   restore    恢复一份备份，后面写它的目录。不写就列出有哪些
   update     更新，后面写新的安装包
-  import     从 Docker 版搬过来，后面写旧的代码目录。要在还没有作品时用
+  import     从 Docker 版搬过来，后面写旧的代码目录。要在还没有作品时用。
+             少了文件也照样搬：--ignore-missing
   setup      检查要用的程序，缺了就补上
   version    看版本`;
 
@@ -105,6 +115,7 @@ async function main(args: string[]): Promise<number> {
         username: { type: 'string' },
         // 由 install.sh 传过来。
         'from-docker': { type: 'string' },
+        'ignore-missing': { type: 'boolean' },
       });
       refuseRoot();
       claimHome(home);
@@ -112,6 +123,7 @@ async function main(args: string[]): Promise<number> {
       await operate(home, '安装', () =>
         setUp(home, {
           fromDocker,
+          ignoreMissing: values['ignore-missing'] === true,
           files: values.files as string | undefined,
           yes: values.yes === true,
           username: values.username as string | undefined,
@@ -158,16 +170,32 @@ async function main(args: string[]): Promise<number> {
             ? `有这些备份，新的在前。恢复时写上最后面的目录：gfs restore 目录\n${backups.join('\n')}`
             : `${home.backups} 里还没有备份。放在别处的，写上它的目录：gfs restore 目录`,
         );
+        const asides = existsSync(home.root) ? listAsides(home).map(describeAside) : [];
+        if (asides.length > 0) {
+          console.log(
+            `\n还有恢复或更新时挪开的数据。恢复错了想反悔，也是写上最后面的目录：\n${asides.join('\n')}`,
+          );
+        }
         return 0;
       }
       const backup = backupPathOf(home, positionals[0]);
       requireInstalled(home);
+      const isBack = isAside(home, backup);
       const { aside, state } = await operate(home, '恢复', () =>
-        restore(home, backup, { confirm: confirmer(values.yes), ...WAITING }),
+        (isBack ? restoreAside : restore)(home, backup, {
+          confirm: confirmer(values.yes),
+          ...WAITING,
+        }),
       );
-      console.log('\n恢复好了，用备份那时的用户名和密码登录。');
+      console.log(
+        isBack
+          ? '\n换回来了，用那时的用户名和密码登录。'
+          : '\n恢复好了，用备份那时的用户名和密码登录。',
+      );
       if (aside) {
-        console.log(`原来的数据在 ${aside}，里面也有密钥。确定不用了再自己删掉。`);
+        console.log(
+          `原来的数据在 ${aside}，里面也有密钥。恢复错了，执行 gfs restore "${aside}" 换回来；确定不用了再自己删掉。`,
+        );
       }
       if (state) showAddress(state);
       else console.log('启动：gfs start');
@@ -302,6 +330,8 @@ async function operate<T>(home: Home, what: string, action: () => Promise<T>): P
       await uninterrupted(() => finishPending(home));
       refuseReplaced();
     }
+    // 上次恢复或搬家时被强行结束，准备到一半的。拿着排队的锁，所以不会是别的窗口正在准备的。
+    if (existsSync(home.incoming)) await discardIncoming(home);
     return action();
   });
 }
@@ -321,7 +351,9 @@ function showError(error: unknown): void {
     );
     process.exitCode = 130;
   } else if (isDiskFull(error)) {
-    console.error('磁盘满了，没有做完。请腾出一些空间，再执行一次会接着做。已经有的作品不受影响');
+    console.error(
+      '磁盘满了，没有做完。请腾出一些空间，再执行一次。已经有的作品不受影响；不确定做到哪里了，先执行 gfs status 看一下',
+    );
   } else if (isForbidden(error)) {
     console.error(
       `没有权限读写 ${(error as NodeJS.ErrnoException).path ?? '安装目录'}。它应该是你自己的，可能用 sudo 执行过别的命令，改了它的主人`,

@@ -20,9 +20,11 @@ import { countWorks, findMissingMedia } from './backup.ts';
 import { copyAll, listFiles, requireSpace, sizeOfAll } from './copy.ts';
 import { describeBytes, readIfExists, replaceFile } from './files.ts';
 import { type Home, withData } from './home.ts';
+import { readLocal } from './local-web.ts';
 import { freshPath, stampOf, swapData } from './pending.ts';
 import { createCluster, SPARE_SOCKET, withPostgres } from './postgres.ts';
 import { messageOf, Problem } from './problem.ts';
+import { currentVersion, isPackaged } from './programs.ts';
 import { discardIncoming } from './restore.ts';
 import {
   ensureSecrets,
@@ -65,6 +67,15 @@ function readOld(directory: string) {
 const HOW_TO_STOP =
   '请到启动它的那个窗口按 Ctrl+C，等它退出。数据库的容器不要停，搬的时候要从那里读';
 
+function howToConnect(error: unknown): string {
+  const { code } = error as { code?: unknown };
+  if (code === '28P01' || code === '28000') {
+    return '用户名或密码不对，请核对旧的 .env 里的 PGUSER 和 PGPASSWORD';
+  }
+  if (code === '3D000') return '没有这个数据库，请核对旧的 .env 里的 PGDATABASE';
+  return '它的容器要开着，没有开的话执行 docker start green-fruit-db；容器改过名字的，用 docker ps -a 找到它';
+}
+
 /** 旧的还在运行时不能搬：搬到一半它又写了新的，就漏掉了。看三处，有一处像就算。 */
 async function refuseIfRunning(client: pg.Client, port: number): Promise<void> {
   const look = () =>
@@ -84,9 +95,7 @@ async function refuseIfRunning(client: pg.Client, port: number): Promise<void> {
   if (rows[0]?.worker) {
     throw new Problem(`旧的 studio 还在运行：后台任务进程没有停。${HOW_TO_STOP}`);
   }
-  const answer = await fetch(`http://127.0.0.1:${port}/api/health`, {
-    signal: AbortSignal.timeout(3000),
-  }).catch(() => null);
+  const answer = await readLocal(port, '/api/health', 3000).catch(() => null);
   if (answer) {
     throw new Problem(`旧的 studio 还在运行：http://127.0.0.1:${port} 还打得开。${HOW_TO_STOP}`);
   }
@@ -216,6 +225,12 @@ async function refuseUnlessEmpty(home: Home): Promise<void> {
     })),
   );
   if (works + providers === 0) return;
+  if (isPackaged(home) && !currentVersion(home)) {
+    // 换好数据之后、做好 gfs 命令之前被打断的。
+    throw new Problem(
+      `${home.root} 里已经有 ${works} 部作品和 ${providers} 个供应商。多半是上次已经搬好了，只差最后一步就被打断：不加 --from-docker，再执行一次 sh install.sh 就行`,
+    );
+  }
   throw new Problem(
     `${home.root} 里已经有 ${works} 部作品和 ${providers} 个供应商，不能再搬过来，会盖掉它们。请换一个安装目录，例如 export GREEN_FRUIT_HOME="$HOME/gf"`,
   );
@@ -261,7 +276,7 @@ export async function importFrom(
     await source.connect();
   } catch (error) {
     throw new Problem(
-      `连不上旧的数据库（${old.postgres.host}:${old.postgres.port}）：${messageOf(error)}。它的容器要开着，没有开的话执行 docker start green-fruit-db`,
+      `连不上旧的数据库（${old.postgres.host}:${old.postgres.port}）：${messageOf(error)}。${howToConnect(error)}`,
       { cause: error },
     );
   }
@@ -309,6 +324,8 @@ async function fillIncoming(
   if (old.env.APP_ORIGIN?.startsWith('https:')) {
     notes.push('旧的可以从别的机器用 https 打开，新的只能在这台机器上打开，别的机器要用 SSH 转发');
   }
+  const aws = awsNames(old.env);
+  if (aws.length > 0) notes.push(describeAws('旧的 .env 里', aws, home));
 
   say('搬数据库');
   // 旧的数据库执行过哪些迁移，就照着做，不写死是哪一版。
@@ -345,15 +362,24 @@ async function fillIncoming(
           ...copied,
           works: await countWorks(db),
           missing: await findMissingMedia(db, old.media),
-          ...(await checkKeys(db, incoming, Boolean(old.env.SECRETS_KEY))),
+          ...(await checkKeys(db, incoming, {
+            hasOldKey: Boolean(old.env.SECRETS_KEY),
+            ignoreMissing,
+          })),
+          usesAws: await usesAwsIdentity(db),
         };
       });
     },
   );
-  const { missing, ...rest } = result;
+  const { missing, usesAws, ...rest } = result;
+  // 这个窗口里设的，这一次启动会带上，换一个窗口就没有了。没有哪家靠它连接的就不说。
+  const inWindow = awsNames(process.env).filter((name) => !aws.includes(name));
+  if (usesAws && inWindow.length > 0) {
+    notes.push(describeAws('这个窗口里', inWindow, home));
+  }
   if (missing.length > 0 && !ignoreMissing) {
     throw new Problem(
-      `旧的 studio 里有 ${missing.length} 个图片或视频，记录还在，文件在 ${old.media} 里却找不到，或者大小不对，例如 ${missing[0]}。请先看看是不是写错了目录。确定找不回来、照样要搬的话，加上 --ignore-missing 再执行一次`,
+      `旧的 studio 里有 ${missing.length} 个图片或视频，记录还在，文件在 ${old.media} 里却找不到，或者大小不对，例如 ${missing[0]}。请先看看是不是写错了目录。整套都在 Docker 里运行的（docker compose up），图片和视频在 Docker 的数据卷里，这条命令搬不了。确定找不回来、照样要搬的话，加上 --ignore-missing 再执行一次`,
     );
   }
   if (missing.length > 0) notes.push(`有 ${missing.length} 个图片或视频在旧的里面就找不到，没有搬`);
@@ -397,20 +423,49 @@ function createSecretBoxOrNull(value: string) {
 }
 
 /** 每个供应商的密钥都真的解开一次。解开的内容只在内存里，不留下。 */
-async function checkKeys(db: Kysely<Database>, incoming: Home, hasOldKey: boolean) {
+async function checkKeys(
+  db: Kysely<Database>,
+  incoming: Home,
+  { hasOldKey, ignoreMissing }: { hasOldKey: boolean; ignoreMissing: boolean },
+) {
   const secrets = createSecretBox(readSecrets(incoming).secretsKey);
   const rows = await db.selectFrom('providers').selectAll().execute();
-  const locked = rows.filter((row) => {
-    const opened = openKey(row, secrets);
-    return opened !== null && 'problem' in opened;
+  const opened = rows.flatMap((row) => {
+    const key = openKey(row, secrets);
+    return key === null ? [] : [{ name: row.name, isLocked: 'problem' in key }];
   });
+  const locked = opened.filter(({ isLocked }) => isLocked);
   if (locked.length > 0 && !hasOldKey) {
     throw new Problem(
       '旧的 .env 里没有 SECRETS_KEY，可是数据库里有加密保存的供应商密钥，没有它就解不开。请把原来用的 SECRETS_KEY 写进旧的 .env，再搬',
     );
   }
+  // 一家都解不开，多半是 SECRETS_KEY 写错了。搬过去之后就不能在原地再搬一次，所以先停下。
+  if (locked.length > 0 && locked.length === opened.length && !ignoreMissing) {
+    throw new Problem(
+      `用旧的 .env 里的 SECRETS_KEY，${locked.length} 个供应商的密钥一个都解不开，多半是写错了。请找回原来用的那一个，写进旧的 .env 再搬。确定找不回来、照样要搬的话，加上 --ignore-missing 再执行一次，密钥以后重新填`,
+    );
+  }
   return { providers: rows.length, locked: locked.map((row) => row.name) };
 }
+
+/** 用这台机器自己的 AWS 身份连接、没有另外填密钥的。 */
+const usesAwsIdentity = async (db: Kysely<Database>): Promise<boolean> =>
+  (await db
+    .selectFrom('providers')
+    .select('id')
+    .where('auth', '=', 'aws')
+    .where('disabled_at', 'is', null)
+    .executeTakeFirst()) !== undefined;
+
+const awsNames = (env: Record<string, string | undefined>) =>
+  Object.keys(env)
+    .filter((name) => name.startsWith('AWS_') && env[name])
+    .toSorted();
+
+/** 只写名字，不写内容，里面可能有密钥。 */
+const describeAws = (where: string, names: string[], { options }: Home) =>
+  `${where}有 AWS 的设置：${names.join('、')}。没有搬过来。用这台机器的 AWS 身份连接模型的，要把它们写进 ${options}，一行一个，写法和 .env 一样，再执行 gfs stop 和 gfs start`;
 
 export function describeImported(imported: Imported): string[] {
   const { works, rows, tables, files, bytes, providers, locked, notes } = imported;

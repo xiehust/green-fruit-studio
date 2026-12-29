@@ -1,6 +1,6 @@
 import { once } from 'node:events';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { chmod, rename, rm, writeFile } from 'node:fs/promises';
+import { appendFile, chmod, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { createSecretBox, openKey } from '@green-fruit/models/text';
@@ -20,6 +20,7 @@ import {
 import { startStudio } from '../../../test/support/studio.ts';
 import { completeJobs, settingsClient } from '../../api/test/support.ts';
 import type { Home } from '../src/home.ts';
+import { serviceEnv } from '../src/settings.ts';
 
 vi.setConfig({ testTimeout: 180_000 });
 
@@ -201,6 +202,8 @@ test('写错目录、连不上、少了文件或主密钥时，说明怎么办',
   const wrong = await withEnv('SECRETS_KEY', 'too-short-secret');
   expect(wrong).toContain('SECRETS_KEY 不对');
   expect(wrong).not.toContain('too-short-secret');
+  expect(await withEnv('SECRETS_KEY', 'cd'.repeat(32))).toMatch(/一个都解不开.*--ignore-missing/);
+  expect(await withEnv('PGDATABASE', 'nowhere')).toContain('PGDATABASE');
 
   const [gone = ''] = readdirSync(old.media).filter((name) => !name.startsWith('.'));
   await rename(join(old.media, gone), join(old.directory, 'moved'));
@@ -210,6 +213,20 @@ test('写错目录、连不上、少了文件或主密钥时，说明怎么办',
     expect.stringMatching(new RegExp(`有 1 个图片或视频.*找不到.*${gone}.*--ignore-missing`)),
   ]);
   expect(existsSync(home.data)).toBe(false);
+
+  // 照样搬。AWS 的设置只提醒名字，不写内容；写进 options.env 之后就会带给服务。
+  const aws = 'AWS_PROFILE=my-secret-profile\nAWS_REGION=us-east-1\n';
+  await writeFile(join(old.directory, '.env'), `${env}${aws}`);
+  const done = await setup('--ignore-missing');
+  expect(done.code, done.output).toBe(0);
+  expect(done.output).toMatch(/旧的 \.env 里有 AWS 的设置：AWS_PROFILE、AWS_REGION。没有搬过来/);
+  expect(done.output).toContain(home.options);
+  expect(done.output).not.toContain('my-secret-profile');
+  await appendFile(home.options, `${aws}PGHOST=elsewhere\n`);
+  expect(serviceEnv(home, 1).api).toMatchObject({
+    AWS_PROFILE: 'my-secret-profile',
+    PGHOST: home.run,
+  });
   await removeOld(old);
 });
 

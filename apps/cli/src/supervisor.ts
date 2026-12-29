@@ -12,9 +12,11 @@ import {
 import { isWorkerRunning } from '@green-fruit/jobs';
 import type { Home } from './home.ts';
 import { PROGRAM_ROOT } from './home.ts';
+import { readLocal } from './local-web.ts';
 import { lockStudio } from './lock.ts';
 import { type LogName, logPath, openLog, trimLogs } from './logs.ts';
 import { Part } from './part.ts';
+import { finishUpdate } from './pending.ts';
 import { findPort, freePort, isPortTaken } from './ports.ts';
 import {
   connectionOf,
@@ -131,8 +133,7 @@ export async function supervise(home: Home, { check = false } = {}): Promise<num
       within(child, database, async () => {
         // 别的 studio 可能刚好抢先用了这个端口，它也会回答，所以要等自己的那个说已经在听了。
         if (!listening.has(child)) return false;
-        const answer = await fetch(`http://127.0.0.1:${state.port}/api/health`);
-        return answer.ok;
+        return (await readLocal(state.port ?? 0, '/api/health')).status === 200;
       }),
   );
   const worker = part(
@@ -177,6 +178,8 @@ export async function supervise(home: Home, { check = false } = {}): Promise<num
         ]);
       }
       if (!stop.signal.aborted) {
+        // 更新好的这一版真的用起来了，更新就算做完。从这里起，不管更新的命令还在不在，都不能再自动换回去。
+        if (!check) await finishUpdate(home, programVersion());
         state.status = 'running';
         publish();
         console.log(`能用了：http://127.0.0.1:${state.port}`);

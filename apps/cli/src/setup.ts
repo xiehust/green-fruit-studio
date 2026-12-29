@@ -22,6 +22,8 @@ export interface SetupOptions {
   username?: string | undefined;
   /** 不建新的数据，从这个旧的代码目录搬过来，见 import.ts。 */
   fromDocker?: string | undefined;
+  /** 旧的里面少了文件、密钥解不开，也照样搬。 */
+  ignoreMissing?: boolean;
 }
 
 export async function askYes(question: string): Promise<boolean> {
@@ -61,7 +63,7 @@ export function claimHome(home: Home): void {
  */
 export async function setUp(
   home: Home,
-  { files, yes, username, fromDocker }: SetupOptions,
+  { files, yes, username, fromDocker, ignoreMissing = false }: SetupOptions,
 ): Promise<void> {
   refuseRoot();
   claimHome(home);
@@ -71,7 +73,9 @@ export async function setUp(
     await refuseLeftovers(home);
     await ensureTools(home, { files, yes });
     if (fromDocker !== undefined) {
-      console.log(describeImported(await importFrom(home, fromDocker)).join('\n'));
+      console.log(
+        describeImported(await importFrom(home, fromDocker, { ignoreMissing })).join('\n'),
+      );
     } else {
       await createData(home, username);
     }

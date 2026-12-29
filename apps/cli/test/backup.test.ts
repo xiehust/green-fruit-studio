@@ -20,7 +20,7 @@ import { type BackupRecord, createBackup, listBackups, removeOldBackups } from '
 import type { Home } from '../src/home.ts';
 import { swapData, writePending } from '../src/pending.ts';
 import { withPostgres } from '../src/postgres.ts';
-import { prepareIncoming } from '../src/restore.ts';
+import { compareJobs, prepareIncoming } from '../src/restore.ts';
 import { whileLocked } from '../src/start.ts';
 
 vi.setConfig({ testTimeout: 120_000 });
@@ -63,6 +63,9 @@ test.concurrent('备份再恢复：每一行、每个文件都和备份时一样
   const later = await filesOf(home);
   const asked = await gfs(home.root, ['restore', backup]);
   expect([asked.code, asked.output]).toEqual([1, expect.stringContaining('加上 --yes')]);
+  // 没有恢复，准备好的那一份也不留，里面有密钥。
+  expect(existsSync(home.incoming)).toBe(false);
+  const laterTables = await tablesOf(home);
   const restored = await gfsOk(home.root, ['restore', backup, '--yes']);
   expect(restored).toMatch(
     /在那之后做的内容、花的钱.*备份之后没有提交过要花真钱的任务.*现在的数据不删/s,
@@ -78,6 +81,53 @@ test.concurrent('备份再恢复：每一行、每个文件都和备份时一样
     later,
   );
   expect(existsSync(home.incoming) || existsSync(home.pending)).toBe(false);
+
+  // 恢复错了，换回挪开的那一份；换过来的也还在，可以再换。
+  expect(await gfsOk(home.root, ['restore'])).toContain(join(home.root, aside));
+  const back = await gfsOk(home.root, ['restore', aside, '--yes']);
+  expect(back).toContain('换回来了');
+  expect({ tables: await tablesOf(home), files: await filesOf(home) }).toEqual({
+    tables: laterTables,
+    files: later,
+  });
+  expect((await browserOf(home).signIn('owner', 'a later long password')).statusCode).toBe(200);
+  const [second = '', ...others] = readdirSync(home.root).filter((one) =>
+    one.startsWith('data-before'),
+  );
+  expect([others, back]).toEqual([[], expect.stringContaining(join(home.root, second))]);
+  await gfsOk(home.root, ['restore', join(home.root, second), '--yes']);
+  // 中间登录过，所以不比登录记录。
+  expect({ ...(await tablesOf(home)), sessions: [] }).toEqual({ ...before.tables, sessions: [] });
+});
+
+test('备份之后交过供应商的算哪些：没有交上去的、太忙停下之后又试过的都算', ({ expect }) => {
+  const job = (id: string, status: string, busy_refusals = 0, cost_state = 'reserved') => ({
+    ...{ id, status, busy_refusals, cost_state },
+    cost_cents: 250,
+  });
+  const then = [
+    job('排队', 'queued'),
+    job('还在排队', 'queued'),
+    job('已经交了', 'submitted'),
+    job('太忙', 'unknown', 3),
+    job('太忙又被拒绝', 'unknown', 3),
+    job('太忙没有动', 'unknown', 3),
+    job('太忙刚点了再试', 'unknown', 3),
+    job('状态不明', 'unknown'),
+  ];
+  const now = [
+    job('排队', 'succeeded', 0, 'settled'),
+    job('还在排队', 'queued'),
+    job('已经交了', 'succeeded', 0, 'settled'),
+    job('太忙', 'succeeded', 3, 'settled'),
+    job('太忙又被拒绝', 'unknown', 6),
+    job('太忙没有动', 'unknown', 3),
+    job('太忙刚点了再试', 'queued', 3),
+    job('状态不明', 'cancelled', 0, 'released'),
+    job('新的', 'submitted'),
+    job('新的，没有扣费', 'failed', 0, 'released'),
+  ];
+  expect(compareJobs(now, then)).toEqual({ count: 4, cents: 1000 });
 });
 
 test.concurrent('恢复之后，备份里排队的真实任务不再交；有编号的接着取；说清楚之后花了多少', async ({
@@ -118,6 +168,14 @@ test.concurrent('恢复之后，备份里排队的真实任务不再交；有编
       home,
       `select sum(cost_cents)::int as cents from jobs where id in ('${queued.id}', '${extra.id}')`,
     );
+    // 又有一个余额不足停着，等下换回来时用。
+    fake.next('create', ({ reply }) =>
+      reply(400, { code: 'insufficient_credits', message: '', details: {} }),
+    );
+    const held = await me.submitVideo(await newShot());
+    await expect
+      .poll(async () => (await me.readJob(held.id)).problem, { timeout: 40_000 })
+      .toContain('余额');
     const created = fake.count('create');
 
     const output = await gfsOk(home.root, ['restore', backup, '--yes']);
@@ -135,6 +193,15 @@ test.concurrent('恢复之后，备份里排队的真实任务不再交；有编
     // 由人决定：确认没有交过，就释放。
     await me.post(`/api/jobs/${queued.id}/resolve`, { action: 'not_submitted' });
     expect((await me.readJob(queued.id)).status).toBe('cancelled');
+
+    // 换回挪开的那一份：这一份里后来又交过真实任务，所以那边停着的也不自动再交。
+    await waitFor(await me.submitVideo(await newShot()), 'succeeded');
+    const [aside = ''] = readdirSync(home.root).filter((name) => name.startsWith('data-before'));
+    const back = await gfsOk(home.root, ['restore', aside, '--yes']);
+    expect(back).toContain('备份之后提交过 1 个真实任务');
+    expect(back).toContain('有 1 个真实任务还没有交给供应商');
+    expect((await me.readJob(held.id)).status).toBe('unknown');
+    expect((await me.readJob(extra.id)).status).toBe('succeeded');
   } finally {
     await fake.stop();
   }

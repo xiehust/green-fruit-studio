@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { describeBytes, FULL_DISK_BYTES, freeBytes } from './files.ts';
 import { type Home, PROGRAM_ROOT } from './home.ts';
+import { readLocal } from './local-web.ts';
 import { isStudioLocked, lockStudio } from './lock.ts';
 import { lastLines, logPath, openLog, readFrom, sizeOf } from './logs.ts';
 import { checkSocketPath, hasPostgres } from './postgres.ts';
@@ -187,10 +188,8 @@ function watchForLost(home: Home) {
 export async function isWebHealthy(port: number, waitMs = 0): Promise<boolean> {
   const deadline = Date.now() + waitMs;
   while (true) {
-    const answer = await fetch(`http://127.0.0.1:${port}/api/health`, {
-      signal: AbortSignal.timeout(5000),
-    }).catch(() => null);
-    if (answer?.ok) return true;
+    const answer = await readLocal(port, '/api/health').catch(() => null);
+    if (answer?.status === 200) return true;
     if (Date.now() > deadline) return false;
     await sleep(500);
   }

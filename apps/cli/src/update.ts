@@ -8,6 +8,7 @@ import { removeAll, requireSpace } from './copy.ts';
 import { sha256Of } from './download.ts';
 import { readIfExists, syncDirectory } from './files.ts';
 import type { Home } from './home.ts';
+import { readLocal } from './local-web.ts';
 import {
   clearPending,
   finishSwap,
@@ -19,7 +20,7 @@ import {
   swapData,
   writePending,
 } from './pending.ts';
-import { messageOf, Problem } from './problem.ts';
+import { isDiskFull, messageOf, Problem } from './problem.ts';
 import { currentVersion, launcherOf, runProgram, thisProgram } from './programs.ts';
 import { describeLater, describeSettled, prepareIncoming, readLaterJobs } from './restore.ts';
 import { type OnWait, start, stop, whileLocked } from './start.ts';
@@ -173,6 +174,13 @@ async function replace(
     );
     return { version: to.version, state, backup };
   } catch (error) {
+    // 管理进程已经记下更新好了，就是新的一版已经用起来了，里面可能有新做的内容，不能再换回去。
+    if (pending.step === 'starting' && !readPending(home)) {
+      throw new Problem(
+        `已经更新到 ${to.version}，能用，但是最后出了错：${messageOf(error)}。请执行 gfs status 看一下。更新之前的备份在 ${backup}`,
+        { cause: error },
+      );
+    }
     say(`新的一版不能用，正在换回来：${messageOf(error)}`);
     const lines = await undo(home, pending);
     if (wasRunning) await start(home);
@@ -194,16 +202,13 @@ async function change(home: Home, to: Program): Promise<void> {
     throw new Problem(`换不了程序：${switched.output.trim()}`);
   }
   const { port } = await start(home, { launcher, check: true });
-  await checkWeb(`http://127.0.0.1:${port}`);
+  await checkWeb(port ?? 0);
   await stop(home);
 }
 
 /** 网页打得开，里面引用的脚本都在，没有登录的读不到内容。 */
-async function checkWeb(origin: string): Promise<void> {
-  const get = async (path: string) => {
-    const response = await fetch(`${origin}${path}`, { signal: AbortSignal.timeout(30_000) });
-    return { status: response.status, text: await response.text() };
-  };
+async function checkWeb(port: number): Promise<void> {
+  const get = (path: string) => readLocal(port, path, 30_000);
   const page = await get('/');
   const scripts = [...page.text.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((one) => one[1]);
   if (page.status !== 200 || scripts.length === 0) {
@@ -218,8 +223,15 @@ async function checkWeb(origin: string): Promise<void> {
 }
 
 /** 换回原来的程序和数据。可以重复做，做到一半断电也能接着做。返回要告诉主人的话。 */
-async function undo(home: Home, { step, from, backup }: PendingUpdate): Promise<string[]> {
+async function undo(home: Home, pending: PendingUpdate): Promise<string[]> {
+  const { step, from, backup } = pending;
   await stop(home);
+  try {
+    writePending(home, { ...pending, undoing: true });
+  } catch (error) {
+    // 磁盘满了也要换得回来。这时再断电，下次会先试一次新的一版。
+    if (!isDiskFull(error)) throw error;
+  }
   return whileLocked(home, async () => {
     const aside = freshPath(join(home.root, `data-failed-update-${stampOf()}`));
     const switchBack = async () => {
@@ -263,7 +275,7 @@ export async function finishPending(home: Home, say: Say = console.log): Promise
     await whileLocked(home, () => finishSwap(home, pending));
     return;
   }
-  if (pending.step === 'starting') {
+  if (pending.step === 'starting' && !pending.undoing) {
     // 只差启动，多半是更新的命令自己被打断了，或者正好断电。新的能用，就当作更新好了。
     say(`上次更新到 ${pending.to.version} 时中断了，接着启动`);
     try {
@@ -271,6 +283,7 @@ export async function finishPending(home: Home, say: Say = console.log): Promise
       await clearPending(home);
       return;
     } catch (error) {
+      if (!readPending(home)) throw error;
       say(`启动不了：${messageOf(error)}`);
     }
   }

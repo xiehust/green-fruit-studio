@@ -51,11 +51,18 @@ beforeAll(async () => {
 }, 240_000);
 afterAll(() => rm(directory, { recursive: true, force: true }));
 
+/** 上一个做完了才做下一个：几份共用同样的文件，一边打包一边有别的在加名字，tar 会说文件变了。 */
+let making: Promise<unknown> = Promise.resolve();
 /** 新的一版：和旧的一样，只多一条迁移。change 再弄坏一点什么。不压缩，快一些。 */
-export async function makeNew(
+export function makeNew(
   name: string,
   change: (root: string) => Promise<unknown> = async () => {},
 ): Promise<string> {
+  const made = making.then(() => packNew(name, change));
+  making = made.catch(() => {});
+  return made;
+}
+async function packNew(name: string, change: (root: string) => Promise<unknown>): Promise<string> {
   const root = join(directory, `new-${name}`, NEW);
   await linkTree(unpacked, root);
   await put(

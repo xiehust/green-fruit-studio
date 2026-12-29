@@ -1,5 +1,5 @@
-import { existsSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, readdirSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { type Database, findUnknownMigrations, migrateToLatest } from '@green-fruit/db';
 import { transitions } from '@green-fruit/jobs';
 import { type Kysely, sql } from 'kysely';
@@ -19,16 +19,20 @@ import { currentPlatform, POSTGRES_MAJOR } from './tools.ts';
 import { uninterrupted } from './uninterrupted.ts';
 
 /** 真实任务里和花钱有关的几项。这几列从有任务表起就有，旧的数据库也读得出来。 */
-interface RealJob {
+export interface RealJob {
   id: string;
   status: string;
   cost_cents: number;
   cost_state: string;
+  /** 供应商太忙拒绝过几次。旧的数据库没有这一列，当作 0。 */
+  busy_refusals: number;
 }
 
 async function readRealJobs(db: Kysely<Database>): Promise<RealJob[]> {
   const { rows } = await sql<RealJob>`
-    select id, status, cost_cents, cost_state from jobs where not simulated`.execute(db);
+    select id, status, cost_cents, cost_state,
+        coalesce((to_jsonb(jobs) ->> 'busy_refusals')::int, 0) as busy_refusals
+      from jobs where not simulated`.execute(db);
   return rows;
 }
 
@@ -40,14 +44,19 @@ export interface LaterJobs {
 
 /**
  * 现在的数据里，哪些是备份之后才交给供应商的：备份里没有，或者当时还没有交上去，现在交上去了，而且没有确定
- * 不收费。
+ * 不收费。当时太忙停下、之后又试过的也算：每试一次都可能再扣一次费。
  */
-function compareJobs(now: RealJob[], then: RealJob[]): LaterJobs {
-  const before = new Map(then.map((job) => [job.id, job.status]));
-  const later = now.filter(({ id, status, cost_state }) => {
-    const was = before.get(id);
-    const wasWaiting = was === undefined || was === 'queued' || was === 'submitting';
-    return wasWaiting && status !== 'queued' && cost_state !== 'released';
+export function compareJobs(now: RealJob[], then: RealJob[]): LaterJobs {
+  const before = new Map(then.map((job) => [job.id, job]));
+  const later = now.filter((job) => {
+    const was = before.get(job.id);
+    if (job.cost_state === 'released') return false;
+    const refusedSince = job.busy_refusals > (was?.busy_refusals ?? 0);
+    // 还没有交，或者点了再试、还没有轮到。
+    if (job.status === 'queued' && !refusedSince) return false;
+    if (!was || was.status === 'queued' || was.status === 'submitting') return true;
+    const wasBusy = was.status === 'unknown' && was.busy_refusals > 0;
+    return wasBusy && (job.status !== 'unknown' || refusedSince);
   });
   return { count: later.length, cents: later.reduce((sum, job) => sum + job.cost_cents, 0) };
 }
@@ -62,7 +71,7 @@ export interface Prepared {
   /** 备份里的真实任务，处理之前的样子。 */
   jobs: RealJob[];
   /** 还没有交上去、改成要人核对的。 */
-  settled: { unknown: number; failed: number };
+  settled: transitions.Settled;
   upgraded: string[];
   works: number;
   takenAt: string;
@@ -123,7 +132,7 @@ export async function prepareIncoming(
           const jobs = await readRealJobs(db);
           const settled = settle
             ? await transitions.settleRestored(db, describeTime(record.takenAt))
-            : { unknown: 0, failed: 0 };
+            : { unknown: 0, failed: 0, retried: 0 };
           return { jobs, settled, upgraded, works: record.works, takenAt: record.takenAt };
         }),
     );
@@ -167,16 +176,22 @@ export function describeLater(later: LaterJobs | null): string {
   return `备份之后提交过 ${later.count} 个真实任务，共 ${yuan(later.cents)}（还没有结果的按预计算）。恢复之后，studio 里看不到这些花费和结果，钱不会退`;
 }
 
-export function describeSettled({ unknown, failed }: Prepared['settled']): string[] {
+export function describeSettled({ unknown, failed, retried }: transitions.Settled): string[] {
   return [
     ...(unknown > 0
       ? [
-          `备份里有 ${unknown} 个真实任务还没有交给供应商，备份之后可能已经交过，所以不会自动再交，改成“状态不明”，预算先占着。请到供应商的控制台核对，再在“生成记录”里处理：找得到就填编号，没有交过就确认没有提交`,
+          `备份里有 ${unknown} 个真实任务还没有交给供应商，备份之后可能已经交过。所以不会自动再交，改成“状态不明”，预算先占着`,
+          '恢复之后，请到供应商的控制台看有没有这几个任务，再在“生成记录”里处理：有就填编号，没有就确认没有提交',
         ]
       : []),
     ...(failed > 0
       ? [
           `还有 ${failed} 个在排队的拆剧本、整理提示词或等着它的出图，改成“没有成功”，花费先按预计的记，可以重新来一次`,
+        ]
+      : []),
+    ...(retried > 0
+      ? [
+          `备份里有 ${retried} 张图是供应商太忙停下的，之后可能又试过。再试之前，先到供应商的控制台核对`,
         ]
       : []),
   ];
@@ -217,7 +232,12 @@ export async function restore(
       '',
     ].join('\n'),
   );
-  if (!(await confirm('要恢复吗？'))) {
+  // 不同意、按了 Ctrl+C、没有终端可以问，都不留下准备好的那一份，里面有密钥。
+  const isAgreed = await confirm('要恢复吗？').catch(async (error) => {
+    await discardIncoming(home);
+    throw error;
+  });
+  if (!isAgreed) {
     await discardIncoming(home);
     throw new Problem('没有恢复，现在的数据没有动过');
   }
@@ -243,5 +263,89 @@ export async function restore(
   });
 }
 
-export const backupPathOf = (home: Home, given: string) =>
-  given.includes('/') || existsSync(given) ? resolve(given) : join(home.backups, given);
+// ---- 换回挪开的一份 ----
+
+/** 恢复或更新时挪开的数据，名字里有挪开的时间。 */
+const ASIDE =
+  /^data-(?:before-restore|failed-update)-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)\d\d(?:-\d+)?$/;
+export const isAside = (home: Home, path: string) =>
+  dirname(path) === home.root && ASIDE.test(basename(path));
+const describeAsideTime = (path: string) => basename(path).replace(ASIDE, '$1-$2-$3 $4:$5');
+
+/** 有哪些挪开的，新的在前。 */
+export const listAsides = (home: Home): string[] =>
+  readdirSync(home.root)
+    .map((name) => join(home.root, name))
+    .filter((path) => isAside(home, path) && existsSync(withData(home, path).database))
+    .toSorted((a, b) => (describeAsideTime(a) < describeAsideTime(b) ? 1 : -1));
+export const describeAside = (path: string) => `${describeAsideTime(path)} 挪开的  ${path}`;
+
+/**
+ * 恢复错了，换回挪开的那一份。直接挪回来，不复制；现在的这一份再挪到一边，所以还能再换过来。
+ *
+ * 现在的这一份后来交过真实任务的，照恢复备份处理：挪开的那一份里排队的不自动再交。没有交过的，保持原样。
+ */
+export async function restoreAside(
+  home: Home,
+  path: string,
+  { confirm, say = console.log, onWait }: RestoreOptions,
+): Promise<{ aside: string; state: State | null }> {
+  if (!existsSync(withData(home, path).database) || !existsSync(withData(home, path).secrets)) {
+    throw new Problem(`${path} 里没有完整的数据，换不回去`);
+  }
+  const aside = freshPath(join(home.root, `data-before-restore-${stampOf()}`));
+  say(
+    [
+      '',
+      `要换回 ${describeAsideTime(path)} 挪开的那一份数据。`,
+      '在那之后做的内容、花的钱、改的设置和密码，换回之后都看不到了。',
+      `现在的数据不删，挪到 ${aside}，以后还能再换过来`,
+      '',
+    ].join('\n'),
+  );
+  if (!(await confirm('要换回去吗？'))) throw new Problem('没有换，现在的数据没有动过');
+  return uninterrupted(async () => {
+    const { state } = await whileStopped(
+      home,
+      async () => {
+        const jobs = await readAside(home, path);
+        const later = await readLaterJobs(home, jobs, { holdsLock: true });
+        if (later === null || later.count > 0) {
+          say(describeLater(later));
+          const settled = await withAside(home, path, (db) =>
+            transitions.settleRestored(db, describeAsideTime(path)),
+          );
+          for (const line of describeSettled(settled)) say(line);
+        }
+        await swapData(home, { aside, keepAside: true, from: path });
+      },
+      onWait ? { onWait } : undefined,
+      // 换回的起不来，再换过来，两份都留着。
+      () => swapData(home, { aside: path, keepAside: true, from: aside }),
+    );
+    return { aside, state };
+  });
+}
+
+const withAside = <T>(home: Home, path: string, use: (db: Kysely<Database>) => Promise<T>) =>
+  withPostgres(home, { directory: withData(home, path).database, socket: SPARE_SOCKET }, (config) =>
+    withKysely(config, use),
+  );
+
+/** 里面的真实任务。顺便核对打得开、不比现在的程序新。 */
+const readAside = (home: Home, path: string): Promise<RealJob[]> =>
+  withAside(home, path, async (db) => {
+    if ((await findUnknownMigrations(db)).length > 0) {
+      throw new Problem(
+        '这一份数据比现在的程序新，换回去也打不开。请先更新 studio，再换。现在的数据没有动过',
+      );
+    }
+    return readRealJobs(db);
+  });
+
+/** 只写了名字的，先当作备份，再当作挪开的数据。 */
+export function backupPathOf(home: Home, given: string): string {
+  if (given.includes('/') || existsSync(given)) return resolve(given);
+  const aside = join(home.root, given);
+  return isAside(home, aside) && existsSync(aside) ? aside : join(home.backups, given);
+}

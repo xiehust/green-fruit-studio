@@ -8,10 +8,13 @@ import {
   mkdtemp,
   readFile,
   readlink,
+  rename,
   rm,
   symlink,
   writeFile,
 } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
@@ -49,17 +52,18 @@ interface InstallOptions {
   installer?: string;
   /** 前面加上别的命令，例如换一个用户。 */
   wrapper?: string[];
+  env?: NodeJS.ProcessEnv;
 }
 /** 像朋友一样执行 install.sh。家目录是空的，这个终端里的设置都不带。 */
 async function install(
   user: string,
   args: string[],
-  { input = '', bin, installer = built.installer, wrapper = [] }: InstallOptions = {},
+  { input = '', bin, installer = built.installer, wrapper = [], env = {} }: InstallOptions = {},
 ) {
   await mkdir(user, { recursive: true });
   const [command = '', ...rest] = [...wrapper, 'sh', installer, ...args];
   const child = spawn(command, rest, {
-    env: { PATH: [...(bin ? [bin] : []), process.env.PATH].join(delimiter), HOME: user },
+    env: { PATH: [...(bin ? [bin] : []), process.env.PATH].join(delimiter), HOME: user, ...env },
     cwd: directory,
     // 没有终端，和在后台执行一样。
     detached: true,
@@ -239,8 +243,24 @@ test.concurrent('一条命令从 Docker 版换过来：装好、搬好、启动�
   const args = ['--yes', '--files', files, '--from-docker', old.directory];
   const wrong = await install(user, ['--yes', '--from-docker', directory]);
   expect([wrong.code, wrong.output]).toEqual([1, expect.stringContaining('不像是 studio 的代码')]);
-  const { code, output } = await install(user, args);
+  // 旧的里面少了一个文件：写明怎么办，照它说的做就能装好。
+  const [gone = ''] = readdirSync(old.media).filter((name) => !name.startsWith('.'));
+  await rename(join(old.media, gone), join(old.directory, 'moved'));
+  const missing = await install(user, args);
+  expect([missing.code, missing.output]).toEqual([1, expect.stringContaining('--ignore-missing')]);
+  // 公司的网络要经过代理，代理打不开本机的地址。
+  const proxy = createServer((_request, response) => response.writeHead(502).end()).listen(0);
+  await once(proxy, 'listening');
+  const env = { http_proxy: `http://127.0.0.1:${(proxy.address() as AddressInfo).port}` };
+  const { code, output } = await install(user, [...args, '--ignore-missing'], { env });
   expect(code, output).toBe(0);
+  expect(output).toContain('有 1 个图片或视频在旧的里面就找不到，没有搬');
+  const started = await run(join(user, '.green-fruit/bin/gfs'), ['start'], {
+    env: { PATH: process.env.PATH, HOME: user, ...env },
+  });
+  expect(started.stdout).toContain('studio 正在运行');
+  proxy.close();
+  await rename(join(old.directory, 'moved'), join(old.media, gone));
   expect(output).toContain(`把 ${old.directory} 里的作品、图片、花费和密钥搬过来，再启动`);
   expect(output).toContain('搬过来了：3 部作品');
   expect(output).toContain(`http://127.0.0.1:${old.port}`);

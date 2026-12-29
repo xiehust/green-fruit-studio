@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { vi } from 'vitest';
 import { browserOf, pidsOf, processesOf, query } from '../../../test/support/gfs.ts';
@@ -103,7 +104,9 @@ test.concurrent('更新的命令中途被强行结束：下一次启动时换回
     await vi.waitUntil(() => isReached(home), { timeout: 60_000, interval: 5 });
     updating.child.kill('SIGKILL');
     await updating.finished;
-    expect(await own(home, 'start'), name).toContain('时中断了');
+    const started = await own(home, 'start');
+    // 管理进程自己启动好了的，更新已经算做完，不用再说。
+    if (expected === OLD) expect(started, name).toContain('时中断了');
     expect(await versionOf(home), name).toBe(expected);
     const now = await dumpTables((sql) => query(home, sql), {
       works: ['id', 'name'],
@@ -116,6 +119,70 @@ test.concurrent('更新的命令中途被强行结束：下一次启动时换回
     await own(home, 'stop');
     expect(processesOf(home.root), name).toEqual([]);
   }
+});
+
+test.concurrent('更新的命令被强行结束、新的一版已经用起来了：之后启动不了，也不会把数据换回去', async ({
+  oldHome,
+  expect,
+}) => {
+  const home = await oldHome();
+  await addWork(home, '青果');
+  const updating = startOwn(home, 'update', await makeNew('used'), '--yes');
+  // 新的管理进程已经在启动时，才结束更新的命令：它和终端无关，会自己启动好。
+  const isStarting = () => {
+    const pending = readPending(home);
+    const isLast = pending?.kind === 'update' && pending.step === 'starting';
+    return isLast && readState(home)?.status === 'starting';
+  };
+  await vi.waitUntil(isStarting, { timeout: 60_000, interval: 5 });
+  updating.child.kill('SIGKILL');
+  await updating.finished;
+  await vi.waitUntil(() => readState(home)?.status === 'running' && !readPending(home), {
+    timeout: 60_000,
+    interval: 20,
+  });
+  await addWork(home, '更新之后做的');
+  await own(home, 'stop');
+
+  await writeFile(home.options, 'SIMULATED_STEP_MS=abc\n');
+  const failed = await tryOwn(home, 'start');
+  expect([failed.code, failed.output]).toEqual([1, expect.stringContaining('SIMULATED_STEP_MS')]);
+  expect(failed.output).not.toContain('换回');
+  expect(await versionOf(home)).toBe(NEW);
+  await writeFile(home.options, '');
+  await own(home, 'start');
+  expect(await query(home, 'select name from works order by created_at')).toEqual([
+    { name: '青果' },
+    { name: '更新之后做的' },
+  ]);
+  expect(leftIn(home)).toEqual(['data']);
+});
+
+test.concurrent('正在换回来时被强行结束：下一次接着换，不再试新的一版', async ({
+  oldHome,
+  expect,
+}) => {
+  const home = await oldHome();
+  await addWork(home, '青果');
+  const before = await lookOf(home);
+  const archive = await makeNew('undoing', (root) =>
+    put(join(root, 'apps/worker/src/main.ts'), "throw new Error('后台坏了');"),
+  );
+  const updating = startOwn(home, 'update', archive, '--yes');
+  // 程序已经换回旧的，数据还没有：这时断开最容易弄混。
+  await vi.waitUntil(
+    async () => {
+      const pending = readPending(home);
+      return pending?.kind === 'update' && pending.undoing && (await versionOf(home)) === OLD;
+    },
+    { timeout: 90_000, interval: 2 },
+  );
+  updating.child.kill('SIGKILL');
+  await updating.finished;
+  await own(home, 'start');
+  expect(await versionOf(home)).toBe(OLD);
+  expect(await lookOf(home)).toEqual(before);
+  expect(pidsOf(home).worker).not.toBe(0);
 });
 
 test.concurrent('排队的真实任务：后台没有启动过就换回来的，照旧排队；启动过的，改成状态不明', async ({
