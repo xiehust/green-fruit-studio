@@ -255,7 +255,12 @@ export async function openReadyShot(
     episodeId: episode.id as string,
     sceneId: scene.id as string,
     shotId: shot.id as string,
-    addShot,
+    characterId: character.id as string,
+    lookId: look.id as string,
+    locationId: location.id as string,
     send,
+    create,
+    change,
+    addShot,
   };
 }
