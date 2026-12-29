@@ -186,7 +186,9 @@ export function GeneratePanel({
           </p>
         </Notice>
       )}
-      <BudgetSummary budget={budget} workId={workId} real={isReal} />
+      <div id="generate-budget" tabIndex={-1}>
+        <BudgetSummary budget={budget} workId={workId} real={isReal} />
+      </div>
       <Problem text={problem} />
       <UnconfirmedNotice unconfirmed={unconfirmed} busy={busy} />
       {stale !== '' && !blocked && (

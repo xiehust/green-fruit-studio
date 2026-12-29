@@ -69,7 +69,7 @@ export function NextSteps({
                 ? '还没有设置预算上限，在“生成视频”那里填好就能生成'
                 : '按现在的内容再生成一个候选',
             // 正在生成时等着就行。没有预算的，过去当场就能填。
-            to: generating ? '' : 'generate',
+            to: generating ? '' : noBudget ? 'generate-budget' : 'generate',
             done: fresh !== undefined,
           },
     {
