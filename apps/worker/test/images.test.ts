@@ -432,7 +432,7 @@ test('照着出好的一张用中文说要改哪里：只改那一处，第一�
   const recolored = await images.tryRecolor({});
   await wait(ofKind(recolored.json(), 'image')[0], 'succeeded');
   const [first] = (await images.read()).candidates;
-  // 模型把要改的放在最后，程序把它提到人的后面。
+  // 模型把要改的放进了不要紧的，程序把它提到前面。
   answering({
     ...{ key: parts('young woman', '(black hair:1.4)'), outfit: 'coat' },
     rest: [...parts('white shoes'), asked('(ankle-length coat:1.5)')],
@@ -448,7 +448,7 @@ test('照着出好的一张用中文说要改哪里：只改那一处，第一�
   const { candidates, draft } = await images.read();
   expect(candidates[0]).toMatchObject({ note: '大衣再长一点', manual: false });
   expect(candidates.slice(0, 2).map(({ seed }) => seed)).toContain(first?.seed);
-  const revised = 'young woman, (ankle-length coat:1.5), (black hair:1.4), white shoes';
+  const revised = 'young woman, (black hair:1.4), (ankle-length coat:1.5), white shoes';
   expect(candidates[0]?.prompt).toContain(`cel shading. ${revised}. full body`);
   // 要求不会自己跟到下一次：默认还是按描述画，要带上得自己选。
   expect(draft.auto?.description).toContain('young woman aged 20, (black hair:1.4)');

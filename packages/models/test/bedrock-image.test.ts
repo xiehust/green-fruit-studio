@@ -115,7 +115,7 @@ test.each([
     'bedrock:InvokeModel',
   ],
   ['参数不对', 400, 'ValidationException', 'secret detail', RejectedError, '改一改提示词'],
-  ['太频繁', 429, 'ThrottlingException', '', RetryLaterError, '太忙'],
+  ['太频繁', 429, 'ThrottlingException', '', RetryLaterError, '错误码 429'],
 ] as const)('确定没有执行：%s', async (_name, status, type, message, kind, words) => {
   fake.respondWith({ status, type, message });
   const error = await open()

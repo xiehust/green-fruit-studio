@@ -80,7 +80,7 @@ const RULES = `- 全部用英文短语，不写句子，不写同义词和修饰
 - 只写原文有的。原文没有写、但不写就会每次画得不一样的（例如鞋子），补一个最普通的，放 rest。
 - 不写任何人的名字、称呼和它们的拼音或翻译，不写剧情、动作和心情。
 - 版式、背景和镜头由程序另外写，这里不写。
-- style：“画风描述”里和“画风类型”不重复的那一点，最多 6 个英文词；没有就填空字符串。
+- style：“画风描述”里有、“程序已经写在最前面的”里还没有的那一点，最多 6 个英文词。意思差不多的也算有了，填空字符串。
 - avoid：这一张里不要出现的东西，用逗号隔开的英文短语，最多 6 个，最怕多画出来的排最前。不要写和要画的东西沾边的词，例如要画大衣时不写 trench coat，要画发卡时不写 flower。没有就填空字符串。
 - asked：主人这一次要求改的那一样填 true，放进 key；其余和没有要求时都填 false。
 - realPerson：原文要求像某个真实存在的人（明星、演员、历史人物、公众人物）时，照抄原文里的那几个字，key 填空数组；没有这种要求就填 null。`;
@@ -151,6 +151,7 @@ export function writeImagePromptRequest(
     画风类型: STYLE_TYPE_LABELS[style.type],
     画风描述: style.description,
     不能写进去的称呼: names,
+    程序已经写在最前面的: layouts.woman,
     key最多多长: lengthFor(layouts),
   };
   const change = current
@@ -224,15 +225,13 @@ export function readImagePrompt(
       .map(({ zh, en, asked }) => ({ zh: zh.trim(), en: trimEnds(en), asked }))
       .filter(({ en }) => en !== ''),
   ) as [Part[], Part[]];
-  const [subject, ...others] = key;
-  if (!subject) return { problem: '模型没有写出描述，可以再试一次' };
-  // 主人这一次要求改的，一定要排在图片模型看得清的地方，所以不管模型放在哪里，都提到最前。
-  const all = [...others, ...rest];
+  if (key.length === 0) return { problem: '模型没有写出描述，可以再试一次' };
+  // 主人这一次要求改的，一定要排在图片模型看得清的地方，所以模型放错了也算要紧的。原来的先后不动：真的试过，
+  // 把大衣提到头发前面，头发就染上了大衣的颜色。
   const ordered = [
     ...(trimEnds(style) ? [{ zh: '画风', en: trimEnds(style) }] : []),
-    subject,
-    ...all.filter(({ asked }) => asked),
-    ...others.filter(({ asked }) => !asked),
+    ...key,
+    ...rest.filter(({ asked }) => asked),
   ].map(({ zh, en }) => ({ zh, en }));
   const later = rest.filter(({ asked }) => !asked).map(({ zh, en }) => ({ zh, en }));
   const written = {

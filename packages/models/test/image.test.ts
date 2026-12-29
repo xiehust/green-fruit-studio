@@ -120,10 +120,13 @@ test('最前面的很短，把地方留给人和衣服；最怕多画出来的�
   for (const target of ['sheet', 'wide', 'other'] as const) {
     for (const style of ['anime', 'realistic'] as const) {
       const { layouts, avoid } = recipeOf(target, style);
-      for (const layout of Object.values(layouts)) expect(countTokens(layout)).toBeLessThan(25);
+      for (const layout of Object.values(layouts)) expect(countTokens(layout)).toBeLessThan(28);
       expect(countTokens(avoid.first)).toBeLessThan(20);
       // 要画的内容里不提人，写了“没有人”反而会画出来，只写在不要出现的里。
-      if (target === 'sheet') continue;
+      if (target === 'sheet') {
+        expect(layouts.woman).toContain('front view, side view, face close-up');
+        continue;
+      }
       expect(layouts.woman).not.toMatch(/people|person|nobody|no one/);
       expect(avoid.first).toMatch(/^people, person/);
     }
@@ -221,7 +224,7 @@ test('整理提示词：把中文、不能写的称呼和主人的要求都交�
   });
   // 告诉它 key 能写多长，比真的少一些。
   const room = Number(/"key最多多长": (\d+)/.exec(first.user)?.[1]);
-  expect(room).toBeGreaterThan(40);
+  expect(room).toBeGreaterThan(35);
   expect(room + countTokens(`${layouts.woman}.`)).toBeLessThan(PROMPT_TOKENS_MAX);
   expect(first.user).toContain('深蓝长发');
   expect(first.user).toContain('"不能写进去的称呼"');
@@ -261,17 +264,17 @@ const good = {
   ...{ figure: 'man', outfit: 'skirt', hair: 'long' },
 };
 
-test('不相信文字模型的回答；主人这一次要求的排到人的后面', () => {
+test('不相信文字模型的回答；主人这一次要求的都算要紧的', () => {
   expect(readImagePrompt('look', good)).toEqual({
-    description: 'watercolor, young woman, (long coat:1.5), black hair, white shoes',
+    description: 'watercolor, young woman, black hair, (long coat:1.5), white shoes',
     avoid: 'belt',
     assumedOrigin: true,
     sheet: { figure: 'man', outfit: 'coat', hair: 'long' },
     key: [
       { zh: '画风', en: 'watercolor' },
       { zh: '原文 young woman', en: 'young woman' },
-      { zh: '原文 (long coat:1.5)', en: '(long coat:1.5)' },
       { zh: '原文 black hair,', en: 'black hair' },
+      { zh: '原文 (long coat:1.5)', en: '(long coat:1.5)' },
     ],
     rest: [{ zh: '原文 white shoes', en: 'white shoes' }],
   });

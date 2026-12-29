@@ -140,15 +140,16 @@ interface Recipe {
   /** 只有画地点时才用。 */
   stylePreset: string | null;
 }
-const VIEWS =
-  'full body front view, full body side profile, face close-up, same outfit in every view, plain light grey background';
+/** 三格各是什么也要写在前面：放到最后时，图片模型看不到，真的多画过一个人。 */
+const VIEWS = 'front view, side view, face close-up';
+const VIEWS_FINISH = 'full body, same outfit in every view, plain light grey background';
 /** 每种画风的参数，由真接口试出来，见 docs/research/bedrock-image.md。 */
 const RECIPES: Record<StyleType, Recipe> = {
   anime: {
     sheet: {
       layout: () =>
-        'character turnaround sheet of the same character, 2D anime illustration, clean line art, cel shading',
-      finish: VIEWS,
+        `character turnaround sheet of the same character, ${VIEWS}, 2D anime illustration, cel shading`,
+      finish: `${VIEWS_FINISH}, clean line art`,
       avoidFirst: 'extra people, back view',
     },
     sheetStrength: 0.6,
@@ -163,8 +164,8 @@ const RECIPES: Record<StyleType, Recipe> = {
     sheet: {
       // 写成“同一个人的三张照片”，才像真人照片，不像三维角色。
       layout: (figure) =>
-        `three separate photos of the same ${figure} side by side, photorealistic studio photograph, real person`,
-      finish: `${VIEWS}, natural skin texture, soft light, realistic human proportions, real person skin pores, fictional person`,
+        `three separate photos of the same ${figure} side by side, ${VIEWS}, studio photo, real person`,
+      finish: `${VIEWS_FINISH}, photorealistic, natural skin texture, soft light, realistic human proportions, real person skin pores, fictional person`,
       avoidFirst: 'extra people, back view, cgi, 3d character, doll',
     },
     sheetStrength: 0.5,

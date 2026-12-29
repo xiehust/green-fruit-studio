@@ -196,6 +196,12 @@ export function GenerateBar({
               )}
               {workerRunning ? '，好了就显示在下面' : '。后台任务进程没有在运行，要先启动它'}。
             </p>
+            {/* 例如供应商限流，不写出来只看得到一直在排队。 */}
+            {[...new Set(running.map(({ problem }) => problem))].filter(Boolean).map((problem) => (
+              <p key={problem} className="warning-text">
+                {problem}。
+              </p>
+            ))}
             <ProgressBar label="正在出图" value={null} />
           </div>
         )}

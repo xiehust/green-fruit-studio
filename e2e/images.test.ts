@@ -1,7 +1,7 @@
 import type { ModelSettings } from '@green-fruit/shared';
 import { expect, type Page, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
-import { DISCONNECTS, FILTERED } from './image-provider.ts';
+import { DISCONNECTS, FILTERED, THROTTLED } from './image-provider.ts';
 import { IMAGES, inStudio, PICKING } from './studios.ts';
 import {
   answer,
@@ -455,6 +455,12 @@ test.describe('用真实的模型', () => {
     await writeEnglish(page, `young woman, ${FILTERED}`);
     expect(await pay(page, '还要再花', '仍然花')).toContain('不知道出成没有');
     await expect(main).toContainText('先按扣费记账', SLOW);
+
+    // 供应商限流时会自动再试，写明为什么一直在排队。
+    await writeEnglish(page, `young woman, ${THROTTLED}`);
+    await pay(page, '还要再花', '仍然花');
+    await expect(bar(page).getByRole('status').last()).toContainText('供应商现在太忙', SLOW);
+    await expect(thumb(page, 1)).toBeVisible(SLOW);
   });
 
   for (const color of THEMES) {

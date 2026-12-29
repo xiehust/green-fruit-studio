@@ -88,7 +88,12 @@ function explain(error: unknown, awsIdentity: boolean, isTimeout: boolean): Erro
     if (LEGACY.test(error.text)) return new RejectedError(LEGACY_HINT);
     const context = { started: false, awsIdentity, isBedrock: true, wording: WORDING };
     const { code, hint } = explainReported(error, context);
-    if (code === 'rate_limited') return new RetryLaterError(hint);
+    // 429 是账号的额度用完了，503 是供应商自己忙。官方写明两种都没有处理，写出来才知道要不要去提额度。
+    if (code === 'rate_limited') {
+      return new RetryLaterError(
+        `供应商现在太忙，或者用得太快了，这次没有执行${error.status ? `（错误码 ${error.status}）` : ''}`,
+      );
+    }
     return NOT_RUN.has(code) ? new RejectedError(hint) : new Error(hint);
   }
   return new Error(isTimeout ? '等了很久没有收到供应商的回答' : '连接中途断开，没有收到图片');

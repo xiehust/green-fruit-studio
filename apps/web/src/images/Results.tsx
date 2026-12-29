@@ -259,7 +259,7 @@ export function Results({
                 maxLength={IMAGE_NOTE_MAX_LENGTH}
                 placeholder={
                   target === 'sheet'
-                    ? '想改哪里？例如：大衣再长一点'
+                    ? '想改哪里？例如：毛衣换成黑色，不要帽子'
                     : '想改哪里？例如：灯再暗一点，地上有积水'
                 }
               />
