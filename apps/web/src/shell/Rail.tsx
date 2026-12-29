@@ -1,6 +1,7 @@
 import { type CurrentUser, ROLE_LABELS } from '@green-fruit/shared';
 import { Boxes, LayoutGrid, LogOut, type LucideIcon, Moon, Sun, UsersRound } from 'lucide-react';
 import { Link, useLocation } from 'react-router';
+import { AgentButton } from '../agent/AgentButton.tsx';
 import { useTheme } from '../theme.ts';
 import { classes } from '../ui/classes.ts';
 import { Menu, MenuHeading, MenuItem } from '../ui/Menu.tsx';
@@ -41,6 +42,7 @@ export function Rail({ user, onSignOut }: { user: CurrentUser; onSignOut: () => 
       <Logo />
       {show(TOP)}
       <div className="rail-space" />
+      <AgentButton />
       {show(BOTTOM)}
       <ThemeButton />
       <Menu

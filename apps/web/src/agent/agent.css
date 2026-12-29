@@ -1,0 +1,214 @@
+/* 右边一栏“agent 在做什么”。窗口够宽时放在旁边，窄时浮在内容上面，不把画布和分镜页挤坏。 */
+.shell:has(> .agent-panel) {
+  grid-template-columns: var(--rail) minmax(0, 1fr) 340px;
+}
+
+.agent-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--bg-panel);
+  border-left: 1px solid var(--line-strong);
+}
+
+@media (width < 1600px) {
+  .shell:has(> .agent-panel) {
+    grid-template-columns: var(--rail) minmax(0, 1fr);
+  }
+
+  .agent-panel {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 8;
+    width: 340px;
+    box-shadow: var(--shadow);
+  }
+}
+
+.agent-head {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.agent-title,
+.agent-control {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.agent-title > svg {
+  color: var(--accent-text);
+}
+
+.agent-title h2 {
+  flex: 1;
+  font-size: var(--size-title);
+}
+
+.agent-control {
+  flex-wrap: wrap;
+}
+
+.agent-control > .button {
+  margin-left: auto;
+}
+
+.agent-problem,
+.agent-empty {
+  padding: 12px 16px 0;
+}
+
+.agent-list {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0 16px 16px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.agent-item {
+  display: flex;
+  gap: 12px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.agent-icon {
+  display: grid;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  color: var(--text-2);
+  background: var(--bg-control);
+  border-radius: 8px;
+  place-items: center;
+}
+
+.agent-item.failed .agent-icon,
+.agent-item.refused .agent-icon {
+  color: var(--warn);
+  background: var(--warn-soft);
+}
+
+.agent-item.undone .agent-summary {
+  color: var(--text-3);
+  text-decoration: line-through;
+}
+
+.agent-body {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+}
+
+.agent-body p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.agent-summary {
+  font-weight: 500;
+}
+
+.agent-body summary {
+  color: var(--text-2);
+  font-size: var(--size-small);
+  cursor: pointer;
+}
+
+.agent-changes {
+  max-height: 220px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  color: var(--text-2);
+  font-size: var(--size-small);
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.agent-changes del {
+  color: var(--text-3);
+}
+
+.agent-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  font-size: var(--size-small);
+}
+
+.agent-foot > .muted {
+  flex: 1;
+  min-width: 120px;
+}
+
+.agent-foot > .problem {
+  flex-basis: 100%;
+}
+
+.agent-link {
+  padding: 4px;
+  color: var(--accent-text);
+  font-size: var(--size-small);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+/* 窄栏里的入口。 */
+.agent-button {
+  position: relative;
+}
+
+.agent-dot {
+  position: absolute;
+  top: 6px;
+  right: 9px;
+  width: 8px;
+  height: 8px;
+  background: var(--text-3);
+  border: 2px solid var(--bg-panel);
+  border-radius: 50%;
+  box-sizing: content-box;
+}
+
+.agent-dot.connected {
+  background: var(--ok-bar);
+}
+
+.agent-dot.stopped {
+  background: var(--warn-bar);
+}
+
+/* “去看”那一条，在内容上方正中，不挡右下角的付费按钮。 */
+.agent-invite {
+  position: fixed;
+  top: 68px;
+  left: 50%;
+  z-index: 9;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  max-width: 560px;
+  padding: 8px 8px 8px 14px;
+  transform: translateX(-50%);
+}
+
+.agent-invite > svg {
+  flex: none;
+  color: var(--accent-text);
+}
+
+.agent-invite p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

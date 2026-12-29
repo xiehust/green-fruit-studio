@@ -16,6 +16,7 @@ const envSchema = z.object({
   SESSION_SECRET: z.string('缺少').min(32, '至少 32 个字符'),
   APP_ORIGIN: optional(z.url({ protocol: /^https?$/ }).optional()),
   TRUSTED_PROXIES: optional(z.string().optional()),
+  AGENT_SOCKET: optional(z.string().startsWith('/', '要写完整的路径').optional()),
 });
 
 export interface AppConfig {
@@ -37,7 +38,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     );
     throw new Error(`环境变量有误，请参考 .env.example\n${problems.join('\n')}`);
   }
-  const { HOST, PORT, SESSION_SECRET, APP_ORIGIN, TRUSTED_PROXIES } = parsed.data;
+  const { HOST, PORT, SESSION_SECRET, APP_ORIGIN, TRUSTED_PROXIES, AGENT_SOCKET } = parsed.data;
 
   const origin = new URL(APP_ORIGIN ?? `http://127.0.0.1:${PORT}`);
   const trustedProxies = parseTrustedProxies(TRUSTED_PROXIES ?? '');
@@ -58,6 +59,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   return {
     host: HOST,
     port: PORT,
+    /** 外面的 agent 从这个 Unix socket 进来。没有设置就不接 agent。 */
+    agentSocket: AGENT_SOCKET ?? null,
     app,
     mediaDirectory: mediaDirectoryFromEnv(env),
     postgres: postgresConfigFromEnv(env),
