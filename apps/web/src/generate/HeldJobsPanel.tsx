@@ -1,22 +1,26 @@
 import {
   CONFIRM_REASON_LABELS,
   HELD_HOURS_MAX,
+  type HeldCancellation,
   type HeldJob,
   type HeldJobs,
   VIDEO_MODE_LABELS,
 } from '@green-fruit/shared';
 import { Wallet, X } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { api } from '../api.ts';
 import { formatYuan } from '../money.ts';
 import { Problem } from '../Problems.tsx';
 import { Button } from '../ui/Button.tsx';
+import { Notice } from '../ui/Notice.tsx';
 import { Panel } from '../ui/Panel.tsx';
 import { useAction } from '../useAction.ts';
+import { describeCancellation } from './held-words.ts';
 import './held.css';
 
-const idsOf = (jobs: readonly HeldJob[]) => jobs.map(({ id }) => id);
+const reservedOf = (jobs: readonly HeldJob[]) =>
+  jobs.reduce((sum, job) => sum + job.reservedCents, 0);
 
 /**
  * 余额不足停下的视频。没有变的，充值后自动接着交；停太久、内容或价格变了的，看过多少钱再确认一次，或者
@@ -40,28 +44,56 @@ export function HeldJobsPanel({
     panel.current?.focus({ preventScroll: true });
   }, [wanted, isShown]);
   const { run, busy, problem } = useAction();
+  /** 刚才取消了几个、几个没有取消到。那一块处理完就不见了，所以要留着说明。 */
+  const [done, setDone] = useState<HeldCancellation | null>(null);
   // 重复发也不会多花：接着交过的已经不在里面，服务器会说明刚刚变了。
-  const send = (what: string, path: string, body: object) =>
+  const send = (what: string, act: () => Promise<unknown>) =>
     void run(what, async () => {
+      setDone(null);
       try {
-        await api('POST', `/api/works/${workId}/held-jobs/${path}`, { body });
+        await act();
       } finally {
         await onChanged();
       }
     });
-  // 都处理完了，刚才没做成的原因还要看得到。
-  if (!held) return <Problem text={problem} />;
-  const { jobs, confirmCents, fingerprint } = held;
-  const toConfirm = jobs.filter(({ reasons }) => reasons.length > 0);
-  const waiting = jobs.filter(({ reasons }) => reasons.length === 0);
-  const cancel = (some: readonly HeldJob[]) => send('取消', 'cancel', { jobIds: idsOf(some) });
+  const url = `/api/works/${workId}/held-jobs`;
+  const confirm = () =>
+    send('接着交', () =>
+      api('POST', `${url}/confirm`, { body: { fingerprint: held?.fingerprint } }),
+    );
+  const cancel = (some: readonly HeldJob[]) =>
+    send('取消', async () => {
+      setDone(await api('POST', `${url}/cancel`, { body: { jobIds: some.map(({ id }) => id) } }));
+    });
+  // 都处理完了，刚才没做成的原因、没有取消到的几个还要看得到。
+  const outcome = (
+    <>
+      <Problem text={problem} />
+      {done && <Cancelled done={done} />}
+    </>
+  );
+  if (!held) return outcome;
+  const { jobs, atVendor, confirmCents } = held;
+  const deleted = jobs.filter(({ deletedNumbers }) => deletedNumbers.length > 0);
+  const left = jobs.filter((job) => !deleted.includes(job));
+  const toConfirm = left.filter(({ reasons }) => reasons.length > 0);
+  const waiting = left.filter(({ reasons }) => reasons.length === 0);
   const isChanged = toConfirm.some(({ reasons }) => reasons.includes('content'));
   return (
     <div id="held" ref={panel} tabIndex={-1}>
       <Panel title={`余额不足停下的（${jobs.length}）`} aria-label="余额不足停下的">
         <p className="muted">这些都还没有交给供应商，没有花钱，但占用着预算。</p>
-        <Problem text={problem} />
-        {fingerprint && (
+        {outcome}
+        {atVendor.jobs > 0 && (
+          <Notice tone="warning">
+            <p>
+              另外有 {atVendor.jobs} 个已经交给供应商，被它暂停着，一共 {formatYuan(atVendor.cents)}
+              。<strong>充值后它会接着做并扣费</strong>
+              ，改过内容也一样，我们拦不住。在下面“等你处理”里。
+            </p>
+          </Notice>
+        )}
+        {held.fingerprint && (
           <section className="held-group" aria-label="要你确认">
             <h3>要你确认（{toConfirm.length}）</h3>
             <p>
@@ -75,17 +107,25 @@ export function HeldJobsPanel({
               。确认之前请先给供应商充值，余额还不够的话会再停下。
             </p>
             <div className="actions">
-              <Button
-                variant="paid"
-                icon={Wallet}
-                disabled={busy}
-                onClick={() => send('接着交', 'confirm', { fingerprint })}
-              >
+              <Button variant="paid" icon={Wallet} disabled={busy} onClick={confirm}>
                 花 {formatYuan(confirmCents)}，接着交 {toConfirm.length} 个
               </Button>
               <Button icon={X} disabled={busy} onClick={() => cancel(toConfirm)}>
                 都不要了，取消 {toConfirm.length} 个
               </Button>
+            </div>
+          </section>
+        )}
+        {deleted.length > 0 && (
+          <section className="held-group" aria-label="镜头已经删掉">
+            <h3>镜头已经删掉，只能取消（{deleted.length}）</h3>
+            <p>做出来也没有镜头能选用，所以充值了也不会交。取消之后，占用的预算就释放。</p>
+            <HeldList jobs={deleted} />
+            <div className="actions">
+              <Button icon={X} disabled={busy} onClick={() => cancel(deleted)}>
+                取消镜头已经删掉的 {deleted.length} 个
+              </Button>
+              <span className="muted">一共占用 {formatYuan(reservedOf(deleted))}</span>
             </div>
           </section>
         )}
@@ -101,13 +141,32 @@ export function HeldJobsPanel({
               <Button icon={X} disabled={busy} onClick={() => cancel(waiting)}>
                 取消这 {waiting.length} 个
               </Button>
-              <span className="muted">
-                一共占用 {formatYuan(waiting.reduce((sum, job) => sum + job.reservedCents, 0))}
-              </span>
+              <span className="muted">一共占用 {formatYuan(reservedOf(waiting))}</span>
             </div>
           </section>
         )}
       </Panel>
+    </div>
+  );
+}
+
+/** 看到的时候还停着，点的时候可能已经在别处确认过，或者充值后交上去了，所以每一个都要有交代。 */
+function Cancelled({ done }: { done: HeldCancellation }) {
+  const box = useRef<HTMLDivElement>(null);
+  const lines = describeCancellation(done);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 每次取消之后移过去看一次
+  useEffect(() => {
+    // 不能返回它的结果：新的浏览器里是 Promise，会被当成清理函数。
+    box.current?.scrollIntoView({ block: 'nearest' });
+  }, [done]);
+  const isAll = lines.length === 1 && done.cancelled > 0;
+  return (
+    <div ref={box} className="held-outcome">
+      <Notice tone={isAll ? 'success' : 'warning'} role="status">
+        {lines.map((line) => (
+          <p key={line}>{line}</p>
+        ))}
+      </Notice>
     </div>
   );
 }
@@ -132,7 +191,7 @@ function HeldList({ jobs }: { jobs: readonly HeldJob[] }) {
               {formatYuan(job.cents)}
               {job.cents !== job.reservedCents && `，提交时是 ${formatYuan(job.reservedCents)}`}
             </span>
-            {job.reasons.length > 0 && (
+            {job.reasons.length > 0 && job.deletedNumbers.length === 0 && (
               <span className="warning-text">
                 {job.reasons.map((reason) => CONFIRM_REASON_LABELS[reason]).join('，')}
               </span>

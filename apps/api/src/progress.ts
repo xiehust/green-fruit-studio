@@ -71,7 +71,7 @@ export async function readEpisodeProgressIn(
         shotId: shot.id,
         ...(stages.get(shot.segment_id) as SegmentStage),
         speech: countSpeech(contents.get(shot.segment_id), shot.id),
-        active: activityOf(jobs),
+        active: activityOf(jobs.map((job) => ({ ...job, providerStatus: job.provider_status }))),
         attentionJobId: jobs.find(needsPerson)?.id ?? null,
         failure: toShotFailure(failure),
       };

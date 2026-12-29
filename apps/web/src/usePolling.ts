@@ -1,7 +1,7 @@
 import type { Activity } from '@green-fruit/shared';
 import { useEffect } from 'react';
 
-/** 几处合起来，只要有一处很快会变，就看得勤一些。 */
+/** 几处合起来，只要有一处很快会变，就看得勤一些。停着的也要看：充值之后会自己接着做。 */
 export const busiest = (items: readonly { active: Activity | null }[]): Activity | null =>
   items.some(({ active }) => active === 'busy')
     ? 'busy'

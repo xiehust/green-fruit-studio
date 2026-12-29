@@ -34,8 +34,8 @@ export function ShotInspector({ shotId }: { shotId: string }) {
 
 /** 同一页里还有候选时用它，和候选放在同一个 ShotProvider 里。 */
 export function ShotTabs() {
-  const { jobs, unsaved, running, stale, refresh, tab, openTab } = useShot();
-  const finished = useFinished(running.length > 0, jobs.candidates.length);
+  const { jobs, unsaved, running, paused, stale, refresh, tab, openTab } = useShot();
+  const finished = useFinished(running.length + paused.length > 0, jobs.candidates.length);
   const waiting = jobs.jobs.filter(needsPerson).length;
   const tabs: TabItem<ShotTab>[] = [
     {
@@ -154,7 +154,7 @@ function BlockingFields() {
 }
 
 function GenerateTab() {
-  const { shot, jobs, preview, models, running, unsettled, unsaved, stale, read, openTab } =
+  const { shot, jobs, preview, models, running, paused, unsettled, unsaved, stale, read, openTab } =
     useShot();
   return (
     <>
@@ -173,6 +173,7 @@ function GenerateTab() {
       <NextSteps
         jobs={jobs}
         generating={running.length > 0}
+        paused={paused[0]}
         unsettled={unsettled}
         workId={shot.work.id}
       />
@@ -185,6 +186,7 @@ function GenerateTab() {
         budget={jobs.budget}
         jobs={jobs.jobs}
         running={running}
+        paused={paused}
         unsettled={unsettled}
         unsaved={unsaved}
         stale={stale}

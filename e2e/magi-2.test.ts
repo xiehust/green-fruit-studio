@@ -414,8 +414,11 @@ test('余额不足时暂停，告诉主人去充值，充值后自动继续；�
   await pickMagi(page);
   await pay(page).click();
   await openTab(page, '记录');
-  await expect(records(page)).toContainText('充值之后会自动继续', SLOW);
-  await expect(records(page).getByText('已暂停')).toBeVisible();
+  await expect(records(page)).toContainText(
+    '充值后它会接着做并扣费，改过内容也一样，我们拦不住',
+    SLOW,
+  );
+  await expect(records(page).getByText('供应商已暂停')).toBeVisible();
   await expect(records(page).getByRole('link', { name: '打开供应商的控制台' })).toBeVisible();
   await expect(page.getByText('有生成任务等你处理。')).toBeVisible();
   await setStep(action, 'running');
@@ -591,7 +594,7 @@ for (const color of THEMES) {
     await expect(panel(page)).not.toContainText('模拟的提示音');
     await pay(page).click();
     await openTab(page, '记录');
-    await expect(records(page).getByText('已暂停')).toBeVisible(SLOW);
+    await expect(records(page).getByText('供应商已暂停')).toBeVisible(SLOW);
     await check(page, '暂停');
     await openTab(page, '生成');
     await pay(page).click();

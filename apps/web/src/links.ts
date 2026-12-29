@@ -1,4 +1,4 @@
-import type { BatchReason, HomeTodo, WorkPosition } from '@green-fruit/shared';
+import type { BatchReason, HomeTodo, RecordsPlace, WorkPosition } from '@green-fruit/shared';
 
 /** 一集的画布，可以直接选中一个镜头。 */
 export const canvasPath = (episodeId: string, shotId?: string) =>
@@ -30,6 +30,12 @@ export const jobPath = (workId: string, job: { id: string; shotId: string | null
 
 /** 余额不足停下的几个，一起确认或者取消。 */
 export const heldPath = (workId: string) => `/works/${workId}/jobs#held`;
+
+/** 去作品的“生成记录”处理，和链接上写什么。 */
+export const recordsLink = (workId: string, place: RecordsPlace) =>
+  place === 'held'
+    ? { to: heldPath(workId), text: '去处理停下的视频' }
+    : { to: `/works/${workId}/jobs`, text: '去看生成记录' };
 
 /** 去哪里处理。为 null 时打开导入对话框。 */
 export function todoPath(todo: HomeTodo): string | null {
@@ -68,6 +74,8 @@ export function batchReasonPath({ place, shotId }: BatchReason): string {
       return '/models';
     case 'job':
       return `/shots/${shotId}#job-${place.id}`;
+    case 'held':
+      return heldPath(place.id ?? '');
     case 'speech':
       return `/shots/${shotId}#speech`;
     case 'shot':

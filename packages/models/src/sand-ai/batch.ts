@@ -115,8 +115,8 @@ export function createBatchCalls(
         status: 'paused',
         reason:
           (pause as { reason?: unknown }).reason === 'insufficient_credits'
-            ? 'Sand.ai 账户余额不足，已经暂停，还没有扣费。充值之后会自动继续；到期还没有充值，就算过期，不收费'
-            : '供应商暂停了这个任务，还没有扣费。请到官方控制台查看原因',
+            ? 'Sand.ai 账户余额不足，它暂停了，还没有扣费。这个已经交给供应商，充值后它会接着做并扣费，改过内容也一样，我们拦不住；到期还没有充值，就算过期，不收费'
+            : '供应商暂停了这个任务，还没有扣费。它恢复之后会接着做并扣费，改过内容也一样，我们拦不住。请到官方控制台查看原因',
         ...deadline,
       };
     }

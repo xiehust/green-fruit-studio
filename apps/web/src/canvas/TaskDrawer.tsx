@@ -20,7 +20,7 @@ export function TaskDrawer({
 }) {
   const [isOpen, setOpen] = useRemembered('canvas-drawer', false);
   const waiting = progress.shots.filter(({ attentionJobId }) => attentionJobId).length;
-  const active = progress.shots.filter((shot) => shot.active).length;
+  const active = progress.shots.filter((shot) => shot.active && shot.active !== 'paused').length;
   return (
     <section className="canvas-drawer" aria-label="任务">
       <header className="canvas-drawer-header">

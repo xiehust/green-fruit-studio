@@ -19,7 +19,7 @@ import {
   spentCents,
   type WorkSettings,
 } from '@green-fruit/shared';
-import { Clapperboard, Hourglass, LoaderCircle, MapPin, Plus, Sparkles } from 'lucide-react';
+import { Clapperboard, MapPin, Plus, Sparkles } from 'lucide-react';
 import { type FormEvent, type ReactNode, useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { ApprovalBadge } from '../ApprovalBadge.tsx';
@@ -36,7 +36,7 @@ import { RefreshProblem } from '../RefreshProblem.tsx';
 import { SaveSection } from '../SaveSection.tsx';
 import { Page } from '../shell/Page.tsx';
 import { useEnterWork } from '../shell/place.tsx';
-import { STAGE_LOOKS } from '../stages.ts';
+import { ACTIVITY_ICONS, ACTIVITY_LABELS, STAGE_LOOKS } from '../stages.ts';
 import { Badge } from '../ui/Badge.tsx';
 import { Button } from '../ui/Button.tsx';
 import { EmptyState } from '../ui/EmptyState.tsx';
@@ -267,8 +267,8 @@ function StageCell({ progress }: { progress: ShotProgress | undefined }) {
       <div className="badges">
         <StageBadge stage={stage}>{SHOT_STAGE_LABELS[stage]}</StageBadge>
         {active && (
-          <Badge tone="run" icon={active === 'busy' ? LoaderCircle : Hourglass}>
-            {active === 'busy' ? '正在生成' : '批量在等'}
+          <Badge tone={active === 'paused' ? 'warn' : 'run'} icon={ACTIVITY_ICONS[active]}>
+            {ACTIVITY_LABELS[active]}
           </Badge>
         )}
       </div>

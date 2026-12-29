@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { RecordsPlace } from './errors.ts';
 import type { ShotLink } from './shots.ts';
 
 /** 一次最多动这么多段。同一场里不会更多。 */
@@ -35,8 +36,8 @@ export interface RegroupedPart {
 export interface RegroupPreview {
   before: RegroupedPart[];
   after: RegroupedPart[];
-  /** 不能这样分的原因。为空就可以。 */
-  problems: string[];
+  /** 不能这样分的原因，和去哪里处理。为空就可以。 */
+  problems: { text: string; place: RecordsPlace | null }[];
   /** 改了之后，原来用模拟的镜头会变成真的花钱。为空就没有。 */
   turnsReal: string[];
   /** 会失去什么、要注意什么。 */

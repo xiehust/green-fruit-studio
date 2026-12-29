@@ -12,10 +12,12 @@ import { JumpButton } from './JumpButton.tsx';
 import { MediaPlayer } from './MediaPlayer.tsx';
 import { formatPrice } from './money.ts';
 import { candidateName } from './NextSteps.tsx';
+import { PausedJobs } from './PausedJobs.tsx';
 import { describeSelection, SelectButton } from './SelectButton.tsx';
 import { Badge } from './ui/Badge.tsx';
 import { classes } from './ui/classes.ts';
 import { EmptyState } from './ui/EmptyState.tsx';
+import { Notice } from './ui/Notice.tsx';
 import { Panel } from './ui/Panel.tsx';
 import { ProgressBar } from './ui/Progress.tsx';
 
@@ -26,6 +28,7 @@ export function Candidates({
   segmentId,
   expired,
   running,
+  paused,
   onChanged,
 }: {
   candidates: Candidate[];
@@ -34,6 +37,8 @@ export function Candidates({
   expired: Candidate | undefined;
   /** 正在进行的视频任务，好了会多一个候选。 */
   running: readonly Job[];
+  /** 停着的视频任务。 */
+  paused: readonly Job[];
   segmentId: string;
   onChanged: () => Promise<void>;
 }) {
@@ -51,8 +56,13 @@ export function Candidates({
         </p>
       )}
       {running.length > 0 && <Running jobs={running} />}
+      {paused.length > 0 && (
+        <Notice tone="warning">
+          <PausedJobs jobs={paused} />
+        </Notice>
+      )}
       {candidates.length === 0 ? (
-        running.length === 0 && (
+        running.length + paused.length === 0 && (
           <EmptyState icon={Clapperboard}>还没有候选。每次成功生成的视频都是一个候选。</EmptyState>
         )
       ) : (

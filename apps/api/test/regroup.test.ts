@@ -147,7 +147,9 @@ test('不能合的说清楚：太长、造型不同、正在生成、不挨着�
   const { shots, character, episode, location } = await newShots([8, 8, 5]);
   const [first, second, third] = shots as [Shot, Shot, Shot];
   const long = await preview(shots.slice(0, 2), [2]);
-  expect(long.problems).toEqual(['合起来有 16 秒，模拟 MiniMax H3 一次最多 15 秒']);
+  expect(long.problems).toEqual([
+    { text: '合起来有 16 秒，模拟 MiniMax H3 一次最多 15 秒', place: null },
+  ]);
   const refused = await tryRegroup(await inputFor(shots.slice(0, 2), [2]));
   expect([refused.statusCode, refused.json().message]).toEqual([
     409,
@@ -157,7 +159,7 @@ test('不能合的说清楚：太长、造型不同、正在生成、不挨着�
   const coat = await me.approve(await me.readyLook(character.id, '湿外套'));
   await me.saveShot(third, { cast: [{ characterId: character.id, lookId: coat.id }] });
   expect((await preview(shots.slice(1), [2])).problems).toEqual([
-    '阿栀在这几个镜头里的造型不同，一段里只能有一个',
+    { text: '阿栀在这几个镜头里的造型不同，一段里只能有一个', place: null },
   ]);
 
   const apart = await tryRegroup({
@@ -176,7 +178,7 @@ test('不能合的说清楚：太长、造型不同、正在生成、不挨着�
   await me.saveShot(second, { durationMs: 5000 });
   await me.submitVideo(first);
   expect((await preview(shots.slice(0, 2), [2])).problems).toEqual([
-    '镜头 1 正在生成视频，等它有了结果再改，不然做好了也不能选用',
+    { text: '镜头 1 正在生成视频，等它有了结果再改，不然做好了也不能选用', place: null },
   ]);
   await completeJobs(studio);
   await regroup(shots.slice(0, 2), [2]);

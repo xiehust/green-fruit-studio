@@ -47,13 +47,23 @@ function describeWaiting(todo: Extract<HomeTodo, { kind: 'job' }>): TodoWords {
     case 'stuck':
       return at(`${what}一直查不到结果`, `占用 ${price} · ${problem}`);
     case 'confirm':
+      if (!job.shotId) {
+        return {
+          title: `${what}停着，镜头已经删掉，只能取消`,
+          reason: `占用 ${price} · 做出来也没有镜头能选用`,
+          action: '去取消',
+        };
+      }
       return {
         title: `${what}要你确认才接着交`,
         reason: `占用 ${price} · ${problem}`,
         action: '去确认',
       };
     case 'paused':
-      return at(`${what}暂停了`, `占用 ${price} · ${problem}`);
+      return at(
+        `${what}${job.status === 'submitted' ? '被供应商' : ''}暂停了`,
+        `占用 ${price} · ${problem}`,
+      );
   }
 }
 

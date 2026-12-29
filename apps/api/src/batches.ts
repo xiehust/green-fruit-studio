@@ -83,6 +83,7 @@ export async function planBatch(
     stages,
     pending,
     unfinished,
+    workId,
     accesses,
   });
   const planned = segments.flatMap((segment) => {
@@ -199,8 +200,11 @@ type Reason = Omit<BatchReason, 'shotId'> & { shotId?: string };
 interface Unfinished {
   id: string;
   needsPerson: boolean;
+  /** 余额不足停在队里，还没有交给供应商。 */
+  isHeld: boolean;
 }
 interface Known {
+  workId: string;
   lines: ReadonlyMap<string, SpeechQuote>;
   stages: ReadonlyMap<string, SegmentStage>;
   pending: Awaited<ReturnType<typeof readPendingVideosOf>>;
@@ -440,6 +444,11 @@ class Planner {
   /** 这一段已经有一个视频任务，先等它，或者先处理它，免得付两次钱。 */
   #whyWait(segmentId: string): Reason | null {
     const job = this.#known.unfinished.videos.get(segmentId);
+    if (job?.isHeld) {
+      const text =
+        '上一次的因为余额不足停着，还没有交给供应商。先取消它，或者充值、确认之后等它做好，免得付两次钱';
+      return { text, place: { kind: 'held', id: this.#known.workId } };
+    }
     if (job) {
       const text = job.needsPerson
         ? '上一次生成还等你处理，先处理它，免得付两次钱'
@@ -487,9 +496,10 @@ async function readUnfinished(
       row.status === 'download_failed' ||
       row.provider_status === 'paused' ||
       isStuck(row);
+    const isHeld = row.status === 'queued' && row.provider_status === 'paused';
     const [target, key] = row.kind === 'video' ? [videos, row.segment_id] : [speech, row.line_id];
     if (!key) continue;
-    if (!target.has(key) || needsPerson) target.set(key, { id: row.id, needsPerson });
+    if (!target.has(key) || needsPerson) target.set(key, { id: row.id, needsPerson, isHeld });
   }
   return { videos, lines: speech };
 }

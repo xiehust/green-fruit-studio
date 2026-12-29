@@ -46,6 +46,8 @@ async function holdThree(page: Page, action: string) {
     saveId: crypto.randomUUID(),
     action: `${action}，后来又改了`,
   });
+  // 都停着时隔很久才刷新一次，不等它。
+  await page.reload();
   return story;
 }
 
@@ -53,7 +55,6 @@ test('内容变了的写明多少钱，确认一次才交；没有变的充值�
   test.slow();
   const action = '余额用完之后';
   const story = await holdThree(page, action);
-  await page.reload();
   await expect(held(page)).toContainText('没有花钱，但占用着预算');
   await expect(asking(page).getByRole('listitem')).toHaveText([/镜头 1.*内容和提交时不一样了/]);
   await expect(asking(page)).toContainText('接着交的仍是提交时的内容');
@@ -79,6 +80,76 @@ test('内容变了的写明多少钱，确认一次才交；没有变的充值�
   const records = page.getByRole('region', { name: '全部记录' });
   await expect(records.getByText('已取消')).toHaveCount(2);
   await expect(records.getByText('花费 2.50 元')).toBeVisible(SLOW);
+});
+
+test('别的窗口已经确认、交上去之后再点取消：写明没有取消到、花多少钱，不会什么都不说就消失', async ({
+  page,
+  context,
+}) => {
+  test.slow();
+  const action = '钱不够，两个窗口';
+  const story = await holdThree(page, action);
+  await page.goto(`/works/${story.workId}/jobs#held`);
+  const drop = asking(page).getByRole('button', { name: '都不要了，取消 1 个' });
+  await expect(drop).toBeVisible();
+  // 这个窗口不再刷新，还是刚才的样子。
+  await page.route('**/api/works/*/jobs', (route) => route.abort());
+  const other = await context.newPage();
+  await other.goto(`/works/${story.workId}/jobs#held`);
+  await setStep(action, 'finished');
+  await asking(other)
+    .getByRole('button', { name: /^花 2\.50 元/ })
+    .click();
+  await expect(
+    other.getByRole('region', { name: '全部记录' }).getByText('花费 2.50 元'),
+  ).toBeVisible(SLOW);
+  await page.unroute('**/api/works/*/jobs');
+  await drop.click();
+  const outcome = page.getByRole('status').filter({ hasText: '一个都没有取消到' });
+  await expect(outcome).toContainText('1 个已经交上去了，取消不了，花费照算，一共 2.50 元');
+  await expect(outcome).toBeInViewport();
+  await waiting(page).getByRole('button', { name: '取消这 2 个' }).click();
+  // 那一块没有了，说明还在。
+  await expect(held(page)).toHaveCount(0);
+  await expect(page.getByText('取消了 2 个，预算已经释放。')).toBeInViewport();
+});
+
+test('停着的时候，镜头页不说正在生成，合成一段也写明怎么办，都能直接过去；镜头删掉的只能取消', async ({
+  page,
+}) => {
+  test.slow();
+  const story = await holdThree(page, '钱不够，镜头页');
+  await page.goto(`/shots/${story.shotId}`);
+  const candidates = page.getByRole('region', { name: '候选', exact: true });
+  await expect(candidates).toContainText('有 1 个视频停着，还没有交给供应商，等是等不到的');
+  await expect(page.getByText('正在生成')).toHaveCount(0);
+  await expect(page.getByRole('progressbar')).toHaveCount(0);
+  await expect(page.getByRole('navigation', { name: '这一集的镜头' })).toContainText(
+    '停着，有任务等你处理',
+  );
+  await page.getByRole('button', { name: '和后面的镜头 2 合成一段' }).click();
+  const dialog = page.getByRole('dialog', { name: '镜头 1、2 合成一段' });
+  await expect(dialog).toContainText('先取消它，或者充值、确认之后等它做好，再改');
+  await dialog.getByRole('link', { name: '去处理停下的视频' }).first().click();
+  await expect(asking(page)).toBeInViewport();
+
+  await page.goto(`/shots/${story.shotId}`);
+  await candidates.getByRole('link', { name: '去处理停下的视频' }).click();
+  await expect(asking(page)).toBeInViewport();
+
+  await page.request.delete(`/api/shots/${story.shotId}`, {
+    headers: { origin: SPLITTING.url },
+  });
+  await page.reload();
+  const deleted = held(page).getByRole('region', { name: '镜头已经删掉' });
+  await expect(deleted.getByRole('listitem')).toHaveText([/镜头 1（已删除）/]);
+  await expect(asking(page)).toHaveCount(0);
+  await expect(held(page).getByRole('button', { name: /^花/ })).toHaveCount(0);
+  await deleted.getByRole('button', { name: '取消镜头已经删掉的 1 个' }).click();
+  await expect(deleted).toHaveCount(0);
+  await expect(waiting(page).getByRole('listitem')).toHaveCount(2);
+  await waiting(page).getByRole('button', { name: '取消这 2 个' }).click();
+  await expect(held(page)).toHaveCount(0);
 });
 
 for (const color of THEMES) {

@@ -54,12 +54,15 @@ function explain(job: Job, workerRunning: boolean): string {
         ? '在后台排队，还没有发给供应商。前面的提交完就轮到它。'
         : '后台任务进程没有在运行，还没有发给供应商。启动后会自动继续。';
     case 'submitting':
+      if (job.cancelRequested) {
+        return '正在发给供应商，已经记下要取消：没有交成就取消，交成了会照常生成并扣费。';
+      }
       if (job.kind === 'breakdown') return '模型正在拆这一集。关掉页面不影响。';
       return job.kind === 'speech' ? '供应商正在合成。' : '正在发给供应商。';
     case 'submitted':
       if (job.cancelRequested) return '正在请供应商取消。';
       if (job.canStopWaiting) return '一直没有结果。后台还会接着查，你也可以决定不再等。';
-      if (job.providerStatus === 'paused') return '供应商暂停了这个任务，等你处理。';
+      if (job.providerStatus === 'paused') return '已经交给供应商，它暂停了这个任务。';
       if (job.mode === 'batch') return explainBatch(job);
       if (job.providerStatus === 'queued') return '供应商已收到，正在排队。关掉页面不影响。';
       if (job.providerStatus === 'running') return '供应商正在生成。关掉页面不影响。';
@@ -152,7 +155,9 @@ export function JobCard({
             : isPaused
               ? job.confirmReasons.length > 0
                 ? '要你确认'
-                : '已暂停'
+                : job.status === 'submitted'
+                  ? '供应商已暂停'
+                  : '已暂停'
               : job.canStopWaiting
                 ? '一直没有结果'
                 : jobStatusLabel(job)}
@@ -183,7 +188,11 @@ export function JobCard({
           {job.status === 'queued' && (
             <p>
               <Link to={heldPath(job.workId)}>
-                {job.confirmReasons.length > 0 ? '去确认，或者取消' : '看这部作品停下的全部视频'}
+                {!job.shotId
+                  ? '镜头已经删掉，只能取消'
+                  : job.confirmReasons.length > 0
+                    ? '去确认，或者取消'
+                    : '看这部作品停下的全部视频'}
               </Link>
             </p>
           )}
