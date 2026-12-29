@@ -1,5 +1,5 @@
 import type { Database } from '@green-fruit/db';
-import type { NewJob } from '@green-fruit/jobs';
+import { isOverdue, type NewJob } from '@green-fruit/jobs';
 import { modeOf, SPEECH_MODEL, type VideoInput, videoModelId } from '@green-fruit/models';
 import { checkVideoModel, type ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
@@ -100,13 +100,18 @@ export async function quoteVideo(
   // 称呼和别名只影响提示词，提示词已经算在里面。只改了别名、提示词没有变时，报价仍然有效。
   const { names, ...content } = snapshot;
   const usual = modeOf(videoModel, videoMode);
+  const pending = simulated ? NOTHING_PENDING : await readPending(db, id);
   const offers = [usual, ...videoModel.modes.filter((mode) => mode !== usual)].map((spec) => {
     const cents = spec.cents({ seconds: durationSeconds, images: imageIds.length });
     const { model: name } = videoModel;
     return {
       ...describeMode(spec, runtime),
       cents,
-      fingerprint: fingerprintOf([name, simulated, spec.mode, content, input.request, cents]),
+      // 别的页面刚提交过时，旧报价不能再用，这样才看得到“还有任务没有结果”。
+      fingerprint: fingerprintOf([
+        ...[name, simulated, spec.mode, content, input.request, cents],
+        pending.jobIds,
+      ]),
     };
   });
   const [{ mode, cents, fingerprint }] = offers as [VideoOffer];
@@ -120,12 +125,7 @@ export async function quoteVideo(
       problems: allProblems,
       links,
       ...model,
-      notes: [
-        ...notes,
-        ...prepared.notes,
-        ...(beeps ? [SIMULATED_SPEECH] : []),
-        ...(simulated ? [] : await describePending(db, id)),
-      ],
+      notes: [...notes, ...prepared.notes, ...(beeps ? [SIMULATED_SPEECH] : []), ...pending.notes],
       estimated: snapshot.shots.some((one) => one.lines.some((line) => line.speech === null)),
       quote: isReady ? { mode, cents, fingerprint, simulated } : null,
       offers: isReady ? offers : [],
@@ -133,21 +133,50 @@ export async function quoteVideo(
   };
 }
 
-/** 同一段还有真实的任务没有结果时提醒：批量可能要等几天，容易忘记已经交过一次。 */
-async function describePending(db: Kysely<Database>, segmentId: string): Promise<string[]> {
+interface Pending {
+  jobIds: string[];
+  notes: string[];
+}
+const NOTHING_PENDING: Pending = { jobIds: [], notes: [] };
+
+/**
+ * 同一段里已经花了钱、或者以后可能花钱的真实任务，免得再付一次：还没有结果的、付了钱还没有下载下来的，
+ * 以及人不再等、但供应商可能还在做的。批量可能要等几天，容易忘记已经交过一次。
+ */
+async function readPending(db: Kysely<Database>, segmentId: string): Promise<Pending> {
   const rows = await db
     .selectFrom('jobs')
-    .select('video_mode')
+    .select(['id', 'video_mode', 'status', 'stopped_at', 'overdue_at'])
     .where('segment_id', '=', segmentId)
     .where('kind', '=', 'video')
     .where('simulated', '=', false)
-    .where('status', 'in', ['queued', 'submitting', 'submitted', 'unknown'])
+    .where('status', 'not in', ['succeeded'])
+    .orderBy('id')
     .execute();
-  if (rows.length === 0) return [];
-  const modes = [...new Set(rows.map((row) => VIDEO_MODE_LABELS[row.video_mode ?? 'realtime']))];
-  return [
-    `这一段还有 ${rows.length} 个任务没有结果（${modes.join('、')}），提交之后不能取消。再提交一次，每一份都可能扣费`,
-  ];
+  const paid = rows.filter(
+    ({ status }) => status === 'downloading' || status === 'download_failed',
+  );
+  const waiting = rows.filter(
+    (row) =>
+      ['queued', 'submitting', 'submitted', 'unknown'].includes(row.status) ||
+      (row.stopped_at !== null && row.overdue_at !== null && !isOverdue(row)),
+  );
+  const modes = [...new Set(waiting.map((row) => VIDEO_MODE_LABELS[row.video_mode ?? 'realtime']))];
+  return {
+    jobIds: [...waiting, ...paid].map(({ id }) => id),
+    notes: [
+      ...(paid.length > 0
+        ? [
+            `这一段有 ${paid.length} 个视频已经付费，还没有下载下来。请先把它下载好，不用再花钱；现在再生成一个，要另外付一次`,
+          ]
+        : []),
+      ...(waiting.length > 0
+        ? [
+            `这一段还有 ${waiting.length} 个任务没有结果（${modes.join('、')}），提交之后不能取消。再提交一次，每一份都可能扣费`,
+          ]
+        : []),
+    ],
+  };
 }
 
 const SIMULATED_SPEECH =

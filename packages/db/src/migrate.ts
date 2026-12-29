@@ -19,7 +19,8 @@ const migrations: Record<string, Migration> = {
   '0005_jobs': jobs,
   '0006_selections': selections,
   '0007_providers': providers,
-  // 0008 留给导入剧本。
+  // 0008 是导入剧本，要先合并。Kysely 按编号的先后核对执行过的迁移，所以 0009 不能先在任何要保留的
+  // 数据库上执行：之后再加 0008，那个数据库就不能再升级。
   '0009_video_models': videoModels,
 };
 

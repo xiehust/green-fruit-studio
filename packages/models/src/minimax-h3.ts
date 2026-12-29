@@ -42,13 +42,13 @@ export const MINIMAX_H3: Omit<VideoModel, 'simulated'> = {
   resolution: '768P',
   upscale: '选用之后再生成 2K',
   canCancel: true,
-  whereToFindId: '到 MiniMax 开放平台查视频任务列表，能查 7 天内的',
   prepare: (segment) => prepareVideo(H3_PROMPT, segment),
   modes: [
     {
       mode: 'realtime',
       priceNote: '每秒 0.5 元；参考图前 5 张免费，之后每张 0.2 元',
       waitNote: '马上开始排队',
+      whereToFindId: '到 MiniMax 开放平台查视频任务列表，能查 7 天内的',
       cents: ({ seconds: length, images }) =>
         Math.ceil(length * PRICE.centsPerSecond) +
         Math.max(0, images - PRICE.freeImages) * PRICE.centsPerImage,

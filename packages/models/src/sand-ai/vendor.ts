@@ -21,13 +21,15 @@ import {
   describe,
   explainFailure,
   ID,
+  queryError,
   REFUSED,
+  RedirectedError,
   submitError,
   toBody,
   toStatus,
   uploadError,
 } from './answers.ts';
-import { createBatchCalls, repeatableFor } from './batch.ts';
+import { createBatchCalls, REPEAT_MS } from './batch.ts';
 import { askSandAi } from './request.ts';
 import { downloadProblem, type ModelRuntime, POLL_INTERVAL_MS } from './settings.ts';
 
@@ -95,6 +97,9 @@ export function createSandAiVendor(options: SandAiOptions): VideoVendor {
       body: form,
       timeoutMs: limits.uploadMs,
       signal,
+    }).catch((error) => {
+      // 还没有建任务，所以确定没有提交。再传一次也一样会跳转。
+      throw error instanceof RedirectedError ? new RejectedError(error.message) : error;
     });
     if (!answer.ok) throw uploadError(answer);
     const id = String(answer.body.id ?? '');
@@ -112,12 +117,13 @@ export function createSandAiVendor(options: SandAiOptions): VideoVendor {
   return {
     model: MAGI_2.model,
     simulated: false,
+    account: options.account,
     ...(isBatch
       ? {
           // 官方建议 30 到 60 秒查一次。常常要等几个小时，等得越久查得越少。
           pollIntervalMs: pollIntervalMs * 3,
           slowestPollMs: pollIntervalMs * 30,
-          repeatable: repeatableFor(options.account),
+          repeatable: { forMs: REPEAT_MS },
         }
       : { pollIntervalMs }),
     // 官方对同一个账户的上限是每分钟 20 次。测试时查得更快，上限也按比例放大。
@@ -178,7 +184,7 @@ function createRealtimeCalls(
         signal,
       });
       if (answer.code === 'generation_not_found') return { status: 'not_found' };
-      if (!answer.ok) throw new Error(describe(answer));
+      if (!answer.ok) throw queryError(answer);
       return toStatus(answer.body);
     },
   };

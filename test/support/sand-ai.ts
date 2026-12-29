@@ -38,6 +38,7 @@ export interface FakeBatch {
   customId: string;
   body: CreateBody;
   queries: number;
+  expiresAt: string;
   /** 开始处理之后才建任务，所以参数和素材的错误也在那时才知道。 */
   started: { status: number; body: unknown } | null;
 }
@@ -106,6 +107,8 @@ export async function startSandAi({ key }: { key: string }) {
     batchProgress: ['pending', 'running', 'finished'] as BatchStep[],
     /** 结果清单里的链接什么时候过期。 */
     linkExpiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+    /** 结果里写的时长。undefined 表示和请求的一样，null 表示没有给。 */
+    outputDuration: undefined as number | null | undefined,
   };
 
   const makeVideo = (duration: number) => {
@@ -174,7 +177,7 @@ export async function startSandAi({ key }: { key: string }) {
                 // 每次查询都给新的链接。
                 videoUrl: `${baseUrl}/files/${id}-${generation.queries}.mp4?token=link-secret`,
                 urlExpiresAt: new Date(Date.now() + 3_600_000).toISOString(),
-                duration,
+                duration: state.outputDuration === undefined ? duration : state.outputDuration,
                 width: 1920,
                 height: 1080,
                 mediaDuration: duration + 0.04,
@@ -207,7 +210,11 @@ export async function startSandAi({ key }: { key: string }) {
     const id = same?.id ?? nextId();
     if (!same) {
       const { custom_id: customId, body } = row;
-      batches.set(id, { id, key, window, customId, body, queries: 0, started: null });
+      const expiresAt = new Date(Date.now() + Number.parseInt(window, 10) * 3_600_000);
+      batches.set(id, {
+        ...{ id, key, window, customId, body, queries: 0, started: null },
+        expiresAt: expiresAt.toISOString(),
+      });
     }
     return {
       status: 202,
@@ -217,7 +224,7 @@ export async function startSandAi({ key }: { key: string }) {
         totalCount: 1,
         completionWindow: window,
         createdAt: new Date().toISOString(),
-        expiresAt: new Date(Date.now() + Number.parseInt(window, 10) * 3_600_000).toISOString(),
+        expiresAt: batches.get(id)?.expiresAt,
       },
     };
   }
@@ -240,6 +247,7 @@ export async function startSandAi({ key }: { key: string }) {
       body: {
         id,
         status: isFinished ? 'finished' : 'running',
+        expiresAt: batch.expiresAt,
         pause:
           step === 'paused'
             ? { reason: 'insufficient_credits', pausedAt: new Date().toISOString() }
@@ -266,7 +274,8 @@ export async function startSandAi({ key }: { key: string }) {
         : {
             videoUrl: `${baseUrl}/files/${made?.id}-0.mp4?token=link-secret`,
             urlExpiresAt: state.linkExpiresAt,
-            duration: batch.body.duration,
+            duration:
+              state.outputDuration === undefined ? batch.body.duration : state.outputDuration,
           },
       error: code ? sandAiError(code) : null,
     };
@@ -373,6 +382,8 @@ export async function startSandAi({ key }: { key: string }) {
       const list = overrides.get(endpoint) ?? [];
       overrides.set(endpoint, [...list, ...Array.from({ length: times }, () => override)]);
     },
+    /** 不再换掉回答，恢复平常的规则。 */
+    recover: () => overrides.clear(),
     /** 接口服务和后台任务进程要用的环境变量。 */
     env: {
       SAND_AI_BASE_URL: baseUrl,
@@ -391,6 +402,7 @@ export async function startSandAi({ key }: { key: string }) {
         progress: ['queued', 'processing', 'succeeded'],
         failure: 'generation_failed',
         batchProgress: ['pending', 'running', 'finished'],
+        outputDuration: undefined,
         linkExpiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
       });
     },

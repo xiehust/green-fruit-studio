@@ -1,5 +1,5 @@
 import { transitions } from '@green-fruit/jobs';
-import type { VideoVendor } from '@green-fruit/models';
+import { RateLimitedError, type VideoVendor } from '@green-fruit/models';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { settingsClient } from '../../api/test/support.ts';
@@ -12,7 +12,7 @@ beforeEach(async () => {
 });
 afterEach(() => studio.stop());
 
-/** 有几个任务在等结果时，查完一次之后隔多少秒再查。 */
+/** 查完一次之后，隔多少秒再查，以及算失败了几次。 */
 async function secondsUntilNext(jobs: number, vendor: Partial<VideoVendor>, waitedMs = 0) {
   const { db, media } = studio;
   const me = settingsClient(await studio.signedIn(`owner-${crypto.randomUUID()}`, 'admin'));
@@ -33,18 +33,40 @@ async function secondsUntilNext(jobs: number, vendor: Partial<VideoVendor>, wait
     query: async () => ({ status: 'running' }),
     ...vendor,
   } as VideoVendor);
-  return Math.round(((await read()).next_attempt_at.getTime() - before) / 1000);
+  const after = await read();
+  return { seconds: (after.next_attempt_at.getTime() - before) / 1000, attempts: after.attempts };
 }
+/** 会随机多等两成以内，免得总是一起查。 */
+const about = (seconds: number) => ({
+  seconds: expect.toSatisfy((value: number) => value > seconds - 1 && value < seconds * 1.2 + 2),
+});
 
 test('任务多时拉开间隔，总共不超过供应商每分钟的上限', async () => {
-  expect(await secondsUntilNext(1, { queriesPerMinute: 20 })).toBe(10);
+  expect(await secondsUntilNext(1, { queriesPerMinute: 20 })).toMatchObject(about(10));
   // 共 6 个，每分钟 16 次，每个要隔 22.5 秒。
-  expect(await secondsUntilNext(5, { queriesPerMinute: 20 })).toBeCloseTo(22.5, -1);
+  expect(await secondsUntilNext(5, { queriesPerMinute: 20 })).toMatchObject(about(22.5));
 });
 
 test('批量等得越久查得越少，但有上限', async () => {
   const slow = { pollIntervalMs: 30_000, slowestPollMs: 300_000 };
-  expect(await secondsUntilNext(1, slow)).toBe(30);
-  expect(await secondsUntilNext(1, slow, 60 * 60_000)).toBe(180);
-  expect(await secondsUntilNext(1, slow, 48 * 60 * 60_000)).toBe(300);
+  expect(await secondsUntilNext(1, slow)).toMatchObject(about(30));
+  expect(await secondsUntilNext(1, slow, 60 * 60_000)).toMatchObject(about(180));
+  expect(await secondsUntilNext(1, slow, 48 * 60 * 60_000)).toMatchObject(about(300));
+});
+
+test('查询失败后不比平常查得更勤；被限流时更慢，也不算任务失败', async () => {
+  const failing = (error: Error) => ({
+    pollIntervalMs: 30_000,
+    query: async () => {
+      throw error;
+    },
+  });
+  expect(await secondsUntilNext(1, failing(new Error('503')))).toMatchObject({
+    ...about(30),
+    attempts: 1,
+  });
+  expect(await secondsUntilNext(1, failing(new RateLimitedError('429')))).toMatchObject({
+    ...about(60),
+    attempts: 0,
+  });
 });

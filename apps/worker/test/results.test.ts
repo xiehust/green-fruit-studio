@@ -344,32 +344,51 @@ test('按实际用量结算，不是按预计：少了、多了都照供应商�
 });
 
 test.each([undefined, {}, { seconds: 0, images: 4 }, { seconds: 5 }])(
-  '供应商说成功但用量是 %j：放慢再查并说明，不结算；给了之后正常完成',
+  '供应商说成功但用量是 %j：视频已经在了，按请求的时长结算并写明，把实际时长也记下来',
   async (usage) => {
     const { shot } = await me.newReadyShot();
-    let missing = true;
-    let queries = 0;
     start({
       video: (real) => ({
         query: async (...args) => {
           const status = await real.query(...args);
-          if (status.status !== 'succeeded') return status;
-          queries += 1;
-          return missing ? ({ ...status, usage } as VideoStatus) : status;
+          return status.status === 'succeeded' ? ({ ...status, usage } as VideoStatus) : status;
         },
       }),
     });
-    const job = await me.submitVideo(shot);
-    await expect
-      .poll(async () => (await me.readJob(job.id)).problem, { timeout: 10_000 })
-      .toContain('没有给用量');
-    await new Promise((resolve) => setTimeout(resolve, 1500));
-    expect(queries).toBeLessThan(10);
-    expect(await me.readJob(job.id)).toMatchObject({ status: 'submitted', costState: 'reserved' });
-    missing = false;
-    expect((await wait(job, 'succeeded')).costCents).toBe(250);
+    const done = await wait(await me.submitVideo(shot), 'succeeded');
+    expect(done.costCents).toBe(250);
+    const steps = done.events.map(({ message }) => message).join();
+    expect(steps).toContain('供应商没有给时长，按请求的 5 秒结算 2.50 元');
+    expect(steps).toMatch(/文件实际 5(\.\d+)? 秒，之前按请求的 5 秒结算/);
   },
 );
+
+test('用量和下载地址都没有给：不结算，放慢再查；给了之后正常完成', async () => {
+  const { shot } = await me.newReadyShot();
+  let missing = true;
+  let queries = 0;
+  start({
+    video: (real) => ({
+      query: async (...args) => {
+        const status = await real.query(...args);
+        if (status.status !== 'succeeded') return status;
+        queries += 1;
+        return missing
+          ? ({ ...status, usage: undefined, resultUrl: null } as unknown as VideoStatus)
+          : status;
+      },
+    }),
+  });
+  const job = await me.submitVideo(shot);
+  await expect
+    .poll(async () => (await me.readJob(job.id)).problem, { timeout: 10_000 })
+    .toContain('没有给用量');
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  expect(queries).toBeLessThan(10);
+  expect(await me.readJob(job.id)).toMatchObject({ status: 'submitted', costState: 'reserved' });
+  missing = false;
+  expect((await wait(job, 'succeeded')).costCents).toBe(250);
+});
 
 test('为别的模型提交的任务不发给现在的供应商：没提交的结束并释放，已提交的等着', async () => {
   const { shot } = await me.newReadyShot();

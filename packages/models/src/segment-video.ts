@@ -26,6 +26,8 @@ export interface PromptSpec {
   freeImages: number;
   /** 指代第几张图、第几段音频的写法，后面跟编号。 */
   marks: { image: string; audio: string };
+  /** 模型也认得的别的写法。系统不用，但人可能写在动作里。 */
+  otherMarks?: { image: string[]; audio: string[] };
   /** 从哪一行开始是分镜。 */
   processHeading: string;
   /** 从分镜里认出每个镜头的起止时间：第 1、2 组依次是开始和结束的秒数。 */
@@ -365,15 +367,25 @@ export function checkPrompt(
   }
 
   const withoutLines = removeLines(segment, prompt);
+  const countOf = (kind: 'image' | 'audio') =>
+    materials.filter((material) => material.kind === kind).length;
+  const numbersOf = (mark: string) =>
+    new Set(
+      [...withoutLines.matchAll(new RegExp(`${mark}(\\d+)`, 'g'))].map((match) => Number(match[1])),
+    );
+  for (const kind of ['image', 'audio'] as const) {
+    // 系统只用一种写法。别的写法都是人写的，编号不存在时同样要说明。
+    for (const mark of spec.otherMarks?.[kind] ?? []) {
+      const unknown = [...numbersOf(mark)].filter((number) => number < 1 || number > countOf(kind));
+      problems.push(...unknown.flatMap((number) => findWritten(segment, `${mark}${number}`)));
+    }
+  }
   for (const [kind, mark] of [
     ['image', spec.marks.image],
     ['audio', spec.marks.audio],
   ] as const) {
-    const count = materials.filter((material) => material.kind === kind).length;
-    const mentioned = new Set(
-      [...withoutLines.matchAll(new RegExp(`${mark}(\\d+)`, 'g'))].map((match) => Number(match[1])),
-    );
-    const expected = Array.from({ length: count }, (_, index) => index + 1);
+    const mentioned = numbersOf(mark);
+    const expected = Array.from({ length: countOf(kind) }, (_, index) => index + 1);
     const unknown = [...mentioned].filter((number) => !expected.includes(number));
     const written = unknown.flatMap((number) => findWritten(segment, `${mark}${number}`));
     problems.push(...written);

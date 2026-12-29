@@ -87,7 +87,7 @@ export function createSimulatedVideoVendor(
     model,
     simulated: true,
     pollIntervalMs: Math.min(2000, stepMs),
-    ...(mode === 'batch' ? { repeatable: { forMs: HOUR_MS, account: 'simulated' } } : {}),
+    ...(mode === 'batch' ? { account: 'simulated', repeatable: { forMs: HOUR_MS } } : {}),
 
     async submit({ scenario, files, ...request }) {
       const problems = checkMaterials(label, capabilities, files);

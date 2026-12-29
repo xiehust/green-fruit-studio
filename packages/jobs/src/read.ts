@@ -1,8 +1,8 @@
 import type { Database } from '@green-fruit/db';
-import { type SpeechInput, videoModelOf } from '@green-fruit/models';
+import { modeOf, type SpeechInput, videoModelOf } from '@green-fruit/models';
 import type { Job, JobResult } from '@green-fruit/shared';
 import type { Kysely, Selectable } from 'kysely';
-import { isStuck, type ReceivedInfo } from './transitions.ts';
+import { isOverdue, isStuck, type ReceivedInfo } from './transitions.ts';
 
 /** 按条件读取任务，新的在前，附带全部步骤和结果。 */
 export async function readJobs(
@@ -65,7 +65,12 @@ export async function readJobs(
     cancelRequested: row.cancel_requested_at !== null,
     canCancel: canCancel(row),
     canStopWaiting: isStuck(row),
-    whereToFindId: row.kind === 'video' ? (videoModelOf(row)?.whereToFindId ?? '') : '',
+    mayStillCharge: row.status === 'submitted' && !isOverdue(row),
+    canResume:
+      row.kind === 'video' &&
+      row.stopped_at !== null &&
+      (row.status === 'failed' || row.status === 'cancelled'),
+    whereToFindId: whereToFindId(row),
     shotNumber: row.shot_number,
     shotId: row.shot_id,
     text: row.kind === 'speech' ? (row.input as SpeechInput).text : '',
@@ -87,6 +92,11 @@ export async function readJobs(
       })),
   }));
 }
+
+const whereToFindId = (row: Selectable<Database['jobs']>) => {
+  const model = row.kind === 'video' ? videoModelOf(row) : undefined;
+  return model ? modeOf(model, row.video_mode).whereToFindId : '';
+};
 
 /** 还没有提交的都能取消。提交之后要看供应商有没有取消接口。 */
 const canCancel = (row: Selectable<Database['jobs']>) =>

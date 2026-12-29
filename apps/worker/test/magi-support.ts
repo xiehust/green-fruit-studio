@@ -117,6 +117,13 @@ export function magiForEachTest(mode: VideoMode) {
       waitForJob(context.me.readJob, job.id, status),
     act: (job: Job, action: string, body: object = {}) =>
       context.me.send('POST', `/api/jobs/${job.id}/${action}`, { body }),
+    /** 当作早就该有结果了。 */
+    makeOverdue: (job: Pick<Job, 'id'>) =>
+      context.studio.db
+        .updateTable('jobs')
+        .set({ overdue_at: new Date(Date.now() - 60_000) })
+        .where('id', '=', job.id)
+        .execute(),
     /** 等到任务满足条件，返回那时的任务。 */
     until: async (job: Pick<Job, 'id'>, isReady: (job: Job) => boolean): Promise<Job> => {
       let latest = await context.me.readJob(job.id);

@@ -107,8 +107,6 @@ export interface VideoModel {
   upscale: string | null;
   /** 提交之后还能不能取消。 */
   canCancel: boolean;
-  /** 不确定供应商有没有收到时，人到哪里去找编号。 */
-  whereToFindId: string;
   prepare(segment: SegmentSnapshot): PreparedVideo;
   /** 能用哪些生成方式，第一个是默认的。 */
   modes: readonly [VideoModeSpec, ...VideoModeSpec[]];
@@ -120,6 +118,8 @@ export interface VideoModeSpec {
   priceNote: string;
   /** 要等多久，给人看。 */
   waitNote: string;
+  /** 不确定供应商有没有收到时，人到哪里去找什么编号。 */
+  whereToFindId: string;
   /** 以分为单位，不足一分按一分算。 */
   cents(usage: VideoUsage): number;
 }
@@ -152,17 +152,23 @@ export interface VideoSubmission {
 }
 
 export type VideoStatus =
-  | { status: 'queued' | 'running' | 'cancelled' | 'not_found' }
+  | { status: 'cancelled' }
+  /** expiresAt：最晚到什么时候。没有期限时不填。 */
+  | { status: 'queued' | 'running'; expiresAt?: Date }
+  /** reason：查得到，但看得出不是这个任务的。 */
+  | { status: 'not_found'; reason?: string }
   /** resultUrl 为 null 表示已经生成、也扣了费，但供应商现在不给下载地址。 */
   | { status: 'succeeded'; resultUrl: string | null; usage: VideoUsage }
   /** 供应商暂停了，等人处理，例如充值，之后会自动继续。还没有扣费。 */
-  | { status: 'paused'; reason: string }
+  | { status: 'paused'; reason: string; expiresAt?: Date }
   /** staleUploads：上传过的素材在供应商那边已经没有了，下次要重新上传。 */
   | { status: 'failed'; reason: string; staleUploads?: boolean };
 
 export interface QueryContext {
   /** 我们的任务编号。 */
   jobId: string;
+  /** 请求生成多少秒，用来核对人填的编号。 */
+  durationSeconds: number;
   /** 上一个下载链接不能用，要一个新的。 */
   freshLink: boolean;
 }
@@ -194,11 +200,13 @@ export interface VideoVendor extends VendorIdentity {
   queriesPerMinute?: number;
   /** 等得越久查得越少，最少多久查一次。不填就一直按 pollIntervalMs。 */
   slowestPollMs?: number;
+  /** 现在的密钥属于哪个账户。别的账户查不到这个账户的任务。 */
+  account?: string;
   /**
    * 供应商书面保证，同一个任务重复提交只算一次。有它时，不确定有没有收到，可以在 forMs 之内
    * 自动再交，见 ADR 0006。只在同一个账户里有效，所以换了账户就不能这样做。
    */
-  repeatable?: { forMs: number; account: string };
+  repeatable?: { forMs: number };
   /**
    * 建任务之前先上传素材，返回引用。这时还没有建任务，所以任何错误都表示确定没有提交。
    * 可以重复执行。
@@ -219,6 +227,8 @@ export interface VideoVendor extends VendorIdentity {
 export class RejectedError extends Error {}
 /** 这一次确定没有执行，过一会儿自动再试。message 可以直接显示。 */
 export class RetryLaterError extends Error {}
+/** 太频繁。是我们问得太多，不能说明任务有问题。 */
+export class RateLimitedError extends RetryLaterError {}
 /** 要人先处理，自动重试没有用，例如下载地址不在允许的域名里。message 写明怎么办。 */
 export class NeedsPersonError extends Error {}
 export class LinkExpiredError extends Error {}

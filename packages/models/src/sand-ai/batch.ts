@@ -1,13 +1,13 @@
 import { FormData } from 'undici';
 import type { QueryContext, VideoStatus, VideoSubmission, VideoVendor } from '../video.ts';
-import { type Ask, describe, ID, submitError, toBody, toStatus } from './answers.ts';
+import { type Ask, ID, queryError, submitError, toBody, toStatus } from './answers.ts';
 
 const HOUR_MS = 60 * 60_000;
 /**
  * 第一次提交之后，多久之内可以用同一个键自动再交。官方保证同一个键只建一次，但没有写键多久失效，
  * 所以只在很短的时间里这样做，超过了由人决定。见 ADR 0006。
  */
-const REPEAT_MS = HOUR_MS;
+export const REPEAT_MS = HOUR_MS;
 
 /**
  * 批量接口：便宜，但不保证什么时候好。一个任务就是一批，里面只有一行，用任务的编号对上。
@@ -32,13 +32,8 @@ export function createBatchCalls(
     if (!answer.ok) throw submitError(answer);
     const id = String(answer.body.id ?? '');
     if (!ID.test(id)) throw new Error('供应商收下了，但没有返回批次编号');
-    const expiresAt = new Date(String(answer.body.expiresAt));
-    return {
-      providerJobId: id,
-      expiresAt: Number.isNaN(expiresAt.getTime())
-        ? new Date(Date.now() + hours * HOUR_MS)
-        : expiresAt,
-    };
+    const expiresAt = toDate(answer.body.expiresAt) ?? new Date(Date.now() + hours * HOUR_MS);
+    return { providerJobId: id, expiresAt };
   }
 
   /** 这一批的结果。还在写的时候也能读，可能还没有我们的那一行。 */
@@ -49,7 +44,7 @@ export function createBatchCalls(
       timeoutMs: queryMs,
       signal,
     });
-    if (!answer.ok) throw new Error(describe(answer));
+    if (!answer.ok) throw queryError(answer);
     const rows = answer.lines();
     const own = rows.find((row) => row.custom_id === jobId);
     return { own, isForeign: !own && rows.length > 0 };
@@ -67,10 +62,33 @@ export function createBatchCalls(
     return answer.ok ? toStatus(answer.body) : null;
   }
 
+  /** 控制台里列出的可能是单个任务，不是批次。查不到批次时，再当作单个任务查一次。 */
+  async function queryAsTask(
+    id: string,
+    signal: AbortSignal,
+    durationSeconds: number,
+  ): Promise<VideoStatus> {
+    const answer = await ask({
+      method: 'GET',
+      path: `/v2/generations/${id}`,
+      timeoutMs: queryMs,
+      signal,
+    });
+    if (answer.code === 'generation_not_found') return { status: 'not_found' };
+    if (!answer.ok) throw queryError(answer);
+    const status = toStatus(answer.body);
+    // 单个任务里没有我们的编号，只能核对时长，免得取回别的视频。
+    const isOther =
+      status.status === 'succeeded' &&
+      status.usage.seconds > 0 &&
+      status.usage.seconds !== durationSeconds;
+    return isOther ? { status: 'not_found', reason: '这个编号是另一个视频的，时长不一样' } : status;
+  }
+
   async function query(
     id: string,
     signal: AbortSignal,
-    { jobId, freshLink }: QueryContext,
+    { jobId, durationSeconds, freshLink }: QueryContext,
   ): Promise<VideoStatus> {
     if (!ID.test(id)) return { status: 'not_found' };
     const answer = await ask({
@@ -79,17 +97,20 @@ export function createBatchCalls(
       timeoutMs: queryMs,
       signal,
     });
-    if (answer.code === 'batch_not_found') return { status: 'not_found' };
-    if (!answer.ok) throw new Error(describe(answer));
+    if (answer.code === 'batch_not_found') return queryAsTask(id, signal, durationSeconds);
+    if (!answer.ok) throw queryError(answer);
     const { status, pause } = answer.body;
     const progress = (answer.body.progress ?? {}) as { completed?: number; running?: number };
     const isFinished = status === 'finished';
+    // 人填的编号还没有记过期限，所以每次都带上。
+    const until = toDate(answer.body.expiresAt);
+    const deadline = until ? { expiresAt: until } : {};
     if (!isFinished && status !== 'running') throw new Error('供应商返回了不认识的状态');
 
     if (isFinished || Number(progress.completed) > 0) {
       const { own, isForeign } = await readRow(id, jobId, signal);
       // 人填错了编号，这一批是别的任务的。
-      if (isForeign) return { status: 'not_found' };
+      if (isForeign) return { status: 'not_found', reason: '这个编号是另一个任务的批次' };
       if (own) return readResult(own, signal, freshLink);
       if (isFinished) throw new Error('这一批已经结束，但结果里没有这个任务');
     }
@@ -100,9 +121,10 @@ export function createBatchCalls(
           (pause as { reason?: unknown }).reason === 'insufficient_credits'
             ? 'Sand.ai 账户余额不足，已经暂停，还没有扣费。充值之后会自动继续；到期还没有充值，就算过期，不收费'
             : '供应商暂停了这个任务，还没有扣费。请到官方控制台查看原因',
+        ...deadline,
       };
     }
-    return { status: Number(progress.running) > 0 ? 'running' : 'queued' };
+    return { status: Number(progress.running) > 0 ? 'running' : 'queued', ...deadline };
   }
 
   async function readResult(
@@ -131,8 +153,8 @@ export function createBatchCalls(
   return { submit, query };
 }
 
-/** 哪个账户的键。换了密钥可能就换了账户，同一个键在另一个账户里会再建一次。 */
-export const repeatableFor = (account: string): NonNullable<VideoVendor['repeatable']> => ({
-  forMs: REPEAT_MS,
-  account,
-});
+/** 供应商给的时间。没有或者读不懂时为 null。 */
+function toDate(value: unknown): Date | null {
+  const time = typeof value === 'string' ? Date.parse(value) : Number.NaN;
+  return Number.isNaN(time) ? null : new Date(time);
+}

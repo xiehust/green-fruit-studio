@@ -2,6 +2,7 @@ import { transitions } from '@green-fruit/jobs';
 import {
   type MaterialFile,
   modeOf,
+  RateLimitedError,
   RejectedError,
   RetryLaterError,
   type VideoInput,
@@ -32,7 +33,7 @@ export async function submitVideo(
 ): Promise<void> {
   const { db, signal } = context;
   const isRepeat = job.status === 'submitting';
-  if (isRepeat && vendor.repeatable?.account !== job.vendor_account) {
+  if (isRepeat && isOtherAccount(job, vendor)) {
     const reason = '没有收到回答之后换过密钥，可能换了账户，再交会重复生成';
     await transitions.markUnknown(db, job.id, reason);
     return;
@@ -68,7 +69,8 @@ export async function submitVideo(
   if (signal.aborted) return;
   const started = isRepeat
     ? await transitions.startResubmitting(db, job)
-    : await transitions.startSubmitting(db, job.id, vendor.repeatable);
+    : await transitions.startSubmitting(db, job.id, vendor);
+  // 再交时没有成功，多半是过了能放心再交的时间，会由 recoverInterrupted 标为状态不明。
   if (!started) return;
   const sent = { ...job, status: 'submitting' as const };
 
@@ -114,15 +116,27 @@ export async function pollVideo(context: Context, job: JobRow, vendor: VideoVend
     case 'running':
     case 'paused': {
       if (job.cancel_requested_at) return cancelAtVendor(context, job, vendor, status.status);
-      const delayMs = await pollIntervalOf(context, job, vendor);
-      const problem = status.status === 'paused' ? status.reason : '';
-      return transitions.updateProgress(db, job, status.status, delayMs, problem);
+      return transitions.updateProgress(
+        db,
+        job,
+        status.status,
+        await pollIntervalOf(context, job, vendor),
+        {
+          problem: status.status === 'paused' ? status.reason : '',
+          expiresAt: status.expiresAt,
+        },
+      );
     }
     case 'cancelled':
       await transitions.confirmCancelled(db, job);
       return;
     case 'not_found':
-      await transitions.loseTrack(db, job);
+      // 编号还要用，所以留着，不标为状态不明。换回原来的密钥就能接着查。
+      if (isOtherAccount(job, vendor)) {
+        await transitions.postpone(db, job, OTHER_ACCOUNT, await retryAfter(context, job, vendor));
+      } else {
+        await transitions.loseTrack(db, job, status.reason);
+      }
       return;
     case 'failed':
       if (status.staleUploads) await vendor.forgetUploads?.(await materialIds(context, job));
@@ -130,13 +144,17 @@ export async function pollVideo(context: Context, job: JobRow, vendor: VideoVend
       return;
     case 'succeeded': {
       const model = videoModelOf(job);
-      if (!isUsage(status.usage) || !model) {
-        const problem = '供应商说已经生成好，但没有给用量，还不能结算，会继续查';
-        await transitions.postpone(db, job, problem, queryBackoff(context, job, vendor));
+      const isKnown = isUsage(status.usage);
+      if (!model || (!isKnown && !status.resultUrl)) {
+        const problem = '供应商说已经生成好，但没有给用量和下载地址，还不能结算，会继续查';
+        await transitions.postpone(db, job, problem, await retryAfter(context, job, vendor));
         return;
       }
-      const cents = modeOf(model, job.video_mode).cents(status.usage);
-      const started = await transitions.startDownloading(db, job, cents);
+      // 没有给用量时，视频也已经在了，不能因此丢掉它：按请求的时长结算，并写明。
+      const usage = isKnown ? status.usage : requestedUsage(job);
+      const cents = modeOf(model, job.video_mode).cents(usage);
+      const basis = isKnown ? undefined : `供应商没有给时长，按请求的 ${usage.seconds} 秒`;
+      const started = await transitions.startDownloading(db, job, cents, basis);
       if (started && !signal.aborted) {
         await download(context, { ...job, status: 'downloading', attempts: 0 }, vendor, status);
       }
@@ -165,7 +183,9 @@ export async function downloadVideo(
   }
   const reason =
     status.status === 'not_found'
-      ? '供应商那里已经找不到这个任务，可能过了保存期限'
+      ? isOtherAccount(job, vendor)
+        ? OTHER_ACCOUNT
+        : '供应商那里已经找不到这个任务，可能过了保存期限'
       : `供应商返回的状态不对：${status.status}`;
   await transitions.failDownload(context.db, job, reason);
 }
@@ -182,7 +202,23 @@ const download = (
       return vendor.download(resultUrl, context.signal);
     },
     expectedMs: isUsage(usage) ? usage.seconds * 1000 : undefined,
+    // 之前是按请求的时长结算的，把真正的时长也记下来，方便和账单对照。
+    describe: isUsage(usage)
+      ? undefined
+      : (durationMs) =>
+          `。文件实际 ${durationMs / 1000} 秒，之前按请求的 ${requestedUsage(job).seconds} 秒结算`,
   });
+
+const requestedUsage = (job: JobRow): VideoUsage => {
+  const { durationSeconds, imageIds } = (job.input as VideoInput).request;
+  return { seconds: durationSeconds, images: imageIds.length };
+};
+
+/** 提交之后换过密钥，而且不是同一把。新的密钥可能属于另一个账户，查不到以前的任务。 */
+const isOtherAccount = (job: JobRow, vendor: VideoVendor) =>
+  job.vendor_account !== null && vendor.account !== job.vendor_account;
+const OTHER_ACCOUNT =
+  '提交之后换过密钥，现在的密钥查不到这个任务，它可能属于另一个账户。请换回原来的密钥，会自动接着查';
 
 /** 用量来自供应商，可能缺失。缺了就不能结算，不能当成 0。 */
 const isUsage = (usage: Partial<VideoUsage> | undefined): usage is VideoUsage =>
@@ -193,20 +229,24 @@ async function queryOrPostpone(
   job: JobRow,
   vendor: VideoVendor,
 ): Promise<VideoStatus | null> {
+  const { db } = context;
   try {
     return await vendor.query(job.provider_job_id ?? '', context.signal, {
       jobId: job.id,
+      durationSeconds: requestedUsage(job).seconds,
       // 准备下载时已经试过，再来就是上次的链接不能用。
       freshLink: job.status === 'downloading' && job.attempts > 0,
     });
   } catch (error) {
     if (context.signal.aborted) return null;
-    await postponeQuery(
-      context,
-      job,
-      `查询暂时失败：${messageOf(error)}`,
-      queryBackoff(context, job, vendor),
-    );
+    const problem = `查询暂时失败：${messageOf(error)}`;
+    const delayMs = await retryAfter(context, job, vendor);
+    if (error instanceof RateLimitedError) {
+      // 整体太快了，所以比平常还要慢，也不算这个任务的失败。
+      await transitions.postpone(db, job, problem, delayMs * 2, { counts: false });
+    } else {
+      await postponeQuery(context, job, problem, delayMs);
+    }
     return null;
   }
 }
@@ -225,12 +265,13 @@ export async function postponeQuery(
   await transitions.postpone(db, job, problem, delayMs);
 }
 
-const queryBackoff = (context: Context, job: JobRow, vendor: VideoVendor) =>
-  backoff({ retryMs: Math.max(context.retryMs, vendor.pollIntervalMs) }, job.attempts);
+/** 没有查到时，隔多久再查。不比平常查得更勤，否则任务多时会把次数都占掉。 */
+const retryAfter = async (context: Context, job: JobRow, vendor: VideoVendor) =>
+  Math.max(await pollIntervalOf(context, job, vendor), backoff(context, job.attempts));
 
 /**
  * 多久之后再查。供应商限制每分钟总共查询几次时，任务越多，每个任务查得越少。可能要等很久的，
- * 等得越久查得越少：等了 1 小时的，每 3 分钟查一次。
+ * 等得越久查得越少：等了 1 小时的，每 3 分钟查一次。再随机错开一些，免得重新启动之后总是一起查。
  */
 async function pollIntervalOf(
   { db }: Context,
@@ -239,7 +280,8 @@ async function pollIntervalOf(
 ): Promise<number> {
   const waitedMs = Date.now() - job.created_at.getTime();
   const slowed = Math.max(pollIntervalMs, Math.min(slowestPollMs, waitedMs / 20));
-  if (!queriesPerMinute) return slowed;
+  const jitter = 1 + Math.random() * 0.2;
+  if (!queriesPerMinute) return slowed * jitter;
   const { count } = await db
     .selectFrom('jobs')
     .select((eb) => eb.fn.countAll<string>().as('count'))
@@ -248,7 +290,7 @@ async function pollIntervalOf(
     .where('simulated', '=', job.simulated)
     .where('video_mode', '=', job.video_mode)
     .executeTakeFirstOrThrow();
-  return Math.max(slowed, (Number(count) * 60_000) / (queriesPerMinute * QUERY_SHARE));
+  return jitter * Math.max(slowed, (Number(count) * 60_000) / (queriesPerMinute * QUERY_SHARE));
 }
 
 async function cancelAtVendor(

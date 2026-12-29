@@ -97,6 +97,26 @@ test('提交前的检查能查出台词、时间、编号和角色名被改动',
   expect(tamper('人物1看着', '阿栀看着')).toContain('漏进了角色名：阿栀');
 });
 
+test('有画外音时不写“无旁白”，没有时才写', () => {
+  expect(prepare(dialogue).request.prompt).toContain('除了上面写明的画外音，没有别的旁白');
+  expect(prepare(dialogue).request.prompt).not.toContain('无旁白');
+  const spoken = segment({
+    characters: [person('阿栀')],
+    shots: [shot(1, { cast: ['阿栀'], lines: [line('阿栀', '你来了。')] })],
+  });
+  expect(prepare(spoken).request.prompt).toContain('无旁白');
+});
+
+test.each(['@图2', '@图片2', '@音频3'])('动作里写了不存在的素材编号 %s，写明在哪里', (ref) => {
+  const written = segment({ shots: [shot(1, { action: `门开了，像${ref}那样` })] });
+  expect(prepare(written).problems.join()).toContain(`镜头 1 的动作里写了“${ref}”`);
+  // 有这么多张图时，写了也不算错。
+  const { location } = segment();
+  const images = [...location.images, picture('角度', 'other' as const)];
+  const enough = segment({ ...written, location: { ...location, images } });
+  expect(prepare(enough).problems.length).toBe(ref.includes('图') ? 0 : 1);
+});
+
 test('能到 30 秒、10 张图；超过时说明', () => {
   const long = (durationMs: number) => prepare(segment({ shots: [shot(1, { durationMs })] }));
   expect(long(30_000).problems).toEqual([]);

@@ -2,6 +2,7 @@ import { MAGI_2 } from '../magi-2.ts';
 import { NotConnectedError, RefusedError } from '../text/connection.ts';
 import {
   type MaterialFile,
+  RateLimitedError,
   RejectedError,
   RetryLaterError,
   type VideoStatus,
@@ -21,10 +22,12 @@ export const REFUSED = '供应商的接口地址不能访问，请检查服务�
 export function explainFailure(error: unknown): unknown {
   if (error instanceof NotConnectedError) return new RetryLaterError('连不上供应商');
   if (!(error instanceof RefusedError)) return error;
-  return error.refusal === 'web_page'
-    ? new Error('供应商返回的是网页，不是接口的回答')
-    : new RejectedError(REFUSED);
+  if (error.refusal === 'web_page') return new Error('供应商返回的是网页，不是接口的回答');
+  // 请求已经发到了对方的服务器，只是它要我们去别处。有没有执行说不准。
+  if (error.refusal === 'redirect') return new RedirectedError('供应商要求跳转到别处，没有跟过去');
+  return new RejectedError(REFUSED);
 }
+export class RedirectedError extends Error {}
 
 /** 每个错误码给人看的说明。供应商的原文可能带着请求内容，不显示。 */
 const HINTS: Record<string, string> = {
@@ -70,15 +73,13 @@ export function describe({
   status,
   details,
 }: Pick<Answer, 'code' | 'status' | 'details'>): string {
-  const hint = HINTS[code] ?? '供应商返回了错误';
-  // 出错的是哪一项，只取字段名，不取内容。
-  const fields = [...Object.keys(details), details.field].filter(
-    (field): field is string =>
-      typeof field === 'string' &&
-      /^(parts\[\d{1,2}\]|duration|aspectRatio|resolution)/.test(field),
+  // 错误码和字段名也是供应商写的，可能带着请求内容，所以只显示认识的，其余只写状态码。
+  const hint = HINTS[code];
+  const fields = [...Object.keys(details), details.field].flatMap(
+    (field) => /^(parts\[\d{1,2}\]|duration|aspectRatio|resolution)/.exec(String(field))?.[1] ?? [],
   );
-  const where = [...new Set(fields.map((field) => field.slice(0, 40)))].join('、');
-  return `${hint}（${[code || `HTTP ${status}`, where].filter(Boolean).join('，')}）`;
+  const known = hint ? code : status >= 400 ? `HTTP ${status}` : '没有认识的原因';
+  return `${hint ?? '供应商返回了错误'}（${[known, ...new Set(fields)].join('，')}）`;
 }
 
 /** 建任务的参数。实时和批量相同。 */
@@ -115,7 +116,7 @@ const toPart = (role: MaterialFile['role'], assetId: string) => {
 /** 建任务时的错误。4xx 都是在建任务之前拒绝的；5xx 时官方要求不要自动重发。 */
 export function submitError(answer: Answer): Error {
   const { status } = answer;
-  if (status === 429) return new RetryLaterError(describe(answer));
+  if (status === 429) return new RateLimitedError(describe(answer));
   if (status >= 400 && status < 500 && status !== 408) return new RejectedError(describe(answer));
   return new Error(describe(answer));
 }
@@ -126,6 +127,10 @@ export function uploadError(answer: Answer): Error {
   const isTemporary = status === 429 || status === 408 || status >= 500;
   return isTemporary ? new RetryLaterError(describe(answer)) : new RejectedError(describe(answer));
 }
+
+/** 查询失败，只是这一次没有查到。 */
+export const queryError = (answer: Answer): Error =>
+  answer.status === 429 ? new RateLimitedError(describe(answer)) : new Error(describe(answer));
 
 export function toStatus(body: Record<string, unknown>): VideoStatus {
   switch (body.status) {
@@ -152,7 +157,7 @@ export function toStatus(body: Record<string, unknown>): VideoStatus {
       return {
         status: 'succeeded',
         resultUrl: typeof output.videoUrl === 'string' ? output.videoUrl : null,
-        // 按生成的整数秒计费。没有给时不能当成 0，由后台放慢再查。
+        // 按生成的整数秒计费。没有给时不能当成 0，由后台按请求的时长结算。
         usage: { seconds: Number(output.duration ?? 0), images: 0 },
       };
     }

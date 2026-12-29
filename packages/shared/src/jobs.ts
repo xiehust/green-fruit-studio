@@ -121,6 +121,10 @@ export const speechSubmissionSchema = z.strictObject({
 });
 
 export const PROVIDER_JOB_ID_MAX_LENGTH = 200;
+const providerJobIdSchema = textSchema()
+  .min(1, '请填写供应商编号')
+  .max(PROVIDER_JOB_ID_MAX_LENGTH)
+  .regex(/^[\w.:-]+$/, '供应商编号只能包含字母、数字和 . _ : -');
 /** 人对“状态不明”的任务做的决定。 */
 export const resolutionSchema = z.discriminatedUnion('action', [
   /** 确认供应商没有收到，释放预算。 */
@@ -128,10 +132,7 @@ export const resolutionSchema = z.discriminatedUnion('action', [
   /** 在供应商那里找到了，按编号接着查。只有视频可以。 */
   z.strictObject({
     action: z.literal('provider_id'),
-    providerJobId: textSchema()
-      .min(1, '请填写供应商编号')
-      .max(PROVIDER_JOB_ID_MAX_LENGTH)
-      .regex(/^[\w.:-]+$/, '供应商编号只能包含字母、数字和 . _ : -'),
+    providerJobId: providerJobIdSchema,
   }),
   /** 供应商已经扣费，但结果找不回来，按预计费用记账。 */
   z.strictObject({ action: z.literal('charged') }),
@@ -147,11 +148,18 @@ export const receivedDecisionSchema = z.discriminatedUnion('action', [
 ]);
 export type ReceivedDecision = z.input<typeof receivedDecisionSchema>;
 
-/** 供应商一直查不到结果时，人决定不再等。charged：到供应商那里核对过，已经扣费。 */
+/**
+ * 供应商一直查不到结果时，人决定不再等。charged：按已经扣费记账。供应商还可能做完并扣费时，
+ * 只能选它，见 Job.mayStillCharge。
+ */
 export const stopWaitingSchema = z.strictObject({
   charged: z.boolean('请选择供应商有没有扣费'),
 });
 export type StopWaiting = z.input<typeof stopWaitingSchema>;
+
+/** 由人结束之后，再接着查。原来就有编号的不用填。 */
+export const resumeSchema = z.strictObject({ providerJobId: providerJobIdSchema.optional() });
+export type ResumeInput = z.input<typeof resumeSchema>;
 
 export interface JobEvent {
   at: string;
@@ -188,6 +196,13 @@ export interface Job {
   canCancel: boolean;
   /** 连续很多次查不到结果，例如密钥失效。人可以决定不再等，见 stopWaitingSchema。 */
   canStopWaiting: boolean;
+  /**
+   * 供应商可能还在做，做完就会扣费。没有取消接口，所以这时不能按“没有扣费”结束，
+   * 只能按“已经扣费”；以后有了结果，接着查时会按实际用量重新结算。
+   */
+  mayStillCharge: boolean;
+  /** 由人结束的任务，之后又可能有结果，可以接着查，见 resumeSchema。 */
+  canResume: boolean;
   /** 没有供应商编号时，人到哪里去找。配音为空。 */
   whereToFindId: string;
   /** 提交时的镜头编号。镜头删除后仍保留。 */

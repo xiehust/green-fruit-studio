@@ -1,19 +1,21 @@
+import { transitions } from '@green-fruit/jobs';
 import type { Job } from '@green-fruit/shared';
 import { sql } from 'kysely';
 import { expect, test } from 'vitest';
 import { sandAiError } from '../../../test/support/sand-ai.ts';
 import { change, expectRecordsHaveFiles } from '../../api/test/support.ts';
-import { magiForEachTest, messages } from './magi-support.ts';
+import { KEY, magiForEachTest, messages } from './magi-support.ts';
 import { costOf } from './support.ts';
 
 /** 批量接口是默认的方式。5 秒，每秒 0.3 元。 */
 const CENTS = 150;
 const REALTIME_CENTS = 250;
-const { context, start, stop, choose, pickShot, hold, wait, act, until } = magiForEachTest('batch');
+const { context, start, stop, choose, pickShot, hold, wait, act, until, makeOverdue } =
+  magiForEachTest('batch');
 
 const submit = () => context.me.submitVideo(context.shot);
 const batches = () => [...context.fake.batches.values()];
-const setJob = (job: Job, changes: { resubmit_until?: Date; expires_at?: Date }) =>
+const setJob = (job: Job, changes: { resubmit_until?: Date; next_attempt_at?: Date }) =>
   context.studio.db.updateTable('jobs').set(changes).where('id', '=', job.id).execute();
 /** 数据库里的时钟，免得和测试进程的差一点。 */
 const ago = async (interval: string) => {
@@ -72,10 +74,12 @@ test('报价同时给出两种方式；这一次可以改用实时，还没有�
   await start();
   const slow = (await post(batch?.fingerprint, 'batch')).json<Job>();
   await wait(slow, 'submitted');
-  const { notes } = await me.preview(shot);
+  const { notes, offers: latest } = await me.preview(shot);
   expect(notes.join()).toContain('还有 1 个任务没有结果（批量）');
   expect(notes.join()).toContain('每一份都可能扣费');
-  const fast = (await post(realtime?.fingerprint, 'realtime')).json<Job>();
+  // 提醒之前的报价不能再用。
+  expect((await post(realtime?.fingerprint, 'realtime')).statusCode).toBe(409);
+  const fast = (await post(latest[1]?.fingerprint, 'realtime')).json<Job>();
   const done = await wait(fast, 'succeeded');
   expect([done.mode, done.costCents, done.expiresAt]).toEqual(['realtime', REALTIME_CENTS, null]);
   fake.state.batchProgress = ['finished'];
@@ -203,6 +207,11 @@ test('到期没有做完：算失败，释放预算，提示怎么办', async ()
   await start();
   const failed = await wait(await submit(), 'failed');
   expect(failed.problem).toContain('改用实时');
+  // 供应商给了结论的，没有什么可以接着查。
+  expect(failed.canResume).toBe(false);
+  const { resumeWaiting } = transitions;
+  const { db } = context.studio;
+  expect(await resumeWaiting(db, failed, '123', context.me.account.id)).toBe(false);
   expect(costOf(failed)).toEqual({ costCents: 0, costState: 'released' });
 });
 
@@ -212,10 +221,213 @@ test('过了最晚的时间很久还没有结果：人可以决定不再等', as
   const job = await submit();
   await until(job, ({ providerStatus }) => providerStatus === 'running');
   expect((await act(job, 'stop-waiting', { charged: false })).statusCode).toBe(409);
-  await setJob(job, { expires_at: await ago('61 minutes') });
+  await makeOverdue(job);
   expect((await context.me.readJob(job.id)).canStopWaiting).toBe(true);
   expect((await act(job, 'stop-waiting', { charged: false })).statusCode).toBe(200);
   expect(costOf(await context.me.readJob(job.id)).costState).toBe('released');
+});
+
+test('供应商断了一会儿：不能按没有扣费结束，因为批次还在；先记账，恢复后把结果接回来', async () => {
+  const { fake, me, shot } = context;
+  fake.state.batchProgress = ['running'];
+  await start();
+  const job = await submit();
+  await until(job, ({ providerStatus }) => providerStatus === 'running');
+  fake.next('batchQuery', ({ reply }) => reply(503, sandAiError('service_unavailable')), 10_000);
+  const stuck = await until(job, ({ canStopWaiting }) => canStopWaiting);
+  expect(stuck.mayStillCharge).toBe(true);
+  const refused = await act(job, 'stop-waiting', { charged: false });
+  expect([refused.statusCode, refused.json().message]).toEqual([
+    409,
+    expect.stringContaining('不等于以后不会扣'),
+  ]);
+  // 就算接口没有拦，改状态时也会再核对一次。
+  const { stopWaiting } = transitions;
+  expect(await stopWaiting(context.studio.db, stuck, false, me.account.id)).toBe(false);
+  expect(costOf(await me.readJob(job.id)).costState).toBe('reserved');
+  expect((await act(job, 'stop-waiting', { charged: true })).statusCode).toBe(200);
+  expect((await me.preview(shot)).notes.join()).toContain('还有 1 个任务没有结果');
+  await stop();
+
+  fake.recover();
+  fake.state.batchProgress = ['finished'];
+  await start();
+  expect((await act(job, 'resume')).statusCode).toBe(200);
+  const done = await wait(job, 'succeeded');
+  expect(costOf(done)).toEqual({ costCents: CENTS, costState: 'settled' });
+  expect(batches()).toHaveLength(1);
+  expect((await me.shotJobs(shot.id)).spending.real.settledCents).toBe(CENTS);
+});
+
+test('状态不明时，填控制台里单个任务的编号也能接回来；填了别的任务的批次会说明', async () => {
+  const { fake } = context;
+  fake.next('batch', ({ proceed, response }) => {
+    proceed();
+    response.destroy();
+  });
+  fake.next('batch', ({ response }) => response.destroy(), 1000);
+  await start();
+  const job = await submit();
+  await until(job, ({ problem }) => problem.includes('会自动再交'));
+  await setJob(job, { resubmit_until: await ago('1 minute') });
+  const unknown = await wait(job, 'unknown');
+  expect(unknown.whereToFindId).toContain('离线批次的编号');
+
+  const [batch] = batches();
+  if (!batch) throw new Error('没有批次');
+  fake.state.batchProgress = ['finished'];
+  const resolve = (providerJobId: string) =>
+    act(unknown, 'resolve', { action: 'provider_id', providerJobId });
+  batch.customId = 'another-job';
+  await resolve(batch.id);
+  await until(job, ({ problem }) => problem.includes('另一个任务的批次'));
+  const [taskId = ''] = [...fake.generations.keys()];
+  await resolve(taskId);
+  const done = await wait(job, 'succeeded');
+  expect(costOf(done)).toEqual({ costCents: CENTS, costState: 'settled' });
+});
+
+test('人填的编号，查到之后补上最晚的时间', async () => {
+  const { fake } = context;
+  fake.next('batch', ({ proceed, response }) => {
+    proceed();
+    response.destroy();
+  });
+  fake.next('batch', ({ response }) => response.destroy(), 1000);
+  fake.state.batchProgress = ['running'];
+  await start();
+  const job = await submit();
+  await until(job, ({ problem }) => problem.includes('会自动再交'));
+  await setJob(job, { resubmit_until: await ago('1 minute') });
+  await wait(job, 'unknown');
+  const [batch] = batches();
+  await act(job, 'resolve', { action: 'provider_id', providerJobId: batch?.id });
+  const found = await until(job, ({ expiresAt }) => expiresAt !== null);
+  expect(found.expiresAt).toBe(batch?.expiresAt);
+});
+
+test('在跑的时候换成另一个账户的密钥：编号留着，换回来就接着查', async () => {
+  const { fake, me, provider } = context;
+  fake.state.batchProgress = ['running'];
+  await start();
+  const job = await submit();
+  const { providerJobId } = await until(job, ({ providerStatus }) => providerStatus === 'running');
+  let { version } = provider;
+  const changeKey = async (key: string) => {
+    const url = `/api/providers/${provider.id}`;
+    const saved = await me.send('PATCH', url, { body: change(version, { key }) });
+    ({ version } = saved.json());
+  };
+  let isOther = true;
+  fake.next(
+    'batchQuery',
+    ({ reply, proceed }) => {
+      if (isOther) return reply(404, sandAiError('batch_not_found'));
+      const { status, body } = proceed();
+      return reply(status, body);
+    },
+    10_000,
+  );
+  fake.state.key = 'sk-sand-other-org';
+  await changeKey('sk-sand-other-org');
+  const waiting = await until(job, ({ problem }) => problem.includes('换回原来的密钥'));
+  expect(waiting).toMatchObject({ status: 'submitted', providerJobId });
+  isOther = false;
+  fake.state.key = KEY;
+  await changeKey(KEY);
+  fake.state.batchProgress = ['finished'];
+  await wait(job, 'succeeded');
+});
+
+test('供应商没有给时长：视频照样下载，按请求的时长结算并写明', async () => {
+  context.fake.state.outputDuration = null;
+  await start();
+  const done = await wait(await submit(), 'succeeded');
+  expect(costOf(done)).toEqual({ costCents: CENTS, costState: 'settled' });
+  expect(messages(done)).toContain('供应商没有给时长，按请求的 5 秒结算 1.50 元');
+  expect(messages(done)).toContain('文件实际');
+});
+
+test('旧报价：别的页面刚提交过，要看过提醒才能再提交', async () => {
+  const { me, shot } = context;
+  const { offers } = await me.preview(shot);
+  const post = (index: number) =>
+    me.send('POST', `/api/segments/${shot.segment.id}/videos`, {
+      body: {
+        requestId: crypto.randomUUID(),
+        fingerprint: offers[index]?.fingerprint,
+        mode: offers[index]?.mode,
+      },
+    });
+  expect((await post(0)).statusCode).toBe(201);
+  const stale = await post(1);
+  expect([stale.statusCode, stale.json().error]).toEqual([409, 'quote_changed']);
+  expect((await submit()).status).toBe('queued');
+});
+
+test('再交之前重新上传素材，拖过了能放心再交的时间：不发出去', async () => {
+  const { fake, studio } = context;
+  const failing = Promise.withResolvers<void>();
+  fake.next('batch', ({ response }) => {
+    response.destroy();
+    failing.resolve();
+  });
+  await start();
+  const uploading = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  const job = await submit();
+  await failing.promise;
+  fake.next('upload', async ({ reply, proceed }) => {
+    uploading.resolve();
+    await gate.promise;
+    const { status, body } = proceed();
+    reply(status, body);
+  });
+  await studio.db.deleteFrom('vendor_assets').execute();
+  await uploading.promise;
+  await setJob(job, { resubmit_until: await ago('10 minutes') });
+  gate.resolve();
+  await wait(job, 'unknown');
+  expect(fake.count('batch')).toBe(1);
+});
+
+test('过了能放心再交的时间，后台正在运行时也不再交', async () => {
+  const { fake } = context;
+  fake.next('batch', ({ response }) => response.destroy(), 1000);
+  await start();
+  const job = await submit();
+  await until(job, ({ problem }) => problem.includes('会自动再交'));
+  await setJob(job, {
+    resubmit_until: await ago('1 second'),
+    next_attempt_at: await ago('1 second'),
+  });
+  // 改之前可能刚好发出了一次。
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const before = fake.count('batch');
+  await wait(job, 'unknown');
+  expect(fake.count('batch')).toBe(before);
+});
+
+test('上传期间换过密钥：这个编号属于原来的账户，不记下来', async () => {
+  const { fake, me, provider, studio } = context;
+  const uploading = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  fake.next('upload', async ({ reply, proceed }) => {
+    uploading.resolve();
+    await gate.promise;
+    const { status, body } = proceed();
+    reply(status, body);
+  });
+  await start();
+  const job = await submit();
+  await uploading.promise;
+  fake.next('upload', ({ reply }) => reply(503, sandAiError('00006')), 1000);
+  await me.send('PATCH', `/api/providers/${provider.id}`, {
+    body: change(provider.version, { key: KEY }),
+  });
+  gate.resolve();
+  await until(job, ({ problem }) => problem.includes('素材还没有上传好'));
+  expect(await studio.db.selectFrom('vendor_assets').selectAll().execute()).toEqual([]);
 });
 
 test('素材在供应商那边清掉了：不收费，重新提交时会重新上传', async () => {

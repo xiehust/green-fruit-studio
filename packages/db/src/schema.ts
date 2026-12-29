@@ -266,6 +266,8 @@ export interface JobsTable {
   /** 视频的生成方式。配音为 null。 */
   video_mode: FixedNullable<VideoMode>;
   expires_at: Date | null;
+  overdue_at: Date | null;
+  stopped_at: Date | null;
   resubmit_until: Date | null;
   vendor_account: string | null;
 }

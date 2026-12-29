@@ -17,6 +17,7 @@ import {
   type Job,
   receivedDecisionSchema,
   resolutionSchema,
+  resumeSchema,
   type ShotJobs,
   SPEECH_SCENARIOS,
   type SpendingByMode,
@@ -159,9 +160,29 @@ export function jobRoutes(
   app.post('/api/jobs/:id/stop-waiting', async (request): Promise<Job> => {
     const job = await findJob(db, idParamsSchema.parse(request.params).id);
     const { charged } = stopWaitingSchema.parse(request.body);
+    if (!charged && job.canStopWaiting && job.mayStillCharge) {
+      const message =
+        '供应商没有取消接口，任务可能还在它那边，现在没有扣费不等于以后不会扣。可以先按已经扣费记账结束，以后有了结果再接着查，会按实际用量重新结算';
+      throw new ApiError(409, 'not_ready', message, { latest: job });
+    }
     const stopped = await transitions.stopWaiting(db, job, charged, currentUser(request).id);
     const latest = await findJob(db, job.id);
     if (!stopped) throw movedOn(latest, '没有结束。请看过最新的情况再决定');
+    return latest;
+  });
+
+  /** 由人结束之后，又想接着查：供应商没有取消接口，结束之后仍可能生成好并扣费。 */
+  app.post('/api/jobs/:id/resume', async (request): Promise<Job> => {
+    const job = await findJob(db, idParamsSchema.parse(request.params).id);
+    const { providerJobId = job.providerJobId } = resumeSchema.parse(request.body);
+    if (!job.canResume) throw movedOn(job, '不能接着查');
+    if (!providerJobId) throw new ApiError(400, 'invalid_input', '请填写供应商编号');
+    if (providerJobId !== job.providerJobId) await requireNobodyWaiting(db, job.id);
+    const resumed = await transitions
+      .resumeWaiting(db, job, providerJobId, currentUser(request).id)
+      .catch(explainTakenId);
+    const latest = await findJob(db, job.id);
+    if (!resumed) throw movedOn(latest, '没有接着查');
     return latest;
   });
 
@@ -208,20 +229,10 @@ export function jobRoutes(
     if (resolution.action === 'provider_id' && job.kind !== 'video') {
       throw new ApiError(400, 'invalid_input', '配音没有供应商编号，不能接着查');
     }
-    if (resolution.action === 'provider_id') {
-      // 正在提交的任务也还没有编号。这时填的编号可能是它的，填错就会取走它的结果。
-      const [waiting] = await readSubmitting(db, job.id);
-      if (waiting) {
-        const message = `镜头 ${waiting.shot_number} 正在等供应商给编号，你填的可能是它的。请等它有了结果再填，一般不到一分钟`;
-        throw new ApiError(409, 'not_ready', message);
-      }
-    }
+    if (resolution.action === 'provider_id') await requireNobodyWaiting(db, job.id);
     const resolved = await transitions
       .resolveUnknown(db, job, resolution, currentUser(request).id)
-      .catch((error) => {
-        if (!violatesUnique(error, 'jobs_provider_job_unique')) throw error;
-        throw new ApiError(409, 'invalid_input', '这个供应商编号已经属于另一个任务，请核对');
-      });
+      .catch(explainTakenId);
     const latest = await findJob(db, job.id);
     if (!resolved) throw movedOn(latest, '不用再处理');
     return latest;
@@ -293,6 +304,19 @@ const readSubmitting = (db: Kysely<Database>, except: string) =>
     .groupBy('jobs.id')
     .execute();
 
+/** 正在提交的任务也还没有编号。这时填的编号可能是它的，填错就会取走它的结果。 */
+async function requireNobodyWaiting(db: Kysely<Database>, except: string) {
+  const [waiting] = await readSubmitting(db, except);
+  if (!waiting) return;
+  const message = `镜头 ${waiting.shot_number} 正在等供应商给编号，你填的可能是它的。请等它有了结果再填，一般不到一分钟`;
+  throw new ApiError(409, 'not_ready', message);
+}
+
+function explainTakenId(error: unknown): never {
+  if (!violatesUnique(error, 'jobs_provider_job_unique')) throw error;
+  throw new ApiError(409, 'invalid_input', '这个供应商编号已经属于另一个任务，请核对');
+}
+
 const readShotJobs = (db: Kysely<Database>, shotId: string): Promise<ShotJobs> =>
   readConsistently(db, async (snapshot) => {
     const shot = await findShot(snapshot, shotId);
@@ -340,7 +364,11 @@ const speechPending = () =>
 const noJob = () => new ApiError(404, 'not_found', '没有这个任务');
 
 const quoteChanged = () =>
-  new ApiError(409, 'quote_changed', '内容或价格刚刚变了，没有提交。请看过最新的报价再确认');
+  new ApiError(
+    409,
+    'quote_changed',
+    '内容、价格，或者还没有结果的任务刚刚变了，没有提交。请看过最新的报价再确认',
+  );
 
 const movedOn = (latest: Job, what: string) =>
   new ApiError(409, 'job_moved_on', `任务的状态已经变了，${what}`, { latest });

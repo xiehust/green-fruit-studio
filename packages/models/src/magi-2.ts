@@ -46,19 +46,21 @@ export const MAGI_2: Omit<VideoModel, 'simulated'> = {
   resolution: '1080p',
   upscale: null,
   canCancel: false,
-  whereToFindId: '到 Sand.ai 开放平台的控制台，在“生成记录”里按提交时间找，编号是一串数字',
   prepare: (segment) => prepareVideo(MAGI_2_PROMPT, segment),
   modes: [
     {
       mode: 'batch',
       priceNote: '每秒 0.3 元，参考素材不另外收费',
       waitNote: '闲时生成，不保证什么时候好，过期不收费',
+      whereToFindId:
+        '到 Sand.ai 开放平台的控制台按提交时间找，编号是一串数字。离线批次的编号，或者“生成记录”里这个视频的编号，都可以',
       cents: ({ seconds: length }) => Math.ceil(length * CENTS_PER_SECOND.batch),
     },
     {
       mode: 'realtime',
       priceNote: '每秒 0.5 元，参考素材不另外收费',
       waitNote: '马上开始排队',
+      whereToFindId: '到 Sand.ai 开放平台的控制台，在“生成记录”里按提交时间找，编号是一串数字',
       cents: ({ seconds: length }) => Math.ceil(length * CENTS_PER_SECOND.realtime),
     },
   ],
@@ -118,6 +120,9 @@ function writePrompt({ segment, timeline, images, hasLines }: PromptContent): st
     .join('，');
   const audio = `@音频1：整段视频的对白录音，时长和视频相同。直接沿用这段声音，不改词、不重新配音、不增加对白。内容依次是：${order}。`;
 
+  // 有画外音时不能写“无旁白”，模型可能会把画外音也去掉。
+  const hasOffscreen = timeline.some(({ lines }) => lines.some((line) => line.offscreen));
+  const narration = hasOffscreen ? '除了上面写明的画外音，没有别的旁白' : '无旁白';
   const total = seconds(timeline.at(-1)?.endMs ?? 0);
   const orientation = segment.aspectRatio === '9:16' ? '竖屏' : '横屏';
   const cuts = timeline.slice(1).map(({ startMs }) => seconds(startMs));
@@ -144,7 +149,7 @@ function writePrompt({ segment, timeline, images, hasLines }: PromptContent): st
     '',
     '【声音】',
     hasLines
-      ? '对白只用 @音频1。动作和环境的声音保持轻微，不盖过对白。无背景音乐，无旁白。'
+      ? `对白只用 @音频1。动作和环境的声音保持轻微，不盖过对白。无背景音乐，${narration}。`
       : '无对白，没有人开口说话。只有画面里动作和环境发出的声音。无背景音乐，无旁白。',
     '',
     '【全局要求】',
@@ -204,6 +209,8 @@ export const MAGI_2_PROMPT: PromptSpec = {
   // 都不收费，有空位就带上地点的其他角度。
   freeImages: CAPABILITIES.maxImages,
   marks: { image: '@图', audio: '@音频' },
+  // 官方提示词工具的中文例子用的是“@图片1”，人也可能这样写。
+  otherMarks: { image: ['@图片'], audio: [] },
   processHeading: PROCESS_HEADING,
   shotTime: /^镜头 \d+｜([\d.]+)–([\d.]+) 秒$/gm,
   write: writePrompt,

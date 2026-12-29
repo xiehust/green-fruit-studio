@@ -80,6 +80,7 @@ test('未登录时，其他接口都返回 401，包括忘记配置权限的新�
     ['GET', `/api/jobs/${id}/received/${id}`],
     ['POST', `/api/jobs/${id}/received`],
     ['POST', `/api/jobs/${id}/stop-waiting`],
+    ['POST', `/api/jobs/${id}/resume`],
     ['GET', '/api/voices'],
     ['GET', '/api/video-models'],
     ['POST', `/api/providers/${id}/test`],

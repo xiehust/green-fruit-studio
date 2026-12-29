@@ -95,7 +95,7 @@ async function readUnfinished(db: Kysely<Database>, shots: { id: string; segment
   if (shots.length === 0) return [];
   return db
     .selectFrom('jobs')
-    .select(['id', 'shot_id', 'segment_id', 'status', 'attempts', 'expires_at', 'provider_status'])
+    .select(['id', 'shot_id', 'segment_id', 'status', 'attempts', 'overdue_at', 'provider_status'])
     .where('status', 'in', [...ACTIVE_STATUSES, ...ATTENTION_STATUSES])
     .where((eb) =>
       eb.or([

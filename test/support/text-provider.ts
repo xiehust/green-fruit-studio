@@ -210,7 +210,7 @@ export async function startTextProvider(protocol: TextProtocol) {
   const requests: ReceivedRequest[] = [];
   const state = {
     connections: 0,
-    respond: (_request: ReceivedRequest): Answer => ({ text: '{}' }),
+    respond: (_request: ReceivedRequest): Answer | Promise<Answer> => ({ text: '{}' }),
   };
 
   async function handle(request: IncomingMessage, response: ServerResponse) {
@@ -223,7 +223,7 @@ export async function startTextProvider(protocol: TextProtocol) {
       level: encoding.levelOf(parsed),
     };
     requests.push(received);
-    const answer = state.respond(received);
+    const answer = await state.respond(received);
 
     if ('status' in answer) {
       const type = (answer.body as { __type?: string } | undefined)?.__type;
@@ -287,7 +287,7 @@ export async function startTextProvider(protocol: TextProtocol) {
     requests,
     /** 一共收到过几次连接，包括没有发请求就断开的。 */
     connections: () => state.connections,
-    respondWith(respond: Answer | ((request: ReceivedRequest) => Answer)) {
+    respondWith(respond: Answer | ((request: ReceivedRequest) => Answer | Promise<Answer>)) {
       requests.length = 0;
       state.respond = typeof respond === 'function' ? respond : () => respond;
     },

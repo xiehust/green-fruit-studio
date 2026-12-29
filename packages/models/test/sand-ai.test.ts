@@ -17,6 +17,7 @@ import {
   LinkExpiredError,
   type MaterialFile,
   NeedsPersonError,
+  RateLimitedError,
   RejectedError,
   RetryLaterError,
 } from '../src/index.ts';
@@ -82,7 +83,7 @@ const SUBMISSION = {
   aspectRatio: '9:16',
   scenario: 'success',
 } as const;
-const CONTEXT = { jobId: 'job', freshLink: false };
+const CONTEXT = { jobId: 'job', durationSeconds: 5, freshLink: false };
 async function submit(options: Parameters<typeof vendor>[0] = {}) {
   const real = vendor(options);
   const uploads = (await real.upload?.(files, signal)) ?? [];
@@ -138,7 +139,7 @@ test.each([
   [401, 'invalid_api_key', RejectedError, '密钥无效'],
   [403, 'permission_denied', RejectedError, '没有开通'],
   [403, 'organization_banned', RejectedError, '停用'],
-  [422, 'something_new', RejectedError, 'something_new'],
+  [422, 'something_new', RejectedError, 'HTTP 422'],
   [429, 'rate_limit_exceeded', RetryLaterError, '限制了频率'],
   [408, '', null, 'HTTP 408'],
   [500, 'internal_error', null, '内部错误'],
@@ -207,8 +208,43 @@ test('接口要求跳转时不跟过去，密钥不会发到别处', async () =>
   fake.next('create', ({ response }) => {
     response.writeHead(307, { location: `${fake.baseUrl}/v1/balance` }).end();
   });
+  // 请求已经发到了，有没有执行说不准。
+  const error = await failureOf(submit());
+  expect(error).not.toBeInstanceOf(RejectedError);
+  expect(error).not.toBeInstanceOf(RetryLaterError);
+  fake.next('upload', ({ response }) => {
+    response.writeHead(307, { location: `${fake.baseUrl}/v1/balance` }).end();
+  });
+  cached.clear();
+  // 上传时还没有建任务，所以确定没有提交。
   expect(await failureOf(submit())).toBeInstanceOf(RejectedError);
   expect(fake.count('balance')).toBe(0);
+});
+
+test('错误码和字段名里带着密钥时也不显示', async () => {
+  for (const code of [`echo-${KEY}`, KEY]) {
+    fake.next('create', ({ reply }) =>
+      reply(400, { code, message: KEY, details: { [`duration ${KEY}`]: KEY, field: KEY } }),
+    );
+    const error = await failureOf(submit());
+    expect(error.message).toBe('供应商返回了错误（HTTP 400，duration）');
+  }
+  const { providerJobId } = await submit();
+  fake.next('query', ({ reply }) => reply(200, { status: 'failed', error: { code: 'sk_sand' } }));
+  const failed = await vendor().query(providerJobId, signal, CONTEXT);
+  expect(failed).toEqual({ status: 'failed', reason: expect.not.stringContaining('sk_sand') });
+});
+
+test('查询和提交被限流时能认出来', async () => {
+  const limited: Parameters<SandAi['next']>[1] = ({ reply }) =>
+    reply(429, sandAiError('rate_limit_exceeded'));
+  fake.next('create', limited);
+  expect(await failureOf(submit())).toBeInstanceOf(RateLimitedError);
+  fake.next('query', limited);
+  const query = vendor().query('123', signal, CONTEXT);
+  expect(await failureOf(query)).toBeInstanceOf(RateLimitedError);
+  fake.next('batchQuery', limited);
+  expect(await failureOf(queryBatch('123'))).toBeInstanceOf(RateLimitedError);
 });
 
 test.each([
@@ -419,7 +455,7 @@ test('批量：一个任务一批，用任务编号作键；给出最晚的时�
   // 同一个键再交，还是同一批。
   expect((await submitBatch()).providerJobId).toBe(providerJobId);
   expect(fake.batches.size).toBe(1);
-  expect(batch().repeatable).toEqual({ forMs: 3_600_000, account: 'account-1' });
+  expect(batch()).toMatchObject({ account: 'account-1', repeatable: { forMs: 3_600_000 } });
   expect(vendor().repeatable).toBeUndefined();
 });
 
@@ -438,10 +474,17 @@ test.each([
 test('批量查询：排队、在跑、暂停、继续、先到一部分结果、结束', async () => {
   const { providerJobId } = await submitBatch();
   fake.state.batchProgress = ['pending', 'paused', 'running', 'partial'];
-  expect(await queryBatch(providerJobId)).toEqual({ status: 'queued' });
+  expect(await queryBatch(providerJobId)).toEqual({
+    status: 'queued',
+    expiresAt: expect.any(Date),
+  });
   const paused = await queryBatch(providerJobId);
-  expect(paused).toEqual({ status: 'paused', reason: expect.stringContaining('充值') });
-  expect(await queryBatch(providerJobId)).toEqual({ status: 'running' });
+  expect(paused).toEqual({
+    status: 'paused',
+    reason: expect.stringContaining('充值'),
+    expiresAt: expect.any(Date),
+  });
+  expect(await queryBatch(providerJobId)).toMatchObject({ status: 'running' });
   // 批次还没有结束，自己那一行先好了，不用等。
   expect(await queryBatch(providerJobId)).toMatchObject({
     status: 'succeeded',
@@ -454,7 +497,7 @@ test('批量结果只写了一半，或者还没有这一行：在跑时接着�
   const { providerJobId } = await submitBatch();
   fake.state.batchProgress = ['partial', 'finished', 'finished'];
   fake.next('batchResult', ({ response }) => response.end('{"custom_id":"job","status":"succ'));
-  expect(await queryBatch(providerJobId)).toEqual({ status: 'queued' });
+  expect(await queryBatch(providerJobId)).toMatchObject({ status: 'queued' });
   fake.next('batchResult', ({ response }) => response.end(''));
   await failureOf(queryBatch(providerJobId));
   expect(await queryBatch(providerJobId)).toMatchObject({ status: 'succeeded' });
@@ -463,7 +506,10 @@ test('批量结果只写了一半，或者还没有这一行：在跑时接着�
 test('填错的编号是别的任务的批次，或者查不到', async () => {
   const { providerJobId } = await submitBatch();
   fake.state.batchProgress = ['finished'];
-  expect(await queryBatch(providerJobId, { jobId: 'other' })).toEqual({ status: 'not_found' });
+  expect(await queryBatch(providerJobId, { jobId: 'other' })).toEqual({
+    status: 'not_found',
+    reason: expect.stringContaining('另一个任务'),
+  });
   expect(await queryBatch('123')).toEqual({ status: 'not_found' });
   expect(await queryBatch('../balance')).toEqual({ status: 'not_found' });
 });
@@ -518,4 +564,19 @@ test('批量的链接过期后，用单个任务的编号换新的；换不到�
   expect(await urlOf({ freshLink: true })).toContain('-0.mp4');
   fake.state.linkExpiresAt = '2020-01-01T00:00:00Z';
   expect(await urlOf()).toContain('-2.mp4');
+});
+
+test('批量也能用单个任务的编号查；时长不一样就不是它', async () => {
+  const { providerJobId } = await submitBatch();
+  fake.state.batchProgress = ['finished'];
+  await queryBatch(providerJobId);
+  const [task = ''] = [...fake.generations.keys()];
+  expect(await queryBatch(task)).toMatchObject({ status: 'succeeded', usage: { seconds: 5 } });
+  expect(await queryBatch(task, { durationSeconds: 8 })).toEqual({
+    status: 'not_found',
+    reason: expect.stringContaining('时长不一样'),
+  });
+  // 只是这一次没有查到，不能当成没有这个编号。
+  fake.next('query', ({ reply }) => reply(503, sandAiError('service_unavailable')));
+  await failureOf(queryBatch(task));
 });

@@ -43,9 +43,13 @@ export async function up(db: Kysely<unknown>): Promise<void> {
           else video_mode is null end),
       -- 最晚到什么时候。到时没有做完就算过期，不收费。
       add column expires_at timestamptz,
+      -- 过了这个时间，供应商一定早就有结论了。在这之前没有扣费，不等于以后不会扣。
+      add column overdue_at timestamptz,
+      -- 由人结束的时间。供应商没有取消接口，之后仍可能有结果，所以要能接着查。
+      add column stopped_at timestamptz,
       -- 供应商保证重复提交只算一次时，在这之前可以自动再交。只有“提交中”才有。
       add column resubmit_until timestamptz,
-      -- 第一次提交用的是哪个账户的密钥。换了账户，重复提交就会算两次。
+      -- 提交时用的是哪个账户的密钥。换了账户就查不到这个任务，重复提交也会算两次。
       add column vendor_account text,
       add constraint jobs_resubmit check (
         resubmit_until is null or (status = 'submitting' and vendor_account is not null)),

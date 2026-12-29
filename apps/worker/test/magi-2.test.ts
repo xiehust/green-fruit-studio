@@ -3,12 +3,13 @@ import type { Job, ShotJobs } from '@green-fruit/shared';
 import { expect, test } from 'vitest';
 import { sandAiError } from '../../../test/support/sand-ai.ts';
 import { change, expectRecordsHaveFiles } from '../../api/test/support.ts';
-import { magiForEachTest, messages } from './magi-support.ts';
+import { KEY, magiForEachTest, messages } from './magi-support.ts';
 import { costOf } from './support.ts';
 
 /** 5 秒，实时每秒 0.5 元。 */
 const CENTS = 250;
-const { context, start, stop, choose, pickShot, hold, wait, act } = magiForEachTest('realtime');
+const { context, start, stop, choose, pickShot, hold, wait, act, until, makeOverdue } =
+  magiForEachTest('realtime');
 
 test('从提交到保存：直接是 1080p，花费记在真实的一边', async () => {
   await start();
@@ -185,22 +186,79 @@ async function stuck() {
   return latest;
 }
 
-test.each([
-  [true, { costCents: CENTS, costState: 'settled' }],
-  [false, { costCents: 0, costState: 'released' }],
-])('密钥失效、一直查不到：人决定不再等，已经扣费：%s', async (charged, cost) => {
+test('密钥失效、一直查不到：供应商可能还在做，只能先按扣费记账；修好之后能把结果接回来', async () => {
   const job = await stuck();
+  expect(job.mayStillCharge).toBe(true);
   expect((await act(job, 'stop-waiting', {})).statusCode).toBe(400);
-  const stopped = await act(job, 'stop-waiting', { charged });
-  expect(stopped.statusCode).toBe(200);
-  const ended = stopped.json<Job>();
-  expect(ended.status).toBe('failed');
-  expect(costOf(ended)).toEqual(cost);
-  expect(ended.problem).toContain(job.providerJobId);
-  expect(ended.events.at(-1)?.by).toBe('owner');
+  const refused = await act(job, 'stop-waiting', { charged: false });
+  expect(refused.statusCode).toBe(409);
+  expect(refused.json().message).toContain('不等于以后不会扣');
+  expect((await act(job, 'resume')).statusCode).toBe(409);
+
+  const stopped = (await act(job, 'stop-waiting', { charged: true })).json<Job>();
+  expect(stopped).toMatchObject({ status: 'failed', canResume: true, mayStillCharge: false });
+  expect(costOf(stopped)).toEqual({ costCents: CENTS, costState: 'settled' });
+  expect(stopped.problem).toContain(job.providerJobId);
+  expect(stopped.events.at(-1)?.by).toBe('owner');
   // 重复点不会再改一次。
-  expect((await act(job, 'stop-waiting', { charged: !charged })).statusCode).toBe(409);
-  expect(costOf(await context.me.readJob(job.id))).toEqual(cost);
+  expect((await act(job, 'stop-waiting', { charged: true })).statusCode).toBe(409);
+  // 供应商可能还在做，再报价时要提醒。
+  expect((await context.me.preview(context.shot)).notes.join()).toContain('还有 1 个任务没有结果');
+
+  context.fake.state.key = KEY;
+  context.fake.state.progress = ['succeeded'];
+  const resumed = (await act(job, 'resume')).json<Job>();
+  expect(resumed).toMatchObject({ status: 'submitted', canResume: false });
+  expect(costOf(resumed)).toEqual({ costCents: CENTS, costState: 'reserved' });
+  const done = await wait(job, 'succeeded');
+  expect(costOf(done)).toEqual({ costCents: CENTS, costState: 'settled' });
+  expect(context.fake.count('create')).toBe(1);
+});
+
+test('供应商一直说正在生成：超过 24 小时可以按没有扣费结束，之后仍能接着查', async () => {
+  context.fake.state.progress = ['processing'];
+  await start();
+  const job = await wait(await context.me.submitVideo(context.shot), 'submitted');
+  await until(job, ({ providerStatus }) => providerStatus === 'running');
+  const { overdue_at } = await context.studio.db
+    .selectFrom('jobs')
+    .select('overdue_at')
+    .where('id', '=', job.id)
+    .executeTakeFirstOrThrow();
+  const hours = ((overdue_at?.getTime() ?? 0) - Date.now()) / 3_600_000;
+  expect(hours).toBeGreaterThan(23.9);
+  expect(hours).toBeLessThan(24.1);
+  expect((await act(job, 'stop-waiting', { charged: false })).statusCode).toBe(409);
+
+  await makeOverdue(job);
+  expect(await context.me.readJob(job.id)).toMatchObject({
+    canStopWaiting: true,
+    mayStillCharge: false,
+  });
+  const stopped = (await act(job, 'stop-waiting', { charged: false })).json<Job>();
+  expect(costOf(stopped)).toEqual({ costCents: 0, costState: 'released' });
+  expect(stopped.problem).toContain('之后仍可能有结果');
+  context.fake.state.progress = ['succeeded'];
+  expect((await act(job, 'resume')).statusCode).toBe(200);
+  expect((await wait(job, 'succeeded')).costCents).toBe(CENTS);
+});
+
+test('确认没有提交之后又在控制台找到了：填上编号，能接着查', async () => {
+  context.fake.next('create', ({ proceed, response }) => {
+    proceed();
+    response.destroy();
+  });
+  await start();
+  const unknown = await wait(await context.me.submitVideo(context.shot), 'unknown');
+  // 没有防重复的，马上就标为状态不明，不等后面的检查。
+  expect(unknown.problem).toContain('断开');
+  expect((await context.me.preview(context.shot)).notes.join()).toContain('还有 1 个任务没有结果');
+  await act(unknown, 'resolve', { action: 'not_submitted' });
+  expect((await act(unknown, 'resume')).statusCode).toBe(400);
+  const [providerJobId] = [...context.fake.generations.keys()];
+  expect((await act(unknown, 'resume', { providerJobId })).statusCode).toBe(200);
+  const done = await wait(unknown, 'succeeded');
+  expect(costOf(done)).toEqual({ costCents: CENTS, costState: 'settled' });
 });
 
 test('换上新密钥就自动接着来，不用重新启动', async () => {
@@ -296,6 +354,9 @@ test('下载的域名不认识：不下载，写明怎么办；放行之后接�
   await start({ SAND_AI_DOWNLOAD_DOMAINS: '' });
   const stopped = await wait(await context.me.submitVideo(context.shot), 'download_failed');
   expect(stopped.problem).toContain('SAND_AI_DOWNLOAD_DOMAINS');
+  // 钱已经付了，再报价时先提醒把它下载好。
+  const { notes } = await context.me.preview(context.shot);
+  expect(notes.join()).toContain('1 个视频已经付费，还没有下载下来');
   expect(context.fake.count('download')).toBe(0);
   // 自动重试没有用，所以马上停下来，不再查。
   expect([...context.fake.generations.values()]).toMatchObject([{ queries: 3 }]);

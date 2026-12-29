@@ -46,6 +46,7 @@ export {
   modeOf,
   NeedsPersonError,
   type QueryContext,
+  RateLimitedError,
   RejectedError,
   RetryLaterError,
   type VendorIdentity,
