@@ -86,7 +86,7 @@ export function WorkspaceLayout({ side }: { side: ReactNode }) {
   return (
     <div className="workspace">
       {side}
-      <PageBoundary pathname={pathname}>
+      <PageBoundary resetKey={pathname}>
         <Outlet />
       </PageBoundary>
     </div>

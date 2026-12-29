@@ -131,17 +131,24 @@ export function Checkbox({
 /** 开关，改了马上算数，或者表示“是不是”。 */
 export function Switch({
   checked,
+  disabled = false,
   onChange,
   children,
 }: {
   checked: boolean;
+  disabled?: boolean;
   onChange: (checked: boolean) => void;
   children: ReactNode;
 }) {
   return (
     // biome-ignore lint/a11y/noLabelWithoutControl: BaseSwitch.Root 里有一个真正的输入框
     <label className="choice">
-      <BaseSwitch.Root className="switch" checked={checked} onCheckedChange={onChange}>
+      <BaseSwitch.Root
+        className="switch"
+        checked={checked}
+        disabled={disabled}
+        onCheckedChange={onChange}
+      >
         <BaseSwitch.Thumb className="switch-thumb" />
       </BaseSwitch.Root>
       <span>{children}</span>

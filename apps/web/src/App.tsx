@@ -11,6 +11,7 @@ import {
   EpisodesPage,
   HomePage,
   MembersPage,
+  ModelsPage,
   NewSettingPage,
   NewWorkPage,
   preloadPages,
@@ -105,7 +106,7 @@ function Frame({ user, onSignOut }: { user: CurrentUser; onSignOut: () => void }
       <div className="shell-main">
         {isInWork && <TopBar />}
         <main ref={main} tabIndex={-1} className="content">
-          <PageBoundary pathname={pathname}>
+          <PageBoundary resetKey={pathname}>
             <Routes>
               <Route path="/" element={<Navigate to="/works" replace />} />
               <Route path="/works" element={<HomePage />} />
@@ -133,6 +134,7 @@ function Frame({ user, onSignOut }: { user: CurrentUser; onSignOut: () => void }
                 />
               </Route>
               {user.role === 'admin' && <Route path="/members" element={<MembersPage />} />}
+              {user.role === 'admin' && <Route path="/models/*" element={<ModelsPage />} />}
               <Route
                 path="*"
                 element={

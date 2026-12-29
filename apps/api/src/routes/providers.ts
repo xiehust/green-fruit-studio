@@ -234,7 +234,15 @@ export function providerRoutes(
       // 没有填密钥或解不开，还没有发出请求。
       if (!(error instanceof TextModelError)) throw error;
       const { code: problem, hint: message } = error;
-      result = { ok: false, problem, message, formatLevel: null, usage: null, durationMs: 0 };
+      result = {
+        ok: false,
+        problem,
+        message,
+        steps: { connect: 'unknown', auth: 'bad', model: 'unknown', format: 'unknown' },
+        formatLevel: null,
+        usage: null,
+        durationMs: 0,
+      };
     }
     const test: ConnectionTest = { ...result, testedAt: new Date().toISOString() };
     request.log.info({ model: id, ok: test.ok, problem: test.problem }, '测试连接');

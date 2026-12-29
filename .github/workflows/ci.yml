@@ -67,12 +67,12 @@ jobs:
           - name: 候选和整条流程
             id: candidates-flow
             filter: --grep '(candidates|flow)\.test\.ts'
-          - name: 外壳和首页
-            id: shell-home
-            filter: --grep '(shell|home)\.test\.ts'
+          - name: 外壳、首页和模型页
+            id: shell-home-models
+            filter: --grep '(shell|home|models)\.test\.ts'
           - name: 其余
             id: others
-            filter: --grep-invert '(candidates|flow|shell|home)\.test\.ts'
+            filter: --grep-invert '(candidates|flow|shell|home|models)\.test\.ts'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -1,4 +1,4 @@
-import { FORMAT_LEVEL_LABELS, type FormatLevel } from '@green-fruit/shared';
+import type { FormatLevel, TestSteps } from '@green-fruit/shared';
 import type { TextErrorCode, TextUsage } from '../text.ts';
 import {
   type ClientOptions,
@@ -13,6 +13,7 @@ export interface ProbeResult {
   ok: boolean;
   problem: TextErrorCode | null;
   message: string;
+  steps: TestSteps;
   formatLevel: FormatLevel | null;
   usage: TextUsage | null;
   durationMs: number;
@@ -58,6 +59,18 @@ const CHECKS: Record<FormatLevel, { prompt: Prompt; works(raw: string): boolean 
   prompt: { prompt: withInstructions(PROBE), works: (raw) => matches(extractJson(raw)?.value) },
 };
 
+const WORKS: Record<FormatLevel, string> = {
+  json_schema: '连接正常，能严格按给定的格式回答',
+  json_object: '连接正常。它只保证回答是 JSON，字段偶尔会写错，由程序核对',
+  prompt: '连接正常。它不支持格式约束，只能在提示词里要求，出错会多一些，由程序核对',
+};
+
+/** 测试的内容是固定的，不能照平时那样请主人改动或分开内容。 */
+const PROBE_HINTS: Partial<Record<TextErrorCode, string>> = {
+  truncated: `能连上，但模型用完了 ${PROBE_MAX_OUTPUT_TOKENS} 个 token 还没有答完，多半是一直在思考。可以再试一次，或者换一个模型`,
+  refused: '能连上，但模型拒绝回答测试用的问题。可以再试一次，或者换一个模型',
+};
+
 function matches(value: unknown): boolean {
   const answer = value as { studio_ready?: unknown; studio_mark?: unknown } | null | undefined;
   return typeof answer?.studio_ready === 'boolean' && answer.studio_mark === MARK;
@@ -68,6 +81,31 @@ function isJson(raw: string): boolean {
     return typeof JSON.parse(raw) === 'object';
   } catch {
     return false;
+  }
+}
+
+/** 从问题得出每一步怎样。说不准的写 unknown，不猜。ran 表示模型已经运行过，前几步就都没问题。 */
+function stepsOf(problem: TextErrorCode | null, ran: boolean, notSent = false): TestSteps {
+  if (problem === null) return { connect: 'ok', auth: 'ok', model: 'ok', format: 'ok' };
+  const steps: TestSteps = {
+    connect: notSent ? 'unknown' : 'ok',
+    auth: ran ? 'ok' : 'unknown',
+    model: ran ? 'ok' : 'unknown',
+    format: 'unknown',
+  };
+  switch (problem) {
+    case 'unreachable':
+      return ran ? steps : { ...steps, connect: 'bad' };
+    case 'unauthorized':
+      return { ...steps, auth: 'bad' };
+    case 'model_not_found':
+      return { ...steps, auth: 'ok', model: 'bad' };
+    case 'refused':
+    case 'truncated':
+    case 'invalid_json':
+      return { ...steps, auth: 'ok', model: 'ok', format: 'bad' };
+    default:
+      return steps;
   }
 }
 
@@ -86,8 +124,14 @@ export async function probeTextModel(
   /** 模型已经运行、可能扣了费的有几次，其中几次没有给用量。 */
   let ran = 0;
   let withoutUsage = 0;
-  const done = (result: Pick<ProbeResult, 'ok' | 'problem' | 'message' | 'formatLevel'>) => ({
+  /** 其中几次回答完了，不管内容合不合格。 */
+  let answered = 0;
+  const done = (
+    result: Pick<ProbeResult, 'ok' | 'problem' | 'message' | 'formatLevel'>,
+    notSent?: boolean,
+  ) => ({
     ...result,
+    steps: stepsOf(result.problem, answered > 0, notSent),
     message: [
       result.message,
       // 最后一次没有执行，不等于前面的也没有。
@@ -107,6 +151,7 @@ export async function probeTextModel(
     const { prompt, works } = CHECKS[level];
     const attempt = await client.attempt(level, prompt, signal ? { signal } : {});
     usage = add(usage, attempt.reply.usage);
+    if (attempt.ok || attempt.explained.code === 'invalid_json') answered++;
     if (attempt.ok || !NOT_RUN.has(attempt.explained.code)) {
       ran++;
       if (!attempt.reply.usage) withoutUsage++;
@@ -115,7 +160,7 @@ export async function probeTextModel(
       return done({
         ok: true,
         problem: null,
-        message: `连接正常。格式约束：${FORMAT_LEVEL_LABELS[level]}`,
+        message: WORKS[level],
         formatLevel: level,
       });
     }
@@ -129,9 +174,13 @@ export async function probeTextModel(
         formatLevel: null,
       });
     }
-    const { code, hint, tryLowerLevel } = attempt.explained;
-    if (tryLowerLevel && !isLast) continue;
-    return done({ ok: false, problem: code, message: hint, formatLevel: null });
+    const { code, hint, tryLowerLevel, notSent } = attempt.explained;
+    // 写不出合格的内容，不一定是换低一级也不行。正式使用时不自动再发，测试时本来就说明了会发几次。
+    if ((tryLowerLevel || code === 'invalid_json') && !isLast) continue;
+    return done(
+      { ok: false, problem: code, message: PROBE_HINTS[code] ?? hint, formatLevel: null },
+      notSent,
+    );
   }
   throw new Error('没有可用的格式约束');
 }
