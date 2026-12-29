@@ -21,6 +21,8 @@ export interface ChangeEffect {
   unusable: number;
   /** 正在生成的。做完之后也会是可能过期。 */
   active: number;
+  /** 停着的，例如余额不足。等是等不到的，所以和正在生成的分开。 */
+  held: number;
   /** 这几处各重做一次大约多少钱。只是估计，提交时另有报价。 */
   redo: ModeCents;
   /** 要删掉的镜头已经花了多少。 */
@@ -106,7 +108,14 @@ export interface RescriptSummary {
   newCharacters: string[];
   newLocations: string[];
   /** 会变成可能过期的。 */
-  expiring: { takes: number; candidates: number; selected: number; active: number };
+  expiring: {
+    takes: number;
+    candidates: number;
+    selected: number;
+    active: number;
+    /** 停着的。以前的记录里没有，都算在 active 里。 */
+    held?: number;
+  };
   /** 合成的一段分开之后，不能再选用的候选。合回去才能再选。 */
   unusable: { candidates: number; selected: number };
   /** 过期的和不能再选用的各重做一次，大约多少钱。 */

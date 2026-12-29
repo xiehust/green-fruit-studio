@@ -124,11 +124,12 @@ test('换了说话的人：认识的直接写上，并且让他出场；不认�
   expect(other?.cast).toContainEqual({ character: { name: '陆沉沉' }, lookId: null });
 });
 
-/** 一段里几句台词，原来都认好了。say 是称呼的写法，said 每句是 [谁, 话]。 */
+/** 一段里几句台词，原来都认好了。say 是称呼的写法，said 每句是 [谁, 话, 语气]。action 是镜头现在的动作。 */
 async function speakIn(
   say: (who: string, words: string) => string,
-  said: [string, string][],
+  said: [who: string, words: string, tone?: string][],
   next: string,
+  action = '',
 ) {
   const heading = SCRIPT[0] ?? '';
   const state = await confirmedEpisode(SCRIPT);
@@ -139,16 +140,16 @@ async function speakIn(
   if (!scene || !shot?.source) throw new Error('没有镜头');
   const text = said.map(([who, words]) => say(who, words)).join('');
   let at = 0;
-  const lines = said.map(([who, words]) => {
+  const lines = said.map(([who, words, tone = '']) => {
     const start = text.indexOf(words, at);
     at = start + words.length;
-    return { id: crypto.randomUUID(), characterId: idOf(who), text: words, start };
+    return { id: crypto.randomUUID(), characterId: idOf(who), text: words, tone, start };
   });
   scene.shots = [
     {
       ...shot,
-      action: '',
-      lines: lines.map(({ start, ...line }) => ({ ...line, tone: '', offscreen: false })),
+      action,
+      lines: lines.map(({ start, ...line }) => ({ ...line, offscreen: false })),
       source: {
         ...shot.source,
         paragraphs: [2],
@@ -278,6 +279,24 @@ test('删掉一句台词：前面那句后面的括号不当成新加的动作�
   expect(await speakIn(pause, said, '陆沉：“你走吧。”阿栀：我忘了。（停了一下）')).toEqual([
     ['line_order'],
   ]);
+});
+
+test('删掉一句台词，括号还留着、只记在那一句的语气里：照着改会丢，要问；别处还有的不问', async () => {
+  const turn = (who: string, words: string) =>
+    who === '阿栀' ? `${who}：${words}（转过身，把车票递过去）` : `${who}：${words}`;
+  const said: [string, string, string?][] = [
+    ['阿栀', '你来了。'],
+    ['陆沉', '我来了。', '转过身，把车票递过去'],
+  ];
+  const next = '阿栀：你来了。（转过身，把车票递过去）';
+  expect(await speakIn(turn, said, next)).toEqual([['line_gone'], ['action']]);
+  // 挪到了最后，那一句的语气会跟着去掉，也一样。
+  const moved = '阿栀：你来了。陆沉：我来了。（转过身，把车票递过去）';
+  expect(await speakIn(turn, said, moved)).toEqual([['line', '陆沉', '我来了。'], ['action']]);
+  // 动作里写着，或者留下的那一句的语气里也有，就不会丢。
+  expect(await speakIn(turn, said, next, '阿栀转过身，把车票递过去。')).toEqual([['line_gone']]);
+  const both: typeof said = [['阿栀', '你来了。', '转过身，把车票递过去'], ...said.slice(1)];
+  expect(await speakIn(turn, both, next)).toEqual([['line_gone']]);
 });
 
 test('叙述改了：整句照抄的能照着改，主人改写过的只能自己来，一个字都不替他动', async () => {
