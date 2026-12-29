@@ -14,7 +14,7 @@ runs:
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ~/debs
-        key: debs-${{ inputs.browser }}-${{ steps.image.outputs.version }}-${{ hashFiles('package-lock.json') }}
+        key: apt-packages-${{ inputs.browser }}-${{ steps.image.outputs.version }}-${{ hashFiles('package-lock.json') }}
     - shell: bash
       run: sudo env "PATH=$PATH" "$GITHUB_ACTION_PATH/install-packages.sh" "$HOME/debs" ${{ inputs.browser }}
     - if: inputs.browser != ''
