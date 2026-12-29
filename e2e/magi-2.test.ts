@@ -181,6 +181,9 @@ test('没收到回答、其实没有送到：弄清之前换了方式也不能�
   await expect(pay(page)).toHaveText('花 1.50 元 生成视频（批量）');
   await expect(pay(page)).toBeDisabled();
   await checkAccessibility('dark')(page, '不确定上次有没有提交成功');
+  // 字再长也不把右边一栏撑宽，不然整栏会滚到一边，左边的字看不到。
+  const pane = page.locator('.inspector').filter({ has: unclear });
+  expect(await pane.evaluate((box) => box.scrollWidth - box.clientWidth)).toBe(0);
   await unclear.getByRole('button', { name: '再试上次那一份（MAGI-2（实时），2.50 元）' }).click();
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
   await expect(records(page)).toContainText('MAGI-2（实时）', SLOW);

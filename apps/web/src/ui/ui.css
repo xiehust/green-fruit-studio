@@ -69,6 +69,15 @@
   border-radius: 7px;
 }
 
+/* 字数不定、又一个字都不能省的，例如写着上次交的是什么：放不下就换行，不把外面撑宽。 */
+.button.wraps {
+  height: auto;
+  min-height: var(--control);
+  padding-block: 6px;
+  white-space: normal;
+  text-align: start;
+}
+
 .button.large {
   height: 42px;
   padding: 0 20px;
@@ -157,6 +166,7 @@
 .notice-body {
   display: grid;
   flex: 1;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   min-width: 0;
   overflow-wrap: anywhere;
