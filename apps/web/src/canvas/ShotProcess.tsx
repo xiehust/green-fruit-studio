@@ -48,7 +48,7 @@ export function ShotProcess({
   const { choose, busy, problem } = useChoose(shot.segment.id, jobs, refresh);
   /** 正在放哪一个：一句配音，或者一个候选。一次只放一个。 */
   const [playing, setPlaying] = useState<string | null>(null);
-  /** 停下的如果已经不是正在放的那一个，不用管。 */
+  // 换着放时，前一个停下来的消息可能晚到，不能把后一个也停了。
   const play = (id: string, on: boolean) =>
     setPlaying((now) => (on ? id : now === id ? null : now));
   const spokenMs = jobs.lines.reduce((sum, { take }) => sum + (take?.durationMs ?? 0), 0);
@@ -232,9 +232,8 @@ function Line({
         <audio
           src={mediaUrl(current.result.mediaId)}
           autoPlay
-          // 放完了，或者整集预演开始放、让它停下。
+          // 放完了，或者整集预演开始放、让它停下来。
           onPause={() => onPlay(false)}
-          onEnded={() => onPlay(false)}
         />
       )}
     </li>
@@ -276,9 +275,8 @@ function CandidateTile({
             src={mediaUrl(result.mediaId)}
             autoPlay
             playsInline
-            // 放完了，或者整集预演开始放、让它停下。
+            // 放完了，或者整集预演开始放、让它停下来。
             onPause={() => onPlay(false)}
-            onEnded={() => onPlay(false)}
             aria-label={`${name}的视频`}
           />
         )}
