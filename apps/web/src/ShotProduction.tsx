@@ -29,6 +29,7 @@ import { Problem } from './Problems.tsx';
 import { RefreshProblem } from './RefreshProblem.tsx';
 import { ScenarioSelect } from './ScenarioSelect.tsx';
 import { describeSelection, SelectButton } from './SelectButton.tsx';
+import { RetiredCandidates } from './segment/RetiredCandidates.tsx';
 import { UnconfirmedNotice } from './UnconfirmedNotice.tsx';
 import { RecordingRules, UploadRecording } from './UploadRecording.tsx';
 import { Badge } from './ui/Badge.tsx';
@@ -175,6 +176,7 @@ function Production({
         running={running}
         onChanged={refresh}
       />
+      <RetiredCandidates candidates={jobs.latest.retired} segment={shot.segment} />
       {shot.lines.length > 0 && (
         <SpeechCard
           shot={shot}
@@ -188,6 +190,7 @@ function Production({
       )}
       <GeneratePanel
         segmentId={shot.segment.id}
+        shotId={shot.id}
         workId={shot.work.id}
         models={models}
         preview={preview.latest}

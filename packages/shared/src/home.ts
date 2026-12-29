@@ -120,12 +120,18 @@ export type Attention = (typeof ATTENTIONS)[number];
 
 export type HomeTodo = { work: { id: string; name: string } } & (
   | {
-      /** 和钱有关，等人决定：可能已经花了钱，或者一直占着预算。 */
+      /**
+       * 和钱有关，等人决定：可能已经花了钱，或者一直占着预算。因为同一个原因暂停的合成一件，例如余额
+       * 不足，充值一次就都好了；job 是其中一个。
+       */
       kind: 'job';
+      /** 合起来有几个任务。 */
+      jobs: number;
       why: Attention;
       /** 查不到、没有下载好或者暂停的原因。 */
       problem: string;
       job: Pick<Job, 'id' | 'kind' | 'status' | 'shotId' | 'shotNumber' | 'text' | 'simulated'>;
+      /** 合起来占用或花了多少。 */
       cents: number;
     }
   | {

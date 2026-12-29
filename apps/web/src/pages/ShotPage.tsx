@@ -23,6 +23,7 @@ import {
   toShotForm,
 } from '../ShotFields.tsx';
 import { type Reminder, ShotProduction } from '../ShotProduction.tsx';
+import { SegmentBox } from '../segment/SegmentBox.tsx';
 import { Workspace } from '../shell/Page.tsx';
 import { useEnterWork } from '../shell/place.tsx';
 import { ButtonLink } from '../ui/Button.tsx';
@@ -37,21 +38,32 @@ export function ShotPage() {
   const { state, reload } = useLoad<Shot>(`/api/shots/${encodeURIComponent(id)}`);
   return (
     <LoadedView state={state} reload={reload}>
-      {(shot) => <WithCharacters key={shot.id} shot={shot} />}
+      {(shot) => (
+        // 合成一段或拆开之后，站位和候选都换了，重新来过。
+        <WithCharacters key={shot.segment.id} shot={shot} reload={reload} />
+      )}
     </LoadedView>
   );
 }
 
-function WithCharacters({ shot }: { shot: Shot }) {
+function WithCharacters({ shot, reload: reloadShot }: { shot: Shot; reload: () => void }) {
   const { state, reload } = useLoad<WorkSettings>(`/api/works/${shot.work.id}/settings`);
   return (
     <LoadedView state={state} reload={reload}>
-      {({ characters }) => <ShotView shot={shot} characters={characters} />}
+      {({ characters }) => <ShotView shot={shot} characters={characters} reload={reloadShot} />}
     </LoadedView>
   );
 }
 
-function ShotView({ shot, characters }: { shot: Shot; characters: Character[] }) {
+function ShotView({
+  shot,
+  characters,
+  reload,
+}: {
+  shot: Shot;
+  characters: Character[];
+  reload: () => void;
+}) {
   useEnterWork(shot.work.id, shot.episode.id);
   /** 每次保存后加 1，重新检查。 */
   const [saves, setSaves] = useState(0);
@@ -69,7 +81,7 @@ function ShotView({ shot, characters }: { shot: Shot; characters: Character[] })
     toChanges: toShotChanges,
     send: (body) => save(`/api/shots/${shot.id}`, body),
   });
-  // 开场站位属于生成段，和镜头分开保存。以后几个镜头合成一段时，站位只写一次。
+  // 开场站位属于生成段，和镜头分开保存。几个镜头合成一段时，站位只写一次。
   const blocking = useVersionedForm<Segment, BlockingForm>({
     loaded: shot.segment,
     toForm: (segment) => ({ blocking: segment.blocking }),
@@ -86,6 +98,7 @@ function ShotView({ shot, characters }: { shot: Shot; characters: Character[] })
       inspector={
         <>
           <ShotFields editor={editor} characters={characters} />
+          <SegmentBox shot={shot} unsaved={editor.changed || blocking.changed} onChanged={reload} />
           <BlockingFields editor={blocking} crowded={editor.form.cast.length >= 2} />
         </>
       }

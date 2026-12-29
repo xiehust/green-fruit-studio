@@ -23,7 +23,7 @@ const lineOf = (characterId: string, changes: Partial<Line> = {}): Line => ({
 const numbersOf = (episode: Episode) =>
   episode.scenes.map((scene) => scene.shots.map((shot) => shot.number));
 /** 除了前后是哪个镜头以外的内容。调序和增删镜头会改变前后，不改变镜头自己。 */
-const contentOf = ({ previous, next, ...content }: Shot) => content;
+const contentOf = ({ previous, next, neighbors, ...content }: Shot) => content;
 const move = (table: string, id: string, after: string | null) =>
   me.send('POST', `/api/${table}/${id}/move`, { body: { after } });
 const remove = (table: string, id: string) => me.send('DELETE', `/api/${table}/${id}`);
@@ -72,6 +72,7 @@ test('新建集、场和空镜头，填写内容后能完整读回来', async ()
       size: 'close',
       action: '她微抬伞沿',
       cast: ['阿栀'],
+      segmentId: shot.segment.id,
       lineCount: 2,
       spending: {
         simulated: { reservedCents: 0, settledCents: 0 },

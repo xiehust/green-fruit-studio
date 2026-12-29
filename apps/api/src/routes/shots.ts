@@ -21,6 +21,7 @@ import { findShot } from '../episodes.ts';
 import { ApiError } from '../errors.ts';
 import { moveAfter, nextPosition } from '../ordering.ts';
 import { quoteVideo } from '../quotes.ts';
+import { lockScene, readShotIds, tidySegments } from '../regroup.ts';
 import { findSegment, readSegment } from '../segments.ts';
 import { requireVideoModel } from '../video-models.ts';
 import { changedByOthers } from './episodes.ts';
@@ -102,25 +103,24 @@ export function shotRoutes(
     const { id } = idParamsSchema.parse(request.params);
     await db.transaction().execute(async (trx) => {
       const shot = await trx
-        .deleteFrom('shots')
+        .selectFrom('shots')
+        .select(['segment_id', 'scene_id'])
         .where('id', '=', id)
-        .returning(['segment_id', 'scene_id'])
         .executeTakeFirst();
-      if (!shot) throw new ApiError(404, 'not_found', '没有这个镜头');
+      // 和合成一段、调序一样先锁住这一场，段里有哪些镜头才不会同时变。
+      if (shot) await lockScene(trx, shot.scene_id);
+      const segment = shot && (await readShotIds(trx, shot.segment_id));
+      const deleted = await trx.deleteFrom('shots').where('id', '=', id).executeTakeFirst();
+      if (!shot || !segment || deleted.numDeletedRows === 0n) {
+        throw new ApiError(404, 'not_found', '没有这个镜头');
+      }
       // 镜头已经不在了，由所在的场记下这次改动，首页才知道刚才在做哪一集。
       await trx
         .updateTable('scenes')
         .set({ updated_at: sql<Date>`now()` })
         .where('id', '=', shot.scene_id)
         .execute();
-      // 生成段里没有镜头了，也一起删除。
-      await trx
-        .deleteFrom('segments')
-        .where('id', '=', shot.segment_id)
-        .where(({ not, exists, selectFrom }) =>
-          not(exists(selectFrom('shots').select('id').where('segment_id', '=', shot.segment_id))),
-        )
-        .execute();
+      await tidySegments(trx, { ...shot, before: segment });
     });
     return reply.code(204).send();
   });
@@ -134,6 +134,7 @@ export function shotRoutes(
       .set((eb) => ({ version: eb('version', '+', 1) }))
       .where('id', '=', id)
       .where('version', '=', version)
+      .where('retired_shots', 'is', null)
       .executeTakeFirst();
     const latest = await findSegment(db, id);
     if (numUpdatedRows === 0n) throw changedByOthers('开场站位', latest);
@@ -148,6 +149,7 @@ export function shotRoutes(
       .updateTable('segments')
       .set({ video_model: videoModel })
       .where('id', '=', id)
+      .where('retired_shots', 'is', null)
       // 重复的请求，或者别处已经选了同一个，也算成功。
       .where((eb) =>
         eb.or([

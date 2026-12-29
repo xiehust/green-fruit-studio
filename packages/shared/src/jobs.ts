@@ -260,6 +260,8 @@ export interface Job {
   consoleUrl: string | null;
   /** 提交时的镜头编号。镜头删除后仍保留。拆剧本不属于任何镜头，为 null。 */
   shotNumber: number | null;
+  /** 提交时这一段的全部镜头。只有视频可能有几个。 */
+  shotNumbers: number[];
   shotId: string | null;
   /** 配音的台词原文，或者拆的是哪一集。视频为空。 */
   text: string;
@@ -350,6 +352,24 @@ export interface Candidate extends Freshness {
   prompt: string;
 }
 
+/**
+ * 合成一段或拆开之前的候选。它拍的镜头和现在的段不一样，所以不能选用，但一直留着；拆回或合回原来的
+ * 样子之后，又能选了。
+ */
+export interface RetiredCandidate {
+  jobId: string;
+  result: JobResult;
+  aspectRatio: AspectRatio;
+  modelLabel: string;
+  simulated: boolean;
+  costCents: number;
+  createdAt: string;
+  /** 它拍的是哪几个镜头，按先后。后来删掉的也在里面。 */
+  shots: { number: number; deleted: boolean }[];
+  /** 那时选用的就是它。 */
+  selected: boolean;
+}
+
 /** 配音候选：一句台词的一次成功的配音。 */
 export interface Take extends Freshness {
   jobId: string;
@@ -390,6 +410,8 @@ export interface ShotJobs {
   /** 视频候选，新的在前。 */
   candidates: Candidate[];
   selection: Selection | null;
+  /** 合成一段或拆开之前的候选，新的在前。 */
+  retired: RetiredCandidate[];
   /** 新的在前。 */
   jobs: Job[];
   spending: SpendingByMode;

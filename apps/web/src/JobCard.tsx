@@ -47,6 +47,8 @@ const TONES: Partial<Record<JobStatus, Tone>> = {
 function explain(job: Job, workerRunning: boolean): string {
   switch (job.status) {
     case 'queued':
+      // 为什么停着、怎么办，另外写在下面。
+      if (job.providerStatus === 'paused') return '还没有发给供应商。';
       return workerRunning
         ? '在后台排队，还没有发给供应商。前面的提交完就轮到它。'
         : '后台任务进程没有在运行，还没有发给供应商。启动后会自动继续。';
@@ -154,11 +156,11 @@ export function JobCard({
         </Badge>
         <strong className="job-title">{title}</strong>
         {showShot &&
-          job.shotNumber !== null &&
+          job.shotNumbers.length > 0 &&
           (job.shotId ? (
-            <Link to={`/shots/${job.shotId}`}>镜头 {job.shotNumber}</Link>
+            <Link to={`/shots/${job.shotId}`}>镜头 {job.shotNumbers.join('、')}</Link>
           ) : (
-            <span className="muted">镜头 {job.shotNumber}（已删除）</span>
+            <span className="muted">镜头 {job.shotNumbers.join('、')}（已删除）</span>
           ))}
         <span className="muted job-time">{new Date(job.createdAt).toLocaleString('zh-CN')}</span>
       </header>

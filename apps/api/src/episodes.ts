@@ -124,6 +124,7 @@ async function readScenes(
           durationMs: shot.duration_ms,
           size: shot.size,
           action: shot.action,
+          segmentId: shot.segment_id,
           cast: shot.cast,
           lineCount: shot.line_count,
           spending: spending.get(shot.id) as SpendingByMode,
@@ -168,6 +169,11 @@ export async function findShot(db: Kysely<Database>, id: string): Promise<Shot> 
   const at = order.findIndex((shot) => shot.id === id);
   const linkTo = (shot: ShotLink | undefined) =>
     shot ? { id: shot.id, number: shot.number } : null;
+  const segments = [...Map.groupBy(scene.shots, (shot) => shot.segmentId)].map(([key, own]) => ({
+    id: key,
+    shots: own.map(({ id: shotId, number }) => ({ id: shotId, number })),
+  }));
+  const own = segments.findIndex((segment) => segment.id === row.segment_id);
   const cast = await db
     .selectFrom('shot_cast')
     .select(['character_id as characterId', 'look_id as lookId'])
@@ -188,7 +194,9 @@ export async function findShot(db: Kysely<Database>, id: string): Promise<Shot> 
       videoModel: row.video_model,
       version: row.segment_version,
       saveId: row.segment_save_id,
+      shots: segments[own]?.shots ?? [],
     },
+    neighbors: { before: segments[own - 1] ?? null, after: segments[own + 1] ?? null },
     durationMs: row.duration_ms,
     size: row.size,
     cameraMove: row.camera_move,

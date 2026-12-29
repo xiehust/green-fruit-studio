@@ -30,8 +30,10 @@ export interface TodoWords {
 
 /** 停下来等人处理的任务。 */
 function describeWaiting(todo: Extract<HomeTodo, { kind: 'job' }>): TodoWords {
-  const { job, cents, why, problem } = todo;
-  const what = `镜头 ${job.shotNumber} 的${JOB_KIND_LABELS[job.kind]}`;
+  const { job, jobs, cents, why, problem } = todo;
+  const kind = JOB_KIND_LABELS[job.kind];
+  const what =
+    jobs > 1 ? `镜头 ${job.shotNumber} 等 ${jobs} 个${kind}` : `镜头 ${job.shotNumber} 的${kind}`;
   const price = formatPrice(cents, job.simulated);
   const at = (title: string, reason: string) => ({ title, reason, action: '处理' });
   switch (why) {

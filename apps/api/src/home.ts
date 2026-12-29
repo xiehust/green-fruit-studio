@@ -596,21 +596,26 @@ async function readTodos(
       if (inside.length === 0) return [];
       return [{ work, kind: 'failed', episode: toEpisode(episode), failures: inside }];
     });
-    const waitingFor = (why: Attention) =>
-      attention.flatMap((job): HomeTodo[] =>
-        job.why === why
-          ? [
-              {
-                work,
-                kind: 'job',
-                why,
-                problem: job.problem,
-                job: toJob(job),
-                cents: job.cost_cents,
-              },
-            ]
-          : [],
+    const waitingFor = (why: Attention): HomeTodo[] => {
+      const rows = attention.filter((job) => job.why === why);
+      const isAlike = why === 'paused';
+      const groups = Map.groupBy(rows, (row) =>
+        isAlike ? JSON.stringify([row.kind, row.simulated, row.problem]) : row.id,
       );
+      return [...groups.values()].flatMap((alike) => {
+        const [first] = alike;
+        if (!first) return [];
+        return {
+          work,
+          kind: 'job',
+          jobs: alike.length,
+          why,
+          problem: first.problem,
+          job: toJob(first),
+          cents: alike.reduce((sum, row) => sum + row.cost_cents, 0),
+        };
+      });
+    };
     const blocking = unapproved.get(id);
     return [
       ...ATTENTIONS.map(waitingFor),

@@ -7,6 +7,7 @@ import { completeJobs, settingsClient } from './support.ts';
 
 /** 退回到 0010 之前的样子，已有的数据都留着。 */
 async function revertHome(db: Kysely<never>) {
+  await sql`alter table segments drop column retired_shots`.execute(db);
   await sql`drop function set_updated_at() cascade`.execute(db);
   await sql`drop table dismissed_reminders`.execute(db);
   await sql`alter table jobs drop column snapshot_hash`.execute(db);
@@ -21,7 +22,7 @@ async function revertHome(db: Kysely<never>) {
   ]) {
     await sql`alter table ${sql.table(table)} drop column updated_at`.execute(db);
   }
-  await sql`delete from kysely_migration where name = '0010_home'`.execute(db);
+  await sql`delete from kysely_migration where name >= '0010_home'`.execute(db);
 }
 
 test('已有作品的旧数据库升级之后，首页和进度和升级之前一样', async () => {
@@ -73,7 +74,7 @@ test('已有作品的旧数据库升级之后，首页和进度和升级之前�
 
   await revertHome(studio.db as unknown as Kysely<never>);
   expect((await me.send('GET', '/api/home?monthStart=2020-01-01T00:00:00Z')).statusCode).toBe(500);
-  expect(await migrateToLatest(studio.db)).toEqual(['0010_home']);
+  expect(await migrateToLatest(studio.db)).toEqual(['0010_home', '0011_regrouped_segments']);
   expect(await read()).toEqual(before);
 
   // 升级之后照样能改、能记下时间。

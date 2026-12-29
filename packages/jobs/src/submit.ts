@@ -7,7 +7,7 @@ import {
   type VideoInput,
 } from '@green-fruit/models';
 import { spentCents, type VideoMode } from '@green-fruit/shared';
-import type { Kysely } from 'kysely';
+import { type Kysely, sql } from 'kysely';
 import { readSpending } from './budget.ts';
 import { recordEvents } from './events.ts';
 import { type PendingScope, readLastBreakdowns, readPendingVideosOf } from './pending.ts';
@@ -109,6 +109,7 @@ export async function submitJobs(
         throw new SubmissionError('quote_changed', '这一段刚刚又提交过一个任务');
       }
     }
+    await requireSegmentsInUse(trx, jobs);
     const breakdowns = jobs.filter((job) => job.kind === 'breakdown');
     if (breakdowns.length > 0) {
       const last = await readLastBreakdowns(
@@ -189,6 +190,20 @@ export async function submitJobs(
       })),
     );
   });
+}
+
+/** 报价之后刚合成一段或拆开的，不能再为原来的段花钱：做好了也不能选用。 */
+async function requireSegmentsInUse(trx: Kysely<Database>, jobs: readonly NewJob[]) {
+  const ids = jobs.flatMap((job) => (job.kind === 'video' && job.segmentId) || []);
+  if (ids.length === 0) return;
+  const retired = await trx
+    .selectFrom('segments')
+    .select('id')
+    .where('id', '=', sql<string>`any(${ids}::uuid[])`)
+    .where('retired_shots', 'is not', null)
+    .limit(1)
+    .execute();
+  if (retired.length > 0) throw new SubmissionError('quote_changed', '镜头刚刚合成一段或拆开了');
 }
 
 /**

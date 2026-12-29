@@ -22,6 +22,7 @@ import { memberRoutes } from './routes/members.ts';
 import { providerRoutes } from './routes/providers.ts';
 import { recordingRoutes } from './routes/recordings.ts';
 import { referenceRoutes } from './routes/references.ts';
+import { regroupRoutes } from './routes/regroup.ts';
 import { scriptRoutes } from './routes/scripts.ts';
 import { sessionRoutes } from './routes/session.ts';
 import { settingRoutes } from './routes/settings.ts';
@@ -127,6 +128,7 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
   scriptRoutes(app, { db, runtime });
   jobRoutes(app, { db, media, runtime });
   batchRoutes(app, { db, runtime });
+  regroupRoutes(app, { db });
   recordingRoutes(app, { db, media });
   candidateRoutes(app, { db, runtime });
   providerRoutes(app, { db, runtime });
