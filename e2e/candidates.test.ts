@@ -50,6 +50,8 @@ test('别处刚换过选用时不会覆盖，提示先看最新的', async ({ pa
   await openReadyShot(page, { name: '选用冲突' });
   await generate(page, 1);
   await generate(page, 2);
+  // 刚生成好时还在刷新，等它停下来，不然会自己先看到别处的选用。
+  await page.waitForLoadState('networkidle');
   const other = await context.newPage();
   await other.goto(page.url());
   await other.getByRole('button', { name: '选用候选 2' }).click();

@@ -763,7 +763,8 @@ test('一家供应商显示不出来时，别的还在，也可以重试', async
   await expect(page.getByText('Unexpected Application Error')).toBeHidden();
   await expect(provider(page, name)).toHaveCount(0);
   await expect(provider(page, '模拟模型')).toBeVisible();
-  await expect(purpose(page)).toBeVisible();
+  // 还没有语言模型时，里面是“添加语言供应商”，没有下拉框，所以只看这一块在不在。
+  await expect(splitting(page)).toBeVisible();
   await page.unroute('**/api/model-settings');
   await page.getByRole('button', { name: '重试' }).click();
   await expect(opened(page)).toHaveAccessibleName(name);
