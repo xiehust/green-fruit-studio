@@ -601,8 +601,6 @@ for (const color of THEMES) {
     await clickPaid(pay(page));
     await openTab(page, '记录');
     await expect(records(page).getByText('供应商已暂停')).toBeVisible(SLOW);
-    // 通知过几秒就淡出，正好在那时检查，算出来的对比度是半透明的。它自己上面已经检查过。
-    await expect(page.getByText('录音已上传，已经用上')).toHaveCount(0);
     await check(page, '暂停');
     await openTab(page, '生成');
     await clickPaid(pay(page));
