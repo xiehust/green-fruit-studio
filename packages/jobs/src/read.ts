@@ -16,6 +16,7 @@ export async function readJobs(
   db: Kysely<Database>,
   filter:
     | { id: string }
+    | { ids: readonly string[] }
     | { workId: string; kind?: JobKind }
     | { scriptEpisodeId: string }
     | { shotId: string; segmentId: string },
@@ -29,27 +30,29 @@ export async function readJobs(
     .orderBy('jobs.id', 'desc');
   const rows = await ('id' in filter
     ? query.where('jobs.id', '=', filter.id)
-    : 'workId' in filter
-      ? query
-          .where('jobs.work_id', '=', filter.workId)
-          .$if(filter.kind !== undefined, (own) =>
-            own.where('jobs.kind', '=', filter.kind as JobKind),
-          )
-      : 'scriptEpisodeId' in filter
-        ? query.where('jobs.script_episode_id', '=', filter.scriptEpisodeId)
-        : query.where((eb) =>
-            eb.or([
-              eb('jobs.shot_id', '=', filter.shotId),
-              eb('jobs.segment_id', '=', filter.segmentId),
-              // 合成一段或拆开之前，拍过这个镜头的。
-              eb('jobs.segment_id', 'in', (inner) =>
-                inner
-                  .selectFrom('segments')
-                  .select('segments.id')
-                  .where('retired_shots', '@>', sql<string[]>`array[${filter.shotId}]::uuid[]`),
-              ),
-            ]),
-          )
+    : 'ids' in filter
+      ? query.where('jobs.id', '=', sql<string>`any(${filter.ids}::uuid[])`)
+      : 'workId' in filter
+        ? query
+            .where('jobs.work_id', '=', filter.workId)
+            .$if(filter.kind !== undefined, (own) =>
+              own.where('jobs.kind', '=', filter.kind as JobKind),
+            )
+        : 'scriptEpisodeId' in filter
+          ? query.where('jobs.script_episode_id', '=', filter.scriptEpisodeId)
+          : query.where((eb) =>
+              eb.or([
+                eb('jobs.shot_id', '=', filter.shotId),
+                eb('jobs.segment_id', '=', filter.segmentId),
+                // 合成一段或拆开之前，拍过这个镜头的。
+                eb('jobs.segment_id', 'in', (inner) =>
+                  inner
+                    .selectFrom('segments')
+                    .select('segments.id')
+                    .where('retired_shots', '@>', sql<string[]>`array[${filter.shotId}]::uuid[]`),
+                ),
+              ]),
+            )
   ).execute();
   const ids = rows.map((row) => row.id);
   if (ids.length === 0) return [];

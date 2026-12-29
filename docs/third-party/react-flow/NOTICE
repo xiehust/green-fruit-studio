@@ -1,0 +1,14 @@
+React Flow（@xyflow/react 13.1.0，@xyflow/system 1.0.2）
+Copyright (c) 2019-2025 webkid GmbH，MIT 许可，原文见 LICENSE。
+https://reactflow.dev
+
+用途：画布的缩放、平移、拖动、小地图和节点。直接作为依赖使用，没有改它的代码。
+
+随它一起进界面的还有：
+- zustand、classcat、react-compiler-runtime：MIT
+- d3-zoom、d3-drag、d3-selection、d3-transition、d3-interpolate、d3-color、d3-timer、d3-dispatch：ISC
+- d3-ease：BSD-3-Clause
+
+这些许可的原文在构建时自动收进 licenses/scripts.md，和界面一起提供。
+
+React Flow 请不订阅的使用者保留画布角上的“React Flow”字样，所以没有隐藏它。

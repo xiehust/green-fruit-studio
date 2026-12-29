@@ -12,7 +12,7 @@ import type { Kysely } from 'kysely';
 import { needsPerson } from './attention.ts';
 import { readConsistently } from './consistent-read.ts';
 import { listFailures, stillFails, toShotFailure } from './failures.ts';
-import { readSegments } from './segments.ts';
+import { readSegments, type SegmentContent } from './segments.ts';
 import { readStages, type SegmentStage } from './stages.ts';
 
 export const readEpisodeProgress = (
@@ -70,12 +70,33 @@ export async function readEpisodeProgressIn(
       return {
         shotId: shot.id,
         ...(stages.get(shot.segment_id) as SegmentStage),
+        speech: countSpeech(contents.get(shot.segment_id), shot.id),
         active: activityOf(jobs),
         attentionJobId: jobs.find(needsPerson)?.id ?? null,
         failure: toShotFailure(failure),
       };
     }),
   };
+}
+
+/** 一段里可以有几个镜头，只数这个镜头自己的台词。过期又没有确认的配音不能用。 */
+function countSpeech(content: SegmentContent | undefined, shotId: string): ShotProgress['speech'] {
+  const lines = content?.snapshot.shots.find(({ id }) => id === shotId)?.lines ?? [];
+  return { lines: lines.length, ready: lines.filter(({ speech }) => speech !== null).length };
+}
+
+/** 一集里还没有结束、或者等人处理的任务的编号。 */
+export async function readUnfinishedIds(
+  db: Kysely<Database>,
+  episodeId: string,
+): Promise<string[]> {
+  const shots = await db
+    .selectFrom('shots')
+    .innerJoin('scenes', 'scenes.id', 'shots.scene_id')
+    .select(['shots.id', 'shots.segment_id'])
+    .where('scenes.episode_id', '=', episodeId)
+    .execute();
+  return (await readUnfinished(db, shots)).map(({ id }) => id);
 }
 
 async function readUnfinished(db: Kysely<Database>, shots: { id: string; segment_id: string }[]) {

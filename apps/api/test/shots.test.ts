@@ -71,8 +71,9 @@ test('新建集、场和空镜头，填写内容后能完整读回来', async ()
       durationMs: 4500,
       size: 'close',
       action: '她微抬伞沿',
-      cast: ['阿栀'],
       segmentId: shot.segment.id,
+      cast: ['阿栀'],
+      lookIds: [look.id],
       lineCount: 2,
       spending: {
         simulated: { reservedCents: 0, settledCents: 0 },

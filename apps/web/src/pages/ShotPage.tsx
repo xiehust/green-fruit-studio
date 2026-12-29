@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { Candidates } from '../Candidates.tsx';
 import { JumpButton } from '../JumpButton.tsx';
+import { episodeShotsPath } from '../links.ts';
 import { expiredCandidate } from '../NextSteps.tsx';
 import { RetiredCandidates } from '../segment/RetiredCandidates.tsx';
 import { Workspace } from '../shell/Page.tsx';
@@ -34,7 +35,7 @@ function ShotView() {
       inspector={<ShotTabs />}
     >
       <div className="back">
-        <Link to={`/episodes/${shot.episode.id}`}>← {shot.episode.label}</Link>
+        <Link to={episodeShotsPath(shot.episode.id)}>← {shot.episode.label}</Link>
       </div>
       <header className="page-header">
         <h1>镜头 {shot.number}</h1>

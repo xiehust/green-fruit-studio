@@ -2,8 +2,8 @@ import {
   ASPECT_RATIO_LABELS,
   type AspectRatio,
   type HomeWork,
-  mediaUrl,
   STYLE_TYPE_LABELS,
+  thumbnailUrl,
 } from '@green-fruit/shared';
 import { Clapperboard, Ellipsis, Layers, ListChecks, Settings, Upload } from 'lucide-react';
 import { useState } from 'react';
@@ -84,7 +84,7 @@ function WorkCard({ work, onImport }: { work: HomeWork; onImport: () => void }) 
     <li className="work">
       <div className={classes('work-cover', !coverId && 'blank')}>
         {coverId ? (
-          <img src={mediaUrl(coverId)} alt="" loading="lazy" />
+          <img src={thumbnailUrl(coverId, 640)} alt="" loading="lazy" />
         ) : (
           <Clapperboard size={44} strokeWidth={1.2} aria-hidden />
         )}

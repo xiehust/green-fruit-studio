@@ -64,7 +64,7 @@ test('内容变了的写明多少钱，确认一次才交；没有变的充值�
   await expect(page.getByRole('region', { name: '等你处理' })).toHaveCount(0);
 
   // 从镜头和报价框都能过来，直接停在这一块。
-  await page.goto(`/episodes/${story.episodeId}`);
+  await page.goto(`/episodes/${story.episodeId}/shots`);
   await page.getByRole('button', { name: '补齐整集' }).click();
   await page.getByRole('dialog').getByRole('link', { name: '看停下的几个' }).click();
   await expect(asking(page)).toBeInViewport();

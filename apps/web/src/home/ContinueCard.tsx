@@ -2,40 +2,27 @@ import {
   ASPECT_RATIO_LABELS,
   episodeLabel,
   type LatestEpisode,
-  mediaUrl,
-  SHOT_STAGE_LABELS,
-  type ShotProgress,
   STYLE_TYPE_LABELS,
   spentCents,
+  thumbnailUrl,
 } from '@green-fruit/shared';
 import { ArrowRight, CircleAlert, CircleCheck } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { Link } from 'react-router';
+import { canvasPath } from '../links.ts';
 import { VideoThumb } from '../MediaPlayer.tsx';
 import { formatYuan, SIMULATED_NOTE } from '../money.ts';
 import { STEPS } from '../shell/steps.ts';
-import { ACTIVITY_LABELS, STAGE_LOOKS } from '../stages.ts';
-import type { Tone } from '../ui/Badge.tsx';
+import { lookOfShot } from '../stages.ts';
 import { ButtonLink } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { findStop } from './words.ts';
-
-function lookOf({ stage, active, attentionJobId, failure }: ShotProgress): {
-  tone?: Tone | 'run' | undefined;
-  state: string;
-} {
-  if (attentionJobId) return { tone: 'warn', state: '有任务等你处理' };
-  if (active) return { tone: 'run', state: ACTIVITY_LABELS[active] };
-  if (failure?.stopped) return { tone: 'warn', state: '上次没有等到结果' };
-  if (failure) return { tone: 'bad', state: '上次没有生成成功' };
-  return { tone: STAGE_LOOKS[stage].tone, state: SHOT_STAGE_LABELS[stage] };
-}
 
 /** 接着上次做：最近改过的一集，停在哪里，一下就能接着做。 */
 export function ContinueCard({ latest }: { latest: LatestEpisode }) {
   const { episode, summary, progress, shots, coverId } = latest;
   const { shotId, jobId, text } = findStop(latest);
-  const here = `/episodes/${episode.id}`;
+  const here = canvasPath(episode.id);
   const target = shotId ? `/shots/${shotId}${jobId ? `#job-${jobId}` : ''}` : here;
   const { simulated, real } = progress.spending;
   // 镜头多时要横着滚动，先露出停下的那一个。只动这一条，不带着整页滚。
@@ -50,7 +37,7 @@ export function ContinueCard({ latest }: { latest: LatestEpisode }) {
   return (
     <section className="panel continue" aria-label="接着上次做">
       <div className={classes('continue-cover', !coverId && 'blank')}>
-        {coverId && <img src={mediaUrl(coverId)} alt="" />}
+        {coverId && <img src={thumbnailUrl(coverId, 640)} alt="" />}
         <div className="continue-work">
           <strong>{summary.work.name}</strong>
           <span>
@@ -77,8 +64,8 @@ export function ContinueCard({ latest }: { latest: LatestEpisode }) {
           <ol className="strip" aria-label="这一集的镜头" ref={strip}>
             {shots.map((shot, index) => {
               const found = progress.shots[index];
-              const { tone, state } = found ? lookOf(found) : {};
-              const name = `镜头 ${shot.number}：${state ?? ''}`;
+              const look = found && lookOfShot(found);
+              const name = `镜头 ${shot.number}：${look?.text ?? ''}`;
               return (
                 <li
                   key={shot.id}
@@ -87,7 +74,7 @@ export function ContinueCard({ latest }: { latest: LatestEpisode }) {
                 >
                   <Link
                     to={`/shots/${shot.id}`}
-                    className={classes(tone, shot.id === shotId && 'current')}
+                    className={classes(look?.tone, shot.id === shotId && 'current')}
                     aria-label={name}
                     title={name}
                   >
@@ -103,7 +90,7 @@ export function ContinueCard({ latest }: { latest: LatestEpisode }) {
         )}
         <footer>
           <ul className="continue-steps">
-            {STEPS.map(({ label, icon: Icon, mark }) => {
+            {STEPS.filter(({ isOverview }) => !isOverview).map(({ label, icon: Icon, mark }) => {
               const found = mark({
                 workId: summary.work.id,
                 episodeId: episode.id,
