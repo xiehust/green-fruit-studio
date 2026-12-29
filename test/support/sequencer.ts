@@ -6,18 +6,32 @@ import { BaseSequencer, type TestSpecification } from 'vitest/node';
  * 有一份明显比别的慢时，照 CI 日志更新。
  */
 const SLOW_FILES: Record<string, number> = {
-  'apps/worker/test/results.test.ts': 206,
-  'apps/api/test/candidates.test.ts': 87,
-  'apps/worker/test/crash.test.ts': 56,
-  'apps/worker/test/stop.test.ts': 38,
-  'apps/worker/test/demo.test.ts': 37,
-  'apps/worker/test/video.test.ts': 35,
+  'apps/worker/test/results.test.ts': 180,
+  'apps/worker/test/magi-2-batch.test.ts': 125,
+  'apps/api/test/candidates.test.ts': 82,
+  'apps/worker/test/video.test.ts': 79,
+  'apps/worker/test/crash.test.ts': 78,
+  'apps/worker/test/magi-2.test.ts': 64,
+  'apps/worker/test/demo.test.ts': 44,
+  'apps/worker/test/stop.test.ts': 40,
+  'apps/worker/test/breakdown-process.test.ts': 31,
+  'packages/models/test/simulated-video.test.ts': 27,
+  'packages/shared/test/breakdown-options.test.ts': 19,
   'apps/worker/test/write-back.test.ts': 16,
-  'apps/worker/test/breakdown-process.test.ts': 25,
-  'packages/shared/test/breakdown-options.test.ts': 40,
-  'packages/shared/test/breakdown-random.test.ts': 20,
+  'apps/worker/test/unknown.test.ts': 11,
+  'apps/api/test/home-speed.test.ts': 10,
+  'apps/api/test/script-files.test.ts': 10,
+  'apps/worker/test/speech.test.ts': 10,
+  'apps/api/test/media.test.ts': 9,
+  'apps/api/test/scripts.test.ts': 9,
+  'packages/media/test/audio-video.test.ts': 9,
+  'packages/models/test/changes.test.ts': 9,
+  'packages/shared/test/breakdown-limits.test.ts': 8,
+  'apps/api/test/jobs.test.ts': 7,
+  'apps/worker/test/breakdown.test.ts': 7,
+  'apps/api/test/confirm.test.ts': 6,
 };
-const OTHER_SECONDS = 4;
+const OTHER_SECONDS = 2;
 
 /**
  * 用 --shard 拆成几份时按耗时分，每份差不多久。Vitest 自带的只看文件数，会把慢的分到一起。
