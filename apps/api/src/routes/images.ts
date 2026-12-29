@@ -325,6 +325,7 @@ export function imageRoutes(
       ...submission,
       workId: reference.work.id,
       userId: currentUser(request).id,
+      agentActivityId: request.agent?.activityId ?? null,
       jobs,
     }).catch((error) => {
       if (!violatesUnique(error, 'jobs_one_pending_image_prompt')) throw error;

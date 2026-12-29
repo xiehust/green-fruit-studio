@@ -248,6 +248,7 @@ test('导入的对话框还开着时，在别处拆完了：不会再花一次�
   page,
   context,
 }) => {
+  await stayBehind(page);
   test.slow();
   await chooseModel(page, true);
   const dialog = await importSample(page, '对话框还开着');
@@ -303,6 +304,7 @@ test('在别处改了单价：开始拆先停住，看过现在的价格、在�
 });
 
 test('正在拆的时候别处改了单价：没有拆成之后，“再试一次”先停住', async ({ page }) => {
+  await stayBehind(page);
   test.slow();
   const setPrice = await chooseModel(page, true);
   const dialog = await importSample(page, '途中改了单价');

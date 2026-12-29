@@ -26,6 +26,7 @@ import { batchRoutes } from './routes/batches.ts';
 import { candidateRoutes } from './routes/candidates.ts';
 import { canvasRoutes } from './routes/canvas.ts';
 import { changeRoutes } from './routes/changes.ts';
+import { contactSheetRoutes } from './routes/contact-sheets.ts';
 import { episodeRoutes } from './routes/episodes.ts';
 import { heldJobRoutes } from './routes/held-jobs.ts';
 import { homeRoutes } from './routes/home.ts';
@@ -223,6 +224,7 @@ function addRoutes(app: FastifyInstance, { db, pool, media, config }: RouteOptio
   heldJobRoutes(app, { db });
   recordingRoutes(app, { db, media });
   candidateRoutes(app, { db, runtime });
+  contactSheetRoutes(app, { db, media, runtime });
   timelineRoutes(app, { db, runtime });
   providerRoutes(app, { db, runtime });
   mediaRoutes(app, { db, media });

@@ -280,6 +280,7 @@ async function editElsewhere(page: Page, make: (draft: Breakdown) => BreakdownOp
 test('对话框开着时别处改了：没碰过的不写回去，两边都改了的由主人选，删掉了的说清楚', async ({
   page,
 }) => {
+  await stayBehind(page);
   await openScript(page, '对话框和别处');
   const editScene = async () => {
     await page.getByRole('button', { name: '第 1 场的更多操作' }).click();

@@ -17,6 +17,7 @@ import * as videoDefault from './migrations/0014_video_default.ts';
 import * as selfHostedVideo from './migrations/0015_self_hosted_video.ts';
 import * as changes from './migrations/0016_changes.ts';
 import * as agent from './migrations/0017_agent.ts';
+import * as withdrawnApprovals from './migrations/0018_withdrawn_approvals.ts';
 import type { Database } from './schema.ts';
 
 // 只能追加。已经合并的迁移不要改，要调整就写新的一条。几个分支同时在做时，编号先分好，合并的先后不一定
@@ -39,6 +40,7 @@ const migrations: Record<string, Migration> = {
   '0015_self_hosted_video': selfHostedVideo,
   '0016_changes': changes,
   '0017_agent': agent,
+  '0018_withdrawn_approvals': withdrawnApprovals,
 };
 
 /**

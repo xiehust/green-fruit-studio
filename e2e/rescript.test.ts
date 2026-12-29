@@ -217,6 +217,7 @@ test('决定到一半，离开前先问；没有决定的带主人过去，全�
 });
 
 test('确认之前别处改了镜头：一处都不改，写明原因，决定和写过的都还在', async ({ page }) => {
+  await stayBehind(page);
   const { episode, send } = await openConfirmed(page, '别处改过');
   await openCompare(page);
   await page.getByRole('button', { name: /^只改了字的都/ }).click();
@@ -289,6 +290,7 @@ test('对照开着时，别处刚存好的台词不会被盖掉：只有那一�
 });
 
 test('要删掉的镜头刚在别处改过：不会照着以前的决定删掉', async ({ page }) => {
+  await stayBehind(page);
   const { episode } = await openConfirmed(page, '要删的又改过');
   await openCompare(page);
   await decide(page, /^镜头 3 /, '删掉镜头');

@@ -144,6 +144,7 @@ test('还没有预算时，在框里当场填好就能提交；别人正好设�
   page,
   browser,
 }) => {
+  await stayBehind(page);
   test.slow();
   const story = await openBatch(page, '当场填预算');
   const readWork = async () => (await page.request.get(`/api/works/${story.workId}`)).json();

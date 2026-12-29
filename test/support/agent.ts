@@ -8,17 +8,20 @@ export interface Said<T> {
   text: string;
   /** 来自作品的内容。 */
   data: T;
-  /** 一共多少字。 */
+  /** 一共多少字，图不算。 */
   length: number;
+  image: Buffer | null;
 }
 
 export function readResult<T>({ isError, content }: ToolResult): Said<T> {
-  const [first, second] = content;
+  const [first, second] = content.flatMap((one) => (one.type === 'text' ? [one] : []));
+  const image = content.find((one) => one.type === 'image');
   return {
     isError,
     text: first?.text ?? '',
     data: second ? JSON.parse(second.text.slice(second.text.indexOf('\n') + 1)) : null,
-    length: content.reduce((sum, { text }) => sum + text.length, 0),
+    length: (first?.text.length ?? 0) + (second?.text.length ?? 0),
+    image: image ? Buffer.from(image.data, 'base64') : null,
   };
 }
 
@@ -35,7 +38,7 @@ export async function connectAgent({ app }: Studio, client = 'claude-code') {
   // biome-ignore lint/suspicious/noExplicitAny: 同上。
   const use = async <T = any>(...args: Parameters<typeof tryUse>): Promise<Said<T>> => {
     const said = await tryUse<T>(...args);
-    expect([said.isError, said.text]).toEqual([false, expect.anything()]);
+    if (said.isError) throw new Error(`${args[0]} 没有做成：${said.text}`);
     // 一次的回答不能太长，否则会把对话占满。
     expect(said.length).toBeLessThan(8000);
     return said;

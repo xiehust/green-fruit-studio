@@ -38,6 +38,7 @@ test('同时执行和重复执行迁移都安全，已有数据保留', async ()
     '0015_self_hosted_video',
     '0016_changes',
     '0017_agent',
+    '0018_withdrawn_approvals',
   ]);
 
   await db

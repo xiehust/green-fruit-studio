@@ -30,7 +30,7 @@ export interface AgentSession {
 /** 给模型看的回答：说明在前，来自作品的内容单独一段。 */
 export interface ToolResult {
   isError: boolean;
-  content: { type: 'text'; text: string }[];
+  content: ({ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string })[];
 }
 
 const STOPPED =
@@ -115,6 +115,7 @@ export function createAgentService({
     const caller = { kind: 'agent', user, activityId: callId, client: session.client } as const;
     const context: ToolContext = {
       call,
+      quote: (parsed.data as { owner_words?: string }).owner_words ?? '',
       staged: session.staged,
       readViewing,
       recentlyUndone: () => readRecentlyUndone(db),
@@ -271,7 +272,10 @@ export function createAgentService({
           throw new ApiError(409, 'not_ready', message);
         }
         if (state === 'no') throw new ApiError(409, 'not_ready', '这一步不能改回去');
-        const kept = await applyUndo({ db, call, workId: row.work_id }, row.undo as UndoStep[]);
+        const kept = await applyUndo(
+          { db, call, userId: user.id, workId: row.work_id },
+          row.undo as UndoStep[],
+        );
         await db
           .updateTable('agent_activities')
           .set({ undone_at: sql<Date>`now()`, undone_by: user.id })
@@ -293,9 +297,18 @@ export function createAgentService({
   };
 }
 
-function success({ text, data }: ToolAnswer, isStopped: boolean): ToolResult {
+function success({ text, data, image }: ToolAnswer, isStopped: boolean): ToolResult {
   const said = isStopped ? `${STOPPED_NOTE}\n${text}` : text;
-  return { isError: false, content: [{ type: 'text', text: said }, ...toData(data)] };
+  return {
+    isError: false,
+    content: [
+      { type: 'text', text: said },
+      ...toData(data),
+      ...(image
+        ? [{ type: 'image' as const, data: image.base64, mimeType: image.contentType }]
+        : []),
+    ],
+  };
 }
 const failure = (text: string, data?: unknown): ToolResult => ({
   isError: true,

@@ -202,6 +202,7 @@ test('别的窗口新建了角色，又加进这个镜头：回来后出场角�
 test('在这一页做了别的事，刚好发现价格在别处变了：付费按钮先停住，不会直接按成新的价格', async ({
   page,
 }) => {
+  await stayBehind(page);
   const action = '抬起伞沿，挪动时发现变了';
   await setStep(action, 'pending');
   const { addShot, change, shotId } = await openReadyShot(page, { name: '挪动时发现', action });

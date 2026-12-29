@@ -14,6 +14,7 @@ import { currentUser } from '../access.ts';
 import { findBatch, planBatch } from '../batches.ts';
 import { readConsistently } from '../consistent-read.ts';
 import { quoteChanged, submit, submitOnce } from '../submission.ts';
+import { ownerOnly } from './jobs.ts';
 import { idParamsSchema } from './settings.ts';
 
 /** 一次给很多镜头报价、提交和取消。一次提交就是同一个请求编号的全部任务，不另外存一份。 */
@@ -38,6 +39,7 @@ export function batchRoutes(
         requestId,
         workId: quote.workId,
         userId: currentUser(request).id,
+        agentActivityId: request.agent?.activityId ?? null,
         pending,
         pendingScope: 'all',
         recheck: async (trx) =>
@@ -56,7 +58,8 @@ export function batchRoutes(
   /** 只取消还没有提交给供应商的。重复取消没有关系。 */
   app.post('/api/batches/:id/cancel', async (request): Promise<BatchCancellation> => {
     const { id } = idParamsSchema.parse(request.params);
-    await findBatch(db, id);
+    const batch = await findBatch(db, id);
+    if (request.agent && !batch.simulated) throw ownerOnly();
     const { cancelled, submitting } = await transitions.cancelQueuedOf(
       db,
       id,

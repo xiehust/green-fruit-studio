@@ -1080,6 +1080,7 @@ test.describe('按美元换算时又有别的修改，不会算两次，也不�
   }
 
   test('两个窗口都点了换算，后保存的选“保留我的修改”', async ({ page, context }) => {
+    await stayBehind(page);
     await startConverting(page);
     const other = await context.newPage();
     await other.goto(page.url());

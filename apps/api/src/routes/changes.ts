@@ -12,6 +12,7 @@ import type { Kysely } from 'kysely';
 import { z } from 'zod';
 import { currentUser, readSignedIn } from '../access.ts';
 import type { ChangeFeed, TimedChange } from '../change-feed.ts';
+import { onClosed } from '../on-closed.ts';
 import type { ViewingRecord } from '../viewing.ts';
 
 /** 登录是不是还有效，平时隔这么久查一次。退出和停用账号时数据库会通知，马上就查。 */
@@ -124,6 +125,7 @@ export function changeRoutes(
     };
     streams.add(stream);
     stream.body.on('close', () => streams.delete(stream));
+    onClosed(reply, () => stream.body.destroy());
     // 对方走了，写不进去，不用管。
     stream.body.on('error', () => {});
     const own = [...streams].filter(({ user }) => user.id === stream.user.id);

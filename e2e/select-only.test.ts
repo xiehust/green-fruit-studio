@@ -2,7 +2,7 @@
 import type { ShotJobs } from '@green-fruit/shared';
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
-import { listedShot, loseNextResponse, openReadyShot, shotList } from './support.ts';
+import { listedShot, loseNextResponse, openReadyShot, shotList, stayBehind } from './support.ts';
 
 /** 分镜页：只有一个候选的一起选用；“下一个要处理的”不用滚动就看得到。 */
 const line = (page: Page) => shotList(page).getByText(/个镜头只有一个候选/);
@@ -96,6 +96,7 @@ test('从画布点“等你选候选”过来就看得到；列出是哪几个�
 test('列出来之后有一个在别处变了：一个都不选用，说明原因，重新列出再选；没收到回答时再点一次就行', async ({
   page,
 }) => {
+  await stayBehind(page);
   test.slow();
   const { shotId, fourth, addCandidates } = await openFive(page, '选用时变了');
   await page.reload();
