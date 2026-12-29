@@ -1,6 +1,6 @@
 import type { CandidateShot } from '@green-fruit/shared';
 import { Captions, Pause, Play, Repeat, StepBack, StepForward } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { type ReactNode, useEffect, useRef } from 'react';
 import { Problem } from '../Problems.tsx';
 import { Button, IconButton } from '../ui/Button.tsx';
 import type { SyncPlayer } from './sync-player.ts';
@@ -18,6 +18,7 @@ export function Transport({
   shots,
   shotId,
   onCaptions,
+  children,
 }: {
   player: SyncPlayer;
   count: number;
@@ -27,6 +28,8 @@ export function Transport({
   shots: readonly CandidateShot[];
   shotId: string;
   onCaptions: (captions: boolean) => void;
+  /** 放在说明右边，一直看得到。 */
+  children: ReactNode;
 }) {
   const { playing, waiting, loop, duration, problem } = usePlayerState(player);
   const isOn = playing || waiting;
@@ -76,15 +79,18 @@ export function Transport({
           />
         )}
       </div>
-      <p className="muted transport-hint">
-        {other.length > 0 && own && (
-          <>
-            和镜头 {other.join('、')} 合成一段，这个镜头是 {own.startMs / 1000}–{own.endMs / 1000}{' '}
-            秒，一起选用。
-          </>
-        )}
-        空格播放，← → 逐帧，按数字选用那个候选
-      </p>
+      <div className="transport-bottom">
+        <p className="muted transport-hint">
+          {other.length > 0 && own && (
+            <>
+              和镜头 {other.join('、')} 合成一段，这个镜头是 {own.startMs / 1000}–{own.endMs / 1000}{' '}
+              秒，一起选用。
+            </>
+          )}
+          空格播放，← → 逐帧，按数字选用那个候选
+        </p>
+        {children}
+      </div>
       <Problem text={problem} />
     </div>
   );

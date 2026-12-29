@@ -93,6 +93,14 @@ export const isTodo = ({ progress }: Pick<ListedShot, 'progress'>): boolean =>
     progress.stage === 'to_select' ||
     progress.stage === 'expired');
 
+/** 只有一个候选、可以一起选用的，合成一段的放在一起。 */
+export const onlyCandidates = (shots: readonly ListedShot[]): ListedShot[][] => [
+  ...Map.groupBy(
+    shots.filter(({ progress }) => progress?.onlyCandidate),
+    (shot) => shot.segmentId,
+  ).values(),
+];
+
 /** 还没有选好，也没有要处理的，接着往下做就行。 */
 const isUnfinished = ({ progress }: ListedShot) =>
   progress !== undefined && progress.stage !== 'selected' && progress.active === null;

@@ -1,6 +1,7 @@
 import type { BatchOptions, BatchQuote, EpisodeCanvas, EpisodeProgress } from '@green-fruit/shared';
 import { useEffect, useState } from 'react';
 import { ApiFailure, api } from '../api.ts';
+import { carriedOf, optionsOf, useAllCarried } from '../batch/carried.ts';
 import { formatYuan } from '../money.ts';
 
 /** 补齐一场要多少钱，以及有没有能做的。 */
@@ -16,16 +17,27 @@ export interface FillPrice {
 /** 还没有读过时为 null。 */
 export type FillQuote = BatchQuote | 'unread' | null;
 
+/** 每一处按钮各按自己的做法报价，和点开之后的报价框一致。 */
+export interface FillQuotes {
+  whole: FillQuote;
+  /** 各场默认的做法，一次报完再按场分开。 */
+  scenes: FillQuote;
+  /** 第一步选过别的做法的那几场，见 carried.ts。 */
+  own: Readonly<Record<string, FillQuote>>;
+}
+const NOT_YET: FillQuotes = { whole: null, scenes: null, own: {} };
+
 /** 等连着的几次变化都过去了再问，免得一个一个地问。 */
 const SETTLE_MS = 400;
 
 /**
- * 整集报一次价，再按场分开，写在“补齐”的按钮上。只是让人先有个数：真正提交时，报价框会重新报一次，
- * 提交的和那里看到的一致。没有读到时不写金额，照样能打开报价框。
+ * 写在“补齐”的按钮上，只是让人先有个数：真正提交时，报价框会重新报一次，提交的和那里看到的一致。
+ * 没有读到时不写金额，照样能打开报价框。
  */
-export function useFillPrices(canvas: EpisodeCanvas, progress: EpisodeProgress): FillQuote {
-  const episodeId = canvas.episode.id;
-  const [quote, setQuote] = useState<FillQuote>(null);
+export function useFillPrices(canvas: EpisodeCanvas, progress: EpisodeProgress): FillQuotes {
+  const { episode } = canvas;
+  const [quotes, setQuotes] = useState(NOT_YET);
+  const carried = useAllCarried();
   // 改了内容之后画布会重新读，价格跟着重新算，例如时长变了。生成途中只看进度有没有变：填完了、
   // 配音好了、有了候选，或者又有任务在做。
   const key = JSON.stringify(
@@ -38,30 +50,44 @@ export function useFillPrices(canvas: EpisodeCanvas, progress: EpisodeProgress):
       speech,
     ]),
   );
-  // biome-ignore lint/correctness/useExhaustiveDependencies: canvas 和 key 变化表示要重新报价
+  // biome-ignore lint/correctness/useExhaustiveDependencies: canvas、key 和 carried 变化表示要重新报价
   useEffect(() => {
     const controller = new AbortController();
-    const timer = setTimeout(async () => {
-      const body: BatchOptions = { scope: { kind: 'episode', id: episodeId } };
+    const { signal } = controller;
+    const ask = async (body: BatchOptions): Promise<FillQuote> => {
       try {
-        const latest = await api<BatchQuote>('POST', '/api/batches/quote', {
-          body,
-          signal: controller.signal,
-          isRead: true,
-        });
-        if (!controller.signal.aborted) setQuote(latest);
+        const options = { body, signal, isRead: true };
+        return await api<BatchQuote>('POST', '/api/batches/quote', options);
       } catch (error) {
         if (!(error instanceof ApiFailure)) throw error;
         // 旧的价格可能已经不对，宁可不写。
-        if (!controller.signal.aborted) setQuote('unread');
+        return 'unread';
       }
+    };
+    const timer = setTimeout(async () => {
+      const scope = { kind: 'episode', id: episode.id } as const;
+      const chosen = carriedOf(scope);
+      const scenes = ask({ scope });
+      const own = episode.scenes.flatMap(({ id }) => {
+        const scene = { kind: 'scene', id } as const;
+        const found = carriedOf(scene);
+        return found ? [{ id, quote: ask({ scope: scene, ...optionsOf(found) }) }] : [];
+      });
+      const next: FillQuotes = {
+        whole: await (chosen ? ask({ scope, ...optionsOf(chosen) }) : scenes),
+        scenes: await scenes,
+        own: Object.fromEntries(
+          await Promise.all(own.map(async ({ id, quote }) => [id, await quote] as const)),
+        ),
+      };
+      if (!signal.aborted) setQuotes(next);
     }, SETTLE_MS);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [episodeId, canvas, key]);
-  return quote;
+  }, [episode.id, canvas, key, carried]);
+  return quotes;
 }
 
 /** 一场的价格；不写是哪一场，就是整集的。 */

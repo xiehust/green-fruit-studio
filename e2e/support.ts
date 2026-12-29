@@ -197,6 +197,15 @@ export const approveButton = (page: Page) => page.getByRole('button', { name: '�
 export const comeBack = (page: Page) =>
   page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
 
+/** 在“还没有设置预算上限”那里当场填好，不离开页面。place 是哪一处。 */
+export async function fillBudget(place: Locator, yuan: string) {
+  const field = place.getByRole('region', { name: '设置预算上限' });
+  await expect(field).toContainText('这是最多能花多少，存好不会马上花钱');
+  await field.getByLabel('预算上限（元）').fill(yuan);
+  await field.getByRole('button', { name: '保存预算上限' }).click();
+  await expect(field).toHaveCount(0);
+}
+
 /**
  * 直接用接口建好一个可以生成视频的镜头：定稿、音色和预算都有，停在镜头页。
  * 界面上怎么一步步建，由 jobs.test.ts 的第一条测。

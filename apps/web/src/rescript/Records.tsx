@@ -3,6 +3,7 @@ import { Undo2 } from 'lucide-react';
 import { api } from '../api.ts';
 import { scriptPath } from '../links.ts';
 import { Problem } from '../Problems.tsx';
+import { RecordsLink } from '../RecordsLink.tsx';
 import { Badge } from '../ui/Badge.tsx';
 import { Button, ButtonLink } from '../ui/Button.tsx';
 import { useConfirm } from '../ui/Dialog.tsx';
@@ -22,7 +23,7 @@ export function Records({
   records: readonly RescriptRecord[];
   onChanged: () => Promise<void>;
 }) {
-  const { run, busy, problem } = useAction();
+  const { run, busy, problem, place } = useAction();
   const ask = useConfirm();
   async function undo(record: RescriptRecord) {
     const added = record.summary.shots.filter((shot) => shot.what.includes('added')).length;
@@ -46,7 +47,9 @@ export function Records({
   }
   return (
     <div className="rescript-records">
-      <Problem text={problem} />
+      <Problem text={problem}>
+        <RecordsLink place={place} />
+      </Problem>
       {records.map((record) => {
         const { id, from, to, at, by, summary, undone, undo: undoing } = record;
         return (
@@ -77,6 +80,7 @@ export function Records({
               )}
               {undoing && !undoing.can && <span className="muted">不能撤销：{undoing.why}。</span>}
             </div>
+            <RecordsLink place={undoing?.place ?? null} />
           </Panel>
         );
       })}

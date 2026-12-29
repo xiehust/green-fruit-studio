@@ -83,12 +83,12 @@ export function toFreshness(
   };
 }
 
-/** 每个生成段或每句台词现在的选用。取消过的没有。 */
+/** 每个生成段或每句台词现在的选用。没有选用过的不返回，选用过又取消的是 null。 */
 export async function readSelections(
   db: Kysely<Database>,
   column: 'segment_id' | 'line_id',
   ids: string[],
-): Promise<Map<string, Selection>> {
+): Promise<Map<string, Selection | null>> {
   if (ids.length === 0) return new Map();
   const rows = await db
     .selectFrom('selections as selection')
@@ -107,8 +107,13 @@ export async function readSelections(
     .execute();
   return new Map(
     rows.flatMap(({ owner_id, job_id, created_at, username }) =>
-      owner_id && job_id
-        ? [[owner_id, { jobId: job_id, by: username, at: created_at.toISOString() }]]
+      owner_id
+        ? [
+            [
+              owner_id,
+              job_id ? { jobId: job_id, by: username, at: created_at.toISOString() } : null,
+            ] as const,
+          ]
         : [],
     ),
   );

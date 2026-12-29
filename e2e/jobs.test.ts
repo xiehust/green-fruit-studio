@@ -4,9 +4,11 @@ import {
   answer,
   approveButton,
   choose,
+  clickPaid,
   createItem,
   createLook,
   dropNextRequest,
+  fillBudget,
   fromShotMenu,
   loseNextResponse,
   newScene,
@@ -87,11 +89,14 @@ test('从建镜头到播放视频：定稿、写台词、配音、看报价、�
   await expect(speechCard(page)).toContainText('还没有设置预算上限，不能生成');
   const shotPage = page.url();
 
-  await videoCard(page).getByRole('link', { name: '去作品设置里填写' }).click();
-  await page.getByLabel(/预算上限/).fill('10');
-  await save(page);
-  await expect(page.getByRole('status')).toHaveText('已保存');
+  // 当场填好，三处的提醒一起收起，人还在原来的地方。
+  await fillBudget(videoCard(page), '10');
+  await expect(videoCard(page)).toContainText('上限 10.00 元');
+  await expect(page.getByText('还没有设置预算上限')).toHaveCount(0);
+  await expect(page).toHaveURL(shotPage);
   await openStep(page, '设定');
+  // 换过去之前，分镜页上也有叫这个名字的链接。
+  await expect(page).toHaveURL(/\/settings$/);
   await page.getByRole('link', { name: '阿栀' }).click();
   await choose(page.getByLabel('音色'), 1);
   await save(page);
@@ -266,7 +271,7 @@ test('配音没收到回答，而且没有送到：弄清之前不能提交别�
   await speech.getByRole('button', { name: /^生成 1 句/ }).click();
   await expect(speech.getByRole('alert')).toContainText('不确定上次有没有提交成功：1 句配音');
   await expect(speech.getByRole('button', { name: /^生成 1 句/ })).toBeDisabled();
-  await speech.getByRole('button', { name: /^再试上次那一份/ }).click();
+  await clickPaid(speech.getByRole('button', { name: /^再试上次那一份/ }));
   await expect(speech.getByText('自动用最新的')).toBeVisible(SLOW);
   await expect(speech.getByRole('alert')).toHaveCount(0);
 });

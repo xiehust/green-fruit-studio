@@ -117,6 +117,78 @@ test('别的窗口合成了一段：付费的地方不会自己变，点了才�
   await expect(page.getByRole('button', { name: /^生成视频，预计 5\.00 元/ })).toBeEnabled();
 });
 
+test('站位写到一半时别处合成了一段：写的能带过去存上，也能放弃', async ({ page }) => {
+  const { addShot, send, shotId } = await openReadyShot(page, { name: '站位带过去' });
+  const second = await addShot();
+  await page.reload();
+  const text = page.getByLabel('开场站位', { exact: true });
+  const action = page.getByLabel('动作');
+  await page.getByText('开场站位（可以留空').click();
+  await text.fill('阿栀靠着柱子');
+  await action.fill('写到一半');
+  const read = async (id: string) =>
+    (await (await page.request.get(`/api/shots/${id}`)).json()).segment;
+  const regroup = async (groups: string[][]) => {
+    const segments = new Set([(await read(shotId)).id, (await read(second.id)).id]);
+    await send('post', '/api/segments/regroup', { segments: [...segments], groups });
+    await comeBack(page);
+  };
+  await regroup([[shotId, second.id]]);
+  const notice = page.getByText('镜头 1 的分法在别处改过了');
+  await expect(notice).toBeInViewport();
+  await page.getByRole('button', { name: '换成最新的，写的都留着' }).click();
+  await expect(notice).toBeHidden();
+  await expect(page.getByRole('region', { name: '和谁一起生成' })).toContainText('合成了一段');
+  await expect(text).toHaveValue('阿栀靠着柱子');
+  await expect(action).toHaveValue('写到一半');
+  const form = page.locator('form').filter({ has: text });
+  await form.getByRole('button', { name: '保存' }).click();
+  await expect(form.getByRole('status')).toHaveText('已保存');
+  expect((await read(shotId)).blocking).toBe('阿栀靠着柱子');
+  await page.locator('#content').getByRole('button', { name: '保存', exact: true }).click();
+  await expect(page.locator('#content').getByRole('status')).toHaveText('已保存');
+
+  await text.fill('不要了');
+  await regroup([[shotId], [second.id]]);
+  await page.getByRole('button', { name: '放弃没保存的，换成最新的' }).click();
+  await expect(notice).toBeHidden();
+  await expect(text).not.toHaveValue('不要了');
+  // 换到别的镜头再回来，之前带过来的不会又冒出来。
+  await listedShot(page, 2).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('镜头 2');
+  await listedShot(page, 1).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('镜头 1');
+  await expect(action).toHaveValue('写到一半');
+  await expect(page.getByText('有未保存的修改')).toHaveCount(0);
+});
+
+test('合成一段的，列表里只写一次整段的花费，下一个写明一起算', async ({ page }) => {
+  test.slow();
+  const { addCandidates, addShot, send, shotId } = await openReadyShot(page, { name: '一起算' });
+  const second = await addShot();
+  const first = await (await page.request.get(`/api/shots/${shotId}`)).json();
+  const { segments } = await send('post', '/api/segments/regroup', {
+    segments: [first.segment.id, second.segment.id],
+    groups: [[shotId, second.id]],
+  });
+  await addCandidates(1, { id: shotId, segment: { id: segments[0].id } });
+  await page.reload();
+  await expect(listedShot(page, 1).locator('.side-spent')).toHaveText('模拟 5.00 元');
+  await expect(listedShot(page, 2).locator('.side-spent')).toHaveText('和上面的一起算');
+  await expect(shotList(page)).toContainText('花费 5.00 元（模拟，没有花钱）');
+});
+
+test('别的窗口新建了角色，又加进这个镜头：回来后出场角色和站位图上都有', async ({ page }) => {
+  const story = await openReadyShot(page, { name: '新来的人' });
+  await page.getByText('开场站位（可以留空').click();
+  const { cast } = await addPeople(story, ['小雨']);
+  await story.change(`/api/shots/${story.shotId}`, 2, { cast });
+  await comeBack(page);
+  await expect(page.getByRole('button', { name: '移除小雨 · 常服' })).toBeVisible();
+  await expect(page.getByRole('slider', { name: '小雨的位置' })).toBeVisible();
+  await expect(page.getByText('未知角色')).toHaveCount(0);
+});
+
 test('在这一页做了别的事，刚好发现价格在别处变了：付费按钮先停住，不会直接按成新的价格', async ({
   page,
 }) => {
@@ -170,6 +242,105 @@ test('并排的有一个读不出来：写明是哪个，其余的照样一起�
   await expect
     .poll(async () => (await playable(page)).filter(({ paused }) => !paused).length)
     .toBe(3);
+});
+
+test('并排的有一个一直没有回答：很快就放别的，进度照样走；它读到之后自己跟上', async ({ page }) => {
+  test.slow();
+  const { addCandidates, shotId } = await openReadyShot(page, { name: '一直没有回答' });
+  await addCandidates(3);
+  const { candidates } = await (await page.request.get(`/api/shots/${shotId}/jobs`)).json();
+  const release = Promise.withResolvers<void>();
+  // 列表是新的在前：第 3 个，默认放的就是它的声音。
+  await page.route(`**/api/media/${candidates[0].result.mediaId}`, async (route) => {
+    await release.promise;
+    await route.fallback();
+  });
+  await page.reload();
+  await expect.poll(async () => (await playable(page)).filter(({ ready }) => ready).length).toBe(2);
+  await page.getByRole('button', { name: '同步播放' }).click();
+  const at = page.getByRole('region', { name: '候选', exact: true }).getByLabel('进度');
+  await expect
+    .poll(async () => Number(await at.inputValue()), { timeout: 3500 })
+    .toBeGreaterThan(0.5);
+  await expect(tile(page, 3).getByRole('alert')).toContainText('候选 3还没有读到');
+  await page.getByRole('button', { name: '循环', exact: true }).click();
+  release.resolve();
+  await expect(tile(page, 3).getByRole('alert')).toBeHidden();
+  await expect
+    .poll(async () => (await playable(page)).filter(({ paused }) => !paused).length)
+    .toBe(3);
+});
+
+test('带着写的换过去时正好没读到：再点别的镜头先问，留下来重新读到之后写的还在', async ({
+  page,
+}) => {
+  const { addShot, send, shotId } = await openReadyShot(page, { name: '没读到也要问' });
+  const second = await addShot();
+  await page.reload();
+  const action = page.getByLabel('动作');
+  await action.fill('写到一半');
+  const first = await (await page.request.get(`/api/shots/${shotId}`)).json();
+  await send('post', '/api/segments/regroup', {
+    segments: [first.segment.id, second.segment.id],
+    groups: [[shotId, second.id]],
+  });
+  await comeBack(page);
+  const url = `**/api/shots/${shotId}`;
+  await expect(page.getByText('镜头 1 的分法在别处改过了')).toBeVisible();
+  await page.route(url, (route) => route.abort());
+  await page.getByRole('button', { name: '换成最新的，写的都留着' }).click();
+  await expect(action).toBeHidden();
+  await listedShot(page, 2).click();
+  const question = page.getByRole('alertdialog', { name: '有未保存的修改' });
+  await question.getByRole('button', { name: '留在这里' }).click();
+  await page.unroute(url);
+  await page.getByRole('main').getByRole('button', { name: '重试' }).click();
+  await expect(action).toHaveValue('写到一半');
+
+  // 说了不要，就不再问，也不会又冒出来。
+  await listedShot(page, 2).click();
+  await question.getByRole('button', { name: '离开，不保存' }).click();
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('镜头 2');
+  await listedShot(page, 1).click();
+  await expect(action).toHaveValue('抬起伞沿');
+});
+
+test('视频半分钟没有回答：给出“重试”，重新请求；只有这一个候选时也一样', async ({ page }) => {
+  test.slow();
+  const { addShot, addCandidates, shotId } = await openReadyShot(page, { name: '半分钟没有回答' });
+  const single = await addShot();
+  await Promise.all([addCandidates(2), addCandidates(1, single)]);
+  const alone = await page.context().newPage();
+  for (const [one, id] of [
+    [page, shotId],
+    [alone, single.id],
+  ] as const) {
+    const { candidates } = await (await page.request.get(`/api/shots/${id}/jobs`)).json();
+    let asked = 0;
+    await one.route(`**/api/media/${candidates[0].result.mediaId}`, async (route) => {
+      asked += 1;
+      // 第一次一直挂着。
+      if (asked > 1) await route.fallback();
+    });
+    await one.goto(`/shots/${id}`);
+  }
+  await expect.poll(async () => (await playable(page)).filter(({ ready }) => ready).length).toBe(1);
+  await page.getByRole('button', { name: '同步播放' }).click();
+  await alone.getByRole('button', { name: '播放', exact: true }).first().click();
+  await expect(tile(page, 2).getByRole('alert')).toContainText('候选 2还没有读到');
+  for (const [one, number] of [
+    [page, 2],
+    [alone, 1],
+  ] as const) {
+    const problem = tile(one, number).getByRole('alert');
+    await expect(problem).toContainText(`候选 ${number}的视频没有读到`, SLOW);
+    await problem.getByRole('button', { name: '重试' }).click();
+    await expect(problem).toBeHidden();
+    await expect.poll(async () => (await playable(one)).every(({ ready }) => ready)).toBe(true);
+  }
+  const play = middle(alone).getByRole('button', { name: '播放', exact: true });
+  await play.click();
+  await expect.poll(async () => (await playable(alone))[0]?.paused).toBe(false);
 });
 
 test('名字很长、窗口只有 1280 宽时，定稿不盖住中间，花费的字不挤到旁边', async ({ page }) => {

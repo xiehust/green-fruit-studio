@@ -172,7 +172,10 @@ export function describeAmount(spending: Spending): string {
 /** 接着做的那一集停在哪里：第一个还没选好的镜头。正在生成的不用人管，先跳过。 */
 export function findStop({ shots, progress }: LatestEpisode): {
   shotId: string | null;
+  /** 上次没有生成成功的那个任务。 */
   jobId: string | null;
+  /** 停在等人处理的任务上时，是哪个镜头的进展。 */
+  waiting: ShotProgress | null;
   text: string;
 } {
   const at = progress.shots.findIndex(
@@ -183,11 +186,12 @@ export function findStop({ shots, progress }: LatestEpisode): {
   if (shot && found) {
     return {
       shotId: shot.id,
-      jobId: found.attentionJobId ?? found.failure?.jobId ?? null,
+      jobId: found.failure?.jobId ?? null,
+      waiting: found.attentionJobId ? found : null,
       text: `停在镜头 ${shot.number}：${describeStop(found)}`,
     };
   }
-  const nothing = { shotId: null, jobId: null };
+  const nothing = { shotId: null, jobId: null, waiting: null };
   if (shots.length === 0) return { ...nothing, text: '还没有镜头，先建一场' };
   const active = progress.shots.map((one) => one.active).filter((one) => one !== null);
   if (active.length === 0) return { ...nothing, text: '全部镜头都选好了' };

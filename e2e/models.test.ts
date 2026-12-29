@@ -12,6 +12,7 @@ import { inStudio, MODELS } from './studios.ts';
 import {
   answer,
   choose,
+  clickPaid,
   createWork,
   loseNextResponse,
   openReadyShot,
@@ -1267,7 +1268,7 @@ test('整个 studio 默认的视频：新作品照它来，已有的不变；第
     if (request.method() === 'POST' && request.url().endsWith('/videos'))
       videos.push(request.url());
   });
-  await page.getByRole('button', { name: /^花 2\.50 元 生成视频/ }).click();
+  await clickPaid(page.getByRole('button', { name: /^花 2\.50 元 生成视频/ }));
   await answer(page, 'MAGI-2 会真的花钱，要用它吗', '取消');
   expect(videos).toEqual([]);
 

@@ -1,4 +1,4 @@
-import { needsPerson } from '@green-fruit/shared';
+import { isHeld, needsPerson } from '@green-fruit/shared';
 import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router';
 import { JumpButton } from '../JumpButton.tsx';
@@ -82,7 +82,8 @@ function ShotView({
 /** 要人处理、但在右边没打开的标签里的事，在页面开头提醒。 */
 function Reminders() {
   const jobs = useJobs();
-  const waiting = jobs.jobs.find(needsPerson);
+  // 停下、还没有交出去的视频，候选那里已经写明怎么办，不重复。
+  const waiting = jobs.jobs.find((job) => needsPerson(job) && !isHeld(job));
   const reminders = [
     expiredCandidate(jobs) && {
       text: '内容改过，视频可能过期了。',

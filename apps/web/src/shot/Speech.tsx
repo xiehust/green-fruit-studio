@@ -1,10 +1,11 @@
 import type { Line, LineSpeech, Scenario, Take } from '@green-fruit/shared';
-import { SPEECH_SCENARIOS } from '@green-fruit/shared';
+import { needsPerson, SPEECH_SCENARIOS } from '@green-fruit/shared';
 import { Check, History, Mic, RefreshCw, Upload } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { Link } from 'react-router';
 import { BudgetMissing } from '../BudgetSummary.tsx';
 import { FreshnessNotice } from '../FreshnessNotice.tsx';
+import { JumpButton } from '../JumpButton.tsx';
 import { formatPrice, formatYuan } from '../money.ts';
 import { expiredCandidate } from '../NextSteps.tsx';
 import { Problem } from '../Problems.tsx';
@@ -132,7 +133,8 @@ export function LineSpeechView({
   color: string;
   all: Speech;
 }) {
-  const { unsaved, refresh } = useShot();
+  const { unsaved, refresh, jobs } = useShot();
+  const waiting = jobs?.jobs.find((job) => job.lineId === line.id && needsPerson(job));
   const number = all.rows.findIndex((row) => row.line.id === line.id) + 1;
   return (
     <section className="speech-line" aria-label={`第 ${number} 句的配音：${line.text}`}>
@@ -142,8 +144,9 @@ export function LineSpeechView({
         </span>
       )}
       {speech.pending && speech.takes.every((take) => !take.expired) && (
-        <span className="muted">正在生成，或等你处理，见“记录”</span>
+        <span className="muted">{waiting ? '上一次的等你处理' : '正在生成'}</span>
       )}
+      {waiting && <JumpButton to={`job-${waiting.id}`}>去处理</JumpButton>}
       <Takes
         speech={speech}
         text={line.text}
@@ -206,7 +209,7 @@ function Takes({
   const affected = (take: Take) => {
     if (take !== current) return <span className="muted">有影响的话，不选用它就行</span>;
     if (fresh) return <span className="muted">有影响的话，选用上面新的配音</span>;
-    if (speech.pending) return <span className="muted">正在重做，或等你处理，见“记录”</span>;
+    if (speech.pending) return <span className="muted">上一次还没有结果，先等它</span>;
     return (
       redo('有影响，重做') || <span className="muted">有影响的话，先解决上面的问题再重做</span>
     );

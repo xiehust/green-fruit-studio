@@ -2,7 +2,7 @@
 import { expect, type Page, test } from '@playwright/test';
 import { checkAccessibility } from './accessibility.ts';
 import { setStep } from './sand-ai.ts';
-import { answer, choose, openReadyShot } from './support.ts';
+import { answer, choose, clickPaid, openReadyShot } from './support.ts';
 
 /** 写了还没保存就去补齐：报价框先问，没有选之前不能付钱。 */
 const SLOW = { timeout: 30_000 };
@@ -49,7 +49,7 @@ test('真的花钱：没有选之前付不了；保存再报价，按新的内�
   // 是自己存的，价格变了不用再点一次。
   await expect(pay(page)).toBeEnabled();
   expect(submissions).toBe(0);
-  await pay(page).click();
+  await clickPaid(pay(page));
   await answer(page, 'MAGI-2 会真的花钱', '花 4.50 元 生成');
   await expect(dialog(page)).toContainText('2 个任务', SLOW);
   const [job] = await jobs();
@@ -81,7 +81,7 @@ test('选了不保存：写明按原来的做，改动还留着；勾掉那个�
   await expect(notice(page)).toContainText('镜头 1 有没保存的改动');
   await expect(pay(page)).toBeDisabled();
   await keep(page).click();
-  await pay(page).click();
+  await clickPaid(pay(page));
   await expect(dialog(page)).toContainText('2 个任务', SLOW);
   expect(await jobs()).toHaveLength(1);
   await dialog(page).getByRole('button', { name: '关掉' }).click();
@@ -123,4 +123,35 @@ test('分镜页的补齐也一样：先问，保存之后按新的价格', async
   await expect(pay(page)).toBeEnabled();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('button', { name: '保存', exact: true })).toBeDisabled();
+});
+
+test('没保存的镜头这次不会做的，不用问：正在做的，和已经有候选的', async ({ page }) => {
+  test.slow();
+  const action = '抬起伞沿，这次不做';
+  const story = await openReadyShot(page, { name: '这次不做', action });
+  await story.addShot({ action: '转身' });
+  const { segment } = await (await page.request.get(`/api/shots/${story.shotId}`)).json();
+  const { quote } = await (await page.request.get(`/api/segments/${segment.id}/preview`)).json();
+  await story.send('post', `/api/segments/${segment.id}/videos`, {
+    requestId: crypto.randomUUID(),
+    fingerprint: quote.fingerprint,
+    scenario: 'long_queue',
+  });
+  const open = async () => {
+    await page.goto(`/episodes/${story.episodeId}?shot=${story.shotId}`);
+    await page.getByLabel('动作').fill('写到一半');
+    await page.getByRole('button', { name: /^补齐整集/ }).click();
+    await expect(pay(page)).toHaveText('做 1 个视频，预计 2.50 元（模拟，没有花钱）');
+    await expect(pay(page)).toBeEnabled();
+    await expect(notice(page)).toHaveCount(0);
+  };
+  await open();
+  await expect(dialog(page)).toContainText('正在生成视频');
+  await page.keyboard.press('Escape');
+  const jobs = async () =>
+    (await (await page.request.get(`/api/shots/${story.shotId}/jobs`)).json()).candidates.length;
+  await expect.poll(jobs, { timeout: 60_000 }).toBe(1);
+  page.on('dialog', (asked) => void asked.accept());
+  await open();
+  await expect(dialog(page)).not.toContainText('正在生成视频');
 });

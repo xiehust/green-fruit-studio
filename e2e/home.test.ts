@@ -8,6 +8,7 @@ import { HOME, inStudio } from './studios.ts';
 import {
   answer,
   choose,
+  clickPaid,
   createWork,
   openFromMenu,
   openReadyShot,
@@ -106,7 +107,7 @@ test('接着上次做：停在哪里、一下就到；做完之后跟着变', as
   await expect(card).toContainText('停在镜头 1：2 个候选等你选');
   await expect(card).toContainText('设定 都已定稿');
   await expect(card).toContainText('分镜 0 / 1');
-  await expect(card).toContainText('这一集花了 5.00 元（模拟，没有花钱）');
+  await expect(card).toContainText('这一集的视频和配音花了 5.00 元（模拟，没有花钱）');
   await expect(card.getByRole('link', { name: '镜头 1：2 个候选，待选用' })).toBeVisible();
   const todos = region(page, '要你处理');
   await expect(todos.getByRole('listitem')).toHaveCount(1);
@@ -377,9 +378,7 @@ test('真实的任务一直查不到、不再等、付了钱没下载下来：�
   await openTab(page, '生成');
   await choose(videos(page).getByLabel('视频模型'), 'MAGI-2');
   await answer(page, 'MAGI-2 会真的花钱', '用 MAGI-2');
-  await videos(page)
-    .getByRole('button', { name: /^花 1\.50 元 生成视频/ })
-    .click();
+  await clickPaid(videos(page).getByRole('button', { name: /^花 1\.50 元 生成视频/ }));
   const records = recordsOf(page);
   await expect(records.locator('article')).toHaveCount(1);
 
@@ -402,7 +401,7 @@ test('真实的任务一直查不到、不再等、付了钱没下载下来：�
   await expect(mine).toHaveCount(0);
   const card = region(page, '接着上次做');
   await expect(card).toContainText('停在镜头 1：上次的视频：一直查不到结果');
-  await expect(card).toContainText('这一集花了 1.50 元');
+  await expect(card).toContainText('这一集的视频和配音花了 1.50 元');
   await expect(card).not.toContainText('模拟');
   await expect(region(page, '本月花费')).toContainText('1.50 元真实花费');
   await step('finished');
@@ -415,7 +414,7 @@ test('真实的任务一直查不到、不再等、付了钱没下载下来：�
   // 接回来之后按实际用量重新结算，没有多记一份。
   await openHome(page);
   await expect(mine).toContainText('镜头 1 选一个候选');
-  await expect(card).toContainText('这一集花了 1.50 元');
+  await expect(card).toContainText('这一集的视频和配音花了 1.50 元');
 
   await openReadyShot(page, { name: '没下载下来' });
   await openTab(page, '生成');

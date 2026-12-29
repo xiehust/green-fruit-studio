@@ -14,6 +14,8 @@ const MAX_RATE_CHANGE = 0.25;
 /** 地点图从多大慢慢推到多大。 */
 const PUSH_FROM = 1.02;
 const PUSH_BY = 0.08;
+/** 在系统里选了减少动态效果的，地点图不推近。样式里的规则管不到程序改的大小。 */
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
 const element = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string) => {
   const created = document.createElement(tag);
@@ -40,7 +42,7 @@ export class Slot {
   #aimMs = 0;
   #load = 0;
 
-  constructor(onSettled: (slot: Slot) => void) {
+  constructor(onSettled: (slot: Slot) => void, onProgress: (slot: Slot) => void) {
     this.#onSettled = onSettled;
     const video = this.#video;
     // 声音只用配音。视频里的人声、环境声和音乐混在一条声音里，分不开，所以整个静音。
@@ -55,6 +57,8 @@ export class Slot {
     for (const event of ['loadedmetadata', 'loadeddata', 'canplay', 'seeked'] as const) {
       video.addEventListener(event, () => this.#check());
     }
+    // 收到了新的内容才有，断着的时候没有。
+    video.addEventListener('progress', () => onProgress(this));
     video.addEventListener('error', () => {
       if (this.clip?.picture.kind === 'video' && video.getAttribute('src')) this.fail();
     });
@@ -88,7 +92,8 @@ export class Slot {
     void this.#image
       .decode()
       .catch(() => {
-        this.root.dataset.kind = 'blank';
+        // 途中换了别的，前一次也会算作没有读到，不能标到后一次上。
+        if (load === this.#load) this.root.dataset.kind = 'blank';
       })
       .then(() => {
         if (load === this.#load) this.#settle();
@@ -180,7 +185,8 @@ export class Slot {
     if (!this.clip) return true;
     const { picture, startMs, endMs } = this.clip;
     if (picture.kind === 'still') {
-      const scale = PUSH_FROM + PUSH_BY * Math.min(1, elapsedMs / (endMs - startMs));
+      const pushed = PUSH_FROM + PUSH_BY * Math.min(1, elapsedMs / (endMs - startMs));
+      const scale = reducedMotion.matches ? 1 : pushed;
       this.#image.style.transform = `scale(${scale.toFixed(4)})`;
     }
     if (picture.kind !== 'video' || !isPlaying) return true;

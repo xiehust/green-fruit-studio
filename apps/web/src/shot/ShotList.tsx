@@ -29,9 +29,9 @@ import { BudgetMissing } from '../BudgetSummary.tsx';
 import { BatchDialog, type BatchDialogProps } from '../batch/BatchDialog.tsx';
 import { shotsLabel } from '../batch/words.ts';
 import { planMove } from '../canvas/moving.ts';
-import { canvasPath, comparePath, episodeShotsPath } from '../links.ts';
+import { attentionPath, canvasPath, comparePath, episodeShotsPath } from '../links.ts';
 import { VideoThumb } from '../MediaPlayer.tsx';
-import { describeBoth, describeBriefly } from '../money.ts';
+import { describeBoth, describeBriefly, describeShots } from '../money.ts';
 import { Problem } from '../Problems.tsx';
 import { usePlayingShot } from '../preview/usePreviewPlayer.ts';
 import { RecordsLink } from '../RecordsLink.tsx';
@@ -50,6 +50,7 @@ import { discardUnsaved, useConfirmLeave } from '../unsaved.tsx';
 import { ignoreNotFound, useAction } from '../useAction.ts';
 import { useCreate } from '../useCreate.ts';
 import { isTodo, type ListedShot, useEpisodeShots } from './EpisodeShots.tsx';
+import { OnlyCandidates } from './OnlyCandidates.tsx';
 import { EpisodeDialog, NewSceneDialog, SceneDialog } from './SceneDialogs.tsx';
 
 /** 停下来这么久才打开，按住方向键时不会把路过的每一个都读一遍。 */
@@ -159,6 +160,7 @@ export function ShotList() {
           <BudgetMissing workId={episode.work.id} />
         </div>
       )}
+      <OnlyCandidates />
       <div {...keys} className="shot-list-body">
         {episode?.scenes.map((scene, index) => {
           const own = shown.filter((shot) => shot.scene.id === scene.id);
@@ -185,7 +187,7 @@ export function ShotList() {
       </div>
       {episode && progress && !onlyTodo && (
         <p className="shot-list-end muted">
-          {describeBoth(progress.spending)}，不含已经删除的镜头。
+          {describeShots(progress.spending)}。不含出图、拆剧本和已经删除的镜头。
           <Link to={`/works/${episode.work.id}/jobs`}>看生成记录</Link>
         </p>
       )}
@@ -534,7 +536,12 @@ function Item({
     if (isCurrent) scrollByPage(row.current, { block: 'nearest' });
   }, [isCurrent, isReady]);
   const { icon: Icon, tone, text } = stateOf(shot);
-  const spent = describeBriefly(shot.spending);
+  const { episode } = useEpisodeShots();
+  const attend = episode && progress && attentionPath(episode.work.id, progress);
+  // 合成一段的只在第一个写整段的，免得看成要加两遍。
+  const spent = describeBriefly(shot.segmentSpending);
+  /** 拆开之前一起生成过，那一笔写在前面的镜头上。 */
+  const isElsewhere = describeBoth(shot.spending) !== describeBoth(shot.segmentSpending);
   const tabIndex = isStop ? 0 : -1;
   const content = (
     <>
@@ -555,9 +562,9 @@ function Item({
             spent && (
               <span
                 className="side-spent"
-                title={`${describeBoth(shot.spending)}${isShared ? '。合成一段的一起算' : ''}`}
+                title={`${describeBoth(shot.segmentSpending)}${isShared ? '。合成一段的一起算' : isElsewhere ? '。以前和前面的镜头一起生成的，算在前面' : ''}`}
               >
-                {spent}
+                {isJoined ? '和上面的一起算' : spent}
               </span>
             )
           )}
@@ -606,6 +613,11 @@ function Item({
         </button>
       )}
       {chosen === null && <ShotMenu shot={shot} busy={busy} run={run} tabIndex={tabIndex} />}
+      {chosen === null && attend && (
+        <Link to={attend} className="attend-link shot-attend" tabIndex={tabIndex}>
+          去处理<span className="visually-hidden">镜头 {shot.number} 的任务</span>
+        </Link>
+      )}
     </div>
   );
 }

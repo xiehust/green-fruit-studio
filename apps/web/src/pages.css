@@ -1481,6 +1481,10 @@ details.inspector-section[open] > summary {
   background: var(--warn-bar);
 }
 
+.stage-strip .run {
+  background: var(--run);
+}
+
 .scene {
   gap: 14px;
 }
@@ -1868,6 +1872,27 @@ details.inspector-section[open] > summary {
   margin-top: 2px;
 }
 
+/* 写着“等你处理”的地方，旁边直接过去的小链接。 */
+.attend-link {
+  display: inline-block;
+  padding: 4px 6px;
+  color: var(--warn);
+  font: inherit;
+  font-size: var(--size-small);
+  font-weight: 600;
+  line-height: 1.4;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  background: none;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.attend-link:hover {
+  background: var(--warn-soft);
+}
+
 /* 平时是空的，不占排版的间隔；读屏软件要它一直在，才会念后来出现的。 */
 .price-hold:empty {
   position: absolute;
@@ -1941,6 +1966,18 @@ details.inspector-section[open] > summary {
   display: grid;
   gap: 4px;
   padding: 10px 0 0 20px;
+}
+
+.budget-field {
+  display: flex;
+  gap: 10px;
+  align-items: end;
+}
+
+.budget-field .field {
+  flex: 1;
+  min-width: 0;
+  max-width: 220px;
 }
 
 .provider-id {

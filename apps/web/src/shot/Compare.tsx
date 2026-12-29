@@ -13,7 +13,7 @@ import { EmptyState } from '../ui/EmptyState.tsx';
 import { Segmented } from '../ui/Field.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { ProgressBar } from '../ui/Progress.tsx';
-import { NextShot } from './NextShot.tsx';
+import { ChosenCandidate, NextShot } from './NextShot.tsx';
 import { Overlay } from './Overlay.tsx';
 import { References } from './References.tsx';
 import { useJobs, useShot } from './ShotProvider.tsx';
@@ -146,13 +146,15 @@ export function Compare({
     (expired || jobs.jobs.some(needsPerson) ? 66 : 0) +
     (candidates.length > CAPACITY[view] ? 70 : 0) +
     (running.length > 0 ? 72 : 0) +
-    (paused.length > 0 ? 92 : 0);
+    (paused.length > 0 ? 92 : 0) +
+    // 播放下面多写一行：和哪个镜头合成一段。
+    ((shown[0]?.shots.length ?? 0) > 1 ? 16 : 0);
   const ratio = candidates[0]?.aspectRatio === '16:9' ? 16 / 9 : 9 / 16;
   const width = room.width - REFERENCES - GAP - 48;
   const tiles = (below: number) =>
     fitTiles({
       width,
-      height: Math.max(300, room.height - 176 - above),
+      height: Math.max(270, room.height - 184 - above),
       count: Math.max(1, view === 'overlay' ? 1 : shown.length),
       ratio,
       gap: GAP,
@@ -209,7 +211,10 @@ export function Compare({
         <div className="compare-stage">
           <References references={references} onZoom={(imageId) => setZoom({ imageId })} />
           {shown.length === 0 ? (
-            running.length + paused.length === 0 && <NothingYet />
+            <div className="nothing-yet">
+              {running.length + paused.length === 0 && <NothingYet />}
+              <NextShot />
+            </div>
           ) : view === 'overlay' && shown[0] && shown[1] ? (
             <Overlay
               left={shown[0]}
@@ -252,10 +257,12 @@ export function Compare({
             shots={shown[0]?.shots ?? []}
             shotId={shot.id}
             onCaptions={(captions) => onChoices({ ...choices, captions })}
-          />
+          >
+            <NextShot />
+          </Transport>
         )}
         <Problem text={problem} />
-        <NextShot />
+        <ChosenCandidate />
         <RetiredCandidates candidates={jobs.retired} segment={shot.segment} />
       </section>
       {zoom && (

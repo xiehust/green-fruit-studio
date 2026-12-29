@@ -5,10 +5,13 @@ import { setStep } from './sand-ai.ts';
 import {
   answer,
   choose,
+  clickPaid,
   dropNextRequest,
+  fillBudget,
   listedShot,
   loseNextResponse,
   openReadyShot,
+  signIn,
 } from './support.ts';
 
 /** 等模拟供应商排队、生成和下载。 */
@@ -50,7 +53,7 @@ test('看报价、改做法、勾掉一段、提交，看到进度，配音好�
   await choose(dialog(page).getByLabel('视频模型'), '按每段现在选的');
   await dialog(page).getByText('1 个', { exact: true }).click();
   await expect(pay(page)).toContainText('1 句配音、1 个视频，预计 2.51 元');
-  await pay(page).click();
+  await clickPaid(pay(page));
   await expect(dialog(page).getByRole('status')).toContainText('2 个任务');
   await expect(dialog(page).getByRole('status')).toContainText('2 个做好了', SLOW);
 
@@ -68,7 +71,7 @@ test('没收到回答时先弄清那一份，关掉再打开也记得；不会�
   await openBatch(page, '批量断网');
   const notice = dialog(page).getByRole('region', { name: '弄清上次的提交' });
   await dropNextRequest(page, BATCHES);
-  await pay(page).click();
+  await clickPaid(pay(page));
   await expect(notice).toContainText('1 句配音、2 个视频，5.01 元（模拟，没有花钱）');
   await expect(notice).toBeInViewport();
   await expect(pay(page)).toBeDisabled();
@@ -76,14 +79,14 @@ test('没收到回答时先弄清那一份，关掉再打开也记得；不会�
   await page.getByRole('button', { name: '补齐整集' }).click();
   await expect(notice).toBeVisible();
   await expect(pay(page)).toBeDisabled();
-  await notice.getByRole('button', { name: /再试上次那一份/ }).click();
+  await clickPaid(notice.getByRole('button', { name: /再试上次那一份/ }));
   await expect(dialog(page).getByRole('status')).toContainText('3 个任务');
 });
 
 test('其实已经提交成功、只是没收到回答：马上认出来，不用再交', async ({ page }) => {
   await openBatch(page, '批量丢回答');
   await loseNextResponse(page, BATCHES, 'POST');
-  await pay(page).click();
+  await clickPaid(pay(page));
   await expect(dialog(page)).toContainText('上次已经提交成功');
   await expect(dialog(page)).toContainText('3 个任务');
 });
@@ -96,9 +99,81 @@ test('连点两下只交一份；别处交过之后旧的报价不能再用', as
   await expect(pay(other)).toContainText('5.01 元');
   await pay(page).dblclick();
   await expect(dialog(page).getByRole('status')).toContainText('3 个任务');
-  await pay(other).click();
+  await clickPaid(pay(other));
   await expect(dialog(other).getByRole('alert')).toContainText('没有提交');
   await expect(dialog(other).getByRole('alert')).toBeInViewport();
+});
+
+test('还没有预算时，在框里当场填好就能提交；别人正好设好的不动；不能改预算的照旧说明', async ({
+  page,
+  browser,
+}) => {
+  test.slow();
+  const story = await openBatch(page, '当场填预算');
+  const readWork = async () => (await page.request.get(`/api/works/${story.workId}`)).json();
+  const setLimit = async (budgetLimitCents: number | null) => {
+    const { version } = await readWork();
+    const change = { version, saveId: crypto.randomUUID(), budgetLimitCents };
+    await story.send('patch', `/api/works/${story.workId}`, change);
+  };
+  await setLimit(null);
+  await page.reload();
+  await page.getByRole('button', { name: '补齐整集' }).click();
+  await expect(pay(page)).toBeDisabled();
+  await checkAccessibility('dark')(page, '当场填预算', { popup: true });
+  await fillBudget(dialog(page), '20.5');
+  await expect(total(page)).toContainText('提交之后预算还剩 15.49 元');
+  await expect(pay(page)).toBeEnabled();
+  expect((await readWork()).budgetLimitCents).toBe(2050);
+
+  await setLimit(null);
+  await page.reload();
+  await page.getByRole('button', { name: '补齐整集' }).click();
+  await expect(dialog(page).getByLabel('预算上限（元）')).toBeVisible();
+  await setLimit(5000);
+  await fillBudget(dialog(page), '1');
+  await expect(page.getByText('别人刚设好了预算上限：50 元，没有改动它')).toBeVisible();
+  await expect(pay(page)).toBeEnabled();
+  expect((await readWork()).budgetLimitCents).toBe(5000);
+
+  await setLimit(null);
+  const username = `budget-${crypto.randomUUID().slice(0, 8)}`;
+  const password = 'budget pass phrase';
+  const created = await page.request.post('/api/members', {
+    headers: { origin: new URL(page.url()).origin },
+    data: { username, password },
+  });
+  expect(created.ok(), await created.text()).toBe(true);
+  const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+  const member = await context.newPage();
+  await signIn(member, username, password);
+  await member.goto(page.url());
+  await member.getByRole('button', { name: '补齐整集' }).click();
+  await expect(dialog(member)).toContainText('还没有设置预算上限，不能生成。去作品设置里填写');
+  await expect(dialog(member).getByLabel('预算上限（元）')).toHaveCount(0);
+  await context.close();
+});
+
+test('不能选的模型写在选项下面，占满一行，不把列表往下推', async ({ page }) => {
+  await page.route('**/api/video-models', async (route) => {
+    const models = await (await route.fetch()).json();
+    const problem =
+      '还不能用 MAGI-2：没有密钥。请管理员在“模型”页添加供应商“Sand.ai（视频生成）”并填写密钥';
+    await route.fulfill({
+      json: models.map((model: { simulated: boolean }) =>
+        model.simulated ? model : { ...model, available: false, problem },
+      ),
+    });
+  });
+  await openBatch(page, '不能选的模型');
+  const reason = dialog(page).getByRole('listitem').filter({ hasText: '还不能用 MAGI-2' });
+  const [line, choices] = [
+    await reason.boundingBox(),
+    await dialog(page).locator('.batch-choices').boundingBox(),
+  ];
+  expect(line?.width).toBe(choices?.width);
+  // 最多两行。
+  expect(line?.height).toBeLessThan(48);
 });
 
 test('预算不够时写明差多少，不能提交；少做一些就可以', async ({ page }) => {
@@ -149,10 +224,10 @@ test('真的花钱的：橙色按钮写明金额，第一次用先问；配音�
   await choose(dialog(page).getByLabel('生成方式'), '实时');
   await expect(pay(page)).toHaveText('花 2.50 元 做 1 个视频');
   await choose(dialog(page).getByLabel('生成方式'), '批量');
-  await pay(page).click();
+  await clickPaid(pay(page));
   await answer(page, 'MAGI-2 会真的花钱，要用它吗？', '取消');
   await expect(pay(page)).toBeEnabled();
-  await pay(page).click();
+  await clickPaid(pay(page));
   await answer(page, '真实花费的上限', '花 1.50 元 生成');
   await expect(dialog(page).getByRole('status')).toContainText('1 个任务');
   await expect(dialog(page).getByRole('status')).toContainText('1 个已经提交', SLOW);

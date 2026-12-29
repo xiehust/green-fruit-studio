@@ -409,6 +409,28 @@
   justify-content: space-between;
 }
 
+/* 改动很多时，确认的按钮也一直看得到 */
+.rescript-foot {
+  position: sticky;
+  bottom: -22px;
+  display: grid;
+  gap: 10px;
+  margin: 0 -22px -22px;
+  padding: 14px 22px 18px;
+  background: var(--bg-card);
+  border-top: 1px solid var(--line-strong);
+  border-radius: 0 0 var(--radius-card) var(--radius-card);
+}
+
+.rescript-foot .dialog-actions {
+  margin-top: 0;
+}
+
+/* 用键盘移过去的那一行，不会被按钮挡住 */
+.modal:has(.rescript-foot) {
+  scroll-padding-bottom: 90px;
+}
+
 .rescript-records {
   display: grid;
   gap: 16px;

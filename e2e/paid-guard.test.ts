@@ -263,6 +263,83 @@ test('自己改了时长再去生成，按新的价格直接能点，不用多�
   await expect(pay(page)).toBeDisabled();
 });
 
+/** 在别处改一个镜头的时长。 */
+async function lengthenElsewhere(
+  page: Page,
+  story: Awaited<ReturnType<typeof openReadyShot>>,
+  durationMs: number,
+) {
+  const { version } = await (await page.request.get(`/api/shots/${story.shotId}`)).json();
+  const change = { version, saveId: crypto.randomUUID(), durationMs };
+  await story.send('patch', `/api/shots/${story.shotId}`, change);
+}
+
+test('换成模拟、别处改了时长、再换回真的：停住，写清楚；一直是模拟的，第一次换成真的不停', async ({
+  page,
+}) => {
+  test.slow();
+  const story = await openReal(page, '去了又回');
+  const picker = panel(page).getByLabel('视频模型');
+  const pretend = panel(page).getByRole('button', { name: /^生成视频，预计/ });
+  await lengthenElsewhere(page, story, 20_000);
+  await choose(picker, '模拟 MAGI-2');
+  await expect(pretend).toHaveText(/预计 6\.00 元/);
+  await expect(pretend).toBeEnabled();
+  await choose(picker, 'MAGI-2');
+  await expect(pay(page)).toHaveText('花 6.00 元 生成视频（批量）');
+  await expect(panel(page)).toContainText('别处还变了：时长从 5 秒变成了 20 秒。刚才是');
+  await expect(pay(page)).toBeDisabled();
+  await accept(page).click();
+  await expect(pay(page)).toBeEnabled();
+
+  // 说过一次就不再说。
+  await choose(picker, '模拟 MAGI-2');
+  await expect(pretend).toBeEnabled();
+  await choose(picker, 'MAGI-2');
+  await expect(pay(page)).toBeEnabled();
+  await expect(accept(page)).toHaveCount(0);
+
+  // 从来没有看过真的价格，没有什么可比。
+  await choose(picker, '模拟 MAGI-2');
+  await expect(pretend).toBeEnabled();
+  await page.reload();
+  await openTab(page, '生成');
+  await expect(pretend).toHaveText(/预计 6\.00 元/);
+  await lengthenElsewhere(page, story, 10_000);
+  await comeBack(page);
+  await expect(pretend).toHaveText(/预计 3\.00 元/);
+  await choose(picker, 'MAGI-2');
+  await expect(pay(page)).toHaveText('花 3.00 元 生成视频（批量）');
+  await expect(pay(page)).toBeEnabled();
+  await expect(accept(page)).toHaveCount(0);
+});
+
+test('保存时和别处冲突：保留自己填的时长，不说成别处变了；用别处的，写清楚', async ({ page }) => {
+  test.slow();
+  const story = await openReal(page, '冲突之后');
+  const content = page.getByRole('tabpanel', { name: /^画面和台词/ });
+  const conflict = async (seconds: string, elsewhereMs: number, choice: RegExp) => {
+    await openTab(page, '画面和台词');
+    await page.getByLabel(/时长/).first().fill(seconds);
+    await lengthenElsewhere(page, story, elsewhereMs);
+    await save(page);
+    await content.getByRole('button', { name: choice }).click();
+  };
+  await conflict('10', 20_000, /^保留我的修改/);
+  await save(page);
+  await expect(page.getByText('已保存', { exact: true }).first()).toBeVisible();
+  await openTab(page, '生成');
+  await expect(pay(page)).toHaveText('花 3.00 元 生成视频（批量）');
+  await expect(pay(page)).toBeEnabled();
+  await expect(accept(page)).toHaveCount(0);
+
+  await conflict('15', 20_000, /^放弃我的修改/);
+  await editAndContinue(page, '动作', '再改几个字');
+  await expect(pay(page)).toHaveText('花 6.00 元 生成视频（批量）');
+  await expect(panel(page)).toContainText('别处还变了：时长从 10 秒变成了 20 秒');
+  await expect(pay(page)).toBeDisabled();
+});
+
 test('换模型之后没有读到报价，重新读到时不用多点一次', async ({ page }) => {
   await openReadyShot(page, { name: '换了模型没读到' });
   await openTab(page, '生成');
@@ -606,10 +683,18 @@ test('批量里只有自己改选项时，一次都不多停；别处只改了�
     ...{ version, saveId: crypto.randomUUID() },
     action: '别处只改了几个字',
   });
+  const edited = dialog.getByText('的内容刚改过');
+  await expect(edited).toHaveCount(0);
   await dialog.getByRole('radio', { name: '2 个' }).check();
   await settle('花 10.00 元 做 4 个视频');
+  // 不拦人，只提一句。
+  await expect(edited).toHaveText('镜头 1 的内容刚改过，会按改过的做。');
+  await expect(edited).toBeInViewport();
   await choose(dialog.getByLabel('视频模型'), '按每段现在选的');
   await settle('花 10.00 元 做 4 个视频');
+  await dialog.getByRole('checkbox', { name: '镜头 1' }).uncheck();
+  await settle('花 5.00 元 做 2 个视频');
+  await expect(edited).toHaveCount(0);
 });
 
 /** 页面卡住多久。短的按点下去的时间算，长的要重新等。 */

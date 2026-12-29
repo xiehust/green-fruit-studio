@@ -128,6 +128,8 @@ export interface BatchBasis {
   mode: VideoMode;
   /** 除了上面两样，会影响能不能做、要多少钱的全部内容的指纹。 */
   fingerprint: string;
+  /** 画面、台词和定稿的指纹，不管影不影响价格。用来提醒内容刚在别处改过。时长和配音不在里面。 */
+  contentFingerprint: string;
 }
 
 /** 一类花费的合计。模拟和真实分开。 */

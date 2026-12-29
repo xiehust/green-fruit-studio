@@ -2,7 +2,15 @@
 import { expect, type Locator, type Page, test } from '@playwright/test';
 import { checkAccessibility } from './accessibility.ts';
 import { setStep } from './sand-ai.ts';
-import { answer, choose, comeBack, listedShot, openReadyShot, openTab } from './support.ts';
+import {
+  answer,
+  choose,
+  clickPaid,
+  comeBack,
+  listedShot,
+  openReadyShot,
+  openTab,
+} from './support.ts';
 
 /**
  * 付费按钮上的价格、个数或模型不是人在这里改的时，先停住，在另一个位置点一下才恢复。拆剧本的见
@@ -91,7 +99,7 @@ test('别的窗口改了时长、换了模型，付费按钮先停住；鼠标�
   await expect(pay).toBeDisabled();
   await expect(records(page)).toHaveCount(0);
   await acceptTwice(page, pay);
-  await pay.click();
+  await clickPaid(pay);
   await expect(records(page)).toHaveCount(1, SLOW);
   await expect(accept(page)).toHaveCount(0);
 });
@@ -151,6 +159,66 @@ test('报价框里的总价和镜头自己变了，也先停住；自己勾掉�
   await expect(pay).toBeEnabled();
   await expect(accept(page)).toHaveCount(0);
   expect(submissions).toBe(0);
+});
+
+test('第一步配音时选的真的模型和方式，第二步还在，但不算这次亲手选的：先停住，点过才能付', async ({
+  page,
+}) => {
+  test.slow();
+  const text = '第一步选好了模型。';
+  await setStep(text, 'running');
+  const story = await openReadyShot(page, { name: '带到第二步', action: '' });
+  await story.addShot({ text });
+  await page.goto(`/episodes/${story.episodeId}/shots`);
+  await page.getByRole('button', { name: '补齐整集' }).click();
+  const dialog = page.getByRole('dialog', { name: '补齐整集' });
+  const pay = dialog.locator('.batch-total').getByRole('button');
+  await choose(dialog.getByLabel('视频模型'), 'MAGI-2');
+  await choose(dialog.getByLabel('生成方式'), '实时');
+  await dialog.getByText('2 个', { exact: true }).click();
+  await expect(pay).toHaveText('做 1 句配音，预计 0.01 元（模拟，没有花钱）');
+  await clickPaid(pay);
+  await expect(dialog.getByRole('status')).toContainText('1 个做好了', SLOW);
+  await dialog.getByRole('button', { name: '关掉' }).click();
+  let submissions = 0;
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && request.url().endsWith('/api/batches')) submissions++;
+  });
+
+  // 刷新之后也还在。
+  await page.reload();
+  await page.getByRole('button', { name: '补齐整集' }).click();
+  await expect(pay).toHaveText('花 5.00 元 做 2 个视频');
+  await expect(dialog.getByLabel('视频模型')).toContainText('MAGI-2');
+  await expect(dialog.getByLabel('生成方式')).toContainText('实时');
+  await expect(dialog).toContainText(
+    '刚才是 1 句配音，0.01 元（模拟，没有花钱）；现在是 2 个视频，5.00 元',
+  );
+  await (await restOn(page, pay))();
+  await expect(pay).toBeDisabled();
+  // 只改个数也一样，模型还不是这次选的。
+  await dialog.getByText('1 个', { exact: true }).click();
+  await expect(pay).toHaveText('花 2.50 元 做 1 个视频');
+  await expect(pay).toBeDisabled();
+  await acceptTwice(page, pay);
+  expect(submissions).toBe(0);
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+
+  // 这次又只配了音，不关掉接着看：模型仍然是第一步选的，也要停。
+  await dialog.getByRole('button', { name: '关闭' }).click();
+  await story.addShot({ text: '又加了一句。' });
+  await page.reload();
+  await page.getByRole('button', { name: '补齐整集' }).click();
+  await dialog.getByRole('checkbox', { name: '镜头 2' }).uncheck();
+  await expect(pay).toHaveText('做 1 句配音，预计 0.01 元（模拟，没有花钱）');
+  await clickPaid(pay);
+  await expect(dialog.getByRole('status')).toContainText('1 个做好了', SLOW);
+  await dialog.getByRole('button', { name: '再看还能做什么' }).click();
+  await expect(pay).toHaveText('花 5.00 元 做 2 个视频');
+  await expect(accept(page)).toBeVisible();
+  await expect(pay).toBeDisabled();
+  await page.waitForTimeout(1000);
+  await expect(pay).toBeDisabled();
 });
 
 test('自己改了时长再去生成：价格是新的，不用再点一次；播放整集预演时，按钮还是打开的这个镜头的', async ({

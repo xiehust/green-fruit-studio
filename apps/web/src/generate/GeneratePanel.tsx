@@ -186,7 +186,9 @@ export function GeneratePanel({
           </p>
         </Notice>
       )}
-      <BudgetSummary budget={budget} workId={workId} real={isReal} />
+      <div id="generate-budget" tabIndex={-1}>
+        <BudgetSummary budget={budget} workId={workId} real={isReal} />
+      </div>
       <Problem text={problem} />
       <UnconfirmedNotice unconfirmed={unconfirmed} busy={busy} />
       {stale !== '' && !blocked && (
@@ -216,7 +218,7 @@ export function GeneratePanel({
           isReal,
           isPicked: own.videoModel === preview.videoModel,
           choice: `${chosen} ${quoted}`,
-          facts: factsOf(preview, offer, own, chosen !== null && modes.includes(chosen)),
+          facts: factsOf(preview, offer, own, shotId, chosen !== null && modes.includes(chosen)),
         }}
       >
         <div className="actions submit">
@@ -268,6 +270,7 @@ function factsOf(
   preview: SegmentPreview,
   offer: VideoOffer | undefined,
   own: OwnChanges,
+  shotId: string | undefined,
   isModeChosen: boolean,
 ): Facts {
   const { videoModel, modelLabel, request } = preview;
@@ -282,11 +285,16 @@ function factsOf(
   const { mode, label, cents } = offer;
   const seconds = request.durationSeconds;
   if (!isModeChosen) facts[`mode ${videoModel}`] = { name: '生成方式', value: label };
-  facts.seconds = {
-    name: '时长',
-    value: `${seconds} 秒`,
-    // 按毫秒算，免得小数算不准。
-    basis: String(Math.round(seconds * 1000) - own.addedMs),
+  const shotMs = preview.shots.find(({ id }) => id === shotId)?.durationMs ?? 0;
+  if (shotMs > 0) {
+    const isPicked = own.durationMs === shotMs;
+    facts.shot = { name: '时长', value: `${shotMs / 1000} 秒`, isPicked };
+  }
+  // 按毫秒算，免得小数算不准。
+  const restMs = Math.round(seconds * 1000) - shotMs;
+  facts.rest = {
+    name: shotMs > 0 ? '同一段里别的镜头的时长' : '时长',
+    value: `${restMs / 1000} 秒`,
   };
   // 条件都一样，价格却变了：例如单价改了，或者按张收费的参考图多了一张。
   const terms = `${videoModel} ${mode} ${seconds}`;

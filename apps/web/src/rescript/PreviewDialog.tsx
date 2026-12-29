@@ -1,4 +1,9 @@
-import type { Rescript, RescriptDecision, RescriptPreview } from '@green-fruit/shared';
+import type {
+  RecordsPlace,
+  Rescript,
+  RescriptDecision,
+  RescriptPreview,
+} from '@green-fruit/shared';
 import { useEffect, useRef, useState } from 'react';
 import { ApiFailure, api } from '../api.ts';
 import { Problem } from '../Problems.tsx';
@@ -54,8 +59,8 @@ interface PreviewProps {
   onShow: (key: string) => void;
   /** 对照打开之后别处改过。重新读一遍，返回有没有读到；没有要重新决定的，就接着算。 */
   onStale: () => Promise<boolean>;
-  /** 这一集刚在别处变过，一处都没有改。 */
-  onChanged: (reason: string) => void;
+  /** 一处都没有改：这一集刚在别处变过，或者还有视频没有结果。place 是能去哪里处理。 */
+  onChanged: (reason: string, place: RecordsPlace | null) => void;
   onDone: () => void;
 }
 
@@ -98,7 +103,7 @@ function Preview({
         // 读到了新的，seen 就变了，会接着算；有要重新决定的，这个窗口会关上。
         if (!controller.signal.aborted && !isRead) setProblem('没有算出来：没有读到最新的内容');
       } else if (error.uncertain) setProblem(`没有算出来：${error.message}`);
-      else latest.current.onChanged(`还不能确认：${error.message}`);
+      else latest.current.onChanged(`还不能确认：${error.message}`, error.place ?? null);
     });
     return () => controller.abort();
   }, [url, scriptEpisodeId, seen, decisions, attempt]);
@@ -119,7 +124,7 @@ function Preview({
       if (error.uncertain) {
         onUncertain();
         setProblem(`不确定有没有改好，请再点一次“全部改好”，不会改两遍：${error.message}`);
-      } else onChanged(error.message);
+      } else onChanged(error.message, error.place ?? null);
     }
   }
   return (
@@ -130,7 +135,9 @@ function Preview({
             <strong>{countSummary(preview.summary)}。</strong>
             确认本身不花钱，也不会自动重做；一次全部改好，中途出错就一处都不改。
           </p>
-          <Summary summary={preview.summary} />
+          <Summary summary={preview.summary}>
+            <Kept rescript={rescript} decisions={decisions} onShow={onShow} />
+          </Summary>
           {preview.actions.length > 0 && (
             <section className="rescript-actions" aria-label="合起来的动作">
               <h3>有几处要改的动作，合起来是这样</h3>
@@ -142,7 +149,6 @@ function Preview({
               ))}
             </section>
           )}
-          <Kept rescript={rescript} decisions={decisions} onShow={onShow} />
           <p className="muted">
             确认之后，只要这一集没有再改过、新镜头也没有生成过，就能整个撤销。新建的角色和地点会留着。
           </p>
@@ -154,21 +160,23 @@ function Preview({
           </p>
         )
       )}
-      <Problem text={problem} />
-      <div className="dialog-actions">
-        <Button disabled={busy} onClick={onClose}>
-          回去再看看
-        </Button>
-        {!preview && problem ? (
-          <Button variant="primary" onClick={() => setAttempt((now) => now + 1)}>
-            再算一次
+      <footer className="rescript-foot">
+        <Problem text={problem} />
+        <div className="dialog-actions">
+          <Button disabled={busy} onClick={onClose}>
+            回去再看看
           </Button>
-        ) : (
-          <Button variant="primary" disabled={!preview || busy} onClick={() => void confirm()}>
-            全部改好
-          </Button>
-        )}
-      </div>
+          {!preview && problem ? (
+            <Button variant="primary" onClick={() => setAttempt((now) => now + 1)}>
+              再算一次
+            </Button>
+          ) : (
+            <Button variant="primary" disabled={!preview || busy} onClick={() => void confirm()}>
+              全部改好
+            </Button>
+          )}
+        </div>
+      </footer>
     </div>
   );
 }
