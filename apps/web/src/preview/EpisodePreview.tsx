@@ -202,37 +202,59 @@ function useFollow({
   state: PreviewState;
   isDragging: { current: boolean };
 }) {
-  const latest = useRef({ shots, currentShotId, onShotChange });
-  latest.current = { shots, currentShotId, onShotChange };
+  const latest = useRef({ shots, onShotChange });
+  latest.current = { shots, onShotChange };
   const by = useRef<ShotChangeBy>('playing');
   /** 播放器现在在哪个镜头，已经告诉页面了。一开始就在页面选中的那个，或者第一个。 */
   const told = useRef<string | null>(null);
+  /** 最后一次让页面去哪个镜头，或者页面自己去了哪个。不能看页面现在在哪个：它换过去要一会儿。 */
+  const asked = useRef(currentShotId);
   /** 刚报过的，以及什么时候。 */
   const recent = useRef(new Map<string, number>());
+
+  const missing = useRef<string | null>(null);
+  const moveTo = (id: string) => {
+    const index = shots.findIndex(({ shotId }) => shotId === id);
+    missing.current = index === -1 ? id : null;
+    if (index === -1) return;
+    told.current = id;
+    player?.seekToShot(index);
+  };
 
   const report = () => {
     const now = player && latest.current.shots[player.getState().shotIndex]?.shotId;
     if (!now || isDragging.current || told.current === now) return;
     const isFirst = told.current === null;
     told.current = now;
-    if (isFirst || latest.current.currentShotId === now) return;
+    if (isFirst || asked.current === now) return;
+    asked.current = now;
     recent.current.set(now, performance.now());
     latest.current.onShotChange(now, by.current);
   };
+  // 自己放过去的晚一点再说：页面要重画，和换镜头挤在一起会让画面顿一下。
   // biome-ignore lint/correctness/useExhaustiveDependencies: 放到了另一个镜头时才要告诉页面
-  useEffect(report, [player, state.shotIndex, shots]);
+  useEffect(() => {
+    if (told.current === null || !state.isPlaying) return report();
+    const timer = setTimeout(report, SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [player, state.shotIndex, state.isPlaying, shots]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: 只在页面换了镜头时才移动
   useEffect(() => {
-    if (!player || !currentShotId || told.current === currentShotId) return;
+    if (!player || !currentShotId) return;
     const sentAt = recent.current.get(currentShotId) ?? Number.NEGATIVE_INFINITY;
     recent.current.delete(currentShotId);
-    if (state.isPlaying && performance.now() - sentAt < ECHO_MS) return;
-    const index = shots.findIndex(({ shotId }) => shotId === currentShotId);
-    if (index === -1) return;
-    told.current = currentShotId;
-    player.seekToShot(index);
+    // 是我们刚才让它去的，只是晚到。之后又去了别处的话，不能退回来。
+    if (performance.now() - sentAt < ECHO_MS) return;
+    asked.current = currentShotId;
+    if (told.current === currentShotId) return;
+    moveTo(currentShotId);
   }, [player, currentShotId]);
+  // 页面选中的镜头刚建好，清单里还没有：等清单里有了再过去。
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 清单变了才再找一次
+  useEffect(() => {
+    if (missing.current && missing.current === currentShotId) moveTo(missing.current);
+  }, [shots]);
 
   /** 人做的操作，换到的镜头写明是人点的。拖动途中先不告诉页面，放开时才说。 */
   return (action: () => void) => {
@@ -243,6 +265,7 @@ function useFollow({
   };
 }
 const ECHO_MS = 3000;
+const SETTLE_MS = 250;
 
 function Stage({
   timeline: { aspectRatio },
