@@ -290,7 +290,10 @@ class SegmentSplitter {
         : [],
     );
     const [busy] = await findBusy(trx, broken, '改');
-    if (busy) throw new ApiError(409, 'not_ready', busy);
+    if (busy) {
+      const { text, place } = busy;
+      throw new ApiError(409, 'not_ready', text, place ? { place } : {});
+    }
     const before = new Map(
       [...own].map(([id, inside]) => [id, inside.map((shot) => shot.id)] as const),
     );
