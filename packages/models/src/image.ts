@@ -1,0 +1,340 @@
+import {
+  type AspectRatio,
+  describeUsd,
+  hasSheet,
+  type ImagePurpose,
+  type ImageTarget,
+  type Protocol,
+  type Scenario,
+  SHEET_CELLS,
+  SHEET_LABELS,
+  SHEET_SIZE,
+  type SheetChoice,
+  type StyleType,
+  usdCentsToCents,
+} from '@green-fruit/shared';
+import { findNames } from './names.ts';
+import type { NameEntry } from './snapshot.ts';
+import type { VendorIdentity } from './video.ts';
+
+/**
+ * 出图的几种做法。每家能做的不一样，由 ImageModel 写明各用哪个接口：
+ * - sheet：照着底图的结构，一次画出正面、侧面和脸部特写，所以三张一定是同一个人。
+ * - place：照着一张图的画风画地点。
+ * - recolor：给出好的图里的一样东西换颜色，其余不变。三视图的三格一起变。
+ */
+export type ImageOperation = 'sheet' | 'place' | 'recolor';
+
+/** 供应商那边的一个接口。 */
+export interface ImageEndpoint {
+  /** 供应商的模型编号。 */
+  model: string;
+  label: string;
+  cents: number;
+}
+
+/** 主人能选的一个图片模型。选一次，几种做法都用它。 */
+export interface ImageModel {
+  /** 存在设置里的编号。 */
+  id: string;
+  label: string;
+  /** 模拟的不联网，不花钱。 */
+  simulated: boolean;
+  /** 用哪种供应商的接口。模拟的为 null。 */
+  protocol: Protocol | null;
+  region: string;
+  priceNote: string;
+  /** 供应商停用它的日期。没有公布时为 null。 */
+  retiresOn: string | null;
+  /** 不能做的为 null。 */
+  operations: Record<ImageOperation, ImageEndpoint | null>;
+}
+
+const STABILITY_USD_CENTS = 7;
+const stability = (name: string, label: string): ImageEndpoint => ({
+  model: `us.stability.stable-image-${name}-v1:0`,
+  label: `Stability ${label}`,
+  cents: usdCentsToCents(STABILITY_USD_CENTS),
+});
+
+/**
+ * Bedrock 上的 Stability 图片服务。依据和真接口试出来的结果见 docs/research/bedrock-image.md。
+ *
+ * 从文字直接出图的三个（Ultra、SD3.5 Large、Core）不在这里：它们已经不让没有在用的账号调用。
+ */
+export const STABILITY_ON_BEDROCK: ImageModel = {
+  id: 'bedrock:stability',
+  label: 'Stability 图片服务',
+  simulated: false,
+  protocol: 'bedrock',
+  // 只在三个美国区域有。固定用试过的这个，不跟着供应商填的区域走。
+  region: 'us-west-2',
+  priceNote: describeUsd(STABILITY_USD_CENTS, '张'),
+  retiresOn: '2027-05-09',
+  operations: {
+    sheet: stability('control-structure', 'Control Structure'),
+    place: stability('style-guide', 'Style Guide'),
+    recolor: stability('search-recolor', 'Search and Recolor'),
+  },
+};
+
+/** 还没有选图片模型时用它：接口和价格照真的，画面由程序画。 */
+export const SIMULATED_IMAGE_MODEL: ImageModel = {
+  ...STABILITY_ON_BEDROCK,
+  id: 'simulated',
+  label: '模拟出图',
+  simulated: true,
+  protocol: null,
+  retiresOn: null,
+};
+
+/** 能选的真实图片模型。接新的一家时加在这里，并实现 ImageVendor。 */
+export const IMAGE_MODELS: readonly ImageModel[] = [STABILITY_ON_BEDROCK];
+export const findImageModel = (id: string) => IMAGE_MODELS.find((model) => model.id === id);
+
+const DAY_MS = 24 * 60 * 60_000;
+/** 离停用还有这么久时就提醒，来得及换别家。 */
+const NOTICE_DAYS = 180;
+/** 停用日期当天开始就不能用了。 */
+export const isRetired = ({ retiresOn }: Pick<ImageModel, 'retiresOn'>, now: Date) =>
+  retiresOn !== null && now.getTime() >= Date.parse(retiresOn);
+export function describeRetirement(
+  { retiresOn, label }: Pick<ImageModel, 'retiresOn' | 'label'>,
+  now: Date,
+): string | null {
+  if (retiresOn === null || Date.parse(retiresOn) - now.getTime() > NOTICE_DAYS * DAY_MS) {
+    return null;
+  }
+  return isRetired({ retiresOn }, now)
+    ? `${label} 已经在 ${retiresOn} 停用，请换一个图片模型`
+    : `${label} 会在 ${retiresOn} 停用，在那之前要换别家。超过半个月没有用过，也可能提前用不了`;
+}
+
+// ---- 画法 ----
+
+/** 照着哪张图画：程序自带的，或者作品里的一张图。 */
+export type ImageBase = { asset: string } | { mediaId: string };
+
+type Figure = SheetChoice['figure'];
+interface Recipe {
+  /** 三视图的版式和画法。 */
+  sheetLayout(figure: Figure): string;
+  /** 有多听底图的。太小会多画一个人，或者画成背面。 */
+  sheetStrength: number;
+  placeLayout: string;
+  avoid: string;
+  /** 只有画地点时才用。 */
+  stylePreset: string | null;
+}
+const VIEWS =
+  'full body front view, full body side profile, face close-up, same outfit in every view, plain light grey background';
+/** 每种画风的参数，由真接口试出来，见 docs/research/bedrock-image.md。 */
+const RECIPES: Record<StyleType, Recipe> = {
+  anime: {
+    sheetLayout: () =>
+      `character turnaround sheet of the same character, ${VIEWS}, 2D anime illustration, clean line art, cel shading`,
+    sheetStrength: 0.6,
+    placeLayout:
+      'wide establishing shot, everything in sharp focus, nobody is there, 2D anime background illustration, clean line art, cel shading',
+    avoid: '3d render, photo',
+    stylePreset: null,
+  },
+  realistic: {
+    // 写成“同一个人的三张照片”，才像真人照片，不像三维角色。
+    sheetLayout: (figure) =>
+      `three separate photos of the same ${figure} side by side, ${VIEWS}, photorealistic studio photograph, natural skin texture, soft light, realistic human proportions, real person skin pores, fictional person`,
+    sheetStrength: 0.5,
+    placeLayout:
+      'wide establishing shot, everything in sharp focus, nobody is there, detailed photograph, 35mm',
+    avoid: 'cartoon, anime, illustration, drawing, doll, cgi, 3d character, big eyes',
+    stylePreset: 'photographic',
+  },
+};
+/** 有多像参考图的画风。大了会把参考图的虚焦和明暗也带进来。 */
+const PLACE_FIDELITY = 0.1;
+const SHEET_AVOID =
+  'text, letters, watermark, logo, different clothes, extra people, back view, busy background';
+const PLACE_AVOID = 'people, person, text, letters, watermark, logo, blurry, out of focus, bokeh';
+
+/** 一种要画的图默认的版式和画法、不要出现的，以及有多听那张图的。 */
+export function recipeOf(target: ImageTarget, style: StyleType) {
+  const recipe = RECIPES[style];
+  const isSheet = target === 'sheet';
+  const place =
+    target === 'other' ? `${recipe.placeLayout}, seen from another angle` : recipe.placeLayout;
+  const layoutFor = (figure: Figure) => (isSheet ? recipe.sheetLayout(figure) : place);
+  return {
+    operation: isSheet ? ('sheet' as const) : ('place' as const),
+    layouts: { woman: layoutFor('woman'), man: layoutFor('man'), child: layoutFor('child') },
+    avoid: `${isSheet ? SHEET_AVOID : PLACE_AVOID}, ${recipe.avoid}`,
+    strength: isSheet ? recipe.sheetStrength : PLACE_FIDELITY,
+    stylePreset: isSheet ? null : recipe.stylePreset,
+  };
+}
+
+/** 还没有别的地点可以参照时，用程序自带的画风图。 */
+export const styleAsset = (style: StyleType): string => `styles/${style}.jpg`;
+export const sheetAsset = ({ figure, outfit, hair }: SheetChoice): string =>
+  `sheets/${figure}-${outfit}-${hair}.png`;
+export const describeSheet = ({ figure, outfit, hair }: SheetChoice) =>
+  `底图：${SHEET_LABELS.figure[figure]}，${SHEET_LABELS.outfit[outfit]}，${SHEET_LABELS.hair[hair]}`;
+
+/** 按中文的描述先选一张底图。只是起点，主人能换，文字模型整理时也会选。 */
+export function guessSheet(text: string): SheetChoice {
+  const figure = /孩子|儿童|小孩|男孩|女孩|小朋友|幼|[3-9１-９]\s*岁(?!数)/.test(
+    text.replace(/\d{2,}\s*岁/g, ''),
+  )
+    ? 'child'
+    : /男(?!友|朋友)|他(?!人|们)|先生|大叔|爷爷|父亲|爸爸/.test(text) && !/女/.test(text)
+      ? 'man'
+      : 'woman';
+  const outfit =
+    /裙|旗袍/.test(text) && figure !== 'man'
+      ? 'skirt'
+      : /大衣|风衣|长外套|长袍|长衫|斗篷|披风|白大褂|雨衣|袍/.test(text)
+        ? 'coat'
+        : 'top';
+  const hair = /短发|寸头|光头|平头|齐耳|板寸/.test(text)
+    ? 'short'
+    : /长发|马尾|辫|披肩|及腰|发髻/.test(text) || figure === 'woman'
+      ? 'long'
+      : 'short';
+  const choice = { figure, outfit, hair } as const;
+  return hasSheet(choice) ? choice : { ...choice, outfit: 'coat' };
+}
+
+/** 发出去的完整提示词：先是版式和画法，再是要画的内容。 */
+export const joinPrompt = (layout: string, description: string) =>
+  [layout, description]
+    .map((part) => part.trim().replace(/[.,\s]+$/, ''))
+    .filter(Boolean)
+    .join('. ');
+
+// ---- 检查 ----
+
+const HAN = /\p{Script=Han}+/gu;
+/**
+ * 只画虚构的人（ADR 0005）。这里只认写得很明白的说法；写着某个名字、但看不出是不是真人的，由整理提示词的
+ * 文字模型认，见 image-prompt.ts。
+ */
+const REAL_PERSON_ZH =
+  /(?:像|似|撞脸|参考|照着|模仿|原型是|扮演者)[^。；\n]{0,15}(?:明星|演员|影星|影后|影帝|歌手|艺人|爱豆|网红|名人|真人|主持人|球星|本人)|(?:明星|演员|真人)[^。；\n]{0,6}(?:脸|长相|照片)/;
+const REAL_PERSON_EN =
+  /\b(?:look(?:s|ing)?\s+(?:\w+\s+)?like|resembl\w+|likeness of|lookalike|in the style of)\b[^.\n]{0,40}\b(?:celebrity|actor|actress|movie star|film star|pop star|singer|idol|influencer|politician|model)\b|\bcelebrity\b/i;
+
+/** 中文的描述里有没有要求像真人。没有问题时返回 null。 */
+export const sourceProblem = (text: string): string | null =>
+  REAL_PERSON_ZH.test(text)
+    ? `描述里写着“${REAL_PERSON_ZH.exec(text)?.[0]}”。只能画虚构的人物，请改掉这一处，直接写长什么样`
+    : null;
+
+/** 要发出去的英文有没有问题，能发时返回空数组。 */
+export function promptProblems(texts: readonly string[], names: readonly NameEntry[]): string[] {
+  const text = texts.join('\n');
+  const chinese = [...new Set(text.match(HAN) ?? [])].slice(0, 5);
+  // 大小写也一样才算称呼，免得把 rose 当成叫 Rose 的角色。
+  const called = [
+    ...new Set(
+      findNames(text, names)
+        .map(({ name }) => name)
+        .filter(
+          (name) => names.some((entry) => entry.name === name) && !/^\p{Script=Han}/u.test(name),
+        ),
+    ),
+  ];
+  const real = REAL_PERSON_EN.exec(text)?.[0];
+  return [
+    ...(chinese.length > 0
+      ? [`提示词要用英文，还有中文：${chinese.map((one) => `“${one}”`).join('、')}`]
+      : []),
+    ...(called.length > 0
+      ? [`提示词里有角色的称呼：${called.map((one) => `“${one}”`).join('、')}，请去掉`]
+      : []),
+    ...(real ? [`只能画虚构的人物，请去掉“${real}”`] : []),
+  ];
+}
+
+// ---- 任务 ----
+
+/** 出图任务提交时保存的全部内容，执行时只读它。 */
+export interface ImageInput {
+  /** 画的是什么，例如“阿栀 · 校服 · 三视图”。 */
+  title: string;
+  operation: ImageOperation;
+  /** 页面上看到的几段，再出一次时接着用。换颜色时为 null。 */
+  written: { description: string; layout: string; avoid: string; sheet: SheetChoice | null } | null;
+  /** 实际发出去的。 */
+  prompt: string;
+  avoid: string;
+  seed: number;
+  /** 照着画的图。换颜色时就是要改的那张。 */
+  base: ImageBase;
+  /** 给人看的说明，例如“照着“旧站台”的画风”。 */
+  basis: string;
+  strength: number | null;
+  stylePreset: string | null;
+  /** 地点才有。三视图和底图一样大，换颜色和原图一样大。 */
+  aspectRatio: AspectRatio | null;
+  /** 给什么换颜色。别的做法为 null。 */
+  search: string | null;
+  scenario: Scenario;
+}
+
+/** 种子的范围，各接口都接受。0 表示随机，所以不用。 */
+export const SEED_MAX = 4_294_967_294;
+
+export interface ImageRequest
+  extends Pick<
+    ImageInput,
+    | 'operation'
+    | 'prompt'
+    | 'avoid'
+    | 'seed'
+    | 'strength'
+    | 'stylePreset'
+    | 'aspectRatio'
+    | 'search'
+    | 'scenario'
+  > {
+  jobId: string;
+  image: Uint8Array;
+}
+
+/**
+ * 出图是一次请求，没有任务编号。错误的分法和 VideoVendor.submit 一样，另外：
+ * - NoImageError：供应商处理了，但没有给图，例如内容审核不通过。官方没有写收不收费。
+ */
+export interface ImageVendor extends VendorIdentity {
+  generate(request: ImageRequest): Promise<{ image: Uint8Array }>;
+}
+export class NoImageError extends Error {}
+
+/** 供应商对送去的图的要求：总像素、长宽比，见 docs/research/bedrock-image.md。 */
+export const BASE_IMAGE_FIT = { maxSide: 8000, maxPixels: 9_437_184, maxBytes: 15 * 1024 * 1024 };
+export const BASE_IMAGE_MAX_RATIO = 2.5;
+
+/**
+ * 一张三视图按格子怎么裁。出图时分隔线会左右挪动一点（试过的偏了 20 像素），所以靠近线的一边往里收；
+ * 上下也收掉一点空白，不然正面和侧面太窄长，有的视频模型不收。
+ */
+export function sheetCells(
+  width: number,
+  height: number,
+): { purpose: ImagePurpose; left: number; top: number; width: number; height: number }[] {
+  const scale = width / SHEET_SIZE.width;
+  const last = SHEET_CELLS.length - 1;
+  return SHEET_CELLS.map((cell, index) => {
+    const from = cell.left + (index === 0 ? 0 : DIVIDER_MARGIN);
+    const to = cell.left + cell.width - (index === last ? 0 : DIVIDER_MARGIN);
+    // 脸部特写够宽，只收左边。
+    const [above, below] = index === last ? [0, 0] : [56, 36];
+    return {
+      purpose: cell.purpose,
+      left: Math.round(from * scale),
+      top: Math.round(above * scale),
+      width: Math.floor((to - from) * scale),
+      height: Math.min(height, Math.floor((SHEET_SIZE.height - above - below) * scale)),
+    };
+  });
+}
+const DIVIDER_MARGIN = 26;

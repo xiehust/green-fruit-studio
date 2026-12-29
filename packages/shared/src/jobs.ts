@@ -1,15 +1,18 @@
 import { z } from 'zod';
+import type { ReferenceKind } from './settings.ts';
 import { textSchema } from './text.ts';
 import { type VideoMode, videoModeSchema } from './video-models.ts';
 import type { AspectRatio } from './works.ts';
 
 /** 生成任务的种类。 */
-export const JOB_KINDS = ['video', 'speech', 'breakdown'] as const;
+export const JOB_KINDS = ['video', 'speech', 'image', 'breakdown', 'image_prompt'] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 export const JOB_KIND_LABELS: Record<JobKind, string> = {
   video: '视频',
   speech: '配音',
+  image: '图片',
   breakdown: '拆剧本',
+  image_prompt: '图片提示词',
 };
 
 /**
@@ -17,8 +20,8 @@ export const JOB_KIND_LABELS: Record<JobKind, string> = {
  *
  *   queued → submitting → submitted → downloading → succeeded
  *
- * - 配音一次请求就有结果，从 submitting 直接到 downloading，也就是保存。
- * - 拆剧本也是一次请求就有结果，从 submitting 直接到 succeeded。途中断开就是 failed，写明可能已经
+ * - 配音和图片一次请求就有结果，从 submitting 直接到 downloading，也就是保存。
+ * - 拆剧本和写图片提示词也是一次请求就有结果，从 submitting 直接到 succeeded。途中断开就是 failed，写明可能已经
  *   花了一点钱：一集只花一毛钱左右，不值得让人去查供应商。同样不会自动重交。
  * - submitting 途中断开，不知道供应商有没有收到，就是 unknown，由人决定。
  * - downloading 之前已经按实际用量结算，下载或保存失败不退费，只重试这一步。
@@ -46,11 +49,14 @@ export const JOB_STATUS_LABELS: Record<JobStatus, string> = {
   failed: '失败',
   cancelled: '已取消',
 };
-/** 配音没有下载，结果已经收到，只是保存。 */
+/** 一次请求就有结果的，没有下载，只是保存。 */
+export const isDelivered = (kind: JobKind) => kind === 'speech' || kind === 'image';
 export function jobStatusLabel({ kind, status }: { kind: JobKind; status: JobStatus }): string {
   if (kind === 'breakdown' && status === 'submitting') return '拆分中';
-  if (kind === 'speech' && status === 'downloading') return '保存中';
-  if (kind === 'speech' && status === 'download_failed') return '保存失败';
+  if (kind === 'image_prompt' && status === 'submitting') return '正在写';
+  if (kind === 'image' && status === 'submitting') return '正在出图';
+  if (isDelivered(kind) && status === 'downloading') return '保存中';
+  if (isDelivered(kind) && status === 'download_failed') return '保存失败';
   return JOB_STATUS_LABELS[status];
 }
 /** 后台还会继续处理，界面要接着刷新。 */
@@ -114,7 +120,7 @@ export const SCENARIO_LABELS: Record<Scenario, string> = {
   download_truncated: '第一次只下载到一半',
   check_fails: '内容完整，但通不过检查',
 };
-/** 配音没有查询和下载，只有这几种。 */
+/** 配音和图片没有查询和下载，只有这几种。 */
 export const SPEECH_SCENARIOS: readonly Scenario[] = [
   'success',
   'failed',
@@ -122,8 +128,9 @@ export const SPEECH_SCENARIOS: readonly Scenario[] = [
   'submit_timeout',
   'check_fails',
 ];
+export const IMAGE_SCENARIOS = SPEECH_SCENARIOS;
 
-const scenarioSchema = z.enum(SCENARIOS).default('success');
+export const scenarioSchema = z.enum(SCENARIOS).default('success');
 export const fingerprintSchema = z.string().regex(/^[0-9a-f]{64}$/);
 
 /** 提交视频。带上看到的报价的指纹，内容或价格变了就不提交。 */
@@ -261,8 +268,10 @@ export interface Job {
   /** 提交时的镜头编号。镜头删除后仍保留。拆剧本不属于任何镜头，为 null。 */
   shotNumber: number | null;
   shotId: string | null;
-  /** 配音的台词原文，或者拆的是哪一集。视频为空。 */
+  /** 配音的台词原文，拆的是哪一集，或者画的是什么。视频为空。 */
   text: string;
+  /** 图片和图片提示词是为哪个造型或地点做的。它被删除后，以及别的任务，为 null。 */
+  reference: { kind: ReferenceKind; id: string } | null;
   /** 拆的是哪一集剧本。 */
   scriptEpisodeId: string | null;
   /** 文字模型的用量。供应商没有给时为 null。 */

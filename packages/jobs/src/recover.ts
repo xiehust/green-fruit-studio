@@ -4,14 +4,22 @@ import {
   BREAKDOWN_REQUESTS_MAX,
   type BreakdownInput,
   estimateUsage,
+  type ImagePromptInput,
   isBetterAnswer,
   type ReadAnswer,
   readAnswer,
+  readImagePrompt,
   textCents,
 } from '@green-fruit/models';
 import { readSource, shotsOf, type TextTokens } from '@green-fruit/shared';
 import type { Kysely, Selectable } from 'kysely';
-import { failBreakdown, finishBreakdown, markUnknown, postponeRecovery } from './transitions.ts';
+import {
+  failBreakdown,
+  finishBreakdown,
+  finishImagePrompt,
+  markUnknown,
+  postponeRecovery,
+} from './transitions.ts';
 
 /** 发出了、但没有留下回答的那一次请求。 */
 export interface UnansweredRequest {
@@ -73,6 +81,35 @@ export async function concludeBreakdown(
   return failBreakdown(db, job.id, problem ?? nothing, cents);
 }
 
+/**
+ * 整理图片提示词的任务结束。只问一次，回答已经存下；读不出能用的就标为失败，由主人决定要不要再来。
+ * 正常做完、出错和后台中断之后重启，都走这里。
+ */
+export async function concludeImagePrompt(
+  db: Kysely<Database>,
+  jobId: string,
+  unanswered: UnansweredRequest | null,
+): Promise<boolean> {
+  const row = await db
+    .selectFrom('jobs')
+    .select(['input', 'usage'])
+    .where('id', '=', jobId)
+    .executeTakeFirstOrThrow();
+  const input = row.input as ImagePromptInput;
+  const answers = await readAnswers(db, jobId);
+  const [answer] = answers;
+  const wasRun = answer !== undefined || unanswered?.mayCost === true;
+  const cents = wasRun ? costOf(input, answers, unanswered) : null;
+  if (!answer) return failBreakdown(db, jobId, unanswered?.problem ?? INTERRUPTED, cents);
+  if (answer.value === null) {
+    return failBreakdown(db, jobId, answer.failure ?? '模型没有按要求的格式回答', cents);
+  }
+  const written = readImagePrompt(input.kind, JSON.parse(answer.value));
+  if ('problem' in written) return failBreakdown(db, jobId, written.problem, cents);
+  const spent = describeUsage(input, row.usage as TextTokens | null, answers);
+  return finishImagePrompt(db, jobId, cents ?? 0, `整理好了。${spent}`);
+}
+
 function chooseAnswer(input: BreakdownInput, answers: StoredAnswer[]): ReadAnswer | null {
   const source = readSource(input.paragraphs);
   return answers.reduce<ReadAnswer | null>((chosen, { number, value }) => {
@@ -90,7 +127,7 @@ function chooseAnswer(input: BreakdownInput, answers: StoredAnswer[]): ReadAnswe
 
 /** 逐次计算：有用量的按用量，没有给的按一次预计。没有留下回答的那一次，可能花了钱也按预计。 */
 function costOf(
-  { price, request }: BreakdownInput,
+  { price, request }: Pick<BreakdownInput, 'price' | 'request'>,
   answers: StoredAnswer[],
   unanswered: UnansweredRequest | null,
 ): number {
@@ -102,7 +139,7 @@ function costOf(
 }
 
 function describeUsage(
-  { price }: BreakdownInput,
+  { price }: Pick<BreakdownInput, 'price'>,
   usage: TextTokens | null,
   answers: StoredAnswer[],
 ): string {
@@ -157,6 +194,11 @@ export async function recoverInterrupted(
 type InterruptedJob = Pick<Selectable<Database['jobs']>, 'id' | 'kind' | 'estimated_cents'>;
 
 async function recover(db: Kysely<Database>, { id, kind }: InterruptedJob) {
+  if (kind === 'image_prompt') {
+    const hasAnswer = (await readAnswers(db, id)).length > 0;
+    await concludeImagePrompt(db, id, hasAnswer ? null : { problem: INTERRUPTED, mayCost: true });
+    return;
+  }
   if (kind !== 'breakdown') {
     await markUnknown(db, id, '提交途中后台中断了');
     return;
@@ -176,9 +218,13 @@ async function retryLater(db: Kysely<Database>, job: InterruptedJob, error: unkn
   if (attempts === 1) {
     console.error(`任务 ${job.id} 上次中断了，但是处理不了，之后再试`, error);
   }
-  if (job.kind !== 'breakdown' || attempts === null || attempts < RECOVER_ATTEMPTS_MAX) return;
+  // 这两种都没有“状态不明”，试满了就结束，免得一直挡住再来一次。
+  const canEnd = job.kind === 'breakdown' || job.kind === 'image_prompt';
+  if (!canEnd || attempts === null || attempts < RECOVER_ATTEMPTS_MAX) return;
   // 算不出实际花了多少，所以按预计的记。
-  const problem = `程序没能处理好这次拆分，试了 ${attempts} 次，已经结束。花费按预计的记，收到过的回答都还留着。可以重新拆`;
+  const [what, again] =
+    job.kind === 'breakdown' ? ['这次拆分', '重新拆'] : ['这次整理', '再整理一次'];
+  const problem = `程序没能处理好${what}，试了 ${attempts} 次，已经结束。花费按预计的记，收到过的回答都还留着。可以${again}`;
   await failBreakdown(db, job.id, problem, job.estimated_cents);
   console.error(`任务 ${job.id} 试了 ${attempts} 次都处理不了，已经标为失败`, error);
 }

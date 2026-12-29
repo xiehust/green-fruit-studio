@@ -1,4 +1,5 @@
 import type { Database } from '@green-fruit/db';
+import type { ReferenceKind } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
 import { isOverdue } from './transitions.ts';
 
@@ -47,4 +48,21 @@ export async function readLastBreakdowns(
     .orderBy('id', 'desc')
     .execute();
   return new Map(rows.map((row) => [row.script_episode_id, row.id]));
+}
+
+/** 这个造型或地点最近一次出图，不管出成没有。没有出过时为 null。 */
+export async function readLastImage(
+  db: Kysely<Database>,
+  { reference: { kind, id } }: { reference: { kind: ReferenceKind; id: string } },
+): Promise<string | null> {
+  const row = await db
+    .selectFrom('jobs')
+    .select('id')
+    .where('kind', '=', 'image')
+    .where(kind === 'look' ? 'look_id' : 'location_id', '=', id)
+    .orderBy('created_at', 'desc')
+    .orderBy('id', 'desc')
+    .limit(1)
+    .executeTakeFirst();
+  return row?.id ?? null;
 }

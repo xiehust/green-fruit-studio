@@ -10,7 +10,7 @@ export {
   runFfmpeg,
   UnsuitableMediaError,
 } from './audio-video.ts';
-export { fitImage, inspectImage, UnsuitableImageError } from './image.ts';
+export { cropImage, fitImage, inspectImage, UnsuitableImageError } from './image.ts';
 export { limitConcurrency } from './limit.ts';
 export {
   type ByteRange,

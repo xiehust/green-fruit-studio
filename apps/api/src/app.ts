@@ -15,6 +15,7 @@ import { ApiError, handleError } from './errors.ts';
 import { candidateRoutes } from './routes/candidates.ts';
 import { episodeRoutes } from './routes/episodes.ts';
 import { homeRoutes } from './routes/home.ts';
+import { imageRoutes } from './routes/images.ts';
 import { jobRoutes } from './routes/jobs.ts';
 import { mediaRoutes } from './routes/media.ts';
 import { memberRoutes } from './routes/members.ts';
@@ -121,6 +122,7 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
   videoModelRoutes(app, { db, runtime });
   settingRoutes(app, { db });
   referenceRoutes(app, { db, media });
+  imageRoutes(app, { db, media, runtime });
   episodeRoutes(app, { db });
   shotRoutes(app, { db, runtime });
   scriptRoutes(app, { db, runtime });

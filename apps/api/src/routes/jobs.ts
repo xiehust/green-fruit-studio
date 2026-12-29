@@ -234,7 +234,7 @@ export function jobRoutes(
     const job = await findJob(db, idParamsSchema.parse(request.params).id);
     const resolution = resolutionSchema.parse(request.body);
     if (resolution.action === 'provider_id' && job.kind !== 'video') {
-      throw new ApiError(400, 'invalid_input', '配音没有供应商编号，不能接着查');
+      throw new ApiError(400, 'invalid_input', '只有视频有供应商编号，别的不能接着查');
     }
     if (resolution.action === 'provider_id') await requireNobodyWaiting(db, job.id);
     const resolved = await transitions
@@ -358,7 +358,7 @@ async function findJob(db: Kysely<Database>, id: string): Promise<Job> {
   return job;
 }
 
-async function isSubmitted(db: Kysely<Database>, requestId: string): Promise<boolean> {
+export async function isSubmitted(db: Kysely<Database>, requestId: string): Promise<boolean> {
   const row = await db
     .selectFrom('jobs')
     .select('id')
@@ -367,7 +367,7 @@ async function isSubmitted(db: Kysely<Database>, requestId: string): Promise<boo
   return row !== undefined;
 }
 
-const submit = (...args: Parameters<typeof submitJobs>) =>
+export const submit = (...args: Parameters<typeof submitJobs>) =>
   submitJobs(...args).catch((error) => {
     if (error instanceof SubmissionError) {
       throw error.code === 'quote_changed'
@@ -385,7 +385,7 @@ const speechPending = () =>
 
 const noJob = () => new ApiError(404, 'not_found', '没有这个任务');
 
-const quoteChanged = () =>
+export const quoteChanged = () =>
   new ApiError(
     409,
     'quote_changed',

@@ -6,7 +6,7 @@ import {
   type SpeechInput,
   videoModelOf,
 } from '@green-fruit/models';
-import type { Job, JobKind, JobResult, TextTokens } from '@green-fruit/shared';
+import type { Job, JobKind, JobResult, ReferenceKind, TextTokens } from '@green-fruit/shared';
 import type { Kysely, Selectable } from 'kysely';
 import { isGivenUp, isOverdue, isStuck, type ReceivedInfo } from './transitions.ts';
 
@@ -17,6 +17,7 @@ export async function readJobs(
     | { id: string }
     | { workId: string; kind?: JobKind }
     | { scriptEpisodeId: string }
+    | { reference: { kind: ReferenceKind; id: string } }
     | { shotId: string; segmentId: string },
 ): Promise<Job[]> {
   const query = db
@@ -36,12 +37,18 @@ export async function readJobs(
           )
       : 'scriptEpisodeId' in filter
         ? query.where('jobs.script_episode_id', '=', filter.scriptEpisodeId)
-        : query.where((eb) =>
-            eb.or([
-              eb('jobs.shot_id', '=', filter.shotId),
-              eb('jobs.segment_id', '=', filter.segmentId),
-            ]),
-          )
+        : 'reference' in filter
+          ? query.where(
+              filter.reference.kind === 'look' ? 'jobs.look_id' : 'jobs.location_id',
+              '=',
+              filter.reference.id,
+            )
+          : query.where((eb) =>
+              eb.or([
+                eb('jobs.shot_id', '=', filter.shotId),
+                eb('jobs.segment_id', '=', filter.segmentId),
+              ]),
+            )
   ).execute();
   const ids = rows.map((row) => row.id);
   if (ids.length === 0) return [];
@@ -99,6 +106,7 @@ export async function readJobs(
     shotNumber: row.shot_number,
     shotId: row.shot_id,
     text: textOf(row),
+    reference: referenceOf(row),
     scriptEpisodeId: row.script_episode_id,
     usage: row.usage as TextTokens | null,
     receivedChars: row.received_chars,
@@ -135,9 +143,22 @@ const canCancel = (row: Selectable<Database['jobs']>) =>
 
 function textOf({ kind, input }: { kind: Job['kind']; input: object }): string {
   if (kind === 'speech') return (input as SpeechInput).text;
-  if (kind === 'breakdown') return (input as BreakdownInput).title;
+  if (kind === 'breakdown' || kind === 'image' || kind === 'image_prompt') {
+    return (input as Pick<BreakdownInput, 'title'>).title;
+  }
   return '';
 }
+
+/** 图片和提示词是为哪个造型或地点做的。 */
+export const referenceOf = ({
+  look_id,
+  location_id,
+}: Pick<Selectable<Database['jobs']>, 'look_id' | 'location_id'>): Job['reference'] =>
+  look_id
+    ? { kind: 'look', id: look_id }
+    : location_id
+      ? { kind: 'location', id: location_id }
+      : null;
 
 async function readResults(
   db: Kysely<Database>,

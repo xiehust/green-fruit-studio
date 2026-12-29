@@ -104,6 +104,18 @@ test('未登录时，其他接口都返回 401，包括忘记配置权限的新�
     ['POST', `/api/providers/${id}/models`],
     ['POST', `/api/text-models/${id}/test`],
     ['PATCH', '/api/purposes/split_script'],
+    ['PATCH', '/api/purposes/look_image'],
+    ['PATCH', '/api/purposes/location_image'],
+    ...['looks', 'locations'].flatMap(
+      (table) =>
+        [
+          ['GET', `/api/${table}/${id}/image-generation`],
+          ['POST', `/api/${table}/${id}/image-prompts`],
+          ['POST', `/api/${table}/${id}/generated-images`],
+          ['POST', `/api/${table}/${id}/recolored-images`],
+          ['POST', `/api/${table}/${id}/chosen-images`],
+        ] as const,
+    ),
     ['GET', `/api/providers/${id}`],
     ...['providers', 'text-models'].flatMap(
       (table) =>

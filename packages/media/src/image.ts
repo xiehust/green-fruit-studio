@@ -119,3 +119,13 @@ export async function fitImage(
     if (bytes.byteLength < maxBytes) return bytes;
   }
 }
+
+/** 从一张图里裁出一块，存成 PNG，不再损失细节。 */
+export const cropImage = (
+  path: string,
+  region: { left: number; top: number; width: number; height: number },
+): Promise<Buffer> =>
+  sharp(path, { failOn: 'error', limitInputPixels: IMAGE_LIMITS.maxPixels })
+    .extract(region)
+    .png()
+    .toBuffer();

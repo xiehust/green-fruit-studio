@@ -23,14 +23,16 @@ export function PurposePanel({
         <span className="muted">选了马上生效，不影响已经拆好的</span>
       </header>
       <div className="purpose-cards">
-        {settings.purposes.map((purpose) => (
-          <SplitScript
-            key={purpose.purpose}
-            purpose={purpose}
-            settings={settings}
-            onChanged={onChanged}
-          />
-        ))}
+        {settings.purposes
+          .filter(({ purpose }) => purpose === 'split_script')
+          .map((purpose) => (
+            <SplitScript
+              key={purpose.purpose}
+              purpose={purpose}
+              settings={settings}
+              onChanged={onChanged}
+            />
+          ))}
       </div>
     </section>
   );

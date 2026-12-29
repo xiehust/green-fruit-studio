@@ -18,6 +18,43 @@ export {
 } from './changes.ts';
 export { estimateEpisode, SEGMENT_LIMITS, segmentLimitsOf } from './estimate.ts';
 export {
+  BASE_IMAGE_FIT,
+  BASE_IMAGE_MAX_RATIO,
+  describeRetirement,
+  describeSheet,
+  findImageModel,
+  guessSheet,
+  IMAGE_MODELS,
+  type ImageBase,
+  type ImageEndpoint,
+  type ImageInput,
+  type ImageModel,
+  type ImageOperation,
+  type ImageRequest,
+  type ImageVendor,
+  isRetired,
+  joinPrompt,
+  NoImageError,
+  promptProblems,
+  recipeOf,
+  SEED_MAX,
+  SIMULATED_IMAGE_MODEL,
+  sheetAsset,
+  sheetCells,
+  sourceProblem,
+  styleAsset,
+} from './image.ts';
+export { readImageAsset } from './image-assets.ts';
+export {
+  IMAGE_PROMPT_VERSION,
+  type ImagePromptBasis,
+  type ImagePromptInput,
+  isSameBasis,
+  readImagePrompt,
+  type WrittenImagePrompt,
+  writeImagePromptRequest,
+} from './image-prompt.ts';
+export {
   type BreakdownInput,
   DEFAULT_VIDEO_MODEL_ID,
   findVideoModel,

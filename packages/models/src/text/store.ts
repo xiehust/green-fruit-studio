@@ -7,8 +7,8 @@ import {
   needsKey,
   type Protocol,
   PURPOSE_LABELS,
-  type Purpose,
   type SavedKey,
+  type TextPurpose,
 } from '@green-fruit/shared';
 import type { Kysely, Selectable } from 'kysely';
 import { type TextModel, TextModelError, type TextUsage } from '../text.ts';
@@ -144,7 +144,7 @@ export interface OpenedTextModel {
 export async function openDefaultTextModel(
   db: Kysely<Database>,
   runtime: TextRuntime,
-  purpose: Purpose,
+  purpose: TextPurpose,
 ): Promise<OpenedTextModel> {
   const row = await db
     .selectFrom('purpose_models')

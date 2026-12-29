@@ -3,6 +3,7 @@ import { type AudioVideoInfo, DURATION_TOLERANCE_MS } from '@green-fruit/media';
 import { addUsage } from '@green-fruit/models';
 import {
   type BreakdownContent,
+  type ImageContentType,
   type JobStatus,
   jobStatusLabel,
   type Resolution,
@@ -257,6 +258,15 @@ export const fail = (db: Db, sent: Sent, reason: string) =>
     to: 'failed',
     message: `${reason}。已释放预算`,
     set: { problem: reason, provider_status: null, resubmit_until: null, ...RELEASED },
+  });
+
+/** 供应商处理过了，但没有给结果，也没有写明收不收费。按已经扣费记，宁可多算。 */
+export const failCharged = (db: Db, sent: Sent, reason: string, cents: number) =>
+  writeBack(db, sent, {
+    from: ['submitting'],
+    to: 'failed',
+    message: `${reason}。供应商没有写明这种情况收不收费，先按扣费记 ${yuan(cents)}`,
+    set: { problem: reason, cost_cents: cents, cost_state: 'settled' },
   });
 
 // ---- 查询 ----
@@ -552,11 +562,18 @@ async function forgetReceived(trx: Kysely<Database>, id: string) {
 
 /** intact：从头到尾解码没有出错，只是和供应商说的对不上。 */
 export type ReceivedInfo = AudioVideoInfo & { byteSize: number; intact: boolean };
-export type ResultFile = AudioVideoInfo & { byteSize: number; mediaId: string };
+/** 图片没有时长。 */
+interface PictureInfo {
+  contentType: ImageContentType;
+  durationMs: null;
+  width: number;
+  height: number;
+}
+export type ResultFile = (AudioVideoInfo | PictureInfo) & { byteSize: number; mediaId: string };
 
 /**
  * 文件已经写好，也通过了检查。加上记录、挂到任务上、标为完成、删掉先前留下的内容，
- * 都在同一个事务里。视频、配音和以后的图片都走这里。
+ * 都在同一个事务里。视频、配音和图片都走这里。
  */
 export const saveResult = (db: Db, sent: Sent, file: ResultFile, note = '') =>
   writeBack(db, sent, {
@@ -731,7 +748,16 @@ export const finishBreakdown = (
     },
   });
 
-/** 没有拆成。cents 为 null 表示确定没有执行，没有花钱。 */
+/** 图片提示词整理好了，按用量结算。写了什么在 job_answers 里。 */
+export const finishImagePrompt = (db: Db, id: string, cents: number, message: string) =>
+  move(db, id, {
+    from: ['submitting'],
+    to: 'succeeded',
+    message,
+    set: { problem: '', cost_cents: cents, cost_state: 'settled' },
+  });
+
+/** 没有拆成，或者提示词没有整理成。cents 为 null 表示确定没有执行，没有花钱。 */
 export const failBreakdown = (db: Db, id: string, problem: string, cents: number | null) =>
   move(db, id, {
     from: ['submitting'],

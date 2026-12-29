@@ -7,6 +7,7 @@ import type {
   CostState,
   FormatLevel,
   ImagePurpose,
+  ImageTarget,
   JobKind,
   JobStatus,
   MediaContentType,
@@ -135,6 +136,8 @@ export interface ReferenceImagesTable {
   look_id: FixedNullable<string>;
   location_id: FixedNullable<string>;
   purpose: Fixed<ImagePurpose>;
+  /** 放上去的时间。换回以前出的图时，比图片本身晚。 */
+  placed_at: CreatedAt;
 }
 
 /** 数据库触发器拒绝修改和删除。 */
@@ -260,13 +263,18 @@ export interface JobsTable {
   shot_number: Fixed<number | null>;
   /** 拆分的是哪一集剧本。 */
   script_episode_id: FixedNullable<string>;
+  /** 图片和图片提示词是为哪个造型或地点做的，正好一个；它被删除后为空。 */
+  look_id: FixedNullable<string>;
+  location_id: FixedNullable<string>;
+  /** 画的是什么。只有图片才有。 */
+  image_target: FixedNullable<ImageTarget>;
   /** 用了主人设置的哪个文字模型。模拟的为空。 */
   text_model_id: FixedNullable<string>;
   /** 供应商给的用量，几次请求加在一起，只有文字模型才有。算花费要用 job_answers 里每一次的。 */
   usage: ColumnType<unknown, string | null | undefined, string | null>;
   /** 已经收到多少字，用来显示进度。 */
   received_chars: Generated<number>;
-  /** 提交时的完整快照，类型见 @green-fruit/models 的 VideoInput、SpeechInput 和 BreakdownInput。 */
+  /** 提交时的完整快照，类型见 @green-fruit/models 的 VideoInput、SpeechInput、BreakdownInput、ImageInput 和 ImagePromptInput。 */
   input: JSONColumnType<object, string, never>;
   /** input.snapshot 的哈希，用 snapshotHash 算。只有视频才有，以前的任务也没有。 */
   snapshot_hash: FixedNullable<string>;
@@ -497,6 +505,9 @@ export interface TextModelsTable {
 export interface PurposeModelsTable {
   purpose: Fixed<Purpose>;
   model_id: string | null;
+  /** 图片用途用哪个供应商的哪个图片模型，见 @green-fruit/models 的 IMAGE_MODELS。都为空时用模拟的。 */
+  provider_id: string | null;
+  image_model: string | null;
   version: Generated<number>;
   save_id: string;
 }

@@ -8,7 +8,8 @@ import {
 } from '../text.ts';
 import type { AllowedHosts } from './address.ts';
 import { anthropicProtocol } from './anthropic.ts';
-import { type BedrockOverrides, bedrockProtocol } from './bedrock.ts';
+import { bedrockProtocol } from './bedrock.ts';
+import type { BedrockOverrides } from './bedrock-client.ts';
 import { NotConnectedError, RefusedError, type Resolve } from './connection.ts';
 import {
   type Explained,

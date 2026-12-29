@@ -12,7 +12,9 @@ import {
   type VideoMode,
 } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
+import { type ImageVendor, NoImageError } from './image.ts';
 import { DEFAULT_VIDEO_MODEL_ID, findVideoModel, SPEECH_MODEL } from './registry.ts';
+import { drawImage } from './simulated/image.ts';
 import { renderVideo, type VideoPayload } from './simulated/render.ts';
 import type { SpeechVendor } from './speech.ts';
 import {
@@ -263,9 +265,33 @@ export async function listSimulatedVideos(
   });
 }
 
+/** 模拟的出图：一次请求就有结果，没有编号。画面由程序上色，标明是模拟的。 */
+export function createSimulatedImageVendor(
+  { db, stepMs }: Pick<SimulatedOptions, 'db' | 'stepMs'>,
+  model: string,
+): ImageVendor {
+  return {
+    model,
+    simulated: true,
+    async generate(request) {
+      const { image: _image, scenario, ...payload } = request;
+      await receive(db, { id: `sim-${randomUUID()}`, kind: 'image', scenario, payload });
+      if (scenario === 'submit_timeout') await neverAnswer(stepMs);
+      await sleep(stepMs / 2);
+      if (scenario === 'failed') throw new RejectedError('模拟供应商没有画成（1000）');
+      if (scenario === 'moderation') {
+        throw new NoImageError('供应商的内容审核没有通过提示词，请改一改再出');
+      }
+      const image = await drawImage(request);
+      // “通不过检查”：只收到前面一部分。
+      return { image: scenario === 'check_fails' ? image.subarray(0, image.length >> 1) : image };
+    },
+  };
+}
+
 async function receive(
   db: Kysely<Database>,
-  request: { id: string; kind: 'video' | 'speech'; scenario: Scenario; payload: object },
+  request: { id: string; kind: 'video' | 'speech' | 'image'; scenario: Scenario; payload: object },
 ) {
   await db
     .insertInto('simulated_requests')

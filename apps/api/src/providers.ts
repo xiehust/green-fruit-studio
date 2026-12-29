@@ -1,4 +1,5 @@
 import type { Database, ProvidersTable, TextModelsTable } from '@green-fruit/db';
+import { describeRetirement, IMAGE_MODELS, type ImageModel, isRetired } from '@green-fruit/models';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   checkBaseUrl,
@@ -12,12 +13,14 @@ import {
 import {
   type AuthMethod,
   completeConnectionTest,
+  type ImageModelOption,
   isVideoProtocol,
   type ModelSettings,
   needsKey,
   PROTOCOL_AUTH_METHODS,
   type Protocol,
   type Provider,
+  PURPOSES,
   type PurposeSettings,
   type TextModelSettings,
 } from '@green-fruit/shared';
@@ -36,7 +39,11 @@ export async function readModelSettings(
     canSaveKeys: runtime.secrets !== null,
     keyProblem: runtime.secrets ? null : NO_SECRETS_KEY,
     providers: await readProviders(db, runtime),
-    purposes: purposes.map(toPurpose),
+    // 拆剧本在前，和 PURPOSES 的先后一样。
+    purposes: purposes
+      .map(toPurpose)
+      .sort((a, b) => PURPOSES.indexOf(a.purpose) - PURPOSES.indexOf(b.purpose)),
+    imageModels: IMAGE_MODELS.map(toImageModel),
   };
 }
 
@@ -90,9 +97,28 @@ export const toTextModel = (row: ModelRow): TextModelSettings => ({
 export const toPurpose = (row: Selectable<Database['purpose_models']>): PurposeSettings => ({
   purpose: row.purpose,
   modelId: row.model_id,
+  image:
+    row.provider_id && row.image_model
+      ? { providerId: row.provider_id, modelId: row.image_model }
+      : null,
   version: row.version,
   saveId: row.save_id,
 });
+
+function toImageModel(model: ImageModel): ImageModelOption {
+  const { id, label, protocol, region, priceNote, retiresOn, operations } = model;
+  const now = new Date();
+  return {
+    ...{ id, label, region, priceNote, retiresOn },
+    protocol: protocol ?? 'bedrock',
+    cents: {
+      look_image: operations.sheet?.cents ?? null,
+      location_image: operations.place?.cents ?? null,
+    },
+    retired: isRetired(model, now),
+    notice: describeRetirement(model, now),
+  };
+}
 
 const NO_SECRETS_KEY = `服务器还没有配置主密钥，不能保存密钥。${HOW_TO_MAKE_SECRETS_KEY}`;
 

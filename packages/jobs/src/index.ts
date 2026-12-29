@@ -1,8 +1,9 @@
 export { readBudget, readSpending, readSpendingByShot, readSpendingOfShots } from './budget.ts';
-export { readPendingVideos } from './pending.ts';
-export { readJobs } from './read.ts';
+export { readLastImage, readPendingVideos } from './pending.ts';
+export { readJobs, referenceOf } from './read.ts';
 export {
   concludeBreakdown,
+  concludeImagePrompt,
   INTERRUPTED,
   RECOVER_ATTEMPTS_MAX,
   recoverInterrupted,
@@ -12,6 +13,8 @@ export { findUnreferenced, removeIfUnreferenced } from './remove-media.ts';
 export {
   addRecording,
   type NewBreakdownJob,
+  type NewImageJob,
+  type NewImagePromptJob,
   type NewJob,
   type NewShotJob,
   SubmissionError,

@@ -1,16 +1,23 @@
 import type { Database } from '@green-fruit/db';
 import {
   type BreakdownInput,
+  type ImageInput,
+  type ImagePromptInput,
   RECORDING_MODEL,
   type SpeechInput,
   snapshotHash,
   type VideoInput,
 } from '@green-fruit/models';
-import { spentCents, type VideoMode } from '@green-fruit/shared';
+import {
+  type ImageTarget,
+  type ReferenceKind,
+  spentCents,
+  type VideoMode,
+} from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
 import { readSpending } from './budget.ts';
 import { recordEvent } from './events.ts';
-import { readLastBreakdowns, readPendingVideos } from './pending.ts';
+import { readLastBreakdowns, readLastImage, readPendingVideos } from './pending.ts';
 import { attachResult, type ResultFile } from './transitions.ts';
 
 interface JobBase {
@@ -39,7 +46,24 @@ export interface NewBreakdownJob extends JobBase {
   textModelId: string | null;
   input: BreakdownInput;
 }
-export type NewJob = NewShotJob | NewBreakdownJob;
+/** 为哪个造型或地点出图。 */
+interface ForReference {
+  reference: { kind: ReferenceKind; id: string };
+}
+export interface NewImageJob extends JobBase, ForReference {
+  kind: 'image';
+  target: ImageTarget;
+  /** 提交的人看到的最近一次出图，没有出过为 null。锁住作品之后再核对，免得旧页面又花一次。 */
+  lastJobId: string | null;
+  input: ImageInput;
+}
+/** 把中文的描述整理成英文提示词。 */
+export interface NewImagePromptJob extends JobBase, ForReference {
+  kind: 'image_prompt';
+  textModelId: string;
+  input: ImagePromptInput;
+}
+export type NewJob = NewShotJob | NewBreakdownJob | NewImageJob | NewImagePromptJob;
 
 /** 因为预算，或者刚刚又提交过，不能提交。message 可以直接显示。 */
 export class SubmissionError extends Error {
@@ -115,6 +139,11 @@ export async function submitJobs(
         throw new SubmissionError('quote_changed', message);
       }
     }
+    for (const job of jobs) {
+      if (job.kind !== 'image') continue;
+      if ((await readLastImage(trx, job)) === job.lastJobId) continue;
+      throw new SubmissionError('quote_changed', '刚刚在别处又出过图，没有提交');
+    }
     // 拆剧本只花一毛钱左右，没有预算上限也能提交，否则刚导入就卡住。设了上限就照样检查。
     if (limit === null && jobs.some((job) => job.kind !== 'breakdown')) {
       throw new SubmissionError(
@@ -145,20 +174,7 @@ export async function submitJobs(
           model_label: model.label,
           simulated: model.simulated,
           provider_id: providerId,
-          ...(job.kind === 'breakdown'
-            ? {
-                shot_number: null,
-                script_episode_id: job.scriptEpisodeId,
-                text_model_id: job.textModelId,
-              }
-            : {
-                video_mode: job.videoMode ?? null,
-                segment_id: job.segmentId,
-                shot_id: job.shotId,
-                line_id: job.lineId,
-                shot_number: job.shotNumber,
-                snapshot_hash: 'snapshot' in job.input ? snapshotHash(job.input.snapshot) : null,
-              }),
+          ...columnsOf(job),
           input: JSON.stringify(job.input),
           estimated_cents: job.estimatedCents,
           cost_cents: job.estimatedCents,
@@ -178,6 +194,37 @@ export async function submitJobs(
     }
   });
 }
+
+/** 每种任务自己的几列：属于哪个镜头、哪一集剧本，还是哪个造型或地点。 */
+function columnsOf(job: NewJob) {
+  switch (job.kind) {
+    case 'breakdown':
+      return {
+        shot_number: null,
+        script_episode_id: job.scriptEpisodeId,
+        text_model_id: job.textModelId,
+      };
+    case 'image':
+      return { shot_number: null, image_target: job.target, ...ownerColumns(job.reference) };
+    case 'image_prompt':
+      return {
+        shot_number: null,
+        text_model_id: job.textModelId,
+        ...ownerColumns(job.reference),
+      };
+    default:
+      return {
+        video_mode: job.videoMode ?? null,
+        segment_id: job.segmentId,
+        shot_id: job.shotId,
+        line_id: job.lineId,
+        shot_number: job.shotNumber,
+        snapshot_hash: 'snapshot' in job.input ? snapshotHash(job.input.snapshot) : null,
+      };
+  }
+}
+const ownerColumns = ({ kind, id }: ForReference['reference']) =>
+  kind === 'look' ? { look_id: id } : { location_id: id };
 
 /**
  * 人上传的录音，直接就是一个成功的配音任务：没有请模型生成，花费是 0，所以不检查预算。

@@ -1,7 +1,8 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { Database } from '@green-fruit/db';
 import type { MediaStore } from '@green-fruit/media';
-import type { SpeechVendor, TextModel, VideoVendor } from '@green-fruit/models';
+import type { ImageVendor, SpeechVendor, TextModel, VideoVendor } from '@green-fruit/models';
+import type { ImageJobIdentity } from '@green-fruit/models/images';
 import type { VideoJobIdentity } from '@green-fruit/models/sand-ai';
 import type { Kysely, Selectable } from 'kysely';
 import pg from 'pg';
@@ -9,11 +10,15 @@ import pg from 'pg';
 /** 打开任务自己的视频供应商。不能用时返回原因，例如密钥已经删掉。 */
 export type OpenVideo = (job: VideoJobIdentity) => Promise<VideoVendor | { problem: string }>;
 
+/** 打开任务自己的图片供应商。不能用时返回原因。 */
+export type OpenImage = (job: ImageJobIdentity) => Promise<ImageVendor | { problem: string }>;
+
 export interface Context {
   db: Kysely<Database>;
   media: MediaStore;
   openVideo: OpenVideo;
   speech: SpeechVendor;
+  openImage: OpenImage;
   /** 失败之后，第一次隔多久再试。之后每次加倍。 */
   retryMs: number;
   /** 打开任务提交时选的文字模型。现在用不了时抛出 TextModelError，还没有联系供应商。 */

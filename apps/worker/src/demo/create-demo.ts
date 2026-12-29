@@ -108,6 +108,7 @@ async function main() {
         db,
         media,
         openVideo: onlyVendors(createSimulatedVideoVendor(vendor)),
+        openImage: async () => ({ problem: '示例作品不出图' }),
         speech: createSimulatedSpeechVendor(vendor),
         retryMs: STEP_MS,
         openTextModel: textModelOpener({
