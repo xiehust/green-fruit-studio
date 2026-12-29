@@ -51,6 +51,8 @@ export const connectionOf = (home: Home): pg.PoolConfig => ({
 const binOf = (home: Home, name: 'postgres' | 'initdb') =>
   join(directoryOf(home, 'postgres'), 'bin', name);
 
+export const hasPostgres = (home: Home) => existsSync(binOf(home, 'postgres'));
+
 /** 只给它需要的。语言和时区写死，不跟着用户的系统走。 */
 const postgresEnv = () => ({ PATH: process.env.PATH, LC_ALL: 'C', TZ: 'UTC' });
 
@@ -74,7 +76,8 @@ function spawnPostgres(home: Home, directory: string, log: number | 'ignore'): C
       ...['-D', directory],
       ...Object.entries(settings).flatMap(([name, value]) => ['-c', `${name}=${value}`]),
     ],
-    { env: postgresEnv(), stdio: ['ignore', log, log] },
+    // 单独一组：按 Ctrl+C、关掉窗口时信号不会直接发给它，由启动它的程序好好停下它。
+    { env: postgresEnv(), stdio: ['ignore', log, log], detached: true },
   );
 }
 
@@ -167,6 +170,8 @@ export async function createCluster(home: Home): Promise<void> {
   if (existsSync(home.database)) return;
   checkSocketPath(home);
   const unfinished = `${home.database}.unfinished`;
+  // 上次被强行结束时，它可能还开着。
+  await stopOrphan(unfinished);
   await rm(unfinished, { recursive: true, force: true });
   await mkdir(home.data, { recursive: true, mode: 0o700 });
   await run(
@@ -192,18 +197,41 @@ export async function createCluster(home: Home): Promise<void> {
   await rename(unfinished, home.database);
 }
 
-/** 临时启动数据库做一件事，做完停下。调用的人要拿着锁，保证没有别的在用。 */
+/** 调用的人拿着锁，所以还开着的一定是上次被强行结束时留下的，没有人在用。 */
+async function stopOrphan(directory: string): Promise<void> {
+  const left = await findPostmaster(directory);
+  if (left) await stopPostmaster(left);
+}
+
+const LEAVING = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 } as const;
+
+/**
+ * 临时启动数据库做一件事，做完停下。做到一半要退出时，例如关掉窗口，也先停好数据库。调用的人要拿着锁，保证没有
+ * 别的在用。
+ */
 export async function withPostgres<T>(
   home: Home,
   { directory = home.database, database = DATABASE }: { directory?: string; database?: string },
   action: (config: pg.PoolConfig) => Promise<T>,
 ): Promise<T> {
   let problem = '';
+  await stopOrphan(directory);
   const child = await startPostgres(home, { directory });
   child.on('error', (error) => {
     problem = messageOf(error);
   });
   const exited = once(child, 'exit').catch(() => {});
+  const leave = (signal: keyof typeof LEAVING) => {
+    if (child.pid) signalTo(child.pid, 'SIGINT');
+    exited.finally(() => process.exit(LEAVING[signal]));
+  };
+  const signals = Object.keys(LEAVING) as (keyof typeof LEAVING)[];
+  for (const signal of signals) process.on(signal, leave);
+  // 关掉窗口时，常常先读不到输入而出错退出，轮不到上面的。这时来不及等它，但它收到之后会自己停好。
+  const letGo = () => {
+    if (child.pid) signalTo(child.pid, 'SIGINT');
+  };
+  process.on('exit', letGo);
   try {
     await waitUntilReady(home, child, database);
     if (child.exitCode !== null || child.signalCode !== null || problem) {
@@ -213,5 +241,7 @@ export async function withPostgres<T>(
   } finally {
     if (child.pid) signalTo(child.pid, 'SIGINT');
     await exited;
+    for (const signal of signals) process.off(signal, leave);
+    process.off('exit', letGo);
   }
 }

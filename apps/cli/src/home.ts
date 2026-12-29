@@ -1,5 +1,6 @@
+import { realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { Problem } from './problem.ts';
 
 /** 正在运行的这一份程序放在哪里：装好的是 programs/<版本>，开发时就是仓库。 */
@@ -34,8 +35,22 @@ export function homeFromEnv(env: NodeJS.ProcessEnv = process.env): Home {
   return homeAt(root);
 }
 
+/** 链接都换成真的位置。还没有建的，从已经有的那一层算起。 */
+function realPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    const parent = dirname(path);
+    return parent === path ? path : join(realPath(parent), basename(path));
+  }
+}
+
+/**
+ * 家目录可能是一个链接，例如指向另一块磁盘。Node 说的程序位置、系统说的进程目录都是真的位置，所以这里也先换成
+ * 真的，不然比不上，会当成不是同一个地方。
+ */
 export function homeAt(path: string): Home {
-  const root = resolve(path);
+  const root = realPath(resolve(path));
   const data = join(root, 'data');
   const run = join(root, 'run');
   return {

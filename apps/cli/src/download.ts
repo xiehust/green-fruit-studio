@@ -5,7 +5,7 @@ import { basename, join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { describeBytes } from './files.ts';
-import { messageOf, Problem } from './problem.ts';
+import { isDiskFull, messageOf, Problem } from './problem.ts';
 
 export interface Download {
   url: string;
@@ -99,7 +99,7 @@ async function fetchRest(file: Download, unfinished: string, stalledMs: number):
       signal: stalled.signal,
     });
   } catch (error) {
-    if (/ENOSPC|EDQUOT/.test(String((error as NodeJS.ErrnoException).code))) {
+    if (isDiskFull(error)) {
       throw new Problem(`磁盘满了，存不下 ${basename(file.url)}。请腾出空间再试一次`, {
         cause: error,
       });

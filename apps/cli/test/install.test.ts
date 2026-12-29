@@ -2,7 +2,16 @@ import { execFile } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readlink,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -16,6 +25,7 @@ import { download } from '../src/download.ts';
 import { whatFfmpegLacks } from '../src/ffmpeg.ts';
 import { homeAt } from '../src/home.ts';
 import { checkSocketPath } from '../src/postgres.ts';
+import { isDiskFull } from '../src/problem.ts';
 import { refuseRoot } from '../src/setup.ts';
 import tools from '../src/tools.json' with { type: 'json' };
 import { ensurePostgres, PLATFORMS } from '../src/tools.ts';
@@ -223,6 +233,28 @@ test('主密钥不见了而数据还在：停下说明，不生成新的', async
   const { code, output } = await gfs(home.root, ['setup', '--yes']);
   expect([code, output]).toEqual([1, expect.stringContaining('不要重新生成')]);
   expect(existsSync(home.secrets)).toBe(false);
+});
+
+test('数据库的程序被删掉了：启动时说明怎么补，补上就能用', async ({ installedHome }) => {
+  const home = await installedHome();
+  const [postgres = ''] = readdirSync(home.tools).filter((name) => name.startsWith('postgres'));
+  const link = await readlink(join(home.tools, postgres));
+  await rm(join(home.tools, postgres));
+  const { code, output } = await gfs(home.root, ['start']);
+  expect([code, output]).toEqual([1, expect.stringContaining('执行 gfs setup 会补上')]);
+  await symlink(link, join(home.tools, postgres));
+  await gfsOk(home.root, ['start']);
+});
+
+plain('认得出磁盘满了的几种写法', () => {
+  for (const error of [
+    Object.assign(new Error('write'), { code: 'ENOSPC' }),
+    Object.assign(new Error('could not extend file'), { code: '53100' }),
+    new Error('建不了数据库：FATAL: could not write: No space left on device'),
+  ]) {
+    expect(isDiskFull(error)).toBe(true);
+  }
+  expect(isDiskFull(new Error('别的'))).toBe(false);
 });
 
 plain('认得出缺功能的 FFmpeg', async () => {

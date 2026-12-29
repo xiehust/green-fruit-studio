@@ -30,6 +30,15 @@ function packagesIn(modules: string): string[] {
   });
 }
 
+/** 不是从 npm 装的，而是把一部分内容或做法拿进来的，许可证和说明放在 docs/third-party。 */
+function borrowed() {
+  const directory = join(import.meta.dirname, '../docs/third-party');
+  return readdirSync(directory).map((name) => {
+    const read = (file: string) => readFileSync(join(directory, name, file), 'utf8').trim();
+    return { title: name, text: `${name}\n\n${read('NOTICE')}\n\n${read('LICENSE')}` };
+  });
+}
+
 const isLicense = (name: string) => /^(licen[sc]e|copying)/i.test(name);
 const isNotice = (name: string) => /^notice/i.test(name);
 
@@ -71,7 +80,7 @@ export function collectLicenses(modules: string): string {
     'studio 里用到的第三方程序，以及它们的许可证。',
     '网页里用到的写在 apps/web/dist/licenses 里。sharp 使用 libvips，它是独立的文件，可以自己换掉：',
     'node_modules/@img/sharp-libvips-*/lib。',
-    ...parts
+    ...[...parts, ...borrowed()]
       .toSorted((a, b) => (a.title < b.title ? -1 : 1))
       .map((part) => `\n${line}\n${part.text}`),
     '',

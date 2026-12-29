@@ -3,7 +3,7 @@ import { rename, rm } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { migrateToLatest } from '@green-fruit/db';
-import { ensureAccount, withKysely } from './accounts.ts';
+import { ensureAccount, refuseLeftovers, withKysely } from './accounts.ts';
 import { replaceFile } from './files.ts';
 import { type Home, PROGRAM_ROOT } from './home.ts';
 import { lockStudio } from './lock.ts';
@@ -61,6 +61,7 @@ export async function setUp(home: Home, { files, yes, username }: SetupOptions):
   const lock = lockStudio(home);
   if (!lock) throw new Problem('studio 正在运行。请先执行 gfs stop');
   try {
+    await refuseLeftovers(home);
     // 装好的程序用自己的一份 Node；直接从仓库运行时，用的就是现在这个。
     if (isPackaged(home)) await ensureNode(home, { offline: files });
     await ensurePostgres(home, { offline: files });
@@ -82,6 +83,8 @@ export async function setUp(home: Home, { files, yes, username }: SetupOptions):
     );
     if (isPackaged(home)) await switchToThisProgram(home);
     await rm(home.downloads, { recursive: true, force: true });
+    // install.sh 用它记着正在安装，免得两个窗口同时装。
+    await rm(join(home.root, 'installing'), { recursive: true, force: true });
   } finally {
     lock.release();
   }

@@ -3,7 +3,7 @@ import { changePassword } from './accounts.ts';
 import { homeFromEnv } from './home.ts';
 import { withOperation } from './lock.ts';
 import { logNamesOf, showLogs } from './logs.ts';
-import { messageOf, Problem } from './problem.ts';
+import { isAborted, isDiskFull, messageOf, Problem } from './problem.ts';
 import { claimHome, commandOf, isPackaged, refuseRoot, setUp } from './setup.ts';
 import { describeAddress } from './ssh.ts';
 import { requireInstalled, start, stop } from './start.ts';
@@ -121,6 +121,16 @@ async function main(args: string[]): Promise<number> {
 try {
   process.exitCode = await main(process.argv.slice(2));
 } catch (error) {
-  console.error(error instanceof Problem ? error.message : error);
   process.exitCode = 1;
+  if (isAborted(error)) {
+    const isSetup = process.argv[2] === 'setup';
+    console.error(
+      isSetup ? '\n没有装完。再执行一次会接着装' : '\n没有做完，按了 Ctrl+C。再执行一次就行',
+    );
+    process.exitCode = 130;
+  } else if (isDiskFull(error)) {
+    console.error('磁盘满了，没有做完。请腾出一些空间，再执行一次会接着做。已经有的作品不受影响');
+  } else {
+    console.error(error instanceof Problem ? error.message : error);
+  }
 }

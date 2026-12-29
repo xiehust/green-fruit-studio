@@ -259,13 +259,19 @@ export async function isStillThere(part: PartState | undefined): Promise<boolean
   return Boolean(part?.identity && (await startTimeOf(part.pid)) === part.identity);
 }
 
-/** 管理进程被强行结束之后，还留在那里的进程。 */
-export async function findLeftovers(home: Home, state: State | null): Promise<number[]> {
+/** 管理进程被强行结束之后，还留在那里的网页服务和后台任务进程。 */
+export async function findServices(state: State | null): Promise<number[]> {
   const found: number[] = [];
   for (const name of ['worker', 'api'] as const) {
     const part = state?.parts[name];
     if (part && (await isStillThere(part))) found.push(part.pid);
   }
+  return found;
+}
+
+/** 同上，加上数据库。 */
+export async function findLeftovers(home: Home, state: State | null): Promise<number[]> {
+  const found = await findServices(state);
   const postmaster = existsSync(home.database) ? await findPostmaster(home.database) : null;
   return postmaster ? [...found, postmaster] : found;
 }

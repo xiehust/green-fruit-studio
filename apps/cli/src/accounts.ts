@@ -8,10 +8,10 @@ import type pg from 'pg';
 import type { Home } from './home.ts';
 import { isStudioLocked, lockStudio } from './lock.ts';
 import { connectionOf, withPostgres } from './postgres.ts';
-import { Problem } from './problem.ts';
+import { isAborted, Problem } from './problem.ts';
 import { requireInstalled } from './start.ts';
 import { readState } from './state.ts';
-import { findLeftovers } from './supervisor.ts';
+import { findServices } from './supervisor.ts';
 
 export async function withKysely<T>(
   config: pg.PoolConfig,
@@ -32,9 +32,7 @@ export async function withDatabase<T>(
 ): Promise<T> {
   requireInstalled(home);
   if (isStudioLocked(home)) return withKysely(connectionOf(home), action);
-  if ((await findLeftovers(home, readState(home))).length > 0) {
-    throw new Problem('上次的进程还在收尾。请先执行 gfs start，再试一次');
-  }
+  await refuseLeftovers(home);
   const lock = lockStudio(home);
   if (!lock) return withKysely(connectionOf(home), action);
   try {
@@ -42,6 +40,12 @@ export async function withDatabase<T>(
   } finally {
     lock.release();
   }
+}
+
+/** 后台任务进程可能还拿着没有存下的结果，不能把数据库停掉。只剩数据库的不要紧，用之前会停好。 */
+export async function refuseLeftovers(home: Home): Promise<void> {
+  if ((await findServices(readState(home))).length === 0) return;
+  throw new Problem('上次的进程还在收尾。请先执行 gfs start，再试一次');
 }
 
 async function askUsername(given: string | undefined): Promise<string> {
@@ -70,6 +74,7 @@ async function askNewPassword(): Promise<string> {
       if (checked.success) return checked.data;
       problem = checked.error.issues[0]?.message;
     } catch (error) {
+      if (isAborted(error)) throw error;
       problem = error instanceof Error ? error.message : String(error);
     }
     if (!process.stdin.isTTY) throw new Problem(problem ?? '密码不对');

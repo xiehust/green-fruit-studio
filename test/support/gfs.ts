@@ -20,13 +20,15 @@ interface GfsOptions {
   input?: string;
   env?: NodeJS.ProcessEnv;
   program?: string;
+  /** 输入一直开着，像还没有输完。 */
+  keepOpen?: boolean;
 }
 
 /** 像在终端里一样执行一条 gfs 命令。不继承这个终端的 SSH 设置，免得输出跟着变。 */
 export function startGfs(
   root: string,
   args: string[],
-  { input = '', env = {}, program = MAIN }: GfsOptions = {},
+  { input = '', env = {}, program = MAIN, keepOpen = false }: GfsOptions = {},
 ) {
   const child = spawn(process.execPath, [program, ...args], {
     env: { PATH: process.env.PATH, HOME: process.env.HOME, GREEN_FRUIT_HOME: root, ...env },
@@ -38,7 +40,7 @@ export function startGfs(
     });
   }
   child.stdin.on('error', () => {});
-  child.stdin.end(input);
+  if (!keepOpen) child.stdin.end(input);
   const finished: Promise<Outcome> = once(child, 'close').then(([code]) => ({ code, output }));
   return { child, finished, output: () => output };
 }

@@ -114,8 +114,41 @@ fi
 for command in tar sed df; do
   command -v "$command" >/dev/null 2>&1 || stop "这台机器上没有 $command，请先装好它。"
 done
-if [ $system = linux ] && ! command -v xz >/dev/null 2>&1; then
-  stop '这台机器上没有 xz，解不开压缩包。请先装好它，例如 sudo apt install xz-utils 或 sudo dnf install xz。'
+if [ $system = linux ]; then
+  # Node 要用的两个系统库，干净的 Ubuntu 和 Debian 常常没有第一个。
+  libraries=$(PATH=$PATH:/usr/sbin:/sbin ldconfig -p 2>/dev/null) || libraries=''
+  has_library() {
+    case $libraries in *"$1 "*) return 0 ;; esac
+    for path in /lib/*-linux-gnu/"$1" /usr/lib/*-linux-gnu/"$1" /lib64/"$1" /usr/lib64/"$1"; do
+      [ -n "$libraries" ] || [ ! -e "$path" ] || return 0
+    done
+    return 1
+  }
+  missing=''
+  debian=''
+  fedora=''
+  lack() {
+    missing="$missing${missing:+、}$1"
+    debian="$debian $2"
+    fedora="$fedora $3"
+  }
+  command -v xz >/dev/null 2>&1 || lack 'xz（用来解开压缩包）' xz-utils xz
+  has_library libatomic.so.1 || lack 'libatomic.so.1（Node 要用的系统库）' libatomic1 libatomic
+  has_library libstdc++.so.6 || lack 'libstdc++.so.6（Node 要用的系统库）' libstdc++6 libstdc++
+  if [ -n "$missing" ]; then
+    if command -v apt-get >/dev/null 2>&1; then
+      how="sudo apt update && sudo apt install$debian"
+    elif command -v dnf >/dev/null 2>&1; then
+      how="sudo dnf install$fedora"
+    else
+      how="Ubuntu、Debian：sudo apt install$debian
+Fedora、Amazon Linux、RHEL：sudo dnf install$fedora"
+    fi
+    stop "这台机器上缺 $missing。
+这几样要管理员来装，请自己执行下面这一条，装好之后再执行一次 install.sh：
+
+$how"
+  fi
 fi
 if command -v sha256sum >/dev/null 2>&1; then
   sha256_of() { sha256sum <"$1" | cut -d' ' -f1; }
@@ -132,6 +165,15 @@ case $home in
   /*) ;;
   *) stop 'GREEN_FRUIT_HOME 要写完整的路径，以 / 开头。' ;;
 esac
+# 家目录可能是一个链接，换成真的位置，下面算长度和程序自己看到的才一样。还没有建的，从已经有的那一层算起。
+parent=$home
+rest=''
+while [ ! -d "$parent" ]; do
+  rest=/$(basename -- "$parent")$rest
+  parent=$(dirname -- "$parent")
+done
+parent=$(cd -- "$parent" && pwd -P)
+home=${parent%/}$rest
 # 数据库要在里面放一个文件，系统规定了它的路径最多多长。
 limit=107
 [ $system = darwin ] && limit=103
@@ -140,10 +182,18 @@ if [ "$length" -gt $limit ]; then
   stop "安装目录的路径太长：$home
 数据库要在里面放一个文件，系统规定它的完整路径最多 $limit 个字节（一个汉字算 3 个），现在是 $length 个。请换一个短一些的，例如先执行 export GREEN_FRUIT_HOME=\"\$HOME/gf\"，再装一次。"
 fi
-if [ -e "$home/programs/current" ]; then
-  say "$home 里已经装好了。"
-  say "启动：\"$home/bin/gfs\" start"
-  exit 0
+if [ -L "$home/programs/current" ]; then
+  installed=$(readlink "$home/programs/current")
+  if [ -x "$home/bin/gfs" ] && "$home/bin/gfs" version >/dev/null 2>&1; then
+    say "$home 里已经装好了，现在是 $installed。"
+    [ "$installed" = "$version" ] || say "这个安装包是 $version，没有换上：install.sh 只管第一次安装。"
+    say "启动：\"$home/bin/gfs\" start"
+    exit 0
+  fi
+  # 删掉了一部分，照原样补上。换成别的一版要先备份，不能在这里顺便做。
+  [ "$installed" = "$version" ] ||
+    stop "$home 里装的是 $installed，但是缺了一部分。要用同一版的安装包来补，这个是 $version。你的作品都还在。"
+  say "$home 里的程序缺了一部分，补上。你的作品不动。"
 fi
 if [ -d "$home" ] && [ ! -e "$home/.green-fruit-home" ] && [ -n "$(ls -A "$home")" ]; then
   stop "$home 里已经有别的东西，不像是 studio 的。请换一个目录，例如先执行 export GREEN_FRUIT_HOME=\"\$HOME/green-fruit\"，再装一次。"
@@ -201,8 +251,6 @@ space=$((space + 102400))
 say ''
 say "一共下载 $(megabytes $download)，装好之后占 $(megabytes $((space * 1024)))。你的作品以后也放在这个目录里。"
 
-parent=$home
-while [ ! -d "$parent" ]; do parent=$(dirname -- "$parent"); done
 free=$(df -Pk "$parent" | sed -n '2s/.* \([0-9][0-9]*\)  *[0-9]*%.*/\1/p')
 if [ -n "$free" ] && [ "$free" -lt $((space + download / 1024 + 204800)) ]; then
   stop "磁盘空间不够：$parent 所在的磁盘只剩 $(megabytes $((free * 1024)))。请先腾出一些，或者换一个目录。"
@@ -234,6 +282,14 @@ mkdir -p "$home"
 chmod 700 "$home"
 [ -e "$home/.green-fruit-home" ] ||
   say '这个目录是 studio 建的。data 里是你的作品和密钥，不要删。' >"$home/.green-fruit-home"
+# 两个窗口同时装会互相弄坏。记下这个进程的编号，它不在了就不算；后面换成 Node 接着装，编号不变。
+if ! mkdir "$home/installing" 2>/dev/null; then
+  other=$(cat "$home/installing/pid" 2>/dev/null) || other=''
+  if [ -n "$other" ] && [ "$other" != $$ ] && kill -0 "$other" 2>/dev/null; then
+    stop "另一个窗口正在安装（进程 $other），等它装完就行。确定没有的话，删掉 $home/installing 再执行一次。"
+  fi
+fi
+echo $$ >"$home/installing/pid"
 mkdir -p "$home/downloads" "$home/tools" "$home/programs"
 
 say ''
@@ -244,9 +300,11 @@ say '核对程序的压缩包'
 # 下载到 .part，接着上次的下。核对之后才改成正式的名字。
 fetch() {
   failed=''
+  given=''
   target=$home/downloads/${1##*/}
   if [ -n "$files" ] && [ -f "$files/${1##*/}" ]; then
-    cp "$files/${1##*/}" "$target.part"
+    cp "$files/${1##*/}" "$target.part" || stop '复制不了，可能是磁盘满了。请腾出一些空间，再执行一次会接着装。'
+    given=1
   else
     say "下载 ${1##*/}（$(megabytes "$3")）"
     if command -v curl >/dev/null 2>&1; then
@@ -265,6 +323,7 @@ fetch() {
   fi
   if [ "$(sha256_of "$target.part")" != "$2" ]; then
     rm -f "$target.part"
+    [ -z "$given" ] || stop "$files/${1##*/} 的内容不对，没有用它。请重新下载这个文件，放回去再试。"
     stop "${1##*/} 的内容不对，已经删掉，没有用它。请换个网络再试一次。"
   fi
   mv "$target.part" "$target"

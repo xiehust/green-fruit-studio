@@ -3,3 +3,17 @@ export class Problem extends Error {}
 
 export const messageOf = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
+
+/** 在提问时按了 Ctrl+C。 */
+export const isAborted = (error: unknown) => error instanceof Error && error.name === 'AbortError';
+
+/** 磁盘满了。数据库的错误码是 53100，它的程序只写一句英文。 */
+export function isDiskFull(error: unknown): boolean {
+  const { code } = error as { code?: unknown };
+  return (
+    code === 'ENOSPC' ||
+    code === 'EDQUOT' ||
+    code === '53100' ||
+    /No space left on device|Disk quota exceeded/.test(messageOf(error))
+  );
+}
