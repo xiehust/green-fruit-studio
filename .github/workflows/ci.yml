@@ -50,29 +50,19 @@ jobs:
           cache: npm
       - run: npm ci
       # 混音、模拟视频和音视频检查都用它。
-      - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends ffmpeg
+      - run: sudo .github/try-twice.sh 90 sh -c 'apt-get update && apt-get install --yes --no-install-recommends ffmpeg'
       # 测试自己启动临时的 PostgreSQL 容器。
       - run: npm test -- --shard=${{ matrix.part }}/${{ strategy.job-total }}
 
   e2e:
-    name: 浏览器端到端测试（${{ matrix.name }}）
+    name: 浏览器端到端测试（第 ${{ matrix.part }} 份）
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     strategy:
       fail-fast: false
       matrix:
-        # 前两份各选几个文件，最后一份排除它们，所以新加的测试文件一定在最后一份里。改前两份时，最后一份也要改。
-        # 不用 --shard：它按顺序平分条数，而慢的都排在前面。
-        include:
-          - name: 候选和整条流程
-            id: candidates-flow
-            filter: --grep '(candidates|flow)\.test\.ts'
-          - name: 外壳和模型页
-            id: shell-models
-            filter: --grep '(shell|models)\.test\.ts'
-          - name: 其余
-            id: others
-            filter: --grep-invert '(candidates|flow|shell|models)\.test\.ts'
+        # 要增减份数只改这里，新加的测试自动归入。怎么分见 e2e/shards.ts。
+        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -82,14 +72,20 @@ jobs:
           node-version-file: .node-version
           cache: npm
       - run: npm ci
-      - run: npx playwright install --with-deps chromium
+      # 版本写在 package-lock.json 里，升级后会重新下载。
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - run: .github/try-twice.sh 90 npx playwright install chromium
+      - run: sudo env "PATH=$PATH" .github/try-twice.sh 90 npx playwright install-deps chromium
       # 混音、模拟视频和音视频检查都用它。
-      - run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends ffmpeg
-      - run: npm run test:e2e -- ${{ matrix.filter }}
+      - run: sudo .github/try-twice.sh 90 sh -c 'apt-get update && apt-get install --yes --no-install-recommends ffmpeg'
+      - run: npm run test:e2e -- --shard=${{ matrix.part }}/${{ strategy.job-total }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
-          name: playwright-report-${{ matrix.id }}
+          name: playwright-report-${{ matrix.part }}
           path: |
             playwright-report
             test-results
