@@ -1,0 +1,8 @@
+:root { color-scheme: light dark; font: 18px/1.7 system-ui, sans-serif; }
+main { max-width: 34rem; margin: 12vh auto; padding: 0 1.5rem; }
+h1 { font-size: 1.6rem; }
+section { display: grid; gap: .8rem; margin: 1.5rem 0; }
+button { font: inherit; padding: .8rem 1rem; border-radius: .6rem; border: 1px solid #8888; background: #d9731a; color: #fff; cursor: pointer; }
+button:disabled { background: #8884; color: inherit; cursor: default; }
+button.plain { background: none; color: inherit; font-size: .9rem; padding: .4rem .8rem; }
+#status { font-weight: 600; min-height: 3.4rem; }

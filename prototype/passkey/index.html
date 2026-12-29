@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>漫剧 studio 检查</title>
+<link rel="stylesheet" href="/page.css">
+<main>
+  <h1>试一下按指纹批准</h1>
+  <p id="where"></p>
+  <p>这里是假的，<strong>不花钱，也不连 studio</strong>。按两次按钮，每次照系统的提示按指纹，没有指纹就输开机密码。</p>
+  <section>
+    <button id="register" type="button">1. 登记</button>
+    <button id="approve" type="button" disabled>2. 批准花 0.30 元（假的）</button>
+  </section>
+  <p id="status" role="status" aria-live="polite">先按第 1 个按钮。</p>
+  <button id="skip" type="button" class="plain">做不了，跳过这个浏览器</button>
+</main>
+<script src="/webauthn.js"></script>
+<script src="/page.js"></script>
+</html>
