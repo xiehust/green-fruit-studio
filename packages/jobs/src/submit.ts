@@ -80,7 +80,7 @@ export type NewJob = NewShotJob | NewBreakdownJob | NewImageJob | NewImagePrompt
 
 /** 因为预算，或者刚刚又提交过，不能提交。message 可以直接显示。 */
 export class SubmissionError extends Error {
-  readonly code: 'no_budget' | 'over_budget' | 'quote_changed';
+  readonly code: 'no_budget' | 'over_budget' | 'quote_changed' | 'forbidden';
   constructor(code: SubmissionError['code'], message: string) {
     super(message);
     this.code = code;
@@ -101,6 +101,7 @@ export async function submitJobs(
     requestId,
     workId,
     userId,
+    agentActivityId,
     pending = [],
     pendingScope = 'real',
     recheck,
@@ -109,6 +110,8 @@ export async function submitJobs(
     requestId: string;
     workId: string;
     userId: string;
+    /** 是外面的 agent 的哪一步提交的，主人自己提交的为 null。agent 只能提交模拟的。 */
+    agentActivityId: string | null;
     /**
      * 报价时看过各段的哪些视频任务，见 readPendingVideos 的 seen。锁住作品之后再核对一次：
      * 两个页面同时提交时，后一个要先看到提醒。
@@ -125,6 +128,10 @@ export async function submitJobs(
     jobs: NewJob[];
   },
 ): Promise<void> {
+  // 接口的名单之外再拦一次：不管从哪个接口进来，agent 都花不了真钱。
+  if (agentActivityId && jobs.some((job) => !job.model.simulated)) {
+    throw new SubmissionError('forbidden', '真实的模型你还不能提交，请主人在网页上点');
+  }
   await db.transaction().execute(async (trx) => {
     const { budget_limit_cents: limit } = await trx
       .selectFrom('works')
@@ -215,6 +222,7 @@ export async function submitJobs(
           cost_state: 'reserved' as const,
           status: 'queued' as const,
           created_by: userId,
+          agent_activity_id: agentActivityId,
         })),
       )
       .returning([

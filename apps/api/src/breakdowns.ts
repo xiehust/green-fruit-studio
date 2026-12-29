@@ -343,6 +343,11 @@ async function createOrMatchCharacter(
   if (match) {
     const aliases = addedAliases(character, match);
     if (aliases.length > 0) {
+      const { save_id: beforeSaveId } = await trx
+        .selectFrom('characters')
+        .select('save_id')
+        .where('id', '=', match.id)
+        .executeTakeFirstOrThrow();
       // 两个角色可能对上同一个人，所以加在现有的后面，不整个替换。
       await trx
         .updateTable('characters')
@@ -353,7 +358,7 @@ async function createOrMatchCharacter(
         }))
         .where('id', '=', match.id)
         .execute();
-      added.aliases.push({ characterId: match.id, names: aliases });
+      added.aliases.push({ characterId: match.id, names: aliases, saveId, beforeSaveId });
     }
     const look = chooseLook(character, match);
     if (look) return { characterId: match.id, lookId: look.id };

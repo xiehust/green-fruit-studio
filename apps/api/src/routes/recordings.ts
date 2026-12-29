@@ -18,6 +18,7 @@ import { currentUser } from '../access.ts';
 import { violatesForeignKey } from '../database-errors.ts';
 import { findShot } from '../episodes.ts';
 import { ApiError } from '../errors.ts';
+import { onClosed } from '../on-closed.ts';
 import { quoteSpeech } from '../quotes.ts';
 import { idParamsSchema } from './settings.ts';
 
@@ -43,7 +44,7 @@ export function recordingRoutes(
       }
       uploading += 1;
       // 中途断开的也会触发，所以名额一定会还回来。
-      reply.raw.once('close', () => {
+      onClosed(reply, () => {
         uploading -= 1;
       });
     });

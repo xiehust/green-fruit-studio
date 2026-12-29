@@ -2,6 +2,7 @@ import {
   type ActivityChange,
   AGENT_QUOTE_MAX_LENGTH,
   type AgentTarget,
+  type ContactSheet,
   textSchema,
   toStorable,
 } from '@green-fruit/shared';
@@ -31,10 +32,13 @@ export interface ToolAnswer {
   text: string;
   /** 来自作品的内容，和说明分开放。 */
   data?: unknown;
+  image?: Pick<ContactSheet, 'contentType' | 'base64'>;
 }
 
 export interface ToolContext {
   call: Call;
+  /** 主人的原话，没有填就是空的。只有一部分改动要拍板时，由工具自己检查。 */
+  quote: string;
   /** 分几次交的内容先放在这里，每一次连接各有一份。 */
   staged: { current: StagedAnswer | null };
   readViewing: () => Viewing | null;

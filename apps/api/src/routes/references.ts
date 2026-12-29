@@ -220,12 +220,20 @@ function requireApprovable(reference: Reference) {
 }
 
 async function insertApproval(trx: Transaction<Database>, reference: Reference, userId: string) {
+  const last = await trx
+    .selectFrom('approved_references')
+    .select('number')
+    .where(OWNER_COLUMNS[reference.kind], '=', reference.id)
+    .orderBy('number', 'desc')
+    .limit(1)
+    .executeTakeFirst();
   const { id } = await trx
     .insertInto('approved_references')
     .values({
       work_id: reference.work.id,
       [OWNER_COLUMNS[reference.kind]]: reference.id,
-      number: (reference.approved[0]?.number ?? 0) + 1,
+      // 撤回的也占着编号，不能重复用。
+      number: (last?.number ?? 0) + 1,
       name: reference.name,
       description: reference.description,
       character_name: reference.characterName,

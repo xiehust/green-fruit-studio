@@ -81,7 +81,7 @@ test('内容变了的写明多少钱，确认一次才交；没有变的充值�
 
   await setStep(action, 'finished');
   await loseNextResponse(page, CONFIRM, 'POST');
-  await go.click();
+  await clickPaid(go);
   await expect(held(page).getByRole('alert')).toContainText('不确定有没有接着交');
   await expect(asking(page)).toHaveCount(0);
   await waiting(page).getByRole('button', { name: '取消这 2 个' }).click();

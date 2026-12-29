@@ -56,8 +56,43 @@ test('名单就是这些，多一条都要在这里写明', () => {
       'POST /api/works/:id/locations',
       'GET /api/locations/:id',
       'PATCH /api/locations/:id',
+      'GET /api/looks/:id/image-generation',
+      'GET /api/locations/:id/image-generation',
+      'POST /api/looks/:id/generated-images',
+      'POST /api/locations/:id/generated-images',
+      'POST /api/looks/:id/chosen-images',
+      'POST /api/locations/:id/chosen-images',
+      'POST /api/looks/:id/approvals',
+      'POST /api/locations/:id/approvals',
+      'GET /api/looks/:id/contact-sheet',
+      'GET /api/locations/:id/contact-sheet',
+      'POST /api/works/:id/episodes',
       'GET /api/episodes/:id',
+      'PATCH /api/episodes/:id',
+      'GET /api/episodes/:id/progress',
+      'POST /api/episodes/:id/scenes',
+      'PATCH /api/scenes/:id',
+      'POST /api/scenes/:id/move',
+      'POST /api/scenes/:id/shots',
       'GET /api/shots/:id',
+      'PATCH /api/shots/:id',
+      'POST /api/shots/:id/move',
+      'GET /api/shots/:id/jobs',
+      'GET /api/shots/:id/contact-sheet',
+      'PATCH /api/segments/:id',
+      'GET /api/segments/:id/preview',
+      'POST /api/segments/regroup/preview',
+      'POST /api/segments/regroup',
+      'POST /api/batches/quote',
+      'POST /api/batches',
+      'GET /api/batches/:id',
+      'POST /api/batches/:id/cancel',
+      'GET /api/works/:id/jobs',
+      'GET /api/jobs/:id',
+      'POST /api/jobs/:id/cancel',
+      'POST /api/segments/:id/selection',
+      'POST /api/lines/:id/selection',
+      'POST /api/jobs/:id/accept-changes',
     ].sort(),
   );
 });
@@ -91,7 +126,12 @@ test('密钥、供应商、预算、成员、花钱和状态不明的处理都�
     ['POST', '/api/shots/:id/speech'],
     ['POST', '/api/episodes/:id/batches'],
     ['POST', '/api/jobs/:id/resolve'],
-    ['POST', '/api/jobs/:id/cancel'],
+    ['POST', '/api/jobs/:id/retry'],
+    ['POST', '/api/jobs/:id/resume'],
+    ['POST', '/api/jobs/:id/stop-waiting'],
+    ['DELETE', '/api/shots/:id'],
+    ['DELETE', '/api/episodes/:id'],
+    ['DELETE', '/api/characters/:id'],
     ['POST', '/api/works/:id/held-jobs/confirm'],
     // 主人在网页上用的，也不能自己放开自己、自己改回去。
     ['GET', '/api/agent'],
@@ -142,7 +182,11 @@ test('只有连上来的 agent 能直接交拆好的结果，网页不能', asyn
 test('工具如实写明会不会改东西；要拍板的都要主人的原话', async () => {
   const agent = await connectAgent(studio);
   const needsQuote = TOOLS.filter((tool) => tool.kind === 'write' && tool.needsQuote);
-  expect(needsQuote.map(({ name }) => name)).toEqual(['confirm_breakdown']);
+  expect(needsQuote.map(({ name }) => name)).toEqual([
+    'confirm_breakdown',
+    'approve_reference',
+    'choose_candidate',
+  ]);
   for (const owner_words of [undefined, '', '   ']) {
     const said = await agent.tryUse('confirm_breakdown', {
       breakdownId: crypto.randomUUID(),
@@ -154,5 +198,5 @@ test('工具如实写明会不会改东西；要拍板的都要主人的原话',
   }
   await agent.leave();
   // 每次对话都要带着全部说明，所以不能一直变长。
-  expect(JSON.stringify(describeTools()).length).toBeLessThan(16_000);
+  expect(JSON.stringify(describeTools()).length).toBeLessThan(27_000);
 });
