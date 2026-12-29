@@ -60,6 +60,8 @@ interface ShotContext {
   /** 重新读取任务和报价，返回有没有真的读到。 */
   read: () => Promise<boolean>;
   refresh: () => Promise<void>;
+  /** 整个重新读取，没保存的内容会丢。合成一段或拆开之后用：站位、候选和报价都换成另一段的了。 */
+  reload: () => void;
   tab: ShotTab;
   /** 换一个标签。画面和台词还没保存时先问。 */
   openTab: (tab: ShotTab) => void;
@@ -85,12 +87,14 @@ export function ShotProvider(props: Props) {
   const { state, reload } = useLoad<Shot>(`/api/shots/${encodeURIComponent(props.shotId)}`);
   return (
     <LoadedView state={state} reload={reload}>
-      {(shot) => <WithRest key={shot.id} {...props} loaded={shot} />}
+      {(shot) => (
+        <WithRest key={`${shot.id} ${shot.segment.id}`} {...props} loaded={shot} reload={reload} />
+      )}
     </LoadedView>
   );
 }
 
-function WithRest({ loaded, ...props }: Props & { loaded: Shot }) {
+function WithRest({ loaded, ...props }: Props & { loaded: Shot; reload: () => void }) {
   const urls = {
     jobs: `/api/shots/${loaded.id}/jobs`,
     preview: `/api/segments/${loaded.segment.id}/preview`,
@@ -133,10 +137,12 @@ function WithRest({ loaded, ...props }: Props & { loaded: Shot }) {
 function Ready({
   loaded,
   urls,
+  reload,
   tab,
   onTab,
   children,
 }: Omit<Props, 'shotId'> & {
+  reload: () => void;
   loaded: Pick<ShotContext, 'shot' | 'characters' | 'jobs' | 'preview' | 'models'>;
   urls: { jobs: string; preview: string };
 }) {
@@ -190,6 +196,7 @@ function Ready({
     stale,
     read,
     refresh,
+    reload,
     tab,
     openTab,
   };

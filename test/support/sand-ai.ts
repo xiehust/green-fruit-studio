@@ -46,6 +46,8 @@ export interface FakeBatch {
 /** 批次走到哪一步。partial：还在处理，但我们这一行的结果已经能读了。 */
 export type BatchStep =
   'pending' | 'running' | 'paused' | 'partial' | 'finished' | 'failed' | 'expired';
+/** broken：查询时说密钥不对。poor：实时的建任务时说余额不足。 */
+export type FakeStep = BatchStep | 'broken' | 'poor';
 type Endpoint =
   'upload' | 'create' | 'query' | 'balance' | 'download' | 'batch' | 'batchQuery' | 'batchResult';
 type Reply = (status: number, body: unknown) => void;
@@ -206,11 +208,11 @@ export async function startSandAi({
   }
 
   /** 提示词里有这几个字的批次，按另外的步骤走。端到端测试同时跑很多条，用它互不影响。 */
-  const scripts = new Map<string, BatchStep | 'broken'>();
+  const scripts = new Map<string, FakeStep>();
   const promptOf = (body: CreateBody) => body.parts.find((part) => part.text)?.text ?? '';
   const stepOf = ({ queries, body }: FakeBatch) => {
     const found = [...scripts].find(([words]) => promptOf(body).includes(words));
-    if (found && found[1] !== 'broken') return found[1];
+    if (found && found[1] !== 'broken' && found[1] !== 'poor') return found[1];
     return state.batchProgress[Math.min(queries, state.batchProgress.length) - 1] ?? 'pending';
   };
 
@@ -383,7 +385,14 @@ export async function startSandAi({
           : null;
     const proceed = () => {
       if (uploaded) return uploaded;
-      if (endpoint === 'create') return create(JSON.parse(text));
+      if (endpoint === 'create') {
+        const body = JSON.parse(text) as CreateBody;
+        const isPoor = [...scripts].some(
+          ([words, step]) => step === 'poor' && promptOf(body).includes(words),
+        );
+        if (isPoor) return { status: 400, body: sandAiError('insufficient_credits') };
+        return create(body);
+      }
       if (endpoint === 'query') return query(id ?? '');
       if (endpoint === 'batchQuery') return queryBatch(id ?? '');
       if (endpoint === 'batchResult') return batchResult(id ?? '');

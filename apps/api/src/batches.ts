@@ -195,7 +195,7 @@ async function findOwner(db: Kysely<Database>, scope: BatchScope): Promise<strin
 // ---- 逐段看要做什么 ----
 
 /** 还没有写明是哪个镜头。 */
-type Reason = Omit<BatchReason, 'shotId'>;
+type Reason = Omit<BatchReason, 'shotId'> & { shotId?: string };
 interface Unfinished {
   id: string;
   needsPerson: boolean;
@@ -237,7 +237,7 @@ class Planner {
     const video = this.#planVideo(content, speech.todo);
     const reasons = [
       ...speech.reasons,
-      ...video.reasons.map((reason) => ({ ...reason, shotId: segment.shots[0]?.id ?? '' })),
+      ...video.reasons.map((reason) => ({ shotId: segment.shots[0]?.id ?? '', ...reason })),
     ];
     const { todo } = speech;
     const seen = this.#known.pending.get(content.id)?.seen ?? [];
@@ -382,18 +382,22 @@ class Planner {
       },
     );
     const { preview, unfilled, unspoken } = quote;
-    const place = (text: string): BatchPlace => {
+    const toReason = (text: string): Reason => {
       const link = content.links.find((one) => one.text === text);
-      return link ? { kind: link.kind, id: link.id } : { kind: 'shot', id: null };
+      if (!link) return { text, place: { kind: 'shot', id: null } };
+      // 台词在哪个镜头，就去哪个镜头，不一定是这一段的第一个。
+      return link.kind === 'speech'
+        ? { text, place: { kind: 'speech', id: null }, shotId: link.id }
+        : { text, place: { kind: link.kind, id: link.id } };
     };
-    const reasons = unfilled.map((text): Reason => ({ text, place: place(text) }));
+    const reasons = unfilled.map(toReason);
     if ('problem' in access) {
       reasons.push({ text: access.problem, place: { kind: 'models', id: null } });
     }
     if (unspoken.length > 0) {
       // 这一次在配的，不用再说一遍没有配音；不能配的，前面已经写了原因。
       if (!this.#options.speech) {
-        reasons.push(...unspoken.map((text) => ({ text, place: place(text) })));
+        reasons.push(...unspoken.map(toReason));
       }
       return { ...nothing, reasons, isLater: speaking.length > 0 };
     }
@@ -629,6 +633,8 @@ async function readBatches(
     .selectFrom('jobs')
     .select((eb) => [
       'request_id as requestId',
+      // 一次提交只属于一部作品。
+      sql<string>`min(work_id::text)`.as('workId'),
       eb.fn.min('created_at').as('createdAt'),
       sql<number>`count(*)::int`.as('jobs'),
       count(sql`kind = 'speech'`).as('speech'),

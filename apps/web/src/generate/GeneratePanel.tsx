@@ -28,6 +28,8 @@ import { useRealModelConfirm } from './useRealModelConfirm.ts';
 
 export interface GeneratePanelProps {
   segmentId: string;
+  /** 现在在哪个镜头的页面。一段有几个镜头时，用来分清问题在不在这一页。 */
+  shotId?: string;
   workId: string;
   /** 全部视频模型，来自 /api/video-models。和页面的其他内容一起读好再显示，免得读到时把下面的内容推走。 */
   models: VideoModelOption[];
@@ -50,6 +52,7 @@ export interface GeneratePanelProps {
 /** 生成一段视频：选模型和方式，看报价和检查，提交。只依赖传进来的内容，别的页面也能用。 */
 export function GeneratePanel({
   segmentId,
+  shotId,
   workId,
   preview,
   budget,
@@ -120,7 +123,7 @@ export function GeneratePanel({
           onChange={setChosen}
         />
       )}
-      <PreviewDetails preview={preview} />
+      <PreviewDetails preview={preview} shotId={shotId} />
       {isReal && preview.simulatedSpeech && (
         <Notice tone="warning">
           <p>
