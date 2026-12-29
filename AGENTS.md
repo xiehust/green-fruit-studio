@@ -27,6 +27,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 
 - Node.js 直接运行 TypeScript：导入要写 `.ts` 后缀，不能用 `enum` 等需要转换的语法。
 - 所有接口默认要求登录。公开路由只在 `apps/api/src/access.ts` 的 `PUBLIC_ROUTES` 里列出；只有管理员能用的路由加 `config: { adminOnly: true }`。媒体文件的路由也一样，不能放进公开列表。
+- 请求里少了字段或者多了不认识的字段，`errors.ts` 会当作更新之前打开的旧页面，请人刷新。所以主人可能没有选的字段，页面要照样发出去，或者用有自己说明的检查。
 - 修改数据用 PATCH 或 POST，不用 GET：跨站请求防护只检查写操作。
 - 会被人修改的数据带 `version` 和 `saveId`（产生当前版本的那次保存的编号）。照着作品写：
   - 表里加 `save_id uuid not null`，返回的数据里有 `saveId`，修改的输入用 `versionSchema` 和 `saveIdSchema`。新建时 `save_id` 用 `requestId`。

@@ -698,6 +698,11 @@ body:has(.modal) .layer {
   width: 340px;
 }
 
+/* 页面底部有操作栏时放在它上面，不盖住右下角的按钮。 */
+:root:has(.action-bar) .toasts {
+  bottom: 96px;
+}
+
 .toast {
   position: absolute;
   right: 0;
