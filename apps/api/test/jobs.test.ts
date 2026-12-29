@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { Job, Shot } from '@green-fruit/shared';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { overlap, slowly } from '../../../test/support/overlap.ts';
@@ -333,3 +334,151 @@ test('正好在改的时候提交：等改完再看，内容变了就不提交',
   );
   expect([submitted.statusCode, after.statusCode]).toEqual([201, 200]);
 });
+
+test('正好在换音色、重新定稿、换选用的配音时提交：等写完再看，不按旧的花钱', async () => {
+  const story = await me.newReadyShot({ budgetCents: 10_000, texts: ['好。'] });
+  const { shot, character } = story;
+  const lineId = shot.lines[0]?.id;
+  const voice = async (voiceId: string) => {
+    const { characters } = await me.overview(story.work.id);
+    const version = characters.find(({ id }) => id === character.id)?.version ?? 0;
+    return me.send('PATCH', `/api/characters/${character.id}`, {
+      body: change(version, { voiceId }),
+    });
+  };
+  const jobs = async () => (await me.shotJobs(shot.id)).jobs.length;
+  // 换音色和配音：提交的人看到的是旧音色的报价。
+  const { lines } = await me.shotJobs(shot.id);
+  const speak = () =>
+    me.send('POST', `/api/shots/${shot.id}/speech`, {
+      body: {
+        requestId: crypto.randomUUID(),
+        lines: lines.map((line) => ({ lineId: line.lineId, fingerprint: line.fingerprint })),
+        scenario: 'success',
+      },
+    });
+  const [voiced, late] = await slowly(studio.pool, 'update of voice_id on characters', () =>
+    overlap(() => voice('simulated:young-man-cool'), speak),
+  );
+  expect([voiced.statusCode, late.json().error]).toEqual([200, 'quote_changed']);
+  expect(await jobs()).toBe(0);
+
+  // 做好两次配音，下面换选用的那一次。
+  for (const _ of [1, 2]) {
+    await me.speak(shot.id);
+    await completeJobs(studio);
+  }
+  const [newer, older] = (await me.shotJobs(shot.id)).lines[0]?.takes ?? [];
+  const select = (jobId: string | undefined, replaces: string | null) =>
+    me.send('POST', `/api/lines/${lineId}/selection`, { body: { jobId, replaces } });
+  expect((await select(newer?.jobId, null)).statusCode).toBe(204);
+  const before = await jobs();
+
+  /** 看过报价之后，一边慢慢地写 when，一边提交视频。 */
+  const race = async (
+    when: string,
+    write: () => Promise<{ statusCode: number }>,
+  ): Promise<unknown[]> => {
+    const { quote } = await me.preview(shot);
+    expect(quote).not.toBeNull();
+    const [written, submitted] = await slowly(studio.pool, when, () =>
+      overlap(write, () =>
+        me.send('POST', `/api/segments/${shot.segment.id}/videos`, {
+          body: {
+            requestId: crypto.randomUUID(),
+            fingerprint: quote?.fingerprint,
+            scenario: 'success',
+          },
+        }),
+      ),
+    );
+    return [written.statusCode, submitted.statusCode, submitted.json().error];
+  };
+  expect(
+    await race('insert on selections', () => select(older?.jobId, newer?.jobId ?? null)),
+  ).toEqual([204, 409, 'quote_changed']);
+  for (const reference of [story.look, story.location]) {
+    const url = `/api/${reference.kind === 'look' ? 'looks' : 'locations'}/${reference.id}`;
+    const response = await me.send('PATCH', url, {
+      body: change(reference.version, { description: '换了一种样子' }),
+    });
+    expect(response.statusCode).toBe(200);
+    expect(
+      await race('insert on approved_references', () => me.tryApprove(response.json())),
+    ).toEqual([200, 409, 'quote_changed']);
+  }
+  expect(await jobs()).toBe(before);
+
+  // 反过来，先在提交的，换音色和定稿等它提交完，都成。
+  const { version, id } = story.look;
+  const changed = await me.send('PATCH', `/api/looks/${id}`, {
+    body: change(version + 1, { description: '又换了一种样子' }),
+  });
+  const [submitted, [approved, again]] = await slowly(studio.pool, 'insert on jobs', () =>
+    overlap(
+      () => me.trySubmitVideo(shot),
+      () => Promise.all([me.tryApprove(changed.json()), voice('simulated:young-woman-calm')]),
+    ),
+  );
+  expect([submitted.statusCode, approved.statusCode, again.statusCode]).toEqual([201, 200, 200]);
+});
+
+test('提交、定稿、改角色、存镜头、一批一起来：不会互相等死', async () => {
+  const { shot, work, character, look, location, scene } = await me.newReadyShot({
+    texts: ['好。'],
+  });
+  const other = await me.approve(await me.readyLook((await me.newCharacter(work.id, '陆沉')).id));
+  const second = await me.saveShot(await me.newShot(scene.id), {
+    action: '低头',
+    cast: [{ characterId: other.character?.id, lookId: other.id }],
+  });
+  await studio.pool.query(`create function test_linger() returns trigger language plpgsql as
+    $$ begin perform pg_sleep(0.02); return new; end $$`);
+  const slow = ['shots', 'characters', 'looks', 'locations', 'jobs', 'approved_references'];
+  for (const table of slow) {
+    await studio.pool.query(`create trigger test_linger before insert or update on ${table}
+      for each row execute function test_linger()`);
+  }
+  const url = { character: 'characters', look: 'looks', location: 'locations' };
+  const edit = async (kind: keyof typeof url, id: string, changes: object) => {
+    const { version } = (await me.send('GET', `/api/${url[kind]}/${id}`)).json();
+    return me.send('PATCH', `/api/${url[kind]}/${id}`, { body: change(version, changes) });
+  };
+  const approve = async (kind: 'look' | 'location', id: string, round: number) => {
+    const response = await edit(kind, id, { description: `第 ${round} 种` });
+    return response.statusCode === 200 ? me.tryApprove(response.json()) : response;
+  };
+  const statuses: number[] = [];
+  let submitted = 0;
+  for (let round = 0; round < 8; round += 1) {
+    const videos = [shot, second].map((one) => () => me.trySubmitVideo(one));
+    const batch = async () => {
+      const options = { scope: { kind: 'scene', id: scene.id }, remakeExpired: true };
+      const quote = (await me.send('POST', '/api/batches/quote', { body: options })).json();
+      const body = { ...options, requestId: crypto.randomUUID(), fingerprint: quote.fingerprint };
+      return quote.fingerprint ? me.send('POST', '/api/batches', { body }) : null;
+    };
+    const acts = [
+      ...videos,
+      batch,
+      () => me.trySpeak(shot.id),
+      () => approve('look', look.id, round),
+      () => approve('look', other.id, round),
+      () => approve('location', location.id, round),
+      () => edit('character', character.id, { appearance: `第 ${round} 种` }),
+      () => edit('character', other.character?.id ?? '', { aliases: [`别名${round}`] }),
+      async () => me.trySaveShot(await me.readShot(second.id), { action: `动作 ${round}` }),
+    ];
+    const responses = await Promise.all(
+      acts.map(async (act, index) => {
+        await sleep(((index * 37 + round * 53) % 10) * 8);
+        return act();
+      }),
+    );
+    for (const response of responses) if (response) statuses.push(response.statusCode);
+    submitted += responses.slice(0, 4).filter((one) => one?.statusCode === 201).length;
+    await completeJobs(studio);
+  }
+  expect(statuses.filter((status) => status >= 500)).toEqual([]);
+  expect(submitted).toBeGreaterThan(0);
+}, 60_000);

@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { transitions } from '@green-fruit/jobs';
 import { readImageAsset } from '@green-fruit/models';
 import type { ImageGeneration, ModelSettings, Reference } from '@green-fruit/shared';
@@ -7,7 +8,7 @@ import { overlap, slowly } from '../../../test/support/overlap.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { chooseTextModel } from '../../../test/support/text-settings.ts';
 import { cleanMedia } from '../src/clean-media.ts';
-import { settingsClient } from './support.ts';
+import { change, completeJobs, settingsClient } from './support.ts';
 
 let studio: Studio;
 let me: ReturnType<typeof settingsClient>;
@@ -149,6 +150,108 @@ test('正好在改描述的时候出图：等改完再看，内容变了就不�
     expect(late.json().error).toBe('quote_changed');
   }
   expect((await images.read()).jobs).toEqual([]);
+});
+
+test('出图和配音、视频、定稿、改描述、放进图位一起来：不会互相等死', async () => {
+  const { shot, look, character, location } = await me.newReadyShot({
+    budgetCents: 1_000_000,
+    texts: ['好。'],
+  });
+  await studio.pool.query(`create function test_linger() returns trigger language plpgsql as
+    $$ begin perform pg_sleep(0.03); return new; end $$`);
+  const slow = ['characters', 'looks', 'locations', 'jobs', 'approved_references'];
+  for (const table of [...slow, 'reference_images']) {
+    await studio.pool.query(`create trigger test_linger before insert or update on ${table}
+      for each row execute function test_linger()`);
+  }
+  const edit = async (url: string, changes: object) => {
+    const { version } = (await me.send('GET', url)).json();
+    return me.send('PATCH', url, { body: change(version, changes) });
+  };
+  const approve = async (url: string, round: number) => {
+    const response = await edit(url, { description: `第 ${round} 种样子` });
+    return response.statusCode === 200 ? me.tryApprove(response.json()) : response;
+  };
+  const [images, places] = [imageClient(me, look), imageClient(me, location)];
+  await images.generate();
+  await finish();
+  const place = async () => {
+    const { images: now }: Reference = (await me.send('GET', images.url)).json();
+    const slots = SLOTS.map(({ purpose }) => {
+      const replaces = now.find((image) => image.purpose === purpose)?.id;
+      return { purpose, ...(replaces && { replaces }) };
+    });
+    const { candidates } = await images.read();
+    return images.tryPlace(candidates.at(-1)?.jobId, slots);
+  };
+  const statuses: number[] = [];
+  let made = 0;
+  for (let round = 0; round < 8; round += 1) {
+    const acts = [
+      () => images.tryGenerate(),
+      () => places.tryGenerate(),
+      () => me.trySpeak(shot.id),
+      () => me.trySubmitVideo(shot),
+      () => approve(images.url, round),
+      () => approve(places.url, round),
+      () => edit(`/api/characters/${character.id}`, { appearance: `第 ${round} 种长相` }),
+      place,
+    ];
+    const responses = await Promise.all(
+      acts.map(async (act, index) => {
+        await sleep(((index * 37 + round * 53) % 10) * 12);
+        return act();
+      }),
+    );
+    statuses.push(...responses.map((response) => response.statusCode));
+    made += responses.slice(0, 2).filter((one) => one.statusCode === 201).length;
+    await finish();
+    await completeJobs(studio);
+  }
+  expect(statuses.filter((status) => status >= 500)).toEqual([]);
+  expect(made).toBeGreaterThan(0);
+}, 60_000);
+
+test('正在出图时定稿、改描述、提交视频：等出图提交完，都成；正在定稿时出图：等定稿写完', async () => {
+  const { shot, look } = await me.newReadyShot({ budgetCents: 1_000_000 });
+  const images = imageClient(me, look);
+  const edited = await me.send('PATCH', images.url, {
+    body: change(look.version, { description: '换了一种样子' }),
+  });
+  const [made, others] = await slowly(studio.pool, 'insert on jobs', () =>
+    overlap(
+      () => images.tryGenerate(),
+      () =>
+        Promise.all([
+          me.tryApprove(edited.json()),
+          me.send('PATCH', `/api/characters/${look.character?.id}`, {
+            body: change(look.character?.version ?? 0, { appearance: '高个子' }),
+          }),
+        ]),
+    ),
+  );
+  expect(made.statusCode).toBe(201);
+  for (const { statusCode } of others) expect([200, 409]).toContain(statusCode);
+
+  // 视频要用定稿：出图只锁一会儿，视频等它提交完照样成。
+  const [again, video] = await slowly(studio.pool, 'insert on jobs', () =>
+    overlap(
+      () => images.tryGenerate(),
+      () => me.trySubmitVideo(shot),
+    ),
+  );
+  expect([again.statusCode, video.statusCode]).toEqual([201, 201]);
+  const latest: Reference = (await me.send('GET', images.url)).json();
+  const now = await me.send('PATCH', images.url, {
+    body: change(latest.version, { description: '又换了一种样子' }),
+  });
+  const [approved, after] = await slowly(studio.pool, 'insert on approved_references', () =>
+    overlap(
+      () => me.tryApprove(now.json()),
+      () => images.tryGenerate(),
+    ),
+  );
+  expect([approved.statusCode, after.statusCode]).toEqual([200, 201]);
 });
 
 test('提示词里有中文、称呼，或者描述要求像真人，都不提交', async () => {
