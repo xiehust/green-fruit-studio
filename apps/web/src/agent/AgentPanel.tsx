@@ -19,7 +19,8 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { ago, useNow } from '../ago.ts';
 import { ApiFailure, api } from '../api.ts';
-import { agentPath } from '../links.ts';
+import { describeTotal } from '../approvals/words.ts';
+import { agentPath, approvalPath } from '../links.ts';
 import { Problem } from '../Problems.tsx';
 import { NotLoaded } from '../shell/NotLoaded.tsx';
 import { Badge } from '../ui/Badge.tsx';
@@ -51,6 +52,7 @@ export function AgentPanel() {
           <NotLoaded what="它最近做了什么" onRetry={retry} />
         </div>
       )}
+      <Waiting approvals={data.approvals.here} />
       {data.activities.length === 0 ? (
         <p className="muted agent-empty">
           它在这里还没有做过什么。做了的都会列出来，不花钱的能改回去。
@@ -63,6 +65,26 @@ export function AgentPanel() {
         </ol>
       )}
     </aside>
+  );
+}
+
+/** 等主人批准的几份，放在最上面。 */
+function Waiting({ approvals }: { approvals: AgentOverview['approvals']['here'] }) {
+  if (approvals.length === 0) return null;
+  return (
+    <section className="agent-waiting" aria-label="等你批准">
+      <h3>等你批准（{approvals.length}）</h3>
+      <ul>
+        {approvals.map((approval) => (
+          <li key={approval.id}>
+            <Link to={approvalPath(approval.id)}>
+              <span>{approval.what}</span>
+              <b>{describeTotal(approval)}</b>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -123,6 +145,7 @@ const ICONS: Record<string, LucideIcon> = {
   use_image: ImageIcon,
   approve_reference: Lock,
   generate: Video,
+  change_jobs: Video,
   choose_candidate: CircleCheck,
 };
 

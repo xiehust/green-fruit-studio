@@ -94,6 +94,7 @@ type NamedRow = Row & {
 };
 
 const RECENT_SHOWN = 20;
+const IS_OPEN = sql<boolean>`approval.status = 'pending' and approval.expires_at > now()`;
 /** 等别处的写入最多等这么久，等不到就当作没有批准，主人再点一次就行。 */
 const LOCK_TIMEOUT = sql`set local lock_timeout = '10s'`;
 
@@ -493,7 +494,7 @@ export function createApprovals({
       if (!(error instanceof OutdatedError)) throw error;
       await voidOutdated(id, error.message);
       const latest = await read(id);
-      const message = `没有提交，也没有花钱：${latest.reason}。这一份作废了，要做的话请让 agent 重新提`;
+      const message = `${latest.reason}。什么都没有提交，也没有花钱。这一份作废了，要做的话请让 agent 重新提`;
       throw new ApiError(409, 'quote_changed', message, { latest });
     }
     return read(id);
@@ -627,15 +628,20 @@ export function createApprovals({
     return details;
   }
 
+  /** 还能批准的，先提的在前。 */
+  async function readPending(): Promise<ApprovalSummary[]> {
+    const rows = await query().where(IS_OPEN).orderBy('approval.created_at').execute();
+    return rows.map(toSummary);
+  }
+
   async function list(workId: string | undefined): Promise<ApprovalList> {
     const own = () =>
       query().$if(workId !== undefined, (inner) =>
         inner.where('approval.work_id', '=', workId as string),
       );
-    const isOpen = sql<boolean>`approval.status = 'pending' and approval.expires_at > now()`;
-    const pending = await own().where(isOpen).orderBy('approval.created_at').execute();
+    const pending = await own().where(IS_OPEN).orderBy('approval.created_at').execute();
     const recent = await own()
-      .where(sql<boolean>`not (${isOpen})`)
+      .where(sql<boolean>`not (${IS_OPEN})`)
       .orderBy(sql`coalesce(approval.decided_at, approval.expires_at)`, 'desc')
       .limit(RECENT_SHOWN)
       .execute();
@@ -697,7 +703,7 @@ export function createApprovals({
     }
   }
 
-  return { propose, approve, decline, withdraw, read, readDetails, list };
+  return { propose, approve, decline, withdraw, read, readDetails, readPending, list };
 }
 
 /** 内容、价格或者状态和提出来时不一样，再点也没有用。预算不够的，主人改了上限就能再点；服务出错的，可以再试。 */

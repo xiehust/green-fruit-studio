@@ -3,6 +3,7 @@ import {
   AGENT_UNDO_DAYS,
   type AgentActivity,
   type AgentOverview,
+  type ApprovalSummary,
   agentName,
   type CurrentUser,
   type UndoState,
@@ -59,6 +60,7 @@ export function createAgentService({
   app,
   transaction,
   readViewing,
+  readApprovals,
   canConnect,
 }: {
   /** 只在进程里用的那一份接口，见 gate.ts。 */
@@ -66,6 +68,8 @@ export function createAgentService({
   transaction: OneTransaction;
   /** 这个人在网页上看哪里。 */
   readViewing: (userId: string) => Viewing | null;
+  /** 等主人批准的，全部作品的。 */
+  readApprovals: () => Promise<ApprovalSummary[]>;
   canConnect: boolean;
 }) {
   const { db } = transaction;
@@ -234,6 +238,7 @@ export function createAgentService({
   async function readOverview(workId: string | undefined): Promise<AgentOverview> {
     const seen = await db.selectFrom('agent_sessions').select('id').limit(1).executeTakeFirst();
     const control = await readControl(db);
+    const waiting = await readApprovals();
     const rows = await db
       .selectFrom('agent_activities as activity')
       .innerJoin('agent_sessions as session', 'session.id', 'activity.session_id')
@@ -258,6 +263,10 @@ export function createAgentService({
       stopped: control.stopped_at
         ? { at: control.stopped_at.toISOString(), by: control.username ?? '' }
         : null,
+      approvals: {
+        total: waiting.length,
+        here: waiting.filter(({ work }) => workId === undefined || work.id === workId),
+      },
       activities: rows.map(toActivity),
     };
   }

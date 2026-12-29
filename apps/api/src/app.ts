@@ -105,6 +105,7 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
     app: agentApp,
     transaction,
     readViewing: viewing.readViewing,
+    readApprovals: approvals.readPending,
     canConnect: config.hasAgentDoor,
   });
   app.addHook('onClose', () => agentApp.close());

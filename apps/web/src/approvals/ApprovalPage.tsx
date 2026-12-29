@@ -1,0 +1,294 @@
+import type { Approval, ApprovalDetails, ApprovalList } from '@green-fruit/shared';
+import { Check, Wallet } from 'lucide-react';
+import { useState } from 'react';
+import { Link, useParams } from 'react-router';
+import { ago, useNow } from '../ago.ts';
+import { api } from '../api.ts';
+import { BudgetMissing } from '../BudgetSummary.tsx';
+import { LoadedView } from '../LoadedView.tsx';
+import { approvalPath } from '../links.ts';
+import { formatYuan } from '../money.ts';
+import { PriceHold } from '../PriceHold.tsx';
+import { Problem } from '../Problems.tsx';
+import { RefreshProblem } from '../RefreshProblem.tsx';
+import { useBackground } from '../shell/background.ts';
+import { NotLoaded } from '../shell/NotLoaded.tsx';
+import { Page } from '../shell/Page.tsx';
+import { Badge } from '../ui/Badge.tsx';
+import { Button, ButtonLink } from '../ui/Button.tsx';
+import { TextArea } from '../ui/Field.tsx';
+import { Modal } from '../ui/Modal.tsx';
+import { Notice } from '../ui/Notice.tsx';
+import { Panel } from '../ui/Panel.tsx';
+import { useUnsaved } from '../unsaved.tsx';
+import { useAction } from '../useAction.ts';
+import { changesInWork, useKeepFresh } from '../useKeepFresh.ts';
+import { useLatest } from '../useLatest.ts';
+import { useLoad } from '../useLoad.ts';
+import { ApprovalLinks } from './ApprovalsPage.tsx';
+import { Items } from './Items.tsx';
+import { approveLabel, describeBilling, lookOf, titleOf, totalsOf } from './words.ts';
+import './approvals.css';
+
+/** agent 提的一份：做什么、多少钱，主人点一下批准，或者不批准。 */
+export function ApprovalPage() {
+  const { id = '' } = useParams();
+  const url = `/api/approvals/${encodeURIComponent(id)}`;
+  const { state, reload } = useLoad<Approval>(url);
+  return (
+    <LoadedView state={state} reload={reload}>
+      {(loaded) => <Proposal key={loaded.id} loaded={loaded} url={url} />}
+    </LoadedView>
+  );
+}
+
+function Proposal({ loaded, url }: { loaded: Approval; url: string }) {
+  const { latest, read, refresh, problem } = useLatest(loaded, url);
+  const { work, status, isExpired, agent, quote, createdAt } = latest;
+  // 镜头、定稿、价格和预算变了，都可能不能再批准。
+  useKeepFresh(
+    read,
+    changesInWork(work.id, 'agent', 'works', 'settings', 'shots', 'jobs', 'choices', 'models'),
+    { loaded },
+  );
+  const { state: details } = useLoad<(ApprovalDetails | null)[]>(`${url}/details`);
+  const now = useNow();
+  const { text, tone } = lookOf(latest);
+  const isOpen = status === 'pending' && !isExpired;
+  return (
+    <Page
+      title={titleOf(latest)}
+      back={<Link to="/approvals">全部等你批准的</Link>}
+      actions={<Badge tone={tone}>{text}</Badge>}
+    >
+      <div className="approval">
+        <div className="approval-main">
+          <p className="approval-from">
+            {agent} {ago(createdAt, now)}提的，在{' '}
+            <Link to={`/works/${work.id}`}>《{work.name}》</Link>
+            里。{quote && <>因为你说：“{quote}”。</>}
+            {isOpen && '批准之前什么都不会提交，它自己也点不了。'}
+          </p>
+          <RefreshProblem problem={problem} refresh={refresh} />
+          <Outcome approval={latest} />
+          <Models approval={latest} />
+          <Items approval={latest} details={details.status === 'ready' ? details.data : null} />
+          {isOpen && <Decision approval={latest} url={url} refresh={refresh} />}
+        </div>
+        <Recent workId={work.id} except={latest.id} />
+      </div>
+    </Page>
+  );
+}
+
+/** 用哪个模型、是不是真的花钱，写在最显眼的地方。 */
+function Models({ approval: { items, kind } }: { approval: Approval }) {
+  if (kind === 'cancel') return null;
+  return (
+    <ul className="approval-models" aria-label="用的模型">
+      {totalsOf(items).map((total) => (
+        <li key={`${total.kind} ${total.model}`} className={total.kind}>
+          <strong>{total.model}</strong>
+          <span>{describeBilling(total)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** 已经有结果的，或者现在不能批准的，写明为什么。 */
+function Outcome({ approval }: { approval: Approval }) {
+  const { status, isExpired, reason, changes, decidedBy, jobs, work, kind } = approval;
+  if (status === 'approved') {
+    const done = jobs.filter((job) => job.status === 'succeeded').length;
+    return (
+      <Notice tone="success" role="status">
+        <p>
+          {decidedBy} 批准了，
+          {kind === 'submit' ? `提交了 ${jobs.length} 个，做好了 ${done} 个。` : '已经照做。'}
+          {reason}
+        </p>
+        <div className="actions">
+          <ButtonLink to={`/works/${work.id}/jobs`} size="small">
+            看生成记录
+          </ButtonLink>
+        </div>
+      </Notice>
+    );
+  }
+  if (status === 'pending' && !isExpired) {
+    if (changes.length === 0) return null;
+    return (
+      <Notice tone="warning" role="status">
+        <p>
+          <strong>提出来之后又变了，现在不能批准：</strong>
+        </p>
+        <ul>
+          {changes.map((change) => (
+            <li key={change}>{change}</li>
+          ))}
+        </ul>
+        <p>要按新的内容做，请让 agent 重新提一份。</p>
+      </Notice>
+    );
+  }
+  return (
+    <Notice tone="info" role="status">
+      <p>
+        什么都没有提交，也没有花钱。
+        {status === 'declined' && (reason ? `你写的原因：${reason}` : '没有写原因。')}
+        {status !== 'declined' && reason}
+      </p>
+    </Notice>
+  );
+}
+
+function Decision({
+  approval,
+  url,
+  refresh,
+}: {
+  approval: Approval;
+  url: string;
+  refresh: () => Promise<void>;
+}) {
+  const { fingerprint, changes, limitCents, leftCents, free, work, id } = approval;
+  const { run, busy, problem } = useAction();
+  const [isDeclining, setDeclining] = useState(false);
+  // 重复点、没收到回答再点，服务器都只提交一次，返回第一次的结果。
+  const approve = () =>
+    void run('批准', async () => {
+      try {
+        await api('POST', `${url}/approve`, { body: { fingerprint } });
+      } finally {
+        await refresh();
+      }
+    });
+  const needsBudget = approval.kind !== 'cancel' && limitCents === null;
+  const isShort = approval.kind !== 'cancel' && leftCents !== null && leftCents < 0;
+  const disabled = busy || changes.length > 0 || needsBudget || isShort;
+  const label = approveLabel(approval);
+  return (
+    <>
+      {needsBudget ? (
+        <BudgetMissing workId={work.id} onSaved={refresh} />
+      ) : isShort ? (
+        <Notice tone="warning">
+          <p>
+            超过了这部作品的预算上限 {formatYuan(limitCents ?? 0)}，还差 {formatYuan(-leftCents)}。
+            <Link to={`/works/${work.id}`}>去作品设置里改上限</Link>，改好这里就能点。
+          </p>
+        </Notice>
+      ) : (
+        leftCents !== null && (
+          <p className="approval-left">
+            批准之后，这部作品还能花 <strong>{formatYuan(leftCents)}</strong>（上限{' '}
+            {formatYuan(limitCents ?? 0)}）
+          </p>
+        )
+      )}
+      <Problem text={problem} />
+      <PriceHold
+        offer={{
+          text: label,
+          items: [id, fingerprint],
+          isReal: !free,
+          // 这里没有可以选的，变了都要停。
+          isPicked: false,
+          choice: '',
+          facts: {},
+        }}
+      >
+        <div className="approval-actions">
+          <Button
+            variant={free ? 'primary' : 'paid'}
+            size="large"
+            icon={free ? Check : Wallet}
+            disabled={disabled}
+            onClick={approve}
+          >
+            {label}
+          </Button>
+          <Button size="large" disabled={busy} onClick={() => setDeclining(true)}>
+            不批准…
+          </Button>
+        </div>
+      </PriceHold>
+      <Modal open={isDeclining} onClose={() => setDeclining(false)} title="不批准这一份">
+        <Declining url={url} refresh={refresh} onClose={() => setDeclining(false)} />
+      </Modal>
+    </>
+  );
+}
+
+function Declining({
+  url,
+  refresh,
+  onClose,
+}: {
+  url: string;
+  refresh: () => Promise<void>;
+  onClose: () => void;
+}) {
+  const [reason, setReason] = useState('');
+  const { run, busy, problem } = useAction();
+  useUnsaved(reason.trim() !== '' && !busy);
+  const decline = () =>
+    void run('记下不批准', async () => {
+      try {
+        await api('POST', `${url}/decline`, { body: { reason } });
+        onClose();
+      } finally {
+        await refresh();
+      }
+    });
+  return (
+    <>
+      <TextArea
+        label="为什么，或者想怎么改（可以不写）"
+        hint="agent 看得到，会照着改。"
+        value={reason}
+        onChange={setReason}
+        maxLength={300}
+        rows={3}
+        data-first-focus
+      />
+      <Problem text={problem} />
+      <div className="dialog-actions">
+        <Button onClick={onClose}>再想想</Button>
+        <Button variant="primary" disabled={busy} onClick={decline}>
+          不批准
+        </Button>
+      </div>
+    </>
+  );
+}
+
+/** 旁边一栏：这部作品还有哪几份等着，最近批准过什么。 */
+function Recent({ workId, except }: { workId: string; except: string }) {
+  const { data, failed, retry } = useBackground<ApprovalList>(
+    `/api/approvals?workId=${encodeURIComponent(workId)}`,
+    changesInWork(workId, 'agent'),
+  );
+  const others = data?.pending.filter(({ id }) => id !== except) ?? [];
+  const recent = data?.recent.filter(({ id }) => id !== except).slice(0, 5) ?? [];
+  const [next] = others;
+  return (
+    <aside className="approval-side" aria-label="这部作品别的">
+      {failed && <NotLoaded what="别的几份" onRetry={retry} />}
+      {next && (
+        <Panel title={`还有 ${others.length} 份等你批准`}>
+          <ApprovalLinks approvals={others} />
+          <ButtonLink to={approvalPath(next.id)} size="small">
+            看下一份
+          </ButtonLink>
+        </Panel>
+      )}
+      {recent.length > 0 && (
+        <Panel title="最近的">
+          <ApprovalLinks approvals={recent} />
+        </Panel>
+      )}
+    </aside>
+  );
+}

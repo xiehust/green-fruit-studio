@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ApprovalSummary } from './approvals.ts';
 
 /** 主人的原话最多多少字。一两句就够。 */
 export const AGENT_QUOTE_MAX_LENGTH = 300;
@@ -63,6 +64,8 @@ export interface AgentOverview {
   /** 现在连着的，例如 ['Claude Code']。 */
   connected: string[];
   stopped: { at: string; by: string } | null;
+  /** 等主人批准的。total 是全部作品的份数，here 是在看的这部作品的，没有在作品里时是全部。 */
+  approvals: { total: number; here: ApprovalSummary[] };
   /** 新的在前。 */
   activities: AgentActivity[];
 }

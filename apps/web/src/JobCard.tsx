@@ -4,6 +4,7 @@ import {
   isDelivered,
   JOB_KIND_LABELS,
   type Job,
+  type JobOrigin,
   type JobStatus,
   jobStatusLabel,
   MACHINE_WAIT_MINUTES,
@@ -23,7 +24,7 @@ import { Link, useLocation } from 'react-router';
 import { api } from './api.ts';
 import { formatDeadline } from './generate/ModeCards.tsx';
 import { LoadedView } from './LoadedView.tsx';
-import { heldPath } from './links.ts';
+import { approvalPath, heldPath } from './links.ts';
 import { MediaPlayer } from './MediaPlayer.tsx';
 import { describeCost, formatYuan } from './money.ts';
 import { type Offer, PriceHold } from './PriceHold.tsx';
@@ -139,6 +140,21 @@ function explainBatch({ expiresAt, providerStatus }: Job): string {
   return `${doing}${deadline}。关掉页面不影响。`;
 }
 
+/** 不是主人自己点的：是谁提的、因为哪句话、在哪里批准的。 */
+function Origin({ origin: { agent, quote, approvalId }, by }: { origin: JobOrigin; by: string }) {
+  return (
+    <p className="muted">
+      {agent} {approvalId ? '提的，' : '提交的'}
+      {approvalId && (
+        <>
+          {by} <Link to={approvalPath(approvalId)}>批准的</Link>
+        </>
+      )}
+      {quote && `，因为你说“${quote}”`}
+    </p>
+  );
+}
+
 /** 一个生成任务：进展、费用、结果，以及需要人做的事。 */
 export function JobCard({
   job,
@@ -242,6 +258,7 @@ export function JobCard({
         {job.mode && !job.free && `（${VIDEO_MODE_LABELS[job.mode]}）`}，{describeCost(job)}
         {isFinal && '。提交之后不能取消'}
       </p>
+      {job.origin && <Origin origin={job.origin} by={job.createdBy} />}
       {explain(job, workerRunning) && <p>{explain(job, workerRunning)}</p>}
       {hiccup && <p className="warning-text">{job.problem}</p>}
       {isPaused && (

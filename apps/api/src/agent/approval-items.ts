@@ -141,7 +141,7 @@ function videoDetails({ snapshot, request }: VideoInput): ApprovalDetails {
       lines.map(({ characterId, text }) => ({ speaker: nameOf(characterId), text })),
     ),
     prompt: request.prompt,
-    notes: [request.audio ? '带着整段配音一起发给模型' : '没有配音，或者配音不发给模型'],
+    notes: request.audio ? ['带着配音一起发给模型'] : [],
   };
 }
 
