@@ -42,6 +42,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 集、场、镜头的 `id` 和镜头的 `number` 永久不变，先后只存在 `position` 里，用 `ordering.ts` 改，不动 `version`。引用它们时不要用位置。
 - 每个镜头都属于一个生成段（`segments`），新建时各自一段。段内镜头的先后以 `shots.position` 为准。
 - 供应商的限制和写法只放在 `packages/models`，不写进镜头规则、数据库约束和界面。提示词只由它拼出，改了拼法也要让 `checkPrompt` 能查出错误。会写进提示词的文字字段都要加进 `mapTexts`，否则里面的角色名不会替换（[ADR 0009](docs/adr/0009-prompts-are-assembled-from-shot-fields.md)）。
+- 调用外部程序时只传它需要的环境变量，不把整个 `process.env` 交出去，里面有主密钥和数据库密码。
 - 媒体文件只通过 `@green-fruit/media` 读写，视频之类的大文件传流，不整个读进内存。先 `write` 写好文件，再在事务里加 `media_files` 记录；写库出错时不删文件。来自外部的图片（包括 AI 生成的）都先过 `inspectImage`，音频和视频先过 `inspectAudioVideo`。引用媒体文件的新表要加进 `clean-media.ts`。
 - 删除媒体文件只用 `packages/jobs` 的 `removeIfUnreferenced`，不直接调用 `media.remove`。它在删之前马上用一条查询核对全部记录，有任何记录引用就不删；分几次读会漏掉正在移动的引用。查不出来、拿不准的都留下，以后由 `media:clean` 清理。不通过外键、直接记下文件编号的新表，要加进 `findUnreferenced`。换掉一个结果之前，先确认新的更好（`keepRejected`）。
 - 生成任务的状态只用 `packages/jobs` 的 `transitions` 改：先核对现在的状态，再在同一个事务里改状态、费用并留下记录。联系供应商之前必须先 `startSubmitting`；供应商的错误只有 `RejectedError` 表示确定没有执行，其他都当作不知道结果，标为状态不明，不自动重交。先联系供应商、再写回来的步骤，都传入发出请求时的任务（`Sent`），状态和编号变了就丢弃（[ADR 0006](docs/adr/0006-no-automatic-resubmission.md)、[ADR 0010](docs/adr/0010-jobs-are-the-only-ledger.md)）。
@@ -54,10 +55,10 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 用户输入的文字用 `textSchema()`，整数要有上限，否则会在写库时才出错。
 - 迁移只能追加，已合并的不改；同时更新 `packages/db/src/schema.ts`。
 - 服务器自己的密钥（数据库密码、`SESSION_SECRET`、主密钥 `SECRETS_KEY`）只从环境变量读取，新变量写进 `.env.example`（不含真实值）。日志和错误信息里不能出现密钥、密码和它们的哈希。
-- 供应商的密钥由主人在网页里填，加密存在 `providers` 表（[ADR 0013](docs/adr/0013-provider-keys-in-database.md)）。只用 `@green-fruit/models/text` 的 `sealKey` 写、`connectionOf` 读，解密后只留在内存里；接口只返回末 4 位。密钥会发到哪里（接口类型、鉴权方式、地址）写在附加的校验内容里，增加会影响去向的设置时，也要加进去，并要求重新填密钥。
+- 供应商的密钥由主人在网页里填，加密存在 `providers` 表（[ADR 0013](docs/adr/0013-provider-keys-in-database.md)）。只用 `@green-fruit/models/text` 的 `sealKey` 写、`connectionOf` 读，解密后只留在内存里；接口只返回末 4 位。密钥会发到哪里（接口类型、鉴权方式、地址、区域）写在附加的校验内容里，增加会影响去向的设置时，也要加进去，并要求重新填密钥。
 - 访问由人填写的地址，只用 `packages/models/src/text/connection.ts` 的 `withConnection`，不直接用 `fetch`：它在建立连接时检查实际的 IP，不跟随跳转。
-- 使用文字模型：用 `openDefaultTextModel` 打开某个用途的默认模型，再调用 `generateJson`。它不自动重试；错误是 `TextModelError`，`hint` 可以直接显示。供应商的原文不能放进 `hint`、日志或 `cause`，因为有的供应商会把请求头写进去。用过模型的任务要用外键引用 `text_models (id)`，不级联删除，这样用过的就只能停用。
-- 文字模型的 `format_level`（哪一级格式约束能用）和 `last_test` 由系统记录，不影响 `version`；写入前核对版本没有变，改了连接方式或模型名就清空。
+- 使用文字模型：用 `openDefaultTextModel` 打开某个用途的默认模型，再调用 `generateJson`。它不自动重试；错误是 `TextModelError`，`hint` 可以直接显示。模型运行之后才失败的，也可能用 400 之类的状态码返回；拿不准时当成可能已经扣费（`interrupted`），不自动再发。停止原因只有认识的才算写完。供应商的原文不能放进 `hint`、日志或 `cause`，因为有的供应商会把请求头写进去。用过模型的任务要用外键引用 `text_models (id)`，不级联删除，这样用过的就只能停用。
+- 文字模型的 `format_level`（哪一级格式约束能用）和 `last_test` 由系统记录，不影响 `version`；只用 `recordObservation` 写，它会锁住供应商、核对版本没有变。改了连接方式或模型名就清空。
 - 接新的文字接口时实现 `Protocol`（`packages/models/src/text/protocol.ts`），并加进 `test/support/text-provider.ts` 的假供应商，`text-model.test.ts` 里的全部情况会自动对它再跑一遍。不发 `temperature` 之类的参数，新模型会拒绝。
 - 服务和容器端口默认只监听 `127.0.0.1`。
 - 测试写行为，用真实 PostgreSQL，不用内存替代品，也不模拟数据库。

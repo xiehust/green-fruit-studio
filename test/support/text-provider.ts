@@ -4,7 +4,10 @@ import type { AddressInfo } from 'node:net';
 import { crc32 } from 'node:zlib';
 import type { FormatLevel, Protocol } from '@green-fruit/shared';
 
-type Finish = 'complete' | 'truncated' | 'refused';
+/** 前三种由各家的写法表示，其余的原样作为停止原因发出去。 */
+type Finish = 'complete' | 'truncated' | 'refused' | (string & {});
+type Reasons = Record<string, string>;
+const reasonFor = (reasons: Reasons, finish: Finish) => reasons[finish] ?? finish;
 export interface Tokens {
   /** 全部输入，包括从缓存读取的。 */
   input: number;
@@ -60,9 +63,10 @@ const openai: Encoding = {
         {
           index: 0,
           delta: {},
-          finish_reason: { complete: 'stop', truncated: 'length', refused: 'content_filter' }[
-            finish
-          ],
+          finish_reason: reasonFor(
+            { complete: 'stop', truncated: 'length', refused: 'content_filter' },
+            finish,
+          ),
         },
       ],
     }),
@@ -116,7 +120,10 @@ const anthropic: Encoding = {
     typed({
       type: 'message_delta',
       delta: {
-        stop_reason: { complete: 'end_turn', truncated: 'max_tokens', refused: 'refusal' }[finish],
+        stop_reason: reasonFor(
+          { complete: 'end_turn', truncated: 'max_tokens', refused: 'refusal' },
+          finish,
+        ),
       },
       ...(usage ? { usage: { output_tokens: usage.output } } : {}),
     }),
@@ -164,9 +171,10 @@ const bedrock: Encoding = {
   end: (finish, usage) => [
     awsEvent('contentBlockStop', { contentBlockIndex: 0 }),
     awsEvent('messageStop', {
-      stopReason: { complete: 'end_turn', truncated: 'max_tokens', refused: 'content_filtered' }[
-        finish
-      ],
+      stopReason: reasonFor(
+        { complete: 'end_turn', truncated: 'max_tokens', refused: 'content_filtered' },
+        finish,
+      ),
     }),
     ...(usage
       ? [
@@ -201,6 +209,7 @@ export async function startTextProvider(protocol: Protocol) {
   const encoding = ENCODINGS[protocol];
   const requests: ReceivedRequest[] = [];
   const state = {
+    connections: 0,
     respond: (_request: ReceivedRequest): Answer => ({ text: '{}' }),
   };
 
@@ -262,6 +271,9 @@ export async function startTextProvider(protocol: Protocol) {
   const server = createServer((request, response) => {
     handle(request, response).catch(() => response.destroy());
   });
+  server.on('connection', () => {
+    state.connections++;
+  });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const { port } = server.address() as AddressInfo;
@@ -273,6 +285,8 @@ export async function startTextProvider(protocol: Protocol) {
     /** 主人会填的接口地址。 */
     baseUrl: `http://127.0.0.1:${port}${protocol === 'openai' ? '/v1' : ''}`,
     requests,
+    /** 一共收到过几次连接，包括没有发请求就断开的。 */
+    connections: () => state.connections,
     respondWith(respond: Answer | ((request: ReceivedRequest) => Answer)) {
       requests.length = 0;
       state.respond = typeof respond === 'function' ? respond : () => respond;

@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { Database } from '@green-fruit/db';
 import { TextModelError } from '@green-fruit/models';
-import { connectionOf, probeTextModel, type TextRuntime } from '@green-fruit/models/text';
+import {
+  connectionOf,
+  probeTextModel,
+  recordObservation,
+  type TextRuntime,
+} from '@green-fruit/models/text';
 import {
   type ConnectionTest,
   type ModelSettings,
@@ -23,7 +28,9 @@ import { isNameTaken, nameTaken, violatesForeignKey } from '../database-errors.t
 import { ApiError } from '../errors.ts';
 import {
   checkConnection,
+  isMoved,
   keyColumns,
+  mergeConnection,
   readModelSettings,
   readProviders,
   toPurpose,
@@ -104,35 +111,25 @@ export function providerRoutes(
         .forUpdate()
         .executeTakeFirst();
       if (!before || before.version !== version) return false;
-      const protocol = changes.protocol ?? before.protocol;
-      // 换成另一种接口时，原来的地址或区域不再适用。
-      const isBedrock = protocol === 'bedrock';
-      const connection = checkConnection(
-        {
-          protocol,
-          auth: changes.auth ?? before.auth,
-          baseUrl: changes.baseUrl ?? (isBedrock ? null : before.base_url),
-          region: changes.region ?? (isBedrock ? before.region : null),
-        },
-        runtime,
-      );
-      const keys = keyColumns(key, { id: before.id, ...connection }, runtime, before);
+      const { name, ...connectionChanges } = changes;
+      const connection =
+        key || Object.keys(connectionChanges).length > 0
+          ? checkConnection(mergeConnection(before, connectionChanges), runtime)
+          : // 只改名称时不用再检查：地址以前能用、现在不再放行，也应该能改名称。
+            before;
+      const { protocol, auth, base_url, region } = connection;
+      const destination = { protocol, auth, base_url, region };
+      const keys = keyColumns(key, { id: before.id, ...destination }, runtime, before);
       await trx
         .updateTable('providers')
-        .set({ name: changes.name, ...connection, ...keys, save_id: saveId })
+        .set({ name, ...destination, ...keys, save_id: saveId })
         .set((eb) => ({ version: eb('version', '+', 1) }))
         .where('id', '=', id)
         .execute()
         .catch((error) => {
           throw isNameTaken(error) ? nameTaken('供应商') : error;
         });
-      if (
-        key ||
-        connection.protocol !== before.protocol ||
-        connection.auth !== before.auth ||
-        connection.base_url !== before.base_url ||
-        connection.region !== before.region
-      ) {
+      if (key || isMoved(before, destination)) {
         await trx
           .updateTable('text_models')
           .set({ format_level: null, last_test: null })
@@ -243,22 +240,13 @@ export function providerRoutes(
     request.log.info({ model: id, ok: test.ok, problem: test.problem }, '测试连接');
 
     // 失败可能只是一时连不上，所以保留以前记住的那一级。等待期间设置改过的话，结果不再适用，不保存。
-    const saved = await db
-      .updateTable('text_models')
-      .set({ last_test: JSON.stringify(test) })
-      .$if(test.formatLevel !== null, (query) => query.set({ format_level: test.formatLevel }))
-      .where('id', '=', id)
-      .where('version', '=', model.version)
-      .where('provider_id', 'in', (eb) =>
-        eb
-          .selectFrom('providers')
-          .select('id')
-          .where('id', '=', provider.id)
-          .where('version', '=', provider.version),
-      )
-      .executeTakeFirst();
+    const saved = await recordObservation(
+      db,
+      { provider, model },
+      { last_test: test, ...(test.formatLevel ? { format_level: test.formatLevel } : {}) },
+    );
     const latest = await findModel(id);
-    if (saved.numUpdatedRows === 0n) {
+    if (!saved) {
       const message = '测试期间设置被改过，这次的结果不算，请再测试一次';
       throw new ApiError(409, 'version_conflict', message, { latest });
     }

@@ -1,6 +1,8 @@
 import type { Database, ProvidersTable, TextModelsTable } from '@green-fruit/db';
 import {
   type AuthMethod,
+  type ConnectionTest,
+  type FormatLevel,
   needsKey,
   type Protocol,
   PURPOSE_LABELS,
@@ -35,19 +37,21 @@ export interface KeyDestination {
   protocol: Protocol;
   auth: AuthMethod;
   base_url: string | null;
+  region: string | null;
 }
 
 /**
  * 密文属于哪个供应商的哪一项，以及会发到哪里。发到哪里也写进去，
  * 能改数据库的人就不能靠改地址，让服务器把密钥发给自己。
  */
-const keyContext = ({ id, protocol, auth, base_url }: KeyDestination) => [
+const keyContext = ({ id, protocol, auth, base_url, region }: KeyDestination) => [
   'providers',
   id.toLowerCase(),
   'api_key',
   protocol,
   auth,
   base_url ?? '',
+  region ?? '',
 ];
 
 /** 太短的密钥不显示末 4 位，否则露出的部分太多。 */
@@ -182,24 +186,41 @@ export async function openTextModel(
       formatLevel: model.format_level,
       onFormatLevel: async (level) => {
         // 请求期间设置改过的话，这个结果说的是以前的连接方式，不要。
-        await db
-          .updateTable('text_models')
-          .set({ format_level: level })
-          .where('id', '=', model.id)
-          .where('version', '=', model.version)
-          .where('provider_id', 'in', (eb) =>
-            eb
-              .selectFrom('providers')
-              .select('id')
-              .where('id', '=', provider.id)
-              .where('version', '=', provider.version),
-          )
-          .execute();
+        await recordObservation(db, { provider, model }, { format_level: level });
       },
     }),
     costCents: (usage) => textCostCents(model, usage),
   };
 }
+
+type Versioned = { id: string; version: number };
+
+/**
+ * 记下从一次请求得知的情况。请求期间供应商或模型的设置改过，就不记，返回 false：它说的是以前的设置。
+ * 先锁住供应商再核对版本。写在更新的条件里不够：保存新地址的事务还没提交时，条件里看到的仍是旧版本。
+ */
+export const recordObservation = (
+  db: Kysely<Database>,
+  { provider, model }: { provider: Versioned; model: Versioned },
+  values: { format_level?: FormatLevel; last_test?: ConnectionTest },
+): Promise<boolean> =>
+  db.transaction().execute(async (trx) => {
+    const current = await trx
+      .selectFrom('providers')
+      .select('version')
+      .where('id', '=', provider.id)
+      .forShare()
+      .executeTakeFirst();
+    if (current?.version !== provider.version) return false;
+    const { last_test, ...rest } = values;
+    const result = await trx
+      .updateTable('text_models')
+      .set({ ...rest, ...(last_test ? { last_test: JSON.stringify(last_test) } : {}) })
+      .where('id', '=', model.id)
+      .where('version', '=', model.version)
+      .executeTakeFirst();
+    return result.numUpdatedRows > 0n;
+  });
 
 /** 从缓存读取的部分通常更便宜，但没有单独的单价，所以都按输入算，只会多算，不会少算。 */
 export function textCostCents(

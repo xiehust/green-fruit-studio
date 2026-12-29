@@ -101,6 +101,27 @@ export interface ConnectionInput {
   region: string | null;
 }
 
+/** 在保存过的连接方式上加上这次的修改。换成另一种接口时，原来的地址或区域不再适用。 */
+export function mergeConnection(
+  before: ProviderRow,
+  changes: { [Field in keyof ConnectionInput]?: ConnectionInput[Field] | undefined },
+): ConnectionInput {
+  const protocol = changes.protocol ?? before.protocol;
+  const isBedrock = protocol === 'bedrock';
+  return {
+    protocol,
+    auth: changes.auth ?? before.auth,
+    baseUrl: changes.baseUrl ?? (isBedrock ? null : before.base_url),
+    region: changes.region ?? (isBedrock ? before.region : null),
+  };
+}
+
+/** 请求和密钥会不会发到和以前不同的地方。 */
+export const isMoved = (before: ProviderRow, after: Omit<KeyDestination, 'id'>) =>
+  (['protocol', 'auth', 'base_url', 'region'] as const).some(
+    (field) => before[field] !== after[field],
+  );
+
 /** 核对连接方式，得到要保存的几列。地址会整理成统一的写法。 */
 export function checkConnection(
   { protocol, auth, baseUrl, region }: ConnectionInput,
@@ -124,7 +145,7 @@ export function checkConnection(
 
 /**
  * 得到密钥那几列要写的内容，undefined 表示不用改。before 是修改之前的样子，新建时没有。
- * 改了接口类型、鉴权方式或地址，密钥就会发到别处，所以必须重新填，不能沿用。
+ * 改了接口类型、鉴权方式、地址或区域，密钥就会发到别处，所以必须重新填，不能沿用。
  */
 export function keyColumns(
   key: string | undefined,
@@ -141,15 +162,11 @@ export function keyColumns(
     return sealKey(secrets, key, destination);
   }
   if (!before) throw new ApiError(400, 'key_required', '请填写密钥');
-  const moved =
-    before.protocol !== destination.protocol ||
-    before.auth !== destination.auth ||
-    before.base_url !== destination.base_url;
-  if (moved) {
+  if (isMoved(before, destination)) {
     throw new ApiError(
       400,
       'key_required',
-      '改了接口类型、地址或鉴权方式，要重新填写密钥。这样别人就不能靠改地址拿到已经保存的密钥',
+      '改了接口类型、地址、区域或鉴权方式，要重新填写密钥。这样别人就不能靠改地址拿到已经保存的密钥',
     );
   }
   return undefined;
