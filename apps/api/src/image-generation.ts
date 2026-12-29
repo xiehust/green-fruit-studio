@@ -15,7 +15,6 @@ import {
   guessSheet,
   type ImageBase,
   type ImageEndpoint,
-  type ImageInput,
   type ImageOperation,
   type ImagePromptBasis,
   type ImagePromptInput,
