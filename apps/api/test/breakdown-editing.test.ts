@@ -189,6 +189,49 @@ test('只有一步、但会新建东西的，也不提供再做一次', async ()
   expect(page.getState().lost).toMatchObject({ steps: ['加角色“新来的”'], redo: null });
 });
 
+test('合并时，“下一个”在别处变了：不提供再做一次，不会把别处新加的合并进来', async () => {
+  const draft = await newDraft();
+  const [scene] = draft.content.scenes;
+  const [first, second] = scene?.shots ?? [];
+  const sceneId = scene?.id ?? '';
+  const shotId = first?.id ?? '';
+  for (const [mine, other, isSafe] of [
+    [
+      { type: 'merge_shot', shotId },
+      { type: 'add_shot', sceneId, after: shotId, paragraphs: [] },
+      false,
+    ],
+    [{ type: 'merge_shot', shotId }, act(second?.id ?? '', '别处改的'), false],
+    [
+      { type: 'merge_scene', sceneId },
+      { type: 'add_scene', after: sceneId, location: '新' },
+      false,
+    ],
+    [{ type: 'merge_shot', shotId }, { type: 'edit_props', props: ['信'] }, true],
+    [{ type: 'merge_scene', sceneId }, { type: 'edit_props', props: ['信'] }, true],
+  ] satisfies [BreakdownOperation, BreakdownOperation, boolean][]) {
+    const page = await open((await newDraft()).id);
+    await elsewhere(page.getState().saved.id, other);
+    page.run([mine]);
+    await page.settle();
+    const { lost } = page.getState();
+    expect([mine.type, other.type, lost?.redo != null]).toEqual([mine.type, other.type, isSafe]);
+  }
+});
+
+test('不要一段：别处刚把它放进镜头时，不提供再做一次', async () => {
+  const draft = await newDraft();
+  const shot = at(shotsOf(draft.content), 1);
+  const paragraph = at(shot.paragraphs, 0);
+  const seen = await elsewhere(draft.id, { type: 'unplace_paragraph', paragraph, shotId: shot.id });
+  const page = await open(draft.id);
+  await me.edit(seen, { type: 'place_paragraphs', paragraphs: [paragraph], shotId: shot.id });
+  page.run([{ type: 'skip_paragraphs', paragraphs: [paragraph], skipped: true }]);
+  await page.settle();
+  expect(page.getState().lost).toMatchObject({ redo: null });
+  expect(page.getState().lost?.steps).toHaveLength(1);
+});
+
 test('别处已经确认：不能再改，没有存上的写出来', async () => {
   const draft = await me.settle(await newDraft());
   const page = await open(draft.id);

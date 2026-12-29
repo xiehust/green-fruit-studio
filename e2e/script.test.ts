@@ -440,6 +440,14 @@ test('重新拆得到新的一份，不打断正在改的；旧的还在，能�
   await page.getByRole('button', { name: '第 2 份，共 2 份' }).click();
   await page.getByRole('menuitem', { name: /^第 1 份/ }).click();
   await expect(heading(page)).toContainText(`${before - 1} 个镜头`);
+  // 点的就是正在看的这一份时，不离开，也不用问。
+  await card(page, 1).click();
+  await page.getByRole('button', { name: '改写' }).click();
+  await page.getByRole('form', { name: '改写镜头 1' }).getByLabel('动作').fill('写了一半');
+  await page.getByRole('button', { name: '第 1 份，共 2 份' }).click();
+  await page.getByRole('menuitem', { name: /^第 1 份/ }).click();
+  await expect(page.getByRole('menuitem')).toHaveCount(0);
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
 });
 
 for (const color of THEMES) {

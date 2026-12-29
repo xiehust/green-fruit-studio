@@ -39,7 +39,11 @@ export function useRewriting({ content, source, run }: BreakdownEditor) {
   useEffect(() => {
     if (!isGone) return;
     const lost = draft.current;
-    if (lost?.dirty) setOrphan(describeStep(source, written.current, lost.operations));
+    if (lost?.dirty) {
+      const steps = describeStep(source, written.current, lost.operations);
+      // 上一次的还没有看过时接在后面，不能换掉。
+      setOrphan((before) => [...(before ?? []), ...steps]);
+    }
     close();
   }, [isGone, source, close]);
 

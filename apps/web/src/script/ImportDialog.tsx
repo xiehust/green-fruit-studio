@@ -307,7 +307,11 @@ async function findFileProblem(file: File): Promise<string> {
   if (file.size > SCRIPT_FILE_MAX_BYTES) {
     return `“${file.name}”太大，最多 ${SCRIPT_FILE_MAX_BYTES / 1024 / 1024} MB`;
   }
-  if (!/\.docx$/i.test(file.name)) return '';
+  if (!/\.docx$/i.test(file.name)) {
+    // 只有空格和换行。读不对的编码也不会变成空白，所以不会误报。
+    const isBlank = (await file.text()).trim() === '';
+    return isBlank ? `“${file.name}”里没有文字，请换一个文件` : '';
+  }
   // docx 是 zip，开头是固定的。
   const start = await file.slice(0, 2).text();
   return start === 'PK'

@@ -202,7 +202,9 @@ function Drafts({
         <MenuItem
           key={draft.id}
           note={draft.id === currentId ? '现在' : draft.episodeId ? '已确认' : undefined}
-          onSelect={() => onShow(draft.id)}
+          onSelect={() => {
+            if (draft.id !== currentId) onShow(draft.id);
+          }}
         >
           第 {orderOf(index)} 份 · {draft.scenes} 场 {draft.shots} 个镜头 ·{' '}
           {new Date(draft.createdAt).toLocaleString('zh-CN')}

@@ -159,6 +159,12 @@ export function describeStep(
   return [...new Set(sentences)];
 }
 
+/** 紧跟在后面的一个。没有时为 null。 */
+const after = <T extends { id: string }>(items: readonly T[], id: string): T | null => {
+  const index = items.findIndex((one) => one.id === id);
+  return index === -1 ? null : (items[index + 1] ?? null);
+};
+
 /** 和这一步有关的东西现在是什么样。冲突之后都没有变，才能放心地再做一次。 */
 function involved(content: BreakdownContent, operations: readonly BreakdownOperation[]): unknown {
   const byId = new Map<string, unknown>(
@@ -174,12 +180,30 @@ function involved(content: BreakdownContent, operations: readonly BreakdownOpera
     if (typeof value === 'string' && byId.has(value)) ids.push(value);
     return value;
   });
-  const wholes = operations.flatMap(({ type }): unknown[] => {
-    if (type === 'edit_title') return [content.title];
-    if (type === 'edit_props') return [content.props];
-    if (type === 'rename_location') return [content.scenes.map((scene) => scene.location)];
-    if (type === 'skip_paragraphs') return [content.skipped];
-    return [];
+  const wholes = operations.flatMap((operation): unknown[] => {
+    switch (operation.type) {
+      case 'edit_title':
+        return [content.title];
+      case 'edit_props':
+        return [content.props];
+      case 'rename_location':
+        return [content.scenes.map((scene) => scene.location)];
+      case 'skip_paragraphs':
+        // 别处刚把这一段放进镜头时，再做一次会拿走。
+        return [
+          content.skipped,
+          shotsOf(content).filter((shot) =>
+            shot.paragraphs.some((one) => operation.paragraphs.includes(one)),
+          ),
+        ];
+      // 操作里没有写“下一个”是谁。别处在中间加了一个，再做一次就会合错。
+      case 'merge_shot':
+        return content.scenes.map(({ shots }) => after(shots, operation.shotId));
+      case 'merge_scene':
+        return [after(content.scenes, operation.sceneId)];
+      default:
+        return [];
+    }
   });
   return [ids.map((id) => [id, byId.get(id)]), wholes];
 }

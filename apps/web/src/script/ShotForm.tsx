@@ -17,10 +17,9 @@ import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Problem } from '../Problems.tsx';
 import { Button, IconButton } from '../ui/Button.tsx';
 import { Checkbox, TextArea, TextField } from '../ui/Field.tsx';
-import { Notice } from '../ui/Notice.tsx';
 import { Select } from '../ui/Select.tsx';
+import { Clashes } from './Clashes.tsx';
 import {
-  type Clash,
   changeLine,
   changeShot,
   findClashes,
@@ -235,7 +234,7 @@ export function ShotForm({
           </fieldset>
         );
       })}
-      {clashes.length > 0 && <Clashes clashes={clashes} onChoose={update} />}
+      <Clashes clashes={clashes} onChoose={update} />
       <Problem text={problem} />
       <div className="actions">
         <Button type="submit" variant="primary" size="small">
@@ -249,41 +248,5 @@ export function ShotForm({
         )}
       </div>
     </form>
-  );
-}
-
-/** 改写的时候，同一个地方在别处也改过。两边的都写出来，由主人选，不悄悄盖掉哪一个。 */
-function Clashes({
-  clashes,
-  onChoose,
-}: {
-  clashes: readonly Clash[];
-  onChoose: (edits: ShotEdits) => void;
-}) {
-  return (
-    <Notice tone="warning" role="alert">
-      <p>你改写的时候，这里在别处也改过。用哪一个？</p>
-      <ul className="script-clashes">
-        {clashes.map(({ key, label, mine, theirs, keepMine, takeTheirs }) => (
-          <li key={key}>
-            <p>
-              <strong>{label}</strong>
-            </p>
-            <p>你写的：{mine}</p>
-            <p>{theirs === null ? '现在已经没有这一句了' : `现在的：${theirs}`}</p>
-            <div className="actions">
-              {theirs !== null && (
-                <Button size="small" onClick={() => onChoose(keepMine())}>
-                  用我写的
-                </Button>
-              )}
-              <Button size="small" onClick={() => onChoose(takeTheirs())}>
-                {theirs === null ? '不改这一句了' : '用现在的'}
-              </Button>
-            </div>
-          </li>
-        ))}
-      </ul>
-    </Notice>
   );
 }

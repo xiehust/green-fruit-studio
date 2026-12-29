@@ -75,6 +75,7 @@ test('每个问题给出的办法都做得了，做完之后这个问题就没�
       'alias_unconfirmed',
       'empty_scene',
       'empty_shot',
+      'left_in_action',
       'line_order',
       'location_differs',
       'location_not_in_script',

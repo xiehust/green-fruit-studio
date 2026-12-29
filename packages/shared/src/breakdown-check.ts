@@ -91,7 +91,8 @@ export type IssueCode =
   | 'known_character'
   | 'known_conflict'
   | 'character_disabled'
-  | 'too_many_aliases';
+  | 'too_many_aliases'
+  | 'left_in_action';
 
 /**
  * 一种处理办法，界面照着显示成按钮。有 operations 的点了就执行；有 edit 的要主人自己填，
@@ -203,7 +204,7 @@ function excerpt(text: string, max = 24): string {
 
 // ---- 场和镜头 ----
 
-function checkShape({ content }: CheckInput): BreakdownIssue[] {
+function checkShape({ source, content }: CheckInput): BreakdownIssue[] {
   if (shotsOf(content).length === 0) {
     return [
       issue('no_shots', 'no_shots', '还没有镜头', '至少要有一个镜头才能确认', { blocking: true }),
@@ -242,7 +243,31 @@ function checkShape({ content }: CheckInput): BreakdownIssue[] {
       },
     );
   });
-  return [...scenes, ...shots];
+  return [...scenes, ...shots, ...checkLeftover(source, content)];
+}
+
+/** 拿走原文时，动作里像是写着它、又拿不准，所以没有动的。 */
+function checkLeftover(source: ScriptSource, content: BreakdownContent): BreakdownIssue[] {
+  return shotsOf(content).flatMap((shot) => {
+    const { leftover = [] } = shot;
+    if (leftover.length === 0) return [];
+    const words = leftover.map((number) => source.paragraphs[number - 1] ?? '').join('');
+    const key = `left_in_action:${shot.id}:${digest(leftover.map(String))}`;
+    return issue(
+      key,
+      'left_in_action',
+      `镜头 ${numberOf(content, shot)} 的动作里可能还写着拿走的原文，请看一下`,
+      `第 ${leftover.join('、')} 段：“${excerpt(words)}”。分不清是照抄的还是你写的，所以没有去掉`,
+      {
+        shotIds: [shot.id],
+        paragraphs: leftover,
+        options: [
+          { label: '改写动作', edit: { kind: 'shot', id: shot.id } },
+          dismiss('不用改', key),
+        ],
+      },
+    );
+  });
 }
 
 // ---- 原文的去处 ----

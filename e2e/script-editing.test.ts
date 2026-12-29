@@ -1,5 +1,9 @@
 /// <reference lib="dom" />
-import { SCRIPT_FILE_MAX_BYTES } from '@green-fruit/shared';
+import {
+  type Breakdown,
+  type BreakdownOperation,
+  SCRIPT_FILE_MAX_BYTES,
+} from '@green-fruit/shared';
 import { expect, type Page, test } from '@playwright/test';
 import {
   card,
@@ -143,8 +147,10 @@ test('改写开着时处理同一个镜头的提醒，不会又改回去；同�
   await expect(form.getByRole('alert')).toContainText('现在的：小满撑着伞');
   await form.getByRole('button', { name: '改好了' }).click();
   await expect(form).toBeVisible();
-  await form.getByRole('button', { name: '用我写的' }).click();
-  await form.getByRole('button', { name: '改好了' }).click();
+  await form.getByRole('button', { name: '用我写的' }).press('Enter');
+  // 选完接着按回车就能存。
+  await expect(form.getByRole('button', { name: '改好了' })).toBeFocused();
+  await page.keyboard.press('Enter');
   await expect(card(page, 1)).toHaveAccessibleName('镜头 1：阿栀收起伞');
 });
 
@@ -228,6 +234,118 @@ test('正在改写的镜头被别处删掉了：写的字留着给人看，之�
   for (let left = await buttons.count(); left > 0; left -= 1) await buttons.first().click();
   await confirmButton(page).click();
   await expect(page).toHaveURL(/\/settings$/);
+});
+
+test('正在改写的镜头两次在别处被删：两次写的字都留着', async ({ page, context }) => {
+  const { url } = await openScript(page, '两次没了');
+  const other = await context.newPage();
+  await other.goto(url);
+  for (const [number, text] of [
+    [2, '第一次写的'],
+    [3, '第二次写的'],
+  ] as const) {
+    await startRewriting(page, number, text);
+    await other.reload();
+    await card(other, number).click();
+    await other.getByRole('button', { name: '删除', exact: true }).click();
+    await saved(other);
+    await page.getByRole('button', { name: '改这一集的标题' }).click();
+    const dialog = page.getByRole('dialog', { name: '这一集的标题' });
+    await dialog.getByLabel('标题').fill(text);
+    await dialog.getByRole('button', { name: '改好了' }).click();
+    await expect(rewriteForm(page)).toHaveCount(0);
+  }
+  for (const text of ['第一次写的', '第二次写的']) {
+    await expect(notices(page).getByText(new RegExp(`动作“${text}”`))).toBeAttached();
+  }
+});
+
+/** 不经过页面，直接在服务器上改。 */
+async function editElsewhere(page: Page, make: (draft: Breakdown) => BreakdownOperation[]) {
+  const workId = new URL(page.url()).pathname.split('/')[2];
+  const { scripts } = await (await page.request.get(`/api/works/${workId}/scripts`)).json();
+  const url = `/api/breakdowns/${scripts[0].episodes[0].breakdowns[0].id}`;
+  const draft: Breakdown = await (await page.request.get(url)).json();
+  const response = await page.request.patch(url, {
+    headers: { origin: new URL(page.url()).origin },
+    data: { version: draft.version, saveId: crypto.randomUUID(), operations: make(draft) },
+  });
+  expect(response.ok()).toBe(true);
+}
+
+test('对话框开着时别处改了：没碰过的不写回去，两边都改了的由主人选，删掉了的说清楚', async ({
+  page,
+}) => {
+  await openScript(page, '对话框和别处');
+  const editScene = async () => {
+    await page.getByRole('button', { name: '第 1 场的更多操作' }).click();
+    await page.getByRole('menuitem', { name: '改地点和时间' }).click();
+  };
+  /** 上一步没存上，别处又改过；在对话框里再存一次，页面就换成了别处的。 */
+  const change = async (title: string, make: (draft: Breakdown) => BreakdownOperation[]) => {
+    const connect = await cutSaving(page);
+    await page.getByRole('button', { name: '改这一集的标题' }).click();
+    const first = page.getByRole('dialog', { name: '这一集的标题' });
+    await first.getByLabel('标题').fill(title);
+    await first.getByRole('button', { name: '改好了' }).click();
+    await expect(notices(page).getByRole('button', { name: '再保存一次' })).toBeVisible();
+    await editElsewhere(page, make);
+    return async (submit: string) => {
+      const dialog = page.getByRole('dialog');
+      await dialog.getByRole('button', { name: submit }).click();
+      connect();
+      await dialog.getByRole('button', { name: '再保存一次' }).click();
+      await expect(notices(page)).toContainText(title);
+    };
+  };
+  const place = (location: string) => (draft: Breakdown) => [
+    {
+      type: 'edit_scene' as const,
+      sceneId: draft.content.scenes[0]?.id ?? '',
+      changes: { location },
+    },
+  ];
+  const scene = page.getByRole('dialog', { name: '改地点和时间' });
+  const region = page.getByRole('region', { name: '第 1 场' });
+
+  const resend = await change('甲', place('别处改的地点'));
+  await editScene();
+  await scene.getByLabel('时间和光线').fill('凌晨');
+  await resend('改好了');
+  await expect(scene.getByLabel('地点', { exact: true })).toHaveValue('别处改的地点');
+  await scene.getByRole('button', { name: '改好了' }).click();
+  await expect(region).toContainText('别处改的地点 · 凌晨');
+  await notices(page).getByRole('button', { name: '知道了' }).click();
+  await saved(page);
+
+  const again = await change('乙', place('别处又改了'));
+  await editScene();
+  await scene.getByLabel('地点', { exact: true }).fill('我改的地点');
+  await again('改好了');
+  await expect(scene.getByRole('alert')).toContainText('现在的：别处又改了');
+  await scene.getByRole('button', { name: '改好了' }).click();
+  await expect(scene.getByText('请先选用哪一个')).toBeVisible();
+  await scene.getByRole('button', { name: '用现在的' }).click();
+  await scene.getByRole('button', { name: '改好了' }).click();
+  await expect(region).toContainText('别处又改了 · 凌晨');
+  await notices(page).getByRole('button', { name: '知道了' }).click();
+
+  const last = await change('丙', (draft) => [
+    {
+      type: 'remove_character',
+      characterId: draft.content.characters.find((one) => one.name === '陆沉')?.id ?? '',
+    },
+  ]);
+  await page.getByRole('button', { name: /^陆沉/ }).click();
+  const character = page.getByRole('dialog', { name: '改角色' });
+  await character.getByLabel('称呼').fill('沉哥');
+  await last('改好了');
+  await expect(character.getByRole('alert')).toContainText('这个角色在别处删掉了');
+  await expect(character.getByRole('alert')).toContainText('称呼：沉哥');
+  await expect(character.getByRole('button', { name: '加上' })).toHaveCount(0);
+  await character.getByRole('button', { name: '知道了' }).click();
+  await expect(character).toBeHidden();
+  await expect(page.getByRole('button', { name: /^沉哥/ })).toHaveCount(0);
 });
 
 test('刚改完、还没存好就撤销：马上生效，连着按几次就退几步', async ({ page }) => {
@@ -341,6 +459,7 @@ test('选了读不了的文件：说明原因，不留下空的作品，也不�
   for (const [name, buffer, reason] of [
     ['照片.png', Buffer.from('图'), '请用 .docx、.txt 或 .md'],
     ['空的.txt', Buffer.alloc(0), '是空的'],
+    ['空格.txt', Buffer.from('  \n\u3000\n'), '里没有文字'],
     ['坏的.docx', Buffer.from('不是文档'), '不是能读的 Word 文件'],
     ['太大.txt', Buffer.alloc(SCRIPT_FILE_MAX_BYTES + 1, 'a'), '太大'],
   ] as const) {

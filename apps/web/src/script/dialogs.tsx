@@ -26,6 +26,16 @@ import { Modal } from '../ui/Modal.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { Select } from '../ui/Select.tsx';
 import { useUnsaved } from '../unsaved.tsx';
+import { Clashes } from './Clashes.tsx';
+import {
+  change,
+  changedOf,
+  type Edit,
+  type Edits,
+  findClashesIn,
+  shownOf,
+  showText,
+} from './edits.ts';
 import { temporaryName } from './lost.ts';
 import { splitPlaces } from './splits.ts';
 
@@ -146,6 +156,65 @@ function Failure({
   );
 }
 
+/** 要改的已经不在了：写的内容列出来，不能悄悄变成别的操作。 */
+function Gone({
+  what,
+  written,
+  onClose,
+  onDirty,
+}: { what: string; written: readonly string[] } & Pick<Props, 'onClose' | 'onDirty'>) {
+  const isWritten = written.length > 0;
+  useEffect(() => {
+    onDirty(isWritten);
+    return () => onDirty(false);
+  }, [isWritten, onDirty]);
+  return (
+    <div className="modal-body">
+      <Notice tone="warning" role="alert">
+        <p>
+          {what}在别处删掉了，不能再改。{isWritten && '你写的内容没有存上：'}
+        </p>
+        {isWritten && (
+          <ul>
+            {written.map((one) => (
+              <li key={one}>{one}</li>
+            ))}
+          </ul>
+        )}
+      </Notice>
+      <div className="dialog-actions">
+        <Button onClick={onClose}>知道了</Button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * 对话框里填的内容。live 是最新的：没碰过的字段跟着它走，也不会写回去；碰过的字段在别处也变了时，
+ * 由主人选。live 为 null 表示要改的已经不在了。
+ */
+function useEdits<V extends object>(
+  live: V | null,
+  labels: (key: keyof V & string) => string,
+  show: (key: keyof V & string, value: unknown) => string = (_, value) => showText(value),
+) {
+  const [edits, setEdits] = useState<Edits<V>>({});
+  const written = Object.entries(edits).map(([key, edit]) => {
+    const { to } = edit as Edit<unknown>;
+    return `${labels(key as keyof V & string)}：${show(key as keyof V & string, to)}`;
+  });
+  const changed: Partial<V> = live ? changedOf(live, edits) : {};
+  const found = findClashesIn(live, edits, { label: labels, show, save: (next) => next });
+  return {
+    values: live && shownOf(live, edits),
+    changed,
+    written,
+    set: (next: Partial<V>) => live && setEdits(change(live, edits, next)),
+    clashes: <Clashes clashes={found} onChoose={setEdits} />,
+    hasClash: found.length > 0,
+  };
+}
+
 /** 填完一起算一步。 */
 function DialogForm({
   submit,
@@ -156,8 +225,11 @@ function DialogForm({
   onResend,
   onClose,
   onDirty,
+  edits,
   children,
 }: Pick<Props, 'onRun' | 'onResend' | 'onClose' | 'onDirty'> & {
+  /** 用 useEdits 填的，两边都改了时要先选。 */
+  edits?: { clashes: ReactNode; hasClash: boolean };
   submit: string;
   disabled?: boolean;
   operations: BreakdownOperation[];
@@ -166,7 +238,8 @@ function DialogForm({
   children: ReactNode;
 }) {
   const { problem, setProblem, attempt } = useAttempt({ onRun, onClose });
-  const dirty = operations.length > 0;
+  const hasClash = edits?.hasClash ?? false;
+  const dirty = operations.length > 0 || hasClash;
   useEffect(() => {
     onDirty(dirty);
     return () => onDirty(false);
@@ -175,12 +248,13 @@ function DialogForm({
     <form
       onSubmit={(event: FormEvent) => {
         event.preventDefault();
-        const wrong = check?.();
+        const wrong = hasClash ? '上面有写得不一样的地方，请先选用哪一个' : check?.();
         if (wrong) setProblem(wrong);
         else attempt(operations);
       }}
     >
       {children}
+      {edits?.clashes}
       <Failure problem={problem} onResend={onResend} onSolved={() => setProblem('')} />
       <div className="dialog-actions">
         <Button onClick={onClose}>取消</Button>
@@ -193,19 +267,19 @@ function DialogForm({
 }
 
 function TitleForm({ content, ...props }: Props) {
-  const [title, setTitle] = useState(content.title);
+  const edits = useEdits({ title: content.title }, () => '标题');
+  const { title } = edits.changed;
   return (
     <DialogForm
       submit="改好了"
       {...props}
-      operations={
-        title.trim() === content.title ? [] : [{ type: 'edit_title', title: title.trim() }]
-      }
+      edits={edits}
+      operations={title === undefined ? [] : [{ type: 'edit_title', title: title.trim() }]}
     >
       <TextField
         label="标题"
-        value={title}
-        onChange={setTitle}
+        value={edits.values?.title ?? ''}
+        onChange={(next) => edits.set({ title: next })}
         maxLength={EPISODE_TITLE_MAX_LENGTH}
         hint="确认之后就是这一集的标题，可以留空"
       />
@@ -220,11 +294,12 @@ function SplitForm({
   onRun,
   onResend,
   onClose,
+  onDirty,
 }: Props & { shotId: string }) {
   const { problem, setProblem, attempt } = useAttempt({ onRun, onClose });
   const shots = shotsOf(content);
   const shot = shots.find((one) => one.id === shotId);
-  if (!shot) return null;
+  if (!shot) return <Gone what="这个镜头" written={[]} onClose={onClose} onDirty={onDirty} />;
   const places = splitPlaces(source, shot);
   if (places.length === 0) {
     return (
@@ -266,24 +341,44 @@ function SplitForm({
   );
 }
 
+interface SceneValues {
+  location: string;
+  time: string;
+  setting: SceneSetting | '';
+}
+const SCENE_LABELS: Record<keyof SceneValues, string> = {
+  location: '地点',
+  time: '时间和光线',
+  setting: '内景还是外景',
+};
+
 function SceneForm({ content, known, sceneId, ...props }: Props & { sceneId: string }) {
   const scene = content.scenes.find((one) => one.id === sceneId);
-  const [location, setLocation] = useState(scene?.location ?? '');
-  const [time, setTime] = useState(scene?.time ?? '');
-  const [setting, setSetting] = useState<SceneSetting | ''>(scene?.setting ?? '');
-  if (!scene) return null;
+  const edits = useEdits<SceneValues>(
+    scene ? { location: scene.location, time: scene.time, setting: scene.setting ?? '' } : null,
+    (key) => SCENE_LABELS[key],
+    (key, value) =>
+      key === 'setting'
+        ? (SCENE_SETTING_LABELS[value as SceneSetting] ?? '不指定')
+        : showText(value),
+  );
+  if (!edits.values) return <Gone what="这一场" written={edits.written} {...props} />;
+  const { location, time, setting } = edits.values;
+  const setLocation = (next: string) => edits.set({ location: next });
   const places = [
     ...new Set([...locationsOf(content), ...known.locations.map((one) => one.name)]),
   ].filter((name) => name !== location);
+  const { changed } = edits;
   const changes = {
-    ...(location.trim() !== scene.location ? { location: location.trim() } : {}),
-    ...(time.trim() !== scene.time ? { time: time.trim() } : {}),
-    ...((setting || null) !== scene.setting ? { setting: setting || null } : {}),
+    ...(changed.location !== undefined ? { location: changed.location.trim() } : {}),
+    ...(changed.time !== undefined ? { time: changed.time.trim() } : {}),
+    ...(changed.setting !== undefined ? { setting: changed.setting || null } : {}),
   };
   return (
     <DialogForm
       submit="改好了"
       {...props}
+      edits={edits}
       operations={Object.keys(changes).length > 0 ? [{ type: 'edit_scene', sceneId, changes }] : []}
     >
       <TextField
@@ -307,7 +402,7 @@ function SceneForm({ content, known, sceneId, ...props }: Props & { sceneId: str
       <TextField
         label="时间和光线"
         value={time}
-        onChange={setTime}
+        onChange={(next) => edits.set({ time: next })}
         maxLength={SCENE_TIME_MAX_LENGTH}
         placeholder="例如：雨夜，站灯昏黄"
       />
@@ -318,7 +413,7 @@ function SceneForm({ content, known, sceneId, ...props }: Props & { sceneId: str
           { value: '', label: '不指定' },
           ...SCENE_SETTINGS.map((one) => ({ value: one, label: SCENE_SETTING_LABELS[one] })),
         ]}
-        onChange={setSetting}
+        onChange={(next) => edits.set({ setting: next })}
       />
     </DialogForm>
   );
@@ -332,23 +427,40 @@ function CharacterForm({
 }: Props & { characterId: string | null }) {
   const { problem, setProblem, attempt } = useAttempt(props);
   const character = content.characters.find((one) => one.id === characterId);
-  const [name, setName] = useState(character?.name ?? '');
   const [alias, setAlias] = useState('');
   const [mergeInto, setMergeInto] = useState('');
-  const [lookId, setLookId] = useState(character?.lookId ?? '');
   const match = character && matchKnown(known, character)[0];
   const looks = match?.looks.filter((look) => !look.disabled) ?? [];
   const others = content.characters.filter((one) => one.id !== characterId);
+  const form = useEdits(
+    characterId === null
+      ? { name: '', lookId: '' }
+      : character
+        ? { name: character.name, lookId: character.lookId ?? '' }
+        : null,
+    (key) => (key === 'name' ? '称呼' : '穿哪一套'),
+    (key, value) =>
+      key === 'name'
+        ? showText(value)
+        : (known.characters.flatMap((one) => one.looks).find((look) => look.id === value)?.name ??
+          '自动'),
+  );
+  if (!form.values) {
+    const written = [...form.written, ...(alias.trim() ? [`加一个别名：${alias.trim()}`] : [])];
+    return <Gone what="这个角色" written={written} {...props} />;
+  }
+  const { name, lookId } = form.values;
+  const { changed } = form;
 
   const edits: BreakdownOperation[] = character
     ? [
-        ...(name.trim() !== character.name
+        ...(changed.name !== undefined
           ? [{ type: 'rename_character' as const, characterId: character.id, name: name.trim() }]
           : []),
         ...(alias.trim()
           ? [{ type: 'add_alias' as const, characterId: character.id, alias: alias.trim() }]
           : []),
-        ...((lookId || null) !== character.lookId
+        ...(changed.lookId !== undefined
           ? [{ type: 'choose_look' as const, characterId: character.id, lookId: lookId || null }]
           : []),
       ]
@@ -365,12 +477,14 @@ function CharacterForm({
       submit={character ? '改好了' : '加上'}
       disabled={!isMerging && name.trim() === ''}
       {...props}
+      // 合并时别的都不写，也就不用选。
+      {...(isMerging ? {} : { edits: form })}
       operations={operations}
     >
       <TextField
         label="称呼"
         value={name}
-        onChange={setName}
+        onChange={(next) => form.set({ name: next })}
         maxLength={SETTING_NAME_MAX_LENGTH}
         required
         disabled={isMerging}
@@ -381,7 +495,12 @@ function CharacterForm({
           character={character}
           // 填了一半的一起存下，不会丢。
           onSeparate={(one) =>
-            attempt([...edits, { type: 'separate_alias', characterId: character.id, alias: one }])
+            form.hasClash
+              ? setProblem('下面有写得不一样的地方，请先选用哪一个')
+              : attempt([
+                  ...edits,
+                  { type: 'separate_alias', characterId: character.id, alias: one },
+                ])
           }
         />
       )}
@@ -403,7 +522,7 @@ function CharacterForm({
             { value: '', label: `自动（${looks[0]?.name ?? ''}）` },
             ...looks.map((look) => ({ value: look.id, label: look.name })),
           ]}
-          onChange={setLookId}
+          onChange={(next) => form.set({ lookId: next })}
         />
       )}
       {character && others.length > 0 && (
@@ -467,15 +586,19 @@ function Aliases({
 
 function LocationsForm({ content, ...props }: Props) {
   const locations = locationsOf(content);
-  const [names, setNames] = useState<Record<string, string>>(() =>
+  // 每个地点一个字段，名称就是它自己。
+  const edits = useEdits<Record<string, string>>(
     Object.fromEntries(locations.map((name) => [name, name])),
+    (name) => `“${name}”的名称`,
   );
-  const renamed = locations.filter((from) => (names[from] ?? '').trim() !== from);
+  const names = edits.values ?? {};
+  const renamed = Object.keys(edits.changed);
   return (
     <DialogForm
       submit="改好了"
       disabled={renamed.some((from) => (names[from] ?? '').trim() === '')}
       {...props}
+      edits={edits}
       operations={
         // 先换成不会重名的临时名字，两个地点互换名称时才不会合到一起。
         renamed.length < 2
@@ -492,7 +615,7 @@ function LocationsForm({ content, ...props }: Props) {
           key={from}
           label={from}
           value={names[from] ?? ''}
-          onChange={(name) => setNames({ ...names, [from]: name })}
+          onChange={(name) => edits.set({ [from]: name })}
           maxLength={SETTING_NAME_MAX_LENGTH}
           required
         />
@@ -507,7 +630,8 @@ const rename = (from: string, to = ''): BreakdownOperation => ({
 });
 
 function PropsForm({ content, ...props }: Props) {
-  const [text, setText] = useState(content.props.join('、'));
+  const edits = useEdits({ text: content.props.join('、') }, () => '道具');
+  const text = edits.values?.text ?? '';
   const names = [
     ...new Set(
       text
@@ -520,6 +644,7 @@ function PropsForm({ content, ...props }: Props) {
     <DialogForm
       submit="改好了"
       {...props}
+      edits={edits}
       check={() => {
         const long = names.find((one) => one.length > SETTING_NAME_MAX_LENGTH);
         if (long) {
@@ -529,13 +654,15 @@ function PropsForm({ content, ...props }: Props) {
         return extra > 0 ? `最多写 ${DRAFT_PROPS_MAX} 个，现在多了 ${extra} 个` : '';
       }}
       operations={
-        names.join('、') === content.props.join('、') ? [] : [{ type: 'edit_props', props: names }]
+        edits.changed.text === undefined || names.join('、') === content.props.join('、')
+          ? []
+          : [{ type: 'edit_props', props: names }]
       }
     >
       <TextField
         label="反复出现、样子要前后一致的东西"
         value={text}
-        onChange={setText}
+        onChange={(next) => edits.set({ text: next })}
         placeholder="例如：旧车票、透明伞"
         hint="用顿号隔开。道具现在还不能定稿，先记在拆分稿里"
       />
@@ -561,7 +688,7 @@ function LineForm({
     .flatMap((one) => one.lines)
     .filter((line) => line.paragraph === paragraph)
     .map((line) => `“${lineText(source, line)}”`);
-  if (!shot) return null;
+  if (!shot) return <Gone what="这个镜头" written={words ? [`台词：${words}`] : []} {...props} />;
   return (
     <DialogForm
       submit="这是台词"

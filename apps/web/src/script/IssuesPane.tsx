@@ -48,6 +48,7 @@ const KINDS: Record<IssueCode, { icon: LucideIcon; many: string }> = {
   speech_too_long: { icon: Mic, many: '个镜头的台词念不完' },
   unusual_duration: { icon: Timer, many: '个镜头的时长不常见' },
   over_limit: { icon: Timer, many: '个镜头太长' },
+  left_in_action: { icon: Clapperboard, many: '个镜头的动作里可能还写着拿走的原文' },
   empty_shot: { icon: Clapperboard, many: '个镜头是空的' },
   empty_scene: { icon: Clapperboard, many: '场没有镜头' },
   no_shots: { icon: Clapperboard, many: '处没有镜头' },
