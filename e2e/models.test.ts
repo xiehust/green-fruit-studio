@@ -326,6 +326,113 @@ test('没收到回答之后换成另一把密钥，存下来的是后填的那�
   await expect(page.getByText('尾号 2222')).toBeVisible();
 });
 
+test.describe('换密钥没收到回答，之后又不换了', () => {
+  const KEPT = '上次新填的密钥没有换上，仍用原来的，尾号 9c1d';
+  /** 填好新密钥，保存时没收到回答，再点“不换了”。 */
+  async function giveUp(page: Page) {
+    await page.getByRole('button', { name: '更换' }).click();
+    await keyInput(page).fill('replaced-key-2222');
+    await save(page);
+    await expect(page.getByText('不确定有没有保存成功')).toBeInViewport();
+    await page.getByRole('button', { name: '不换了' }).click();
+    await expect(page.getByText('还不确定上次有没有保存')).toBeVisible();
+  }
+  const status = (page: Page) => page.locator('.save-bar').getByRole('status');
+
+  test('其实已经换上了：说清楚现在用的是哪一把，名称也一起改好', async ({ page }) => {
+    await signIn(page);
+    await createProvider(page);
+    await loseNextResponse(page, '**/api/providers/*', 'PATCH');
+    await giveUp(page);
+    const name = `改名 ${crypto.randomUUID().slice(0, 8)}`;
+    await page.getByLabel('名称', { exact: true }).fill(name);
+    await save(page);
+    await expect(status(page)).toContainText('上次新填的密钥其实已经换上了，尾号 2222');
+    await expect(status(page)).toContainText('原来的已经不在，要用它得重新填一次。已保存');
+    await expect(status(page)).toBeInViewport();
+    await expect(page.locator('.saved-key')).toContainText('尾号 2222');
+    await expect(heading(page)).toContainText(name);
+    await expectNoKey(page, 'replaced-key-2222');
+    await page.reload();
+    await expect(page.locator('.saved-key')).toContainText('尾号 2222');
+    await expect(heading(page)).toContainText(name);
+  });
+
+  test('没有换上：仍用原来的，之后照常能改；那次请求晚到也不会再换掉', async ({ page }) => {
+    await signIn(page);
+    await createProvider(page);
+    const late = Promise.withResolvers<{ url: string; data: string }>();
+    await page.route(
+      '**/api/providers/*',
+      async (route) => {
+        late.resolve({ url: route.request().url(), data: route.request().postData() ?? '' });
+        await route.abort();
+      },
+      { times: 1 },
+    );
+    await giveUp(page);
+    // 去弄清的这一次也没收到回答，再点一次就好。
+    await loseNextResponse(page, '**/api/providers/*', 'PATCH');
+    await save(page);
+    await expect(page.getByText('不确定有没有保存成功')).toBeInViewport();
+    await save(page);
+    await expect(status(page)).toHaveText(KEPT);
+    await expect(page.locator('.saved-key')).toContainText('尾号 9c1d');
+
+    const { url, data } = await late.promise;
+    const response = await page.request.patch(url, {
+      headers: { origin: new URL(url).origin, 'content-type': 'application/json' },
+      data,
+    });
+    expect(response.status()).toBe(409);
+    const name = `改名 ${crypto.randomUUID().slice(0, 8)}`;
+    await page.getByLabel('名称', { exact: true }).fill(name);
+    await save(page);
+    await expect(status(page)).toHaveText('已保存');
+    await page.reload();
+    await expect(heading(page)).toContainText(name);
+    await expect(page.locator('.saved-key')).toContainText('尾号 9c1d');
+  });
+
+  test('连地址一起改过又改回去：先弄清，没换上就不用再填密钥', async ({ page }) => {
+    await signIn(page);
+    await createProvider(page);
+    const address = page.getByLabel('接口地址');
+    await address.fill(`http://${new URL(baseUrlOf('openai')).host}/other`);
+    await keyInput(page).fill('replaced-key-2222');
+    await page.route('**/api/providers/*', (route) => route.abort(), { times: 1 });
+    await save(page);
+    await expect(page.getByText('不确定有没有保存成功')).toBeInViewport();
+    await address.fill(baseUrlOf('openai'));
+    await page.getByRole('button', { name: '不换了' }).click();
+    await save(page);
+    await expect(status(page)).toHaveText(KEPT);
+  });
+
+  test('别人这时也改过：分不清时照实说，不说成换上了或没换上', async ({ page }) => {
+    await signIn(page);
+    await createProvider(page);
+    await loseNextResponse(page, '**/api/providers/*', 'PATCH');
+    await giveUp(page);
+    const url = `/api/providers/${page.url().split('/').at(-1)}`;
+    const { version } = await (await page.request.get(url)).json();
+    const name = `别人改的 ${crypto.randomUUID().slice(0, 8)}`;
+    const response = await page.request.patch(url, {
+      headers: { origin: new URL(page.url()).origin },
+      data: { version, saveId: crypto.randomUUID(), name },
+    });
+    expect(response.status()).toBe(200);
+    await save(page);
+    await expect(page.getByText('别人刚改过，你的修改还没有保存。')).toBeInViewport();
+    await expect(
+      page.getByText('上次新填的密钥有没有换上，分不清了。请核对现在保存的，尾号 2222'),
+    ).toBeInViewport();
+    await page.getByRole('button', { name: '放弃我的修改，使用最新内容' }).click();
+    await expect(page.locator('.saved-key')).toContainText('尾号 2222');
+    await expect(page.getByText('还不确定上次有没有保存')).toBeHidden();
+  });
+});
+
 test('保存途中又换了一把密钥，后填的不会丢，会提示还没保存', async ({ page }) => {
   await signIn(page);
   await createProvider(page);

@@ -36,6 +36,16 @@ function toChanges(form: ProviderForm, saved: Omit<Provider, 'key'> & { key: unk
   };
 }
 
+/** 上次没收到回答的保存里带着新密钥，之后又不换了：弄清到底换成了没有，照实说。 */
+function describeSettledKey({ key }: Provider, applied: object | null | undefined): string {
+  const now = key?.last4 ? `，尾号 ${key.last4}` : '';
+  if (applied === undefined) return `上次新填的密钥有没有换上，分不清了。请核对现在保存的${now}`;
+  if (applied && 'key' in applied) {
+    return `上次新填的密钥其实已经换上了${now}。原来的已经不在，要用它得重新填一次`;
+  }
+  return `上次新填的密钥没有换上，仍用原来的${now}`;
+}
+
 /** 修改供应商。密钥单独放着，保存成功或放弃之后立刻清空。 */
 export function useProviderEditor(loaded: Provider) {
   const [key, setKey] = useState('');
@@ -53,6 +63,12 @@ export function useProviderEditor(loaded: Provider) {
       return api('PATCH', `/api/providers/${loaded.id}`, {
         body: hasKey ? { ...rest, key: key.trim() } : rest,
       });
+    },
+    settle: {
+      isNeeded: ({ newKey }, attempts) =>
+        newKey === 0 && attempts.some((changes) => 'key' in changes),
+      unchanged: ({ name }) => ({ name }),
+      describe: describeSettledKey,
     },
   });
   const { form, edit, saved, conflict } = editor;
