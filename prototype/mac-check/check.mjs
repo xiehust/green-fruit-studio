@@ -115,7 +115,8 @@ function scrub(text) {
     .replaceAll(homedir(), '~')
     .replace(new RegExp(`(?<![A-Za-z0-9])${plain(username)}(?![A-Za-z0-9])`, 'g'), '<用户>')
     .replace(/\b(sk-|ghp_|gho_|github_pat_|AKIA|ASIA|xox[a-z]-|eyJ)[A-Za-z0-9_.-]{8,}/g, '<去掉了>')
-    .replace(/\b(authorization|bearer|token|password|secret|api[-_]?key)(["']?\s*[:=]\s*)\S{6,}/gi, '$1$2<去掉了>')
+    .replace(/\b(authorization|token|password|secret|api[-_]?key)(["']?\s*[:=]\s*(?:(?:bearer|basic)\s+)?)\S{6,}/gi, '$1$2<去掉了>')
+    .replace(/\b(bearer)\s+\S{8,}/gi, '$1 <去掉了>')
     .replace(/\/\/[^/\s@:]+:[^/\s@]+@/g, '//<去掉了>@')
     .replace(/\b[\w-]+\.local\b/g, '<电脑名>')
     .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '<邮箱>');
