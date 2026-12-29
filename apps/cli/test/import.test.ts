@@ -67,7 +67,8 @@ test('从 0010 的旧数据搬过来：一条命令装好、搬好、启动；�
   expect(tables.selections?.length).toBeGreaterThan(0);
 
   const skip = (path: string) => path.startsWith('.');
-  expect(await dumpFiles(home.media, skip)).toEqual(await dumpFiles(old.media, skip));
+  // 每个文件都在，内容一样。多出来的只有上面说的声音。
+  expect(await dumpFiles(home.media, skip)).toMatchObject(await dumpFiles(old.media, skip));
   const [provider] = await query(home, 'select * from providers');
   expect(openKey(provider as never, createSecretBox(SECRETS_KEY))).toEqual({
     key: 'sk-sand-very-secret-7f3a',
