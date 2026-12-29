@@ -2,6 +2,7 @@ import type { KnownSettings, Scenario } from '@green-fruit/shared';
 import type { StoredTextRequest } from './breakdown-prompt.ts';
 import { MAGI_2 } from './magi-2.ts';
 import { MINIMAX_H3 } from './minimax-h3.ts';
+import { SIMULATED_FRAME_RATE } from './simulated/frame-rate.ts';
 import type { SegmentSnapshot } from './snapshot.ts';
 import { SPEECH_28_HD, type SpeechModel } from './speech.ts';
 import type { TextPrice } from './text-price.ts';
@@ -13,6 +14,8 @@ const simulated = (model: Omit<VideoModel, 'simulated'>): VideoModel => ({
   label: `模拟 ${model.label}`,
   simulated: true,
   protocol: null,
+  // 模拟的画面都是同一个程序画的，和官方的不一样。
+  frameRate: SIMULATED_FRAME_RATE,
   consoleUrl: null,
 });
 

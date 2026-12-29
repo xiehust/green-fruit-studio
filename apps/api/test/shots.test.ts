@@ -411,12 +411,20 @@ test('没有定稿的列为问题，不给提示词；定稿后给出提示词�
     notes: [],
     replacements: [],
     quote: null,
+    references: [
+      { kind: 'look', characterName: '阿栀', name: '校服', number: null, images: [] },
+      { kind: 'location', characterName: '', name: '旧站台', number: null, images: [] },
+    ],
   });
 
   const approvedLook = await me.approve(await me.read(look));
   const approvedPlace = await me.approve(await me.upload(location, 'wide'));
-  const { request, problems } = await me.preview(saved);
+  const { request, problems, references } = await me.preview(saved);
   expect(problems).toEqual([]);
+  expect(references).toMatchObject([
+    { id: look.id, number: 1, images: approvedLook.images.map(({ id }) => ({ id })) },
+    { id: location.id, number: 1, images: approvedPlace.images.map(({ id }) => ({ id })) },
+  ]);
   expect(request?.durationSeconds).toBe(5);
   expect(request?.materials.map((item) => item.kind === 'image' && item.mediaId)).toEqual([
     ...['front', 'face', 'side'].map(

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { SpendingByMode } from './jobs.ts';
-import type { ApprovalStatus } from './settings.ts';
+import type { ApprovalStatus, ReferenceImage } from './settings.ts';
 import { saveIdSchema, textSchema, versionSchema } from './text.ts';
 import { type VideoMode, type VideoModeOption, videoModelSchema } from './video-models.ts';
 
@@ -310,6 +310,19 @@ export interface ProblemLink {
   id: string | null;
 }
 
+/** 生成段带上的一份当前定稿：出场的人各自的造型，和地点。 */
+export interface SegmentReference {
+  kind: 'look' | 'location';
+  /** 造型或地点的编号。 */
+  id: string;
+  /** 造型属于谁。地点为空。 */
+  characterName: string;
+  name: string;
+  /** 第几版。还没有定稿时为 null，也没有图。 */
+  number: number | null;
+  images: Pick<ReferenceImage, 'id' | 'purpose' | 'width' | 'height'>[];
+}
+
 /** 生成段现在会发出什么。缺定稿之类的问题没有解决时，拼不出请求，request 为 null。 */
 /** 用一种生成方式要多少钱、等多久。 */
 export interface VideoOffer extends VideoModeOption {
@@ -319,6 +332,8 @@ export interface VideoOffer extends VideoModeOption {
 
 export interface SegmentPreview {
   request: VideoRequest | null;
+  /** 现在的定稿，先是人、后是地点。和候选放在一起比。 */
+  references: SegmentReference[];
   /** 会用哪个视频模型：生成段单独选的，或者作品默认的。 */
   videoModel: string;
   /** 怎么选到它的。own 为 null 表示这一段没有另选，用作品的默认模型。 */
