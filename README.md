@@ -14,9 +14,18 @@
 
 视频可以用模拟的模型，不花钱；也可以选真实的 MAGI-2，会真的花钱（还没有用真实密钥试过）。还不能把选好的镜头合成一集成片。
 
-## 在本机启动
+## 安装
 
-需要 Node.js 26.15 以上的 26.x 版本、Docker，以及 FFmpeg（`ffmpeg` 和 `ffprobe` 命令能用，带 libx264）。
+只是想用，不改代码的，照[安装和使用](docs/install.md)做：一条命令装好，不需要 Docker。安装包这样打，结果在 `release/` 里，把 `install.sh` 和压缩包一起给对方：
+
+```sh
+npm run package                      # 现在这种系统用的
+npm run package -- darwin-arm64      # 别的系统用的，要在 Linux 上打；写 all 是全部四种
+```
+
+## 从代码启动
+
+开发时这样启动。需要 Node.js 26.15 以上的 26.x 版本、Docker，以及 FFmpeg（`ffmpeg` 和 `ffprobe` 命令能用，带 libx264）。
 
 1. 安装依赖，准备配置：
 
@@ -64,7 +73,7 @@
    npm run build && npm start   # 构建后运行，打开 http://127.0.0.1:4100
    ```
 
-   请用上面的地址打开，不要换成 `localhost`：为了防止跨站请求，服务只接受来自这个地址的写操作。
+   在本机打开时，`127.0.0.1` 和 `localhost` 都行，端口转发到别的数字也行。为了防止跨站请求，服务只接受从它自己的网页发来的写操作。
 
    停止按一次 Ctrl+C。有请求正在等供应商的结果时，后台进程会等到结果再退出；这时再按也不会丢结果，但也不会更快。终端先回到命令行时，后台进程可能还在收尾。如果一定要立刻结束，用它提示的 `kill -9` 命令，那几个任务会变成“状态不明”，要你来处理。数据留在数据库容器的 `green-fruit-db` 卷和 `media/` 目录里，下次启动还在。停止数据库用 `docker stop green-fruit-db`，再启动用 `docker start green-fruit-db`（用 Compose 启动的是 `docker compose stop db` 和 `docker compose up -d db`）。
 
@@ -186,7 +195,8 @@ npm run demo:create -- --username 用户名
 ```sh
 npm run typecheck
 npm run lint                      # npm run format 可以自动修正
-npm test                          # 接口、迁移、媒体和后台任务进程，包括强行结束后台进程
+npm test                          # 接口、迁移、媒体、后台任务进程和安装包，包括强行结束各个进程
+npm run test:bundled              # 同一份测试，数据库换成安装包自带的那种，不用 Docker
 npx playwright install chromium   # 只需要第一次执行
 npm run test:e2e                  # 在浏览器里走完整流程
 ```
@@ -232,6 +242,6 @@ docker compose run --rm api node apps/api/src/cli/create-admin.ts --username 用
 ## 账号
 
 - 管理员管理成员和预算上限，成员负责创作。网页上只能新增成员；要再加一个管理员，用上面的命令行。
-- 停用后，对方已登录的会话立即失效。不能停用自己，所以总会有至少一个管理员。目前没有恢复账号和修改密码的功能。
+- 停用后，对方已登录的会话立即失效。不能停用自己，所以总会有至少一个管理员。目前没有恢复账号的功能，网页上也不能改密码；用安装包装好的，可以用 [`gfs password`](docs/install.md#忘了密码) 重设。
 - 同一账号 15 分钟内登录失败 10 次，或同一地址（IPv6 按 /64 网段）失败 30 次，要等这 15 分钟过去才能再试。
-- 8 小时没有操作，或登录满 7 天，需要重新登录。
+- 登录一次保持 30 天，之后要重新登录。
