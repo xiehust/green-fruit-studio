@@ -8,6 +8,7 @@ import {
   seconds,
 } from '@green-fruit/shared';
 import { Link } from 'react-router';
+import { episodeShotsPath } from './links.ts';
 import { VideoThumb } from './MediaPlayer.tsx';
 import { SideLink } from './SettingsSide.tsx';
 import { useBackground } from './shell/background.ts';
@@ -28,7 +29,7 @@ export function ShotsSide() {
   return (
     <nav className="side" aria-label="这一集的镜头">
       <header className="side-header">
-        {episodeId ? <Link to={`/episodes/${episodeId}`}>{title}</Link> : title}
+        {episodeId ? <Link to={episodeShotsPath(episodeId)}>{title}</Link> : title}
       </header>
       {failed && <NotLoaded what={episode ? '最新的列表' : '列表'} onRetry={retry} />}
       {episode?.scenes.map((scene, index) => (

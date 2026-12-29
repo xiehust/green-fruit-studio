@@ -12,7 +12,7 @@ import {
 import { Fragment } from 'react';
 import { Link, useLocation } from 'react-router';
 import { BudgetSummary } from '../BudgetSummary.tsx';
-import { scriptPath } from '../links.ts';
+import { canvasPath, scriptPath } from '../links.ts';
 import { Badge } from '../ui/Badge.tsx';
 import { ButtonLink } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
@@ -75,7 +75,7 @@ function Crumbs({ workId }: { workId: string }) {
             {episodes.map((episode, at) => (
               <MenuLink
                 key={episode.id}
-                to={`/episodes/${episode.id}`}
+                to={canvasPath(episode.id)}
                 current={episode.id === episodeId}
               >
                 {episodeLabel(at + 1, episode.title)}
@@ -109,7 +109,12 @@ function Steps({ context }: { context: Parameters<(typeof STEPS)[number]['to']>[
         const reason = active ? null : (locked?.(context) ?? null);
         return (
           <Fragment key={label}>
-            {index > 0 && <ChevronRight size={13} className="steps-separator" aria-hidden="true" />}
+            {index > 0 &&
+              (STEPS[index - 1]?.isOverview ? (
+                <span className="steps-line" aria-hidden="true" />
+              ) : (
+                <ChevronRight size={13} className="steps-separator" aria-hidden="true" />
+              ))}
             {reason ? (
               <Tooltip text={reason} side="bottom">
                 <button type="button" className="step locked" aria-disabled="true">

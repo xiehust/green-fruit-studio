@@ -261,6 +261,8 @@ test('确认框开着时按后退，问题就取消，不会删掉另一页的�
   await expect(page.getByRole('heading', { level: 1 })).toContainText('第二夜');
   await page.getByRole('button', { name: /换一集$/ }).click();
   await page.getByRole('menuitem', { name: '第 1 集 · 重逢' }).click();
+  await expect(page.getByRole('region', { name: '画布', exact: true })).toBeVisible();
+  await openStep(page, '分镜');
   await expect(page.getByRole('link', { name: '镜头 1' })).toBeVisible();
   let deleted = 0;
   page.on('request', (request) => {
@@ -271,7 +273,7 @@ test('确认框开着时按后退，问题就取消，不会删掉另一页的�
   await page.getByRole('button', { name: '删除镜头 1' }).click();
   await expect(dialog).toBeVisible();
   await page.goBack();
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('第二夜');
+  await expect(page.getByRole('region', { name: '画布', exact: true })).toBeVisible();
   await expect(dialog).toBeHidden();
 
   // 还有没保存的内容时，只问要不要离开，不会两个框叠在一起。
@@ -297,7 +299,7 @@ test('换到另一部作品，读得慢或者读不到时，顶栏也不会显�
   await openFromMenu(page, '乙作品', '作品设置');
   await expect(topbar).toContainText('乙作品');
 
-  await page.route(`**/api${episode}`, (route) => route.abort());
+  await page.route(`**/api${episode.replace('/shots', '')}`, (route) => route.abort());
   await openStep(page, '分镜');
   await expect(page.getByRole('main').getByRole('alert')).toContainText('读取失败');
   await expect(topbar).toContainText('乙作品');

@@ -1,0 +1,710 @@
+/* 画布。卡片的大小在 layout.ts 里，这里只管里面怎么放。 */
+.canvas-page {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  height: 100%;
+}
+
+.canvas-page.wide {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.canvas-stage {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg-page);
+}
+
+.canvas-stage > .empty {
+  place-self: center;
+}
+
+.canvas-pane,
+.canvas-board {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.canvas-side {
+  grid-row: 1 / 3;
+  grid-column: 2;
+}
+
+.canvas-notices {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  z-index: 6;
+  display: grid;
+  gap: 8px;
+  width: min(560px, calc(100% - 120px));
+  transform: translateX(-50%);
+}
+
+.canvas-notices .notice {
+  background: linear-gradient(var(--bad-soft), var(--bad-soft)), var(--bg-panel);
+  box-shadow: var(--shadow);
+}
+
+.canvas-reopen {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 6;
+}
+
+/* React Flow 自带的颜色换成我们的。 */
+.canvas-board .react-flow {
+  --xy-background-color: transparent;
+  --xy-background-pattern-color: var(--dot);
+  --xy-minimap-background-color: var(--bg-panel);
+  --xy-minimap-mask-background-color: color-mix(in srgb, var(--bg-page) 62%, transparent);
+  --xy-minimap-mask-stroke-color: var(--accent);
+  --xy-minimap-mask-stroke-width: 6;
+  --xy-attribution-background-color: transparent;
+}
+
+.canvas-board .react-flow__attribution {
+  padding: 0;
+}
+
+.canvas-board .react-flow__attribution a {
+  display: block;
+  padding: 0 8px;
+  color: var(--text-3);
+  line-height: 24px;
+}
+
+.canvas-board .react-flow__node:focus-visible {
+  outline: none;
+}
+
+.canvas-board .react-flow__minimap {
+  margin: 0 14px 64px;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  box-shadow: var(--shadow-small);
+}
+
+.react-flow__minimap-node {
+  fill: var(--text-3);
+  opacity: 0.55;
+}
+
+.react-flow__minimap-node.node-scene {
+  fill: var(--bg-active);
+  opacity: 1;
+}
+
+.react-flow__minimap-node.node-segment {
+  display: none;
+}
+
+.react-flow__minimap-node.node-shot.ok {
+  fill: var(--ok-bar);
+  opacity: 1;
+}
+
+.react-flow__minimap-node.node-shot.warn {
+  fill: var(--warn-bar);
+  opacity: 1;
+}
+
+.react-flow__minimap-node.node-shot.run {
+  fill: var(--run);
+  opacity: 1;
+}
+
+.react-flow__minimap-node.node-shot.bad {
+  fill: var(--bad);
+  opacity: 1;
+}
+
+.react-flow__minimap-node.node-shot.selected {
+  stroke: var(--accent-text);
+  stroke-width: 14;
+}
+
+.canvas-toolbar {
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  height: 40px;
+  margin: 0 14px 14px;
+  padding: 0 6px;
+  background: var(--bg-panel);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  box-shadow: var(--shadow-small);
+}
+
+.canvas-toolbar > .button:not(.icon-only) {
+  width: 52px;
+  padding: 0;
+}
+
+.canvas-toolbar-line {
+  width: 1px;
+  height: 16px;
+  margin: 0 4px;
+  background: var(--line-strong);
+}
+
+.canvas-keys {
+  display: grid;
+  gap: 8px;
+}
+
+.canvas-keys div {
+  display: grid;
+  grid-template-columns: 200px 1fr;
+  gap: 12px;
+}
+
+.canvas-keys dt {
+  color: var(--text-2);
+}
+
+/* 连线 */
+.canvas-wires {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: visible;
+  fill: none;
+  pointer-events: none;
+}
+
+.canvas-wires path {
+  stroke-width: 1.6;
+  opacity: 0.45;
+}
+
+.canvas-wires circle {
+  fill: var(--bg-page);
+  stroke-width: 2;
+}
+
+.canvas-wires.focused path {
+  opacity: 0.16;
+}
+
+.canvas-wires.focused path.lit {
+  stroke-width: 2.2;
+  opacity: 0.95;
+}
+
+.canvas-drop {
+  position: absolute;
+  width: 3px;
+  background: var(--accent);
+  border-radius: 2px;
+}
+
+/* 不能拖的节点，React Flow 不让它接收鼠标，要点的地方自己打开。 */
+.canvas-card,
+.canvas-shot,
+.canvas-scene :is(a, button) {
+  pointer-events: auto;
+}
+
+/* 左边一列：剧本和定稿 */
+.canvas-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  width: 100%;
+  height: 100%;
+  padding: 10px 12px;
+  color: var(--text);
+  font-size: var(--size-small);
+  line-height: 1.55;
+  text-align: left;
+  background: var(--bg-card);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-small);
+}
+
+.canvas-card > header,
+.canvas-card-header {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  height: 20px;
+}
+
+.canvas-card .badge {
+  gap: 4px;
+  height: 18px;
+  margin-left: auto;
+  padding: 0 6px;
+  font-size: 11px;
+}
+
+.canvas-card .muted {
+  display: block;
+  font-size: 11px;
+}
+
+.canvas-script-icon {
+  color: var(--mark-1);
+}
+
+.canvas-excerpt {
+  display: -webkit-box;
+  flex: 1;
+  overflow: hidden;
+  color: var(--text-2);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.canvas-reference {
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+
+.canvas-reference:hover {
+  border-color: var(--text-3);
+}
+
+.canvas-card-pictures {
+  display: flex;
+  flex: 1;
+  gap: 6px;
+  min-height: 0;
+}
+
+.canvas-card-pictures > * {
+  flex: 1;
+  min-width: 0;
+  height: 62px;
+  object-fit: cover;
+  object-position: 50% 22%;
+  border-radius: 7px;
+}
+
+.canvas-reference.selected,
+.canvas-shot.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-line);
+}
+
+/* 不只靠颜色：用不到的淡掉，文字仍然看得清。 */
+.canvas-reference.dim .canvas-card-pictures,
+.canvas-shot.dim .canvas-shot-picture > img {
+  opacity: 0.4;
+}
+
+.canvas-shot.lit,
+.canvas-reference.lit {
+  border-color: var(--accent-text);
+}
+
+/* 场 */
+.canvas-scene {
+  width: 100%;
+  height: 100%;
+  padding: 0 16px;
+  background: color-mix(in srgb, var(--bg-panel) 76%, transparent);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-panel);
+}
+
+.canvas-scene > header {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  height: 48px;
+  white-space: nowrap;
+}
+
+.canvas-scene h2 {
+  font-size: 14px;
+}
+
+.canvas-scene-counts {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.react-flow__node-segment {
+  pointer-events: none;
+}
+
+.canvas-segment {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border: 1.5px dashed var(--accent-line);
+  border-radius: 16px;
+}
+
+.canvas-segment > span {
+  position: absolute;
+  top: -11px;
+  left: 50%;
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  color: var(--accent-text);
+  font-weight: 500;
+  font-size: 11px;
+  white-space: nowrap;
+  background: var(--bg-panel);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-small);
+  transform: translateX(-50%);
+}
+
+/* 镜头 */
+.canvas-shot {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: var(--size-small);
+  text-align: left;
+  background: var(--bg-card);
+  border: 1px solid var(--line-strong);
+  border-radius: 11px;
+  cursor: inherit;
+  transition: opacity 0.15s;
+}
+
+.canvas-shot:hover {
+  border-color: var(--text-3);
+}
+
+.canvas-shot.selected:hover {
+  border-color: var(--accent);
+}
+
+.canvas-shot-picture {
+  position: relative;
+  flex: none;
+  height: 172px;
+  color: var(--on-media);
+}
+
+.canvas-shot.landscape .canvas-shot-picture {
+  height: 120px;
+}
+
+.canvas-shot-picture > :is(img, video, .blank) {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* 画面上下压暗一点，字才看得清。 */
+.canvas-shot-picture:not(.empty)::after {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    var(--media-shade),
+    transparent 30%,
+    transparent 56%,
+    var(--media-shade) 84%
+  );
+  content: "";
+}
+
+.canvas-shot-picture.empty {
+  color: var(--text-2);
+}
+
+.canvas-shot-name,
+.canvas-shot-length,
+.canvas-shot-state {
+  position: absolute;
+  z-index: 1;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.canvas-shot-name {
+  top: 6px;
+  left: 9px;
+  font-weight: 600;
+}
+
+.canvas-shot-length {
+  top: 6px;
+  right: 6px;
+  padding: 0 5px;
+  background: var(--media-shade);
+  border-radius: 5px;
+}
+
+.canvas-shot-state {
+  right: 8px;
+  bottom: 7px;
+  left: 8px;
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  font-weight: 500;
+}
+
+.canvas-shot-picture.empty :is(.canvas-shot-name, .canvas-shot-length, .canvas-shot-state) {
+  right: auto;
+  padding: 0 6px;
+  background: var(--bg-card);
+  border-radius: 5px;
+}
+
+.canvas-shot-picture.empty .canvas-shot-name {
+  left: 6px;
+}
+
+.canvas-shot-picture.empty .canvas-shot-length {
+  right: 6px;
+}
+
+.canvas-shot-picture.empty .canvas-shot-state {
+  left: 6px;
+  max-width: calc(100% - 12px);
+}
+
+.canvas-shot-state.ok > svg {
+  color: var(--on-media-ok);
+}
+
+.canvas-shot-state.warn > svg {
+  color: var(--on-media-warn);
+}
+
+.canvas-shot-state.run > svg {
+  color: var(--on-media-run);
+}
+
+.canvas-shot-state.bad > svg {
+  color: var(--on-media-bad);
+}
+
+.canvas-shot-picture.empty .canvas-shot-state.warn > svg {
+  color: var(--warn);
+}
+
+.canvas-shot-picture.empty .canvas-shot-state.run > svg {
+  color: var(--run);
+}
+
+.canvas-shot-picture.empty .canvas-shot-state.bad > svg {
+  color: var(--bad);
+}
+
+.canvas-shot-action {
+  display: -webkit-box;
+  flex: none;
+  height: 36px;
+  margin: 7px 9px 0;
+  overflow: hidden;
+  line-height: 18px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.canvas-shot-marks {
+  display: flex;
+  gap: 10px;
+  margin: auto 9px 9px;
+}
+
+/* 右边一栏 */
+.canvas-side-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 12px 12px 12px 18px;
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.canvas-side-header h2 {
+  flex-shrink: 1;
+}
+
+.canvas-side-header .muted {
+  flex: 1;
+  font-size: var(--size-small);
+}
+
+.canvas-steps {
+  display: grid;
+  gap: 2px;
+}
+
+.canvas-steps h3 {
+  margin: 10px 0 4px;
+}
+
+.canvas-steps h3:first-child {
+  margin-top: 0;
+}
+
+.canvas-side .stage-strip {
+  gap: 2px;
+}
+
+.canvas-step {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  padding: 9px 10px;
+  color: var(--text);
+  text-align: left;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.canvas-step > span {
+  flex: 1;
+  min-width: 0;
+}
+
+.canvas-step .muted,
+.canvas-used .muted {
+  display: block;
+  font-size: var(--size-small);
+}
+
+.canvas-step:hover {
+  background: var(--bg-control);
+}
+
+.canvas-step.first {
+  background: var(--accent-soft);
+  border-color: var(--accent-line);
+}
+
+.canvas-step.first .muted {
+  color: var(--text-2);
+}
+
+.canvas-action {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.canvas-used {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  padding: 7px 9px;
+  color: var(--text);
+  text-align: left;
+  background: var(--bg-control);
+  border: 0;
+  border-radius: 9px;
+  cursor: pointer;
+}
+
+.canvas-used:hover {
+  background: var(--bg-active);
+}
+
+.canvas-used:hover .muted {
+  color: var(--text-2);
+}
+
+.canvas-used .thumb {
+  width: 36px;
+  height: 36px;
+}
+
+.canvas-pictures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.canvas-pictures :is(img, .blank) {
+  display: block;
+  width: 100%;
+  height: 112px;
+  object-fit: cover;
+  object-position: 50% 20%;
+  border-radius: var(--radius);
+}
+
+.canvas-pictures li:only-child {
+  grid-column: 1 / -1;
+}
+
+.canvas-pictures li:only-child img {
+  height: 170px;
+}
+
+.canvas-pictures .muted {
+  font-size: var(--size-small);
+}
+
+.canvas-uses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* 下面的抽屉 */
+.canvas-drawer {
+  min-width: 0;
+  background: var(--bg-panel);
+  border-top: 1px solid var(--line-strong);
+}
+
+.canvas-drawer-header {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  height: 42px;
+  padding: 0 14px 0 18px;
+}
+
+.canvas-drawer-header h2 {
+  font-size: var(--size);
+}
+
+.canvas-drawer-header .button {
+  margin-left: auto;
+}
+
+.canvas-drawer-body {
+  display: grid;
+  gap: 12px;
+  height: min(300px, 38vh);
+  padding: 4px 18px 18px;
+  overflow-y: auto;
+  align-content: start;
+}
+
+@media (max-width: 1360px) {
+  .canvas-page {
+    grid-template-columns: minmax(0, 1fr) 320px;
+  }
+}

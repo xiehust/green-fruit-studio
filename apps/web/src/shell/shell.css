@@ -193,6 +193,13 @@ a.crumb:hover {
   color: var(--text-3);
 }
 
+.steps-line {
+  width: 1px;
+  height: 18px;
+  margin: 0 5px;
+  background: var(--line-strong);
+}
+
 .step {
   display: flex;
   gap: 7px;

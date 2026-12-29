@@ -5,6 +5,7 @@ import { ApiFailure, api } from './api.ts';
 import { LoadFailure } from './LoadedView.tsx';
 import { SignInPage } from './pages/SignInPage.tsx';
 import {
+  CanvasPage,
   CharacterPage,
   EditWorkPage,
   EpisodePage,
@@ -36,6 +37,7 @@ import { LeaveGuard, useConfirmLeave } from './unsaved.tsx';
 import { useLoad } from './useLoad.ts';
 import './shell/shell.css';
 import './pages.css';
+import './batch/batch.css';
 import './script/script.css';
 
 export function App() {
@@ -118,7 +120,8 @@ function Frame({ user, onSignOut }: { user: CurrentUser; onSignOut: () => void }
               <Route path="/works/:id/settings" element={<SettingsPage />} />
               <Route path="/works/:id/episodes" element={<EpisodesPage />} />
               <Route path="/works/:id/jobs" element={<WorkJobsPage />} />
-              <Route path="/episodes/:id" element={<EpisodePage />} />
+              <Route path="/episodes/:id" element={<CanvasPage />} />
+              <Route path="/episodes/:id/shots" element={<EpisodePage />} />
               <Route element={<WorkspaceLayout side={<ShotsSide />} />}>
                 <Route path="/shots/:id" element={<ShotPage />} />
               </Route>

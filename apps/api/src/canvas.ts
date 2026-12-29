@@ -1,0 +1,94 @@
+import type { Database } from '@green-fruit/db';
+import { isWorkerRunning, readJobs } from '@green-fruit/jobs';
+import type { ModelRuntime } from '@green-fruit/models/sand-ai';
+import type {
+  CanvasReference,
+  Episode,
+  EpisodeCanvas,
+  EpisodeJobs,
+  Reference,
+} from '@green-fruit/shared';
+import type { Kysely } from 'kysely';
+import { anyOf } from './any-of.ts';
+import { readConsistently } from './consistent-read.ts';
+import { findEpisode } from './episodes.ts';
+import { readEpisodeProgressIn, readUnfinishedIds } from './progress.ts';
+import { readReferences } from './references.ts';
+import { findVoice } from './voices.ts';
+
+/** 剧本的卡片上写开头这么多字。 */
+const EXCERPT_LENGTH = 80;
+
+/** 画布上的全部内容。查询的次数和镜头多少无关。 */
+export const readCanvas = (
+  db: Kysely<Database>,
+  runtime: ModelRuntime,
+  episodeId: string,
+): Promise<EpisodeCanvas> =>
+  readConsistently(db, async (snapshot) => {
+    const episode = await findEpisode(snapshot, episodeId);
+    const work = await snapshot
+      .selectFrom('works')
+      .select('aspect_ratio')
+      .where('id', '=', episode.work.id)
+      .executeTakeFirstOrThrow();
+    return {
+      episode,
+      aspectRatio: work.aspect_ratio,
+      references: await readUsedReferences(snapshot, episode),
+      script: await readScript(snapshot, episodeId),
+      progress: await readEpisodeProgressIn(snapshot, runtime, episodeId),
+    };
+  });
+
+async function readUsedReferences(
+  db: Kysely<Database>,
+  { scenes }: Episode,
+): Promise<CanvasReference[]> {
+  const lookIds = [...new Set(scenes.flatMap(({ shots }) => shots.flatMap((one) => one.lookIds)))];
+  const locationIds = [...new Set(scenes.map(({ locationId }) => locationId))];
+  const looks = await readReferences(db, 'look', { ids: lookIds });
+  const locations = await readReferences(db, 'location', { ids: locationIds });
+  const characters = await db
+    .selectFrom('characters')
+    .select(['id', 'voice_id'])
+    .where('id', '=', anyOf(looks.flatMap(({ character }) => character?.id ?? [])))
+    .execute();
+  const voiceOf = new Map(characters.map(({ id, voice_id }) => [id, findVoice(voice_id)?.name]));
+  const inOrder = (ids: string[], found: Reference[]) =>
+    ids.flatMap((id) => found.find((one) => one.id === id) ?? []);
+  return [...inOrder(lookIds, looks), ...inOrder(locationIds, locations)].map((one) => ({
+    kind: one.kind,
+    id: one.id,
+    name: one.characterName ? `${one.characterName} · ${one.name}` : one.name,
+    status: one.status,
+    approvedNumber: one.approved[0]?.number ?? null,
+    images: (one.approved[0] ?? one).images.map(({ id, purpose }) => ({ id, purpose })),
+    voice: voiceOf.get(one.character?.id ?? '') ?? null,
+  }));
+}
+
+async function readScript(db: Kysely<Database>, episodeId: string) {
+  const row = await db
+    .selectFrom('breakdowns')
+    .innerJoin('script_episodes as script', 'script.id', 'breakdowns.script_episode_id')
+    .select(['script.id', 'script.paragraphs'])
+    .where('breakdowns.episode_id', '=', episodeId)
+    .orderBy('breakdowns.confirmed_at', 'desc')
+    .limit(1)
+    .executeTakeFirst();
+  if (!row) return null;
+  const text = row.paragraphs.join(' ').trim();
+  const excerpt = text.slice(0, EXCERPT_LENGTH);
+  return { id: row.id, excerpt: excerpt === text ? text : `${excerpt}……` };
+}
+
+/** 一集里还没有结束、或者等人处理的任务。 */
+export const readEpisodeJobs = (db: Kysely<Database>, episodeId: string): Promise<EpisodeJobs> =>
+  readConsistently(db, async (snapshot) => {
+    const { id } = await findEpisode(snapshot, episodeId);
+    return {
+      jobs: await readJobs(snapshot, { ids: await readUnfinishedIds(snapshot, id) }),
+      workerRunning: await isWorkerRunning(snapshot),
+    };
+  });

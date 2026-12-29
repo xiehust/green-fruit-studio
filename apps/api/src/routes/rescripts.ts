@@ -114,10 +114,10 @@ export function rescriptRoutes(
       requestId,
       workId,
       userId: currentUser(request).id,
-      model,
       jobs: [
         {
           item: id,
+          model,
           kind: 'breakdown',
           scriptEpisodeId: id,
           lastJobId,

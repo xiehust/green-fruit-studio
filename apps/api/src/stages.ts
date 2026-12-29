@@ -8,7 +8,10 @@ import { assembleQuote, type VideoQuote } from './quotes.ts';
 import type { SegmentContent } from './segments.ts';
 
 /** 一段做到了哪一步。同一段里的镜头都一样。 */
-export type SegmentStage = Pick<ShotProgress, 'stage' | 'reasons' | 'videoId' | 'candidates'>;
+export type SegmentStage = Pick<
+  ShotProgress,
+  'stage' | 'reasons' | 'videoId' | 'candidates' | 'hasSelection'
+>;
 
 /** 每段做到了哪一步。要在 readConsistently 里调用。 */
 export async function readStages(
@@ -79,6 +82,7 @@ export async function readMadeStages(
           reasons: stage === 'expired' ? changesOf(candidate) : [],
           videoId: mediaIds.get(first) ?? null,
           candidates: jobIds.length,
+          hasSelection: isSelected,
         },
       ];
     }),
@@ -96,6 +100,7 @@ function stageOfUnmade({ preview, unfilled, unspoken }: VideoQuote): SegmentStag
     reasons,
     videoId: null,
     candidates: 0,
+    hasSelection: false,
   });
   if (unfilled.length > 0) return at('incomplete', unfilled);
   if (unspoken.length > 0) return at('no_speech', unspoken);

@@ -1,8 +1,21 @@
+import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { access, mkdir, mkdtemp, open, readdir, rm, stat } from 'node:fs/promises';
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  open,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+import { THUMBNAIL_WIDTHS, type ThumbnailWidth } from '@green-fruit/shared';
 
 const ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
@@ -20,7 +33,11 @@ export interface MediaStore {
   read(id: string, range?: ByteRange): Promise<Readable | null>;
   /** 给 FFmpeg 用的本地路径，只能读。 */
   localPath(id: string): string;
+  /** 连同它的小图一起删。 */
   remove(id: string): Promise<void>;
+  /** 做好的小图，还没有做过时返回 null。小图都由原文件算出来，全部删掉也不要紧，用到时再做。 */
+  readThumbnail(id: string, width: ThumbnailWidth): Promise<Buffer | null>;
+  writeThumbnail(id: string, width: ThumbnailWidth, bytes: Uint8Array): Promise<void>;
   /** 新建一个临时目录，用完由调用的人删除。放在媒体目录里，不占系统的临时空间。 */
   createTemporary(): Promise<string>;
   /** 删除这个时间之前留下的临时目录，都是进程被强行结束时没来得及删的。 */
@@ -59,6 +76,11 @@ export async function createDiskMediaStore(directory: string): Promise<MediaStor
   const pathOf = (id: string) => {
     if (!ID.test(id)) throw new Error('媒体文件的编号必须是小写的 uuid');
     return join(root, id);
+  };
+  const thumbnails = join(root, '.thumbnails');
+  const thumbnailOf = (id: string, width: ThumbnailWidth) => {
+    pathOf(id);
+    return join(thumbnails, `${id}-${width}.webp`);
   };
 
   return {
@@ -114,7 +136,33 @@ export async function createDiskMediaStore(directory: string): Promise<MediaStor
       }
     },
 
-    remove: (id) => rm(pathOf(id), { force: true }),
+    async remove(id) {
+      await rm(pathOf(id), { force: true });
+      for (const width of THUMBNAIL_WIDTHS) await rm(thumbnailOf(id, width), { force: true });
+    },
+
+    async readThumbnail(id, width) {
+      try {
+        return await readFile(thumbnailOf(id, width));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+        throw error;
+      }
+    },
+
+    async writeThumbnail(id, width, bytes) {
+      await mkdir(thumbnails, { recursive: true, mode: 0o700 });
+      // 写好再改名，同时来读的不会读到一半。
+      const path = thumbnailOf(id, width);
+      const unfinished = `${path}.${randomUUID()}`;
+      try {
+        await writeFile(unfinished, bytes, { mode: 0o600 });
+        await rename(unfinished, path);
+      } catch (error) {
+        await rm(unfinished, { force: true }).catch(() => {});
+        throw explain(error);
+      }
+    },
 
     async listOlderThan(time) {
       const names = (await readdir(root)).filter((name) => ID.test(name));

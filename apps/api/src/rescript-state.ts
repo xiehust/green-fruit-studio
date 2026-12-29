@@ -200,11 +200,23 @@ async function readOmitted(db: Kysely<Database>, episodeId: string): Promise<str
   return row?.omitted ?? [];
 }
 
-/** 锁住这一集和里面的场、段、镜头，同时的修改要等着，之后会发现版本变了。 */
+/**
+ * 锁住这一集和里面的场、镜头、段，同时的修改要等着，之后会发现版本变了。先锁作品：提交生成时也是先锁
+ * 作品，再碰镜头和段，先后一样才不会互相等着。
+ */
 export async function lockEpisode(trx: Transaction<Database>, episodeId: string) {
+  // 分配镜头编号、新建角色和地点时，同一部作品也一个一个来。
+  await trx
+    .selectFrom('works')
+    .select('id')
+    .where('id', '=', (eb) =>
+      eb.selectFrom('episodes').select('work_id').where('id', '=', episodeId),
+    )
+    .forNoKeyUpdate()
+    .execute();
   const episode = await trx
     .selectFrom('episodes')
-    .select('work_id')
+    .select('id')
     .where('id', '=', episodeId)
     .forUpdate()
     .executeTakeFirst();
@@ -226,11 +238,4 @@ export async function lockEpisode(trx: Transaction<Database>, episodeId: string)
       .forUpdate()
       .execute();
   }
-  // 分配镜头编号、新建角色和地点时，同一部作品一个一个来。
-  await trx
-    .selectFrom('works')
-    .select('id')
-    .where('id', '=', episode.work_id)
-    .forNoKeyUpdate()
-    .execute();
 }
