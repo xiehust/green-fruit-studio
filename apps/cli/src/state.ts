@@ -33,10 +33,26 @@ const stateSchema = z.object({
   /** 正在等什么，所以还没有启动好。 */
   waiting: z.string().nullish(),
   parts: z.partialRecord(z.enum(PART_NAMES), partSchema),
+  /**
+   * 上次管理进程被强行结束时留下的网页服务和后台任务进程，等它们退出了才去掉。不接着记的话，等的时候管理进程又
+   * 被结束一次，就没有人知道它们还在了。旧的程序写的没有这一项。
+   */
+  leftovers: z.array(partSchema.extend({ name: z.enum(['worker', 'api']) })).optional(),
   /** 停下的原因：哪一个，为什么。 */
   problem: z.object({ part: z.enum(PART_NAMES).nullable(), reason: z.string() }).nullable(),
 });
 export type State = z.infer<typeof stateSchema>;
+
+export type Leftover = NonNullable<State['leftovers']>[number];
+
+/** 它管过的网页服务和后台任务进程，包括更早留下的。在不在另外核对。 */
+export const servicesIn = (state: State | null): Leftover[] => [
+  ...(state?.leftovers ?? []),
+  ...(['worker', 'api'] as const).flatMap((name) => {
+    const part = state?.parts[name];
+    return part ? [{ name, ...part }] : [];
+  }),
+];
 
 /** 管理进程写下的状态。没有启动过，或者内容坏了，都是 null。 */
 export function readState(home: Home): State | null {
