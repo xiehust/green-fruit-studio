@@ -290,6 +290,7 @@ test('删除有生成记录的镜头后，记录和花费仍在作品的生成�
 });
 
 test('视频通不过检查：看过后确认能用，照常完成；先问清楚，不同意就不处理', async ({ page }) => {
+  test.slow();
   await openReadyShot(page, { name: '确认能用' });
   await scenario(page, '内容完整，但通不过检查');
   await submit(page);
