@@ -130,7 +130,9 @@ function Preview({
             <strong>{countSummary(preview.summary)}。</strong>
             确认本身不花钱，也不会自动重做；一次全部改好，中途出错就一处都不改。
           </p>
-          <Summary summary={preview.summary} />
+          <Summary summary={preview.summary}>
+            <Kept rescript={rescript} decisions={decisions} onShow={onShow} />
+          </Summary>
           {preview.actions.length > 0 && (
             <section className="rescript-actions" aria-label="合起来的动作">
               <h3>有几处要改的动作，合起来是这样</h3>
@@ -142,7 +144,6 @@ function Preview({
               ))}
             </section>
           )}
-          <Kept rescript={rescript} decisions={decisions} onShow={onShow} />
           <p className="muted">
             确认之后，只要这一集没有再改过、新镜头也没有生成过，就能整个撤销。新建的角色和地点会留着。
           </p>
@@ -154,21 +155,23 @@ function Preview({
           </p>
         )
       )}
-      <Problem text={problem} />
-      <div className="dialog-actions">
-        <Button disabled={busy} onClick={onClose}>
-          回去再看看
-        </Button>
-        {!preview && problem ? (
-          <Button variant="primary" onClick={() => setAttempt((now) => now + 1)}>
-            再算一次
+      <footer className="rescript-foot">
+        <Problem text={problem} />
+        <div className="dialog-actions">
+          <Button disabled={busy} onClick={onClose}>
+            回去再看看
           </Button>
-        ) : (
-          <Button variant="primary" disabled={!preview || busy} onClick={() => void confirm()}>
-            全部改好
-          </Button>
-        )}
-      </div>
+          {!preview && problem ? (
+            <Button variant="primary" onClick={() => setAttempt((now) => now + 1)}>
+              再算一次
+            </Button>
+          ) : (
+            <Button variant="primary" disabled={!preview || busy} onClick={() => void confirm()}>
+              全部改好
+            </Button>
+          )}
+        </div>
+      </footer>
     </div>
   );
 }

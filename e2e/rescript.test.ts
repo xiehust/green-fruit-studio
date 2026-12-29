@@ -357,6 +357,26 @@ test('确认前列出保持原样的有哪几处，能直接去看；断网没�
   await expect(change(page, /^镜头 3 /)).toBeInViewport();
 });
 
+test('改动有很多处时，确认前先看到不照着改的几处，不用滚也看得到确认按钮', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const lines = (say: string) =>
+    Array.from({ length: 40 }, (_, at) => `阿栀：第 ${at + 1} 句话，${say}说完了就一直等着。`);
+  const head = ['第 1 集 重逢', '1-1 旧站台 夜 外', '雨水顺着生锈的站牌往下淌，灯光忽明忽暗。'];
+  await openConfirmed(page, '改动很多', { text: [...head, ...lines('')].join('\n') });
+  await openCompare(page, [head[0], head[1], ...lines('慢慢地')].join('\n'));
+  await page.getByRole('button', { name: '只改了字的都照新的改（40）' }).click();
+  await bar(page).getByRole('button', { name: '看看会改什么' }).click();
+  const dialog = page.getByRole('dialog', { name: '确认之前，看一遍会改什么' });
+  await expect(dialog.getByRole('button', { name: '全部改好' })).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByRole('region', { name: '保持原样的' })).toBeInViewport({ ratio: 1 });
+  const last = dialog.getByRole('list', { name: '改动' }).getByRole('listitem').last();
+  await expect(last).not.toBeInViewport();
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByRole('button', { name: '全部改好' })).toBeInViewport({ ratio: 1 });
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+});
+
 test('确认时没收到回答，回去再看：写明已经换好了，不说还不能确认', async ({ page }) => {
   const { episode } = await openConfirmed(page, '其实换好了');
   await openCompare(page);
