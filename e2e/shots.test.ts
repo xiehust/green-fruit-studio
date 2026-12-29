@@ -9,6 +9,7 @@ import {
   loseNextResponse,
   openReadyShot,
   openStep,
+  openTab,
   save,
   signIn,
   uploadImage,
@@ -64,7 +65,9 @@ test('从定稿到镜头：写画面和台词，说明还缺配音，看到拼�
   await expect(page.getByRole('heading', { name: '镜头 1' })).toBeVisible();
   // 不常用的字段默认收起。
   await expect(page.getByLabel('焦距和景深')).toBeHidden();
+  await openTab(page, '生成');
   await expect(page.getByText('地点“旧站台”还没有定稿')).toBeVisible();
+  await openTab(page, '画面和台词');
 
   await choose(page.getByLabel('景别'), '近景');
   await choose(page.getByLabel('运镜'), '推近');
@@ -89,6 +92,7 @@ test('从定稿到镜头：写画面和台词，说明还缺配音，看到拼�
 
   await page.goto(shotPage);
   await expect(page.getByLabel('台词原文')).toHaveValue('你说过会等我的。');
+  await openTab(page, '生成');
   await expect(page.getByText('镜头 1 有 1 句台词还没有配音')).toBeVisible();
   await page.getByText('查看将要发给 模拟 MiniMax H3 的内容').click();
   const prompt = page.locator('.prompt');
@@ -98,10 +102,12 @@ test('从定稿到镜头：写画面和台词，说明还缺配音，看到拼�
   await expect(page.getByRole('definition').first()).toHaveText('阿栀·校服 正面');
 
   // 台词加长到说不完时，保存后马上提示。
+  await openTab(page, '画面和台词');
   await page
     .getByLabel('台词原文')
     .fill('你说过会等我的，可是我等了整整三年，你一次也没有回来过。');
   await save(page);
+  await openTab(page, '生成');
   await expect(page.getByText('镜头 1 的台词要')).toBeVisible();
 });
 
@@ -129,7 +135,9 @@ test('双人对白：台词轮换说话人，站位自动展开，列出换掉�
   await newEpisode(page, '重逢');
   await newScene(page, '夜');
   await addShot(page);
+  await openTab(page, '生成');
   await expect(page.getByText('镜头 1 的动作和台词都是空的')).toBeVisible();
+  await openTab(page, '画面和台词');
   const blocking = page.getByLabel('开场站位', { exact: true });
   await expect(blocking).toBeHidden();
 
@@ -145,11 +153,20 @@ test('双人对白：台词轮换说话人，站位自动展开，列出换掉�
   for (const [index, name] of ['阿栀', '小雨', '阿栀'].entries()) {
     await expect(speakers.nth(index)).toHaveText(name);
   }
-  // 没保存时，说明检查的不是现在看到的内容。
-  await expect(page.getByText('下面检查和生成的都是上次保存的内容')).toBeVisible();
+  // 没保存就去看别的标签，先问；先不保存的话，说明检查的不是现在写的，写的还在。
+  const generate = page.getByRole('tab', { name: /^生成/ });
+  const unsaved = page.getByText('这里检查和生成的都是上次保存的内容');
+  await generate.click();
+  await answer(page, '画面和台词还没有保存', '留在这里');
+  await expect(page.getByLabel('动作')).toHaveValue('夜里小雨撑伞走进小雨里');
+  await generate.click();
+  await answer(page, '画面和台词还没有保存', '先不保存');
+  await expect(unsaved).toBeVisible();
+  await page.getByRole('button', { name: '回去保存' }).click();
   await page.getByLabel('时长（秒）').fill('4.5');
-  await page.getByRole('button', { name: '保存' }).first().click();
-  await expect(page.getByText('下面检查和生成的都是上次保存的内容')).toBeHidden();
+  await generate.click();
+  await answer(page, '画面和台词还没有保存', '保存并继续');
+  await expect(unsaved).toBeHidden();
   await expect(page.getByText('请把时长改成 5')).toBeVisible();
   const replaced = page.getByRole('region', { name: '角色名的替换' });
   await expect(replaced).toContainText('小雨 → 人物2，共 2 处');
@@ -160,6 +177,7 @@ test('双人对白：台词轮换说话人，站位自动展开，列出换掉�
   await addShot(page);
   await expect(page.getByRole('heading', { name: '镜头 2' })).toBeVisible();
   await page.getByRole('link', { name: '上一个：镜头 1' }).click();
+  await openTab(page, '画面和台词');
   await expect(page.getByLabel('动作')).toHaveValue('夜里小雨撑伞走进小雨里');
   await page.getByRole('link', { name: '下一个：镜头 2' }).click();
   await expect(page.getByRole('heading', { name: '镜头 2' })).toBeVisible();

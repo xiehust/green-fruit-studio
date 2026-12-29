@@ -1,12 +1,14 @@
 import { expect, type Page, test } from '@playwright/test';
-import { choose, openReadyShot, openStep, save } from './support.ts';
+import { choose, openReadyShot, openStep, openTab, save } from './support.ts';
 
 const SLOW = { timeout: 30_000 };
 const candidate = (page: Page, number: number) =>
   page.getByRole('article', { name: `候选 ${number}`, exact: true });
 async function generate(page: Page, count: number) {
+  await openTab(page, '生成');
   await page.getByRole('button', { name: /^生成视频，/ }).click();
   await expect(candidate(page, count)).toBeVisible(SLOW);
+  await openTab(page, '画面和台词');
 }
 
 test('确认改动不影响后不再提示，再改又提示；取消选用后候选还在', async ({ page }) => {
@@ -67,8 +69,13 @@ test('配音能选回更早的一次；台词改了可以确认继续用', async
   await page.getByLabel('台词原文').fill('你来了！');
   await save(page);
   await expect(take(1)).toContainText('可能过期：台词改了');
-  await expect(page.getByText('镜头 1 有 1 句台词的配音可能过期')).toBeVisible();
-  await expect(take(1)).toContainText('可能过期');
+  await openTab(page, '生成');
+  await page
+    .getByRole('listitem')
+    .filter({ hasText: '镜头 1 有 1 句台词的配音可能过期' })
+    .getByRole('button', { name: '去看配音' })
+    .click();
+  await expect(speech).toBeFocused();
   await take(1).getByRole('button', { name: '没影响，继续用' }).click();
   await expect(take(1)).toContainText('admin 确认不影响');
   await generate(page, 1);
@@ -96,12 +103,13 @@ test('过期后照提示一路走到重新选用：先配音，再生成视频�
 
   await page.getByLabel('台词原文').fill('先别走。');
   await save(page);
-  await expect(next).toContainText('选用的候选 1 可能过期了');
   // 打开页面第一眼就能看到，不用往下找。
   await page.getByRole('button', { name: '去看怎么处理' }).click();
   await expect(next).toBeFocused();
+  await expect(next).toContainText('选用的候选 1 可能过期了');
   await expect(next).toContainText('改动：台词改了');
   await expect(next.locator('[aria-current=step]')).toContainText('处理配音');
+  await openTab(page, '画面和台词');
   // 过期的不再标成绿色的“自动用最新的”，重做只有一个按钮。
   await expect(take(2)).toContainText('可能过期：台词改了');
   await expect(speech.getByText('自动用最新的')).toHaveCount(0);
@@ -121,13 +129,14 @@ test('过期后照提示一路走到重新选用：先配音，再生成视频�
   await expect(speech).toContainText('已经有新的配音，请选用它', SLOW);
   await expect(take(3)).toBeVisible();
   await expect(speech.getByRole('button', { name: /重做/ })).toHaveCount(0);
-  await expect(page.getByText('镜头 1 有 1 句台词已经有新的配音')).toBeVisible();
   await take(3).getByRole('button', { name: '选用配音候选 3' }).click();
   await expect(speech.getByText('已经有新的配音')).toBeHidden();
 
+  await openTab(page, '生成');
   await expect(next.locator('[aria-current=step]')).toContainText('生成视频');
   await next.getByRole('button', { name: '去生成视频' }).click();
   await generate(page, 2);
+  await openTab(page, '生成');
   await expect(next.locator('[aria-current=step]')).toContainText('看过候选 2，满意就选用它');
   await next.getByRole('button', { name: '去选用新的候选' }).click();
   await page.getByRole('button', { name: '选用候选 2', exact: true }).click();
@@ -168,6 +177,7 @@ test('改了台词，先确认视频、再确认配音：视频不会又变成�
   // 换个改动，正在生成时，引导里不再有“去生成视频”。
   await page.getByLabel('动作').fill('放下伞');
   await save(page);
+  await openTab(page, '生成');
   const step = next.locator('[aria-current=step]');
   await expect(step).toContainText('生成视频');
   await choose(
@@ -194,6 +204,7 @@ test('过期后的引导：没有预算时指向作品设置；有新候选、�
     await save(page);
     await expect(page.getByRole('status')).toHaveText('已保存');
     await page.goto(shotPage);
+    await openTab(page, '生成');
   };
   await generate(page, 1);
   await page.getByRole('button', { name: '选用候选 1', exact: true }).click();
@@ -201,6 +212,7 @@ test('过期后的引导：没有预算时指向作品设置；有新候选、�
   await save(page);
   const next = page.getByRole('region', { name: '下一步' });
   const step = next.locator('[aria-current=step]');
+  await openTab(page, '生成');
   await expect(step).toContainText('按现在的内容再生成一个候选');
 
   await setBudget('');
@@ -217,6 +229,7 @@ test('过期后的引导：没有预算时指向作品设置；有新候选、�
   await expect(step).toContainText('处理上一次生成', SLOW);
   await choose(scenario, '成功');
   await generate(page, 2);
+  await openTab(page, '生成');
   await expect(step).toContainText('看过候选 2，满意就选用它');
   await expect(next.getByRole('listitem').filter({ hasText: '已完成' })).toHaveText(/^生成视频/);
   await expect(next).toContainText('还有一次生成没有处理，它可能已经花了钱');
@@ -229,8 +242,10 @@ test('集页的“有任务等你处理”直接到那一个；没有预算时�
 }) => {
   await openReadyShot(page, { name: '早点提醒', budgetYuan: '10' });
   const video = page.getByRole('region', { name: '生成视频' });
+  await openTab(page, '生成');
   await choose(video.getByLabel('模拟哪种情况'), '提交超时，但其实已经收到');
   await video.getByRole('button', { name: /^生成视频，/ }).click();
+  await openTab(page, '记录');
   const records = page.getByRole('region', { name: '这个镜头的生成记录' });
   await expect(records.locator('.badge')).toHaveText('状态不明', SLOW);
   await page.getByRole('link', { name: /^← 第 1 集/ }).click();
