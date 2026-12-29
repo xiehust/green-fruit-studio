@@ -7,16 +7,19 @@ import {
   type VideoInput,
 } from '@green-fruit/models';
 import { spentCents, type VideoMode } from '@green-fruit/shared';
-import type { Kysely } from 'kysely';
+import { type Kysely, sql } from 'kysely';
 import { readSpending } from './budget.ts';
-import { recordEvent } from './events.ts';
-import { readLastBreakdowns, readPendingVideos } from './pending.ts';
+import { recordEvents } from './events.ts';
+import { type PendingScope, readLastBreakdowns, readPendingVideosOf } from './pending.ts';
 import { attachResult, type ResultFile } from './transitions.ts';
 
 interface JobBase {
   /** 同一次提交里的哪一项。 */
   item: string;
   estimatedCents: number;
+  model: { model: string; label: string; simulated: boolean };
+  /** 用哪个供应商的密钥。模拟的没有。 */
+  providerId?: string | null;
 }
 /** 为镜头生成配音或视频。 */
 export interface NewShotJob extends JobBase {
@@ -64,22 +67,21 @@ export async function submitJobs(
     requestId,
     workId,
     userId,
-    model,
-    providerId = null,
-    pending,
+    pending = [],
+    pendingScope = 'real',
     jobs,
   }: {
     requestId: string;
     workId: string;
     userId: string;
-    model: { model: string; label: string; simulated: boolean };
-    /** 用哪个供应商的密钥。模拟的没有。 */
-    providerId?: string | null;
     /**
-     * 报价时看过这一段的哪些真实任务，见 readPendingVideos 的 seen。锁住作品之后再核对一次：
+     * 报价时看过各段的哪些视频任务，见 readPendingVideos 的 seen。锁住作品之后再核对一次：
      * 两个页面同时提交时，后一个要先看到提醒。
      */
-    pending?: { segmentId: string; seen: string[] };
+    pending?: readonly { segmentId: string; seen: string[] }[];
+    /** 核对时只看真实的，还是模拟的也看。要和报价时一样。 */
+    pendingScope?: PendingScope;
+    /** 可以用不同的模型。一起成功，或者一个都不提交。 */
     jobs: NewJob[];
   },
 ): Promise<void> {
@@ -97,12 +99,17 @@ export async function submitJobs(
       .execute();
     if (existing.length > 0) return;
 
-    if (pending) {
-      const { seen } = await readPendingVideos(trx, pending.segmentId);
-      if (seen.join() !== pending.seen.join()) {
+    if (pending.length > 0) {
+      const now = await readPendingVideosOf(
+        trx,
+        pending.map(({ segmentId }) => segmentId),
+        pendingScope,
+      );
+      if (pending.some(({ segmentId, seen }) => now.get(segmentId)?.seen.join() !== seen.join())) {
         throw new SubmissionError('quote_changed', '这一段刚刚又提交过一个任务');
       }
     }
+    await requireSegmentsInUse(trx, jobs);
     const breakdowns = jobs.filter((job) => job.kind === 'breakdown');
     if (breakdowns.length > 0) {
       const last = await readLastBreakdowns(
@@ -124,28 +131,31 @@ export async function submitJobs(
       );
     }
     const spending = await readSpending(trx, workId);
-    const used = spentCents(model.simulated ? spending.simulated : spending.real);
-    const wanted = jobs.reduce((sum, job) => sum + job.estimatedCents, 0);
-    if (limit !== null && wanted > 0 && used + wanted > limit) {
-      const kind = model.simulated ? '模拟' : '';
-      throw new SubmissionError(
-        'over_budget',
-        `超过预算，没有提交：${kind}预算上限 ${yuan(limit)}，已用和占用 ${yuan(used)}，这次要 ${yuan(wanted)}`,
-      );
+    const short = [true, false].flatMap((simulated) => {
+      const own = jobs.filter((job) => job.model.simulated === simulated);
+      const wanted = own.reduce((sum, job) => sum + job.estimatedCents, 0);
+      const used = spentCents(simulated ? spending.simulated : spending.real);
+      if (limit === null || wanted === 0 || used + wanted <= limit) return [];
+      const kind = simulated ? '模拟' : '';
+      return `${kind}预算上限 ${yuan(limit)}，已用和占用 ${yuan(used)}，这次要 ${yuan(wanted)}，还差 ${yuan(used + wanted - limit)}`;
+    });
+    if (short.length > 0) {
+      throw new SubmissionError('over_budget', `超过预算，没有提交：${short.join('；')}`);
     }
+    if (jobs.length === 0) return;
 
-    for (const job of jobs) {
-      const { id } = await trx
-        .insertInto('jobs')
-        .values({
+    const rows = await trx
+      .insertInto('jobs')
+      .values(
+        jobs.map((job) => ({
           request_id: requestId,
           request_item: job.item,
           work_id: workId,
           kind: job.kind,
-          model: model.model,
-          model_label: model.label,
-          simulated: model.simulated,
-          provider_id: providerId,
+          model: job.model.model,
+          model_label: job.model.label,
+          simulated: job.model.simulated,
+          provider_id: job.providerId ?? null,
           ...(job.kind === 'breakdown'
             ? {
                 shot_number: null,
@@ -163,21 +173,117 @@ export async function submitJobs(
           input: JSON.stringify(job.input),
           estimated_cents: job.estimatedCents,
           cost_cents: job.estimatedCents,
-          cost_state: 'reserved',
-          status: 'queued',
+          cost_state: 'reserved' as const,
+          status: 'queued' as const,
           created_by: userId,
-        })
-        .returning('id')
-        .executeTakeFirstOrThrow();
-      await recordEvent(trx, {
+        })),
+      )
+      .returning(['id', 'estimated_cents'])
+      .execute();
+    await recordEvents(
+      trx,
+      rows.map(({ id, estimated_cents }) => ({
         id,
         workId,
         status: 'queued',
-        message: `已提交，占用预算 ${yuan(job.estimatedCents)}`,
+        message: `已提交，占用预算 ${yuan(estimated_cents)}`,
         userId,
-      });
-    }
+      })),
+    );
   });
+}
+
+/**
+ * 主人看过之后，让余额不足停下的几个接着交，按现在的价格重新占用。交的仍是提交时的那份内容。
+ * 都还停着、预算也够才行，否则一个都不动。
+ */
+export async function confirmHeldJobs(
+  db: Kysely<Database>,
+  {
+    workId,
+    userId,
+    jobs,
+  }: {
+    workId: string;
+    userId: string;
+    /** key 是看到的现在的内容，之后没有再变就不再问。 */
+    jobs: readonly { id: string; cents: number; key: string }[];
+  },
+): Promise<void> {
+  await db.transaction().execute(async (trx) => {
+    const { budget_limit_cents: limit } = await trx
+      .selectFrom('works')
+      .select('budget_limit_cents')
+      .where('id', '=', workId)
+      .forNoKeyUpdate()
+      .executeTakeFirstOrThrow();
+    const rows = await trx
+      .selectFrom('jobs')
+      .select(['id', 'cost_cents'])
+      .where('work_id', '=', workId)
+      .where('id', '=', sql<string>`any(${jobs.map(({ id }) => id)}::uuid[])`)
+      .where('status', '=', 'queued')
+      .where('provider_status', '=', 'paused')
+      .where('simulated', '=', false)
+      .forNoKeyUpdate()
+      .execute();
+    if (rows.length !== jobs.length) {
+      throw new SubmissionError('quote_changed', '停下的任务刚刚变了');
+    }
+    // 已经占着的就在用掉的里面，所以只看多出来的。上限后来改小了的，也要先处理。
+    const reserved = rows.reduce((sum, row) => sum + row.cost_cents, 0);
+    const wanted = jobs.reduce((sum, job) => sum + job.cents, 0);
+    const used = spentCents((await readSpending(trx, workId)).real) - reserved;
+    if (limit === null) {
+      throw new SubmissionError('no_budget', '这部作品没有设置预算上限，没有接着交');
+    }
+    if (used + wanted > limit) {
+      throw new SubmissionError(
+        'over_budget',
+        `超过预算，没有接着交：预算上限 ${yuan(limit)}，别的已用和占用 ${yuan(used)}，这几个要 ${yuan(wanted)}，还差 ${yuan(used + wanted - limit)}`,
+      );
+    }
+    for (const { id, cents, key } of jobs) {
+      await trx
+        .updateTable('jobs')
+        .set({
+          cost_cents: cents,
+          confirm_reasons: null,
+          confirmed_key: key,
+          paused_at: null,
+          provider_status: null,
+          problem: '',
+          attempts: 0,
+          next_attempt_at: sql<Date>`now()`,
+        })
+        .where('id', '=', id)
+        .execute();
+    }
+    await recordEvents(
+      trx,
+      jobs.map(({ id, cents }) => ({
+        id,
+        workId,
+        status: 'queued',
+        message: `看过之后确认接着交，占用预算 ${yuan(cents)}`,
+        userId,
+      })),
+    );
+  });
+}
+
+/** 报价之后刚合成一段或拆开的，不能再为原来的段花钱：做好了也不能选用。 */
+async function requireSegmentsInUse(trx: Kysely<Database>, jobs: readonly NewJob[]) {
+  const ids = jobs.flatMap((job) => (job.kind === 'video' && job.segmentId) || []);
+  if (ids.length === 0) return;
+  const retired = await trx
+    .selectFrom('segments')
+    .select('id')
+    .where('id', '=', sql<string>`any(${ids}::uuid[])`)
+    .where('retired_shots', 'is not', null)
+    .limit(1)
+    .execute();
+  if (retired.length > 0) throw new SubmissionError('quote_changed', '镜头刚刚合成一段或拆开了');
 }
 
 /**
@@ -232,7 +338,7 @@ export async function addRecording(
     const job = { id: added.id, workId };
     await attachResult(trx, job, file);
     const message = '自己上传的录音，没有花费';
-    await recordEvent(trx, { ...job, status: 'succeeded', message, userId });
+    await recordEvents(trx, [{ ...job, status: 'succeeded', message, userId }]);
     return true;
   });
 }

@@ -4,10 +4,11 @@ import {
   modeOf,
   RECORDING_MODEL,
   type SpeechInput,
+  type VideoInput,
   videoModelOf,
 } from '@green-fruit/models';
 import type { Job, JobKind, JobResult, TextTokens } from '@green-fruit/shared';
-import type { Kysely, Selectable } from 'kysely';
+import { type Kysely, type Selectable, sql } from 'kysely';
 import { isPartialSplit } from './pending.ts';
 import { isGivenUp, isOverdue, isStuck, type ReceivedInfo } from './transitions.ts';
 
@@ -16,6 +17,7 @@ export async function readJobs(
   db: Kysely<Database>,
   filter:
     | { id: string }
+    | { ids: readonly string[] }
     | { workId: string; kind?: JobKind }
     | { scriptEpisodeId: string; isPartial?: boolean }
     | { shotId: string; segmentId: string },
@@ -29,22 +31,31 @@ export async function readJobs(
     .orderBy('jobs.id', 'desc');
   const rows = await ('id' in filter
     ? query.where('jobs.id', '=', filter.id)
-    : 'workId' in filter
-      ? query
-          .where('jobs.work_id', '=', filter.workId)
-          .$if(filter.kind !== undefined, (own) =>
-            own.where('jobs.kind', '=', filter.kind as JobKind),
-          )
-      : 'scriptEpisodeId' in filter
+    : 'ids' in filter
+      ? query.where('jobs.id', '=', sql<string>`any(${filter.ids}::uuid[])`)
+      : 'workId' in filter
         ? query
-            .where('jobs.script_episode_id', '=', filter.scriptEpisodeId)
-            .where(isPartialSplit, '=', filter.isPartial ?? false)
-        : query.where((eb) =>
-            eb.or([
-              eb('jobs.shot_id', '=', filter.shotId),
-              eb('jobs.segment_id', '=', filter.segmentId),
-            ]),
-          )
+            .where('jobs.work_id', '=', filter.workId)
+            .$if(filter.kind !== undefined, (own) =>
+              own.where('jobs.kind', '=', filter.kind as JobKind),
+            )
+        : 'scriptEpisodeId' in filter
+          ? query
+              .where('jobs.script_episode_id', '=', filter.scriptEpisodeId)
+              .where(isPartialSplit, '=', filter.isPartial ?? false)
+          : query.where((eb) =>
+              eb.or([
+                eb('jobs.shot_id', '=', filter.shotId),
+                eb('jobs.segment_id', '=', filter.segmentId),
+                // 合成一段或拆开之前，拍过这个镜头的。
+                eb('jobs.segment_id', 'in', (inner) =>
+                  inner
+                    .selectFrom('segments')
+                    .select('segments.id')
+                    .where('retired_shots', '@>', sql<string[]>`array[${filter.shotId}]::uuid[]`),
+                ),
+              ]),
+            )
   ).execute();
   const ids = rows.map((row) => row.id);
   if (ids.length === 0) return [];
@@ -72,6 +83,7 @@ export async function readJobs(
 
   return rows.map((row) => ({
     id: row.id,
+    workId: row.work_id,
     requestId: row.request_id,
     kind: row.kind,
     simulated: row.simulated,
@@ -88,6 +100,7 @@ export async function readJobs(
     canStopWaiting: isStuck(row),
     consoleUrl: videoModelOf(row)?.consoleUrl ?? null,
     mayStillCharge: row.status === 'submitted' && !isOverdue(row),
+    confirmReasons: row.confirm_reasons ?? [],
     stopped: row.stopped_at !== null,
     claimed: row.claimed,
     canResume:
@@ -100,6 +113,7 @@ export async function readJobs(
     canDownloadAgain: row.status === 'download_failed' || isGivenUp(row),
     whereToFindId: whereToFindId(row),
     shotNumber: row.shot_number,
+    shotNumbers: shotNumbersOf(row),
     shotId: row.shot_id,
     text: textOf(row),
     scriptEpisodeId: row.script_episode_id,
@@ -136,6 +150,11 @@ const canCancel = (row: Selectable<Database['jobs']>) =>
   (row.status === 'submitted' &&
     row.cancel_requested_at === null &&
     videoModelOf(row)?.canCancel === true);
+
+function shotNumbersOf({ kind, input, shot_number }: Selectable<Database['jobs']>): number[] {
+  if (kind === 'video') return (input as VideoInput).snapshot.shots.map(({ number }) => number);
+  return shot_number === null ? [] : [shot_number];
+}
 
 function textOf({ kind, input }: { kind: Job['kind']; input: object }): string {
   if (kind === 'speech') return (input as SpeechInput).text;

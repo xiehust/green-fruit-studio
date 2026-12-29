@@ -12,8 +12,11 @@ import { z } from 'zod';
 import { addAccessControl } from './access.ts';
 import type { AppConfig } from './config.ts';
 import { ApiError, handleError } from './errors.ts';
+import { batchRoutes } from './routes/batches.ts';
 import { candidateRoutes } from './routes/candidates.ts';
+import { canvasRoutes } from './routes/canvas.ts';
 import { episodeRoutes } from './routes/episodes.ts';
+import { heldJobRoutes } from './routes/held-jobs.ts';
 import { homeRoutes } from './routes/home.ts';
 import { jobRoutes } from './routes/jobs.ts';
 import { mediaRoutes } from './routes/media.ts';
@@ -21,6 +24,7 @@ import { memberRoutes } from './routes/members.ts';
 import { providerRoutes } from './routes/providers.ts';
 import { recordingRoutes } from './routes/recordings.ts';
 import { referenceRoutes } from './routes/references.ts';
+import { regroupRoutes } from './routes/regroup.ts';
 import { rescriptRoutes } from './routes/rescripts.ts';
 import { scriptRoutes } from './routes/scripts.ts';
 import { sessionRoutes } from './routes/session.ts';
@@ -101,7 +105,10 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
 
   addAccessControl(app, { db, appOrigin: config.appOrigin });
   app.addHook('onSend', async (request, reply) => {
-    if (request.url.startsWith('/api/')) reply.header('cache-control', 'no-store');
+    // 数据都不留在浏览器里。只有小图自己写明可以留，每次用之前仍要来核对。
+    if (request.url.startsWith('/api/') && !reply.hasHeader('cache-control')) {
+      reply.header('cache-control', 'no-store');
+    }
   });
 
   app.get('/api/health', async (request, reply) => {
@@ -123,10 +130,14 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
   settingRoutes(app, { db });
   referenceRoutes(app, { db, media });
   episodeRoutes(app, { db });
+  canvasRoutes(app, { db, runtime });
   shotRoutes(app, { db, runtime });
   scriptRoutes(app, { db, runtime });
   rescriptRoutes(app, { db, runtime });
   jobRoutes(app, { db, media, runtime });
+  batchRoutes(app, { db, runtime });
+  regroupRoutes(app, { db });
+  heldJobRoutes(app, { db });
   recordingRoutes(app, { db, media });
   candidateRoutes(app, { db, runtime });
   providerRoutes(app, { db, runtime });

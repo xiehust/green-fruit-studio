@@ -22,8 +22,9 @@ import { useState } from 'react';
 import { Button, IconButton } from '../ui/Button.tsx';
 import { Checkbox, TextArea, TextField } from '../ui/Field.tsx';
 import { Select } from '../ui/Select.tsx';
+import { withoutEmpty } from './decisions.ts';
 import { OwnLines } from './OwnLines.tsx';
-import { describePlace } from './words.ts';
+import { describePlace, nameShots } from './words.ts';
 
 type Group = OwnShots['groups'][number];
 
@@ -53,7 +54,7 @@ export function OwnShotsForm({
   const { groups, skipped, place } = value;
   const { known, next } = rescript;
   const setGroups = (all: Group[], rest: Partial<OwnShots> = {}) =>
-    onChange({ ...value, groups: all.filter((group) => group.shots.length > 0), ...rest });
+    onChange({ ...value, groups: withoutEmpty(all, change.joins.length > 0), ...rest });
   const updateGroup = (index: number, part: Partial<Group>) =>
     setGroups(groups.map((group, at) => (at === index ? { ...group, ...part } : group)));
   const textOf = (paragraph: number) => next.paragraphs[paragraph - 1]?.trim() ?? '';
@@ -87,6 +88,7 @@ export function OwnShotsForm({
     setGroups(all, { skipped: skipped.filter((one) => one !== paragraph) });
   }
 
+  const joined = rescript.shots.filter((shot) => change.joins.includes(shot.id));
   let number = 0;
   return (
     <div className="rescript-new">
@@ -100,16 +102,18 @@ export function OwnShotsForm({
           className="rescript-group"
           aria-label={group.scene ? `新的一场 ${group.scene.location}` : '接在原来的场里'}
         >
-          <Checkbox
-            checked={group.scene !== null}
-            onChange={(isNew) =>
-              updateGroup(at, {
-                scene: isNew || place === null ? { location: '', time: '' } : null,
-              })
-            }
-          >
-            从这里起是新的一场
-          </Checkbox>
+          {group.shots.length > 0 && (
+            <Checkbox
+              checked={group.scene !== null}
+              onChange={(isNew) =>
+                updateGroup(at, {
+                  scene: isNew || place === null ? { location: '', time: '' } : null,
+                })
+              }
+            >
+              从这里起是新的一场
+            </Checkbox>
+          )}
           {group.scene && (
             <div className="rescript-line-head">
               <TextField
@@ -157,6 +161,14 @@ export function OwnShotsForm({
           })}
         </section>
       ))}
+      {joined.length > 0 && (
+        <p className="muted">
+          {nameShots(joined)}
+          {groups.some((group) => group.scene !== null)
+            ? '接在最后，跟着进这新的一场'
+            : '留在原来的场里'}
+        </p>
+      )}
       {skipped.length > 0 && (
         <ul className="rescript-skipped" aria-label="不用拍的段落">
           {skipped.map((paragraph) => (

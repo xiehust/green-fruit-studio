@@ -1,12 +1,15 @@
-import type {
-  CharacterRef,
-  OwnContent,
-  OwnLine,
-  OwnShots,
-  Rescript,
-  RescriptChange,
-  RescriptChoice,
-  RescriptDecision,
+import {
+  type ActionChange,
+  type ActionPart,
+  type CharacterRef,
+  combineActions,
+  type OwnContent,
+  type OwnLine,
+  type OwnShots,
+  type Rescript,
+  type RescriptChange,
+  type RescriptChoice,
+  type RescriptDecision,
 } from '@green-fruit/shared';
 import { useCallback, useMemo, useState } from 'react';
 import { isPlainEdit } from './words.ts';
@@ -97,12 +100,33 @@ export function useDecisions({ plan }: Rescript) {
       const written = toOwn(change, own[change.key] ?? {}, actions);
       if (typeof written === 'string') return { change, why: written };
       decisions.push({ key: change.key, choice, own: written });
+      if (change.kind === 'action' && combinedOf(change.shotId) === null) {
+        return { change, why: '这个镜头有几处动作改到了同一个地方，请写在一起' };
+      }
     }
     return { decisions };
   }
 
+  /**
+   * 一个镜头有几处动作要改、其中有自己写的时，合起来是什么样。合不起来为 null，不用合为 undefined。
+   */
+  function combinedOf(shotId: string): string | null | undefined {
+    const all = plan.changes.filter((one) => one.kind === 'action' && one.shotId === shotId);
+    const parts = all.flatMap((change): ActionPart[] => {
+      if (change.kind !== 'action') return [];
+      const choice = choiceOf(change);
+      if (choice === 'own') return [{ own: actionOf(change, actions) }];
+      return choice === 'follow' ? [{ edits: change.edits ?? [] }] : [];
+    });
+    const [first] = all;
+    if (first?.kind !== 'action' || parts.length < 2 || !parts.some((part) => 'own' in part)) {
+      return undefined;
+    }
+    return combineActions(first.before, parts);
+  }
+
   return {
-    ...{ choiceOf, choose, chooseAll, write, writeAction, dropStale, collect },
+    ...{ choiceOf, choose, chooseAll, write, writeAction, dropStale, collect, combinedOf },
     ...{ own, actions, open, plain, stale },
     /** 有没有决定过什么，离开前要不要问。 */
     isDirty: Object.keys(made).length > 0,
@@ -147,15 +171,19 @@ function toOwn(
       return checkLines(lines) || { lines };
     }
     case 'action':
-      return { action: actions[change.shotId] ?? change.after ?? change.before };
+      return { action: actionOf(change, actions) };
     case 'added': {
       const shots = draft.shots ?? change.draft;
-      return checkShots(change.next, shots) || { shots: tidy(shots) };
+      return checkShots(change.next, shots) || { shots: tidy(shots, change.joins.length > 0) };
     }
     default:
       return '这一处不能自己写';
   }
 }
+
+/** 自己写的动作。没有动过时是建议的，或者现在的。 */
+export const actionOf = (change: ActionChange, actions: Readonly<Record<string, string>>): string =>
+  actions[change.shotId] ?? change.after ?? change.before;
 
 function checkLines(lines: readonly OwnLine[]): string {
   if (lines.some(({ character }) => isNobody(character))) return '有一句台词还没有选是谁说的';
@@ -176,16 +204,20 @@ export function checkShots(paragraphs: readonly number[], { groups, skipped }: O
   }
   return checkLines(shots.flatMap((shot) => shot.lines));
 }
+/** 最后一场要接后面已有的镜头时，没有新镜头也留着。 */
+export const withoutEmpty = (groups: OwnShots['groups'], isJoined: boolean) =>
+  groups.filter(
+    (group, index) =>
+      group.shots.length > 0 || (isJoined && group.scene !== null && index === groups.length - 1),
+  );
 /** 去掉空的场，和没有写称呼的人。 */
-const tidy = (shots: OwnShots): OwnShots => ({
+const tidy = (shots: OwnShots, isJoined: boolean): OwnShots => ({
   ...shots,
-  groups: shots.groups
-    .filter((group) => group.shots.length > 0)
-    .map((group) => ({
-      ...group,
-      shots: group.shots.map((shot) => ({
-        ...shot,
-        cast: shot.cast.filter((one) => !isNobody(one)),
-      })),
+  groups: withoutEmpty(shots.groups, isJoined).map((group) => ({
+    ...group,
+    shots: group.shots.map((shot) => ({
+      ...shot,
+      cast: shot.cast.filter((one) => !isNobody(one)),
     })),
+  })),
 });

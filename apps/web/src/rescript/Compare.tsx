@@ -188,6 +188,7 @@ export function Compare({
       <PreviewDialog
         episodeId={episode.id}
         scriptEpisodeId={next.id}
+        seen={rescript.fingerprint}
         decisions={confirming}
         onClose={() => setConfirming(null)}
         onChanged={(reason) => {
@@ -240,7 +241,12 @@ function toItems({ plan }: Rescript): { head: RescriptChange[]; items: Item[] } 
         (row.next !== null && row.next === next[0]) ||
         (next.length === 0 && row.old !== null && row.old === old[0]),
     );
-  const placed = Map.groupBy(plan.changes, rowOf);
+  // 因为标题换了场的，放在那个标题旁边，才看得出为什么。
+  const placeOf = (change: RescriptChange) =>
+    change.kind === 'moved' && change.cause === 'heading'
+      ? plan.rows.findIndex((row) => row.old !== null && change.old.includes(row.old))
+      : rowOf(change);
+  const placed = Map.groupBy(plan.changes, placeOf);
   const notes = Map.groupBy(plan.unaffected, ({ old, next }) =>
     rowOf({ old: old === null ? [] : [old], next: next === null ? [] : [next] }),
   );
@@ -284,6 +290,7 @@ function Rows({
         choice={decisions.choiceOf(change)}
         draft={decisions.own[change.key]}
         actionText={'shotId' in change ? decisions.actions[change.shotId] : undefined}
+        combined={change.kind === 'action' ? decisions.combinedOf(change.shotId) : undefined}
         onChoose={choose}
         onWrite={write}
         onWriteAction={writeAction}

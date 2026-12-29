@@ -11,6 +11,7 @@ import { countSummary } from './words.ts';
 export function PreviewDialog({
   episodeId,
   scriptEpisodeId,
+  seen,
   decisions,
   onClose,
   onChanged,
@@ -18,6 +19,8 @@ export function PreviewDialog({
 }: {
   episodeId: string;
   scriptEpisodeId: string;
+  /** 决定时看的那份对照。 */
+  seen: string;
   /** 没有打开时为 null。 */
   decisions: RescriptDecision[] | null;
   onClose: () => void;
@@ -40,6 +43,7 @@ export function PreviewDialog({
         <Preview
           url={`/api/episodes/${episodeId}/rescript`}
           scriptEpisodeId={scriptEpisodeId}
+          seen={seen}
           decisions={decisions}
           busy={busy}
           onBusy={setBusy}
@@ -55,6 +59,7 @@ export function PreviewDialog({
 function Preview({
   url,
   scriptEpisodeId,
+  seen,
   decisions,
   busy,
   onBusy,
@@ -64,6 +69,7 @@ function Preview({
 }: {
   url: string;
   scriptEpisodeId: string;
+  seen: string;
   decisions: RescriptDecision[];
   busy: boolean;
   onBusy: (busy: boolean) => void;
@@ -80,7 +86,7 @@ function Preview({
   useEffect(() => {
     const controller = new AbortController();
     api<RescriptPreview>('POST', `${url}/preview`, {
-      body: { scriptEpisodeId, decisions },
+      body: { scriptEpisodeId, decisions, seen },
       signal: controller.signal,
     }).then(setPreview, (error) => {
       if (controller.signal.aborted) return;
@@ -89,7 +95,7 @@ function Preview({
       else changed.current(`还不能确认：${error.message}`);
     });
     return () => controller.abort();
-  }, [url, scriptEpisodeId, decisions]);
+  }, [url, scriptEpisodeId, seen, decisions]);
 
   async function confirm() {
     if (!preview) return;
@@ -118,8 +124,19 @@ function Preview({
             确认本身不花钱，也不会自动重做；一次全部改好，中途出错就一处都不改。
           </p>
           <Summary summary={preview.summary} />
+          {preview.actions.length > 0 && (
+            <section className="rescript-actions" aria-label="合起来的动作">
+              <h3>有几处要改的动作，合起来是这样</h3>
+              {preview.actions.map(({ shotId, number, after }) => (
+                <p key={shotId}>
+                  <span className="muted">镜头 {number}：</span>
+                  {after}
+                </p>
+              ))}
+            </section>
+          )}
           <p className="muted">
-            确认之后，只要这一集还没有再改过，就能整个撤销。新建的角色和地点会留着。
+            确认之后，只要这一集没有再改过、新镜头也没有生成过，就能整个撤销。新建的角色和地点会留着。
           </p>
         </>
       ) : (

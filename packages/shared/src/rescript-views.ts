@@ -16,6 +16,8 @@ export interface ChangeEffect {
   candidates: number;
   /** 其中选用了的。 */
   selected: number;
+  /** 合成的一段要分开，原来的候选不能再选用，合回去才能再选。 */
+  unusable: number;
   /** 正在生成的。做完之后也会是可能过期。 */
   active: number;
   /** 这几处各重做一次大约多少钱。只是估计，提交时另有报价。 */
@@ -77,6 +79,8 @@ export interface Rescript {
   old: RescriptScriptView;
   next: RescriptScriptView;
   plan: RescriptPlan;
+  /** 预览时带回来，见 rescriptPreviewSchema。 */
+  fingerprint: string;
   /** 按 plan.changes 的 key。没有影响的不在里面。 */
   effects: Record<string, ChangeEffect>;
   scenes: { id: string; label: string; location: string; time: string }[];
@@ -102,7 +106,9 @@ export interface RescriptSummary {
   newLocations: string[];
   /** 会变成可能过期的。 */
   expiring: { takes: number; candidates: number; selected: number; active: number };
-  /** 过期的各重做一次，大约多少钱。 */
+  /** 合成的一段分开之后，不能再选用的候选。合回去才能再选。 */
+  unusable: { candidates: number; selected: number };
+  /** 过期的和不能再选用的各重做一次，大约多少钱。 */
   redo: ModeCents;
   /** 新镜头各做一次，大约多少钱。 */
   create: ModeCents;
@@ -137,6 +143,8 @@ export const SHOT_EDIT_LABELS: Record<ShotEdit, string> = {
 
 export interface RescriptPreview {
   summary: RescriptSummary;
+  /** 动作有几处决定、合成了一份的镜头，确认之前给人看合起来的样子。 */
+  actions: { shotId: string; number: number; before: string; after: string }[];
   /** 确认时带回来，对不上就一处都不改。 */
   fingerprint: string;
 }

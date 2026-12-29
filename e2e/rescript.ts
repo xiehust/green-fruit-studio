@@ -1,4 +1,5 @@
 import type {
+  Breakdown,
   Episode,
   Reference,
   SegmentPreview,
@@ -37,8 +38,12 @@ export const NEW = `第 1 集 重逢
 护士推开铁门，风把床单吹得鼓起来。
 护士：他昨天夜里就醒了，一直在等你。`;
 
-/** 确认好的一集，停在剧本页。 */
-export async function openConfirmed(page: Page, name: string, text = OLD) {
+/** 确认好的一集，停在剧本页。merged：确认之前先把头两个镜头合并。 */
+export async function openConfirmed(
+  page: Page,
+  name: string,
+  { text = OLD, merged = false }: { text?: string; merged?: boolean } = {},
+) {
   const { work, url, episodes } = await openScript(page, name, text);
   const send = async <T>(path: string, data: object): Promise<T> => {
     const headers = { origin: new URL(page.url()).origin };
@@ -52,9 +57,19 @@ export async function openConfirmed(page: Page, name: string, text = OLD) {
   };
   const read = async (id: string) => (await page.request.get(`/api/script-episodes/${id}`)).json();
   const { breakdowns } = await read(episodes[0]?.id ?? '');
-  const episode = await send<Episode>(`/api/breakdowns/${breakdowns[0].id}/confirm`, {
+  const draft = `/api/breakdowns/${breakdowns[0].id}`;
+  if (merged) {
+    const { version, content }: Breakdown = await (await page.request.get(draft)).json();
+    const operations = [{ type: 'merge_shot', shotId: content.scenes[0]?.shots[0]?.id }];
+    const response = await page.request.patch(draft, {
+      headers: { origin: new URL(page.url()).origin },
+      data: { version, saveId: crypto.randomUUID(), operations },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+  }
+  const episode = await send<Episode>(`${draft}/confirm`, {
     requestId: crypto.randomUUID(),
-    version: breakdowns[0].version,
+    version: breakdowns[0].version + (merged ? 1 : 0),
   });
   await page.goto(url);
   await expect(page.getByRole('heading', { name: '已经确认，镜头建好了' })).toBeVisible();

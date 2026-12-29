@@ -14,3 +14,6 @@ export const VOICES: readonly Voice[] = [
   { id: 'simulated:elder', name: '老年声', description: '缓慢、略带沙哑' },
   { id: 'simulated:child', name: '童声', description: '稚嫩、轻快' },
 ].map((voice) => ({ ...voice, simulated: true }));
+
+export const findVoice = (id: string | null): Voice | undefined =>
+  VOICES.find((voice) => voice.id === id);

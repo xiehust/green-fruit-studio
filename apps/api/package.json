@@ -2,6 +2,9 @@
   "name": "@green-fruit/api",
   "private": true,
   "type": "module",
+  "exports": {
+    "./held": "./src/held-content.ts"
+  },
   "dependencies": {
     "@fastify/cookie": "11.1.6",
     "@fastify/helmet": "13.2.1",

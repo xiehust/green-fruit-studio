@@ -20,6 +20,7 @@ import { Link, useLocation } from 'react-router';
 import { api } from './api.ts';
 import { formatDeadline } from './generate/ModeCards.tsx';
 import { LoadedView } from './LoadedView.tsx';
+import { heldPath } from './links.ts';
 import { MediaPlayer } from './MediaPlayer.tsx';
 import { describeCost, formatYuan } from './money.ts';
 import { Problem } from './Problems.tsx';
@@ -47,6 +48,8 @@ const TONES: Partial<Record<JobStatus, Tone>> = {
 function explain(job: Job, workerRunning: boolean): string {
   switch (job.status) {
     case 'queued':
+      // 为什么停着、怎么办，另外写在下面。
+      if (job.providerStatus === 'paused') return '还没有发给供应商。';
       return workerRunning
         ? '在后台排队，还没有发给供应商。前面的提交完就轮到它。'
         : '后台任务进程没有在运行，还没有发给供应商。启动后会自动继续。';
@@ -107,7 +110,7 @@ export function JobCard({
   onChanged: () => Promise<void>;
 }) {
   const { run, busy, problem } = useAction();
-  // 从集的总览点“有任务等你处理”过来时，直接移到这一个。
+  // 从别处点“有任务等你处理”过来时，直接移到这一个。在标签里的由 ShotProvider 先打开标签。
   const id = `job-${job.id}`;
   const wanted = useLocation().hash === `#${id}`;
   const card = useRef<HTMLElement>(null);
@@ -148,18 +151,20 @@ export function JobCard({
           {isStopped
             ? '不再等了'
             : isPaused
-              ? '已暂停'
+              ? job.confirmReasons.length > 0
+                ? '要你确认'
+                : '已暂停'
               : job.canStopWaiting
                 ? '一直没有结果'
                 : jobStatusLabel(job)}
         </Badge>
         <strong className="job-title">{title}</strong>
         {showShot &&
-          job.shotNumber !== null &&
+          job.shotNumbers.length > 0 &&
           (job.shotId ? (
-            <Link to={`/shots/${job.shotId}`}>镜头 {job.shotNumber}</Link>
+            <Link to={`/shots/${job.shotId}`}>镜头 {job.shotNumbers.join('、')}</Link>
           ) : (
-            <span className="muted">镜头 {job.shotNumber}（已删除）</span>
+            <span className="muted">镜头 {job.shotNumbers.join('、')}（已删除）</span>
           ))}
         <span className="muted job-time">{new Date(job.createdAt).toLocaleString('zh-CN')}</span>
       </header>
@@ -176,11 +181,18 @@ export function JobCard({
       {isPaused && (
         <Notice tone="warning">
           <p>{job.problem}</p>
+          {job.status === 'queued' && (
+            <p>
+              <Link to={heldPath(job.workId)}>
+                {job.confirmReasons.length > 0 ? '去确认，或者取消' : '看这部作品停下的全部视频'}
+              </Link>
+            </p>
+          )}
           <ConsoleLink url={job.consoleUrl} />
         </Notice>
       )}
       {job.result && !showResult && (
-        <p className="muted">结果在上面的“{job.kind === 'video' ? '候选' : '配音'}”里。</p>
+        <p className="muted">结果在“{job.kind === 'video' ? '候选' : '配音'}”里。</p>
       )}
       {job.result && showResult && <MediaPlayer result={job.result} label={title} />}
       {job.status === 'download_failed' && <DecideReceived job={job} onChanged={onChanged} />}

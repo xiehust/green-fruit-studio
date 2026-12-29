@@ -4,11 +4,11 @@ import type { Selection, Take } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import { anyOf } from './any-of.ts';
 import { readAcceptances, readSelections, toFreshness } from './freshness.ts';
-import { VOICES } from './voices.ts';
+import { findVoice } from './voices.ts';
 
 export const voiceName = (id: string | null) => {
   if (!id) return '没有选音色';
-  return VOICES.find((voice) => voice.id === id)?.name ?? '已经不在列表里的音色';
+  return findVoice(id)?.name ?? '已经不在列表里的音色';
 };
 
 /** 一次配音用的声音。 */

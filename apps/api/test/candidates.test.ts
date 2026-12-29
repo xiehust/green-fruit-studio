@@ -1154,7 +1154,7 @@ test('选用的配音过期时仍然是它，不会悄悄换成别的', async ()
   const { problems, links } = await me.preview(shot);
   const text = '镜头 1 有 1 句台词已经有新的配音，请在“配音”里选用它';
   expect(problems).toEqual([text]);
-  expect(links).toEqual([{ text, kind: 'speech', id: null }]);
+  expect(links).toEqual([{ text, kind: 'speech', id: shot.id }]);
   expect((await speech())?.takes.map((take) => [take.voice, take.expired])).toEqual([
     ['老年声', false],
     ['青年女声·沉静', true],
@@ -1180,6 +1180,8 @@ test('集的总览：每一步都分得清，花费是这一集现有镜头的�
       stage: 'to_select',
       reasons: [],
       candidates: 1,
+      hasSelection: false,
+      speech: { lines: 2, ready: 2 },
       videoId: (await candidateOf(shot, first)).result.mediaId,
       active: null,
       attentionJobId: null,
@@ -1190,6 +1192,8 @@ test('集的总览：每一步都分得清，花费是这一集现有镜头的�
       stage: 'incomplete',
       reasons: ['镜头 2 的动作和台词都是空的，请至少写一样'],
       candidates: 0,
+      hasSelection: false,
+      speech: { lines: 0, ready: 0 },
       videoId: null,
       active: null,
       attentionJobId: null,
@@ -1200,6 +1204,8 @@ test('集的总览：每一步都分得清，花费是这一集现有镜头的�
       stage: 'no_speech',
       reasons: ['镜头 3 有 1 句台词还没有配音'],
       candidates: 0,
+      hasSelection: false,
+      speech: { lines: 1, ready: 0 },
       videoId: null,
       active: null,
       attentionJobId: null,
@@ -1210,6 +1216,8 @@ test('集的总览：每一步都分得清，花费是这一集现有镜头的�
       stage: 'not_generated',
       reasons: [],
       candidates: 0,
+      hasSelection: false,
+      speech: { lines: 0, ready: 0 },
       videoId: null,
       active: null,
       attentionJobId: null,

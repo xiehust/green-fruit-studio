@@ -10,6 +10,7 @@ import * as providers from './migrations/0007_providers.ts';
 import * as scripts from './migrations/0008_scripts.ts';
 import * as videoModels from './migrations/0009_video_models.ts';
 import * as home from './migrations/0010_home.ts';
+import * as segmentsAndHeldJobs from './migrations/0011_segments_and_held_jobs.ts';
 import * as rescripts from './migrations/0012_rescripts.ts';
 import type { Database } from './schema.ts';
 
@@ -25,6 +26,7 @@ const migrations: Record<string, Migration> = {
   '0008_scripts': scripts,
   '0009_video_models': videoModels,
   '0010_home': home,
+  '0011_segments_and_held_jobs': segmentsAndHeldJobs,
   '0012_rescripts': rescripts,
 };
 

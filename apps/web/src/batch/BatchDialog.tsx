@@ -1,0 +1,367 @@
+import {
+  BATCH_CANDIDATES_MAX,
+  type BatchChoice,
+  type BatchOptions,
+  type BatchQuote,
+  type BatchScope,
+  VIDEO_MODE_LABELS,
+  VIDEO_MODES,
+  type VideoMode,
+  type VideoModelOption,
+} from '@green-fruit/shared';
+import { RotateCw, Sparkles, Wallet } from 'lucide-react';
+import { useCallback, useState } from 'react';
+import { BudgetMissing } from '../BudgetSummary.tsx';
+import { useRealModelConfirm } from '../generate/useRealModelConfirm.ts';
+import { UnavailableModels } from '../generate/VideoModels.tsx';
+import { LoadedView, LoadFailure } from '../LoadedView.tsx';
+import { formatPrice, formatYuan } from '../money.ts';
+import { Problem } from '../Problems.tsx';
+import { UnconfirmedNotice } from '../UnconfirmedNotice.tsx';
+import { Button } from '../ui/Button.tsx';
+import { useConfirm } from '../ui/Dialog.tsx';
+import { Checkbox, Segmented } from '../ui/Field.tsx';
+import { Modal } from '../ui/Modal.tsx';
+import { Notice } from '../ui/Notice.tsx';
+import { Select } from '../ui/Select.tsx';
+import { useLoad } from '../useLoad.ts';
+import { useRefreshOnReturn } from '../useRefreshOnReturn.ts';
+import { useSubmission } from '../useSubmission.ts';
+import { BatchList } from './BatchList.tsx';
+import { CancelBatch, SubmittedBatch } from './BatchProgress.tsx';
+import { useBatchQuote } from './useBatchQuote.ts';
+import { describeCount, describeLeft, describeProgress } from './words.ts';
+
+export interface BatchDialogProps {
+  open: boolean;
+  onClose: () => void;
+  /** 例如“补齐第 1 场”。 */
+  title: string;
+  scope: BatchScope;
+  /** 打开时先选好什么，例如只做配音 { video: false }。不写就配音和视频都补齐。 */
+  initial?: Partial<BatchChoice>;
+  /** 提交或取消之后，不管成不成功都调用，页面要重新读取进展。 */
+  onChanged: () => void;
+}
+
+/**
+ * 一次给很多镜头配音、出视频：选范围和做法，看每一段多少钱、总价和预算，确认一次就提交。画布和分镜页共用。
+ *
+ * 要一直放在页面里，用 open 控制显示：没收到回答时关掉再打开，仍然记得上次那一份还没有弄清。
+ */
+export function BatchDialog(props: BatchDialogProps) {
+  const [opened, setOpened] = useState(false);
+  if (props.open && !opened) setOpened(true);
+  // 打开过才开始读取。
+  return opened && <Loaded {...props} />;
+}
+
+const DEFAULTS: BatchChoice = {
+  speech: true,
+  video: true,
+  remakeExpired: false,
+  candidates: 1,
+  videoModel: null,
+  mode: null,
+};
+
+function Loaded({ open, onClose, title, scope, initial, onChanged }: BatchDialogProps) {
+  const models = useLoad<VideoModelOption[]>('/api/video-models');
+  const [choice, setChoice] = useState<BatchChoice>({ ...DEFAULTS, ...initial });
+  /** 勾掉的段。 */
+  const [excluded, setExcluded] = useState<string[]>([]);
+  /** 刚刚提交成功的那一次。 */
+  const [submitted, setSubmitted] = useState<string | null>(null);
+  const options: BatchOptions = { scope, ...choice, exclude: excluded };
+  const { quote, isCurrent, failure, read } = useBatchQuote(options, open);
+  const readAll = useCallback(async () => {
+    const isRead = await read();
+    onChanged();
+    return isRead;
+  }, [read, onChanged]);
+  const refresh = useCallback(async () => {
+    if (open) await read();
+  }, [open, read]);
+  useRefreshOnReturn(refresh);
+  const submission = useSubmission('/api/batches', quote?.recent ?? [], readAll, setSubmitted);
+  const { unconfirmed, blocked, settle } = submission;
+  const landed = unconfirmed?.state === 'landed' ? unconfirmed.requestId : null;
+  const requestId = submitted ?? landed;
+
+  function close() {
+    // 还没有弄清的那一份要记着，再打开时接着处理；其余的下次重新选。
+    if (!blocked) {
+      setChoice({ ...DEFAULTS, ...initial });
+      setExcluded([]);
+      setSubmitted(null);
+      settle();
+    }
+    onClose();
+  }
+  const content = () => {
+    if (requestId) {
+      return (
+        <>
+          {landed && <UnconfirmedNotice unconfirmed={unconfirmed} busy={false} />}
+          <SubmittedBatch requestId={requestId} onChanged={onChanged} />
+          <div className="dialog-actions">
+            <Button
+              onClick={() => {
+                setSubmitted(null);
+                settle();
+                void read();
+              }}
+            >
+              再看还能做什么
+            </Button>
+            <Button variant="primary" onClick={close}>
+              关掉
+            </Button>
+          </div>
+        </>
+      );
+    }
+    if (!quote && failure) return <LoadFailure failure={failure} reload={() => void read()} />;
+    if (!quote) return <p className="loading">正在算价格…</p>;
+    return (
+      <LoadedView state={models.state} reload={models.reload}>
+        {(loaded) => (
+          <div className="batch">
+            <Choices choice={choice} models={loaded} quote={quote} onChange={setChoice} />
+            {quote.queued.map((batch) => (
+              <section key={batch.requestId} className="batch-queued" aria-label="还在排队的一批">
+                <p>
+                  {timeOf(batch.createdAt)} 提交的 {batch.jobs} 个任务：{describeProgress(batch)}
+                  。占用和花掉
+                  {formatPrice(batch.costCents, batch.simulated)}
+                </p>
+                <CancelBatch batch={batch} onChanged={readAll} />
+              </section>
+            ))}
+            <BatchList quote={quote} excluded={excluded} onExclude={setExcluded} />
+            <Footer
+              quote={quote}
+              options={options}
+              models={loaded}
+              isCurrent={isCurrent}
+              failure={failure?.message ?? ''}
+              submission={submission}
+              read={read}
+            />
+          </div>
+        )}
+      </LoadedView>
+    );
+  };
+  return (
+    <Modal open={open} onClose={close} title={title} wide>
+      {open && content()}
+    </Modal>
+  );
+}
+
+/** 不是今天的要写日期，停在队里的可能是几天前交的。 */
+function timeOf(time: string): string {
+  const at = new Date(time);
+  const isToday = at.toDateString() === new Date().toDateString();
+  return at.toLocaleString('zh-CN', {
+    ...(isToday ? {} : { month: 'numeric', day: 'numeric' }),
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function Choices({
+  choice,
+  models,
+  quote,
+  onChange,
+}: {
+  choice: BatchChoice;
+  models: VideoModelOption[];
+  quote: BatchQuote;
+  onChange: (choice: BatchChoice) => void;
+}) {
+  const set = (changes: Partial<BatchChoice>) => onChange({ ...choice, ...changes });
+  return (
+    <div className="batch-choices">
+      <fieldset className="field">
+        <legend>补齐什么</legend>
+        <div className="batch-checks">
+          <Checkbox checked={choice.speech} onChange={(speech) => set({ speech })}>
+            还没有的配音
+          </Checkbox>
+          <Checkbox checked={choice.video} onChange={(video) => set({ video })}>
+            还没有的视频
+          </Checkbox>
+          <Checkbox
+            checked={choice.remakeExpired}
+            onChange={(remakeExpired) => set({ remakeExpired })}
+          >
+            可能过期的也再做一个
+            {quote.expired > 0 && <span className="muted">（有 {quote.expired} 段）</span>}
+          </Checkbox>
+        </div>
+      </fieldset>
+      {choice.video && (
+        <>
+          <Segmented
+            label="每段出几个候选"
+            value={String(choice.candidates)}
+            options={Array.from({ length: BATCH_CANDIDATES_MAX }, (_, index) => ({
+              value: String(index + 1),
+              label: `${index + 1} 个`,
+            }))}
+            onChange={(value) => set({ candidates: Number(value) })}
+          />
+          <Select
+            label="视频模型"
+            value={choice.videoModel ?? ''}
+            options={[
+              { value: '', label: '按每段现在选的' },
+              ...models.map(({ id, label, available }) => ({
+                value: id,
+                label: available ? label : `${label}（现在不能选）`,
+                disabled: !available,
+              })),
+            ]}
+            onChange={(value) => set({ videoModel: value || null })}
+            hint="只管这一次，不改每段自己的选择"
+          />
+          <Select
+            label="生成方式"
+            value={choice.mode ?? ''}
+            options={[
+              { value: '', label: '按作品默认的' },
+              ...VIDEO_MODES.map((mode) => ({ value: mode, label: VIDEO_MODE_LABELS[mode] })),
+            ]}
+            onChange={(value: VideoMode | '') => set({ mode: value || null })}
+            hint="模型没有这种方式时，用它自己的"
+          />
+          <UnavailableModels models={models} />
+        </>
+      )}
+    </div>
+  );
+}
+
+function Footer({
+  quote,
+  options,
+  models,
+  isCurrent,
+  failure,
+  submission,
+  read,
+}: {
+  quote: BatchQuote;
+  options: BatchOptions;
+  models: VideoModelOption[];
+  /** 价格就是按现在的选项算的。 */
+  isCurrent: boolean;
+  failure: string;
+  submission: ReturnType<typeof useSubmission>;
+  read: () => Promise<boolean>;
+}) {
+  const { simulated, real, budget, submitMinutes, fingerprint, workId } = quote;
+  const { submit, busy, problem, unconfirmed, blocked } = submission;
+  const confirm = useConfirm();
+  const confirmReal = useRealModelConfirm(workId, budget.limitCents);
+  const isReal = real.cents > 0;
+  const isShort = [simulated, real].some(({ leftCents, jobs }) => jobs > 0 && (leftCents ?? 0) < 0);
+  const disabled =
+    busy || blocked || !isCurrent || !fingerprint || isShort || budget.limitCents === null;
+  const count = describeCount(quote);
+
+  async function generate() {
+    if (!fingerprint) return;
+    const chosen = quote.items.filter(({ included }) => included);
+    const realItem = chosen.find(({ video }) => video && !video.simulated);
+    const warned = chosen.filter(
+      ({ video, warnings }) => video && !video.simulated && warnings.length > 0,
+    );
+    const [first] = warned;
+    const risks = first
+      ? `有 ${warned.length} 段要注意，例如镜头 ${first.shots[0]?.number}：${first.warnings[0]}。`
+      : '';
+    const pay = `${risks ? '仍然' : ''}花 ${formatYuan(real.cents)} 生成`;
+    const model = models.find(({ id }) => id === realItem?.video?.model);
+    const agree = await confirmReal(model, { risks, confirm: pay });
+    if (!agree) return;
+    if (isReal && risks && !agree.asked) {
+      const title = `要花 ${formatYuan(real.cents)} 生成吗？`;
+      if (!(await confirm({ title, body: risks, confirm: pay, paid: true }))) return;
+    }
+    agree.remember();
+    const price = [
+      isReal && formatYuan(real.cents),
+      simulated.jobs > 0 && formatPrice(simulated.cents, true),
+    ].filter(Boolean);
+    await submit({ ...options, fingerprint }, `${count}，${price.join('，另有 ')}`);
+  }
+
+  return (
+    <footer className="batch-footer">
+      {budget.limitCents === null && <BudgetMissing workId={workId} />}
+      <Problem text={problem} />
+      <UnconfirmedNotice unconfirmed={unconfirmed} busy={busy} />
+      {failure && !blocked && (
+        <Notice tone="warning">
+          <p>没有读到最新的价格，先不能提交：{failure}</p>
+          <div className="actions">
+            <Button size="small" icon={RotateCw} onClick={() => void read()}>
+              重新读取
+            </Button>
+          </div>
+        </Notice>
+      )}
+      <div className="batch-total">
+        <div aria-live="polite">
+          {[
+            { label: '真实花费', total: real, isSimulated: false },
+            { label: '预计', total: simulated, isSimulated: true },
+          ].map(
+            ({ label, total, isSimulated }) =>
+              total.jobs > 0 && (
+                <p key={label}>
+                  {label} <strong>{formatPrice(total.cents, isSimulated)}</strong>
+                  {total.speechCents > 0 && total.videoCents > 0 && (
+                    <span className="muted">
+                      ：配音 {formatYuan(total.speechCents)}，视频 {formatYuan(total.videoCents)}
+                    </span>
+                  )}
+                  {total.imageCents > 0 && (
+                    <span className="muted">，其中参考图 {formatYuan(total.imageCents)}</span>
+                  )}
+                  {budget.limitCents !== null && (
+                    <span className={(total.leftCents ?? 0) < 0 ? 'warning-text' : 'muted'}>
+                      。{describeLeft(total)}
+                    </span>
+                  )}
+                </p>
+              ),
+          )}
+          {!fingerprint && <p className="muted">没有要做的。</p>}
+          {submitMinutes !== null && (
+            <p className="muted">
+              {`供应商限制每分钟提交几次，全部交上去大约要 ${submitMinutes} 分钟。还没交的可以取消，交上去之后不能取消。`}
+            </p>
+          )}
+        </div>
+        <Button
+          size="large"
+          variant={isReal ? 'paid' : 'primary'}
+          icon={isReal ? Wallet : Sparkles}
+          disabled={disabled}
+          onClick={() => void generate()}
+        >
+          {isReal
+            ? `花 ${formatYuan(real.cents)} 做 ${count}`
+            : fingerprint
+              ? `做 ${count}，预计 ${formatPrice(simulated.cents, true)}`
+              : '没有要做的'}
+        </Button>
+      </div>
+    </footer>
+  );
+}

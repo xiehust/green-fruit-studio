@@ -13,7 +13,7 @@ import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { ApiFailure, api } from '../api.ts';
 import { formatBudget } from '../budget.ts';
-import { comparePath } from '../links.ts';
+import { canvasPath, comparePath } from '../links.ts';
 import { formatYuan } from '../money.ts';
 import { Button, ButtonLink } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
@@ -239,7 +239,7 @@ function Confirmed({ saved, usedBy }: { saved: Breakdown; usedBy: string | null 
         variant="primary"
         icon={ArrowRight}
         className="icon-end"
-        to={`/episodes/${episodeId}`}
+        to={canvasPath(episodeId)}
       >
         去看镜头
       </ButtonLink>

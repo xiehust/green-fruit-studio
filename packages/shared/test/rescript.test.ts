@@ -268,7 +268,7 @@ test('整场换了先后，一次挪一场；只挪几段的，挪镜头', async
   );
 });
 
-test('挪走、插进合成一段的镜头，都会分开，前面的留在原来那一段', async () => {
+test('挪走、插进合成一段的镜头，都会分开，各自换成新的段', async () => {
   const { input, plan } = await setUp((paragraphs) => {
     paragraphs.splice(3, 0, '一只黑猫跑过铁轨。');
   });
@@ -281,8 +281,10 @@ test('挪走、插进合成一段的镜头，都会分开，前面的留在原�
     { key: added.key, choice: 'own', own: { shots: added.draft } },
   ]);
   const segmentOf = (id: string) => after.find((shot) => shot.id === id)?.segmentId;
-  expect(segmentOf(second.id)).toBe(second.segmentId);
+  expect(segmentOf(first.id)).toBe(first.segmentId);
+  expect(segmentOf(second.id)).toMatch(/^new:/);
   expect(segmentOf(third.id)).toMatch(/^new:/);
+  expect(segmentOf(third.id)).not.toBe(segmentOf(second.id));
 });
 
 test('手工加的镜头没有出处，一个字都不动，也不会被挪走', async () => {

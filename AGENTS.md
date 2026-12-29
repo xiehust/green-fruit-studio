@@ -37,13 +37,17 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 用了 `useVersionedForm` 或 `useCreate` 的页面，有未保存的内容时，点链接、后退或关闭页面都会先确认，只换地址里问号后面的部分也算，不用另外写。`useCreate` 的第二个参数传表单现在的全部内容，没有表单时传 `null`。两个都不用的表单，自己调用 `useUnsaved`。
 - 新建和其他不能重复执行的请求，由界面带上 `requestId`，重试时不变；数据库用唯一约束保证只执行一次，重复请求返回第一次的结果。照着新建作品写（`NewWorkPage.tsx`、`useCreate.ts`、`routes/works.ts`）。没收到回答时，提示“不确定有没有成功”，不能说失败。花钱的请求用 `useSubmission`：没收到回答时，弄清那一份之前不能提交别的，再试也原样重发，因为服务器对同一个编号只认第一次的内容。凡是靠重新读一次来决定能不能花钱的，用 `useLatest` 的 `read`，它返回有没有真的读到；没读到就不能当成没有变化，也不能提交。要问人的事一次问完，不连着弹两个确认框，双击会把两个都点过去。
 - 界面的颜色、字号和圆角只写在 `apps/web/src/styles/tokens.css` 的变量里，深浅两色各一套，别处不写死颜色。改颜色后跑 `e2e/shell.test.ts`，它用 axe 在两种颜色下检查每个页面；新页面要加进去，或者照着 `script.test.ts` 用 `e2e/accessibility.ts`。
+- 列表里的小图用 `MediaPlayer.tsx` 的 `Picture`、`VideoThumb` 和 `ImageThumb`，它们读 `/api/media/:id/thumbnail`：图片缩小，视频取开头一帧，做好后存在媒体目录的 `.thumbnails` 里。不要在列表里直接放原图或 `<video>`。只有 `THUMBNAIL_WIDTHS` 里的几种宽度。
+- 画布（`apps/web/src/canvas`）的位置全部由 `layout.ts` 算出，不保存。加了新的内容，先加进 `/api/episodes/:id/canvas` 和 `layout.ts`，再在 `nodes.tsx` 里画。节点的 `data` 里只放能写成 JSON 的内容，没有变的节点才不会重画；操作放在 `BoardContext`。不能拖的节点 React Flow 不让点，要在 `canvas.css` 里打开 `pointer-events`。进度只用顶栏已经在刷新的那一份（`usePlace`），整张画布只在写操作之后重新读。
+- 选中了哪个镜头写在地址里：`canvasPath(集, 镜头)`。集、镜头和画布的地址都用 `links.ts` 里的函数。一个镜头现在怎么样，用 `stages.ts` 的 `lookOfShot`，各处说法一致。
 - 点了会真的花钱的按钮用 `variant="paid"`，旁边写清金额和能不能取消；模拟的不能用它。生成视频用 `apps/web/src/generate/GeneratePanel.tsx`，不在页面里另写。
+- 一个镜头的画面和台词、生成、记录用 `apps/web/src/shot/ShotInspector.tsx`，只要镜头编号。同一页里还要候选的，外面放 `ShotProvider`，里面用 `ShotTabs` 和 `useShot`，两边看到的才是同一份。标签都一直在页面里，没打开的只是看不见；移到某一处用 `JumpButton` 或 `useJump`，会先打开那个标签。地址后面写 `#` 加编号，打开时也会直接到那里。
 - 按钮、输入框、下拉、菜单、确认框等用 `apps/web/src/ui/` 里的，不要在页面里另写。弹出层、下拉和确认框用的是 Base UI，焦点和键盘由它管。先问一句再做的事用 `useConfirm`，不用 `window.confirm`。`notify` 只说做好了，或者和当前页面无关的失败；要人处理的、不确定的和冲突，写在页面里。
 - 新页面在 `pages.ts` 里登记，用到时才下载它的脚本。首页的文字都在 `home/words.ts`，去哪里处理都在 `links.ts`；多了一种要主人处理的事，就加进 `HomeTodo` 和 `apps/api/src/home.ts` 的 `readTodos`；可以不管的，再加进 `dismissalOf`，让人能收起，和钱有关的不能收起。收起是所有成员共用的，收起之后又有新的失败或改动时要重新提醒。没有生成成功的由 `failures.ts` 列出，内容改过或又提交过就不再提。
 - 首页按 `updated_at` 和各种记录的时间找“上次做到哪里”。加了主人会改的新表，或者只删不改的操作，都要让 `readChangedAt` 和 `readEpisodes` 看得到。只是先后变了的不算，由 `moveAfter` 写明移动的是哪一个。
 - 密钥之类的内容不放进 `useVersionedForm` 和 `useCreate` 的表单，表单的内容会拿去比较、合并和说明冲突。照着 `models/useProviderEditor.ts` 写：表单里只放一个记号，每改一次换一个数（只记“填了没有”会分不出换了一把），发出去时才换成真的，保存或放弃后立刻清空。它没有“改回去”可以提交，所以没收到回答之后又不换了时，用 `useVersionedForm` 的 `settle` 先弄清上次换成了没有，再保存别的。输入框不用 `type="password"`，浏览器会提出保存密码；用 `className="secret"` 遮住内容。
 - 从别的页面去设置模型时，链接写成 `/models?from=现在的地址`，设置好之后会给出回来的按钮。只认 `/works/` 和 `/episodes/` 下的地址，参数只认 `?episode=` 加一个编号，见 `models/describe.ts` 的 `returnPath`。
-- 顶栏的步骤在 `shell/steps.ts`，左边窄栏的入口在 `shell/Rail.tsx`，都是加一项就行；没做好的页面不加。页面用 `Page` 或 `Workspace` 排版。属于某部作品、地址里又没有作品编号的页面，读到内容后调用 `useEnterWork`，顶栏才知道在哪里。`useBackground` 只用在顶栏和侧栏，没读到时用 `NotLoaded` 写明。左边有列表的页面放进 `App.tsx` 的 `WorkspaceLayout` 里，换一项时列表才不会重建。
+- 顶栏的步骤在 `shell/steps.ts`，画布是总览，用 `isOverview` 和后面的步骤隔开；左边窄栏的入口在 `shell/Rail.tsx`，都是加一项就行；没做好的页面不加。页面用 `Page` 或 `Workspace` 排版。属于某部作品、地址里又没有作品编号的页面，读到内容后调用 `useEnterWork`，顶栏才知道在哪里。`useBackground` 只用在顶栏和侧栏，没读到时用 `NotLoaded` 写明。左边有列表的页面放进 `App.tsx` 的 `WorkspaceLayout` 里，换一项时列表才不会重建。
 - 存成 JSON 的内容后来加了字段时，旧的数据里没有它。读出来先补齐，照着 `completeConnectionTest` 写，不要让页面自己去判断。页面显示出错时由 `PageBoundary` 接住，写中文、能重试；页面里有自己的列表时，把右边的内容单独包一层。
 - 没有保存、没有做成的提示要在看得见的地方：表单用 `SaveSection`，其余用 `Problem`。测试时用 `toBeInViewport`，`toBeVisible` 在屏幕外也算通过。
 - 内容安全策略不允许写在网页里的脚本和样式，也不允许 `data:` 字体，不要为界面放宽它。
@@ -52,14 +56,16 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - `version` 和 `saveId` 只管文字。参考图每次更换都是新的编号，换图时用 `replaces`、定稿时用 `imageIds` 核对，不改 `version`，所以换图不会和正在编辑的文字冲突。生成段另选的视频模型也一样，用 `replaces` 核对。
 - 镜头和场记录的是造型和地点的编号，生成时只读它们的当前定稿（`readSegmentSnapshot`），不读正在改的内容；生成任务和候选记录用到的那一版 `approved_references`。定稿写入后，数据库拒绝修改和删除。
 - 集、场、镜头的 `id` 和镜头的 `number` 永久不变，先后只存在 `position` 里，用 `ordering.ts` 改，不动 `version`。引用它们时不要用位置。
-- 每个镜头都属于一个生成段（`segments`），新建时各自一段。段内镜头的先后以 `shots.position` 为准。
+- 每个镜头都属于一个生成段（`segments`），新建时各自一段；确认拆分稿时，太短的会合成一段，所以不能假定一段只有一个镜头。段内镜头的先后以 `shots.position` 为准。
+- 会改段里有哪些镜头的操作，都先用 `lockSegments` 锁住作品、场和段，锁住之后再读和核对，不能先核对再锁；提交任务锁的是作品。合成一段和拆开只用 `apps/api/src/regroup.ts`，界面用 `apps/web/src/segment/RegroupDialog.tsx`。不再用的段不删，`retired_shots` 不为空；按编号读写 `segments` 时都要排除它，为它花钱、选用它的候选都要拒绝（[ADR 0016](docs/adr/0016-regrouping-keeps-old-segments.md)）。
 - 供应商的限制和写法只放在 `packages/models`，不写进镜头规则、数据库约束和界面。提示词只由它拼出，改了拼法也要让 `checkPrompt` 能查出错误。会写进提示词的文字字段都要加进 `mapTexts`，否则里面的角色名不会替换（[ADR 0009](docs/adr/0009-prompts-are-assembled-from-shot-fields.md)）。
 - 调用外部程序时只传它需要的环境变量，不把整个 `process.env` 交出去，里面有主密钥和数据库密码。
 - 媒体文件只通过 `@green-fruit/media` 读写，视频之类的大文件传流，不整个读进内存。先 `write` 写好文件，再在事务里加 `media_files` 记录；写库出错时不删文件。来自外部的图片（包括 AI 生成的）都先过 `inspectImage`，音频和视频先过 `inspectAudioVideo`。引用媒体文件的新表要加进 `clean-media.ts`。
 - 删除媒体文件只用 `packages/jobs` 的 `removeIfUnreferenced`，不直接调用 `media.remove`。它在删之前马上用一条查询核对全部记录，有任何记录引用就不删；分几次读会漏掉正在移动的引用。查不出来、拿不准的都留下，以后由 `media:clean` 清理。不通过外键、直接记下文件编号的新表，要加进 `findUnreferenced`。换掉一个结果之前，先确认新的更好（`keepRejected`）。
-- 生成任务的状态只用 `packages/jobs` 的 `transitions` 改：先核对现在的状态，再在同一个事务里改状态、费用并留下记录。联系供应商之前必须先 `startSubmitting`；供应商的错误只有 `RejectedError` 和 `RetryLaterError` 表示确定没有执行：前者结束任务，后者回到排队自动再试。其他都当作不知道结果，标为状态不明，不自动重交；只有供应商书面保证重复提交只算一次的（`repeatable`），才在限定时间内用同一个账户再交。先联系供应商、再写回来的步骤，都传入发出请求时的任务（`Sent`），状态和编号变了就丢弃（[ADR 0006](docs/adr/0006-no-automatic-resubmission.md)、[ADR 0010](docs/adr/0010-jobs-are-the-only-ledger.md)）。
+- 生成任务的状态只用 `packages/jobs` 的 `transitions` 改：先核对现在的状态，再在同一个事务里改状态、费用并留下记录。联系供应商之前必须先 `startSubmitting`；供应商的错误只有 `RejectedError` 和 `RetryLaterError` 表示确定没有执行：前者结束任务，后者回到排队自动再试；其中 `NeedsTopUpError`（余额不足）会让同一个供应商其余排队的也停下，提醒主人充值。停下的再交之前，都先用 `readHeldReasons`（`apps/api/src/held-content.ts`，后台也用它）核对：超过 24 小时、内容或价格变了，就用 `askToConfirm` 等主人确认，不能直接交；`jobs.input` 里加了会发给模型的内容时，也要加进那里的 `keyOf`。其他都当作不知道结果，标为状态不明，不自动重交；只有供应商书面保证重复提交只算一次的（`repeatable`），才在限定时间内用同一个账户再交。先联系供应商、再写回来的步骤，都传入发出请求时的任务（`Sent`），状态和编号变了就丢弃（[ADR 0006](docs/adr/0006-no-automatic-resubmission.md)、[ADR 0010](docs/adr/0010-jobs-are-the-only-ledger.md)）。
 - 拿到供应商结果之后，只能用 `apps/worker/src/results.ts` 的 `saveResult` 保存；没有编号的先 `receiveResult`。不要在别处写文件后直接入库，否则中途失败会丢掉已经付费的结果。接真实接口前先看[清单](docs/real-models.md)。
 - 提交会花钱的请求都要经过 `submitJobs`，由它检查并占用预算。界面带上看过的报价的指纹，内容或价格变了就不提交。真实视频的指纹里还有报价时看过哪些任务（`readPendingVideos` 的 `seen`），所以又提交过一个之后，不管做完没有，旧页面都不能再提交。拆剧本也一样，每一集都带上看到的最近一次拆分（`lastJobId`），对不上就不提交。提交时把完整快照存进 `jobs.input`，执行时只读它，不读镜头现在的内容。
+- 一次给很多镜头报价和提交，用 `packages/shared/src/batch.ts` 的接口和界面的 `<BatchDialog>`，不在页面里另写。能做什么、多少钱、不能做的原因，都由 `apps/api/src/batches.ts` 的 `planBatch` 一次算出，报价和要建的任务来自同一次计算；新的原因要给出去哪里处理（`BatchPlace`）。一批就是同一个 `request_id` 的全部任务，不另外存。缺配音的段这一次只做配音，不自动接着出视频。只读的 POST 请求给 `api` 传 `isRead`。
 - 会改“拆剧本”默认模型的端到端测试，和要看全部作品的首页测试，用 `test.use(inStudio(…))` 换到 `e2e/studios.ts` 里的另一套 studio。主要的那一套一直用模拟的，别的测试靠它。测试途中不启动或停止容器，会让别的测试正在打开的页面失败。
 - 剧本页（`apps/web/src/script`）的保存都在 `breakdown-editing.ts`，不依赖 React：先用 `applyOperations` 在界面上算出来，再依次发给服务器。改了它，照着 `apps/api/test/breakdown-editing.test.ts` 加一条，那里接的是真的接口。
   - 页面上的操作用 `useRewriting` 的 `act`，会让正在改写的镜头消失时它先问；要关掉表单的先调用 `leave`。对话框和表单用 `tryRun`：没做成时返回原因，写在里面，不关掉，填的内容留着。
@@ -68,10 +74,13 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 动作里的字，只有整段照抄原文、前后都是句子的分界、主人又没有改写过（`isRewritten`）时，程序才能去掉；其余的不动，记进 `leftover` 提醒主人看。还没有人念、正在问主人的字，问清楚之前仍算叙述，留在动作里。
 - 剧本页加了新的问题，要在 `IssuesPane.tsx` 的 `KINDS` 里写图标和合在一起时的说法；有几种办法、程序又没有倾向的，按 `undecided` 显示。
 - 剧本的原文写入后不改。拆分稿里的台词只存在原文的哪里，文字用 `lineText` 取；要改拆分稿，就在 `breakdown.ts` 加一种操作，在 `breakdown-edit.ts` 实现，不接受整份内容。核对和编辑都是 `packages/shared` 里的纯函数，界面和服务器用同一份。模型来读、程序来审：哪些是标题和台词、谁说的，都听模型的，程序不猜也不改，只保证引用逐字一致，并按冒号、引号和括号的位置逐字对账，没有去处的字列出来问主人。发现认不出的写法时，不要加认词的规则，把它加进 `test/support/random.ts` 的 `TRICKY`，看它会不会被问到；猜格式的规则只给模拟的模型用（`packages/models/src/format-rules.ts`）。加了新的操作或问题，也加进 `test/support/breakdowns.ts` 的随机操作：它检查原文不会丢、台词不会变，每个处理办法都真的有用（[ADR 0015](docs/adr/0015-breakdowns-point-at-the-script.md)）。
-- 换剧本（[ADR 0016](docs/adr/0016-changing-the-script-of-an-episode.md)）的比较和修改都是 `packages/shared` 里的纯函数：`planRescript` 找出要决定的，`applyRescript` 按决定算出改好的一集，`apps/api/src/rescript-write.ts` 只负责写库。
+- 换剧本（[ADR 0017](docs/adr/0017-changing-the-script-of-an-episode.md)）的比较和修改都是 `packages/shared` 里的纯函数：`planRescript` 找出要决定的，`applyRescript` 按决定算出改好的一集，`apps/api/src/rescript-write.ts` 只负责写库。
   - 不确定的写进 `problems`，不给“照新的改”，不要加认词的规则。没有做成要决定的一处，也要进 `unaffected`：`rescript-random.test.ts` 会查每一处不同都列了出来，没有动过的镜头一个字不变，换回旧剧本不再问。
   - `shot_sources` 的段落编号按 `episodes.script_episode_id` 那份剧本算。会过期多少只在事务里真的改一遍再比较，不另算；预览和确认用同一个 `apply`。
-  - 撤销靠 `rescript-undo.ts` 存下的整行。场、段、镜头或台词的表加了换剧本会改的列时，要加进它的 `COLUMNS`；加了引用镜头、段或台词的表时，要在 `readLinks` 里记下，删掉的才接得回来。
+  - 确认和撤销都先用 `lockEpisode` 锁住，锁住之后再读和核对。合成的一段要分开时，由 `rescript-write.ts` 的 `SegmentSplitter` 处理，规则和 `regroup.ts` 一样。
+  - 撤销靠 `rescript-undo.ts` 存下的整行。场、段、镜头或台词的表加了换剧本会改的列时，要加进它的 `COLUMNS`；加了引用镜头、段或台词的表时，要在 `readLinks` 里记下，删掉的才接得回来；里面有花过钱的结果的，也要加进 `whyNotUndo`，它们挂在换剧本时新加的镜头、段或台词上时不能撤销。
+  - 镜头在哪一场由 `rescript-scenes.ts` 按标题算，一段里几个人的话由 `rescript-speech.ts` 按引号对。改了它们，用 `SEEDS=2000` 跑 `rescript-follow.test.ts`：全部照新的改完，要和直接照新剧本做的一样。
+  - 比较在接口服务里直接算，写满 8000 字的一集也要在一秒左右算完：一段拆给很多镜头时只逐字比一遍，按编号查表，不在循环里找。
   - 对照页在 `apps/web/src/rescript`：决定和写过的内容确认之前只在页面上（`useDecisions`），按 `key` 记，重新读取后仍然对得上；决定过的一处变了，就要重新决定，写过的留着。新的一种差异要在 `words.ts` 和 `ChangeCard.tsx` 里写明，也加进 `collect`。
   - 只拆几段的任务 `input.only` 不为空，读整集的拆分任务时用 `isPartialSplit` 去掉它们。
 - 模型拆剧本的回答只由 `packages/models` 的 `readAnswer` 读取，它不相信任何字段。改了提示词或格式，就把 `BREAKDOWN_PROMPT_VERSION` 加 1。拆分任务的回答先用 `saveAnswer` 存下，再由 `concludeBreakdown` 建成拆分稿；存下之前，核对出什么错都不能抛出。它没有“状态不明”，中断就是失败；一直处理不了的，`recoverInterrupted` 试满次数后也标为失败。花费按 `job_answers` 里每一次的用量逐次算，没有给用量、或者给的离谱（`isPlausibleUsage`）的，按一次预计。

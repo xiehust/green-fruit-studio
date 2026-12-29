@@ -250,6 +250,19 @@
   font-size: var(--size-small);
 }
 
+.rescript-combined {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  white-space: pre-line;
+}
+
+.rescript-actions {
+  display: grid;
+  gap: 6px;
+  white-space: pre-line;
+}
+
 .rescript-order {
   display: grid;
   gap: 3px;

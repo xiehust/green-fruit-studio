@@ -107,6 +107,8 @@ export interface VideoModel {
   upscale: string | null;
   /** 提交之后还能不能取消。 */
   canCancel: boolean;
+  /** 每分钟最多提交几次，上传素材也各按这个数算。没有这个限制时为 null。 */
+  submitsPerMinute: number | null;
   /** 供应商的控制台：充值、看用量和生成记录。模拟的没有。 */
   consoleUrl: string | null;
   prepare(segment: SegmentSnapshot): PreparedVideo;
@@ -231,6 +233,8 @@ export interface VideoVendor extends VendorIdentity {
 export class RejectedError extends Error {}
 /** 这一次确定没有执行，过一会儿自动再试。message 可以直接显示。 */
 export class RetryLaterError extends Error {}
+/** 账户余额不足，确定没有执行。充值之前再交多少次都一样，所以同一个供应商其余的也先停下来。 */
+export class NeedsTopUpError extends RetryLaterError {}
 /** 太频繁。是我们问得太多，不能说明任务有问题。 */
 export class RateLimitedError extends RetryLaterError {}
 /** 要人先处理，自动重试没有用，例如下载地址不在允许的域名里。message 写明怎么办。 */

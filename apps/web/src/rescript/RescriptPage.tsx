@@ -3,7 +3,7 @@ import { FileUp } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { LoadedView } from '../LoadedView.tsx';
-import { comparePath, scriptPath } from '../links.ts';
+import { canvasPath, comparePath, scriptPath } from '../links.ts';
 import { ImportDialog } from '../script/ImportDialog.tsx';
 import { Page } from '../shell/Page.tsx';
 import { useEnterWork } from '../shell/place.tsx';
@@ -110,7 +110,7 @@ function HistoryView({
   return (
     <Page
       title={`换剧本 · ${episode.label}`}
-      back={<Link to={`/episodes/${episode.id}`}>← 这一集的镜头</Link>}
+      back={<Link to={canvasPath(episode.id)}>← 这一集的画布</Link>}
       actions={
         <Button variant="primary" icon={FileUp} onClick={() => setImporting(true)}>
           {records.length > 0 ? '再换一次' : '换剧本'}

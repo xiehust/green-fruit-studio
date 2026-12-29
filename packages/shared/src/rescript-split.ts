@@ -14,7 +14,7 @@ import {
   matchKnown,
 } from './breakdown-check.ts';
 import type { AddedChange, CharacterRef, OwnShot } from './rescript.ts';
-import { isHeading } from './rescript-plan.ts';
+import { isHeading } from './rescript-scenes.ts';
 import type { SplitProposal } from './rescript-views.ts';
 import { readSource, type ScriptSource } from './script.ts';
 
@@ -44,7 +44,7 @@ export function proposeShots(
     known: KnownSettings;
     limits: SegmentLimits;
   },
-  change: Pick<AddedChange, 'next' | 'place'>,
+  change: Pick<AddedChange, 'next' | 'place' | 'draft'>,
 ): SplitProposal | null {
   const isInside = (number: number) => change.next.includes(paragraphs[number - 1] ?? 0);
   if (!change.next.every((one) => paragraphs.includes(one))) return null;
@@ -81,6 +81,9 @@ export function proposeShots(
       }),
     });
   }
+  // 最后一个标题后面只有挪进来的镜头，模型没有拆到，照程序摆好的留着这一场。
+  const last = change.draft.groups.at(-1);
+  if (last?.scene && last.shots.length === 0) groups.push(last);
   const omitted = [...content.withoutShot.map((one) => one.paragraph), ...content.skipped];
   const skipped = omitted
     .filter(isInside)

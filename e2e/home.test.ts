@@ -11,6 +11,7 @@ import {
   createWork,
   openFromMenu,
   openReadyShot,
+  openTab,
   save,
   signInWithPassword,
   workCard,
@@ -22,9 +23,13 @@ test.use(inStudio(HOME));
 
 const SLOW = { timeout: 30_000 };
 const region = (page: Page, name: string) => page.getByRole('region', { name, exact: true });
+/** 镜头页的记录，没打开那个标签时也找得到。 */
+const recordsOf = (page: Page) =>
+  page.getByRole('region', { name: '这个镜头的生成记录', includeHidden: true });
 const importDialog = (page: Page) => page.getByRole('dialog', { name: '导入剧本' });
 const videos = (page: Page) => region(page, '生成视频');
 const generate = async (page: Page, count: number) => {
+  await openTab(page, '生成');
   await videos(page)
     .getByRole('button', { name: /^生成视频，/ })
     .click();
@@ -102,7 +107,7 @@ test('接着上次做：停在哪里、一下就到；做完之后跟着变', as
   await expect(card).toContainText('设定 都已定稿');
   await expect(card).toContainText('分镜 0 / 1');
   await expect(card).toContainText('这一集花了 5.00 元（模拟，没有花钱）');
-  await expect(card.getByRole('link', { name: '镜头 1：待选用' })).toBeVisible();
+  await expect(card.getByRole('link', { name: '镜头 1：2 个候选，待选用' })).toBeVisible();
   const todos = region(page, '要你处理');
   await expect(todos.getByRole('listitem')).toHaveCount(1);
   await expect(todos).toContainText('镜头 1 选一个候选');
@@ -131,6 +136,7 @@ test('正在生成的会自己更新；和钱有关的排在最前，按钮直�
   test.slow();
   await signInWithPassword(page);
   await openReadyShot(page, { name: '天台来信' });
+  await openTab(page, '生成');
   await choose(videos(page).getByLabel('模拟哪种情况'), '提交超时，但其实已经收到');
   await videos(page)
     .getByRole('button', { name: /^生成视频，/ })
@@ -151,6 +157,7 @@ test('正在生成的会自己更新；和钱有关的排在最前，按钮直�
   await todos.getByRole('link', { name: /^处理：天台来信/ }).click();
   await expect(page.getByRole('article', { name: '视频' })).toBeFocused();
 
+  await openTab(page, '生成');
   await choose(videos(page).getByLabel('模拟哪种情况'), '排队很久');
   await videos(page)
     .getByRole('button', { name: /^生成视频，/ })
@@ -164,6 +171,7 @@ test('没有生成成功的写明原因，按钮直接到那一条；可以收�
   test.slow();
   await signInWithPassword(page);
   await openReadyShot(page, { name: '七年之后' });
+  await openTab(page, '生成');
   await choose(videos(page).getByLabel('模拟哪种情况'), '审核不通过');
   await videos(page)
     .getByRole('button', { name: /^生成视频，/ })
@@ -229,6 +237,8 @@ for (const width of [1280, 1440]) {
     });
     expect({ fits, clipped }).toEqual({ fits: true, clipped: 0 });
     await checkAccessibility('dark')(page, '40 个镜头');
+    // 首页还在定时刷新，结束时正好读到一半的不算失败。
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
   });
 }
 
@@ -269,10 +279,10 @@ test('本月花费写明是模拟的；按画幅筛选、按名称排序；作�
   await expect(page.getByLabel('名称')).toHaveValue('雨夜站台');
 });
 
-test('点作品直接到上次停下的地方：有集就到分镜，还没有剧本就去导入', async ({ page }) => {
+test('点作品直接到上次停下的地方：有集就到画布，还没有剧本就去导入', async ({ page }) => {
   await signInWithPassword(page);
   await page.getByRole('link', { name: '雨夜站台', exact: true }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('第 1 集 · 重逢');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('画布：第 1 集 · 重逢');
   await openHome(page);
   await expect(workCard(page, '空白的')).toContainText('还没有剧本');
   await page.getByRole('button', { name: '空白的', exact: true }).click();
@@ -364,13 +374,14 @@ test('真实的任务一直查不到、不再等、付了钱没下载下来：�
   const step = (value: 'broken' | 'finished') => setStep('撑伞等人', value);
   await step('broken');
   await openReadyShot(page, { name: '断了信号', action: '撑伞等人' });
+  await openTab(page, '生成');
   await choose(videos(page).getByLabel('视频模型'), 'MAGI-2');
   await answer(page, 'MAGI-2 会真的花钱', '用 MAGI-2');
   await videos(page)
     .getByRole('button', { name: /^花 1\.50 元 生成视频/ })
     .click();
-  const records = region(page, '这个镜头的生成记录');
-  await expect(records.getByRole('article')).toHaveCount(1);
+  const records = recordsOf(page);
+  await expect(records.locator('article')).toHaveCount(1);
 
   await openHome(page);
   const todos = region(page, '要你处理');
@@ -407,6 +418,7 @@ test('真实的任务一直查不到、不再等、付了钱没下载下来：�
   await expect(card).toContainText('这一集花了 1.50 元');
 
   await openReadyShot(page, { name: '没下载下来' });
+  await openTab(page, '生成');
   await choose(videos(page).getByLabel('模拟哪种情况'), '第一次下载不下来，要手动重试');
   await videos(page)
     .getByRole('button', { name: /^生成视频，/ })

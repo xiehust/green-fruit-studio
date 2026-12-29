@@ -254,9 +254,9 @@ export function settingsClient(client: Client) {
   };
 }
 
-/** 媒体目录里的文件，不包括临时目录。 */
+/** 媒体目录里的文件，不包括临时目录和小图。 */
 export const mediaFiles = async (studio: Studio) =>
-  (await readdir(studio.mediaDirectory)).filter((name) => name !== '.tmp');
+  (await readdir(studio.mediaDirectory)).filter((name) => !name.startsWith('.'));
 
 /** 有记录的文件必须都在磁盘上，而且大小一致。返回记录和文件的数量。 */
 export async function expectRecordsHaveFiles(studio: Studio) {

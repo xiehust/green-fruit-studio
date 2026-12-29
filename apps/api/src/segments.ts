@@ -29,10 +29,30 @@ export async function findSegment(db: Kysely<Database>, id: string): Promise<Seg
     .selectFrom('segments')
     .select(['id', 'blocking', 'video_model as videoModel', 'version', 'save_id as saveId'])
     .where('id', '=', id)
+    .where('retired_shots', 'is', null)
     .executeTakeFirst();
-  if (!segment) throw new ApiError(404, 'not_found', '没有这个生成段');
-  return segment;
+  if (!segment) throw await whyNoSegment(db, id);
+  const shots = await db
+    .selectFrom('shots')
+    .select(['id', 'number'])
+    .where('segment_id', '=', id)
+    .orderBy('position')
+    .execute();
+  return { ...segment, shots };
 }
+
+/** 找不到正在用的段时，说清楚是没有了，还是合成一段或拆开之后不再用了。 */
+export async function whyNoSegment(db: Kysely<Database>, id: string): Promise<ApiError> {
+  const retired = await db
+    .selectFrom('segments')
+    .select('id')
+    .where('id', '=', id)
+    .executeTakeFirst();
+  return retired
+    ? new ApiError(409, 'not_ready', RETIRED)
+    : new ApiError(404, 'not_found', '没有这个生成段');
+}
+const RETIRED = '这几个镜头刚合成一段，或者拆开了，原来的那一段不再用。请刷新页面';
 
 export interface SegmentShot extends ShotContent {
   id: string;
@@ -91,7 +111,43 @@ export async function readSegmentIn(
 export async function readSegments(
   db: Kysely<Database>,
   segmentIds: readonly string[],
+  {
+    videoModel,
+  }: {
+    /** 这一次统一用的模型，不管各段选的是什么。只影响算出来的结果，不会改掉各段的选择。 */
+    videoModel?: string | null | undefined;
+  } = {},
 ): Promise<Map<string, SegmentContent>> {
+  const loaded = await loadSegments(db, segmentIds);
+  if (!loaded) return new Map();
+  const { sources, assemble } = loaded;
+  return new Map(
+    sources.map((source) => {
+      const model = videoModel ? { own_video_model: videoModel } : {};
+      const isOwn = (shot: { segment_id: string }) => shot.segment_id === source.id;
+      return [source.id, assemble({ ...source, ...model }, isOwn)];
+    }),
+  );
+}
+
+/** 假如换一种分法，每一段会是什么样子。shotIds 都要是 segmentIds 里的镜头，在同一场。 */
+export async function readRegrouped(
+  db: Kysely<Database>,
+  segmentIds: readonly string[],
+  groups: readonly { shotIds: readonly string[]; blocking: string; videoModel: string | null }[],
+): Promise<SegmentContent[]> {
+  const loaded = await loadSegments(db, segmentIds);
+  const [source] = loaded?.sources ?? [];
+  if (!loaded || !source) return [];
+  return groups.map(({ shotIds, blocking, videoModel }) =>
+    loaded.assemble({ ...source, id: '', blocking, own_video_model: videoModel }, ({ id }) =>
+      shotIds.includes(id),
+    ),
+  );
+}
+
+/** 读出这几段用到的全部内容，和把一组镜头拼成一段的办法。 */
+async function loadSegments(db: Kysely<Database>, segmentIds: readonly string[]) {
   const sources = await db
     .selectFrom('segments')
     .innerJoin('scenes', 'scenes.id', 'segments.scene_id')
@@ -112,7 +168,7 @@ export async function readSegments(
     ])
     .where('segments.id', '=', anyOf(segmentIds))
     .execute();
-  if (sources.length === 0) return new Map();
+  if (sources.length === 0) return null;
   const unique = (ids: string[]) => [...new Set(ids)];
   const workIds = unique(sources.map((source) => source.work_id));
 
@@ -183,17 +239,19 @@ export async function readSegments(
     takes,
     names: await readNames(db, workIds, characters),
   };
-  return new Map(
-    sources.map((source) => {
-      const around = shotsOf.get(source.scene_id) ?? [];
-      const indexes = around.flatMap((shot, index) => (shot.segment_id === source.id ? index : []));
-      const isBroken = indexes.some(
-        (value, index) => index > 0 && value !== (indexes[index - 1] ?? 0) + 1,
-      );
-      const shots = around.filter((shot) => shot.segment_id === source.id).map(toShot);
-      return [source.id, assembleSegment({ ...source, shots, isBroken }, rows)];
-    }),
-  );
+  /** isOwn 决定哪些镜头属于这一段。 */
+  const assemble = (
+    source: (typeof sources)[number],
+    isOwn: (shot: { id: string; segment_id: string }) => boolean,
+  ) => {
+    const around = shotsOf.get(source.scene_id) ?? [];
+    const indexes = around.flatMap((shot, index) => (isOwn(shot) ? index : []));
+    const isBroken = indexes.some(
+      (value, index) => index > 0 && value !== (indexes[index - 1] ?? 0) + 1,
+    );
+    return assembleSegment({ ...source, shots: around.filter(isOwn).map(toShot), isBroken }, rows);
+  };
+  return { sources, assemble };
 }
 
 /** 各段共用的内容，按编号取。 */
@@ -272,6 +330,7 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
   };
 
   const { shots } = source;
+  if (shots.length === 0) problems.push(RETIRED);
   if (source.isBroken) {
     problems.push('同一个生成段里的镜头必须前后相连，现在中间隔着别的镜头');
   }
@@ -330,14 +389,14 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
     const current = takes.get(lineId)?.current;
     return current && !current.expired ? current : null;
   };
-  const speechProblems = shots.flatMap(({ number, lines: own }) => {
+  const speechProblems = shots.flatMap(({ id, number, lines: own }) => {
     const waiting = own.filter((line) => !usable(line.id));
     const made = waiting.filter((line) => takes.get(line.id)?.current);
     // 选用的过期了，但已经有新的：重做没有用，要换上新的。
     const remade = made.filter((line) => takes.get(line.id)?.takes.some((take) => !take.expired));
     const expired = made.length - remade.length;
     const missing = waiting.length - made.length;
-    return [
+    const texts = [
       ...(missing > 0 ? [`镜头 ${number} 有 ${missing} 句台词还没有配音`] : []),
       ...(expired > 0
         ? [`镜头 ${number} 有 ${expired} 句台词的配音可能过期，请在“配音”里确认继续用，或者重做`]
@@ -346,8 +405,9 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
         ? [`镜头 ${number} 有 ${remade.length} 句台词已经有新的配音，请在“配音”里选用它`]
         : []),
     ];
+    for (const text of texts) links.push({ text, kind: 'speech', id });
+    return texts;
   });
-  for (const text of speechProblems) links.push({ text, kind: 'speech', id: null });
 
   return {
     id: source.id,

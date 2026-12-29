@@ -72,11 +72,11 @@ test.each([
   expect(costOf(failed)).toEqual({ costCents: 0, costState: 'released' });
 });
 
-test('提交时就被拒绝，例如余额不足：结束并释放，不再重试', async () => {
-  context.fake.next('create', ({ reply }) => reply(400, sandAiError('insufficient_credits')));
+test('提交时就被拒绝：结束并释放，不再重试', async () => {
+  context.fake.next('create', ({ reply }) => reply(400, sandAiError('content_policy_violation')));
   await start();
   const failed = await wait(await context.me.submitVideo(context.shot), 'failed');
-  expect(failed.problem).toContain('余额不足');
+  expect(failed.problem).toContain('审核不通过');
   expect(costOf(failed)).toEqual({ costCents: 0, costState: 'released' });
   expect(context.fake.count('create')).toBe(1);
 });

@@ -22,7 +22,8 @@ import {
   choiceLabel,
   describeEffect,
   describePlace,
-  KIND_LABELS,
+  isOnlyHeading,
+  kindLabel,
   nameShots,
   PROBLEMS,
 } from './words.ts';
@@ -36,6 +37,7 @@ export const ChangeCard = memo(function ChangeCard({
   choice,
   draft,
   actionText,
+  combined,
   onChoose,
   onWrite,
   onWriteAction,
@@ -47,6 +49,8 @@ export const ChangeCard = memo(function ChangeCard({
   draft: OwnDraft | undefined;
   /** 这个镜头自己写的动作。 */
   actionText: string | undefined;
+  /** 这个镜头几处动作合起来的样子，见 useDecisions 的 combinedOf。 */
+  combined: string | null | undefined;
   onChoose: Actions['choose'];
   onWrite: Actions['write'];
   onWriteAction: Actions['writeAction'];
@@ -65,7 +69,7 @@ export const ChangeCard = memo(function ChangeCard({
       <header>
         <h3>
           <Target change={change} rescript={rescript} />
-          {KIND_LABELS[change.kind]}
+          {kindLabel(change)}
         </h3>
         {choice === null && <Badge tone="warn">还没决定</Badge>}
       </header>
@@ -88,7 +92,7 @@ export const ChangeCard = memo(function ChangeCard({
         options={change.choices.map((one) => ({ value: one, label: choiceLabel(change, one) }))}
         onChange={(next) => next && onChoose(change, next)}
       />
-      {change.kind === 'added' && (
+      {change.kind === 'added' && !isOnlyHeading(change) && (
         <SplitOffer
           change={change}
           rescript={rescript}
@@ -109,6 +113,9 @@ export const ChangeCard = memo(function ChangeCard({
           onWriteAction={onWriteAction}
         />
       )}
+      {change.kind === 'action' && choice === 'own' && combined !== undefined && (
+        <Combined change={change} rescript={rescript} text={combined} onChoose={onChoose} />
+      )}
     </section>
   );
 });
@@ -116,7 +123,7 @@ export const ChangeCard = memo(function ChangeCard({
 const shotOf = ({ shots }: Rescript, id: string) => shots.find((shot) => shot.id === id);
 
 function titleOf(change: RescriptChange, rescript: Rescript): string {
-  const label = KIND_LABELS[change.kind];
+  const label = kindLabel(change);
   if ('shotId' in change) {
     return `镜头 ${shotOf(rescript, change.shotId)?.number ?? '?'} ${label}`;
   }
@@ -157,7 +164,7 @@ function Details({ change, rescript }: { change: RescriptChange; rescript: Rescr
   );
   switch (change.kind) {
     case 'title':
-      return <Compare before={change.before || '没有标题'} after={change.after} />;
+      return <Compare before={change.before || '没有标题'} after={change.after || '没有标题'} />;
     case 'scene': {
       const show = ({ location, time }: { location: string; time: string }) =>
         [location, time].filter(Boolean).join(' · ');
@@ -206,6 +213,8 @@ function Details({ change, rescript }: { change: RescriptChange; rescript: Rescr
         <p className="muted">
           第 {change.next.join('、')} 段{change.next.length > 1 && `，共 ${change.next.length} 段`}
           {change.place && `，建议放在${describePlace(rescript, change.place)}`}
+          {change.joins.length > 0 &&
+            `。照新剧本，后面的${namesOf(change.joins, rescript)}也在这新的一场里`}
         </p>
       );
     case 'moved':
@@ -233,8 +242,8 @@ function MovedDetails({
   change: Extract<RescriptChange, { kind: 'moved' }>;
   rescript: Rescript;
 }) {
-  const { to, sceneId, shotIds, splits, problems } = change;
-  if (problems.includes('partial')) return <p>{namesOf(shotIds, rescript)}</p>;
+  const { to, sceneId, shotIds, splits, problems, cause } = change;
+  if (problems.length > 0) return <p>{namesOf(shotIds, rescript)}</p>;
   const sceneOf = (id: string | null) => rescript.scenes.find((one) => one.id === id)?.label ?? '';
   const target =
     to && 'afterSceneId' in to
@@ -245,7 +254,9 @@ function MovedDetails({
   return (
     <>
       <p>
-        {sceneId ? `整场：${sceneOf(sceneId)}` : namesOf(shotIds, rescript)}，挪到{target}
+        {sceneId ? `整场：${sceneOf(sceneId)}` : namesOf(shotIds, rescript)}，
+        {cause === 'heading' ? '场次标题变了，照新剧本应该在' : '挪到'}
+        {target}
       </p>
       {splits.length > 0 && (
         <p className="rescript-problem">
@@ -257,6 +268,51 @@ function MovedDetails({
         </p>
       )}
     </>
+  );
+}
+
+/** 自己写的这一份，和同一个镜头别处照新的改的，合起来的样子。合不起来时请主人写在一起。 */
+function Combined({
+  change,
+  rescript,
+  text,
+  onChoose,
+}: {
+  change: Extract<RescriptChange, { kind: 'action' }>;
+  rescript: Rescript;
+  text: string | null;
+  onChoose: Actions['choose'];
+}) {
+  if (text !== null) {
+    return (
+      <p className="rescript-combined" role="status">
+        <span className="muted">和这个镜头别处的合起来：</span>
+        {text}
+      </p>
+    );
+  }
+  const others = rescript.plan.changes.flatMap((one) =>
+    one.kind === 'action' && one.shotId === change.shotId && one.key !== change.key ? one : [],
+  );
+  const words = others.flatMap((one) => one.edits?.map((edit) => edit.text) ?? []).filter(Boolean);
+  return (
+    <div className="rescript-combined">
+      <p className="rescript-problem" role="alert">
+        <TriangleAlert size={14} aria-hidden />
+        <span>
+          和这个镜头别处改到了同一个地方，合不起来。请写在一起
+          {words.length > 0 && `，别处要改成的是：“${words.join('')}”`}
+        </span>
+      </p>
+      <Button
+        size="small"
+        onClick={() => {
+          for (const one of others) onChoose(one, 'own');
+        }}
+      >
+        都用我写的这一份
+      </Button>
+    </div>
   );
 }
 
@@ -407,7 +463,7 @@ function OwnEditor({
             rows={3}
             onChange={(next) => onWriteAction(change.shotId, next)}
             maxLength={SHOT_ACTION_MAX_LENGTH}
-            hint={others.length > 1 ? '这个镜头有几处动作要改，写的是同一份' : undefined}
+            hint={others.length > 1 ? '这个镜头有几处动作要改，自己写的是同一份' : undefined}
           />
           {words && (
             <Button

@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 import { expect, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
-import { bar, change, decide, NEW, openCompare, openConfirmed, produce } from './rescript.ts';
+import { bar, change, decide, NEW, OLD, openCompare, openConfirmed, produce } from './rescript.ts';
 import { SLOW, steps } from './script.ts';
 import { answer, loseNextResponse } from './support.ts';
 
@@ -76,6 +76,74 @@ test('从剧本页换剧本：逐处决定，看清楚会改什么，一次改�
   await expect(page.getByText('已撤销', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '撤销这一次' })).toHaveCount(0);
   await expect(steps(page).getByRole('link', { name: '分镜' })).toContainText('0 / 5');
+});
+
+test('场次标题变了：镜头换了场要问；中间加了标题能分成新的一场；空了的场写明去掉', async ({
+  page,
+}) => {
+  const { url } = await openConfirmed(page, '标题变了');
+  // 第二场的标题删掉，两场合成一场。
+  await openCompare(page, OLD.replace('1-2 末班车厢 夜 内\n', ''));
+  const moved = change(page, /^换了场：镜头 4、5/);
+  await expect(moved).toContainText('场次标题变了，照新剧本应该在第 1 场');
+  await expect(bar(page)).toContainText('还有 1 处没有决定');
+  await decide(page, /^换了场/, '挪过去');
+  await bar(page).getByRole('button', { name: '看看会改什么' }).click();
+  const dialog = page.getByRole('dialog', { name: '确认之前，看一遍会改什么' });
+  await expect(dialog.getByRole('list', { name: '改动' })).toContainText(
+    '第 2 场 · 末班车厢 · 夜，内景：标题删掉了，里面也没有镜头了，去掉',
+  );
+  await dialog.getByRole('button', { name: '全部改好' }).click();
+  await expect(page.getByRole('button', { name: '撤销这一次' })).toBeVisible();
+
+  // 换回原来的：又多了一个标题，后面的镜头分成新的一场。
+  await page.goto(url);
+  await page.getByRole('link', { name: '换回这一份' }).click();
+  const parted = change(page, /^新的一场第 7 段/);
+  await expect(parted).toContainText('后面的镜头 4、5也在这新的一场里');
+  await expect(parted.getByRole('button', { name: '交给模型拆' })).toHaveCount(0);
+  await decide(page, /^新的一场/, '我自己来');
+  await expect(parted.getByLabel('地点')).toHaveValue('末班车厢');
+  await parted.getByLabel('时间和光线').fill('深夜，内景');
+  await bar(page).getByRole('button', { name: '看看会改什么' }).click();
+  await expect(dialog.getByRole('list', { name: '改动' })).toContainText(
+    '新的一场 · 末班车厢：新加',
+  );
+  await dialog.getByRole('button', { name: '全部改好' }).click();
+  await expect(page.getByRole('button', { name: '撤销这一次' })).toBeVisible();
+});
+
+test('一个镜头的动作有两处要改，一处自己写：看得到合起来的样子；合不起来时请主人写在一起', async ({
+  page,
+}) => {
+  const script = `第 1 集 重逢
+1-1 旧站台 夜 外
+雨停了。
+灯灭了。
+阿栀：你怎么还站在这里，不进去躲一躲雨？`;
+  await openConfirmed(page, '合起来的动作', { text: script, merged: true });
+  await openCompare(page, script.replace('雨停了', '雪停了').replace('灯灭了', '灯亮了'));
+  const cards = change(page, /^镜头 1 动作/);
+  await expect(cards).toHaveCount(2);
+  await cards.nth(1).getByText('照新的改', { exact: true }).click();
+  await cards.nth(0).getByText('我自己来', { exact: true }).click();
+  const action = cards.nth(0).getByLabel('动作', { exact: true });
+  const before = await action.inputValue();
+  await action.fill(before.replace('雪停了', '雪停了很久'));
+  await expect(cards.nth(0).getByRole('status')).toContainText('雪停了很久');
+  await expect(cards.nth(0).getByRole('status')).toContainText('灯亮了');
+
+  await action.fill('全都重写了。');
+  await expect(cards.nth(0).getByRole('alert')).toContainText('合不起来');
+  await expect(cards.nth(0).getByRole('alert')).toContainText('灯亮了');
+  await bar(page).getByRole('button', { name: '看看会改什么' }).click();
+  await expect(bar(page).getByRole('alert')).toContainText('请写在一起');
+  await cards.nth(0).getByRole('button', { name: '都用我写的这一份' }).click();
+  await expect(cards.nth(1).getByRole('radio', { name: '我自己来' })).toBeChecked();
+  await bar(page).getByRole('button', { name: '看看会改什么' }).click();
+  await expect(
+    page.getByRole('dialog').getByRole('region', { name: '合起来的动作' }),
+  ).toContainText('全都重写了。');
 });
 
 test('已经配好音、选用过的：写明几个会过期、重做大约多少钱、删掉的花过多少', async ({ page }) => {

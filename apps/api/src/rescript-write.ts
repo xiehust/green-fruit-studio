@@ -2,6 +2,7 @@ import type { Database } from '@green-fruit/db';
 import {
   type CharacterRef,
   chooseLook,
+  type RescriptEpisode,
   type RescriptScene,
   type RescriptShot,
   type RescriptTarget,
@@ -14,6 +15,7 @@ import { sql, type Transaction } from 'kysely';
 import { anyOf } from './any-of.ts';
 import { type CastMember, createCharacter, createLocation, createLook } from './breakdowns.ts';
 import { ApiError } from './errors.ts';
+import { findBusy, putInUse, retire } from './regroup.ts';
 import type { RescriptState } from './rescript-state.ts';
 
 /** 写好之后，新的编号都分配好了的镜头。 */
@@ -29,6 +31,8 @@ export interface Written {
   scenes: { id: string; location: string; isNew: boolean; isChanged: boolean }[];
   shots: WrittenShot[];
   removed: RescriptShot[];
+  /** 标题删掉了、镜头也都走了，去掉的场。 */
+  removedScenes: RescriptScene[];
   newCharacters: string[];
   newLocations: string[];
 }
@@ -78,6 +82,7 @@ export async function writeTarget(
     scenes: [],
     shots: [],
     removed: [],
+    removedScenes: [],
     newCharacters: people.created,
     newLocations,
   };
@@ -140,35 +145,31 @@ export async function writeTarget(
 
   // ---- 生成段 ----
 
-  const segments = new Map<string, string>();
-  for (const [index, scene] of target.scenes.entries()) {
+  const groups = target.scenes.flatMap((scene, index) => {
     const sceneId = written.scenes[index]?.id ?? '';
-    for (const shot of scene.shots) {
-      const key = shot.segmentId;
-      if (segments.has(key)) continue;
-      const old = shot.id ? oldShots.get(shot.id) : undefined;
-      if (!key.startsWith('new:')) {
-        segments.set(key, key);
-        if (old?.scene.id !== sceneId) {
-          await trx
-            .updateTable('segments')
-            .set({ scene_id: sceneId })
-            .where('id', '=', key)
-            .execute();
-        }
-        continue;
+    const own = Map.groupBy(scene.shots, (shot) => shot.segmentId);
+    return [...own].map(([key, shots]) => ({ key, shots, sceneId }));
+  });
+  const splitter = await SegmentSplitter.start(trx, workId, episode, target);
+  const segments = new Map<string, string>();
+  for (const { key, shots, sceneId } of groups) {
+    const old = shots[0]?.id ? oldShots.get(shots[0].id) : undefined;
+    if (!key.startsWith('new:')) {
+      segments.set(key, key);
+      if (old?.scene.id !== sceneId) {
+        await trx
+          .updateTable('segments')
+          .set({ scene_id: sceneId })
+          .where('id', '=', key)
+          .execute();
       }
-      // 从合成的一段里分出来的，沿用那一段另选的视频模型。
-      const from = old
-        ? await trx
-            .selectFrom('segments')
-            .select('video_model')
-            .where('id', '=', old.shot.segmentId)
-            .executeTakeFirst()
-        : undefined;
+    } else if (old) {
+      const shotIds = shots.flatMap((shot) => shot.id ?? []);
+      segments.set(key, await splitter.split(old.shot.segmentId, shotIds, sceneId));
+    } else {
       const { id } = await trx
         .insertInto('segments')
-        .values({ ...base, scene_id: sceneId, video_model: from?.video_model ?? null })
+        .values({ ...base, scene_id: sceneId })
         .returning('id')
         .executeTakeFirstOrThrow();
       segments.set(key, id);
@@ -214,16 +215,138 @@ export async function writeTarget(
     }
     await reorder(trx, 'shots', ids);
   }
-  // 里面的镜头都删掉、挪走了的段。
+  await splitter.finish(
+    new Map(
+      groups.flatMap(({ shots, sceneId }) =>
+        shots.flatMap((shot) => (shot.id ? [[shot.id, sceneId] as const] : [])),
+      ),
+    ),
+  );
+  // 里面的镜头都删掉了的段。不再用的段另外处理，它们本来就没有镜头。
   await trx
     .deleteFrom('segments')
-    .where('scene_id', '=', anyOf(written.scenes.map((scene) => scene.id)))
+    .where('scene_id', '=', anyOf([...oldScenes.keys()]))
+    .where('retired_shots', 'is', null)
     .where(({ not, exists, selectFrom }) =>
       not(exists(selectFrom('shots').select('id').whereRef('segment_id', '=', 'segments.id'))),
     )
     .execute();
   await sql`set constraints shots_work_id_scene_id_segment_id_fkey immediate`.execute(trx);
+  const left = new Set(written.scenes.map((scene) => scene.id));
+  written.removedScenes = episode.scenes.filter((scene) => !left.has(scene.id));
+  await trx
+    .deleteFrom('scenes')
+    .where('id', '=', anyOf(written.removedScenes.map((scene) => scene.id)))
+    .execute();
   return written;
+}
+
+/**
+ * 合成一段的几个镜头被隔开、或者少了一个时，各自换成别的段，原来的那一段不再用，和“拆开”一样
+ * （ADR 0016）：它的候选拍的是原来那几个镜头，合回去之后又能选。以前就是这样分的，接着用以前的那一段。
+ */
+class SegmentSplitter {
+  private readonly trx: Transaction<Database>;
+  private readonly workId: string;
+  private readonly rows: SegmentRow[];
+  /** 每一段原来的镜头，按先后。 */
+  private readonly before: ReadonlyMap<string, string[]>;
+  private readonly broken = new Set<string>();
+
+  private constructor(
+    trx: Transaction<Database>,
+    workId: string,
+    rows: SegmentRow[],
+    before: ReadonlyMap<string, string[]>,
+  ) {
+    this.trx = trx;
+    this.workId = workId;
+    this.rows = rows;
+    this.before = before;
+  }
+
+  /** 要分开的段还在生成、或者付了钱还没拿到结果时，不能改，否则做好了也不能选用。 */
+  static async start(
+    trx: Transaction<Database>,
+    workId: string,
+    episode: RescriptEpisode,
+    target: RescriptTarget,
+  ): Promise<SegmentSplitter> {
+    const rows = await trx
+      .selectFrom('segments')
+      .select(['id', 'scene_id', 'blocking', 'video_model', 'model_from_merge', 'retired_shots'])
+      .where('scene_id', '=', anyOf(episode.scenes.map((scene) => scene.id)))
+      .orderBy('updated_at', 'desc')
+      .orderBy('id', 'desc')
+      .execute();
+    const shots = episode.scenes.flatMap((scene) => scene.shots);
+    const own = Map.groupBy(shots, (shot) => shot.segmentId);
+    const kept = new Set(
+      target.scenes.flatMap((scene) => scene.shots.map((shot) => shot.segmentId)),
+    );
+    const broken = [...own].flatMap(([id, inside]) =>
+      inside.length > 1 && !kept.has(id)
+        ? { id, label: `镜头 ${inside.map((shot) => shot.number).join('、')} 合成了一段，` }
+        : [],
+    );
+    const [busy] = await findBusy(trx, broken, '改');
+    if (busy) throw new ApiError(409, 'not_ready', busy);
+    const before = new Map(
+      [...own].map(([id, inside]) => [id, inside.map((shot) => shot.id)] as const),
+    );
+    return new SegmentSplitter(trx, workId, rows, before);
+  }
+
+  async split(from: string, shotIds: string[], sceneId: string): Promise<string> {
+    const source = this.rows.find((row) => row.id === from);
+    if (!source) throw new Error('没有原来的那一段');
+    this.broken.add(from);
+    const earlier = this.rows.find((row) => row.retired_shots?.join() === shotIds.join()) ?? null;
+    if (earlier) {
+      this.rows.splice(this.rows.indexOf(earlier), 1);
+      await this.moveTo(earlier.id, sceneId);
+    }
+    // 开场站位只管第一帧，跟着第一个镜头走；模型和“拆开”时一样定。
+    const isStart = this.before.get(from)?.[0] === shotIds[0];
+    const model = source.model_from_merge && earlier ? earlier : source;
+    return putInUse(
+      this.trx,
+      { scene_id: sceneId, work_id: this.workId },
+      {
+        shotIds,
+        earlier,
+        blocking: isStart ? source.blocking : (earlier?.blocking ?? ''),
+        videoModel: model.video_model,
+        modelFromMerge: model.model_from_merge,
+      },
+    );
+  }
+
+  /** 不再用的段，镜头都没有了才删；还有的，跟着镜头换场。 */
+  async finish(sceneOf: ReadonlyMap<string, string>) {
+    for (const row of this.rows) {
+      const shotIds = this.broken.has(row.id) ? this.before.get(row.id) : row.retired_shots;
+      if (!shotIds) continue;
+      const sceneId = shotIds.flatMap((id) => sceneOf.get(id) ?? [])[0];
+      if (sceneId === undefined) {
+        await this.trx.deleteFrom('segments').where('id', '=', row.id).execute();
+        continue;
+      }
+      if (this.broken.has(row.id)) await retire(this.trx, row.id, shotIds);
+      if (sceneId !== row.scene_id) await this.moveTo(row.id, sceneId);
+    }
+  }
+
+  private moveTo = (id: string, sceneId: string) =>
+    this.trx.updateTable('segments').set({ scene_id: sceneId }).where('id', '=', id).execute();
+}
+interface SegmentRow {
+  id: string;
+  scene_id: string;
+  blocking: string;
+  video_model: string | null;
+  model_from_merge: boolean;
+  retired_shots: string[] | null;
 }
 
 async function insertShot(

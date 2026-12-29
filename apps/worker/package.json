@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@green-fruit/api": "*",
     "@green-fruit/db": "*",
     "@green-fruit/jobs": "*",
     "@green-fruit/media": "*",
