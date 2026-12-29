@@ -160,3 +160,16 @@ export async function runBreakdowns(
     .execute();
   for (const job of jobs) await splitScript({ db }, job, model);
 }
+
+/** 让数据库拒绝这个任务的拆分稿，代替各种想不到的、一直处理不了的情况。 */
+export async function rejectBreakdownsOf({ pool }: Studio, jobId: string) {
+  await pool.query(`
+    create function reject_breakdown() returns trigger language plpgsql as $$
+    begin
+      raise exception '测试：存不了' using errcode = 'data_exception';
+    end $$;
+    create trigger reject_breakdown before insert on breakdowns
+      for each row when (new.job_id = '${jobId}') execute function reject_breakdown();`);
+}
+export const allowBreakdowns = ({ pool }: Studio) =>
+  pool.query('drop function reject_breakdown() cascade');

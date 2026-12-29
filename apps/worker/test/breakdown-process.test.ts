@@ -1,8 +1,13 @@
+import { transitions } from '@green-fruit/jobs';
 import { textRuntimeFromEnv } from '@green-fruit/models/text';
 import { readSource, SAMPLE_SCRIPT } from '@green-fruit/shared';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { simulatedAnswer } from '../../../test/support/breakdowns.ts';
-import { type ScriptClient, scriptClient } from '../../../test/support/script-client.ts';
+import {
+  rejectBreakdownsOf,
+  type ScriptClient,
+  scriptClient,
+} from '../../../test/support/script-client.ts';
 import { SCRIPTS } from '../../../test/support/scripts.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { startTextProvider, type TextProvider } from '../../../test/support/text-provider.ts';
@@ -169,4 +174,58 @@ test('排队时模型被停用：不联系供应商，不花钱；停用之后�
   });
   const refused = await me.trySubmit(work.id, ids);
   expect([refused.statusCode, refused.json().error]).toEqual([409, 'not_ready']);
+});
+
+test('排队时换成了别的模型：不发给它，不花钱', async () => {
+  const { ids, model } = await submitReal();
+  const changed = await me.send('PATCH', `/api/text-models/${model.id}`, {
+    body: { version: model.version, saveId: crypto.randomUUID(), name: 'another-model' },
+  });
+  expect(changed.statusCode).toBe(200);
+  await startRealWorker();
+  const job = await wait(ids[0] ?? '', 'failed');
+  expect(job).toMatchObject({ costState: 'released', costCents: 0 });
+  expect(job.problem).toContain('现在的设置已经改了');
+  expect(fake.requests).toHaveLength(0);
+});
+
+test('有一个中断的任务一直处理不了：别的任务照常做', async () => {
+  const { ids } = await submit(SAMPLE_SCRIPT.text);
+  const broken = await jobOf(ids[0]);
+  await rejectBreakdownsOf(studio, broken.id);
+  await transitions.startSubmitting(studio.db, broken.id);
+  await transitions.saveAnswer(studio.db, broken.id, {
+    number: 1,
+    raw: 'raw',
+    value: JSON.parse(await good(ids[0])),
+    problems: [],
+    failure: null,
+    usage: null,
+  });
+  worker = await startWorker(studio);
+  const other = await submit(SAMPLE_SCRIPT.text);
+  await wait(other.ids[0] ?? '', 'succeeded');
+  await worker.printed(`任务 ${broken.id} 上次中断了，但是处理不了`);
+  expect((await jobOf(ids[0])).status).toBe('submitting');
+});
+
+test('一次拆很多集，等着模型回答时，不挡住配音', async () => {
+  fake.respondWith({ text: '{"characters":[', after: 'hang', keepAlive: true });
+  const { shot } = await settings.newReadyShot({ texts: ['走吧。'] });
+  await chooseTextModel(me, { baseUrl: fake.baseUrl });
+  const episodes = Array.from({ length: 6 }, (_, index) => `第 ${index + 1} 集\n陆沉：走吧。`);
+  const { ids } = await submit(episodes.join('\n'));
+  await startRealWorker();
+  try {
+    await expect.poll(() => fake.requests.length).toBe(4);
+    const { jobs } = await settings.speak(shot.id);
+    for (const job of jobs) await waitForJob(settings.readJob, job.id, 'succeeded');
+    expect(jobs).toHaveLength(1);
+    // 拆分自己也有上限，多的还在排队。
+    expect(fake.requests).toHaveLength(4);
+    expect((await jobOf(ids[5])).status).toBe('queued');
+  } finally {
+    // 正常停止会一直等模型回答。
+    await worker?.kill();
+  }
 });

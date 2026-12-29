@@ -3,8 +3,10 @@ import {
   type BreakdownOperation,
   comparePlaces,
   DRAFT_CHARACTERS_MAX,
+  DRAFT_DISMISSED_MAX,
   DRAFT_SCENES_MAX,
   DRAFT_SHOTS_MAX,
+  DRAFT_WRITTEN_MAX,
   type DraftCharacter,
   type DraftLine,
   type DraftScene,
@@ -19,7 +21,14 @@ import {
   suggestDurationMs,
   writtenNamesOf,
 } from './breakdown.ts';
-import { narrationOf, type ScriptSource, type Span, type SpeechSpan, trimSpan } from './script.ts';
+import {
+  nameFinder,
+  narrationOf,
+  type ScriptSource,
+  type Span,
+  type SpeechSpan,
+  trimSpan,
+} from './script.ts';
 import { ALIAS_SEPARATORS, ALIASES_MAX, isSingleCharacter } from './settings.ts';
 import {
   LINE_TEXT_MAX_LENGTH,
@@ -241,7 +250,10 @@ function apply(source: ScriptSource, content: BreakdownContent, operation: Break
       character.name = name;
       character.aliases = character.aliases.filter((alias) => alias.name !== name);
       // 原文没有变，仍然写着旧称呼。
-      character.written = union(character.written, [before]).filter((one) => one !== name);
+      const isWritten = source.paragraphs.some((text) => text.includes(before));
+      character.written = [...new Set([...character.written, ...(isWritten ? [before] : [])])]
+        .filter((one) => one !== name)
+        .slice(0, DRAFT_WRITTEN_MAX);
       // 是主人起的名字，原文里没有也不用再问。
       dismiss(content, nameKey(name));
       return;
@@ -255,7 +267,7 @@ function apply(source: ScriptSource, content: BreakdownContent, operation: Break
       if (from === into) throw new OperationError('不能和自己合并');
       for (const name of namesOf(from)) addAlias(into, name);
       into.lookId ??= from.lookId;
-      into.written = union(into.written, from.written);
+      into.written = [...new Set([...into.written, ...from.written])].slice(0, DRAFT_WRITTEN_MAX);
       replaceCharacter(content, from.id, into.id);
       return;
     }
@@ -431,7 +443,8 @@ export function unplacedSpeech(source: ScriptSource, content: BreakdownContent, 
   return (source.infos[number - 1]?.speech ?? []).flatMap((speech) => {
     const left: SpeechSpan[] = [];
     let { start } = speech;
-    for (const line of [...placed, { start: speech.end, end: speech.end }]) {
+    const inside = placed.filter((line) => line.start < speech.end && speech.start < line.end);
+    for (const line of [...inside, { start: speech.end, end: speech.end }]) {
       const gap =
         start < line.start
           ? trimSpan(text, { start, end: Math.min(line.start, speech.end) })
@@ -716,8 +729,9 @@ function separateAlias(
       const speaker = spokenAt(source, line.paragraph, line)?.speaker;
       if (line.characterId === original.id && speaker === alias) line.characterId = other.id;
     }
+    if (!shot.cast.includes(original.id)) continue;
     const mentioned = mentionedIn(content, source, shot);
-    if (!mentioned.has(alias) || !shot.cast.includes(original.id)) continue;
+    if (!mentioned.has(alias)) continue;
     const isStillThere =
       namesOf(original).some((name) => mentioned.has(name)) ||
       shot.lines.some((line) => line.characterId === original.id);
@@ -728,11 +742,12 @@ function separateAlias(
 }
 
 function replaceName(text: string, from: string, to: string, all: readonly string[]): string {
-  const ordered = [...new Set(all)].sort((a, b) => b.length - a.length);
+  if (!text.includes(from)) return text;
+  const nameAt = nameFinder(all);
   let result = '';
   let index = 0;
   while (index < text.length) {
-    const name = ordered.find((one) => text.startsWith(one, index)) ?? text.charAt(index);
+    const name = nameAt(text, index) ?? text.charAt(index);
     result += name === from ? to : name;
     index += name.length;
   }
@@ -814,6 +829,10 @@ export function findDamage(source: ScriptSource, content: BreakdownContent): str
   }
   if (!content.skipped.every(exists) || !isSorted(content.skipped)) {
     problems.push('标成“不要”的原文不正确');
+  }
+
+  if (content.dismissed.length > DRAFT_DISMISSED_MAX) {
+    problems.push(`最多把 ${DRAFT_DISMISSED_MAX} 处标成“不用处理”`);
   }
 
   const names = content.characters.flatMap(namesOf);

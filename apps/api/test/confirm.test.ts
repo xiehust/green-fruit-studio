@@ -335,6 +335,19 @@ test('同一集的另一份拆分稿已经确认过：先提醒，确定要再�
   expect((await me.confirm(second, { again: true })).order).toBe(2);
 });
 
+test('同一个请求编号确认两份不同的拆分稿：第二份不写入，说明原因', async () => {
+  const work = await me.newWork();
+  const requestId = crypto.randomUUID();
+  const first = await draftOf(work.id, '1-1 站台 夜 外\n陆沉：走吧。');
+  const second = await draftOf(work.id, '1-1 码头 夜 外\n陆沉：再见。');
+  await me.confirm(first, { requestId });
+  const before = await countsOf(work.id);
+  const response = await me.tryConfirm(second, { requestId });
+  expect([response.statusCode, response.json().error]).toEqual([409, 'request_reused']);
+  expect(await countsOf(work.id)).toEqual(before);
+  await me.confirm(second);
+});
+
 test('建好的集删除之后，拆分稿可以改，也可以重新确认；迟到的重试不会又建一集', async () => {
   const work = await me.newWork();
   const draft = await draftOf(work.id, '1-1 站台 夜 外\n陆沉：走吧。');
@@ -415,6 +428,31 @@ test('确认途中，别处刚好新建了同名角色：不写入，提示再�
     ['阿栀', ''],
     ['陆沉', '风衣'],
   ]);
+});
+
+test.each([
+  ['改名', 'PATCH', '', change(1, { name: '林栀' })],
+  ['停用', 'POST', '/disable', undefined],
+] as const)('确认途中，别处把对上的角色%s：等确认写完才改', async (_name, method, path, body) => {
+  const work = await me.newWork();
+  const character = await settings.newCharacter(work.id, '阿栀');
+  const draft = await draftOf(work.id);
+  // 停在建地点这一步：角色已经核对过，还没有用上。
+  const release = await lockTable('locations');
+  const confirming = me.tryConfirm(draft);
+  await expect.poll(async () => (await waiting('locations')).length).toBe(1);
+  let isChanged = false;
+  const changing = settings
+    .send(method, `/api/characters/${character.id}${path}`, { body })
+    .then((response) => {
+      isChanged = true;
+      return response;
+    });
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(isChanged).toBe(false);
+  await release();
+  expect((await confirming).statusCode).toBe(201);
+  expect((await changing).statusCode).toBe(200);
 });
 
 test('加别名的同时，别处改了这个角色：两边的修改都在', async () => {

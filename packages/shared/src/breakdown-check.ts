@@ -15,6 +15,8 @@ import {
   locationsOf,
   namesOf,
   neededMs,
+  OPERATION_PARAGRAPHS_MAX,
+  OPERATIONS_MAX,
   type SegmentLimits,
   shotsOf,
   writtenNamesOf,
@@ -31,6 +33,7 @@ import {
 } from './breakdown-edit.ts';
 import {
   mentionedNames,
+  mentionFinder,
   narrationOf,
   needsShot,
   type SceneHeading,
@@ -39,7 +42,7 @@ import {
   speaksAs,
 } from './script.ts';
 import { ALIASES_MAX, isSingleCharacter } from './settings.ts';
-import { seconds } from './shots.ts';
+import { SHOT_LINES_MAX, seconds } from './shots.ts';
 
 /** 作品里已经有的角色和地点，用来和拆分稿对上。 */
 export interface KnownSettings {
@@ -156,6 +159,15 @@ const dismiss = (label: string, key: string): IssueOption => ({
   operations: [{ type: 'dismiss', key }],
 });
 
+/** 编号有长度上限，所以把很多个部分压成一个短的数。万一重复，只会少提醒一次。 */
+function digest(parts: readonly string[]): string {
+  let hash = 0xcbf29ce484222325n;
+  for (const character of parts.join('\n')) {
+    hash = BigInt.asUintN(64, (hash ^ BigInt(character.codePointAt(0) ?? 0)) * 0x100000001b3n);
+  }
+  return hash.toString(36);
+}
+
 /** 一集里第几个镜头，从 1 开始。 */
 const numberOf = (content: BreakdownContent, shot: DraftShot) => shotsOf(content).indexOf(shot) + 1;
 
@@ -244,6 +256,7 @@ function checkCoverage({ source, content }: CheckInput): BreakdownIssue[] {
     const previous = last?.at(-1);
     if (
       last &&
+      last.length < OPERATION_PARAGRAPHS_MAX &&
       previous !== undefined &&
       isBetween(previous, number) &&
       isOmitted(previous) === isOmitted(number)
@@ -322,8 +335,11 @@ function checkLines({ source, content }: CheckInput): BreakdownIssue[] {
     const key = `${code}:${paragraph}:${first.start}-${last.end}`;
     const denied = content.notDialogue.includes(paragraph);
     const no = dismiss('不是台词', key);
+    // 这个镜头装不下的留到下一次，会接着提醒。
+    const room = Math.max(0, SHOT_LINES_MAX - (shot?.lines.length ?? 0));
     const operations = spans
       .flatMap((span) => splitLongSpan(text, span))
+      .slice(0, room)
       .map(({ start, end }) => ({
         type: 'add_line' as const,
         shotId: shot?.id ?? '',
@@ -332,7 +348,16 @@ function checkLines({ source, content }: CheckInput): BreakdownIssue[] {
         end,
         characterId: null,
       }));
-    const yes = shot ? [{ label: `加进镜头 ${numberOf(content, shot)}`, operations }] : [];
+    const yes: IssueOption[] = !shot
+      ? []
+      : operations.length > 0
+        ? [{ label: `加进镜头 ${numberOf(content, shot)}`, operations }]
+        : [
+            {
+              label: `镜头 ${numberOf(content, shot)} 的台词满了，先拆开`,
+              edit: { kind: 'shot', id: shot.id },
+            },
+          ];
     issues.push(
       issue(
         key,
@@ -464,7 +489,7 @@ function askMixed(
     content.characters.find((character) => character.id === id)?.name ?? '还不知道是谁';
   const now = lines.map((line) => `${who(line.characterId)}：“${excerpt(lineText(source, line))}”`);
   // 换了说话的人或分法，就再问一次。
-  const key = `mixed_speakers:${paragraph}:${lines.map((line) => `${line.start}-${line.characterId}`).join(',')}`;
+  const key = `mixed_speakers:${paragraph}:${digest(lines.map((line) => `${line.start}-${line.characterId}`))}`;
   const shots = shotsOf(content).filter((shot) => shot.paragraphs.includes(paragraph));
   const [first] = lines;
   return issue(
@@ -636,7 +661,7 @@ function checkHeadings({ source, content }: CheckInput): BreakdownIssue[] {
       shotIds: [first.shot.id, ...changes.map(({ shot }) => shot.id)],
     };
     if (changes.length > 0) {
-      const key = `scene_spans_headings:${scene.id}:${where.shotIds.join(',')}`;
+      const key = `scene_spans_headings:${scene.id}:${digest(where.shotIds)}`;
       issues.push(
         issue(
           key,
@@ -710,6 +735,9 @@ interface Start {
   shot: DraftShot;
   heading: SceneHeading;
 }
+/** 一次能按标题分开几处：每一处要两个操作，另外还有第一场自己的。剩下的会接着提醒。 */
+const HEADINGS_AT_ONCE = Math.floor((OPERATIONS_MAX - 1) / 2);
+
 /** 新的一场的编号依次分配，所以能提前写出来。 */
 function splitByHeadings(
   content: BreakdownContent,
@@ -730,10 +758,12 @@ function splitByHeadings(
     ...(isSamePlace(scene.location, first.heading.location) && scene.location !== ''
       ? []
       : [describe(first, scene.id)]),
-    ...changes.flatMap((change, index): BreakdownOperation[] => [
-      { type: 'split_scene', shotId: change.shot.id },
-      describe(change, `scene${content.nextId + index}`),
-    ]),
+    ...changes
+      .slice(0, HEADINGS_AT_ONCE)
+      .flatMap((change, index): BreakdownOperation[] => [
+        { type: 'split_scene', shotId: change.shot.id },
+        describe(change, `scene${content.nextId + index}`),
+      ]),
   ];
 }
 
@@ -741,7 +771,7 @@ function splitByHeadings(
 
 /** 动作里写到了、同一段里却没有出场也没有说话的人。确认之后会挡住生成视频，所以先问。 */
 function checkActions({ content, limits }: CheckInput): BreakdownIssue[] {
-  const names = content.characters.flatMap(namesOf);
+  const find = mentionFinder(content.characters.flatMap(namesOf));
   return content.scenes.flatMap((scene) =>
     groupSegments(scene.shots, limits).flatMap((group) => {
       const present = new Set(
@@ -749,7 +779,7 @@ function checkActions({ content, limits }: CheckInput): BreakdownIssue[] {
       );
       return group.flatMap((shot) => {
         const words = [shot.action, ...shot.lines.map((line) => line.tone)].join('\n');
-        const mentioned = mentionedNames(words, names);
+        const mentioned = find(words);
         const isInAction = (character: DraftCharacter) =>
           namesOf(character).some((name) => shot.action.includes(name));
         const absent = content.characters.filter(
@@ -1033,8 +1063,10 @@ function findUnlistedNames(source: ScriptSource, content: BreakdownContent): Bre
           !content.dismissed.includes(differentKey(character.name, name)),
       );
     return candidates.flatMap((name) => {
+      if (!source.paragraphs.some((text) => text.includes(name))) return [];
+      const find = mentionFinder([...all, name]);
       const paragraphs = source.paragraphs.flatMap((text, index) =>
-        mentionedNames(text, [...all, name]).has(name) ? [index + 1] : [],
+        text.includes(name) && find(text).has(name) ? [index + 1] : [],
       );
       if (paragraphs.length === 0) return [];
       const key = `maybe_alias:${character.id}:${name}`;
@@ -1071,7 +1103,7 @@ function findUnlistedNames(source: ScriptSource, content: BreakdownContent): Bre
  * 不能说“原文里没有”。
  */
 function placesOf({ paragraphs }: ScriptSource, names: readonly string[]): Map<string, number[]> {
-  const mentioned = paragraphs.map((text) => mentionedNames(text, names));
+  const mentioned = paragraphs.map(mentionFinder(names));
   const where = (matches: (text: string, index: number) => boolean) =>
     paragraphs.flatMap((text, index) => (matches(text, index) ? [index + 1] : []));
   return new Map(
@@ -1100,7 +1132,7 @@ function askSameNames(content: BreakdownContent, known: KnownSettings): Breakdow
   });
   if (same.length === 0) return [];
   const names = same.map(({ character }) => character.name);
-  const key = `known_character:${same.map(({ match }) => match.id).join(',')}`;
+  const key = `known_character:${digest(same.map(({ match }) => match.id))}`;
   const looks = same.flatMap(({ character, match }) => {
     const usable = match.looks.filter((look) => !look.disabled);
     const chosen = chooseLook(character, match);

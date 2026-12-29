@@ -43,8 +43,11 @@ export {
   type TextUsage,
 } from './text.ts';
 export {
+  addCents,
   addUsage,
+  BREAKDOWN_REQUESTS_MAX,
   estimateUsage,
+  maxBreakdownCents,
   type TextModelChoice,
   type TextPrice,
   textCents,

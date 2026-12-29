@@ -247,7 +247,7 @@ export interface JobsTable {
   script_episode_id: FixedNullable<string>;
   /** 用了主人设置的哪个文字模型。模拟的为空。 */
   text_model_id: FixedNullable<string>;
-  /** 供应商给的用量，只有文字模型才有。 */
+  /** 供应商给的用量，几次请求加在一起，只有文字模型才有。算花费要用 job_answers 里每一次的。 */
   usage: ColumnType<unknown, string | null | undefined, string | null>;
   /** 已经收到多少字，用来显示进度。 */
   received_chars: Generated<number>;
@@ -355,6 +355,10 @@ export interface JobAnswersTable {
   value: Fixed<string | null>;
   /** 核对后发现的问题。 */
   problems: ColumnType<string[], string, never>;
+  /** 不能再问的原因：没有正常写完，或者程序核对不了。只是不合格时为空。 */
+  failure: FixedNullable<string>;
+  /** 供应商给的这一次的用量，没有给就为空。 */
+  usage: ColumnType<unknown, string | null, never>;
   created_at: CreatedAt;
 }
 
