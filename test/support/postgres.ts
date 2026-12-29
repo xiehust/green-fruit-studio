@@ -1,4 +1,10 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { openSync } from 'node:fs';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
@@ -25,6 +31,52 @@ export interface TestPostgres {
  * 以前的测试被强行中断时留下的，先清掉。
  */
 export async function startPostgres() {
+  // 小试：设了 EMBEDDED_PG 就用这个目录里的 PostgreSQL，只开 Unix socket，不用 Docker。
+  const native = process.env.EMBEDDED_PG;
+  if (!native) return startDocker();
+  const home = await mkdtemp(join(tmpdir(), 'gfpg-'));
+  const data = join(home, 'db');
+  // 有几条测试要经过一个 TCP 转发，或者要密码；用来确认它们失败只是因为没有端口。
+  const tcp = process.env.EMBEDDED_TCP === '1';
+  const password = randomBytes(16).toString('hex');
+  const pwfile = join(home, 'pw');
+  await writeFile(pwfile, password, { mode: 0o600 });
+  const port = tcp ? await freePort() : 5432;
+  const env = { PATH: process.env.PATH, LC_ALL: 'C', ...(process.env.EMBEDDED_TZ ? { TZ: process.env.EMBEDDED_TZ } : {}) };
+  const locale = process.env.EMBEDDED_LOCALE
+    ? ['--locale-provider=libc', `--locale=${process.env.EMBEDDED_LOCALE}`]
+    : ['--locale-provider=builtin', '--locale=C.UTF-8'];
+  await run(
+    join(native, 'bin/initdb'),
+    ['-D', data, '-U', 'postgres', '--encoding=UTF8', ...locale, '--auth-local=trust', `--auth-host=${tcp ? 'scram-sha-256' : 'reject'}`, ...(tcp ? [`--pwfile=${pwfile}`] : [])],
+    { env },
+  );
+  const server = spawn(
+    join(native, 'bin/postgres'),
+    ['-D', data, '-k', home, '-p', String(port), '-c', `listen_addresses=${tcp ? '127.0.0.1' : ''}`, '-c', 'unix_socket_permissions=0700', '-c', 'fsync=off', '-c', 'max_connections=200'],
+    { env, stdio: ['ignore', 'ignore', openSync(process.env.EMBEDDED_LOG ?? '/dev/null', 'a')] },
+  );
+  const stop = async () => {
+    const done = once(server, 'exit');
+    server.kill('SIGINT');
+    await done;
+    await rm(home, { recursive: true });
+  };
+  const connection: TestPostgres = {
+    container: 'embedded', host: tcp ? '127.0.0.1' : home, port, user: 'postgres', password, database: 'postgres',
+  };
+  await waitUntilReady(connection);
+  const client = new pg.Client(connection);
+  await client.connect();
+  const { rows } = await client.query(
+    "select version(), current_setting('TimeZone') tz, datcollate, datlocprovider from pg_database where datname = 'postgres'",
+  );
+  console.log('小试用的数据库', rows[0]);
+  await client.end();
+  return { connection, stop };
+}
+
+async function startDocker() {
   await removeLeftovers();
   const name = `${NAME_PREFIX}${randomBytes(4).toString('hex')}`;
   const owner = await ownerOf(process.pid);
@@ -64,6 +116,15 @@ export async function startPostgres() {
   }
 }
 
+async function freePort(): Promise<number> {
+  const server = createServer().listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const { port } = server.address() as { port: number };
+  server.close();
+  await once(server, 'close');
+  return port;
+}
+
 async function waitUntilReady(connection: TestPostgres) {
   const deadline = Date.now() + 60_000;
   while (true) {
@@ -88,6 +149,10 @@ async function waitUntilReady(connection: TestPostgres) {
  */
 export async function setBackendsFrozen(container: string, pids: number[], frozen: boolean) {
   const signal = frozen ? '-STOP' : '-CONT';
+  if (container === 'embedded') {
+    await run('kill', [signal, ...pids.map(String)]);
+    return;
+  }
   await run('docker', ['exec', container, 'kill', signal, ...pids.map(String)]);
 }
 

@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "studio": { "command": "sh", "args": ["-c", "exec \"$HOME/.green-fruit/bin/gfs\" mcp"] }
+  }
+}

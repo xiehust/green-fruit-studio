@@ -1,0 +1,8 @@
+{
+  "name": "green-fruit",
+  "description": "漫剧创作 studio",
+  "owner": { "name": "green-fruit-studio" },
+  "plugins": [
+    { "name": "green-fruit", "source": "./plugins/green-fruit", "description": "在本机启动漫剧创作 studio，由对话驱动" }
+  ]
+}
