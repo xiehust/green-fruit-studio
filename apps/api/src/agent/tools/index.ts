@@ -1,10 +1,20 @@
 import { z } from 'zod';
+import { candidateTools } from './candidates.ts';
+import { generateTools } from './generate.ts';
 import { scriptTools } from './scripts.ts';
 import { settingTools } from './settings.ts';
+import { shotTools } from './shots.ts';
 import { inputOf, type Tool } from './tool.ts';
 import { workTools } from './works.ts';
 
-export const TOOLS: readonly Tool[] = [...workTools, ...scriptTools, ...settingTools];
+export const TOOLS: readonly Tool[] = [
+  ...workTools,
+  ...scriptTools,
+  ...settingTools,
+  ...shotTools,
+  ...generateTools,
+  ...candidateTools,
+];
 
 /** 给连接的那一头看的一个工具，写法照 MCP 的规定。 */
 export interface ToolSpec {

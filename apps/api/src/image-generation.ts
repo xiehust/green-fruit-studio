@@ -217,9 +217,9 @@ export async function findStyleBase(
       eb
         .exists(
           eb
-            .selectFrom('approved_references')
-            .select('approved_references.id')
-            .whereRef('approved_references.location_id', '=', 'locations.id'),
+            .selectFrom('standing_approvals')
+            .select('standing_approvals.id')
+            .whereRef('standing_approvals.location_id', '=', 'locations.id'),
         )
         .as('is_approved'),
     )
