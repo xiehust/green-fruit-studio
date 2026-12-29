@@ -1,7 +1,9 @@
+/// <reference lib="dom" />
+import type { EpisodeTimeline } from '@green-fruit/shared';
 import { expect, type Page, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
 import { buildEpisode, type PlannedShot } from './episode.ts';
-import { answer } from './support.ts';
+import { answer, openStep } from './support.ts';
 
 const strip = (page: Page) => page.getByRole('region', { name: '整集预演' });
 const play = (page: Page) => strip(page).getByRole('button', { name: '播放', exact: true });
@@ -126,6 +128,56 @@ test('有一段视频读不到时写明并跳过，接着放后面的；再读�
   await expect(strip(page).locator('.preview-slot.front')).toHaveAttribute('data-kind', 'video');
 });
 
+test('有一句配音读不到时写明，照样往下放；拖动时间条停在放开的地方，途中页面不跟着换', async ({
+  page,
+}) => {
+  test.slow();
+  const { timeline, shotIds } = await buildEpisode(page, '配音读不到', [
+    { seconds: 3, text: '你来了。', video: 'none' },
+    { seconds: 20, video: 'none' },
+    { seconds: 20, video: 'none' },
+  ]);
+  const { speech } = timeline.shots[0]?.lines[0] ?? {};
+  await page.route(`**/api/media/${speech?.mediaId}`, (route) => route.abort());
+  await page.goto(`/shots/${shotIds[0]}`);
+  await play(page).click();
+  await expect(strip(page).getByRole('status')).toContainText('镜头 1 的配音没有读到');
+  await at(page, 2);
+
+  await heading(page, 1);
+  const box = await track(page).boundingBox();
+  if (!box) throw new Error('没有时间条');
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + 5, y);
+  await page.mouse.down();
+  await at(page, 1);
+  await page.mouse.move(box.x + box.width * 0.4, y, { steps: 5 });
+  await page.mouse.move(box.x + box.width * 0.9, y, { steps: 5 });
+  await at(page, 3);
+  await page.waitForTimeout(400);
+  await heading(page, 1);
+  await page.mouse.up();
+  await heading(page, 3);
+  await expect(pause(page)).toBeVisible();
+});
+
+test('有一句配音一直没有回答：等 15 秒，写明没有声音，接着往下放', async ({ page }) => {
+  test.slow();
+  const { timeline, shotIds } = await buildEpisode(page, '配音没有回答', [
+    { seconds: 3, text: '你来了。', video: 'none' },
+    { seconds: 5, video: 'none' },
+  ]);
+  const { speech } = timeline.shots[0]?.lines[0] ?? {};
+  await page.route(`**/api/media/${speech?.mediaId}`, () => {});
+  await page.goto(`/shots/${shotIds[0]}`);
+  await play(page).click();
+  await expect(strip(page).getByText('正在读取…')).toBeVisible();
+  await expect(strip(page).getByRole('status')).toContainText('镜头 1 的配音没有读到', {
+    timeout: 20_000,
+  });
+  await at(page, 2);
+});
+
 test('看的时候有镜头刚生成好：不打断，提示一下，点了才换上；停着时自动换上', async ({ page }) => {
   test.slow();
   const { shotIds, submitVideo } = await buildEpisode(page, '刚生成好', [
@@ -179,8 +231,170 @@ test('正在放的这个镜头自己有了更新：换上新的，接着放，�
   await expect(play(page)).toBeVisible({ timeout: 10_000 });
 });
 
+const full = (page: Page) => page.getByRole('dialog', { name: '整集预演' });
+const fullTrack = (page: Page) => full(page).getByRole('slider', { name: '时间条' });
+const topButton = (page: Page) =>
+  page.getByRole('banner').getByRole('button', { name: '整集预演' });
+
+test('顶栏的“整集预演”哪一页都能打开，从现在的镜头开始放；键盘能做完全部操作', async ({ page }) => {
+  await buildEpisode(page, '顶栏预演', stills(20, 20, 20));
+  await openStep(page, '设定');
+  await topButton(page).click();
+  await expect(full(page).getByRole('button', { name: '暂停' })).toBeFocused();
+  await expect(fullTrack(page)).toHaveAttribute('aria-valuetext', /^镜头 1，/);
+  await page.keyboard.press('Escape');
+  await expect(full(page)).toBeHidden();
+  await expect(topButton(page)).toBeFocused();
+
+  await openStep(page, '分镜');
+  await page.getByRole('link', { name: '镜头 2' }).click();
+  await heading(page, 2);
+  await topButton(page).press('Enter');
+  await expect(fullTrack(page)).toHaveAttribute('aria-valuetext', /^镜头 2 /);
+  await page.keyboard.press('Space');
+  await expect(full(page).getByRole('button', { name: '播放' })).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(fullTrack(page)).toHaveAttribute('aria-valuetext', /^镜头 3 /);
+  // 占满屏幕，再按一次退出来，预演还开着。
+  await page.keyboard.press('f');
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement !== null)).toBe(true);
+  // 放着不动，按钮收起来；一按键又出现。
+  const footer = full(page).locator('.preview-footer');
+  await page.keyboard.press('Space');
+  await expect(footer).toHaveCSS('opacity', '0');
+  await page.keyboard.press('Space');
+  await expect(footer).toHaveCSS('opacity', '1');
+  await page.keyboard.press('f');
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement !== null)).toBe(false);
+  await full(page).getByRole('link', { name: '打开镜头 3' }).click();
+  await expect(full(page)).toBeHidden();
+  await heading(page, 3);
+});
+
+test('画布上选中了镜头，全屏从它开始', async ({ page }) => {
+  const { shotIds, episodeId } = await buildEpisode(page, '画布到全屏', stills(5, 5));
+  await page.goto(`/episodes/${episodeId}?shot=${shotIds[1]}`);
+  await topButton(page).click();
+  await expect(fullTrack(page)).toHaveAttribute('aria-valuetext', /^镜头 2 /);
+});
+
+test('页面里的候选出声时，预演停下来；预演开始放时，候选停下来', async ({ page }) => {
+  test.slow();
+  const { shotIds } = await buildEpisode(page, '不一起出声', [
+    { seconds: 5, video: 'latest' },
+    { seconds: 20, video: 'none' },
+  ]);
+  await page.goto(`/shots/${shotIds[0]}`);
+  const candidate = page.locator('.candidate video').first();
+  await play(page).click();
+  await expect(pause(page)).toBeVisible();
+  await candidate.evaluate((video: HTMLVideoElement) => video.play());
+  await expect(play(page)).toBeVisible();
+  await play(page).click();
+  await expect(candidate).toHaveJSProperty('paused', true);
+  await expect(pause(page)).toBeVisible();
+});
+
+test('镜头页有没保存的内容时，从全屏点“打开镜头”先问；留下就接着看，写的还在', async ({ page }) => {
+  await buildEpisode(page, '全屏里先问', stills(20, 20));
+  await page.getByLabel('动作').fill('写到一半');
+  await topButton(page).click();
+  await expect(full(page).getByRole('button', { name: '暂停' })).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await full(page).getByRole('link', { name: '打开镜头 2' }).click();
+  await answer(page, '有未保存的修改', '留在这里');
+  await expect(full(page)).toBeVisible();
+  await full(page).getByRole('button', { name: '关闭' }).click();
+  await heading(page, 1);
+  await expect(page.getByLabel('动作')).toHaveValue('写到一半');
+});
+
+test('一集还没有镜头时，顶栏没有“整集预演”', async ({ page }) => {
+  await buildEpisode(page, '删光镜头', stills(2));
+  await openStep(page, '分镜');
+  await expect(topButton(page)).toBeVisible();
+  await page.getByRole('button', { name: '删除镜头 1' }).click();
+  await answer(page, '删除镜头 1？', '删除');
+  await expect(topButton(page)).toBeHidden();
+});
+
+test('从窄条打开全屏，接着原来的地方放；关掉后窄条停在看到的地方，页面选中的不变', async ({
+  page,
+}) => {
+  await buildEpisode(page, '窄条到全屏', stills(3, 30));
+  await play(page).click();
+  await at(page, 2);
+  await strip(page).getByRole('button', { name: '全屏看' }).click();
+  await expect(fullTrack(page)).toHaveAttribute('aria-valuetext', /^镜头 2 /);
+  // 只有一处在放。
+  await expect(page.locator('.preview-strip .preview-play')).toHaveAttribute('aria-label', '播放');
+  await expect(full(page).getByRole('button', { name: '暂停' })).toBeVisible();
+  await full(page).getByRole('button', { name: '关闭' }).click();
+  await expect(play(page)).toBeVisible();
+  await at(page, 2);
+  await heading(page, 1);
+  const { left } = await page.evaluate(() => {
+    const now = document.querySelector('.timeline-track')?.getAttribute('aria-valuenow');
+    return { left: Number(now) };
+  });
+  expect(left).toBeGreaterThanOrEqual(3);
+});
+
+test('合成一段的两个镜头接着放同一个视频，不换画面也不重新定位', async ({ page }) => {
+  test.slow();
+  const { timeline, shotIds } = await buildEpisode(page, '合成一段', [
+    { seconds: 4, video: 'latest' },
+    { seconds: 4, video: 'none' },
+  ]);
+  // 把第一个镜头的视频分给两个镜头，和真的合成一段时返回的一样。
+  const [first, second] = timeline.shots;
+  if (first?.picture.kind !== 'video' || !second) throw new Error('没有准备好');
+  const merged: EpisodeTimeline = {
+    ...timeline,
+    durationMs: 4000,
+    shots: [
+      { ...first, endMs: 2000, picture: { ...first.picture, toMs: 2000 } },
+      {
+        ...second,
+        startMs: 2000,
+        endMs: 4000,
+        picture: { ...first.picture, fromMs: 2000, toMs: 4000 },
+      },
+    ],
+  };
+  await page.route('**/api/episodes/*/timeline', (route) => route.fulfill({ json: merged }));
+  await page.goto(`/shots/${shotIds[0]}`);
+  await page.evaluate(() => {
+    const seen = { slots: new Set<Element>(), seeks: 0 };
+    Object.assign(window, { seen });
+    document.addEventListener(
+      'seeking',
+      () => {
+        seen.seeks += 1;
+      },
+      true,
+    );
+    const look = () => {
+      const front = document.querySelector('.preview-slot.front');
+      if (front) seen.slots.add(front);
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  await expect(strip(page)).toContainText('最新的视频');
+  await play(page).click();
+  await at(page, 2);
+  await expect(play(page)).toBeVisible({ timeout: 10_000 });
+  const seen = await page.evaluate(() => {
+    const { slots, seeks } = (window as unknown as { seen: { slots: Set<Element>; seeks: number } })
+      .seen;
+    return { slots: slots.size, seeks };
+  });
+  expect(seen.slots).toBe(1);
+});
+
 for (const color of THEMES) {
-  test(`窄条通过无障碍检查：${color}`, async ({ page }) => {
+  test(`窄条和全屏通过无障碍检查：${color}`, async ({ page }) => {
     await page.addInitScript((value) => localStorage.setItem('theme', value), color);
     await buildEpisode(page, `窄条 ${color}`, [
       { seconds: 4, text: '你来了。', video: 'none' },
@@ -191,6 +405,10 @@ for (const color of THEMES) {
     await expect(list(page).getByRole('link', { name: / 秒/ })).toHaveCount(2);
     await at(page, 1);
     await expect(play(page)).toBeEnabled();
-    await checkAccessibility(color)(page, '镜头页下面的窄条');
+    const check = checkAccessibility(color);
+    await check(page, '镜头页下面的窄条');
+    await topButton(page).click();
+    await full(page).getByRole('button', { name: '暂停' }).click();
+    await check(page, '全屏的预演', { popup: true });
   });
 }
