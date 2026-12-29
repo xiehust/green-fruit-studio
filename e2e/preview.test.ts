@@ -3,7 +3,7 @@ import type { EpisodeTimeline } from '@green-fruit/shared';
 import { expect, type Page, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
 import { buildEpisode, type PlannedShot } from './episode.ts';
-import { answer, openStep } from './support.ts';
+import { answer, fromShotMenu, openStep } from './support.ts';
 
 const strip = (page: Page) => page.getByRole('region', { name: '整集预演' });
 const play = (page: Page) => strip(page).getByRole('button', { name: '播放', exact: true });
@@ -285,13 +285,16 @@ test('页面里的候选出声时，预演停下来；预演开始放时，候�
     { seconds: 20, video: 'none' },
   ]);
   await page.goto(`/shots/${shotIds[0]}`);
-  const candidate = page.locator('.candidate video').first();
+  const candidates = page.getByRole('region', { name: '候选', exact: true });
+  const candidate = candidates.locator('video').first();
   await play(page).click();
   await expect(pause(page)).toBeVisible();
-  await candidate.evaluate((video: HTMLVideoElement) => video.play());
+  await candidates.getByRole('button', { name: '播放', exact: true }).click();
   await expect(play(page)).toBeVisible();
+  await expect(candidate).toHaveJSProperty('paused', false);
   await play(page).click();
   await expect(candidate).toHaveJSProperty('paused', true);
+  await expect(candidates.getByRole('button', { name: '播放', exact: true })).toBeVisible();
   await expect(pause(page)).toBeVisible();
 });
 
@@ -313,7 +316,7 @@ test('一集还没有镜头时，顶栏没有“整集预演”', async ({ page 
   await buildEpisode(page, '删光镜头', stills(2));
   await openStep(page, '分镜');
   await expect(topButton(page)).toBeVisible();
-  await page.getByRole('button', { name: '删除镜头 1' }).click();
+  await fromShotMenu(page, 1, '删除');
   await answer(page, '删除镜头 1？', '删除');
   await expect(topButton(page)).toBeHidden();
 });

@@ -45,6 +45,10 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - **刚出现、刚能点、刚移了位置或刚换了字的 0.7 秒里，点了不算**，按回车也一样，样子是还不能点（`ui/paid.ts`）。人滚动页面的不算移动；页面自己滚过来的算，所以页面自己滚动都用 `ui/movement.ts` 的 `scrollByPage`，不直接调用 `scrollIntoView`。
   - **价格自己变了先停住**：刷新、任务做完、别的窗口改动、页面自己换镜头，都不能让按钮在原位换成另一个价格、个数、模型或镜头，还能直接点。付费按钮外面要有 `<PriceHold offer={…}>`（没有就报错），说明会出现在里面内容的上方。`text` 写全模型、个数和价格，`items` 写要做的是哪些。人在这里选的写进 `choice`，它变了才不用再点一次；要重新读价格的（保存内容、换模型），读到之后才能变，之前 `text` 给 `null`、按钮不能点，照着 `ShotProvider` 的 `quoted` 写。人的选择影响不到的（例如时长）写进 `facts`，和选择同时变了也会停。所在的内容会整块重建时，在不重建的地方放 `PriceMemoryContext`；付费按钮平时不在、会自己冒出来的，没有它时在里面记上 `nothingToPay`，照着 `HeldJobsPanel` 写。价格写定了、不会自己变的，用 `FIXED_PRICE`。
 - 一个镜头的画面和台词、生成、记录用 `apps/web/src/shot/ShotInspector.tsx`，只要镜头编号。同一页里还要候选的，外面放 `ShotProvider`，里面用 `ShotTabs` 和 `useShot`，两边看到的才是同一份。标签都一直在页面里，没打开的只是看不见；移到某一处用 `JumpButton` 或 `useJump`，会先打开那个标签。地址后面写 `#` 加编号，打开时也会直接到那里。
+- 分镜页是 `pages/ShotPage.tsx`，`/episodes/:id/shots` 只负责打开要处理的那个镜头。左边的列表是 `shot/ShotList.tsx`，新建、挪动和删除场、镜头都在这里；它和“下一个要处理的”看到的是同一份 `useEpisodeShots`，哪些算要处理的由 `isTodo` 决定。镜头的任务、报价和模型列表可能没读到（`useShot` 里是 `null`），用到它们的地方显示 `NotRead`，不能挡住画面和台词。左边、中间和右边要一起更新：`ShotProvider` 在页面里任何地方写过之后、列表里这个镜头变了之后、回到这个页面时，都会重新读镜头、任务和报价，加了新的内容也放进那里。别处改过的，没有写到一半就直接换上；分法变了要由人来点，付费按钮不能自己变。
+- 几个候选一起放用 `shot/sync-player.ts`，不依赖 React：以有声音的那个为准，别的稍微调快调慢跟上，差不能超过 40 毫秒。读不到的一个记在 `broken` 里，别的不等它。改了它，跑 `e2e/compare.test.ts` 的第一条，它从外面量。候选的编号按生成的先后，数字键和它一致；快捷键在 `useShotKeys.ts`，写字时、打开对话框时和焦点在整集预演里时都不起作用。
+- 一次只放一个声音：能播放出声音的地方都用 `one-sound.ts` 的 `useOneSound`，开始放时别处就停。
+- 开场站位只存文字。图上的位置由 `packages/shared/src/blocking.ts` 从文字读出，读出来再写回去一字不差才算看懂；读的时候给作品里全部角色的名字，出场的人增减之后，已经摆好的才不会重来；自己写的文字看不懂时照样保留，不能悄悄换掉。
 - 按钮、输入框、下拉、菜单、确认框等用 `apps/web/src/ui/` 里的，不要在页面里另写。弹出层、下拉和确认框用的是 Base UI，焦点和键盘由它管。先问一句再做的事用 `useConfirm`，不用 `window.confirm`。`notify` 只说做好了，或者和当前页面无关的失败；要人处理的、不确定的和冲突，写在页面里。
 - 新页面在 `pages.ts` 里登记，用到时才下载它的脚本。首页的文字都在 `home/words.ts`，去哪里处理都在 `links.ts`；多了一种要主人处理的事，就加进 `HomeTodo` 和 `apps/api/src/home.ts` 的 `readTodos`；可以不管的，再加进 `dismissalOf`，让人能收起，和钱有关的不能收起。收起是所有成员共用的，收起之后又有新的失败或改动时要重新提醒。没有生成成功的由 `failures.ts` 列出，内容改过或又提交过就不再提。
 - 首页按 `updated_at` 和各种记录的时间找“上次做到哪里”。加了主人会改的新表，或者只删不改的操作，都要让 `readChangedAt` 和 `readEpisodes` 看得到。只是先后变了的不算，由 `moveAfter` 写明移动的是哪一个。
@@ -80,6 +84,14 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 动作里的字，只有整段照抄原文、前后都是句子的分界、主人又没有改写过（`isRewritten`）时，程序才能去掉；其余的不动，记进 `leftover` 提醒主人看。还没有人念、正在问主人的字，问清楚之前仍算叙述，留在动作里。
 - 剧本页加了新的问题，要在 `IssuesPane.tsx` 的 `KINDS` 里写图标和合在一起时的说法；有几种办法、程序又没有倾向的，按 `undecided` 显示。
 - 剧本的原文写入后不改。拆分稿里的台词只存在原文的哪里，文字用 `lineText` 取；要改拆分稿，就在 `breakdown.ts` 加一种操作，在 `breakdown-edit.ts` 实现，不接受整份内容。核对和编辑都是 `packages/shared` 里的纯函数，界面和服务器用同一份。模型来读、程序来审：哪些是标题和台词、谁说的，都听模型的，程序不猜也不改，只保证引用逐字一致，并按冒号、引号和括号的位置逐字对账，没有去处的字列出来问主人。发现认不出的写法时，不要加认词的规则，把它加进 `test/support/random.ts` 的 `TRICKY`，看它会不会被问到；猜格式的规则只给模拟的模型用（`packages/models/src/format-rules.ts`）。加了新的操作或问题，也加进 `test/support/breakdowns.ts` 的随机操作：它检查原文不会丢、台词不会变，每个处理办法都真的有用（[ADR 0015](docs/adr/0015-breakdowns-point-at-the-script.md)）。
+- 换剧本（[ADR 0017](docs/adr/0017-changing-the-script-of-an-episode.md)）的比较和修改都是 `packages/shared` 里的纯函数：`planRescript` 找出要决定的，`applyRescript` 按决定算出改好的一集，`apps/api/src/rescript-write.ts` 只负责写库。
+  - 不确定的写进 `problems`，不给“照新的改”，不要加认词的规则。没有做成要决定的一处，也要进 `unaffected`：`rescript-random.test.ts` 会查每一处不同都列了出来，没有动过的镜头一个字不变，换回旧剧本不再问。
+  - `shot_sources` 的段落编号按 `episodes.script_episode_id` 那份剧本算。会过期多少只在事务里真的改一遍再比较，不另算；预览和确认用同一个 `apply`。
+  - 确认和撤销都先用 `lockEpisode` 锁住，锁住之后再读和核对。合成的一段要分开时，由 `rescript-write.ts` 的 `SegmentSplitter` 处理，规则和 `regroup.ts` 一样。
+  - 撤销靠 `rescript-undo.ts` 存下的整行。场、段、镜头或台词的表加了换剧本会改的列时，要加进它的 `COLUMNS`；加了引用镜头、段或台词的表时，要在 `readLinks` 里记下，删掉的才接得回来；里面有花过钱的结果的，也要加进 `whyNotUndo`，它们挂在换剧本时新加的镜头、段或台词上时不能撤销。
+  - 镜头在哪一场由 `rescript-scenes.ts` 按标题算，一段里几个人的话由 `rescript-speech.ts` 只按引号和“称呼：”对，定不下来的不猜。改了它们，用 `SEEDS=2000` 跑 `rescript-follow.test.ts`：全部照新的改完，要和直接照新剧本做的一样。
+  - 比较在接口服务里直接算，写满 8000 字的一集也要在一秒左右算完：一段拆给很多镜头时只逐字比一遍，按编号查表，不在循环里找。
+  - 只拆几段的任务 `input.only` 不为空，读整集的拆分任务时用 `isPartialSplit` 去掉它们。
 - 模型拆剧本的回答只由 `packages/models` 的 `readAnswer` 读取，它不相信任何字段。改了提示词或格式，就把 `BREAKDOWN_PROMPT_VERSION` 加 1。拆分任务的回答先用 `saveAnswer` 存下，再由 `concludeBreakdown` 建成拆分稿；存下之前，核对出什么错都不能抛出。它没有“状态不明”，中断就是失败；一直处理不了的，`recoverInterrupted` 试满次数后也标为失败。花费按 `job_answers` 里每一次的用量逐次算，没有给用量、或者给的离谱（`isPlausibleUsage`）的，按一次预计。
 - 上传的剧本只用 `apps/api/src/script-file-thread.ts` 的 `readUploadedScript` 读：解析在单独的线程里，超过时间就结束，排队有上限，对方断开就不再读。`script-files.ts` 限制解压后的大小、标签的个数和层数，并拒绝 DOCTYPE。
 - 用正则处理用户的文字之前先限制长度，不写连着的两段 `\s*`，也不在循环里反复找到行尾：接口服务只有一个线程，算几秒就会挡住所有人。加了新的，在 `script.test.ts` 的“特别长”里加一条。循环里找名字用 `mentionFinder`，不反复调用 `mentionedNames`；新的问题和办法会在 `breakdown-limits.test.ts` 里用到上限的拆分稿试一遍，编号里不要接上个数不定的内容。

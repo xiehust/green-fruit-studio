@@ -279,6 +279,8 @@ export interface Job {
   text: string;
   /** 拆的是哪一集剧本。 */
   scriptEpisodeId: string | null;
+  /** 换剧本时只拆这几段。拆整集、以及别的任务为 null。 */
+  paragraphs: number[] | null;
   /** 文字模型的用量。供应商没有给时为 null。 */
   usage: TextTokens | null;
   /** 文字模型正在回答时，已经收到多少字。 */
@@ -345,6 +347,19 @@ export interface Selection extends Decision {
   jobId: string;
 }
 
+/** 一句字幕。 */
+export interface Caption {
+  text: string;
+  startMs: number;
+  endMs: number;
+}
+export interface CandidateShot {
+  id: string;
+  number: number;
+  startMs: number;
+  endMs: number;
+}
+
 /** 视频候选：一次成功的视频任务。 */
 export interface Candidate extends Freshness {
   jobId: string;
@@ -354,6 +369,12 @@ export interface Candidate extends Freshness {
   upscale: string | null;
   result: JobResult;
   aspectRatio: AspectRatio;
+  /** 每秒几帧。 */
+  frameRate: number;
+  /** 生成时的台词，各在什么时候说，从视频开头算起。用来显示字幕。 */
+  captions: Caption[];
+  /** 视频里的各个镜头，各占哪一段时间。只有一个镜头时就是整段。 */
+  shots: CandidateShot[];
   simulated: boolean;
   costCents: number;
   createdAt: string;

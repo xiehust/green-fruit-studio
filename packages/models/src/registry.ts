@@ -2,6 +2,7 @@ import type { KnownSettings, Scenario } from '@green-fruit/shared';
 import type { StoredTextRequest } from './breakdown-prompt.ts';
 import { MAGI_2 } from './magi-2.ts';
 import { MINIMAX_H3 } from './minimax-h3.ts';
+import { SIMULATED_FRAME_RATE } from './simulated/frame-rate.ts';
 import type { SegmentSnapshot } from './snapshot.ts';
 import { SPEECH_28_HD, type SpeechModel } from './speech.ts';
 import type { TextPrice } from './text-price.ts';
@@ -13,6 +14,8 @@ const simulated = (model: Omit<VideoModel, 'simulated'>): VideoModel => ({
   label: `模拟 ${model.label}`,
   simulated: true,
   protocol: null,
+  // 模拟的画面都是同一个程序画的，和官方的不一样。
+  frameRate: SIMULATED_FRAME_RATE,
   submitsPerMinute: null,
   consoleUrl: null,
 });
@@ -81,4 +84,6 @@ export interface BreakdownInput {
   request: StoredTextRequest;
   /** 没有填单价时为 null，只记用量。 */
   price: TextPrice | null;
+  /** 只拆这一集剧本里的这几段，换剧本时用。paragraphs 里也只有它们。拆整集时没有。 */
+  only?: number[];
 }

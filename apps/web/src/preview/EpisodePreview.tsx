@@ -24,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { type KeyboardEvent, type ReactNode, useEffect, useRef } from 'react';
+import { useOneSound } from '../one-sound.ts';
 import { useBackground } from '../shell/background.ts';
 import { NotLoaded } from '../shell/NotLoaded.tsx';
 import { Badge } from '../ui/Badge.tsx';
@@ -128,6 +129,7 @@ function Loaded({
     if (isFull) section.current?.querySelector<HTMLElement>('.preview-play')?.focus();
   }, [isFull]);
   const { isImmersive, isIdle, toggle: toggleImmersive } = useImmersive(state.isPlaying);
+  useOneSound(state.isPlaying, () => player?.pause());
   const { shots, scenes } = shown;
   const shot = shots[state.shotIndex];
   const choose = useSelection({ player, shots, currentShotId, onShotChange });

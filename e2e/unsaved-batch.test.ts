@@ -108,3 +108,19 @@ test('没有存上：写明原因，付费按钮一直停着；处理好了再�
   await expect(pay(page)).toBeEnabled();
   await expect(notice(page)).toHaveCount(0);
 });
+
+test('分镜页的补齐也一样：先问，保存之后按新的价格', async ({ page }) => {
+  const story = await openReadyShot(page, { name: '分镜页没保存', action: '抬起伞沿' });
+  await story.addShot({ action: '转身' });
+  await page.goto(`/shots/${story.shotId}`);
+  await page.getByLabel('时长（秒）').fill('10');
+  await page.getByRole('button', { name: '补齐整集' }).click();
+  await expect(notice(page)).toContainText('镜头 1 有没保存的改动');
+  await expect(pay(page)).toBeDisabled();
+  await save(page).click();
+  await expect(notice(page)).toContainText('镜头 1 存好了');
+  await expect(pay(page)).toHaveText('做 2 个视频，预计 7.50 元（模拟，没有花钱）');
+  await expect(pay(page)).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: '保存', exact: true })).toBeDisabled();
+});

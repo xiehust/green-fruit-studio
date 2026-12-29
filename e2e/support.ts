@@ -83,7 +83,8 @@ export async function answer(page: Page, question: string, button: string) {
   await expect(dialog).toBeVisible();
   const text = await dialog.innerText();
   await dialog.getByRole('button', { name: button, exact: true }).click();
-  await expect(dialog).toBeHidden();
+  // 刚被取消的上一个可能还在收起来。
+  await expect(dialog).toHaveCount(0);
   return text;
 }
 
@@ -97,6 +98,32 @@ export async function createItem(page: Page, link: string, name: string, descrip
   await expect(page.getByRole('heading', { level: 1 })).toContainText(name);
 }
 
+/** 分镜页左边的列表。 */
+export const shotList = (page: Page) => page.getByRole('navigation', { name: '这一集的镜头' });
+/** 列表里的一个镜头，写明景别、时长、动作和做到哪一步。 */
+export const listedShot = (page: Page, number: number) =>
+  shotList(page).getByRole('link', { name: new RegExp(`^镜头 ${number} `) });
+/** 列表里一个镜头的菜单，选一项。 */
+export const fromShotMenu = (page: Page, number: number, item: '上移' | '下移' | '删除') =>
+  choose(
+    shotList(page).getByRole('button', { name: `镜头 ${number}的更多操作` }),
+    `${item}镜头 ${number}`,
+  );
+/** 在列表里新建一场。 */
+export async function newScene(page: Page, place: string | number, time = '') {
+  await shotList(page).getByRole('button', { name: '新建一场' }).click();
+  const dialog = page.getByRole('dialog', { name: '新建一场' });
+  await choose(dialog.getByLabel('地点'), place);
+  await dialog.getByLabel('时间和光线').fill(time);
+  await dialog.getByRole('button', { name: '新建' }).click();
+  await expect(dialog).toBeHidden();
+}
+/** 在列表里新建镜头。 */
+export const newShot = (page: Page, scene = 1) =>
+  shotList(page)
+    .getByRole('button', { name: `在第 ${scene} 场新建镜头` })
+    .click();
+
 /** 镜头右边的标签。画面和台词还没保存时会先问，这里不处理。 */
 export async function openTab(page: Page, name: '画面和台词' | '生成' | '记录') {
   const tab = page.getByRole('tab', { name: new RegExp(`^${name}`) });
@@ -104,7 +131,7 @@ export async function openTab(page: Page, name: '画面和台词' | '生成' | '
   await expect(tab).toHaveAttribute('aria-selected', 'true');
 }
 
-export const save = (page: Page) => page.getByRole('button', { name: '保存' }).click();
+export const save = (page: Page) => page.getByRole('button', { name: '保存', exact: true }).click();
 
 /** 服务器收到并处理了请求，但浏览器没有收到回答。只影响下一次写请求。 */
 export async function loseNextResponse(page: Page, url: string, method: 'POST' | 'PATCH') {
@@ -255,17 +282,36 @@ export async function openReadyShot(
     });
     return added as { id: string; number: number; segment: { id: string } };
   };
+  /** 直接用接口给一个镜头生成几个候选，等全部做好。 */
+  const addCandidates = async (
+    count: number,
+    target = shot as { id: string; segment: { id: string } },
+  ) => {
+    const read = async <T>(url: string) => (await (await page.request.get(url)).json()) as T;
+    for (let index = 0; index < count; index += 1) {
+      const preview = await read<{ offers: { fingerprint: string }[] }>(
+        `/api/segments/${target.segment.id}/preview`,
+      );
+      await create(`/api/segments/${target.segment.id}/videos`, {
+        fingerprint: preview.offers[0]?.fingerprint,
+      });
+    }
+    const made = async () =>
+      (await read<{ candidates: unknown[] }>(`/api/shots/${target.id}/jobs`)).candidates.length;
+    await expect.poll(made, { timeout: 60_000 }).toBeGreaterThanOrEqual(count);
+  };
   return {
     workId: work.id as string,
     episodeId: episode.id as string,
     sceneId: scene.id as string,
     shotId: shot.id as string,
+    addShot,
+    addCandidates,
     characterId: character.id as string,
     lookId: look.id as string,
     locationId: location.id as string,
     send,
     create,
     change,
-    addShot,
   };
 }

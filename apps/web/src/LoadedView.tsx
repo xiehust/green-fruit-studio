@@ -27,7 +27,13 @@ export function LoadedView<T>({
   return children(state.data);
 }
 
-export function LoadFailure({ failure, reload }: { failure: ApiFailure; reload: () => void }) {
+export function LoadFailure({
+  failure,
+  reload,
+}: {
+  failure: Pick<ApiFailure, 'message'>;
+  reload: () => void;
+}) {
   return (
     <div className="load-failure">
       <Notice tone="error">

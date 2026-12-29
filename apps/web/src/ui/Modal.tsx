@@ -12,12 +12,15 @@ export function Modal({
   onClose,
   title,
   wide = false,
+  full = false,
   children,
 }: {
   open: boolean;
   onClose: () => void;
   title: string;
   wide?: boolean;
+  /** 占满整个窗口，用来看画面。 */
+  full?: boolean;
   children: ReactNode;
 }) {
   const popup = useRef<HTMLDivElement>(null);
@@ -32,7 +35,7 @@ export function Modal({
         <Base.Backdrop className="backdrop" />
         <Base.Popup
           ref={popup}
-          className={classes('popup', 'dialog', 'modal', wide && 'wide')}
+          className={classes('popup', 'dialog', 'modal', wide && 'wide', full && 'full')}
           // 不写时焦点会放在“关闭”上。
           initialFocus={() =>
             popup.current?.querySelector<HTMLElement>('[data-first-focus]') ?? true

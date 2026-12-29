@@ -63,7 +63,12 @@ export async function concludeBreakdown(
     const which = problem ? `用的是已经收到的回答，因为后来${problem}。` : '';
     return finishBreakdown(
       db,
-      { id: job.id, createdBy: job.created_by, scriptEpisodeId: job.script_episode_id ?? '' },
+      {
+        id: job.id,
+        createdBy: job.created_by,
+        scriptEpisodeId: job.script_episode_id ?? '',
+        only: input.only ?? null,
+      },
       best,
       cents ?? 0,
       `${counts}。${which}${spent}`,

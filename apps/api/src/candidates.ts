@@ -5,6 +5,7 @@ import {
   type DetectedChange,
   type Origin,
   type SegmentSnapshot,
+  scheduleLines,
   type VideoInput,
   type VideoModel,
   videoModelOf,
@@ -170,6 +171,8 @@ export async function compareCandidates(
         durationMs: row.duration_ms ?? 0,
       },
       aspectRatio: then.aspectRatio,
+      frameRate: model?.frameRate ?? DEFAULT_FRAME_RATE,
+      ...describeTimes(then),
       simulated: row.simulated,
       costCents: row.cost_cents,
       createdAt: row.created_at.toISOString(),
@@ -275,6 +278,25 @@ function describeApprovals({ segment, location, looks }: ComparedSegment): strin
     ),
     version(segment.location.name, location),
   ];
+}
+
+/** 模型已经去掉了的旧候选用这个。 */
+const DEFAULT_FRAME_RATE = 24;
+
+/** 每句台词、每个镜头在视频里的时间，和提示词里写的一样。 */
+function describeTimes({ shots }: SegmentSnapshot): Pick<Candidate, 'captions' | 'shots'> {
+  const timeline = scheduleLines(shots);
+  return {
+    captions: timeline.flatMap(({ lines }) =>
+      lines.map(({ text, startMs, endMs }) => ({ text, startMs, endMs })),
+    ),
+    shots: timeline.map(({ shot: { id, number }, startMs, endMs }) => ({
+      id,
+      number,
+      startMs,
+      endMs,
+    })),
+  };
 }
 
 /** 生成时的镜头内容，一项一行。空的不列。 */

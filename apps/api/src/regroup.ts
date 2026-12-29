@@ -490,11 +490,11 @@ export async function regroup(db: Kysely<Database>, input: RegroupInput): Promis
 }
 
 /** 让这几个镜头成为一段：接着用以前的，没有就新建。版本加 1，还开着的旧页面就不会盖掉站位。 */
-async function putInUse(
+export async function putInUse(
   trx: Transaction<Database>,
   { scene_id, work_id }: { scene_id: string; work_id: string },
   group: Pick<Group, 'shotIds' | 'earlier' | 'blocking' | 'videoModel' | 'modelFromMerge'>,
-) {
+): Promise<string> {
   const content = {
     blocking: group.blocking,
     video_model: group.videoModel,
@@ -519,9 +519,11 @@ async function putInUse(
     .set({ segment_id: id })
     .where('id', '=', anyOf(group.shotIds))
     .execute();
+  return id;
 }
 
-const retire = (trx: Transaction<Database>, id: string, shotIds: string[]) =>
+/** 不再用了，写明它拍的是哪几个镜头。 */
+export const retire = (trx: Transaction<Database>, id: string, shotIds: string[]) =>
   trx.updateTable('segments').set({ retired_shots: shotIds }).where('id', '=', id).execute();
 
 async function readParts(db: Kysely<Database>, { wanted }: Plan): Promise<Regrouped['segments']> {

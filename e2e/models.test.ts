@@ -1300,8 +1300,10 @@ test('整个 studio 默认的视频：新作品照它来，已有的不变；第
   await enabled.click();
   await expect(enabled).toBeChecked();
   await expect(tab(page, 'video')).not.toContainText('有不能用的');
-  await page.getByRole('link', { name: '回到这一集' }).first().click();
-  await expect(page).toHaveURL(new RegExp(`/episodes/${episodeId}/shots$`));
+  // 分镜页直接打开要处理的镜头，所以回到的也是它。
+  await page.getByRole('link', { name: '回到镜头' }).first().click();
+  await expect(page).toHaveURL(/\/shots\/[^/]+$/);
+  await expect(page.getByRole('navigation', { name: '这一集的镜头' })).toBeVisible();
 
   await page.goto('/models/video');
   await choose(model, '模拟 MiniMax H3');

@@ -4,13 +4,13 @@ import { fileURLToPath } from 'node:url';
 import { type MediaStore, runFfmpeg } from '@green-fruit/media';
 import type { AspectRatio } from '@green-fruit/shared';
 import { readDirection } from './direction.ts';
+import { SIMULATED_FRAME_RATE } from './frame-rate.ts';
 import { compose, RAIN_SLANT, type View } from './picture.ts';
 
 const LABEL_IMAGE = fileURLToPath(new URL('../../assets/simulated-label.png', import.meta.url));
 
 /** 画面的短边和长边。768P 官方没有写明具体像素，按短边 768 取偶数。 */
 const SIDES: Record<string, [number, number]> = { '768P': [768, 1366], '1080p': [1080, 1920] };
-const FPS = 24;
 /** 画面每秒动几次。动漫常用“一拍二”，缓慢的移动看不出差别，画起来快一倍。 */
 const MOVES_PER_SECOND = 12;
 /** 雨每秒落下几个画面的高度。 */
@@ -80,7 +80,7 @@ export async function renderVideo(
           ]
         : []),
       `[${layers.length}:v]scale=${Math.round(Math.min(width, height) * 0.26)}:-2[label]`,
-      `[scene][label]overlay=W-w-${margin}:${margin},fps=${FPS},format=yuv420p[out]`,
+      `[scene][label]overlay=W-w-${margin}:${margin},fps=${SIMULATED_FRAME_RATE},format=yuv420p[out]`,
     ];
     const path = join(directory, 'video.mp4');
     await runFfmpeg(

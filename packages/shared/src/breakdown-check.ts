@@ -1458,7 +1458,7 @@ export function addedAliases(character: DraftCharacter, match: KnownCharacter): 
 }
 
 /** 已有的角色用哪个造型：主人选的，没有选就用最早的、没有停用的。都不能用时为 undefined。 */
-export function chooseLook(character: DraftCharacter, match: KnownCharacter) {
+export function chooseLook(character: Pick<DraftCharacter, 'lookId'>, match: KnownCharacter) {
   const looks = match.looks.filter((look) => !look.disabled);
   return looks.find((look) => look.id === character.lookId) ?? looks[0];
 }

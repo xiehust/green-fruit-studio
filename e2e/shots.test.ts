@@ -6,11 +6,16 @@ import {
   createItem,
   createLook,
   createWork,
+  fromShotMenu,
+  listedShot,
   loseNextResponse,
+  newScene,
+  newShot,
   openReadyShot,
   openStep,
   openTab,
   save,
+  shotList,
   signIn,
   uploadImage,
   uploadLookImages,
@@ -25,7 +30,7 @@ async function createScene(page: Page, work: string) {
   await page.getByRole('link', { name: `← ${work}` }).click();
   await openEpisodes(page);
   await newEpisode(page, '重逢');
-  await newScene(page, '雨夜');
+  await newScene(page, 1, '雨夜');
 }
 /** 还没有集的时候，分镜这一步就是新建集的地方。 */
 const openEpisodes = (page: Page) => openStep(page, '分镜');
@@ -33,18 +38,9 @@ const openEpisodes = (page: Page) => openStep(page, '分镜');
 async function newEpisode(page: Page, title: string) {
   await page.getByLabel('标题（可以不填）').fill(title);
   await page.getByRole('button', { name: '新建' }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toContainText(title);
+  await expect(page.getByText('还没有场。在左边点“新建一场”')).toBeVisible();
 }
 
-async function newScene(page: Page, time: string) {
-  const form = page.locator('form').filter({ hasText: '新建一场' });
-  await choose(form.getByLabel('地点'), 1);
-  await form.getByLabel('时间和光线').fill(time);
-  await form.getByRole('button', { name: '新建' }).click();
-  await expect(page.getByRole('region', { name: time })).toBeVisible();
-}
-
-const addShot = (page: Page) => page.getByRole('button', { name: '新建镜头' }).click();
 const status = (page: Page) => page.getByRole('status');
 
 test('从定稿到镜头：写画面和台词，说明还缺配音，看到拼好的提示词', async ({ page }) => {
@@ -60,8 +56,8 @@ test('从定稿到镜头：写画面和台词，说明还缺配音，看到拼�
 
   await openEpisodes(page);
   await newEpisode(page, '重逢');
-  await newScene(page, '雨夜');
-  await addShot(page);
+  await newScene(page, 1, '雨夜');
+  await newShot(page);
   await expect(page.getByRole('heading', { name: '镜头 1' })).toBeVisible();
   // 不常用的字段默认收起。
   await expect(page.getByLabel('焦距和景深')).toBeHidden();
@@ -69,7 +65,7 @@ test('从定稿到镜头：写画面和台词，说明还缺配音，看到拼�
   await expect(page.getByText('地点“旧站台”还没有定稿')).toBeVisible();
   await openTab(page, '画面和台词');
 
-  await choose(page.getByLabel('景别'), '近景');
+  await page.getByRole('radio', { name: '近景', exact: true }).check();
   await choose(page.getByLabel('运镜'), '推近');
   await page.getByLabel('动作').fill('阿栀微抬伞沿');
   await choose(page.getByRole('button', { name: '添加出场角色' }), '阿栀 · 校服');
@@ -133,8 +129,8 @@ test('双人对白：台词轮换说话人，站位自动展开，列出换掉�
   await page.getByRole('link', { name: '← 双人对白' }).click();
   await openEpisodes(page);
   await newEpisode(page, '重逢');
-  await newScene(page, '夜');
-  await addShot(page);
+  await newScene(page, 1, '夜');
+  await newShot(page);
   await openTab(page, '生成');
   await expect(page.getByText('镜头 1 的动作和台词都是空的')).toBeVisible();
   await openTab(page, '画面和台词');
@@ -173,90 +169,78 @@ test('双人对白：台词轮换说话人，站位自动展开，列出换掉�
   await expect(replaced).toContainText('镜头 1 的动作：夜里小雨撑伞走进小雨里');
   await expect(replaced.locator('mark')).toHaveText(['小雨', '小雨']);
 
-  await page.getByRole('link', { name: '← 第 1 集 · 重逢' }).click();
-  await addShot(page);
+  await newShot(page);
   await expect(page.getByRole('heading', { name: '镜头 2' })).toBeVisible();
-  await page.getByRole('link', { name: '上一个：镜头 1' }).click();
+  await listedShot(page, 1).click();
   await openTab(page, '画面和台词');
   await expect(page.getByLabel('动作')).toHaveValue('夜里小雨撑伞走进小雨里');
-  await page.getByRole('link', { name: '下一个：镜头 2' }).click();
+  await listedShot(page, 2).click();
   await expect(page.getByRole('heading', { name: '镜头 2' })).toBeVisible();
   await expect(page.getByLabel('动作')).toHaveValue('');
 });
 
-test('调整镜头顺序和删除后，编号不变；没写完的内容还在', async ({ page }) => {
+test('调整镜头顺序和删除别的镜头，编号不变，正在写的内容还在；新建之前先问', async ({ page }) => {
   await signIn(page);
   await createScene(page, '镜头顺序');
   for (const number of [1, 2, 3]) {
-    await addShot(page);
+    await newShot(page);
     await expect(page.getByRole('heading', { name: `镜头 ${number}` })).toBeVisible();
-    await page.getByRole('link', { name: '← 第 1 集 · 重逢' }).click();
   }
-  const numbers = () => page.getByRole('link', { name: /^镜头 \d$/ }).allTextContents();
-  const draft = page.locator('form').filter({ hasText: '新建一场' }).getByLabel('时间和光线');
+  const numbers = () => shotList(page).locator('[data-shot] .side-name').allTextContents();
+  const draft = page.getByLabel('动作');
   await draft.fill('写到一半');
 
-  await page.getByRole('button', { name: '上移镜头 3' }).click();
+  await fromShotMenu(page, 3, '上移');
   await expect.poll(numbers).toEqual(['镜头 1', '镜头 3', '镜头 2']);
-  await page.getByRole('button', { name: '下移镜头 1' }).click();
+  await fromShotMenu(page, 1, '下移');
   await expect.poll(numbers).toEqual(['镜头 3', '镜头 1', '镜头 2']);
-  await page.getByRole('button', { name: '删除镜头 1' }).click();
+  await fromShotMenu(page, 1, '删除');
   await answer(page, '删除镜头 1？它的台词也会一起删除', '删除');
   await expect.poll(numbers).toEqual(['镜头 3', '镜头 2']);
   await expect(draft).toHaveValue('写到一半');
 
-  await page.getByRole('button', { name: '删除第 1 场' }).click();
-  await answer(page, '删除第 1 场？', '删除');
-  await expect(page.getByRole('alert')).toContainText('这一场里还有镜头，请先删除它们');
-  await addShot(page);
+  const shot = page.url();
+  await newShot(page);
+  await answer(page, '有未保存的修改', '留在这里');
+  await expect(page).toHaveURL(shot);
+  await expect(draft).toHaveValue('写到一半');
+  await expect.poll(numbers).toEqual(['镜头 3', '镜头 2']);
+  await newShot(page);
   await answer(page, '有未保存的修改', '离开，不保存');
+  // 只问一次，之后直接到新镜头。
   await expect(page.getByRole('heading', { name: '镜头 4' })).toBeVisible();
 });
 
-test('新建一集或一场写到一半时，离开前先确认，不同意就不离开也不新建', async ({ page }) => {
+test('新建一集写到一半时，离开前先确认；建好以后离开，不用再确认', async ({ page }) => {
   await signIn(page);
   await createScene(page, '离开确认');
-  const episode = page.url();
-  const draft = page.locator('form').filter({ hasText: '新建一场' }).getByLabel('时间和光线');
-  await draft.fill('写到一半');
-  await addShot(page);
-  await answer(page, '有未保存的修改', '留在这里');
-  await expect(page).toHaveURL(episode);
-  await expect(draft).toHaveValue('写到一半');
-  await expect(page.getByText('还没有镜头')).toBeVisible();
-
-  await addShot(page);
-  await answer(page, '有未保存的修改', '离开，不保存');
-  // 只问一次，之后直接到新镜头。
-  await expect(page.getByRole('heading', { name: '镜头 1' })).toBeVisible();
-
-  await page.goto(episode);
-  await page.getByRole('link', { name: '← 离开确认：集和镜头' }).click();
+  await page.getByRole('button', { name: /换一集$/ }).click();
+  await page.getByRole('menuitem', { name: '管理全部集' }).click();
   await page.getByLabel('标题（可以不填）').fill('写到一半');
   await openStep(page, '设定');
   await answer(page, '有未保存的修改', '留在这里');
   await expect(page.getByLabel('标题（可以不填）')).toHaveValue('写到一半');
-  // 建好以后离开，不用再确认。
   await page.getByRole('button', { name: '新建' }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('写到一半');
+  await expect(page.getByRole('banner')).toContainText('第 2 集 · 写到一半');
+  await expect(page.getByText('还没有场。在左边点“新建一场”')).toBeVisible();
 });
 
 test('新建镜头没收到回答，再点一次不会多建', async ({ page }) => {
   await signIn(page);
   await createScene(page, '镜头重试');
   await loseNextResponse(page, '**/api/scenes/*/shots', 'POST');
-  await addShot(page);
+  await newShot(page);
   await expect(page.getByRole('alert')).toContainText('不确定有没有建好');
-  await addShot(page);
+  await expect(page.getByRole('alert')).toBeInViewport();
+  await newShot(page);
   await expect(page.getByRole('heading', { name: '镜头 1' })).toBeVisible();
-  await page.getByRole('link', { name: '← 第 1 集 · 重逢' }).click();
-  await expect(page.getByRole('link', { name: /^镜头 \d$/ })).toHaveCount(1);
+  await expect(shotList(page).locator('[data-shot]')).toHaveCount(1);
 });
 
 test('两个页面改同一个镜头，提示冲突，不会互相覆盖；站位分开保存', async ({ page, context }) => {
   await signIn(page);
   await createScene(page, '镜头冲突');
-  await addShot(page);
+  await newShot(page);
   await expect(page.getByRole('heading', { name: '镜头 1' })).toBeVisible();
   const other = await context.newPage();
   await other.goto(page.url());
@@ -278,34 +262,78 @@ test('两个页面改同一个镜头，提示冲突，不会互相覆盖；站�
   await expect(page.getByLabel('动作')).toHaveValue('这一页写的动作');
 });
 
-test('打开一集时，进展和镜头表一起出现，按钮不会挪走；没有读到进展时照样能编辑', async ({
-  page,
-}) => {
-  await openReadyShot(page, { name: '不挪走' });
-  await page.getByRole('link', { name: '← 第 1 集 · 重逢' }).click();
-  await expect(page.getByRole('region', { name: '这一集的进展' })).toBeVisible();
-  const release = Promise.withResolvers<void>();
-  const asked = Promise.withResolvers<void>();
-  await page.route('**/api/episodes/*/progress', async (route) => {
-    asked.resolve();
-    await release.promise;
-    await route.fallback();
-  });
-  await page.reload();
-  const remove = page.getByRole('button', { name: '删除镜头 1' });
-  // 开始读进展时，场和镜头都已经读到了，留一点时间显示出来。
-  await asked.promise;
-  await page.waitForTimeout(500);
-  await expect(page.getByText('正在读取…').first()).toBeVisible();
-  await expect(remove).toHaveCount(0);
-  release.resolve();
-  await expect(remove).toBeVisible();
-  // 第一次看到按钮时，上面的进展已经在了。
-  expect(await page.getByRole('region', { name: '这一集的进展' }).isVisible()).toBe(true);
-
+test('没有读到进度时，列表照样能用，写明没有读到，可以重试', async ({ page }) => {
+  const { addShot } = await openReadyShot(page, { name: '进度没读到' });
+  await addShot();
   await page.route('**/api/episodes/*/progress', (route) => route.abort());
   await page.reload();
-  await expect(page.getByRole('alert').first()).toContainText('没有读到最新内容');
-  await remove.click();
+  await expect(page.getByRole('banner')).toContainText('没读到最新进度');
+  await listedShot(page, 2).click();
+  await expect(page.getByRole('heading', { name: '镜头 2' })).toBeVisible();
+  await fromShotMenu(page, 1, '删除');
   await answer(page, '删除镜头 1？', '取消');
+  await page.unroute('**/api/episodes/*/progress');
+  await page.getByRole('banner').getByRole('button', { name: '现在再试' }).click();
+  await expect(listedShot(page, 1)).toContainText('没生成');
+});
+
+/** 让几个接口读不到，返回一个恢复的函数。 */
+async function breakReads(page: Page, ...urls: string[]) {
+  for (const url of urls) await page.route(url, (route) => route.abort());
+  return async () => {
+    for (const url of urls) await page.unroute(url);
+  };
+}
+for (const [what, url] of [
+  ['任务', '**/api/shots/*/jobs'],
+  ['报价', '**/api/segments/*/preview*'],
+  ['模型列表', '**/api/video-models'],
+] as const) {
+  test(`${what}没有读到时，画面和台词照样能改、能存；重试之后都能用，写到一半的还在`, async ({
+    page,
+  }) => {
+    await openReadyShot(page, { name: `读不到${what}` });
+    const restore = await breakReads(page, url);
+    await page.reload();
+    const action = page.getByLabel('动作');
+    await action.fill('收起伞');
+    await save(page);
+    await expect(status(page).filter({ hasText: '已保存' })).toBeVisible();
+    await openTab(page, '生成');
+    const failed = page.getByRole('tabpanel', { name: /^生成/ }).getByText('读取失败');
+    await expect(failed).toBeInViewport();
+    await openTab(page, '记录');
+    if (what === '任务') await expect(page.getByRole('tabpanel')).toContainText('读取失败');
+    else await expect(page.getByRole('tabpanel')).toContainText('还没有生成过');
+
+    await openTab(page, '画面和台词');
+    await action.fill('写到一半');
+    await page.getByRole('tab', { name: /^生成/ }).click();
+    await answer(page, '画面和台词还没有保存', '先不保存');
+    await restore();
+    await page.getByRole('tabpanel').getByRole('button', { name: '重试' }).click();
+    await expect(page.getByRole('button', { name: /^生成视频，预计/ })).toBeVisible();
+    await openTab(page, '画面和台词');
+    await expect(action).toHaveValue('写到一半');
+    await expect(page.getByRole('region', { name: '候选', exact: true })).toBeVisible();
+  });
+}
+
+test('后来没有读到最新的任务时，提示一直看得到，不挡住保存；重新读到就收起', async ({ page }) => {
+  await openReadyShot(page, { name: '后来没读到', text: '你来了。' });
+  const restore = await breakReads(page, '**/api/shots/*/jobs');
+  const action = page.getByLabel('动作');
+  await action.fill('收起伞');
+  await save(page);
+  const problem = page.getByRole('alert').filter({ hasText: '没有读到最新内容' });
+  await expect(problem).toBeInViewport({ ratio: 1 });
+  // 拉到最下面也还在。
+  await page.getByLabel('开场站位').first().scrollIntoViewIfNeeded();
+  await expect(problem).toBeInViewport({ ratio: 1 });
+  await action.fill('撑开伞');
+  await save(page);
+  await expect(status(page).filter({ hasText: '已保存' })).toBeInViewport({ ratio: 1 });
+  await restore();
+  await problem.getByRole('button', { name: '重新读取' }).click();
+  await expect(problem).toBeHidden();
 });

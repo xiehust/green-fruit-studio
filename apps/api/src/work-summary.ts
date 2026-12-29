@@ -1,5 +1,5 @@
 import type { Database } from '@green-fruit/db';
-import { readBudget } from '@green-fruit/jobs';
+import { isPartialSplit, readBudget } from '@green-fruit/jobs';
 import {
   ACTIVE_STATUSES,
   activityOf,
@@ -54,6 +54,12 @@ async function readScriptSteps(db: Kysely<Database>, workId: string): Promise<Sc
         .limit(1)
         .as('episode_id'),
       eb
+        .selectFrom('episodes')
+        .select('episodes.id')
+        .whereRef('episodes.script_episode_id', '=', 'episode.id')
+        .limit(1)
+        .as('used_by'),
+      eb
         .exists(
           eb.selectFrom('breakdowns').select('id').whereRef('script_episode_id', '=', 'episode.id'),
         )
@@ -62,6 +68,7 @@ async function readScriptSteps(db: Kysely<Database>, workId: string): Promise<Sc
         .selectFrom('jobs')
         .select('status')
         .whereRef('script_episode_id', '=', 'episode.id')
+        .where(isPartialSplit, '=', false)
         .orderBy('created_at', 'desc')
         .orderBy('id', 'desc')
         .limit(1)
@@ -72,20 +79,22 @@ async function readScriptSteps(db: Kysely<Database>, workId: string): Promise<Sc
     .orderBy('scripts.id', 'desc')
     .orderBy('episode.position')
     .execute();
-  return rows.map(({ id, position, title, episode_id, has_draft, job_status }) => ({
+  return rows.map(({ id, position, title, episode_id, used_by, has_draft, job_status }) => ({
     id,
     order: position,
     title,
-    episodeId: episode_id,
-    state: episode_id
-      ? 'confirmed'
-      : job_status && ACTIVE_STATUSES.includes(job_status)
-        ? 'splitting'
-        : has_draft
-          ? 'draft'
-          : job_status === 'failed'
-            ? 'failed'
-            : 'new',
+    episodeId: used_by ?? episode_id,
+    isCurrent: used_by !== null,
+    state:
+      (used_by ?? episode_id)
+        ? 'confirmed'
+        : job_status && ACTIVE_STATUSES.includes(job_status)
+          ? 'splitting'
+          : has_draft
+            ? 'draft'
+            : job_status === 'failed'
+              ? 'failed'
+              : 'new',
   }));
 }
 

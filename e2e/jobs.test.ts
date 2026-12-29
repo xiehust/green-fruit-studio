@@ -7,12 +7,16 @@ import {
   createItem,
   createLook,
   dropNextRequest,
+  fromShotMenu,
   loseNextResponse,
+  newScene,
+  newShot,
   openFromMenu,
   openReadyShot,
   openStep,
   openTab,
   save,
+  shotList,
   signIn,
   uploadImage,
   uploadLookImages,
@@ -67,10 +71,8 @@ test('从建镜头到播放视频：定稿、写台词、配音、看报价、�
   await openStep(page, '分镜');
   await page.getByLabel('标题（可以不填）').fill('重逢');
   await page.getByRole('button', { name: '新建' }).click();
-  const form = page.locator('form').filter({ hasText: '新建一场' });
-  await choose(form.getByLabel('地点'), 1);
-  await form.getByRole('button', { name: '新建' }).click();
-  await page.getByRole('button', { name: '新建镜头' }).click();
+  await newScene(page, 1);
+  await newShot(page);
 
   await page.getByLabel('动作').fill('阿栀抬起伞沿');
   await choose(page.getByRole('button', { name: '添加出场角色' }), '阿栀 · 校服');
@@ -100,7 +102,7 @@ test('从建镜头到播放视频：定稿、写台词、配音、看报价、�
     .getByRole('button', { name: '生成 1 句配音，预计 0.01 元（模拟，没有花钱）' })
     .click();
   const audio = speechCard(page).locator('audio');
-  await expect(audio).toBeVisible(SLOW);
+  await expect(audio).toHaveCount(1, SLOW);
   await expect(audio).toHaveJSProperty('readyState', 4);
 
   await openTab(page, '生成');
@@ -116,8 +118,7 @@ test('从建镜头到播放视频：定稿、写台词、配音、看报价、�
   await expectPlays(page);
   await expect(records(page)).toContainText('一共花费 2.51 元（模拟，没有花钱）');
 
-  await page.getByRole('link', { name: '← 第 1 集 · 重逢' }).click();
-  await expect(page.getByRole('row', { name: /镜头 1/ })).toContainText('2.51 元（模拟）');
+  await expect(shotList(page)).toContainText('花费 2.51 元（模拟');
 });
 
 test('刷新进度时，正在填写的内容还在；没保存的改动不能生成', async ({ page }) => {
@@ -274,12 +275,10 @@ test('删除有生成记录的镜头后，记录和花费仍在作品的生成�
   await openReadyShot(page, { name: '删除镜头' });
   await submit(page);
   await expect(records(page).locator('.badge')).toHaveText('完成', SLOW);
-  await page.getByRole('link', { name: '← 第 1 集 · 重逢' }).click();
-  await page.getByRole('button', { name: '删除镜头 1' }).click();
+  await fromShotMenu(page, 1, '删除');
   await answer(page, '删除镜头 1？', '删除');
-  await expect(page.getByText('还没有镜头')).toBeVisible();
-  await page.getByRole('link', { name: '← 删除镜头：集和镜头' }).click();
-  await page.getByRole('link', { name: '生成记录' }).click();
+  await expect(page.getByText('还没有镜头。在左边')).toBeVisible();
+  await shotList(page).getByRole('link', { name: '看生成记录' }).click();
   await expect(page.getByRole('article')).toContainText('镜头 1（已删除）');
   await expect(page.getByRole('article').locator('video')).toHaveJSProperty('videoWidth', 768);
   await expect(page.getByText('已花 2.50 元')).toBeVisible();
@@ -330,6 +329,44 @@ test('配音通不过检查：听过后结束，花费照记，这句台词可�
   await openTab(page, '画面和台词');
   await choose(speechCard(page).getByLabel('模拟哪种情况'), '成功');
   await speak.click();
-  await expect(speechCard(page).locator('audio')).toBeVisible(SLOW);
+  await expect(speechCard(page).locator('audio')).toHaveCount(1, SLOW);
   await expect(records(page)).toContainText('一共花费 0.02 元');
+});
+
+test('记录很多时，去处理某一个：不管从哪里来，都看得到它的标题，不会滚过头', async ({ page }) => {
+  test.slow();
+  const { addCandidates, shotId } = await openReadyShot(page, { name: '直接到那一条' });
+  await addCandidates(3);
+  await scenario(page, '提交超时，但其实已经收到');
+  await submit(page);
+  const job = records(page).getByRole('article').filter({ hasText: '状态不明' });
+  await expect(job).toBeVisible(SLOW);
+  await addCandidates(6);
+  const id = await job.getAttribute('id');
+  const isShown = async () => {
+    await expect(job).toBeFocused();
+    await expect(page.getByRole('tab', { name: /^记录/ })).toHaveAttribute('aria-selected', 'true');
+    // 滚动停下来之后再看，标题要在标签条下面。
+    const tabs = await page.getByRole('tablist').boundingBox();
+    const gap = async () => {
+      const header = await job.locator('.job-header').boundingBox();
+      return (header?.y ?? 0) - (tabs ? tabs.y + tabs.height : 0);
+    };
+    await expect
+      .poll(async () => {
+        const before = await gap();
+        await page.waitForTimeout(150);
+        return before === (await gap()) && before >= 0 && before < 300;
+      })
+      .toBe(true);
+  };
+  await page.goto('/works');
+  await page.goto(`/shots/${shotId}#${id}`);
+  await isShown();
+  await openTab(page, '画面和台词');
+  await page.getByRole('button', { name: '去处理', exact: true }).click();
+  await isShown();
+  await openTab(page, '生成');
+  await videoCard(page).getByRole('button', { name: '去处理上一次生成' }).click();
+  await isShown();
 });

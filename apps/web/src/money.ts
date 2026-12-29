@@ -32,6 +32,12 @@ export function describeBoth({ simulated, real }: SpendingByMode): string {
   return parts.join('；');
 }
 
+/** 放在列表里的一小段，只写总数。真的花过钱的只写真的，全部的用 describeBoth。没有花过时为空。 */
+export function describeBriefly({ simulated, real }: SpendingByMode): string {
+  if (spentCents(real) > 0) return formatYuan(spentCents(real));
+  return spentCents(simulated) > 0 ? `模拟 ${formatYuan(spentCents(simulated))}` : '';
+}
+
 /** 花费的简短写法，占用中的另外说明。 */
 export function describeSpending(spending: Spending, simulated: boolean): string {
   const { reservedCents } = spending;

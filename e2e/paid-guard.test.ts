@@ -6,6 +6,7 @@ import {
   choose,
   comeBack,
   dropNextRequest,
+  listedShot,
   openReadyShot,
   openTab,
   save,
@@ -70,8 +71,19 @@ async function holdPreview(page: Page) {
   };
 }
 
-/** 有几种高度正好让付费按钮移到鼠标下面。 */
-for (const height of [900, 1050, 1200, 1300, 1500]) {
+/**
+ * 读到之后上面的说明没有了，内容变短，滚在下面的会被浏览器往回挪。滚到这里时，付费按钮正好挪到“重新读取”
+ * 现在的位置。
+ */
+async function lineUp(page: Page) {
+  const [, from] = await middleOf(reread(page));
+  const [, to] = await middleOf(pay(page));
+  await page.locator('.inspector').evaluate((pane, above) => {
+    pane.scrollTop = pane.scrollHeight - pane.clientHeight - above;
+  }, to - from);
+}
+
+for (const height of [900, 1050, 1200, 1500]) {
   test(`双击“重新读取”，第二下不会点中付费按钮；窗口高 ${height}`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height });
     await openReal(page, `双击重新读取 ${height}`);
@@ -81,13 +93,16 @@ for (const height of [900, 1050, 1200, 1300, 1500]) {
       await comeBack(page);
       await expect(reread(page)).toBeVisible();
       setPreview(0);
+      // 窗口高的时候不用滚，碰不到一起。
+      const isLinedUp = height < 1200;
+      if (isLinedUp) await lineUp(page);
       const at = await clickTwice(page, reread(page), gap);
       await expect(reread(page)).toHaveCount(0);
       await expect(page.getByRole('alertdialog')).toHaveCount(0);
       await expect(pay(page)).toBeEnabled();
       await expect(records(page)).toHaveCount(0);
       // 不是碰巧没有点中。
-      if (height >= 1200) expect(await isUnder(pay(page), at)).toBe(true);
+      if (isLinedUp) expect(await isUnder(pay(page), at)).toBe(true);
     }
     // 看清楚再点，一下就行。
     await pay(page).click();
@@ -276,12 +291,12 @@ test('页面自己换了镜头，付费按钮停住；自己点过去的不停',
   await openTab(page, '生成');
   await expect(pay(page)).toHaveText(/^花 1\.50 元/);
 
-  await page.getByRole('link', { name: '下一个：镜头 2' }).click();
+  await listedShot(page, 2).click();
   await expect(page.getByRole('heading', { level: 1, name: '镜头 2' })).toBeVisible();
   await expect(pay(page)).toHaveText(/^花 6\.00 元/);
   await expect(pay(page)).toBeEnabled();
   await expect(accept(page)).toHaveCount(0);
-  await page.getByRole('link', { name: '上一个：镜头 1' }).click();
+  await listedShot(page, 1).click();
   await expect(page.getByRole('heading', { level: 1, name: '镜头 1' })).toBeVisible();
   await expect(pay(page)).toBeEnabled();
 

@@ -44,6 +44,7 @@ export const MAGI_2: Omit<VideoModel, 'simulated'> = {
   protocol: 'sand_ai',
   capabilities: CAPABILITIES,
   resolution: '1080p',
+  frameRate: 25,
   upscale: null,
   canCancel: false,
   submitsPerMinute: 20,
