@@ -1,4 +1,5 @@
 import {
+  isPaidModel,
   isPicturePurpose,
   type ModelSettings,
   type PicturePurpose,
@@ -26,7 +27,7 @@ import { AgentCanSplit } from '../agent/AgentSetup.tsx';
 import { ApiFailure, api } from '../api.ts';
 import { ModeChoice, videoOption } from '../generate/VideoDefaults.tsx';
 import { JumpButton } from '../JumpButton.tsx';
-import { formatYuan } from '../money.ts';
+import { FREE_NOTE, formatYuan } from '../money.ts';
 import { Problem } from '../Problems.tsx';
 import { Badge, type Tone } from '../ui/Badge.tsx';
 import { ButtonLink } from '../ui/Button.tsx';
@@ -417,7 +418,7 @@ function VideoCard({ settings, onChanged }: CardProps) {
   async function choose(id: string) {
     const next = videoModels.find((one) => one.id === id);
     if (!next || id === videoDefault.videoModel) return;
-    if (!next.simulated) {
+    if (isPaidModel(next)) {
       const agreed = await confirm({
         title: `以后的新作品都默认用 ${next.label} 吗？`,
         body: '它会真的花钱。只影响以后新建和导入的作品，已有的不变。每部作品第一次生成之前，还会再问你一次。',
@@ -477,7 +478,9 @@ function VideoCard({ settings, onChanged }: CardProps) {
         </Notice>
       )}
       {current?.available && !current.simulated && (
-        <p className="hint">会真的花钱。每部作品第一次生成之前，会先问你一次。</p>
+        <p className="hint">
+          {current.free ? FREE_NOTE : '会真的花钱。每部作品第一次生成之前，会先问你一次。'}
+        </p>
       )}
       <ModeChoice
         label="新作品用哪种生成方式"

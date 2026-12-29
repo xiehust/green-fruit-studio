@@ -85,6 +85,7 @@ export {
   type VideoInput,
   videoModelId,
   videoModelOf,
+  withSeed,
 } from './registry.ts';
 export { billedSeconds, checkMerged } from './regroup.ts';
 export { PAUSED_FOR_CREDITS, resumesOnTopUp } from './sand-ai/paused.ts';
@@ -124,6 +125,7 @@ export {
   checkMaterials,
   type Download,
   LinkExpiredError,
+  MachineOffError,
   type Material,
   type MaterialFile,
   modeOf,
@@ -133,6 +135,7 @@ export {
   RateLimitedError,
   RejectedError,
   RetryLaterError,
+  UnreachableError,
   type VendorIdentity,
   type VideoCapabilities,
   type VideoModel,

@@ -106,14 +106,18 @@ export function priceOf(quote: FillQuote, sceneId?: string): FillPrice | null {
   if (quote === 'unread') return { isRead: false, text: '', blocked: 0, expired: 0 };
   const isHere = (item: { sceneId: string }) => sceneId === undefined || item.sceneId === sceneId;
   const totals = { simulated: 0, real: 0 };
+  let hasFree = false;
   const items = quote.items.filter((item) => item.included && isHere(item));
   for (const { speech, video } of items) {
     if (speech) totals[speech.simulated ? 'simulated' : 'real'] += speech.cents;
+    if (video?.free) hasFree = true;
     if (video) totals[video.simulated ? 'simulated' : 'real'] += video.cents * video.candidates;
   }
   const text = [
     totals.real > 0 && formatYuan(totals.real),
-    (totals.simulated > 0 || totals.real === 0) && `${formatYuan(totals.simulated)}（模拟）`,
+    hasFree && totals.real === 0 && '不另外计费',
+    (totals.simulated > 0 || (totals.real === 0 && !hasFree)) &&
+      `${formatYuan(totals.simulated)}（模拟）`,
   ];
   return {
     isRead: true,

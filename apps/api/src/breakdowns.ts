@@ -4,6 +4,7 @@ import {
   addedAliases,
   type Breakdown,
   type BreakdownContent,
+  type ConfirmAdded,
   checkBreakdown,
   chooseLook,
   type DraftCharacter,
@@ -231,12 +232,13 @@ export async function confirmBreakdown(
     again,
     userId,
   }: { id: string; requestId: string; version: number; again: boolean; userId: string },
-): Promise<{ episodeId: string; created: boolean }> {
+): Promise<{ episodeId: string; created: boolean; added: ConfirmAdded }> {
+  const added: ConfirmAdded = { characters: [], looks: [], locations: [], aliases: [] };
   return db
     .transaction()
     .execute(async (trx) => {
       const draft = await lockBreakdown(trx, id);
-      if (draft.episode_id) return { episodeId: draft.episode_id, created: false };
+      if (draft.episode_id) return { episodeId: draft.episode_id, created: false, added };
       if (draft.confirm_request_id === requestId) {
         throw new ApiError(404, 'not_found', '这份拆分稿建好的那一集已经删除了');
       }
@@ -275,9 +277,9 @@ export async function confirmBreakdown(
 
       const cast = new Map<string, CastMember>();
       for (const character of content.characters) {
-        cast.set(character.id, await createOrMatchCharacter(trx, workId, character, known));
+        cast.set(character.id, await createOrMatchCharacter(trx, workId, character, known, added));
       }
-      const locations = await createLocations(trx, workId, content, known);
+      const locations = await createLocations(trx, workId, content, known, added);
       const saveId = crypto.randomUUID();
       const { id: episodeId } = await trx
         .insertInto('episodes')
@@ -307,7 +309,7 @@ export async function confirmBreakdown(
         })
         .where('id', '=', id)
         .execute();
-      return { episodeId, created: true };
+      return { episodeId, created: true, added };
     })
     .catch(async (error) => {
       if (violatesUnique(error, 'breakdowns_confirm_request_id_key')) {
@@ -334,12 +336,18 @@ async function createOrMatchCharacter(
   workId: string,
   character: DraftCharacter,
   known: KnownSettings,
+  added: ConfirmAdded,
 ): Promise<CastMember> {
   const saveId = crypto.randomUUID();
   const [match] = matchKnown(known, character);
   if (match) {
     const aliases = addedAliases(character, match);
     if (aliases.length > 0) {
+      const { save_id: beforeSaveId } = await trx
+        .selectFrom('characters')
+        .select('save_id')
+        .where('id', '=', match.id)
+        .executeTakeFirstOrThrow();
       // 两个角色可能对上同一个人，所以加在现有的后面，不整个替换。
       await trx
         .updateTable('characters')
@@ -350,16 +358,21 @@ async function createOrMatchCharacter(
         }))
         .where('id', '=', match.id)
         .execute();
+      added.aliases.push({ characterId: match.id, names: aliases, saveId, beforeSaveId });
     }
     const look = chooseLook(character, match);
+    if (look) return { characterId: match.id, lookId: look.id };
     const taken = match.looks.map(({ name }) => name);
-    return {
-      characterId: match.id,
-      lookId: look?.id ?? (await createLook(trx, workId, match.id, taken)),
-    };
+    const lookId = await createLook(trx, workId, match.id, taken);
+    added.looks.push(lookId);
+    return { characterId: match.id, lookId };
   }
   const { name, aliases } = character;
-  return createCharacter(trx, workId, name, { aliases: aliases.map((alias) => alias.name) });
+  const member = await createCharacter(trx, workId, name, {
+    aliases: aliases.map((alias) => alias.name),
+  });
+  added.characters.push(member.characterId);
+  return member;
 }
 
 /** 新角色带一个还没有定稿的默认造型。 */
@@ -413,11 +426,14 @@ async function createLocations(
   workId: string,
   content: BreakdownContent,
   known: KnownSettings,
+  added: ConfirmAdded,
 ): Promise<Map<string, string>> {
   const ids = new Map(known.locations.map(({ name, id }) => [name, id]));
   for (const name of locationsOf(content)) {
     if (ids.has(name)) continue;
-    ids.set(name, await createLocation(trx, workId, name));
+    const id = await createLocation(trx, workId, name);
+    added.locations.push(id);
+    ids.set(name, id);
   }
   return ids;
 }

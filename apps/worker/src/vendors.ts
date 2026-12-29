@@ -2,7 +2,7 @@ import type { Database } from '@green-fruit/db';
 import type { MediaStore } from '@green-fruit/media';
 import { type VendorIdentity, type VideoVendor, videoModelOf } from '@green-fruit/models';
 import { openImageVendor } from '@green-fruit/models/images';
-import { type ModelRuntime, openSandAiVendor } from '@green-fruit/models/sand-ai';
+import { type ModelRuntime, openVideoVendor } from '@green-fruit/models/sand-ai';
 import {
   createSimulatedImageVendor,
   createSimulatedSpeechVendor,
@@ -45,7 +45,7 @@ export function createVendors(
   const options = { db, media, stepMs };
   return {
     openVideo: async (job) => {
-      if (!job.simulated) return openSandAiVendor(db, media, runtime, job);
+      if (!job.simulated) return openVideoVendor(db, media, runtime, job);
       const model = videoModelOf(job);
       if (!model) return { problem: `没有 ${nameOf(job)} 这个模型了` };
       return createSimulatedVideoVendor(options, model, job.video_mode ?? 'realtime');

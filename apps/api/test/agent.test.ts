@@ -171,7 +171,9 @@ test('和原文对不上的退回去，写明哪里不对，什么都不保存�
   line.quote = '我不是已经死掉了吗？';
   const refused = await agent.tryUse('submit_breakdown', { scriptEpisodeId, ...wrong });
   expect(refused.isError).toBe(true);
-  expect(refused.text).toContain('我不是已经死掉了吗');
+  // 引用了原文的字，和说明分开放。
+  expect(refused.text).not.toContain('我不是已经死掉了吗');
+  expect(refused.data.problems.join()).toContain('我不是已经死掉了吗');
   expect((await me.readEpisode(scriptEpisodeId)).breakdowns).toEqual([]);
 
   await agent.use('submit_breakdown', {
@@ -348,6 +350,144 @@ test('确认剧本能整个改回去：集、新角色和新地点都没有了�
   await agent.use('confirm_breakdown', { breakdownId, version: draft.version, ...WORDS });
 });
 
+test('确认做到一半时，主人新建了角色、给已有的角色写了内容：改回去只去掉这一次加的', async () => {
+  const workId = await newWork();
+  const [name = '', second = ''] = correctAnswer(marked).characters.map((one) => one.name);
+  const known = await agent.use('save_character', { workId, name });
+  const draft = await newDraft(workId);
+  // 把第二个角色当作已有的那个的别名，确认时会加进去。
+  const read = await agent.use('read_breakdown', {
+    breakdownId: draft.breakdownId,
+    part: 'characters',
+  });
+  const idOf = (wanted: string) =>
+    read.data.characters.find((one: { name: string }) => one.name === wanted)?.characterId;
+  await agent.use('edit_breakdown', {
+    breakdownId: draft.breakdownId,
+    version: read.data.version,
+    operations: [{ type: 'merge_characters', from: idOf(second), into: idOf(name) }],
+  });
+  const version = await settle(draft.breakdownId);
+
+  const holder = await studio.pool.connect();
+  let confirming: Promise<Said<{ episodeId: string }>>;
+  try {
+    await holder.query('begin');
+    await holder.query('select from breakdowns where id = $1 for update', [draft.breakdownId]);
+    confirming = agent.use('confirm_breakdown', {
+      breakdownId: draft.breakdownId,
+      version,
+      ...WORDS,
+    });
+    await expect
+      .poll(async () => {
+        const { rows } = await studio.pool.query(
+          `select from pg_locks where not granted and locktype = 'transactionid'`,
+        );
+        return rows.length;
+      })
+      .toBeGreaterThan(0);
+    const created = await me.send('POST', `/api/works/${workId}/characters`, {
+      body: { requestId: crypto.randomUUID(), name: '主人建的', appearance: '主人写的外貌' },
+    });
+    expect([created.statusCode, created.body]).toEqual([201, expect.anything()]);
+    await me.send('PATCH', `/api/characters/${known.data.characterId}`, {
+      body: change(known.data.version, { aliases: ['主人加的'] }),
+    });
+    await holder.query('commit');
+  } finally {
+    holder.release();
+  }
+  await confirming;
+  const { id } = await last(workId);
+  const during = (await settings(workId)).characters.find((one) => one.name === name);
+  expect(during?.aliases).toEqual(expect.arrayContaining(['主人加的', second]));
+  // 之后又写过外貌，也能去掉那个别名。
+  await me.send('PATCH', `/api/characters/${during?.id}`, {
+    body: change(during?.version ?? 0, { appearance: '之后写的' }),
+  });
+
+  const response = await undo(id);
+  expect([response.statusCode, response.json()]).toEqual([200, { kept: [] }]);
+  const { characters } = await settings(workId);
+  expect(characters.map((one) => [one.name, one.appearance, one.aliases])).toEqual([
+    [name, '之后写的', ['主人加的']],
+    ['主人建的', '主人写的外貌', []],
+  ]);
+});
+
+test('改回去和上传图正好撞上：一个等另一个，不会互相等', async () => {
+  const workId = await newWork();
+  const { data } = await agent.use('save_location', { workId, name: '旧站台' });
+  const { id } = await last(workId);
+  const uploading = await studio.pool.connect();
+  try {
+    // 上传图时先锁地点，再写带作品外键的记录。
+    await uploading.query('begin');
+    await uploading.query('select from locations where id = $1 for update', [data.locationId]);
+    const undoing = undo(id);
+    await expect
+      .poll(async () => {
+        const { rows } = await studio.pool.query(
+          `select from pg_locks where not granted and locktype in ('transactionid', 'tuple')`,
+        );
+        return rows.length;
+      })
+      .toBeGreaterThan(0);
+    await uploading.query(
+      `insert into locations (request_id, save_id, work_id, name, description)
+        values (gen_random_uuid(), gen_random_uuid(), $1, '新站台', '')`,
+      [workId],
+    );
+    await uploading.query('commit');
+    expect((await undoing).statusCode).toBe(200);
+  } finally {
+    uploading.release();
+  }
+  expect((await settings(workId)).locations.map(({ name }) => name)).toEqual(['新站台']);
+});
+
+test('先新建角色，再确认剧本给它加了别名：从后往前都能改回去', async () => {
+  const workId = await newWork();
+  const [name = '', second = ''] = correctAnswer(marked).characters.map((one) => one.name);
+  await agent.use('save_character', { workId, name });
+  const created = await last(workId);
+  const draft = await newDraft(workId);
+  const read = await agent.use('read_breakdown', {
+    breakdownId: draft.breakdownId,
+    part: 'characters',
+  });
+  const idOf = (wanted: string) =>
+    read.data.characters.find((one: { name: string }) => one.name === wanted)?.characterId;
+  await agent.use('edit_breakdown', {
+    breakdownId: draft.breakdownId,
+    version: read.data.version,
+    operations: [{ type: 'merge_characters', from: idOf(second), into: idOf(name) }],
+  });
+  const version = await settle(draft.breakdownId);
+  await agent.use('confirm_breakdown', { breakdownId: draft.breakdownId, version, ...WORDS });
+  expect((await undoLast(workId)).statusCode).toBe(200);
+  expect((await undo(created.id)).statusCode).toBe(200);
+  expect((await settings(workId)).characters).toEqual([]);
+});
+
+test('正在改回去时别处刚好保存：要么存好、不改回去，要么改回去、保存的人知道', async () => {
+  const { workId, episodeId } = await confirmed();
+  const { id } = await last(workId);
+  const episode = (await me.send('GET', `/api/episodes/${episodeId}`)).json();
+  const { shots } = episode.scenes.at(-1);
+  const shot = (await me.send('GET', `/api/shots/${shots.at(-1).id}`)).json();
+  const [undone, saved] = await Promise.all([
+    undo(id),
+    me.send('PATCH', `/api/shots/${shot.id}`, { body: change(shot.version, { action: '抬头' }) }),
+  ]);
+  const now = await me.send('GET', `/api/shots/${shot.id}`);
+  expect([undone.statusCode, saved.statusCode, now.statusCode]).toBeOneOf([
+    expect.toSatisfy((codes) => String(codes) === '409,200,200'),
+    expect.toSatisfy((codes) => String(codes) === '200,404,404'),
+  ]);
+});
+
 test('确认之后镜头已经改过，就不能把整集改回去', async () => {
   const { workId, episodeId } = await confirmed();
   const { id } = await last(workId);
@@ -458,6 +598,32 @@ test('点停下时正在做的那一步，要么做完，要么整个不做；�
   for (const character of characters) {
     expect(character).toMatchObject({ looks: [{ name: '校服' }], aliases: [expect.anything()] });
   }
+});
+
+test('同时有很多步在做、一直不断，点了也马上停下', async () => {
+  const workId = await newWork();
+  let made = 0;
+  let isRunning = true;
+  const loops = Array.from({ length: 6 }, async (_, index) => {
+    for (let turn = 0; isRunning; turn += 1) {
+      const name = `地点 ${index}-${turn}`;
+      const { isError } = await agent.tryUse('save_location', { workId, name });
+      if (isError) return;
+      made += 1;
+    }
+  });
+  await expect.poll(() => made).toBeGreaterThan(20);
+  const from = performance.now();
+  const before = made;
+  await me.send('POST', '/api/agent/stop');
+  const took = performance.now() - from;
+  const atStop = (await settings(workId)).locations.length;
+  isRunning = false;
+  await Promise.all(loops);
+  expect(took).toBeLessThan(2000);
+  // 正在做的每个循环最多一步，再加上排在停下前面的。
+  expect(atStop - before).toBeLessThanOrEqual(12);
+  expect((await settings(workId)).locations).toHaveLength(atStop);
 });
 
 test('一步里有一处做不成，前面写的也不留', async () => {

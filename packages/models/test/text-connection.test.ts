@@ -89,7 +89,7 @@ describe('能连哪些地址', () => {
     '::ffff:127.0.0.1',
     '::ffff:10.0.0.5',
   ])('本机和内网默认拒绝，放行后可以：%s', (address) => {
-    expect([canConnect(address, false), canConnect(address, true)]).toEqual([false, true]);
+    expect([canConnect(address, 'none'), canConnect(address, 'all')]).toEqual([false, true]);
   });
 
   test.each([
@@ -113,11 +113,11 @@ describe('能连哪些地址', () => {
     '不是地址',
     '',
   ])('元数据、链路本地和特殊地址，放行了也拒绝：%s', (address) => {
-    expect([canConnect(address, false), canConnect(address, true)]).toEqual([false, false]);
+    expect([canConnect(address, 'none'), canConnect(address, 'all')]).toEqual([false, false]);
   });
 
   test.each(['8.8.8.8', '2606:4700::1111', '::ffff:8.8.8.8'])('公网可以：%s', (address) => {
-    expect(canConnect(address, false)).toBe(true);
+    expect(canConnect(address, 'none')).toBe(true);
   });
 });
 

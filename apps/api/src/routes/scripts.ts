@@ -9,8 +9,8 @@ import {
   breakdownConfirmSchema,
   breakdownRevertSchema,
   breakdownSubmissionSchema,
+  type ConfirmedEpisode,
   describeOperations,
-  type Episode,
   OperationError,
   pastedScriptSchema,
   readSource,
@@ -257,15 +257,15 @@ export function scriptRoutes(
   });
 
   /** 确认一。返回新建的那一集；重复提交返回同一集。 */
-  app.post('/api/breakdowns/:id/confirm', async (request, reply): Promise<Episode> => {
+  app.post('/api/breakdowns/:id/confirm', async (request, reply): Promise<ConfirmedEpisode> => {
     const { id } = idParamsSchema.parse(request.params);
     const input = breakdownConfirmSchema.parse(request.body);
-    const { episodeId, created } = await confirmBreakdown(db, {
+    const { episodeId, created, added } = await confirmBreakdown(db, {
       id,
       ...input,
       userId: currentUser(request).id,
     });
     if (created) reply.code(201);
-    return findEpisode(db, episodeId);
+    return { ...(await findEpisode(db, episodeId)), added };
   });
 }

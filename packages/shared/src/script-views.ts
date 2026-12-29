@@ -3,6 +3,7 @@ import type { BreakdownContent, SegmentLimits } from './breakdown.ts';
 import type { BreakdownIssue, KnownSettings } from './breakdown-check.ts';
 import { type Budget, fingerprintSchema, type Job } from './jobs.ts';
 import { SCRIPT_EPISODES_MAX, type ScriptFormat } from './script.ts';
+import type { Episode } from './shots.ts';
 
 /** 剧本页读到和提交的数据。 */
 
@@ -115,6 +116,17 @@ export interface BreakdownVersion {
 export interface EpisodeEstimate {
   cents: number;
   parts: { label: string; cents: number }[];
+}
+
+/** 确认剧本时，除了新的一集还加了什么。已有角色的是加进去的造型和别名。 */
+export interface ConfirmAdded {
+  characters: string[];
+  looks: string[];
+  locations: string[];
+  aliases: { characterId: string; names: string[]; saveId: string; beforeSaveId: string }[];
+}
+export interface ConfirmedEpisode extends Episode {
+  added: ConfirmAdded;
 }
 
 export interface Breakdown {

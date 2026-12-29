@@ -3,12 +3,12 @@ import type { Database } from '@green-fruit/db';
 import type { MediaStore } from '@green-fruit/media';
 import type { ImageVendor, SpeechVendor, TextModel, VideoVendor } from '@green-fruit/models';
 import type { ImageJobIdentity } from '@green-fruit/models/images';
-import type { VideoJobIdentity } from '@green-fruit/models/sand-ai';
+import type { UnusableVendor, VideoJobIdentity } from '@green-fruit/models/sand-ai';
 import type { Kysely, Selectable } from 'kysely';
 import pg from 'pg';
 
 /** 打开任务自己的视频供应商。不能用时返回原因，例如密钥已经删掉。 */
-export type OpenVideo = (job: VideoJobIdentity) => Promise<VideoVendor | { problem: string }>;
+export type OpenVideo = (job: VideoJobIdentity) => Promise<VideoVendor | UnusableVendor>;
 
 /** 打开任务自己的图片供应商。不能用时返回原因。 */
 export type OpenImage = (job: ImageJobIdentity) => Promise<ImageVendor | { problem: string }>;

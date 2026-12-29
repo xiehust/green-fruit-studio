@@ -6,7 +6,7 @@ import {
   readSpendingByShot,
   readSpendingOfShots,
 } from '@green-fruit/jobs';
-import { modeOf, SPEECH_MODEL, snapshotHash } from '@green-fruit/models';
+import { modeOf, SPEECH_MODEL, snapshotHash, type VideoModel } from '@green-fruit/models';
 import {
   ACTIVE_STATUSES,
   applyRescript,
@@ -39,6 +39,7 @@ import { readConsistently } from './consistent-read.ts';
 import { isNameTaken, violatesForeignKey, violatesUnique } from './database-errors.ts';
 import { ApiError } from './errors.ts';
 import { fingerprintOf } from './freshness.ts';
+import { describeTurnsReal } from './regroup.ts';
 import { lockEpisode, type RescriptState, readRescriptState } from './rescript-state.ts';
 import {
   type BeforeRescript,
@@ -57,8 +58,13 @@ const noSpending = (): SpendingByMode => ({
   real: { reservedCents: 0, settledCents: 0 },
 });
 const noCents = (): ModeCents => ({ simulated: 0, real: 0 });
-const addCents = (total: ModeCents, simulated: boolean, cents: number) => {
-  if (simulated) total.simulated += cents;
+const addCents = (
+  total: ModeCents,
+  model: Pick<VideoModel, 'simulated'> & { free?: boolean },
+  cents: number,
+) => {
+  if (model.simulated) total.simulated += cents;
+  else if (model.free) total.free = true;
   else total.real += cents;
 };
 
@@ -378,11 +384,11 @@ async function readEffects(
       const hasVideo = [...candidates.values()].includes(id);
       if (content && hasVideo) {
         const after = joining.get(change.key) ?? content;
-        addCents(redo, after.videoModel.simulated, videoCents(after));
+        addCents(redo, after.videoModel, videoCents(after));
       }
     }
     if (isRespoken && speeches.length > 0) {
-      addCents(redo, SPEECH_MODEL.simulated, speechCents(change.after.text));
+      addCents(redo, SPEECH_MODEL, speechCents(change.after.text));
     }
     // 要删掉的镜头还没有结果的也算上：钱已经占着，做完之后只在生成记录里。
     const touched = [
@@ -597,8 +603,23 @@ function summarize({
   ]);
   for (const id of again) {
     const content = now.contents.get(id);
-    if (content) addCents(redo, content.videoModel.simulated, videoCents(content));
+    if (content) addCents(redo, content.videoModel, videoCents(content));
   }
+  // 分开之后换回以前各自的模型，那时可能选的是要花钱的。
+  const numberOf = new Map(written.shots.map(({ id, number }) => [id, number]));
+  const turnsReal = [...parts].flatMap(([from, own]) => {
+    const old = fresh.contents.get(from)?.videoModel;
+    const groups = Map.groupBy(own, (shot) => shot.segmentId);
+    return [...groups].flatMap(([id, inside]) => {
+      const content = now.contents.get(id);
+      if (!old || !content) return [];
+      return describeTurnsReal(
+        [{ ids: inside.map((shot) => shot.id), old }],
+        content.videoModel,
+        (ids) => `镜头 ${ids.map((one) => numberOf.get(one) ?? '?').join('、')} `,
+      );
+    });
+  });
   const texts = new Map(
     [...now.contents.values()].flatMap(({ shots: own }) =>
       own.flatMap((shot) => shot.lines.map((line) => [line.id, line.text] as const)),
@@ -606,16 +627,16 @@ function summarize({
   );
   const respoken = new Set(speeches.map(([, id]) => id));
   for (const id of respoken) {
-    addCents(redo, SPEECH_MODEL.simulated, speechCents(texts.get(id) ?? ''));
+    addCents(redo, SPEECH_MODEL, speechCents(texts.get(id) ?? ''));
   }
   const create = noCents();
   const added = written.shots.filter((shot) => shot.edits.includes('added'));
   for (const id of new Set(added.map((shot) => shot.segmentId))) {
     const content = now.contents.get(id);
     if (!content) continue;
-    addCents(create, content.videoModel.simulated, videoCents(content));
+    addCents(create, content.videoModel, videoCents(content));
     for (const line of content.shots.flatMap((shot) => shot.lines)) {
-      addCents(create, SPEECH_MODEL.simulated, speechCents(line.text));
+      addCents(create, SPEECH_MODEL, speechCents(line.text));
     }
   }
   const touched = new Set([
@@ -673,6 +694,7 @@ function summarize({
       candidates: unusable.length,
       selected: unusable.filter(([jobId]) => fresh.selected.has(jobId)).length,
     },
+    ...(turnsReal.length > 0 ? { turnsReal } : {}),
     redo,
     create,
     removed,

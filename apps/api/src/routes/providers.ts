@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type { Database } from '@green-fruit/db';
 import { describeRetirement, findImageModel, isRetired, TextModelError } from '@green-fruit/models';
-import { type ModelRuntime, openVideoKey, readSandAiBalance } from '@green-fruit/models/sand-ai';
+import {
+  findSelfHostedModel,
+  type ModelRuntime,
+  openVideoKey,
+  readSandAiBalance,
+} from '@green-fruit/models/sand-ai';
 import { connectionOf, probeTextModel, recordObservation } from '@green-fruit/models/text';
 import {
   type ConnectionTest,
@@ -122,11 +127,12 @@ export function providerRoutes(
         .forUpdate()
         .executeTakeFirst();
       if (!before || before.version !== version) return false;
-      // 用过它的任务按接口类型找模型，所以这两类之间不能互相改。
+      // 用过它的任务按接口类型找模型，所以这两类之间不能互相改，两种视频的也不能。
       if (
-        isVideoProtocol(changes.protocol ?? before.protocol) !== isVideoProtocol(before.protocol)
+        (changes.protocol ?? before.protocol) !== before.protocol &&
+        (isVideoProtocol(before.protocol) || isVideoProtocol(changes.protocol ?? before.protocol))
       ) {
-        const message = '文字供应商和视频供应商不能互相改，请另外添加一个';
+        const message = '视频供应商和别的不能互相改，请另外添加一个';
         throw new ApiError(400, 'invalid_input', message);
       }
       const { name, ...connectionChanges } = changes;
@@ -285,7 +291,7 @@ export function providerRoutes(
     return latest;
   });
 
-  /** 测试视频供应商的密钥：查一次余额，不花钱。文字供应商要测试具体的模型。 */
+  /** 测试视频供应商：官方的查一次余额，自部署的看有没有这个模型，都不花钱。文字供应商要测试具体的模型。 */
   app.post('/api/providers/:id/test', adminOnly, async (request): Promise<VideoProviderTest> => {
     const { id } = idParamsSchema.parse(request.params);
     const row = await db
@@ -300,7 +306,13 @@ export function providerRoutes(
     const opened = openVideoKey(row, runtime);
     // 没有填密钥或解不开，还没有发出请求。
     if ('problem' in opened) return { ok: false, message: opened.problem, balanceCents: null };
-    const result = await readSandAiBalance(runtime, opened.key, closing.signal);
+    if (row.protocol === 'self_hosted_magi') {
+      const server = { name: row.name, baseUrl: row.base_url ?? '', key: opened.key };
+      const found = await findSelfHostedModel(runtime, server, closing.signal);
+      request.log.info({ provider: id, ok: found.ok }, '测试视频供应商');
+      return { ...found, balanceCents: null };
+    }
+    const result = await readSandAiBalance(runtime, opened.key ?? '', closing.signal);
     request.log.info({ provider: id, ok: result.ok }, '测试视频供应商');
     if (!result.ok) return { ok: false, message: result.message, balanceCents: null };
     return { ok: true, message: '密钥可以用', balanceCents: result.cents };

@@ -1,3 +1,5 @@
+import { writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type { AgentOverview, Episode, Reference, Shot, ShotJobs } from '@green-fruit/shared';
 import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest';
@@ -75,7 +77,7 @@ test('从出图、定稿、改镜头，到生成、看候选、选用，全程�
     const seen = await agent.use('view_candidates', target);
     expect(seen.text).toContain(data.jobIds[0]);
     expect((await sharp(seen.image ?? Buffer.alloc(0)).metadata()).format).toBe('jpeg');
-    await agent.use('use_image', { ...target, jobId: data.jobIds[0] });
+    await agent.use('use_image', { ...target, jobId: data.jobIds[0], number: 1 });
   }
   const items = [{ lookId }, { locationId: location.id }];
   const unsaid = await agent.tryUse('approve_reference', { items });
@@ -120,7 +122,7 @@ test('从出图、定稿、改镜头，到生成、看候选、选用，全程�
   expect(size.width).toBeGreaterThan(600);
 
   const [candidate] = (await jobsOf(shot.id)).candidates;
-  const videos = [{ shotId: shot.id, jobId: candidate?.jobId }];
+  const videos = [{ shotId: shot.id, jobId: candidate?.jobId, number: 1 }];
   await agent.use('choose_candidate', { videos, owner_words: '就用第一个' });
   expect((await jobsOf(shot.id)).selection?.jobId).toBe(candidate?.jobId);
   expect((await last(work.id)).summary).toBe(`选用了镜头 ${shot.number} 的候选 1`);
@@ -189,9 +191,9 @@ test('换图能改回去，自己上传的也换得回来；之后主人又换�
   const target = { locationId: location.id };
   const { data } = await agent.use('generate', { ...target, count: 2 });
   await agent.use('check_jobs', { jobIds: data.jobIds, waitSeconds: 30 });
-  await agent.use('use_image', { ...target, jobId: data.jobIds[0] });
+  await agent.use('use_image', { ...target, jobId: data.jobIds[0], number: 1 });
   const first = await last(work.id);
-  await agent.use('use_image', { ...target, jobId: data.jobIds[1] });
+  await agent.use('use_image', { ...target, jobId: data.jobIds[1], number: 2 });
   expect((await undo(first.id)).statusCode).toBe(409);
   await undoLast(work.id);
   expect((await undo(first.id)).statusCode).toBe(200);
@@ -277,13 +279,220 @@ test('可能过期的，主人说继续用才算；选用和继续用一起说�
   const [candidate] = (await jobsOf(shot.id)).candidates;
   expect(candidate?.expired).toBe(true);
   const chosen = { shotId: shot.id, jobId: candidate?.jobId };
-  await agent.use('choose_candidate', { videos: [chosen], keep: [chosen], ...WORDS });
+  await agent.use('choose_candidate', {
+    videos: [{ ...chosen, number: 1 }],
+    keep: [chosen],
+    ...WORDS,
+  });
   const after = await jobsOf(shot.id);
   expect([after.candidates[0]?.expired, after.selection?.jobId]).toEqual([false, candidate?.jobId]);
   await undoLast(work.id);
   const undone = await jobsOf(shot.id);
   expect([undone.candidates[0]?.expired, undone.selection]).toEqual([false, null]);
 });
+
+// ---- 改回去之前，先看主人有没有在上面加过东西 ----
+
+test('加的台词，主人录了音或者配了音就不能改回去；没有配音的能', async () => {
+  const { work, shot, character } = await me.newReadyShot();
+  const addLine = async (text: string) => {
+    const now = await shotOf(shot.id);
+    const lines = [
+      ...now.lines.map((line) => ({
+        lineId: line.id,
+        characterId: line.characterId,
+        text: line.text,
+      })),
+      { characterId: character.id, text },
+    ];
+    await agent.use('edit_shot', { shotId: shot.id, version: now.version, lines, ...WORDS });
+  };
+  await addLine('走吧。');
+  await undoLast(work.id);
+  expect((await shotOf(shot.id)).lines).toEqual([]);
+
+  await addLine('走吧。');
+  const step = await last(work.id);
+  await me.speak(shot.id);
+  // 正在生成时也不行。
+  for (const wait of [false, true]) {
+    if (wait) {
+      await expect
+        .poll(async () => (await jobsOf(shot.id)).lines.every(({ take }) => take !== null))
+        .toBe(true);
+    }
+    const refused = await undo(step.id);
+    expect([refused.statusCode, refused.json().message]).toEqual([
+      409,
+      expect.stringContaining('配音就接不回来'),
+    ]);
+  }
+  expect((await jobsOf(shot.id)).lines[0]?.takes).toHaveLength(1);
+});
+
+test('加的镜头和场，主人写过站位、换过模型就不删；什么都没有加过的能删', async () => {
+  const { work, scene, episode, location } = await me.newStory();
+  const add = async (action: object) => {
+    await agent.use('arrange_shots', { actions: [action] });
+    const { scenes } = await me.readEpisode(episode.id);
+    const id = scenes.at(-1)?.shots.at(-1)?.id;
+    return { step: await last(work.id), shot: id ? await shotOf(id) : null };
+  };
+  const addShot = () => add({ do: 'add_shot', sceneId: scene.id });
+  const writeBlocking = ({ segment }: Shot, blocking: string) =>
+    me.send('PATCH', `/api/segments/${segment.id}`, {
+      body: change(segment.version, { blocking }),
+    });
+  const touches: ((shot: Shot) => Promise<{ statusCode: number }>)[] = [
+    (shot) => writeBlocking(shot, '阿栀在画面左侧'),
+    (shot) =>
+      me.send('POST', `/api/segments/${shot.segment.id}/video-model`, {
+        body: { videoModel: 'simulated:magi-2', replaces: null },
+      }),
+  ];
+  for (const touch of touches) {
+    const { step, shot } = await addShot();
+    if (!shot) throw new Error('没有加上');
+    expect((await touch(shot)).statusCode).toBe(200);
+    expect((await undo(step.id)).statusCode).toBe(409);
+    expect((await me.send('GET', `/api/shots/${shot.id}`)).statusCode).toBe(200);
+  }
+  const { step, shot } = await addShot();
+  expect((await undo(step.id)).statusCode).toBe(200);
+  expect((await me.send('GET', `/api/shots/${shot?.id}`)).statusCode).toBe(404);
+
+  const added = await add({
+    do: 'add_scene',
+    episodeId: episode.id,
+    locationId: location.id,
+    time: '清晨',
+  });
+  const own = (await me.readEpisode(episode.id)).scenes.at(-1);
+  await me.newShot(own?.id ?? '');
+  expect((await undo(added.step.id)).statusCode).toBe(409);
+  expect((await me.readEpisode(episode.id)).scenes.at(-1)?.shots).toHaveLength(1);
+});
+
+test('合成一段之后写过站位的，不换回原来的分法', async () => {
+  const { work, scene, shot, episode } = await me.newStory();
+  const second = await me.newShot(scene.id);
+  await agent.use('arrange_shots', { actions: [{ do: 'merge', shotIds: [shot.id, second.id] }] });
+  const { id } = await last(work.id);
+  const { segment } = await shotOf(shot.id);
+  await me.send('PATCH', `/api/segments/${segment.id}`, {
+    body: change(segment.version, { blocking: '两个人面对面' }),
+  });
+  const refused = await undo(id);
+  expect([refused.statusCode, refused.json().message]).toEqual([
+    409,
+    expect.stringContaining('写过站位'),
+  ]);
+  expect(await layoutOf(episode.id)).toEqual([[shot.number, second.number]]);
+});
+
+test('换下来的图已经清理掉时，写明没有了', async () => {
+  const work = await me.newWork();
+  const location = await me.upload(await me.newLocation(work.id), 'wide');
+  await me.setBudget(work.id, 10_000);
+  const target = { locationId: location.id };
+  const { data } = await agent.use('generate', { ...target, count: 1 });
+  await agent.use('check_jobs', { jobIds: data.jobIds, waitSeconds: 30 });
+  await agent.use('use_image', { ...target, jobId: data.jobIds[0], number: 1 });
+  await studio.pool.query('delete from media_files where id = $1', [location.images[0]?.id]);
+  const refused = await undo((await last(work.id)).id);
+  expect([refused.statusCode, refused.json().message]).toEqual([
+    409,
+    expect.stringContaining('已经清理掉了'),
+  ]);
+});
+
+test('撤回定稿和提交视频同时来，只有一个成功', async () => {
+  const { work, shot, look } = await me.newReadyShot();
+  let withdrawn = 0;
+  for (let round = 0; round < 12; round += 1) {
+    const now = await me.read(look);
+    await me.send('PATCH', me.urlOf(look), {
+      body: change(now.version, { description: `第 ${round} 件` }),
+    });
+    await agent.use('approve_reference', { items: [{ lookId: look.id }], ...WORDS });
+    const { id } = await last(work.id);
+    const submitting = me.trySubmitVideo(shot);
+    // 报价要一会儿，错开几毫秒，让两边正好碰上。
+    await new Promise((resolve) => setTimeout(resolve, 6 + round * 3));
+    const [submitted, undone] = await Promise.all([submitting, undo(id)]);
+    const codes = [submitted.statusCode, undone.statusCode];
+    expect(codes).not.toEqual([201, 200]);
+    if (undone.statusCode === 200) withdrawn += 1;
+  }
+  expect(withdrawn).toBeLessThan(12);
+});
+
+// ---- 候选的编号 ----
+
+test('候选的编号和网页一样，按生成的先后；编号和候选对不上时不选', async () => {
+  const { shot } = await me.newReadyShot();
+  await me.submitVideo(shot);
+  await expect.poll(async () => (await jobsOf(shot.id)).candidates.length).toBe(1);
+  await me.submitVideo(shot);
+  await expect.poll(async () => (await jobsOf(shot.id)).candidates.length).toBe(2);
+  const [newer, older] = (await jobsOf(shot.id)).candidates;
+  const { data } = await agent.use('read_shot', { shotId: shot.id });
+  expect(
+    data.candidates.map((one: { number: number; jobId: string }) => [one.number, one.jobId]),
+  ).toEqual([
+    [2, newer?.jobId],
+    [1, older?.jobId],
+  ]);
+  const one = await agent.use('view_candidates', { shotId: shot.id, numbers: [1] });
+  expect(one.text).toContain(`候选 1（jobId ${older?.jobId}）`);
+  expect(one.text).toContain('还有 1 个没有放进来：候选 2');
+
+  const choose = (jobId: string | undefined, number: number) =>
+    agent.tryUse('choose_candidate', { videos: [{ shotId: shot.id, jobId, number }], ...WORDS });
+  const wrong = await choose(older?.jobId, 2);
+  expect([wrong.isError, wrong.text]).toEqual([true, expect.stringContaining('现在是候选 1')]);
+  expect((await jobsOf(shot.id)).selection).toBeNull();
+  expect((await choose(newer?.jobId, 2)).isError).toBe(false);
+  expect((await last(shot.work.id)).summary).toBe(`选用了镜头 ${shot.number} 的候选 2`);
+});
+
+test('有一个候选的文件坏了，别的照样看得到，并写明是哪一个', async () => {
+  const work = await me.newWork();
+  await me.setBudget(work.id, 10_000);
+  const location = await me.newLocation(work.id);
+  const target = { locationId: location.id };
+  const { data } = await agent.use('generate', { ...target, count: 2 });
+  await agent.use('check_jobs', { jobIds: data.jobIds, waitSeconds: 30 });
+  const { candidates } = (
+    await me.send('GET', `/api/locations/${location.id}/image-generation`)
+  ).json();
+  await writeFile(join(studio.mediaDirectory, candidates[0].image.id), '坏了');
+  const seen = await agent.use('view_candidates', target);
+  expect(seen.text).toContain('候选 2 的画面读不出来');
+  expect(seen.text).toContain(`候选 1（jobId ${candidates[1].jobId}）`);
+  expect(seen.image).not.toBeNull();
+});
+
+test('自己部署的视频模型不收钱，也不是模拟的：agent 照样不能提交，要主人来点', async () => {
+  await me.post('/api/providers', {
+    ...{ requestId: crypto.randomUUID(), name: '我的机器', protocol: 'self_hosted_magi' },
+    ...{ auth: 'none', baseUrl: 'http://127.0.0.1:9' },
+  });
+  const { shot } = await me.newReadyShot();
+  const chosen = await me.send('POST', `/api/segments/${shot.segment.id}/video-model`, {
+    body: { videoModel: 'self-hosted-magi-2', replaces: null },
+  });
+  expect(chosen.statusCode).toBe(200);
+  const scope = { kind: 'segments', ids: [shot.segment.id] };
+  const quote = await agent.use('quote', { scope });
+  expect(quote.data.real.jobs).toBe(1);
+  expect(quote.text).not.toContain('花钱，共');
+  const refused = await agent.tryUse('generate', { scope });
+  expect([refused.isError, refused.text]).toEqual([true, expect.stringContaining('请主人')]);
+  expect((await jobsOf(shot.id)).jobs).toEqual([]);
+});
+
+// ---- 真实的。这里换了整个 studio 的图片模型，所以放在最后 ----
 
 test('真实的一律拒绝：工具、绕过工具直接调用、取消别人的，都不行', async () => {
   await chooseImages(me);

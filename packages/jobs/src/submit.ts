@@ -130,7 +130,7 @@ export async function submitJobs(
 ): Promise<void> {
   // 接口的名单之外再拦一次：不管从哪个接口进来，agent 都花不了真钱。
   if (agentActivityId && jobs.some((job) => !job.model.simulated)) {
-    throw new SubmissionError('forbidden', '真实的模型会花钱，你还不能提交，请主人在网页上点');
+    throw new SubmissionError('forbidden', '真实的模型你还不能提交，请主人在网页上点');
   }
   await db.transaction().execute(async (trx) => {
     const { budget_limit_cents: limit } = await trx
@@ -225,15 +225,22 @@ export async function submitJobs(
           agent_activity_id: agentActivityId,
         })),
       )
-      .returning(['id', 'estimated_cents'])
+      .returning([
+        'id',
+        'estimated_cents',
+        sql<string | null>`input #>> '{request,seed}'`.as('seed'),
+      ])
       .execute();
     await recordEvents(
       trx,
-      rows.map(({ id, estimated_cents }) => ({
+      rows.map(({ id, estimated_cents, seed }) => ({
         id,
         workId,
         status: 'queued',
-        message: `已提交，占用预算 ${yuan(estimated_cents)}`,
+        message:
+          estimated_cents > 0
+            ? `已提交，占用预算 ${yuan(estimated_cents)}`
+            : `已提交，studio 不另外计费${seed === null ? '' : `。随机种子 ${seed}`}`,
         userId,
       })),
     );

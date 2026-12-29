@@ -9,9 +9,12 @@ import {
   type ShotJobs,
 } from '@green-fruit/shared';
 import { z } from 'zod';
+import { numbered, requireNumber } from '../../candidate-numbers.ts';
 import { ApiError } from '../../errors.ts';
 import type { UndoDraft } from '../undo.ts';
 import { cut, readTool, type Tool, writeTool } from './tool.ts';
+
+const NUMBER = '网页上的编号，view_candidates 和 read_shot 里也是它。和 jobId 要对得上';
 
 const oneOf = {
   lookId: z.uuid().optional(),
@@ -33,23 +36,36 @@ const kindOf = ({ kind }: Reference) => (kind === 'look' ? 'look' : 'location');
 const nameOf = ({ characterName, name }: Reference) =>
   characterName ? `${characterName}·${name}` : name;
 
+const choice = {
+  jobId: z.uuid().nullable(),
+  number: z.int().positive().nullable().describe(NUMBER),
+};
+
 export const candidateTools: Tool[] = [
   readTool({
     name: 'view_candidates',
     title: '看候选的画面',
     description:
-      '把定稿和几个候选拼成一张图给你看：填 shotId 看镜头的视频候选，每个取几帧；填 lookId 或 locationId 看出好的图。对照定稿看脸、头发、衣服、人数、左右和手，再说哪里不像，推荐一个。你可能看错，要告诉主人自己再看一眼。',
+      '把定稿和几个候选拼成一张图给你看：填 shotId 看镜头的视频候选，每个取几帧；填 lookId 或 locationId 看出好的图。对照定稿看脸、头发、衣服、人数、左右和手，再说哪里不像，推荐一个。和主人说的时候用这里写的编号，网页上也是它。你可能看错，要告诉主人自己再看一眼。',
     input: z.strictObject({
       shotId: z.uuid().optional(),
       ...oneOf,
-      jobIds: z.array(z.uuid()).min(1).max(4).optional().describe('看哪几个，不填就看最新的'),
+      numbers: z
+        .array(z.int().positive())
+        .min(1)
+        .max(4)
+        .optional()
+        .describe('看哪几个，填编号；不填就看最新的'),
     }),
-    run: async ({ call }, { shotId, jobIds, ...reference }) => {
+    run: async ({ call }, { shotId, numbers, ...reference }) => {
       const base = shotId ? `/api/shots/${shotId}` : urlOf(reference);
-      const query = jobIds ? `?jobs=${jobIds.join(',')}` : '';
-      const { rows, ...image } = await call<ContactSheet>('GET', `${base}/contact-sheet${query}`);
+      const query = numbers ? `?numbers=${numbers.join(',')}` : '';
+      const { rows, notes, ...image } = await call<ContactSheet>(
+        'GET',
+        `${base}/contact-sheet${query}`,
+      );
       return {
-        text: `从上到下每一行：${rows.map((row, index) => `${index + 1}. ${row}`).join('；')}。${
+        text: `从上到下每一行：${rows.map((row, index) => `第 ${index + 1} 行是${row}`).join('；')}。${notes.map((note) => `${note}。`).join('')}${
           shotId
             ? '推荐一个并说明理由；主人同意之后用 choose_candidate。'
             : '推荐一个；主人同意之后用 use_image 放进图位，再用 approve_reference 定稿。'
@@ -67,13 +83,15 @@ export const candidateTools: Tool[] = [
     input: z.strictObject({
       ...oneOf,
       jobId: z.uuid().describe('view_candidates 里的候选'),
+      number: z.int().positive().describe(NUMBER),
       purposes: z.array(z.enum(IMAGE_PURPOSES)).min(1).max(3).optional(),
     }),
     destructive: true,
-    run: async ({ call }, { jobId, purposes, ...reference }) => {
+    run: async ({ call }, { jobId, number, purposes, ...reference }) => {
       const url = urlOf(reference);
       const state = await call<ImageGeneration>('GET', `${url}/image-generation`);
       const candidate = state.candidates.find((one) => one.jobId === jobId);
+      requireNumber(state.candidates, { jobId, number }, '出好的图');
       if (!candidate) throw new ApiError(404, 'not_found', '没有这张图');
       const slots = purposes ?? [...PURPOSES_OF_TARGET[candidate.target]];
       const before = await call<Reference>('GET', url);
@@ -112,7 +130,7 @@ export const candidateTools: Tool[] = [
         data: { status: after.status },
         activity: {
           workId: after.work.id,
-          summary: `给“${nameOf(after)}”换上了${slots.map((purpose) => IMAGE_PURPOSE_LABELS[purpose]).join('、')}图`,
+          summary: `给“${nameOf(after)}”用候选 ${number} 换上了${slots.map((purpose) => IMAGE_PURPOSE_LABELS[purpose]).join('、')}图`,
           target: { page: kindOf(after), id: after.id },
           undo,
         },
@@ -174,14 +192,14 @@ export const candidateTools: Tool[] = [
     name: 'choose_candidate',
     title: '选用候选',
     description:
-      '主人看过候选、说用哪个之后才能调用。一次可以选很多个，一起成功或者一起不选。videos 选视频，lines 选配音，jobId 填 null 是取消选用。候选因为内容改过而可能过期，主人说不影响、继续用的，写进 keep。',
+      '主人看过候选、说用哪个之后才能调用。一次可以选很多个，一起成功或者一起不选。videos 选视频，lines 选配音，jobId 和 number 都填 null 是取消选用。候选因为内容改过而可能过期，主人说不影响、继续用的，写进 keep。',
     input: z.strictObject({
       videos: z
-        .array(z.strictObject({ shotId: z.uuid(), jobId: z.uuid().nullable() }))
+        .array(z.strictObject({ shotId: z.uuid(), ...choice }))
         .max(100)
         .default([]),
       lines: z
-        .array(z.strictObject({ shotId: z.uuid(), lineId: z.uuid(), jobId: z.uuid().nullable() }))
+        .array(z.strictObject({ shotId: z.uuid(), lineId: z.uuid(), ...choice }))
         .max(100)
         .default([]),
       keep: z
@@ -200,29 +218,33 @@ export const candidateTools: Tool[] = [
         const jobs = await call<ShotJobs>('GET', `/api/shots/${shotId}/jobs`);
         return { shot: last, jobs };
       };
-      for (const { shotId, jobId } of videos) {
+      for (const { shotId, jobId, number } of videos) {
         const { shot, jobs } = await read(shotId);
+        const where = `镜头 ${shot.number} `;
+        if (jobId) requireNumber(jobs.candidates, { jobId, number }, where);
         const before = jobs.selection?.jobId ?? null;
         if (before === jobId) continue;
         const { id } = shot.segment;
         await call('POST', `/api/segments/${id}/selection`, { jobId, replaces: before });
         undo.push({ kind: 'select', what: 'segments', id, jobId, before });
-        // 编号按生成的先后，和网页上一样。
-        const index = jobs.candidates.toReversed().findIndex((one) => one.jobId === jobId) + 1;
         said.push(
-          jobId ? `选用了镜头 ${shot.number} 的候选 ${index}` : `取消了镜头 ${shot.number} 的选用`,
+          jobId ? `选用了镜头 ${shot.number} 的候选 ${number}` : `取消了镜头 ${shot.number} 的选用`,
         );
       }
-      for (const { shotId, lineId, jobId } of lines) {
+      for (const { shotId, lineId, jobId, number } of lines) {
         const { shot, jobs } = await read(shotId);
         const line = jobs.lines.find((one) => one.lineId === lineId);
         if (!line) throw new ApiError(404, 'not_found', `镜头 ${shot.number} 没有这句台词`);
+        if (jobId)
+          requireNumber(line.takes, { jobId, number }, `镜头 ${shot.number} 这句台词的配音`);
         const before = line.selection?.jobId ?? null;
         if (before === jobId) continue;
         await call('POST', `/api/lines/${lineId}/selection`, { jobId, replaces: before });
         undo.push({ kind: 'select', what: 'lines', id: lineId, jobId, before });
         const text = shot.lines.find(({ id }) => id === lineId)?.text ?? '';
-        said.push(`${jobId ? '选用了' : '取消选用'}“${cut(text, 15)}”的配音`);
+        said.push(
+          `${jobId ? '选用了' : '取消选用'}“${cut(text, 15)}”的配音${jobId ? `候选 ${number}` : ''}`,
+        );
       }
       for (const { shotId, jobId } of keep) {
         const { shot, jobs } = await read(shotId);
@@ -234,7 +256,8 @@ export const candidateTools: Tool[] = [
         await call('POST', `/api/jobs/${jobId}/accept-changes`, {
           fingerprint: found.changesFingerprint,
         });
-        said.push(`镜头 ${shot.number} 的候选继续用`);
+        const video = numbered(jobs.candidates).find(([, one]) => one === found);
+        said.push(`镜头 ${shot.number} 的${video ? `候选 ${video[0]}` : '配音'}继续用`);
       }
       if (said.length === 0) throw new ApiError(409, 'not_ready', '本来就是这样，没有要改的');
       const shot = last as Shot | null;

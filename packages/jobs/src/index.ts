@@ -13,7 +13,7 @@ export {
   readPendingVideosOf,
   readSeenImages,
 } from './pending.ts';
-export { imageInputOf, isBusy, readJobs, referenceOf } from './read.ts';
+export { imageInputOf, isBusy, readJobs, referenceOf, stallOf } from './read.ts';
 export {
   concludeBreakdown,
   concludeImagePrompt,
