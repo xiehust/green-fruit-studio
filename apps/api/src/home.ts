@@ -5,6 +5,8 @@ import {
   ACTIVE_STATUSES,
   type ActiveJob,
   ATTENTION_STATUSES,
+  ATTENTIONS,
+  type Attention,
   type Dismissal,
   type Home,
   type HomeEpisode,
@@ -20,6 +22,7 @@ import {
 } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import { anyOf } from './any-of.ts';
+import { attentionOf } from './attention.ts';
 import { type Failure, listFailures, stillFails } from './failures.ts';
 import { readEpisodeProgressIn } from './progress.ts';
 import { readSegments } from './segments.ts';
@@ -52,7 +55,16 @@ export async function readHome(
   const shots = await readShots(db);
   const { stages, failures } = await readStagesOfAll(db);
   const scripts = await readScripts(db);
-  const todos = await readTodos(db, { works, episodes, shots, stages, failures, scripts });
+  const unfinished = await readUnfinished(db);
+  const todos = await readTodos(db, {
+    works,
+    episodes,
+    shots,
+    stages,
+    failures,
+    scripts,
+    unfinished,
+  });
   const spending = await readSpendingByWork(db);
   const covers = await readCovers(db);
 
@@ -95,7 +107,7 @@ export async function readHome(
     ),
     latest: latest ? await readLatest(latest) : null,
     todos: { total: todos.length, items: todos.slice(0, TODOS_SHOWN) },
-    active: await readActive(db, names),
+    active: toActive(unfinished, names),
     month: await readMonth(db, monthStart),
     workerRunning: await isWorkerRunning(db),
   };
@@ -308,18 +320,30 @@ async function readCovers(db: Kysely<Database>): Promise<Map<string, string>> {
   return new Map(rows.map((row) => [row.work_id, row.media_id]));
 }
 
-async function readActive(
-  db: Kysely<Database>,
-  names: ReadonlyMap<string, string>,
-): Promise<Home['active']> {
+/** 还没有结束的任务，新的在前。why 不为 null 的停下来等人，其余的在后台进行。 */
+async function readUnfinished(db: Kysely<Database>) {
   const rows = await selectJobs(db)
-    .select(['created_at', 'received_chars', 'script_episode_id'])
-    .where('status', 'in', [...ACTIVE_STATUSES])
+    .select(['created_at', 'received_chars', 'script_episode_id', 'cost_cents', 'problem'])
+    .select(['attempts', 'overdue_at', 'provider_status', 'video_mode', 'expires_at'])
+    .where('status', 'in', [...ACTIVE_STATUSES, ...ATTENTION_STATUSES])
     .orderBy('created_at', 'desc')
     .orderBy('id', 'desc')
     .execute();
+  return rows.map((row) => ({ ...row, why: attentionOf(row) }));
+}
+type UnfinishedJob = Awaited<ReturnType<typeof readUnfinished>>[number];
+
+function toActive(
+  unfinished: readonly UnfinishedJob[],
+  names: ReadonlyMap<string, string>,
+): Home['active'] {
+  const rows = unfinished.filter((row) => row.why === null);
+  // 批量可能要等几天；暂停的和查不到的，后台还在查，处理好之后也会变。这些不用一直盯着。
+  const isSlow = (row: UnfinishedJob) => row.status === 'submitted' && row.video_mode === 'batch';
+  const isWaiting = unfinished.some((row) => ACTIVE_STATUSES.includes(row.status));
   return {
     total: rows.length,
+    changes: rows.some((row) => !isSlow(row)) ? 'soon' : isWaiting ? 'later' : 'never',
     items: rows.slice(0, ACTIVE_SHOWN).map(
       (row): ActiveJob => ({
         ...toJob(row),
@@ -327,6 +351,10 @@ async function readActive(
         createdAt: row.created_at.toISOString(),
         receivedChars: row.received_chars,
         scriptEpisodeId: row.script_episode_id,
+        mode: row.video_mode,
+        expiresAt: row.expires_at?.toISOString() ?? null,
+        providerStatus: row.provider_status,
+        problem: row.problem,
       }),
     ),
   };
@@ -339,7 +367,7 @@ const selectJobs = (db: Kysely<Database>) =>
     // 配音是台词原文，拆剧本是集名，视频没有。
     .select(sql<string>`coalesce(input->>'text', input->>'title', '')`.as('text'));
 
-const toJob = (row: Awaited<ReturnType<ReturnType<typeof selectJobs>['execute']>>[number]) => ({
+const toJob = (row: UnfinishedJob) => ({
   id: row.id,
   kind: row.kind,
   status: row.status,
@@ -478,6 +506,7 @@ async function readTodos(
     stages,
     failures,
     scripts,
+    unfinished,
   }: {
     works: { id: string; name: string }[];
     episodes: EpisodeRow[];
@@ -485,20 +514,15 @@ async function readTodos(
     stages: ReadonlyMap<string, SegmentStage>;
     failures: readonly Failure[];
     scripts: ReadonlyMap<string, ScriptEpisodeState[]>;
+    unfinished: readonly UnfinishedJob[];
   },
 ): Promise<HomeTodo[]> {
-  const jobs = await selectJobs(db)
-    .select('cost_cents')
-    .where('status', 'in', [...ATTENTION_STATUSES])
-    .orderBy('created_at', 'desc')
-    .orderBy('id', 'desc')
-    .execute();
   const unapproved = await readUnapproved(db);
-  const jobsOf = Map.groupBy(jobs, (job) => job.work_id);
+  const jobsOf = Map.groupBy(unfinished, (job) => job.work_id);
   const episodesOf = Map.groupBy(episodes, (episode) => episode.work_id);
   const shotsOf = Map.groupBy(shots, (shot) => shot.episode_id);
   const failuresOf = Map.groupBy(
-    failures.filter((failure) => !failure.isDismissed),
+    failures.filter((failure) => !failure.isDismissed && !failure.stopped),
     (failure) => failure.shotId,
   );
 
@@ -529,26 +553,35 @@ async function readTodos(
     /** 同一集里没有生成成功的，按镜头的先后。 */
     const failed = (episodesOf.get(id) ?? []).flatMap((episode): HomeTodo[] => {
       const inside = (shotsOf.get(episode.id) ?? []).flatMap((shot) =>
-        (failuresOf.get(shot.id) ?? []).map(({ jobId, kind, problem }) => ({
+        (failuresOf.get(shot.id) ?? []).map(({ jobId, kind, problem, stopped }) => ({
           jobId,
           kind,
           problem,
+          stopped,
           shot: toLink(shot),
         })),
       );
       if (inside.length === 0) return [];
       return [{ work, kind: 'failed', episode: toEpisode(episode), failures: inside }];
     });
-    const toJobTodo = (job: (typeof jobs)[number]): HomeTodo => ({
-      work,
-      kind: 'job',
-      job: toJob(job),
-      cents: job.cost_cents,
-    });
+    const waitingFor = (why: Attention) =>
+      attention.flatMap((job): HomeTodo[] =>
+        job.why === why
+          ? [
+              {
+                work,
+                kind: 'job',
+                why,
+                problem: job.problem,
+                job: toJob(job),
+                cents: job.cost_cents,
+              },
+            ]
+          : [],
+      );
     const blocking = unapproved.get(id);
     return [
-      attention.filter((job) => job.status === 'unknown').map(toJobTodo),
-      attention.filter((job) => job.status !== 'unknown').map(toJobTodo),
+      ...ATTENTIONS.map(waitingFor),
       own.flatMap((state): HomeTodo[] => {
         const { episode: scriptEpisode, job } = state;
         if (!isFailed(state) || !job || job.isDismissed) return [];

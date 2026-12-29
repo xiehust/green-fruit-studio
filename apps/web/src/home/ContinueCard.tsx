@@ -26,6 +26,7 @@ function lookOf({ stage, active, attentionJobId, failure }: ShotProgress): {
 } {
   if (attentionJobId) return { tone: 'warn', state: '有任务等你处理' };
   if (active) return { tone: 'run', state: '正在生成' };
+  if (failure?.stopped) return { tone: 'warn', state: '上次没有等到结果' };
   if (failure) return { tone: 'bad', state: '上次没有生成成功' };
   return { tone: STAGE_LOOKS[stage].tone, state: SHOT_STAGE_LABELS[stage] };
 }

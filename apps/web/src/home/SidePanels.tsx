@@ -1,18 +1,20 @@
 import {
   type ActiveJob,
+  type Attention,
   type Dismissal,
   dismissalOf,
   type Home,
   type HomeTodo,
   JOB_KIND_LABELS,
   type JobKind,
-  jobStatusLabel,
   type Spending,
   spentCents,
 } from '@green-fruit/shared';
 import {
   CircleHelp,
+  CirclePause,
   CircleX,
+  CloudAlert,
   Columns3,
   DownloadCloud,
   FileCheck,
@@ -32,12 +34,19 @@ import { Panel } from '../ui/Panel.tsx';
 import { ProgressBar } from '../ui/Progress.tsx';
 import { notify } from '../ui/Toast.tsx';
 import { useAction } from '../useAction.ts';
-import { describeJob, describeTodo } from './words.ts';
+import { describeActive, describeJob, describeTodo, isWaitingBatch } from './words.ts';
+
+const JOB_ICONS: Record<Attention, LucideIcon> = {
+  unknown: CircleHelp,
+  undelivered: DownloadCloud,
+  stuck: CloudAlert,
+  paused: CirclePause,
+};
 
 function lookOf(todo: HomeTodo): { icon: LucideIcon; tone: 'bad' | 'warn' } {
   switch (todo.kind) {
     case 'job':
-      return { icon: todo.job.status === 'unknown' ? CircleHelp : DownloadCloud, tone: 'bad' };
+      return { icon: JOB_ICONS[todo.why], tone: 'bad' };
     case 'breakdown_failed':
       return { icon: FileWarning, tone: 'bad' };
     case 'failed':
@@ -173,13 +182,14 @@ export function ActiveJobs({
                 <Link to={activePath(job)} className="strong-link">
                   {describeJob(job)}
                 </Link>
-                <span className="muted">
-                  {jobStatusLabel(job)}
-                  {job.receivedChars > 0 && `，已收到 ${job.receivedChars} 字`}
-                </span>
+                <span className="muted">{describeActive(job)}</span>
               </div>
-              <ProgressBar label={`${describeJob(job)}：${jobStatusLabel(job)}`} value={null} />
-              <span className="muted">{job.work.name}</span>
+              {!isWaitingBatch(job) && (
+                <ProgressBar label={`${describeJob(job)}：${describeActive(job)}`} value={null} />
+              )}
+              <span className="muted">
+                {[job.work.name, job.problem].filter(Boolean).join(' · ')}
+              </span>
             </li>
           ))}
         </ul>

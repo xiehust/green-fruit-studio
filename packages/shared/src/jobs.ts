@@ -396,7 +396,7 @@ export interface ShotProgress {
   active: boolean;
   /** 等人处理的任务：状态不明，或下载失败。没有时为 null。 */
   attentionJobId: string | null;
-  /** 最近一次没有生成成功，之后没有再试过，内容也没有改。没有时为 null。 */
+  /** 最近一次没有结果，之后没有再试过，内容也没有改。没有时为 null。 */
   failure: ShotFailure | null;
 }
 
@@ -404,6 +404,8 @@ export interface ShotFailure {
   jobId: string;
   kind: 'video' | 'speech';
   problem: string;
+  /** 一直查不到结果，由人决定不再等的。供应商那边仍可能有结果，也可能扣费，可以接着查。 */
+  stopped: boolean;
 }
 
 export interface EpisodeProgress {

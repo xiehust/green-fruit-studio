@@ -19,8 +19,11 @@ export interface Home {
   latest: LatestEpisode | null;
   /** 等人处理的事，要紧的在前。items 只有前几件，total 是总数。 */
   todos: { total: number; items: HomeTodo[] };
-  /** 正在进行的任务，新的在前。items 只有前几个。 */
-  active: { total: number; items: ActiveJob[] };
+  /**
+   * 正在进行、不用人管的任务，新的在前。items 只有前几个。changes 是多久会有变化：几分钟之内，
+   * 要等很久（批量，或者停下来等人处理的），或者不会变。
+   */
+  active: { total: number; changes: 'soon' | 'later' | 'never'; items: ActiveJob[] };
   /** 从 monthStart 到现在的花费，按种类。模拟和真实的分开。 */
   month: {
     simulated: Record<JobKind, Spending>;
@@ -108,10 +111,20 @@ export interface LatestEpisode {
   progress: EpisodeProgress;
 }
 
+/**
+ * 任务为什么停下来等人：不知道有没有扣费；付了钱没有下载好；一直查不到结果；供应商那边暂停了，
+ * 例如余额不足。按要紧的先后排。
+ */
+export const ATTENTIONS = ['unknown', 'undelivered', 'stuck', 'paused'] as const;
+export type Attention = (typeof ATTENTIONS)[number];
+
 export type HomeTodo = { work: { id: string; name: string } } & (
   | {
-      /** 状态不明，或者下载、保存失败：可能已经花了钱。 */
+      /** 和钱有关，等人决定：可能已经花了钱，或者一直占着预算。 */
       kind: 'job';
+      why: Attention;
+      /** 查不到、没有下载好或者暂停的原因。 */
+      problem: string;
       job: Pick<Job, 'id' | 'kind' | 'status' | 'shotId' | 'shotNumber' | 'text' | 'simulated'>;
       cents: number;
     }
@@ -161,6 +174,10 @@ export type ActiveJob = Pick<
   | 'simulated'
   | 'createdAt'
   | 'receivedChars'
+  | 'mode'
+  | 'expiresAt'
+  | 'providerStatus'
+  | 'problem'
 > & {
   work: { id: string; name: string };
   scriptEpisodeId: string | null;

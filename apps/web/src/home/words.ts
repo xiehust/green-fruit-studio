@@ -3,6 +3,7 @@ import {
   episodeLabel,
   type HomeTodo,
   JOB_KIND_LABELS,
+  jobStatusLabel,
   type LatestEpisode,
   SHOT_STAGE_LABELS,
   type ShotProgress,
@@ -25,18 +26,31 @@ export interface TodoWords {
   action: string;
 }
 
+/** 停下来等人处理的任务。 */
+function describeWaiting(todo: Extract<HomeTodo, { kind: 'job' }>): TodoWords {
+  const { job, cents, why, problem } = todo;
+  const what = `镜头 ${job.shotNumber} 的${JOB_KIND_LABELS[job.kind]}`;
+  const price = formatPrice(cents, job.simulated);
+  const at = (title: string, reason: string) => ({ title, reason, action: '处理' });
+  switch (why) {
+    case 'unknown':
+      return at(`${what}不确定有没有扣费`, `占用 ${price}`);
+    case 'undelivered':
+      return at(
+        `${what}已经生成，${job.kind === 'speech' ? '没有保存好' : '没有下载好'}`,
+        `已花 ${price}`,
+      );
+    case 'stuck':
+      return at(`${what}一直查不到结果`, `占用 ${price} · ${problem}`);
+    case 'paused':
+      return at(`${what}暂停了`, `占用 ${price} · ${problem}`);
+  }
+}
+
 export function describeTodo(todo: HomeTodo): TodoWords {
   switch (todo.kind) {
-    case 'job': {
-      const { job, cents } = todo;
-      const what = `镜头 ${job.shotNumber} 的${JOB_KIND_LABELS[job.kind]}`;
-      const price = formatPrice(cents, job.simulated);
-      if (job.status === 'unknown') {
-        return { title: `${what}不确定有没有扣费`, reason: `占用 ${price}`, action: '处理' };
-      }
-      const saved = job.kind === 'speech' ? '没有保存好' : '没有下载好';
-      return { title: `${what}已经生成，${saved}`, reason: `已花 ${price}`, action: '处理' };
-    }
+    case 'job':
+      return describeWaiting(todo);
     case 'failed': {
       const { failures, episode } = todo;
       const [first] = failures;
@@ -151,6 +165,7 @@ export function findStop({ shots, progress }: LatestEpisode): {
 function describeStop(progress: ShotProgress): string {
   const { stage, reasons, candidates, attentionJobId, failure } = progress;
   if (attentionJobId) return '有任务等你处理';
+  if (failure?.stopped) return `上次的${JOB_KIND_LABELS[failure.kind]}：${failure.problem}`;
   if (failure) return `上次的${JOB_KIND_LABELS[failure.kind]}没有生成成功，${failure.problem}`;
   switch (stage) {
     case 'to_select':
@@ -172,3 +187,22 @@ export const describeJob = ({ kind, shotNumber, text }: ActiveJob) =>
   kind === 'breakdown'
     ? `拆剧本${text && ` · ${text}`}`
     : `镜头 ${shotNumber} · ${JOB_KIND_LABELS[kind]}`;
+
+/** 批量在等供应商处理，可能要等几天。 */
+export const isWaitingBatch = ({ mode, status }: ActiveJob) =>
+  mode === 'batch' && status === 'submitted';
+
+/** 正在进行的任务做到哪里。批量写明最晚什么时候，免得以为卡住了。 */
+export function describeActive(job: ActiveJob): string {
+  if (!isWaitingBatch(job)) {
+    return `${jobStatusLabel(job)}${job.receivedChars > 0 ? `，已收到 ${job.receivedChars} 字` : ''}`;
+  }
+  if (!job.expiresAt) return '批量，等供应商处理';
+  const latest = new Date(job.expiresAt).toLocaleString('zh-CN', {
+    month: 'numeric',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+  return `批量，最晚 ${latest}`;
+}

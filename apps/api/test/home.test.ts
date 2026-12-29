@@ -101,7 +101,7 @@ test('一部作品都没有时，各项都是空的', async () => {
     works: [],
     latest: null,
     todos: { total: 0, items: [] },
-    active: { total: 0, items: [] },
+    active: { total: 0, changes: 'never', items: [] },
     month: { simulated: none, real: none, unpriced: 0 },
     workerRunning: false,
   });
@@ -238,6 +238,8 @@ test('要你处理：和钱有关的在前，再是待选用、可能过期、�
   expect(todoOf(result, 'job')).toEqual({
     work: { id: work.id, name: '青果' },
     kind: 'job',
+    why: 'unknown',
+    problem: '等待供应商回答超时',
     job: {
       id: lost,
       kind: 'video',
@@ -310,8 +312,8 @@ test('没有生成成功的要提醒：同一集合成一件；重试、改内�
     ],
   });
   expect(await progress()).toEqual([
-    { jobId: speech?.id, kind: 'speech', problem: '音色下架了' },
-    { jobId: video.id, kind: 'video', problem: '内容审核不通过' },
+    { jobId: speech?.id, kind: 'speech', problem: '音色下架了', stopped: false },
+    { jobId: video.id, kind: 'video', problem: '内容审核不通过', stopped: false },
   ]);
   expect(both.latest?.progress.shots.map(({ failure }) => failure)).toEqual(await progress());
 
@@ -336,6 +338,80 @@ test('没有生成成功的要提醒：同一集合成一件；重试、改内�
   // 有了候选之后，就等着选。
   await generate(second);
   expect(kinds(await home())).toEqual(['to_select']);
+});
+
+test('批量：在等的写明期限；暂停、一直查不到的排在前面；不再等之后，写明仍可能有结果', async () => {
+  const { work, scene, shot, episode, character, look } = await me.newReadyShot();
+  await rename(`/api/works/${work.id}`, { videoModel: 'simulated:magi-2', videoMode: 'batch' });
+  const expiresAt = new Date(Date.now() + 72 * 60 * 60_000);
+  /** 供应商已经收到，正在等。 */
+  const wait = async (target: Shot) => {
+    const { id } = await me.submitVideo(target);
+    const number = `批量-${id}`;
+    await transitions.startSubmitting(studio.db, id);
+    await transitions.saveProviderJobId(studio.db, id, number, expiresAt);
+    return { id, status: 'submitted', provider_job_id: number } as const;
+  };
+  const more = async () =>
+    me.saveShot(await me.newShot(scene.id), {
+      cast: [{ characterId: character.id, lookId: look.id }],
+      action: '抬头',
+    });
+  const progress = async () =>
+    (await me.send('GET', `/api/episodes/${episode.id}/progress`)).json<EpisodeProgress>().shots;
+  const waits = async () =>
+    (await home()).todos.items.flatMap((todo) =>
+      todo.kind === 'job' ? [[todo.why, todo.job.shotNumber, todo.problem]] : [],
+    );
+
+  const sent = await wait(shot);
+  expect(await home()).toMatchObject({
+    active: {
+      total: 1,
+      changes: 'later',
+      items: [{ mode: 'batch', status: 'submitted', expiresAt: expiresAt.toISOString() }],
+    },
+    todos: { total: 0 },
+  });
+  expect(await progress()).toMatchObject([{ active: true, attentionJobId: null }]);
+
+  // 余额不足。后台还在查，所以仍算在进行，但不充值就不会有结果。
+  await transitions.updateProgress(studio.db, sent, 'paused', 0, { problem: '余额不足，请充值' });
+  expect(await waits()).toEqual([['paused', 1, '余额不足，请充值']]);
+  expect((await home()).active).toEqual({ total: 0, changes: 'later', items: [] });
+  expect(await progress()).toMatchObject([{ active: true, attentionJobId: sent.id }]);
+
+  // 已经花了钱的在最前，再是可能扣费的。
+  const [second, third, fourth] = [await more(), await more(), await more()];
+  const stuck = await wait(second);
+  for (let times = 0; times < 5; times += 1) {
+    await transitions.postpone(studio.db, stuck, '密钥失效', 0);
+  }
+  await loseJob(third);
+  await failDownload(fourth);
+  expect(await waits()).toEqual([
+    ['unknown', 3, '等待供应商回答超时'],
+    ['undelivered', 4, '文件不完整'],
+    ['stuck', 2, '密钥失效'],
+    ['paused', 1, '余额不足，请充值'],
+  ]);
+
+  // 充值之后自动继续，不用再提。
+  await transitions.updateProgress(studio.db, sent, 'running', 0);
+  expect((await waits()).map(([why]) => why)).toEqual(['unknown', 'undelivered', 'stuck']);
+
+  // 人决定不再等。供应商没有取消接口，仍可能有结果，不能说成可以重新生成；改了内容也一样。
+  await me.post(`/api/jobs/${stuck.id}/stop-waiting`, { charged: true });
+  expect((await waits()).map(([why]) => why)).toEqual(['unknown', 'undelivered']);
+  expect(kinds(await home())).not.toContain('failed');
+  await me.saveShot(await me.readShot(second.id), { action: '低头' });
+  expect((await progress())[1]?.failure).toMatchObject({ jobId: stuck.id, stopped: true });
+  expect(workOf(await home(), work.id).spending.simulated.settledCents).toBeGreaterThan(0);
+  // 过了供应商的期限，就不会再有结果了。
+  await sql`update jobs set overdue_at = now() - interval '1 hour' where id = ${stuck.id}`.execute(
+    studio.db,
+  );
+  expect((await progress())[1]?.failure).toBeNull();
 });
 
 test('由人结束的任务不再提醒；和钱有关的收不起来', async () => {
@@ -433,6 +509,7 @@ test('正在生成：写明是哪个镜头；做完就不在了，花费算进�
   const running = await home();
   expect(running.active).toEqual({
     total: 1,
+    changes: 'soon',
     items: [
       expect.objectContaining({
         kind: 'video',
@@ -449,7 +526,7 @@ test('正在生成：写明是哪个镜头；做完就不在了，花费算进�
   });
   await completeJobs(studio);
   const done = await home();
-  expect(done.active).toEqual({ total: 0, items: [] });
+  expect(done.active).toEqual({ total: 0, changes: 'never', items: [] });
   expect(workOf(done, work.id).spending.simulated.settledCents).toBe(250);
 });
 

@@ -1,5 +1,5 @@
 import type { Database } from '@green-fruit/db';
-import { isStuck, readSpendingOfShots } from '@green-fruit/jobs';
+import { readSpendingOfShots } from '@green-fruit/jobs';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   ACTIVE_STATUSES,
@@ -9,8 +9,9 @@ import {
   type ShotProgress,
 } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
+import { needsPerson } from './attention.ts';
 import { readConsistently } from './consistent-read.ts';
-import { listFailures, stillFails } from './failures.ts';
+import { listFailures, stillFails, toShotFailure } from './failures.ts';
 import { readSegments } from './segments.ts';
 import { readStages, type SegmentStage } from './stages.ts';
 
@@ -63,8 +64,6 @@ export async function readEpisodeProgressIn(
       const jobs = unfinished.filter(
         (job) => job.shot_id === shot.id || job.segment_id === shot.segment_id,
       );
-      const needsPerson = (job: (typeof jobs)[number]) =>
-        !isActive(job) || isStuck(job) || job.provider_status === 'paused';
       const isActive = ({ status }: { status: JobStatus }) => ACTIVE_STATUSES.includes(status);
       const failure = failures.find((one) =>
         one.kind === 'video' ? one.segmentId === shot.segment_id : one.shotId === shot.id,
@@ -74,9 +73,7 @@ export async function readEpisodeProgressIn(
         ...(stages.get(shot.segment_id) as SegmentStage),
         active: jobs.some(isActive),
         attentionJobId: jobs.find(needsPerson)?.id ?? null,
-        failure: failure
-          ? { jobId: failure.jobId, kind: failure.kind, problem: failure.problem }
-          : null,
+        failure: toShotFailure(failure),
       };
     }),
   };
