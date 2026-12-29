@@ -1263,3 +1263,533 @@ details.inspector-section[open] > summary {
   flex: 1;
   max-width: 380px;
 }
+
+/* 模型 */
+.models {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  height: 100%;
+}
+
+.models-scroll {
+  min-width: 0;
+  overflow-y: auto;
+}
+
+.models-main {
+  display: grid;
+  gap: 20px;
+  align-content: start;
+  max-width: 1320px;
+  padding: 24px 32px 64px;
+}
+
+.providers-title {
+  display: grid;
+  gap: 2px;
+  padding: 20px 20px 4px;
+}
+
+.providers-name {
+  font-weight: 600;
+  font-size: var(--size-page);
+  line-height: 1.35;
+}
+
+.back-link {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  width: fit-content;
+  margin-bottom: 10px;
+  font-weight: 500;
+}
+
+.providers .side-heading {
+  margin-inline: 20px 10px;
+}
+
+.providers .side-item {
+  gap: 12px;
+  margin: 0 10px 6px;
+  padding: 11px;
+  border-radius: var(--radius-card);
+}
+
+.providers-line {
+  height: 1px;
+  margin: 10px 20px 14px;
+  background: var(--line-strong);
+  border: 0;
+}
+
+.provider-mark {
+  display: grid;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  color: var(--on-mark);
+  font-weight: 700;
+  font-size: 16px;
+  line-height: 1;
+  border-radius: 10px;
+  place-items: center;
+}
+
+.provider-mark.large {
+  width: 44px;
+  height: 44px;
+  font-size: 19px;
+  border-radius: 12px;
+}
+
+.provider-mark.openai {
+  background: var(--mark-openai);
+}
+
+.provider-mark.anthropic {
+  background: var(--mark-anthropic);
+}
+
+.provider-mark.bedrock {
+  background: var(--mark-bedrock);
+}
+
+.provider-mark.simulated {
+  background: var(--mark-simulated);
+}
+
+.provider-mark.add {
+  color: var(--text);
+  background: var(--bg-active);
+}
+
+.panel.provider {
+  gap: 18px;
+  padding: 20px 22px;
+}
+
+.provider-header {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.provider-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.provider-title h1 {
+  font-size: 16px;
+}
+
+.provider-title .muted {
+  overflow-wrap: anywhere;
+}
+
+/* 说明紧跟着上面的“测试连接”按钮。 */
+.test-note {
+  margin-top: -12px;
+  text-align: right;
+}
+
+.provider-fields {
+  gap: 16px;
+}
+
+.key-row {
+  display: flex;
+  gap: 8px;
+  align-items: end;
+}
+
+.key-row > .field,
+.key-row > .saved-key {
+  flex: 1;
+}
+
+.saved-key {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+}
+
+.saved-key svg {
+  color: var(--text-3);
+}
+
+.key-dots {
+  flex: 1;
+  overflow: hidden;
+  letter-spacing: 1.5px;
+}
+
+.secret .input {
+  -webkit-text-security: disc;
+}
+
+.hint.with-icon {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.hint.with-icon svg {
+  margin-top: 2px;
+  color: var(--ok);
+}
+
+code {
+  padding: 1px 5px;
+  font-size: 0.95em;
+  background: var(--bg-control);
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+
+.notice-body ol {
+  display: grid;
+  gap: 4px;
+  padding-left: 18px;
+}
+
+/* 测试结果 */
+.test-result {
+  display: grid;
+  gap: 14px;
+  padding: 16px 18px;
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+
+[data-theme="light"] .test-result {
+  background: var(--bg-control);
+}
+
+.test-steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.test-steps li {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-weight: 500;
+}
+
+.test-mark {
+  display: grid;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  color: var(--text-2);
+  background: var(--bg-active);
+  border-radius: 50%;
+  place-items: center;
+}
+
+.test-steps .ok .test-mark {
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+
+.test-steps .bad .test-mark {
+  color: var(--bad);
+  background: var(--bad-soft);
+}
+
+.test-state {
+  display: block;
+  color: var(--text-2);
+  font-weight: 400;
+  font-size: var(--size-small);
+}
+
+.test-steps .bad .test-state,
+.test-problem {
+  color: var(--bad);
+}
+
+.test-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 26px;
+  font-size: var(--size-small);
+}
+
+.test-facts > div {
+  display: flex;
+  gap: 8px;
+}
+
+.test-facts dt {
+  color: var(--text-2);
+}
+
+.test-facts dd {
+  overflow-wrap: anywhere;
+}
+
+/* 下一步 */
+.next-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 0;
+  color: var(--text-3);
+  font-weight: 500;
+  list-style: none;
+}
+
+.next-steps li {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.next-steps .done {
+  color: var(--ok);
+}
+
+.next-steps .done svg,
+.next-steps .current svg {
+  color: var(--text-3);
+}
+
+.next-steps .current {
+  color: var(--text);
+}
+
+/* 供应商的模型 */
+.models-panel {
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.models-panel > .panel-header {
+  min-height: 52px;
+  padding: 10px 18px;
+}
+
+.models-table th {
+  background: var(--bg-card);
+  border-top: 1px solid var(--line);
+}
+
+[data-theme="light"] .models-table th {
+  background: var(--bg-control);
+}
+
+.models-table td {
+  height: 50px;
+  padding-block: 8px;
+}
+
+.models-table .off td:not(:nth-last-child(-n + 2)) {
+  color: var(--text-3);
+}
+
+.models-table .choice {
+  display: flex;
+}
+
+.row-actions {
+  display: flex;
+  gap: 2px;
+}
+
+.models-panel .empty {
+  margin: 0 18px 18px;
+}
+
+.model-form {
+  display: grid;
+  gap: 14px;
+  padding: 18px;
+  background: var(--bg-card);
+  border-top: 1px solid var(--line);
+}
+
+[data-theme="light"] .model-form {
+  background: var(--bg-control);
+}
+
+.models-table .model-edit td {
+  padding: 0;
+  border: 0;
+}
+
+.model-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px;
+}
+
+/* 每一步用哪个模型 */
+.purposes {
+  display: grid;
+  gap: 12px;
+}
+
+.section-title {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  padding-left: 2px;
+}
+
+.section-title h2 {
+  font-size: 16px;
+}
+
+.purpose-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(420px, 640px));
+  gap: 12px;
+}
+
+.purpose {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px 16px;
+  background: var(--bg-panel);
+  border: 1px solid var(--line-strong);
+  border-radius: 13px;
+}
+
+.purpose h3 {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.purpose h3 svg {
+  color: var(--accent-text);
+}
+
+.promises {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.promises li {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 14px 16px;
+  background: var(--bg-panel);
+  border: 1px solid var(--line-strong);
+  border-radius: 13px;
+}
+
+.promises svg {
+  margin-top: 2px;
+  color: var(--text-2);
+}
+
+.promises p {
+  color: var(--text-3);
+}
+
+/* 添加供应商 */
+.new-provider {
+  max-width: 860px;
+}
+
+.lead {
+  max-width: 640px;
+  color: var(--text-2);
+}
+
+.start-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  padding: 0;
+  color: var(--text);
+  font-weight: 500;
+  list-style: none;
+  counter-reset: step;
+}
+
+.start-steps li {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  counter-increment: step;
+}
+
+.start-steps li::before {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  color: var(--accent-text);
+  font-size: var(--size-small);
+  background: var(--accent-soft);
+  border-radius: 50%;
+  content: counter(step);
+  place-items: center;
+}
+
+.protocols {
+  display: grid;
+  gap: 12px;
+  padding: 0;
+  list-style: none;
+}
+
+.protocol {
+  position: relative;
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 18px 20px;
+  background: var(--bg-panel);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-panel);
+  transition: border-color 0.12s;
+}
+
+.protocol:hover {
+  border-color: var(--accent-line);
+}
+
+.protocol > svg {
+  color: var(--text-3);
+}
+
+.protocol-text {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+}
+
+.protocol a {
+  color: var(--text);
+}
+
+/* 整张卡片都能点，但读屏软件和键盘只有一个链接。 */
+.protocol a::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+
+.protocol:has(a:focus-visible) {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+.protocol a:focus-visible {
+  outline: none;
+}

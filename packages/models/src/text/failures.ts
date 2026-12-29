@@ -21,11 +21,16 @@ export class ReportedError extends Error {
   }
 }
 
+/** 收到的内容多得不正常，由我们中断。 */
+export class TooLargeError extends Error {}
+
 export interface Explained {
   code: TextErrorCode;
   hint: string;
   /** 可能是不支持这一级格式约束，可以降一级再试。请求没有执行，不花钱。 */
   tryLowerLevel?: boolean;
+  /** 请求还没有发出就失败了，所以也不知道能不能连上。 */
+  notSent?: boolean;
 }
 
 const BALANCE_CODES =
@@ -45,12 +50,13 @@ const NEEDS_PROFILE = /on-demand throughput isn.t supported/i;
 const SCHEMA_NOT_MATCHED = /could not be completed to match the schema/i;
 /**
  * 模型已经运行、之后才失败的，也会用 400 之类的状态码返回。这时可能已经扣费，不能当成没有执行。
+ * 说的必须是生成出来的内容，不能是请求里的格式：“Failed to validate JSON schema”是不支持这种格式。
  * 编号 json_validate_failed 和“不符合格式”的说法来自 Groq。
  */
 const FAILED_AFTER_RUN_CODES =
   /^(json_validate_failed|ModelErrorException|ModelTimeoutException|ModelStreamErrorException)$/;
 const FAILED_AFTER_RUN =
-  /does not match the expected schema|failed to (generate|validate) json|output limit was reached/i;
+  /generated json does not match the expected schema|failed to (generate|validate) json(?!\s*schema)|output limit was reached/i;
 /** 这些状态码表示请求没有通过检查，模型没有运行。其他的 4xx 说不准，当成可能已经执行。 */
 const NOT_RUN = new Set([
   400, 404, 405, 406, 410, 411, 413, 414, 415, 417, 422, 426, 431, 451, 501,
@@ -93,7 +99,11 @@ export function explainReported(
     return { code: 'model_not_found', hint: HINTS.modelNotFound };
   }
   if (status === 401 || status === 403 || is(AUTH_CODES)) {
-    return { code: 'unauthorized', hint: awsIdentity ? awsHint(is) : HINTS.unauthorized };
+    return {
+      code: 'unauthorized',
+      hint: awsIdentity ? awsHint(is) : HINTS.unauthorized,
+      notSent: is(/^CredentialsProviderError$/),
+    };
   }
   if ((status !== null && [429, 503, 529].includes(status)) || is(BUSY_CODES)) {
     return { code: 'rate_limited', hint: HINTS.busy };

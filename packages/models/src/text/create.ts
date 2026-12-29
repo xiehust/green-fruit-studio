@@ -19,6 +19,7 @@ import {
   HINTS,
   type ReportedContext,
   ReportedError,
+  TooLargeError,
 } from './failures.ts';
 import { extractJson, formatInstructions, portableSchema } from './json.ts';
 import { openaiProtocol } from './openai.ts';
@@ -130,6 +131,7 @@ function protocolFor(connection: TextConnection, options: ClientOptions): Protoc
 
 function explainError(error: unknown, context: ReportedContext): Explained {
   if (error instanceof RefusedError) return explainRefusal(error.refusal);
+  if (error instanceof TooLargeError) return explainStop('too_large', true);
   if (error instanceof ReportedError) return explainReported(error, context);
   if (error instanceof NotConnectedError) return explainUnreachable(error.cause);
   return { code: 'interrupted', hint: HINTS.brokenOff };

@@ -453,6 +453,37 @@ describe.each(['openai', 'anthropic', 'bedrock'] as const)('%s', (protocol) => {
       expect(partial.message).not.toContain('扣费');
     });
 
+    test('一步步说明结果，没测到的不猜', async () => {
+      const steps = async () => Object.values((await probe()).steps).join(' ');
+      const types = TYPES[protocol];
+      const refuse = (status: number, type: string) =>
+        provider.respondWith({ status, body: { ...errorBody(protocol, type, 'x'), __type: type } });
+      provider.respondWith((request) => ({ text: answerFor(request.level) }));
+      expect(await steps()).toBe('ok ok ok ok');
+      refuse(401, types.auth);
+      expect(await steps()).toBe('ok bad unknown unknown');
+      refuse(404, types.model);
+      expect(await steps()).toBe('ok ok bad unknown');
+      refuse(429, types.busy);
+      expect(await steps()).toBe('ok unknown unknown unknown');
+      provider.respondWith({ text: '准备好了！' });
+      expect(await steps()).toBe('ok ok ok bad');
+    });
+
+    test('写不出合格的内容时接着试低一级；正式使用时不自动再发', async () => {
+      if (protocol === 'openai') return;
+      const finish = protocol === 'anthropic' ? 'schema_enforcement_failed' : 'malformed_model_output';
+      const respond = (request: { level: FormatLevel }) =>
+        request.level === 'prompt' ? { text: answerFor('prompt') } : { text: '', finish };
+      provider.respondWith(respond);
+      expect(await probe()).toMatchObject({ ok: true, formatLevel: 'prompt' });
+      expect(provider.requests).toHaveLength(2);
+
+      provider.respondWith(respond);
+      expect((await failure(openModel().ask())).code).toBe('invalid_json');
+      expect(provider.requests).toHaveLength(1);
+    });
+
     test('没有执行过的请求不提扣费', async () => {
       provider.respondWith({ status: 429, body: errorBody(protocol, 'x', 'x') });
       expect((await probe()).message).not.toContain('扣费');

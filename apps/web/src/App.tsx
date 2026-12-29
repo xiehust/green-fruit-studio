@@ -8,6 +8,7 @@ import { EditWorkPage } from './pages/EditWorkPage.tsx';
 import { EpisodePage } from './pages/EpisodePage.tsx';
 import { EpisodesPage } from './pages/EpisodesPage.tsx';
 import { MembersPage } from './pages/MembersPage.tsx';
+import { ModelsPage } from './pages/ModelsPage.tsx';
 import { NewSettingPage } from './pages/NewSettingPage.tsx';
 import { NewWorkPage } from './pages/NewWorkPage.tsx';
 import { ReferencePage } from './pages/ReferencePage.tsx';
@@ -109,6 +110,7 @@ function Frame({ user, onSignOut }: { user: CurrentUser; onSignOut: () => void }
               element={<ReferencePage kind="location" key="location" />}
             />
             {user.role === 'admin' && <Route path="/members" element={<MembersPage />} />}
+            {user.role === 'admin' && <Route path="/models/*" element={<ModelsPage />} />}
             <Route
               path="*"
               element={

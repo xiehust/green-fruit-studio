@@ -40,7 +40,7 @@ export function useEnterWork(workId: string, episodeId?: string) {
 }
 
 /** 不属于任何作品的页面。 */
-const OUTSIDE = ['/', '/works', '/works/new', '/members'];
+const OUTSIDE = ['/', '/works', '/works/new', '/members', '/models/*'];
 
 export function PlaceProvider({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();

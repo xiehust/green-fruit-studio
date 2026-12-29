@@ -1,4 +1,4 @@
-import { FORMAT_LEVEL_LABELS, type FormatLevel } from '@green-fruit/shared';
+import { FORMAT_LEVEL_LABELS, type FormatLevel, type TestSteps } from '@green-fruit/shared';
 import type { TextErrorCode, TextUsage } from '../text.ts';
 import {
   type ClientOptions,
@@ -13,6 +13,7 @@ export interface ProbeResult {
   ok: boolean;
   problem: TextErrorCode | null;
   message: string;
+  steps: TestSteps;
   formatLevel: FormatLevel | null;
   usage: TextUsage | null;
   durationMs: number;
@@ -71,6 +72,31 @@ function isJson(raw: string): boolean {
   }
 }
 
+/** 从问题得出每一步怎样。说不准的写 unknown，不猜。ran 表示模型已经运行过，前几步就都没问题。 */
+function stepsOf(problem: TextErrorCode | null, ran: boolean, notSent = false): TestSteps {
+  if (problem === null) return { connect: 'ok', auth: 'ok', model: 'ok', format: 'ok' };
+  const steps: TestSteps = {
+    connect: notSent ? 'unknown' : 'ok',
+    auth: ran ? 'ok' : 'unknown',
+    model: ran ? 'ok' : 'unknown',
+    format: 'unknown',
+  };
+  switch (problem) {
+    case 'unreachable':
+      return ran ? steps : { ...steps, connect: 'bad' };
+    case 'unauthorized':
+      return { ...steps, auth: 'bad' };
+    case 'model_not_found':
+      return { ...steps, auth: 'ok', model: 'bad' };
+    case 'refused':
+    case 'truncated':
+    case 'invalid_json':
+      return { ...steps, auth: 'ok', model: 'ok', format: 'bad' };
+    default:
+      return steps;
+  }
+}
+
 /** 测试连接：最多发三次很小的请求，找出能连上、鉴权和模型名都对，以及哪一级格式约束能用。 */
 export async function probeTextModel(
   connection: TextConnection,
@@ -86,8 +112,14 @@ export async function probeTextModel(
   /** 模型已经运行、可能扣了费的有几次，其中几次没有给用量。 */
   let ran = 0;
   let withoutUsage = 0;
-  const done = (result: Pick<ProbeResult, 'ok' | 'problem' | 'message' | 'formatLevel'>) => ({
+  /** 其中几次回答完了，不管内容合不合格。 */
+  let answered = 0;
+  const done = (
+    result: Pick<ProbeResult, 'ok' | 'problem' | 'message' | 'formatLevel'>,
+    notSent?: boolean,
+  ) => ({
     ...result,
+    steps: stepsOf(result.problem, answered > 0, notSent),
     message: [
       result.message,
       // 最后一次没有执行，不等于前面的也没有。
@@ -107,6 +139,7 @@ export async function probeTextModel(
     const { prompt, works } = CHECKS[level];
     const attempt = await client.attempt(level, prompt, signal ? { signal } : {});
     usage = add(usage, attempt.reply.usage);
+    if (attempt.ok || attempt.explained.code === 'invalid_json') answered++;
     if (attempt.ok || !NOT_RUN.has(attempt.explained.code)) {
       ran++;
       if (!attempt.reply.usage) withoutUsage++;
@@ -129,9 +162,10 @@ export async function probeTextModel(
         formatLevel: null,
       });
     }
-    const { code, hint, tryLowerLevel } = attempt.explained;
-    if (tryLowerLevel && !isLast) continue;
-    return done({ ok: false, problem: code, message: hint, formatLevel: null });
+    const { code, hint, tryLowerLevel, notSent } = attempt.explained;
+    // 写不出合格的内容，不一定是换低一级也不行。正式使用时不自动再发，测试时本来就说明了会发几次。
+    if ((tryLowerLevel || code === 'invalid_json') && !isLast) continue;
+    return done({ ok: false, problem: code, message: hint, formatLevel: null }, notSent);
   }
   throw new Error('没有可用的格式约束');
 }

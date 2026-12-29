@@ -125,6 +125,12 @@ export const purposeChangesSchema = z.strictObject({
 });
 export type PurposeChanges = z.input<typeof purposeChangesSchema>;
 
+/** 测试连接时依次核对的几件事。 */
+export const TEST_STEPS = ['connect', 'auth', 'model', 'format'] as const;
+export type TestStep = (typeof TEST_STEPS)[number];
+/** unknown 是还没有测到，或者从结果里看不出来。 */
+export type TestSteps = Record<TestStep, 'ok' | 'bad' | 'unknown'>;
+
 /** 一次测试连接的结果。 */
 export interface ConnectionTest {
   ok: boolean;
@@ -132,6 +138,7 @@ export interface ConnectionTest {
   problem: string | null;
   /** 给主人看的一句话：成功时说明能用到什么程度，失败时说明下一步怎么办。 */
   message: string;
+  steps: TestSteps;
   formatLevel: FormatLevel | null;
   usage: { inputTokens: number; outputTokens: number; cachedInputTokens: number } | null;
   durationMs: number;

@@ -1,0 +1,103 @@
+import type {
+  ConnectionTest,
+  ModelSettings,
+  Protocol,
+  Provider,
+  TextModelSettings,
+} from '@green-fruit/shared';
+import { useEffect, useState } from 'react';
+import type { Tone } from '../ui/Badge.tsx';
+
+/** 每种接口适合什么情况，要准备什么，以及怎么填。 */
+export const PROTOCOL_GUIDES: Record<
+  Protocol,
+  { fits: string; prepare: string; address: string; model: string; name: string; baseUrl: string }
+> = {
+  openai: {
+    fits: '大多数模型服务都支持，例如 OpenAI、DeepSeek、MiniMax，以及自己运行的 Ollama 和 vLLM。',
+    prepare: '接口地址、密钥、模型名',
+    name: '例如 DeepSeek',
+    baseUrl: '',
+    address: '不带 /chat/completions，例如 https://api.openai.com/v1 或 https://api.deepseek.com',
+    model: '照供应商文档里的写法，例如 deepseek-flash',
+  },
+  anthropic: {
+    fits: 'Claude 官方接口，以及兼容它的服务，例如 DeepSeek 和 MiniMax。',
+    prepare: '接口地址、密钥、模型名',
+    name: '例如 Claude',
+    baseUrl: 'https://api.anthropic.com',
+    address:
+      '不带 /v1/messages。官方就是 https://api.anthropic.com，MiniMax 是 https://api.minimax.cn/anthropic',
+    model: '照供应商文档里的写法，例如 claude-opus-5-6',
+  },
+  bedrock: {
+    fits: '已经有 AWS 账号，想用 Amazon Bedrock 上的模型，不只是 Claude。',
+    prepare: '区域、模型编号，以及服务器的 AWS 身份或 Bedrock API 密钥',
+    name: '例如 AWS',
+    baseUrl: '',
+    address: '例如 us-east-1',
+    model: '新模型要填推理配置编号，例如 global.anthropic.claude-opus-5-6',
+  },
+};
+
+export const isOff = (provider: Provider, model: TextModelSettings) =>
+  Boolean(provider.disabledAt || model.disabledAt);
+
+export const defaultModelId = (settings: ModelSettings) =>
+  settings.purposes.find(({ purpose }) => purpose === 'split_script')?.modelId ?? null;
+
+/** 主按钮“测试连接”用哪个模型：正在用作默认的优先，其次是第一个启用的。 */
+export function modelToTest(provider: Provider, defaultId: string | null) {
+  const usable = provider.models.filter((model) => !model.disabledAt);
+  return usable.find(({ id }) => id === defaultId) ?? usable[0] ?? null;
+}
+
+/** 最近一次测试，不管用的是哪个模型。 */
+export function latestTest(provider: Provider) {
+  return provider.models
+    .filter((model) => model.lastTest !== null)
+    .map((model) => ({ model, test: model.lastTest as ConnectionTest }))
+    .sort((a, b) => b.test.testedAt.localeCompare(a.test.testedAt))[0];
+}
+
+/** 供应商现在怎样，列表里用一个词，详情里说完整。 */
+export function describeProvider(
+  provider: Provider,
+  now: number,
+): { tone: Tone | undefined; short: string; full: string } {
+  if (provider.disabledAt) return { tone: undefined, short: '已停用', full: '已停用' };
+  if (provider.key && !provider.key.usable) {
+    return { tone: 'bad', short: '要重填密钥', full: '密钥解不开，要重新填' };
+  }
+  const latest = latestTest(provider);
+  if (!latest) return { tone: undefined, short: '没测试', full: '还没有测试' };
+  const when = ago(latest.test.testedAt, now);
+  return latest.test.ok
+    ? { tone: 'ok', short: '已连接', full: `已连接，${when}测试正常` }
+    : { tone: 'bad', short: '有问题', full: `${when}测试没有通过` };
+}
+
+export function ago(iso: string, now: number): string {
+  const minutes = Math.floor((now - Date.parse(iso)) / 60_000);
+  if (minutes < 1) return '刚刚';
+  if (minutes < 60) return `${minutes} 分钟前`;
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)} 小时前`;
+  return `${new Date(iso).toLocaleDateString('zh-CN')} `;
+}
+
+/** 现在的时间，每半分钟更新，让“几分钟前”跟着变。 */
+export function useNow() {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+  // 刚得到的结果可能比上次更新还晚，不能算出负数。
+  return Math.max(now, Date.now());
+}
+
+/** 从哪一页过来的，设置好之后回去。只认自己网站里的页面，不能被链接带到别处。 */
+export function returnPath(search: string): string | null {
+  const from = new URLSearchParams(search).get('from');
+  return from && /^\/(works|episodes)\/[\w/-]+$/.test(from) ? from : null;
+}

@@ -31,13 +31,26 @@ export function useCreate<T extends object>(url: string, form: unknown) {
    * 建好后返回它。没建成，或建好的内容和这次填的不同，返回 null，原因由 CreateProblems 显示。
    * 等待时用户已经离开这一页，也返回 null，不再把人带走。
    */
-  async function create(content: object): Promise<T | null> {
+  async function create(
+    content: object,
+    {
+      secrets = {},
+      matches = (created) => contains(created, content),
+    }: {
+      /** 一起发出去，但接口不会原样返回的内容，例如密钥。 */
+      secrets?: object;
+      /** 建好的是不是这次填的。接口会整理内容、不能直接比较时才要写。 */
+      matches?: (created: T) => boolean;
+    } = {},
+  ): Promise<T | null> {
     setBusy(true);
     setProblem('');
     try {
-      const created = await api<T>('POST', url, { body: { requestId, ...content } });
+      const created = await api<T>('POST', url, {
+        body: { requestId, ...content, ...secrets },
+      });
       if (left.current) return null;
-      if (contains(created, content)) {
+      if (matches(created)) {
         // 调用的页面接着就会跳转，要立即生效，否则会被当成还没保存而拦住。
         flushSync(() => setSettled(form));
         return created;
