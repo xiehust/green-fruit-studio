@@ -1,4 +1,5 @@
 import {
+  ACTIVE_STATUSES,
   JOB_KIND_LABELS,
   type Job,
   type JobStatus,
@@ -9,20 +10,32 @@ import {
   receivedUrl,
   type VendorClue,
 } from '@green-fruit/shared';
+import { Check, RotateCw, X } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { api } from './api.ts';
 import { LoadedView } from './LoadedView.tsx';
 import { MediaPlayer } from './MediaPlayer.tsx';
 import { describeCost, formatYuan } from './money.ts';
+import { Problem } from './Problems.tsx';
+import { Badge, type Tone } from './ui/Badge.tsx';
+import { Button } from './ui/Button.tsx';
+import { type Question, useConfirm } from './ui/Dialog.tsx';
+import { TextField } from './ui/Field.tsx';
+import { Notice } from './ui/Notice.tsx';
+import { ProgressBar } from './ui/Progress.tsx';
 import { useAction } from './useAction.ts';
 import { useLoad } from './useLoad.ts';
 
-const TONES: Partial<Record<JobStatus, string>> = {
-  succeeded: 'approved',
-  unknown: 'changed',
-  download_failed: 'changed',
-  failed: 'failed',
+const TONES: Partial<Record<JobStatus, Tone>> = {
+  queued: 'run',
+  submitting: 'run',
+  submitted: 'run',
+  downloading: 'run',
+  succeeded: 'ok',
+  unknown: 'warn',
+  download_failed: 'warn',
+  failed: 'bad',
 };
 
 /** 用一句话说明现在在做什么，或者为什么停下、接下来怎么办。 */
@@ -104,17 +117,20 @@ export function JobCard({
       className={`job ${wanted ? 'wanted' : ''}`}
       aria-label={title}
     >
-      <header className="actions">
-        <span className={`badge ${TONES[job.status] ?? ''}`}>{jobStatusLabel(job)}</span>
-        <strong>{title}</strong>
+      <header className="job-header">
+        <Badge tone={TONES[job.status]}>{jobStatusLabel(job)}</Badge>
+        <strong className="job-title">{title}</strong>
         {showShot &&
           (job.shotId ? (
             <Link to={`/shots/${job.shotId}`}>镜头 {job.shotNumber}</Link>
           ) : (
             <span className="muted">镜头 {job.shotNumber}（已删除）</span>
           ))}
-        <span className="muted">{new Date(job.createdAt).toLocaleString('zh-CN')}</span>
+        <span className="muted job-time">{new Date(job.createdAt).toLocaleString('zh-CN')}</span>
       </header>
+      {ACTIVE_STATUSES.includes(job.status) && (
+        <ProgressBar label={`${title}：${jobStatusLabel(job)}`} value={null} />
+      )}
       <p className="muted">
         {job.modelLabel}，{describeCost(job)}
       </p>
@@ -126,23 +142,31 @@ export function JobCard({
       {job.result && showResult && <MediaPlayer result={job.result} label={title} />}
       {job.status === 'download_failed' && <DecideReceived job={job} onChanged={onChanged} />}
       {job.status === 'unknown' && <ResolveUnknown job={job} onChanged={onChanged} />}
-      {problem && (
-        <p className="notice error" role="alert">
-          {problem}
-        </p>
+      <Problem text={problem} />
+      {(cancellable || job.status === 'download_failed') && (
+        <div className="actions">
+          {cancellable && (
+            <Button
+              size="small"
+              icon={X}
+              disabled={busy}
+              onClick={() => void act('取消', 'cancel')}
+            >
+              取消
+            </Button>
+          )}
+          {job.status === 'download_failed' && (
+            <Button
+              size="small"
+              icon={RotateCw}
+              disabled={busy}
+              onClick={() => void act('重试', 'retry-download')}
+            >
+              {job.kind === 'speech' ? '再试一次' : '重新下载'}
+            </Button>
+          )}
+        </div>
       )}
-      <div className="actions small">
-        {cancellable && (
-          <button type="button" disabled={busy} onClick={() => void act('取消', 'cancel')}>
-            取消
-          </button>
-        )}
-        {job.status === 'download_failed' && (
-          <button type="button" disabled={busy} onClick={() => void act('重试', 'retry-download')}>
-            {job.kind === 'speech' ? '再试一次' : '重新下载'}
-          </button>
-        )}
-      </div>
       <details>
         <summary>经过的步骤</summary>
         <ol className="events">
@@ -163,9 +187,10 @@ export function JobCard({
 /** 反复检查都不通过时，由人看过或听过再决定。没有这一步，花了钱的结果会一直卡在这里。 */
 function DecideReceived({ job, onChanged }: { job: Job; onChanged: () => Promise<void> }) {
   const { run, busy, problem } = useAction();
-  const decide = (question: string, decision: ReceivedDecision) => {
-    if (!window.confirm(question)) return;
-    void run('处理', async () => {
+  const confirm = useConfirm();
+  const decide = async (question: Question, decision: ReceivedDecision) => {
+    if (!(await confirm(question))) return;
+    await run('处理', async () => {
       try {
         await api('POST', `/api/jobs/${job.id}/received`, { body: decision });
       } finally {
@@ -178,7 +203,7 @@ function DecideReceived({ job, onChanged }: { job: Job; onChanged: () => Promise
   const cost = `花费 ${formatYuan(job.costCents)}${job.simulated ? '（模拟，没有花钱）' : ''}照记`;
 
   return (
-    <section className="notice warning" aria-label="处理没有保存好的结果">
+    <Notice tone="warning" label="处理没有保存好的结果">
       {received ? (
         <>
           <p>
@@ -195,37 +220,44 @@ function DecideReceived({ job, onChanged }: { job: Job; onChanged: () => Promise
       )}
       <div className="actions">
         {received && (
-          <button
-            type="button"
+          <Button
+            size="small"
+            icon={Check}
             disabled={busy}
             onClick={() =>
-              decide(`确认${played}，内容是好的？会照常完成，${cost}。`, {
-                action: 'accept',
-                mediaId: received.mediaId,
-              })
+              void decide(
+                {
+                  title: `确认${played}，内容是好的？`,
+                  body: `会照常完成，${cost}。`,
+                  confirm: '能用，照常完成',
+                },
+                { action: 'accept', mediaId: received.mediaId },
+              )
             }
           >
             确认能用，照常完成
-          </button>
+          </Button>
         )}
-        <button
-          type="button"
+        <Button
+          size="small"
           disabled={busy}
           onClick={() =>
-            decide(`确认不要这次的结果？${cost}，不能再改。之后可以重新生成，会另外算一次花费。`, {
-              action: 'give_up',
-            })
+            void decide(
+              {
+                title: '确认不要这次的结果？',
+                body: `${cost}，不能再改。之后可以重新生成，会另外算一次花费。`,
+                confirm: '不要，结束任务',
+                danger: true,
+              },
+              { action: 'give_up' },
+            )
           }
         >
           {received ? '不能用，结束这个任务' : '不等了，结束这个任务'}
-        </button>
+        </Button>
       </div>
-      {problem && (
-        <p className="notice error" role="alert">
-          {problem}
-        </p>
-      )}
-    </section>
+      <Problem text={problem} />
+    </Notice>
   );
 }
 
@@ -241,13 +273,14 @@ function ResolveUnknown({ job, onChanged }: { job: Job; onChanged: () => Promise
         await onChanged();
       }
     });
-  const confirmed = (question: string, what: string, resolution: Resolution) => {
-    if (window.confirm(question)) void resolve(what, resolution);
+  const confirm = useConfirm();
+  const confirmed = async (question: Question, what: string, resolution: Resolution) => {
+    if (await confirm(question)) await resolve(what, resolution);
   };
   const amount = formatYuan(job.estimatedCents);
 
   return (
-    <section className="notice warning" aria-label="处理状态不明">
+    <Notice tone="warning" label="处理状态不明">
       <p>
         <strong>这次提交有没有成功，系统判断不了。</strong>处理之前，会一直占用预算 {amount}。
       </p>
@@ -256,23 +289,22 @@ function ResolveUnknown({ job, onChanged }: { job: Job; onChanged: () => Promise
           <p>如果供应商其实已经收到，填上它的编号，系统会接着查询并取回结果，不会再花一次钱：</p>
           <Clues job={job} onChoose={setProviderJobId} />
           <form
-            className="actions"
+            className="provider-id"
             onSubmit={(event: FormEvent) => {
               event.preventDefault();
               void resolve('接着查询', { action: 'provider_id', providerJobId });
             }}
           >
-            <input
-              aria-label="供应商编号"
+            <TextField
+              label="供应商编号"
               value={providerJobId}
-              onChange={(event) => setProviderJobId(event.target.value)}
+              onChange={setProviderJobId}
               maxLength={PROVIDER_JOB_ID_MAX_LENGTH}
-              placeholder="供应商编号"
               required
             />
-            <button type="submit" disabled={busy} className="nowrap">
+            <Button type="submit" disabled={busy}>
               按编号接着查
-            </button>
+            </Button>
           </form>
         </>
       )}
@@ -282,41 +314,44 @@ function ResolveUnknown({ job, onChanged }: { job: Job; onChanged: () => Promise
           : '配音没有编号，取不回这一次的结果。请按供应商的账单选择：'}
       </p>
       <div className="actions">
-        <button
-          type="button"
+        <Button
+          size="small"
           disabled={busy}
           onClick={() =>
-            confirmed(
-              `确认供应商没有收到这次提交？会释放预算 ${amount}。如果其实已经收到，花费会漏记。`,
+            void confirmed(
+              {
+                title: '确认供应商没有收到这次提交？',
+                body: `会释放预算 ${amount}。如果其实已经收到，花费会漏记。`,
+                confirm: '没有收到，释放预算',
+              },
               '释放预算',
               { action: 'not_submitted' },
             )
           }
         >
           确认没有提交，释放预算
-        </button>
-        <button
-          type="button"
+        </Button>
+        <Button
+          size="small"
           disabled={busy}
           onClick={() =>
-            confirmed(
-              `确认供应商已经扣费，但结果找不回来？会按 ${amount} 记账，不能再改。`,
-              '记账',
+            void confirmed(
               {
-                action: 'charged',
+                title: '确认供应商已经扣费，但结果找不回来？',
+                body: `会按 ${amount} 记账，不能再改。`,
+                confirm: '已经扣费，记账',
+                danger: true,
               },
+              '记账',
+              { action: 'charged' },
             )
           }
         >
           已经扣费但找不回，照记费用
-        </button>
+        </Button>
       </div>
-      {problem && (
-        <p className="notice error" role="alert">
-          {problem}
-        </p>
-      )}
-    </section>
+      <Problem text={problem} />
+    </Notice>
   );
 }
 
@@ -339,9 +374,9 @@ function Clues({ job, onChoose }: { job: Job; onChoose: (providerJobId: string) 
                 <li key={clue.providerJobId}>
                   {new Date(clue.receivedAt).toLocaleTimeString('zh-CN')} 收到，
                   {clue.durationSeconds} 秒，{clue.aspectRatio}，编号 {clue.providerJobId}{' '}
-                  <button type="button" onClick={() => onChoose(clue.providerJobId)}>
+                  <Button size="small" onClick={() => onChoose(clue.providerJobId)}>
                     填入这个编号
-                  </button>
+                  </Button>
                 </li>
               ))}
             </ul>

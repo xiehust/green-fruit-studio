@@ -18,6 +18,16 @@ export class ApiFailure extends Error {
   }
 }
 
+/**
+ * 每次写操作有了结果之后通知一声，不管成不成功。顶栏靠它更新预算和进度，
+ * 不用每个页面都记得去通知。
+ */
+const writes = new EventTarget();
+export function onWrite(listener: () => void) {
+  writes.addEventListener('write', listener);
+  return () => writes.removeEventListener('write', listener);
+}
+
 type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 
 function encodeBody(body: unknown): RequestInit {
@@ -46,6 +56,8 @@ export async function api<T>(
     content = response.status === 204 ? undefined : await response.json();
   } catch {
     throw new ApiFailure('network', '连不上服务器，请检查网络后重试');
+  } finally {
+    if (method !== 'GET') writes.dispatchEvent(new Event('write'));
   }
   if (response.ok) return content as T;
   // 5xx 也可能来自中间的网关，这时服务器也许已经处理完了，内容的格式也不一定是我们的。

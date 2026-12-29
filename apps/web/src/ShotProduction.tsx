@@ -12,6 +12,7 @@ import {
   SPEECH_SCENARIOS,
   type Take,
 } from '@green-fruit/shared';
+import { Check, History, Mic, RefreshCw, Sparkles } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { BudgetMissing, BudgetSummary } from './BudgetSummary.tsx';
@@ -24,9 +25,14 @@ import { MediaPlayer } from './MediaPlayer.tsx';
 import { describeSpending, formatPrice, formatYuan } from './money.ts';
 import { expiredCandidate, NextSteps } from './NextSteps.tsx';
 import { PreviewDetails } from './PreviewDetails.tsx';
+import { Problem } from './Problems.tsx';
 import { RefreshProblem } from './RefreshProblem.tsx';
 import { ScenarioSelect } from './ScenarioSelect.tsx';
 import { describeSelection, SelectButton } from './SelectButton.tsx';
+import { Badge } from './ui/Badge.tsx';
+import { Button } from './ui/Button.tsx';
+import { Notice } from './ui/Notice.tsx';
+import { Panel } from './ui/Panel.tsx';
 import { useLatest } from './useLatest.ts';
 import { useLoad } from './useLoad.ts';
 import { usePolling } from './usePolling.ts';
@@ -132,15 +138,23 @@ function Production({
     <>
       <RefreshProblem problem={jobs.problem || preview.problem} refresh={refresh} />
       {unsaved && (
-        <p className="notice warning">
-          上面有没保存的改动。下面检查和生成的都是上次保存的内容，请先保存。
-        </p>
+        <Notice tone="warning">
+          <p>右边有没保存的改动。下面检查和生成的都是上次保存的内容，请先保存。</p>
+        </Notice>
       )}
       <NextSteps
         jobs={jobs.latest}
         generating={generating}
         unsettled={unsettled}
         workId={shot.work.id}
+      />
+      <Candidates
+        candidates={jobs.latest.candidates}
+        selection={jobs.latest.selection}
+        segmentId={shot.segment.id}
+        expired={expiredCandidate(jobs.latest)}
+        generating={generating}
+        onChanged={refresh}
       />
       {shot.lines.length > 0 && (
         <SpeechCard
@@ -161,18 +175,11 @@ function Production({
         unsaved={unsaved}
         onSubmitted={refresh}
       />
-      <Candidates
-        candidates={jobs.latest.candidates}
-        selection={jobs.latest.selection}
-        segmentId={shot.segment.id}
-        expired={expiredCandidate(jobs.latest)}
-        onChanged={refresh}
-      />
-      <section className="card wide block" aria-label="这个镜头的生成记录">
-        <h2>生成记录</h2>
-        <p className="muted">
-          这个镜头一共花费 {describeSpending(jobs.latest.spending.simulated, true)}
-        </p>
+      <Panel
+        aria-label="这个镜头的生成记录"
+        title="生成记录"
+        note={`这个镜头一共花费 ${describeSpending(jobs.latest.spending.simulated, true)}`}
+      >
         {jobs.latest.jobs.length === 0 ? (
           <p className="muted">还没有生成过。</p>
         ) : (
@@ -186,7 +193,7 @@ function Production({
             />
           ))
         )}
-      </section>
+      </Panel>
     </>
   );
 }
@@ -233,8 +240,7 @@ function SpeechCard({
     });
 
   return (
-    <section id="speech" tabIndex={-1} className="card wide block" aria-label="配音">
-      <h2>配音</h2>
+    <Panel id="speech" tabIndex={-1} aria-label="配音" title="配音">
       <p className="muted">
         现在是模拟配音：时长按字数算，声音是起伏的单音，不是说话。语气只写进视频提示词，不影响配音。
       </p>
@@ -242,14 +248,14 @@ function SpeechCard({
       {settled && rows.some(({ speech }) => speech.takes.length > 0 && !speech.take) && (
         <p>现在的视频不受影响。要重新生成视频时，才需要处理下面过期的配音。</p>
       )}
-      <ul className="plain">
+      <ul className="speech-lines">
         {rows.map((row) => {
           const { line, speech, name } = row;
           return (
-            <li key={line.id} className="take" aria-label={`配音：${line.text}`}>
-              <span>
-                {name}：{line.text}
-              </span>
+            <li key={line.id} className="speech-line" aria-label={`配音：${line.text}`}>
+              <p className="speech-text">
+                <span className="muted">{name}</span> {line.text}
+              </p>
               {speech.problem && (
                 <span className="warning-text">
                   {speech.problem}{' '}
@@ -266,9 +272,14 @@ function SpeechCard({
                 redo={(label) =>
                   !speech.pending &&
                   !speech.problem && (
-                    <button type="button" disabled={blocked} onClick={() => void speak([row])}>
+                    <Button
+                      size="small"
+                      icon={RefreshCw}
+                      disabled={blocked}
+                      onClick={() => void speak([row])}
+                    >
                       {label}（{formatYuan(speech.cents)}）
-                    </button>
+                    </Button>
                   )
                 }
               />
@@ -276,30 +287,26 @@ function SpeechCard({
           );
         })}
       </ul>
-      {problem && (
-        <p className="notice error" role="alert">
-          {problem}
-        </p>
-      )}
-      <div className="actions">
+      <Problem text={problem} />
+      <div className="actions submit">
         {missing.length > 0 && (
-          <button
-            type="button"
-            className="primary"
+          <Button
+            variant="primary"
+            icon={Mic}
             disabled={blocked}
             onClick={() => void speak(missing)}
           >
             生成 {missing.length} 句配音，预计 {priceOf(missing)}
-          </button>
+          </Button>
         )}
         {outdated.length > 1 && (
-          <button type="button" disabled={blocked} onClick={() => void speak(outdated)}>
+          <Button icon={RefreshCw} disabled={blocked} onClick={() => void speak(outdated)}>
             都有影响，{outdated.length} 句一起重做，预计 {priceOf(outdated)}
-          </button>
+          </Button>
         )}
         <ScenarioSelect options={SPEECH_SCENARIOS} value={scenario} onChange={setScenario} />
       </div>
-    </section>
+    </Panel>
   );
 }
 
@@ -339,11 +346,17 @@ function Takes({
     <article key={take.jobId} className="stack" aria-label={`${nameOf(take)}：${text}`}>
       <div className="take">
         <span className="muted">{nameOf(take)}</span>
-        {take === current && selection && <span className="badge approved">已选用</span>}
-        {take === current && !selection && !take.expired && (
-          <span className="badge approved">自动用最新的</span>
+        {take === current && selection && (
+          <Badge tone="ok" icon={Check}>
+            已选用
+          </Badge>
         )}
-        {take.expired && <span className="badge changed">可能过期</span>}
+        {take === current && !selection && !take.expired && <Badge tone="ok">自动用最新的</Badge>}
+        {take.expired && (
+          <Badge tone="warn" icon={History}>
+            可能过期
+          </Badge>
+        )}
         <MediaPlayer result={take.result} label={`${nameOf(take)}：${text}`} />
         <span className="muted">
           {take.voice}，{new Date(take.createdAt).toLocaleString('zh-CN')}，
@@ -366,14 +379,14 @@ function Takes({
     </article>
   );
   return (
-    <div className="stack full">
+    <div className="stack">
       {fresh && (
-        <div className="notice success">
+        <Notice tone="success">
           <p>
             <strong>已经有新的配音，请选用它。</strong>选用过的不会自动换掉。
           </p>
           {show(fresh)}
-        </div>
+        </Notice>
       )}
       {show(current)}
       {!current.expired && <div>{redo('重做')}</div>}
@@ -410,39 +423,44 @@ function VideoCard({
   const { submit, busy, problem } = useSubmission(`/api/segments/${segmentId}/videos`, onSubmitted);
   const { quote } = preview;
   return (
-    <section id="generate" tabIndex={-1} className="card wide block" aria-label="生成视频">
-      <h2>生成视频</h2>
+    <Panel
+      id="generate"
+      tabIndex={-1}
+      aria-label="生成视频"
+      title="生成视频"
+      note="可以多次生成，每次成功都多一个候选，费用分别计算。"
+    >
       <PreviewDetails preview={preview} />
       <BudgetSummary budget={jobs.budget} workId={workId} />
-      {problem && (
-        <p className="notice error" role="alert">
-          {problem}
-        </p>
-      )}
+      <Problem text={problem} />
       {unsettled && (
-        <p className="notice warning">
-          {unsettled.status === 'unknown'
-            ? '上一次生成有没有成功还不知道，供应商可能已经收了钱。请先处理它；现在再生成一个，可能会付两次钱。'
-            : '上一次的视频已经生成，也花了钱，只是还没有保存好。请先处理它，不用再花一次钱。'}{' '}
-          <JumpButton to={`job-${unsettled.id}`}>去处理上一次生成</JumpButton>
-        </p>
+        <Notice tone="warning">
+          <p>
+            {unsettled.status === 'unknown'
+              ? '上一次生成有没有成功还不知道，供应商可能已经收了钱。请先处理它；现在再生成一个，可能会付两次钱。'
+              : '上一次的视频已经生成，也花了钱，只是还没有保存好。请先处理它，不用再花一次钱。'}
+          </p>
+          <div className="actions">
+            <JumpButton to={`job-${unsettled.id}`}>去处理上一次生成</JumpButton>
+          </div>
+        </Notice>
       )}
-      <div className="actions">
-        <button
-          type="button"
+      <div className="actions submit">
+        <Button
+          size="large"
+          icon={Sparkles}
           // 上一次还没有结果时，再生成一个不是该先做的事。
-          className={unsettled || generating ? '' : 'primary'}
+          variant={unsettled || generating ? undefined : 'primary'}
           disabled={busy || unsaved || !quote || jobs.budget.limitCents === null}
           onClick={() => void submit({ scenario, fingerprint: quote?.fingerprint })}
         >
           {quote ? `生成视频，预计 ${formatPrice(quote.cents, quote.simulated)}` : '生成视频'}
-        </button>
+        </Button>
         <ScenarioSelect options={SCENARIOS} value={scenario} onChange={setScenario} />
       </div>
       {generating && (
-        <p role="status">正在生成，好了会出现在下面的“候选”里。再点会另外生成一个，费用另算。</p>
+        <p role="status">正在生成，好了会出现在上面的“候选”里。再点会另外生成一个，费用另算。</p>
       )}
-      <p className="muted">可以多次生成，每次成功都多一个候选，费用分别计算。</p>
-    </section>
+    </Panel>
   );
 }

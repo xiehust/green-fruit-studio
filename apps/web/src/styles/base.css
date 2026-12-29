@@ -1,0 +1,141 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  color: var(--text);
+  font: 400 var(--size) / 1.6 var(--font);
+  font-feature-settings: "tnum", "cv11";
+  background: var(--bg-page);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 弹出层挂在 #root 外面，这样它们总在页面上面。 */
+#root {
+  isolation: isolate;
+}
+
+h1,
+h2,
+h3,
+p,
+ul,
+ol,
+dl,
+dd,
+figure,
+pre {
+  margin: 0;
+}
+
+h1 {
+  font-size: var(--size-page);
+  font-weight: 600;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+h2 {
+  font-size: var(--size-title);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+h3 {
+  font-size: var(--size);
+  font-weight: 600;
+}
+
+strong {
+  font-weight: 600;
+}
+
+a {
+  color: var(--accent-text);
+  text-decoration: none;
+}
+
+/* 文字中间的链接要看得出能点，不能只靠颜色。 */
+p a,
+li a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+img,
+svg,
+video {
+  display: block;
+}
+
+svg {
+  flex: none;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+  letter-spacing: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+/* 由“去处理”之类的按钮移过来的整块内容，也要看得出焦点在这里。 */
+[tabindex="-1"]:focus-visible {
+  outline-offset: 0;
+}
+
+::placeholder {
+  color: var(--text-3);
+  opacity: 1;
+}
+
+* {
+  scrollbar-color: var(--bg-active) transparent;
+  scrollbar-width: thin;
+}
+
+mark {
+  padding: 0 2px;
+  color: var(--warn);
+  background: var(--warn-soft);
+  border-radius: 3px;
+}
+
+/* 看不见，但键盘和读屏软件仍然能用。 */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+
+.muted {
+  color: var(--text-3);
+}
+
+/* 用户在系统里选了减少动态效果时，盖过各处写的动画，所以要用 !important。 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}

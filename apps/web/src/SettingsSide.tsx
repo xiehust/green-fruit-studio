@@ -1,0 +1,87 @@
+import type { ReferenceSummary, WorkSettings } from '@green-fruit/shared';
+import { Plus } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { Link, useLocation } from 'react-router';
+import { APPROVAL_LOOKS, DisabledBadge } from './ApprovalBadge.tsx';
+import { ImageThumb } from './MediaPlayer.tsx';
+import { useBackground } from './shell/place.tsx';
+import { classes } from './ui/classes.ts';
+
+/** 角色和地点各页左边的列表：看得到每一个有没有定稿，点一下就换过去。读不到时不显示，不影响正在做的事。 */
+export function SettingsSide({ workId }: { workId: string }) {
+  const settings = useBackground<WorkSettings>(`/api/works/${workId}/settings`);
+  return (
+    <nav className="side" aria-label="角色和地点">
+      <header className="side-header">
+        <Link to={`/works/${workId}/settings`}>全部设定</Link>
+      </header>
+      {settings && (
+        <>
+          <Heading title="角色" add="新建角色" to={`/works/${workId}/characters/new`} />
+          {settings.characters.map((character) => (
+            <div key={character.id} className="side-group">
+              <SideLink to={`/characters/${character.id}`} className="side-parent">
+                <span className="side-name">{character.name}</span>
+                {character.disabledAt && <DisabledBadge />}
+              </SideLink>
+              {character.looks.map((look) => (
+                <Item key={look.id} item={look} to={`/looks/${look.id}`} />
+              ))}
+            </div>
+          ))}
+          <Heading title="地点" add="新建地点" to={`/works/${workId}/locations/new`} />
+          {settings.locations.map((location) => (
+            <Item key={location.id} item={location} to={`/locations/${location.id}`} />
+          ))}
+        </>
+      )}
+    </nav>
+  );
+}
+
+function Heading({ title, add, to }: { title: string; add: string; to: string }) {
+  return (
+    <div className="side-heading">
+      <h2>{title}</h2>
+      <Link to={to} className="button quiet small icon-only" aria-label={add} title={add}>
+        <Plus size={15} aria-hidden />
+      </Link>
+    </div>
+  );
+}
+
+function Item({ item, to }: { item: ReferenceSummary; to: string }) {
+  const { label, tone, icon: Icon } = APPROVAL_LOOKS[item.status];
+  return (
+    <SideLink to={to} className="side-item">
+      <ImageThumb imageId={item.imageId} />
+      <span className="side-text">
+        <span className="side-name">{item.name}</span>
+        <span className="side-note">{item.disabledAt ? '已停用' : label}</span>
+      </span>
+      {!item.disabledAt && <Icon size={16} className={`tone-${tone}`} aria-hidden />}
+    </SideLink>
+  );
+}
+
+/** 列表里的一行，标出现在看的是哪一个。 */
+export function SideLink({
+  to,
+  className,
+  children,
+}: {
+  to: string;
+  className: string;
+  children: ReactNode;
+}) {
+  const active = useLocation().pathname === to;
+  return (
+    <Link
+      to={to}
+      className={classes(className, active && 'active')}
+      aria-current={active ? 'page' : undefined}
+    >
+      {children}
+    </Link>
+  );
+}

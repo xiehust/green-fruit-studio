@@ -1,0 +1,360 @@
+/// <reference lib="dom" />
+import AxeBuilder from '@axe-core/playwright';
+import { expect, type Page, test } from '@playwright/test';
+import {
+  answer,
+  choose,
+  createItem,
+  createLook,
+  createWork,
+  openReadyShot,
+  openStep,
+  save,
+  signIn,
+} from './support.ts';
+
+type Theme = 'dark' | 'light';
+const THEMES: Theme[] = ['dark', 'light'];
+const theme = (page: Page) => page.evaluate(() => document.documentElement.dataset.theme ?? 'dark');
+const background = (page: Page) =>
+  page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+const SLOW = { timeout: 30_000 };
+
+test('默认深色；换成浅色后刷新仍是浅色，界面的脚本还没运行时就已经是，不会闪一下', async ({
+  page,
+}) => {
+  await signIn(page);
+  const dark = await background(page);
+  expect(await theme(page)).toBe('dark');
+  await page.getByRole('button', { name: '换成浅色' }).click();
+  await expect(page.getByRole('button', { name: '换成深色' })).toBeVisible();
+  const light = await background(page);
+  expect(light).not.toBe(dark);
+
+  // 拦住界面的脚本，只剩页面开头那一小段，颜色仍然要对。
+  await page.route('**/assets/*.js', (route) => route.abort());
+  await page.reload();
+  expect(await theme(page)).toBe('light');
+  expect(await background(page)).toBe(light);
+
+  await page.unroute('**/assets/*.js');
+  await page.reload();
+  await page.getByRole('button', { name: '换成深色' }).click();
+  await page.reload();
+  await expect(page.getByRole('button', { name: '换成浅色' })).toBeVisible();
+  expect(await background(page)).toBe(dark);
+});
+
+test('同时开着的另一个页面也跟着换颜色', async ({ page, context }) => {
+  await signIn(page);
+  const other = await context.newPage();
+  await signIn(other);
+  await page.getByRole('button', { name: '换成浅色' }).click();
+  await expect(other.getByRole('button', { name: '换成深色' })).toBeVisible();
+  expect(await theme(other)).toBe('light');
+});
+
+test('只用键盘走完外壳：跳到内容、换一集、步骤、预算、账号，每一处都看得见焦点', async ({
+  page,
+}) => {
+  await openReadyShot(page, { name: '键盘' });
+  await page.reload();
+  await expect(page.getByRole('button', { name: /换一集$/ })).toBeVisible();
+  const focused = page.locator(':focus');
+  /** 按 Tab 直到焦点到了要找的地方，途中每一处都要有看得见的焦点框。 */
+  const tabTo = async (name: string | RegExp, role: 'button' | 'link') => {
+    const target = page.getByRole(role, { name });
+    for (let step = 0; step < 20; step += 1) {
+      await page.keyboard.press('Tab');
+      await expect(focused).toHaveCSS('outline-style', 'solid');
+      if (await target.evaluate((element) => element === document.activeElement)) return;
+    }
+    throw new Error(`按 Tab 走不到“${name}”`);
+  };
+
+  await page.keyboard.press('Tab');
+  await expect(focused).toHaveText('跳到页面内容');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('main')).toBeFocused();
+  // 从内容开头再按 Tab，进到页面里，不用再走一遍导航。
+  await page.keyboard.press('Tab');
+  expect(await focused.evaluate((element) => element.closest('main') !== null)).toBe(true);
+
+  await page.reload();
+  await expect(page.getByRole('button', { name: /换一集$/ })).toBeVisible();
+  await tabTo('作品', 'link');
+  await tabTo('换成浅色', 'button');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: '换成深色' })).toBeFocused();
+  await tabTo(/^账号：admin（管理员）$/, 'button');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('menuitem', { name: '退出' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menuitem', { name: '退出' })).toBeHidden();
+  await expect(page.getByRole('button', { name: /^账号：/ })).toBeFocused();
+
+  await tabTo(/换一集$/, 'button');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('menuitem', { name: '第 1 集 · 重逢' })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('menuitem', { name: '管理全部集' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { level: 1, name: '键盘' })).toBeVisible();
+
+  await page.getByRole('link', { name: '键盘', exact: true }).focus();
+  await tabTo(/^设定/, 'link');
+  await tabTo('分镜', 'link');
+  await tabTo(/^预算/, 'button');
+  await page.keyboard.press('Enter');
+  const budget = page.getByRole('dialog', { name: '预算' });
+  await expect(budget).toContainText('上限 300.00 元');
+  await page.keyboard.press('Escape');
+  await expect(budget).toBeHidden();
+  await expect(page.getByRole('button', { name: /^预算/ })).toBeFocused();
+});
+
+test('只用键盘走完确认框：先停在取消上，焦点不会跑到后面，按 Esc 就是取消，之后回到原来的按钮', async ({
+  page,
+}) => {
+  await openReadyShot(page, { name: '键盘确认' });
+  await openStep(page, '分镜');
+  const remove = page.getByRole('button', { name: '删除镜头 1' });
+  await remove.focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('alertdialog', { name: '删除镜头 1？' });
+  const cancel = dialog.getByRole('button', { name: '取消' });
+  const confirm = dialog.getByRole('button', { name: '删除' });
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(confirm).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(confirm).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(remove).toBeFocused();
+  await expect(page.getByRole('link', { name: '镜头 1' })).toBeVisible();
+
+  await page.keyboard.press('Enter');
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Enter');
+  await expect(page.getByText('还没有镜头')).toBeVisible();
+});
+
+test('顶栏跟着变：定稿进度、选用了几个、预算；换到别的作品不会留着上一部的', async ({ page }) => {
+  await openReadyShot(page, { name: '顶栏', budgetYuan: '10' });
+  const steps = page.getByRole('navigation', { name: '这一集的步骤' });
+  await expect(steps.getByRole('link', { name: '设定' })).toHaveAccessibleName('设定 都已定稿');
+  await expect(steps.getByRole('link', { name: '分镜' })).toHaveText('分镜0 / 1');
+  await expect(steps.getByRole('link', { name: '分镜' })).toHaveAttribute('aria-current', 'step');
+  await page.getByRole('button', { name: /^生成视频，/ }).click();
+  await page.getByRole('button', { name: '选用候选 1' }).click(SLOW);
+  await expect(steps.getByRole('link', { name: '分镜' })).toHaveText('分镜1 / 1');
+  await expect(page.getByRole('button', { name: /^预算/ })).toHaveAccessibleName(
+    '预算 模拟 2.50 / 10 元',
+  );
+  // 做完设定回来，还是同一集。
+  await openStep(page, '设定');
+  await page.getByRole('link', { name: '旧站台' }).click();
+  await page.getByLabel('描述').fill('着火了');
+  await save(page);
+  await expect(steps.getByRole('link', { name: '设定' })).toHaveAccessibleName(
+    '设定 还有 1 个没定稿',
+  );
+  await openStep(page, '分镜');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('第 1 集 · 重逢');
+
+  await page.getByRole('link', { name: '作品', exact: true }).click();
+  await expect(steps).toBeHidden();
+  await createWork(page, '另一部');
+  await expect(steps.getByRole('link', { name: '分镜' })).toHaveText('分镜');
+  await expect(page.getByRole('button', { name: /^预算/ })).toContainText('还没设预算');
+});
+
+/** 收集被内容安全策略拦下的样式和字体。脚本里 Zod 会试一次能不能动态生成代码，不行就换别的办法，不算。 */
+function recordBlocked() {
+  const blocked: string[] = [];
+  (window as unknown as { blocked: string[] }).blocked = blocked;
+  document.addEventListener('securitypolicyviolation', (event) => {
+    if (event.blockedURI !== 'eval')
+      blocked.push(`${event.effectiveDirective} ${event.blockedURI}`);
+  });
+}
+
+test('字体由自己的服务器提供，只下载用到的分片；弹出层打开时，也没有东西被内容安全策略拦下', async ({
+  page,
+}) => {
+  await page.addInitScript(recordBlocked);
+  const fonts: string[] = [];
+  page.on('request', (request) => {
+    if (request.resourceType() === 'font') fonts.push(request.url());
+  });
+  await openReadyShot(page, { name: '字体' });
+  await page.getByLabel('景别').click();
+  await expect(page.getByRole('option', { name: '大远景' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: /^预算/ }).click();
+  await expect(page.getByRole('dialog', { name: '预算' })).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  const loaded = await page.evaluate(() =>
+    [...document.fonts].filter((font) => font.status === 'loaded').map((font) => font.family),
+  );
+  expect(new Set(loaded.map((family) => family.replaceAll(/['"]/g, '')))).toEqual(
+    new Set(['Inter Variable', 'Noto Sans SC Variable']),
+  );
+  const origin = new URL(page.url()).origin;
+  expect(fonts.filter((url) => !url.startsWith(origin))).toEqual([]);
+  // 全部分片有一百多个。
+  expect(fonts.length).toBeLessThan(80);
+  expect(await page.evaluate('window.blocked')).toEqual([]);
+});
+
+for (const color of THEMES) {
+  /** 按 WCAG 2.2 AA 检查现在看到的整个页面。 */
+  const check = async (page: Page, what: string, { popup = false } = {}) => {
+    expect(await theme(page)).toBe(color);
+    // 弹出层淡入完成之前，算出的对比度不对。
+    await page.evaluate(() =>
+      Promise.all(
+        document
+          .getAnimations()
+          .filter(({ effect }) => effect?.getTiming().iterations !== Number.POSITIVE_INFINITY)
+          .map(({ finished }) => finished.catch(() => {})),
+      ),
+    );
+    const { violations } = await new AxeBuilder({ page })
+      // 弹出层挂在页面末尾，不在任何地标里。这条只是建议，不属于 WCAG。
+      .disableRules(popup ? ['region'] : [])
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'])
+      .analyze();
+    const found = violations.map(({ id, nodes }) => ({
+      id,
+      nodes: nodes.map((node) => `${node.html}\n${node.failureSummary}`),
+    }));
+    // 一次列出全部问题，不停在第一个。
+    expect.soft(found, what).toEqual([]);
+  };
+  const label = color === 'dark' ? '深色' : '浅色';
+  test.describe(`${label}下的无障碍检查`, () => {
+    test.beforeEach(async ({ page }) => {
+      await page.addInitScript((value) => localStorage.setItem('theme', value), color);
+    });
+
+    test('登录、作品、新建、作品设置、成员，以及还没有内容的页面', async ({ page, browser }) => {
+      test.slow();
+      await signIn(page);
+      await check(page, '作品');
+      await page.getByRole('button', { name: /^账号：/ }).click();
+      await expect(page.getByRole('menuitem', { name: '退出' })).toBeVisible();
+      await check(page, '账号菜单', { popup: true });
+      await page.keyboard.press('Escape');
+      await page.goto('/works/new');
+      await expect(page.getByLabel('名称')).toBeVisible();
+      await check(page, '新建作品');
+      await page.goto('/works');
+      await createWork(page, `检查${label}`);
+      await check(page, '作品设置，没有预算');
+      const work = page.url();
+      for (const [path, text] of [
+        ['settings', '还没有角色'],
+        ['episodes', '还没有集'],
+        ['jobs', '还没有生成过'],
+      ] as const) {
+        await page.goto(`${work}/${path}`);
+        await expect(page.getByText(text)).toBeVisible();
+        await check(page, text);
+      }
+      await page.goto('/members');
+      await expect(page.getByRole('row', { name: /admin/ })).toBeVisible();
+      await check(page, '成员');
+      await page.goto('/no-such-page');
+      await check(page, '没有这个页面');
+      await page.route('**/api/works', (route) => route.abort());
+      await page.goto('/works');
+      await expect(page.getByRole('alert')).toBeVisible();
+      await check(page, '读取失败');
+
+      const stranger = await (await browser.newContext({ locale: 'zh-CN' })).newPage();
+      await stranger.context().clearCookies();
+      await stranger.addInitScript((value) => localStorage.setItem('theme', value), color);
+      await stranger.goto('/');
+      await expect(stranger.getByRole('button', { name: '登录' })).toBeVisible();
+      await check(stranger, '登录');
+      await stranger.context().close();
+    });
+
+    test('角色、造型、地点', async ({ page }) => {
+      test.slow();
+      await signIn(page);
+      await createLook(page, `检查设定${label}`);
+      await check(page, '造型，还没有图');
+      await page.getByRole('link', { name: '← 阿栀' }).click();
+      await expect(page.getByRole('heading', { level: 1, name: '阿栀' })).toBeVisible();
+      await check(page, '角色');
+      await page.getByLabel('音色').click();
+      await expect(page.getByRole('option').first()).toBeVisible();
+      await check(page, '选音色', { popup: true });
+      await page.keyboard.press('Escape');
+      await openStep(page, '设定');
+      await expect(page.getByRole('heading', { level: 1, name: '设定' })).toBeVisible();
+      await check(page, '设定');
+      await createItem(page, '新建地点', '旧站台', '雨后');
+      await check(page, '地点');
+      await page.getByRole('button', { name: '停用' }).click();
+      await expect(page.getByRole('heading', { level: 1 })).toContainText('已停用');
+      await check(page, '停用的地点');
+      await page.getByRole('button', { name: '删除' }).click();
+      await expect(page.getByRole('alertdialog')).toBeVisible();
+      await check(page, '确认框', { popup: true });
+      await answer(page, '删除地点', '删除地点');
+      await expect(page.getByText('已删除地点“旧站台”')).toBeVisible();
+      await check(page, '通知', { popup: true });
+    });
+
+    test('集、镜头、生成记录，包括可能过期和状态不明', async ({ page }) => {
+      test.slow();
+      await openReadyShot(page, { name: `检查镜头${label}` });
+      const shot = page.url();
+      await expect(page.getByText('还没有候选')).toBeVisible();
+      await check(page, '镜头，还没有候选');
+      await page.getByRole('button', { name: '加一句台词' }).click();
+      await page.getByLabel('台词原文').fill('你来了。');
+      await check(page, '镜头，没保存');
+      await save(page);
+      const speech = page.getByRole('region', { name: '配音', exact: true });
+      await speech.getByRole('button', { name: /^生成 1 句/ }).click();
+      await expect(speech.getByText('自动用最新的')).toBeVisible(SLOW);
+      const video = page.getByRole('region', { name: '生成视频' });
+      await video.getByRole('button', { name: /^生成视频，/ }).click();
+      await page.getByRole('button', { name: '选用候选 1' }).click(SLOW);
+      await page.getByLabel('台词原文').fill('你终于来了。');
+      await save(page);
+      await expect(page.getByRole('region', { name: '下一步' })).toBeVisible();
+      await choose(video.getByLabel('模拟哪种情况'), '提交超时，但其实已经收到');
+      // 过期的配音确认能用之后，才能再生成。
+      await speech.getByRole('button', { name: '没影响，继续用' }).click();
+      await video.getByRole('button', { name: /^生成视频，/ }).click();
+      await expect(page.getByRole('region', { name: '处理状态不明' })).toBeVisible(SLOW);
+      await page.getByText('看改动前后').first().click();
+      await check(page, '镜头，可能过期，状态不明');
+      await page.getByRole('button', { name: /^预算/ }).click();
+      await expect(page.getByRole('dialog', { name: '预算' })).toBeVisible();
+      await check(page, '预算', { popup: true });
+
+      await page.goto(shot);
+      await page.getByRole('link', { name: /^← 第 1 集/ }).click();
+      await expect(page.getByRole('link', { name: '有任务等你处理' })).toBeVisible();
+      await page.getByText('修改标题').click();
+      await page.getByText('修改地点和时间').click();
+      await check(page, '集');
+      await page.getByRole('link', { name: /^← 检查镜头/ }).click();
+      await expect(page.getByRole('row', { name: /重逢/ })).toBeVisible();
+      await check(page, '集的列表');
+      await page.getByRole('link', { name: '生成记录' }).click();
+      await expect(page.getByRole('region', { name: '等你处理' })).toBeVisible();
+      await check(page, '生成记录');
+    });
+  });
+}

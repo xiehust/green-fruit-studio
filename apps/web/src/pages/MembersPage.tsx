@@ -1,13 +1,21 @@
 import { type Account, PASSWORD_MIN_LENGTH, ROLE_LABELS } from '@green-fruit/shared';
+import { Ban, UserPlus } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import { ApiFailure, api } from '../api.ts';
 import { LoadedView } from '../LoadedView.tsx';
+import { Problem } from '../Problems.tsx';
 import { useSession } from '../session.tsx';
+import { Page } from '../shell/Page.tsx';
+import { Badge } from '../ui/Badge.tsx';
+import { Button } from '../ui/Button.tsx';
+import { useConfirm } from '../ui/Dialog.tsx';
+import { TextField } from '../ui/Field.tsx';
 import { useLoad } from '../useLoad.ts';
 
 export function MembersPage() {
   const { user } = useSession();
   const { state, reload } = useLoad<Account[]>('/api/members');
+  const confirm = useConfirm();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [problem, setProblem] = useState('');
@@ -36,80 +44,86 @@ export function MembersPage() {
     });
   }
 
-  function disable(account: Account) {
-    const question = `停用 ${account.username}？对方会立即退出，之后不能再登录。目前没有恢复账号的功能。`;
-    if (window.confirm(question)) {
-      void run(() => api('POST', `/api/members/${account.id}/disable`));
-    }
+  async function disable(account: Account) {
+    const confirmed = await confirm({
+      title: `停用 ${account.username}？`,
+      body: '对方会立即退出，之后不能再登录。目前没有恢复账号的功能。',
+      confirm: '停用账号',
+      danger: true,
+    });
+    if (confirmed) await run(() => api('POST', `/api/members/${account.id}/disable`));
   }
 
   return (
-    <>
-      <h1>成员</h1>
-      {problem && (
-        <p className="notice error" role="alert">
-          {problem}
-        </p>
-      )}
-      <LoadedView state={state} reload={reload}>
-        {(accounts) => (
-          <table>
-            <thead>
-              <tr>
-                <th>用户名</th>
-                <th>角色</th>
-                <th>状态</th>
-                <th>操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {accounts.map((account) => (
-                <tr key={account.id}>
-                  <td>{account.username}</td>
-                  <td>{ROLE_LABELS[account.role]}</td>
-                  <td>{account.disabledAt ? '已停用' : '使用中'}</td>
-                  <td>
-                    {!account.disabledAt && account.id !== user.id && (
-                      <button type="button" disabled={busy} onClick={() => disable(account)}>
-                        停用
-                      </button>
-                    )}
-                  </td>
+    <Page title="成员">
+      <Problem text={problem} />
+      <div className="split">
+        <LoadedView state={state} reload={reload}>
+          {(accounts) => (
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>用户名</th>
+                  <th>角色</th>
+                  <th>状态</th>
+                  <th>操作</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </LoadedView>
+              </thead>
+              <tbody>
+                {accounts.map((account) => (
+                  <tr key={account.id}>
+                    <td>
+                      <strong>{account.username}</strong>
+                      {account.id === user.id && <span className="muted">（你自己）</span>}
+                    </td>
+                    <td>{ROLE_LABELS[account.role]}</td>
+                    <td>
+                      {account.disabledAt ? <Badge>已停用</Badge> : <Badge tone="ok">使用中</Badge>}
+                    </td>
+                    <td>
+                      {!account.disabledAt && account.id !== user.id && (
+                        <Button
+                          size="small"
+                          icon={Ban}
+                          disabled={busy}
+                          onClick={() => void disable(account)}
+                        >
+                          停用
+                        </Button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </LoadedView>
 
-      <form className="card" onSubmit={add} inert={busy}>
-        <h2>新增成员</h2>
-        <label>
-          用户名
-          <input
+        <form className="panel" onSubmit={add} inert={busy}>
+          <h2>新增成员</h2>
+          <TextField
+            label="用户名"
             value={username}
-            onChange={(event) => setUsername(event.target.value)}
+            onChange={setUsername}
             autoComplete="off"
             required
           />
-        </label>
-        <label>
-          初始密码（至少 {PASSWORD_MIN_LENGTH} 个字符，请私下告诉对方）
-          <input
+          <TextField
+            label={`初始密码（至少 ${PASSWORD_MIN_LENGTH} 个字符，请私下告诉对方）`}
             type="password"
             value={password}
-            onChange={(event) => setPassword(event.target.value)}
+            onChange={setPassword}
             autoComplete="new-password"
             minLength={PASSWORD_MIN_LENGTH}
             required
           />
-        </label>
-        <div className="actions">
-          <button type="submit" className="primary" disabled={busy}>
-            新增
-          </button>
-        </div>
-      </form>
-    </>
+          <div className="actions">
+            <Button type="submit" variant="primary" icon={UserPlus} disabled={busy}>
+              新增
+            </Button>
+          </div>
+        </form>
+      </div>
+    </Page>
   );
 }
