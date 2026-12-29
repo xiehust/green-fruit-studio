@@ -411,7 +411,7 @@ test('改一句台词：只有它的配音和那一段的候选变成可能过�
   const [only] = plan.changes;
   expect(effects[only?.key ?? '']).toMatchObject({ takes: 1, candidates: 1, selected: 1 });
   const { summary } = await preview(episode.id, nextId, follow(plan.changes));
-  expect(summary.expiring).toEqual({ takes: 1, candidates: 1, selected: 1, active: 0 });
+  expect(summary.expiring).toEqual({ takes: 1, candidates: 1, selected: 1, active: 0, held: 0 });
   expect(summary.redo.simulated).toBeGreaterThan(0);
   expect(summary.redo.real).toBe(0);
 
@@ -696,6 +696,8 @@ test('因为停着的视频不能换、不能撤销时，写明能去哪里处�
   });
   const late = await undo(records[0]?.id ?? '');
   expect([late.statusCode, late.json().place]).toEqual([409, 'held']);
+  // 页面会在前面写“没有撤销：”，这里不再写一遍。
+  expect(late.json().message).toBe(record?.undo?.why);
   await me.send('POST', `/api/jobs/${waiting}/cancel`);
   expect((await undo(records[0]?.id ?? '')).statusCode).toBe(200);
 });
@@ -984,6 +986,29 @@ test('要删的镜头正在生成时，写明有几个，不会看不出来', as
   expect(effects[`shot:${target.id}`]?.active).toBe(1);
   expect((await preview(episode.id, nextId, decisions)).summary.expiring.active).toBe(1);
   await completeJobs(studio);
+});
+
+test('要删的镜头有停着的视频时，和正在生成的分开数', async () => {
+  const story = await newProduced();
+  const { episode } = story;
+  const target = shotWith(await shotsOf(episode), '等最后一班车');
+  const { id } = await settings.submitVideo(target);
+  await studio.db
+    .updateTable('jobs')
+    .set({ provider_status: 'paused', paused_at: new Date() })
+    .where('id', '=', id)
+    .execute();
+  const nextId = await importNext(story, (text) => {
+    text.splice(4, 1);
+  });
+  const { plan, effects } = await compare(story, nextId);
+  expect(effects[`shot:${target.id}`]).toMatchObject({ active: 0, held: 1 });
+  const decisions = plan.changes.map(
+    (one): RescriptDecision => ({ key: one.key, choice: 'follow' }),
+  );
+  const { summary } = await preview(episode.id, nextId, decisions);
+  expect(summary.expiring).toMatchObject({ active: 0, held: 1 });
+  await me.send('POST', `/api/jobs/${id}/cancel`);
 });
 
 test('一个镜头的动作有两处决定时，预览给出合起来的样子', async () => {

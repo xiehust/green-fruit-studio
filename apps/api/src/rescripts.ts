@@ -15,6 +15,7 @@ import {
   compareScripts,
   type EpisodeRescripts,
   episodeLabel,
+  isPaused,
   type ModeCents,
   planRescript,
   proposeShots,
@@ -231,26 +232,30 @@ function videoCents({ videoModel, videoMode, snapshot, ready }: SegmentContent):
 }
 const speechCents = (text: string) => SPEECH_MODEL.cents(SPEECH_MODEL.characters(text));
 
-/** 正在生成的视频和配音，每段、每句各几个。 */
+/** 还没有结果的视频和配音，每段、每句各几个：正在生成的，和停着、等不到结果的。 */
 async function readActive(
   db: Kysely<Database>,
   { segmentIds, lineIds }: { segmentIds: readonly string[]; lineIds: readonly string[] },
-): Promise<Map<string, number>> {
+): Promise<{ active: Counts; held: Counts }> {
   const rows = await db
     .selectFrom('jobs')
-    .select(['segment_id', 'line_id'])
+    .select(['segment_id', 'line_id', 'status', 'provider_status'])
     .where('status', 'in', [...ACTIVE_STATUSES])
     .where((eb) =>
       eb.or([eb('segment_id', '=', anyOf(segmentIds)), eb('line_id', '=', anyOf(lineIds))]),
     )
     .execute();
-  const count = new Map<string, number>();
-  for (const { segment_id, line_id } of rows) {
+  const found = { active: new Map<string, number>(), held: new Map<string, number>() };
+  for (const { segment_id, line_id, status, provider_status } of rows) {
     const id = segment_id ?? line_id ?? '';
+    const count = isPaused({ status, providerStatus: provider_status }) ? found.held : found.active;
     count.set(id, (count.get(id) ?? 0) + 1);
   }
-  return count;
+  return found;
 }
+type Counts = ReadonlyMap<string, number>;
+const sumOf = (counts: Counts, ids: Iterable<string>) =>
+  [...ids].reduce((sum, id) => sum + (counts.get(id) ?? 0), 0);
 
 /** 一处一处单独看，照着改之后哪些会过期。几处在同一段里时，各自都会写上，合计以预览为准。 */
 async function readEffects(
@@ -321,7 +326,7 @@ async function readEffects(
   const segmentIds = [...new Set(changes.flatMap(segmentsOf))];
   if (segmentIds.length === 0) return {};
   const { candidates, takes, selected, contents } = await readFresh(db, segmentIds);
-  const active = await readActive(db, {
+  const unfinished = await readActive(db, {
     segmentIds,
     lineIds: changes.flatMap((change) => {
       if (change.kind === 'shot_gone') {
@@ -330,8 +335,6 @@ async function readEffects(
       return change.kind === 'line' ? change.lineId : [];
     }),
   });
-  const activeOf = (ids: readonly string[]) =>
-    ids.reduce((sum, id) => sum + (active.get(id) ?? 0), 0);
   const gone = changes.flatMap((change) =>
     change.kind === 'shot_gone' ? (shots.get(change.shotId) ?? []) : [],
   );
@@ -381,18 +384,21 @@ async function readEffects(
     if (isRespoken && speeches.length > 0) {
       addCents(redo, SPEECH_MODEL.simulated, speechCents(change.after.text));
     }
+    // 要删掉的镜头还没有结果的也算上：钱已经占着，做完之后只在生成记录里。
+    const touched = [
+      ...own,
+      ...(isRespoken ? [change.lineId] : []),
+      ...(change.kind === 'shot_gone'
+        ? (shots.get(change.shotId)?.lines.map((line) => line.id) ?? [])
+        : []),
+    ];
     const effect: ChangeEffect = {
       takes: speeches.length,
       candidates: videos.length,
       selected: [...videos, ...unusable, ...speeches].filter((id) => selected.has(id)).length,
       unusable: unusable.length,
-      // 要删掉的镜头正在生成的也算上：钱已经占着，做完之后只在生成记录里。
-      active:
-        activeOf(own) +
-        (isRespoken ? activeOf([change.lineId]) : 0) +
-        (change.kind === 'shot_gone'
-          ? activeOf(shots.get(change.shotId)?.lines.map((line) => line.id) ?? [])
-          : 0),
+      active: sumOf(unfinished.active, touched),
+      held: sumOf(unfinished.held, touched),
       redo,
       spent: change.kind === 'shot_gone' ? (spending.get(change.shotId) ?? noSpending()) : null,
     };
@@ -454,7 +460,7 @@ async function apply(
   const target = applyRescript(state.input, decisions, plan);
   const segmentIds = rows.segments.flatMap(({ id, retired_shots }) => (retired_shots ? [] : id));
   const fresh = await readFresh(trx, segmentIds);
-  const active = await readActive(trx, {
+  const unfinished = await readActive(trx, {
     segmentIds,
     lineIds: rows.lines.map((line) => line.id),
   });
@@ -499,7 +505,7 @@ async function apply(
   );
   const written = await writeTarget(trx, state, target);
   const now = await readFresh(trx, [...new Set(written.shots.map((shot) => shot.segmentId))]);
-  const seenShots = { fresh, now, active, segmentOf, removed };
+  const seenShots = { fresh, now, unfinished, segmentOf, removed };
   const summary = summarize({ state, plan, decisions, written, ...seenShots });
   return {
     state,
@@ -532,7 +538,7 @@ function summarize({
   written,
   fresh,
   now,
-  active,
+  unfinished,
   segmentOf,
   removed,
 }: {
@@ -542,7 +548,7 @@ function summarize({
   written: Written;
   fresh: Fresh;
   now: Fresh;
-  active: ReadonlyMap<string, number>;
+  unfinished: Awaited<ReturnType<typeof readActive>>;
   segmentOf: ReadonlyMap<string, string>;
   removed: SpendingByMode;
 }): RescriptSummary {
@@ -660,10 +666,8 @@ function summarize({
       takes: speeches.length,
       candidates: videos.length,
       selected: [...videos, ...speeches].filter(([jobId]) => fresh.selected.has(jobId)).length,
-      active: [...new Set([...touched, ...lostIds])].reduce(
-        (sum, id) => sum + (active.get(id) ?? 0),
-        0,
-      ),
+      active: sumOf(unfinished.active, new Set([...touched, ...lostIds])),
+      held: sumOf(unfinished.held, new Set([...touched, ...lostIds])),
     },
     unusable: {
       candidates: unusable.length,
@@ -875,7 +879,7 @@ export async function undoRescript(
     const why = isLast ? await whyNotUndo(trx, episodeId, id) : LATER;
     if (why) {
       const place = why.place ? { place: why.place } : {};
-      throw new ApiError(409, 'version_conflict', `没有撤销：${why.text}`, place);
+      throw new ApiError(409, 'version_conflict', why.text, place);
     }
     const { links, selections, ...before } = found.before as BeforeRescript;
     await restoreRows(trx, episodeId, { ...before, links, selections });

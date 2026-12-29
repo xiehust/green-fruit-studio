@@ -486,6 +486,7 @@ class Comparison {
     const leadAt = (units: readonly Unit[], leads: readonly Lead[], index: number) =>
       leads[units.findIndex((unit) => unit.line === index)];
 
+    const asked = this.changes.length;
     /** 不认识的人，已经问过是谁，不再当作动作问一遍。 */
     const asLabel = new Set<string | null>();
     for (const [index, { part, line }] of owned.entries()) {
@@ -507,11 +508,13 @@ class Comparison {
     }
 
     // 台词之外的字。正好是称呼的不算，它们已经在台词里比过。
-    // 删掉一句之后，留在别的话后面的括号不是新加的动作。
-    const [oldAsides, newAsides] = movedAsides(
+    // 删掉一句之后，留在别的话后面的括号不是新加的动作。只记在那一句的语气里的，照着改就会丢，仍然要问。
+    const [oldAsides, movedHere] = movedAsides(
       { paragraph: was, units: oldUnits, leads: oldLeads },
       { paragraph: now, units: newUnits, leads: newLeads },
     );
+    const isLost = this.lostTones(owned, places, asked);
+    const newAsides = movedHere.filter(({ start, end }) => !isLost(after.slice(start, end)));
     const narrationOf = (
       { text, shape }: Paragraph,
       units: readonly Unit[],
@@ -545,6 +548,42 @@ class Comparison {
       after: changed,
       isMixed: !isSure || (tail && !tail.isSame) || this.hasSpeech(changed, narration),
     });
+  }
+
+  /**
+   * 括号里的字，是不是现在记在某一句的语气里，而台词都照新的改之后，镜头里哪里都没有了。本来就没有记下来的
+   * 不算，主人早就没有要它。asked 之后列出来的，是这一段的台词怎么改。
+   */
+  private lostTones(
+    owned: readonly { part: Part; line: { lineId: string } }[],
+    places: readonly (PlacedLine | null)[],
+    asked: number,
+  ): (aside: string) => boolean {
+    const changed = new Map(
+      this.changes
+        .slice(asked)
+        .flatMap((change) =>
+          change.kind === 'line' ? [[change.lineId, change.after.tone] as const] : [],
+        ),
+    );
+    const before: string[] = [];
+    const after: string[] = [];
+    const tones = new Map<string, string>();
+    for (const shot of new Set(owned.map(({ part }) => this.shot(part.shotId)))) {
+      after.push(wordsOf(shot.action));
+      for (const { id, tone } of shot.lines) tones.set(id, tone);
+    }
+    for (const [index, { line }] of owned.entries()) {
+      const tone = tones.get(line.lineId);
+      if (tone === undefined) continue;
+      before.push(wordsOf(tone));
+      if (places[index]) after.push(wordsOf(changed.get(line.lineId) ?? tone));
+    }
+    return (aside) => {
+      const words = wordsOf(aside);
+      const isIn = (one: string) => one.includes(words);
+      return words !== '' && before.some(isIn) && !after.some(isIn);
+    };
   }
 
   /** names 是和旧的一段里同样写法的称呼。 */
