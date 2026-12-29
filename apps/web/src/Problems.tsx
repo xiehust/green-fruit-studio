@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { scrollByPage } from './ui/movement.ts';
 import { Notice } from './ui/Notice.tsx';
 
 /** 新建页的错误，以及“之前那次其实已经建好”的提示，和 useCreate 配合使用。 */
@@ -32,7 +33,7 @@ export function CreateProblems({
 export function Problem({ text }: { text: string }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (text) box.current?.scrollIntoView({ block: 'nearest' });
+    if (text) scrollByPage(box.current, { block: 'nearest' });
   }, [text]);
   if (!text) return null;
   return (

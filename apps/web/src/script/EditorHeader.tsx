@@ -57,6 +57,7 @@ export function EditorHeader({
       title: '重新拆这一集？',
       body: `会得到新的一份拆分稿，现在这份和改过的内容都还在，随时能换回来。用 ${model.modelLabel}，${describeEstimate(model, [episode])}。`,
       confirm: '重新拆',
+      paid: !model.simulated,
     });
     if (confirmed) await split();
   }

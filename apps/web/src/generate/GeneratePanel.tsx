@@ -14,7 +14,7 @@ import { BudgetSummary } from '../BudgetSummary.tsx';
 import { JumpButton } from '../JumpButton.tsx';
 import { formatPrice, formatYuan } from '../money.ts';
 import { PreviewDetails } from '../PreviewDetails.tsx';
-import { PriceHoldNotice, usePriceHold } from '../PriceHold.tsx';
+import { PriceHold } from '../PriceHold.tsx';
 import { Problem } from '../Problems.tsx';
 import { ScenarioSelect } from '../ScenarioSelect.tsx';
 import { UnconfirmedNotice } from '../UnconfirmedNotice.tsx';
@@ -46,6 +46,13 @@ export interface GeneratePanelProps {
   stale: string;
   /** 换了模型或提交之后，不管成不成功都调用，重新读取报价和任务，返回有没有真的读到。 */
   read: () => Promise<boolean>;
+  /**
+   * 报价是按第几次在这里保存的内容算的。自己刚改过，价格跟着变，不用再问。为 null 时正在按刚保存的重新算，
+   * 还不能提交。
+   */
+  quoted: number | null;
+  /** 在这里换了模型，要重新算价格。 */
+  onPicked: () => void;
 }
 
 /** 生成一段视频：选模型和方式，看报价和检查，提交。只依赖传进来的内容，别的页面也能用。 */
@@ -61,6 +68,8 @@ export function GeneratePanel({
   stale,
   read,
   models,
+  quoted,
+  onPicked,
 }: GeneratePanelProps) {
   const [scenario, setScenario] = useState<Scenario>('success');
   /** 这一次改用的方式。没有改就用作品默认的。 */
@@ -75,26 +84,13 @@ export function GeneratePanel({
   const mode = chosen && modes.includes(chosen) ? chosen : usual;
   const offer = preview.offers.find((one) => one.mode === mode);
   const isReal = model !== undefined && !model.simulated;
-  /** 在这里换过几次模型。 */
-  const [picks, setPicks] = useState(0);
   const what =
     model && offer
       ? `${model.label}（${VIDEO_MODE_LABELS[mode]}），${formatPrice(offer.cents, model.simulated)}`
       : null;
-  const hold = usePriceHold({
-    text: what,
-    key: `${preview.videoModel} ${mode} ${offer?.cents}`,
-    isReal,
-    choice: `${chosen} ${picks}`,
-  });
+  const isQuoting = quoted === null;
   const disabled =
-    busy ||
-    blocked ||
-    unsaved ||
-    stale !== '' ||
-    !offer ||
-    hold.isHeld ||
-    budget.limitCents === null;
+    busy || blocked || unsaved || stale !== '' || !offer || isQuoting || budget.limitCents === null;
 
   async function generate() {
     if (!offer || !what) return;
@@ -106,9 +102,8 @@ export function GeneratePanel({
     if (risk && !agree.asked && !(await confirm({ ...risk, confirm: pay, paid: true }))) return;
     agree.remember();
     const { fingerprint } = offer;
-    hold.forget();
     // 只有模拟模型能演示出问题时的样子。
-    await submit({ mode, fingerprint, ...(isReal ? {} : { scenario }) }, what);
+    await submit({ mode, fingerprint, ...(isReal ? {} : { scenario }) }, { what, isReal });
   }
 
   return (
@@ -126,8 +121,8 @@ export function GeneratePanel({
         preview={preview}
         models={models}
         onChanged={async (isPicked) => {
+          if (isPicked) onPicked();
           await read();
-          if (isPicked) setPicks((count) => count + 1);
         }}
       />
       {model && modes.length > 1 && (
@@ -201,36 +196,46 @@ export function GeneratePanel({
           </span>
         </p>
       )}
-      <PriceHoldNotice hold={hold} />
-      <div className="actions submit">
-        {isReal ? (
-          <Button
-            size="large"
-            icon={Wallet}
-            variant="paid"
-            disabled={disabled}
-            onClick={() => void generate()}
-          >
-            {offer
-              ? `花 ${formatYuan(offer.cents)} 生成视频（${VIDEO_MODE_LABELS[mode]}）`
-              : '花钱生成视频'}
-          </Button>
-        ) : (
-          <>
+      <PriceHold
+        offer={{
+          text: isQuoting ? null : what,
+          items: [segmentId, preview.videoModel, mode],
+          isReal,
+          choice: `${chosen} ${quoted}`,
+        }}
+      >
+        <div className="actions submit">
+          {isReal ? (
             <Button
               size="large"
-              icon={Sparkles}
-              // 上一次还没有结果时，再生成一个不是该先做的事。
-              variant={unsettled || running.length > 0 ? undefined : 'primary'}
+              icon={Wallet}
+              variant="paid"
               disabled={disabled}
               onClick={() => void generate()}
             >
-              {offer ? `生成视频，预计 ${formatPrice(offer.cents, true)}` : '生成视频'}
+              {isQuoting && stale === ''
+                ? '正在算价格…'
+                : offer
+                  ? `花 ${formatYuan(offer.cents)} 生成视频（${VIDEO_MODE_LABELS[mode]}）`
+                  : '花钱生成视频'}
             </Button>
-            <ScenarioSelect options={SCENARIOS} value={scenario} onChange={setScenario} />
-          </>
-        )}
-      </div>
+          ) : (
+            <>
+              <Button
+                size="large"
+                icon={Sparkles}
+                // 上一次还没有结果时，再生成一个不是该先做的事。
+                variant={unsettled || running.length > 0 ? undefined : 'primary'}
+                disabled={disabled}
+                onClick={() => void generate()}
+              >
+                {offer ? `生成视频，预计 ${formatPrice(offer.cents, true)}` : '生成视频'}
+              </Button>
+              <ScenarioSelect options={SCENARIOS} value={scenario} onChange={setScenario} />
+            </>
+          )}
+        </div>
+      </PriceHold>
       {running.length > 0 && (
         <p role="status">
           {running.every((job) => job.mode === 'batch')
