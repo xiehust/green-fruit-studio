@@ -196,7 +196,7 @@ function Editor({
           <EditTrouble editor={editor} />
           <ResplitNotice episode={episode} currentId={saved.id} onShow={onShowDraft} />
           {saved.simulated && episode.model.simulated && !readOnly && (
-            <ModelNotice model={episode.model} />
+            <ModelNotice model={episode.model} workId={episode.work.id} />
           )}
           {shots.length > 0 && (
             <DurationBar
@@ -346,7 +346,7 @@ function EditorHeader({
       {(problem || model.problem) && (
         <div className="script-header-problem">
           <Problem text={problem} />
-          {model.problem && <ModelNotice model={model} />}
+          {model.problem && <ModelNotice model={model} workId={episode.work.id} />}
         </div>
       )}
     </>
@@ -361,7 +361,8 @@ function SplitInfo({ saved, episode }: { saved: Breakdown; episode: ScriptEpisod
       title="这一份是怎么拆的"
       trigger={
         <button type="button" className="script-origin">
-          {saved.simulated ? '按格式拆的，你可以改' : 'AI 拆的，你可以改'}
+          {saved.simulated ? '按格式拆的' : 'AI 拆的'}
+          <span className="script-origin-more">，你可以改</span>
           <Info size={13} aria-hidden />
         </button>
       }

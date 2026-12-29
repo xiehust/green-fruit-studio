@@ -7,7 +7,7 @@ export function describeEstimate(
   episodes: readonly Pick<ScriptEpisodeSummary, 'estimatedCents' | 'maxCents'>[],
 ): string {
   if (model.simulated) return '不花钱';
-  if (!model.priced) return '还没有填单价，只记用量';
+  if (!model.priced) return '还没有填单价，只记用量，不知道要花多少钱';
   const total = (key: 'estimatedCents' | 'maxCents') =>
     formatYuan(episodes.reduce((sum, episode) => sum + (episode[key] ?? 0), 0));
   return `大约 ${total('estimatedCents')}，最多 ${total('maxCents')}`;

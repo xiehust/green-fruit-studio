@@ -1,5 +1,6 @@
 import { ACTIVE_STATUSES, type ScriptEpisode } from '@green-fruit/shared';
 import { Check, RotateCw, Sparkles, X } from 'lucide-react';
+import { useState } from 'react';
 import { api } from '../api.ts';
 import { Problem } from '../Problems.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -8,9 +9,8 @@ import { Notice } from '../ui/Notice.tsx';
 import { ProgressBar } from '../ui/Progress.tsx';
 import { useAction } from '../useAction.ts';
 import { useSubmission } from '../useSubmission.ts';
-import { ModelNotice } from './ModelNotice.tsx';
+import { ModelNotice, SplitCost } from './ModelNotice.tsx';
 import {
-  describeEstimate,
   describeProgress,
   describeSplitCost,
   describeTokens,
@@ -61,7 +61,7 @@ export function SplitState({
       ) : (
         <p>模型会把这一集拆成场和镜头，写好景别、运镜和动作。台词原样保留，一个字都不改。</p>
       )}
-      <ModelNotice model={model} />
+      <ModelNotice model={model} workId={episode.work.id} />
       <Problem text={problem} />
       <div className="actions">
         <Button
@@ -73,9 +73,7 @@ export function SplitState({
         >
           {failed ? '再试一次' : '开始拆'}
         </Button>
-        <span className="muted">
-          用 {model.modelLabel}，{describeEstimate(model, [episode])}
-        </span>
+        <SplitCost model={model} workId={episode.work.id} episodes={[episode]} />
       </div>
     </div>
   );
@@ -146,6 +144,8 @@ export function ResplitNotice({
 }) {
   const { job, breakdowns } = episode;
   const [newest] = breakdowns;
+  /** 看过、不用再提醒的那一次。 */
+  const [seen, setSeen] = useState<string | null>(null);
   if (job && isSplitting(episode)) {
     return (
       <Notice tone="info" role="status">
@@ -154,12 +154,17 @@ export function ResplitNotice({
       </Notice>
     );
   }
-  if (job?.status === 'failed') {
+  if (job?.status === 'failed' && job.id !== seen) {
     return (
       <Notice tone="warning">
         <p>
           重新拆没有成功：{job.problem}。{describeSplitCost(job)}。现在这份没有变。
         </p>
+        <div className="actions">
+          <Button size="small" onClick={() => setSeen(job.id)}>
+            知道了
+          </Button>
+        </div>
       </Notice>
     );
   }
@@ -167,11 +172,11 @@ export function ResplitNotice({
     return (
       <Notice tone="info">
         <p>
-          这不是最新的一份。最新的有 {newest.scenes} 场、{newest.shots} 个镜头。
+          有更新的一份拆分稿：{newest.scenes} 场、{newest.shots} 个镜头。现在看的是原来的一份。
         </p>
         <div className="actions">
           <Button size="small" onClick={() => onShow(newest.id)}>
-            看最新的一份
+            看新的一份
           </Button>
         </div>
       </Notice>

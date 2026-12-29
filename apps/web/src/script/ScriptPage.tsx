@@ -138,12 +138,23 @@ function EpisodeView({
 
   const { breakdowns } = episode;
   const wanted = params.get('draft');
-  const draftId = (breakdowns.find(({ id }) => id === wanted) ?? breakdowns[0])?.id;
+  // 重新拆完时，还停在原来那份上，不打断正在做的修改。
+  const [first] = breakdowns;
+  const [opened, setOpened] = useState(first?.id);
+  if (first && !opened) setOpened(first.id);
+  const draftId = [wanted, opened, first?.id].find((id) => breakdowns.some((one) => one.id === id));
   const showDraft = async (id: string) => {
     if (!(await confirmLeave())) return;
     setParams({ episode: episode.id, draft: id });
   };
-  const header = <SourceHeader episode={episode} scripts={scripts} onImport={onImport} />;
+  const header = (
+    <SourceHeader
+      episode={episode}
+      scripts={scripts}
+      onImport={onImport}
+      onOpenList={() => void onListChanged()}
+    />
+  );
   const trouble = <RefreshProblem problem={problem || listProblem} refresh={refresh} />;
 
   if (draftId) {
@@ -210,10 +221,13 @@ function SourceHeader({
   episode,
   scripts,
   onImport,
+  onOpenList,
 }: {
   episode: ScriptEpisode;
   scripts: WorkScripts;
   onImport: (way: 'file' | 'paste') => void;
+  /** 改过之后，各集还剩几个问题会变，打开列表时重新读。 */
+  onOpenList: () => void;
 }) {
   const { script, work } = episode;
   const name = `第 ${episode.order} 集${episode.title && ` ${episode.title}`}`;
@@ -235,6 +249,7 @@ function SourceHeader({
         <div className="script-file">{label}</div>
       ) : (
         <Menu
+          onOpen={onOpenList}
           trigger={
             <button type="button" className="script-file">
               {label}

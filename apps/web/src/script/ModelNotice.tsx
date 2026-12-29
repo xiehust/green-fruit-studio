@@ -1,13 +1,21 @@
-import type { TextModelQuote } from '@green-fruit/shared';
+import type { ScriptEpisodeSummary, TextModelQuote } from '@green-fruit/shared';
 import { Link } from 'react-router';
+import { useSession } from '../session.tsx';
 import { Notice } from '../ui/Notice.tsx';
-import { MODEL_SETTINGS_PATH } from './links.ts';
+import { modelSettingsPath } from './links.ts';
+import { describeEstimate } from './split-job.ts';
+
+function useModelSettings(workId: string) {
+  const { user } = useSession();
+  return modelSettingsPath(workId, user.role === 'admin');
+}
 
 /** 没有设置文字模型，或者设置了但用不了时的说明。都正常时不显示。 */
-export function ModelNotice({ model }: { model: TextModelQuote }) {
-  const link = MODEL_SETTINGS_PATH && (
+export function ModelNotice({ model, workId }: { model: TextModelQuote; workId: string }) {
+  const settings = useModelSettings(workId);
+  const link = settings && (
     <p>
-      <Link to={MODEL_SETTINGS_PATH}>去设置文字模型</Link>
+      <Link to={settings}>去设置文字模型</Link>
     </p>
   );
   if (model.problem) {
@@ -29,5 +37,28 @@ export function ModelNotice({ model }: { model: TextModelQuote }) {
       </p>
       {link}
     </Notice>
+  );
+}
+
+/** 开始拆的按钮旁边：用哪个模型、大约和最多要花多少。没有填单价时，可以去填。 */
+export function SplitCost({
+  model,
+  workId,
+  episodes,
+}: {
+  model: TextModelQuote;
+  workId: string;
+  episodes: readonly Pick<ScriptEpisodeSummary, 'estimatedCents' | 'maxCents'>[];
+}) {
+  const settings = useModelSettings(workId);
+  return (
+    <span className="muted script-cost">
+      用 {model.modelLabel}，{describeEstimate(model, episodes)}
+      {!model.simulated && !model.priced && settings && (
+        <>
+          。<Link to={settings}>去填单价</Link>
+        </>
+      )}
+    </span>
   );
 }

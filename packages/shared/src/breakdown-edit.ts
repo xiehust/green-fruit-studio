@@ -126,7 +126,7 @@ function apply(source: ScriptSource, content: BreakdownContent, operation: Break
       const [next] = scene.shots.splice(index + 1, 1);
       if (!next) throw new OperationError('这一场里后面没有别的镜头了');
       shot.durationMs = Math.min(SHOT_DURATION_MAX_MS, shot.durationMs + next.durationMs);
-      shot.action = [...new Set([shot.action, next.action])].filter(Boolean).join('；');
+      if (shot.action !== next.action) shot.action = connect(shot.action, next.action);
       if (shot.action.length > SHOT_ACTION_MAX_LENGTH) {
         throw new OperationError('两个镜头的动作加起来太长，不能合并');
       }
@@ -483,10 +483,14 @@ function placeParagraphs(
   }
 }
 
-function joinAction(action: string, added: string): string {
-  const joined = [action.replace(/[，,；;]$/, ''), added]
+/** 前一段已经是完整的一句时直接接上，否则用分号隔开。 */
+const connect = (action: string, added: string): string =>
+  [action.replace(/[，,；;]$/, ''), added]
     .filter(Boolean)
-    .join(/[。！？!?…]$/.test(action) || action === '' ? '' : '；');
+    .join(/[。！？!?…][”"』」）)]*$/.test(action) ? '' : '；');
+
+function joinAction(action: string, added: string): string {
+  const joined = connect(action, added);
   if (joined.length > SHOT_ACTION_MAX_LENGTH) {
     throw new OperationError('加进去之后，这个镜头的动作太长了，请单独做一个镜头');
   }

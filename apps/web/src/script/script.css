@@ -17,6 +17,7 @@
 }
 
 .script-workspace .workspace-main {
+  container: script-main / inline-size;
   display: flex;
   flex-direction: column;
   gap: 0;
@@ -430,13 +431,15 @@ button.script-file[data-popup-open] {
   min-width: 0;
 }
 
-.script-scene-text h3 {
+.script-scene-text h2 {
+  font-size: var(--size);
+  line-height: inherit;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.script-scene-text h3 span {
+.script-scene-text h2 span {
   margin-left: 12px;
 }
 
@@ -1232,7 +1235,7 @@ button.script-issue-title::after {
   overflow-wrap: anywhere;
 }
 
-.import-cost {
+.dialog-actions .script-cost {
   flex: 1;
   align-self: center;
   font-size: var(--size-small);
@@ -1243,7 +1246,23 @@ button.script-issue-title::after {
     grid-template-columns: minmax(300px, 27%) minmax(0, 1fr) 312px;
   }
 
-  .script-duration .muted,
+  .script-duration .muted {
+    display: none;
+  }
+}
+
+@container script-main (width < 680px) {
+  .script-origin-more,
+  .script-save-state:empty {
+    display: none;
+  }
+
+  .script-editor-header {
+    padding-left: 16px;
+  }
+}
+
+@container script-main (width < 620px) {
   .script-save-state {
     display: none;
   }

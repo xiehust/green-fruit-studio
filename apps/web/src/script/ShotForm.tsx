@@ -119,10 +119,14 @@ export function ShotForm({
   useUnsaved(dirty);
 
   useEffect(() => {
-    const target = lineId
-      ? root.current?.querySelector<HTMLElement>(`[data-line="${lineId}"] button`)
-      : root.current?.querySelector('textarea');
-    target?.focus();
+    if (lineId) {
+      root.current?.querySelector<HTMLElement>(`[data-line="${lineId}"] button`)?.focus();
+      return;
+    }
+    // 光标放在最后，接着写。
+    const action = root.current?.querySelector('textarea');
+    action?.focus();
+    action?.setSelectionRange(action.value.length, action.value.length);
   }, [lineId]);
 
   function submit(event: FormEvent) {

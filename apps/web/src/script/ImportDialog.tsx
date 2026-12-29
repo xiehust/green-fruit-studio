@@ -33,8 +33,7 @@ import { Notice } from '../ui/Notice.tsx';
 import { ProgressBar } from '../ui/Progress.tsx';
 import { useUnsaved } from '../unsaved.tsx';
 import { scriptPath } from './links.ts';
-import { ModelNotice } from './ModelNotice.tsx';
-import { describeEstimate } from './split-job.ts';
+import { ModelNotice, SplitCost } from './ModelNotice.tsx';
 
 const ACCEPT = '.docx,.txt,.md,.markdown';
 const RATIO_ICONS = { '9:16': RectangleVertical, '16:9': RectangleHorizontal };
@@ -422,14 +421,10 @@ function Imported({
           <p>文件里的{notes.join('、')}没有导入。请对照原文看看有没有少什么。</p>
         </Notice>
       )}
-      {model && <ModelNotice model={model} />}
+      {model && <ModelNotice model={model} workId={workId} />}
       <Problem text={problem} />
       <div className="dialog-actions">
-        {model && !model.problem && (
-          <span className="muted import-cost">
-            用 {model.modelLabel}，{describeEstimate(model, episodes)}
-          </span>
-        )}
+        {model && !model.problem && <SplitCost model={model} workId={workId} episodes={episodes} />}
         <Button onClick={() => void open()}>先看原文</Button>
         <Button
           variant="primary"

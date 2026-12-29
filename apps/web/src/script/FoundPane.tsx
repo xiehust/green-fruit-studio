@@ -66,7 +66,7 @@ export function FoundPane({
               icon={<Speaker characters={content.characters} id={character.id} large />}
               title={character.name}
               note={`${facts.join(' · ')}${aliases.length > 0 ? ` · 也叫${aliases.join('、')}` : ''}`}
-              badge={matchKnown(known, character).length > 0 ? '已有' : null}
+              badge={!readOnly && matchKnown(known, character).length > 0 ? '已有' : null}
               disabled={readOnly}
               onClick={() => onCharacter(character.id)}
             />

@@ -344,11 +344,11 @@ function SceneHeader({
         <MapPin size={15} />
       </span>
       <div className="script-scene-text">
-        <h3>
+        <h2>
           {name}
           <span>{scene.location || '还没写地点'}</span>
           {facts.length > 0 && ` · ${facts.join(' · ')}`}
-        </h3>
+        </h2>
         <p className="muted">
           {scene.shots.length} 个镜头 · {seconds(totalOf(scene.shots))} 秒
         </p>

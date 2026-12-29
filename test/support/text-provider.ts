@@ -205,7 +205,7 @@ export function errorBody(protocol: Protocol, type: string, message: string) {
 /**
  * 假的供应商，只监听本机。respond 决定怎样回答每一次请求，可以随时换。
  */
-export async function startTextProvider(protocol: Protocol) {
+export async function startTextProvider(protocol: Protocol, fixedPort = 0) {
   const encoding = ENCODINGS[protocol];
   const requests: ReceivedRequest[] = [];
   const state = {
@@ -274,7 +274,7 @@ export async function startTextProvider(protocol: Protocol) {
   server.on('connection', () => {
     state.connections++;
   });
-  server.listen(0, '127.0.0.1');
+  server.listen(fixedPort, '127.0.0.1');
   await once(server, 'listening');
   const { port } = server.address() as AddressInfo;
 
