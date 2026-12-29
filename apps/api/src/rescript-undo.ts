@@ -2,7 +2,7 @@ import type { Database } from '@green-fruit/db';
 import { type Kysely, sql, type Transaction } from 'kysely';
 import { anyOf } from './any-of.ts';
 import { fingerprintOf } from './freshness.ts';
-import { findBusy } from './regroup.ts';
+import { findBusy, type Obstacle } from './regroup.ts';
 
 type Row = Record<string, unknown> & { id: string };
 type ShotRow = Record<string, unknown> & { shot_id: string };
@@ -57,13 +57,13 @@ export const hashOf = (rows: EpisodeRows) => fingerprintOf(rows);
 
 /**
  * 为什么不能撤销，能撤销时为 null。撤销会删掉换剧本时新加的镜头、段和台词，花过钱的结果就再也选不回来，
- * 所以它们生成过任何东西之后，就不能撤销。
+ * 所以它们生成过任何东西之后，就不能撤销。还没有交出去、停着的，先处理好就能撤销，写明去哪里。
  */
 export async function whyNotUndo(
   db: Kysely<Database>,
   episodeId: string,
   id: string,
-): Promise<string | null> {
+): Promise<Obstacle | null> {
   const { before: all, after_hash } = await db
     .selectFrom('rescripts')
     .select(['before', 'after_hash'])
@@ -72,15 +72,16 @@ export async function whyNotUndo(
   const before = all as BeforeRescript;
   const now = await readRows(db, episodeId);
   if (hashOf(now) !== after_hash) {
-    return hasNewColumns(before, now)
+    const text = hasNewColumns(before, now)
       ? 'studio 更新过，这一次是更新之前换的，内容对不上了'
       : '之后又改过这一集，撤销会丢掉那些修改';
+    return { text, place: null };
   }
   const added = (table: 'shots' | 'segments' | 'lines') => {
     const old = new Set(before[table].map((row) => row.id));
     return now[table].flatMap((row) => (old.has(row.id) ? [] : row.id));
   };
-  const numbers = await db
+  const made = await db
     .selectFrom('jobs')
     .leftJoin('lines', 'lines.id', 'jobs.line_id')
     .innerJoin('shots', (join) =>
@@ -92,8 +93,8 @@ export async function whyNotUndo(
         ]),
       ),
     )
-    .select('shots.number')
-    .distinct()
+    .select(['shots.number', 'jobs.segment_id', 'jobs.kind', 'jobs.status'])
+    .select('jobs.provider_status')
     // 没有结果、也没有花钱的，不用留着。自己上传的录音不花钱，但是有结果。
     .where((eb) =>
       eb.or([
@@ -110,7 +111,7 @@ export async function whyNotUndo(
     )
     .orderBy('shots.number')
     .execute();
-  if (numbers.length === 0) {
+  if (made.length === 0) {
     // 换剧本时接着用了以前的一段，撤销会让它又不再用。
     const membersOf = ({ shots }: EpisodeRows, id: string) =>
       shots.flatMap((shot) => (shot.segment_id === id ? shot.id : [])).join();
@@ -123,10 +124,20 @@ export async function whyNotUndo(
         : [],
     );
     const [busy] = await findBusy(db, changed, '改');
-    return busy?.text ?? null;
+    return busy ?? null;
   }
-  const which = numbers.map(({ number }) => number).join('、');
-  return `换剧本时新加或分出来的内容，在镜头 ${which} 里已经生成过视频或配音，撤销之后就选不回来了`;
+  const which = [...new Set(made.map(({ number }) => number))].join('、');
+  const isHeld = made.every(
+    (job) => job.kind === 'video' && job.status === 'queued' && job.provider_status === 'paused',
+  );
+  if (isHeld) {
+    const held = [...new Set(made.flatMap((job) => job.segment_id ?? []))];
+    const labeled = held.map((segmentId) => ({ id: segmentId, label: `镜头 ${which} ` }));
+    const [busy] = await findBusy(db, labeled, '撤销');
+    if (busy) return busy;
+  }
+  const text = `换剧本时新加或分出来的内容，在镜头 ${which} 里已经生成过视频或配音，撤销之后就选不回来了`;
+  return { text, place: null };
 }
 
 /** 表里后来加了列。 */

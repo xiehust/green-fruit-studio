@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { SegmentLimits } from './breakdown.ts';
 import type { KnownSettings } from './breakdown-check.ts';
+import type { RecordsPlace } from './errors.ts';
 import { type Budget, fingerprintSchema, type Job, type SpendingByMode } from './jobs.ts';
 import type { OwnShots, RescriptPlan } from './rescript.ts';
 import { SCRIPT_EPISODE_MAX_LENGTH } from './script.ts';
@@ -164,7 +165,7 @@ export interface RescriptRecord {
   summary: RescriptSummary;
   undone: { at: string; by: string } | null;
   /** 现在能不能撤销，不能时说明原因。已经撤销过的为 null。 */
-  undo: { can: boolean; why: string } | null;
+  undo: { can: boolean; why: string; place: RecordsPlace | null } | null;
 }
 export interface EpisodeRescripts {
   episode: RescriptEpisodeView;

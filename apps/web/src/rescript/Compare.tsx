@@ -1,5 +1,6 @@
 import {
   ACTIVE_STATUSES,
+  type RecordsPlace,
   type Rescript,
   type RescriptChange,
   type RescriptDecision,
@@ -11,6 +12,7 @@ import { ArrowRight, CircleAlert, CircleCheck, ListChecks } from 'lucide-react';
 import { memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { comparePath } from '../links.ts';
+import { RecordsLink } from '../RecordsLink.tsx';
 import { RefreshProblem } from '../RefreshProblem.tsx';
 import { Page, useTitle } from '../shell/Page.tsx';
 import { Badge } from '../ui/Badge.tsx';
@@ -53,7 +55,11 @@ export function Compare({
   usePolling(isSplitting ? 'busy' : null, refresh);
   useRefreshOnReturn(refresh);
 
-  const [problem, setProblem] = useState('');
+  const [problem, setRefusal] = useState<{ text: string; place: RecordsPlace | null } | null>(null);
+  const setProblem = useCallback(
+    (text: string, place: RecordsPlace | null = null) => setRefusal(text ? { text, place } : null),
+    [],
+  );
   const [splitting, setSplitting] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<RescriptDecision[] | null>(null);
   const submission = useSubmission(
@@ -94,7 +100,7 @@ export function Compare({
     if (!mustReturn) return;
     setConfirming(null);
     setProblem('这一集刚在别处变过，一处都没有改。变过的几处请重新决定，写过的还留着');
-  }, [mustReturn]);
+  }, [mustReturn, setProblem]);
   if (isDone) return <Replaced rescript={rescript} />;
 
   return (
@@ -163,9 +169,10 @@ export function Compare({
         <div className="script-confirm-text">
           <h2>{first ? `还有 ${open.length} 处没有决定` : '都决定好了'}</h2>
           {problem ? (
-            <p role="alert" className="script-confirm-problem">
-              {problem}
-            </p>
+            <div role="alert" className="script-confirm-problem">
+              <p>{problem.text}</p>
+              <RecordsLink place={problem.place} newTab />
+            </div>
           ) : (
             <p>
               {first
@@ -210,9 +217,9 @@ export function Compare({
           setTimeout(() => show(key));
         }}
         onStale={read}
-        onChanged={(reason) => {
+        onChanged={(reason, place) => {
           setConfirming(null);
-          setProblem(reason);
+          setProblem(reason, place);
           void refresh();
         }}
         onDone={() => void done()}

@@ -804,6 +804,8 @@ async function inTransaction<T>(
 
 // ---- 记录和撤销 ----
 
+const LATER = { text: '之后又换过剧本，要先撤销后面的', place: null };
+
 export const readRescripts = (db: Kysely<Database>, episodeId: string): Promise<EpisodeRescripts> =>
   readConsistently(db, async (snapshot) => {
     const { episode } = await readEpisodeInfo(snapshot, episodeId);
@@ -840,8 +842,8 @@ export const readRescripts = (db: Kysely<Database>, episodeId: string): Promise<
         undo: row.undone_at
           ? null
           : row !== last
-            ? { can: false, why: '之后又换过剧本，要先撤销后面的' }
-            : { can: !why, why: why ?? '' },
+            ? { can: false, why: LATER.text, place: null }
+            : { can: !why, why: why?.text ?? '', place: why?.place ?? null },
       })),
     };
   });
@@ -870,8 +872,11 @@ export async function undoRescript(
     const found = all.find((row) => row.id === id);
     if (!found || found.undone_at) return;
     const isLast = all.find((row) => row.undone_at === null) === found;
-    const why = isLast ? await whyNotUndo(trx, episodeId, id) : '之后又换过剧本，要先撤销后面的';
-    if (why) throw new ApiError(409, 'version_conflict', `没有撤销：${why}`);
+    const why = isLast ? await whyNotUndo(trx, episodeId, id) : LATER;
+    if (why) {
+      const place = why.place ? { place: why.place } : {};
+      throw new ApiError(409, 'version_conflict', `没有撤销：${why.text}`, place);
+    }
     const { links, selections, ...before } = found.before as BeforeRescript;
     await restoreRows(trx, episodeId, { ...before, links, selections });
     // 前一次换剧本之后没有改过的，现在又回到了那时的样子，仍然能接着撤销。

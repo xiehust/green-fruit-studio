@@ -1,4 +1,9 @@
-import type { Rescript, RescriptDecision, RescriptPreview } from '@green-fruit/shared';
+import type {
+  RecordsPlace,
+  Rescript,
+  RescriptDecision,
+  RescriptPreview,
+} from '@green-fruit/shared';
 import { useEffect, useRef, useState } from 'react';
 import { ApiFailure, api } from '../api.ts';
 import { Problem } from '../Problems.tsx';
@@ -54,8 +59,8 @@ interface PreviewProps {
   onShow: (key: string) => void;
   /** 对照打开之后别处改过。重新读一遍，返回有没有读到；没有要重新决定的，就接着算。 */
   onStale: () => Promise<boolean>;
-  /** 这一集刚在别处变过，一处都没有改。 */
-  onChanged: (reason: string) => void;
+  /** 一处都没有改：这一集刚在别处变过，或者还有视频没有结果。place 是能去哪里处理。 */
+  onChanged: (reason: string, place: RecordsPlace | null) => void;
   onDone: () => void;
 }
 
@@ -98,7 +103,7 @@ function Preview({
         // 读到了新的，seen 就变了，会接着算；有要重新决定的，这个窗口会关上。
         if (!controller.signal.aborted && !isRead) setProblem('没有算出来：没有读到最新的内容');
       } else if (error.uncertain) setProblem(`没有算出来：${error.message}`);
-      else latest.current.onChanged(`还不能确认：${error.message}`);
+      else latest.current.onChanged(`还不能确认：${error.message}`, error.place ?? null);
     });
     return () => controller.abort();
   }, [url, scriptEpisodeId, seen, decisions, attempt]);
@@ -119,7 +124,7 @@ function Preview({
       if (error.uncertain) {
         onUncertain();
         setProblem(`不确定有没有改好，请再点一次“全部改好”，不会改两遍：${error.message}`);
-      } else onChanged(error.message);
+      } else onChanged(error.message, error.place ?? null);
     }
   }
   return (
