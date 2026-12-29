@@ -109,6 +109,8 @@ export interface VideoModel {
   frameRate: number;
   /** 提交之后还能不能取消。 */
   canCancel: boolean;
+  /** 每分钟最多提交几次，上传素材也各按这个数算。没有这个限制时为 null。 */
+  submitsPerMinute: number | null;
   /** 供应商的控制台：充值、看用量和生成记录。模拟的没有。 */
   consoleUrl: string | null;
   prepare(segment: SegmentSnapshot): PreparedVideo;

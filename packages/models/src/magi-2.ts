@@ -47,6 +47,7 @@ export const MAGI_2: Omit<VideoModel, 'simulated'> = {
   frameRate: 25,
   upscale: null,
   canCancel: false,
+  submitsPerMinute: 20,
   consoleUrl: 'https://platform.sandai.cn',
   prepare: (segment) => prepareVideo(MAGI_2_PROMPT, segment),
   modes: [

@@ -27,6 +27,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 
 - Node.js 直接运行 TypeScript：导入要写 `.ts` 后缀，不能用 `enum` 等需要转换的语法。
 - 所有接口默认要求登录。公开路由只在 `apps/api/src/access.ts` 的 `PUBLIC_ROUTES` 里列出；只有管理员能用的路由加 `config: { adminOnly: true }`。媒体文件的路由也一样，不能放进公开列表。
+- 请求里少了字段或者多了不认识的字段，`errors.ts` 会当作更新之前打开的旧页面，请人刷新。所以主人可能没有选的字段，页面要照样发出去，或者用有自己说明的检查。
 - 修改数据用 PATCH 或 POST，不用 GET：跨站请求防护只检查写操作。
 - 会被人修改的数据带 `version` 和 `saveId`（产生当前版本的那次保存的编号）。照着作品写：
   - 表里加 `save_id uuid not null`，返回的数据里有 `saveId`，修改的输入用 `versionSchema` 和 `saveIdSchema`。新建时 `save_id` 用 `requestId`。
@@ -60,6 +61,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 生成任务的状态只用 `packages/jobs` 的 `transitions` 改：先核对现在的状态，再在同一个事务里改状态、费用并留下记录。联系供应商之前必须先 `startSubmitting`；供应商的错误只有 `RejectedError` 和 `RetryLaterError` 表示确定没有执行：前者结束任务，后者回到排队自动再试。其他都当作不知道结果，标为状态不明，不自动重交；只有供应商书面保证重复提交只算一次的（`repeatable`），才在限定时间内用同一个账户再交。先联系供应商、再写回来的步骤，都传入发出请求时的任务（`Sent`），状态和编号变了就丢弃（[ADR 0006](docs/adr/0006-no-automatic-resubmission.md)、[ADR 0010](docs/adr/0010-jobs-are-the-only-ledger.md)）。
 - 拿到供应商结果之后，只能用 `apps/worker/src/results.ts` 的 `saveResult` 保存；没有编号的先 `receiveResult`。不要在别处写文件后直接入库，否则中途失败会丢掉已经付费的结果。接真实接口前先看[清单](docs/real-models.md)。
 - 提交会花钱的请求都要经过 `submitJobs`，由它检查并占用预算。界面带上看过的报价的指纹，内容或价格变了就不提交。真实视频的指纹里还有报价时看过哪些任务（`readPendingVideos` 的 `seen`），所以又提交过一个之后，不管做完没有，旧页面都不能再提交。拆剧本也一样，每一集都带上看到的最近一次拆分（`lastJobId`），对不上就不提交。提交时把完整快照存进 `jobs.input`，执行时只读它，不读镜头现在的内容。
+- 一次给很多镜头报价和提交，用 `packages/shared/src/batch.ts` 的接口和界面的 `<BatchDialog>`，不在页面里另写。能做什么、多少钱、不能做的原因，都由 `apps/api/src/batches.ts` 的 `planBatch` 一次算出，报价和要建的任务来自同一次计算；新的原因要给出去哪里处理（`BatchPlace`）。一批就是同一个 `request_id` 的全部任务，不另外存。缺配音的段这一次只做配音，不自动接着出视频。只读的 POST 请求给 `api` 传 `isRead`。
 - 会改“拆剧本”默认模型的端到端测试，和要看全部作品的首页测试，用 `test.use(inStudio(…))` 换到 `e2e/studios.ts` 里的另一套 studio。主要的那一套一直用模拟的，别的测试靠它。测试途中不启动或停止容器，会让别的测试正在打开的页面失败。
 - 剧本页（`apps/web/src/script`）的保存都在 `breakdown-editing.ts`，不依赖 React：先用 `applyOperations` 在界面上算出来，再依次发给服务器。改了它，照着 `apps/api/test/breakdown-editing.test.ts` 加一条，那里接的是真的接口。
   - 页面上的操作用 `useRewriting` 的 `act`，会让正在改写的镜头消失时它先问；要关掉表单的先调用 `leave`。对话框和表单用 `tryRun`：没做成时返回原因，写在里面，不关掉，填的内容留着。

@@ -121,6 +121,7 @@ async function readScenes(
         .map((shot) => ({
           id: shot.id,
           number: shot.number,
+          segmentId: shot.segment_id,
           durationMs: shot.duration_ms,
           size: shot.size,
           action: shot.action,

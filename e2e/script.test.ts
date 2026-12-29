@@ -16,7 +16,14 @@ import {
   source,
   steps,
 } from './script.ts';
-import { answer, createWork, dropNextRequest, loseNextResponse, signIn } from './support.ts';
+import {
+  answer,
+  approveButton,
+  createWork,
+  dropNextRequest,
+  loseNextResponse,
+  signIn,
+} from './support.ts';
 
 /** 剧本：导入、拆分、修改和确认一。用的是模拟的模型，不花钱。真实接口的失败和重试见 script-failure.test.ts。 */
 
@@ -79,6 +86,35 @@ test('导入示例剧本，拆开，处理问题，确认一，接着做设定',
   await expect(page.getByRole('button', { name: '改写' })).toHaveCount(0);
   await page.getByRole('link', { name: '去看镜头' }).click();
   await expect(page).toHaveURL(/\/episodes\//);
+});
+
+test('确认之后的通知不挡住确认定稿；下一集写明用上了已有的角色和地点', async ({ page }) => {
+  const text = `第1集 等车
+1-1 旧站台 夜 外
+阿栀：末班车还没来。
+第2集 又等车
+2-1 旧站台 夜 外
+阿栀：末班车又没来。`;
+  const { work, episodes } = await openScript(page, '两集同一个地方', text);
+  const bar = page.getByRole('region', { name: '确认一' });
+  await expect(bar).toContainText('会新建 1 集、1 场、1 个镜头、1 个角色、1 个地点。');
+  await confirmButton(page).click();
+
+  // 鼠标停在通知上时它不会消失，用键盘打开造型，才来得及量。
+  const notice = page.getByRole('region', { name: '通知' }).getByRole('dialog');
+  await notice.hover();
+  await page.getByRole('link', { name: /默认造型/ }).press('Enter');
+  await expect(approveButton(page)).toBeInViewport();
+  await expect(notice).toBeInViewport();
+  const button = await approveButton(page).boundingBox();
+  const covering = await notice.boundingBox();
+  if (!button || !covering) throw new Error('按钮或通知不在页面上');
+  expect(covering.y + covering.height).toBeLessThanOrEqual(button.y);
+
+  await page.goto(`/works/${work.id}/script?episode=${episodes[1]?.id}`);
+  await expect(bar).toContainText(
+    '会新建 1 集、1 场、1 个镜头，用上已有的 1 个角色、1 个地点。确认本身不花钱',
+  );
 });
 
 test('手工建的作品没有剧本，后面的步骤不锁；可以从空的剧本页导入文件', async ({ page }) => {

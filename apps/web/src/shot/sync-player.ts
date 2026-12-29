@@ -223,9 +223,7 @@ export class SyncPlayer {
     await Promise.all(videos.map((video) => untilReady(video)));
     if (turn !== this.#turn) return;
     try {
-      await Promise.all(
-        videos.filter((video) => time < endOf(video)).map((video) => video.play()),
-      );
+      await Promise.all(videos.filter((video) => time < endOf(video)).map((video) => video.play()));
     } catch (error) {
       // 马上又点了暂停时，浏览器会中断播放，不算出错。
       if (turn !== this.#turn) return;

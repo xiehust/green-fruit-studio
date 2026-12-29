@@ -151,6 +151,8 @@ test('写操作的来源不对或缺失时被拒绝，登录也一样', async ()
       });
       expect(response.statusCode).toBe(403);
       expect(response.json().error).toBe('bad_origin');
+      // 用 localhost 或别的端口打开的人，要知道该换成哪个地址。
+      expect(response.json().message).toContain(`请改用 ${ORIGIN} 打开`);
     }
   }
   expect((await admin.send('GET', '/api/works')).json()).toEqual([]);

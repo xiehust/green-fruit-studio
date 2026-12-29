@@ -16,6 +16,7 @@ const simulated = (model: Omit<VideoModel, 'simulated'>): VideoModel => ({
   protocol: null,
   // 模拟的画面都是同一个程序画的，和官方的不一样。
   frameRate: SIMULATED_FRAME_RATE,
+  submitsPerMinute: null,
   consoleUrl: null,
 });
 
