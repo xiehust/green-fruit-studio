@@ -13,6 +13,7 @@ import { addAccessControl } from './access.ts';
 import type { AppConfig } from './config.ts';
 import { ApiError, handleError } from './errors.ts';
 import { candidateRoutes } from './routes/candidates.ts';
+import { canvasRoutes } from './routes/canvas.ts';
 import { episodeRoutes } from './routes/episodes.ts';
 import { homeRoutes } from './routes/home.ts';
 import { jobRoutes } from './routes/jobs.ts';
@@ -100,7 +101,10 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
 
   addAccessControl(app, { db, appOrigin: config.appOrigin });
   app.addHook('onSend', async (request, reply) => {
-    if (request.url.startsWith('/api/')) reply.header('cache-control', 'no-store');
+    // 数据都不留在浏览器里。只有小图自己写明可以留，每次用之前仍要来核对。
+    if (request.url.startsWith('/api/') && !reply.hasHeader('cache-control')) {
+      reply.header('cache-control', 'no-store');
+    }
   });
 
   app.get('/api/health', async (request, reply) => {
@@ -122,6 +126,7 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
   settingRoutes(app, { db });
   referenceRoutes(app, { db, media });
   episodeRoutes(app, { db });
+  canvasRoutes(app, { db, runtime });
   shotRoutes(app, { db, runtime });
   scriptRoutes(app, { db, runtime });
   jobRoutes(app, { db, media, runtime });

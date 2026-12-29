@@ -11,6 +11,7 @@ import { Link, useParams } from 'react-router';
 import { api } from '../api.ts';
 import { JumpButton } from '../JumpButton.tsx';
 import { LoadedView } from '../LoadedView.tsx';
+import { episodeShotsPath } from '../links.ts';
 import { SaveSection } from '../SaveSection.tsx';
 import {
   CastFields,
@@ -91,7 +92,7 @@ function ShotView({ shot, characters }: { shot: Shot; characters: Character[] })
       }
     >
       <div className="back">
-        <Link to={`/episodes/${shot.episode.id}`}>← {shot.episode.label}</Link>
+        <Link to={episodeShotsPath(shot.episode.id)}>← {shot.episode.label}</Link>
       </div>
       <header className="page-header">
         <h1>镜头 {shot.number}</h1>

@@ -7,7 +7,7 @@ import {
   videoModelOf,
 } from '@green-fruit/models';
 import type { Job, JobKind, JobResult, TextTokens } from '@green-fruit/shared';
-import type { Kysely, Selectable } from 'kysely';
+import { type Kysely, type Selectable, sql } from 'kysely';
 import { isGivenUp, isOverdue, isStuck, type ReceivedInfo } from './transitions.ts';
 
 /** 按条件读取任务，新的在前，附带全部步骤和结果。 */
@@ -15,6 +15,7 @@ export async function readJobs(
   db: Kysely<Database>,
   filter:
     | { id: string }
+    | { ids: readonly string[] }
     | { workId: string; kind?: JobKind }
     | { scriptEpisodeId: string }
     | { shotId: string; segmentId: string },
@@ -28,20 +29,22 @@ export async function readJobs(
     .orderBy('jobs.id', 'desc');
   const rows = await ('id' in filter
     ? query.where('jobs.id', '=', filter.id)
-    : 'workId' in filter
-      ? query
-          .where('jobs.work_id', '=', filter.workId)
-          .$if(filter.kind !== undefined, (own) =>
-            own.where('jobs.kind', '=', filter.kind as JobKind),
-          )
-      : 'scriptEpisodeId' in filter
-        ? query.where('jobs.script_episode_id', '=', filter.scriptEpisodeId)
-        : query.where((eb) =>
-            eb.or([
-              eb('jobs.shot_id', '=', filter.shotId),
-              eb('jobs.segment_id', '=', filter.segmentId),
-            ]),
-          )
+    : 'ids' in filter
+      ? query.where('jobs.id', '=', sql<string>`any(${filter.ids}::uuid[])`)
+      : 'workId' in filter
+        ? query
+            .where('jobs.work_id', '=', filter.workId)
+            .$if(filter.kind !== undefined, (own) =>
+              own.where('jobs.kind', '=', filter.kind as JobKind),
+            )
+        : 'scriptEpisodeId' in filter
+          ? query.where('jobs.script_episode_id', '=', filter.scriptEpisodeId)
+          : query.where((eb) =>
+              eb.or([
+                eb('jobs.shot_id', '=', filter.shotId),
+                eb('jobs.segment_id', '=', filter.segmentId),
+              ]),
+            )
   ).execute();
   const ids = rows.map((row) => row.id);
   if (ids.length === 0) return [];
