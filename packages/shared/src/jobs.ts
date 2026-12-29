@@ -275,6 +275,8 @@ export interface JobOrigin {
   quote: string;
   /** 主人批准的那一份。模拟的不用批准，为 null。 */
   approvalId: string | null;
+  /** 从主人给的额度里花的，没有一份一份地问。 */
+  fromAllowance: boolean;
 }
 
 export interface Job {

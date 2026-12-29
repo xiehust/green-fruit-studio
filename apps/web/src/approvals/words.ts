@@ -13,13 +13,13 @@ export const titleOf = (approval: ApprovalSummary): string =>
     : `花 ${formatYuan(approval.cents)}，${approval.what}`;
 
 /** 现在怎么样了。 */
-export function lookOf({ status, isExpired, maybeDone }: ApprovalSummary): {
+export function lookOf({ status, isExpired, fromAllowance, maybeDone }: ApprovalSummary): {
   text: string;
   tone?: Tone;
 } {
   switch (status) {
     case 'approved':
-      return { text: '批准了', tone: 'ok' };
+      return { text: fromAllowance ? '从额度里花的' : '批准了', tone: 'ok' };
     case 'declined':
       return { text: '没有批准' };
     case 'withdrawn':

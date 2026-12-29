@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { VIDEO_MODELS, videoModelId } from '@green-fruit/models';
 import {
   ACTIVE_STATUSES,
+  type Allowance,
   type Approval,
   activityOf,
   BATCH_CANDIDATES_MAX,
@@ -128,7 +129,7 @@ export const generateTools: Tool[] = [
     name: 'generate',
     title: '提交生成',
     description:
-      '提交配音、视频和图片，参数和 quote 时一样，先看过报价再用。模拟的直接提交。里面有真实的（花钱的，或者用主人自己机器的）时，整份变成“等主人批准”：什么都还没有提交，你得到一个网址和金额，原样告诉主人，等他在网页上点。所以真实的尽量一次提全，让主人只批准一次。',
+      '提交配音、视频和图片，参数和 quote 时一样，先看过报价再用。模拟的直接提交。里面有真实的（花钱的，或者用主人自己机器的）时，主人给过额度、够付整笔的，直接从额度里花，回答写还剩多少；不然整份变成“等主人批准”：什么都还没有提交，你得到一个网址和金额，原样告诉主人，等他在网页上点。所以真实的尽量一次提全，让主人只批准一次。',
     input: z.strictObject(sameFields),
     run: async ({ call, quote: words }, options) => {
       const { shots, images } = await readQuotes(call, options);
@@ -235,7 +236,9 @@ export const generateTools: Tool[] = [
     run: async ({ call }, { approvalId, waitSeconds }) => {
       const deadline = Date.now() + waitSeconds * 1000;
       for (;;) {
-        const approval = await call<Approval>('GET', `/api/approvals/${approvalId}`);
+        const approval = await call<Approval>('GET', `/api/approvals/${approvalId}`).catch(
+          orMaybeRestored('这一份'),
+        );
         const isWaiting =
           approval.status === 'pending' && !approval.isExpired && approval.changes.length === 0;
         if (!isWaiting || Date.now() >= deadline) return describeApproval(approval);
@@ -276,7 +279,9 @@ export const generateTools: Tool[] = [
     run: async ({ call }, { batchId, jobIds, workId, waitSeconds }) => {
       const deadline = Date.now() + waitSeconds * 1000;
       for (;;) {
-        const state = await readJobs(call, { batchId, jobIds, workId });
+        const state = await readJobs(call, { batchId, jobIds, workId }).catch(
+          orMaybeRestored('这些任务'),
+        );
         if (state.unfinished === 0 || Date.now() >= deadline) {
           return {
             text:
@@ -296,12 +301,21 @@ export const generateTools: Tool[] = [
 
 const NEXT_SIMULATED = '参数不变，用 generate 提交。';
 const NEXT_REAL =
-  '里面有真实的，你不能直接提交：把模型和金额告诉主人，他说要做，再用 generate（参数不变）提一份，由他在网页上批准。';
+  '里面有真实的：把模型和金额告诉主人，他说要做，再用 generate（参数不变）。额度够的直接提交，不够的由他在网页上批准。';
 const NEEDS_WORDS =
   '真实的要主人先说要做。把模型和金额告诉他，等他说了，把原话填进 owner_words 再来。没有提交，也没有花钱';
 function requireWords(words: string) {
   if (!/[\p{L}\p{N}]/u.test(words)) throw new ApiError(400, 'invalid_input', NEEDS_WORDS);
 }
+
+/** 恢复过备份，之后提的、做的整个都没有了。可能已经花过钱，不能让它当作没有做过、直接重来。 */
+const orMaybeRestored =
+  (what: string) =>
+  (error: unknown): never => {
+    if (!(error instanceof ApiError) || error.code !== 'not_found') throw error;
+    const message = `没有${what}。编号可能不对，作品可能已经删掉了，也可能是恢复过备份：先不要重新提，请主人到供应商的控制台核对有没有花过钱，再决定要不要重新做`;
+    throw new ApiError(404, 'not_found', message);
+  };
 
 // ---- 等主人批准 ----
 
@@ -309,17 +323,39 @@ async function propose(
   call: Call,
   proposal: Proposal,
 ): Promise<ToolAnswer & { activity: Activity }> {
-  const { approval, url, replaced } = await call<Proposed>('POST', '/api/approvals', proposal);
+  const proposed = await call<Proposed>('POST', '/api/approvals', proposal);
+  const { approval, url, replaced, allowance, why } = proposed;
   const cost = describeCost(approval);
+  const again =
+    replaced.length > 0
+      ? `之前提的${replaced.map((what) => `“${what}”`).join('、')}里有重复的，已经作废，也告诉他。`
+      : '';
+  if (approval.fromAllowance) {
+    return {
+      text: `从主人给的额度里花的，已经提交：${approval.what}，${cost}。${describeAllowance(allowance)}把花了多少、还剩多少告诉主人。用 check_jobs 等结果。${again}`,
+      data: {
+        approvalId: approval.id,
+        batchId: approval.batchId,
+        jobIds: approval.jobs.slice(0, 20).map(({ id }) => id),
+        spent: yuan(approval.cents),
+        allowanceLeft: allowance && yuan(allowance.leftCents),
+        items: listItems(approval),
+      },
+      activity: {
+        workId: approval.work.id,
+        summary: `从额度里花的：${approval.what}，${cost}。${describeAllowance(allowance)}`,
+        target: { page: 'approval', id: approval.id },
+      },
+    };
+  }
   return {
     text: [
       `提了一份等主人批准：${approval.what}，${cost}。现在什么都没有提交，也没有花钱。`,
+      why ? `有额度，但是${why}，所以整份都要他批准，把这个原因也告诉他。` : '',
       `把做什么、用什么模型、多少钱和这个网址原样告诉主人，请他打开看过再点批准：${url}`,
       '。然后结束这一轮等他。他说批准了，用 check_approval 看结果。',
+      again,
       describeRepeats(approval),
-      replaced.length > 0
-        ? `之前提的${replaced.map((what) => `“${what}”`).join('、')}里有重复的，已经作废，也告诉他。`
-        : '',
     ].join(''),
     data: {
       approvalId: approval.id,
@@ -337,6 +373,8 @@ async function propose(
   };
 }
 
+const describeAllowance = (allowance: Allowance | null): string =>
+  allowance ? `额度还剩 ${yuan(allowance.leftCents)}（一共 ${yuan(allowance.limitCents)}）。` : '';
 const consolesOf = ({ items }: Approval) => [
   ...new Set(items.flatMap(({ consoleUrl }) => consoleUrl ?? [])),
 ];
@@ -383,7 +421,7 @@ function describeApproval(approval: Approval): ToolAnswer {
   const text = (() => {
     switch (status) {
       case 'approved':
-        return `主人批准了，已经提交：${what}。用 check_jobs 等结果。${left}`;
+        return `${approval.fromAllowance ? '从额度里花的' : '主人批准了'}，已经提交：${what}。用 check_jobs 等结果。${left}`;
       case 'declined':
         return reason
           ? '主人没有批准，没有花钱。为什么见 reason，照他的意思改好，再问他要不要重新提。'

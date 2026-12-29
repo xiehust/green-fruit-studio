@@ -141,13 +141,20 @@ function explainBatch({ expiresAt, providerStatus }: Job): string {
 }
 
 /** 不是主人自己点的：是谁提的、因为哪句话、在哪里批准的。 */
-function Origin({ origin: { agent, quote, approvalId }, by }: { origin: JobOrigin; by: string }) {
+function Origin({
+  origin: { agent, quote, approvalId, fromAllowance },
+  by,
+}: {
+  origin: JobOrigin;
+  by: string;
+}) {
   return (
     <p className="muted">
       {agent} {approvalId ? '提的，' : '提交的'}
       {approvalId && (
         <>
-          {by} <Link to={approvalPath(approvalId)}>批准的</Link>
+          {fromAllowance ? '从你给的' : by}{' '}
+          <Link to={approvalPath(approvalId)}>{fromAllowance ? '额度里花的' : '批准的'}</Link>
         </>
       )}
       {quote && `，因为你说“${quote}”`}

@@ -1,4 +1,5 @@
 import {
+  type Allowance,
   ASPECT_RATIO_LABELS,
   ASPECT_RATIOS,
   agentTargetSchema,
@@ -133,6 +134,10 @@ export const workTools: Tool[] = [
     run: async ({ call }, { workId }) => {
       const work = await call<Work>('GET', `/api/works/${workId}`);
       const summary = await call<WorkSummary>('GET', `/api/works/${workId}/summary`);
+      const { allowance } = await call<{ allowance: Allowance | null }>(
+        'GET',
+        `/api/works/${workId}/allowance`,
+      );
       const { limitCents, spending } = summary.budget;
       const steps = [
         ...summary.scripts.map(({ id, order, title, state, episodeId }) => ({
@@ -156,6 +161,13 @@ export const workTools: Tool[] = [
           budget: {
             limit: limitCents === null ? null : yuan(limitCents),
             spent: yuan(spentCents(spending.real)),
+          },
+          // 以内的真实花费不用一份一份地问。
+          allowance: allowance && {
+            left: yuan(allowance.leftCents),
+            total: yuan(allowance.limitCents),
+            ownMachine: allowance.includesFree,
+            until: allowance.expiresAt,
           },
           approvedReferences: summary.references,
           scriptEpisodes: pageOf(steps, 1, 2500).items,

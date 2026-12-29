@@ -398,6 +398,64 @@ test('手机宽度也看得清楚、点得准：不用左右滚动，按钮够�
   agent.leave();
 });
 
+test('批准时顺手给一笔额度：以内的直接花，看得到还剩多少；能改能收回，收回之后又要批准', async ({
+  page,
+}) => {
+  const { workId, addShot, propose } = await readyToPropose(page, '顺手给一笔');
+  const agent = connect();
+  const first = await propose(agent);
+  await page.goto(`/approvals/${first.approvalId}`);
+  await page.getByRole('radio', { name: /^批准，并给《顺手给一笔》一笔额度/ }).check();
+  await page.getByLabel('给多少（元）').fill('4.00');
+  for (const color of THEMES) {
+    await toColor(page, color);
+    await checkAccessibility(color)(page, `顺手给额度，${color}`);
+  }
+  await clickPaid(page.getByRole('button', { name: '批准，花 1.50 元，再给 4.00 元额度' }));
+  await expect(page.getByText('admin 批准了，提交了 1 个')).toBeVisible();
+  const card = page.getByRole('region', { name: '额度', exact: true });
+  await expect(card).toContainText('还能花 4.00 元');
+
+  // 额度以内的，不用再点。
+  const add = async (action: string) => {
+    await setStep(action, 'pending');
+    await addShot({ action });
+  };
+  await add('额度里的一个');
+  const spent = await propose(agent);
+  expect(spent).toMatchObject({ spent: '1.50 元', allowanceLeft: '2.50 元' });
+  await expect(card).toContainText('还能花 2.50 元，一共 4.00 元，用掉 1.50 元', SOON);
+  await expect(item(page, '从额度里花的：做 1 个视频，一共 1.50 元')).toBeVisible(SOON);
+  await page.goto(`/works/${workId}/jobs`);
+  await expect(page.getByText('Claude Code 提的，从你给的 额度里花的')).toBeVisible();
+  await expect(panel(page)).toContainText('额度还能花 2.50 元');
+
+  await page.goto('/approvals');
+  const mine = card.locator('.allowance').filter({ hasText: '《顺手给一笔》' });
+  await mine.getByRole('button', { name: '改' }).click();
+  const dialog = page.getByRole('dialog', { name: '改额度' });
+  await expect(dialog).toContainText('现在一共 4.00 元，已经用掉 1.50 元');
+  await dialog.getByLabel('一共多少（元）').fill('2');
+  await checkAccessibility(await theme(page))(page, '改额度', { popup: true });
+  await dialog.getByRole('button', { name: '保存' }).click();
+  await expect(mine).toContainText('还能花 0.50 元');
+  await mine.getByRole('button', { name: '收回' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: '收回' }).click();
+  await expect(mine).toHaveCount(0);
+
+  await add('收回之后的一个');
+  const asked = await propose(agent);
+  expect(asked.url).toContain('/approvals/');
+  // 没有等着批准的时候，也能在这里单独给。
+  await card.getByRole('button', { name: '给一笔额度…' }).click();
+  const giving = page.getByRole('dialog', { name: '给一笔额度' });
+  await giving.getByLabel('给哪部作品').click();
+  await page.getByRole('option', { name: '顺手给一笔' }).click();
+  await giving.getByRole('button', { name: '给额度' }).click();
+  await expect(mine).toContainText('还能花 20.00 元，一共 20.00 元');
+  agent.leave();
+});
+
 test('恢复过备份的：写明不确定有没有花过钱、去哪里核对；用键盘批准之后，焦点在写着结果的地方', async ({
   page,
 }) => {
@@ -435,5 +493,63 @@ test('恢复过备份的：写明不确定有没有花过钱、去哪里核对�
   await expect(page.getByText('admin 批准了，提交了 1 个')).toBeInViewport();
   await page.keyboard.press('Tab');
   await expect(page.getByRole('link', { name: '看生成记录' })).toBeFocused();
+  agent.leave();
+});
+
+test('停下、收回之后写明还有几个照常扣费，能一起取消；顺手再加一笔，期限默认不变，改了就写明', async ({
+  page,
+}) => {
+  const { workId, propose } = await readyToPropose(page, '停下之后');
+  const agent = connect();
+  const headers = { origin: new URL(page.url()).origin };
+  const terms = { cents: 100, expiresAt: '2099-12-31T12:00:00.000Z', includesFree: true };
+  const given = await page.request.post(`/api/works/${workId}/allowance`, {
+    headers,
+    data: { terms, seen: null },
+  });
+  expect(given.ok(), await given.text()).toBe(true);
+
+  const { approvalId } = await propose(agent);
+  await page.goto(`/approvals/${approvalId}`);
+  await page.getByRole('radio', { name: /^批准，并在《停下之后》的额度上再加一笔/ }).check();
+  await page.getByLabel('再加多少（元）').fill('3');
+  const added = page.locator('.approval-added');
+  await expect(added).toContainText('现在一共 1.00 元，还能花 1.00 元。加上之后一共 4.00 元');
+  await expect(added).toContainText('到 2099/12/31 为止');
+  await expect(added).not.toContainText('改成');
+  await page.getByLabel(/^到哪天为止/).fill('');
+  await expect(added).toContainText('期限从“到 2099/12/31 为止”改成“没有期限”');
+  await checkAccessibility(await theme(page))(page, '再加一笔');
+  await page.getByLabel(/^到哪天为止/).fill('2099-12-31');
+  await expect(added).not.toContainText('改成');
+  await clickPaid(page.getByRole('button', { name: '批准，花 1.50 元，再给 3.00 元额度' }));
+  await expect(page.getByText('admin 批准了，提交了 1 个')).toBeVisible();
+  const card = page.getByRole('region', { name: '额度', exact: true });
+  await expect(card).toContainText('一共 4.00 元');
+  await expect(card).toContainText('到 2099/12/31 为止');
+
+  // 还没轮到交的是哪几个，由后台决定，所以只换掉数目，点了之后发出去的是真的。
+  await page.route('**/api/agent/unfinished*', (route) =>
+    route.fulfill({
+      json: { unsent: { jobs: 2, free: 0, cents: 300 }, sent: { jobs: 1, free: 0, cents: 150 } },
+    }),
+  );
+  await card.getByRole('button', { name: '收回' }).click();
+  const asked = page.getByRole('alertdialog');
+  await expect(asked).toContainText('已经提交的 3 个照常做、照常扣费');
+  await asked.getByRole('button', { name: '收回' }).click();
+  const left = card.getByRole('region', { name: '《停下之后》还会照常做完的任务' });
+  await expect(left).toContainText('还有 2 个真实任务已经提交、还没交给供应商，一共 3.00 元');
+  await expect(left).toContainText('会照常交、照常扣费');
+  await left.getByRole('button', { name: '把还没交出去的 2 个也取消' }).click();
+  await expect(left.getByRole('status').first()).toBeVisible();
+
+  await panel(page).getByRole('button', { name: '让它停下' }).click();
+  const stopped = panel(page).getByRole('region', { name: '还会照常做完的任务', exact: true });
+  await expect(stopped).toContainText('还有 2 个真实任务已经提交');
+  await expect(panel(page)).toContainText('也不能再花钱');
+  await checkAccessibility(await theme(page))(page, '停下之后还有几个');
+  await panel(page).getByRole('button', { name: '让它继续' }).click();
+  await expect(stopped).toHaveCount(0);
   agent.leave();
 });

@@ -24,7 +24,7 @@ import { createChangeFeed } from './change-feed.ts';
 import type { AppConfig } from './config.ts';
 import { ApiError, handleError } from './errors.ts';
 import { agentRoutes } from './routes/agent.ts';
-import { approvalRoutes, proposalRoutes } from './routes/approvals.ts';
+import { allowanceRoutes, approvalRoutes, proposalRoutes } from './routes/approvals.ts';
 import { batchRoutes } from './routes/batches.ts';
 import { candidateRoutes } from './routes/candidates.ts';
 import { canvasRoutes } from './routes/canvas.ts';
@@ -166,9 +166,10 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
     }
   });
   addRoutes(app, { db, pool, media, config });
-  agentRoutes(app, { agent });
+  agentRoutes(app, { agent, db });
   // 批准的接口只在网页这一份里登记，agent 的那一份里没有。
   approvalRoutes(app, { approvals });
+  allowanceRoutes(app, { db });
   changeRoutes(app, { db, feed: createChangeFeed(pool, app.log), viewing });
   // 未知接口也要先登录，并且不会落到下面的界面文件上。
   app.all('/api/*', async () => {

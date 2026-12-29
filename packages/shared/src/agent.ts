@@ -1,5 +1,7 @@
 import { z } from 'zod';
+import type { Allowance } from './allowances.ts';
 import type { ApprovalSummary } from './approvals.ts';
+import type { HeldCancellation } from './jobs.ts';
 
 /** 主人的原话最多多少字。一两句就够。 */
 export const AGENT_QUOTE_MAX_LENGTH = 300;
@@ -66,9 +68,28 @@ export interface AgentOverview {
   stopped: { at: string; by: string } | null;
   /** 等主人批准的。total 是全部作品的份数，here 是在看的这部作品的，没有在作品里时是全部。 */
   approvals: { total: number; here: ApprovalSummary[] };
+  /** 在看的这部作品现在的额度。没有给过，或者没有在作品里为 null。 */
+  allowance: Allowance | null;
   /** 新的在前。 */
   activities: AgentActivity[];
 }
+
+/** 几个任务，一共占用多少分。free 是里面用自己部署的模型、不收钱的。 */
+export interface JobCount {
+  jobs: number;
+  free: number;
+  cents: number;
+}
+/** agent 提的、还没有做完的真实任务。让它停下、收回额度之后照常交、照常扣费。 */
+export interface AgentUnfinished {
+  /** 还没有交给供应商，能取消。 */
+  unsent: JobCount;
+  /** 已经交给供应商，会做完。 */
+  sent: JobCount;
+}
+export const agentUnfinishedQuerySchema = z.strictObject({ workId: z.uuid().optional() });
+/** 把还没交出去的一起取消之后，每一个怎么样了。 */
+export type AgentCancellation = Omit<HeldCancellation, 'held'>;
 
 export const agentOverviewQuerySchema = z.strictObject({ workId: z.uuid().optional() });
 

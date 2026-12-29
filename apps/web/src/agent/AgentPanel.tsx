@@ -21,6 +21,7 @@ import { ago, useNow } from '../ago.ts';
 import { ApiFailure, api } from '../api.ts';
 import { describeTotal } from '../approvals/words.ts';
 import { agentPath, approvalPath } from '../links.ts';
+import { formatYuan } from '../money.ts';
 import { Problem } from '../Problems.tsx';
 import { NotLoaded } from '../shell/NotLoaded.tsx';
 import { Badge } from '../ui/Badge.tsx';
@@ -31,6 +32,7 @@ import { Notice } from '../ui/Notice.tsx';
 import { notify } from '../ui/Toast.tsx';
 import { useAction } from '../useAction.ts';
 import { useAgent } from './AgentProvider.tsx';
+import { UnfinishedJobs } from './UnfinishedJobs.tsx';
 import './agent.css';
 
 /** 右边一栏：agent 做了什么、因为主人的哪句话，能改回去，也能让它停下。 */
@@ -53,6 +55,13 @@ export function AgentPanel() {
         </div>
       )}
       <Waiting approvals={data.approvals.here} />
+      {data.allowance && (
+        <p className="agent-allowance">
+          {data.stopped ? '停着，额度现在用不了，还剩 ' : '额度还能花 '}
+          <b>{formatYuan(data.allowance.leftCents)}</b>
+          <Link to="/approvals">改或收回</Link>
+        </p>
+      )}
       {data.activities.length === 0 ? (
         <p className="muted agent-empty">
           它在这里还没有做过什么。做了的都会列出来，不花钱的能改回去。
@@ -128,10 +137,11 @@ function Control({ overview: { connected, stopped } }: { overview: AgentOverview
         <Notice tone="warning" role="status">
           <p>
             {stopped.by}{' '}
-            让它停下了。它现在只能看，不能改。已经提交的模拟任务会照常做完，不算它还在动。
+            让它停下了。它现在只能看，不能改，也不能再花钱。已经提交的任务照常做完，不算它还在动。
           </p>
         </Notice>
       )}
+      {stopped && <UnfinishedJobs />}
       <Problem text={problem} />
     </>
   );

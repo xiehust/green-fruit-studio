@@ -134,7 +134,12 @@ test('每一笔都查得到是谁批准的、谁提的、因为哪句话；主�
   const { id } = await propose([story.shot]);
   const { jobs } = await approve(id);
   const job = await me.readJob(jobs[0]?.id ?? '');
-  expect(job.origin).toEqual({ agent: 'Claude Code', quote: WORDS.owner_words, approvalId: id });
+  expect(job.origin).toEqual({
+    agent: 'Claude Code',
+    quote: WORDS.owner_words,
+    approvalId: id,
+    fromAllowance: false,
+  });
   expect(job.createdBy).toBe('owner');
   expect(job.events.map(({ message, by }) => [message, by])).toContainEqual([
     `在网页上批准的，是 Claude Code 提的，因为你说：“${WORDS.owner_words}”`,
