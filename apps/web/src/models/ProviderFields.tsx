@@ -136,6 +136,7 @@ export function KeyFields({
   protocol,
   saved,
   moved = false,
+  works = false,
   keyProblem,
   value,
   onChange,
@@ -146,13 +147,21 @@ export function KeyFields({
   saved: SavedKey | null;
   /** 改了会影响密钥发到哪里的设置。 */
   moved?: boolean;
+  /** 现在保存的连接方式测试通过了。 */
+  works?: boolean;
   /** 服务器不能保存密钥的原因，能保存时为 null。 */
   keyProblem: string | null;
   value: string;
   onChange: (key: string) => void;
 }) {
   const [replacing, setReplacing] = useState(false);
-  if (auth === 'aws') return <AwsIdentity />;
+  if (auth === 'aws') {
+    return works ? (
+      <p className="hint">用服务器自己的 AWS 身份，不用填密钥。测试已经通过，不用再设置。</p>
+    ) : (
+      <AwsIdentity />
+    );
+  }
   if (!needsKey(auth)) {
     return (
       <p className="hint">
@@ -173,8 +182,7 @@ export function KeyFields({
         <Notice tone="warning" role="status">
           <p>
             <strong>要重新填写密钥。</strong>
-            你改了接口类型、地址、区域或鉴权方式，密钥会发到新的地方。如果沿用旧密钥，别人进到这一页，
-            把地址改成自己的，就能收到它。
+            你改了接口类型、地址、区域或鉴权方式，密钥会发到新的地方。如果沿用旧密钥，别人进到这一页，把地址改成自己的，就能收到它。
           </p>
         </Notice>
       )}

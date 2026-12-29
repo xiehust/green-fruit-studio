@@ -12,6 +12,7 @@ import {
   save,
   signIn,
 } from './support.ts';
+import { baseUrlOf } from './text-providers.ts';
 
 type Theme = 'dark' | 'light';
 const THEMES: Theme[] = ['dark', 'light'];
@@ -311,6 +312,65 @@ for (const color of THEMES) {
       await answer(page, '删除地点', '删除地点');
       await expect(page.getByText('已删除地点“旧站台”')).toBeVisible();
       await check(page, '通知', { popup: true });
+    });
+
+    test('模型：还没有供应商、添加、测试通过和没通过、要重新填密钥', async ({ page }) => {
+      test.slow();
+      await signIn(page);
+      await page.goto('/models/new');
+      await expect(page.getByRole('link', { name: 'Amazon Bedrock' })).toBeVisible();
+      await check(page, '选接口类型');
+      await page.getByRole('link', { name: 'Amazon Bedrock' }).click();
+      await expect(page.getByText('aws sts get-caller-identity')).toBeVisible();
+      await check(page, '添加 Bedrock');
+      await page.goto('/models/new/openai');
+      await page.getByLabel('名称').fill(`检查模型${label}`);
+      await page.getByLabel('接口地址').fill(baseUrlOf('openai'));
+      await page.getByRole('textbox', { name: '密钥' }).fill('axe-key-0000-1111');
+      await page.getByRole('button', { name: /^保存，/ }).click();
+      await expect(page.getByText('还没有模型。')).toBeVisible();
+      await check(page, '供应商，还没有模型');
+      for (const model of ['slow-writer', 'missing-writer']) {
+        await page.getByRole('button', { name: '添加模型' }).click();
+        await page.getByLabel('模型名').fill(model);
+        await check(page, '添加模型');
+        await page.getByRole('button', { name: '添加', exact: true }).click();
+        await expect(page.getByRole('row', { name: new RegExp(model) })).toBeVisible();
+      }
+      const result = page.getByRole('region', { name: '测试结果' });
+      await page.getByRole('button', { name: '测试 slow-writer' }).click();
+      await expect(result.getByRole('progressbar')).toBeVisible();
+      await check(page, '正在测试');
+      await expect(result).toContainText('连接正常');
+      await check(page, '测试通过');
+      await page.getByRole('button', { name: '测试 missing-writer' }).click();
+      await expect(result).toContainText('没有这个模型');
+      await page.getByRole('switch', { name: '启用 slow-writer' }).click();
+      await expect(page.getByRole('switch', { name: '启用 slow-writer' })).not.toBeChecked();
+      await page.getByRole('button', { name: '修改 missing-writer' }).click();
+      await page.getByLabel('接口地址').fill('https://other.example');
+      await expect(page.getByText('要重新填写密钥。')).toBeVisible();
+      await check(page, '测试没通过，要重新填密钥，正在修改模型');
+      await page.getByRole('button', { name: '更多操作' }).click();
+      await expect(page.getByRole('menuitem', { name: '删除供应商' })).toBeVisible();
+      await check(page, '供应商的菜单', { popup: true });
+      await page.keyboard.press('Escape');
+      page.once('dialog', (dialog) => dialog.accept());
+      await page.goto('/models/simulated');
+      await expect(page.getByRole('heading', { level: 1 })).toContainText('模拟模型');
+      await check(page, '模拟模型');
+      await page.route('**/api/model-settings', async (route) => {
+        const settings = await (await route.fetch()).json();
+        await route.fulfill({
+          json: { ...settings, providers: [], canSaveKeys: false, keyProblem: '没有主密钥' },
+        });
+      });
+      await page.goto('/models');
+      await expect(page.getByRole('heading', { level: 1 })).toHaveText('接入你自己的文字模型');
+      await check(page, '第一次打开模型页');
+      await page.getByRole('link', { name: 'OpenAI 兼容' }).click();
+      await expect(page.getByText('openssl rand -hex 32')).toBeVisible();
+      await check(page, '没有主密钥');
     });
 
     test('集、镜头、生成记录，包括可能过期和状态不明', async ({ page }) => {

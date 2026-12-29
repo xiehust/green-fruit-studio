@@ -5,7 +5,7 @@ import {
   type Provider,
   type TextModelSettings,
 } from '@green-fruit/shared';
-import { ArrowLeft, ArrowRight, CircleHelp, ShieldCheck, Undo2 } from 'lucide-react';
+import { ArrowLeft, Check, CircleHelp, ShieldCheck, Undo2 } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router';
 import { api } from '../api.ts';
@@ -18,6 +18,7 @@ import {
   returnPath,
   useNow,
 } from '../models/describe.ts';
+import { keepFocus } from '../models/keepFocus.ts';
 import { ModelTable } from '../models/ModelTable.tsx';
 import { ChooseProtocol, NewProvider } from '../models/NewProvider.tsx';
 import { ProviderMark } from '../models/ProviderMark.tsx';
@@ -164,7 +165,7 @@ function ProviderList({
         search={search}
         mark={<ProviderMark kind="simulated" name="模拟" />}
         name="模拟模型"
-        note="不联网、不花钱，用来试流程"
+        note="不联网，不花钱"
         badge={{ text: '内置' }}
       />
       <hr className="providers-line" />
@@ -379,7 +380,7 @@ function ProviderDetail({
         busy={busy}
         now={now}
         onSaved={() => void refresh()}
-        onTest={(model) => void test(model)}
+        onTest={(model) => void keepFocus(() => test(model))}
         onSetDisabled={(disable) => void setDisabled(providerItem, disable)}
         onRemove={() => void remove(providerItem)}
       />
@@ -390,9 +391,11 @@ function ProviderDetail({
         busy={busy}
         now={now}
         onChanged={() => void refresh()}
-        onTest={(model) => void test(model)}
-        onSetDisabled={(model, disable) => void setDisabled(itemOf(model), disable)}
-        onRemove={(model) => void remove(itemOf(model))}
+        onTest={(model) => void keepFocus(() => test(model))}
+        onSetDisabled={(model, disable) =>
+          void keepFocus(() => setDisabled(itemOf(model), disable))
+        }
+        onRemove={(model) => void keepFocus(() => remove(itemOf(model)))}
       />
       {children}
       <Promises />
@@ -417,10 +420,10 @@ function NextStep({
   if (chosen?.lastTest?.ok) {
     return back ? (
       <Notice tone="success" label="下一步">
-        <p>
-          设置好了，拆剧本会用 <strong>{chosen.name}</strong>。
-        </p>
-        <div className="actions">
+        <div className="setup-done">
+          <p>
+            设置好了，拆剧本会用 <strong>{chosen.name}</strong>。
+          </p>
           <ButtonLink to={back} size="small" variant="primary" icon={Undo2}>
             回到剧本
           </ButtonLink>
@@ -429,27 +432,27 @@ function NextStep({
     ) : null;
   }
   const steps = [
+    { text: '添加供应商', done: true },
     { text: '加一个模型', done: usable.length > 0 },
     { text: '测试连接', done: usable.some((model) => model.lastTest?.ok) },
     { text: '让“拆剧本”用它', done: chosen !== undefined },
   ];
-  // 已经在用别家的模型时，这一家不是非用不可，不催。
-  if (defaultId !== null && !chosen && steps[1]?.done) return null;
+  // 已经在用别家的模型时，这一家不是非用不可，测试通过就不催了。
+  if (defaultId !== null && !chosen && steps[2]?.done) return null;
   const next = steps.findIndex((step) => !step.done);
   return (
-    <ol className="next-steps" aria-label="下一步">
-      <li className="done">
-        <span className="visually-hidden">已完成：</span>添加供应商
-      </li>
+    <ol className="setup-steps" aria-label="设置进度">
       {steps.map(({ text, done }, index) => (
         <li
           key={text}
           className={classes(done && 'done', index === next && 'current')}
           aria-current={index === next ? 'step' : undefined}
         >
-          <ArrowRight size={13} aria-hidden />
-          {done && <span className="visually-hidden">已完成：</span>}
+          <span className="setup-mark" aria-hidden="true">
+            {done ? <Check size={12} strokeWidth={2.6} /> : index + 1}
+          </span>
           {text}
+          {done && <span className="visually-hidden">（已完成）</span>}
         </li>
       ))}
     </ol>

@@ -1,4 +1,4 @@
-import { FORMAT_LEVEL_LABELS, type FormatLevel, type TestSteps } from '@green-fruit/shared';
+import type { FormatLevel, TestSteps } from '@green-fruit/shared';
 import type { TextErrorCode, TextUsage } from '../text.ts';
 import {
   type ClientOptions,
@@ -57,6 +57,12 @@ const CHECKS: Record<FormatLevel, { prompt: Prompt; works(raw: string): boolean 
   json_schema: { prompt: PROBE, works: (raw) => matches(extractJson(raw)?.value) },
   json_object: { prompt: PROBE, works: isJson },
   prompt: { prompt: withInstructions(PROBE), works: (raw) => matches(extractJson(raw)?.value) },
+};
+
+const WORKS: Record<FormatLevel, string> = {
+  json_schema: '连接正常，能严格按给定的格式回答',
+  json_object: '连接正常。它只保证回答是 JSON，字段偶尔会写错，由程序核对',
+  prompt: '连接正常。它不支持格式约束，只能在提示词里要求，出错会多一些，由程序核对',
 };
 
 function matches(value: unknown): boolean {
@@ -148,7 +154,7 @@ export async function probeTextModel(
       return done({
         ok: true,
         problem: null,
-        message: `连接正常。格式约束：${FORMAT_LEVEL_LABELS[level]}`,
+        message: WORKS[level],
         formatLevel: level,
       });
     }

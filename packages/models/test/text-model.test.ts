@@ -472,7 +472,8 @@ describe.each(['openai', 'anthropic', 'bedrock'] as const)('%s', (protocol) => {
 
     test('写不出合格的内容时接着试低一级；正式使用时不自动再发', async () => {
       if (protocol === 'openai') return;
-      const finish = protocol === 'anthropic' ? 'schema_enforcement_failed' : 'malformed_model_output';
+      const finish =
+        protocol === 'anthropic' ? 'schema_enforcement_failed' : 'malformed_model_output';
       const respond = (request: { level: FormatLevel }) =>
         request.level === 'prompt' ? { text: answerFor('prompt') } : { text: '', finish };
       provider.respondWith(respond);

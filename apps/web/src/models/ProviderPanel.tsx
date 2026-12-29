@@ -126,6 +126,7 @@ export function ProviderPanel({
           protocol={editor.form.protocol}
           saved={editor.saved.key}
           moved={editor.moved}
+          works={tone === 'ok' && !editor.moved}
           keyProblem={keyProblem}
           value={editor.key}
           onChange={editor.changeKey}
