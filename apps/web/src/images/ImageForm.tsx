@@ -192,7 +192,7 @@ export function ImageForm({
           </div>
         ) : (
           <p className="hint">
-            还没有选文字模型，请自己写英文。
+            还没有选语言模型，请自己写英文。
             <SettingsLink reference={reference}>去选一个，让它把中文整理成英文</SettingsLink>
           </p>
         )}

@@ -73,7 +73,7 @@ export function imageRoutes(
       if (await isSubmitted(db, input.requestId)) return readState(id);
       const context = await readContext(id);
       const quote = quoteWriter(context, input);
-      if (!quote) throw notReady('还没有选文字模型，请自己写英文，或者先在“模型”页设置');
+      if (!quote) throw notReady('还没有选语言模型，请自己写英文，或者先在“模型”页设置');
       if (quote.fingerprint !== input.fingerprint) throw quoteChanged();
       const problem = context.sourceProblem ?? quote.problem;
       if (problem) throw notReady(problem);

@@ -166,7 +166,7 @@ npm run demo:create -- --username 用户名
 
 - 现在能用的是 Amazon Bedrock 上的 Stability，0.07 美元一张。先加一个 Amazon Bedrock 供应商，再把它选给“角色定稿图”和“地点定稿图”。
 - 它需要 `bedrock:InvokeModel` 权限，固定用 `us-west-2`，和供应商里填的区域无关。用短期的 Bedrock API 密钥时，要在这个区域创建。
-- 中文描述由“整理生图提示词”选的文字模型写成英文，没有单独选时用拆剧本的那个。都没有时自己写英文。
+- 中文描述由“整理生图提示词”选的语言模型写成英文，没有单独选时用拆剧本的那个。都没有时自己写英文。
 - 它会在 2027-05-09 停用，见[调研](docs/research/bedrock-image.md)。
 
 ## 导入剧本
