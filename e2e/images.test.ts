@@ -60,6 +60,8 @@ test('模拟的：点一次就出三视图，整套放进图位，只换一格�
   await setBudget(page);
 
   await expect(bar(page)).toContainText('现在是模拟的，图只用来走通流程');
+  // 按钮上的字最长的时候，也不会撑到卡片外面。
+  expect(await bar(page).evaluate((box) => box.scrollWidth - box.clientWidth)).toBe(0);
   await button(page, '换一个底图').click();
   await page.getByRole('radio', { name: '长外套' }).check();
   await page.keyboard.press('Escape');

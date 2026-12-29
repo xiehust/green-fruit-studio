@@ -305,7 +305,11 @@ test('要紧的排不进图片模型看得清的长度，就不能用；不太�
     `原文 ${long}`,
     '原文 shoes',
   ]);
-  const tooLong = { ...good, key: [part('young woman'), part(long), part('white shirt')] };
+  const tooLong = {
+    ...good,
+    rest: [],
+    key: [part('young woman'), part(long), part('white shirt')],
+  };
   expect(checkImagePrompt(input, tooLong)).toMatchObject({
     problem: expect.stringContaining('请把外观描述或关键外貌删短一些'),
     tooLong: { zh: [`原文 ${long}`, '原文 white shirt'] },

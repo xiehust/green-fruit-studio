@@ -56,11 +56,26 @@
 .image-bar {
   position: relative;
   display: grid;
+  /* 不让长的按钮把整块撑到卡片外面。 */
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   padding: 12px 14px;
   background: var(--bg-card);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-card);
+}
+
+.image-bar > .button {
+  height: auto;
+  min-height: 42px;
+  padding-block: 8px;
+  white-space: normal;
+}
+
+.image-count .field,
+.image-count .select {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .image-bar header {

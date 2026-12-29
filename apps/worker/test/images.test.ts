@@ -370,7 +370,7 @@ test('点一次就好：先整理成英文再出图，一起占用预算；描�
     expect(body.image).toBe(base.toString('base64'));
     // 先是画什么和画风，再是人和衣服，背景在最后。
     expect(body.prompt).toMatch(
-      /^character turnaround sheet.*cel shading\. young woman aged 20, .*small mole\. full body front view.*background$/,
+      /^character turnaround sheet.*cel shading\. young woman aged 20, .*small mole\. full body, .*grey background/,
     );
     // 固定的几样还在，重复的只留一个。
     expect(body.negative_prompt).toBe(
