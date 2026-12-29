@@ -1,0 +1,382 @@
+import {
+  applyRescript,
+  diffText,
+  planRescript,
+  type RescriptChange,
+  type RescriptDecision,
+  RescriptError,
+  type RescriptInput,
+} from '@green-fruit/shared';
+import { expect, test } from 'vitest';
+import {
+  confirmedEpisode,
+  decideAll,
+  inputOf,
+  toEpisode,
+} from '../../../test/support/rescripts.ts';
+
+const SCRIPT = [
+  '1-1 旧站台 夜 外',
+  '雨水顺着生锈的站牌往下淌。',
+  '陆沉站在站牌下，低头看着一张旧车票。',
+  '阿栀：你怎么还在这里？',
+  '陆沉（低声）：等最后一班车。',
+  '1-2 末班车厢 夜 内',
+  '阿栀靠着车窗坐下。她闭上了眼睛。',
+  '陆沉：到了我叫你。',
+];
+
+async function setUp(change: (paragraphs: string[]) => void, script = SCRIPT) {
+  const state = await confirmedEpisode(script);
+  const next = [...script];
+  change(next);
+  const input = inputOf(state, script, next);
+  return { state, next, input, plan: planRescript(input) };
+}
+const only = <K extends RescriptChange['kind']>(changes: RescriptChange[], kind: K) => {
+  expect(changes.map((change) => change.kind)).toEqual([kind]);
+  return changes[0] as Extract<RescriptChange, { kind: K }>;
+};
+const shotsOf = (input: RescriptInput) => input.episode.scenes.flatMap((scene) => scene.shots);
+const shotWith = (input: RescriptInput, words: string) => {
+  const found = shotsOf(input).find(
+    (shot) => shot.action.includes(words) || shot.lines.some((line) => line.text.includes(words)),
+  );
+  if (!found) throw new Error(`没有写着“${words}”的镜头`);
+  return found;
+};
+const targetShots = (input: RescriptInput, decisions: RescriptDecision[]) =>
+  applyRescript(input, decisions).scenes.flatMap((scene) => scene.shots);
+
+test('改了台词：只列出这一句，照着改之后编号不变，别的镜头都不变', async () => {
+  const { input, plan } = await setUp((text) => {
+    text[3] = '阿栀：你怎么一个人在这里？';
+  });
+  const change = only(plan.changes, 'line');
+  const before = shotWith(input, '你怎么还在这里');
+  expect(change).toMatchObject({
+    shotId: before.id,
+    before: { text: '你怎么还在这里？' },
+    after: { text: '你怎么一个人在这里？' },
+    choices: ['follow', 'keep', 'own'],
+    preset: null,
+    edited: false,
+  });
+  expect(() => applyRescript(input, [])).toThrow(new RescriptError('还有 1 处没有决定'));
+
+  const after = targetShots(input, [{ key: change.key, choice: 'follow' }]);
+  for (const shot of shotsOf(input)) {
+    const now = after.find((one) => one.id === shot.id);
+    const texts = shot.lines.map(({ id, text }) =>
+      id === change.lineId ? { id, text: '你怎么一个人在这里？' } : { id, text },
+    );
+    expect(now?.lines.map(({ id, text }) => ({ id, text }))).toEqual(texts);
+    expect([now?.action, now?.durationMs]).toEqual([shot.action, shot.durationMs]);
+  }
+});
+
+test.each([
+  ['引号', '阿栀：“你怎么还在这里？”', []],
+  ['后面多了动作', '阿栀：“你怎么还在这里？”她转身就走。', ['action']],
+  ['前面多了括号', '阿栀（冷笑）：你怎么还在这里？', ['line']],
+  ['后面多了一句', '阿栀：你怎么还在这里？走吧。', ['line']],
+  ['中间多了括号', '阿栀：你怎么（停顿）还在这里？', ['line']],
+  ['换了人', '陆沉：你怎么还在这里？', ['line']],
+])('台词前后的字变了：%s', async (_, text, kinds) => {
+  const { plan } = await setUp((paragraphs) => {
+    paragraphs[3] = text;
+  });
+  expect(plan.changes.map((change) => change.kind)).toEqual(kinds);
+  if (kinds.length === 0) expect(plan.unaffected).toHaveLength(1);
+});
+
+test('括号里的语气跟着改，括号和引号外面的字不会进到台词里', async () => {
+  const { plan } = await setUp((paragraphs) => {
+    paragraphs[4] = '陆沉（大笑）：“等最后一班车。”';
+  });
+  expect(only(plan.changes, 'line')).toMatchObject({
+    before: { text: '等最后一班车。', tone: '低声' },
+    after: { text: '等最后一班车。', tone: '大笑' },
+    problems: [],
+  });
+});
+
+test('换了说话的人：认识的直接写上，并且让他出场；不认识的要问', async () => {
+  const { input, plan } = await setUp((paragraphs) => {
+    paragraphs[3] = '陆沉：你怎么还在这里？';
+    paragraphs[7] = '陆沉沉：到了我叫你。';
+  });
+  const [known, unknown] = plan.changes;
+  const luchen = input.known.characters.find((one) => one.name === '陆沉');
+  if (known?.kind !== 'line' || unknown?.kind !== 'line') throw new Error('应该是两句台词');
+  expect(known.after.characterId).toBe(luchen?.id);
+  expect(unknown).toMatchObject({ problems: ['speaker'], choices: ['keep', 'own'] });
+
+  const own = { character: { name: '陆沉沉' }, text: '到了我叫你。', tone: '', offscreen: false };
+  const after = targetShots(input, [
+    { key: known.key, choice: 'follow' },
+    { key: unknown.key, choice: 'own', own: { lines: [own] } },
+  ]);
+  const cast = after.find((shot) => shot.id === known.shotId)?.cast;
+  expect(cast?.map((one) => one.character)).toContainEqual({ id: luchen?.id });
+  const other = after.find((shot) => shot.id === unknown.shotId);
+  expect(other?.lines).toMatchObject([{ id: unknown.lineId, character: { name: '陆沉沉' } }]);
+  expect(other?.cast).toContainEqual({ character: { name: '陆沉沉' }, lookId: null });
+});
+
+test('叙述改了：整句照抄的能照着改，主人改写过的只能自己来，一个字都不替他动', async () => {
+  const change = (paragraphs: string[]) => {
+    paragraphs[6] = '阿栀靠着车窗坐下。她望着窗外发呆。';
+  };
+  const { input, plan } = await setUp(change);
+  const action = only(plan.changes, 'action');
+  expect(action).toMatchObject({
+    before: '阿栀靠着车窗坐下。她闭上了眼睛。',
+    after: '阿栀靠着车窗坐下。她望着窗外发呆。',
+  });
+
+  const shot = shotWith(input, '闭上了眼睛');
+  shot.action = `镜头缓缓推近。${shot.action}`;
+  const rewritten = only(planRescript(input).changes, 'action');
+  expect(rewritten).toMatchObject({
+    after: null,
+    problems: ['rewritten'],
+    choices: ['keep', 'own'],
+  });
+  expect(() => applyRescript(input, [{ key: rewritten.key, choice: 'follow' }])).toThrow(
+    RescriptError,
+  );
+  const kept = targetShots(input, [{ key: rewritten.key, choice: 'keep' }]);
+  expect(kept.find((one) => one.id === shot.id)?.action).toBe(shot.action);
+});
+
+test('主人在镜头里改过的台词，写明改过，由他决定', async () => {
+  const { input } = await setUp((paragraphs) => {
+    paragraphs[3] = '阿栀：你怎么一个人在这里？';
+  });
+  const line = shotWith(input, '你怎么还在这里').lines[0];
+  if (!line) throw new Error('没有台词');
+  line.text = '你还没走？';
+  expect(only(planRescript(input).changes, 'line')).toMatchObject({
+    edited: true,
+    before: { text: '你还没走？' },
+  });
+  line.text = '你怎么一个人在这里？';
+  const { changes, unaffected } = planRescript(input);
+  expect([changes, unaffected.map((one) => one.reason)]).toEqual([[], ['already']]);
+});
+
+test('删掉的默认保留镜头；决定删掉的才删', async () => {
+  const { input, plan } = await setUp((paragraphs) => paragraphs.splice(1, 1));
+  const gone = plan.changes.find((change) => change.kind === 'shot_gone');
+  const shot = shotWith(input, '生锈的站牌');
+  if (shot.source?.paragraphs.length !== 1) throw new Error('这个镜头应该只有一段');
+  expect(gone).toMatchObject({ shotId: shot.id, preset: 'keep' });
+  const ids = (decisions: RescriptDecision[]) => targetShots(input, decisions).map((one) => one.id);
+  expect(ids([])).toContain(shot.id);
+  expect(ids([{ key: gone?.key ?? '', choice: 'follow' }])).not.toContain(shot.id);
+});
+
+test('新加的：先按原文摆好，放在前一段的镜头后面；每一段都要有去处', async () => {
+  const { input, plan } = await setUp((paragraphs) => {
+    paragraphs.splice(4, 0, '远处传来汽笛声。', '阿栀：车来了。');
+  });
+  const added = only(plan.changes, 'added');
+  const previous = shotWith(input, '你怎么还在这里');
+  expect(added).toMatchObject({
+    next: [5, 6],
+    preset: null,
+    place: { after: previous.id },
+    draft: {
+      groups: [
+        { scene: null, shots: [{ action: '远处传来汽笛声。' }, { lines: [{ text: '车来了。' }] }] },
+      ],
+    },
+  });
+  const [group] = added.draft.groups;
+  const partial = {
+    ...added.draft,
+    groups: [{ scene: null, shots: group?.shots.slice(0, 1) ?? [] }],
+  };
+  expect(() =>
+    applyRescript(input, [{ key: added.key, choice: 'own', own: { shots: partial } }]),
+  ).toThrow('第 6 段还没有放进镜头');
+
+  const after = targetShots(input, [
+    { key: added.key, choice: 'own', own: { shots: added.draft } },
+  ]);
+  const at = after.findIndex((shot) => shot.id === previous.id);
+  expect(after.slice(at + 1, at + 3).map((shot) => [shot.id, shot.source?.paragraphs])).toEqual([
+    [null, [5]],
+    [null, [6]],
+  ]);
+});
+
+test('标题标准的新场，先摆成新的一场', async () => {
+  const { input, plan } = await setUp((paragraphs) => {
+    paragraphs.push('1-3 医院天台 清晨 外', '阿栀推开铁门。');
+  });
+  const added = only(plan.changes, 'added');
+  const { scenes } = applyRescript(input, [
+    { key: added.key, choice: 'own', own: { shots: added.draft } },
+  ]);
+  expect(scenes.map(({ id, location, time }) => [id !== null, location, time])).toEqual([
+    [true, '旧站台', '夜，外景'],
+    [true, '末班车厢', '夜，内景'],
+    [false, '医院天台', '清晨，外景'],
+  ]);
+});
+
+test('场次标题改了地点和时间；主人改过时间的只作建议', async () => {
+  const { input, plan } = await setUp((paragraphs) => {
+    paragraphs[5] = '1-2 末班车厢 清晨 内';
+  });
+  const scene = only(plan.changes, 'scene');
+  expect(scene).toMatchObject({
+    before: { location: '末班车厢', time: '夜，内景' },
+    after: { location: '末班车厢', time: '清晨，内景' },
+    problems: [],
+  });
+  const target = applyRescript(input, [{ key: scene.key, choice: 'follow' }]);
+  expect(target.scenes[1]?.time).toBe('清晨，内景');
+  const second = input.episode.scenes[1];
+  if (second) second.time = '雨夜，灯光昏黄';
+  expect(only(planRescript(input).changes, 'scene')).toMatchObject({
+    problems: ['heading'],
+    choices: ['keep', 'own'],
+  });
+});
+
+test('整场换了先后，一次挪一场；只挪几段的，挪镜头', async () => {
+  const scenes = await setUp((paragraphs) => {
+    paragraphs.unshift(...paragraphs.splice(5, 3));
+  });
+  const moved = only(scenes.plan.changes, 'moved');
+  expect(moved.sceneId).not.toBeNull();
+  const after = applyRescript(scenes.input, [{ key: moved.key, choice: 'follow' }]);
+  expect(after.scenes.map((scene) => scene.location)).toEqual(['末班车厢', '旧站台']);
+
+  const shots = await setUp((paragraphs) => {
+    paragraphs.splice(3, 0, ...paragraphs.splice(1, 1));
+  });
+  const one = only(shots.plan.changes, 'moved');
+  expect(one.sceneId).toBeNull();
+  const order = targetShots(shots.input, [{ key: one.key, choice: 'follow' }]);
+  const texts = order.map((shot) => shot.action || shot.lines[0]?.text);
+  expect(texts.indexOf('雨水顺着生锈的站牌往下淌。')).toBeGreaterThan(
+    texts.findIndex((text) => text?.startsWith('陆沉站在站牌下')),
+  );
+});
+
+test('挪走、插进合成一段的镜头，都会分开，各自换成新的段', async () => {
+  const { input, plan } = await setUp((paragraphs) => {
+    paragraphs.splice(3, 0, '一只黑猫跑过铁轨。');
+  });
+  const [first, second, third] = shotsOf(input);
+  if (!first || !second || !third) throw new Error('镜头不够');
+  third.segmentId = second.segmentId;
+  const added = only(plan.changes, 'added');
+  expect(added.place).toMatchObject({ after: second.id });
+  const after = targetShots(input, [
+    { key: added.key, choice: 'own', own: { shots: added.draft } },
+  ]);
+  const segmentOf = (id: string) => after.find((shot) => shot.id === id)?.segmentId;
+  expect(segmentOf(first.id)).toBe(first.segmentId);
+  expect(segmentOf(second.id)).toMatch(/^new:/);
+  expect(segmentOf(third.id)).toMatch(/^new:/);
+  expect(segmentOf(third.id)).not.toBe(segmentOf(second.id));
+});
+
+test('手工加的镜头没有出处，一个字都不动，也不会被挪走', async () => {
+  const { input } = await setUp((paragraphs) => {
+    paragraphs.splice(1, 3, '天亮了，站台上空无一人。');
+  });
+  const [scene] = input.episode.scenes;
+  const [first] = scene?.shots ?? [];
+  if (!scene || !first) throw new Error('没有镜头');
+  const mine = {
+    ...structuredClone(first),
+    id: crypto.randomUUID(),
+    action: '主人自己加的',
+    source: null,
+  };
+  scene.shots.splice(1, 0, mine);
+  for (const choice of ['follow', 'keep', 'own'] as const) {
+    const after = targetShots(
+      input,
+      decideAll(input, () => choice),
+    );
+    const now = after.find((shot) => shot.id === mine.id);
+    expect(now).toMatchObject({ action: '主人自己加的', source: null });
+    expect(now?.lines.map((line) => line.text)).toEqual(mine.lines.map((line) => line.text));
+  }
+});
+
+test('照着改过之后换回旧剧本，会列出来再问；全部照旧剧本改，内容和原来一样', async () => {
+  const { state, next, input } = await setUp((paragraphs) => {
+    paragraphs[3] = '阿栀：你怎么一个人在这里？';
+    paragraphs[6] = '阿栀靠着车窗坐下。她望着窗外发呆。';
+  });
+  const target = applyRescript(
+    input,
+    decideAll(input, () => 'follow'),
+  );
+  const back = inputOf(toEpisode(target, state.known), next, SCRIPT, target.omitted);
+  expect(planRescript(back).changes.map((change) => change.kind)).toEqual(['line', 'action']);
+  const again = applyRescript(
+    back,
+    decideAll(back, () => 'follow'),
+  );
+  const words = (shots: { action: string; lines: { text: string }[] }[]) =>
+    shots.map((shot) => [shot.action, shot.lines.map((line) => line.text)]);
+  expect(words(again.scenes.flatMap((scene) => scene.shots))).toEqual(words(shotsOf(input)));
+});
+
+test('同一处决定两次、处理不存在的、不能这样处理的，都不接受', async () => {
+  const { input, plan } = await setUp((paragraphs) => {
+    paragraphs[3] = '阿栀：你怎么一个人在这里？';
+  });
+  const { key } = only(plan.changes, 'line');
+  const tryDecide =
+    (...decisions: RescriptDecision[]) =>
+    () =>
+      applyRescript(input, decisions);
+  expect(tryDecide({ key, choice: 'keep' }, { key, choice: 'follow' })).toThrow('决定了两次');
+  expect(tryDecide({ key: 'line:没有', choice: 'keep' })).toThrow('已经不在了');
+  expect(tryDecide({ key, choice: 'own' })).toThrow('没有写内容');
+});
+
+test('逐字比较不会切开表情符号，零碎的字合成一处', () => {
+  expect(diffText('看📱吧', '看😀吧')).toEqual([
+    { kind: 'same', text: '看' },
+    { kind: 'removed', text: '📱' },
+    { kind: 'added', text: '😀' },
+    { kind: 'same', text: '吧' },
+  ]);
+});
+
+test('最长的一集，整份都改过，也不会算很久', async () => {
+  const random = (seed: number) => {
+    let state = seed;
+    return () => {
+      state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return String.fromCharCode(0x4e00 + (state % 300));
+    };
+  };
+  const [a, b] = [random(1), random(2)];
+  const texts = (next: () => string, count: number, length: number) =>
+    Array.from({ length: count }, () => Array.from({ length }, next).join(''));
+  for (const [count, length] of [
+    [8000, 1],
+    [1000, 8],
+    [100, 80],
+    [1, 8000],
+  ] as const) {
+    const old = texts(a, count, length);
+    const next = texts(b, count, length);
+    const state = await confirmedEpisode(old.slice(0, 200));
+    const at = performance.now();
+    planRescript(inputOf(state, old, next));
+    expect([count, performance.now() - at < 1500]).toEqual([count, true]);
+  }
+});

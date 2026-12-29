@@ -15,7 +15,7 @@ import type { TextRequest } from './text.ts';
 /**
  * 拆剧本的提示词。改了提示词或格式就加 1，任务里记着当时用的是哪一版。
  */
-export const BREAKDOWN_PROMPT_VERSION = 4;
+export const BREAKDOWN_PROMPT_VERSION = 5;
 
 /** 不写长度、数量之类的限制，各家对它们的支持不同，由程序核对。 */
 const answerSchema = z.strictObject({
@@ -110,6 +110,8 @@ const SYSTEM = `你是漫剧的分镜师。把一集剧本拆成场和镜头，�
 export interface BreakdownPromptInput {
   source: ScriptSource;
   known: KnownSettings;
+  /** 只是一集里新加的几段，不是完整的一集。 */
+  isPartial?: boolean;
 }
 
 /** 一段多少字的输出大约是原文的四倍：每个镜头都有景别、动作和引用。思考也算在里面，所以留多一些。 */
@@ -118,7 +120,11 @@ const maxOutputTokens = (length: number) => Math.min(40_000, 8000 + length * 4);
 /** 发给模型的全部内容。提交时原样存进任务，执行时只读它。 */
 export type StoredTextRequest = Omit<TextRequest, 'signal' | 'onProgress'>;
 
-export function writeBreakdownRequest({ source, known }: BreakdownPromptInput): StoredTextRequest {
+export function writeBreakdownRequest({
+  source,
+  known,
+  isPartial = false,
+}: BreakdownPromptInput): StoredTextRequest {
   const { paragraphs } = source;
   const characters = known.characters
     .filter((character) => !character.disabled)
@@ -127,7 +133,9 @@ export function writeBreakdownRequest({ source, known }: BreakdownPromptInput): 
   const user = [
     `作品里已有的角色：${JSON.stringify(characters)}`,
     `作品里已有的地点：${JSON.stringify(locations)}`,
-    '这一集的剧本，每行一段：',
+    isPartial
+      ? '下面只是一集里新加的几段，不是完整的一集，中间可能不相连。看不出地点时填 null。每行一段：'
+      : '这一集的剧本，每行一段：',
     ...paragraphs.map((text, index) => JSON.stringify({ n: index + 1, text })),
   ].join('\n');
   const length = paragraphs.reduce((sum, text) => sum + text.length, 0);

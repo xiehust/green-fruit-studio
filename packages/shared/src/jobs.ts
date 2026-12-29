@@ -279,6 +279,8 @@ export interface Job {
   text: string;
   /** 拆的是哪一集剧本。 */
   scriptEpisodeId: string | null;
+  /** 换剧本时只拆这几段。拆整集、以及别的任务为 null。 */
+  paragraphs: number[] | null;
   /** 文字模型的用量。供应商没有给时为 null。 */
   usage: TextTokens | null;
   /** 文字模型正在回答时，已经收到多少字。 */
