@@ -1,5 +1,4 @@
 import type { NewWorkInput, Scenario } from '@green-fruit/shared';
-import { drawDock, drawPlatform, type Figure } from './pictures.ts';
 
 interface DemoShot {
   /** 出场的人，按下面 people 里的称呼。 */
@@ -29,15 +28,20 @@ export interface DemoStory {
     voiceId: string;
     look: string;
     description: string;
-    figure: Figure;
+    /** 定稿图的文件名，后面接 -front、-side 和 -face。图在 assets/demo，由 npm run demo:draw 画出。 */
+    picture: string;
   }[];
-  location: { name: string; description: string; draw: () => Promise<Buffer> };
+  /** 第一个是这一集用的，其余只定稿，留给以后的场。 */
+  locations: { name: string; description: string; picture: string }[];
   episode: string;
   time: string;
   shots: DemoShot[];
 }
 
-/** 两部示例作品，镜头分别停在不同的进度，一打开就能看到各种情况。 */
+/**
+ * 两部示例作品，镜头分别停在不同的进度，一打开就能看到各种情况。
+ * 第二部的画风是真人，但插画画不出真人，所以那几张参考图上都写着“示意图”。
+ */
 export const STORIES: DemoStory[] = [
   {
     work: {
@@ -51,37 +55,39 @@ export const STORIES: DemoStory[] = [
       {
         name: '阿栀',
         aliases: ['小栀'],
-        appearance: '十七岁，黑色长发，眼神倔强',
+        appearance: '二十四岁，黑色长直发，琥珀色眼睛，左侧戴白色栀子花发卡',
         voiceId: 'simulated:young-woman-calm',
-        look: '校服',
-        description: '白色校服衬衫，袖口挽起',
-        figure: {
-          skin: [246, 214, 190],
-          hair: [38, 34, 48],
-          clothes: [226, 232, 240],
-          longHair: true,
-        },
+        look: '米色大衣',
+        description: '米色羊毛大衣，没有腰带，白色高领毛衣，深色长裤',
+        picture: 'zhi',
       },
       {
         name: '陆沉',
         aliases: [],
-        appearance: '二十岁，深棕短发，身形高瘦',
+        appearance: '二十六岁，黑色短发，灰蓝色眼睛，右眉有一道浅疤，身形高瘦',
         voiceId: 'simulated:young-man-cool',
-        look: '风衣',
-        description: '深蓝色长风衣，领子立起',
-        figure: {
-          skin: [234, 200, 174],
-          hair: [82, 58, 44],
-          clothes: [48, 62, 96],
-          longHair: false,
-        },
+        look: '深灰风衣',
+        description: '深灰蓝色双排扣长风衣，领子立起，黑色圆领毛衣',
+        picture: 'lu',
       },
     ],
-    location: {
-      name: '旧站台',
-      description: '废弃的老站台，铁皮顶棚，木长椅，地面有积水',
-      draw: drawPlatform,
-    },
+    locations: [
+      {
+        name: '旧站台',
+        description: '老旧的小站台，铁皮顶棚，暖黄站灯，红色自动售货机，木长椅，地面有积水',
+        picture: 'station',
+      },
+      {
+        name: '末班车厢',
+        description: '夜里的空车厢，两排绿色长座，白色吊环，窗外是城市灯火',
+        picture: 'carriage',
+      },
+      {
+        name: '医院天台',
+        description: '清晨的天台，晾着白床单，铁栏杆外是城市和初升的太阳',
+        picture: 'rooftop',
+      },
+    ],
     episode: '重逢',
     time: '雨夜，站灯昏黄',
     shots: [
@@ -90,7 +96,7 @@ export const STORIES: DemoStory[] = [
         seconds: 7,
         size: 'medium_close',
         cameraMove: 'push_in',
-        action: '阿栀缓慢抬起伞沿，看着陆沉',
+        action: '阿栀缓慢抬起头，看着陆沉',
         blocking: '阿栀在左，脸朝右；陆沉在右，脸朝左，两人相距两步',
         lines: [
           { speaker: '阿栀', text: '你说过会等我的。', tone: '克制' },
@@ -143,16 +149,11 @@ export const STORIES: DemoStory[] = [
       {
         name: '林岚',
         aliases: [],
-        appearance: '虚构人物，二十八岁，利落短发',
+        appearance: '虚构人物，二十八岁，深棕色利落短发',
         voiceId: 'simulated:young-woman-bright',
         look: '工装',
-        description: '灰蓝色快递工装，反光条磨旧了',
-        figure: {
-          skin: [222, 184, 156],
-          hair: [46, 40, 38],
-          clothes: [94, 116, 136],
-          longHair: false,
-        },
+        description: '灰蓝色快递工装，反光条磨旧了，白色圆领内搭，深色工装裤',
+        picture: 'lin',
       },
       {
         name: '老周',
@@ -160,20 +161,17 @@ export const STORIES: DemoStory[] = [
         appearance: '虚构人物，六十岁，头发花白',
         voiceId: 'simulated:elder',
         look: '旧雨衣',
-        description: '褪色的土黄雨衣',
-        figure: {
-          skin: [206, 164, 134],
-          hair: [178, 178, 176],
-          clothes: [170, 146, 92],
-          longHair: false,
-        },
+        description: '褪色的土黄雨衣，深色雨靴',
+        picture: 'zhou',
       },
     ],
-    location: {
-      name: '货运码头',
-      description: '两侧堆着集装箱，水泥地潮湿，远处是灰色的江面',
-      draw: drawDock,
-    },
+    locations: [
+      {
+        name: '货运码头',
+        description: '两侧堆着集装箱，水泥地潮湿有积水，缆桩边盘着缆绳，远处是灰色的江面和吊车',
+        picture: 'dock',
+      },
+    ],
     episode: '错过的船',
     time: '清晨，阴天',
     shots: [

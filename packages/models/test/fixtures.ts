@@ -1,12 +1,15 @@
 import {
   type ApprovedSnapshot,
   type CharacterSnapshot,
+  DEFAULT_VIDEO_MODEL_ID,
+  findVideoModel,
   type SegmentSnapshot,
   type ShotSnapshot,
-  VIDEO_MODEL,
+  type VideoModel,
 } from '../src/index.ts';
 
-export const { prepare } = VIDEO_MODEL;
+export const H3 = findVideoModel(DEFAULT_VIDEO_MODEL_ID) as VideoModel;
+export const { prepare } = H3;
 
 export const picture = (id: string, purpose: ApprovedSnapshot['images'][number]['purpose']) => ({
   id,

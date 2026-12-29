@@ -19,10 +19,14 @@ export {
 export { estimateEpisode, SEGMENT_LIMITS } from './estimate.ts';
 export {
   type BreakdownInput,
+  DEFAULT_VIDEO_MODEL_ID,
+  findVideoModel,
   SPEECH_MODEL,
   type SpeechInput,
-  VIDEO_MODEL,
+  VIDEO_MODELS,
   type VideoInput,
+  videoModelId,
+  videoModelOf,
 } from './registry.ts';
 export { scheduleLines } from './schedule.ts';
 export type {
@@ -60,10 +64,16 @@ export {
   LinkExpiredError,
   type Material,
   type MaterialFile,
+  modeOf,
+  NeedsPersonError,
+  type QueryContext,
+  RateLimitedError,
   RejectedError,
+  RetryLaterError,
   type VendorIdentity,
   type VideoCapabilities,
   type VideoModel,
+  type VideoModeSpec,
   type VideoStatus,
   type VideoSubmission,
   type VideoUsage,

@@ -133,6 +133,10 @@ export async function recoverInterrupted(
     .selectFrom('jobs')
     .select(['id', 'kind', 'estimated_cents'])
     .where('status', '=', 'submitting')
+    // 供应商保证重复提交只算一次、还能放心再交的不算，后台会接着交。
+    .where((eb) =>
+      eb.or([eb('resubmit_until', 'is', null), eb('resubmit_until', '<=', eb.fn<Date>('now'))]),
+    )
     // 只有这里试过、没有成功的才要等。
     .where((eb) => eb.or([eb('attempts', '=', 0), eb('next_attempt_at', '<=', eb.fn<Date>('now'))]))
     .execute();

@@ -1,9 +1,10 @@
-import type {
-  ConnectionTest,
-  ModelSettings,
-  Protocol,
-  Provider,
-  TextModelSettings,
+import {
+  type ConnectionTest,
+  isVideoProtocol,
+  type ModelSettings,
+  type Protocol,
+  type Provider,
+  type TextModelSettings,
 } from '@green-fruit/shared';
 import { useEffect, useState } from 'react';
 import type { Tone } from '../ui/Badge.tsx';
@@ -29,6 +30,14 @@ export const PROTOCOL_GUIDES: Record<
     address:
       '不带 /v1/messages。官方就是 https://api.anthropic.com，MiniMax 是 https://api.minimax.cn/anthropic',
     model: '照供应商文档里的写法，例如 claude-opus-5-6',
+  },
+  sand_ai: {
+    fits: '用 MAGI-2 生成视频，会真的花钱。用的是 Sand.ai 国内站，按秒收费。',
+    prepare: '开放平台的 API 密钥。要先在它的网站实名认证、充值',
+    name: '例如 Sand.ai',
+    baseUrl: '',
+    address: '',
+    model: '',
   },
   bedrock: {
     fits: '已经有 AWS 账号，想用 Amazon Bedrock 上的模型，不只是 Claude。',
@@ -68,6 +77,10 @@ export function describeProvider(
   if (provider.disabledAt) return { tone: undefined, short: '已停用', full: '已停用' };
   if (provider.key && !provider.key.usable) {
     return { tone: 'bad', short: '要重填密钥', full: '密钥解不开，要重新填' };
+  }
+  // 视频供应商测试的是余额，每次现查，不留记录。
+  if (isVideoProtocol(provider.protocol)) {
+    return { tone: undefined, short: '已填密钥', full: '已填密钥' };
   }
   const latest = latestTest(provider);
   if (!latest) return { tone: undefined, short: '没测试', full: '还没有测试' };

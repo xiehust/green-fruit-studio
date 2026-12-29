@@ -6,13 +6,17 @@ import type { Reporter, Suite, TestCase } from '@playwright/test/reporter';
  * 有一份明显比别的慢时，照 CI 日志更新。
  */
 const SLOW_FILES: Record<string, number> = {
-  'flow.test.ts': 38,
-  'candidates.test.ts': 13,
+  'flow.test.ts': 42,
+  'magi-2.test.ts': 19,
+  'candidates.test.ts': 15,
   'jobs.test.ts': 12,
-  'shell.test.ts': 8,
-  'shots.test.ts': 5,
+  'script-failure.test.ts': 8,
+  'shell.test.ts': 6.5,
   'script.test.ts': 5,
-  'script-failure.test.ts': 5,
+  'script-editing.test.ts': 5,
+  'shots.test.ts': 4.5,
+  'home.test.ts': 4,
+  'settings.test.ts': 3,
 };
 const OTHER_SECONDS = 2;
 

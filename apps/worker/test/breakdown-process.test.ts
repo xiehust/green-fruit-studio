@@ -1,5 +1,5 @@
 import { RECOVER_ATTEMPTS_MAX } from '@green-fruit/jobs';
-import { textRuntimeFromEnv } from '@green-fruit/models/text';
+import { modelRuntimeFromEnv } from '@green-fruit/models/sand-ai';
 import { readSource, SAMPLE_SCRIPT } from '@green-fruit/shared';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { simulatedAnswer } from '../../../test/support/breakdowns.ts';
@@ -32,7 +32,7 @@ afterAll(() => fake.stop());
 beforeEach(async () => {
   fake.respondWith({ text: '{}' });
   studio = await startStudio({
-    config: { text: textRuntimeFromEnv({ MODEL_ALLOWED_HOSTS: fake.host }) },
+    config: { models: modelRuntimeFromEnv({ MODEL_ALLOWED_HOSTS: fake.host }) },
   });
   const client = await studio.signedIn('owner', 'admin');
   me = scriptClient(client);

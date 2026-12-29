@@ -88,12 +88,13 @@ test('按内容识别音频和视频，不完整的、别的格式的都拒绝',
   }
 });
 
+const LIMITS = { maxSide: 5760, maxPixels: null, maxBytes: 30_000_000 };
 test('参考图转正、等比缩小；本来就合适的不处理；原图不变', async () => {
   const sideways = await sharp(await makeImage({ width: 800, height: 600, format: 'jpeg' }))
     .withMetadata({ orientation: 6 })
     .toBuffer();
   await writeFile(at('sideways.jpg'), sideways);
-  const upright = await fitImage(at('sideways.jpg'), 5760);
+  const upright = await fitImage(at('sideways.jpg'), LIMITS);
   expect(await sharp(upright as Buffer).metadata()).toMatchObject({
     width: 600,
     height: 800,
@@ -102,12 +103,30 @@ test('参考图转正、等比缩小；本来就合适的不处理；原图不�
   expect((await sharp(upright as Buffer).metadata()).orientation ?? 1).toBe(1);
 
   await writeFile(at('large.png'), await makeImage({ width: 7200, height: 3000 }));
-  expect(await sharp((await fitImage(at('large.png'), 5760)) as Buffer).metadata()).toMatchObject({
-    width: 5760,
-    height: 2400,
-  });
+  expect(await sharp((await fitImage(at('large.png'), LIMITS)) as Buffer).metadata()).toMatchObject(
+    {
+      width: 5760,
+      height: 2400,
+    },
+  );
   await writeFile(at('fine.webp'), await makeImage({ format: 'webp' }));
-  expect(await fitImage(at('fine.webp'), 5760)).toBeNull();
+  expect(await fitImage(at('fine.webp'), LIMITS)).toBeNull();
+});
+
+test('总像素或文件大小超过上限时也缩小', async () => {
+  await writeFile(at('wide.jpg'), await makeImage({ width: 5000, height: 4000, format: 'jpeg' }));
+  const pixels = await fitImage(at('wide.jpg'), { ...LIMITS, maxPixels: 16_000_000 });
+  const { width, height } = await sharp(pixels as Buffer).metadata();
+  expect(width * height).toBeLessThanOrEqual(16_000_000);
+  expect(width / height).toBeCloseTo(1.25, 2);
+
+  // 随机的杂点压缩不了，重新编码后仍然很大，要一直缩到放得下。
+  const noise = Buffer.from(Array.from({ length: 600 * 400 * 3 }, () => Math.random() * 256));
+  await sharp(noise, { raw: { width: 600, height: 400, channels: 3 } })
+    .png()
+    .toFile(at('noise.png'));
+  const small = await fitImage(at('noise.png'), { ...LIMITS, maxBytes: 200_000 });
+  expect(small?.byteLength).toBeLessThan(200_000);
 });
 
 test('很大的文件边收边写，不整个放进内存；也能只读其中一段', async () => {

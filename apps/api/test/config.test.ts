@@ -51,7 +51,7 @@ test.each([
 });
 
 test('主密钥可以不填；写错时拒绝启动，不输出它的值', () => {
-  const load = (extra: object) => loadConfig({ ...env, ...extra }).app.text;
+  const load = (extra: object) => loadConfig({ ...env, ...extra }).app.models;
   expect(load({}).secrets).toBeNull();
   expect(load({ SECRETS_KEY: '' }).secrets).toBeNull();
   expect(load({ SECRETS_KEY: 'ab'.repeat(32) }).secrets).not.toBeNull();

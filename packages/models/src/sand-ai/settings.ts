@@ -1,0 +1,86 @@
+import { bareHost, isAllowed } from '../text/address.ts';
+import { type TextRuntime, textRuntimeFromEnv } from '../text/store.ts';
+
+/** 国内站。密钥只会发到这里。 */
+const DEFAULT_BASE_URL = 'https://api.sandai.cn';
+/** 官方文档没有写结果文件放在哪个域名，这几个是官方自己的域名。 */
+const DOWNLOAD_DOMAINS = ['sandai.cn', 'sand.ai', 'magi.world'];
+
+/** 官方建议单个任务每 10 秒查一次。 */
+export const POLL_INTERVAL_MS = 10_000;
+/** 官方的默认值。 */
+const BATCH_HOURS = 72;
+
+/** 使用真实模型需要的全部服务器配置。 */
+export interface ModelRuntime extends TextRuntime {
+  sandAi: {
+    baseUrl: string;
+    /** 结果文件只从这些域名和它们的子域名下载。 */
+    downloadDomains: readonly string[];
+    /** 单个任务隔多久查一次。只在测试时改。 */
+    pollIntervalMs: number;
+    /** 批量任务最多等多少小时，到时没有做完就算过期，不收费。 */
+    batchHours: number;
+  };
+}
+
+/** 从环境变量读取。接口服务和后台任务进程用同一份配置，写错时抛出，拒绝启动。 */
+export function modelRuntimeFromEnv(env: NodeJS.ProcessEnv = process.env): ModelRuntime {
+  const runtime = textRuntimeFromEnv(env);
+  const baseUrl = env.SAND_AI_BASE_URL || DEFAULT_BASE_URL;
+  const url = URL.parse(baseUrl);
+  if (!url || url.origin !== baseUrl || !canUse(url, runtime)) {
+    throw new Error(
+      'SAND_AI_BASE_URL 只在测试时使用，要写成 https://主机，不带路径。用 http 的本机地址时，还要在 MODEL_ALLOWED_HOSTS 里放行',
+    );
+  }
+  const extra = (env.SAND_AI_DOWNLOAD_DOMAINS ?? '')
+    .split(',')
+    .map((domain) => domain.trim().toLowerCase())
+    .filter(Boolean);
+  for (const domain of extra) {
+    // 至少两段，免得写成 cn 之后什么都放行。
+    if (/^([a-z0-9-]+\.)+[a-z0-9-]+$/.test(domain)) continue;
+    throw new Error(
+      `SAND_AI_DOWNLOAD_DOMAINS 里的“${domain}”写法不对，要写成域名，例如 files.example.com`,
+    );
+  }
+  const pollIntervalMs = Number(env.SAND_AI_POLL_MS || POLL_INTERVAL_MS);
+  if (!(pollIntervalMs > 0)) throw new Error('SAND_AI_POLL_MS 必须是大于 0 的毫秒数');
+  const batchHours = Number(env.SAND_AI_BATCH_HOURS || BATCH_HOURS);
+  if (!Number.isInteger(batchHours) || batchHours < 1 || batchHours > 168) {
+    throw new Error('SAND_AI_BATCH_HOURS 必须是 1 到 168 的整数，单位是小时');
+  }
+  return {
+    ...runtime,
+    sandAi: {
+      baseUrl,
+      downloadDomains: [...DOWNLOAD_DOMAINS, ...extra],
+      pollIntervalMs,
+      batchHours,
+    },
+  };
+}
+
+const canUse = (url: URL, { allowedHosts }: TextRuntime) =>
+  url.protocol === 'https:' || (url.protocol === 'http:' && isAllowed(url, allowedHosts));
+
+/**
+ * 供应商给的下载地址能不能用。地址由供应商决定，所以不能它说去哪就去哪：
+ * 只允许 https、默认端口和认识的域名。实际连接时还会再检查 IP，不连内网。
+ * 不能用时返回可以直接显示的说明。
+ */
+export function downloadProblem(value: string, runtime: ModelRuntime): string | null {
+  const url = URL.parse(value);
+  if (!url || url.username || url.password) return '供应商给的下载地址写法不对';
+  const isTest = url.protocol === 'http:' && isAllowed(url, runtime.allowedHosts);
+  if (!isTest && (url.protocol !== 'https:' || url.port !== '')) {
+    return '供应商给的下载地址不是普通的 https 地址，没有下载';
+  }
+  const host = bareHost(url.hostname);
+  const known = runtime.sandAi.downloadDomains.some(
+    (domain) => host === domain || host.endsWith(`.${domain}`),
+  );
+  if (known) return null;
+  return `供应商给的下载地址在 ${host}，不在允许的域名里，没有下载。请到官方文档或控制台核对，确认是它的域名之后，在服务器的环境变量 SAND_AI_DOWNLOAD_DOMAINS 里加上，重新启动后台任务进程，再重新下载。重新下载不会再花钱`;
+}

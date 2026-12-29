@@ -19,10 +19,14 @@ export async function signInWithPassword(
   username = 'admin',
   password = ADMIN_PASSWORD,
 ) {
-  // 每个回答都会延长会话。先离开页面，否则还没回来的请求会把旧的会话又写回去。
-  await page.goto('about:blank');
-  await page.context().clearCookies();
-  await page.goto('/');
+  // 每个回答都会延长会话，还没回来的请求会把旧的会话又写回去。先离开页面；离开之后仍可能有
+  // 回答刚好到达，所以没有看到登录页就再清一次。
+  await expect(async () => {
+    await page.goto('about:blank');
+    await page.context().clearCookies();
+    await page.goto('/');
+    await expect(page.getByLabel('用户名')).toBeVisible({ timeout: 2000 });
+  }).toPass();
   await page.getByLabel('用户名').fill(username);
   await page.getByLabel('密码').fill(password);
   await page.getByRole('button', { name: '登录' }).click();

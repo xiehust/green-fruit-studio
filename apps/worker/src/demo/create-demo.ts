@@ -1,13 +1,14 @@
 import { randomBytes } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { createDatabase, createPool, postgresConfigFromEnv } from '@green-fruit/db';
 import { createDiskMediaStore, mediaDirectoryFromEnv, requireFfmpeg } from '@green-fruit/media';
+import { modelRuntimeFromEnv } from '@green-fruit/models/sand-ai';
 import {
   createSimulatedSpeechVendor,
   createSimulatedVideoVendor,
 } from '@green-fruit/models/simulated';
-import { textRuntimeFromEnv } from '@green-fruit/models/text';
 import {
   ACTIVE_STATUSES,
   type Character,
@@ -29,17 +30,20 @@ import { createAccount } from '../../../api/src/accounts.ts';
 import { buildApp } from '../../../api/src/app.ts';
 import { readPassword } from '../../../api/src/cli/password.ts';
 import { textModelOpener } from '../text-model.ts';
+import { onlyVendors } from '../vendors.ts';
 import { runWorker } from '../worker.ts';
-import { drawFigure } from './pictures.ts';
 import { type DemoStory, STORIES } from './stories.ts';
 
 /** 示例里的模拟供应商快一些，不用等很久。 */
-const STEP_MS = 300;
+const STEP_MS = 100;
 const ORIGIN = 'http://127.0.0.1';
+
+const readPicture = (name: string) =>
+  readFile(new URL(`../../assets/demo/${name}.jpg`, import.meta.url));
 
 /**
  * 在没有作品的数据库里建好两部示例作品，方便试用。走的是和网页一样的接口和后台任务，
- * 所以数据和手工做出来的完全一样。图片由程序画，视频和配音由模拟模型生成，不联网，也不花钱。
+ * 所以数据和手工做出来的完全一样。图片是预先画好的插画，视频和配音由模拟模型生成，不联网，也不花钱。
  */
 async function main() {
   const { values } = parseArgs({ options: { username: { type: 'string' } } });
@@ -93,7 +97,7 @@ async function main() {
         sessionSecret: randomBytes(32).toString('hex'),
         appOrigin: ORIGIN,
         trustedProxies: [],
-        text: textRuntimeFromEnv({}),
+        models: modelRuntimeFromEnv({}),
       },
       logStream: { write: () => {} },
     });
@@ -103,11 +107,12 @@ async function main() {
       {
         db,
         media,
-        video: createSimulatedVideoVendor(vendor),
+        openVideo: onlyVendors(createSimulatedVideoVendor(vendor)),
         speech: createSimulatedSpeechVendor(vendor),
+        retryMs: STEP_MS,
         openTextModel: textModelOpener({
           db,
-          runtime: textRuntimeFromEnv({}),
+          runtime: modelRuntimeFromEnv({}),
           simulatedDelayMs: STEP_MS,
         }),
       },
@@ -115,7 +120,14 @@ async function main() {
       stop.signal,
       100,
     );
-    for (const story of STORIES) await createStory(call, story);
+    // 作品按顺序建，列表里的先后才固定；里面的内容互不相关，同时建更快。
+    const works: Work[] = [];
+    for (const { work } of STORIES) {
+      works.push(await call('POST', '/api/works', { requestId: crypto.randomUUID(), ...work }));
+    }
+    await Promise.all(
+      STORIES.map((story, index) => createStory(call, works[index] as Work, story)),
+    );
     await call('DELETE', '/api/session');
     await app.close();
     console.log(`示例作品已建好。启动后用 ${username.data} 登录，就能在作品列表里看到`);
@@ -161,7 +173,7 @@ async function signIn(
   return call as Call;
 }
 
-async function createStory(call: Call, story: DemoStory) {
+async function createStory(call: Call, work: Work, story: DemoStory) {
   const create = <T>(url: string, body: object) =>
     call<T>('POST', url, { requestId: crypto.randomUUID(), ...body });
   const change = <T>(url: string, version: number, body: object) =>
@@ -179,10 +191,9 @@ async function createStory(call: Call, story: DemoStory) {
     });
   };
 
-  console.log(`正在建“${story.work.name}”`);
-  const work = await create<Work>('/api/works', story.work);
+  console.log(`正在建“${work.name}”`);
   const people = new Map<string, { characterId: string; lookId: string }>();
-  for (const { name, aliases, appearance, voiceId, look, description, figure } of story.people) {
+  for (const { name, aliases, appearance, voiceId, look, description, picture } of story.people) {
     const character = await create<Character>(`/api/works/${work.id}/characters`, {
       name,
       appearance,
@@ -199,22 +210,28 @@ async function createStory(call: Call, story: DemoStory) {
         purposes.map(
           async (purpose): Promise<[ImagePurpose, Buffer]> => [
             purpose,
-            await drawFigure(figure, purpose),
+            await readPicture(`${picture}-${purpose}`),
           ],
         ),
       ),
     );
     people.set(name, { characterId: character.id, lookId: created.id });
   }
-  const { draw, ...place } = story.location;
-  const location = await create<Reference>(`/api/works/${work.id}/locations`, place);
-  await approve(`/api/locations/${location.id}`, [['wide', await draw()]]);
+  const locations: { id: string; picture: string }[] = [];
+  for (const { picture, ...place } of story.locations) {
+    const { id } = await create<Reference>(`/api/works/${work.id}/locations`, place);
+    locations.push({ id, picture });
+  }
+  // 作品封面用最后定稿的地点，所以这一集发生的地方放在最后。
+  for (const { id, picture } of locations.toReversed()) {
+    await approve(`/api/locations/${id}`, [['wide', await readPicture(picture)]]);
+  }
 
   const episode = await create<Episode>(`/api/works/${work.id}/episodes`, {
     title: story.episode,
   });
   const scene = await create<Scene>(`/api/episodes/${episode.id}/scenes`, {
-    locationId: location.id,
+    locationId: locations[0]?.id,
     time: story.time,
   });
   const find = (name: string) => {
@@ -225,7 +242,7 @@ async function createStory(call: Call, story: DemoStory) {
 
   for (const plan of story.shots) {
     const empty = await create<Shot>(`/api/scenes/${scene.id}/shots`, {});
-    console.log(`  镜头 ${empty.number}`);
+    console.log(`${work.name}  镜头 ${empty.number}`);
     if (!plan.action) continue;
     const lines = (plan.lines ?? []).map(({ speaker, text, tone = '' }) => ({
       id: crypto.randomUUID(),

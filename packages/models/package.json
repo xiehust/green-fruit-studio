@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./sand-ai": "./src/sand-ai/index.ts",
     "./simulated": "./src/simulated.ts",
     "./simulated-text": "./src/simulated-text.ts",
     "./text": "./src/text/index.ts"
@@ -17,6 +18,7 @@
     "@smithy/node-http-handler": "4.14.2",
     "ipaddr.js": "2.5.0",
     "kysely": "0.29.10",
+    "sharp": "0.35.6",
     "undici": "8.14.1",
     "zod": "4.6.7"
   }

@@ -1,0 +1,110 @@
+import type { FormData } from 'undici';
+import { NotConnectedError, RefusedError, withConnection } from '../text/connection.ts';
+import type { ModelRuntime } from './settings.ts';
+
+/** 一次回答最多读这么多，正常的只有几百字节。 */
+const MAX_BYTES = 1024 * 1024;
+
+/** 供应商的回答。只取程序认识的字段：message 可能带着请求内容，不能存下来，也不能显示。 */
+export interface Answer {
+  ok: boolean;
+  status: number;
+  /** 成功时的内容。不是对象时为空对象。 */
+  body: Record<string, unknown>;
+  /** 错误码。认不出来时为空字符串。 */
+  code: string;
+  details: Record<string, unknown>;
+  /** 内容是一行一个 JSON 时，各行的内容。读不懂的行跳过，例如只写了一半的。 */
+  lines(): Record<string, unknown>[];
+}
+
+export interface SandAiRequest {
+  method: 'GET' | 'POST';
+  path: string;
+  body?: FormData | object;
+  headers?: Record<string, string>;
+  timeoutMs: number;
+  signal?: AbortSignal;
+}
+
+/** 等得太久，或者中途断开。不知道供应商有没有执行。 */
+export class NoAnswerError extends Error {}
+
+/**
+ * 发一次请求。错误能分清三种：
+ * - NotConnectedError、RefusedError：没有连上，或者被我们拒绝，请求没有发出去。
+ * - NoAnswerError：发出去了，没有得到能用的回答。
+ * - 供应商回答了错误，返回 ok 为 false 的 Answer。
+ */
+export async function askSandAi(
+  runtime: ModelRuntime,
+  key: string,
+  { method, path, body, headers, timeoutMs, signal }: SandAiRequest,
+): Promise<Answer> {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const isForm = body !== undefined && Symbol.toStringTag in body;
+  try {
+    return await withConnection(
+      { allowedHosts: runtime.allowedHosts, resolve: runtime.resolve, onBytes: () => {} },
+      async (fetch) => {
+        const response = await fetch(`${runtime.sandAi.baseUrl}${path}`, {
+          method,
+          headers: {
+            authorization: `Bearer ${key}`,
+            accept: 'application/json',
+            ...headers,
+            ...(body && !isForm ? { 'content-type': 'application/json' } : {}),
+          },
+          ...(body ? { body: (isForm ? body : JSON.stringify(body)) as string } : {}),
+          signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
+        });
+        return toAnswer(response.status, await readText(response));
+      },
+    );
+  } catch (error) {
+    if (error instanceof NotConnectedError || error instanceof RefusedError) throw error;
+    if (signal?.aborted) throw error;
+    // 不带上原来的错误：里面可能有请求头。
+    throw new NoAnswerError(timeout.aborted ? '等待供应商回答超时' : '和供应商的连接中途断开');
+  }
+}
+
+async function readText(response: Response): Promise<string> {
+  const decoder = new TextDecoder();
+  let text = '';
+  let bytes = 0;
+  for await (const chunk of response.body ?? []) {
+    bytes += chunk.byteLength;
+    if (bytes > MAX_BYTES) throw new Error('回答太长');
+    text += decoder.decode(chunk, { stream: true });
+  }
+  return text + decoder.decode();
+}
+
+const asObject = (value: unknown): Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+
+function toAnswer(status: number, text: string): Answer {
+  const body = asObject(parse(text));
+  const lines = () =>
+    text
+      .split('\n')
+      .map((line) => asObject(parse(line)))
+      .filter((line) => Object.keys(line).length > 0);
+  const ok = status >= 200 && status < 300;
+  const code = typeof body.code === 'string' && /^[\w.-]{1,60}$/.test(body.code) ? body.code : '';
+  return { ok, status, body, code: ok ? '' : code, details: asObject(body.details), lines };
+}
+
+/** 编号可能超过 JavaScript 能精确表示的整数，所以数字形式的编号按原文读成字符串。 */
+function parse(text: string): unknown {
+  try {
+    return JSON.parse(text, (key: string, value: unknown, context?: { source?: string }) =>
+      key === 'id' && typeof value === 'number' ? (context?.source ?? String(value)) : value,
+    );
+  } catch {
+    return null;
+  }
+}

@@ -8,10 +8,12 @@ x-postgres-env: &postgres-env
   PGDATABASE: ${PGDATABASE:-green_fruit}
   PGPASSWORD: ${PGPASSWORD:?请在 .env 里设置}
 
-# 接口服务和后台任务进程都要用文字模型。
+# 接口服务和后台任务进程都要用真实的模型，配置要一致。
 x-model-env: &model-env
   SECRETS_KEY: ${SECRETS_KEY:-}
   MODEL_ALLOWED_HOSTS: ${MODEL_ALLOWED_HOSTS:-}
+  SAND_AI_BATCH_HOURS: ${SAND_AI_BATCH_HOURS:-}
+  SAND_AI_DOWNLOAD_DOMAINS: ${SAND_AI_DOWNLOAD_DOMAINS:-}
 
 services:
   db:

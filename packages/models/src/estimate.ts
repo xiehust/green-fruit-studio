@@ -11,6 +11,7 @@ import {
 } from '@green-fruit/shared';
 import { MINIMAX_H3 } from './minimax-h3.ts';
 import { SPEECH_28_HD } from './speech.ts';
+import { modeOf } from './video.ts';
 
 /** 生成段的上下限，取自默认的视频模型。 */
 export const SEGMENT_LIMITS: SegmentLimits = {
@@ -37,7 +38,7 @@ export function estimateEpisode(source: ScriptSource, content: BreakdownContent)
       return Math.min(maxSeconds, Math.max(minSeconds, Math.ceil(total)));
     });
   const video = lengths.reduce(
-    (sum, seconds) => sum + MINIMAX_H3.cents({ seconds, images: 0 }) * CANDIDATES,
+    (sum, seconds) => sum + modeOf(MINIMAX_H3, null).cents({ seconds, images: 0 }) * CANDIDATES,
     0,
   );
   const seconds = lengths.reduce((sum, one) => sum + one, 0);

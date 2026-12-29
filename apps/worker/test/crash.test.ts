@@ -289,9 +289,10 @@ test('忙的时候数据库连接反复断开：后台进程不退出，任务�
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   for (const job of [...speeches, video]) {
-    const latest = await me.readJob(job.id);
-    // 断开时如果正在记“提交中”，会变成状态不明，那时还没有联系供应商。其余都要完成。
-    if (latest.status !== 'unknown') await wait(job, 'succeeded');
+    // 断开时如果正在提交，会变成状态不明：模拟供应商和我们用同一个数据库，它也断了。其余都要完成。
+    await expect
+      .poll(async () => (await me.readJob(job.id)).status, { timeout: 20_000 })
+      .toBeOneOf(['succeeded', 'unknown']);
   }
   expect(worker?.output()).not.toContain('Unhandled');
   expect((await requests()).length).toBeLessThanOrEqual(4);

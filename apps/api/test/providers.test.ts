@@ -1,10 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import {
-  openDefaultTextModel,
-  openTextModel,
-  type TextRuntime,
-  textRuntimeFromEnv,
-} from '@green-fruit/models/text';
+import { type ModelRuntime, modelRuntimeFromEnv } from '@green-fruit/models/sand-ai';
+import { openDefaultTextModel, openTextModel } from '@green-fruit/models/text';
 import type { ModelSettings, Provider, TextModelSettings } from '@green-fruit/shared';
 import { sql } from 'kysely';
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest';
@@ -17,16 +13,16 @@ const READY = '{"studio_ready":true,"studio_mark":"green-fruit"}';
 
 let fake: TextProvider;
 let studio: Studio;
-let serverRuntime: TextRuntime;
+let serverRuntime: ModelRuntime;
 let admin: Awaited<ReturnType<Studio['signedIn']>>;
 let member: Awaited<ReturnType<Studio['signedIn']>>;
 const runtime = (secretsKey = SECRETS_KEY) =>
-  textRuntimeFromEnv({ SECRETS_KEY: secretsKey, MODEL_ALLOWED_HOSTS: fake.host });
+  modelRuntimeFromEnv({ SECRETS_KEY: secretsKey, MODEL_ALLOWED_HOSTS: fake.host });
 
 beforeAll(async () => {
   fake = await startTextProvider('openai');
   serverRuntime = runtime();
-  studio = await startStudio({ config: { text: serverRuntime } });
+  studio = await startStudio({ config: { models: serverRuntime } });
   admin = await studio.signedIn('admin', 'admin');
   member = await studio.signedIn('member', 'member');
 });
@@ -287,7 +283,7 @@ test('换了主密钥或没有主密钥时能认出来，其他设置照常显�
 });
 
 test('没有主密钥时服务照常运行，只是不能保存密钥，并写明怎么生成', async () => {
-  const without = await startStudio({ config: { text: runtime('') } });
+  const without = await startStudio({ config: { models: runtime('') } });
   try {
     const client = await without.signedIn('admin', 'admin');
     const list = (await client.send('GET', '/api/model-settings')).json();
@@ -519,7 +515,7 @@ test('测试连接：保存结果和能用的格式约束，不影响正在编�
 });
 
 test('停止服务时不等正在进行的测试连接', async () => {
-  const stopping = await startStudio({ config: { text: runtime() } });
+  const stopping = await startStudio({ config: { models: runtime() } });
   const client = await stopping.signedIn('admin', 'admin');
   const provider: Provider = (
     await client.send('POST', '/api/providers', { body: newInput() })
