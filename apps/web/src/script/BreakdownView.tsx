@@ -361,8 +361,10 @@ function SplitInfo({ saved, episode }: { saved: Breakdown; episode: ScriptEpisod
       title="这一份是怎么拆的"
       trigger={
         <button type="button" className="script-origin">
-          {saved.simulated ? '按格式拆的' : 'AI 拆的'}
-          <span className="script-origin-more">，你可以改</span>
+          <span>
+            {saved.simulated ? '按格式拆的' : 'AI 拆的'}
+            <span className="script-origin-more">，你可以改</span>
+          </span>
           <Info size={13} aria-hidden />
         </button>
       }

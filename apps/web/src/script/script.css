@@ -1251,19 +1251,18 @@ button.script-issue-title::after {
   }
 }
 
+/* 放不下时先省掉可有可无的字。读屏软件仍然会读“已保存”。 */
 @container script-main (width < 680px) {
-  .script-origin-more,
-  .script-save-state:empty {
+  .script-origin-more {
     display: none;
+  }
+
+  .script-save-state {
+    position: absolute;
+    clip-path: inset(50%);
   }
 
   .script-editor-header {
     padding-left: 16px;
-  }
-}
-
-@container script-main (width < 620px) {
-  .script-save-state {
-    display: none;
   }
 }
