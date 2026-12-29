@@ -12,6 +12,7 @@ import { Badge } from '../ui/Badge.tsx';
 import { Button } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { EmptyState } from '../ui/EmptyState.tsx';
+import { changesInEpisode } from '../useKeepFresh.ts';
 import { useRemembered } from './useRemembered.ts';
 
 type DrawerTab = 'preview' | 'tasks';
@@ -102,6 +103,7 @@ function Tasks({ episodeId }: { episodeId: string }) {
   const { workId } = usePlace();
   const { data, failed, retry } = useBackground<EpisodeJobs>(
     `/api/episodes/${episodeId}/jobs`,
+    changesInEpisode(workId, episodeId, 'jobs', 'shots'),
     ({ jobs }) => activityOf(jobs),
   );
   return (

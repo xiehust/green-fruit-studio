@@ -10,11 +10,13 @@ import Fastify, { type FastifyServerOptions } from 'fastify';
 import type { Pool } from 'pg';
 import { z } from 'zod';
 import { addAccessControl } from './access.ts';
+import { createChangeFeed } from './change-feed.ts';
 import type { AppConfig } from './config.ts';
 import { ApiError, handleError } from './errors.ts';
 import { batchRoutes } from './routes/batches.ts';
 import { candidateRoutes } from './routes/candidates.ts';
 import { canvasRoutes } from './routes/canvas.ts';
+import { changeRoutes } from './routes/changes.ts';
 import { episodeRoutes } from './routes/episodes.ts';
 import { heldJobRoutes } from './routes/held-jobs.ts';
 import { homeRoutes } from './routes/home.ts';
@@ -35,6 +37,7 @@ import { timelineRoutes } from './routes/timeline.ts';
 import { videoModelRoutes } from './routes/video-models.ts';
 import { workRoutes } from './routes/works.ts';
 import { createSessionStore } from './session-store.ts';
+import { createViewing } from './viewing.ts';
 
 /** 这么久没有操作就要重新登录。 */
 const SESSION_IDLE_MS = 8 * 60 * 60 * 1000;
@@ -146,6 +149,9 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
   timelineRoutes(app, { db, runtime });
   providerRoutes(app, { db, runtime });
   mediaRoutes(app, { db, media });
+  // 主人在看哪里：viewing.readViewing() 给以后接 agent 的路由用。
+  const viewing = createViewing();
+  changeRoutes(app, { db, feed: createChangeFeed(pool, app.log), viewing });
   // 未知接口也要先登录，并且不会落到下面的界面文件上。
   app.all('/api/*', async () => {
     throw new ApiError(404, 'not_found', '没有这个接口');

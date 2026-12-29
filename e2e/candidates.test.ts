@@ -8,6 +8,7 @@ import {
   openTab,
   save,
   shotList,
+  stayBehind,
 } from './support.ts';
 
 const SLOW = { timeout: 30_000 };
@@ -47,6 +48,7 @@ test('确认改动不影响后不再提示，再改又提示；取消选用后�
 });
 
 test('别处刚换过选用时不会覆盖，提示先看最新的', async ({ page, context }) => {
+  await stayBehind(page);
   await openReadyShot(page, { name: '选用冲突' });
   await generate(page, 1);
   await generate(page, 2);

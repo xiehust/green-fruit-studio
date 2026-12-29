@@ -512,3 +512,39 @@ describe('随便改、撤销、断网、丢回答、别处同时改：页面和�
     }
   });
 });
+
+describe('服务说别处改过', () => {
+  test('手上没有还没存的：直接换成最新的，接着改不冲突，能退回去', async () => {
+    const draft = await newDraft();
+    const page = await open(draft.id);
+    const shotId = at(shotsOf(draft.content), 0).id;
+    page.adopt(await elsewhere(draft.id, act(shotId, '别处写的')));
+    expect(actionOf(page.getState().content, shotId)).toBe('别处写的');
+    page.run([title('接着改的')]);
+    await page.settle();
+    await expectSaved(page);
+    expect(page.getState().lost).toBeNull();
+    await page.undo();
+    await page.undo();
+    expect(page.getState().content).toEqual(draft.content);
+    await expectSaved(page);
+  });
+
+  test('正在存的时候不换；比手上旧的不换；在别处确认了，也马上知道', async () => {
+    const draft = await newDraft();
+    const page = await open(draft.id);
+    const old = await me.readBreakdown(draft.id);
+    page.run([title('正在存')]);
+    expect(page.isSettled).toBe(false);
+    page.adopt({ ...old, version: old.version + 5 });
+    expect(page.getState().content.title).toBe('正在存');
+    await page.settle();
+    expect(page.isSettled).toBe(true);
+    page.adopt(old);
+    expect(page.getState().content.title).toBe('正在存');
+    const { saved } = page.getState();
+    const confirmed = { episodeId: crypto.randomUUID(), at: new Date().toISOString(), by: '别人' };
+    page.adopt({ ...saved, confirmed });
+    expect(page.getState().saved.confirmed).toEqual(confirmed);
+  });
+});

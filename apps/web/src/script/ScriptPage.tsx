@@ -23,10 +23,10 @@ import { Button, ButtonLink } from '../ui/Button.tsx';
 import { EmptyState } from '../ui/EmptyState.tsx';
 import { Menu, MenuHeading, MenuLink } from '../ui/Menu.tsx';
 import { Notice } from '../ui/Notice.tsx';
+import { type Affects, changesInWork, plainJobsIn, useKeepFresh } from '../useKeepFresh.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { usePolling } from '../usePolling.ts';
-import { useRefreshOnReturn } from '../useRefreshOnReturn.ts';
 import { BreakdownView } from './BreakdownView.tsx';
 import { ImportDialog } from './ImportDialog.tsx';
 import { LateImportProblem } from './LateImportProblem.tsx';
@@ -56,8 +56,15 @@ function firstOpen({ scripts }: WorkScripts): string | null {
   return open?.id ?? null;
 }
 
+/** 剧本、拆分稿和正在拆的任务。预算和用哪个模型也写在这一页。 */
+const affectsScript = (workId: string): Affects => {
+  const isContent = changesInWork(workId, 'scripts', 'episodes', 'works', 'models');
+  const isJob = plainJobsIn(workId);
+  return (change) => isContent(change) || isJob(change);
+};
+
 function Scripts({ loaded, url }: { loaded: WorkScripts; url: string }) {
-  const { latest, refresh, problem } = useLatest(loaded, url);
+  const { latest, read, refresh, problem } = useLatest(loaded, url);
   const [params] = useSearchParams();
   const [importing, setImporting] = useState<'file' | 'paste' | null>(null);
   const { work, scripts } = latest;
@@ -66,6 +73,7 @@ function Scripts({ loaded, url }: { loaded: WorkScripts; url: string }) {
   const episodeId = wanted ?? firstOpen(latest);
   useEnterScript(work.id, episodes.some(({ id }) => id === episodeId) ? episodeId : null);
   usePolling(episodes.some(isSplitting) ? 'busy' : null, refresh);
+  useKeepFresh(read, affectsScript(work.id), { loaded });
 
   const dialog = (
     <ImportDialog
@@ -148,7 +156,8 @@ function EpisodeView({
   }, [read]);
   const reader = { read, stale: problem !== '' };
   usePolling(isSplitting(episode) ? 'busy' : null, refresh);
-  useRefreshOnReturn(refresh);
+  // 剧本的列表由外面读。
+  useKeepFresh(readEpisode, affectsScript(episode.work.id), { loaded });
 
   const { breakdowns } = episode;
   const wanted = params.get('draft');

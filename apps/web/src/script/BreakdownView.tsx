@@ -10,7 +10,9 @@ import {
   shotsOf,
 } from '@green-fruit/shared';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ApiFailure, api } from '../api.ts';
 import { LoadedView } from '../LoadedView.tsx';
+import { untilReleased } from '../ui/pointer.ts';
 import { useLoad } from '../useLoad.ts';
 import { ConfirmBar } from './ConfirmBar.tsx';
 import { type OpenDialog, ScriptDialog } from './dialogs.tsx';
@@ -64,6 +66,7 @@ function Editor({
   onShowDraft,
 }: Props & { loaded: Breakdown; onReload: () => void }) {
   const editor = useBreakdown(loaded, onReload);
+  useNewest(editor, episode);
   const rewriting = useRewriting(editor);
   const { content, source, saved, readOnly } = editor;
   const { act, open } = rewriting;
@@ -259,6 +262,33 @@ function Editor({
       />
     </>
   );
+}
+
+/** 列表里的版本比手上的新，就是在别处改过或确认了：等手上的存好，换成最新的。 */
+function useNewest({ saved, adopt, isSettled }: BreakdownEditor, { breakdowns }: ScriptEpisode) {
+  const listed = breakdowns.find(({ id }) => id === saved.id);
+  const isBehind =
+    listed !== undefined &&
+    (listed.version > saved.version || (listed.episodeId !== null && !saved.confirmed));
+  const { id } = saved;
+  const version = listed?.version;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 又改了一版时要再读一次
+  useEffect(() => {
+    if (!isBehind || !isSettled) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    api<Breakdown>('GET', `/api/breakdowns/${id}`, { signal }).then(
+      async (latest) => {
+        await untilReleased();
+        if (!signal.aborted) adopt(latest);
+      },
+      (error) => {
+        // 没有读到时，下一次变了再读；保存时也会核对，不会盖掉别处的。
+        if (!(error instanceof ApiFailure)) throw error;
+      },
+    );
+    return () => controller.abort();
+  }, [id, version, isBehind, isSettled, adopt]);
 }
 
 /** Ctrl + Z 撤销，Ctrl + Shift + Z 重做。正在输入文字时，由浏览器撤销输入的字。 */

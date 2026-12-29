@@ -10,6 +10,7 @@ import { useEnterWork } from '../shell/place.tsx';
 import { Button, ButtonLink } from '../ui/Button.tsx';
 import { EmptyState } from '../ui/EmptyState.tsx';
 import { Panel } from '../ui/Panel.tsx';
+import { changesInEpisode, changesInWork, useKeepFresh } from '../useKeepFresh.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { Compare } from './Compare.tsx';
@@ -24,19 +25,32 @@ export function RescriptPage() {
   const episodeId = params.get('of') ?? '';
   const to = params.get('to');
   useEnterWork(workId, episodeId || undefined);
-  const { state, reload } = useLoad<WorkScripts>(
-    `/api/works/${encodeURIComponent(workId)}/scripts`,
-  );
+  const url = `/api/works/${encodeURIComponent(workId)}/scripts`;
+  const { state, reload } = useLoad<WorkScripts>(url);
   return (
     <LoadedView state={state} reload={reload}>
-      {(scripts) =>
-        to ? (
-          <Comparison key={`${episodeId}:${to}`} episodeId={episodeId} to={to} scripts={scripts} />
-        ) : (
-          <History key={episodeId} episodeId={episodeId} scripts={scripts} />
-        )
-      }
+      {(loaded) => <Scripts key={loaded.work.id} {...{ loaded, url, episodeId, to }} />}
     </LoadedView>
+  );
+}
+
+function Scripts({
+  loaded,
+  url,
+  episodeId,
+  to,
+}: {
+  loaded: WorkScripts;
+  url: string;
+  episodeId: string;
+  to: string | null;
+}) {
+  const { latest: scripts, read } = useLatest(loaded, url);
+  useKeepFresh(read, changesInWork(loaded.work.id, 'scripts', 'episodes'), { loaded });
+  return to ? (
+    <Comparison key={`${episodeId}:${to}`} episodeId={episodeId} to={to} scripts={scripts} />
+  ) : (
+    <History key={episodeId} episodeId={episodeId} scripts={scripts} />
   );
 }
 
@@ -96,7 +110,10 @@ function HistoryView({
   url: string;
   scripts: WorkScripts;
 }) {
-  const { latest, refresh } = useLatest(loaded, url);
+  const { latest, read, refresh } = useLatest(loaded, url);
+  useKeepFresh(read, changesInEpisode(work.id, latest.episode.id, 'episodes', 'scripts', 'shots'), {
+    loaded,
+  });
   const [importing, setImporting] = useState(false);
   const { episode, records } = latest;
   const others = scripts.flatMap((script) =>

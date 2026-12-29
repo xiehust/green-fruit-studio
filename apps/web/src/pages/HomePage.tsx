@@ -1,4 +1,4 @@
-import { type Home, SAMPLE_SCRIPT } from '@green-fruit/shared';
+import { CHANGE_KINDS, type Home, SAMPLE_SCRIPT } from '@green-fruit/shared';
 import { FilePlus2, Upload } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { ContinueCard } from '../home/ContinueCard.tsx';
@@ -12,6 +12,7 @@ import { LateImportProblem } from '../script/LateImportProblem.tsx';
 import { Page } from '../shell/Page.tsx';
 import { Button, ButtonLink } from '../ui/Button.tsx';
 import { useFileDrop } from '../useFileDrop.ts';
+import { changesOf, useKeepFresh } from '../useKeepFresh.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { usePolling } from '../usePolling.ts';
@@ -20,6 +21,9 @@ const MONTH_CHECK_MS = 60_000;
 /** 只剩要等很久的任务时，隔这么久看一次。 */
 const SLOW_POLL_MS = 30_000;
 const ACTIVITIES = { soon: 'busy', later: 'waiting', never: null } as const;
+
+const HOME_EVERY_MS = 2000;
+const ANYTHING = changesOf(...CHANGE_KINDS.filter((kind) => kind !== 'members'));
 
 /** 首页的地址。月初按这台电脑的时区算，服务器不知道主人在哪里。 */
 function homeUrl(): string {
@@ -112,7 +116,7 @@ function Content({
   onImport: (importing: Importing) => void;
   onEmpty: (isEmpty: boolean) => void;
 }) {
-  const { latest: home, refresh, problem } = useLatest(loaded, url);
+  const { latest: home, read, refresh, problem } = useLatest(loaded, url);
   const isEmpty = home.works.length === 0;
   // 在显示之前就告诉外面，不会闪一下。
   useLayoutEffect(() => onEmpty(isEmpty), [isEmpty, onEmpty]);
@@ -120,6 +124,8 @@ function Content({
     if (changes > 0) void refresh();
   }, [changes, refresh]);
   usePolling(ACTIVITIES[home.active.changes], refresh, SLOW_POLL_MS);
+  // 这里看的是全部作品，读一次要查的多，隔得久一点。
+  useKeepFresh(read, ANYTHING, { loaded, every: HOME_EVERY_MS });
   if (isEmpty) {
     const sample = () =>
       onImport({ file: new File([SAMPLE_SCRIPT.text], `${SAMPLE_SCRIPT.name}.txt`) });

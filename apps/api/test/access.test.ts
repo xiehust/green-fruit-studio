@@ -22,6 +22,8 @@ test('未登录时，其他接口都返回 401，包括忘记配置权限的新�
     ['GET', '/api/members'],
     ['POST', '/api/members'],
     ['POST', `/api/members/${id}/disable`],
+    ['GET', '/api/changes'],
+    ['POST', '/api/viewing'],
     ['GET', '/api/works'],
     ['POST', '/api/works'],
     ['GET', `/api/works/${id}`],

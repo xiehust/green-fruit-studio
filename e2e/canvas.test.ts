@@ -1,7 +1,15 @@
 /// <reference lib="dom" />
 import { expect, type Page, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
-import { answer, comeBack, createWork, openReadyShot, openStep, signIn } from './support.ts';
+import {
+  answer,
+  comeBack,
+  createWork,
+  openReadyShot,
+  openStep,
+  signIn,
+  stayBehind,
+} from './support.ts';
 
 const SLOW = { timeout: 30_000 };
 const board = (page: Page) => page.getByRole('region', { name: '画布', exact: true });
@@ -263,6 +271,7 @@ test('生成时不用刷新就能看到进度和画面，也不重新读整张�
 test('别的窗口做好了视频、又加了镜头：回到画布，或者从镜头页退回来，看到的都是新的', async ({
   page,
 }) => {
+  await stayBehind(page);
   const canvas = await openCanvas(page, '两个窗口', 1);
   const { scene, shots, send } = canvas;
   const isDone = async () => {

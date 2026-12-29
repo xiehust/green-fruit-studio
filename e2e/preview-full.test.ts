@@ -16,6 +16,7 @@ import {
   topButton,
   track,
 } from './preview.ts';
+import { stayBehind } from './support.ts';
 
 const TIMELINE = '**/api/episodes/*/timeline';
 const secondsOf = async (page: Page) =>
@@ -82,6 +83,7 @@ test('顶栏的总是从头放，窄条放大时接着现在的位置；关掉�
 });
 
 test('全屏里点了“换上新的”，快捷键马上能用', async ({ page }) => {
+  await stayBehind(page);
   const { timeline } = await buildEpisode(page, '换上之后按键', stills(20, 20, 20));
   let action = '原来的';
   await page.route(TIMELINE, (route) =>

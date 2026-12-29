@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
 import { bar, change, decide, NEW, OLD, openCompare, openConfirmed, produce } from './rescript.ts';
 import { SLOW, steps } from './script.ts';
-import { answer, dropNextRequest, loseNextResponse } from './support.ts';
+import { answer, dropNextRequest, loseNextResponse, stayBehind } from './support.ts';
 
 /** 换剧本：逐处对照，由主人决定，一次改好，还能撤销。比较和写库的规则在单元和接口测试里。 */
 
@@ -245,6 +245,7 @@ test('确认之前别处改了镜头：一处都不改，写明原因，决定�
 test('对照开着时，别处刚存好的台词不会被盖掉：只有那一处要重新决定；没碰到的改动不用再来一遍', async ({
   page,
 }) => {
+  await stayBehind(page);
   const { episode, send } = await openConfirmed(page, '两边同时改');
   await openCompare(page);
   await page.getByRole('button', { name: /^只改了字的都/ }).click();
@@ -418,6 +419,7 @@ test('被停着的视频挡住时，能直接点过去处理，决定还在；�
 });
 
 test('确认时没收到回答，回去再看：写明已经换好了，不说还不能确认', async ({ page }) => {
+  await stayBehind(page);
   const { episode } = await openConfirmed(page, '其实换好了');
   await openCompare(page);
   await page.getByRole('button', { name: /^只改了字的都/ }).click();
@@ -436,6 +438,7 @@ test('确认时没收到回答，回去再看：写明已经换好了，不说�
 });
 
 test('确认时没收到回答：说不确定，再点一次不会改两遍', async ({ page }) => {
+  await stayBehind(page);
   const { episode } = await openConfirmed(page, '没收到回答');
   await openCompare(page);
   await page.getByRole('button', { name: /^其余的都保持原样/ }).click();

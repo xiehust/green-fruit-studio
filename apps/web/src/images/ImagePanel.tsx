@@ -26,6 +26,7 @@ import { Button } from '../ui/Button.tsx';
 import { useConfirm } from '../ui/Dialog.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { useUnsaved } from '../unsaved.tsx';
+import { changesOf, plainJobsIn, useKeepFresh } from '../useKeepFresh.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { usePolling } from '../usePolling.ts';
@@ -97,6 +98,10 @@ function Loaded({
     void refresh();
   }, [refresh, revision, saves]);
   usePolling(activityOf(jobs), refresh);
+  const isJob = plainJobsIn(reference.work.id);
+  const isPrice = changesOf('works', 'models');
+  // 图位和描述变了的，上面跟着 reference 重新读。
+  useKeepFresh(read, (change) => isJob(change) || isPrice(change), { loaded });
 
   const [target, setTarget] = useState<ImageTarget>(TARGETS_OF[reference.kind][0] ?? 'sheet');
   const [count, setCount] = useState('3');

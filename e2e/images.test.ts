@@ -15,6 +15,7 @@ import {
   openStep,
   save,
   signIn,
+  stayBehind,
   uploadImage,
 } from './support.ts';
 import { BLOCKED, baseUrlOf, REFUSED } from './text-providers.ts';
@@ -413,6 +414,7 @@ test.describe('用真实的模型', () => {
   test('价格不是在这里改出来的，先停住，按新的价格点过才能付；自己提交和保存带来的变化不用再点', async ({
     page,
   }) => {
+    await stayBehind(page);
     test.slow();
     await openLook(page, '价格变了');
     await pay(page, '会真的花钱');

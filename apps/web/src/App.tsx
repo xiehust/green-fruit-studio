@@ -1,8 +1,9 @@
 import type { CurrentUser } from '@green-fruit/shared';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router';
 import { ApiFailure, api } from './api.ts';
 import { LoadFailure } from './LoadedView.tsx';
+import { live } from './live.ts';
 import { SignInPage } from './pages/SignInPage.tsx';
 import {
   CanvasPage,
@@ -39,6 +40,7 @@ import { notify } from './ui/Toast.tsx';
 import { UiProvider } from './ui/UiProvider.tsx';
 import { LeaveGuard, useConfirmLeave } from './unsaved.tsx';
 import { useLoad } from './useLoad.ts';
+import { useReportViewing } from './viewing.ts';
 import './shell/shell.css';
 import './pages.css';
 import './batch/batch.css';
@@ -74,6 +76,9 @@ function Studio({ user, onSignedOut }: { user: CurrentUser; onSignedOut: () => v
   const expire = useCallback(() => onSignedOut(), [onSignedOut]);
   const session = useMemo(() => ({ user, expire }), [user, expire]);
 
+  // 要在页面开始读内容之前：读的时候变了的，才不会漏掉。
+  useLayoutEffect(() => live.start(), []);
+
   async function signOut() {
     if (!(await confirmLeave())) return;
     try {
@@ -106,6 +111,7 @@ function Frame({ user, onSignOut }: { user: CurrentUser; onSignOut: () => void }
   const { pathname } = useLocation();
   const main = useRef<HTMLElement>(null);
   useScrollKeys(main);
+  useReportViewing();
   useEffect(() => {
     const timer = setTimeout(preloadPages, PRELOAD_AFTER_MS);
     return () => clearTimeout(timer);

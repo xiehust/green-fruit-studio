@@ -4,28 +4,39 @@ import { Link, useParams } from 'react-router';
 import { DisabledBadge, ReferenceState } from '../ApprovalBadge.tsx';
 import { LoadedView } from '../LoadedView.tsx';
 import { ImageThumb } from '../MediaPlayer.tsx';
+import { RefreshProblem } from '../RefreshProblem.tsx';
 import { Page } from '../shell/Page.tsx';
 import { Badge } from '../ui/Badge.tsx';
 import { ButtonLink } from '../ui/Button.tsx';
 import { EmptyState } from '../ui/EmptyState.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { PanelHeader } from '../ui/Panel.tsx';
+import { changesInWork, useKeepFresh } from '../useKeepFresh.ts';
+import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 
 /** 一部作品的角色和地点，以及各自有没有定稿。 */
 export function SettingsPage() {
   const { id = '' } = useParams();
-  const { state, reload } = useLoad<WorkSettings>(`/api/works/${encodeURIComponent(id)}/settings`);
+  const url = `/api/works/${encodeURIComponent(id)}/settings`;
+  const { state, reload } = useLoad<WorkSettings>(url);
   return (
     <LoadedView state={state} reload={reload}>
-      {(settings) => (
-        <Page title="设定">
-          <Progress settings={settings} />
-          <Characters settings={settings} />
-          <Locations settings={settings} />
-        </Page>
-      )}
+      {(loaded) => <Settings key={loaded.work.id} loaded={loaded} url={url} />}
     </LoadedView>
+  );
+}
+
+function Settings({ loaded, url }: { loaded: WorkSettings; url: string }) {
+  const { latest: settings, read, refresh, problem } = useLatest(loaded, url);
+  useKeepFresh(read, changesInWork(settings.work.id, 'settings'), { loaded });
+  return (
+    <Page title="设定">
+      <RefreshProblem problem={problem} refresh={refresh} />
+      <Progress settings={settings} />
+      <Characters settings={settings} />
+      <Locations settings={settings} />
+    </Page>
   );
 }
 

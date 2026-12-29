@@ -96,7 +96,10 @@ async function addModel(page: Page, name: string, prices?: [string, string]) {
 function recordResponses(page: Page) {
   const bodies: Promise<string>[] = [];
   page.on('response', (response) => {
-    if (response.url().includes('/api/')) bodies.push(response.text().catch(() => ''));
+    // 一直开着的那个连接没有结束的时候，里面也只有哪里变了。
+    const isEndless = response.headers()['content-type']?.startsWith('text/event-stream');
+    if (response.url().includes('/api/') && !isEndless)
+      bodies.push(response.text().catch(() => ''));
   });
   return async () => (await Promise.all(bodies)).join('\n');
 }

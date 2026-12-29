@@ -1,3 +1,4 @@
+export { CHANGES_CHANNEL, NOT_WATCHED } from './changes.ts';
 export { createDatabase, createPool, postgresConfigFromEnv } from './connection.ts';
 export { migrateToLatest } from './migrate.ts';
 export type {

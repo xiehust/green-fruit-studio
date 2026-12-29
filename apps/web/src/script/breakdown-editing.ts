@@ -195,6 +195,21 @@ export class BreakdownEditing {
     await this.#enqueue({ kind: 'revert', saveId, to, move, isShown: known !== undefined }, known);
   }
 
+  /** 没有正在存、也没有存不上的，可以直接换成别处改好的一版。 */
+  get isSettled() {
+    return this.#state.queue.length === 0 && this.#state.unsent === null;
+  }
+  /** 别处改过或确认了：换成最新的。写到一半的表单只记着改过的字段，不受影响。 */
+  readonly adopt = (latest: Breakdown) => {
+    const { saved, content } = this.#state;
+    const isNewer =
+      latest.version > saved.version ||
+      (latest.version === saved.version && latest.confirmed !== null && !saved.confirmed);
+    if (!this.isSettled || !isNewer) return;
+    this.#contents = new Map([[latest.version, latest.content]]);
+    this.#update({ ...start(latest), content: share(content, latest.content) });
+  };
+
   /** 用同一个编号重新发，已经存好的不会再做一遍。存上了返回 true。 */
   readonly resend = async (): Promise<boolean> => {
     this.#update({ unsent: null, problem: null });

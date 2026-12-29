@@ -16,7 +16,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
-import { api, onWrite } from '../api.ts';
+import { api } from '../api.ts';
 import { BatchDialog } from '../batch/BatchDialog.tsx';
 import { shotsLabel } from '../batch/words.ts';
 import { LoadedView } from '../LoadedView.tsx';
@@ -37,9 +37,9 @@ import { Notice } from '../ui/Notice.tsx';
 import { notify } from '../ui/Toast.tsx';
 import { Tooltip } from '../ui/Tooltip.tsx';
 import { useAction } from '../useAction.ts';
+import { changesInEpisode, useKeepFresh } from '../useKeepFresh.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
-import { useRefreshOnReturn } from '../useRefreshOnReturn.ts';
 import { Board } from './Board.tsx';
 import { Drawer } from './Drawer.tsx';
 import { type MovePlan, planMove } from './moving.ts';
@@ -64,13 +64,19 @@ export function CanvasPage() {
 }
 
 function Canvas({ loaded, url }: { loaded: EpisodeCanvas; url: string }) {
-  const { latest, refresh, problem } = useLatest(loaded, url);
+  const { latest, read, refresh, problem } = useLatest(loaded, url);
   const { episode } = latest;
   useEnterWork(episode.work.id, episode.id);
   useTitle(`画布 · ${episodeLabel(episode.order, episode.title)}`);
-  // 内容只在改过之后、和回到这个页面时重新读；正在生成时，只跟着顶栏刷新进度。
-  useEffect(() => onWrite(() => void refresh()), [refresh]);
-  useRefreshOnReturn(refresh);
+  // 内容只在改过之后、和回到这个页面时重新读，在别处改过的也算；正在生成时，只跟着顶栏刷新进度。
+  useKeepFresh(
+    read,
+    changesInEpisode(
+      ...[episode.work.id, episode.id],
+      ...(['works', 'episodes', 'shots', 'settings', 'choices', 'scripts', 'models'] as const),
+    ),
+    { loaded, afterWrites: true },
+  );
   const progress = useProgress(episode.id, latest.progress);
 
   const [params, setParams] = useSearchParams();

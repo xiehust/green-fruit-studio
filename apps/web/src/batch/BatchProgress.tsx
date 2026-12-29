@@ -12,6 +12,7 @@ import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { ProgressBar } from '../ui/Progress.tsx';
 import { useAction } from '../useAction.ts';
+import { changesInWork, useKeepFresh } from '../useKeepFresh.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { usePolling } from '../usePolling.ts';
@@ -43,9 +44,10 @@ function Submitted({
   url: string;
   onChanged: () => void;
 }) {
-  const { latest, refresh, problem } = useLatest(loaded, url);
+  const { latest, read, refresh, problem } = useLatest(loaded, url);
   const { jobs, queued, submitted, succeeded, attention, workId } = latest;
   usePolling(queued + submitted > 0 ? 'busy' : null, refresh);
+  useKeepFresh(read, changesInWork(workId, 'jobs'), { loaded });
   return (
     <div className="stack">
       <RefreshProblem problem={problem} refresh={refresh} />

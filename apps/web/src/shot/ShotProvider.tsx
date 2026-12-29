@@ -9,6 +9,7 @@ import {
   type SegmentPreview,
   type Shot,
   type ShotJobs,
+  type ShotTab,
   type VideoModelOption,
   type WorkSettings,
 } from '@green-fruit/shared';
@@ -24,7 +25,7 @@ import {
   useState,
 } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { ApiFailure, api, onWrite } from '../api.ts';
+import { ApiFailure, api } from '../api.ts';
 import { JumpContext, moveTo } from '../jump.ts';
 import { LoadedView, LoadFailure } from '../LoadedView.tsx';
 import { type PriceMemory, PriceMemoryContext } from '../PriceHold.tsx';
@@ -32,10 +33,11 @@ import { type ShotForm, toShotChanges, toShotForm } from '../ShotFields.tsx';
 import { usePlace } from '../shell/place.tsx';
 import { hasJustActed } from '../ui/movement.ts';
 import { useUnsaved } from '../unsaved.tsx';
+import { changesInEpisode, changesInWork, changesOf, useKeepFresh } from '../useKeepFresh.ts';
 import { useLatest } from '../useLatest.ts';
 import { usePolling } from '../usePolling.ts';
-import { useRefreshOnReturn } from '../useRefreshOnReturn.ts';
 import { useVersionedForm } from '../useVersionedForm.ts';
+import { useViewedShot } from '../viewing.ts';
 import { ReportUnsaved } from './UnsavedShot.tsx';
 import { UnsavedTab } from './UnsavedTab.tsx';
 import {
@@ -48,8 +50,7 @@ import {
   useShotData,
 } from './useShotData.ts';
 
-export const SHOT_TABS = ['content', 'generate', 'records'] as const;
-export type ShotTab = (typeof SHOT_TABS)[number];
+export type { ShotTab };
 
 export interface BlockingForm {
   blocking: string;
@@ -173,6 +174,7 @@ export function ShotProvider({ shotId, ...props }: Props) {
     setDraft(null);
     if (hasJustActed()) price.current = null;
   }, [shotId]);
+  useViewedShot(shotId, props.tab);
   const { state, latest, reload } = useShotData(shotId);
   const renew = useCallback(
     (next: Draft | null) => {
@@ -440,20 +442,35 @@ function useProduction(loaded: ShotData, saves: Saves) {
     return results.every(Boolean);
   }, [readJobs, readPreview]);
   const missesSettings = settingsProblem !== '';
-  const refresh = useCallback(async () => {
-    await Promise.all([
+  const readAll = useCallback(async () => {
+    const [isRead, isShotRead] = await Promise.all([
       read(),
       readShot(),
       hasModels || readModels(),
       missesSettings && readSettings(),
     ]);
+    return isRead && isShotRead;
   }, [read, readShot, hasModels, readModels, missesSettings, readSettings]);
-  useEffect(() => onWrite(() => void refresh()), [refresh]);
-  // 角色只在设定那边改，所以回到这个页面时才读。
-  const refreshAll = useCallback(async () => {
-    await Promise.all([refresh(), readSettings()]);
-  }, [refresh, readSettings]);
-  useRefreshOnReturn(refreshAll);
+  const refresh = useCallback(async () => {
+    await readAll();
+  }, [readAll]);
+  // 镜头是最先读的，比它晚变的都要补读。
+  const from = { loaded: loaded.shot };
+  const place = [loaded.shot.work.id, loaded.shot.episode.id] as const;
+  useKeepFresh(
+    readAll,
+    changesInEpisode(...place, 'works', 'episodes', 'shots', 'settings', 'choices', 'models'),
+    { ...from, afterWrites: true },
+  );
+  // 角色只在设定那边改，在这里写过之后不用读。
+  useKeepFresh(readSettings, changesInWork(place[0], 'settings'), from);
+  useKeepFresh(readModels, changesOf('models'), { ...from, onlyChanges: true });
+  // 同一集里别的镜头做完了也会说一声，所以只在这个镜头有任务时读；没有的，由左边的列表变了来定。
+  const isWaiting = activityOf(all) !== null;
+  useKeepFresh(readJobs, (change) => isWaiting && changesInEpisode(...place, 'jobs')(change), {
+    ...from,
+    onlyChanges: true,
+  });
   // 别的窗口新建了角色，又加进了这个镜头。
   const strangers = strangersIn(shot.latest, settings.latest);
   useEffect(() => {

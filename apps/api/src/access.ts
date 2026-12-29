@@ -1,7 +1,7 @@
 import type { Database } from '@green-fruit/db';
 import type { CurrentUser } from '@green-fruit/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
-import type { Kysely } from 'kysely';
+import { type Kysely, sql } from 'kysely';
 import { ApiError } from './errors.ts';
 
 /**
@@ -76,4 +76,29 @@ async function findSignedInUser(db: Kysely<Database>, request: FastifyRequest) {
     .where('disabled_at', 'is', null)
     .executeTakeFirst();
   return user ?? null;
+}
+
+/**
+ * 一直开着的连接只在打开时经过上面的检查，之后靠它再查。返回还有效的登录和是谁，规则和上面一样：退出了、
+ * 太久没有操作、登录满了时间和账号停用了的，都不在里面。
+ */
+export async function readSignedIn(
+  db: Kysely<Database>,
+  sessionIds: string[],
+): Promise<Map<string, CurrentUser>> {
+  if (sessionIds.length === 0) return new Map();
+  const rows = await db
+    .selectFrom('sessions')
+    .innerJoin('users', 'users.id', 'sessions.user_id')
+    .select(['sessions.id as session_id', 'sessions.data', 'users.id', 'username', 'role'])
+    .where('sessions.id', 'in', sessionIds)
+    .where('expires_at', '>', sql<Date>`now()`)
+    .where('disabled_at', 'is', null)
+    .execute();
+  return new Map(
+    rows.flatMap(({ session_id, data, ...user }) => {
+      const signedInAt = Number(data.signedInAt);
+      return Date.now() - signedInAt <= SESSION_MAX_AGE_MS ? [[session_id, user] as const] : [];
+    }),
+  );
 }

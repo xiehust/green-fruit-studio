@@ -11,10 +11,12 @@ import { App } from './App.tsx';
 import { watchSounds } from './one-sound.ts';
 import { RootCrash } from './shell/PageBoundary.tsx';
 import { watchActions } from './ui/movement.ts';
+import { watchPointer } from './ui/pointer.ts';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('页面缺少 #root');
 watchActions();
+watchPointer();
 watchSounds();
 // 页面地址仍在 App 里定义。用这种路由，才能在离开有未保存内容的页面前拦住。
 const router = createBrowserRouter([{ path: '*', element: <App />, errorElement: <RootCrash /> }]);

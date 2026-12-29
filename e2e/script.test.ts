@@ -24,6 +24,7 @@ import {
   dropNextRequest,
   loseNextResponse,
   signIn,
+  stayBehind,
 } from './support.ts';
 
 /** 剧本：导入、拆分、修改和确认一。用的是模拟的模型，不花钱。真实接口的失败和重试见 script-failure.test.ts。 */
@@ -444,6 +445,7 @@ test('两个页面同时改：后存的不会盖掉先存的，可以在最新�
 });
 
 test('没收到保存的回答时说清楚，再存一次不会做两遍；确认也一样', async ({ page }) => {
+  await stayBehind(page);
   await openScript(page, '没有回答');
   const before = await count(page);
   // 存好了、只是没收到回答：页面自己查清楚，不用人管。
