@@ -1,5 +1,5 @@
 import { concludeImagePrompt, transitions, type UnansweredRequest } from '@green-fruit/jobs';
-import { type ImagePromptInput, readImagePrompt, type TextModel } from '@green-fruit/models';
+import { checkImagePrompt, type ImagePromptInput, type TextModel } from '@green-fruit/models';
 import { ask, usableUsage } from './breakdown.ts';
 import { type Context, type JobRow, persist } from './context.ts';
 
@@ -13,14 +13,15 @@ export async function writeImagePrompt(
   model: TextModel,
 ): Promise<void> {
   if (!(await transitions.startSubmitting(db, job.id))) return;
-  const { request, kind } = job.input as ImagePromptInput;
+  const input = job.input as ImagePromptInput;
+  const { request } = input;
   const answer = await ask(model, request);
   let unanswered: UnansweredRequest | null = null;
   if ('unanswered' in answer) unanswered = answer.unanswered;
   else {
     const { raw, value, failure } = answer;
     const { usage, note } = usableUsage(job.id, request, answer.usage);
-    const written = value === undefined ? null : readImagePrompt(kind, value);
+    const written = value === undefined ? null : checkImagePrompt(input, value);
     const problems = failure
       ? [failure]
       : !written

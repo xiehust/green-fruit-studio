@@ -108,6 +108,7 @@ export async function readJobs(
     text: textOf(row),
     reference: referenceOf(row),
     imageTarget: row.image_target,
+    waitingForPrompt: isWaitingForPrompt(row),
     scriptEpisodeId: row.script_episode_id,
     usage: row.usage as TextTokens | null,
     receivedChars: row.received_chars,
@@ -129,6 +130,9 @@ export async function readJobs(
       })),
   }));
 }
+
+const isWaitingForPrompt = (row: Selectable<Database['jobs']>) =>
+  row.status === 'queued' && row.prompt_job_id !== null && row.final_input === null;
 
 const whereToFindId = (row: Selectable<Database['jobs']>) => {
   const model = row.kind === 'video' ? videoModelOf(row) : undefined;

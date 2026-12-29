@@ -7,6 +7,7 @@ import {
   type SpeechInput,
   snapshotHash,
   type VideoInput,
+  type WaitingImageInput,
 } from '@green-fruit/models';
 import {
   type ImageTarget,
@@ -14,7 +15,7 @@ import {
   spentCents,
   type VideoMode,
 } from '@green-fruit/shared';
-import type { Kysely } from 'kysely';
+import { type Kysely, sql } from 'kysely';
 import { readSpending } from './budget.ts';
 import { recordEvents } from './events.ts';
 import {
@@ -63,9 +64,10 @@ export interface NewImageJob extends JobBase, ForReference {
   target: ImageTarget;
   /** 提交的人看到的最近一次出图，没有出过为 null。锁住作品之后再核对，免得旧页面又花一次。 */
   lastJobId: string | null;
-  input: ImageInput;
+  /** 要等同一次提交的提示词整理好的，是 WaitingImageInput。 */
+  input: ImageInput | WaitingImageInput;
 }
-/** 把中文的描述整理成英文提示词。 */
+/** 把中文的描述整理成英文提示词。一次提交最多一个，等着它的图片整理好才开始。 */
 export interface NewImagePromptJob extends JobBase, ForReference {
   kind: 'image_prompt';
   textModelId: string;
@@ -176,10 +178,14 @@ export async function submitJobs(
     }
     if (jobs.length === 0) return;
 
+    const isWaiting = (job: NewJob) => job.kind === 'image' && 'waiting' in job.input;
+    const promptJobId = jobs.some(isWaiting) ? await newJobId(trx) : null;
     const rows = await trx
       .insertInto('jobs')
       .values(
         jobs.map((job) => ({
+          ...(promptJobId && job.kind === 'image_prompt' ? { id: promptJobId } : {}),
+          prompt_job_id: isWaiting(job) ? promptJobId : null,
           request_id: requestId,
           request_item: job.item,
           work_id: workId,
@@ -210,6 +216,12 @@ export async function submitJobs(
       })),
     );
   });
+}
+
+/** 先拿到编号，同一次写入的别的任务才能引用它。由数据库产生，先后才和别的任务一致。 */
+async function newJobId(trx: Kysely<Database>): Promise<string> {
+  const { rows } = await sql<{ id: string }>`select uuidv7() as id`.execute(trx);
+  return (rows[0] as { id: string }).id;
 }
 
 /** 每种任务自己的几列：属于哪个镜头、哪一集剧本，还是哪个造型或地点。 */

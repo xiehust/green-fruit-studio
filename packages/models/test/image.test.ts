@@ -8,6 +8,7 @@ import {
   IMAGE_MODELS,
   type ImageRequest,
   isRetired,
+  isRetirementUrgent,
   isSameBasis,
   joinPrompt,
   promptProblems,
@@ -52,6 +53,9 @@ test('快停用时提醒，停用当天起不能用', () => {
   expect(describeRetirement(STABILITY, new Date('2026-10-01'))).toBeNull();
   expect(describeRetirement(STABILITY, new Date('2026-12-29'))).toContain('2027-05-09 停用');
   expect(describeRetirement(STABILITY, new Date('2027-06-01'))).toContain('已经');
+  // 不到 60 天才写得显眼。
+  expect(isRetirementUrgent(STABILITY, new Date('2027-03-01'))).toBe(false);
+  expect(isRetirementUrgent(STABILITY, new Date('2027-03-20'))).toBe(true);
 });
 
 test.each([
@@ -132,25 +136,35 @@ const basis = {
   style: { type: 'anime' as const, description: '赛璐璐' },
 };
 test('整理提示词：把中文、不能写的称呼和主人的要求都交代清楚', () => {
-  const empty = { description: '', avoid: '' };
   const first = writeImagePromptRequest('look', {
     basis,
     note: '',
-    current: empty,
+    current: null,
     names: ['阿栀'],
   });
   expect(first.user).toContain('深蓝长发');
   expect(first.user).toContain('"不能写进去的称呼"');
   expect(first.user).not.toContain('现在用的英文');
   expect(first.schema.json).toHaveProperty('properties.figure');
-  const current = { description: 'young woman, coat', avoid: 'belt' };
+  const current = {
+    ...{ description: 'young woman, coat', avoid: 'belt' },
+    ...{ outdated: false, recolored: ['dark navy blue hair'] },
+  };
   const again = writeImagePromptRequest('look', { basis, note: '领子立起来', current, names: [] });
-  expect(again.user).toContain('只改主人要求的地方');
+  expect(again.user).toContain('只改下面说的地方');
   expect(again.user).toContain('young woman, coat');
+  expect(again.user).toContain('领子立起来');
+  expect(again.user).toContain('dark navy blue hair');
+  expect(again.user).not.toContain('后来改过');
+  const updated = writeImagePromptRequest('look', {
+    ...{ basis, note: '', names: [] },
+    current: { ...current, outdated: true },
+  });
+  expect(updated.user).toContain('后来改过');
   const place = writeImagePromptRequest('location', {
     basis: { ...basis, appearance: null },
     note: '',
-    current: empty,
+    current: null,
     names: [],
   });
   expect(place.schema.json).not.toHaveProperty('properties.figure');

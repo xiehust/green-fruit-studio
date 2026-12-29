@@ -100,20 +100,56 @@ const recolorSchema = (what: string) =>
   textSchema().min(1, `请选择${what}`).max(100, `${what}最多 100 个字符`);
 const countSchema = z.int().min(1).max(IMAGES_AT_ONCE_MAX);
 
-/** 出图。提示词就是页面上看到的那几段；报价、照着哪张图画，由指纹核对。 */
-export const imageSubmissionSchema = z.strictObject({
-  requestId: z.uuid(),
-  fingerprint: fingerprintSchema,
-  target: z.enum(IMAGE_TARGETS),
+export const IMAGE_NOTE_MAX_LENGTH = 500;
+/** 主人自己改过的英文，原样发出去。 */
+const manualPromptSchema = z.strictObject({
   description: promptSchema('描述').min(1, '请写要画什么'),
   layout: promptSchema('版式和画法'),
   avoid: promptSchema('不要出现的'),
-  /** 只有三视图才用。 */
-  sheet: sheetSchema.nullable(),
-  count: countSchema,
-  scenario: scenarioSchema,
 });
+export type ManualPrompt = z.infer<typeof manualPromptSchema>;
+/**
+ * 出图。平时用自动整理的英文：还没有整理过，或者描述后来改过，就先整理再出图，一起报价、一起提交。
+ * 价格、照着哪张图画、要不要先整理，都由指纹核对。
+ */
+export const imageSubmissionSchema = z
+  .strictObject({
+    requestId: z.uuid(),
+    fingerprint: fingerprintSchema,
+    target: z.enum(IMAGE_TARGETS),
+    /** 用主人自己改过的英文。null 是自动整理。 */
+    manual: manualPromptSchema.nullable(),
+    /** 照着出好的哪一张、改哪里，中文写，例如“大衣再长一点”。 */
+    revise: z
+      .strictObject({
+        jobId: z.uuid(),
+        note: textSchema()
+          .min(1, '请写想改哪里')
+          .max(IMAGE_NOTE_MAX_LENGTH, `想改哪里最多 ${IMAGE_NOTE_MAX_LENGTH} 个字符`),
+      })
+      .nullable(),
+    /** 主人自己选的底图，只有三视图才有。null 是自动选。 */
+    sheet: sheetSchema.nullable(),
+    count: countSchema,
+    scenario: scenarioSchema,
+  })
+  .refine(({ manual, revise }) => !manual || !revise, '改过的英文和想改哪里不能一起提交');
 export type ImageSubmission = z.input<typeof imageSubmissionSchema>;
+
+/** 这一次要不要先请语言模型整理英文。模拟的图不看提示词，所以不为它花钱整理。 */
+export const needsWriting = ({
+  simulated,
+  manual,
+  revising,
+  current,
+}: {
+  simulated: boolean;
+  /** 用的是主人自己改过的英文。 */
+  manual: boolean;
+  revising: boolean;
+  /** 有整理好的英文，描述也没有再改过。 */
+  current: boolean;
+}): boolean => !simulated && (revising || (!manual && !current));
 
 /** 给一张候选里的一样东西换颜色，得到新的候选，原来那张还在。三视图的三格一起变。 */
 export const recolorSubmissionSchema = z.strictObject({
@@ -130,15 +166,10 @@ export const recolorSubmissionSchema = z.strictObject({
 });
 export type RecolorSubmission = z.input<typeof recolorSubmissionSchema>;
 
-export const IMAGE_NOTE_MAX_LENGTH = 500;
-/** 请文字模型把中文的描述整理成英文提示词。 */
+/** 只把中文的描述整理成英文，先看看，不出图。 */
 export const imagePromptSubmissionSchema = z.strictObject({
   requestId: z.uuid(),
   fingerprint: fingerprintSchema,
-  /** 主人另外的要求，例如“大衣再长一点”。 */
-  note: textSchema().max(IMAGE_NOTE_MAX_LENGTH, `要求最多 ${IMAGE_NOTE_MAX_LENGTH} 个字符`),
-  /** 页面上现在的英文。有的话只改主人说的地方。 */
-  current: z.strictObject({ description: promptSchema('描述'), avoid: promptSchema('不要出现的') }),
 });
 export type ImagePromptSubmission = z.input<typeof imagePromptSubmissionSchema>;
 
@@ -174,6 +205,10 @@ export interface ImageCandidate {
   seed: number;
   /** 照着什么画的，例如“底图：女，长外套，长发”。 */
   basis: string;
+  /** 主人这一次说的要改哪里。没有时为 null。 */
+  note: string | null;
+  /** 用的是主人自己改过的英文。 */
+  manual: boolean;
   /** 现在放在哪几个图位里。 */
   placed: ImagePurpose[];
 }
@@ -200,28 +235,38 @@ export interface ImageGeneration {
     /** 用哪家的哪个区域。模拟的为 null。 */
     where: string | null;
     priceNote: string;
-    /** 快停用了，或者容易用不了时的提醒。 */
-    notice: string | null;
+    /** 快停用时的提醒。urgent：已经很近了，要写得显眼。 */
+    notice: { text: string; urgent: boolean } | null;
   };
   /** 把中文整理成英文的文字模型。还没有选时为 null，由人自己写英文。 */
   writer: {
     label: string;
-    /** 大约多少分。没有填单价时为 null。 */
+    /** 整理一次大约多少分。没有填单价时为 null。 */
     cents: number | null;
+    /** 不能整理的原因，例如还没有写描述。 */
     problem: string | null;
     fingerprint: string;
   } | null;
   /** 描述里现在就能看出来的问题，例如要求像某个真人。有问题时不能出图。 */
   sourceProblem: string | null;
   draft: {
-    /** 最近一次整理好的，或者最近一次用过的英文。都没有时为空。 */
-    description: string;
-    avoid: string;
+    /** 最近一次自动整理好的英文。还没有整理过时为 null。 */
+    auto: {
+      description: string;
+      avoid: string;
+      /** 整理时选的底图。地点为 null。 */
+      sheet: SheetChoice | null;
+      /** 之后描述和画风都没有再改过，出图时直接用，不用再整理。 */
+      current: boolean;
+    } | null;
+    /** 最近一次出图用的是主人自己改过的英文，就接着用它。outdated：之后描述又改过，它没有跟着变。 */
+    manual: (ManualPrompt & { outdated: boolean }) | null;
+    /** 现在自动选的底图。 */
     sheet: SheetChoice;
-    /** 产生它的任务。都没有时为 null。 */
-    jobId: string | null;
-    /** 整理之后，中文的描述或画风又改过。 */
-    outdated: boolean;
+    /** 主人自己选过的底图。没有选过，或者改回自动的，为 null。 */
+    picked: SheetChoice | null;
+    /** 固定的不要出现的。 */
+    avoid: string;
   };
   targets: ImageTargetQuote[];
   /** 换颜色每张多少分。模型做不了时为 null。 */

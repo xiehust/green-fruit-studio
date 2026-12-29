@@ -13,6 +13,7 @@ import {
   type StyleType,
   usdCentsToCents,
 } from '@green-fruit/shared';
+import type { ImagePromptBasis, WrittenImagePrompt } from './image-prompt.ts';
 import { findNames } from './names.ts';
 import type { NameEntry } from './snapshot.ts';
 import type { VendorIdentity } from './video.ts';
@@ -95,6 +96,8 @@ export const findImageModel = (id: string) => IMAGE_MODELS.find((model) => model
 const DAY_MS = 24 * 60 * 60_000;
 /** 离停用还有这么久时就提醒，来得及换别家。 */
 const NOTICE_DAYS = 180;
+/** 离停用不到这么久时，要写得显眼。 */
+const URGENT_DAYS = 60;
 /** 停用日期当天开始就不能用了。 */
 export const isRetired = ({ retiresOn }: Pick<ImageModel, 'retiresOn'>, now: Date) =>
   retiresOn !== null && now.getTime() >= Date.parse(retiresOn);
@@ -109,6 +112,9 @@ export function describeRetirement(
     ? `${label} 已经在 ${retiresOn} 停用，请换一个图片模型`
     : `${label} 会在 ${retiresOn} 停用，在那之前要换别家。超过半个月没有用过，也可能提前用不了`;
 }
+/** 离停用已经很近，或者已经停用。 */
+export const isRetirementUrgent = ({ retiresOn }: Pick<ImageModel, 'retiresOn'>, now: Date) =>
+  retiresOn !== null && Date.parse(retiresOn) - now.getTime() < URGENT_DAYS * DAY_MS;
 
 // ---- 画法 ----
 
@@ -210,6 +216,22 @@ export const joinPrompt = (layout: string, description: string) =>
     .filter(Boolean)
     .join('. ');
 
+const phrases = (text: string) =>
+  text
+    .split(',')
+    .map((one) => one.trim())
+    .filter(Boolean);
+/** 固定的不要出现的，加上模型另外写的，去掉重复。 */
+export const mergeAvoid = (fixed: string, more: string) =>
+  [...new Set([...phrases(fixed), ...phrases(more)])].join(', ');
+/** 去掉固定的那几样，只留另外写的。固定的由程序加，不用模型操心。 */
+export function withoutFixedAvoid(fixed: string, avoid: string): string {
+  const known = new Set(phrases(fixed));
+  return phrases(avoid)
+    .filter((one) => !known.has(one))
+    .join(', ');
+}
+
 // ---- 检查 ----
 
 const HAN = /\p{Script=Han}+/gu;
@@ -261,8 +283,12 @@ export interface ImageInput {
   /** 画的是什么，例如“阿栀 · 校服 · 三视图”。 */
   title: string;
   operation: ImageOperation;
-  /** 页面上看到的几段，再出一次时接着用。换颜色时为 null。 */
-  written: { description: string; layout: string; avoid: string; sheet: SheetChoice | null } | null;
+  /** 用的是哪几段英文，以后照着它再改。换颜色的沿用原来那张的。 */
+  written: WrittenParts;
+  /** 主人这一次说的要改哪里。 */
+  note: string | null;
+  /** 换过的颜色，例如“dark navy blue hair”。英文里还没有写，照着它再改时要告诉模型。 */
+  recolored: string[];
   /** 实际发出去的。 */
   prompt: string;
   avoid: string;
@@ -279,6 +305,63 @@ export interface ImageInput {
   search: string | null;
   scenario: Scenario;
 }
+
+export interface WrittenParts {
+  description: string;
+  layout: string;
+  avoid: string;
+  sheet: SheetChoice | null;
+  /** 底图是主人自己选的，不是自动选的。 */
+  picked: boolean;
+  /** 主人自己改过的英文，不是自动整理的。 */
+  manual: boolean;
+  /** 英文是按哪一份中文写的，以后描述改过才看得出来。 */
+  source: ImagePromptBasis;
+}
+
+/** 要等提示词整理好的出图任务，提交时先存这些。其余的由 completeImage 补上。 */
+export interface WaitingImageInput
+  extends Omit<ImageInput, 'written' | 'prompt' | 'avoid' | 'base' | 'basis'> {
+  waiting: {
+    layouts: Record<Figure, string>;
+    /** 照着主人改过的英文再改时，沿用那一份的版式。 */
+    layout: string | null;
+    /** 固定的不要出现的。照着主人改过的英文再改时为空，因为模型看到的就是全部。 */
+    avoid: string;
+    /** 主人自己选的底图。没有选的，用整理时选的。 */
+    sheet: SheetChoice | null;
+    /** 地点照着哪张图。三视图照着底图，为 null。 */
+    based: { base: ImageBase; basis: string } | null;
+    manual: boolean;
+    source: ImagePromptBasis;
+  };
+}
+
+/** 提示词整理好了，补上实际要发出去的全部内容。 */
+export function completeImage(
+  { waiting, ...input }: WaitingImageInput,
+  written: WrittenImagePrompt,
+): ImageInput {
+  const { manual, source, based } = waiting;
+  const sheet = based ? null : (waiting.sheet ?? written.sheet);
+  if (!based && !sheet) throw new Error('没有底图');
+  const layout = waiting.layout ?? waiting.layouts[sheet?.figure ?? 'woman'];
+  const { description } = written;
+  const avoid = mergeAvoid(waiting.avoid, written.avoid);
+  return {
+    ...input,
+    written: { description, layout, avoid, sheet, picked: waiting.sheet !== null, manual, source },
+    prompt: joinPrompt(layout, description),
+    avoid,
+    ...(based ?? sheetBase(sheet as SheetChoice)),
+  };
+}
+
+/** 照着哪张底图。 */
+export const sheetBase = (sheet: SheetChoice): { base: ImageBase; basis: string } => ({
+  base: { asset: sheetAsset(sheet) },
+  basis: describeSheet(sheet),
+});
 
 /** 种子的范围，各接口都接受。0 表示随机，所以不用。 */
 export const SEED_MAX = 4_294_967_294;

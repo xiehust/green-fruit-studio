@@ -23,7 +23,8 @@ export async function generateImage(
   vendor: ImageVendor,
 ): Promise<void> {
   const { db, signal } = context;
-  const input = job.input as ImageInput;
+  // 等过提示词的，用整理好之后的那一份。
+  const input = (job.final_input ?? job.input) as ImageInput;
   let image: Uint8Array;
   try {
     image = await readBase(context, job, input);

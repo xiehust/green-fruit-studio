@@ -2,7 +2,7 @@ import { transitions } from '@green-fruit/jobs';
 import { readImageAsset } from '@green-fruit/models';
 import type { ImageGeneration, ModelSettings, Reference } from '@green-fruit/shared';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { chooseImages, imageClient } from '../../../test/support/image-settings.ts';
+import { chooseImages, imageClient, MANUAL } from '../../../test/support/image-settings.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { chooseTextModel } from '../../../test/support/text-settings.ts';
 import { cleanMedia } from '../src/clean-media.ts';
@@ -101,11 +101,11 @@ test('提示词里有中文、称呼，或者描述要求像真人，都不提�
   const { work, character, look, images } = await newLook();
   await me.newCharacter(work.id, 'Rose');
   for (const [changes, words] of [
-    [{ description: '年轻女人' }, '年轻女人'],
-    [{ description: 'Rose, young woman' }, 'Rose'],
-    [{ avoid: '腰带' }, '腰带'],
-    [{ layout: 'looks like a famous actress' }, '虚构'],
-    [{ sheet: null }, '底图'],
+    [{ manual: { ...MANUAL, description: '年轻女人' } }, '年轻女人'],
+    [{ manual: { ...MANUAL, description: 'Rose, young woman' } }, 'Rose'],
+    [{ manual: { ...MANUAL, avoid: '腰带' } }, '腰带'],
+    [{ manual: { ...MANUAL, layout: 'looks like a famous actress' } }, '虚构'],
+    [{ manual: { ...MANUAL, description: ' ' } }, '请写要画什么'],
     [{ sheet: { figure: 'man', outfit: 'skirt', hair: 'long' } }, '裙子'],
     [{ target: 'wide', sheet: null }, '不能'],
     [{ scenario: 'link_expired' }, '不能模拟'],

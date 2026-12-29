@@ -10,6 +10,8 @@ import {
 } from '@green-fruit/shared';
 import { z } from 'zod';
 import type { StoredTextRequest } from './breakdown-prompt.ts';
+import { promptProblems } from './image.ts';
+import type { NameEntry } from './snapshot.ts';
 import type { TextPrice } from './text-price.ts';
 
 /** 把中文的描述整理成英文提示词。改了提示词或格式就加 1，任务里记着当时用的是哪一版。 */
@@ -28,7 +30,12 @@ export interface ImagePromptInput {
   title: string;
   kind: ReferenceKind;
   basis: ImagePromptBasis;
+  /** 照着现在的英文改时，主人说的要改哪里。 */
   note: string;
+  /** 改的是主人自己写的英文，写好之后也不算自动整理的。 */
+  manual: boolean;
+  /** 作品里的称呼，写出来的英文里不能有。 */
+  names: NameEntry[];
   promptVersion: number;
   request: StoredTextRequest;
   price: TextPrice | null;
@@ -89,8 +96,19 @@ ${RULES}
 只输出符合格式的 JSON，不要解释。`,
 };
 
-/** 回答很短。思考也算在里面，所以留多一些。 */
+/** 回答很短。思考也算在里面，所以上限留多一些，报价按平常的算。 */
 const MAX_OUTPUT_TOKENS = 4000;
+const EXPECTED_OUTPUT_TOKENS = 1000;
+
+/** 照着已经有的英文改。 */
+export interface CurrentPrompt {
+  description: string;
+  avoid: string;
+  /** 它是按以前的描述写的，描述后来改过。 */
+  outdated: boolean;
+  /** 图上换过、英文里还没有写的颜色。 */
+  recolored: readonly string[];
+}
 
 export function writeImagePromptRequest(
   kind: ReferenceKind,
@@ -102,7 +120,8 @@ export function writeImagePromptRequest(
   }: {
     basis: ImagePromptBasis;
     note: string;
-    current: { description: string; avoid: string };
+    /** 没有时从头写。 */
+    current: CurrentPrompt | null;
     /** 作品里全部角色的称呼和别名，只用来说明哪些不能写。 */
     names: readonly string[];
   },
@@ -116,18 +135,30 @@ export function writeImagePromptRequest(
     画风描述: style.description,
     不能写进去的称呼: names,
   };
-  const isRevision = current.description !== '' && note !== '';
-  const change = isRevision
-    ? `\n\n下面是现在用的英文。只改主人要求的地方，其余的词和权重一个都不要动。\n${JSON.stringify(current)}\n主人的要求：${JSON.stringify(note)}`
-    : note
-      ? `\n\n主人另外的要求：${JSON.stringify(note)}`
-      : '';
+  const change = current ? describeRevision(current, note) : '';
   return {
     system: SYSTEMS[kind],
     user: `${JSON.stringify(material, null, 1)}${change}`,
     schema: { name: `image_prompt_${kind}`, json: JSON_SCHEMAS[kind] },
     maxOutputTokens: MAX_OUTPUT_TOKENS,
+    expectedOutputTokens: EXPECTED_OUTPUT_TOKENS,
   };
+}
+
+function describeRevision(
+  { description, avoid, outdated, recolored }: CurrentPrompt,
+  note: string,
+): string {
+  const lines = [
+    '下面是现在用的英文。只改下面说的地方，其余的词和权重一个都不要动。',
+    JSON.stringify({ description, avoid }),
+    ...(outdated ? ['它是按以前的描述写的。上面的描述后来改过，请先按上面的更新。'] : []),
+    ...(recolored.length > 0
+      ? [`图上已经换过颜色，请写进去：${recolored.map((one) => JSON.stringify(one)).join('、')}`]
+      : []),
+    ...(note ? [`主人的要求，和上面的描述不一致时以它为准：${JSON.stringify(note)}`] : []),
+  ];
+  return `\n\n${lines.join('\n')}`;
 }
 
 export interface WrittenImagePrompt {
@@ -154,6 +185,22 @@ export function readImagePrompt(
   const { figure, outfit, hair } = parsed.data as z.infer<typeof lookSchema>;
   const sheet: SheetChoice = { figure, outfit, hair };
   return { description, avoid, sheet: hasSheet(sheet) ? sheet : { ...sheet, outfit: 'coat' } };
+}
+
+/**
+ * 读一次整理的回答，再查写出来的英文能不能发给图片模型：主人不一定看得懂英文，所以里面有称呼、中文或
+ * 要求像真人时，当作没有整理好，不拿去出图。
+ */
+export function checkImagePrompt(
+  { kind, names }: Pick<ImagePromptInput, 'kind' | 'names'>,
+  value: unknown,
+): WrittenImagePrompt | { problem: string } {
+  const written = readImagePrompt(kind, value);
+  if ('problem' in written) return written;
+  const problems = promptProblems([written.description, written.avoid], names);
+  return problems.length > 0
+    ? { problem: `模型写的英文不能用：${problems.join('；')}。可以再试一次` }
+    : written;
 }
 
 /** 两次整理依据的中文是不是一样。 */

@@ -1,6 +1,11 @@
 import type { Database } from '@green-fruit/db';
 import { type AudioVideoInfo, DURATION_TOLERANCE_MS } from '@green-fruit/media';
-import { addUsage } from '@green-fruit/models';
+import {
+  addUsage,
+  completeImage,
+  type WaitingImageInput,
+  type WrittenImagePrompt,
+} from '@green-fruit/models';
 import {
   type BreakdownContent,
   type ImageContentType,
@@ -66,7 +71,7 @@ async function move(db: Db, id: string, step: Step): Promise<boolean> {
         query.where('provider_job_id', 'is not distinct from', step.providerJobId ?? null),
       )
       .$if(step.onlyIf !== undefined, (query) => query.where(step.onlyIf as RawBuilder<boolean>))
-      .returning('work_id')
+      .returning(['work_id', 'kind'])
       .executeTakeFirst();
     if (!row) return false;
     const job = { id, workId: row.work_id };
@@ -77,8 +82,32 @@ async function move(db: Db, id: string, step: Step): Promise<boolean> {
       message: step.message,
       userId: step.userId,
     });
+    if (row.kind === 'image_prompt' && (step.to === 'failed' || step.to === 'cancelled')) {
+      await releaseWaiting(trx, id, step.to);
+    }
     return true;
   });
+}
+
+/** 等着它的图片还没有开始，也不会再开始：和提示词在同一个事务里结束，释放预算。 */
+async function releaseWaiting(
+  trx: Transaction<Database>,
+  promptJobId: string,
+  to: 'failed' | 'cancelled',
+) {
+  const problem = to === 'failed' ? '提示词没有整理好，没有出图' : '提示词取消了，没有出图';
+  const rows = await trx
+    .updateTable('jobs')
+    .set({ status: to, problem, ...RELEASED })
+    .where('prompt_job_id', '=', promptJobId)
+    .where('status', '=', 'queued')
+    .returning(['id', 'work_id'])
+    .execute();
+  const message = `${problem}。已释放预算`;
+  await recordEvents(
+    trx,
+    rows.map((row) => ({ id: row.id, workId: row.work_id, status: to, message })),
+  );
 }
 
 /** 按供应商的回答改状态。任务已经不是发出请求时的样子，就丢弃。 */
@@ -748,13 +777,49 @@ export const finishBreakdown = (
     },
   });
 
-/** 图片提示词整理好了，按用量结算。写了什么在 job_answers 里。 */
-export const finishImagePrompt = (db: Db, id: string, cents: number, message: string) =>
+/**
+ * 图片提示词整理好了，按用量结算。写了什么在 job_answers 里。等着它的图片在同一个事务里补上实际要发的
+ * 内容，接着就能开始；这之前取消的不受影响。
+ */
+export const finishImagePrompt = (
+  db: Db,
+  id: string,
+  written: WrittenImagePrompt,
+  cents: number,
+  message: string,
+) =>
   move(db, id, {
     from: ['submitting'],
     to: 'succeeded',
     message,
     set: { problem: '', cost_cents: cents, cost_state: 'settled' },
+    attach: async (trx, { workId }) => {
+      const waiting = await trx
+        .selectFrom('jobs')
+        .select(['id', 'input'])
+        .where('prompt_job_id', '=', id)
+        .where('status', '=', 'queued')
+        .orderBy('id')
+        .forUpdate()
+        .execute();
+      for (const image of waiting) {
+        const input = completeImage(image.input as WaitingImageInput, written);
+        await trx
+          .updateTable('jobs')
+          .set({ final_input: JSON.stringify(input), next_attempt_at: NOW })
+          .where('id', '=', image.id)
+          .execute();
+      }
+      await recordEvents(
+        trx,
+        waiting.map((image) => ({
+          id: image.id,
+          workId,
+          status: 'queued',
+          message: '提示词整理好了，等着出图',
+        })),
+      );
+    },
   });
 
 /** 没有拆成，或者提示词没有整理成。cents 为 null 表示确定没有执行，没有花钱。 */

@@ -51,22 +51,28 @@ async function call<T>(
 
 const PATHS = { look: 'looks', location: 'locations' } as const;
 
-/** 像界面一样给一个造型或地点出图。try 开头的返回整个回答，用来看失败的结果。 */
+/** 主人自己写的英文。 */
+export const MANUAL = {
+  description: 'young woman, (black hair:1.4)',
+  layout: 'character sheet',
+  avoid: 'belt',
+};
+
+/** 像界面一样给一个造型或地点出图，默认自动整理。try 开头的返回整个回答，用来看失败的结果。 */
 export function imageClient(client: Client, { kind, id }: Pick<Reference, 'kind' | 'id'>) {
   const url = `/api/${PATHS[kind]}/${id}`;
   const read = () => call<ImageGeneration>(client, 'GET', `${url}/image-generation`);
   async function tryGenerate(changes: object = {}, target?: ImageTarget) {
-    const { targets, draft } = await read();
+    const { targets } = await read();
     const quote = targets.find((one) => one.target === target) ?? targets[0];
     return client.send('POST', `${url}/generated-images`, {
       body: {
         requestId: crypto.randomUUID(),
         fingerprint: quote?.fingerprint,
         target: quote?.target,
-        description: 'young woman, (black hair:1.4)',
-        layout: quote?.layouts[draft.sheet.figure],
-        avoid: draft.avoid,
-        sheet: quote?.target === 'sheet' ? draft.sheet : null,
+        manual: null,
+        revise: null,
+        sheet: null,
         count: 1,
         ...changes,
       },
@@ -102,8 +108,6 @@ export function imageClient(client: Client, { kind, id }: Pick<Reference, 'kind'
         body: {
           requestId: crypto.randomUUID(),
           fingerprint: writer?.fingerprint ?? '0'.repeat(64),
-          note: '',
-          current: { description: '', avoid: '' },
           ...changes,
         },
       });

@@ -2,8 +2,8 @@ import type { Database } from '@green-fruit/db';
 import { isWorkerRunning, readBudget, readJobs, readLastImage } from '@green-fruit/jobs';
 import {
   BASE_IMAGE_MAX_RATIO,
+  type CurrentPrompt,
   describeRetirement,
-  describeSheet,
   estimateUsage,
   guessSheet,
   type ImageBase,
@@ -12,31 +12,35 @@ import {
   type ImageOperation,
   type ImagePromptBasis,
   type ImagePromptInput,
+  isRetirementUrgent,
   isSameBasis,
+  mergeAvoid,
   type NameEntry,
   readImagePrompt,
   recipeOf,
-  sheetAsset,
   sourceProblem,
   styleAsset,
   type TextModelChoice,
   textCents,
+  withoutFixedAvoid,
   writeImagePromptRequest,
 } from '@green-fruit/models';
 import { type ChosenImageModel, chooseImageModel } from '@green-fruit/models/images';
 import type { TextRuntime } from '@green-fruit/models/text';
 import {
   type AspectRatio,
+  IMAGE_NOTE_MAX_LENGTH,
   type ImageCandidate,
   type ImageContentType,
   type ImageGeneration,
   type ImagePurpose,
   type ImageTarget,
   type Reference,
+  type SheetChoice,
   type StyleType,
   TARGETS_OF,
 } from '@green-fruit/shared';
-import type { Kysely } from 'kysely';
+import { type Kysely, type Selectable, sql } from 'kysely';
 import { fingerprintOf } from './freshness.ts';
 import { OWNER_COLUMNS } from './references.ts';
 import { chooseTextModel } from './text-model.ts';
@@ -50,12 +54,61 @@ export interface ImageContext {
   chosen: ChosenImageModel;
   writer: (TextModelChoice & { problem: string | null }) | null;
   basis: ImagePromptBasis;
+  /** 最近一次自动整理好的英文。 */
+  auto: AutoPrompt | null;
   names: NameEntry[];
   /** 最近一次出图，写进指纹：别处又出过之后，旧页面不能再提交。 */
   lastJobId: string | null;
   /** 不能出图的原因，和画什么无关。 */
   problem: string | null;
   sourceProblem: string | null;
+}
+
+/** 自动整理好的英文。固定的不要出现的已经加上。 */
+interface AutoPrompt {
+  jobId: string;
+  description: string;
+  avoid: string;
+  sheet: SheetChoice | null;
+  source: ImagePromptBasis;
+  /** 之后描述和画风都没有再改过。 */
+  current: boolean;
+}
+
+/** 固定的不要出现的，两种地点图都一样。 */
+export const fixedAvoidOf = ({ reference, style }: Pick<ImageContext, 'reference' | 'style'>) =>
+  recipeOf(TARGETS_OF[reference.kind][0] ?? 'wide', style.type).avoid;
+
+async function readAutoPrompt(
+  db: Kysely<Database>,
+  { kind, id }: Pick<Reference, 'kind' | 'id'>,
+  basis: ImagePromptBasis,
+  fixedAvoid: string,
+): Promise<AutoPrompt | null> {
+  const row = await db
+    .selectFrom('jobs')
+    .innerJoin('job_answers as answer', 'answer.job_id', 'jobs.id')
+    .select(['jobs.id', 'jobs.input', 'answer.value'])
+    .where('jobs.kind', '=', 'image_prompt')
+    .where('jobs.status', '=', 'succeeded')
+    .where(`jobs.${OWNER_COLUMNS[kind]}`, '=', id)
+    // 照着主人自己改过的英文改出来的，仍然算主人的。
+    .where(sql<boolean>`not (jobs.input->>'manual')::boolean`)
+    .orderBy('jobs.created_at', 'desc')
+    .orderBy('jobs.id', 'desc')
+    .limit(1)
+    .executeTakeFirst();
+  const written = row?.value ? readImagePrompt(kind, JSON.parse(row.value)) : null;
+  if (!row || !written || 'problem' in written) return null;
+  const { basis: source } = row.input as ImagePromptInput;
+  return {
+    jobId: row.id,
+    description: written.description,
+    avoid: mergeAvoid(fixedAvoid, written.avoid),
+    sheet: written.sheet,
+    source,
+    current: isSameBasis(source, basis),
+  };
 }
 
 export async function readImageContext(
@@ -95,6 +148,7 @@ export async function readImageContext(
     // 模拟的文字模型只会按格式拆剧本，写不了提示词。
     writer: text.simulated ? null : text,
     basis,
+    auto: await readAutoPrompt(db, reference, basis, fixedAvoidOf({ reference, style })),
     names: characters.flatMap(({ id, name, aliases }) => [
       { name, characterId: id, current: true },
       ...aliases.map((alias) => ({ name: alias, characterId: id, current: true, alias: true })),
@@ -167,7 +221,7 @@ export async function findStyleBase(
 const isTooNarrow = ({ width, height }: { width: number | null; height: number | null }) =>
   Math.max(width ?? 0, height ?? 0) > Math.min(width ?? 1, height ?? 1) * BASE_IMAGE_MAX_RATIO;
 
-/** 一种要画的图现在的报价，以及提交时要用的内容。 */
+/** 一种要画的图现在的报价，以及提交时要用的内容。整理提示词的钱和依据也写进指纹，因为是一起提交的。 */
 export async function quoteTarget(
   db: Kysely<Database>,
   context: ImageContext,
@@ -191,7 +245,7 @@ export async function quoteTarget(
     cents,
     fingerprint: fingerprintOf([
       ...[target, endpoint?.model, model.simulated, provider?.id, cents, based],
-      context.lastJobId,
+      ...[context.lastJobId, context.auto?.jobId, quoteWriter(context)?.fingerprint],
     ]),
   };
 }
@@ -212,55 +266,49 @@ export function quoteRecolor(context: ImageContext) {
   };
 }
 
-/** 照着哪张底图。 */
-export const sheetBase = (
-  sheet: NonNullable<NonNullable<ImageInput['written']>['sheet']>,
-): Exclude<Based, { problem: string }> => ({
-  base: { asset: sheetAsset(sheet) },
-  basis: describeSheet(sheet),
-});
-
-/** 请文字模型整理一次要发什么、大约多少钱。没有选文字模型时为 null。 */
-export function quoteWriter(
-  { writer, reference, basis, names, title }: ImageContext,
-  { note, current }: { note: string; current: { description: string; avoid: string } },
-) {
+/** 整理一次大约多少钱。没有选语言模型时为 null。要求写多长都按最长的估，所以看到的和占用的一样。 */
+export function quoteWriter(context: ImageContext) {
+  const { writer, basis, auto, reference } = context;
   if (!writer?.id) return null;
-  const { kind } = reference;
-  const [target = 'wide'] = TARGETS_OF[kind];
-  const fixed = new Set(phrases(recipeOf(target, basis.style.type).avoid));
-  const request = writeImagePromptRequest(kind, {
-    basis,
-    note,
-    // 固定的那几样由程序加，不用模型操心。
-    current: {
-      description: current.description,
-      avoid: phrases(current.avoid)
-        .filter((one) => !fixed.has(one))
-        .join(', '),
-    },
-    names: names.map(({ name }) => name),
+  const { id, label, price } = writer;
+  const request = writingRequest(context, {
+    note: '字'.repeat(IMAGE_NOTE_MAX_LENGTH),
+    current: { description: auto?.description ?? '', avoid: '', outdated: true, recolored: [] },
   });
-  const { id, label, price, problem } = writer;
+  const nothing = !basis.description.trim() && !basis.appearance?.trim();
   return {
     id,
     writer,
-    problem,
     cents: price && textCents(price, estimateUsage(request)),
-    request,
-    title,
-    fingerprint: fingerprintOf([id, label, price, basis]),
+    problem:
+      writer.problem ??
+      (nothing ? `先写${reference.kind === 'look' ? '外观描述' : '描述'}，才能整理成英文` : null),
+    fingerprint: fingerprintOf([id, label, price, basis, auto?.jobId]),
   };
 }
 
-const phrases = (text: string) =>
-  text
-    .split(',')
-    .map((one) => one.trim())
-    .filter(Boolean);
-/** 固定的不要出现的，加上模型另外写的，去掉重复。 */
-const mergeAvoid = (fixed: string, more: string) =>
-  [...new Set([...phrases(fixed), ...phrases(more)])].join(', ');
+/** 请语言模型整理一次要发的全部内容。current 为空就从头写。 */
+export const writingRequest = (
+  { reference, basis, names }: ImageContext,
+  { note, current }: { note: string; current: CurrentPrompt | null },
+) =>
+  writeImagePromptRequest(reference.kind, {
+    ...{ basis, note, current },
+    names: names.map(({ name }) => name),
+  });
+
+/** 描述改过之后重新整理时，照着上一次的改，主人提过的要求才不会丢。从来没有整理过时为 null。 */
+export const currentOf = (context: ImageContext): CurrentPrompt | null =>
+  context.auto && {
+    description: context.auto.description,
+    avoid: withoutFixedAvoid(fixedAvoidOf(context), context.auto.avoid),
+    outdated: !context.auto.current,
+    recolored: [],
+  };
+
+/** 还没有整理过时，按中文的描述先选一张底图。 */
+export const guessedSheet = ({ title, basis }: ImageContext) =>
+  guessSheet([title, basis.appearance, basis.description].join('\n'));
 
 export async function readImageGeneration(
   db: Kysely<Database>,
@@ -268,22 +316,28 @@ export async function readImageGeneration(
   reference: Reference,
 ): Promise<ImageGeneration> {
   const context = await readImageContext(db, runtime, reference);
-  const { chosen, basis, style } = context;
+  const { chosen, basis } = context;
   const { model, provider } = chosen;
   const owner = OWNER_COLUMNS[reference.kind];
   const rows = await db
     .selectFrom('jobs')
-    .leftJoin('job_answers as answer', 'answer.job_id', 'jobs.id')
     .leftJoin('job_files as file', (join) =>
       join.onRef('file.job_id', '=', 'jobs.id').on('file.role', '=', 'result'),
     )
     .leftJoin('media_files as media', 'media.id', 'file.media_id')
-    .select(['jobs.id', 'jobs.kind', 'jobs.status', 'jobs.input', 'jobs.image_target'])
-    .select(['jobs.model_label', 'jobs.simulated', 'jobs.cost_cents', 'jobs.created_at'])
-    .select(['answer.value', 'media.id as media_id', 'media.content_type', 'media.byte_size'])
+    .select(['jobs.id', 'jobs.kind', 'jobs.status', 'jobs.input', 'jobs.final_input'])
+    .select([
+      'jobs.image_target',
+      'jobs.prompt_job_id',
+      'jobs.model_label',
+      'jobs.simulated',
+      'jobs.cost_cents',
+      'jobs.created_at',
+    ])
+    .select(['media.id as media_id', 'media.content_type', 'media.byte_size'])
     .select(['media.width', 'media.height'])
     .where(`jobs.${owner}`, '=', reference.id)
-    .where('jobs.kind', 'in', ['image', 'image_prompt'])
+    .where('jobs.kind', '=', 'image')
     .orderBy('jobs.created_at', 'desc')
     .orderBy('jobs.id', 'desc')
     .execute();
@@ -295,8 +349,8 @@ export async function readImageGeneration(
     .execute();
 
   const candidates = rows.flatMap((row): ImageCandidate[] => {
-    if (row.kind !== 'image' || row.status !== 'succeeded' || !row.media_id) return [];
-    const input = row.input as ImageInput;
+    const input = imageInputOf(row);
+    if (row.status !== 'succeeded' || !row.media_id || !input) return [];
     const { media_id: id } = row;
     return [
       {
@@ -317,6 +371,8 @@ export async function readImageGeneration(
         avoid: input.avoid,
         seed: input.seed,
         basis: input.basis,
+        note: input.note,
+        manual: input.written.manual,
         placed: placedRows
           .filter((image) => image.id === id || image.derived_from === id)
           .map(({ purpose }): ImagePurpose => purpose),
@@ -334,10 +390,7 @@ export async function readImageGeneration(
       };
     }),
   );
-  const [first = 'wide'] = TARGETS_OF[reference.kind];
-  const fixedAvoid = recipeOf(first, style.type).avoid;
-  const draft = readDraft();
-  const writer = quoteWriter(context, { note: '', current: draft });
+  const writer = quoteWriter(context);
   const recolor = quoteRecolor(context);
   return {
     model: {
@@ -345,7 +398,7 @@ export async function readImageGeneration(
       simulated: model.simulated,
       where: provider && `${provider.name} · ${model.region}`,
       priceNote: model.priceNote,
-      notice: chosen.problem ? null : describeRetirement(model, new Date()),
+      notice: chosen.problem ? null : noticeOf(model),
     },
     writer: writer && {
       label: writer.writer.label,
@@ -354,7 +407,7 @@ export async function readImageGeneration(
       fingerprint: writer.fingerprint,
     },
     sourceProblem: context.sourceProblem,
-    draft,
+    draft: readDraft(),
     targets,
     recolor: recolor && {
       cents: recolor.cents,
@@ -367,28 +420,40 @@ export async function readImageGeneration(
     workerRunning: await isWorkerRunning(db),
   };
 
-  /** 接着最近一次的英文写：整理好的，或者上次出图时用的。都没有时按描述先选一张底图。 */
+  /** 出图时会用哪一份英文和底图。主人自己改过的，接着用，直到主人改回自动的。 */
   function readDraft(): ImageGeneration['draft'] {
-    const guessed = guessSheet([context.title, basis.appearance, basis.description].join('\n'));
-    const lastPrompt = rows.find(
-      (row) => row.kind === 'image_prompt' && row.status === 'succeeded',
-    );
-    const outdated =
-      lastPrompt !== undefined && !isSameBasis((lastPrompt.input as ImagePromptInput).basis, basis);
-    for (const row of rows) {
-      if (row.kind === 'image') {
-        const { written } = row.input as ImageInput;
-        if (!written) continue;
-        const { description, avoid, sheet } = written;
-        return { description, avoid, sheet: sheet ?? guessed, jobId: row.id, outdated };
-      }
-      if (row.status !== 'succeeded' || row.value === null) continue;
-      const read = readImagePrompt(reference.kind, JSON.parse(row.value));
-      if ('problem' in read) continue;
-      const avoid = mergeAvoid(fixedAvoid, read.avoid);
-      const { description, sheet } = read;
-      return { description, avoid, sheet: sheet ?? guessed, jobId: row.id, outdated };
-    }
-    return { description: '', avoid: fixedAvoid, sheet: guessed, jobId: null, outdated: false };
+    const { auto } = context;
+    const last = rows
+      .map(imageInputOf)
+      .find((input) => input !== null && input.operation !== 'recolor')?.written;
+    return {
+      auto: auto && {
+        ...{ description: auto.description, avoid: auto.avoid },
+        ...{ sheet: auto.sheet, current: auto.current },
+      },
+      manual: last?.manual
+        ? {
+            ...{ description: last.description, layout: last.layout, avoid: last.avoid },
+            outdated: !isSameBasis(last.source, basis),
+          }
+        : null,
+      sheet: (auto?.current && auto.sheet) || guessedSheet(context),
+      picked: last?.picked ? last.sheet : null,
+      avoid: fixedAvoidOf(context),
+    };
   }
+}
+
+/** 实际要用的内容。还在等提示词，或者提示词没有整理成的，没有。 */
+export const imageInputOf = ({
+  prompt_job_id,
+  input,
+  final_input,
+}: Pick<Selectable<Database['jobs']>, 'prompt_job_id' | 'input' | 'final_input'>) =>
+  (prompt_job_id ? final_input : input) as ImageInput | null;
+
+function noticeOf(model: ChosenImageModel['model']): ImageGeneration['model']['notice'] {
+  const now = new Date();
+  const text = describeRetirement(model, now);
+  return text === null ? null : { text, urgent: isRetirementUrgent(model, now) };
 }

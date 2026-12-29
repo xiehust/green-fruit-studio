@@ -1,15 +1,20 @@
 import { randomInt } from 'node:crypto';
 import type { Database } from '@green-fruit/db';
-import type { NewImageJob } from '@green-fruit/jobs';
+import type { NewImageJob, NewImagePromptJob, NewJob } from '@green-fruit/jobs';
 import { cropImage, inspectImage, type MediaStore } from '@green-fruit/media';
 import {
+  type CurrentPrompt,
   IMAGE_PROMPT_VERSION,
   type ImageEndpoint,
   type ImageInput,
+  isSameBasis,
   joinPrompt,
   promptProblems,
   SEED_MAX,
+  sheetBase,
   sheetCells,
+  type WaitingImageInput,
+  withoutFixedAvoid,
 } from '@green-fruit/models';
 import type { TextRuntime } from '@green-fruit/models/text';
 import {
@@ -21,12 +26,14 @@ import {
   imageChoiceSchema,
   imagePromptSubmissionSchema,
   imageSubmissionSchema,
+  needsWriting,
   PURPOSES_OF_TARGET,
   REFERENCE_KINDS,
   type Reference,
   type ReferenceKind,
   recolorSubmissionSchema,
   type Scenario,
+  type SheetChoice,
   TARGETS_OF,
 } from '@green-fruit/shared';
 import type { FastifyInstance } from 'fastify';
@@ -36,13 +43,16 @@ import { readConsistently } from '../consistent-read.ts';
 import { violatesUnique } from '../database-errors.ts';
 import { ApiError } from '../errors.ts';
 import {
+  currentOf,
+  guessedSheet,
   type ImageContext,
+  imageInputOf,
   quoteRecolor,
   quoteTarget,
   quoteWriter,
   readImageContext,
   readImageGeneration,
-  sheetBase,
+  writingRequest,
 } from '../image-generation.ts';
 import { OWNER_COLUMNS, TABLES } from '../references.ts';
 import { quoteChanged, submit, submitOnce } from '../submission.ts';
@@ -67,84 +77,119 @@ export function imageRoutes(
       return readState(idParamsSchema.parse(request.params).id);
     });
 
+    /** 只整理英文，先看看，不出图。 */
     app.post(`${url}/image-prompts`, async (request, reply): Promise<ImageGeneration> => {
       const { id } = idParamsSchema.parse(request.params);
       const input = imagePromptSubmissionSchema.parse(request.body);
       const isNew = await submitOnce(db, input.requestId, async () => {
         const context = await readContext(id);
-        const quote = quoteWriter(context, input);
-        if (!quote) throw notReady('还没有选语言模型，请自己写英文，或者先在“模型”页设置');
+        const quote = quoteWriter(context);
+        if (!quote) throw noWriter();
         if (quote.fingerprint !== input.fingerprint) throw quoteChanged();
-        const problem = context.sourceProblem ?? quote.problem;
-        if (problem) throw notReady(problem);
-        const { reference, basis, title } = context;
-        const { request: prompt, writer, cents } = quote;
-        await submit(db, {
-          requestId: input.requestId,
-          workId: reference.work.id,
-          userId: currentUser(request).id,
-          jobs: [
-            {
-              model: writer,
-              item: '',
-              kind: 'image_prompt',
-              reference: { kind, id },
-              textModelId: quote.id,
-              estimatedCents: cents ?? 0,
-              input: {
-                title,
-                kind,
-                basis,
-                note: input.note,
-                promptVersion: IMAGE_PROMPT_VERSION,
-                request: prompt,
-                price: writer.price,
-              },
-            },
-          ],
-        }).catch((error) => {
-          if (!violatesUnique(error, 'jobs_one_pending_image_prompt')) throw error;
-          throw notReady('正在整理提示词，等它写好再试');
-        });
+        await submitFor(request, context, input.requestId, [
+          promptJob(context, { note: '', current: currentOf(context), manual: false }),
+        ]);
       });
       reply.code(isNew ? 201 : 200);
       return readState(id);
     });
 
+    /**
+     * 出图。英文还没有整理过、描述后来改过，或者主人说了要改哪里时，把整理和出图一起提交：图片等整理好
+     * 才开始，没有整理成就一起结束。所以只报一次价、只确认一次，关掉页面也不影响。
+     */
     app.post(`${url}/generated-images`, async (request, reply): Promise<ImageGeneration> => {
       const { id } = idParamsSchema.parse(request.params);
       const input = imageSubmissionSchema.parse(request.body);
       requireScenario(input.scenario);
+      const { target, manual, revise, sheet, count, scenario } = input;
+      if (!TARGETS_OF[kind].includes(target)) throw invalid('不能给它画这种图');
+      if (target !== 'sheet' && sheet) throw invalid('地点不用底图');
       const isNew = await submitOnce(db, input.requestId, async () => {
-        const { target, description, layout, avoid, sheet, count, scenario } = input;
-        if (!TARGETS_OF[kind].includes(target)) throw invalid('不能给它画这种图');
-        if ((target === 'sheet') !== (sheet !== null)) throw invalid('请选择底图');
         const context = await readContext(id);
         const quote = await quoteTarget(db, context, target);
         if (quote.problem) throw notReady(quote.problem);
         if (quote.fingerprint !== input.fingerprint) throw quoteChanged();
-        const problems = promptProblems([description, layout, avoid], context.names);
-        if (problems.length > 0) throw invalid(problems.join('；'));
-        const based = sheet ? sheetBase(sheet) : quote.based;
-        if (!based || !quote.endpoint) throw notReady('还缺要照着画的图');
-        const { recipe } = quote;
-        await submitImages(request, context, {
-          ...{ requestId: input.requestId, target, count },
-          endpoint: quote.endpoint,
-          input: {
-            title: `${context.title} · ${IMAGE_TARGET_LABELS[target]}`,
-            operation: recipe.operation,
-            written: { description, layout, avoid, sheet },
-            prompt: joinPrompt(layout, description),
-            avoid,
-            ...based,
-            strength: recipe.strength,
-            stylePreset: recipe.stylePreset,
-            aspectRatio: target === 'sheet' ? null : context.aspectRatio,
-            search: null,
-            scenario,
-          },
+        const { recipe, endpoint, based } = quote;
+        if (!endpoint || (target !== 'sheet' && !based)) throw notReady('还缺要照着画的图');
+        const { auto, basis, chosen } = context;
+        const { simulated } = chosen.model;
+        if (revise && simulated) throw notReady('模拟的图不会照着要求改，请先选真实的图片模型');
+        const from = revise && (await findCandidate(db, kind, id, revise.jobId));
+        if (from && from.target !== target) throw invalid('要照着同一种图改');
+        const common = {
+          title: `${context.title} · ${IMAGE_TARGET_LABELS[target]}`,
+          operation: recipe.operation,
+          note: revise?.note ?? null,
+          recolored: [],
+          strength: recipe.strength,
+          stylePreset: recipe.stylePreset,
+          aspectRatio: target === 'sheet' ? null : context.aspectRatio,
+          search: null,
+          scenario,
+        };
+        const isWriting = needsWriting({
+          simulated,
+          manual: manual !== null,
+          revising: revise !== null,
+          current: auto?.current ?? false,
         });
+        if (isWriting) {
+          const last = from?.input.written;
+          const isManual = last?.manual ?? false;
+          const waiting: Omit<WaitingImageInput, 'seed'> = {
+            ...common,
+            waiting: {
+              layouts: recipe.layouts,
+              layout: last && isManual ? last.layout : null,
+              avoid: isManual ? '' : recipe.avoid,
+              sheet,
+              based,
+              manual: isManual,
+              source: basis,
+            },
+          };
+          const writing = promptJob(context, {
+            note: revise?.note ?? '',
+            manual: isManual,
+            current:
+              from && last
+                ? {
+                    description: last.description,
+                    avoid: isManual ? last.avoid : withoutFixedAvoid(recipe.avoid, last.avoid),
+                    outdated: !isSameBasis(last.source, basis),
+                    recolored: from.input.recolored,
+                  }
+                : currentOf(context),
+          });
+          const images = imageJobs(context, { target, count, endpoint }, waiting, from?.input.seed);
+          return submitFor(request, context, input.requestId, [writing, ...images]);
+        }
+        if (manual) {
+          const { description, layout, avoid } = manual;
+          const problems = promptProblems([description, layout, avoid], context.names);
+          if (problems.length > 0) throw invalid(problems.join('；'));
+        }
+        const chosenSheet =
+          target === 'sheet'
+            ? (sheet ?? (auto?.current ? auto.sheet : null) ?? guessedSheet(context))
+            : null;
+        // 模拟的图不看提示词，没有整理过也能走通流程。
+        const text = manual ?? (auto?.current ? auto : { description: '', avoid: recipe.avoid });
+        const layout = manual?.layout ?? recipe.layouts[chosenSheet?.figure ?? 'woman'];
+        const { description, avoid } = text;
+        const complete: Omit<ImageInput, 'seed'> = {
+          ...common,
+          written: {
+            ...{ description, layout, avoid, sheet: chosenSheet, picked: sheet !== null },
+            ...{ manual: manual !== null, source: basis },
+          },
+          prompt: joinPrompt(layout, description),
+          avoid,
+          ...(based ?? sheetBase(chosenSheet as SheetChoice)),
+        };
+        const images = imageJobs(context, { target, count, endpoint }, complete);
+        return submitFor(request, context, input.requestId, images);
       });
       reply.code(isNew ? 201 : 200);
       return readState(id);
@@ -164,13 +209,16 @@ export function imageRoutes(
         const problems = promptProblems([thing, color], context.names);
         if (problems.length > 0) throw invalid(problems.join('；'));
         const candidate = await findCandidate(db, kind, id, input.jobId);
-        await submitImages(request, context, {
-          ...{ requestId: input.requestId, target: candidate.target, count },
-          endpoint: quote.endpoint,
-          input: {
+        const { target, input: from } = candidate;
+        const images = imageJobs(
+          context,
+          { target, count, endpoint: quote.endpoint },
+          {
             title: `${context.title} · ${IMAGE_TARGET_LABELS[candidate.target]}`,
             operation: 'recolor',
-            written: null,
+            written: from.written,
+            note: null,
+            recolored: [...from.recolored, `${color} ${thing}`],
             prompt: `${color} ${thing}`,
             avoid: '',
             base: { mediaId: candidate.mediaId },
@@ -181,7 +229,8 @@ export function imageRoutes(
             search: thing,
             scenario,
           },
-        });
+        );
+        await submitFor(request, context, input.requestId, images);
       });
       reply.code(isNew ? 201 : 200);
       return readState(id);
@@ -211,48 +260,75 @@ export function imageRoutes(
     });
   }
 
-  /** 几张图各是一个任务，只有种子不同。一起提交，或者都不提交。 */
-  async function submitImages(
+  const submitFor = (
     request: Parameters<typeof currentUser>[0],
-    { reference, chosen, lastJobId }: ImageContext,
-    {
-      requestId,
-      target,
-      count,
-      endpoint,
-      input,
-    }: {
-      requestId: string;
-      target: ImageTarget;
-      count: number;
-      endpoint: ImageEndpoint;
-      input: Omit<ImageInput, 'seed'>;
-    },
-  ) {
-    await submit(db, {
+    { reference }: ImageContext,
+    requestId: string,
+    jobs: NewJob[],
+  ) =>
+    submit(db, {
       requestId,
       workId: reference.work.id,
       userId: currentUser(request).id,
-      jobs: Array.from(
-        { length: count },
-        (_, index): NewImageJob => ({
-          item: String(index + 1),
-          model: { ...endpoint, simulated: chosen.model.simulated },
-          providerId: chosen.provider?.id ?? null,
-          kind: 'image',
-          reference: { kind: reference.kind, id: reference.id },
-          target,
-          lastJobId,
-          estimatedCents: endpoint.cents,
-          input: { ...input, seed: randomInt(1, SEED_MAX) },
-        }),
-      ),
+      jobs,
+    }).catch((error) => {
+      if (!violatesUnique(error, 'jobs_one_pending_image_prompt')) throw error;
+      throw notReady('正在整理提示词，等它写好再试');
     });
-  }
+}
+
+/** 请语言模型整理一次英文。不能整理时说明原因。 */
+function promptJob(
+  context: ImageContext,
+  { manual, ...asked }: { note: string; current: CurrentPrompt | null; manual: boolean },
+): NewImagePromptJob {
+  const quote = quoteWriter(context);
+  if (!quote) throw noWriter();
+  const problem = context.sourceProblem ?? quote.problem;
+  if (problem) throw notReady(problem);
+  const { reference, title, basis, names } = context;
+  const { kind, id } = reference;
+  const { writer, cents } = quote;
+  return {
+    item: 'prompt',
+    kind: 'image_prompt',
+    model: writer,
+    reference: { kind, id },
+    textModelId: quote.id,
+    estimatedCents: cents ?? 0,
+    input: {
+      ...{ title, kind, basis, note: asked.note, manual, names },
+      promptVersion: IMAGE_PROMPT_VERSION,
+      request: writingRequest(context, asked),
+      price: writer.price,
+    },
+  };
+}
+
+/** 几张图各是一个任务，只有种子不同。照着某一张改时，第一张用它的种子，尽量只变要改的地方。 */
+function imageJobs(
+  { reference, chosen, lastJobId }: ImageContext,
+  { target, count, endpoint }: { target: ImageTarget; count: number; endpoint: ImageEndpoint },
+  input: Omit<ImageInput, 'seed'> | Omit<WaitingImageInput, 'seed'>,
+  firstSeed?: number,
+): NewImageJob[] {
+  return Array.from({ length: count }, (_, index) => ({
+    item: String(index + 1),
+    kind: 'image',
+    model: { ...endpoint, simulated: chosen.model.simulated },
+    providerId: chosen.provider?.id ?? null,
+    reference: { kind: reference.kind, id: reference.id },
+    target,
+    lastJobId,
+    estimatedCents: endpoint.cents,
+    input: { ...input, seed: (index === 0 && firstSeed) || randomInt(1, SEED_MAX) },
+  }));
 }
 
 const invalid = (message: string) => new ApiError(400, 'invalid_input', message);
 const notReady = (message: string) => new ApiError(409, 'not_ready', message);
+const noWriter = () =>
+  notReady('还没有选语言模型。请先在“模型”页选一个，或者打开“提示词”自己写英文');
 function requireScenario(scenario: Scenario | undefined) {
   if (!scenario || !IMAGE_SCENARIOS.includes(scenario)) throw invalid('出图不能模拟这种情况');
 }
@@ -263,6 +339,7 @@ interface FoundCandidate {
   mediaId: string;
   width: number;
   height: number;
+  input: ImageInput;
 }
 
 /** 只认这个造型或地点自己出成功的图。 */
@@ -277,17 +354,19 @@ async function findCandidate(
     .innerJoin('job_files as file', 'file.job_id', 'jobs.id')
     .innerJoin('media_files as media', 'media.id', 'file.media_id')
     .select(['jobs.work_id', 'jobs.image_target', 'media.id', 'media.width', 'media.height'])
+    .select(['jobs.prompt_job_id', 'jobs.input', 'jobs.final_input'])
     .where('jobs.id', '=', jobId)
     .where('jobs.kind', '=', 'image')
     .where('jobs.status', '=', 'succeeded')
     .where(`jobs.${OWNER_COLUMNS[kind]}`, '=', id)
     .where('file.role', '=', 'result')
     .executeTakeFirst();
-  if (!row?.image_target || !row.width || !row.height) {
+  const input = row ? imageInputOf(row) : null;
+  if (!row?.image_target || !row.width || !row.height || !input) {
     throw new ApiError(404, 'not_found', '没有这张图');
   }
   const { work_id: workId, image_target: target, id: mediaId, width, height } = row;
-  return { workId, target, mediaId, width, height };
+  return { workId, target, mediaId, width, height, input };
 }
 
 /** 从三视图里裁出一格，另存一份。同一格只裁一次，所以换回来时还是同一张图。 */

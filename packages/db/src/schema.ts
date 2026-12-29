@@ -276,6 +276,10 @@ export interface JobsTable {
   received_chars: Generated<number>;
   /** 提交时的完整快照，类型见 @green-fruit/models 的 VideoInput、SpeechInput、BreakdownInput、ImageInput 和 ImagePromptInput。 */
   input: JSONColumnType<object, string, never>;
+  /** 图片要等这个任务把提示词整理好才能开始。没有整理成，图片也跟着结束，不花钱。 */
+  prompt_job_id: FixedNullable<string>;
+  /** 等提示词的图片，整理好之后实际要用的内容，类型是 ImageInput。只写一次；不用等的一直为空，用 input。 */
+  final_input: ColumnType<object | null, never, string>;
   /** input.snapshot 的哈希，用 snapshotHash 算。只有视频才有，以前的任务也没有。 */
   snapshot_hash: FixedNullable<string>;
   estimated_cents: Fixed<number>;

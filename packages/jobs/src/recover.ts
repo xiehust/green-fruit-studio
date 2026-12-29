@@ -3,12 +3,12 @@ import {
   addCents,
   BREAKDOWN_REQUESTS_MAX,
   type BreakdownInput,
+  checkImagePrompt,
   estimateUsage,
   type ImagePromptInput,
   isBetterAnswer,
   type ReadAnswer,
   readAnswer,
-  readImagePrompt,
   textCents,
 } from '@green-fruit/models';
 import { readSource, shotsOf, type TextTokens } from '@green-fruit/shared';
@@ -104,10 +104,10 @@ export async function concludeImagePrompt(
   if (answer.value === null) {
     return failBreakdown(db, jobId, answer.failure ?? '模型没有按要求的格式回答', cents);
   }
-  const written = readImagePrompt(input.kind, JSON.parse(answer.value));
+  const written = checkImagePrompt(input, JSON.parse(answer.value));
   if ('problem' in written) return failBreakdown(db, jobId, written.problem, cents);
   const spent = describeUsage(input, row.usage as TextTokens | null, answers);
-  return finishImagePrompt(db, jobId, cents ?? 0, `整理好了。${spent}`);
+  return finishImagePrompt(db, jobId, written, cents ?? 0, `整理好了。${spent}`);
 }
 
 function chooseAnswer(input: BreakdownInput, answers: StoredAnswer[]): ReadAnswer | null {

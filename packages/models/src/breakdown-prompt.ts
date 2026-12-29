@@ -116,7 +116,10 @@ export interface BreakdownPromptInput {
 const maxOutputTokens = (length: number) => Math.min(40_000, 8000 + length * 4);
 
 /** 发给模型的全部内容。提交时原样存进任务，执行时只读它。 */
-export type StoredTextRequest = Omit<TextRequest, 'signal' | 'onProgress'>;
+export type StoredTextRequest = Omit<TextRequest, 'signal' | 'onProgress'> & {
+  /** 平常会写多少，只用来估价。不写就按剧本的长短估。 */
+  expectedOutputTokens?: number;
+};
 
 export function writeBreakdownRequest({ source, known }: BreakdownPromptInput): StoredTextRequest {
   const { paragraphs } = source;

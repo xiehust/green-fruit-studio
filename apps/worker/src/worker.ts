@@ -155,7 +155,11 @@ function findDue(
       ? query.where('status', 'in', ['submitted', 'downloading'])
       : query.where('kind', 'in', which.toSubmit).where((eb) =>
           eb.or([
-            eb('status', '=', 'queued'),
+            // 等着提示词整理好的图片还不能开始。
+            eb.and([
+              eb('status', '=', 'queued'),
+              eb.or([eb('prompt_job_id', 'is', null), eb('final_input', 'is not', null)]),
+            ]),
             // 上一次没有收到回答，但供应商保证重复提交只算一次，还能放心再交。
             eb.and([
               eb('status', '=', 'submitting'),

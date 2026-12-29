@@ -52,7 +52,16 @@ export const JOB_STATUS_LABELS: Record<JobStatus, string> = {
 };
 /** 一次请求就有结果的，没有下载，只是保存。 */
 export const isDelivered = (kind: JobKind) => kind === 'speech' || kind === 'image';
-export function jobStatusLabel({ kind, status }: { kind: JobKind; status: JobStatus }): string {
+export function jobStatusLabel({
+  kind,
+  status,
+  waitingForPrompt = false,
+}: {
+  kind: JobKind;
+  status: JobStatus;
+  waitingForPrompt?: boolean;
+}): string {
+  if (waitingForPrompt) return '等提示词写好';
   if (kind === 'breakdown' && status === 'submitting') return '拆分中';
   if (kind === 'image_prompt' && status === 'submitting') return '正在写';
   if (kind === 'image' && status === 'submitting') return '正在出图';
@@ -275,6 +284,8 @@ export interface Job {
   reference: { kind: ReferenceKind; id: string } | null;
   /** 画的是三视图、全景还是其他角度。只有图片才有。 */
   imageTarget: ImageTarget | null;
+  /** 图片要等同一次提交的提示词整理好才开始。 */
+  waitingForPrompt: boolean;
   /** 拆的是哪一集剧本。 */
   scriptEpisodeId: string | null;
   /** 文字模型的用量。供应商没有给时为 null。 */

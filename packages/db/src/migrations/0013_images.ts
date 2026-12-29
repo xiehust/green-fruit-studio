@@ -45,6 +45,29 @@ export async function up(db: Kysely<unknown>): Promise<void> {
           else image_target is null and look_id is null and location_id is null
         end
       )`.execute(db);
+  // 一次点击就把提示词和图片一起提交：图片等提示词整理好，把实际要发的内容写进 final_input 才能开始。
+  await sql`
+    alter table jobs
+      add column prompt_job_id uuid,
+      add column final_input jsonb,
+      add foreign key (work_id, prompt_job_id) references jobs (work_id, id),
+      add constraint jobs_prompt_check check (
+        case
+          when prompt_job_id is null then final_input is null
+          else kind = 'image'
+            and (final_input is not null or status in ('queued', 'failed', 'cancelled'))
+        end
+      )`.execute(db);
+  await sql`
+    create index jobs_waiting_for_prompt on jobs (prompt_job_id)
+      where prompt_job_id is not null`.execute(db);
+  await sql`
+    create trigger refuse_change_of_prompt_job before update of prompt_job_id
+      on jobs for each row execute function refuse_change()`.execute(db);
+  await sql`
+    create trigger refuse_change_of_final_input before update of final_input
+      on jobs for each row when (old.final_input is not null)
+      execute function refuse_change()`.execute(db);
   await sql`create index jobs_look on jobs (look_id)`.execute(db);
   await sql`create index jobs_location on jobs (location_id)`.execute(db);
   // 同时只整理一次，避免两个页面各点一次就花两份钱。
