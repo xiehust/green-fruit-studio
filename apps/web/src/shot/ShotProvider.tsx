@@ -475,12 +475,13 @@ function useShotTabs({
   }, [target]);
 
   // 从别处点“有任务等你处理”过来时，直接打开那一条。
-  const { hash } = useLocation();
+  const { hash, key } = useLocation();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 又点了一次同一个地方时，也要再过去
   useEffect(() => {
     const id = decodeURIComponent(hash.slice(1));
     const panel = id && document.getElementById(id)?.closest<HTMLElement>('[data-tab]');
     if (panel) go({ tab: panel.dataset.tab as ShotTab, id });
-  }, [hash, go]);
+  }, [hash, key, go]);
 
   /** 问过之后：换过去，或者留在这里。 */
   const settle = useCallback(

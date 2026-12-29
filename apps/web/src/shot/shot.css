@@ -128,6 +128,16 @@
   min-width: 0;
 }
 
+.shot-attend {
+  position: absolute;
+  right: 14px;
+  bottom: 6px;
+}
+
+.shot-row:has(.shot-attend) .side-stage {
+  padding-right: 48px;
+}
+
 /* 更多操作平时不显示，鼠标到这一行、或者焦点到了才出现，盖住时长。 */
 .shot-menu {
   position: absolute;

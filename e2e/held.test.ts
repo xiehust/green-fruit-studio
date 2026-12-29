@@ -144,10 +144,23 @@ test('停着的时候，镜头页不说正在生成，合成一段也写明怎�
   await candidates.getByRole('link', { name: '去处理停下的视频' }).click();
   await expect(asking(page)).toBeInViewport();
 
+  // 写着“有任务等你处理”的地方，都直接到停下的这一块，不用先打开镜头。
+  await page.goto(`/shots/${story.shotId}`);
+  const list = page.getByRole('navigation', { name: '这一集的镜头' });
+  await list.getByRole('link', { name: /^去处理\s*镜头 2 的任务$/ }).click();
+  await expect(asking(page)).toBeInViewport();
+  await page.goto(`/episodes/${story.episodeId}`);
+  await page.getByRole('link', { name: /^去处理\s*镜头 1 的任务$/ }).click();
+  await expect(asking(page)).toBeInViewport();
+  await page.goto(`/episodes/${story.episodeId}`);
+  await page.getByRole('button', { name: /个镜头有任务等你处理/ }).click();
+  await expect(asking(page)).toBeInViewport();
+
+  await page.goto(`/shots/${story.shotId}`);
   await page.request.delete(`/api/shots/${story.shotId}`, {
     headers: { origin: SPLITTING.url },
   });
-  await page.reload();
+  await page.goto(`/works/${story.workId}/jobs#held`);
   const deleted = held(page).getByRole('region', { name: '镜头已经删掉' });
   await expect(deleted.getByRole('listitem')).toHaveText([/镜头 1（已删除）/]);
   await expect(asking(page)).toHaveCount(0);

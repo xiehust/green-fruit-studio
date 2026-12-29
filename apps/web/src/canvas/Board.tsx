@@ -3,17 +3,24 @@ import {
   Background,
   MiniMap,
   type OnNodeDrag,
-  Panel,
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
+  useViewport,
 } from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
 import { Zap } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '../ui/Button.tsx';
 import { type BoardNode, buildNodes, useStableNodes } from './board-nodes.ts';
-import { type Box, dropIndex, layoutCanvas, PANE_MARGIN, shotToward } from './layout.ts';
+import {
+  type Box,
+  type CanvasLayout,
+  dropIndex,
+  layoutCanvas,
+  PANE_MARGIN,
+  shotToward,
+} from './layout.ts';
 import { stepOver } from './moving.ts';
 import { BoardContext, NODE_TYPES } from './nodes.tsx';
 import { type FillQuote, priceOf } from './prices.ts';
@@ -39,6 +46,8 @@ interface Props {
   onFill: (scope: string) => void;
   /** 放制作过程的位置，展开时才有。 */
   onSlot: (slot: HTMLElement | null) => void;
+  /** 要去右边处理任务。 */
+  onAttend: () => void;
 }
 
 /** 画布本身：节点、连线、小地图和缩放。知道自己有多宽之后才排。 */
@@ -49,13 +58,15 @@ export function Board(props: Props) {
     <div ref={pane} className="canvas-pane">
       {size && (
         <ReactFlowProvider>
-          <Flow {...props} pane={size} />
+          <Flow {...props} pane={{ width: size.width, height: size.height - DOCK }} />
         </ReactFlowProvider>
       )}
     </div>
   );
 }
 
+/** 画布下面放按钮的一条有多高，和 canvas.css 里的一致。 */
+const DOCK = 54;
 const ZOOM = { min: 0.15, max: 1.5 };
 /** 四周最多能移出去这么多，不会移到什么都看不见的地方。 */
 const OUTSIDE = 320;
@@ -79,6 +90,7 @@ function Flow({
   onMove,
   onFill,
   onSlot,
+  onAttend,
   pane,
 }: Props & { pane: { width: number; height: number } }) {
   const flow = useReactFlow();
@@ -250,9 +262,10 @@ function Flow({
       onOpen,
       onFill,
       onSlot,
+      onAttend,
       onReach: (key: string) => reach.current(key),
     }),
-    [onSelect, onOpen, onFill, onSlot],
+    [onSelect, onOpen, onFill, onSlot, onAttend],
   );
   const whole = priceOf(quote);
   const selectedBox = selectedShot ? boxOf(selectedShot) : undefined;
@@ -296,29 +309,24 @@ function Flow({
           <Background gap={20} size={1.5} />
           <Wires layout={layout} canvas={canvas} target={target} />
           {drag && <DropMark siblings={scene(drag.shotId)} drag={drag} />}
-          {(!openedShotId || pane.width >= ROOM_FOR_MAP) && (
-            <MiniMap<BoardNode>
-              ariaLabel="小地图"
-              pannable
-              zoomable
-              nodeClassName={(node) => node.className ?? ''}
-              nodeBorderRadius={12}
-              width={168}
-              height={116}
-            />
-          )}
+          <Overall layout={layout} pane={pane} />
+        </ReactFlow>
+        <div className="canvas-dock">
           {whole && (whole.text || !whole.isRead) && (
-            <Panel position="bottom-center" className="canvas-fill">
-              <Button variant="primary" icon={Zap} onClick={() => onFill('episode')}>
-                补齐整集{whole.text && ` · ${whole.text}`}
-              </Button>
-            </Panel>
+            <Button
+              variant="primary"
+              icon={Zap}
+              className="canvas-fill"
+              onClick={() => onFill('episode')}
+            >
+              补齐整集{whole.text && ` · ${whole.text}`}
+            </Button>
           )}
           <Toolbar
             onFit={fit}
             onLocate={selectedBox && (() => center(selectedBox, Math.max(flow.getZoom(), 0.8)))}
           />
-        </ReactFlow>
+        </div>
       </div>
     </BoardContext>
   );
@@ -326,13 +334,11 @@ function Flow({
 
 /** 第一下和第二下隔得比这短，算双击。 */
 const DOUBLE_CLICK_MS = 350;
-/** 画布比这窄时，小地图会盖住展开的候选和价格，先收起来。 */
-const ROOM_FOR_MAP = 1000;
 
 /** 移过去之后，离边上留这么多。 */
 const EDGE = 16;
-/** 下面一排按钮盖住的部分，不算看得见。 */
-const FOOT = 44;
+/** 下边留出来的，不算看得见。 */
+const FOOT = 12;
 
 /** 移过去的时候滑一下，看得出是往哪边走。系统里选了减少动态效果时直接到。 */
 const moving = () => ({
@@ -355,3 +361,62 @@ function startAt(
 /** 画布会自己移过去，不能让浏览器滚动它。 */
 const focusShot = (board: HTMLElement | null, shotId: string) =>
   board?.querySelector<HTMLElement>(`[data-shot="${shotId}"]`)?.focus({ preventScroll: true });
+
+/** 小地图在右下角占着的地方，从画布的右边和下边量。 */
+const MAP = { left: 184, right: 14, top: 132, bottom: 14 };
+/** 一场的标题那一行，场的名字、几个待处理和补齐的按钮都在里面。 */
+const TITLE_ROW = 48;
+
+/**
+ * 小地图。盖住展开的制作过程，或者某一场的标题时先让开：那里有要点的按钮和要看的字。移开了就回来。
+ * 画布移动时只重画这一小块。
+ */
+function Overall({
+  layout,
+  pane,
+}: {
+  layout: CanvasLayout;
+  pane: { width: number; height: number };
+}) {
+  const { x, y, zoom } = useViewport();
+  /** 正按着它移动画布，不能从手底下消失。 */
+  const [isHeld, setHeld] = useState(false);
+  useEffect(() => {
+    if (!isHeld) return;
+    const release = () => setHeld(false);
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+    return () => {
+      window.removeEventListener('pointerup', release);
+      window.removeEventListener('pointercancel', release);
+    };
+  }, [isHeld]);
+  const important = [
+    ...(layout.process ? [layout.process.box] : []),
+    ...layout.scenes.map(({ box }) => ({ ...box, height: TITLE_ROW })),
+  ];
+  const isInWay = important.some((box) => {
+    const left = box.x * zoom + x;
+    const top = box.y * zoom + y;
+    return (
+      left + box.width * zoom > pane.width - MAP.left &&
+      left < pane.width - MAP.right &&
+      top + box.height * zoom > pane.height - MAP.top &&
+      top < pane.height - MAP.bottom
+    );
+  });
+  return (
+    <div onPointerDownCapture={() => setHeld(true)}>
+      <MiniMap<BoardNode>
+        className={isInWay && !isHeld ? 'in-way' : ''}
+        ariaLabel="小地图"
+        pannable
+        zoomable
+        nodeClassName={(node) => node.className ?? ''}
+        nodeBorderRadius={12}
+        width={168}
+        height={116}
+      />
+    </div>
+  );
+}

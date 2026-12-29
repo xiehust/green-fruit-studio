@@ -44,7 +44,7 @@ function Submitted({
   onChanged: () => void;
 }) {
   const { latest, refresh, problem } = useLatest(loaded, url);
-  const { jobs, queued, submitted, succeeded } = latest;
+  const { jobs, queued, submitted, succeeded, attention, workId } = latest;
   usePolling(queued + submitted > 0 ? 'busy' : null, refresh);
   return (
     <div className="stack">
@@ -55,6 +55,11 @@ function Submitted({
         </strong>
         {queued + submitted > 0 && '在后台接着做，可以关掉这里。'}
       </p>
+      {attention > 0 && (
+        <p>
+          <Link to={`/works/${workId}/jobs`}>去处理等你处理的 {attention} 个</Link>
+        </p>
+      )}
       <ProgressBar label="做好了几个" value={Math.round((succeeded / jobs) * 100)} />
       <CancelBatch
         batch={latest}

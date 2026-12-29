@@ -2,6 +2,7 @@ import {
   type Candidate,
   type LineSpeech,
   mediaUrl,
+  needsPerson,
   type ShotJobs,
   seconds,
 } from '@green-fruit/shared';
@@ -24,6 +25,7 @@ import { useJump } from '../jump.ts';
 import { Picture } from '../MediaPlayer.tsx';
 import { formatYuan } from '../money.ts';
 import { candidateName } from '../NextSteps.tsx';
+import { useOneSound } from '../one-sound.ts';
 import { Problem } from '../Problems.tsx';
 import { NotRead, useJobs, useShot } from '../shot/ShotProvider.tsx';
 import { Button, IconButton } from '../ui/Button.tsx';
@@ -73,12 +75,13 @@ function Steps({ landscape, onShowPanel }: { landscape: boolean; onShowPanel: ()
   // 换着放时，前一个停下来的消息可能晚到，不能把后一个也停了。
   const play = (id: string, on: boolean) =>
     setPlaying((now) => (on ? id : now === id ? null : now));
+  useOneSound(playing !== null, () => setPlaying(null));
   const spokenMs = jobs.lines.reduce((sum, { take }) => sum + (take?.durationMs ?? 0), 0);
   const jump = useJump();
-  /** 去右边的“生成”，看过价格再决定。 */
-  const generate = () => {
+  /** 去右边的一处，收起着就先展开。 */
+  const goSide = (id: string) => {
     flushSync(onShowPanel);
-    jump('generate');
+    jump(id);
   };
   const nameOf = (id: string) => characters.find((one) => one.id === id)?.name ?? '';
   return (
@@ -103,6 +106,10 @@ function Steps({ landscape, onShowPanel }: { landscape: boolean; onShowPanel: ()
                     speech={jobs.lines.find(({ lineId }) => lineId === line.id)}
                     isPlaying={playing === line.id}
                     onPlay={(on) => play(line.id, on)}
+                    waitingId={
+                      jobs.jobs.find((job) => job.lineId === line.id && needsPerson(job))?.id
+                    }
+                    onAttend={(jobId) => goSide(`job-${jobId}`)}
                   />
                 ))}
               </ul>
@@ -130,7 +137,7 @@ function Steps({ landscape, onShowPanel }: { landscape: boolean; onShowPanel: ()
               />
             ))}
             <li>
-              <button type="button" className="canvas-more" onClick={generate}>
+              <button type="button" className="canvas-more" onClick={() => goSide('generate')}>
                 <Plus size={18} aria-hidden />
                 {jobs.candidates.length > 0 ? '再出几个' : '生成视频'}
               </button>
@@ -200,17 +207,24 @@ function Line({
   speech,
   isPlaying,
   onPlay,
+  waitingId,
+  onAttend,
 }: {
   name: string;
   text: string;
   speech: LineSpeech | undefined;
   isPlaying: boolean;
   onPlay: (on: boolean) => void;
+  /** 这一句等人处理的任务。 */
+  waitingId: string | undefined;
+  onAttend: (jobId: string) => void;
 }) {
   // 过期的也能听，听过才好决定还能不能用。
   const current = speech?.takes.find(({ jobId }) => jobId === speech.currentId);
   const state = speech?.pending
-    ? '正在做，或等你处理'
+    ? waitingId
+      ? '等你处理'
+      : '正在做'
     : !current
       ? '还没有配音'
       : speech?.take
@@ -235,7 +249,14 @@ function Line({
         <span className="canvas-line-text" title={text}>
           {name}：{text}
         </span>
-        <span className={classes(current && !speech?.take ? 'tone-warn' : 'muted')}>{state}</span>
+        <span className={classes(waitingId || (current && !speech?.take) ? 'tone-warn' : 'muted')}>
+          {state}
+        </span>
+        {waitingId && (
+          <button type="button" className="attend-link" onClick={() => onAttend(waitingId)}>
+            去处理<span className="visually-hidden">这句配音</span>
+          </button>
+        )}
       </span>
       {isPlaying && current && (
         // biome-ignore lint/a11y/useMediaCaption: 上面就是这句台词的原文

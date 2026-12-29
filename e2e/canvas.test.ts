@@ -243,6 +243,21 @@ test('生成时不用刷新就能看到进度和画面，也不重新读整张�
   await steps.getByRole('button', { name: /^1 个镜头有任务等你处理/ }).click();
   await expect(selected(page)).toHaveAccessibleName(/^镜头 1\b.*有任务等你处理/);
   await expect(side(page, 1).getByRole('tab', { name: /^记录/ })).toContainText('1 个等你处理');
+  // 直接停在那个任务上，不用再找。
+  const job = side(page, 1).locator('article.job').filter({ hasText: '状态不明' });
+  await expect(job).toBeFocused();
+  await expect(job).toBeInViewport();
+  // 右边收起着，从卡片上也能直接过去；再点一次还会过去。
+  await side(page, 1).getByRole('tab', { name: '画面和台词' }).click();
+  await page.getByRole('button', { name: '收起右边一栏' }).click();
+  for (let round = 0; round < 2; round += 1) {
+    await board(page)
+      .getByRole('link', { name: /^去处理\s*镜头 1 的任务$/ })
+      .click();
+    await expect(job).toBeFocused();
+    await expect(job).toBeInViewport();
+    await side(page, 1).getByRole('tab', { name: '画面和台词' }).click();
+  }
 });
 
 test('别的窗口做好了视频、又加了镜头：回到画布，或者从镜头页退回来，看到的都是新的', async ({
@@ -263,7 +278,7 @@ test('别的窗口做好了视频、又加了镜头：回到画布，或者从�
   await expect(card(page, 1)).toContainText('1 个候选，待选用');
   await expect(card(page, 3)).toContainText('没填完');
   await expect(frame).toContainText('1 待处理');
-  await expect(frame).toContainText('2 没生成');
+  await expect(frame).toContainText('2 还没有');
 
   // 在镜头页时，别的窗口又做好一个。
   await card(page, 2).dblclick();
@@ -291,13 +306,11 @@ test('平时只下载小图，鼠标停在镜头上才下载视频', async ({ pa
   await expect(card(page, 1).locator('video')).toHaveCount(0);
 });
 
-/** 给第一个镜头加一句台词并配好音，再出 count 个候选。 */
-async function produce(page: Page, canvas: Awaited<ReturnType<typeof openCanvas>>, count: number) {
-  const { shots, send } = canvas;
-  const { id } = shots[0];
-  const read = async (url: string) => (await page.request.get(url)).json();
-  const shot = await read(`/api/shots/${id}`);
-  await send('patch', `/api/shots/${id}`, {
+/** 给第一个镜头加一句台词。 */
+async function addLine(page: Page, { shots, send }: Awaited<ReturnType<typeof openCanvas>>) {
+  const url = `/api/shots/${shots[0].id}`;
+  const shot = await (await page.request.get(url)).json();
+  await send('patch', url, {
     version: shot.version,
     saveId: crypto.randomUUID(),
     lines: [
@@ -310,6 +323,14 @@ async function produce(page: Page, canvas: Awaited<ReturnType<typeof openCanvas>
       },
     ],
   });
+}
+
+/** 给第一个镜头加一句台词并配好音，再出 count 个候选。 */
+async function produce(page: Page, canvas: Awaited<ReturnType<typeof openCanvas>>, count: number) {
+  const { shots, send } = canvas;
+  const { id } = shots[0];
+  const read = async (url: string) => (await page.request.get(url)).json();
+  await addLine(page, canvas);
   const { lines } = await read(`/api/shots/${id}/jobs`);
   await send('post', `/api/shots/${id}/speech`, {
     requestId: crypto.randomUUID(),
@@ -435,8 +456,77 @@ test('补齐一场和整集：按钮上写着多少钱，和报价框里的一�
   await expect(dialog.getByRole('status')).toContainText('3 个任务');
   await dialog.getByRole('button', { name: '关掉' }).click();
   await expect(card(page, 3)).toContainText('正在生成');
+  // 正在做的另外算，和预演的图例一样。
+  const overall = page.getByRole('region', { name: '进度', exact: true });
+  await expect(overall).toContainText('生成中 3');
+  await expect(overall).not.toContainText('还没有');
   await expect(scene).toContainText('3 待处理', SLOW);
   await expect(whole).toHaveCount(0);
+});
+
+test('有台词的分两步：先说明还有第二步；配音好了，下一步写着接着生成视频和多少钱，点了打开同一个报价框', async ({
+  page,
+}) => {
+  test.slow();
+  const canvas = await openCanvas(page, '分两步', 1);
+  await addLine(page, canvas);
+  await page.reload();
+  await page.getByRole('button', { name: /^补齐整集/ }).click();
+  const dialog = page.getByRole('dialog', { name: '补齐整集' });
+  await expect(dialog).toContainText('分两步：这次先配音');
+  await expect(dialog).toContainText('出这 1 段的视频');
+  // 另一个没有台词的，这次先不做。
+  await dialog.getByRole('checkbox', { name: '镜头 2' }).uncheck();
+  await dialog.getByRole('button', { name: /^做 1 句配音/ }).click();
+  await expect(dialog).toContainText('还有第二步。配音好了之后不会自动出视频');
+  await dialog.getByRole('button', { name: '关掉' }).click();
+  const next = page
+    .getByRole('region', { name: '下一步' })
+    .getByRole('button', { name: /^配音好了，接着生成视频/ });
+  await expect(next).toContainText('2 个视频 · 5.00 元（模拟）', SLOW);
+  await expect(next).toBeInViewport();
+  await next.click();
+  await expect(dialog.getByRole('button', { name: /^做 2 个视频，预计 5.00 元/ })).toBeEnabled();
+  await expect(dialog).not.toContainText('分两步');
+});
+
+test('1440×900 时，按钮不盖住画布；小地图盖住下一场的标题时让开，移开了就回来', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { episode, scene, send } = await openCanvas(page, '不遮挡', 6);
+  const second = await send('post', `/api/episodes/${episode.id}/scenes`, {
+    requestId: crypto.randomUUID(),
+    locationId: scene.locationId,
+    time: '清晨',
+  });
+  await send('post', `/api/scenes/${second.id}/shots`, { requestId: crypto.randomUUID() });
+  await page.reload();
+  const title = board(page)
+    .getByRole('region', { name: /^第 2 场/ })
+    .locator('header');
+  const map = page.getByRole('img', { name: '小地图' });
+  const pane = page.locator('.react-flow');
+  const move = async (y: number) => {
+    await card(page, 1).hover();
+    await page.mouse.wheel(0, y);
+  };
+  const bottomOf = async (one: ReturnType<Page['locator']>) => {
+    const box = await one.boundingBox();
+    if (!box) throw new Error('量不到');
+    return box.y + box.height;
+  };
+  // 把第 2 场的标题移到画布最下面，正好是小地图的位置。
+  await move(2 * ((await bottomOf(title)) - (await bottomOf(pane)) + 40));
+  await expect(map).toBeHidden();
+  // 标题右边的按钮点得到，没有别的东西盖着。
+  await title.getByRole('button', { name: /第 2 场/ }).click();
+  await expect(page.getByRole('dialog', { name: '补齐第 2 场' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  const toolbar = await page.locator('.canvas-dock').boundingBox();
+  expect(toolbar?.y).toBeGreaterThanOrEqual((await bottomOf(pane)) - 1);
+  await move(-2000);
+  await expect(map).toBeVisible();
 });
 
 test('没有读到报价时，补齐的按钮还在，只是不写金额，照样能打开', async ({ page }) => {
@@ -456,7 +546,7 @@ test('没有读到报价时，补齐的按钮还在，只是不写金额，照�
 test('双击下面几行的镜头也去分镜页，不会点到别处', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const { url } = await openCanvas(page, '双击下面', 14);
-  for (const number of [8, 11]) {
+  for (const number of [7, 10]) {
     const box = await card(page, number).boundingBox();
     if (!box) throw new Error('看不见这个镜头');
     const at = [box.x + 40, box.y + Math.min(20, box.height / 2)] as const;
@@ -477,7 +567,7 @@ test('制作过程和整集预演不会一起出声；移到看不见的地方�
   page,
 }) => {
   test.slow();
-  await page.setViewportSize({ width: 1280, height: 640 });
+  await page.setViewportSize({ width: 1280, height: 860 });
   const canvas = await openCanvas(page, '一起出声', 12);
   await produce(page, canvas, 1);
   await page.reload();
@@ -496,6 +586,18 @@ test('制作过程和整集预演不会一起出声；移到看不见的地方�
   await expect(preview.getByRole('button', { name: '播放', exact: true })).toBeVisible();
   await expect(candidate).toHaveCount(1);
 
+  // 右边的配音也一样，两个方向都停。
+  const wave = (action: '播放' | '暂停') =>
+    side(page, 1).getByRole('button', { name: `${action}配音候选 1：你来了。` });
+  await wave('播放').click();
+  await expect(wave('暂停')).toBeVisible();
+  await expect(candidate).toHaveCount(0);
+  await steps.getByRole('button', { name: '播放：你来了。' }).click();
+  await expect(steps.locator('audio')).toHaveCount(1);
+  await expect(wave('播放')).toBeVisible();
+  await wave('播放').click();
+  await expect(steps.locator('audio')).toHaveCount(0);
+
   await preview.getByRole('button', { name: '收起' }).click();
   await steps.getByRole('button', { name: '播放：你来了。' }).click();
   await expect(steps.locator('audio')).toHaveCount(1);
@@ -506,6 +608,24 @@ test('制作过程和整集预演不会一起出声；移到看不见的地方�
   await expect(steps).not.toBeInViewport();
   // 视频有 5 秒，不是自己放完的。
   await expect(candidate).toHaveCount(0, { timeout: 2000 });
+});
+
+test('候选多的时候，最右边的不会被小地图盖住；收起制作过程，小地图就回来', async ({ page }) => {
+  test.slow();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const canvas = await openCanvas(page, '四个候选', 1);
+  await produce(page, canvas, 4);
+  await page.reload();
+  const map = page.getByRole('img', { name: '小地图' });
+  await expect(map).toBeVisible();
+  await card(page, 1).click();
+  const last = process(page).getByRole('button', { name: '选用候选 1', exact: true });
+  await expect(page.getByRole('region', { name: '整集预演' })).toBeVisible();
+  await expect(map).toBeHidden();
+  await last.click();
+  await expect(process(page).getByRole('button', { name: '取消选用候选 1' })).toBeVisible();
+  await process(page).getByRole('button', { name: '收起制作过程' }).click();
+  await expect(map).toBeVisible();
 });
 
 test('整集预演在下面：点一格就选中那个镜头；播放时选中的镜头和付费按钮都不变', async ({ page }) => {
@@ -674,6 +794,8 @@ for (const color of THEMES) {
       .click();
     await expect(page.getByRole('region', { name: '阿栀 · 校服' })).toBeVisible();
     await check(page, '选中定稿');
+    // 抽屉打开之后，第一行的卡片也要看得全，不被截掉一截。
+    await page.setViewportSize({ width: 1440, height: 1000 });
     await submitVideo(page, canvas, 'submit_timeout');
     await page.reload();
     await expect(drawerTab(page, '任务')).toContainText('等你处理', SLOW);
