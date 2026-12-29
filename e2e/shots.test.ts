@@ -257,7 +257,7 @@ test('两个页面改同一个镜头，提示冲突，不会互相覆盖；站�
   // 保存站位不影响还没保存的镜头内容，也不会让它冲突。
   await expect(page.getByLabel('动作')).toHaveValue('这一页写的动作');
 
-  await page.getByRole('button', { name: '保存' }).first().click();
+  await page.getByRole('button', { name: '保存', exact: true }).first().click();
   await expect(page.getByRole('alert')).toContainText('动作：另一页写的动作');
   await expect(page.getByLabel('动作')).toHaveValue('这一页写的动作');
 });

@@ -140,7 +140,7 @@ export function describeEffect(effect: ChangeEffect | undefined): string[] {
   const redo = describeCents(effect.redo);
   const again = redo && `，各重做一次约 ${redo}`;
   const expiring = describeExpiring(effect);
-  const { unusable, active, spent } = effect;
+  const { unusable, active, held, spent } = effect;
   return [
     ...(expiring ? [`${expiring}${again}`] : []),
     ...(unusable > 0
@@ -151,6 +151,13 @@ export function describeEffect(effect: ChangeEffect | undefined): string[] {
           spent
             ? `还有 ${active} 个正在生成，钱已经占着，删掉之后只在“生成记录”里`
             : `还有 ${active} 个正在生成，做完之后也可能过期`,
+        ]
+      : []),
+    ...(held > 0
+      ? [
+          spent
+            ? `还有 ${held} 个停着，钱已经占着，删掉之后只能去“生成记录”里处理`
+            : `还有 ${held} 个停着，接着做完之后也可能过期`,
         ]
       : []),
     ...(effect.spent ? [describeSpent(effect)] : []),
@@ -177,6 +184,7 @@ export function describeSummary(summary: RescriptSummary): string[] {
       : []),
     ...(again ? [`上面这些各重做一次约 ${again}`] : []),
     ...(expiring.active > 0 ? [`${expiring.active} 个正在生成的，做完之后也可能过期`] : []),
+    ...(expiring.held ? [`${expiring.held} 个停着的，接着做完之后也可能过期`] : []),
     ...(made ? [`新镜头各做一次约 ${made}`] : []),
     ...(lost ? [`删掉的镜头已经${describeBoth(removed)}，结果在“生成记录”里`] : []),
     ...(summary.newCharacters.length > 0 ? [`新建角色：${summary.newCharacters.join('、')}`] : []),

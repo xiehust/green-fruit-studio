@@ -1,4 +1,4 @@
-import { Panel, useReactFlow, useViewport } from '@xyflow/react';
+import { useReactFlow, useViewport } from '@xyflow/react';
 import { Keyboard, LocateFixed, Maximize, Minus, Plus } from 'lucide-react';
 import { Button, IconButton } from '../ui/Button.tsx';
 import { Popover } from '../ui/Popover.tsx';
@@ -14,7 +14,7 @@ const KEYS: readonly [string, string][] = [
   ['Esc', '收起制作过程，再按一次就不选'],
 ];
 
-/** 右下角：缩放、看全部、回到选中的镜头，以及操作方法。 */
+/** 画布下面那一条的右边：缩放、看全部、回到选中的镜头，以及操作方法。 */
 export function Toolbar({
   onFit,
   onLocate,
@@ -26,7 +26,7 @@ export function Toolbar({
   const flow = useReactFlow();
   const { zoom } = useViewport();
   return (
-    <Panel position="bottom-right" className="canvas-toolbar">
+    <div className="canvas-toolbar">
       <IconButton
         icon={LocateFixed}
         size="small"
@@ -64,6 +64,6 @@ export function Toolbar({
           ))}
         </dl>
       </Popover>
-    </Panel>
+    </div>
   );
 }

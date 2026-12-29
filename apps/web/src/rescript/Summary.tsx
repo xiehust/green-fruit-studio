@@ -1,14 +1,17 @@
 import type { RescriptSummary } from '@green-fruit/shared';
+import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { describeShotEdits, describeSummary } from './words.ts';
 
-/** 改了哪些，几个结果会过期。确认前和记录里都用它。linked 时镜头能点开。 */
+/** 改了哪些，几个结果会过期。确认前和记录里都用它。linked 时镜头能点开。children 放在改动的前面，改动可能有很多行。 */
 export function Summary({
   summary,
   linked = false,
+  children,
 }: {
   summary: RescriptSummary;
   linked?: boolean;
+  children?: ReactNode;
 }) {
   const { title, scenes, shots } = summary;
   const isEmpty = !title && scenes.length === 0 && shots.length === 0;
@@ -19,6 +22,7 @@ export function Summary({
           <li key={text}>{text}</li>
         ))}
       </ul>
+      {children}
       {isEmpty ? (
         <p>没有镜头要改，只是把这一集对应的剧本换成新的。</p>
       ) : (

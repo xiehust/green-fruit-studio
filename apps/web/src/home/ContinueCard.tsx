@@ -9,7 +9,7 @@ import {
 import { ArrowRight, CircleAlert, CircleCheck } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { Link } from 'react-router';
-import { canvasPath } from '../links.ts';
+import { attentionPath, canvasPath } from '../links.ts';
 import { VideoThumb } from '../MediaPlayer.tsx';
 import { formatYuan, SIMULATED_NOTE } from '../money.ts';
 import { STEPS } from '../shell/steps.ts';
@@ -21,9 +21,11 @@ import { findStop } from './words.ts';
 /** 接着上次做：最近改过的一集，停在哪里，一下就能接着做。 */
 export function ContinueCard({ latest }: { latest: LatestEpisode }) {
   const { episode, summary, progress, shots, coverId } = latest;
-  const { shotId, jobId, text } = findStop(latest);
+  const { shotId, jobId, waiting, text } = findStop(latest);
   const here = canvasPath(episode.id);
-  const target = shotId ? `/shots/${shotId}${jobId ? `#job-${jobId}` : ''}` : here;
+  const target =
+    (waiting && attentionPath(summary.work.id, waiting)) ??
+    (shotId ? `/shots/${shotId}${jobId ? `#job-${jobId}` : ''}` : here);
   const { simulated, real } = progress.spending;
   // 镜头多时要横着滚动，先露出停下的那一个。只动这一条，不带着整页滚。
   const strip = useRef<HTMLOListElement>(null);
@@ -73,7 +75,7 @@ export function ContinueCard({ latest }: { latest: LatestEpisode }) {
                   style={{ flexGrow: shot.durationMs }}
                 >
                   <Link
-                    to={`/shots/${shot.id}`}
+                    to={(found && attentionPath(summary.work.id, found)) ?? `/shots/${shot.id}`}
                     className={classes(look?.tone, shot.id === shotId && 'current')}
                     aria-label={name}
                     title={name}
@@ -94,6 +96,7 @@ export function ContinueCard({ latest }: { latest: LatestEpisode }) {
               const found = mark({
                 workId: summary.work.id,
                 episodeId: episode.id,
+                shotId: null,
                 summary,
                 script: summary.scripts.find((one) => one.episodeId === episode.id) ?? null,
                 progress,
@@ -112,16 +115,21 @@ export function ContinueCard({ latest }: { latest: LatestEpisode }) {
               );
             })}
           </ul>
-          <p>
-            这一集花了 {spentCents(real) > 0 && <strong>{formatYuan(spentCents(real))}</strong>}
-            {spentCents(real) > 0 && spentCents(simulated) > 0 && '，另有模拟的 '}
-            {(spentCents(simulated) > 0 || spentCents(real) === 0) && (
-              <>
-                <strong>{formatYuan(spentCents(simulated))}</strong>
-                <span className="muted">（{SIMULATED_NOTE}）</span>
-              </>
-            )}
-          </p>
+          {spentCents(real) + spentCents(simulated) === 0 ? (
+            <p>这一集的视频和配音还没有花费</p>
+          ) : (
+            <p>
+              这一集的视频和配音花了{' '}
+              {spentCents(real) > 0 && <strong>{formatYuan(spentCents(real))}</strong>}
+              {spentCents(real) > 0 && spentCents(simulated) > 0 && '，另有模拟的 '}
+              {spentCents(simulated) > 0 && (
+                <>
+                  <strong>{formatYuan(spentCents(simulated))}</strong>
+                  <span className="muted">（{SIMULATED_NOTE}）</span>
+                </>
+              )}
+            </p>
+          )}
         </footer>
       </div>
     </section>

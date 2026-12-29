@@ -6,6 +6,7 @@ import {
   ATTENTION_STATUSES,
   activityOf,
   type EpisodeProgress,
+  isHeld,
   type ShotProgress,
 } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
@@ -73,6 +74,7 @@ export async function readEpisodeProgressIn(
       const jobs = unfinished.filter(
         (job) => job.shot_id === shot.id || job.segment_id === shot.segment_id,
       );
+      const waiting = jobs.find(needsPerson);
       const failure = failures.find((one) =>
         one.kind === 'video' ? one.segmentId === shot.segment_id : one.shotId === shot.id,
       );
@@ -82,7 +84,9 @@ export async function readEpisodeProgressIn(
         videoAtMs: starts.get(shot.id) ?? 0,
         speech: countSpeech(contents.get(shot.segment_id), shot.id),
         active: activityOf(jobs.map((job) => ({ ...job, providerStatus: job.provider_status }))),
-        attentionJobId: jobs.find(needsPerson)?.id ?? null,
+        attentionJobId: waiting?.id ?? null,
+        attentionHeld:
+          waiting !== undefined && isHeld({ ...waiting, providerStatus: waiting.provider_status }),
         failure: toShotFailure(failure),
       };
     }),

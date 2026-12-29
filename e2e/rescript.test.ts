@@ -357,6 +357,66 @@ test('确认前列出保持原样的有哪几处，能直接去看；断网没�
   await expect(change(page, /^镜头 3 /)).toBeInViewport();
 });
 
+test('改动有很多处时，确认前先看到不照着改的几处，不用滚也看得到确认按钮', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const lines = (say: string) =>
+    Array.from({ length: 40 }, (_, at) => `阿栀：第 ${at + 1} 句话，${say}说完了就一直等着。`);
+  const head = ['第 1 集 重逢', '1-1 旧站台 夜 外', '雨水顺着生锈的站牌往下淌，灯光忽明忽暗。'];
+  await openConfirmed(page, '改动很多', { text: [...head, ...lines('')].join('\n') });
+  await openCompare(page, [head[0], head[1], ...lines('慢慢地')].join('\n'));
+  await page.getByRole('button', { name: '只改了字的都照新的改（40）' }).click();
+  await bar(page).getByRole('button', { name: '看看会改什么' }).click();
+  const dialog = page.getByRole('dialog', { name: '确认之前，看一遍会改什么' });
+  await expect(dialog.getByRole('button', { name: '全部改好' })).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByRole('region', { name: '保持原样的' })).toBeInViewport({ ratio: 1 });
+  const last = dialog.getByRole('list', { name: '改动' }).getByRole('listitem').last();
+  await expect(last).not.toBeInViewport();
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByRole('button', { name: '全部改好' })).toBeInViewport({ ratio: 1 });
+});
+
+test('被停着的视频挡住时，能直接点过去处理，决定还在；不能撤销时也有', async ({
+  page,
+  context,
+}) => {
+  const { work } = await openConfirmed(page, '停着的视频');
+  await openCompare(page);
+  await page.getByRole('button', { name: /^其余的都保持原样/ }).click();
+  // 停下来要余额真的不足，由接口测试负责，这里只看页面怎么写。
+  const message = '镜头 1、2 合成了一段，有视频因为余额不足停着，先取消它，再改';
+  const json = { error: 'not_ready', message, place: 'held' };
+  await page.route('**/rescript/preview', (route) => route.fulfill({ status: 409, json }), {
+    times: 1,
+  });
+  await bar(page).getByRole('button', { name: '看看会改什么' }).click();
+  const refusal = bar(page).getByRole('alert');
+  await expect(refusal).toContainText('余额不足停着');
+  await expect(refusal).toBeInViewport({ ratio: 1 });
+  const opened = context.waitForEvent('page');
+  await refusal.getByRole('link', { name: /^去处理停下的视频/ }).click();
+  await expect(await opened).toHaveURL(new RegExp(`/works/${work.id}/jobs#held$`));
+  // 决定到一半的没有丢，处理好就能接着换。
+  await expect(bar(page)).toContainText('都决定好了');
+  await bar(page).getByRole('button', { name: '看看会改什么' }).click();
+  await page.getByRole('button', { name: '全部改好' }).click();
+  await expect(page.getByRole('button', { name: '撤销这一次' })).toBeVisible();
+
+  await page.route('**/rescripts', async (route) => {
+    const response = await route.fetch();
+    const { records, ...rest } = await response.json();
+    const undo = { can: false, why: '镜头 6 有视频因为余额不足停着', place: 'held' };
+    await route.fulfill({
+      response,
+      json: { ...rest, records: records.map((one: object) => ({ ...one, undo })) },
+    });
+  });
+  await page.reload();
+  await expect(page.getByText('不能撤销：镜头 6 有视频因为余额不足停着')).toBeVisible();
+  await page.getByRole('link', { name: '去处理停下的视频' }).click();
+  await expect(page).toHaveURL(/\/jobs#held$/);
+});
+
 test('确认时没收到回答，回去再看：写明已经换好了，不说还不能确认', async ({ page }) => {
   const { episode } = await openConfirmed(page, '其实换好了');
   await openCompare(page);

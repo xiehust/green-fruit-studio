@@ -10,7 +10,7 @@ import type { SegmentContent } from './segments.ts';
 /** 一段做到了哪一步。同一段里的镜头都一样。 */
 export type SegmentStage = Pick<
   ShotProgress,
-  'stage' | 'reasons' | 'videoId' | 'candidates' | 'hasSelection'
+  'stage' | 'reasons' | 'videoId' | 'candidates' | 'hasSelection' | 'onlyCandidate'
 >;
 
 /** 每段做到了哪一步。要在 readConsistently 里调用。 */
@@ -42,7 +42,7 @@ export async function readMadeStages(
 ): Promise<Map<string, SegmentStage>> {
   const picked = await pickCandidates(db, contents);
   return new Map(
-    [...picked].map(([id, { isSelected, expired, changes, first, count }]) => [
+    [...picked].map(([id, { isSelected, isWithdrawn, expired, changes, first, count }]) => [
       id,
       {
         stage: expired ? 'expired' : isSelected ? 'selected' : 'to_select',
@@ -50,6 +50,7 @@ export async function readMadeStages(
         videoId: first.mediaId,
         candidates: count,
         hasSelection: isSelected,
+        onlyCandidate: count === 1 && !isSelected && !isWithdrawn && !expired ? first.jobId : null,
       },
     ]),
   );
@@ -60,6 +61,8 @@ interface PickedCandidate {
   jobId: string;
   mediaId: string;
   isSelected: boolean;
+  /** 选用过又取消了。 */
+  isWithdrawn: boolean;
   expired: boolean;
   /** 过期的话，哪里改了。 */
   changes: string[];
@@ -80,13 +83,14 @@ export async function pickCandidates(
   contents: ReadonlyMap<string, SegmentContent>,
 ): Promise<Map<string, PickedCandidate>> {
   const listed = [...(await listCandidates(db, [...contents.keys()]))].flatMap(
-    ([id, { jobIds, mediaIds, hashes, selection }]) => {
+    ([id, { jobIds, mediaIds, hashes, selection, isWithdrawn }]) => {
       const content = contents.get(id);
       const selected = jobIds.find((jobId) => jobId === selection?.jobId);
       const first = selected ?? jobIds[0];
       if (!content || !first) return [];
       const isUnchanged = snapshotHash(content.snapshot) === hashes.get(first);
-      return [{ id, jobIds, first, isSelected: selected !== undefined, isUnchanged, mediaIds }];
+      const isSelected = selected !== undefined;
+      return [{ id, jobIds, first, isSelected, isWithdrawn, isUnchanged, mediaIds }];
     },
   );
   const firsts = await compareCandidates(
@@ -103,7 +107,7 @@ export async function pickCandidates(
     ),
   );
   return new Map(
-    listed.map(({ id, jobIds, first, isSelected, mediaIds }) => {
+    listed.map(({ id, jobIds, first, isSelected, isWithdrawn, mediaIds }) => {
       const fresh = jobIds.find((jobId) => others.get(jobId)?.candidate.expired === false);
       const jobId = fresh ?? first;
       const isExpired = !fresh && expired(first);
@@ -114,6 +118,7 @@ export async function pickCandidates(
           jobId,
           mediaId: mediaOf(jobId),
           isSelected,
+          isWithdrawn,
           expired: isExpired,
           changes: isExpired ? changesOf(firsts.get(first)?.candidate) : [],
           first: { jobId: first, mediaId: mediaOf(first) },
@@ -136,6 +141,7 @@ function stageOfUnmade({ preview, unfilled, unspoken }: VideoQuote): SegmentStag
     videoId: null,
     candidates: 0,
     hasSelection: false,
+    onlyCandidate: null,
   });
   if (unfilled.length > 0) return at('incomplete', unfilled);
   if (unspoken.length > 0) return at('no_speech', unspoken);

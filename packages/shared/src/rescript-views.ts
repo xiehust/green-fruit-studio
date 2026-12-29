@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { SegmentLimits } from './breakdown.ts';
 import type { KnownSettings } from './breakdown-check.ts';
+import type { RecordsPlace } from './errors.ts';
 import { type Budget, fingerprintSchema, type Job, type SpendingByMode } from './jobs.ts';
 import type { OwnShots, RescriptPlan } from './rescript.ts';
 import { SCRIPT_EPISODE_MAX_LENGTH } from './script.ts';
@@ -20,6 +21,8 @@ export interface ChangeEffect {
   unusable: number;
   /** 正在生成的。做完之后也会是可能过期。 */
   active: number;
+  /** 停着的，例如余额不足。等是等不到的，所以和正在生成的分开。 */
+  held: number;
   /** 这几处各重做一次大约多少钱。只是估计，提交时另有报价。 */
   redo: ModeCents;
   /** 要删掉的镜头已经花了多少。 */
@@ -105,7 +108,14 @@ export interface RescriptSummary {
   newCharacters: string[];
   newLocations: string[];
   /** 会变成可能过期的。 */
-  expiring: { takes: number; candidates: number; selected: number; active: number };
+  expiring: {
+    takes: number;
+    candidates: number;
+    selected: number;
+    active: number;
+    /** 停着的。以前的记录里没有，都算在 active 里。 */
+    held?: number;
+  };
   /** 合成的一段分开之后，不能再选用的候选。合回去才能再选。 */
   unusable: { candidates: number; selected: number };
   /** 过期的和不能再选用的各重做一次，大约多少钱。 */
@@ -164,7 +174,7 @@ export interface RescriptRecord {
   summary: RescriptSummary;
   undone: { at: string; by: string } | null;
   /** 现在能不能撤销，不能时说明原因。已经撤销过的为 null。 */
-  undo: { can: boolean; why: string } | null;
+  undo: { can: boolean; why: string; place: RecordsPlace | null } | null;
 }
 export interface EpisodeRescripts {
   episode: RescriptEpisodeView;

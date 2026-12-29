@@ -70,7 +70,7 @@ test('上传录音，选 MAGI-2，用批量生成，看到真实花费，选用�
   await expect(panel(page)).toContainText('这是真实花费：生成好就从供应商账户扣 1.50 元');
   await expect(panel(page)).toContainText('提交之后不能取消');
   await expect(panel(page).getByLabel('模拟哪种情况')).toHaveCount(0);
-  await pay(page).click();
+  await clickPaid(pay(page));
 
   await expect(records(page)).toContainText(/已提交，闲时生成，最晚到 .*，过期不收费/, SLOW);
   await expect(records(page)).toContainText('提交之后不能取消');
@@ -117,16 +117,16 @@ test('配音只是提示音、还有一个没出结果时，花钱之前再问�
   await expect(speech(page).getByText('自动用最新的')).toBeVisible(SLOW);
   await pickMagi(page);
   await expect(panel(page)).toContainText('这一段的配音是模拟的提示音');
-  await pay(page).click();
+  await clickPaid(pay(page));
   await answer(page, '对白和口型都不能用', '取消');
   await expect(records(page)).not.toContainText('MAGI-2');
 
   await uploadRecording(page, '你来了。');
   await expect(panel(page)).not.toContainText('模拟的提示音', SLOW);
-  await pay(page).click();
+  await clickPaid(pay(page));
   await expect(panel(page)).toContainText('这一段还有 1 个任务（批量）没有结果', SLOW);
   await panel(page).getByRole('radio', { name: /实时/ }).check();
-  await pay(page).click();
+  await clickPaid(pay(page));
   await answer(page, '两份都可能扣费', '仍然花 2.50 元 生成');
   await expect(records(page)).toContainText('MAGI-2（实时）', SLOW);
   await setStep(action, 'finished');
@@ -146,7 +146,7 @@ test('没收到回答、其实已经提交成功，换了方式再点：先说�
   await openReadyShot(page, { name: '没收到回答', action });
   await pickMagi(page);
   await loseNextResponse(page, videosUrl, 'POST');
-  await pay(page).click();
+  await clickPaid(pay(page));
   const landed = panel(page).getByText('上次已经提交成功：MAGI-2（批量），1.50 元');
   await expect(landed).toBeVisible();
   await expect(landed).toBeInViewport();
@@ -155,7 +155,7 @@ test('没收到回答、其实已经提交成功，换了方式再点：先说�
   await panel(page).getByRole('radio', { name: /实时/ }).check();
   await expect(landed).toBeVisible();
   await expect(pay(page)).toHaveText('花 2.50 元 生成视频（实时）');
-  await pay(page).click();
+  await clickPaid(pay(page));
   await answer(page, '还要再花 2.50 元', '仍然花 2.50 元 生成');
   // 这次真的另外提交了一份实时的，和按钮上写的一样。
   await expect(records(page).locator('article')).toHaveCount(2, SLOW);
@@ -173,7 +173,7 @@ test('没收到回答、其实没有送到：弄清之前换了方式也不能�
   await pickMagi(page);
   await panel(page).getByRole('radio', { name: /实时/ }).check();
   await dropNextRequest(page, videosUrl);
-  await pay(page).click();
+  await clickPaid(pay(page));
   const unclear = panel(page).getByRole('region', { name: UNCLEAR });
   await expect(unclear).toContainText('不确定上次有没有提交成功：MAGI-2（实时），2.50 元');
   await expect(unclear).toBeInViewport();
@@ -184,7 +184,9 @@ test('没收到回答、其实没有送到：弄清之前换了方式也不能�
   // 字再长也不把右边一栏撑宽，不然整栏会滚到一边，左边的字看不到。
   const pane = page.locator('.inspector').filter({ has: unclear });
   expect(await pane.evaluate((box) => box.scrollWidth - box.clientWidth)).toBe(0);
-  await unclear.getByRole('button', { name: '再试上次那一份（MAGI-2（实时），2.50 元）' }).click();
+  await clickPaid(
+    unclear.getByRole('button', { name: '再试上次那一份（MAGI-2（实时），2.50 元）' }),
+  );
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
   await expect(records(page)).toContainText('MAGI-2（实时）', SLOW);
   await expect(records(page).locator('article')).toHaveCount(1);
@@ -200,7 +202,7 @@ test('没收到回答时可以不要那一份：没有送到的就能改交别�
   await pickMagi(page);
   await panel(page).getByRole('radio', { name: /实时/ }).check();
   await dropNextRequest(page, videosUrl);
-  await pay(page).click();
+  await clickPaid(pay(page));
   const unclear = panel(page).getByRole('region', { name: UNCLEAR });
   await unclear.getByRole('button', { name: '不要那一份了' }).click();
   await expect(unclear).toHaveCount(0);
@@ -215,7 +217,7 @@ test('没收到回答时可以不要那一份：没有送到的就能改交别�
     await route.fetch();
     await route.abort();
   });
-  await pay(page).click();
+  await clickPaid(pay(page));
   await expect(unclear).toContainText('MAGI-2（批量），1.50 元');
   // 没有查到，就不能当成没有提交。
   await unclear.getByRole('button', { name: '不要那一份了' }).click();
@@ -242,7 +244,7 @@ test('断网时点“不要那一份了”：提示还在；上次那一份做�
     await context.setOffline(true);
     await route.abort();
   });
-  await pay(page).click();
+  await clickPaid(pay(page));
   const unclear = panel(page).getByRole('region', { name: UNCLEAR });
   await expect(unclear).toContainText('不确定上次有没有提交成功：MAGI-2（批量），1.50 元');
   await unclear.getByRole('button', { name: '不要那一份了' }).click();
@@ -277,13 +279,13 @@ test('提交成功、但之后没有读到最新的任务：不能再点，重�
     offline = true;
     await route.continue();
   });
-  await pay(page).click();
+  await clickPaid(pay(page));
   await expect(panel(page)).toContainText('没有读到最新的任务和报价，先不能提交');
   await expect(pay(page)).toBeDisabled();
   offline = false;
   await panel(page).getByRole('button', { name: '重新读取' }).click();
   await expect(panel(page)).toContainText('这一段还有 1 个任务（批量）没有结果', SLOW);
-  await pay(page).click();
+  await clickPaid(pay(page));
   await answer(page, '两份都可能扣费', '取消');
   await expect(records(page).locator('article')).toHaveCount(1);
 });
@@ -292,11 +294,11 @@ test('没有送到之后换成别的模型，再试原来那一份：写明没�
   await openReadyShot(page, { name: '换了模型再试' });
   await pickMagi(page);
   await dropNextRequest(page, videosUrl);
-  await pay(page).click();
+  await clickPaid(pay(page));
   const unclear = panel(page).getByRole('region', { name: UNCLEAR });
   await expect(unclear).toBeVisible();
   await choose(panel(page).getByLabel('视频模型'), '模拟 MiniMax H3');
-  await unclear.getByRole('button', { name: /^再试上次那一份/ }).click();
+  await clickPaid(unclear.getByRole('button', { name: /^再试上次那一份/ }));
   await expect(panel(page).getByRole('alert')).toContainText(
     '上次那一份（MAGI-2（批量），1.50 元）没有提交：',
   );
@@ -416,7 +418,7 @@ test('余额不足时暂停，告诉主人去充值，充值后自动继续；�
   await setStep(action, 'paused');
   await openReadyShot(page, { name: '余额不足', action });
   await pickMagi(page);
-  await pay(page).click();
+  await clickPaid(pay(page));
   await openTab(page, '记录');
   await expect(records(page)).toContainText(
     '充值后它会接着做并扣费，改过内容也一样，我们拦不住',
@@ -440,7 +442,7 @@ test('一直查不到结果：先按扣费记账，不再等；之后接着查�
   await setStep(action, 'broken');
   await openReadyShot(page, { name: '不再等', action });
   await pickMagi(page);
-  await pay(page).click();
+  await clickPaid(pay(page));
   await openTab(page, '记录');
   const stuck = page.getByRole('region', { name: '处理一直没有的结果' });
   await expect(stuck).toBeVisible({ timeout: 60_000 });
@@ -596,12 +598,12 @@ for (const color of THEMES) {
     await check(page, '自己上传的录音');
     await openTab(page, '生成');
     await expect(panel(page)).not.toContainText('模拟的提示音');
-    await pay(page).click();
+    await clickPaid(pay(page));
     await openTab(page, '记录');
     await expect(records(page).getByText('供应商已暂停')).toBeVisible(SLOW);
     await check(page, '暂停');
     await openTab(page, '生成');
-    await pay(page).click();
+    await clickPaid(pay(page));
     await expect(page.getByRole('alertdialog')).toBeVisible();
     await check(page, '再花一次钱', { popup: true });
     await answer(page, '两份都可能扣费', '取消');

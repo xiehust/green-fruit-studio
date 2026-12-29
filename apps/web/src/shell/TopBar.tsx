@@ -11,7 +11,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { Fragment } from 'react';
-import { Link, useLocation, useMatch, useSearchParams } from 'react-router';
+import { Link, matchPath, useLocation } from 'react-router';
 import { BudgetSummary } from '../BudgetSummary.tsx';
 import { canvasPath, scriptPath } from '../links.ts';
 import { useFullPreview } from '../preview/FullPreview.tsx';
@@ -24,7 +24,7 @@ import { Meter } from '../ui/Progress.tsx';
 import { Tooltip } from '../ui/Tooltip.tsx';
 import { NotLoaded } from './NotLoaded.tsx';
 import { usePlace } from './place.tsx';
-import { STEPS, type StepMark } from './steps.ts';
+import { STEPS, type StepContext, type StepMark } from './steps.ts';
 
 /** 顶栏：作品和集的位置、一集的步骤、预算。只在一部作品里面显示。 */
 export function TopBar() {
@@ -44,6 +44,11 @@ export function TopBar() {
     </header>
   );
 }
+
+/** 画布上选中的，或者分镜页打开的那个镜头。别的页面没有。 */
+const shotInUrl = (pathname: string, search: string): string | null =>
+  matchPath('/shots/:id', pathname)?.params.id ??
+  (matchPath('/episodes/:id', pathname) ? new URLSearchParams(search).get('shot') : null);
 
 function Crumbs({ workId }: { workId: string }) {
   const { summary, episodeId, script } = usePlace();
@@ -104,14 +109,16 @@ function Crumbs({ workId }: { workId: string }) {
   );
 }
 
-function Steps({ context }: { context: Parameters<(typeof STEPS)[number]['to']>[0] }) {
-  const { pathname } = useLocation();
+function Steps({ context }: { context: Omit<StepContext, 'shotId'> }) {
+  const { pathname, search } = useLocation();
+  const shotId = shotInUrl(pathname, search);
   return (
     <nav className="steps" aria-label="这一集的步骤">
       {STEPS.map(({ label, icon: Icon, to, owns, mark, locked }, index) => {
         const active = owns.test(pathname);
-        const found = mark(context);
-        const reason = active ? null : (locked?.(context) ?? null);
+        const own = { ...context, shotId: active ? null : shotId };
+        const found = mark(own);
+        const reason = active ? null : (locked?.(own) ?? null);
         return (
           <Fragment key={label}>
             {index > 0 &&
@@ -131,7 +138,7 @@ function Steps({ context }: { context: Parameters<(typeof STEPS)[number]['to']>[
               </Tooltip>
             ) : (
               <Link
-                to={to(context)}
+                to={to(own)}
                 className={classes('step', active && 'active')}
                 aria-current={active ? 'step' : undefined}
                 title={found ? `${label}：${found.text}` : label}
@@ -161,17 +168,13 @@ function Mark({ mark }: { mark: StepMark }) {
   );
 }
 
-/** 从现在的镜头开始看整集。这一集还没有镜头时不显示。 */
+/** 从头看整集，不管选中了哪个镜头。要从选中的看，用页面下面的预演。这一集还没有镜头时不显示。 */
 function PreviewButton() {
   const { episodeId, progress } = usePlace();
   const open = useFullPreview();
-  const inPath = useMatch('/shots/:id')?.params.id;
-  const [params] = useSearchParams();
-  // 镜头页的地址里有镜头；总览的页面把选中的镜头写在 ?shot= 里。
-  const shotId = inPath ?? params.get('shot');
   if (!episodeId || !progress || progress.shots.length === 0) return null;
   return (
-    <Button icon={Play} onClick={() => open({ episodeId, shotId })}>
+    <Button icon={Play} onClick={() => open({ episodeId, startMs: 0 })}>
       整集预演
     </Button>
   );

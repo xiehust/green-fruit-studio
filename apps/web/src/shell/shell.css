@@ -116,7 +116,8 @@
 .topbar {
   display: grid;
   flex: none;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  /* 窗口窄时步骤不在正中，但不会和右边的预算、按钮叠在一起。作品名会缩短。 */
+  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
   gap: 16px;
   align-items: center;
   height: var(--topbar);
@@ -450,5 +451,11 @@ a.crumb:hover {
 
   .workspace-main {
     padding-inline: 18px;
+  }
+}
+
+@media (max-width: 1200px) {
+  .budget-meter {
+    display: none;
   }
 }

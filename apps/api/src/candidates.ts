@@ -59,6 +59,8 @@ export interface ListedCandidates {
   /** 每个候选生成时那份内容的哈希。以前的任务没有。 */
   hashes: Map<string, string | null>;
   selection: Selection | null;
+  /** 选用过又取消了，现在没有选用。 */
+  isWithdrawn: boolean;
 }
 
 /** 每段有哪些候选，选用了哪个。不和现在的内容比较，所以很快。没有候选、也没有选用的不返回。 */
@@ -90,6 +92,7 @@ export async function listCandidates(
           mediaIds: new Map(own.map((row) => [row.id, row.media_id])),
           hashes: new Map(own.map((row) => [row.id, row.snapshot_hash])),
           selection: selections.get(segmentId) ?? null,
+          isWithdrawn: selections.get(segmentId) === null,
         },
       ];
     }),

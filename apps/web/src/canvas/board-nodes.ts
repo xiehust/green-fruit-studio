@@ -5,21 +5,16 @@ import type {
   Scene,
   ShotProgress,
   ShotSummary,
+  TimelineState,
 } from '@green-fruit/shared';
 import type { Node } from '@xyflow/react';
 import { useRef } from 'react';
+import { attentionPath } from '../links.ts';
 import { lookOfShot } from '../stages.ts';
 import type { Tone } from '../ui/Badge.tsx';
 import { type CanvasLayout, referenceKey } from './layout.ts';
-import { type FillPrice, type FillQuote, priceOf } from './prices.ts';
-import {
-  countScene,
-  findSelection,
-  type SceneCounts,
-  shotsUsing,
-  type Target,
-  usedBy,
-} from './state.ts';
+import { type FillPrice, type FillQuotes, priceOf } from './prices.ts';
+import { countStates, findSelection, shotsUsing, type Target, usedBy } from './state.ts';
 
 /** 选中了别的东西时，用不到的淡掉，用到的亮起来。 */
 export type Emphasis = 'lit' | 'dim' | undefined;
@@ -50,7 +45,7 @@ export type SceneNode = Node<
     number: number;
     shots: number;
     totalMs: number;
-    counts: SceneCounts;
+    counts: Record<TimelineState, number>;
     episodeId: string;
     /** 补齐这一场要多少钱。还没有算出来时为 null。 */
     fill: FillPrice | null;
@@ -70,6 +65,8 @@ export type ShotNode = Node<
     landscape: boolean;
     /** 整集预演正在放它。 */
     playing: boolean;
+    /** 有任务等人处理时，去哪里处理。 */
+    attend: string | null;
   },
   'shot'
 >;
@@ -99,7 +96,7 @@ export function buildNodes({
   target,
   drag,
   playingShotId,
-  quote,
+  quotes,
 }: {
   canvas: EpisodeCanvas;
   progress: EpisodeProgress;
@@ -107,7 +104,7 @@ export function buildNodes({
   target: Target;
   drag: { shotId: string; position: { x: number; y: number } } | null;
   playingShotId: string | null;
-  quote: FillQuote;
+  quotes: FillQuotes;
 }): BoardNode[] {
   const { episode, references, script } = canvas;
   const { scenes } = episode;
@@ -177,9 +174,9 @@ export function buildNodes({
         number: index + 1,
         shots: shots.length,
         totalMs: totalOf(shots),
-        counts: countScene(shots.flatMap(({ id }) => progressOf.get(id) ?? [])),
+        counts: countStates(shots.flatMap(({ id }) => progressOf.get(id) ?? [])),
         episodeId: episode.id,
-        fill: priceOf(quote, scene.id),
+        fill: priceOf(quotes.own[scene.id] ?? quotes.scenes, scene.id),
       },
     });
     for (const segment of layout.segments) {
@@ -230,6 +227,7 @@ export function buildNodes({
           tabbable: shot.id === stop,
           landscape,
           playing: shot.id === playingShotId,
+          attend: (own && attentionPath(episode.work.id, own, episode.id)) ?? null,
         },
       });
       // 紧跟在镜头后面，按 Tab 就能从镜头走进来。

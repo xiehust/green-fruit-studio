@@ -4,6 +4,8 @@ import {
   SHOT_SIZE_LABELS,
   sceneLabel,
   seconds,
+  TIMELINE_STATE_LABELS,
+  TIMELINE_STATES,
 } from '@green-fruit/shared';
 import type { NodeProps, NodeTypes } from '@xyflow/react';
 import {
@@ -24,6 +26,7 @@ import { Link } from 'react-router';
 import { APPROVAL_LOOKS } from '../ApprovalBadge.tsx';
 import { episodeShotsPath, scriptPath } from '../links.ts';
 import { Picture } from '../MediaPlayer.tsx';
+import { STATE_TONES } from '../preview/words.ts';
 import { lookOfShot } from '../stages.ts';
 import { Badge } from '../ui/Badge.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -47,6 +50,8 @@ export const BoardContext = createContext<{
   onOpen: (shotId: string) => void;
   /** 打开一场的报价框。 */
   onFill: (sceneId: string) => void;
+  /** 要去右边处理任务，收起着就先展开。 */
+  onAttend: () => void;
   onSlot: (slot: HTMLElement | null) => void;
   /** 焦点到了一份定稿，要让它看得见。 */
   onReach: (key: string) => void;
@@ -144,14 +149,15 @@ const SceneFrame = memo(function SceneFrame({
           {shots} 个镜头 · {seconds(totalMs)} 秒
         </span>
         <span className="canvas-scene-counts">
-          {counts.selected > 0 && (
-            <Badge tone="ok" icon={CircleCheck}>
-              {counts.selected} 已选用
+          {TIMELINE_STATES.filter((state) => counts[state] > 0).map((state) => (
+            <Badge
+              key={state}
+              tone={STATE_TONES[state]}
+              icon={state === 'selected' ? CircleCheck : undefined}
+            >
+              {counts[state]} {TIMELINE_STATE_LABELS[state]}
             </Badge>
-          )}
-          {counts.waiting > 0 && <Badge tone="warn">{counts.waiting} 待处理</Badge>}
-          {counts.active > 0 && <Badge tone="run">{counts.active} 生成中</Badge>}
-          {counts.untouched > 0 && <Badge>{counts.untouched} 没生成</Badge>}
+          ))}
         </span>
         {fill && shots > 0 && (fill.text || fill.blocked > 0 || !fill.isRead) && (
           <Button size="small" icon={Zap} onClick={() => onFill(scene.id)}>
@@ -186,9 +192,9 @@ const SegmentFrame = memo(function SegmentFrame({ data: { label } }: NodeProps<S
 });
 
 const ShotCard = memo(function ShotCard({
-  data: { shot, together, progress, selected, emphasis, tabbable, landscape, playing },
+  data: { shot, together, progress, selected, emphasis, tabbable, landscape, playing, attend },
 }: NodeProps<ShotNode>) {
-  const { onExpand, onOpen } = useBoard();
+  const { onExpand, onOpen, onAttend } = useBoard();
   const { id, number, size, durationMs, action } = shot;
   const look = progress && lookOfShot(progress);
   const marks = progress && marksOf(progress);
@@ -197,60 +203,79 @@ const ShotCard = memo(function ShotCard({
   const sizeLabel = size && SHOT_SIZE_LABELS[size];
   const length = `${seconds(durationMs)} 秒`;
   return (
-    <button
-      type="button"
-      data-shot={id}
-      tabIndex={tabbable ? 0 : -1}
-      aria-pressed={selected}
-      className={classes('canvas-shot', landscape && 'landscape', selected && 'selected', emphasis)}
-      onClick={({ detail }) => onExpand(id, detail > 0)}
-      onDoubleClick={() => onOpen(id)}
-      {...hover}
-    >
-      <span className={classes('canvas-shot-picture', !videoId && 'empty')}>
-        <Picture id={videoId} width={landscape ? 640 : 320} atMs={progress?.videoAtMs ?? 0} />
-        {videoId && isHovering && (
-          <video
-            src={`${mediaUrl(videoId)}#t=${(progress?.videoAtMs ?? 0) / 1000}`}
-            autoPlay
-            loop
-            muted
-            playsInline
-            tabIndex={-1}
-            aria-hidden="true"
-          />
+    <>
+      <button
+        type="button"
+        data-shot={id}
+        tabIndex={tabbable ? 0 : -1}
+        aria-pressed={selected}
+        className={classes(
+          'canvas-shot',
+          landscape && 'landscape',
+          selected && 'selected',
+          emphasis,
         )}
-        <span className="canvas-shot-name">
-          <span className="visually-hidden">镜头 </span>
-          {number}
-          {sizeLabel && ` · ${sizeLabel}`}
+        onClick={({ detail }) => onExpand(id, detail > 0)}
+        onDoubleClick={() => onOpen(id)}
+        {...hover}
+      >
+        <span className={classes('canvas-shot-picture', !videoId && 'empty')}>
+          <Picture id={videoId} width={landscape ? 640 : 320} atMs={progress?.videoAtMs ?? 0} />
+          {videoId && isHovering && (
+            <video
+              src={`${mediaUrl(videoId)}#t=${(progress?.videoAtMs ?? 0) / 1000}`}
+              autoPlay
+              loop
+              muted
+              playsInline
+              tabIndex={-1}
+              aria-hidden="true"
+            />
+          )}
+          <span className="canvas-shot-name">
+            <span className="visually-hidden">镜头 </span>
+            {number}
+            {sizeLabel && ` · ${sizeLabel}`}
+          </span>
+          <span className="canvas-shot-length">{length}</span>
+          {playing && (
+            <span className="canvas-shot-playing">
+              <Play size={11} aria-hidden />
+              正在放
+            </span>
+          )}
+          {look && (
+            <span className={classes('canvas-shot-state', look.tone)}>
+              <look.icon size={13} strokeWidth={2.2} aria-hidden />
+              <span className="cut">{look.text}</span>
+            </span>
+          )}
         </span>
-        <span className="canvas-shot-length">{length}</span>
-        {playing && (
-          <span className="canvas-shot-playing">
-            <Play size={11} aria-hidden />
-            正在放
+        {together.length > 0 && (
+          <span className="visually-hidden">和镜头 {together.join('、')} 合成一段</span>
+        )}
+        <span className="canvas-shot-action">{action || '还没有填写动作'}</span>
+        {marks && (
+          <span className="canvas-shot-marks">
+            <MarkIcon icon={Mic} mark={marks.speech ?? { tone: undefined, text: '没有台词' }} />
+            <MarkIcon icon={Video} mark={marks.video} />
+            <MarkIcon icon={CircleCheck} mark={marks.selection} />
           </span>
         )}
-        {look && (
-          <span className={classes('canvas-shot-state', look.tone)}>
-            <look.icon size={13} strokeWidth={2.2} aria-hidden />
-            <span className="cut">{look.text}</span>
-          </span>
-        )}
-      </span>
-      {together.length > 0 && (
-        <span className="visually-hidden">和镜头 {together.join('、')} 合成一段</span>
+      </button>
+      {attend && (
+        <Link
+          to={attend}
+          // 和展开的样子一起记，见 CanvasPage。
+          replace={attend.startsWith('/episodes/')}
+          className="attend-link canvas-shot-attend nodrag"
+          tabIndex={tabbable ? 0 : -1}
+          onClick={onAttend}
+        >
+          去处理<span className="visually-hidden">镜头 {number} 的任务</span>
+        </Link>
       )}
-      <span className="canvas-shot-action">{action || '还没有填写动作'}</span>
-      {marks && (
-        <span className="canvas-shot-marks">
-          <MarkIcon icon={Mic} mark={marks.speech ?? { tone: undefined, text: '没有台词' }} />
-          <MarkIcon icon={Video} mark={marks.video} />
-          <MarkIcon icon={CircleCheck} mark={marks.selection} />
-        </span>
-      )}
-    </button>
+    </>
   );
 });
 

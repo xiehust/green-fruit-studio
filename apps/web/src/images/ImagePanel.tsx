@@ -285,6 +285,7 @@ function Loaded({
         onAutomatic={() => void automatic()}
         onCarry={(isWanted) => setCarrying(isWanted ? (requested?.jobId ?? null) : null)}
         onGenerate={() => void generate(null)}
+        onBudget={read}
       >
         <Problem text={images.problem || prompts.problem} />
         <LastFailure jobs={jobs} />

@@ -19,7 +19,6 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'reac
 import { api, onWrite } from '../api.ts';
 import { BatchDialog } from '../batch/BatchDialog.tsx';
 import { shotsLabel } from '../batch/words.ts';
-import { moveTo } from '../jump.ts';
 import { LoadedView } from '../LoadedView.tsx';
 import { canvasPath, episodeShotsPath } from '../links.ts';
 import { Problem } from '../Problems.tsx';
@@ -45,7 +44,7 @@ import { Board } from './Board.tsx';
 import { Drawer } from './Drawer.tsx';
 import { type MovePlan, planMove } from './moving.ts';
 import { Overview } from './Overview.tsx';
-import { useFillPrices } from './prices.ts';
+import { type FillQuote, useFillPrices } from './prices.ts';
 import { ReferencePeek } from './ReferencePeek.tsx';
 import { ShotProcess } from './ShotProcess.tsx';
 import { findSelection, readTarget, type Selection, type Target } from './state.ts';
@@ -97,18 +96,18 @@ function Canvas({ loaded, url }: { loaded: EpisodeCanvas; url: string }) {
   /** 预演正放到哪个镜头。只在画布上标出来，选中的和右边一栏都不变：那里有付费按钮。 */
   const playingShotId = usePlayingShot();
 
-  const quote = useFillPrices(latest, progress);
+  const quotes = useFillPrices(latest, progress);
   const [filling, setFilling] = useState<Filling>(null);
   const openFill = useCallback((scope: string) => setFilling(scope), []);
   const navigate = useNavigate();
   const open = useCallback((shotId: string) => void navigate(`/shots/${shotId}`), [navigate]);
   const { move, problem: moveProblem, blocked, clear } = useMove(latest);
   const [isPanelOpen, setPanelOpen] = useRemembered('canvas-panel', true);
+  const showPanel = useCallback(() => flushSync(() => setPanelOpen(true)), [setPanelOpen]);
   /** 去右边的“和谁一起生成”拆开。那里有没保存的内容时，会请人先保存。 */
   const goSplit = (shotId: string) => {
     clear();
-    flushSync(() => setPanelOpen(true));
-    if (shotId === selectedShotId) moveTo(document.getElementById(SEGMENT_BOX));
+    showPanel();
     const to = `${canvasPath(episode.id, shotId)}#${SEGMENT_BOX}`;
     void navigate(to, { replace: true, state });
   };
@@ -135,12 +134,13 @@ function Canvas({ loaded, url }: { loaded: EpisodeCanvas; url: string }) {
             target={target}
             isExpanded={isExpanded}
             playingShotId={playingShotId}
-            quote={quote}
+            quotes={quotes}
             onSelect={select}
             onOpen={open}
             onMove={move}
             onFill={openFill}
             onSlot={setSlot}
+            onAttend={showPanel}
           />
         )}
         <div className="canvas-notices">
@@ -165,7 +165,10 @@ function Canvas({ loaded, url }: { loaded: EpisodeCanvas; url: string }) {
         progress={progress}
         selection={selection}
         slot={isExpanded ? slot : null}
+        quote={quotes.whole}
+        onFill={openFill}
         onSelect={select}
+        onAttend={(path) => void navigate(path, { replace: path.startsWith('/episodes/') })}
         onCollapseProcess={() => {
           select(target);
           // 焦点原来在里面，回到这个镜头上，接着按方向键就能走。
@@ -311,6 +314,9 @@ function Side({
   selection,
   slot,
   onSelect,
+  quote,
+  onFill,
+  onAttend,
   onCollapseProcess,
   onOpenChange,
 }: {
@@ -321,6 +327,9 @@ function Side({
   /** 画布上放制作过程的位置。没有展开时为 null。 */
   slot: HTMLElement | null;
   onSelect: (target: Target) => void;
+  quote: FillQuote;
+  onFill: (scope: string) => void;
+  onAttend: (path: string) => void;
   onCollapseProcess: () => void;
   onOpenChange: (isOpen: boolean) => void;
 }) {
@@ -362,7 +371,14 @@ function Side({
         ) : selection?.kind === 'reference' ? (
           <ReferencePeek canvas={canvas} reference={selection.reference} onSelect={onSelect} />
         ) : (
-          <Overview canvas={canvas} progress={progress} onSelect={onSelect} />
+          <Overview
+            canvas={canvas}
+            progress={progress}
+            onSelect={onSelect}
+            onAttend={onAttend}
+            quote={quote}
+            onFill={onFill}
+          />
         )}
       </div>
     </section>

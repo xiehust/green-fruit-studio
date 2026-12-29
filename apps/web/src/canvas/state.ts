@@ -4,7 +4,9 @@ import type {
   Scene,
   ShotProgress,
   ShotSummary,
+  TimelineState,
 } from '@green-fruit/shared';
+import { timelineStateOf } from '@green-fruit/shared';
 import type { Tone } from '../ui/Badge.tsx';
 import { referenceKey } from './layout.ts';
 
@@ -52,29 +54,10 @@ export const shotsUsing = ({ episode }: EpisodeCanvas, reference: CanvasReferenc
     scene.shots.filter((shot) => usedBy(shot, scene).includes(referenceKey(reference))),
   );
 
-/** 等人处理的镜头：停下来的、没有成功的、等着选的和可能过期的。正在生成的先不用管。 */
-export const needsAttention = (shot: ShotProgress): boolean =>
-  shot.attentionJobId !== null ||
-  (shot.active === null &&
-    (shot.failure !== null || shot.stage === 'to_select' || shot.stage === 'expired'));
-
-export interface SceneCounts {
-  selected: number;
-  waiting: number;
-  active: number;
-  /** 还没有做出视频，也没有在做的。 */
-  untouched: number;
-}
-
-/** 每个镜头只算进一处，加起来就是全部。 */
-export function countScene(shots: readonly ShotProgress[]): SceneCounts {
-  const counts = { selected: 0, waiting: 0, active: 0, untouched: 0 };
-  for (const shot of shots) {
-    if (needsAttention(shot)) counts.waiting += 1;
-    else if (shot.active) counts.active += 1;
-    else if (shot.stage === 'selected') counts.selected += 1;
-    else counts.untouched += 1;
-  }
+/** 每个镜头只算进一处，加起来就是全部。和整集预演的图例用同一种分法。 */
+export function countStates(shots: readonly ShotProgress[]): Record<TimelineState, number> {
+  const counts = { selected: 0, todo: 0, busy: 0, none: 0 };
+  for (const shot of shots) counts[timelineStateOf(shot)] += 1;
   return counts;
 }
 

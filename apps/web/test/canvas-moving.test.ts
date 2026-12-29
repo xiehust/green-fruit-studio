@@ -1,8 +1,8 @@
-import type { EpisodeCanvas, ShotProgress } from '@green-fruit/shared';
+import type { BatchQuote, EpisodeCanvas, ShotProgress } from '@green-fruit/shared';
 import { expect, test } from 'vitest';
 import { planMove, stepOver } from '../src/canvas/moving.ts';
 import { nextSteps } from '../src/canvas/Overview.tsx';
-import { countScene } from '../src/canvas/state.ts';
+import { countStates } from '../src/canvas/state.ts';
 
 /** 每个字符是一个镜头，相同的字符合成一段。 */
 const row = (segments: string) =>
@@ -70,11 +70,13 @@ const progress = (id: string, changes: Partial<ShotProgress>): ShotProgress => (
   reasons: [],
   candidates: 0,
   hasSelection: false,
+  onlyCandidate: null,
   speech: { lines: 0, ready: 0 },
   videoId: null,
   videoAtMs: 0,
   active: null,
   attentionJobId: null,
+  attentionHeld: false,
   failure: null,
   ...changes,
 });
@@ -89,7 +91,7 @@ test('一场里每个镜头只算进一处，正在生成的不算待处理', ()
     progress('5', { failure }),
     progress('6', { stage: 'incomplete' }),
   ];
-  expect(countScene(shots)).toEqual({ selected: 1, waiting: 3, active: 1, untouched: 1 });
+  expect(countStates(shots)).toEqual({ selected: 1, todo: 3, busy: 1, none: 1 });
 });
 
 test('下一步：先处理停下来的，再选用，再补缺的；一个镜头只算进一件', () => {
@@ -103,14 +105,18 @@ test('下一步：先处理停下来的，再选用，再补缺的；一个镜�
     progress('7', { stage: 'incomplete' }),
   ];
   const canvas = {
-    episode: { scenes: [{ shots: shots.map(({ shotId }) => ({ id: shotId, number: +shotId })) }] },
+    episode: {
+      id: 'e',
+      work: { id: 'w' },
+      scenes: [{ shots: shots.map(({ shotId }) => ({ id: shotId, number: +shotId })) }],
+    },
     references: [
       { kind: 'look', id: 'zhi', name: '阿栀 · 校服', status: 'none' },
       { kind: 'location', id: 'station', name: '旧站台', status: 'approved' },
     ],
   } as unknown as EpisodeCanvas;
   const steps = nextSteps(canvas, shots);
-  expect(steps.map(({ key, which, target }) => [key, which, target.id])).toEqual([
+  expect(steps.map(({ key, which, target }) => [key, which, target?.id])).toEqual([
     ['waiting', '镜头 4', '4'],
     ['failed', '镜头 5', '5'],
     ['to_select', '镜头 2', '2'],
@@ -121,4 +127,57 @@ test('下一步：先处理停下来的，再选用，再补缺的；一个镜�
   expect(nextSteps({ ...canvas, references: [] }, [progress('6', { stage: 'selected' })])).toEqual(
     [],
   );
+});
+
+test('配音都好了，下一步换成接着生成视频，写着和报价框一样的个数和金额；还在配的先不说', () => {
+  const spoken = { lines: 1, ready: 1 };
+  const shots = [
+    progress('1', { speech: spoken }),
+    progress('2', { speech: spoken }),
+    progress('3', {}),
+  ];
+  const canvas = {
+    episode: {
+      id: 'e',
+      work: { id: 'w' },
+      scenes: [{ shots: shots.map(({ shotId }) => ({ id: shotId, number: +shotId })) }],
+    },
+    references: [],
+  } as unknown as EpisodeCanvas;
+  const item = (id: string) => ({
+    sceneId: 's',
+    shots: [{ id, number: +id }],
+    included: true,
+    speech: null,
+    video: { simulated: false, cents: 250, candidates: 1 },
+  });
+  const quote = { items: [item('1'), item('2'), item('3')], blocked: [] } as unknown as BatchQuote;
+  const [first, ...others] = nextSteps(canvas, shots, quote);
+  expect(first).toMatchObject({
+    text: '配音好了，接着生成视频',
+    which: '3 个视频 · 7.50 元',
+    fills: true,
+  });
+  expect(others).toEqual([]);
+  // 还有一个正在配音；只有不用配音的；没有读到报价。
+  const speaking = progress('4', { stage: 'no_speech', active: 'busy' });
+  const silent = { items: [item('3')], blocked: [] } as unknown as BatchQuote;
+  for (const [own, found] of [
+    [[...shots, speaking], quote],
+    [shots, silent],
+    [shots, 'unread'],
+  ] as const) {
+    expect(nextSteps(canvas, own, found).map(({ key }) => key)).toEqual(['not_generated']);
+  }
+
+  // 有的没有配成，或者中途又加了有台词的：写接着补齐，不说配音好了，也不另写一行还没有配音。
+  const unspoken = progress('4', { stage: 'no_speech', speech: { lines: 1, ready: 0 } });
+  const speech = { ...item('4'), speech: { simulated: true, lines: 1, cents: 1 }, video: null };
+  const mixed = { items: [item('1'), speech], blocked: [] } as unknown as BatchQuote;
+  const [again, ...rest] = nextSteps(canvas, [shots[0] as ShotProgress, unspoken], mixed);
+  expect(again).toMatchObject({
+    text: '接着补齐',
+    which: '1 句配音、1 个视频 · 2.50 元，另有 0.01 元（模拟）',
+  });
+  expect(rest).toEqual([]);
 });

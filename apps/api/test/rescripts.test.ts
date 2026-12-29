@@ -411,7 +411,7 @@ test('改一句台词：只有它的配音和那一段的候选变成可能过�
   const [only] = plan.changes;
   expect(effects[only?.key ?? '']).toMatchObject({ takes: 1, candidates: 1, selected: 1 });
   const { summary } = await preview(episode.id, nextId, follow(plan.changes));
-  expect(summary.expiring).toEqual({ takes: 1, candidates: 1, selected: 1, active: 0 });
+  expect(summary.expiring).toEqual({ takes: 1, candidates: 1, selected: 1, active: 0, held: 0 });
   expect(summary.redo.simulated).toBeGreaterThan(0);
   expect(summary.redo.real).toBe(0);
 
@@ -506,7 +506,7 @@ test('之后又改过就不能撤销；连着换两次的，从后往前一次�
   expect([last?.undo?.can, first?.undo?.can]).toEqual([true, false]);
   expect((await undo(first?.id ?? '')).statusCode).toBe(409);
   expect((await undo(last?.id ?? '')).statusCode).toBe(200);
-  expect((await recordsOf(episode.id))[1]?.undo).toEqual({ can: true, why: '' });
+  expect((await recordsOf(episode.id))[1]?.undo).toEqual({ can: true, why: '', place: null });
 
   const [shot] = await shotsOf(episode);
   if (!shot) throw new Error('没有镜头');
@@ -533,13 +533,13 @@ test('新加的镜头生成过之后，不能再撤销，写明原因；花过�
     { key: added.key, choice: 'own', own: { shots: added.draft } },
   ]);
   const id = records[0]?.id ?? '';
-  expect(records[0]?.undo).toEqual({ can: true, why: '' });
+  expect(records[0]?.undo).toEqual({ can: true, why: '', place: null });
 
   const fresh = shotWith(await shotsOf(episode), '那只黑猫又回来了');
   const job = await settings.submitVideo(fresh);
   // 正在生成的也一样：钱已经占着了。
   const why = expect.stringContaining(`在镜头 ${fresh.number} 里已经生成过`);
-  expect((await recordsOf(episode.id))[0]?.undo).toEqual({ can: false, why });
+  expect((await recordsOf(episode.id))[0]?.undo).toEqual({ can: false, why, place: null });
   await completeJobs(studio);
   const refused = await undo(id);
   expect([refused.statusCode, refused.json().message]).toEqual([409, why]);
@@ -562,7 +562,7 @@ test('新镜头的生成失败了、取消了，又没有花钱的，不挡住�
   expect((await me.send('POST', `/api/jobs/${id}/cancel`, { body: {} })).statusCode).toBeLessThan(
     300,
   );
-  expect((await recordsOf(episode.id))[0]?.undo).toEqual({ can: true, why: '' });
+  expect((await recordsOf(episode.id))[0]?.undo).toEqual({ can: true, why: '', place: null });
   expect((await undo(records[0]?.id ?? '')).statusCode).toBe(200);
 });
 
@@ -621,7 +621,7 @@ test('合成的一段被隔开：原来的候选写明不能再选用，还找�
     expect(jobs.selection).not.toBeNull();
   }
 
-  expect(records[0]?.undo).toEqual({ can: true, why: '' });
+  expect(records[0]?.undo).toEqual({ can: true, why: '', place: null });
   expect((await undo(records[0]?.id ?? '')).statusCode).toBe(200);
   const back = await settings.shotJobs(second.id);
   expect((await settings.readShot(second.id)).segment.id).toBe(segment.id);
@@ -667,6 +667,39 @@ test('合成的一段正在生成时，不能分开；做好之后就可以', as
   expect(refused.json().message).toContain('正在生成视频');
   await completeJobs(studio);
   await rescript(episode.id, nextId, await decide());
+});
+
+test('因为停着的视频不能换、不能撤销时，写明能去哪里处理；取消之后就可以', async () => {
+  const { episode, first, nextId, decide } = await newMerged();
+  const hold = async (shotId: string) => {
+    const { id } = await settings.submitVideo(await settings.readShot(shotId));
+    const set = { provider_status: 'paused' as const, paused_at: new Date() };
+    await studio.db.updateTable('jobs').set(set).where('id', '=', id).execute();
+    return id;
+  };
+  const held = await hold(first.id);
+  const decisions = await decide();
+  const refused = await tryPreview(episode.id, nextId, decisions);
+  expect([refused.statusCode, refused.json().place]).toEqual([409, 'held']);
+  expect(refused.json().message).toContain('镜头 1、2 合成了一段，有视频因为余额不足停着');
+  await me.send('POST', `/api/jobs/${held}/cancel`);
+  const { records } = await rescript(episode.id, nextId, decisions);
+
+  // 换剧本时新加的镜头，视频还停着：没有花钱，取消就能撤销。
+  const added = shotWith(await shotsOf(episode), '那只黑猫又回来了');
+  const waiting = await hold(added.id);
+  const [record] = await recordsOf(episode.id);
+  expect(record?.undo).toEqual({
+    can: false,
+    why: expect.stringContaining(`镜头 ${added.number} 有视频因为余额不足停着`),
+    place: 'held',
+  });
+  const late = await undo(records[0]?.id ?? '');
+  expect([late.statusCode, late.json().place]).toEqual([409, 'held']);
+  // 页面会在前面写“没有撤销：”，这里不再写一遍。
+  expect(late.json().message).toBe(record?.undo?.why);
+  await me.send('POST', `/api/jobs/${waiting}/cancel`);
+  expect((await undo(records[0]?.id ?? '')).statusCode).toBe(200);
 });
 
 test('确认、撤销和提交视频同时发生：后到的等先到的做完，不会为不再用的段花钱', async () => {
@@ -955,6 +988,29 @@ test('要删的镜头正在生成时，写明有几个，不会看不出来', as
   await completeJobs(studio);
 });
 
+test('要删的镜头有停着的视频时，和正在生成的分开数', async () => {
+  const story = await newProduced();
+  const { episode } = story;
+  const target = shotWith(await shotsOf(episode), '等最后一班车');
+  const { id } = await settings.submitVideo(target);
+  await studio.db
+    .updateTable('jobs')
+    .set({ provider_status: 'paused', paused_at: new Date() })
+    .where('id', '=', id)
+    .execute();
+  const nextId = await importNext(story, (text) => {
+    text.splice(4, 1);
+  });
+  const { plan, effects } = await compare(story, nextId);
+  expect(effects[`shot:${target.id}`]).toMatchObject({ active: 0, held: 1 });
+  const decisions = plan.changes.map(
+    (one): RescriptDecision => ({ key: one.key, choice: 'follow' }),
+  );
+  const { summary } = await preview(episode.id, nextId, decisions);
+  expect(summary.expiring).toMatchObject({ active: 0, held: 1 });
+  await me.send('POST', `/api/jobs/${id}/cancel`);
+});
+
 test('一个镜头的动作有两处决定时，预览给出合起来的样子', async () => {
   const story = await newEpisode();
   const { episode } = story;
@@ -999,7 +1055,11 @@ test('studio 更新后表里加了列，以前换过的不能撤销，写明是�
   await studio.pool.query('alter table shots add column added_later integer not null default 0');
   const [record] = await recordsOf(episode.id);
   await studio.pool.query('alter table shots drop column added_later');
-  expect(record?.undo).toEqual({ can: false, why: expect.stringContaining('studio 更新过') });
+  expect(record?.undo).toEqual({
+    can: false,
+    why: expect.stringContaining('studio 更新过'),
+    place: null,
+  });
 });
 
 test('删镜头先等着场，不会和换剧本互相等', async () => {

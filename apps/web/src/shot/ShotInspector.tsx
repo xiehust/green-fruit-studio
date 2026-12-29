@@ -101,18 +101,23 @@ export function ShotTabs() {
 
 /** 分法在别处改过。换过去之后价格也不同，所以由人来点。 */
 function Outdated() {
-  const { shot, unsaved, renew } = useShot();
+  const { shot, unsaved, renew, renewWithDraft } = useShot();
   return (
     <Notice tone="warning">
       <p>
         <strong>镜头 {shot.number} 的分法在别处改过了。</strong>
         这里显示的还是原来的，先不能生成。
-        {unsaved && '你写的还没有保存，请先保存或放弃。'}
+        {unsaved && '你写的还没有保存，可以带到新的分法里接着改。'}
       </p>
       <div className="actions">
-        <Button size="small" icon={RotateCw} disabled={unsaved} onClick={renew}>
-          换成最新的
+        <Button size="small" icon={RotateCw} onClick={unsaved ? renewWithDraft : renew}>
+          {unsaved ? '换成最新的，写的都留着' : '换成最新的'}
         </Button>
+        {unsaved && (
+          <Button size="small" onClick={renew}>
+            放弃没保存的，换成最新的
+          </Button>
+        )}
       </div>
     </Notice>
   );
@@ -206,7 +211,6 @@ function GenerateTab() {
         generating={running.length > 0}
         paused={paused[0]}
         unsettled={unsettled}
-        workId={shot.work.id}
       />
       <GeneratePanel
         segmentId={shot.segment.id}

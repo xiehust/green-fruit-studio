@@ -1,5 +1,12 @@
 import { mediaUrl, type TimelineLine } from '@green-fruit/shared';
 
+interface SoundEvents {
+  /** 有一句下载好了，或者确定读不到。 */
+  onLoaded: () => void;
+  /** 又收到了一点。 */
+  onProgress: () => void;
+}
+
 interface Sound {
   buffer: AudioBuffer | null;
   failed: boolean;
@@ -12,17 +19,17 @@ interface Sound {
 export class Sounds {
   readonly #context: AudioContext;
   readonly #output: GainNode;
-  readonly #onLoaded: () => void;
+  readonly #events: SoundEvents;
   /** 按媒体文件的编号。 */
   readonly #loaded = new Map<string, Sound & { controller: AbortController }>();
   /** 已经排好的，按台词的编号。 */
   readonly #scheduled = new Map<string, AudioBufferSourceNode>();
 
-  constructor(context: AudioContext, onLoaded: () => void) {
+  constructor(context: AudioContext, events: SoundEvents) {
     this.#context = context;
     this.#output = context.createGain();
     this.#output.connect(context.destination);
-    this.#onLoaded = onLoaded;
+    this.#events = events;
   }
 
   setVolume(volume: number) {
@@ -52,11 +59,22 @@ export class Sounds {
     try {
       const response = await fetch(mediaUrl(mediaId), { signal: controller.signal });
       if (!response.ok) throw new Error(`读取配音：${response.status}`);
-      sound.buffer = await this.#context.decodeAudioData(await response.arrayBuffer());
+      sound.buffer = await this.#context.decodeAudioData(await this.#receive(response));
     } catch {
       sound.failed = true;
     }
-    if (this.#loaded.get(mediaId) === sound) this.#onLoaded();
+    if (this.#loaded.get(mediaId) === sound) this.#events.onLoaded();
+  }
+
+  /** 一段一段地收，每收到一段说一声，网络慢时才知道还有没有进展。 */
+  async #receive(response: Response): Promise<ArrayBuffer> {
+    const parts: Uint8Array<ArrayBuffer>[] = [];
+    const reader = response.body?.getReader();
+    for (let read = await reader?.read(); read && !read.done; read = await reader?.read()) {
+      parts.push(read.value);
+      this.#events.onProgress();
+    }
+    return new Blob(parts).arrayBuffer();
   }
 
   /** 这几句都下载好了，或者确定读不到。 */

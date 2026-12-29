@@ -43,6 +43,11 @@
   font-size: var(--size);
 }
 
+/* 还在读取时后面没有别的，也要靠右，读到之后才不会跳。 */
+.preview-collapse {
+  margin-left: auto;
+}
+
 .preview-note {
   flex: 1;
   color: var(--text-3);

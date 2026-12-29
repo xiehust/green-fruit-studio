@@ -256,7 +256,10 @@ export type ShotSummary = Pick<Shot, 'id' | 'number' | 'durationMs' | 'size' | '
   cast: string[];
   lookIds: string[];
   lineCount: number;
+  /** 合成一段的，每个镜头写的都是整段的视频，不能相加。 */
   spending: SpendingByMode;
+  /** 整个生成段一共的，包括段里每个镜头的配音。各段的可以相加：拆开之前一起花的，只算在前面那一段里。 */
+  segmentSpending: SpendingByMode;
 };
 
 export interface Scene extends Versioned {
@@ -345,6 +348,8 @@ export interface VideoOffer extends VideoModeOption {
 }
 
 export interface SegmentPreview {
+  /** 这一段的镜头和各自的时长，和报价是同一时刻读的。 */
+  shots: { id: string; durationMs: number }[];
   request: VideoRequest | null;
   /** 现在的定稿，先是人、后是地点。和候选放在一起比。 */
   references: SegmentReference[];

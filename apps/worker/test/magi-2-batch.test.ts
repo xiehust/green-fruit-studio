@@ -359,6 +359,8 @@ test('过了最晚的时间很久还没有结果：人可以决定不再等', as
   const job = await submit();
   await until(job, ({ providerStatus }) => providerStatus === 'running');
   expect((await act(job, 'stop-waiting', { charged: false })).statusCode).toBe(409);
+  // 正在查的那一次会照供应商说的，把最晚的时间写回来，所以先停下后台。
+  await stop();
   await makeOverdue(job);
   expect((await context.me.readJob(job.id)).canStopWaiting).toBe(true);
   expect((await act(job, 'stop-waiting', { charged: false })).statusCode).toBe(200);

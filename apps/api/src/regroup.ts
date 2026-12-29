@@ -347,7 +347,7 @@ async function findProblems(
   return [...busy, ...over.map((text) => ({ text, place: null }))];
 }
 
-type Obstacle = RegroupPreview['problems'][number];
+export type Obstacle = RegroupPreview['problems'][number];
 const HOUR_MS = 60 * 60 * 1000;
 
 /** 因为还有视频没有结果而拒绝。能去处理的，写明去哪里。 */
@@ -358,7 +358,7 @@ export const notIdle = ({ text, place }: Obstacle) =>
 export async function findBusy(
   db: Kysely<Database>,
   segments: readonly { id: string; label: string }[],
-  action: '改' | '删',
+  action: '改' | '删' | '撤销',
 ): Promise<Obstacle[]> {
   const pending = await readPendingVideosOf(
     db,
@@ -432,7 +432,7 @@ async function countCandidates(db: Kysely<Database>, segmentIds: string[]) {
   return new Map(
     rows.map(({ segment_id, count }) => [
       segment_id ?? '',
-      { count, selected: selections.has(segment_id ?? '') },
+      { count, selected: selections.get(segment_id ?? '') != null },
     ]),
   );
 }

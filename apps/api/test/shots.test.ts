@@ -79,6 +79,10 @@ test('新建集、场和空镜头，填写内容后能完整读回来', async ()
         simulated: { reservedCents: 0, settledCents: 0 },
         real: { reservedCents: 0, settledCents: 0 },
       },
+      segmentSpending: {
+        simulated: { reservedCents: 0, settledCents: 0 },
+        real: { reservedCents: 0, settledCents: 0 },
+      },
     },
   ]);
   const overview = (await me.send('GET', `/api/works/${work.id}/episodes`)).json<WorkEpisodes>();

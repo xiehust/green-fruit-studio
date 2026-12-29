@@ -1195,11 +1195,13 @@ test('集的总览：每一步都分得清，花费是这一集现有镜头的�
       reasons: [],
       candidates: 1,
       hasSelection: false,
+      onlyCandidate: first,
       speech: { lines: 2, ready: 2 },
       videoId: (await candidateOf(shot, first)).result.mediaId,
       videoAtMs: 0,
       active: null,
       attentionJobId: null,
+      attentionHeld: false,
       failure: null,
     },
     {
@@ -1208,11 +1210,13 @@ test('集的总览：每一步都分得清，花费是这一集现有镜头的�
       reasons: ['镜头 2 的动作和台词都是空的，请至少写一样'],
       candidates: 0,
       hasSelection: false,
+      onlyCandidate: null,
       speech: { lines: 0, ready: 0 },
       videoId: null,
       videoAtMs: 0,
       active: null,
       attentionJobId: null,
+      attentionHeld: false,
       failure: null,
     },
     {
@@ -1221,11 +1225,13 @@ test('集的总览：每一步都分得清，花费是这一集现有镜头的�
       reasons: ['镜头 3 有 1 句台词还没有配音'],
       candidates: 0,
       hasSelection: false,
+      onlyCandidate: null,
       speech: { lines: 1, ready: 0 },
       videoId: null,
       videoAtMs: 0,
       active: null,
       attentionJobId: null,
+      attentionHeld: false,
       failure: null,
     },
     {
@@ -1234,11 +1240,13 @@ test('集的总览：每一步都分得清，花费是这一集现有镜头的�
       reasons: [],
       candidates: 0,
       hasSelection: false,
+      onlyCandidate: null,
       speech: { lines: 0, ready: 0 },
       videoId: null,
       videoAtMs: 0,
       active: null,
       attentionJobId: null,
+      attentionHeld: false,
       failure: null,
     },
   ]);
@@ -1258,6 +1266,7 @@ test('集的总览：每一步都分得清，花费是这一集现有镜头的�
   expect((await progressOf(episode.id)).shots[3]).toMatchObject({
     active: null,
     attentionJobId: waiting.id,
+    attentionHeld: false,
   });
   // 全部候选都过期、也没有选用时，同样标出来。
   await select(shot, null, first);
