@@ -1,7 +1,8 @@
 import type { Database } from '@green-fruit/db';
 import type { DetectedChange, SpeechInput } from '@green-fruit/models';
 import type { Selection, Take } from '@green-fruit/shared';
-import type { Kysely } from 'kysely';
+import { type Kysely, sql } from 'kysely';
+import { anyOf } from './any-of.ts';
 import { readAcceptances, readSelections, toFreshness } from './freshness.ts';
 import { VOICES } from './voices.ts';
 
@@ -37,7 +38,8 @@ export async function readLineTakes(
     .select([
       'jobs.id',
       'jobs.line_id',
-      'jobs.input',
+      sql<string>`jobs.input->>'text'`.as('text'),
+      sql<string>`jobs.input->>'voiceId'`.as('voice_id'),
       'jobs.simulated',
       'jobs.cost_cents',
       'jobs.created_at',
@@ -47,7 +49,7 @@ export async function readLineTakes(
     ])
     .where('jobs.kind', '=', 'speech')
     .where('jobs.status', '=', 'succeeded')
-    .where('jobs.line_id', 'in', ids)
+    .where('jobs.line_id', '=', anyOf(ids))
     .orderBy('jobs.created_at', 'desc')
     .orderBy('jobs.id', 'desc')
     .execute();
@@ -56,31 +58,30 @@ export async function readLineTakes(
     rows.map((row) => row.id),
   );
   const selections = await readSelections(db, 'line_id', ids);
+  const rowsOf = Map.groupBy(rows, (row) => row.line_id);
 
   return new Map(
     lines.map((line) => {
       const detected = new Map<string, DetectedChange[]>();
-      const takes = rows
-        .filter((row) => row.line_id === line.id)
-        .map((row): Take => {
-          const input = row.input as SpeechInput;
-          const changes = changesOfTake(input, line);
-          detected.set(row.id, changes);
-          return {
-            jobId: row.id,
-            result: {
-              mediaId: row.media_id,
-              contentType: row.content_type,
-              durationMs: row.duration_ms ?? 0,
-            },
-            simulated: row.simulated,
-            costCents: row.cost_cents,
-            createdAt: row.created_at.toISOString(),
-            text: input.text,
-            voice: voiceName(input.voiceId),
-            ...toFreshness(changes, acceptances.get(row.id)),
-          };
-        });
+      const takes = (rowsOf.get(line.id) ?? []).map((row): Take => {
+        const input = { text: row.text, voiceId: row.voice_id };
+        const changes = changesOfTake(input, line);
+        detected.set(row.id, changes);
+        return {
+          jobId: row.id,
+          result: {
+            mediaId: row.media_id,
+            contentType: row.content_type,
+            durationMs: row.duration_ms ?? 0,
+          },
+          simulated: row.simulated,
+          costCents: row.cost_cents,
+          createdAt: row.created_at.toISOString(),
+          text: input.text,
+          voice: voiceName(input.voiceId),
+          ...toFreshness(changes, acceptances.get(row.id)),
+        };
+      });
       const selection = selections.get(line.id) ?? null;
       const current = selection
         ? takes.find((take) => take.jobId === selection.jobId)
@@ -92,7 +93,7 @@ export async function readLineTakes(
 
 /** 配音只取决于原文和音色。语气只写进视频提示词。 */
 function changesOfTake(
-  input: SpeechInput,
+  input: Pick<SpeechInput, 'text' | 'voiceId'>,
   line: { text: string; voiceId: string | null },
 ): DetectedChange[] {
   const changes: DetectedChange[] = [];

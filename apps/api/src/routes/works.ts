@@ -4,7 +4,6 @@ import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   newWorkInputSchema,
   type Work,
-  type WorkListItem,
   type WorkSummary,
   workChangesSchema,
 } from '@green-fruit/shared';
@@ -51,21 +50,9 @@ export function workRoutes(
     return toWork(row);
   };
 
-  app.get('/api/works', async (): Promise<WorkListItem[]> => {
+  app.get('/api/works', async (): Promise<Work[]> => {
     const rows = await db.selectFrom('works').selectAll().orderBy('updated_at', 'desc').execute();
-    const covers = await db
-      .selectFrom('approved_reference_images as image')
-      .innerJoin('approved_references as approved', 'approved.id', 'image.approved_id')
-      .distinctOn('approved.work_id')
-      .select(['approved.work_id', 'image.media_id'])
-      .where('image.purpose', '=', 'wide')
-      .orderBy('approved.work_id')
-      .orderBy('approved.created_at', 'desc')
-      .execute();
-    return rows.map((row) => ({
-      ...toWork(row),
-      coverId: covers.find((cover) => cover.work_id === row.id)?.media_id ?? null,
-    }));
+    return rows.map(toWork);
   });
 
   app.post('/api/works', async (request, reply): Promise<Work> => {

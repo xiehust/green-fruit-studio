@@ -1,6 +1,6 @@
 import type { EpisodeProgress, ScriptStep, WorkSummary } from '@green-fruit/shared';
 import { Clapperboard, FileText, type LucideIcon, UsersRound } from 'lucide-react';
-import { scriptPath } from '../script/links.ts';
+import { scriptPath } from '../links.ts';
 
 export interface StepContext {
   workId: string;

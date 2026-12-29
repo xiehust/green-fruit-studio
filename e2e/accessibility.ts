@@ -7,8 +7,8 @@ export const THEMES: Theme[] = ['dark', 'light'];
 export const theme = (page: Page) =>
   page.evaluate(() => document.documentElement.dataset.theme ?? 'dark');
 
-/** 按 WCAG 2.2 AA 检查现在看到的整个页面。先核对颜色是要检查的那一种。 */
-export const accessibilityCheck =
+/** 按 WCAG 2.2 AA 检查现在看到的整个页面，颜色要正好是 color。 */
+export const checkAccessibility =
   (color: Theme) =>
   async (page: Page, what: string, { popup = false } = {}) => {
     expect(await theme(page)).toBe(color);

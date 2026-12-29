@@ -1,8 +1,8 @@
 import type { ScriptEpisodeSummary, TextModelQuote } from '@green-fruit/shared';
 import { Link } from 'react-router';
+import { modelSettingsPath } from '../links.ts';
 import { useSession } from '../session.tsx';
 import { Notice } from '../ui/Notice.tsx';
-import { modelSettingsPath } from './links.ts';
 import { describeEstimate } from './split-job.ts';
 
 /** 设置好之后要回到哪部作品的哪一集。 */

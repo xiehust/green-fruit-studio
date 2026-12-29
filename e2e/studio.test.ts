@@ -3,9 +3,11 @@ import {
   answer,
   createWork,
   loseNextResponse,
+  openFromMenu,
   save,
   signIn,
   signInWithPassword,
+  workCard,
 } from './support.ts';
 
 test('登录，新建一部竖屏动漫作品，修改，刷新后仍在', async ({ page }) => {
@@ -26,10 +28,11 @@ test('登录，新建一部竖屏动漫作品，修改，刷新后仍在', async
   await expect(page.getByText('画幅：竖屏 9:16')).toBeVisible();
 
   await page.getByRole('link', { name: '作品', exact: true }).click();
-  const row = page.getByRole('listitem').filter({ hasText: '青果 定名' });
-  await expect(row).toContainText('竖屏 9:16');
-  await expect(row).toContainText('动漫');
-  await expect(row).toContainText('375.50 元');
+  const card = workCard(page, '青果 定名');
+  await expect(card).toContainText('竖屏 9:16');
+  await expect(card).toContainText('动漫');
+  await openFromMenu(page, '青果 定名', '作品设置');
+  await expect(page.getByLabel('预算上限')).toHaveValue('375.50');
 });
 
 test('别人先保存时提示冲突，保留输入，继续编辑后两边的修改都在', async ({ page, browser }) => {
@@ -63,15 +66,18 @@ test('没有数据和读取失败的显示不同，读取失败时没有可以�
   await createWork(page, '读取测试');
   const workUrl = page.url();
 
-  await page.route('**/api/works', (route) => route.fulfill({ json: [] }));
+  await page.route('**/api/home?*', async (route) => {
+    const home = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...home, works: [], latest: null } });
+  });
   await page.goto('/works');
-  await expect(page.getByText('还没有作品')).toBeVisible();
+  await expect(page.getByText('从一份写好的剧本开始')).toBeVisible();
 
-  await page.unroute('**/api/works');
-  await page.route('**/api/works', (route) => route.abort());
+  await page.unroute('**/api/home?*');
+  await page.route('**/api/home?*', (route) => route.abort());
   await page.reload();
   await expect(page.getByRole('alert')).toContainText('读取失败');
-  await expect(page.getByText('还没有作品')).toBeHidden();
+  await expect(page.getByText('从一份写好的剧本开始')).toBeHidden();
 
   await page.route('**/api/works/*', (route) => route.abort());
   await page.goto(workUrl);
@@ -201,7 +207,8 @@ test('保存途中继续输入，新输入不会丢，可以再次保存', async
 
 test('新建成功但没收到回答，再点一次不会建出两部', async ({ page }) => {
   await signIn(page);
-  await page.getByRole('link', { name: '新建作品' }).click();
+  await page.getByRole('link', { name: '新建空白作品' }).click();
+  await expect(page.getByRole('heading', { name: '新建作品' })).toBeVisible();
   await page.getByLabel('名称').fill('只此一部');
   await loseNextResponse(page, '**/api/works', 'POST');
   await page.getByRole('button', { name: '新建' }).click();
@@ -210,12 +217,13 @@ test('新建成功但没收到回答，再点一次不会建出两部', async ({
   await page.getByRole('button', { name: '新建' }).click();
   await expect(page.getByRole('heading', { name: '只此一部' })).toBeVisible();
   await page.goto('/works');
-  await expect(page.getByRole('link', { name: '只此一部' })).toHaveCount(1);
+  await expect(workCard(page, '只此一部')).toHaveCount(1);
 });
 
 test('新建没收到回答后又改了内容，会说明已经建好，不丢掉新填的', async ({ page }) => {
   await signIn(page);
-  await page.getByRole('link', { name: '新建作品' }).click();
+  await page.getByRole('link', { name: '新建空白作品' }).click();
+  await expect(page.getByRole('heading', { name: '新建作品' })).toBeVisible();
   await page.getByLabel('名称').fill('先填的名称');
   await loseNextResponse(page, '**/api/works', 'POST');
   await page.getByRole('button', { name: '新建' }).click();

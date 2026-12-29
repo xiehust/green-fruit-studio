@@ -52,6 +52,11 @@
   --mark-13: #f2d66b;
   --mark-14: #a9b8ff;
 
+  /* 花费按种类分的色块。只填颜色，旁边都有文字。 */
+  --kind-video: #b8f04a;
+  --kind-speech: #6cb2ff;
+  --kind-breakdown: #f58ac0;
+
   /* 压在画面上的字和底，两种颜色下相同。 */
   --on-media: #fff;
   --media-shade: rgb(5 6 8 / 62%);
@@ -106,6 +111,9 @@
   --bad-soft: rgb(207 53 65 / 11%);
   --ok-bar: #1f9d55;
   --warn-bar: #dc9315;
+  --kind-video: #4a9e22;
+  --kind-speech: #3b86e0;
+  --kind-breakdown: #cf4a92;
 
   --mark-1: #5a45cf;
   --mark-2: #35700f;

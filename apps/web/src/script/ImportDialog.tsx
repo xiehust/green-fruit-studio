@@ -24,6 +24,7 @@ import {
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { ApiFailure, api } from '../api.ts';
+import { scriptPath } from '../links.ts';
 import { Problem } from '../Problems.tsx';
 import { Button } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
@@ -33,7 +34,7 @@ import { Modal } from '../ui/Modal.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { ProgressBar } from '../ui/Progress.tsx';
 import { useUnsaved } from '../unsaved.tsx';
-import { scriptPath } from './links.ts';
+import { useFileDrop } from '../useFileDrop.ts';
 import { ModelNotice, SplitCost } from './ModelNotice.tsx';
 
 const ACCEPT = '.docx,.txt,.md,.markdown';
@@ -139,10 +140,10 @@ function Choose({
   onDirty: (dirty: boolean) => void;
   onImported: (workId: string, script: Script) => void;
 }) {
-  const [content, setContent] = useState<Content | null>(file ? { kind: 'file', file } : null);
+  const [content, setContent] = useState<Content | null>(null);
   const [pasting, setPasting] = useState(paste);
   const [text, setText] = useState('');
-  const [name, setName] = useState(() => (file ? bareName(file.name) : ''));
+  const [name, setName] = useState('');
   /** 自己改过名称之后，换文件时不再跟着变。 */
   const [named, setNamed] = useState(false);
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>('9:16');
@@ -160,8 +161,8 @@ function Choose({
       : null
     : content;
   useEffect(() => onDirty(pasting && text.trim() !== ''), [onDirty, pasting, text]);
-  const isDragging = useFileDrop((dropped) => {
-    if (!busy) void chooseFile(dropped);
+  const isDragging = useFileDrop((next) => {
+    if (!busy) void chooseFile(next);
   });
 
   /** 先看看读不读得了，不等建好作品才发现。读不了的不留着，免得导入的还是上一个。 */
@@ -172,6 +173,14 @@ function Choose({
     setContent(null);
     setProblem(wrong);
   }
+
+  // 从首页拖进来的，和在这里选的一样检查。
+  const dropped = useRef(file);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 只在打开时看一次
+  useEffect(() => {
+    if (dropped.current) void chooseFile(dropped.current);
+    dropped.current = null;
+  }, []);
 
   function choose(next: Content) {
     setProblem('');
@@ -317,46 +326,6 @@ async function findFileProblem(file: File): Promise<string> {
   return start === 'PK'
     ? ''
     : `“${file.name}”不是能读的 Word 文件，请另存为 .docx 再试，或者直接粘贴`;
-}
-
-/** 打开着的时候，文件放在窗口的哪里都算，不会放歪了就离开页面去打开它。返回是不是正拖着文件。 */
-function useFileDrop(onFile: (file: File) => void) {
-  const [over, setOver] = useState(false);
-  const receive = useRef(onFile);
-  receive.current = onFile;
-  useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    const hasFiles = (event: DragEvent) => event.dataTransfer?.types.includes('Files') ?? false;
-    window.addEventListener(
-      'dragover',
-      (event) => {
-        if (!hasFiles(event)) return;
-        event.preventDefault();
-        setOver(true);
-      },
-      { signal },
-    );
-    window.addEventListener(
-      'dragleave',
-      // 离开窗口时没有下一个元素。
-      (event) => event.relatedTarget === null && setOver(false),
-      { signal },
-    );
-    window.addEventListener(
-      'drop',
-      (event) => {
-        if (!hasFiles(event)) return;
-        event.preventDefault();
-        setOver(false);
-        const [file] = event.dataTransfer?.files ?? [];
-        if (file) receive.current(file);
-      },
-      { signal },
-    );
-    return () => controller.abort();
-  }, []);
-  return over;
 }
 
 function send(workId: string, content: Content, requestId: string): Promise<Script> {

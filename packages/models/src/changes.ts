@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import {
   CAMERA_MOVE_LABELS,
   type ContentChange,
@@ -64,6 +65,7 @@ export interface DetectedChange extends ContentChange {
  * 重新定稿但内容相同，出场角色的先后（只影响“人物1”“人物2”是谁）。
  */
 export function compareSegments(before: ComparedSegment, after: ComparedSegment): DetectedChange[] {
+  if (isUnchanged(before, after)) return [];
   const changes: DetectedChange[] = [];
   const [old, now] = hideTogether(before.segment, after.segment);
   /** 比较换掉称呼之后的文字，显示时用原来的。 */
@@ -540,6 +542,17 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
     }
     withinSpeech(key, next, it);
   }
+}
+
+/**
+ * 两边一模一样，不用再逐项比较。绝大多数候选都是这样，首页一次要看几千个，省下的时间很可观。
+ * 台词的配音也在内容里：两边是同一次，而且现在能用，声音就没有变。
+ */
+function isUnchanged(before: ComparedSegment, after: ComparedSegment): boolean {
+  return (
+    after.segment.shots.every((shot) => shot.lines.every((line) => line.speech !== null)) &&
+    isDeepStrictEqual(before.segment, after.segment)
+  );
 }
 
 /** 不属于哪一处看得见的改动，只记下来，确认之后又变了才说明。 */

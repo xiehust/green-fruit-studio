@@ -2,7 +2,7 @@
 import { SAMPLE_SCRIPT } from '@green-fruit/shared';
 import { expect, test } from '@playwright/test';
 import { makeDocx } from '../test/support/docx.ts';
-import { accessibilityCheck, THEMES } from './accessibility.ts';
+import { checkAccessibility, THEMES } from './accessibility.ts';
 import {
   card,
   confirmButton,
@@ -451,7 +451,7 @@ test('重新拆得到新的一份，不打断正在改的；旧的还在，能�
 });
 
 for (const color of THEMES) {
-  const check = accessibilityCheck(color);
+  const check = checkAccessibility(color);
   const label = color === 'dark' ? '深色' : '浅色';
   test(`${label}下的无障碍检查：导入、正在拆、拆分稿、改写、对话框、确认之后`, async ({ page }) => {
     test.slow();

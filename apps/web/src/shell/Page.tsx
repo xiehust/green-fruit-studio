@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect } from 'react';
-import { Outlet } from 'react-router';
+import { Outlet, useLocation } from 'react-router';
 import { classes } from '../ui/classes.ts';
+import { PageBoundary } from './PageBoundary.tsx';
 
 /** 浏览器标签页上的名字。 */
 export function useTitle(title: string) {
@@ -84,10 +85,13 @@ export function Workspace({
 
 /** 镜头页，或者角色、造型和地点的页面：左边是同一份列表，右边随地址换。 */
 export function WorkspaceLayout({ side }: { side: ReactNode }) {
+  const { pathname } = useLocation();
   return (
     <div className="workspace">
       {side}
-      <Outlet />
+      <PageBoundary resetKey={pathname}>
+        <Outlet />
+      </PageBoundary>
     </div>
   );
 }

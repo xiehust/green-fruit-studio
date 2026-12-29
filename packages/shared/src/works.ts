@@ -84,12 +84,6 @@ export interface Work {
   updatedAt: string;
 }
 
-/** 作品列表里的一部。 */
-export interface WorkListItem extends Work {
-  /** 封面用最近定稿的地点全景。还没有时为 null。 */
-  coverId: string | null;
-}
-
 /** 剧本里的一集做到哪里了。 */
 export interface ScriptStep {
   /** script_episodes 的编号。 */

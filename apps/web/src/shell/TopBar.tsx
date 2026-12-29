@@ -12,7 +12,7 @@ import {
 import { Fragment } from 'react';
 import { Link, useLocation } from 'react-router';
 import { BudgetSummary } from '../BudgetSummary.tsx';
-import { scriptPath } from '../script/links.ts';
+import { scriptPath } from '../links.ts';
 import { Badge } from '../ui/Badge.tsx';
 import { ButtonLink } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';

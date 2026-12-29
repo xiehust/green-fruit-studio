@@ -10,6 +10,7 @@ import {
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router';
 import { LoadedView } from '../LoadedView.tsx';
+import { scriptPath } from '../links.ts';
 import { RefreshProblem } from '../RefreshProblem.tsx';
 import { Page } from '../shell/Page.tsx';
 import { useEnterScript } from '../shell/place.tsx';
@@ -21,7 +22,6 @@ import { useLoad } from '../useLoad.ts';
 import { usePolling } from '../usePolling.ts';
 import { BreakdownView } from './BreakdownView.tsx';
 import { ImportDialog } from './ImportDialog.tsx';
-import { scriptPath } from './links.ts';
 import { ScriptWorkspace } from './ScriptWorkspace.tsx';
 import { SourcePane } from './SourcePane.tsx';
 import { isSplitting, SplitState } from './SplitState.tsx';

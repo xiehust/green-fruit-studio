@@ -388,12 +388,24 @@ export interface ShotProgress {
   stage: ShotStage;
   /** 具体的原因，例如还缺什么、哪里改了。 */
   reasons: string[];
+  /** 有几个视频候选。 */
+  candidates: number;
   /** 列表里显示的画面：选用的候选，还没有选用时是最新的。没有视频时为 null。 */
   videoId: string | null;
   /** 有任务正在进行。 */
   active: boolean;
   /** 等人处理的任务：状态不明，或下载失败。没有时为 null。 */
   attentionJobId: string | null;
+  /** 最近一次没有结果，之后没有再试过，内容也没有改。没有时为 null。 */
+  failure: ShotFailure | null;
+}
+
+export interface ShotFailure {
+  jobId: string;
+  kind: 'video' | 'speech';
+  problem: string;
+  /** 一直查不到结果，由人决定不再等的。供应商那边仍可能有结果，也可能扣费，可以接着查。 */
+  stopped: boolean;
 }
 
 export interface EpisodeProgress {

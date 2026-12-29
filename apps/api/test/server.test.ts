@@ -195,7 +195,7 @@ test('界面文件：浏览器支持时发压缩好的；文件名带指纹的�
     const { 'content-encoding': encoded, 'cache-control': cache, vary } = response.headers;
     return { status: response.statusCode, body: response.body, encoded, cache, vary };
   };
-  const forever = 'public, max-age=31536000, immutable';
+  const forever = 'private, max-age=31536000, immutable';
   expect(await get('/assets/index-abc123.js', 'gzip, br')).toEqual({
     status: 200,
     body: '假装压缩过',
@@ -210,6 +210,6 @@ test('界面文件：浏览器支持时发压缩好的；文件名带指纹的�
   });
   // 换了版本之后，浏览器要马上知道，所以这些不能一直缓存。
   for (const url of ['/', '/theme.js', '/works/any-page', '/assets/gone-000000.js']) {
-    expect(await get(url, 'br')).toMatchObject({ status: 200, cache: 'no-cache' });
+    expect(await get(url, 'br')).toMatchObject({ status: 200, cache: 'private, no-cache' });
   }
 });

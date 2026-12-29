@@ -13,7 +13,7 @@ import {
   shotChangesSchema,
 } from '@green-fruit/shared';
 import type { FastifyInstance } from 'fastify';
-import type { Kysely, Transaction } from 'kysely';
+import { type Kysely, sql, type Transaction } from 'kysely';
 import { createOnce } from '../create-once.ts';
 import { violatesForeignKey } from '../database-errors.ts';
 import { findShot } from '../episodes.ts';
@@ -103,9 +103,15 @@ export function shotRoutes(
       const shot = await trx
         .deleteFrom('shots')
         .where('id', '=', id)
-        .returning('segment_id')
+        .returning(['segment_id', 'scene_id'])
         .executeTakeFirst();
       if (!shot) throw new ApiError(404, 'not_found', '没有这个镜头');
+      // 镜头已经不在了，由所在的场记下这次改动，首页才知道刚才在做哪一集。
+      await trx
+        .updateTable('scenes')
+        .set({ updated_at: sql<Date>`now()` })
+        .where('id', '=', shot.scene_id)
+        .execute();
       // 生成段里没有镜头了，也一起删除。
       await trx
         .deleteFrom('segments')
