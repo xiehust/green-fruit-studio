@@ -374,7 +374,47 @@ test('改动有很多处时，确认前先看到不照着改的几处，不用�
   await last.scrollIntoViewIfNeeded();
   await expect(last).toBeInViewport({ ratio: 1 });
   await expect(dialog.getByRole('button', { name: '全部改好' })).toBeInViewport({ ratio: 1 });
-  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+});
+
+test('被停着的视频挡住时，能直接点过去处理，决定还在；不能撤销时也有', async ({
+  page,
+  context,
+}) => {
+  const { work } = await openConfirmed(page, '停着的视频');
+  await openCompare(page);
+  await page.getByRole('button', { name: /^其余的都保持原样/ }).click();
+  // 停下来要余额真的不足，由接口测试负责，这里只看页面怎么写。
+  const message = '镜头 1、2 合成了一段，有视频因为余额不足停着，先取消它，再改';
+  const json = { error: 'not_ready', message, place: 'held' };
+  await page.route('**/rescript/preview', (route) => route.fulfill({ status: 409, json }), {
+    times: 1,
+  });
+  await bar(page).getByRole('button', { name: '看看会改什么' }).click();
+  const refusal = bar(page).getByRole('alert');
+  await expect(refusal).toContainText('余额不足停着');
+  await expect(refusal).toBeInViewport({ ratio: 1 });
+  const opened = context.waitForEvent('page');
+  await refusal.getByRole('link', { name: /^去处理停下的视频/ }).click();
+  await expect(await opened).toHaveURL(new RegExp(`/works/${work.id}/jobs#held$`));
+  // 决定到一半的没有丢，处理好就能接着换。
+  await expect(bar(page)).toContainText('都决定好了');
+  await bar(page).getByRole('button', { name: '看看会改什么' }).click();
+  await page.getByRole('button', { name: '全部改好' }).click();
+  await expect(page.getByRole('button', { name: '撤销这一次' })).toBeVisible();
+
+  await page.route('**/rescripts', async (route) => {
+    const response = await route.fetch();
+    const { records, ...rest } = await response.json();
+    const undo = { can: false, why: '镜头 6 有视频因为余额不足停着', place: 'held' };
+    await route.fulfill({
+      response,
+      json: { ...rest, records: records.map((one: object) => ({ ...one, undo })) },
+    });
+  });
+  await page.reload();
+  await expect(page.getByText('不能撤销：镜头 6 有视频因为余额不足停着')).toBeVisible();
+  await page.getByRole('link', { name: '去处理停下的视频' }).click();
+  await expect(page).toHaveURL(/\/jobs#held$/);
 });
 
 test('确认时没收到回答，回去再看：写明已经换好了，不说还不能确认', async ({ page }) => {
