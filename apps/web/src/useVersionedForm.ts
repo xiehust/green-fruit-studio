@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ApiFailure } from './api.ts';
-import { useUnsaved } from './unsaved.ts';
+import { useUnsaved } from './unsaved.tsx';
 
 /** 会被人修改的内容。 */
 export interface Versioned {

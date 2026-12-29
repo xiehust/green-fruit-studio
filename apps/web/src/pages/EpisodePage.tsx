@@ -12,23 +12,36 @@ import {
   type Shot,
   type ShotProgress,
   type ShotStage,
+  type ShotSummary,
   sceneLabel,
   seconds,
   spentCents,
   type WorkSettings,
 } from '@green-fruit/shared';
-import { type FormEvent, useEffect, useState } from 'react';
+import { Clapperboard, LoaderCircle, MapPin, Plus } from 'lucide-react';
+import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { ApprovalBadge } from '../ApprovalBadge.tsx';
 import { api } from '../api.ts';
 import { BudgetMissing } from '../BudgetSummary.tsx';
-import { CreateProblems } from '../CreateProblems.tsx';
 import { LoadedView } from '../LoadedView.tsx';
+import { VideoThumb } from '../MediaPlayer.tsx';
 import { describeSpending, formatYuan } from '../money.ts';
 import { OrderActions } from '../OrderActions.tsx';
+import { CreateProblems } from '../Problems.tsx';
 import { RefreshProblem } from '../RefreshProblem.tsx';
 import { SaveSection } from '../SaveSection.tsx';
-import { confirmLeave, discardUnsaved } from '../unsaved.ts';
+import { Page } from '../shell/Page.tsx';
+import { useEnterWork } from '../shell/place.tsx';
+import { STAGE_LOOKS } from '../stages.ts';
+import { Badge } from '../ui/Badge.tsx';
+import { Button } from '../ui/Button.tsx';
+import { EmptyState } from '../ui/EmptyState.tsx';
+import { TextField } from '../ui/Field.tsx';
+import { Notice } from '../ui/Notice.tsx';
+import { Panel } from '../ui/Panel.tsx';
+import { Select } from '../ui/Select.tsx';
+import { discardUnsaved, useConfirmLeave } from '../unsaved.tsx';
 import { useCreate } from '../useCreate.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
@@ -69,6 +82,7 @@ function EpisodeEditor({
   url: string;
   locations: ReferenceSummary[];
 }) {
+  useEnterWork(loaded.work.id, loaded.id);
   // 标题以表单为准，场和镜头以这里为准。
   const { latest, refresh: refreshEpisode, problem } = useLatest(loaded, url);
   const progress = useLatest<EpisodeProgress | null>(null, `${url}/progress`);
@@ -91,33 +105,30 @@ function EpisodeEditor({
     send: (body) => api('PATCH', url, { body }),
   });
   return (
-    <>
-      <p>
-        <Link to={`/works/${latest.work.id}/episodes`}>← {latest.work.name}：集和镜头</Link>
-      </p>
-      <h1>{episodeLabel(latest.order, editor.saved.title)}</h1>
+    <Page
+      title={episodeLabel(latest.order, editor.saved.title)}
+      back={<Link to={`/works/${latest.work.id}/episodes`}>← {latest.work.name}：集和镜头</Link>}
+    >
       <RefreshProblem problem={problem || progress.problem} refresh={refresh} />
       {progress.latest?.budgetLimitCents === null && <BudgetMissing workId={latest.work.id} />}
       {progress.latest && progress.latest.shots.length > 0 && (
         <ProgressSummary progress={progress.latest} />
       )}
-      <details className="block">
+      <details className="fold">
         <summary>修改标题</summary>
         <form
-          className="card"
+          className="panel form"
           onSubmit={(event) => {
             event.preventDefault();
             void editor.save();
           }}
         >
-          <label>
-            标题
-            <input
-              value={editor.form.title}
-              onChange={(event) => editor.edit({ title: event.target.value })}
-              maxLength={EPISODE_TITLE_MAX_LENGTH}
-            />
-          </label>
+          <TextField
+            label="标题"
+            value={editor.form.title}
+            onChange={(title) => editor.edit({ title })}
+            maxLength={EPISODE_TITLE_MAX_LENGTH}
+          />
           <SaveSection
             editor={editor}
             describe={({ title }) => [{ label: '标题', value: title }]}
@@ -126,7 +137,7 @@ function EpisodeEditor({
       </details>
 
       {latest.scenes.length === 0 && (
-        <p className="empty">还没有场。先选一个地点，新建一场，再往里加镜头。</p>
+        <EmptyState icon={MapPin}>还没有场。先选一个地点，新建一场，再往里加镜头。</EmptyState>
       )}
       {latest.scenes.map((scene, index) => (
         <SceneSection
@@ -149,7 +160,7 @@ function EpisodeEditor({
           await refresh();
         }}
       />
-    </>
+    </Page>
   );
 }
 
@@ -161,47 +172,62 @@ function ProgressSummary({ progress }: { progress: EpisodeProgress }) {
   })).filter(({ count }) => count > 0);
   const { simulated, real } = progress.spending;
   return (
-    <section className="card wide block" aria-label="这一集的进展">
-      <p>
-        共 {progress.shots.length} 个镜头：
-        {counts.map(({ stage, count }) => (
-          <span key={stage} className={`badge ${STAGE_TONES[stage]}`}>
-            {SHOT_STAGE_LABELS[stage]} {count}
-          </span>
+    <Panel aria-label="这一集的进展" className="episode-progress">
+      <div className="stage-strip" aria-hidden="true">
+        {progress.shots.map(({ shotId, stage }) => (
+          <span key={shotId} className={STAGE_LOOKS[stage].tone} />
         ))}
-      </p>
+      </div>
+      <div className="badges">
+        <strong>{progress.shots.length} 个镜头</strong>
+        {counts.map(({ stage, count }) => (
+          <StageBadge key={stage} stage={stage}>
+            {SHOT_STAGE_LABELS[stage]} {count}
+          </StageBadge>
+        ))}
+      </div>
       <p>
         花费 {describeSpending(simulated, true)}
         {spentCents(real) > 0 && `；真实花费 ${describeSpending(real, false)}`}
         <span className="muted">。已删除镜头的花费在作品的“生成记录”里</span>
       </p>
-    </section>
+    </Panel>
   );
 }
 
-const STAGE_TONES: Record<ShotStage, string> = {
-  incomplete: '',
-  no_speech: '',
-  not_generated: '',
-  to_select: 'none',
-  selected: 'approved',
-  expired: 'changed',
-};
+function StageBadge({ stage, children }: { stage: ShotStage; children: ReactNode }) {
+  const { tone, icon } = STAGE_LOOKS[stage];
+  return (
+    <Badge tone={tone} icon={icon}>
+      {children}
+    </Badge>
+  );
+}
 
 function StageCell({ progress }: { progress: ShotProgress | undefined }) {
   if (!progress) return <span className="muted">…</span>;
   const { shotId, stage, reasons, active, attentionJobId } = progress;
   return (
-    <>
-      <span className={`badge ${STAGE_TONES[stage]}`}>{SHOT_STAGE_LABELS[stage]}</span>
-      {active && <span className="muted">正在生成</span>}
-      {attentionJobId && <Link to={`/shots/${shotId}#job-${attentionJobId}`}>有任务等你处理</Link>}
+    <div className="stage">
+      <div className="badges">
+        <StageBadge stage={stage}>{SHOT_STAGE_LABELS[stage]}</StageBadge>
+        {active && (
+          <Badge tone="run" icon={LoaderCircle}>
+            正在生成
+          </Badge>
+        )}
+      </div>
+      {attentionJobId && (
+        <Link to={`/shots/${shotId}#job-${attentionJobId}`} className="attention">
+          有任务等你处理
+        </Link>
+      )}
       {reasons.map((reason) => (
-        <span key={reason} className="muted reason">
+        <span key={reason} className="muted">
           {reason}
         </span>
       ))}
-    </>
+    </div>
   );
 }
 
@@ -223,27 +249,29 @@ function SceneSection({
 }) {
   const navigate = useNavigate();
   const { create, busy, problem } = useCreate<Shot>(`/api/scenes/${scene.id}/shots`, null);
+  const confirmLeave = useConfirmLeave();
   const label = sceneLabel(index + 1, scene.location.name, scene.time);
   const total = scene.shots.reduce((sum, shot) => sum + shot.durationMs, 0);
 
   async function addShot() {
     // 建好后会离开这一页，所以先确认，不要建好了才问。
-    if (!confirmLeave()) return;
+    if (!(await confirmLeave())) return;
     const shot = await create({});
     if (!shot) return;
     discardUnsaved();
     await navigate(`/shots/${shot.id}`);
   }
   return (
-    <section className="block" aria-label={label}>
-      <div className="title-row">
-        <h2>
-          {label}{' '}
-          <ApprovalBadge
-            status={scene.location.status}
-            disabled={scene.location.disabledAt !== null}
-          />
-        </h2>
+    <Panel aria-label={label} className="scene">
+      <header className="scene-header">
+        <h2>{label}</h2>
+        <ApprovalBadge
+          status={scene.location.status}
+          disabled={scene.location.disabledAt !== null}
+        />
+        <span className="muted">
+          {scene.shots.length} 个镜头 · 共 {seconds(total)} 秒
+        </span>
         <OrderActions
           url={`/api/scenes/${scene.id}`}
           name={`第 ${index + 1} 场`}
@@ -252,19 +280,15 @@ function SceneSection({
           warning="里面还有镜头时不能删除。"
           onChanged={onChanged}
         />
-      </div>
+      </header>
       {scene.shots.length === 0 ? (
-        <p className="empty">还没有镜头。</p>
+        <EmptyState icon={Clapperboard}>还没有镜头。</EmptyState>
       ) : (
-        <table>
+        <table className="table shots">
           <thead>
             <tr>
               <th>镜头</th>
-              <th>景别</th>
-              <th>时长</th>
-              <th>出场</th>
-              <th>台词</th>
-              <th>动作</th>
+              <th>画面</th>
               <th>进展</th>
               <th>花费</th>
               <th>顺序</th>
@@ -272,54 +296,82 @@ function SceneSection({
           </thead>
           <tbody>
             {scene.shots.map((shot, position) => (
-              <tr key={shot.id}>
-                <td>
-                  <Link to={`/shots/${shot.id}`} className="nowrap">
-                    镜头 {shot.number}
-                  </Link>
-                </td>
-                <td className="nowrap">{shot.size ? SHOT_SIZE_LABELS[shot.size] : '—'}</td>
-                <td className="nowrap">{seconds(shot.durationMs)} 秒</td>
-                <td>{shot.cast.join('、') || '—'}</td>
-                <td className="nowrap">{shot.lineCount > 0 ? `${shot.lineCount} 句` : '—'}</td>
-                <td>{shot.action || <span className="muted">还没有填写</span>}</td>
-                <td>
-                  <StageCell progress={progress?.shots.find((one) => one.shotId === shot.id)} />
-                </td>
-                <td className="nowrap">
-                  {spentCents(shot.spending.simulated) > 0
-                    ? `${formatYuan(spentCents(shot.spending.simulated))}（模拟）`
-                    : '—'}
-                </td>
-                <td>
-                  <OrderActions
-                    url={`/api/shots/${shot.id}`}
-                    name={`镜头 ${shot.number}`}
-                    index={position}
-                    siblings={scene.shots.map((one) => one.id)}
-                    warning="它的台词也会一起删除，不能恢复。生成过的配音、视频和花费仍然保留在“生成记录”里。"
-                    onChanged={onChanged}
-                  />
-                </td>
-              </tr>
+              <ShotRow
+                key={shot.id}
+                shot={shot}
+                progress={progress?.shots.find((one) => one.shotId === shot.id)}
+                index={position}
+                siblings={scene.shots.map((one) => one.id)}
+                onChanged={onChanged}
+              />
             ))}
           </tbody>
         </table>
       )}
       <CreateProblems problem={problem} earlier={null} />
-      <div className="actions below">
-        <button type="button" disabled={busy} onClick={() => void addShot()}>
+      <div className="actions">
+        <Button icon={Plus} disabled={busy} onClick={() => void addShot()}>
           新建镜头
-        </button>
-        <span className="muted">
-          共 {seconds(total)} 秒。镜头的编号固定不变，删掉的编号不会再用。
-        </span>
+        </Button>
+        <span className="muted">镜头的编号固定不变，删掉的编号不会再用。</span>
       </div>
-      <details className="below">
+      <details className="fold">
         <summary>修改地点和时间</summary>
         <SceneEditor scene={scene} locations={locations} onSaved={onChanged} />
       </details>
-    </section>
+    </Panel>
+  );
+}
+
+function ShotRow({
+  shot,
+  progress,
+  index,
+  siblings,
+  onChanged,
+}: {
+  shot: ShotSummary;
+  progress: ShotProgress | undefined;
+  index: number;
+  siblings: string[];
+  onChanged: () => Promise<void>;
+}) {
+  const facts = [
+    shot.size && SHOT_SIZE_LABELS[shot.size],
+    `${seconds(shot.durationMs)} 秒`,
+    ...shot.cast,
+    shot.lineCount > 0 && `${shot.lineCount} 句台词`,
+  ];
+  const spent = spentCents(shot.spending.simulated);
+  return (
+    <tr>
+      <td>
+        <div className="shot-cell">
+          <VideoThumb videoId={progress?.videoId} />
+          <Link to={`/shots/${shot.id}`} className="strong-link">
+            镜头 {shot.number}
+          </Link>
+        </div>
+      </td>
+      <td>
+        <p className="shot-action">{shot.action || <span className="muted">还没有填写</span>}</p>
+        <p className="muted">{facts.filter(Boolean).join(' · ')}</p>
+      </td>
+      <td>
+        <StageCell progress={progress} />
+      </td>
+      <td className="nowrap">{spent > 0 ? `${formatYuan(spent)}（模拟）` : '—'}</td>
+      <td>
+        <OrderActions
+          url={`/api/shots/${shot.id}`}
+          name={`镜头 ${shot.number}`}
+          index={index}
+          siblings={siblings}
+          warning="它的台词也会一起删除，不能恢复。生成过的配音、视频和花费仍然保留在“生成记录”里。"
+          onChanged={onChanged}
+        />
+      </td>
+    </tr>
   );
 }
 
@@ -357,7 +409,7 @@ function SceneEditor({
   });
   return (
     <form
-      className="card"
+      className="form fold-body"
       onSubmit={(event) => {
         event.preventDefault();
         void editor.save();
@@ -385,38 +437,35 @@ function SceneFields({
   locations: ReferenceSummary[];
 }) {
   return (
-    <>
-      <label>
-        地点
-        <select
-          value={form.locationId}
-          onChange={(event) => onChange({ ...form, locationId: event.target.value })}
-          required
-        >
-          <option value="">请选择</option>
-          {locations.map((location) => (
-            <option
-              key={location.id}
-              value={location.id}
-              disabled={location.disabledAt !== null && location.id !== form.locationId}
-            >
-              {location.name}
-              {location.disabledAt && '（已停用）'}
-              {location.status === 'none' && '（还没定稿）'}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        时间和光线
-        <input
-          value={form.time}
-          onChange={(event) => onChange({ ...form, time: event.target.value })}
-          maxLength={SCENE_TIME_MAX_LENGTH}
-          placeholder="例如：雨夜，站灯昏黄"
-        />
-      </label>
-    </>
+    <div className="columns">
+      <Select
+        label="地点"
+        value={form.locationId}
+        required
+        options={[
+          { value: '', label: '请选择' },
+          ...locations.map((location) => ({
+            value: location.id,
+            label: [
+              location.name,
+              location.disabledAt && '（已停用）',
+              location.status === 'none' && '（还没定稿）',
+            ]
+              .filter(Boolean)
+              .join(''),
+            disabled: location.disabledAt !== null && location.id !== form.locationId,
+          })),
+        ]}
+        onChange={(locationId) => onChange({ ...form, locationId })}
+      />
+      <TextField
+        label="时间和光线"
+        value={form.time}
+        onChange={(time) => onChange({ ...form, time })}
+        maxLength={SCENE_TIME_MAX_LENGTH}
+        placeholder="例如：雨夜，站灯昏黄"
+      />
+    </div>
   );
 }
 
@@ -441,14 +490,16 @@ function NewScene({
   }
   if (locations.length === 0) {
     return (
-      <p className="notice warning">
-        这部作品还没有地点，<Link to={`/works/${workId}/locations/new`}>先新建一个地点</Link>
-        ，才能新建场。
-      </p>
+      <Notice tone="warning">
+        <p>
+          这部作品还没有地点，<Link to={`/works/${workId}/locations/new`}>先新建一个地点</Link>
+          ，才能新建场。
+        </p>
+      </Notice>
     );
   }
   return (
-    <form className="card" onSubmit={submit} inert={busy}>
+    <form className="panel form" onSubmit={submit} inert={busy}>
       <h2>新建一场</h2>
       <SceneFields form={form} onChange={setForm} locations={locations} />
       <CreateProblems
@@ -461,9 +512,9 @@ function NewScene({
         }
       />
       <div className="actions">
-        <button type="submit" className="primary">
+        <Button type="submit" variant="primary">
           新建
-        </button>
+        </Button>
       </div>
     </form>
   );

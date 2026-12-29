@@ -5,12 +5,17 @@ import {
   seconds,
   type WorkEpisodes,
 } from '@green-fruit/shared';
+import { Layers } from 'lucide-react';
 import { type FormEvent, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
-import { CreateProblems } from '../CreateProblems.tsx';
 import { LoadedView } from '../LoadedView.tsx';
 import { OrderActions } from '../OrderActions.tsx';
+import { CreateProblems } from '../Problems.tsx';
 import { RefreshProblem } from '../RefreshProblem.tsx';
+import { Page } from '../shell/Page.tsx';
+import { Button } from '../ui/Button.tsx';
+import { EmptyState } from '../ui/EmptyState.tsx';
+import { TextField } from '../ui/Field.tsx';
 import { useCreate } from '../useCreate.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
@@ -22,14 +27,9 @@ export function EpisodesPage() {
   const url = `/api/works/${encodeURIComponent(id)}/episodes`;
   const { state, reload } = useLoad<WorkEpisodes>(url);
   return (
-    <>
-      <p>
-        <Link to="/works">← 全部作品</Link>
-      </p>
-      <LoadedView state={state} reload={reload}>
-        {(loaded) => <Episodes key={loaded.work.id} loaded={loaded} url={url} />}
-      </LoadedView>
-    </>
+    <LoadedView state={state} reload={reload}>
+      {(loaded) => <Episodes key={loaded.work.id} loaded={loaded} url={url} />}
+    </LoadedView>
   );
 }
 
@@ -37,14 +37,13 @@ function Episodes({ loaded, url }: { loaded: WorkEpisodes; url: string }) {
   const { latest, refresh, problem } = useLatest(loaded, url);
   const { work, episodes } = latest;
   return (
-    <>
-      <h1>{work.name}</h1>
+    <Page title={work.name}>
       <WorkTabs workId={work.id} />
       <RefreshProblem problem={problem} refresh={refresh} />
       {episodes.length === 0 ? (
-        <p className="empty">还没有集，先新建一集。</p>
+        <EmptyState icon={Layers}>还没有集，先新建一集。</EmptyState>
       ) : (
-        <table>
+        <table className="table">
           <thead>
             <tr>
               <th>集</th>
@@ -60,7 +59,9 @@ function Episodes({ loaded, url }: { loaded: WorkEpisodes; url: string }) {
               return (
                 <tr key={episode.id}>
                   <td>
-                    <Link to={`/episodes/${episode.id}`}>{name}</Link>
+                    <Link to={`/episodes/${episode.id}`} className="strong-link">
+                      {name}
+                    </Link>
                   </td>
                   <td>{episode.scenes}</td>
                   <td>{episode.shots}</td>
@@ -82,7 +83,7 @@ function Episodes({ loaded, url }: { loaded: WorkEpisodes; url: string }) {
         </table>
       )}
       <NewEpisode url={url} />
-    </>
+    </Page>
   );
 }
 
@@ -97,16 +98,19 @@ function NewEpisode({ url }: { url: string }) {
     if (created) await navigate(`/episodes/${created.id}`);
   }
   return (
-    <form className="card below" onSubmit={submit} inert={busy}>
+    <form className="panel form" onSubmit={submit} inert={busy}>
       <h2>新建一集</h2>
-      <label>
-        标题（可以不填）
-        <input
+      <div className="inline-form">
+        <TextField
+          label="标题（可以不填）"
           value={title}
-          onChange={(event) => setTitle(event.target.value)}
+          onChange={setTitle}
           maxLength={EPISODE_TITLE_MAX_LENGTH}
         />
-      </label>
+        <Button type="submit" variant="primary">
+          新建
+        </Button>
+      </div>
       <CreateProblems
         problem={problem}
         earlier={
@@ -116,11 +120,6 @@ function NewEpisode({ url }: { url: string }) {
           }
         }
       />
-      <div className="actions">
-        <button type="submit" className="primary">
-          新建
-        </button>
-      </div>
     </form>
   );
 }
