@@ -1,0 +1,157 @@
+import {
+  type ActiveJob,
+  episodeLabel,
+  type HomeTodo,
+  JOB_KIND_LABELS,
+  type LatestEpisode,
+  SHOT_STAGE_LABELS,
+  type ShotProgress,
+  type WorkPosition,
+} from '@green-fruit/shared';
+import { formatPrice } from '../money.ts';
+
+/** 首页各处的文字。都由数据拼出，写在一起才好核对口径。 */
+
+/** 列出几个镜头的编号，太多时只写前几个。 */
+function shotNumbers(shots: readonly { number: number }[]): string {
+  const shown = shots.slice(0, 4).map(({ number }) => number);
+  return `镜头 ${shown.join('、')}${shots.length > shown.length ? ' 等' : ''}`;
+}
+
+export interface TodoWords {
+  title: string;
+  /** 为什么，或者影响什么。作品名另外写。 */
+  reason: string;
+  action: string;
+}
+
+export function describeTodo(todo: HomeTodo): TodoWords {
+  switch (todo.kind) {
+    case 'job': {
+      const { job, cents } = todo;
+      const what = `镜头 ${job.shotNumber} 的${JOB_KIND_LABELS[job.kind]}`;
+      const price = formatPrice(cents, job.simulated);
+      if (job.status === 'unknown') {
+        return { title: `${what}不确定有没有扣费`, reason: `占用 ${price}`, action: '处理' };
+      }
+      const saved = job.kind === 'speech' ? '没有保存好' : '没有下载好';
+      return { title: `${what}已经生成，${saved}`, reason: `已花 ${price}`, action: '处理' };
+    }
+    case 'breakdown_failed': {
+      const { order, title } = todo.scriptEpisode;
+      return {
+        title: `${episodeLabel(order, title)}没有拆成`,
+        reason: todo.problem,
+        action: '重试',
+      };
+    }
+    case 'breakdown': {
+      const { order, title } = todo.scriptEpisode;
+      return {
+        title: `${episodeLabel(order, title)}的拆分稿等你确认`,
+        reason: `${todo.scenes} 场、${todo.shots} 个镜头`,
+        action: '去确认',
+      };
+    }
+    case 'to_select': {
+      const [first, ...others] = todo.shots;
+      const episode = `第 ${todo.episode.order} 集`;
+      return others.length === 0
+        ? {
+            title: `镜头 ${first?.number} 选一个候选`,
+            reason: `${episode} · ${first?.candidates} 个候选`,
+            action: '去选',
+          }
+        : {
+            title: `${todo.shots.length} 个镜头等你选候选`,
+            reason: `${episode} · ${shotNumbers(todo.shots)}`,
+            action: '去选',
+          };
+    }
+    case 'expired': {
+      const [first, ...others] = todo.shots;
+      const reason = `第 ${todo.episode.order} 集 · ${todo.reasons.join('；')}`;
+      const title =
+        others.length === 0
+          ? `镜头 ${first?.number} 可能过期`
+          : `${todo.shots.length} 个镜头可能过期`;
+      return { title, reason, action: '查看' };
+    }
+    case 'unapproved': {
+      const [only, ...others] = todo.references;
+      return {
+        title:
+          others.length === 0
+            ? `${only?.name}还没定稿`
+            : `${todo.references.length} 个角色和地点还没定稿`,
+        reason: `挡住了 ${todo.shots} 个镜头`,
+        action: '去定稿',
+      };
+    }
+  }
+}
+
+const SCRIPT_STATES: Record<Extract<WorkPosition, { kind: 'script' }>['state'], string> = {
+  none: '还没有剧本',
+  imported: '剧本已导入，还没有拆',
+  running: '正在拆剧本',
+  draft: '拆分稿等你确认',
+  failed: '剧本没有拆成',
+};
+
+/** 作品卡片上的一句话：做到哪一步。 */
+export function describePosition(position: WorkPosition): string {
+  if (position.kind === 'script') return SCRIPT_STATES[position.state];
+  const { episode, episodes, shots, selected } = position;
+  const which = episodes > 1 ? `${episodes} 集 · 第 ${episode.order} 集` : `第 ${episode.order} 集`;
+  if (shots === 0) return `${which}还没有镜头`;
+  return selected === shots ? `${which}分镜都选好了` : `${which}分镜 ${selected} / ${shots}`;
+}
+
+/** 接着做的那一集停在哪里：第一个还没选好的镜头。正在生成的不用人管，先跳过。 */
+export function findStop({ shots, progress }: LatestEpisode): {
+  shotId: string | null;
+  jobId: string | null;
+  text: string;
+} {
+  const at = progress.shots.findIndex(
+    ({ stage, active, attentionJobId }) => attentionJobId || (stage !== 'selected' && !active),
+  );
+  const shot = shots[at];
+  const found = progress.shots[at];
+  if (shot && found) {
+    return {
+      shotId: shot.id,
+      jobId: found.attentionJobId,
+      text: `停在镜头 ${shot.number}：${describeStop(found)}`,
+    };
+  }
+  const nothing = { shotId: null, jobId: null };
+  if (shots.length === 0) return { ...nothing, text: '还没有镜头，先建一场' };
+  return progress.shots.some(({ active }) => active)
+    ? { ...nothing, text: '剩下的镜头正在生成' }
+    : { ...nothing, text: '全部镜头都选好了' };
+}
+
+function describeStop({ stage, reasons, candidates, attentionJobId }: ShotProgress): string {
+  if (attentionJobId) return '有任务等你处理';
+  switch (stage) {
+    case 'to_select':
+      return `${candidates} 个候选等你选`;
+    case 'expired':
+      return `可能过期，${reasons.join('；')}`;
+    case 'not_generated':
+      return '内容齐了，可以生成视频';
+    case 'no_speech':
+      return '还没有配音';
+    default:
+      // 原因里已经写了是哪个镜头，前面说过，不重复。
+      return reasons[0]?.replace(/^镜头 \d+ 的?/, '') ?? SHOT_STAGE_LABELS[stage];
+  }
+}
+
+/** 正在进行的任务，例如“镜头 5 · 视频”。 */
+export const describeJob = ({ kind, shotNumber, text }: ActiveJob) =>
+  kind === 'breakdown'
+    ? `拆剧本${text && ` · ${text}`}`
+    : `镜头 ${shotNumber} · ${JOB_KIND_LABELS[kind]}`;

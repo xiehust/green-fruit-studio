@@ -1,0 +1,224 @@
+import {
+  type ActiveJob,
+  type Home,
+  type HomeTodo,
+  JOB_KIND_LABELS,
+  type JobKind,
+  jobStatusLabel,
+  type Spending,
+  spentCents,
+} from '@green-fruit/shared';
+import {
+  CircleHelp,
+  Columns3,
+  DownloadCloud,
+  FileCheck,
+  FileWarning,
+  History,
+  Lock,
+  type LucideIcon,
+} from 'lucide-react';
+import { Link } from 'react-router';
+import { HAS_SCRIPT_PAGE, jobPath, scriptPath, todoPath } from '../links.ts';
+import { formatYuan, SIMULATED_NOTE } from '../money.ts';
+import { Badge } from '../ui/Badge.tsx';
+import { Button, ButtonLink } from '../ui/Button.tsx';
+import { Panel } from '../ui/Panel.tsx';
+import { ProgressBar } from '../ui/Progress.tsx';
+import { describeJob, describeTodo } from './words.ts';
+
+function lookOf(todo: HomeTodo): { icon: LucideIcon; tone: 'bad' | 'warn' } {
+  switch (todo.kind) {
+    case 'job':
+      return { icon: todo.job.status === 'unknown' ? CircleHelp : DownloadCloud, tone: 'bad' };
+    case 'breakdown_failed':
+      return { icon: FileWarning, tone: 'bad' };
+    case 'breakdown':
+      return { icon: FileCheck, tone: 'warn' };
+    case 'to_select':
+      return { icon: Columns3, tone: 'warn' };
+    case 'expired':
+      return { icon: History, tone: 'warn' };
+    case 'unapproved':
+      return { icon: Lock, tone: 'warn' };
+  }
+}
+
+const keyOf = (todo: HomeTodo) =>
+  [
+    todo.kind,
+    todo.work.id,
+    'job' in todo && todo.job.id,
+    'episode' in todo && todo.episode.id,
+    'scriptEpisode' in todo && todo.scriptEpisode.id,
+  ].join();
+
+/** 要你处理：每条写明哪部作品、为什么，和一个直达的按钮。 */
+export function Todos({
+  todos: { total, items },
+  onImport,
+}: {
+  todos: Home['todos'];
+  /** 打开这部作品的导入对话框。 */
+  onImport: (workId: string) => void;
+}) {
+  return (
+    <Panel
+      title="要你处理"
+      aria-label="要你处理"
+      actions={total > 0 && <Badge tone="warn">{total}</Badge>}
+      className="side-panel"
+    >
+      {total === 0 && <p className="muted">现在没有要你处理的。</p>}
+      {items.length > 0 && (
+        <ul className="todos">
+          {items.map((todo) => {
+            const { icon: Icon, tone } = lookOf(todo);
+            const { title, reason, action } = describeTodo(todo);
+            const path = todoPath(todo);
+            // 同样的“去选”会有好几个，读屏软件要听得出是哪一个。
+            const label = `${action}：${todo.work.name}，${title}`;
+            return (
+              <li key={keyOf(todo)}>
+                <span className={`todo-icon tone-${tone}`}>
+                  <Icon size={16} aria-hidden />
+                </span>
+                <div className="todo-text">
+                  <strong>{title}</strong>
+                  <span className="muted">
+                    {todo.work.name} · {reason}
+                  </span>
+                </div>
+                {path ? (
+                  <ButtonLink to={path} size="small" aria-label={label}>
+                    {action}
+                  </ButtonLink>
+                ) : (
+                  <Button size="small" aria-label={label} onClick={() => onImport(todo.work.id)}>
+                    {action}
+                  </Button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {total > items.length && (
+        <p className="muted">
+          一共 {total} 件，先列最要紧的 {items.length} 件，处理完会接着列。
+        </p>
+      )}
+    </Panel>
+  );
+}
+
+/** 正在生成的任务，会自己刷新。 */
+export function ActiveJobs({
+  active: { total, items },
+  workerRunning,
+}: {
+  active: Home['active'];
+  workerRunning: boolean;
+}) {
+  return (
+    <Panel
+      title="正在生成"
+      aria-label="正在生成"
+      actions={total > 0 && <span className="muted">{total} 个</span>}
+      className="side-panel"
+    >
+      {total === 0 && <p className="muted">现在没有在生成的。关掉页面也不影响生成。</p>}
+      {total > 0 && !workerRunning && (
+        <p className="tone-warn">后台任务进程没有在运行，启动之后会接着做。</p>
+      )}
+      {items.length > 0 && (
+        <ul className="active-jobs">
+          {items.map((job) => (
+            <li key={job.id}>
+              <div className="active-title">
+                <Link to={activePath(job)} className="strong-link">
+                  {describeJob(job)}
+                </Link>
+                <span className="muted">
+                  {jobStatusLabel(job)}
+                  {job.receivedChars > 0 && `，已收到 ${job.receivedChars} 字`}
+                </span>
+              </div>
+              <ProgressBar label={`${describeJob(job)}：${jobStatusLabel(job)}`} value={null} />
+              <span className="muted">{job.work.name}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {total > items.length && <p className="muted">还有 {total - items.length} 个在排队。</p>}
+    </Panel>
+  );
+}
+
+const activePath = (job: ActiveJob) =>
+  job.kind === 'breakdown' && HAS_SCRIPT_PAGE
+    ? scriptPath(job.work.id, job.scriptEpisodeId)
+    : jobPath(job.work.id, job);
+
+const KINDS: JobKind[] = ['video', 'speech', 'breakdown'];
+
+/** 本月花费。真实的和模拟的分开写，免得以为花了钱。 */
+export function MonthSpending({ month }: { month: Home['month'] }) {
+  const totalOf = (kinds: Record<JobKind, Spending>) =>
+    KINDS.reduce((sum, kind) => sum + spentCents(kinds[kind]), 0);
+  const [real, simulated] = [totalOf(month.real), totalOf(month.simulated)];
+  return (
+    <Panel title="本月花费" aria-label="本月花费" className="side-panel">
+      {(real > 0 || simulated === 0) && (
+        <Amounts label="真实花费" kinds={month.real} total={real} />
+      )}
+      {simulated > 0 && (
+        <Amounts label={SIMULATED_NOTE} kinds={month.simulated} total={simulated} />
+      )}
+    </Panel>
+  );
+}
+
+function Amounts({
+  label,
+  kinds,
+  total,
+}: {
+  label: string;
+  kinds: Record<JobKind, Spending>;
+  total: number;
+}) {
+  const reserved = KINDS.reduce((sum, kind) => sum + kinds[kind].reservedCents, 0);
+  return (
+    <div className="month">
+      <p className="month-total">
+        <strong>{(total / 100).toFixed(2)}</strong> 元<span className="muted">{label}</span>
+      </p>
+      {total > 0 && (
+        <div className="month-bar" aria-hidden="true">
+          {KINDS.filter((kind) => spentCents(kinds[kind]) > 0).map((kind) => (
+            <span
+              key={kind}
+              className={`kind-${kind}`}
+              style={{ flexGrow: spentCents(kinds[kind]) }}
+            />
+          ))}
+        </div>
+      )}
+      <dl>
+        {KINDS.map((kind) => (
+          <div key={kind}>
+            <dt>
+              <span className={`month-dot kind-${kind}`} aria-hidden="true" />
+              {JOB_KIND_LABELS[kind]}
+            </dt>
+            <dd>{formatYuan(spentCents(kinds[kind]))}</dd>
+          </div>
+        ))}
+      </dl>
+      {reserved > 0 && (
+        <p className="muted">其中 {formatYuan(reserved)}还在占用，等有了结果再结算。</p>
+      )}
+    </div>
+  );
+}

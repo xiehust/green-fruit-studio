@@ -75,15 +75,18 @@ export function Segmented<T extends string>({
   value,
   options,
   onChange,
+  hideLabel = false,
 }: FieldProps & {
   value: T;
   options: readonly { value: T; label: string; icon?: LucideIcon }[];
   onChange: (value: T) => void;
+  /** 一看就知道是什么时，名字只给读屏软件。 */
+  hideLabel?: boolean;
 }) {
   const name = useId();
   return (
     <fieldset className="field">
-      <legend>{label}</legend>
+      <legend className={hideLabel ? 'visually-hidden' : undefined}>{label}</legend>
       <div className="segmented">
         {options.map((option) => (
           <label key={option.value}>

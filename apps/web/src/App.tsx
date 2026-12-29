@@ -1,25 +1,29 @@
 import type { CurrentUser } from '@green-fruit/shared';
-import { useCallback, useMemo, useRef } from 'react';
-import { Navigate, Route, Routes } from 'react-router';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { Navigate, Route, Routes, useLocation } from 'react-router';
 import { ApiFailure, api } from './api.ts';
 import { LoadFailure } from './LoadedView.tsx';
-import { CharacterPage } from './pages/CharacterPage.tsx';
-import { EditWorkPage } from './pages/EditWorkPage.tsx';
-import { EpisodePage } from './pages/EpisodePage.tsx';
-import { EpisodesPage } from './pages/EpisodesPage.tsx';
-import { MembersPage } from './pages/MembersPage.tsx';
-import { NewSettingPage } from './pages/NewSettingPage.tsx';
-import { NewWorkPage } from './pages/NewWorkPage.tsx';
-import { ReferencePage } from './pages/ReferencePage.tsx';
-import { SettingsPage } from './pages/SettingsPage.tsx';
-import { ShotPage } from './pages/ShotPage.tsx';
 import { SignInPage } from './pages/SignInPage.tsx';
-import { WorkJobsPage } from './pages/WorkJobsPage.tsx';
-import { WorksPage } from './pages/WorksPage.tsx';
+import {
+  CharacterPage,
+  EditWorkPage,
+  EpisodePage,
+  EpisodesPage,
+  HomePage,
+  MembersPage,
+  NewSettingPage,
+  NewWorkPage,
+  preloadPages,
+  ReferencePage,
+  SettingsPage,
+  ShotPage,
+  WorkJobsPage,
+} from './pages.ts';
 import { SettingsSide } from './SettingsSide.tsx';
 import { ShotsSide } from './ShotsSide.tsx';
 import { SessionContext } from './session.tsx';
 import { Page, WorkspaceLayout } from './shell/Page.tsx';
+import { PageBoundary } from './shell/PageBoundary.tsx';
 import { PlaceProvider, usePlace } from './shell/place.tsx';
 import { Rail } from './shell/Rail.tsx';
 import { TopBar } from './shell/TopBar.tsx';
@@ -79,11 +83,19 @@ function Studio({ user, onSignedOut }: { user: CurrentUser; onSignedOut: () => v
   );
 }
 
+/** 等眼前这一页读完再下载别的页，不和它抢。 */
+const PRELOAD_AFTER_MS = 2000;
+
 /** 外壳：左边窄栏，作品里面还有顶栏，其余是页面自己的内容。 */
 function Frame({ user, onSignOut }: { user: CurrentUser; onSignOut: () => void }) {
   const { isInWork } = usePlace();
+  const { pathname } = useLocation();
   const main = useRef<HTMLElement>(null);
   useScrollKeys(main);
+  useEffect(() => {
+    const timer = setTimeout(preloadPages, PRELOAD_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, []);
   return (
     <div className="shell">
       <button type="button" className="skip button" onClick={() => main.current?.focus()}>
@@ -93,39 +105,44 @@ function Frame({ user, onSignOut }: { user: CurrentUser; onSignOut: () => void }
       <div className="shell-main">
         {isInWork && <TopBar />}
         <main ref={main} tabIndex={-1} className="content">
-          <Routes>
-            <Route path="/" element={<Navigate to="/works" replace />} />
-            <Route path="/works" element={<WorksPage />} />
-            <Route path="/works/new" element={<NewWorkPage />} />
-            <Route path="/works/:id" element={<EditWorkPage />} />
-            <Route path="/works/:id/settings" element={<SettingsPage />} />
-            <Route path="/works/:id/episodes" element={<EpisodesPage />} />
-            <Route path="/works/:id/jobs" element={<WorkJobsPage />} />
-            <Route path="/episodes/:id" element={<EpisodePage />} />
-            <Route element={<WorkspaceLayout side={<ShotsSide />} />}>
-              <Route path="/shots/:id" element={<ShotPage />} />
-            </Route>
-            <Route path="/works/:id/characters/new" element={<NewSettingPage kind="character" />} />
-            <Route path="/works/:id/locations/new" element={<NewSettingPage kind="location" />} />
-            <Route path="/characters/:id/looks/new" element={<NewSettingPage kind="look" />} />
-            <Route element={<WorkspaceLayout side={<SettingsSide />} />}>
-              <Route path="/characters/:id" element={<CharacterPage />} />
-              <Route path="/looks/:id" element={<ReferencePage kind="look" key="look" />} />
+          <PageBoundary pathname={pathname}>
+            <Routes>
+              <Route path="/" element={<Navigate to="/works" replace />} />
+              <Route path="/works" element={<HomePage />} />
+              <Route path="/works/new" element={<NewWorkPage />} />
+              <Route path="/works/:id" element={<EditWorkPage />} />
+              <Route path="/works/:id/settings" element={<SettingsPage />} />
+              <Route path="/works/:id/episodes" element={<EpisodesPage />} />
+              <Route path="/works/:id/jobs" element={<WorkJobsPage />} />
+              <Route path="/episodes/:id" element={<EpisodePage />} />
+              <Route element={<WorkspaceLayout side={<ShotsSide />} />}>
+                <Route path="/shots/:id" element={<ShotPage />} />
+              </Route>
               <Route
-                path="/locations/:id"
-                element={<ReferencePage kind="location" key="location" />}
+                path="/works/:id/characters/new"
+                element={<NewSettingPage kind="character" />}
               />
-            </Route>
-            {user.role === 'admin' && <Route path="/members" element={<MembersPage />} />}
-            <Route
-              path="*"
-              element={
-                <Page title="没有这个页面">
-                  <p>地址可能写错了，或者内容已经删除。</p>
-                </Page>
-              }
-            />
-          </Routes>
+              <Route path="/works/:id/locations/new" element={<NewSettingPage kind="location" />} />
+              <Route path="/characters/:id/looks/new" element={<NewSettingPage kind="look" />} />
+              <Route element={<WorkspaceLayout side={<SettingsSide />} />}>
+                <Route path="/characters/:id" element={<CharacterPage />} />
+                <Route path="/looks/:id" element={<ReferencePage kind="look" key="look" />} />
+                <Route
+                  path="/locations/:id"
+                  element={<ReferencePage kind="location" key="location" />}
+                />
+              </Route>
+              {user.role === 'admin' && <Route path="/members" element={<MembersPage />} />}
+              <Route
+                path="*"
+                element={
+                  <Page title="没有这个页面">
+                    <p>地址可能写错了，或者内容已经删除。</p>
+                  </Page>
+                }
+              />
+            </Routes>
+          </PageBoundary>
         </main>
       </div>
     </div>

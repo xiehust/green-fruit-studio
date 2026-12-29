@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
-import AxeBuilder from '@axe-core/playwright';
 import { expect, type Page, test } from '@playwright/test';
+import { checkAccessibility, THEMES, theme } from './accessibility.ts';
 import {
   answer,
   choose,
@@ -8,15 +8,13 @@ import {
   createLook,
   createWork,
   loseNextResponse,
+  openFromMenu,
   openReadyShot,
   openStep,
   save,
   signIn,
 } from './support.ts';
 
-type Theme = 'dark' | 'light';
-const THEMES: Theme[] = ['dark', 'light'];
-const theme = (page: Page) => page.evaluate(() => document.documentElement.dataset.theme ?? 'dark');
 const background = (page: Page) =>
   page.evaluate(() => getComputedStyle(document.body).backgroundColor);
 const SLOW = { timeout: 30_000 };
@@ -258,7 +256,7 @@ test('换到另一部作品，读得慢或者读不到时，顶栏也不会显�
   const topbar = page.getByRole('banner');
   await expect(topbar).toContainText('甲作品');
   await page.getByRole('link', { name: '作品', exact: true }).click();
-  await page.getByRole('link', { name: '乙作品' }).click();
+  await openFromMenu(page, '乙作品', '作品设置');
   await expect(topbar).toContainText('乙作品');
 
   await page.route(`**/api${episode}`, (route) => route.abort());
@@ -372,6 +370,22 @@ test('打开页面后，不用先点一下，按 PageDown 和空格就能滚动�
   expect(await theme(page)).toBe('light');
 });
 
+test('一页的脚本没下载下来时说明怎么办，不会整页空白；刷新就好', async ({ page }) => {
+  await signIn(page);
+  await page.route('**/assets/NewWorkPage-*.js', (route) => route.abort());
+  await page.getByRole('link', { name: '新建空白作品' }).click();
+  const alert = page.getByRole('main').getByRole('alert');
+  await expect(alert).toContainText('这一页没有打开', { timeout: 10_000 });
+  // 别的页不受影响。
+  await page.getByRole('link', { name: '成员', exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: '成员' })).toBeVisible();
+  await page.goBack();
+  await expect(alert).toContainText('这一页没有打开', { timeout: 10_000 });
+  await page.unroute('**/assets/NewWorkPage-*.js');
+  await alert.getByRole('button', { name: '刷新' }).click();
+  await expect(page.getByRole('heading', { level: 1, name: '新建作品' })).toBeVisible();
+});
+
 test('按钮点过之后变灰，焦点还在原处', async ({ page }) => {
   await signIn(page);
   await createWork(page, '焦点');
@@ -433,30 +447,7 @@ test('字体由自己的服务器提供，只下载用到的分片；弹出层�
 });
 
 for (const color of THEMES) {
-  /** 按 WCAG 2.2 AA 检查现在看到的整个页面。 */
-  const check = async (page: Page, what: string, { popup = false } = {}) => {
-    expect(await theme(page)).toBe(color);
-    // 弹出层淡入完成之前，算出的对比度不对。
-    await page.evaluate(() =>
-      Promise.all(
-        document
-          .getAnimations()
-          .filter(({ effect }) => effect?.getTiming().iterations !== Number.POSITIVE_INFINITY)
-          .map(({ finished }) => finished.catch(() => {})),
-      ),
-    );
-    const { violations } = await new AxeBuilder({ page })
-      // 弹出层挂在页面末尾，不在任何地标里。这条只是建议，不属于 WCAG。
-      .disableRules(popup ? ['region'] : [])
-      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'])
-      .analyze();
-    const found = violations.map(({ id, nodes }) => ({
-      id,
-      nodes: nodes.map((node) => `${node.html}\n${node.failureSummary}`),
-    }));
-    // 一次列出全部问题，不停在第一个。
-    expect.soft(found, what).toEqual([]);
-  };
+  const check = checkAccessibility(color);
   const label = color === 'dark' ? '深色' : '浅色';
   test.describe(`${label}下的无障碍检查`, () => {
     test.beforeEach(async ({ page }) => {
@@ -466,7 +457,6 @@ for (const color of THEMES) {
     test('登录、作品、新建、作品设置、成员，以及还没有内容的页面', async ({ page, browser }) => {
       test.slow();
       await signIn(page);
-      await check(page, '作品');
       await page.getByRole('button', { name: /^账号：/ }).click();
       await expect(page.getByRole('menuitem', { name: '退出' })).toBeVisible();
       await check(page, '账号菜单', { popup: true });
@@ -492,7 +482,7 @@ for (const color of THEMES) {
       await check(page, '成员');
       await page.goto('/no-such-page');
       await check(page, '没有这个页面');
-      await page.route('**/api/works', (route) => route.abort());
+      await page.route('**/api/home?*', (route) => route.abort());
       await page.goto('/works');
       await expect(page.getByRole('alert')).toBeVisible();
       await check(page, '读取失败');

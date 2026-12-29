@@ -17,6 +17,7 @@ export function Select<T extends string>({
   options,
   onChange,
   required = false,
+  hideLabel = false,
   className,
 }: {
   label: string;
@@ -26,6 +27,8 @@ export function Select<T extends string>({
   onChange: (value: T) => void;
   /** 必须选一个不为空的，否则表单不能提交。 */
   required?: boolean;
+  /** 一看就知道是什么时，名字只给读屏软件。 */
+  hideLabel?: boolean;
   className?: string;
 }) {
   return (
@@ -38,7 +41,7 @@ export function Select<T extends string>({
           if (next !== null) onChange(next);
         }}
       >
-        <Base.Label className="field-label">{label}</Base.Label>
+        <Base.Label className={hideLabel ? 'visually-hidden' : 'field-label'}>{label}</Base.Label>
         <Base.Trigger className={classes('input', 'select', value === '' && 'unset')}>
           <Base.Value className="select-value" />
           <Base.Icon className="select-icon">
