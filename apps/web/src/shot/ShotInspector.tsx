@@ -156,6 +156,7 @@ function BlockingFields() {
 function GenerateTab() {
   const { shot, jobs, preview, models, running, unsettled, unsaved, stale, read, openTab } =
     useShot();
+  const { quoted, onPicked } = useShot();
   return (
     <>
       {unsaved && (
@@ -189,6 +190,8 @@ function GenerateTab() {
         unsaved={unsaved}
         stale={stale}
         read={read}
+        quoted={quoted}
+        onPicked={onPicked}
       />
     </>
   );

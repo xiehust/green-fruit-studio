@@ -17,14 +17,18 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
 } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { api } from '../api.ts';
+import { ApiFailure, api } from '../api.ts';
 import { JumpContext, moveTo } from '../jump.ts';
 import { LoadedView } from '../LoadedView.tsx';
+import { type PriceMemory, PriceMemoryContext } from '../PriceHold.tsx';
 import { type ShotForm, toShotChanges, toShotForm } from '../ShotFields.tsx';
+import { hasJustActed } from '../ui/movement.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { usePolling } from '../usePolling.ts';
@@ -57,6 +61,13 @@ interface ShotContext {
   unsettled: Job | undefined;
   /** 没有读到最新的任务或报价时的原因。这时不能提交会花钱的请求。 */
   stale: string;
+  /**
+   * 报价是按第几次在这里保存的内容算的。自己刚改过，价格跟着变，不用再问。为 null 时正在按刚保存的重新算，
+   * 还不能提交。
+   */
+  quoted: number | null;
+  /** 在这里换了视频模型，和保存内容一样，要重新算价格。 */
+  onPicked: () => void;
   /** 重新读取任务和报价，返回有没有真的读到。 */
   read: () => Promise<boolean>;
   refresh: () => Promise<void>;
@@ -84,13 +95,34 @@ interface Props {
 
 /** 一个镜头的全部内容：读取、保存、刷新都在这里。右边一栏和中间的候选看到的是同一份。 */
 export function ShotProvider(props: Props) {
+  // 换镜头时下面整块重建，看过的价格记在这里：页面自己换的，付费按钮要停住；人自己换的，当成第一次看到。
+  const price: PriceMemory = useRef(null);
+  const { shotId } = props;
+  const before = useRef(shotId);
+  useEffect(() => {
+    if (before.current === shotId) return;
+    before.current = shotId;
+    if (hasJustActed()) price.current = null;
+  }, [shotId]);
   const { state, reload } = useLoad<Shot>(`/api/shots/${encodeURIComponent(props.shotId)}`);
+  /** 人在这里合成一段或拆开之后才会用，新的价格是自己改出来的。 */
+  const reloadByPerson = useCallback(() => {
+    price.current = null;
+    reload();
+  }, [reload]);
   return (
-    <LoadedView state={state} reload={reload}>
-      {(shot) => (
-        <WithRest key={`${shot.id} ${shot.segment.id}`} {...props} loaded={shot} reload={reload} />
-      )}
-    </LoadedView>
+    <PriceMemoryContext value={price}>
+      <LoadedView state={state} reload={reload}>
+        {(shot) => (
+          <WithRest
+            key={`${shot.id} ${shot.segment.id}`}
+            {...props}
+            loaded={shot}
+            reload={reloadByPerson}
+          />
+        )}
+      </LoadedView>
+    </PriceMemoryContext>
   );
 }
 
@@ -147,13 +179,21 @@ function Ready({
   urls: { jobs: string; preview: string };
 }) {
   const { characters, models } = loaded;
-  /** 每次保存后加 1，重新检查。 */
+  /** 每次在这里保存或换模型后加 1，重新检查。 */
   const [saves, setSaves] = useState(0);
+  /** 没有存上，多半是别处先改过。也要重新检查，但新的价格不是在这里改出来的。 */
+  const [refusals, setRefusals] = useState(0);
+  const countSave = useCallback(() => setSaves((count) => count + 1), []);
   const save = async <T,>(url: string, body: object): Promise<T> => {
     try {
-      return await api<T>('PATCH', url, { body });
-    } finally {
-      setSaves((count) => count + 1);
+      const saved = await api<T>('PATCH', url, { body });
+      countSave();
+      return saved;
+    } catch (error) {
+      // 没收到回答的，可能已经存上了。
+      if (error instanceof ApiFailure && error.uncertain) countSave();
+      else setRefusals((count) => count + 1);
+      throw error;
     }
   };
   const editor = useVersionedForm<Shot, ShotForm>({
@@ -173,7 +213,10 @@ function Ready({
   });
   const unsaved = editor.changed || blocking.changed;
 
-  const { read, refresh, stale, jobs, preview } = useProduction(loaded, urls, saves);
+  const { read, refresh, stale, quoted, jobs, preview } = useProduction(loaded, urls, {
+    saves,
+    refusals,
+  });
   const videos = jobs.jobs.filter((job) => job.kind === 'video');
   const { asking, openTab, jump, settle } = useShotTabs({
     shotId: loaded.shot.id,
@@ -194,6 +237,8 @@ function Ready({
     running: videos.filter((job) => ACTIVE_STATUSES.includes(job.status)),
     unsettled: videos.find((job) => ATTENTION_STATUSES.includes(job.status)),
     stale,
+    quoted,
+    onPicked: countSave,
     read,
     refresh,
     reload,
@@ -219,12 +264,24 @@ function Ready({
 function useProduction(
   loaded: Pick<ShotContext, 'jobs' | 'preview'>,
   urls: { jobs: string; preview: string },
-  saves: number,
+  { saves, refusals }: { saves: number; refusals: number },
 ) {
   const jobs = useLatest(loaded.jobs, urls.jobs);
   const preview = useLatest(loaded.preview, urls.preview);
   const { refresh: refreshJobs, read: readJobs } = jobs;
-  const { refresh: refreshPreview, read: readPreview } = preview;
+  const { read: readLatestPreview } = preview;
+  const now = useRef(saves);
+  useLayoutEffect(() => {
+    now.current = saves;
+  }, [saves]);
+  const [quoted, setQuoted] = useState(0);
+  /** 真的读到了，才算按那次保存的内容算过。 */
+  const readPreview = useCallback(async () => {
+    const saved = now.current;
+    const isRead = await readLatestPreview();
+    if (isRead) setQuoted((before) => Math.max(before, saved));
+    return isRead;
+  }, [readLatestPreview]);
   // 保存后，有了新的配音，或者视频任务有了结果，报价和检查都会变。
   const takes = jobs.latest.lines
     .map((line) => [line.take?.mediaId, line.takes[0]?.jobId].join())
@@ -232,12 +289,12 @@ function useProduction(
   const unfinished = jobs.latest.jobs.filter((job) => ACTIVE_STATUSES.includes(job.status)).length;
   // biome-ignore lint/correctness/useExhaustiveDependencies: 这几项变化表示要重新读取
   useEffect(() => {
-    void refreshPreview();
-  }, [refreshPreview, saves, takes, unfinished]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: saves 变化表示要重新读取
+    void readPreview();
+  }, [readPreview, saves, refusals, takes, unfinished]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 这几项变化表示要重新读取
   useEffect(() => {
     void refreshJobs();
-  }, [refreshJobs, saves]);
+  }, [refreshJobs, saves, refusals]);
   usePolling(activityOf(jobs.latest.jobs), refreshJobs);
 
   const read = useCallback(async () => {
@@ -252,6 +309,7 @@ function useProduction(
     jobs: jobs.latest,
     preview: preview.latest,
     stale: jobs.problem || preview.problem,
+    quoted: quoted === saves ? quoted : null,
     read,
     refresh,
   };

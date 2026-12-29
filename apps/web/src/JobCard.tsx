@@ -28,6 +28,7 @@ import { Badge, type Tone } from './ui/Badge.tsx';
 import { Button } from './ui/Button.tsx';
 import { type Question, useConfirm } from './ui/Dialog.tsx';
 import { TextField } from './ui/Field.tsx';
+import { scrollByPage } from './ui/movement.ts';
 import { Notice } from './ui/Notice.tsx';
 import { ProgressBar } from './ui/Progress.tsx';
 import { useAction } from './useAction.ts';
@@ -116,7 +117,7 @@ export function JobCard({
   const card = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!wanted) return;
-    card.current?.scrollIntoView({ block: 'start' });
+    scrollByPage(card.current, { block: 'start' });
     card.current?.focus({ preventScroll: true });
   }, [wanted]);
   const title = `${JOB_KIND_LABELS[job.kind]}${job.text && `“${job.text}”`}`;

@@ -25,7 +25,7 @@ import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { ApiFailure, api } from '../api.ts';
 import { scriptPath } from '../links.ts';
-import { PriceHoldNotice, usePriceHold } from '../PriceHold.tsx';
+import { PriceHold } from '../PriceHold.tsx';
 import { Problem } from '../Problems.tsx';
 import { Button } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
@@ -519,7 +519,6 @@ function Imported({
   const model = scripts?.model;
   /** 金额跟着模型一起读：导入之后单价可能变了，不能还写导入时算的。 */
   const priced = scripts?.scripts.find(({ id }) => id === script.id)?.episodes ?? episodes;
-  const hold = usePriceHold(splitOffer(model, priced));
 
   return (
     <div className="modal-body">
@@ -544,24 +543,28 @@ function Imported({
       )}
       {model && <ModelNotice model={model} workId={workId} scriptEpisodeId={first?.id} />}
       <Problem text={problem} />
-      <PriceHoldNotice hold={hold} />
-      <div className="dialog-actions">
-        {model && !model.problem && (
-          <SplitCost model={model} workId={workId} scriptEpisodeId={first?.id} episodes={priced} />
-        )}
-        <Button onClick={() => void open()}>先看原文</Button>
-        <Button
-          variant={!model || model.simulated ? 'primary' : 'paid'}
-          disabled={!model || model.problem !== null || busy || hold.isHeld}
-          onClick={() => {
-            if (!model) return;
-            hold.forget();
-            void split(model.fingerprint);
-          }}
-        >
-          {episodes.length > 1 ? `开始拆这 ${episodes.length} 集` : '开始拆'}
-        </Button>
-      </div>
+      <PriceHold offer={splitOffer(model, priced)}>
+        <div className="dialog-actions">
+          {model && !model.problem && (
+            <SplitCost
+              model={model}
+              workId={workId}
+              scriptEpisodeId={first?.id}
+              episodes={priced}
+            />
+          )}
+          <Button onClick={() => void open()}>先看原文</Button>
+          <Button
+            variant={!model || model.simulated ? 'primary' : 'paid'}
+            disabled={!model || model.problem !== null || busy}
+            onClick={() => {
+              if (model) void split(model.fingerprint);
+            }}
+          >
+            {episodes.length > 1 ? `开始拆这 ${episodes.length} 集` : '开始拆'}
+          </Button>
+        </div>
+      </PriceHold>
     </div>
   );
 }

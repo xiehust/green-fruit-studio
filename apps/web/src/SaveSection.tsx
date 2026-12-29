@@ -1,6 +1,7 @@
 import { CircleCheck } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import { Button } from './ui/Button.tsx';
+import { scrollByPage } from './ui/movement.ts';
 import { Notice } from './ui/Notice.tsx';
 import type { useVersionedForm, Versioned } from './useVersionedForm.ts';
 
@@ -24,7 +25,7 @@ export function SaveSection<T extends Versioned, F extends object>({
   const failed = conflict !== null || message?.kind === 'error';
   // 右栏的保存栏固定在底部，提示就在里面；别处的可能在屏幕外，出现时滚过去。
   useEffect(() => {
-    if (failed) bar.current?.scrollIntoView({ block: 'nearest' });
+    if (failed) scrollByPage(bar.current, { block: 'nearest' });
   }, [failed]);
   return (
     <div ref={bar} className="save-bar">

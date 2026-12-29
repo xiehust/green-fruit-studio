@@ -97,7 +97,13 @@ test('要确认的自己出现、自己变多时，付费按钮先停住，点�
   await expect(asking(page)).toContainText('刚才是 没有要你确认的；现在是 接着交 1 个，2.50 元');
   await expect(pay).toBeDisabled();
   await accept.click();
+  // 刚刚能点的时候，双击也不算。
+  const box = await pay.boundingBox();
+  if (!box) throw new Error('看不见付费按钮');
+  await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(pay).toBeDisabled();
   await expect(pay).toBeEnabled();
+  expect(confirmations).toBe(0);
 
   const { scenes } = await (await page.request.get(`/api/episodes/${story.episodeId}`)).json();
   const second = await (await page.request.get(`/api/shots/${scenes[0].shots[1].id}`)).json();

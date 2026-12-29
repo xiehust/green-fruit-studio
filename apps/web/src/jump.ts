@@ -1,8 +1,9 @@
 import { createContext, useContext } from 'react';
+import { scrollByPage } from './ui/movement.ts';
 
 /** 移到这一页的另一处，并把焦点放过去。 */
 export function moveTo(target: HTMLElement | null, behavior: ScrollBehavior = 'smooth') {
-  target?.scrollIntoView({ behavior, block: 'start' });
+  scrollByPage(target, { behavior, block: 'start' });
   target?.focus({ preventScroll: true });
 }
 

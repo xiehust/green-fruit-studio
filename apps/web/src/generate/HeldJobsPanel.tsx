@@ -10,9 +10,10 @@ import { useEffect, useRef } from 'react';
 import { Link, useLocation } from 'react-router';
 import { api } from '../api.ts';
 import { formatYuan } from '../money.ts';
-import { PriceHoldNotice, usePriceHold } from '../PriceHold.tsx';
+import { nothingToPay, PriceHold, type PriceMemory, PriceMemoryContext } from '../PriceHold.tsx';
 import { Problem } from '../Problems.tsx';
 import { Button } from '../ui/Button.tsx';
+import { scrollByPage } from '../ui/movement.ts';
 import { Panel } from '../ui/Panel.tsx';
 import { useAction } from '../useAction.ts';
 import './held.css';
@@ -37,20 +38,16 @@ export function HeldJobsPanel({
   const isShown = held !== null;
   useEffect(() => {
     if (!wanted || !isShown) return;
-    panel.current?.scrollIntoView({ block: 'start' });
+    scrollByPage(panel.current, { block: 'start' });
     panel.current?.focus({ preventScroll: true });
   }, [wanted, isShown]);
   const { run, busy, problem } = useAction();
-  const toConfirm = held?.jobs.filter(({ reasons }) => reasons.length > 0) ?? [];
-  // 页面自己刷新时，要确认的会变多、变贵，也会突然出现，把“取消”挤走。都先停住，看过再付。
-  const hold = usePriceHold({
-    text: held?.fingerprint
-      ? `接着交 ${toConfirm.length} 个，${formatYuan(held.confirmCents)}`
-      : '没有要你确认的',
-    key: held?.fingerprint ?? '',
-    isReal: Boolean(held?.fingerprint),
-    choice: '',
-  });
+  // 页面自己刷新时，要确认的会突然出现，把“取消”挤走，也会变多、变贵。都先停住，看过再付。
+  const seen: PriceMemory = useRef(null);
+  const isAsking = Boolean(held?.fingerprint);
+  useEffect(() => {
+    if (!isAsking) seen.current = nothingToPay('没有要你确认的');
+  }, [isAsking]);
   // 重复发也不会多花：接着交过的已经不在里面，服务器会说明刚刚变了。
   const send = (what: string, path: string, body: object) =>
     void run(what, async () => {
@@ -63,6 +60,7 @@ export function HeldJobsPanel({
   // 都处理完了，刚才没做成的原因还要看得到。
   if (!held) return <Problem text={problem} />;
   const { jobs, confirmCents, fingerprint } = held;
+  const toConfirm = jobs.filter(({ reasons }) => reasons.length > 0);
   const waiting = jobs.filter(({ reasons }) => reasons.length === 0);
   const cancel = (some: readonly HeldJob[]) => send('取消', 'cancel', { jobIds: idsOf(some) });
   const isChanged = toConfirm.some(({ reasons }) => reasons.includes('content'));
@@ -84,23 +82,31 @@ export function HeldJobsPanel({
               一共 <strong>{formatYuan(confirmCents)}</strong>
               。确认之前请先给供应商充值，余额还不够的话会再停下。
             </p>
-            <PriceHoldNotice hold={hold} />
-            <div className="actions">
-              <Button
-                variant="paid"
-                icon={Wallet}
-                disabled={busy || hold.isHeld}
-                onClick={() => {
-                  hold.forget();
-                  send('接着交', 'confirm', { fingerprint });
+            <PriceMemoryContext value={seen}>
+              <PriceHold
+                offer={{
+                  text: `接着交 ${toConfirm.length} 个，${formatYuan(confirmCents)}`,
+                  items: fingerprint,
+                  isReal: true,
+                  // 这里没有可以选的。
+                  choice: '',
                 }}
               >
-                花 {formatYuan(confirmCents)}，接着交 {toConfirm.length} 个
-              </Button>
-              <Button icon={X} disabled={busy} onClick={() => cancel(toConfirm)}>
-                都不要了，取消 {toConfirm.length} 个
-              </Button>
-            </div>
+                <div className="actions">
+                  <Button
+                    variant="paid"
+                    icon={Wallet}
+                    disabled={busy}
+                    onClick={() => send('接着交', 'confirm', { fingerprint })}
+                  >
+                    花 {formatYuan(confirmCents)}，接着交 {toConfirm.length} 个
+                  </Button>
+                  <Button icon={X} disabled={busy} onClick={() => cancel(toConfirm)}>
+                    都不要了，取消 {toConfirm.length} 个
+                  </Button>
+                </div>
+              </PriceHold>
+            </PriceMemoryContext>
           </section>
         )}
         {waiting.length > 0 && (

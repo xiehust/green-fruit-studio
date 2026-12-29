@@ -133,6 +133,10 @@ test('价格写大约和最多；没有拆成时说清花了多少，不自动�
   // 重新拆没有成功时，现在这份不受影响。
   provider.respondWith({ status: 429 });
   await page.getByRole('button', { name: '重新拆' }).click();
+  // 会真的花钱，是付费的样子。
+  await expect(page.getByRole('alertdialog').getByRole('button', { name: '重新拆' })).toHaveClass(
+    /paid/,
+  );
   const question = await answer(page, '重新拆这一集？', '重新拆');
   expect(question).toMatch(/大约 [\d.]+ 元，最多 [\d.]+ 元/);
   const notice = page.getByText(/^重新拆没有成功/);
@@ -295,6 +299,67 @@ test('在别处改了单价：开始拆先停住，看过现在的价格、在�
   await start.click();
   await expect(heading(page)).toBeVisible(SLOW);
   expect(provider.requests.length).toBe(sent + 1);
+});
+
+test('往已有作品导入，双击“导入”：第二下不会点中刚出现的“开始拆”', async ({ page }) => {
+  test.slow();
+  await chooseModel(page, true);
+  provider.respondWith({ text: await goodAnswer() });
+  const sent = provider.requests.length;
+  const start = page.getByRole('button', { name: /^开始拆/ });
+  let hits = 0;
+  // 集数不同，对话框高矮不同，按钮正好在鼠标下面的只是其中几种。
+  for (const [height, count, gap] of [
+    [900, 5, 150],
+    [900, 6, 150],
+    [1000, 6, 350],
+    [1200, 6, 150],
+    [900, 7, 150],
+  ] as const) {
+    await page.setViewportSize({ width: 1440, height });
+    const name = `双击导入 ${height} ${count} ${gap}`;
+    const work = await page.request.post('/api/works', {
+      headers: { origin: SPLITTING.url },
+      data: {
+        requestId: crypto.randomUUID(),
+        name,
+        aspectRatio: '9:16',
+        styleType: 'anime',
+        styleDescription: '',
+      },
+    });
+    expect(work.ok()).toBe(true);
+    await page.goto('/works');
+    await page.getByRole('button', { name: `${name}：更多` }).click();
+    await page.getByRole('menuitem', { name: /导入/ }).click();
+    const dialog = page.getByRole('dialog', { name: /导入/ });
+    const text = Array.from(
+      { length: count },
+      (_, index) =>
+        `第${index + 1}集 甲\n${index + 1}-1 菜市场 日 外\n阿梅：鱼怎么卖？\n老周低头刮鳞。`,
+    ).join('\n');
+    await dialog
+      .locator('input[type=file]')
+      .setInputFiles({ name: 'a.txt', mimeType: 'text/plain', buffer: Buffer.from(text) });
+    const go = dialog.getByRole('button', { name: /^导入/ }).last();
+    await expect(go).toBeEnabled();
+    await go.hover();
+    const box = await go.boundingBox();
+    if (!box) throw new Error('看不见“导入”');
+    const at = [box.x + box.width / 2, box.y + box.height / 2] as const;
+    await page.mouse.click(...at);
+    await page.waitForTimeout(gap);
+    await page.mouse.click(...at);
+    await expect(start).toBeEnabled();
+    const isUnder = await start.evaluate(
+      (button, [x, y]) => button.contains(document.elementFromPoint(x, y)),
+      at,
+    );
+    if (isUnder) hits++;
+  }
+  // 不是碰巧没有点中。
+  expect(hits).toBeGreaterThan(0);
+  expect(provider.requests.length).toBe(sent);
 });
 
 test('没有填单价时写明只记用量', async ({ page }) => {
