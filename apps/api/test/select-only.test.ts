@@ -1,6 +1,6 @@
 import type { EpisodeProgress, Shot } from '@green-fruit/shared';
 import { afterAll, beforeAll, expect, test } from 'vitest';
-import { ORIGIN, type Studio, startStudio } from '../../../test/support/studio.ts';
+import { FROM_PAGE, type Studio, startStudio } from '../../../test/support/studio.ts';
 import { completeJobs, settingsClient } from './support.ts';
 
 let studio: Studio;
@@ -167,7 +167,7 @@ test('只认这一集的段和它自己的候选；没有登录不行；同一�
   expect((await selectOnly(mine.episode.id, [])).statusCode).toBe(400);
   const anonymous = await studio.app.inject({
     method: 'POST',
-    headers: { origin: ORIGIN },
+    headers: FROM_PAGE,
     url: `/api/episodes/${mine.episode.id}/selections`,
     payload: { choices: [first] },
   });
