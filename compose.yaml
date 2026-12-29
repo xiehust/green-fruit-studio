@@ -8,6 +8,11 @@ x-postgres-env: &postgres-env
   PGDATABASE: ${PGDATABASE:-green_fruit}
   PGPASSWORD: ${PGPASSWORD:?请在 .env 里设置}
 
+# 接口服务和后台任务进程都要用文字模型。
+x-model-env: &model-env
+  SECRETS_KEY: ${SECRETS_KEY:-}
+  MODEL_ALLOWED_HOSTS: ${MODEL_ALLOWED_HOSTS:-}
+
 services:
   db:
     image: postgres:18.7-alpine3.25
@@ -36,7 +41,7 @@ services:
     image: green-fruit-studio
     restart: unless-stopped
     environment:
-      <<: *postgres-env
+      <<: [*postgres-env, *model-env]
       # 容器内必须监听所有网卡，端口映射才能连上；下面只发布到本机。
       HOST: 0.0.0.0
       PORT: 4100
@@ -53,7 +58,7 @@ services:
     restart: unless-stopped
     command: ["node", "apps/worker/src/main.ts"]
     environment:
-      <<: *postgres-env
+      <<: [*postgres-env, *model-env]
       SIMULATED_STEP_MS: ${SIMULATED_STEP_MS:-}
     volumes: ["media:/data/media"]
     # 停止时等已经发给供应商的请求有了结果。强行结束的话，那个任务会变成“状态不明”。

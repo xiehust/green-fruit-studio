@@ -15,10 +15,10 @@
    cp .env.example .env
    ```
 
-   在 `.env` 里填好 `PGPASSWORD` 和 `SESSION_SECRET`。这条命令会随机生成并填进去，只在两项都空着时执行：
+   在 `.env` 里填好 `PGPASSWORD`、`SESSION_SECRET` 和 `SECRETS_KEY`。这条命令会随机生成并填进去，已经填了的不会动：
 
    ```sh
-   sed -i "s/^PGPASSWORD=$/PGPASSWORD=$(openssl rand -hex 24)/; s/^SESSION_SECRET=$/SESSION_SECRET=$(openssl rand -hex 32)/" .env
+   sed -i "s/^PGPASSWORD=$/PGPASSWORD=$(openssl rand -hex 24)/; s/^SESSION_SECRET=$/SESSION_SECRET=$(openssl rand -hex 32)/; s/^SECRETS_KEY=$/SECRETS_KEY=$(openssl rand -hex 32)/" .env
    ```
 
 2. 启动 PostgreSQL，只监听本机。有 Docker Compose 时：
@@ -95,6 +95,26 @@ npm run demo:create -- --username 用户名
 生成按钮旁边可以选“模拟哪种情况”，用来看出问题时是什么样子，例如审核不通过、下载失败，以及“提交超时，但其实已经收到”。最后这种会变成“状态不明”：可以填写供应商编号接着查，也可以确认没有提交、释放预算。“内容完整，但通不过检查”会停在下载失败（配音是保存失败）：播放之后，可以确认能用，也可以结束这个任务。
 
 想看清中间的进度，在 `.env` 里把 `SIMULATED_STEP_MS` 调大，例如 `20000`，再重新启动。
+
+## 文字模型
+
+拆剧本用你自己已有的文字模型。目前只做好了接口（`/api/model-settings`、`/api/providers`、`/api/text-models`、`/api/purposes`，只有管理员能用），网页还没有做。
+
+| 接口类型           | 填什么                                                                                                    |
+| ------------------ | --------------------------------------------------------------------------------------------------------- |
+| OpenAI 兼容        | 接口地址，例如 `https://api.openai.com/v1`，不带 `/chat/completions`；密钥                                |
+| Anthropic Messages | 接口地址，例如 `https://api.anthropic.com`；密钥，以及用 `x-api-key` 还是 `Authorization: Bearer` 发送    |
+| Amazon Bedrock     | 区域和模型编号（新模型要填推理配置编号，例如以 `global.` 开头的）；用服务器的 AWS 身份或 Bedrock API 密钥 |
+
+- **密钥加密保存**，需要在 `.env` 里填 `SECRETS_KEY`。以前建好的 `.env` 没有这一项，加上 `SECRETS_KEY=` 再执行一次上面第 1 步的命令，然后重新启动。
+- **`SECRETS_KEY` 要单独保管，不要和数据库备份放在一起。** 丢了或换掉它，已经保存的密钥就解不开，要重新填写；作品和花费记录不受影响。
+- **用本机或内网的模型**（例如 Ollama）时，在 `.env` 里用 `MODEL_ALLOWED_HOSTS` 放行，例如 `127.0.0.1:11434`。写法要和填写的接口地址一致。在 Compose 里，`127.0.0.1` 指的是容器自己，不是宿主机。
+- **用服务器的 AWS 身份**时，在运行接口服务的机器上执行 `aws sts get-caller-identity`，能看到现在用的是哪个身份。它需要 `bedrock:InvokeModelWithResponseStream` 权限，范围要同时包括模型和推理配置。用 Compose 运行时，容器看不到宿主机上的 `~/.aws` 和环境变量；宿主机是 EC2、已经绑定 IAM 角色，而且元数据服务的跳数上限至少是 2 时才能用，否则请改用 Bedrock API 密钥。
+- 改接口类型、地址、区域或鉴权方式时，要重新填密钥。服务器环境变量里的 `AWS_ENDPOINT_URL` 和 `ANTHROPIC_CUSTOM_HEADERS` 不起作用。
+- **测试连接会发一到三次很小的请求**，按供应商的价格收费，通常不到一分钱。
+- 接口服务直接连供应商，不使用 `HTTPS_PROXY` 之类的代理设置。
+
+各家接口的差别见[调研](docs/research/text-model-apis.md)。
 
 ## 测试
 

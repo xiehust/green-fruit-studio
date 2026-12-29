@@ -81,6 +81,21 @@ test('未登录时，其他接口都返回 401，包括忘记配置权限的新�
     ['GET', `/api/jobs/${id}/received/${id}`],
     ['POST', `/api/jobs/${id}/received`],
     ['GET', '/api/voices'],
+    ['GET', '/api/model-settings'],
+    ['POST', '/api/providers'],
+    ['POST', `/api/providers/${id}/models`],
+    ['POST', `/api/text-models/${id}/test`],
+    ['PATCH', '/api/purposes/split_script'],
+    ['GET', `/api/providers/${id}`],
+    ...['providers', 'text-models'].flatMap(
+      (table) =>
+        [
+          ['PATCH', `/api/${table}/${id}`],
+          ['DELETE', `/api/${table}/${id}`],
+          ['POST', `/api/${table}/${id}/disable`],
+          ['POST', `/api/${table}/${id}/restore`],
+        ] as const,
+    ),
     ['GET', `/api/media/${id}`],
     ['GET', '/api/added-without-any-config'],
     ['GET', '/api/unknown'],
