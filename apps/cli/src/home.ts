@@ -57,6 +57,9 @@ const dataAt = (data: string) => ({
   options: join(data, 'options.env'),
 });
 
+/** agent 从这里进来。和数据库的 socket 放在一起，那个目录只有这个用户能进。 */
+export const agentSocketOf = (home: Home): string => join(home.run, 'agent.sock');
+
 /** 程序和工具不变，数据换成别处的一份。 */
 export const withData = (home: Home, data: string): Home => ({ ...home, ...dataAt(data) });
 

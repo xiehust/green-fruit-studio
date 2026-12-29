@@ -125,7 +125,10 @@ export async function supervise(home: Home, { check = false } = {}): Promise<num
     async (signal) => {
       if (!(await isReadyBefore(database, signal))) return null;
       const port = await (check ? temporaryPort(state) : choosePort(home, state));
-      const child = await node('apps/api/src/main.ts', serviceEnv(home, port).api, 'api');
+      const env = serviceEnv(home, port).api;
+      // 只检查时数据可能还要换回去，不能让 agent 这时进来改。
+      if (check) delete env.AGENT_SOCKET;
+      const child = await node('apps/api/src/main.ts', env, 'api');
       child.once('message', () => listening.add(child));
       return child;
     },
