@@ -1,6 +1,10 @@
 #!/bin/bash
 # user data of the B200 machine; log: /var/log/magi2.log
 shutdown -h +@MINUTES@
+# Any exit without ok=1 is a failure, unexpected ones included: power off in 30 minutes,
+# which leaves time to read the log, but never later than already scheduled above.
+ok=
+trap '[ "$ok" ] || { echo "FAILED powering off within 30 minutes"; [ $((SECONDS / 60 + 30)) -ge @MINUTES@ ] || shutdown -h +30; }' EXIT
 exec > /var/log/magi2.log 2>&1
 set -x
 export HOME=/root B=@BUCKET@ AWS_DEFAULT_REGION=@REGION@ IMG=@IMAGE@
@@ -34,7 +38,7 @@ docker run -d --name magi2 --gpus all --network host --shm-size=64g --ulimit mem
   --dtype bfloat16 --enforce-eager --max-num-seqs 1 --moe-backend flashinfer_cutedsl \
   --init-timeout 2400 --stage-init-timeout 1800
 for _ in $(seq 480); do
-  curl -fsS -o /dev/null http://127.0.0.1:8000/health 2>/dev/null && { echo "HEALTHY $(date +%T)"; exit 0; }
+  curl -fsS -o /dev/null http://127.0.0.1:8000/health 2>/dev/null && { echo "HEALTHY $(date +%T)"; ok=1; exit 0; }
   [ "$(docker inspect -f '{{.State.Running}}' magi2)" = true ] || { docker logs --tail 80 magi2 2>&1; echo "FAILED server exited"; exit 1; }
   sleep 5
-done; echo "FAILED not healthy after 40 minutes"
+done; echo "FAILED not healthy after 40 minutes"; exit 1

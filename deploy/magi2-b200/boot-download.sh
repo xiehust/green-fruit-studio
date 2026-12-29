@@ -1,6 +1,10 @@
 #!/bin/bash
 # user data of the download machine
 shutdown -h +180
+# Any exit without ok=1 is a failure, unexpected ones included: power off in 30 minutes,
+# which leaves time to read the log, but never later than already scheduled above.
+ok=
+trap '[ "$ok" ] || { echo "FAILED powering off within 30 minutes"; [ $((SECONDS / 60 + 30)) -ge 180 ] || shutdown -h +30; }' EXIT
 exec > /var/log/download.log 2>&1
 set -x
 export HOME=/root B=@BUCKET@ AWS_DEFAULT_REGION=@REGION@ HF_XET_HIGH_PERFORMANCE=1 HF_HUB_DISABLE_PROGRESS_BARS=1
@@ -37,5 +41,6 @@ chmod +x /opt/one.sh
 tr '\n' '\0' < /opt/files.tsv | xargs -0 -P 10 -n 1 /opt/one.sh; rc=$?
 aws s3 cp /var/log/download.log s3://$B/download.log
 [ $rc = 0 ] || exit 1
-aws s3 cp /opt/files.tsv s3://$B/MAGI-2.files.tsv && echo ok | aws s3 cp - s3://$B/MAGI-2.complete
+aws s3 cp /opt/files.tsv s3://$B/MAGI-2.files.tsv && echo ok | aws s3 cp - s3://$B/MAGI-2.complete || exit 1
+ok=1
 shutdown -h now
