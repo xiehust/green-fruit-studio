@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./held": "./src/held-content.ts"
+    "./accounts": "./src/accounts.ts",
+    "./held": "./src/held-content.ts",
+    "./password": "./src/cli/password.ts"
   },
   "dependencies": {
     "@fastify/cookie": "11.1.6",

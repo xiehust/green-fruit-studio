@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vitest';
 import { createTestDatabase } from '../../../test/support/database.ts';
-import { postgresEnv, type TestPostgres } from '../../../test/support/postgres.ts';
+import { addressOf, postgresEnv, type TestPostgres } from '../../../test/support/postgres.ts';
 
 const cleanups: (() => unknown)[] = [];
 afterEach(async () => {
@@ -56,7 +56,7 @@ async function startGate(target: TestPostgres) {
     socket.on('error', () => {});
     reached.resolve();
     await opened.promise;
-    const database = connect(target.port, target.host);
+    const database = connect(addressOf(target));
     database.on('error', () => socket.destroy());
     socket.on('close', () => database.destroy());
     socket.pipe(database).pipe(socket);
@@ -64,7 +64,11 @@ async function startGate(target: TestPostgres) {
   await once(gate, 'listening');
   cleanups.push(() => gate.close());
   const { port } = gate.address() as AddressInfo;
-  return { connection: { ...target, port }, reached: reached.promise, open: opened.resolve };
+  return {
+    connection: { ...target, host: '127.0.0.1', port },
+    reached: reached.promise,
+    open: opened.resolve,
+  };
 }
 
 test('启动到一半时要求停止：不再开始监听，正常退出', async () => {
@@ -86,6 +90,7 @@ test('还在等数据库启动时要求停止，不用等到超时', async () =>
   await pool.end();
   const { server, exited, output } = await startServer({
     ...connection,
+    host: '127.0.0.1',
     port: await freePort(),
   });
   await expect.poll(output, { timeout: 15_000 }).toContain('正在等它启动');

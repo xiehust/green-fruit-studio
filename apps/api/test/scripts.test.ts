@@ -19,7 +19,7 @@ import {
   scriptClient,
 } from '../../../test/support/script-client.ts';
 import { SCRIPTS } from '../../../test/support/scripts.ts';
-import { ORIGIN, type Studio, startStudio } from '../../../test/support/studio.ts';
+import { type Studio, startStudio } from '../../../test/support/studio.ts';
 
 import { QUEUE_MAX } from '../src/script-file-thread.ts';
 
@@ -165,7 +165,7 @@ test('同时上传太多时，多出来的马上说明现在太忙；断开的�
         body: new Uint8Array(bytes),
         headers: {
           'content-type': 'application/octet-stream',
-          origin: ORIGIN,
+          origin: address,
           cookie: [...me.cookies].map(([name, value]) => `${name}=${value}`).join('; '),
         },
         ...(signal ? { signal } : {}),

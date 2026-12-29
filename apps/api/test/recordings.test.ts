@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { Shot, ShotJobs } from '@green-fruit/shared';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { makeRecording } from '../../../test/support/recordings.ts';
-import { ORIGIN, type Studio, startStudio } from '../../../test/support/studio.ts';
+import { FROM_PAGE, type Studio, startStudio } from '../../../test/support/studio.ts';
 import { completeJobs, expectRecordsHaveFiles, settingsClient } from './support.ts';
 
 let studio: Studio;
@@ -154,8 +154,11 @@ test('没有登录、来自别的网站时不能上传', async () => {
   const payload = await makeRecording();
   const post = (more: object, cookies = {}) =>
     studio.app.inject({ method: 'POST', url, headers: { ...headers, ...more }, cookies, payload });
-  expect((await post({ origin: ORIGIN })).statusCode).toBe(401);
-  const crossSite = await post({ origin: 'https://evil.example' }, Object.fromEntries(me.cookies));
+  expect((await post(FROM_PAGE)).statusCode).toBe(401);
+  const crossSite = await post(
+    { ...FROM_PAGE, origin: 'https://evil.example' },
+    Object.fromEntries(me.cookies),
+  );
   expect(crossSite.statusCode).toBe(403);
   expect((await lineOf(shot)).takes).toEqual([]);
 });
@@ -229,7 +232,7 @@ test('传到一半断开的，名额会还回来', async () => {
       ...{ host: '127.0.0.1', port, method: 'POST' },
       path: `/api/lines/${lineId}/recordings?requestId=${crypto.randomUUID()}&fingerprint=${fingerprint}`,
       headers: {
-        ...{ origin: ORIGIN, cookie, 'content-length': 100_000 },
+        ...{ origin: `http://127.0.0.1:${port}`, cookie, 'content-length': 100_000 },
         'content-type': 'application/octet-stream',
       },
     });

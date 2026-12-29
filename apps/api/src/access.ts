@@ -14,8 +14,8 @@ export const PUBLIC_ROUTES: ReadonlySet<string> = new Set([
   'GET /*', // 界面的静态文件，登录页也在其中
 ]);
 
-/** 登录满这么久后必须重新登录，即使一直在用。 */
-export const SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+/** 登录一次保持这么久，到时必须重新登录，即使一直在用。 */
+export const SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -39,6 +39,25 @@ export function currentUser(request: FastifyRequest): CurrentUser {
   return request.user;
 }
 
+/** 指向本机的几种写法，端口不限。 */
+const LOOPBACK_HOST = /^(?:127\.0\.0\.1|localhost|\[::1\])(?::\d{1,5})?$/;
+
+/**
+ * 这个请求是不是 studio 自己的页面发出的。
+ *
+ * 经 https 反向代理对外提供时，来源必须和设置的地址一字不差。只在本机用时，来源要和这次请求自己的地址
+ * （Host）完全一样，所以经 SSH 转发换了端口也不用设置：别的网站、本机别的端口上的网页，来源都和这里的地址
+ * 不同。地址还必须是本机的写法：别人的域名可以临时指回 127.0.0.1（DNS 重新绑定），那时来源和 Host 是一样
+ * 的，但都是别人的域名。
+ */
+export function isFromOwnPage(
+  { origin, host }: { origin?: string | undefined; host?: string | undefined },
+  appOrigin: string,
+): boolean {
+  if (appOrigin.startsWith('https:')) return origin === appOrigin;
+  return host !== undefined && LOOPBACK_HOST.test(host) && origin === `http://${host}`;
+}
+
 export function addAccessControl(
   app: FastifyInstance,
   { db, appOrigin }: { db: Kysely<Database>; appOrigin: string },
@@ -47,7 +66,7 @@ export function addAccessControl(
 
   app.addHook('onRequest', async (request) => {
     // 跨站请求防护：浏览器发出的写请求一定带 Origin，对不上或没有都拒绝。登录也包括在内。
-    if (!SAFE_METHODS.has(request.method) && request.headers.origin !== appOrigin) {
+    if (!SAFE_METHODS.has(request.method) && !isFromOwnPage(request.headers, appOrigin)) {
       throw new ApiError(
         403,
         'bad_origin',
