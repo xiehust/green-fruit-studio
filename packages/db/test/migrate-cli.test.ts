@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { connect, createServer } from 'node:net';
 import { expect, test } from 'vitest';
 import { createTestDatabase } from '../../../test/support/database.ts';
-import { postgresEnv } from '../../../test/support/postgres.ts';
+import { addressOf, postgresEnv } from '../../../test/support/postgres.ts';
 
 function migrate(env: Record<string, string>) {
   const child = spawn(process.execPath, ['packages/db/src/migrate-cli.ts'], {
@@ -25,13 +25,13 @@ test('数据库还在启动时会等它，好了就接着迁移；一直起不�
   let ready = false;
   const proxy = createServer((client) => {
     if (!ready) return client.destroy();
-    const server = connect(connection.port, connection.host);
+    const server = connect(addressOf(connection));
     client.pipe(server).pipe(client);
     for (const socket of [client, server]) socket.on('error', () => {});
   }).listen(0, '127.0.0.1');
   await once(proxy, 'listening');
   const { port } = proxy.address() as { port: number };
-  const env = postgresEnv({ ...connection, port });
+  const env = postgresEnv({ ...connection, host: '127.0.0.1', port });
 
   const hopeless = migrate({ ...env, DB_WAIT_MS: '1200' });
   expect(await hopeless.exited).toBe(1);

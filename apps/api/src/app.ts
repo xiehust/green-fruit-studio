@@ -9,7 +9,7 @@ import type { MediaStore } from '@green-fruit/media';
 import Fastify, { type FastifyServerOptions } from 'fastify';
 import type { Pool } from 'pg';
 import { z } from 'zod';
-import { addAccessControl } from './access.ts';
+import { addAccessControl, SESSION_MAX_AGE_MS } from './access.ts';
 import type { AppConfig } from './config.ts';
 import { ApiError, handleError } from './errors.ts';
 import { batchRoutes } from './routes/batches.ts';
@@ -35,9 +35,6 @@ import { timelineRoutes } from './routes/timeline.ts';
 import { videoModelRoutes } from './routes/video-models.ts';
 import { workRoutes } from './routes/works.ts';
 import { createSessionStore } from './session-store.ts';
-
-/** 这么久没有操作就要重新登录。 */
-const SESSION_IDLE_MS = 8 * 60 * 60 * 1000;
 
 const HEALTH_CHECK_TIMEOUT_MS = 3000;
 /** 查询超时后 pg 会丢掉这个连接。没有它，卡住的连接会一直占着连接池，数据库恢复后也用不了。 */
@@ -101,7 +98,7 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
       sameSite: 'strict',
       secure: https,
       path: '/',
-      maxAge: SESSION_IDLE_MS,
+      maxAge: SESSION_MAX_AGE_MS,
     },
   });
 

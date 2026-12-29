@@ -1,0 +1,368 @@
+import { execFile, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import {
+  chmod,
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readlink,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
+import { promisify } from 'node:util';
+import { afterAll, beforeAll, expect, test, vi } from 'vitest';
+import { browserOf, processesOf } from '../../../test/support/gfs.ts';
+import { buildPackage, buildWeb, downloadedFiles } from '../../../test/support/package.ts';
+import { PASSWORD } from '../../../test/support/password.ts';
+import { freePort } from '../../../test/support/ports.ts';
+import { homeAt } from '../src/home.ts';
+import tools from '../src/tools.json' with { type: 'json' };
+import { currentPlatform } from '../src/tools.ts';
+
+const run = promisify(execFile);
+vi.setConfig({ testTimeout: 90_000 });
+
+const VERSION = '2000.01.01-0000-test';
+let directory: string;
+let files: string;
+let built: Awaited<ReturnType<typeof buildPackage>>;
+beforeAll(async () => {
+  directory = await mkdtemp(join(tmpdir(), 'gf-package-test-'));
+  const web = await buildWeb(join(directory, 'web'));
+  [built, files] = await Promise.all([
+    buildPackage(join(directory, 'release'), VERSION, web),
+    downloadedFiles(),
+  ]);
+}, 180_000);
+afterAll(() => rm(directory, { recursive: true, force: true }));
+
+interface InstallOptions {
+  input?: string;
+  /** 放在 PATH 最前面。 */
+  bin?: string;
+  installer?: string;
+  /** 前面加上别的命令，例如换一个用户。 */
+  wrapper?: string[];
+}
+/** 像朋友一样执行 install.sh。家目录是空的，这个终端里的设置都不带。 */
+async function install(
+  user: string,
+  args: string[],
+  { input = '', bin, installer = built.installer, wrapper = [] }: InstallOptions = {},
+) {
+  await mkdir(user, { recursive: true });
+  const [command = '', ...rest] = [...wrapper, 'sh', installer, ...args];
+  const child = spawn(command, rest, {
+    env: { PATH: [...(bin ? [bin] : []), process.env.PATH].join(delimiter), HOME: user },
+    cwd: directory,
+    // 没有终端，和在后台执行一样。
+    detached: true,
+  });
+  let output = '';
+  for (const stream of [child.stdout, child.stderr]) {
+    stream.setEncoding('utf8').on('data', (chunk: string) => {
+      output += chunk;
+    });
+  }
+  child.stdin.on('error', () => {});
+  child.stdin.end(input);
+  const [code] = await once(child, 'close');
+  return { code: code as number, output };
+}
+
+/** 一有人用就失败的下载工具，证明没有联网。 */
+async function brokenNetwork(
+  name: string,
+  script = 'echo "不该联网" >&2; exit 7',
+): Promise<string> {
+  const bin = join(directory, name);
+  await mkdir(bin);
+  for (const tool of ['curl', 'wget']) {
+    await writeFile(join(bin, tool), `#!/bin/sh\n${script}\n`);
+    await chmod(join(bin, tool), 0o700);
+  }
+  return bin;
+}
+
+test.concurrent('离线装好，路径里有空格和中文；用自带的程序启动、登录、停止，只动这一个目录', async () => {
+  const user = join(directory, '小 明');
+  const bin = await brokenNetwork('offline-bin');
+  const args = ['--yes', '--files', files, '--username', 'owner'];
+  const { code, output } = await install(user, args, { input: `${PASSWORD}\n`, bin });
+  expect(code, output).toBe(0);
+  expect(output).toContain(`要把 studio 装到 ${user}/.green-fruit`);
+  expect(output).toContain('许可是 PolyForm Strict 1.0.0：个人和其他非商业用途可以使用');
+  expect(output).toMatch(/一共下载 0 MB，装好之后占 \d+ MB/);
+  expect(output).toContain(`"${user}/.green-fruit/bin/gfs" start`);
+  expect(readdirSync(user)).toEqual(['.green-fruit']);
+
+  const home = homeAt(join(user, '.green-fruit'));
+  expect(await readlink(join(home.programs, 'current'))).toBe(VERSION);
+  expect(existsSync(home.downloads)).toBe(false);
+  const command = join(home.root, 'bin/gfs');
+  // 换一个目录、没有 Node 的终端，通过别处的链接执行。
+  const link = join(directory, 'gfs-link');
+  await run('ln', ['-s', command, link]);
+  const env = { PATH: '/usr/bin:/bin', HOME: '/nonexistent', NODE_OPTIONS: '--require /nowhere' };
+  const gfs = async (...words: string[]) => (await run(link, words, { env, cwd: '/' })).stdout;
+  try {
+    expect(await gfs('version')).toBe(`${VERSION}\n`);
+    const port = await freePort();
+    expect(await gfs('start', '--port', String(port))).toContain(`http://127.0.0.1:${port}`);
+    expect((await browserOf(home).signIn()).statusCode).toBe(200);
+    // 网页也在包里。
+    const page = await fetch(`http://127.0.0.1:${port}/`);
+    expect([page.status, await page.text()]).toEqual([
+      200,
+      expect.stringContaining('<div id="root"'),
+    ]);
+    expect(await gfs('status')).toContain(`版本 ${VERSION}`);
+    for (const { command: line } of processesOf(home.root)) {
+      expect(line).toMatch(/^(postgres: |\S.*\/\.green-fruit\/tools\/)/);
+    }
+  } finally {
+    await gfs('stop');
+  }
+  expect(processesOf(home.root)).toEqual([]);
+
+  // 装好之后再执行一次：什么都不改。
+  const again = await install(user, args, { bin });
+  expect([again.code, again.output]).toEqual([0, expect.stringContaining('已经装好了')]);
+});
+
+test.concurrent('包里有许可证和迁移，没有测试、密钥和打包的人的名字', async () => {
+  const { stdout } = await run('tar', ['-tvf', built.archive], { maxBuffer: 50 * 1024 * 1024 });
+  const lines = stdout.trim().split('\n');
+  expect(lines.every((line) => / 0\/0 /.test(line))).toBe(true);
+  const names = lines.map((line) => line.replace(/^.*?\d\d:\d\d /, '').replace(/ -> .*/, ''));
+  expect(names.every((name) => name.startsWith(`${VERSION}/`))).toBe(true);
+  for (const path of [
+    'LICENSE',
+    'THIRD_PARTY_LICENSES',
+    'release.json',
+    'apps/web/dist/index.html',
+    'apps/web/dist/licenses/inter-OFL.txt',
+    'packages/db/src/migrations/0001_accounts_and_works.ts',
+  ]) {
+    expect(names).toContain(`${VERSION}/${path}`);
+  }
+  const ours = names.filter((name) => !name.includes('/node_modules/'));
+  expect(ours.filter((name) => /\/test\/|\.env|\.test\.ts$|\/art\//.test(name))).toEqual([]);
+  expect(names.filter((name) => /node_modules\/(react|vite|typescript)\//.test(name))).toEqual([]);
+
+  const { stdout: licenses } = await run(
+    'tar',
+    ['-xOf', built.archive, `${VERSION}/THIRD_PARTY_LICENSES`],
+    { maxBuffer: 50 * 1024 * 1024 },
+  );
+  for (const name of ['fastify 5', 'pg 8', '@node-rs/argon2 ', '@img/sharp-libvips-']) {
+    expect(licenses).toContain(name);
+  }
+  expect(licenses).toContain('GNU LESSER GENERAL PUBLIC LICENSE');
+  // 词表是从 CLIP 拿来的，不是 npm 的包。
+  expect(licenses).toContain('Copyright (c) 2021 OpenAI');
+});
+
+test.concurrent('家目录是一个链接：照样装好，启动得了；删掉一部分能补上，别的一版不会混进来', async () => {
+  const real = join(directory, 'disk', '真的家');
+  await mkdir(real, { recursive: true });
+  const user = join(directory, 'linked');
+  await symlink(real, user);
+  const args = ['--yes', '--files', files, '--username', 'owner'];
+  const { code, output } = await install(user, args, { input: `${PASSWORD}\n` });
+  expect(code, output).toBe(0);
+  const home = homeAt(join(user, '.green-fruit'));
+  expect(home.root).toBe(join(real, '.green-fruit'));
+  expect(await readlink(join(home.programs, 'current'))).toBe(VERSION);
+  // 经过链接执行。
+  const command = join(user, '.green-fruit/bin/gfs');
+  const start = () => run(command, ['start', '--port', String(port)]);
+  const port = await freePort();
+  expect((await start()).stdout).toContain(`http://127.0.0.1:${port}`);
+  expect((await browserOf(home).signIn()).statusCode).toBe(200);
+  await run(command, ['stop']);
+
+  await rm(join(home.root, 'bin'), { recursive: true });
+  await rm(home.tools, { recursive: true });
+  const newer = join(directory, 'newer.sh');
+  const script = await readFile(built.installer, 'utf8');
+  await writeFile(newer, script.replace(`version='${VERSION}'`, "version='2001.01.01-new'"));
+  const other = await install(user, [...args, '--package', built.archive], { installer: newer });
+  expect([other.code, other.output]).toEqual([
+    1,
+    expect.stringContaining('要用同一版的安装包来补'),
+  ]);
+  const repaired = await install(user, args);
+  expect(repaired.code, repaired.output).toBe(0);
+  expect(repaired.output).toContain('缺了一部分，补上');
+  expect((await start()).stdout).toContain(`http://127.0.0.1:${port}`);
+  expect((await browserOf(home).signIn()).statusCode).toBe(200);
+  await run(command, ['stop']);
+  expect(processesOf(home.root)).toEqual([]);
+  const newerAgain = await install(user, args, { installer: newer, input: '' });
+  expect(newerAgain.output).toContain(`现在是 ${VERSION}`);
+  expect(newerAgain.output).toContain('没有换上');
+});
+
+test.concurrent('两个窗口同时装：一个装好，另一个说明在等什么；上次被强行结束的不挡路', async () => {
+  const user = join(directory, 'twice');
+  const args = ['--yes', '--files', files, '--username', 'owner'];
+  const installing = join(user, '.green-fruit/installing');
+  const first = install(user, args, { input: `${PASSWORD}\n` });
+  await expect.poll(() => existsSync(join(installing, 'pid')), { timeout: 20_000 }).toBe(true);
+  const second = await install(user, args, { input: `${PASSWORD}\n` });
+  expect([second.code, second.output]).toEqual([1, expect.stringContaining('另一个窗口正在安装')]);
+  const { code, output } = await first;
+  expect(code, output).toBe(0);
+  expect(existsSync(installing)).toBe(false);
+
+  await rm(join(user, '.green-fruit'), { recursive: true });
+  await mkdir(installing, { recursive: true });
+  await writeFile(join(user, '.green-fruit/.green-fruit-home'), '');
+  await writeFile(join(installing, 'pid'), '999999999');
+  const again = await install(user, args, { input: `${PASSWORD}\n` });
+  expect(again.code, again.output).toBe(0);
+});
+
+test.concurrent('没有同意就什么都不改', async () => {
+  const user = join(directory, 'undecided');
+  const { code, output } = await install(user, []);
+  expect([code, output]).toEqual([1, expect.stringContaining('加上 --yes 再执行一次')]);
+  expect(output).toMatch(/Node 26\S+ +下载 32 MB +来自 nodejs\.org|Node 26\S+ +下载/);
+  expect(readdirSync(user)).toEqual([]);
+});
+
+test.concurrent('压缩包和 install.sh 不是一对时不用它', async () => {
+  const user = join(directory, 'mismatch');
+  const other = join(directory, 'other.tar.xz');
+  await copyFile(built.archive, other);
+  await writeFile(other, '多出来的', { flag: 'a' });
+  const { code, output } = await install(user, ['--yes', '--files', files, '--package', other]);
+  expect([code, output]).toEqual([1, expect.stringContaining('校验值不对，没有用它')]);
+  expect(readdirSync(join(user, '.green-fruit/programs'))).toEqual([]);
+  const missing = await install(user, ['--yes', '--package', '/nowhere.tar.xz']);
+  expect(missing.output).toContain('找不到程序的压缩包');
+});
+
+test.concurrent('下载到一半断了，再执行一次接着下、接着装', async () => {
+  const user = join(directory, 'resume');
+  const [node] = tools.node.files[currentPlatform()];
+  const name = node?.url.split('/').at(-1) as string;
+  // 只放 PostgreSQL，Node 要下载。假的 curl 第一次写一半就断，第二次照 -C - 接着写。
+  const some = join(directory, 'only-postgres');
+  await mkdir(some);
+  for (const file of readdirSync(files)) {
+    if (file !== name) await copyFile(join(files, file), join(some, file));
+  }
+  const bin = await brokenNetwork(
+    'flaky-bin',
+    `while [ $# -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done
+had=$(wc -c <"$out" 2>/dev/null || echo 0)
+echo "$1 $had" >>"${directory}/asked"
+if [ "$had" = 0 ]; then head -c 1000000 "${join(files, name)}" >"$out"; exit 56; fi
+tail -c +$((had + 1)) "${join(files, name)}" >>"$out"`,
+  );
+  const args = ['--yes', '--files', some, '--username', 'owner'];
+  const first = await install(user, args, { bin, input: `${PASSWORD}\n` });
+  expect([first.code, first.output]).toEqual([1, expect.stringContaining('再执行一次会接着下')]);
+  const home = homeAt(join(user, '.green-fruit'));
+  expect(readdirSync(home.tools)).toEqual([]);
+  // 解压到一半断电留下的。
+  await mkdir(join(home.programs, `${VERSION}.unfinished/apps`), { recursive: true });
+  const second = await install(user, args, { bin, input: `${PASSWORD}\n` });
+  expect(second.code, second.output).toBe(0);
+  expect(readFileSync(join(directory, 'asked'), 'utf8')).toBe(
+    `${node?.url} 0\n${node?.url} 1000000\n`,
+  );
+  expect(readdirSync(home.programs).toSorted()).toEqual([VERSION, 'current']);
+});
+
+test.concurrent('下载来的内容不对时删掉，不用它', async () => {
+  const user = join(directory, 'tampered');
+  const bin = await brokenNetwork(
+    'tampered-bin',
+    `while [ $# -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done; echo bad >"$out"`,
+  );
+  const { code, output } = await install(user, ['--yes'], { bin });
+  expect([code, output]).toEqual([1, expect.stringContaining('内容不对，已经删掉')]);
+  const home = homeAt(join(user, '.green-fruit'));
+  expect([readdirSync(home.downloads), readdirSync(home.tools)]).toEqual([[], []]);
+});
+
+test.concurrent('先看这台机器和目录行不行，不行就说明，什么都不改', async () => {
+  const user = join(directory, 'refused');
+  const deep = join(directory, '很深'.repeat(12));
+  const long = await install(user, ['--yes'], { wrapper: ['env', `GREEN_FRUIT_HOME=${deep}`] });
+  expect([long.code, long.output]).toEqual([1, expect.stringContaining('路径太长')]);
+  const taken = join(directory, 'photos');
+  await mkdir(taken);
+  await writeFile(join(taken, 'a.jpg'), '');
+  const full = await install(user, ['--yes'], { wrapper: ['env', `GREEN_FRUIT_HOME=${taken}`] });
+  expect([full.code, full.output]).toEqual([1, expect.stringContaining('已经有别的东西')]);
+  const relative = await install(user, ['--yes'], { wrapper: ['env', 'GREEN_FRUIT_HOME=here'] });
+  expect(relative.output).toContain('以 / 开头');
+
+  const fake = async (name: string, answers: Record<string, string>) => {
+    const bin = join(directory, name);
+    await mkdir(bin);
+    for (const [tool, script] of Object.entries(answers)) {
+      await writeFile(join(bin, tool), `#!/bin/sh\n${script}\n`);
+      await chmod(join(bin, tool), 0o700);
+    }
+    return bin;
+  };
+  const answers: [string, Record<string, string>, string][] = [
+    ['as-root', { id: 'echo 0' }, '不要用 root 或 sudo'],
+    ['old-linux', { getconf: 'echo glibc 2.26' }, '太旧：glibc 是 2.26'],
+    ['alpine', { getconf: 'exit 1' }, '不是用 glibc 的'],
+    [
+      'bare-ubuntu',
+      { ldconfig: `echo '	libstdc++.so.6 (libc6) => /x'`, 'apt-get': '' },
+      'sudo apt update && sudo apt install libatomic1',
+    ],
+    ['windows', { uname: 'echo MINGW64_NT' }, '只支持 Mac 和 Linux'],
+    ['old-mac', mac('13.4', 'arm64'), 'macOS 太旧：现在是 13.4'],
+    ['mac', mac('15.2', 'x86_64'), '没有 darwin-x64 的'],
+    // Apple 芯片上转译的终端，说自己是 Intel 的。
+    ['rosetta', mac('15.2', 'x86_64', '1'), '没有 darwin-arm64 的'],
+  ];
+  for (const [name, commands, expected] of answers) {
+    const { code, output } = await install(user, ['--yes'], { bin: await fake(name, commands) });
+    expect([code, output], name).toEqual([1, expect.stringContaining(expected)]);
+  }
+  expect(readdirSync(user)).toEqual([]);
+  expect(existsSync(deep)).toBe(false);
+  expect(readdirSync(taken)).toEqual(['a.jpg']);
+});
+
+const mac = (version: string, machine: string, translated = '0') => ({
+  uname: `[ "$1" = -m ] && echo ${machine} || echo Darwin`,
+  sw_vers: `echo ${version}`,
+  sysctl: `echo ${translated}`,
+});
+
+test.concurrent('--files 给的文件坏了：说是哪一个，不删它', async () => {
+  const user = join(directory, 'bad-files');
+  const bad = join(directory, 'bad');
+  await mkdir(bad);
+  for (const file of readdirSync(files)) await writeFile(join(bad, file), 'broken');
+  const { code, output } = await install(user, ['--yes', '--files', bad]);
+  expect(code).toBe(1);
+  expect(output).toMatch(new RegExp(`${bad}/node-\\S+ 的内容不对，没有用它。请重新下载这个文件`));
+  expect(output).not.toContain('换个网络');
+  expect(readdirSync(bad)).toEqual(readdirSync(files));
+});
+
+test.concurrent('列出要下载哪些文件，可以在别的电脑上下载', async () => {
+  const user = join(directory, 'urls');
+  const { code, output } = await install(user, ['--urls']);
+  expect(code).toBe(0);
+  const expected = Object.values(tools).flatMap((tool) => tool.files[currentPlatform()]);
+  expect(output.trim().split('\n')).toEqual(expected.map((file) => file.url));
+  expect(readdirSync(user)).toEqual([]);
+});

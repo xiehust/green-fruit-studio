@@ -1,5 +1,5 @@
-import type { Kysely } from 'kysely';
-import { type Migration, Migrator } from 'kysely/migration';
+import { type Kysely, sql } from 'kysely';
+import { DEFAULT_MIGRATION_TABLE, type Migration, Migrator } from 'kysely/migration';
 import * as accountsAndWorks from './migrations/0001_accounts_and_works.ts';
 import * as charactersAndLocations from './migrations/0002_characters_and_locations.ts';
 import * as episodesAndShots from './migrations/0003_episodes_and_shots.ts';
@@ -49,4 +49,20 @@ export async function migrateToLatest(db: Kysely<Database>): Promise<string[]> {
   const { error, results } = await migrator.migrateToLatest();
   if (error) throw error;
   return (results ?? []).map((result) => result.migrationName);
+}
+
+/** 数据库里执行过、这份程序却不认识的迁移：数据库被更新的程序升级过。空的数据库返回空数组。 */
+export async function findUnknownMigrations(db: Kysely<Database>): Promise<string[]> {
+  const applied = await readAppliedMigrations(db);
+  return applied.filter((name) => !(name in migrations));
+}
+
+/** 这个数据库执行过哪些迁移，按执行的先后。 */
+export async function readAppliedMigrations(db: Kysely<Database>): Promise<string[]> {
+  const { rows } = await sql<{ present: boolean }>`
+    select to_regclass(${DEFAULT_MIGRATION_TABLE}) is not null as present`.execute(db);
+  if (!rows[0]?.present) return [];
+  const applied = await sql<{ name: string }>`
+    select name from ${sql.table(DEFAULT_MIGRATION_TABLE)} order by timestamp, name`.execute(db);
+  return applied.rows.map(({ name }) => name);
 }

@@ -14,6 +14,8 @@
 | `apps/api`        | Fastify 接口服务，也提供构建好的界面                |
 | `apps/worker`     | 后台任务进程：提交、查询、下载，准备素材            |
 | `apps/web`        | React 界面                                          |
+| `apps/cli`        | 安装包里的 `gfs` 命令：安装、启动、停止、看状态     |
+| `packaging`       | 打安装包，`install.sh`，补上的许可证原文            |
 | `test/support`    | 测试用的临时 PostgreSQL 和接口服务                  |
 | `e2e`             | 浏览器端到端测试，语言模型的供应商用假的            |
 
@@ -127,6 +129,15 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 语言模型的 `format_level`（哪一级格式约束能用）和 `last_test` 由系统记录，不影响 `version`；只用 `recordObservation` 写，它会锁住供应商、核对版本没有变。改了连接方式或模型名就清空。
 - 接新的文字接口时实现 `Protocol`（`packages/models/src/text/protocol.ts`），并加进 `test/support/text-provider.ts` 的假供应商，`text-model.test.ts` 里的全部情况会自动对它再跑一遍。不发 `temperature` 之类的参数，新模型会拒绝。
 - 服务和容器端口默认只监听 `127.0.0.1`。
-- 测试写行为，用真实 PostgreSQL，不用内存替代品，也不模拟数据库。
+- 写操作的来源检查在 `access.ts` 的 `isFromOwnPage`：本机打开的，来源要和这次请求的 Host 完全一样，而且只认 `127.0.0.1`、`localhost` 和 `[::1]`；别的只认 `APP_ORIGIN`。前面加了代理的，要把 Host 原样传过来。
+- 安装包（`apps/cli`，说明在 [docs/install.md](docs/install.md)）：
+  - 只读写 `Home` 里列出的地方，测试用 `test/support/home-test.ts` 的临时目录，不碰真的 `~/.green-fruit`。给人看的错误抛 `Problem`，写明怎么办。
+  - 会改变状态的命令都用 `withOperation` 排队；要独占数据的先 `lockStudio`。锁是系统的文件锁，进程一结束就放开，不要换成记编号的文件。
+  - 不删 `postmaster.pid`：里面的共享内存编号能挡住上次还没有结束的子进程。编号被别的程序占着时，由 `disownLockFiles` 改写。
+  - 停止时先停后台，数据库最后停；后台没有时间限制，不能强行结束它，它可能正在等一份已经花了钱的结果。
+  - 传给服务的环境变量由 `serviceEnv` 列出，新的设置加进 `OPTION_NAMES`；新的数据文件放在 `data` 里，备份才会带上。
+  - 下载的程序写死版本、大小和校验值，在 `tools.json`。运行时要用的文件放在各包的 `src` 或 `assets` 里，别处的不会打进包；新的依赖要有说得清的许可证，否则打包会停下。
+  - `install.sh` 只用 POSIX 的写法，Mac 和 Linux 自带的命令都要认。
+- 测试写行为，用真实 PostgreSQL，不用内存替代品，也不模拟数据库。平常用 Docker 里的；`npm run test:bundled` 换成安装包自带的，两种都要通过，所以测试里连数据库用 `postgresEnv` 和 `addressOf`，不能假定有端口。
 - 依赖写固定版本，提交 `package-lock.json`。
 - 不查看、不复制 moyin-creator 的代码和提示词（[ADR 0001](docs/adr/0001-independent-implementation.md)）。
