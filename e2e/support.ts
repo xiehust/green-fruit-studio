@@ -19,7 +19,7 @@ export async function signInWithPassword(
   username = 'admin',
   password = ADMIN_PASSWORD,
 ) {
-  // 先离开这一页：还没结束的请求回来时会续期，把刚清掉的会话又写回去。
+  // 每个回答都会延长会话。先离开页面，否则还没回来的请求会把旧的会话又写回去。
   await page.goto('about:blank');
   await page.context().clearCookies();
   await page.goto('/');

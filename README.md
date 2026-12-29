@@ -137,6 +137,12 @@ npm run demo:create -- --username 用户名
 
 各家接口的差别见[调研](docs/research/text-model-apis.md)。
 
+## 导入剧本
+
+接口已经做好，网页还没有。可以粘贴文字，或上传 `.docx`、`.txt`（认得 UTF-8 和 GBK）、`.md`；按“第 N 集”的标题分成多集，每集最多 8000 字，空格也算。拆好之后是拆分稿，改好并确认，才变成正式的集、场和镜头。
+
+没有选文字模型时，用模拟的：它只认格式，不理解剧情，动作直接照抄原文，不联网也不花钱。示例剧本在 `packages/shared/src/sample-script.ts`。
+
 ## 测试
 
 ```sh

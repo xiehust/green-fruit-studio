@@ -28,6 +28,7 @@ import {
 import { createAccount } from '../../../api/src/accounts.ts';
 import { buildApp } from '../../../api/src/app.ts';
 import { readPassword } from '../../../api/src/cli/password.ts';
+import { textModelOpener } from '../text-model.ts';
 import { onlyVendors } from '../vendors.ts';
 import { runWorker } from '../worker.ts';
 import { drawFigure } from './pictures.ts';
@@ -106,6 +107,11 @@ async function main() {
         openVideo: onlyVendors(createSimulatedVideoVendor(vendor)),
         speech: createSimulatedSpeechVendor(vendor),
         retryMs: STEP_MS,
+        openTextModel: textModelOpener({
+          db,
+          runtime: modelRuntimeFromEnv({}),
+          simulatedDelayMs: STEP_MS,
+        }),
       },
       pool,
       stop.signal,

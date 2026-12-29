@@ -7,6 +7,7 @@ import {
 import { createDiskMediaStore, mediaDirectoryFromEnv, requireFfmpeg } from '@green-fruit/media';
 import { modelRuntimeFromEnv } from '@green-fruit/models/sand-ai';
 import { unsaved } from './context.ts';
+import { textModelOpener } from './text-model.ts';
 import { createVendors } from './vendors.ts';
 import { runWorker } from './worker.ts';
 
@@ -54,12 +55,18 @@ try {
   await waitForDatabase(pool, {
     timeoutMs: 30_000,
     onWait: () => console.log('数据库还没有准备好，正在等它启动'),
+    signal: stop.signal,
   });
   await requireFfmpeg();
   const media = await createDiskMediaStore(mediaDirectoryFromEnv());
   console.log('后台任务进程已启动');
   await runWorker(
-    { db, media, ...createVendors({ db, media, stepMs }, runtime) },
+    {
+      db,
+      media,
+      ...createVendors({ db, media, stepMs }, runtime),
+      openTextModel: textModelOpener({ db, runtime, simulatedDelayMs: stepMs }),
+    },
     pool,
     stop.signal,
     Math.min(500, stepMs),

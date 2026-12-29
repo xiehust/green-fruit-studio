@@ -94,16 +94,17 @@ async function keep(context: Context, job: JobRow, mediaId: string, problem: str
   const { db, media } = context;
   const path = media.localPath(mediaId);
   const playable = await describeAudioVideo(path);
-  const info = playable?.contentType.startsWith(TYPES[job.kind])
-    ? {
-        ...playable,
-        byteSize: (await stat(path)).size,
-        intact: await inspectAudioVideo(path).then(
-          () => true,
-          () => false,
-        ),
-      }
-    : null;
+  const info =
+    playable && isOfKind(job.kind, playable.contentType)
+      ? {
+          ...playable,
+          byteSize: (await stat(path)).size,
+          intact: await inspectAudioVideo(path).then(
+            () => true,
+            () => false,
+          ),
+        }
+      : null;
   const unwanted = await persist(`任务 ${job.id} 没有通过检查的文件`, () =>
     transitions.keepRejected(db, job, { mediaId, info, problem }),
   );
@@ -135,9 +136,12 @@ export async function findReceived({ db, media }: Context, job: JobRow) {
   } satisfies ResultSource;
 }
 
-const TYPES: Record<JobKind, string> = { video: 'video/', speech: 'audio/' };
+/** 拆剧本的结果是文字，直接存进数据库，不会走到这里。 */
+const TYPES: Partial<Record<JobKind, string>> = { video: 'video/', speech: 'audio/' };
+const isOfKind = (kind: JobKind, contentType: string) =>
+  contentType.startsWith(TYPES[kind] ?? 'none/');
 function requireKind(kind: JobKind, contentType: string) {
-  if (contentType.startsWith(TYPES[kind])) return;
+  if (isOfKind(kind, contentType)) return;
   throw new UnsuitableMediaError(`收到的文件类型不对：${contentType}`);
 }
 

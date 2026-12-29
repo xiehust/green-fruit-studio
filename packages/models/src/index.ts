@@ -1,3 +1,11 @@
+export { isBetterAnswer, type ReadAnswer, readAnswer } from './breakdown-answer.ts';
+export {
+  BREAKDOWN_PROMPT_VERSION,
+  type BreakdownAnswer,
+  type StoredTextRequest,
+  writeBreakdownRequest,
+  writeRetryRequest,
+} from './breakdown-prompt.ts';
 export {
   type ComparedSegment,
   changesSince,
@@ -8,7 +16,9 @@ export {
   toContentChange,
   withoutSettled,
 } from './changes.ts';
+export { estimateEpisode, SEGMENT_LIMITS } from './estimate.ts';
 export {
+  type BreakdownInput,
   DEFAULT_VIDEO_MODEL_ID,
   findVideoModel,
   SPEECH_MODEL,
@@ -18,7 +28,7 @@ export {
   videoModelId,
   videoModelOf,
 } from './registry.ts';
-export { estimateSpeechMs, scheduleLines } from './schedule.ts';
+export { scheduleLines } from './schedule.ts';
 export type {
   ApprovedSnapshot,
   CharacterSnapshot,
@@ -37,6 +47,16 @@ export {
   type TextResult,
   type TextUsage,
 } from './text.ts';
+export {
+  addCents,
+  addUsage,
+  BREAKDOWN_REQUESTS_MAX,
+  estimateUsage,
+  maxBreakdownCents,
+  type TextModelChoice,
+  type TextPrice,
+  textCents,
+} from './text-price.ts';
 export {
   checkMaterials,
   type Download,

@@ -1,5 +1,5 @@
 import type { Database } from '@green-fruit/db';
-import { type NewJob, readPendingVideos } from '@green-fruit/jobs';
+import { type NewShotJob, readPendingVideos } from '@green-fruit/jobs';
 import { modeOf, SPEECH_MODEL, type VideoInput, videoModelId } from '@green-fruit/models';
 import { checkVideoModel, type ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
@@ -172,7 +172,7 @@ export interface SpeechQuote extends LineSpeech {
   /** 能生成时才有。 */
   job: NewJobBase | null;
 }
-type NewJobBase = Omit<NewJob, 'input'> & {
+type NewJobBase = Omit<NewShotJob, 'input'> & {
   input: { text: string; voiceId: string; characterId: string };
 };
 

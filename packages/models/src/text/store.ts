@@ -12,6 +12,7 @@ import {
 } from '@green-fruit/shared';
 import type { Kysely, Selectable } from 'kysely';
 import { type TextModel, TextModelError, type TextUsage } from '../text.ts';
+import { textCents } from '../text-price.ts';
 import { type AllowedHosts, parseAllowedHosts } from './address.ts';
 import { type ClientOptions, createTextModel, type TextConnection } from './create.ts';
 import { createSecretBox, HOW_TO_MAKE_SECRETS_KEY, type SecretBox } from './secrets.ts';
@@ -226,12 +227,12 @@ export const recordObservation = (
     return result.numUpdatedRows > 0n;
   });
 
-/** 从缓存读取的部分通常更便宜，但没有单独的单价，所以都按输入算，只会多算，不会少算。 */
+/** 没有填单价或没有用量时为 null。 */
 export function textCostCents(
   prices: Pick<ModelRow, 'input_per_million_cents' | 'output_per_million_cents'>,
   usage: TextUsage | null,
 ): number | null {
   const { input_per_million_cents: input, output_per_million_cents: output } = prices;
   if (!usage || input === null || output === null) return null;
-  return Math.ceil((usage.inputTokens * input + usage.outputTokens * output) / 1_000_000);
+  return textCents({ inputPerMillionCents: input, outputPerMillionCents: output }, usage);
 }

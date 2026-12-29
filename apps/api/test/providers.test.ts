@@ -564,17 +564,18 @@ test('测试期间设置被改过时，不保存这次的结果', async () => {
   const provider = await newProvider();
   const model = await newModel(provider.id);
   let changed: Promise<unknown> | undefined;
+  // 改好之后供应商才回答，否则机器忙时，测试可能先结束。
   fake.respondWith(async () => {
-    changed ??= admin
-      .send('PATCH', `/api/providers/${provider.id}`, {
-        body: change(1, { name: `改 ${counter}` }),
-      })
-      .then((response) => expect(response.statusCode).toBe(200));
-    // 改好之后才回答，这样测试的结果一定比修改晚到。
+    changed ??= send(
+      'PATCH',
+      `/api/providers/${provider.id}`,
+      change(1, { name: `改 ${counter}` }),
+    );
     await changed;
     return { text: '不是 JSON' };
   });
   const response = await admin.send('POST', `/api/text-models/${model.id}/test`);
+  await changed;
   expect(response.statusCode).toBe(409);
   expect((await read(provider.id)).models[0]).toMatchObject({ lastTest: null, formatLevel: null });
 });

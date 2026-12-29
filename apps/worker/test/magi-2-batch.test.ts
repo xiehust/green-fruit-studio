@@ -1,8 +1,9 @@
-import { transitions } from '@green-fruit/jobs';
-import type { Job } from '@green-fruit/shared';
+import { recoverInterrupted, transitions } from '@green-fruit/jobs';
+import { type Job, SAMPLE_SCRIPT } from '@green-fruit/shared';
 import { sql } from 'kysely';
 import { expect, test } from 'vitest';
 import { sandAiError } from '../../../test/support/sand-ai.ts';
+import { scriptClient } from '../../../test/support/script-client.ts';
 import { change, expectRecordsHaveFiles } from '../../api/test/support.ts';
 import { KEY, magiForEachTest, messages } from './magi-support.ts';
 import { costOf } from './support.ts';
@@ -130,6 +131,71 @@ test('过了能放心再交的时间：标为状态不明，由人决定', async
   const unknown = await wait(job, 'unknown');
   expect(costOf(unknown)).toEqual({ costCents: CENTS, costState: 'reserved' });
   expect(context.fake.count('batch')).toBe(before);
+});
+
+/** 拆几集剧本，用模拟的文字模型。 */
+async function submitBreakdowns(count: number) {
+  const me = scriptClient(context.me);
+  const { id: workId } = context.shot.work;
+  const ids: string[] = [];
+  for (let number = 0; number < count; number += 1) {
+    const { episodes } = await me.paste(workId, SAMPLE_SCRIPT.text);
+    ids.push(episodes[0]?.id ?? '');
+  }
+  await me.submit(workId, ids);
+  return async () => {
+    const episodes = await Promise.all(ids.map(me.readEpisode));
+    return episodes.map(({ jobs }) => jobs[0] as Job);
+  };
+}
+
+test('都停在提交中，后台中断了：批量留着再交，实时标为状态不明，拆剧本标为失败', async () => {
+  const { me, shot, studio } = context;
+  const batch = await submit();
+  const { offers } = await me.preview(shot);
+  const response = await me.send('POST', `/api/segments/${shot.segment.id}/videos`, {
+    body: {
+      requestId: crypto.randomUUID(),
+      fingerprint: offers[1]?.fingerprint,
+      mode: 'realtime',
+    },
+  });
+  const realtime = response.json<Job>();
+  const breakdowns = await submitBreakdowns(1);
+  const [breakdown] = await breakdowns();
+  const repeatable = { account: 'account', repeatable: { forMs: 60_000 } };
+  await transitions.startSubmitting(studio.db, batch.id, repeatable);
+  await transitions.startSubmitting(studio.db, realtime.id, { account: 'account' });
+  await transitions.startSubmitting(studio.db, breakdown?.id ?? '');
+
+  expect(await recoverInterrupted(studio.db)).toBe(2);
+  const read = async ({ id }: Job) => {
+    const { status, costState } = await me.readJob(id);
+    return [status, costState];
+  };
+  expect(await read(batch)).toEqual(['submitting', 'reserved']);
+  expect(await read(realtime)).toEqual(['unknown', 'reserved']);
+  expect(await read(breakdown as Job)).toEqual(['failed', 'settled']);
+
+  await setJob(batch, { resubmit_until: await ago('1 second') });
+  expect(await recoverInterrupted(studio.db)).toBe(1);
+  expect(await read(batch)).toEqual(['unknown', 'reserved']);
+  // 每个都只处理一次。
+  expect(await recoverInterrupted(studio.db)).toBe(0);
+});
+
+test('很多集正在拆，占满了拆剧本的名额：视频照样提交，没有收到回答也照样再交', async () => {
+  const breakdowns = await submitBreakdowns(6);
+  await start({ SIMULATED_STEP_MS: '60000' });
+  const splitting = async () =>
+    (await breakdowns()).filter(({ status }) => status === 'submitting').length;
+  await expect.poll(splitting, { timeout: 10_000 }).toBe(4);
+  context.fake.next('batch', ({ response }) => response.destroy());
+  const job = await submit();
+  await wait(job, 'submitted');
+  expect(context.fake.count('batch')).toBe(2);
+  expect(await splitting()).toBe(4);
+  await stop('kill');
 });
 
 test('没有收到回答之后换过密钥：可能换了账户，不自动再交', async () => {

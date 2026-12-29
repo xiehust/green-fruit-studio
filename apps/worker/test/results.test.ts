@@ -57,6 +57,7 @@ function start(changes: Changes = {}) {
       openVideo: onlyVendors({ ...video, ...changes.video?.(video) }),
       retryMs: 50,
       speech: { ...speech, ...changes.speech?.(speech) },
+      openTextModel: async () => expect.fail('没有拆分任务'),
     },
     pool,
     controller.signal,

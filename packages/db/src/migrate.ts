@@ -7,6 +7,7 @@ import * as characterAliases from './migrations/0004_character_aliases.ts';
 import * as jobs from './migrations/0005_jobs.ts';
 import * as selections from './migrations/0006_selections.ts';
 import * as providers from './migrations/0007_providers.ts';
+import * as scripts from './migrations/0008_scripts.ts';
 import * as videoModels from './migrations/0009_video_models.ts';
 import type { Database } from './schema.ts';
 
@@ -19,8 +20,7 @@ const migrations: Record<string, Migration> = {
   '0005_jobs': jobs,
   '0006_selections': selections,
   '0007_providers': providers,
-  // 0008 是导入剧本，要先合并。Kysely 按编号的先后核对执行过的迁移，所以 0009 不能先在任何要保留的
-  // 数据库上执行：之后再加 0008，那个数据库就不能再升级。
+  '0008_scripts': scripts,
   '0009_video_models': videoModels,
 };
 

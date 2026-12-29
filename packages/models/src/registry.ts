@@ -1,8 +1,10 @@
-import type { Scenario } from '@green-fruit/shared';
+import type { KnownSettings, Scenario } from '@green-fruit/shared';
+import type { StoredTextRequest } from './breakdown-prompt.ts';
 import { MAGI_2 } from './magi-2.ts';
 import { MINIMAX_H3 } from './minimax-h3.ts';
 import type { SegmentSnapshot } from './snapshot.ts';
 import { SPEECH_28_HD, type SpeechModel } from './speech.ts';
+import type { TextPrice } from './text-price.ts';
 import type { VendorIdentity, VideoModel, VideoSubmission } from './video.ts';
 
 /** 模拟的一份：能力、提示词和单价用官方的，但不联网、不花钱，也不用密钥。 */
@@ -56,4 +58,17 @@ export interface SpeechInput {
   voiceId: string;
   characterId: string;
   scenario: Scenario;
+}
+
+/** 拆剧本的任务提交时保存的全部内容。 */
+export interface BreakdownInput {
+  title: string;
+  paragraphs: string[];
+  /** 提交时作品里已有的角色和地点。 */
+  known: KnownSettings;
+  promptVersion: number;
+  /** 实际发出的内容，包括提示词。 */
+  request: StoredTextRequest;
+  /** 没有填单价时为 null，只记用量。 */
+  price: TextPrice | null;
 }

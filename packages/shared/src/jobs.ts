@@ -4,9 +4,13 @@ import { type VideoMode, videoModeSchema } from './video-models.ts';
 import type { AspectRatio } from './works.ts';
 
 /** 生成任务的种类。 */
-export const JOB_KINDS = ['video', 'speech'] as const;
+export const JOB_KINDS = ['video', 'speech', 'breakdown'] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
-export const JOB_KIND_LABELS: Record<JobKind, string> = { video: '视频', speech: '配音' };
+export const JOB_KIND_LABELS: Record<JobKind, string> = {
+  video: '视频',
+  speech: '配音',
+  breakdown: '拆剧本',
+};
 
 /**
  * 任务状态。
@@ -14,6 +18,8 @@ export const JOB_KIND_LABELS: Record<JobKind, string> = { video: '视频', speec
  *   queued → submitting → submitted → downloading → succeeded
  *
  * - 配音一次请求就有结果，从 submitting 直接到 downloading，也就是保存。
+ * - 拆剧本也是一次请求就有结果，从 submitting 直接到 succeeded。途中断开就是 failed，写明可能已经
+ *   花了一点钱：一集只花一毛钱左右，不值得让人去查供应商。同样不会自动重交。
  * - submitting 途中断开，不知道供应商有没有收到，就是 unknown，由人决定。
  * - downloading 之前已经按实际用量结算，下载或保存失败不退费，只重试这一步。
  */
@@ -42,6 +48,7 @@ export const JOB_STATUS_LABELS: Record<JobStatus, string> = {
 };
 /** 配音没有下载，结果已经收到，只是保存。 */
 export function jobStatusLabel({ kind, status }: { kind: JobKind; status: JobStatus }): string {
+  if (kind === 'breakdown' && status === 'submitting') return '拆分中';
   if (kind === 'speech' && status === 'downloading') return '保存中';
   if (kind === 'speech' && status === 'download_failed') return '保存失败';
   return JOB_STATUS_LABELS[status];
@@ -99,7 +106,7 @@ export const SPEECH_SCENARIOS: readonly Scenario[] = [
 ];
 
 const scenarioSchema = z.enum(SCENARIOS).default('success');
-const fingerprintSchema = z.string().regex(/^[0-9a-f]{64}$/);
+export const fingerprintSchema = z.string().regex(/^[0-9a-f]{64}$/);
 
 /** 提交视频。带上看到的报价的指纹，内容或价格变了就不提交。 */
 export const videoSubmissionSchema = z.strictObject({
@@ -169,6 +176,13 @@ export interface JobEvent {
   by: string | null;
 }
 
+/** 文字模型的用量，单位是 token。cachedInputTokens 是 inputTokens 里命中缓存的部分。 */
+export interface TextTokens {
+  inputTokens: number;
+  outputTokens: number;
+  cachedInputTokens: number;
+}
+
 export interface JobResult {
   mediaId: string;
   contentType: string;
@@ -208,11 +222,17 @@ export interface Job {
   canResume: boolean;
   /** 没有供应商编号时，人到哪里去找。配音为空。 */
   whereToFindId: string;
-  /** 提交时的镜头编号。镜头删除后仍保留。 */
-  shotNumber: number;
+  /** 提交时的镜头编号。镜头删除后仍保留。拆剧本不属于任何镜头，为 null。 */
+  shotNumber: number | null;
   shotId: string | null;
-  /** 配音的台词原文。视频为空。 */
+  /** 配音的台词原文，或者拆的是哪一集。视频为空。 */
   text: string;
+  /** 拆的是哪一集剧本。 */
+  scriptEpisodeId: string | null;
+  /** 文字模型的用量。供应商没有给时为 null。 */
+  usage: TextTokens | null;
+  /** 文字模型正在回答时，已经收到多少字。 */
+  receivedChars: number;
   lineId: string | null;
   estimatedCents: number;
   /** 现在计入预算的金额：占用时是预计费用，结算后是实际费用，释放后是 0。 */

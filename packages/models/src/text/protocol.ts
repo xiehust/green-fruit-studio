@@ -46,4 +46,4 @@ export interface Protocol {
 
 /** 取出数字，没有或不对时为 null。 */
 export const count = (value: unknown): number | null =>
-  typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null;
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;

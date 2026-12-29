@@ -2,7 +2,6 @@ import type { Database } from '@green-fruit/db';
 import {
   type ApprovedSnapshot,
   DEFAULT_VIDEO_MODEL_ID,
-  estimateSpeechMs,
   findVideoModel,
   type LineSpeechState,
   type NameEntry,
@@ -10,7 +9,14 @@ import {
   type SegmentSnapshot,
   type VideoModel,
 } from '@green-fruit/models';
-import type { ProblemLink, Reference, Segment, Shot, VideoMode } from '@green-fruit/shared';
+import {
+  estimateSpeechMs,
+  type ProblemLink,
+  type Reference,
+  type Segment,
+  type Shot,
+  type VideoMode,
+} from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
 import { readConsistently } from './consistent-read.ts';
 import { findShot } from './episodes.ts';
