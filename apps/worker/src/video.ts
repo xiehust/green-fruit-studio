@@ -105,6 +105,11 @@ export async function submitVideo(
       scenario,
       ...(request.seed === undefined ? {} : { seed: request.seed }),
       ...(uploads ? { uploads } : {}),
+      // 素材可能要传几分钟，这时不能还写着机器没开。写不进去也不影响提交。
+      onReady: () =>
+        transitions.clearStall(db, sent).catch((error) => {
+          console.warn(`任务 ${job.id} 的“机器没开”没有去掉：${messageOf(error)}`);
+        }),
     });
   } catch (error) {
     const reason = messageOf(error);

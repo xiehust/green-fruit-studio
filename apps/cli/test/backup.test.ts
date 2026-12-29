@@ -14,13 +14,20 @@ import {
   makeStudio0010,
   readDump,
 } from '../../../test/support/old-studio.ts';
+import { freePort } from '../../../test/support/ports.ts';
 import { startSandAi } from '../../../test/support/sand-ai.ts';
 import { settingsClient } from '../../api/test/support.ts';
 import { type BackupRecord, createBackup, listBackups, removeOldBackups } from '../src/backup.ts';
 import type { Home } from '../src/home.ts';
 import { swapData, writePending } from '../src/pending.ts';
 import { withPostgres } from '../src/postgres.ts';
-import { compareJobs, prepareIncoming } from '../src/restore.ts';
+import {
+  compareJobs,
+  describeLater,
+  describeSettled,
+  hasLater,
+  prepareIncoming,
+} from '../src/restore.ts';
 import { whileLocked } from '../src/start.ts';
 
 vi.setConfig({ testTimeout: 120_000 });
@@ -103,7 +110,11 @@ test.concurrent('备份再恢复：每一行、每个文件都和备份时一样
 test('备份之后交过供应商的算哪些：没有交上去的、太忙停下之后又试过的都算', ({ expect }) => {
   const job = (id: string, status: string, busy_refusals = 0, cost_state = 'reserved') => ({
     ...{ id, status, busy_refusals, cost_state },
-    cost_cents: 250,
+    ...{ cost_cents: 250, is_free: false },
+  });
+  const own = (id: string, status: string) => ({
+    ...job(id, status),
+    ...{ cost_cents: 0, is_free: true },
   });
   const then = [
     job('排队', 'queued'),
@@ -114,6 +125,8 @@ test('备份之后交过供应商的算哪些：没有交上去的、太忙停�
     job('太忙没有动', 'unknown', 3),
     job('太忙刚点了再试', 'unknown', 3),
     job('状态不明', 'unknown'),
+    own('自己的机器', 'queued'),
+    own('自己的机器，还在排队', 'queued'),
   ];
   const now = [
     job('排队', 'succeeded', 0, 'settled'),
@@ -126,8 +139,30 @@ test('备份之后交过供应商的算哪些：没有交上去的、太忙停�
     job('状态不明', 'cancelled', 0, 'released'),
     job('新的', 'submitted'),
     job('新的，没有扣费', 'failed', 0, 'released'),
+    own('自己的机器', 'submitted'),
+    own('自己的机器，还在排队', 'queued'),
   ];
-  expect(compareJobs(now, then)).toEqual({ count: 4, cents: 1000 });
+  expect(compareJobs(now, then)).toEqual({ count: 4, cents: 1000, free: 1 });
+});
+
+test('恢复之前的说明：自己部署的和要花钱的分开写，不叫人去控制台核对', ({ expect }) => {
+  const none = { unknown: 0, onOwnMachine: 0, failed: 0, retried: 0 };
+  const own = describeSettled({ ...none, onOwnMachine: 2 }).join();
+  expect(own).toContain('备份里有 2 个任务还没有交给自己部署的机器');
+  expect(own).not.toMatch(/控制台|供应商|预算/);
+  const both = describeSettled({ ...none, unknown: 1, onOwnMachine: 2 });
+  expect(both[0]).toContain('有 1 个真实任务还没有交给供应商');
+  expect(both.at(-1)).toContain('有 2 个任务还没有交给自己部署的机器');
+
+  expect(describeLater({ count: 0, cents: 0, free: 0 })).toBe('备份之后没有提交过要花真钱的任务');
+  expect(describeLater({ count: 0, cents: 0, free: 3 })).toMatch(
+    /^备份之后没有提交过要花真钱的任务。另外给自己部署的机器交过 3 个，不收钱/,
+  );
+  expect(describeLater({ count: 2, cents: 500, free: 1 })).toMatch(
+    /提交过 2 个真实任务，共 5\.00 元.*另外给自己部署的机器交过 1 个/,
+  );
+  expect([hasLater(null), hasLater({ count: 0, cents: 0, free: 1 })]).toEqual([true, true]);
+  expect(hasLater({ count: 0, cents: 0, free: 0 })).toBe(false);
 });
 
 test.concurrent('恢复之后，备份里排队的真实任务不再交；有编号的接着取；说清楚之后花了多少', async ({
@@ -155,6 +190,16 @@ test.concurrent('恢复之后，备份里排队的真实任务不再交；有编
     await expect
       .poll(async () => (await me.readJob(queued.id)).problem, { timeout: 40_000 })
       .toContain('余额');
+    // 还有一个要交给自己部署的机器，它没有开。
+    await me.post('/api/providers', {
+      ...{ requestId: crypto.randomUUID(), name: '我的机器', protocol: 'self_hosted_magi' },
+      ...{ auth: 'none', baseUrl: `http://127.0.0.1:${await freePort()}` },
+    });
+    const ownShot = await newShot();
+    await me.post(`/api/segments/${ownShot.segment.id}/video-model`, {
+      ...{ videoModel: 'self-hosted-magi-2', replaces: 'magi-2' },
+    });
+    const own = await me.submitVideo(ownShot);
     const backup = backupIn(await gfsOk(home.root, ['backup']));
 
     // 备份之后充了值，排队的交上去了，又另外提交了一个，都做好了。
@@ -182,6 +227,10 @@ test.concurrent('恢复之后，备份里排队的真实任务不再交；有编
     const yuan = ((spent?.cents ?? 0) / 100).toFixed(2);
     expect(output).toContain(`备份之后提交过 2 个真实任务，共 ${yuan} 元`);
     expect(output).toContain('有 1 个真实任务还没有交给供应商');
+    expect(output).toContain('有 1 个任务还没有交给自己部署的机器');
+    const ownNow = await me.readJob(own.id);
+    expect(ownNow.status).toBe('unknown');
+    expect(ownNow.problem).not.toMatch(/扣过费|控制台/);
     const unknown = await me.readJob(queued.id);
     expect(unknown).toMatchObject({ status: 'unknown', costState: 'reserved' });
     expect(unknown.problem).toMatch(/恢复了 \d{4}-\d\d-\d\d \d\d:\d\d 的备份.*请到控制台核对/);

@@ -1,8 +1,9 @@
 import type { Database } from '@green-fruit/db';
+import { findVideoModel } from '@green-fruit/models';
 import { type Kysely, sql, type Transaction } from 'kysely';
 import { anyOf } from './any-of.ts';
 import { fingerprintOf } from './freshness.ts';
-import { findBusy, type Obstacle } from './regroup.ts';
+import { describeTurnsReal, findBusy, type Obstacle } from './regroup.ts';
 
 type Row = Record<string, unknown> & { id: string };
 type ShotRow = Record<string, unknown> & { shot_id: string };
@@ -54,6 +55,43 @@ export async function readRows(db: Kysely<Database>, episodeId: string): Promise
 }
 
 export const hashOf = (rows: EpisodeRows) => fingerprintOf(rows);
+
+/** 撤销之后，哪些镜头换回以前的模型，从不花钱变成真的花钱。换剧本时删掉的、撤销才回来的不算，现在没有在用。 */
+export async function findUndoTurnsReal(
+  db: Kysely<Database>,
+  episodeId: string,
+  id: string,
+): Promise<string[]> {
+  const { before: all, work_model } = await db
+    .selectFrom('rescripts')
+    .innerJoin('episodes', 'episodes.id', 'rescripts.episode_id')
+    .innerJoin('works', 'works.id', 'episodes.work_id')
+    .select(['rescripts.before', 'works.video_model as work_model'])
+    .where('rescripts.id', '=', id)
+    .executeTakeFirstOrThrow();
+  const before = all as BeforeRescript;
+  const now = await readRows(db, episodeId);
+  const modelsOf = ({ shots, segments }: EpisodeRows) => {
+    const own = new Map(segments.map((row) => [row.id, row.video_model as string | null]));
+    return new Map(
+      shots.map((shot) => [
+        shot.id,
+        findVideoModel(own.get(String(shot.segment_id)) ?? work_model),
+      ]),
+    );
+  };
+  const current = modelsOf(now);
+  const numberOf = new Map(before.shots.map((shot) => [shot.id, Number(shot.number)]));
+  const changed = [...modelsOf(before)].flatMap(([shotId, back]) => {
+    const old = current.get(shotId);
+    return back && old && back !== old ? [{ ids: [shotId], old, back }] : [];
+  });
+  const label = (ids: readonly string[]) =>
+    `镜头 ${ids.map((one) => numberOf.get(one)).join('、')} `;
+  return [...Map.groupBy(changed, ({ back }) => back)].flatMap(([back, groups]) =>
+    describeTurnsReal(groups, back, label, '撤销之后'),
+  );
+}
 
 /**
  * 为什么不能撤销，能撤销时为 null。撤销会删掉换剧本时新加的镜头、段和台词，花过钱的结果就再也选不回来，

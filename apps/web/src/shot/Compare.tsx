@@ -361,7 +361,7 @@ function Running() {
   const text = parts.join('，');
   return (
     <div className="generating">
-      <span>
+      <span className="generating-text">
         {text}
         {idle[0] && <JumpButton to={`job-${idle[0].id}`}>去看看</JumpButton>}
       </span>

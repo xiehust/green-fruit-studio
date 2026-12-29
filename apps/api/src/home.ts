@@ -585,7 +585,7 @@ async function readTodos(
   const episodesOf = Map.groupBy(episodes, (episode) => episode.work_id);
   const shotsOf = Map.groupBy(shots, (shot) => shot.episode_id);
   const failuresOf = Map.groupBy(
-    failures.filter((failure) => !failure.isDismissed && !failure.stopped),
+    failures.filter((failure) => !failure.isDismissed && !failure.endedByPerson),
     (failure) => failure.shotId,
   );
 
@@ -715,7 +715,7 @@ async function readUnapproved(db: Kysely<Database>): Promise<Map<string, Blockin
 }
 
 /**
- * 收起提醒，所有成员共用。重复收起没有影响，拆分稿改过之后可以再收起。和钱有关的任务不能收起，
+ * 收起提醒，所有成员共用。重复收起没有影响，拆分稿改过、任务接着查之后又停下的，可以再收起。和钱有关的任务不能收起，
  * 所以只认已经失败的；认不出的编号直接忽略，因为可能刚被别人处理过。
  */
 export async function dismissReminders(
@@ -727,7 +727,8 @@ export async function dismissReminders(
     insert into dismissed_reminders (work_id, job_id, dismissed_by)
     select work_id, id, ${userId}::uuid from jobs
       where id = ${anyOf(jobIds)} and status = 'failed'
-    on conflict do nothing`.execute(db);
+    on conflict (job_id) do update
+      set created_at = excluded.created_at, dismissed_by = excluded.dismissed_by`.execute(db);
   await sql`
     insert into dismissed_reminders (work_id, breakdown_id, dismissed_by)
     select work_id, id, ${userId}::uuid from breakdowns

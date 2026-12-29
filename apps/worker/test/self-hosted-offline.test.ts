@@ -1,5 +1,5 @@
 import { transitions } from '@green-fruit/jobs';
-import type { EpisodeProgress, Job, Provider } from '@green-fruit/shared';
+import type { EpisodeProgress, Home, Job, Provider } from '@green-fruit/shared';
 import { expect, test } from 'vitest';
 import { messages } from './magi-support.ts';
 import { RELEASED, selfHostedForEachTest } from './self-hosted-support.ts';
@@ -181,7 +181,9 @@ test('恢复备份之后：还在等机器打开的也不自动再交，不说�
   await until(job, ({ stall }) => stall === 'off');
   await stop();
   const { db } = context.studio;
-  expect(await transitions.settleRestored(db, '2026-12-29 15:30')).toMatchObject({ unknown: 1 });
+  expect(await transitions.settleRestored(db, '2026-12-29 15:30')).toMatchObject({
+    ...{ unknown: 0, onOwnMachine: 1 },
+  });
   const restored = await context.me.readJob(job.id);
   expect(restored).toMatchObject({ status: 'unknown', stall: null });
   expect(restored.problem).toContain('恢复了 2026-12-29 15:30 的备份');
@@ -192,4 +194,68 @@ test('恢复备份之后：还在等机器打开的也不自动再交，不说�
   expect((await act(job, 'resolve', { action: 'not_submitted' })).statusCode).toBe(200);
   await wait(await context.me.submitVideo(context.shot), 'succeeded');
   expect(context.omni.count('create')).toBe(1);
+});
+
+test('机器刚开好、正在传素材：不再写机器没开', async () => {
+  await context.omni.turnOff();
+  await start();
+  const job = await context.me.submitVideo(context.shot);
+  await until(job, ({ stall }) => stall === 'off');
+  const sending = Promise.withResolvers<void>();
+  context.omni.next('create', ({ response, proceed }) => {
+    void sending.promise.then(() => {
+      const { status, body } = proceed();
+      response.writeHead(status, { 'content-type': 'application/json' });
+      response.end(JSON.stringify(body));
+    });
+    return null;
+  });
+  await context.omni.turnOnAgain();
+  await until(job, ({ status, stall }) => status === 'submitting' && stall === null);
+  sending.resolve();
+  await wait(job, 'succeeded');
+  expect(context.omni.count('create')).toBe(1);
+});
+
+test('自己停下的要提醒，由人结束的不用；结束之后接着查又停下、收起之后又停下，都重新提醒', async () => {
+  context.omni.state.runMs = null;
+  await start(300);
+  const { me, omni } = context;
+  const remind = async () => {
+    const query = new URLSearchParams({ monthStart: '2026-01-01T00:00:00Z' });
+    const { todos } = (await me.send('GET', `/api/home?${query}`)).json<Home>();
+    return todos.items.flatMap((todo) =>
+      todo.kind === 'failed' ? todo.failures.map(({ jobId }) => jobId) : [],
+    );
+  };
+  const job = await me.submitVideo(context.shot);
+  await until(job, ({ providerStatus }) => providerStatus === 'running');
+  omni.break('query', () => ({ status: 500, body: {} }));
+  await wait(job, 'failed');
+  expect(await remind()).toEqual([job.id]);
+
+  // 收起之后不提；接着查，又自己停下，重新提醒；还能再收起。
+  const dismiss = () => me.send('POST', '/api/home/dismissals', { body: { jobIds: [job.id] } });
+  expect((await dismiss()).statusCode).toBeLessThan(300);
+  expect(await remind()).toEqual([]);
+  await act(job, 'resume');
+  await wait(job, 'failed');
+  expect(await remind()).toEqual([job.id]);
+  await dismiss();
+  expect(await remind()).toEqual([]);
+
+  // 由人结束的已经知道了；接着查，又自己停下的不知道。
+  omni.repair();
+  await act(job, 'resume');
+  await until(job, ({ providerStatus }) => providerStatus === 'running');
+  await context.studio.pool.query(
+    `update jobs set overdue_at = now() - interval '1 second' where id = $1`,
+    [job.id],
+  );
+  expect((await act(job, 'stop-waiting', { charged: false })).statusCode).toBe(200);
+  expect(await remind()).toEqual([]);
+  omni.break('query', () => ({ status: 500, body: {} }));
+  await act(job, 'resume');
+  await wait(job, 'failed');
+  expect(await remind()).toEqual([job.id]);
 });

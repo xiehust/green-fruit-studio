@@ -402,15 +402,22 @@ test('被停着的视频挡住时，能直接点过去处理，决定还在；�
   await page.getByRole('button', { name: '全部改好' }).click();
   await expect(page.getByRole('button', { name: '撤销这一次' })).toBeVisible();
 
+  let undo: object = { can: true, why: '', place: null, turnsReal: ['撤销之后会真的花钱'] };
   await page.route('**/rescripts', async (route) => {
     const response = await route.fetch();
     const { records, ...rest } = await response.json();
-    const undo = { can: false, why: '镜头 6 有视频因为余额不足停着', place: 'held' };
     await route.fulfill({
       response,
       json: { ...rest, records: records.map((one: object) => ({ ...one, undo })) },
     });
   });
+  await page.reload();
+  // 从不花钱变成真的花钱的，撤销之前先写明。
+  await page.getByRole('button', { name: '撤销这一次' }).click();
+  expect(await answer(page, '撤销这一次换剧本？', '取消')).toContain('撤销之后会真的花钱。');
+  undo = {
+    ...{ can: false, why: '镜头 6 有视频因为余额不足停着', place: 'held', turnsReal: [] },
+  };
   await page.reload();
   await expect(page.getByText('不能撤销：镜头 6 有视频因为余额不足停着')).toBeVisible();
   await page.getByRole('link', { name: '去处理停下的视频' }).click();

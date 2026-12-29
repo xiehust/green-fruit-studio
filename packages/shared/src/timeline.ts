@@ -1,4 +1,4 @@
-import type { Activity, ShotProgress } from './jobs.ts';
+import { type Activity, isIdle, type ShotProgress } from './jobs.ts';
 import type { ShotSize } from './shots.ts';
 import { SPEECH_GAP_MS, SPEECH_LEAD_MS, SPEECH_TAIL_MS } from './speech-timing.ts';
 import type { AspectRatio } from './works.ts';
@@ -126,7 +126,10 @@ export const TIMELINE_STATE_LABELS: Record<TimelineState, string> = {
   none: '还没有',
 };
 
-/** 停下来等人的先显示；正在生成的其次，因为结果马上会变。 */
+/**
+ * 停下来等人的先显示；正在生成的其次，因为结果马上会变。机器没开、查不到进展的不会自己做好，要人去看看，所以算待
+ * 处理。
+ */
 export function timelineStateOf({
   stage,
   active,
@@ -134,6 +137,7 @@ export function timelineStateOf({
   failure,
 }: Pick<ShotProgress, 'stage' | 'active' | 'attentionJobId' | 'failure'>): TimelineState {
   if (attentionJobId) return 'todo';
+  if (isIdle(active)) return 'todo';
   if (active) return 'busy';
   if (stage === 'selected') return 'selected';
   return stage === 'to_select' || stage === 'expired' || failure ? 'todo' : 'none';

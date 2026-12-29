@@ -178,7 +178,13 @@ export interface RescriptRecord {
   summary: RescriptSummary;
   undone: { at: string; by: string } | null;
   /** 现在能不能撤销，不能时说明原因。已经撤销过的为 null。 */
-  undo: { can: boolean; why: string; place: RecordsPlace | null } | null;
+  undo: {
+    can: boolean;
+    why: string;
+    place: RecordsPlace | null;
+    /** 撤销之后换回以前的模型，从不花钱变成真的花钱的。 */
+    turnsReal: string[];
+  } | null;
 }
 export interface EpisodeRescripts {
   episode: RescriptEpisodeView;

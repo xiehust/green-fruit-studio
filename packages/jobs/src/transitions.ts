@@ -49,6 +49,10 @@ const FRESH = { attempts: 0, next_attempt_at: NOW, problem: '', ...NOT_STALLED }
 
 const yuan = (cents: number) => `${(cents / 100).toFixed(2)} 元`;
 
+/** 用自己部署的模型做的，不收钱。 */
+export const isFreeJob = (job: { model: string; simulated: boolean }): boolean =>
+  videoModelOf(job)?.free === true;
+
 /** 发出请求时的任务。供应商的回答说的是那时的编号，不一定是现在的。 */
 export type Sent = Pick<Selectable<Database['jobs']>, 'id' | 'status' | 'provider_job_id'>;
 
@@ -178,6 +182,16 @@ export const startSubmitting = (
       vendor_account: account ?? null,
     },
   });
+
+/** 机器开着，正在把素材传过去。没有交成时 returnToQueue 会再记上，总共等了多久由 refused_since 算，不受影响。 */
+export async function clearStall(db: Db, sent: Sent): Promise<void> {
+  await db
+    .updateTable('jobs')
+    .set(NOT_STALLED)
+    .where(unchanged(sent))
+    .where('stall', 'is not', null)
+    .execute();
+}
 
 /** 没有收到上一次的回答，马上再交一次。预算和“提交中”都不变，人不能取消，因为可能已经收到了。 */
 export const startResubmitting = (db: Db, sent: Sent) =>
@@ -549,7 +563,7 @@ export async function settleRestored(
     .orderBy(sql`kind = 'image_prompt'`)
     .orderBy('id')
     .execute();
-  const count: Settled = { unknown: 0, failed: 0, retried: 0 };
+  const count: Settled = { unknown: 0, onOwnMachine: 0, failed: 0, retried: 0 };
   const why = `恢复了 ${takenAt} 的备份，这个任务当时还没有交给供应商，之后可能已经交过、扣过费`;
   const cleared = {
     provider_status: null,
@@ -576,7 +590,8 @@ export async function settleRestored(
       continue;
     }
     // 自己部署的不收钱，也没有控制台。
-    const problem = videoModelOf(row)?.free
+    const isFree = isFreeJob(row);
+    const problem = isFree
       ? `恢复了 ${takenAt} 的备份，这个任务当时还没有交给你的机器，之后可能已经交过`
       : `${why}。请到控制台核对`;
     await move(db, id, {
@@ -591,7 +606,8 @@ export async function settleRestored(
         busy_refusals: 0,
       },
     });
-    count.unknown += 1;
+    if (isFree) count.onOwnMachine += 1;
+    else count.unknown += 1;
   }
   const busy = await db
     .selectFrom('jobs')
@@ -616,8 +632,10 @@ export async function settleRestored(
 }
 
 export interface Settled {
-  /** 改成“状态不明”的。 */
+  /** 改成“状态不明”的，要到供应商的控制台核对。 */
   unknown: number;
+  /** 也改成“状态不明”，但是交给自己部署的机器的，不收钱，不用核对。 */
+  onOwnMachine: number;
   /** 改成“没有成功”的。 */
   failed: number;
   /** 供应商太忙停下的图，备份之后可能又试过。 */

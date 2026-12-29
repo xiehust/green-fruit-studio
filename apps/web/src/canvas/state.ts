@@ -6,7 +6,8 @@ import type {
   ShotSummary,
   TimelineState,
 } from '@green-fruit/shared';
-import { timelineStateOf } from '@green-fruit/shared';
+import { isIdle, timelineStateOf } from '@green-fruit/shared';
+import { ACTIVITY_LABELS } from '../stages.ts';
 import type { Tone } from '../ui/Badge.tsx';
 import { referenceKey } from './layout.ts';
 
@@ -61,6 +62,32 @@ export function countStates(shots: readonly ShotProgress[]): Record<TimelineStat
   return counts;
 }
 
+/** 有任务在进行的镜头：真的在做的几个，和机器没开、查不到进展的几个。停着的另外写。 */
+export function countActive(shots: readonly ShotProgress[]) {
+  const going = shots.filter(({ active }) => active && active !== 'paused' && !isIdle(active));
+  const idle = Map.groupBy(
+    shots.flatMap(({ active }) => (isIdle(active) ? active : [])),
+    (active) => active,
+  );
+  return {
+    going: going.length,
+    idle: [...idle].map(([active, own]) => `${own.length} 个镜头${ACTIVITY_LABELS[active]}`),
+  };
+}
+
+/** 没有要做的事时，说明在等什么。 */
+export function describeRest(shots: readonly ShotProgress[]): string {
+  if (shots.length === 0) return '先新建镜头，写好画面和台词。';
+  const { going, idle } = countActive(shots);
+  if (idle.length > 0) {
+    const others = going > 0 ? '其余的正在做，做好了再选用。' : '';
+    return `${idle.join('，')}，恢复之后会自动接着做，太久了会先停下。${others}`;
+  }
+  return shots.every(({ stage }) => stage === 'selected')
+    ? '全部镜头都选用好了。'
+    : '剩下的正在做，做好了再选用。';
+}
+
 /** 卡片下面的一个小标记：做到哪了，以及念给读屏软件的话。 */
 export interface Mark {
   tone: Tone | undefined;
@@ -83,7 +110,9 @@ export function marksOf(shot: ShotProgress): { speech: Mark | null; video: Mark;
     video:
       candidates > 0
         ? { tone: expired ? 'warn' : 'ok', text: `${candidates} 个候选` }
-        : { tone: active ? 'run' : undefined, text: active ? '正在做' : '还没有视频' },
+        : isIdle(active)
+          ? { tone: 'warn', text: ACTIVITY_LABELS[active] }
+          : { tone: active ? 'run' : undefined, text: active ? '正在做' : '还没有视频' },
     selection: hasSelection
       ? { tone: expired ? 'warn' : 'ok', text: '选用了' }
       : { tone: candidates > 0 ? 'warn' : undefined, text: '还没选用' },

@@ -172,6 +172,8 @@ export interface VideoSubmission {
   seed?: number;
   /** upload 返回的引用，和 files 一一对应。供应商不用先上传时没有。 */
   uploads?: string[];
+  /** 自己部署的机器确实开着，马上要把素材传过去。只用来更新界面，不能抛出错误。 */
+  onReady?: () => Promise<void>;
 }
 
 export type VideoStatus =

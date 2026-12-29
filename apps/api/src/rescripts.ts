@@ -44,6 +44,7 @@ import { lockEpisode, type RescriptState, readRescriptState } from './rescript-s
 import {
   type BeforeRescript,
   type EpisodeRows,
+  findUndoTurnsReal,
   hashOf,
   readLinks,
   readRows,
@@ -852,6 +853,7 @@ export const readRescripts = (db: Kysely<Database>, episodeId: string): Promise<
       .execute();
     const last = rows.find((row) => row.undone_at === null);
     const why = last && (await whyNotUndo(snapshot, episodeId, last.id));
+    const turnsReal = last && !why ? await findUndoTurnsReal(snapshot, episodeId, last.id) : [];
     return {
       episode,
       records: rows.map((row) => ({
@@ -868,8 +870,8 @@ export const readRescripts = (db: Kysely<Database>, episodeId: string): Promise<
         undo: row.undone_at
           ? null
           : row !== last
-            ? { can: false, why: LATER.text, place: null }
-            : { can: !why, why: why?.text ?? '', place: why?.place ?? null },
+            ? { can: false, why: LATER.text, place: null, turnsReal: [] }
+            : { can: !why, why: why?.text ?? '', place: why?.place ?? null, turnsReal },
       })),
     };
   });
