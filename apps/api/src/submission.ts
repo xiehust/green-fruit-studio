@@ -57,7 +57,7 @@ export const submit = (
     ...input,
     ...(recheck && {
       recheck: async (trx) => {
-        await lockContent(trx, input.jobs);
+        await lockContent(trx, input);
         return recheck(trx);
       },
     }),
@@ -70,12 +70,29 @@ export const submit = (
   });
 
 /**
- * 锁住这些任务要拍的镜头，和它们所在的段、场、集。先后和 lockEpisode 一样（作品已经由 submitJobs 锁住），
- * 不然会互相等。只挡住修改，不挡别的读和提交。
+ * 锁住报价时看的内容：这些任务要拍的镜头和它们所在的集、场、段，里面的台词，再是角色、造型和地点。
+ * 正在换音色、重新定稿的，等它写完再看。只挡住修改，不挡别的读和提交。
+ *
+ * 先后和别处一样，不然会互相等：前面几样和 lockEpisode 一样（作品已经由 submitJobs 锁住），角色在造型之前和
+ * 定稿时的 lockReference 一样，同一张表里按编号和确认拆分稿一样。
  */
-async function lockContent(trx: Transaction<Database>, jobs: readonly NewJob[]) {
+async function lockContent(
+  trx: Transaction<Database>,
+  { workId, jobs }: { workId: string; jobs: readonly NewJob[] },
+) {
   const ids = jobs.flatMap((job) => ('shotId' in job ? job.shotId : []));
-  const { rows } = await sql<{
+  const lock = (
+    table: 'episodes' | 'scenes' | 'segments' | 'shots' | 'lines' | 'looks' | 'locations',
+    own: readonly string[],
+  ) =>
+    trx
+      .selectFrom(table)
+      .select('id')
+      .where('id', '=', anyOf([...new Set(own)]))
+      .orderBy('id')
+      .forShare()
+      .execute();
+  const { rows: shots } = await sql<{
     id: string;
     segment_id: string;
     scene_id: string;
@@ -84,20 +101,57 @@ async function lockContent(trx: Transaction<Database>, jobs: readonly NewJob[]) 
     select shots.id, shots.segment_id, shots.scene_id, scenes.episode_id
     from shots join scenes on scenes.id = shots.scene_id
     where shots.segment_id in (select segment_id from shots where id = ${anyOf(ids)})`.execute(trx);
-  for (const [table, own] of [
-    ['episodes', rows.map((row) => row.episode_id)],
-    ['scenes', rows.map((row) => row.scene_id)],
-    ['segments', rows.map((row) => row.segment_id)],
-    ['shots', rows.map((row) => row.id)],
-  ] as const) {
-    await trx
-      .selectFrom(table)
-      .select('id')
-      .where('id', '=', anyOf([...new Set(own)]))
-      .orderBy('id')
-      .forShare()
-      .execute();
-  }
+  const shotIds = shots.map((row) => row.id);
+  await lock(
+    'episodes',
+    shots.map((row) => row.episode_id),
+  );
+  await lock(
+    'scenes',
+    shots.map((row) => row.scene_id),
+  );
+  await lock(
+    'segments',
+    shots.map((row) => row.segment_id),
+  );
+  await lock('shots', shotIds);
+  // 镜头和场都锁住了，用到哪些台词、造型和地点就不会再变。
+  const lines = await trx
+    .selectFrom('lines')
+    .select('id')
+    .where('shot_id', '=', anyOf(shotIds))
+    .execute();
+  // 换选用的配音时锁的是台词。
+  await lock(
+    'lines',
+    lines.map((row) => row.id),
+  );
+  // 动作里写着的别的角色改了名，提示词也会变，所以不只看出场和说话的。
+  await trx
+    .selectFrom('characters')
+    .select('id')
+    .where('work_id', '=', workId)
+    .orderBy('id')
+    .forShare()
+    .execute();
+  const cast = await trx
+    .selectFrom('shot_cast')
+    .select('look_id')
+    .where('shot_id', '=', anyOf(shotIds))
+    .execute();
+  await lock(
+    'looks',
+    cast.map((row) => row.look_id),
+  );
+  const places = await trx
+    .selectFrom('scenes')
+    .select('location_id')
+    .where('id', '=', anyOf(shots.map((row) => row.scene_id)))
+    .execute();
+  await lock(
+    'locations',
+    places.map((row) => row.location_id),
+  );
 }
 
 export const speechPending = () =>
