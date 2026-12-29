@@ -1,4 +1,4 @@
-import { rm, stat, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type MediaStore, runFfmpeg } from '@green-fruit/media';
@@ -14,6 +14,8 @@ const SIZES: Record<AspectRatio, { width: number; height: number }> = {
   '9:16': { width: 768, height: 1366 },
 };
 const FPS = 24;
+/** 画面每秒动几次。动漫常用“一拍二”，缓慢的移动看不出差别，画起来快一倍。 */
+const MOVES_PER_SECOND = 12;
 /** 雨每秒落下几个画面的高度。 */
 const RAIN_SPEED = 1.5;
 
@@ -35,7 +37,7 @@ export async function renderVideo(
   take: number,
   media: MediaStore,
   signal: AbortSignal,
-): Promise<{ path: string; size: number; remove: () => Promise<void> }> {
+): Promise<Buffer> {
   const frame = SIZES[aspectRatio];
   const { width, height } = frame;
   const picture = await compose(
@@ -46,7 +48,6 @@ export async function renderVideo(
   );
   signal.throwIfAborted();
   const directory = await media.createTemporary();
-  const remove = () => rm(directory, { recursive: true, force: true });
   try {
     const { scene, people, rain, view } = picture;
     const layers = [scene, people, rain].filter((layer) => layer !== null);
@@ -58,10 +59,10 @@ export async function renderVideo(
         return ['-f', 'rawvideo', '-pixel_format', 'rgba', '-video_size', size, '-i', path];
       }),
     );
-    const frames = durationSeconds * FPS;
-    // 静止的一张反复用，只解码一次。
+    const frames = durationSeconds * MOVES_PER_SECOND;
+    // 静止的一张反复用，只解码一次。多给一张，补成 24 帧时结尾才不会少，再由 -t 截到正好。
     const still = (format: string) =>
-      `scale=out_color_matrix=bt709:out_range=tv,format=${format},loop=-1:1,fps=${FPS},trim=end_frame=${frames}`;
+      `scale=out_color_matrix=bt709:out_range=tv,format=${format},loop=-1:1,fps=${MOVES_PER_SECOND},trim=end_frame=${frames + 1}`;
     const margin = Math.round(Math.min(width, height) * 0.026);
     const fallen = `mod(t*${RAIN_SPEED},1)`;
     const enlarge = scene.width < width ? `,scale=${width}:${height}:flags=bilinear` : '';
@@ -75,7 +76,7 @@ export async function renderVideo(
           ]
         : []),
       `[${layers.length}:v]scale=${Math.round(Math.min(width, height) * 0.26)}:-2[label]`,
-      `[scene][label]overlay=W-w-${margin}:${margin},format=yuv420p[out]`,
+      `[scene][label]overlay=W-w-${margin}:${margin},fps=${FPS},format=yuv420p[out]`,
     ];
     const path = join(directory, 'video.mp4');
     await runFfmpeg(
@@ -94,10 +95,9 @@ export async function renderVideo(
       path,
       signal,
     );
-    return { path, size: (await stat(path)).size, remove };
-  } catch (error) {
-    await remove();
-    throw error;
+    return await readFile(path);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
 }
 
@@ -105,7 +105,7 @@ export async function renderVideo(
 function moving({ start, end, sway }: View, frames: number): string {
   const edge = (side: keyof View['start']) =>
     `(${start[side].toFixed(5)}+${(end[side] - start[side]).toFixed(5)}*in/${frames})`;
-  const [across, down] = [`${sway}*sin(in/9)`, `${sway}*sin(in/6.3+1)`];
+  const [across, down] = [`${sway}*sin(in/4.5)`, `${sway}*sin(in/3.2+1)`];
   const [left, right] = [`W*(${edge('left')}+${across})`, `W-W*(${edge('right')}-${across})`];
   const [top, bottom] = [`H*(${edge('top')}+${down})`, `H-H*(${edge('bottom')}-${down})`];
   const corners = {

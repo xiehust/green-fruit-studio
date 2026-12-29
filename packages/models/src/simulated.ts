@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { createReadStream } from 'node:fs';
 import { readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -24,6 +23,9 @@ import {
 const LONG_QUEUE_STEPS = 20;
 /** 后台任务进程自动重试下载的次数比它少，所以会先变成“下载失败”，等人手动重试。 */
 const BROKEN_DOWNLOADS = 3;
+const SLOW_CHUNKS = 3;
+/** 记住最近画好的几段视频。每段不到几 MB。 */
+const KEPT_VIDEOS = 8;
 
 export interface SimulatedOptions {
   db: Kysely<Database>;
@@ -46,6 +48,25 @@ export function createSimulatedVideoVendor({ db, media, stepMs }: SimulatedOptio
       .where('kind', '=', 'video')
       .executeTakeFirst();
     return row && { ...row, payload: row.payload as VideoPayload, age_ms: Number(row.age_ms) };
+  };
+  const rendered = new Map<string, Buffer>();
+  /** 和真的供应商一样，一个请求只画一次，下载失败再来时给的是同一份。 */
+  const render = async (
+    { id, payload }: { id: string; payload: VideoPayload },
+    signal: AbortSignal,
+  ) => {
+    const ready = rendered.get(id);
+    if (ready) return ready;
+    const video = await renderVideo(
+      payload,
+      await countEarlier(db, { id, payload }),
+      media,
+      signal,
+    );
+    rendered.set(id, video);
+    const [oldest] = rendered.keys();
+    if (rendered.size > KEPT_VIDEOS && oldest) rendered.delete(oldest);
+    return video;
   };
   const queueMs = (scenario: Scenario) =>
     scenario === 'long_queue' ? stepMs * LONG_QUEUE_STEPS : stepMs;
@@ -145,11 +166,11 @@ export function createSimulatedVideoVendor({ db, media, stepMs }: SimulatedOptio
       const slowMs = request.scenario === 'slow_download' ? stepMs : 0;
       // 断开时没有报错，也没有说总大小，只有检查内容才能发现。
       const truncated = request.scenario === 'download_truncated' && downloads === 1;
-      const take = await countEarlier(db, request);
-      const { path, size, remove } = await renderVideo(request.payload, take, media, signal);
-      const end = truncated ? Math.floor(size * 0.45) : size - 1;
+      const video = await render(request, signal);
+      const size = video.length;
+      const sent = truncated ? video.subarray(0, Math.floor(size * 0.45)) : video;
       return {
-        content: Readable.from(readFileSlowly(path, end, slowMs, remove, signal)),
+        content: Readable.from(sendSlowly(sent, slowMs, signal)),
         // “通不过检查”：内容是完整的，只是供应商说的大小不对。
         bytes: truncated ? null : request.scenario === 'check_fails' ? size + 1 : size,
       };
@@ -243,20 +264,16 @@ async function neverAnswer(stepMs: number): Promise<never> {
   throw new Error('等待供应商回答超时');
 }
 
-async function* readFileSlowly(
-  path: string,
-  end: number,
+/** slowMs 大于 0 时分成几块慢慢给，块数固定，视频大也不会等得更久。 */
+async function* sendSlowly(
+  video: Buffer,
   slowMs: number,
-  remove: () => Promise<void>,
   signal: AbortSignal,
 ): AsyncGenerator<Buffer> {
-  try {
-    for await (const chunk of createReadStream(path, { end, highWaterMark: 32 * 1024 })) {
-      yield chunk as Buffer;
-      if (slowMs > 0) await sleep(slowMs, undefined, { signal });
-    }
-  } finally {
-    await remove();
+  const size = slowMs > 0 ? Math.ceil(video.length / SLOW_CHUNKS) : 32 * 1024;
+  for (let at = 0; at < video.length; at += size) {
+    yield video.subarray(at, at + size);
+    if (slowMs > 0) await sleep(slowMs, undefined, { signal });
   }
 }
 

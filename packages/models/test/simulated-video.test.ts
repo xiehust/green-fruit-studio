@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -52,6 +52,12 @@ const studio = () =>
   draw(400, 600, (x, y) => (isPerson(x, y) ? RED : WALL.map((value) => value - y * 24)));
 const place = (color = BLUE) => draw(600, 600, () => color);
 
+const store = async (video: Buffer) => {
+  const path = join(directory, `${crypto.randomUUID()}.mp4`);
+  await writeFile(path, video);
+  return path;
+};
+
 const PROMPT = [
   '@图片1（正面）是人物1的人物参考，锁定脸。',
   '@图片2（全景）是场景参考，锁定空间。',
@@ -68,11 +74,12 @@ async function render(
     media,
     new AbortController().signal,
   );
-  const info = await inspectAudioVideo(video.path, 4000);
+  const source = await store(video);
+  const info = await inspectAudioVideo(source, 4000);
   /** 第几秒的画面，坐标是相对画面的比例。 */
   const frameAt = async (seconds: number) => {
     const path = join(directory, `${crypto.randomUUID()}.png`);
-    await runFfmpeg(['-ss', String(seconds), '-i', video.path, '-frames:v', '1'], path);
+    await runFfmpeg(['-ss', String(seconds), '-i', source, '-frames:v', '1'], path);
     const { data, info } = await sharp(path)
       .removeAlpha()
       .raw()
@@ -134,7 +141,7 @@ test('同一个镜头的几个候选看得出差别，每个都在缓慢移动',
   const takes = await Promise.all(
     [0, 1, 2].map(async (take) => {
       const { frameAt } = await render(images, { take });
-      const [start, end] = await Promise.all([frameAt(0), frameAt(3.9)]);
+      const [start, end] = await Promise.all([frameAt(0), frameAt(3.95)]);
       expect(difference(start.data, end.data)).toBeGreaterThan(3);
       return start.data;
     }),
@@ -170,7 +177,7 @@ test('声音就是送来的整段配音；没有配音时是静音', async () =>
       new AbortController().signal,
     );
     const raw = join(directory, `${crypto.randomUUID()}.s16le`);
-    await runFfmpeg(['-i', video.path, '-map', '0:a', '-ac', '1', '-f', 's16le'], raw);
+    await runFfmpeg(['-i', await store(video), '-map', '0:a', '-ac', '1', '-f', 's16le'], raw);
     const samples = await readFile(raw);
     let most = 0;
     for (let at = 0; at + 1 < samples.length; at += 2) {
