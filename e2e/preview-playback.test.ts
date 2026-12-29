@@ -22,46 +22,55 @@ const PLAN: PlannedShot[] = [
   { seconds: 4, video: 'selected' },
 ];
 
-test('做好的一集从头播到尾：换镜头没有停顿和黑屏，声音和画面对得上', async ({ page }, info) => {
-  test.setTimeout(300_000);
-  await watchPlayback(page);
-  const { timeline, shotIds } = await buildEpisode(page, '播放检查', PLAN);
-  await page.goto(`/shots/${shotIds[0]}`);
-  const preview = page.getByRole('region', { name: '整集预演' });
-  const stopWatching = await watchMainThread(page);
-  await preview.getByRole('button', { name: '播放' }).click();
-  await expect(preview.getByRole('button', { name: '播放' })).toBeVisible({
-    timeout: timeline.durationMs + 20_000,
-  });
-  const recording = await page.evaluate(() => window.playback);
-  const report = reportPlayback(timeline, recording, await stopWatching());
-  await info.attach('播放检查.json', {
-    body: JSON.stringify(report, null, 2),
-    contentType: 'application/json',
-  });
-  console.table(report.switches);
-  console.table(report.drifts);
-  console.log(
-    `全黑的画面 ${report.blackFrames} 次；配音开始的时间最多差 ${report.soundErrorMs} 毫秒；途中停下来等了 ${report.stops} 次`,
-  );
+/** 量的是几十毫秒，别的测试同时在跑就会抢机器。GitHub 上带 @单独跑 的不和别的一起，见 ci.yml。 */
+const ALONE = { tag: '@单独跑' };
 
-  expect(report.order).toEqual(timeline.shots.map(({ number }) => number));
-  expect(report.blackFrames).toBe(0);
-  expect(report.stops).toBe(0);
-  expect(report.soundErrorMs).toBeLessThan(LIMITS.driftMs);
-  const own = report.switches.flatMap(({ ownMs }) => ownMs ?? []);
-  for (const ownMs of own) expect(Math.abs(ownMs)).toBeLessThan(LIMITS.lateMs);
-  expect(middle(report.switches.map(({ lateMs }) => Math.abs(lateMs)))).toBeLessThan(LIMITS.lateMs);
-  for (const { usualMs } of report.drifts) expect(usualMs ?? 0).toBeLessThan(LIMITS.driftMs);
-  // 声卡一直走不稳的话，上面几乎什么都没有看，不能算通过。
-  const total = (key: 'frames' | 'skipped') =>
-    report.drifts.reduce((sum, drift) => sum + drift[key], 0);
-  expect(own.length, '看得准的换镜头').toBeGreaterThanOrEqual(2);
-  expect(total('frames'), '看得准的画面').toBeGreaterThan(total('skipped') / 3);
-  expect(middle(report.switches.flatMap(({ stillMs }) => stillMs ?? []))).toBeLessThan(
-    LIMITS.stillMs,
-  );
-});
+test(
+  '做好的一集从头播到尾：换镜头没有停顿和黑屏，声音和画面对得上',
+  ALONE,
+  async ({ page }, info) => {
+    test.setTimeout(300_000);
+    await watchPlayback(page);
+    const { timeline, shotIds } = await buildEpisode(page, '播放检查', PLAN);
+    await page.goto(`/shots/${shotIds[0]}`);
+    const preview = page.getByRole('region', { name: '整集预演' });
+    const stopWatching = await watchMainThread(page);
+    await preview.getByRole('button', { name: '播放' }).click();
+    await expect(preview.getByRole('button', { name: '播放' })).toBeVisible({
+      timeout: timeline.durationMs + 20_000,
+    });
+    const recording = await page.evaluate(() => window.playback);
+    const report = reportPlayback(timeline, recording, await stopWatching());
+    await info.attach('播放检查.json', {
+      body: JSON.stringify(report, null, 2),
+      contentType: 'application/json',
+    });
+    console.table(report.switches);
+    console.table(report.drifts);
+    console.log(
+      `全黑的画面 ${report.blackFrames} 次；配音开始的时间最多差 ${report.soundErrorMs} 毫秒；途中停下来等了 ${report.stops} 次`,
+    );
+
+    expect(report.order).toEqual(timeline.shots.map(({ number }) => number));
+    expect(report.blackFrames).toBe(0);
+    expect(report.stops).toBe(0);
+    expect(report.soundErrorMs).toBeLessThan(LIMITS.driftMs);
+    const own = report.switches.flatMap(({ ownMs }) => ownMs ?? []);
+    for (const ownMs of own) expect(Math.abs(ownMs)).toBeLessThan(LIMITS.lateMs);
+    expect(middle(report.switches.map(({ lateMs }) => Math.abs(lateMs)))).toBeLessThan(
+      LIMITS.lateMs,
+    );
+    for (const { usualMs } of report.drifts) expect(usualMs ?? 0).toBeLessThan(LIMITS.driftMs);
+    // 声卡一直走不稳的话，上面几乎什么都没有看，不能算通过。
+    const total = (key: 'frames' | 'skipped') =>
+      report.drifts.reduce((sum, drift) => sum + drift[key], 0);
+    expect(own.length, '看得准的换镜头').toBeGreaterThanOrEqual(2);
+    expect(total('frames'), '看得准的画面').toBeGreaterThan(total('skipped') / 3);
+    expect(middle(report.switches.flatMap(({ stillMs }) => stillMs ?? []))).toBeLessThan(
+      LIMITS.stillMs,
+    );
+  },
+);
 
 const middle = (values: readonly number[]) =>
   [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
