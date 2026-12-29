@@ -96,6 +96,13 @@ export async function createItem(page: Page, link: string, name: string, descrip
   await expect(page.getByRole('heading', { level: 1 })).toContainText(name);
 }
 
+/** 镜头右边的标签。画面和台词还没保存时会先问，这里不处理。 */
+export async function openTab(page: Page, name: '画面和台词' | '生成' | '记录') {
+  const tab = page.getByRole('tab', { name: new RegExp(`^${name}`) });
+  await tab.click();
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+}
+
 export const save = (page: Page) => page.getByRole('button', { name: '保存' }).click();
 
 /** 服务器收到并处理了请求，但浏览器没有收到回答。只影响下一次写请求。 */

@@ -1370,6 +1370,74 @@ details.inspector-section {
   display: block;
 }
 
+/* 右栏里的标签：标签条固定在上面，内容从边到边。 */
+.inspector .tabs {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  gap: 20px;
+  height: 50px;
+  padding: 0 18px;
+  background: var(--bg-panel);
+}
+
+.inspector .tab {
+  height: 50px;
+  font-size: 13px;
+}
+
+.tab-note {
+  color: var(--text-3);
+  font-size: var(--size-small);
+}
+
+.tab-dot {
+  width: 6px;
+  height: 6px;
+  background: var(--warn-bar);
+  border-radius: 50%;
+}
+
+.tab-panel {
+  outline: none;
+}
+
+.tab-panel > * + * {
+  border-top: 1px solid var(--line-strong);
+}
+
+/* 移过来时不要被标签条挡住。 */
+.tab-panel :is(.panel, .job) {
+  scroll-margin-top: 60px;
+}
+
+.tab-panel .panel {
+  background: none;
+  border-width: 0;
+  border-radius: 0;
+}
+
+.tab-panel .panel:not(:first-child) {
+  border-top-width: 1px;
+}
+
+.tab-panel .panel.next {
+  box-shadow: inset 3px 0 0 var(--warn-bar);
+}
+
+.inspector-problem {
+  padding: 14px 18px;
+}
+
+/* 没读到最新内容：一直看得到，不跟着滚走。 */
+.tabbed + .inspector-problem {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  background: var(--bg-panel);
+  border-top: 1px solid var(--line-strong);
+}
+
 details.inspector-section[open] > summary {
   margin-bottom: 14px;
 }
@@ -1668,7 +1736,7 @@ details.inspector-section[open] > summary {
 }
 
 .take .player {
-  flex: 1 0 320px;
+  flex: 1 1 100%;
 }
 
 .player .muted {
