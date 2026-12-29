@@ -31,6 +31,7 @@ import { type PriceMemory, PriceMemoryContext } from '../PriceHold.tsx';
 import { type ShotForm, toShotChanges, toShotForm } from '../ShotFields.tsx';
 import { usePlace } from '../shell/place.tsx';
 import { hasJustActed } from '../ui/movement.ts';
+import { useUnsaved } from '../unsaved.tsx';
 import { useLatest } from '../useLatest.ts';
 import { usePolling } from '../usePolling.ts';
 import { useRefreshOnReturn } from '../useRefreshOnReturn.ts';
@@ -162,14 +163,17 @@ interface Draft {
 export function ShotProvider({ shotId, ...props }: Props) {
   // 换镜头时下面整块重建，看过的价格记在这里：页面自己换的，付费按钮要停住；人自己换的，当成第一次看到。
   const price: PriceMemory = useRef(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  // 换过来时没有读到，表单已经不在了，写的只剩这一份，离开之前也要问。
+  useUnsaved(draft !== null);
   const before = useRef(shotId);
   useEffect(() => {
     if (before.current === shotId) return;
     before.current = shotId;
+    setDraft(null);
     if (hasJustActed()) price.current = null;
   }, [shotId]);
   const { state, latest, reload } = useShotData(shotId);
-  const [draft, setDraft] = useState<Draft | null>(null);
   const renew = useCallback(
     (next: Draft | null) => {
       setDraft(next);

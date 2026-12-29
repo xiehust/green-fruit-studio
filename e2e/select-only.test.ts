@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 import type { ShotJobs } from '@green-fruit/shared';
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
 import { listedShot, loseNextResponse, openReadyShot, shotList } from './support.ts';
 
@@ -12,6 +12,22 @@ const next = (page: Page) =>
   page
     .getByRole('region', { name: '候选', exact: true })
     .getByRole('link', { name: /^下一个(要处理|还没做完)的/ });
+
+/** 不滚动就整个看得到，也没有被别的盖住。click({ trial: true }) 会自己滚，看不出来。 */
+const expectUncovered = (target: Locator, what: string) =>
+  expect
+    .poll(
+      () =>
+        target.evaluate((element) => {
+          const { left, right, top, bottom } = element.getBoundingClientRect();
+          return [
+            [left + 4, top + 4],
+            [right - 4, bottom - 4],
+          ].every(([x = 0, y = 0]) => element.contains(document.elementFromPoint(x, y)));
+        }),
+      { message: what },
+    )
+    .toBe(true);
 
 /** 5 个镜头：1 和 4 各有一个候选，2、3 合成一段、有一个，5 有两个。 */
 async function openFive(page: Page, name: string) {
@@ -125,11 +141,10 @@ test('竖屏作品：“下一个要处理的”不用滚动就看得到，不�
       await page.goto(`/shots/${id}`);
       await expect(next(page), `${width}×${height}`).toBeInViewport({ ratio: 1 });
       // 没有被播放那一条盖住，也没有盖住选用。
-      await next(page).click({ trial: true });
-      const choose = page.getByRole('button', { name: '选用候选 1' });
+      await expectUncovered(next(page), `${width}×${height}：下一个`);
       if (id !== none.id) {
-        await expect(choose).toBeInViewport({ ratio: 1 });
-        await choose.click({ trial: true });
+        const choose = page.getByRole('button', { name: '选用候选 1' });
+        await expectUncovered(choose, `${width}×${height}：选用`);
       }
     }
   }
@@ -138,11 +153,62 @@ test('竖屏作品：“下一个要处理的”不用滚动就看得到，不�
   await listedShot(page, 2).click();
   await expect(page.getByText('和镜头 3 合成一段')).toBeVisible();
   await expect(next(page)).toBeInViewport({ ratio: 1 });
-  await page.getByRole('button', { name: '选用候选 1' }).click({ trial: true });
+  await expectUncovered(page.getByRole('button', { name: '选用候选 1' }), '合成一段：选用');
   await page.goto(`/shots/${shotId}`);
   await page.getByRole('button', { name: '选用候选 1' }).click();
   await expect(page.getByRole('article', { name: '候选 1', exact: true })).toContainText('已选用');
   await expect(next(page)).toBeInViewport({ ratio: 1 });
+});
+
+test('1280×720 竖屏，候选很多、内容也改过时，“选用”没有被播放那一条盖住', async ({ page }) => {
+  test.slow();
+  await page.setViewportSize({ width: 1280, height: 720 });
+  const { addShot, addCandidates, change, shotId } = await openReadyShot(page, {
+    name: '选用没盖住',
+  });
+  const six = await addShot();
+  await Promise.all([addCandidates(4), addCandidates(6, six)]);
+  const choose = page.getByRole('button', { name: /^选用候选/ });
+  const check = async (what: string) => {
+    for (const id of [shotId, six.id]) {
+      await page.goto(`/shots/${id}`);
+      await expect(choose).toHaveCount(3);
+      for (const one of await choose.all()) await expectUncovered(one, what);
+      await expectUncovered(next(page), what);
+    }
+  };
+  await check('没有改过');
+  await change(`/api/shots/${shotId}`, 2, { action: '转身走开' });
+  await change(`/api/shots/${six.id}`, 2, { action: '转身走开' });
+  await check('可能过期');
+});
+
+test('从画布过来的镜头很靠后，“都选用”也看得到；往上换镜头时，当前的不会被它盖住', async ({
+  page,
+}) => {
+  test.slow();
+  const { episodeId, addShot, addCandidates } = await openReadyShot(page, { name: '靠后的' });
+  let last = await addShot();
+  for (let count = 0; count < 10; count += 1) last = await addShot();
+  await addCandidates(1, last);
+  for (const [width, height] of [
+    [1280, 720],
+    [1440, 900],
+    [1680, 1050],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto(`/episodes/${episodeId}`);
+    await page.getByRole('link', { name: /1 个镜头等你选候选/ }).click();
+    await expect(page.getByRole('heading', { level: 1, name: '镜头 12' })).toBeVisible();
+    await expectUncovered(listedShot(page, 12), `${width}：镜头 12`);
+    await expectUncovered(all(page), `${width}：都选用`);
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await listedShot(page, 12).focus();
+  for (let count = 0; count < 9; count += 1) await page.keyboard.press('ArrowUp');
+  await expect(page.getByRole('heading', { level: 1, name: '镜头 3' })).toBeVisible();
+  await expectUncovered(listedShot(page, 3), '镜头 3');
+  await expectUncovered(all(page), '都选用');
 });
 
 for (const color of THEMES) {

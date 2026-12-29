@@ -307,3 +307,37 @@ test('一个都没有读到时接着等，有一个好了就先放它', async ()
   await settle();
   expect(player.getState()).toMatchObject({ playing: true, broken: { 1: 'loading' } });
 });
+
+test('半分钟还没有回答就当成读不到，可以重试；之后又读到了，照样加回来', async () => {
+  vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout'] });
+  const [slow, good, only] = [new FakeVideo(5), new FakeVideo(5), new FakeVideo(5)];
+  for (const video of [slow, only]) video.readyState = 0;
+  const { player } = start(slow, good);
+  player.play();
+  await vi.advanceTimersByTimeAsync(1100);
+  expect(player.getState()).toMatchObject({ playing: true, broken: { 1: 'loading' } });
+  await vi.advanceTimersByTimeAsync(30_000);
+  // 别的照样在放。
+  expect(player.getState()).toMatchObject({ playing: true, broken: { 1: 'failed' } });
+  slow.readyState = 4;
+  slow.dispatchEvent(new Event('canplay'));
+  expect(player.getState().broken).toEqual({});
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(player.getState().broken).toEqual({});
+
+  // 只有一个：写明没有读到，不一直转。
+  const { player: single } = start(only);
+  single.play();
+  await vi.advanceTimersByTimeAsync(31_100);
+  expect(single.getState()).toMatchObject({
+    playing: false,
+    waiting: false,
+    broken: { 1: 'failed' },
+  });
+  // 重试又一直没有回答，再等半分钟。
+  only.load = () => {};
+  single.retry('1');
+  expect(single.getState().broken).toEqual({ 1: 'loading' });
+  await vi.advanceTimersByTimeAsync(30_100);
+  expect(single.getState().broken).toEqual({ 1: 'failed' });
+});
