@@ -17,8 +17,9 @@ import {
   splitEpisodes,
 } from '@green-fruit/shared';
 import { expect } from 'vitest';
-import { createRandom, isFormatLine, type Random, randomScript } from './random.ts';
-import { FORMAT_LINES, SCRIPTS } from './scripts.ts';
+import { MARKED_SCRIPTS } from './marked-scripts.ts';
+import { createRandom, type Random, randomScript } from './random.ts';
+import { SCRIPTS } from './scripts.ts';
 
 export const NOTHING_KNOWN: KnownSettings = { characters: [], locations: [] };
 export const LIMITS = { minMs: 4000, maxMs: 15_000, stepMs: 1000 };
@@ -38,41 +39,141 @@ export async function breakDown(paragraphs: string[]) {
 export const check = (source: ScriptSource, content: BreakdownContent, known = NOTHING_KNOWN) =>
   checkBreakdown({ source, content, known, limits: LIMITS });
 
+/** 是不是一个有内容的字。由两个单位组成的字，算在前一个上。 */
+const isWord = (text: string, at: number) =>
+  /^[\p{L}\p{N}]/u.test(String.fromCodePoint(text.codePointAt(at) ?? 0));
+const BRACKETS: Record<string, string> = { '（': '）', '(': ')', '【': '】', '[': ']' };
+const QUOTES: Record<string, string> = { '“': '”', '「': '」', '『': '』', '"': '"' };
+
+/** 每个字是不是在成对的符号里面。没有合上的引号算到结尾，没有合上的括号不算。 */
+function insideOf(text: string, pairs: Record<string, string>, open: boolean): boolean[] {
+  const inside = Array.from(text, () => false).concat(
+    Array.from({ length: text.length - Array.from(text).length }, () => false),
+  );
+  for (let at = 0; at < text.length; at += 1) {
+    const close = pairs[text[at] ?? ''];
+    if (!close) continue;
+    const found = text.indexOf(close, at + 1);
+    const nested =
+      !open &&
+      Object.keys(pairs).some(
+        (one) => text.indexOf(one, at + 1) < found && text.indexOf(one, at + 1) !== -1,
+      );
+    if (found === -1 ? !open : nested) continue;
+    const end = found === -1 ? text.length : found;
+    for (let index = at + 1; index < end; index += 1) inside[index] = true;
+    at = end;
+  }
+  return inside;
+}
+
 /**
- * 找出没有交代去处的原文，应该总是空的。以原文本身为准，不看程序把它认成了什么：不是标题的
- * 每一段，要么在镜头里，要么主人标成“不要”，要么被列出来；写成“称呼：”的，要么有人念，要么
- * 被问过是不是台词。
+ * 逐个字对账，找出不声不响消失的字，应该总是空的。这里不用被测的代码，自己看原文：每个有内容的字
+ * 都要有人念，或者是台词前面的称呼、括号里的动作、镜头里的叙述，或者被列出来问主人，或者主人和
+ * 模型写明不要。标题和人物表里的字，要能在场的地点、时间或者角色的称呼里找到。
  */
 export function findLost(source: ScriptSource, content: BreakdownContent): string[] {
   const issues = check(source, content);
-  const listed = new Set(issues.flatMap((issue) => issue.paragraphs));
-  const dismissed = new Set(
-    content.dismissed.flatMap((key) => key.match(/^(?:missing|possible)_line:(\d+)/)?.[1] ?? []),
+  const listed = new Map<number, string[]>();
+  for (const issue of issues) {
+    const add = (paragraph: number, words: string) =>
+      listed.set(paragraph, [...(listed.get(paragraph) ?? []), words]);
+    if (issue.code === 'uncovered') {
+      for (const [at, paragraph] of issue.paragraphs.entries()) {
+        add(paragraph, issue.words?.[at] ?? '');
+      }
+    } else {
+      for (const words of issue.words ?? []) add(issue.paragraphs[0] ?? 0, words);
+    }
+    for (const { paragraph, text } of issue.items ?? []) add(paragraph, text);
+  }
+  const answered = new Set(
+    content.dismissed.flatMap((key) => {
+      const paragraph = /^(?:missing|possible)_line:(\d+)/.exec(key)?.[1];
+      return paragraph ? [Number(paragraph)] : [];
+    }),
   );
-  const inShots = new Set(shotsOf(content).flatMap((shot) => shot.paragraphs));
+  const placed = new Set(shotsOf(content).flatMap((shot) => shot.paragraphs));
+  const places = content.scenes.flatMap(({ location, time }) => [location, time]);
+  const people = content.characters.flatMap(({ name, aliases }) => [
+    name,
+    ...aliases.map((one) => one.name),
+  ]);
+
   return source.paragraphs.flatMap((text, index) => {
     const number = index + 1;
-    const line = text.trim();
-    if (isFormatLine(line) || FORMAT_LINES.has(line) || !/[\p{L}\p{N}]/u.test(line)) return [];
-    if (content.skipped.includes(number) || listed.has(number)) return [];
-    if (!inShots.has(number)) return [`第 ${number} 段没有去处：“${line}”`];
-    if (dismissed.has(String(number))) return [];
-
-    const spoken = linesOf(content).filter((one) => one.paragraph === number);
-    // 冒号后面的话。景别和字幕后面的不是。
-    const speech = /^[^：:。！？；，]{1,16}[：:](.*)$/.exec(line)?.[1] ?? '';
-    const words = speech.replace(/[（(【][^）)】]*[）)】]/g, '');
-    const isLabel = /^(?:特写|字幕|时间|地点)/.test(line);
-    if (!isLabel && /[\p{L}\p{N}]/u.test(words) && spoken.length === 0) {
-      return [`第 ${number} 段的台词没有人念：“${line}”`];
+    if (content.skipped.includes(number)) return [];
+    const shown = Array.from({ length: text.length }, () => false);
+    for (const words of listed.get(number) ?? []) {
+      for (let at = text.indexOf(words); at !== -1; at = text.indexOf(words, at + 1)) {
+        shown.fill(true, at, at + words.length);
+      }
     }
-    const { speech: sure = [] } = source.infos[index] ?? {};
-    return sure.flatMap(({ start, end }) => {
-      const words = Array.from({ length: end - start }, (_, offset) => start + offset)
-        .filter((at) => !spoken.some((one) => one.start <= at && at < one.end))
-        .map((at) => text.charAt(at))
+    const missing = (isFine: (at: number) => boolean) => {
+      const lost = Array.from({ length: text.length }, (_, at) => at)
+        .filter((at) => isWord(text, at) && !shown[at] && !isFine(at))
+        .map((at) => text[at])
         .join('');
-      return /[\p{L}\p{N}]/u.test(words) ? [`第 ${number} 段的台词少了“${words}”`] : [];
+      return lost === '' ? [] : [`第 ${number} 段的“${lost}”没有去处：“${text}”`];
+    };
+    if (!placed.has(number)) {
+      // 标题和人物表：每个词都记在别处，或者是编号、日夜、内外景。
+      const known = new Set<number>();
+      for (const { 0: token, index: from } of text.matchAll(/[\p{L}\p{N}]+/gu)) {
+        const isKnown =
+          people.includes(token) ||
+          places.some((one) => one.includes(token)) ||
+          /^(?:第?[\d０-９零一二三四五六七八九十]+[场場集幕]?|EP\d+|INT|EXT|DAY|NIGHT|[日夜晨]|清晨|早晨|深夜|黄昏|傍晚|白天|雨夜|次日|当晚|当晚|次日清晨|[内外內]景?|场景.?|人物|角色|时间|地点)$/.test(
+            token,
+          );
+        if (isKnown) for (let at = 0; at < token.length; at += 1) known.add(from + at);
+      }
+      const isTitle = /^\s*(?:第\s*\S{1,4}\s*集|EP)/.test(text);
+      return missing((at) => isTitle || known.has(at));
+    }
+    if (answered.has(number) || content.notDialogue.includes(number)) return [];
+
+    const lines = linesOf(content)
+      .filter((line) => line.paragraph === number)
+      .sort((a, b) => a.start - b.start);
+    const spoken = (at: number) => lines.some((line) => line.start <= at && at < line.end);
+    const quoted = insideOf(text, QUOTES, true);
+    const aside = insideOf(text, BRACKETS, false);
+    const colon = text.search(/[：:]/);
+    const isFree =
+      colon !== -1 &&
+      !Object.keys(QUOTES).includes(
+        text.slice(colon + 1).replace(/^(?:\s|（[^（）]*）|\([^()]*\)|【[^【】]*】)*/, '')[0] ??
+          '“',
+      );
+    /** 台词前面的“老周：”，说话的人写在里面，或者还不知道是谁。 */
+    const leads = lines.map((line, at) => {
+      const from = lines[at - 1]?.end ?? 0;
+      const before = text.slice(from, line.start);
+      const end = before.search(/[：:][^：:\p{L}\p{N}]*(?:（[^（）]*）\s*[“「]?)?$/u);
+      if (end === -1) return null;
+      const start = before.slice(0, end).search(/[^。！？!?…；;”」』"]*$/);
+      const speaker = content.characters.find((one) => one.id === line.characterId);
+      const names = speaker
+        ? [speaker.name, ...speaker.written, ...speaker.aliases.map((one) => one.name)]
+        : [''];
+      const label = before.slice(start, end);
+      return names.some((name) => label.includes(name)) ? [from + start, from + end] : null;
+    });
+    const isLead = (at: number) =>
+      leads.some((lead) => lead && (lead[0] ?? 0) <= at && at < (lead[1] ?? 0));
+    /** 用一段空白代替冒号的，前面是称呼。 */
+    const spaced = /^\s*[^\s\p{P}]{1,8}(?:　|\t| {2})\s*/u.exec(text)?.[0].length ?? 0;
+    return missing((at) => {
+      if (spoken(at) || aside[at] || isLead(at)) return true;
+      if (isFree && at > colon) {
+        const label = text.slice(0, colon).replace(/（[^（）]*）|【[^【】]*】|\([^()]*\)|\s/g, '');
+        // 离开头很远的冒号，多半是叙述里的。
+        return lines.length === 0 && label.length > 20 && !quoted[at];
+      }
+      if (quoted[at]) return false;
+      const hasShape = isFree || quoted.some(Boolean);
+      return hasShape || at < spaced || (lines.length === 0 && spaced === 0);
     });
   });
 }
@@ -177,6 +278,7 @@ export function randomOperation(
 /** 自己写的剧本，加上随机的。 */
 export const RANDOM_EPISODES = [
   ...Object.values(SCRIPTS),
+  ...Object.values(MARKED_SCRIPTS).map(({ lines }) => lines.map(({ t }) => t).join('\n')),
   ...Array.from({ length: 80 }, (_, seed) => randomScript(createRandom(seed))),
 ].flatMap((text) => splitEpisodes(text).slice(0, 1));
 

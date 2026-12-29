@@ -87,7 +87,7 @@ export interface WorkScripts {
 export interface ScriptEpisode extends ScriptEpisodeSummary {
   work: { id: string; name: string };
   script: { id: string; name: string; format: ScriptFormat; notes: string[] };
-  /** 第 n 段是 paragraphs[n - 1]。每段是什么用 readSource 认。 */
+  /** 第 n 段是 paragraphs[n - 1]。 */
   paragraphs: string[];
   /** 全部拆分任务，新的在前。 */
   jobs: Job[];

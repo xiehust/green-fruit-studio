@@ -174,7 +174,7 @@ test('一场里有很多个场次标题、一段里有很多句没有放好的�
       shots: scene.shots.map((shot) => ({ ...shot, lines: [] })),
     })),
   };
-  const [ask] = check(speech.source, without).filter((issue) => issue.code === 'missing_line');
+  const [ask] = check(speech.source, without).filter((issue) => issue.code === 'possible_line');
   const [add] = ask?.options ?? [];
   if (!add || !('operations' in add)) throw new Error('没有办法');
   expect(isAccepted(add.operations)).toBe(true);
