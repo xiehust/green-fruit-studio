@@ -1,10 +1,11 @@
 import {
   type EpisodeCanvas,
   type EpisodeProgress,
-  SHOT_STAGE_LABELS,
-  SHOT_STAGES,
   type ShotProgress,
   type ShotStage,
+  TIMELINE_STATE_LABELS,
+  TIMELINE_STATES,
+  timelineStateOf,
 } from '@green-fruit/shared';
 import {
   ChevronRight,
@@ -13,16 +14,20 @@ import {
   FileUp,
   type LucideIcon,
   UsersRound,
+  Zap,
 } from 'lucide-react';
 import { Fragment } from 'react';
 import { BudgetMissing } from '../BudgetSummary.tsx';
+import { describeCount } from '../batch/words.ts';
 import { attentionPath, comparePath, episodeShotsPath } from '../links.ts';
 import { describeBoth } from '../money.ts';
+import { STATE_TONES } from '../preview/words.ts';
 import { STAGE_LOOKS } from '../stages.ts';
 import { Badge, type Tone } from '../ui/Badge.tsx';
 import { ButtonLink } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
-import type { Target } from './state.ts';
+import { type FillQuote, priceOf } from './prices.ts';
+import { countStates, type Target } from './state.ts';
 
 interface NextStep {
   key: string;
@@ -37,28 +42,33 @@ interface NextStep {
   expands: boolean;
   /** 有任务等人处理的，直接去那里，不只是选中。 */
   path: string | null;
+  /** 打开整集的报价框。 */
+  fills?: true;
 }
 
 /** 没有选中镜头时，右边写这一集做到哪里、下一步做什么。 */
 export function Overview({
   canvas,
   progress,
+  quote,
   onSelect,
   onAttend,
+  onFill,
 }: {
   canvas: EpisodeCanvas;
   progress: EpisodeProgress;
+  /** 整集补齐的报价。 */
+  quote: FillQuote;
   onSelect: (target: Target, expand?: boolean) => void;
   /** 直接去处理一个任务。 */
   onAttend: (path: string) => void;
+  /** 打开报价框。 */
+  onFill: (scope: string) => void;
 }) {
   const { episode } = canvas;
   const { shots } = progress;
-  const steps = nextSteps(canvas, shots);
-  const counts = SHOT_STAGES.map((stage) => ({
-    stage,
-    count: shots.filter((shot) => shot.stage === stage).length,
-  })).filter(({ count }) => count > 0);
+  const steps = nextSteps(canvas, shots, quote);
+  const counts = countStates(shots);
   return (
     <>
       {progress.budgetLimitCents === null && (
@@ -70,15 +80,15 @@ export function Overview({
         <h3>{shots.length} 个镜头</h3>
         {shots.length > 0 && (
           <div className="stage-strip" aria-hidden="true">
-            {shots.map(({ shotId, stage }) => (
-              <span key={shotId} className={STAGE_LOOKS[stage].tone} />
+            {shots.map((shot) => (
+              <span key={shot.shotId} className={STATE_TONES[timelineStateOf(shot)]} />
             ))}
           </div>
         )}
         <div className="badges">
-          {counts.map(({ stage, count }) => (
-            <Badge key={stage} tone={STAGE_LOOKS[stage].tone} icon={STAGE_LOOKS[stage].icon}>
-              {SHOT_STAGE_LABELS[stage]} {count}
+          {TIMELINE_STATES.filter((state) => counts[state] > 0).map((state) => (
+            <Badge key={state} tone={STATE_TONES[state]}>
+              {TIMELINE_STATE_LABELS[state]} {counts[state]}
             </Badge>
           ))}
         </div>
@@ -107,12 +117,14 @@ export function Overview({
                 {index === 1 && <h3>还有</h3>}
                 <button
                   type="button"
-                  className={classes('canvas-step', index === 0 && 'first')}
-                  onClick={() =>
-                    step.path ? onAttend(step.path) : onSelect(step.target, step.expands)
-                  }
+                  className={classes('canvas-step', index === 0 && 'first', step.fills && 'go')}
+                  onClick={() => {
+                    if (step.fills) onFill('episode');
+                    else if (step.path) onAttend(step.path);
+                    else onSelect(step.target, step.expands);
+                  }}
                 >
-                  <step.icon size={16} aria-hidden className={`tone-${step.tone ?? 'none'}`} />
+                  <step.icon size={16} aria-hidden className={step.tone && `tone-${step.tone}`} />
                   <span>
                     {step.text}
                     <span className="muted">{step.which}</span>
@@ -148,6 +160,7 @@ const STAGE_STEPS: readonly { stage: ShotStage; text: (count: number) => string 
 export function nextSteps(
   { episode, references }: EpisodeCanvas,
   progress: readonly ShotProgress[],
+  quote: FillQuote = null,
 ): NextStep[] {
   const numberOf = new Map(
     episode.scenes.flatMap(({ shots }) => shots.map(({ id, number }) => [id, number])),
@@ -185,6 +198,7 @@ export function nextSteps(
     const shots = rest.filter((shot) => shot.stage === stage);
     return step(stage, shots, text(shots.length), STAGE_LOOKS[stage]);
   });
+  const videos = videosAfterSpeech(progress, quote, numberOf);
   const isUrgent = ({ key }: NextStep) => key === 'to_select' || key === 'expired';
   return [
     ...step('waiting', waiting, `${waiting.length} 个镜头有任务等你处理`, {
@@ -195,6 +209,7 @@ export function nextSteps(
       icon: CircleAlert,
       tone: 'bad',
     }),
+    ...videos,
     ...steps.filter(isUrgent),
     ...(firstUnapproved
       ? [
@@ -210,6 +225,42 @@ export function nextSteps(
           },
         ]
       : []),
-    ...steps.filter((one) => !isUrgent(one)),
+    // 报价框里已经包括可以生成视频的，不再写一遍。
+    ...steps.filter((one) => !isUrgent(one) && !(videos.length > 0 && one.key === 'not_generated')),
+  ];
+}
+
+/**
+ * 补齐分两步：先配音，配音好了才知道视频多少钱，要再点一次。第一步做完之后，醒目地写在下一步里。
+ * 还有正在配音的，等它们都好了再说，免得个数和金额一直变。
+ */
+function videosAfterSpeech(
+  progress: readonly ShotProgress[],
+  quote: FillQuote,
+  numberOf: ReadonlyMap<string, number>,
+): NextStep[] {
+  if (!quote || quote === 'unread') return [];
+  if (progress.some(({ stage, active }) => stage === 'no_speech' && active === 'busy')) return [];
+  const spoken = new Set(
+    progress.filter(({ speech }) => speech.lines > 0).map(({ shotId }) => shotId),
+  );
+  const ready = quote.items.filter(
+    ({ speech, video, shots }) => video && !speech && shots.some(({ id }) => spoken.has(id)),
+  );
+  const first = ready[0]?.shots[0];
+  const price = priceOf(quote);
+  if (!first || !price || !numberOf.has(first.id)) return [];
+  return [
+    {
+      key: 'videos',
+      icon: Zap,
+      tone: undefined,
+      text: '配音好了，接着生成视频',
+      which: `${describeCount(quote)} · ${price.text}`,
+      target: { kind: 'shot', id: first.id },
+      expands: false,
+      path: null,
+      fills: true,
+    },
   ];
 }

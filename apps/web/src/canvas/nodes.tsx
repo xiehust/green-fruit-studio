@@ -4,6 +4,8 @@ import {
   SHOT_SIZE_LABELS,
   sceneLabel,
   seconds,
+  TIMELINE_STATE_LABELS,
+  TIMELINE_STATES,
 } from '@green-fruit/shared';
 import type { NodeProps, NodeTypes } from '@xyflow/react';
 import {
@@ -24,6 +26,7 @@ import { Link } from 'react-router';
 import { APPROVAL_LOOKS } from '../ApprovalBadge.tsx';
 import { episodeShotsPath, scriptPath } from '../links.ts';
 import { Picture } from '../MediaPlayer.tsx';
+import { STATE_TONES } from '../preview/words.ts';
 import { lookOfShot } from '../stages.ts';
 import { Badge } from '../ui/Badge.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -146,14 +149,15 @@ const SceneFrame = memo(function SceneFrame({
           {shots} 个镜头 · {seconds(totalMs)} 秒
         </span>
         <span className="canvas-scene-counts">
-          {counts.selected > 0 && (
-            <Badge tone="ok" icon={CircleCheck}>
-              {counts.selected} 已选用
+          {TIMELINE_STATES.filter((state) => counts[state] > 0).map((state) => (
+            <Badge
+              key={state}
+              tone={STATE_TONES[state]}
+              icon={state === 'selected' ? CircleCheck : undefined}
+            >
+              {counts[state]} {TIMELINE_STATE_LABELS[state]}
             </Badge>
-          )}
-          {counts.waiting > 0 && <Badge tone="warn">{counts.waiting} 待处理</Badge>}
-          {counts.active > 0 && <Badge tone="run">{counts.active} 生成中</Badge>}
-          {counts.untouched > 0 && <Badge>{counts.untouched} 没生成</Badge>}
+          ))}
         </span>
         {fill && shots > 0 && (fill.text || fill.blocked > 0 || !fill.isRead) && (
           <Button size="small" icon={Zap} onClick={() => onFill(scene.id)}>

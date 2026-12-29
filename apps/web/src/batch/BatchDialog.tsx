@@ -33,7 +33,7 @@ import { BatchList } from './BatchList.tsx';
 import { CancelBatch, SubmittedBatch } from './BatchProgress.tsx';
 import { UnsavedChoice, useUnsavedChoice } from './UnsavedChoice.tsx';
 import { useBatchQuote } from './useBatchQuote.ts';
-import { describeCount, describeLeft, describeProgress } from './words.ts';
+import { countLater, describeCount, describeLeft, describeProgress } from './words.ts';
 
 export interface BatchDialogProps {
   open: boolean;
@@ -75,6 +75,8 @@ function Loaded({ open, onClose, title, scope, initial, onChanged }: BatchDialog
   const [excluded, setExcluded] = useState<string[]>([]);
   /** 刚刚提交成功的那一次。 */
   const [submitted, setSubmitted] = useState<string | null>(null);
+  /** 刚才那一次里只配了音的有几段。 */
+  const [later, setLater] = useState(0);
   const options: BatchOptions = { scope, ...choice, exclude: excluded };
   const { quote, isCurrent, failure, read } = useBatchQuote(options, open);
   const readAll = useCallback(async () => {
@@ -109,6 +111,14 @@ function Loaded({ open, onClose, title, scope, initial, onChanged }: BatchDialog
         <>
           {landed && <UnconfirmedNotice unconfirmed={unconfirmed} busy={false} />}
           <SubmittedBatch requestId={requestId} onChanged={onChanged} />
+          {later > 0 && (
+            <Notice tone="info">
+              <p>
+                <strong>还有第二步。</strong>
+                {`配音好了之后不会自动出视频，要再点一次“补齐”，看过价格再出这 ${later} 段的视频。`}
+              </p>
+            </Notice>
+          )}
           <div className="dialog-actions">
             <Button
               onClick={() => {
@@ -154,6 +164,7 @@ function Loaded({ open, onClose, title, scope, initial, onChanged }: BatchDialog
                 failure={failure?.message ?? ''}
                 submission={submission}
                 read={read}
+                onSubmit={setLater}
               />
             </div>
           </div>
@@ -305,6 +316,7 @@ function Footer({
   failure,
   submission,
   read,
+  onSubmit,
 }: {
   quote: BatchQuote;
   options: BatchOptions;
@@ -314,6 +326,8 @@ function Footer({
   failure: string;
   submission: ReturnType<typeof useSubmission>;
   read: () => Promise<boolean>;
+  /** 要提交了。later 是配音好了之后还要再来一次的有几段。 */
+  onSubmit: (later: number) => void;
 }) {
   const { simulated, real, budget, submitMinutes, fingerprint, workId } = quote;
   const { submit, busy, problem, unconfirmed, blocked } = submission;
@@ -322,6 +336,7 @@ function Footer({
   const isReal = real.cents > 0;
   const isShort = [simulated, real].some(({ leftCents, jobs }) => jobs > 0 && (leftCents ?? 0) < 0);
   const count = describeCount(quote);
+  const later = countLater(quote);
   const price = [
     isReal && formatYuan(real.cents),
     simulated.jobs > 0 && formatPrice(simulated.cents, true),
@@ -363,6 +378,7 @@ function Footer({
       if (!(await confirm({ title, body: risks, confirm: pay, paid: true }))) return;
     }
     agree.remember();
+    onSubmit(later);
     await submit({ ...options, fingerprint }, { what: `${count}，${price}`, isReal });
   }
 
@@ -407,6 +423,12 @@ function Footer({
                     )}
                   </p>
                 ),
+            )}
+            {later > 0 && (
+              <p>
+                <strong>分两步：</strong>
+                {`这次先配音。配音好了才知道视频多少钱，到时再点一次“补齐”，出这 ${later} 段的视频。`}
+              </p>
             )}
             {!fingerprint && <p className="muted">没有要做的。</p>}
             {submitMinutes !== null && (

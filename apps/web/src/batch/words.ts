@@ -39,6 +39,10 @@ export function describeCount({ items }: BatchQuote): string {
     .join('、');
 }
 
+/** 这一次只配音的有几段，配音好了要再来一次才出视频。 */
+export const countLater = ({ items }: BatchQuote): number =>
+  items.filter(({ included, videoLater }) => included && videoLater).length;
+
 /** 预算够不够。没有设上限时为空，另外提醒。 */
 export function describeLeft({ leftCents, jobs }: BatchTotal): string {
   if (leftCents === null || jobs === 0) return '';

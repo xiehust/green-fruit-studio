@@ -3,19 +3,24 @@ import {
   Background,
   MiniMap,
   type OnNodeDrag,
-  Panel,
   ReactFlow,
   ReactFlowProvider,
-  useOnViewportChange,
   useReactFlow,
-  type Viewport,
+  useViewport,
 } from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
 import { Zap } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '../ui/Button.tsx';
 import { type BoardNode, buildNodes, useStableNodes } from './board-nodes.ts';
-import { type Box, dropIndex, layoutCanvas, PANE_MARGIN, shotToward } from './layout.ts';
+import {
+  type Box,
+  type CanvasLayout,
+  dropIndex,
+  layoutCanvas,
+  PANE_MARGIN,
+  shotToward,
+} from './layout.ts';
 import { stepOver } from './moving.ts';
 import { BoardContext, NODE_TYPES } from './nodes.tsx';
 import { type FillQuote, priceOf } from './prices.ts';
@@ -53,13 +58,15 @@ export function Board(props: Props) {
     <div ref={pane} className="canvas-pane">
       {size && (
         <ReactFlowProvider>
-          <Flow {...props} pane={size} />
+          <Flow {...props} pane={{ width: size.width, height: size.height - DOCK }} />
         </ReactFlowProvider>
       )}
     </div>
   );
 }
 
+/** 画布下面放按钮的一条有多高，和 canvas.css 里的一致。 */
+const DOCK = 54;
 const ZOOM = { min: 0.15, max: 1.5 };
 /** 四周最多能移出去这么多，不会移到什么都看不见的地方。 */
 const OUTSIDE = 320;
@@ -161,24 +168,6 @@ function Flow({
     );
     center({ x: 0, y: 0, width, height }, Math.max(zoom, ZOOM.min));
   };
-
-  /** 小地图正盖着展开的制作过程，候选和价格点不到，所以先让开。移开了就回来。 */
-  const [isMapInWay, setMapInWay] = useState(false);
-  const process = layout.process?.box;
-  const checkMap = ({ x, y, zoom }: Viewport) => {
-    const left = (process?.x ?? 0) * zoom + x;
-    const top = (process?.y ?? 0) * zoom + y;
-    setMapInWay(
-      process !== undefined &&
-        left + process.width * zoom > pane.width - MAP.left &&
-        left < pane.width - MAP.right &&
-        top + process.height * zoom > pane.height - MAP.top &&
-        top < pane.height - MAP.bottom,
-    );
-  };
-  useOnViewportChange({ onChange: checkMap });
-  // biome-ignore lint/correctness/useExhaustiveDependencies: 展开、收起、换了排法或窗口变了时也看一次
-  useEffect(() => checkMap(flow.getViewport()), [layout, pane.width, pane.height]);
 
   const board = useRef<HTMLDivElement>(null);
   const before = useRef(layout);
@@ -320,28 +309,24 @@ function Flow({
           <Background gap={20} size={1.5} />
           <Wires layout={layout} canvas={canvas} target={target} />
           {drag && <DropMark siblings={scene(drag.shotId)} drag={drag} />}
-          <MiniMap<BoardNode>
-            className={isMapInWay ? 'in-way' : ''}
-            ariaLabel="小地图"
-            pannable
-            zoomable
-            nodeClassName={(node) => node.className ?? ''}
-            nodeBorderRadius={12}
-            width={168}
-            height={116}
-          />
+          <Overall layout={layout} pane={pane} />
+        </ReactFlow>
+        <div className="canvas-dock">
           {whole && (whole.text || !whole.isRead) && (
-            <Panel position="bottom-center" className="canvas-fill">
-              <Button variant="primary" icon={Zap} onClick={() => onFill('episode')}>
-                补齐整集{whole.text && ` · ${whole.text}`}
-              </Button>
-            </Panel>
+            <Button
+              variant="primary"
+              icon={Zap}
+              className="canvas-fill"
+              onClick={() => onFill('episode')}
+            >
+              补齐整集{whole.text && ` · ${whole.text}`}
+            </Button>
           )}
           <Toolbar
             onFit={fit}
             onLocate={selectedBox && (() => center(selectedBox, Math.max(flow.getZoom(), 0.8)))}
           />
-        </ReactFlow>
+        </div>
       </div>
     </BoardContext>
   );
@@ -349,13 +334,11 @@ function Flow({
 
 /** 第一下和第二下隔得比这短，算双击。 */
 const DOUBLE_CLICK_MS = 350;
-/** 小地图在右下角占着的地方，从画布的右边和下边量。 */
-const MAP = { left: 184, right: 15, top: 182, bottom: 64 };
 
 /** 移过去之后，离边上留这么多。 */
 const EDGE = 16;
-/** 下面一排按钮盖住的部分，不算看得见。 */
-const FOOT = 60;
+/** 下边留出来的，不算看得见。 */
+const FOOT = 12;
 
 /** 移过去的时候滑一下，看得出是往哪边走。系统里选了减少动态效果时直接到。 */
 const moving = () => ({
@@ -378,3 +361,62 @@ function startAt(
 /** 画布会自己移过去，不能让浏览器滚动它。 */
 const focusShot = (board: HTMLElement | null, shotId: string) =>
   board?.querySelector<HTMLElement>(`[data-shot="${shotId}"]`)?.focus({ preventScroll: true });
+
+/** 小地图在右下角占着的地方，从画布的右边和下边量。 */
+const MAP = { left: 184, right: 14, top: 132, bottom: 14 };
+/** 一场的标题那一行，场的名字、几个待处理和补齐的按钮都在里面。 */
+const TITLE_ROW = 48;
+
+/**
+ * 小地图。盖住展开的制作过程，或者某一场的标题时先让开：那里有要点的按钮和要看的字。移开了就回来。
+ * 画布移动时只重画这一小块。
+ */
+function Overall({
+  layout,
+  pane,
+}: {
+  layout: CanvasLayout;
+  pane: { width: number; height: number };
+}) {
+  const { x, y, zoom } = useViewport();
+  /** 正按着它移动画布，不能从手底下消失。 */
+  const [isHeld, setHeld] = useState(false);
+  useEffect(() => {
+    if (!isHeld) return;
+    const release = () => setHeld(false);
+    window.addEventListener('pointerup', release);
+    window.addEventListener('pointercancel', release);
+    return () => {
+      window.removeEventListener('pointerup', release);
+      window.removeEventListener('pointercancel', release);
+    };
+  }, [isHeld]);
+  const important = [
+    ...(layout.process ? [layout.process.box] : []),
+    ...layout.scenes.map(({ box }) => ({ ...box, height: TITLE_ROW })),
+  ];
+  const isInWay = important.some((box) => {
+    const left = box.x * zoom + x;
+    const top = box.y * zoom + y;
+    return (
+      left + box.width * zoom > pane.width - MAP.left &&
+      left < pane.width - MAP.right &&
+      top + box.height * zoom > pane.height - MAP.top &&
+      top < pane.height - MAP.bottom
+    );
+  });
+  return (
+    <div onPointerDownCapture={() => setHeld(true)}>
+      <MiniMap<BoardNode>
+        className={isInWay && !isHeld ? 'in-way' : ''}
+        ariaLabel="小地图"
+        pannable
+        zoomable
+        nodeClassName={(node) => node.className ?? ''}
+        nodeBorderRadius={12}
+        width={168}
+        height={116}
+      />
+    </div>
+  );
+}

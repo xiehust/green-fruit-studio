@@ -1481,6 +1481,10 @@ details.inspector-section[open] > summary {
   background: var(--warn-bar);
 }
 
+.stage-strip .run {
+  background: var(--run);
+}
+
 .scene {
   gap: 14px;
 }

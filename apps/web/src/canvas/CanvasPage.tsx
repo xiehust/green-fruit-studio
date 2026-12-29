@@ -44,7 +44,7 @@ import { Board } from './Board.tsx';
 import { Drawer } from './Drawer.tsx';
 import { type MovePlan, planMove } from './moving.ts';
 import { Overview } from './Overview.tsx';
-import { useFillPrices } from './prices.ts';
+import { type FillQuote, useFillPrices } from './prices.ts';
 import { ReferencePeek } from './ReferencePeek.tsx';
 import { ShotProcess } from './ShotProcess.tsx';
 import { findSelection, readTarget, type Selection, type Target } from './state.ts';
@@ -165,6 +165,8 @@ function Canvas({ loaded, url }: { loaded: EpisodeCanvas; url: string }) {
         progress={progress}
         selection={selection}
         slot={isExpanded ? slot : null}
+        quote={quote}
+        onFill={openFill}
         onSelect={select}
         onAttend={(path) => void navigate(path, { replace: path.startsWith('/episodes/') })}
         onCollapseProcess={() => {
@@ -312,6 +314,8 @@ function Side({
   selection,
   slot,
   onSelect,
+  quote,
+  onFill,
   onAttend,
   onCollapseProcess,
   onOpenChange,
@@ -323,6 +327,8 @@ function Side({
   /** 画布上放制作过程的位置。没有展开时为 null。 */
   slot: HTMLElement | null;
   onSelect: (target: Target) => void;
+  quote: FillQuote;
+  onFill: (scope: string) => void;
   onAttend: (path: string) => void;
   onCollapseProcess: () => void;
   onOpenChange: (isOpen: boolean) => void;
@@ -365,7 +371,14 @@ function Side({
         ) : selection?.kind === 'reference' ? (
           <ReferencePeek canvas={canvas} reference={selection.reference} onSelect={onSelect} />
         ) : (
-          <Overview canvas={canvas} progress={progress} onSelect={onSelect} onAttend={onAttend} />
+          <Overview
+            canvas={canvas}
+            progress={progress}
+            onSelect={onSelect}
+            onAttend={onAttend}
+            quote={quote}
+            onFill={onFill}
+          />
         )}
       </div>
     </section>
