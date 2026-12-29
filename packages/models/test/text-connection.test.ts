@@ -17,6 +17,7 @@ import {
   checkBaseUrl,
   createTextModel,
   parseAllowedHosts,
+  probeTextModel,
   type TextConnection,
   textCostCents,
 } from '../src/text/index.ts';
@@ -418,6 +419,55 @@ describe('各家的特别之处', () => {
     expect(error.hint).toContain('余额');
   });
 
+  test.each([
+    ['用 eos 表示写完', ['eos']],
+    ['写完之后又来一段空的', ['stop', '']],
+    ['从头到尾都是空的', ['', '']],
+  ])('正常写完时不写 stop 的服务也能用：%s', async (_name, reasons) => {
+    const chunks = reasons.map((finish_reason, index) => ({
+      choices: [{ index: 0, delta: index === 0 ? { content: '{"a":1}' } : {}, finish_reason }],
+    }));
+    openai.respondWith({
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+      body: [...chunks.map((chunk) => JSON.stringify(chunk)), '[DONE]']
+        .map((data) => `data: ${data}\n\n`)
+        .join(''),
+    });
+    expect((await ask(compatible(), ollama())).value).toEqual({ a: 1 });
+    // 没有 [DONE]，也没有说明原因，就是断开了。
+    openai.respondWith({
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+      body: `data: ${JSON.stringify({ choices: [{ delta: { content: '{"a":1}' }, finish_reason: '' }] })}\n\n`,
+    });
+    expect((await failure(ask(compatible(), ollama()))).code).toBe('interrupted');
+  });
+
+  test.each([
+    'Failed to validate JSON schema: keyword anyOf is not supported',
+    'Request body does not match the expected schema',
+  ])('不支持这种格式的说法不当成模型已经运行，照常降级：%s', async (message) => {
+    openai.respondWith((request) =>
+      request.level === 'prompt'
+        ? { text: '{"a":1}' }
+        : { status: 400, body: { error: { message } } },
+    );
+    expect((await ask(compatible(), ollama())).value).toEqual({ a: 1 });
+  });
+
+  test('一行长得不正常时，说清楚是内容太多，不说成断开', async () => {
+    openai.respondWith({
+      status: 200,
+      headers: { 'content-type': 'text/event-stream' },
+      body: `data: ${'a'.repeat(5 * 1024 * 1024)}`,
+    });
+    const error = await failure(ask(compatible(), ollama()));
+    expect(error.code).toBe('interrupted');
+    expect(error.hint).toContain('多得不正常');
+    expect(error.hint).toContain('可能已经扣费');
+  });
+
   test('不理会流式要求、直接返回整个回答的服务也能用', async () => {
     openai.respondWith({
       status: 200,
@@ -478,6 +528,12 @@ describe('各家的特别之处', () => {
     expect(error.code).toBe('unauthorized');
     expect(error.hint).toContain('aws sts get-caller-identity');
     expect(error.hint).toContain('IAM 角色');
+    const { steps } = await probeTextModel(
+      { protocol: 'bedrock', region: 'us-east-1', model: 'm', key: null },
+      { allowedHosts: new Set(), bedrock: { endpoint, credentials: missing } },
+    );
+    // 请求没有发出，不能说已经连上了。
+    expect(steps).toEqual({ connect: 'unknown', auth: 'bad', model: 'unknown', format: 'unknown' });
 
     for (const [type, advice] of [
       ['AccessDeniedException', 'bedrock:InvokeModelWithResponseStream'],

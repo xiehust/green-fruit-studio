@@ -453,6 +453,61 @@ describe.each(['openai', 'anthropic', 'bedrock'] as const)('%s', (protocol) => {
       expect(partial.message).not.toContain('扣费');
     });
 
+    test('一步步说明结果，没测到的不猜', async () => {
+      const steps = async () => Object.values((await probe()).steps).join(' ');
+      const types = TYPES[protocol];
+      const refuse = (status: number, type: string) =>
+        provider.respondWith({ status, body: { ...errorBody(protocol, type, 'x'), __type: type } });
+      provider.respondWith((request) => ({ text: answerFor(request.level) }));
+      expect(await steps()).toBe('ok ok ok ok');
+      refuse(401, types.auth);
+      expect(await steps()).toBe('ok bad unknown unknown');
+      refuse(404, types.model);
+      expect(await steps()).toBe('ok ok bad unknown');
+      refuse(429, types.busy);
+      expect(await steps()).toBe('ok unknown unknown unknown');
+      provider.respondWith({ text: '准备好了！' });
+      expect(await steps()).toBe('ok ok ok bad');
+    });
+
+    test('写不出合格的内容时接着试低一级；正式使用时不自动再发', async () => {
+      if (protocol === 'openai') return;
+      const finish =
+        protocol === 'anthropic' ? 'schema_enforcement_failed' : 'malformed_model_output';
+      const respond = (request: { level: FormatLevel }) =>
+        request.level === 'prompt' ? { text: answerFor('prompt') } : { text: '', finish };
+      provider.respondWith(respond);
+      expect(await probe()).toMatchObject({ ok: true, formatLevel: 'prompt' });
+      expect(provider.requests).toHaveLength(2);
+
+      provider.respondWith(respond);
+      expect((await failure(openModel().ask())).code).toBe('invalid_json');
+      expect(provider.requests).toHaveLength(1);
+    });
+
+    test('测试的内容改不了，到了输出上限或被拒绝时，不叫人改动内容', async () => {
+      provider.respondWith({ text: '', finish: 'truncated' });
+      const truncated = await probe();
+      expect(truncated).toMatchObject({ problem: 'truncated' });
+      expect(truncated.message).toContain('一直在思考');
+      expect(truncated.message).not.toContain('内容分开');
+      provider.respondWith({ text: '', finish: 'refused' });
+      const refused = await probe();
+      expect(refused).toMatchObject({ problem: 'refused' });
+      expect(refused.message).not.toContain('改动内容');
+    });
+
+    test('没有这个模型时，只有要填接口地址的才提示检查地址', async () => {
+      const type = TYPES[protocol].model;
+      provider.respondWith({
+        status: 404,
+        body: { ...errorBody(protocol, type, 'x'), __type: type },
+      });
+      const { message } = await probe();
+      expect(message.includes('/v1')).toBe(protocol !== 'bedrock');
+      expect(message.includes('区域')).toBe(protocol === 'bedrock');
+    });
+
     test('没有执行过的请求不提扣费', async () => {
       provider.respondWith({ status: 429, body: errorBody(protocol, 'x', 'x') });
       expect((await probe()).message).not.toContain('扣费');
