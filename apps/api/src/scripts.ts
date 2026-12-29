@@ -220,6 +220,13 @@ async function readScripts(
   const { videoModel } = await readVideoDefaults(db, first.work_id);
   const breakdowns = await readSummaries(db, episodes, known, segmentLimitsOf(videoModel));
 
+  const users = await db
+    .selectFrom('episodes')
+    .select(['id', 'script_episode_id'])
+    .where('work_id', '=', first.work_id)
+    .where('script_episode_id', 'is not', null)
+    .execute();
+
   const toSummary = (row: (typeof episodes)[number]): ScriptEpisodeSummary => {
     // 没有填单价时不显示金额。
     const quote = model.price && toInput(row, known, model);
@@ -230,8 +237,9 @@ async function readScripts(
       characters: lengthOf(row.paragraphs),
       estimatedCents: quote?.cents ?? null,
       maxCents: quote?.maxCents ?? null,
-      job: jobs.find((job) => job.scriptEpisodeId === row.id) ?? null,
+      job: jobs.find((job) => job.scriptEpisodeId === row.id && job.paragraphs === null) ?? null,
       breakdowns: breakdowns.get(row.id) ?? [],
+      usedBy: users.find((one) => one.script_episode_id === row.id)?.id ?? null,
     };
   };
   return scripts.map((script) => ({
@@ -359,10 +367,25 @@ export function toInput(
   { title, paragraphs }: { title: string; paragraphs: string[] },
   known: KnownSettings,
   { price }: Pick<ChosenTextModel, 'price'>,
+  /** 只拆这几段，从 1 开始。 */
+  only?: number[],
 ): { input: BreakdownInput; cents: number; maxCents: number } {
-  const request = writeBreakdownRequest({ source: readSource(paragraphs), known });
+  const chosen = only ? only.map((number) => paragraphs[number - 1] ?? '') : paragraphs;
+  const request = writeBreakdownRequest({
+    source: readSource(chosen),
+    known,
+    isPartial: only !== undefined,
+  });
   return {
-    input: { title, paragraphs, known, promptVersion: BREAKDOWN_PROMPT_VERSION, request, price },
+    input: {
+      ...(only ? { only } : {}),
+      title,
+      paragraphs: chosen,
+      known,
+      promptVersion: BREAKDOWN_PROMPT_VERSION,
+      request,
+      price,
+    },
     cents: textCents(price, estimateUsage(request)),
     maxCents: maxBreakdownCents(price, request),
   };

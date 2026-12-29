@@ -116,7 +116,8 @@ export function JobCard({
     card.current?.scrollIntoView({ block: 'start' });
     card.current?.focus({ preventScroll: true });
   }, [wanted]);
-  const title = `${JOB_KIND_LABELS[job.kind]}${job.text && `“${job.text}”`}`;
+  const part = job.paragraphs ? `，只拆新加的 ${job.paragraphs.length} 段` : '';
+  const title = `${JOB_KIND_LABELS[job.kind]}${job.text && `“${job.text}”`}${part}`;
   const act = (what: string, path: string) =>
     run(what, async () => {
       try {

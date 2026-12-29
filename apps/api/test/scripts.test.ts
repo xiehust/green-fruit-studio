@@ -293,9 +293,9 @@ test('顶栏的摘要写明剧本每一集做到哪里', async () => {
   const { episodes } = await me.paste(work.id, SCRIPTS.多集 ?? '');
   const ids = episodes.map((episode) => episode.id);
   expect(await summary()).toEqual([
-    { id: ids[0], order: 1, title: '离家', state: 'new', episodeId: null },
-    { id: ids[1], order: 2, title: '进城', state: 'new', episodeId: null },
-    { id: ids[2], order: 3, title: '重逢', state: 'new', episodeId: null },
+    { id: ids[0], order: 1, title: '离家', state: 'new', episodeId: null, isCurrent: false },
+    { id: ids[1], order: 2, title: '进城', state: 'new', episodeId: null, isCurrent: false },
+    { id: ids[2], order: 3, title: '重逢', state: 'new', episodeId: null, isCurrent: false },
   ]);
   await me.submit(work.id, ids.slice(0, 2));
   expect((await states()).map(([, state]) => state)).toEqual(['splitting', 'splitting', 'new']);

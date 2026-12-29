@@ -21,6 +21,7 @@ import { memberRoutes } from './routes/members.ts';
 import { providerRoutes } from './routes/providers.ts';
 import { recordingRoutes } from './routes/recordings.ts';
 import { referenceRoutes } from './routes/references.ts';
+import { rescriptRoutes } from './routes/rescripts.ts';
 import { scriptRoutes } from './routes/scripts.ts';
 import { sessionRoutes } from './routes/session.ts';
 import { settingRoutes } from './routes/settings.ts';
@@ -124,6 +125,7 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
   episodeRoutes(app, { db });
   shotRoutes(app, { db, runtime });
   scriptRoutes(app, { db, runtime });
+  rescriptRoutes(app, { db, runtime });
   jobRoutes(app, { db, media, runtime });
   recordingRoutes(app, { db, media });
   candidateRoutes(app, { db, runtime });

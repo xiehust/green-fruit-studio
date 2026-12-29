@@ -1,0 +1,564 @@
+import type {
+  Episode,
+  EpisodeProgress,
+  EpisodeRescripts,
+  PartialQuote,
+  Rescript,
+  RescriptChange,
+  RescriptDecision,
+  RescriptPreview,
+  Shot,
+  WorkSummary,
+} from '@green-fruit/shared';
+import { afterAll, beforeAll, expect, test } from 'vitest';
+import {
+  runBreakdowns,
+  type ScriptClient,
+  scriptClient,
+} from '../../../test/support/script-client.ts';
+import { type Studio, startStudio } from '../../../test/support/studio.ts';
+import { readRows } from '../src/rescript-undo.ts';
+import { change, completeJobs, settingsClient } from './support.ts';
+
+let studio: Studio;
+let me: ScriptClient;
+let settings: ReturnType<typeof settingsClient>;
+beforeAll(async () => {
+  studio = await startStudio();
+  const client = await studio.signedIn('owner', 'admin');
+  me = scriptClient(client);
+  settings = settingsClient(client);
+});
+afterAll(() => studio.stop());
+
+const SCRIPT = [
+  '第 1 集 重逢',
+  '1-1 旧站台 夜 外',
+  '雨水顺着生锈的站牌往下淌，灯光忽明忽暗。',
+  '阿栀：你怎么还站在这里，不进去躲一躲雨？',
+  '陆沉：我在等最后一班车，它还没有来。',
+  '远处传来汽笛声，两个人同时抬起头。',
+  '1-2 末班车厢 夜 内',
+  '阿栀靠着车窗坐下，慢慢闭上了眼睛。',
+  '陆沉：你睡一会儿吧，到了站我会叫醒你的。',
+  '车厢里的灯闪了两下，忽然全灭了。',
+];
+
+/** 确认好的一集。 */
+async function newEpisode(script = SCRIPT) {
+  const work = await me.newWork();
+  const { episodes } = await me.paste(work.id, script.join('\n'));
+  const oldId = episodes[0]?.id ?? '';
+  await me.submit(work.id, [oldId]);
+  await runBreakdowns(studio);
+  const episode = await me.confirm(await me.settle(await me.latest(oldId)));
+  return { work, oldId, episode };
+}
+type Story = Awaited<ReturnType<typeof newEpisode>>;
+
+async function importNext({ work }: Pick<Story, 'work'>, edit: (paragraphs: string[]) => void) {
+  const next = [...SCRIPT];
+  edit(next);
+  const { episodes } = await me.paste(work.id, next.join('\n'));
+  return episodes[0]?.id ?? '';
+}
+const compare = async ({ episode }: Pick<Story, 'episode'>, scriptEpisodeId: string) => {
+  const url = `/api/episodes/${episode.id}/rescript?scriptEpisodeId=${scriptEpisodeId}`;
+  const response = await me.send('GET', url);
+  expect([response.statusCode, response.body]).toEqual([200, expect.anything()]);
+  return response.json<Rescript>();
+};
+const tryPreview = (episodeId: string, scriptEpisodeId: string, decisions: RescriptDecision[]) =>
+  me.send('POST', `/api/episodes/${episodeId}/rescript/preview`, {
+    body: { scriptEpisodeId, decisions },
+  });
+const preview = async (...args: Parameters<typeof tryPreview>) => {
+  const response = await tryPreview(...args);
+  expect([response.statusCode, response.body]).toEqual([200, expect.anything()]);
+  return response.json<RescriptPreview>();
+};
+const tryConfirm = (
+  episodeId: string,
+  scriptEpisodeId: string,
+  decisions: RescriptDecision[],
+  { fingerprint }: Pick<RescriptPreview, 'fingerprint'>,
+  requestId = crypto.randomUUID(),
+) =>
+  me.send('POST', `/api/episodes/${episodeId}/rescript`, {
+    body: { requestId, scriptEpisodeId, decisions, fingerprint },
+  });
+/** 先看预览，再确认。 */
+async function rescript(episodeId: string, scriptEpisodeId: string, decisions: RescriptDecision[]) {
+  const seen = await preview(episodeId, scriptEpisodeId, decisions);
+  const response = await tryConfirm(episodeId, scriptEpisodeId, decisions, seen);
+  expect([response.statusCode, response.body]).toEqual([201, expect.anything()]);
+  return response.json<EpisodeRescripts>();
+}
+const undo = (id: string) => me.send('POST', `/api/rescripts/${id}/undo`, { body: {} });
+const recordsOf = async (episodeId: string) =>
+  (await me.send('GET', `/api/episodes/${episodeId}/rescripts`)).json<EpisodeRescripts>().records;
+
+const shotsOf = async (episode: Pick<Episode, 'id'>): Promise<Shot[]> => {
+  const { scenes } = await settings.readEpisode(episode.id);
+  return Promise.all(
+    scenes.flatMap((scene) => scene.shots).map((shot) => settings.readShot(shot.id)),
+  );
+};
+/** 镜头里主人看得到的内容和版本。 */
+const wordsOf = (shots: Shot[]) =>
+  shots.map(({ id, number, action, lines, cast, version }) => ({
+    ...{ id, number, action, cast, version },
+    lines: lines.map(({ id: lineId, text, characterId }) => ({ lineId, text, characterId })),
+  }));
+const follow = (changes: RescriptChange[]): RescriptDecision[] =>
+  changes.map((one) => ({
+    key: one.key,
+    choice: one.choices.includes('follow') && one.preset === null ? 'follow' : 'keep',
+  }));
+const shotWith = (shots: Shot[], words: string): Shot => {
+  const found = shots.find(
+    (shot) => shot.action.includes(words) || shot.lines.some((line) => line.text.includes(words)),
+  );
+  if (!found) throw new Error(`没有写着“${words}”的镜头`);
+  return found;
+};
+
+test('只改一句台词：别的镜头连版本都不变，出处跟到新剧本，再比没有差异', async () => {
+  const story = await newEpisode();
+  const { episode } = story;
+  const before = await shotsOf(episode);
+  const nextId = await importNext(story, (text) => {
+    text[3] = '阿栀：你怎么还站在雨里，不进去躲一躲？';
+    text.splice(2, 0, '   ');
+  });
+  const { plan } = await compare(story, nextId);
+  expect(plan.changes.map((one) => one.kind)).toEqual(['line']);
+  const { records } = await rescript(episode.id, nextId, follow(plan.changes));
+  expect(records).toMatchObject([
+    { summary: { followed: 1, shots: [{ what: ['lines'] }] }, undo: { can: true } },
+  ]);
+
+  const after = await shotsOf(episode);
+  const target = shotWith(before, '你怎么还站在这里');
+  expect(wordsOf(after)).toEqual(
+    wordsOf(before).map((shot) =>
+      shot.id === target.id
+        ? {
+            ...shot,
+            version: shot.version + 1,
+            lines: shot.lines.map((line) =>
+              line.text === '你怎么还站在这里，不进去躲一躲雨？'
+                ? { ...line, text: '你怎么还站在雨里，不进去躲一躲？' }
+                : line,
+            ),
+          }
+        : shot,
+    ),
+  );
+  expect((await compare(story, nextId)).plan).toMatchObject({ changes: [], unaffected: [] });
+  const again = await tryPreview(episode.id, nextId, []);
+  expect([again.statusCode, again.json().message]).toEqual([409, '这一集已经在用这份剧本']);
+});
+
+test('预览什么都不写；有没决定的、决定不成立的，都不接受', async () => {
+  const story = await newEpisode();
+  const { episode } = story;
+  const nextId = await importNext(story, (text) => {
+    text[3] = '阿栀：你怎么还站在雨里，不进去躲一躲？';
+    text.push('一只黑猫从座位底下跑过去。');
+  });
+  const { plan } = await compare(story, nextId);
+  const rows = await readRows(studio.db, episode.id);
+  await preview(
+    episode.id,
+    nextId,
+    plan.changes.map((one) => ({ key: one.key, choice: 'keep' })),
+  );
+  const missing = await tryPreview(episode.id, nextId, []);
+  expect([missing.statusCode, missing.json().message]).toEqual([400, '还有 2 处没有决定']);
+  const unknown = await tryPreview(episode.id, nextId, [{ key: '没有', choice: 'keep' }]);
+  expect(unknown.statusCode).toBe(400);
+  expect(await readRows(studio.db, episode.id)).toEqual(rows);
+  expect(await recordsOf(episode.id)).toEqual([]);
+});
+
+test('新加、删掉、换先后一起改；撤销之后和原来一模一样', async () => {
+  const story = await newEpisode();
+  const { episode } = story;
+  const before = await readRows(studio.db, episode.id);
+  const nextId = await importNext(story, (text) => {
+    // 两场对调，后面加一场，删掉一段，标题也改了。
+    text.splice(1, 0, ...text.splice(6, 4));
+    text.splice(9, 1);
+    text.push('1-3 医院天台 清晨 外', '护士：病人醒了。');
+    text[0] = '第 1 集 归来';
+  });
+  const { plan } = await compare(story, nextId);
+  const kinds = plan.changes.map((one) => one.kind);
+  expect(new Set(kinds)).toEqual(new Set(['title', 'moved', 'shot_gone', 'added']));
+  const decisions = plan.changes.map((one): RescriptDecision => {
+    if (one.kind !== 'added') return { key: one.key, choice: 'follow' };
+    const [group] = one.draft.groups;
+    const [shot] = group?.shots ?? [];
+    if (!group || !shot) throw new Error('没有先摆好的镜头');
+    const line = { character: { name: '护士' }, text: '病人醒了。', tone: '', offscreen: false };
+    const shots = [{ ...shot, action: '', lines: [line], cast: [{ name: '护士' }] }];
+    return {
+      key: one.key,
+      choice: 'own',
+      own: { shots: { ...one.draft, groups: [{ ...group, shots }] } },
+    };
+  });
+  const seen = await preview(episode.id, nextId, decisions);
+  expect(seen.summary).toMatchObject({
+    title: { before: '重逢', after: '归来' },
+    newCharacters: ['护士'],
+    newLocations: ['医院天台'],
+  });
+  expect((await settings.overview(story.work.id)).characters.map((one) => one.name)).not.toContain(
+    '护士',
+  );
+  const { records } = await rescript(episode.id, nextId, decisions);
+  const now = await settings.readEpisode(episode.id);
+  expect([now.title, now.scenes.map((scene) => scene.location.name)]).toEqual([
+    '归来',
+    ['末班车厢', '旧站台', '医院天台'],
+  ]);
+  const numbers = now.scenes.flatMap((scene) => scene.shots.map((shot) => shot.number));
+  expect(Math.max(...numbers)).toBe(before.shots.length + 1);
+  expect(numbers).toHaveLength(before.shots.length);
+
+  const undone = await undo(records[0]?.id ?? '');
+  expect([undone.statusCode, undone.body]).toEqual([200, expect.anything()]);
+  expect(undone.json<EpisodeRescripts>().records).toMatchObject([
+    { undone: { by: 'owner' }, undo: null },
+  ]);
+  const withoutSaves = (rows: Awaited<ReturnType<typeof readRows>>) =>
+    JSON.parse(JSON.stringify(rows), (key, value) =>
+      ['version', 'save_id'].includes(key) ? undefined : value,
+    );
+  expect(withoutSaves(await readRows(studio.db, episode.id))).toEqual(withoutSaves(before));
+  // 重复撤销没有影响。
+  expect((await undo(records[0]?.id ?? '')).statusCode).toBe(200);
+  expect((await compare(story, nextId)).plan.changes.map((one) => one.kind)).toEqual(kinds);
+});
+
+test('看过预览之后别处改了镜头，或者确认前又改了，一处都不改', async () => {
+  const story = await newEpisode();
+  const { episode } = story;
+  const nextId = await importNext(story, (text) => {
+    text[3] = '阿栀：你怎么还站在雨里，不进去躲一躲？';
+  });
+  const decisions = follow((await compare(story, nextId)).plan.changes);
+  const seen = await preview(episode.id, nextId, decisions);
+  const [first] = await shotsOf(episode);
+  if (!first) throw new Error('没有镜头');
+  await settings.saveShot(first, { action: '主人改过' });
+  const rows = await readRows(studio.db, episode.id);
+  const late = await tryConfirm(episode.id, nextId, decisions, seen);
+  expect([late.statusCode, late.json().error]).toEqual([409, 'version_conflict']);
+  expect(await readRows(studio.db, episode.id)).toEqual(rows);
+});
+
+test('正在编辑的镜头被换剧本改过之后，旧页面的保存会发现，不会互相盖掉', async () => {
+  const story = await newEpisode();
+  const { episode } = story;
+  const opened = shotWith(await shotsOf(episode), '你怎么还站在这里');
+  const nextId = await importNext(story, (text) => {
+    text[3] = '阿栀：你怎么还站在雨里，不进去躲一躲？';
+  });
+  await rescript(episode.id, nextId, follow((await compare(story, nextId)).plan.changes));
+  const saved = await settings.trySaveShot(opened, { lines: opened.lines, action: '旧页面' });
+  expect([saved.statusCode, saved.json().latest.lines[0].text]).toEqual([
+    409,
+    '你怎么还站在雨里，不进去躲一躲？',
+  ]);
+});
+
+test('同一次确认重复提交、同时提交，都只改一次', async () => {
+  const story = await newEpisode();
+  const { episode } = story;
+  const nextId = await importNext(story, (text) => {
+    text.push('一只黑猫从座位底下跑过去。');
+  });
+  const { plan } = await compare(story, nextId);
+  const decisions = plan.changes.map(
+    (one): RescriptDecision =>
+      one.kind === 'added'
+        ? { key: one.key, choice: 'own', own: { shots: one.draft } }
+        : { key: one.key, choice: 'keep' },
+  );
+  const count = (await shotsOf(episode)).length;
+  const seen = await preview(episode.id, nextId, decisions);
+  const requestId = crypto.randomUUID();
+  const responses = await Promise.all(
+    [1, 2, 3].map(() => tryConfirm(episode.id, nextId, decisions, seen, requestId)),
+  );
+  expect(responses.map((one) => one.statusCode).sort()).toEqual([200, 200, 201]);
+  const other = await tryConfirm(episode.id, nextId, decisions, seen);
+  expect(other.statusCode).toBe(409);
+  expect(await shotsOf(episode)).toHaveLength(count + 1);
+  expect(await recordsOf(episode.id)).toHaveLength(1);
+});
+
+test('只能用同一部作品的剧本；手工建的集没有旧剧本；都要登录', async () => {
+  const [story, other] = [await newEpisode(), await newEpisode()];
+  const url = (id: string, script: string) =>
+    `/api/episodes/${id}/rescript?scriptEpisodeId=${script}`;
+  expect((await me.send('GET', url(story.episode.id, other.oldId))).statusCode).toBe(404);
+  const crossed = await tryPreview(story.episode.id, other.oldId, []);
+  expect(crossed.statusCode).toBe(404);
+  const manual = await settings.newEpisode(story.work.id, '手工');
+  const refused = await me.send('GET', url(manual.id, story.oldId));
+  expect([refused.statusCode, refused.json().error]).toEqual([409, 'not_ready']);
+  const stranger = studio.browser();
+  for (const [method, path] of [
+    ['GET', url(story.episode.id, story.oldId)],
+    ['POST', `/api/episodes/${story.episode.id}/rescript/preview`],
+    ['POST', `/api/episodes/${story.episode.id}/rescript`],
+    ['GET', `/api/episodes/${story.episode.id}/rescripts`],
+    ['POST', `/api/rescripts/${crypto.randomUUID()}/undo`],
+    ['POST', `/api/script-episodes/${story.oldId}/partial-quote`],
+    ['POST', `/api/script-episodes/${story.oldId}/partial-split`],
+  ] as const) {
+    const response = await stranger.send(method, path, method === 'POST' ? { body: {} } : {});
+    expect([path, response.statusCode]).toEqual([path, 401]);
+  }
+});
+
+// ---- 候选、配音和花费 ----
+
+/** 配好音、每段都生成并选用了一个候选的一集。 */
+async function newProduced() {
+  const story = await newEpisode();
+  const { work, episode } = story;
+  await settings.setBudget(work.id, 1_000_000);
+  const { characters, locations } = await settings.overview(work.id);
+  for (const character of characters) {
+    const response = await me.send('PATCH', `/api/characters/${character.id}`, {
+      body: change(character.version, { voiceId: 'simulated:young-woman-calm' }),
+    });
+    expect(response.statusCode).toBe(200);
+    for (const one of character.looks) {
+      const look = { ...one, kind: 'look' as const };
+      for (const purpose of ['front', 'side'] as const) await settings.upload(look, purpose);
+      await settings.approve(await settings.upload(look, 'face'));
+    }
+  }
+  for (const one of locations) {
+    const location = { ...one, kind: 'location' as const };
+    await settings.approve(await settings.upload(location, 'wide'));
+  }
+  const shots = await shotsOf(episode);
+  // 太短的加长，每段都能生成。
+  for (const shot of shots) await settings.saveShot(shot, { durationMs: 6000 });
+  for (const shot of shots) if (shot.lines.length > 0) await settings.speak(shot.id);
+  await completeJobs(studio);
+  const segments = new Map(shots.map((shot) => [shot.segment.id, shot]));
+  for (const shot of segments.values()) {
+    const { id } = await settings.submitVideo(await settings.readShot(shot.id));
+    await completeJobs(studio);
+    const response = await me.send('POST', `/api/segments/${shot.segment.id}/selection`, {
+      body: { jobId: id, replaces: null },
+    });
+    expect(response.statusCode).toBe(204);
+  }
+  return story;
+}
+const stagesOf = async ({ id }: Episode) =>
+  (await me.send('GET', `/api/episodes/${id}/progress`))
+    .json<EpisodeProgress>()
+    .shots.map((shot) => [shot.shotId, shot.stage] as const);
+
+test('改一句台词：只有它的配音和那一段的候选变成可能过期，数目和预览的一样，不会自动重做', async () => {
+  const story = await newProduced();
+  const { episode, work } = story;
+  const target = shotWith(await shotsOf(episode), '你怎么还站在这里');
+  const nextId = await importNext(story, (text) => {
+    text[3] = '阿栀：你怎么还站在雨里，不进去躲一躲？';
+  });
+  const { plan, effects } = await compare(story, nextId);
+  const [only] = plan.changes;
+  expect(effects[only?.key ?? '']).toMatchObject({ takes: 1, candidates: 1, selected: 1 });
+  const { summary } = await preview(episode.id, nextId, follow(plan.changes));
+  expect(summary.expiring).toEqual({ takes: 1, candidates: 1, selected: 1, active: 0 });
+  expect(summary.redo.simulated).toBeGreaterThan(0);
+  expect(summary.redo.real).toBe(0);
+
+  const countJobs = async () =>
+    (await studio.db.selectFrom('jobs').select('id').where('work_id', '=', work.id).execute())
+      .length;
+  const count = await countJobs();
+  const { records } = await rescript(episode.id, nextId, follow(plan.changes));
+  const mates = (await shotsOf(episode)).filter((one) => one.segment.id === target.segment.id);
+  for (const [shotId, stage] of await stagesOf(episode)) {
+    const isExpired = mates.some((one) => one.id === shotId);
+    expect([shotId, stage]).toEqual([shotId, isExpired ? 'expired' : 'selected']);
+  }
+  expect(await countJobs()).toBe(count);
+
+  await undo(records[0]?.id ?? '');
+  expect((await stagesOf(episode)).every(([, stage]) => stage === 'selected')).toBe(true);
+});
+
+test('删掉的镜头写明花了多少；撤销之后，候选、配音和选用都接回来', async () => {
+  const story = await newProduced();
+  const { episode } = story;
+  const before = await stagesOf(episode);
+  const target = shotWith(await shotsOf(episode), '等最后一班车');
+  const nextId = await importNext(story, (text) => {
+    text.splice(4, 1);
+  });
+  const { plan, effects } = await compare(story, nextId);
+  const gone = plan.changes.filter((one) => one.kind === 'shot_gone');
+  expect(gone.map((one) => one.shotId)).toContain(target.id);
+  const key = `shot:${target.id}`;
+  expect(effects[key]?.spent?.simulated.settledCents).toBeGreaterThan(0);
+
+  const decisions = gone.map((one): RescriptDecision => ({ key: one.key, choice: 'follow' }));
+  const { summary } = await preview(episode.id, nextId, decisions);
+  expect(summary.removed.simulated.settledCents).toBeGreaterThan(0);
+  expect(summary.expiring).toMatchObject({ takes: 0, candidates: 0 });
+  const { records } = await rescript(episode.id, nextId, decisions);
+  expect((await stagesOf(episode)).map(([id]) => id)).not.toContain(target.id);
+
+  await undo(records[0]?.id ?? '');
+  expect(await stagesOf(episode)).toEqual(before);
+  const jobs = await settings.shotJobs(target.id);
+  expect(jobs.candidates).toHaveLength(1);
+  expect(jobs.selection?.jobId).toBe(jobs.candidates[0]?.jobId);
+  expect(jobs.lines[0]?.takes).toHaveLength(1);
+});
+
+test('整场挪动：候选跟着走，都不过期', async () => {
+  const story = await newProduced();
+  const { episode } = story;
+  const nextId = await importNext(story, (text) => {
+    text.splice(1, 0, ...text.splice(6, 4));
+  });
+  const { plan } = await compare(story, nextId);
+  await rescript(episode.id, nextId, follow(plan.changes));
+  const stages = await stagesOf(episode);
+  expect(stages.every(([, stage]) => stage === 'selected')).toBe(true);
+});
+
+test('镜头挪到另一场，整段一起走；换了地点，候选可能过期，但是还在', async () => {
+  const story = await newProduced();
+  const { episode } = story;
+  const target = shotWith(await shotsOf(episode), '等最后一班车');
+  const nextId = await importNext(story, (text) => {
+    text.push(...text.splice(4, 1));
+  });
+  const { plan } = await compare(story, nextId);
+  expect(plan.changes.map((one) => one.kind)).toEqual(['moved']);
+  const { records } = await rescript(episode.id, nextId, follow(plan.changes));
+  const { scenes } = await settings.readEpisode(episode.id);
+  expect(scenes[1]?.shots.at(-1)?.id).toBe(target.id);
+  await undo(records[0]?.id ?? '');
+  const back = await settings.readEpisode(episode.id);
+  expect(back.scenes[0]?.shots.map((shot) => shot.id)).toContain(target.id);
+  expect((await stagesOf(episode)).every(([, stage]) => stage === 'selected')).toBe(true);
+});
+
+test('之后又改过就不能撤销；连着换两次的，从后往前一次次撤销', async () => {
+  const story = await newEpisode();
+  const { episode, oldId } = story;
+  const secondId = await importNext(story, (text) => {
+    text[3] = '阿栀：你怎么还站在雨里，不进去躲一躲？';
+  });
+  const thirdId = await importNext(story, (text) => {
+    text[3] = '阿栀：你还在等谁？';
+  });
+  for (const nextId of [secondId, thirdId]) {
+    await rescript(episode.id, nextId, follow((await compare(story, nextId)).plan.changes));
+  }
+  const [last, first] = await recordsOf(episode.id);
+  expect([last?.undo?.can, first?.undo?.can]).toEqual([true, false]);
+  expect((await undo(first?.id ?? '')).statusCode).toBe(409);
+  expect((await undo(last?.id ?? '')).statusCode).toBe(200);
+  expect((await recordsOf(episode.id))[1]?.undo).toEqual({ can: true, why: '' });
+
+  const [shot] = await shotsOf(episode);
+  if (!shot) throw new Error('没有镜头');
+  await settings.saveShot(shot, { action: '后来又改过' });
+  const refused = await undo(first?.id ?? '');
+  expect([refused.statusCode, refused.json().error]).toEqual([409, 'version_conflict']);
+  expect((await shotsOf(episode))[0]?.action).toBe('后来又改过');
+  expect((await compare(story, oldId)).plan.changes.map((one) => one.kind)).toEqual(['line']);
+});
+
+// ---- 剧本页、顶栏 ----
+
+test('换过之后，顶栏和剧本列表都认得现在用的是哪一份', async () => {
+  const story = await newEpisode();
+  const { episode, work, oldId } = story;
+  const nextId = await importNext(story, (text) => {
+    text[3] = '阿栀：你怎么还站在雨里，不进去躲一躲？';
+  });
+  await rescript(episode.id, nextId, follow((await compare(story, nextId)).plan.changes));
+  const { scripts } = (await me.send('GET', `/api/works/${work.id}/summary`)).json<WorkSummary>();
+  expect(scripts).toMatchObject([
+    { id: nextId, state: 'confirmed', episodeId: episode.id, isCurrent: true },
+    { id: oldId, state: 'confirmed', episodeId: episode.id, isCurrent: false },
+  ]);
+  expect((await me.readEpisode(nextId)).usedBy).toBe(episode.id);
+  expect((await me.readEpisode(oldId)).usedBy).toBeNull();
+});
+
+// ---- 只拆几段 ----
+
+test('交给模型只拆新加的几段：另存结果，不会当成整集的拆分稿；旧页面不会再交一次', async () => {
+  const story = await newEpisode();
+  const nextId = await importNext(story, (text) => {
+    text.push('1-3 医院天台 清晨 外', '护士推开铁门。', '护士：病人醒了。');
+  });
+  const paragraphs = [11, 12, 13];
+  const quoteUrl = `/api/script-episodes/${nextId}/partial-quote`;
+  const quote = (await me.send('POST', quoteUrl, { body: { paragraphs } })).json<PartialQuote>();
+  expect(quote).toMatchObject({
+    estimatedCents: null,
+    lastJobId: null,
+    model: { simulated: true },
+  });
+  const body = {
+    requestId: crypto.randomUUID(),
+    paragraphs,
+    lastJobId: null,
+    fingerprint: quote.fingerprint,
+  };
+  const url = `/api/script-episodes/${nextId}/partial-split`;
+  expect((await me.send('POST', url, { body })).statusCode).toBe(201);
+  expect((await me.send('POST', url, { body })).statusCode).toBe(200);
+  await runBreakdowns(studio);
+
+  const stale = await me.send('POST', url, { body: { ...body, requestId: crypto.randomUUID() } });
+  expect([stale.statusCode, stale.json().error]).toEqual([409, 'quote_changed']);
+  const other = await me.send('POST', url, {
+    body: { ...body, requestId: crypto.randomUUID(), paragraphs: [12] },
+  });
+  expect([other.statusCode, other.json().error]).toEqual([409, 'quote_changed']);
+
+  const { plan, split } = await compare(story, nextId);
+  expect(split.job).toMatchObject({ status: 'succeeded', paragraphs });
+  const added = plan.changes.find((one) => one.kind === 'added');
+  const proposal = split.proposals[added?.key ?? ''];
+  expect(proposal?.shots).toMatchObject({
+    skipped: [11],
+    groups: [{ scene: { location: '医院天台', time: '清晨，外景' } }],
+  });
+  const shots = proposal?.shots.groups.flatMap((group) => group.shots) ?? [];
+  expect(shots.flatMap((shot) => shot.lines)).toEqual([
+    { character: { name: '护士' }, text: '病人醒了。', tone: '', offscreen: false },
+  ]);
+  // 剧本页看不到它，整集仍然可以拆。
+  const page = await me.readEpisode(nextId);
+  expect([page.job, page.breakdowns, page.jobs]).toEqual([null, [], []]);
+  await me.submit(story.work.id, [nextId]);
+
+  const decisions: RescriptDecision[] = [
+    { key: added?.key ?? '', choice: 'own', own: proposal && { shots: proposal.shots } },
+  ];
+  await rescript(story.episode.id, nextId, decisions);
+  const { scenes } = await settings.readEpisode(story.episode.id);
+  expect(scenes.at(-1)?.location.name).toBe('医院天台');
+});

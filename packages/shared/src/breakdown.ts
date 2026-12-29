@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   mentionFinder,
+  SCENE_SETTING_LABELS,
   SCENE_SETTINGS,
   type SceneSetting,
   type ScriptSource,
@@ -355,12 +356,12 @@ export interface SegmentLimits {
  * 把一场的镜头分成生成段。够长的各自一段；太短的和后面的合成一段，最后剩下的并进前一段。
  * 整场都不够长时只有一段，生成时会补足再裁掉。
  */
-export function groupSegments(
-  shots: readonly DraftShot[],
+export function groupSegments<T extends Pick<DraftShot, 'durationMs'>>(
+  shots: readonly T[],
   { minMs, maxMs }: Pick<SegmentLimits, 'minMs' | 'maxMs'>,
 ) {
-  const lengthOf = (group: DraftShot[]) => group.reduce((sum, shot) => sum + shot.durationMs, 0);
-  const groups: DraftShot[][] = [];
+  const lengthOf = (group: T[]) => group.reduce((sum, shot) => sum + shot.durationMs, 0);
+  const groups: T[][] = [];
   for (const shot of shots) {
     const last = groups.at(-1);
     const canJoin = last && lengthOf(last) < minMs && lengthOf(last) + shot.durationMs <= maxMs;
@@ -375,6 +376,13 @@ export function groupSegments(
   }
   return groups;
 }
+
+/** 正式的场没有内外景这一项，写进时间和光线。 */
+export const sceneTimeOf = ({ time, setting }: Pick<DraftScene, 'time' | 'setting'>) =>
+  [time, setting && SCENE_SETTING_LABELS[setting]]
+    .filter(Boolean)
+    .join('，')
+    .slice(0, SCENE_TIME_MAX_LENGTH);
 
 export interface CharacterSummary {
   characterId: string;

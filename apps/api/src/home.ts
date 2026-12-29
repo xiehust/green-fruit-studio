@@ -1,5 +1,5 @@
 import type { Database } from '@green-fruit/db';
-import { isWorkerRunning } from '@green-fruit/jobs';
+import { isPartialSplit, isWorkerRunning } from '@green-fruit/jobs';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   ACTIVE_STATUSES,
@@ -432,6 +432,7 @@ async function readScripts(db: Kysely<Database>): Promise<Map<string, ScriptEpis
         .as('failed_at'),
     )
     .where('script_episode_id', '=', anyOf(ids))
+    .where(isPartialSplit, '=', false)
     .orderBy('script_episode_id')
     .orderBy('created_at', 'desc')
     .orderBy('id', 'desc')
@@ -443,9 +444,18 @@ async function readScripts(db: Kysely<Database>): Promise<Map<string, ScriptEpis
     .orderBy('created_at', 'desc')
     .orderBy('id', 'desc')
     .execute();
+  // 换剧本时用来更新已有的一集的，也不用再拆。
+  const used = await db
+    .selectFrom('episodes')
+    .select('script_episode_id')
+    .where('script_episode_id', '=', anyOf(ids))
+    .execute();
+  const isUsed = (id: string) => used.some((one) => one.script_episode_id === id);
   const draftsOf = Map.groupBy(drafts, (draft) => draft.script_episode_id);
   const waiting = [...draftsOf.values()].flatMap((own) =>
-    own[0] && own.every((draft) => draft.confirmed_at === null) ? own[0] : [],
+    own[0] && own.every((draft) => draft.confirmed_at === null) && !isUsed(own[0].script_episode_id)
+      ? own[0]
+      : [],
   );
   const contents = await db
     .selectFrom('breakdown_versions as version')
@@ -486,7 +496,8 @@ async function readScripts(db: Kysely<Database>): Promise<Map<string, ScriptEpis
             dismissedAt: hiddenAt && hiddenAt >= found.created_at ? hiddenAt : null,
           }
         : null,
-      isConfirmed: (draftsOf.get(row.id) ?? []).some((draft) => draft.confirmed_at !== null),
+      isConfirmed:
+        isUsed(row.id) || (draftsOf.get(row.id) ?? []).some((draft) => draft.confirmed_at !== null),
     };
   });
   return Map.groupBy(states, (state) => state.workId);

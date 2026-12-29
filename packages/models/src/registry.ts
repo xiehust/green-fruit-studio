@@ -80,4 +80,6 @@ export interface BreakdownInput {
   request: StoredTextRequest;
   /** 没有填单价时为 null，只记用量。 */
   price: TextPrice | null;
+  /** 只拆这一集剧本里的这几段，换剧本时用。paragraphs 里也只有它们。拆整集时没有。 */
+  only?: number[];
 }

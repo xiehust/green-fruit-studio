@@ -532,6 +532,9 @@ export function unspokenIn(
 const OFFSCREEN =
   /心声|心聲|内心|內心|心里|心裡|心想|画外|畫外|旁白|独白|獨白|(?:^|[^a-z])(?:o\.?s|v\.?o|o\.?c)(?:$|[^a-z])/i;
 
+/** 写明了不在画面里说，例如“林晚（OS）”“心声”。 */
+export const saysOffscreen = (text: string) => OFFSCREEN.test(text.normalize('NFKC'));
+
 /**
  * 主人把原文里的一句话加成台词时，先填好是谁、什么语气，之后可以改。只在很确定时填：接着同一个人
  * 前一句说的，或者冒号前面正好是一个角色的称呼。
