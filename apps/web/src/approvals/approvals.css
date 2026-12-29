@@ -29,6 +29,15 @@
   color: var(--text);
 }
 
+.approval-outcome:empty {
+  display: none;
+}
+
+/* 程序放过来的焦点，不用画框。 */
+.approval-outcome:focus {
+  outline: none;
+}
+
 /* 用哪个模型、是不是真的花钱。 */
 .approval-models {
   display: flex;

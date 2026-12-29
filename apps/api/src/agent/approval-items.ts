@@ -1,6 +1,13 @@
 import type { Database } from '@green-fruit/db';
 import { imageInputOf } from '@green-fruit/jobs';
-import type { ImageInput, SpeechInput, VideoInput, WaitingImageInput } from '@green-fruit/models';
+import {
+  findVideoModel,
+  type ImageInput,
+  imageConsoleOf,
+  type SpeechInput,
+  type VideoInput,
+  type WaitingImageInput,
+} from '@green-fruit/models';
 import {
   type ApprovalDetails,
   type ApprovalItem,
@@ -76,6 +83,7 @@ function speechEntry(base: Base, item: BatchItem, jobs: readonly RehearsedJob[])
       simulated,
       free: false,
       how: `${lines} 句配音`,
+      consoleUrl: null,
       makes: { kind: 'speech', count: lines },
       cents,
       isPriceUnknown: false,
@@ -113,6 +121,7 @@ function videoEntry(
       ]
         .filter(Boolean)
         .join(' · '),
+      consoleUrl: simulated ? null : (findVideoModel(video.model)?.consoleUrl ?? null),
       makes: { kind: 'video', count: candidates },
       cents: video.cents * candidates,
       isPriceUnknown: false,
@@ -186,6 +195,7 @@ export function imageEntry(
       ]
         .filter(Boolean)
         .join(' · '),
+      consoleUrl: image.simulated ? null : imageConsoleOf(image.model_label),
       makes: { kind: 'image', count: images.length },
       cents: jobs.reduce((sum, job) => sum + job.estimated_cents, 0),
       isPriceUnknown: writing !== undefined && priceUnknown,
@@ -241,6 +251,9 @@ export function jobEntry(
       simulated: job.simulated,
       free: job.free,
       how: [job.mode && VIDEO_MODE_LABELS[job.mode], how].filter(Boolean).join(' · '),
+      consoleUrl:
+        job.consoleUrl ??
+        (job.kind === 'image' && !job.simulated ? imageConsoleOf(job.modelLabel) : null),
       makes: { kind: 'job', count: 1 },
       cents,
       isPriceUnknown: false,

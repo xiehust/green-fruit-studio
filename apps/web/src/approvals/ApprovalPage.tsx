@@ -6,7 +6,7 @@ import type {
   Approving,
 } from '@green-fruit/shared';
 import { Check, Wallet } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { ago, useNow } from '../ago.ts';
 import { api } from '../api.ts';
@@ -25,6 +25,7 @@ import { Badge } from '../ui/Badge.tsx';
 import { Button, ButtonLink } from '../ui/Button.tsx';
 import { TextArea } from '../ui/Field.tsx';
 import { Modal } from '../ui/Modal.tsx';
+import { scrollByPage } from '../ui/movement.ts';
 import { Notice } from '../ui/Notice.tsx';
 import { Panel } from '../ui/Panel.tsx';
 import { useUnsaved } from '../unsaved.tsx';
@@ -36,7 +37,14 @@ import { AllowanceFields, Allowances } from './Allowances.tsx';
 import { ApprovalLinks } from './ApprovalsPage.tsx';
 import { type AllowanceDraft, EMPTY_DRAFT, termsOf } from './allowance-draft.ts';
 import { Items } from './Items.tsx';
-import { approveLabel, describeBilling, lookOf, titleOf, totalsOf } from './words.ts';
+import {
+  approveLabel,
+  describeBilling,
+  describeUnsure,
+  lookOf,
+  titleOf,
+  totalsOf,
+} from './words.ts';
 import './approvals.css';
 
 /** agent 提的一份：做什么、多少钱，主人点一下批准，或者不批准。 */
@@ -64,6 +72,18 @@ function Proposal({ loaded, url }: { loaded: Approval; url: string }) {
   const now = useNow();
   const { text, tone } = lookOf(latest);
   const isOpen = status === 'pending' && !isExpired;
+  const outcome = useRef<HTMLDivElement>(null);
+  const [wasOpen] = useState(isOpen);
+  // 刚点的按钮没有了，焦点会掉到页面最上面。放到写着结果的地方，用键盘的人接着往下就行。
+  useEffect(() => {
+    if (!wasOpen || isOpen) return;
+    const timer = setTimeout(() => {
+      if (document.activeElement !== document.body) return;
+      scrollByPage(outcome.current, { block: 'nearest' });
+      outcome.current?.focus({ preventScroll: true });
+    });
+    return () => clearTimeout(timer);
+  }, [wasOpen, isOpen]);
   return (
     <Page
       title={titleOf(latest)}
@@ -79,7 +99,9 @@ function Proposal({ loaded, url }: { loaded: Approval; url: string }) {
             {isOpen && '批准之前什么都不会提交，它自己也点不了。'}
           </p>
           <RefreshProblem problem={problem} refresh={refresh} />
-          <Outcome approval={latest} />
+          <div ref={outcome} tabIndex={-1} className="approval-outcome">
+            <Outcome approval={latest} />
+          </div>
           <Models approval={latest} />
           <Items approval={latest} details={details.status === 'ready' ? details.data : null} />
           {isOpen && <Decision approval={latest} url={url} refresh={refresh} />}
@@ -145,6 +167,17 @@ function Outcome({ approval }: { approval: Approval }) {
       </Notice>
     );
   }
+  if (approval.maybeDone) {
+    return (
+      <Notice tone="warning" role="status">
+        <p>
+          <strong>{describeUnsure(approval)}。</strong>
+          {reason}，恢复之后的记录里看不到，所以这一份作废了。
+        </p>
+        <CheckFirst approval={approval} then="再决定要不要重新做。" />
+      </Notice>
+    );
+  }
   return (
     <Notice tone="info" role="status">
       <p>
@@ -152,6 +185,56 @@ function Outcome({ approval }: { approval: Approval }) {
         {status === 'declined' && (reason ? `你写的原因：${reason}` : '没有写原因。')}
         {status !== 'declined' && reason}
       </p>
+    </Notice>
+  );
+}
+
+/** 到哪里核对。自己部署的不收钱，没有控制台。 */
+function CheckFirst({ approval, then }: { approval: Approval; then: string }) {
+  const { kind, free, items, work } = approval;
+  if (kind === 'cancel') {
+    return (
+      <p>
+        先看<Link to={`/works/${work.id}/jobs`}>生成记录</Link>里现在怎么样，{then}
+      </p>
+    );
+  }
+  const consoles = [...new Set(items.flatMap(({ consoleUrl }) => consoleUrl ?? []))];
+  return (
+    <>
+      <p>
+        {free ? '先看看你的机器上有没有做过，' : '先到供应商的控制台核对有没有扣过费，'}
+        {then}
+      </p>
+      {consoles.map((url) => (
+        <p key={url}>
+          <a href={url} target="_blank" rel="noreferrer">
+            打开供应商的控制台{consoles.length > 1 && `（${new URL(url).host}）`}
+          </a>
+        </p>
+      ))}
+    </>
+  );
+}
+
+/** 恢复备份之前提过一样的，批准之前要先核对，不然可能花两次。 */
+function Repeats({ approval }: { approval: Approval }) {
+  const { mayRepeat, free } = approval;
+  if (mayRepeat.length === 0) return null;
+  return (
+    <Notice tone="warning" label="可能已经做过">
+      <p>
+        <strong>可能已经做过{free ? '' : '、花过钱'}。</strong>
+        恢复备份之前提过一样的：
+        {mayRepeat.map(({ id, what }, index) => (
+          <span key={id}>
+            {index > 0 && '、'}
+            <Link to={approvalPath(id)}>{what}</Link>
+          </span>
+        ))}
+        。那之后可能已经批准过，恢复之后的记录里看不到。
+      </p>
+      <CheckFirst approval={approval} then={free ? '再批准。' : '再批准，不然可能花两次。'} />
     </Notice>
   );
 }
@@ -191,6 +274,7 @@ function Decision({
   const label = `${approveLabel(approval)}${describeGrant(terms && 'terms' in terms ? terms.terms : null)}`;
   return (
     <>
+      <Repeats approval={approval} />
       {needsBudget ? (
         <BudgetMissing workId={work.id} onSaved={refresh} />
       ) : isShort ? (

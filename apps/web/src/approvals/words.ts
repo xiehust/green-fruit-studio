@@ -13,7 +13,7 @@ export const titleOf = (approval: ApprovalSummary): string =>
     : `花 ${formatYuan(approval.cents)}，${approval.what}`;
 
 /** 现在怎么样了。 */
-export function lookOf({ status, isExpired, fromAllowance }: ApprovalSummary): {
+export function lookOf({ status, isExpired, fromAllowance, maybeDone }: ApprovalSummary): {
   text: string;
   tone?: Tone;
 } {
@@ -25,11 +25,15 @@ export function lookOf({ status, isExpired, fromAllowance }: ApprovalSummary): {
     case 'withdrawn':
       return { text: 'agent 撤回了' };
     case 'void':
-      return { text: '作废了' };
+      return maybeDone ? { text: '要核对', tone: 'warn' } : { text: '作废了' };
     default:
       return isExpired ? { text: '过了 24 小时，作废了' } : { text: '等你批准', tone: 'warn' };
   }
 }
+
+/** 恢复备份之后，不确定的是什么。 */
+export const describeUnsure = ({ kind, free }: ApprovalSummary): string =>
+  kind === 'cancel' ? '不确定有没有取消过' : free ? '不确定做没做过' : '不确定有没有花过钱';
 
 /** 批准的按钮上写什么。花钱的写清金额。 */
 export const approveLabel = ({ kind, free, cents }: Approval): string =>

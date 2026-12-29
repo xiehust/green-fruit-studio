@@ -32,7 +32,7 @@ import { readConsistently } from '../consistent-read.ts';
 import { ApiError } from '../errors.ts';
 import { fingerprintOf } from '../freshness.ts';
 import { readHeldJobs } from '../held-jobs.ts';
-import { readImageGeneration } from '../image-generation.ts';
+import { readImageContext, readImageGeneration } from '../image-generation.ts';
 import { findReference } from '../routes/settings.ts';
 import {
   addAllowance,
@@ -77,6 +77,8 @@ type Seen =
       name: string;
       count: number;
       cents: number;
+      /** 照着写提示词的描述、外貌和画风的指纹。 */
+      content: string;
     }
   | { kind: 'job'; jobId: string; name: string; state: string }
   | { kind: 'held'; workId: string; jobIds: string[] };
@@ -327,6 +329,7 @@ export function createApprovals({
           seen: {
             ...{ kind: 'image', reference: { kind, id }, target, count, cents },
             name: nameOfReference(reference),
+            content: fingerprintOf((await readImageContext(db, runtime, reference)).basis),
           },
         },
       ],
@@ -614,6 +617,7 @@ export function createApprovals({
       .select(['approval.requests', 'approval.targets', 'approval.items', 'approval.cents'])
       .select(['approval.fingerprint', 'approval.status', 'approval.reason'])
       .select('approval.allowance_id')
+      .select('approval.maybe_done')
       .select(['approval.decided_at', 'approval.created_at', 'approval.expires_at'])
       .select(['works.name as work_name', 'session.client', 'activity.quote'])
       .select('users.username as decided_name');
@@ -644,6 +648,7 @@ export function createApprovals({
       items: row.items,
       fingerprint: row.fingerprint,
       changes: isOpen ? await findChanges(row) : [],
+      mayRepeat: isOpen ? await findRepeats(row) : [],
       limitCents,
       leftCents: limitCents === null ? null : limitCents - spentCents(spending.real) - wanted,
       batchId: batch ? String(batch.body.requestId) : null,
@@ -652,6 +657,34 @@ export function createApprovals({
         costCents: cost_cents,
       })),
     };
+  }
+
+  /** 恢复备份时作废的里面，和这一份有一样的，主人之后又没有批准过。取消不花钱，不用提醒。 */
+  async function findRepeats({ id, kind, targets, work_id }: Row): Promise<Approval['mayRepeat']> {
+    if (kind === 'cancel') return [];
+    const rows = await db
+      .selectFrom('agent_approvals as old')
+      .select(['old.id', 'old.kind', 'old.items', 'old.created_at'])
+      .where('old.work_id', '=', work_id)
+      .where('old.maybe_done', '=', true)
+      .where('old.kind', '<>', 'cancel')
+      .where('old.id', '<>', id)
+      .where(
+        sql<boolean>`exists (
+          select from unnest(old.targets) as target where target = any(${targets}::text[])
+            and not exists (
+              select from agent_approvals as later where later.status = 'approved'
+                and later.decided_at > old.decided_at and target = any(later.targets)
+            )
+        )`,
+      )
+      .orderBy('old.created_at')
+      .execute();
+    return rows.map((old) => ({
+      id: old.id,
+      what: describeWhat(old.kind, old.items),
+      createdAt: old.created_at.toISOString(),
+    }));
   }
 
   /** 接着交和取消的，现在就占着的那一份会先放开。 */
@@ -713,9 +746,26 @@ export function createApprovals({
     return row.kind === 'cancel' && changes.length < jobsOf(row).length ? [] : changes;
   }
 
+  /** 镜头删掉了，或者和别的合成一段、拆开了，原来的那一段就没有了。 */
+  async function describeMissing(segments: readonly SeenSegment[]): Promise<string[]> {
+    const rows = await db
+      .selectFrom('segments')
+      .select(['id', 'retired_shots'])
+      .where('id', '=', anyOf(segments.map(({ segmentId }) => segmentId)))
+      .execute();
+    const found = new Map(rows.map((row) => [row.id, row]));
+    return segments.flatMap(({ segmentId, name }) => {
+      const row = found.get(segmentId);
+      if (!row) return [`${name}：已经删掉了`];
+      return row.retired_shots ? [`${name}：和别的镜头合成一段，或者拆开了`] : [];
+    });
+  }
+
   async function changesOf(seen: Seen, fingerprint: string): Promise<string[]> {
     switch (seen.kind) {
       case 'shots': {
+        const missing = await describeMissing(seen.segments);
+        if (missing.length > 0) return missing;
         const options = batchQuoteSchema.parse(seen.options);
         const { quote } = await readConsistently(db, (snapshot) =>
           planBatch(snapshot, runtime, options),
@@ -724,18 +774,25 @@ export function createApprovals({
       }
       case 'image': {
         const { kind, id } = seen.reference;
-        const state = await readConsistently(db, async (snapshot) =>
-          readImageGeneration(snapshot, runtime, await findReference(snapshot, kind, id)),
-        );
+        const { state, basis } = await readConsistently(db, async (snapshot) => {
+          const reference = await findReference(snapshot, kind, id);
+          const context = await readImageContext(snapshot, runtime, reference);
+          const generation = await readImageGeneration(snapshot, runtime, reference);
+          return { state: generation, basis: context.basis };
+        });
         const now = targetOf(state, kind);
         const cents = imageCents(state, kind, seen.count);
         if (now.problem) return [`${seen.name}：现在不能出图，${now.problem}`];
+        // 改了描述，整理提示词的钱也会跟着差一点，要说的是内容改过。
+        if (fingerprintOf(basis) !== seen.content) {
+          return [`${seen.name}：描述、外貌或画风改过`];
+        }
         if (cents !== seen.cents) {
           return [`${seen.name}：出图要的钱从 ${yuan(seen.cents)}变成 ${yuan(cents)}`];
         }
         return now.fingerprint === fingerprint
           ? []
-          : [`${seen.name}：描述或图片模型改过，或者刚刚又出过图`];
+          : [`${seen.name}：图片模型改过，或者刚刚又出过图、整理过提示词`];
       }
       case 'job': {
         const [job] = await readJobs(db, { id: seen.jobId });
@@ -801,6 +858,7 @@ function toSummary(row: NamedRow): ApprovalSummary {
     isExpired: row.status === 'pending' && row.expires_at <= new Date(),
     reason: row.reason,
     fromAllowance: row.allowance_id !== null,
+    maybeDone: row.maybe_done,
     decidedBy: row.decided_name,
     decidedAt: row.decided_at?.toISOString() ?? null,
     createdAt: row.created_at.toISOString(),
