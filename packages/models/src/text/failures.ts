@@ -21,11 +21,16 @@ export class ReportedError extends Error {
   }
 }
 
+/** 收到的内容多得不正常，由我们中断。 */
+export class TooLargeError extends Error {}
+
 export interface Explained {
   code: TextErrorCode;
   hint: string;
   /** 可能是不支持这一级格式约束，可以降一级再试。请求没有执行，不花钱。 */
   tryLowerLevel?: boolean;
+  /** 请求还没有发出就失败了，所以也不知道能不能连上。 */
+  notSent?: boolean;
 }
 
 const BALANCE_CODES =
@@ -45,12 +50,13 @@ const NEEDS_PROFILE = /on-demand throughput isn.t supported/i;
 const SCHEMA_NOT_MATCHED = /could not be completed to match the schema/i;
 /**
  * 模型已经运行、之后才失败的，也会用 400 之类的状态码返回。这时可能已经扣费，不能当成没有执行。
+ * 说的必须是生成出来的内容，不能是请求里的格式：“Failed to validate JSON schema”是不支持这种格式。
  * 编号 json_validate_failed 和“不符合格式”的说法来自 Groq。
  */
 const FAILED_AFTER_RUN_CODES =
   /^(json_validate_failed|ModelErrorException|ModelTimeoutException|ModelStreamErrorException)$/;
 const FAILED_AFTER_RUN =
-  /does not match the expected schema|failed to (generate|validate) json|output limit was reached/i;
+  /generated json does not match the expected schema|failed to (generate|validate) json(?!\s*schema)|output limit was reached/i;
 /** 这些状态码表示请求没有通过检查，模型没有运行。其他的 4xx 说不准，当成可能已经执行。 */
 const NOT_RUN = new Set([
   400, 404, 405, 406, 410, 411, 413, 414, 415, 417, 422, 426, 431, 451, 501,
@@ -66,12 +72,14 @@ export interface ReportedContext {
   started: boolean;
   /** 用的是服务器自己的 AWS 身份，没有密钥可以重新填。 */
   awsIdentity: boolean;
+  /** Bedrock 填的是区域，没有接口地址。 */
+  isBedrock: boolean;
 }
 
 /** 供应商明确回答的错误是哪一类。 */
 export function explainReported(
   error: ReportedError,
-  { started, awsIdentity }: ReportedContext,
+  { started, awsIdentity, isBedrock }: ReportedContext,
 ): Explained {
   const { status, codes, text } = error;
   const is = (pattern: RegExp) => codes.some((code) => pattern.test(code));
@@ -90,10 +98,15 @@ export function explainReported(
   if (NEEDS_PROFILE.test(text)) return { code: 'model_not_found', hint: HINTS.needsProfile };
   const isFormat404 = status === 404 && !is(MODEL_CODES) && FORMAT_FIELD.test(text);
   if (is(MODEL_CODES) || (status === 404 && !isFormat404) || MODEL_MISSING.test(text)) {
-    return { code: 'model_not_found', hint: HINTS.modelNotFound };
+    const hint = isBedrock ? HINTS.bedrockModelNotFound : HINTS.modelNotFound;
+    return { code: 'model_not_found', hint };
   }
   if (status === 401 || status === 403 || is(AUTH_CODES)) {
-    return { code: 'unauthorized', hint: awsIdentity ? awsHint(is) : HINTS.unauthorized };
+    return {
+      code: 'unauthorized',
+      hint: awsIdentity ? awsHint(is) : HINTS.unauthorized,
+      notSent: is(/^CredentialsProviderError$/),
+    };
   }
   if ((status !== null && [429, 503, 529].includes(status)) || is(BUSY_CODES)) {
     return { code: 'rate_limited', hint: HINTS.busy };
@@ -105,7 +118,7 @@ export function explainReported(
     const limit = OUTPUT_LIMIT.test([...codes, text].join('\n')) ? HINTS.outputLimit : '';
     return {
       code: 'rejected',
-      hint: `供应商没有接受这个请求${reason(error)}。${limit}请核对接口类型、地址和模型名`,
+      hint: `供应商没有接受这个请求${reason(error)}。${limit}请核对${isBedrock ? '区域和模型编号' : '接口类型、地址和模型名'}`,
       tryLowerLevel: MAY_BE_FORMAT.has(status),
     };
   }
@@ -194,6 +207,8 @@ export const HINTS = {
   awsDenied: `服务器的 AWS 身份没有权限用这个模型。请在 AWS 的 IAM 控制台给它加上 bedrock:InvokeModelWithResponseStream 权限，范围要包括这个模型和它的推理配置，并确认账号能用这个模型。${AWS_CHECK}`,
   modelNotFound:
     '没有这个模型，或账号还没有开通它。请照供应商的文档核对模型名；模型名没问题的话，再检查接口地址有没有少写一段，例如 /v1',
+  bedrockModelNotFound:
+    '没有这个模型，或者账号在这个区域还不能用它。请核对模型编号和区域；新模型要填推理配置编号，例如以 global. 或 us. 开头的那种',
   needsProfile: '这个模型不能直接用模型编号，请改填推理配置编号，例如以 global. 或 us. 开头的那种',
   busy: '供应商现在太忙，或者用得太快了。这次没有执行，请过几分钟再试',
   balance: '账户余额或额度不够，请到供应商那里充值或提高额度',

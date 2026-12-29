@@ -467,6 +467,11 @@ textarea.input {
   box-shadow: none;
 }
 
+.switch[data-disabled] {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
 .switch-thumb {
   width: 14px;
   height: 14px;
