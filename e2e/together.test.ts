@@ -91,6 +91,7 @@ test('用顶栏在画布和分镜之间来回，一直是同一个镜头；写�
   await answer(page, '有未保存的修改', '留在这里');
   await expect(page.getByLabel('动作', { exact: true })).toHaveValue('写到一半');
   await save(page);
+  await expect(page.getByRole('status').filter({ hasText: '已保存' })).toBeVisible();
   await step(page, '画布');
   await expect(selected).toHaveAccessibleName(/^镜头 2\b/);
   await expect(page.getByLabel('动作', { exact: true })).toHaveValue('写到一半');
