@@ -8,13 +8,16 @@ debs=$1
 export browser=${2:-}
 
 if compgen -G "$debs/*.deb" > /dev/null; then
-  dpkg --install --skip-same-version "$debs"/*.deb && exit
+  # 用 apt 而不是 dpkg：有的包要先升级别的包，dpkg 排不好先后，会装到一半。
+  apt-get install --yes --no-install-recommends "$debs"/*.deb && exit
   echo '::warning::缓存的安装包装不上，改为联网安装'
 fi
 
 download() {
+  # 上一次可能装到一半被中断，先修好。
   dpkg --configure -a
-  apt-get update && apt-get --yes --fix-broken --no-install-recommends install ffmpeg || return
+  apt-get update && apt-get install --yes --fix-broken &&
+    apt-get install --yes --no-install-recommends ffmpeg || return
   [ -z "$browser" ] || node_modules/.bin/playwright install-deps "$browser"
 }
 export -f download
@@ -22,7 +25,7 @@ export -f download
 mkdir -p "$debs/partial"
 echo "Dir::Cache::archives \"$debs/\";" > /etc/apt/apt.conf.d/99debs
 timeout --kill-after=10 120 bash -c download || {
-  echo '::warning::两分钟还没有装好，换成 Ubuntu 官方的源再试一次'
+  echo '::warning::没有装好，换成 Ubuntu 官方的源再试一次'
   sed --in-place '/azure/d' /etc/apt/apt-mirrors.txt
   timeout --kill-after=10 180 bash -c download || exit
 }
