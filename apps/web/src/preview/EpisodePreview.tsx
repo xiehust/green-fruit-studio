@@ -23,7 +23,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { type KeyboardEvent, type ReactNode, useEffect, useRef } from 'react';
+import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef } from 'react';
 import { useOneSound } from '../one-sound.ts';
 import { useBackground } from '../shell/background.ts';
 import { NotLoaded } from '../shell/NotLoaded.tsx';
@@ -33,7 +33,7 @@ import { classes } from '../ui/classes.ts';
 import { EmptyState } from '../ui/EmptyState.tsx';
 import { Slider } from '../ui/Slider.tsx';
 import { busiest } from '../usePolling.ts';
-import { useFullPreview } from './FullPreview.tsx';
+import { useAttachedPreview, useFullPreview } from './FullPreview.tsx';
 import type { PreviewPlayer, PreviewState } from './player.ts';
 import { setPreferences, usePreferences } from './preferences.ts';
 import { TimelineTrack } from './TimelineTrack.tsx';
@@ -95,7 +95,13 @@ function Header({
       {heading ?? <h2>整集预演</h2>}
       {children}
       {onCollapse && (
-        <Button size="small" variant="quiet" icon={isFull ? X : ChevronDown} onClick={onCollapse}>
+        <Button
+          size="small"
+          variant="quiet"
+          className="preview-collapse"
+          icon={isFull ? X : ChevronDown}
+          onClick={onCollapse}
+        >
           {isFull ? '关闭' : '收起'}
         </Button>
       )}
@@ -123,11 +129,16 @@ function Loaded({
   tellPosition.current = onPosition;
   useEffect(() => player?.onTick((ms) => tellPosition.current?.(ms)), [player]);
   const openFull = useFullPreview();
+  useAttachedPreview(shown.episodeId, isFull ? null : player);
   // 打开时内容还没读到，对话框没有按钮可以放焦点。读到之后放到播放按钮上，快捷键马上能用。
   const section = useRef<HTMLElement>(null);
+  const focusPlay = useCallback(
+    () => section.current?.querySelector<HTMLElement>('.preview-play')?.focus(),
+    [],
+  );
   useEffect(() => {
-    if (isFull) section.current?.querySelector<HTMLElement>('.preview-play')?.focus();
-  }, [isFull]);
+    if (isFull) focusPlay();
+  }, [isFull, focusPlay]);
   const { isImmersive, isIdle, toggle: toggleImmersive } = useImmersive(state.isPlaying);
   useOneSound(state.isPlaying, () => player?.pause());
   const { shots, scenes } = shown;
@@ -178,16 +189,8 @@ function Loaded({
           : {
               label: '全屏看',
               icon: Maximize2,
-              onClick: () => {
-                player?.pause();
-                openFull({
-                  episodeId: shown.episodeId,
-                  shotId: shot?.shotId ?? null,
-                  startMs: player?.position ?? 0,
-                  // 回来时停在看到的地方。页面选中的不变，要去那个镜头再点“去这个镜头”。
-                  onClose: (ms) => player?.seek(ms),
-                });
-              },
+              onClick: () =>
+                openFull({ episodeId: shown.episodeId, startMs: player?.position ?? 0 }),
             }
       }
     />
@@ -201,7 +204,13 @@ function Loaded({
         </Badge>
       ))}
       {!isFull && currentShotId && shot.shotId !== currentShotId && (
-        <Button size="small" onClick={choose}>
+        <Button
+          size="small"
+          onClick={() => {
+            choose();
+            focusPlay();
+          }}
+        >
           去这个镜头
         </Button>
       )}
@@ -210,7 +219,7 @@ function Loaded({
   const stage = <Stage timeline={shown} state={state} shot={shot} host={host} />;
   const track = (
     <>
-      <Messages player={player} state={state} shots={shots} update={update} />
+      <Messages player={player} state={state} shots={shots} update={update} onDone={focusPlay} />
       <TimelineTrack
         timeline={shown}
         states={new Map(latest.shots.map((one) => [one.shotId, one.state]))}
@@ -261,6 +270,7 @@ function Loaded({
   }
   return (
     <section
+      ref={section}
       className={classes('preview', `preview-${variant}`)}
       aria-label="整集预演"
       onKeyDown={onKeyDown}
@@ -453,11 +463,14 @@ function Messages({
   state: { failedShots, silentLines },
   shots,
   update,
+  onDone,
 }: {
   player: PreviewPlayer | null;
   state: PreviewState;
   shots: readonly TimelineShot[];
   update: { numbers: number[]; apply: () => void } | null;
+  /** 点过之后按钮就没了，焦点要放到别处，不然快捷键收不到。 */
+  onDone: () => void;
 }) {
   const numbersOf = (test: (shot: TimelineShot) => boolean) =>
     shots
@@ -474,7 +487,13 @@ function Messages({
           {update.numbers.length > 0
             ? `镜头 ${update.numbers.join('、')} 有更新，现在放的还是原来的。`
             : '这一集有改动，现在放的还是原来的。'}
-          <Button size="small" onClick={update.apply}>
+          <Button
+            size="small"
+            onClick={() => {
+              update.apply();
+              onDone();
+            }}
+          >
             换上新的
           </Button>
         </p>
@@ -483,7 +502,14 @@ function Messages({
         <p>
           {failed && `镜头 ${failed} 的视频没有读到，会跳过。`}
           {silent && `镜头 ${silent} 的配音没有读到，先没有声音。`}
-          <Button size="small" icon={RotateCw} onClick={() => player?.retry()}>
+          <Button
+            size="small"
+            icon={RotateCw}
+            onClick={() => {
+              player?.retry();
+              onDone();
+            }}
+          >
             再读一次
           </Button>
         </p>
