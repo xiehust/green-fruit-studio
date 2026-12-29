@@ -179,7 +179,7 @@ for (const story of STORIES) {
     await expect(candidate(page, 2)).toContainText('已选用');
     await expect(candidate(page, 1)).not.toContainText('已选用');
     await expect(page.locator('.candidate-tile')).toHaveCount(3);
-    // 镜头 2：没有台词。
+    // 镜头 2：没有台词。刚才看的是“生成”，新的镜头从写内容开始。
     await newShot(page);
     await expect(page.getByRole('heading', { name: '镜头 2' })).toBeVisible();
     await page.getByLabel('动作').fill(story.second);

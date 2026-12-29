@@ -64,15 +64,25 @@
 }
 
 .shot-list-end {
-  display: grid;
-  gap: 10px;
-  justify-items: start;
-  padding: 14px 16px 20px;
+  padding: 14px 16px;
   font-size: var(--size-small);
+}
+
+.shot-list-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  gap: 8px;
+  padding: 10px 16px;
+  background: var(--bg-panel);
+  border-top: 1px solid var(--line);
 }
 
 .shot-row {
   position: relative;
+  /* 让开固定在上下的标题和按钮。 */
+  scroll-margin-block: 60px;
 }
 
 .shot-row .side-item {

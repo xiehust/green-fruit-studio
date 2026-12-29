@@ -97,6 +97,8 @@ function ContentTab() {
   return (
     <>
       <form
+        id="content"
+        tabIndex={-1}
         className="inspector-section"
         onSubmit={(event) => {
           event.preventDefault();

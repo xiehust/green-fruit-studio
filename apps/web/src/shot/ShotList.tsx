@@ -125,24 +125,10 @@ export function ShotList() {
           disabled={shots.length === 0}
           onClick={() => setChosen(chosen ? null : new Set())}
         />
-        {episodeId && (
-          <IconButton
-            icon={Sparkles}
-            size="small"
-            label="补齐整集"
-            disabled={shots.length === 0}
-            onClick={() =>
-              openBatch({ title: '补齐整集', scope: { kind: 'episode', id: episodeId } })
-            }
-          />
-        )}
         <Menu
           align="end"
           trigger={<IconButton icon={Ellipsis} size="small" label="这一集的更多操作" />}
         >
-          <MenuItem icon={MapPin} onSelect={() => setDialog({ kind: 'new_scene' })}>
-            新建一场…
-          </MenuItem>
           <MenuItem icon={PencilLine} onSelect={() => setDialog({ kind: 'episode' })}>
             改这一集的标题…
           </MenuItem>
@@ -183,16 +169,28 @@ export function ShotList() {
         {episode?.scenes.length === 0 && <p className="side-empty">还没有场。</p>}
         {onlyTodo && todos === 0 && <p className="side-empty">现在没有要你处理的。</p>}
       </div>
-      {episode && !onlyTodo && (
-        <div className="shot-list-end">
+      {episode && progress && !onlyTodo && (
+        <p className="shot-list-end muted">
+          {describeBoth(progress.spending)}，不含已经删除的镜头。
+          <Link to={`/works/${episode.work.id}/jobs`}>看生成记录</Link>
+        </p>
+      )}
+      {/* 镜头很多时也不用拉到最下面。 */}
+      {episode && !chosen && (
+        <div className="shot-list-actions">
           <Button size="small" icon={Plus} onClick={() => setDialog({ kind: 'new_scene' })}>
             新建一场
           </Button>
-          {progress && (
-            <p className="muted">
-              {describeBoth(progress.spending)}，不含已经删除的镜头。
-              <Link to={`/works/${episode.work.id}/jobs`}>看生成记录</Link>
-            </p>
+          {shots.length > 0 && (
+            <Button
+              size="small"
+              icon={Sparkles}
+              onClick={() =>
+                openBatch({ title: '补齐整集', scope: { kind: 'episode', id: episode.id } })
+              }
+            >
+              补齐整集
+            </Button>
           )}
         </div>
       )}
@@ -442,7 +440,8 @@ function NewShot({ scene, name }: { scene: Scene; name: string }) {
       onCreated={(shot) => {
         setRound(round + 1);
         discardUnsaved();
-        void navigate(`/shots/${shot.id}`);
+        // 新的镜头从写内容开始，不管刚才打开的是哪个标签。
+        void navigate(`/shots/${shot.id}#content`);
       }}
     />
   );
