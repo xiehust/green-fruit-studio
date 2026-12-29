@@ -25,6 +25,7 @@ import { useTitle } from '../shell/Page.tsx';
 import { PageBoundary } from '../shell/PageBoundary.tsx';
 import { Badge } from '../ui/Badge.tsx';
 import { PageTabs } from '../ui/Tabs.tsx';
+import { changesOf, useKeepFresh } from '../useKeepFresh.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 
@@ -41,7 +42,9 @@ export function ModelsPage() {
 }
 
 function Models({ loaded }: { loaded: ModelSettings }) {
-  const { latest, refresh, problem } = useLatest(loaded, URL);
+  const { latest, read, refresh, problem } = useLatest(loaded, URL);
+  // 哪部作品在用它们，也写在这一页。
+  useKeepFresh(read, changesOf('models', 'works'), { loaded });
   const settings = useMemo(() => completeSettings(latest), [latest]);
   const { pathname, search } = useLocation();
   const testing = useTesting();

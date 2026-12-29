@@ -352,9 +352,11 @@ test('刚改完还没存好就撤销：马上看到原来的样子；连着按�
   expect((await expectSaved(page)).content.title).toBe('乙');
 });
 
-test('退回到这次打开之前的版本：等看到内容才能改，说明原因', async () => {
+test('刷新之后，还能撤销刷新之前在这里做的：等看到内容才能改，说明原因', async () => {
   const draft = await newDraft();
-  await elsewhere(draft.id, title('以前改的'));
+  const before = await open(draft.id);
+  before.run([title('以前改的')]);
+  await before.settle();
   const page = await open(draft.id);
   const undone = page.undo();
   expect(page.isReverting).toBe(true);
@@ -362,6 +364,36 @@ test('退回到这次打开之前的版本：等看到内容才能改，说明�
   expect(page.getState().problem).toContain('请等一下');
   await undone;
   expect((await expectSaved(page)).content).toEqual(draft.content);
+});
+
+test('撤销只撤在这里做的：别处改过之后，之前的撤不了，说明原因；之后做的照样能撤', async () => {
+  const draft = await newDraft();
+  const page = await open(draft.id);
+  page.run([title('我改的')]);
+  await page.settle();
+  const [first] = shotsOf(draft.content);
+  const merged = await elsewhere(draft.id, { type: 'merge_shot', shotId: first?.id ?? '' });
+  page.adopt(merged);
+  expect([page.canUndo, page.isUndoBlocked]).toEqual([false, true]);
+  await page.undo();
+  expect(page.getState().problem).toContain('不是在这个页面里做的');
+  expect((await expectSaved(page)).content).toEqual(merged.content);
+
+  page.run([title('又改的')]);
+  expect(page.getState().problem).toBeNull();
+  await page.undo();
+  expect((await expectSaved(page)).content).toEqual(merged.content);
+  await page.undo();
+  expect((await expectSaved(page)).content).toEqual(merged.content);
+  await page.redo();
+  expect((await expectSaved(page)).content.title).toBe('又改的');
+  // 一打开，最近一次就是别处改的，也一样。
+  await elsewhere(draft.id, title('别处改的'));
+  const reopened = await open(draft.id);
+  expect([reopened.canUndo, reopened.isUndoBlocked]).toEqual([false, true]);
+  // 还没有人改过的，没有可以撤销的，也没有什么要说明。
+  const fresh = await open((await newDraft()).id);
+  expect([fresh.canUndo, fresh.isUndoBlocked]).toEqual([false, false]);
 });
 
 test('服务器不收的内容，做之前就说清楚，页面不变，也不发出去', async () => {
@@ -510,5 +542,40 @@ describe('随便改、撤销、断网、丢回答、别处同时改：页面和�
     for (const [name, count] of Object.entries(seen)) {
       expect([name, count > 5]).toEqual([name, true]);
     }
+  });
+});
+
+describe('服务说别处改过', () => {
+  test('手上没有还没存的：直接换成最新的，接着改不冲突，撤销只到别处改的那一版', async () => {
+    const draft = await newDraft();
+    const page = await open(draft.id);
+    const shotId = at(shotsOf(draft.content), 0).id;
+    page.adopt(await elsewhere(draft.id, act(shotId, '别处写的')));
+    expect(actionOf(page.getState().content, shotId)).toBe('别处写的');
+    page.run([title('接着改的')]);
+    await page.settle();
+    await expectSaved(page);
+    expect(page.getState().lost).toBeNull();
+    await page.undo();
+    await page.undo();
+    expect(actionOf((await expectSaved(page)).content, shotId)).toBe('别处写的');
+  });
+
+  test('正在存的时候不换；比手上旧的不换；在别处确认了，也马上知道', async () => {
+    const draft = await newDraft();
+    const page = await open(draft.id);
+    const old = await me.readBreakdown(draft.id);
+    page.run([title('正在存')]);
+    expect(page.isSettled).toBe(false);
+    page.adopt({ ...old, version: old.version + 5 });
+    expect(page.getState().content.title).toBe('正在存');
+    await page.settle();
+    expect(page.isSettled).toBe(true);
+    page.adopt(old);
+    expect(page.getState().content.title).toBe('正在存');
+    const { saved } = page.getState();
+    const confirmed = { episodeId: crypto.randomUUID(), at: new Date().toISOString(), by: '别人' };
+    page.adopt({ ...saved, confirmed });
+    expect(page.getState().saved.confirmed).toEqual(confirmed);
   });
 });

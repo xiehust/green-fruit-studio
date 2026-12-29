@@ -9,6 +9,7 @@ import { NotLoaded } from './shell/NotLoaded.tsx';
 import { usePlace } from './shell/place.tsx';
 import { classes } from './ui/classes.ts';
 import { scrollByPage } from './ui/movement.ts';
+import { changesInWork } from './useKeepFresh.ts';
 
 /** 角色和地点各页左边的列表：看得到每一个有没有定稿，点一下就换过去。 */
 export function SettingsSide() {
@@ -17,7 +18,10 @@ export function SettingsSide() {
     data: settings,
     failed,
     retry,
-  } = useBackground<WorkSettings>(workId && `/api/works/${workId}/settings`);
+  } = useBackground<WorkSettings>(
+    workId && `/api/works/${workId}/settings`,
+    changesInWork(workId, 'settings'),
+  );
   return (
     <nav className="side" aria-label="角色和地点">
       <header className="side-header">

@@ -35,12 +35,21 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 表里加 `save_id uuid not null`，返回的数据里有 `saveId`，修改的输入用 `versionSchema` 和 `saveIdSchema`。新建时 `save_id` 用 `requestId`。
   - 更新时用 `where version = …`，`version` 加 1，同时写入这次的 `saveId`。任何地方改了内容，包括后台任务，都要两个一起更新：漏了 `version` 会覆盖别人，漏了 `saveId` 会多提示冲突。
   - 版本不匹配时返回 409 和最新内容 `latest`，里面要有这两项。
+- 别处改了，打开着的网页一两秒内跟着变（[ADR 0021](docs/adr/0021-pages-follow-changes.md)）：数据库的触发器往频道 `changes` 发 `{"work", "episode", "kind"}`，不带内容；`change-feed.ts` 收下来合并，`routes/changes.ts` 经 `/api/changes` 推给网页；网页由 `live.ts` 连着，`useKeepFresh` 决定要不要重新读。
+  - 加了网页上看得到的新表，在自己的迁移里调用 `watch_changes`，照着 `0016_changes.ts` 写；看不到的写进 `packages/db/src/changes.ts` 的 `NOT_WATCHED`。两样都没有，`changes.test.ts` 不过。加了新的一类，也写进 `CHANGE_KINDS`，再让用到它的页面看它。
+  - 页面显示服务器上的内容，都要接上 `useKeepFresh`：回到页面、写过之后和别处改了，都走它的同一个 `read`，不要另外去听。`affects` 只写真的会变的那几类，一集里别的镜头做完了也会说一声。`loaded` 传接口返回的那一份，它靠这个知道哪些变化已经在里面。`useBackground` 已经接好，只要写 `affects`。
+  - 换上新内容之前等人松开鼠标（`ui/pointer.ts`），`useLatest` 和 `useBackground` 已经做了；另外写读取的也要等。
+  - 重新读到的内容会让页面整块换掉时（从没有到有、换成别的一集），对话框和写到一半的表单要放在换掉的那一块外面；地址里没有写明看哪一个的，打开之后要记住，别处变了不能自己换走。
+  - 连着的时候定时刷新放慢到 30 秒，断开时照旧，所以两种情况都要能用。端到端测试要看断开时怎样，或者要让页面停在旧的内容上，在打开页面之前调用 `stayBehind`。
+  - 一个浏览器只有一个窗口连着服务，别的由它转告：浏览器到同一个地址最多同时开 6 个连接，不能再加别的一直开着的连接。
+  - 改了这些，单独跑 `LIVE_LOAD=1 npx playwright test e2e/live-load`，看 60 个任务连着做完时读了多少次、卡不卡。
+- 主人在看哪里（`apps/api/src/viewing.ts` 的 `readViewing()`）只放在内存里，由网页说，里面的编号没有核对过，用之前照常读一次。
 - 编辑页用 `useVersionedForm` 和 `SaveSection`，照着 `EditWorkPage.tsx` 写，`send` 把收到的 `body` 原样发出去。`toChanges` 只返回和 `saved` 不同的字段，字段名与数据类型一致。遇到冲突时只有保存编号能证明是自己存的，不要比较内容去猜；宁可多提示一次，也不能悄悄覆盖。
 - 用了 `useVersionedForm` 或 `useCreate` 的页面，有未保存的内容时，点链接、后退或关闭页面都会先确认，只换地址里问号后面的部分也算，不用另外写。`useCreate` 的第二个参数传表单现在的全部内容，没有表单时传 `null`。两个都不用的表单，自己调用 `useUnsaved`。
 - 新建和其他不能重复执行的请求，由界面带上 `requestId`，重试时不变；数据库用唯一约束保证只执行一次，重复请求返回第一次的结果。照着新建作品写（`NewWorkPage.tsx`、`useCreate.ts`、`routes/works.ts`）。没收到回答时，提示“不确定有没有成功”，不能说失败。花钱的请求用 `useSubmission`：没收到回答时，弄清那一份之前不能提交别的，再试也原样重发，因为服务器对同一个编号只认第一次的内容。凡是靠重新读一次来决定能不能花钱的，用 `useLatest` 的 `read`，它返回有没有真的读到；没读到就不能当成没有变化，也不能提交。要问人的事一次问完，不连着弹两个确认框，双击会把两个都点过去。
 - 界面的颜色、字号和圆角只写在 `apps/web/src/styles/tokens.css` 的变量里，深浅两色各一套，别处不写死颜色。改颜色后跑 `e2e/shell.test.ts`，它用 axe 在两种颜色下检查每个页面；新页面要加进去，或者照着 `script.test.ts` 用 `e2e/accessibility.ts`。
 - 列表里的小图用 `MediaPlayer.tsx` 的 `Picture`、`VideoThumb` 和 `ImageThumb`，它们读 `/api/media/:id/thumbnail`：图片缩小，视频取开头一帧，合成一段的镜头用 `videoAtMs` 取自己那一截的开头，做好后存在媒体目录的 `.thumbnails` 里。没读到时，网好了或回到页面会自己再试。不要在列表里直接放原图或 `<video>`。只有 `THUMBNAIL_WIDTHS` 里的几种宽度。
-- 画布（`apps/web/src/canvas`）的位置全部由 `layout.ts` 算出，不保存。加了新的内容，先加进 `/api/episodes/:id/canvas` 和 `layout.ts`，再在 `nodes.tsx` 里画。节点的 `data` 里只放能写成 JSON 的内容，没有变的节点才不会重画；操作放在 `BoardContext`。不能拖的节点 React Flow 不让点，要在 `canvas.css` 里打开 `pointer-events`。进度只用顶栏已经在刷新的那一份（`usePlace`），整张画布只在写操作之后重新读。按钮放在画布下面那一条（`canvas-dock`），不浮在内容上；只有小地图浮着，盖住制作过程或某一场的标题时会让开。每个镜头算哪一类（已选用、待处理、生成中、还没有）都用 `timelineStateOf`，和整集预演的图例一致。
+- 画布（`apps/web/src/canvas`）的位置全部由 `layout.ts` 算出，不保存。加了新的内容，先加进 `/api/episodes/:id/canvas` 和 `layout.ts`，再在 `nodes.tsx` 里画。节点的 `data` 里只放能写成 JSON 的内容，没有变的节点才不会重画；操作放在 `BoardContext`。不能拖的节点 React Flow 不让点，要在 `canvas.css` 里打开 `pointer-events`。进度只用顶栏已经在刷新的那一份（`usePlace`），整张画布只在内容改过之后重新读，任务有进展时不读。按钮放在画布下面那一条（`canvas-dock`），不浮在内容上；只有小地图浮着，盖住制作过程或某一场的标题时会让开。每个镜头算哪一类（已选用、待处理、生成中、还没有）都用 `timelineStateOf`，和整集预演的图例一致。
 - 选中的镜头由右边一栏的 `ShotProvider` 读，画布上展开的制作过程用 portal 放进节点里，两边是同一份。选中的和有没有展开都记在地址那一条里，换不过去时两样都不变。右边收起时只是藏起来，不卸载，写到一半的内容和制作过程都还要用它。画布上不另写会花钱的按钮：“再出几个”去右边的生成，“补齐”打开 `BatchDialog`；按钮上的金额只是先报个数，提交的以报价框里的为准。
 - 选中了哪个镜头写在地址里：`canvasPath(集, 镜头)`。集、镜头和画布的地址都用 `links.ts` 里的函数。一个镜头现在怎么样，用 `stages.ts` 的 `lookOfShot`，各处说法一致。写着“有任务等你处理”的地方，旁边都要有直接过去的链接，去哪里用 `attentionPath`；写着“还不能生成”的，要写明缺什么（`reasons`）。会出声的都用 `useOneSound`，同一页里只有一处在响。
 - 点了会真的花钱的按钮用 `variant="paid"`，写清金额和能不能取消；模拟的不能用它，链接和只有图标的按钮也不能。“再试上次那一份”这种可能真的花钱的也算。生成视频用 `apps/web/src/generate/GeneratePanel.tsx`，不在页面里另写。它自动带两种保护，不用另外写，也不能绕过：
@@ -90,6 +99,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 剧本页（`apps/web/src/script`）的保存都在 `breakdown-editing.ts`，不依赖 React：先用 `applyOperations` 在界面上算出来，再依次发给服务器。改了它，照着 `apps/api/test/breakdown-editing.test.ts` 加一条，那里接的是真的接口。
   - 页面上的操作用 `useRewriting` 的 `act`，会让正在改写的镜头消失时它先问；要关掉表单的先调用 `leave`。对话框和表单用 `tryRun`：没做成时返回原因，写在里面，不关掉，填的内容留着。
   - 没有存上的、冲突的都写在 `EditNotices` 里，它不跟着镜头滚走，新的修改也不能清掉它。没收到回答时先按 `saveId` 在历史里查清楚。会新建东西的、碰到的东西在别处变过的，不提供“再做一次”，把写的内容列出来（加了新的操作，也写进 `lost.ts`）。
+  - 撤销只撤这个标签页里做的（`own-saves.ts`），不能撤掉别处的改动；撤不了的按了要说明原因。退回以前的任何一版用“以前的版本”。正写着时别处确认了，先不换成只读的。
   - 改写镜头的表单和对话框只记主人改过的字段和它原来的内容（`edits.ts`，对话框用 `useEdits`），不和现在的内容比较去猜改了什么；两边都改了就让主人选。
   - 动作里的字，只有整段照抄原文、前后都是句子的分界、主人又没有改写过（`isRewritten`）时，程序才能去掉；其余的不动，记进 `leftover` 提醒主人看。还没有人念、正在问主人的字，问清楚之前仍算叙述，留在动作里。
 - 剧本页加了新的问题，要在 `IssuesPane.tsx` 的 `KINDS` 里写图标和合在一起时的说法；有几种办法、程序又没有倾向的，按 `undecided` 显示。

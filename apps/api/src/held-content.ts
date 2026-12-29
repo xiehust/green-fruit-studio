@@ -98,7 +98,7 @@ export async function readHeldStates(
 /** 还没有标出来、但已经要人确认的，和各自的原因。 */
 export async function findHeldToAsk(
   db: Kysely<Database>,
-): Promise<{ id: string; reasons: ConfirmReason[] }[]> {
+): Promise<{ job: JobRow; reasons: ConfirmReason[] }[]> {
   return readConsistently(db, async (snapshot) => {
     const jobs = await snapshot
       .selectFrom('jobs')
@@ -109,8 +109,8 @@ export async function findHeldToAsk(
       .where('confirm_reasons', 'is', null)
       .execute();
     const states = jobs.length > 0 ? await readHeldStates(snapshot, jobs) : new Map();
-    return [...states]
-      .map(([id, { reasons }]) => ({ id, reasons }))
+    return jobs
+      .map((job) => ({ job, reasons: states.get(job.id)?.reasons ?? [] }))
       .filter(({ reasons }) => reasons.length > 0);
   });
 }

@@ -12,6 +12,7 @@ import {
   loseNextResponse,
   openReadyShot,
   signIn,
+  stayBehind,
 } from './support.ts';
 
 /** 等模拟供应商排队、生成和下载。 */
@@ -126,6 +127,7 @@ test('其实已经提交成功、只是没收到回答：马上认出来，不�
 });
 
 test('连点两下只交一份；别处交过之后旧的报价不能再用', async ({ page, context }) => {
+  await stayBehind(page);
   const { episodeId } = await openBatch(page, '批量连点');
   const other = await context.newPage();
   await other.goto(`/episodes/${episodeId}/shots`);
@@ -142,6 +144,7 @@ test('还没有预算时，在框里当场填好就能提交；别人正好设�
   page,
   browser,
 }) => {
+  await stayBehind(page);
   test.slow();
   const story = await openBatch(page, '当场填预算');
   const readWork = async () => (await page.request.get(`/api/works/${story.workId}`)).json();

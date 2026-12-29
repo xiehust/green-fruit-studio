@@ -7,7 +7,7 @@ import {
   type ReferenceKind,
 } from '@green-fruit/shared';
 import { BadgeCheck, Lock } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { ApprovalBadge } from '../ApprovalBadge.tsx';
 import { ApiFailure, api } from '../api.ts';
@@ -23,6 +23,7 @@ import { Workspace } from '../shell/Page.tsx';
 import { useEnterWork } from '../shell/place.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
+import { changesInWork, useKeepFresh } from '../useKeepFresh.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { useVersionedForm } from '../useVersionedForm.ts';
@@ -85,7 +86,8 @@ function ReferenceEditor({
   const label = REFERENCE_KIND_LABELS[loaded.kind];
   useEnterWork(loaded.work.id);
   // 名称和描述以表单为准，其余内容以这里为准。
-  const { latest, refresh, problem: refreshProblem } = useLatest(loaded, url);
+  const { latest, read, refresh, problem: refreshProblem } = useLatest(loaded, url);
+  useKeepFresh(read, changesInWork(loaded.work.id, 'settings'), { loaded });
   const [approving, setApproving] = useState(false);
   /** 在这一页保存过几次。 */
   const [saves, setSaves] = useState(0);
@@ -103,6 +105,8 @@ function ReferenceEditor({
       }
     },
   });
+  // 在别处改过、这里没有写到一半的，直接换成最新的。
+  useEffect(() => editor.adopt(latest));
   const parent = latest.character
     ? { path: `/characters/${latest.character.id}`, name: latest.characterName }
     : { path: `/works/${latest.work.id}/settings`, name: `${latest.work.name}：角色和地点` };

@@ -18,6 +18,7 @@ import {
 import { useBackground } from '../shell/background.ts';
 import { usePlace } from '../shell/place.tsx';
 import { lookOfShot } from '../stages.ts';
+import { changesInEpisode } from '../useKeepFresh.ts';
 
 /** 一个镜头，加上它在哪一场、做到哪一步。 */
 export interface ListedShot extends ShotSummary {
@@ -49,12 +50,15 @@ export function useEpisodeShots(): EpisodeShots {
 
 /** 这一集的全部镜头。左边的列表和中间的“下一个要处理的”看到的是同一份，有写操作时自己更新。 */
 export function EpisodeShotsProvider({ children }: { children: ReactNode }) {
-  const { episodeId, progress } = usePlace();
+  const { workId, episodeId, progress } = usePlace();
   const {
     data: episode,
     failed,
     retry,
-  } = useBackground<Episode>(episodeId && `/api/episodes/${episodeId}`);
+  } = useBackground<Episode>(
+    episodeId && `/api/episodes/${episodeId}`,
+    changesInEpisode(workId, episodeId, 'episodes', 'shots', 'settings'),
+  );
   // 每个镜头的花费在这一份里。总数变了，就是有的结算了，重新读一次。
   const total = progress && JSON.stringify(progress.spending);
   const seen = useRef(total);

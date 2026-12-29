@@ -18,12 +18,14 @@ import { addAccessControl, SESSION_MAX_AGE_MS } from './access.ts';
 import { addAgentGate } from './agent/gate.ts';
 import { createOneTransaction } from './agent/one-transaction.ts';
 import { type AgentService, createAgentService } from './agent/service.ts';
+import { createChangeFeed } from './change-feed.ts';
 import type { AppConfig } from './config.ts';
 import { ApiError, handleError } from './errors.ts';
 import { agentRoutes } from './routes/agent.ts';
 import { batchRoutes } from './routes/batches.ts';
 import { candidateRoutes } from './routes/candidates.ts';
 import { canvasRoutes } from './routes/canvas.ts';
+import { changeRoutes } from './routes/changes.ts';
 import { contactSheetRoutes } from './routes/contact-sheets.ts';
 import { episodeRoutes } from './routes/episodes.ts';
 import { heldJobRoutes } from './routes/held-jobs.ts';
@@ -45,6 +47,7 @@ import { timelineRoutes } from './routes/timeline.ts';
 import { videoModelRoutes } from './routes/video-models.ts';
 import { workRoutes } from './routes/works.ts';
 import { createSessionStore } from './session-store.ts';
+import { createViewing } from './viewing.ts';
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -89,11 +92,12 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
   });
   const transaction = createOneTransaction(pool);
   const agentApp = await buildAgentApp({ db: transaction.db, pool, media, config }, app.log);
+  // 主人在看哪里：网页告诉它，agent 问的时候才给。
+  const viewing = createViewing();
   const agent = createAgentService({
     app: agentApp,
     transaction,
-    // 网页报告主人在看哪里的那一半接上之前，都当作不知道。
-    readViewing: () => null,
+    readViewing: viewing.readViewing,
   });
   app.addHook('onClose', () => agentApp.close());
   app.decorate('agentApp', agentApp);
@@ -154,6 +158,7 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
   });
   addRoutes(app, { db, pool, media, config });
   agentRoutes(app, { agent });
+  changeRoutes(app, { db, feed: createChangeFeed(pool, app.log), viewing });
   // 未知接口也要先登录，并且不会落到下面的界面文件上。
   app.all('/api/*', async () => {
     throw new ApiError(404, 'not_found', '没有这个接口');

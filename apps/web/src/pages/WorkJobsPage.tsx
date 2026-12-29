@@ -9,10 +9,10 @@ import { RefreshProblem } from '../RefreshProblem.tsx';
 import { Page } from '../shell/Page.tsx';
 import { EmptyState } from '../ui/EmptyState.tsx';
 import { Panel } from '../ui/Panel.tsx';
+import { changesInWork, useKeepFresh } from '../useKeepFresh.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { usePolling } from '../usePolling.ts';
-import { useRefreshOnReturn } from '../useRefreshOnReturn.ts';
 import { WorkTabs } from '../WorkTabs.tsx';
 
 /** 一部作品的预算和全部生成记录，包括已经删除的镜头的。 */
@@ -28,11 +28,11 @@ export function WorkJobsPage() {
 }
 
 function Jobs({ loaded, url }: { loaded: WorkJobs; url: string }) {
-  const { latest, refresh, problem } = useLatest(loaded, url);
+  const { latest, read, refresh, problem } = useLatest(loaded, url);
   const { work, budget, jobs, held, workerRunning } = latest;
   usePolling(activityOf(jobs), refresh);
   // 去供应商那里充值、在别的窗口改过再回来，马上看到最新的。
-  useRefreshOnReturn(refresh);
+  useKeepFresh(read, changesInWork(work.id, 'works', 'jobs', 'shots'), { loaded });
   // 余额不足停下的在上面一起处理，不用一个一个来。
   const heldIds = new Set(held?.jobs.map((job) => job.id));
   const waiting = jobs.filter((job) => needsPerson(job) && !heldIds.has(job.id));

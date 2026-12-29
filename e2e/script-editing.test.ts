@@ -19,7 +19,7 @@ import {
   source,
   steps,
 } from './script.ts';
-import { answer, signIn, workCard } from './support.ts';
+import { answer, signIn, stayBehind, workCard } from './support.ts';
 
 /** 剧本页：写的字不会悄悄丢掉，也不会盖掉别处的。每一种都是评审时真的丢过的。 */
 
@@ -189,6 +189,7 @@ for (const width of [1280, 1440, 1680]) {
 }
 
 test('别处刚改过：没存上的字写在看得见的地方，接着改别的也不会没有', async ({ page, context }) => {
+  await stayBehind(page);
   const { url } = await openScript(page, '冲突');
   const last = await count(page);
   const other = await context.newPage();
@@ -220,6 +221,7 @@ test('别处刚改过：没存上的字写在看得见的地方，接着改别�
 });
 
 test('正在改写的镜头被别处删掉了：写的字留着给人看，之后能照常确认', async ({ page, context }) => {
+  await stayBehind(page);
   const { url } = await openScript(page, '镜头没了');
   const other = await context.newPage();
   await other.goto(url);
@@ -238,6 +240,7 @@ test('正在改写的镜头被别处删掉了：写的字留着给人看，之�
 });
 
 test('正在改写的镜头两次在别处被删：两次写的字都留着', async ({ page, context }) => {
+  await stayBehind(page);
   const { url } = await openScript(page, '两次没了');
   const other = await context.newPage();
   await other.goto(url);
@@ -277,6 +280,7 @@ async function editElsewhere(page: Page, make: (draft: Breakdown) => BreakdownOp
 test('对话框开着时别处改了：没碰过的不写回去，两边都改了的由主人选，删掉了的说清楚', async ({
   page,
 }) => {
+  await stayBehind(page);
   await openScript(page, '对话框和别处');
   const editScene = async () => {
     await page.getByRole('button', { name: '第 1 场的更多操作' }).click();

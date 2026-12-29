@@ -436,14 +436,20 @@ const stalledBy = (stall: Stall | undefined) =>
     : NOT_STALLED;
 
 /** 余额不足停下之后又变了，不自动接着交，等人确认。预算一直占着，取消才释放。 */
-export const askToConfirm = (db: Db, id: string, reasons: readonly ConfirmReason[]) => {
+export const askToConfirm = (
+  db: Db,
+  { id, paused_at }: Pick<Selectable<Database['jobs']>, 'id' | 'paused_at'>,
+  reasons: readonly ConfirmReason[],
+) => {
   const why = reasons.map((reason) => CONFIRM_REASON_LABELS[reason]).join('，');
   const problem = `余额不足停下之后，${why}，所以没有自动接着交，要你确认`;
   return move(db, id, {
     from: ['queued'],
     to: 'queued',
-    // 确认过、还没有轮到的，paused_at 已经清掉了。
-    onlyIf: sql<boolean>`(paused_at is not null or confirmed_key is not null) and confirm_reasons is null`,
+    // 确认过、还没有轮到的，paused_at 已经清掉了。核对时还停着、写的时候已经不停了，就是主人刚刚确认过，不能再
+    // 标回去，不然那次确认就白点了。
+    onlyIf: sql<boolean>`(paused_at is null) = ${paused_at === null}
+      and (paused_at is not null or confirmed_key is not null) and confirm_reasons is null`,
     message: problem,
     set: {
       problem,

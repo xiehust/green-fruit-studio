@@ -30,6 +30,7 @@ import {
   PriceMemoryContext,
 } from '../PriceHold.tsx';
 import { Problem } from '../Problems.tsx';
+import { usePlace } from '../shell/place.tsx';
 import { UnconfirmedNotice } from '../UnconfirmedNotice.tsx';
 import { Button } from '../ui/Button.tsx';
 import { useConfirm } from '../ui/Dialog.tsx';
@@ -37,8 +38,8 @@ import { Checkbox, Segmented } from '../ui/Field.tsx';
 import { Modal } from '../ui/Modal.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { Select } from '../ui/Select.tsx';
+import { changesInWork, useKeepFresh } from '../useKeepFresh.ts';
 import { useLoad } from '../useLoad.ts';
-import { useRefreshOnReturn } from '../useRefreshOnReturn.ts';
 import { useSubmission } from '../useSubmission.ts';
 import { BatchList } from './BatchList.tsx';
 import { CancelBatch, SubmittedBatch } from './BatchProgress.tsx';
@@ -119,10 +120,6 @@ function Loaded({ open, onClose, title, scope, initial, onChanged }: BatchDialog
     onChanged();
     return isRead;
   }, [read, onChanged]);
-  const refresh = useCallback(async () => {
-    if (open) await read();
-  }, [open, read]);
-  useRefreshOnReturn(refresh);
   const unsaved = useUnsavedChoice(quote, open, read);
   const submission = useSubmission(
     '/api/batches',
@@ -135,6 +132,11 @@ function Loaded({ open, onClose, title, scope, initial, onChanged }: BatchDialog
   const landed = unconfirmed?.state === 'landed' ? unconfirmed.requestId : null;
   const requestId = submitted ?? landed;
   const later = sent?.later ?? 0;
+  const { workId } = usePlace();
+  const isQuoting = open && requestId === null;
+  const requote = useCallback(async () => (open ? read() : true), [open, read]);
+  const affects = changesInWork(workId, 'works', 'settings', 'shots', 'jobs', 'choices', 'models');
+  useKeepFresh(requote, (change) => isQuoting && affects(change), { loaded: quote });
   // 真的交上去了才记。
   // biome-ignore lint/correctness/useExhaustiveDependencies: 每交上去一次只记一次
   useEffect(() => {

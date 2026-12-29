@@ -88,7 +88,7 @@ export function EditorHeader({
                 size="small"
                 icon={Undo2}
                 label="撤销（Ctrl + Z）"
-                disabled={!editor.canUndo}
+                disabled={!editor.canUndo && !editor.isUndoBlocked}
                 onClick={() => void onUndo()}
               />
               <IconButton

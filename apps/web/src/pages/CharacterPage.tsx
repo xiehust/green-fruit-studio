@@ -1,11 +1,12 @@
 import { ALIAS_SEPARATORS, type Character, type Voice } from '@green-fruit/shared';
 import { Plus, Shirt } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect } from 'react';
 import { Link, useParams } from 'react-router';
 import { DisabledBadge } from '../ApprovalBadge.tsx';
 import { api } from '../api.ts';
 import { ItemActions } from '../ItemActions.tsx';
 import { LoadedView } from '../LoadedView.tsx';
+import { RefreshProblem } from '../RefreshProblem.tsx';
 import { SaveSection } from '../SaveSection.tsx';
 import { SettingFields, type SettingForm, ShortNameHint } from '../SettingFields.tsx';
 import { Workspace } from '../shell/Page.tsx';
@@ -15,6 +16,8 @@ import { EmptyState } from '../ui/EmptyState.tsx';
 import { Checkbox, TextField } from '../ui/Field.tsx';
 import { PanelHeader } from '../ui/Panel.tsx';
 import { Select } from '../ui/Select.tsx';
+import { changesInWork, useKeepFresh } from '../useKeepFresh.ts';
+import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { sameContent, useVersionedForm } from '../useVersionedForm.ts';
 import { SettingTile } from './SettingsPage.tsx';
@@ -81,13 +84,18 @@ function toChanges(form: CharacterForm, saved: Character) {
 function CharacterEditor({ loaded, voices }: { loaded: Character; voices: Voice[] }) {
   const url = `/api/characters/${loaded.id}`;
   useEnterWork(loaded.work.id);
-  const [disabled, setDisabled] = useState(loaded.disabledAt !== null);
+  // 称呼、外貌和音色以表单为准，造型和有没有停用以这里为准。
+  const { latest, read, refresh, problem } = useLatest(loaded, url);
+  useKeepFresh(read, changesInWork(loaded.work.id, 'settings'), { loaded });
+  const disabled = latest.disabledAt !== null;
   const editor = useVersionedForm<Character, CharacterForm>({
     loaded,
     toForm,
     toChanges,
     send: (body) => api('PATCH', url, { body }),
   });
+  // 在别处改过、这里没有写到一半的，直接换成最新的。
+  useEffect(() => editor.adopt(latest));
   const { form, edit, saved } = editor;
   const renamed = form.name.trim() !== saved.name;
   /** 称呼刚改动时，把旧称呼加进别名，镜头里原来的写法就不用改；改回原样时去掉。 */
@@ -174,9 +182,9 @@ function CharacterEditor({ loaded, voices }: { loaded: Character; voices: Voice[
             name={saved.name}
             url={url}
             disabled={disabled}
-            hasApproved={saved.looks.some((look) => look.status !== 'none')}
+            hasApproved={latest.looks.some((look) => look.status !== 'none')}
             parentPath={`/works/${loaded.work.id}/settings`}
-            onChanged={() => setDisabled(!disabled)}
+            onChanged={() => void refresh()}
           />
         </>
       }
@@ -190,6 +198,7 @@ function CharacterEditor({ loaded, voices }: { loaded: Character; voices: Voice[
           {disabled && <DisabledBadge />}
         </h1>
       </header>
+      <RefreshProblem problem={problem} refresh={refresh} />
       <section className="group">
         <PanelHeader
           title="造型"
@@ -199,11 +208,11 @@ function CharacterEditor({ loaded, voices }: { loaded: Character; voices: Voice[
             </ButtonLink>
           }
         />
-        {saved.looks.length === 0 ? (
+        {latest.looks.length === 0 ? (
           <EmptyState icon={Shirt}>还没有造型。新建造型后，上传参考图并定稿。</EmptyState>
         ) : (
           <ul className="look-cards">
-            {saved.looks.map((look) => (
+            {latest.looks.map((look) => (
               <SettingTile key={look.id} item={look} to={`/looks/${look.id}`} />
             ))}
           </ul>

@@ -11,6 +11,7 @@ import {
   openTab,
   save,
   shotList,
+  stayBehind,
 } from './support.ts';
 
 /** 分镜页的左边、中间和右边要一起更新，不用换个镜头再回来。 */
@@ -74,6 +75,7 @@ test('改这一场的时间，中间的标题跟着变；挪动镜头之后，�
 });
 
 test('别的窗口改了内容、做了候选：回来就是最新的；写到一半的不动', async ({ page }) => {
+  await stayBehind(page);
   test.slow();
   const { addCandidates, change, shotId } = await openReadyShot(page, { name: '别处改了' });
   const action = page.getByLabel('动作');
@@ -200,6 +202,7 @@ test('别的窗口新建了角色，又加进这个镜头：回来后出场角�
 test('在这一页做了别的事，刚好发现价格在别处变了：付费按钮先停住，不会直接按成新的价格', async ({
   page,
 }) => {
+  await stayBehind(page);
   const action = '抬起伞沿，挪动时发现变了';
   await setStep(action, 'pending');
   const { addShot, change, shotId } = await openReadyShot(page, { name: '挪动时发现', action });

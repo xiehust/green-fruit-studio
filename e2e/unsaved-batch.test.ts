@@ -2,7 +2,10 @@
 import { expect, type Page, test } from '@playwright/test';
 import { checkAccessibility } from './accessibility.ts';
 import { setStep } from './sand-ai.ts';
-import { answer, choose, clickPaid, openReadyShot } from './support.ts';
+import { answer, choose, clickPaid, openReadyShot, stayBehind } from './support.ts';
+
+// 要让这里停在旧的内容上，才会没有存上。
+test.beforeEach(({ page }) => stayBehind(page));
 
 /** 写了还没保存就去补齐：报价框先问，没有选之前不能付钱。 */
 const SLOW = { timeout: 30_000 };
