@@ -1,0 +1,57 @@
+import { homedir } from 'node:os';
+import { isAbsolute, join, resolve } from 'node:path';
+import { Problem } from './problem.ts';
+
+/** 正在运行的这一份程序放在哪里：装好的是 programs/<版本>，开发时就是仓库。 */
+export const PROGRAM_ROOT = resolve(import.meta.dirname, '../../..');
+
+/** 安装目录里有什么。用户的东西都在 data 里，别的删掉可以重新装。 */
+export interface Home {
+  root: string;
+  /** 作品、图片、视频、设置和密钥。 */
+  data: string;
+  database: string;
+  media: string;
+  settings: string;
+  secrets: string;
+  /** 给人改的设置，写法和 .env 一样。 */
+  options: string;
+  /** 下载来的 Node、PostgreSQL 和 FFmpeg。 */
+  tools: string;
+  downloads: string;
+  programs: string;
+  /** 正在运行时才有意义的东西：数据库的 socket、锁和现在的状态。 */
+  run: string;
+  state: string;
+  logs: string;
+  /** 只有我们建的目录里有它，免得误删别人的东西。 */
+  marker: string;
+}
+
+export function homeFromEnv(env: NodeJS.ProcessEnv = process.env): Home {
+  const root = env.GREEN_FRUIT_HOME || join(homedir(), '.green-fruit');
+  if (!isAbsolute(root)) throw new Problem('GREEN_FRUIT_HOME 要写完整的路径，以 / 开头');
+  return homeAt(root);
+}
+
+export function homeAt(path: string): Home {
+  const root = resolve(path);
+  const data = join(root, 'data');
+  const run = join(root, 'run');
+  return {
+    root,
+    data,
+    database: join(data, 'db'),
+    media: join(data, 'media'),
+    settings: join(data, 'settings.json'),
+    secrets: join(data, 'secrets.json'),
+    options: join(data, 'options.env'),
+    tools: join(root, 'tools'),
+    downloads: join(root, 'downloads'),
+    programs: join(root, 'programs'),
+    run,
+    state: join(run, 'state.json'),
+    logs: join(root, 'logs'),
+    marker: join(root, '.green-fruit-home'),
+  };
+}

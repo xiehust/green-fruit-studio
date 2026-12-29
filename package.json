@@ -26,7 +26,9 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p apps/web/tsconfig.json",
     "lint": "biome ci .",
     "format": "biome check --write .",
+    "package": "node packaging/package.ts",
     "test": "vitest run",
+    "test:bundled": "TEST_POSTGRES=bundled vitest run",
     "test:e2e": "npm run build && playwright test"
   },
   "devDependencies": {

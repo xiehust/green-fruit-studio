@@ -1,5 +1,14 @@
 {
   "extends": "./tsconfig.base.json",
   "compilerOptions": { "lib": ["esnext"], "types": ["node"] },
-  "include": ["apps/api", "apps/worker", "packages", "test", "e2e", "*.config.ts"]
+  "include": [
+    "apps/api",
+    "apps/cli",
+    "apps/worker",
+    "packaging",
+    "packages",
+    "test",
+    "e2e",
+    "*.config.ts"
+  ]
 }

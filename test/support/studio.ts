@@ -9,9 +9,12 @@ import { createAccount } from '../../apps/api/src/accounts.ts';
 import { buildApp } from '../../apps/api/src/app.ts';
 import type { AppConfig } from '../../apps/api/src/config.ts';
 import { createTestDatabase } from './database.ts';
+import { PASSWORD } from './password.ts';
 
 export const ORIGIN = 'http://127.0.0.1:4100';
-export const PASSWORD = 'correct horse battery';
+/** 在这个地址打开的页面发请求时，浏览器会带上的两项。 */
+export const FROM_PAGE = { host: new URL(ORIGIN).host, origin: ORIGIN };
+export { PASSWORD };
 
 type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 interface RequestOptions {
@@ -57,7 +60,7 @@ export async function startStudio({
       const response = await app.inject({
         method,
         url,
-        headers: { origin: ORIGIN, ...headers },
+        headers: { ...FROM_PAGE, ...headers },
         cookies: Object.fromEntries(cookies),
         ...(ip ? { remoteAddress: ip } : {}),
         ...(body === undefined ? {} : { payload: body as object }),
