@@ -1,5 +1,12 @@
 import type { BatchReason, HomeTodo, WorkPosition } from '@green-fruit/shared';
 
+/** 一集的画布，可以直接选中一个镜头。 */
+export const canvasPath = (episodeId: string, shotId?: string) =>
+  `/episodes/${episodeId}${shotId ? `?shot=${shotId}` : ''}`;
+
+/** 一集的场和镜头：新建、调整先后和删除。 */
+export const episodeShotsPath = (episodeId: string) => `/episodes/${episodeId}/shots`;
+
 /**
  * 剧本页。scriptEpisodeId 是导入后那一集自己的编号；不写时打开最近导入的那份里第一个还没确认的集。
  */
@@ -12,7 +19,7 @@ export const modelSettingsPath = (workId: string, scriptEpisodeId?: string | nul
 
 /** 上次停下的地方。为 null 时还没有剧本，要打开导入对话框。 */
 export function positionPath(workId: string, position: WorkPosition): string | null {
-  if (position.kind === 'episode') return `/episodes/${position.episode.id}`;
+  if (position.kind === 'episode') return canvasPath(position.episode.id);
   if (position.state === 'none') return null;
   return scriptPath(workId, position.scriptEpisodeId);
 }
