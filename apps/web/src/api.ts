@@ -46,8 +46,8 @@ const RETRY_AFTER_MS = [300, 1000];
  * 读取重复几次都没有关系，所以没收到回答时自动再试。换了网络、开关 VPN 时，浏览器会中断正在进行的
  * 请求，再试一次就好。写操作不自动重试，由各处带着请求编号，让人决定。
  */
-async function send(path: string, init: RequestInit): Promise<Response> {
-  for (const delay of init.method === 'GET' ? RETRY_AFTER_MS : []) {
+async function send(path: string, init: RequestInit, isRead: boolean): Promise<Response> {
+  for (const delay of isRead ? RETRY_AFTER_MS : []) {
     try {
       return await fetch(path, init);
     } catch (error) {
@@ -66,21 +66,25 @@ export async function api<T>(
     body,
     signal,
     onStatus,
-  }: { body?: unknown; signal?: AbortSignal; onStatus?: (status: number) => void } = {},
+    isRead = method === 'GET',
+  }: {
+    body?: unknown;
+    signal?: AbortSignal;
+    onStatus?: (status: number) => void;
+    /** 只读不写。要传的内容多、只能用 POST 的读取写 true，这样会自动再试，也不通知别处刷新。 */
+    isRead?: boolean;
+  } = {},
 ): Promise<T> {
   let response: Response;
   let content: unknown;
   try {
-    response = await send(path, {
-      method,
-      ...(signal ? { signal } : {}),
-      ...encodeBody(body),
-    });
+    const init = { method, ...(signal ? { signal } : {}), ...encodeBody(body) };
+    response = await send(path, init, isRead);
     content = response.status === 204 ? undefined : await response.json();
   } catch {
     throw new ApiFailure('network', '连不上服务器，请检查网络后重试');
   } finally {
-    if (method !== 'GET') writes.dispatchEvent(new Event('write'));
+    if (!isRead) writes.dispatchEvent(new Event('write'));
   }
   onStatus?.(response.status);
   if (response.ok) return content as T;

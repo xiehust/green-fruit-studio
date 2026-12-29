@@ -45,7 +45,7 @@ import {
   sheetBase,
 } from '../image-generation.ts';
 import { OWNER_COLUMNS, TABLES } from '../references.ts';
-import { isSubmitted, quoteChanged, submit } from './jobs.ts';
+import { quoteChanged, submit, submitOnce } from '../submission.ts';
 import { lockReference, placeImage } from './references.ts';
 import { findReference, idParamsSchema } from './settings.ts';
 
@@ -70,43 +70,44 @@ export function imageRoutes(
     app.post(`${url}/image-prompts`, async (request, reply): Promise<ImageGeneration> => {
       const { id } = idParamsSchema.parse(request.params);
       const input = imagePromptSubmissionSchema.parse(request.body);
-      if (await isSubmitted(db, input.requestId)) return readState(id);
-      const context = await readContext(id);
-      const quote = quoteWriter(context, input);
-      if (!quote) throw notReady('还没有选语言模型，请自己写英文，或者先在“模型”页设置');
-      if (quote.fingerprint !== input.fingerprint) throw quoteChanged();
-      const problem = context.sourceProblem ?? quote.problem;
-      if (problem) throw notReady(problem);
-      const { reference, basis, title } = context;
-      const { request: prompt, writer, cents } = quote;
-      await submit(db, {
-        requestId: input.requestId,
-        workId: reference.work.id,
-        userId: currentUser(request).id,
-        model: writer,
-        jobs: [
-          {
-            item: '',
-            kind: 'image_prompt',
-            reference: { kind, id },
-            textModelId: quote.id,
-            estimatedCents: cents ?? 0,
-            input: {
-              title,
-              kind,
-              basis,
-              note: input.note,
-              promptVersion: IMAGE_PROMPT_VERSION,
-              request: prompt,
-              price: writer.price,
+      const isNew = await submitOnce(db, input.requestId, async () => {
+        const context = await readContext(id);
+        const quote = quoteWriter(context, input);
+        if (!quote) throw notReady('还没有选语言模型，请自己写英文，或者先在“模型”页设置');
+        if (quote.fingerprint !== input.fingerprint) throw quoteChanged();
+        const problem = context.sourceProblem ?? quote.problem;
+        if (problem) throw notReady(problem);
+        const { reference, basis, title } = context;
+        const { request: prompt, writer, cents } = quote;
+        await submit(db, {
+          requestId: input.requestId,
+          workId: reference.work.id,
+          userId: currentUser(request).id,
+          jobs: [
+            {
+              model: writer,
+              item: '',
+              kind: 'image_prompt',
+              reference: { kind, id },
+              textModelId: quote.id,
+              estimatedCents: cents ?? 0,
+              input: {
+                title,
+                kind,
+                basis,
+                note: input.note,
+                promptVersion: IMAGE_PROMPT_VERSION,
+                request: prompt,
+                price: writer.price,
+              },
             },
-          },
-        ],
-      }).catch((error) => {
-        if (!violatesUnique(error, 'jobs_one_pending_image_prompt')) throw error;
-        throw notReady('正在整理提示词，等它写好再试');
+          ],
+        }).catch((error) => {
+          if (!violatesUnique(error, 'jobs_one_pending_image_prompt')) throw error;
+          throw notReady('正在整理提示词，等它写好再试');
+        });
       });
-      reply.code(201);
+      reply.code(isNew ? 201 : 200);
       return readState(id);
     });
 
@@ -114,37 +115,38 @@ export function imageRoutes(
       const { id } = idParamsSchema.parse(request.params);
       const input = imageSubmissionSchema.parse(request.body);
       requireScenario(input.scenario);
-      if (await isSubmitted(db, input.requestId)) return readState(id);
-      const { target, description, layout, avoid, sheet, count, scenario } = input;
-      if (!TARGETS_OF[kind].includes(target)) throw invalid('不能给它画这种图');
-      if ((target === 'sheet') !== (sheet !== null)) throw invalid('请选择底图');
-      const context = await readContext(id);
-      const quote = await quoteTarget(db, context, target);
-      if (quote.problem) throw notReady(quote.problem);
-      if (quote.fingerprint !== input.fingerprint) throw quoteChanged();
-      const problems = promptProblems([description, layout, avoid], context.names);
-      if (problems.length > 0) throw invalid(problems.join('；'));
-      const based = sheet ? sheetBase(sheet) : quote.based;
-      if (!based || !quote.endpoint) throw notReady('还缺要照着画的图');
-      const { recipe } = quote;
-      await submitImages(request, context, {
-        ...{ requestId: input.requestId, target, count },
-        endpoint: quote.endpoint,
-        input: {
-          title: `${context.title} · ${IMAGE_TARGET_LABELS[target]}`,
-          operation: recipe.operation,
-          written: { description, layout, avoid, sheet },
-          prompt: joinPrompt(layout, description),
-          avoid,
-          ...based,
-          strength: recipe.strength,
-          stylePreset: recipe.stylePreset,
-          aspectRatio: target === 'sheet' ? null : context.aspectRatio,
-          search: null,
-          scenario,
-        },
+      const isNew = await submitOnce(db, input.requestId, async () => {
+        const { target, description, layout, avoid, sheet, count, scenario } = input;
+        if (!TARGETS_OF[kind].includes(target)) throw invalid('不能给它画这种图');
+        if ((target === 'sheet') !== (sheet !== null)) throw invalid('请选择底图');
+        const context = await readContext(id);
+        const quote = await quoteTarget(db, context, target);
+        if (quote.problem) throw notReady(quote.problem);
+        if (quote.fingerprint !== input.fingerprint) throw quoteChanged();
+        const problems = promptProblems([description, layout, avoid], context.names);
+        if (problems.length > 0) throw invalid(problems.join('；'));
+        const based = sheet ? sheetBase(sheet) : quote.based;
+        if (!based || !quote.endpoint) throw notReady('还缺要照着画的图');
+        const { recipe } = quote;
+        await submitImages(request, context, {
+          ...{ requestId: input.requestId, target, count },
+          endpoint: quote.endpoint,
+          input: {
+            title: `${context.title} · ${IMAGE_TARGET_LABELS[target]}`,
+            operation: recipe.operation,
+            written: { description, layout, avoid, sheet },
+            prompt: joinPrompt(layout, description),
+            avoid,
+            ...based,
+            strength: recipe.strength,
+            stylePreset: recipe.stylePreset,
+            aspectRatio: target === 'sheet' ? null : context.aspectRatio,
+            search: null,
+            scenario,
+          },
+        });
       });
-      reply.code(201);
+      reply.code(isNew ? 201 : 200);
       return readState(id);
     });
 
@@ -152,35 +154,36 @@ export function imageRoutes(
       const { id } = idParamsSchema.parse(request.params);
       const input = recolorSubmissionSchema.parse(request.body);
       requireScenario(input.scenario);
-      if (await isSubmitted(db, input.requestId)) return readState(id);
-      const { thing, color, count, scenario } = input;
-      const context = await readContext(id);
-      const quote = quoteRecolor(context);
-      if (!quote) throw notReady('现在的图片模型不能换颜色');
-      if (quote.problem) throw notReady(quote.problem);
-      if (quote.fingerprint !== input.fingerprint) throw quoteChanged();
-      const problems = promptProblems([thing, color], context.names);
-      if (problems.length > 0) throw invalid(problems.join('；'));
-      const candidate = await findCandidate(db, kind, id, input.jobId);
-      await submitImages(request, context, {
-        ...{ requestId: input.requestId, target: candidate.target, count },
-        endpoint: quote.endpoint,
-        input: {
-          title: `${context.title} · ${IMAGE_TARGET_LABELS[candidate.target]}`,
-          operation: 'recolor',
-          written: null,
-          prompt: `${color} ${thing}`,
-          avoid: '',
-          base: { mediaId: candidate.mediaId },
-          basis: `在另一张上换颜色：${thing} → ${color}`,
-          strength: null,
-          stylePreset: null,
-          aspectRatio: null,
-          search: thing,
-          scenario,
-        },
+      const isNew = await submitOnce(db, input.requestId, async () => {
+        const { thing, color, count, scenario } = input;
+        const context = await readContext(id);
+        const quote = quoteRecolor(context);
+        if (!quote) throw notReady('现在的图片模型不能换颜色');
+        if (quote.problem) throw notReady(quote.problem);
+        if (quote.fingerprint !== input.fingerprint) throw quoteChanged();
+        const problems = promptProblems([thing, color], context.names);
+        if (problems.length > 0) throw invalid(problems.join('；'));
+        const candidate = await findCandidate(db, kind, id, input.jobId);
+        await submitImages(request, context, {
+          ...{ requestId: input.requestId, target: candidate.target, count },
+          endpoint: quote.endpoint,
+          input: {
+            title: `${context.title} · ${IMAGE_TARGET_LABELS[candidate.target]}`,
+            operation: 'recolor',
+            written: null,
+            prompt: `${color} ${thing}`,
+            avoid: '',
+            base: { mediaId: candidate.mediaId },
+            basis: `在另一张上换颜色：${thing} → ${color}`,
+            strength: null,
+            stylePreset: null,
+            aspectRatio: null,
+            search: thing,
+            scenario,
+          },
+        });
       });
-      reply.code(201);
+      reply.code(isNew ? 201 : 200);
       return readState(id);
     });
 
@@ -230,12 +233,12 @@ export function imageRoutes(
       requestId,
       workId: reference.work.id,
       userId: currentUser(request).id,
-      model: { ...endpoint, simulated: chosen.model.simulated },
-      providerId: chosen.provider?.id ?? null,
       jobs: Array.from(
         { length: count },
         (_, index): NewImageJob => ({
           item: String(index + 1),
+          model: { ...endpoint, simulated: chosen.model.simulated },
+          providerId: chosen.provider?.id ?? null,
           kind: 'image',
           reference: { kind: reference.kind, id: reference.id },
           target,

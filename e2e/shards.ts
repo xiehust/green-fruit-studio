@@ -15,6 +15,7 @@ const SLOW_FILES: Record<string, number> = {
   'shell.test.ts': 6.5,
   'script.test.ts': 5,
   'script-editing.test.ts': 5,
+  'batch.test.ts': 5,
   'shots.test.ts': 4.5,
   'home.test.ts': 4,
   'settings.test.ts': 3,

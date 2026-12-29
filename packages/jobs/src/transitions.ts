@@ -18,7 +18,7 @@ import {
   type Transaction,
   type UpdateObject,
 } from 'kysely';
-import { recordEvent } from './events.ts';
+import { recordEvent, recordEvents } from './events.ts';
 
 /**
  * 任务状态只在这个文件里改。每次都先核对现在的状态，对不上就不改并返回 false，
@@ -779,6 +779,29 @@ export const cancelQueued = (db: Db, id: string, userId: string) =>
     message: '提交前取消，已释放预算',
     set: RELEASED,
     userId,
+  });
+
+/** 一次提交里还在排队的，一起取消。返回取消了几个。正在提交的不动，因为不知道供应商收到没有。 */
+export const cancelQueuedOf = (db: Db, requestId: string, userId: string): Promise<number> =>
+  db.transaction().execute(async (trx) => {
+    const rows = await trx
+      .updateTable('jobs')
+      .set({ ...RELEASED, status: 'cancelled' })
+      .where('request_id', '=', requestId)
+      .where('status', '=', 'queued')
+      .returning(['id', 'work_id'])
+      .execute();
+    await recordEvents(
+      trx,
+      rows.map(({ id, work_id }) => ({
+        id,
+        workId: work_id,
+        status: 'cancelled',
+        message: '提交前和同一批的一起取消，已释放预算',
+        userId,
+      })),
+    );
+    return rows.length;
   });
 
 /** 已经在供应商那边的，记下来由后台去取消。能不能取消要看供应商有没有开始生成。 */

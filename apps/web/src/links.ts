@@ -1,4 +1,4 @@
-import type { HomeTodo, Job, Reference, WorkPosition } from '@green-fruit/shared';
+import type { BatchReason, HomeTodo, Job, Reference, WorkPosition } from '@green-fruit/shared';
 
 /**
  * 剧本页。scriptEpisodeId 是导入后那一集自己的编号；不写时打开最近导入的那份里第一个还没确认的集。
@@ -61,5 +61,25 @@ export function todoPath(todo: HomeTodo): string | null {
       if (!only || others.length > 0) return `/works/${workId}/settings`;
       return referencePath(only);
     }
+  }
+}
+
+/** 一次做很多镜头时，不能做的去哪里处理。 */
+export function batchReasonPath({ place, shotId }: BatchReason): string {
+  switch (place.kind) {
+    case 'look':
+      return `/looks/${place.id}`;
+    case 'location':
+      return `/locations/${place.id}`;
+    case 'character':
+      return `/characters/${place.id}`;
+    case 'models':
+      return '/models';
+    case 'job':
+      return `/shots/${shotId}#job-${place.id}`;
+    case 'speech':
+      return `/shots/${shotId}#speech`;
+    case 'shot':
+      return `/shots/${shotId}`;
   }
 }

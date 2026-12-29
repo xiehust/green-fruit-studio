@@ -1,5 +1,10 @@
 export { readBudget, readSpending, readSpendingByShot, readSpendingOfShots } from './budget.ts';
-export { readLastImage, readPendingVideos } from './pending.ts';
+export {
+  type PendingScope,
+  readLastImage,
+  readPendingVideos,
+  readPendingVideosOf,
+} from './pending.ts';
 export { readJobs, referenceOf } from './read.ts';
 export {
   concludeBreakdown,
