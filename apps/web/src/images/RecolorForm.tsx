@@ -1,0 +1,153 @@
+import {
+  type ImageCandidate,
+  type ImageGeneration,
+  RECOLOR_COLORS,
+  RECOLOR_THINGS,
+  type RecolorSubmission,
+} from '@green-fruit/shared';
+import { Palette, Wallet, X } from 'lucide-react';
+import { useState } from 'react';
+import { useRealModelConfirm } from '../generate/useRealModelConfirm.ts';
+import { formatPrice, formatYuan } from '../money.ts';
+import { Problem } from '../Problems.tsx';
+import { UnconfirmedNotice } from '../UnconfirmedNotice.tsx';
+import { Button } from '../ui/Button.tsx';
+import { Segmented, TextField } from '../ui/Field.tsx';
+import { Notice } from '../ui/Notice.tsx';
+import { Select } from '../ui/Select.tsx';
+import { useSubmission } from '../useSubmission.ts';
+import { COUNTS } from './ImageForm.tsx';
+
+/** 选“自己写英文”。 */
+const OTHER = '另外';
+
+/** 给一张图里的一样东西换颜色，其余不变，得到新的一张。颜色串到别处时用它改回来。 */
+export function RecolorForm({
+  candidate,
+  state,
+  url,
+  workId,
+  stale,
+  read,
+  onDone,
+}: {
+  candidate: ImageCandidate;
+  state: ImageGeneration;
+  url: string;
+  workId: string;
+  stale: string;
+  read: () => Promise<boolean>;
+  onDone: () => void;
+}) {
+  const { model, recolor, budget, jobs } = state;
+  const [thing, setThing] = useState('');
+  const [color, setColor] = useState('');
+  const [count, setCount] = useState('1');
+  const { submit, busy, problem, unconfirmed, blocked } = useSubmission(
+    `${url}/recolored-images`,
+    jobs,
+    read,
+  );
+  const confirmReal = useRealModelConfirm(workId, budget.limitCents);
+  if (!recolor) return null;
+  const { fingerprint } = recolor;
+  const cents = recolor.cents * Number(count);
+  const isReal = !model.simulated;
+
+  async function generate() {
+    const agree = await confirmReal(model, {
+      risks: '',
+      confirm: `花 ${formatYuan(cents)} 换颜色`,
+    });
+    if (!agree) return;
+    agree.remember();
+    const body: Omit<RecolorSubmission, 'requestId'> = {
+      ...{ fingerprint, jobId: candidate.jobId, count: Number(count) },
+      thing: thing.trim(),
+      color: color.trim(),
+    };
+    const price = formatPrice(cents, model.simulated);
+    await submit(body, `换颜色 ${count} 张，${price}`);
+  }
+
+  return (
+    <section className="recolor" aria-label="换颜色">
+      <header className="section-title">
+        <h3>换颜色</h3>
+        <span className="muted">
+          {candidate.target === 'sheet' ? '三格一起变，别的地方不动。' : '别的地方不动。'}
+          得到新的一张，原来的还在
+        </span>
+      </header>
+      <div className="recolor-fields">
+        <WordPicker label="给什么换" words={RECOLOR_THINGS} value={thing} onChange={setThing} />
+        <WordPicker label="换成什么颜色" words={RECOLOR_COLORS} value={color} onChange={setColor} />
+        <Segmented label="一次出几张" value={count} options={COUNTS} onChange={setCount} />
+      </div>
+      <Problem text={problem} />
+      <UnconfirmedNotice unconfirmed={unconfirmed} busy={busy} />
+      {recolor.problem && (
+        <Notice tone="warning">
+          <p>现在不能换颜色：{recolor.problem}。</p>
+        </Notice>
+      )}
+      <div className="actions">
+        <Button
+          icon={isReal ? Wallet : Palette}
+          variant={isReal ? 'paid' : 'primary'}
+          disabled={
+            busy ||
+            blocked ||
+            stale !== '' ||
+            thing.trim() === '' ||
+            color.trim() === '' ||
+            recolor.problem !== null ||
+            budget.limitCents === null
+          }
+          onClick={() => void generate()}
+        >
+          {isReal ? `花 ${formatYuan(cents)} 换颜色` : `换颜色，预计 ${formatPrice(cents, true)}`}
+        </Button>
+        <Button icon={X} variant="quiet" onClick={onDone}>
+          收起
+        </Button>
+        {isReal && <span className="muted">还在排队的能取消，发出去之后不能</span>}
+      </div>
+    </section>
+  );
+}
+
+/** 常用的选中文就行，发出去的是英文；列表里没有的自己写英文。 */
+function WordPicker({
+  label,
+  words,
+  value,
+  onChange,
+}: {
+  label: string;
+  words: Readonly<Record<string, string>>;
+  value: string;
+  onChange: (english: string) => void;
+}) {
+  const [picked, setPicked] = useState('');
+  return (
+    <div className="stack">
+      <Select
+        label={label}
+        value={picked}
+        options={[
+          { value: '', label: '请选择' },
+          ...Object.keys(words).map((word) => ({ value: word, label: word })),
+          { value: OTHER, label: '列表里没有，自己写英文' },
+        ]}
+        onChange={(word) => {
+          setPicked(word);
+          onChange(words[word] ?? '');
+        }}
+      />
+      {picked === OTHER && (
+        <TextField label={`${label}（英文）`} value={value} onChange={onChange} maxLength={100} />
+      )}
+    </div>
+  );
+}

@@ -1,6 +1,8 @@
 import {
   type ApprovedReference,
   IMAGE_PURPOSE_LABELS,
+  type ImagePurpose,
+  type ImageTarget,
   missingPurposes,
   REFERENCE_KIND_LABELS,
   type Reference,
@@ -12,6 +14,7 @@ import { Link, useParams } from 'react-router';
 import { ApprovalBadge } from '../ApprovalBadge.tsx';
 import { ApiFailure, api } from '../api.ts';
 import { ItemActions } from '../ItemActions.tsx';
+import { ImagePanel } from '../images/ImagePanel.tsx';
 import { LoadedView } from '../LoadedView.tsx';
 import { Problem } from '../Problems.tsx';
 import { Picture, ReferenceImages } from '../ReferenceImages.tsx';
@@ -86,6 +89,8 @@ function ReferenceEditor({
   // 名称和描述以表单为准，其余内容以这里为准。
   const { latest, refresh, problem: refreshProblem } = useLatest(loaded, url);
   const [approving, setApproving] = useState(false);
+  /** 点了哪个图位的“生成”。 */
+  const [wanted, setWanted] = useState<{ target: ImageTarget } | null>(null);
   const editor = useVersionedForm<Reference, SettingForm>({
     loaded,
     toForm,
@@ -179,10 +184,26 @@ function ReferenceEditor({
           </p>
         </Notice>
       )}
-      <ReferenceImages reference={latest} url={url} onChanged={refresh} />
+      <ReferenceImages
+        reference={latest}
+        url={url}
+        onChanged={refresh}
+        onGenerate={(purpose) => setWanted({ target: targetOf(purpose) })}
+      />
+      <ImagePanel
+        reference={latest}
+        url={url}
+        unsaved={editor.changed || editor.saving || editor.conflict !== null}
+        wanted={wanted}
+        onChanged={refresh}
+      />
     </Workspace>
   );
 }
+
+/** 正面、侧面和脸部特写是一起出的。 */
+const targetOf = (purpose: ImagePurpose): ImageTarget =>
+  purpose === 'wide' || purpose === 'other' ? purpose : 'sheet';
 
 function Approval({
   reference,

@@ -758,6 +758,14 @@ form.inspector-section > .save-bar {
   background: var(--kind-speech);
 }
 
+.kind-image {
+  background: var(--kind-image);
+}
+
+.kind-image_prompt {
+  background: var(--kind-image-prompt);
+}
+
 .kind-breakdown {
   background: var(--kind-breakdown);
 }

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ImageTarget } from './image-generation.ts';
 import type { ReferenceKind } from './settings.ts';
 import { textSchema } from './text.ts';
 import { type VideoMode, videoModeSchema } from './video-models.ts';
@@ -272,6 +273,8 @@ export interface Job {
   text: string;
   /** 图片和图片提示词是为哪个造型或地点做的。它被删除后，以及别的任务，为 null。 */
   reference: { kind: ReferenceKind; id: string } | null;
+  /** 画的是三视图、全景还是其他角度。只有图片才有。 */
+  imageTarget: ImageTarget | null;
   /** 拆的是哪一集剧本。 */
   scriptEpisodeId: string | null;
   /** 文字模型的用量。供应商没有给时为 null。 */

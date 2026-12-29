@@ -107,6 +107,7 @@ export async function readJobs(
     shotId: row.shot_id,
     text: textOf(row),
     reference: referenceOf(row),
+    imageTarget: row.image_target,
     scriptEpisodeId: row.script_episode_id,
     usage: row.usage as TextTokens | null,
     receivedChars: row.received_chars,

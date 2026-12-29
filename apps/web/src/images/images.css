@@ -1,0 +1,127 @@
+/* 出图：候选、提示词和报价。 */
+
+.image-panel {
+  scroll-margin-top: 16px;
+}
+
+.image-candidates {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 14px;
+  align-items: start;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.image-candidate {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 10px 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+}
+
+.image-candidate.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.candidate-picture {
+  display: block;
+  overflow: hidden;
+  border-radius: var(--radius-small);
+}
+
+.candidate-picture img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.candidate-line {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.image-candidate .pairs dd {
+  overflow-wrap: anywhere;
+}
+
+.image-waiting {
+  display: grid;
+  gap: 10px;
+  align-content: center;
+  justify-items: center;
+  aspect-ratio: 3 / 2;
+  padding: 0 24px;
+  color: var(--run);
+  background: var(--run-soft);
+  border-radius: var(--radius-small);
+}
+
+.image-form {
+  display: grid;
+  gap: 22px;
+}
+
+.image-form h3,
+.recolor h3 {
+  font-size: var(--size-title);
+}
+
+.image-writer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 12px;
+  align-items: end;
+}
+
+.image-writer .hint {
+  grid-column: 1 / -1;
+}
+
+.sheet-picker {
+  display: grid;
+  grid-template-columns: minmax(200px, 320px) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.sheet-picker img {
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+}
+
+.recolor {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  background: var(--bg-card);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+}
+
+.recolor-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+
+.job-picture {
+  display: block;
+  max-width: 420px;
+}
+
+.job-picture img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: var(--radius-small);
+}

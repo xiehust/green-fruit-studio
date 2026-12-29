@@ -49,7 +49,7 @@ function Jobs({ loaded, url }: { loaded: WorkJobs; url: string }) {
       <Panel title="生成记录" aria-label="全部记录">
         {jobs.length === 0 && (
           <EmptyState icon={ListChecks}>
-            还没有生成过。在镜头页面生成配音和视频后，会显示在这里。
+            还没有生成过。在造型和地点的页面出图，在镜头页面生成配音和视频后，会显示在这里。
           </EmptyState>
         )}
         {jobs.length > 0 && rest.length === 0 && (

@@ -11,7 +11,7 @@ import {
   type Reference,
   type ReferenceImage,
 } from '@green-fruit/shared';
-import { ImagePlus, RefreshCw, RotateCw, Trash2 } from 'lucide-react';
+import { ImagePlus, RefreshCw, RotateCw, Sparkles, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { ApiFailure, api } from './api.ts';
 import { Problem } from './Problems.tsx';
@@ -32,10 +32,13 @@ export function ReferenceImages({
   reference,
   url,
   onChanged,
+  onGenerate,
 }: {
   reference: Pick<Reference, 'kind' | 'images'>;
   url: string;
   onChanged: () => Promise<void>;
+  /** 去下面给这个图位出图。 */
+  onGenerate: (purpose: ImagePurpose) => void;
 }) {
   const { kind, images } = reference;
   const of = (purpose: ImagePurpose) => images.filter((image) => image.purpose === purpose);
@@ -50,6 +53,7 @@ export function ReferenceImages({
             image={of(purpose)[0]}
             url={url}
             onChanged={onChanged}
+            onGenerate={() => onGenerate(purpose)}
           />
         ))}
         {EXTRA_PURPOSES[kind].flatMap((purpose) => [
@@ -64,6 +68,7 @@ export function ReferenceImages({
               image={undefined}
               url={url}
               onChanged={onChanged}
+              onGenerate={() => onGenerate(purpose)}
             />
           ),
         ])}
@@ -88,12 +93,14 @@ function ImageSlot({
   image,
   url,
   onChanged,
+  onGenerate,
 }: {
   purpose: ImagePurpose;
   note: string;
   image: ReferenceImage | undefined;
   url: string;
   onChanged: () => Promise<void>;
+  onGenerate: () => void;
 }) {
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
@@ -168,6 +175,9 @@ function ImageSlot({
             />
           </label>
         )}
+        <Button size="small" icon={Sparkles} disabled={busy} onClick={onGenerate}>
+          生成{label}
+        </Button>
         {unconfirmed && !busy && (
           <Button size="small" icon={RotateCw} onClick={() => void upload(unconfirmed)}>
             再试一次

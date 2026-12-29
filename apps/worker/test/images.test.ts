@@ -1,0 +1,378 @@
+import { recoverInterrupted, transitions } from '@green-fruit/jobs';
+import { type ImageInput, readImageAsset } from '@green-fruit/models';
+import type { ModelRuntime } from '@green-fruit/models/sand-ai';
+import { modelRuntimeFromEnv } from '@green-fruit/models/sand-ai';
+import type { ImageGeneration, Job } from '@green-fruit/shared';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { type BedrockImages, startBedrockImages } from '../../../test/support/bedrock-images.ts';
+import { chooseImages, imageClient } from '../../../test/support/image-settings.ts';
+import { type Studio, startStudio } from '../../../test/support/studio.ts';
+import { startTextProvider, type TextProvider } from '../../../test/support/text-provider.ts';
+import { chooseTextModel } from '../../../test/support/text-settings.ts';
+import { waitForJob } from '../../../test/support/worker.ts';
+import { expectRecordsHaveFiles, settingsClient } from '../../api/test/support.ts';
+import { textModelOpener } from '../src/text-model.ts';
+import { createVendors } from '../src/vendors.ts';
+import { runWorker } from '../src/worker.ts';
+
+/** 真实的接口服务、数据库、文件和后台循环，只有 Bedrock 和文字模型的供应商是假的。 */
+vi.setConfig({ testTimeout: 60_000 });
+let bedrock: BedrockImages;
+let text: TextProvider;
+let studio: Studio;
+let me: ReturnType<typeof settingsClient>;
+let runtime: ModelRuntime;
+let stop: () => Promise<void> = async () => {};
+
+beforeEach(async () => {
+  bedrock = await startBedrockImages();
+  text = await startTextProvider('openai');
+  runtime = {
+    ...modelRuntimeFromEnv({ MODEL_ALLOWED_HOSTS: text.host }),
+    bedrock: bedrock.overrides,
+  };
+  studio = await startStudio({ config: { models: runtime } });
+  me = settingsClient(await studio.signedIn('owner', 'admin'));
+});
+afterEach(async () => {
+  await stop();
+  await studio.stop();
+  await bedrock.stop();
+  await text.stop();
+});
+
+function start() {
+  const { db, pool, media } = studio;
+  const controller = new AbortController();
+  const running = runWorker(
+    {
+      db,
+      media,
+      ...createVendors({ db, media, stepMs: 40 }, runtime),
+      openTextModel: textModelOpener({ db, runtime, simulatedDelayMs: 40 }),
+    },
+    pool,
+    controller.signal,
+    20,
+  );
+  stop = async () => {
+    controller.abort();
+    await running;
+    stop = async () => {};
+  };
+}
+async function newLook({ budgetCents = 10_000 } = {}) {
+  const work = await me.newWork();
+  await me.setBudget(work.id, budgetCents);
+  const look = await me.newLook((await me.newCharacter(work.id)).id);
+  return { work, look, images: imageClient(me, look) };
+}
+const wait = (job: Pick<Job, 'id'> | undefined, status: Job['status']) =>
+  waitForJob(me.readJob, job?.id ?? '', status);
+const ofKind = ({ jobs }: ImageGeneration, kind: Job['kind']) =>
+  jobs.filter((job) => job.kind === kind);
+
+test('没有选图片模型时用模拟的：不联网，出一套三视图，放进图位，花费和真实的分开', async () => {
+  start();
+  const { look, images } = await newLook();
+  const state = await images.generate({ count: 2 });
+  expect(state.model.simulated).toBe(true);
+  for (const job of ofKind(state, 'image')) await wait(job, 'succeeded');
+  const { candidates, budget } = await images.read();
+  expect(candidates).toHaveLength(2);
+  expect(new Set(candidates.map(({ seed }) => seed)).size).toBe(2);
+  expect(candidates[0]).toMatchObject({
+    simulated: true,
+    target: 'sheet',
+    image: { width: 1800, height: 1200, contentType: 'image/png' },
+    placed: [],
+  });
+  expect(budget.spending).toEqual({
+    simulated: { reservedCents: 0, settledCents: 112 },
+    real: { reservedCents: 0, settledCents: 0 },
+  });
+  expect(bedrock.calls).toHaveLength(0);
+
+  const placed = await images.tryPlace(candidates[1]?.jobId, [
+    { purpose: 'front' },
+    { purpose: 'side' },
+    { purpose: 'face' },
+  ]);
+  expect(placed.statusCode).toBe(200);
+  expect((await me.read(look)).images.map(({ purpose }) => purpose)).toEqual([
+    'front',
+    'side',
+    'face',
+  ]);
+  await me.approve(await me.read(look));
+  await expectRecordsHaveFiles(studio);
+});
+
+test('用 Bedrock 出三视图：发的是底图和看到的提示词，用图片自己的区域，按张结算', async () => {
+  await chooseImages(me);
+  start();
+  const { look, images } = await newLook();
+  const sheet = { figure: 'woman', outfit: 'coat', hair: 'long' } as const;
+  const state = await images.generate({ sheet, avoid: 'belt' });
+  expect(state.model).toMatchObject({
+    simulated: false,
+    where: expect.stringContaining('us-west-2'),
+  });
+  const done = await wait(ofKind(state, 'image')[0], 'succeeded');
+  expect(done).toMatchObject({ costCents: 56, costState: 'settled', simulated: false });
+
+  expect(bedrock.calls).toHaveLength(1);
+  const [call] = bedrock.calls;
+  expect(call?.model).toBe('us.stability.stable-image-control-structure-v1:0');
+  expect(call?.authorization).toContain('/us-west-2/');
+  const base = await readImageAsset('sheets/woman-coat-long.png');
+  expect(call?.body.image).toBe(base.toString('base64'));
+  expect(call?.body).toMatchObject({ control_strength: 0.6, negative_prompt: 'belt' });
+  expect(call?.body.prompt).toMatch(
+    /^character turnaround sheet.*\. young woman, \(black hair:1\.4\)$/,
+  );
+  // 称呼不发出去。
+  expect(JSON.stringify(call?.body.prompt)).not.toContain('阿栀');
+
+  const [candidate] = (await images.read()).candidates;
+  expect(candidate).toMatchObject({
+    seed: call?.body.seed,
+    prompt: call?.body.prompt,
+    avoid: 'belt',
+    basis: '底图：女，长外套，长发',
+    modelLabel: 'Stability Control Structure',
+  });
+  expect((await me.read(look)).images).toEqual([]);
+});
+
+test('换颜色：发的是选中的那一张，得到新的候选，原来那张还在', async () => {
+  await chooseImages(me);
+  start();
+  const { images } = await newLook();
+  await wait(ofKind(await images.generate(), 'image')[0], 'succeeded');
+  const [first] = (await images.read()).candidates;
+  const response = await images.tryRecolor({});
+  expect(response.statusCode).toBe(201);
+  await wait(ofKind(response.json(), 'image')[0], 'succeeded');
+  const [, call] = bedrock.calls;
+  expect(call).toMatchObject({
+    model: 'us.stability.stable-image-search-recolor-v1:0',
+    body: { select_prompt: 'hair', prompt: 'dark navy blue hair' },
+  });
+  const { candidates, draft } = await images.read();
+  expect(candidates.map(({ basis }) => basis)).toEqual([
+    '在另一张上换颜色：hair → dark navy blue',
+    first?.basis,
+  ]);
+  // 再出一次时，接着用的是上次写的提示词，不是换颜色的那几个字。
+  expect(draft.description).toBe('young woman, (black hair:1.4)');
+  const materials = await studio.db
+    .selectFrom('job_files')
+    .select('media_id')
+    .where('role', '=', 'material')
+    .execute();
+  expect(materials).toEqual([{ media_id: first?.image.id }]);
+});
+
+test('地点：第一个照自带的画风图，之后照已有的全景，其他角度照自己的全景', async () => {
+  await chooseImages(me);
+  start();
+  const { work } = await newLook();
+  const station = await me.newLocation(work.id, '旧站台');
+  const roof = await me.newLocation(work.id, '天台');
+  const [one, two] = [imageClient(me, station), imageClient(me, roof)];
+  const wide = { description: 'old platform, night' };
+  await wait(ofKind(await one.generate(wide, 'wide'), 'image')[0], 'succeeded');
+  expect(bedrock.calls[0]?.body).toMatchObject({
+    image: (await readImageAsset('styles/anime.jpg')).toString('base64'),
+    aspect_ratio: '9:16',
+    fidelity: 0.1,
+  });
+  const other = await one.tryGenerate(wide, 'other');
+  expect([other.statusCode, other.json().message]).toEqual([
+    409,
+    expect.stringContaining('先放好全景'),
+  ]);
+  const [picture] = (await one.read()).candidates;
+  expect((await one.tryPlace(picture?.jobId, [{ purpose: 'wide' }])).statusCode).toBe(200);
+  const [placed] = (await me.read(station)).images;
+  expect(placed).toMatchObject({ purpose: 'wide', id: picture?.image.id, width: 768 });
+
+  const content = await studio.media.read(picture?.image.id ?? '');
+  const bytes = Buffer.concat((await content?.toArray()) ?? []).toString('base64');
+  expect((await two.read()).targets[0]?.basis).toBe('照着“旧站台”的画风');
+  await wait(ofKind(await two.generate(wide, 'wide'), 'image')[0], 'succeeded');
+  expect(bedrock.calls[1]?.body.image).toBe(bytes);
+  await wait(ofKind(await one.generate(wide, 'other'), 'image')[0], 'succeeded');
+  expect(bedrock.calls[2]?.body.image).toBe(bytes);
+  expect(bedrock.calls[2]?.body.prompt).toContain('another angle');
+});
+
+test('断开之后不知道有没有扣费：标为状态不明，占着预算，不自动重试，由人决定', async () => {
+  await chooseImages(me);
+  bedrock.respondWith('disconnect');
+  start();
+  const { work, images } = await newLook();
+  const job = await wait(ofKind(await images.generate(), 'image')[0], 'unknown');
+  expect(job).toMatchObject({ costCents: 56, costState: 'reserved' });
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(bedrock.calls).toHaveLength(1);
+  const resolved = await me.post<Job>(`/api/jobs/${job.id}/resolve`, { action: 'charged' });
+  expect(resolved).toMatchObject({ status: 'failed', costState: 'settled', costCents: 56 });
+  const { budget } = await images.read();
+  expect(budget.spending.real).toEqual({ reservedCents: 0, settledCents: 56 });
+  const wrong = await me.send('POST', `/api/jobs/${job.id}/resolve`, {
+    body: { action: 'provider_id', providerJobId: 'x' },
+  });
+  expect(wrong.statusCode).toBe(400);
+  expect(work.id).toBeTruthy();
+});
+
+test('没有执行的不花钱；处理过但没有图的按扣费记', async () => {
+  await chooseImages(me);
+  start();
+  const { images } = await newLook();
+  bedrock.respondWith({
+    status: 404,
+    type: 'ResourceNotFoundException',
+    message: 'This Model is marked by provider as Legacy',
+  });
+  const refused = await wait(ofKind(await images.generate(), 'image')[0], 'failed');
+  expect(refused).toMatchObject({ costState: 'released', costCents: 0 });
+  expect(refused.problem).toContain('没有扣费');
+
+  bedrock.respondWith({ finishReason: 'Filter reason: prompt' });
+  const filtered = await wait(ofKind(await images.generate(), 'image')[0], 'failed');
+  expect(filtered).toMatchObject({ costState: 'settled', costCents: 56 });
+  expect(filtered.events.at(-1)?.message).toContain('先按扣费记');
+});
+
+test('太频繁时回到排队，过一会儿自动再试，种子不变', async () => {
+  await chooseImages(me);
+  let refusals = 0;
+  const picture = await readImageAsset('sheets/woman-coat-long.png');
+  bedrock.respondWith(() => {
+    refusals += 1;
+    return refusals === 1 ? { status: 429, type: 'ThrottlingException' } : { image: picture };
+  });
+  start();
+  const { images } = await newLook();
+  await wait(ofKind(await images.generate(), 'image')[0], 'succeeded');
+  expect(bedrock.calls).toHaveLength(2);
+  expect(bedrock.calls[0]?.body.seed).toBe(bedrock.calls[1]?.body.seed);
+});
+
+test('收到的图坏了：内容留着，试几次还不行就等人，可以结束，花费照记', async () => {
+  await chooseImages(me);
+  const picture = await readImageAsset('sheets/woman-coat-long.png');
+  bedrock.respondWith({ image: picture.subarray(0, 20_000) });
+  start();
+  const { images } = await newLook();
+  const job = await wait(ofKind(await images.generate(), 'image')[0], 'download_failed');
+  expect(job).toMatchObject({ costState: 'settled', received: null, canDownloadAgain: true });
+  const ended = await me.post<Job>(`/api/jobs/${job.id}/received`, { action: 'give_up' });
+  expect(ended).toMatchObject({ status: 'failed', costCents: 56 });
+  expect(bedrock.calls).toHaveLength(1);
+});
+
+test('提交途中后台中断：图片标为状态不明，提示词标为失败并按预计的记', async () => {
+  await chooseImages(me);
+  await chooseTextModel(me, { baseUrl: text.baseUrl });
+  const { images } = await newLook();
+  const [image] = ofKind(await images.generate(), 'image');
+  const written = await images.tryWrite();
+  expect(written.statusCode).toBe(201);
+  const [prompt] = ofKind(written.json(), 'image_prompt');
+  for (const job of [image, prompt]) await transitions.startSubmitting(studio.db, job?.id ?? '');
+  expect(await recoverInterrupted(studio.db)).toBe(2);
+  await wait(image, 'unknown');
+  const failed = await wait(prompt, 'failed');
+  expect(failed.costState).toBe('settled');
+  expect(failed.costCents).toBe(failed.estimatedCents);
+});
+
+const ANSWER = {
+  realPerson: null,
+  description: 'young woman aged 20, (black hair:1.4), (white shirt:1.4)',
+  avoid: 'belt, text',
+  figure: 'woman',
+  outfit: 'skirt',
+  hair: 'short',
+};
+
+test('文字模型把中文整理成英文，选好底图；改了描述就提示英文是以前的', async () => {
+  await chooseTextModel(me, { baseUrl: text.baseUrl });
+  text.respondWith({ text: JSON.stringify(ANSWER) });
+  start();
+  const { look, images } = await newLook();
+  const before = await images.read();
+  expect(before.draft).toMatchObject({ description: '', jobId: null });
+  expect(before.writer).toMatchObject({ problem: null, cents: expect.any(Number) });
+  const response = await images.tryWrite({ note: '裙子短一点' });
+  expect(response.statusCode).toBe(201);
+  const job = await wait(ofKind(response.json(), 'image_prompt')[0], 'succeeded');
+  expect(job).toMatchObject({ costState: 'settled', text: '阿栀 · 校服' });
+  expect(job.costCents).toBeGreaterThan(0);
+  const sent = JSON.stringify(text.requests[0]?.body);
+  expect(sent).toContain('左眼下有一颗痣');
+  expect(sent).toContain('裙子短一点');
+
+  const { draft } = await images.read();
+  expect(draft).toMatchObject({
+    description: ANSWER.description,
+    sheet: { figure: 'woman', outfit: 'skirt', hair: 'short' },
+    outdated: false,
+    jobId: job.id,
+  });
+  // 固定的几样还在，重复的只留一个。
+  expect(draft.avoid).toMatch(/^text, letters, .*belt$/);
+  await me.send('PATCH', me.urlOf(look), {
+    body: { version: look.version, saveId: crypto.randomUUID(), description: '灰色大衣' },
+  });
+  expect((await images.read()).draft.outdated).toBe(true);
+});
+
+test('文字模型认出要像真人：不接受，说明是哪几个字；回答不合格也一样结束', async () => {
+  await chooseTextModel(me, { baseUrl: text.baseUrl });
+  start();
+  const { images } = await newLook();
+  for (const [answer, words] of [
+    [JSON.stringify({ ...ANSWER, realPerson: '像刘某某', description: '' }), '像刘某某'],
+    ['{"description":1}', '不符合格式'],
+    ['好的，我来写', '格式'],
+  ] as const) {
+    text.respondWith({ text: answer });
+    const response = await images.tryWrite();
+    const job = await wait(ofKind(response.json(), 'image_prompt')[0], 'failed');
+    expect(job.problem).toContain(words);
+    expect(job.costState).toBe('settled');
+  }
+  expect((await images.read()).draft.description).toBe('');
+});
+
+test('任务里存着提交时的全部内容，之后改描述、换设置都不影响', async () => {
+  const provider = await chooseImages(me);
+  const { look, images } = await newLook();
+  const state = await images.generate();
+  await me.send('PATCH', me.urlOf(look), {
+    body: { version: look.version, saveId: crypto.randomUUID(), description: '灰色大衣' },
+  });
+  start();
+  await wait(ofKind(state, 'image')[0], 'succeeded');
+  const row = await studio.db.selectFrom('jobs').selectAll().executeTakeFirstOrThrow();
+  const input = row.input as ImageInput;
+  expect(row).toMatchObject({ provider_id: provider.id, look_id: look.id, image_target: 'sheet' });
+  expect(bedrock.calls[0]?.body).toMatchObject({ prompt: input.prompt, seed: input.seed });
+});
+
+test('供应商停用之后，还没有发出去的结束，不花钱', async () => {
+  const provider = await chooseImages(me);
+  const { images } = await newLook();
+  const state = await images.generate();
+  await me.post(`/api/providers/${provider.id}/disable`);
+  start();
+  const job = await wait(ofKind(state, 'image')[0], 'failed');
+  expect(job).toMatchObject({ costState: 'released' });
+  expect(job.problem).toContain('停用');
+  expect(bedrock.calls).toHaveLength(0);
+});

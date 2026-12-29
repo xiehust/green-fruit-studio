@@ -60,7 +60,9 @@
   /* 花费按种类分的色块。只填颜色，旁边都有文字。 */
   --kind-video: #b8f04a;
   --kind-speech: #6cb2ff;
+  --kind-image: #ffb454;
   --kind-breakdown: #f58ac0;
+  --kind-image-prompt: #b79cff;
 
   /* 压在画面上的字和底，两种颜色下相同。 */
   --on-media: #fff;
@@ -119,7 +121,9 @@
   --warn-bar: #dc9315;
   --kind-video: #4a9e22;
   --kind-speech: #3b86e0;
+  --kind-image: #c97a12;
   --kind-breakdown: #cf4a92;
+  --kind-image-prompt: #7c5fd3;
 
   --paid: #8a5300;
   --paid-hover: #744500;
