@@ -19,6 +19,7 @@ import { UnavailableModels } from '../generate/VideoModels.tsx';
 import { LoadedView, LoadFailure } from '../LoadedView.tsx';
 import { formatPrice, formatYuan } from '../money.ts';
 import {
+  type Agreed,
   type Basis,
   type Facts,
   nothingToPay,
@@ -40,7 +41,7 @@ import { useRefreshOnReturn } from '../useRefreshOnReturn.ts';
 import { useSubmission } from '../useSubmission.ts';
 import { BatchList } from './BatchList.tsx';
 import { CancelBatch, SubmittedBatch } from './BatchProgress.tsx';
-import { type Carried, carriedOf, carry, optionsOf } from './carried.ts';
+import { type Carried, carriedAfter, carriedOf, carry, carrySeen, optionsOf } from './carried.ts';
 import { UnsavedChoice, useUnsavedChoice } from './UnsavedChoice.tsx';
 import { useBatchQuote } from './useBatchQuote.ts';
 import { countLater, describeCount, describeLeft, describeProgress } from './words.ts';
@@ -82,7 +83,8 @@ const DEFAULTS: BatchChoice = {
 interface Sent {
   /** 只配了音，配音好了之后还要再来一次的有几段。 */
   later: number;
-  choice: Carried;
+  /** 留给下一次的做法。 */
+  next: Carried | null;
 }
 
 const startWith = (initial: Partial<BatchChoice> | undefined, carried: Carried | null) => ({
@@ -101,12 +103,15 @@ function Loaded({ open, onClose, title, scope, initial, onChanged }: BatchDialog
   /** 带着第一步的选择打开时，付费按钮要和第一步的比，见 PriceHold。 */
   const price: PriceMemory = useRef(null);
   /** 勾掉的段。 */
-  const [excluded, setExcluded] = useState<string[]>([]);
+  const [excluded, setExcluded] = useState<string[]>(() => [...(carried?.exclude ?? [])]);
+  /** 第一步选的模型后来没有了。 */
+  const [isModelGone, setModelGone] = useState(false);
   /** 刚刚提交成功的那一次。 */
   const [submitted, setSubmitted] = useState<string | null>(null);
   /** 刚才那一次是怎么选的，以及其中只配了音的有几段。 */
   const [sent, setSent] = useState<Sent | null>(null);
   const options: BatchOptions = { scope, ...choice, exclude: excluded };
+  const scopeKey = JSON.stringify(scope);
   const { quote, isCurrent, failure, read } = useBatchQuote(options, open);
   const readAll = useCallback(async () => {
     const isRead = await read();
@@ -123,11 +128,35 @@ function Loaded({ open, onClose, title, scope, initial, onChanged }: BatchDialog
   const landed = unconfirmed?.state === 'landed' ? unconfirmed.requestId : null;
   const requestId = submitted ?? landed;
   const later = sent?.later ?? 0;
-  // 真的交上去了才记：还有第二步的留给它用，没有的就不用再记着。
+  // 真的交上去了才记。
   // biome-ignore lint/correctness/useExhaustiveDependencies: 每交上去一次只记一次
   useEffect(() => {
-    if (requestId && sent) carry(scope, later > 0 ? sent.choice : null);
+    if (requestId && sent) carry(scope, sent.next);
   }, [requestId]);
+
+  // 第一步选的模型，更新之后可能没有了，报价就一直读不到。改成没有选过的，价格仍然和第一步的比。
+  const isGone =
+    !quote &&
+    failure?.code === 'invalid_input' &&
+    carried?.videoModel != null &&
+    choice.videoModel === carried.videoModel;
+  useEffect(() => {
+    if (!isGone || !carried) return;
+    const next = { ...carried, videoModel: null, agreed: null };
+    carry(scope, next);
+    setCarried(next);
+    setChoice((now) => ({ ...now, videoModel: null }));
+    setModelGone(true);
+  }, [isGone, carried, scope]);
+  /** 打开时是怎么选的。下次打开又是这样。 */
+  const start = JSON.stringify({
+    ...{ scope, ...startWith(initial, carried) },
+    exclude: carried?.exclude ?? [],
+  });
+  const onSeen = useCallback(
+    (seen: Agreed) => carrySeen(JSON.parse(scopeKey) as BatchScope, seen, start),
+    [scopeKey, start],
+  );
 
   function close() {
     unsaved.reset();
@@ -138,7 +167,8 @@ function Loaded({ open, onClose, title, scope, initial, onChanged }: BatchDialog
       setChoice(startWith(initial, next));
       setModelPicked(false);
       price.current = null;
-      setExcluded([]);
+      setExcluded([...(next?.exclude ?? [])]);
+      setModelGone(false);
       setSubmitted(null);
       settle();
     }
@@ -162,8 +192,13 @@ function Loaded({ open, onClose, title, scope, initial, onChanged }: BatchDialog
             <Button
               onClick={() => {
                 price.current = null;
-                // 模型不是这次亲手选的，接着看到真的价格时照样要停。
-                setCarried(isModelPicked ? null : carriedOf(scope));
+                // 还有第二步的，和关掉再打开一样：模型不算这次亲手选的，看到真的价格时要停。
+                const next = carriedOf(scope);
+                setCarried(next);
+                if (next) {
+                  setModelPicked(false);
+                  setExcluded((now) => [...new Set([...now, ...next.exclude])]);
+                }
                 setSubmitted(null);
                 settle();
                 void read();
@@ -181,7 +216,9 @@ function Loaded({ open, onClose, title, scope, initial, onChanged }: BatchDialog
     if (!quote && failure) return <LoadFailure failure={failure} reload={() => void read()} />;
     if (!quote) return <p className="loading">正在算价格…</p>;
     // 第一步多半是模拟的配音。这一次变成真的花钱时，先停住说明，不能因为选过就直接能付。
-    if (carried && !price.current) price.current = seenInFirstStep(carried, quote, options);
+    if (carried && !price.current) {
+      price.current = carried.agreed ?? seenInFirstStep(carried, quote, options);
+    }
     return (
       <LoadedView state={models.state} reload={models.reload}>
         {(loaded) => (
@@ -195,7 +232,18 @@ function Loaded({ open, onClose, title, scope, initial, onChanged }: BatchDialog
                 setChoice(next);
               }}
             />
-            {carried && <p className="muted">上面的做法是第一步选的，这次接着用，可以改。</p>}
+            {isModelGone ? (
+              <p className="muted">
+                第一步选的视频模型已经没有了，现在按每段自己的算，可以重新选。
+              </p>
+            ) : (
+              carried && (
+                <p className="muted">
+                  上面的做法是第一步选的，这次接着用，可以改。
+                  {carried.exclude.length > 0 && '第一步已经再出过视频的先勾掉了。'}
+                </p>
+              )
+            )}
             {quote.queued.map((batch) => (
               <section key={batch.requestId} className="batch-queued" aria-label="还在排队的一批">
                 <p>
@@ -220,6 +268,8 @@ function Loaded({ open, onClose, title, scope, initial, onChanged }: BatchDialog
                   read={read}
                   isModelPicked={isModelPicked}
                   onSubmit={setSent}
+                  carried={carried}
+                  onSeen={carried ? onSeen : undefined}
                 />
               </PriceMemoryContext>
             </div>
@@ -401,6 +451,8 @@ function Footer({
   read,
   isModelPicked,
   onSubmit,
+  carried,
+  onSeen,
 }: {
   quote: BatchQuote;
   options: BatchOptions;
@@ -413,6 +465,8 @@ function Footer({
   isModelPicked: boolean;
   /** 要提交了。 */
   onSubmit: (sent: Sent) => void;
+  carried: Carried | null;
+  onSeen: ((seen: Agreed) => void) | undefined;
 }) {
   const { simulated, real, budget, submitMinutes, fingerprint, workId } = quote;
   const { submit, busy, problem, unconfirmed, blocked } = submission;
@@ -466,9 +520,9 @@ function Footer({
       if (!(await confirm({ title, body: risks, confirm: pay, paid: true }))) return;
     }
     agree.remember();
-    const { candidates = 1, videoModel = null, mode = null } = options;
-    onSubmit({ later, choice: { candidates, videoModel, mode, seen: `${count}，${price}` } });
-    await submit({ ...options, fingerprint }, { what: `${count}，${price}`, isReal });
+    const what = `${count}，${price}`;
+    onSubmit({ later, next: carriedAfter(carried, options, quote, what) });
+    await submit({ ...options, fingerprint }, { what, isReal });
   }
 
   return (
@@ -486,7 +540,7 @@ function Footer({
           </div>
         </Notice>
       )}
-      <PriceHold offer={offer}>
+      <PriceHold offer={offer} onSeen={onSeen}>
         {edited.length > 0 && (
           <p role="status" className="batch-edited">
             <Info size={15} aria-hidden />

@@ -67,6 +67,40 @@ test('看报价、改做法、勾掉一段、提交，看到进度，配音好�
   await expect(listedShot(page, 1)).toContainText('待选用');
 });
 
+test('可能过期的也再做一个：第一步勾了，第二步还勾着，说好再出的视频真的在里面', async ({
+  page,
+}) => {
+  test.slow();
+  const story = await openReadyShot(page, { name: '过期的也再做', text: '等一下。' });
+  await page.goto(`/episodes/${story.episodeId}/shots`);
+  const open = () => page.getByRole('button', { name: '补齐整集' }).click();
+  const close = () => dialog(page).getByRole('button', { name: '关闭' }).click();
+  const send = async (text: string) => {
+    await open();
+    await expect(pay(page)).toContainText(text);
+    await clickPaid(pay(page));
+    await expect(dialog(page).getByRole('status')).toContainText('1 个做好了', SLOW);
+    await close();
+  };
+  await send('做 1 句配音');
+  await send('做 1 个视频');
+  const { version, lines } = await (await page.request.get(`/api/shots/${story.shotId}`)).json();
+  await story.change(`/api/shots/${story.shotId}`, version, {
+    lines: [{ ...lines[0], text: '再等一下。' }],
+  });
+  await open();
+  await dialog(page)
+    .getByRole('checkbox', { name: /可能过期的/ })
+    .check();
+  await expect(total(page)).toContainText('出这 1 段的视频');
+  await clickPaid(pay(page));
+  await expect(dialog(page).getByRole('status')).toContainText('1 个做好了', SLOW);
+  await close();
+  await open();
+  await expect(dialog(page).getByRole('checkbox', { name: /可能过期的/ })).toBeChecked();
+  await expect(pay(page)).toHaveText('做 1 个视频，预计 2.50 元（模拟，没有花钱）');
+});
+
 test('没收到回答时先弄清那一份，关掉再打开也记得；不会多交一份', async ({ page }) => {
   await openBatch(page, '批量断网');
   const notice = dialog(page).getByRole('region', { name: '弄清上次的提交' });

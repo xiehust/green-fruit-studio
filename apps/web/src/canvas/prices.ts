@@ -1,7 +1,13 @@
-import type { BatchOptions, BatchQuote, EpisodeCanvas, EpisodeProgress } from '@green-fruit/shared';
+import type {
+  BatchOptions,
+  BatchQuote,
+  BatchScope,
+  EpisodeCanvas,
+  EpisodeProgress,
+} from '@green-fruit/shared';
 import { useEffect, useState } from 'react';
 import { ApiFailure, api } from '../api.ts';
-import { carriedOf, optionsOf, useAllCarried } from '../batch/carried.ts';
+import { type Carried, carriedOf, optionsOf, useAllCarried } from '../batch/carried.ts';
 import { formatYuan } from '../money.ts';
 
 /** 补齐一场要多少钱，以及有没有能做的。 */
@@ -64,6 +70,8 @@ export function useFillPrices(canvas: EpisodeCanvas, progress: EpisodeProgress):
         return 'unread';
       }
     };
+    const askCarried = (scope: BatchScope, carried: Carried) =>
+      ask({ scope, ...optionsOf(carried), exclude: [...carried.exclude] });
     const timer = setTimeout(async () => {
       const scope = { kind: 'episode', id: episode.id } as const;
       const chosen = carriedOf(scope);
@@ -71,10 +79,10 @@ export function useFillPrices(canvas: EpisodeCanvas, progress: EpisodeProgress):
       const own = episode.scenes.flatMap(({ id }) => {
         const scene = { kind: 'scene', id } as const;
         const found = carriedOf(scene);
-        return found ? [{ id, quote: ask({ scope: scene, ...optionsOf(found) }) }] : [];
+        return found ? [{ id, quote: askCarried(scene, found) }] : [];
       });
       const next: FillQuotes = {
-        whole: await (chosen ? ask({ scope, ...optionsOf(chosen) }) : scenes),
+        whole: await (chosen ? askCarried(scope, chosen) : scenes),
         scenes: await scenes,
         own: Object.fromEntries(
           await Promise.all(own.map(async ({ id, quote }) => [id, await quote] as const)),
@@ -96,7 +104,7 @@ export function priceOf(quote: FillQuote, sceneId?: string): FillPrice | null {
   if (quote === 'unread') return { isRead: false, text: '', blocked: 0 };
   const isHere = (item: { sceneId: string }) => sceneId === undefined || item.sceneId === sceneId;
   const totals = { simulated: 0, real: 0 };
-  const items = quote.items.filter(isHere);
+  const items = quote.items.filter((item) => item.included && isHere(item));
   for (const { speech, video } of items) {
     if (speech) totals[speech.simulated ? 'simulated' : 'real'] += speech.cents;
     if (video) totals[video.simulated ? 'simulated' : 'real'] += video.cents * video.candidates;
