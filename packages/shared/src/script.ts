@@ -128,11 +128,11 @@ export const SCENE_SETTING_LABELS: Record<SceneSetting, string> = {
 
 /** 一段的结构。只看符号在哪里，不看写的是什么词。 */
 export interface ParagraphShape {
-  /** 第一个冒号之后从哪里开始。“8:30”和网址里的不算。没有冒号时为 null。 */
-  after: number | null;
+  /** 引号外面的每个冒号之后，从哪里开始。网址里的，和这一段开头的时间“8:30”里的不算。 */
+  colons: number[];
   /** 每一对引号里面的部分。没有合上的，算到这一段的结尾。 */
   quotes: Span[];
-  /** 括号，包括括号本身。多半是动作和语气，不念出来。 */
+  /** 括号，包括括号本身。多半是动作和语气，不念出来。里面有冒号的不算，例如“（旁白：三年前……）”。 */
   asides: Span[];
 }
 
@@ -153,11 +153,11 @@ const QUOTE_PAIRS: Record<string, string> = {
   '"': '"',
   '＂': '＂',
 };
-const COLON = /(?<!\d)[：:](?!\/\/)|[：:](?!\d|\/\/)/;
+const COLON = /[：:](?!\/\/)/g;
+const LEADING_TIME = /^\s*\d{1,2}[：:]\d{2}(?!\d)/;
 const ASIDE = /（[^（）]{1,40}）|\([^()]{1,40}\)|【[^【】]{1,40}】|\[[^[\]]{1,40}\]/g;
 
 function readShape(text: string): ParagraphShape {
-  const colon = COLON.exec(text)?.index;
   const quotes: Span[] = [];
   let index = 0;
   while (index < text.length) {
@@ -170,43 +170,62 @@ function readShape(text: string): ParagraphShape {
     }
     index += 1;
   }
+  const from = LEADING_TIME.exec(text)?.[0].length ?? 0;
+  const outside = without([{ start: from, end: text.length }], quotes);
+  const colons = outside.flatMap(({ start, end }) =>
+    [...text.slice(start, end).matchAll(COLON)].map((match) => start + match.index + 1),
+  );
   const asides = [...text.matchAll(ASIDE)]
-    .map((match) => ({ start: match.index, end: match.index + match[0].length }))
-    // “（旁白：三年前……）”整段都在括号里，不是动作。
-    .filter(({ start, end }) => colon === undefined || colon < start || colon >= end);
-  return { after: colon === undefined ? null : colon + 1, quotes, asides };
+    .filter(([words]) => !/[：:]/.test(words))
+    .map((match) => ({ start: match.index, end: match.index + match[0].length }));
+  return { colons, quotes, asides };
 }
 
-/** 冒号后面的整个部分都在说话，还是只有引号里的才是。没有冒号时也是后一种。 */
-function speaksFreely(text: string, { after, asides }: ParagraphShape): boolean {
-  if (after === null) return false;
-  let at = after;
+/** 第一个冒号之后。没有冒号时为 null。 */
+export const afterColon = ({ colons }: ParagraphShape): number | null => colons[0] ?? null;
+
+/**
+ * 冒号后面紧跟着的引号，里面是一整句话（“走吧。”），外面的就是叙述。最后没有标点的（“归鸟”）只是
+ * 一个词，整个冒号后面都在说话。
+ */
+export function quoteAfter(
+  text: string,
+  { quotes, asides }: ParagraphShape,
+  colon: number,
+): Span | null {
+  let at = colon;
   while (at < text.length) {
     const aside = asides.find(({ start }) => start === at);
     if (aside) at = aside.end;
     else if (/[\s*_]/.test(text[at] ?? '')) at += 1;
     else break;
   }
-  return at < text.length && QUOTE_PAIRS[text[at] ?? ''] === undefined;
+  const quote = quotes.find(({ start }) => start - 1 === at);
+  return quote && isSentence(text, quote) ? quote : null;
 }
+/** 引号里是一整句话：最后有标点，或者引号没有合上。 */
+const isSentence = (text: string, { start, end }: Span) =>
+  end === text.length || /[。！？!?…~～—，,；;][\s’'』」]*$/.test(text.slice(start, end));
 
-/** 离开头这么多个字以内的冒号，才可能是“称呼：”。括号和空格不算。 */
-const LABEL_MAX_LENGTH = 20;
-
-/** 一句台词都没有放的一段里，可能是台词的部分：开头不远处的冒号或一段空白之后，或者引号里面。 */
-export function possibleSpeech(text: string, shape: ParagraphShape): Span[] {
-  const { after, quotes, asides } = shape;
-  if (after !== null && speaksFreely(text, shape)) {
-    const lead = without([{ start: 0, end: after }], asides).map((span) => textOf(text, span));
-    if (lead.join('').replace(/\s/g, '').length <= LABEL_MAX_LENGTH) {
-      return withWords(text, [{ start: after, end: text.length }]);
-    }
-  }
-  // “小满　　哥，你真要走啊？”用一段空白代替冒号。
-  const spaced = quotes.length === 0 ? SPACED.exec(text)?.[0].length : undefined;
-  return withWords(text, spaced ? [{ start: spaced, end: text.length }] : quotes);
-}
+/** “小满　　哥，你真要走啊？”：用一段空白代替冒号。 */
 const SPACED = /^\s*[\p{L}\p{N}]{1,8}(?:\u3000|\t| {2})\s*(?=\S)/u;
+
+/** 可能在说话的范围：引号里面，和后面不是引号的那个冒号之后。都没有时返回空的。 */
+function speechRegions(text: string, shape: ParagraphShape): Span[] {
+  const { colons, quotes } = shape;
+  const free = colons.find((colon) => quoteAfter(text, shape, colon) === null);
+  if (free !== undefined) {
+    const before = quotes.filter((quote) => quote.end < free);
+    return [...before, { start: free, end: text.length }];
+  }
+  if (quotes.length > 0) return quotes;
+  const spaced = SPACED.exec(text)?.[0].length;
+  return spaced ? [{ start: spaced, end: text.length }] : [];
+}
+
+/** 一句台词都没有放的一段里，可能是台词的部分。 */
+export const possibleSpeech = (text: string, shape: ParagraphShape): Span[] =>
+  withWords(text, speechRegions(text, shape));
 
 /** 一句台词，以及它前面的写法是不是说话的人的称呼。 */
 export interface SpokenSpan extends Span {
@@ -214,8 +233,8 @@ export interface SpokenSpan extends Span {
 }
 
 /**
- * 一段里已经有台词时，还有哪些字没有人念：冒号之后的，或者引号里面的；都没有时是整段。换人说话时前面的“老周：”
- * 是称呼，括号是动作，都不算。lines 按先后排好。
+ * 一段里已经有台词时，还有哪些字没有人念。换人说话时前面的“老周：”是称呼，括号是动作，都不算。
+ * lines 按先后排好。
  */
 export function unspokenSpans(
   text: string,
@@ -223,11 +242,14 @@ export function unspokenSpans(
   lines: readonly SpokenSpan[],
 ): Span[] {
   if (lines.length === 0) return [];
-  const regions = speaksFreely(text, shape)
-    ? [{ start: shape.after ?? 0, end: text.length }]
-    : shape.quotes.length > 0
-      ? shape.quotes
-      : [{ start: SPACED.exec(text)?.[0].length ?? 0, end: text.length }];
+  // 台词伸到了引号外面，说明外面的也在说话；没有冒号也没有引号时，整段都要对账。
+  const isOutside = lines.some((line) =>
+    without([line], shape.quotes).some((span) => hasWord(textOf(text, span))),
+  );
+  const possible = speechRegions(text, shape);
+  const from = afterColon(shape) ?? (shape.quotes.length > 0 ? 0 : (possible[0]?.start ?? 0));
+  const regions =
+    isOutside || possible.length === 0 ? [{ start: from, end: text.length }] : possible;
   const left = regions.flatMap((region) => {
     const gaps: Span[] = [];
     let { start } = region;
@@ -254,12 +276,12 @@ export function unspokenSpans(
 const LEAD_END =
   /[：:](?:[\s*_“「『"＂]|（[^（）]{0,40}）|\([^()]{0,40}\)|【[^【】]{0,40}】|\[[^[\]]{0,40}\])*$/;
 
-/** from 到 to 之间以“称呼：”结尾时，冒号前面的写法，和它从哪里开始。括号和符号不算在里面。 */
+/** from 到 to 之间以“称呼：”结尾时，冒号前面的写法，它从哪里开始，冒号在哪里。写法不带括号和符号。 */
 export function labelBefore(
   text: string,
   from: number,
   to: number,
-): { label: string; start: number } | null {
+): { label: string; start: number; colon: number } | null {
   const words = text.slice(from, to);
   const colon = LEAD_END.exec(words)?.index;
   if (colon === undefined) return null;
@@ -269,19 +291,34 @@ export function labelBefore(
     .slice(start)
     .replace(ASIDE, '')
     .replace(/^[^\p{L}\p{N}]*(?:\d{1,3}[.．、)][\s*_]*)?|[^\p{L}\p{N}]+$/gu, '');
-  return { label, start: from + start };
+  return { label, start: from + start, colon: from + colon };
 }
 
 /** 从第一个冒号之后到结尾，没有冒号就是整段。整个都在一对引号里时，不带引号。 */
-export function wholeSpeech(text: string, { after, quotes }: ParagraphShape): Span | null {
-  const span = trimSpan(text, { start: after ?? 0, end: text.length });
-  const inner = quotes.find(({ start }) => start - 1 === span?.start);
+export function wholeSpeech(text: string, shape: ParagraphShape): Span | null {
+  const span = trimSpan(text, { start: afterColon(shape) ?? 0, end: text.length });
+  const inner = shape.quotes.find(({ start }) => start - 1 === span?.start);
   return span && inner && inner.end + 1 >= span.end ? trimSpan(text, inner) : span;
 }
 
 const textOf = (text: string, { start, end }: Span) => text.slice(start, end);
 const withWords = (text: string, spans: readonly Span[]): Span[] =>
   spans.flatMap((span) => (hasWord(textOf(text, span)) ? (trimSpan(text, span) ?? []) : []));
+
+/** 一句台词里要不要念的部分：括号，和整句话的引号外面的字。都没有时返回 null。 */
+export function asidesIn(
+  text: string,
+  { quotes, asides }: ParagraphShape,
+  line: Span,
+): { spoken: Span[]; hasAside: boolean } | null {
+  const inside = asides.filter(({ start, end }) => start >= line.start && end <= line.end);
+  const opening = quotes.find(({ start }) => start - 1 === line.start);
+  const isQuoted = opening && isSentence(text, opening) && opening.end + 1 < line.end;
+  const spoken = withWords(text, without([isQuoted ? opening : line], inside));
+  const rest = without([line], spoken).map((span) => textOf(text, span));
+  if (spoken.length === 0 || !hasWord(rest.join(''))) return null;
+  return { spoken, hasAside: inside.length > 0 };
+}
 
 /** 从 spans 里去掉 holes 占住的部分。两边都按先后排好。 */
 export function without(spans: readonly Span[], holes: readonly Span[]): Span[] {

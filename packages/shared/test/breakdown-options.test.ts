@@ -1,4 +1,10 @@
-import { applyOperations, breakdownOperationSchema, OperationError } from '@green-fruit/shared';
+import { readAnswer } from '@green-fruit/models';
+import {
+  applyOperations,
+  breakdownOperationSchema,
+  OperationError,
+  readSource,
+} from '@green-fruit/shared';
 import { expect, test, vi } from 'vitest';
 import {
   breakDown,
@@ -7,16 +13,34 @@ import {
   RANDOM_EPISODES,
   randomOperation,
 } from '../../../test/support/breakdowns.ts';
+import {
+  correctAnswer,
+  MARKED_SCRIPTS,
+  type MarkedScript,
+} from '../../../test/support/marked-scripts.ts';
 import { createRandom } from '../../../test/support/random.ts';
 
 // 只用 CPU，CI 上的机器慢几倍。
 vi.setConfig({ testTimeout: 120_000 });
 
+/** 粗心的模型：不管有没有动作和叙述，都把冒号后面整个当成台词。 */
+function careless(script: MarkedScript) {
+  const source = readSource(script.lines.map(({ t }) => t));
+  const answer = correctAnswer(script);
+  for (const { shots } of answer.scenes) {
+    for (const shot of shots) for (const line of shot.lines) line.quote = null;
+  }
+  return { source, content: readAnswer(source, '', answer).content };
+}
+
 test('每个问题给出的办法都做得了，做完之后这个问题就没有了', async () => {
   const tried = new Set<string>();
-  for (const [index, { paragraphs }] of RANDOM_EPISODES.entries()) {
+  const drafts = [
+    ...(await Promise.all(RANDOM_EPISODES.map(({ paragraphs }) => breakDown(paragraphs)))),
+    ...Object.values(MARKED_SCRIPTS).map(careless),
+  ];
+  for (const [index, { source, content: first }] of drafts.entries()) {
     const random = createRandom(5000 + index);
-    const { source, content: first } = await breakDown(paragraphs);
     let content = first;
     for (let step = 0; step < 8; step += 1) {
       const operation = randomOperation(random, source, content);
@@ -48,6 +72,7 @@ test('每个问题给出的办法都做得了，做完之后这个问题就没�
   expect([...tried].sort()).toEqual(
     [
       'absent_in_action',
+      'alias_unconfirmed',
       'empty_scene',
       'empty_shot',
       'line_order',
@@ -71,6 +96,8 @@ test('每个问题给出的办法都做得了，做完之后这个问题就没�
       'uncovered',
       'without_shot',
       'aside_in_line',
+      'not_dialogue',
+      'outside_quotes',
       'unusual_duration',
     ].sort(),
   );

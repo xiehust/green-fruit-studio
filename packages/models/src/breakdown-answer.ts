@@ -440,9 +440,9 @@ class AnswerReader {
 
 /** 重问时告诉模型怎么改。没有列出来的问题只问主人。 */
 const ADVICE: Partial<Record<IssueCode, string>> = {
-  missing_line: '要念的放进 lines；确实没有人说的，把这一段写进 notDialogue',
-  possible_line: '是的话放进 lines；不是的话，把这一段写进 notDialogue',
-  aside_in_line: '不念的不要写进 quote',
+  missing_line: '先确认是不是漏了，漏了就放进 lines；确实没有人说的，才把这一段写进 notDialogue',
+  possible_line: '先确认是不是漏了，漏了就放进 lines；确实没有人说的，才把这一段写进 notDialogue',
+  aside_in_line: '括号里的动作和语气不要写进 quote',
   speaker_differs: '请核对 speaker',
   location_differs: '请核对 location',
   scene_spans_headings: '请核对是不是分成几场',
