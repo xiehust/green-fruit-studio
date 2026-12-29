@@ -108,7 +108,8 @@ npm run demo:create -- --username 用户名
 - **密钥加密保存**，需要在 `.env` 里填 `SECRETS_KEY`。以前建好的 `.env` 没有这一项，加上 `SECRETS_KEY=` 再执行一次上面第 1 步的命令，然后重新启动。
 - **`SECRETS_KEY` 要单独保管，不要和数据库备份放在一起。** 丢了或换掉它，已经保存的密钥就解不开，要重新填写；作品和花费记录不受影响。
 - **用本机或内网的模型**（例如 Ollama）时，在 `.env` 里用 `MODEL_ALLOWED_HOSTS` 放行，例如 `127.0.0.1:11434`。写法要和填写的接口地址一致。在 Compose 里，`127.0.0.1` 指的是容器自己，不是宿主机。
-- **用服务器的 AWS 身份**时，需要 `bedrock:InvokeModelWithResponseStream` 权限。
+- **用服务器的 AWS 身份**时，在运行接口服务的机器上执行 `aws sts get-caller-identity`，能看到现在用的是哪个身份。它需要 `bedrock:InvokeModelWithResponseStream` 权限，范围要同时包括模型和推理配置。用 Compose 运行时，容器看不到宿主机上的 `~/.aws` 和环境变量；宿主机是 EC2、已经绑定 IAM 角色，而且元数据服务的跳数上限至少是 2 时才能用，否则请改用 Bedrock API 密钥。
+- 改接口类型、地址、区域或鉴权方式时，要重新填密钥。服务器环境变量里的 `AWS_ENDPOINT_URL` 和 `ANTHROPIC_CUSTOM_HEADERS` 不起作用。
 - **测试连接会发一到三次很小的请求**，按供应商的价格收费，通常不到一分钱。
 - 接口服务直接连供应商，不使用 `HTTPS_PROXY` 之类的代理设置。
 

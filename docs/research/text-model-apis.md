@@ -30,6 +30,8 @@
 | 写不出合格的 | 【没查到】                                                             | `schema_enforcement_failed`                                                              | HTTP 400，只能从错误信息的文字认出来 [B7]                                                |
 | 请求编号     | 响应头 `x-request-id`                                                  | 响应头 `request-id`                                                                      | 响应头 `x-amzn-requestid`                                                                |
 
+只有认识的停止原因才算写完，不认识的一律当成没写完。
+
 我们返回的 `inputTokens` 统一为**全部输入，包括缓存部分**。
 
 ## 错误码
@@ -42,9 +44,12 @@
 | `rejected`        | 400、422、413；429 里余额和额度不足的几种（`insufficient_quota` 等） | 400、402、413；429 里 `enforced_spend_limit_reached` | 400 `ValidationException`                                               |
 | `interrupted`     | 500，或开始回答之后出错                                              | 500、504，或开始回答之后出错                         | 500、408 `ModelTimeoutException`、424 `ModelErrorException`             |
 
+- **状态码是 4xx，不等于模型没有运行。** AWS 写明 424 是“处理模型时出错” [B1]；Groq 写明，生成的内容不符合格式时返回 400，信息是 `Generated JSON does not match the expected schema` [G1]；错误编号 `json_validate_failed`【没查到】官方说明，也按这种情况处理。这些都归为 `interrupted`，不自动再发。能认出来的只有这几种，认不出的 400 仍然当成没有执行。
+- 只有 400、404、415、422 和 501 才可能是不支持这一级格式约束，才会换一级再发。405、413 这类明确没有运行的归为 `rejected`；409 这类说不准的归为 `interrupted`。
 - 余额不足也可能用 429 返回，但等多久都没有用，所以单独认出来，提示充值。
 - 500 类错误文档没有写有没有扣费，按“可能已经扣费”处理。【推断】
 - 供应商的错误原文一律不显示，只显示状态码和错误编号，因为里面可能有请求头。
+- `schema_enforcement_failed` 可能照样收费 [A2]，Bedrock 上对应的 400 也按可能已经扣费提示。
 
 ## 格式约束怎样降级
 
@@ -170,3 +175,4 @@
 [T1]: https://docs.litellm.ai/docs/completion/json_mode
 [T2]: https://docs.litellm.ai/docs/anthropic_unified
 [T3]: https://docs.litellm.ai/docs/exception_mapping
+[G1]: https://console.groq.com/docs/structured-outputs

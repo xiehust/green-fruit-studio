@@ -7,9 +7,10 @@ export type AllowedHosts = ReadonlySet<string>;
 const METADATA_ADDRESSES = new Set([
   '100.100.100.200', // 阿里云
   '168.63.129.16', // Azure
-  'fd00:ec2::254', // AWS
   'fd20:ce::254', // Google Cloud
 ]);
+/** AWS 在主机内部提供服务的网段：元数据（::254）、容器身份（::23）等。 */
+const AWS_INTERNAL = ipaddr.IPv6.parseCIDR('fd00:ec2::/32');
 /** 放行之后才能连的网段。链路本地（169.254.0.0/16，多数云的元数据地址在这里）不在其中。 */
 const PRIVATE_RANGES = new Set(['loopback', 'private', 'uniqueLocal', 'carrierGradeNat']);
 
@@ -18,6 +19,7 @@ export function canConnect(address: string, allowPrivate: boolean): boolean {
   if (!ipaddr.isValid(address)) return false;
   const ip = ipaddr.process(address);
   if (METADATA_ADDRESSES.has(ip.toString())) return false;
+  if (ip instanceof ipaddr.IPv6 && ip.match(AWS_INTERNAL)) return false;
   const range = ip.range();
   if (PRIVATE_RANGES.has(range)) return allowPrivate;
   // 前 96 位全是 0 的旧写法（::a.b.c.d）也能表示内网的 IPv4。

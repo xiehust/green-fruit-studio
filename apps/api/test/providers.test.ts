@@ -1,5 +1,10 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { openDefaultTextModel, openTextModel, textRuntimeFromEnv } from '@green-fruit/models/text';
+import {
+  openDefaultTextModel,
+  openTextModel,
+  type TextRuntime,
+  textRuntimeFromEnv,
+} from '@green-fruit/models/text';
 import type { ModelSettings, Provider, TextModelSettings } from '@green-fruit/shared';
 import { sql } from 'kysely';
 import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest';
@@ -12,6 +17,7 @@ const READY = '{"studio_ready":true,"studio_mark":"green-fruit"}';
 
 let fake: TextProvider;
 let studio: Studio;
+let serverRuntime: TextRuntime;
 let admin: Awaited<ReturnType<Studio['signedIn']>>;
 let member: Awaited<ReturnType<Studio['signedIn']>>;
 const runtime = (secretsKey = SECRETS_KEY) =>
@@ -19,7 +25,8 @@ const runtime = (secretsKey = SECRETS_KEY) =>
 
 beforeAll(async () => {
   fake = await startTextProvider('openai');
-  studio = await startStudio({ config: { text: runtime() } });
+  serverRuntime = runtime();
+  studio = await startStudio({ config: { text: serverRuntime } });
   admin = await studio.signedIn('admin', 'admin');
   member = await studio.signedIn('member', 'member');
 });
@@ -252,6 +259,21 @@ test('每次加密的结果都不同；密文挪给别的供应商，或单独�
   expect(fixed.key).toMatchObject({ usable: true });
 });
 
+test('在数据库里单独改接口类型、鉴权方式或区域，密钥都解不开', async () => {
+  const address = `http://${fake.host}`;
+  const bedrock = { protocol: 'bedrock', baseUrl: null, region: 'us-east-1' };
+  for (const [input, tampered] of [
+    [{ baseUrl: address }, { protocol: 'anthropic' }],
+    [{ protocol: 'anthropic', baseUrl: address }, { auth: 'x_api_key' }],
+    [bedrock, { region: 'cn-north-1' }],
+  ] as const) {
+    const provider = await newProvider(input);
+    expect(provider.key?.usable).toBe(true);
+    await studio.db.updateTable('providers').set(tampered).where('id', '=', provider.id).execute();
+    expect((await read(provider.id)).key?.usable).toBe(false);
+  }
+});
+
 test('换了主密钥或没有主密钥时能认出来，其他设置照常显示', async () => {
   const provider = await newProvider();
   const model = await newModel(provider.id);
@@ -316,6 +338,122 @@ test('改接口类型、地址或鉴权方式时，必须同时填新密钥', as
     change(3, { protocol: 'bedrock', auth: 'aws', region: 'us-west-2' }),
   );
   expect(switched).toMatchObject({ baseUrl: null, region: 'us-west-2', key: null });
+});
+
+test('只改接口类型、只改鉴权方式或只改区域，也都要重新填密钥', async () => {
+  const address = `http://${fake.host}`;
+  for (const [input, changes] of [
+    [{ baseUrl: address }, { protocol: 'anthropic' }],
+    [{ protocol: 'anthropic', baseUrl: address }, { auth: 'x_api_key' }],
+    [{ protocol: 'bedrock', baseUrl: null, region: 'us-east-1' }, { region: 'cn-north-1' }],
+  ] as const) {
+    const provider = await newProvider(input);
+    const url = `/api/providers/${provider.id}`;
+    const response = await admin.send('PATCH', url, { body: change(1, changes) });
+    expect([changes, response.statusCode, response.json().error]).toEqual([
+      changes,
+      400,
+      'key_required',
+    ]);
+    const moved = await send<Provider>('PATCH', url, change(1, { ...changes, key: KEY }));
+    expect(moved.key?.usable).toBe(true);
+  }
+  // 用服务器身份的没有密钥，改区域不用填。
+  const aws = await newProvider({
+    protocol: 'bedrock',
+    auth: 'aws',
+    baseUrl: null,
+    region: 'us-east-1',
+    key: undefined,
+  });
+  await send('PATCH', `/api/providers/${aws.id}`, change(1, { region: 'us-west-2' }));
+});
+
+/** 等到有这么多个查询在等锁。 */
+const waitForLocks = (count: number) =>
+  expect
+    .poll(async () => {
+      const { rows } = await sql<{ waiting: number }>`
+        select count(*)::int as waiting from pg_stat_activity
+        where datname = current_database() and wait_event_type = 'Lock'`.execute(studio.db);
+      return rows[0]?.waiting;
+    })
+    .toBe(count);
+
+test('两个修改同时到达，只有一个成功', async () => {
+  const provider = await newProvider();
+  const url = `/api/providers/${provider.id}`;
+  const responses = await studio.db.transaction().execute(async (trx) => {
+    // 先占住这一行，让两个修改都停在同一个地方，再一起放行。
+    await trx
+      .selectFrom('providers')
+      .select('id')
+      .where('id', '=', provider.id)
+      .forUpdate()
+      .execute();
+    const pending = ['甲改的', '乙改的'].map((name) =>
+      admin.send('PATCH', url, { body: change(1, { name }) }),
+    );
+    await waitForLocks(2);
+    return pending;
+  });
+  const codes = (await Promise.all(responses)).map((response) => response.statusCode);
+  expect(codes.sort()).toEqual([200, 409]);
+  expect((await read(provider.id)).version).toBe(2);
+});
+
+test('新地址正在保存时，旧地址的测试结果不会记到它上面', async () => {
+  const provider = await newProvider();
+  const model = await newModel(provider.id);
+  const opened = await openTextModel(studio.db, runtime(), model.id);
+  fake.respondWith({ text: READY });
+  const [testing, asking] = await studio.db.transaction().execute(async (trx) => {
+    // 和保存新地址的事务做同样的事，但等到两次请求都要写结果时才提交。
+    await trx
+      .updateTable('providers')
+      .set({ base_url: 'https://new.example', version: 2 })
+      .where('id', '=', provider.id)
+      .execute();
+    await trx
+      .updateTable('text_models')
+      .set({ format_level: null, last_test: null })
+      .where('id', '=', model.id)
+      .execute();
+    const pending = [
+      admin.send('POST', `/api/text-models/${model.id}/test`),
+      opened.model.generateJson({
+        system: '说明',
+        user: '内容',
+        schema: { name: 'x', json: { type: 'object', properties: {} } },
+        maxOutputTokens: 100,
+      }),
+    ] as const;
+    await waitForLocks(2);
+    return pending;
+  });
+  expect((await testing).statusCode).toBe(409);
+  expect((await asking).value).toMatchObject({ studio_ready: true });
+  expect((await read(provider.id)).models[0]).toMatchObject({ formatLevel: null, lastTest: null });
+});
+
+test('去掉放行之后，仍然能改供应商的名称，但不能再用这个地址', async () => {
+  const provider = await newProvider();
+  const url = `/api/providers/${provider.id}`;
+  const allowed = serverRuntime.allowedHosts as Set<string>;
+  allowed.delete(fake.host);
+  try {
+    const renamed = await send<Provider>('PATCH', url, change(1, { name: '只改名称' }));
+    expect(renamed).toMatchObject({ name: '只改名称', baseUrl: fake.baseUrl, version: 2 });
+    for (const changes of [{ key: KEY }, { baseUrl: fake.baseUrl }]) {
+      expect((await admin.send('PATCH', url, { body: change(2, changes) })).statusCode).toBe(400);
+    }
+    const model = await newModel(provider.id);
+    const tested = await send<TextModelSettings>('POST', `/api/text-models/${model.id}/test`);
+    expect(tested.lastTest).toMatchObject({ ok: false, problem: 'unreachable' });
+    expect(fake.requests).toHaveLength(0);
+  } finally {
+    allowed.add(fake.host);
+  }
 });
 
 test.each([

@@ -2,12 +2,13 @@ import { execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { createServer as createHttpsServer } from 'node:https';
+import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { getCACertificates, setDefaultCACertificates } from 'node:tls';
 import { promisify } from 'node:util';
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest';
 import { startTextProvider, type TextProvider } from '../../../test/support/text-provider.ts';
 import type { TextModelError, TextRequest } from '../src/index.ts';
 import { canConnect } from '../src/text/address.ts';
@@ -19,6 +20,7 @@ import {
   type TextConnection,
   textCostCents,
 } from '../src/text/index.ts';
+import { readEvents } from '../src/text/openai.ts';
 
 const KEY = 'test-key-Zx81-0001';
 const REQUEST: TextRequest = {
@@ -99,6 +101,7 @@ describe('能连哪些地址', () => {
     '2002:a9fe:a9fe::1',
     'fe80::1',
     'fd00:ec2::254',
+    'fd00:ec2::23', // AWS 容器身份
     '100.100.100.200',
     '168.63.129.16',
     '0.0.0.0',
@@ -172,10 +175,21 @@ describe('接口地址', () => {
 describe('连接时检查实际的地址', () => {
   const url = (port: number) => `http://model.example:${port}/v1`;
 
+  test('放行去掉之后，以前保存的 http 地址不再发送密钥', async () => {
+    const error = await failure(
+      ask({ protocol: 'openai', baseUrl: url(openai.port) }, { resolve: resolvesTo(['8.8.8.8']) }),
+    );
+    expect(error).toMatchObject({ code: 'unreachable' });
+    expect(error.hint).toContain('明文');
+  });
+
   test('域名指向本机、内网或元数据地址时拒绝，一个字节都不发', async () => {
     for (const addresses of [['127.0.0.1'], ['8.8.8.8', '127.0.0.1'], ['169.254.169.254']]) {
       const error = await failure(
-        ask({ protocol: 'openai', baseUrl: url(openai.port) }, { resolve: resolvesTo(addresses) }),
+        ask(
+          { protocol: 'openai', baseUrl: `https://model.example:${openai.port}` },
+          { resolve: resolvesTo(addresses) },
+        ),
       );
       expect(error).toMatchObject({ code: 'unreachable' });
       expect(error.hint).toContain('拦下');
@@ -202,9 +216,12 @@ describe('连接时检查实际的地址', () => {
   );
 
   test('直接写 IP 时也检查；放行的本机地址能用', async () => {
-    const refused = await failure(ask({ protocol: 'openai', baseUrl: openai.baseUrl }));
+    const before = openai.connections();
+    const refused = await failure(ask({ protocol: 'openai', baseUrl: `https://${openai.host}` }));
     expect(refused).toMatchObject({ code: 'unreachable' });
-    expect(openai.requests).toHaveLength(0);
+    expect(refused.hint).toContain('拦下');
+    // 连都没有连，不是连上之后才发现。
+    expect(openai.connections()).toBe(before);
     const answered = await ask(
       { protocol: 'openai', baseUrl: openai.baseUrl },
       { allowed: [openai.host] },
@@ -265,39 +282,74 @@ describe('连接时检查实际的地址', () => {
   });
 });
 
-test('HTTPS 证书有问题时不发密钥，并说清楚', async () => {
-  const directory = await mkdtemp(join(tmpdir(), 'green-fruit-tls-'));
-  const [key, cert] = [join(directory, 'key'), join(directory, 'cert')];
-  await promisify(execFile)('openssl', [
-    ...['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes'],
-    ...['-keyout', key, '-out', cert, '-days', '1', '-subj', '/CN=model.example'],
-  ]);
+describe('HTTPS', () => {
+  let server: HttpsServer;
+  let certificate: string;
   let requests = 0;
-  const server = createHttpsServer(
-    { key: await readFile(key), cert: await readFile(cert) },
-    (_request, response) => {
+  let address: string;
+  beforeAll(async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'green-fruit-tls-'));
+    const [key, cert] = [join(directory, 'key'), join(directory, 'cert')];
+    await promisify(execFile)('openssl', [
+      ...['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1', '-nodes'],
+      ...['-keyout', key, '-out', cert, '-days', '1', '-subj', '/CN=model.example'],
+      ...['-addext', 'subjectAltName=DNS:model.example'],
+    ]);
+    certificate = await readFile(cert, 'utf8');
+    server = createHttpsServer({ key: await readFile(key), cert: certificate }, (_, response) => {
       requests++;
-      response.end('{}');
-    },
-  ).listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  try {
-    const { port } = server.address() as AddressInfo;
+      response.setHeader('content-type', 'application/json');
+      response.end('{"choices":[{"message":{"content":"{}"},"finish_reason":"stop"}]}');
+    }).listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    address = `model.example:${(server.address() as AddressInfo).port}`;
+    await rm(directory, { recursive: true });
+  });
+  beforeEach(() => {
+    requests = 0;
+  });
+  afterAll(() => server.close());
+
+  test('证书有问题时不发密钥，并说清楚', async () => {
     for (const protocol of ['openai', 'anthropic'] as const) {
       const error = await failure(
         ask(
-          { protocol, baseUrl: `https://model.example:${port}` },
-          { allowed: [`model.example:${port}`], resolve: resolvesTo(['127.0.0.1']) },
+          { protocol, baseUrl: `https://${address}` },
+          { allowed: [address], resolve: resolvesTo(['127.0.0.1']) },
         ),
       );
       expect(error).toMatchObject({ code: 'unreachable', partial: null });
       expect(error.hint).toContain('证书');
     }
     expect(requests).toBe(0);
-  } finally {
-    server.close();
-    await rm(directory, { recursive: true });
-  }
+  });
+
+  test('证书没问题就能用；检查之后地址又变了，连上之后也会发现，不发请求', async () => {
+    const original = getCACertificates('default');
+    setDefaultCACertificates([...original, certificate]);
+    try {
+      const connection = { protocol: 'openai', baseUrl: `https://${address}` } as const;
+      const answered = await ask(connection, {
+        allowed: [address],
+        resolve: resolvesTo(['127.0.0.1']),
+      });
+      expect([answered.value, requests]).toEqual([{}, 1]);
+
+      let reads = 0;
+      const changing = {
+        family: 4,
+        get address() {
+          return reads++ === 0 ? '8.8.8.8' : '127.0.0.1';
+        },
+      };
+      const resolve: Resolve = (_hostname, _options, callback) => callback(null, [changing]);
+      const error = await failure(ask(connection, { resolve }));
+      expect(error.hint).toContain('拦下');
+      expect(requests).toBe(1);
+    } finally {
+      setDefaultCACertificates(original);
+    }
+  });
 });
 
 describe('各家的特别之处', () => {
@@ -411,7 +463,7 @@ describe('各家的特别之处', () => {
     expect(request?.body).toMatchObject({ system: [{ cache_control: { type: 'ephemeral' } }] });
   });
 
-  test('Bedrock：用服务器的身份时签名，找不到身份时说明怎么办', async () => {
+  test('Bedrock：用服务器的身份时签名；没有身份、身份无效和没有权限，各有各的说明', async () => {
     const aws = { protocol: 'bedrock', region: 'us-east-1', key: null } as never;
     const endpoint = `http://${bedrock.host}`;
     const credentials = { accessKeyId: 'AKIDEXAMPLE', secretAccessKey: 'fake' };
@@ -424,6 +476,73 @@ describe('各家的特别之处', () => {
     };
     const error = await failure(ask(aws, { bedrock: { endpoint, credentials: missing } }));
     expect(error.code).toBe('unauthorized');
+    expect(error.hint).toContain('aws sts get-caller-identity');
+    expect(error.hint).toContain('IAM 角色');
+
+    for (const [type, advice] of [
+      ['AccessDeniedException', 'bedrock:InvokeModelWithResponseStream'],
+      ['ExpiredTokenException', '过期'],
+    ] as const) {
+      bedrock.respondWith({ status: 403, body: { __type: type, message: 'x' } });
+      const denied = await failure(ask(aws, { bedrock: { endpoint, credentials } }));
+      expect(denied.code).toBe('unauthorized');
+      expect(denied.hint).toContain(advice);
+      expect(denied.hint).not.toContain('密钥不对');
+    }
+    // 填了密钥的，仍然提示核对密钥。
+    bedrock.respondWith({ status: 403, body: { __type: 'AccessDeniedException', message: 'x' } });
+    const withKey = { protocol: 'bedrock', region: 'us-east-1' } as never;
+    expect((await failure(ask(withKey, { bedrock: { endpoint } }))).hint).toContain('密钥不对');
+  });
+
+  test('服务器上的环境变量不会改变 Bedrock 的地址，也不会把别的内容带给供应商', async () => {
+    vi.stubEnv('AWS_ENDPOINT_URL', `http://${bedrock.host}`);
+    vi.stubEnv('AWS_ENDPOINT_URL_BEDROCK_RUNTIME', `http://${bedrock.host}`);
+    vi.stubEnv('ANTHROPIC_CUSTOM_HEADERS', 'x-internal: custom-secret\nuser-agent: custom-secret');
+    vi.stubEnv('ANTHROPIC_API_KEY', 'env-secret');
+    vi.stubEnv('ANTHROPIC_BASE_URL', 'http://127.0.0.1:1');
+    vi.stubEnv('ANTHROPIC_LOG', 'debug');
+    const printed = (['log', 'info', 'debug', 'warn', 'error'] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation(() => {}),
+    );
+    try {
+      // 只看它要去查哪个域名，查不到就不会真的连出去。
+      const asked: string[] = [];
+      const resolve: Resolve = (hostname, _options, callback) => {
+        asked.push(hostname);
+        callback(Object.assign(new Error('x'), { code: 'ENOTFOUND' }), []);
+      };
+      for (const region of ['us-east-1', 'cn-north-1']) {
+        const error = await failure(ask({ protocol: 'bedrock', region } as never, { resolve }));
+        expect(error.code).toBe('unreachable');
+      }
+      expect(asked).toEqual([
+        'bedrock-runtime.us-east-1.amazonaws.com',
+        'bedrock-runtime.cn-north-1.amazonaws.com.cn',
+      ]);
+      expect(bedrock.requests).toHaveLength(0);
+
+      await ask(
+        { protocol: 'anthropic', auth: 'x_api_key', baseUrl: anthropic.baseUrl },
+        { allowed: [anthropic.host] },
+      );
+      expect(anthropic.requests).toHaveLength(1);
+      expect(JSON.stringify(anthropic.requests)).not.toMatch(/custom-secret|env-secret/);
+      const output = JSON.stringify(printed.flatMap((spy) => spy.mock.calls));
+      expect(output).not.toContain(KEY);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.restoreAllMocks();
+    }
+  });
+
+  test('网关用 404 表示不支持这种格式时降级，不说成没有这个模型', async () => {
+    openai.respondWith((request) =>
+      request.level === 'prompt'
+        ? { text: '{"a":1}' }
+        : { status: 404, body: { error: { message: 'No endpoints support response_format' } } },
+    );
+    expect((await ask(compatible(), ollama())).value).toEqual({ a: 1 });
   });
 
   test('Bedrock 上的 Claude 写不出符合格式的内容时，不当成不支持这种格式', async () => {
@@ -459,6 +578,47 @@ describe('各家的特别之处', () => {
     expect(error).toMatchObject({ code: 'model_not_found' });
     expect(error.hint).toContain('推理配置编号');
   });
+});
+
+test('一直不换行的超长回答：很快停下，不卡住别的请求', async () => {
+  const size = 64 * 1024;
+  let sent = 0;
+  let longest = 0;
+  let last = performance.now();
+  const timer = setInterval(() => {
+    longest = Math.max(longest, performance.now() - last);
+    last = performance.now();
+  }, 5);
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (sent >= 32 * 1024 * 1024) return controller.close();
+      sent += size;
+      controller.enqueue(new Uint8Array(size).fill(97));
+    },
+  });
+  const read = async () => {
+    for await (const _event of readEvents(body)) expect.fail('没有完整的事件');
+  };
+  await expect(read()).rejects.toThrow('太长');
+  clearInterval(timer);
+  expect(sent).toBeLessThan(6 * 1024 * 1024);
+  expect(longest).toBeLessThan(500);
+});
+
+test('流式内容不管在哪里切开，用哪种换行，读出来都一样', async () => {
+  const source = ': 注释\r\ndata: {"a":\r\ndata: "甲"}\r\n\r\ndata: 二\n\ndata:三\r\rdata: 四';
+  const bytes = new TextEncoder().encode(source);
+  for (let cut = 1; cut < bytes.length; cut++) {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(bytes.slice(0, cut));
+        controller.enqueue(bytes.slice(cut));
+        controller.close();
+      },
+    });
+    const events = await Array.fromAsync(readEvents(body));
+    expect([cut, events]).toEqual([cut, ['{"a":\n"甲"}', '二', '三', '四']]);
+  }
 });
 
 test('费用按每百万 token 的单价算，向上取整；缺单价或用量时不猜', () => {

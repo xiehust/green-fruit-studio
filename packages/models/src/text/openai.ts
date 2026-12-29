@@ -125,9 +125,8 @@ function readChunk(chunk: Json, call: Call): void {
 function readFinish(reason: string): Reply['finish'] {
   if (reason === 'length') return 'truncated';
   if (reason === 'content_filter') return 'refused';
-  // DeepSeek 用这两个表示生成到一半被中断。
-  if (reason === 'insufficient_system_resource' || reason === 'aborted') return null;
-  return 'complete';
+  // 其他的都不算写完，例如 DeepSeek 用 insufficient_system_resource 和 aborted 表示中途被中断。
+  return reason === 'stop' ? 'complete' : 'stopped';
 }
 
 function readUsage(value: unknown): TextUsage | null {
@@ -168,27 +167,46 @@ const parseJson = (text: string): Json | null => {
 };
 const readJson = async (response: Response) => parseJson(await response.text());
 
+/** 一行最多这么长。正常的一段只有几个字，不支持流式的服务另外处理。 */
+const MAX_LINE_LENGTH = 4 * 1024 * 1024;
+
 /** 读出服务器推送事件（SSE）里每个事件的 data。以冒号开头的是保持连接用的注释，跳过。 */
 export async function* readEvents(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
-  let buffer = '';
   let data: string[] = [];
-  for await (const text of body.pipeThrough(
-    new TextDecoderStream() as never,
-  ) as never as AsyncIterable<string>) {
-    buffer += text;
-    // 末尾的 \r 可能是 \r\n 的前一半，留到下一段。
-    const lines = buffer.split(/\r\n|\n|\r(?!$)/);
-    buffer = lines.pop() ?? '';
-    for (const line of lines) {
-      if (line === '') {
-        if (data.length > 0) yield data.join('\n');
-        data = [];
-      } else if (line.startsWith('data:')) {
-        data.push(line.slice(5).replace(/^ /, ''));
-      }
+  for await (const line of readLines(body)) {
+    if (line.startsWith('data:')) {
+      data.push(line.slice(5).replace(/^ /, ''));
+    } else if (line === '' && data.length > 0) {
+      yield data.join('\n');
+      data = [];
     }
   }
   // 有的服务最后一个事件后面没有空行。
-  if (buffer.startsWith('data:')) data.push(buffer.slice(5).trim());
   if (data.length > 0) yield data.join('\n');
+}
+
+/** 按行读。每次只看新收到的部分，所以一直不换行也不会越来越慢。 */
+async function* readLines(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
+  let unfinished: string[] = [];
+  let length = 0;
+  let endedWithReturn = false;
+  const texts = body.pipeThrough(
+    new TextDecoderStream() as never,
+  ) as never as AsyncIterable<string>;
+  for await (const received of texts) {
+    // \r\n 可能正好被切开，前一半已经当成换行了。
+    const text = endedWithReturn && received.startsWith('\n') ? received.slice(1) : received;
+    endedWithReturn = received.endsWith('\r');
+    const lines = text.split(/\r\n|\n|\r/);
+    const last = lines.pop() ?? '';
+    for (const line of lines) {
+      yield unfinished.join('') + line;
+      unfinished = [];
+      length = 0;
+    }
+    unfinished.push(last);
+    length += last.length;
+    if (length > MAX_LINE_LENGTH) throw new Error('一行太长');
+  }
+  if (length > 0) yield unfinished.join('');
 }

@@ -21,6 +21,7 @@ export {
   type OpenedTextModel,
   openDefaultTextModel,
   openTextModel,
+  recordObservation,
   sealKey,
   type TextRuntime,
   textCostCents,
