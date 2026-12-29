@@ -1,8 +1,9 @@
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import type { Job } from '@green-fruit/shared';
 import { vi } from 'vitest';
 import {
@@ -23,6 +24,7 @@ import { ffmpegOf } from '../src/tools.ts';
 
 vi.setConfig({ testTimeout: 120_000 });
 const WAIT = { timeout: 30_000 };
+const run = promisify(execFile);
 
 /** 三个都在运行，而且都能用。 */
 async function isHealthy(home: Home): Promise<boolean> {
@@ -157,11 +159,12 @@ test.concurrent('后台一直起不来：停下，写明是哪个、为什么；
   const { ffmpeg, ffprobe } = ffmpegOf(home);
   await rm(ffmpeg);
   await symlink(join(home.root, 'gone'), ffmpeg);
-  const tools = join(home.root, 'only-node');
+  // 平时的 PATH 里多半有一份能用的 FFmpeg，这里只留下程序要用的 ps。
+  const tools = join(home.root, 'only-ps');
   await mkdir(tools);
   await symlink(ffprobe, join(tools, 'ffprobe'));
-  // 平时的 PATH 里有一份能用的 FFmpeg，这里要让它找不到。
-  const env = { PATH: `${tools}:/usr/sbin:/sbin:/bin` };
+  await symlink((await run('which', ['ps'])).stdout.trim(), join(tools, 'ps'));
+  const env = { PATH: tools };
   const { code, output } = await gfs(home.root, ['start'], { env });
   expect(code, output).toBe(1);
   expect(output).toContain('后台任务起不来，所以全部停下了。找不到 FFmpeg');
