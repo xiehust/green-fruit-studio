@@ -1,10 +1,11 @@
-import { transitions } from '@green-fruit/jobs';
+import { RECOVER_ATTEMPTS_MAX } from '@green-fruit/jobs';
 import { textRuntimeFromEnv } from '@green-fruit/models/text';
 import { readSource, SAMPLE_SCRIPT } from '@green-fruit/shared';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { simulatedAnswer } from '../../../test/support/breakdowns.ts';
 import {
   rejectBreakdownsOf,
+  retryNow,
   type ScriptClient,
   scriptClient,
 } from '../../../test/support/script-client.ts';
@@ -189,24 +190,21 @@ test('排队时换成了别的模型：不发给它，不花钱', async () => {
   expect(fake.requests).toHaveLength(0);
 });
 
-test('有一个中断的任务一直处理不了：别的任务照常做', async () => {
+test('建不成拆分稿的任务：别的照常做，试满次数后标为失败，日志不重复', async () => {
   const { ids } = await submit(SAMPLE_SCRIPT.text);
   const broken = await jobOf(ids[0]);
   await rejectBreakdownsOf(studio, broken.id);
-  await transitions.startSubmitting(studio.db, broken.id);
-  await transitions.saveAnswer(studio.db, broken.id, {
-    number: 1,
-    raw: 'raw',
-    value: JSON.parse(await good(ids[0])),
-    problems: [],
-    failure: null,
-    usage: null,
-  });
   worker = await startWorker(studio);
   const other = await submit(SAMPLE_SCRIPT.text);
   await wait(other.ids[0] ?? '', 'succeeded');
-  await worker.printed(`任务 ${broken.id} 上次中断了，但是处理不了`);
+  const problem = `任务 ${broken.id} 上次中断了，但是处理不了`;
+  await worker.printed(problem);
   expect((await jobOf(ids[0])).status).toBe('submitting');
+
+  await retryNow(studio, broken.id, RECOVER_ATTEMPTS_MAX - 1);
+  await wait(ids[0] ?? '', 'failed');
+  await worker.printed(`试了 ${RECOVER_ATTEMPTS_MAX} 次都处理不了`);
+  expect(worker.output().split(problem)).toHaveLength(2);
 });
 
 test('一次拆很多集，等着模型回答时，不挡住配音', async () => {

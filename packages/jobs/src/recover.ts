@@ -10,8 +10,8 @@ import {
   textCents,
 } from '@green-fruit/models';
 import { readSource, shotsOf, type TextTokens } from '@green-fruit/shared';
-import type { Kysely } from 'kysely';
-import { failBreakdown, finishBreakdown, markUnknown } from './transitions.ts';
+import type { Kysely, Selectable } from 'kysely';
+import { failBreakdown, finishBreakdown, markUnknown, postponeRecovery } from './transitions.ts';
 
 /** 发出了、但没有留下回答的那一次请求。 */
 export interface UnansweredRequest {
@@ -122,7 +122,8 @@ const isLastAnswer = ({ number, problems, failure }: StoredAnswer) =>
  * 停在“提交中”、却没有人在处理的，都不知道结果。except 是正在处理的任务。启动时、以及之后每隔
  * 一会儿检查一次：记下“提交中”之后，如果确认没有传回来，任务就会停在那里。
  *
- * 逐个处理：有一个出错就记下日志，接着处理下一个，不能让它挡住别的任务。返回处理好了几个。
+ * 逐个处理：有一个出错就接着处理下一个，不能让它挡住别的任务。出错的过一会儿再试，次数记在任务上，
+ * 重启之后接着数；拆分任务试满次数就结束，否则那一集一直不能重新拆。返回处理好了几个。
  */
 export async function recoverInterrupted(
   db: Kysely<Database>,
@@ -130,23 +131,50 @@ export async function recoverInterrupted(
 ): Promise<number> {
   const rows = await db
     .selectFrom('jobs')
-    .select(['id', 'kind'])
+    .select(['id', 'kind', 'estimated_cents'])
     .where('status', '=', 'submitting')
+    // 只有这里试过、没有成功的才要等。
+    .where((eb) => eb.or([eb('attempts', '=', 0), eb('next_attempt_at', '<=', eb.fn<Date>('now'))]))
     .execute();
   let recovered = 0;
-  for (const { id, kind } of rows.filter((row) => !except.has(row.id))) {
+  for (const job of rows.filter(({ id }) => !except.has(id))) {
     try {
-      if (kind === 'breakdown') {
-        const last = (await readAnswers(db, id)).at(-1);
-        const isDone = last !== undefined && isLastAnswer(last);
-        await concludeBreakdown(db, id, isDone ? null : { problem: INTERRUPTED, mayCost: true });
-      } else {
-        await markUnknown(db, id, '提交途中后台中断了');
-      }
+      await recover(db, job);
       recovered += 1;
     } catch (error) {
-      console.error(`任务 ${id} 上次中断了，但是处理不了，之后再试`, error);
+      await retryLater(db, job, error).catch((problem) =>
+        console.error(`任务 ${job.id} 上次中断了，现在处理不了，也记不下来`, problem),
+      );
     }
   }
   return recovered;
+}
+
+type InterruptedJob = Pick<Selectable<Database['jobs']>, 'id' | 'kind' | 'estimated_cents'>;
+
+async function recover(db: Kysely<Database>, { id, kind }: InterruptedJob) {
+  if (kind !== 'breakdown') {
+    await markUnknown(db, id, '提交途中后台中断了');
+    return;
+  }
+  const last = (await readAnswers(db, id)).at(-1);
+  const isDone = last !== undefined && isLastAnswer(last);
+  await concludeBreakdown(db, id, isDone ? null : { problem: INTERRUPTED, mayCost: true });
+}
+
+/** 隔 6.5 秒试一次，一共 20 次，所以至少过了两分钟才放弃。 */
+export const RECOVER_ATTEMPTS_MAX = 20;
+const RECOVER_RETRY_MS = 6500;
+
+/** 只在第一次出错和放弃时记日志，不每次都重复。 */
+async function retryLater(db: Kysely<Database>, job: InterruptedJob, error: unknown) {
+  const attempts = await postponeRecovery(db, job.id, RECOVER_RETRY_MS);
+  if (attempts === 1) {
+    console.error(`任务 ${job.id} 上次中断了，但是处理不了，之后再试`, error);
+  }
+  if (job.kind !== 'breakdown' || attempts === null || attempts < RECOVER_ATTEMPTS_MAX) return;
+  // 算不出实际花了多少，所以按预计的记。
+  const problem = `程序没能处理好这次拆分，试了 ${attempts} 次，已经结束。花费按预计的记，收到过的回答都还留着。可以重新拆`;
+  await failBreakdown(db, job.id, problem, job.estimated_cents);
+  console.error(`任务 ${job.id} 试了 ${attempts} 次都处理不了，已经标为失败`, error);
 }

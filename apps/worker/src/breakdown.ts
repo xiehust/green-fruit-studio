@@ -59,7 +59,10 @@ export async function splitScript(
     if (failure !== null || problems.length === 0) break;
     request = writeRetryRequest(input.request, { raw: toStorable(raw), problems });
   }
-  await persist(`任务 ${job.id} 的拆分稿`, () => concludeBreakdown(db, job.id, unanswered));
+  // 回答已经存下。建不成拆分稿时交给 recoverInterrupted，它试满次数就结束，不会一直占着名额。
+  await persist(`任务 ${job.id} 的拆分稿`, () => concludeBreakdown(db, job.id, unanswered), {
+    onlyWhileUnavailable: true,
+  });
 }
 
 const CHECK_FAILED = '程序核对这次回答时出错了';

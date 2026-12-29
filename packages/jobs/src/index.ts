@@ -3,6 +3,7 @@ export { readJobs } from './read.ts';
 export {
   concludeBreakdown,
   INTERRUPTED,
+  RECOVER_ATTEMPTS_MAX,
   recoverInterrupted,
   type UnansweredRequest,
 } from './recover.ts';
