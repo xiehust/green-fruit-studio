@@ -240,9 +240,11 @@ export interface Segment extends Versioned {
 }
 
 export type ShotSummary = Pick<Shot, 'id' | 'number' | 'durationMs' | 'size' | 'action'> & {
-  /** 同一个生成段的镜头一起生成，编号相同。 */
+  /** 同一个生成段的镜头一起生成。 */
   segmentId: string;
+  /** 出场角色的称呼，和各自的造型，先后相同。 */
   cast: string[];
+  lookIds: string[];
   lineCount: number;
   spending: SpendingByMode;
 };

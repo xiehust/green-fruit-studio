@@ -107,7 +107,7 @@ test('接着上次做：停在哪里、一下就到；做完之后跟着变', as
   await expect(card).toContainText('设定 都已定稿');
   await expect(card).toContainText('分镜 0 / 1');
   await expect(card).toContainText('这一集花了 5.00 元（模拟，没有花钱）');
-  await expect(card.getByRole('link', { name: '镜头 1：待选用' })).toBeVisible();
+  await expect(card.getByRole('link', { name: '镜头 1：2 个候选，待选用' })).toBeVisible();
   const todos = region(page, '要你处理');
   await expect(todos.getByRole('listitem')).toHaveCount(1);
   await expect(todos).toContainText('镜头 1 选一个候选');
@@ -277,10 +277,10 @@ test('本月花费写明是模拟的；按画幅筛选、按名称排序；作�
   await expect(page.getByLabel('名称')).toHaveValue('雨夜站台');
 });
 
-test('点作品直接到上次停下的地方：有集就到分镜，还没有剧本就去导入', async ({ page }) => {
+test('点作品直接到上次停下的地方：有集就到画布，还没有剧本就去导入', async ({ page }) => {
   await signInWithPassword(page);
   await page.getByRole('link', { name: '雨夜站台', exact: true }).click();
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('第 1 集 · 重逢');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('画布：第 1 集 · 重逢');
   await openHome(page);
   await expect(workCard(page, '空白的')).toContainText('还没有剧本');
   await page.getByRole('button', { name: '空白的', exact: true }).click();

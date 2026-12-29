@@ -66,6 +66,10 @@
   --on-media: #fff;
   --media-shade: rgb(5 6 8 / 62%);
   --media-back: #000;
+  --on-media-ok: #58d68d;
+  --on-media-run: #6cb2ff;
+  --on-media-warn: #f7b955;
+  --on-media-bad: #ff9aa1;
 
   /* 供应商标志的底色，上面是白字，两种颜色下相同。 */
   --on-mark: #fff;
@@ -75,6 +79,8 @@
   --mark-sand-ai: linear-gradient(135deg, #1f6f8b, #3d4fb8);
   --mark-simulated: linear-gradient(135deg, #6d7683, #4d555f);
 
+  /* 画布背景上的点。 */
+  --dot: rgb(255 255 255 / 9%);
   --backdrop: rgb(4 5 7 / 66%);
   --shadow: 0 12px 36px rgb(0 0 0 / 50%);
   --shadow-small: 0 1px 2px rgb(0 0 0 / 30%);
@@ -140,6 +146,7 @@
   --mark-13: #695800;
   --mark-14: #4350a8;
 
+  --dot: rgb(24 32 16 / 15%);
   --backdrop: rgb(30 36 24 / 38%);
   --shadow: 0 12px 32px rgb(30 40 20 / 16%);
   --shadow-small: 0 1px 2px rgb(20 30 10 / 16%);

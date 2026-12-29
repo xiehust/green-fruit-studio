@@ -1,6 +1,6 @@
 import type { EpisodeProgress, ScriptStep, WorkSummary } from '@green-fruit/shared';
-import { Clapperboard, FileText, type LucideIcon, UsersRound } from 'lucide-react';
-import { scriptPath } from '../links.ts';
+import { Clapperboard, FileText, type LucideIcon, UsersRound, Workflow } from 'lucide-react';
+import { canvasPath, episodeShotsPath, scriptPath } from '../links.ts';
 
 export interface StepContext {
   workId: string;
@@ -23,6 +23,8 @@ interface Step {
   mark: (context: StepContext) => StepMark | null;
   /** 前面还没做完、不能进去的原因。能进去时为 null。 */
   locked?: (context: StepContext) => string | null;
+  /** 总览，不是要按先后做的一步，后面用竖线隔开。 */
+  isOverview?: boolean;
 }
 
 /** 剧本还没确认时，后面的步骤都没有内容可做。手工建的集没有剧本，不受影响。 */
@@ -39,6 +41,16 @@ const SCRIPT_MARKS: Record<ScriptStep['state'], StepMark | null> = {
 
 /** 一集的步骤，按先后。只列做好了的；新的一步做好后，在这里加一项，顶栏就会显示。 */
 export const STEPS: readonly Step[] = [
+  {
+    label: '画布',
+    icon: Workflow,
+    to: ({ workId, episodeId }) =>
+      episodeId ? canvasPath(episodeId) : `/works/${workId}/episodes`,
+    owns: /^\/episodes\/[^/]+\/?$/,
+    locked: (context) => needsConfirm(context) ?? (context.episodeId ? null : '这部作品还没有集'),
+    mark: () => null,
+    isOverview: true,
+  },
   {
     label: '剧本',
     icon: FileText,
@@ -64,8 +76,8 @@ export const STEPS: readonly Step[] = [
     label: '分镜',
     icon: Clapperboard,
     to: ({ workId, episodeId }) =>
-      episodeId ? `/episodes/${episodeId}/shots` : `/works/${workId}/episodes`,
-    owns: /^\/(episodes|shots)(\/|$)/,
+      episodeId ? episodeShotsPath(episodeId) : `/works/${workId}/episodes`,
+    owns: /^\/(episodes\/[^/]+\/shots|shots)(\/|$)/,
     locked: needsConfirm,
     mark: ({ progress }) => {
       if (!progress || progress.shots.length === 0) return null;

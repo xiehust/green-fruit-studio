@@ -1,0 +1,147 @@
+import type { EpisodeCanvas, EpisodeJobs } from '@green-fruit/shared';
+import pg from 'pg';
+import { afterEach, beforeEach, expect, test } from 'vitest';
+import { createManyWorks } from '../../../test/support/many-works.ts';
+import { type Studio, startStudio } from '../../../test/support/studio.ts';
+import { completeJobs, settingsClient } from './support.ts';
+
+let studio: Studio;
+let me: ReturnType<typeof settingsClient>;
+beforeEach(async () => {
+  studio = await startStudio();
+  me = settingsClient(await studio.signedIn('owner', 'admin'));
+});
+afterEach(() => studio.stop());
+
+const readCanvas = async (episodeId: string): Promise<EpisodeCanvas> => {
+  const response = await me.send('GET', `/api/episodes/${episodeId}/canvas`);
+  expect(response.statusCode).toBe(200);
+  return response.json();
+};
+
+test('画布列出这一集用到的定稿，写明第几版、哪些图、什么音色；没用到的不列', async () => {
+  const { work, episode, look, location, character, shot } = await me.newReadyShot({
+    texts: ['好。'],
+  });
+  await me.newLook(character.id, '没用到的造型');
+  await me.newLocation(work.id, '没用到的地点');
+  const canvas = await readCanvas(episode.id);
+  expect(canvas).toMatchObject({ aspectRatio: '9:16', script: null });
+  expect(canvas.references).toEqual([
+    {
+      kind: 'look',
+      id: look.id,
+      name: '阿栀 · 校服',
+      status: 'approved',
+      approvedNumber: 1,
+      images: look.images.map(({ id, purpose }) => ({ id, purpose })),
+      voice: '青年女声·沉静',
+    },
+    expect.objectContaining({ kind: 'location', id: location.id, name: '旧站台', voice: null }),
+  ]);
+  const [scene] = canvas.episode.scenes;
+  expect(scene?.locationId).toBe(location.id);
+  expect(scene?.shots).toEqual([
+    expect.objectContaining({ id: shot.id, segmentId: shot.segment.id, lookIds: [look.id] }),
+  ]);
+});
+
+test('定稿之后又换了图，画布仍显示定稿里的图，并写明有改动；还没定稿时显示正在用的图', async () => {
+  const { episode, location } = await me.newReadyShot();
+  const wide = location.images[0]?.id;
+  const changed = await me.upload(location, 'wide', { replaces: wide });
+  const place = (await readCanvas(episode.id)).references.find(({ kind }) => kind === 'location');
+  expect(place).toMatchObject({ status: 'changed', approvedNumber: 1 });
+  expect(place?.images.map(({ id }) => id)).toEqual([wide]);
+  expect(changed.images[0]?.id).not.toBe(wide);
+
+  const story = await me.newStory();
+  const draft = await me.upload(story.location, 'wide');
+  const [only] = (await readCanvas(story.episode.id)).references;
+  expect(only).toMatchObject({ status: 'none', approvedNumber: null });
+  expect(only?.images.map(({ id }) => id)).toEqual([draft.images[0]?.id]);
+});
+
+test('每个镜头写明配音好了几句、有没有选用', async () => {
+  const { episode, shot } = await me.newReadyShot({ texts: ['好。', '走吧。'] });
+  const progress = async () => (await readCanvas(episode.id)).progress.shots[0];
+  expect(await progress()).toMatchObject({
+    speech: { lines: 2, ready: 0 },
+    candidates: 0,
+    hasSelection: false,
+  });
+  await me.speak(shot.id);
+  await completeJobs(studio);
+  expect(await progress()).toMatchObject({ speech: { lines: 2, ready: 2 } });
+  const { id: jobId } = await me.submitVideo(await me.readShot(shot.id));
+  await completeJobs(studio);
+  expect(await progress()).toMatchObject({ candidates: 1, hasSelection: false });
+  await me.send('POST', `/api/segments/${shot.segment.id}/selection`, {
+    body: { jobId, replaces: null },
+  });
+  expect(await progress()).toMatchObject({ stage: 'selected', hasSelection: true });
+  // 选用之后改了内容：过期了，但还是选用着。
+  await me.saveShot(await me.readShot(shot.id), { action: '转身走开' });
+  expect(await progress()).toMatchObject({ stage: 'expired', hasSelection: true });
+});
+
+test('任务只列这一集还没有结束的，和等人处理的', async () => {
+  const { episode, shot } = await me.newReadyShot({ texts: ['好。'] });
+  const other = await me.newReadyShot({ texts: ['别的作品'] });
+  await me.speak(other.shot.id);
+  const read = async () =>
+    (await me.send('GET', `/api/episodes/${episode.id}/jobs`)).json<EpisodeJobs>();
+  expect(await read()).toEqual({ jobs: [], workerRunning: false });
+  await me.speak(shot.id);
+  expect((await read()).jobs).toEqual([
+    expect.objectContaining({ kind: 'speech', status: 'queued', shotId: shot.id }),
+  ]);
+  await completeJobs(studio);
+  expect((await read()).jobs).toEqual([]);
+});
+
+test('没有登录不能看；没有这一集时说明', async () => {
+  const { episode } = await me.newStory();
+  for (const what of ['canvas', 'jobs']) {
+    const url = `/api/episodes/${episode.id}/${what}`;
+    expect((await studio.browser().send('GET', url)).statusCode).toBe(401);
+    const missing = await me.send('GET', `/api/episodes/${crypto.randomUUID()}/${what}`);
+    expect([missing.statusCode, missing.json().message]).toEqual([404, '没有这一集']);
+  }
+});
+
+/** 打开一次，数一共查了几次数据库。 */
+async function measure(episodeId: string) {
+  const original = pg.Client.prototype.query;
+  let queries = 0;
+  pg.Client.prototype.query = function (this: pg.Client, ...args: unknown[]) {
+    queries += 1;
+    return (original as (...all: unknown[]) => unknown).apply(this, args);
+  } as typeof original;
+  const start = performance.now();
+  try {
+    const canvas = await readCanvas(episodeId);
+    return { canvas, queries, ms: performance.now() - start };
+  } finally {
+    pg.Client.prototype.query = original;
+  }
+}
+
+test('60 个镜头和 4 个镜头，打开画布查询的次数一样', async () => {
+  await createManyWorks(studio.db, { works: 1, episodes: 1, shots: 4 });
+  const small = await studio.db.selectFrom('episodes').select('id').executeTakeFirstOrThrow();
+  const few = await measure(small.id);
+  expect(few.canvas.progress.shots).toHaveLength(4);
+  await studio.stop();
+
+  studio = await startStudio();
+  me = settingsClient(await studio.signedIn('owner', 'admin'));
+  await createManyWorks(studio.db, { works: 1, episodes: 1, shots: 60 });
+  const large = await studio.db.selectFrom('episodes').select('id').executeTakeFirstOrThrow();
+  await measure(large.id);
+  const many = await measure(large.id);
+  expect(many.canvas.progress.shots).toHaveLength(60);
+  expect(many.queries).toBe(few.queries);
+  // 开发机上约 50 毫秒，CI 慢得多，所以放宽。真正防止变慢的是上面的查询次数。
+  expect(many.ms).toBeLessThan(1000);
+});

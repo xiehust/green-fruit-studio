@@ -2,7 +2,6 @@ import {
   episodeLabel,
   type Scene,
   SHOT_SIZE_LABELS,
-  SHOT_STAGE_LABELS,
   type Shot,
   sceneLabel,
   seconds,
@@ -23,12 +22,14 @@ import {
 import { type KeyboardEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { api } from '../api.ts';
+import { BudgetMissing } from '../BudgetSummary.tsx';
 import { BatchDialog, type BatchDialogProps } from '../batch/BatchDialog.tsx';
+import { canvasPath, episodeShotsPath } from '../links.ts';
 import { VideoThumb } from '../MediaPlayer.tsx';
 import { describeBoth } from '../money.ts';
 import { Problem } from '../Problems.tsx';
 import { NotLoaded } from '../shell/NotLoaded.tsx';
-import { ACTIVITY_LABELS, STAGE_LOOKS } from '../stages.ts';
+import { lookOfShot } from '../stages.ts';
 import { Button, IconButton } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { useConfirm } from '../ui/Dialog.tsx';
@@ -36,7 +37,7 @@ import { Menu, MenuItem } from '../ui/Menu.tsx';
 import { discardUnsaved, useConfirmLeave } from '../unsaved.tsx';
 import { ignoreNotFound, useAction } from '../useAction.ts';
 import { useCreate } from '../useCreate.ts';
-import { describeTodo, isTodo, type ListedShot, useEpisodeShots } from './EpisodeShots.tsx';
+import { isTodo, type ListedShot, useEpisodeShots } from './EpisodeShots.tsx';
 import { EpisodeDialog, NewSceneDialog, SceneDialog } from './SceneDialogs.tsx';
 
 /** 停下来这么久才打开，按住方向键时不会把路过的每一个都读一遍。 */
@@ -85,7 +86,7 @@ export function ShotList() {
     <nav className="side shot-list" aria-label="这一集的镜头">
       <header className="side-header">
         {episodeId ? (
-          <Link to={`/episodes/${episodeId}`} className="shot-list-title">
+          <Link to={canvasPath(episodeId)} className="shot-list-title">
             {title}
           </Link>
         ) : (
@@ -137,6 +138,11 @@ export function ShotList() {
       {problem && (
         <div className="shot-list-problem">
           <Problem text={problem} />
+        </div>
+      )}
+      {episode && progress?.budgetLimitCents === null && (
+        <div className="shot-list-problem">
+          <BudgetMissing workId={episode.work.id} />
         </div>
       )}
       <div {...keys} className="shot-list-body">
@@ -523,20 +529,12 @@ function Item({
   );
 }
 
-/** 做到哪一步。要主人处理的写得最明白。 */
+/** 做到哪一步。过期的加上哪里改了。 */
 function stateOf({ progress }: ListedShot) {
-  if (!progress) return { icon: null, tone: null, text: '' };
-  const look = STAGE_LOOKS[progress.stage];
-  if (progress.attentionJobId || progress.failure) {
-    return { icon: look.icon, tone: 'warn', text: describeTodo({ progress }) };
-  }
-  if (progress.active) {
-    return { icon: look.icon, tone: 'run', text: ACTIVITY_LABELS[progress.active] };
-  }
-  const [reason] = progress.stage === 'expired' ? progress.reasons : [];
-  const text =
-    progress.stage === 'to_select' ? describeTodo({ progress }) : SHOT_STAGE_LABELS[progress.stage];
-  return { icon: look.icon, tone: look.tone ?? null, text: reason ? `${text}：${reason}` : text };
+  if (!progress) return { icon: null, tone: undefined, text: '' };
+  const { icon, tone, text } = lookOfShot(progress);
+  const reason = progress.stage === 'expired' && tone === 'warn' ? progress.reasons[0] : undefined;
+  return { icon, tone, text: reason ? `${text}：${reason}` : text };
 }
 
 function ShotMenu({
@@ -573,9 +571,12 @@ function ShotMenu({
       discardUnsaved();
       const at = shots.findIndex((one) => one.id === shot.id);
       const beside = shots[at + 1] ?? shots[at - 1];
-      await navigate(beside ? `/shots/${beside.id}` : `/episodes/${episodeId}/shots`, {
-        replace: true,
-      });
+      await navigate(
+        beside ? `/shots/${beside.id}` : episodeId ? episodeShotsPath(episodeId) : '/works',
+        {
+          replace: true,
+        },
+      );
     });
   }
   return (

@@ -1,14 +1,14 @@
-import {
-  type Episode,
-  type EpisodeProgress,
-  type Scene,
-  SHOT_STAGE_LABELS,
-  type ShotProgress,
-  type ShotSummary,
+import type {
+  Episode,
+  EpisodeProgress,
+  Scene,
+  ShotProgress,
+  ShotSummary,
 } from '@green-fruit/shared';
 import { createContext, type ReactNode, useContext, useMemo } from 'react';
 import { useBackground } from '../shell/background.ts';
 import { usePlace } from '../shell/place.tsx';
+import { lookOfShot } from '../stages.ts';
 
 /** 一个镜头，加上它在哪一场、做到哪一步。 */
 export interface ListedShot extends ShotSummary {
@@ -66,13 +66,8 @@ const isUnfinished = ({ progress }: ListedShot) =>
   progress !== undefined && progress.stage !== 'selected' && progress.active === null;
 
 /** 一句话说明要做什么。 */
-export function describeTodo({ progress }: Pick<ListedShot, 'progress'>): string {
-  if (!progress) return '';
-  if (progress.attentionJobId) return '有任务等你处理';
-  if (progress.failure) return '上次没有生成成功';
-  if (progress.stage === 'to_select') return `${progress.candidates} 个候选，待选用`;
-  return SHOT_STAGE_LABELS[progress.stage];
-}
+export const describeTodo = ({ progress }: Pick<ListedShot, 'progress'>): string =>
+  progress ? lookOfShot(progress).text : '';
 
 /**
  * 做完这个之后去哪一个：从它后面找起，到结尾再从头找。先找要处理的，没有时再找还没做完的。

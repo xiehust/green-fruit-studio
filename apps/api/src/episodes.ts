@@ -91,6 +91,12 @@ async function readScenes(
         where shot_cast.shot_id = shots.id order by shot_cast.position
       )`.as('cast'),
     )
+    .select(
+      sql<string[]>`array(
+        select shot_cast.look_id from shot_cast
+        where shot_cast.shot_id = shots.id order by shot_cast.position
+      )`.as('look_ids'),
+    )
     .where(
       'scene_id',
       'in',
@@ -121,11 +127,12 @@ async function readScenes(
         .map((shot) => ({
           id: shot.id,
           number: shot.number,
-          segmentId: shot.segment_id,
           durationMs: shot.duration_ms,
           size: shot.size,
           action: shot.action,
+          segmentId: shot.segment_id,
           cast: shot.cast,
+          lookIds: shot.look_ids,
           lineCount: shot.line_count,
           spending: spending.get(shot.id) as SpendingByMode,
         })),
