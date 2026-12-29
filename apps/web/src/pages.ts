@@ -46,6 +46,7 @@ export const EpisodesPage = page(
 export const WorkJobsPage = page(
   async () => (await import('./pages/WorkJobsPage.tsx')).WorkJobsPage,
 );
+export const CanvasPage = page(async () => (await import('./canvas/CanvasPage.tsx')).CanvasPage);
 export const EpisodePage = page(async () => (await import('./pages/EpisodePage.tsx')).EpisodePage);
 export const ShotPage = page(async () => (await import('./pages/ShotPage.tsx')).ShotPage);
 export const NewSettingPage = page(

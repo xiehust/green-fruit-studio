@@ -9,14 +9,17 @@ import {
 import { spentCents, type VideoMode } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
 import { readSpending } from './budget.ts';
-import { recordEvent } from './events.ts';
-import { readLastBreakdowns, readPendingVideos } from './pending.ts';
+import { recordEvents } from './events.ts';
+import { type PendingScope, readLastBreakdowns, readPendingVideosOf } from './pending.ts';
 import { attachResult, type ResultFile } from './transitions.ts';
 
 interface JobBase {
   /** 同一次提交里的哪一项。 */
   item: string;
   estimatedCents: number;
+  model: { model: string; label: string; simulated: boolean };
+  /** 用哪个供应商的密钥。模拟的没有。 */
+  providerId?: string | null;
 }
 /** 为镜头生成配音或视频。 */
 export interface NewShotJob extends JobBase {
@@ -64,22 +67,21 @@ export async function submitJobs(
     requestId,
     workId,
     userId,
-    model,
-    providerId = null,
-    pending,
+    pending = [],
+    pendingScope = 'real',
     jobs,
   }: {
     requestId: string;
     workId: string;
     userId: string;
-    model: { model: string; label: string; simulated: boolean };
-    /** 用哪个供应商的密钥。模拟的没有。 */
-    providerId?: string | null;
     /**
-     * 报价时看过这一段的哪些真实任务，见 readPendingVideos 的 seen。锁住作品之后再核对一次：
+     * 报价时看过各段的哪些视频任务，见 readPendingVideos 的 seen。锁住作品之后再核对一次：
      * 两个页面同时提交时，后一个要先看到提醒。
      */
-    pending?: { segmentId: string; seen: string[] };
+    pending?: readonly { segmentId: string; seen: string[] }[];
+    /** 核对时只看真实的，还是模拟的也看。要和报价时一样。 */
+    pendingScope?: PendingScope;
+    /** 可以用不同的模型。一起成功，或者一个都不提交。 */
     jobs: NewJob[];
   },
 ): Promise<void> {
@@ -97,9 +99,13 @@ export async function submitJobs(
       .execute();
     if (existing.length > 0) return;
 
-    if (pending) {
-      const { seen } = await readPendingVideos(trx, pending.segmentId);
-      if (seen.join() !== pending.seen.join()) {
+    if (pending.length > 0) {
+      const now = await readPendingVideosOf(
+        trx,
+        pending.map(({ segmentId }) => segmentId),
+        pendingScope,
+      );
+      if (pending.some(({ segmentId, seen }) => now.get(segmentId)?.seen.join() !== seen.join())) {
         throw new SubmissionError('quote_changed', '这一段刚刚又提交过一个任务');
       }
     }
@@ -123,28 +129,31 @@ export async function submitJobs(
       );
     }
     const spending = await readSpending(trx, workId);
-    const used = spentCents(model.simulated ? spending.simulated : spending.real);
-    const wanted = jobs.reduce((sum, job) => sum + job.estimatedCents, 0);
-    if (limit !== null && wanted > 0 && used + wanted > limit) {
-      const kind = model.simulated ? '模拟' : '';
-      throw new SubmissionError(
-        'over_budget',
-        `超过预算，没有提交：${kind}预算上限 ${yuan(limit)}，已用和占用 ${yuan(used)}，这次要 ${yuan(wanted)}`,
-      );
+    const short = [true, false].flatMap((simulated) => {
+      const own = jobs.filter((job) => job.model.simulated === simulated);
+      const wanted = own.reduce((sum, job) => sum + job.estimatedCents, 0);
+      const used = spentCents(simulated ? spending.simulated : spending.real);
+      if (limit === null || wanted === 0 || used + wanted <= limit) return [];
+      const kind = simulated ? '模拟' : '';
+      return `${kind}预算上限 ${yuan(limit)}，已用和占用 ${yuan(used)}，这次要 ${yuan(wanted)}，还差 ${yuan(used + wanted - limit)}`;
+    });
+    if (short.length > 0) {
+      throw new SubmissionError('over_budget', `超过预算，没有提交：${short.join('；')}`);
     }
+    if (jobs.length === 0) return;
 
-    for (const job of jobs) {
-      const { id } = await trx
-        .insertInto('jobs')
-        .values({
+    const rows = await trx
+      .insertInto('jobs')
+      .values(
+        jobs.map((job) => ({
           request_id: requestId,
           request_item: job.item,
           work_id: workId,
           kind: job.kind,
-          model: model.model,
-          model_label: model.label,
-          simulated: model.simulated,
-          provider_id: providerId,
+          model: job.model.model,
+          model_label: job.model.label,
+          simulated: job.model.simulated,
+          provider_id: job.providerId ?? null,
           ...(job.kind === 'breakdown'
             ? {
                 shot_number: null,
@@ -162,20 +171,23 @@ export async function submitJobs(
           input: JSON.stringify(job.input),
           estimated_cents: job.estimatedCents,
           cost_cents: job.estimatedCents,
-          cost_state: 'reserved',
-          status: 'queued',
+          cost_state: 'reserved' as const,
+          status: 'queued' as const,
           created_by: userId,
-        })
-        .returning('id')
-        .executeTakeFirstOrThrow();
-      await recordEvent(trx, {
+        })),
+      )
+      .returning(['id', 'estimated_cents'])
+      .execute();
+    await recordEvents(
+      trx,
+      rows.map(({ id, estimated_cents }) => ({
         id,
         workId,
         status: 'queued',
-        message: `已提交，占用预算 ${yuan(job.estimatedCents)}`,
+        message: `已提交，占用预算 ${yuan(estimated_cents)}`,
         userId,
-      });
-    }
+      })),
+    );
   });
 }
 
@@ -231,7 +243,7 @@ export async function addRecording(
     const job = { id: added.id, workId };
     await attachResult(trx, job, file);
     const message = '自己上传的录音，没有花费';
-    await recordEvent(trx, { ...job, status: 'succeeded', message, userId });
+    await recordEvents(trx, [{ ...job, status: 'succeeded', message, userId }]);
     return true;
   });
 }

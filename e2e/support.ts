@@ -223,17 +223,33 @@ export async function openReadyShot(
     locationId: location.id,
     time: '雨夜',
   });
+  const lineOf = (said: string) => ({
+    id: crypto.randomUUID(),
+    characterId: character.id,
+    text: said,
+    tone: '',
+    offscreen: false,
+  });
   const shot = await create(`/api/scenes/${scene.id}/shots`, {});
   await change(`/api/shots/${shot.id}`, 1, {
     action,
-    lines: text
-      ? [{ id: crypto.randomUUID(), characterId: character.id, text, tone: '', offscreen: false }]
-      : [],
+    lines: text ? [lineOf(text)] : [],
     cast: [{ characterId: character.id, lookId: look.id }],
     durationMs,
   });
   await page.goto(`/shots/${shot.id}`);
   await expect(page.getByRole('heading', { name: '镜头 1' })).toBeVisible();
+  /** 在同一场里再加一个镜头，同一个角色出场。 */
+  const addShot = async (changes: { action?: string; text?: string; durationMs?: number } = {}) => {
+    const added = await create(`/api/scenes/${scene.id}/shots`, {});
+    const { text: said, ...fields } = { action, durationMs, ...changes };
+    await change(`/api/shots/${added.id}`, 1, {
+      ...fields,
+      lines: said ? [lineOf(said)] : [],
+      cast: [{ characterId: character.id, lookId: look.id }],
+    });
+    return added as { id: string; number: number; segment: { id: string } };
+  };
   return {
     workId: work.id as string,
     episodeId: episode.id as string,
@@ -245,5 +261,6 @@ export async function openReadyShot(
     send,
     create,
     change,
+    addShot,
   };
 }

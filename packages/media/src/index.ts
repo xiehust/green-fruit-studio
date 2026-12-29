@@ -19,3 +19,4 @@ export {
   mediaDirectoryFromEnv,
   StorageFullError,
 } from './store.ts';
+export { createThumbnails, NoPictureError } from './thumbnail.ts';

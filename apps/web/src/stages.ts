@@ -1,9 +1,17 @@
-import type { Activity, ShotStage } from '@green-fruit/shared';
 import {
+  type Activity,
+  SHOT_STAGE_LABELS,
+  type ShotProgress,
+  type ShotStage,
+} from '@green-fruit/shared';
+import {
+  CircleAlert,
   CircleCheck,
   CircleDashed,
   Columns3,
   History,
+  Hourglass,
+  LoaderCircle,
   type LucideIcon,
   Mic,
   PencilLine,
@@ -22,3 +30,27 @@ export const STAGE_LOOKS: Record<ShotStage, { icon: LucideIcon; tone?: Tone }> =
 
 /** 有任务在进行时怎么写。批量可能要等几天，不能写成正在生成。 */
 export const ACTIVITY_LABELS: Record<Activity, string> = { busy: '正在生成', waiting: '批量在等' };
+
+/** 一个镜头现在怎么样，只说最要紧的一件：先说要人处理的，再说正在做的，最后才是做到哪一步。 */
+export function lookOfShot({
+  stage,
+  active,
+  attentionJobId,
+  failure,
+  candidates,
+}: Pick<ShotProgress, 'stage' | 'active' | 'attentionJobId' | 'failure' | 'candidates'>): {
+  icon: LucideIcon;
+  tone: Tone | undefined;
+  text: string;
+} {
+  if (attentionJobId) return { icon: CircleAlert, tone: 'warn', text: '有任务等你处理' };
+  if (active) {
+    const icon = active === 'busy' ? LoaderCircle : Hourglass;
+    return { icon, tone: 'run', text: ACTIVITY_LABELS[active] };
+  }
+  if (failure?.stopped) return { icon: CircleAlert, tone: 'warn', text: '上次没有等到结果' };
+  if (failure) return { icon: CircleAlert, tone: 'bad', text: '上次没有生成成功' };
+  const { icon, tone } = STAGE_LOOKS[stage];
+  const text = stage === 'to_select' ? `${candidates} 个候选，待选用` : SHOT_STAGE_LABELS[stage];
+  return { icon, tone, text };
+}
