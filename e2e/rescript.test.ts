@@ -1,0 +1,238 @@
+/// <reference lib="dom" />
+import { expect, test } from '@playwright/test';
+import { checkAccessibility, THEMES } from './accessibility.ts';
+import { bar, change, decide, NEW, openCompare, openConfirmed, produce } from './rescript.ts';
+import { SLOW, steps } from './script.ts';
+import { answer, loseNextResponse } from './support.ts';
+
+/** 换剧本：逐处对照，由主人决定，一次改好，还能撤销。比较和写库的规则在单元和接口测试里。 */
+
+test('从剧本页换剧本：逐处决定，看清楚会改什么，一次改好，再整个撤销', async ({ page }) => {
+  const { work, url } = await openConfirmed(page, '换剧本');
+  await openCompare(page);
+  await expect(page).toHaveURL(/\/script\/compare\?of=.+&to=.+/);
+  await expect(page.getByText('确认之前不会动任何镜头，也不花钱')).toBeVisible();
+  await expect(steps(page).getByRole('link', { name: '剧本' })).toHaveAttribute(
+    'aria-current',
+    'step',
+  );
+
+  // 只改了字的台词一次接受；删掉的默认保留镜头；其余没有替主人决定。
+  await expect(bar(page)).toContainText('还有 3 处没有决定');
+  await page.getByRole('button', { name: '只改了字的台词都照新的改（1）' }).click();
+  await expect(change(page, /^镜头 1 台词/).getByRole('radio', { name: '照新的改' })).toBeChecked();
+  const gone = change(page, /^镜头 3 /);
+  await expect(gone.getByRole('radio', { name: '保留镜头' })).toBeChecked();
+  await expect(gone).toContainText('这个镜头还没有花过钱');
+  await decide(page, /^镜头 3 /, '删掉镜头');
+
+  // 自己写动作，先填好建议的。
+  await decide(page, /^镜头 5 动作/, '我自己来');
+  const action = change(page, /^镜头 5 动作/).getByLabel('动作', { exact: true });
+  await expect(action).toHaveValue('车厢里的灯闪了两下，又亮了起来。');
+  await action.fill('车厢里的灯闪了两下，又亮了起来。阿栀睁开眼。');
+
+  // 新加的一场，按标题先摆好；不认识的人由主人说是不是台词。
+  const added = change(page, /^新加的/);
+  await decide(page, /^新加的/, '做成新镜头');
+  await expect(added.getByLabel('地点')).toHaveValue('医院天台');
+  await added.getByRole('button', { name: '冒号后面是台词' }).click();
+  await expect(added.getByLabel('新角色的称呼')).toHaveValue('护士');
+  await expect(added.getByLabel('台词', { exact: true })).toHaveValue(
+    '他昨天夜里就醒了，一直在等你。',
+  );
+
+  await expect(bar(page)).toContainText('都决定好了');
+  await bar(page).getByRole('button', { name: '看看会改什么' }).click();
+  const dialog = page.getByRole('dialog', { name: '确认之前，看一遍会改什么' });
+  await expect(dialog).toContainText('照新的改 2 处，自己写 2 处');
+  await expect(dialog.getByRole('list', { name: '影响' })).toContainText('新建角色：护士');
+  await expect(dialog.getByRole('list', { name: '改动' }).getByRole('listitem')).toHaveText([
+    '新的一场 · 医院天台：新加',
+    '镜头 1：改了台词',
+    '镜头 5：改了动作',
+    '镜头 6：新加',
+    '镜头 7：新加',
+    '镜头 3：删掉',
+  ]);
+  await dialog.getByRole('button', { name: '全部改好' }).click();
+
+  // 改好之后看得到改了什么，镜头里也是新的。
+  await expect(page.getByRole('button', { name: '撤销这一次' })).toBeVisible();
+  await page.getByRole('link', { name: '镜头 5：改了动作' }).click();
+  await expect(page.getByLabel('动作', { exact: true })).toHaveValue(/阿栀睁开眼/);
+  await page.goBack();
+
+  // 原来的剧本写明已经换过，还能换回去；新的不用再拆。
+  await page.goto(url);
+  await expect(page.getByText('后来换过剧本，镜头现在对应的不是这一份')).toBeVisible();
+  await expect(page.getByRole('link', { name: '换回这一份' })).toBeVisible();
+  await page.goto(`/works/${work.id}/script`);
+  await expect(page.getByRole('heading', { name: '已经用它换过剧本' })).toBeVisible();
+  await page.getByRole('link', { name: '看换了什么' }).click();
+
+  await page.getByRole('button', { name: '撤销这一次' }).click();
+  expect(await answer(page, '撤销这一次换剧本？', '撤销')).toContain('新加的 2 个镜头会删掉');
+  await expect(page.getByText('已撤销', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '撤销这一次' })).toHaveCount(0);
+  await expect(steps(page).getByRole('link', { name: '分镜' })).toContainText('0 / 5');
+});
+
+test('已经配好音、选用过的：写明几个会过期、重做大约多少钱、删掉的花过多少', async ({ page }) => {
+  test.setTimeout(60_000);
+  const { work, episode } = await openConfirmed(page, '花过钱的');
+  await produce(page, work.id, episode);
+  await openCompare(page);
+  const line = change(page, /^镜头 1 台词/);
+  await expect(line).toContainText(
+    '1 次配音、1 个视频候选会变成可能过期（1 个正在选用），各重做一次约',
+  );
+  await expect(line).toContainText('模拟，没有花钱');
+  await expect(change(page, /^镜头 3 /)).toContainText(/这个镜头已经花费 \d+\.\d\d 元/);
+  await page.getByRole('button', { name: /^只改了字的台词/ }).click();
+  await page.getByRole('button', { name: /^其余的都保持原样/ }).click();
+  await bar(page).getByRole('button', { name: '看看会改什么' }).click();
+  const dialog = page.getByRole('dialog', { name: '确认之前，看一遍会改什么' });
+  await expect(dialog).toContainText('1 次配音、1 个视频候选会变成可能过期（1 个正在选用）');
+  await dialog.getByRole('button', { name: '全部改好' }).click();
+  await page.getByRole('link', { name: '镜头 1：改了台词' }).click();
+  await expect(page.getByText('可能过期').first()).toBeVisible();
+});
+
+test('决定到一半，离开前先问；没有决定的带主人过去，全部能用键盘做', async ({ page }) => {
+  await openConfirmed(page, '决定到一半');
+  await openCompare(page);
+  await bar(page).getByRole('button', { name: '去看下一处' }).press('Enter');
+  const first = change(page, /^镜头 1 台词/);
+  await expect(first).toBeFocused();
+  await expect(first).toBeInViewport();
+  // 先到镜头的链接，再到选项。单选没有选过时，方向键选中。
+  await page.keyboard.press('Tab');
+  await expect(first.getByRole('link', { name: /镜头 1/ })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('ArrowRight');
+  await expect(first.getByRole('radio', { name: '保持原样' })).toBeChecked();
+  await expect(bar(page)).toContainText('还有 2 处没有决定');
+
+  await page.getByRole('link', { name: '作品', exact: true }).click();
+  await answer(page, '有未保存的修改', '留在这里');
+  await expect(first.getByRole('radio', { name: '保持原样' })).toBeChecked();
+
+  // 写得不完整时，说清楚差什么，并停在那一处。
+  await page.getByRole('button', { name: /^其余的都保持原样/ }).click();
+  await decide(page, /^新加的/, '做成新镜头');
+  await change(page, /^新加的/)
+    .getByLabel('地点')
+    .fill('');
+  await bar(page).getByRole('button', { name: '看看会改什么' }).click();
+  await expect(bar(page).getByRole('alert')).toHaveText('请填写新的一场在哪里');
+  await expect(change(page, /^新加的/)).toBeFocused();
+  // 只滚动对照的内容，顶栏一直在。
+  await expect(steps(page)).toBeInViewport({ ratio: 1 });
+});
+
+test('确认之前别处改了镜头：一处都不改，写明原因，决定和写过的都还在', async ({ page }) => {
+  const { episode, send } = await openConfirmed(page, '别处改过');
+  await openCompare(page);
+  await page.getByRole('button', { name: /^只改了字的台词/ }).click();
+  await decide(page, /^镜头 5 动作/, '我自己来');
+  const action = change(page, /^镜头 5 动作/).getByLabel('动作', { exact: true });
+  await action.fill('我写的动作');
+  await page.getByRole('button', { name: /^其余的都保持原样/ }).click();
+  await bar(page).getByRole('button', { name: '看看会改什么' }).click();
+  const confirm = page.getByRole('button', { name: '全部改好' });
+  await expect(confirm).toBeEnabled();
+
+  const scene = episode.scenes[0]?.id;
+  await send(`/api/scenes/${scene}/shots`, { requestId: crypto.randomUUID() });
+  await confirm.click();
+  await expect(bar(page).getByRole('alert')).toContainText('一处都没有改');
+  await expect(bar(page).getByRole('alert')).toBeInViewport();
+  await expect(action).toHaveValue('我写的动作');
+  await expect(bar(page)).toContainText('都决定好了');
+
+  // 看过最新的，再确认就好。
+  await bar(page).getByRole('button', { name: '看看会改什么' }).click();
+  await confirm.click();
+  await expect(page.getByRole('button', { name: '撤销这一次' })).toBeVisible();
+});
+
+test('确认时没收到回答：说不确定，再点一次不会改两遍', async ({ page }) => {
+  const { episode } = await openConfirmed(page, '没收到回答');
+  await openCompare(page);
+  await page.getByRole('button', { name: /^其余的都保持原样/ }).click();
+  await bar(page).getByRole('button', { name: '看看会改什么' }).click();
+  const dialog = page.getByRole('dialog', { name: '确认之前，看一遍会改什么' });
+  await expect(dialog).toContainText('没有镜头要改，只是把这一集对应的剧本换成新的');
+  await loseNextResponse(page, `**/api/episodes/${episode.id}/rescript`, 'POST');
+  await dialog.getByRole('button', { name: '全部改好' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('不确定有没有改好');
+  await dialog.getByRole('button', { name: '全部改好' }).click();
+  await expect(page.getByRole('button', { name: '撤销这一次' })).toHaveCount(1);
+});
+
+test('交给模型只拆新加的几段：先写明不花钱，拆好给主人看，用上之后还能改', async ({ page }) => {
+  await openConfirmed(page, '只拆几段');
+  await openCompare(page);
+  const added = change(page, /^新加的/);
+  await added.getByRole('button', { name: '交给模型拆' }).click();
+  const dialog = page.getByRole('dialog', { name: '交给模型拆新加的几段' });
+  await expect(dialog).toContainText('拆 3 段，不花钱');
+  await dialog.getByRole('button', { name: '开始拆' }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await expect(added).toContainText('模型拆成了', SLOW);
+  await added.getByRole('button', { name: '用模型拆的' }).click();
+  await expect(added.getByRole('radio', { name: '做成新镜头' })).toBeChecked();
+  await expect(added.getByLabel('台词', { exact: true })).toHaveValue(
+    '他昨天夜里就醒了，一直在等你。',
+  );
+  // 生成记录里写明只拆了几段。
+  await page.getByRole('button', { name: /^其余的都保持原样/ }).click();
+  await expect(bar(page)).toContainText('都决定好了');
+});
+
+test('改过的剧本照常导入时，提醒可以和原来的对照', async ({ page }) => {
+  const { work, send } = await openConfirmed(page, '照常导入');
+  await send(`/api/works/${work.id}/scripts`, {
+    requestId: crypto.randomUUID(),
+    name: '第二稿',
+    text: NEW,
+  });
+  await page.goto(`/works/${work.id}/script`);
+  await expect(page.getByRole('heading', { name: '还没有拆成镜头' })).toBeVisible();
+  await page.getByRole('link', { name: '和原来的对照' }).click();
+  await expect(change(page, /^镜头 1 台词/)).toBeVisible();
+});
+
+for (const color of THEMES) {
+  test.describe(`${color === 'dark' ? '深色' : '浅色'}下的换剧本`, () => {
+    test.use({ colorScheme: color });
+    test('无障碍检查，1280 宽不用左右滚', async ({ page }) => {
+      const check = checkAccessibility(color);
+      await page.addInitScript((value) => localStorage.setItem('theme', value), color);
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await openConfirmed(page, `换剧本 ${color}`);
+      await openCompare(page);
+      await decide(page, /^新加的/, '做成新镜头');
+      await decide(page, /^镜头 1 台词/, '我自己来');
+      await check(page, '对照');
+      const overflow = await page.evaluate(() => {
+        const { scrollWidth, clientWidth } = document.documentElement;
+        const inside = [...document.querySelectorAll('.page-scroll')].some(
+          (one) => one.scrollWidth > one.clientWidth,
+        );
+        return scrollWidth > clientWidth || inside;
+      });
+      expect(overflow).toBe(false);
+      await page.getByRole('button', { name: /^其余的都保持原样/ }).click();
+      await bar(page).getByRole('button', { name: '看看会改什么' }).click();
+      const dialog = page.getByRole('dialog', { name: '确认之前，看一遍会改什么' });
+      await expect(dialog.getByRole('button', { name: '全部改好' })).toBeEnabled();
+      await check(page, '预览', { popup: true });
+      await dialog.getByRole('button', { name: '全部改好' }).click();
+      await expect(page.getByRole('button', { name: '撤销这一次' })).toBeVisible();
+      await check(page, '记录');
+    });
+  });
+}

@@ -63,14 +63,14 @@ export const readRescript = (
     const plan = planRescript(state.input);
     const { episode, known, limits } = state.input;
     const shots = episode.scenes.flatMap((scene) => scene.shots.map((shot) => ({ shot, scene })));
-    const info = await readLabel(snapshot, episodeId);
+    const info = await readEpisodeInfo(snapshot, episodeId);
     const toScript = ({ importedAt, ...text }: RescriptState['old']) => ({
       ...text,
       importedAt: importedAt.toISOString(),
     });
     return {
       work: info.work,
-      episode: { id: episodeId, label: info.label },
+      episode: info.episode,
       old: toScript(state.old),
       next: toScript(state.next),
       plan,
@@ -87,7 +87,7 @@ export const readRescript = (
         mates: shots.flatMap(({ shot: other }) =>
           other.segmentId === segmentId && other.id !== shot.id ? other.number : [],
         ),
-        isOwn: source === null,
+        paragraphs: source?.paragraphs ?? [],
       })),
       known,
       limits,
@@ -96,7 +96,7 @@ export const readRescript = (
     };
   });
 
-async function readLabel(db: Kysely<Database>, episodeId: string) {
+async function readEpisodeInfo(db: Kysely<Database>, episodeId: string) {
   const row = await db
     .selectFrom('episodes')
     .innerJoin('works', 'works.id', 'episodes.work_id')
@@ -112,7 +112,12 @@ async function readLabel(db: Kysely<Database>, episodeId: string) {
   if (!row) throw new ApiError(404, 'not_found', '没有这一集');
   return {
     work: { id: row.work_id, name: row.name },
-    label: episodeLabel(row.order, row.title),
+    episode: {
+      id: episodeId,
+      label: episodeLabel(row.order, row.title),
+      order: row.order,
+      title: row.title,
+    },
   };
 }
 
@@ -483,7 +488,7 @@ function summarize({
       if (old && !scene.isChanged) return [];
       return [
         {
-          label: scene.isNew ? '新的一场' : label,
+          label: scene.isNew ? `新的一场 · ${scene.location}` : label,
           what: [scene.isNew ? '新加' : '改了地点或时间'],
         },
       ];
@@ -639,7 +644,7 @@ async function inTransaction<T>(
 
 export const readRescripts = (db: Kysely<Database>, episodeId: string): Promise<EpisodeRescripts> =>
   readConsistently(db, async (snapshot) => {
-    const { label } = await readLabel(snapshot, episodeId);
+    const { episode } = await readEpisodeInfo(snapshot, episodeId);
     const rows = await snapshot
       .selectFrom('rescripts as one')
       .innerJoin('users', 'users.id', 'one.created_by')
@@ -658,7 +663,7 @@ export const readRescripts = (db: Kysely<Database>, episodeId: string): Promise<
     const last = rows.find((row) => row.undone_at === null);
     const now = last ? hashOf(await readRows(snapshot, episodeId)) : null;
     return {
-      episode: { id: episodeId, label },
+      episode,
       records: rows.map((row) => ({
         id: row.id,
         requestId: row.request_id,

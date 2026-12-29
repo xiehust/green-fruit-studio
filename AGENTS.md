@@ -72,6 +72,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 不确定的写进 `problems`，不给“照新的改”，不要加认词的规则。没有做成要决定的一处，也要进 `unaffected`：`rescript-random.test.ts` 会查每一处不同都列了出来，没有动过的镜头一个字不变，换回旧剧本不再问。
   - `shot_sources` 的段落编号按 `episodes.script_episode_id` 那份剧本算。会过期多少只在事务里真的改一遍再比较，不另算；预览和确认用同一个 `apply`。
   - 撤销靠 `rescript-undo.ts` 存下的整行。场、段、镜头或台词的表加了换剧本会改的列时，要加进它的 `COLUMNS`；加了引用镜头、段或台词的表时，要在 `readLinks` 里记下，删掉的才接得回来。
+  - 对照页在 `apps/web/src/rescript`：决定和写过的内容确认之前只在页面上（`useDecisions`），按 `key` 记，重新读取后仍然对得上；决定过的一处变了，就要重新决定，写过的留着。新的一种差异要在 `words.ts` 和 `ChangeCard.tsx` 里写明，也加进 `collect`。
   - 只拆几段的任务 `input.only` 不为空，读整集的拆分任务时用 `isPartialSplit` 去掉它们。
 - 模型拆剧本的回答只由 `packages/models` 的 `readAnswer` 读取，它不相信任何字段。改了提示词或格式，就把 `BREAKDOWN_PROMPT_VERSION` 加 1。拆分任务的回答先用 `saveAnswer` 存下，再由 `concludeBreakdown` 建成拆分稿；存下之前，核对出什么错都不能抛出。它没有“状态不明”，中断就是失败；一直处理不了的，`recoverInterrupted` 试满次数后也标为失败。花费按 `job_answers` 里每一次的用量逐次算，没有给用量、或者给的离谱（`isPlausibleUsage`）的，按一次预计。
 - 上传的剧本只用 `apps/api/src/script-file-thread.ts` 的 `readUploadedScript` 读：解析在单独的线程里，超过时间就结束，排队有上限，对方断开就不再读。`script-files.ts` 限制解压后的大小、标签的个数和层数，并拒绝 DOCTYPE。

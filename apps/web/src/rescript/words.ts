@@ -1,0 +1,160 @@
+import {
+  type ChangeEffect,
+  type ModeCents,
+  type Rescript,
+  type RescriptChange,
+  type RescriptChoice,
+  type RescriptProblem,
+  type RescriptShotView,
+  type RescriptSummary,
+  SHOT_EDIT_LABELS,
+  type ShotPlace,
+  spentCents,
+  type UnaffectedReason,
+} from '@green-fruit/shared';
+import { describeBoth, formatYuan, SIMULATED_NOTE } from '../money.ts';
+
+/** 每一处是什么。 */
+export const KIND_LABELS: Record<RescriptChange['kind'], string> = {
+  title: '集名',
+  scene: '这一场的地点和时间',
+  line: '台词',
+  line_gone: '台词没有了',
+  line_added: '多出来的话',
+  action: '动作',
+  shot_gone: '剧本里删掉了',
+  added: '新加的',
+  moved: '换了先后',
+  line_order: '台词的先后变了',
+};
+
+const FOLLOW: Partial<Record<RescriptChange['kind'], string>> = {
+  line_gone: '删掉这一句',
+  line_added: '加上这一句',
+  shot_gone: '删掉镜头',
+  moved: '挪过去',
+  line_order: '按新的先后',
+};
+export function choiceLabel({ kind, old }: RescriptChange, choice: RescriptChoice): string {
+  if (choice === 'follow') return FOLLOW[kind] ?? '照新的改';
+  if (choice === 'own') return kind === 'added' ? '做成新镜头' : '我自己来';
+  if (kind === 'added') return old.length > 0 ? '仍然不用拍' : '不用拍';
+  if (kind === 'line_added') return '不用念';
+  if (kind === 'shot_gone') return '保留镜头';
+  return '保持原样';
+}
+
+export const PROBLEMS: Record<RescriptProblem, string> = {
+  speaker: '不确定现在是谁说的，要你来选。',
+  aside: '中间多了括号或引号外面的字，不确定要不要念，要你来写。',
+  colon: '里面可能有另一个人说的话，要你来分。',
+  long: '一句最多 300 字，要你来分成几句。',
+  tone: '括号里的说明也变了，但语气不是照着它写的。要改语气，请选“我自己来”。',
+  rewritten: '动作是你改写过的，程序不动它。要不要改，由你来写。',
+  paraphrased: '动作不是照抄原文的，程序不知道该改哪几个字，要你来写。',
+  heading: '标题的写法认不准，或者你改过，请你核对。',
+  partial: '这个镜头里只有一部分挪了地方，不能整个挪过去。需要时，请到镜头里自己改。',
+};
+
+export const REASONS: Record<UnaffectedReason, string> = {
+  already: '镜头已经和它一样',
+  no_shot: '原来就没有做成镜头',
+  title: '集名，在上面单独问',
+  line_removed: '这句台词你已经从镜头里删掉了',
+  marks: '只差标点或空白，镜头不用改',
+  unspoken: '原来就没有人念的字，镜头不用改',
+  inside_shot: '还在同一个镜头里，台词的先后没有变',
+};
+
+/** 只改了字、照着改就行的台词，可以一次全部接受。主人在镜头里改过的不算。 */
+export const isPlainEdit = (change: RescriptChange) =>
+  change.kind === 'line' &&
+  change.choices.includes('follow') &&
+  !change.edited &&
+  change.problems.length === 0 &&
+  change.before.characterId === change.after.characterId &&
+  change.before.tone === change.after.tone &&
+  change.before.offscreen === change.after.offscreen;
+
+/** 模拟的和真实的分开写。都没有时为空。 */
+export function describeCents({ simulated, real }: ModeCents): string {
+  return [
+    ...(real > 0 ? [formatYuan(real)] : []),
+    ...(simulated > 0 ? [`${formatYuan(simulated)}（${SIMULATED_NOTE}）`] : []),
+  ].join('，另有 ');
+}
+
+const describeExpiring = ({
+  takes,
+  candidates,
+  selected,
+}: Pick<ChangeEffect, 'takes' | 'candidates' | 'selected'>) => {
+  const parts = [
+    ...(takes > 0 ? [`${takes} 次配音`] : []),
+    ...(candidates > 0 ? [`${candidates} 个视频候选`] : []),
+  ];
+  if (parts.length === 0) return '';
+  const chosen = selected > 0 ? `（${selected} 个正在选用）` : '';
+  return `${parts.join('、')}会变成可能过期${chosen}`;
+};
+
+/** 照着改这一处会怎样，一句一条。 */
+export function describeEffect(effect: ChangeEffect | undefined): string[] {
+  if (!effect) return [];
+  const redo = describeCents(effect.redo);
+  const expiring = describeExpiring(effect);
+  return [
+    ...(expiring ? [`${expiring}${redo && `，各重做一次约 ${redo}`}`] : []),
+    ...(effect.active > 0 ? [`还有 ${effect.active} 个正在生成，做完之后也可能过期`] : []),
+    ...(effect.spent ? [describeSpent(effect)] : []),
+  ];
+}
+function describeSpent({ spent }: ChangeEffect): string {
+  const isFree = !spent || (spentCents(spent.simulated) === 0 && spentCents(spent.real) === 0);
+  return isFree
+    ? '这个镜头还没有花过钱'
+    : `这个镜头已经${describeBoth(spent)}。删掉之后，花过的钱和结果在“生成记录”里`;
+}
+
+/** 预览和记录里的几条。 */
+export function describeSummary(summary: RescriptSummary): string[] {
+  const { expiring, redo, create, removed } = summary;
+  const again = describeCents(redo);
+  const expired = describeExpiring(expiring);
+  const made = describeCents(create);
+  const lost = spentCents(removed.simulated) > 0 || spentCents(removed.real) > 0;
+  return [
+    expired ? `${expired}${again && `，各重做一次约 ${again}`}` : '没有配音和候选会过期',
+    ...(expiring.active > 0 ? [`${expiring.active} 个正在生成的，做完之后也可能过期`] : []),
+    ...(made ? [`新镜头各做一次约 ${made}`] : []),
+    ...(lost ? [`删掉的镜头已经${describeBoth(removed)}，结果在“生成记录”里`] : []),
+    ...(summary.newCharacters.length > 0 ? [`新建角色：${summary.newCharacters.join('、')}`] : []),
+    ...(summary.newLocations.length > 0 ? [`新建地点：${summary.newLocations.join('、')}`] : []),
+  ];
+}
+
+export const describeShotEdits = ({ number, what }: RescriptSummary['shots'][number]) =>
+  `镜头 ${number}：${what.map((one) => SHOT_EDIT_LABELS[one]).join('、')}`;
+
+export function countSummary({ followed, written, kept }: RescriptSummary): string {
+  return [
+    `照新的改 ${followed} 处`,
+    ...(written > 0 ? [`自己写 ${written} 处`] : []),
+    ...(kept > 0 ? [`保持原样 ${kept} 处`] : []),
+  ].join('，');
+}
+
+export const scriptName = ({ name, order }: { name: string; order: number }) =>
+  `${name || '粘贴的剧本'} · 第 ${order} 集`;
+
+/** “第 1 场 · 镜头 3 的后面”。 */
+export function describePlace({ scenes, shots }: Rescript, place: ShotPlace | null): string {
+  if (!place) return '新的一场';
+  const scene = scenes.find(({ id }) => id === place.sceneId);
+  const shot = shots.find(({ id }) => id === place.after);
+  const [short = ''] = scene?.label.split(' · ') ?? [];
+  return shot ? `${short} · 镜头 ${shot.number} 的后面` : `${short}的最前`;
+}
+
+export const nameShots = (shots: readonly Pick<RescriptShotView, 'number'>[]) =>
+  `镜头 ${shots.map(({ number }) => number).join('、')}`;

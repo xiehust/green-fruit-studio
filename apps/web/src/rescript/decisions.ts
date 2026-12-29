@@ -1,0 +1,191 @@
+import type {
+  CharacterRef,
+  OwnContent,
+  OwnLine,
+  OwnShots,
+  Rescript,
+  RescriptChange,
+  RescriptChoice,
+  RescriptDecision,
+} from '@green-fruit/shared';
+import { useCallback, useMemo, useState } from 'react';
+import { isPlainEdit } from './words.ts';
+
+/** 自己写的内容，先留在页面上。换成别的选择时也不丢，换回来接着写。 */
+export interface OwnDraft {
+  title?: string;
+  scene?: { location: string; time: string };
+  lines?: OwnLine[];
+  shots?: OwnShots;
+}
+interface Made {
+  choice: RescriptChoice;
+  /** 决定时这一处的样子。之后在别处变过，就要重新看。 */
+  seen: string;
+}
+
+/** 建议放在哪里会跟着别的镜头变，不影响已经写的内容，所以不算变过。 */
+const seenOf = (change: RescriptChange) =>
+  JSON.stringify(change.kind === 'added' ? { ...change, draft: null, place: null } : change);
+
+/**
+ * 每一处的决定。同一个镜头的几处动作共用一份自己写的内容，因为动作是整个写的。确认之前都只在页面上，
+ * 什么都不会存。
+ */
+export function useDecisions({ plan }: Rescript) {
+  const [made, setMade] = useState<Record<string, Made>>({});
+  const [own, setOwn] = useState<Record<string, OwnDraft>>({});
+  const [actions, setActions] = useState<Record<string, string>>({});
+
+  const changes = useMemo(() => new Map(plan.changes.map((one) => [one.key, one])), [plan]);
+  /** 决定之后又变过、或者已经没有了的。 */
+  const stale = useMemo(
+    () =>
+      Object.entries(made).filter(([key, { seen }]) => {
+        const change = changes.get(key);
+        return !change || seenOf(change) !== seen;
+      }).length,
+    [made, changes],
+  );
+  const choiceOf = useCallback(
+    (change: RescriptChange): RescriptChoice | null => {
+      const decision = made[change.key];
+      return decision && decision.seen === seenOf(change) ? decision.choice : change.preset;
+    },
+    [made],
+  );
+  const choose = useCallback((change: RescriptChange, choice: RescriptChoice) => {
+    setMade((now) => ({ ...now, [change.key]: { choice, seen: seenOf(change) } }));
+  }, []);
+  const chooseAll = useCallback((all: readonly RescriptChange[], choice: RescriptChoice) => {
+    setMade((now) => ({
+      ...now,
+      ...Object.fromEntries(all.map((one) => [one.key, { choice, seen: seenOf(one) }])),
+    }));
+  }, []);
+  const write = useCallback((change: RescriptChange, draft: OwnDraft) => {
+    setOwn((now) => ({ ...now, [change.key]: { ...now[change.key], ...draft } }));
+  }, []);
+  const writeAction = useCallback((shotId: string, text: string) => {
+    setActions((now) => ({ ...now, [shotId]: text }));
+  }, []);
+  /** 去掉已经对不上的决定。写过的内容留着。 */
+  const dropStale = useCallback(() => {
+    setMade((now) =>
+      Object.fromEntries(
+        Object.entries(now).filter(([key, { seen }]) => {
+          const change = changes.get(key);
+          return change && seenOf(change) === seen;
+        }),
+      ),
+    );
+  }, [changes]);
+
+  const open = plan.changes.filter((change) => choiceOf(change) === null);
+  const plain = open.filter(isPlainEdit);
+
+  /** 要提交的。写得不完整时返回是哪一处、为什么。 */
+  function collect(): { decisions: RescriptDecision[] } | { change: RescriptChange; why: string } {
+    const decisions: RescriptDecision[] = [];
+    for (const change of plan.changes) {
+      const choice = choiceOf(change);
+      if (choice === null) return { change, why: '这一处还没有决定' };
+      if (choice !== 'own') {
+        decisions.push({ key: change.key, choice });
+        continue;
+      }
+      const written = toOwn(change, own[change.key] ?? {}, actions);
+      if (typeof written === 'string') return { change, why: written };
+      decisions.push({ key: change.key, choice, own: written });
+    }
+    return { decisions };
+  }
+
+  return {
+    ...{ choiceOf, choose, chooseAll, write, writeAction, dropStale, collect },
+    ...{ own, actions, open, plain, stale },
+    /** 有没有决定过什么，离开前要不要问。 */
+    isDirty: Object.keys(made).length > 0,
+  };
+}
+export type Decisions = ReturnType<typeof useDecisions>;
+
+/** 打开“我自己来”时先填好的内容。 */
+export const linesOf = (change: RescriptChange, draft: OwnDraft | undefined): OwnLine[] => {
+  if (draft?.lines) return draft.lines;
+  if (change.kind === 'line_gone') return [toLine(change.before)];
+  if (change.kind === 'line' || change.kind === 'line_added') return [toLine(change.after)];
+  return [];
+};
+const toLine = ({
+  characterId,
+  ...line
+}: Omit<OwnLine, 'character'> & { characterId: string }): OwnLine => ({
+  ...line,
+  character: characterId ? { id: characterId } : NOBODY,
+});
+/** 还没有选是谁。 */
+export const NOBODY: CharacterRef = { name: '' };
+const isNobody = (ref: CharacterRef) => 'name' in ref && ref.name.trim() === '';
+
+function toOwn(
+  change: RescriptChange,
+  draft: OwnDraft,
+  actions: Readonly<Record<string, string>>,
+): OwnContent | string {
+  switch (change.kind) {
+    case 'title':
+      return { title: draft.title ?? change.after };
+    case 'scene': {
+      const scene = draft.scene ?? change.after;
+      return scene.location.trim() ? { scene } : '请填写地点';
+    }
+    case 'line':
+    case 'line_gone':
+    case 'line_added': {
+      const lines = linesOf(change, draft);
+      return checkLines(lines) || { lines };
+    }
+    case 'action':
+      return { action: actions[change.shotId] ?? change.after ?? change.before };
+    case 'added': {
+      const shots = draft.shots ?? change.draft;
+      return checkShots(change.next, shots) || { shots: tidy(shots) };
+    }
+    default:
+      return '这一处不能自己写';
+  }
+}
+
+function checkLines(lines: readonly OwnLine[]): string {
+  if (lines.some(({ character }) => isNobody(character))) return '有一句台词还没有选是谁说的';
+  return lines.some(({ text }) => text.trim() === '') ? '有一句台词是空的，请写上或者去掉' : '';
+}
+/** 还差什么。都写好时为空。 */
+export function checkShots(paragraphs: readonly number[], { groups, skipped }: OwnShots): string {
+  const shots = groups.flatMap((group) => group.shots);
+  const used = new Set([...skipped, ...shots.flatMap((shot) => shot.paragraphs)]);
+  const left = paragraphs.filter((one) => !used.has(one));
+  if (left.length > 0) return `第 ${left.join('、')} 段还没有放进镜头，也没有标成不用拍`;
+  if (groups.some(({ scene }) => scene && !scene.location.trim())) return '请填写新的一场在哪里';
+  if (shots.some(({ action, lines }) => !action.trim() && lines.length === 0)) {
+    return '有一个新镜头是空的，请写上动作或台词';
+  }
+  if (shots.some(({ durationMs }) => !Number.isInteger(durationMs / 100) || durationMs < 100)) {
+    return '时长请填写秒数，最多一位小数，例如 4 或 4.5';
+  }
+  return checkLines(shots.flatMap((shot) => shot.lines));
+}
+/** 去掉空的场，和没有写称呼的人。 */
+const tidy = (shots: OwnShots): OwnShots => ({
+  ...shots,
+  groups: shots.groups
+    .filter((group) => group.shots.length > 0)
+    .map((group) => ({
+      ...group,
+      shots: group.shots.map((shot) => ({
+        ...shot,
+        cast: shot.cast.filter((one) => !isNobody(one)),
+      })),
+    })),
+});

@@ -8,17 +8,19 @@ import {
   matchKnown,
   shotsOf,
 } from '@green-fruit/shared';
-import { ArrowRight, BadgeCheck, CircleAlert, CircleCheck } from 'lucide-react';
+import { ArrowRight, BadgeCheck, CircleAlert, CircleCheck, FileUp } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { ApiFailure, api } from '../api.ts';
 import { formatBudget } from '../budget.ts';
+import { comparePath } from '../links.ts';
 import { formatYuan } from '../money.ts';
 import { Button, ButtonLink } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { useConfirm } from '../ui/Dialog.tsx';
 import { Popover } from '../ui/Popover.tsx';
 import { notify } from '../ui/Toast.tsx';
+import { ImportDialog } from './ImportDialog.tsx';
 import type { BreakdownEditor } from './useBreakdown.ts';
 
 /** 会新建什么，用上哪些已有的。对上作品里已有的不算新建。 */
@@ -49,6 +51,7 @@ export function ConfirmBar({
   issues,
   budget,
   confirmedElsewhere,
+  usedBy,
   isEditing,
   onShowIssue,
   onShowEditing,
@@ -58,6 +61,8 @@ export function ConfirmBar({
   issues: readonly BreakdownIssue[];
   budget: Budget;
   confirmedElsewhere: string;
+  /** 现在用着这份剧本的那一集。换成别的剧本之后为 null。 */
+  usedBy: string | null;
   /** 还有镜头正在改写，没有点“改好了”。 */
   isEditing: boolean;
   onShowIssue: (issue: BreakdownIssue) => void;
@@ -74,7 +79,7 @@ export function ConfirmBar({
   const blocking = issues.filter((issue) => issue.blocking);
   const [first] = blocking;
 
-  if (saved.confirmed) return <Confirmed saved={saved} />;
+  if (saved.confirmed) return <Confirmed saved={saved} usedBy={usedBy} />;
 
   async function send(draft: Breakdown, again: boolean): Promise<void> {
     try {
@@ -109,7 +114,7 @@ export function ConfirmBar({
   const askSame = () =>
     ask({
       title: '再加一集？',
-      body: `之前导入的剧本里，${confirmedElsewhere}已经确认过，建成了一集。再确认会多出一集，不会替换，也不会改动原来的。`,
+      body: `之前导入的剧本里，${confirmedElsewhere}已经确认过，建成了一集。再确认会多出一集，不会替换，也不会改动原来的。想更新原来的，请到那一份剧本里点“换剧本”。`,
       confirm: '再加一集',
     });
 
@@ -191,9 +196,12 @@ export function ConfirmBar({
   );
 }
 
-function Confirmed({ saved }: { saved: Breakdown }) {
+function Confirmed({ saved, usedBy }: { saved: Breakdown; usedBy: string | null }) {
+  const [importing, setImporting] = useState(false);
   if (!saved.confirmed) return null;
   const { episodeId, at, by } = saved.confirmed;
+  const { work, scriptEpisode } = saved;
+  const isReplaced = usedBy !== episodeId;
   return (
     <section className="action-bar script-confirm" aria-label="确认一">
       <span className="script-confirm-icon done" aria-hidden="true">
@@ -202,12 +210,30 @@ function Confirmed({ saved }: { saved: Breakdown }) {
       <div className="script-confirm-text">
         <h2>已经确认，镜头建好了</h2>
         <p>
-          {by} 在 {new Date(at).toLocaleString('zh-CN')} 确认。这份拆分稿不能再改，要改就去改镜头
+          {isReplaced
+            ? '后来换过剧本，镜头现在对应的不是这一份'
+            : `${by} 在 ${new Date(at).toLocaleString('zh-CN')} 确认。镜头直接在“分镜”里改；剧本改了，用“换剧本”`}
         </p>
       </div>
-      <ButtonLink size="large" to={`/works/${saved.work.id}/settings`}>
-        去做设定
-      </ButtonLink>
+      {isReplaced ? (
+        <>
+          <ButtonLink size="large" to={comparePath(work.id, episodeId)}>
+            看换了什么
+          </ButtonLink>
+          <ButtonLink size="large" to={comparePath(work.id, episodeId, scriptEpisode.id)}>
+            换回这一份
+          </ButtonLink>
+        </>
+      ) : (
+        <>
+          <Button size="large" icon={FileUp} onClick={() => setImporting(true)}>
+            换剧本
+          </Button>
+          <ButtonLink size="large" to={`/works/${work.id}/settings`}>
+            去做设定
+          </ButtonLink>
+        </>
+      )}
       <ButtonLink
         size="large"
         variant="primary"
@@ -217,6 +243,18 @@ function Confirmed({ saved }: { saved: Breakdown }) {
       >
         去看镜头
       </ButtonLink>
+      <ImportDialog
+        open={importing}
+        workId={work.id}
+        replaces={{
+          id: episodeId,
+          label: episodeLabel(scriptEpisode.order, saved.content.title),
+          order: scriptEpisode.order,
+          title: scriptEpisode.title,
+        }}
+        onClose={() => setImporting(false)}
+        onImported={() => {}}
+      />
     </section>
   );
 }

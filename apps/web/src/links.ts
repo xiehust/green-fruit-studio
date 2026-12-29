@@ -6,6 +6,10 @@ import type { HomeTodo, WorkPosition } from '@green-fruit/shared';
 export const scriptPath = (workId: string, scriptEpisodeId?: string | null) =>
   `/works/${workId}/script${scriptEpisodeId ? `?episode=${scriptEpisodeId}` : ''}`;
 
+/** 换剧本：逐处对照。不写 to 时，看以前换过的，或者选一份新的。 */
+export const comparePath = (workId: string, episodeId: string, to?: string) =>
+  `/works/${workId}/script/compare?of=${episodeId}${to ? `&to=${to}` : ''}`;
+
 /** 去设置文字模型，设置好之后能回到剧本的这一集。只有管理员能打开。 */
 export const modelSettingsPath = (workId: string, scriptEpisodeId?: string | null) =>
   `/models?from=${scriptPath(workId, scriptEpisodeId)}`;
