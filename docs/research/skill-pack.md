@@ -157,6 +157,12 @@ EMBEDDED_PG=$PWD/../pg EMBEDDED_TCP=1 npx vitest run packages/db packages/media 
 node prototype/try-agents.mjs
 ```
 
+Mac 上装的是公司内部的 `claude` 时，它会提示没有跑起来。先把公开版装到临时目录，再跑一遍：
+
+```sh
+npm install --prefix ../cc @anthropic-ai/claude-code && export PATH=$PWD/../cc/node_modules/.bin:$PATH
+```
+
 | 看哪里 | 应该看到 | 不是这样时说明什么 |
 | --- | --- | --- |
 | Codex `:read-only`、`:workspace` | socket、端口、公网都是 ✗，读主密钥 ✓ | 如果能连，命令行也能当通道 |
