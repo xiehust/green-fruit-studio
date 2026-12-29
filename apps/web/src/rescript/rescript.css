@@ -222,6 +222,10 @@
   grid-template-columns: 34px minmax(0, 1fr);
 }
 
+.rescript-compare.unclear > div {
+  grid-template-columns: 76px minmax(0, 1fr);
+}
+
 .rescript-compare dt {
   color: var(--text-3);
   font-size: var(--size-small);

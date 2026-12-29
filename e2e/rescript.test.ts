@@ -146,6 +146,22 @@ test('一个镜头的动作有两处要改，一处自己写：看得到合起�
   ).toContainText('全都重写了。');
 });
 
+test('一段里几个人的话分不清：不给照新的改，把新旧两边都摆出来，由主人自己写', async ({ page }) => {
+  const script = `第 1 集 重逢
+1-1 旧站台 夜 外
+阿栀：“走吧，车要开了。”陆沉：“我再等一会儿。”`;
+  const text = '阿栀：走吧，车要开了。她看着远处说：再等一会儿。';
+  await openConfirmed(page, '分不清', { text: script });
+  await openCompare(page, script.replace(/阿栀：.+$/, text));
+  const line = change(page, /^镜头 1 台词/).first();
+  await expect(line).toContainText('这一段里几个人的话分不清，请自己改');
+  await expect(line).toContainText(text);
+  await expect(line).toContainText('陆沉：“我再等一会儿。”');
+  await expect(line.getByRole('radio')).toHaveCount(2);
+  await line.getByText('我自己来', { exact: true }).click();
+  await expect(line.getByLabel('台词', { exact: true })).toHaveValue('走吧，车要开了。');
+});
+
 test('已经配好音、选用过的：写明几个会过期、重做大约多少钱、删掉的花过多少', async ({ page }) => {
   test.setTimeout(60_000);
   const { work, episode } = await openConfirmed(page, '花过钱的');

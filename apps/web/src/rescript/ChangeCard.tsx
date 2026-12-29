@@ -179,7 +179,11 @@ function Details({ change, rescript }: { change: RescriptChange; rescript: Rescr
     case 'line':
       return (
         <>
-          <Compare before={speak(change.before)} after={speak(change.after)} />
+          {change.problems.includes('mixed') ? (
+            <Unclear before={speak(change.before)} change={change} rescript={rescript} />
+          ) : (
+            <Compare before={speak(change.before)} after={speak(change.after)} />
+          )}
           {change.edited && (
             <p className="rescript-problem">
               <TriangleAlert size={14} aria-hidden />
@@ -191,7 +195,11 @@ function Details({ change, rescript }: { change: RescriptChange; rescript: Rescr
     case 'line_gone':
       return <Compare before={speak(change.before)} after={null} />;
     case 'line_added':
-      return <Compare before={null} after={speak(change.after)} />;
+      return change.problems.includes('mixed') ? (
+        <Unclear before={null} change={change} rescript={rescript} />
+      ) : (
+        <Compare before={null} after={speak(change.after)} />
+      );
     case 'action':
       return <Compare before={change.before || '没有写动作'} after={change.after} />;
     case 'shot_gone': {
@@ -313,6 +321,38 @@ function Combined({
         都用我写的这一份
       </Button>
     </div>
+  );
+}
+
+/** 程序分不清时不给建议，把新旧两边的整段都摆出来。 */
+function Unclear({
+  before,
+  change,
+  rescript: { old, next },
+}: {
+  before: ReactNode;
+  change: RescriptChange;
+  rescript: Rescript;
+}) {
+  const textOf = (paragraphs: readonly string[], numbers: readonly number[]) =>
+    numbers.map((one) => paragraphs[one - 1]?.trim()).join('');
+  const sides = [
+    { label: '现在', text: before },
+    { label: '旧的这一段', text: textOf(old.paragraphs, change.old) },
+    { label: '新的这一段', text: textOf(next.paragraphs, change.next) },
+  ];
+  return (
+    <dl className="rescript-compare unclear">
+      {sides.map(
+        ({ label, text }) =>
+          text !== null && (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{text}</dd>
+            </div>
+          ),
+      )}
+    </dl>
   );
 }
 
