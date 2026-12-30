@@ -308,7 +308,7 @@ test.concurrent('旧版本的备份恢复之后自动升级；比程序新的、
     await writeFile(recordPath, record);
   };
   await withRecord({ platform: 'darwin-arm64' }, '是在 darwin-arm64 上做的');
-  await withRecord({ format: 2 }, '请先更新 studio，再恢复');
+  await withRecord({ format: 9 }, '请先更新 studio，再恢复');
   await writeFile(recordPath, '{');
   await refuse('坏了，读不出来');
   await writeFile(recordPath, record);

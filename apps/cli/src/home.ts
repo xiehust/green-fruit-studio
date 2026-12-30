@@ -27,6 +27,8 @@ export interface Home {
   incoming: string;
   /** 正在换数据或者更新时记下做到哪一步，中途断电之后接着做，或者换回来。 */
   pending: string;
+  /** 这一套已经搬到别的电脑去了，有它就不能启动，见 moved.ts。不放在 data 里，它会整个换掉。 */
+  moved: string;
   /** 数据库的 socket。 */
   run: string;
   /**
@@ -89,6 +91,7 @@ export function homeAt(path: string): Home {
     backups: join(root, 'backups'),
     incoming: join(root, 'incoming'),
     pending: join(root, 'pending.json'),
+    moved: join(root, 'moved.json'),
     run,
     studioLock: join(root, 'studio.lock'),
     operationLock: join(root, 'operation.lock'),

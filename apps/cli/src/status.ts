@@ -3,6 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { describeBytes, freeBytes, LOW_DISK_BYTES } from './files.ts';
 import type { Home } from './home.ts';
 import { isStudioLocked } from './lock.ts';
+import { readMoved, STAY } from './moved.ts';
 import { readPending } from './pending.ts';
 import { messageOf } from './problem.ts';
 import { readSecrets, readSettings } from './settings.ts';
@@ -83,6 +84,14 @@ export async function reportStatus(home: Home): Promise<StatusReport> {
         : `正在更新到 ${pending.to.version}。要是没有别的窗口在做，就是上次中断了，执行 gfs start 会接着做完，或者换回 ${pending.from.version}`,
     );
   }
+  const moved = readMoved(home);
+  if (moved) {
+    lines.push(
+      '这一套已经搬到别的电脑去了，不会再启动，作品都还在这里。请用新电脑上的那一套',
+      ...(moved.backup ? [`搬走的那一份在 ${moved.backup}，里面有密钥，拷完可以删掉`] : []),
+      `没有搬成、还是要用这一套的，执行 gfs start ${STAY}`,
+    );
+  }
   const isBroken = isRunning && Boolean(state?.port) && !(await isWebHealthy(state?.port ?? 0));
   if (isLocked && (!state || isLost(state))) {
     lines.push(describeLost(home));
@@ -98,6 +107,8 @@ export async function reportStatus(home: Home): Promise<StatusReport> {
     }
     if (state.portNote) lines.push(state.portNote);
     if (isRunning && !isBroken && state.port) lines.push('', describeAddress(state.port));
+  } else if (moved) {
+    // 上面说过了。
   } else if (state?.status === 'failed') {
     lines.push(`停下了。${describeProblem(state)}`, '看详细的日志：gfs logs');
   } else if (state && state.status !== 'stopped') {
