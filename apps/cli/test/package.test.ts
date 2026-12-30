@@ -19,7 +19,9 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
+import { describeTools } from '@green-fruit/api/agent';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
+import { ask } from '../../../packaging/mcp-answers.ts';
 import { browserOf, processesOf } from '../../../test/support/gfs.ts';
 import { dumpFiles, makeStudio0010 } from '../../../test/support/old-studio.ts';
 import { buildPackage, buildWeb, downloadedFiles } from '../../../test/support/package.ts';
@@ -120,6 +122,22 @@ test.concurrent('离线装好，路径里有空格和中文；用自带的程序
   const gfs = async (...words: string[]) => (await run(link, words, { env, cwd: '/' })).stdout;
   try {
     expect(await gfs('version')).toBe(`${VERSION}\n`);
+    // 接 Codex 时，头两问由 mcp.sh 用打包时存好的应答（result 写在 id 后面的是它），说的是这一版。
+    const { stdout: said } = await run(
+      'sh',
+      [
+        '-c',
+        `printf '%s\\n' "$1" "$2" | "$0" mcp`,
+        link,
+        ask(0, 'server/discover'),
+        ask(1, 'tools/list'),
+      ],
+      { env },
+    );
+    const [hello, list] = said.trim().split('\n');
+    expect(hello).toMatch(/^{"jsonrpc":"2.0","id":0,"result":{/);
+    expect(hello).toContain(`"version":"${VERSION}"`);
+    expect(JSON.parse(list ?? '').result.tools).toHaveLength(describeTools().length + 1);
     const port = await freePort();
     expect(await gfs('start', '--port', String(port))).toContain(`http://127.0.0.1:${port}`);
     expect((await browserOf(home).signIn()).statusCode).toBe(200);

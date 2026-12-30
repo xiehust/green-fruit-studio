@@ -1,12 +1,15 @@
-import { execFile } from 'node:child_process';
-import { mkdirSync, readdirSync, statSync } from 'node:fs';
+import { execFile, spawn } from 'node:child_process';
+import { copyFileSync, mkdirSync, readdirSync, statSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
+import { text } from 'node:stream/consumers';
 import { promisify } from 'node:util';
 import { describeTools } from '@green-fruit/api/agent';
 import type { AgentOverview } from '@green-fruit/shared';
 import { SUPPORTED_PROTOCOL_VERSIONS } from '@modelcontextprotocol/server';
 import { vi } from 'vitest';
+import { ask, writeMcpAnswers } from '../../../packaging/mcp-answers.ts';
 import { browserOf, gfsOk, kill, pidsOf } from '../../../test/support/gfs.ts';
 import { test } from '../../../test/support/home-test.ts';
 import { startMcp } from '../../../test/support/mcp.ts';
@@ -49,6 +52,61 @@ test('先应答的“你好”，和程序库自己说的一样', async ({ empty
     expect(hello).toEqual({ ...own, protocolVersion });
     await leave();
   }
+});
+
+test('Codex 的头两问由 mcp.sh 应答，和 Node 说的一字不差；别的写法原样交给 Node', async ({
+  emptyHome,
+  expect,
+}) => {
+  const { root } = await emptyHome();
+  const source = join(import.meta.dirname, '../src');
+  await writeMcpAnswers(join(source, '../../..'), join(root, 'mcp-answers'));
+  copyFileSync(join(source, 'mcp.sh'), join(root, 'mcp.sh'));
+  /** 说几句，返回得到的每一行。 */
+  const say = async (command: string[], lines: string[]) => {
+    const [file = '', ...args] = command;
+    const child = spawn(file, args, {
+      env: { PATH: process.env.PATH, GREEN_FRUIT_HOME: root },
+      stdio: ['pipe', 'pipe', 'inherit'],
+    });
+    child.stdin.end(lines.map((line) => `${line}\n`).join(''));
+    return (await text(child.stdout)).split('\n').slice(0, -1);
+  };
+  // 代替 Node：写出交给它的是哪几句。
+  const handed = ['sh', '-c', 'printf "先看 %s\\n" "$GREEN_FRUIT_MCP_LINE"; exec cat'];
+  const quick = (...lines: string[]) => say(['sh', join(root, 'mcp.sh'), ...handed], lines);
+
+  const [discover, list] = [ask(7, 'server/discover'), ask(12, 'tools/list')];
+  const own = await say([process.execPath, join(source, 'main.ts'), 'mcp'], [discover, list]);
+  const [hello = '', tools = '', ...rest] = await quick(discover, list, '第三句');
+  expect([hello, tools].map((line) => JSON.parse(line))).toEqual(
+    own.map((line) => JSON.parse(line)),
+  );
+  expect(rest).toEqual(['先看 ', '第三句']);
+
+  // Claude Code 的编号是字，旧的协议、更新的协议、顺序不一样、接着读下一页的，都不认，一个字也不变。
+  const others = [
+    discover.replace('"id":7', '"id":"probe-\\n1"'),
+    discover.replace('2026-07-28', '2099-01-01'),
+    discover.replace('server/discover', 'initialize'),
+    list,
+    'null',
+    '%s $(id) `id` \\',
+  ];
+  for (const line of others) expect(await quick(line, list)).toEqual([`先看 ${line}`, list]);
+  const paged = list.replace('"params":{', '"params":{"cursor":"x",');
+  expect((await quick(discover, paged)).slice(1)).toEqual([`先看 ${paged}`]);
+  // 没有存好的回答，或者一句都没有说。
+  expect(await quick()).toEqual(['先看 ']);
+  await rm(join(root, 'mcp-answers'), { recursive: true });
+  expect(await quick(discover)).toEqual(['先看 ', discover]);
+
+  // 交过去的那一句，Node 真的先应答它。
+  const node = [process.execPath, join(source, 'main.ts'), 'mcp'];
+  await writeMcpAnswers(join(source, '../../..'), join(root, 'mcp-answers'));
+  const probe = discover.replace('"id":7', '"id":"probe"');
+  const answers = await say(['sh', join(root, 'mcp.sh'), ...node], [probe, list]);
+  expect(answers.map((line) => JSON.parse(line).id)).toEqual(['probe', 12]);
 });
 
 test('正在运行的 studio 是另一版、工具不一样时，请它重新读清单', async ({ emptyHome, expect }) => {
