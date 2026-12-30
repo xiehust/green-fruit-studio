@@ -45,7 +45,7 @@ export class Slot {
   constructor(onSettled: (slot: Slot) => void, onProgress: (slot: Slot) => void) {
     this.#onSettled = onSettled;
     const video = this.#video;
-    // 声音只用配音。视频里的人声、环境声和音乐混在一条声音里，分不开，所以整个静音。
+    // 声音都由 Sounds 放，包括视频自己的：这里的画面要追赶声音，会调快调慢，声音不能跟着变。
     video.muted = true;
     video.playsInline = true;
     video.disablePictureInPicture = true;

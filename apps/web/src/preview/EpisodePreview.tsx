@@ -359,7 +359,7 @@ function useSelection({
 const ECHO_MS = 3000;
 
 function Stage({
-  timeline: { aspectRatio },
+  timeline: { aspectRatio, shots },
   state,
   shot,
   host,
@@ -370,7 +370,8 @@ function Stage({
   host: React.RefObject<HTMLDivElement | null>;
 }) {
   const { hasCaptions } = usePreferences();
-  const line = shot?.lines.find(({ lineId }) => lineId === state.lineId);
+  // 可能是前一个镜头的，说到这里还没有说完。
+  const line = shots.flatMap(({ lines }) => lines).find(({ lineId }) => lineId === state.lineId);
   const isFailed = shot && state.failedShots.includes(shot.shotId);
   return (
     <div className={classes('preview-stage', aspectRatio === '9:16' ? 'tall' : 'wide')}>
