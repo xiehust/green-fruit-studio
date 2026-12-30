@@ -130,7 +130,7 @@ export interface RespokenLine extends TimeSpan {
   missedMs: number;
   /** 旁边另外响了一小截有多久，例如喘气，已经不算在上面里。 */
   extraMs: number;
-  /** 前后都有停顿，分得开。 */
+  /** 前后都有停顿，分得开；最后一句说完之后视频还没有完。 */
   isApart: boolean;
 }
 /** 像到这个程度，才当作视频里就是那段录音。原样留下的在 0.8 以上，模型重新念的在 0.5 以下。 */

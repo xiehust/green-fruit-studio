@@ -20,7 +20,7 @@ import {
   scriptClient,
 } from '../../../test/support/script-client.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
-import { readRows } from '../src/rescript-undo.ts';
+import { hashOf, readRows } from '../src/rescript-undo.ts';
 import { change, completeJobs, settingsClient } from './support.ts';
 
 let studio: Studio;
@@ -127,6 +127,12 @@ const follow = (changes: RescriptChange[]): RescriptDecision[] =>
   changes.map((one) => ({
     key: one.key,
     choice: one.choices.includes('follow') && one.preset === null ? 'follow' : 'keep',
+  }));
+/** 能照新的改的都改，删掉的也算。 */
+const followAll = (changes: RescriptChange[]): RescriptDecision[] =>
+  changes.map(({ key, choices }) => ({
+    key,
+    choice: choices.includes('follow') ? 'follow' : 'keep',
   }));
 const shotWith = (shots: Shot[], words: string): Shot => {
   const found = shots.find(
@@ -1121,22 +1127,87 @@ test('一个镜头的动作有两处决定时，预览给出合起来的样子',
   expect((await settings.readShot(first.id)).action).toBe(after);
 });
 
-test('studio 更新后表里加了列，以前换过的不能撤销，写明是因为更新', async () => {
+test('studio 更新后表里加了列，以前换过的照旧能撤销：内容和原来一样，新的列用默认的', async () => {
   const story = await newEpisode();
   const { episode } = story;
+  const before = await shotsOf(episode);
   const nextId = await importNext(story, (text) => {
-    text[4] = '陆沉：走吧。';
+    text[3] = '阿栀：走吧。';
+    text.splice(4, 2);
   });
-  await rescript(episode.id, nextId, follow((await compare(story, nextId)).plan.changes));
-  await studio.pool.query('alter table shots add column added_later integer not null default 0');
-  const [record] = await recordsOf(episode.id);
-  await studio.pool.query('alter table shots drop column added_later');
-  expect(record?.undo).toEqual({
-    can: false,
-    turnsReal: [],
-    why: expect.stringContaining('studio 更新过'),
-    place: null,
-  });
+  await rescript(episode.id, nextId, followAll((await compare(story, nextId)).plan.changes));
+  expect((await shotsOf(episode)).length).toBeLessThan(before.length);
+  await studio.pool.query(`
+    alter table shots add column added_later integer not null default 7;
+    alter table lines add column added_later integer not null default 7`);
+  try {
+    const [record] = await recordsOf(episode.id);
+    expect(record?.undo).toMatchObject({ can: true, why: '' });
+    const undone = await undo(record?.id ?? '');
+    expect(undone.statusCode, undone.body).toBeLessThan(300);
+    const { rows } = await studio.pool.query(
+      'select distinct added_later from lines union select added_later from shots',
+    );
+    expect(rows).toEqual([{ added_later: 7 }]);
+  } finally {
+    await studio.pool.query(`
+      alter table shots drop column added_later;
+      alter table lines drop column added_later`);
+  }
+  const contentOf = (shots: Shot[]) =>
+    shots.map(({ id, action, durationMs, cast, lines }) => ({
+      id,
+      action,
+      durationMs,
+      cast,
+      lines,
+    }));
+  expect(contentOf(await shotsOf(episode))).toEqual(contentOf(before));
+});
+
+test('能设停顿之前换过的：更新之后能撤销，停顿都是平常的；更新之后又改过停顿的，不能撤销', async () => {
+  const setUp = async () => {
+    const story = await newEpisode();
+    const { episode } = story;
+    const before = await shotsOf(episode);
+    const nextId = await importNext(story, (text) => {
+      text[3] = '阿栀：走吧。';
+      text.splice(4, 2);
+    });
+    const { plan } = await compare(story, nextId);
+    const { records } = await rescript(episode.id, nextId, followAll(plan.changes));
+    const id = records[0]?.id ?? '';
+    // 改成那时存下来的样子，里面没有停顿。
+    const now = await readRows(studio.db, episode.id);
+    const old = <T extends object>(rows: T[]) =>
+      rows.map((row) =>
+        Object.fromEntries(Object.entries(row).filter(([key]) => key !== 'pause_ms')),
+      );
+    const { rows } = await studio.pool.query('select before from rescripts where id = $1', [id]);
+    const saved = { ...rows[0].before, lines: old(rows[0].before.lines) };
+    const hash = hashOf({ ...now, lines: old(now.lines) } as typeof now);
+    await studio.pool.query('alter table rescripts disable trigger user');
+    await studio.pool.query('update rescripts set before = $1, after_hash = $2 where id = $3', [
+      JSON.stringify(saved),
+      hash,
+      id,
+    ]);
+    await studio.pool.query('alter table rescripts enable trigger user');
+    return { episode, before, id };
+  };
+  const one = await setUp();
+  expect((await undo(one.id)).statusCode).toBeLessThan(300);
+  const linesIn = (shots: Shot[]) => shots.map(({ id, lines }) => ({ id, lines }));
+  expect(linesIn(await shotsOf(one.episode))).toEqual(linesIn(one.before));
+
+  const two = await setUp();
+  const shot = (await shotsOf(two.episode)).find(({ lines }) => lines.length > 0) as Shot;
+  await settings.saveShot(shot, { lines: shot.lines.map((line) => ({ ...line, pauseMs: 900 })) });
+  const refused = await undo(two.id);
+  expect([refused.statusCode, refused.body]).toEqual([
+    409,
+    expect.stringContaining('之后又改过这一集'),
+  ]);
 });
 
 test('删镜头先等着场，不会和换剧本互相等', async () => {

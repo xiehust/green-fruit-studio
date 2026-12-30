@@ -109,11 +109,8 @@ export async function whyNotUndo(
     .executeTakeFirstOrThrow();
   const before = all as BeforeRescript;
   const now = await readRows(db, episodeId);
-  if (hashOf(now) !== after_hash) {
-    const text = hasNewColumns(before, now)
-      ? 'studio 更新过，这一次是更新之前换的，内容对不上了'
-      : '之后又改过这一集，撤销会丢掉那些修改';
-    return { text, place: null };
+  if (hashOf(now) !== after_hash && hashOf(withoutNewColumns(before, now)) !== after_hash) {
+    return { text: '之后又改过这一集，撤销会丢掉那些修改', place: null };
   }
   const added = (table: 'shots' | 'segments' | 'lines') => {
     const old = new Set(before[table].map((row) => row.id));
@@ -178,12 +175,24 @@ export async function whyNotUndo(
   return { text, place: null };
 }
 
-/** 表里后来加了列。 */
-const hasNewColumns = (before: EpisodeRows, now: EpisodeRows) =>
-  (['scenes', 'segments', 'shots', 'cast', 'lines', 'sources'] as const).some((table) => {
-    const [old, one] = [before[table][0], now[table][0]];
-    return old && one && Object.keys(one).some((column) => !(column in old));
+/** 能换剧本之后才加的列。换之前表里一行都没有时，看不出当时有哪些列，靠它知道。以后再加列也写进来。 */
+const ADDED_LATER = ['pause_ms'];
+const TABLES = ['scenes', 'segments', 'shots', 'cast', 'lines', 'sources'] as const;
+
+/**
+ * studio 更新之后表里可能多了列。去掉换剧本时还没有的，和当时一样了再比。主人改过新的那一列时，镜头的版本也变了，照样
+ * 对不上。
+ */
+function withoutNewColumns(before: EpisodeRows, now: EpisodeRows): EpisodeRows {
+  const trimmed = TABLES.map((table) => {
+    const [old] = before[table];
+    const isOld = (column: string) => (old ? column in old : !ADDED_LATER.includes(column));
+    const trim = (row: object) =>
+      Object.fromEntries(Object.entries(row).filter(([column]) => isOld(column)));
+    return [table, now[table].map(trim)];
   });
+  return { ...now, ...Object.fromEntries(trimmed) };
+}
 
 /** 这几个镜头、段和台词的生成任务和选用。删掉之后数据库会断开，撤销时照着接回去。 */
 export async function readLinks(
@@ -250,17 +259,14 @@ export async function restoreRows(
   `.execute(trx);
   const lineColumns = ['character_id', 'position', 'text', 'tone', 'offscreen', 'pause_ms'];
   await sql`
-    insert into lines select * from jsonb_populate_recordset(null::lines, ${toJson(before.lines)})
-    on conflict (id) do update set ${assign(lineColumns)}`.execute(trx);
+    ${insertRows('lines', before.lines)}
+    on conflict (id) do update set ${assign(lineColumns, before.lines)}`.execute(trx);
   for (const [table, rows] of [
     ['shot_cast', before.cast],
     ['shot_sources', before.sources],
   ] as const) {
     await trx.deleteFrom(table).where('shot_id', '=', anyOf(shotIds)).execute();
-    await sql`
-      insert into ${sql.table(table)}
-      select * from jsonb_populate_recordset(null::${sql.table(table)}, ${toJson(rows)})
-    `.execute(trx);
+    await insertRows(table, rows).execute(trx);
   }
 
   // 换剧本时新加的。先删镜头，再删段和场。
@@ -293,8 +299,19 @@ export async function restoreRows(
 }
 
 const toJson = (rows: readonly object[]) => sql`${JSON.stringify(rows)}::jsonb`;
-const assign = (columns: readonly string[]) =>
-  sql.join(columns.map((column) => sql`${sql.ref(column)} = excluded.${sql.ref(column)}`));
+/** 只写存下来时就有的列。后来加的，重新加回来的行用默认的，还在的行不动。 */
+function insertRows(table: string, rows: readonly object[]) {
+  const columns = sql.join(Object.keys(rows[0] ?? { id: '' }).map((column) => sql.ref(column)));
+  return sql`
+    insert into ${sql.table(table)} (${columns})
+    select ${columns} from jsonb_populate_recordset(null::${sql.table(table)}, ${toJson(rows)})`;
+}
+const assign = (columns: readonly string[], [first]: readonly object[]) =>
+  sql.join(
+    columns
+      .filter((column) => !first || column in first)
+      .map((column) => sql`${sql.ref(column)} = excluded.${sql.ref(column)}`),
+  );
 
 async function restoreTable(
   trx: Transaction<Database>,
@@ -308,10 +325,9 @@ async function restoreTable(
   // version 不同，就是换剧本时改过内容，改回去也算一次修改。
   const isChanged = sql`(${now}.version <> excluded.version)`;
   await sql`
-    insert into ${now}
-    select * from jsonb_populate_recordset(null::${now}, ${toJson(complete)})
+    ${insertRows(table, complete)}
     on conflict (id) do update set
-      ${assign(COLUMNS[table])},
+      ${assign(COLUMNS[table], complete)},
       version = ${now}.version + ${isChanged}::int,
       save_id = case when ${isChanged} then ${saveId}::uuid else ${now}.save_id end`.execute(trx);
 }

@@ -26,6 +26,8 @@ const CLEAR_DB = 12;
 /** 这么短的停顿不算停，例如字和字之间；这么短的声音不算说话，例如“咔”的一声。单位是格。 */
 const SHORT_PAUSE = 6;
 const SHORT_SOUND = 4;
+/** 话说完之后，视频至少还有这么久。单位是格。 */
+const AFTER_LAST = 3;
 /** 两句交界的地方，附近这么近有停顿的，就在停顿那里分开。单位是格。 */
 const SNAP = 22;
 /** 对齐时，一步只有一边往前走，要多算一点，不然会一直停着等。 */
@@ -109,7 +111,11 @@ export async function alignSpeech(
       stuckMs: one.stuck * HOP_MS,
       missedMs: one.missed * HOP_MS,
       extraMs: lengthOf(own) * HOP_MS,
-      isApart: video.isClear && one.isApart && found[index - 1]?.isApart !== false,
+      isApart:
+        video.isClear &&
+        one.isApart &&
+        found[index - 1]?.isApart !== false &&
+        !(index === found.length - 1 && video.isCutOff),
     };
   });
 }
@@ -152,13 +158,13 @@ function matchedIn(steps: readonly Step[], { at }: Speech, { from, to }: Span): 
   return new Set(own.map(({ i }) => i)).size / (to - from);
 }
 
-function without({ frames, at, runs, isClear }: Speech, run: Span): Speech {
+function without({ frames, at, runs, ...rest }: Speech, run: Span): Speech {
   const keeps = at.map((one) => one < run.from || one >= run.to);
   return {
     frames: frames.filter((_, index) => keeps[index]),
     at: at.filter((_, index) => keeps[index]),
     runs: runs.filter((one) => one !== run),
-    isClear,
+    ...rest,
   };
 }
 
@@ -205,6 +211,8 @@ interface Speech {
   at: number[];
   runs: Span[];
   isClear: boolean;
+  /** 一直说到最后一刻，可能被切掉了。 */
+  isCutOff: boolean;
 }
 
 function describe(samples: Float32Array): Speech {
@@ -224,7 +232,8 @@ function describe(samples: Float32Array): Speech {
   const floor = bands.reduce((most, own) => Math.max(most, ...own), 0) * FLOOR;
   const shapes = bands.map((own) => cepstrumOf(own, floor));
   const frames = normalize(at.map((index) => withChange(shapes, index))).map(toUnit);
-  return { frames, at, runs, isClear: loud - quiet >= CLEAR_DB };
+  const isCutOff = count - (runs.at(-1)?.to ?? 0) < AFTER_LAST;
+  return { frames, at, runs, isClear: loud - quiet >= CLEAR_DB, isCutOff };
 }
 
 function runsOf(isSpeaking: readonly boolean[]): Span[] {

@@ -7,7 +7,12 @@ import {
   shotCutOf,
   unusedCutOf,
 } from './final-cut.ts';
-import type { EpisodeTimeline, TimelineShot, TimelineVoice } from './timeline.ts';
+import {
+  type EpisodeTimeline,
+  playsVideo,
+  type TimelineShot,
+  type TimelineVoice,
+} from './timeline.ts';
 
 /*
  * 成片还差什么、现在的设置是什么，写成给人看的话。网页和 agent 用同一份，说法才一样。
@@ -45,7 +50,7 @@ const KINDS: readonly {
     text: (count) => `${count} 个镜头的视频可能过期`,
   },
   {
-    test: ({ lines }) => lines.some(({ speech }) => speech === null),
+    test: ({ lines, voice }) => !playsVideo(voice) && lines.some(({ speech }) => speech === null),
     text: (count) => `${count} 个镜头有台词还没有配音，没有声音`,
   },
   {
@@ -59,6 +64,11 @@ const KINDS: readonly {
   {
     test: (shot, { shots }) => unusedCutOf(shots, shot) !== undefined,
     text: (count) => `${count} 个镜头换了候选，原来裁的没有用上`,
+    isMinor: true,
+  },
+  {
+    test: ({ voice }) => voice === 'respoken',
+    text: (count) => `${count} 个镜头的台词是视频里重新说的，导出之前听一遍`,
     isMinor: true,
   },
   {

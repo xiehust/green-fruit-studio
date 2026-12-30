@@ -212,7 +212,7 @@ export function suggestTimes(shots: readonly TimelineShot[]): VoiceChoice['lines
 }
 
 /**
- * 选了只放视频自己的声音，却没有用上：选过之后台词加减过、改过字，或者镜头改长了接不上。shot 是 applyVoices 之后的。
+ * 选了只放视频自己的声音，却没有用上：选过之后台词加减过、改过字，或者镜头改长了接不上；写的时间超过视频的也不用。shot 是 applyVoices 之后的。
  */
 export const hasUnusedVoice = (voices: readonly VoiceChoice[], shot: TimelineShot) =>
   voiceChoiceOf(voices, shot)?.use === 'video' && shot.voice !== 'chosen' && shot.lines.length > 0;
@@ -249,10 +249,12 @@ function placeChosen(
   { use, lines }: VoiceChoice,
 ): Map<string, SpokenShot> | null {
   const now = shots.flatMap((shot) => shot.lines);
+  const videoMs = shots[0]?.picture.kind === 'video' ? shots[0].picture.videoMs : 0;
   const fits =
     use === 'video' &&
     now.length > 0 &&
     now.length === lines.length &&
+    (lines.at(-1)?.endMs ?? 0) <= videoMs &&
     now.every(({ lineId, text }, at) => lines[at]?.lineId === lineId && lines[at]?.text === text);
   if (!fits) return null;
   let at = 0;

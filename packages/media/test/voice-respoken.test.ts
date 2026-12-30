@@ -33,6 +33,11 @@ const again = speak(1, { seconds: 3.8, pace: 1.15, pause: 1.4, pitch: 1.04 });
 const slower = again.length / 16_000;
 const after = 6.05 - 0.32 - slower;
 const other = speak(2, { seconds: 1.8, pitch: 0.97, pace: 1.02 });
+/** 最后面没有一点空的。 */
+const untilEnd = other.slice(
+  0,
+  other.findLastIndex((one) => Math.abs(one) > 0.05),
+);
 const video = join(0.32, again, after, other, 0.3);
 
 test('照着重新说了一遍，第一句拉长了，第二句晚了 1.3 秒：认得出来，开口和说完的时间都对', async () => {
@@ -76,6 +81,7 @@ test.each([
   ['先后反了', join(0.32, other, 1, again, 0.3)],
   ['第二句说到一半就完了', join(0.32, again, after, other.slice(0, 16_000))],
   ['第二句最后一个字被切掉', join(0.32, again, after, other.slice(0, -0.35 * 16_000))],
+  ['一直说到视频最后一刻，不知道说完没有', join(0.32, again, after, untilEnd)],
 ])('不能认错：%s', async (_, heard) => {
   expect(isFound(await find(heard, first, second))).toBe(false);
 });

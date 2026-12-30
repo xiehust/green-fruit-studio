@@ -198,6 +198,17 @@ test('主人选了只放视频自己的声音：同一个视频的镜头一起�
     [320, 3600],
     [4500, 7950],
   ]);
+  // 录音没有了也不要紧，放的是视频里的；是重新说的，导出之前提醒听一遍，不拦着。
+  const gapsWith = (voice: TimelineShot['voice']) =>
+    gapsOf(
+      timelineOf({ seconds: 5, lines: [[300, 900]], voice, hasSpeech: false }).shots,
+      settings(),
+    );
+  expect(gapsWith('chosen')).toEqual([]);
+  expect(gapsWith('respoken')).toMatchObject([
+    { text: '1 个镜头的台词是视频里重新说的，导出之前听一遍', isMinor: true },
+  ]);
+  expect(gapsWith('files')).toMatchObject([{ text: expect.stringContaining('还没有配音') }]);
   // 配音不再另外放。
   expect(toExportPlan(plan).cues.map(({ mediaId }) => mediaId)).toEqual(['声音']);
 });
@@ -234,6 +245,8 @@ test('台词改过、加减过，换了候选，或者视频没有声音：选�
     1, 2,
   ]);
   expect(unused([{ ...good, lines: good.lines.slice(1) }])).toHaveLength(1);
+  // 直接调用接口写了超过视频的时间。
+  expect(unused([chosen([320, 3600], [4500, 3_600_000])])).toHaveLength(1);
   const mute = {
     ...timeline,
     shots: timeline.shots.map((shot) => ({
