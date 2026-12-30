@@ -17,6 +17,8 @@ export const CHANGE_KINDS = [
   'scripts',
   /** 成片的裁切、字幕和音乐。 */
   'final',
+  /** 导出的成片，做的途中一直在变。 */
+  'exports',
   /** 首页收起的提醒。 */
   'reminders',
   'models',

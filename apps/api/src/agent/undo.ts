@@ -184,12 +184,24 @@ export async function applyUndo(
         // 已经由主人删掉了，正是要的结果。
         if (now === null) break;
         if (now === seen && (await remove({ db, call }, what, id))) break;
-        if (kind === 'create') throw moved(what, '建好之后又改过，或者已经用上了');
+        if (kind === 'create') throw moved(what, await whyKept(db, what, id));
         kept.push(`${LABELS[what]}“${await nameOf(db, what, id)}”`);
       }
     }
   }
   return kept;
+}
+
+/** 新建的为什么不能删。成片页离得远，主人不一定想得到是那里，所以写明。 */
+async function whyKept(db: Kysely<Database>, what: Creatable, id: string): Promise<string> {
+  if (what === 'episodes') {
+    const find = (table: 'exports' | 'final_cuts') =>
+      db.selectFrom(table).select('episode_id').where('episode_id', '=', id).limit(1).execute();
+    const kept = '改回去会一起删掉';
+    if ((await find('exports')).length > 0) return `在成片页导出过，${kept}`;
+    if ((await find('final_cuts')).length > 0) return `在成片页配过裁切、字幕或音乐，${kept}`;
+  }
+  return '建好之后又改过，或者已经用上了';
 }
 
 /** 换回原来的分法，也换回那时用的模型，可能从模拟或自己部署的变回花钱的，要主人看过才做。 */
@@ -626,14 +638,22 @@ async function readState(db: Kysely<Database>, what: Creatable, id: string) {
         .select('jobs.id')
         .where('scenes.episode_id', '=', id)
         .execute();
-      // 主人配好的字幕、音乐和裁切，删掉这一集时会一起没有。没有时不写进来：以前记下的办法里没有这一项，加了就对不上。
+      // 主人配好的字幕、音乐和裁切，还有导出过的，删掉这一集时会一起没有。没有时不写进来：以前记下的办法里没有这一项，加了就对不上。
       const cut = await db
         .selectFrom('final_cuts')
         .select('save_id')
         .where('episode_id', '=', id)
         .executeTakeFirst();
-      const state = { ...row, scenes, segments, shots, jobs: jobs.length };
-      return cut ? { ...state, cut } : state;
+      const exports = await db
+        .selectFrom('exports')
+        .select('id')
+        .where('episode_id', '=', id)
+        .execute();
+      return {
+        ...{ ...row, scenes, segments, shots, jobs: jobs.length },
+        ...(cut ? { cut } : {}),
+        ...(exports.length > 0 ? { exports: exports.length } : {}),
+      };
     }
   }
 }

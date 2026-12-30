@@ -143,7 +143,8 @@ export async function startOmni({ port: wanted = 0 }: { port?: number } = {}) {
 
   /** 锁住的录音原样留在成片里。成片比请求的长两帧。 */
   async function makeVideo({ id, request }: OmniJob): Promise<Buffer> {
-    const output = join(directory, `${id}.mp4`);
+    // 同一个可能下载几次，各写各的。
+    const output = join(directory, `${id}-${crypto.randomUUID()}.mp4`);
     const length = String(request.seconds + 0.08);
     const small = request.size === '720x1280' ? '180x320' : '320x180';
     const sound = join(directory, `${id}.wav`);

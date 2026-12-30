@@ -1,5 +1,4 @@
-import { mediaUrl } from '@green-fruit/shared';
-import type { Cue } from './cues.ts';
+import { CUE_FADE_MS, type Cue, mediaUrl } from '@green-fruit/shared';
 
 interface SoundEvents {
   /** 有一段下载好了，或者确定读不到。 */
@@ -13,8 +12,7 @@ interface Sound {
   failed: boolean;
 }
 
-/** 从中间切开的声音，两头用这么久渐入渐出。 */
-const FADE_S = 0.005;
+const FADE_S = CUE_FADE_MS / 1000;
 
 /**
  * 预演的声音：配音，和视频自己的声音。提前下载并解码附近几段，再按声卡的时钟排好开始的时间，所以和画面差多少只取决于画面。
