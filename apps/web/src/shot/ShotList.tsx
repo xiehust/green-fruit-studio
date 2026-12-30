@@ -682,9 +682,7 @@ function ShotMenu({
       const beside = shots[at + 1] ?? shots[at - 1];
       await navigate(
         beside ? `/shots/${beside.id}` : episodeId ? episodeShotsPath(episodeId) : '/works',
-        {
-          replace: true,
-        },
+        { replace: true, state: { deleted: shot.id } },
       );
     });
   }

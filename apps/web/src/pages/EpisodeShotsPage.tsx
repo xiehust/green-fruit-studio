@@ -1,6 +1,6 @@
 import type { Episode } from '@green-fruit/shared';
 import { Clapperboard, MapPin } from 'lucide-react';
-import { Navigate, useParams } from 'react-router';
+import { Navigate, useLocation, useParams } from 'react-router';
 import { LoadedView } from '../LoadedView.tsx';
 import { NotLoaded } from '../shell/NotLoaded.tsx';
 import { useTitle } from '../shell/Page.tsx';
@@ -30,6 +30,7 @@ function Opened({ loaded: { id, work } }: { loaded: Episode }) {
   // 知道是哪部作品的哪一集之后，左边的列表和进度才开始读。
   useEnterWork(work.id, id);
   const { episode, progress, shots, failed, retry } = useEpisodeShots();
+  const deleted: unknown = useLocation().state?.deleted;
   if (episode?.id !== id || (shots.length > 0 && !progress)) {
     return (
       <div className="workspace-main without-inspector">
@@ -41,7 +42,8 @@ function Opened({ loaded: { id, work } }: { loaded: Episode }) {
       </div>
     );
   }
-  const first = firstShot(shots);
+  // 刚删掉的那个，左边的列表可能还没有去掉，不能又回到它。
+  const first = firstShot(shots.filter((shot) => shot.id !== deleted));
   if (first) return <Navigate to={shotPath(first)} replace />;
   return (
     <div className="workspace-main without-inspector" tabIndex={-1}>
