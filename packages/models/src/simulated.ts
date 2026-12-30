@@ -274,7 +274,7 @@ export function createSimulatedImageVendor(
     model,
     simulated: true,
     async generate(request) {
-      const { image: _image, scenario, ...payload } = request;
+      const { images: _images, scenario, ...payload } = request;
       await receive(db, { id: `sim-${randomUUID()}`, kind: 'image', scenario, payload });
       if (scenario === 'submit_timeout') await neverAnswer(stepMs);
       await sleep(stepMs / 2);

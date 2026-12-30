@@ -16,6 +16,7 @@ import {
 } from '@green-fruit/shared';
 import { beyondLimit } from './clip-tokens.ts';
 import type { ImagePromptBasis, WrittenImagePrompt } from './image-prompt.ts';
+import { minimaxImage } from './minimax/image-model.ts';
 import { findNames } from './names.ts';
 import type { NameEntry } from './snapshot.ts';
 import type { VendorIdentity } from './video.ts';
@@ -25,8 +26,9 @@ import type { VendorIdentity } from './video.ts';
  * - sheet：照着底图的结构，一次画出正面、侧面和脸部特写，所以三张一定是同一个人。
  * - place：照着一张图的画风画地点。
  * - recolor：给出好的图里的一样东西换颜色，其余不变。三视图的三格一起变。
+ * - edit：照着一句话改出好的图，其余不变。
  */
-export type ImageOperation = 'sheet' | 'place' | 'recolor';
+export type ImageOperation = 'sheet' | 'place' | 'recolor' | 'edit';
 
 /** 供应商那边的一个接口。 */
 export interface ImageEndpoint {
@@ -45,12 +47,22 @@ export interface ImageModel {
   simulated: boolean;
   /** 用哪种供应商的接口。模拟的为 null。 */
   protocol: Protocol | null;
+  /**
+   * 提示词用哪种语言写。en 只看得清一小段英文，要先请语言模型整理（recipeOf）；zh 直接用主人写的中文拼
+   * （image-direct.ts），也能同时看几张参考图。
+   */
+  language: 'en' | 'zh';
+  /** 每多带一张参考图，多多少分。不能多带的为 null。 */
+  referenceCents: number | null;
+  /** 在哪里运行，给人看的。 */
   region: string;
   priceNote: string;
   /** 供应商停用它的日期。没有公布时为 null。 */
   retiresOn: string | null;
   /** 在那里核对有没有扣过费。模拟的没有。 */
   consoleUrl: string | null;
+  /** 第一次用之前要说明的：内容会发到哪里、保留多久。没有要说的为 null。 */
+  uploadNote: string | null;
   /** 不能做的为 null。 */
   operations: Record<ImageOperation, ImageEndpoint | null>;
 }
@@ -72,15 +84,19 @@ export const STABILITY_ON_BEDROCK: ImageModel = {
   label: 'Stability 图片服务',
   simulated: false,
   protocol: 'bedrock',
+  language: 'en',
+  referenceCents: null,
   // 只在三个美国区域有。固定用试过的这个，不跟着供应商填的区域走。
   region: 'us-west-2',
   priceNote: describeUsd(STABILITY_USD_CENTS, '张'),
   retiresOn: '2027-05-09',
   consoleUrl: 'https://console.aws.amazon.com/billing/home',
+  uploadNote: null,
   operations: {
     sheet: stability('control-structure', 'Control Structure'),
     place: stability('style-guide', 'Style Guide'),
     recolor: stability('search-recolor', 'Search and Recolor'),
+    edit: null,
   },
 };
 
@@ -96,13 +112,19 @@ export const SIMULATED_IMAGE_MODEL: ImageModel = {
 };
 
 /** 能选的真实图片模型。接新的一家时加在这里，并实现 ImageVendor。 */
-export const IMAGE_MODELS: readonly ImageModel[] = [STABILITY_ON_BEDROCK];
+export const IMAGE_MODELS: readonly ImageModel[] = [minimaxImage('cn'), STABILITY_ON_BEDROCK];
+/** 有几个站点的，各站点的写法不一样，都在这里。 */
+const EVERY_IMAGE_MODEL = [...IMAGE_MODELS, minimaxImage('intl')];
 /** 图片任务记的是具体的接口叫什么，由它找到去哪里核对扣费。 */
 export const imageConsoleOf = (label: string): string | null =>
-  IMAGE_MODELS.find(({ operations }) =>
+  EVERY_IMAGE_MODEL.find(({ operations }) =>
     Object.values(operations).some((endpoint) => endpoint?.label === label),
   )?.consoleUrl ?? null;
-export const findImageModel = (id: string) => IMAGE_MODELS.find((model) => model.id === id);
+/** region 是供应商选的站点，只有 MiniMax 有。 */
+export const findImageModel = (id: string, region: string | null = null) =>
+  id === minimaxImage('cn').id
+    ? minimaxImage(region === 'intl' ? 'intl' : 'cn')
+    : IMAGE_MODELS.find((model) => model.id === id);
 
 const DAY_MS = 24 * 60 * 60_000;
 /** 离停用还有这么久时就提醒，来得及换别家。 */
@@ -356,6 +378,13 @@ export function promptProblems(texts: readonly string[], names: readonly NameEnt
   ];
 }
 
+/** 看得懂中文的模型，主人自己改过的只查有没有要求像真人。 */
+export const directProblems = (texts: readonly string[]): string[] =>
+  [REAL_PERSON_ZH, REAL_PERSON_EN].flatMap((pattern) => {
+    const found = pattern.exec(texts.join('\n'))?.[0];
+    return found ? [`只能画虚构的人物，请去掉“${found}”`] : [];
+  });
+
 // ---- 任务 ----
 
 /** 出图任务提交时保存的全部内容，执行时只读它。 */
@@ -369,6 +398,10 @@ export interface ImageInput {
   note: string | null;
   /** 换过的颜色，例如“dark navy blue hair”。英文里还没有写，照着它再改时要告诉模型。 */
   recolored: string[];
+  /** 另外带着的参考图，跟在 base 后面，编号从 2 开始。以前的任务没有这一项。 */
+  references?: ImageReference[];
+  /** 要画多大，例如 2720x1536。由做法决定的为 null 或者没有。 */
+  size?: string | null;
   /** 实际发出去的。 */
   prompt: string;
   avoid: string;
@@ -384,6 +417,12 @@ export interface ImageInput {
   /** 给什么换颜色。别的做法为 null。 */
   search: string | null;
   scenario: Scenario;
+}
+
+/** 一张参考图是作品里的哪一张，给人看的说明。 */
+export interface ImageReference {
+  mediaId: string;
+  label: string;
 }
 
 export interface WrittenParts {
@@ -467,9 +506,11 @@ export interface ImageRequest
     | 'aspectRatio'
     | 'search'
     | 'scenario'
+    | 'size'
   > {
   jobId: string;
-  image: Uint8Array;
+  /** 第一张是照着画的那张，后面是另外的参考图。 */
+  images: readonly Uint8Array[];
 }
 
 /**
@@ -477,13 +518,27 @@ export interface ImageRequest
  * - NoImageError：供应商处理了，但没有给图，例如内容审核不通过。官方没有写收不收费。
  */
 export interface ImageVendor extends VendorIdentity {
-  generate(request: ImageRequest): Promise<{ image: Uint8Array }>;
+  generate(request: ImageRequest): Promise<{
+    image: Uint8Array;
+    /** 按实际用量算的钱。按张收费的不填，就是报的价。 */
+    cents?: number | null;
+    /** 供应商改写之后、实际用的提示词。 */
+    revisedPrompt?: string | null;
+  }>;
 }
 export class NoImageError extends Error {}
 
 /** 供应商对送去的图的要求：总像素、长宽比，见 docs/research/bedrock-image.md。 */
 export const BASE_IMAGE_FIT = { maxSide: 8000, maxPixels: 9_437_184, maxBytes: 15 * 1024 * 1024 };
 export const BASE_IMAGE_MAX_RATIO = 2.5;
+/**
+ * 按用量收费的（MiniMax），照着画的图和参考图送 1K 的：官方参考价按 1K 写，越大越贵，看得清长相和版式就够。在一张
+ * 上改时送原来的大小，不然改完会变糊。报价按这两种大小算，改了要一起改。
+ */
+export const REFERENCE_FIT = { maxSide: 2048, maxPixels: 1024 * 1024, maxBytes: 8 * 1024 * 1024 };
+export const EDIT_FIT = { maxSide: 4096, maxPixels: 2048 * 2048, maxBytes: 15 * 1024 * 1024 };
+/** 官方不收更窄长的。 */
+export const REFERENCE_MAX_RATIO = 4;
 
 /**
  * 一张三视图按格子怎么裁。出图时分隔线会左右挪动一点（试过的偏了 20 像素），所以靠近线的一边往里收；

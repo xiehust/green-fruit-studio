@@ -37,7 +37,7 @@ export const PROTOCOL_LABELS: Record<Protocol, string> = {
   bedrock: 'Amazon Bedrock',
   sand_ai: 'Sand.ai（MAGI-2 视频）',
   self_hosted_magi: '自部署 MAGI-2',
-  minimax: 'MiniMax（配音）',
+  minimax: 'MiniMax',
 };
 
 /** 怎样证明身份。bearer 是 Authorization: Bearer，aws 是服务器自己的 AWS 身份。 */

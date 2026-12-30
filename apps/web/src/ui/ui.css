@@ -531,6 +531,41 @@ body:has(.modal) .layer {
   overflow-y: auto;
 }
 
+.search-menu {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.search-box {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  padding: 4px 10px;
+  color: var(--text-2);
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.search-box input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 0;
+  color: var(--text);
+  background: none;
+  border: 0;
+  outline: none;
+}
+
+.search-list {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.search-empty {
+  padding: 10px;
+}
+
 .menu-item {
   display: flex;
   gap: 9px;

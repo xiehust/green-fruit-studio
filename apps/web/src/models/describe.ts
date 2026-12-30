@@ -1,6 +1,8 @@
 import {
   type ConnectionTest,
   hasFixedModels,
+  MINIMAX_SITE_LABELS,
+  type MinimaxSite,
   type ModelSettings,
   type Protocol,
   type Provider,
@@ -129,3 +131,11 @@ export function describeReturn(path: string): string {
   if (/^\/(looks|locations|characters)\/|\/settings$/.test(path)) return '回到设定';
   return '回到刚才的页面';
 }
+
+/** 连到哪里。MiniMax 的地址是固定的，写站点。 */
+export const describeAddress = ({
+  protocol,
+  baseUrl,
+  region,
+}: Pick<Provider, 'protocol' | 'baseUrl' | 'region'>) =>
+  protocol === 'minimax' ? MINIMAX_SITE_LABELS[region as MinimaxSite] : (baseUrl ?? region);

@@ -81,6 +81,13 @@ function speechEntries(base: Base, item: BatchItem, jobs: readonly RehearsedJob[
   return groups.flatMap((group) => (group.length > 0 ? [speechEntry(base, group)] : []));
 }
 
+/** 真的配音写明用哪几个音色，模拟的不用写。 */
+function describeVoices(own: readonly RehearsedJob[]): string {
+  if (own[0]?.simulated !== false) return '';
+  const names = own.map(({ input }) => findVoice((input as SpeechInput).voiceId)?.name ?? '');
+  return `，音色：${[...new Set(names)].filter(Boolean).join('、')}`;
+}
+
 function speechEntry(base: Base, own: readonly RehearsedJob[]): Entry {
   const site = (own[0]?.input as Partial<SpeechInput> | undefined)?.site;
   return [
@@ -89,7 +96,7 @@ function speechEntry(base: Base, own: readonly RehearsedJob[]): Entry {
       modelLabel: own[0]?.model_label ?? '',
       simulated: own[0]?.simulated ?? true,
       free: false,
-      how: `${own.length} 句配音`,
+      how: `${own.length} 句配音${describeVoices(own)}`,
       consoleUrl: site ? MINIMAX[site].consoleUrl : null,
       makes: { kind: 'speech', count: own.length },
       cents: own.reduce((sum, job) => sum + job.estimated_cents, 0),
@@ -170,6 +177,7 @@ export function imageEntry(
     id,
     target,
     where,
+    uploadNote,
     priceUnknown,
   }: {
     kind: ReferenceKind;
@@ -177,6 +185,8 @@ export function imageEntry(
     target: ImageTarget;
     /** 用哪家的哪个区域。 */
     where: string | null;
+    /** 内容会发给谁、保留多久。模拟的为 null。 */
+    uploadNote: string | null;
     /** 整理提示词的模型没有填单价，算不出要多少钱。 */
     priceUnknown: boolean;
   },
@@ -187,6 +197,7 @@ export function imageEntry(
   const [image] = images;
   if (!image) throw new Error('试做的时候没有出图');
   const { title } = image.input as Pick<ImageInput, 'title'>;
+  const details = imageDetails(image);
   return [
     {
       name: title,
@@ -197,6 +208,7 @@ export function imageEntry(
       how: [
         IMAGE_TARGET_LABELS[target],
         `${images.length} 张`,
+        details.references.length > 0 && `参考图 ${details.references.length} 张`,
         writing &&
           `先请 ${writing.model_label} 整理提示词${priceUnknown ? '' : `（${yuan(writing.estimated_cents)}）`}`,
       ]
@@ -206,23 +218,28 @@ export function imageEntry(
       makes: { kind: 'image', count: images.length },
       cents: jobs.reduce((sum, job) => sum + job.estimated_cents, 0),
       isPriceUnknown: writing !== undefined && priceUnknown,
-      warnings:
-        writing && priceUnknown
-          ? ['整理提示词的语言模型没有填单价，这一份的钱没有算进去，一般是几分钱']
-          : [],
+      warnings: [
+        writing &&
+          priceUnknown &&
+          '整理提示词的语言模型没有填单价，这一份的钱没有算进去，一般是几分钱',
+        uploadNote,
+      ].filter((text) => typeof text === 'string'),
       target: { page: kind, id },
       hasDetails: true,
     },
-    imageDetails(image),
+    details,
   ];
 }
 
 function imageDetails(job: RehearsedJob): ApprovalDetails {
   const input = imageInputOf(job);
   if (input) {
-    const { base, basis, prompt, avoid } = input;
+    const { base, basis, references = [], prompt, avoid } = input;
     return {
-      references: 'mediaId' in base ? [{ mediaId: base.mediaId, label: basis }] : [],
+      references: [
+        ...('mediaId' in base ? [{ mediaId: base.mediaId, label: basis }] : []),
+        ...references,
+      ],
       lines: [],
       prompt,
       notes: [basis, avoid && `不要出现：${avoid}`].filter(Boolean),

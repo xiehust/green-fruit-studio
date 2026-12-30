@@ -138,6 +138,8 @@ export const imageSubmissionSchema = z
     carry: z.uuid().nullable(),
     /** 主人自己选的底图，只有三视图才有。null 是自动选。 */
     sheet: sheetSchema.nullable(),
+    /** 主人去掉的参考图。没有去掉的都带上。 */
+    without: z.array(z.uuid()).max(8).default([]),
     count: countSchema,
     scenario: scenarioSchema,
   })
@@ -224,6 +226,10 @@ export interface ImageCandidate {
   seed: number;
   /** 照着什么画的，例如“底图：女，长外套，长发”。 */
   basis: string;
+  /** 另外带了哪几张参考图。 */
+  references: string[];
+  /** 图片模型自己改写之后、实际用的提示词。不改写的为 null。 */
+  revisedPrompt: string | null;
   /** 主人这一次说的要改哪里。没有时为 null。 */
   note: string | null;
   /** 用的是主人自己改过的英文。 */
@@ -237,8 +243,10 @@ export interface ImageTargetQuote {
   target: ImageTarget;
   /** 不能画的原因。 */
   problem: string | null;
-  /** 每张多少分。 */
+  /** 每张多少分，参考图全部带上的价格。 */
   cents: number;
+  /** 照着出好的一张改，每张多少分。 */
+  reviseCents: number;
   fingerprint: string;
   /** 默认排在最前面的。写法随底图画的是谁而不同；地点的三种都一样。 */
   layouts: Record<SheetChoice['figure'], string>;
@@ -246,6 +254,10 @@ export interface ImageTargetQuote {
   finish: string;
   /** 照着哪张图的画风。三视图照着底图，为 null。 */
   basis: string | null;
+  /** 会另外带上的参考图，例如同一个人已经定稿的脸。主人能去掉。 */
+  references: { mediaId: string; label: string }[];
+  /** 每带一张，每张图多多少分。 */
+  referenceCents: number;
 }
 
 /** 自动整理好的英文。 */
@@ -268,6 +280,10 @@ export interface ImageGeneration {
     /** 用哪家的哪个区域。模拟的为 null。 */
     where: string | null;
     priceNote: string;
+    /** 提示词用哪种语言写。zh 直接用主人写的中文，en 要先整理成英文。 */
+    language: 'en' | 'zh';
+    /** 第一次用之前要说明的：内容会发到哪里、保留多久。没有要说的为 null。 */
+    uploadNote: string | null;
     /** 快停用时的提醒。urgent：已经很近了，要写得显眼。 */
     notice: { text: string; urgent: boolean } | null;
   };

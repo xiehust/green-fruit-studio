@@ -11,7 +11,7 @@
 
 3. GitHub 的“发布”动作（`.github/workflows/release.yml`）打出四种系统的包，几分钟后在 [Releases](https://github.com/xiehust/green-fruit-studio/releases) 里多一份**草稿**。草稿只有能改仓库的人看得到。
 4. 打开草稿，看看文件齐不齐：`install.sh`、`latest.json`、四个 `.tar.xz` 和各自的 `.sha256`。在说明的最前面写几句这一版改了什么，再点“Publish release”。
-5. 点了之后，`install.sh` 的下载地址和 `gfs update` 马上指向这一版。自己照 README 的那一条装一次，或者执行 `gfs update --check`。
+5. 不要勾“pre-release”，不然朋友装不到。点了之后，`install.sh` 的下载地址和 `gfs update` 很快指向这一版；刚发布的半分钟里还可能是 404，`gfs update` 会说“还没有发布过”，等一下再试。自己照 README 的那一条装一次，或者执行 `gfs update --check`。
 
 草稿不要了，删掉草稿和标签（`git push origin :v2026.12.30`）就行，别人看不到。**发布之后的不要改，也不要换里面的文件**：`install.sh` 里写死了每个包的校验值，换了就装不上。有问题就再发一版；要先撤下来，把它设成“pre-release”，`latest` 就回到上一版。
 

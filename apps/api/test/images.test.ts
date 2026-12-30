@@ -449,6 +449,7 @@ test('两个图片用途各选各的；对不上、停用、用着的都说明',
     ['location_image', null],
   ]);
   expect(imageModels).toMatchObject([
+    { protocol: 'minimax', region: '国内站', cents: { look_image: 18, location_image: 18 } },
     {
       protocol: 'bedrock',
       region: 'us-west-2',
@@ -465,7 +466,7 @@ test('两个图片用途各选各的；对不上、停用、用着的都说明',
     me.send('PATCH', '/api/purposes/location_image', {
       body: { version, saveId: crypto.randomUUID(), image },
     });
-  const modelId = imageModels[0]?.id;
+  const modelId = imageModels.find(({ protocol }) => protocol === 'bedrock')?.id;
   expect((await choose({ providerId: provider.id, modelId: 'none' })).statusCode).toBe(404);
   expect((await choose({ providerId: crypto.randomUUID(), modelId })).statusCode).toBe(404);
   const text = await chooseTextModel(me, { baseUrl: 'https://models.example.com/v1' });

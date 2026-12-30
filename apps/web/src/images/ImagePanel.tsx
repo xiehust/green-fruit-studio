@@ -112,6 +112,8 @@ function Loaded({
   const [edited, setEdited] = useState<ManualPrompt | null>();
   const [picked, setPicked] = useState<SheetChoice | null>();
   const [note, setNote] = useState('');
+  /** 去掉的参考图。 */
+  const [without, setWithout] = useState<readonly string[]>([]);
   /** 接着带上哪一次说过的要求。默认不带，按描述画。 */
   const [carrying, setCarrying] = useState<string | null>(null);
   /** 正在看哪一张。没有选时看最新的。 */
@@ -147,7 +149,15 @@ function Loaded({
   const isWriting = jobs.some((job) => job.kind === 'image_prompt' && activityOf([job]) !== null);
 
   const isReal = !model.simulated;
+  const isDirect = model.language === 'zh';
   const unit = unitOf(target);
+  const references = quote?.references ?? [];
+  const removed = references.filter(({ mediaId }) => without.includes(mediaId));
+  /** 每张多少分。照着一张改时只带那一张。 */
+  const centsOf = (revising: boolean) =>
+    revising
+      ? (quote?.reviseCents ?? 0)
+      : (quote?.cents ?? 0) - (quote?.referenceCents ?? 0) * removed.length;
   // 正在提交、正在整理时按钮本来就停用，这时的价格不算人看过的。
   const isQuoted = quotedSaves === saves && !busy && !isWriting;
   /** 这样出图要花多少，要不要先整理英文，为什么现在不能。 */
@@ -155,10 +165,12 @@ function Loaded({
     const isToWrite = needsWriting({
       simulated: model.simulated,
       manual: manual !== null,
-      revising,
+      revising: revising && !isDirect,
       current: ready !== null,
     });
-    const imageCents = (quote?.cents ?? 0) * Number(count);
+    // 去掉参考图是人自己改的，不算单价变了。
+    const each = (revising ? quote?.reviseCents : quote?.cents) ?? 0;
+    const imageCents = centsOf(revising) * Number(count);
     const writingCents = isToWrite ? (writer?.cents ?? 0) : 0;
     const isUnsaved = manual === null && unsaved && !revising;
     const obstacle =
@@ -173,26 +185,51 @@ function Loaded({
           : '还没有选语言模型，不能自动整理成英文'
         : null);
     return {
-      ...{ isToWrite, imageCents, writingCents, obstacle },
+      ...{ each, isToWrite, imageCents, writingCents, obstacle },
       cents: imageCents + writingCents,
       disabled: obstacle !== null || blocked || busy || !isQuoted || budget.limitCents === null,
     };
   }
   /** 不是人在这里改出来的价格，付费按钮先停住。source 是照着哪一张改，没有时为 null。 */
-  const offer = (name: string, plan: Plan, source: string | null): Offer => {
+  const offer = (isRevising: boolean, plan: Plan, source: string | null): Offer => {
+    // 照着一张改时不带别的参考图。
+    const sent = isRevising ? [] : references;
     /** 人做了这些，就可能要重新整理英文，或者不用了。 */
     const writing = [Boolean(edited), edited === null, carried?.jobId, submissions, saves];
     return {
       text: isQuoted
         ? `${model.label}，${count} ${unit}${IMAGE_TARGET_LABELS[target]}，${formatPrice(plan.cents, !isReal)}`
         : null,
-      items: [name, model.where, target, count, plan.isToWrite, source],
+      items: [
+        isRevising,
+        model.where,
+        target,
+        count,
+        plan.isToWrite,
+        source,
+        sent,
+        isRevising ? [] : without,
+      ],
       isReal,
       // 用哪个图片模型不在这里选。
       isPicked: false,
-      choice: JSON.stringify([target, count, writing, source !== null, source && selected]),
+      choice: JSON.stringify([
+        target,
+        count,
+        writing,
+        source !== null,
+        source && selected,
+        without,
+      ]),
       facts: {
-        ...modelFacts(latest, target, quote?.cents ?? 0),
+        ...modelFacts(latest, target, plan.each),
+        ...(sent.length > 0 && {
+          [`references ${target}`]: {
+            name: '带上的参考图',
+            value: sent.map(({ label }) => label).join('、'),
+            basis: sent.map(({ mediaId }) => mediaId).join(),
+          },
+        }),
         [`writing ${JSON.stringify(writing)}`]: {
           name: '先整理成英文这一步',
           value: plan.isToWrite ? '要做' : '不用做',
@@ -237,17 +274,19 @@ function Loaded({
             },
       carry: revise ? null : (carried?.jobId ?? null),
       sheet: target === 'sheet' ? sheetPick : null,
+      without: revise ? [] : removed.map(({ mediaId }) => mediaId),
       ...(isReal ? {} : { scenario }),
     };
     const what = `${IMAGE_TARGET_LABELS[target]} ${count} ${unit}，${formatPrice(cents, !isReal)}`;
     isRevision.current = revise !== null;
     await images.submit(body, { what, isReal });
   }
-  /** 手工写的英文换掉就找不回来，所以先问。 */
+  /** 手工写的换掉就找不回来，所以先问。 */
   async function automatic() {
+    const words = isDirect ? '提示词' : '英文';
     const agreed = await confirm({
-      title: '不用你改过的英文了？',
-      body: '改过的内容会去掉，以后出图用自动整理的。已经出好的图不受影响，“怎么画的”里还能看到当时用的英文。',
+      title: `不用你改过的${words}了？`,
+      body: `改过的内容会去掉，以后出图用自动${isDirect ? '拼好' : '整理'}的。已经出好的图不受影响，“怎么画的”里还能看到当时用的${words}。`,
       confirm: '改回自动的',
     });
     if (agreed) setEdited(null);
@@ -274,11 +313,13 @@ function Loaded({
         reference={reference}
         state={latest}
         plan={main}
-        offer={offer('出图', main, null)}
+        offer={offer(false, main, null)}
         {...{ target, count, scenario, manual, sheet }}
         ready={ready}
         isCarrying={carried !== null}
         isPicked={sheetPick !== null}
+        without={without}
+        onWithout={setWithout}
         isFirst={shown.length === 0}
         running={jobs.filter((job) => job.kind === 'image' && activityOf([job]) !== null)}
         isWriting={isWriting}
@@ -332,7 +373,7 @@ function Loaded({
           onView={setSelected}
           revising={revising}
           // 写好了要求，又出来了新的一张时，照着改的就换了一张，也要停住。
-          offer={offer('照着改', revising, note.trim() === '' ? null : (viewed?.jobId ?? null))}
+          offer={offer(true, revising, note.trim() === '' ? null : (viewed?.jobId ?? null))}
           onNote={setNote}
           onRevise={(jobId) => void generate({ jobId, note: note.trim() })}
           onChanged={async () => {
@@ -341,8 +382,8 @@ function Loaded({
         />
         <PromptSection
           // 没有语言模型时要自己写，所以直接打开。
-          key={String(isReal && writer === null)}
-          open={isReal && writer === null}
+          key={String(isReal && !isDirect && writer === null)}
+          open={isReal && !isDirect && writer === null}
           reference={reference}
           state={latest}
           auto={carried ?? draft.auto}

@@ -46,7 +46,7 @@ import { CancelBatch, SubmittedBatch } from './BatchProgress.tsx';
 import { type Carried, carriedAfter, carriedOf, carry, carrySeen, optionsOf } from './carried.ts';
 import { UnsavedChoice, useUnsavedChoice } from './UnsavedChoice.tsx';
 import { useBatchQuote } from './useBatchQuote.ts';
-import { countLater, describeCount, describeLeft, describeProgress } from './words.ts';
+import { countLater, describeCount, describeLeft, describeProgress, voicesIn } from './words.ts';
 
 export interface BatchDialogProps {
   open: boolean;
@@ -504,7 +504,7 @@ function Footer({
   const edited = useEdited(quote.basis, chosen);
   const offer: Offer = {
     // 没有要做的时，不算看过一个价格。
-    text: isCurrent && fingerprint ? `${count}，${price}` : null,
+    text: isCurrent && fingerprint ? `${count}${voicesIn(quote)}，${price}` : null,
     items: chosen.map(({ segmentId, speech, video }) => [segmentId, speech, video]),
     isReal,
     choice: JSON.stringify(options),

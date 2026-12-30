@@ -10,7 +10,9 @@ import {
   BASE_IMAGE_MAX_RATIO,
   briefRetirement,
   type CurrentPrompt,
+  describeBasis,
   describeRetirement,
+  directRecipe,
   estimateUsage,
   type FixedAvoid,
   guessSheet,
@@ -19,10 +21,12 @@ import {
   type ImageOperation,
   type ImagePromptBasis,
   type ImagePromptInput,
+  type ImageReference,
   isRetirementUrgent,
   isSameBasis,
   mergeAvoid,
   type NameEntry,
+  REFERENCE_MAX_RATIO,
   readImagePrompt,
   recipeOf,
   restBeyond,
@@ -34,11 +38,12 @@ import {
   writeImagePromptRequest,
 } from '@green-fruit/models';
 import { type ChosenImageModel, chooseImageModel } from '@green-fruit/models/images';
-import type { TextRuntime } from '@green-fruit/models/text';
+import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   type AspectRatio,
   type AutoPrompt,
   IMAGE_NOTE_MAX_LENGTH,
+  IMAGE_PURPOSE_LABELS,
   type ImageCandidate,
   type ImageContentType,
   type ImageGeneration,
@@ -69,6 +74,8 @@ export interface ImageContext {
   names: NameEntry[];
   /** 看过哪些出图任务，写进指纹：别处又出过，或者有了结果之后，旧页面不能再提交。 */
   seen: string[];
+  /** 图片模型看得懂中文，直接用主人写的，不用先整理成英文。 */
+  isDirect: boolean;
   /** 不能出图的原因，和画什么无关。 */
   problem: string | null;
   sourceProblem: string | null;
@@ -83,9 +90,15 @@ interface SavedPrompt extends AutoPrompt {
   current: boolean;
 }
 
+/** 一种要画的图默认怎么写，用图片模型认得的那种语言。 */
+export const recipeFor = (
+  { style, isDirect }: Pick<ImageContext, 'style' | 'isDirect'>,
+  target: ImageTarget,
+) => (isDirect ? directRecipe : recipeOf)(target, style.type);
+
 /** 固定的不要出现的，两种地点图都一样。 */
-export const fixedAvoidOf = ({ reference, style }: Pick<ImageContext, 'reference' | 'style'>) =>
-  recipeOf(TARGETS_OF[reference.kind][0] ?? 'wide', style.type).avoid;
+export const fixedAvoidOf = (context: Pick<ImageContext, 'reference' | 'style' | 'isDirect'>) =>
+  recipeFor(context, TARGETS_OF[context.reference.kind][0] ?? 'wide').avoid;
 
 async function readSavedPrompt(
   db: Kysely<Database>,
@@ -124,7 +137,7 @@ async function readSavedPrompt(
 
 export async function readImageContext(
   db: Kysely<Database>,
-  runtime: TextRuntime,
+  runtime: ModelRuntime,
   reference: Reference,
 ): Promise<ImageContext> {
   const workId = reference.work.id;
@@ -143,25 +156,30 @@ export async function readImageContext(
     runtime,
     reference.kind === 'look' ? 'look_image' : 'location_image',
   );
-  const text = await chooseTextModel(db, runtime, 'image_prompt');
+  const isDirect = chosen.model.language === 'zh';
+  const text = isDirect ? null : await chooseTextModel(db, runtime, 'image_prompt');
   const style = { type: work.style_type, description: work.style_description };
   const basis: ImagePromptBasis = {
     appearance: reference.kind === 'look' ? (reference.characterAppearance ?? '') : null,
     description: reference.description,
     style,
   };
-  const fixedAvoid = fixedAvoidOf({ reference, style });
-  const requested = await readSavedPrompt(db, reference, basis, fixedAvoid, true);
+  const fixedAvoid = fixedAvoidOf({ reference, style, isDirect });
+  const title = [reference.characterName, reference.name].filter(Boolean).join(' · ');
+  const requested = isDirect ? null : await readSavedPrompt(db, reference, basis, fixedAvoid, true);
   return {
     reference,
-    title: [reference.characterName, reference.name].filter(Boolean).join(' · '),
+    title,
+    isDirect,
     style,
     aspectRatio: work.aspect_ratio,
     chosen,
     // 模拟的文字模型只会按格式拆剧本，写不了提示词。
-    writer: text.simulated ? null : text,
+    writer: text === null || text.simulated ? null : text,
     basis,
-    auto: await readSavedPrompt(db, reference, basis, fixedAvoid, false),
+    auto: isDirect
+      ? directPrompt({ title, basis }, fixedAvoid)
+      : await readSavedPrompt(db, reference, basis, fixedAvoid, false),
     requested: requested?.current ? requested : null,
     names: characters.flatMap(({ id, name, aliases }) => [
       { name, characterId: id, current: true },
@@ -176,6 +194,18 @@ export async function readImageContext(
     sourceProblem: sourceProblem(reference.kind, basis),
   };
 }
+
+/** 直接用中文写的，随时照现在的描述拼，不用整理也不花钱。 */
+const directPrompt = (
+  context: Pick<ImageContext, 'title' | 'basis'>,
+  fixedAvoid: FixedAvoid,
+): SavedPrompt => ({
+  jobId: '',
+  description: describeBasis(context.basis),
+  avoid: mergeAvoid(fixedAvoid, ''),
+  sheet: context.basis.appearance === null ? null : guessedSheet(context),
+  ...{ assumedOrigin: false, faint: [], notes: [], source: context.basis, current: true },
+});
 
 /** 用哪个接口，要多少钱。这个图片模型做不了时为 null。 */
 export function endpointOf(
@@ -240,6 +270,47 @@ export async function findStyleBase(
   }
   return { base: { asset: styleAsset(style.type) }, basis: '照着自带的画风图' };
 }
+/**
+ * 换造型时，同一个角色已经定稿的脸和正面，带上它们才画得出同一个人。用最近定稿的那个别的造型。没有别的造型、图片模型
+ * 不能多带图时为空。
+ */
+export async function findPeople(
+  db: Kysely<Database>,
+  { reference, chosen }: ImageContext,
+): Promise<ImageReference[]> {
+  if (chosen.model.referenceCents === null || !reference.character) return [];
+  const rows = await db
+    .selectFrom('standing_approvals as approved')
+    .innerJoin('looks', 'looks.id', 'approved.look_id')
+    .innerJoin('approved_reference_images as image', 'image.approved_id', 'approved.id')
+    .innerJoin('media_files as media', 'media.id', 'image.media_id')
+    .select(['approved.id', 'looks.name', 'image.purpose', 'image.media_id'])
+    .select(['media.width', 'media.height'])
+    .where('looks.character_id', '=', reference.character.id)
+    .where('looks.id', '<>', reference.id)
+    .where('looks.disabled_at', 'is', null)
+    .where('image.purpose', 'in', ['face', 'front'])
+    // 模拟的图里没有真的长相。
+    .where(({ not, exists }) =>
+      not(exists(simulatedJobOf(db, sql`any(array[media.id, media.derived_from])`))),
+    )
+    .orderBy('approved.created_at', 'desc')
+    .orderBy('approved.id')
+    .execute();
+  const [latest] = rows;
+  return (['face', 'front'] as const).flatMap((purpose) => {
+    const found = rows.find((row) => row.id === latest?.id && row.purpose === purpose);
+    return found && !isTooNarrow(found, REFERENCE_MAX_RATIO)
+      ? [
+          {
+            mediaId: found.media_id,
+            label: `“${found.name}”定稿的${IMAGE_PURPOSE_LABELS[purpose]}`,
+          },
+        ]
+      : [];
+  });
+}
+
 /** 这个文件是哪个模拟的出图任务画的。 */
 const simulatedJobOf = (db: Kysely<Database>, mediaId: Expression<unknown>) =>
   db
@@ -251,8 +322,10 @@ const simulatedJobOf = (db: Kysely<Database>, mediaId: Expression<unknown>) =>
     .where(sql<boolean>`made.media_id = ${mediaId}`);
 const isSimulated = async (db: Kysely<Database>, mediaId: string) =>
   (await simulatedJobOf(db, sql`${mediaId}::uuid`).executeTakeFirst()) !== undefined;
-const isTooNarrow = ({ width, height }: { width: number | null; height: number | null }) =>
-  Math.max(width ?? 0, height ?? 0) > Math.min(width ?? 1, height ?? 1) * BASE_IMAGE_MAX_RATIO;
+const isTooNarrow = (
+  { width, height }: { width: number | null; height: number | null },
+  maxRatio = BASE_IMAGE_MAX_RATIO,
+) => Math.max(width ?? 0, height ?? 0) > Math.min(width ?? 1, height ?? 1) * maxRatio;
 
 /** 一种要画的图现在的报价，以及提交时要用的内容。整理提示词的钱和依据也写进指纹，因为是一起提交的。 */
 export async function quoteTarget(
@@ -260,24 +333,40 @@ export async function quoteTarget(
   context: ImageContext,
   target: ImageTarget,
 ) {
-  const recipe = recipeOf(target, context.style.type);
+  const { reference, basis } = context;
+  const recipe = recipeFor(context, target);
   const endpoint = endpointOf(context, recipe.operation);
   const based = target === 'sheet' ? null : await findStyleBase(db, context, target);
+  const references = target === 'sheet' ? await findPeople(db, context) : [];
   const problem =
     context.problem ??
     context.sourceProblem ??
     (endpoint ? null : `${context.chosen.model.label} 画不了这种图，请换一个图片模型`) ??
-    (based && 'problem' in based ? based.problem : null);
-  const cents = endpoint?.cents ?? 0;
+    (based && 'problem' in based ? based.problem : null) ??
+    // 别的模型要先整理成英文，没有写的在那时就会说。
+    (context.isDirect && !context.auto?.description.replaceAll(/画风：.*/gs, '').trim()
+      ? `先写${reference.kind === 'look' ? '外观描述' : '描述'}，才能出图`
+      : null);
   const { model, provider } = context.chosen;
+  const cents = (endpoint?.cents ?? 0) + (model.referenceCents ?? 0) * references.length;
+  // 不能直接在图上改的，是照着那一张的提示词重新画。
+  const edit = endpointOf(context, 'edit');
   return {
     recipe,
     endpoint,
+    references,
+    referenceCents: model.referenceCents ?? 0,
     based: based && 'base' in based ? based : null,
     problem,
     cents,
+    edit,
+    reviseCents: (edit ?? endpoint)?.cents ?? 0,
     fingerprint: fingerprintOf([
       ...[target, endpoint?.model, model.simulated, provider?.id, cents, based],
+      // 直接用中文的，描述改过就是另一份。
+      ...(context.isDirect
+        ? [endpoint?.label, basis, references, model.referenceCents, edit?.cents]
+        : []),
       ...[context.seen, context.auto?.jobId, context.requested?.jobId],
       quoteWriter(context)?.fingerprint,
     ]),
@@ -340,8 +429,8 @@ export const writingRequest = (
     names: context.names.map(({ name }) => name),
   });
 /** 数长度时用的。两种地点图用同一份英文，所以按长的那一种。 */
-export const layoutsOf = ({ reference, style }: Pick<ImageContext, 'reference' | 'style'>) =>
-  recipeOf(TARGETS_OF[reference.kind].at(-1) ?? 'other', style.type).layouts;
+export const layoutsOf = (context: Pick<ImageContext, 'reference' | 'style' | 'isDirect'>) =>
+  recipeFor(context, TARGETS_OF[context.reference.kind].at(-1) ?? 'other').layouts;
 
 /** 描述改过之后重新整理时，照着上一次的改，没有改的地方才不会换一种写法。从来没有整理过时为 null。 */
 export const currentOf = (context: ImageContext): CurrentPrompt | null =>
@@ -353,12 +442,12 @@ export const currentOf = (context: ImageContext): CurrentPrompt | null =>
   };
 
 /** 还没有整理过时，按中文的描述先选一张底图。 */
-export const guessedSheet = ({ title, basis }: ImageContext) =>
+export const guessedSheet = ({ title, basis }: Pick<ImageContext, 'title' | 'basis'>) =>
   guessSheet([title, basis.appearance, basis.description].join('\n'));
 
 export async function readImageGeneration(
   db: Kysely<Database>,
-  runtime: TextRuntime,
+  runtime: ModelRuntime,
   reference: Reference,
 ): Promise<ImageGeneration> {
   const context = await readImageContext(db, runtime, reference);
@@ -375,6 +464,7 @@ export async function readImageGeneration(
     .select([
       'jobs.image_target',
       'jobs.prompt_job_id',
+      'jobs.revised_prompt',
       'jobs.model_label',
       'jobs.simulated',
       'jobs.cost_cents',
@@ -417,6 +507,8 @@ export async function readImageGeneration(
         avoid: input.avoid,
         seed: input.seed,
         basis: input.basis,
+        references: (input.references ?? []).map(({ label }) => label),
+        revisedPrompt: row.revised_prompt,
         note: input.note,
         manual: input.written.manual,
         placed: placedRows
@@ -428,12 +520,15 @@ export async function readImageGeneration(
 
   const targets = await Promise.all(
     TARGETS_OF[reference.kind].map(async (target) => {
-      const { recipe, based, problem, cents, fingerprint } = await quoteTarget(db, context, target);
+      const quote = await quoteTarget(db, context, target);
+      const { recipe, based, problem, fingerprint, references } = quote;
+      const { cents, reviseCents, referenceCents } = quote;
       return {
-        ...{ target, problem, cents, fingerprint },
+        ...{ target, problem, cents, reviseCents, fingerprint },
         layouts: recipe.layouts,
         finish: recipe.finish,
         basis: based?.basis ?? null,
+        ...{ references, referenceCents },
       };
     }),
   );
@@ -445,6 +540,8 @@ export async function readImageGeneration(
       simulated: model.simulated,
       where: provider && `${provider.name} · ${model.region}`,
       priceNote: model.priceNote,
+      language: model.language,
+      uploadNote: model.uploadNote,
       notice: chosen.problem ? null : noticeOf(model),
     },
     writer: writer && {
@@ -474,7 +571,10 @@ export async function readImageGeneration(
       .map(imageInputOf)
       .filter((input) => input !== null && input.operation !== 'recolor');
     // 照着别的图改出来的，不算主人把自己改过的英文换掉了。
-    const last = drawn.find((input) => input?.note === null || input?.written.manual)?.written;
+    const latest = drawn.find((input) => input?.note === null || input?.written.manual);
+    // 换了一种语言的图片模型，以前自己写的就不接着用：英文的分段和“图1、图2”的写法对不上。只有直接用中文的写明了尺寸。
+    const isSameLanguage = Boolean(latest?.size) === context.isDirect;
+    const last = isSameLanguage ? latest?.written : undefined;
     return {
       auto: auto && { ...shownPrompt(auto), current: auto.current },
       requested: requested && {
