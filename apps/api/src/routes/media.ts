@@ -85,12 +85,15 @@ const sealed = (reply: FastifyReply) =>
     .header('x-content-type-options', 'nosniff')
     .header('content-security-policy', "default-src 'none'; frame-ancestors 'none'; sandbox");
 
-/** 传出一个文件，支持只读其中一段。contentType 必须是检查内容得到的，不能用供应商或用户说的。 */
+/**
+ * 传出一个文件，支持只读其中一段。contentType 必须是检查内容得到的，不能用供应商或用户说的。saveAs 是存到电脑上叫什么
+ * 名字，写了浏览器就下载，不打开。
+ */
 export async function sendMedia(
   request: FastifyRequest,
   reply: FastifyReply,
   media: MediaStore,
-  file: { id: string; contentType: string; byteSize: number },
+  file: { id: string; contentType: string; byteSize: number; saveAs?: string },
 ) {
   const range = parseRange(request.headers.range, file.byteSize);
   if (range === 'unsatisfiable') {
@@ -105,14 +108,26 @@ export async function sendMedia(
   if (range) {
     reply.code(206).header('content-range', `bytes ${range.start}-${range.end}/${file.byteSize}`);
   }
+  sealed(reply);
+  if (file.saveAs) reply.header('content-disposition', asAttachment(file.saveAs));
   return (
-    sealed(reply)
+    reply
       .header('content-type', file.contentType)
       .header('content-length', range ? range.end - range.start + 1 : file.byteSize)
       // 浏览器播放视频时按需要一段一段地读，拖动进度条也靠它。
       .header('accept-ranges', 'bytes')
       .send(content)
   );
+}
+
+/** 名字里有中文时，按标准另外写一份编码过的；老的写法里只留英文和数字。 */
+function asAttachment(name: string): string {
+  const plain = name.replace(/[^\w.-]+/g, '_');
+  const encoded = encodeURIComponent(name).replace(
+    /['()*]/g,
+    (one) => `%${one.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return `attachment; filename="${plain}"; filename*=UTF-8''${encoded}`;
 }
 
 /**

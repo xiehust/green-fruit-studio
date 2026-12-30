@@ -26,6 +26,7 @@ import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { useVersionedForm } from '../useVersionedForm.ts';
 import { CaptionPanel } from './CaptionPanel.tsx';
+import { ExportPanel } from './ExportPanel.tsx';
 import { Gaps } from './Gaps.tsx';
 import { MusicPanel } from './MusicPanel.tsx';
 import { ShotCutPanel } from './ShotCutPanel.tsx';
@@ -43,7 +44,7 @@ export function FinalPage() {
   );
 }
 
-type TabName = 'shot' | 'captions' | 'music';
+type TabName = 'shot' | 'captions' | 'music' | 'export';
 
 const toForm = ({ episodeId, version, saveId, ...settings }: FinalCut): FinalSettings => settings;
 
@@ -108,6 +109,8 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
   const plan = useMemo(() => planFinal(timeline, form, musics), [timeline, form, musics]);
 
   const [tab, setTab] = useState<TabName>('shot');
+  /** 打开过一次之后就一直留着，正在做的进度和没弄清的提交都还在。 */
+  const [hasOpenedExport, setHasOpenedExport] = useState(false);
   const [chosenId, setChosenId] = useState<string | null>(timeline.shots[0]?.shotId ?? null);
   const player = useRef<PreviewPlayer | null>(null);
   const shotIndex = Math.max(
@@ -140,7 +143,10 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
             <Tabs
               label="成片的设置"
               value={tab}
-              onChange={setTab}
+              onChange={(next) => {
+                setTab(next);
+                if (next === 'export') setHasOpenedExport(true);
+              }}
               tabs={[
                 {
                   value: 'shot',
@@ -174,6 +180,24 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
                     />
                   ),
                 },
+                {
+                  value: 'export',
+                  label: '导出',
+                  children: hasOpenedExport && (
+                    <ExportPanel
+                      workId={workId}
+                      episodeId={episodeId}
+                      aspectRatio={timeline.aspectRatio}
+                      shots={timeline.shots}
+                      cuts={form.shots}
+                      durationMs={plan.timeline.durationMs}
+                      fingerprint={
+                        latest.cut.version === editor.saved.version ? latest.fingerprint : null
+                      }
+                      isSaved={!editor.changed}
+                    />
+                  ),
+                },
               ]}
             />
             <SaveSection editor={editor} describe={(cut) => describe(cut, timeline, musics)} />
@@ -186,7 +210,6 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
             {timeline.shots.length} 个镜头，共 {clock(plan.timeline.durationMs)}
           </span>
         </header>
-        <p className="muted">现在可以看、可以调，还不能导出。导出成 MP4 做好之后，会放在这一页。</p>
         <RefreshProblem problem={problem} refresh={refresh} />
         <Gaps shots={timeline.shots} cuts={form.shots} />
         <EpisodePreview

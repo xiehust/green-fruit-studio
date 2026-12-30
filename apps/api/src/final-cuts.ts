@@ -1,11 +1,16 @@
+import { hash } from 'node:crypto';
 import type { Database } from '@green-fruit/db';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   DEFAULT_FINAL_SETTINGS,
+  type ExportPlan,
+  exportContent,
   type FinalCut,
   type FinalSettings,
   type FinalView,
   type Music,
+  planFinal,
+  toExportPlan,
 } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
 import { readConsistently } from './consistent-read.ts';
@@ -52,6 +57,16 @@ export async function readMusics(db: Kysely<Database>, workId: string): Promise<
   }));
 }
 
+/** 照现在保存好的设置，要导出的是什么。 */
+export const exportPlanOf = ({
+  cut,
+  timeline,
+  musics,
+}: Pick<FinalView, 'cut' | 'timeline' | 'musics'>): ExportPlan =>
+  toExportPlan(planFinal(timeline, cut, musics));
+
+export const fingerprintOf = (plan: ExportPlan): string => hash('md5', exportContent(plan));
+
 /** 成片页要的全部内容。 */
 export const readFinalView = (
   db: Kysely<Database>,
@@ -61,5 +76,7 @@ export const readFinalView = (
   readConsistently(db, async (snapshot) => {
     const cut = await readFinalCut(snapshot, episodeId);
     const timeline = await readTimelineIn(snapshot, runtime, episodeId);
-    return { cut, timeline, musics: await readMusics(snapshot, timeline.workId) };
+    const musics = await readMusics(snapshot, timeline.workId);
+    const view = { cut, timeline, musics };
+    return { ...view, fingerprint: fingerprintOf(exportPlanOf(view)) };
   });

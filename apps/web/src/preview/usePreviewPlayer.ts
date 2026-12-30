@@ -52,6 +52,8 @@ export function usePreviewPlayer(
     plays: boolean;
     /** 主人在这一页改了什么。它变了，正在放也马上换上。 */
     revision?: string | undefined;
+    /** 和导出来的一模一样，见 PreviewPlayer。 */
+    isExact?: boolean;
   },
 ) {
   const host = useRef<HTMLDivElement>(null);
@@ -60,8 +62,8 @@ export function usePreviewPlayer(
   const first = useRef({ ...start, timeline: latest });
   useEffect(() => {
     if (!host.current) return;
-    const { timeline, shotId, ms, plays } = first.current;
-    const created = new PreviewPlayer(host.current, timeline);
+    const { timeline, shotId, ms, plays, isExact } = first.current;
+    const created = new PreviewPlayer(host.current, timeline, { isExact });
     if (ms === undefined) {
       created.seekToShot(timeline.shots.findIndex((shot) => shot.shotId === shotId));
     } else created.seek(ms);

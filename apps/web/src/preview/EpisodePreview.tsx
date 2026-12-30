@@ -161,6 +161,7 @@ function Loaded({
     ms: startMs,
     plays: isFull,
     revision,
+    isExact: plan !== undefined,
   });
   // 字幕、音乐和渐变要和正在放的画面用同一份，不然别处一改时长就错开。
   const held = useRef(plan);

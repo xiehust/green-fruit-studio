@@ -6,6 +6,7 @@ export const NOT_WATCHED: Readonly<Record<string, string>> = {
   sign_in_attempts: '登录限速用的，网页上看不到',
   character_names: '由触发器跟着 characters 变，那边已经发过',
   media_files: '网页上看到的文件都由别的表引用，放上去和换掉时由那张表发',
+  export_files: '导出途中要用的文件，做完就删，网页上看不到',
   simulated_requests: '模拟供应商自己的记录',
   vendor_assets: '上传给供应商的素材，只是缓存',
 };
