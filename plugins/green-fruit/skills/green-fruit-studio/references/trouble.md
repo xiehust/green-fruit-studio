@@ -4,6 +4,8 @@
 
 **没有 `start_studio` 这个工具。** 插件里的 MCP 服务没有连上。对话刚打开时可能慢一两秒，请主人再说一次；不行就新开一个对话；还是没有，在 Claude Code 里用 `/mcp`、在 Codex 里用 `codex mcp list` 看原因。studio 是旧版的，也要先更新。
 
+**启动成功了，但是少了说明里写到的工具。** 插件比 studio 新。请主人执行 `~/.green-fruit/bin/gfs update`，更新好再新开一个对话。
+
 **`start_studio` 没有成功。** 把它说的原因和办法告诉主人。日志由他执行 `~/.green-fruit/bin/gfs logs` 看。
 
 **做到一半说 studio 没有在运行。** 可能是主人停下的。他还要做就再 `start_studio`，不确定就先问。之前做好的都已经存下。

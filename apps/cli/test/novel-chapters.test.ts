@@ -197,6 +197,8 @@ test('正文里列出的几条不当成章，也不打断后面的编号；目�
   const names = ['1、来信', '2、回信', '3、见面'];
   const contents = book(...names, ...names.flatMap((name) => [name, prose(400)]));
   expect(titlesOf(contents)).toEqual(['开头', ...names]);
+  const twice = names.flatMap((name) => [name, '', name, prose(400)]);
+  expect(titlesOf(book(...twice))).toEqual(names);
 });
 
 test('没有换卷又从 1 数起的、只有几个字的，都提醒', () => {

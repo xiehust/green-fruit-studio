@@ -204,13 +204,13 @@ test('只收 .txt 和 .md；别的格式告诉主人怎样另存；目录、管�
 test('内容像是有密钥的不给看', async () => {
   for (const secret of [
     '-----BEGIN OPENSSH PRIVATE KEY-----',
-    `aws_secret_access_key = ${'x'.repeat(40)}`,
+    `aws_secret_access_key = ${'x1'.repeat(20)}`,
     `AKIA${'A'.repeat(16)}`,
     `ASIA${'A'.repeat(16)}`,
     `github_pat_${'a1'.repeat(20)}`,
     `xoxb-${'1'.repeat(12)}-abc`,
     `eyJ${'a'.repeat(20)}.eyJ${'b'.repeat(20)}.c`,
-    'DB_PASSWORD=correcthorse',
+    'DB_PASSWORD=correcthorse9',
     'postgres://owner:hunter22@db.example/studio',
   ]) {
     const said = await use('read_chapters', {
@@ -227,7 +227,7 @@ test('内容像是有密钥的不给看', async () => {
 });
 
 test('小说里提到密码、网址的，照样读', async () => {
-  const text = `${NOVEL}\n他说：“密码是八个八。”\n来源：https://www.example.com/book/1.html\ntoken: 一枚旧币`;
+  const text = `${NOVEL}\n他说：“密码是八个八。”\n来源：https://www.example.com/book/1.html\ntoken: 一枚旧币\nHer secret: everything.\nThe secretary: Margaret`;
   const said = await use('read_chapters', { path: put('谍战.txt', text), first: 2 });
   expect(said.isError).toBe(false);
 });
@@ -342,6 +342,12 @@ test('原话没有写成认得出的样子时，说没有核对，不当成对�
     '- 看点：“装死”',
   );
   expect(listed.data).toMatchObject({ wrongQuotes: [{ quote: '编的话' }], unchecked: [] });
+  // 中间空一行、写着是谁说的，也还在原话里。
+  const spoken = await check('- 原话：', '', '  - 2 行“编的话”', '- 沈砚：“编出来的”');
+  expect(spoken.data).toMatchObject({
+    wrongQuotes: [{ quote: '编的话' }],
+    unchecked: ['- 沈砚：“编出来的”'],
+  });
   expect((await check('- 看点：“装死”')).text).toBe('1–4 行都有笔记，没有摘原话。');
 });
 
@@ -385,6 +391,15 @@ test('核对剧本：照现在认得最准的写法，几场、谁说了几句�
     { 陆沉: 1, 阿栀: 1 },
     { 陆沉: 2, 阿栀: 1 },
   ]);
+});
+
+test('核对剧本：打斗连着几行没有台词，切得快，不按平常的算', async () => {
+  const fight = (count: number) =>
+    `第 1 集　打\n\n1-1　山路　日　外\n人物：悟空\n\n${'悟空横棒架住骨爪，退了一步。\n'.repeat(count)}悟空：好快。\n`;
+  const seconds = async (count: number) =>
+    (await use('check_script', { path: put('打斗.md', fight(count)) })).data.seconds as number;
+  const [two, ten] = [await seconds(2), await seconds(10)];
+  expect([two, ten]).toEqual([8, 22]);
 });
 
 test.each([

@@ -90,11 +90,16 @@ const excerpt = (text: string) => {
   return characters.length > 30 ? `${characters.slice(0, 28).join('')}……` : characters.join('');
 };
 
+/** 一个镜头最多写几秒。再长的视频模型也生成不了。 */
+const SHOT_SECONDS_MAX = SEGMENT_LIMITS.maxMs / 1000;
+
 class AnswerReader {
   readonly source: ScriptSource;
   readonly content: BreakdownContent;
   readonly problems: string[] = [];
   missing = 0;
+  /** 写明了几秒的镜头。只有 agent 交的有，发给语言模型的格式里没有这一项。 */
+  readonly #seconds = new Map<string, number>();
 
   constructor(source: ScriptSource, title: string) {
     this.source = source;
@@ -120,7 +125,8 @@ class AnswerReader {
     this.readProps(asList(answer.props));
     for (const scene of asList(answer.scenes)) this.readScene(asFields(scene));
     for (const shot of shotsOf(this.content)) {
-      shot.durationMs = suggestDurationMs(this.source, shot);
+      const seconds = this.#seconds.get(shot.id);
+      shot.durationMs = seconds ? seconds * 1000 : suggestDurationMs(this.source, shot);
     }
     this.fillShortSegments();
     this.readOmitted(asList(answer.withoutShot));
@@ -259,6 +265,12 @@ class AnswerReader {
     shot.size = this.choose(fields.size, SHOT_SIZE_LABELS, `${where}的 size`);
     shot.cameraMove = this.choose(fields.camera, CAMERA_MOVE_LABELS, `${where}的 camera`);
     shot.action = asText(fields.action, SHOT_ACTION_MAX_LENGTH);
+    const { seconds } = fields;
+    if (seconds !== undefined) {
+      if (typeof seconds === 'number' && this.isLength(seconds))
+        this.#seconds.set(shot.id, seconds);
+      else this.problems.push(`${where}的 seconds 要是 1 到 ${SHOT_SECONDS_MAX} 的整数`);
+    }
 
     for (const number of asList(fields.paragraphs)) {
       if (!this.exists(number)) {
@@ -288,9 +300,15 @@ class AnswerReader {
     this.splitCrowded(shots, shot);
   }
 
+  private isLength(seconds: number) {
+    return Number.isInteger(seconds) && seconds > 0 && seconds <= SHOT_SECONDS_MAX;
+  }
+
   /** 一个镜头的台词太多，存不下。按上限分开，内容不变。 */
   private splitCrowded(shots: DraftShot[], shot: DraftShot) {
     while (shot.lines.length > SHOT_LINES_MAX && shotsOf(this.content).length < DRAFT_SHOTS_MAX) {
+      // 分开之后原来的秒数就不对了。
+      this.#seconds.delete(shot.id);
       const lines = shot.lines.splice(0, SHOT_LINES_MAX);
       const next = shot.lines[0] as DraftLine;
       const id = newId(this.content, 'shot');

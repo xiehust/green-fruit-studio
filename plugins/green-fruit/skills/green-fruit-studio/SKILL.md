@@ -1,7 +1,7 @@
 ---
 
 name: green-fruit-studio
-description: 在这台电脑的漫剧 studio 里做一集漫剧：存剧本、拆镜头、写角色和地点、改镜头、看候选、定稿、选用，剪好导出成片。主人提到漫剧、分镜、拆剧本，或者要打开 studio 时使用。
+description: 在这台电脑的漫剧 studio 里做一集漫剧：存剧本、拆镜头、写角色和地点、改镜头、看候选、定稿、选用，剪好导出成片。主人提到漫剧、分镜、拆剧本，或者要打开 studio 时使用。主人给的是小说时，先用 green-fruit-novel 改成剧本。
 license: PolyForm-Strict-1.0.0
 compatibility: 要先在这台电脑上装好 studio（Mac 或 Linux），并启用插件里名叫 studio 的 MCP 服务。
 ---
@@ -21,7 +21,7 @@ compatibility: 要先在这台电脑上装好 studio（Mac 或 Linux），并启
 每一步做完，用两三句话告诉主人做了什么、下一步是什么。只有写着**停**的地方才等他。
 
 1. **作品。** 一次问清：名称、竖屏还是横屏（建好后不能改）、动漫还是真人、想要什么画风。用 `save_work` 建好，再用 `show_owner` 带他去作品设置里填预算上限：没有它，模拟的也不能生成。
-2. **剧本。** 主人给的文字原样用 `add_script` 存，错字也不改。没有剧本时，先陪他写好、他说行，再存。
+2. **剧本。** 主人给的文字原样用 `add_script` 存，错字也不改。没有剧本时，先陪他写好、他说行，再存；给的是小说，先照 green-fruit-novel 改成剧本。
 3. **拆成镜头。** 读 [references/breakdown.md](references/breakdown.md)，读完整集，拆好交上去，处理到没有必须处理的问题。**停**：请主人看拆分稿，他说可以，再 `confirm_breakdown`。
 4. **角色和地点。** 读 [references/settings.md](references/settings.md)，给这一集出场的每个造型、每个地点写好描述，配上图。**停**：请主人看，他说可以，再 `approve_reference`。
 5. **镜头。** 读 [references/shots.md](references/shots.md)，逐个补好画面和站位，做到 `read_episode` 里没有因为内容而不能生成的。

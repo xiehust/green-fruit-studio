@@ -16,6 +16,7 @@ import { readState } from '../../apps/cli/src/state.ts';
 import { currentPlatform } from '../../apps/cli/src/tools.ts';
 import { type ClientName, openClient } from '../../test/agents/clients.ts';
 import { makeEpisode } from '../../test/agents/episode.ts';
+import { adaptNovel } from '../../test/agents/novel.ts';
 import lock from '../../test/agents/package-lock.json' with { type: 'json' };
 import { browserOf } from '../../test/support/gfs.ts';
 import { PASSWORD } from '../../test/support/password.ts';
@@ -153,7 +154,13 @@ async function tryClient(name: ClientName): Promise<string[]> {
   try {
     const { workId } = await makeEpisode(client, owner);
     const { name: work } = await read<Work>(`/api/works/${workId}`);
-    return [version.trim(), `《${work}》从剧本做到了导出，图片送到了模型那里，没有花钱`];
+    client.startOver();
+    await adaptNovel(client);
+    return [
+      version.trim(),
+      `《${work}》从剧本做到了导出，图片送到了模型那里，没有花钱`,
+      '读了一本小说，改成一集剧本，存进了 studio',
+    ];
   } finally {
     client.stop();
   }

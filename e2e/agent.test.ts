@@ -116,6 +116,24 @@ test('没有连过 agent 的人看不到那一栏；连上来之后出现，做�
   await expect(panel(page)).toContainText('现在没有连着', SOON);
 });
 
+test('还没有剧本的作品：剧本页和导入的框里写明，小说可以让 agent 改；换剧本时不写', async ({
+  page,
+}) => {
+  await signIn(page);
+  const agent = connect();
+  const workId = await newWork(agent, '手上是小说');
+  await page.goto(`/works/${workId}/script`);
+  const hint = page.getByText('把这本小说改成剧本');
+  await expect(hint).toBeInViewport();
+  await checkAccessibility('dark')(page, '还没有剧本');
+  await page.getByRole('button', { name: '导入剧本' }).click();
+  const dialog = page.getByRole('dialog', { name: '导入剧本' });
+  await expect(dialog.getByText('把这本小说改成剧本')).toBeInViewport();
+  await expect(dialog.getByRole('button', { name: '导入', exact: true })).toBeInViewport();
+  await checkAccessibility('dark')(page, '导入剧本', { popup: true });
+  agent.leave();
+});
+
 test('打开着的页面马上跟着 agent 变，主人写到一半的不动；agent 问得到主人在看哪里', async ({
   page,
 }) => {

@@ -38,8 +38,8 @@ const SECRETS = [
   /\beyJ[A-Za-z0-9_-]{10,2000}\.eyJ[A-Za-z0-9_-]{10}/,
   // 带密码的地址。
   /\b[a-z][a-z0-9+]{1,20}:\/\/[^\s:/@]{1,100}:[^\s/@]{3,200}@/i,
-  // DB_PASSWORD=……、aws_secret_access_key = ……
-  /\b\w{0,40}(?:password|passwd|secret|token|api_?key|access_key)\w{0,40}["']?\s?[=:]\s?["']?[A-Za-z0-9+/_.!@#$%^&*-]{8}/i,
+  // DB_PASSWORD=……、aws_secret_access_key = ……。后面要有数字才算，不然“secretary: Margaret”也会拦下。
+  /\b\w{0,40}(?:password|passwd|secret|token|api_?key|access_key)\w{0,40}["']?\s?[=:]\s?["']?(?=\S{0,60}\d)[A-Za-z0-9+/_.!@#$%^&*-]{8}/i,
 ];
 
 const SAVE_AS: Record<string, string> = {

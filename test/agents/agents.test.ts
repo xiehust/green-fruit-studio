@@ -2,14 +2,15 @@ import { existsSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { describeTools } from '../../apps/api/src/agent/index.ts';
 import type { Home } from '../../apps/cli/src/home.ts';
+import { readOwnTools } from '../../apps/cli/src/mcp-tools.ts';
 import { writeMcpAnswers } from '../../packaging/mcp-answers.ts';
 import { browserOf } from '../support/gfs.ts';
 import { test as base } from '../support/home-test.ts';
 import { type ClientName, openClient } from './clients.ts';
 import { makeEpisode } from './episode.ts';
 import type { Turn } from './fake-model.ts';
+import { adaptNovel } from './novel.ts';
 
 /*
  * 用真的 Claude Code 和 Codex，接假的模型，照给主人的说明装上插件，从一段剧本做到导出。假的模型只照写好的
@@ -62,7 +63,7 @@ async function addOldCommand({ root }: Home) {
 }
 
 for (const name of ['claude', 'codex'] as const) {
-  test.concurrent(`${name}：装上插件，读说明，从剧本做到导出；主人让它停下就停；不花钱`, async ({
+  test.concurrent(`${name}：装上插件，读说明，从剧本做到导出；主人让它停下就停；不花钱；把小说改成剧本`, async ({
     installedHome,
     open,
     expect,
@@ -82,12 +83,14 @@ for (const name of ['claude', 'codex'] as const) {
     const owner = browserOf(home);
     await makeEpisode(client, owner, (turn) => {
       // Claude Code 先只写工具的名字，要用时再读说明；Codex 一开始就全部给出来。
-      for (const { name: tool } of describeTools()) {
+      for (const { name: tool } of readOwnTools()) {
         expect(turn.request).toContain(
           client.vendor === 'openai' ? `"${tool}"` : `${client.toolPrefix}${tool}`,
         );
       }
     });
+    client.startOver();
+    await adaptNovel(client);
   });
 
   test.concurrent(`${name}：没有装 studio、装的是旧版时，照样能对话，说得出怎么办`, async ({
