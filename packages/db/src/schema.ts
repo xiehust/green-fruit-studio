@@ -14,6 +14,7 @@ import type {
   CostState,
   FormatLevel,
   FormerParagraph,
+  HeardLine,
   ImagePurpose,
   ImageTarget,
   JobKind,
@@ -358,6 +359,22 @@ export interface JobFilesTable {
   role: Fixed<'material' | 'result'>;
   position: Fixed<number>;
   media_id: Fixed<string>;
+}
+
+/** 真的生成的视频里，每句台词实际几时说。每个视频一行，由后台比出来，随时能重新算。 */
+export interface HeardVoicesTable {
+  job_id: Fixed<string>;
+  work_id: Fixed<string>;
+  /** 用哪一版算法比的。算法改了，旧的会重新比。 */
+  version: number;
+  /** 从视频里单独取出来的声音。视频没有声音时为 null。 */
+  sound_id: string | null;
+  lines: JSONColumnType<HeardLine[]>;
+  /** 这几句录音之外，还有多久差不多一样响的声音。 */
+  extra_ms: number;
+  /** 没有比成的原因，例如文件找不到了。比成时为空。 */
+  problem: string;
+  created_at: CreatedAt;
 }
 
 /** 撤回的定稿，只增不改。 */
@@ -712,6 +729,7 @@ export interface Database {
   jobs: JobsTable;
   job_events: JobEventsTable;
   job_files: JobFilesTable;
+  heard_voices: HeardVoicesTable;
   selections: SelectionsTable;
   accepted_changes: AcceptedChangesTable;
   dismissed_reminders: DismissedRemindersTable;

@@ -448,6 +448,8 @@ export interface Candidate extends Freshness {
   frameRate: number;
   /** 生成时的台词，各在什么时候说，从视频开头算起。用来显示字幕。 */
   captions: Caption[];
+  /** 视频里的声音有什么要先知道的，例如有一句没有说完。不拦着选用。还没有核对时是空的。 */
+  soundNotes: string[];
   /** 视频里的各个镜头，各占哪一段时间。只有一个镜头时就是整段。 */
   shots: CandidateShot[];
   simulated: boolean;

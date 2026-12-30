@@ -93,6 +93,7 @@ export function contactSheetRoutes(
       rows.push({ images: references, height: REFERENCE_HEIGHT, label });
     } else if (pictures.length > 0) notes.push('定稿的图读不出来，没有放进来');
     for (const [number, candidate] of chosen) {
+      notes.push(...candidate.soundNotes.map((note) => `候选 ${number}：${note}`));
       const times = timesOf(candidate, shot.id);
       const { mediaId, contentType } = candidate.result;
       const images = await readRow(times.map((at) => () => frame(mediaId, contentType, at, 320)));
