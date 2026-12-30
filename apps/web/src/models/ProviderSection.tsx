@@ -488,6 +488,10 @@ function SpeechModels({ provider, settings }: { provider: Provider; settings: Mo
           ))}
         </tbody>
       </table>
+      <p className="hint">
+        没有充值过的账号更慢，国内站每分钟只有 10 句。一次配很多句时，有的可能等满 10
+        分钟没有做，不扣费，再生成一次就行。
+      </p>
     </section>
   );
 }
