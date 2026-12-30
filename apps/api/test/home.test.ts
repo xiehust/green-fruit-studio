@@ -99,6 +99,7 @@ test('一部作品都没有时，各项都是空的', async () => {
   const none = {
     video: nothing,
     speech: nothing,
+    voice_sample: nothing,
     image: nothing,
     breakdown: nothing,
     image_prompt: nothing,
@@ -584,6 +585,7 @@ test('本月花费按种类分开，模拟和真实分开；上个月的不算',
   expect(month.simulated).toEqual({
     video: { reservedCents: 250, settledCents: 250 },
     speech: { reservedCents: 0, settledCents: 1 },
+    voice_sample: { reservedCents: 0, settledCents: 0 },
     breakdown: { reservedCents: 0, settledCents: 0 },
     image: { reservedCents: 0, settledCents: 0 },
     image_prompt: { reservedCents: 0, settledCents: 0 },

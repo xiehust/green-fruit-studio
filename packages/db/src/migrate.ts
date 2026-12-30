@@ -22,6 +22,7 @@ import * as agentApprovals from './migrations/0019_agent_approvals.ts';
 import * as agentAllowances from './migrations/0020_agent_allowances.ts';
 import * as heardVoices from './migrations/0021_heard_voices.ts';
 import * as finalCuts from './migrations/0022_final_cuts.ts';
+import * as minimax from './migrations/0024_minimax.ts';
 import type { Database } from './schema.ts';
 
 // 只能追加。已经合并的迁移不要改，要调整就写新的一条。几个分支同时在做时，编号先分好，合并的先后不一定
@@ -49,6 +50,7 @@ const migrations: Record<string, Migration> = {
   '0020_agent_allowances': agentAllowances,
   '0021_heard_voices': heardVoices,
   '0022_final_cuts': finalCuts,
+  '0024_minimax': minimax,
 };
 
 /**

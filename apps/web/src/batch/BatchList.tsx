@@ -86,7 +86,7 @@ export function BatchList({
   );
 }
 
-const isSimulated = ({ speech, video }: BatchItem) => (video ?? speech)?.simulated ?? true;
+const isSimulated = ({ speech, video }: BatchItem) => video?.simulated ?? speech?.real.lines === 0;
 /** 配音也要做的，写配音的钱。 */
 const isFree = ({ speech, video }: BatchItem) => video?.free === true && !speech?.cents;
 const priceNote = ({ modelLabel, modeLabel, priceNote: note }: NonNullable<BatchItem['video']>) =>

@@ -19,7 +19,7 @@ import { createVoiceChecks } from './voices.ts';
  * 名额，否则一次拆很多集会挡住视频和配音；图片一张要半分钟左右，也一样。
  */
 const LANES: readonly { kinds: JobKind[]; max: number }[] = [
-  { kinds: ['video', 'speech'], max: 4 },
+  { kinds: ['video', 'speech', 'voice_sample'], max: 4 },
   { kinds: ['image'], max: 4 },
   { kinds: ['breakdown', 'image_prompt'], max: 4 },
 ];
@@ -207,10 +207,15 @@ async function handle(context: Context, job: JobRow): Promise<void> {
     await transitions.fail(context.db, job, `${model.hint}。没有提交`);
     return;
   }
-  if (job.kind === 'speech') {
-    const vendor = pickVendor([context.speech], job);
-    if ('problem' in vendor) return refuse(context, job, vendor.problem);
-    return job.status === 'queued' ? synthesize(context, job) : resumeSpeech(context, job);
+  if (job.kind === 'speech' || job.kind === 'voice_sample') {
+    // 声音已经拿到的，不用再连供应商，密钥删了也能保存好。
+    if (job.status !== 'queued') return resumeSpeech(context, job);
+    const opened = await context.openSpeech(job);
+    // 打开的是哪一家由音色决定，模型还要再对一遍：价格是按任务上写的那个模型报的。
+    const vendor = 'problem' in opened ? opened : pickVendor([opened], job);
+    return 'problem' in vendor
+      ? refuse(context, job, vendor.problem)
+      : synthesize(context, job, vendor);
   }
   if (job.kind === 'image') {
     if (job.status !== 'queued') return resumeImage(context, job);

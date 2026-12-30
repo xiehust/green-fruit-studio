@@ -2,6 +2,7 @@ import type { Database } from '@green-fruit/db';
 import {
   type BreakdownInput,
   type ImageInput,
+  MINIMAX,
   modeOf,
   RECORDING_MODEL,
   resumesOnTopUp,
@@ -122,7 +123,7 @@ export async function readJobs(
     canCancel: canCancel(row),
     canStopWaiting: isStuck(row),
     canEnd: canEnd(row),
-    consoleUrl: videoModelOf(row)?.consoleUrl ?? null,
+    consoleUrl: consoleUrlOf(row),
     mayStillCharge:
       row.status === 'submitted' && !isOverdue(row) && videoModelOf(row)?.free !== true,
     confirmReasons: row.confirm_reasons ?? [],
@@ -179,6 +180,13 @@ export async function readJobs(
   }));
 }
 
+/** 去哪里核对。模拟的和自己上传的录音没有。 */
+function consoleUrlOf(row: Selectable<Database['jobs']>): string | null {
+  const { site } = row.input as Partial<SpeechInput>;
+  if (site && !row.simulated) return MINIMAX[site].consoleUrl;
+  return videoModelOf(row)?.consoleUrl ?? null;
+}
+
 /** 结束之后，留在记录里的原因不算。 */
 export const stallOf = ({
   status,
@@ -217,7 +225,7 @@ function shotNumbersOf({ kind, input, shot_number }: Selectable<Database['jobs']
 }
 
 function textOf({ kind, input }: { kind: Job['kind']; input: object }): string {
-  if (kind === 'speech') return (input as SpeechInput).text;
+  if (kind === 'speech' || kind === 'voice_sample') return (input as SpeechInput).text;
   if (kind === 'breakdown' || kind === 'image' || kind === 'image_prompt') {
     return (input as Pick<BreakdownInput, 'title'>).title;
   }

@@ -3,7 +3,7 @@ import {
   type AuthMethod,
   type ConnectionTest,
   type FormatLevel,
-  isVideoProtocol,
+  hasFixedModels,
   needsKey,
   type Protocol,
   PURPOSE_LABELS,
@@ -126,8 +126,8 @@ export function connectionOf(
     return { ...common, protocol: 'bedrock', region: provider.region ?? '' };
   }
   const { protocol, auth, base_url } = provider;
-  if (isVideoProtocol(protocol)) {
-    throw new TextModelError('rejected', `供应商“${provider.name}”是视频供应商，没有语言模型`);
+  if (hasFixedModels(protocol)) {
+    throw new TextModelError('rejected', `供应商“${provider.name}”没有语言模型`);
   }
   return { ...common, protocol, auth, baseUrl: base_url ?? '' };
 }

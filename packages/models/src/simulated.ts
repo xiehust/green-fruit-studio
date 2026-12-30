@@ -13,10 +13,10 @@ import {
 } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import { type ImageVendor, NoImageError } from './image.ts';
-import { DEFAULT_VIDEO_MODEL_ID, findVideoModel, SPEECH_MODEL } from './registry.ts';
+import { DEFAULT_VIDEO_MODEL_ID, findVideoModel } from './registry.ts';
 import { drawImage } from './simulated/image.ts';
 import { renderVideo, type VideoPayload } from './simulated/render.ts';
-import type { SpeechVendor } from './speech.ts';
+import { SIMULATED_SPEECH, type SpeechVendor } from './speech.ts';
 import {
   checkMaterials,
   LinkExpiredError,
@@ -214,7 +214,7 @@ export function createSimulatedVideoVendor(
 /** 模拟的配音：真实时长、能听到声音，但只是起伏的单音，不是说话。 */
 export function createSimulatedSpeechVendor({ db, media, stepMs }: SimulatedOptions): SpeechVendor {
   return {
-    model: SPEECH_MODEL.model,
+    model: SIMULATED_SPEECH.model,
     simulated: true,
     async synthesize({ jobId, text, voiceId, scenario }) {
       const id = `sim-${randomUUID()}`;
@@ -228,7 +228,7 @@ export function createSimulatedSpeechVendor({ db, media, stepMs }: SimulatedOpti
       }
       return {
         audio: await renderSpeech(text, voiceId, media),
-        characters: SPEECH_MODEL.characters(text),
+        characters: SIMULATED_SPEECH.characters(text),
         // “通不过检查”：内容是完整的，只是供应商说的时长不对。
         durationMs: estimateSpeechMs(text) + (scenario === 'check_fails' ? 2000 : 0),
       };

@@ -6,7 +6,14 @@ import { type VideoMode, videoModeSchema } from './video-models.ts';
 import type { AspectRatio } from './works.ts';
 
 /** 生成任务的种类。 */
-export const JOB_KINDS = ['video', 'speech', 'image', 'breakdown', 'image_prompt'] as const;
+export const JOB_KINDS = [
+  'video',
+  'speech',
+  'image',
+  'breakdown',
+  'image_prompt',
+  'voice_sample',
+] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 export const JOB_KIND_LABELS: Record<JobKind, string> = {
   video: '视频',
@@ -14,6 +21,7 @@ export const JOB_KIND_LABELS: Record<JobKind, string> = {
   image: '图片',
   breakdown: '拆剧本',
   image_prompt: '图片提示词',
+  voice_sample: '音色试听',
 };
 
 /**
@@ -51,7 +59,8 @@ export const JOB_STATUS_LABELS: Record<JobStatus, string> = {
   cancelled: '已取消',
 };
 /** 一次请求就有结果的，没有下载，只是保存。 */
-export const isDelivered = (kind: JobKind) => kind === 'speech' || kind === 'image';
+export const isDelivered = (kind: JobKind) =>
+  kind === 'speech' || kind === 'image' || kind === 'voice_sample';
 export function jobStatusLabel({
   kind,
   status,
@@ -513,6 +522,8 @@ export interface LineSpeech {
   /** 有配音正在生成，或状态不明还没有处理。 */
   pending: boolean;
   cents: number;
+  /** 按现在的音色再生成，是模拟的还是真的花钱。 */
+  simulated: boolean;
   /** 不能生成的原因。 */
   problem: string | null;
   fingerprint: string;

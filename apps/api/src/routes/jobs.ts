@@ -53,7 +53,7 @@ export function jobRoutes(
   { db, media, runtime }: { db: Kysely<Database>; media: MediaStore; runtime: ModelRuntime },
 ) {
   app.get('/api/shots/:id/jobs', async (request): Promise<ShotJobs> => {
-    return readShotJobs(db, idParamsSchema.parse(request.params).id);
+    return readShotJobs(db, runtime, idParamsSchema.parse(request.params).id);
   });
 
   app.get('/api/works/:id/jobs', async (request): Promise<WorkJobs> => {
@@ -75,7 +75,7 @@ export function jobRoutes(
     }
     const isNew = await submitOnce(db, requestId, async () => {
       const shot = await findShot(db, id);
-      const quotes = await quoteSpeech(db, shot);
+      const quotes = await quoteSpeech(db, runtime, shot);
       const jobs = lines.map(({ lineId, fingerprint }) => {
         const quote = quotes.find((one) => one.lineId === lineId);
         if (quote?.fingerprint !== fingerprint) throw quoteChanged();
@@ -89,7 +89,7 @@ export function jobRoutes(
         userId: currentUser(request).id,
         agent: request.agent,
         recheck: async (trx) => {
-          const now = await quoteSpeech(trx, await findShot(trx, id));
+          const now = await quoteSpeech(trx, runtime, await findShot(trx, id));
           return lines.every(({ lineId, fingerprint }) =>
             now.some((one) => one.lineId === lineId && one.fingerprint === fingerprint),
           );
@@ -98,7 +98,7 @@ export function jobRoutes(
       });
     });
     if (isNew) reply.code(201);
-    return readShotJobs(db, id);
+    return readShotJobs(db, runtime, id);
   });
 
   app.post('/api/segments/:id/videos', async (request, reply): Promise<Job> => {
@@ -377,12 +377,16 @@ function explainTakenId(error: unknown): never {
   throw new ApiError(409, 'invalid_input', '这个供应商编号已经属于另一个任务，请核对');
 }
 
-const readShotJobs = (db: Kysely<Database>, shotId: string): Promise<ShotJobs> =>
+const readShotJobs = (
+  db: Kysely<Database>,
+  runtime: ModelRuntime,
+  shotId: string,
+): Promise<ShotJobs> =>
   readConsistently(db, async (snapshot) => {
     const shot = await findShot(snapshot, shotId);
     const segmentId = shot.segment.id;
     const spending = await readSpendingByShot(snapshot, [{ id: shot.id, segmentId }]);
-    const quotes = await quoteSpeech(snapshot, shot);
+    const quotes = await quoteSpeech(snapshot, runtime, shot);
     const content = await readSegmentIn(snapshot, segmentId);
     return {
       ...(await readCandidates(snapshot, segmentId, content)),

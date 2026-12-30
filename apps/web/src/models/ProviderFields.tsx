@@ -45,6 +45,7 @@ export const emptyProvider = (protocol: Protocol): ProviderForm => ({
 export function connectionOf({ protocol, auth, baseUrl, region }: ProviderForm) {
   // 固定的地址由接口服务填，所以不发。
   if (protocol === 'sand_ai') return { protocol, auth };
+  if (protocol === 'minimax') return { protocol, auth, region };
   if (protocol === 'bedrock') return { protocol, auth, baseUrl: null, region: region.trim() };
   return {
     protocol,

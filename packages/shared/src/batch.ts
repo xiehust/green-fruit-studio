@@ -97,12 +97,21 @@ export interface BatchVideo {
   remake: boolean;
 }
 
+/** 一段要配的台词。各人的音色有真有假，所以一段里可能两种都有。 */
+export interface BatchSpeech {
+  lines: number;
+  characters: number;
+  cents: number;
+  /** 里面会真的花钱的。 */
+  real: { lines: number; cents: number };
+}
+
 /** 这一次能做的一段。 */
 export interface BatchItem extends BatchSegment {
   /** 没有被勾掉。 */
   included: boolean;
-  /** 要配几句，一共多少钱。不用配时为 null。 */
-  speech: { lines: number; characters: number; cents: number; simulated: boolean } | null;
+  /** 不用配时为 null。 */
+  speech: BatchSpeech | null;
   video: BatchVideo | null;
   /** 还缺配音，这一次只做配音。配音好了之后要再来报一次价，不会自动接着做。 */
   videoLater: boolean;

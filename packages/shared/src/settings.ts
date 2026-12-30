@@ -183,14 +183,6 @@ export interface WorkSettings {
   locations: ReferenceSummary[];
 }
 
-export interface Voice {
-  id: string;
-  name: string;
-  description: string;
-  /** 模拟的音色，没有对应的真实声音。 */
-  simulated: boolean;
-}
-
 export function missingPurposes(
   kind: ReferenceKind,
   images: readonly { purpose: ImagePurpose }[],

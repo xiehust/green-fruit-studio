@@ -66,10 +66,13 @@ export const OPTION_NAMES = [
   'MODEL_ALLOWED_HOSTS',
   'SAND_AI_BATCH_HOURS',
   'SAND_AI_DOWNLOAD_DOMAINS',
+  'MINIMAX_REQUESTS_PER_MINUTE',
   'SIMULATED_STEP_MS',
   // 只在测试里用：指向假的供应商服务器。
   'SAND_AI_BASE_URL',
   'SAND_AI_POLL_MS',
+  'MINIMAX_CN_BASE_URL',
+  'MINIMAX_INTL_BASE_URL',
 ] as const;
 /** 用这台机器自己的 AWS 身份连接模型时要用的，例如 AWS_PROFILE。写在这里，从哪个窗口启动都一样。 */
 const AWS_OPTION = /^AWS_[A-Z0-9_]+$/;
@@ -85,6 +88,9 @@ export const OPTIONS_TEMPLATE = `# studio 的可选设置，改完执行 gfs sto
 
 # 下载 MAGI-2 的结果时，除了官方自己的域名还允许哪些域名，逗号分隔。
 # SAND_AI_DOWNLOAD_DOMAINS=files.example.com
+
+# MiniMax 每分钟最多合成几句。不填照官方给充值用户的：国内站 20，国际站 60。
+# MINIMAX_REQUESTS_PER_MINUTE=20
 
 # 用这台机器的 AWS 身份连接模型时，AWS 开头的设置也可以写在这里，从哪个窗口启动都会带上。
 # AWS_PROFILE=
