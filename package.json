@@ -21,7 +21,7 @@
     "start:worker": "node --env-file-if-exists=.env apps/worker/src/main.ts",
     "db:migrate": "node --env-file-if-exists=.env packages/db/src/migrate-cli.ts",
     "admin:create": "node --env-file-if-exists=.env apps/api/src/cli/create-admin.ts",
-    "demo:create": "node --env-file-if-exists=.env apps/worker/src/demo/create-demo.ts",
+    "demo:create": "node --env-file-if-exists=.env apps/worker/src/create-demo.ts",
     "demo:draw": "node apps/worker/art/draw.ts",
     "media:clean": "node --env-file-if-exists=.env apps/api/src/cli/clean-media.ts",
     "typecheck": "tsc -p tsconfig.json && tsc -p apps/web/tsconfig.json",

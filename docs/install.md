@@ -2,56 +2,81 @@
 
 给第一次用命令行的人看。要做的事不多：打开“终端”，照着下面的命令一条一条复制进去，按回车。每一条都写了会看到什么。
 
-- 支持 Mac（macOS 13.5 以上，Apple 芯片和 Intel 都行）和 Linux（例如 Ubuntu 20.04 以上）。Mac 上还没有实际试过。
+- 支持 Mac（macOS 13.5 以上，Apple 芯片和 Intel 都行）和 Linux（例如 Ubuntu 20.04 以上）。
 - 不需要 Docker，不需要管理员密码。**不要加 `sudo`。**
-- 全部放在一个目录里：`~/.green-fruit`（`~` 是你自己的家目录）。不改终端的设置，也不动电脑里原有的程序。
+- 全部放在一个目录里：`~/.green-fruit`（`~` 是你自己的家目录）。不改终端的设置，也不动电脑里原有的程序。不想要了，见[卸掉](#卸掉)。
+
+## 先看看要准备什么
+
+**只是试试，什么账号都不用。** 画面和声音用模拟的，不联网，不花钱，流程和真的一样。
+
+| 想做的                     | 要准备                                                                             | 大约多少钱                                                                                               |
+| -------------------------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| 说着话做，让 agent 拆剧本  | Claude Code 或 Codex，能正常用就行                                                 | 用你自己的订阅或额度，studio 不另外收                                                                    |
+| 不用 agent，在网页上拆剧本 | 一家语言模型的密钥，例如 DeepSeek、MiniMax、OpenAI、Claude                         | 按那一家的价格，提交之前会先写明                                                                         |
+| 出角色和地点的图           | 先自己画好、拍好再上传，不花钱。也可以用 Bedrock 上的图片模型（可选），要 AWS 账号 | Bedrock 0.07 美元一张，约 0.5 元                                                                         |
+| 出真的视频                 | [Sand.ai 开放平台](https://platform.sandai.cn)的账号，要实名认证、充值、建密钥     | 每秒 0.3 元（批量，最晚 72 小时）或 0.5 元（实时）。5 秒的镜头一次 1.5 到 2.5 元，常常要出两三次才挑得到 |
+| 用自己的 GPU 机器出视频    | 一台部署好 MAGI-2 的机器                                                           | 只有机器自己的费用                                                                                       |
+
+照这样算，一分钟的一集，每个镜头出三次，视频大约 54 到 90 元。**花真钱之前，按钮和批准的那一页上都写着多少钱，要你点了才花**，或者你先给过 agent 一笔额度；每部作品还能设一个上限，到了就不再提交。真的 MAGI-2 接口还没有用付费的账号试过，第一次请先出一个镜头看看。
+
+密钥都在网页的“模型”里填，加密存在你自己的电脑上。
 
 ## 安装
 
-你会拿到两个文件，放在同一个目录里：`install.sh`，和名字像 `green-fruit-studio-2026.12.29-0347-deb8f18-linux-arm64.tar.xz` 的压缩包。它们是一对，不能和别的版本混着用。
-
-1. 在终端里进入放这两个文件的目录，例如放在“下载”里：
+1. 打开终端，执行这一条：
 
    ```sh
-   cd ~/Downloads
+   d=$(mktemp -d) && curl -fL --proto '=https' -o $d/install.sh https://github.com/xiehust/green-fruit-studio/releases/latest/download/install.sh && sh $d/install.sh
    ```
 
-2. 开始安装：
+   它把安装程序下载到一个临时的目录再执行，不动你现在所在的目录。安装程序认得出这台电脑，自己下载对应的安装包，核对之后再装。
+
+   后面有几处要给它加选项，写成 `sh install.sh …`。那时先把它下载到当前的目录：
 
    ```sh
-   sh install.sh
+   curl -fL --proto '=https' -O https://github.com/xiehust/green-fruit-studio/releases/latest/download/install.sh
    ```
 
-   它先写明要装到哪里、下载什么、占多少地方，然后问“开始装吗？”。输入 `y` 再按回车才会动手，按别的就什么都不改：
+2. 它先写明要装到哪里、下载什么、占多少地方，然后问“开始装吗？”。输入 `y` 再按回车才会动手，按别的就什么都不改：
 
    ```text
    要把 studio 装到 /home/xiaoming/.green-fruit
    不用管理员权限，不改终端的设置，不动系统里的 Node、数据库和 FFmpeg。
    许可是 PolyForm Strict 1.0.0：个人和其他非商业用途可以使用，不能商用，不能再分发。……
 
-     studio               用 ./green-fruit-studio-….tar.xz
+     studio               下载 27 MB    来自 GitHub
      Node 26.15.1         下载 32 MB    来自 nodejs.org
      PostgreSQL 18.7      下载 14 MB    来自 Maven 中央仓库
      FFmpeg               用机器上已有的 /usr/bin/ffmpeg
      Node 和 PostgreSQL 连不上或者太慢时，自动换国内的镜像下载（npmmirror、阿里云、华为云），内容照样核对。
 
-   一共下载 46 MB，装好之后占 402 MB。你的作品以后也放在这个目录里。
+   一共下载 73 MB，装好之后占 402 MB。你的作品以后也放在这个目录里。
    开始装吗？[y/N]
    ```
 
 3. 最后请你设一个登录网页用的用户名和密码。密码至少 15 个字符，输入时屏幕上不显示，是正常的；要输入两遍。
 
-看到“装好了”就行了。
+看到“装好了”就行了。接下来：[启动](#启动)，打开网页登录。想先看看做出来是什么样，点“建两部示例作品”，README 里的截图就是它们。然后[接上 Claude Code 或 Codex](#接上-claude-code-或-codex)。
+
+### 别人给了你两个文件
+
+一个是 `install.sh`，一个是名字像 `green-fruit-studio-2026.12.29-0347-deb8f18-darwin-arm64.tar.xz` 的压缩包。它们是一对，不能和别的版本混着用。放在同一个目录，进去执行，就用那个压缩包，不再下载：
+
+```sh
+cd ~/Downloads
+sh install.sh
+```
 
 ### 中途断了
 
-再执行一次 `sh install.sh`。已经下载好的不会重新下载，会接着装。设密码时想停下，按 Ctrl+C；直接关掉窗口也没关系。
+再执行一次原来的那一条命令。已经下载好的不会重新下载，会接着装。设密码时想停下，按 Ctrl+C；直接关掉窗口也没关系。
 
 ### 下载太慢，或者连不上
 
 Node 和 PostgreSQL 会自己换国内的镜像：官方的网站连不上、说太忙，或者一分钟里平均每秒不到 20 KB，就换下一个，已经下载的接着用。FFmpeg 没有合适的镜像，机器上先装好 FFmpeg 就不用下载它。
 
-都不行时，可以在别的电脑上下载。先列出要哪几个文件：
+studio 自己的安装包只在 GitHub 上有。都不行时，可以在别的电脑上下载。先列出要哪几个文件：
 
 ```sh
 sh install.sh --urls
@@ -183,17 +208,7 @@ export GREEN_FRUIT_HOME="$HOME/gf"
 - 更新 studio 之后，也更新一下插件，再新开一个对话。Claude Code：`claude plugin marketplace update green-fruit`，再 `claude plugin update green-fruit@green-fruit`；Codex：`codex plugin marketplace upgrade`。
 - 它说 studio 版本太旧：照[更新](#更新)做，再新开一个对话。
 - 它说没有 studio 的工具：先看 `~/.green-fruit/bin/gfs status` 能不能执行。能执行的，在 Claude Code 里输入 `/mcp` 看原因。
-- 不想用了，用哪一家就执行哪两条，作品不受影响。删掉 `~/.green-fruit` 之前也要先做，不然每次开对话都会去连：
-
-  ```sh
-  claude plugin uninstall green-fruit@green-fruit
-  claude plugin marketplace remove green-fruit
-  ```
-
-  ```sh
-  codex plugin remove green-fruit@green-fruit
-  codex plugin marketplace remove green-fruit
-  ```
+- 只是不想让 agent 用了，照[卸掉](#卸掉)的第 1 步做，作品不受影响。
 
 ## 备份
 
@@ -237,14 +252,23 @@ export GREEN_FRUIT_HOME="$HOME/gf"
 
 ## 更新
 
-拿到新的 `install.sh` 和压缩包之后，和第一次安装一样，进入放它们的目录：
-
 ```sh
-sh install.sh
+~/.green-fruit/bin/gfs update
 ```
 
-它看到已经装过，就会更新：核对安装包，停下，自动做一份备份，换成新的，检查网页能不能打开，再启动。一般一两分钟，中途不要关电脑。
+它到 GitHub 上看有没有新的一版，有就下载、更新；只想看看，在后面加 `--check`。它不会自己去查，也不会自己更新。
 
+提示“请写明新的安装包”的，是还不会自己下载的旧版。这时和第一次安装一样，再执行一次那一条，它看到已经装过，就会更新：
+
+```sh
+d=$(mktemp -d) && curl -fL --proto '=https' -o $d/install.sh https://github.com/xiehust/green-fruit-studio/releases/latest/download/install.sh && sh $d/install.sh
+```
+
+别人给了你新的 `install.sh` 和压缩包的，放在同一个目录执行 `sh install.sh`，也一样。
+
+更新时它会核对安装包，停下，自动做一份备份，换成新的，检查网页能不能打开，再启动。一般一两分钟，中途不要关电脑。
+
+- 用以前留下的旧 `install.sh` 或旧安装包执行，会先写明它更旧，再单独问一次。写了 `--yes` 的直接停下，真的要换回旧的，加上 `--older`。
 - **哪一步不成，都会自动换回原来的程序和数据**，再启动，并写明原因。
 - 中途断电或者被强行关掉也没关系：下次 `gfs start` 时会接着做完，或者换回来。
 - 新的一版已经用起来之后，不会再自动换回去。想换回更新之前，自己恢复那份备份。
@@ -306,7 +330,35 @@ studio 直接连模型的供应商，不使用 `HTTPS_PROXY` 之类的代理设�
 
 谁能打开：网页只有这台机器自己能访问，别的电脑连不上；数据库不开端口，只有你这个用户能用。同一台电脑上的其他用户能打开登录页，没有密码进不去。但浏览器的登录记录不分端口：你登录之后，用同一个浏览器打开这台电脑上别人开的网页（`127.0.0.1` 加别的端口），对方可能拿到你的登录。和别人共用的电脑，不要打开不认识的本机网址。
 
-不想要了：先 `gfs stop`，再删掉整个 `~/.green-fruit`。**作品也在里面，删了就没有了。**
+## 卸掉
+
+1. 装过插件的，先去掉，不然每次开对话都会去连。Claude Code：
+
+   ```sh
+   claude plugin uninstall green-fruit@green-fruit
+   claude plugin marketplace remove green-fruit
+   ```
+
+   Codex：
+
+   ```sh
+   codex plugin remove green-fruit@green-fruit
+   codex plugin marketplace remove green-fruit
+   ```
+
+2. 停下，看到“已经停好了”：
+
+   ```sh
+   ~/.green-fruit/bin/gfs stop
+   ```
+
+3. 删掉整个目录。**作品、备份和密钥都在里面，删了就没有了**，要留的先复制出来：
+
+   ```sh
+   rm -rf ~/.green-fruit
+   ```
+
+别的地方没有留下东西。装在别的目录的，换成那个目录。在供应商那里建的密钥，自己到那边删。
 
 ## 许可
 

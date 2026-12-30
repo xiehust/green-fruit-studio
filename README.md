@@ -1,8 +1,47 @@
 # 漫剧创作 studio
 
-把剧本做成一集集可发布的漫剧。用词见 [GLOSSARY.md](GLOSSARY.md)，设计见 [docs/design.md](docs/design.md)。
+在自己的电脑上，把一段剧本做成一集漫剧：拆成镜头，定好角色和地点的样子，一个镜头一个镜头地生成视频，挑出最好的，配上字幕和音乐，导出成一个视频。可以自己在网页上做，也可以在 Claude Code 或 Codex 里说着话，让它做，你来拍板。
 
-目前能做的：
+![画布上是一集的全部镜头，右边是 agent 刚做了什么](docs/images/agent.jpg)
+
+![一个镜头的两个候选并排比较，旁边是角色和地点的定稿](docs/images/shot.jpg)
+
+图里是示例作品，画面是模拟的，没有花钱。装好之后第一次打开，点“建两部示例作品”，一两分钟就有了。
+
+## 装起来，说第一句话
+
+Mac（macOS 13.5 以上）和 Linux 都能装，不用 Docker，不用管理员密码。打开“终端”，执行：
+
+```sh
+d=$(mktemp -d) && curl -fL --proto '=https' -o $d/install.sh https://github.com/xiehust/green-fruit-studio/releases/latest/download/install.sh && sh $d/install.sh
+```
+
+它先写明要装到哪里、下载多少，你同意了才动手，最后请你设一个登录网页的用户名和密码。然后接上 agent，用哪一家就执行哪两条：
+
+```sh
+claude plugin marketplace add xiehust/green-fruit-studio
+claude plugin install green-fruit@green-fruit
+```
+
+```sh
+codex plugin marketplace add xiehust/green-fruit-studio
+codex plugin add green-fruit@green-fruit
+```
+
+新开一个对话，说：**“启动漫剧 studio”**。照它给的网址打开网页，放在旁边，再把剧本发给它，说“拆成镜头”。不用 agent 的，执行 `~/.green-fruit/bin/gfs start`，全部在网页上做。
+
+| 想知道的       | 简单说                                                                                                                                                                                                                                                 |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 准备什么账号   | 先试用什么都不用准备，画面和声音用模拟的。让 agent 做，要有 Claude Code 或 Codex。真的出视频，要 [Sand.ai 开放平台](https://platform.sandai.cn)的账号，实名认证并充值；图片先自己上传，或者用 Bedrock 上的图片模型（可选，要 AWS 账号）                |
+| 大约花多少钱   | studio 本身不收钱。MAGI-2 出视频每秒 0.3 元（慢慢排队）或 0.5 元（马上排），一个 5 秒的镜头 1.5 到 2.5 元；常常要出两三次才挑得到。自己上传的图不花钱，用 Bedrock 出图一张约 0.5 元。花真钱之前都写明多少钱，要你点了才花，或者你先给过 agent 一笔额度 |
+| 数据在哪里     | 全在这台电脑的 `~/.green-fruit` 里，网页只有这台电脑自己能打开。生成时，用到的文字、图片和录音会发给你选的那家模型                                                                                                                                     |
+| 怎样更新、备份 | `~/.green-fruit/bin/gfs update`，会先自动备份；自己备份用 `gfs backup`                                                                                                                                                                                 |
+| 怎样卸掉       | 先 `~/.green-fruit/bin/gfs stop`，再删掉 `~/.green-fruit`。**作品也在里面**。装过插件的，先照[说明](docs/install.md#卸掉)去掉插件                                                                                                                      |
+| 现在还不行的   | 角色的配音还是模拟的提示音，真的声音要自己录了上传；真的 MAGI-2 接口还没有用付费的账号试过                                                                                                                                                             |
+
+一步一步的说明、出错怎么办，见[安装和使用](docs/install.md)。只能自己用，不能商用，见[许可](#许可)。
+
+## 能做什么
 
 - **让 agent 来做**：装好插件，在 Claude Code 或 Codex 里说着话拆剧本、写角色和地点、改镜头、选候选，网页马上跟着变，看得到它做了什么，能改回去，也能让它停下。要花真钱时，它提一份，你在网页上看清楚、点批准才会提交；也可以先给一笔额度，以内的它直接花。见[接上 Claude Code 或 Codex](docs/install.md#接上-claude-code-或-codex)。
 - **管理**：登录和成员，接入自己的语言模型和视频模型，每个用途分别选。
@@ -14,15 +53,14 @@
 - **成片**：顶栏的最后一步。给每个镜头裁掉多余的开头结尾，选字幕的大小和位置，配一段自己上传的背景音乐，看到和听到的就是导出来的样子。点“导出”，在后台做成竖屏或横屏 1080p 的 MP4，不花钱；每次一份，都留着，之后改过的会写明哪里不一样。也能导出素材包，拿到剪映里接着改。
 - **整集预演**：点右上角的“整集预演”，从头连着放一集，不花钱；画布和分镜页下面也有一条，从选中的镜头开始，放大时接着放到的地方。还没有视频的镜头用地点图和文字代替，声音用配音。空格播放或暂停，左右键换镜头，F 占满屏幕。
 
-视频可以用模拟的模型，不花钱；也可以选真实的 MAGI-2，会真的花钱（还没有用真实密钥试过）。
+## 给开发者
 
-## 安装
-
-只是想用，不改代码的，照[安装和使用](docs/install.md)做：一条命令装好，不需要 Docker。备份、恢复、更新，以及从下面这种 Docker 版搬过来，也各是一条命令。安装包这样打，结果在 `release/` 里，把 `install.sh` 和压缩包一起给对方：
+下面是改代码、从代码启动用的。用词见 [GLOSSARY.md](GLOSSARY.md)，设计见 [docs/design.md](docs/design.md)，怎样发布一版见 [docs/releasing.md](docs/releasing.md)。安装包这样打，结果在 `release/` 里，把 `install.sh` 和压缩包一起给对方：
 
 ```sh
 npm run package                      # 现在这种系统用的
 npm run package -- darwin-arm64      # 别的系统用的，要在 Linux 上打；写 all 是全部四种
+npm run package:check                # 在一台 Mac 上检查安装包用的，见 docs/releasing.md
 ```
 
 ## 从代码启动
@@ -192,7 +230,7 @@ npm run demo:create -- --username 用户名
 
 打开一个造型或地点，写好描述，点一下出图：先自动整理成英文，再出图，价格是合起来的。三视图三张画在一起，算一套；挑好一套放进图位，其余的都留着，随时能换回来。差一点的，在图下面用中文写想改哪里，再出。没有选图片模型时用模拟的，不联网也不花钱。
 
-- 现在能用的是 Amazon Bedrock 上的 Stability，0.07 美元一张。先加一个 Amazon Bedrock 供应商，再把它选给“角色定稿图”和“地点定稿图”。
+- 图片可以自己上传。要真的出图，可以选用 Amazon Bedrock 上的 Stability（可选），0.07 美元一张。先加一个 Amazon Bedrock 供应商，再把它选给“角色定稿图”和“地点定稿图”。
 - 它需要 `bedrock:InvokeModel` 权限，固定用 `us-west-2`，和供应商里填的区域无关。用短期的 Bedrock API 密钥时，要在这个区域创建。
 - 图片模型只看得清英文的开头一小段，所以描述只写长什么样、穿什么，越短越准。写得太多时，会告诉你哪几样排不进去。
 - 中文描述由“整理生图提示词”选的语言模型写成英文，没有单独选时用拆剧本的那个。都没有时，打开“提示词”自己写英文。
@@ -267,4 +305,4 @@ docker compose run --rm api node apps/api/src/cli/create-admin.ts --username 用
 
 Copyright (c) 2026 xiehust。用的是 [PolyForm Strict 1.0.0](LICENSE)：个人和其他非商业用途可以使用，不能商用，不能再分发，也不能改了再用。以英文原文为准。
 
-用到的第三方内容按各自的许可，见 [docs/third-party](docs/third-party)。
+用到的第三方程序按各自的许可，在网页的“关于”里能打开（左下角的账号菜单）；拿进代码里的见 [docs/third-party](docs/third-party)。

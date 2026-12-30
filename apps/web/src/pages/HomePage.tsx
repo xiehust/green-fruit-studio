@@ -131,7 +131,14 @@ function Content({
   if (isEmpty) {
     const sample = () =>
       onImport({ file: new File([SAMPLE_SCRIPT.text], `${SAMPLE_SCRIPT.name}.txt`) });
-    return <FirstImport isOver={isOver} onImport={() => onImport({})} onSample={sample} />;
+    return (
+      <FirstImport
+        isOver={isOver}
+        onImport={() => onImport({})}
+        onSample={sample}
+        onCreated={refresh}
+      />
+    );
   }
   const importInto = (workId: string) => onImport({ workId });
   return (
