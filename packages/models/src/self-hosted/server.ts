@@ -48,6 +48,10 @@ export function explainFailure(error: unknown, name: string): unknown {
   return new RejectedError(REFUSED[refusal]);
 }
 
+/** 根本没有连上，或者被我们拒绝，请求没有发出去。 */
+export const isNotSent = (error: unknown) =>
+  error instanceof NotConnectedError || error instanceof RefusedError;
+
 /** 还没有交出去就连不上的，过一会儿再试。 */
 export const toRetry = (reason: unknown) =>
   reason instanceof UnreachableError ? new MachineOffError(reason.message) : reason;
@@ -114,6 +118,25 @@ export async function readServed(
   const { data } = answer.body;
   const names = Array.isArray(data) ? data.map((one: { id?: unknown } | null) => one?.id) : [];
   return { names: names.filter((name) => typeof name === 'string') };
+}
+
+/**
+ * 提交之前看看机器能不能用，上面是不是要用的模型。不能用时抛出的错误和 checkMachine 一样，都表示还没有交出去。
+ */
+export async function checkReady(
+  runtime: Pick<ModelRuntime, 'allowedHosts' | 'resolve'>,
+  machine: Machine,
+  { mismatch }: { mismatch?(names: readonly string[]): string | null },
+  healthMs = HEALTH_MS,
+): Promise<void> {
+  await checkMachine(runtime, machine, healthMs);
+  if (!mismatch) return;
+  const served = await readServed(runtime, machine).catch((error) => {
+    throw explainNotSent(error, machine.name);
+  });
+  // 能不能用刚看过，这一项没有回答好就不拦，按选的交。
+  const problem = 'names' in served ? mismatch(served.names) : null;
+  if (problem) throw new RejectedError(problem);
 }
 
 /** 测试连接：连不连得上，准备好了没有，再由 judge 看机器上是不是要用的模型。不生成。 */

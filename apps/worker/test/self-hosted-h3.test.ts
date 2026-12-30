@@ -34,6 +34,9 @@ test('草稿：8 步，不写 flow_shift，每次换一个种子；不收钱', a
   expect(first).toMatchObject({ size: '768x1344', fps: '24', steps: '8', flowShift: null });
   expect(first?.extra).toEqual({ task: 'ref2va', duration: 5, audio_flow_shift: 3 });
   expect(first?.seed).not.toBe(second?.seed);
+  // 换行没有被表单改掉。
+  expect(first?.prompt).toContain('subject_definitions:\n');
+  expect(first?.prompt).not.toContain('\r');
   expect(first?.references.length).toBeGreaterThan(0);
   expect(first?.prompt).toContain(`<Picture ${first?.references.length}>`);
   expect(first?.prompt).not.toContain(`<Picture ${(first?.references.length ?? 0) + 1}>`);

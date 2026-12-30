@@ -7,7 +7,8 @@ import {
   withSeed,
 } from '../src/index.ts';
 import { checkPrompt } from '../src/segment-video.ts';
-import { describeMismatch, weightsOf } from '../src/self-hosted/h3.ts';
+import { describeMismatch } from '../src/self-hosted/h3.ts';
+import { weightsOf } from '../src/self-hosted/weights.ts';
 import { outputSeconds, SELF_HOSTED_H3_PROMPT, speak } from '../src/self-hosted-h3.ts';
 import { line, person, segment, shot } from './fixtures.ts';
 

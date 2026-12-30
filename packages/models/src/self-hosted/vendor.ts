@@ -13,14 +13,12 @@ import {
 } from '../video.ts';
 import {
   askMachine,
-  checkMachine,
+  checkReady,
   describe,
   explainFailure,
-  explainNotSent,
   HEALTH_MS,
   type Machine,
   QUERY_MS,
-  readServed,
   toRetry,
 } from './server.ts';
 
@@ -45,7 +43,7 @@ const LIMITS: SelfHostedLimits = {
 /** 各个模型不一样的部分：表单怎么填，回答怎么读，机器上是不是它。 */
 export interface VideoKit {
   model: string;
-  toForm(media: MediaStore, submission: VideoSubmission): Promise<FormData>;
+  toForm(media: MediaStore, submission: VideoSubmission): Promise<FormData | Blob>;
   /** 做好的有多少秒。没有说时为 NaN。 */
   readSeconds(body: Record<string, unknown>): number;
   /** 测试连接时，看机器上的模型是不是它。 */
@@ -55,25 +53,6 @@ export interface VideoKit {
    * 模型的才写。
    */
   mismatch?(names: readonly string[]): string | null;
-}
-
-/**
- * 提交之前看看机器能不能用，上面是不是要用的模型。不能用时抛出的错误和 checkMachine 一样，都表示还没有交出去。
- */
-export async function checkReady(
-  runtime: ModelRuntime,
-  machine: Machine,
-  { mismatch }: Pick<VideoKit, 'mismatch'>,
-  healthMs = HEALTH_MS,
-): Promise<void> {
-  await checkMachine(runtime, machine, healthMs);
-  if (!mismatch) return;
-  const served = await readServed(runtime, machine).catch((error) => {
-    throw explainNotSent(error, machine.name);
-  });
-  // 能不能用刚看过，这一项没有回答好就不拦，按选的交。
-  const problem = 'names' in served ? mismatch(served.names) : null;
-  if (problem) throw new RejectedError(problem);
 }
 
 export interface SelfHostedOptions extends Machine {

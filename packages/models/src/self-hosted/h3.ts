@@ -2,16 +2,14 @@ import { openAsBlob } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import type { MediaStore } from '@green-fruit/media';
 import type { AspectRatio } from '@green-fruit/shared';
-import { FormData } from 'undici';
 import { FRAME_RATE, SELF_HOSTED_FASTH3, SELF_HOSTED_H3 } from '../self-hosted-h3.ts';
 import { RejectedError, type VideoSubmission } from '../video.ts';
-import { imageName } from './files.ts';
+import { imageName, toMultipart } from './files.ts';
 import type { VideoKit } from './vendor.ts';
+import { type Weights, weightsOf } from './weights.ts';
 
 const SIZES: Record<AspectRatio, string> = { '16:9': '1344x768', '9:16': '768x1344' };
 
-/** 机器上是哪一种权重。fast 是 FastH3，full 是原版。 */
-type Weights = 'fast' | 'full';
 const NAMES: Record<Weights, string> = {
   fast: 'FastH3（草稿）',
   full: '原版 H3（定稿）',
@@ -20,19 +18,6 @@ const CHOICES: Record<Weights, string> = {
   fast: SELF_HOSTED_FASTH3.label,
   full: SELF_HOSTED_H3.label,
 };
-
-/**
- * 从模型的名称认出是哪一种：image 是出图的那个，other 是认得出不是 H3 的。名称是部署时的路径，可以随便起，所以
- * 认不出来时是 null，照主人选的来。
- */
-export function weightsOf(names: readonly string[]): Weights | 'image' | 'other' | null {
-  const is = (pattern: RegExp) => names.some((name) => pattern.test(name));
-  if (is(/h3-?_?image/i)) return 'image';
-  if (is(/fast.*h3|h3.*fast/i)) return 'fast';
-  if (is(/mini-?max-?_?h3/i)) return 'full';
-  if (names.length === 0 || is(/h3/i)) return null;
-  return is(/magi|wan|qwen|hunyuan|ltx|flux/i) ? 'other' : null;
-}
 
 const WRONG = {
   image: '机器上是出图的 H3-Image，不是做视频的 H3，请核对地址',
@@ -78,14 +63,15 @@ async function toForm(
   media: MediaStore,
   { prompt, durationSeconds, aspectRatio, files, seed }: VideoSubmission,
   weights: Weights,
-): Promise<FormData> {
+): Promise<Blob> {
   const images = files.filter(({ role }) => role === 'reference_image');
   const [source, ...rest] = files.filter(({ role }) => role === 'source_audio');
   if (images.length + (source ? 1 : 0) !== files.length || rest.length > 0) {
     throw new RejectedError('自部署的 H3 现在只用参考图和配音');
   }
   if (images.length === 0) throw new RejectedError('自部署的 H3 至少要有一张参考图');
-  const form = new FormData();
+  // 录音是普通的文字字段，不是文件，最多 1 MB，见 self-hosted-h3.ts 的 sampleRate。
+  const sound = source && (await readFile(media.localPath(source.mediaId), 'base64'));
   const fields: Record<string, string> = {
     prompt,
     size: SIZES[aspectRatio],
@@ -97,18 +83,16 @@ async function toForm(
     ...(seed === undefined ? {} : { seed: String(seed) }),
     extra_params: JSON.stringify({
       ...{ task: 'ref2va', duration: durationSeconds, audio_flow_shift: 3 },
-      ...(source ? { audio_mode: 'lock_source' } : {}),
+      ...(sound ? { audio_mode: 'lock_source' } : {}),
     }),
+    ...(sound
+      ? { audio_reference: JSON.stringify({ audio_url: `data:audio/wav;base64,${sound}` }) }
+      : {}),
   };
-  for (const [name, value] of Object.entries(fields)) form.append(name, value);
-  for (const [index, file] of images.entries()) {
-    const blob = await openAsBlob(media.localPath(file.mediaId), { type: file.contentType });
-    form.append('input_references', blob, imageName(index, file));
-  }
-  if (source) {
-    // 普通的文字字段，不是文件，最多 1 MB，见 self-hosted-h3.ts 的 sampleRate。
-    const sound = await readFile(media.localPath(source.mediaId), 'base64');
-    form.append('audio_reference', JSON.stringify({ audio_url: `data:audio/wav;base64,${sound}` }));
-  }
-  return form;
+  const uploads = images.map(async (file, index) => ({
+    field: 'input_references',
+    name: imageName(index, file),
+    blob: await openAsBlob(media.localPath(file.mediaId), { type: file.contentType }),
+  }));
+  return toMultipart(fields, await Promise.all(uploads));
 }
