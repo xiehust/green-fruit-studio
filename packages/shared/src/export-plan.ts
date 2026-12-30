@@ -37,11 +37,14 @@ export interface ExportShot extends TimeSpan {
   lines: string[];
 }
 
+/** 要放的一段声音，见 Cue。读不到时用什么代替不用写：导出要用的文件一定都在。 */
+export type ExportCue = Omit<Cue, 'instead' | 'lineIds'>;
+
 export interface ExportPlan {
   aspectRatio: AspectRatio;
   durationMs: number;
   shots: ExportShot[];
-  cues: Cue[];
+  cues: ExportCue[];
   captions: FinalCaption[];
   captionStyle: { size: CaptionSize; place: CaptionPlace };
   music: FinalMusic | null;
@@ -54,7 +57,7 @@ export function toExportPlan(plan: FinalPlan): ExportPlan {
   const { aspectRatio, durationMs, shots } = timeline;
   return {
     ...{ aspectRatio, durationMs, captions, captionStyle, music, brightness, labeled },
-    cues: cuesOf(shots, clipsOf(shots)),
+    cues: cuesOf(shots, clipsOf(shots)).map(({ instead, lineIds, ...cue }) => cue),
     shots: shots.map((shot) => ({
       ...{ shotId: shot.shotId, number: shot.number, startMs: shot.startMs, endMs: shot.endMs },
       picture: toPicture(shot),

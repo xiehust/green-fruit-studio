@@ -29,7 +29,15 @@ function timelineOf(...plan: Plan[]): EpisodeTimeline {
     const id = `镜头${index + 1}`;
     return {
       ...{ shotId: id, number: index + 1, sceneId: one.scene ?? '场', size: null, action: '' },
-      ...{ voice, extendedMs: 0, state: 'selected', active: null, startMs: from, endMs: startMs },
+      ...{
+        voice,
+        hasExtraSound: false,
+        extendedMs: 0,
+        state: 'selected',
+        active: null,
+        startMs: from,
+        endMs: startMs,
+      },
       picture:
         picture === 'still'
           ? { kind: 'still', imageId: '图', location: '站台' }

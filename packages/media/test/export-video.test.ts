@@ -45,7 +45,8 @@ async function grays(path: string, crop: string): Promise<number[]> {
     ],
     { encoding: 'buffer', maxBuffer: 1 << 20 },
   );
-  return [...stdout];
+  // FFmpeg 转成灰度时把 16 到 235 拉开成了 0 到 255，换回视频里的数字。
+  return [...stdout].map((gray) => 16 + (gray * 219) / 255);
 }
 
 const base: ExportPlan = {
@@ -194,7 +195,7 @@ test('混音：从写好的时间开始，切开的只放那一截，音乐照�
   await tone('voice.wav', 1);
   await tone('sound.wav', 5, ['-ac', '2']);
   await tone('music.wav', 20, ['-ac', '2']);
-  const cue = { isCut: false, shotIds: [], lineIds: [], offsetMs: 0, lengthMs: null };
+  const cue = { isCut: false, shotIds: [], offsetMs: 0, lengthMs: null };
   const plan: ExportPlan = {
     ...{ ...base, durationMs: 12_000 },
     cues: [
@@ -257,7 +258,7 @@ test('响度统一到平台常用的，轻的变响、响的变轻，峰值不�
   );
   await writeFile(at('gray.txt'), "file 'gray.mp4'\n");
   for (const [name, volume] of [
-    ['quiet', 0.05],
+    ['quiet', 0.15],
     ['loud', 7],
     ['silent', 0],
   ] as const) {

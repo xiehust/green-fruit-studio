@@ -2,7 +2,7 @@ import { open } from 'node:fs/promises';
 import { setImmediate as breathe } from 'node:timers/promises';
 import {
   CUE_FADE_MS,
-  type Cue,
+  type ExportCue,
   type ExportPlan,
   FRAME_RATE,
   frameAt,
@@ -68,7 +68,7 @@ export async function mixSound(
 }
 
 /** from 是 chunk 的开头，在整集里是第几个采样。 */
-function addCue(chunk: Float32Array, from: number, cue: Cue, samples: Float32Array) {
+function addCue(chunk: Float32Array, from: number, cue: ExportCue, samples: Float32Array) {
   const start = samplesIn(cue.startMs);
   const offset = samplesIn(cue.offsetMs);
   const available = samples.length / CHANNELS - offset;

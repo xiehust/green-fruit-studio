@@ -20,7 +20,7 @@ interface Client {
   vendor: 'anthropic' | 'openai';
   env: (root: string, url: string) => NodeJS.ProcessEnv;
   /** 照说明装上插件。 */
-  install: string[][];
+  install: (repository: string) => string[][];
   /** 说一句话。接着上次说时 again 为真。 */
   say: (text: string, again: boolean) => string[];
   prepare: (root: string, url: string) => void;
@@ -54,8 +54,8 @@ export const CLIENTS: Record<ClientName, Client> = {
       DISABLE_AUTOUPDATER: '1',
     }),
     prepare: () => {},
-    install: [
-      ['plugin', 'marketplace', 'add', REPOSITORY],
+    install: (repository) => [
+      ['plugin', 'marketplace', 'add', repository],
       ['plugin', 'install', 'green-fruit@green-fruit'],
     ],
     say: (text, again) => [
@@ -99,8 +99,8 @@ export const CLIENTS: Record<ClientName, Client> = {
           '',
         ].join('\n'),
       ),
-    install: [
-      ['plugin', 'marketplace', 'add', REPOSITORY],
+    install: (repository) => [
+      ['plugin', 'marketplace', 'add', repository],
       ['plugin', 'add', 'green-fruit@green-fruit'],
     ],
     say: (text, again) => [
@@ -127,10 +127,14 @@ export const CLIENTS: Record<ClientName, Client> = {
 };
 
 /** 在一个全新的家目录里装好插件，接上假的模型。userHome 里有没有 .green-fruit 由调用的人定。 */
-export async function openClient(name: ClientName, root: string, userHome: string) {
+export async function openClient(
+  name: ClientName,
+  root: string,
+  userHome: string,
+  { program = join(BIN, name), repository = REPOSITORY } = {},
+) {
   const client = CLIENTS[name];
-  const program = join(BIN, name);
-  if (!existsSync(program)) throw new Error('先执行 npm ci --prefix test/agents');
+  if (!existsSync(program)) throw new Error(`没有 ${program}，先执行 npm ci --prefix test/agents`);
   const model = await startFakeModel(client.vendor);
   const work = join(root, 'work');
   for (const directory of [work, join(root, name)]) mkdirSync(directory, { recursive: true });
@@ -160,7 +164,7 @@ export async function openClient(name: ClientName, root: string, userHome: strin
     if (code !== 0) throw new Error(`${name} ${args[0]} 没有成功：\n${output}`);
     return output;
   }
-  for (const args of client.install) await run(args);
+  for (const args of client.install(repository)) await run(args);
   client.allow(root);
 
   const files = readdirSync(join(root, name), { recursive: true, encoding: 'utf8' });

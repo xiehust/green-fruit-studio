@@ -14,6 +14,9 @@ import {
 import {
   CAMERA_MOVE_LABELS,
   type Candidate,
+  EXTRA_SOUND_MS,
+  type HeardLine,
+  heardAs,
   type Selection,
   SHOT_SIZE_LABELS,
   SHOT_TEXT_FIELDS,
@@ -112,7 +115,11 @@ export async function compareCandidates(
       join.onRef('file.job_id', '=', 'jobs.id').on('file.role', '=', 'result'),
     )
     .innerJoin('media_files as media', 'media.id', 'file.media_id')
+    .leftJoin('heard_voices as heard', 'heard.job_id', 'jobs.id')
     .select([
+      'heard.lines as heard_lines',
+      'heard.extra_ms',
+
       'jobs.id',
       'jobs.segment_id',
       'jobs.input',
@@ -176,6 +183,7 @@ export async function compareCandidates(
       aspectRatio: then.aspectRatio,
       frameRate: model?.frameRate ?? DEFAULT_FRAME_RATE,
       ...describeTimes(then),
+      soundNotes: describeSound(then, row.heard_lines ?? [], row.extra_ms ?? 0),
       simulated: row.simulated,
       free: model?.free ?? false,
       costCents: row.cost_cents,
@@ -190,6 +198,21 @@ export async function compareCandidates(
     return [[row.id, { candidate, changes }] as const];
   });
   return new Map(compared);
+}
+
+/** 视频里的声音和发出去的录音比过之后，选用之前就该知道的。 */
+function describeSound(
+  { shots }: SegmentSnapshot,
+  heard: readonly HeardLine[],
+  extraMs: number,
+): string[] {
+  const textOf = new Map(shots.flatMap(({ lines }) => lines.map(({ id, text }) => [id, text])));
+  const unfinished = heard.filter((line) => heardAs(line) === 'partial');
+  const isWhole = heard.length > 0 && heard.every((line) => heardAs(line) === 'whole');
+  return [
+    ...unfinished.map(({ lineId }) => `视频里这句话没有说完：“${textOf.get(lineId) ?? ''}”`),
+    ...(isWhole && extraMs >= EXTRA_SOUND_MS ? ['视频里除了配音，还有别的声音'] : []),
+  ];
 }
 
 /** 同一段、同一个模型只算一次。 */

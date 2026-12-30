@@ -149,14 +149,15 @@ function made(...plan: [number, ...[number, number][]][]) {
   const video = {
     durationMs: plan.reduce((sum, [durationMs]) => sum + durationMs, 80),
     simulated: false,
+    problem: '',
     shots: shots.map(({ id, durationMs }) => ({ id, durationMs })),
     heard: shots.flatMap(({ lines }) =>
-      lines.map(({ id, ...line }) => ({ lineId: id, ...line, alike: 0.9 })),
+      lines.map(({ id, ...line }) => ({ lineId: id, ...line, alike: 0.9, missedMs: 0 })),
     ),
   };
   const now = shots.map(({ lines, ...shot }) => ({
     ...shot,
-    lines: lines.map(({ id, mediaId }) => ({ id, mediaId })),
+    lines: lines.map(({ id, mediaId }) => ({ id, mediaId, offscreen: false })),
   }));
   return { video, now };
 }
@@ -187,9 +188,26 @@ test('不像、还没有比、模拟的、没有台词、没有视频，都用�
   expect(why({ heard: heard(1, { alike: 0.5 }) })).toBe('unmatched');
   expect(why({ heard: heard(1, { startMs: 100, endMs: 900 }) })).toBe('unmatched');
   expect(why({ heard: heard(0, { startMs: 2060 }) })).toBe('unmatched');
+  // 后一句落在前一句中间，只是碰巧有一点像；差一点点是量不准。
+  expect(why({ heard: heard(1, { startMs: 1600, endMs: 1900 }) })).toBe('unmatched');
+  expect(why({ heard: heard(1, { startMs: 2000 }) })).toBe('video');
+  // 只剩一部分的，整体再像也不能用，话会缺一截。
+  expect(why({ heard: heard(1, { missedMs: 500 }) })).toBe('partial');
+  expect(why({ heard: heard(1, { alike: 0.5, missedMs: 900 }) })).toBe('partial');
+  expect(why({ heard: heard(1, { alike: 0.2, missedMs: 2000 }) })).toBe('unmatched');
+  expect(why({ heard: heard(1, { missedMs: 400 }) })).toBe('video');
+  expect(why({ problem: '文件找不到' })).toBe('unknown');
   expect(why({ heard: null })).toBe('checking');
   expect(why({ simulated: true })).toBe('files');
   expect(voiceOf(null, now).voice).toBe('files');
+  // 都是画外音时没有嘴，不说口型。有一句不是，就照说。
+  const away = now.map((shot) => ({
+    ...shot,
+    lines: shot.lines.map((line) => ({ ...line, offscreen: true })),
+  }));
+  const different = { ...video, heard: heard(1, { alike: 0.2 }) };
+  expect(voiceOf(different, away).voice).toBe('files');
+  expect(voiceOf(video, away).voice).toBe('video');
   const silent = made([5000]);
   expect(voiceOf(silent.video, silent.now).voice).toBe('files');
 });
@@ -198,10 +216,13 @@ test('生成之后换过配音、加减过台词、换过先后，视频里的�
   const { video, now } = made([3000, [500, 2000]], [4000, [3800, 6000]]);
   const [first, second] = now as [(typeof now)[0], (typeof now)[0]];
   const changed = [
-    [{ ...first, lines: [{ id: '1-1', mediaId: '新的录音' }] }, second],
-    [{ ...first, lines: [{ id: '1-1', mediaId: null }] }, second],
+    [{ ...first, lines: [{ id: '1-1', mediaId: '新的录音', offscreen: false }] }, second],
+    [{ ...first, lines: [{ id: '1-1', mediaId: null, offscreen: false }] }, second],
     [first, { ...second, lines: [] }],
-    [first, { ...second, lines: [...second.lines, { id: '新的', mediaId: '新的' }] }],
+    [
+      first,
+      { ...second, lines: [...second.lines, { id: '新的', mediaId: '新的', offscreen: false }] },
+    ],
     [second, first],
     [first],
     [first, second, { id: '后来合进来的', durationMs: 2000, lines: [] }],
@@ -229,7 +250,7 @@ test('合成一段的：台词的时间从自己那一截算起；一句话说�
   };
   expect(at(2000)).toEqual({ voice: 'video', ends: [3000, 7000] });
   // 改长了，中间会停在最后一帧，话接不上，只能用自己的配音。
-  expect(at(4000).voice).toBe('changed');
+  expect(at(4000).voice).toBe('recut');
   // 没有话跨过去时，改长改短都行；改短也不会切到话。
   const apart = made([3000, [500, 1500]], [4000, [4000, 6000]]);
   const shorter = apart.now.map((shot, index) =>

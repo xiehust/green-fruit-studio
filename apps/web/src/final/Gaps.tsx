@@ -1,10 +1,19 @@
-import type { TimelineShot } from '@green-fruit/shared';
+import type { TimelineShot, TimelineVoice } from '@green-fruit/shared';
 import { CircleCheck, TriangleAlert } from 'lucide-react';
 import { Link } from 'react-router';
 import { shotPagePath } from '../links.ts';
 import { classes } from '../ui/classes.ts';
 
 const videoOf = ({ picture }: TimelineShot) => (picture.kind === 'video' ? picture : null);
+
+/** 放的是配音，和视频里的嘴不一定对得上。 */
+const MISMATCHED: readonly TimelineVoice[] = [
+  'unmatched',
+  'partial',
+  'unknown',
+  'changed',
+  'recut',
+];
 
 /** 还差什么。isMinor 的不影响，只是告诉主人。 */
 const KINDS: readonly {
@@ -29,7 +38,7 @@ const KINDS: readonly {
     text: (count) => `${count} 个镜头有台词还没有配音，没有声音`,
   },
   {
-    test: ({ voice }) => voice === 'unmatched' || voice === 'changed',
+    test: ({ voice }) => MISMATCHED.includes(voice),
     text: (count) => `${count} 个镜头的口型可能对不上`,
   },
   {

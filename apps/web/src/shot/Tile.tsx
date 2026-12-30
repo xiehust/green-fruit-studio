@@ -1,5 +1,14 @@
 import { mediaUrl, seconds, VIDEO_MODE_LABELS } from '@green-fruit/shared';
-import { Check, FileText, History, Maximize2, RotateCw, Volume2, VolumeX } from 'lucide-react';
+import {
+  Check,
+  FileText,
+  History,
+  Maximize2,
+  RotateCw,
+  TriangleAlert,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { FreshnessNotice } from '../FreshnessNotice.tsx';
 import { JumpButton } from '../JumpButton.tsx';
@@ -213,6 +222,12 @@ export function CandidateInfo({
           />
         </div>
       </div>
+      {candidate.soundNotes.map((note) => (
+        <p key={note} className="tile-note">
+          <TriangleAlert size={14} aria-hidden />
+          {note}
+        </p>
+      ))}
       <FreshnessNotice jobId={jobId} freshness={candidate} onChanged={refresh}>
         {isExpired ? (
           <JumpButton to="next">有影响，重做</JumpButton>

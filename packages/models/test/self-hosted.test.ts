@@ -102,3 +102,35 @@ test('每次提交换一个种子，别的模型不变', () => {
   for (const seed of seeds) expect(Number.isInteger(seed)).toBe(true);
   expect(withSeed(findVideoModel('magi-2') as VideoModel, input)).toBe(input);
 });
+
+test('录音会晚一点才开口：现在装得下、推迟之后会被切掉的，提醒改成几秒；太长了就请减少台词', () => {
+  const alone = (durationMs: number, speechMs: number) =>
+    segment({
+      characters: [person('阿栀')],
+      shots: [
+        shot(1, {
+          durationMs,
+          cast: ['阿栀'],
+          lines: [line('阿栀', '末班车，还有七分钟。', { durationMs: speechMs })],
+        }),
+      ],
+    });
+  const late = (one: ReturnType<typeof alone>, options = {}) =>
+    MODEL.prepare(one, options).notes.filter((note) => note.includes('才开口'));
+  // 0.3 + 3.4 + 0.2 秒，4 秒的镜头正好装得下，推迟 1.1 秒就不行。
+  expect(late(alone(4000, 3400))).toEqual([
+    '视频里的人可能会晚 1 秒左右才开口，镜头 1 的结尾留得不够，最后几个字会被切掉。建议把时长改成 5',
+  ]);
+  expect(late(alone(5000, 3400))).toEqual([]);
+  const longest = MODEL.capabilities.maxSeconds * 1000;
+  expect(late(alone(longest, longest - 1000))[0]).toContain('建议减少台词');
+  // 不发录音的、别的模型，不会推迟。
+  expect(late(alone(4000, 3400), { withoutSpeech: true })).toEqual([]);
+  const other = findVideoModel('simulated-magi-2') ?? findVideoModel('minimax-h3');
+  expect(other?.prepare(alone(4000, 3400)).notes.join('') ?? '').not.toContain('才开口');
+  // 本来就装不下的，一次就说够，改好之后不会又提醒再加长。
+  const { problems, notes } = MODEL.prepare(alone(4000, 3800));
+  expect(problems.join('')).toContain('请把时长改成 6');
+  expect(notes.join('')).not.toContain('才开口');
+  expect(late(alone(6000, 3800))).toEqual([]);
+});

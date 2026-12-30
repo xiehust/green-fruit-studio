@@ -70,19 +70,20 @@ async function checkNext(context: Checked): Promise<void> {
 
   const { snapshot } = job.input as VideoInput;
   const lines = snapshot.shots.flatMap((shot) => shot.lines);
-  let found: { soundId: string | null; lines: HeardLine[]; problem: string };
+  let found: Heard & { problem: string };
   try {
     found = { ...(await listen(context, job, lines)), problem: '' };
   } catch (error) {
     // 停止了、数据库断了、磁盘满了，以后再来。别的再试也一样，记下原因，不要一直重复。
     if (signal.aborted || isDatabaseError(error) || error instanceof StorageFullError) throw error;
     console.error(`任务 ${job.id} 的声音没有比成`, messageOf(error));
-    found = { soundId: null, lines: lines.map(notHeard), problem: messageOf(error).slice(0, 500) };
+    found = { ...nothing(lines), problem: messageOf(error).slice(0, 500) };
   }
   const values = {
     version: VERSION,
     sound_id: found.soundId,
     lines: JSON.stringify(found.lines),
+    extra_ms: found.extraMs,
     problem: found.problem,
   };
   await db
@@ -100,6 +101,18 @@ const notHeard = ({ id, speech }: SentLine): HeardLine => ({
   startMs: 0,
   endMs: 0,
   alike: 0,
+  missedMs: 0,
+});
+
+interface Heard {
+  soundId: string | null;
+  lines: HeardLine[];
+  extraMs: number;
+}
+const nothing = (lines: readonly SentLine[]): Heard => ({
+  soundId: null,
+  lines: lines.map(notHeard),
+  extraMs: 0,
 });
 
 /** 取出视频的声音，在里面找每一句的录音。 */
@@ -107,16 +120,16 @@ async function listen(
   context: Checked,
   job: { work_id: string; media_id: string },
   lines: readonly SentLine[],
-): Promise<{ soundId: string | null; lines: HeardLine[] }> {
+): Promise<Heard> {
   const { media, signal } = context;
   const directory = await media.createTemporary();
   try {
     const sound = join(directory, 'sound.wav');
     if (!(await extractSound(media.localPath(job.media_id), sound, signal))) {
-      return { soundId: null, lines: lines.map(notHeard) };
+      return nothing(lines);
     }
     const recorded = lines.flatMap(({ id, speech }) => (speech ? { id, ...speech } : []));
-    const places = await findVoices(
+    const { places, extraMs } = await findVoices(
       sound,
       recorded.map(({ mediaId }) => media.localPath(mediaId)),
       signal,
@@ -127,6 +140,7 @@ async function listen(
     return {
       soundId: await keepSound(context, job, sound),
       lines: lines.map((line) => ({ ...notHeard(line), ...placeOf.get(line.id) })),
+      extraMs,
     };
   } finally {
     await rm(directory, { recursive: true, force: true });

@@ -173,7 +173,7 @@ function dimming({ startFrame, endFrame }: ExportPiece, brightness: readonly Lev
 }
 
 /** 声音整体加减多少分贝。几乎没有声音的不放大，不然只剩杂音。 */
-const MAX_GAIN_DB = 20;
+const MAX_GAIN_DB = 30;
 /** 压成 AAC 之后，峰值会再高出一点。 */
 const ENCODER_HEADROOM_DB = 0.5;
 

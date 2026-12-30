@@ -32,4 +32,4 @@ export {
   type ThumbnailFrame,
 } from './store.ts';
 export { createThumbnails, NoPictureError } from './thumbnail.ts';
-export { findVoices, locate, type VoicePlace } from './voice-match.ts';
+export { type FoundVoices, findVoices, locate, type VoicePlace } from './voice-match.ts';
