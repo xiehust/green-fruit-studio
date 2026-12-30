@@ -115,6 +115,18 @@ jobs:
             test-results
           retention-days: 7
 
+  deploy:
+    name: 自己开机用的脚本
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: shellcheck --external-sources --severity=warning deploy/*/*.sh
+      # 用假的 aws、docker 和视频服务，不连 AWS。
+      - run: python3 -m unittest discover -s deploy/minimax-h3/test
+
   agents:
     name: 真的 Claude Code 和 Codex（假的模型）
     runs-on: ubuntu-24.04

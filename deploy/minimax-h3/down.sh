@@ -1,8 +1,9 @@
 #!/bin/bash
-# Terminate the machine, then delete the NAT gateway and its address. Run this even if the machine
+# Terminate one machine (H3_MACHINE), then delete the NAT gateway and its address. Run this even if the machine
 # ended by itself. The models stay in the bucket.
 # shellcheck source-path=SCRIPTDIR source=common.sh
 . "$(dirname "$0")/common.sh"
+echo "stopping $NAME in $REGION"
 ID="$(instance_id)"
 if [ "$ID" != None ]; then aws_r ec2 terminate-instances --instance-ids "$ID" --query 'TerminatingInstances[0].[InstanceId,CurrentState.Name]' --output text; fi
 for NAT in $(nat_ids); do

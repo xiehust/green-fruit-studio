@@ -8,12 +8,36 @@ trap '[ "$ok" ] || { echo "FAILED powering off within 30 minutes"; [ $((SECONDS 
 exec > /var/log/h3.log 2>&1
 set -x
 export HOME=/root B=@BUCKET@ AWS_DEFAULT_REGION=@REGION@ IMG=@IMAGE@ HF_XET_HIGH_PERFORMANCE=1 HF_HUB_DISABLE_PROGRESS_BARS=1
-D=/opt/dlami/nvme; for _ in $(seq 100); do mountpoint -q $D && break; sleep 3; done; mountpoint $D || exit 1
+MACHINE=@MACHINE@ MODE="@MODE@"
+D=/opt/dlami/nvme; for _ in $(seq 100); do mountpoint -q $D && break; sleep 3; done
+if [ $MACHINE != pair ]; then
+  # Nothing but this machine itself may connect, also to the ports the cards use among themselves,
+  # which the servers open on every address.
+  for t in iptables ip6tables; do $t -I INPUT ! -i lo -p tcp --syn -j DROP || exit 1; done
+  # The AMI joins all local disks at $D. Join whatever it left out, or everything if it did nothing.
+  free=()
+  for disk in $(lsblk -dnpo NAME,MODEL | awk '/Instance Storage/ {print $1}'); do
+    [ "$(lsblk -nro NAME "$disk" | wc -l)" = 1 ] && ! blkid "$disk" >/dev/null && ! grep -q "^$disk " /proc/mounts && free+=("$disk")
+  done
+  if [ ${#free[@]} -ge 2 ]; then
+    mdadm --create /dev/md0 --run --level=0 --raid-devices=${#free[@]} "${free[@]}" && free=(/dev/md0) || exit 1
+  elif mountpoint -q $D; then free=()
+  fi
+  if [ ${#free[@]} = 1 ]; then mkfs.ext4 -qF -E lazy_itable_init=1,nodiscard "${free[0]}" && mkdir -p $D && mount "${free[0]}" $D || exit 1; fi
+  echo "DISK $(df -h --output=size $D | tail -1)"
+fi
+mountpoint $D || exit 1
 mkdir -p $D/m $D/docker $D/containerd $D/hfcache /opt/h3
+if [ $MACHINE = image ] && [ "$(awk '/^MemTotal/ {print $2}' /proc/meminfo)" -lt 200000000 ]; then
+  # While loading, all of H3-Image (about 124 GiB) sits in main memory before the larger half moves to the card
+  fallocate -l 96G $D/swap && chmod 600 $D/swap && mkswap $D/swap && swapon $D/swap || exit 1
+fi
 aws configure set default.s3.preferred_transfer_client crt
 aws configure set default.s3.target_bandwidth 100Gb/s
-for f in serve.sh fast.yaml; do aws s3 cp --only-show-errors s3://$B/$f /opt/h3/$f || exit 1; done
+# shellcheck disable=SC2043
+for f in @FILES@; do aws s3 cp --only-show-errors "s3://$B/@SCRIPTS@$f" /opt/h3/$f || exit 1; done
 echo "$IMG" > /opt/h3/image
+printf 'export HOME=/root B=%q AWS_DEFAULT_REGION=%q IMG=%q HF_XET_HIGH_PERFORMANCE=1 HF_HUB_DISABLE_PROGRESS_BARS=1\n' "$B" "$AWS_DEFAULT_REGION" "$IMG" > /opt/h3/env
 python3 - <<'P'
 import json, os
 p = "/etc/docker/daemon.json"
@@ -26,46 +50,40 @@ systemctl stop docker docker.socket containerd
 sed -i 's|^#\?root = .*|root = "/opt/dlami/nvme/containerd"|' /etc/containerd/config.toml
 grep -q '^root = "/opt/dlami/nvme/containerd"' /etc/containerd/config.toml || exit 1
 systemctl start containerd docker || exit 1
-has() { aws s3 ls "s3://$B/$1" >/dev/null 2>&1; }
 
-get_image() {
-  key="image-${IMG##*:}.tar.zst"
-  if has "$key"; then aws s3 cp --only-show-errors "s3://$B/$key" $D/image.tar.zst && loaded=$(zstd -dc $D/image.tar.zst | docker load | sed -n 's/^Loaded image: //p' | head -1) && docker tag "$loaded" h3:run; rm -f $D/image.tar.zst; fi
-  docker image inspect "$IMG" >/dev/null 2>&1 || docker image inspect h3:run >/dev/null 2>&1 || docker pull -q "$IMG" || return 1
-  docker image inspect h3:run >/dev/null 2>&1 || docker tag "$IMG" h3:run
-  echo "RUNTIME $(date +%T)"
-  has "$key" || { docker save h3:run | zstd -T8 -1 > $D/image.tar.zst && aws s3 cp --only-show-errors $D/image.tar.zst "s3://$B/$key"; rm -f $D/image.tar.zst; }
-}
-# get_model <directory> <repository> [hf download filters...]
-get_model() {
-  dir=$1 repo=$2; shift 2
-  if has "models/$dir.complete"; then aws s3 cp --only-show-errors --recursive "s3://$B/models/$dir/" "$D/m/$dir/" || return 1
-  else
-    /opt/v/bin/hf download "$repo" "$@" --local-dir "$D/m/$dir" >/dev/null || return 1
-    rm -rf "$D/m/$dir/.cache"
-    aws s3 cp --only-show-errors --recursive "$D/m/$dir/" "s3://$B/models/$dir/" && echo ok | aws s3 cp - "s3://$B/models/$dir.complete" || return 1
-  fi
-  echo "MODEL $dir $(date +%T)"
-}
-if ! has models/H3.complete || ! has models/H3-Image.complete || ! has models/FastH3-Omni.complete || ! has models/FastH3-VAE.complete; then
-  python3 -m venv /opt/v && /opt/v/bin/pip -q install -U huggingface_hub hf_xet || exit 1
-fi
+# shellcheck source-path=SCRIPTDIR source=fetch.sh
+. /opt/h3/fetch.sh || exit 1
 get_image & image=$!
-get_model FastH3-VAE FastVideo/FastH3-NVFP4-VAE-Decoder --revision ddd17469cab7e490b1a04baaf26b247f0f0dcf0e --include 'fast-8L/*' || exit 1
-get_model FastH3-Omni FastVideo/FastH3-Omni-NVFP4-QAD --exclude 'transformer/*' || exit 1
-get_model H3-Image MiniMaxAI/MiniMax-H3-Image --exclude 'transformer_diffusers/*' --exclude 'vae_diffusers/*' --exclude 'assets/*' || exit 1
-get_model H3 MiniMaxAI/MiniMax-H3 --include 'Ref2VA/*' || exit 1
-# FastH3 also takes a few components of the base model from the Hugging Face cache (about 11 GB)
-if has hfcache.tar; then aws s3 cp --only-show-errors s3://$B/hfcache.tar - | tar -C $D/hfcache -xf -; fi
+# shellcheck disable=SC2043
+for model in @MODELS@; do fetch "$model" || exit 1; done
+if [ $MACHINE = pair ]; then
+  # FastH3 also takes a few components of the base model from the Hugging Face cache (about 11 GB)
+  if has hfcache.tar; then aws s3 cp --only-show-errors s3://$B/hfcache.tar - | tar -C $D/hfcache -xf -; fi
+fi
 wait $image || exit 1
-bash /opt/h3/serve.sh draft
+case $MACHINE in
+pair) bash /opt/h3/serve.sh draft; printf '%s\n' 'h3-image 8001' 'h3-video 8002' > /opt/h3/servers ;;
+image) bash /opt/h3/serve.sh image; echo 'h3-image 8001' > /opt/h3/servers ;;
+video) # shellcheck disable=SC2086
+  bash /opt/h3/serve.sh pool $MODE || exit 1 ;;
+esac
 for _ in $(seq 240); do
-  up=0; for p in 8001 8002; do curl -fsS -o /dev/null http://127.0.0.1:$p/health 2>/dev/null && up=$((up + 1)); done
-  [ $up = 2 ] && {
-    echo "HEALTHY $(date +%T)"; ok=1
-    has hfcache.tar || tar -C $D/hfcache -cf - . | aws s3 cp --only-show-errors - s3://$B/hfcache.tar --expected-size 20000000000
+  up=0 waiting=0 lost=
+  while read -r name port; do
+    if [ -z "$(docker ps -q --filter "name=^$name\$")" ]; then lost="$lost $name"
+    elif curl -fsS -o /dev/null "http://127.0.0.1:$port/health" 2>/dev/null; then up=$((up + 1))
+    else waiting=$((waiting + 1)); fi
+  done < /opt/h3/servers
+  # Several video servers can do without one of them; the others stay useful.
+  if [ "$lost" ] && { [ $MACHINE != video ] || [ $((up + waiting)) = 0 ]; }; then
+    for name in $lost; do docker logs --tail 60 "$name"; done; echo "FAILED a server exited"; exit 1
+  fi
+  if [ $waiting = 0 ] && { [ $MACHINE != video ] || curl -fsS -o /dev/null http://127.0.0.1:8002/health; }; then
+    for name in $lost; do docker logs --tail 60 "$name"; done
+    if [ "$lost" ]; then echo "PARTLY $(date +%T) working: $up, exited:$lost"; else echo "HEALTHY $(date +%T)"; fi
+    ok=1
+    [ $MACHINE != pair ] || has hfcache.tar || tar -C $D/hfcache -cf - . | aws s3 cp --only-show-errors - s3://$B/hfcache.tar --expected-size 20000000000
     exit 0
-  }
-  [ "$(docker ps -q --filter name=h3- | wc -l)" = 2 ] || { docker logs --tail 60 h3-image; docker logs --tail 60 h3-video; echo "FAILED a server exited"; exit 1; }
+  fi
   sleep 5
 done; echo "FAILED not healthy after 20 minutes"; exit 1

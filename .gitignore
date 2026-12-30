@@ -21,3 +21,6 @@ dist/
 
 # 打好的安装包
 /release/
+
+# Python 的缓存
+__pycache__/
