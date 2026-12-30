@@ -36,7 +36,7 @@ export function useShotKeys(actions: {
       if (event.defaultPrevented || event.ctrlKey || event.altKey || event.metaKey) return;
       const target = event.target as Element;
       if (document.querySelector(LAYERS)) return;
-      if (target.closest(TYPED) || target.closest('.preview')) return;
+      if (target.closest(TYPED) || target.closest('.preview, .previz')) return;
       const act = () => {
         const { toggle, step, choose } = latest.current;
         if (event.key === ' ') {

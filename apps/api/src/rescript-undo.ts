@@ -31,6 +31,8 @@ export interface BeforeRescript extends EpisodeRows {
     job_id: string;
     selected_by: string;
   }[];
+  /** 删掉的段上的白模。有白模之前存下的没有这一项。 */
+  previzes?: { id: string; segment_id: string }[];
 }
 
 export async function readRows(db: Kysely<Database>, episodeId: string): Promise<EpisodeRows> {
@@ -147,6 +149,18 @@ export async function whyNotUndo(
     .orderBy('shots.number')
     .execute();
   if (made.length === 0) {
+    const previz = await db
+      .selectFrom('previzes')
+      .innerJoin('shots', 'shots.segment_id', 'previzes.segment_id')
+      .select('shots.number')
+      .where('previzes.segment_id', '=', anyOf(added('segments')))
+      .orderBy('shots.number')
+      .limit(1)
+      .executeTakeFirst();
+    if (previz) {
+      const text = `换剧本时新加或分出来的内容，在镜头 ${previz.number} 上已经做了白模，撤销之后就没有了`;
+      return { text, place: null };
+    }
     // 换剧本时接着用了以前的一段，撤销会让它又不再用。
     const membersOf = ({ shots }: EpisodeRows, id: string) =>
       shots.flatMap((shot) => (shot.segment_id === id ? shot.id : [])).join();
@@ -198,7 +212,7 @@ function withoutNewColumns(before: EpisodeRows, now: EpisodeRows): EpisodeRows {
 export async function readLinks(
   db: Kysely<Database>,
   { shotIds, segmentIds, lineIds }: { shotIds: string[]; segmentIds: string[]; lineIds: string[] },
-): Promise<Pick<BeforeRescript, 'links' | 'selections'>> {
+): Promise<Required<Pick<BeforeRescript, 'links' | 'selections' | 'previzes'>>> {
   const links = await db
     .selectFrom('jobs')
     .select(['id', 'segment_id', 'shot_id', 'line_id'])
@@ -216,7 +230,9 @@ export async function readLinks(
       where segment_id = ${anyOf(segmentIds)} or line_id = ${anyOf(lineIds)}
       order by segment_id, line_id, created_at desc, id desc
     ) as latest where job_id is not null`.execute(db);
-  return { links, selections: selections.rows };
+  const previzes = await sql<{ id: string; segment_id: string }>`
+    select id, segment_id from previzes where segment_id = ${anyOf(segmentIds)}`.execute(db);
+  return { links, selections: selections.rows, previzes: previzes.rows };
 }
 
 /** 换剧本会改的列，撤销时改回去。别的列没有变。 */
@@ -285,6 +301,10 @@ export async function restoreRows(
     from jsonb_to_recordset(${toJson(before.links)})
       as old (id uuid, segment_id uuid, shot_id uuid, line_id uuid)
     where jobs.id = old.id`.execute(trx);
+  await sql`
+    update previzes set segment_id = old.segment_id
+    from jsonb_to_recordset(${toJson(before.previzes ?? [])}) as old (id uuid, segment_id uuid)
+    where previzes.id = old.id`.execute(trx);
   if (before.selections.length > 0) {
     await trx
       .insertInto('selections')

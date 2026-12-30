@@ -9,6 +9,7 @@ import type {
   RescriptChange,
   RescriptDecision,
   RescriptPreview,
+  SegmentPreviz,
   Shot,
   WorkSummary,
 } from '@green-fruit/shared';
@@ -453,6 +454,17 @@ test('删掉的镜头写明花了多少；撤销之后，候选、配音和选�
   const { episode } = story;
   const before = await stagesOf(episode);
   const target = shotWith(await shotsOf(episode), '等最后一班车');
+  const previz = async () =>
+    (await me.send('GET', `/api/segments/${target.segment.id}/previz`)).json<SegmentPreviz>();
+  await me.send('POST', `/api/segments/${target.segment.id}/previz`, {
+    body: {
+      requestId: crypto.randomUUID(),
+      code: 'camera(1, { look: [0, 1, 0] })',
+      replaces: null,
+    },
+  });
+  const made = await previz();
+  expect(made.current?.number).toBe(1);
   const nextId = await importNext(story, (text) => {
     text.splice(4, 1);
   });
@@ -475,6 +487,7 @@ test('删掉的镜头写明花了多少；撤销之后，候选、配音和选�
   expect(jobs.candidates).toHaveLength(1);
   expect(jobs.selection?.jobId).toBe(jobs.candidates[0]?.jobId);
   expect(jobs.lines[0]?.takes).toHaveLength(1);
+  expect((await previz()).current).toEqual(made.current);
 });
 
 test('整场挪动：候选跟着走，都不过期', async () => {

@@ -8,7 +8,7 @@ import { homedir, networkInterfaces, release, userInfo } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
-import type { About, Work } from '@green-fruit/shared';
+import type { About, Episode, SegmentPreviz, Shot, Work, WorkEpisodes } from '@green-fruit/shared';
 import { homeAt } from '../../apps/cli/src/home.ts';
 import { readLocal } from '../../apps/cli/src/local-web.ts';
 import { readSettings } from '../../apps/cli/src/settings.ts';
@@ -245,6 +245,35 @@ await step('改成不用登录，再改回要登录', async () => {
 });
 
 await step('接上 Claude Code', () => tryClient('claude'));
+
+await step('写一份白模，后台画成视频', async () => {
+  const works = await read<{ id: string }[]>('/api/works');
+  const lists = await Promise.all(
+    works.map(({ id }) => read<WorkEpisodes>(`/api/works/${id}/episodes`)),
+  );
+  const filled = lists.flatMap(({ episodes }) => episodes).find(({ shots }) => shots > 0);
+  const { scenes } = await read<Episode>(`/api/episodes/${filled?.id}`);
+  const shotId = scenes.flatMap(({ shots }) => shots)[0]?.id;
+  const { segment } = await read<Shot>(`/api/shots/${shotId}`);
+  const url = `/api/segments/${segment.id}/previz`;
+  const cameras = segment.shots.map(
+    (_, index) => `camera(${index + 1}, { look: a, angle: ${index * 60} })`,
+  );
+  const code = `const a = person('甲')\na.walk([0, 0.8], [1, 0])\n${cameras.join('\n')}`;
+  const response = await owner.send('POST', url, {
+    body: { requestId: crypto.randomUUID(), code, replaces: null },
+  });
+  assert.equal(response.statusCode, 200, response.body);
+  const began = Date.now();
+  while (true) {
+    const { current } = await read<SegmentPreviz>(url);
+    assert.equal(current?.problem, '');
+    if (current?.videoId) break;
+    assert.ok(Date.now() - began < 180_000, '等了 3 分钟还没有画好');
+    await sleep(1000);
+  }
+  return [`${((Date.now() - began) / 1000).toFixed(0)} 秒画好`];
+});
 
 await step('被强行结束之后，再启动就好，内容都在', async () => {
   const before = await contents();

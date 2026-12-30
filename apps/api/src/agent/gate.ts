@@ -82,6 +82,11 @@ export const AGENT_ROUTES: ReadonlyMap<string, Guard> = new Map([
   ['GET /api/shots/:id/contact-sheet', ANY],
   ['PATCH /api/segments/:id', ANY],
   ['GET /api/segments/:id/preview', ANY],
+  // 不花钱。代码在隔离的解释器里跑，见 ADR 0028。
+  ['GET /api/segments/:id/previz', ANY],
+  ['POST /api/segments/:id/previz', ANY],
+  ['POST /api/segments/:id/previz/choice', ANY],
+  ['GET /api/previzes/:id/contact-sheet', ANY],
   // 分好之后会从模拟变成真的花钱的，接口里再拦。
   ['POST /api/segments/regroup/preview', ANY],
   ['POST /api/segments/regroup', ANY],
@@ -126,6 +131,7 @@ export const UNDO_ROUTES: ReadonlyMap<string, Guard> = new Map([
     [`DELETE /api/${table}/:id`, ANY] as const,
   ]),
   ['PATCH /api/segments/:id', ANY],
+  ['POST /api/segments/:id/previz/choice', ANY],
   ['PATCH /api/episodes/:id/final-cut', ANY],
   ['GET /api/shots/:id/jobs', ANY],
   ['POST /api/scenes/:id/move', ANY],

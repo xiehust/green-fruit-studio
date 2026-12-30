@@ -23,6 +23,9 @@ import type {
   JobKind,
   JobStatus,
   MediaContentType,
+  PrevizBeat,
+  PrevizPerson,
+  PrevizShot,
   Protocol,
   Purpose,
   RescriptSummary,
@@ -135,8 +138,8 @@ export interface MediaFilesTable {
   id: Fixed<string>;
   request_id: Fixed<string>;
   work_id: Fixed<string>;
-  /** zip 是导出的素材包。 */
-  content_type: Fixed<MediaContentType | 'application/zip'>;
+  /** zip 是导出的素材包，x-previz 是白模算好的每一帧。 */
+  content_type: Fixed<MediaContentType | 'application/zip' | 'application/x-previz'>;
   byte_size: Fixed<number>;
   /** 图片和视频才有。 */
   width: FixedNullable<number>;
@@ -223,6 +226,27 @@ export interface SegmentsTable {
   model_from_merge: Generated<boolean>;
   version: Generated<number>;
   save_id: string;
+  created_at: CreatedAt;
+  updated_at: UpdatedAt;
+}
+
+/** 白模的一版。写好之后，只有用不用它、挂在哪一段和视频会变。 */
+export interface PrevizesTable {
+  id: Generated<string>;
+  request_id: Fixed<string>;
+  work_id: Fixed<string>;
+  /** 段删掉之后为 null。 */
+  segment_id: string | null;
+  number: Fixed<number>;
+  in_use: Generated<boolean>;
+  code: Fixed<string>;
+  shots: ColumnType<PrevizShot[], string, never>;
+  people: ColumnType<PrevizPerson[], string, never>;
+  beats: ColumnType<PrevizBeat[], string, never>;
+  track_id: Fixed<string>;
+  video_id: string | null;
+  attempts: Generated<number>;
+  problem: Generated<string>;
   created_at: CreatedAt;
   updated_at: UpdatedAt;
 }
@@ -786,6 +810,7 @@ export interface Database {
   episodes: EpisodesTable;
   scenes: ScenesTable;
   segments: SegmentsTable;
+  previzes: PrevizesTable;
   shots: ShotsTable;
   shot_cast: ShotCastTable;
   lines: LinesTable;

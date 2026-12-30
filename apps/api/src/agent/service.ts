@@ -197,7 +197,8 @@ export function createAgentService({
               target: activity.target ? JSON.stringify(activity.target) : null,
               changes: JSON.stringify(activity.changes ?? []),
               undo: undo ? JSON.stringify(undo) : null,
-              answer: JSON.stringify(result),
+              // 图很大，再来问的时候也用不着。
+              answer: JSON.stringify(withoutImages(result)),
             })
             .where('id', '=', callId)
             .execute();
@@ -360,6 +361,10 @@ function success({ text, data, image }: ToolAnswer, isStopped: boolean): ToolRes
     ],
   };
 }
+const withoutImages = (result: ToolResult): ToolResult => ({
+  ...result,
+  content: result.content.filter(({ type }) => type !== 'image'),
+});
 const failure = (text: string, data?: unknown): ToolResult => ({
   isError: true,
   content: [{ type: 'text', text }, ...toData(data)],

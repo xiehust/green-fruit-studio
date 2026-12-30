@@ -8,6 +8,7 @@
     "@green-fruit/jobs": "*",
     "@green-fruit/media": "*",
     "@green-fruit/models": "*",
+    "@green-fruit/previz": "*",
     "@green-fruit/shared": "*",
     "kysely": "0.29.10",
     "pg": "8.23.1",

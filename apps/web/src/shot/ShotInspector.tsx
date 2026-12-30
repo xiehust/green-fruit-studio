@@ -8,6 +8,7 @@ import { ImageThumb } from '../MediaPlayer.tsx';
 import { describeBoth } from '../money.ts';
 import { expiredCandidate, NextSteps } from '../NextSteps.tsx';
 import { ProblemList } from '../PreviewDetails.tsx';
+import { PrevizTab } from '../previz/PrevizTab.tsx';
 import { RefreshProblem } from '../RefreshProblem.tsx';
 import { SaveSection } from '../SaveSection.tsx';
 import { CastFields, DetailFields, describeShot, MainFields } from '../ShotFields.tsx';
@@ -51,6 +52,7 @@ export function ShotTabs() {
       note: unsaved && <Dot text="，有没保存的改动" />,
       children: <ContentTab />,
     },
+    { value: 'previz', label: '白模', children: <PrevizTab /> },
     {
       value: 'generate',
       label: '生成',

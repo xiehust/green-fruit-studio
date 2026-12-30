@@ -17,6 +17,7 @@
     "@green-fruit/jobs": "*",
     "@green-fruit/media": "*",
     "@green-fruit/models": "*",
+    "@green-fruit/previz": "*",
     "@green-fruit/shared": "*",
     "@node-rs/argon2": "2.2.2",
     "fastify": "5.12.10",
