@@ -40,6 +40,7 @@ import { imageRoutes } from './routes/images.ts';
 import { jobRoutes } from './routes/jobs.ts';
 import { mediaRoutes } from './routes/media.ts';
 import { memberRoutes } from './routes/members.ts';
+import { previzRoutes } from './routes/previzes.ts';
 import { providerRoutes } from './routes/providers.ts';
 import { recordingRoutes } from './routes/recordings.ts';
 import { referenceRoutes } from './routes/references.ts';
@@ -250,6 +251,7 @@ function addRoutes(app: FastifyInstance, { db, pool, media, config }: RouteOptio
   episodeRoutes(app, { db });
   canvasRoutes(app, { db, runtime });
   shotRoutes(app, { db, runtime });
+  previzRoutes(app, { db, media });
   scriptRoutes(app, { db, runtime });
   rescriptRoutes(app, { db, runtime });
   jobRoutes(app, { db, media, runtime });

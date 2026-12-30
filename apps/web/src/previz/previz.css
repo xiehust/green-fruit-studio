@@ -1,0 +1,115 @@
+/* 白模：播放器，小人是谁，按秒动作 */
+.previz {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+.previz-canvas {
+  display: block;
+  width: 100%;
+  max-height: 46vh;
+  object-fit: contain;
+  background: var(--bg-active);
+  border-radius: var(--radius-small);
+}
+
+.previz-canvas.turning {
+  cursor: grab;
+  touch-action: none;
+}
+
+.previz-canvas.turning:active {
+  cursor: grabbing;
+}
+
+.previz-large .previz-canvas {
+  max-height: calc(100vh - 250px);
+}
+
+.previz-time {
+  position: relative;
+}
+
+/* 和滑块的左右留白一样，标的地方才对得上。 */
+.previz-cuts {
+  position: absolute;
+  inset: 0 6px;
+  pointer-events: none;
+}
+
+.previz-cuts i {
+  position: absolute;
+  top: calc(50% - 7px);
+  width: 2px;
+  height: 14px;
+  background: var(--text-2);
+  transform: translateX(-50%);
+}
+
+.previz-turning > div {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 52px;
+  gap: 8px;
+  align-items: center;
+}
+
+.previz-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  align-items: center;
+}
+
+.previz-clock {
+  color: var(--text-2);
+  font-size: var(--size-small);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.previz-view {
+  flex: 1 1 130px;
+  max-width: 220px;
+}
+
+.previz-people,
+.previz-beats {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.previz-people li {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.previz-swatch {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 50%;
+}
+
+.previz-beats li {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 8px;
+  padding: 4px 8px;
+  border-left: 2px solid var(--line-strong);
+}
+
+.previz-beats li[aria-current] {
+  background: var(--accent-soft);
+  border-left-color: var(--accent-line);
+}
+
+.previz-versions {
+  display: grid;
+  gap: 8px;
+}

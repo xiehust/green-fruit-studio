@@ -516,6 +516,7 @@ test('只用键盘选模型、换方式、确认并提交', async ({ page }) => 
   // 标签用方向键移动，回车打开。
   await page.getByRole('tab', { name: '画面和台词' }).focus();
   await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
   await page.keyboard.press('Enter');
   await expect(page.getByRole('tab', { name: '生成' })).toHaveAttribute('aria-selected', 'true');
   await panel(page).getByLabel('视频模型').focus();

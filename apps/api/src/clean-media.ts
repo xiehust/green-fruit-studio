@@ -90,6 +90,21 @@ export async function cleanMedia(
         ),
       ),
     )
+    // 白模和画好的视频。
+    .where(({ not, exists, selectFrom }) =>
+      not(
+        exists(
+          selectFrom('previzes as previz')
+            .select('previz.id')
+            .where((eb) =>
+              eb.or([
+                eb('previz.track_id', '=', eb.ref('media.id')),
+                eb('previz.video_id', '=', eb.ref('media.id')),
+              ]),
+            ),
+        ),
+      ),
+    )
     .execute();
   let unused = 0;
   for (const { id } of candidates) {

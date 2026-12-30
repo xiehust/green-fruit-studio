@@ -8,6 +8,7 @@ on:
       - packaging/**
       - apps/cli/**
       - plugins/**
+      - packages/previz/**
       - test/agents/**
       - package-lock.json
   workflow_dispatch:
