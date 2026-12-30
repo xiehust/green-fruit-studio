@@ -244,7 +244,10 @@ test.concurrent('包里有许可证和迁移，没有测试、密钥和打包的
   expect(licenses).toContain('Copyright 2014-2021 Adobe');
 });
 
-test.concurrent('家目录是一个链接：照样装好，启动得了；删掉一部分能补上，别的一版不会混进来', async () => {
+// 平常就要一分钟左右，旁边的测试多的时候会超过 90 秒。
+test.concurrent('家目录是一个链接：照样装好，启动得了；删掉一部分能补上，别的一版不会混进来', {
+  timeout: 180_000,
+}, async () => {
   const real = join(directory, 'disk', '真的家');
   await mkdir(real, { recursive: true });
   const user = join(directory, 'linked');
