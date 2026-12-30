@@ -48,7 +48,7 @@ export async function startStudio({
       appOrigin: ORIGIN,
       trustedProxies: [],
       needsSignIn: true,
-      models: modelRuntimeFromEnv({}),
+      models: modelRuntimeFromEnv({ SECRETS_KEY: 'ab'.repeat(32) }),
       hasAgentDoor: true,
       ...config,
     },

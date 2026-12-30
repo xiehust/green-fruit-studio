@@ -1,11 +1,5 @@
 import type { Database, ProvidersTable, TextModelsTable } from '@green-fruit/db';
-import {
-  describeRetirement,
-  findImageModel,
-  IMAGE_MODELS,
-  type ImageModel,
-  isRetired,
-} from '@green-fruit/models';
+import { findImageModel, IMAGE_MODELS, type ImageModel } from '@green-fruit/models';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   checkBaseUrl,
@@ -129,17 +123,14 @@ export const toPurpose = (row: Selectable<Database['purpose_models']>): PurposeS
 });
 
 function toImageModel(model: ImageModel): ImageModelOption {
-  const { id, label, protocol, region, priceNote, retiresOn, operations } = model;
-  const now = new Date();
+  const { id, label, protocol, region, priceNote, operations } = model;
   return {
-    ...{ id, label, region, priceNote, retiresOn },
-    protocol: protocol ?? 'bedrock',
+    ...{ id, label, region, priceNote },
+    protocol: protocol ?? 'minimax',
     cents: {
       look_image: operations.sheet?.cents ?? null,
       location_image: operations.place?.cents ?? null,
     },
-    retired: isRetired(model, now),
-    notice: describeRetirement(model, now),
   };
 }
 

@@ -1,11 +1,9 @@
 import {
-  type ImageModelOption,
   isPicturePurpose,
   isVideoProtocol,
   type ModelSettings,
   type Protocol,
   type Provider,
-  PURPOSE_FOLLOWS,
   PURPOSE_LABELS,
   type Purpose,
   type PurposeSettings,
@@ -57,10 +55,10 @@ export const isTextBroken = (provider: Provider, model: Pick<TextModelSettings, 
   isOff(provider, model) || provider.key?.usable === false;
 
 /** 选着的图片模型现在用不了。 */
-export const isImageBroken = (provider: Provider, model: Pick<ImageModelOption, 'retired'>) =>
-  model.retired || provider.disabledAt !== null || provider.key?.usable === false;
+export const isImageBroken = (provider: Provider) =>
+  provider.disabledAt !== null || provider.key?.usable === false;
 
-/** 一个用途现在怎样，标签上只写要主人留意的两种。跟着别的用途走的不另算。 */
+/** 一个用途现在怎样，标签上只写要主人留意的两种。 */
 type Trouble = 'broken' | 'simulated' | null;
 function troubleOf(settings: ModelSettings, { purpose, modelId, image }: PurposeSettings): Trouble {
   const { providers, imageModels } = settings;
@@ -68,9 +66,9 @@ function troubleOf(settings: ModelSettings, { purpose, modelId, image }: Purpose
     if (!image) return 'simulated';
     const provider = providers.find(({ id }) => id === image.providerId);
     const model = imageModels.find(({ id }) => id === image.modelId);
-    return provider && model && !isImageBroken(provider, model) ? null : 'broken';
+    return provider && model && !isImageBroken(provider) ? null : 'broken';
   }
-  if (!modelId) return PURPOSE_FOLLOWS[purpose] ? null : 'simulated';
+  if (!modelId) return 'simulated';
   const provider = providers.find(({ models }) => models.some(({ id }) => id === modelId));
   const model = provider?.models.find(({ id }) => id === modelId);
   return provider && model && !isTextBroken(provider, model) ? null : 'broken';
@@ -119,13 +117,9 @@ export function usesOf(settings: ModelSettings, provider: Provider, modelId?: st
   const chosen = settings.purposes.filter(
     (one) => hasModel(one.modelId) || (!modelId && one.image?.providerId === provider.id),
   );
-  const followers = settings.purposes.filter(({ purpose, modelId: own }) => {
-    const leader = PURPOSE_FOLLOWS[purpose];
-    return leader && !own && chosen.some((one) => one.purpose === leader);
-  });
-  const uses = {
+  const uses: Uses = {
     chosen: chosen.map(({ purpose }) => PURPOSE_LABELS[purpose]),
-    others: followers.map(({ purpose }) => PURPOSE_LABELS[purpose]),
+    others: [],
   };
   if (provider.protocol === 'minimax' && settings.speech.characters > 0) {
     uses.others.push(`${settings.speech.characters} 个角色的配音`);

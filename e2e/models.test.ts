@@ -52,7 +52,7 @@ const keyInput = (page: Page) => page.getByRole('textbox', { name: '密钥' });
 const row = (page: Page, model: string) =>
   opened(page).getByRole('row', { name: new RegExp(model) });
 
-const KINDS = { text: '语言', image: '图片', video: '视频' };
+const KINDS = { text: '语言', image: '图片', video: '视频', speech: '配音' };
 const tab = (page: Page, kind: keyof typeof KINDS) =>
   page
     .getByRole('navigation', { name: '模型类别' })
@@ -1140,14 +1140,14 @@ test('添加时先列出已经有的；地址填得和已有的一样时提醒�
   await expect(page.getByText('已经是这一家了')).toHaveCount(0);
 });
 
-const BEDROCK: Provider = {
+const MINIMAX: Provider = {
   id: crypto.randomUUID(),
   name: '一家两用',
-  protocol: 'bedrock',
-  auth: 'aws',
+  protocol: 'minimax',
+  auth: 'bearer',
   baseUrl: null,
-  region: 'us-east-1',
-  key: null,
+  region: 'cn',
+  key: { last4: '7f3a', usable: true, problem: null },
   disabledAt: null,
   version: 1,
   saveId: crypto.randomUUID(),
@@ -1156,35 +1156,34 @@ const BEDROCK: Provider = {
 const imageModel = (id: string, look: number | null): ImageModelOption => ({
   id,
   label: `图片模型 ${id}`,
-  protocol: 'bedrock',
-  region: 'us-west-2',
-  cents: { look_image: look, location_image: 56 },
-  priceNote: '0.07 美元一张，按 1 美元 = 8 元算',
-  retiresOn: null,
-  retired: false,
-  notice: null,
+  protocol: 'minimax',
+  region: '国内站',
+  cents: { look_image: look, location_image: 18 },
+  priceNote: '按用量收费',
 });
 
-test('图片：角色和地点分别选；同一家也用在语言里，停用之前列出会影响的用途', async ({ page }) => {
+test('图片：角色和地点分别选；以前选的不能用了就请重新选；停用之前列出会影响的用途', async ({
+  page,
+}) => {
   await signIn(page);
-  const chosen: Partial<Record<Purpose, PurposeSettings['image']>> = {};
-  await withSettings(page, (settings) => {
-    const add = (purpose: Purpose) => ({
-      ...{ purpose, modelId: null, image: chosen[purpose] ?? null },
-      ...{ version: 1, saveId: crypto.randomUUID() },
-    });
-    return {
-      ...settings,
-      providers: [BEDROCK],
-      purposes: [
-        ...settings.purposes
-          .filter(({ purpose }) => purpose === 'split_script')
-          .map((one) => ({ ...one, modelId: null })),
-        ...(['image_prompt', 'look_image', 'location_image'] as const).map(add),
-      ],
-      imageModels: [imageModel('甲', 56), imageModel('乙', null)],
-    };
-  });
+  // 角色以前选的是已经去掉的 Bedrock 图片模型。
+  const chosen: Partial<Record<Purpose, PurposeSettings['image']>> = {
+    look_image: { providerId: crypto.randomUUID(), modelId: 'bedrock:stability' },
+  };
+  await withSettings(page, (settings) => ({
+    ...settings,
+    providers: [MINIMAX],
+    purposes: [
+      ...settings.purposes
+        .filter(({ purpose }) => purpose === 'split_script')
+        .map((one) => ({ ...one, modelId: null })),
+      ...(['look_image', 'location_image'] as const).map((purpose) => ({
+        ...{ purpose, modelId: null, image: chosen[purpose] ?? null },
+        ...{ version: 1, saveId: crypto.randomUUID() },
+      })),
+    ],
+    imageModels: [imageModel('甲', 18), imageModel('乙', null)],
+  }));
   await page.route('**/api/purposes/*', async (route) => {
     const { image } = route.request().postDataJSON();
     const name = new URL(route.request().url()).pathname.split('/').at(-1) as Purpose;
@@ -1194,39 +1193,36 @@ test('图片：角色和地点分别选；同一家也用在语言里，停用�
   await page.goto('/models/image');
   const look = page.getByRole('region', { name: '角色定稿图', exact: true });
   const place = page.getByRole('region', { name: '地点定稿图', exact: true });
-  await expect(look).toContainText('现在是模拟的，不会真的画');
+  await expect(look).toContainText('以前选的图片模型已经不能用了，请重新选一个');
+  await expect(look).toContainText('以前出好的图、定稿和花费都还在');
+  await expect(place).toContainText('现在是模拟的，不会真的画');
   await look.getByRole('combobox').click();
   // 画不了三视图的不给选。
-  await expect(page.getByRole('option')).toHaveCount(2);
+  await expect(page.getByRole('option')).toHaveCount(3);
   await page.getByRole('option', { name: '一家两用 · 图片模型 甲' }).click();
-  await expect(look).toContainText('每张 0.56 元');
+  await expect(look).toContainText('每张 0.18 元');
+  await expect(look).not.toContainText('重新选');
   await choose(place.getByRole('combobox'), '一家两用 · 图片模型 乙');
-  await expect(place).toContainText('每张 0.56 元');
+  await expect(place).toContainText('每张 0.18 元');
   expect(chosen).toEqual({
-    look_image: { providerId: BEDROCK.id, modelId: '甲' },
-    location_image: { providerId: BEDROCK.id, modelId: '乙' },
+    look_image: { providerId: MINIMAX.id, modelId: '甲' },
+    location_image: { providerId: MINIMAX.id, modelId: '乙' },
   });
 
   const shared = provider(page, '一家两用');
-  await expect(shared).toContainText('也用在语言里');
-  await expect(shared).toContainText('第一次出图时才知道能不能用');
-  await expect(shared.getByRole('button', { name: '测试连接' })).toHaveCount(0);
+  await expect(shared).toContainText('也用在配音里');
+  await expect(shared).toContainText('第一次出图时才知道');
   await shared.getByRole('switch').click();
   await answer(page, '会影响：角色定稿图、地点定稿图', '取消');
   await shared.getByRole('button', { name: '删除 一家两用' }).click();
   await expect(shared.getByRole('alert')).toContainText('正在用它的：角色定稿图、地点定稿图');
   await shared.getByRole('link', { name: '修改连接' }).click();
-  await expect(shared).toContainText('这份连接也用在语言里');
-  await page.getByLabel('区域').fill('us-west-2');
+  await expect(shared).toContainText('这份连接也用在配音里');
+  await shared.getByText('国际站', { exact: true }).click();
   await expect(shared).toContainText('会影响：角色定稿图、地点定稿图');
-  await page.getByLabel('区域').fill('us-east-1');
-
-  await tab(page, 'text').click();
+  await shared.locator('label').getByText('国内站', { exact: true }).click();
+  await tab(page, 'speech').click();
   await expect(shared).toContainText('也用在图片里');
-  await expect(page.getByRole('region', { name: '整理生图提示词' })).toContainText(
-    '出图时要自己写英文的提示词',
-  );
-  await expect(splitting(page).getByRole('link')).toHaveText('给“一家两用”加一个模型');
 });
 
 test('整个 studio 默认的视频：新作品照它来，已有的不变；第一次花钱之前照样先问', async ({

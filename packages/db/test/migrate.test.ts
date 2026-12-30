@@ -46,6 +46,7 @@ test('同时执行和重复执行迁移都安全，已有数据保留', async ()
     '0023_exports',
     '0024_minimax',
     '0025_revised_prompt',
+    '0026_drop_bedrock_images',
   ]);
 
   await db

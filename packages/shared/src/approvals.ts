@@ -13,7 +13,7 @@ export const APPROVAL_IMAGES_MAX = 20;
 /** 一份里最多再试或取消几个。 */
 export const APPROVAL_JOBS_MAX = 200;
 
-/** submit：提交新的；retry：供应商太忙停下的再试；resume：余额不足停下、又变了的接着交；cancel：取消。 */
+/** submit：提交新的；retry：供应商太忙停下的再试，只有以前的；resume：余额不足停下、又变了的接着交；cancel：取消。 */
 export type ApprovalKind = 'submit' | 'retry' | 'resume' | 'cancel';
 /** withdrawn：agent 撤回了；void：内容或价格变了、恢复了备份，不能再批准。 */
 export type AgentApprovalStatus = 'pending' | 'approved' | 'declined' | 'withdrawn' | 'void';
@@ -36,7 +36,6 @@ export const proposalSchema = z.discriminatedUnion('kind', [
       .max(APPROVAL_IMAGES_MAX)
       .default([]),
   }),
-  z.strictObject({ kind: z.literal('retry'), jobIds }),
   z.strictObject({ kind: z.literal('resume'), workId: z.uuid() }),
   z.strictObject({ kind: z.literal('cancel'), jobIds }),
 ]);

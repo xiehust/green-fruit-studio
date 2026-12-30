@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { MINIMAX_VOICES } from '@green-fruit/models';
 import type { MinimaxSite } from '@green-fruit/shared';
 import sharp from 'sharp';
@@ -73,11 +74,15 @@ export async function startMinimax({
   site,
   key,
   port = 0,
+  onDraw,
 }: {
   site: MinimaxSite;
   key: string;
   port?: number;
+  /** 换掉一次出图的回答，照提示词决定，times 是这份提示词第几次来。返回 null 就断开，undefined 照常画。 */
+  onDraw?: (prompt: string, times: number) => Answer | null | undefined;
 }) {
+  const asked = new Map<string, number>();
   const requests: { endpoint: Endpoint; authorization: string | undefined; body: SpeechBody }[] =
     [];
   const overrides = new Map<Endpoint, Override[]>();
@@ -178,6 +183,18 @@ export async function startMinimax({
     const proceed = () => answer(endpoint, authorization, body);
     const override = overrides.get(endpoint)?.shift();
     const isDrawing = endpoint === 'images' && !override;
+    if (isDrawing && onDraw) {
+      const { prompt } = body as unknown as ImageBody;
+      asked.set(prompt, (asked.get(prompt) ?? 0) + 1);
+      const instead = onDraw(prompt, asked.get(prompt) ?? 0);
+      // 真的要画一会儿，页面才来得及显示正在出图。
+      await sleep(500);
+      if (instead === null) return void response.destroy();
+      if (instead) {
+        response.writeHead(instead.status, { 'content-type': 'application/json' });
+        return void response.end(JSON.stringify(instead.body));
+      }
+    }
     const said = isDrawing
       ? authorization === `Bearer ${key}`
         ? await draw(body)

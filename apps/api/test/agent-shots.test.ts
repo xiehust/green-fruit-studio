@@ -581,7 +581,6 @@ test('真实的一律拒绝：工具、绕过工具直接调用、没有批准�
     target: 'sheet',
     manual: MANUAL,
     revise: null,
-    carry: null,
     sheet: null,
     count: 1,
   };

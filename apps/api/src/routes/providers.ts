@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Database } from '@green-fruit/db';
-import { describeRetirement, findImageModel, isRetired, TextModelError } from '@green-fruit/models';
+import { findImageModel, TextModelError } from '@green-fruit/models';
 import { checkMinimaxKey, openMinimaxKey } from '@green-fruit/models/minimax';
 import {
   findSelfHostedModel,
@@ -333,9 +333,6 @@ export function providerRoutes(
       if (image) {
         const model = findImageModel(image.modelId);
         if (!model) throw new ApiError(404, 'not_found', '没有这个图片模型');
-        if (isRetired(model, new Date())) {
-          throw new ApiError(409, 'disabled', describeRetirement(model, new Date()) ?? '');
-        }
         const provider = await findProvider(image.providerId);
         if (provider.protocol !== model.protocol) {
           throw new ApiError(400, 'invalid_input', `供应商“${provider.name}”没有这个图片模型`);

@@ -1,9 +1,7 @@
 import {
   type AspectRatio,
-  describeUsd,
   hasSheet,
   type ImagePurpose,
-  type ImageTarget,
   type Protocol,
   type ReferenceKind,
   type Scenario,
@@ -12,13 +10,9 @@ import {
   SHEET_SIZE,
   type SheetChoice,
   type StyleType,
-  usdCentsToCents,
 } from '@green-fruit/shared';
-import { beyondLimit } from './clip-tokens.ts';
-import type { ImagePromptBasis, WrittenImagePrompt } from './image-prompt.ts';
+import type { ImagePromptBasis } from './image-prompt.ts';
 import { minimaxImage } from './minimax/image-model.ts';
-import { findNames } from './names.ts';
-import type { NameEntry } from './snapshot.ts';
 import type { VendorIdentity } from './video.ts';
 
 /**
@@ -47,18 +41,11 @@ export interface ImageModel {
   simulated: boolean;
   /** 用哪种供应商的接口。模拟的为 null。 */
   protocol: Protocol | null;
-  /**
-   * 提示词用哪种语言写。en 只看得清一小段英文，要先请语言模型整理（recipeOf）；zh 直接用主人写的中文拼
-   * （image-direct.ts），也能同时看几张参考图。
-   */
-  language: 'en' | 'zh';
   /** 每多带一张参考图，多多少分。不能多带的为 null。 */
   referenceCents: number | null;
   /** 在哪里运行，给人看的。 */
   region: string;
   priceNote: string;
-  /** 供应商停用它的日期。没有公布时为 null。 */
-  retiresOn: string | null;
   /** 在那里核对有没有扣过费。模拟的没有。 */
   consoleUrl: string | null;
   /** 第一次用之前要说明的：内容会发到哪里、保留多久。没有要说的为 null。 */
@@ -67,176 +54,43 @@ export interface ImageModel {
   operations: Record<ImageOperation, ImageEndpoint | null>;
 }
 
-const STABILITY_USD_CENTS = 7;
-const stability = (name: string, label: string): ImageEndpoint => ({
-  model: `us.stability.stable-image-${name}-v1:0`,
-  label: `Stability 图片服务（${label}）`,
-  cents: usdCentsToCents(STABILITY_USD_CENTS),
-});
-
-/**
- * Bedrock 上的 Stability 图片服务。依据和真接口试出来的结果见 docs/research/bedrock-image.md。
- *
- * 从文字直接出图的三个（Ultra、SD3.5 Large、Core）不在这里：它们已经不让没有在用的账号调用。
- */
-export const STABILITY_ON_BEDROCK: ImageModel = {
-  id: 'bedrock:stability',
-  label: 'Stability 图片服务',
-  simulated: false,
-  protocol: 'bedrock',
-  language: 'en',
-  referenceCents: null,
-  // 只在三个美国区域有。固定用试过的这个，不跟着供应商填的区域走。
-  region: 'us-west-2',
-  priceNote: describeUsd(STABILITY_USD_CENTS, '张'),
-  retiresOn: '2027-05-09',
-  consoleUrl: 'https://console.aws.amazon.com/billing/home',
-  uploadNote: null,
-  operations: {
-    sheet: stability('control-structure', 'Control Structure'),
-    place: stability('style-guide', 'Style Guide'),
-    recolor: stability('search-recolor', 'Search and Recolor'),
-    edit: null,
-  },
-};
-
 /** 还没有选图片模型时用它：接口和价格照真的，画面由程序画。 */
 export const SIMULATED_IMAGE_MODEL: ImageModel = {
-  ...STABILITY_ON_BEDROCK,
+  ...minimaxImage('cn'),
   id: 'simulated',
   label: '模拟出图',
   simulated: true,
   protocol: null,
-  retiresOn: null,
+  // 模拟的图不看参考图，不带。
+  referenceCents: null,
   consoleUrl: null,
+  uploadNote: null,
 };
 
 /** 能选的真实图片模型。接新的一家时加在这里，并实现 ImageVendor。 */
-export const IMAGE_MODELS: readonly ImageModel[] = [minimaxImage('cn'), STABILITY_ON_BEDROCK];
+export const IMAGE_MODELS: readonly ImageModel[] = [minimaxImage('cn')];
 /** 有几个站点的，各站点的写法不一样，都在这里。 */
 const EVERY_IMAGE_MODEL = [...IMAGE_MODELS, minimaxImage('intl')];
+/** 以前用 Bedrock 上的 Stability 出过图。已经不能选，做过的任务还要写明去哪里核对。 */
+const isOldStability = (label: string) => label.startsWith('Stability 图片服务');
+const AWS_BILLING = 'https://console.aws.amazon.com/billing/home';
 /** 图片任务记的是具体的接口叫什么，由它找到去哪里核对扣费。 */
 export const imageConsoleOf = (label: string): string | null =>
-  EVERY_IMAGE_MODEL.find(({ operations }) =>
-    Object.values(operations).some((endpoint) => endpoint?.label === label),
-  )?.consoleUrl ?? null;
+  isOldStability(label)
+    ? AWS_BILLING
+    : (EVERY_IMAGE_MODEL.find(({ operations }) =>
+        Object.values(operations).some((endpoint) => endpoint?.label === label),
+      )?.consoleUrl ?? null);
 /** region 是供应商选的站点，只有 MiniMax 有。 */
 export const findImageModel = (id: string, region: string | null = null) =>
   id === minimaxImage('cn').id
     ? minimaxImage(region === 'intl' ? 'intl' : 'cn')
     : IMAGE_MODELS.find((model) => model.id === id);
 
-const DAY_MS = 24 * 60 * 60_000;
-/** 离停用还有这么久时就提醒，来得及换别家。 */
-const NOTICE_DAYS = 180;
-/** 离停用不到这么久时，要写得显眼。 */
-const URGENT_DAYS = 60;
-/** 停用日期当天开始就不能用了。 */
-export const isRetired = ({ retiresOn }: Pick<ImageModel, 'retiresOn'>, now: Date) =>
-  retiresOn !== null && now.getTime() >= Date.parse(retiresOn);
-export function describeRetirement(
-  { retiresOn, label }: Pick<ImageModel, 'retiresOn' | 'label'>,
-  now: Date,
-): string | null {
-  if (retiresOn === null || Date.parse(retiresOn) - now.getTime() > NOTICE_DAYS * DAY_MS) {
-    return null;
-  }
-  return isRetired({ retiresOn }, now)
-    ? `${label} 已经在 ${retiresOn} 停用，请换一个图片模型`
-    : `${label} 会在 ${retiresOn} 停用，在那之前要换别家。超过半个月没有用过，也可能提前用不了`;
-}
-/** 还早的时候只写一行小字。 */
-export const briefRetirement = ({ retiresOn }: Pick<ImageModel, 'retiresOn'>) =>
-  `这个图片模型 ${retiresOn} 停用，之前要换一家`;
-/** 离停用已经很近，或者已经停用。 */
-export const isRetirementUrgent = ({ retiresOn }: Pick<ImageModel, 'retiresOn'>, now: Date) =>
-  retiresOn !== null && Date.parse(retiresOn) - now.getTime() < URGENT_DAYS * DAY_MS;
-
 // ---- 画法 ----
 
 /** 照着哪张图画：程序自带的，或者作品里的一张图。 */
 export type ImageBase = { asset: string } | { mediaId: string };
-
-type Figure = SheetChoice['figure'];
-/**
- * 图片模型只看得清提示词的前 75 个词元（clip-tokens.ts），所以排在最前面的只留画什么、什么画风，紧接着就是
- * 要画的内容；背景和质感放在最后，被截掉也不要紧。不要出现的也一样，最怕多画出来的放在前面。
- */
-interface Recipe {
-  sheet: { layout(figure: Figure): string; finish: string; avoidFirst: string };
-  /** 有多听底图的。太小会多画一个人，或者画成背面。 */
-  sheetStrength: number;
-  place: { layout: string; finish: string };
-  avoid: string;
-  /** 只有画地点时才用。 */
-  stylePreset: string | null;
-}
-/** 三格各是什么也要写在前面：放到最后时，图片模型看不到，真的多画过一个人。 */
-const VIEWS = 'front view, side view, face close-up';
-const VIEWS_FINISH = 'full body, same outfit in every view, plain light grey background';
-/** 每种画风的参数，由真接口试出来，见 docs/research/bedrock-image.md。 */
-const RECIPES: Record<StyleType, Recipe> = {
-  anime: {
-    sheet: {
-      layout: () =>
-        `character turnaround sheet of the same character, ${VIEWS}, 2D anime illustration, cel shading`,
-      finish: `${VIEWS_FINISH}, clean line art`,
-      avoidFirst: 'extra people, back view',
-    },
-    sheetStrength: 0.6,
-    place: {
-      layout: 'empty deserted scene, wide establishing shot, 2D anime background illustration',
-      finish: 'everything in sharp focus, clean line art, cel shading',
-    },
-    avoid: '3d render, photo',
-    stylePreset: null,
-  },
-  realistic: {
-    sheet: {
-      // 写成“同一个人的三张照片”，才像真人照片，不像三维角色。
-      layout: (figure) =>
-        `three separate photos of the same ${figure} side by side, ${VIEWS}, studio photo, real person`,
-      finish: `${VIEWS_FINISH}, photorealistic, natural skin texture, soft light, realistic human proportions, real person skin pores, fictional person`,
-      avoidFirst: 'extra people, back view, cgi, 3d character, doll',
-    },
-    sheetStrength: 0.5,
-    place: {
-      layout: 'empty deserted scene, wide establishing shot, detailed photograph, 35mm',
-      finish: 'everything in sharp focus',
-    },
-    avoid: 'cartoon, anime, illustration, drawing, big eyes',
-    stylePreset: 'photographic',
-  },
-};
-/** 有多像参考图的画风。大了会把参考图的虚焦和明暗也带进来。 */
-const PLACE_FIDELITY = 0.1;
-const SHEET_AVOID = 'different clothes, busy background, text, letters, watermark, logo';
-/** 只在这里提到人：写进要画的内容里，哪怕写的是“没有人”，也可能多画出人来。 */
-const PLACE_AVOID_FIRST = 'people, person, human figure';
-const PLACE_AVOID = 'text, letters, watermark, logo, blurry, out of focus, bokeh';
-
-/** 一种要画的图默认的版式和画法、不要出现的，以及有多听那张图的。 */
-export function recipeOf(target: ImageTarget, style: StyleType) {
-  const recipe = RECIPES[style];
-  const isSheet = target === 'sheet';
-  const { layout, finish } = recipe.place;
-  const place = target === 'other' ? `${layout}, seen from another angle` : layout;
-  const layoutFor = (figure: Figure) => (isSheet ? recipe.sheet.layout(figure) : place);
-  return {
-    operation: isSheet ? ('sheet' as const) : ('place' as const),
-    /** 排在最前面的。 */
-    layouts: { woman: layoutFor('woman'), man: layoutFor('man'), child: layoutFor('child') },
-    /** 排在最后面的。 */
-    finish: isSheet ? recipe.sheet.finish : finish,
-    avoid: {
-      first: isSheet ? recipe.sheet.avoidFirst : PLACE_AVOID_FIRST,
-      last: `${isSheet ? SHEET_AVOID : PLACE_AVOID}, ${recipe.avoid}`,
-    },
-    strength: isSheet ? recipe.sheetStrength : PLACE_FIDELITY,
-    stylePreset: isSheet ? null : recipe.stylePreset,
-  };
-}
-export type FixedAvoid = ReturnType<typeof recipeOf>['avoid'];
 
 /** 还没有别的地点可以参照时，用程序自带的画风图。 */
 export const styleAsset = (style: StyleType): string => `styles/${style}.jpg`;
@@ -245,7 +99,7 @@ export const sheetAsset = ({ figure, outfit, hair }: SheetChoice): string =>
 export const describeSheet = ({ figure, outfit, hair }: SheetChoice) =>
   `底图：${SHEET_LABELS.figure[figure]}，${SHEET_LABELS.outfit[outfit]}，${SHEET_LABELS.hair[hair]}`;
 
-/** 按中文的描述先选一张底图。只是起点，主人能换，文字模型整理时也会选。 */
+/** 按中文的描述先选一张底图。只是起点，主人能换。 */
 export function guessSheet(text: string): SheetChoice {
   const figure = /孩子|儿童|小孩|男孩|女孩|小朋友|幼|[3-9１-９]\s*岁(?!数)/.test(
     text.replace(/\d{2,}\s*岁/g, ''),
@@ -269,57 +123,9 @@ export function guessSheet(text: string): SheetChoice {
   return hasSheet(choice) ? choice : { ...choice, outfit: 'coat' };
 }
 
-/** 发出去的完整提示词：先是画什么和画风，再是要画的内容，最后是背景和质感。 */
-export const joinPrompt = (...parts: string[]) =>
-  parts
-    .map((part) => part.trim().replace(/[.,\s]+$/, ''))
-    .filter(Boolean)
-    .join('. ');
-
-export const phrasesOf = (text: string) =>
-  text
-    .split(',')
-    .map((one) => one.trim())
-    .filter(Boolean);
-/** 固定的不要出现的，中间加上模型另外写的，去掉重复。 */
-export const mergeAvoid = ({ first, last }: FixedAvoid, more: string) =>
-  [...new Set([first, more, last].flatMap(phrasesOf))].join(', ');
-/** 去掉固定的那几样，只留另外写的。固定的由程序加，不用模型操心。 */
-export function withoutFixedAvoid({ first, last }: FixedAvoid, avoid: string): string {
-  const known = new Set([first, last].flatMap(phrasesOf));
-  return phrasesOf(avoid)
-    .filter((one) => !known.has(one))
-    .join(', ');
-}
-export const NO_FIXED_AVOID: FixedAvoid = { first: '', last: '' };
-
-/** 主人自己写的英文里，排在前 75 个词元之后、可能不起作用的几样。只提醒，不拦。 */
-export function beyondReach({
-  layout,
-  description,
-  avoid,
-}: {
-  layout: string;
-  description: string;
-  avoid: string;
-}): { description: string[]; avoid: string[] } {
-  const pick = (before: string, text: string) => {
-    const phrases = phrasesOf(text);
-    return beyondLimit(before, phrases).map((index) => phrases[index] as string);
-  };
-  return {
-    description: pick(layout.trim() ? `${layout.trim()}.` : '', description),
-    avoid: pick('', avoid),
-  };
-}
-
 // ---- 检查 ----
 
-const HAN = /\p{Script=Han}+/gu;
-/**
- * 只画虚构的人（ADR 0005）。这里只认写得很明白的说法；写着某个名字、但看不出是不是真人的，由整理提示词的
- * 文字模型认，见 image-prompt.ts。
- */
+/** 只画虚构的人（ADR 0005）。这里只认写得很明白的说法；写着某个名字、但看不出是不是真人的，靠出图旁边的提醒。 */
 const FAMOUS = '(?:明星|演员|影星|影后|影帝|歌手|艺人|爱豆|网红|名人|主持人|球星)';
 const REAL_PERSON_ZH = new RegExp(
   // 说长相的，后面怎么写都算。
@@ -331,7 +137,7 @@ const REAL_PERSON_ZH = new RegExp(
 const REAL_PERSON_EN =
   /\b(?:look(?:s|ing)?\s+(?:\w+\s+)?like|resembl\w+|likeness of|lookalike|in the style of)\b[^.\n]{0,40}\b(?:celebrity|actor|actress|movie star|film star|pop star|singer|idol|influencer|politician|model)\b|\bcelebrity\b/i;
 
-/** 整理时依据的几段中文，各在哪一栏。提示里写明，主人才知道去哪里改。 */
+/** 照着写的几段中文，各在哪一栏。提示里写明，主人才知道去哪里改。 */
 export const sourceFields = (
   kind: ReferenceKind,
   { appearance, description, style }: ImagePromptBasis,
@@ -352,34 +158,8 @@ export function sourceProblem(kind: ReferenceKind, basis: ImagePromptBasis): str
   return null;
 }
 
-/** 要发出去的英文有没有问题，能发时返回空数组。 */
-export function promptProblems(texts: readonly string[], names: readonly NameEntry[]): string[] {
-  const text = texts.join('\n');
-  const chinese = [...new Set(text.match(HAN) ?? [])].slice(0, 5);
-  // 大小写也一样才算称呼，免得把 rose 当成叫 Rose 的角色。
-  const called = [
-    ...new Set(
-      findNames(text, names)
-        .map(({ name }) => name)
-        .filter(
-          (name) => names.some((entry) => entry.name === name) && !/^\p{Script=Han}/u.test(name),
-        ),
-    ),
-  ];
-  const real = REAL_PERSON_EN.exec(text)?.[0];
-  return [
-    ...(chinese.length > 0
-      ? [`提示词要用英文，还有中文：${chinese.map((one) => `“${one}”`).join('、')}`]
-      : []),
-    ...(called.length > 0
-      ? [`提示词里有角色的称呼：${called.map((one) => `“${one}”`).join('、')}，请去掉`]
-      : []),
-    ...(real ? [`只能画虚构的人物，请去掉“${real}”`] : []),
-  ];
-}
-
-/** 看得懂中文的模型，主人自己改过的只查有没有要求像真人。 */
-export const directProblems = (texts: readonly string[]): string[] =>
+/** 主人自己改过的提示词，只查有没有要求像真人。 */
+export const promptProblems = (texts: readonly string[]): string[] =>
   [REAL_PERSON_ZH, REAL_PERSON_EN].flatMap((pattern) => {
     const found = pattern.exec(texts.join('\n'))?.[0];
     return found ? [`只能画虚构的人物，请去掉“${found}”`] : [];
@@ -392,30 +172,26 @@ export interface ImageInput {
   /** 画的是什么，例如“阿栀 · 校服 · 三视图”。 */
   title: string;
   operation: ImageOperation;
-  /** 用的是哪几段英文，以后照着它再改。换颜色的沿用原来那张的。 */
+  /** 用的是哪几段，主人自己改过的以后接着用。在另一张上改的沿用那一张的。 */
   written: WrittenParts;
   /** 主人这一次说的要改哪里。 */
   note: string | null;
-  /** 换过的颜色，例如“dark navy blue hair”。英文里还没有写，照着它再改时要告诉模型。 */
-  recolored: string[];
   /** 另外带着的参考图，跟在 base 后面，编号从 2 开始。以前的任务没有这一项。 */
   references?: ImageReference[];
-  /** 要画多大，例如 2720x1536。由做法决定的为 null 或者没有。 */
+  /** 要画多大，例如 2720x1536。以前用 Bedrock 画的没有。 */
   size?: string | null;
   /** 实际发出去的。 */
   prompt: string;
+  /** 以前用 Bedrock 画的，不要出现的单独发。现在写在提示词里，所以是空的。 */
   avoid: string;
+  /** 只有模拟的用得上。 */
   seed: number;
   /** 照着画的图。换颜色时就是要改的那张。 */
   base: ImageBase;
   /** 给人看的说明，例如“照着“旧站台”的画风”。 */
   basis: string;
-  strength: number | null;
-  stylePreset: string | null;
   /** 地点才有。三视图和底图一样大，换颜色和原图一样大。 */
   aspectRatio: AspectRatio | null;
-  /** 给什么换颜色。别的做法为 null。 */
-  search: string | null;
   scenario: Scenario;
 }
 
@@ -428,61 +204,16 @@ export interface ImageReference {
 export interface WrittenParts {
   description: string;
   layout: string;
-  /** 背景和质感，放在最后。 */
+  /** 画风、背景和质感，放在最后。 */
   finish: string;
   avoid: string;
-  /** 带着主人以前说过的哪几句要求。 */
-  notes: string[];
   sheet: SheetChoice | null;
   /** 底图是主人自己选的，不是自动选的。 */
   picked: boolean;
-  /** 主人自己改过的英文，不是自动整理的。 */
+  /** 主人自己改过的，不是照描述拼的。 */
   manual: boolean;
-  /** 英文是按哪一份中文写的，以后描述改过才看得出来。 */
+  /** 当时的描述，以后改过才看得出来。 */
   source: ImagePromptBasis;
-}
-
-/** 要等提示词整理好的出图任务，提交时先存这些。其余的由 completeImage 补上。 */
-export interface WaitingImageInput
-  extends Omit<ImageInput, 'written' | 'prompt' | 'avoid' | 'base' | 'basis'> {
-  waiting: {
-    layouts: Record<Figure, string>;
-    /** 照着主人改过的英文再改时，沿用那一份的。 */
-    layout: string | null;
-    finish: string;
-    notes: string[];
-    /** 固定的不要出现的。照着主人改过的英文再改时为空，因为模型看到的就是全部。 */
-    avoid: FixedAvoid;
-    /** 主人自己选的底图。没有选的，用整理时选的。 */
-    sheet: SheetChoice | null;
-    /** 地点照着哪张图。三视图照着底图，为 null。 */
-    based: { base: ImageBase; basis: string } | null;
-    manual: boolean;
-    source: ImagePromptBasis;
-  };
-}
-
-/** 提示词整理好了，补上实际要发出去的全部内容。 */
-export function completeImage(
-  { waiting, ...input }: WaitingImageInput,
-  written: WrittenImagePrompt,
-): ImageInput {
-  const { manual, source, based, finish, notes } = waiting;
-  const sheet = based ? null : (waiting.sheet ?? written.sheet);
-  if (!based && !sheet) throw new Error('没有底图');
-  const layout = waiting.layout ?? waiting.layouts[sheet?.figure ?? 'woman'];
-  const { description } = written;
-  const avoid = mergeAvoid(waiting.avoid, written.avoid);
-  return {
-    ...input,
-    written: {
-      ...{ description, layout, finish, avoid, notes, sheet, manual, source },
-      picked: waiting.sheet !== null,
-    },
-    prompt: joinPrompt(layout, description, finish),
-    avoid,
-    ...(based ?? sheetBase(sheet as SheetChoice)),
-  };
 }
 
 /** 照着哪张底图。 */
@@ -495,19 +226,7 @@ export const sheetBase = (sheet: SheetChoice): { base: ImageBase; basis: string 
 export const SEED_MAX = 4_294_967_294;
 
 export interface ImageRequest
-  extends Pick<
-    ImageInput,
-    | 'operation'
-    | 'prompt'
-    | 'avoid'
-    | 'seed'
-    | 'strength'
-    | 'stylePreset'
-    | 'aspectRatio'
-    | 'search'
-    | 'scenario'
-    | 'size'
-  > {
+  extends Pick<ImageInput, 'operation' | 'prompt' | 'seed' | 'aspectRatio' | 'scenario' | 'size'> {
   jobId: string;
   /** 第一张是照着画的那张，后面是另外的参考图。 */
   images: readonly Uint8Array[];
@@ -528,11 +247,10 @@ export interface ImageVendor extends VendorIdentity {
 }
 export class NoImageError extends Error {}
 
-/** 供应商对送去的图的要求：总像素、长宽比，见 docs/research/bedrock-image.md。 */
-export const BASE_IMAGE_FIT = { maxSide: 8000, maxPixels: 9_437_184, maxBytes: 15 * 1024 * 1024 };
+/** 照着画的图，长宽比最多多少。再窄长的画出来会变形。 */
 export const BASE_IMAGE_MAX_RATIO = 2.5;
 /**
- * 按用量收费的（MiniMax），照着画的图和参考图送 1K 的：官方参考价按 1K 写，越大越贵，看得清长相和版式就够。在一张
+ * 按用量收费，照着画的图和参考图送 1K 的：官方参考价按 1K 写，越大越贵，看得清长相和版式就够。在一张
  * 上改时送原来的大小，不然改完会变糊。报价按这两种大小算，改了要一起改。
  */
 export const REFERENCE_FIT = { maxSide: 2048, maxPixels: 1024 * 1024, maxBytes: 8 * 1024 * 1024 };

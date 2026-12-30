@@ -16,7 +16,6 @@ import {
   type ImageSubmission,
   type ImageTarget,
   type Job,
-  needsWriting,
   type Proposal,
   type Proposed,
   proposalSchema,
@@ -232,9 +231,8 @@ export function createApprovals({
     switch (proposal.kind) {
       case 'submit':
         return prepareSubmission(proposal);
-      case 'retry':
       case 'cancel':
-        return prepareJobs(proposal);
+        return prepareJobs(proposal.jobIds);
       case 'resume':
         return prepareHeld(proposal.workId);
     }
@@ -315,10 +313,10 @@ export function createApprovals({
     const requestId = crypto.randomUUID();
     const body: ImageSubmission = {
       ...{ requestId, fingerprint, target, count },
-      ...{ manual: null, revise: null, carry: null, sheet: null },
+      ...{ manual: null, revise: null, sheet: null },
       scenario: 'success',
     };
-    const cents = imageCents(state, kind, count);
+    const cents = targetOf(state, kind).cents * count;
     return {
       workId: reference.work.id,
       requests: [
@@ -338,7 +336,6 @@ export function createApprovals({
             ...{ kind, id, target },
             where: state.model.where,
             uploadNote: state.model.uploadNote,
-            priceUnknown: state.writer?.cents === null,
           },
           jobs.filter((job) => job.request_id === requestId),
         ),
@@ -346,13 +343,7 @@ export function createApprovals({
     };
   }
 
-  async function prepareJobs({
-    kind,
-    jobIds,
-  }: {
-    kind: 'retry' | 'cancel';
-    jobIds: string[];
-  }): Promise<Prepared> {
+  async function prepareJobs(jobIds: readonly string[]): Promise<Prepared> {
     const jobs = await readJobsInOrder(db, [...new Set(jobIds)]);
     const [first] = jobs;
     if (!first) throw INVALID('请写明是哪几个任务');
@@ -361,38 +352,23 @@ export function createApprovals({
     }
     if (jobs.every(({ simulated }) => simulated)) throw INVALID('都是模拟的，不用主人批准');
     for (const job of jobs) {
-      if (kind === 'retry' && !job.isBusy) {
-        throw NOT_READY(
-          job.status === 'unknown'
-            ? '状态不明的不能再试，可能已经扣过费，只能由主人在网页上核对'
-            : '只有供应商太忙停下的才能再试。没有成功的，请重新提交',
-        );
-      }
-      if (kind === 'cancel' && !job.canCancel) {
+      if (!job.canCancel) {
         throw NOT_READY('已经交给供应商的不能取消，做完会照常扣费');
       }
     }
     return {
       workId: first.workId,
       requests: jobs.map((job) => ({
-        url: `/api/jobs/${job.id}/${kind}`,
+        url: `/api/jobs/${job.id}/cancel`,
         body: {},
         seen: { kind: 'job', jobId: job.id, name: nameOfJob(job), state: stateOf(job) },
       })),
       toEntries: () =>
         jobs.map((job) =>
-          kind === 'retry'
-            ? jobEntry(job, {
-                how: '再试一次',
-                cents: job.simulated ? 0 : job.estimatedCents,
-                warnings: [
-                  `供应商太忙，前几次没有收，不确定有没有扣费，所以先前的 ${yuan(job.costCents)} 还占着，再试一次要另外占用`,
-                ],
-              })
-            : jobEntry(job, {
-                how: job.costCents > 0 ? `取消，退回占用的 ${yuan(job.costCents)}` : '取消',
-                cents: 0,
-              }),
+          jobEntry(job, {
+            how: job.costCents > 0 ? `取消，退回占用的 ${yuan(job.costCents)}` : '取消',
+            cents: 0,
+          }),
         ),
     };
   }
@@ -455,14 +431,6 @@ export function createApprovals({
         .where('id', '=', seen.jobId)
         .forNoKeyUpdate()
         .execute();
-      if (url.endsWith('/retry')) {
-        const [job] = await readJobs(db, { id: seen.jobId });
-        if (!job || stateOf(job) !== seen.state) {
-          throw new ApiError(409, 'job_moved_on', `${seen.name}：任务刚刚变了`);
-        }
-        await call('POST', url, body);
-        continue;
-      }
       try {
         await call('POST', url, body);
       } catch (error) {
@@ -784,9 +752,8 @@ export function createApprovals({
           return { state: generation, basis: context.basis };
         });
         const now = targetOf(state, kind);
-        const cents = imageCents(state, kind, seen.count);
+        const cents = now.cents * seen.count;
         if (now.problem) return [`${seen.name}：现在不能出图，${now.problem}`];
-        // 改了描述，整理提示词的钱也会跟着差一点，要说的是内容改过。
         if (fingerprintOf(basis) !== seen.content) {
           return [`${seen.name}：描述、外貌或画风改过`];
         }
@@ -795,7 +762,7 @@ export function createApprovals({
         }
         return now.fingerprint === fingerprint
           ? []
-          : [`${seen.name}：图片模型改过，或者刚刚又出过图、整理过提示词`];
+          : [`${seen.name}：图片模型或参考图改过，或者刚刚又出过图`];
       }
       case 'job': {
         const [job] = await readJobs(db, { id: seen.jobId });
@@ -911,17 +878,6 @@ function targetOf(state: ImageGeneration, kind: ReferenceKind) {
   if (!target) throw NOT_READY('现在不能给它出图');
   return target;
 }
-/** 几张图，加上要先整理提示词的那一份。 */
-function imageCents(state: ImageGeneration, kind: ReferenceKind, count: number): number {
-  const isWriting = needsWriting({
-    simulated: state.model.simulated,
-    manual: false,
-    revising: false,
-    current: state.draft.auto?.current ?? false,
-  });
-  return targetOf(state, kind).cents * count + (isWriting ? (state.writer?.cents ?? 0) : 0);
-}
-
 const toSegments = (quote: BatchQuote): SeenSegment[] =>
   quote.items
     .filter((item) => item.included)

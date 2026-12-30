@@ -6,23 +6,16 @@ import type {
   ApprovalDetails,
   ApprovalList,
   Home,
-  Job,
   Provider,
   Shot,
   Work,
 } from '@green-fruit/shared';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { type AgentClient, connectAgent } from '../../../test/support/agent.ts';
-import {
-  chooseImages,
-  chooseMinimaxImages,
-  imageClient,
-  MANUAL,
-} from '../../../test/support/image-settings.ts';
+import { chooseImages } from '../../../test/support/image-settings.ts';
 import { overlap, slowly } from '../../../test/support/overlap.ts';
 import { type SandAi, startSandAi } from '../../../test/support/sand-ai.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
-import { chooseTextModel } from '../../../test/support/text-settings.ts';
 import { callAs } from '../src/agent/gate.ts';
 import { change, settingsClient } from './support.ts';
 
@@ -356,23 +349,12 @@ test('让它停下之后，已经提的主人仍能批准，新的提不了', as
   expect((await approve(id)).status).toBe('approved');
 });
 
-test('出图要先整理提示词的，那一份也算进总价；和镜头放在同一份里，一起批准', async () => {
+test('出图和镜头放在同一份里，一起批准；写明带了哪几张参考图', async () => {
   await chooseImages(me);
   const story = await me.newReadyShot();
   const state = async () =>
     (await me.send('GET', `/api/looks/${story.look.id}/image-generation`)).json();
-  const { targets, writer } = await state();
-  // 还没有选语言模型时，不能自动整理，提的时候就说明。
-  if (!writer) {
-    const said = await agent.tryUse('generate', {
-      images: [{ lookId: story.look.id, count: 2 }],
-      ...WORDS,
-    });
-    expect([said.isError, said.text]).toEqual([true, expect.stringContaining('语言模型')]);
-  }
-  // 只算钱，不会真的去请求这个地址。
-  await chooseTextModel(me, { baseUrl: 'https://models.example.com/v1' });
-  const { writer: chosen } = await state();
+  const { targets } = await state();
   const said = await agent.use('generate', {
     ...scopeOf(story.shot),
     ...REAL,
@@ -382,18 +364,14 @@ test('出图要先整理提示词的，那一份也算进总价；和镜头放�
   const approval = await read(said.data.approvalId);
   expect(approval.what).toBe('做 1 个视频、3 张图');
   const each = targets[0].cents;
-  expect(approval.items.map(({ cents }) => cents)).toEqual([
-    250,
-    each * 2 + chosen.cents,
-    expect.any(Number),
-  ]);
-  expect(approval.items[1]?.how).toContain('整理提示词');
+  expect(approval.items.map(({ cents }) => cents)).toEqual([250, each * 2, expect.any(Number)]);
+  expect(approval.items[1]?.how).toBe('三视图 · 2 张');
   await approve(approval.id);
-  expect(await spent()).toEqual({ jobs: 6, cents: approval.cents });
+  expect(await spent()).toEqual({ jobs: 4, cents: approval.cents });
 });
 
 test('用 MiniMax 换造型出图：批准页列出会发出去的定稿图，写明发给谁', async () => {
-  await chooseMinimaxImages(me, { site: 'cn', key: 'sk-minimax-test-only' });
+  await chooseImages(me);
   const { character } = await me.newReadyShot();
   const look = await me.newLook(character.id, '冬装');
   const said = await agent.use('generate', { images: [{ lookId: look.id }], ...WORDS });
@@ -411,7 +389,7 @@ test('用 MiniMax 换造型出图：批准页列出会发出去的定稿图，�
   ]);
 });
 
-test('取消、再试真实的任务也要批准；状态不明的提不了', async () => {
+test('取消真实的任务也要批准；状态不明的提不了', async () => {
   const story = await me.newReadyShot();
   const { id } = await propose([story.shot]);
   const { jobs } = await approve(id);
@@ -432,14 +410,12 @@ test('取消、再试真实的任务也要批准；状态不明的提不了', as
   const next = await me.submitVideo(await pickReal(await addShot(story)));
   await transitions.startSubmitting(studio.db, next.id);
   await transitions.markUnknown(studio.db, next.id, '连接断了');
-  for (const action of ['retry', 'cancel'] as const) {
-    const refused = await agent.tryUse('change_jobs', {
-      do: action,
-      jobIds: [next.id],
-      ...WORDS,
-    });
-    expect([action, refused.isError]).toEqual([action, true]);
-  }
+  const refused = await agent.tryUse('change_jobs', {
+    do: 'cancel',
+    jobIds: [next.id],
+    ...WORDS,
+  });
+  expect(refused.isError).toBe(true);
 });
 async function pickReal(shot: Shot): Promise<Shot> {
   await me.post(`/api/segments/${shot.segment.id}/video-model`, {
@@ -543,34 +519,6 @@ test('余额不足停下、又变了的：按现在的价格提一份，批准�
   expect(await spent()).toEqual({ jobs: 1, cents: 250 });
 });
 
-test('供应商太忙停下的图：再试一次另外占用一份，批准了才试；主人自己先试过的就作废', async () => {
-  await chooseImages(me);
-  const { look } = await me.newReadyShot();
-  const { jobs } = await imageClient(me, look).generate({ manual: MANUAL });
-  const { id: jobId, costCents: cents } = jobs[0] as Job;
-  const stop = () =>
-    studio.db
-      .updateTable('jobs')
-      .set({ status: 'unknown', busy_refusals: 3, problem: '太忙' })
-      .where('id', '=', jobId)
-      .execute();
-  await stop();
-  const ask = async (): Promise<string> =>
-    (await agent.use('change_jobs', { do: 'retry', jobIds: [jobId], ...WORDS })).data.approvalId;
-  const first = await ask();
-  expect(await read(first)).toMatchObject({ what: '再试 1 个任务', cents });
-  await approve(first);
-  expect(await me.readJob(jobId)).toMatchObject({ status: 'queued', costCents: cents * 2 });
-
-  await stop();
-  const second = await ask();
-  await me.post(`/api/jobs/${jobId}/retry`);
-  await stop();
-  // 样子和提的时候一样，但中间已经又花过一次。
-  expect((await tryApprove(second)).statusCode).toBe(409);
-  expect((await me.readJob(jobId)).costCents).toBe(cents * 3);
-});
-
 test('把 agent 合的一段改回去，会从模拟换回真的花钱时先写明，看过再点才改', async () => {
   const story = await me.newReadyShot();
   const real = await pickReal(await addShot(story));
@@ -622,7 +570,6 @@ test('恢复备份之后不说没有花钱：请主人先核对，agent 不直�
 
 test('出图那一份：改了描述就说描述改过，不说成价格变了', async () => {
   await chooseImages(me);
-  await chooseTextModel(me, { baseUrl: 'https://models.example.com/v1' });
   const { look } = await me.newReadyShot();
   const said = await agent.use('generate', { images: [{ lookId: look.id }], ...WORDS });
   const response = await me.send('PATCH', `/api/looks/${look.id}`, {

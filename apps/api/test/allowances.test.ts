@@ -16,7 +16,6 @@ import { chooseImages } from '../../../test/support/image-settings.ts';
 import { overlap, slowly } from '../../../test/support/overlap.ts';
 import { type SandAi, startSandAi } from '../../../test/support/sand-ai.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
-import { chooseTextModel } from '../../../test/support/text-settings.ts';
 import { settingsClient } from './support.ts';
 
 /** 实时的 5 秒一个 2.50 元。不启动后台，提交了的都停在排队中。 */
@@ -362,7 +361,6 @@ test('停下、收回之后，写明还有几个照常交、多少钱，agent �
 
 test('一起取消时，图片太忙被拒绝过的不当成没有花钱，留着等主人决定', async () => {
   await chooseImages(me);
-  await chooseTextModel(me, { baseUrl: 'https://models.example.com/v1' });
   const story = await me.newReadyShot();
   const workId = story.work.id;
   await give(workId, terms(50_000));
@@ -372,12 +370,9 @@ test('一起取消时，图片太忙被拒绝过的不当成没有花钱，留�
   });
   const jobs = (await realJobs()).filter(({ kind }) => kind === 'image');
   const { data } = said;
-  expect(data.jobIds).toHaveLength(3);
+  expect(data.jobIds).toHaveLength(2);
   const busy = jobs[0]?.id ?? '';
-  // 提示词写好了，图交过两次，供应商都太忙。
-  await studio.pool.query(`
-    update jobs set status = 'succeeded', cost_state = 'settled' where kind = 'image_prompt';
-    update jobs set final_input = input where kind = 'image'`);
+  // 以前用 Bedrock 的，交过两次，供应商都太忙。
   await studio.db.updateTable('jobs').set({ busy_refusals: 2 }).where('id', '=', busy).execute();
   // 太忙的占着时，不再从额度里花新的，整份等批准。
   const asked = await agent.use('generate', {
@@ -393,13 +388,9 @@ test('一起取消时，图片太忙被拒绝过的不当成没有花钱，留�
 
 test('一起取消时正好在交的图，也记下要取消，不写成已经交上去了', async () => {
   await chooseImages(me);
-  await chooseTextModel(me, { baseUrl: 'https://models.example.com/v1' });
   const { work, look } = await me.newReadyShot();
   await give(work.id, terms(50_000));
   await agent.use('generate', { images: [{ lookId: look.id, count: 2 }], ...WORDS });
-  await studio.pool.query(`
-    update jobs set status = 'succeeded', cost_state = 'settled' where kind = 'image_prompt';
-    update jobs set final_input = input where kind = 'image'`);
   const [sending] = (await realJobs()).filter(({ kind }) => kind === 'image');
   await transitions.startSubmitting(studio.db, sending?.id ?? '');
   expect(await cancelUnsent(work.id)).toEqual({
