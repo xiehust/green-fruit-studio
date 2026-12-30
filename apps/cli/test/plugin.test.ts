@@ -10,13 +10,14 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { describeTools } from '@green-fruit/api/agent';
 import { afterEach, expect, test } from 'vitest';
+import { readResult } from '../../../test/support/agent-result.ts';
+import { readLocalTools, readOwnTools } from '../src/mcp-tools.ts';
+import { runNovelTool } from '../src/novel/tools.ts';
 
 /** 插件里写的和程序里真的有的，要一直对得上。装得上、用得起来，由 test/agents 用真的两家来查。 */
 const ROOT = resolve(import.meta.dirname, '../../..');
 const PLUGIN = join(ROOT, 'plugins/green-fruit');
-const SKILL = join(PLUGIN, 'skills/green-fruit-studio');
 const read = (...path: string[]) => readFileSync(join(...path), 'utf8');
 
 const directories: string[] = [];
@@ -24,26 +25,35 @@ afterEach(() => {
   for (const directory of directories.splice(0)) rmSync(directory, { recursive: true });
 });
 
-test('SKILL.md 够短，只用两家都认的字段，指的文件都在，写到的工具都有', () => {
-  const skill = read(SKILL, 'SKILL.md');
-  const [, header = '', body = ''] = skill.split(/^---$/m);
+/** SKILL.md 和它指的全部文件，写法两个 skill 都一样。 */
+function readSkill(name: string) {
+  const skill = join(PLUGIN, 'skills', name);
+  const [, header = '', body = ''] = read(skill, 'SKILL.md').split(/^---$/m);
   const fields = [...header.matchAll(/^([a-z-]+): (.+)$/gm)].map(([, key]) => key);
   expect(fields).toEqual(['name', 'description', 'license', 'compatibility']);
-  expect(header).toContain('name: green-fruit-studio\n');
+  expect(header).toContain(`name: ${name}\n`);
   expect(body.length).toBeLessThan(2500);
 
-  const references = readdirSync(join(SKILL, 'references'));
-  const linked = [...body.matchAll(/\]\(references\/([^)]+)\)/g)].map(([, name]) => name);
+  const references = readdirSync(join(skill, 'references'));
+  const linked = [...body.matchAll(/\]\(references\/([^)]+)\)/g)].map(([, file]) => file);
   expect([...new Set(linked)].toSorted()).toEqual(references.toSorted());
 
-  const tools = ['start_studio', ...describeTools().map(({ name }) => name)];
-  const all = [body, ...references.map((name) => read(SKILL, 'references', name))].join('\n');
-  const written = [...all.matchAll(/`([a-z]+(?:_[a-z]+)+|quote|generate)`/g)].map(
-    ([, name]) => name,
+  const tools = readOwnTools().map((tool) => tool.name);
+  const texts = Object.fromEntries(
+    references.map((file) => [file, read(skill, 'references', file)]),
   );
-  // owner_words 是字段，不是工具。
-  const unknown = written.filter((name) => name !== 'owner_words' && !tools.includes(name ?? ''));
-  expect(unknown).toEqual([]);
+  const all = [body, ...Object.values(texts)].join('\n');
+  const written = [...all.matchAll(/`([a-z]+(?:_[a-z]+)+|quote|generate)`/g)].map(([, one]) => one);
+  // owner_words 是字段，choose_look 是 edit_breakdown 里的一种操作，都不是工具。
+  const others = ['owner_words', 'choose_look'];
+  expect(
+    written.filter((one) => !others.includes(one ?? '') && !tools.includes(one ?? '')),
+  ).toEqual([]);
+  return { description: /^description: (.+)$/m.exec(header)?.[1] ?? '', body, texts };
+}
+
+test('两份 SKILL.md 都够短，只用两家都认的字段，指的文件都在，写到的工具都有', () => {
+  const studio = readSkill('green-fruit-studio');
   // 要主人拍板的几件，写明怎么做。
   for (const name of [
     'confirm_breakdown',
@@ -51,8 +61,52 @@ test('SKILL.md 够短，只用两家都认的字段，指的文件都在，写�
     'choose_candidate',
     'export_final',
   ]) {
-    expect(body).toContain(`\`${name}\``);
+    expect(studio.body).toContain(`\`${name}\``);
   }
+  const novel = readSkill('green-fruit-novel');
+  for (const { name } of readLocalTools()) {
+    expect([novel.body, ...Object.values(novel.texts)].join('\n')).toContain(`\`${name}\``);
+  }
+  // 谁先谁后，两边都写明。
+  expect(novel.description).toMatch(/漫剧 studio.*小说.*已经有剧本.*green-fruit-studio/);
+  expect(studio.description).toMatch(/拆剧本.*小说.*先用 green-fruit-novel/);
+});
+
+/** 说明里的例子，照着写真的行得通。 */
+test('skill 里教的剧本写法和笔记写法，程序都认得', async () => {
+  const { texts } = readSkill('green-fruit-novel');
+  const exampleIn = (file: string, language: string) =>
+    new RegExp(`\`\`\`${language}\\n([^]*?)\`\`\``).exec(texts[file] ?? '')?.[1] ?? '';
+  const directory = mkdtempSync(join(tmpdir(), 'gf-novel-skill-'));
+  directories.push(directory);
+  const put = (name: string, text: string) => {
+    writeFileSync(join(directory, name), text);
+    return join(directory, name);
+  };
+  const use = async (name: string, input: object) =>
+    readResult<{ problems: []; scenes: object[] }>(await runNovelTool(name, input, '/nonexistent'));
+
+  const script = await use('check_script', {
+    path: put('第01集.md', exampleIn('script.md', 'text')),
+  });
+  expect(script.data.problems).toEqual([]);
+  expect(script.data.scenes).toMatchObject([
+    { location: '沈家正堂', time: '夜', speakers: { 沈砚: 2, 老管家: 1 } },
+    { location: '后院', time: '夜' },
+  ]);
+
+  const notes = exampleIn('notes.md', 'markdown');
+  const lines = Array.from({ length: 1310 }, () => '雨下了一整夜，他站在门口没有说话。');
+  const quotes = [...notes.matchAll(/(\d+) 行“([^”]+)”/g)];
+  expect(quotes.length).toBeGreaterThan(1);
+  for (const [, line, words = ''] of quotes) lines[Number(line) - 1] = words;
+  const checked = await use('check_notes', {
+    path: put('书.txt', lines.join('\n')),
+    notes: [put('笔记.md', notes)],
+    from: 1203,
+    to: 1310,
+  });
+  expect(checked.text).toBe(`1203–1310 行都有笔记，${quotes.length} 处原话都对得上。`);
 });
 
 /** 安装和更新都是这一条，几处写的要一样。 */

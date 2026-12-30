@@ -8,7 +8,7 @@ import {
   readFileSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { type Play, startFakeModel, type Turn } from './fake-model.ts';
 
 const REPOSITORY = resolve(import.meta.dirname, '../..');
@@ -68,7 +68,7 @@ export const CLIENTS: Record<ClientName, Client> = {
     ],
     toolPrefix: 'mcp__plugin_green-fruit_studio__',
     readSkill: async (turn, directory) => {
-      await turn.own('Skill', { skill: 'green-fruit:green-fruit-studio' });
+      await turn.own('Skill', { skill: `green-fruit:${basename(directory)}` });
       return turn.own('Read', { file_path: join(directory, 'SKILL.md') });
     },
     readFile: (turn, path) => turn.own('Read', { file_path: path }),
@@ -173,17 +173,31 @@ export async function openClient(
   const directory = dirname(join(root, name, skill));
 
   let hasTalked = false;
+  /** 读一个 skill 和它指的几个文件。 */
+  const read = async (turn: Turn, name: string, references: string[]) => {
+    const own = join(dirname(directory), name);
+    const skill = await client.readSkill(turn, own);
+    const texts: string[] = [];
+    for (const file of references) {
+      texts.push(await client.readFile(turn, join(own, 'references', file)));
+    }
+    return { skill, texts };
+  };
   return {
     label: client.label,
+    /** 主人的当前文件夹。 */
+    work,
     vendor: client.vendor,
     toolPrefix: client.toolPrefix,
     readSkill: async (turn: Turn) => {
-      const read = (path: string) => client.readFile(turn, join(directory, 'references', path));
-      return {
-        skill: await client.readSkill(turn, directory),
-        reference: await read('breakdown.md'),
-        trouble: await read('trouble.md'),
-      };
+      const files = ['breakdown.md', 'trouble.md'];
+      const { skill, texts } = await read(turn, 'green-fruit-studio', files);
+      const [reference = '', trouble = ''] = texts;
+      return { skill, reference, trouble };
+    },
+    readNovelSkill: async (turn: Turn) => {
+      const { skill, texts } = await read(turn, 'green-fruit-novel', ['notes.md', 'script.md']);
+      return { skill, references: texts.join('\n') };
     },
     /** 主人说一句话，假的模型照 play 做，返回 agent 最后说的。 */
     say: async (text: string, play: Play) => {

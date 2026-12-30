@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router';
+import { AgentCanAdapt } from '../agent/AgentSetup.tsx';
 import { LoadedView } from '../LoadedView.tsx';
 import { comparePath, scriptPath } from '../links.ts';
 import { RefreshProblem } from '../RefreshProblem.tsx';
@@ -101,6 +102,7 @@ function Scripts({ loaded, url }: { loaded: WorkScripts; url: string }) {
           >
             还没有剧本。导入一份写好的，自动拆成场和镜头；也可以不用剧本，直接在“分镜”里一集集建。
           </EmptyState>
+          <AgentCanAdapt />
           <LateImportProblem />
         </Page>
       )}

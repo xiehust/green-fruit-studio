@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
+import { AgentCanAdapt } from '../agent/AgentSetup.tsx';
 import { ApiFailure, api } from '../api.ts';
 import { comparePath, scriptPath } from '../links.ts';
 import { PriceHold } from '../PriceHold.tsx';
@@ -371,6 +372,7 @@ function Choose({
         )}
         <span className="muted">有几集时，每集前面写“第 1 集”这样的标题</span>
       </div>
+      {!replaces && <AgentCanAdapt />}
       {!workId && (
         <div className="import-work" inert={locked}>
           <TextField

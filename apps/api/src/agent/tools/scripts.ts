@@ -202,7 +202,7 @@ export const scriptTools: Tool[] = [
       const shots = shotsOf(draft.content).length;
       const mustFix = draft.issues.filter((issue) => issue.blocking).length;
       return {
-        text: `存好了，${scenes.length} 场、${shots} 个镜头。${
+        text: `存好了，${scenes.length} 场、${shots} 个镜头，一共大约 ${secondsIn(draft)} 秒。${
           draft.issues.length > 0
             ? `还有 ${draft.issues.length} 处要看一下，其中 ${mustFix} 处不处理就不能确认。能从上下文确定的用 edit_breakdown 处理，拿不准的问主人。`
             : '没有要处理的问题。'
@@ -236,6 +236,7 @@ export const scriptTools: Tool[] = [
         version,
         scenes: content.scenes.length,
         shots: shotsOf(content).length,
+        seconds: secondsIn(draft),
         confirmedAsEpisodeId: confirmed?.episodeId ?? null,
       };
       if (part === 'characters') {
@@ -362,7 +363,11 @@ edit_props props[]；dismiss key（看过，不用处理）。`,
       const characters = settings.characters.filter(({ id }) => added.characters.includes(id));
       const locations = settings.locations.filter(({ id }) => added.locations.includes(id));
       return {
-        text: `建好了第 ${episode.order} 集。下一步给新的角色和地点写描述：外貌写进 save_character，地点写进 save_location，写完请主人看。`,
+        text: `建好了第 ${episode.order} 集。${
+          characters.length + locations.length > 0
+            ? '下一步给新的角色和地点写描述：外貌写进 save_character，地点写进 save_location，写完请主人看。'
+            : '用到的角色和地点以前都有了：用 read_settings 看描述和图写全了没有，缺的补上。'
+        }`,
         data: {
           episodeId: episode.id,
           scenes: episode.scenes.length,
@@ -454,6 +459,9 @@ function stage(staged: ToolContext['staged'], scriptEpisodeId: string, part: Ans
   staged.current = { scriptEpisodeId, answer };
   return answer;
 }
+
+const secondsIn = ({ content }: Breakdown) =>
+  Math.round(shotsOf(content).reduce((sum, { durationMs }) => sum + durationMs, 0) / 1000);
 
 // ---- 问题和办法 ----
 

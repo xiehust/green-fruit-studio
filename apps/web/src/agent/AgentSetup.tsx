@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Button } from '../ui/Button.tsx';
 import { Modal } from '../ui/Modal.tsx';
 import { useAgent } from './AgentProvider.tsx';
@@ -28,15 +28,35 @@ const GUIDE =
  * 从代码启动的没有给 agent 用的门，这时不显示。
  */
 export function AgentCanSplit({ say }: { say: string }) {
+  return (
+    <AgentCan say={say}>
+      <strong>不设置也能真的拆：</strong>在 Claude Code 或 Codex 里说“{say}
+      ”，它会读懂剧情再拆，拆好出现在这里。
+    </AgentCan>
+  );
+}
+
+/** 手上还是小说，没有剧本。 */
+export function AgentCanAdapt() {
+  // 写明存进哪里：电脑上还装着别的写剧本的 skill 时，才知道是用这一个。
+  const say = '把这本小说改成剧本，存进漫剧 studio';
+  return (
+    <div className="muted">
+      <AgentCan say={say}>
+        <strong>手上是小说？</strong>在 Claude Code 或 Codex 里说“{say}
+        ”，把文件给它。它一集一集写好，你看过说可以，就存进来。
+      </AgentCan>
+    </div>
+  );
+}
+
+function AgentCan({ say, children }: { say: string; children: ReactNode }) {
   const { data } = useAgent();
   const [open, setOpen] = useState(false);
   if (!data?.canConnect) return null;
   return (
     <>
-      <p>
-        <strong>不设置也能真的拆：</strong>在 Claude Code 或 Codex 里说“{say}
-        ”，它会读懂剧情再拆，拆好出现在这里。
-      </p>
+      <p>{children}</p>
       {!data.hasConnected && (
         <p>
           <Button size="small" onClick={() => setOpen(true)}>
