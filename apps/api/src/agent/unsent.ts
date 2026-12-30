@@ -45,9 +45,8 @@ export async function cancelUnsent(
   );
   const isShot = ({ kind }: (typeof rows)[number]) => kind === 'video' || kind === 'speech';
   const shots = rows.filter(isShot).map(({ id }) => id);
-  // 图片一个一个来：太忙被拒绝过的可能已经扣费，取消之后仍要占着；提示词等它的图都取消了才跟着取消。
+  // 图片一个一个来：以前太忙被拒绝过的可能已经扣费，取消之后仍要占着。
   const images = rows.filter((row) => !isShot(row));
-  images.sort((a, b) => Number(a.kind === 'image_prompt') - Number(b.kind === 'image_prompt'));
   await transitions.cancelMany(db, shots, userId);
   for (const { id } of images) {
     const isDone =

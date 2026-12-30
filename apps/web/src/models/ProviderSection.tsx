@@ -175,8 +175,6 @@ export function ProviderSection({ kind, provider, settings, refresh, open, searc
       : kind === 'text' && !testModel
         ? '先加一个模型，才能测试'
         : null;
-  // 图片模型没有不花钱的办法试，MiniMax 的可以查一次音色，看密钥能不能用。
-  const canTest = kind !== 'image' || provider.protocol === 'minimax';
   const testNote =
     kind === 'text'
       ? `测试会用“${testModel?.name}”发一到三次很短的请求，按供应商的价格收一点点钱，通常不到一分。`
@@ -225,19 +223,17 @@ export function ProviderSection({ kind, provider, settings, refresh, open, searc
             ].join(' · ')}
           </p>
         </div>
-        {canTest && (
-          <Button
-            icon={Plug}
-            disabled={testing || busy || cannotTest !== null}
-            aria-describedby={noteId}
-            onClick={() => {
-              if (kind !== 'text') void balance.run();
-              else if (testModel) test(testModel);
-            }}
-          >
-            {testing ? '正在测试…' : '测试连接'}
-          </Button>
-        )}
+        <Button
+          icon={Plug}
+          disabled={testing || busy || cannotTest !== null}
+          aria-describedby={noteId}
+          onClick={() => {
+            if (kind !== 'text') void balance.run();
+            else if (testModel) test(testModel);
+          }}
+        >
+          {testing ? '正在测试…' : '测试连接'}
+        </Button>
         <ButtonLink
           to={open ? page : { pathname: `/models/${kind}/${provider.id}`, search }}
           icon={SlidersHorizontal}
@@ -259,7 +255,7 @@ export function ProviderSection({ kind, provider, settings, refresh, open, searc
           onClick={() => void remove(providerItem)}
         />
       </header>
-      {canTest && (open || cannotTest) && (
+      {(open || cannotTest) && (
         <p className="hint test-note" id={noteId}>
           {cannotTest ?? testNote}
         </p>
@@ -313,7 +309,7 @@ export function ProviderSection({ kind, provider, settings, refresh, open, searc
       {kind === 'text' && (
         <TestResult provider={provider.name} model={shown} testing={isHere(testingId)} now={now} />
       )}
-      {kind !== 'text' && canTest && <BalanceResult {...balance} />}
+      {kind !== 'text' && <BalanceResult {...balance} />}
       {kind === 'text' && (
         <ModelTable
           provider={provider}
@@ -419,20 +415,16 @@ function ImageModels({ provider, settings }: { provider: Provider; settings: Mod
         </thead>
         <tbody>
           {models.map((model) => (
-            <tr key={model.id} className={model.retired ? 'off' : undefined}>
+            <tr key={model.id}>
               <td>
                 <span className="badges">
                   <strong>{model.label}</strong>
-                  {model.retired && <Badge>已经停用</Badge>}
                   {usedFor(model.id).map(({ purpose }) => (
                     <Badge key={purpose} tone="ok">
                       {PURPOSE_LABELS[purpose]}
                     </Badge>
                   ))}
                 </span>
-                {model.retiresOn && !model.retired && (
-                  <p className="hint">供应商会在 {model.retiresOn} 停用它</p>
-                )}
               </td>
               {PICTURE_PURPOSES.map((purpose) => {
                 const cents = model.cents[purpose];
@@ -449,14 +441,7 @@ function ImageModels({ provider, settings }: { provider: Provider; settings: Mod
         </tbody>
       </table>
       <p className="hint">
-        {provider.protocol === 'minimax'
-          ? '“测试连接”只看密钥能不能用，账号能不能出图，第一次出图时才知道；用不了时会说明原因，不花钱。'
-          : '图片模型没有单独测试，第一次出图时才知道能不能用；用不了时会说明原因，不花钱。'}
-        {provider.protocol === 'bedrock' && (
-          <>
-            它要的权限和语言模型不同，身份或密钥还要有 <code>bedrock:InvokeModel</code>。
-          </>
-        )}
+        “测试连接”只看密钥能不能用，账号能不能出图，第一次出图时才知道；用不了时会说明原因，不花钱。
       </p>
     </section>
   );

@@ -76,14 +76,12 @@ export interface ReportedContext {
   awsIdentity: boolean;
   /** Bedrock 填的是区域，没有接口地址。 */
   isBedrock: boolean;
-  /** 不是文字模型时，这几种情况的说法不同。 */
-  wording?: { awsDenied: string; modelNotFound: string; check: string };
 }
 
 /** 供应商明确回答的错误是哪一类。 */
 export function explainReported(
   error: ReportedError,
-  { started, awsIdentity, isBedrock, wording }: ReportedContext,
+  { started, awsIdentity, isBedrock }: ReportedContext,
 ): Explained {
   const { status, codes, text } = error;
   const is = (pattern: RegExp) => codes.some((code) => pattern.test(code));
@@ -102,15 +100,14 @@ export function explainReported(
   if (NEEDS_PROFILE.test(text)) return { code: 'model_not_found', hint: HINTS.needsProfile };
   const isFormat404 = status === 404 && !is(MODEL_CODES) && FORMAT_FIELD.test(text);
   if (is(MODEL_CODES) || (status === 404 && !isFormat404) || MODEL_MISSING.test(text)) {
-    const hint =
-      wording?.modelNotFound ?? (isBedrock ? HINTS.bedrockModelNotFound : HINTS.modelNotFound);
+    const hint = isBedrock ? HINTS.bedrockModelNotFound : HINTS.modelNotFound;
     return { code: 'model_not_found', hint };
   }
   if (isBedrock && PAYMENT.test(text)) return { code: 'rejected', hint: HINTS.awsPayment };
   if (status === 401 || status === 403 || is(AUTH_CODES)) {
     return {
       code: 'unauthorized',
-      hint: awsIdentity ? awsHint(is, wording?.awsDenied) : HINTS.unauthorized,
+      hint: awsIdentity ? awsHint(is) : HINTS.unauthorized,
       notSent: is(/^CredentialsProviderError$/),
     };
   }
@@ -124,7 +121,7 @@ export function explainReported(
     const limit = OUTPUT_LIMIT.test([...codes, text].join('\n')) ? HINTS.outputLimit : '';
     return {
       code: 'rejected',
-      hint: `供应商没有接受这个请求${reason(error)}。${limit}${wording?.check ?? `请核对${isBedrock ? '区域和模型编号' : '接口类型、地址和模型名'}`}`,
+      hint: `供应商没有接受这个请求${reason(error)}。${limit}请核对${isBedrock ? '区域和模型编号' : '接口类型、地址和模型名'}`,
       tryLowerLevel: MAY_BE_FORMAT.has(status),
     };
   }
@@ -132,9 +129,9 @@ export function explainReported(
 }
 
 /** 用服务器的 AWS 身份时，问题在服务器上，不在这里的设置。 */
-function awsHint(is: (pattern: RegExp) => boolean, denied = HINTS.awsDenied): string {
+function awsHint(is: (pattern: RegExp) => boolean): string {
   if (is(/^CredentialsProviderError$/)) return HINTS.awsMissing;
-  if (is(/^AccessDeniedException$/)) return denied;
+  if (is(/^AccessDeniedException$/)) return HINTS.awsDenied;
   return HINTS.awsInvalid;
 }
 

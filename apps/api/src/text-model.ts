@@ -2,7 +2,7 @@ import type { Database } from '@green-fruit/db';
 import { type TextModelChoice, TextModelError } from '@green-fruit/models';
 import { SIMULATED_TEXT_MODEL } from '@green-fruit/models/simulated-text';
 import { openTextModel, type TextRuntime } from '@green-fruit/models/text';
-import { PURPOSE_FOLLOWS, type TextPurpose } from '@green-fruit/shared';
+import type { TextPurpose } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
 
 export type ChosenTextModel = TextModelChoice & {
@@ -20,9 +20,6 @@ export async function chooseTextModel(
   purpose: TextPurpose = 'split_script',
 ): Promise<ChosenTextModel> {
   const row = await readChosen(db, purpose);
-  const follows = PURPOSE_FOLLOWS[purpose];
-  // 没有单独选的，跟着另一个用途。
-  if (!row && follows) return chooseTextModel(db, runtime, follows);
   if (!row) return { ...SIMULATED_TEXT_MODEL, problem: null };
   const problem = await openTextModel(db, runtime, row.id).then(
     () => null,

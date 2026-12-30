@@ -3,9 +3,7 @@ import {
   addCents,
   BREAKDOWN_REQUESTS_MAX,
   type BreakdownInput,
-  checkImagePrompt,
   estimateUsage,
-  type ImagePromptInput,
   isBetterAnswer,
   type ReadAnswer,
   readAnswer,
@@ -13,13 +11,7 @@ import {
 } from '@green-fruit/models';
 import { readSource, shotsOf, type TextTokens } from '@green-fruit/shared';
 import type { Kysely, Selectable } from 'kysely';
-import {
-  failBreakdown,
-  finishBreakdown,
-  finishImagePrompt,
-  markUnknown,
-  postponeRecovery,
-} from './transitions.ts';
+import { failBreakdown, finishBreakdown, markUnknown, postponeRecovery } from './transitions.ts';
 
 /** 发出了、但没有留下回答的那一次请求。 */
 export interface UnansweredRequest {
@@ -84,36 +76,6 @@ export async function concludeBreakdown(
   }
   const nothing = '模型的回答里没有能用的镜头。可以重试，或者换一个模型';
   return failBreakdown(db, job.id, problem ?? nothing, cents);
-}
-
-/**
- * 整理图片提示词的任务结束。回答已经存下；读不出能用的就标为失败，由主人决定要不要再来。
- * 正常做完、出错和后台中断之后重启，都走这里。
- */
-export async function concludeImagePrompt(
-  db: Kysely<Database>,
-  jobId: string,
-  unanswered: UnansweredRequest | null,
-): Promise<boolean> {
-  const row = await db
-    .selectFrom('jobs')
-    .select(['input', 'usage'])
-    .where('id', '=', jobId)
-    .executeTakeFirstOrThrow();
-  const input = row.input as ImagePromptInput;
-  const answers = await readAnswers(db, jobId);
-  // 太长时会请它缩短一次，所以看最后一次的。
-  const answer = answers.at(-1);
-  const wasRun = answer !== undefined || unanswered?.mayCost === true;
-  const cents = wasRun ? costOf(input, answers, unanswered) : null;
-  if (!answer) return failBreakdown(db, jobId, unanswered?.problem ?? INTERRUPTED, cents);
-  if (answer.value === null) {
-    return failBreakdown(db, jobId, answer.failure ?? '模型没有按要求的格式回答', cents);
-  }
-  const written = checkImagePrompt(input, JSON.parse(answer.value));
-  if ('problem' in written) return failBreakdown(db, jobId, written.problem, cents);
-  const spent = describeUsage(input, row.usage as TextTokens | null, answers);
-  return finishImagePrompt(db, jobId, written, cents ?? 0, `整理好了。${spent}`);
 }
 
 function chooseAnswer(input: BreakdownInput, answers: StoredAnswer[]): ReadAnswer | null {
@@ -199,11 +161,10 @@ export async function recoverInterrupted(
 
 type InterruptedJob = Pick<Selectable<Database['jobs']>, 'id' | 'kind' | 'estimated_cents'>;
 
-async function recover(db: Kysely<Database>, { id, kind }: InterruptedJob) {
+async function recover(db: Kysely<Database>, { id, kind, estimated_cents: cents }: InterruptedJob) {
+  // 以前出图先整理英文。更新时正好在整理的，不再接着做。
   if (kind === 'image_prompt') {
-    const [first, second] = await readAnswers(db, id);
-    const mayBeAsking = !first || (!second && (await isTooLong(db, id, first)));
-    await concludeImagePrompt(db, id, mayBeAsking ? { problem: INTERRUPTED, mayCost: true } : null);
+    await failBreakdown(db, id, INTERRUPTED, cents);
     return;
   }
   if (kind !== 'breakdown') {
@@ -213,18 +174,6 @@ async function recover(db: Kysely<Database>, { id, kind }: InterruptedJob) {
   const last = (await readAnswers(db, id)).at(-1);
   const isDone = last !== undefined && isLastAnswer(last);
   await concludeBreakdown(db, id, isDone ? null : { problem: INTERRUPTED, mayCost: true });
-}
-
-/** 第一次写得太长，中断时可能正在请它缩短，那一次也可能扣了费。 */
-async function isTooLong(db: Kysely<Database>, id: string, { value, failure }: StoredAnswer) {
-  if (value === null || failure !== null) return false;
-  const { input } = await db
-    .selectFrom('jobs')
-    .select('input')
-    .where('id', '=', id)
-    .executeTakeFirstOrThrow();
-  const written = checkImagePrompt(input as ImagePromptInput, JSON.parse(value));
-  return 'tooLong' in written && written.tooLong !== undefined;
 }
 
 /** 隔 6.5 秒试一次，一共 20 次，所以至少过了两分钟才放弃。 */
@@ -237,13 +186,10 @@ async function retryLater(db: Kysely<Database>, job: InterruptedJob, error: unkn
   if (attempts === 1) {
     console.error(`任务 ${job.id} 上次中断了，但是处理不了，之后再试`, error);
   }
-  // 这两种都没有“状态不明”，试满了就结束，免得一直挡住再来一次。
-  const canEnd = job.kind === 'breakdown' || job.kind === 'image_prompt';
-  if (!canEnd || attempts === null || attempts < RECOVER_ATTEMPTS_MAX) return;
+  // 它没有“状态不明”，试满了就结束，免得一直挡住再来一次。
+  if (job.kind !== 'breakdown' || attempts === null || attempts < RECOVER_ATTEMPTS_MAX) return;
   // 算不出实际花了多少，所以按预计的记。
-  const [what, again] =
-    job.kind === 'breakdown' ? ['这次拆分', '重新拆'] : ['这次整理', '再整理一次'];
-  const problem = `程序没能处理好${what}，试了 ${attempts} 次，已经结束。花费按预计的记，收到过的回答都还留着。可以${again}`;
+  const problem = `程序没能处理好这次拆分，试了 ${attempts} 次，已经结束。花费按预计的记，收到过的回答都还留着。可以重新拆`;
   await failBreakdown(db, job.id, problem, job.estimated_cents);
   console.error(`任务 ${job.id} 试了 ${attempts} 次都处理不了，已经标为失败`, error);
 }

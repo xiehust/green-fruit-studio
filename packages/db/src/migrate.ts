@@ -25,6 +25,7 @@ import * as finalCuts from './migrations/0022_final_cuts.ts';
 import * as exports from './migrations/0023_exports.ts';
 import * as minimax from './migrations/0024_minimax.ts';
 import * as revisedPrompt from './migrations/0025_revised_prompt.ts';
+import * as dropBedrockImages from './migrations/0026_drop_bedrock_images.ts';
 import type { Database } from './schema.ts';
 
 // 只能追加。已经合并的迁移不要改，要调整就写新的一条。几个分支同时在做时，编号先分好，合并的先后不一定
@@ -55,6 +56,7 @@ const migrations: Record<string, Migration> = {
   '0023_exports': exports,
   '0024_minimax': minimax,
   '0025_revised_prompt': revisedPrompt,
+  '0026_drop_bedrock_images': dropBedrockImages,
 };
 
 /**

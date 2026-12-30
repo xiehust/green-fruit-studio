@@ -63,7 +63,7 @@ test('没有预算不能出图；一起提交的合起来不能超过预算；�
   const { work, images } = await newLook({ budgetCents: null });
   const refused = await images.tryGenerate();
   expect([refused.statusCode, refused.json().error]).toEqual([409, 'no_budget']);
-  await me.setBudget(work.id, 150);
+  await me.setBudget(work.id, 50);
   const over = await images.tryGenerate({ count: 3 });
   expect([over.statusCode, over.json().error]).toEqual([409, 'over_budget']);
   expect((await images.read()).jobs).toEqual([]);
@@ -128,27 +128,19 @@ test('同时提交两次，只有一次成功', async () => {
 
 test('正好在改描述的时候出图：等改完再看，内容变了就不提交', async () => {
   const { look, images } = await newLook();
-  await chooseTextModel(me, { baseUrl: 'https://models.example.com/v1' });
   await chooseImages(me);
-  const { targets, writer } = await images.read();
-  const submissions = [
-    () => images.tryGenerate({ fingerprint: targets[0]?.fingerprint }),
-    () => images.tryWrite({ fingerprint: writer?.fingerprint }),
-  ];
-  for (const [index, submit] of submissions.entries()) {
-    const { version } = (await me.send('GET', `/api/looks/${look.id}`)).json<Reference>();
-    const [saved, late] = await slowly(studio.pool, 'update of description on looks', () =>
-      overlap(
-        () =>
-          me.send('PATCH', `/api/looks/${look.id}`, {
-            body: { version, saveId: crypto.randomUUID(), description: `灰色大衣 ${index}` },
-          }),
-        submit,
-      ),
-    );
-    expect([saved.statusCode, late.statusCode]).toEqual([200, 409]);
-    expect(late.json().error).toBe('quote_changed');
-  }
+  const { targets } = await images.read();
+  const [saved, late] = await slowly(studio.pool, 'update of description on looks', () =>
+    overlap(
+      () =>
+        me.send('PATCH', `/api/looks/${look.id}`, {
+          body: change(look.version, { description: '灰色大衣' }),
+        }),
+      () => images.tryGenerate({ fingerprint: targets[0]?.fingerprint }),
+    ),
+  );
+  expect([saved.statusCode, late.statusCode]).toEqual([200, 409]);
+  expect(late.json().error).toBe('quote_changed');
   expect((await images.read()).jobs).toEqual([]);
 });
 
@@ -254,13 +246,10 @@ test('正在出图时定稿、改描述、提交视频：等出图提交完，�
   expect([approved.statusCode, after.statusCode]).toEqual([200, 201]);
 });
 
-test('提示词里有中文、称呼，或者描述要求像真人，都不提交', async () => {
-  const { work, character, look, images } = await newLook();
-  await me.newCharacter(work.id, 'Rose');
+test('提示词或者描述要求像真人，或者对不上的，都不提交', async () => {
+  const { character, look, images } = await newLook();
   for (const [changes, words] of [
-    [{ manual: { ...MANUAL, description: '年轻女人' } }, '年轻女人'],
-    [{ manual: { ...MANUAL, description: 'Rose, young woman' } }, 'Rose'],
-    [{ manual: { ...MANUAL, avoid: '腰带' } }, '腰带'],
+    [{ manual: { ...MANUAL, description: '长得像某某明星' } }, '某某明星'],
     [{ manual: { ...MANUAL, layout: 'looks like a famous actress' } }, '虚构'],
     [{ manual: { ...MANUAL, description: ' ' } }, '请写要画什么'],
     [{ sheet: { figure: 'man', outfit: 'skirt', hair: 'long' } }, '裙子'],
@@ -386,7 +375,7 @@ test('删掉造型之后，任务和花费都留着', async () => {
   expect((await me.send('DELETE', me.urlOf(look))).statusCode).toBe(204);
   const { jobs } = (await me.send('GET', `/api/works/${work.id}/jobs`)).json();
   expect(jobs).toMatchObject([
-    { kind: 'image', text: '阿栀 · 校服 · 三视图', reference: null, costCents: 56 },
+    { kind: 'image', text: '阿栀 · 校服 · 三视图', reference: null, costCents: 18 },
   ]);
 });
 
@@ -412,50 +401,17 @@ test('首页：状态不明的列出来，能直接去；换回以前的图也�
   );
 });
 
-test('整理提示词：没有选文字模型时说明；单独选了就用它，没有选就跟着拆剧本', async () => {
-  const { images } = await newLook();
-  expect((await images.read()).writer).toBeNull();
-  expect((await images.tryWrite()).statusCode).toBe(409);
-  // 不联网：这里只提交，没有后台进程。
-  const baseUrl = 'https://models.example.com/v1';
-  const splitting = await chooseTextModel(me, { baseUrl });
-  expect((await images.read()).writer?.label).toContain('fake-model');
-  const own = await me.post<{ id: string }>(`/api/providers/${splitting.providerId}/models`, {
-    requestId: crypto.randomUUID(),
-    name: 'prompt-model',
-  });
-  await me.send('PATCH', '/api/purposes/image_prompt', {
-    body: { version: 1, saveId: crypto.randomUUID(), modelId: own.id },
-  });
-  const { writer } = await images.read();
-  expect(writer).toMatchObject({ label: expect.stringContaining('prompt-model'), cents: null });
-
-  expect((await images.tryWrite()).statusCode).toBe(201);
-  const twice = await images.tryWrite();
-  expect([twice.statusCode, twice.json().message]).toEqual([
-    409,
-    expect.stringContaining('正在整理'),
-  ]);
-});
-
 test('两个图片用途各选各的；对不上、停用、用着的都说明', async () => {
-  const provider = await chooseImages(me, ['look_image']);
+  const provider = await chooseImages(me, { purposes: ['look_image'] });
   const settings = async () => (await me.send('GET', '/api/model-settings')).json<ModelSettings>();
   const { purposes, imageModels } = await settings();
   expect(purposes.map(({ purpose, image }) => [purpose, image?.providerId ?? null])).toEqual([
     ['split_script', null],
-    ['image_prompt', null],
     ['look_image', provider.id],
     ['location_image', null],
   ]);
   expect(imageModels).toMatchObject([
     { protocol: 'minimax', region: '国内站', cents: { look_image: 18, location_image: 18 } },
-    {
-      protocol: 'bedrock',
-      region: 'us-west-2',
-      retiresOn: '2027-05-09',
-      cents: { look_image: 56 },
-    },
   ]);
   const { work, images } = await newLook();
   expect((await images.read()).model.simulated).toBe(false);
@@ -466,7 +422,7 @@ test('两个图片用途各选各的；对不上、停用、用着的都说明',
     me.send('PATCH', '/api/purposes/location_image', {
       body: { version, saveId: crypto.randomUUID(), image },
     });
-  const modelId = imageModels.find(({ protocol }) => protocol === 'bedrock')?.id;
+  const modelId = imageModels[0]?.id;
   expect((await choose({ providerId: provider.id, modelId: 'none' })).statusCode).toBe(404);
   expect((await choose({ providerId: crypto.randomUUID(), modelId })).statusCode).toBe(404);
   const text = await chooseTextModel(me, { baseUrl: 'https://models.example.com/v1' });

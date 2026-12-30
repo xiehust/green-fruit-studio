@@ -1,14 +1,14 @@
 import { expect, test } from 'vitest';
 import {
   describeBasis,
-  directProblems,
-  directRecipe,
-  directSize,
   editPrompt,
   findImageModel,
   imageConsoleOf,
-  joinDirect,
+  joinPrompt,
+  promptProblems,
+  recipeOf,
   sheetCells,
+  sizeOf,
 } from '../src/index.ts';
 import { imageCents } from '../src/minimax/image-model.ts';
 
@@ -19,11 +19,11 @@ const basis = {
 };
 
 test('提示词：先写画什么、图1 只管什么，再是同一个人的图，然后是主人写的中文，空的不写', () => {
-  const { layouts, finish, avoid } = directRecipe('sheet', 'anime');
-  const text = joinDirect(
+  const { layouts, finish, avoid } = recipeOf('sheet', 'anime');
+  const text = joinPrompt(
     {
       ...{ layout: layouts.man, description: describeBasis(basis) },
-      ...{ finish, avoid: avoid.first },
+      ...{ finish, avoid },
     },
     2,
   );
@@ -44,16 +44,12 @@ test('只改一处：三视图要三格一起改，地点不提三格', () => {
 });
 
 test('尺寸都在供应商的范围里，三视图的比例和底图一样，裁得准', () => {
-  for (const size of [
-    directSize('sheet', '9:16'),
-    directSize('wide', '16:9'),
-    directSize('other', '9:16'),
-  ]) {
+  for (const size of [sizeOf('sheet', '9:16'), sizeOf('wide', '16:9'), sizeOf('other', '9:16')]) {
     const [width = 0, height = 0] = size.split('x').map(Number);
     expect(width * height).toBeGreaterThan(655_360);
     expect(width * height).toBeLessThan(20_000_000);
   }
-  const [width = 0, height = 0] = directSize('sheet', '9:16').split('x').map(Number);
+  const [width = 0, height = 0] = sizeOf('sheet', '9:16').split('x').map(Number);
   expect(width / height).toBeCloseTo(1.5, 5);
   for (const cell of sheetCells(width, height)) {
     expect(cell.left + cell.width).toBeLessThanOrEqual(width);
@@ -80,9 +76,12 @@ test('换了站点不用重新选，名字和去哪里核对跟着站点', () =>
   expect(intl?.label).toBe('MiniMax-H3-Image（国际站）');
   expect(imageConsoleOf(intl?.label ?? '')).toContain('minimax.io');
   expect(imageConsoleOf('MiniMax-H3-Image')).toContain('minimax.cn');
+  // 以前用 Bedrock 出的，还要写明去哪里核对。
+  expect(findImageModel('bedrock:stability')).toBeUndefined();
+  expect(imageConsoleOf('Stability 图片服务（Style Guide）')).toContain('aws.amazon.com');
 });
 
 test('自己改过的中文，只查有没有要求像真人', () => {
-  expect(directProblems(['黑色长发，穿 cape'])).toEqual([]);
-  expect(directProblems(['长得像某明星'])[0]).toContain('只能画虚构的人物');
+  expect(promptProblems(['黑色长发，穿 cape'])).toEqual([]);
+  expect(promptProblems(['长得像某明星'])[0]).toContain('只能画虚构的人物');
 });

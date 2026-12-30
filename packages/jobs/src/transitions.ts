@@ -1,12 +1,6 @@
 import type { Database } from '@green-fruit/db';
 import { type AudioVideoInfo, DURATION_TOLERANCE_MS } from '@green-fruit/media';
-import {
-  addUsage,
-  completeImage,
-  videoModelOf,
-  type WaitingImageInput,
-  type WrittenImagePrompt,
-} from '@green-fruit/models';
+import { addUsage, videoModelOf } from '@green-fruit/models';
 import {
   type BreakdownContent,
   CONFIRM_REASON_LABELS,
@@ -102,13 +96,16 @@ async function move(db: Db, id: string, step: Step): Promise<boolean> {
   });
 }
 
-/** 等着它的图片还没有开始，也不会再开始：和提示词在同一个事务里结束，释放预算。 */
+/** 以前出图要先整理英文。还在等它的图片也不会再开始：和它在同一个事务里结束，释放预算。 */
 async function releaseWaiting(
   trx: Transaction<Database>,
   promptJobId: string,
   to: 'failed' | 'cancelled',
 ) {
-  const problem = to === 'failed' ? '提示词没有整理好，没有出图' : '提示词取消了，没有出图';
+  const problem =
+    to === 'failed'
+      ? '以前要先整理成英文才能出图，现在不用了，所以这一张没有出。请重新出图'
+      : '提示词取消了，没有出图';
   const rows = await trx
     .updateTable('jobs')
     .set({ status: to, problem, ...RELEASED })
@@ -286,45 +283,8 @@ const findHolder = (db: Db, id: string, providerJobId: string) =>
     .executeTakeFirst();
 
 /**
- * 供应商太忙，没有收。没有写明收不收费，所以记下是第几次。还能再试的回到排队；试够了就停下等人决定，
- * 和不知道结果一样占着预算，拒绝过的每一次都按扣费算，不当成没有花。
- */
-export const refuseBusy = (
-  db: Db,
-  sent: Sent & Pick<Selectable<Database['jobs']>, 'busy_refusals' | 'estimated_cents'>,
-  reason: string,
-  /** 过多久再试。null 是不再试。 */
-  delayMs: number | null,
-) => {
-  const times = sent.busy_refusals + 1;
-  const MAYBE = '可能没有扣费，也可能有';
-  if (delayMs === null) {
-    const problem = `供应商太忙，试了 ${times} 次都没有收，没有出图。${MAYBE}`;
-    return writeBack(db, sent, {
-      from: ['submitting'],
-      to: 'unknown',
-      message: `${problem}。先占用预算 ${yuan(sent.estimated_cents * times)}`,
-      set: {
-        problem,
-        busy_refusals: times,
-        cost_cents: sent.estimated_cents * times,
-        // 已经停下等人决定。留着的话，人决定再试时又会马上取消。
-        cancel_requested_at: null,
-      },
-    });
-  }
-  const problem = `${reason}，过一会儿自动再试。${MAYBE}`;
-  return writeBack(db, sent, {
-    from: ['submitting'],
-    to: 'queued',
-    message: problem,
-    set: { problem, busy_refusals: times, next_attempt_at: after(delayMs) },
-  });
-};
-
-/**
- * 要结束的任务，先前因为太忙被拒绝过，可能扣了费：不能当成没有花、直接释放，停下等人决定。没有被拒绝过的
- * 返回 false，照常结束。
+ * 要结束的任务，先前因为供应商太忙被拒绝过，可能扣了费：不能当成没有花、直接释放，停下等人决定。没有被拒绝过的
+ * 返回 false，照常结束。只有以前用 Bedrock 出图时才会遇到。
  */
 const stopAfterBusy = (
   db: Db,
@@ -354,25 +314,6 @@ const stopAfterBusy = (
       cancel_requested_at: null,
     },
     ...(userId ? { userId } : {}),
-  });
-
-/**
- * 太忙停下的，由人决定再试一次，再占用一份预算。prepare 在同一个事务里先锁住作品、核对预算。
- */
-export const retryBusy = (
-  db: Db,
-  { id, estimatedCents }: { id: string; estimatedCents: number },
-  userId: string,
-  prepare: (trx: Transaction<Database>) => Promise<void>,
-) =>
-  move(db, id, {
-    from: ['unknown'],
-    to: 'queued',
-    onlyIf: sql<boolean>`busy_refusals > 0`,
-    message: `由人决定再试一次，再占用预算 ${yuan(estimatedCents)}`,
-    set: { ...FRESH, refused_since: null, cost_cents: sql<number>`cost_cents + estimated_cents` },
-    userId,
-    prepare,
   });
 
 /** 不知道供应商有没有收到，继续占用预算，等人决定，不自动重交。 */
@@ -677,7 +618,7 @@ export async function settleRestored(
     .orderBy('id')
     .execute();
   for (const { id, work_id, problem } of busy) {
-    const note = `恢复了 ${takenAt} 的备份，这张图之后可能又试过，也可能已经花钱做好了。再试之前，先到控制台核对`;
+    const note = `恢复了 ${takenAt} 的备份，这张图之后可能又试过，也可能已经花钱做好了。处理之前，先到控制台核对`;
     count.retried += 1;
     // 恢复过再恢复的，只留最近这一次的说明。
     const [before] = problem.split('恢复了 ');
@@ -1277,52 +1218,7 @@ export async function insertBreakdown(
   return id;
 }
 
-/**
- * 图片提示词整理好了，按用量结算。写了什么在 job_answers 里。等着它的图片在同一个事务里补上实际要发的
- * 内容，接着就能开始；这之前取消的不受影响。
- */
-export const finishImagePrompt = (
-  db: Db,
-  id: string,
-  written: WrittenImagePrompt,
-  cents: number,
-  message: string,
-) =>
-  move(db, id, {
-    from: ['submitting'],
-    to: 'succeeded',
-    message,
-    set: { problem: '', cost_cents: cents, cost_state: 'settled' },
-    attach: async (trx, { workId }) => {
-      const waiting = await trx
-        .selectFrom('jobs')
-        .select(['id', 'input'])
-        .where('prompt_job_id', '=', id)
-        .where('status', '=', 'queued')
-        .orderBy('id')
-        .forUpdate()
-        .execute();
-      for (const image of waiting) {
-        const input = completeImage(image.input as WaitingImageInput, written);
-        await trx
-          .updateTable('jobs')
-          .set({ final_input: JSON.stringify(input), next_attempt_at: NOW })
-          .where('id', '=', image.id)
-          .execute();
-      }
-      await recordEvents(
-        trx,
-        waiting.map((image) => ({
-          id: image.id,
-          workId,
-          status: 'queued',
-          message: '提示词整理好了，等着出图',
-        })),
-      );
-    },
-  });
-
-/** 没有拆成，或者提示词没有整理成。cents 为 null 表示确定没有执行，没有花钱。 */
+/** 没有拆成。cents 为 null 表示确定没有执行，没有花钱。 */
 export const failBreakdown = (db: Db, id: string, problem: string, cents: number | null) =>
   move(db, id, {
     from: ['submitting'],
@@ -1336,7 +1232,7 @@ export const failBreakdown = (db: Db, id: string, problem: string, cents: number
 
 // ---- 人的操作 ----
 
-/** 还没有提交的直接取消。等着同一份提示词的图全部取消了，还没有开始的整理也一起取消，不为它花钱。 */
+/** 还没有提交的直接取消。 */
 export const cancelQueued = async (db: Db, id: string, userId: string): Promise<boolean> =>
   (await stopAfterBusy(db, { id, from: ['queued'], why: '不再自动试了', userId })) ||
   move(db, id, {
@@ -1345,46 +1241,6 @@ export const cancelQueued = async (db: Db, id: string, userId: string): Promise<
     message: '提交前取消，已释放预算',
     set: { ...RELEASED, provider_status: null, confirm_reasons: null },
     userId,
-    // 先锁提示词再改图，和 releaseWaiting 的先后一样；同时取消两张时，后一张才看得到前一张已经取消。
-    prepare: async (trx) => {
-      await trx
-        .selectFrom('jobs')
-        .select('id')
-        .where('id', '=', (eb) =>
-          eb.selectFrom('jobs as image').select('image.prompt_job_id').where('image.id', '=', id),
-        )
-        .forNoKeyUpdate()
-        .execute();
-    },
-    attach: async (trx) => {
-      const prompt = await trx
-        .updateTable('jobs')
-        .set({ ...RELEASED, status: 'cancelled' })
-        .where('id', '=', (eb) =>
-          eb.selectFrom('jobs as image').select('image.prompt_job_id').where('image.id', '=', id),
-        )
-        .where('status', '=', 'queued')
-        .where(({ not, exists, selectFrom }) =>
-          not(
-            exists(
-              selectFrom('jobs as image')
-                .select('image.id')
-                .whereRef('image.prompt_job_id', '=', 'jobs.id')
-                .where('image.status', '=', 'queued'),
-            ),
-          ),
-        )
-        .returning(['id', 'work_id'])
-        .executeTakeFirst();
-      if (!prompt) return;
-      await recordEvent(trx, {
-        id: prompt.id,
-        workId: prompt.work_id,
-        status: 'cancelled',
-        message: '等着它的图都取消了，没有整理，已释放预算',
-        userId,
-      });
-    },
   });
 
 const CANCELLED = { ...RELEASED, provider_status: null, confirm_reasons: null } as const;

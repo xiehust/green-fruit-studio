@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
-import { DRAWING, inStudio, SPEECH_KEY } from './studios.ts';
+import { inStudio, PICKING, SPEECH_KEY } from './studios.ts';
 import {
   answer,
   approveButton,
@@ -15,7 +15,7 @@ import {
 } from './support.ts';
 
 /** 用照官方文档写的假 MiniMax 出图。这一套 studio 从还没有选图片模型开始。 */
-test.use(inStudio(DRAWING));
+test.use(inStudio(PICKING));
 // 第一条添加供应商、选好模型，后面的都要用它。
 test.describe.configure({ mode: 'serial' });
 
@@ -70,8 +70,7 @@ test('加 MiniMax、选给角色和地点，直接用中文描述出图，用中
   await fillBudget(bar(page), '100');
   await bar(page).getByRole('radio', { name: '2 套' }).check();
   // 直接看中文，不用先整理，也不用语言模型。
-  await expect(bar(page)).toContainText('出图 0.36 元。真实花费');
-  await expect(bar(page)).not.toContainText('英文');
+  await expect(bar(page)).toContainText('真实花费，发出去之后不能取消');
   await expect(bar(page).getByRole('group', { name: /^带上这几张/ })).toHaveCount(0);
   await clickPaid(button(page, '花 0.36 元 出 2 套'));
   const question = await answer(page, '会真的花钱', '花 0.36 元 出图');
