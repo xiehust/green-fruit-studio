@@ -126,6 +126,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 一次要看很多镜头时，用 `readStages` 或 `readSegments` 一批读完，不要一个镜头一个镜头地查；查询次数不能随数量增加，`home-speed.test.ts` 会检查。`jobs.snapshot_hash` 只用来跳过没有改动的候选，不能拿它判断过期：不同时照样用 `compareSegments` 细看。
 - 出图（[ADR 0018](docs/adr/0018-character-views-come-from-one-sheet.md)）：用哪个模型、参数和提示词的检查在 `packages/models/src/image.ts`，提示词由 `image-prompt.ts` 直接用主人写的中文拼，不请语言模型整理。接新的一家时加进 `IMAGE_MODELS`，并实现 `ImageVendor`。供应商处理了但没有给图时抛 `NoImageError`，不能当成没有扣费。候选是整张图，只在 `apps/api/src/routes/images.ts` 放进图位时才裁，裁出来的文件用 `derived_from` 记住来自哪张。模拟的图不看提示词；真实的图不照着模拟的图画。美元价格用 `usdCentsToCents` 折算。花钱的按钮都先过 `usePayConfirm`：上一次还没有结果、状态不明或没有保存下来时要先问；第一次把图发给一个站点时也要写明发给谁，和“同意花钱”分开记。
   - 图1 永远是要照着画的那一张，图2 往后是同一个人已经定稿的样子（`findPeople`）。每张参考图都要算进报价和指纹，也要列在批准页上，主人去掉的用 `without` 发给服务器。出图的模型跟着供应商的站点走，用 `findImageModel(id, region)` 找，不能只看编号。
+  - 自动选底图在 `guess-sheet.ts`：只认这个人自己现在的年龄，别人的、以前的都不算，认不准的选成人。改了它，把新的说法加进 `image.test.ts`。主人在网页上选过的（`looks.picked_sheet`，选的时候就存，不等出图），谁来出图都用它，没有选过的才自动选；两样都算进报价的指纹，所以提了之后又换过的不能照旧的出。用哪张、是谁选的要写在报价和批准页里，agent 出图时没有人在旁边看着。agent 不能替主人选。
   - 报价照真的花过的 token 倒推（`minimax/image-model.ts` 的 `ESTIMATES`），宁可报高。改了送去的图多大（`REFERENCE_FIT`、`EDIT_FIT`）或者提示词的写法，要重新试过再改。
   - 以前用 Bedrock 出图留下的，只能看、不能再做：`image_prompt` 任务、`final_input`、“供应商太忙”（`isBusy`，结束时都经过 `stopAfterBusy`）和去哪里核对账单。读内容一律用 `imageInputOf`。这些数据的样子在 `test/support/old-bedrock.ts`，改了读法就跑用它的测试。
   - 花费按回答里的用量算，用量没有给或者离谱的按报价。模型改写过的提示词存进 `revised_prompt`。

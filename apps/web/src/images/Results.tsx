@@ -239,8 +239,8 @@ export function Results({
                 icon={Palette}
                 aria-pressed={isRecoloring}
                 onClick={() => {
-                  // 停在这一套：别的刚好出好时，不能换成另一套、把选好的清掉。
-                  onView(isRecoloring ? null : viewed.jobId);
+                  // 停在这一套：别的刚好出好时，不能换成另一套、把选好的清掉。收起之后也还看着它。
+                  onView(viewed.jobId);
                   setRecoloring(!isRecoloring);
                 }}
               >
@@ -294,7 +294,8 @@ export function Results({
               workId={reference.work.id}
               stale={stale}
               read={read}
-              onDone={() => {
+              onClose={() => setRecoloring(false)}
+              onAccepted={() => {
                 setRecoloring(false);
                 onView(null);
               }}

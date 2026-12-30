@@ -1159,6 +1159,7 @@ const imageModel = (id: string, look: number | null): ImageModelOption => ({
   protocol: 'minimax',
   region: '国内站',
   cents: { look_image: look, location_image: 18 },
+  otherCents: 22,
   priceNote: '按用量收费',
 });
 
@@ -1203,7 +1204,7 @@ test('图片：角色和地点分别选；以前选的不能用了就请重新�
   await expect(look).toContainText('每张 0.18 元');
   await expect(look).not.toContainText('重新选');
   await choose(place.getByRole('combobox'), '一家两用 · 图片模型 乙');
-  await expect(place).toContainText('每张 0.18 元');
+  await expect(place).toContainText('每张 0.18 元，其他角度 0.22 元');
   expect(chosen).toEqual({
     look_image: { providerId: MINIMAX.id, modelId: '甲' },
     location_image: { providerId: MINIMAX.id, modelId: '乙' },

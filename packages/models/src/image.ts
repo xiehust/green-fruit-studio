@@ -1,6 +1,5 @@
 import {
   type AspectRatio,
-  hasSheet,
   type ImagePurpose,
   type Protocol,
   type ReferenceKind,
@@ -101,61 +100,6 @@ export const sheetAsset = ({ figure, outfit, hair }: SheetChoice): string =>
   `sheets/${figure}-${outfit}-${hair}.png`;
 export const describeSheet = ({ figure, outfit, hair }: SheetChoice) =>
   `底图：${SHEET_LABELS.figure[figure]}，${SHEET_LABELS.outfit[outfit]}，${SHEET_LABELS.hair[hair]}`;
-
-const DIGITS = '零一二三四五六七八九';
-/** 几岁：“18”“１８”“十八”“二十几”“三四”。连着写几个数的取第一个，“几”算 5。 */
-function readAge(text: string): number {
-  const plain = text.normalize('NFKC');
-  if (/^\d+$/.test(plain)) return Number(plain);
-  if (plain.includes('百')) return 100;
-  const digit = (part: string) => {
-    const first = part.replace('两', '二')[0];
-    return first === undefined ? null : first === '几' ? 5 : DIGITS.indexOf(first);
-  };
-  const [tens = '', ones] = plain.split('十');
-  return ones === undefined ? (digit(tens) ?? 0) : (digit(tens) ?? 1) * 10 + (digit(ones) ?? 0);
-}
-/** 写了年龄的按年龄算。写了几个的，例如“三岁丧母，今年十八岁”，取最大的。没有写时为 null。 */
-function findAge(text: string): number | null {
-  const ages = [
-    ...text.matchAll(
-      /([\d０-９]{1,3}|[零一二两三四五六七八九十百几]{1,5})[多来]?\s*(?:岁(?![数月])|出头)/g,
-    ),
-  ].map(([, age = '']) => readAge(age));
-  return ages.length > 0 ? Math.max(...ages) : null;
-}
-/** 不到这个岁数的用孩子的底图，再大的身高和成人差不多。 */
-const GROWN_AGE = 13;
-/** “长”“短”和“发”之间可以隔着的字，例如“长直发”“短的卷发”。别的不算，“长裙，黑发”不是长发。 */
-const BETWEEN = '[直卷黑棕金银白红蓝绿紫粉灰褐栗茶青深浅亮碎微大波浪色的]{0,5}';
-const SHORT_HAIR = new RegExp(`短${BETWEEN}发|头?发[很较偏]?短|寸头|光头|平头|齐耳|板寸`);
-const LONG_HAIR = new RegExp(
-  `长${BETWEEN}发|头?发[很较偏]?长|黑长直|马尾|辫|发髻|[及过齐披]肩|[及齐过]腰`,
-);
-
-/** 按中文的描述先选一张底图。只是起点，主人能换。 */
-export function guessSheet(text: string): SheetChoice {
-  const age = findAge(text);
-  const isChild = age === null ? /孩子|儿童|小孩|男孩|女孩|小朋友|幼/.test(text) : age < GROWN_AGE;
-  const figure = isChild
-    ? 'child'
-    : /男(?!友|朋友)|他(?!人|们)|先生|大叔|爷爷|父亲|爸爸/.test(text) && !/女/.test(text)
-      ? 'man'
-      : 'woman';
-  const outfit =
-    /裙|旗袍/.test(text) && figure !== 'man'
-      ? 'skirt'
-      : /大衣|风衣|长外套|长袍|长衫|斗篷|披风|白大褂|雨衣|袍/.test(text)
-        ? 'coat'
-        : 'top';
-  const hair = SHORT_HAIR.test(text)
-    ? 'short'
-    : LONG_HAIR.test(text) || figure === 'woman'
-      ? 'long'
-      : 'short';
-  const choice = { figure, outfit, hair } as const;
-  return hasSheet(choice) ? choice : { ...choice, outfit: 'coat' };
-}
 
 // ---- 检查 ----
 

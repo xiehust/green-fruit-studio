@@ -92,6 +92,10 @@ export const RECOLOR_COLORS: readonly string[] = [
   '金色',
 ];
 
+/** 主人给一个造型选底图。null 是改回自动选的。后选的算数。 */
+export const sheetPickSchema = z.strictObject({ sheet: sheetSchema.nullable() });
+export type SheetPick = z.input<typeof sheetPickSchema>;
+
 export const IMAGES_AT_ONCE_MAX = 4;
 export const IMAGE_TEXT_MAX_LENGTH = 3000;
 const promptSchema = (what: string) =>
@@ -128,8 +132,6 @@ export const imageSubmissionSchema = z
           .max(IMAGE_NOTE_MAX_LENGTH, `想改哪里最多 ${IMAGE_NOTE_MAX_LENGTH} 个字符`),
       })
       .nullable(),
-    /** 主人自己选的底图，只有三视图才有。null 是自动选。 */
-    sheet: sheetSchema.nullable(),
     /** 主人去掉的参考图。没有去掉的都带上。 */
     without: z.array(z.uuid()).max(8).default([]),
     count: countSchema,
@@ -241,7 +243,7 @@ export interface ImageGeneration {
     manual: (ManualPrompt & { outdated: boolean }) | null;
     /** 现在自动选的底图。 */
     sheet: SheetChoice;
-    /** 主人自己选过的底图。没有选过，或者改回自动的，为 null。 */
+    /** 主人自己选的底图，agent 出图也用它。没有选过，或者改回自动的，为 null。 */
     picked: SheetChoice | null;
     /** 固定的不要出现的。 */
     avoid: string;

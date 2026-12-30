@@ -115,6 +115,31 @@ test('真实的图不照着模拟的图画：全景跳过它，其他角度要�
   expect((await one.read()).targets[1]?.problem).toContain('是模拟的图');
 });
 
+test('自己选的底图马上存下，不用等出图；看过报价之后换了，旧的报价不能再用；能改回自动的', async () => {
+  const { look, images } = await newLook();
+  const before = await images.read();
+  expect(before.draft).toMatchObject({ picked: null, sheet: { figure: 'woman', outfit: 'top' } });
+  const coat = { figure: 'man', outfit: 'coat', hair: 'short' };
+  const picked = (await images.pickSheet(coat)).json<ImageGeneration>();
+  expect(picked.draft).toMatchObject({ picked: coat, sheet: before.draft.sheet });
+  // 不算改了造型的内容，正在写的不会冲突。
+  expect((await me.read(look)).version).toBe(look.version);
+  const old = before.targets[0]?.fingerprint;
+  expect((await images.tryGenerate({ fingerprint: old })).json().error).toBe('quote_changed');
+  await images.generate();
+  await finish();
+  expect((await images.read()).candidates[0]?.basis).toBe('底图：男，长外套，短发');
+  await images.pickSheet(null);
+  await images.generate();
+  await finish();
+  const after = await images.read();
+  expect(after.draft.picked).toBeNull();
+  expect(after.candidates[0]?.basis).toBe('底图：女，上衣和长裤，长发');
+
+  const skirt = await images.pickSheet({ ...coat, outfit: 'skirt' });
+  expect([skirt.statusCode, skirt.json().message]).toEqual([400, expect.stringContaining('裙子')]);
+});
+
 test('同时提交两次，只有一次成功', async () => {
   const { images } = await newLook();
   const fingerprint = (await images.read()).targets[0]?.fingerprint;
@@ -259,8 +284,7 @@ test('提示词或者描述要求像真人，或者对不上的，都不提交',
     [{ manual: { ...MANUAL, description: '长得像某某明星' } }, '某某明星'],
     [{ manual: { ...MANUAL, layout: 'looks like a famous actress' } }, '虚构'],
     [{ manual: { ...MANUAL, description: ' ' } }, '请写要画什么'],
-    [{ sheet: { figure: 'man', outfit: 'skirt', hair: 'long' } }, '裙子'],
-    [{ target: 'wide', sheet: null }, '不能'],
+    [{ target: 'wide' }, '不能'],
     [{ scenario: 'link_expired' }, '不能模拟'],
   ] as const) {
     const response = await images.tryGenerate(changes);

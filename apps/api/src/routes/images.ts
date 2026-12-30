@@ -30,6 +30,7 @@ import {
   type Scenario,
   SHEET_SIZE,
   type SheetChoice,
+  sheetPickSchema,
   TARGETS_OF,
 } from '@green-fruit/shared';
 import type { FastifyInstance } from 'fastify';
@@ -38,7 +39,6 @@ import { currentUser } from '../access.ts';
 import { readConsistently } from '../consistent-read.ts';
 import { ApiError } from '../errors.ts';
 import {
-  guessedSheet,
   type ImageContext,
   quoteRecolor,
   quoteTarget,
@@ -76,14 +76,31 @@ export function imageRoutes(
       return readState(idParamsSchema.parse(request.params).id);
     });
 
+    if (kind === 'look') {
+      /** 选底图，或者改回自动选的。不算改了造型的内容，已经出好的图也不变。 */
+      app.post(`${url}/sheet`, async (request): Promise<ImageGeneration> => {
+        const { id } = idParamsSchema.parse(request.params);
+        const { sheet } = sheetPickSchema.parse(request.body);
+        await db.transaction().execute(async (trx) => {
+          // 正在出图的，等它提交完再换。
+          await lockReference(trx, kind, id);
+          await trx
+            .updateTable('looks')
+            .set({ picked_sheet: sheet && JSON.stringify(sheet) })
+            .where('id', '=', id)
+            .execute();
+        });
+        return readState(id);
+      });
+    }
+
     /** 出图，或者照着出好的一张改。 */
     app.post(`${url}/generated-images`, async (request, reply): Promise<ImageGeneration> => {
       const { id } = idParamsSchema.parse(request.params);
       const input = imageSubmissionSchema.parse(request.body);
       requireScenario(input.scenario);
-      const { target, manual, revise, sheet, without, count, scenario } = input;
+      const { target, manual, revise, without, count, scenario } = input;
       if (!TARGETS_OF[kind].includes(target)) throw invalid('不能给它画这种图');
-      if (target !== 'sheet' && sheet) throw invalid('地点不用底图');
       const isNew = await submitOnce(db, input.requestId, async () => {
         const context = await readContext(id);
         const quote = await quoteTarget(db, context, target);
@@ -135,7 +152,8 @@ export function imageRoutes(
           const problems = promptProblems([description, layout, finish, avoid]);
           if (problems.length > 0) throw invalid(problems.join('；'));
         }
-        const chosenSheet = target === 'sheet' ? (sheet ?? guessedSheet(context)) : null;
+        const { picked, guessed } = context.sheet;
+        const chosenSheet = target === 'sheet' ? (picked ?? guessed) : null;
         const text = manual ?? {
           description: context.description,
           layout: recipe.layouts[chosenSheet?.figure ?? 'woman'],
@@ -146,7 +164,7 @@ export function imageRoutes(
           ...common,
           written: {
             ...text,
-            ...{ sheet: chosenSheet, picked: sheet !== null },
+            ...{ sheet: chosenSheet, picked: picked !== null },
             ...{ manual: manual !== null, source: basis },
           },
           prompt: joinPrompt(text, references.length),
