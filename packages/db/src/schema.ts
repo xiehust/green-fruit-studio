@@ -239,6 +239,8 @@ export interface PrevizesTable {
   segment_id: string | null;
   number: Fixed<number>;
   in_use: Generated<boolean>;
+  /** 主人看过，不清掉。 */
+  seen: Generated<boolean>;
   code: Fixed<string>;
   shots: ColumnType<PrevizShot[], string, never>;
   people: ColumnType<PrevizPerson[], string, never>;

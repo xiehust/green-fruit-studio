@@ -33,6 +33,8 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       -- 这一段的第几版，从 1 开始。
       number integer not null check (number > 0),
       in_use boolean not null default true,
+      -- 主人看过：agent 带他来看过，或者他自己换过。这样的一直留着，不当作草稿清掉。
+      seen boolean not null default false,
       code text not null check (code <> ''),
       -- 照着哪几个镜头、各从几毫秒到几毫秒做的。
       shots jsonb not null check (jsonb_typeof(shots) = 'array'),
@@ -57,10 +59,10 @@ export async function up(db: Kysely<unknown>): Promise<void> {
   await sql`create index previzes_work on previzes (work_id)`.execute(db);
   await sql`create index previzes_track on previzes (track_id)`.execute(db);
   await sql`create index previzes_video on previzes (video_id)`.execute(db);
-  // 后台找还没有做成视频的。
-  await sql`create index previzes_unrendered on previzes (created_at) where video_id is null`.execute(
-    db,
-  );
+  // 后台找还没有做成视频的。只画正在用的。
+  await sql`
+    create index previzes_unrendered on previzes (created_at)
+      where video_id is null and in_use`.execute(db);
   // 后台做视频不算主人改过。
   await sql`
     create trigger set_updated_at before update on previzes
@@ -70,5 +72,5 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     select watch_changes('previzes'::regclass, 'shots',
       'select changed.work_id as work, scenes.episode_id as episode
         from changed join segments on segments.id = changed.segment_id
-          join scenes on scenes.id = segments.scene_id', '{attempts}')`.execute(db);
+          join scenes on scenes.id = segments.scene_id', '{attempts,seen}')`.execute(db);
 }

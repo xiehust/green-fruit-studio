@@ -1,4 +1,5 @@
 export { axesOf, type Camera } from './filming.ts';
+export { cameraMarks, type Orbit, orbitCamera, SIDES, type Side } from './orbit.ts';
 export { cameraOf, createRenderer, type Extra, type Renderer } from './render.ts';
 export {
   decodeTrack,

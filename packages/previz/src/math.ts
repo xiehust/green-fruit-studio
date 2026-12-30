@@ -76,6 +76,19 @@ export const toWorld = (frame: Frame, v: Vec): Vec => add(frame.at, rotate(frame
 export const toLocal = (frame: Frame, v: Vec): Vec =>
   rotate(inverse(frame.turn), subtract(v, frame.at));
 
+/** 两段直线最近的地方离多远。 */
+export function apart([a, b]: readonly [Vec, Vec], [c, d]: readonly [Vec, Vec]): number {
+  const [one, other, between] = [subtract(b, a), subtract(d, c), subtract(a, c)];
+  const [aa, bb, ab] = [dot(one, one), dot(other, other), dot(one, other)];
+  const [ac, bc] = [dot(one, between), dot(other, between)];
+  const flat = aa * bb - ab * ab;
+  let s = flat > 1e-9 ? clamp((ab * bc - bb * ac) / flat) : 0;
+  const t = bb > 1e-9 ? clamp((ab * s + bc) / bb) : 0;
+  // t 碰到头了，再从那一头找回来。
+  s = aa > 1e-9 ? clamp((ab * t - ac) / aa) : 0;
+  return length(subtract(add(a, scale(one, s)), add(c, scale(other, t))));
+}
+
 /**
  * 两节的胳膊或腿：根在 from，末端要到 to，中间的关节朝着 toward 弯。够不到时伸直，末端停在够得到的地方。
  */

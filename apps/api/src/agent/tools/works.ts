@@ -6,6 +6,7 @@ import {
   type Home,
   type HomeTodo,
   newWorkInputSchema,
+  type Shot,
   STYLE_TYPE_LABELS,
   STYLE_TYPES,
   spentCents,
@@ -280,14 +281,17 @@ export const workTools: Tool[] = [
         additionalProperties: false,
       },
     },
-    run: async ({ call }, { target, message }) => ({
-      text: '已经弹出来了。主人看过之后会告诉你，不用一直等。',
-      activity: {
-        workId: await workOf(call, target),
-        summary: message,
-        target,
-      },
-    }),
+    run: async ({ call }, { target, message }) => {
+      const workId = await workOf(call, target);
+      if (target.page === 'previz') {
+        const { segment } = await call<Shot>('GET', `/api/shots/${target.shotId}`);
+        await call('POST', `/api/segments/${segment.id}/previz/seen`);
+      }
+      return {
+        text: '已经弹出来了。主人看过之后会告诉你，不用一直等。',
+        activity: { workId, summary: message, target },
+      };
+    },
   }),
 ];
 

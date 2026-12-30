@@ -2,12 +2,14 @@
 
 打斗、走位、几个人的先后、复杂的运镜，光写文字，模型会自己发挥。先写一段白模：灰色场景里几个小人，按秒把动作和镜头排好，主人看着改，不花钱。两个人站着说话之类的不用做。
 
+现在生成视频还不会照着它拍，先用来定动作和镜头，也这样告诉主人；定好之后，照着它把画面、站位和运镜写进镜头里。
+
 ## 怎样做
 
 1. `read_shot` 看动作、台词和时长，`view_previz` 看这一段有几个镜头、各从几秒到几秒。白模是整段的，时长和切镜跟着镜头走，要改先用 `edit_shot` 改镜头。
-2. 写好用 `save_previz` 存，看返回的拼图：谁在哪一边、动作在第几秒、有没有出画、镜头对不对。先自己改几轮，看不清的那几秒用 `view_previz` 的 `times` 细看。
+2. 写好用 `save_previz` 存，看返回的拼图：谁在哪一边、动作在第几秒、有没有出画、镜头对不对。先自己改几轮，看不清的那几秒用 `view_previz` 的 `times` 细看，想知道站得对不对、碰没碰到，用 `side` 从旁边或上面看，不用为了检查去改镜头。
 3. 像样了用 `show_owner`（`previz`）带主人去看，说一句你是怎样排的。他能播放、逐帧、自己转着看。
-4. 他说“跳高一点”“镜头再低一点”，只改那一两个数，用 `edits`，别的都不动。改完说改了哪个数、从几改到几。
+4. 他说“跳高一点”“镜头再低一点”，只改那一两个数，用 `edits`，别的都不动。改完说改了哪个数、从几改到几。每次存都把他这次说的话填进 `owner_words`：为同一句话存的几版算一版，太久的草稿会清掉，他看过的和每句话最后的一版都留着。
 
 ## 写法
 
@@ -23,7 +25,7 @@ rocks([-9, -7], [12, -5], { count: 9, height: [3, 6] });
 
 wukong.run([0, 2], [0.4, 0]);
 wukong.jump([2, 3.2], [1.5, 0], { up: 1.6 });
-wukong.swing([2.2, 3.3], 'overhead');
+wukong.swing([2.2, 3.3], 'overhead', { against: bone });
 bone.block([2.4, 3.1], { high: true });
 bone.kneel([3.2, 3.6]);
 
@@ -48,10 +50,11 @@ beat([3.2, 5], '白骨精举双臂硬接，被压得单膝跪地，两人僵住'
 
 别的可以叠在上面，做完停在那个样子，直到下一个动作：
 
-- `turn(时间, 方向)`，`look(时间, 谁或哪里)` 只转头。
+- `turn(时间, 方向)`，`look(时间, 谁或哪里)` 只转头，不能写 `'camera'`，要看镜头就写镜头那边的一个点，例如 `[0, 1.6, 9]`。
 - `crouch({ depth })` `kneel({ both })` `sit({ height })` `fall({ to: 'back' 或 'front' })` `stand()`：时间都写在最前面，例如 `crouch([1, 1.4], { depth: 0.6 })`。坐之前站在椅子前面。
-- `punch(时间, 'straight' 'hook' 'upper', { hand, at: 谁.head })`，`kick(时间, { leg, height, style: 'front' 或 'side' })`，`hit(时间, { from, amount })` 挨一下。
-- `swing(时间, 'overhead' 'left' 'right' 'up' 'thrust' 'spin', { amount })` 挥兵器，`left` 是往他自己的左边扫。`block(时间, { high })` 格挡，手里有长的就横着挡。
+- `punch(时间, 'straight' 'hook' 'upper', { hand, at: 谁.head })`，`kick(时间, { leg, height, style: 'front' 或 'side' })`，`hit(时间, { from: 'front' 或 'back', amount })` 挨一下。`amount` 都是幅度，平常是 1。
+- `swing(时间, 'overhead' 'left' 'right' 'up' 'thrust' 'spin', { amount, against })` 挥兵器，`left` 是往他自己的左边扫，平常一直挥到底，从人身上穿过去。要架住、打中，写 `against: 谁`：碰到他或者他手里的东西就停在那里，他被压下去，兵器也跟着压；没有碰到时会提醒差多远。
+- `block(时间, { high })` 格挡，拿着兵器的用兵器挡：从上面砸下来的写 `high: true`，左右扫过来的不写。要在打到之前挡好，挥到大约六成就会碰到。
 - `point(时间, 谁或哪里)`，`reach(时间, 谁或哪里, { hands })`。
 
 手里的东西：`谁.hold('staff' 棍 'blade' 刀剑 'stick' 短棒 'jar' 罐子 'ball' 'box', { hands: 1 或 2, size, color, hand })`；放在地上的用 `item(哪一种, { at })`。`give(时间, 谁)`、`throw(时间, 谁或哪里, { up })`、`drop(时间)`、`take(时间, 东西)`，接的人自己会伸手。
@@ -67,11 +70,11 @@ wukong.pose([1, 1.5], {
 wukong.pose([2, 4], (u, t) => ({ head: { turn: Math.sin(t * 6) * 25 } }));
 ```
 
-`body` 是 `lean` 往前弯、`side` 往右弯、`turn` 往左转；`hips` 是 `down forward pitch roll turn`；`head` 是 `nod turn tilt`；胳膊是 `raise` 往前抬（180 举过头）、`side` 往外张、`bend`、`twist`；腿是 `raise side bend`；`weapon` 是兵器指着的 `raise side`。给一串样子就平均分在这段时间里。
+`body` 是 `lean` 往前弯、`side` 往右弯、`turn` 往左转；`hips` 是 `down forward pitch roll turn`；`head` 是 `nod turn tilt`；胳膊是 `raise` 往前抬（180 举过头）、`side` 往外张、`bend`、`twist`；腿是 `raise side bend`；`weapon` 是兵器指着哪里：`raise` 0 是平着朝前、90 朝上，`side` 往右。给一串样子就平均分在这段时间里。
 
 ### 场景
 
-只放影响动作和构图的，都是灰的方块：`box([x, z], { size: [宽, 高, 深], turn })` `wall(从, 到, { height })` `slope(低的一头, 高的一头 [x, 高度, z], { width })` `stairs(从, 到, { width, steps })` `rock([x, z], { size })` `rocks(一个角, 对角, { count, height })` `tree([x, z], { height })` `pole(一头, 另一头, { width })`。都能写 `color`。不写高度的走位会自己踩上台阶、坡和方块。会动的（车、门、伸长的东西）在后面接 `.move([1, 2], { to, turn, grow })`，`grow` 从 0 伸到几成。
+只放影响动作和构图的，都是灰的方块：`box([x, z], { size: [宽, 高, 深], turn })` `wall(从, 到, { height })` `slope(低的一头, 高的一头 [x, 高度, z], { width })` `stairs(从, 到, { width, steps })` `rock([x, z], { size })` `rocks(一个角, 对角, { count, height })` `tree([x, z], { height })` `pole(一头, 另一头, { width })`。都能写 `color`。不写高度的走位会自己踩上台阶、坡和方块。会动的在后面接 `.move([1, 2], { to, turn, fall, grow })`，写要变的就行：`to` 挪到哪里，`turn` 原地转到多少度，`fall` 往哪个方向倒下（树、柱子、墙被撞倒），`grow` 从 0 伸到几成；第一次就写 `grow: 0` 是从整根缩回去。
 
 ### 镜头
 
@@ -88,3 +91,5 @@ wukong.pose([2, 4], (u, t) => ({ head: { turn: Math.sin(t * 6) * 25 } }));
 ### 按秒动作
 
 `beat([a, b], '这几秒发生什么')`。照着白模写清楚：谁、做什么、碰到什么、结果怎样，用角色的称呼。小人看不出来的更要写：表情、力道、衣服和尘土。首尾相接，铺满整段。
+
+把一个动作往后拖半拍时，它后面的动作、对方的格挡和挨打、镜头的 `.to` 和 `.shake`、`beat`，都要一起挪。

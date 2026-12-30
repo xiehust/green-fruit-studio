@@ -33,7 +33,15 @@ import {
   type Spot,
   traveled,
 } from './routes.ts';
-import type { ActionName, ActionOf, BodyPart, Direction, Scene, Target } from './vocabulary.ts';
+import type {
+  Action,
+  ActionName,
+  ActionOf,
+  BodyPart,
+  Direction,
+  Scene,
+  Target,
+} from './vocabulary.ts';
 
 /** 这一刻，身上每个关节在哪里。 */
 export interface Figure {
@@ -106,6 +114,7 @@ export function createPerson(
   let height = person.at[1] ?? groundAt(scene.solids, person.at[0], person.at[2], 100);
   let climbing: { leg: Leg; start: number; end: number | null } | null = null;
   let last = 0;
+  const stops = new Map<Action, number>();
 
   /** 走路时朝着哪边走，写成“前、右”。朝着走的方向时是 [1, 0]。 */
   function walking(leg: Leg): Acting {
@@ -205,7 +214,11 @@ export function createPerson(
     const breath = Math.sin(t * 1.9 + index * 2) * 0.004;
     const [x = 0, y = 0, z = 0, ...turns] = STAND.hips;
     let pose: Pose = { ...STAND, ...CARRY[holding], hips: [x, y + breath, z, ...turns] };
-    const moment = { inReach: reach ?? (() => [0.5, 0, 0] as Vec), holding };
+    const moment = {
+      inReach: reach ?? (() => [0.5, 0, 0] as Vec),
+      holding,
+      stopOf: (swing: Action) => stops.get(swing) ?? 1,
+    };
     for (const [order, acting] of actings.entries()) {
       if (t < acting.time[0] - 0.02) continue;
       const weight = weightOf(acting, t);
@@ -326,7 +339,19 @@ export function createPerson(
     return { at: add(neck, rotate(turned, [0, BODY.head * size, 0])), turn: turned };
   }
 
-  return { start, finish };
+  /** 挥兵器停在几成，再算一遍这个人的样子。找碰到哪里时要试很多次，站的地方和朝向不变。 */
+  function stopped(
+    t: number,
+    { root, spot }: ReturnType<typeof start>,
+    swing: Action,
+    at: number,
+    whereIs: (target: Target) => Vec,
+  ): Figure {
+    stops.set(swing, at);
+    return finish(t, { root, spot, ...trunk(root, poseAt(t, null), size) }, whereIs);
+  }
+
+  return { start, finish, stopped };
 }
 
 /** 看一个人就是看他的头。 */

@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest';
-import { makePreviz } from '../src/node.ts';
+import { makePreviz, PrevizCodeError, TooBusyError } from '../src/node.ts';
 import { ASPECT, shotsOf } from './support.ts';
 
 vi.setConfig({ testTimeout: 60_000 });
@@ -46,6 +46,11 @@ test('停不下来的循环和一直要内存的，都会停下来说明，不�
   expect(
     await problemOf('const all = []; while (true) all.push(new Array(1e6).fill(1))'),
   ).toContain('内存太多');
+  // 二进制数组不归上面的内存上限管，所以里面没有它。
+  const binary = ['ArrayBuffer', 'SharedArrayBuffer', 'Uint8Array', 'DataView', 'Atomics'];
+  expect(await run(`${JSON.stringify(binary)}.filter((name) => name in globalThis).length`)).toBe(
+    '0',
+  );
   expect(await problemOf('const go = () => go(); go()')).toMatch(/第 1 行/);
   expect(await problemOf('for (let i = 0; i < 1e9; i++) box([0, 0])')).toContain('最多 200 个');
   expect(await run('1 + 1')).toBe('2');
@@ -71,6 +76,45 @@ test('改了里面的那一套词也没有用：交出来的从头核对', async
     `Array.prototype.toJSON = () => ({ length: 1e9 })\n${CAMERA}`,
   ];
   for (const code of cheats) expect(await problemOf(code)).not.toBe('做成了');
+});
+
+test('再奇怪的写法，也当作代码写错来说明，不会变成服务器出错', async () => {
+  const strange = [
+    '['.repeat(9000) + ']'.repeat(9000),
+    'throw { message: { toString: 1 } }',
+    'throw Object.create(null)',
+    'throw new Proxy({}, { get() { throw 1 }, ownKeys() { throw 2 } })',
+    'throw null',
+    `const push = Array.prototype.push\nlet deep = { point: [0, 1, 0] }\nfor (let i = 0; i < 20000; i++) deep = { at: deep, up: 0 }\nArray.prototype.push = function (one) { if (one?.shot) one.start.look = deep; return push.call(this, one) }\n${CAMERA}`,
+  ];
+  for (const code of strange) {
+    const error = await makePreviz(code, { shots: shotsOf(2), aspect: ASPECT }).catch((e) => e);
+    expect(error, code.slice(0, 40)).toBeInstanceOf(PrevizCodeError);
+    expect(error.message.length).toBeGreaterThan(0);
+  }
+  // 换掉自带的 JSON 不影响取结果。
+  const swapped = `${CAMERA}\nglobalThis.JSON = null`;
+  expect(await problemOf(swapped)).toBe('做成了');
+});
+
+test('排着的、正在算的，都能马上停；排得太多就说明，停掉的把位置让出来', async () => {
+  const forever = 'Array.prototype.indexOf.call({ length: 2 ** 53 - 1 }, 1)';
+  const given = { shots: shotsOf(2), aspect: ASPECT };
+  const controller = new AbortController();
+  const started = performance.now();
+  const all = Array.from({ length: 7 }, () =>
+    makePreviz(forever, given, controller.signal).then(
+      () => '做成了',
+      (error: Error) => (error instanceof TooBusyError ? '太多' : error.message),
+    ),
+  );
+  setTimeout(() => controller.abort(new Error('停下')), 500);
+  expect((await Promise.all(all)).toSorted()).toEqual(
+    [...Array(5).fill('停下'), '太多', '太多'].toSorted(),
+  );
+  expect(performance.now() - started).toBeLessThan(5000);
+  await expect(makePreviz(CAMERA, given, controller.signal)).rejects.toThrow('停下');
+  expect(await run('1 + 1')).toBe('2');
 });
 
 test('同一份代码每次做出来都一样，随机数也是', async () => {

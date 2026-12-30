@@ -21,6 +21,7 @@ import {
   scriptClient,
 } from '../../../test/support/script-client.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
+import { tidyPrevizes } from '../../worker/src/previzes.ts';
 import { hashOf, readRows } from '../src/rescript-undo.ts';
 import { change, completeJobs, settingsClient } from './support.ts';
 
@@ -480,6 +481,8 @@ test('删掉的镜头写明花了多少；撤销之后，候选、配音和选�
   expect(summary.expiring).toMatchObject({ takes: 0, candidates: 0 });
   const { records } = await rescript(episode.id, nextId, decisions);
   expect((await stagesOf(episode)).map(([id]) => id)).not.toContain(target.id);
+  // 还撤销得了，断开的白模不能清。
+  await tidyPrevizes(studio);
 
   await undo(records[0]?.id ?? '');
   expect(await stagesOf(episode)).toEqual(before);
@@ -488,6 +491,24 @@ test('删掉的镜头写明花了多少；撤销之后，候选、配音和选�
   expect(jobs.selection?.jobId).toBe(jobs.candidates[0]?.jobId);
   expect(jobs.lines[0]?.takes).toHaveLength(1);
   expect((await previz()).current).toEqual(made.current);
+
+  // 又换了一次，之后改过这一集：再也撤销不了，才清掉。
+  await rescript(episode.id, nextId, decisions);
+  const countPrevizes = async () =>
+    (
+      await studio.db
+        .selectFrom('previzes')
+        .select('id')
+        .where('id', '=', made.current?.id ?? '')
+        .execute()
+    ).length;
+  await tidyPrevizes(studio);
+  expect(await countPrevizes()).toBe(1);
+  const [other] = await shotsOf(episode);
+  if (!other) throw new Error('没有镜头');
+  await settings.saveShot(await settings.readShot(other.id), { durationMs: 7000 });
+  await tidyPrevizes(studio);
+  expect(await countPrevizes()).toBe(0);
 });
 
 test('整场挪动：候选跟着走，都不过期', async () => {

@@ -86,10 +86,13 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 内容安全策略不允许写在网页里的脚本和样式，也不允许 `data:` 字体，不要为界面放宽它。
 - 白模（`packages/previz`，[ADR 0028](docs/adr/0028-previz-code-runs-in-an-interpreter.md)）：
   - agent 的代码只在 `sandbox.ts` 的解释器里跑，外面套着 `thread.ts` 的线程，环境变量是空的。不往里面放任何能碰到外面的函数，不要改用 `node:vm`、`eval` 或网页自己去跑。交出来的由 `readScene` 从头核对，里面检查过的不算数。
-  - 词都在 `vocabulary.ts`，解释器里外用同一份，所以它不能导入别的文件，`kit.ts` 只能导入它。加一个动作或选项：先写进 `vocabulary.ts`，再在 `acting.ts`、`routes.ts` 或 `items.ts` 里做，写进插件的 `references/previz.md`，`reference.test.ts` 会照着它一样一样地跑。
+  - 词都在 `vocabulary.ts`，解释器里外用同一份，所以它不能导入别的文件，`kit.ts` 只能导入它。加一个动作或选项：先写进 `vocabulary.ts`，再在 `acting.ts`、`routes.ts` 或 `items.ts` 里做，写进插件的 `references/previz.md`，`reference.test.ts` 会照着它一样一样地跑。兵器碰到人停在哪里在 `clashes.ts`。
   - `index.ts` 网页也用，不能导入 Node 的东西；要用线程和解释器的从 `@green-fruit/previz/node` 导入。
   - 画法只有 `render.ts` 一份，网页、拼图和后台的视频都用它，不要另外用 WebGL 画。改了它或者动作，以前存下的每一帧不会变，画出来的颜色和影子会变；`Track` 的写法只能加可选的内容，不然以前的打不开。
-  - 存下的一版不能改。用哪一版只由 `in_use` 决定，换、去掉和新存都用 `replaces` 核对，写法在 `apps/api/src/previzes.ts`。白模照着哪几个镜头、几秒切记在 `shots` 里，对不上时由 `describeMismatch` 说明。
+  - 存下的一版不能改。用哪一版只由 `in_use` 决定，换、去掉和新存都用 `replaces` 核对，写法在 `apps/api/src/previzes.ts`。哪些草稿能清由后台的 `pickOldDrafts` 决定，主人看过的（`seen`）不清；新的让主人看到它的地方，也要记上。
+  - 跑代码和画拼图都排同一个队（`thread.ts` 的 `inTurn`）。agent 的一步占着数据库连接和停下用的锁，里面要算很久的，都要接上 `request.stopSignal`，不然“让它停下”停不下来。
+  - 后台只画正在用的那一版的视频，换掉了就停。
+    白模照着哪几个镜头、几秒切记在 `shots` 里，对不上时由 `describeMismatch` 说明。
 - 界面读取数据用 `useLoad` 和 `LoadedView`，分开显示“没有数据”和“读取失败”，读取失败时不显示表单。
 - 属于某部作品的表都带 `work_id`，并放进外键：`foreign key (work_id, xxx_id)`，由数据库拒绝跨作品引用。照着 `0002_characters_and_locations.ts` 写。
 - `version` 和 `saveId` 只管文字。参考图每次更换都是新的编号，换图时用 `replaces`、定稿时用 `imageIds` 核对，不改 `version`，所以换图不会和正在编辑的文字冲突。生成段另选的视频模型也一样，用 `replaces` 核对。

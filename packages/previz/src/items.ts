@@ -163,7 +163,20 @@ export function createItems(scene: Scene) {
     const u = progress(t, phase.at, phase.at + FALL);
     return { at: [x, mix(y, floor[1], u * u), z], turn: u < 0.5 ? from.turn : lyingTurn(item) };
   }
-  return { holdingAt, framesAt, receiving };
+  /** 这个人手里长的东西从哪一头到哪一头。没有拿着长的就是空着的那只小臂。 */
+  function weaponOf(person: number, t: number, figure: Figure): readonly [Vec, Vec] {
+    const index = heldBy(person, t);
+    const item = index === null ? undefined : items[index];
+    const now = index === null ? undefined : phases[index]?.findLast(({ at }) => at <= t + 1e-6);
+    if (!item || !isLong(item) || !now || !('held' in now)) {
+      const { elbow, hand } = figure.arms.rightArm;
+      return [elbow, hand];
+    }
+    const half = scale(figure.weapon, sizeOf(item) / 2);
+    const { at } = inHand(item, sizeOf(item), now.held, figure);
+    return [subtract(at, half), add(at, half)];
+  }
+  return { holdingAt, framesAt, receiving, weaponOf };
 }
 
 /** 长的平放在地上，别的立着。 */

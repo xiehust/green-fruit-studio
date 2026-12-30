@@ -267,12 +267,13 @@ const solidFields = {
   floor: flag,
 };
 export type Solid = Shape<typeof solidFields>;
-/** 一件场景在几秒里挪到哪里、转多少，或者一根杆子伸到多长（几成）。 */
+/** 一件场景在几秒里挪到哪里、转多少，往哪边倒下，或者一根杆子伸到多长（几成）。 */
 const solidMoveFields = (duration: number) => ({
   solid: whole(0, LIMITS.solids - 1),
   time: spanWithin(duration),
   to: optional(fullPlace),
   turn: optional(number(-3600, 3600)),
+  fall: optional(direction),
   grow: optional(number(0, 5)),
 });
 export type SolidMove = Shape<ReturnType<typeof solidMoveFields>>;
@@ -350,6 +351,8 @@ const ACTIONS = {
   swing: {
     style: withDefault(oneOf('overhead', 'left', 'right', 'up', 'thrust', 'spin'), 'overhead'),
     amount: withDefault(number(0.2, 1.5), 1),
+    /** 碰到这个人，或者他手里的东西，就停在那里。 */
+    against: optional(whole(0, LIMITS.people - 1)),
   },
   block: { high: withDefault(flag, false) },
   point: { to: target, hand: withDefault(oneOf('right', 'left'), 'right') },
@@ -514,7 +517,10 @@ export function readScene(value: unknown, duration: number): Scene {
   };
   for (const { face } of people) checkDirection(face);
   for (const { holder } of items) mustBe(holder, people, '个人');
-  for (const { solid } of scene.solidMoves) mustBe(solid, solids, '件场景');
+  for (const { solid, fall } of scene.solidMoves) {
+    mustBe(solid, solids, '件场景');
+    checkDirection(fall);
+  }
   for (const { start, moves } of scene.takes) {
     for (const { look } of [start, ...moves.map(({ end }) => end)]) checkTarget(look);
   }
@@ -527,6 +533,7 @@ export function readScene(value: unknown, duration: number): Scene {
     } else if (name === 'turn') checkDirection(options.to);
     else if (name === 'look' || name === 'point' || name === 'reach') checkTarget(options.to);
     else if (name === 'punch') checkTarget(options.at);
+    else if (name === 'swing') mustBe(options.against, people, '个人');
     else if (name === 'throw') {
       checkTarget(options.to);
       mustBe(options.item, items, '件东西');

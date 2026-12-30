@@ -105,6 +105,51 @@ test('镜头绕着人转、跟着人走，低一点只改 height', async () => {
   expect(cameraOf(lower, 47).at[0]).toBeCloseTo(end.at[0]);
 });
 
+test('写了 against 的，兵器停在挡着的胳膊上，对方跪下去也跟着压；没有写的穿过去，会提醒', async () => {
+  const strike = (more: string) =>
+    make(
+      `const a = person('甲', { at: [-0.6, 0] }); const b = person('乙', { at: [0.6, 0], face: a })
+       a.hold('staff', { hands: 2 }); a.swing([0.5, 1.5], 'overhead'${more})
+       b.block([0.4, 0.9], { high: true }); b.kneel([2, 2.5])\n${CAMERA}`,
+      3,
+    );
+  const [stopped, through] = [await strike(', { against: b }'), await strike('')];
+  // 棍子的中间有多高。棍子是两个人后面的第一件东西。
+  const middle = ({ track }: typeof stopped, at: number) => placeOf(track, at, BODY_PARTS * 2).y;
+  expect(middle(stopped, 0.8)).toBeCloseTo(middle(through, 0.8), 5);
+  expect(middle(stopped, 1.6)).toBeGreaterThan(middle(through, 1.6) + 0.3);
+  expect(middle(stopped, 2.8)).toBeLessThan(middle(stopped, 1.9) - 0.15);
+  expect(stopped.notes).toEqual([]);
+  expect(through.notes).toEqual([
+    '甲的 swing [0.5,1.5] 从挡着的乙身上穿过去了，要架住就加上 against',
+  ]);
+  const far = await make(
+    `const a = person('甲', { at: [-3, 0] }); const b = person('乙', { at: [2, 0] })
+     a.hold('blade'); a.swing([0, 1], 'left', { against: b })\n${CAMERA}`,
+    1,
+  );
+  expect(far.notes).toEqual([expect.stringMatching(/没有碰到乙，最近还差 \d\.\d 米/)]);
+});
+
+test('树、柱子往写的那一边倒下，越倒越快，底下那一头还在原地；第一次就写 grow: 0 的是缩回去', async () => {
+  const { track } = await make(
+    `pole([0, 0], [0, 4, 0]).move([1, 2], { fall: 'right' })
+     box([0, -3], { size: [1, 3, 1] }).move([1, 2], { fall: 'away' })
+     pole([0, 1, 3], [4, 1, 3]).move([1, 2], { grow: 0 })\n${CAMERA}`,
+    3,
+  );
+  // 正中间在哪里：四米的杆子，倒平之后在两米远的地上。
+  expect(placeOf(track, 0.9, 0)).toMatchObject({ x: 0, y: 2 });
+  expect(placeOf(track, 1.5, 0).x).toBeLessThan(0.9);
+  const down = placeOf(track, 2.5, 0);
+  expect([down.x, down.y]).toEqual([expect.closeTo(2, 2), expect.closeTo(0, 2)]);
+  // 盒子绕着那一边的棱倒，躺平之后高度是半个厚。
+  const box = placeOf(track, 2.5, 1);
+  expect([box.y, box.z]).toEqual([expect.closeTo(0.5, 2), expect.closeTo(-5, 2)]);
+  expect(placeOf(track, 0.5, 2).x).toBeCloseTo(2, 2);
+  expect(placeOf(track, 2.5, 2).x).toBeCloseTo(0, 2);
+});
+
 test('自己摆关节：一个样子、几个样子、按时间算的都行', async () => {
   const { track } = await make(
     `const a = person('甲')

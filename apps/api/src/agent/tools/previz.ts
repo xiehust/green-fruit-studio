@@ -1,6 +1,7 @@
 import {
   type ContactSheet,
   PREVIZ_FRAMES_MAX,
+  PREVIZ_SIDES,
   type Previz,
   type SavedPreviz,
   type SegmentPreviz,
@@ -27,8 +28,9 @@ export const previzTools: Tool[] = [
         .max(PREVIZ_FRAMES_MAX)
         .optional()
         .describe('看哪几秒，不填就平均取'),
+      side: z.enum(PREVIZ_SIDES).optional().describe('不从镜头里看，在外面从这一边看，检查站位'),
     }),
-    run: async ({ call }, { shotId, times }) => {
+    run: async ({ call }, { shotId, times, side }) => {
       const { shot, previz } = await readOf(call, shotId);
       if (!previz.current) {
         return {
@@ -36,7 +38,7 @@ export const previzTools: Tool[] = [
           data: { shots: spansOf(previz), seconds: lengthOf(previz) },
         };
       }
-      const { text, image } = await look(call, previz.current, times);
+      const { text, image } = await look(call, previz.current, times, side);
       return {
         text: `${text}${mismatchOf(previz)}改它用 save_previz；满意了用 show_owner 带主人去看。`,
         data: {
@@ -100,11 +102,11 @@ export const previzTools: Tool[] = [
         what = before ? '的白模改了一版' : '写了白模';
       }
       const now = after.current;
-      const shown = now && (await look(call, now, undefined));
+      const shown = now && (await look(call, now));
       const strangers = now?.people.filter(({ characterId }) => !characterId) ?? [];
       return {
         text: [
-          now ? `第 ${now.number} 版。${shown?.text}` : '去掉了，生成时不带白模。',
+          now ? `第 ${now.number} 版。${shown?.text}` : '去掉了。',
           after.notes.length > 0 && `要留意的见 notes。`,
           strangers.length > 0 &&
             '有小人的名字不是作品里的角色，见 unknown；是角色的要写他的称呼。',
@@ -146,14 +148,22 @@ async function readOf(call: Call, shotId: string) {
   return { shot, previz };
 }
 
-async function look(call: Call, { id }: Previz, times: readonly number[] | undefined) {
-  const query = times ? `?times=${times.join(',')}` : '';
+async function look(
+  call: Call,
+  { id }: Previz,
+  times?: readonly number[],
+  side?: (typeof PREVIZ_SIDES)[number],
+) {
+  const query = new URLSearchParams();
+  if (times) query.set('times', times.join(','));
+  if (side) query.set('side', side);
   const { rows, notes, ...image } = await call<ContactSheet>(
     'GET',
-    `/api/previzes/${id}/contact-sheet${query}`,
+    `/api/previzes/${id}/contact-sheet?${query}`,
   );
   const lines = rows.map((row, index) => `第 ${index + 1} 行 ${row} 秒`).join('；');
-  return { text: `图里从左到右、从上到下：${lines}。`, image };
+  const where = side ? '蓝色的盒子是镜头，小点是它走过的路。' : '';
+  return { text: `图里从左到右、从上到下：${lines}。${where}`, image };
 }
 
 /** 一处一处地换，每一处都要正好找到一个，不然会改错地方。 */
@@ -181,4 +191,4 @@ const spansOf = ({ shots }: SegmentPreviz) =>
   }));
 const lengthOf = ({ shots }: SegmentPreviz) => (shots.at(-1)?.endMs ?? 0) / 1000;
 const mismatchOf = ({ mismatch }: SegmentPreviz) =>
-  mismatch ? `${mismatch}，要照现在的时间改好才能用来生成。` : '';
+  mismatch ? `${mismatch}，要照现在的时间改好。` : '';

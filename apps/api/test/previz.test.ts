@@ -62,6 +62,12 @@ test('agent 写一份，看得到拼图，只改一个数就是新的一版；�
     code: CODE.replace('0.8', '1.6'),
   });
   expect(seen.text).toContain('第 1 行 2.5 秒');
+  // 换个角度检查，不用改镜头。从外面看的总是横的。
+  const above = await agent.use('view_previz', { shotId: shot.id, times: [1, 2], side: 'top' });
+  expect(above.text).toContain('蓝色的盒子是镜头');
+  expect(await sharp(above.image ?? Buffer.alloc(0)).metadata()).toMatchObject({
+    width: 2 * 448 + 3 * 8,
+  });
 
   // 主人换回第一版，再去掉。
   const { current, versions } = await read(shot);
@@ -167,6 +173,33 @@ test('同一个请求发两次只存一版；两边同时存，后到的不会�
   const both = await Promise.all([save(shot, CODE, id), save(shot, `${CODE}\n`, id)]);
   expect(both.map(({ statusCode }) => statusCode).sort()).toEqual([200, 409]);
   expect((await read(shot)).versions).toHaveLength(2);
+});
+
+test('让它停下时，正在算的和排着的白模马上停，什么都没有存；别的页面照常能用', async () => {
+  const stuck = 'Array.prototype.indexOf.call({ length: 2 ** 53 - 1 }, 1)';
+  const stories = await Promise.all(Array.from({ length: 12 }, () => me.newStory()));
+  const saving = stories.map(({ shot }) =>
+    agent.tryUse('save_previz', { shotId: shot.id, code: stuck }),
+  );
+  // 排不下的马上退回，不占着数据库的连接。
+  const isBusy = ({ text }: { text: string }) => text.includes('太多了');
+  expect((await Promise.race(saving)).text).toContain('太多了');
+  const started = performance.now();
+  const home = await me.send('GET', '/api/home?monthStart=2026-12-01T00:00:00.000Z');
+  expect(home.statusCode).toBe(200);
+  expect((await me.send('POST', '/api/agent/stop')).statusCode).toBeLessThan(300);
+  expect(performance.now() - started).toBeLessThan(5000);
+  const said = await Promise.all(saving);
+  // 机器忙时，有的还没有轮到排队就已经停下了。
+  expect(said.filter(isBusy).length).toBeLessThanOrEqual(7);
+  for (const { isError, text } of said.filter((one) => !isBusy(one))) {
+    expect([isError, text]).toEqual([true, expect.stringContaining('让你停下了')]);
+  }
+  const [story] = stories;
+  if (!story) throw new Error('没有作品');
+  expect(await read(story.shot)).toMatchObject({ current: null, versions: [] });
+  await me.send('POST', '/api/agent/resume');
+  await agent.use('save_previz', { shotId: story.shot.id, code: CODE });
 });
 
 test('清理文件时不碰白模；首页知道刚做过它', async () => {

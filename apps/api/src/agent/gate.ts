@@ -86,6 +86,7 @@ export const AGENT_ROUTES: ReadonlyMap<string, Guard> = new Map([
   ['GET /api/segments/:id/previz', ANY],
   ['POST /api/segments/:id/previz', ANY],
   ['POST /api/segments/:id/previz/choice', ANY],
+  ['POST /api/segments/:id/previz/seen', ANY],
   ['GET /api/previzes/:id/contact-sheet', ANY],
   // 分好之后会从模拟变成真的花钱的，接口里再拦。
   ['POST /api/segments/regroup/preview', ANY],
@@ -156,7 +157,14 @@ const ROUTES_OF = { agent: AGENT_ROUTES, undo: UNDO_ROUTES, approval: APPROVAL_R
 
 /** 这一次是谁在调用。agent 用主人的账号写，但记着是哪一步。 */
 export type Caller =
-  | { kind: 'agent'; user: CurrentUser; activityId: string; client: string }
+  | {
+      kind: 'agent';
+      user: CurrentUser;
+      activityId: string;
+      client: string;
+      /** 主人让它停下时就响，要算很久的靠它马上停。只读的不管。 */
+      signal?: AbortSignal;
+    }
   /** 主人点了“改回去”。 */
   | { kind: 'undo'; user: CurrentUser }
   /** 主人批准了一份，照着它提交。user 是批准的人。 */
@@ -176,6 +184,8 @@ declare module 'fastify' {
   interface FastifyRequest {
     /** 是 agent 的哪一步，照着主人批准的哪一份。主人自己的请求为 null。 */
     agent: { activityId: string; client: string; approvalId: string | null } | null;
+    /** agent 的这一步要停下时就响。 */
+    stopSignal?: AbortSignal | undefined;
   }
 }
 
@@ -202,6 +212,7 @@ export function addAgentGate(app: FastifyInstance) {
   noteRoutes(app);
   app.decorateRequest('user', null);
   app.decorateRequest('agent', null);
+  app.decorateRequest('stopSignal', undefined);
   app.addHook('preHandler', async (request) => {
     const caller = callers.getStore();
     const route = `${request.method} ${request.routeOptions.url}`;
@@ -216,6 +227,7 @@ export function addAgentGate(app: FastifyInstance) {
       const { activityId, client } = caller;
       const approvalId = caller.kind === 'approval' ? caller.approvalId : null;
       request.agent = { activityId, client, approvalId };
+      if (caller.kind === 'agent') request.stopSignal = caller.signal;
     }
   });
 }

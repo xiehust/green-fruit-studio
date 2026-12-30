@@ -1,7 +1,7 @@
 import { COLORS, type Color } from '@green-fruit/previz';
 import { type Previz, type SegmentPreviz, seconds } from '@green-fruit/shared';
 import { Box, Download, Maximize2 } from 'lucide-react';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { AgentCanPrevisualize } from '../agent/AgentSetup.tsx';
 import { ago, useNow } from '../ago.ts';
 import { api } from '../api.ts';
@@ -53,10 +53,17 @@ function Ready({ loaded }: { loaded: SegmentPreviz }) {
   });
   const { current, versions, mismatch } = latest;
   const { run, busy, problem: failure } = useAction();
+  const choices = useRef<HTMLDivElement>(null);
   const choose = (previzId: string | null) =>
     run(previzId ? '换' : '去掉', async () => {
       await api('POST', `${url}/choice`, { body: { previzId, replaces: current?.id ?? null } });
       await read();
+      // 点过的按钮可能没有了，用键盘的人不用从页面开头再走一遍。
+      setTimeout(() => {
+        const { activeElement } = document;
+        if (activeElement && activeElement !== document.body) return;
+        choices.current?.querySelector<HTMLElement>('[role=combobox]')?.focus();
+      }, 50);
     });
   const numbers = latest.shots.map(({ number }) => number);
   return (
@@ -66,31 +73,57 @@ function Ready({ loaded }: { loaded: SegmentPreviz }) {
       {numbers.length > 1 && (
         <p className="muted">镜头 {numbers.join('、')} 合成了一段，白模是整段的。</p>
       )}
+      {mismatch && (
+        <Notice tone="warning">
+          <p>{mismatch}。请在对话里让 agent 照现在的时间改好，或者去掉它。</p>
+        </Notice>
+      )}
       {current ? (
-        <Current previz={current} segment={latest} />
+        <>
+          <Current previz={current} segment={latest} shotId={shot.id} />
+          <p className="hint">现在生成视频还不会照着它拍，先用来把动作和镜头定下来。</p>
+        </>
       ) : (
         <EmptyState icon={Box}>
-          打斗、走位、复杂运镜的镜头，可以先用灰色的 3D 小人把动作和镜头排好，再照着它拍。
+          打斗、走位、复杂运镜的镜头，可以先用灰色的 3D
+          小人把动作和镜头排好。现在生成视频还不会照着它拍。
           {versions.length > 0 && '以前做过的还留着，可以换回来。'}
         </EmptyState>
       )}
-      {mismatch && (
-        <Notice tone="warning">
-          <p>{mismatch}。要用它，请在对话里让 agent 照现在的时间改好，或者去掉它。</p>
-        </Notice>
-      )}
       <AgentCanPrevisualize isMade={current !== null} />
       <Problem text={failure} />
-      <Versions latest={latest} busy={busy} choose={choose} />
+      <div ref={choices}>
+        <Versions latest={latest} busy={busy} choose={choose} />
+      </div>
     </section>
   );
 }
 
-function Current({ previz, segment }: { previz: Previz; segment: SegmentPreviz }) {
+function Current({
+  previz,
+  segment,
+  shotId,
+}: {
+  previz: Previz;
+  segment: SegmentPreviz;
+  shotId: string;
+}) {
   const [now, setNow] = useState(0);
   const [isLarge, setLarge] = useState(false);
   const onTime = useCallback((ms: number) => setNow(ms), []);
-  const player = <PrevizPlayer previz={previz} aspectRatio={segment.aspectRatio} onTime={onTime} />;
+  const numberOf = new Map(segment.shots.map(({ id, number }) => [id, number]));
+  const player = (
+    <PrevizPlayer
+      previz={previz}
+      aspectRatio={segment.aspectRatio}
+      shots={previz.shots.map(({ id, startMs }, index) => {
+        const number = numberOf.get(id);
+        return { startMs, label: number ? `镜头 ${number}` : `第 ${index + 1} 个镜头` };
+      })}
+      startMs={previz.shots.find(({ id }) => id === shotId)?.startMs ?? 0}
+      onTime={onTime}
+    />
+  );
   return (
     <>
       {/* 放大时画面只在对话框里，不同时画两份。 */}

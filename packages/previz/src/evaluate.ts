@@ -1,9 +1,11 @@
+import { createClashes } from './clashes.ts';
 import { type Camera, filmAt } from './filming.ts';
 import { groundAt } from './ground.ts';
 import { createItems, sizeOf } from './items.ts';
 import {
   add,
   combine,
+  dot,
   type Frame,
   mix,
   mixVec,
@@ -21,7 +23,7 @@ import {
 } from './math.ts';
 import { createPerson, type Figure, partOf } from './people.ts';
 import { BODY } from './pose.ts';
-import { createRoutes } from './routes.ts';
+import { angleOf, createRoutes } from './routes.ts';
 import { NUMBERS, type Part, type Track } from './track.ts';
 import {
   COLORS,
@@ -37,11 +39,11 @@ import {
 /** 地面多大。 */
 const GROUND = 160;
 
-/** 按写的算出每一帧。写得前后对不上的，抛出 VocabularyError。 */
+/** 按写的算出每一帧。写得前后对不上的，抛出 VocabularyError。notes 是兵器该碰到的没有碰到之类，只是提醒。 */
 export function evaluate(
   scene: Scene,
   { shots, aspect }: { shots: readonly ShotSpan[]; aspect: number },
-): Track {
+): { track: Track; notes: string[] } {
   checkTakes(scene, shots);
   const duration = shots.at(-1)?.end ?? 0;
   const frames = Math.max(1, Math.round(duration * FPS));
@@ -85,6 +87,7 @@ export function evaluate(
     motion.set(numbers, at);
     at += NUMBERS;
   };
+  const clashes = createClashes(scene, items.weaponOf);
   let itemFrames: Frame[] = scene.items.map(({ at: place }) => ({
     at: place ? [place[0], place[1] ?? 0, place[2]] : [0, 1, 0],
     turn: NO_TURN,
@@ -108,6 +111,11 @@ export function evaluate(
       if (!own) throw new Error('少了一个人');
       return person.finish(t, own, roughly);
     });
+    clashes.stopAt(t, figures, (index, swing, at) => {
+      const [person, own] = [people[index], started[index]];
+      if (!person || !own) throw new Error('少了一个人');
+      return person.stopped(t, own, swing, at, roughly);
+    });
     const exactly = (target: Target): Vec =>
       locate(target, (index, part) => {
         const figure = figures[index];
@@ -121,8 +129,8 @@ export function evaluate(
     }
     for (const one of solids) {
       if (isFixed(one)) continue;
-      const state = moved(one, t);
-      for (const { place } of one.parts) write(place(state));
+      const state = moved(one, t, exactly);
+      for (const { place } of one.parts) write(tipped(place(state), state));
     }
     camera.set(
       cameraNumbers(filmAt(scene.takes, shots, t, steady(exactly, figures))),
@@ -144,7 +152,7 @@ export function evaluate(
     const [x, height, z] = target.point;
     return [x, height ?? groundAt(scene.solids, x, z, 100), z];
   }
-  return {
+  const track = {
     aspect,
     frames,
     parts,
@@ -154,6 +162,7 @@ export function evaluate(
     motion,
     camera,
   };
+  return { track, notes: clashes.notes() };
 }
 
 /** 镜头跟着一个人时，不跟着他走路的一颠一颠晃，所以看的是站着时胸口的高度。 */
@@ -322,29 +331,79 @@ function partsOfItem(item: Item): Placed<Frame>[] {
   }
 }
 
-/** 一件场景现在放在哪里、转了多少、伸了几成。 */
+/** 一件场景现在放在哪里、转了多少、伸了几成，往哪边倒了多少度。 */
 interface Standing {
   at: Vec;
   turn: number;
   grow: number;
+  /** 绕着哪里转、怎样转。没有倒的为 null。 */
+  tip: { pivot: Vec; turn: Quat } | null;
 }
-const standing = ({ at, turn }: Solid): Standing => ({ at, turn, grow: 1 });
+const standing = ({ at, turn }: Solid): Standing => ({ at, turn, grow: 1, tip: null });
+/** 写了伸长的，一开始还没有伸出来。第一次就写 0 的是缩回去，一开始是整根。 */
+function grownAtFirst(moves: Scene['solidMoves']): number {
+  const grows = moves.filter(({ grow }) => grow !== null);
+  const [first] = grows;
+  if (!first) return 1;
+  const isHidden = first.time[0] < 0.05 && grows.length > 1;
+  return first.grow === 0 && !isHidden ? 1 : 0;
+}
 function moved(
   { solid, moves }: { solid: Solid; moves: Scene['solidMoves'] },
   t: number,
+  whereIs: (target: Target) => Vec,
 ): Standing {
-  let state = standing(solid);
-  // 写了伸长的，一开始还没有伸出来。
-  if (moves.some(({ grow }) => grow !== null)) state = { ...state, grow: 0 };
-  for (const { time, to, turn, grow } of moves) {
-    const u = smooth(progress(t, ...time));
+  let state = { ...standing(solid), grow: grownAtFirst(moves) };
+  let falling: { way: number; part: number } | null = null;
+  for (const { time, to, turn, grow, fall } of moves) {
+    const now = progress(t, ...time);
+    const u = smooth(now);
     state = {
       at: to ? mixVec(state.at, to, u) : state.at,
       turn: turn === null ? state.turn : mix(state.turn, turn, u),
       grow: grow === null ? state.grow : mix(state.grow, grow, u),
+      tip: null,
     };
+    if (fall && now > 0) {
+      const goal = 'angle' in fall ? null : subtract(whereIs(fall.toward), state.at);
+      const way = 'angle' in fall ? fall.angle : angleOf(goal?.[0] ?? 0, goal?.[2] ?? 0);
+      // 越倒越快。
+      falling = { way, part: now ** 2.2 };
+    }
   }
-  return state;
+  return falling ? { ...state, tip: fallen(solid, state, falling) } : state;
+}
+/** 往一边倒：绕着那一边贴地的地方转，所以不会陷到地里去。 */
+function fallen(
+  { shape, at, to }: Solid,
+  state: Standing,
+  { way, part }: { way: number; part: number },
+): Standing['tip'] {
+  const toward = rotate(turnAbout([0, 1, 0], way), [1, 0, 0]);
+  const apart = (Math.PI * (way - state.turn)) / 180;
+  const half =
+    shape === 'box' || shape === 'rock'
+      ? (Math.abs(Math.cos(apart)) * to[0] + Math.abs(Math.sin(apart)) * to[2]) / 2
+      : shape === 'tree'
+        ? to[1] * 0.035
+        : 0;
+  // 杆子本来就斜着的，倒到平着就停。树有树冠撑着，倒不平。
+  const line = rotate(turnAbout([0, 1, 0], state.turn), subtract(to, at));
+  const lean = shape === 'pole' ? (Math.atan2(dot(line, toward), line[1]) * 180) / Math.PI : 0;
+  const most = shape === 'tree' ? 76 : 90 - lean;
+  return {
+    pivot: add(state.at, scale(toward, half)),
+    turn: turnAbout([toward[2], 0, -toward[0]], most * part),
+  };
+}
+function tipped(numbers: number[], { tip }: Standing): number[] {
+  if (!tip) return numbers;
+  const [x = 0, y = 0, z = 0, a = 0, b = 0, c = 0, d = 1, grow = 1] = numbers;
+  return [
+    ...add(tip.pivot, rotate(tip.turn, subtract([x, y, z], tip.pivot))),
+    ...combine(tip.turn, [a, b, c, d]),
+    grow,
+  ];
 }
 
 function partsOfSolid(solid: Solid): Placed<Standing>[] {

@@ -1,6 +1,6 @@
 import type { Database } from '@green-fruit/db';
 import type { MediaStore } from '@green-fruit/media';
-import { FPS, TRACK_CONTENT_TYPE } from '@green-fruit/previz';
+import { FPS, type Side, TRACK_CONTENT_TYPE } from '@green-fruit/previz';
 import {
   type Made,
   makePreviz,
@@ -12,7 +12,6 @@ import {
   type AspectRatio,
   type newPrevizInputSchema,
   PREVIZ_SIZES,
-  PREVIZ_VERSIONS_KEPT,
   type Previz,
   type PrevizShot,
   type SavedPreviz,
@@ -105,7 +104,6 @@ export async function readSegmentPreviz(
     .select(['id', 'number', 'created_at', 'shots', 'in_use'])
     .where('segment_id', '=', segmentId)
     .orderBy('number', 'desc')
-    .limit(PREVIZ_VERSIONS_KEPT + 1)
     .execute();
   const row = await db
     .selectFrom('previzes')
@@ -135,11 +133,25 @@ export async function findPreviz(db: Kysely<Database>, id: string) {
   return row;
 }
 
+/** 主人看过现在用着的这一版，以后不当作草稿清掉。没有白模时什么都不做。 */
+export async function markSeen(db: Kysely<Database>, segmentId: string): Promise<void> {
+  await db
+    .updateTable('previzes')
+    .set({ seen: true })
+    .where('segment_id', '=', segmentId)
+    .where('in_use', '=', true)
+    .execute();
+}
+
 /** 换成以前的一版，或者去掉。replaces 对不上就不动：刚被别处换过，看到的已经不是现在的。 */
 export async function choosePreviz(
   db: Kysely<Database>,
   segmentId: string,
-  { previzId, replaces }: { previzId: string | null; replaces: string | null },
+  {
+    previzId,
+    replaces,
+    isOwner,
+  }: { previzId: string | null; replaces: string | null; isOwner: boolean },
 ): Promise<void> {
   await db.transaction().execute(async (trx) => {
     const now = await lockPreviz(trx, segmentId);
@@ -151,10 +163,15 @@ export async function choosePreviz(
         .select('id')
         .where('id', '=', previzId)
         .where('segment_id', '=', segmentId)
+        // 锁住它，后台清草稿时就不会正好把它清掉。
+        .forUpdate()
         .executeTakeFirst();
       if (!found) throw new ApiError(404, 'not_found', '这一版已经不在了，没有换');
     }
+    // 主人自己换的，换之前和换上的他都看过。
+    if (isOwner) await markSeen(trx, segmentId);
     await putInUse(trx, segmentId, previzId);
+    if (isOwner) await markSeen(trx, segmentId);
   });
 }
 const changedElsewhere = () =>
@@ -192,7 +209,12 @@ async function putInUse(trx: Transaction<Database>, segmentId: string, id: strin
 export async function savePreviz(
   { db, media }: { db: Kysely<Database>; media: MediaStore },
   segmentId: string,
-  { requestId, code, replaces }: z.output<typeof newPrevizInputSchema>,
+  {
+    requestId,
+    code,
+    replaces,
+    signal,
+  }: z.output<typeof newPrevizInputSchema> & { signal?: AbortSignal | undefined },
 ): Promise<SavedPreviz> {
   const findSaved = async () => {
     const saved = await db
@@ -209,7 +231,7 @@ export async function savePreviz(
   if (before) return { ...before, notes: [] };
 
   const { workId, aspectRatio, shots } = await readPlace(db, segmentId);
-  const made = await make(code, shots, aspectRatio);
+  const made = await make(code, shots, aspectRatio, signal);
   const people = await recognize(db, workId, made.people);
   const trackId = crypto.randomUUID();
   await media.write(trackId, made.track);
@@ -264,6 +286,7 @@ async function make(
   code: string,
   shots: readonly (PrevizShot & { number: number })[],
   aspectRatio: AspectRatio,
+  signal: AbortSignal | undefined,
 ): Promise<Made> {
   const total = shots.at(-1)?.endMs ?? 0;
   if (total > MAX_MS) {
@@ -272,20 +295,31 @@ async function make(
   }
   const { width, height } = PREVIZ_SIZES[aspectRatio];
   try {
-    return await makePreviz(code, {
-      aspect: width / height,
-      shots: shots.map(({ number, startMs, endMs }) => ({
-        number,
-        start: startMs / 1000,
-        end: endMs / 1000,
-      })),
-    });
+    return await orBusy(
+      makePreviz(
+        code,
+        {
+          aspect: width / height,
+          shots: shots.map(({ number, startMs, endMs }) => ({
+            number,
+            start: startMs / 1000,
+            end: endMs / 1000,
+          })),
+        },
+        signal,
+      ),
+    );
   } catch (error) {
     if (error instanceof PrevizCodeError) throw new ApiError(400, 'invalid_input', error.message);
-    if (error instanceof TooBusyError) throw new ApiError(429, 'busy', error.message);
     throw error;
   }
 }
+/** 排的太多了，请人过一会儿再来。 */
+export const orBusy = <T>(work: Promise<T>): Promise<T> =>
+  work.catch((error) => {
+    if (error instanceof TooBusyError) throw new ApiError(429, 'busy', error.message);
+    throw error;
+  });
 
 /** 小人的名字是作品里的哪个角色，称呼和别名都认。 */
 async function recognize(
@@ -309,10 +343,17 @@ async function recognize(
 /** 没有写看哪几秒时，取几帧。 */
 const FRAMES = 12;
 /** 一张拼图里取哪几帧。没有写就平均取。 */
-export function framesFor(times: readonly number[] | undefined, durationMs: number): Shown[] {
+export function framesFor(
+  times: readonly number[] | undefined,
+  durationMs: number,
+  side?: Side,
+): Shown[] {
   const last = Math.max(0, Math.round((durationMs / 1000) * FPS) - 1);
   const wanted =
     times ??
     Array.from({ length: FRAMES }, (_, index) => ((index + 0.5) / FRAMES) * (durationMs / 1000));
-  return wanted.map((time) => ({ frame: Math.min(last, Math.max(0, Math.round(time * FPS))) }));
+  return wanted.map((time) => ({
+    frame: Math.min(last, Math.max(0, Math.round(time * FPS))),
+    ...(side ? { side } : {}),
+  }));
 }

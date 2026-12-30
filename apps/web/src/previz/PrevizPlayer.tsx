@@ -1,4 +1,12 @@
-import { cameraOf, decodeTrack, FPS, type Track } from '@green-fruit/previz';
+import {
+  cameraMarks,
+  cameraOf,
+  decodeTrack,
+  FPS,
+  type Orbit,
+  orbitCamera,
+  type Track,
+} from '@green-fruit/previz';
 import { type AspectRatio, PREVIZ_SIZES, type Previz } from '@green-fruit/shared';
 import { Pause, Play, Repeat, StepBack, StepForward } from 'lucide-react';
 import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } from 'react';
@@ -7,7 +15,7 @@ import { Button, IconButton } from '../ui/Button.tsx';
 import { Select } from '../ui/Select.tsx';
 import { Slider } from '../ui/Slider.tsx';
 import { Drawing } from './drawing.ts';
-import { cameraMarks, type Orbit, orbitCamera, VIEWPOINTS, type Viewpoint } from './viewpoints.ts';
+import { VIEWPOINTS, type Viewpoint } from './viewpoints.ts';
 import './previz.css';
 
 /** 停下来多久之后画成和导出的一样细。拖的时候一直在变，先不画。 */
@@ -22,10 +30,16 @@ const TURN = 0.45;
 export function PrevizPlayer({
   previz,
   aspectRatio,
+  shots,
+  startMs,
   onTime,
 }: {
   previz: Pick<Previz, 'id' | 'number' | 'trackId' | 'durationMs' | 'beats'>;
   aspectRatio: AspectRatio;
+  /** 白模里的几个镜头各从什么时候开始。只有一个时不标。 */
+  shots: readonly { startMs: number; label: string }[];
+  /** 打开时先停在这里，例如正在看的那个镜头开始的地方。 */
+  startMs: number;
   /** 现在放到第几毫秒，用来标出这时候在做什么。 */
   onTime?: (ms: number) => void;
 }) {
@@ -36,7 +50,7 @@ export function PrevizPlayer({
   );
   const [problem, setProblem] = useState('');
   const [attempt, setAttempt] = useState(0);
-  const [frame, setFrame] = useState(0);
+  const [frame, setFrame] = useState(frameAt(startMs));
   const [isPlaying, setPlaying] = useState(false);
   const [isLooping, setLooping] = useState(false);
   const [viewpoint, setViewpoint] = useState<Viewpoint>('camera');
@@ -110,6 +124,15 @@ export function PrevizPlayer({
   }, [loaded, frame, orbit, isPlaying, aspectRatio]);
   useEffect(() => onTime?.((frame / FPS) * 1000), [frame, onTime]);
 
+  // 换到同一段的另一个镜头时，也跟过去。
+  const from = useRef(startMs);
+  useEffect(() => {
+    if (from.current === startMs) return;
+    from.current = startMs;
+    setPlaying(false);
+    setFrame(frameAt(startMs));
+  }, [startMs]);
+
   const go = (next: number) => {
     setPlaying(false);
     setFrame(Math.min(last, Math.max(0, next)));
@@ -152,6 +175,7 @@ export function PrevizPlayer({
     ({ startMs, endMs }) => seconds * 1000 >= startMs && seconds * 1000 < endMs,
   );
   const { width, height } = PREVIZ_SIZES[orbit ? '16:9' : aspectRatio];
+  const shot = shots.length > 1 && shots.findLast((one) => frameAt(one.startMs) <= frame);
   const where = loaded && describePlace(loaded.track, frame);
   return (
     <section className="previz" aria-label={`白模第 ${previz.number} 版`}>
@@ -172,15 +196,22 @@ export function PrevizPlayer({
           dragging.current = null;
         }}
       />
-      <Slider
-        label="白模放到哪里"
-        className="previz-time"
-        value={frame}
-        max={last}
-        step={1}
-        onChange={go}
-        format={(value) => `${(value / FPS).toFixed(1)} 秒`}
-      />
+      <div className="previz-time">
+        <Slider
+          label="白模放到哪里"
+          value={frame}
+          max={last}
+          step={1}
+          onChange={go}
+          format={(value) => `${(value / FPS).toFixed(1)} 秒`}
+        />
+        {/* 从哪里切到下一个镜头。 */}
+        <div className="previz-cuts" aria-hidden>
+          {shots.slice(1).map((one) => (
+            <i key={one.startMs} style={{ left: `${(frameAt(one.startMs) / last) * 100}%` }} />
+          ))}
+        </div>
+      </div>
       <div className="previz-row">
         <IconButton
           icon={StepBack}
@@ -209,7 +240,7 @@ export function PrevizPlayer({
           }}
         />
         <span className="previz-clock">
-          {seconds.toFixed(2)} / {(frames / FPS).toFixed(1)} 秒
+          {seconds.toFixed(2)} / {(frames / FPS).toFixed(1)} 秒{shot && `，${shot.label}`}
         </span>
         <Select
           label="从哪里看"
@@ -225,16 +256,8 @@ export function PrevizPlayer({
       </div>
       {orbit ? (
         <>
-          <Slider
-            label="看得远近"
-            className="previz-zoom"
-            value={orbit.zoom}
-            max={4}
-            step={0.1}
-            onChange={(zoom) => setOrbit({ ...orbit, zoom: Math.max(0.5, zoom) })}
-            format={(value) => `${value.toFixed(1)} 倍`}
-          />
-          <p className="hint">在画面上拖着转。蓝色的盒子是镜头，小点是它走过的路。{where}</p>
+          <Turning orbit={orbit} setOrbit={setOrbit} />
+          <p className="hint">也可以在画面上拖着转。蓝色的盒子是镜头，小点是它走过的路。{where}</p>
         </>
       ) : (
         <p className="hint">{where}</p>
@@ -245,6 +268,52 @@ export function PrevizPlayer({
         </Button>
       </Problem>
     </section>
+  );
+}
+
+const frameAt = (ms: number) => Math.round((ms / 1000) * FPS);
+
+/** 不用鼠标也能转着看：三条都能用键盘调。 */
+function Turning({ orbit, setOrbit }: { orbit: Orbit; setOrbit: (orbit: Orbit) => void }) {
+  const angle = ((orbit.angle % 360) + 360) % 360;
+  const rows = [
+    {
+      name: '转到哪边',
+      value: angle,
+      max: 355,
+      step: 5,
+      format: (value: number) => `${Math.round(value)} 度`,
+      change: (value: number) => ({ ...orbit, angle: value }),
+    },
+    {
+      name: '从多高看',
+      value: orbit.tilt,
+      max: 88,
+      step: 4,
+      format: (value: number) => `${Math.round(value)} 度`,
+      change: (value: number) => ({ ...orbit, tilt: Math.max(1, value) }),
+    },
+    {
+      name: '看得远近',
+      value: orbit.zoom,
+      max: 4,
+      step: 0.1,
+      format: (value: number) => `${value.toFixed(1)} 倍`,
+      change: (value: number) => ({ ...orbit, zoom: Math.max(0.5, value) }),
+    },
+  ];
+  return (
+    <div className="previz-turning">
+      {rows.map(({ name, change, ...row }) => (
+        <div key={name}>
+          <span aria-hidden>{name}</span>
+          <Slider label={name} {...row} onChange={(value) => setOrbit(change(value))} />
+          <span className="previz-clock" aria-hidden>
+            {row.format(row.value)}
+          </span>
+        </div>
+      ))}
+    </div>
   );
 }
 

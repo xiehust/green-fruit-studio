@@ -61,7 +61,7 @@ test('网页上画的，和后台几个线程一起画的，一个点都不差',
     bytes,
     SIZE,
     frames.map((frame) => ({ frame })),
-    3,
+    { threads: 3 },
   )) {
     drawn.push(pixels);
   }

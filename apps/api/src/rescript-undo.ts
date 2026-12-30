@@ -189,6 +189,38 @@ export async function whyNotUndo(
   return { text, place: null };
 }
 
+/**
+ * 这一集里还撤销得了的那几次换剧本，照着存下的内容还能恢复。之后又改过这一集的就撤销不了，以后也不会再行。别的原因拦着的
+ * 可能只是暂时的，也算在里面。
+ */
+export async function findUndoable(
+  db: Kysely<Database>,
+  episodeId: string,
+): Promise<BeforeRescript[]> {
+  const rows = await db
+    .selectFrom('rescripts')
+    .select(['before', 'after_hash'])
+    .where('episode_id', '=', episodeId)
+    .where('undone_at', 'is', null)
+    .orderBy('created_at', 'desc')
+    .orderBy('id', 'desc')
+    .execute();
+  const now = await readRows(db, episodeId);
+  const found: BeforeRescript[] = [];
+  // 后面的撤销之后，正好回到前一次刚换好时的样子，前一次才能接着撤销。
+  let state: EpisodeRows = now;
+  for (const { before: all, after_hash } of rows) {
+    const before = all as BeforeRescript;
+    if (hashOf(state) !== after_hash && hashOf(withoutNewColumns(before, state)) !== after_hash) {
+      break;
+    }
+    found.push(before);
+    const { links: _, selections: __, previzes: ___, ...restored } = before;
+    state = restored;
+  }
+  return found;
+}
+
 /** 能换剧本之后才加的列。换之前表里一行都没有时，看不出当时有哪些列，靠它知道。以后再加列也写进来。 */
 const ADDED_LATER = ['pause_ms'];
 const TABLES = ['scenes', 'segments', 'shots', 'cast', 'lines', 'sources'] as const;

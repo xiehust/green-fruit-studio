@@ -84,6 +84,7 @@ test('名单就是这些，多一条都要在这里写明', () => {
       'GET /api/segments/:id/previz',
       'POST /api/segments/:id/previz',
       'POST /api/segments/:id/previz/choice',
+      'POST /api/segments/:id/previz/seen',
       'GET /api/previzes/:id/contact-sheet',
       'POST /api/segments/regroup/preview',
       'POST /api/segments/regroup',

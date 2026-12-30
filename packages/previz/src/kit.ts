@@ -131,6 +131,7 @@ export function install(
       isGiven(value) && 'ref' in value ? (value.ref as { person?: number; item?: number }) : null;
     const plain = { ...options };
     if (name === 'give' && refOf(plain.to)) plain.to = refOf(plain.to)?.person;
+    if (name === 'swing' && refOf(plain.against)) plain.against = refOf(plain.against)?.person;
     if ('item' in plain && refOf(plain.item)) plain.item = refOf(plain.item)?.item;
     return plain;
   }

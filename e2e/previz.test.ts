@@ -108,12 +108,59 @@ test('白模：没有时说明怎样让 agent 写；写好马上出现，能播�
   await expect
     .poll(async () => Buffer.compare(before, await canvas(page).screenshot()))
     .not.toBe(0);
+  // 不用鼠标也能转。
+  const turned = await canvas(page).screenshot();
+  await tab(page).getByRole('slider', { name: '转到哪边' }).focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowRight');
+  await expect
+    .poll(async () => Buffer.compare(turned, await canvas(page).screenshot()))
+    .not.toBe(0);
+  await expect(tab(page).getByText('看得远近')).toBeVisible();
   await checkBoth(page, '白模');
+});
+
+test('几个镜头合成一段的，从正在看的那个镜头开始放，写明放到哪个镜头；时长变了的提醒在画面上面', async ({
+  page,
+}) => {
+  await openReadyShot(page, { name: '白模的切镜' });
+  const id = shotIdOf(page);
+  const headers = { origin: MAIN.url };
+  const first = (await (await page.request.get(`/api/shots/${id}`)).json()) as Shot;
+  const added = await page.request.post(`/api/scenes/${first.scene.id}/shots`, {
+    headers,
+    data: { requestId: crypto.randomUUID() },
+  });
+  const second = (await added.json()) as Shot;
+  const merged = await page.request.post('/api/segments/regroup', {
+    headers,
+    data: { segments: [first.segment.id, second.segment.id], groups: [[first.id, second.id]] },
+  });
+  expect([merged.status(), await merged.text()]).toEqual([200, expect.any(String)]);
+  await save(page.request, id, `${CODE(0.6)}\ncamera(2, { look: b, angle: 60 })`);
+  await page.goto(`/shots/${second.id}#previz`);
+  await expect(tab(page).getByText(`，镜头 ${second.number}`)).toBeVisible();
+  const cut = first.durationMs / 1000;
+  await expect.poll(async () => (await look(page)).frame).toBe(cut * 24);
+  await tab(page).getByRole('button', { name: '白模后退一帧' }).click();
+  await expect(tab(page).getByText(`，镜头 ${first.number}`)).toBeVisible();
+
+  const { version } = (await (await page.request.get(`/api/shots/${id}`)).json()) as Shot;
+  await page.request.patch(`/api/shots/${id}`, {
+    headers,
+    data: { version, saveId: crypto.randomUUID(), durationMs: first.durationMs + 1000 },
+  });
+  const warning = tab(page).getByText('照现在的时间改好');
+  await expect(warning).toBeInViewport();
+  const [above, below] = [await warning.boundingBox(), await canvas(page).boundingBox()];
+  expect(above?.y).toBeLessThan(below?.y ?? 0);
 });
 
 test('agent 改了一版，打开着的页面马上换上；能换回上一版、去掉、再选回来，放大看', async ({
   page,
 }) => {
+  // 换回来的那一版这时候才画成视频，要等十几秒。
+  test.setTimeout(90_000);
   await openReadyShot(page, { name: '白模的版本' });
   const id = shotIdOf(page);
   await save(page.request, id, CODE(0.6));
@@ -134,6 +181,8 @@ test('agent 改了一版，打开着的页面马上换上；能换回上一版�
 
   await tab(page).getByRole('button', { name: '去掉白模' }).click();
   await expect(tab(page).getByText('以前做过的还留着')).toBeVisible();
+  // 点过的按钮没有了，焦点还在旁边。
+  await expect(tab(page).getByRole('combobox', { name: '用哪一版' })).toBeFocused();
   await tab(page).getByRole('combobox', { name: '用哪一版' }).click();
   await page.getByRole('option', { name: /^第 2 版/ }).click();
   await expect(tab(page).getByRole('region', { name: '白模第 2 版' })).toBeVisible();

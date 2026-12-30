@@ -9,10 +9,12 @@ export const PREVIZ_SIZES: Record<AspectRatio, { width: number; height: number }
 };
 /** 代码最多多少字。一段 15 秒的打斗大约两千字。 */
 export const PREVIZ_CODE_MAX_LENGTH = 20_000;
-/** 每一段留最近这么多版，正在用的不算。 */
+/** 每一段留最近这么多版。主人看过的、正在用的，和他最近这么多句话各自最后的一版，另外留着。 */
 export const PREVIZ_VERSIONS_KEPT = 12;
 /** 一张拼图最多取几帧。 */
 export const PREVIZ_FRAMES_MAX = 16;
+/** 换个角度看：在场景外面，从哪一边。 */
+export const PREVIZ_SIDES = ['front', 'right', 'back', 'left', 'top'] as const;
 
 /** replaces 是看到的、现在用着的那一版，没有时为 null。对不上说明刚被别处换过。 */
 export const newPrevizInputSchema = z.strictObject({

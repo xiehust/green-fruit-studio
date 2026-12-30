@@ -20,6 +20,8 @@ export interface Moment {
   /** 一个地方在这个人胸口的坐标里，从两肩中间算起，按身高 1.7 米算。 */
   inReach(target: Target): Vec;
   holding: Holding;
+  /** 挥到几成就碰到了，停在那里。没有碰到是 1。 */
+  stopOf(swing: Action): number;
 }
 /** 手里拿着什么：没有，一只手、两只手拿着长的，一只手、两只手捧着圆的。 */
 export type Holding = 'none' | 'one' | 'two' | 'round' | 'armful';
@@ -172,7 +174,10 @@ const holding = (at: Vec, weapon: number[], two: boolean): Partly => ({
   ...(two ? {} : { leftArm: hand([0.18, -0.18, -0.3]) }),
 });
 
-function swinging({ time, options }: ActionOf<'swing'>): Acting {
+/** 举到最高、开始往下打，是几成的时候。 */
+export const SWING_TOP = 0.42;
+function swinging(action: ActionOf<'swing'>): Acting {
+  const { time, options } = action;
   const { style, amount } = options;
   const [from, to] = time;
   const more = (angle: number) => angle * amount;
@@ -229,7 +234,8 @@ function swinging({ time, options }: ActionOf<'swing'>): Acting {
   return {
     time,
     groups: ['torso', ...ARMS],
-    at: (t, { holding: held }) => (held === 'two' ? two : one)(progress(t, from, to)),
+    at: (t, { holding: held, stopOf }) =>
+      (held === 'two' ? two : one)(Math.min(progress(t, from, to), stopOf(action))),
   };
 }
 
@@ -331,10 +337,24 @@ function blocking({ time, options }: ActionOf<'block'>): Acting {
     // 横在前面，两手撑开。
     weapon: [0.02, 0.14, 0.99],
   };
+  // 一手拿的握在一头：往上挡的从右往左横过去，另一只手托着；平常的斜着竖在身前，左右扫过来的都挡得住。
+  const single: Partly = high
+    ? {
+        torso: [-6, 0, 0],
+        rightArm: hand([0.34, up, 0.36], [0.12, up - 0.3, 0.5]),
+        leftArm: hand([0.36, up + 0.08, -0.2], [0.14, up - 0.26, -0.42]),
+        weapon: [0.06, 0.18, -0.98],
+      }
+    : {
+        torso: [2, 0, 0],
+        rightArm: hand([0.38, -0.14, 0.14], [0.06, -0.34, 0.36]),
+        leftArm: hand([0.24, -0.16, -0.22]),
+        weapon: [0.14, 0.94, -0.3],
+      };
   return {
     time,
     groups: ['torso', ...ARMS],
-    at: (_, { holding: held }) => (held === 'one' || held === 'two' ? across : bare),
+    at: (_, { holding: held }) => (held === 'two' ? across : held === 'one' ? single : bare),
     weight: gradually(time),
   };
 }

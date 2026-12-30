@@ -27,6 +27,33 @@
   max-height: calc(100vh - 250px);
 }
 
+.previz-time {
+  position: relative;
+}
+
+/* 和滑块的左右留白一样，标的地方才对得上。 */
+.previz-cuts {
+  position: absolute;
+  inset: 0 6px;
+  pointer-events: none;
+}
+
+.previz-cuts i {
+  position: absolute;
+  top: calc(50% - 7px);
+  width: 2px;
+  height: 14px;
+  background: var(--text-2);
+  transform: translateX(-50%);
+}
+
+.previz-turning > div {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 52px;
+  gap: 8px;
+  align-items: center;
+}
+
 .previz-row {
   display: flex;
   flex-wrap: wrap;

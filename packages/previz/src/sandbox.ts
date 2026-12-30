@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import {
+  DefaultIntrinsics,
   newQuickJSWASMModuleFromVariant,
   type QuickJSContext,
   type QuickJSHandle,
@@ -45,34 +46,39 @@ export async function runCode(
     (name) => files[name] ?? { error: new Error('这里不能导入别的文件') },
     (_, name) => name,
   );
-  const context = runtime.newContext();
-  try {
-    const given = JSON.stringify({ duration, shots });
-    evaluate(
-      context,
-      `import { install } from './kit.ts';\nglobalThis.takeScene = install(globalThis, ${given});`,
-      'module',
-    ).dispose();
-    // 取结果用的那个函数先拿出来，不留在里面。
-    using take = context.getProp(context.global, 'takeScene');
-    evaluate(context, 'delete globalThis.takeScene; Object.freeze(JSON);', 'global').dispose();
+  // 白模用不到二进制数组。留着的话，上面的内存上限管不到它，一行循环就能占掉几 GB。
+  const context = runtime.newContext({ intrinsics: { ...DefaultIntrinsics, TypedArrays: false } });
+  const given = JSON.stringify({ duration, shots });
+  evaluate(
+    context,
+    `import { install } from './kit.ts';\nglobalThis.takeScene = install(globalThis, ${given});`,
+    'module',
+  ).dispose();
+  // 取结果用的先拿出来，不留在里面：agent 的代码可能把 JSON 换掉。
+  using take = context.getProp(context.global, 'takeScene');
+  using json = context.getProp(context.global, 'JSON');
+  using stringify = context.getProp(json, 'stringify');
+  evaluate(context, 'delete globalThis.takeScene;', 'global').dispose();
+  // 用完不收拾：整个线程马上就结束，出错的时候里面也收拾不干净。
+  return asCodeProblem(() => {
     evaluate(context, code, 'global').dispose();
     using scene = unwrap(context, context.callFunction(take, context.undefined));
-    using json = context.getProp(context.global, 'JSON');
-    using stringify = context.getProp(json, 'stringify');
     using text = unwrap(context, context.callFunction(stringify, context.undefined, scene));
-    const output = context.getString(text);
-    if (output.length > OUTPUT_MAX) throw new CodeError('写出来的内容太多了，请少写一些');
-    return readScene(JSON.parse(output), duration);
+    const written = context.getString(text);
+    if (written.length > OUTPUT_MAX) throw new CodeError('写出来的内容太多了，请少写一些');
+    return readScene(JSON.parse(written), duration);
+  });
+}
+
+const STRANGE = '代码写得太特别，读不出结果。请写简单一些：不要套很多层，也不要改自带的东西';
+/** 从跑 agent 的代码到读出结果，中间出的错都是它的代码引起的，例如括号套了几千层、抛出奇怪的东西。 */
+function asCodeProblem<T>(act: () => T): T {
+  try {
+    return act();
   } catch (error) {
+    if (error instanceof CodeError) throw error;
     if (error instanceof VocabularyError) throw new CodeError(error.message);
-    throw error;
-  } finally {
-    // 出错的时候里面可能还有没收拾的东西，整个线程马上就结束，不用管。
-    try {
-      context.dispose();
-      runtime.dispose();
-    } catch {}
+    throw new CodeError(STRANGE);
   }
 }
 
@@ -95,7 +101,8 @@ function explain(problem: unknown): string {
     string,
     unknown
   >;
-  const message = String(given.message ?? problem);
+  const message = typeof problem === 'string' ? problem : given.message;
+  if (typeof message !== 'string' || message.trim() === '') return STRANGE;
   if (message.includes('interrupted')) {
     return `代码跑了 ${TIME_MS / 1000} 秒还没有完，已经停下。看看是不是有停不下来的循环`;
   }
