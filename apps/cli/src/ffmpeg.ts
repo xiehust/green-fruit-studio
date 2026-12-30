@@ -43,9 +43,9 @@ export async function whatFfmpegLacks({ ffmpeg, ffprobe }: FfmpegPair): Promise<
         '-filter_complex',
         [
           '[0:v]scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,loop=-1:1,fps=8,trim=end_frame=9[scene]',
-          '[scene][1:v]overlay,fps=24,format=yuv420p[picture]',
+          '[scene][1:v]overlay,fps=24,tpad=stop_mode=clone:stop=1,format=yuv420p[picture]',
           '[2:a]aresample=48000,aformat=channel_layouts=mono,adelay=100[voice]',
-          '[voice]amix=inputs=1:normalize=0,apad,atrim=end_sample=48000,ebur128=metadata=1[sound]',
+          '[voice]amix=inputs=1:normalize=0,apad,atrim=end_sample=48000,alimiter=level=disabled,ebur128=metadata=1[sound]',
         ].join(';'),
         ...['-map', '[picture]', '-map', '[sound]', '-t', '1'],
         ...['-c:v', 'libx264', '-preset', 'veryfast', '-c:a', 'aac', '-movflags', '+faststart'],
@@ -61,6 +61,9 @@ export async function whatFfmpegLacks({ ffmpeg, ffprobe }: FfmpegPair): Promise<
     );
     const names = (JSON.parse(probed.stdout) as { streams: { codec_name: string }[] }).streams;
     if (names.map((one) => one.codec_name).join() !== 'h264,aac') return 'ffprobe 认不出做好的视频';
+    // 导出成片时，用它把编好的各个镜头接起来。
+    const { stdout: demuxers } = await run(ffmpeg, ['-v', 'error', '-demuxers'], options);
+    if (!/^\s*D\S*\s+concat\s/m.test(demuxers)) return '不能把几段视频接起来';
     const { stdout: decoders } = await run(ffmpeg, ['-v', 'error', '-decoders'], options);
     return /^\s*A\S+\s+mp3/m.test(decoders) ? null : '读不了 MP3';
   } catch (error) {

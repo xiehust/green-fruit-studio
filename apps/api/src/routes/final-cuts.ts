@@ -170,8 +170,21 @@ export function finalCutRoutes(
           .returning('media_id')
           .executeTakeFirst();
         if (!music) return null;
-        await trx.deleteFrom('media_files').where('id', '=', music.media_id).execute();
-        return music.media_id;
+        // 正在导出的还要用它的文件时，文件先留着，以后由 media:clean 清理。
+        const { numDeletedRows } = await trx
+          .deleteFrom('media_files')
+          .where('id', '=', music.media_id)
+          .where(({ not, exists, selectFrom }) =>
+            not(
+              exists(
+                selectFrom('export_files as used')
+                  .select('used.media_id')
+                  .whereRef('used.media_id', '=', 'media_files.id'),
+              ),
+            ),
+          )
+          .executeTakeFirst();
+        return numDeletedRows > 0n ? music.media_id : null;
       })
       .catch((error) => {
         if (!violatesForeignKey(error)) throw error;

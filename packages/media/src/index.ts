@@ -2,6 +2,7 @@ export {
   type AudioVideoInfo,
   convertMusic,
   convertRecording,
+  cutSound,
   DURATION_TOLERANCE_MS,
   describeAudioVideo,
   extractSound,
@@ -13,8 +14,17 @@ export {
   UnsuitableMediaError,
 } from './audio-video.ts';
 export { drawCaption, drawLabel } from './caption.ts';
+export {
+  encodePiece,
+  joinPieces,
+  type PieceFiles,
+  requireFrames,
+  StalledError,
+  saveTrack,
+} from './export-video.ts';
 export { cropImage, fitImage, inspectImage, UnsuitableImageError } from './image.ts';
 export { limitConcurrency } from './limit.ts';
+export { CueError, MusicError, mixSound } from './mix.ts';
 export { composeSheet, type SheetRow } from './sheet.ts';
 export {
   type ByteRange,
@@ -26,3 +36,4 @@ export {
 } from './store.ts';
 export { createThumbnails, NoPictureError } from './thumbnail.ts';
 export { type FoundVoices, findVoices, locate, type VoicePlace } from './voice-match.ts';
+export { writeZip, type ZipFile, ZipTooLargeError } from './zip.ts';

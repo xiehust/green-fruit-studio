@@ -10,6 +10,7 @@ import {
   rename,
   rm,
   stat,
+  statfs,
   writeFile,
 } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -42,6 +43,14 @@ export interface MediaStore {
   createTemporary(): Promise<string>;
   /** 删除这个时间之前留下的临时目录，都是进程被强行结束时没来得及删的。 */
   clearTemporary(before: Date): Promise<void>;
+  /**
+   * 一件要做很久的事自己的目录，同一个编号总是同一个，停下再来还在。做完由调用的人删掉。
+   */
+  openWorkspace(id: string): Promise<string>;
+  removeWorkspace(id: string): Promise<void>;
+  listWorkspaces(): Promise<string[]>;
+  /** 磁盘上还能写多少字节。 */
+  freeBytes(): Promise<number>;
   /** 列出这个时间之前写入的文件。 */
   listOlderThan(time: Date): Promise<string[]>;
 }
@@ -79,6 +88,7 @@ export async function createDiskMediaStore(directory: string): Promise<MediaStor
 
   /** 文件名不是编号，所以不会和媒体文件混在一起。 */
   const temporary = join(root, '.tmp');
+  const workspaces = join(root, '.exports');
   const pathOf = (id: string) => {
     if (!ID.test(id)) throw new Error('媒体文件的编号必须是小写的 uuid');
     return join(root, id);
@@ -140,6 +150,25 @@ export async function createDiskMediaStore(directory: string): Promise<MediaStor
         const info = await stat(path).catch(() => null);
         if (info && info.mtime < before) await rm(path, { recursive: true, force: true });
       }
+    },
+
+    async openWorkspace(id) {
+      pathOf(id);
+      const path = join(workspaces, id);
+      await mkdir(path, { recursive: true, mode: 0o700 });
+      return path;
+    },
+    async removeWorkspace(id) {
+      pathOf(id);
+      await rm(join(workspaces, id), { recursive: true, force: true });
+    },
+    async listWorkspaces() {
+      return (await readdir(workspaces).catch(() => [])).filter((name) => ID.test(name));
+    },
+
+    async freeBytes() {
+      const { bavail, bsize } = await statfs(root);
+      return bavail * bsize;
     },
 
     async remove(id) {
