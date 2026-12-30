@@ -6,6 +6,7 @@ run() {
   name=$1 cards=$2; shift 2
   docker run -d --name "$name" --gpus "\"device=$cards\"" --network host --shm-size=32g --ulimit memlock=-1:-1 \
     -e VLLM_WORKER_MULTIPROC_METHOD=spawn -e VLLM_OMNI_VIDEO_SYNC_TIMEOUT=7200 \
+    -e VLLM_OMNI_ASYNC_OUTPUT_TIMEOUT=7200 -e VLLM_OMNI_DLO_DP_WAVE_TIMEOUT=7200 \
     -v $D/m:/m:ro -v $D/hfcache:/root/.cache/huggingface -v /opt/h3:/cfg:ro --entrypoint vllm h3:run serve "$@"
 }
 case ${1:-} in draft|final|stop) ;; *) echo "usage: serve.sh draft|final|stop" >&2; exit 1;; esac
