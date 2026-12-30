@@ -3,12 +3,10 @@ import {
   type AgentBreakdownInput,
   type BreakdownInput,
   type ImageInput,
-  type ImagePromptInput,
   RECORDING_MODEL,
   type SpeechInput,
   snapshotHash,
   type VideoInput,
-  type WaitingImageInput,
 } from '@green-fruit/models';
 import {
   agentName,
@@ -27,7 +25,7 @@ import {
   readPendingVideosOf,
   readSeenImages,
 } from './pending.ts';
-import { attachResult, insertBreakdown, type ResultFile, retryBusy } from './transitions.ts';
+import { attachResult, insertBreakdown, type ResultFile } from './transitions.ts';
 
 interface JobBase {
   /** 同一次提交里的哪一项。 */
@@ -67,22 +65,14 @@ export interface NewImageJob extends JobBase, ForReference {
   target: ImageTarget;
   /** 报价时看过哪些出图任务，见 readSeenImages。锁住作品之后再核对，免得旧页面又花一次。 */
   seen: readonly string[];
-  /** 要等同一次提交的提示词整理好的，是 WaitingImageInput。 */
-  input: ImageInput | WaitingImageInput;
-}
-/** 把中文的描述整理成英文提示词。一次提交最多一个，等着它的图片整理好才开始。 */
-export interface NewImagePromptJob extends JobBase, ForReference {
-  kind: 'image_prompt';
-  textModelId: string;
-  input: ImagePromptInput;
+  input: ImageInput;
 }
 /** 做一个音色的试听。只属于作品，花的是它的预算。 */
 export interface NewVoiceSampleJob extends JobBase {
   kind: 'voice_sample';
   input: SpeechInput;
 }
-export type NewJob =
-  NewShotJob | NewBreakdownJob | NewImageJob | NewImagePromptJob | NewVoiceSampleJob;
+export type NewJob = NewShotJob | NewBreakdownJob | NewImageJob | NewVoiceSampleJob;
 
 /** 因为预算，或者刚刚又提交过，不能提交。message 可以直接显示。 */
 export class SubmissionError extends Error {
@@ -211,14 +201,10 @@ export async function submitJobs(
     }
     if (jobs.length === 0) return;
 
-    const isWaiting = (job: NewJob) => job.kind === 'image' && 'waiting' in job.input;
-    const promptJobId = jobs.some(isWaiting) ? await newJobId(trx) : null;
     const rows = await trx
       .insertInto('jobs')
       .values(
         jobs.map((job) => ({
-          ...(promptJobId && job.kind === 'image_prompt' ? { id: promptJobId } : {}),
-          prompt_job_id: isWaiting(job) ? promptJobId : null,
           request_id: requestId,
           request_item: job.item,
           work_id: workId,
@@ -284,12 +270,6 @@ async function requireApproval(
   }
 }
 
-/** 先拿到编号，同一次写入的别的任务才能引用它。由数据库产生，先后才和别的任务一致。 */
-async function newJobId(trx: Kysely<Database>): Promise<string> {
-  const { rows } = await sql<{ id: string }>`select uuidv7() as id`.execute(trx);
-  return (rows[0] as { id: string }).id;
-}
-
 /** 每种任务自己的几列：属于哪个镜头、哪一集剧本，还是哪个造型或地点。 */
 function columnsOf(job: NewJob) {
   switch (job.kind) {
@@ -301,12 +281,6 @@ function columnsOf(job: NewJob) {
       };
     case 'image':
       return { shot_number: null, image_target: job.target, ...ownerColumns(job.reference) };
-    case 'image_prompt':
-      return {
-        shot_number: null,
-        text_model_id: job.textModelId,
-        ...ownerColumns(job.reference),
-      };
     case 'voice_sample':
       return { shot_number: null };
     default:
@@ -403,35 +377,6 @@ export async function confirmHeldJobs(
     );
   });
 }
-
-/**
- * 供应商太忙停下的图，由人决定再试一次。先前的几次不知道有没有扣费，还占着，这次再占用一份，超过预算就不试。
- * 任务已经不是停下的样子时返回 false。
- */
-export const retryBusyJob = (
-  db: Kysely<Database>,
-  job: { id: string; workId: string; estimatedCents: number },
-  userId: string,
-): Promise<boolean> =>
-  retryBusy(db, job, userId, async (trx) => {
-    const { budget_limit_cents: limit } = await trx
-      .selectFrom('works')
-      .select('budget_limit_cents')
-      .where('id', '=', job.workId)
-      .forNoKeyUpdate()
-      .executeTakeFirstOrThrow();
-    if (limit === null) {
-      throw new SubmissionError('no_budget', '这部作品没有设置预算上限，没有再试');
-    }
-    const used = spentCents((await readSpending(trx, job.workId)).real);
-    const missing = used + job.estimatedCents - limit;
-    if (missing > 0) {
-      throw new SubmissionError(
-        'over_budget',
-        `超过预算，没有再试：预算上限 ${yuan(limit)}，已用和占用 ${yuan(used)}，再试一次要 ${yuan(job.estimatedCents)}，还差 ${yuan(missing)}`,
-      );
-    }
-  });
 
 /** 报价之后刚合成一段或拆开的，不能再为原来的段花钱：做好了也不能选用。 */
 async function requireSegmentsInUse(trx: Kysely<Database>, jobs: readonly NewJob[]) {

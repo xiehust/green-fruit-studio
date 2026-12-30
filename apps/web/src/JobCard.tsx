@@ -18,7 +18,7 @@ import {
   type VendorClue,
   VIDEO_MODE_LABELS,
 } from '@green-fruit/shared';
-import { Check, RotateCw, Wallet, X } from 'lucide-react';
+import { Check, RotateCw, X } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { api } from './api.ts';
@@ -27,7 +27,6 @@ import { LoadedView } from './LoadedView.tsx';
 import { approvalPath, heldPath } from './links.ts';
 import { MediaPlayer } from './MediaPlayer.tsx';
 import { describeCost, formatYuan } from './money.ts';
-import { type Offer, PriceHold } from './PriceHold.tsx';
 import { Problem } from './Problems.tsx';
 import { Badge, type Tone } from './ui/Badge.tsx';
 import { Button } from './ui/Button.tsx';
@@ -574,21 +573,11 @@ function DecideReceived({ job, onChanged }: { job: Job; onChanged: () => Promise
   );
 }
 
-/** 供应商太忙，停下来了：再花一次钱试，还是不出了。 */
+/** 以前用 Bedrock 出图时，供应商太忙停下来的。那个图片模型已经不能用了，只能结束，按账单记。 */
 function DecideBusy({ job, onChanged }: { job: Job; onChanged: () => Promise<void> }) {
   const { run, busy, problem } = useAction();
   const confirm = useConfirm();
-  const price = formatYuan(job.estimatedCents);
   const held = formatYuan(job.costCents);
-  const offer: Offer = {
-    text: `再试一次，${price}`,
-    items: [job.id, job.estimatedCents],
-    isReal: true,
-    // 这里没有可以选的，变了都要停。
-    isPicked: false,
-    choice: '',
-    facts: {},
-  };
   const decide = async (question: Question, what: string, path: string, body?: Resolution) => {
     if (!(await confirm(question))) return;
     await run(what, async () => {
@@ -605,68 +594,46 @@ function DecideBusy({ job, onChanged }: { job: Job; onChanged: () => Promise<voi
         供应商没有写明这种情况收不收费，所以试过的每一次都先按扣费算，占用预算 {held}
         。实际以账单为准。
       </p>
-      <PriceHold offer={offer}>
-        <div className="actions">
-          <Button
-            size="small"
-            icon={Wallet}
-            variant="paid"
-            disabled={busy}
-            onClick={() =>
-              void decide(
-                {
-                  title: `再花 ${price} 试一次？`,
-                  body: `出成了按 ${price} 记账。还是太忙的话，会自动再试两次，然后停下来问你。`,
-                  confirm: `花 ${price} 再试一次`,
-                  paid: true,
-                },
-                '再试一次',
-                'retry',
-              )
-            }
-          >
-            花 {price} 再试一次
-          </Button>
-          <Button
-            size="small"
-            disabled={busy}
-            onClick={() =>
-              void decide(
-                {
-                  title: '不出这一张了？',
-                  body: `不确定有没有扣费，会先按扣费记 ${held}，不能再改。账单里没有扣的，请选“账单里没有扣费”。`,
-                  confirm: `不出了，记 ${held}`,
-                  danger: true,
-                },
-                '结束',
-                'resolve',
-                { action: 'charged' },
-              )
-            }
-          >
-            不出了
-          </Button>
-          <Button
-            size="small"
-            variant="quiet"
-            disabled={busy}
-            onClick={() =>
-              void decide(
-                {
-                  title: '看过账单，确认没有扣费？',
-                  body: `会结束这一张，释放预算 ${held}。如果其实扣了，花费会漏记。`,
-                  confirm: '没有扣费，释放预算',
-                },
-                '释放预算',
-                'resolve',
-                { action: 'not_submitted' },
-              )
-            }
-          >
-            账单里没有扣费
-          </Button>
-        </div>
-      </PriceHold>
+      <div className="actions">
+        <Button
+          size="small"
+          disabled={busy}
+          onClick={() =>
+            void decide(
+              {
+                title: '不出这一张了？',
+                body: `不确定有没有扣费，会先按扣费记 ${held}，不能再改。账单里没有扣的，请选“账单里没有扣费”。`,
+                confirm: `不出了，记 ${held}`,
+                danger: true,
+              },
+              '结束',
+              'resolve',
+              { action: 'charged' },
+            )
+          }
+        >
+          不出了
+        </Button>
+        <Button
+          size="small"
+          variant="quiet"
+          disabled={busy}
+          onClick={() =>
+            void decide(
+              {
+                title: '看过账单，确认没有扣费？',
+                body: `会结束这一张，释放预算 ${held}。如果其实扣了，花费会漏记。`,
+                confirm: '没有扣费，释放预算',
+              },
+              '释放预算',
+              'resolve',
+              { action: 'not_submitted' },
+            )
+          }
+        >
+          账单里没有扣费
+        </Button>
+      </div>
       <Problem text={problem} />
     </Notice>
   );

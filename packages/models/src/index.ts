@@ -18,18 +18,11 @@ export {
   toContentChange,
   withoutSettled,
 } from './changes.ts';
-export { clipTokens, countTokens, PROMPT_TOKENS_MAX } from './clip-tokens.ts';
 export { estimateEpisode, SEGMENT_LIMITS, segmentLimitsOf } from './estimate.ts';
 export {
   BASE_IMAGE_FIT,
   BASE_IMAGE_MAX_RATIO,
-  beyondReach,
-  briefRetirement,
-  completeImage,
-  describeRetirement,
   describeSheet,
-  directProblems,
-  type FixedAvoid,
   findImageModel,
   guessSheet,
   IMAGE_MODELS,
@@ -42,15 +35,9 @@ export {
   type ImageRequest,
   type ImageVendor,
   imageConsoleOf,
-  isRetired,
-  isRetirementUrgent,
-  joinPrompt,
-  mergeAvoid,
-  NO_FIXED_AVOID,
   NoImageError,
   promptProblems,
   REFERENCE_FIT,
-  recipeOf,
   SEED_MAX,
   SIMULATED_IMAGE_MODEL,
   sheetAsset,
@@ -59,24 +46,17 @@ export {
   sourceFields,
   sourceProblem,
   styleAsset,
-  type WaitingImageInput,
   type WrittenParts,
-  withoutFixedAvoid,
 } from './image.ts';
 export { readImageAsset } from './image-assets.ts';
-export { describeBasis, directRecipe, directSize, editPrompt, joinDirect } from './image-direct.ts';
 export {
-  type CurrentPrompt,
-  checkImagePrompt,
-  IMAGE_PROMPT_VERSION,
+  describeBasis,
+  editPrompt,
   type ImagePromptBasis,
-  type ImagePromptInput,
   isSameBasis,
-  readImagePrompt,
-  restBeyond,
-  shortenRequest,
-  type WrittenImagePrompt,
-  writeImagePromptRequest,
+  joinPrompt,
+  recipeOf,
+  sizeOf,
 } from './image-prompt.ts';
 export { MINIMAX } from './minimax/sites.ts';
 export { isMinimaxVoice, toVoiceId } from './minimax/voice-id.ts';
@@ -137,7 +117,6 @@ export {
   textCents,
 } from './text-price.ts';
 export {
-  BusyError,
   checkMaterials,
   type Download,
   LinkExpiredError,

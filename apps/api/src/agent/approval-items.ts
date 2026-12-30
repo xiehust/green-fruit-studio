@@ -1,5 +1,4 @@
 import type { Database } from '@green-fruit/db';
-import { imageInputOf } from '@green-fruit/jobs';
 import {
   findVideoModel,
   type ImageInput,
@@ -7,7 +6,6 @@ import {
   MINIMAX,
   type SpeechInput,
   type VideoInput,
-  type WaitingImageInput,
 } from '@green-fruit/models';
 import {
   type ApprovalDetails,
@@ -170,27 +168,22 @@ function videoDetails({ snapshot, request }: VideoInput): ApprovalDetails {
   };
 }
 
-/** 给一个造型或地点出的几张图，要先整理提示词的，那一份钱也算在里面。 */
+/** 给一个造型或地点出的几张图。 */
 export function imageEntry(
   {
     kind,
     id,
     target,
     where,
-    priceUnknown,
   }: {
     kind: ReferenceKind;
     id: string;
     target: ImageTarget;
     /** 用哪家的哪个区域。 */
     where: string | null;
-    /** 整理提示词的模型没有填单价，算不出要多少钱。 */
-    priceUnknown: boolean;
   },
-  jobs: readonly RehearsedJob[],
+  images: readonly RehearsedJob[],
 ): Entry {
-  const images = jobs.filter((job) => job.kind === 'image');
-  const writing = jobs.find((job) => job.kind === 'image_prompt');
   const [image] = images;
   if (!image) throw new Error('试做的时候没有出图');
   const { title } = image.input as Pick<ImageInput, 'title'>;
@@ -201,22 +194,12 @@ export function imageEntry(
       modelLabel: image.model_label,
       simulated: image.simulated,
       free: false,
-      how: [
-        IMAGE_TARGET_LABELS[target],
-        `${images.length} 张`,
-        writing &&
-          `先请 ${writing.model_label} 整理提示词${priceUnknown ? '' : `（${yuan(writing.estimated_cents)}）`}`,
-      ]
-        .filter(Boolean)
-        .join(' · '),
+      how: `${IMAGE_TARGET_LABELS[target]} · ${images.length} 张`,
       consoleUrl: image.simulated ? null : imageConsoleOf(image.model_label),
       makes: { kind: 'image', count: images.length },
-      cents: jobs.reduce((sum, job) => sum + job.estimated_cents, 0),
-      isPriceUnknown: writing !== undefined && priceUnknown,
-      warnings:
-        writing && priceUnknown
-          ? ['整理提示词的语言模型没有填单价，这一份的钱没有算进去，一般是几分钱']
-          : [],
+      cents: images.reduce((sum, job) => sum + job.estimated_cents, 0),
+      isPriceUnknown: false,
+      warnings: [],
       target: { page: kind, id },
       hasDetails: true,
     },
@@ -225,27 +208,15 @@ export function imageEntry(
 }
 
 function imageDetails(job: RehearsedJob): ApprovalDetails {
-  const input = imageInputOf(job);
-  if (input) {
-    const { base, basis, prompt, avoid } = input;
-    return {
-      references: 'mediaId' in base ? [{ mediaId: base.mediaId, label: basis }] : [],
-      lines: [],
-      prompt,
-      notes: [basis, avoid && `不要出现：${avoid}`].filter(Boolean),
-    };
-  }
-  const { based, source } = (job.input as WaitingImageInput).waiting;
+  const { base, basis, references = [], prompt } = job.input as ImageInput;
   return {
-    references:
-      based && 'mediaId' in based.base ? [{ mediaId: based.base.mediaId, label: based.basis }] : [],
+    references: [
+      'mediaId' in base ? [{ mediaId: base.mediaId, label: basis }] : [],
+      references,
+    ].flat(),
     lines: [],
-    prompt: '',
-    notes: [
-      '提交之后，先把下面的描述整理成英文提示词，再照着画',
-      ...[source.appearance, source.description].flatMap((text) => (text?.trim() ? [text] : [])),
-      ...(source.style.description.trim() ? [`画风：${source.style.description}`] : []),
-    ],
+    prompt,
+    notes: [basis],
   };
 }
 

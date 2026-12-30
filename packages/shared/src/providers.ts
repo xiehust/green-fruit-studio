@@ -89,7 +89,7 @@ export function normalizeBaseUrl(value: string, protocol: AddressedProtocol): st
 export const allowsLoopback = (protocol: Protocol) => protocol === 'self_hosted_magi';
 
 /** 流程里需要模型的一步。每个用途有一个默认模型，按要用哪一类模型分开。 */
-export const TEXT_PURPOSES = ['split_script', 'image_prompt'] as const;
+export const TEXT_PURPOSES = ['split_script'] as const;
 export type TextPurpose = (typeof TEXT_PURPOSES)[number];
 export const PICTURE_PURPOSES = ['look_image', 'location_image'] as const;
 export type PicturePurpose = (typeof PICTURE_PURPOSES)[number];
@@ -99,15 +99,9 @@ export const isPicturePurpose = (purpose: Purpose): purpose is PicturePurpose =>
   (PICTURE_PURPOSES as readonly string[]).includes(purpose);
 export const PURPOSE_LABELS: Record<Purpose, string> = {
   split_script: '拆剧本',
-  image_prompt: '整理生图提示词',
   look_image: '角色定稿图',
   location_image: '地点定稿图',
 };
-/** 没有单独选时跟着哪个用途。没有写的就是还没选。 */
-export const PURPOSE_FOLLOWS: Partial<Record<Purpose, TextPurpose>> = {
-  image_prompt: 'split_script',
-};
-
 /** 要求模型只输出 JSON 的三种办法，从最可靠的排起。 */
 export const FORMAT_LEVELS = ['json_schema', 'json_object', 'prompt'] as const;
 export type FormatLevel = (typeof FORMAT_LEVELS)[number];
@@ -360,10 +354,4 @@ export interface ImageModelOption {
   cents: Record<PicturePurpose, number | null>;
   /** 是怎么换算的，例如“0.07 美元一张，按 1 美元 = 8 元算”。 */
   priceNote: string;
-  /** 供应商停用它的日期，例如 2027-05-09。没有公布时为 null。 */
-  retiresOn: string | null;
-  /** 已经停用，不能选。 */
-  retired: boolean;
-  /** 快停用时的提醒，可以直接显示。 */
-  notice: string | null;
 }

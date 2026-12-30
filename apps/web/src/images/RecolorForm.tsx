@@ -19,7 +19,7 @@ import { useSubmission } from '../useSubmission.ts';
 import { usePayConfirm } from './usePayConfirm.ts';
 import { countsOf, modelFacts, unitOf } from './words.ts';
 
-/** 选“自己写英文”。 */
+/** 选“自己写”。 */
 const OTHER = '另外';
 
 /** 给一张图里的一样东西换颜色，其余不变，得到新的一张。颜色串到别处时用它改回来。 */
@@ -138,7 +138,7 @@ export function RecolorForm({
   );
 }
 
-/** 常用的选中文就行，发出去的是英文；列表里没有的自己写英文。 */
+/** 常用的直接选，列表里没有的自己写。 */
 function WordPicker({
   label,
   words,
@@ -146,9 +146,9 @@ function WordPicker({
   onChange,
 }: {
   label: string;
-  words: Readonly<Record<string, string>>;
+  words: readonly string[];
   value: string;
-  onChange: (english: string) => void;
+  onChange: (word: string) => void;
 }) {
   const [picked, setPicked] = useState('');
   return (
@@ -158,16 +158,16 @@ function WordPicker({
         value={picked}
         options={[
           { value: '', label: '请选择' },
-          ...Object.keys(words).map((word) => ({ value: word, label: word })),
-          { value: OTHER, label: '列表里没有，自己写英文' },
+          ...words.map((word) => ({ value: word, label: word })),
+          { value: OTHER, label: '列表里没有，自己写' },
         ]}
         onChange={(word) => {
           setPicked(word);
-          onChange(words[word] ?? '');
+          onChange(word === OTHER ? '' : word);
         }}
       />
       {picked === OTHER && (
-        <TextField label={`${label}（英文）`} value={value} onChange={onChange} maxLength={100} />
+        <TextField label={`${label}（自己写）`} value={value} onChange={onChange} maxLength={100} />
       )}
     </div>
   );

@@ -2,7 +2,6 @@ import { readFile } from 'node:fs/promises';
 import { imageInputOf, transitions } from '@green-fruit/jobs';
 import {
   BASE_IMAGE_FIT,
-  BusyError,
   type ImageInput,
   type ImageVendor,
   NeedsTopUpError,
@@ -16,11 +15,6 @@ import { type Context, isDatabaseError, type JobRow, messageOf, persist } from '
 import { fitForModel } from './materials.ts';
 import { backoff, findReceived, saveResult } from './results.ts';
 
-/**
- * 供应商太忙时，隔几个 retryMs 再试。平常 retryMs 是 2 秒，所以是 10 秒和 1 分钟，一共试 3 次。没有写明收不收费，
- * 所以不多试，也不连着试。
- */
-const BUSY_RETRIES = [5, 30];
 /** 限流或者连不上，最多等几个 retryMs，平常是 10 分钟。确定没有执行，但也不能没完没了，几小时后才突然扣费。 */
 const REFUSED_RETRIES = 300;
 const GIVEN_UP = '试了 10 分钟都不行，没有出图，这几次没有扣费。请过一会儿再出';
@@ -36,8 +30,7 @@ export async function generateImage(
 ): Promise<void> {
   const { db, signal } = context;
   const input = imageInputOf(job);
-  // 数据库不让没有整理好提示词的开始，所以一定有。
-  if (!input) throw new Error('提示词还没有整理好');
+  if (!input) throw new Error('没有写要画什么');
   let images: Uint8Array[];
   try {
     images = await readImages(context, job, input);
@@ -61,14 +54,6 @@ export async function generateImage(
         await transitions.fail(db, sent, problem);
         if (job.provider_id) await transitions.failQueuedOf(db, job.provider_id, problem);
         return;
-      }
-      if (error instanceof BusyError) {
-        // 由人决定再试的，重新从第一次数起。
-        const wait = BUSY_RETRIES[job.busy_refusals % (BUSY_RETRIES.length + 1)];
-        const delayMs = wait === undefined ? null : wait * context.retryMs;
-        await transitions.refuseBusy(db, sent, reason, delayMs);
-        // 提交的时候要求过取消：不再试。太忙的可能扣过费，停下等人决定。
-        return transitions.cancelUnsent(db, job.id);
       }
       if (error instanceof RetryLaterError) {
         const waitedMs = Date.now() - (job.refused_since?.getTime() ?? Date.now());

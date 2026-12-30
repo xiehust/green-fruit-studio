@@ -99,7 +99,7 @@ export const generateTools: Tool[] = [
             ? `${name}现在不能出图：${problem}。`
             : state.model.simulated
               ? `${name}的 ${count} 张图是模拟的，不花钱。`
-              : `${name}的 ${count} 张图会真的花钱，每张 ${yuan(target.cents)}${isWritten(state) ? '' : '，另外要先整理提示词'}。`,
+              : `${name}的 ${count} 张图会真的花钱，每张 ${yuan(target.cents)}。`,
         ),
       ];
       const isReal =
@@ -189,13 +189,11 @@ export const generateTools: Tool[] = [
 
   writeTool({
     name: 'change_jobs',
-    title: '取消或再试任务',
+    title: '取消任务，或者接着交',
     description:
-      '取消还没有开始的、再试供应商太忙停下的，或者让余额不足停下、又变了的接着交。模拟的直接取消；真实的都会变成“等主人批准”，和 generate 一样。写着“状态不明”的，只能由主人在网页上处理。',
+      '取消还没有开始的，或者让余额不足停下、又变了的接着交。模拟的直接取消；真实的都会变成“等主人批准”，和 generate 一样。写着“状态不明”的，只能由主人在网页上处理。',
     input: z.strictObject({
-      do: z
-        .enum(['cancel', 'retry', 'resume'])
-        .describe('cancel、retry 填 jobIds 或 batchId；resume 填 workId'),
+      do: z.enum(['cancel', 'resume']).describe('cancel 填 jobIds 或 batchId；resume 填 workId'),
       jobIds: z.array(z.uuid()).max(100).default([]),
       batchId: z.uuid().optional(),
       workId: z.uuid().optional(),
@@ -206,13 +204,10 @@ export const generateTools: Tool[] = [
         requireWords(words);
         return propose(call, { kind: 'resume', workId });
       }
-      const jobs = await findJobs(call, { jobIds, batchId, action });
+      const jobs = await findJobs(call, { jobIds, batchId });
       if (jobs.some(({ simulated }) => !simulated)) {
         requireWords(words);
         return propose(call, { kind: action, jobIds: jobs.map(({ id }) => id) });
-      }
-      if (action === 'retry') {
-        throw new ApiError(409, 'not_ready', '模拟的不用再试，用 generate 重新提交');
       }
       for (const { id } of jobs) await call<Job>('POST', `/api/jobs/${id}/cancel`);
       const own = jobs[0]?.workId ?? null;
@@ -502,8 +497,6 @@ async function readQuotes(
   return { shots, images };
 }
 const imageUrl = (kind: ImageQuote['kind'], id: string) => `/api/${kind}s/${id}`;
-/** 提示词已经整理好，描述也没有再改过。 */
-const isWritten = (state: ImageGeneration) => state.draft.auto?.current === true;
 
 const submitShots = (call: Call, { images, ...options }: Options, quote: BatchQuote) =>
   call<BatchProgress>('POST', '/api/batches', {
@@ -519,7 +512,7 @@ async function submitImage(call: Call, { kind, id, count, target }: ImageQuote):
     ...{ requestId, count },
     fingerprint: target.fingerprint,
     target: target.target,
-    ...{ manual: null, revise: null, carry: null, sheet: null },
+    ...{ manual: null, revise: null, sheet: null },
   });
   return jobs.filter((job) => job.requestId === requestId).toReversed();
 }
@@ -602,16 +595,12 @@ function summarize(quote: BatchQuote) {
   };
 }
 
-// ---- 取消和再试 ----
+// ---- 取消 ----
 
 /** 要动的几个任务。填 batchId 时，是那一次里还能动的全部。 */
 async function findJobs(
   call: Call,
-  {
-    jobIds,
-    batchId,
-    action,
-  }: { jobIds: string[]; batchId: string | undefined; action: 'cancel' | 'retry' },
+  { jobIds, batchId }: { jobIds: string[]; batchId: string | undefined },
 ): Promise<Job[]> {
   if (!batchId) {
     if (jobIds.length === 0) throw new ApiError(400, 'invalid_input', '请填 jobIds 或者 batchId');
@@ -621,12 +610,9 @@ async function findJobs(
   }
   const { workId } = await call<BatchProgress>('GET', `/api/batches/${batchId}`);
   const { jobs } = await call<WorkJobs>('GET', `/api/works/${workId}/jobs`);
-  const own = jobs.filter(
-    (job) => job.requestId === batchId && (action === 'cancel' ? job.canCancel : job.isBusy),
-  );
+  const own = jobs.filter((job) => job.requestId === batchId && job.canCancel);
   if (own.length === 0) {
-    const what = action === 'cancel' ? '能取消的，都已经交出去或者有结果了' : '太忙停下、能再试的';
-    throw new ApiError(409, 'not_ready', `这一次里没有${what}`);
+    throw new ApiError(409, 'not_ready', '这一次里没有能取消的，都已经交出去或者有结果了');
   }
   return own;
 }

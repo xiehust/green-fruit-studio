@@ -4,7 +4,6 @@ import {
   type ModelSettings,
   type PicturePurpose,
   type Provider,
-  PURPOSE_FOLLOWS,
   PURPOSE_LABELS,
   type PurposeSettings,
   type TextModelSettings,
@@ -14,7 +13,6 @@ import {
 import {
   CircleCheck,
   FileText,
-  Languages,
   type LucideIcon,
   MapPin,
   Mic,
@@ -45,7 +43,6 @@ import {
   KIND_LABELS,
   kindsOf,
   type ModelKind,
-  purposeOf,
   speechProvider,
 } from './kinds.ts';
 import { formatUnitPrice, priceNoticeId } from './ModelForm.tsx';
@@ -230,10 +227,6 @@ const TEXT_PURPOSE_NOTES: Record<TextPurpose, { icon: LucideIcon; what: string }
     icon: FileText,
     what: '把剧本拆成场和镜头。台词由程序逐字核对，模型改不了原文。',
   },
-  image_prompt: {
-    icon: Languages,
-    what: '出图之前，把角色和地点的中文描述整理成图片模型看得懂的英文。',
-  },
 };
 
 function TextCard({
@@ -245,49 +238,38 @@ function TextCard({
   const { save, busy, problem } = useSaveChoice(onChanged);
   const { icon, what } = TEXT_PURPOSE_NOTES[purpose];
   const title = PURPOSE_LABELS[purpose];
-  const leader = PURPOSE_FOLLOWS[purpose];
   const models = settings.providers.flatMap((provider) =>
     provider.models.map((model) => ({ provider, model, off: isOff(provider, model) })),
   );
   const own = saved.modelId;
-  const usedId = own ?? (leader && purposeOf(settings, leader)?.modelId) ?? null;
-  const used = models.find(({ model }) => model.id === usedId);
+  const used = models.find(({ model }) => model.id === own);
   const options = models.filter(({ model, off }) => !off || model.id === own);
-  const unset = leader ? `跟着“${PURPOSE_LABELS[leader]}”` : '模拟模型（不联网，不花钱）';
 
   const choose = (id: string) => {
     if (id === (own ?? '')) return;
     const chosen = models.find(({ model }) => model.id === id);
-    const to = chosen ? `改用 ${chosen.model.name}` : leader ? unset : '改用模拟模型';
+    const to = chosen ? `改用 ${chosen.model.name}` : '改用模拟模型';
     void save(`/api/purposes/${purpose}`, saved, { modelId: id || null }, `${title}${to}`);
   };
   return (
-    <Card {...{ title, what, icon, busy, problem }} state={textState(used, leader)}>
-      {!used &&
-        (leader ? (
-          <Notice tone="warning">
-            <p>
-              <strong>现在没有模型可以用，</strong>
-              因为“{PURPOSE_LABELS[leader]}”也还没有选。出图时要自己写英文的提示词。
-            </p>
-          </Notice>
-        ) : (
-          <Notice tone="warning">
-            <p>
-              <strong>现在是模拟的，不会真的拆。</strong>
-              它只认剧本的格式，不理解剧情，画面描述直接照抄原文。
-            </p>
-            <AgentCanSplit say="启动漫剧 studio，帮我拆剧本" />
-          </Notice>
-        ))}
+    <Card {...{ title, what, icon, busy, problem }} state={textState(used)}>
+      {!used && (
+        <Notice tone="warning">
+          <p>
+            <strong>现在是模拟的，不会真的拆。</strong>
+            它只认剧本的格式，不理解剧情，画面描述直接照抄原文。
+          </p>
+          <AgentCanSplit say="启动漫剧 studio，帮我拆剧本" />
+        </Notice>
+      )}
       {options.length === 0 ? (
-        !leader && <AddFirst kind="text" settings={settings} />
+        <AddFirst kind="text" settings={settings} />
       ) : (
         <Select
           label="用哪个模型"
           value={own ?? ''}
           options={[
-            { value: '', label: unset },
+            { value: '', label: '模拟模型（不联网，不花钱）' },
             ...options.map(({ provider, model, off }) => ({
               value: model.id,
               label: `${provider.name} · ${model.name}${off ? '（已停用）' : ''}`,
@@ -296,17 +278,9 @@ function TextCard({
           onChange={choose}
         />
       )}
-      {used && !own && (
-        <p className="hint">
-          现在用的是 {used.provider.name} · {used.model.name}。
-        </p>
-      )}
       {used?.off && (
         <Notice tone="warning">
-          <p>
-            这个模型或它的供应商已经停用，现在不能{purpose === 'split_script' ? '拆剧本' : '整理'}
-            。请恢复它，或者换一个。
-          </p>
+          <p>这个模型或它的供应商已经停用，现在不能拆剧本。请恢复它，或者换一个。</p>
         </Notice>
       )}
       {used && !used.off && !used.model.lastTest?.ok && (
@@ -322,9 +296,8 @@ function TextCard({
 
 function textState(
   used: { provider: Provider; model: TextModelSettings; off: boolean } | undefined,
-  leader: TextPurpose | undefined,
 ) {
-  if (!used) return leader ? { tone: 'warn' as const, text: '没有模型' } : SIMULATED;
+  if (!used) return SIMULATED;
   if (isTextBroken(used.provider, used.model)) return UNUSABLE;
   if (!used.model.lastTest) return { text: '没测试过' };
   return used.model.lastTest.ok ? USABLE : { tone: 'bad' as const, text: '测试没有通过' };
@@ -373,13 +346,13 @@ function PictureCard({
         provider,
         model,
         key: `${provider.id}/${model.id}`,
-        off: model.retired || provider.disabledAt !== null,
+        off: provider.disabledAt !== null,
       })),
   );
   const ownKey = saved.image ? `${saved.image.providerId}/${saved.image.modelId}` : '';
   const used = all.find(({ key }) => key === ownKey);
   const options = all.filter(({ key, off }) => !off || key === ownKey);
-  const isUnusable = used && isImageBroken(used.provider, used.model);
+  const isUnusable = used && isImageBroken(used.provider);
 
   const choose = (key: string) => {
     if (key === ownKey) return;
@@ -409,7 +382,7 @@ function PictureCard({
           value={ownKey}
           options={[
             { value: '', label: '模拟模型（不联网，不花钱）' },
-            ...(saved.image && !used ? [{ value: ownKey, label: '已经没有的模型' }] : []),
+            ...(saved.image && !used ? [{ value: ownKey, label: '以前选的，已经不能用了' }] : []),
             ...options.map(({ provider, model, key, off }) => ({
               value: key,
               label: `${provider.name} · ${model.label}${off ? '（现在不能用）' : ''}`,
@@ -418,12 +391,20 @@ function PictureCard({
           onChange={choose}
         />
       )}
-      {isUnusable && !used.model.retired && (
+      {saved.image && !used && (
+        <Notice tone="warning">
+          <p>
+            <strong>以前选的图片模型已经不能用了，请重新选一个。</strong>
+            选好之前不能出图。以前出好的图、定稿和花费都还在。
+          </p>
+          {options.length === 0 && <AddFirst kind="image" settings={settings} />}
+        </Notice>
+      )}
+      {isUnusable && (
         <Notice tone="warning">
           <p>供应商“{used.provider.name}”已经停用，或者密钥要重新填，现在不能出图。</p>
         </Notice>
       )}
-      {used?.model.notice && <p className="hint warning-text">{used.model.notice}</p>}
       {used && (
         <p className="hint">
           每张 {formatYuan(used.model.cents[purpose] ?? 0)}（{used.model.priceNote}）。

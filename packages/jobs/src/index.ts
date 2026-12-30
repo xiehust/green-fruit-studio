@@ -17,7 +17,6 @@ export {
 export { imageInputOf, isBusy, readJobs, referenceOf, stallOf } from './read.ts';
 export {
   concludeBreakdown,
-  concludeImagePrompt,
   INTERRUPTED,
   RECOVER_ATTEMPTS_MAX,
   recoverInterrupted,
@@ -31,10 +30,8 @@ export {
   confirmHeldJobs,
   type NewBreakdownJob,
   type NewImageJob,
-  type NewImagePromptJob,
   type NewJob,
   type NewShotJob,
-  retryBusyJob,
   SubmissionError,
   submitJobs,
 } from './submit.ts';

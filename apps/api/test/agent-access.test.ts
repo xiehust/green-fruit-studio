@@ -132,7 +132,6 @@ test('密钥、供应商、预算、成员、花钱和状态不明的处理都�
     ['POST', '/api/shots/:id/speech'],
     ['POST', '/api/episodes/:id/batches'],
     ['POST', '/api/jobs/:id/resolve'],
-    ['POST', '/api/jobs/:id/retry'],
     ['POST', '/api/jobs/:id/resume'],
     ['POST', '/api/jobs/:id/stop-waiting'],
     ['DELETE', '/api/shots/:id'],

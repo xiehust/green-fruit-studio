@@ -1,5 +1,4 @@
-/** 真实的图片模型：Bedrock 上的 Stability。会联网，只在服务器上用。 */
-export { createStabilityVendor } from './bedrock.ts';
+/** 真实的图片模型。会联网，只在服务器上用。 */
 export {
   type ChosenImageModel,
   chooseImageModel,

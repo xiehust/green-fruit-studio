@@ -132,7 +132,6 @@ export const APPROVAL_ROUTES: ReadonlyMap<string, Guard> = new Map([
   ['POST /api/batches', ANY],
   ['POST /api/looks/:id/generated-images', ANY],
   ['POST /api/locations/:id/generated-images', ANY],
-  ['POST /api/jobs/:id/retry', ANY],
   ['POST /api/jobs/:id/cancel', ANY],
   ['POST /api/works/:id/held-jobs/confirm', ANY],
 ]);
