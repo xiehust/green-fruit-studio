@@ -8,9 +8,11 @@ import { replaceFile } from './files.ts';
 import type { Home } from './home.ts';
 import { describeImported, importFrom } from './import.ts';
 import { lockStudio } from './lock.ts';
+import { refuseIfMoved } from './moved.ts';
 import { checkSocketPath, createCluster, withPostgres } from './postgres.ts';
 import { Problem } from './problem.ts';
 import { isPackaged, switchToThisProgram } from './programs.ts';
+import { restoreFresh } from './restore.ts';
 import { ensureSecrets, OPTIONS_TEMPLATE } from './settings.ts';
 import { ensureFfmpeg, ensureNode, ensurePostgres } from './tools.ts';
 
@@ -22,6 +24,8 @@ export interface SetupOptions {
   username?: string | undefined;
   /** 不建新的数据，从这个旧的代码目录搬过来，见 import.ts。 */
   fromDocker?: string | undefined;
+  /** 不建新的数据，用这份备份里的。换电脑时用。 */
+  fromBackup?: string | undefined;
   /** 旧的里面少了文件、密钥解不开，也照样搬。 */
   ignoreMissing?: boolean;
 }
@@ -63,19 +67,22 @@ export function claimHome(home: Home): void {
  */
 export async function setUp(
   home: Home,
-  { files, yes, username, fromDocker, ignoreMissing = false }: SetupOptions,
+  { files, yes, username, fromDocker, fromBackup, ignoreMissing = false }: SetupOptions,
 ): Promise<void> {
   refuseRoot();
   claimHome(home);
   const lock = lockStudio(home);
   if (!lock) throw new Problem('studio 正在运行。请先执行 gfs stop');
   try {
+    if (fromDocker !== undefined || fromBackup !== undefined) refuseIfMoved(home);
     await refuseLeftovers(home);
     await ensureTools(home, { files, yes });
     if (fromDocker !== undefined) {
       console.log(
         describeImported(await importFrom(home, fromDocker, { ignoreMissing })).join('\n'),
       );
+    } else if (fromBackup !== undefined) {
+      console.log((await restoreFresh(home, fromBackup)).join('\n'));
     } else {
       await createData(home, username);
     }

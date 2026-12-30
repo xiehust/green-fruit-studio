@@ -184,7 +184,9 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 换掉整份数据只用 `swapData`；更新的每一步先用 `writePending` 记下，断电之后由 `finishPending` 接着做完或换回来。`pending.json` 和 `state.json` 新旧两版程序都要读，只能加可选的内容。
   - 更新时最后才启动后台。在它之前失败的，原样换回来；它启动过的，照恢复备份处理。
   - 恢复备份之后，还没有交给供应商的真实任务一个也不能自动再交，由 `settleRestored` 改成要人处理的。加了新的任务种类或新的“等着再交”的状态，也要在那里处理。给人看的说明里，自己部署的（`isFreeJob`）和要花钱的分开写。
-  - 从 Docker 版搬过来（`import.ts`）对旧的只读，照旧数据库执行过的迁移建一个结构一样的，逐表核对之后才升级（自动算出来的列不写），所以合并过的迁移不能改。测试用的旧数据在 `test/fixtures/studio-0010`。
+  - 换电脑（`move.ts`、`backup.ts` 的 `--portable`，[ADR 0025](docs/adr/0025-portable-backups-are-rows.md)）和从 Docker 版搬过来，读写和核对都用 `tables.ts`。它从数据库里问有哪些表和列，新加的表不用另外写；自己算出来的列只核对、不写；不要用自动编号的列（`serial`、`identity`），它会拒绝。`data` 里的新文件会自动带上。
+  - 搬走之后留下 `moved.json`，这一套不能再启动。新的会启动它、或者往里面放内容的命令，先调用 `refuseIfMoved`。换了电脑就用不了的新设置，例如用本机身份的，加进 `left-behind.ts`。
+  - 从 Docker 版搬过来（`import.ts`）对旧的只读，照旧数据库执行过的迁移建一个结构一样的，逐表核对之后才升级，所以合并过的迁移不能改。测试用的旧数据在 `test/fixtures/studio-0010`。
   - 读自己的网页用 `readLocal`，不用 `fetch`：设了代理时，`fetch` 连本机的也交给代理。
   - 更新时，管理进程在全部能用之后清掉 `pending.json`。从那时起新的一版可能已经有新做的内容，绝不能再自动换回去，换之前都要先看它还在不在。
   - 传给服务的环境变量由 `serviceEnv` 列出，新的设置加进 `OPTION_NAMES`；新的数据文件放在 `data` 里，备份才会带上。

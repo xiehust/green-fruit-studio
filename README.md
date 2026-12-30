@@ -35,7 +35,7 @@ codex plugin add green-fruit@green-fruit
 | 准备什么账号   | 先试用什么都不用准备，画面和声音用模拟的。让 agent 做，要有 Claude Code 或 Codex。真的出视频，要 [Sand.ai 开放平台](https://platform.sandai.cn)的账号，实名认证并充值；图片先自己上传，或者用 Bedrock 上的图片模型（可选，要 AWS 账号）                |
 | 大约花多少钱   | studio 本身不收钱。MAGI-2 出视频每秒 0.3 元（慢慢排队）或 0.5 元（马上排），一个 5 秒的镜头 1.5 到 2.5 元；常常要出两三次才挑得到。自己上传的图不花钱，用 Bedrock 出图一张约 0.5 元。花真钱之前都写明多少钱，要你点了才花，或者你先给过 agent 一笔额度 |
 | 数据在哪里     | 全在这台电脑的 `~/.green-fruit` 里，网页只有这台电脑自己能打开。生成时，用到的文字、图片和录音会发给你选的那家模型                                                                                                                                     |
-| 怎样更新、备份 | `~/.green-fruit/bin/gfs update`，会先自动备份；自己备份用 `gfs backup`                                                                                                                                                                                 |
+| 怎样更新、备份 | `~/.green-fruit/bin/gfs update`，会先自动备份；自己备份用 `gfs backup`；[换电脑](docs/install.md#换电脑)用 `gfs move`                                                                                                                                  |
 | 怎样卸掉       | 先 `~/.green-fruit/bin/gfs stop`，再删掉 `~/.green-fruit`。**作品也在里面**。装过插件的，先照[说明](docs/install.md#卸掉)去掉插件                                                                                                                      |
 | 现在还不行的   | 还不能把选好的镜头合成一个成片文件；角色的配音还是模拟的提示音，真的声音要自己录了上传；真的 MAGI-2 接口还没有用付费的账号试过                                                                                                                         |
 
