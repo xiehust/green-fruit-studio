@@ -29,8 +29,18 @@ const SETTLED_MS = 1000;
 /** 解不开的字最多占这么多。网上的小说常有几个坏字。 */
 const TOLERANCE = 0.001;
 const SYSTEM_DIRECTORIES = ['/etc', '/private/etc', '/proc', '/sys', '/dev', '/run/secrets'];
-const SECRETS =
-  /-----BEGIN [A-Z ]{0,40}PRIVATE KEY|\bAKIA[0-9A-Z]{16}\b|aws_secret_access_key|\bgh[pousr]_[A-Za-z0-9]{30}|\bsk-[A-Za-z0-9_-]{24}/i;
+/** 常见的几种，认不全。 */
+const SECRETS = [
+  /-----BEGIN [A-Z ]{0,40}PRIVATE KEY/,
+  /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/,
+  /\b(?:gh[pousr]_[A-Za-z0-9]{30}|github_pat_[A-Za-z0-9_]{30}|sk-[A-Za-z0-9_-]{24}|xox[abeoprs]-[A-Za-z0-9-]{10})/,
+  // JWT。
+  /\beyJ[A-Za-z0-9_-]{10,2000}\.eyJ[A-Za-z0-9_-]{10}/,
+  // 带密码的地址。
+  /\b[a-z][a-z0-9+]{1,20}:\/\/[^\s:/@]{1,100}:[^\s/@]{3,200}@/i,
+  // DB_PASSWORD=……、aws_secret_access_key = ……
+  /\b\w{0,40}(?:password|passwd|secret|token|api_?key|access_key)\w{0,40}["']?\s?[=:]\s?["']?[A-Za-z0-9+/_.!@#$%^&*-]{8}/i,
+];
 
 const SAVE_AS: Record<string, string> = {
   '.docx': '请主人在 Word 里“另存为”纯文本（.txt），编码选 UTF-8；WPS 和“文本编辑”也可以',
@@ -45,15 +55,18 @@ export async function readOwnerFile<T extends OwnerFile>(
   { installed, maxBytes, cached }: { installed: string; maxBytes: number; cached?: T | undefined },
 ): Promise<T | OwnerFile> {
   const wanted = resolveInput(path);
-  refuseLocation(wanted, installed);
+  // 安装目录自己可能是一个链接。
+  const own = [installed, await realpath(installed).catch(() => installed)];
+  refuseLocation(wanted, own);
   let file: FileHandle | null = null;
   try {
     await refuseLinks(wanted);
     const real = await realpath(wanted);
-    refuseLocation(real, installed);
-    // 查过之后又被换成链接的、不是文件而会一直等的，都打不开。
+    refuseLocation(real, own);
+    // 不是文件而会一直等的，打不开。
     file = await open(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const info = await file.stat();
+    await refuseSwapped(real, info);
     if (!info.isFile()) throw new Problem('这不是一个文件。要给出小说文件自己的路径，不是目录的');
     if (info.size > maxBytes) {
       const most = Math.round(maxBytes / 1024 / 1024);
@@ -67,7 +80,7 @@ export async function readOwnerFile<T extends OwnerFile>(
       throw new Problem('认不出这个文件的文字编码，或者它不是文字。请主人用 UTF-8 另存一份 .txt');
     }
     if (decoded.text.trim() === '') throw new Problem('这个文件是空的');
-    if (SECRETS.test(decoded.text)) {
+    if (SECRETS.some((one) => one.test(decoded.text))) {
       throw new Problem('这个文件里像是有密钥，没有读。请主人确认给的是不是小说');
     }
     return { ...decoded, stamp };
@@ -92,18 +105,27 @@ function resolveInput(path: string): string {
   return normalize(full);
 }
 
+/** Mac 的磁盘不分大小写，所以都不分。 */
 const isInside = (path: string, directory: string) => {
-  const rest = relative(directory, path);
+  const rest = relative(directory.toLowerCase(), path.toLowerCase());
   return rest !== '..' && !rest.startsWith(`..${sep}`) && !isAbsolute(rest);
 };
 
-function refuseLocation(path: string, installed: string) {
+/** 查过之后，上面哪一层又被换成了链接：打开的就不是刚才查的那一个。 */
+async function refuseSwapped(real: string, opened: { dev: number; ino: number }) {
+  const now = await lstat(real);
+  const isSame = now.dev === opened.dev && now.ino === opened.ino;
+  if (isSame && (await realpath(real)) === real) return;
+  throw new Problem('这个文件刚被换过，没有读。再试一次');
+}
+
+function refuseLocation(path: string, installed: readonly string[]) {
   const isHidden = path.split(sep).some((part) => part.startsWith('.'));
   // 主人的 iCloud 云盘也在资源库里。
   const library = join(homedir(), 'Library');
   const isLibrary = isInside(path, library) && !isInside(path, join(library, 'Mobile Documents'));
   const isSystem = SYSTEM_DIRECTORIES.some((directory) => isInside(path, directory));
-  if (isHidden || isLibrary || isSystem || isInside(path, installed)) {
+  if (isHidden || isLibrary || isSystem || installed.some((one) => isInside(path, one))) {
     const message = '这个位置不能读：隐藏的目录、系统的目录和 studio 自己的目录里可能有密钥';
     throw new Problem(`${message}。请主人把小说放到平常的文件夹里，再把那里的路径给你`);
   }

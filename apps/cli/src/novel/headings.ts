@@ -25,13 +25,14 @@ const LAYERS = '部卷册季编篇集章回话折出幕节';
 const SIMPLIFIED: Record<string, string> = { 冊: '册', 編: '编', 話: '话', 齣: '出', 節: '节' };
 const UNITS = LAYERS + Object.keys(SIMPLIFIED).join('');
 const NUMBER = '[\\d０-９零〇○一二三四五六七八九十百千两兩]{1,9}';
-const NUMBERED = new RegExp(`^第\\s?(${NUMBER})\\s?([${UNITS}])(.*)$`);
+/** 第 1.5 章，多半是补写的一章。 */
+const NUMBERED = new RegExp(`^第\\s?(\\d{1,5}[.．]\\d|${NUMBER})\\s?([${UNITS}])(.*)$`);
 /** 卷一、卷之三。 */
 const VOLUME_FIRST = new RegExp(`^卷[之第]?\\s?(${NUMBER})(?=$|[\\s:：.．、·])(.*)$`);
 const ENGLISH =
   /^chapter\s+(\d{1,4}|[ivxlc]{1,8}|[a-z]+(?:[\s-][a-z]+)?)(?=$|[\s:：.．、·—–-])(.*)$/i;
 const SPECIAL =
-  /^(?:序章?|序言|序幕|自序|楔子|引子|引言|前言|尾声|尾聲|终章|終章|后记|後記|跋|大结局|大結局|番外.{0,24}|prologue|epilogue)(?:[\s:：·].{0,30})?$/i;
+  /^(?:序章?|序言|序幕|自序|楔子|引子|引言|前言|尾声|尾聲|终章|終章|后记|後記|跋|大结局|大結局|幕间|幕間|间章|間章|(?:上架|完本|完结|新书)感言|番外.{0,24}|prologue|epilogue)(?:[\s:：·].{0,30})?$/i;
 const HALF_VOLUME = /^[上中下](?:部|卷|册|冊|篇)(?:$|[\s:：·].{0,30}$)/;
 
 /** 后面接着这些字时是另一个词：第三集团、第二节课、第一回合。 */
@@ -67,7 +68,7 @@ const WEIGHTS: Record<string, number> = { 十: 10, 百: 100, 千: 1000 };
 
 export function toNumber(text: string): number {
   const plain = text.normalize('NFKC');
-  if (/^\d+$/.test(plain)) return Number(plain);
+  if (/^[\d.]+$/.test(plain)) return Number(plain);
   // “一二〇”是一位一位写的。
   if (!/[十百千]/.test(plain)) return [...plain].reduce((sum, one) => sum * 10 + digitOf(one), 0);
   let total = 0;
@@ -138,7 +139,9 @@ export function parseHeading(text: string, line: number): Heading[] {
   const [, number = '', written = '', rest = ''] = match;
   const unit = SIMPLIFIED[written] ?? written;
   if (OTHER_WORDS[unit]?.test(rest) || FINISHED.test(rest)) return [];
-  const isWeak = RUNS_ON.test(rest) || /[。；;，,]$/.test(rest) || title.length > 40;
+  // 名字和“第几章”之间隔开了的，再长也是标题。
+  const isLong = title.length > 40 && !/^[\s:：、]/.test(rest);
+  const isWeak = RUNS_ON.test(rest) || /[。；;，,]$/.test(rest) || isLong;
   return withInner({ line, title, number: toNumber(number), unit, isWeak }, rest);
 }
 
