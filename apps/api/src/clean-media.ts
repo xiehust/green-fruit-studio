@@ -61,6 +61,25 @@ export async function cleanMedia(
         ),
       ),
     )
+    // 导出好的成片，和正在导出的要用的。
+    .where(({ not, exists, selectFrom }) =>
+      not(
+        exists(
+          selectFrom('exports as own')
+            .select('own.media_id')
+            .whereRef('own.media_id', '=', 'media.id'),
+        ),
+      ),
+    )
+    .where(({ not, exists, selectFrom }) =>
+      not(
+        exists(
+          selectFrom('export_files as file')
+            .select('file.media_id')
+            .whereRef('file.media_id', '=', 'media.id'),
+        ),
+      ),
+    )
     // 从视频里取出来的声音，预演和成片要放。
     .where(({ not, exists, selectFrom }) =>
       not(

@@ -1,5 +1,4 @@
-import { mediaUrl, SHOT_SIZE_LABELS } from '@green-fruit/shared';
-import type { Clip } from './clips.ts';
+import { type Clip, mediaUrl, SHOT_SIZE_LABELS } from '@green-fruit/shared';
 
 /** 差得不多就不再定位。 */
 const AIM_TOLERANCE_MS = 20;
@@ -40,10 +39,13 @@ export class Slot {
   isReady = false;
   hasFailed = false;
   #aimMs = 0;
+  /** 和导出来的一样：图不推近，也不写字。 */
+  readonly #isExact: boolean;
   #load = 0;
 
-  constructor(onSettled: (slot: Slot) => void, onProgress: (slot: Slot) => void) {
+  constructor(onSettled: (slot: Slot) => void, onProgress: (slot: Slot) => void, isExact: boolean) {
     this.#onSettled = onSettled;
+    this.#isExact = isExact;
     const video = this.#video;
     // 声音都由 Sounds 放，包括视频自己的：这里的画面要追赶声音，会调快调慢，声音不能跟着变。
     video.muted = true;
@@ -51,7 +53,8 @@ export class Slot {
     video.disablePictureInPicture = true;
     video.tabIndex = -1;
     this.#image.alt = '';
-    this.#card.append(this.#size, this.#action);
+    // 空着的样式里就不显示。
+    if (!isExact) this.#card.append(this.#size, this.#action);
     this.root.append(video, this.#image, this.#card);
     this.root.setAttribute('aria-hidden', 'true');
     for (const event of ['loadedmetadata', 'loadeddata', 'canplay', 'seeked'] as const) {
@@ -186,7 +189,7 @@ export class Slot {
     const { picture, startMs, endMs } = this.clip;
     if (picture.kind === 'still') {
       const pushed = PUSH_FROM + PUSH_BY * Math.min(1, elapsedMs / (endMs - startMs));
-      const scale = reducedMotion.matches ? 1 : pushed;
+      const scale = reducedMotion.matches || this.#isExact ? 1 : pushed;
       this.#image.style.transform = `scale(${scale.toFixed(4)})`;
     }
     if (picture.kind !== 'video' || !isPlaying) return true;

@@ -194,6 +194,51 @@
   border-color: var(--accent);
 }
 
+/* 导出过的，新的在上面。 */
+.final-exports {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.final-exports > li {
+  display: grid;
+  gap: 8px;
+  padding: 14px 18px;
+  border-top: 1px solid var(--line);
+}
+
+.final-export {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.final-export-actions {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  align-items: center;
+}
+
+.final-exports summary {
+  color: var(--text-2);
+  font-size: var(--size-small);
+  cursor: pointer;
+}
+
+.final-export-shots {
+  display: grid;
+  gap: 2px;
+  max-height: 220px;
+  margin: 6px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  font-size: var(--size-small);
+  list-style: none;
+}
+
 @media (max-width: 1360px) {
   .workspace.final-workspace {
     grid-template-columns: minmax(0, 1fr) 324px;
