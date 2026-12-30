@@ -89,7 +89,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 词都在 `vocabulary.ts`，解释器里外用同一份，所以它不能导入别的文件，`kit.ts` 只能导入它。加一个动作或选项：先写进 `vocabulary.ts`，再在 `acting.ts`、`routes.ts` 或 `items.ts` 里做，写进插件的 `references/previz.md`，`reference.test.ts` 会照着它一样一样地跑。兵器碰到人停在哪里在 `clashes.ts`。
   - `index.ts` 网页也用，不能导入 Node 的东西；要用线程和解释器的从 `@green-fruit/previz/node` 导入。
   - 画法只有 `render.ts` 一份，网页、拼图和后台的视频都用它，不要另外用 WebGL 画。改了它或者动作，以前存下的每一帧不会变，画出来的颜色和影子会变；`Track` 的写法只能加可选的内容，不然以前的打不开。
-  - 存下的一版不能改。用哪一版只由 `in_use` 决定，换、去掉和新存都用 `replaces` 核对，写法在 `apps/api/src/previzes.ts`。白模照着哪几个镜头、几秒切记在 `shots` 里，对不上时由 `describeMismatch` 说明。哪些草稿能清由后台的 `pickOldDrafts` 决定，主人看过的（`seen`）不清；新的让主人看到它的地方，也要记上。
+  - 存下的一版不能改。用哪一版只由 `in_use` 决定，换、去掉和新存都用 `replaces` 核对，写法在 `apps/api/src/previzes.ts`。白模照着哪几个镜头、几秒切记在 `shots` 里，对不上时由 `describeMismatch` 说明。哪些草稿能清由后台的 `pickOldDrafts` 决定，主人看过的（`seen`）、照着拍过的不清；新的让主人看到它的地方，也要记上。
   - 拍的时候：快照里是 `snapshot.previz`，没有时不写这一项。能照着拍的模型在 `PromptSpec.marks.video` 里写明怎样指它，没有写的只把按秒动作（`beatsIn`）放进提示词，并提醒这一次不带。带着时，站位、景别、构图和运镜都不写镜头里的，免得和白模打架；加了这类字段，也要在这时去掉。任务里记的是哪一版（`request.previzId`），后台用到时由 `renderPreviz` 画成视频，排在参考图后面。
   - 跑代码和画拼图都排同一个队（`thread.ts` 的 `inTurn`）。agent 的一步占着数据库连接和停下用的锁，里面要算很久的，都要接上 `request.stopSignal`，不然“让它停下”停不下来。
   - 后台只画正在用的那一版的视频，换掉了就停。
