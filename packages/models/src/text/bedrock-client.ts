@@ -24,7 +24,7 @@ export interface BedrockOptions {
 }
 
 /**
- * 连上 Bedrock Runtime 发一次请求，文字和图片都用它。地址由 SDK 按区域得出，只会是 AWS 的地址，所以不用
+ * 连上 Bedrock Runtime 发一次请求，地址由 SDK 按区域得出，只会是 AWS 的地址，所以不用
  * 另外检查。服务器环境变量里的 AWS_ENDPOINT_URL 之类的设置不起作用，否则密钥会发到别处。不自动重试。
  *
  * 供应商明确回答的错误抛出 ReportedError，确定没有连上抛出 NotConnectedError，其他原样抛出。

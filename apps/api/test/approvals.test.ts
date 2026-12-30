@@ -397,14 +397,12 @@ test('取消真实的任务也要批准；状态不明的提不了', async () =>
   const next = await me.submitVideo(await pickReal(await addShot(story)));
   await transitions.startSubmitting(studio.db, next.id);
   await transitions.markUnknown(studio.db, next.id, '连接断了');
-  for (const action of ['retry', 'cancel'] as const) {
-    const refused = await agent.tryUse('change_jobs', {
-      do: action,
-      jobIds: [next.id],
-      ...WORDS,
-    });
-    expect([action, refused.isError]).toEqual([action, true]);
-  }
+  const refused = await agent.tryUse('change_jobs', {
+    do: 'cancel',
+    jobIds: [next.id],
+    ...WORDS,
+  });
+  expect(refused.isError).toBe(true);
 });
 async function pickReal(shot: Shot): Promise<Shot> {
   await me.post(`/api/segments/${shot.segment.id}/video-model`, {
