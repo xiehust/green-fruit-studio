@@ -1,7 +1,8 @@
-import type { Job, SegmentPreviz } from '@green-fruit/shared';
+import { type Job, PREVIZ_VERSIONS_KEPT, type SegmentPreviz } from '@green-fruit/shared';
 import { expect, test } from 'vitest';
 import { FULL_H3, type OmniJob } from '../../../test/support/vllm-omni.ts';
 import { change, expectRecordsHaveFiles } from '../../api/test/support.ts';
+import { tidyPrevizes } from '../src/previzes.ts';
 import { FREE, RELEASED, secondsOf, selfHostedForEachTest } from './self-hosted-support.ts';
 import { costOf } from './support.ts';
 
@@ -111,11 +112,24 @@ test('带着白模：画成视频排在参考图后面发过去，录音照样�
   const candidate = async () => (await context.me.shotJobs(context.shot.id)).candidates[0];
   expect(await candidate()).toMatchObject({ expired: false });
   expect((await candidate())?.approvals).toContain('白模 第 1 版');
-  await save(2, first);
+  let latest = await save(2, first);
   expect(await candidate()).toMatchObject({
     expired: true,
     changes: [{ what: '白模改过了', before: '第 1 版', after: '第 2 版' }],
   });
+  // 照着它拍过的那一版，再旧也不当草稿清掉，不然候选上写着的打不开。没有拍过的照样清。
+  for (let height = 3; height <= PREVIZ_VERSIONS_KEPT + 3; height += 1) {
+    latest = await save(height, latest);
+  }
+  await context.studio.pool.query(`update previzes set created_at = now() - interval '3 days'`);
+  await tidyPrevizes(context.studio);
+  const { versions } = (await context.me.send('GET', url)).json<SegmentPreviz>();
+  const numbers = versions.map(({ number }) => number);
+  expect([numbers.length, numbers.at(-1), numbers.includes(2)]).toEqual([
+    PREVIZ_VERSIONS_KEPT + 1,
+    1,
+    false,
+  ]);
   await expectRecordsHaveFiles(context.studio);
 }, 90_000);
 
