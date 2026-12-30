@@ -2,6 +2,7 @@ import {
   IMAGE_PURPOSE_LABELS,
   type ImagePurpose,
   SHOT_TEXT_FIELDS,
+  SPEECH_TAIL_MS,
   seconds,
   type VideoRequest,
 } from '@green-fruit/shared';
@@ -108,6 +109,7 @@ export function prepareVideo(
       ...remindOfForgottenCast(segment),
       ...remindOfSpeechInAction(segment),
       ...remindOfVoicesInAction(segment),
+      ...(withoutSpeech ? [] : remindOfLateStart(spec, timeline)),
       ...remindOfStyle(segment),
       ...(omitted.length > 0
         ? [`参考图最多 ${spec.capabilities.maxImages} 张，这次没有带：${omitted.join('、')}`]
@@ -291,6 +293,36 @@ function checkContent({ shots }: SegmentSnapshot): string[] {
     .map(({ number }) => `镜头 ${number} 的动作和台词都是空的，请至少写一样`);
 }
 
+/**
+ * 录音原样留在视频里的模型，实际会推迟一点才开口。真的那一条推迟了 1.05 秒，所以多留 1.1 秒。
+ */
+const LATE_START_MS = 1100;
+
+/** 推迟之后，最后一句说完要到什么时候，从这一段的开头算起。不会推迟的模型为 0。 */
+function lateEndOf({ speech }: PromptSpec, timeline: readonly ScheduledShot[]): number {
+  if (speech !== 'locked') return 0;
+  const last = timeline.flatMap(({ lines }) => lines).at(-1);
+  return last ? last.endMs + SPEECH_TAIL_MS + LATE_START_MS : 0;
+}
+
+/** 按现在排的装得下，推迟之后就装不下的：最后几个字会被切掉，先提醒把镜头加长。 */
+function remindOfLateStart(spec: PromptSpec, timeline: readonly ScheduledShot[]): string[] {
+  const last = timeline.at(-1);
+  const lateMs = lateEndOf(spec, timeline) - (last?.endMs ?? 0);
+  // 本来就装不下的，由 checkLinesFit 说该改成多少。
+  if (!last || lateMs <= 0 || timeline.some(({ shot, neededMs }) => neededMs > shot.durationMs)) {
+    return [];
+  }
+  const { maxSeconds } = spec.capabilities;
+  const target = Math.ceil((last.shot.durationMs + lateMs) / 1000);
+  const total = target * 1000 + last.startMs;
+  const advice =
+    total <= maxSeconds * 1000 ? `建议把时长改成 ${target}` : '建议减少台词，或把它们分到几段里';
+  return [
+    `视频里的人可能会晚 1 秒左右才开口，镜头 ${last.shot.number} 的结尾留得不够，最后几个字会被切掉。${advice}`,
+  ];
+}
+
 /** 总时长是模型能生成的整数秒。 */
 function isAllowedLength({ capabilities }: PromptSpec, total: number): boolean {
   const { minSeconds, maxSeconds } = capabilities;
@@ -302,13 +334,16 @@ function isAllowedLength({ capabilities }: PromptSpec, total: number): boolean {
  * 装得下，或者加长也没用时为 null。
  */
 function neededSeconds(
-  { capabilities }: PromptSpec,
+  { capabilities: { minSeconds, maxSeconds }, speech }: PromptSpec,
   { shot, neededMs }: ScheduledShot,
   alone: boolean,
 ): number | null {
   if (neededMs <= shot.durationMs) return null;
-  const target = Math.max(Math.ceil(neededMs / 1000), alone ? capabilities.minSeconds : 0);
-  return target <= capabilities.maxSeconds ? target : null;
+  const targetFor = (ms: number) => Math.max(Math.ceil(ms / 1000), alone ? minSeconds : 0);
+  // 会推迟开口的，一次就说够，免得改好之后又提醒再加长。
+  const late = alone && speech === 'locked' ? targetFor(neededMs + LATE_START_MS) : maxSeconds + 1;
+  const target = late <= maxSeconds ? late : targetFor(neededMs);
+  return target <= maxSeconds ? target : null;
 }
 
 /** 只给一条提示，直接说该改成多少。台词也装不下时，按改好台词那一条之后算，不给两个不同的数字。 */

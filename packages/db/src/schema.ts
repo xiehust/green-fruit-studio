@@ -371,6 +371,8 @@ export interface HeardVoicesTable {
   /** 从视频里单独取出来的声音。视频没有声音时为 null。 */
   sound_id: string | null;
   lines: JSONColumnType<HeardLine[]>;
+  /** 这几句录音之外，还有多久差不多一样响的声音。 */
+  extra_ms: number;
   /** 没有比成的原因，例如文件找不到了。比成时为空。 */
   problem: string;
   created_at: CreatedAt;

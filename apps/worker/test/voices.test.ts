@@ -97,6 +97,26 @@ test('模型自己重新念了一遍：记下对不上，用我们自己的配�
   });
 });
 
+test('推迟之后，话被视频的结尾切掉：不当成完整的，改放配音；选用之前就写明，不拦着选用', async () => {
+  const { omni, me } = context;
+  // 第 0.3 秒开口，说 4 秒，5 秒的镜头本来装得下。
+  omni.state.delayMs = 1600;
+  await start();
+  const { episode, shot, job } = await film(speak(3, { seconds: 4 }));
+  await wait(job, 'succeeded');
+  await compared();
+  expect(await firstShot(episode)).toMatchObject({
+    voice: 'partial',
+    picture: { soundId: null },
+    lines: [{ startMs: 300 }],
+  });
+  const [candidate] = (await me.shotJobs(shot.id)).candidates;
+  expect(candidate?.soundNotes).toEqual(['视频里这句话没有说完：“第 1 句。”']);
+  const url = `/api/segments/${shot.segment.id}/selection`;
+  const body = { jobId: job.id, replaces: null };
+  expect((await me.send('POST', url, { body })).statusCode).toBeLessThan(300);
+});
+
 test('以前的视频也补上；算法改了会重新比；文件找不到时记下原因，不会一直重复', async () => {
   await start();
   const { episode, job } = await film(speak(1, { seconds: 1 }));
@@ -120,5 +140,5 @@ test('以前的视频也补上；算法改了会重新比；文件找不到时�
   await compared();
   expect((await heard())[0]).toMatchObject({ sound_id: null, lines: [{ alike: 0 }] });
   expect((await heard())[0]?.problem).not.toBe('');
-  expect((await firstShot(episode)).voice).toBe('unmatched');
+  expect((await firstShot(episode)).voice).toBe('unknown');
 });

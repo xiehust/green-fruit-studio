@@ -31,6 +31,7 @@ import { currentPlatform } from '../src/tools.ts';
 const run = promisify(execFile);
 vi.setConfig({ testTimeout: 90_000 });
 
+const PACKAGING = join(import.meta.dirname, '../../../packaging');
 const VERSION = '2000.01.01-0000-test';
 let directory: string;
 let files: string;
@@ -152,6 +153,9 @@ test.concurrent('包里有许可证和迁移，没有测试、密钥和打包的
     'release.json',
     'apps/web/dist/index.html',
     'apps/web/dist/licenses/inter-OFL.txt',
+    'apps/web/dist/licenses/scripts.txt',
+    'apps/web/dist/licenses/studio.txt',
+    'apps/web/dist/licenses/third-party.txt',
     'packages/db/src/migrations/0001_accounts_and_works.ts',
   ]) {
     expect(names).toContain(`${VERSION}/${path}`);
@@ -168,7 +172,17 @@ test.concurrent('包里有许可证和迁移，没有测试、密钥和打包的
   for (const name of ['fastify 5', 'pg 8', '@node-rs/argon2 ', '@img/sharp-libvips-']) {
     expect(licenses).toContain(name);
   }
-  expect(licenses).toContain('GNU LESSER GENERAL PUBLIC LICENSE');
+  for (const text of [
+    'GNU LESSER GENERAL PUBLIC LICENSE',
+    'GNU GENERAL PUBLIC LICENSE',
+    // 包里没有附原文，从源码里找来的。
+    'Copyright (c) 2013-2016 Hannes Hörl',
+    // 编在 libvips 里的，和安装时下载的。
+    'Copyright (c) 2016, Alliance for Open Media',
+    'PostgreSQL Global Development Group',
+  ]) {
+    expect(licenses).toContain(text);
+  }
   // 词表是从 CLIP 拿来的，不是 npm 的包。
   expect(licenses).toContain('Copyright (c) 2021 OpenAI');
 });
@@ -274,6 +288,13 @@ test.concurrent('一条命令从 Docker 版换过来：装好、搬好、启动�
   expect(await dumpFiles(old.directory)).toEqual(before);
   await old.pool.end();
   await rm(old.directory, { recursive: true });
+});
+
+test.concurrent('变量后面紧接着中文时都加上花括号：Mac 自带的 sh 会把中文当成名字的一部分', async () => {
+  for (const path of ['install.sh', 'check/check.sh']) {
+    const lines = (await readFile(join(PACKAGING, path), 'utf8')).split('\n');
+    expect(lines.filter((line) => /\$\w+[^\0-\x7f]/.test(line))).toEqual([]);
+  }
 });
 
 test.concurrent('没有同意就什么都不改', async () => {

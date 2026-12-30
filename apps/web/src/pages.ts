@@ -66,6 +66,7 @@ export const ReferencePage = page(
 );
 export const ModelsPage = page(async () => (await import('./pages/ModelsPage.tsx')).ModelsPage);
 export const MembersPage = page(async () => (await import('./pages/MembersPage.tsx')).MembersPage);
+export const AboutPage = page(async () => (await import('./pages/AboutPage.tsx')).AboutPage);
 
 export const ApprovalsPage = page(
   async () => (await import('./approvals/ApprovalsPage.tsx')).ApprovalsPage,

@@ -28,6 +28,7 @@ function shotsOf(...plan: [number, TimelinePicture][]): TimelineShot[] {
       action: '',
       picture,
       voice: 'files' as const,
+      hasExtraSound: false,
       lines: [],
       extendedMs: 0,
       state: 'none' as const,

@@ -9,6 +9,7 @@ import { LoadFailure } from './LoadedView.tsx';
 import { live } from './live.ts';
 import { SignInPage } from './pages/SignInPage.tsx';
 import {
+  AboutPage,
   ApprovalPage,
   ApprovalsPage,
   CanvasPage,
@@ -174,6 +175,7 @@ function Frame({ user, onSignOut }: { user: CurrentUser; onSignOut: () => void }
                   element={<ReferencePage kind="location" key="location" />}
                 />
               </Route>
+              <Route path="/about" element={<AboutPage />} />
               <Route path="/approvals" element={<ApprovalsPage />} />
               <Route path="/approvals/:id" element={<ApprovalPage />} />
               {user.role === 'admin' && <Route path="/members" element={<MembersPage />} />}

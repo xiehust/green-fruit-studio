@@ -510,9 +510,12 @@ export class PreviewPlayer {
     return next;
   }
 
-  /** 一个镜头里要放的声音。 */
+  /** 一个镜头里要放的声音。视频自己的声音没有读到时，换成配音，不会没有声音。 */
   #cuesOf(shot: TimelineShot | undefined): Cue[] {
-    return shot ? this.#cues.filter(({ shotIds }) => shotIds.includes(shot.shotId)) : [];
+    if (!shot) return [];
+    return this.#cues
+      .filter(({ shotIds }) => shotIds.includes(shot.shotId))
+      .flatMap((cue) => (this.#sounds?.hasFailed(cue) ? [cue, ...cue.instead] : [cue]));
   }
   readonly #cuesAt = (ms: number) => this.#cuesOf(this.#shotAt(ms));
 
@@ -612,6 +615,8 @@ export class PreviewPlayer {
   }
 
   #onSoundLoaded() {
+    // 没有读到的可能有别的代替，马上去下载。
+    this.#prepare();
     if (this.#state.isWaiting) this.#begin();
     else this.#report();
   }
@@ -635,7 +640,10 @@ export class PreviewPlayer {
       .slice(Math.max(0, shotIndex - 1), shotIndex + 1)
       .flatMap(({ lines }) => lines)
       .find(({ startMs, endMs }) => startMs <= at && at < endMs);
-    const silent = this.#cuesFrom(at).filter((one) => this.#sounds?.hasFailed(one));
+    // 有配音代替的不算没有声音。
+    const silent = this.#cuesFrom(at).filter(
+      (one) => this.#sounds?.hasFailed(one) && one.instead.length === 0,
+    );
     this.#set({
       shotIndex,
       lineId: line?.lineId ?? null,

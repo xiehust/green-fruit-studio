@@ -173,6 +173,28 @@ test('页面限制只能加载自己的脚本、不能被嵌入；接口数据�
   expect(works.headers['cache-control']).toBe('no-store');
 });
 
+test('关于：要登录才能看，只列出这一份里真的有的许可证', async () => {
+  const webRoot = await mkdtemp(join(tmpdir(), 'green-fruit-web-'));
+  cleanups.push(() => rm(webRoot, { recursive: true }));
+  await mkdir(join(webRoot, 'licenses'));
+  await writeFile(join(webRoot, 'index.html'), '');
+  for (const name of ['third-party.txt', 'studio.txt', 'unknown.txt']) {
+    await writeFile(join(webRoot, 'licenses', name), `${name} 的原文`);
+  }
+  const studio = await startStudio({ webRoot });
+  cleanups.push(() => studio.stop());
+  expect((await studio.app.inject('/api/about')).statusCode).toBe(401);
+
+  const member = await studio.signedIn('reader', 'member');
+  expect((await member.send('GET', '/api/about')).json()).toEqual({
+    version: null,
+    licenses: ['studio.txt', 'third-party.txt'],
+  });
+  const text = await member.send('GET', '/licenses/third-party.txt');
+  expect(text.headers['content-type']).toBe('text/plain; charset=utf-8');
+  expect(text.body).toBe('third-party.txt 的原文');
+});
+
 test('界面文件：浏览器支持时发压缩好的；文件名带指纹的一直缓存，其余的每次核对', async () => {
   const webRoot = await mkdtemp(join(tmpdir(), 'green-fruit-web-'));
   cleanups.push(() => rm(webRoot, { recursive: true }));

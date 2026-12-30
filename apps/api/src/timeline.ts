@@ -5,6 +5,7 @@ import {
   applyCuts,
   cutOf,
   type EpisodeTimeline,
+  EXTRA_SOUND_MS,
   episodeLabel,
   estimateSpeechMs,
   type HeardLine,
@@ -99,6 +100,7 @@ export async function readTimelineIn(
           lines: lines.map((line) => ({
             id: line.id,
             mediaId: content.takes.get(line.id)?.current?.result.mediaId ?? null,
+            offscreen: line.offscreen,
           })),
         })),
       ),
@@ -134,6 +136,8 @@ export async function readTimelineIn(
         content,
       ),
       voice,
+      hasExtraSound:
+        voice === 'video' && (videos.get(row.segment_id)?.extraMs ?? 0) >= EXTRA_SOUND_MS,
       lines: lines.map(
         ({ line, take }, at): TimelineLine => ({
           lineId: line.id,
@@ -189,6 +193,8 @@ interface SegmentVideo {
   shots: { id: string; durationMs: number }[];
   /** 台词在里面实际几时说。后台还没有比过时为 null。 */
   heard: HeardLine[] | null;
+  problem: string;
+  extraMs: number;
   /** 单独取出来的声音。 */
   soundId: string | null;
 }
@@ -205,7 +211,15 @@ async function readVideos(
     )
     .innerJoin('media_files as media', 'media.id', 'file.media_id')
     .leftJoin('heard_voices as heard', 'heard.job_id', 'jobs.id')
-    .select(['jobs.id', 'jobs.simulated', 'media.duration_ms', 'heard.lines', 'heard.sound_id'])
+    .select([
+      'jobs.id',
+      'jobs.simulated',
+      'media.duration_ms',
+      'heard.lines',
+      'heard.sound_id',
+      'heard.problem',
+      'heard.extra_ms',
+    ])
     // 快照里还有提示词用的全部文字，这里只要镜头的编号和时长。
     .select(sql<VideoInput['snapshot']['shots']>`jobs.input->'snapshot'->'shots'`.as('shots'))
     .where('jobs.id', '=', anyOf([...picked.values()].map(({ jobId }) => jobId)))
@@ -224,6 +238,8 @@ async function readVideos(
         durationMs: row.duration_ms ?? 0,
         shots: row.shots.map(({ id, durationMs }) => ({ id, durationMs })),
         heard: row.lines,
+        problem: row.problem ?? '',
+        extraMs: row.extra_ms ?? 0,
         soundId: row.sound_id,
       };
       return [[segmentId, video] as const];

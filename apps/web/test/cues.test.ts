@@ -35,6 +35,7 @@ const shot = (
   ...{ shotId, number: 1, sceneId: '场', size: null, action: '', picture, lines },
   ...{
     voice: picture.kind === 'video' && picture.soundId ? 'video' : 'files',
+    hasExtraSound: false,
     extendedMs: 0,
     state: 'none',
     active: null,
@@ -57,8 +58,13 @@ test('用我们自己的配音：每句各放各的，没有配音的不放', ()
 
 test('用视频自己的声音：只放视频那一截，配音不再放，不会念两遍', () => {
   const own = [line('一', 1240, 2060), line('二', 2490, 3800)];
-  expect(cues(shot('甲', 1000, 6000, video(2000, 7000, '声音'), ...own))).toEqual([
-    ['声音', 1000, 6000, 2000, 5000, '一,二'],
+  const spoken = shot('甲', 1000, 6000, video(2000, 7000, '声音'), ...own);
+  expect(cues(spoken)).toEqual([['声音', 1000, 6000, 2000, 5000, '一,二']]);
+  // 视频的声音读不到时，改放这几句。
+  const [cue] = cuesOf([spoken], clipsOf([spoken]));
+  expect(cue?.instead.map(({ mediaId, startMs }) => [mediaId, startMs])).toEqual([
+    ['一的配音', 1240],
+    ['二的配音', 2490],
   ]);
   // 视频比镜头短，停在最后一帧时没有声音。
   expect(cues(shot('甲', 0, 6000, video(0, 5000, '声音')))).toEqual([

@@ -84,7 +84,7 @@ case $(uname -s) in
       '' | *[!0-9]*) stop '这个 Linux 不是用 glibc 的，例如 Alpine，studio 用的程序在上面不能运行。' ;;
     esac
     if [ "$major" -lt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -lt 28 ]; }; then
-      stop "这个 Linux 太旧：glibc 是 $glibc，至少要 2.28（例如 Ubuntu 20.04、Debian 10、Amazon Linux 2023）。"
+      stop "这个 Linux 太旧：glibc 是 ${glibc}，至少要 2.28（例如 Ubuntu 20.04、Debian 10、Amazon Linux 2023）。"
     fi
     ;;
   Darwin)
@@ -96,7 +96,7 @@ case $(uname -s) in
     minor=${macos#*.}
     minor=${minor%%.*}
     if [ "$major" -lt 13 ] || { [ "$major" -eq 13 ] && [ "$minor" -lt 5 ]; }; then
-      stop "macOS 太旧：现在是 $macos，至少要 13.5。"
+      stop "macOS 太旧：现在是 ${macos}，至少要 13.5。"
     fi
     ;;
   *) stop "studio 只支持 Mac 和 Linux，这台机器是 $(uname -s)。" ;;
@@ -104,7 +104,7 @@ esac
 case $machine in
   arm64 | aarch64) platform=$system-arm64 ;;
   x86_64 | amd64) platform=$system-x64 ;;
-  *) stop "studio 不支持这种处理器：$machine。" ;;
+  *) stop "studio 不支持这种处理器：${machine}。" ;;
 esac
 
 package_file=''
@@ -119,7 +119,7 @@ if [ -n "$only_urls" ]; then
 fi
 
 for command in sed df; do
-  command -v "$command" >/dev/null 2>&1 || stop "这台机器上没有 $command，请先装好它。"
+  command -v "$command" >/dev/null 2>&1 || stop "这台机器上没有 ${command}，请先装好它。"
 done
 if [ $system = linux ]; then
   # Node 要用的两个系统库，干净的 Ubuntu 和 Debian 常常没有第一个。
@@ -152,7 +152,7 @@ if [ $system = linux ]; then
       how="Ubuntu、Debian：sudo apt install$debian
 Fedora、Amazon Linux、RHEL：sudo dnf install$fedora"
     fi
-    stop "这台机器上缺 $missing。
+    stop "这台机器上缺 ${missing}。
 这几样要管理员来装，请自己执行下面这一条，装好之后再执行一次 install.sh：
 
 $how"
@@ -199,7 +199,7 @@ if [ -z "$package" ]; then
   package=$(dirname -- "$0")/$package_file
   [ -f "$package" ] || package=./$package_file
 fi
-[ -f "$package" ] || stop "找不到程序的压缩包 $package_file。请把它和 install.sh 放在同一个目录，或者用 --package 写明在哪里。"
+[ -f "$package" ] || stop "找不到程序的压缩包 ${package_file}。请把它和 install.sh 放在同一个目录，或者用 --package 写明在哪里。"
 [ -z "$files" ] || [ -d "$files" ] || stop "没有 $files 这个目录。"
 [ -z "$ignore_missing" ] || [ -n "$from_docker" ] || stop '--ignore-missing 要和 --from-docker 一起用。'
 absolute() { (cd -- "$1" && pwd); }
@@ -215,7 +215,7 @@ if [ -L "$home/programs/current" ]; then
   if [ ! -x "$gfs" ] || ! "$gfs" version >/dev/null 2>&1; then
     # 删掉了一部分，照原样补上。
     [ "$installed" = "$version" ] ||
-      stop "$home 里装的是 $installed，但是缺了一部分。要先用同一版的安装包来补，再更新到 $version。你的作品都还在。"
+      stop "$home 里装的是 ${installed}，但是缺了一部分。要先用同一版的安装包来补，再更新到 ${version}。你的作品都还在。"
     say "$home 里的程序缺了一部分，补上。你的作品不动。"
     gfs=''
   fi
@@ -321,7 +321,7 @@ chmod 700 "$home"
 if ! mkdir "$home/installing" 2>/dev/null; then
   other=$(cat "$home/installing/pid" 2>/dev/null) || other=''
   if [ -n "$other" ] && [ "$other" != $$ ] && kill -0 "$other" 2>/dev/null; then
-    stop "另一个窗口正在安装（进程 $other），等它装完就行。确定没有的话，删掉 $home/installing 再执行一次。"
+    stop "另一个窗口正在安装（进程 ${other}），等它装完就行。确定没有的话，删掉 $home/installing 再执行一次。"
   fi
 fi
 echo $$ >"$home/installing/pid"
@@ -359,7 +359,7 @@ fetch() {
     mv "$target.part" "$target"
     return
   fi
-  say "下载 $name（$(megabytes "$3")）"
+  say "下载 ${name}（$(megabytes "$3")）"
   left=$1
   while :; do
     url=${left%% *}
@@ -391,11 +391,11 @@ fetch() {
     if [ -n "$left" ]; then
       next=${left%% *}
       next=${next#https://}
-      say "换一个地址下载：${next%%/*}（前一个$why）"
+      say "换一个地址下载：${next%%/*}（前一个${why}）"
     elif [ -n "$failed" ]; then
       again='再执行一次会重新下载'
       [ ! -s "$target.part" ] || again='已经下载的留着，再执行一次会接着下'
-      stop "下载 $name 没有成功：$why。$again。
+      stop "下载 $name 没有成功：${why}。${again}。
 一直连不上时，可以在别的电脑上下载好，放进一个目录，用 --files 指给它。几个地址都一样：
 $(printf '%s\n' $1)"
     else

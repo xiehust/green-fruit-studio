@@ -14,6 +14,8 @@ export interface Cue extends TimeSpan {
   shotIds: string[];
   /** 里面有哪几句台词。没有读到时，它们就没有声音。 */
   lineIds: string[];
+  /** 视频自己的声音没有读到时，改放这几句配音。 */
+  instead: Cue[];
 }
 
 /**
@@ -24,10 +26,33 @@ export function cuesOf(shots: readonly TimelineShot[], clips: readonly Clip[]): 
   const shotOf = new Map(shots.map((shot) => [shot.shotId, shot]));
   return clips.flatMap(({ key, picture, startMs, endMs, shotIds }): Cue[] => {
     const own = shotIds.flatMap((id) => shotOf.get(id) ?? []);
-    const sound: Cue[] = [];
-    if (picture.kind === 'video' && picture.soundId) {
-      const lengthMs = picture.toMs - picture.fromMs;
-      sound.push({
+    const spokenIn = (from: readonly TimelineShot[]) =>
+      from.flatMap(({ shotId, lines }) =>
+        lines.flatMap(({ lineId, speech, startMs: starts, endMs: ends }): Cue[] =>
+          speech
+            ? [
+                {
+                  key: lineId,
+                  mediaId: speech.mediaId,
+                  startMs: starts,
+                  endMs: ends,
+                  offsetMs: 0,
+                  lengthMs: null,
+                  isCut: false,
+                  shotIds: [shotId],
+                  lineIds: [lineId],
+                  instead: [],
+                },
+              ]
+            : [],
+        ),
+      );
+    if (picture.kind !== 'video' || !picture.soundId) return spokenIn(own);
+    // 视频里已经是这些话的，不再念一遍。只是要它的环境声的，配音照样放。
+    const heard = own.filter(({ voice }) => voice === 'video');
+    const lengthMs = picture.toMs - picture.fromMs;
+    return [
+      {
         key: `${key}:${picture.soundId}`,
         mediaId: picture.soundId,
         startMs,
@@ -36,31 +61,10 @@ export function cuesOf(shots: readonly TimelineShot[], clips: readonly Clip[]): 
         lengthMs,
         isCut: true,
         shotIds,
-        lineIds: own.flatMap(({ voice, lines }) =>
-          voice === 'video' ? lines.map(({ lineId }) => lineId) : [],
-        ),
-      });
-    }
-    // 视频里已经是这些话的，不再念一遍。只是要它的环境声的，配音照样放。
-    const spoken = own.filter(({ voice }) => sound.length === 0 || voice !== 'video');
-    return sound.concat(
-      spoken.flatMap(({ shotId, lines }) =>
-        lines.flatMap(({ lineId, speech, startMs: from, endMs: to }) =>
-          speech
-            ? {
-                key: lineId,
-                mediaId: speech.mediaId,
-                startMs: from,
-                endMs: to,
-                offsetMs: 0,
-                lengthMs: null,
-                isCut: false,
-                shotIds: [shotId],
-                lineIds: [lineId],
-              }
-            : [],
-        ),
-      ),
-    );
+        lineIds: heard.flatMap(({ lines }) => lines.map(({ lineId }) => lineId)),
+        instead: spokenIn(heard),
+      },
+      ...spokenIn(own.filter(({ voice }) => voice !== 'video')),
+    ];
   });
 }
