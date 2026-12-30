@@ -662,6 +662,8 @@ test('作品卡片上写明哪些是占用的', async ({ page }) => {
   });
   await page.goto('/works');
   await expect(workCard(page, '占用的金额')).toContainText('占用 2.50 元');
+  // 首页随时会再读一次，正好在读时结束，算出错。
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 test('标台词之后，还没有问清楚的字留在动作里，答不用念也不会少', async ({ page }) => {

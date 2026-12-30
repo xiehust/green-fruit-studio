@@ -7,6 +7,7 @@ import {
   type ApprovalSummary,
   agentName,
   type CurrentUser,
+  type StoppedExports,
   type UndoState,
   type Viewing,
 } from '@green-fruit/shared';
@@ -17,6 +18,7 @@ import { ApiError } from '../errors.ts';
 import { readAllowance } from './allowances.ts';
 import { yuan } from './approval-items.ts';
 import { callerOf } from './call.ts';
+import { cancelWaitingExports, describeStoppedExports, readStoppedExports } from './exports.ts';
 import { callAs } from './gate.ts';
 import type { OneTransaction } from './one-transaction.ts';
 import { TOOLS } from './tools/index.ts';
@@ -144,6 +146,7 @@ export function createAgentService({
     const caller = { kind: 'agent', user, activityId: callId, client: session.client } as const;
     const context: ToolContext = {
       call,
+      activityId: callId,
       quote: (parsed.data as { owner_words?: string }).owner_words ?? '',
       staged: session.staged,
       readViewing: () => readViewing(user.id),
@@ -208,7 +211,7 @@ export function createAgentService({
       if (error instanceof RepeatedError) return readAnswer(db, callId);
       const isStopped = error instanceof StoppedError;
       const reason = isStopped
-        ? `${STOPPED}${describeUnfinished(await readUnfinished(db))}${STOPPED_NEXT}`
+        ? `${STOPPED}${describeUnfinished(await readUnfinished(db))}${describeStoppedExports(await readExportsAfterStop())}${STOPPED_NEXT}`
         : explain(error);
       const problems = problemsOf(error);
       if (!isStopped && !(error instanceof ApiError)) {
@@ -240,7 +243,13 @@ export function createAgentService({
     }
   }
 
-  /** 正在做的那一步做完才返回；返回之后，一步都不会再做。 */
+  /** 停下之后，它开始的导出怎么样了。没有停着时都是空的。 */
+  async function readExportsAfterStop(): Promise<StoppedExports> {
+    const { stopped_at: at } = await readControl(db);
+    return at ? readStoppedExports(db) : { cancelled: 0, running: [] };
+  }
+
+  /** 正在做的那一步做完才返回；返回之后，一步都不会再做。它排着没开始的导出一起取消。 */
   const stop = (user: CurrentUser) =>
     db.transaction().execute(async (trx) => {
       await sql`select pg_advisory_xact_lock(${AGENT_LOCK})`.execute(trx);
@@ -249,6 +258,7 @@ export function createAgentService({
         .set({ stopped_at: sql<Date>`now()`, stopped_by: user.id })
         .where('stopped_at', 'is', null)
         .execute();
+      await cancelWaitingExports(trx);
     });
   const resume = () =>
     db.updateTable('agent_control').set({ stopped_at: null, stopped_by: null }).execute();
@@ -335,6 +345,7 @@ export function createAgentService({
     stop,
     resume,
     readOverview,
+    readExportsAfterStop,
     undo,
   };
 }

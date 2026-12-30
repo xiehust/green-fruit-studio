@@ -170,8 +170,15 @@ test('让它停下：它只能看，收到的回答写明不要重试；放开�
   const agent = connect('codex-mcp-client');
   const workId = await newWork(agent, '停一下');
   await page.goto(`/works/${workId}`);
+  const exports = {
+    cancelled: 2,
+    running: [{ episodeId: crypto.randomUUID(), name: '《雨夜站台》第 1 集' }],
+  };
+  await page.route('**/api/agent/stopped-exports', (route) => route.fulfill({ json: exports }));
   await panel(page).getByRole('button', { name: '让它停下' }).click();
   await expect(panel(page)).toContainText('admin 让它停下了');
+  await expect(panel(page)).toContainText('它排着还没开始的 2 份导出，一起取消了');
+  await expect(panel(page).getByRole('link', { name: '去成片页取消' })).toBeVisible();
   expect(await agent.refused('save_location', { workId, name: '旧站台' })).toContain('不要重试');
   await expect(item(page, '你让它停下了，没有做')).toBeVisible(SOON);
   await agent.use('read_work', { workId });
@@ -338,7 +345,8 @@ test('agent 提一份要花真钱的：到处看得到，点开看得到买的�
   await page.reload();
   await expect(page.getByText('现在网页不用登录，它不守规矩的话也点得了')).toBeVisible();
   await expect(page.getByText('它自己也点不了')).toHaveCount(0);
-  await page.unroute('**/api/session');
+  // 正在处理的那一个也等它做完，不然会报错。
+  await page.unrouteAll({ behavior: 'wait' });
 
   await clickPaid(approveButton(page));
   await expect(page.getByText('admin 批准了，提交了 1 个')).toBeVisible();

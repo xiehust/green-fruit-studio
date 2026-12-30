@@ -37,6 +37,8 @@ export interface ToolAnswer {
 
 export interface ToolContext {
   call: Call;
+  /** 这一步的编号。没收到回答又来一次时是同一个。 */
+  activityId: string;
   /** 主人的原话，没有填就是空的。只有一部分改动要拍板时，由工具自己检查。 */
   quote: string;
   /** 分几次交的内容先放在这里，每一次连接各有一份。 */

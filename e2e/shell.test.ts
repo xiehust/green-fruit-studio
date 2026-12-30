@@ -458,7 +458,8 @@ test('更新之后还开着的旧页面，去没下载过的一页时提示刷�
   await expect(alert).toContainText('刚刚更新过版本，刷新一般就好', { timeout: 10_000 });
   await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible();
   expect(new Set(answers)).toEqual(new Set([404]));
-  await page.unroute('**/assets/NewWorkPage-*.js');
+  // 正在处理的那一个也等它做完，不然会报错。
+  await page.unrouteAll({ behavior: 'wait' });
   await alert.getByRole('button', { name: '刷新' }).click();
   await expect(page.getByRole('heading', { level: 1, name: '新建作品' })).toBeVisible();
 });
@@ -474,7 +475,8 @@ test('一页的脚本没下载下来时说明怎么办，不会整页空白；�
   await expect(page.getByRole('heading', { level: 1, name: '成员' })).toBeVisible();
   await page.goBack();
   await expect(alert).toContainText('这一页没有打开', { timeout: 10_000 });
-  await page.unroute('**/assets/NewWorkPage-*.js');
+  // 正在处理的那一个也等它做完，不然会报错。
+  await page.unrouteAll({ behavior: 'wait' });
   await alert.getByRole('button', { name: '刷新' }).click();
   await expect(page.getByRole('heading', { level: 1, name: '新建作品' })).toBeVisible();
 });

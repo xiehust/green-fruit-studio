@@ -773,7 +773,8 @@ test('一家供应商显示不出来时，别的还在，也可以重试', async
   await expect(provider(page, other)).toBeVisible();
   await expect(provider(page, '模拟模型')).toBeVisible();
   await expect(purpose(page)).toBeVisible();
-  await page.unroute('**/api/model-settings');
+  // 正在处理的那一个也等它做完，不然会报错。
+  await page.unrouteAll({ behavior: 'wait' });
   await page.getByRole('button', { name: '重试' }).click();
   await expect(opened(page)).toHaveAccessibleName(name);
 });

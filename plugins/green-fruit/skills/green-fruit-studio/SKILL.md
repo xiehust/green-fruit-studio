@@ -1,7 +1,7 @@
 ---
 
 name: green-fruit-studio
-description: 在这台电脑的漫剧 studio 里做一集漫剧：存剧本、拆镜头、写角色和地点、改镜头、看候选、定稿和选用。主人提到漫剧、分镜、拆剧本，或者要打开 studio 时使用。
+description: 在这台电脑的漫剧 studio 里做一集漫剧：存剧本、拆镜头、写角色和地点、改镜头、看候选、定稿、选用，剪好导出成片。主人提到漫剧、分镜、拆剧本，或者要打开 studio 时使用。
 license: PolyForm-Strict-1.0.0
 compatibility: 要先在这台电脑上装好 studio（Mac 或 Linux），并启用插件里名叫 studio 的 MCP 服务。
 ---
@@ -27,10 +27,11 @@ compatibility: 要先在这台电脑上装好 studio（Mac 或 Linux），并启
 5. **镜头。** 读 [references/shots.md](references/shots.md)，逐个补好画面和站位，做到 `read_episode` 里没有因为内容而不能生成的。
 6. **生成。** 先 `quote`，再 `generate`。模拟的直接提交，用来走通流程。真实的读 [references/spending.md](references/spending.md)：先把模型和金额告诉主人，他说要做，再提一份。**停**：等他在网页上批准；他给过额度、够付的，直接就提交了。
 7. **选用。** 用 `view_candidates` 看每个候选，说出哪里和定稿不像，推荐一个。**停**：主人说用哪个，再 `choose_candidate`。
+8. **成片。** 每个镜头都选用了，用 `read_final` 看还差什么、哪里能裁，把节奏上的意见告诉主人，他同意的用 `edit_final` 改。背景音乐由他在成片页上传。**停**：请他从头放一遍，说可以导出，再 `export_final`，做好了带他去成片页下载。
 
-## 要主人拍板的三件事
+## 要主人拍板的四件事
 
-确认剧本、定稿、选用，每一件都这样做：
+确认剧本、定稿、选用、导出，每一件都这样做：
 
 1. 用 `show_owner` 带他去看，在对话里写清要他决定什么、你的建议和拿不准的地方，然后结束这一轮，等他回答。
 2. 他说了可以，把那句话原样填进 `owner_words`。他说过“这几个造型你来定”这种，只算他说到的那几件，填那一句；没有说到的照样要问。

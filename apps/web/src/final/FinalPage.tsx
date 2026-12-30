@@ -1,13 +1,9 @@
 import {
-  CAPTION_PLACE_LABELS,
-  CAPTION_SIZE_LABELS,
-  type EpisodeTimeline,
+  describeFinal,
   type FinalCut,
   type FinalSettings,
   type FinalView,
-  type Music,
   planFinal,
-  shotCutOf,
 } from '@green-fruit/shared';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router';
@@ -54,37 +50,6 @@ function toChanges(form: FinalSettings, saved: FinalCut) {
       JSON.stringify(value) !== JSON.stringify(saved[field as keyof FinalSettings]),
   );
   return { changes: Object.fromEntries(changed) };
-}
-
-const onOff = (is: boolean) => (is ? '打开' : '关闭');
-/** 冲突时说明哪里不一样。 */
-function describe(cut: FinalCut, { shots }: EpisodeTimeline, musics: readonly Music[]) {
-  const { captions, music, fadesIn, fadesOut, labeled } = cut;
-  const seconds = (ms: number) => `${ms / 1000} 秒`;
-  const cuts = shots.flatMap((shot) => {
-    const own = shotCutOf(cut.shots, shot);
-    if (!own || (own.headMs === 0 && own.tailMs === 0 && !own.ownSound)) return [];
-    const sound = own.ownSound ? '，放视频自己的声音' : '';
-    return `镜头 ${shot.number} 裁掉开头 ${seconds(own.headMs)}、结尾 ${seconds(own.tailMs)}${sound}`;
-  });
-  return [
-    { label: '裁切', value: cuts.join('；') || '没有' },
-    {
-      label: '字幕',
-      value: captions.shown
-        ? `${CAPTION_SIZE_LABELS[captions.size]}，${CAPTION_PLACE_LABELS[captions.place]}`
-        : '不显示',
-    },
-    {
-      label: '音乐',
-      value: music
-        ? `${musics.find((one) => one.id === music.musicId)?.name ?? '已经删掉的音乐'}，从 ${clock(music.fromMs)} 开始，音量 ${music.volume}%，说话时变小${onOff(music.ducks)}，结尾渐弱${onOff(music.fadesOut)}`
-        : '没有',
-    },
-    { label: '开头渐入', value: onOff(fadesIn) },
-    { label: '结尾渐出', value: onOff(fadesOut) },
-    { label: '标明“AI 生成”', value: onOff(labeled) },
-  ];
 }
 
 function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
@@ -200,7 +165,7 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
                 },
               ]}
             />
-            <SaveSection editor={editor} describe={(cut) => describe(cut, timeline, musics)} />
+            <SaveSection editor={editor} describe={(cut) => describeFinal(cut, timeline, musics)} />
           </form>
         }
       >

@@ -83,4 +83,5 @@ test('视频的声音读不到时，改放配音，不会没有声音；候选�
   expect(sound?.durationMs).toBeCloseTo(line.endMs - line.startMs, -2);
   await expect(strip(page)).toContainText('视频的声音没有读到，放的是配音');
   await expect(strip(page)).not.toContainText('声音用视频里的配音');
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });

@@ -5,6 +5,7 @@ import {
   EXPORT_KINDS,
   type ExportKind,
   type FinalExport,
+  gapsOf,
   PACK_TOO_LARGE,
   type ShotCut,
   SPACE_RESERVE,
@@ -26,7 +27,6 @@ import { changesInEpisode, useKeepFresh } from '../useKeepFresh.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { usePolling } from '../usePolling.ts';
-import { gapsOf } from './Gaps.tsx';
 
 interface Props {
   workId: string;
