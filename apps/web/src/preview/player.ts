@@ -1,5 +1,6 @@
 import {
   type EpisodeTimeline,
+  type FinalMusic,
   shotIndexAt,
   type TimelineShot,
   type TimeSpan,
@@ -7,6 +8,7 @@ import {
 import { releaseSound, takeSound } from '../one-sound.ts';
 import { type Clip, clipsOf } from './clips.ts';
 import { type Cue, cuesOf } from './cues.ts';
+import { MusicTrack } from './music.ts';
 import { Slot } from './slot.ts';
 import { Sounds } from './sounds.ts';
 
@@ -46,6 +48,10 @@ export interface PreviewState {
   failedShots: readonly string[];
   /** 声音没有读到的台词，放到时没有声音。 */
   silentLines: readonly string[];
+  /** 视频自己的声音没有读到，改放配音的镜头。 */
+  replacedShots: readonly string[];
+  /** 背景音乐没有读到，先没有它。 */
+  isMusicLost: boolean;
   /** 只在这一场里循环。 */
   loopSceneId: string | null;
 }
@@ -57,6 +63,8 @@ export const IDLE: PreviewState = {
   lineId: null,
   failedShots: [],
   silentLines: [],
+  replacedShots: [],
+  isMusicLost: false,
   loopSceneId: null,
 };
 
@@ -97,6 +105,8 @@ export class PreviewPlayer {
   #anchor: { contextS: number; ms: number } | null = null;
   #context: AudioContext | null = null;
   #sounds: Sounds | null = null;
+  #music: FinalMusic | null = null;
+  #musicTrack: MusicTrack | null = null;
   #volume = 1;
   #loop: string | null = null;
   #frame = 0;
@@ -243,6 +253,13 @@ export class PreviewPlayer {
     this.#sounds?.setVolume(volume);
   }
 
+  /** 背景音乐，只有成片页有。只改音量时正在放的不停。 */
+  setMusic(music: FinalMusic | null) {
+    this.#music = music;
+    this.#musicTrack?.set(music);
+    this.#prepare();
+  }
+
   /** 换成新的清单，留在同一个镜头的同一个地方。正在放的那一截没有变时不会重新下载。 */
   setTimeline(timeline: EpisodeTimeline) {
     const at = this.position;
@@ -264,6 +281,7 @@ export class PreviewPlayer {
   retry() {
     this.#failedClips.clear();
     this.#sounds?.forgetFailed();
+    this.#musicTrack?.forgetFailed();
     for (const slot of this.#slots) if (slot.hasFailed) slot.release();
     this.#halt(this.position);
     this.#resume();
@@ -332,6 +350,8 @@ export class PreviewPlayer {
       },
     });
     this.#sounds.setVolume(this.#volume);
+    this.#musicTrack = new MusicTrack(context, this.#sounds.output, () => this.#onSoundLoaded());
+    this.#musicTrack.set(this.#music);
     // 系统打断声音时，例如电脑睡眠，时钟会停住。
     context.addEventListener('statechange', () => {
       if (context.state !== 'running' && this.#anchor) this.pause();
@@ -346,6 +366,7 @@ export class PreviewPlayer {
     cancelAnimationFrame(this.#frame);
     this.#endPatience();
     this.#sounds?.stop();
+    this.#musicTrack?.stop();
     for (const slot of this.#slots) slot.stop();
   }
 
@@ -364,7 +385,8 @@ export class PreviewPlayer {
     this.#prepare();
     if (this.#failedClips.has(clip.key)) return this.#skip(clip);
     const slot = this.#slots.find((one) => one.clip === clip);
-    if (!slot?.isReady || !this.#sounds?.isSettled(this.#cuesAt(at))) {
+    const isHeard = this.#sounds?.isSettled(this.#cuesAt(at)) && this.#musicTrack?.isSettled(at);
+    if (!slot?.isReady || !isHeard) {
       return this.#wait(slot);
     }
     this.#endPatience();
@@ -402,7 +424,10 @@ export class PreviewPlayer {
     clearTimeout(this.#patience);
     this.#patience = setTimeout(() => {
       if (this.#awaited) this.#awaited.fail();
-      else this.#sounds?.giveUp(this.#cuesAt(this.#position));
+      else {
+        this.#sounds?.giveUp(this.#cuesAt(this.#position));
+        this.#musicTrack?.giveUp();
+      }
     }, PATIENCE_MS);
   }
 
@@ -464,11 +489,10 @@ export class PreviewPlayer {
       if (slot?.isReady) slot.start();
     }
     const { contextS, ms } = this.#anchor;
-    this.#sounds.schedule(
-      this.#cuesFrom(at),
-      this.#episodeMs(this.#context?.currentTime ?? 0),
-      (episodeMs) => contextS + (episodeMs - ms) / 1000,
-    );
+    const nowMs = this.#episodeMs(this.#context?.currentTime ?? 0);
+    const atContext = (episodeMs: number) => contextS + (episodeMs - ms) / 1000;
+    this.#sounds.schedule(this.#cuesFrom(at), nowMs, atContext);
+    this.#musicTrack?.schedule(nowMs, atContext);
     this.#report();
     this.#frame = requestAnimationFrame(this.#tick);
   };
@@ -566,6 +590,7 @@ export class PreviewPlayer {
     }
     for (const slot of usable) slot.release();
     this.#sounds?.keep(this.#cuesFrom(at));
+    this.#musicTrack?.keep(at);
     const own = this.#slots.find((slot) => slot.clip === clip);
     if (own && (own.isReady || own.hasFailed) && !this.#anchor) this.#show(own);
   }
@@ -618,15 +643,16 @@ export class PreviewPlayer {
       .slice(Math.max(0, shotIndex - 1), shotIndex + 1)
       .flatMap(({ lines }) => lines)
       .find(({ startMs, endMs }) => startMs <= at && at < endMs);
+    const failed = this.#cuesFrom(at).filter((one) => this.#sounds?.hasFailed(one));
     // 有配音代替的不算没有声音。
-    const silent = this.#cuesFrom(at).filter(
-      (one) => this.#sounds?.hasFailed(one) && one.instead.length === 0,
-    );
+    const silent = failed.filter(({ instead }) => instead.length === 0);
     this.#set({
       shotIndex,
       lineId: line?.lineId ?? null,
       failedShots: this.#failedShots,
       silentLines: silent.flatMap(({ lineIds }) => lineIds),
+      replacedShots: failed.flatMap(({ instead }) => instead.flatMap(({ shotIds }) => shotIds)),
+      isMusicLost: this.#musicTrack?.hasFailed ?? false,
       loopSceneId: this.#loop,
     });
     for (const listener of this.#tickListeners) listener(at);

@@ -4,7 +4,7 @@ import { appendFile, chmod, rename, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { createSecretBox, openKey } from '@green-fruit/models/text';
-import type { Work } from '@green-fruit/shared';
+import type { Music, Work } from '@green-fruit/shared';
 import pg from 'pg';
 import { expect, vi } from 'vitest';
 import { browserOf, gfs, gfsOk, processesOf, query, startGfs } from '../../../test/support/gfs.ts';
@@ -17,6 +17,7 @@ import {
   type OldStudio,
   SECRETS_KEY,
 } from '../../../test/support/old-studio.ts';
+import { makeRecording } from '../../../test/support/recordings.ts';
 import { startStudio } from '../../../test/support/studio.ts';
 import { completeJobs, settingsClient } from '../../api/test/support.ts';
 import type { Home } from '../src/home.ts';
@@ -103,6 +104,20 @@ test('从最新的版本搬过来：不用升级，逐表完全一致；装好�
   await completeJobs(studio);
   await me.submitVideo(shot);
   await completeJobs(studio);
+  // 正在用的音乐是从设置里自动算出来的一列，不能照着写进去。
+  const query = new URLSearchParams({ requestId: crypto.randomUUID(), name: '雨夜' });
+  const uploaded = await me.send('POST', `/api/works/${shot.work.id}/musics?${query}`, {
+    body: await makeRecording(),
+    headers: { 'content-type': 'application/octet-stream' },
+  });
+  const music = {
+    musicId: uploaded.json<Music>().id,
+    ...{ fromMs: 0, volume: 40, ducks: true, fadesOut: true },
+  };
+  const saved = await me.send('PATCH', `/api/episodes/${shot.episode.id}/final-cut`, {
+    body: { version: 1, saveId: crypto.randomUUID(), music },
+  });
+  expect(saved.statusCode, saved.body).toBe(200);
   const { connection, pool, setDatabaseAvailable, mediaDirectory } = studio;
   const old = await makeOldDirectory(
     { connection, pool, setAvailable: setDatabaseAvailable },
@@ -113,6 +128,7 @@ test('从最新的版本搬过来：不用升级，逐表完全一致；装好�
   await pool.end();
   const { tables } = await readOld(old);
   expect(tables.jobs).toHaveLength(3);
+  expect(tables.final_cuts).toHaveLength(1);
   expect(await gfsOk(home.root, ['import', old.directory])).toContain('搬过来了：1 部作品');
   // 没有在运行的，搬完也不启动。
   expect(processesOf(home.root)).toEqual([]);

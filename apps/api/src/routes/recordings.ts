@@ -1,15 +1,6 @@
-import { createReadStream } from 'node:fs';
-import { rm, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import type { Database } from '@green-fruit/db';
-import { addRecording, type ResultFile } from '@green-fruit/jobs';
-import {
-  convertRecording,
-  limitConcurrency,
-  type MediaStore,
-  StorageFullError,
-  UnsuitableMediaError,
-} from '@green-fruit/media';
+import { addRecording } from '@green-fruit/jobs';
+import { convertRecording, limitConcurrency, type MediaStore } from '@green-fruit/media';
 import type { SpeechInput } from '@green-fruit/models';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import { RECORDING_LIMITS, recordingUploadQuerySchema } from '@green-fruit/shared';
@@ -21,6 +12,7 @@ import { findShot } from '../episodes.ts';
 import { ApiError } from '../errors.ts';
 import { onClosed } from '../on-closed.ts';
 import { quoteSpeech } from '../quotes.ts';
+import { storeUpload } from '../uploads.ts';
 import { idParamsSchema } from './settings.ts';
 
 /** 同时转换几段录音，每段要开几个 FFmpeg。其余的排队。 */
@@ -77,7 +69,7 @@ export function recordingRoutes(
 
       const body = request.body;
       const { quiet, ...file } = await convert(
-        () => store(media, body),
+        () => storeUpload(media, body, convertRecording, 'unsuitable_recording'),
         new AbortController().signal,
       );
       const input: SpeechInput = {
@@ -103,32 +95,6 @@ export function recordingRoutes(
       return reply.code(204).send();
     });
   });
-}
-
-/** 转成 WAV 并写好文件。之后写库出错时多出的文件，由 media:clean 清理。 */
-async function store(media: MediaStore, bytes: Buffer): Promise<ResultFile & { quiet: boolean }> {
-  const directory = await media.createTemporary();
-  try {
-    const source = join(directory, 'recording');
-    const output = join(directory, 'recording.wav');
-    await writeFile(source, bytes);
-    const info = await convertRecording(source, output);
-    const mediaId = crypto.randomUUID();
-    await media.write(mediaId, createReadStream(output));
-    return { ...info, mediaId, byteSize: (await stat(output)).size };
-  } catch (error) {
-    if (error instanceof UnsuitableMediaError) {
-      throw new ApiError(400, 'unsuitable_recording', error.message);
-    }
-    const isFull =
-      error instanceof StorageFullError ||
-      ['ENOSPC', 'EDQUOT'].includes((error as NodeJS.ErrnoException).code ?? '');
-    if (!isFull) throw error;
-    // 用 413，不用 5xx：界面把 5xx 当作“不确定有没有成功”，而这里确定没有保存。
-    throw new ApiError(413, 'storage_full', '服务器的存储空间不够，请联系管理员');
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
 }
 
 const isUploaded = async (db: Kysely<Database>, requestId: string) =>
