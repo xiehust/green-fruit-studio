@@ -9,6 +9,7 @@ import { IMAGES, inStudio, SPEECH_KEY } from './studios.ts';
 import {
   answer,
   approveButton,
+  changeAnswer,
   choose,
   clickPaid,
   comeBack,
@@ -199,24 +200,21 @@ test('以前用 Bedrock 的：要重新选模型时不写价格；没结清的�
   // 那个图片模型已经没有了，照它留下的样子换掉回答：一张太忙停下，一张状态不明，名称是两种写法各一个。去哪里看账单照接口的
   // 算法来，不直接写成对的。
   const labels = [OLD_LABELS[0], OLD_LABELS[3]];
-  await page.route('**/image-generation', async (route) => {
-    const state: ImageGeneration = await (await route.fetch()).json();
+  await changeAnswer(page, '**/image-generation', (state: ImageGeneration) => {
     const problem = '以前选的图片模型已经不能用了，请在“模型”页重新选';
     const old = { status: 'unknown', simulated: false, costState: 'reserved' };
     const nameOf = (index: number) => labels[index % 2] as string;
-    await route.fulfill({
-      json: {
-        ...state,
-        model: { ...state.model, missing: true },
-        targets: state.targets.map((target) => ({ ...target, problem })),
-        jobs: state.jobs.map((job, index) => ({
-          ...{ ...job, ...old, isBusy: index === 0 },
-          costCents: index === 0 ? 168 : 56,
-          modelLabel: nameOf(index),
-          consoleUrl: imageConsoleOf(nameOf(index)),
-        })),
-      },
-    });
+    return {
+      ...state,
+      model: { ...state.model, missing: true },
+      targets: state.targets.map((target) => ({ ...target, problem })),
+      jobs: state.jobs.map((job, index) => ({
+        ...{ ...job, ...old, isBusy: index === 0 },
+        costCents: index === 0 ? 168 : 56,
+        modelLabel: nameOf(index),
+        consoleUrl: imageConsoleOf(nameOf(index)),
+      })),
+    };
   });
   await page.reload();
   await expect(button(page, '出 3 套', true)).toBeDisabled();

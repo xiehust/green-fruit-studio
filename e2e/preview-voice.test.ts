@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test';
 import { buildEpisode } from './episode.ts';
 import { watchPlayback } from './playback.ts';
 import { play, strip } from './preview.ts';
+import { changeAnswer } from './support.ts';
 
 test('放视频自己的声音：台词晚开口，字幕跟着晚，配音不再另外放；别的镜头照旧，口型可能对不上的写明', async ({
   page,
@@ -67,11 +68,10 @@ test('视频的声音读不到时，改放配音，不会没有声音；候选�
   };
   await page.route('**/api/episodes/*/timeline', (route) => route.fulfill({ json: heard }));
   const note = '视频里这句话没有说完：“你来了。”';
-  await page.route(`**/api/shots/${shotIds[0]}/jobs`, async (route) => {
-    const jobs: ShotJobs = await (await route.fetch()).json();
-    const candidates = jobs.candidates.map((one) => ({ ...one, soundNotes: [note] }));
-    await route.fulfill({ json: { ...jobs, candidates } });
-  });
+  await changeAnswer(page, `**/api/shots/${shotIds[0]}/jobs`, (jobs: ShotJobs) => ({
+    ...jobs,
+    candidates: jobs.candidates.map((one) => ({ ...one, soundNotes: [note] })),
+  }));
   await page.goto(`/shots/${shotIds[0]}`);
   await expect(page.getByText(note)).toBeInViewport();
   await expect(page.getByRole('button', { name: /^选用/ }).first()).toBeEnabled();
@@ -83,5 +83,4 @@ test('视频的声音读不到时，改放配音，不会没有声音；候选�
   expect(sound?.durationMs).toBeCloseTo(line.endMs - line.startMs, -2);
   await expect(strip(page)).toContainText('视频的声音没有读到，放的是配音');
   await expect(strip(page)).not.toContainText('声音用视频里的配音');
-  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });

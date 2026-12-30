@@ -1,10 +1,12 @@
 /// <reference lib="dom" />
+import type { ModelSettings } from '@green-fruit/shared';
 import { expect, type Page, test } from '@playwright/test';
 import { makeRecording } from '../test/support/recordings.ts';
 import { checkAccessibility, THEMES } from './accessibility.ts';
 import { setStep } from './sand-ai.ts';
 import {
   answer,
+  changeAnswer,
   choose,
   clickPaid,
   dropNextRequest,
@@ -397,12 +399,10 @@ test('录音几乎没有声音：在录音旁边和花钱之前都提醒先听�
 test('很长的、没有空格的错误信息不会撑出任务卡片', async ({ page }) => {
   await openReadyShot(page, { name: '很长的错误' });
   await openTab(page, '生成');
-  await page.route('**/api/shots/*/jobs', async (route) => {
-    const response = await route.fetch();
-    const body = await response.json();
-    for (const job of body.jobs) Object.assign(job, { status: 'failed', problem: 'x'.repeat(600) });
-    await route.fulfill({ response, json: body });
-  });
+  await changeAnswer(page, '**/api/shots/*/jobs', ({ jobs, ...rest }: { jobs: object[] }) => ({
+    ...rest,
+    jobs: jobs.map((job) => ({ ...job, status: 'failed', problem: 'x'.repeat(600) })),
+  }));
   await panel(page)
     .getByRole('button', { name: /^生成视频/ })
     .click();
@@ -463,17 +463,12 @@ test('一直查不到结果：先按扣费记账，不再等；之后接着查�
 });
 
 test('没有密钥的模型不能选，写明去哪里填', async ({ page }) => {
-  await page.route('**/api/video-models', async (route) => {
-    const response = await route.fetch();
-    const models = await response.json();
-    const problem = '还不能用 MAGI-2：没有密钥。请管理员在“模型”页添加供应商并填写密钥';
-    await route.fulfill({
-      response,
-      json: models.map((model: { id: string }) =>
-        model.id === 'magi-2' ? { ...model, available: false, problem } : model,
-      ),
-    });
-  });
+  const problem = '还不能用 MAGI-2：没有密钥。请管理员在“模型”页添加供应商并填写密钥';
+  await changeAnswer(page, '**/api/video-models', (models: { id: string }[]) =>
+    models.map((model) =>
+      model.id === 'magi-2' ? { ...model, available: false, problem } : model,
+    ),
+  );
   await openReadyShot(page, { name: '没有密钥' });
   await openTab(page, '生成');
   await expect(panel(page)).toContainText('没有密钥。请管理员在“模型”页添加供应商并填写密钥');
@@ -556,13 +551,11 @@ test('模型页：视频供应商停用之后，说明已经提交的照常完�
   await page.goto('/models/video');
   const panel = page.getByRole('region', { name: 'Sand.ai', exact: true });
   await expect(panel).toContainText('MAGI-2');
-  await page.route('**/api/model-settings', async (route) => {
-    const response = await route.fetch();
-    const settings = await response.json();
+  await changeAnswer(page, '**/api/model-settings', (settings: ModelSettings) => {
     for (const provider of settings.providers) {
       if (provider.protocol === 'sand_ai') provider.disabledAt = new Date().toISOString();
     }
-    await route.fulfill({ response, json: settings });
+    return settings;
   });
   // 停用之前先问，写明还在排队的会结束。
   const enabled = page.getByRole('switch', { name: '启用 Sand.ai' });

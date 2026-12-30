@@ -5,6 +5,7 @@ import { SAND_AI_KEY, setStep } from './sand-ai.ts';
 import { inStudio, SPLITTING } from './studios.ts';
 import {
   answer,
+  changeAnswer,
   clickPaid,
   comeBack,
   fromShotMenu,
@@ -230,12 +231,9 @@ test('页面开着、原来一个都没有停下：付费按钮第一次冒出�
   const action = '钱不够，突然冒出来';
   const story = await holdThree(page, action);
   let isHidden = true;
-  await page.route('**/api/works/*/jobs', async (route) => {
-    const response = await route.fetch();
-    const body = await response.json();
-    if (isHidden) body.held = null;
-    await route.fulfill({ response, json: body });
-  });
+  await changeAnswer(page, '**/api/works/*/jobs', (jobs: object) =>
+    isHidden ? { ...jobs, held: null } : jobs,
+  );
   let confirmed = 0;
   page.on('request', (request) => {
     if (request.url().endsWith('/held-jobs/confirm')) confirmed += 1;
@@ -279,8 +277,6 @@ test('页面开着、原来一个都没有停下：付费按钮第一次冒出�
   await expect(waiting(page)).toBeInViewport();
   await waiting(page).getByRole('button', { name: '取消这 2 个' }).click();
   await expect(held(page)).toHaveCount(0);
-  // 生成记录还在定时刷新，结束时正好读到一半的不算失败。
-  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 for (const color of THEMES) {

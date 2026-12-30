@@ -6,7 +6,14 @@ import { correctAnswer, MARKED_SCRIPTS } from '../test/support/marked-scripts.ts
 import { checkAccessibility, THEMES, theme } from './accessibility.ts';
 import { SAND_AI_KEY, setStep } from './sand-ai.ts';
 import { AGENT, AGENT_SOCKET, inStudio } from './studios.ts';
-import { clickPaid, loseNextResponse, openReadyShot, savePreviz, signIn } from './support.ts';
+import {
+  changeAnswer,
+  clickPaid,
+  loseNextResponse,
+  openReadyShot,
+  savePreviz,
+  signIn,
+} from './support.ts';
 
 test.use({ ...inStudio(AGENT), viewport: { width: 1680, height: 1000 } });
 // 让它停下，对整套 studio 都有效，所以一条一条来。
@@ -367,10 +374,10 @@ test('agent 提一份要花真钱的：到处看得到，点开看得到买的�
 
   // 不用登录时，照实说它也点得了。
   await expect(page.getByText('批准之前什么都不会提交，它自己也点不了。')).toBeVisible();
-  await page.route('**/api/session', async (route) => {
-    const response = await route.fetch();
-    await route.fulfill({ response, json: { ...(await response.json()), needsSignIn: false } });
-  });
+  await changeAnswer(page, '**/api/session', (session: object) => ({
+    ...session,
+    needsSignIn: false,
+  }));
   await page.reload();
   await expect(page.getByText('现在网页不用登录，它不守规矩的话也点得了')).toBeVisible();
   await expect(page.getByText('它自己也点不了')).toHaveCount(0);
@@ -512,10 +519,10 @@ test('恢复过备份的：写明不确定有没有花过钱、去哪里核对�
   const { approvalId } = await propose(agent);
   /** 真的恢复一份要停下整套 studio，这里只换掉接口的回答，规矩由 approvals.test.ts 测。 */
   let changes: object = { status: 'void', maybeDone: true, reason: '恢复了今天的备份' };
-  await page.route(`**/api/approvals/${approvalId}`, async (route) => {
-    const response = await route.fetch();
-    await route.fulfill({ response, json: { ...(await response.json()), ...changes } });
-  });
+  await changeAnswer(page, `**/api/approvals/${approvalId}`, (approval: object) => ({
+    ...approval,
+    ...changes,
+  }));
   const link = page.getByRole('link', { name: '打开供应商的控制台' });
   await page.goto(`/approvals/${approvalId}`);
   await expect(page.getByText('不确定有没有花过钱。')).toBeVisible();

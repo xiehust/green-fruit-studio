@@ -1,7 +1,16 @@
 import { expect, type Page, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
 import { inStudio, SPEECH, SPEECH_KEY } from './studios.ts';
-import { answer, choose, clickPaid, openReadyShot, openTab, save, signIn } from './support.ts';
+import {
+  answer,
+  changeAnswer,
+  choose,
+  clickPaid,
+  openReadyShot,
+  openTab,
+  save,
+  signIn,
+} from './support.ts';
 
 /** 用照官方文档写的假 MiniMax，走一遍真的配音。这一套 studio 从还没有配音供应商开始。 */
 test.use(inStudio(SPEECH));
@@ -162,12 +171,9 @@ test('换了站点：页面写明旧的音色要重新选，不会悄悄换掉',
   await openReadyShot(page, { name: '没有这个音色', text: '你来了。' });
   await changeVoice(page, 'minimax:male-qn-qingse');
   await expect(speech(page).getByRole('button', { name: /^花 / })).toBeVisible(SLOW);
-  await page.route('**/api/voices', async (route) => {
-    const voices = await (await route.fetch()).json();
-    await route.fulfill({
-      json: voices.filter(({ id }: { id: string }) => id !== 'minimax:male-qn-qingse'),
-    });
-  });
+  await changeAnswer(page, '**/api/voices', (voices: { id: string }[]) =>
+    voices.filter(({ id }) => id !== 'minimax:male-qn-qingse'),
+  );
   await openCharacter(page);
   await expect(page.getByLabel('音色')).toContainText('原来的音色已不在列表里，请重新选择');
 });

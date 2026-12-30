@@ -3,6 +3,7 @@ import { expect, type Page, test } from '@playwright/test';
 import { checkAccessibility, THEMES, theme } from './accessibility.ts';
 import {
   answer,
+  changeAnswer,
   choose,
   createItem,
   createLook,
@@ -711,12 +712,10 @@ for (const color of THEMES) {
       await page.goto('/models/video/new');
       await expect(page.getByRole('heading', { name: '添加视频供应商' })).toBeVisible();
       await check(page, '添加视频供应商');
-      await page.route('**/api/model-settings', async (route) => {
-        const settings = await (await route.fetch()).json();
-        await route.fulfill({
-          json: { ...settings, providers: [], canSaveKeys: false, keyProblem: '没有主密钥' },
-        });
-      });
+      await changeAnswer(page, '**/api/model-settings', (settings: object) => ({
+        ...settings,
+        ...{ providers: [], canSaveKeys: false, keyProblem: '没有主密钥' },
+      }));
       await page.goto('/models');
       await expect(page.getByRole('link', { name: '添加语言供应商' })).toBeVisible();
       await check(page, '第一次打开模型页');
