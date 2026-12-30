@@ -1,4 +1,4 @@
-import { expect, type Locator, type Page } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 import { makeImage } from '../test/support/images.ts';
 
 const ADMIN_PASSWORD = process.env.E2E_ADMIN_PASSWORD ?? '';
@@ -152,6 +152,34 @@ export async function clickPaid(button: Locator) {
 }
 
 export const save = (page: Page) => page.getByRole('button', { name: '保存', exact: true }).click();
+
+/**
+ * 让服务器照常回答，改掉一部分再给页面，用来看不容易做出来的情况。凡是要改回答的都用它，不要自己写 route.fetch()：
+ * 页面随时会自己再读一次，测试做完、浏览器正在关的时候，常常正好读到一半，那一次不算失败。测试还没有做完时，读不到
+ * 或者 change 里抛出的错误照样报。
+ */
+export async function changeAnswer<T>(
+  page: Page,
+  url: string,
+  change: (body: T) => unknown,
+  options: { times?: number } = {},
+) {
+  // 先记住是哪一条：浏览器关得慢时，出错的时候可能已经在做下一条了。
+  const info = test.info();
+  await page.route(
+    url,
+    async (route) => {
+      try {
+        const response = await route.fetch();
+        await route.fulfill({ response, json: change(await response.json()) });
+      } catch (error) {
+        // 做完之前一直是 0。
+        if (info.duration === 0) throw error;
+      }
+    },
+    options,
+  );
+}
 
 /** 服务器收到并处理了请求，但浏览器没有收到回答。只影响下一次写请求。 */
 export async function loseNextResponse(page: Page, url: string, method: 'POST' | 'PATCH') {

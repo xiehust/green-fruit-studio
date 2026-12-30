@@ -4,7 +4,7 @@ import { expect, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
 import { bar, change, decide, NEW, OLD, openCompare, openConfirmed, produce } from './rescript.ts';
 import { SLOW, steps } from './script.ts';
-import { answer, dropNextRequest, loseNextResponse, stayBehind } from './support.ts';
+import { answer, changeAnswer, dropNextRequest, loseNextResponse, stayBehind } from './support.ts';
 
 /** 换剧本：逐处对照，由主人决定，一次改好，还能撤销。比较和写库的规则在单元和接口测试里。 */
 
@@ -406,14 +406,10 @@ test('被停着的视频挡住时，能直接点过去处理，决定还在；�
   await expect(page.getByRole('button', { name: '撤销这一次' })).toBeVisible();
 
   let undo: object = { can: true, why: '', place: null, turnsReal: ['撤销之后会真的花钱'] };
-  await page.route('**/rescripts', async (route) => {
-    const response = await route.fetch();
-    const { records, ...rest } = await response.json();
-    await route.fulfill({
-      response,
-      json: { ...rest, records: records.map((one: object) => ({ ...one, undo })) },
-    });
-  });
+  await changeAnswer(page, '**/rescripts', ({ records, ...rest }: { records: object[] }) => ({
+    ...rest,
+    records: records.map((one) => ({ ...one, undo })),
+  }));
   await page.reload();
   // 从不花钱变成真的花钱的，撤销之前先写明。
   await page.getByRole('button', { name: '撤销这一次' }).click();
@@ -486,13 +482,10 @@ test('拆几段要花钱时，价格刚刚变了：先停住，看过现在的�
   await openConfirmed(page, '拆几段的价格');
   await openCompare(page);
   let cents = 120;
-  await page.route('**/partial-quote', async (route) => {
-    const response = await route.fetch();
-    const quote: PartialQuote = await response.json();
+  await changeAnswer(page, '**/partial-quote', (quote: PartialQuote) => {
     const model = { ...quote.model, simulated: false, priced: true, modelLabel: '语言模型甲' };
     const fingerprint = String(cents).padStart(64, '0');
-    const json = { ...quote, model, estimatedCents: cents, maxCents: cents * 2, fingerprint };
-    await route.fulfill({ response, json });
+    return { ...quote, model, estimatedCents: cents, maxCents: cents * 2, fingerprint };
   });
   let sent = 0;
   await page.route('**/partial-split', (route) => {

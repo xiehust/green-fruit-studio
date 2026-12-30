@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { expect, type Page, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
 import { OPEN } from './studios.ts';
-import { createWork } from './support.ts';
+import { changeAnswer, createWork } from './support.ts';
 
 /** 别人的域名，指向这台电脑，和“DNS 重新绑定”时一样。 */
 const EVIL = 'evil.test';
@@ -45,14 +45,8 @@ test('打开就能用：没有登录页、退出和成员，做的都存得下',
 });
 
 test('命令行里改成不用登录之前就开着的网页，点“退出”之后也变成不用登录的样子', async ({ page }) => {
-  await page.route(
-    '**/api/session',
-    async (route) => {
-      const response = await route.fetch();
-      await route.fulfill({ response, json: { ...(await response.json()), needsSignIn: true } });
-    },
-    { times: 1 },
-  );
+  const change = (session: object) => ({ ...session, needsSignIn: true });
+  await changeAnswer(page, '**/api/session', change, { times: 1 });
   await page.goto('/');
   const rail = page.getByRole('navigation', { name: '主导航' });
   await rail.getByRole('button', { name: /^账号/ }).click();

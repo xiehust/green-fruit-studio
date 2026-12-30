@@ -4,6 +4,7 @@ import { checkAccessibility, THEMES } from './accessibility.ts';
 import { setStep } from './sand-ai.ts';
 import {
   answer,
+  changeAnswer,
   choose,
   clickPaid,
   dropNextRequest,
@@ -197,16 +198,11 @@ test('还没有预算时，在框里当场填好就能提交；别人正好设�
 });
 
 test('不能选的模型写在选项下面，占满一行，不把列表往下推', async ({ page }) => {
-  await page.route('**/api/video-models', async (route) => {
-    const models = await (await route.fetch()).json();
-    const problem =
-      '还不能用 MAGI-2：没有密钥。请管理员在“模型”页添加供应商“Sand.ai（视频生成）”并填写密钥';
-    await route.fulfill({
-      json: models.map((model: { simulated: boolean }) =>
-        model.simulated ? model : { ...model, available: false, problem },
-      ),
-    });
-  });
+  const problem =
+    '还不能用 MAGI-2：没有密钥。请管理员在“模型”页添加供应商“Sand.ai（视频生成）”并填写密钥';
+  await changeAnswer(page, '**/api/video-models', (models: { simulated: boolean }[]) =>
+    models.map((model) => (model.simulated ? model : { ...model, available: false, problem })),
+  );
   await openBatch(page, '不能选的模型');
   const reason = dialog(page).getByRole('listitem').filter({ hasText: '还不能用 MAGI-2' });
   const [line, choices] = [

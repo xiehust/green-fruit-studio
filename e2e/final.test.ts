@@ -4,6 +4,7 @@ import { makeRecording } from '../test/support/recordings.ts';
 import { checkAccessibility, THEMES } from './accessibility.ts';
 import { buildEpisode, type PlannedShot } from './episode.ts';
 import { watchPlayback } from './playback.ts';
+import { changeAnswer } from './support.ts';
 
 const PLAN: PlannedShot[] = [
   { seconds: 4, text: '你来了。', video: 'selected' },
@@ -190,15 +191,21 @@ test('上传音乐：马上用上，从选的地方开始放，和配音一起�
   await expect(preview(page).getByRole('button', { name: '暂停', exact: true })).toBeVisible();
   expect(await count()).toBeLessThanOrEqual(before + 1);
   await preview(page).getByRole('button', { name: '暂停', exact: true }).click();
-  const { sounds } = await page.evaluate(() => window.playback);
+  const startOf = ({ contextMs, offsetMs }: { contextMs: number; offsetMs: number }) =>
+    contextMs - offsetMs;
+  // 提前下载几截，先下载好的先排，所以记下来的先后不一定是放的先后。
+  const sounds = (await page.evaluate(() => window.playback.sounds)).sort(
+    (a, b) => startOf(a) - startOf(b),
+  );
   // 音乐 5 秒一截，第一截从第 2 秒开始，接下来的紧接着它；配音在第 0.3 秒。
   const music = sounds.filter(({ durationMs }) => Math.abs(durationMs - 5000) < 1);
   const speech = sounds.find(({ durationMs }) => durationMs < 3000);
   const [first, second] = music;
   if (!first || !second || !speech) throw new Error('没有听到声音');
   expect(Math.abs(first.offsetMs - 2000)).toBeLessThan(150);
-  const startOf = ({ contextMs, offsetMs }: typeof first) => contextMs - offsetMs;
   expect(startOf(second) - startOf(first)).toBeCloseTo(5000, 0);
+  // 从头放的，没有因为来不及而跳过开头。
+  expect(second.offsetMs).toBe(0);
   expect(startOf(speech) - (startOf(first) + 2000)).toBeCloseTo(300, 0);
   await save(page);
 
@@ -219,15 +226,14 @@ test('台词的声音认不准时：听一遍，选只放视频的，配音不�
   await watchPlayback(page);
   const { episodeId } = await buildEpisode(page, '成片选声音', PLAN);
   // 模拟的视频没有自己的声音，所以照接口的样子改：第一个镜头有，没有认出来，估在第 2 秒开口。
-  await page.route(`**/api/episodes/${episodeId}/final`, async (route) => {
-    const final: FinalView = await (await route.fetch()).json();
+  await changeAnswer(page, `**/api/episodes/${episodeId}/final`, (final: FinalView) => {
     const [shot, ...rest] = final.timeline.shots;
     const [line] = shot?.lines ?? [];
     if (shot?.picture.kind !== 'video' || !line?.speech) throw new Error('没有做好');
     const picture = { ...shot.picture, simulated: false, ownSoundId: line.speech.mediaId };
     const lines = [{ ...line, inVideo: { startMs: 2000, endMs: 3400 } }];
     final.timeline.shots = [{ ...shot, voice: 'unmatched', picture, lines }, ...rest];
-    await route.fulfill({ json: final });
+    return final;
   });
   await page.goto(`/episodes/${episodeId}/final`);
   const gaps = page.getByRole('list', { name: '还差什么' });
@@ -274,7 +280,6 @@ test('台词的声音认不准时：听一遍，选只放视频的，配音不�
   await expect(gaps).toContainText('口型可能对不上');
   await save(page);
   expect((await read(page, episodeId)).cut.voices).toEqual([]);
-  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 for (const theme of THEMES) {

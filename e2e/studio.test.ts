@@ -1,6 +1,7 @@
 import { type Browser, expect, type Page, type Request, test } from '@playwright/test';
 import {
   answer,
+  changeAnswer,
   createWork,
   loseNextResponse,
   openFromMenu,
@@ -70,10 +71,10 @@ test('没有数据和读取失败的显示不同，读取失败时没有可以�
   await createWork(page, '读取测试');
   const workUrl = page.url();
 
-  await page.route('**/api/home?*', async (route) => {
-    const home = await (await route.fetch()).json();
-    await route.fulfill({ json: { ...home, works: [], latest: null } });
-  });
+  await changeAnswer(page, '**/api/home?*', (home: object) => ({
+    ...home,
+    ...{ works: [], latest: null },
+  }));
   await page.goto('/works');
   await expect(page.getByText('从一份写好的剧本开始')).toBeVisible();
 
@@ -479,12 +480,10 @@ test('版本前进了不止一次时，就算保存编号是自己的，也提�
 
   // 模拟服务器上有别的改动，却没有更新保存编号。
   await page.unroute('**/api/works/*');
-  await page.route('**/api/works/*', async (route) => {
-    const response = await route.fetch();
-    const body = await response.json();
-    const latest = { ...body.latest, version: body.latest.version + 1, name: '别处改的名称' };
-    await route.fulfill({ response, json: { ...body, latest } });
-  });
+  await changeAnswer(page, '**/api/works/*', (body: { latest: { version: number } }) => ({
+    ...body,
+    latest: { ...body.latest, version: body.latest.version + 1, name: '别处改的名称' },
+  }));
   await save(page);
   await expect(page.getByRole('alert')).toContainText('名称：别处改的名称');
 });

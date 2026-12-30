@@ -11,6 +11,7 @@ import { SAND_AI_KEY } from './sand-ai.ts';
 import { inStudio, MODELS } from './studios.ts';
 import {
   answer,
+  changeAnswer,
   choose,
   clickPaid,
   createWork,
@@ -921,12 +922,8 @@ test('修改模型、停用和恢复；用过的不能删除时说明原因，�
 });
 
 /** 换掉读到的设置，用来看不容易做出来的情况。 */
-async function withSettings(page: Page, change: (settings: ModelSettings) => object) {
-  await page.route('**/api/model-settings', async (route) => {
-    const response = await route.fetch();
-    await route.fulfill({ json: change(await response.json()) });
-  });
-}
+const withSettings = (page: Page, change: (settings: ModelSettings) => object) =>
+  changeAnswer(page, '**/api/model-settings', change);
 
 test('第一次打开、还没有供应商时，引导从哪里开始；没有主密钥时写明怎么办', async ({ page }) => {
   await signIn(page);
@@ -1324,21 +1321,15 @@ test('视频模型用不了时，作品设置里的链接直接到视频那一�
   await createWork(page, unique('去设置视频'));
   // 等这一页读完再换掉回答，不然刷新时正在读的那一次会中断。
   await expect(page.getByLabel('默认的视频模型')).toBeVisible();
-  await page.route('**/api/video-models', async (route) => {
-    const response = await route.fetch();
-    const models: VideoModelOption[] = await response.json();
-    await route.fulfill({
-      json: models.map((model) =>
-        model.simulated ? model : { ...model, available: false, problem: '还不能用：没有密钥' },
-      ),
-    });
-  });
+  await changeAnswer(page, '**/api/video-models', (models: VideoModelOption[]) =>
+    models.map((model) =>
+      model.simulated ? model : { ...model, available: false, problem: '还不能用：没有密钥' },
+    ),
+  );
   await page.reload();
   const { pathname } = new URL(page.url());
   await page.getByRole('link', { name: '去“模型”页' }).click();
   await expect(page).toHaveURL(/\/models\/video\?from=/);
   await page.getByRole('link', { name: '回到作品设置' }).first().click();
   await expect(page).toHaveURL(new RegExp(`${pathname}$`));
-  // 回到作品设置又会读一次，正在读的时候结束测试不算失败。
-  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
