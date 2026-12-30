@@ -19,6 +19,7 @@ import { Notice } from '../ui/Notice.tsx';
 import { Panel } from '../ui/Panel.tsx';
 import { type TabItem, Tabs } from '../ui/Tabs.tsx';
 import { BlockingFields } from './BlockingFields.tsx';
+import { EnglishFields } from './EnglishFields.tsx';
 import { Lines } from './Lines.tsx';
 import { referencePath } from './References.tsx';
 import { NotRead, ShotProvider, type ShotTab, useShot } from './ShotProvider.tsx';
@@ -154,6 +155,7 @@ function ContentTab() {
         <CastFields {...fields} characters={characters} />
         <PlaceField references={preview?.references ?? []} />
         <DetailFields {...fields} />
+        <EnglishFields />
         {count > 0 && (
           <p className="inspector-note">
             <History size={15} aria-hidden />

@@ -109,8 +109,8 @@ export function magiForEachTest(mode: VideoMode) {
     choose,
     pickShot,
     hold,
-    wait: (job: Pick<Job, 'id'>, status: Job['status']) =>
-      waitForJob(context.me.readJob, job.id, status),
+    wait: (job: Pick<Job, 'id'>, status: Job['status'], timeoutMs?: number) =>
+      waitForJob(context.me.readJob, job.id, status, timeoutMs),
     act: (job: Job, action: string, body: object = {}) =>
       context.me.send('POST', `/api/jobs/${job.id}/${action}`, { body }),
     /** 当作早就该有结果了。 */

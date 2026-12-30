@@ -18,6 +18,7 @@ export {
   toContentChange,
   withoutSettled,
 } from './changes.ts';
+export { withoutEnglish } from './english.ts';
 export { estimateEpisode, SEGMENT_LIMITS, segmentLimitsOf } from './estimate.ts';
 export { guessSheet } from './guess-sheet.ts';
 export {
@@ -80,17 +81,20 @@ export {
 export { billedSeconds, checkMerged } from './regroup.ts';
 export { PAUSED_FOR_CREDITS, resumesOnTopUp } from './sand-ai/paused.ts';
 export { scheduleLines } from './schedule.ts';
-export { isLateStartNote } from './segment-video.ts';
+export { isLateStartNote, isPrevizProblem, isPrevizWarning, previzOf } from './segment-video.ts';
 export {
   type ApprovedSnapshot,
   type CharacterSnapshot,
   type LineSnapshot,
   type NameEntry,
+  type PrevizSnapshot,
   type SegmentSnapshot,
   type ShotSnapshot,
   snapshotHash,
 } from './snapshot.ts';
 export {
+  deliveryFor,
+  followsDelivery,
   minimaxSpeech,
   NoAudioError,
   SIMULATED_SPEECH,
@@ -129,6 +133,7 @@ export {
   modeOf,
   NeedsPersonError,
   NeedsTopUpError,
+  type PreparedVideo,
   type QueryContext,
   RateLimitedError,
   RejectedError,

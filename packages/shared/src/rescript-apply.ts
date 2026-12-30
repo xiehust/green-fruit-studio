@@ -17,12 +17,8 @@ import { type ActionPart, combineActions } from './rescript-action.ts';
 import { compareScripts, moveShots, type Part, type Planned, sortLines } from './rescript-plan.ts';
 import type { Span } from './script.ts';
 import { withoutSpaces } from './script-diff.ts';
-import {
-  SHOT_ACTION_MAX_LENGTH,
-  SHOT_CAST_MAX,
-  SHOT_LINES_MAX,
-  type ShotContent,
-} from './shots.ts';
+import { SHOT_ACTION_MAX_LENGTH } from './shot-texts.ts';
+import { SHOT_CAST_MAX, SHOT_LINES_MAX, type ShotContent } from './shots.ts';
 
 /** 改好的一句台词。原来就有的沿用编号，所以配音还在。 */
 export interface TargetLine extends Omit<OwnLine, 'character'> {
@@ -245,7 +241,7 @@ class Application {
     const lines = order.flatMap((lineId): TargetLine[] => {
       const line = shot.lines.find(({ id }) => id === lineId);
       if (!line) return [];
-      const { characterId, pauseMs, ...words } = line;
+      const { characterId, pauseMs, delivery, ...words } = line;
       const kept: TargetLine = { ...words, character: { id: characterId }, place: null };
       const change = changes.get(lineId);
       const choice = change ? this.choiceOf(change.key) : 'keep';

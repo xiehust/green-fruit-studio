@@ -1,0 +1,106 @@
+import {
+  type EpisodeTimeline,
+  englishSourceOf,
+  type FinalView,
+  gapsOf,
+  type Shot,
+  type TimelinePicture,
+} from '@green-fruit/shared';
+import { expect, test } from 'vitest';
+import { join, speak, toWav } from '../../../test/support/voice.ts';
+import { change } from '../../api/test/support.ts';
+import { selfHostedForEachTest } from './self-hosted-support.ts';
+
+const { context, start, wait } = selfHostedForEachTest({
+  serves: 'h3',
+  protocol: 'self_hosted_h3',
+  model: 'self-hosted-fasth3',
+});
+
+/** 照现在的中文写好英文。 */
+async function writeEnglish(shot: Shot, text = '阿栀 slams the door and runs.') {
+  const latest = await context.me.readShot(shot.id);
+  const source = englishSourceOf(latest, {
+    ...{ time: latest.scene.time, blocking: latest.segment.blocking },
+  });
+  return context.me.saveShot(latest, {
+    english: { text, sound: 'a door slamming, fast footsteps', source },
+  });
+}
+/** 拍一条，等后台听完里面的声音。 */
+async function film(shot: Shot, count = 1) {
+  const job = await wait(await context.me.submitVideo(shot), 'succeeded');
+  const listened = () => context.studio.db.selectFrom('heard_voices').select('talk_ms').execute();
+  await expect.poll(async () => (await listened()).length, { timeout: 20_000 }).toBe(count);
+  return job;
+}
+const readTimeline = async ({ episode }: Shot) =>
+  (await context.me.send('GET', `/api/episodes/${episode.id}/timeline`)).json<EpisodeTimeline>();
+async function pictureOf(shot: Shot) {
+  const [first] = (await readTimeline(shot)).shots;
+  return first?.picture as Extract<TimelinePicture, { kind: 'video' }>;
+}
+const lastRequest = () => [...context.omni.jobs.values()].at(-1)?.request;
+
+test('没有台词、写了英文：不锁静音，提示词里没有中文；做好之后成片里放它自己的声音', async () => {
+  const shot = await writeEnglish(context.shot);
+  expect((await context.me.preview(shot)).notes.join()).toContain('拍出动作声和环境声');
+  await start();
+  await film(shot);
+  const request = lastRequest();
+  expect(request?.sourceAudio).toBeNull();
+  expect(request?.extra).not.toHaveProperty('audio_mode');
+  expect(request?.prompt).not.toMatch(/\p{Script=Han}/u);
+  expect(request?.prompt).toContain('<Subject 1> slams the door and runs.');
+  const picture = await pictureOf(shot);
+  expect(picture).toMatchObject({ ambience: 'clear', soundLevel: 0.6 });
+  expect(picture.soundId).toBe(picture.ownSoundId);
+  expect((await context.me.shotJobs(shot.id)).candidates[0]?.soundNotes).toEqual([]);
+
+  // 中文改了：英文对不上，候选过期，再拍就照旧锁静音，不拿旧的去拍。
+  await context.me.saveShot(await context.me.readShot(shot.id), { action: '阿栀慢慢坐下' });
+  const { notes } = await context.me.preview(shot);
+  expect(notes.join()).toContain('动作改过，英文的拍摄说明对不上了');
+  expect((await context.me.shotJobs(shot.id)).candidates[0]).toMatchObject({
+    expired: true,
+    changes: [{ what: '动作改了' }],
+  });
+  await film(await context.me.readShot(shot.id), 2);
+  expect(lastRequest()?.extra.audio_mode).toBe('lock_source');
+  expect(lastRequest()?.prompt).not.toContain('slams the door');
+  expect(await pictureOf(shot)).toMatchObject({ ambience: 'silent', soundId: null });
+
+  // 重新写过英文，说得出改了什么。
+  await writeEnglish(shot, '阿栀 sits down slowly.');
+  expect((await context.me.shotJobs(shot.id)).candidates[0]?.changes).toMatchObject([
+    { what: '加上了英文的拍摄说明' },
+  ]);
+});
+
+test('里面还是有人说话：候选上写明，成片里不放，导出之前提醒；主人听过可以打开', async () => {
+  context.omni.state.replaceSound = toWav(join(0.5, speak(4, { seconds: 3 }), 2));
+  const shot = await writeEnglish(context.shot);
+  await start();
+  const job = await film(shot);
+  expect((await context.me.shotJobs(shot.id)).candidates[0]?.soundNotes.join()).toContain(
+    '像是有人在说话',
+  );
+  expect(await pictureOf(shot)).toMatchObject({ ambience: 'talking', soundId: null });
+  const url = `/api/episodes/${shot.episode.id}`;
+  const readFinal = async () => (await context.me.send('GET', `${url}/final`)).json<FinalView>();
+  const { cut, timeline } = await readFinal();
+  expect(gapsOf(timeline.shots, cut).map(({ text }) => text)).toContain(
+    '1 个没有台词的镜头，视频里像是有人在说话，没有放它的声音',
+  );
+  const own = { shotId: shot.id, jobId: job.id, headMs: 0, tailMs: 0, ownSound: true };
+  const body = change(cut.version, { shots: [own] });
+  expect((await context.me.send('PATCH', `${url}/final-cut`, { body })).statusCode).toBe(200);
+  const picture = await pictureOf(shot);
+  expect(picture.soundId).toBe(picture.ownSoundId);
+  const after = await readFinal();
+  expect(
+    gapsOf(after.timeline.shots, after.cut)
+      .map(({ text }) => text)
+      .join(),
+  ).not.toContain('没有台词');
+});

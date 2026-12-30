@@ -106,6 +106,7 @@ test('名单就是这些，多一条都要在这里写明', () => {
       'POST /api/jobs/:id/accept-changes',
       'GET /api/episodes/:id/final',
       'PATCH /api/episodes/:id/final-cut',
+      'POST /api/works/:id/musics',
       'GET /api/episodes/:id/exports',
       'POST /api/episodes/:id/exports',
     ].sort(),
@@ -147,7 +148,6 @@ test('密钥、供应商、预算、成员、花钱和状态不明的处理都�
     ['DELETE', '/api/episodes/:id'],
     ['DELETE', '/api/characters/:id'],
     // 上传、删除音乐，取消、删掉和下载导出的，都由主人自己做。
-    ['POST', '/api/works/:id/musics'],
     ['DELETE', '/api/musics/:id'],
     ['POST', '/api/exports/:id/cancel'],
     ['DELETE', '/api/exports/:id'],

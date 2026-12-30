@@ -47,8 +47,9 @@ export async function waitForJob(
   readJob: (id: string) => Promise<Job>,
   id: string,
   wanted: JobStatus,
+  timeoutMs = 20_000,
 ): Promise<Job> {
-  const deadline = Date.now() + 20_000;
+  const deadline = Date.now() + timeoutMs;
   while (true) {
     const job = await readJob(id);
     if (job.status === wanted) return job;

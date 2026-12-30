@@ -1,4 +1,3 @@
-import { COLORS, type Color } from '@green-fruit/previz';
 import { type Previz, type SegmentPreviz, seconds } from '@green-fruit/shared';
 import { Box, Download, Maximize2 } from 'lucide-react';
 import { useCallback, useRef, useState } from 'react';
@@ -18,6 +17,7 @@ import { useAction } from '../useAction.ts';
 import { changesInEpisode, useKeepFresh } from '../useKeepFresh.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
+import { PrevizPeople } from './PrevizPeople.tsx';
 import { PrevizPlayer } from './PrevizPlayer.tsx';
 
 const urlOf = (segmentId: string) => `/api/segments/${segmentId}/previz`;
@@ -44,7 +44,7 @@ function Loaded({ segmentId }: { segmentId: string }) {
 }
 
 function Ready({ loaded }: { loaded: SegmentPreviz }) {
-  const { shot } = useShot();
+  const { shot, preview } = useShot();
   const url = urlOf(loaded.segmentId);
   const { latest, read, refresh, problem } = useLatest(loaded, url);
   useKeepFresh(read, changesInEpisode(shot.work.id, shot.episode.id, 'shots', 'settings'), {
@@ -52,6 +52,10 @@ function Ready({ loaded }: { loaded: SegmentPreviz }) {
     afterWrites: true,
   });
   const { current, versions, mismatch } = latest;
+  // 报价刚读到时还是换之前的那一版，不能拿来说现在的。
+  const isSent = preview?.request?.materials.some(
+    (one) => one.kind === 'video' && one.previzId === current?.id,
+  );
   const { run, busy, problem: failure } = useAction();
   const choices = useRef<HTMLDivElement>(null);
   const choose = (previzId: string | null) =>
@@ -75,20 +79,25 @@ function Ready({ loaded }: { loaded: SegmentPreviz }) {
       )}
       {mismatch && (
         <Notice tone="warning">
-          <p>{mismatch}。请在对话里让 agent 照现在的时间改好，或者去掉它。</p>
+          <p>{mismatch}。要用它，请在对话里让 agent 照现在的时间改好，或者去掉它。</p>
         </Notice>
       )}
       {current ? (
-        <>
-          <Current previz={current} segment={latest} shotId={shot.id} />
-          <p className="hint">现在生成视频还不会照着它拍，先用来把动作和镜头定下来。</p>
-        </>
+        <Current previz={current} segment={latest} shotId={shot.id} />
       ) : (
         <EmptyState icon={Box}>
-          打斗、走位、复杂运镜的镜头，可以先用灰色的 3D
-          小人把动作和镜头排好。现在生成视频还不会照着它拍。
+          打斗、走位、复杂运镜的镜头，可以先用灰色的 3D 小人把动作和镜头排好，再照着它拍。
           {versions.length > 0 && '以前做过的还留着，可以换回来。'}
         </EmptyState>
+      )}
+      {current && !mismatch && preview?.request && (
+        <p className="muted">
+          {isSent
+            ? (preview.notes.find((note) => note.includes('不会照着白模动')) ??
+              `生成视频时带着它：${preview.modelLabel} 照着它的动作、站位、时间和运镜拍，不要它的灰色样子。`)
+            : (preview.notes.find((note) => note.includes('不收参考视频')) ??
+              '正在核对生成时怎么用它…')}
+        </p>
       )}
       <AgentCanPrevisualize isMade={current !== null} />
       <Problem text={failure} />
@@ -149,7 +158,7 @@ function Current({
       >
         <div className="modal-body previz-large">{isLarge && player}</div>
       </Modal>
-      <People people={previz.people} />
+      <PrevizPeople people={previz.people} />
       {previz.beats.length > 0 && (
         <div className="field">
           <h3 className="field-label">按秒动作</h3>
@@ -169,26 +178,6 @@ function Current({
         </div>
       )}
     </>
-  );
-}
-
-function People({ people }: Pick<Previz, 'people'>) {
-  if (people.length === 0) return null;
-  return (
-    <ul className="previz-people" aria-label="小人是谁">
-      {people.map(({ name, color, characterId }) => {
-        const known = COLORS[color as Color];
-        return (
-          <li key={name}>
-            <span
-              className="previz-swatch"
-              style={{ backgroundColor: `#${known.hex.toString(16).padStart(6, '0')}` }}
-            />
-            {name}（{known.label}）{!characterId && <span className="muted">不是作品里的角色</span>}
-          </li>
-        );
-      })}
-    </ul>
   );
 }
 

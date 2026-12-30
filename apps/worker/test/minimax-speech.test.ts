@@ -1,6 +1,16 @@
 import { modelRuntimeFromEnv } from '@green-fruit/models/sand-ai';
-import type { Character, Job, Provider, Shot, ShotJobs, Voice } from '@green-fruit/shared';
+import type {
+  Approval,
+  Character,
+  Job,
+  Provider,
+  Shot,
+  ShotJobs,
+  Voice,
+} from '@green-fruit/shared';
+import { AUTO_LINE } from '@green-fruit/shared';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
+import { connectAgent } from '../../../test/support/agent.ts';
 import {
   type Minimax,
   minimaxEnv,
@@ -138,6 +148,108 @@ test('从提交到保存：发的是台词原文和角色的音色，按实际�
   const changed = (await me.shotJobs(shot.id)).lines[0];
   expect([changed?.take, changed?.takes[0]?.expired]).toEqual([null, true]);
   expect(cn.spoken).toHaveLength(2);
+});
+
+test('定了怎么念：只有这几句可能过期，重配时照着发；台词原文不变，改回自动又能用原来的', async () => {
+  const shot = await newSpoken('你怎么在这里！', '我来了。', '走吧。');
+  await start();
+  for (const job of (await me.speak(shot.id)).jobs) await wait(job, 'succeeded');
+  cn.reset();
+  const agent = await connectAgent(studio);
+  const [first, second] = shot.lines;
+  const { items } = (
+    await agent.use('read_episode', { episodeId: shot.episode.id, withLines: true })
+  ).data;
+  expect(items[0].lines[0]).toMatchObject({ text: '你怎么在这里！', delivery: '自动' });
+
+  const at = (line: typeof first) => ({ shotId: shot.id, lineId: line?.id });
+  const wrong = await agent.tryUse('set_delivery', {
+    lines: [{ ...at(first), say: '【倒吸一口气】你在这里！' }],
+  });
+  expect([wrong.isError, wrong.text]).toEqual([true, expect.stringContaining('一字不差')]);
+  await agent.use('set_delivery', {
+    lines: [
+      {
+        ...at(first),
+        ...{ emotion: '惊讶', speed: 1.15, pitch: 3, volume: 1.4 },
+        say: '【倒吸一口气】你怎么在这里！',
+      },
+      { ...at(second), emotion: '平静', speed: 0.85 },
+    ],
+  });
+  const expired = await me.shotJobs(shot.id);
+  expect(expired.lines.map(({ take }) => take === null)).toEqual([true, true, false]);
+  expect(expired.lines[0]?.takes[0]?.changes).toEqual([
+    {
+      what: '怎么念改了',
+      before: '全部自动',
+      after: '惊讶，语速 1.15 倍，音高 +3，音量 1.4 倍，开头倒吸一口气',
+    },
+  ]);
+
+  // 先报价，只有这两句；批准页上写明各怎么念。
+  const scope = { kind: 'episode', id: shot.episode.id };
+  const batch = { scope, video: false, remakeExpired: true, owner_words: '重配吧' };
+  await agent.use('quote', { scope, video: false, remakeExpired: true });
+  const { approvalId } = (await agent.use('generate', batch)).data;
+  const url = `/api/approvals/${approvalId}`;
+  const approval = (await me.send('GET', url)).json<Approval>();
+  expect(approval.items[0]?.how).toContain('2 句配音');
+  const details = (await me.send('GET', `${url}/details`)).json();
+  expect(JSON.stringify(details)).toContain('惊讶，语速 1.15 倍');
+  const { fingerprint } = approval;
+  const yes = await me.send('POST', `${url}/approve`, { body: { fingerprint } });
+  expect(yes.statusCode, yes.body).toBeLessThan(300);
+  await expect.poll(() => cn.spoken.length, { timeout: 20_000 }).toBe(2);
+  const sent = new Map(cn.spoken.map(({ body }) => [body.text, body.voice_setting]));
+  expect(Object.fromEntries(sent)).toEqual({
+    '(gasps)你怎么在这里！': {
+      voice_id: 'Chinese (Mandarin)_Gentleman',
+      ...{ speed: 1.15, vol: 1.4, pitch: 3, emotion: 'surprised' },
+    },
+    '我来了。': { voice_id: 'Chinese (Mandarin)_Gentleman', speed: 0.85, emotion: 'calm' },
+  });
+  await expect
+    .poll(async () => (await me.shotJobs(shot.id)).lines.every(({ take }) => take), {
+      timeout: 20_000,
+    })
+    .toBe(true);
+  const now = await me.readShot(shot.id);
+  expect(now.lines.map(({ text }) => text)).toEqual(['你怎么在这里！', '我来了。', '走吧。']);
+  // 视频的快照里只有原文，没有怎么念。
+  const { request } = (await me.send('GET', `/api/segments/${shot.segment.id}/preview`)).json();
+  expect(JSON.stringify(request)).toContain('你怎么在这里！');
+  expect(JSON.stringify(request)).not.toMatch(/gasps|倒吸/);
+
+  // 改回自动，原来的又能用了；改台词的字，插在里面的跟着挪。
+  await me.saveShot(now, {
+    lines: now.lines.map((line) => ({ ...line, delivery: AUTO_LINE })),
+  });
+  const back = await me.shotJobs(shot.id);
+  expect(back.lines[0]?.takes.map(({ expired: is }) => is)).toEqual([true, false]);
+});
+
+test('角色平常怎么念：没有另外设的句子照它的，设过的以那一句为准', async () => {
+  const shot = await newSpoken('你怎么在这里！', '我来了。');
+  const url = `/api/characters/${shot.lines[0]?.characterId}`;
+  const { version } = (await me.send('GET', url)).json<Character>();
+  const body = change(version, { delivery: { speed: 110, pitch: 2, volume: null } });
+  expect((await me.send('PATCH', url, { body })).json().delivery).toMatchObject({ speed: 110 });
+  const slow = { ...AUTO_LINE, speed: 80 };
+  await me.saveShot(shot, {
+    lines: shot.lines.map((line, index) => (index === 1 ? { ...line, delivery: slow } : line)),
+  });
+  await start();
+  for (const job of (await me.speak(shot.id)).jobs) await wait(job, 'succeeded');
+  const settings = cn.spoken.map(({ body: { text, voice_setting } }) => [
+    text,
+    voice_setting.speed,
+    voice_setting.pitch,
+  ]);
+  expect(settings.toSorted()).toEqual([
+    ['你怎么在这里！', 1.1, 2],
+    ['我来了。', 0.8, 2],
+  ]);
 });
 
 test.each([

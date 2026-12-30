@@ -240,6 +240,32 @@ export type TimelineVoice =
 export const playsVideo = (voice: TimelineVoice) =>
   voice === 'video' || voice === 'respoken' || voice === 'chosen';
 
+/** 整段没有台词的视频，它自己的声音怎么样，由后台听出来。 */
+export type Ambience =
+  /** 有动作和环境的声音，没有人说话，成片里默认放。 */
+  | 'clear'
+  /** 像是有人在说话，多半是模型自己编的，不能直接放。 */
+  | 'talking'
+  /** 没有声音，或者全是静音。 */
+  | 'silent'
+  /** 刚做好，还没有听过。 */
+  | 'checking'
+  /** 没有听成，不知道里面有什么。 */
+  | 'unknown';
+/** 像是有人说话的有这么久，就算有。真的打斗声量出来是 0，被它盖着的一句话最少也有这么多。 */
+export const TALKING_MS = 200;
+
+/** heard 是后台听出来的，还没有听过时为 null。 */
+export function ambienceOf(
+  heard: { hasSound: boolean; isSilent: boolean; talkMs: number | null; problem: string } | null,
+): Ambience {
+  if (!heard) return 'checking';
+  if (heard.problem) return 'unknown';
+  if (!heard.hasSound || heard.isSilent) return 'silent';
+  if (heard.talkMs === null) return 'checking';
+  return heard.talkMs >= TALKING_MS ? 'talking' : 'clear';
+}
+
 /** 一个镜头的台词在视频里实际的时间，从这个镜头在视频里的那一截算起。 */
 export interface SpokenShot {
   lines: TimeSpan[];
@@ -363,6 +389,10 @@ export type TimelinePicture =
       soundId: string | null;
       /** 视频自己的声音，不管放不放。视频没有声音、是模拟的，或者还没有取出来时为 null。 */
       ownSoundId: string | null;
+      /** 整段没有台词时，视频自己的声音怎么样。有台词的、模拟的为 null。 */
+      ambience: Ambience | null;
+      /** soundId 放多响，0 到 1。照原来那么响时不写。 */
+      soundLevel?: number;
       /** 这个镜头在视频里的那一截到哪里为止，不管现在放不放得到。 */
       ownToMs: number;
       /** 整个视频有多长。 */

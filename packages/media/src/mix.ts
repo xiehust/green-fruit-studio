@@ -92,6 +92,7 @@ function addCue(chunk: Float32Array, from: number, cue: ExportCue, samples: Floa
   const offset = samplesIn(cue.offsetMs);
   const available = samples.length / CHANNELS - offset;
   const length = cue.lengthMs === null ? available : Math.min(available, samplesIn(cue.lengthMs));
+  const level = cue.level ?? 1;
   const fade = cue.isCut ? Math.min(samplesIn(CUE_FADE_MS), length / 2) : 0;
   const first = Math.max(0, from - start);
   const last = Math.min(length, from + chunk.length / CHANNELS - start);
@@ -100,7 +101,7 @@ function addCue(chunk: Float32Array, from: number, cue: ExportCue, samples: Floa
     for (let channel = 0; channel < CHANNELS; channel += 1) {
       const at = (start + index - from) * CHANNELS + channel;
       const value = samples[(offset + index) * CHANNELS + channel] ?? 0;
-      chunk[at] = (chunk[at] ?? 0) + value * edge;
+      chunk[at] = (chunk[at] ?? 0) + value * edge * level;
     }
   }
 }

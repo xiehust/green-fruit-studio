@@ -255,7 +255,7 @@ export const describeNovelTools = (): ToolSpec[] =>
     title,
     description,
     inputSchema: { ...describeInput(input), type: 'object' },
-    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
+    annotations: { readOnlyHint: true, openWorldHint: false },
   }));
 
 /** installed 是安装目录，里面的不读。 */

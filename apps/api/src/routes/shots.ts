@@ -11,6 +11,7 @@ import {
   type Shot,
   segmentChangesSchema,
   shotChangesSchema,
+  storedDelivery,
   videoModelChoiceSchema,
 } from '@green-fruit/shared';
 import type { FastifyInstance } from 'fastify';
@@ -59,8 +60,8 @@ export function shotRoutes(
 
   app.patch('/api/shots/:id', async (request): Promise<Shot> => {
     const { id } = idParamsSchema.parse(request.params);
-    const { version, saveId, cast, lines, durationMs, cameraMove, cameraPosition, ...fields } =
-      shotChangesSchema.parse(request.body);
+    const { version, saveId, cast, lines, english, ...own } = shotChangesSchema.parse(request.body);
+    const { durationMs, cameraMove, cameraPosition, ...fields } = own;
     const updated = await db
       .transaction()
       .execute(async (trx) => {
@@ -71,6 +72,7 @@ export function shotRoutes(
             duration_ms: durationMs,
             camera_move: cameraMove,
             camera_position: cameraPosition,
+            english: english && JSON.stringify(english),
             save_id: saveId,
           })
           .set((eb) => ({ version: eb('version', '+', 1) }))
@@ -294,13 +296,14 @@ async function replaceLines(trx: Transaction<Database>, shot: ShotRow, lines: Li
   const written = await trx
     .insertInto('lines')
     .values(
-      lines.map(({ id, characterId, pauseMs, ...line }, index) => ({
+      lines.map(({ id, characterId, pauseMs, delivery, ...line }, index) => ({
         ...line,
         id,
         work_id: shot.work_id,
         shot_id: shot.id,
         character_id: characterId,
         pause_ms: pauseMs,
+        delivery: JSON.stringify(storedDelivery(delivery)),
         position: index + 1,
       })),
     )
@@ -314,6 +317,7 @@ async function replaceLines(trx: Transaction<Database>, shot: ShotRow, lines: Li
           tone: eb.ref('excluded.tone'),
           offscreen: eb.ref('excluded.offscreen'),
           pause_ms: eb.ref('excluded.pause_ms'),
+          delivery: eb.ref('excluded.delivery'),
         }))
         // 编号由界面生成，不能借它改到别的镜头的台词。
         .whereRef('lines.shot_id', '=', 'excluded.shot_id'),

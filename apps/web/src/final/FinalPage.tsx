@@ -17,6 +17,7 @@ import { RefreshProblem } from '../RefreshProblem.tsx';
 import { SaveSection } from '../SaveSection.tsx';
 import { Page, Workspace } from '../shell/Page.tsx';
 import { useEnterWork } from '../shell/place.tsx';
+import { Slider } from '../ui/Slider.tsx';
 import { Tabs } from '../ui/Tabs.tsx';
 import { changesInEpisode, useKeepFresh } from '../useKeepFresh.ts';
 import { useLatest } from '../useLatest.ts';
@@ -149,14 +150,33 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
                   value: 'music',
                   label: '音乐',
                   children: (
-                    <MusicPanel
-                      workId={workId}
-                      musics={musics}
-                      music={form.music}
-                      durationMs={plan.timeline.durationMs}
-                      onChange={(music) => change({ music })}
-                      refresh={refresh}
-                    />
+                    <>
+                      <MusicPanel
+                        workId={workId}
+                        musics={musics}
+                        music={form.music}
+                        durationMs={plan.timeline.durationMs}
+                        onChange={(music) => change({ music })}
+                        refresh={refresh}
+                      />
+                      <div className="final-group">
+                        <div className="final-range">
+                          <span>视频自己的声音</span>
+                          <b>{form.ownSoundVolume > 0 ? `${form.ownSoundVolume}%` : '都不放'}</b>
+                          <Slider
+                            label="视频自己的声音放多响"
+                            value={form.ownSoundVolume}
+                            max={100}
+                            step={5}
+                            format={(value) => `${value}%`}
+                            onChange={(ownSoundVolume) => change({ ownSoundVolume })}
+                          />
+                        </div>
+                        <p className="hint">
+                          打斗声、脚步声、风声。没有台词的镜头平常就放，单个镜头在“镜头”里开关。
+                        </p>
+                      </div>
+                    </>
                   ),
                 },
                 {

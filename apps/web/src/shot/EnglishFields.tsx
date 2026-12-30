@@ -1,0 +1,93 @@
+import {
+  ENGLISH_SOUND_MAX_LENGTH,
+  ENGLISH_SOURCE_LABELS,
+  ENGLISH_TEXT_MAX_LENGTH,
+  type EnglishSourceField,
+  englishSourceOf,
+  staleSources,
+} from '@green-fruit/shared';
+import { Check } from 'lucide-react';
+import type { ShotForm } from '../ShotFields.tsx';
+import { Badge } from '../ui/Badge.tsx';
+import { Button } from '../ui/Button.tsx';
+import { TextArea } from '../ui/Field.tsx';
+import { Notice } from '../ui/Notice.tsx';
+import { useShot } from './ShotProvider.tsx';
+
+/** 给模型看的英文：动作、光线、站位写成一段，再写要有什么声音。旁边放着中文原文，中文改了就标成对不上。 */
+export function EnglishFields() {
+  const { shot, editor, blocking, preview } = useShot();
+  const { form, edit } = editor;
+  const { english } = form;
+  // 只有认得它的模型才用得上。写过的总要看得到。
+  if (!preview?.readsEnglish && !english.text && !english.sound) return null;
+  const now = englishSourceOf(form, {
+    time: shot.scene.time,
+    blocking: blocking.form.blocking,
+  });
+  const isFirst = shot.segment.shots[0]?.id === shot.id;
+  const stale =
+    english.text.trim() && english.source
+      ? staleSources({ ...english, source: english.source }, now, { isFirst })
+      : [];
+  const change = (changes: Partial<ShotForm['english']>) =>
+    edit({ ...form, english: { ...english, ...changes } });
+  const originals = (Object.keys(now) as EnglishSourceField[]).filter(
+    (field) => now[field] && (field !== 'blocking' || isFirst),
+  );
+  return (
+    <details open={english.text !== '' || stale.length > 0}>
+      <summary>
+        给模型看的英文 {stale.length > 0 && <Badge tone="warn">和现在的中文对不上</Badge>}
+      </summary>
+      <div className="fields">
+        <p className="hint">
+          自部署的 H3
+          用英文拍得更准。整段没有台词、每个镜头都写齐了英文和声音时，会拍出打斗声、环境声；缺一样就没有声音。可以让
+          agent 写。
+        </p>
+        {originals.length > 0 && (
+          <dl className="english-source">
+            {originals.map((field) => (
+              <div key={field}>
+                <dt>{ENGLISH_SOURCE_LABELS[field]}</dt>
+                <dd>{now[field]}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        {stale.length > 0 && (
+          <Notice tone="warning">
+            <p>
+              写好英文之后，{stale.map((field) => ENGLISH_SOURCE_LABELS[field]).join('、')}
+              又改过。改好英文之前不会拿它去拍。
+            </p>
+            <div className="actions">
+              <Button size="small" icon={Check} onClick={() => change({ source: now })}>
+                英文不用改，还对得上
+              </Button>
+            </div>
+          </Notice>
+        )}
+        <TextArea
+          label="英文的拍摄说明"
+          value={english.text}
+          onChange={(text) => change({ text, source: now })}
+          maxLength={ENGLISH_TEXT_MAX_LENGTH}
+          rows={4}
+          lang="en"
+          hint="上面这些中文都要写进去，秒数从这个镜头开头算。角色照样写中文称呼，会换成编号；别的地方不能有中文，会被念出来。"
+        />
+        <TextArea
+          label="要有的声音（英文）"
+          value={english.sound}
+          onChange={(sound) => change({ sound, ...(english.source ? {} : { source: now }) })}
+          maxLength={ENGLISH_SOUND_MAX_LENGTH}
+          rows={2}
+          lang="en"
+          placeholder="fast footsteps on gravel, a sharp whoosh, a heavy metallic clang"
+        />
+      </div>
+    </details>
+  );
+}

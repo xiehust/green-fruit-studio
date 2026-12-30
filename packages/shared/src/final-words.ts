@@ -2,12 +2,14 @@ import { CAPTION_PLACE_LABELS, CAPTION_SIZE_LABELS } from './caption.ts';
 import {
   type FinalSettings,
   hasUnusedVoice,
+  isPlainCut,
   type Music,
   sharingVideo,
   shotCutOf,
   unusedCutOf,
 } from './final-cut.ts';
 import {
+  type Ambience,
   type EpisodeTimeline,
   playsVideo,
   type TimelineShot,
@@ -28,6 +30,10 @@ const MISMATCHED: readonly TimelineVoice[] = [
   'changed',
   'recut',
 ];
+
+/** 没有台词的镜头，因为这个原因没有放视频自己的声音，主人也还没有选过放不放。 */
+const isUnheard = (shot: TimelineShot, cuts: FinalSettings['shots'], why: Ambience) =>
+  videoOf(shot)?.ambience === why && (shotCutOf(cuts, shot)?.ownSound ?? null) === null;
 
 type Chosen = Pick<FinalSettings, 'shots' | 'voices'>;
 
@@ -60,6 +66,16 @@ const KINDS: readonly {
   {
     test: (shot, { voices }) => hasUnusedVoice(voices, shot),
     text: (count) => `${count} 个镜头选过放视频自己的声音，之后台词或时长改了，没有用上`,
+  },
+  {
+    test: (shot, { shots }) => isUnheard(shot, shots, 'talking'),
+    text: (count) => `${count} 个没有台词的镜头，视频里像是有人在说话，没有放它的声音`,
+  },
+  {
+    test: (shot, { shots }) =>
+      isUnheard(shot, shots, 'checking') || isUnheard(shot, shots, 'unknown'),
+    text: (count) => `${count} 个没有台词的镜头还没有听过里面有没有人说话，先不放它的声音`,
+    isMinor: true,
   },
   {
     test: (shot, { shots }) => unusedCutOf(shots, shot) !== undefined,
@@ -96,8 +112,8 @@ export function describeFinal(
   const seconds = (ms: number) => `${ms / 1000} 秒`;
   const cuts = shots.flatMap((shot) => {
     const own = shotCutOf(cut.shots, shot);
-    if (!own || (own.headMs === 0 && own.tailMs === 0 && !own.ownSound)) return [];
-    const sound = own.ownSound ? '，叠上视频自己的声音' : '';
+    if (!own || isPlainCut(own)) return [];
+    const sound = own.ownSound === null ? '' : `，${own.ownSound ? '' : '不'}放视频自己的声音`;
     return `镜头 ${shot.number} 裁掉开头 ${seconds(own.headMs)}、结尾 ${seconds(own.tailMs)}${sound}`;
   });
   const voices = cut.voices.flatMap(({ jobId, use, lines }) => {
@@ -123,6 +139,10 @@ export function describeFinal(
       value: music
         ? `${musics.find((one) => one.id === music.musicId)?.name ?? '已经删掉的音乐'}，从 ${clock(music.fromMs)} 开始，音量 ${music.volume}%，说话时变小${onOff(music.ducks)}，结尾渐弱${onOff(music.fadesOut)}`
         : '没有',
+    },
+    {
+      label: '视频自己的声音',
+      value: cut.ownSoundVolume > 0 ? `音量 ${cut.ownSoundVolume}%` : '都不放',
     },
     { label: '开头渐入', value: onOff(fadesIn) },
     { label: '结尾渐出', value: onOff(fadesOut) },

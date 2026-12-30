@@ -1,7 +1,13 @@
 import {
+  type ActivityChange,
+  AUTO_LINE,
   CAMERA_MOVE_LABELS,
+  describeDelivery,
+  ENGLISH_SOURCE_LABELS,
   type Episode,
   type EpisodeProgress,
+  englishSourceOf,
+  moveSounds,
   type Regrouped,
   type RegroupPreview,
   type Scene,
@@ -15,6 +21,7 @@ import {
   SPEECH_PAUSE_MS,
   sceneLabel,
   shotChangesSchema,
+  staleSources,
   type WorkSettings,
 } from '@green-fruit/shared';
 import { z } from 'zod';
@@ -22,6 +29,7 @@ import { numbered } from '../../candidate-numbers.ts';
 import { ApiError } from '../../errors.ts';
 import type { Call } from '../call.ts';
 import { readSpokenLines, type UndoDraft } from '../undo.ts';
+import { lineDeliveryInputSchema, toLineDelivery } from './delivery.ts';
 import { edit } from './edit.ts';
 import {
   cut,
@@ -38,6 +46,7 @@ const SHOT_LABELS = {
   durationMs: '时长（毫秒）',
   size: '景别',
   cameraMove: '运镜',
+  english: '英文的拍摄说明',
 };
 const fields = shotChangesSchema.shape;
 const choices = (labels: Record<string, string>) =>
@@ -87,15 +96,23 @@ const actionSchema = z.discriminatedUnion('do', [
 ]);
 type Action = z.infer<typeof actionSchema>;
 
+/** 记录里最多列这么多句。 */
+const CHANGES_SHOWN = 40;
+
 export const shotTools: Tool[] = [
   readTool({
     name: 'read_episode',
     title: '看一集',
     description:
       '按先后列出一集的场和镜头：编号、动作、出场的人、做到哪一步、为什么还不能生成。主人说的“镜头 3”是 number，调用别的工具要用 shotId。',
-    input: z.strictObject({ episodeId: z.uuid(), from: fromSchema }),
-    run: async ({ call }, { episodeId, from }) => {
+    input: z.strictObject({
+      episodeId: z.uuid(),
+      withLines: z.boolean().default(false).describe('改成只列台词：谁说、原文、语气、现在怎么念'),
+      from: fromSchema,
+    }),
+    run: async ({ call }, { episodeId, withLines, from }) => {
       const episode = await call<Episode>('GET', `/api/episodes/${episodeId}`);
+      if (withLines) return listLines(call, episode, from);
       const progress = await call<EpisodeProgress>('GET', `/api/episodes/${episodeId}/progress`);
       const stages = new Map(progress.shots.map((shot) => [shot.shotId, shot]));
       const shots = episode.scenes.flatMap((scene) => scene.shots);
@@ -189,12 +206,18 @@ export const shotTools: Tool[] = [
           ...Object.fromEntries(
             Object.keys(SHOT_TEXT_LABELS).map((field) => [field, shot[field as 'action']]),
           ),
+          ...(shot.english || preview.readsEnglish
+            ? { english: shot.english && { text: shot.english.text, sound: shot.english.sound } }
+            : {}),
+          ...(shot.english && staleOf(shot).length > 0
+            ? { englishStale: `写好之后改过${staleOf(shot).join('、')}，要重写 english` }
+            : {}),
           cast: shot.cast.map((member) => ({
             ...member,
             name: names.get(member.characterId),
             look: names.get(member.lookId),
           })),
-          lines: shot.lines.map(({ id, characterId, text, tone, offscreen, pauseMs }) => {
+          lines: shot.lines.map(({ id, characterId, text, tone, offscreen, pauseMs, delivery }) => {
             const own = speech.get(id);
             return {
               lineId: id,
@@ -204,6 +227,7 @@ export const shotTools: Tool[] = [
               tone,
               offscreen,
               pause: pauseMs / 1000,
+              delivery: describeDelivery(delivery, text) || '自动',
               speech: own?.pending
                 ? '正在生成'
                 : own?.take
@@ -267,6 +291,13 @@ export const shotTools: Tool[] = [
       composition: fields.composition,
       eyeline: fields.eyeline,
       focus: fields.focus,
+      english: z
+        .strictObject({ text: z.string(), sound: z.string() })
+        .nullable()
+        .optional()
+        .describe(
+          '给自部署 H3 看的英文，先写好中文再写。text 写全动作（几秒做什么，从这个镜头开头算）、站位、机位和光线，sound 写要有的声音。只有角色称呼能用中文，不要引号和对白。整段没有台词、每个镜头都有，才拍得出声音；中文改了要重写',
+        ),
       cast: fields.cast.describe('完整的一份'),
       lines: z
         .array(
@@ -292,18 +323,27 @@ export const shotTools: Tool[] = [
         .describe('这一段开头谁在左、谁在右、朝向和间距'),
     }),
     destructive: true,
-    run: async ({ call, quote }, { shotId, version, blocking, lines, ...rest }) => {
+    run: async ({ call, quote }, { shotId, version, blocking, lines, english, ...rest }) => {
       const before = await call<Shot>('GET', `/api/shots/${shotId}`);
-      const newLines = lines?.map(({ lineId = crypto.randomUUID(), pause, ...line }) => ({
-        id: lineId,
-        ...line,
-        pauseMs:
-          pause === undefined
-            ? (before.lines.find(({ id }) => id === lineId)?.pauseMs ?? SPEECH_PAUSE_MS)
-            : Math.round(pause * 10) * 100,
-      }));
+      const newLines = lines?.map(({ lineId = crypto.randomUUID(), pause, ...line }) => {
+        const old = before.lines.find(({ id }) => id === lineId);
+        const { delivery } = old ?? { delivery: AUTO_LINE };
+        const sounds = moveSounds(old?.text ?? '', line.text, delivery.sounds);
+        return {
+          id: lineId,
+          ...line,
+          pauseMs:
+            pause === undefined ? (old?.pauseMs ?? SPEECH_PAUSE_MS) : Math.round(pause * 10) * 100,
+          delivery: { ...delivery, sounds },
+        };
+      });
       if (newLines) await requireLineRules(call, before, newLines, quote);
-      const content = { ...rest, lines: newLines };
+      // 照改好之后的中文记下，这一次一起改的动作和站位也算在里面。
+      const source = englishSourceOf(
+        { ...before, ...defined(rest) },
+        { time: before.scene.time, blocking: blocking?.text ?? before.segment.blocking },
+      );
+      const content = { ...rest, english: english && { ...english, source }, lines: newLines };
       const undo: UndoDraft[] = [];
       const names = await readNames(call, before.work.id);
       let changes: ReturnType<typeof describeChanges> = [];
@@ -343,7 +383,14 @@ export const shotTools: Tool[] = [
       if (undo.length === 0) throw new ApiError(400, 'invalid_input', '没有要修改的内容');
       const after = await call<Shot>('GET', `/api/shots/${shotId}`);
       return {
-        text: '改好了。原来的候选可能过期了，用 read_shot 看；要重新生成先用 quote 报价。',
+        text: [
+          '改好了。',
+          staleOf(after).length > 0 &&
+            '英文的拍摄说明和现在的中文对不上了，不会拿去拍，要重写 english。',
+          '原来的候选可能过期了，用 read_shot 看；要重新生成先用 quote 报价。',
+        ]
+          .filter(Boolean)
+          .join(''),
         data: { shotId, version: after.version, segmentVersion: after.segment.version },
         activity: {
           workId: after.work.id,
@@ -351,6 +398,55 @@ export const shotTools: Tool[] = [
           summary: `改了镜头 ${after.number} 的${[...new Set(changes.map(({ label }) => label.replace('（毫秒）', '')))].join('、') || '内容'}`,
           target: { page: 'shot', shotId },
           changes,
+          undo,
+        },
+      };
+    },
+  }),
+
+  writeTool({
+    name: 'set_delivery',
+    title: '定台词怎么念',
+    description:
+      '一次给很多句台词定怎么念，只影响真的配音。speed 语速、volume 音量是平常的几倍，pitch 音高是高低几档。写到的每一句整份换掉，没有填的是自动。先用 read_episode 的 withLines 读。',
+    input: z.strictObject({ lines: z.array(lineDeliveryInputSchema).min(1).max(150) }),
+    destructive: true,
+    run: async ({ call }, { lines }) => {
+      const undo: UndoDraft[] = [];
+      const changes: ActivityChange[] = [];
+      let shot: Shot | undefined;
+      for (const [shotId, own] of Map.groupBy(lines, (line) => line.shotId)) {
+        const before = await call<Shot>('GET', `/api/shots/${shotId}`);
+        const wanted = new Map(own.map((line) => [line.lineId, line]));
+        const next = before.lines.map((line) => {
+          const input = wanted.get(line.id);
+          wanted.delete(line.id);
+          return input ? { ...line, delivery: toLineDelivery(line.text, input) } : line;
+        });
+        if (wanted.size > 0) {
+          const missing = [...wanted.keys()].join('、');
+          throw new ApiError(404, 'not_found', `镜头 ${before.number} 里没有这句台词：${missing}`);
+        }
+        const edited = await edit<Shot>(call, 'shots', shotId, before.version, { lines: next });
+        undo.push(edited.undo);
+        shot ??= edited.after;
+        for (const [index, { text, delivery }] of edited.after.lines.entries()) {
+          const old = describeDelivery(before.lines[index]?.delivery ?? AUTO_LINE, text) || '自动';
+          const now = describeDelivery(delivery, text) || '自动';
+          if (old === now) continue;
+          const label = `镜头 ${before.number}“${cut(text, 20)}”怎么念`;
+          changes.push({ label, before: old, after: now });
+        }
+      }
+      return {
+        text: '定好了。只重配这几句：quote 填这一集，speech: true、video: false、remakeExpired: true，把句数和金额告诉主人。用模拟声音的和主人自己录的不受影响。',
+        data: { lines: lines.length, changed: changes.length },
+        activity: {
+          workId: shot?.work.id ?? null,
+          episodeId: shot?.episode.id ?? null,
+          summary: `定了 ${lines.length} 句台词怎么念`,
+          ...(shot ? { target: { page: 'shot', shotId: shot.id } } : {}),
+          changes: changes.slice(0, CHANGES_SHOWN),
           undo,
         },
       };
@@ -391,6 +487,33 @@ after 是放在哪一个后面，null 是最前面，不写就加在最后。不
     },
   }),
 ];
+
+/** 一集的全部台词，按先后，用来通着看怎么念。 */
+async function listLines(call: Call, episode: Episode, from: number) {
+  const names = await readNames(call, episode.work.id);
+  const all = [];
+  for (const { id, lineCount } of episode.scenes.flatMap(({ shots }) => shots)) {
+    if (lineCount === 0) continue;
+    const shot = await call<Shot>('GET', `/api/shots/${id}`);
+    all.push({
+      shotId: id,
+      number: shot.number,
+      action: cut(shot.action, 60),
+      lines: shot.lines.map((line) => ({
+        lineId: line.id,
+        speaker: names.get(line.characterId),
+        text: line.text,
+        tone: line.tone,
+        delivery: describeDelivery(line.delivery, line.text) || '自动',
+      })),
+    });
+  }
+  const { items, next } = pageOf(all, from);
+  return {
+    text: `${next ? `后面还有，接着用 from: ${next} 读。` : ''}通着看一遍再用 set_delivery 定怎么念。`,
+    data: { workId: episode.work.id, episodeId: episode.id, items, next },
+  };
+}
 
 const describeActionProblem = (error: z.ZodError, index: number) =>
   `actions[${index}]：${error.issues.map(({ path, message }) => [path.join('.'), message].filter(Boolean).join(' ')).join('；')}`;
@@ -439,19 +562,36 @@ async function requireLineRules(
   }
 }
 
+/** 写好英文之后，中文又改了哪几样。没有写英文的为空。 */
+const staleOf = (shot: Shot): string[] =>
+  shot.english
+    ? staleSources(
+        shot.english,
+        englishSourceOf(shot, { time: shot.scene.time, blocking: shot.segment.blocking }),
+        { isFirst: shot.segment.shots[0]?.id === shot.id },
+      ).map((field) => ENGLISH_SOURCE_LABELS[field])
+    : [];
+const defined = <T extends object>(given: T) =>
+  Object.fromEntries(Object.entries(given).filter(([, value]) => value !== undefined)) as Partial<{
+    [Key in keyof T]: Exclude<T[Key], undefined>;
+  }>;
+
 const toWords = (shot: Shot, names: Map<string, string>): Record<string, unknown> => ({
   ...shot,
+  english: shot.english && `${shot.english.text}\n声音：${shot.english.sound || '（没有写）'}`,
   size: shot.size && SHOT_SIZE_LABELS[shot.size],
   cameraMove: shot.cameraMove && CAMERA_MOVE_LABELS[shot.cameraMove],
   cast: shot.cast.map(
     ({ characterId, lookId }) => `${names.get(characterId) ?? ''}·${names.get(lookId) ?? ''}`,
   ),
   lines: shot.lines
-    .map(({ characterId, tone, text, offscreen, pauseMs }) => {
+    .map(({ characterId, tone, text, offscreen, pauseMs, delivery }) => {
+      const how = describeDelivery(delivery, text);
       const notes = [
         tone,
         offscreen && '画外音',
         pauseMs !== SPEECH_PAUSE_MS && `先停 ${pauseMs / 1000} 秒`,
+        how && `念的时候${how}`,
       ]
         .filter(Boolean)
         .join('，');

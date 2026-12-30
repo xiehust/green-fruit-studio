@@ -79,3 +79,40 @@ test('生成：选的和机器上的对不上时，提交之前就说；换过�
   await choose(dialog.getByLabel('视频模型'), DRAFT);
   await expect(dialog.getByText(silent).first()).toBeVisible();
 });
+
+test('写齐了英文：提交之前写明会有声音；中文改了就标成对不上，不拿去拍，看过还对就接着用', async ({
+  page,
+}, info) => {
+  await openReadyShot(page, { name: '打斗声' });
+  await openTab(page, '生成');
+  await choose(panel(page).getByLabel('视频模型'), DRAFT);
+  await expect(panel(page)).toContainText('还没有英文的拍摄说明', SLOW);
+  await openTab(page, '画面和台词');
+  const english = page.locator('details').filter({ hasText: '给模型看的英文' });
+  await english.locator('summary').click();
+  await english.getByLabel('英文的拍摄说明').fill('阿栀 swings the umbrella down.');
+  await english.getByLabel('要有的声音（英文）').fill('a sharp whoosh, a heavy thud');
+  const save = page.getByRole('button', { name: '保存', exact: true }).first();
+  await save.click();
+  await expect(page.getByText('已保存').first()).toBeVisible();
+  await openTab(page, '生成');
+  await expect(panel(page)).toContainText('会照英文的拍摄说明拍出动作声和环境声', SLOW);
+
+  await openTab(page, '画面和台词');
+  await page.getByLabel('动作', { exact: true }).fill('阿栀慢慢坐下');
+  await expect(english.getByText('和现在的中文对不上')).toBeVisible();
+  await save.click();
+  await openTab(page, '生成');
+  await expect(panel(page)).toContainText('英文的拍摄说明对不上了', SLOW);
+  for (const theme of THEMES) {
+    await page.evaluate((value) => localStorage.setItem('theme', value), theme);
+    await page.reload();
+    await expect(english.getByText('和现在的中文对不上')).toBeVisible();
+    await checkAccessibility(theme)(page, `英文的拍摄说明，${theme}`);
+  }
+  await english.screenshot({ path: info.outputPath('english.png') });
+  await english.getByRole('button', { name: '英文不用改，还对得上' }).click();
+  await save.click();
+  await openTab(page, '生成');
+  await expect(panel(page)).toContainText('会照英文的拍摄说明拍出动作声和环境声', SLOW);
+});

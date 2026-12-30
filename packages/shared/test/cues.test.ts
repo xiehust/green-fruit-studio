@@ -16,6 +16,7 @@ const video = (fromMs: number, toMs: number, soundId: string | null): TimelinePi
   expired: false,
   soundId,
   ownSoundId: soundId,
+  ambience: null,
   fromMs,
   toMs,
   ownToMs: toMs,
@@ -103,4 +104,24 @@ test('打开了视频自己的环境声：配音照样放', () => {
     ['声音', 0, 5000, 0, 5000, ''],
     ['一的配音', 300, 1300, 0, null, '一'],
   ]);
+});
+
+test('接着放的几个镜头，有一个关掉了视频自己的声音：别的照放，关掉的那一截不放', () => {
+  const part = (fromMs: number, soundId: string | null, soundLevel?: number): TimelinePicture => ({
+    ...(video(fromMs, fromMs + 1000, soundId) as Extract<TimelinePicture, { kind: 'video' }>),
+    ...(soundLevel === undefined ? {} : { soundLevel }),
+  });
+  const shots = [
+    shot('一', 0, 1000, part(0, '声音', 0.6)),
+    shot('二', 1000, 2000, part(1000, null)),
+    shot('三', 2000, 3000, part(2000, '声音', 0.6)),
+  ];
+  expect(clipsOf(shots)).toHaveLength(1);
+  expect(cues(...shots)).toEqual([
+    ['声音', 0, 1000, 0, 1000, ''],
+    ['声音', 2000, 3000, 2000, 1000, ''],
+  ]);
+  const made = cuesOf(shots, clipsOf(shots));
+  expect(made.map(({ level }) => level)).toEqual([0.6, 0.6]);
+  expect(new Set(made.map(({ key }) => key)).size).toBe(2);
 });

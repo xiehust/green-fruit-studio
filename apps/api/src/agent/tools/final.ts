@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
   applyVoices,
@@ -12,7 +13,11 @@ import {
   type FinalSettings,
   type FinalView,
   gapsOf,
+  isPlainCut,
   limitTrim,
+  MUSIC_NAME_MAX_LENGTH,
+  type Music,
+  playsOwnSound,
   playsVideo,
   type ShotCut,
   SPOKEN_MIN_MS,
@@ -34,6 +39,7 @@ import {
   pageOf,
   readTool,
   type Tool,
+  type ToolContext,
   writeTool,
 } from './tool.ts';
 
@@ -51,7 +57,14 @@ const seconds = z
 const lineTime = z.number().min(0).max(600);
 const toMs = (value: number) => Math.round((value * 1000) / TRIM_STEP_MS) * TRIM_STEP_MS;
 const musicSchema = z.strictObject({
-  musicId: z.uuid().optional().describe('换成主人上传过的另一段'),
+  musicId: z.uuid().optional().describe('换成上传过的另一段'),
+  file: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      '放主人电脑上的一段：完整路径，wav、mp3、m4a、flac。他说过可以才放，要填 owner_words',
+    ),
   fromSeconds: seconds.optional(),
   volume: z.int().min(0).max(100).optional(),
   ducks: z.boolean().optional().describe('有人说话时变小'),
@@ -105,7 +118,7 @@ export const finalTools: Tool[] = [
           headMax: limits.headMs / 1000,
           tailMax: limits.tailMs / 1000,
           bothMax: limits.totalMs / 1000,
-          ownSound: soundOf(shot.picture, shot.voice, own),
+          ownSound: soundOf(shot, own),
           ...(shot.lines.length > 0 ? voiceIn(voiced, shot, saved.voices) : {}),
         };
       });
@@ -117,7 +130,7 @@ export const finalTools: Tool[] = [
         0,
       );
       return {
-        text: describeState(voiced, saved, made, { next: page.next, moreMusics }),
+        text: describeState(voiced, saved, made, { episodeId, next: page.next, moreMusics }),
         data: {
           episodeId,
           workId: timeline.workId,
@@ -138,6 +151,7 @@ export const finalTools: Tool[] = [
             name: cut(name, 40),
             seconds: durationMs / 1000,
           })),
+          ownSoundVolume: saved.ownSoundVolume,
           ...{ fadesIn, fadesOut, labeled },
           shots: page.items,
           next: page.next,
@@ -161,7 +175,7 @@ export const finalTools: Tool[] = [
     name: 'edit_final',
     title: '改成片',
     description:
-      '改裁切、台词的声音、字幕、音乐和渐变，只填要改的。不能裁到台词，最多裁多少见 headMax、tailMax、bothMax。上传音乐由主人在成片页做；“AI 生成”的标识只能打开，要关请主人自己关。',
+      '改裁切、台词的声音、字幕、音乐和渐变，只填要改的。不能裁到台词，最多裁多少见 headMax、tailMax、bothMax。“AI 生成”的标识只能打开，要关请主人自己关。',
     input: z.strictObject({
       episodeId: z.uuid(),
       version: z.int().positive().describe('read_final 读到的'),
@@ -172,7 +186,7 @@ export const finalTools: Tool[] = [
             jobId: z.uuid().describe('read_final 里的'),
             head: seconds.optional().describe('开头裁掉几秒，一位小数'),
             tail: seconds.optional(),
-            ownSound: z.boolean().optional().describe('配音照放，再叠上视频自己的声音'),
+            ownSound: z.boolean().optional().describe('放不放视频自己的声音，有台词的叠在配音上'),
             voice: z
               .enum(['auto', 'video', 'files'])
               .optional()
@@ -198,28 +212,35 @@ export const finalTools: Tool[] = [
         })
         .optional(),
       music: musicSchema.nullable().optional().describe('null 是不要音乐'),
+      ownSoundVolume: z.int().min(0).max(100).optional().describe('视频自己的声音，0 都不放'),
       fadesIn: z.boolean().optional().describe('开头从黑渐渐出来'),
       fadesOut: z.boolean().optional(),
       labeled: z.literal(true).optional(),
     }),
     destructive: true,
-    run: async ({ call }, { episodeId, version, shots, captions, music, ...rest }) => {
+    run: async (context, { episodeId, version, shots, captions, music, ...rest }) => {
+      const { call } = context;
       const url = `/api/episodes/${episodeId}`;
       const before = await call<FinalView>('GET', `${url}/final`);
       const voices = shots ? withVoices(before, shots) : before.cut.voices;
+      const trims = shots && withTrims(before, voices, shots);
+      // 文件大，别的都对了再放。
+      const added =
+        music?.file === undefined ? null : await addMusic(context, before, version, music);
+      const musics = added
+        ? [added, ...before.musics.filter(({ id }) => id !== added.id)]
+        : before.musics;
+      const given = added ? { ...music, musicId: added.id } : music;
       const wanted: Partial<FinalSettings> = {
-        ...(shots ? { shots: withTrims(before, voices, shots) } : {}),
+        ...(trims ? { shots: trims } : {}),
         ...(voices === before.cut.voices ? {} : { voices }),
         ...(captions ? { captions: { ...before.cut.captions, ...defined(captions) } } : {}),
-        ...(music === undefined ? {} : { music: musicOf(before, music) }),
+        ...(given === undefined ? {} : { music: musicOf({ ...before, musics }, given) }),
         ...defined(rest),
       };
       const wordsOf = (settings: FinalSettings) =>
         Object.fromEntries(
-          describeFinal(settings, before.timeline, before.musics).map((one) => [
-            one.label,
-            one.value,
-          ]),
+          describeFinal(settings, before.timeline, musics).map((one) => [one.label, one.value]),
         );
       const words = wordsOf(before.cut);
       const changes = describeChanges(
@@ -237,12 +258,18 @@ export const finalTools: Tool[] = [
       });
       const fields = Object.keys(wanted) as (keyof FinalSettings)[];
       return {
-        text: '改好了，主人在成片页放一遍就是导出来的样子。要导出，先用 read_final 再读一次。',
+        text: [
+          '改好了，主人在成片页放一遍就是导出来的样子。',
+          added && '音乐和主人自己上传的一样，他在那里能换、能调。告诉他这段音乐从哪里来。',
+          '要导出，先用 read_final 再读一次。',
+        ]
+          .filter(Boolean)
+          .join(''),
         data: { version: after.version },
         activity: {
           workId: before.timeline.workId,
           episodeId,
-          summary: `改了成片的${changes.map(({ label }) => label).join('、')}`,
+          summary: `改了成片的${changes.map(({ label }) => label).join('、')}${added ? `，放进了你电脑上的“${added.name}”` : ''}`,
           target: { page: 'final', episodeId },
           changes,
           undo: [
@@ -284,13 +311,13 @@ export const finalTools: Tool[] = [
       }
       const { exports } = await call<EpisodeExports>('GET', `${url}/exports`);
       if (exports.some((one) => one.kind === kind && one.changes.length === 0 && one.file)) {
-        const message = '已经导出过一样的一份，用 show_owner 带主人去成片页下载';
+        const message = `已经导出过一样的一份，在${placeOf(episodeId)}。用 show_owner 带主人去`;
         throw new ApiError(409, 'not_ready', message);
       }
       // 用这一步的编号，之后才知道是 agent 开始的，让它停下时好一起取消。
       await call('POST', `${url}/exports`, { requestId: activityId, kind, fingerprint });
       return {
-        text: '开始导出了，用 read_final 填 waitSeconds 等结果。做好之后用 show_owner 带主人去成片页下载。',
+        text: `开始导出了，用 read_final 填 waitSeconds 等结果。做好之后在${placeOf(episodeId)}。到时告诉主人，用 show_owner 带他去。`,
         activity: {
           workId: timeline.workId,
           episodeId,
@@ -301,6 +328,10 @@ export const finalTools: Tool[] = [
     },
   }),
 ];
+
+/** 导出过的在哪里看。网址是启动时告诉过的那一个。 */
+const placeOf = (episodeId: string) =>
+  `这一集成片页的“导出”里，点“下载”就能存下来看（studio 的网址后面加 /episodes/${episodeId}/final）`;
 
 const NAMES = { video: '成片（MP4）', pack: '素材包' };
 const STATES: Record<FinalExport['status'], string> = {
@@ -327,7 +358,7 @@ function describeState(
   shots: readonly TimelineShot[],
   saved: FinalCut,
   { exports, workerRunning }: EpisodeExports,
-  { next, moreMusics }: { next: number | null; moreMusics: number },
+  { episodeId, next, moreMusics }: { episodeId: string; next: number | null; moreMusics: number },
 ): string {
   const gaps = describeGaps(shots, saved);
   const [latest] = exports;
@@ -342,7 +373,7 @@ function describeState(
     latest?.status === 'failed' && '最近一次导出没有做成，原因见 problem。',
     latest?.status === 'succeeded' &&
       (latest.changes.length === 0
-        ? '最近一次导出做好了，用 show_owner 带主人去成片页下载。'
+        ? `最近一次导出做好了。告诉主人在哪里看：${placeOf(episodeId)}。再用 show_owner 带他去。`
         : `最近一次导出之后又改过，和现在的不一样：${latest.changes.join('；')}。要新的得再导出一次。`),
     // 小的只是要主人知道，例如画面是模拟的，不能说成还没有做完。
     gapsOf(shots, saved).every(({ isMinor }) => isMinor) && '每个镜头都选好了。',
@@ -357,14 +388,16 @@ function describeState(
 }
 
 /** 视频自己的声音现在放不放，能不能由主人选。 */
-function soundOf(
-  picture: { ownSoundId: string | null },
-  voice: TimelineShot['voice'],
-  own: ShotCut | undefined,
-): string {
+function soundOf(shot: TimelineShot, own: ShotCut | undefined): string {
+  const { picture, voice } = shot;
   if (playsVideo(voice)) return '台词放的就是它，不用另外叠';
-  if (!picture.ownSoundId) return '没有';
-  return own?.ownSound ? '叠着' : '没有放，可以叠上';
+  if (picture.kind !== 'video' || !picture.ownSoundId || picture.ambience === 'silent') {
+    return '没有';
+  }
+  if (playsOwnSound(shot, own)) return '放着';
+  if (picture.ambience === 'talking') return '像是有人说话，没有放，要主人听过再决定';
+  if (picture.ambience === 'checking') return '还在听里面有没有人说话，先不放';
+  return '没有放，可以打开';
 }
 
 /** 有视频自己的声音可以选，现在放的却是配音，嘴又不一定对得上。 */
@@ -516,7 +549,7 @@ function withTrims(
       ...{ shotId, jobId },
       headMs: head === undefined ? now.headMs : toMs(head),
       tailMs: tail === undefined ? now.tailMs : toMs(tail),
-      ownSound: ownSound ?? old?.ownSound ?? false,
+      ownSound: ownSound ?? old?.ownSound ?? null,
     };
     const fits = limitTrim(next, limits);
     if (fits.headMs !== next.headMs || fits.tailMs !== next.tailMs) {
@@ -524,13 +557,52 @@ function withTrims(
       const message = `${where}裁得太多，会裁到台词或者太短。开头最多 ${headMs / 1000} 秒，结尾最多 ${tailMs / 1000} 秒，加起来最多 ${totalMs / 1000} 秒`;
       throw new ApiError(400, 'invalid_input', message);
     }
-    const isPlain = next.headMs === 0 && next.tailMs === 0 && !next.ownSound;
     cuts = [
       ...cuts.filter((one) => one.shotId !== shotId || one.jobId !== jobId),
-      ...(isPlain ? [] : [next]),
+      ...(isPlainCut(next) ? [] : [next]),
     ];
   }
   return cuts;
+}
+
+/**
+ * 把插件读来的那一段存进作品，走网页上传的那个接口，所以之后和主人自己上传的没有两样。编号从内容算出来，同一个文件再交
+ * 一次，得到的是已经有的那一段。
+ */
+async function addMusic(
+  { call, file, quote }: ToolContext,
+  { cut: saved, timeline }: FinalView,
+  version: number,
+  { musicId }: z.output<typeof musicSchema>,
+): Promise<Music> {
+  if (musicId) throw new ApiError(400, 'invalid_input', 'musicId 和 file 只能填一个');
+  if (!/[\p{L}\p{N}]/u.test(quote)) {
+    const message = '放音乐要主人说过可以。先问他，再把他的原话填进 owner_words';
+    throw new ApiError(400, 'invalid_input', message);
+  }
+  if (saved.version !== version) {
+    throw new ApiError(409, 'version_conflict', '这一集的成片刚被别人改过');
+  }
+  if (!file) {
+    const message = '没有收到音乐文件，多半是这个对话里的插件比 studio 旧。请主人新开一个对话再试';
+    throw new ApiError(409, 'not_ready', message);
+  }
+  const { workId } = timeline;
+  const name = cut(file.name.replace(/\.[^.]+$/, ''), MUSIC_NAME_MAX_LENGTH - 2).trim() || '音乐';
+  const query = new URLSearchParams({ requestId: idOf(`${workId}:${file.sha256}`), name });
+  return call<Music>('POST', `/api/works/${workId}/musics?${query}`, file.content);
+}
+
+/** 从内容算出一个编号，同样的内容总是同一个。写成第 8 版的 UUID，那一版就是留给自己算的。 */
+function idOf(content: string): string {
+  const hex = createHash('sha256').update(content).digest('hex');
+  const parts = [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    `8${hex.slice(13, 16)}`,
+    `8${hex.slice(17, 20)}`,
+  ];
+  return [...parts, hex.slice(20, 32)].join('-');
 }
 
 function musicOf(
@@ -538,12 +610,12 @@ function musicOf(
   given: z.output<typeof musicSchema> | null,
 ): FinalSettings['music'] {
   if (given === null) return null;
-  const { musicId = saved.music?.musicId, fromSeconds, ...rest } = given;
+  const { musicId = saved.music?.musicId, file: _, fromSeconds, ...rest } = given;
   const music = musics.find(({ id }) => id === musicId);
   if (!music) {
     const message =
       musics.length === 0
-        ? '还没有音乐，请主人在成片页上传一段，用 show_owner 带他去'
+        ? '还没有音乐。请主人在成片页上传一段，用 show_owner 带他去；他说用电脑上的哪个文件，就填 file'
         : '没有这段音乐，musicId 从 read_final 的 musics 里选';
     throw new ApiError(409, 'not_ready', message);
   }

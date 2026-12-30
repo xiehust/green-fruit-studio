@@ -167,6 +167,46 @@ test('音色在别处从模拟换成真的：按钮先停住，说清楚再让�
   await expect(speech(page).getByRole('article', { name: /^配音候选 1/ })).toBeVisible(SLOW);
 });
 
+test('一句台词单独定怎么念：台词不变，旧的配音说明改了什么，重做之后就按新的念', async ({
+  page,
+}) => {
+  await openReadyShot(page, { name: '怎么念', text: '你怎么在这里！走吧' });
+  const card = page.getByRole('group', { name: '第 1 句台词' });
+  await card.getByText('怎么念：自动').click();
+  await expect(card).toContainText('模拟的声音，用不上怎么念');
+  await changeVoice(page, VOICE);
+  // 刚从模拟变成真的，先停住。
+  await expect(speech(page)).toContainText('刚才是 没有要花钱的配音', SLOW);
+  await page.waitForTimeout(1100);
+  await speech(page).getByRole('button', { name: '按现在的价格' }).click();
+  await clickPaid(speech(page).getByRole('button', { name: '花 0.01 元生成 1 句配音' }));
+  await answer(page, '真的音色 会真的花钱', '花 0.01 元 配音');
+  const takes = speech(page).getByRole('article', { name: /^配音候选/ });
+  await expect(takes).toHaveCount(1, SLOW);
+
+  await choose(card.getByLabel('情绪'), '惊讶');
+  await choose(card.getByLabel('语速'), '1.2 倍（快）');
+  await card.getByRole('button', { name: '加一声笑、喘气或叹气' }).click();
+  await choose(card.getByLabel('第 1 句加的第 1 个声音'), '倒吸一口气');
+  await choose(card.getByLabel('第 1 句第 1 个声音放在哪里'), '放在“你怎么在这里！”后面');
+  await expect(card).toContainText('你怎么在这里！【倒吸一口气】走吧');
+  await save(page);
+  const how = '惊讶，语速 1.2 倍，中间倒吸一口气';
+  await expect(card.getByText(`怎么念：${how}`)).toBeVisible();
+  await expect(takes.first()).toContainText('怎么念改了', SLOW);
+  await expect(takes.first()).toContainText(how);
+  await expect(card.getByLabel('台词原文')).toHaveValue('你怎么在这里！走吧');
+  await clickPaid(speech(page).getByRole('button', { name: '有影响，花 0.01 元重做' }));
+  await expect(speech(page).getByRole('article', { name: /^配音候选 2/ })).toContainText(how, SLOW);
+
+  await openCharacter(page);
+  await choose(page.getByLabel('音高'), '\\+2（高）');
+  await save(page);
+  await expect(page.getByText('已保存').first()).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel('音高')).toContainText('+2');
+});
+
 test('换了站点：页面写明旧的音色要重新选，不会悄悄换掉', async ({ page }) => {
   await openReadyShot(page, { name: '没有这个音色', text: '你来了。' });
   await changeVoice(page, 'minimax:male-qn-qingse');
@@ -213,6 +253,8 @@ for (const color of THEMES) {
     await openReadyShot(page, { name: `无障碍${theme}`, text: '你来了。' });
     const characterId = await changeVoice(page, VOICE);
     await expect(speech(page).getByRole('button', { name: /^花 / })).toBeVisible(SLOW);
+    await page.getByText('怎么念：自动').click();
+    await page.getByRole('button', { name: '加一声笑、喘气或叹气' }).click();
     await check(page, '镜头里真的配音');
     await page.goto(`/characters/${characterId}`);
     await expect(region(page, `试听：${REAL}`)).toBeVisible();

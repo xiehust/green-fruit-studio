@@ -22,10 +22,11 @@ afterAll(async () => {
 const open = (path: string) =>
   openDoor({ path, agent: studio.app.agentService, log: studio.app.log });
 
-async function send(socketPath: string, method: string, path: string, body?: object) {
+async function send(socketPath: string, method: string, path: string, body?: object | Buffer) {
+  const type = Buffer.isBuffer(body) ? 'application/octet-stream' : 'application/json';
   const { promise, resolve, reject } = Promise.withResolvers<{ status: number; text: string }>();
   const sent = request(
-    { socketPath, method, path, headers: { 'content-type': 'application/json' } },
+    { socketPath, method, path, headers: { 'content-type': type } },
     (response) =>
       text(response).then(
         (content) => resolve({ status: response.statusCode ?? 0, text: content }),
@@ -33,7 +34,7 @@ async function send(socketPath: string, method: string, path: string, body?: obj
       ),
   );
   sent.on('error', reject);
-  sent.end(body && JSON.stringify(body));
+  sent.end(Buffer.isBuffer(body) ? body : body && JSON.stringify(body));
   return promise;
 }
 
@@ -78,6 +79,21 @@ test('门里面只有列出工具和调用工具，不能直接用接口；没�
       sessionId: crypto.randomUUID(),
     });
     expect(stranger.status).toBe(404);
+
+    // 带着文件的一步：第一行是 JSON，后面是内容。没有连上来的也不行，没有用上的内容照样收完。
+    const file = { name: 'a.mp3', sha256: '0'.repeat(64) };
+    const step = { ...call, sessionId: crypto.randomUUID(), file };
+    const big = Buffer.alloc(8 * 1024 * 1024, '\n');
+    for (const [head, status] of [
+      [JSON.stringify(step), 404],
+      [JSON.stringify({ ...step, file: { name: 'a.mp3', sha256: '../x' } }), 400],
+      [JSON.stringify(call), 400],
+    ] as const) {
+      const content = Buffer.concat([Buffer.from(`${head}\n`), big]);
+      expect((await send(path, 'POST', '/tools/edit_final/file', content)).status).toBe(status);
+    }
+    const cut = Buffer.from(JSON.stringify(step));
+    expect((await send(path, 'POST', '/tools/edit_final/file', cut)).status).toBe(400);
   } finally {
     await door.close();
   }

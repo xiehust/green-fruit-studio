@@ -1,3 +1,4 @@
+import { COLORS, type Color } from '@green-fruit/previz';
 import {
   type CameraMove,
   IMAGE_PURPOSE_LABELS,
@@ -7,8 +8,16 @@ import {
   seconds,
 } from '@green-fruit/shared';
 import { identitiesOf } from './names.ts';
+import { viewsInChinese } from './previz-words.ts';
 import type { ScheduledLine, ScheduledShot } from './schedule.ts';
-import { type PromptContent, type PromptSpec, prepareVideo, quote, say } from './segment-video.ts';
+import {
+  beatsIn,
+  type PromptContent,
+  type PromptSpec,
+  prepareVideo,
+  quote,
+  say,
+} from './segment-video.ts';
 import type { VideoCapabilities, VideoModel } from './video.ts';
 
 /** 数字和写法的依据见 docs/research/magi-2-api.md。 */
@@ -103,7 +112,7 @@ export const PROCESS_HEADING = '【分镜过程】';
  * 按国内站的提示词指南写：先逐份说明素材，再概括，然后是首尾相接的分镜，最后是全片的声音和画面要求。
  * 指代素材用指南里的“@图1”。音频没有官方示例，照同样的规律写。
  */
-function writePrompt({ segment, timeline, images, hasLines }: PromptContent): string {
+function writePrompt({ segment, timeline, images, previz, hasLines }: PromptContent): string {
   const identities = identitiesOf(segment);
   const identify = (characterId: string) => identities.get(characterId) ?? '身份不明的人';
   const refs = (owner: string | null) =>
@@ -119,6 +128,13 @@ function writePrompt({ segment, timeline, images, hasLines }: PromptContent): st
     return `${refs(characterId)}：都是${identity}。保持参考图中的脸、发型、服装和身体比例，只参考外形，不沿用站姿、背景和构图。${say(look.appearance)}${say(look.description)}`;
   });
   const place = `${refs(null)}：场景。参考空间结构、陈设和材质，不要图中的人。${say(segment.location.description)}`;
+  const ref = previz?.ref ?? null;
+  const roles = (previz?.people ?? []).map(({ color, characterId }) => {
+    const identity = characterId && identities.get(characterId);
+    return `${COLORS[color as Color].label}的小人是${identity || '没有名字的路人'}`;
+  });
+  // 指南要求写明每份素材取什么、不要什么。
+  const staging = `${ref}：灰色的 3D 动作预演。只取其中的运镜、构图、时间、站位和身体动作，不要它的灰色样子、小人、方块和光线，灰色方块的地方画成场景里真实的东西。小人只是替身，从第一帧起就画成对应的人，有脸、头发和衣服，画面里任何时候都不出现没有脸的单色小人。${roles.length > 0 ? `${roles.join('，')}。` : ''}`;
   const order = timeline
     .flatMap(({ lines }) => lines)
     .map((line) => `${identify(line.characterId)}说${quote(line.text)}`)
@@ -134,7 +150,7 @@ function writePrompt({ segment, timeline, images, hasLines }: PromptContent): st
   const overview = [
     `${total} 秒，${segment.aspectRatio} ${orientation}。${STYLES[segment.style.type]}。${say(segment.style.description)}`,
     segment.time && `时间和光线：${say(segment.time)}`,
-    segment.blocking && `开场站位：${say(segment.blocking)}`,
+    !ref && segment.blocking && `开场站位：${say(segment.blocking)}`,
     timeline.length === 1
       ? '一镜到底，不切镜。'
       : `共 ${timeline.length} 个镜头，切点是第 ${cuts.join('、')} 秒，不要多切。时间码只用来安排，不显示在画面上。`,
@@ -144,6 +160,7 @@ function writePrompt({ segment, timeline, images, hasLines }: PromptContent): st
     '【参考素材】',
     ...people,
     place,
+    ...(ref ? [staging] : []),
     ...(hasLines ? [audio] : []),
     '',
     '【整体内容】',
@@ -151,7 +168,7 @@ function writePrompt({ segment, timeline, images, hasLines }: PromptContent): st
     '',
     PROCESS_HEADING,
     ...timeline.flatMap((scheduled, index) =>
-      describeShot(scheduled, index, segment, identify, describeLine),
+      describeShot(scheduled, index, { segment, previz }, identify, describeLine),
     ),
     '',
     '【声音】',
@@ -174,26 +191,38 @@ type DescribeLine = (
 export function describeShot(
   { shot, startMs, endMs, lines }: ScheduledShot,
   index: number,
-  { characters }: PromptContent['segment'],
+  { segment: { characters }, previz }: Pick<PromptContent, 'segment' | 'previz'>,
   identify: (characterId: string) => string,
   describeLine: DescribeLine,
 ): string[] {
   const detail = (field: 'cameraPosition' | 'lens' | 'composition' | 'eyeline' | 'focus') =>
     shot[field] && `${SHOT_TEXT_LABELS[field]}：${say(shot[field])}`;
   const cast = characters.filter(({ characterId }) => shot.cast.includes(characterId));
+  const ref = previz?.ref ?? null;
+  const views = ref ? previz?.shots[index]?.views : undefined;
+  const words = views && viewsInChinese(views, previz?.shots[index - 1]?.views);
   const picture = [
-    index > 0 && `第 ${seconds(startMs)} 秒硬切。`,
-    shot.size && `${SHOT_SIZE_LABELS[shot.size]}。`,
-    detail('cameraPosition'),
-    detail('lens'),
-    detail('composition'),
+    index > 0 && `第 ${seconds(startMs)} 秒硬切${words ? `，${words.jump}` : ''}。`,
+    ...(ref
+      ? [words && `${words.framing}。`]
+      : [
+          shot.size && `${SHOT_SIZE_LABELS[shot.size]}。`,
+          detail('cameraPosition'),
+          detail('lens'),
+          detail('composition'),
+        ]),
     cast.length > 0
       ? `画面里有${cast.map(({ characterId }) => identify(characterId)).join('、')}。`
       : '画面里没有人。',
     say(shot.action),
+    ...beatsIn(previz, { startMs, endMs }).map(
+      (beat) => `第 ${seconds(beat.startMs)} 秒到第 ${seconds(beat.endMs)} 秒：${say(beat.text)}`,
+    ),
     detail('eyeline'),
     detail('focus'),
-    shot.cameraMove && `${CAMERA_PHRASES[shot.cameraMove]}。`,
+    ref
+      ? `${words ? `${words.move}。` : ''}运镜、景别和构图照着 ${ref} 同一时间的画面。`
+      : shot.cameraMove && `${CAMERA_PHRASES[shot.cameraMove]}。`,
   ];
   return [
     `镜头 ${index + 1}｜${seconds(startMs)}–${seconds(endMs)} 秒`,
@@ -222,7 +251,8 @@ export const MAGI_2_PROMPT: PromptSpec = {
   capabilities: CAPABILITIES,
   // 都不收费，有空位就带上地点的其他角度。
   freeImages: CAPABILITIES.maxImages,
-  marks: { image: '@图', audio: '@音频' },
+  // 视频也没有官方示例，写法和音频一样照着规律来。
+  marks: { image: '@图', audio: '@音频', video: '@视频' },
   // 官方提示词工具的中文例子用的是“@图片1”，人也可能这样写。
   otherMarks: { image: ['@图片'], audio: [] },
   processHeading: PROCESS_HEADING,

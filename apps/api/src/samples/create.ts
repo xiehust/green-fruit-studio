@@ -3,6 +3,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { DEFAULT_VIDEO_MODEL_ID } from '@green-fruit/models';
 import {
   ACTIVE_STATUSES,
+  AUTO_LINE,
   type Character,
   type Episode,
   type ImagePurpose,
@@ -121,6 +122,7 @@ async function createStory(call: Call, work: Work, story: DemoStory) {
       tone,
       offscreen: false,
       pauseMs: SPEECH_PAUSE_MS,
+      delivery: AUTO_LINE,
     }));
     const shot = await change<Shot>(`/api/shots/${empty.id}`, empty.version, {
       durationMs: (plan.seconds ?? 5) * 1000,

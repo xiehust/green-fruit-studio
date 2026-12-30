@@ -1,10 +1,12 @@
-import type {
-  Candidate,
-  EpisodeProgress,
-  Freshness,
-  Reference,
-  Shot,
-  Take,
+import {
+  AUTO_LINE,
+  type Candidate,
+  type EpisodeProgress,
+  type Freshness,
+  type Reference,
+  type SegmentPreviz,
+  type Shot,
+  type Take,
 } from '@green-fruit/shared';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { makeImage } from '../../../test/support/images.ts';
@@ -204,6 +206,14 @@ test('只能选用自己的、已经成功的候选', async () => {
   await completeJobs(studio);
 });
 
+const previzUrl = ({ segment }: Shot) => `/api/segments/${segment.id}/previz`;
+const savePreviz = (shot: Shot, code: string) =>
+  me.post(previzUrl(shot), { requestId: crypto.randomUUID(), code, replaces: null });
+async function dropPreviz(shot: Shot) {
+  const { current } = (await me.send('GET', previzUrl(shot))).json<SegmentPreviz>();
+  await me.post(`${previzUrl(shot)}/choice`, { previzId: null, replaces: current?.id });
+}
+
 const reapprove = async (target: Reference) => me.approve(await me.read(target));
 
 /** 改动，应当说明的原因，改动前后，以及怎样改回去。 */
@@ -260,6 +270,12 @@ const EXPIRING: [
         ({ shot }: Dialogue) => edit(shot, { [field]: '' }),
       ] as (typeof EXPIRING)[number],
   ),
+  [
+    '写了带按秒动作的白模',
+    ({ shot }) => savePreviz(shot, "camera(1, { look: [0, 1, 0] })\nbeat([0, 8], '阿栀转身')"),
+    { what: '加上了白模', before: '没有白模', after: '第 1 版' },
+    ({ shot }) => dropPreviz(shot),
+  ],
   [
     '改语气',
     ({ shot }) => edit(shot, { lines: [{ ...shot.lines[0], tone: '哽咽' }, shot.lines[1]] }),
@@ -490,8 +506,34 @@ test.each(EXPIRING)(
 
 test.each<[string, (story: Dialogue) => Promise<unknown>]>([
   [
+    '写了白模，但是模型不收参考视频，里面又没有按秒动作',
+    ({ shot }) => savePreviz(shot, 'camera(1, { look: [0, 1, 0] })'),
+  ],
+  [
     '把说之前停多久照平常的 0.3 秒再写一遍',
     ({ shot }) => edit(shot, { lines: shot.lines.map((line) => ({ ...line, pauseMs: 300 })) }),
+  ],
+  [
+    '写了英文的拍摄说明，但这个模型不看它',
+    ({ shot }) =>
+      edit(shot, {
+        english: {
+          ...{ text: '阿栀 turns.', sound: 'rain' },
+          source: {
+            ...{ action: shot.action, cameraPosition: '', lens: '', composition: '' },
+            ...{ eyeline: '', focus: '', time: '雨夜', blocking: '' },
+          },
+        },
+      }),
+  ],
+  [
+    // 模拟的声音用不上。真的在 minimax-speech.test.ts。
+    '用模拟声音的改了怎么念',
+    async ({ character, shot }) => {
+      const delivery = { ...AUTO_LINE, emotion: 'angry', sounds: [{ at: 0, sound: 'gasp' }] };
+      await edit(shot, { lines: shot.lines.map((line) => ({ ...line, delivery })) });
+      await patch(`/api/characters/${character.id}`, { delivery: { speed: 120 } });
+    },
   ],
   [
     '只加了别名',

@@ -223,7 +223,13 @@ export function compareExports(before: ExportPlan, now: ExportPlan): string[] {
     const startMs = shots.find((shot) => shot.shotId === shotId)?.startMs ?? 0;
     return cues
       .filter(({ shotIds }) => shotIds.includes(shotId))
-      .map((cue) => [cue.mediaId, cue.startMs - startMs, cue.offsetMs, cue.lengthMs]);
+      .map((cue) => [
+        cue.mediaId,
+        cue.startMs - startMs,
+        cue.offsetMs,
+        cue.lengthMs,
+        cue.level ?? 1,
+      ]);
   };
   named(
     '声音变了：',

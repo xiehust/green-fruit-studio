@@ -2,6 +2,8 @@ import type { Database } from '@green-fruit/db';
 import type { VideoInput } from '@green-fruit/models';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
+  type Ambience,
+  ambienceOf,
   applyFinal,
   cutOf,
   type EpisodeTimeline,
@@ -205,6 +207,8 @@ interface SegmentVideo {
   extraMs: number;
   /** 单独取出来的声音。 */
   soundId: string | null;
+  /** 整段没有台词时，它自己的声音怎么样。 */
+  ambience: Ambience | null;
 }
 
 async function readVideos(
@@ -227,6 +231,8 @@ async function readVideos(
       'heard.sound_id',
       'heard.problem',
       'heard.extra_ms',
+      'heard.talk_ms',
+      'heard.is_silent',
     ])
     // 快照里还有提示词用的全部文字，这里只要镜头的编号和时长。
     .select(sql<VideoInput['snapshot']['shots']>`jobs.input->'snapshot'->'shots'`.as('shots'))
@@ -237,6 +243,7 @@ async function readVideos(
     [...picked].flatMap(([segmentId, { jobId, mediaId, isSelected, expired }]) => {
       const row = rowOf.get(jobId);
       if (!row) return [];
+      const isMute = contents.get(segmentId)?.shots.every(({ lines }) => lines.length === 0);
       const video: SegmentVideo = {
         jobId,
         mediaId,
@@ -249,6 +256,17 @@ async function readVideos(
         problem: row.problem ?? '',
         extraMs: row.extra_ms ?? 0,
         soundId: row.sound_id,
+        ambience:
+          !isMute || row.simulated
+            ? null
+            : ambienceOf(
+                row.lines && {
+                  hasSound: row.sound_id !== null,
+                  isSilent: row.is_silent === true,
+                  talkMs: row.talk_ms,
+                  problem: row.problem ?? '',
+                },
+              ),
       };
       return [[segmentId, video] as const];
     }),
@@ -298,9 +316,9 @@ function pictureOf(
   const whole = video && cutOf(video, shotId, Number.POSITIVE_INFINITY);
   if (cut && whole) {
     const { jobId, mediaId, selected, simulated, expired } = video;
-    const { soundId: ownSoundId } = video;
+    const { soundId: ownSoundId, ambience } = video;
     const soundId = isHeard ? ownSoundId : null;
-    const source = { jobId, mediaId, selected, simulated, expired, soundId, ownSoundId };
+    const source = { jobId, mediaId, selected, simulated, expired, soundId, ownSoundId, ambience };
     const reach = { ownToMs: whole.toMs, videoMs: video.durationMs };
     return { kind: 'video', ...source, ...cut, ...reach };
   }

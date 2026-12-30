@@ -53,10 +53,16 @@ const shotCutSchema = z.strictObject({
   jobId: z.uuid(),
   headMs: ms.multipleOf(TRIM_STEP_MS),
   tailMs: ms.multipleOf(TRIM_STEP_MS),
-  /** 配音照放，再叠上视频自己的声音，例如雨声。只放视频自己的声音的，不用打开。 */
-  ownSound: z.boolean(),
+  /**
+   * 放不放视频自己的声音，例如雨声、打斗声。有台词的，配音照放，再叠上它。null 是照平常的：没有台词、里面也没有人说
+   * 话的才放，见 Ambience。
+   */
+  ownSound: z.boolean().nullable(),
 });
 export type ShotCut = z.infer<typeof shotCutSchema>;
+/** 什么都没有改过，不用记。 */
+export const isPlainCut = ({ headMs, tailMs, ownSound }: ShotCut) =>
+  headMs === 0 && tailMs === 0 && ownSound === null;
 
 const voiceChoiceSchema = z.strictObject({
   /** 哪个视频。合成一段的几个镜头用同一个，声音是连着的，所以一起选。换了候选就不再用；换回来还在。 */
@@ -110,6 +116,8 @@ const finalFields = {
       fadesOut: z.boolean(),
     })
     .nullable(),
+  /** 视频自己的声音放多响，0 到 100。0 是都不放。台词就是视频里说的那些，不归它管。 */
+  ownSoundVolume: z.int().min(0).max(100),
   /** 开头从黑渐渐出来，结尾渐渐变黑。 */
   fadesIn: z.boolean(),
   fadesOut: z.boolean(),
@@ -129,6 +137,7 @@ export interface FinalSettings {
     ducks: boolean;
     fadesOut: boolean;
   } | null;
+  ownSoundVolume: number;
   fadesIn: boolean;
   fadesOut: boolean;
   labeled: boolean;
@@ -138,6 +147,8 @@ export interface FinalSettings {
 export const DEFAULT_FINAL_SETTINGS: FinalSettings = {
   captions: { shown: true, size: 'medium', place: 'low' },
   music: null,
+  // 打斗声和配音差不多一样响，压低四分贝多，不会比说话还响。
+  ownSoundVolume: 60,
   fadesIn: false,
   fadesOut: false,
   labeled: true,
@@ -386,11 +397,15 @@ export function unusedCutOf(cuts: readonly ShotCut[], shot: TimelineShot): ShotC
 /** 照主人的设置换声音，再裁掉开头结尾。 */
 export const applyFinal = (
   timeline: EpisodeTimeline,
-  { voices, shots }: Pick<FinalSettings, 'voices' | 'shots'>,
-) => applyCuts(applyVoices(timeline, voices), shots);
+  { voices, shots, ownSoundVolume }: Pick<FinalSettings, 'voices' | 'shots' | 'ownSoundVolume'>,
+) => applyCuts(applyVoices(timeline, voices), shots, ownSoundVolume);
 
-/** 裁掉每个镜头的开头结尾，后面的跟着往前移；要叠上视频自己的声音的，也在这里加上。 */
-export function applyCuts(timeline: EpisodeTimeline, cuts: readonly ShotCut[]): EpisodeTimeline {
+/** 裁掉每个镜头的开头结尾，后面的跟着往前移；要放视频自己的声音的，也在这里加上。 */
+export function applyCuts(
+  timeline: EpisodeTimeline,
+  cuts: readonly ShotCut[],
+  ownSoundVolume: number = DEFAULT_FINAL_SETTINGS.ownSoundVolume,
+): EpisodeTimeline {
   let removedMs = 0;
   const shots = timeline.shots.map((shot, index): TimelineShot => {
     const cut = shotCutOf(cuts, shot);
@@ -408,7 +423,10 @@ export function applyCuts(timeline: EpisodeTimeline, cuts: readonly ShotCut[]): 
       startMs,
       endMs,
       lines,
-      picture: cutPicture(shot, cut, headMs, endMs - startMs),
+      picture: {
+        ...cutPicture(shot, headMs, endMs - startMs),
+        ...addOwnSound(shot, cut, ownSoundVolume),
+      } as TimelinePicture,
     };
   });
   return withShots(timeline, shots);
@@ -419,7 +437,6 @@ const LAST_FRAME_MS = 100;
 
 function cutPicture(
   { picture }: TimelineShot,
-  cut: ShotCut | undefined,
   headMs: number,
   lengthMs: number,
 ): TimelineShot['picture'] {
@@ -432,7 +449,27 @@ function cutPicture(
     ...picture,
     fromMs,
     toMs: Math.min(picture.toMs, fromMs + lengthMs),
-    soundId: picture.soundId ?? (cut?.ownSound ? picture.ownSoundId : null),
+  };
+}
+
+/** 主人选过的照他的，没有选过的只放里面没有人说话的。 */
+export const playsOwnSound = (
+  { picture }: Pick<TimelineShot, 'picture'>,
+  cut: Pick<ShotCut, 'ownSound'> | undefined,
+): boolean =>
+  picture.kind === 'video' &&
+  picture.ownSoundId !== null &&
+  (cut?.ownSound ?? picture.ambience === 'clear');
+
+/** 台词已经在放视频自己的声音的，不用再加。 */
+function addOwnSound(shot: TimelineShot, cut: ShotCut | undefined, volume: number) {
+  const { picture } = shot;
+  if (picture.kind !== 'video' || picture.soundId || volume === 0 || !playsOwnSound(shot, cut)) {
+    return {};
+  }
+  return {
+    soundId: picture.ownSoundId,
+    ...(volume < 100 ? { soundLevel: volume / 100 } : {}),
   };
 }
 

@@ -561,10 +561,25 @@ test('自部署 H3：没有台词的镜头，单个和补齐都写明做出来�
     batch: (await readQuote(scope)).items.map(({ warnings }) => warnings),
     spoken: (await me.preview(spoken)).notes.filter((note) => note.includes('环境声')),
   });
-  const note = '没有台词，做出来的视频没有声音，雨声、脚步声这样的环境声也没有';
+  const note =
+    '没有台词，做出来的视频没有声音，雨声、脚步声这样的环境声也没有。要拍出声音，还差：镜头 1 还没有英文的拍摄说明';
   expect(await said()).toEqual({
     single: [note],
     batch: [[{ text: note, speechShotId: null }], []],
+    spoken: [],
+  });
+  // 英文写齐了，改成写明会有声音。
+  const { action, cameraPosition, lens, composition, eyeline, focus } = silent;
+  const source = { action, cameraPosition, lens, composition, eyeline, focus };
+  await me.saveShot(await me.readShot(silent.id), {
+    english: {
+      ...{ text: 'The lamp flickers.', sound: 'a low electric hum' },
+      source: { ...source, time: silent.scene.time, blocking: silent.segment.blocking },
+    },
+  });
+  const heard = expect.stringContaining('会照英文的拍摄说明拍出动作声和环境声');
+  expect(await said()).toEqual({
+    ...{ single: [heard], batch: [[{ text: heard, speechShotId: null }], []] },
     spoken: [],
   });
   await me.post(`/api/segments/${silent.segment.id}/video-model`, {

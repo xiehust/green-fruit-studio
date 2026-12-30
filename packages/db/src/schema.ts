@@ -22,6 +22,7 @@ import type {
   ImageTarget,
   JobKind,
   JobStatus,
+  LineDelivery,
   MediaContentType,
   PrevizBeat,
   PrevizPerson,
@@ -33,11 +34,13 @@ import type {
   Scenario,
   ScriptFormat,
   SheetChoice,
+  ShotEnglish,
   ShotSize,
   SourceLine,
   Stall,
   StyleType,
   VideoMode,
+  VoiceDelivery,
 } from '@green-fruit/shared';
 import type { ColumnType, Generated, JSONColumnType } from 'kysely';
 
@@ -100,6 +103,8 @@ export interface CharactersTable {
   aliases: ColumnType<string[], string[] | undefined, string[]>;
   appearance: string;
   voice_id: string | null;
+  /** 平常怎么念。只有设过的几项。 */
+  delivery: JSONColumnType<Partial<VoiceDelivery>, string | undefined, string>;
   disabled_at: ColumnType<Date | null, never, Date | null>;
   version: Generated<number>;
   save_id: string;
@@ -270,6 +275,8 @@ export interface ShotsTable {
   composition: Generated<string>;
   eyeline: Generated<string>;
   focus: Generated<string>;
+  /** 给模型看的英文。没有写时为 null。 */
+  english: ColumnType<ShotEnglish | null, string | null | undefined, string | null>;
   version: Generated<number>;
   save_id: string;
   created_at: CreatedAt;
@@ -296,6 +303,8 @@ export interface LinesTable {
   offscreen: boolean;
   /** 说之前停多久。 */
   pause_ms: Generated<number>;
+  /** 怎么念。只有设过的几项。 */
+  delivery: JSONColumnType<Partial<LineDelivery>, string | undefined, string>;
   created_at: CreatedAt;
 }
 
@@ -409,6 +418,10 @@ export interface HeardVoicesTable {
   lines: JSONColumnType<HeardLine[]>;
   /** 这几句录音之外，还有多久差不多一样响的声音。 */
   extra_ms: number;
+  /** 没有台词的视频里，像是有人说话的有多久。有台词的，或者还没有听过时为 null。 */
+  talk_ms: number | null;
+  /** 从头到尾都没有声音。 */
+  is_silent: Generated<boolean>;
   /** 没有比成的原因，例如文件找不到了。比成时为空。 */
   problem: string;
   created_at: CreatedAt;

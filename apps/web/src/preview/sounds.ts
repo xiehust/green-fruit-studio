@@ -123,7 +123,7 @@ export class Sounds {
    * 从中间接着放，仍然对得上。
    */
   schedule(cues: readonly Cue[], nowMs: number, atContext: (episodeMs: number) => number) {
-    for (const { key, mediaId, startMs, endMs, offsetMs, lengthMs, isCut } of cues) {
+    for (const { key, mediaId, startMs, endMs, offsetMs, lengthMs, isCut, level = 1 } of cues) {
       const buffer = this.#loaded.get(mediaId)?.buffer;
       if (!buffer || this.#scheduled.has(key) || endMs <= nowMs) continue;
       const fromMs = Math.max(nowMs, startMs);
@@ -138,20 +138,20 @@ export class Sounds {
         source.start(at, offsetS);
       } else {
         const lengthS = (lengthMs - missedMs) / 1000;
-        source.connect(isCut ? this.#fade(at, lengthS) : this.#output);
+        source.connect(isCut ? this.#fade(at, lengthS, level) : this.#output);
         source.start(at, offsetS, lengthS);
       }
       this.#scheduled.set(key, source);
     }
   }
 
-  /** 从 at 开始、放 lengthS 秒的声音，经过它两头就是渐入渐出的。 */
-  #fade(at: number, lengthS: number): GainNode {
+  /** 从 at 开始、放 lengthS 秒的声音，经过它两头就是渐入渐出的，最响是 level。 */
+  #fade(at: number, lengthS: number, level: number): GainNode {
     const node = this.#context.createGain();
     const end = at + lengthS;
     node.gain.setValueAtTime(0, at);
-    node.gain.linearRampToValueAtTime(1, at + Math.min(FADE_S, lengthS / 2));
-    node.gain.setValueAtTime(1, Math.max(at + lengthS / 2, end - FADE_S));
+    node.gain.linearRampToValueAtTime(level, at + Math.min(FADE_S, lengthS / 2));
+    node.gain.setValueAtTime(level, Math.max(at + lengthS / 2, end - FADE_S));
     node.gain.linearRampToValueAtTime(0, end);
     node.connect(this.#output);
     return node;

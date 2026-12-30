@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import {
   type AudioContentType,
+  MUSIC_FORMATS,
   MUSIC_LIMITS,
   RECORDING_FORMATS,
   RECORDING_LIMITS,
@@ -379,10 +380,14 @@ export type RecordingInfo = AudioVideoInfo & {
 
 /** 上传的声音能用的容器。别的格式连试都不试，例如会去读别的文件的播放列表。 */
 const RECORDING_DEMUXERS = 'wav,mp3,mov';
+const MUSIC_DEMUXERS = `${RECORDING_DEMUXERS},flac`;
 
 /** 人上传的一种声音：叫什么、几个声道、多长，以及不能用时怎么说。 */
 interface UploadKind {
   name: string;
+  /** 收哪几种，写给人看的和写给 FFmpeg 的。 */
+  formats: string;
+  demuxers: string;
   channels: 1 | 2;
   limits: { minMs: number; maxMs: number };
   tooLong: string;
@@ -393,6 +398,8 @@ interface UploadKind {
 }
 const RECORDING: UploadKind = {
   name: '录音',
+  formats: RECORDING_FORMATS,
+  demuxers: RECORDING_DEMUXERS,
   channels: 1,
   limits: RECORDING_LIMITS,
   isStrict: true,
@@ -401,6 +408,8 @@ const RECORDING: UploadKind = {
 };
 const MUSIC: UploadKind = {
   name: '音乐',
+  formats: MUSIC_FORMATS,
+  demuxers: MUSIC_DEMUXERS,
   channels: 2,
   limits: MUSIC_LIMITS,
   isStrict: false,
@@ -425,17 +434,12 @@ export const convertMusic = (path: string, output: string): Promise<AudioVideoIn
 async function convertUpload(
   path: string,
   output: string,
-  { name, channels, limits: { minMs, maxMs }, isStrict, tooLong, again }: UploadKind,
+  kind: UploadKind,
 ): Promise<AudioVideoInfo> {
-  const wrongFormat = `不是能识别的${name}。请上传 ${RECORDING_FORMATS}`;
-  const input = [
-    '-protocol_whitelist',
-    'file',
-    '-format_whitelist',
-    RECORDING_DEMUXERS,
-    '-i',
-    path,
-  ];
+  const { name, formats, channels, isStrict, tooLong, again } = kind;
+  const { minMs, maxMs } = kind.limits;
+  const wrongFormat = `不是能识别的${name}。请上传 ${formats}`;
+  const input = ['-protocol_whitelist', 'file', '-format_whitelist', kind.demuxers, '-i', path];
   const probed = await run('ffprobe', [
     ...['-v', 'error', '-of', 'json', '-show_entries'],
     'format=format_name,duration:stream=codec_type:stream_disposition=attached_pic',
@@ -451,7 +455,7 @@ async function convertUpload(
   const isVideo = streams.some(
     ({ codec_type, disposition }) => codec_type === 'video' && !disposition?.attached_pic,
   );
-  if (isVideo) throw new UnsuitableMediaError(`这是视频，不是${name}。请上传 ${RECORDING_FORMATS}`);
+  if (isVideo) throw new UnsuitableMediaError(`这是视频，不是${name}。请上传 ${formats}`);
   if (!streams.some(({ codec_type }) => codec_type === 'audio')) {
     throw new UnsuitableMediaError(wrongFormat);
   }

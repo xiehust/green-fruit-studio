@@ -32,6 +32,10 @@ export interface ComparedSegment {
   looks: ReadonlyMap<string, Origin>;
   /** 实际会发送的参考图。没有发送的图换了，不影响结果。 */
   imageIds: ReadonlySet<string>;
+  /** 模型看不看英文的拍摄说明。不看的，写没写、改没改都不影响结果。 */
+  readsEnglish: boolean;
+  /** 发不发白模的画面。模型不收参考视频时不发，这时只有写进提示词的按秒动作算数。 */
+  followsPreviz: boolean;
   /** 每句台词的配音，按台词编号。 */
   speech: ReadonlyMap<string, LineSpeechState>;
 }
@@ -124,6 +128,7 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
   comparePlaces();
   compareLooks();
   compareShots();
+  comparePreviz();
   return changes;
 
   function comparePlaces() {
@@ -149,6 +154,25 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
       [{ 描述: a.location.description }, { 描述: b.location.description }],
       [{ 描述: old.segment.location.description }, { 描述: now.segment.location.description }],
     );
+  }
+
+  /** 白模存下之后不再变，所以换了一版才算改过。 */
+  function comparePreviz() {
+    const [was, is] = [a.previz, b.previz];
+    if (was?.id === is?.id) return;
+    const beatsOf = ({ segment }: { segment: SegmentSnapshot }) =>
+      JSON.stringify(segment.previz?.beats ?? []);
+    const beats = [old, now].map(beatsOf) as [string, string];
+    const follows = (was && before.followsPreviz) || (is && after.followsPreviz);
+    if (!follows && beats[0] === beats[1]) return;
+    const version = (one: SegmentSnapshot['previz']) => (one ? `第 ${one.number} 版` : '没有白模');
+    changes.push({
+      key: 'previz',
+      value: follows ? (is?.id ?? '') : beats[1],
+      what: !was ? '加上了白模' : !is ? '去掉了白模' : '白模改过了',
+      before: version(was),
+      after: version(is),
+    });
   }
 
   function compareLooks() {
@@ -304,6 +328,7 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
         const content = {
           ...hidden,
           number: undefined,
+          english: after.readsEnglish ? englishOf(hidden) : undefined,
           cast: [...shot.cast].sort(),
           lines: hidden?.lines.map(({ durationMs, speech, ...line }) => line),
         };
@@ -357,6 +382,7 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
         [hidden[0][field], hidden[1][field]],
       );
     }
+    compareEnglish(shot, current, hidden, prefix, key);
     const castOf = (cast: string[]) => cast.map(nameOf).join('、') || '没有人';
     if (!same([...shot.cast].sort(), [...current.cast].sort())) {
       changes.push({
@@ -370,6 +396,26 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
       describeNewcomers(`${key}.cast`, added);
     }
     compareLines(shot.lines, current.lines, hidden, prefix, key);
+  }
+
+  /** 中文后来改了、英文对不上了的，只说中文改了什么。 */
+  function compareEnglish(
+    shot: ShotSnapshot,
+    current: ShotSnapshot,
+    hidden: [ShotSnapshot, ShotSnapshot],
+    prefix: string,
+    key: string,
+  ) {
+    if (!after.readsEnglish || current.english?.stale) return;
+    const [was, is] = [englishOf(shot), englishOf(current)];
+    const what = '英文的拍摄说明';
+    text(
+      `${key}.english`,
+      was && is ? `${prefix}${what}` : is ? `加上了${prefix}${what}` : `去掉了${prefix}${what}`,
+      [was, is],
+      [englishOf(hidden[0]), englishOf(hidden[1])],
+      was && is ? '改了' : '',
+    );
   }
 
   function compareLines(
@@ -573,6 +619,11 @@ function isUnchanged(before: ComparedSegment, after: ComparedSegment): boolean {
 
 /** 不属于哪一处看得见的改动，只记下来，确认之后又变了才说明。 */
 const NOT_SHOWN = 'not-shown';
+/** 用得上的英文，连同要有的声音。 */
+const englishOf = (shot: ShotSnapshot | undefined) =>
+  shot?.english && !shot.english.stale
+    ? `${shot.english.text}\n声音：${shot.english.sound || '（没有写）'}`
+    : '';
 const pauseOf = ({ pauseMs = SPEECH_PAUSE_MS }: LineSnapshot) => `${pauseMs / 1000} 秒`;
 const NO_SPEECH: LineSpeechState = { voice: '没有选音色', take: null };
 const describeTake = ({ voice, durationMs }: { voice: string; durationMs: number }) =>

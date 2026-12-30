@@ -62,6 +62,8 @@ interface SeenSegment {
   content: string;
   /** 真的花钱的配音有几句。以前提的没有记。 */
   realLines?: number;
+  /** 照着第几版白模拍，不带的为 null。以前提的没有记。 */
+  previz?: number | null;
 }
 /** 提出来时看到的，读的时候照着它核对现在变了没有。 */
 type Seen =
@@ -905,6 +907,7 @@ const toSegments = (quote: BatchQuote): SeenSegment[] =>
       seconds: video?.seconds ?? 0,
       content: quote.basis.find((basis) => basis.segmentId === segmentId)?.contentFingerprint ?? '',
       realLines: speech?.real.lines ?? 0,
+      previz: video?.previz ?? null,
     }));
 
 /** 有的人的音色在模拟的和真的之间换过。 */
@@ -915,6 +918,13 @@ function describeVoices(old: SeenSegment, own: SeenSegment): string | false {
     ? `${own.name}：换了音色，多了 ${more} 句真的配音，会花钱`
     : `${own.name}：换了音色，有 ${-more} 句不再是真的配音`;
 }
+
+const describePrevizChange = (old: number | null, now: number | null) =>
+  old === null
+    ? `加上了白模第 ${now} 版`
+    : now === null
+      ? '这一次不带白模了'
+      : `白模从第 ${old} 版换成第 ${now} 版`;
 
 function describeShotChanges(before: readonly SeenSegment[], quote: BatchQuote): string[] {
   const now = new Map(toSegments(quote).map((segment) => [segment.segmentId, segment]));
@@ -931,8 +941,11 @@ function describeShotChanges(before: readonly SeenSegment[], quote: BatchQuote):
       own.seconds !== old.seconds && `${old.name}：${old.seconds} 秒变成 ${own.seconds} 秒`,
       describeVoices(old, own),
       own.cents !== old.cents && `${old.name}：${yuan(old.cents)}变成 ${yuan(own.cents)}`,
-      own.content !== old.content && `${old.name}：画面、台词或定稿改过`,
+      old.previz !== undefined &&
+        own.previz !== old.previz &&
+        `${old.name}：${describePrevizChange(old.previz, own.previz ?? null)}`,
+      own.content !== old.content && `${old.name}：画面、台词、定稿或白模改过`,
     ].filter((change) => change !== false);
   });
-  return changes.length > 0 ? changes : ['里面的镜头在别处又提交过，或者换过配音、音色'];
+  return changes.length > 0 ? changes : ['里面的镜头在别处又提交过，或者换过配音、音色、怎么念'];
 }
