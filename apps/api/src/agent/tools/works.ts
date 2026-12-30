@@ -2,7 +2,6 @@ import {
   type Allowance,
   type Archived,
   type ArchivedWorks,
-  ASPECT_RATIO_LABELS,
   ASPECT_RATIOS,
   agentTargetSchema,
   describeRestored,
@@ -12,7 +11,6 @@ import {
   newWorkInputSchema,
   type Restored,
   type Shot,
-  STYLE_TYPE_LABELS,
   STYLE_TYPES,
   spentCents,
   type Viewing,
@@ -63,7 +61,7 @@ const WORK_LABELS = {
 const fields = newWorkInputSchema.shape;
 
 const TARGETS =
-  '打开哪里，page 和要填的编号。work（workId）：作品设置，填预算也在这里；script（workId、scriptEpisodeId）：剧本页；settings（workId）：全部角色和地点；character、look、location（id）：其中一个；episode（episodeId，可以加 shotId）：一集的画布；shot（shotId）：分镜页；previz（shotId）：它的白模；final（episodeId）：成片页，看和下载；jobs（workId）：生成记录；approval（id）：等他批准的一份';
+  '打开哪里，page 和要填的编号。work（workId）：作品设置，填预算；script（workId、scriptEpisodeId）：剧本页；settings（workId）：全部角色和地点；character、look、location（id）：其中一个；episode（episodeId，可以加 shotId）：一集的画布；shot（shotId）：分镜页；previz（shotId）：它的白模；final（episodeId）：成片页；jobs（workId）：生成记录；approval（id）：等他批准的一份';
 
 /** 剧本页看的是哪一集剧本，只写在地址里。 */
 function describeViewing(viewing: Viewing | null) {
@@ -76,7 +74,7 @@ export const workTools: Tool[] = [
     name: 'studio_status',
     title: '看现在的情况',
     description:
-      '每次开始做事之前先调用。告诉你主人正在网页上看哪里（主人说“这个镜头”“这一集”时就是指它）、有什么等着处理、主人刚把你做的哪几步改了回去，以及有没有让你停下。',
+      '每次开始做事之前先调用。告诉你主人正在网页上看哪里（他说“这个镜头”“这一集”就是指它）、有什么等着处理、他刚把你做的哪几步改了回去，以及有没有让你停下。',
     input: z.strictObject({}),
     run: async ({ call, readViewing, recentlyUndone }) => {
       const now = new Date();
@@ -114,7 +112,7 @@ export const workTools: Tool[] = [
   readTool({
     name: 'list_works',
     title: '列出作品',
-    description: '列出全部作品，最近改过的在前，和归档了的。',
+    description: '列出全部作品，最近改过的在前。',
     input: z.strictObject({ from: fromSchema }),
     run: async ({ call }, { from }) => {
       const works = await call<Work[]>('GET', '/api/works');
@@ -150,7 +148,7 @@ export const workTools: Tool[] = [
     name: 'read_work',
     title: '看一部作品',
     description:
-      '看一部作品的画风、预算、剧本里每一集拆到哪一步、已经建好的集。改作品之前也要先读，拿到 version。',
+      '看一部作品的画风、预算、剧本每一集拆到哪一步、建好的集。改作品之前先读，拿到 version。',
     input: z.strictObject({ workId: z.uuid() }),
     run: async ({ call }, { workId }) => {
       const work = await call<Work>('GET', `/api/works/${workId}`);
@@ -217,34 +215,20 @@ export const workTools: Tool[] = [
     name: 'save_work',
     title: '新建或修改作品',
     description:
-      '不填 workId 是新建，要先问清楚名称、横屏还是竖屏（建好后不能改）、动漫还是真人。填了 workId 是修改，version 用 read_work 读到的，只填要改的。预算上限和真实的视频模型只能由主人在网页上设。归档用 archived，只填它，不用 version。你不能删除作品，请主人先归档，再自己在网页的“已归档”里删。',
+      '不填 workId 是新建，先问清名称、横屏还是竖屏（建好后不能改）、动漫还是真人。填了是修改，version 用 read_work 读，只填要改的。预算上限和真实的视频模型只能由主人在网页上设。归档只填 archived。你不能删除作品，归档之后请主人自己在网页的“已归档”里删。',
     input: z.strictObject({
       workId: z.uuid().optional(),
       version: z.int().positive().optional().describe('修改时必填'),
       name: fields.name.optional(),
-      aspectRatio: z
-        .enum(ASPECT_RATIOS)
-        .optional()
-        .describe(
-          `新建时必填：${Object.entries(ASPECT_RATIO_LABELS)
-            .map(([value, label]) => `${value}（${label}）`)
-            .join('、')}`,
-        ),
-      styleType: z
-        .enum(STYLE_TYPES)
-        .optional()
-        .describe(
-          `新建时必填：${Object.entries(STYLE_TYPE_LABELS)
-            .map(([value, label]) => `${value}（${label}）`)
-            .join('、')}`,
-        ),
+      aspectRatio: z.enum(ASPECT_RATIOS).optional().describe('新建时必填，9:16 是竖屏'),
+      styleType: z.enum(STYLE_TYPES).optional().describe('新建时必填，realistic 是真人'),
       styleDescription: fields.styleDescription
         .optional()
-        .describe('整部作品统一的画风，例如“二维赛璐璐，线条干净，低饱和的夜景”'),
+        .describe('整部作品统一的画风，例如“二维赛璐璐，低饱和的夜景”'),
       archived: z
         .boolean()
         .optional()
-        .describe('true 归档，false 取回来。主人明确说过才能做，必须填 owner_words'),
+        .describe('true 归档，false 取回来。主人说过才能做，必填 owner_words'),
     }),
     destructive: true,
     run: async ({ call, quote }, { workId, version, aspectRatio, archived, ...changes }) => {
@@ -294,8 +278,7 @@ export const workTools: Tool[] = [
   writeTool({
     name: 'show_owner',
     title: '带主人去看',
-    description:
-      '主人的网页上弹出一条“去看”，点了才会打开，不会替主人换页。要主人看候选、填预算、在网页上确认时用。',
+    description: '主人的网页上弹出一条“去看”，他点了才打开。要他看候选、填预算、在网页上确认时用。',
     input: z.strictObject({
       target: agentTargetSchema,
       message: z.string().trim().min(1).max(100).describe('一句话说明请主人看什么'),
