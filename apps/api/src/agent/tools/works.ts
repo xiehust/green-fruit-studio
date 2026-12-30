@@ -6,6 +6,7 @@ import {
   type Home,
   type HomeTodo,
   newWorkInputSchema,
+  type Shot,
   STYLE_TYPE_LABELS,
   STYLE_TYPES,
   spentCents,
@@ -56,7 +57,7 @@ const WORK_LABELS = {
 const fields = newWorkInputSchema.shape;
 
 const TARGETS =
-  '打开哪里，page 和要填的编号。work（workId）：作品设置，填预算也在这里；script（workId、scriptEpisodeId）：剧本页；settings（workId）：全部角色和地点；character、look、location（id）：其中一个；episode（episodeId，可以加 shotId）：一集的画布；shot（shotId）：分镜页；final（episodeId）：成片页，看和下载；jobs（workId）：生成记录；approval（id）：等他批准的一份';
+  '打开哪里，page 和要填的编号。work（workId）：作品设置，填预算也在这里；script（workId、scriptEpisodeId）：剧本页；settings（workId）：全部角色和地点；character、look、location（id）：其中一个；episode（episodeId，可以加 shotId）：一集的画布；shot（shotId）：分镜页；previz（shotId）：它的白模；final（episodeId）：成片页，看和下载；jobs（workId）：生成记录；approval（id）：等他批准的一份';
 
 /** 剧本页看的是哪一集剧本，只写在地址里。 */
 function describeViewing(viewing: Viewing | null) {
@@ -280,14 +281,17 @@ export const workTools: Tool[] = [
         additionalProperties: false,
       },
     },
-    run: async ({ call }, { target, message }) => ({
-      text: '已经弹出来了。主人看过之后会告诉你，不用一直等。',
-      activity: {
-        workId: await workOf(call, target),
-        summary: message,
-        target,
-      },
-    }),
+    run: async ({ call }, { target, message }) => {
+      const workId = await workOf(call, target);
+      if (target.page === 'previz') {
+        const { segment } = await call<Shot>('GET', `/api/shots/${target.shotId}`);
+        await call('POST', `/api/segments/${segment.id}/previz/seen`);
+      }
+      return {
+        text: '已经弹出来了。主人看过之后会告诉你，不用一直等。',
+        activity: { workId, summary: message, target },
+      };
+    },
   }),
 ];
 
@@ -300,7 +304,7 @@ async function workOf(
   const url =
     target.page === 'episode' || target.page === 'final'
       ? `/api/episodes/${target.episodeId}`
-      : target.page === 'shot'
+      : target.page === 'shot' || target.page === 'previz'
         ? `/api/shots/${target.shotId}`
         : `/api/${target.page}s/${target.id}`;
   // 角色、造型、地点和等批准的一份，返回的内容里都有属于哪部作品。

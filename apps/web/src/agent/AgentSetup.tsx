@@ -50,6 +50,17 @@ export function AgentCanAdapt() {
   );
 }
 
+/** 白模由 agent 写，也由它改。isMade 是已经有了，说的是怎样改。 */
+export function AgentCanPrevisualize({ isMade }: { isMade: boolean }) {
+  const say = isMade ? '跳高一点，镜头再低一点' : '给我正在看的这个镜头写一份白模';
+  return (
+    <AgentCan say={say}>
+      <strong>{isMade ? '哪里不对，直接说：' : '让 agent 写一份：'}</strong>在 Claude Code 或 Codex
+      里说“{say}”，{isMade ? '它改好这里马上跟着变。' : '写好出现在这里，不花钱。'}
+    </AgentCan>
+  );
+}
+
 function AgentCan({ say, children }: { say: string; children: ReactNode }) {
   const { data } = useAgent();
   const [open, setOpen] = useState(false);

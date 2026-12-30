@@ -6,7 +6,8 @@
     "./accounts": "./src/accounts.ts",
     "./agent": "./src/agent/index.ts",
     "./held": "./src/held-content.ts",
-    "./password": "./src/cli/password.ts"
+    "./password": "./src/cli/password.ts",
+    "./rescript-undo": "./src/rescript-undo.ts"
   },
   "dependencies": {
     "@fastify/cookie": "11.1.6",
@@ -17,6 +18,7 @@
     "@green-fruit/jobs": "*",
     "@green-fruit/media": "*",
     "@green-fruit/models": "*",
+    "@green-fruit/previz": "*",
     "@green-fruit/shared": "*",
     "@node-rs/argon2": "2.2.2",
     "fastify": "5.12.10",

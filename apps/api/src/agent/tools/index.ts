@@ -2,6 +2,7 @@ import { describeInput } from '@green-fruit/shared';
 import { candidateTools } from './candidates.ts';
 import { finalTools } from './final.ts';
 import { generateTools } from './generate.ts';
+import { previzTools } from './previz.ts';
 import { scriptTools } from './scripts.ts';
 import { settingTools } from './settings.ts';
 import { shotTools } from './shots.ts';
@@ -13,6 +14,7 @@ export const TOOLS: readonly Tool[] = [
   ...scriptTools,
   ...settingTools,
   ...shotTools,
+  ...previzTools,
   ...generateTools,
   ...candidateTools,
   ...finalTools,

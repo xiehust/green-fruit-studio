@@ -389,7 +389,7 @@ async function makePack(
         return { name, from: { path: await voice(source.cue) } };
       case 'media': {
         const type = fileOf.get(source.mediaId)?.content_type;
-        if (!type) throw new Error('要用的文件没有了');
+        if (!type || type === 'application/x-previz') throw new Error('要用的文件没有了');
         const path = media.localPath(source.mediaId);
         return { name: `${name}.${EXTENSIONS[type]}`, from: { path } };
       }

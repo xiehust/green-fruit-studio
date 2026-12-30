@@ -132,7 +132,7 @@ export const newShot = (page: Page, scene = 1) =>
     .click();
 
 /** 镜头右边的标签。画面和台词还没保存时会先问，这里不处理。 */
-export async function openTab(page: Page, name: '画面和台词' | '生成' | '记录') {
+export async function openTab(page: Page, name: '画面和台词' | '白模' | '生成' | '记录') {
   const tab = page.getByRole('tab', { name: new RegExp(`^${name}`) });
   await tab.click();
   await expect(tab).toHaveAttribute('aria-selected', 'true');
