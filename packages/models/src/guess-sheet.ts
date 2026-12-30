@@ -38,14 +38,27 @@ const OTHERS: readonly RegExp[] = [
   // “像个孩子一样”“孩子气”“幼儿园老师”。
   new RegExp(`(?<!看起来|看上去|外表)像${NOT_END}{0,3}(?:${YOUNG})`, 'g'),
   /孩子气|幼儿园|幼师|少年宫|少年感|少女感/g,
-  // “妈妈，三十二岁，儿子上小学三年级”，后面半句都在说儿子。“妈妈，儿子，……”分不清，不动。
-  new RegExp(
-    `(?<=[，,。；;、！!？?\\n]\\s*[她他${OTHER}]?的?[大小]?)(?:${YOUNG_KIN})(?![\\s/|·])${NOT_END}+`,
-    'g',
-  ),
 ];
-const aboutSelf = (text: string) =>
+const withoutOthers = (text: string) =>
   OTHERS.reduce((left, pattern) => left.replace(pattern, OTHER), text);
+/** 写了是谁的什么人，或者“她”“他”。 */
+const WHO = new RegExp(`[她他]|妈|母亲|姥姥|阿姨|姑姑|${KIN}`);
+/** “……，儿子上小学三年级”，后面半句都在说儿子。只写了“……，儿子，……”分不清，不动。 */
+const LATER_KIN = new RegExp(
+  `(?<=[，,。；;、！!？?\\n]\\s*[她他${OTHER}]?的?[大小]?)(?:${YOUNG_KIN})(?![\\s/|·])${NOT_END}+`,
+  'g',
+);
+/**
+ * 只留下说这个人自己的。描述里先写了本人是谁，后面提到的儿子、弟弟才是别人：“弟弟穿着校服，八岁”说的就是本人。
+ * 标题那一行总是写在前面，不算。
+ */
+function aboutSelf(title: string, body: string): string {
+  const own = withoutOthers(body);
+  const who = own.search(WHO);
+  const isLater = (at: number) => who >= 0 && who < at;
+  const rest = own.replace(LATER_KIN, (found, at: number) => (isLater(at) ? OTHER : found));
+  return `${withoutOthers(title)}\n${rest}`;
+}
 
 const DIGITS = '零一二三四五六七八九';
 /** 几岁：“18”“十八”“二十几”“三四”。连着写几个数的取第一个，“几”算 5。 */
@@ -121,9 +134,16 @@ const plainHair = (text: string) =>
     .replace(/不是长发|发不[太算很]{0,2}长/g, '短发')
     .replace(/不是短发|发不[太算很]{0,2}短/g, '长发');
 
-export function guessSheet(written: string): SheetChoice {
-  const text = written.normalize('NFKC');
-  const own = aboutSelf(text);
+/** title 是“角色 · 造型”，appearance 是角色的外貌，description 是这一身。 */
+export function guessSheet(written: {
+  title: string;
+  appearance: string | null;
+  description: string;
+}): SheetChoice {
+  const title = written.title.normalize('NFKC');
+  const body = `${written.appearance ?? ''}\n${written.description}`.normalize('NFKC').trim();
+  const text = `${title}\n${body}`;
+  const own = aboutSelf(title, body);
   const age = findAge(own);
   const isChild = age === null ? CHILD.test(own) && !GROWN.test(own) : age < GROWN_AGE;
   const figure = isChild ? 'child' : isMan(own) ? 'man' : 'woman';
