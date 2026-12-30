@@ -2,18 +2,12 @@ import {
   type ActivityChange,
   AUTO_LINE,
   CAMERA_MOVE_LABELS,
-  DELIVERY_RANGES,
   describeDelivery,
-  EMOTION_LABELS,
-  EMOTIONS,
-  type Emotion,
   type Episode,
   type EpisodeProgress,
-  type LineDelivery,
   moveSounds,
   type Regrouped,
   type RegroupPreview,
-  readMarkedSounds,
   type Scene,
   type SegmentPreview,
   SHOT_SIZE_LABELS,
@@ -25,7 +19,6 @@ import {
   SPEECH_PAUSE_MS,
   sceneLabel,
   shotChangesSchema,
-  VOCAL_SOUND_LABELS,
   type WorkSettings,
 } from '@green-fruit/shared';
 import { z } from 'zod';
@@ -33,6 +26,7 @@ import { numbered } from '../../candidate-numbers.ts';
 import { ApiError } from '../../errors.ts';
 import type { Call } from '../call.ts';
 import { readSpokenLines, type UndoDraft } from '../undo.ts';
+import { lineDeliveryInputSchema, toLineDelivery } from './delivery.ts';
 import { edit } from './edit.ts';
 import {
   cut,
@@ -98,14 +92,6 @@ const actionSchema = z.discriminatedUnion('do', [
 ]);
 type Action = z.infer<typeof actionSchema>;
 
-/** 几倍，例如 1.2。 */
-const timesSchema = (field: 'speed' | 'volume') =>
-  z
-    .number()
-    .min(DELIVERY_RANGES[field].min / 100)
-    .max(DELIVERY_RANGES[field].max / 100)
-    .optional()
-    .describe('原来的几倍');
 /** 记录里最多列这么多句。 */
 const CHANGES_SHOWN = 40;
 
@@ -392,34 +378,9 @@ export const shotTools: Tool[] = [
   writeTool({
     name: 'set_delivery',
     title: '定台词怎么念',
-    description: `一次给很多句台词定怎么念，只影响真的配音，不花钱；定过的旧配音会可能过期，再用 quote 只重配它们。写到的每一句整份换掉，没有填的几项就是自动。情绪：${choices(EMOTION_LABELS)}。先用 read_episode 的 withLines 读。`,
-    input: z.strictObject({
-      lines: z
-        .array(
-          z.strictObject({
-            shotId: z.uuid(),
-            lineId: z.uuid(),
-            emotion: z.enum(EMOTIONS).optional(),
-            speed: timesSchema('speed'),
-            pitch: z
-              .int()
-              .min(DELIVERY_RANGES.pitch.min)
-              .max(DELIVERY_RANGES.pitch.max)
-              .optional()
-              .describe('比原来高几档，负的是低'),
-            volume: timesSchema('volume'),
-            say: z
-              .string()
-              .max(1000)
-              .optional()
-              .describe(
-                `要加声音时，把原文一字不差地抄一遍，在要出声的地方插进去，例如“【倒吸一口气】你怎么在这里”。能用：${Object.values(VOCAL_SOUND_LABELS).join('、')}`,
-              ),
-          }),
-        )
-        .min(1)
-        .max(150),
-    }),
+    description:
+      '一次给很多句台词定怎么念，只影响真的配音。speed 语速、volume 音量是平常的几倍，pitch 音高是高低几档。写到的每一句整份换掉，没有填的是自动。先用 read_episode 的 withLines 读。',
+    input: z.strictObject({ lines: z.array(lineDeliveryInputSchema).min(1).max(150) }),
     destructive: true,
     run: async ({ call }, { lines }) => {
       const undo: UndoDraft[] = [];
@@ -431,7 +392,7 @@ export const shotTools: Tool[] = [
         const next = before.lines.map((line) => {
           const input = wanted.get(line.id);
           wanted.delete(line.id);
-          return input ? { ...line, delivery: toDelivery(line, input) } : line;
+          return input ? { ...line, delivery: toLineDelivery(line.text, input) } : line;
         });
         if (wanted.size > 0) {
           const missing = [...wanted.keys()].join('、');
@@ -497,34 +458,6 @@ after 是放在哪一个后面，null 是最前面，不写就加在最后。不
     },
   }),
 ];
-
-/** 换算成存的样子。say 里除了加的声音，字要和原文一样。 */
-function toDelivery(
-  { text }: { text: string },
-  { emotion, speed, pitch, volume, say }: Partial<DeliveryInput>,
-): LineDelivery {
-  const sounds = say === undefined ? [] : readMarkedSounds(say.trim(), text);
-  if (!sounds) {
-    const message = `say 去掉【】之后，要和原文一字不差，【】里只能用列出来的声音。原文是：${text}`;
-    throw new ApiError(400, 'invalid_input', message);
-  }
-  const percent = (times: number | undefined) =>
-    times === undefined ? null : Math.round(times * 100);
-  return {
-    emotion: emotion ?? null,
-    speed: percent(speed),
-    pitch: pitch ?? null,
-    volume: percent(volume),
-    sounds,
-  };
-}
-interface DeliveryInput {
-  emotion: Emotion | undefined;
-  speed: number | undefined;
-  pitch: number | undefined;
-  volume: number | undefined;
-  say: string | undefined;
-}
 
 /** 一集的全部台词，按先后，用来通着看怎么念。 */
 async function listLines(call: Call, episode: Episode, from: number) {

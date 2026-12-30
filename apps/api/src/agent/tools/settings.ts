@@ -16,6 +16,7 @@ import { z } from 'zod';
 import { ApiError } from '../../errors.ts';
 import type { Call } from '../call.ts';
 import type { UndoDraft } from '../undo.ts';
+import { toVoiceDelivery, usualDeliverySchema } from './delivery.ts';
 import { edit } from './edit.ts';
 import {
   cut,
@@ -87,7 +88,7 @@ export const settingTools: Tool[] = [
             aliases: character.aliases,
             appearance: character.appearance,
             voiceId: character.voiceId,
-            delivery: character.delivery,
+            delivery: describeDelivery({ ...AUTO_LINE, ...character.delivery }) || '自动',
             looks: character.looks.slice(0, 20).map(describeReference),
             ...voices,
           },
@@ -165,9 +166,9 @@ export const settingTools: Tool[] = [
       voiceId: characterFields.shape.voiceId.describe(
         '用 read_settings 的 withVoices 读到的编号，只写“｜”前面的部分。换音色不花钱；换成真的声音，以后给他配音要花钱，要主人批准',
       ),
-      delivery: characterFields.shape.delivery.describe(
-        '平常怎么念，只对真的声音有用：speed 语速和 volume 音量是原来的百分之几，pitch 音高是高低几档，null 是自动。某一句要变的用 set_delivery',
-      ),
+      delivery: usualDeliverySchema
+        .optional()
+        .describe('他平常怎么念，写法和 set_delivery 一样，没有填的是自动'),
       look: z
         .strictObject({
           lookId: z.uuid().optional().describe('不填是给这个角色新建一套造型'),
@@ -178,7 +179,8 @@ export const settingTools: Tool[] = [
         .optional(),
     }),
     destructive: true,
-    run: async ({ call }, { workId, characterId, version, look, ...fields }) => {
+    run: async ({ call }, { workId, characterId, version, look, delivery, ...others }) => {
+      const fields = { ...others, delivery: delivery && toVoiceDelivery(delivery) };
       const undo: UndoDraft[] = [];
       const changes = [];
       let id = characterId;
