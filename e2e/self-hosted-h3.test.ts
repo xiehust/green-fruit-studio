@@ -101,17 +101,16 @@ test('写齐了英文：提交之前写明会有声音；中文改了就标成�
   await openTab(page, '画面和台词');
   await page.getByLabel('动作', { exact: true }).fill('阿栀慢慢坐下');
   await expect(english.getByText('和现在的中文对不上')).toBeVisible();
-  for (const theme of THEMES) {
-    await page.evaluate((value) => {
-      document.documentElement.dataset.theme = value;
-    }, theme);
-    await checkAccessibility(theme)(page, `英文的拍摄说明，${theme}`);
-  }
-  await english.screenshot({ path: info.outputPath('english.png') });
   await save.click();
   await openTab(page, '生成');
   await expect(panel(page)).toContainText('英文的拍摄说明对不上了', SLOW);
-  await openTab(page, '画面和台词');
+  for (const theme of THEMES) {
+    await page.evaluate((value) => localStorage.setItem('theme', value), theme);
+    await page.reload();
+    await expect(english.getByText('和现在的中文对不上')).toBeVisible();
+    await checkAccessibility(theme)(page, `英文的拍摄说明，${theme}`);
+  }
+  await english.screenshot({ path: info.outputPath('english.png') });
   await english.getByRole('button', { name: '英文不用改，还对得上' }).click();
   await save.click();
   await openTab(page, '生成');
