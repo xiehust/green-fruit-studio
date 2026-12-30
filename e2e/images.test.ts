@@ -1,6 +1,8 @@
+import { imageConsoleOf } from '@green-fruit/models';
 import type { ImageGeneration, ModelSettings } from '@green-fruit/shared';
 import { expect, type Page, test } from '@playwright/test';
 import { makeImage } from '../test/support/images.ts';
+import { OLD_BILL, OLD_LABELS } from '../test/support/old-bedrock.ts';
 import { checkAccessibility, THEMES } from './accessibility.ts';
 import { DISCONNECTS, FILTERED, THROTTLED } from './image-cases.ts';
 import { IMAGES, inStudio, SPEECH_KEY } from './studios.ts';
@@ -76,9 +78,9 @@ test('模拟的：点一次就出三视图，整套放进图位，只换一格�
     /woman-coat-long/,
   );
   // 大约一半能直接用，所以默认多出几套来挑。
-  await expect(button(page, '出 3 套，预计 0.54 元（模拟，没有花钱）')).toBeEnabled();
+  await expect(button(page, '出 3 套，预计 0.66 元（模拟，没有花钱）')).toBeEnabled();
   await bar(page).getByRole('radio', { name: '2 套' }).check();
-  await button(page, '出 2 套，预计 0.36 元（模拟，没有花钱）').click();
+  await button(page, '出 2 套，预计 0.44 元（模拟，没有花钱）').click();
   // 进度就在按钮旁边。
   await expect(bar(page).getByRole('status').filter({ hasText: '正在出 2 套' })).toBeVisible();
   await expect(bar(page).getByRole('progressbar')).toBeInViewport();
@@ -185,12 +187,14 @@ test('以前用 Bedrock 的：要重新选模型时不写价格；没结清的�
   await bar(page).getByRole('radio', { name: '2 套' }).check();
   await button(page, /^出 2 套/).click();
   await expect(thumb(page, 2)).toBeVisible(SLOW);
-  // 那个图片模型已经没有了，照它留下的样子换掉回答：一张太忙停下，一张状态不明。
-  const bill = 'https://console.aws.amazon.com/billing/home';
+  // 那个图片模型已经没有了，照它留下的样子换掉回答：一张太忙停下，一张状态不明，名称是两种写法各一个。去哪里看账单照接口的
+  // 算法来，不直接写成对的。
+  const labels = [OLD_LABELS[0], OLD_LABELS[3]];
   await page.route('**/image-generation', async (route) => {
     const state: ImageGeneration = await (await route.fetch()).json();
     const problem = '以前选的图片模型已经不能用了，请在“模型”页重新选';
-    const old = { status: 'unknown', simulated: false, costState: 'reserved', consoleUrl: bill };
+    const old = { status: 'unknown', simulated: false, costState: 'reserved' };
+    const nameOf = (index: number) => labels[index % 2] as string;
     await route.fulfill({
       json: {
         ...state,
@@ -199,6 +203,8 @@ test('以前用 Bedrock 的：要重新选模型时不写价格；没结清的�
         jobs: state.jobs.map((job, index) => ({
           ...{ ...job, ...old, isBusy: index === 0 },
           costCents: index === 0 ? 168 : 56,
+          modelLabel: nameOf(index),
+          consoleUrl: imageConsoleOf(nameOf(index)),
         })),
       },
     });
@@ -209,7 +215,7 @@ test('以前用 Bedrock 的：要重新选模型时不写价格；没结清的�
   await expect(bar(page)).not.toContainText('模拟');
   for (const name of ['供应商太忙，等你决定', '处理状态不明']) {
     const link = page.getByRole('region', { name }).getByRole('link', { name: /看账单$/ });
-    await expect(link).toHaveAttribute('href', bill);
+    await expect(link).toHaveAttribute('href', OLD_BILL);
   }
   await expect(page.getByRole('region', { name: '供应商太忙，等你决定' })).toContainText('1.68 元');
 });
@@ -294,7 +300,7 @@ test.describe('用真实的模型', () => {
     await page.getByLabel(/^描述/).fill('雨后的站台');
     await expect(bar(page)).toContainText('描述有没保存的修改，请先在右边保存');
     await expect(bar(page)).not.toContainText('先写描述');
-    const pay3 = button(page, '花 0.54 元 出 3 张');
+    const pay3 = button(page, '花 0.60 元 出 3 张');
     await expect(pay3).toBeDisabled();
     await save(page);
     await expect(pay3).toBeEnabled();
@@ -339,6 +345,52 @@ test.describe('用真实的模型', () => {
     await expect(button(page, PAY)).toBeFocused();
   });
 
+  test('换颜色的时候别的图刚好出好、报价作废：在按钮旁边说明，再点一次就行', async ({ page }) => {
+    await stayBehind(page);
+    test.slow();
+    await openLook(page, '换颜色碰上出图');
+    await pay(page, '会真的花钱');
+    await expect(thumb(page, 2)).toBeVisible(SLOW);
+    await button(page, '换颜色').click();
+    const recolor = page.getByRole('region', { name: '换颜色' });
+    await choose(recolor.getByLabel('给什么换', { exact: true }), '头发');
+    await choose(recolor.getByLabel('换成什么颜色', { exact: true }), '深蓝');
+    // 点下去、还没有送到的时候，别处又出了一套。
+    await page.route(
+      '**/recolored-images',
+      async (route) => {
+        const url = new URL(page.url()).pathname;
+        const { targets }: ImageGeneration = await (
+          await page.request.get(`/api${url}/image-generation`)
+        ).json();
+        const made = await page.request.post(`/api${url}/generated-images`, {
+          headers: { origin: new URL(page.url()).origin },
+          data: {
+            ...{ requestId: crypto.randomUUID(), fingerprint: targets[0]?.fingerprint },
+            ...{ target: 'sheet', manual: null, revise: null, sheet: null, count: 1 },
+          },
+        });
+        expect(made.status(), await made.text()).toBe(201);
+        await route.continue();
+      },
+      { times: 1 },
+    );
+    const pay2 = recolor.getByRole('button', { name: '花 0.25 元 换颜色' });
+    await clickPaid(pay2);
+    const alert = recolor.getByRole('alert');
+    await expect(alert).toContainText('变了');
+    await expect(alert).toBeInViewport();
+    // 别的那套出好了，要换的还是原来那一套，选好的和说明都还在。
+    await expect(thumb(page, 3)).toBeVisible(SLOW);
+    await expect(thumb(page, 2)).toHaveAttribute('aria-pressed', 'true');
+    await expect(alert).toContainText('变了');
+    await expect(recolor).toContainText('深蓝');
+    await clickPaid(pay2);
+    // 交上去就收起来，出好之后看的是新的那一套。
+    await expect(recolor).toHaveCount(0);
+    await expect(thumb(page, 4)).toHaveAttribute('aria-pressed', 'true', SLOW);
+  });
+
   test('付款之后再点一次，先问，写明还有几套没有出来；不同意就不再花钱', async ({ page }) => {
     // 假的供应商很快就画好，推送一来就都有结果了，来不及再点。
     await stayBehind(page);
@@ -346,6 +398,7 @@ test.describe('用真实的模型', () => {
     await openLook(page, '再点一次');
     await pay(page, '会真的花钱');
     await expect(bar(page).getByRole('progressbar')).toBeInViewport();
+    await expect(bar(page)).toContainText('一般半分钟，忙的时候要几分钟');
     let submitted = 0;
     page.on('request', (request) => {
       if (request.method() === 'POST' && request.url().endsWith('/generated-images'))
@@ -353,7 +406,7 @@ test.describe('用真实的模型', () => {
     });
     await clickPaid(button(page, PAY));
     const dialog = page.getByRole('alertdialog');
-    await expect(dialog).toContainText('还要再花 0.36 元 出图吗？');
+    await expect(dialog).toContainText('还要再花 0.44 元 出图吗？');
     await expect(dialog).toContainText('上次的 2 套三视图还没有出来');
     await dialog.getByRole('button', { name: '取消' }).click();
     expect(submitted).toBe(0);
@@ -373,7 +426,7 @@ test.describe('用真实的模型', () => {
     await pay(page, '会真的花钱');
     await expect(thumb(page, 2)).toBeVisible(SLOW);
     const held = page.getByRole('button', { name: '按现在的价格' });
-    await expect(button(page, '花 0.36 元 出 2 套')).toBeEnabled();
+    await expect(button(page, '花 0.44 元 出 2 套')).toBeEnabled();
     await expect(held).toHaveCount(0);
 
     // 别的窗口改了描述，这里还是旧的：不照旧的出。
@@ -385,17 +438,17 @@ test.describe('用真实的模型', () => {
       data: { version, saveId: crypto.randomUUID(), description: '红色围巾' },
     });
     expect(changed.ok()).toBe(true);
-    await clickPaid(button(page, '花 0.36 元 出 2 套'));
+    await clickPaid(button(page, '花 0.44 元 出 2 套'));
     await expect(page.getByRole('main').getByRole('alert').first()).toContainText('刚刚变了');
     await expect(thumb(page, 3)).toHaveCount(0);
 
     // 别的窗口给这个人定稿了另一个造型，会带上那两张，贵了：先停住。
     await approveOther(page, character.id);
     await comeBack(page);
-    await expect(button(page, '花 0.56 元 出 2 套')).toBeDisabled();
+    await expect(button(page, '花 0.64 元 出 2 套')).toBeDisabled();
     await expect(bar(page)).toContainText('刚才是');
     await held.click();
-    await clickPaid(button(page, '花 0.56 元 出 2 套'));
+    await clickPaid(button(page, '花 0.64 元 出 2 套'));
     await expect(thumb(page, 4)).toBeVisible(SLOW);
 
     // 写好了要求，又出来新的一套：照着改的换成了新的，也先停住。自己换着看的不用再点。

@@ -39,6 +39,25 @@ test.each([
   ['8 岁的小男孩，条纹 T 恤', 'child-top-short'],
   ['28 岁，马尾，衬衫', 'woman-top-long'],
   ['', 'woman-top-long'],
+  // 写了年龄的，“女孩”“男孩”按年龄算。
+  ['十八岁的女孩，黑色长直发', 'woman-top-long'],
+  ['女孩，１８岁，短卷发', 'woman-top-short'],
+  ['二十出头的大男孩，卫衣', 'man-top-short'],
+  ['十五六岁的女孩，直发及肩，校服裙', 'woman-skirt-long'],
+  ['二十几岁的女孩子', 'woman-top-long'],
+  ['三岁丧母，今年十八岁，男', 'man-top-short'],
+  ['七八岁的女孩，长卷发', 'child-top-long'],
+  ['十二岁的男孩，平头', 'child-top-short'],
+  ['小女孩，羊角辫', 'child-top-long'],
+  ['几岁的孩子', 'child-top-short'],
+  ['看不出岁数的男人', 'man-top-short'],
+  // 头发。
+  ['男，长长的风衣，黑发', 'man-coat-short'],
+  ['男，黑长直，衬衫', 'man-top-long'],
+  ['男，长着黑发，短袖', 'man-top-short'],
+  ['女，短裙，长的棕色卷发', 'woman-skirt-long'],
+  ['女，长裙，短的银色碎发', 'woman-skirt-short'],
+  ['男，头发很长，披在肩上', 'man-top-long'],
 ])('按描述先选底图：%s', (text, name) => {
   expect(sheetAsset(guessSheet(text))).toBe(`sheets/${name}.png`);
 });

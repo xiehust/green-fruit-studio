@@ -99,7 +99,7 @@ export async function readImageContext(
 /** 用哪个接口，要多少钱。这个图片模型做不了时为 null。 */
 export function endpointOf(
   { chosen: { model } }: ImageContext,
-  operation: ImageOperation,
+  operation: ImageOperation | 'angle',
 ): ImageEndpoint | null {
   const endpoint = model.operations[operation];
   return endpoint && model.simulated ? { ...endpoint, label: `模拟 ${endpoint.label}` } : endpoint;
@@ -223,8 +223,8 @@ export async function quoteTarget(
   target: ImageTarget,
 ) {
   const { reference, basis } = context;
-  const recipe = recipeOf(target, context.style.type);
-  const endpoint = endpointOf(context, recipe.operation);
+  const recipe = recipeOf(target, context.style);
+  const endpoint = endpointOf(context, target === 'other' ? 'angle' : recipe.operation);
   const based = target === 'sheet' ? null : await findStyleBase(db, context, target);
   const references = target === 'sheet' ? await findPeople(db, context) : [];
   const problem =
@@ -407,7 +407,7 @@ export async function readImageGeneration(
         : null,
       sheet: guessedSheet(context),
       picked: drawn[0]?.written.picked ? drawn[0].written.sheet : null,
-      avoid: recipeOf(TARGETS_OF[reference.kind][0] ?? 'wide', context.style.type).avoid,
+      avoid: recipeOf(TARGETS_OF[reference.kind][0] ?? 'wide', context.style).avoid,
     };
   }
 }

@@ -176,12 +176,19 @@ test('出图和配音、视频、定稿、改描述、放进图位一起来：�
     const { candidates } = await images.read();
     return images.tryPlace(candidates.at(-1)?.jobId, slots);
   };
+  // 描述刚好被改掉的，报价就作废。和主人一样，重新读一次再点，这样才真的和别的碰到一起。
+  const draw = async (client: typeof images) => {
+    for (let times = 1; ; times += 1) {
+      const response = await client.tryGenerate();
+      if (response.statusCode !== 409 || times === 5) return response;
+    }
+  };
   const statuses: number[] = [];
   let made = 0;
   for (let round = 0; round < 8; round += 1) {
     const acts = [
-      () => images.tryGenerate(),
-      () => places.tryGenerate(),
+      () => draw(images),
+      () => draw(places),
       () => me.trySpeak(shot.id),
       () => me.trySubmitVideo(shot),
       () => approve(images.url, round),
@@ -375,7 +382,7 @@ test('删掉造型之后，任务和花费都留着', async () => {
   expect((await me.send('DELETE', me.urlOf(look))).statusCode).toBe(204);
   const { jobs } = (await me.send('GET', `/api/works/${work.id}/jobs`)).json();
   expect(jobs).toMatchObject([
-    { kind: 'image', text: '阿栀 · 校服 · 三视图', reference: null, costCents: 18 },
+    { kind: 'image', text: '阿栀 · 校服 · 三视图', reference: null, costCents: 22 },
   ]);
 });
 
@@ -411,7 +418,7 @@ test('两个图片用途各选各的；对不上、停用、用着的都说明',
     ['location_image', null],
   ]);
   expect(imageModels).toMatchObject([
-    { protocol: 'minimax', region: '国内站', cents: { look_image: 18, location_image: 18 } },
+    { protocol: 'minimax', region: '国内站', cents: { look_image: 22, location_image: 20 } },
   ]);
   const { work, images } = await newLook();
   expect((await images.read()).model.simulated).toBe(false);

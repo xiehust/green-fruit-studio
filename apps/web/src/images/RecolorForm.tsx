@@ -38,6 +38,7 @@ export function RecolorForm({
   workId: string;
   stale: string;
   read: () => Promise<boolean>;
+  /** 收起，或者已经交上去了。 */
   onDone: () => void;
 }) {
   const { model, recolor, budget, jobs } = state;
@@ -48,6 +49,7 @@ export function RecolorForm({
     `${url}/recolored-images`,
     jobs,
     read,
+    onDone,
   );
   const confirmPay = usePayConfirm(state, workId);
   const price = formatPrice((recolor?.cents ?? 0) * Number(count), model.simulated);

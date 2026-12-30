@@ -13,6 +13,7 @@ import type {
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { type AgentClient, connectAgent } from '../../../test/support/agent.ts';
 import { chooseImages } from '../../../test/support/image-settings.ts';
+import { addOldBedrock, OLD_BILL, OLD_LABELS } from '../../../test/support/old-bedrock.ts';
 import { overlap, slowly } from '../../../test/support/overlap.ts';
 import { type SandAi, startSandAi } from '../../../test/support/sand-ai.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
@@ -377,7 +378,7 @@ test('用 MiniMax 换造型出图：批准页列出会发出去的定稿图，�
   const said = await agent.use('generate', { images: [{ lookId: look.id }], ...WORDS });
   const { items, id } = await read(said.data.approvalId);
   expect(items[0]).toMatchObject({
-    cents: 28,
+    cents: 32,
     how: '三视图 · 1 张 · 参考图 2 张',
     warnings: [expect.stringContaining('会随请求发给 MiniMax（国内站）')],
   });
@@ -387,6 +388,17 @@ test('用 MiniMax 换造型出图：批准页列出会发出去的定稿图，�
     '“校服”定稿的脸部特写',
     '“校服”定稿的正面',
   ]);
+});
+
+test('取消以前用 Bedrock 出的图：每一种模型名称，批准页都写明去哪里核对', async () => {
+  const { work, look } = await me.newReadyShot();
+  await me.setBudget(work.id, 100_000);
+  const { queued } = await addOldBedrock(studio, { workId: work.id, lookId: look.id });
+  const said = await agent.use('change_jobs', { do: 'cancel', jobIds: queued, ...WORDS });
+  const { items } = await read(said.data.approvalId);
+  expect(items.map(({ modelLabel, consoleUrl }) => [modelLabel, consoleUrl])).toEqual(
+    OLD_LABELS.map((label) => [label, OLD_BILL]),
+  );
 });
 
 test('取消真实的任务也要批准；状态不明的提不了', async () => {
