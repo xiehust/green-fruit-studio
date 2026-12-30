@@ -92,6 +92,22 @@ test.each([
   ['教八岁孩子弹琴的女老师', 'woman-top-long'],
   ['单亲妈妈，带着可爱的孩子，长发', 'woman-top-long'],
   ['退休教师，男，六十岁，有个五岁孙子', 'man-top-short'],
+  // 没有写性别的，先写到的称呼是本人，后面提到的儿子、弟弟不是。
+  ['妈妈，三十二岁，儿子上小学三年级，长发', 'woman-top-long'],
+  ['妈妈，儿子上小学三年级，围裙，短发', 'woman-top-short'],
+  ['单亲妈妈 · 日常\n三十二岁，儿子刚上小学', 'woman-top-long'],
+  ['母亲，四十岁，丈夫早逝，长发', 'woman-top-long'],
+  ['奶奶，七十岁，儿子在外地打工，短发', 'woman-top-short'],
+  ['姐姐，二十岁，弟弟还在上小学，马尾', 'woman-top-long'],
+  ['姐姐今年二十岁，她弟弟很调皮', 'woman-top-long'],
+  ['四十岁，长发，小儿子上大学', 'woman-top-long'],
+  ['她，三十岁，哥哥是警察', 'woman-top-long'],
+  ['爸爸，四十岁，女儿上小学，寸头', 'man-top-short'],
+  ['爷爷，七十岁，奶奶，短发', 'man-top-short'],
+  ['弟弟，十八岁，姐姐，卫衣', 'man-top-short'],
+  ['弟弟穿着校服，十八岁', 'man-top-short'],
+  ['奶奶带大的少年，黑色碎发', 'man-top-short'],
+  ['男，二十岁，奶奶，妈妈', 'man-top-short'],
   // 评审 #86 时写的。
   ['十八岁的女孩，黑色长直发，白衬衫牛仔裤', 'woman-top-long'],
   ['18岁少女，双马尾，水手服百褶裙', 'woman-skirt-long'],
@@ -149,7 +165,18 @@ test.each([
 
 test('描述写得特别长、特别怪，也很快选好', () => {
   const started = performance.now();
-  for (const text of ['有', '照顾带着', '一', '三岁', '有一个', '像孩子', '长直发']) {
+  for (const text of [
+    '有',
+    '，儿子',
+    '，儿子上学',
+    '妈妈',
+    '照顾带着',
+    '一',
+    '三岁',
+    '有一个',
+    '像孩子',
+    '长直发',
+  ]) {
     guessSheet(text.repeat(Math.ceil(8000 / text.length)));
   }
   expect(performance.now() - started).toBeLessThan(1000);
