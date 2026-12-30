@@ -125,7 +125,8 @@ const LONG_EPISODES: Record<string, string[]> = {
 test.each(Object.entries(LONG_EPISODES))(
   '内容到上限的拆分稿，核对和编辑也不会卡住服务；每个办法都能保存：%s',
   (_, paragraphs) => {
-    const started = performance.now();
+    // 看用了多少处理器时间，不看钟：和别的重测试挤在一台机器上时，钟量的是排队。
+    const from = process.cpuUsage();
     const source = readSource(paragraphs);
     const content = largest(source);
     const [first] = content.characters;
@@ -141,7 +142,8 @@ test.each(Object.entries(LONG_EPISODES))(
       { type: 'separate_alias', characterId: 'character0', alias },
     ]);
     // 以前要几分钟。
-    expect(performance.now() - started).toBeLessThan(8000);
+    const { user, system } = process.cpuUsage(from);
+    expect((user + system) / 1000).toBeLessThan(8000);
 
     for (const { options, code } of issues) {
       for (const option of options) {

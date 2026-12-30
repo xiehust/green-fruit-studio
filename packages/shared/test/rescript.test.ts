@@ -579,13 +579,16 @@ test('最长的一集，整份都改过，也不会算很久', { timeout: 60_000
     const old = texts(a, count, length);
     const next = texts(b, count, length);
     const input = inputOf(await confirmedEpisode(old.slice(0, 200)), old, next);
-    // 不看几秒，看是尺子的几倍，轮流各算三次，取最快的。平常最多 1.7 倍，机器忙不忙都一样；script-diff.ts 的
-    // 步数没有上限时是 8 到 17 倍。
-    const rounds = Array.from({ length: 3 }, () => ({
-      ruler: cpuMs(fillTable),
-      plan: cpuMs(() => planRescript(input)),
-    }));
-    const least = (what: 'ruler' | 'plan') => Math.min(...rounds.map((round) => round[what]));
-    expect(least('plan') / least('ruler'), `${count} 段，每段 ${length} 字`).toBeLessThan(4);
+    // 不看几秒，看是尺子的几倍，轮流各算几次，取最快的。平常最多 1.9 倍；script-diff.ts 的步数没有上限时是 8 到 17
+    // 倍。机器很忙时，头几次算得慢，多算几次才降下来，所以超过了就再算，最多十次；真的变慢了，算多少次都超过。
+    const least = { ruler: Infinity, plan: Infinity };
+    for (let round = 0; round < 3 || (round < 10 && least.plan >= least.ruler * 4); round += 1) {
+      least.ruler = Math.min(least.ruler, cpuMs(fillTable));
+      least.plan = Math.min(
+        least.plan,
+        cpuMs(() => planRescript(input)),
+      );
+    }
+    expect(least.plan / least.ruler, `${count} 段，每段 ${length} 字`).toBeLessThan(4);
   }
 });
