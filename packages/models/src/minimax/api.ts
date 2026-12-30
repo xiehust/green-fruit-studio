@@ -22,7 +22,7 @@ const CODES: Record<number, [Kind, string]> = {
   1004: ['rejected', '密钥无效，或者选错了站点：国内站和国际站的密钥不能混用。请管理员重新填写'],
   2049: ['rejected', '密钥无效，或者选错了站点：国内站和国际站的密钥不能混用。请管理员重新填写'],
   2056: ['rejected', '这是订阅套餐的密钥，这段时间的额度用完了。请换成按量付费的密钥'],
-  2057: ['rejected', '供应商说密钥的种类不对。请用按量付费的密钥'],
+  2057: ['rejected', '供应商说这个接口要用订阅套餐的密钥，现在填的不是'],
   2061: ['rejected', '你的 MiniMax 套餐不能用这个模型。请换成按量付费的密钥'],
   2062: ['rejected', '超出了 MiniMax 订阅套餐的速率限制。请换成按量付费的密钥'],
   2067: ['rejected', '你的 MiniMax 套餐额度用完了。请换成按量付费的密钥'],
@@ -51,11 +51,11 @@ export async function askMinimax(
   const answer = await askServer(runtime, { baseUrl: minimax.baseUrls[site], key }, request).catch(
     (error) => {
       if (error instanceof NotConnectedError) throw new RetryLaterError('连不上 MiniMax');
-      // 跳转之前，请求已经发到对方那里了，有没有执行说不准。
-      if (error instanceof RefusedError && error.refusal !== 'redirect') {
-        throw new RejectedError('MiniMax 的接口地址不能访问，请检查这台电脑的网络');
-      }
-      throw error;
+      if (!(error instanceof RefusedError)) throw error;
+      // 这两种，请求已经送到对方那里了，有没有执行说不准。
+      if (error.refusal === 'web_page') throw new Error('回答是一个网页，不是接口的回答');
+      if (error.refusal === 'redirect') throw new Error('对方要转到别的地址，没有跟过去');
+      throw new RejectedError('MiniMax 的接口地址不能访问，请检查这台电脑的网络');
     },
   );
   const code = codeOf(answer);

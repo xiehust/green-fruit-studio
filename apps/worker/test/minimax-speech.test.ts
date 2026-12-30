@@ -164,6 +164,8 @@ test.each([
 
 test.each([
   ['服务器出错', { status: 502, body: 'secret-in-page' }, 'unknown'],
+  ['回答是网页', { status: 200, body: 'secret-in-page', type: 'text/html' }, 'unknown'],
+  ['转到别处', { status: 302, body: '', location: 'http://127.0.0.1:9/' }, 'unknown'],
   ['说做好了但没有声音', { status: 200, body: { base_resp: { status_code: 0 } } }, 'failed'],
   [
     '声音不是音频',
@@ -176,6 +178,7 @@ test.each([
   await start();
   const ended = await wait(jobs[0], status);
   expect(ended.costCents).toBe(1);
+  expect(ended.problem).not.toMatch(/redirect|web_page/);
   expect(cn.spoken).toHaveLength(1);
 });
 
