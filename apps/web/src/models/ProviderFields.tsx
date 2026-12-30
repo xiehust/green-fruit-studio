@@ -65,6 +65,7 @@ const AUTH_HINTS: Partial<Record<Protocol, string>> = {
   anthropic: '官方用 x-api-key；兼容服务照它的文档选',
   bedrock: '用服务器的身份就不用保存密钥',
   self_hosted_magi: '部署时没有设密钥，就选“不需要密钥”',
+  self_hosted_h3: '部署时没有设密钥，就选“不需要密钥”',
 };
 
 /** 名称和连接方式。新建和修改共用。 */

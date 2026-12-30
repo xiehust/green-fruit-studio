@@ -3,15 +3,16 @@ import type { Database } from '@green-fruit/db';
 import { findImageModel, TextModelError } from '@green-fruit/models';
 import { checkMinimaxKey, openMinimaxKey } from '@green-fruit/models/minimax';
 import {
-  findSelfHostedModel,
   type ModelRuntime,
   openVideoKey,
   readSandAiBalance,
+  testSelfHosted,
 } from '@green-fruit/models/sand-ai';
 import { connectionOf, probeTextModel, recordObservation } from '@green-fruit/models/text';
 import {
   type ConnectionTest,
   hasFixedModels,
+  isSelfHosted,
   type ModelSettings,
   newProviderInputSchema,
   newTextModelInputSchema,
@@ -314,9 +315,9 @@ export function providerRoutes(
     const opened = openVideoKey(row, runtime);
     // 没有填密钥或解不开，还没有发出请求。
     if ('problem' in opened) return { ok: false, message: opened.problem, balanceCents: null };
-    if (row.protocol === 'self_hosted_magi') {
+    if (isSelfHosted(row.protocol)) {
       const server = { name: row.name, baseUrl: row.base_url ?? '', key: opened.key };
-      const found = await findSelfHostedModel(runtime, server, closing.signal);
+      const found = await testSelfHosted(runtime, row.protocol, server, closing.signal);
       request.log.info({ provider: id, ok: found.ok }, '测试视频供应商');
       return { ...found, balanceCents: null };
     }

@@ -3,6 +3,7 @@ import type { KnownSettings, MinimaxSite, Scenario } from '@green-fruit/shared';
 import type { StoredTextRequest } from './breakdown-prompt.ts';
 import { MAGI_2 } from './magi-2.ts';
 import { MINIMAX_H3 } from './minimax-h3.ts';
+import { SELF_HOSTED_FASTH3, SELF_HOSTED_H3 } from './self-hosted-h3.ts';
 import { SELF_HOSTED_MAGI_2 } from './self-hosted-magi-2.ts';
 import { SIMULATED_FRAME_RATE } from './simulated/frame-rate.ts';
 import type { SegmentSnapshot } from './snapshot.ts';
@@ -27,6 +28,8 @@ export const VIDEO_MODELS: readonly VideoModel[] = [
   simulated(MAGI_2),
   { ...MAGI_2, simulated: false },
   { ...SELF_HOSTED_MAGI_2, simulated: false },
+  { ...SELF_HOSTED_FASTH3, simulated: false },
+  { ...SELF_HOSTED_H3, simulated: false },
 ];
 
 /** 存在作品和生成段里的编号。模拟的和真实的是两个不同的选择。 */
@@ -65,7 +68,7 @@ export interface VideoInput {
  * 过度锐化。不能在报价时就选：那样每次报价的指纹都不同。
  */
 export const withSeed = (identity: VendorIdentity, input: VideoInput): VideoInput =>
-  identity.model === SELF_HOSTED_MAGI_2.model
+  videoModelOf(identity)?.picksSeed
     ? { ...input, request: { ...input.request, seed: randomInt(SEED_LIMIT) } }
     : input;
 /** 种子是 32 位的正整数。 */

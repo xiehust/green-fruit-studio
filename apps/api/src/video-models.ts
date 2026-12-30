@@ -9,6 +9,8 @@ import {
 } from '@green-fruit/models';
 import { checkVideoModel, type ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
+  isSelfHosted,
+  SELF_HOSTED_PROTOCOLS,
   VIDEO_MODE_LABELS,
   type VideoDefault,
   type VideoModelOption,
@@ -46,10 +48,12 @@ export async function readVideoModels(
 ): Promise<VideoModelOption[]> {
   const own = await db
     .selectFrom('providers')
-    .select('id')
-    .where('protocol', '=', 'self_hosted_magi')
-    .executeTakeFirst();
-  const listed = VIDEO_MODELS.filter(({ protocol }) => own || protocol !== 'self_hosted_magi');
+    .select('protocol')
+    .where('protocol', 'in', SELF_HOSTED_PROTOCOLS)
+    .execute();
+  const listed = VIDEO_MODELS.filter(
+    ({ protocol }) => !isSelfHosted(protocol) || own.some((one) => one.protocol === protocol),
+  );
   return Promise.all(
     listed.map(async (model) => {
       const access = await checkVideoModel(db, runtime, model);

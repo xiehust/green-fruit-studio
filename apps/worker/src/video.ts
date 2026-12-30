@@ -239,8 +239,7 @@ export async function downloadVideo(
   if (status.status === 'not_found') {
     const received = await findReceived(context, job);
     if (received) {
-      const { durationSeconds } = (job.input as VideoInput).request;
-      return saveResult(context, job, { ...received, expectedMs: durationSeconds * 1000 });
+      return saveResult(context, job, { ...received, expectedMs: outputSecondsOf(job) * 1000 });
     }
     if (vendor.lostReason) return confirmLost(context, job, vendor, vendor.lostReason);
   }
@@ -267,7 +266,7 @@ const download = (
       return vendor.download(resultUrl, context.signal);
     },
     // 供应商没有给时长时，和请求的比。差得多就停下来让人看过再决定，不能直接算完成。
-    expectedMs: (isUsage(job, usage) ? usage : requestedUsage(job)).seconds * 1000,
+    expectedMs: (isUsage(job, usage) ? usage.seconds : outputSecondsOf(job)) * 1000,
     expectedBy: isUsage(job, usage) ? undefined : '请求的',
     // 之前是按请求的时长结算的，把真正的时长也记下来，方便和账单对照。
     describe: isUsage(job, usage)
@@ -279,6 +278,12 @@ const download = (
 const requestedUsage = (job: JobRow): VideoUsage => {
   const { durationSeconds, imageIds } = (job.input as VideoInput).request;
   return { seconds: durationSeconds, images: imageIds.length };
+};
+
+/** 成片应该有多少秒。多数模型就是请求的，有的只能做某些帧数，会长一些。 */
+const outputSecondsOf = (job: JobRow) => {
+  const { seconds } = requestedUsage(job);
+  return videoModelOf(job)?.outputSeconds?.(seconds) ?? seconds;
 };
 
 /** 提交之后换过密钥，而且不是同一把。新的密钥可能属于另一个账户，查不到以前的任务。 */
@@ -299,7 +304,7 @@ const isUsage = (job: JobRow, usage: Partial<VideoUsage> | undefined): usage is 
 
 const isLengthAsRequested = (job: JobRow, usage: Partial<VideoUsage> | undefined) =>
   Number(usage?.seconds) > 0 &&
-  Math.abs(Number(usage?.seconds) - requestedUsage(job).seconds) <= USAGE_TOLERANCE_SECONDS;
+  Math.abs(Number(usage?.seconds) - outputSecondsOf(job)) <= USAGE_TOLERANCE_SECONDS;
 
 /** 供应商给的用量为什么不能用。 */
 function doubtOf(job: JobRow, usage: Partial<VideoUsage> | undefined): string {

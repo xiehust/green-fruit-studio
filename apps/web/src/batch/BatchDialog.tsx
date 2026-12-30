@@ -490,6 +490,10 @@ function Footer({
     real.jobs > 0 &&
     !hasRealSpeech &&
     chosen.every(({ video }) => !video || video.simulated || video.free);
+  /** 可能用到几台机器，各看各的。 */
+  const ownModels = [
+    ...new Set(chosen.flatMap(({ video }) => (video?.free && !video.simulated ? video.model : []))),
+  ];
   const isShort = [simulated, real].some(
     ({ leftCents, cents }) => cents > 0 && (leftCents ?? 0) < 0,
   );
@@ -561,7 +565,7 @@ function Footer({
           </div>
         </Notice>
       )}
-      {isFree && <MachineStatus />}
+      {isFree && ownModels.map((model) => <MachineStatus key={model} model={model} />)}
       <PriceHold offer={offer} onSeen={onSeen}>
         {edited.length > 0 && (
           <p role="status" className="batch-edited">

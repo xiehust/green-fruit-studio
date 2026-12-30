@@ -122,6 +122,17 @@ export interface VideoModel {
   consoleUrl: string | null;
   /** 会真的生成，但不收钱，例如自部署的。价格都是 0，不用付费的确认，但同样要防止重复提交。 */
   free: boolean;
+  /** 每次提交要换一个随机种子，见 withSeed。 */
+  picksSeed?: true;
+  /** 成片实际多少秒，和请求的差得多时才写，例如只能做某些帧数的。检查收到的文件时用。 */
+  outputSeconds?(requested: number): number;
+  /** 整段配音原样留在成片里的模型，录音怎么准备。 */
+  lockedSound?: {
+    /** 后面多补多长的静音。 */
+    tailMs: number;
+    /** 每秒多少个采样。大小有限制的，长的用低一些的。 */
+    sampleRate(seconds: number): number;
+  };
   /** 没有配音也能照提示词自己念台词。这样的模型，配音只是模拟的提示音时就不发。 */
   speaks: boolean;
   prepare(segment: SegmentSnapshot, options?: PrepareOptions): PreparedVideo;

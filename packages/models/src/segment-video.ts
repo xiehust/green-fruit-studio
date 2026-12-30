@@ -41,8 +41,8 @@ export interface PromptSpec {
   capabilities: VideoCapabilities;
   /** 参考图不超过这么多张时不另外收费。 */
   freeImages: number;
-  /** 指代第几张图、第几段音频的写法，后面跟编号。 */
-  marks: { image: string; audio: string };
+  /** 指代第几张图、第几段音频的写法，后面跟编号。end 是编号后面的，没有就不写。 */
+  marks: { image: string; audio: string; end?: string };
   /** 图片和声音放在一起编号，图片在前。不写就各编各的。 */
   sharedNumbers?: true;
   /**
@@ -54,13 +54,20 @@ export interface PromptSpec {
    */
   speech?: 'reference' | 'locked' | 'voices';
   maxVoiceSeconds?: number;
+  /** 录音留在成片里时，实际会推迟多久才开口。不推迟的不写。 */
+  lateStartMs?: number;
   /** 模型也认得的别的写法。系统不用，但人可能写在动作里。 */
   otherMarks?: { image: string[]; audio: string[] };
   /** 从哪一行开始是分镜。 */
   processHeading: string;
-  /** 从分镜里认出每个镜头的起止时间：第 1、2 组依次是开始和结束的秒数。 */
-  shotTime: RegExp;
+  /**
+   * 从分镜里认出每个镜头的起止时间：第 1、2 组依次是开始和结束的秒数。写法里没有结束时间的，给一个函数，自己从
+   * 分镜里读。
+   */
+  shotTime: RegExp | ((process: string) => { start: number; end: number }[]);
   write(content: PromptContent): string;
+  /** 台词写进提示词时的样子。不写就是加引号，见 quote。 */
+  quote?(text: string): string;
 }
 
 /** 把生成段翻译成一次请求。提示词全部由程序拼出，拼好后逐项检查。problems 不为空时不能提交。 */
@@ -293,21 +300,21 @@ function checkContent({ shots }: SegmentSnapshot): string[] {
     .map(({ number }) => `镜头 ${number} 的动作和台词都是空的，请至少写一样`);
 }
 
-/**
- * 录音原样留在视频里的模型，实际会推迟一点才开口。真的那一条推迟了 1.05 秒，所以多留 1.1 秒。
- */
-const LATE_START_MS = 1100;
 /** 提醒的开头。一次做很多个时也要看得到，靠它认出来。 */
 const LATE_START = '视频里的人可能会晚 1 秒左右才开口';
 /** 是不是在提醒录音推迟之后装不下。 */
 export const isLateStartNote = (note: string) => note.startsWith(LATE_START);
 
 /** 推迟之后，最后一句说完要到什么时候，从这一段的开头算起。不会推迟的模型为 0。 */
-function lateEndOf({ speech }: PromptSpec, timeline: readonly ScheduledShot[]): number {
-  if (speech !== 'locked') return 0;
+function lateEndOf(spec: PromptSpec, timeline: readonly ScheduledShot[]): number {
+  const lateMs = lateStartOf(spec);
+  if (lateMs === 0) return 0;
   const last = timeline.flatMap(({ lines }) => lines).at(-1);
-  return last ? last.endMs + SPEECH_TAIL_MS + LATE_START_MS : 0;
+  return last ? last.endMs + SPEECH_TAIL_MS + lateMs : 0;
 }
+/** 只有录音留在成片里的才会推迟。 */
+const lateStartOf = ({ speech, lateStartMs = 0 }: PromptSpec) =>
+  speech === 'locked' ? lateStartMs : 0;
 
 /** 按现在排的装得下，推迟之后就装不下的：最后几个字会被切掉，先提醒把镜头加长。 */
 function remindOfLateStart(spec: PromptSpec, timeline: readonly ScheduledShot[]): string[] {
@@ -336,14 +343,16 @@ function isAllowedLength({ capabilities }: PromptSpec, total: number): boolean {
  * 装得下，或者加长也没用时为 null。
  */
 function neededSeconds(
-  { capabilities: { minSeconds, maxSeconds }, speech }: PromptSpec,
+  spec: PromptSpec,
   { shot, neededMs }: ScheduledShot,
   alone: boolean,
 ): number | null {
   if (neededMs <= shot.durationMs) return null;
+  const { minSeconds, maxSeconds } = spec.capabilities;
+  const lateMs = lateStartOf(spec);
   const targetFor = (ms: number) => Math.max(Math.ceil(ms / 1000), alone ? minSeconds : 0);
   // 会推迟开口的，一次就说够，免得改好之后又提醒再加长。
-  const late = alone && speech === 'locked' ? targetFor(neededMs + LATE_START_MS) : maxSeconds + 1;
+  const late = alone && lateMs > 0 ? targetFor(neededMs + lateMs) : maxSeconds + 1;
   const target = late <= maxSeconds ? late : targetFor(neededMs);
   return target <= maxSeconds ? target : null;
 }
@@ -466,16 +475,20 @@ export function checkPrompt(
 
   let from = 0;
   for (const line of segment.shots.flatMap((shot) => shot.lines)) {
-    const quoted = quote(line.text);
+    const quoted = quoteOf(spec, line.text);
     const at = process.indexOf(quoted, from);
     if (at === -1) problems.push(`提示词里缺少这句台词，或者先后不对：${line.text}`);
     else from = at + quoted.length;
   }
 
-  const spans = [...process.matchAll(spec.shotTime)].map((match) => ({
-    start: Number(match[1]),
-    end: Number(match[2]),
-  }));
+  const { shotTime } = spec;
+  const spans =
+    typeof shotTime === 'function'
+      ? shotTime(process)
+      : [...process.matchAll(shotTime)].map((match) => ({
+          start: Number(match[1]),
+          end: Number(match[2]),
+        }));
   const continuous = spans.every(({ start }, index) => start === (spans[index - 1]?.end ?? 0));
   if (spans.length !== segment.shots.length || !continuous) {
     problems.push('提示词里各镜头的时间没有首尾相接');
@@ -484,9 +497,10 @@ export function checkPrompt(
     problems.push(`提示词里的总时长和请求的 ${durationSeconds} 秒不一致`);
   }
 
-  const withoutLines = removeLines(segment, prompt);
+  const withoutLines = removeLines(spec, segment, prompt);
+  // 原样留在成片里的录音没有编号。
   const countOf = (kind: 'image' | 'audio') =>
-    materials.filter((material) => material.kind === kind).length;
+    materials.filter((one) => one.kind === kind && !(one.kind === 'audio' && one.locked)).length;
   const numbersOf = (mark: string) =>
     new Set(
       [...withoutLines.matchAll(new RegExp(`${mark}(\\d+)`, 'g'))].map((match) => Number(match[1])),
@@ -517,7 +531,9 @@ export function checkPrompt(
     const mentioned = numbersOf(mark);
     const expected = Array.from({ length: count }, (_, index) => index + 1);
     const unknown = [...mentioned].filter((number) => !expected.includes(number));
-    const written = unknown.flatMap((number) => findWritten(segment, `${mark}${number}`));
+    const written = unknown.flatMap((number) =>
+      findWritten(segment, `${mark}${number}${spec.marks.end ?? ''}`),
+    );
     problems.push(...written);
     // 多出来的编号都是用户写的，上面已经说明在哪里，不用再笼统地说一遍。
     const explained = unknown.length > 0 && written.length >= unknown.length;
@@ -544,10 +560,11 @@ function findWritten(segment: SegmentSnapshot, ref: string): string[] {
 }
 
 /** 台词原文里可以有角色名，检查其他文字时先去掉。 */
-const removeLines = ({ shots }: SegmentSnapshot, prompt: string) =>
+const removeLines = (spec: PromptSpec, { shots }: SegmentSnapshot, prompt: string) =>
   shots
     .flatMap((shot) => shot.lines)
-    .reduce((rest, line) => rest.replaceAll(quote(line.text), ''), prompt);
+    .reduce((rest, line) => rest.replaceAll(quoteOf(spec, line.text), ''), prompt);
+const quoteOf = (spec: PromptSpec, text: string) => (spec.quote ?? quote)(text);
 
 /**
  * 出场角色的名字有没有漏进提示词。身份换成换行再找，免得前后的字连成一个名字。名字可能恰好是模板里的字，例如“明”，所以要和模板比较：
@@ -564,6 +581,7 @@ function findLeakedNames(
   const hasLines = segment.shots.some((shot) => shot.lines.length > 0);
   const { images } = chooseImages(spec, segment);
   const template = removeLines(
+    spec,
     segment,
     spec.write({ segment: blank, timeline, images, voices: [...voices], hasLines }),
   );

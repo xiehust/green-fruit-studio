@@ -32,7 +32,7 @@ export interface ModelRuntime extends TextRuntime {
     /** 每分钟最多合成几次。只在测试时改，平常照站点的。 */
     requestsPerMinute: number | null;
   };
-  /** 自己部署的 MAGI-2。地址由主人在网页里填，存在 providers 表。 */
+  /** 自己部署的模型。地址由主人在网页里填，存在 providers 表。 */
   selfHosted: {
     /** 单个任务隔多久查一次。只在测试时改。 */
     pollIntervalMs: number;

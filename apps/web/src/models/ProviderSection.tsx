@@ -1,11 +1,13 @@
 import {
   AUTH_METHOD_LABELS,
+  isSelfHosted,
   type ModelSettings,
   needsKey,
   PICTURE_PURPOSES,
   PROTOCOL_LABELS,
   type Provider,
   PURPOSE_LABELS,
+  type SelfHostedProtocol,
   type TextModelSettings,
   type VideoProviderTest,
 } from '@green-fruit/shared';
@@ -42,6 +44,12 @@ import { ModelTable } from './ModelTable.tsx';
 import { ProviderMark } from './ProviderMark.tsx';
 import { TestResult } from './TestResult.tsx';
 import { startTest, useTesting } from './testing.ts';
+
+/** 测试自己部署的机器时看什么。 */
+const SERVED: Record<SelfHostedProtocol, string> = {
+  self_hosted_magi: '有没有 MAGI-2',
+  self_hosted_h3: '是 FastH3（草稿）还是原版 H3（定稿）',
+};
 
 interface Props {
   kind: ModelKind;
@@ -178,8 +186,8 @@ export function ProviderSection({ kind, provider, settings, refresh, open, searc
   const testNote =
     kind === 'text'
       ? `测试会用“${testModel?.name}”发一到三次很短的请求，按供应商的价格收一点点钱，通常不到一分。`
-      : provider.protocol === 'self_hosted_magi'
-        ? '测试只看连不连得上、机器上有没有 MAGI-2，不生成。'
+      : isSelfHosted(provider.protocol)
+        ? `测试只看连不连得上、机器上${SERVED[provider.protocol]}，不生成。`
         : provider.protocol === 'minimax'
           ? '测试只查一次有哪些音色，看密钥能不能用，不花钱。'
           : '测试只查一次账户余额，不花钱。';

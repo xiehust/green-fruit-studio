@@ -185,16 +185,16 @@ export async function mixSpeech(
   clips: { path: string; startMs: number }[],
   totalMs: number,
   output: string,
-  signal?: AbortSignal,
+  { signal, sampleRate = 48_000 }: { signal?: AbortSignal; sampleRate?: number | undefined } = {},
 ): Promise<void> {
   const inputs = clips.flatMap(({ path }) => ['-protocol_whitelist', 'file', '-i', path]);
   const delayed = clips.map(
     ({ startMs }, index) =>
-      `[${index}:a]aresample=48000,aformat=channel_layouts=mono,adelay=${startMs}[a${index}]`,
+      `[${index}:a]aresample=${sampleRate},aformat=channel_layouts=mono,adelay=${startMs}[a${index}]`,
   );
   const labels = clips.map((_, index) => `[a${index}]`).join('');
   // normalize=0：默认会按路数把每一段都调小。
-  const mixed = `${labels}amix=inputs=${clips.length}:normalize=0,apad,atrim=end_sample=${totalMs * 48}[out]`;
+  const mixed = `${labels}amix=inputs=${clips.length}:normalize=0,apad,atrim=end_sample=${Math.round((totalMs * sampleRate) / 1000)}[out]`;
   await runFfmpeg(
     [
       ...inputs,

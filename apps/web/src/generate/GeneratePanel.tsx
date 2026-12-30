@@ -250,7 +250,7 @@ export function GeneratePanel({
           <p className="muted">
             {FREE_NOTE}。{model.modes[0]?.waitNote}，排队时可以取消。
           </p>
-          <MachineStatus />
+          <MachineStatus model={model.id} />
         </>
       )}
       {isPaid && offer && (

@@ -1,16 +1,30 @@
-import type { Job, Provider, Shot } from '@green-fruit/shared';
+import { writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { inspectAudioVideo } from '@green-fruit/media';
+import type { Job, Provider, SelfHostedProtocol, Shot } from '@green-fruit/shared';
 import { afterEach, beforeEach, expect, vi } from 'vitest';
+import { makeRecording } from '../../../test/support/recordings.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { type Omni, startOmni } from '../../../test/support/vllm-omni.ts';
 import { startWorker, type Worker, waitForJob } from '../../../test/support/worker.ts';
 import { settingsClient } from '../../api/test/support.ts';
 
 export const MODEL = 'self-hosted-magi-2';
+const MAGI = { serves: 'magi', protocol: 'self_hosted_magi', model: MODEL } as const;
 export const FREE = { costCents: 0, costState: 'settled' };
 export const RELEASED = { costCents: 0, costState: 'released' };
 
 /** 用假的 vLLM-Omni，从提交走到保存。后台是真实的进程，每个用例有自己的数据库、机器和一个可以提交的镜头。 */
-export function selfHostedForEachTest() {
+export function selfHostedForEachTest({
+  serves,
+  protocol,
+  model,
+}: {
+  serves: 'magi' | 'h3';
+  protocol: SelfHostedProtocol;
+  model: string;
+} = MAGI) {
   vi.setConfig({ testTimeout: 60_000 });
   const context = {} as {
     omni: Omni;
@@ -33,14 +47,33 @@ export function selfHostedForEachTest() {
     output += worker?.output() ?? '';
     worker = null;
   }
-  async function choose({ id, segment }: Shot) {
+  async function choose({ id, segment }: Shot, videoModel = model) {
     const { me } = context;
     const { videoModel: replaces } = (await me.readShot(id)).segment;
-    await me.post(`/api/segments/${segment.id}/video-model`, { videoModel: MODEL, replaces });
+    await me.post(`/api/segments/${segment.id}/video-model`, { videoModel, replaces });
+  }
+
+  /** 给这个镜头的第一句台词上传录音。 */
+  async function record(own: Shot, seconds = 1.5) {
+    const [line] = (await context.me.shotJobs(own.id)).lines;
+    if (!line) throw new Error('没有台词');
+    const query = new URLSearchParams({
+      requestId: crypto.randomUUID(),
+      fingerprint: line.fingerprint,
+    });
+    const response = await context.me.send(
+      'POST',
+      `/api/lines/${line.lineId}/recordings?${query}`,
+      {
+        body: await makeRecording({ seconds }),
+        headers: { 'content-type': 'application/octet-stream' },
+      },
+    );
+    expect(response.statusCode, response.body).toBe(204);
   }
 
   beforeEach(async () => {
-    const omni = await startOmni();
+    const omni = await startOmni({ serves });
     context.omni = omni;
     output = '';
     // 不在 MODEL_ALLOWED_HOSTS 里放行，也没有主密钥：本机的地址直接能用，密钥可以没有。
@@ -50,7 +83,7 @@ export function selfHostedForEachTest() {
     context.provider = await me.post<Provider>('/api/providers', {
       requestId: crypto.randomUUID(),
       name: '我的机器',
-      protocol: 'self_hosted_magi',
+      protocol,
       auth: 'none',
       baseUrl: omni.url,
     });
@@ -73,6 +106,7 @@ export function selfHostedForEachTest() {
     start,
     stop,
     choose,
+    record,
     wait: (job: Pick<Job, 'id'>, status: Job['status']) =>
       waitForJob(context.me.readJob, job.id, status),
     until: async (job: Pick<Job, 'id'>, isReady: (job: Job) => boolean) => {
@@ -91,4 +125,11 @@ export function selfHostedForEachTest() {
     act: (job: Pick<Job, 'id'>, action: string, body: object = {}) =>
       context.me.send('POST', `/api/jobs/${job.id}/${action}`, { body }),
   };
+}
+
+/** 一段声音有多少秒。 */
+export async function secondsOf(bytes: Buffer): Promise<number> {
+  const path = join(tmpdir(), `green-fruit-${crypto.randomUUID()}.wav`);
+  await writeFile(path, bytes);
+  return (await inspectAudioVideo(path)).durationMs / 1000;
 }
