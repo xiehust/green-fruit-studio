@@ -190,7 +190,7 @@ export type TextModelChanges = z.input<typeof textModelChangesSchema>;
 export const purposeChangesSchema = z.strictObject({
   version: versionSchema,
   saveId: saveIdSchema,
-  /** null 表示不单独选：拆剧本用模拟的，整理生图提示词跟着拆剧本。 */
+  /** null 表示没有选，用模拟的。 */
   modelId: z.uuid().nullable(),
 });
 export type PurposeChanges = z.input<typeof purposeChangesSchema>;

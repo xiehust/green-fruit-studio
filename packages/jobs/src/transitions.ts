@@ -102,7 +102,10 @@ async function releaseWaiting(
   promptJobId: string,
   to: 'failed' | 'cancelled',
 ) {
-  const problem = to === 'failed' ? '提示词没有整理好，没有出图' : '提示词取消了，没有出图';
+  const problem =
+    to === 'failed'
+      ? '以前要先整理成英文才能出图，现在不用了，所以这一张没有出。请重新出图'
+      : '提示词取消了，没有出图';
   const rows = await trx
     .updateTable('jobs')
     .set({ status: to, problem, ...RELEASED })
@@ -615,7 +618,7 @@ export async function settleRestored(
     .orderBy('id')
     .execute();
   for (const { id, work_id, problem } of busy) {
-    const note = `恢复了 ${takenAt} 的备份，这张图之后可能又试过，也可能已经花钱做好了。再试之前，先到控制台核对`;
+    const note = `恢复了 ${takenAt} 的备份，这张图之后可能又试过，也可能已经花钱做好了。处理之前，先到控制台核对`;
     count.retried += 1;
     // 恢复过再恢复的，只留最近这一次的说明。
     const [before] = problem.split('恢复了 ');

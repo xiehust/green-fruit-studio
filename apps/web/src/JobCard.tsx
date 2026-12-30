@@ -342,12 +342,14 @@ export function JobCard({
   );
 }
 
-function ConsoleLink({ url }: { url: string | null }) {
+/** 要按账单决定的，链接写明去看什么。 */
+const SEE_BILL = '打开供应商的控制台看账单';
+function ConsoleLink({ url, text = '打开供应商的控制台' }: { url: string | null; text?: string }) {
   if (!url) return null;
   return (
     <p>
       <a href={url} target="_blank" rel="noreferrer">
-        打开供应商的控制台
+        {text}
       </a>
     </p>
   );
@@ -594,6 +596,7 @@ function DecideBusy({ job, onChanged }: { job: Job; onChanged: () => Promise<voi
         供应商没有写明这种情况收不收费，所以试过的每一次都先按扣费算，占用预算 {held}
         。实际以账单为准。
       </p>
+      <ConsoleLink url={job.consoleUrl} text={SEE_BILL} />
       <div className="actions">
         <Button
           size="small"
@@ -718,6 +721,7 @@ function ResolveUnknown({ job, onChanged }: { job: Job; onChanged: () => Promise
           ? '如果供应商那里没有：'
           : `${JOB_KIND_LABELS[job.kind]}没有编号，取不回这一次的结果。请按供应商的账单选择：`}
       </p>
+      {job.kind !== 'video' && <ConsoleLink url={job.consoleUrl} text={SEE_BILL} />}
       <div className="actions">
         <Button
           size="small"

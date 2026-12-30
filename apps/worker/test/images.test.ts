@@ -354,9 +354,13 @@ test('以前用 Bedrock 的：请主人重新选，图和花费都在，没做�
   });
   // 等着整理英文的，和它一起结束。
   expect(await wait({ id: old.writing }, 'failed')).toMatchObject({ costState: 'released' });
-  expect(await wait({ id: old.waiting }, 'failed')).toMatchObject({ costState: 'released' });
+  expect(await wait({ id: old.waiting }, 'failed')).toMatchObject({
+    ...{ costState: 'released', problem: expect.stringContaining('请重新出图') },
+  });
   // 太忙停下的，照旧由人决定按不按扣费记。
-  expect(await me.readJob(old.busy)).toMatchObject({ isBusy: true, costCents: 168 });
+  expect(await me.readJob(old.busy)).toMatchObject({
+    ...{ isBusy: true, costCents: 168, consoleUrl: expect.stringContaining('aws.amazon.com') },
+  });
   await me.post(`/api/jobs/${old.busy}/resolve`, { action: 'charged' });
   const { budget } = await images.read();
   expect(budget.spending.real).toEqual({ reservedCents: 0, settledCents: 56 + 168 });
@@ -377,5 +381,6 @@ test('恢复备份之后：以前太忙停下的图照旧等人决定，写明�
   const now = await me.readJob(busy);
   expect(now).toMatchObject({ status: 'unknown', isBusy: true, costState: 'reserved' });
   expect(now.problem).toMatch(/^供应商太忙。恢复了 2026-12-29 15:30 的备份.*可能又试过/);
+  expect(now.problem).toContain('处理之前，先到控制台核对');
   expect(now.problem).not.toContain('2026-12-28');
 });

@@ -1,4 +1,4 @@
-import type { ModelSettings } from '@green-fruit/shared';
+import type { ImageGeneration, ModelSettings } from '@green-fruit/shared';
 import { expect, type Page, test } from '@playwright/test';
 import { makeImage } from '../test/support/images.ts';
 import { checkAccessibility, THEMES } from './accessibility.ts';
@@ -28,7 +28,8 @@ const thumb = (page: Page, number: number) =>
   results(page).getByRole('button', { name: new RegExp(`^第 ${number} [套张]`) });
 const slot = (page: Page, name: string) => page.getByRole('img', { name, exact: true });
 const srcOf = (page: Page, name: string) => slot(page, name).getAttribute('src');
-const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name });
+const button = (page: Page, name: string | RegExp, exact = false) =>
+  page.getByRole('button', { name, exact });
 const prompt = (page: Page) => page.getByRole('group').filter({ hasText: /^提示词/ });
 const written = (page: Page) => prompt(page).getByLabel(/^(长什么样|是什么地方)/);
 /** 打开“提示词”，自己改。 */
@@ -175,6 +176,42 @@ test('手工改过的提示词：离开前先问，改回自动的也先问', as
   await expect(written(page)).toHaveValue(/造型：白衬衫，袖口挽起/);
   await page.getByRole('link', { name: '← 阿栀' }).click();
   await expect(page.getByRole('heading', { level: 1, name: '阿栀' })).toBeVisible();
+});
+
+test('以前用 Bedrock 的：要重新选模型时不写价格；没结清的图能直接去看账单', async ({ page }) => {
+  await signIn(page);
+  await createLook(page, '以前的图');
+  await setBudget(page);
+  await bar(page).getByRole('radio', { name: '2 套' }).check();
+  await button(page, /^出 2 套/).click();
+  await expect(thumb(page, 2)).toBeVisible(SLOW);
+  // 那个图片模型已经没有了，照它留下的样子换掉回答：一张太忙停下，一张状态不明。
+  const bill = 'https://console.aws.amazon.com/billing/home';
+  await page.route('**/image-generation', async (route) => {
+    const state: ImageGeneration = await (await route.fetch()).json();
+    const problem = '以前选的图片模型已经不能用了，请在“模型”页重新选';
+    const old = { status: 'unknown', simulated: false, costState: 'reserved', consoleUrl: bill };
+    await route.fulfill({
+      json: {
+        ...state,
+        model: { ...state.model, missing: true },
+        targets: state.targets.map((target) => ({ ...target, problem })),
+        jobs: state.jobs.map((job, index) => ({
+          ...{ ...job, ...old, isBusy: index === 0 },
+          costCents: index === 0 ? 168 : 56,
+        })),
+      },
+    });
+  });
+  await page.reload();
+  await expect(button(page, '出 3 套', true)).toBeDisabled();
+  await expect(bar(page)).toContainText('请在“模型”页重新选');
+  await expect(bar(page)).not.toContainText('模拟');
+  for (const name of ['供应商太忙，等你决定', '处理状态不明']) {
+    const link = page.getByRole('region', { name }).getByRole('link', { name: /看账单$/ });
+    await expect(link).toHaveAttribute('href', bill);
+  }
+  await expect(page.getByRole('region', { name: '供应商太忙，等你决定' })).toContainText('1.68 元');
 });
 
 /** 像在别的窗口一样，用接口给同一个角色定稿另一个造型。 */

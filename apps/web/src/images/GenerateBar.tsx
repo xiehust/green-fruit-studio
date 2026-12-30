@@ -135,7 +135,7 @@ export function GenerateBar({
           options={countsOf(target)}
           onChange={onCount}
         />
-        {!isReal && (
+        {!isReal && !model.missing && (
           <ScenarioSelect options={IMAGE_SCENARIOS} value={scenario} onChange={onScenario} />
         )}
       </div>
@@ -159,7 +159,8 @@ export function GenerateBar({
         >
           {isReal
             ? `花 ${formatYuan(plan.cents)} 出 ${count} ${unit}`
-            : `出 ${count} ${unit}，预计 ${formatPrice(plan.cents, true)}`}
+            : // 要重新选模型的，还不知道多少钱。
+              `出 ${count} ${unit}${model.missing ? '' : `，预计 ${formatPrice(plan.cents, true)}`}`}
         </Button>
       </PriceHold>
       {children}
