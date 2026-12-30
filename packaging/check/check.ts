@@ -260,8 +260,10 @@ await step('写一份白模，后台画成视频', async () => {
     (_, index) => `camera(${index + 1}, { look: a, angle: ${index * 60} })`,
   );
   const code = `const a = person('甲')\na.walk([0, 0.8], [1, 0])\n${cameras.join('\n')}`;
+  // 上一步 agent 可能已经写过一份。
+  const before = await read<SegmentPreviz>(url);
   const response = await owner.send('POST', url, {
-    body: { requestId: crypto.randomUUID(), code, replaces: null },
+    body: { requestId: crypto.randomUUID(), code, replaces: before.current?.id ?? null },
   });
   assert.equal(response.statusCode, 200, response.body);
   const began = Date.now();
