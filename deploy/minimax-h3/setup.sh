@@ -1,8 +1,15 @@
 #!/bin/bash
-# One-time setup, nothing here is billed by the hour: private bucket, narrow role, and a network
+# One-time setup of one machine, nothing here is billed by the hour: private bucket, narrow role, and a network
 # whose machines have no public address and accept nothing inbound.
+# shellcheck disable=SC2030,SC2031
+IS_SETUP=1
 # shellcheck source-path=SCRIPTDIR source=common.sh
 . "$(dirname "$0")/common.sh"
+assert_licensed
+if [ "$KNOWN_REGION" ] && [ "$KNOWN_REGION" != "$REGION" ]; then
+  LEFT="$(REGION=$KNOWN_REGION; instance_id; nat_ids)"
+  [ "$LEFT" = None ] || { echo "$NAME still has something running in $KNOWN_REGION; run down.sh there first" >&2; exit 1; }
+fi
 if ! aws_r s3api head-bucket --bucket "$BUCKET" >/dev/null 2>&1; then
   aws_r s3api create-bucket --bucket "$BUCKET" --create-bucket-configuration "LocationConstraint=$REGION" >/dev/null
 fi
@@ -14,9 +21,9 @@ if ! aws iam get-role --role-name "$NAME" >/dev/null 2>&1; then
   aws iam create-instance-profile --instance-profile-name "$NAME" >/dev/null
   aws iam add-role-to-instance-profile --instance-profile-name "$NAME" --role-name "$NAME"
 fi
-aws iam put-role-policy --role-name "$NAME" --policy-name bucket --policy-document "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"s3:ListBucket\",\"s3:GetBucketLocation\"],\"Resource\":\"arn:aws:s3:::$BUCKET\"},{\"Effect\":\"Allow\",\"Action\":[\"s3:GetObject\",\"s3:PutObject\",\"s3:AbortMultipartUpload\"],\"Resource\":\"arn:aws:s3:::$BUCKET/*\"}]}"
+aws iam put-role-policy --role-name "$NAME" --policy-name bucket --policy-document "$(role_policy)"
 if [ "$(vpc_id)" = None ]; then
-  ZONE="$(aws_r ec2 describe-instance-type-offerings --location-type availability-zone --filters "Name=instance-type,Values=$INSTANCE_TYPE" --query 'InstanceTypeOfferings[0].Location' --output text)"
+  ZONE="${H3_ZONE:-}"; [ "$ZONE" ] || ZONE="$(aws_r ec2 describe-instance-type-offerings --location-type availability-zone --filters "Name=instance-type,Values=$INSTANCE_TYPE" --query 'InstanceTypeOfferings[0].Location' --output text)"
   [ "$ZONE" != None ] || { echo "$REGION does not sell $INSTANCE_TYPE" >&2; exit 1; }
   VPC="$(aws_r ec2 create-vpc --cidr-block 10.77.0.0/16 --tag-specifications "$(tags vpc)" --query Vpc.VpcId --output text)"
   aws_r ec2 wait vpc-available --vpc-ids "$VPC"
@@ -35,4 +42,5 @@ if [ "$(vpc_id)" = None ]; then
   aws_r ec2 create-security-group --group-name "$NAME" --description 'H3: no inbound, SSM only' --vpc-id "$VPC" --tag-specifications "$(tags security-group)" >/dev/null
 fi
 assert_closed "$(sg_id)"
+[ "$MACHINE" = pair ] || echo "$REGION" > "$STATE/region"
 echo "ready; next: up.sh"

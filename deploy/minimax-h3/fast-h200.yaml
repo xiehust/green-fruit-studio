@@ -1,0 +1,21 @@
+# FastH3 Omni on one H200. The checkpoint of fast.yaml is NVFP4, which only runs on Blackwell cards,
+# so this one uses the BF16 checkpoint and cuDNN sparse attention. The text encoder waits in main
+# memory, because everything together (about 140 GB) does not fit on one card.
+trust-remote-code: true
+enforce-eager: true
+num-gpus: 1
+task-type: ref2va
+vae-use-tiling: true
+diffusion-offload-config:
+  mode: layer
+  components: [text_encoder]
+diffusion-attention-config:
+  default:
+    backend: FASTVIDEO_VSA
+    fastvideo_vsa_provider: cudnn
+default-sampling-params:
+  "0":
+    num_inference_steps: 8
+    guidance_scale: 1
+init-timeout: 3600
+stage-init-timeout: 3600
