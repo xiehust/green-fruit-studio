@@ -1,6 +1,17 @@
 import type { Database } from '@green-fruit/db';
-import { findVideoModel, MachineOffError, RejectedError } from '@green-fruit/models';
-import { checkReady, findKit, type ModelRuntime, openVideoKey } from '@green-fruit/models/sand-ai';
+import {
+  findImageModel,
+  findVideoModel,
+  MachineOffError,
+  RejectedError,
+} from '@green-fruit/models';
+import {
+  checkImageMachine,
+  checkReady,
+  findKit,
+  type ModelRuntime,
+  openVideoKey,
+} from '@green-fruit/models/sand-ai';
 import {
   isSelfHosted,
   type MachineStatus,
@@ -14,6 +25,22 @@ import type { Kysely } from 'kysely';
 import { z } from 'zod';
 import { ApiError } from '../errors.ts';
 import { readVideoDefault, readVideoModels, requireVideoModel } from '../video-models.ts';
+
+/** 自己部署的视频或图片模型，以及怎样看它的机器能不能用。 */
+function findOwnModel(id: string) {
+  const image = findImageModel(id);
+  if (isSelfHosted(image?.protocol ?? null)) {
+    return { protocol: 'self_hosted_h3_image' as const, check: checkImageMachine };
+  }
+  const video = findVideoModel(id);
+  const kit = video && findKit(video.model);
+  if (!kit || !isSelfHosted(video.protocol)) return null;
+  return {
+    protocol: video.protocol,
+    check: (...[runtime, machine]: Parameters<typeof checkImageMachine>) =>
+      checkReady(runtime, machine, kit),
+  };
+}
 
 /** 看哪个模型的机器。以前的页面不带，那时只有 MAGI-2。 */
 const machineQuerySchema = z.object({ model: videoModelSchema.default('self-hosted-magi-2') });
@@ -30,15 +57,12 @@ export function videoModelRoutes(
   // 自己部署的机器平时可能关着，提交之前先看看。登录的人都能看，只说能不能用，不说地址。
   app.get('/api/video-models/self-hosted/status', async (request): Promise<MachineStatus> => {
     const { model: id } = machineQuerySchema.parse(request.query);
-    const model = findVideoModel(id);
-    const kit = model && findKit(model.model);
-    if (!kit || !isSelfHosted(model.protocol)) {
-      throw new ApiError(400, 'invalid_input', '这不是自己部署的模型');
-    }
+    const own = findOwnModel(id);
+    if (!own) throw new ApiError(400, 'invalid_input', '这不是自己部署的模型');
     const provider = await db
       .selectFrom('providers')
       .selectAll()
-      .where('protocol', '=', model.protocol)
+      .where('protocol', '=', own.protocol)
       .where('disabled_at', 'is', null)
       .executeTakeFirst();
     const opened = provider && openVideoKey(provider, runtime);
@@ -47,7 +71,7 @@ export function videoModelRoutes(
     const { name, base_url: baseUrl } = provider;
     const machine = { name, baseUrl: baseUrl ?? '', key: opened.key };
     try {
-      await checkReady(runtime, machine, kit);
+      await own.check(runtime, machine);
       return { problem: null, waits: false };
     } catch (error) {
       if (error instanceof MachineOffError) return { problem: error.message, waits: true };

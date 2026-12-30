@@ -11,7 +11,9 @@ import {
 import { createMinimaxImageVendor } from '../minimax/image.ts';
 import { minimaxImage } from '../minimax/image-model.ts';
 import { openMinimaxKey } from '../minimax/open.ts';
+import { openVideoKey } from '../sand-ai/open.ts';
 import type { ModelRuntime } from '../sand-ai/settings.ts';
+import { createSelfHostedImageVendor } from '../self-hosted/index.ts';
 import type { VendorIdentity } from '../video.ts';
 
 /** 出图现在用哪个模型。problem 是用不了的原因：选了但用不了时，不悄悄换成模拟的。 */
@@ -31,11 +33,24 @@ const findProvider = (db: Kysely<Database>, id: string) =>
 async function openProvider(db: Kysely<Database>, runtime: ModelRuntime, id: string) {
   const provider = await findProvider(db, id);
   if (!provider) return { problem: '找不到出图用的供应商' };
+  if (provider.protocol === 'self_hosted_h3_image') {
+    const opened = openVideoKey(provider, runtime);
+    if ('problem' in opened) return opened;
+    const machine = { name: provider.name, baseUrl: provider.base_url ?? '', key: opened.key };
+    return { provider, createVendor: () => createSelfHostedImageVendor({ runtime, ...machine }) };
+  }
   if (provider.protocol !== 'minimax') {
     return { problem: `供应商“${provider.name}”换过接口类型，不能用来出图了` };
   }
   const opened = openMinimaxKey(provider, runtime);
-  return 'problem' in opened ? opened : { provider, ...opened };
+  if ('problem' in opened) return opened;
+  const { site, key } = opened;
+  return {
+    provider,
+    /** 名字里写着是在哪个站点报的价。 */
+    now: minimaxImage(site),
+    createVendor: () => createMinimaxImageVendor({ runtime, site, key }),
+  };
 }
 
 export async function chooseImageModel(
@@ -90,11 +105,10 @@ export async function openImageVendor(
   if (opened.provider.disabled_at) {
     return { problem: `供应商“${opened.provider.name}”已经停用` };
   }
-  // 名字里写着是在哪个站点报的价。
-  const now = minimaxImage(opened.site);
-  if (now.label !== job.model_label) {
+  const { now } = opened;
+  if (now && now.label !== job.model_label) {
     const problem = `提交之后，供应商“${opened.provider.name}”换成了${now.region}，价格不一样`;
     return { problem };
   }
-  return createMinimaxImageVendor({ runtime, site: opened.site, key: opened.key });
+  return opened.createVendor();
 }

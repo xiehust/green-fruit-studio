@@ -72,7 +72,11 @@ function explain(job: Job, workerRunning: boolean): string {
       }
       if (job.kind === 'breakdown') return '模型正在拆这一集。关掉页面不影响。';
       if (job.kind === 'image_prompt') return '语言模型正在整理。关掉页面不影响。';
-      if (job.kind === 'image') return '供应商正在画，一般半分钟左右。关掉页面不影响。';
+      if (job.kind === 'image') {
+        return job.free
+          ? '你的机器正在画。它一次只画一张，几张一起交的轮着来。关掉页面不影响。'
+          : '供应商正在画，一般半分钟左右。关掉页面不影响。';
+      }
       if (job.free) {
         return job.stall ? '正在看你的机器开了没有。' : '机器开着，正在把素材传过去。';
       }
@@ -554,11 +558,10 @@ function DecideReceived({ job, onChanged }: { job: Job; onChanged: () => Promise
             void decide(
               {
                 title: '确认不要这次的结果？',
-                body:
-                  job.kind === 'video'
-                    ? job.free
-                      ? '之后可以重新生成。'
-                      : `${cost}。之后又想要，可以回来重新下载，不会再花钱；重新生成会另外算一次花费。`
+                body: job.free
+                  ? '之后可以重新生成。'
+                  : job.kind === 'video'
+                    ? `${cost}。之后又想要，可以回来重新下载，不会再花钱；重新生成会另外算一次花费。`
                     : `${cost}，不能再改。之后可以重新生成，会另外算一次花费。`,
                 confirm: '不要，结束任务',
                 danger: true,

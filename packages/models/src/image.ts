@@ -12,6 +12,7 @@ import {
 } from '@green-fruit/shared';
 import type { ImagePromptBasis } from './image-prompt.ts';
 import { minimaxImage } from './minimax/image-model.ts';
+import { SELF_HOSTED_H3_IMAGE } from './self-hosted-h3-image.ts';
 import type { VendorIdentity } from './video.ts';
 
 /**
@@ -38,6 +39,8 @@ export interface ImageModel {
   label: string;
   /** 模拟的不联网，不花钱。 */
   simulated: boolean;
+  /** 真的画，但不收钱，例如自部署的。不用付费的确认，同样要防止重复提交。 */
+  free: boolean;
   /** 用哪种供应商的接口。模拟的为 null。 */
   protocol: Protocol | null;
   /** 每多带一张参考图，多多少分。不能多带的为 null。 */
@@ -49,6 +52,8 @@ export interface ImageModel {
   consoleUrl: string | null;
   /** 第一次用之前要说明的：内容会发到哪里、保留多久。没有要说的为 null。 */
   uploadNote: string | null;
+  /** 提示词里怎样说第几张图。不写就是“图1”。 */
+  markOf?(number: number): string;
   /** 不能做的为 null。angle 是照着自己的全景画其他角度，做法和 place 一样，价格不同。 */
   operations: Record<ImageOperation | 'angle', ImageEndpoint | null>;
 }
@@ -67,7 +72,7 @@ export const SIMULATED_IMAGE_MODEL: ImageModel = {
 };
 
 /** 能选的真实图片模型。接新的一家时加在这里，并实现 ImageVendor。 */
-export const IMAGE_MODELS: readonly ImageModel[] = [minimaxImage('cn')];
+export const IMAGE_MODELS: readonly ImageModel[] = [minimaxImage('cn'), SELF_HOSTED_H3_IMAGE];
 /** 有几个站点的，各站点的写法不一样，都在这里。 */
 const EVERY_IMAGE_MODEL = [...IMAGE_MODELS, minimaxImage('intl')];
 /**
@@ -83,6 +88,26 @@ export const imageConsoleOf = (label: string): string | null =>
     : (EVERY_IMAGE_MODEL.find(({ operations }) =>
         Object.values(operations).some((endpoint) => endpoint?.label === label),
       )?.consoleUrl ?? null);
+/** 是不是用自己部署的图片模型画的。 */
+export const isFreeImage = ({ model, simulated }: VendorIdentity): boolean =>
+  !simulated &&
+  IMAGE_MODELS.some(
+    ({ free, operations }) =>
+      free && Object.values(operations).some((endpoint) => endpoint?.model === model),
+  );
+
+/** 把提示词里的“图1”换成这个模型的写法。只换真的有的几张，“地图1”之类的不算。 */
+export const markPictures = (
+  { markOf }: Pick<ImageModel, 'markOf'>,
+  prompt: string,
+  count: number,
+): string =>
+  markOf
+    ? prompt.replace(/(?<![地插配截底附挂拼])图(\d+)(?!\d)/g, (written, number) =>
+        Number(number) >= 1 && Number(number) <= count ? markOf(Number(number)) : written,
+      )
+    : prompt;
+
 /** region 是供应商选的站点，只有 MiniMax 有。 */
 export const findImageModel = (id: string, region: string | null = null) =>
   id === minimaxImage('cn').id
@@ -208,6 +233,8 @@ export interface ImageRequest
   jobId: string;
   /** 第一张是照着画的那张，后面是另外的参考图。 */
   images: readonly Uint8Array[];
+  /** 自己部署的机器确实开着，马上要把图传过去。只用来更新界面，不能抛出错误。 */
+  onReady?: () => Promise<void>;
 }
 
 /**
@@ -215,6 +242,8 @@ export interface ImageRequest
  * - NoImageError：供应商处理了，但没有给图，例如内容审核不通过。官方没有写收不收费。
  */
 export interface ImageVendor extends VendorIdentity {
+  /** 机器一直没有开时，等多久就不再等。只有自己部署的才填，见 VideoVendor.giveUpAfterMs。 */
+  giveUpAfterMs?: number;
   generate(request: ImageRequest): Promise<{
     image: Uint8Array;
     /** 按实际用量算的钱。按张收费的不填，就是报的价。 */

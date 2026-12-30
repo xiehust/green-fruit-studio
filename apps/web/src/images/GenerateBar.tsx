@@ -4,6 +4,7 @@ import {
   type ImageGeneration,
   type ImageTarget,
   type ImageTargetQuote,
+  isPaidModel,
   type Job,
   jobStatusLabel,
   type ManualPrompt,
@@ -17,8 +18,9 @@ import { Sparkles, Wallet } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { BudgetMissing } from '../BudgetSummary.tsx';
+import { MachineStatus } from '../generate/MachineStatus.tsx';
 import { modelSettingsPath, referencePath } from '../links.ts';
-import { formatPrice, formatYuan } from '../money.ts';
+import { FREE_NOTE, formatPrice, formatYuan } from '../money.ts';
 import { type Offer, PriceHold } from '../PriceHold.tsx';
 import { ScenarioSelect } from '../ScenarioSelect.tsx';
 import { useSession } from '../session.tsx';
@@ -94,6 +96,11 @@ export function GenerateBar({
   children: ReactNode;
 }) {
   const isReal = !model.simulated;
+  const isPaid = isPaidModel(model);
+  /** 自己的机器没有开，或者查不到进展。 */
+  const idle = running.every(({ stall }) => stall !== null);
+  /** 排着的里面有没有官方的。看任务，不看现在选的模型：交了之后可能换过。 */
+  const hasOfficial = running.some(isPaidModel);
   const unit = unitOf(target);
   const kinds = TARGETS_OF[reference.kind];
   const quote = targets.find((one) => one.target === target);
@@ -125,7 +132,7 @@ export function GenerateBar({
         basis && <p className="muted">{basis}画，全剧的画风才一致。</p>
       )}
       {quote && quote.references.length > 0 && (
-        <References quote={quote} without={without} onChange={onWithout} />
+        <References {...{ quote, without }} isFree={model.free} onChange={onWithout} />
       )}
       <div className="image-count">
         <Segmented
@@ -151,30 +158,38 @@ export function GenerateBar({
       <PriceHold offer={offer}>
         <Button
           size="large"
-          icon={isReal ? Wallet : Sparkles}
-          variant={isReal ? 'paid' : 'primary'}
+          icon={isPaid ? Wallet : Sparkles}
+          variant={isPaid ? 'paid' : 'primary'}
           disabled={plan.disabled}
           aria-describedby="image-price"
           onClick={onGenerate}
         >
-          {isReal
+          {isPaid
             ? `花 ${formatYuan(plan.cents)} 出 ${count} ${unit}`
-            : // 要重新选模型的，还不知道多少钱。
-              `出 ${count} ${unit}${model.missing ? '' : `，预计 ${formatPrice(plan.cents, true)}`}`}
+            : model.free
+              ? `出 ${count} ${unit}（不另外计费）`
+              : // 要重新选模型的，还不知道多少钱。
+                `出 ${count} ${unit}${model.missing ? '' : `，预计 ${formatPrice(plan.cents, true)}`}`}
         </Button>
       </PriceHold>
       {children}
+      {model.free && <MachineStatus model={model.id} />}
       {/* 点完之后就在按钮旁边看得到，免得以为没有点上，再花一次。 */}
       <div role="status" className="image-status">
         {running.length > 0 && (
           <div className="image-progress">
             <p>
               <strong>
-                已提交，正在出 {running.length} {unit}：
+                {idle ? '机器没开，还有' : '已提交，正在出'} {running.length} {unit}
+                {idle ? '在排着' : ''}：
               </strong>
-              {[...new Set(running.map(jobStatusLabel))].join('、')}
-              {workerRunning ? '，好了就显示在下面' : '。后台任务进程没有在运行，要先启动它'}。
-              {isReal && workerRunning && '一般半分钟，忙的时候要几分钟。'}
+              {idle ? '开好就自动接着画' : [...new Set(running.map(jobStatusLabel))].join('、')}
+              {workerRunning
+                ? idle
+                  ? ''
+                  : '，好了就显示在下面'
+                : '。后台任务进程没有在运行，要先启动它'}
+              。{hasOfficial && workerRunning && '一般半分钟，忙的时候要几分钟。'}
             </p>
             {/* 例如供应商限流，不写出来只看得到一直在排队。 */}
             {[...new Set(running.map(({ problem }) => problem))].filter(Boolean).map((problem) => (
@@ -182,7 +197,7 @@ export function GenerateBar({
                 {problem}。
               </p>
             ))}
-            <ProgressBar label="正在出图" value={null} />
+            {!idle && <ProgressBar label="正在出图" value={null} />}
           </div>
         )}
       </div>
@@ -196,8 +211,10 @@ export function GenerateBar({
         )
       )}
       <p id="image-price" className="hint">
-        {isReal ? (
+        {isPaid ? (
           '真实花费，发出去之后不能取消。'
+        ) : model.free ? (
+          `${FREE_NOTE}。一次只画一张，多的排队，还在排队的能取消。`
         ) : (
           <>
             {model.missing ? '以前出好的图都还在。' : '现在是模拟的，图只用来走通流程，不看描述。'}
@@ -215,9 +232,11 @@ export function GenerateBar({
 function References({
   quote: { references, referenceCents },
   without,
+  isFree,
   onChange,
 }: {
   quote: ImageTargetQuote;
+  isFree: boolean;
   without: readonly string[];
   onChange: (mediaIds: string[]) => void;
 }) {
@@ -236,7 +255,9 @@ function References({
           <span>{label}</span>
         </Checkbox>
       ))}
-      <p className="hint">只照长相，不照衣服。每带一张，每套多 {formatYuan(referenceCents)}</p>
+      <p className="hint">
+        只照长相，不照衣服。{!isFree && `每带一张，每套多 ${formatYuan(referenceCents)}`}
+      </p>
     </fieldset>
   );
 }

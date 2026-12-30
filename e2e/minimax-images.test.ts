@@ -9,9 +9,9 @@ import {
   createItem,
   createLook,
   fillBudget,
+  openSecondLook,
   openStep,
   signIn,
-  uploadLookImages,
 } from './support.ts';
 
 /** 用照官方文档写的假 MiniMax 出图。这一套 studio 从还没有选图片模型开始。 */
@@ -27,17 +27,6 @@ const thumb = (page: Page, number: number) =>
   results(page).getByRole('button', { name: new RegExp(`^第 ${number} [套张]`) });
 const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name });
 const slot = (page: Page, name: string) => page.getByRole('img', { name, exact: true });
-
-/** 定稿好一个造型，再给同一个角色建一个新的，停在新的那一页。 */
-async function openSecondLook(page: Page, work: string) {
-  await signIn(page);
-  await createLook(page, work);
-  await uploadLookImages(page);
-  await approveButton(page).click();
-  await expect(page.getByText('当前内容就是第 1 版定稿')).toBeVisible();
-  await page.getByRole('link', { name: '← 阿栀' }).click();
-  await createItem(page, '新建造型', '冬装', '灰色长大衣，红围巾');
-}
 
 test('加 MiniMax、选给角色和地点，直接用中文描述出图，用中文说改哪里，换颜色', async ({ page }) => {
   test.slow();

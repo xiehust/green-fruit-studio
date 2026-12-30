@@ -10,7 +10,7 @@ import {
   type Provider,
 } from '@green-fruit/shared';
 import { ago } from '../ago.ts';
-import { formatYuan } from '../money.ts';
+import { formatPrice, formatYuan } from '../money.ts';
 import type { Tone } from '../ui/Badge.tsx';
 import { purposeOf } from './kinds.ts';
 
@@ -58,6 +58,14 @@ export const PROTOCOL_GUIDES: Record<
     name: 'H3 视频机器',
     baseUrl: '',
     address: '不带 /v1。127.0.0.1 和 localhost 可以直接用 http，例如 http://127.0.0.1:8000',
+    model: '',
+  },
+  self_hosted_h3_image: {
+    fits: '自己在有 GPU 的机器上用 vLLM-Omni 部署的 MiniMax-H3-Image，给角色和地点出图。真的画，studio 不另外计费。',
+    prepare: '机器的地址。它和做视频的 H3 是两个服务，端口不一样',
+    name: 'H3 图片机器',
+    baseUrl: '',
+    address: '不带 /v1。127.0.0.1 和 localhost 可以直接用 http，例如 http://127.0.0.1:8001',
     model: '',
   },
   minimax: {
@@ -145,11 +153,12 @@ export function describeReturn(path: string): string {
 
 /** 一个用途每张多少钱。地点的全景和其他角度不一样时都写。 */
 export function describeImagePrice(
-  { cents, otherCents }: Pick<ImageModelOption, 'cents' | 'otherCents'>,
+  { cents, otherCents, free }: Pick<ImageModelOption, 'cents' | 'otherCents' | 'free'>,
   purpose: PicturePurpose,
 ): string | null {
   const own = cents[purpose];
   if (own === null) return null;
+  if (free) return formatPrice(own, false, free);
   const isSame = purpose !== 'location_image' || otherCents === null || otherCents === own;
   return isSame ? formatYuan(own) : `${formatYuan(own)}，其他角度 ${formatYuan(otherCents)}`;
 }

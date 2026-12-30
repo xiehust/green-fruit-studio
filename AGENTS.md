@@ -143,6 +143,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 一段里有的有录音、有的没有时，录音用不上，用 `unrecorded` 写明，不能悄悄丢掉。
   - 没有设置过时，`readVideoModels` 不列出它。
   - 是不是自己部署的看 `isSelfHosted`，不写某一种接口的名字。再加一个跑在 vLLM-Omni 上的，只写它的 `VideoKit`（表单、时长怎么读、机器上是不是它）和 `PromptSpec`，登记在 `self-hosted/index.ts` 和 `registry.ts`；连接、查询、取消和时限都在 `vendor.ts`、`server.ts`，不另写。
+  - 出图也能用自己部署的（`self-hosted/h3-image.ts`）。会不会花钱看 `ImageModel.free`，任务看 `isFreeJob`，页面上用 `isPaidModel`，不看 `simulated`。它没有编号：断开、出错都算没有画成，不标成状态不明，也不自动再交。提示词里的“图1”用 `markPictures` 换成它认的写法，换好再存。
   - H3 的草稿和定稿是两个模型，接口和机器是同一个；提交之前用 `mismatch` 核对机器上是哪一种。成片的长度按 `outputSeconds` 核对，录音照 `lockedSound` 准备。它总要锁一条声音，没有录音就锁静音（`locksSilence`），不然会把提示词里的中文念出来。
 - 一集的时间怎么排，只写在 `packages/shared/src/timeline.ts`：每句说之前停多久由主人写（`pauseMs`，快照里和平常一样时不写），台词念不完时镜头延长，视频长了裁掉、短了停在最后一帧，合成一段的各用自己那一截。整集预演和成片用同一份，视频请求里台词的时间也由它的 `layOutLines` 排，不要在别处另算。没有选用时该看哪个候选，用 `stages.ts` 的 `pickCandidates`。
 - 视频里的人声是不是我们的配音，由后台比（`apps/worker/src/voices.ts`，算法在 `packages/media/src/voice-match.ts`），记在 `heard_voices`；以前的视频也由它自己补上（[ADR 0004](docs/adr/0004-voice-before-picture.md)）。改了算法就把 `VERSION` 加 1，全部重新比。波形对不上的，再由 `voice-respoken.ts` 当作照着重新说了一遍找一次，算不算由 `isRespoken` 决定，界线怎么量的写在 ADR 0004，改了要重新量。声音用视频的还是用配音，由 `timeline.ts` 的 `voiceOf` 认，整段一起；主人自己选的由 `final-cut.ts` 的 `applyVoices` 换上，看时间表之前都要先过它（`applyFinal` 连裁切一起做）。别处只用 `playsVideo(voice)` 看放的是不是视频的，不要另外判断；一句录音是完整的、只剩一部分，还是不是它，用 `heardAs`。候选上的 `soundNotes` 写明没有说完的。`playsVideo` 时，放 `picture.soundId`，不再放台词的 `speech`；一句话可能说到下一个镜头里去。测试只用程序合成的声音（`test/support/voice.ts`），真人的录音不能放进仓库。

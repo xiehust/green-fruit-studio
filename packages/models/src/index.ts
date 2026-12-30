@@ -35,6 +35,8 @@ export {
   type ImageRequest,
   type ImageVendor,
   imageConsoleOf,
+  isFreeImage,
+  markPictures,
   NoImageError,
   promptProblems,
   REFERENCE_FIT,

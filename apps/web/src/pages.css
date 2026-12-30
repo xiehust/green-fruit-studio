@@ -2069,7 +2069,8 @@ details.inspector-section[open] > summary {
 
 .provider-mark.sand_ai,
 .provider-mark.self_hosted_magi,
-.provider-mark.self_hosted_h3 {
+.provider-mark.self_hosted_h3,
+.provider-mark.self_hosted_h3_image {
   background: var(--mark-sand-ai);
 }
 

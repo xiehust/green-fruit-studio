@@ -209,7 +209,9 @@ npm run demo:create -- --username 用户名
 
 一段 4 到 15 秒，最多 9 张参考图。有录音的，人物照着录音开口。没有录音的，出来的视频没有声音：它自己出声音时，会把画面的描述念出来。
 
-H3 的开源权重不授权在美国、欧盟、英国和韩国使用，见[它的许可协议](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE)。怎样在 AWS 上开机和部署见[部署说明](deploy/minimax-h3/README.md)，会产生 AWS 费用；怎样调用和实测的结果见[调研](docs/research/minimax-h3-self-hosted.md)。
+给角色和地点出图也可以用自己部署的 **H3-Image**：在“模型”→“图片”里添加供应商“自部署 H3-Image”，再给“角色定稿图”和“地点定稿图”选上。它和做视频的是两个服务，端口不一样，可以只开一个。
+
+H3 和 H3-Image 的开源权重不授权在美国、欧盟、英国和韩国使用，见 [H3](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE) 和 [H3-Image](https://huggingface.co/MiniMaxAI/MiniMax-H3-Image/blob/main/LICENSE) 的许可协议。怎样在 AWS 上开机和部署见[部署说明](deploy/minimax-h3/README.md)，会产生 AWS 费用；怎样调用和实测的结果见[调研](docs/research/minimax-h3-self-hosted.md)。
 
 ## 语言模型
 

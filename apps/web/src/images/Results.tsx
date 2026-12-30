@@ -1,4 +1,5 @@
 import {
+  describeStall,
   IMAGE_NOTE_MAX_LENGTH,
   IMAGE_PURPOSE_LABELS,
   type ImageCandidate,
@@ -6,6 +7,7 @@ import {
   type ImageGeneration,
   type ImagePurpose,
   type ImageTarget,
+  isPaidModel,
   type Job,
   jobStatusLabel,
   mediaUrl,
@@ -13,7 +15,7 @@ import {
   REQUIRED_PURPOSES,
   type Reference,
 } from '@green-fruit/shared';
-import { Check, ChevronDown, ImagePlus, Images, Palette, Wallet, X } from 'lucide-react';
+import { Check, ChevronDown, ImagePlus, Images, Palette, Sparkles, Wallet, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { api } from '../api.ts';
 import { formatPrice, formatYuan } from '../money.ts';
@@ -139,7 +141,9 @@ export function Results({
   const numberOf = (candidate: ImageCandidate) => candidates.length - candidates.indexOf(candidate);
   const isWhole = (candidate: ImageCandidate) =>
     slots.every((purpose) => candidate.placed.includes(purpose));
-  const isReal = !state.model.simulated;
+  const { model } = state;
+  const isReal = !model.simulated;
+  const isPaid = isPaidModel(model);
   return (
     <section className="image-results" aria-label="出好的图">
       <div className={classes('image-viewer', target)}>
@@ -154,7 +158,7 @@ export function Results({
           </a>
         ) : (
           <div className="image-waiting">
-            <span>{running[0] && jobStatusLabel(running[0])}</span>
+            <span>{running[0] && statusOf(running[0])}</span>
             <span className="muted">出好就显示在这里，关掉页面也不影响</span>
           </div>
         )}
@@ -163,8 +167,8 @@ export function Results({
         <ul className={classes('image-thumbs', target)} aria-label="全部">
           {running.map((job) => (
             <li key={job.id} className="image-thumb running">
-              <span>{jobStatusLabel(job)}</span>
-              <ProgressBar label={`${job.text}：${jobStatusLabel(job)}`} value={null} />
+              <span>{statusOf(job)}</span>
+              {!job.stall && <ProgressBar label={`${job.text}：${statusOf(job)}`} value={null} />}
               {job.canCancel && (
                 <IconButton
                   icon={X}
@@ -272,12 +276,13 @@ export function Results({
                   }
                 />
                 <Button
-                  icon={Wallet}
-                  variant="paid"
+                  icon={isPaid ? Wallet : Sparkles}
+                  variant={isPaid ? 'paid' : 'primary'}
                   disabled={revising.disabled || note.trim() === ''}
                   onClick={() => onRevise(viewed.jobId)}
                 >
-                  花 {formatYuan(revising.cents)} 照着改，出 {count} {unit}
+                  {isPaid && `花 ${formatYuan(revising.cents)} `}照着改，出 {count} {unit}
+                  {isReal && !isPaid && '（不另外计费）'}
                 </Button>
                 {revising.obstacle && note.trim() !== '' && (
                   <p className="warning-text">{revising.obstacle}。</p>
@@ -314,6 +319,9 @@ export function Results({
   );
 }
 
+/** 自己的机器没开的，不能写成在做。 */
+const statusOf = (job: Job) => (job.stall ? describeStall(job.stall) : jobStatusLabel(job));
+
 const HowItWasDrawn = ({ candidate }: { candidate: ImageCandidate }) => (
   <details>
     <summary>怎么画的</summary>
@@ -328,7 +336,9 @@ const HowItWasDrawn = ({ candidate }: { candidate: ImageCandidate }) => (
       {candidate.avoid && <Pair label="不要出现">{candidate.avoid}</Pair>}
       <Pair label="模型">{candidate.modelLabel}</Pair>
       {!candidate.revisedPrompt && <Pair label="种子">{candidate.seed}</Pair>}
-      <Pair label="花费">{formatPrice(candidate.costCents, candidate.simulated)}</Pair>
+      <Pair label="花费">
+        {formatPrice(candidate.costCents, candidate.simulated, candidate.free)}
+      </Pair>
       <Pair label="时间">{new Date(candidate.createdAt).toLocaleString('zh-CN')}</Pair>
     </dl>
   </details>

@@ -5,6 +5,7 @@ import type {
   VideoProviderTest,
 } from '@green-fruit/shared';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, onTestFinished, test } from 'vitest';
+import { startH3Image } from '../../../test/support/h3-image.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { type Omni, startOmni, webPage } from '../../../test/support/vllm-omni.ts';
 import { change, settingsClient } from './support.ts';
@@ -130,6 +131,32 @@ test('H3：有自己的地址，两种权重一起列出来；提交之前就能
   expect(await read('self-hosted-h3')).toMatchObject({ waits: true });
   expect(await read('self-hosted-magi-2')).toEqual({ problem: null, waits: false });
   expect((await read('magi-2')).message).toContain('不是自己部署的模型');
+});
+
+test('H3-Image：和做视频的各填各的地址；测试连接和机器状态都看自己的那一台', async () => {
+  const image = await startH3Image();
+  onTestFinished(() => image.stop());
+  await add({ name: '视频', protocol: 'self_hosted_h3', baseUrl: 'http://127.0.0.1:9' });
+  const own = { name: '图片', protocol: 'self_hosted_h3_image' };
+  const saved = await add({ ...own, baseUrl: `${image.url}/v1/images/edits` });
+  expect(saved.baseUrl).toBe(image.url);
+  const run = async () =>
+    (await me.send('POST', `/api/providers/${saved.id}/test`)).json<VideoProviderTest>();
+  const status = async () =>
+    (
+      await me.send('GET', '/api/video-models/self-hosted/status?model=self-hosted:h3-image')
+    ).json<MachineStatus>();
+  expect(await run()).toMatchObject({ ok: true, message: '能连上，机器上有 H3-Image' });
+  expect(await status()).toEqual({ problem: null, waits: false });
+  image.state.models = ['MiniMaxAI/MiniMax-H3'];
+  const wrong = expect.stringContaining('出图和出视频是两个服务');
+  expect(await run()).toMatchObject({ ok: false, message: wrong });
+  expect(await status()).toEqual({ problem: wrong, waits: false });
+  image.state.models = ['/data/weights'];
+  expect(await run()).toMatchObject({ ok: true, message: expect.stringContaining('看不出') });
+  await image.turnOff();
+  expect(await status()).toMatchObject({ waits: true });
+  expect(image.count('edits')).toBe(0);
 });
 
 test('测试连接：分清连不上、不是 MAGI-2；不生成', async () => {

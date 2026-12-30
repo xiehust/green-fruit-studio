@@ -351,3 +351,14 @@ export async function openReadyShot(
     change,
   };
 }
+
+/** 定稿好一个造型，再给同一个角色建一个新的，停在新的那一页。 */
+export async function openSecondLook(page: Page, work: string) {
+  await signIn(page);
+  await createLook(page, work);
+  await uploadLookImages(page);
+  await approveButton(page).click();
+  await expect(page.getByText('当前内容就是第 1 版定稿')).toBeVisible();
+  await page.getByRole('link', { name: '← 阿栀' }).click();
+  await createItem(page, '新建造型', '冬装', '灰色长大衣，红围巾');
+}

@@ -1,6 +1,6 @@
 import type { Database } from '@green-fruit/db';
 import { type AudioVideoInfo, DURATION_TOLERANCE_MS } from '@green-fruit/media';
-import { addUsage, videoModelOf } from '@green-fruit/models';
+import { addUsage, isFreeImage, videoModelOf } from '@green-fruit/models';
 import {
   type BreakdownContent,
   CONFIRM_REASON_LABELS,
@@ -45,7 +45,7 @@ const yuan = (cents: number) => `${(cents / 100).toFixed(2)} 元`;
 
 /** 用自己部署的模型做的，不收钱。 */
 export const isFreeJob = (job: { model: string; simulated: boolean }): boolean =>
-  videoModelOf(job)?.free === true;
+  videoModelOf(job)?.free === true || isFreeImage(job);
 
 /** 发出请求时的任务。供应商的回答说的是那时的编号，不一定是现在的。 */
 export type Sent = Pick<Selectable<Database['jobs']>, 'id' | 'status' | 'provider_job_id'>;

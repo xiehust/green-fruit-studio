@@ -36,6 +36,13 @@ export function usePayConfirm({ model, budget, jobs }: ImageGeneration, workId: 
     risks?: readonly string[];
   }): Promise<boolean> => {
     if (model.simulated) return true;
+    if (model.free) {
+      // 不花钱，只是要多等一次。
+      const running = jobs.filter((job) => job.kind === 'image' && activityOf([job]) !== null);
+      if (running.length === 0) return true;
+      const body = `还有 ${running.length} 张没有画出来。再提交会另外排队，要多等一会儿。`;
+      return confirm({ title: '再排几张吗？', body, confirm: `再${what}` });
+    }
     const all = [...describePending(jobs), ...risks];
     const pay = `${all.length > 0 ? '仍然' : ''}花 ${formatYuan(cents)} ${what}`;
     const sends = told.isTold() ? null : model.uploadNote;

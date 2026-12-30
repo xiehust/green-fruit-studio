@@ -1,5 +1,6 @@
 import type { MinimaxSite } from '@green-fruit/shared';
 import { type ImageVendor, NoImageError } from '../image.ts';
+import { imageTypeOf } from '../image-type.ts';
 import type { ModelRuntime } from '../sand-ai/settings.ts';
 import { RejectedError } from '../video.ts';
 import { askMinimax, OUTPUT_BLOCKED } from './api.ts';
@@ -67,14 +68,5 @@ export function createMinimaxImageVendor(options: MinimaxImageOptions): ImageVen
   };
 }
 
-const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
-const JPEG = Buffer.from([0xff, 0xd8, 0xff]);
-function dataUrl(image: Uint8Array): string {
-  const bytes = Buffer.from(image);
-  const type = bytes.subarray(0, 4).equals(PNG)
-    ? 'png'
-    : bytes.subarray(0, 3).equals(JPEG)
-      ? 'jpeg'
-      : 'webp';
-  return `data:image/${type};base64,${bytes.toString('base64')}`;
-}
+const dataUrl = (image: Uint8Array) =>
+  `data:image/${imageTypeOf(image)};base64,${Buffer.from(image).toString('base64')}`;

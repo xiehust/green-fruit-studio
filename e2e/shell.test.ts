@@ -445,14 +445,15 @@ test('打开页面后，不用先点一下，按 PageDown 和空格就能滚动�
 });
 
 test('更新之后还开着的旧页面，去没下载过的一页时提示刷新，刷新后就是新版本', async ({ page }) => {
-  await signIn(page);
-  // 更新后文件名变了，旧页面要的那个在服务器上已经没有。让服务器自己回答。
+  // 更新后文件名变了，旧页面要的那个在服务器上已经没有。让服务器自己回答。打开之后空下来就会把别的页先下载好，
+  // 所以要在打开之前拦住，不然机器慢的时候已经下载完了。
   const answers: number[] = [];
   await page.route('**/assets/NewWorkPage-*.js', async (route) => {
     const response = await route.fetch({ url: route.request().url().replace('.js', '-old.js') });
     answers.push(response.status());
     await route.fulfill({ response });
   });
+  await signIn(page);
   await page.getByRole('link', { name: '新建空白作品' }).click();
   const alert = page.getByRole('main').getByRole('alert');
   await expect(alert).toContainText('刚刚更新过版本，刷新一般就好', { timeout: 10_000 });
@@ -465,8 +466,8 @@ test('更新之后还开着的旧页面，去没下载过的一页时提示刷�
 });
 
 test('一页的脚本没下载下来时说明怎么办，不会整页空白；刷新就好', async ({ page }) => {
-  await signIn(page);
   await page.route('**/assets/NewWorkPage-*.js', (route) => route.abort());
+  await signIn(page);
   await page.getByRole('link', { name: '新建空白作品' }).click();
   const alert = page.getByRole('main').getByRole('alert');
   await expect(alert).toContainText('这一页没有打开', { timeout: 10_000 });

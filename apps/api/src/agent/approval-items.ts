@@ -1,4 +1,5 @@
 import type { Database } from '@green-fruit/db';
+import { isFreeJob } from '@green-fruit/jobs';
 import {
   findVideoModel,
   type ImageInput,
@@ -29,6 +30,7 @@ export type RehearsedJob = Pick<
   Selectable<Database['jobs']>,
   | 'kind'
   | 'request_id'
+  | 'model'
   | 'model_label'
   | 'simulated'
   | 'estimated_cents'
@@ -41,7 +43,7 @@ export type RehearsedJob = Pick<
 export const readRehearsed = (db: Kysely<Database>, approvalId: string): Promise<RehearsedJob[]> =>
   db
     .selectFrom('jobs')
-    .select(['kind', 'request_id', 'model_label', 'simulated', 'estimated_cents'])
+    .select(['kind', 'request_id', 'model', 'model_label', 'simulated', 'estimated_cents'])
     .select(['segment_id', 'shot_id', 'input', 'prompt_job_id', 'final_input'])
     .where('approval_id', '=', approvalId)
     .orderBy('id')
@@ -197,7 +199,7 @@ export function imageEntry(
       note: where ?? '',
       modelLabel: image.model_label,
       simulated: image.simulated,
-      free: false,
+      free: isFreeJob(image),
       how: [
         IMAGE_TARGET_LABELS[target],
         `${images.length} 张`,

@@ -27,6 +27,7 @@ import * as minimax from './migrations/0024_minimax.ts';
 import * as revisedPrompt from './migrations/0025_revised_prompt.ts';
 import * as dropBedrockImages from './migrations/0026_drop_bedrock_images.ts';
 import * as selfHostedH3 from './migrations/0027_self_hosted_h3.ts';
+import * as selfHostedH3Image from './migrations/0028_self_hosted_h3_image.ts';
 import * as pickedSheet from './migrations/0029_picked_sheet.ts';
 import * as linePauses from './migrations/0030_line_pauses.ts';
 import type { Database } from './schema.ts';
@@ -61,6 +62,7 @@ const migrations: Record<string, Migration> = {
   '0025_revised_prompt': revisedPrompt,
   '0026_drop_bedrock_images': dropBedrockImages,
   '0027_self_hosted_h3': selfHostedH3,
+  '0028_self_hosted_h3_image': selfHostedH3Image,
   '0029_picked_sheet': pickedSheet,
   '0030_line_pauses': linePauses,
 };

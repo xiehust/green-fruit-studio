@@ -25,15 +25,38 @@ export async function chooseImages(
     ...{ requestId: crypto.randomUUID(), name: 'MiniMax', protocol: 'minimax' },
     ...{ auth: 'bearer', region: site, key },
   });
+  await pickForImages(client, provider, purposes);
+  return provider;
+}
+
+/** 添加自己部署的 H3-Image，并选它出图。 */
+export async function chooseOwnImages(
+  client: Client,
+  baseUrl: string,
+  purposes: readonly PicturePurpose[] = ['look_image', 'location_image'],
+): Promise<Provider> {
+  const provider = await call<Provider>(client, 'POST', '/api/providers', {
+    ...{ requestId: crypto.randomUUID(), name: '我的图片机器', protocol: 'self_hosted_h3_image' },
+    ...{ auth: 'none', baseUrl },
+  });
+  await pickForImages(client, provider, purposes);
+  return provider;
+}
+
+async function pickForImages(
+  client: Client,
+  provider: Provider,
+  purposes: readonly PicturePurpose[],
+) {
   const settings = await call<ModelSettings>(client, 'GET', '/api/model-settings');
+  const model = settings.imageModels.find(({ protocol }) => protocol === provider.protocol);
   for (const purpose of purposes) {
     await call(client, 'PATCH', `/api/purposes/${purpose}`, {
       version: settings.purposes.find((one) => one.purpose === purpose)?.version,
       saveId: crypto.randomUUID(),
-      image: { providerId: provider.id, modelId: settings.imageModels[0]?.id },
+      image: { providerId: provider.id, modelId: model?.id },
     });
   }
-  return provider;
 }
 
 export async function call<T>(

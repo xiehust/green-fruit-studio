@@ -408,7 +408,9 @@ function PictureCard({
       )}
       {used && (
         <p className="hint">
-          每张 {describeImagePrice(used.model, purpose)}（{used.model.priceNote}）。
+          {used.model.free
+            ? `${FREE_NOTE}。`
+            : `每张 ${describeImagePrice(used.model, purpose)}（${used.model.priceNote}）。`}
         </p>
       )}
     </Card>

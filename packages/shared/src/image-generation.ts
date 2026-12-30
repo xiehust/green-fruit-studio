@@ -179,6 +179,8 @@ export interface ImageCandidate {
   image: ImageInfo & { id: string };
   modelLabel: string;
   simulated: boolean;
+  /** 用自己部署的机器画的，不收钱。 */
+  free: boolean;
   costCents: number;
   createdAt: string;
   /** 实际发出去的完整提示词。 */
@@ -224,8 +226,12 @@ export interface ImageTargetQuote {
 /** 一个造型或地点的出图：用哪个模型，提示词，报价，候选和任务。 */
 export interface ImageGeneration {
   model: {
+    /** 存在设置里的编号。 */
+    id: string;
     label: string;
     simulated: boolean;
+    /** 真的画，但不收钱，例如自部署的。不用付费的确认。 */
+    free: boolean;
     /** 用哪家的哪个区域。模拟的为 null。 */
     where: string | null;
     priceNote: string;

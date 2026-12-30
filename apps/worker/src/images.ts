@@ -6,6 +6,7 @@ import {
   type ImageInput,
   type ImageVendor,
   imageAssetPath,
+  MachineOffError,
   NeedsTopUpError,
   NoImageError,
   REFERENCE_FIT,
@@ -20,6 +21,10 @@ import { backoff, findReceived, saveResult } from './results.ts';
 /** 限流或者连不上，最多等几个 retryMs，平常是 10 分钟。确定没有执行，但也不能没完没了，几小时后才突然扣费。 */
 const REFUSED_RETRIES = 300;
 const GIVEN_UP = '试了 10 分钟都不行，没有出图，这几次没有扣费。请过一会儿再出';
+
+/** 自己的机器一直没有开。 */
+const describeGivenUp = (ms: number) =>
+  `等了 ${Math.max(1, Math.round(ms / 60_000))} 分钟，先不再试，没有交上去。开好之后请重新出图`;
 
 /**
  * 出一张图。和配音一样，一次请求就有结果，没有编号，所以途中断开就是状态不明，不自动重交；拿到的图也只有
@@ -46,7 +51,14 @@ export async function generateImage(
   const sent = { ...job, status: 'submitting' as const };
   let generated: Awaited<ReturnType<ImageVendor['generate']>>;
   try {
-    generated = await vendor.generate({ ...input, jobId: job.id, images });
+    generated = await vendor.generate({
+      ...{ ...input, jobId: job.id, images },
+      // 画一张要等一会儿，这时不能还写着机器没开。写不进去也不影响出图。
+      onReady: () =>
+        transitions.clearStall(db, sent).catch((error) => {
+          console.warn(`任务 ${job.id} 的“机器没开”没有去掉：${messageOf(error)}`);
+        }),
+    });
   } catch (error) {
     const reason = messageOf(error);
     await persist(`任务 ${job.id} 的提交结果`, async () => {
@@ -59,10 +71,19 @@ export async function generateImage(
       }
       if (error instanceof RetryLaterError) {
         const waitedMs = Date.now() - (job.refused_since?.getTime() ?? Date.now());
-        if (waitedMs > REFUSED_RETRIES * context.retryMs) {
+        const { giveUpAfterMs } = vendor;
+        if (giveUpAfterMs !== undefined && waitedMs >= giveUpAfterMs) {
+          return transitions.fail(db, sent, `${reason}。${describeGivenUp(giveUpAfterMs)}`);
+        }
+        if (giveUpAfterMs === undefined && waitedMs > REFUSED_RETRIES * context.retryMs) {
           return transitions.fail(db, sent, `${reason}。${GIVEN_UP}`);
         }
-        await transitions.returnToQueue(db, sent, reason, backoff(context, job.attempts));
+        const stall = error instanceof MachineOffError ? ('off' as const) : undefined;
+        const delayMs = Math.min(
+          backoff(context, job.attempts),
+          (giveUpAfterMs ?? Number.POSITIVE_INFINITY) - waitedMs,
+        );
+        await transitions.returnToQueue(db, sent, reason, delayMs, { stall });
         return transitions.cancelUnsent(db, job.id);
       }
       if (error instanceof NoImageError) {
