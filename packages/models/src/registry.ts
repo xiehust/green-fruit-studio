@@ -1,12 +1,11 @@
 import { randomInt } from 'node:crypto';
-import type { KnownSettings, Scenario } from '@green-fruit/shared';
+import type { KnownSettings, MinimaxSite, Scenario } from '@green-fruit/shared';
 import type { StoredTextRequest } from './breakdown-prompt.ts';
 import { MAGI_2 } from './magi-2.ts';
 import { MINIMAX_H3 } from './minimax-h3.ts';
 import { SELF_HOSTED_MAGI_2 } from './self-hosted-magi-2.ts';
 import { SIMULATED_FRAME_RATE } from './simulated/frame-rate.ts';
 import type { SegmentSnapshot } from './snapshot.ts';
-import { SPEECH_28_HD, type SpeechModel } from './speech.ts';
 import type { TextPrice } from './text-price.ts';
 import type { VendorIdentity, VideoModel, VideoSubmission } from './video.ts';
 
@@ -42,12 +41,6 @@ export const findVideoModel = (id: string): VideoModel | undefined =>
 
 /** 任务是为哪个模型提交的。以后去掉了某个模型，它的旧任务仍然在，所以可能找不到。 */
 export const videoModelOf = (identity: VendorIdentity) => findVideoModel(videoModelId(identity));
-
-export const SPEECH_MODEL: SpeechModel = {
-  ...SPEECH_28_HD,
-  label: `模拟 ${SPEECH_28_HD.model}`,
-  simulated: true,
-};
 
 /** 视频任务提交时保存的全部内容。 */
 export interface VideoInput {
@@ -89,7 +82,10 @@ export interface SpeechInput {
   uploaded?: true;
   /** 上传的录音几乎听不到声音，可能没有录上。只用来提醒。 */
   quiet?: true;
-  characterId: string;
+  /** 音色试听没有。 */
+  characterId?: string;
+  /** 真实的用了哪个站点。 */
+  site?: MinimaxSite;
   scenario: Scenario;
 }
 

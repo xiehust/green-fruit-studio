@@ -391,12 +391,16 @@ const describeRepeats = (approval: Approval): string =>
     ? `注意：恢复备份之前提过一样的（${approval.mayRepeat.map(({ what }) => what).join('、')}），不确定做没做过${approval.free ? '' : '、有没有花过钱'}。告诉主人，${describeCheck(approval)}，核对过再批准，不然可能重复。`
     : '';
 
-const describeCost = ({ kind, cents, free }: Approval) =>
-  kind === 'cancel'
-    ? '不花钱'
-    : free
-      ? '用自己的机器，不另外收费'
-      : `一共 ${yuan(cents)}，真的花钱`;
+function describeCost({ kind, cents, free, items }: Approval): string {
+  if (kind === 'cancel') return '不花钱';
+  if (free) return '用自己的机器，不另外收费';
+  const simulated = items
+    .filter((item) => item.simulated)
+    .map(({ name, how }) => `${name} 的 ${how}`);
+  const note =
+    simulated.length > 0 ? `。里面${cut(simulated.join('、'), 100)}是模拟的，不花钱` : '';
+  return `一共 ${yuan(cents)}，真的花钱${note}`;
+}
 
 const listItems = ({ items }: Approval) =>
   pageOf(

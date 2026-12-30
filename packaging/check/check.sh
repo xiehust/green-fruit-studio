@@ -1,5 +1,6 @@
 #!/bin/sh
-# 在一台真的电脑上检查装好的 studio：安装、启动、备份、更新、接上 Claude Code 和 Codex、停止。
+# 在一台真的电脑上检查装好的 studio：安装、启动、备份、更新、换电脑、接上 Claude Code 和
+# Codex、停止。
 #
 #   tar xf gfs-check.tar.gz && sh gfs-check/check.sh
 #
@@ -31,8 +32,8 @@ cat <<EOF
 
 检查 studio 在这台电脑上能不能用。不调用模型，不花钱，不用你按什么，也不用你的登录。
 
-要下载：  约 450 MB：Node、PostgreSQL、FFmpeg，还有临时用的 Claude Code 和 Codex。
-要多久：  下载看网速，其余约三分钟。
+要下载：  约 600 MB：Node、PostgreSQL、FFmpeg，还有临时用的 Claude Code 和 Codex。
+要多久：  下载看网速，其余约四分钟。
 会动什么：只写 ${root}（最多约 3 GB），最后问你要不要删；另外有一个结果文件
           $result
 不会动：  正在用的 studio（~/.green-fruit），你的 Claude Code 和 Codex 的登录和设置。不用 sudo。

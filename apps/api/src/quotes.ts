@@ -2,11 +2,13 @@ import type { Database } from '@green-fruit/db';
 import { type NewShotJob, readPendingVideos } from '@green-fruit/jobs';
 import {
   modeOf,
-  SPEECH_MODEL,
+  type SpeechInput,
+  speechModelOf,
   type VideoInput,
   videoModelId,
   videoModelOf,
 } from '@green-fruit/models';
+import { readMinimaxAccess } from '@green-fruit/models/minimax';
 import { checkVideoModel, type ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   type LineSpeech,
@@ -23,7 +25,7 @@ import { fingerprintOf } from './freshness.ts';
 import type { SegmentContent } from './segments.ts';
 import { readLineTakes } from './takes.ts';
 import { describeMode } from './video-models.ts';
-import { VOICES } from './voices.ts';
+import { findVoice, voiceProblem } from './voices.ts';
 
 export interface VideoQuote {
   preview: SegmentPreview;
@@ -269,16 +271,20 @@ export interface SpeechQuote extends LineSpeech {
   job: SpeechJobBase | null;
 }
 type SpeechJobBase = Omit<NewShotJob, 'input'> & {
-  input: { text: string; voiceId: string; characterId: string };
+  input: Omit<SpeechInput, 'scenario'>;
 };
 
 /** 一个镜头每句台词的配音：现在用哪一次，重新生成要多少钱，为什么不能生成。 */
-export const quoteSpeech = (db: Kysely<Database>, shot: Shot): Promise<SpeechQuote[]> =>
-  quoteLines(db, shot.work.id, [shot]);
+export const quoteSpeech = (
+  db: Kysely<Database>,
+  runtime: ModelRuntime,
+  shot: Shot,
+): Promise<SpeechQuote[]> => quoteLines(db, runtime, shot.work.id, [shot]);
 
 /** 几个镜头的全部台词，按先后。不管几个镜头，查询的次数都一样。 */
 export async function quoteLines(
   db: Kysely<Database>,
+  runtime: ModelRuntime,
   workId: string,
   shots: readonly Pick<Shot, 'id' | 'number' | 'lines'>[],
 ): Promise<SpeechQuote[]> {
@@ -295,6 +301,7 @@ export async function quoteLines(
       return { ...line, shot, name: character?.name ?? '', voiceId: character?.voice_id ?? null };
     }),
   );
+  const access = await readMinimaxAccess(db, runtime);
   const takes = await readLineTakes(db, lines);
   const pending = await db
     .selectFrom('jobs')
@@ -305,16 +312,17 @@ export async function quoteLines(
   const pendingIds = new Set(pending.map((job) => job.line_id));
 
   return lines.map(({ id, text, name, voiceId, characterId, shot }) => {
-    const characterCount = SPEECH_MODEL.characters(text);
-    const cents = SPEECH_MODEL.cents(characterCount);
-    const known = VOICES.some((voice) => voice.id === voiceId);
+    const model = speechModelOf(voiceId, access.site);
+    const characterCount = model.characters(text);
+    const cents = model.cents(characterCount);
+    const voice = findVoice(voiceId);
     const problem = !voiceId
       ? `${name}还没有选音色`
-      : !known
+      : !voice
         ? `${name}的音色已经不在列表里，请重新选择`
-        : characterCount > SPEECH_MODEL.maxCharacters
+        : characterCount > model.maxCharacters
           ? '台词太长'
-          : null;
+          : voiceProblem(voice, access);
     const { takes: candidates = [], selection = null, current = null } = takes.get(id) ?? {};
     return {
       lineId: id,
@@ -324,10 +332,12 @@ export async function quoteLines(
       take: current && !current.expired ? current.result : null,
       pending: pendingIds.has(id),
       cents,
+      simulated: model.simulated,
       problem,
       fingerprint: fingerprintOf([
-        SPEECH_MODEL.model,
-        SPEECH_MODEL.simulated,
+        model.model,
+        model.simulated,
+        model.site,
         text,
         voiceId,
         cents,
@@ -339,13 +349,17 @@ export async function quoteLines(
         voiceId && !problem
           ? {
               item: id,
-              model: SPEECH_MODEL,
+              model,
+              providerId: model.simulated ? null : (access.provider?.id ?? null),
               kind: 'speech',
               segmentId: null,
               shotId: shot.id,
               lineId: id,
               shotNumber: shot.number,
-              input: { text, voiceId, characterId },
+              input: {
+                ...{ text, voiceId, characterId },
+                ...(model.site ? { site: model.site } : {}),
+              },
               estimatedCents: cents,
             }
           : null,

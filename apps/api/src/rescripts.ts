@@ -6,7 +6,7 @@ import {
   readSpendingByShot,
   readSpendingOfShots,
 } from '@green-fruit/jobs';
-import { modeOf, SPEECH_MODEL, snapshotHash, type VideoModel } from '@green-fruit/models';
+import { modeOf, type SpeechModel, snapshotHash, type VideoModel } from '@green-fruit/models';
 import {
   ACTIVE_STATUSES,
   applyRescript,
@@ -53,6 +53,7 @@ import {
 } from './rescript-undo.ts';
 import { type Written, writeTarget } from './rescript-write.ts';
 import { type Joining, readJoining, readSegments, type SegmentContent } from './segments.ts';
+import { readSpeechModels } from './voices.ts';
 
 const noSpending = (): SpendingByMode => ({
   simulated: { reservedCents: 0, settledCents: 0 },
@@ -237,7 +238,7 @@ function videoCents({ videoModel, videoMode, snapshot, ready }: SegmentContent):
     images,
   });
 }
-const speechCents = (text: string) => SPEECH_MODEL.cents(SPEECH_MODEL.characters(text));
+const speechCents = (model: SpeechModel, text: string) => model.cents(model.characters(text));
 
 /** 还没有结果的视频和配音，每段、每句各几个：正在生成的，和停着、等不到结果的。 */
 async function readActive(
@@ -357,6 +358,7 @@ async function readEffects(
         .execute()
     ).map((one) => [one.id, one.voice_id]),
   );
+  const speechOf = await readSpeechModels(db, workId);
   // 配音只看台词和音色。换了人、音色一样的，原来的还能用。
   const voiceOf = (id: string) => voices.get(id) ?? null;
 
@@ -389,7 +391,8 @@ async function readEffects(
       }
     }
     if (isRespoken && speeches.length > 0) {
-      addCents(redo, SPEECH_MODEL, speechCents(change.after.text));
+      const model = speechOf(change.after.characterId);
+      addCents(redo, model, speechCents(model, change.after.text));
     }
     // 要删掉的镜头还没有结果的也算上：钱已经占着，做完之后只在生成记录里。
     const touched = [
@@ -512,7 +515,8 @@ async function apply(
   );
   const written = await writeTarget(trx, state, target);
   const now = await readFresh(trx, [...new Set(written.shots.map((shot) => shot.segmentId))]);
-  const seenShots = { fresh, now, unfinished, segmentOf, removed };
+  const speechOf = await readSpeechModels(trx, state.workId);
+  const seenShots = { fresh, now, unfinished, segmentOf, removed, speechOf };
   const summary = summarize({ state, plan, decisions, written, ...seenShots });
   return {
     state,
@@ -548,6 +552,7 @@ function summarize({
   unfinished,
   segmentOf,
   removed,
+  speechOf,
 }: {
   state: RescriptState;
   plan: RescriptPlan;
@@ -558,6 +563,7 @@ function summarize({
   unfinished: Awaited<ReturnType<typeof readActive>>;
   segmentOf: ReadonlyMap<string, string>;
   removed: SpendingByMode;
+  speechOf: (characterId: string) => SpeechModel;
 }): RescriptSummary {
   const { input } = state;
   const choiceOf = new Map(decisions.map((one) => [one.key, one.choice]));
@@ -621,14 +627,17 @@ function summarize({
       );
     });
   });
-  const texts = new Map(
+  const lineOf = new Map(
     [...now.contents.values()].flatMap(({ shots: own }) =>
-      own.flatMap((shot) => shot.lines.map((line) => [line.id, line.text] as const)),
+      own.flatMap((shot) => shot.lines.map((line) => [line.id, line] as const)),
     ),
   );
   const respoken = new Set(speeches.map(([, id]) => id));
   for (const id of respoken) {
-    addCents(redo, SPEECH_MODEL, speechCents(texts.get(id) ?? ''));
+    const line = lineOf.get(id);
+    if (!line) continue;
+    const model = speechOf(line.characterId);
+    addCents(redo, model, speechCents(model, line.text));
   }
   const create = noCents();
   const added = written.shots.filter((shot) => shot.edits.includes('added'));
@@ -637,7 +646,8 @@ function summarize({
     if (!content) continue;
     addCents(create, content.videoModel, videoCents(content));
     for (const line of content.shots.flatMap((shot) => shot.lines)) {
-      addCents(create, SPEECH_MODEL, speechCents(line.text));
+      const model = speechOf(line.characterId);
+      addCents(create, model, speechCents(model, line.text));
     }
   }
   const touched = new Set([

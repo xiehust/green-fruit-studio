@@ -2,9 +2,9 @@ import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { vi } from 'vitest';
+import { dumpTables } from '../../../test/support/dump.ts';
 import { browserOf, pidsOf, processesOf, query } from '../../../test/support/gfs.ts';
 import { KEY, readyToSubmit } from '../../../test/support/magi-home.ts';
-import { dumpTables } from '../../../test/support/old-studio.ts';
 import { startSandAi } from '../../../test/support/sand-ai.ts';
 import {
   addWork,

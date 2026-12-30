@@ -16,6 +16,7 @@ const SLOW_FILES: Record<string, number> = {
   'apps/cli/test/import.test.ts': 107,
   'apps/cli/test/package.test.ts': 95,
   'apps/api/test/candidates.test.ts': 91,
+  'apps/cli/test/move.test.ts': 80,
   'apps/worker/test/video.test.ts': 79,
   'apps/worker/test/crash.test.ts': 70,
   'apps/cli/test/run.test.ts': 67,

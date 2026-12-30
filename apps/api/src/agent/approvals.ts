@@ -60,6 +60,8 @@ interface SeenSegment {
   seconds: number;
   /** 画面、台词和定稿的指纹。 */
   content: string;
+  /** 真的花钱的配音有几句。以前提的没有记。 */
+  realLines?: number;
 }
 /** 提出来时看到的，读的时候照着它核对现在变了没有。 */
 type Seen =
@@ -922,12 +924,22 @@ function imageCents(state: ImageGeneration, kind: ReferenceKind, count: number):
 const toSegments = (quote: BatchQuote): SeenSegment[] =>
   quote.items
     .filter((item) => item.included)
-    .map(({ segmentId, shots, cents, video }) => ({
+    .map(({ segmentId, shots, cents, video, speech }) => ({
       ...{ segmentId, cents, name: shotsLabel(shots) },
       modelLabel: video?.modelLabel ?? '',
       seconds: video?.seconds ?? 0,
       content: quote.basis.find((basis) => basis.segmentId === segmentId)?.contentFingerprint ?? '',
+      realLines: speech?.real.lines ?? 0,
     }));
+
+/** 有的人的音色在模拟的和真的之间换过。 */
+function describeVoices(old: SeenSegment, own: SeenSegment): string | false {
+  const more = (own.realLines ?? 0) - (old.realLines ?? own.realLines ?? 0);
+  if (more === 0) return false;
+  return more > 0
+    ? `${own.name}：换了音色，多了 ${more} 句真的配音，会花钱`
+    : `${own.name}：换了音色，有 ${-more} 句不再是真的配音`;
+}
 
 function describeShotChanges(before: readonly SeenSegment[], quote: BatchQuote): string[] {
   const now = new Map(toSegments(quote).map((segment) => [segment.segmentId, segment]));
@@ -942,9 +954,10 @@ function describeShotChanges(before: readonly SeenSegment[], quote: BatchQuote):
       own.modelLabel !== old.modelLabel &&
         `${old.name}：模型从 ${old.modelLabel || '（只做配音）'} 换成 ${own.modelLabel || '（只做配音）'}`,
       own.seconds !== old.seconds && `${old.name}：${old.seconds} 秒变成 ${own.seconds} 秒`,
+      describeVoices(old, own),
       own.cents !== old.cents && `${old.name}：${yuan(old.cents)}变成 ${yuan(own.cents)}`,
       own.content !== old.content && `${old.name}：画面、台词或定稿改过`,
     ].filter((change) => change !== false);
   });
-  return changes.length > 0 ? changes : ['里面的镜头在别处又提交过，或者换过配音'];
+  return changes.length > 0 ? changes : ['里面的镜头在别处又提交过，或者换过配音、音色'];
 }

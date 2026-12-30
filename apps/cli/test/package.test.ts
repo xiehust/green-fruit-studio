@@ -22,8 +22,9 @@ import { promisify } from 'node:util';
 import { describeTools } from '@green-fruit/api/agent';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import { ask } from '../../../packaging/mcp-answers.ts';
+import { dumpFiles } from '../../../test/support/dump.ts';
 import { browserOf, processesOf } from '../../../test/support/gfs.ts';
-import { dumpFiles, makeStudio0010 } from '../../../test/support/old-studio.ts';
+import { makeStudio0010 } from '../../../test/support/old-studio.ts';
 import { buildPackage, buildWeb, downloadedFiles } from '../../../test/support/package.ts';
 import { PASSWORD } from '../../../test/support/password.ts';
 import { freePort } from '../../../test/support/ports.ts';
@@ -462,6 +463,90 @@ ${content} >"$out"`;
   expect(good.output).toMatch(/studio +下载 \d+ MB +来自 GitHub/);
   expect(readdirSync(home.programs).toSorted()).toEqual([VERSION, 'current']);
   expect(existsSync(home.downloads)).toBe(false);
+});
+
+test.concurrent('在别的电脑上下载齐，整个拷过来，不联网就能装；换电脑时直接用带过来的作品', async () => {
+  const platform = currentPlatform();
+  // FFmpeg 太大，用假的内容，校验值也换成它的。这台机器上有 FFmpeg，装的时候不会用到。
+  const fake = 'not really ffmpeg';
+  const check = `${createHash('sha256').update(fake).digest('hex')} ${fake.length}`;
+  const ffmpeg = tools.ffmpeg.files[platform];
+  const script = (await readFile(built.installer, 'utf8')).replace(
+    /ffmpeg_checks='[^']*'/,
+    `ffmpeg_checks='${ffmpeg.map(() => check).join(' ')}'`,
+  );
+  const online = join(directory, 'online-computer');
+  await mkdir(online);
+  const installer = join(online, 'install.sh');
+  await writeFile(installer, script);
+  const asked = join(directory, 'asked-for-files');
+  const bin = await brokenNetwork(
+    'files-bin',
+    `while [ $# -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done
+echo "$1" >>"${asked}"
+case $1 in
+  https://repo1.maven.org/*) printf 429; exit 22 ;;
+  *green-fruit-studio/releases*) cat "${built.archive}" >"$out" ;;
+  *ffmpeg* | *ffprobe*) printf %s "${fake}" >"$out" ;;
+  *) cat "${files}/\${1##*/}" >"$out" ;;
+esac`,
+  );
+  const to = join(directory, '拷过去');
+  const user = join(directory, 'moving');
+  for (const [args, expected] of [
+    [['--download', to], '--for darwin-arm64'],
+    [['--download', to, '--for', 'windows'], 'Apple 芯片的 Mac'],
+    [['--for', platform], '要和 --download 一起用'],
+    [['--download', to, '--for', platform === 'linux-x64' ? 'darwin-x64' : 'linux-x64'], '没有给'],
+  ] as const) {
+    const { code, output } = await install(user, [...args], { installer, bin });
+    expect([code, output]).toEqual([1, expect.stringContaining(expected)]);
+  }
+  const args = ['--download', to, '--for', platform];
+  const got = await install(user, args, { installer, bin });
+  expect(got.code, got.output).toBe(0);
+  expect(got.output).toContain('换一个地址下载：maven.aliyun.com');
+  expect(got.output).toContain('执行 sh install.sh，不用联网');
+  const names = [tools.node, tools.postgres, tools.ffmpeg].flatMap((tool) =>
+    tool.files[platform].map(({ url }) => basename(url)),
+  );
+  expect(readdirSync(to).toSorted()).toEqual(
+    ['install.sh', basename(built.archive), ...names].toSorted(),
+  );
+  // 只下载，什么都没有装。再执行一次，下载好的不再下载。
+  expect(readdirSync(user)).toEqual([]);
+  const before = readFileSync(asked, 'utf8');
+  expect((await install(user, args, { installer, bin })).code).toBe(0);
+  expect(readFileSync(asked, 'utf8')).toBe(before);
+
+  // 在新电脑上：不联网，不用写文件在哪里。
+  const offline = { installer: join(to, 'install.sh'), bin: await brokenNetwork('moved-bin') };
+  const old = homeAt(join(directory, 'old-user/.green-fruit'));
+  const first = await install(join(directory, 'old-user'), ['--yes', '--username', 'owner'], {
+    ...offline,
+    input: `${PASSWORD}\n`,
+  });
+  expect(first.code, first.output).toBe(0);
+  expect(first.output).toMatch(/一共下载 0 MB/);
+  const usb = join(directory, 'usb');
+  const { stdout } = await run(join(old.root, 'bin/gfs'), ['move', usb, '--yes']);
+  const backup = /^ {2}(\/.+)$/m.exec(stdout)?.[1] ?? '';
+  const wrong = await install(user, ['--yes', '--from-backup', usb], offline);
+  expect([wrong.code, wrong.output]).toEqual([1, expect.stringContaining('没有 backup.json')]);
+  const moved = await install(user, ['--yes', '--from-backup', backup], offline);
+  expect(moved.code, moved.output).toBe(0);
+  const home = homeAt(join(user, '.green-fruit'));
+  try {
+    expect(moved.output).toContain('恢复好了');
+    expect((await browserOf(home).signIn()).statusCode).toBe(200);
+    expect(existsSync(join(home.root, 'installing')) || existsSync(home.downloads)).toBe(false);
+  } finally {
+    await run(join(home.root, 'bin/gfs'), ['stop']);
+  }
+  // 已经装好的，交给它去恢复。
+  const again = await install(user, ['--yes', '--from-backup', backup], offline);
+  expect(again.code, again.output).toBe(0);
+  expect(again.output).toContain('现在的数据不删');
 });
 
 test.concurrent('下载来的内容不对时删掉，不用它', async () => {

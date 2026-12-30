@@ -1,4 +1,6 @@
 import type { Database } from '@green-fruit/db';
+import { readMinimaxAccess } from '@green-fruit/models/minimax';
+import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   type Character,
   characterChangesSchema,
@@ -7,7 +9,6 @@ import {
   type Reference,
   type ReferenceKind,
   referenceChangesSchema,
-  type Voice,
   type WorkSettings,
 } from '@green-fruit/shared';
 import type { FastifyInstance } from 'fastify';
@@ -23,14 +24,15 @@ import {
 } from '../database-errors.ts';
 import { ApiError } from '../errors.ts';
 import { readReferences, toSummary } from '../references.ts';
-import { VOICES } from '../voices.ts';
+import { findVoice, voiceProblem } from '../voices.ts';
 
 export const idParamsSchema = z.object({ id: z.uuid() });
 
 /** 角色、造型和地点的查看、新建、修改、停用、恢复和删除。 */
-export function settingRoutes(app: FastifyInstance, { db }: { db: Kysely<Database> }) {
-  app.get('/api/voices', async (): Promise<readonly Voice[]> => VOICES);
-
+export function settingRoutes(
+  app: FastifyInstance,
+  { db, runtime }: { db: Kysely<Database>; runtime: ModelRuntime },
+) {
   app.get('/api/works/:id/settings', async (request): Promise<WorkSettings> => {
     const work = await findWork(db, idParamsSchema.parse(request.params).id);
     const locations = await readReferences(db, 'location', { workId: work.id });
@@ -125,11 +127,15 @@ export function settingRoutes(app: FastifyInstance, { db }: { db: Kysely<Databas
     table: 'characters',
     label: '角色',
     find: (id) => findCharacter(db, id),
-    parseChanges: (body) => {
+    parseChanges: async (body) => {
       const { version, saveId, voiceId, ...changes } = characterChangesSchema.parse(body);
-      if (voiceId && !VOICES.some((voice) => voice.id === voiceId)) {
+      const voice = voiceId && findVoice(voiceId);
+      if (voice === undefined && voiceId) {
         throw new ApiError(400, 'invalid_input', '音色列表里没有这个音色，请重新选择');
       }
+      // 现在用不了的不能选，不然要到生成配音时才知道。
+      const problem = voice && voiceProblem(voice, await readMinimaxAccess(db, runtime));
+      if (problem) throw new ApiError(409, 'not_ready', problem);
       return { version, saveId, columns: { ...changes, voice_id: voiceId } };
     },
     explainNameTaken: async (id, body) => {
@@ -152,16 +158,17 @@ export function settingRoutes(app: FastifyInstance, { db }: { db: Kysely<Databas
   }
 }
 
+interface Changes {
+  version: number;
+  saveId: string;
+  columns: Record<string, unknown>;
+}
 interface ItemRoutes<T> {
   table: 'characters' | 'looks' | 'locations';
   label: string;
   find: (id: string) => Promise<T>;
   /** columns 里值为 undefined 的不改。 */
-  parseChanges: (body: unknown) => {
-    version: number;
-    saveId: string;
-    columns: Record<string, unknown>;
-  };
+  parseChanges: (body: unknown) => Changes | Promise<Changes>;
   /** 名称已被使用时，说明撞上了什么。 */
   explainNameTaken?: (id: string, body: unknown) => Promise<ApiError>;
 }
@@ -184,7 +191,7 @@ function existingItemRoutes<T>(
 
   app.patch(url, async (request): Promise<T> => {
     const { id } = idParamsSchema.parse(request.params);
-    const { version, saveId, columns } = parseChanges(request.body);
+    const { version, saveId, columns } = await parseChanges(request.body);
     const result = await db
       .updateTable(table)
       .set({ ...columns, save_id: saveId })

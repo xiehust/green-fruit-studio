@@ -295,6 +295,26 @@ N/A
 | 格式     | mp3、wav、flac 等；返回里有真实时长 [M24]                                             |
 | 限制     | 充值用户每分钟 20 次 [M6]                                                             |
 
+### 两个站点
+
+2026-12-30 核对，接口、参数、回答和错误码写法一样，不一样的只有这些：
+
+| 项目             | 国内站                               | 国际站                                                  |
+| ---------------- | ------------------------------------ | ------------------------------------------------------- |
+| 地址             | `https://api.minimax.cn`             | `https://api.minimax.io`                                |
+| 密钥             | 只在国内站能用                       | 只在国际站能用，用错时是 `1004` 或 `2049`               |
+| hd 价格          | 3.5 元/万字符 [M2]                   | 100 美元/百万字符 [M32]，按 1 美元 = 8 元约 8 元/万字符 |
+| 每分钟（充值后） | 20 次 [M6]                           | 60 次 [M33]                                             |
+| 中文系统音色     | 普通话 58 个，粤语 6 个 [M25]        | 40 个，其中 34 个和国内站相同 [M34]                     |
+| 可用地区         | 协议要求在中国大陆境内，见“使用条款” | 遵守所在国法律                                          |
+
+- 出错时 HTTP 状态码常常仍是 200，要看 `base_resp.status_code` [M35]。
+- `1026` 是台词没有通过审核，还没有合成；`1027` 是做好的声音没有通过。**收不收费，两个站点都没有写。**
+- 没有防重复提交的参数，也没有任务编号，所以没有收到回答就是状态不明，不能自动再交。
+- `extra_info` 里有实际时长 `audio_length`（毫秒）和计费字符数 `usage_characters` [M24]。
+
+### 结论
+
 - 一集 1 分钟按 300 字估算，即 600 字符，hd 一遍约 0.21 元。
 - 先从系统音色里选，不够再用音色设计。不建议复刻真人声音，它需要本人授权。
 - 词级时间戳可以直接用来排完整音轨、写镜头时间和做字幕。
@@ -441,6 +461,10 @@ N/A
 | [M29] | MiniMax H3 Community License（只适用于开源权重） | 未标注                 |
 | [M30] | 文档目录（国际站）                               | 未标注                 |
 | [M31] | H3 亮点功能示例                                  | 未标注                 |
+| [M32] | 按量计费（国际站，2026-12-30 读取）              | 未标注                 |
+| [M33] | 速率限制（国际站，2026-12-30 读取）              | 未标注                 |
+| [M34] | 系统音色列表（国际站，2026-12-30 读取）          | 未标注                 |
+| [M35] | 错误码（两个站点，2026-12-30 读取）              | 未标注                 |
 
 [M1]: https://platform.minimax.cn/docs/api-reference/video-generation-v2-create
 [M2]: https://platform.minimax.cn/docs/pricing/overview
@@ -473,3 +497,7 @@ N/A
 [M29]: https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE
 [M30]: https://platform.minimax.io/docs/llms.txt
 [M31]: https://platform.minimax.cn/docs/guides/video-prompt
+[M32]: https://platform.minimax.io/docs/pricing/overview
+[M33]: https://platform.minimax.io/docs/guides/rate-limits
+[M34]: https://platform.minimax.io/docs/guides/speech-voice-management
+[M35]: https://platform.minimax.io/docs/api-reference/errorcode

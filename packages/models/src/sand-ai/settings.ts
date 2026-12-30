@@ -1,4 +1,5 @@
-import { MACHINE_WAIT_MINUTES } from '@green-fruit/shared';
+import { MACHINE_WAIT_MINUTES, MINIMAX_SITES, type MinimaxSite } from '@green-fruit/shared';
+import { MINIMAX } from '../minimax/sites.ts';
 import { bareHost, isAllowed } from '../text/address.ts';
 import { type TextRuntime, textRuntimeFromEnv } from '../text/store.ts';
 
@@ -25,6 +26,12 @@ export interface ModelRuntime extends TextRuntime {
     /** 批量任务最多等多少小时，到时没有做完就算过期，不收费。 */
     batchHours: number;
   };
+  minimax: {
+    /** 每个站点的接口地址。密钥只会发到这里。 */
+    baseUrls: Record<MinimaxSite, string>;
+    /** 每分钟最多合成几次。只在测试时改，平常照站点的。 */
+    requestsPerMinute: number | null;
+  };
   /** 自己部署的 MAGI-2。地址由主人在网页里填，存在 providers 表。 */
   selfHosted: {
     /** 单个任务隔多久查一次。只在测试时改。 */
@@ -37,13 +44,21 @@ export interface ModelRuntime extends TextRuntime {
 /** 从环境变量读取。接口服务和后台任务进程用同一份配置，写错时抛出，拒绝启动。 */
 export function modelRuntimeFromEnv(env: NodeJS.ProcessEnv = process.env): ModelRuntime {
   const runtime = textRuntimeFromEnv(env);
-  const baseUrl = env.SAND_AI_BASE_URL || DEFAULT_BASE_URL;
-  const url = URL.parse(baseUrl);
-  if (!url || url.origin !== baseUrl || !canUse(url, runtime)) {
+  const fixedUrl = (name: string, official: string) => {
+    const value = env[name] || official;
+    const url = URL.parse(value);
+    if (url && url.origin === value && canUse(url, runtime)) return value;
     throw new Error(
-      'SAND_AI_BASE_URL 只在测试时使用，要写成 https://主机，不带路径。用 http 的本机地址时，还要在 MODEL_ALLOWED_HOSTS 里放行',
+      `${name} 只在测试时使用，要写成 https://主机，不带路径。用 http 的本机地址时，还要在 MODEL_ALLOWED_HOSTS 里放行`,
     );
-  }
+  };
+  const baseUrl = fixedUrl('SAND_AI_BASE_URL', DEFAULT_BASE_URL);
+  const minimaxUrls = MINIMAX_SITES.map((site) => [
+    site,
+    fixedUrl(`MINIMAX_${site.toUpperCase()}_BASE_URL`, MINIMAX[site].baseUrl),
+  ]);
+  const requestsPerMinute = Number(env.MINIMAX_REQUESTS_PER_MINUTE || 0);
+  if (!(requestsPerMinute >= 0)) throw new Error('MINIMAX_REQUESTS_PER_MINUTE 必须是大于 0 的数');
   const extra = (env.SAND_AI_DOWNLOAD_DOMAINS ?? '')
     .split(',')
     .map((domain) => domain.trim().toLowerCase())
@@ -67,6 +82,10 @@ export function modelRuntimeFromEnv(env: NodeJS.ProcessEnv = process.env): Model
   if (!(giveUpMs >= 0)) throw new Error('SELF_HOSTED_GIVE_UP_MS 必须是大于 0 的毫秒数');
   return {
     ...runtime,
+    minimax: {
+      baseUrls: Object.fromEntries(minimaxUrls),
+      requestsPerMinute: requestsPerMinute || null,
+    },
     selfHosted: {
       pollIntervalMs: selfHostedPollMs,
       giveUpAfterMs: {
