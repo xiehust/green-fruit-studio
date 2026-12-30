@@ -5,6 +5,7 @@ export {
   migrateExactly,
   migrateToLatest,
   readAppliedMigrations,
+  unknownAmong,
 } from './migrate.ts';
 export type {
   AgentActivitiesTable,

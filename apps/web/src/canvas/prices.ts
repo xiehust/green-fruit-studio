@@ -109,7 +109,10 @@ export function priceOf(quote: FillQuote, sceneId?: string): FillPrice | null {
   let hasFree = false;
   const items = quote.items.filter((item) => item.included && isHere(item));
   for (const { speech, video } of items) {
-    if (speech) totals[speech.simulated ? 'simulated' : 'real'] += speech.cents;
+    if (speech) {
+      totals.simulated += speech.cents - speech.real.cents;
+      totals.real += speech.real.cents;
+    }
     if (video?.free) hasFree = true;
     if (video) totals[video.simulated ? 'simulated' : 'real'] += video.cents * video.candidates;
   }

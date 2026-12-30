@@ -9,19 +9,35 @@ export type TextProtocol = (typeof TEXT_PROTOCOLS)[number];
 /** 视频模型的接口。模型是固定的，不用另外添加。每种最多一个供应商。官方的地址也是固定的，自部署的由人填。 */
 export const VIDEO_PROTOCOLS = ['sand_ai', 'self_hosted_magi'] as const;
 export type VideoProtocol = (typeof VIDEO_PROTOCOLS)[number];
-/** 供应商用哪种接口。 */
-export const PROTOCOLS = [...TEXT_PROTOCOLS, ...VIDEO_PROTOCOLS] as const;
+/** 供应商用哪种接口。MiniMax 现在用来配音，以后出图、出视频也用同一个供应商和密钥。 */
+export const PROTOCOLS = [...TEXT_PROTOCOLS, ...VIDEO_PROTOCOLS, 'minimax'] as const;
 export type Protocol = (typeof PROTOCOLS)[number];
 export const isVideoProtocol = (protocol: Protocol): protocol is VideoProtocol =>
   (VIDEO_PROTOCOLS as readonly string[]).includes(protocol);
+/** 模型写在程序里，不用另外添加。这样的供应商每种最多一个，也不能改成别的接口。 */
+export const hasFixedModels = (protocol: Protocol): protocol is VideoProtocol | 'minimax' =>
+  isVideoProtocol(protocol) || protocol === 'minimax';
 /** 接口地址是固定的，由程序填，不发给界面填。 */
-export const hasFixedUrl = (protocol: Protocol) => protocol === 'sand_ai';
+export const hasFixedUrl = (protocol: Protocol) => protocol === 'sand_ai' || protocol === 'minimax';
+/** 要选区域或站点的。 */
+export const hasRegion = (protocol: Protocol) => protocol === 'bedrock' || protocol === 'minimax';
+
+/** MiniMax 有两个站点：账号、密钥、价格和音色都不一样，密钥不能混用。存在供应商的 region 里。 */
+export const MINIMAX_SITES = ['cn', 'intl'] as const;
+export type MinimaxSite = (typeof MINIMAX_SITES)[number];
+export const MINIMAX_SITE_LABELS: Record<MinimaxSite, string> = { cn: '国内站', intl: '国际站' };
+/** 选站点时要知道的，见 docs/research/minimax-api.md 的“使用条款”。 */
+export const MINIMAX_SITE_NOTES: Record<MinimaxSite, string> = {
+  cn: '国内站（platform.minimax.cn）的协议要求在中国大陆境内使用，不含香港、澳门和台湾。请求是从装 studio 的这台电脑发出的。',
+  intl: '国际站（platform.minimax.io）按美元收费，配音比国内站贵一倍多。协议要求遵守所在国家的法律。',
+};
 export const PROTOCOL_LABELS: Record<Protocol, string> = {
   openai: 'OpenAI 兼容',
   anthropic: 'Anthropic Messages',
   bedrock: 'Amazon Bedrock',
   sand_ai: 'Sand.ai（MAGI-2 视频）',
   self_hosted_magi: '自部署 MAGI-2',
+  minimax: 'MiniMax（配音）',
 };
 
 /** 怎样证明身份。bearer 是 Authorization: Bearer，aws 是服务器自己的 AWS 身份。 */
@@ -40,6 +56,7 @@ export const PROTOCOL_AUTH_METHODS: Record<Protocol, readonly AuthMethod[]> = {
   bedrock: ['aws', 'bearer'],
   sand_ai: ['bearer'],
   self_hosted_magi: ['none', 'bearer'],
+  minimax: ['bearer'],
 };
 export const needsKey = (auth: AuthMethod) => auth === 'bearer' || auth === 'x_api_key';
 
@@ -112,13 +129,13 @@ const providerFields = {
   name: nameSchema,
   protocol: z.enum(PROTOCOLS, '请选择接口类型'),
   auth: z.enum(AUTH_METHODS, '请选择鉴权方式'),
-  /** 接口地址。Bedrock 不填，由区域决定；Sand.ai 也不填，地址是固定的。 */
+  /** 接口地址。Bedrock 不填，由区域决定；Sand.ai 和 MiniMax 也不填，地址是固定的。 */
   baseUrl: textSchema().max(500, '接口地址最多 500 个字符').nullable(),
-  /** 只有 Bedrock 填。 */
+  /** Bedrock 填区域，MiniMax 填站点。 */
   region: z
     .string()
     .trim()
-    .regex(/^[a-z]{2,4}(-[a-z]{2,12}){1,3}-\d{1,2}$/, '区域的写法不对，例如 us-east-1')
+    .regex(/^(cn|intl|[a-z]{2,4}(-[a-z]{2,12}){1,3}-\d{1,2})$/, '区域的写法不对，例如 us-east-1')
     .nullable(),
   /** 只写入，不会再返回。 */
   key: keySchema,
@@ -213,7 +230,7 @@ export interface ConnectionTest {
   testedAt: string;
 }
 
-/** 测试视频供应商的结果。官方的只查余额，自部署的只看有没有这个模型，都不花钱。 */
+/** 测试模型固定的供应商。Sand.ai 只查余额，自部署的只看有没有这个模型，MiniMax 只查音色，都不花钱。 */
 export interface VideoProviderTest {
   ok: boolean;
   message: string;

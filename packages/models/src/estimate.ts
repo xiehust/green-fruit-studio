@@ -14,7 +14,7 @@ import {
 import { IMAGE_MODELS } from './image.ts';
 import { MINIMAX_H3 } from './minimax-h3.ts';
 import { billedSeconds } from './regroup.ts';
-import { SPEECH_28_HD } from './speech.ts';
+import { SIMULATED_SPEECH } from './speech.ts';
 import { modeOf, type VideoModel } from './video.ts';
 
 /** 用这个视频模型时，生成段的上下限。 */
@@ -62,7 +62,8 @@ export function estimateEpisode(
   );
   const seconds = lengths.reduce((sum, one) => sum + one, 0);
   const speech = linesOf(content).reduce(
-    (sum, line) => sum + SPEECH_28_HD.cents(SPEECH_28_HD.characters(lineText(source, line))),
+    (sum, line) =>
+      sum + SIMULATED_SPEECH.cents(SIMULATED_SPEECH.characters(lineText(source, line))),
     0,
   );
   // 每个角色一套三视图，三张画在一起，按一张收费；每个地点一张，每个镜头一张画面稿。

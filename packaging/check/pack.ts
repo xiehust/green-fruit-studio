@@ -7,8 +7,8 @@ import { build } from 'vite';
 import { PLATFORMS } from '../../apps/cli/src/tools.ts';
 
 /**
- * 打出检查用的压缩包：npm run package:check。里面有同一份程序的旧、新两个版本号，用来检查更新；插件；还有
- * 检查的步骤。平常打两种 Mac 的，后面可以写别的系统。
+ * 打出检查用的压缩包：npm run package:check。里面有同一份程序的旧、新两个版本号，用来检查更新；插件；在这台机器上
+ * 做的一份“搬走”的，用来检查换电脑；还有检查的步骤。平常打两种 Mac 的，后面可以写别的系统。
  */
 const ROOT = resolve(import.meta.dirname, '../..');
 const run = promisify(execFile);
@@ -23,6 +23,7 @@ const work = await mkdtemp(join(tmpdir(), 'gf-check-'));
 try {
   const top = join(work, 'gfs-check');
   const web = join(work, 'web');
+  await mkdir(join(top, 'moved'), { recursive: true });
   await run('npx', ['vite', 'build', 'apps/web', '--outDir', web], { cwd: ROOT });
   const commit = (await run('git', ['rev-parse', '--short', 'HEAD'], { cwd: ROOT })).stdout.trim();
   const pack = (name: string, version: string) =>
@@ -37,6 +38,11 @@ try {
   await Promise.all([
     pack('old', `2000.01.01-0000-${commit}`),
     pack('new', `2000.01.02-0000-${commit}`),
+    // 数据库也用 studio 自带的，这台机器上不用有 Docker。
+    run('npx', ['vitest', 'run', '--config', 'packaging/check/vitest.config.ts'], {
+      cwd: ROOT,
+      env: { ...process.env, TEST_POSTGRES: 'bundled', MOVED_TO: join(top, 'moved') },
+    }),
   ]);
   // 依赖都打进同一个文件，那台电脑上只有装好的 Node。
   await build({

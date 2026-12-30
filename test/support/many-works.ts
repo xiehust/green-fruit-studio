@@ -1,5 +1,10 @@
 import type { Database } from '@green-fruit/db';
-import { SPEECH_MODEL, type SpeechInput, snapshotHash, type VideoInput } from '@green-fruit/models';
+import {
+  SIMULATED_SPEECH,
+  type SpeechInput,
+  snapshotHash,
+  type VideoInput,
+} from '@green-fruit/models';
 import { type Kysely, sql } from 'kysely';
 import { readSegments } from '../../apps/api/src/segments.ts';
 
@@ -134,7 +139,7 @@ async function insertJobs(
     kind === 'video'
       ? (['video/mp4', 6000, 250, 768, 'realtime'] as const)
       : (['audio/wav', 1800, 1, null, null] as const);
-  const model = kind === 'video' ? 'MiniMax-H3' : SPEECH_MODEL.model;
+  const model = kind === 'video' ? 'MiniMax-H3' : SIMULATED_SPEECH.model;
   for (let from = 0; from < jobs.length; from += 1000) {
     const batch = JSON.stringify(jobs.slice(from, from + 1000));
     await sql`
