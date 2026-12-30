@@ -14,7 +14,7 @@ interface SpeechBody {
   output_format: string;
   aigc_watermark: boolean;
 }
-type Answer = { status: number; body: unknown };
+type Answer = { status: number; body: unknown; type?: string; location?: string };
 /** 换掉一次回答。proceed 按平常的规则处理，返回它本来会回答的内容。 */
 type Override = (call: { response: ServerResponse; proceed: () => Answer }) => Answer | undefined;
 
@@ -106,8 +106,11 @@ export async function startMinimax({
     const said = override ? override({ response, proceed }) : proceed();
     // 换掉的那一次可以一直不回答。
     if (!said) return;
-    response.writeHead(said.status, { 'content-type': 'application/json' });
-    response.end(JSON.stringify(said.body));
+    response.writeHead(said.status, {
+      'content-type': said.type ?? 'application/json',
+      ...(said.location ? { location: said.location } : {}),
+    });
+    response.end(said.type ? said.body : JSON.stringify(said.body));
   });
   server.listen(port, '127.0.0.1');
   await once(server, 'listening');

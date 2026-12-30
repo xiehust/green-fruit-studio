@@ -265,6 +265,29 @@ test('agent 提了之后换了音色或站点：不照旧的批准', async () =>
   expect(await realJobs()).toEqual([]);
 });
 
+test('一次里有真的也有模拟的：agent 说清楚哪些不花钱；又有人换成真的，批准页写明', async () => {
+  await add();
+  const story = await me.newReadyShot({ texts: ['我来了。'] });
+  await useVoice(story.shot, BOTH);
+  const other = await me.newCharacter(story.work.id, '陆沉');
+  expect((await tryVoice(other.id, 'simulated:young-man-warm')).statusCode).toBe(200);
+  const [line] = story.shot.lines;
+  const second = await me.saveShot(await me.newShot(story.scene.id), {
+    cast: story.shot.cast,
+    action: '转身',
+    lines: [{ ...line, id: randomUUID(), characterId: other.id, text: '好。', offscreen: true }],
+  });
+  const agent = await connectAgent(studio);
+  const said = await agent.use('generate', {
+    scope: { kind: 'segments', ids: [story.shot.segment.id, second.segment.id] },
+    ...WORDS,
+  });
+  expect(said.text).toContain('一共 0.01 元，真的花钱。里面镜头 2 的 1 句配音是模拟的，不花钱');
+  expect((await tryVoice(other.id, BOTH)).statusCode).toBe(200);
+  const now = (await me.send('GET', `/api/approvals/${said.data.approvalId}`)).json<Approval>();
+  expect(now.changes.join()).toContain('镜头 2：换了音色，多了 1 句真的配音，会花钱');
+});
+
 test('主人给过额度的，配音直接从额度里花；用模拟音色的不碰额度', async () => {
   await add();
   const agent = await connectAgent(studio);
