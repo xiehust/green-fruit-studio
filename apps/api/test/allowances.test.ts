@@ -391,6 +391,23 @@ test('一起取消时，图片太忙被拒绝过的不当成没有花钱，留�
   expect((await me.readJob(busy)).costCents).toBe((jobs[0]?.estimated_cents ?? 0) * 2);
 });
 
+test('一起取消时正好在交的图，也记下要取消，不写成已经交上去了', async () => {
+  await chooseImages(me);
+  await chooseTextModel(me, { baseUrl: 'https://models.example.com/v1' });
+  const { work, look } = await me.newReadyShot();
+  await give(work.id, terms(50_000));
+  await agent.use('generate', { images: [{ lookId: look.id, count: 2 }], ...WORDS });
+  await studio.pool.query(`
+    update jobs set status = 'succeeded', cost_state = 'settled' where kind = 'image_prompt';
+    update jobs set final_input = input where kind = 'image'`);
+  const [sending] = (await realJobs()).filter(({ kind }) => kind === 'image');
+  await transitions.startSubmitting(studio.db, sending?.id ?? '');
+  expect(await cancelUnsent(work.id)).toEqual({
+    ...{ cancelled: 1, submitting: 1, submitted: 0, submittedCents: 0, unknown: 0, ended: 0 },
+  });
+  expect((await me.readJob(sending?.id ?? '')).cancelRequested).toBe(true);
+});
+
 test('顺手再加一笔：期限照页面上写的来；加之前别处改过、收回了，就不批准也不加', async () => {
   const { workId, shots } = await newShots(2);
   const expiresAt = new Date(Date.now() + 5 * 24 * 60 * 60_000).toISOString();

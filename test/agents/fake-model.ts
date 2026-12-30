@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { ToolResult } from '../../apps/api/src/agent/index.ts';
-import { readResult, type Said } from '../support/agent.ts';
+import { readResult, type Said } from '../support/agent-result.ts';
 
 /** 一家的说法：MCP 工具在它那里叫什么，它把结果怎样写进下一次请求。 */
 type Vendor = 'anthropic' | 'openai';

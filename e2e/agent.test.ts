@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 import { type Browser, expect, type Page, test } from '@playwright/test';
 import { AgentDoor } from '../apps/cli/src/agent-door.ts';
-import { readResult } from '../test/support/agent.ts';
+import { readResult } from '../test/support/agent-result.ts';
 import { correctAnswer, MARKED_SCRIPTS } from '../test/support/marked-scripts.ts';
 import { checkAccessibility, THEMES, theme } from './accessibility.ts';
 import { SAND_AI_KEY, setStep } from './sand-ai.ts';

@@ -165,10 +165,10 @@ async function build(platform: Platform, version: string, out: string): Promise<
     await mkdir(stage);
     await copySources(stage);
     await installDependencies(stage, platform);
-    await writeFile(
-      join(stage, 'THIRD_PARTY_LICENSES'),
-      collectLicenses(join(stage, 'node_modules')),
-    );
+    const licenses = collectLicenses(join(stage, 'node_modules'), platform);
+    await writeFile(join(stage, 'THIRD_PARTY_LICENSES'), licenses);
+    // 网页的“关于”里打开的是这一份。
+    await writeFile(join(stage, 'apps/web/dist/licenses/third-party.txt'), licenses);
     await writeFile(
       join(stage, 'release.json'),
       `${JSON.stringify({ version, platform }, null, 2)}\n`,

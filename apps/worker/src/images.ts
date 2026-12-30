@@ -52,19 +52,23 @@ export async function generateImage(
     generated = await vendor.generate({ ...input, jobId: job.id, image });
   } catch (error) {
     const reason = messageOf(error);
-    await persist(`任务 ${job.id} 的提交结果`, () => {
+    await persist(`任务 ${job.id} 的提交结果`, async () => {
       if (error instanceof RejectedError) return transitions.fail(db, sent, reason);
       if (error instanceof BusyError) {
         // 由人决定再试的，重新从第一次数起。
         const wait = BUSY_RETRIES[job.busy_refusals % (BUSY_RETRIES.length + 1)];
         const delayMs = wait === undefined ? null : wait * context.retryMs;
-        return transitions.refuseBusy(db, sent, reason, delayMs);
+        await transitions.refuseBusy(db, sent, reason, delayMs);
+        // 提交的时候要求过取消：不再试。太忙的可能扣过费，停下等人决定。
+        return transitions.cancelUnsent(db, job.id);
       }
       if (error instanceof RetryLaterError) {
         const waitedMs = Date.now() - (job.refused_since?.getTime() ?? Date.now());
-        return waitedMs > REFUSED_RETRIES * context.retryMs
-          ? transitions.fail(db, sent, `${reason}。${GIVEN_UP}`)
-          : transitions.returnToQueue(db, sent, reason, backoff(context, job.attempts));
+        if (waitedMs > REFUSED_RETRIES * context.retryMs) {
+          return transitions.fail(db, sent, `${reason}。${GIVEN_UP}`);
+        }
+        await transitions.returnToQueue(db, sent, reason, backoff(context, job.attempts));
+        return transitions.cancelUnsent(db, job.id);
       }
       if (error instanceof NoImageError) {
         return transitions.failCharged(db, sent, reason, job.estimated_cents);
