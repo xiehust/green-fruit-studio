@@ -29,6 +29,7 @@ import {
 import type { Kysely, Selectable } from 'kysely';
 import { ApiError } from './errors.ts';
 import { readVideoDefault, readVideoModels } from './video-models.ts';
+import { countRealVoices, SPEECH_MODELS } from './voices.ts';
 
 export type ProviderRow = Selectable<ProvidersTable>;
 type ModelRow = Selectable<TextModelsTable>;
@@ -54,6 +55,7 @@ export async function readModelSettings(
     imageModels: IMAGE_MODELS.map(toImageModel),
     videoModels: await readVideoModels(db, runtime),
     videoDefault: await readVideoDefault(db),
+    speech: { models: SPEECH_MODELS, characters: await countRealVoices(db) },
     works,
   };
 }

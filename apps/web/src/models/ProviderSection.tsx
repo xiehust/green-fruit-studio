@@ -1,5 +1,7 @@
 import {
   AUTH_METHOD_LABELS,
+  MINIMAX_SITE_LABELS,
+  type MinimaxSite,
   type ModelSettings,
   needsKey,
   PICTURE_PURPOSES,
@@ -97,13 +99,15 @@ export function ProviderSection({ kind, provider, settings, refresh, open, searc
   async function setDisabled(what: Item, disable: boolean) {
     const uses = allUses(what.uses);
     const isVideo = what.label === '供应商' && kind === 'video';
-    if (disable && (uses || isVideo)) {
+    const isSpeech = what.label === '供应商' && kind === 'speech';
+    if (disable && (uses || isVideo || isSpeech)) {
       const confirmed = await confirm({
         title: `停用${what.label}“${what.name}”？`,
         body: [
           uses && `会影响：${uses}。停用后都不能用，直到恢复它或换一个；不会自动换成模拟模型。`,
           isVideo &&
             '单独选了它的镜头也不能再生成。还在排队、没有发给供应商的视频会马上结束，不花钱；已经提交的照常查询和下载。',
+          isSpeech && '还在排队、没有发给供应商的配音会马上结束，不花钱。做好的配音照样能用。',
         ]
           .filter(Boolean)
           .join(''),
@@ -172,7 +176,9 @@ export function ProviderSection({ kind, provider, settings, refresh, open, searc
       ? `测试会用“${testModel?.name}”发一到三次很短的请求，按供应商的价格收一点点钱，通常不到一分。`
       : provider.protocol === 'self_hosted_magi'
         ? '测试只看连不连得上、机器上有没有 MAGI-2，不生成。'
-        : '测试只查一次账户余额，不花钱。';
+        : kind === 'speech'
+          ? '测试只查一次有哪些音色，看密钥能不能用，不花钱。'
+          : '测试只查一次账户余额，不花钱。';
   const test = (model: TextModelSettings) => {
     setKept(null);
     void startTest(model.id);
@@ -206,7 +212,7 @@ export function ProviderSection({ kind, provider, settings, refresh, open, searc
           <p className="muted">
             {[
               PROTOCOL_LABELS[provider.protocol],
-              provider.baseUrl ?? provider.region,
+              describeAddress(provider),
               needsKey(provider.auth)
                 ? `密钥${describeKey(provider.key)}`
                 : AUTH_METHOD_LABELS[provider.auth],
@@ -219,7 +225,7 @@ export function ProviderSection({ kind, provider, settings, refresh, open, searc
             disabled={testing || busy || cannotTest !== null}
             aria-describedby={noteId}
             onClick={() => {
-              if (kind === 'video') void balance.run();
+              if (kind !== 'text') void balance.run();
               else if (testModel) test(testModel);
             }}
           >
@@ -301,7 +307,7 @@ export function ProviderSection({ kind, provider, settings, refresh, open, searc
       {kind === 'text' && (
         <TestResult provider={provider.name} model={shown} testing={isHere(testingId)} now={now} />
       )}
-      {kind === 'video' && <BalanceResult {...balance} />}
+      {(kind === 'video' || kind === 'speech') && <BalanceResult {...balance} />}
       {kind === 'text' && (
         <ModelTable
           provider={provider}
@@ -320,11 +326,16 @@ export function ProviderSection({ kind, provider, settings, refresh, open, searc
       )}
       {kind === 'image' && <ImageModels provider={provider} settings={settings} />}
       {kind === 'video' && <VideoModels provider={provider} settings={settings} />}
+      {kind === 'speech' && <SpeechModels provider={provider} settings={settings} />}
     </section>
   );
 }
 
-/** 查一次视频供应商的余额。结果不保存，换了密钥之后以前的不算。 */
+/** MiniMax 写站点，地址是固定的，不用看。 */
+const describeAddress = ({ protocol, baseUrl, region }: Provider) =>
+  protocol === 'minimax' ? MINIMAX_SITE_LABELS[region as MinimaxSite] : (baseUrl ?? region);
+
+/** 查一次模型固定的供应商，例如余额。结果不保存，换了密钥之后以前的不算。 */
 function useBalance(provider: Provider) {
   const [testing, setTesting] = useState(false);
   const [problem, setProblem] = useState('');
@@ -443,6 +454,40 @@ function ImageModels({ provider, settings }: { provider: Provider; settings: Mod
           </>
         )}
       </p>
+    </section>
+  );
+}
+
+/** 配音的模型也是固定的，用哪个声音在角色的页面选。 */
+function SpeechModels({ provider, settings }: { provider: Provider; settings: ModelSettings }) {
+  const models = settings.speech.models.filter(
+    ({ protocol, site }) => protocol === provider.protocol && site === provider.region,
+  );
+  return (
+    <section className="models-part" aria-label={`${provider.name} 的配音模型`}>
+      <PanelHeader heading="h4" title="配音模型" note="单价来自官方价目，不用自己填" />
+      <table className="table models-table">
+        <thead>
+          <tr>
+            <th>模型</th>
+            <th>单价</th>
+            <th>音色</th>
+            <th>最快</th>
+          </tr>
+        </thead>
+        <tbody>
+          {models.map((model) => (
+            <tr key={model.label}>
+              <td>
+                <strong>{model.label}</strong>
+              </td>
+              <td>{model.priceNote}</td>
+              <td className="nowrap">{model.voices} 个</td>
+              <td className="nowrap">每分钟 {model.requestsPerMinute} 句</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </section>
   );
 }

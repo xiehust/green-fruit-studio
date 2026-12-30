@@ -28,9 +28,11 @@ export interface Voice {
 /** 一个真实音色的试听：同一句话，做过一次之后全部作品共用，再听不花钱。 */
 export interface VoiceSample {
   /** 做好了的。还没有做过时为 null。 */
-  result: { mediaId: string; durationMs: number } | null;
+  result: { mediaId: string; durationMs: number; requestId: string } | null;
   /** 还没有结果的那一次，或者等人处理的。 */
-  pending: { jobId: string; workId: string; status: JobStatus } | null;
+  pending: { jobId: string; workId: string; status: JobStatus; requestId: string } | null;
+  /** 最近一次没有做成的原因。之后又做成、或者正在做的，为空。 */
+  problem: string;
   /** 做一次多少分。 */
   cents: number;
   /** 提交时带上，价格变了就不提交。现在不能做时为 null。 */

@@ -17,6 +17,7 @@ import {
   Languages,
   type LucideIcon,
   MapPin,
+  Mic,
   Plus,
   UserRound,
   Video,
@@ -39,11 +40,13 @@ import {
   defaultVideoModel,
   isImageBroken,
   isOff,
+  isSpeechBroken,
   isTextBroken,
   KIND_LABELS,
   kindsOf,
   type ModelKind,
   purposeOf,
+  speechProvider,
 } from './kinds.ts';
 import { formatUnitPrice, priceNoticeId } from './ModelForm.tsx';
 import { suspectPrice } from './unit-price.ts';
@@ -61,13 +64,17 @@ export function PurposeCards({ kind, settings, onChanged }: CardProps & { kind: 
   return (
     <section className="purposes" aria-labelledby="purposes-title">
       <header className="section-title">
-        <h2 id="purposes-title">每个用途用哪个模型</h2>
-        <span className="muted">
-          {kind === 'video' ? '选了马上生效' : '选了马上生效，不影响已经做好的'}
-        </span>
+        <h2 id="purposes-title">{kind === 'speech' ? '现在怎样' : '每个用途用哪个模型'}</h2>
+        {kind !== 'speech' && (
+          <span className="muted">
+            {kind === 'video' ? '选了马上生效' : '选了马上生效，不影响已经做好的'}
+          </span>
+        )}
       </header>
       <div className="purpose-cards">
-        {kind === 'video' ? (
+        {kind === 'speech' ? (
+          <SpeechCard settings={settings} />
+        ) : kind === 'video' ? (
           <VideoCard settings={settings} onChanged={onChanged} />
         ) : (
           purposes.map((one) =>
@@ -134,6 +141,34 @@ function Card({
       <Problem text={problem} />
       {children}
     </section>
+  );
+}
+
+/** 配音没有要选的：用真的还是模拟的，由每个角色的音色决定。 */
+function SpeechCard({ settings }: { settings: ModelSettings }) {
+  const provider = speechProvider(settings);
+  const { characters } = settings.speech;
+  return (
+    <Card
+      title="角色的配音"
+      what="每个角色固定用一个音色。真的声音做好之后，视频可以照着它对口型。"
+      icon={Mic}
+      state={!provider ? SIMULATED : isSpeechBroken(provider) ? UNUSABLE : USABLE}
+      busy={false}
+      problem=""
+    >
+      {provider ? (
+        <p>
+          到作品的“设定”里打开角色，就能选真的音色，也能先试听。
+          {characters > 0 ? `现在有 ${characters} 个角色用真的音色。` : '还没有角色用真的音色。'}
+        </p>
+      ) : (
+        <>
+          <p>现在只有模拟的提示音，不是说话。也可以在镜头里上传自己的录音，不花钱。</p>
+          <AddFirst kind="speech" settings={settings} />
+        </>
+      )}
+    </Card>
   );
 }
 

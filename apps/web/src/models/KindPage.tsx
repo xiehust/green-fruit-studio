@@ -8,7 +8,7 @@ import { ButtonLink } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { Notice } from '../ui/Notice.tsx';
 import { defaultModelId, describeReturn, returnPath } from './describe.ts';
-import { KIND_LABELS, kindsOf, type ModelKind } from './kinds.ts';
+import { isSpeechBroken, KIND_LABELS, kindsOf, type ModelKind, speechProvider } from './kinds.ts';
 import { ProviderMark } from './ProviderMark.tsx';
 import { ProviderSection } from './ProviderSection.tsx';
 import { PurposeCards } from './PurposeCards.tsx';
@@ -38,7 +38,9 @@ export function KindPage({
       <PurposeCards kind={kind} settings={settings} onChanged={refresh} />
       <section className="purposes" aria-labelledby="providers-title">
         <header className="section-title">
-          <h2 id="providers-title">{label}供应商和模型</h2>
+          <h2 id="providers-title">
+            {label}供应商{kind === 'speech' ? '' : '和模型'}
+          </h2>
           <div className="section-actions">
             <ButtonLink to={{ pathname: `/models/${kind}/new`, search }} size="small" icon={Plus}>
               添加供应商
@@ -77,6 +79,11 @@ export function KindPage({
   );
 }
 
+const speechReady = (settings: ModelSettings) => {
+  const provider = speechProvider(settings);
+  return provider !== undefined && !isSpeechBroken(provider);
+};
+
 /** 从别的页面过来设置的，设置好了就告诉他可以回去。 */
 function Ready({
   kind,
@@ -99,6 +106,7 @@ function Ready({
     video:
       settings.videoModels.some(({ simulated, available }) => !simulated && available) &&
       '现在可以选真实的视频模型了。',
+    speech: speechReady(settings) && '现在可以给角色选真的音色了，选好之后生成的配音就是真的声音。',
   };
   if (!done[kind]) return null;
   return (
@@ -151,6 +159,7 @@ const SIMULATED_NOTES: Record<ModelKind, string> = {
   text: '只认剧本的格式，按“场”和台词的写法拆。不理解剧情，画面描述直接照抄原文。',
   image: '不会真的画，出来的图只用来试流程。',
   video: '出来的是写着“模拟画面”的画面，不代表真实效果。',
+  speech: '出来的是起伏的单音，不是说话，时长按字数算。',
 };
 
 function SimulatedModel({ kind }: { kind: ModelKind }) {
