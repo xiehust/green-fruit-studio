@@ -184,12 +184,24 @@ export async function applyUndo(
         // 已经由主人删掉了，正是要的结果。
         if (now === null) break;
         if (now === seen && (await remove({ db, call }, what, id))) break;
-        if (kind === 'create') throw moved(what, '建好之后又改过，或者已经用上了');
+        if (kind === 'create') throw moved(what, await whyKept(db, what, id));
         kept.push(`${LABELS[what]}“${await nameOf(db, what, id)}”`);
       }
     }
   }
   return kept;
+}
+
+/** 新建的为什么不能删。成片页离得远，主人不一定想得到是那里，所以写明。 */
+async function whyKept(db: Kysely<Database>, what: Creatable, id: string): Promise<string> {
+  if (what === 'episodes') {
+    const find = (table: 'exports' | 'final_cuts') =>
+      db.selectFrom(table).select('episode_id').where('episode_id', '=', id).limit(1).execute();
+    const kept = '改回去会一起删掉';
+    if ((await find('exports')).length > 0) return `在成片页导出过，${kept}`;
+    if ((await find('final_cuts')).length > 0) return `在成片页配过裁切、字幕或音乐，${kept}`;
+  }
+  return '建好之后又改过，或者已经用上了';
 }
 
 /** 换回原来的分法，也换回那时用的模型，可能从模拟或自己部署的变回花钱的，要主人看过才做。 */

@@ -515,7 +515,11 @@ test('主人导出过的一集，不会因为改回去就一起删掉', async ()
   const { fingerprint } = (await me.send('GET', `${url}/final`)).json();
   const body = { requestId: crypto.randomUUID(), fingerprint };
   expect((await me.send('POST', `${url}/exports`, { body })).statusCode).toBe(201);
-  expect((await undo(id)).statusCode).toBe(409);
+  const refused = await undo(id);
+  expect([refused.statusCode, refused.json().message]).toEqual([
+    409,
+    expect.stringContaining('这一集在成片页导出过'),
+  ]);
   expect((await me.send('GET', `${url}/exports`)).json().exports).toHaveLength(1);
 });
 
@@ -528,7 +532,7 @@ test('主人配过字幕的一集、放过音乐的作品，不会因为改回�
   const refused = await undo(id);
   expect([refused.statusCode, refused.json().message]).toEqual([
     409,
-    expect.stringContaining('没有改回去'),
+    '这一集在成片页配过裁切、字幕或音乐，改回去会一起删掉，没有改回去',
   ]);
   expect((await me.send('GET', url)).json().cut).toMatchObject({ version: 2, fadesIn: true });
 
