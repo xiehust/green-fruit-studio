@@ -16,8 +16,9 @@ export interface NotesCheck {
 const RANGE = /(\d{1,7})\s?[-–—~～至到]\s?(\d{1,7})\s?行/g;
 const QUOTE = /(\d{1,7})\s?行[^“「『"\d]{0,8}[“「『"]([^”」』"]{2,300})[”」』"]/g;
 const ANY_QUOTE = /[“「『"][^”」』"]{2,300}[”」』"]/g;
-/** 新的一章，或者“- 拍法：”这样的另一项。 */
-const OTHER_ITEM = /^\s*(?:#|[-*]\s*\*{0,2}[^\s\d“「『"：:*]{1,8}\*{0,2}\s*[：:])/;
+/** 新的一章，或者 skill 里教的另外几项。“- 沈砚：“……””是谁说的，还在原话里。 */
+const OTHER_ITEM =
+  /^\s*(?:#|[-*]\s*\*{0,2}(?:经过|改变|看点|拍法|前后呼应|角色|人物|地点|备注)\*{0,2}\s*[：:])/;
 const LINE_MAX_LENGTH = 5000;
 /** 原话写的行号，差这么多行以内都算对：一句话可能跨几行。 */
 const NEAR = 10;
@@ -59,7 +60,7 @@ export function checkNotes(
   for (const line of lines.map((one) => one.slice(0, LINE_MAX_LENGTH))) {
     // 别处的引号只是标出一个词。
     if (line.includes('原话')) isQuoting = true;
-    else if (line.trim() === '' || OTHER_ITEM.test(line)) isQuoting = false;
+    else if (OTHER_ITEM.test(line)) isQuoting = false;
     if (!isQuoting) continue;
     const found = [...line.matchAll(QUOTE)];
     for (const [, at, quote = ''] of found) {

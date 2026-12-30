@@ -166,7 +166,10 @@ class Book {
    */
   #dropLists(headings: Heading[]): Heading[] {
     return headings.filter((one, index) => {
-      const [before, after] = [headings[index - 1], headings[index + 1]];
+      // 编号一样的是标题写了两遍，不是列出来的。
+      const other = (at: number) =>
+        headings[at]?.number === one.number ? undefined : headings[at];
+      const [before, after] = [other(index - 1), other(index + 1)];
       const isListed = this.#isEmptyBetween(before, one) || this.#isEmptyBetween(one, after);
       return !isListed || (index > 0 && one.number === 1 && !this.#isEmptyBetween(one, after));
     });
