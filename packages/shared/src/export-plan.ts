@@ -96,6 +96,8 @@ export const frameAt = (atMs: number) => Math.round(atMs / FRAME_MS);
 
 /** 单独编成一小段的一个镜头。帧数都从整集的开头数起，不含 endFrame。 */
 export interface ExportPiece {
+  /** 镜头的编号，没有做成时写明是哪一个。 */
+  number: number;
   startFrame: number;
   endFrame: number;
   picture: ExportPicture;
@@ -104,7 +106,7 @@ export interface ExportPiece {
 
 /** 一个镜头一小段，首尾相接。太短、一帧都轮不到的不要。 */
 export const piecesOf = ({ shots, captions }: ExportPlan): ExportPiece[] =>
-  shots.flatMap(({ startMs, endMs, picture }) => {
+  shots.flatMap(({ number, startMs, endMs, picture }) => {
     const [startFrame, endFrame] = [frameAt(startMs), frameAt(endMs)];
     if (endFrame <= startFrame) return [];
     const own = captions.flatMap((caption) => {
@@ -112,7 +114,7 @@ export const piecesOf = ({ shots, captions }: ExportPlan): ExportPiece[] =>
       const to = Math.min(endFrame, frameAt(caption.endMs));
       return to > from ? [{ startFrame: from, endFrame: to, lines: caption.lines }] : [];
     });
-    return [{ startFrame, endFrame, picture, captions: own }];
+    return [{ number, startFrame, endFrame, picture, captions: own }];
   });
 
 /** 做的途中最多要占多少空间：每个镜头的小段、接起来的一份，和没有压缩的声音。 */

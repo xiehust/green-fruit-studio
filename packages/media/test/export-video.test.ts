@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -13,6 +13,7 @@ import {
   mixSound,
   requireFrames,
   runFfmpeg,
+  StalledError,
 } from '../src/index.ts';
 
 const run = promisify(execFile);
@@ -159,20 +160,49 @@ async function yuvOf(path: string): Promise<number[]> {
   return [stdout[0] ?? 0, stdout[4] ?? 0, stdout[5] ?? 0];
 }
 
-test('颜色不变：高清的和没有写明的原样，写明是标清算法的换算过来', async () => {
+test('裁到画面放完之后的，停在最后一帧：24 帧的视频只剩最后一点，或者声音比画面长', async () => {
+  await countingVideo('counting.mp4', 4);
+  await runFfmpeg(
+    [
+      ...['-i', at('counting.mp4'), '-f', 'lavfi', '-i', 'sine=duration=6'],
+      ...['-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'aac'],
+    ],
+    at('longer.mp4'),
+  );
+  const picture = (mediaId: string, fromMs: number, toMs: number) =>
+    ({ kind: 'video', jobId: '', mediaId, fromMs, toMs }) as const;
+  const plan = {
+    ...{ ...base, durationMs: 3000 },
+    shots: [
+      shot(0, 1000, picture('counting', 3960, 4000)),
+      shot(1000, 2000, picture('longer', 5900, 6000)),
+      shot(2000, 3000, picture('longer', 4000, 5000)),
+    ],
+  };
+  const sources = { counting: 'counting.mp4', longer: 'longer.mp4' };
+  const seen = await grays(await make('past', plan, sources), '200:200:800:300');
+  expect(seen).toHaveLength(75);
+  // 最后一帧是第 95 帧，前面最多带上两帧。
+  for (const [index, gray] of seen.entries()) {
+    expect(Math.abs(gray - (40 + 95 * 2)), `第 ${index} 帧`).toBeLessThan(6);
+  }
+});
+
+test('颜色不变：高清的原样，写明是标清算法的换算过来；没有写明的看画面多高，和浏览器一样', async () => {
   // 同一种绿，高清的算法存成 105、98、103，标清的存成 99、102、106。
   const [hd, sd] = [
     [105, 98, 103],
     [99, 102, 106],
   ] as const;
-  for (const [name, [y, u, v], tags] of [
-    ['hd', hd, ['-colorspace', 'bt709']],
-    ['plain', hd, []],
-    ['sd', sd, ['-colorspace', 'smpte170m']],
+  for (const [name, [y, u, v], tags, size] of [
+    ['hd', hd, ['-colorspace', 'bt709'], '640x360'],
+    ['plain', hd, [], '1280x720'],
+    ['small', sd, [], '640x360'],
+    ['sd', sd, ['-colorspace', 'smpte170m'], '640x360'],
   ] as const) {
     await runFfmpeg(
       [
-        ...['-f', 'lavfi', '-i', 'color=c=black:s=640x360:r=25:d=1'],
+        ...['-f', 'lavfi', '-i', `color=c=black:s=${size}:r=25:d=1`],
         ...['-vf', `geq=lum=${y}:cb=${u}:cr=${v}`, ...tags, '-c:v', 'libx264', '-crf', '4'],
       ],
       at(`${name}.mp4`),
@@ -231,6 +261,8 @@ async function levelsOf(path: string) {
     },
   };
 }
+/** 两边都是一样响的。用 -ac 2 会变轻。 */
+const BOTH = ['-af', 'pan=stereo|c0=c0|c1=c0'];
 const tone = (name: string, seconds: number, options: string[] = []) =>
   runFfmpeg(
     [
@@ -242,8 +274,8 @@ const tone = (name: string, seconds: number, options: string[] = []) =>
 
 test('混音：从写好的时间开始，切开的只放那一截，音乐照折线变，长度和画面一样；跨过 10 秒也接得上', async () => {
   await tone('voice.wav', 1);
-  await tone('sound.wav', 5, ['-ac', '2']);
-  await tone('music.wav', 20, ['-ac', '2']);
+  await tone('sound.wav', 5, BOTH);
+  await tone('music.wav', 20, BOTH);
   const cue = { isCut: false, shotIds: [], offsetMs: 0, lengthMs: null };
   const plan: ExportPlan = {
     ...{ ...base, durationMs: 12_000 },
@@ -286,6 +318,33 @@ test('混音：从写好的时间开始，切开的只放那一截，音乐照�
   expect(own.at(10_005) / full).toBeCloseTo(0.2, 2);
   expect(own.at(11_010)).toBe(0);
 });
+
+test('一个声道的录音混进去和原来一样响，和音乐的比例不变，和浏览器里一样', async () => {
+  await tone('mono.wav', 2);
+  await tone('stereo.wav', 2, BOTH);
+  const levelOf = async (name: string) => {
+    await runFfmpeg(['-i', at(name), '-af', 'pan=1c|c0=c0', '-f', 'f32le'], at(`${name}.f32`));
+    const bytes = await readFile(at(`${name}.f32`));
+    const samples = new Float32Array(Uint8Array.from(bytes).buffer);
+    return Math.sqrt(samples.reduce((sum, one) => sum + one * one, 0) / samples.length);
+  };
+  const original = await levelOf('mono.wav');
+  expect(await levelOf('stereo.wav')).toBeCloseTo(original, 3);
+  const pathOf = (id: string) => at(id);
+  const cue = { key: 'a', mediaId: 'mono.wav', startMs: 0, endMs: 2000, shotIds: [] };
+  const voice = { ...base, durationMs: 2000, cues: [{ ...cue, ...whole }] };
+  await mixSound(voice, pathOf, at('voice.f32'), signal);
+  const music = {
+    ...{ mediaId: 'stereo.wav', fromMs: 0, startMs: 0, endMs: 2000 },
+    levels: [{ atMs: 0, level: 0.5 }],
+  };
+  await mixSound({ ...voice, cues: [], music }, pathOf, at('half.f32'), signal);
+  const spoken = (await levelsOf(at('voice.f32'))).at(500, 1000);
+  const played = (await levelsOf(at('half.f32'))).at(500, 1000);
+  expect(spoken / original).toBeCloseTo(1, 2);
+  expect(played / spoken).toBeCloseTo(0.5, 2);
+});
+const whole = { offsetMs: 0, lengthMs: null, isCut: false };
 
 test('响度统一到平台常用的，轻的变响、响的变轻，峰值不超；没有声音的不会放大成杂音', async () => {
   const measure = async (path: string) => {
@@ -347,4 +406,20 @@ test('中断时马上停下；坏的文件说明没有做成', async () => {
     ...{ signal, threads: 2 },
   });
   await expect(attempt).rejects.toThrow('失败');
+
+  // 一直没有进展的停下，不会永远等着。
+  const fake = at('fake');
+  await mkdir(fake);
+  await writeFile(join(fake, 'ffmpeg'), '#!/bin/sh\nexec sleep 60\n');
+  await chmod(join(fake, 'ffmpeg'), 0o755);
+  const { PATH } = process.env;
+  process.env.PATH = `${fake}:${PATH}`;
+  try {
+    const stuck = { signal, threads: 2, stalledMs: 300 };
+    await expect(encodePiece(piece, files, plan, at('stuck.mp4'), stuck)).rejects.toThrow(
+      StalledError,
+    );
+  } finally {
+    process.env.PATH = PATH;
+  }
 });

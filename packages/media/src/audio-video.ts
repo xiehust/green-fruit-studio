@@ -204,7 +204,7 @@ export async function mixSpeech(
   );
 }
 
-/** 只取声音，另存为双声道的 WAV。从视频时间的 0 开始，声音开始得晚的前面补静音，所以两边的时间一样。没有声音时返回 false。 */
+/** 只取声音，另存为 WAV，最多两个声道。从视频时间的 0 开始，声音开始得晚的前面补静音，所以两边的时间一样。没有声音时返回 false。 */
 export async function extractSound(
   video: string,
   output: string,
@@ -215,7 +215,9 @@ export async function extractSound(
   await runFfmpeg(
     [
       ...['-protocol_whitelist', 'file', '-i', video, '-map', '0:a:0', '-map_metadata', '-1'],
-      ...['-af', 'aresample=48000:async=1:first_pts=0', '-ac', '2'],
+      ...['-af', 'aresample=48000:async=1:first_pts=0'],
+      // 一个声道的不分成两个，不然会变轻，见 readSamples。
+      ...((await isMono(video)) ? [] : ['-ac', '2']),
       ...['-c:a', 'pcm_s16le', '-fflags', '+bitexact', '-f', 'wav'],
     ],
     output,
@@ -234,10 +236,12 @@ export async function readSamples(
     cleans = false,
   }: { signal?: AbortSignal | undefined; channels?: 1 | 2; cleans?: boolean } = {},
 ): Promise<Float32Array> {
+  // FFmpeg 把一个声道分到两边时会变轻 3 分贝，浏览器不会，所以读一个声道，自己放到两边。
+  const spreads = channels === 2 && (await isMono(path));
   const args = [
     ...['-hide_banner', '-nostdin', '-v', 'error', '-protocol_whitelist', 'file', '-i', path],
     ...['-map', '0:a:0', ...(cleans ? ['-af', 'highpass=f=80'] : [])],
-    ...['-ac', String(channels), '-ar', String(rate)],
+    ...['-ac', String(spreads ? 1 : channels), '-ar', String(rate)],
     ...['-f', 'f32le', 'pipe:1'],
   ];
   const bytes = await new Promise<Buffer>((resolve, reject) => {
@@ -254,7 +258,20 @@ export async function readSamples(
       reject(new Error(`ffmpeg 失败：${reason}`, { cause: error }));
     });
   });
-  return new Float32Array(Uint8Array.from(bytes).buffer, 0, Math.floor(bytes.length / 4));
+  const samples = new Float32Array(Uint8Array.from(bytes).buffer, 0, Math.floor(bytes.length / 4));
+  if (!spreads) return samples;
+  const both = new Float32Array(samples.length * 2);
+  for (let index = 0; index < both.length; index += 1) both[index] = samples[index >> 1] ?? 0;
+  return both;
+}
+
+/** 只有一个声道。 */
+async function isMono(path: string): Promise<boolean> {
+  const output = await run('ffprobe', [
+    ...['-v', 'error', '-protocol_whitelist', 'file', '-select_streams', 'a:0'],
+    ...['-show_entries', 'stream=channels', '-of', 'csv=p=0', '-i', path],
+  ]);
+  return Number.parseInt(output, 10) === 1;
 }
 
 /** 比这还轻，就几乎听不到。平常说话在 -35 到 -15 之间，没有录上声音的手机录音在 -60 以下。 */
@@ -292,13 +309,28 @@ async function isQuiet(path: string): Promise<boolean> {
   return loudness === null || !(loudness > QUIET_LUFS);
 }
 
-/** 视频写明了用标清的颜色算法。没有写的按高清的算，浏览器也是这样。 */
-export async function usesOldColors(path: string): Promise<boolean> {
+/** 比这矮的，没有写明颜色时当作标清。 */
+const HD_HEIGHT = 720;
+
+/** 视频的画面：有多长，和颜色是不是照标清的算法存的。长度不知道时为 null。 */
+export async function probePicture(
+  path: string,
+): Promise<{ durationMs: number | null; usesOldColors: boolean }> {
   const output = await run('ffprobe', [
     ...['-v', 'error', '-protocol_whitelist', 'file', '-select_streams', 'v:0'],
-    ...['-show_entries', 'stream=color_space', '-of', 'csv=p=0', '-i', path],
+    ...['-show_entries', 'stream=color_space,height,duration', '-of', 'json', '-i', path],
   ]);
-  return /smpte170m|bt470bg/.test(output);
+  const { streams = [] } = JSON.parse(output) as {
+    streams?: { color_space?: string; height?: number; duration?: string }[];
+  };
+  const { color_space: colors = 'unknown', height = 0, duration } = streams[0] ?? {};
+  const seconds = Number(duration);
+  // 没有写明的，浏览器看画面多高来猜，照它一样猜，不然导出的颜色和预览不一样。
+  const isGuessedOld = colors === 'unknown' && height < HD_HEIGHT;
+  return {
+    durationMs: seconds > 0 ? seconds * 1000 : null,
+    usesOldColors: isGuessedOld || /smpte170m|bt470bg/.test(colors),
+  };
 }
 
 /** 视频里一共有多少帧。 */

@@ -25,6 +25,16 @@ const HEADER_BYTES = 44;
 
 const samplesIn = (ms: number) => Math.round((ms * RATE) / 1000);
 
+/** 有一段声音读不出来。 */
+export class CueError extends Error {
+  readonly cue: ExportCue;
+  constructor(cue: ExportCue, cause: unknown) {
+    super(`声音 ${cue.mediaId} 读不出来`, { cause });
+    this.name = 'CueError';
+    this.cue = cue;
+  }
+}
+
 /** 混好的声音写进 output：48000 赫兹、立体声、32 位浮点，没有文件头，长度和画面的帧数正好对上。 */
 export async function mixSound(
   plan: Pick<ExportPlan, 'cues' | 'music' | 'durationMs'>,
@@ -51,9 +61,11 @@ export async function mixSound(
         if (!own.some(({ mediaId }) => mediaId === id)) loaded.delete(id);
       }
       for (const cue of own) {
-        const samples =
-          loaded.get(cue.mediaId) ??
-          (await readSamples(pathOf(cue.mediaId), RATE, { signal, channels: CHANNELS }));
+        const read = () =>
+          readSamples(pathOf(cue.mediaId), RATE, { signal, channels: CHANNELS }).catch((error) => {
+            throw signal.aborted ? signal.reason : new CueError(cue, error);
+          });
+        const samples = loaded.get(cue.mediaId) ?? (await read());
         loaded.set(cue.mediaId, samples);
         addCue(chunk, from, cue, samples);
         await breathe();

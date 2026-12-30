@@ -1,4 +1,4 @@
-import { readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { EpisodeExports, FinalExport, FinalView, Shot } from '@green-fruit/shared';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -101,6 +101,7 @@ const has = (status: FinalExport['status']) => (one: FinalExport) => {
   if (one.status !== status) expect(['queued', 'running']).toContain(one.status);
   return one.status === status;
 };
+/** 先记下做好了，再删目录，所以要等一下。 */
 const workspaces = () =>
   readdir(join(studio.media.localPath(crypto.randomUUID()), '../.exports')).catch(() => []);
 
@@ -145,7 +146,7 @@ test('导出一集：大小、长度都对，能下载；之后改过的写明�
       { number: 2, candidate: 1, note: '模拟的画面' },
     ],
   });
-  expect(await workspaces()).toEqual([]);
+  await expect.poll(workspaces).toEqual([]);
   const file = await studio.db
     .selectFrom('media_files')
     .select(['width', 'height', 'duration_ms', 'content_type'])
@@ -187,17 +188,18 @@ test('强行结束之后接着做：做好的小段不重做，最后和没有�
     (await stat(join(directory, name)).catch(() => null))?.mtimeMs;
   await expect.poll(() => isMade('piece-0.mp4'), { timeout: 30_000, interval: 10 }).toBeTruthy();
   await worker?.kill();
-  const made = await isMade('piece-0.mp4');
   const middle = (await list(episode.id)).exports[0];
   if (middle?.status === 'succeeded') return;
   expect(middle?.status).toBe('running');
+  // 断电之后，名字对的也可能只写进去一半，要重编。
+  const half = join(directory, 'piece-0.mp4');
+  await writeFile(half, (await readFile(half)).subarray(0, 2000));
 
   await start();
   await expect.poll(() => isMade('piece-3.mp4'), { timeout: 30_000, interval: 10 }).toBeTruthy();
-  expect([made, undefined]).toContain(await isMade('piece-0.mp4'));
   const done = await until(episode.id, id, has('succeeded'));
   expect(done.durationMs).toBe(20_000);
-  expect(await workspaces()).toEqual([]);
+  await expect.poll(workspaces).toEqual([]);
 });
 
 test('取消：还没有开始的当场取消，正在做的很快停下，做到一半的文件都删掉；正在做的不能删', async () => {
@@ -215,14 +217,14 @@ test('取消：还没有开始的当场取消，正在做的很快停下，做�
   expect(Date.now() - asked).toBeLessThan(5000);
   const { exports } = await list(episode.id);
   expect(exports.map(({ status }) => status)).toEqual(['cancelled', 'cancelled']);
-  expect(await workspaces()).toEqual([]);
+  await expect.poll(workspaces).toEqual([]);
   expect(await studio.db.selectFrom('export_files').selectAll().execute()).toEqual([]);
   for (const { id } of [first, second]) {
     expect((await me.send('DELETE', `/api/exports/${id}`)).statusCode).toBe(204);
   }
 });
 
-test('文件坏了：写明没有做成，不带服务器上的路径，后面的照样做', async () => {
+test('文件坏了：写明是哪个镜头、为什么、怎么办，不带服务器上的路径，后面的照样做', async () => {
   const [bad, good] = [await film(1), await film(1)];
   const { timeline } = await view(bad.episode.id);
   const [shot] = timeline.shots;
@@ -234,7 +236,7 @@ test('文件坏了：写明没有做成，不带服务器上的路径，后面�
   const second = await exportOf(good.episode.id);
   await start();
   const failed = await until(bad.episode.id, first.id, has('failed'));
-  expect(failed.problem).toContain('做视频时出错了');
+  expect(failed.problem).toContain('镜头 1 的视频读不出来，可能坏了');
   expect(failed.problem).not.toContain('/');
   await until(good.episode.id, second.id, has('succeeded'));
 });
