@@ -1,10 +1,12 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { type ParseArgsConfig, parseArgs } from 'node:util';
 import { changePassword } from './accounts.ts';
 import { checkBackupPlace, createBackup, describeBackup, listBackups } from './backup.ts';
+import { download } from './download.ts';
 import { describeBytes } from './files.ts';
 import { type Home, homeFromEnv } from './home.ts';
 import { describeImported, importFrom } from './import.ts';
@@ -19,6 +21,7 @@ import {
   switchToThisProgram,
   thisProgram,
 } from './programs.ts';
+import { isNewer, packageFor, readLatest } from './releases.ts';
 import {
   backupPathOf,
   describeAside,
@@ -34,6 +37,7 @@ import { requireInstalled, start, stop, whileStopped } from './start.ts';
 import type { State } from './state.ts';
 import { reportStatus, warnAboutDisk } from './status.ts';
 import { supervise } from './supervisor.ts';
+import { currentPlatform } from './tools.ts';
 import { uninterrupted } from './uninterrupted.ts';
 import { finishPending, update } from './update.ts';
 import { programVersion } from './version.ts';
@@ -47,7 +51,8 @@ const HELP = `用法：gfs 命令
   password   重设登录密码。有几个账号时写上用户名
   backup     做一份备份。后面可以写放在哪个目录
   restore    恢复一份备份，后面写它的目录。不写就列出有哪些
-  update     更新，后面写新的安装包
+  update     更新到 GitHub 上最新的一版。--check 只看有没有新的；也可以在后面
+             写已经下载好的安装包
   import     从 Docker 版搬过来，后面写旧的代码目录。要在还没有作品时用。
              少了文件也照样搬：--ignore-missing
   setup      检查要用的程序，缺了就补上
@@ -207,31 +212,47 @@ async function main(args: string[]): Promise<number> {
         sha256: { type: 'string' },
         files: { type: 'string' },
         yes: { type: 'boolean', short: 'y' },
+        check: { type: 'boolean' },
       });
       refuseRoot();
       requireInstalled(home);
       if (!isPackaged(home)) throw new Problem('直接从代码运行的，用 git 更新');
       const [archive] = positionals;
+      const chosen = {
+        files: values.files as string | undefined,
+        yes: values.yes === true,
+        confirm: confirmer(values.yes),
+        ...WAITING,
+      };
       if (archive === undefined) {
-        throw new Problem(
-          '请写明新的安装包，例如 gfs update ~/Downloads/green-fruit-studio-….tar.xz',
-        );
+        const latest = await readLatest();
+        const now = programVersion();
+        if (!isNewer(latest.version, now)) {
+          console.log(`现在就是最新的：${now}`);
+          return 0;
+        }
+        console.log(`有新的一版：${latest.version}，现在是 ${now}`);
+        if (values.check) {
+          console.log('更新：gfs update');
+          return 0;
+        }
+        const file = packageFor(latest, currentPlatform());
+        const updated = await operate(home, '更新', async () => {
+          const path = await download(file, home.downloads, { offline: chosen.files });
+          const done = await update(home, { ...chosen, archive: path, sha256: file.sha256 });
+          await rm(path, { force: true });
+          return done;
+        });
+        return reportUpdated(updated);
       }
       const updated = await operate(home, '更新', () =>
         update(home, {
+          ...chosen,
           archive: resolve(archive),
           sha256: values.sha256 as string | undefined,
-          files: values.files as string | undefined,
-          yes: values.yes === true,
-          confirm: confirmer(values.yes),
-          ...WAITING,
         }),
       );
-      if (!updated) return 0;
-      console.log(`\n更新好了，现在是 ${updated.version}。更新之前的备份在 ${updated.backup}\n`);
-      if (updated.state) showAddress(updated.state);
-      else console.log('启动：gfs start');
-      return 0;
+      return reportUpdated(updated);
     }
     case 'import': {
       const { values, positionals } = options({ 'ignore-missing': { type: 'boolean' } });
@@ -305,6 +326,14 @@ const confirmer = (yes: unknown) => async (question: string) => {
   }
   return askYes(question);
 };
+
+function reportUpdated(updated: Awaited<ReturnType<typeof update>>): number {
+  if (!updated) return 0;
+  console.log(`\n更新好了，现在是 ${updated.version}。更新之前的备份在 ${updated.backup}\n`);
+  if (updated.state) showAddress(updated.state);
+  else console.log('启动：gfs start');
+  return 0;
+}
 
 function showAddress(state: State): void {
   console.log('studio 正在运行，关掉这个窗口也不会停。\n');
