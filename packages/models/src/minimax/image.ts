@@ -54,6 +54,8 @@ export function createMinimaxImageVendor(options: MinimaxImageOptions): ImageVen
       if (typeof made?.b64_json !== 'string' || made.b64_json === '') {
         const { generated_images: count } = (body.usage ?? {}) as { generated_images?: unknown };
         if (count === 0) throw new RejectedError('供应商没有画成，没有扣费');
+        // 连结果那一项都没有，多半只收到半截，不知道画没画成。
+        if (!('data' in body)) throw new Error('供应商的回答读不出来');
         throw new NoImageError('供应商说画好了，但是没有给图');
       }
       return {
