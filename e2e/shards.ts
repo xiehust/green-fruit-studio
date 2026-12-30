@@ -28,6 +28,7 @@ const SLOW_FILES: Record<string, number> = {
   'preview-full.test.ts': 7,
   'regroup.test.ts': 7,
   'shots.test.ts': 7,
+  'speech.test.ts': 7,
   'shell.test.ts': 7,
   'home.test.ts': 6,
   'agent.test.ts': 6,

@@ -7,6 +7,8 @@ export interface SelectOption<T extends string> {
   value: T;
   label: string;
   disabled?: boolean;
+  /** 同一组的排在一起，上面写组名。 */
+  group?: string;
 }
 
 /** 下拉选一个。值可以是空字符串，表示“不指定”。 */
@@ -52,19 +54,18 @@ export function Select<T extends string>({
           <Base.Positioner className="layer" sideOffset={4} alignItemWithTrigger={false}>
             <Base.Popup className="popup menu">
               <Base.List>
-                {options.map((option) => (
-                  <Base.Item
-                    key={option.value}
-                    value={option.value}
-                    disabled={option.disabled ?? false}
-                    className="menu-item"
-                  >
-                    <Base.ItemText>{option.label}</Base.ItemText>
-                    <Base.ItemIndicator className="menu-check">
-                      <Check size={14} aria-hidden />
-                    </Base.ItemIndicator>
-                  </Base.Item>
-                ))}
+                {[...Map.groupBy(options, ({ group }) => group)].map(([group, own]) =>
+                  group === undefined ? (
+                    own.map((option) => <Item key={option.value} {...option} />)
+                  ) : (
+                    <Base.Group key={group}>
+                      <Base.GroupLabel className="menu-group">{group}</Base.GroupLabel>
+                      {own.map((option) => (
+                        <Item key={option.value} {...option} />
+                      ))}
+                    </Base.Group>
+                  ),
+                )}
               </Base.List>
             </Base.Popup>
           </Base.Positioner>
@@ -74,3 +75,12 @@ export function Select<T extends string>({
     </div>
   );
 }
+
+const Item = ({ value, label, disabled = false }: SelectOption<string>) => (
+  <Base.Item value={value} disabled={disabled} className="menu-item">
+    <Base.ItemText>{label}</Base.ItemText>
+    <Base.ItemIndicator className="menu-check">
+      <Check size={14} aria-hidden />
+    </Base.ItemIndicator>
+  </Base.Item>
+);

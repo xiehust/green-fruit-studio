@@ -74,7 +74,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 新页面在 `pages.ts` 里登记，用到时才下载它的脚本。首页的文字都在 `home/words.ts`，去哪里处理都在 `links.ts`；多了一种要主人处理的事，就加进 `HomeTodo` 和 `apps/api/src/home.ts` 的 `readTodos`；可以不管的，再加进 `dismissalOf`，让人能收起，和钱有关的不能收起。收起是所有成员共用的，收起之后又有新的失败或改动时要重新提醒。没有生成成功的由 `failures.ts` 列出，内容改过或又提交过就不再提。
 - 首页按 `updated_at` 和各种记录的时间找“上次做到哪里”。加了主人会改的新表，或者只删不改的操作，都要让 `readChangedAt` 和 `readEpisodes` 看得到。只是先后变了的不算，由 `moveAfter` 写明移动的是哪一个。
 - 密钥之类的内容不放进 `useVersionedForm` 和 `useCreate` 的表单，表单的内容会拿去比较、合并和说明冲突。照着 `models/useProviderEditor.ts` 写：表单里只放一个记号，每改一次换一个数（只记“填了没有”会分不出换了一把），发出去时才换成真的，保存或放弃后立刻清空。它没有“改回去”可以提交，所以没收到回答之后又不换了时，用 `useVersionedForm` 的 `settle` 先弄清上次换成了没有，再保存别的。输入框不用 `type="password"`，浏览器会提出保存密码；用 `className="secret"` 遮住内容。
-- 模型页（`apps/web/src/models`）分语言、图片、视频三类，地址是 `/models/类别`，展开一家的连接时后面接它的编号。类别、每种接口能提供哪几类、一家停用会影响哪些用途，都在 `kinds.ts`；加一类就从 `MODEL_KINDS` 开始，再给 `PurposeCards.tsx` 加用途的卡片，给 `ProviderSection.tsx` 加它的模型表。停用、删除、换连接之前要用 `usesOf` 列出影响，加了会用到供应商的新用途，也要让它数得到。
+- 模型页（`apps/web/src/models`）分语言、图片、视频、配音四类，地址是 `/models/类别`，展开一家的连接时后面接它的编号。类别、每种接口能提供哪几类、一家停用会影响哪些用途，都在 `kinds.ts`；加一类就从 `MODEL_KINDS` 开始，再给 `PurposeCards.tsx` 加用途的卡片，给 `ProviderSection.tsx` 加它的模型表。停用、删除、换连接之前要用 `usesOf` 列出影响，加了会用到供应商的新用途，也要让它数得到。
 - 从别的页面去设置模型时，链接用 `links.ts` 的 `modelSettingsPath(类别, 现在的地址)`，设置好之后会给出回来的按钮。只认作品、画布、镜头和设定的地址，参数只认 `?episode=` 加一个编号，见 `models/describe.ts` 的 `returnPath`。
 - 新建作品时没有写明视频模型的，照整个 studio 的默认（`video_default` 表）来，它可能是会花钱的。只能用模拟的地方，例如示例作品，要自己写明 `videoModel`。
 - 单价存的是每百万 token 多少分人民币。美元换算和常用模型的官方单价在 `models/unit-price.ts`，官方单价只用来提醒填错，不参加计算。
@@ -129,6 +129,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 接新的模型时实现 `VideoVendor` 或 `SpeechVendor`，登记在 `packages/models/src/registry.ts`，`simulated` 填 `false`。视频按任务自己的模型、生成方式和供应商（`provider_id`）处理，用 `videoModelOf` 和 `modeOf` 找，不能假定只有一个模型。照着 `packages/models/src/sand-ai` 写，并在 `test/support` 加一个按官方文档写的假服务器。模拟的花费和真实的分开算，界面上凡是模拟的金额都要写明“模拟，没有花钱”。
 - MiniMax（`packages/models/src/minimax`，[调研](docs/research/minimax-api.md)）一家可以提供几类，整个 studio 只有一个，密钥只填一次；以后的出图和视频也用它。站点存在 `providers.region`，两个站点不一样的都写在 `sites.ts`，用到价格、音色的地方都要带上站点。错误码只在 `api.ts` 里分类：确定没有执行的才能释放或再试，不认识的一律当作不知道结果。
 - 配音用真的还是模拟的，由角色的音色决定（`speechModelOf`），所以一段里可能两种都有，报价、批准和说明都要分开写。音色的编号存在角色里，`voices.ts` 只加不删；现在能不能用由 `voiceProblem` 决定。配音没有“停着等”的状态：余额不足时，同一家排着队的一起结束并释放（`failQueuedSpeech`）。试听是 `voice_sample` 任务，全部作品共用，只有主人能做。
+  - 网页上选音色用 `voices/VoiceField.tsx`。镜头里一句一句的“重做”和下面的“生成”是几个付费按钮，共用一个 `PriceHold`（`Speech.tsx` 的 `offerOf`，写的是这个镜头全部真的配音各多少钱），看过的价格记在 `ShotProvider` 的 `useSpeechMemory`，和生成视频的分开。
 - 自己部署的模型（`packages/models/src/self-hosted`，[调研](docs/research/magi-2-self-hosted.md)）真的生成，但不收钱：`simulated` 是 `false`，`free` 是 `true`。要不要用付费的按钮和确认，看 `isPaidModel`，不看 `simulated`；防重复提交照旧。金额写“不另外计费”（`formatPrice`），由模型的 `free` 决定，不看金额是不是 0；分开合计时用 `billingOf`。换模型、改分法之后会从不花钱变成真的花钱的，包括撤销，都要先写明（`describeTurnsReal`）。机器平时是关着的，也可能一直出错：
   - 提交之前先用 `checkMachine`：没有开抛 `MachineOffError`，等它；地址或密钥不对抛 `RejectedError`，马上结束。`POST` 回答 5xx 是状态不明，不重交。
   - 交出去之后查不到进展的，都经过 `apps/worker/src/video.ts` 的 `waitForMachine`：原因和开始的时间记在 `jobs.stall`、`stalled_since`，人已经要取消的马上结束，到时间用 `stopFree` 停下，之后能接着查。编号查不到时先 `confirmLost`，连续几次才算。新的一种出错也要走这里，不能一直等。
