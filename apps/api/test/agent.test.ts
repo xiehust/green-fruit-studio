@@ -508,6 +508,17 @@ test('确认之后镜头已经改过，就不能把整集改回去', async () =>
   );
 });
 
+test('主人导出过的一集，不会因为改回去就一起删掉', async () => {
+  const { workId, episodeId } = await confirmed();
+  const { id } = await last(workId);
+  const url = `/api/episodes/${episodeId}`;
+  const { fingerprint } = (await me.send('GET', `${url}/final`)).json();
+  const body = { requestId: crypto.randomUUID(), fingerprint };
+  expect((await me.send('POST', `${url}/exports`, { body })).statusCode).toBe(201);
+  expect((await undo(id)).statusCode).toBe(409);
+  expect((await me.send('GET', `${url}/exports`)).json().exports).toHaveLength(1);
+});
+
 test('主人配过字幕的一集、放过音乐的作品，不会因为改回去就一起删掉', async () => {
   const { workId, episodeId } = await confirmed();
   const { id } = await last(workId);
