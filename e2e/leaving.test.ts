@@ -44,6 +44,9 @@ async function answerDialogs(page: Page) {
   return control;
 }
 
+/** 记下的时候还没有点“留在这里”。这时刷新，点的那一下会被浏览器自己的询问吞掉，框就一直开着，所以先等它关上。 */
+const answered = (page: Page) => expect(page.getByRole('alertdialog')).toHaveCount(0);
+
 /** 建好作品、角色、造型和地点，返回各自的地址，以及页面里最容易误点的链接。 */
 async function createEverything(page: Page) {
   await createWork(page, '离开前确认');
@@ -99,6 +102,7 @@ test('后退、退出登录、刷新和关闭页面时也先确认', async ({ pa
   await page.getByRole('button', { name: /^账号：/ }).click();
   await page.getByRole('menuitem', { name: '退出' }).click();
   await expect.poll(() => dialogs.asked).toHaveLength(2);
+  await answered(page);
   await page.evaluate('location.reload()').catch(() => {});
   await expect.poll(() => dialogs.asked).toHaveLength(3);
   await page.close({ runBeforeUnload: true });
@@ -181,6 +185,7 @@ test('新建作品、角色、造型和地点，写到一半离开先确认，�
     dialogs.answer = false;
     await works.click();
     await expect.poll(() => dialogs.asked).toEqual([expect.stringContaining('有未保存的修改')]);
+    await answered(page);
     await page.evaluate('location.reload()').catch(() => {});
     await expect.poll(() => dialogs.asked).toHaveLength(2);
     await page.evaluate('history.back()');
