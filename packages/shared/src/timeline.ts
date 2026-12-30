@@ -106,9 +106,23 @@ export interface HeardLine extends TimeSpan {
   mediaId: string | null;
   /** 有多像，0 到 1。 */
   alike: number;
+  /** 录音里连着最长有多久在视频里找不到。 */
+  missedMs: number;
 }
-/** 像到这个程度，才当作视频里就是那段录音。原样留下的在 0.85 以上，模型重新念的在 0.5 以下。 */
+/** 像到这个程度，才当作视频里就是那段录音。原样留下的在 0.8 以上，模型重新念的在 0.5 以下。 */
 export const ALIKE_ENOUGH = 0.65;
+/** 缺了这么久，就是话没有说完，或者有一截换成了别人念的。更短的分不清，可能只是杂音盖住了。 */
+export const MISSED_TOO_MUCH_MS = 500;
+/** 缺了一截、但其余的像到这个程度，说得出是没有说完；再低就是整句都对不上。 */
+const PARTLY_ALIKE = 0.4;
+/** 录音之外，另外的声音有这么久才提醒。 */
+export const EXTRA_SOUND_MS = 500;
+
+/** 这句录音在视频里怎么样：完整、只有一部分，还是不是它。 */
+export function heardAs({ alike, missedMs }: HeardLine): 'whole' | 'partial' | 'different' {
+  if (alike >= PARTLY_ALIKE && missedMs >= MISSED_TOO_MUCH_MS) return 'partial';
+  return alike >= ALIKE_ENOUGH ? 'whole' : 'different';
+}
 
 /** 一个镜头的声音用哪里的，以及为什么。 */
 export type TimelineVoice =
@@ -120,8 +134,14 @@ export type TimelineVoice =
   | 'checking'
   /** 视频里的声音不像我们的录音，例如模型自己重新念的。 */
   | 'unmatched'
+  /** 视频里有一句没有说完：到结尾被切掉了，或者后面换成了别人念的。 */
+  | 'partial'
+  /** 没有比成，例如录音找不到了。不知道对不对得上。 */
+  | 'unknown'
   /** 视频里是以前的录音，之后台词或配音又换过。 */
-  | 'changed';
+  | 'changed'
+  /** 一句话说过了换镜头的地方，而镜头又改长了，接不上。 */
+  | 'recut';
 
 /** 一个镜头的台词在视频里实际的时间，从这个镜头在视频里的那一截算起。 */
 export interface SpokenShot {
@@ -129,6 +149,9 @@ export interface SpokenShot {
   /** 镜头至少要放多久，才不会切掉说到一半的话。 */
   neededMs: number;
 }
+
+/** 量出来的开口和说完会差一点，前后两句重叠这么多以内的不管。 */
+const OVERLAP_MS = 100;
 
 /**
  * 一段的声音用哪里的。整段一起决定：几个镜头用同一个视频，声音是连着的，不能有的用有的不用。
@@ -142,22 +165,35 @@ export function voiceOf(
     simulated: boolean;
     shots: readonly { id: string; durationMs: number }[];
     heard: readonly HeardLine[] | null;
+    /** 没有比成的原因。比成时为空。 */
+    problem: string;
   } | null,
   shots: readonly {
     id: string;
     durationMs: number;
-    lines: readonly { id: string; mediaId: string | null }[];
+    lines: readonly { id: string; mediaId: string | null; offscreen: boolean }[];
   }[],
 ): { voice: TimelineVoice; spoken: ReadonlyMap<string, SpokenShot> } {
-  const without = (voice: TimelineVoice) => ({ voice, spoken: new Map<string, SpokenShot>() });
   const lines = shots.flatMap((shot, index) => shot.lines.map((line) => ({ ...line, index })));
+  // 都是画外音时没有嘴，不用说口型对不对得上。
+  const hasLips = lines.some(({ offscreen }) => !offscreen);
+  const without = (voice: TimelineVoice) => ({
+    voice: hasLips ? voice : ('files' as const),
+    spoken: new Map<string, SpokenShot>(),
+  });
   if (!video || video.simulated || lines.length === 0) return without('files');
-  const { heard } = video;
+  const { heard, problem } = video;
   if (!heard) return without('checking');
+  if (problem) return without('unknown');
+  const found = heard.map(heardAs);
+  if (found.includes('different')) return without('unmatched');
+  if (found.includes('partial')) return without('partial');
+  // 后一句要在前一句说完之后。落在前一句中间的，是碰巧有一点像。
   const isInOrder = heard.every(
-    ({ startMs, endMs }, index) => endMs > startMs && startMs >= (heard[index - 1]?.startMs ?? 0),
+    ({ startMs, endMs }, index) =>
+      endMs > startMs && startMs >= (heard[index - 1]?.endMs ?? 0) - OVERLAP_MS,
   );
-  if (!isInOrder || heard.some(({ alike }) => alike < ALIKE_ENOUGH)) return without('unmatched');
+  if (!isInOrder) return without('unmatched');
   const isSame =
     video.shots.length === shots.length &&
     video.shots.every(({ id }, index) => id === shots[index]?.id) &&
@@ -178,7 +214,7 @@ export function voiceOf(
     const isCrossed = heard.some(({ startMs, endMs }, at) =>
       (lines[at]?.index ?? 0) <= index ? endMs > toMs : startMs < toMs,
     );
-    if (isCrossed && shot.durationMs > lengthMs) return without('changed');
+    if (isCrossed && shot.durationMs > lengthMs) return without('recut');
     const own = heard.filter((_, at) => lines[at]?.index === index);
     const endMs = Math.max(0, ...own.map((line) => line.endMs + SPEECH_TAIL_MS - fromMs));
     const start = fromMs;
@@ -258,6 +294,8 @@ export interface TimelineShot extends TimeSpan {
   size: ShotSize | null;
   action: string;
   picture: TimelinePicture;
+  /** 放视频自己的声音时，里面除了配音，还有差不多一样响的别的声音。 */
+  hasExtraSound: boolean;
   /** 是 video 时，放 picture.soundId，台词的 speech 只用来说明是哪一次配音，不再另外放。 */
   voice: TimelineVoice;
   lines: TimelineLine[];

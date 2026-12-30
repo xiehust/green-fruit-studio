@@ -375,6 +375,14 @@
   min-width: 0;
 }
 
+.tile-note {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--warn);
+  font-size: var(--size-small);
+}
+
 .tile-row {
   display: flex;
   flex-wrap: wrap;

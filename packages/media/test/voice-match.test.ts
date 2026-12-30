@@ -17,8 +17,10 @@ async function save(samples: Float32Array): Promise<string> {
   return path;
 }
 /** 在 heard 里找几段录音。 */
-const find = async (heard: Float32Array, ...clips: Float32Array[]) =>
+const search = async (heard: Float32Array, ...clips: Float32Array[]) =>
   findVoices(await save(heard), await Promise.all(clips.map(save)));
+const find = async (...sounds: [Float32Array, ...Float32Array[]]) =>
+  (await search(...sounds)).places;
 /** 差不超过 15 毫秒，不到半帧。 */
 const near = (ms: number) => expect.toSatisfy((value: number) => Math.abs(value - ms) <= 15);
 
@@ -56,6 +58,31 @@ test('声音变小、加了杂音，照样找得到', async () => {
   const [one, two] = await find(heard, first, second);
   expect([one?.startMs, two?.startMs]).toEqual([near(1300), near(2700)]);
   expect(Math.min(one?.alike ?? 0, two?.alike ?? 0)).toBeGreaterThan(0.65);
+});
+
+test('只剩前面一截，或者后面换成别人念的：说得出缺了多久；完整的一点都不缺', async () => {
+  const line = speak(7, { seconds: 3 });
+  const part = (seconds: number) => line.slice(0, seconds * 16_000);
+  const [whole] = await find(join(1, line, 0.5), line);
+  expect(whole).toMatchObject({ missedMs: 0 });
+  // 视频到这里就完了。
+  for (const seconds of [2.4, 1.8]) {
+    const [cut] = await find(join(1, part(seconds)), line);
+    const missing = 3000 - seconds * 1000;
+    expect(cut?.missedMs, `只剩 ${seconds} 秒`).toBeGreaterThan(Math.max(500, missing - 300));
+    expect(cut?.startMs).toEqual(near(whole?.startMs ?? 0));
+  }
+  const other = speak(8, { seconds: 1.2, pitch: 1.4 });
+  const [replaced] = await find(join(1, part(1.8), other, 0.5), line);
+  expect(replaced?.missedMs).toBeGreaterThan(500);
+});
+
+test('录音之外还有别的声音：和说话差不多响的才算，很轻的不算', async () => {
+  const extra = async (sound: Float32Array) =>
+    (await search(join(0.5, first, 0.4, sound, 0.5), first)).extraMs;
+  expect(await extra(new Float32Array(16_000))).toBe(0);
+  expect(await extra(worsen(second, { volume: 0.1 }))).toBe(0);
+  expect(await extra(second)).toBeGreaterThan(800);
 });
 
 test('同一句话说了两遍，各找各的，先后不乱', async () => {
@@ -104,7 +131,7 @@ test('从视频里取声音：时间和画面一样，声音开始得晚的前�
   );
   const output = pathOf(directory, 'sound.wav');
   expect(await extractSound(late, output)).toBe(true);
-  const [place] = await findVoices(output, [sound]);
+  const [place] = (await findVoices(output, [sound])).places;
   // AAC 开头会多出一点，留 40 毫秒，也就是一帧。
   expect(Math.abs((place?.startMs ?? 0) - 1500)).toBeLessThanOrEqual(40);
 

@@ -228,6 +228,7 @@ export const shotTools: Tool[] = [
               model: candidate.modelLabel,
               simulated: candidate.simulated,
               selected: candidate.jobId === jobs.selection?.jobId,
+              ...(candidate.soundNotes.length > 0 ? { sound: candidate.soundNotes } : {}),
               ...(candidate.expired
                 ? { expiredBecause: candidate.changes.slice(0, 4).map(({ what }) => cut(what, 80)) }
                 : {}),

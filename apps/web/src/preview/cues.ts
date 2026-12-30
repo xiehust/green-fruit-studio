@@ -14,6 +14,8 @@ export interface Cue extends TimeSpan {
   shotIds: string[];
   /** 里面有哪几句台词。没有读到时，它们就没有声音。 */
   lineIds: string[];
+  /** 视频自己的声音没有读到时，改放这几句配音。 */
+  instead: Cue[];
 }
 
 /**
@@ -24,6 +26,26 @@ export function cuesOf(shots: readonly TimelineShot[], clips: readonly Clip[]): 
   const shotOf = new Map(shots.map((shot) => [shot.shotId, shot]));
   return clips.flatMap(({ key, picture, startMs, endMs, shotIds }): Cue[] => {
     const own = shotIds.flatMap((id) => shotOf.get(id) ?? []);
+    const spoken = own.flatMap(({ shotId, lines }) =>
+      lines.flatMap(({ lineId, speech, startMs: from, endMs: to }): Cue[] =>
+        speech
+          ? [
+              {
+                key: lineId,
+                mediaId: speech.mediaId,
+                startMs: from,
+                endMs: to,
+                offsetMs: 0,
+                lengthMs: null,
+                isCut: false,
+                shotIds: [shotId],
+                lineIds: [lineId],
+                instead: [],
+              },
+            ]
+          : [],
+      ),
+    );
     if (picture.kind === 'video' && picture.soundId) {
       const lengthMs = picture.toMs - picture.fromMs;
       return [
@@ -37,25 +59,10 @@ export function cuesOf(shots: readonly TimelineShot[], clips: readonly Clip[]): 
           isCut: true,
           shotIds,
           lineIds: own.flatMap(({ lines }) => lines.map(({ lineId }) => lineId)),
+          instead: spoken,
         },
       ];
     }
-    return own.flatMap(({ shotId, lines }) =>
-      lines.flatMap(({ lineId, speech, startMs: from, endMs: to }) =>
-        speech
-          ? {
-              key: lineId,
-              mediaId: speech.mediaId,
-              startMs: from,
-              endMs: to,
-              offsetMs: 0,
-              lengthMs: null,
-              isCut: false,
-              shotIds: [shotId],
-              lineIds: [lineId],
-            }
-          : [],
-      ),
-    );
+    return spoken;
   });
 }

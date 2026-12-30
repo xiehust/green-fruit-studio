@@ -30,6 +30,12 @@ const JUMP = { within: 0.15, between: 0.03 };
 const JUMP_PER_SECOND = 0.1;
 /** 一块像到这个程度，才用它来定开口和说完的时间。 */
 const SURE = 0.6;
+/** 一块像不到这个程度，就算这里没有它。 */
+const ABSENT = 0.5;
+/** 录音之外，一格 100 毫秒，有说话声的几分之几响，才算另外的声音。 */
+const EXTRA = 0.3;
+/** 开口前和说完之后这么近的不算，那是同一句的余音。 */
+const NEAR = 0.2 * RATE;
 
 export interface VoicePlace {
   /** 在视频里实际几时开口、几时说完，不算录音前后的空白。 */
@@ -37,6 +43,14 @@ export interface VoicePlace {
   endMs: number;
   /** 有多像，0 到 1。原样留下的在 0.9 上下，重新念的在 0.5 以下。 */
   alike: number;
+  /** 录音里连着最长有多久，在视频里找不到：话没有说完，或者有一截换成了别人念的。 */
+  missedMs: number;
+}
+
+export interface FoundVoices {
+  places: VoicePlace[];
+  /** 这几句录音之外，还有多久的声音差不多和说话一样响：别人的话、音乐，或者很大的雨声。 */
+  extraMs: number;
 }
 
 /** 依次找每一段录音。clips 按说话的先后。 */
@@ -44,7 +58,7 @@ export async function findVoices(
   sound: string,
   clips: readonly string[],
   signal?: AbortSignal,
-): Promise<VoicePlace[]> {
+): Promise<FoundVoices> {
   const read = (path: string) => readSamples(path, RATE, signal);
   const heard = await read(sound);
   const spoken: Float32Array[] = [];
@@ -70,7 +84,7 @@ export async function locate(
   heard: Float32Array,
   clips: readonly Float32Array[],
   signal?: AbortSignal,
-): Promise<VoicePlace[]> {
+): Promise<FoundVoices> {
   const search = createSearch(heard);
   const blocks: Block[] = [];
   for (const [clip, samples] of clips.entries()) {
@@ -83,11 +97,17 @@ export async function locate(
     }
   }
   const path = pickPath(blocks);
-  return clips.map((samples, clip) => {
-    const own = blocks.flatMap((block, index) => {
-      const place = path[index];
-      return block.clip === clip && place ? [{ ...block, ...place }] : [];
-    });
+  /** 前面的块已经放到了哪里。跑到它前面去的，只是碰巧有一点像，不算找到。 */
+  let reached = -1;
+  const found = blocks.map((block, index) => {
+    const { at, score } = path[index] ?? { at: 0, score: 0 };
+    if (at <= reached) return { ...block, at, score: 0 };
+    // 拿不准的不算数，不然它碰巧靠后时，后面真的找到的都不算了。
+    if (score >= ABSENT) reached = at;
+    return { ...block, at, score };
+  });
+  const places = clips.map((samples, clip): VoicePlace => {
+    const own = found.filter((block) => block.clip === clip);
     const total = own.reduce((sum, { weight }) => sum + weight, 0);
     const alike = total > 0 ? own.reduce((sum, one) => sum + one.score * one.weight, 0) / total : 0;
     const sure = own.filter(({ score }) => score >= SURE);
@@ -98,8 +118,44 @@ export async function locate(
       startMs: ms(from + (first ? first.at - first.from : 0)),
       endMs: ms(to + (last ? last.at - last.from : 0)),
       alike: Math.round(Math.max(0, alike) * 100) / 100,
+      missedMs: missedIn(own),
     };
   });
+  return { places, extraMs: extraIn(heard, places) };
+}
+
+/** 连着的几块都找不到，这一截就不在视频里。停顿的地方没有块，所以中间隔着停顿的也算连着。 */
+function missedIn(blocks: readonly { from: number; score: number }[]): number {
+  let [start, longest] = [-1, 0];
+  for (const { from, score } of blocks) {
+    if (score >= ABSENT) start = -1;
+    else {
+      if (start === -1) start = from;
+      longest = Math.max(longest, from + BLOCK - start);
+    }
+  }
+  return Math.round((longest / RATE) * 1000);
+}
+
+function extraIn(heard: Float32Array, places: readonly VoicePlace[]): number {
+  const spans = places.map(({ startMs, endMs }) => ({
+    from: (startMs * RATE) / 1000,
+    to: (endMs * RATE) / 1000,
+  }));
+  let [inside, insideCount] = [0, 0];
+  const outside: number[] = [];
+  for (let at = 0; at + HOP <= heard.length; at += HOP) {
+    const loud = loudness(heard, at, HOP);
+    if (spans.some(({ from, to }) => at >= from && at + HOP <= to)) {
+      inside += loud;
+      insideCount += 1;
+    } else if (spans.every(({ from, to }) => at + HOP <= from - NEAR || at >= to + NEAR)) {
+      outside.push(loud);
+    }
+  }
+  if (insideCount === 0) return 0;
+  const limit = (inside / insideCount) * EXTRA;
+  return Math.round((outside.filter((one) => one > limit).length * HOP * 1000) / RATE);
 }
 
 const loudness = (samples: Float32Array, from: number, length: number) => {
@@ -176,49 +232,70 @@ function costOf(before: Block, from: Place, block: Block, to: Place): number {
   return block.weight * ((isSame ? within : between) + (JUMP_PER_SECOND * jump) / RATE);
 }
 
+/** 一次变换这么长。把整条声音切成几截各算各的，比一次算整条快好几倍。 */
+const SIZE = 8192;
+
 /** 准备好在 heard 里找。返回的函数找出一小块最像的几个位置。 */
 function createSearch(heard: Float32Array) {
-  const size = 2 ** Math.ceil(Math.log2(heard.length + BLOCK));
-  const transform = createTransform(size);
-  const [wholeRe, wholeIm] = [new Float64Array(size), new Float64Array(size)];
-  wholeRe.set(heard);
-  transform(wholeRe, wholeIm);
-  /** 到这里为止的能量，用来算任何一截有多响。 */
-  const energy = new Float64Array(heard.length + 1);
-  for (let index = 0; index < heard.length; index += 1) {
-    energy[index + 1] = (energy[index] ?? 0) + (heard[index] ?? 0) ** 2;
-  }
-  let loudest = 0;
+  const transform = createTransform(SIZE);
+  /** 一截里能算出这么多个位置，下一截接着后面的。 */
+  const step = SIZE - BLOCK;
   const count = Math.max(0, heard.length - BLOCK + 1);
+  const parts = Array.from({ length: Math.ceil(count / step) }, (_, index) => {
+    const [re, im] = [new Float64Array(SIZE), new Float64Array(SIZE)];
+    re.set(heard.subarray(index * step, index * step + SIZE));
+    transform(re, im);
+    return { re, im };
+  });
+  /** 从每个位置起的一块有多响。 */
   const lengths = new Float64Array(count);
-  for (let at = 0; at < count; at += 1) {
-    lengths[at] = Math.sqrt((energy[at + BLOCK] ?? 0) - (energy[at] ?? 0));
-    loudest = Math.max(loudest, lengths[at] ?? 0);
+  let energy = 0;
+  let loudest = 0;
+  for (let index = 0; index < heard.length; index += 1) {
+    energy += (heard[index] as number) ** 2;
+    if (index >= BLOCK) energy -= (heard[index - BLOCK] as number) ** 2;
+    if (index < BLOCK - 1) continue;
+    const length = Math.sqrt(Math.max(0, energy));
+    lengths[index - BLOCK + 1] = length;
+    if (length > loudest) loudest = length;
   }
   // 几乎没有声音的地方，一点杂音除以很小的数也会显得很像。
   const floor = Math.max(loudest * 0.02, 1e-9);
+  const [blockRe, blockIm] = [new Float64Array(SIZE), new Float64Array(SIZE)];
+  const [re, im] = [new Float64Array(SIZE), new Float64Array(SIZE)];
+  const scores = new Float64Array(count);
 
   return (block: Float32Array): Place[] => {
-    const [re, im] = [new Float64Array(size), new Float64Array(size)];
-    re.set(block);
-    transform(re, im);
-    // 频率上相乘就是逐个位置比一遍。求逆时把实部和虚部对调，用的是同一个变换。
-    for (let index = 0; index < size; index += 1) {
-      const [a, b] = [re[index] ?? 0, im[index] ?? 0];
-      const [c, d] = [wholeRe[index] ?? 0, wholeIm[index] ?? 0];
-      re[index] = a * d - b * c;
-      im[index] = a * c + b * d;
+    blockRe.fill(0);
+    blockIm.fill(0);
+    blockRe.set(block);
+    transform(blockRe, blockIm);
+    const own = Math.sqrt(block.reduce((sum, one) => sum + one * one, 0)) || 1;
+    for (const [index, part] of parts.entries()) {
+      // 频率上相乘就是逐个位置比一遍。求逆时把实部和虚部对调，用的是同一个变换。
+      for (let k = 0; k < SIZE; k += 1) {
+        const a = blockRe[k] as number;
+        const b = blockIm[k] as number;
+        const c = part.re[k] as number;
+        const d = part.im[k] as number;
+        re[k] = a * d - b * c;
+        im[k] = a * c + b * d;
+      }
+      transform(re, im);
+      const start = index * step;
+      const end = Math.min(step, count - start);
+      for (let k = 0; k < end; k += 1) {
+        const loud = lengths[start + k] as number;
+        scores[start + k] = (im[k] as number) / SIZE / (own * Math.max(loud, floor));
+      }
     }
-    transform(re, im);
-    const own = Math.sqrt(block.reduce((sum, one) => sum + one * one, 0));
-    const scoreAt = (at: number) =>
-      (im[at] ?? 0) / size / (own * Math.max(floor, lengths[at] ?? 0) || 1);
     const peaks: Place[] = [];
-    let [last, now] = [Number.NEGATIVE_INFINITY, count > 0 ? scoreAt(0) : 0];
     for (let at = 0; at < count; at += 1) {
-      const next = at + 1 < count ? scoreAt(at + 1) : Number.NEGATIVE_INFINITY;
-      if (now >= last && now > next) peaks.push({ at, score: now });
-      [last, now] = [now, next];
+      const score = scores[at] as number;
+      const isPeak =
+        (at === 0 || score >= (scores[at - 1] as number)) &&
+        (at === count - 1 || score > (scores[at + 1] as number));
+      if (isPeak) peaks.push({ at, score });
     }
     peaks.sort((a, b) => b.score - a.score);
     const places: Place[] = [];
@@ -230,7 +307,7 @@ function createSearch(heard: Float32Array) {
   };
 }
 
-/** 快速傅里叶变换，直接改传进来的两个数组。size 必须是 2 的整数次方。 */
+/** 快速傅里叶变换，直接改传进来的两个数组。size 必须是 2 的整数次方。最里面的循环要跑几亿次，所以写得朴素。 */
 function createTransform(size: number) {
   const bits = Math.log2(size);
   const cos = Float64Array.from({ length: size / 2 }, (_, i) => Math.cos((2 * Math.PI * i) / size));
@@ -239,25 +316,36 @@ function createTransform(size: number) {
   for (let index = 1; index < size; index += 1) {
     reversed[index] = ((reversed[index >> 1] ?? 0) >> 1) | ((index & 1) << (bits - 1));
   }
+  const swap = (values: Float64Array, a: number, b: number) => {
+    const value = values[a] as number;
+    values[a] = values[b] as number;
+    values[b] = value;
+  };
   return (re: Float64Array, im: Float64Array) => {
     for (let index = 0; index < size; index += 1) {
       const other = reversed[index] as number;
       if (other <= index) continue;
-      [re[index], re[other]] = [re[other] as number, re[index] as number];
-      [im[index], im[other]] = [im[other] as number, im[index] as number];
+      swap(re, index, other);
+      swap(im, index, other);
     }
     for (let half = 1; half < size; half *= 2) {
       const step = size / (half * 2);
       for (let start = 0; start < size; start += half * 2) {
         for (let k = 0; k < half; k += 1) {
-          const [a, b] = [start + k, start + k + half];
-          const [c, s] = [cos[k * step] as number, sin[k * step] as number];
-          const [x, y] = [re[b] as number, im[b] as number];
-          const [tx, ty] = [x * c + y * s, y * c - x * s];
-          re[b] = (re[a] as number) - tx;
-          im[b] = (im[a] as number) - ty;
-          re[a] = (re[a] as number) + tx;
-          im[a] = (im[a] as number) + ty;
+          const a = start + k;
+          const b = a + half;
+          const c = cos[k * step] as number;
+          const s = sin[k * step] as number;
+          const x = re[b] as number;
+          const y = im[b] as number;
+          const tx = x * c + y * s;
+          const ty = y * c - x * s;
+          const ax = re[a] as number;
+          const ay = im[a] as number;
+          re[b] = ax - tx;
+          im[b] = ay - ty;
+          re[a] = ax + tx;
+          im[a] = ay + ty;
         }
       }
     }

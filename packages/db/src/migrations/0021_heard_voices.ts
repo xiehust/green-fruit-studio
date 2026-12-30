@@ -12,6 +12,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       version integer not null check (version > 0),
       sound_id uuid,
       lines jsonb not null check (jsonb_typeof(lines) = 'array'),
+      extra_ms integer not null default 0 check (extra_ms >= 0),
       problem text not null default '',
       created_at timestamptz not null default now(),
       foreign key (work_id, job_id) references jobs (work_id, id),
