@@ -67,7 +67,7 @@ export function createStabilityVendor(
 function bodyOf(request: ImageRequest): Record<string, unknown> {
   const { operation, prompt, avoid, seed, strength, stylePreset, aspectRatio, search } = request;
   return {
-    image: Buffer.from(request.image).toString('base64'),
+    image: Buffer.from(request.images[0] ?? []).toString('base64'),
     prompt,
     ...(avoid ? { negative_prompt: avoid } : {}),
     seed,

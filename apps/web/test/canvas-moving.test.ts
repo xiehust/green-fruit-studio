@@ -191,7 +191,7 @@ test('配音都好了，下一步换成接着生成视频，写着和报价框�
   const unspoken = progress('4', { stage: 'no_speech', speech: { lines: 1, ready: 0 } });
   const speech = {
     ...item('4'),
-    speech: { lines: 1, cents: 1, real: { lines: 0, cents: 0 } },
+    speech: { lines: 1, cents: 1, real: { lines: 0, cents: 0, voices: [] } },
     video: null,
   };
   const mixed = { items: [item('1'), speech], blocked: [] } as unknown as BatchQuote;

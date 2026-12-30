@@ -10,6 +10,7 @@ const SLOW_FILES: Record<string, number> = {
   'select-only.test.ts': 22,
   'candidates.test.ts': 18,
   'images.test.ts': 17,
+  'minimax-images.test.ts': 12,
   'held.test.ts': 15,
   'self-hosted.test.ts': 15,
   'jobs.test.ts': 14,

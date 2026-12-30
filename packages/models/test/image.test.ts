@@ -43,7 +43,7 @@ import { expect, onTestFinished, test } from 'vitest';
 import { cutOut } from '../src/simulated/cut-out.ts';
 import { drawImage } from '../src/simulated/image.ts';
 
-const [STABILITY] = IMAGE_MODELS;
+const STABILITY = IMAGE_MODELS.find(({ protocol }) => protocol === 'bedrock');
 if (!STABILITY) throw new Error('没有图片模型');
 
 const basis = {
@@ -328,7 +328,7 @@ const request = (changes: Partial<ImageRequest>): ImageRequest => ({
   aspectRatio: null,
   search: null,
   scenario: 'success',
-  image: Buffer.alloc(0),
+  images: [Buffer.alloc(0)],
   ...changes,
 });
 
@@ -337,7 +337,7 @@ test('模拟的三视图裁开之后，三张都能用，模拟画面也抠得�
   onTestFinished(() => rm(directory, { recursive: true }));
   for (const name of ['woman-coat-long', 'child-top-short', 'man-top-short']) {
     const image = await readImageAsset(`sheets/${name}.png`);
-    const sheet = await drawImage(request({ image }));
+    const sheet = await drawImage(request({ images: [image] }));
     const path = join(directory, name);
     await writeFile(path, sheet);
     const cells = sheetCells(SHEET_SIZE.width, SHEET_SIZE.height);
@@ -365,9 +365,11 @@ test('模拟的三视图裁开之后，三张都能用，模拟画面也抠得�
 
 test('模拟的地点是要的画幅；换颜色后一样大，颜色不同', async () => {
   const image = await readImageAsset('styles/anime.jpg');
-  const place = await drawImage(request({ operation: 'place', aspectRatio: '9:16', image }));
+  const place = await drawImage(
+    request({ operation: 'place', aspectRatio: '9:16', images: [image] }),
+  );
   expect(await sharp(place).metadata()).toMatchObject({ width: 768, height: 1365 });
-  const recolored = await drawImage(request({ operation: 'recolor', image: place }));
+  const recolored = await drawImage(request({ operation: 'recolor', images: [place] }));
   expect(await sharp(recolored).metadata()).toMatchObject({ width: 768, height: 1365 });
   expect(recolored.equals(place)).toBe(false);
 });

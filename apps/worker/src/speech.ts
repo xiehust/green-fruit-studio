@@ -54,7 +54,7 @@ export async function synthesize(
       result.audio,
       // 供应商给的数字可能离谱，最多按报价的十倍记。
       Math.min(model.cents(characters), Math.max(job.estimated_cents, 1) * 10),
-      result.durationMs,
+      { expectedMs: result.durationMs },
     ),
   );
   if (!received) return;
@@ -75,7 +75,7 @@ async function writeFailure(context: Context, job: JobRow, error: unknown) {
   if (error instanceof NeedsTopUpError) {
     const problem = `${reason}，没有扣费。充值之后请重新生成`;
     await transitions.fail(db, sent, problem);
-    if (job.provider_id) await transitions.failQueuedSpeech(db, job.provider_id, problem);
+    if (job.provider_id) await transitions.failQueuedOf(db, job.provider_id, problem);
     return;
   }
   if (error instanceof RetryLaterError) {

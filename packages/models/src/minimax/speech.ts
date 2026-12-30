@@ -42,7 +42,7 @@ export function createMinimaxSpeechVendor(options: MinimaxSpeechOptions): Speech
             aigc_watermark: false,
           },
         },
-        [OUTPUT_BLOCKED],
+        { passes: [OUTPUT_BLOCKED] },
       );
       if (code === OUTPUT_BLOCKED) {
         throw new NoAudioError(`供应商的内容审核没有通过做好的声音，请修改台词（${code}）`);

@@ -110,13 +110,25 @@ async function canConnect(host: string, port: number): Promise<boolean> {
 }
 
 /** 这种系统用的那一个程序，照 test/agents 里写死的版本和校验值下载，放在检查的目录里。 */
+/** GitHub 的机器偶尔连不上下载的地方，多试几次。内容对不对由外面核对。 */
+async function download(url: string): Promise<Buffer> {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      const response = await fetch(url);
+      assert.ok(response.ok, `${url} 回答 ${response.status}`);
+      return Buffer.from(await response.arrayBuffer());
+    } catch (error) {
+      if (attempt === 4) throw error;
+      await sleep(attempt * 5000);
+    }
+  }
+}
+
 async function downloadClient(name: ClientName): Promise<string> {
   const scope = name === 'claude' ? '@anthropic-ai/claude-code' : '@openai/codex';
   const packages = lock.packages as Record<string, { resolved?: string; integrity?: string }>;
   const { resolved = '', integrity } = packages[`node_modules/${scope}-${platform}`] ?? {};
-  const response = await fetch(resolved);
-  assert.ok(response.ok, `${resolved} 回答 ${response.status}`);
-  const content = Buffer.from(await response.arrayBuffer());
+  const content = await download(resolved);
   const digest = createHash('sha512').update(content).digest('base64');
   assert.equal(`sha512-${digest}`, integrity, `${resolved} 的内容不对`);
   const directory = join(root, 'clients', name);

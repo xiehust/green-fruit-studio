@@ -2,6 +2,7 @@ import type { Database } from '@green-fruit/db';
 import {
   type BreakdownInput,
   type ImageInput,
+  imageConsoleOf,
   MINIMAX,
   modeOf,
   RECORDING_MODEL,
@@ -184,6 +185,7 @@ export async function readJobs(
 function consoleUrlOf(row: Selectable<Database['jobs']>): string | null {
   const { site } = row.input as Partial<SpeechInput>;
   if (site && !row.simulated) return MINIMAX[site].consoleUrl;
+  if (row.kind === 'image') return row.simulated ? null : imageConsoleOf(row.model_label);
   return videoModelOf(row)?.consoleUrl ?? null;
 }
 

@@ -10,14 +10,16 @@ test.describe.configure({ mode: 'serial' });
 
 const REAL = '温润男声';
 const VOICE = 'minimax:Chinese (Mandarin)_Gentleman';
+const OTHER = '新闻女声';
+const OTHER_VOICE = 'minimax:Chinese (Mandarin)_News_Anchor';
 const region = (page: Page, name: string) =>
   page.getByRole('region', { name, exact: true, includeHidden: true });
 const speech = (page: Page) => region(page, '配音');
 const SLOW = { timeout: 30_000 };
 
+const shotIn = (page: Page) => new URL(page.url()).pathname.split('/')[2] as string;
 /** 用接口给阿栀换音色，像在别处改的一样。 */
-async function changeVoice(page: Page, voiceId: string) {
-  const shotId = new URL(page.url()).pathname.split('/')[2];
+async function changeVoice(page: Page, voiceId: string, shotId = shotIn(page)) {
   const read = async (url: string) => (await page.request.get(url)).json();
   const shot = await read(`/api/shots/${shotId}`);
   const url = `/api/characters/${shot.lines[0].characterId}`;
@@ -32,8 +34,7 @@ async function changeVoice(page: Page, voiceId: string) {
 
 /** 去阿栀的角色页。 */
 async function openCharacter(page: Page) {
-  const shotId = new URL(page.url()).pathname.split('/')[2];
-  const { lines } = await (await page.request.get(`/api/shots/${shotId}`)).json();
+  const { lines } = await (await page.request.get(`/api/shots/${shotIn(page)}`)).json();
   await page.goto(`/characters/${lines[0].characterId}`);
 }
 
@@ -51,7 +52,7 @@ test('还没有供应商：配音那一类写明是模拟的，角色页写去�
   const card = region(page, '角色的配音');
   await expect(card).toContainText('现在只有模拟的提示音');
   await card.getByRole('link', { name: '添加配音供应商' }).click();
-  await page.getByRole('link', { name: 'MiniMax（配音）' }).click();
+  await page.getByRole('link', { name: 'MiniMax' }).click();
   await expect(page.getByRole('radio', { name: '国内站' })).toBeChecked();
   const form = page.locator('form');
   await expect(form).toContainText('要求在中国大陆境内使用');
@@ -92,21 +93,46 @@ test('给角色选真的音色：先花几分钱试听，做过一次别的作�
   await page.goto(shotUrl);
   await openTab(page, '画面和台词');
   await expect(speech(page)).toContainText('会真的花钱：3.5 元一万字符');
-  await clickPaid(speech(page).getByRole('button', { name: '花 0.01 元，生成 1 句配音' }));
+  await clickPaid(speech(page).getByRole('button', { name: '花 0.01 元生成 1 句配音' }));
   const take = speech(page).getByRole('article', { name: /^配音候选 1/ });
   await expect(take).toContainText(REAL, SLOW);
   await expect(take).toContainText('0.01 元');
   await expect(take).not.toContainText('模拟');
   // 做好了不算价格变了，马上还能再做一遍。
   await expect(page.getByRole('button', { name: '按现在的价格' })).toHaveCount(0);
-  await clickPaid(speech(page).getByRole('button', { name: '花 0.01 元，重做' }));
+  await clickPaid(speech(page).getByRole('button', { name: '花 0.01 元重做' }));
   await expect(speech(page).getByRole('article', { name: /^配音候选 2/ })).toBeVisible(SLOW);
 
   // 试听全部作品共用。
   await openReadyShot(page, { name: '另一部', text: '好。' });
   await openCharacter(page);
-  await choose(page.getByLabel('音色'), REAL);
+  // 音色多，打字就能找；听过的标出来，排在这一组的最前面。
+  const options = page.getByRole('option');
+  await page.getByLabel('音色').click();
+  const man = page.getByRole('group', { name: '真的声音 · 男声' }).getByRole('option');
+  await expect(man.first()).toHaveText(`${REAL}（听过）`);
+  await page.keyboard.type('不存在的');
+  await expect(page.getByRole('dialog')).toContainText('没有找到');
+  await page.getByRole('combobox', { name: /^找音色/ }).fill('温润男');
+  await expect(options).toHaveCount(1);
+  await page.keyboard.press('Enter');
+  await expect(options).toHaveCount(0);
   await expect(sample.getByRole('button', { name: `播放试听：${REAL}` })).toBeVisible();
+  // 再打开时停在选中的那个。
+  await page.getByLabel('音色').click();
+  await expect(options.filter({ hasText: REAL })).toHaveAttribute('aria-selected', 'true');
+  await expect(options.filter({ hasText: REAL })).toBeInViewport();
+});
+
+test('角色页开着时，音色在别处换成真的：试听的按钮先停住', async ({ page }) => {
+  await openReadyShot(page, { name: '别处换了角色的音色', text: '你来了。' });
+  const shotId = shotIn(page);
+  await openCharacter(page);
+  await expect(page.getByLabel('音色')).toContainText('模拟');
+  await changeVoice(page, OTHER_VOICE, shotId);
+  const sample = region(page, `试听：${OTHER}`);
+  await expect(sample).toContainText('刚才是 没有要花钱的试听', SLOW);
+  await expect(sample.getByRole('button', { name: /^花 / })).toBeDisabled();
 });
 
 test('音色在别处从模拟换成真的：按钮先停住，说清楚再让点；自己改台词改出来的价格不停', async ({
@@ -115,7 +141,7 @@ test('音色在别处从模拟换成真的：按钮先停住，说清楚再让�
   await openReadyShot(page, { name: '别处换了音色', text: '你来了。' });
   await expect(speech(page).getByRole('button', { name: /^生成 1 句配音/ })).toBeVisible();
   await changeVoice(page, VOICE);
-  const pay = speech(page).getByRole('button', { name: /^花 0\.01 元，生成 1 句配音/ });
+  const pay = speech(page).getByRole('button', { name: /^花 0\.01 元生成 1 句配音/ });
   await expect(pay).toBeVisible(SLOW);
   await expect(pay).toBeDisabled();
   await expect(speech(page)).toContainText('刚才是 没有要花钱的配音；现在是 1 句真的配音');
@@ -124,7 +150,7 @@ test('音色在别处从模拟换成真的：按钮先停住，说清楚再让�
   // 台词长了，价格是自己改出来的。
   await speech(page).getByRole('textbox', { name: /台词/ }).first().fill('等'.repeat(100));
   await save(page);
-  const dearer = speech(page).getByRole('button', { name: /^花 0\.07 元，生成 1 句配音/ });
+  const dearer = speech(page).getByRole('button', { name: /^花 0\.07 元生成 1 句配音/ });
   await expect(dearer).toBeVisible(SLOW);
   await expect(speech(page).getByRole('button', { name: '按现在的价格' })).toHaveCount(0);
   await clickPaid(dearer);
@@ -149,11 +175,20 @@ test('换了站点：页面写明旧的音色要重新选，不会悄悄换掉',
 test('批量里真的配音和模拟的分开写，用付费按钮', async ({ page }) => {
   await openReadyShot(page, { name: '批量配音', text: '你来了。' });
   await changeVoice(page, VOICE);
+  const shotId = shotIn(page);
   await page.getByRole('link', { name: '画布' }).first().click();
   await page.getByRole('button', { name: /补齐/ }).first().click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.locator('.batch-item').first()).toContainText('配 1 句台词');
+  await expect(dialog.locator('.batch-item').first()).toContainText(`配 1 句台词（音色：${REAL}）`);
   await expect(dialog).toContainText('真实花费 0.01 元');
+  // 框开着时，别处把真的音色换成了另一个：价格没有变，也要停住写明。
+  await expect(dialog.getByRole('button', { name: '花 0.01 元 做 1 句配音' })).toBeEnabled();
+  await changeVoice(page, OTHER_VOICE, shotId);
+  await expect(dialog).toContainText(`音色：${OTHER}`, SLOW);
+  await expect(dialog.getByRole('button', { name: '花 0.01 元 做 1 句配音' })).toBeDisabled();
+  await expect(dialog.getByRole('status').filter({ hasText: REAL })).toContainText('刚才是');
+  await page.waitForTimeout(1100);
+  await dialog.getByRole('button', { name: '按现在的价格' }).click();
   await clickPaid(dialog.getByRole('button', { name: '花 0.01 元 做 1 句配音' }));
   await answer(page, '真的音色 会真的花钱', '花 0.01 元 生成');
   await expect(dialog).toContainText('1 个做好了', SLOW);

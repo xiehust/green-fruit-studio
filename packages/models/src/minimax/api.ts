@@ -27,7 +27,7 @@ const CODES: Record<number, [Kind, string]> = {
   2062: ['rejected', '超出了 MiniMax 订阅套餐的速率限制。请换成按量付费的密钥'],
   2067: ['rejected', '你的 MiniMax 套餐额度用完了。请换成按量付费的密钥'],
   2068: ['rejected', '你的 MiniMax 套餐不能用这个模型。请换成按量付费的密钥'],
-  1026: ['rejected', '内容审核不通过，请修改台词'],
+  1026: ['rejected', '内容审核不通过，请修改写的内容'],
   1042: ['rejected', '台词里看不见的字符太多，请重新输入'],
   2013: ['rejected', '供应商说参数不对'],
   20132: ['rejected', '供应商说没有这个音色，请给角色换一个'],
@@ -38,7 +38,7 @@ const CODES: Record<number, [Kind, string]> = {
   2054: ['rejected', '供应商说没有这个音色，请给角色换一个'],
   2069: ['rejected', '供应商已经下线了这个模型'],
 };
-/** 声音已经做出来了，但没有给：官方没有写这种情况收不收费。 */
+/** 做出来的声音或图没有通过审核，所以没有给。图片写明不收费，声音没有写。 */
 export const OUTPUT_BLOCKED = 1027;
 
 /** 发一次请求。返回时，请求是成功的，或者错误码是 passes 里的。别的都抛出，分法和 VideoVendor.submit 一样。 */
@@ -46,7 +46,14 @@ export async function askMinimax(
   { minimax, ...runtime }: Pick<ModelRuntime, 'minimax' | 'allowedHosts' | 'resolve'>,
   { site, key }: { site: MinimaxSite; key: string },
   request: ServerRequest,
-  passes: readonly number[] = [],
+  {
+    passes = [],
+    hasCode = true,
+  }: {
+    passes?: readonly number[];
+    /** 成功时也写着错误码 0。出图的接口照 OpenAI 的写法，成功时没有。 */
+    hasCode?: boolean;
+  } = {},
 ): Promise<{ body: Record<string, unknown>; code: number }> {
   const answer = await askServer(runtime, { baseUrl: minimax.baseUrls[site], key }, request).catch(
     (error) => {
@@ -58,7 +65,7 @@ export async function askMinimax(
       throw new RejectedError('MiniMax 的接口地址不能访问，请检查这台电脑的网络');
     },
   );
-  const code = codeOf(answer);
+  const code = codeOf(answer) ?? (answer.ok && !hasCode ? 0 : null);
   if (code !== null && (code === 0 ? answer.ok : passes.includes(code))) {
     return { body: answer.body, code };
   }
@@ -67,10 +74,14 @@ export async function askMinimax(
 
 function codeOf({ body }: Answer): number | null {
   const { status_code: code } = (body.base_resp ?? {}) as { status_code?: unknown };
-  return Number.isSafeInteger(code) ? (code as number) : null;
+  if (Number.isSafeInteger(code)) return code as number;
+  // 出图的接口写在说明的最后，例如“insufficient balance (1008)”。只取这几个数字。
+  const { message } = (body.error ?? {}) as { message?: unknown };
+  const written = typeof message === 'string' && /\((\d{3,6})\)\s*$/.exec(message)?.[1];
+  return written ? Number(written) : null;
 }
 
-function explain({ status }: Answer, code: number | null): Error {
+function explain({ status, body }: Answer, code: number | null): Error {
   const known = code === null ? undefined : CODES[code];
   if (known) {
     const [kind, hint] = known;
@@ -78,6 +89,9 @@ function explain({ status }: Answer, code: number | null): Error {
     if (kind === 'limited') return new RateLimitedError(message);
     return kind === 'poor' ? new NeedsTopUpError(message) : new RejectedError(message);
   }
+  const { generated_images: made } = (body.usage ?? {}) as { generated_images?: unknown };
+  // 出图的接口写明一张都没有画成，官方说只对成功的收费。
+  if (code && made === 0) return new RejectedError(`供应商没有画成，没有扣费（${code}）`);
   if (code) return new Error(`供应商出错了（${code}）`);
   // 在到达模型之前就被挡下的，没有执行。
   if (status === 401 || status === 403) {

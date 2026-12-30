@@ -67,8 +67,8 @@ services:
       SIMULATED_STEP_MS: ${SIMULATED_STEP_MS:-}
     volumes: ["media:/data/media"]
     # 停止时等已经发给供应商的请求有了结果，平常马上就停。强行结束的话，那个任务会变成“状态不明”。
-    # 最长的是交给自己部署的模型，素材要经过隧道传过去，最多 5 分钟。
-    stop_grace_period: 6m
+    # 最长的是 MiniMax 的出图，官方说最久 10 分钟，中途断开也照样收费。
+    stop_grace_period: 11m
     depends_on:
       migrate: { condition: service_completed_successfully }
 

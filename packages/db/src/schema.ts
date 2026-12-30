@@ -302,6 +302,8 @@ export interface JobsTable {
   prompt_job_id: FixedNullable<string>;
   /** 等提示词的图片，整理好之后实际要用的内容，类型是 ImageInput。只写一次；不用等的一直为空，用 input。 */
   final_input: ColumnType<object | null, never, string>;
+  /** 图片模型自己改写之后、实际用的提示词。不改写的为空。 */
+  revised_prompt: string | null;
   /** input.snapshot 的哈希，用 snapshotHash 算。只有视频才有，以前的任务也没有。 */
   snapshot_hash: FixedNullable<string>;
   estimated_cents: Fixed<number>;

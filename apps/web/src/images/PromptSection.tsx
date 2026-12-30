@@ -49,7 +49,8 @@ export function PromptSection({
   onAutomatic: () => void;
   onWrite: () => void;
 }) {
-  const reach = useReach(manual);
+  // 只看得清前面一小段的，才要数。
+  const reach = useReach(model.language === 'en' ? manual : null);
   const price = writer?.cents == null ? '只记用量' : `约 ${formatYuan(writer.cents)}`;
   const shown = manual ?? {
     description: auto?.description ?? '',
@@ -64,7 +65,9 @@ export function PromptSection({
       ...part,
     });
   const isWaiting = manual === null && !isCurrent;
-  const text = { maxLength: IMAGE_TEXT_MAX_LENGTH, readOnly, lang: 'en' };
+  const isDirect = model.language === 'zh';
+  const words = isDirect ? CHINESE : ENGLISH;
+  const text = { maxLength: IMAGE_TEXT_MAX_LENGTH, readOnly, lang: isDirect ? 'zh-CN' : 'en' };
   return (
     <details className="image-prompt" open={open}>
       <summary>
@@ -73,14 +76,18 @@ export function PromptSection({
           {manual
             ? '用的是你改过的'
             : isCurrent
-              ? '自动整理好的英文，不用管它'
+              ? isDirect
+                ? '照你写的描述拼好，不用管它'
+                : '自动整理好的英文，不用管它'
               : '出图时自动整理成英文，不用管它'}
         </span>
       </summary>
       <div className="stack">
         <div className="image-prompt-note">
           <p className="muted">
-            图片模型只认英文。
+            {isDirect
+              ? '直接用你写的中文。带上参考图时，图片模型还会自己改写一遍，改成了什么写在“怎么画的”里。'
+              : '图片模型只认英文。'}
             {manual
               ? '你改过，所以不再自动整理。'
               : auto === null
@@ -91,7 +98,7 @@ export function PromptSection({
           </p>
           {manual && (
             <Button size="small" onClick={onAutomatic}>
-              改回自动整理的
+              {isDirect ? '改回照描述拼的' : '改回自动整理的'}
             </Button>
           )}
         </div>
@@ -122,36 +129,32 @@ export function PromptSection({
         )}
         <TextArea
           {...text}
-          label={reference.kind === 'look' ? '长什么样，穿什么（英文）' : '是什么地方（英文）'}
-          hint="用逗号隔开的短语，图片模型只看得清前面一小段，所以要紧的写在前面，或者写成 (red scarf:1.4)，数字最多 1.6 左右。"
+          label={`${reference.kind === 'look' ? '长什么样，穿什么' : '是什么地方'}${words.suffix}`}
+          hint={words.description}
           rows={3}
           value={shown.description}
           onChange={(description) => change({ description })}
-          placeholder={
-            reference.kind === 'look'
-              ? 'young woman aged 20, (long straight black hair:1.4), (beige wool coat:1.5), white sneakers'
-              : 'old railway platform after rain, night, (one warm lamp:1.3), rusty bench'
-          }
+          placeholder={words[reference.kind]}
         />
         <TooFar phrases={reach.description} />
         <TextArea
           {...text}
-          label="不要出现的（英文）"
+          label={`不要出现的${words.suffix}`}
           value={shown.avoid}
           onChange={(avoid) => change({ avoid })}
         />
         <TooFar phrases={reach.avoid} />
         <TextArea
           {...text}
-          label="画什么，什么画风（英文）"
-          hint="加在最前面，越短越好，后面才写得下长什么样。"
+          label={isDirect ? '画什么，图1 有什么用' : '画什么，什么画风（英文）'}
+          hint={words.layout}
           value={shown.layout}
           onChange={(next) => change({ layout: next })}
         />
         <TextArea
           {...text}
-          label="背景和质感（英文）"
-          hint="加在最后面，写不下时图片模型看不到它，也不要紧。"
+          label={isDirect ? '画风、背景和质感' : '背景和质感（英文）'}
+          hint={words.finish}
           value={shown.finish}
           onChange={(next) => change({ finish: next })}
         />
@@ -159,6 +162,24 @@ export function PromptSection({
     </details>
   );
 }
+
+const ENGLISH = {
+  suffix: '（英文）',
+  description:
+    '用逗号隔开的短语，图片模型只看得清前面一小段，所以要紧的写在前面，或者写成 (red scarf:1.4)，数字最多 1.6 左右。',
+  layout: '加在最前面，越短越好，后面才写得下长什么样。',
+  finish: '加在最后面，写不下时图片模型看不到它，也不要紧。',
+  look: 'young woman aged 20, (long straight black hair:1.4), (beige wool coat:1.5), white sneakers',
+  location: 'old railway platform after rain, night, (one warm lamp:1.3), rusty bench',
+};
+const CHINESE = {
+  suffix: '',
+  description: '写看得见的就行，越具体越好。',
+  layout: '加在最前面。图1 是照着画的那张，编号不要改。',
+  finish: '加在描述后面。',
+  look: '二十岁左右的女生，黑色长直发，米色羊毛大衣，白色运动鞋',
+  location: '雨后的旧站台，夜里，一盏暖色的灯，生锈的长椅',
+};
 
 const TooFar = ({ phrases }: { phrases: readonly string[] }) => (
   <div role="status">

@@ -10,10 +10,14 @@ import { cropImage, inspectImage, type MediaStore } from '@green-fruit/media';
 import {
   beyondReach,
   type CurrentPrompt,
+  directProblems,
+  directSize,
+  editPrompt,
   IMAGE_PROMPT_VERSION,
   type ImageEndpoint,
   type ImageInput,
   isSameBasis,
+  joinDirect,
   joinPrompt,
   mergeAvoid,
   NO_FIXED_AVOID,
@@ -24,7 +28,7 @@ import {
   type WaitingImageInput,
   withoutFixedAvoid,
 } from '@green-fruit/models';
-import type { TextRuntime } from '@green-fruit/models/text';
+import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   IMAGE_SCENARIOS,
   IMAGE_TARGET_LABELS,
@@ -43,6 +47,7 @@ import {
   type ReferenceKind,
   recolorSubmissionSchema,
   type Scenario,
+  SHEET_SIZE,
   type SheetChoice,
   TARGETS_OF,
 } from '@green-fruit/shared';
@@ -75,7 +80,7 @@ type ImageSubmitting = Pick<Parameters<typeof submit>[1], 'requestId' | 'recheck
 /** 给造型和地点出图：整理提示词，提交，换颜色，把候选放进图位。实际出图在后台任务进程里。 */
 export function imageRoutes(
   app: FastifyInstance,
-  { db, media, runtime }: { db: Kysely<Database>; media: MediaStore; runtime: TextRuntime },
+  { db, media, runtime }: { db: Kysely<Database>; media: MediaStore; runtime: ModelRuntime },
 ) {
   /** 主人自己写的英文里，图片模型可能看不到的几样。只是数一数，什么都不保存。 */
   app.post(
@@ -133,7 +138,7 @@ export function imageRoutes(
       const { id } = idParamsSchema.parse(request.params);
       const input = imageSubmissionSchema.parse(request.body);
       requireScenario(input.scenario);
-      const { target, manual, revise, carry, sheet, count, scenario } = input;
+      const { target, manual, revise, carry, sheet, without, count, scenario } = input;
       if (!TARGETS_OF[kind].includes(target)) throw invalid('不能给它画这种图');
       if (target !== 'sheet' && sheet) throw invalid('地点不用底图');
       const isNew = await submitOnce(db, input.requestId, async () => {
@@ -141,7 +146,9 @@ export function imageRoutes(
         const quote = await quoteTarget(db, context, target);
         if (quote.problem) throw notReady(quote.problem);
         if (quote.fingerprint !== input.fingerprint) throw quoteChanged();
-        const { recipe, endpoint, based } = quote;
+        const { recipe, endpoint, based, referenceCents } = quote;
+        const references = quote.references.filter(({ mediaId }) => !without.includes(mediaId));
+        const { isDirect } = context;
         const submission: ImageSubmitting = {
           requestId: input.requestId,
           recheck: async (trx) =>
@@ -168,6 +175,27 @@ export function imageRoutes(
           search: null,
           scenario,
         };
+        if (isDirect && from) {
+          const { written } = from.input;
+          const note = revise?.note ?? '';
+          const problems = directProblems([note]);
+          if (problems.length > 0) throw invalid(problems.join('；'));
+          const images = imageJobs(
+            context,
+            { target, count, endpoint: quote.edit ?? endpoint },
+            {
+              ...common,
+              operation: 'edit',
+              written: { ...written, notes: [...written.notes, note], manual: false },
+              prompt: editPrompt(target, note),
+              avoid: '',
+              base: { mediaId: from.mediaId },
+              basis: '在另一张上改',
+              size: directSize(target, context.aspectRatio),
+            },
+          );
+          return submitFor(request, context, submission, images);
+        }
         const isWriting = needsWriting({
           simulated,
           manual: manual !== null,
@@ -212,7 +240,8 @@ export function imageRoutes(
         }
         if (manual) {
           const { description, layout, finish, avoid } = manual;
-          const problems = promptProblems([description, layout, finish, avoid], context.names);
+          const texts = [description, layout, finish, avoid];
+          const problems = isDirect ? directProblems(texts) : promptProblems(texts, context.names);
           if (problems.length > 0) throw invalid(problems.join('；'));
         }
         const chosenSheet =
@@ -230,11 +259,22 @@ export function imageRoutes(
             ...{ sheet: chosenSheet, picked: sheet !== null },
             ...{ manual: manual !== null, source: basis },
           },
-          prompt: joinPrompt(layout, description, finish),
-          avoid,
+          ...(isDirect
+            ? {
+                prompt: joinDirect({ layout, description, finish, avoid }, references.length),
+                avoid: '',
+                references,
+                size: directSize(target, context.aspectRatio),
+              }
+            : { prompt: joinPrompt(layout, description, finish), avoid }),
           ...(based ?? sheetBase(chosenSheet as SheetChoice)),
         };
-        const images = imageJobs(context, { target, count, endpoint }, complete);
+        const cents = quote.cents - referenceCents * (quote.references.length - references.length);
+        const images = imageJobs(
+          context,
+          { target, count, endpoint: { ...endpoint, cents } },
+          complete,
+        );
         return submitFor(request, context, submission, images);
       });
       reply.code(isNew ? 201 : 200);
@@ -252,7 +292,9 @@ export function imageRoutes(
         if (!quote) throw notReady('现在的图片模型不能换颜色');
         if (quote.problem) throw notReady(quote.problem);
         if (quote.fingerprint !== input.fingerprint) throw quoteChanged();
-        const problems = promptProblems([thing, color], context.names);
+        const problems = context.isDirect
+          ? directProblems([thing, color])
+          : promptProblems([thing, color], context.names);
         if (problems.length > 0) throw invalid(problems.join('；'));
         const candidate = await findCandidate(db, kind, id, input.jobId);
         const { target, input: from } = candidate;
@@ -265,7 +307,10 @@ export function imageRoutes(
             written: from.written,
             note: null,
             recolored: [...from.recolored, `${color} ${thing}`],
-            prompt: `${color} ${thing}`,
+            prompt: context.isDirect
+              ? editPrompt(target, `把 ${thing} 的颜色换成 ${color}，形状和质感不变`)
+              : `${color} ${thing}`,
+            size: context.isDirect ? directSize(target, context.aspectRatio) : null,
             avoid: '',
             base: { mediaId: candidate.mediaId },
             basis: `在另一张上换颜色：${thing} → ${color}`,
@@ -448,6 +493,11 @@ async function cutCell(
   { workId, mediaId, width, height }: FoundCandidate,
   purpose: ImagePurpose,
 ): Promise<string> {
+  // 供应商没有照要求的尺寸画，按固定的位置裁会裁错。
+  const ratio = SHEET_SIZE.width / SHEET_SIZE.height;
+  if (Math.abs(width / height / ratio - 1) > 0.05) {
+    throw notReady('这一套的长宽不对，裁不成三格。请再出一套，或者自己裁好再上传');
+  }
   const derivedAs = `sheet-${purpose}`;
   const find = () =>
     db

@@ -488,16 +488,16 @@ export const waitForTurn = (db: Db, id: string, delayMs: number) =>
     .execute();
 
 /**
- * 余额不足：同一个供应商还在排队的配音和试听都不再交，交上去结果也一样。确定没有执行，所以释放预算，充值之后由人
- * 重新生成。不像视频那样停着等：配音只要几秒，重新点一次就好，也就不用再核对停下的内容变了没有。
+ * 余额不足：同一个供应商还在排队的配音、试听和图都不再交，交上去结果也一样。确定没有执行，所以释放预算，充值之后
+ * 由人重新生成。不像视频那样停着等：它们很快就好，重新点一次就行，也就不用再核对停下的内容变了没有。
  */
-export async function failQueuedSpeech(db: Db, providerId: string, reason: string): Promise<void> {
+export async function failQueuedOf(db: Db, providerId: string, reason: string): Promise<void> {
   await db.transaction().execute(async (trx) => {
     const rows = await trx
       .updateTable('jobs')
       .set({ status: 'failed', problem: reason, provider_status: null, ...RELEASED })
       .where('provider_id', '=', providerId)
-      .where('kind', 'in', ['speech', 'voice_sample'])
+      .where('kind', 'in', ['speech', 'voice_sample', 'image'])
       .where('status', '=', 'queued')
       .returning(['id', 'work_id'])
       .execute();
@@ -940,8 +940,15 @@ export async function receiveResult(
   id: string,
   content: Uint8Array,
   cents: number,
-  /** 供应商说的时长。之后每次重新检查都要用，不然只有一半的 MP3 查不出来。 */
-  expectedMs?: number,
+  {
+    expectedMs,
+    revisedPrompt,
+  }: {
+    /** 供应商说的时长。之后每次重新检查都要用，不然只有一半的 MP3 查不出来。 */
+    expectedMs?: number | undefined;
+    /** 图片模型改写之后、实际用的提示词。 */
+    revisedPrompt?: string | null | undefined;
+  } = {},
 ): Promise<boolean> {
   const keep = (trx: Kysely<Database>, job: { id: string; workId: string }) =>
     trx
@@ -960,7 +967,10 @@ export async function receiveResult(
     from: ['submitting', 'unknown'],
     to: 'downloading',
     message: `已生成，按实际用量结算 ${yuan(cents)}，正在保存`,
-    set: { cost_cents: cents, cost_state: 'settled', ...FRESH },
+    set: {
+      ...{ cost_cents: cents, cost_state: 'settled', ...FRESH },
+      ...(revisedPrompt ? { revised_prompt: revisedPrompt.slice(0, 20_000) } : {}),
+    },
     attach: async (trx, job) => {
       await keep(trx, job);
     },

@@ -6,20 +6,20 @@ import {
   type VoiceSample,
 } from '@green-fruit/shared';
 import { Wallet } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { BudgetMissing } from '../BudgetSummary.tsx';
 import { useRealModelConfirm } from '../generate/useRealModelConfirm.ts';
 import { jobPath, modelSettingsPath } from '../links.ts';
 import { formatYuan } from '../money.ts';
-import { PriceHold } from '../PriceHold.tsx';
+import { nothingToPay, PriceHold, type PriceMemory, PriceMemoryContext } from '../PriceHold.tsx';
 import { Problem } from '../Problems.tsx';
 import { usePlace } from '../shell/place.tsx';
 import { WavePlayer } from '../shot/WavePlayer.tsx';
 import { UnconfirmedNotice } from '../UnconfirmedNotice.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
-import { Select } from '../ui/Select.tsx';
+import { SearchSelect } from '../ui/SearchSelect.tsx';
 import { useSubmission } from '../useSubmission.ts';
 
 const GONE = '原来的音色已不在列表里，请重新选择';
@@ -48,14 +48,26 @@ export function VoiceField({
   const [picks, setPicks] = useState({ count: 0, id: '' });
   const voice = voices.find((one) => one.id === value);
   const real = voices.filter((one) => !one.simulated);
-  const optionOf = ({ id, name, description, simulated }: Voice, group: string) => ({
-    ...{ value: id, group },
-    label: simulated ? `［模拟］${name}：${description}` : name,
+  const isHeard = ({ sample }: Voice) => Boolean(sample?.result);
+  const optionOf = (one: Voice, group: string) => ({
+    ...{ value: one.id, group },
+    label: one.simulated
+      ? `［模拟］${one.name}：${one.description}`
+      : `${one.name}${isHeard(one) ? '（听过）' : ''}`,
   });
+  // 没有付费按钮时也记下来，别处把音色换成真的、按钮自己冒出来时才会先停住。
+  const price: PriceMemory = useRef(null);
+  const canPay = Boolean(voice?.sample?.fingerprint);
+  /** 自己选的真的音色，正在做试听时按钮也会收起来，还是看过的那个价格。 */
+  const isWaiting = Boolean(voice?.sample) && picks.id === value;
+  useEffect(() => {
+    if (!canPay && !isWaiting) price.current = nothingToPay('没有要花钱的试听');
+  }, [canPay, isWaiting]);
   return (
     <div className="group voice-field">
-      <Select
+      <SearchSelect
         label="音色"
+        searchLabel="找音色，例如“温润”"
         value={value}
         options={[
           { value: '', label: '暂不选' },
@@ -63,6 +75,8 @@ export function VoiceField({
           ...VOICE_GROUPS.flatMap((group) =>
             real
               .filter((one) => one.group === group)
+              // 听过的排在前面，不用再找一遍。
+              .toSorted((a, b) => Number(isHeard(b)) - Number(isHeard(a)))
               .map((one) => optionOf(one, `真的声音 · ${VOICE_GROUP_LABELS[group]}`)),
           ),
           ...voices
@@ -71,6 +85,9 @@ export function VoiceField({
         ]}
         onChange={(id) => {
           setPicks(({ count }) => ({ count: count + 1, id }));
+          // 自己选的，按钮出来时不用先停住。
+          const isSampled = voices.some((one) => one.id === id && one.sample);
+          price.current = isSampled ? null : nothingToPay('没有要花钱的试听');
           onChange(id);
         }}
         hint={
@@ -94,14 +111,16 @@ export function VoiceField({
         </Notice>
       )}
       {voice?.sample && (
-        <Sample
-          workId={workId}
-          voice={voice}
-          sample={voice.sample}
-          voices={voices}
-          picks={picks}
-          read={read}
-        />
+        <PriceMemoryContext value={price}>
+          <Sample
+            workId={workId}
+            voice={voice}
+            sample={voice.sample}
+            voices={voices}
+            picks={picks}
+            read={read}
+          />
+        </PriceMemoryContext>
       )}
     </div>
   );

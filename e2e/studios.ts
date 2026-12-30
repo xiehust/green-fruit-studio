@@ -41,11 +41,13 @@ export const AGENT_SOCKET = join(AGENT_DOOR, 'agent.sock');
 export const SPEECH = studioAt('speech', 100);
 export const SPEECH_PROVIDER_PORT = port + 101;
 export const SPEECH_KEY = 'sk-minimax-e2e-only-7f3a';
+/** 用 MiniMax 出图，和配音用同一个假的供应商，见 minimax-images.test.ts。 */
+export const DRAWING = studioAt('drawing', 110);
 /** 网页不用登录的一套。 */
-export const OPEN = studioAt('no_sign_in', 110);
+export const OPEN = studioAt('no_sign_in', 120);
 export const STUDIOS = [
   ...[MAIN, MODELS, SPLITTING, HOME, IMAGES],
-  ...[PICKING, SELF_HOSTED, AGENT, SPEECH, OPEN],
+  ...[PICKING, SELF_HOSTED, AGENT, SPEECH, DRAWING, OPEN],
 ];
 
 /** 测试文件用 test.use(inStudio(MODELS)) 换到另一套。 */

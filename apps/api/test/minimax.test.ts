@@ -233,7 +233,12 @@ test('agent 提的真实配音先等主人批准，写明是真的花钱、念�
   const seen = (await me.send('GET', url)).json<Approval>();
   expect(seen).toMatchObject({ status: 'pending', cents: 2 });
   expect(seen.items).toMatchObject([
-    { simulated: false, how: '2 句配音', cents: 2, modelLabel: 'MiniMax speech-2.8-hd' },
+    {
+      simulated: false,
+      how: '2 句配音，音色：温润男声',
+      cents: 2,
+      modelLabel: 'MiniMax speech-2.8-hd',
+    },
   ]);
   expect(seen.items[0]?.consoleUrl).toContain('platform.minimax.cn');
   const [details] = (await me.send('GET', `${url}/details`)).json<(ApprovalDetails | null)[]>();

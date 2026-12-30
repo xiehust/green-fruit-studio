@@ -41,7 +41,7 @@ const request = (changes: Partial<ImageRequest> = {}): ImageRequest => ({
   aspectRatio: null,
   search: null,
   scenario: 'success',
-  image: base,
+  images: [base],
   ...changes,
 });
 

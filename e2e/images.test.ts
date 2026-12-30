@@ -279,12 +279,13 @@ test.describe('用真实的模型', () => {
     });
     await expect(async () => {
       const { purposes, imageModels } = await read();
+      const drawer = imageModels.find(({ protocol }) => protocol === 'bedrock');
       for (const { purpose, version, image, modelId } of purposes) {
         if (purpose === 'split_script' || image || modelId) continue;
         const choice =
           purpose === 'image_prompt'
             ? { modelId: writer.id }
-            : { image: { providerId: aws.id, modelId: imageModels[0]?.id } };
+            : { image: { providerId: aws.id, modelId: drawer?.id } };
         await send('patch', `/api/purposes/${purpose}`, {
           ...{ version, saveId: crypto.randomUUID() },
           ...choice,

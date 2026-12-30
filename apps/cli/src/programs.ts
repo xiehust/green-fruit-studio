@@ -58,7 +58,12 @@ done
 home=$(CDPATH='' cd -- "$(dirname -- "$self")/.." && pwd -P) || exit 1
 unset NODE_OPTIONS NODE_PATH
 export NODE_USE_ENV_PROXY=1
-GREEN_FRUIT_HOME=$home exec "$home/${node}" "$home/programs/current/apps/cli/src/main.ts" "$@"
+export GREEN_FRUIT_HOME="$home"
+source=$home/programs/current/apps/cli/src
+set -- "$home/${node}" "$source/main.ts" "$@"
+# 旧的一版里没有它。
+if [ "$3" = mcp ] && [ -f "$source/mcp.sh" ]; then exec sh "$source/mcp.sh" "$@"; fi
+exec "$@"
 `;
 
 /** 用某一份程序执行一条命令，等它结束。capture：返回它写出来的内容，不显示。 */
