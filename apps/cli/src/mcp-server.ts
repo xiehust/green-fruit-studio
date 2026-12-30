@@ -7,7 +7,7 @@ import { StdioServerTransport, serveStdio } from '@modelcontextprotocol/server/s
 import { AgentDoor, DoorClosedError } from './agent-door.ts';
 import { agentSocketOf, type Home, PROGRAM_ROOT } from './home.ts';
 import { introduce, type Opening } from './mcp.ts';
-import { readOwnTools, START } from './mcp-tools.ts';
+import { readLocalTools, readOwnTools, START } from './mcp-tools.ts';
 
 const NOT_RUNNING =
   'studio 没有在运行，可能是主人停下了它。主人现在要用的话，用 start_studio 启动，再试一次；不确定就先问。';
@@ -21,12 +21,15 @@ const say = (text: string, isError = false): ToolResult => ({
  * 给 Claude Code、Codex 用的 MCP 服务：从标准输入输出和它们说话，从 socket 和 studio 说话，自己什么都不决定。最开始的
  * 两问已经由 opening 应答，见 mcp.ts。
  *
- * 工具的清单由正在运行的 studio 给，没有在运行时用这一份程序里的，两份平常是同一版。只有启动 studio 是它自己做的。
+ * 工具的清单由正在运行的 studio 给，没有在运行时用这一份程序里的，两份平常是同一版。只有启动 studio、和只读主人给的小说
+ * 是它自己做的。
  */
 export async function serveMcp(home: Home, opening: Opening, ended: Promise<void>): Promise<void> {
   const door = new AgentDoor(agentSocketOf(home));
+  const local = readLocalTools();
+  const isLocal = new Set(local.map(({ name }) => name));
   const listTools = async (): Promise<ToolSpec[]> =>
-    door.tools().then((tools) => [START, ...tools], readOwnTools);
+    door.tools().then((tools) => [...local, ...tools], readOwnTools);
   opening.handOver();
   /** 上次给出去的清单。更新之后可能不一样，要请它重新读。 */
   let listed = opening.listed && JSON.stringify(opening.listed);
@@ -51,6 +54,11 @@ export async function serveMcp(home: Home, opening: Opening, ended: Promise<void
         const result = await startStudio(home, door);
         if (!result.isError) await announceChanges();
         return { ...result };
+      }
+      if (isLocal.has(name)) {
+        // 用到时才加载，它要用拆剧本的那些程序。
+        const { runNovelTool } = await import('./novel/tools.ts');
+        return { ...(await runNovelTool(name, input, home.root)) };
       }
       try {
         return { ...(await door.call(clientOf(server, context), name, input)) };

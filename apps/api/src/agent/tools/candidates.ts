@@ -14,7 +14,7 @@ import { ApiError } from '../../errors.ts';
 import type { UndoDraft } from '../undo.ts';
 import { cut, readTool, type Tool, writeTool } from './tool.ts';
 
-const NUMBER = '网页上的编号，view_candidates 和 read_shot 里也是它。和 jobId 要对得上';
+const NUMBER = '网页上的编号，要和 jobId 对得上';
 
 const oneOf = {
   lookId: z.uuid().optional(),

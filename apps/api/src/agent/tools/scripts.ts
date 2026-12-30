@@ -6,6 +6,7 @@ import {
   breakdownOperationSchema,
   type ConfirmAdded,
   type ConfirmedEpisode,
+  describeInput,
   describeOperations,
   lineText,
   pastedScriptSchema,
@@ -179,10 +180,10 @@ export const scriptTools: Tool[] = [
         .describe('改过还是对不上，而你确定原文就是这样时才填 true。问题会留着给主人看'),
     }),
     shown: Object.fromEntries(
-      Object.entries(breakdownAnswerSchema.shape).map(([field, schema]) => {
-        const { $schema, ...json } = z.toJSONSchema(schema);
-        return [field, json];
-      }),
+      Object.entries(breakdownAnswerSchema.shape).map(([field, schema]) => [
+        field,
+        describeInput(schema),
+      ]),
     ),
     run: async ({ call, staged }, { scriptEpisodeId, more, acceptProblems, ...part }) => {
       const answer = stage(staged, scriptEpisodeId, part);

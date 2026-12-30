@@ -1,5 +1,6 @@
 import {
   type ActivityChange,
+  AGENT_DATA_MAX_LENGTH,
   AGENT_QUOTE_MAX_LENGTH,
   type AgentTarget,
   type ContactSheet,
@@ -12,8 +13,7 @@ import type { Call } from '../call.ts';
 import type { UndoDraft } from '../undo.ts';
 import type { StagedAnswer } from './scripts.ts';
 
-/** 一次回答里，来自作品的内容最多多少字。长的分几次读。 */
-export const DATA_MAX_LENGTH = 6500;
+export { AGENT_DATA_MAX_LENGTH as DATA_MAX_LENGTH };
 
 /** 一步写了什么，记进活动记录。 */
 export interface Activity {
@@ -86,8 +86,8 @@ const quoteText = textSchema().max(
   `主人的原话最多 ${AGENT_QUOTE_MAX_LENGTH} 个字，只抄最要紧的一两句`,
 );
 const REQUIRED_QUOTE =
-  '主人让你这样做的原话，逐字抄一两句，不要改写，不要自己编。主人没有明确说过，就先去问，不要调用';
-const OPTIONAL_QUOTE = '主人让你这样做的原话，逐字抄一两句。主人没有说过就不填，不要自己编';
+  '主人让你这样做的原话，逐字抄一两句，不要自己编。主人没有明确说过，就先去问，不要调用';
+const OPTIONAL_QUOTE = '主人让你这样做的原话，逐字抄。没有说过就不填';
 
 /** 实际收的参数。会改东西的都多一个“主人的原话”。 */
 export function inputOf(tool: Tool): z.ZodObject {
@@ -105,7 +105,7 @@ export function inputOf(tool: Tool): z.ZodObject {
 export function pageOf<T>(
   items: readonly T[],
   from: number,
-  max = DATA_MAX_LENGTH,
+  max = AGENT_DATA_MAX_LENGTH,
 ): { items: T[]; next: number | null } {
   const page: T[] = [];
   let length = 0;
