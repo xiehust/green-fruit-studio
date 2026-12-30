@@ -175,7 +175,9 @@ export function checkConnection(
     throw invalid('这种接口不能用这个鉴权方式，请重新选择');
   }
   if (protocol === 'bedrock') {
-    if (!region) throw invalid('请填写区域，例如 us-east-1');
+    if (!region || MINIMAX_SITES.some((site) => site === region)) {
+      throw invalid('请填写区域，例如 us-east-1');
+    }
     if (baseUrl) throw invalid('Amazon Bedrock 不用填接口地址，填区域就可以');
     return { protocol, auth, region, base_url: null };
   }

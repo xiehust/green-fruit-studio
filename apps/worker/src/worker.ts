@@ -10,6 +10,7 @@ import { writeImagePrompt } from './image-prompt.ts';
 import { generateImage, resumeImage } from './images.ts';
 import { backoff } from './results.ts';
 import { resumeSpeech, synthesize } from './speech.ts';
+import { pickVendor } from './vendors.ts';
 import { downloadVideo, pollVideo, postponeQuery, submitVideo, waitForMachine } from './video.ts';
 
 /**
@@ -206,7 +207,9 @@ async function handle(context: Context, job: JobRow): Promise<void> {
   if (job.kind === 'speech' || job.kind === 'voice_sample') {
     // 声音已经拿到的，不用再连供应商，密钥删了也能保存好。
     if (job.status !== 'queued') return resumeSpeech(context, job);
-    const vendor = await context.openSpeech(job);
+    const opened = await context.openSpeech(job);
+    // 打开的是哪一家由音色决定，模型还要再对一遍：价格是按任务上写的那个模型报的。
+    const vendor = 'problem' in opened ? opened : pickVendor([opened], job);
     return 'problem' in vendor
       ? refuse(context, job, vendor.problem)
       : synthesize(context, job, vendor);

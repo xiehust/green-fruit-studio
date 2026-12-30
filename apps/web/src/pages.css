@@ -754,7 +754,8 @@ form.inspector-section > .save-bar {
   background: var(--kind-video);
 }
 
-.kind-speech {
+.kind-speech,
+.kind-voice_sample {
   background: var(--kind-speech);
 }
 

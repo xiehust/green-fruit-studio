@@ -11,7 +11,7 @@ import {
 } from '@green-fruit/shared';
 import { z } from 'zod';
 import { ApiError } from '../../errors.ts';
-import type { Call } from '../service.ts';
+import type { Call } from '../call.ts';
 import type { UndoDraft } from '../undo.ts';
 import { edit } from './edit.ts';
 import {
@@ -333,9 +333,7 @@ async function withVoiceNames<T extends { voiceId?: string | null | undefined }>
   call: Call,
   ...characters: T[]
 ): Promise<T[]> {
-  if (characters.every(({ voiceId }) => voiceId === characters[0]?.voiceId && !voiceId)) {
-    return characters;
-  }
+  if (characters.every(({ voiceId }) => !voiceId)) return characters;
   const voices = await call<Voice[]>('GET', '/api/voices');
   const nameOf = (id: string) => {
     const voice = voices.find((one) => one.id === id);

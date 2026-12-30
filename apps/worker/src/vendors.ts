@@ -56,9 +56,7 @@ export function createVendors(
         ? createSimulatedImageVendor(options, job.model)
         : openImageVendor(db, runtime, job),
     openSpeech: async (job) =>
-      job.simulated
-        ? pickVendor([createSimulatedSpeechVendor(options)], job)
-        : openMinimaxSpeech(db, runtime, job),
+      job.simulated ? createSimulatedSpeechVendor(options) : openMinimaxSpeech(db, runtime, job),
     retryMs: Math.min(2000, stepMs),
   };
 }

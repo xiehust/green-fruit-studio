@@ -209,7 +209,8 @@ const activePath = (job: ActiveJob) =>
     ? scriptPath(job.work.id, job.scriptEpisodeId)
     : jobPath(job.work.id, job);
 
-const KINDS: JobKind[] = ['video', 'speech', 'image', 'breakdown', 'image_prompt'];
+const KINDS: JobKind[] = ['video', 'speech', 'voice_sample', 'image', 'breakdown', 'image_prompt'];
+const SMALL: JobKind[] = ['image_prompt', 'voice_sample'];
 
 /** 本月花费。真实的和模拟的分开写，免得以为花了钱。 */
 export function MonthSpending({ month }: { month: Home['month'] }) {
@@ -266,8 +267,8 @@ function Amounts({
         </div>
       )}
       <dl>
-        {/* 整理提示词只花几分钱，花过才列。 */}
-        {KINDS.filter((kind) => kind !== 'image_prompt' || spentCents(kinds[kind]) > 0).map(
+        {/* 整理提示词和试听只花几分钱，花过才列。 */}
+        {KINDS.filter((kind) => !SMALL.includes(kind) || spentCents(kinds[kind]) > 0).map(
           (kind) => (
             <div key={kind}>
               <dt>
