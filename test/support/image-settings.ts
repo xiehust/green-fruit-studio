@@ -59,7 +59,7 @@ async function pickImages(
   }
 }
 
-async function call<T>(
+export async function call<T>(
   client: Client,
   method: 'GET' | 'POST' | 'PATCH',
   url: string,

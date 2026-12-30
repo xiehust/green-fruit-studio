@@ -1,8 +1,20 @@
 import { modelRuntimeFromEnv } from '@green-fruit/models/sand-ai';
-import type { ImageGeneration, Provider, Reference, Shot } from '@green-fruit/shared';
+import type {
+  ImageGeneration,
+  ModelSettings,
+  Provider,
+  PurposeSettings,
+  Reference,
+  Shot,
+} from '@green-fruit/shared';
 import sharp from 'sharp';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
-import { chooseMinimaxImages, imageClient } from '../../../test/support/image-settings.ts';
+import {
+  call,
+  chooseMinimaxImages,
+  imageClient,
+  MANUAL,
+} from '../../../test/support/image-settings.ts';
 import {
   imageError,
   imageUsage,
@@ -295,4 +307,26 @@ test('没有写描述、要求像真人的，都不提交', async () => {
   await save('墙上挂着长得像某明星本人的海报', 2);
   expect((await images.tryGenerate({}, 'wide')).json().message).toContain('只能画虚构的人物');
   expect(cn.drawn).toEqual([]);
+});
+
+test('以前给别的图片模型自己写的英文，换成 MiniMax 之后不接着用', async () => {
+  const { look } = await secondLook();
+  const images = clientOf(look);
+  const { purposes } = await call<ModelSettings>(owner, 'GET', '/api/model-settings');
+  const saved = purposes.find(({ purpose }) => purpose === 'look_image');
+  const choose = (image: object | null, version: number) =>
+    call<PurposeSettings>(owner, 'PATCH', '/api/purposes/look_image', {
+      ...{ version, saveId: crypto.randomUUID(), image },
+    });
+  // 先换成模拟的，自己写一份英文。
+  const { version } = await choose(null, saved?.version ?? 0);
+  await start();
+  await images.generate({ manual: MANUAL, scenario: 'success' });
+  expect((await settled(images)).draft.manual).toMatchObject(MANUAL);
+  await choose({ providerId: provider.id, modelId: 'minimax:h3-image' }, version);
+  const { draft, candidates } = await images.read();
+  expect(draft.manual).toBeNull();
+  expect(draft.auto?.description).toContain('造型：');
+  // 当时用的还看得到。
+  expect(candidates[0]).toMatchObject({ manual: true, avoid: MANUAL.avoid });
 });

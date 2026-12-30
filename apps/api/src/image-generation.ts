@@ -560,7 +560,10 @@ export async function readImageGeneration(
       .map(imageInputOf)
       .filter((input) => input !== null && input.operation !== 'recolor');
     // 照着别的图改出来的，不算主人把自己改过的英文换掉了。
-    const last = drawn.find((input) => input?.note === null || input?.written.manual)?.written;
+    const latest = drawn.find((input) => input?.note === null || input?.written.manual);
+    // 换了一种语言的图片模型，以前自己写的就不接着用：英文的分段和“图1、图2”的写法对不上。只有直接用中文的写明了尺寸。
+    const isSameLanguage = Boolean(latest?.size) === context.isDirect;
+    const last = isSameLanguage ? latest?.written : undefined;
     return {
       auto: auto && { ...shownPrompt(auto), current: auto.current },
       requested: requested && {
