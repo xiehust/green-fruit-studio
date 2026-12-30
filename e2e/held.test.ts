@@ -279,6 +279,8 @@ test('页面开着、原来一个都没有停下：付费按钮第一次冒出�
   await expect(waiting(page)).toBeInViewport();
   await waiting(page).getByRole('button', { name: '取消这 2 个' }).click();
   await expect(held(page)).toHaveCount(0);
+  // 生成记录还在定时刷新，结束时正好读到一半的不算失败。
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 for (const color of THEMES) {
