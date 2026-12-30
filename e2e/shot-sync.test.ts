@@ -327,6 +327,8 @@ test('视频半分钟没有回答：给出“重试”，重新请求；只有�
     [alone, single.id],
   ] as const) {
     const { candidates } = await (await page.request.get(`/api/shots/${id}/jobs`)).json();
+    // 先离开原来的页面：候选刚做好，它自己也会去读，那样挂着的就是它的那一次。
+    await one.goto('about:blank');
     let asked = 0;
     await one.route(`**/api/media/${candidates[0].result.mediaId}`, async (route) => {
       asked += 1;

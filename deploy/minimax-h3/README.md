@@ -97,6 +97,7 @@ curl -sS http://127.0.0.1:18002/v1/videos \
 - **录音不够长时结尾有杂音**：服务器补的不是静音，要自己补够。
 - **录音太大会回答 400**：`audio_reference` 是表单里的文字，上限 1 MB。用 32 kHz 单声道，超过约 12 秒的降到 24 kHz。
 - **成片比要求的长一点**：帧数往上取整到 17n+5，5 秒是 124 帧，6 秒是 158 帧。实际时长看完成后的 `duration_s`，`seconds` 总是 4，不能用。
+- **原版一条超过 600 秒，引擎会死掉**：报错是 `RPC call to execute_model timed out`，要重新启动才能用。5 秒、5 张参考图的约 446 秒，还来得及；再带上一段白模视频，每一步从约 9 秒变成约 21 秒，要约 18 分钟。所以 `serve.sh` 把 `VLLM_OMNI_ASYNC_OUTPUT_TIMEOUT` 和 `VLLM_OMNI_DLO_DP_WAVE_TIMEOUT` 都改成 7200 秒。
 - **快速版还要一点原版的组件**：它启动时会从 Hugging Face 取约 11 GB。第一次之后 `boot.sh` 会从 S3 放回缓存。
 - **`/v1/models` 里的名称是启动时的路径**，不要写死。
 - **镜像不要解压在系统盘**：Docker 实际解压在 containerd 的目录里，只改 `data-root` 不够。放在系统盘时，第一次启动容器要等 5 分钟，150 GB 的盘用掉 117 GB；挪到本机高速盘后是 3 秒。
