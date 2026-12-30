@@ -6,18 +6,16 @@ import type {
   ApprovalDetails,
   ApprovalList,
   Home,
-  Job,
   Provider,
   Shot,
   Work,
 } from '@green-fruit/shared';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { type AgentClient, connectAgent } from '../../../test/support/agent.ts';
-import { chooseImages, imageClient, MANUAL } from '../../../test/support/image-settings.ts';
+import { chooseImages } from '../../../test/support/image-settings.ts';
 import { overlap, slowly } from '../../../test/support/overlap.ts';
 import { type SandAi, startSandAi } from '../../../test/support/sand-ai.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
-import { chooseTextModel } from '../../../test/support/text-settings.ts';
 import { callAs } from '../src/agent/gate.ts';
 import { change, settingsClient } from './support.ts';
 
@@ -366,14 +364,29 @@ test('出图和镜头放在同一份里，一起批准；写明带了哪几张�
   const approval = await read(said.data.approvalId);
   expect(approval.what).toBe('做 1 个视频、3 张图');
   const each = targets[0].cents;
-  expect(approval.items.map(({ cents }) => cents)).toEqual([
-    250,
-    each * 2,
-    expect.any(Number),
-  ]);
+  expect(approval.items.map(({ cents }) => cents)).toEqual([250, each * 2, expect.any(Number)]);
   expect(approval.items[1]?.how).toBe('三视图 · 2 张');
   await approve(approval.id);
   expect(await spent()).toEqual({ jobs: 4, cents: approval.cents });
+});
+
+test('用 MiniMax 换造型出图：批准页列出会发出去的定稿图，写明发给谁', async () => {
+  await chooseImages(me);
+  const { character } = await me.newReadyShot();
+  const look = await me.newLook(character.id, '冬装');
+  const said = await agent.use('generate', { images: [{ lookId: look.id }], ...WORDS });
+  const { items, id } = await read(said.data.approvalId);
+  expect(items[0]).toMatchObject({
+    cents: 28,
+    how: '三视图 · 1 张 · 参考图 2 张',
+    warnings: [expect.stringContaining('会随请求发给 MiniMax（国内站）')],
+  });
+  const response = await me.send('GET', `/api/approvals/${id}/details`);
+  const [details] = response.json<(ApprovalDetails | null)[]>();
+  expect(details?.references.map(({ label }) => label)).toEqual([
+    '“校服”定稿的脸部特写',
+    '“校服”定稿的正面',
+  ]);
 });
 
 test('取消真实的任务也要批准；状态不明的提不了', async () => {

@@ -1,9 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import { imageInputOf, transitions } from '@green-fruit/jobs';
+import { fitImage } from '@green-fruit/media';
 import {
-  BASE_IMAGE_FIT,
+  EDIT_FIT,
   type ImageInput,
   type ImageVendor,
+  imageAssetPath,
   NeedsTopUpError,
   NoImageError,
   REFERENCE_FIT,
@@ -95,12 +97,15 @@ export async function resumeImage(context: Context, job: JobRow): Promise<void> 
 async function readImages(
   context: Context,
   job: JobRow,
-  { base, references = [] }: ImageInput,
+  { base, references = [], operation }: ImageInput,
 ): Promise<Uint8Array[]> {
-  const images = [
+  // 按用量收费，送多大的图和报价要对得上。模拟的不收费，照原来的大小画。
+  const fit =
+    !job.simulated && (operation === 'sheet' || operation === 'place') ? REFERENCE_FIT : EDIT_FIT;
+  const images: Uint8Array[] = [
     'asset' in base
-      ? await readImageAsset(base.asset)
-      : await readMaterial(context, job, base.mediaId, 1, BASE_IMAGE_FIT),
+      ? ((await fitImage(imageAssetPath(base.asset), fit)) ?? (await readImageAsset(base.asset)))
+      : await readMaterial(context, job, base.mediaId, 1, fit),
   ];
   for (const { mediaId } of references) {
     images.push(await readMaterial(context, job, mediaId, images.length + 1, REFERENCE_FIT));
@@ -114,7 +119,7 @@ async function readMaterial(
   job: JobRow,
   original: string,
   position: number,
-  fit: typeof BASE_IMAGE_FIT,
+  fit: typeof EDIT_FIT,
 ): Promise<Uint8Array> {
   const { db, media } = context;
   const mediaId = await fitForModel(context, job.work_id, original, fit);

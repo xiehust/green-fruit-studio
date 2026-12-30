@@ -335,6 +335,7 @@ export function createApprovals({
           {
             ...{ kind, id, target },
             where: state.model.where,
+            uploadNote: state.model.uploadNote,
           },
           jobs.filter((job) => job.request_id === requestId),
         ),

@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
-import { DRAWING, inStudio, SPEECH_KEY } from './studios.ts';
+import { inStudio, PICKING, SPEECH_KEY } from './studios.ts';
 import {
   answer,
   approveButton,
@@ -15,7 +15,7 @@ import {
 } from './support.ts';
 
 /** 用照官方文档写的假 MiniMax 出图。这一套 studio 从还没有选图片模型开始。 */
-test.use(inStudio(DRAWING));
+test.use(inStudio(PICKING));
 // 第一条添加供应商、选好模型，后面的都要用它。
 test.describe.configure({ mode: 'serial' });
 
@@ -70,8 +70,7 @@ test('加 MiniMax、选给角色和地点，直接用中文描述出图，用中
   await fillBudget(bar(page), '100');
   await bar(page).getByRole('radio', { name: '2 套' }).check();
   // 直接看中文，不用先整理，也不用语言模型。
-  await expect(bar(page)).toContainText('出图 0.36 元。真实花费');
-  await expect(bar(page)).not.toContainText('英文');
+  await expect(bar(page)).toContainText('真实花费，发出去之后不能取消');
   await expect(bar(page).getByRole('group', { name: /^带上这几张/ })).toHaveCount(0);
   await clickPaid(button(page, '花 0.36 元 出 2 套'));
   const question = await answer(page, '会真的花钱', '花 0.36 元 出图');
@@ -83,7 +82,7 @@ test('加 MiniMax、选给角色和地点，直接用中文描述出图，用中
   await expect(results(page)).toContainText('图片模型改写成');
 
   await results(page).getByLabel('想改这一套的哪里，用中文写').fill('袖子放下来');
-  await clickPaid(button(page, /^花 0\.36 元 照着改，出 2 套$/));
+  await clickPaid(button(page, /^花 0\.66 元 照着改，出 2 套$/));
   await expect(thumb(page, 4)).toBeVisible(SLOW);
   await expect(results(page)).toContainText('只改图1 里的这一处：袖子放下来');
 
@@ -91,7 +90,7 @@ test('加 MiniMax、选给角色和地点，直接用中文描述出图，用中
   const recolor = region(page, '换颜色');
   await choose(recolor.getByLabel('给什么换', { exact: true }), '头发');
   await choose(recolor.getByLabel('换成什么颜色', { exact: true }), '深蓝');
-  await clickPaid(recolor.getByRole('button', { name: '花 0.18 元 换颜色' }));
+  await clickPaid(recolor.getByRole('button', { name: '花 0.33 元 换颜色' }));
   await expect(thumb(page, 5)).toBeVisible(SLOW);
   await button(page, '放进图位').click();
   await expect(slot(page, '脸部特写')).toBeVisible();
@@ -126,6 +125,20 @@ test('换造型默认带上已经定稿的脸和正面，写清楚是哪几张�
   await expect(results(page)).toContainText('“校服”定稿的脸部特写');
   await expect(results(page)).not.toContainText('“校服”定稿的正面');
   await expect(results(page)).toContainText('图2 是这个人已经定稿的样子');
+
+  // 同意过花真钱，但是没有说过图会发给这一家的（例如以前只用过真的配音），也要先写明。
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith('images-sent-to:')) localStorage.removeItem(key);
+    }
+  });
+  await clickPaid(button(page, '花 0.23 元 出 1 套'));
+  const sends = '第一次用 MiniMax-H3-Image，把描述和图发给它吗？';
+  expect(await answer(page, sends, '花 0.23 元 出图')).toContain('发给 MiniMax（国内站）');
+  await expect(thumb(page, 2)).toBeVisible(SLOW);
+  // 说过一次就不再问。
+  await clickPaid(button(page, '花 0.23 元 出 1 套'));
+  await expect(thumb(page, 3)).toBeVisible(SLOW);
 });
 
 for (const theme of THEMES) {

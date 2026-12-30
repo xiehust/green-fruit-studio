@@ -7,8 +7,8 @@ import {
   joinPrompt,
   promptProblems,
   recipeOf,
-  sizeOf,
   sheetCells,
+  sizeOf,
 } from '../src/index.ts';
 import { imageCents } from '../src/minimax/image-model.ts';
 
@@ -44,11 +44,7 @@ test('只改一处：三视图要三格一起改，地点不提三格', () => {
 });
 
 test('尺寸都在供应商的范围里，三视图的比例和底图一样，裁得准', () => {
-  for (const size of [
-    sizeOf('sheet', '9:16'),
-    sizeOf('wide', '16:9'),
-    sizeOf('other', '9:16'),
-  ]) {
+  for (const size of [sizeOf('sheet', '9:16'), sizeOf('wide', '16:9'), sizeOf('other', '9:16')]) {
     const [width = 0, height = 0] = size.split('x').map(Number);
     expect(width * height).toBeGreaterThan(655_360);
     expect(width * height).toBeLessThan(20_000_000);

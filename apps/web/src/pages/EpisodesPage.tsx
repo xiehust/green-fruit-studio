@@ -75,7 +75,7 @@ function Episodes({ loaded, url }: { loaded: WorkEpisodes; url: string }) {
                       name={name}
                       index={index}
                       siblings={episodes.map((one) => one.id)}
-                      warning="里面还有场时不能删除。"
+                      warning="里面还有场时不能删除。它的成片设置和导出过的文件会一起删掉，要留的请先下载。"
                       onChanged={refresh}
                     />
                   </td>

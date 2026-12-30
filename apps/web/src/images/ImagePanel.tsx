@@ -141,12 +141,15 @@ function Loaded({
   const removed = references.filter(({ mediaId }) => without.includes(mediaId));
   /** 每张多少分。照着一张改时只带那一张。 */
   const centsOf = (revising: boolean) =>
-    (quote?.cents ?? 0) -
-    (quote?.referenceCents ?? 0) * (revising ? references.length : removed.length);
+    revising
+      ? (quote?.reviseCents ?? 0)
+      : (quote?.cents ?? 0) - (quote?.referenceCents ?? 0) * removed.length;
   // 正在提交时按钮本来就停用，这时的价格不算人看过的。
   const isQuoted = quotedSaves === saves && !busy;
   /** 这样出图要花多少，为什么现在不能。 */
   function plan(revising: boolean): Plan {
+    // 去掉参考图是人自己改的，不算单价变了。
+    const each = (revising ? quote?.reviseCents : quote?.cents) ?? 0;
     const cents = centsOf(revising) * Number(count);
     const isUnsaved = manual === null && unsaved && !revising;
     const obstacle =
@@ -156,28 +159,30 @@ function Loaded({
       quote?.problem ??
       null;
     return {
-      ...{ cents, obstacle },
+      ...{ each, cents, obstacle },
       disabled: obstacle !== null || blocked || busy || !isQuoted || budget.limitCents === null,
     };
   }
   /** 不是人在这里改出来的价格，付费按钮先停住。source 是照着哪一张改，没有时为 null。 */
-  const offer = (name: string, plan: Plan, source: string | null): Offer => {
+  const offer = (isRevising: boolean, plan: Plan, source: string | null): Offer => {
+    // 照着一张改时不带别的参考图。
+    const sent = isRevising ? [] : references;
     return {
       text: isQuoted
         ? `${model.label}，${count} ${unit}${IMAGE_TARGET_LABELS[target]}，${formatPrice(plan.cents, !isReal)}`
         : null,
-      items: [name, model.where, target, count, source, references, without],
+      items: [isRevising, model.where, target, count, source, sent, isRevising ? [] : without],
       isReal,
       // 用哪个图片模型不在这里选。
       isPicked: false,
       choice: JSON.stringify([target, count, source !== null, source && selected, without]),
       facts: {
-        ...modelFacts(latest, target, quote?.cents ?? 0),
-        ...(references.length > 0 && {
+        ...modelFacts(latest, target, plan.each),
+        ...(sent.length > 0 && {
           [`references ${target}`]: {
             name: '带上的参考图',
-            value: references.map(({ label }) => label).join('、'),
-            basis: references.map(({ mediaId }) => mediaId).join(),
+            value: sent.map(({ label }) => label).join('、'),
+            basis: sent.map(({ mediaId }) => mediaId).join(),
           },
         }),
       },
@@ -192,7 +197,6 @@ function Loaded({
     const agreed = await confirmPay({
       cents,
       what: '出图',
-      notes: model.uploadNote ? [model.uploadNote] : [],
     });
     if (!agreed) return;
     const body: Omit<ImageSubmission, 'requestId'> = {
@@ -235,7 +239,7 @@ function Loaded({
         reference={reference}
         state={latest}
         plan={main}
-        offer={offer('出图', main, null)}
+        offer={offer(false, main, null)}
         {...{ target, count, scenario, manual, sheet }}
         isPicked={sheetPick !== null}
         without={without}
@@ -290,7 +294,7 @@ function Loaded({
           onView={setSelected}
           revising={revising}
           // 写好了要求，又出来了新的一张时，照着改的就换了一张，也要停住。
-          offer={offer('照着改', revising, note.trim() === '' ? null : (viewed?.jobId ?? null))}
+          offer={offer(true, revising, note.trim() === '' ? null : (viewed?.jobId ?? null))}
           onNote={setNote}
           onRevise={(jobId) => void generate({ jobId, note: note.trim() })}
           onChanged={async () => {

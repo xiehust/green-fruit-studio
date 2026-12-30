@@ -175,18 +175,22 @@ export function imageEntry(
     id,
     target,
     where,
+    uploadNote,
   }: {
     kind: ReferenceKind;
     id: string;
     target: ImageTarget;
     /** 用哪家的哪个区域。 */
     where: string | null;
+    /** 内容会发给谁、保留多久。模拟的为 null。 */
+    uploadNote: string | null;
   },
   images: readonly RehearsedJob[],
 ): Entry {
   const [image] = images;
   if (!image) throw new Error('试做的时候没有出图');
   const { title } = image.input as Pick<ImageInput, 'title'>;
+  const details = imageDetails(image);
   return [
     {
       name: title,
@@ -194,16 +198,20 @@ export function imageEntry(
       modelLabel: image.model_label,
       simulated: image.simulated,
       free: false,
-      how: `${IMAGE_TARGET_LABELS[target]} · ${images.length} 张`,
+      how: [
+        IMAGE_TARGET_LABELS[target],
+        `${images.length} 张`,
+        ...(details.references.length > 0 ? [`参考图 ${details.references.length} 张`] : []),
+      ].join(' · '),
       consoleUrl: image.simulated ? null : imageConsoleOf(image.model_label),
       makes: { kind: 'image', count: images.length },
       cents: images.reduce((sum, job) => sum + job.estimated_cents, 0),
       isPriceUnknown: false,
-      warnings: [],
+      warnings: uploadNote ? [uploadNote] : [],
       target: { page: kind, id },
       hasDetails: true,
     },
-    imageDetails(image),
+    details,
   ];
 }
 

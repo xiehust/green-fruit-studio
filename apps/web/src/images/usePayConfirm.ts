@@ -6,16 +6,21 @@ import {
 } from '@green-fruit/shared';
 import { useRealModelConfirm } from '../generate/useRealModelConfirm.ts';
 import { formatYuan } from '../money.ts';
+import { useSession } from '../session.tsx';
 import { useConfirm } from '../ui/Dialog.tsx';
 import { unitOf } from './words.ts';
 
 /**
- * 花钱之前要问的，一次问完：第一次用真实的模型，以及明知道可能白花钱的情况。点完按钮之后它马上又能点，
- * 所以上一次还没有结果时，再点一定要先问。返回要不要提交。模拟的不用问。
+ * 花钱之前要问的，一次问完：第一次用真实的模型，第一次把描述和图发给这一家，以及明知道可能白花钱的情况。点完按钮之后
+ * 它马上又能点，所以上一次还没有结果时，再点一定要先问。返回要不要提交。模拟的不用问。
+ *
+ * 同意花钱和知道图会发给谁分开记：以前为别的模型同意过花钱的，不等于知道图会发给这一家。
  */
 export function usePayConfirm({ model, budget, jobs }: ImageGeneration, workId: string) {
   const confirmReal = useRealModelConfirm(workId, budget.limitCents);
   const confirm = useConfirm();
+  const { user } = useSession();
+  const told = toldAbout(`images-sent-to:${model.label}:${user.id}`);
   return async ({
     cents,
     what,
@@ -33,17 +38,40 @@ export function usePayConfirm({ model, budget, jobs }: ImageGeneration, workId: 
     if (model.simulated) return true;
     const all = [...describePending(jobs), ...risks];
     const pay = `${all.length > 0 ? '仍然' : ''}花 ${formatYuan(cents)} ${what}`;
-    const body = [...all, ...notes].join('');
+    const sends = told.isTold() ? null : model.uploadNote;
+    const body = [...all, ...(sends ? [sends] : []), ...notes].join('');
     const agree = await confirmReal(model, { risks: body, confirm: pay });
     if (!agree) return false;
-    if (all.length > 0 && !agree.asked) {
-      const title = `还要再花 ${formatYuan(cents)} ${what}吗？`;
+    if ((all.length > 0 || sends) && !agree.asked) {
+      const title =
+        all.length > 0
+          ? `还要再花 ${formatYuan(cents)} ${what}吗？`
+          : `第一次用 ${model.label}，把描述和图发给它吗？`;
       if (!(await confirm({ title, body, confirm: pay, paid: true }))) return false;
     }
     agree.remember();
+    if (sends) told.remember();
     return true;
   };
 }
+
+/** 说过图会发给哪一家没有，每个站点各记各的。只记在这个浏览器里；浏览器不让存，就每次都说。 */
+const toldAbout = (key: string) => ({
+  isTold: () => {
+    try {
+      return localStorage.getItem(key) !== null;
+    } catch {
+      return false;
+    }
+  },
+  remember: () => {
+    try {
+      localStorage.setItem(key, 'yes');
+    } catch {
+      // 下次再说一遍。
+    }
+  },
+});
 
 /** 这个造型或地点真实的图，还没有结果、不知道结果，或者付了钱还没有保存下来的。 */
 function describePending(jobs: readonly Job[]): string[] {

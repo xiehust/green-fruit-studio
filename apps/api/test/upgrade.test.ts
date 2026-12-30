@@ -10,6 +10,7 @@ import { type Kysely, sql } from 'kysely';
 import { expect, onTestFinished, test } from 'vitest';
 import { runBreakdowns, scriptClient } from '../../../test/support/script-client.ts';
 import { startStudio } from '../../../test/support/studio.ts';
+import { chooseTextModel } from '../../../test/support/text-settings.ts';
 import { completeJobs, settingsClient } from './support.ts';
 
 /** 退回到 0012 之前的样子，已有的数据都留着。 */
@@ -149,4 +150,33 @@ test('以前确认的集，升级之后也能换剧本：补上用的是哪份�
   expect(await migrateToLatest(studio.db)).toEqual(['0012_rescripts']);
   // 只是补上没有记的，不算又改过这一集。
   expect(await read()).toEqual(before);
+});
+
+test('去掉 Bedrock 出图之后：以前选来整理英文的语言模型能删，等着批准的“再试”作废', async () => {
+  const studio = await startStudio();
+  onTestFinished(() => studio.stop());
+  const me = settingsClient(await studio.signedIn('owner', 'admin'));
+  const work = await me.newWork();
+  const text = await chooseTextModel(me, { baseUrl: 'https://models.example.com/v1' });
+  // 退回到升级之前：整理英文单独选了模型，还有一份等着批准的再试。
+  await studio.pool.query(`
+    delete from kysely_migration where name = '0026_drop_bedrock_images';
+    update purpose_models set model_id = null;
+    insert into purpose_models (purpose, model_id, save_id)
+      select 'image_prompt', id, uuidv7() from text_models;
+    with session as (
+      insert into agent_sessions (client, client_version) values ('codex', '1') returning id
+    ), activity as (
+      insert into agent_activities (id, session_id, work_id, tool, status, summary, quote, answer)
+      select uuidv7(), id, '${work.id}', 'change_jobs', 'done', '提了一份', '再试', '好'
+      from session returning id
+    )
+    insert into agent_approvals
+      (work_id, activity_id, kind, requests, targets, items, details, cents, fingerprint)
+      select '${work.id}', id, 'retry', '[]', '{job:1}', '[]', '[]', 56, 'x' from activity`);
+  expect((await me.send('DELETE', `/api/providers/${text.providerId}`)).statusCode).toBe(409);
+  expect(await migrateToLatest(studio.db)).toEqual(['0026_drop_bedrock_images']);
+  expect((await me.send('DELETE', `/api/providers/${text.providerId}`)).statusCode).toBe(204);
+  const { rows } = await studio.pool.query('select status, reason from agent_approvals');
+  expect(rows).toEqual([{ status: 'void', reason: expect.stringContaining('不能再试') }]);
 });

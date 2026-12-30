@@ -30,6 +30,8 @@ import { countsOf, unitOf } from './words.ts';
 
 /** 这样出图要花多少，为什么现在不能。 */
 export interface Plan {
+  /** 每张多少分，参考图全部带上的。 */
+  each: number;
   cents: number;
   obstacle: string | null;
   disabled: boolean;

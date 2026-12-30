@@ -3,30 +3,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cropImage } from '@green-fruit/media';
 import {
-  beyondReach,
-  checkImagePrompt,
-  clipTokens,
-  countTokens,
-  describeRetirement,
   guessSheet,
-  IMAGE_MODELS,
   type ImageRequest,
-  isRetired,
-  isRetirementUrgent,
-  isSameBasis,
-  joinPrompt,
-  PROMPT_TOKENS_MAX,
-  promptProblems,
   readImageAsset,
-  readImagePrompt,
-  recipeOf,
-  restBeyond,
   sheetAsset,
   sheetCells,
   sourceProblem,
   styleAsset,
-  type WrittenImagePrompt,
-  writeImagePromptRequest,
 } from '@green-fruit/models';
 import {
   H3_IMAGE_LIMITS,
@@ -36,7 +19,6 @@ import {
   SHEET_HAIRS,
   SHEET_OUTFITS,
   SHEET_SIZE,
-  YUAN_PER_USD,
 } from '@green-fruit/shared';
 import sharp from 'sharp';
 import { expect, onTestFinished, test } from 'vitest';
@@ -118,26 +100,12 @@ test('要求像真人的不接受，写明在哪一栏；普通的说法不拦',
   );
 });
 
-const { layouts } = recipeOf('sheet', 'anime');
-
-const part = (en: string, asked = false) => ({ zh: `原文 ${en}`, en, asked });
-const good = {
-  ...{ realPerson: null, style: 'watercolor', avoid: 'belt', assumedOrigin: true },
-  key: [part('young woman'), part('black hair,')],
-  rest: [part('white shoes'), part('(long coat:1.5)', true)],
-  ...{ figure: 'man', outfit: 'skirt', hair: 'long' },
-};
-
 const request = (changes: Partial<ImageRequest>): ImageRequest => ({
   jobId: 'job',
   operation: 'sheet',
   prompt: 'young woman',
-  avoid: '',
   seed: 7,
-  strength: 0.6,
-  stylePreset: null,
   aspectRatio: null,
-  search: null,
   scenario: 'success',
   images: [Buffer.alloc(0)],
   ...changes,

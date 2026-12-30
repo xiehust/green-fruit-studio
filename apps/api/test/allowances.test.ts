@@ -16,7 +16,6 @@ import { chooseImages } from '../../../test/support/image-settings.ts';
 import { overlap, slowly } from '../../../test/support/overlap.ts';
 import { type SandAi, startSandAi } from '../../../test/support/sand-ai.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
-import { chooseTextModel } from '../../../test/support/text-settings.ts';
 import { settingsClient } from './support.ts';
 
 /** 实时的 5 秒一个 2.50 元。不启动后台，提交了的都停在排队中。 */

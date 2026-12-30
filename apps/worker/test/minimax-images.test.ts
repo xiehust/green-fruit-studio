@@ -1,20 +1,9 @@
 import { modelRuntimeFromEnv } from '@green-fruit/models/sand-ai';
-import type {
-  ImageGeneration,
-  ModelSettings,
-  Provider,
-  PurposeSettings,
-  Reference,
-  Shot,
-} from '@green-fruit/shared';
+import type { ImageGeneration, Provider, Reference, Shot } from '@green-fruit/shared';
 import sharp from 'sharp';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
-import {
-  call,
-  chooseMinimaxImages,
-  imageClient,
-  MANUAL,
-} from '../../../test/support/image-settings.ts';
+import { chooseImages, imageClient } from '../../../test/support/image-settings.ts';
+import { makeImage } from '../../../test/support/images.ts';
 import {
   imageError,
   imageUsage,
@@ -56,7 +45,7 @@ beforeEach(async () => {
   studio = await startStudio({ config: { models } });
   owner = await studio.signedIn('owner', 'admin');
   me = settingsClient(owner);
-  provider = await chooseMinimaxImages(owner, cn);
+  provider = await chooseImages(owner, cn);
 });
 afterEach(async () => {
   await stop();
@@ -109,7 +98,7 @@ async function secondLook() {
   return { look, work, characterId: cast.characterId };
 }
 
-test('三视图：直接发中文，只带底图，不用先整理；按实际用量结算，存下改写之后的提示词', async () => {
+test('三视图：直接发中文，只带底图，按实际用量结算，存下改写之后的提示词', async () => {
   const { work } = await me.newReadyShot();
   await me.setBudget(work.id, 1000);
   const character = await me.newCharacter(work.id, '陆沉');
@@ -117,11 +106,10 @@ test('三视图：直接发中文，只带底图，不用先整理；按实际�
   const images = clientOf(look);
   const before = await images.read();
   expect(before.model).toMatchObject({
-    ...{ label: 'MiniMax-H3-Image', language: 'zh', simulated: false },
+    ...{ label: 'MiniMax-H3-Image', simulated: false, missing: false },
     where: 'MiniMax · 国内站',
     uploadNote: expect.stringContaining('没有写保留多久'),
   });
-  expect(before.writer).toBeNull();
   expect(before.targets[0]).toMatchObject({ cents: 18, problem: null, references: [] });
   await images.generate();
   await start();
@@ -166,7 +154,14 @@ test('换造型：默认带上同一个人已经定稿的脸和正面，写明�
   expect(full?.prompt).toContain('衣服不要照它');
 });
 
-test('照着一张改、换颜色：都在那一张上改，其余不变，不用语言模型', async () => {
+const sizeOf = async (dataUrl: string | undefined) => {
+  const { width = 0, height = 0 } = await sharp(
+    Buffer.from(dataUrl?.split(',')[1] ?? '', 'base64'),
+  ).metadata();
+  return { width, height, pixels: width * height };
+};
+
+test('照着一张改、换颜色：都在那一张上改，其余不变', async () => {
   const { look } = await secondLook();
   const images = clientOf(look);
   await images.generate();
@@ -176,7 +171,13 @@ test('照着一张改、换颜色：都在那一张上改，其余不变，不�
   const recolored = await images.tryRecolor({ jobId: first?.jobId });
   expect(recolored.statusCode, recolored.body).toBe(201);
   await settled(images);
-  const [, ...edits] = cn.drawn;
+  const [drawn, ...edits] = cn.drawn;
+  // 官方参考价按 1K 的图写，所以送 1K 的；在一张上改时送原来那么大的，报价也按那么大算。
+  expect((await sizeOf(drawn?.images[0]?.image_url)).pixels).toBeLessThanOrEqual(1024 * 1024);
+  expect(await sizeOf(edits[0]?.images[0]?.image_url)).toMatchObject({ width: 2496, height: 1664 });
+  const { jobs, targets, recolor } = await images.read();
+  expect(jobs.map(({ estimatedCents }) => estimatedCents)).toEqual([33, 33, 28]);
+  expect([targets[0]?.reviseCents, recolor?.cents]).toEqual([33, 33]);
   expect(edits.map(({ images: own }) => own.length)).toEqual([1, 1]);
   const texts = edits.map(({ prompt }) => prompt).join('\n');
   expect(texts).toContain('只改图1 里的这一处：毛衣换成黑色');
@@ -200,8 +201,9 @@ test('地点：全景照着画风图，其他角度照着自己的全景，要�
   expect(first).toMatchObject({ size: '1536x2720' });
   expect(first?.prompt).toContain('图1 只学画法和颜色');
   expect(second?.prompt).toContain('图1 是这个地方的全景');
-  const sent = Buffer.from(second?.images[0]?.image_url.split(',')[1] ?? '', 'base64');
-  expect((await sharp(sent).metadata()).width).toBe(1536);
+  const { width, height, pixels } = await sizeOf(second?.images[0]?.image_url);
+  expect(width / height).toBeCloseTo(1536 / 2720, 2);
+  expect(pixels).toBeLessThanOrEqual(1024 * 1024);
 });
 
 test.each([
@@ -217,6 +219,13 @@ test.each([
   ],
   ['出错了，没有写画没画成', () => imageError(500, 1000), 'unknown', '供应商出错了', 18],
   ['回答是网页', () => ({ status: 200, body: '<html>', type: 'text/html' }), 'unknown', '网页', 18],
+  [
+    '写着画了 0 张',
+    () => ({ status: 200, body: { data: [], usage: { generated_images: 0 } } }),
+    'failed',
+    '没有扣费',
+    0,
+  ],
   ['说画好了，没有图', () => ({ status: 200, body: { data: [{}] } }), 'failed', '没有给图', 18],
 ] as const)('%s：只交一次，按官方写的记钱', async (_what, answer, status, reason, cents) => {
   cn.next('images', answer);
@@ -251,7 +260,7 @@ test('等回答时被强行结束：不知道画没画成，不自动再交', as
   expect(cn.drawn).toHaveLength(1);
 });
 
-test('用量离谱或者没有给：最多记报价的十倍，没有就按报价', async () => {
+test('用量离谱或者没有给：最多记报价的十倍，没有或者太少就按报价', async () => {
   const { work } = await me.newReadyShot();
   await me.setBudget(work.id, 10_000);
   const images = clientOf(await me.newLocation(work.id, '面馆'));
@@ -268,10 +277,61 @@ test('用量离谱或者没有给：最多记报价的十倍，没有就按报�
   huge.output_tokens_details.image_tokens = 1e9;
   cn.next('images', answer(huge));
   cn.next('images', answer());
-  await images.generate({ count: 2 }, 'wide');
+  const tiny = imageUsage(1);
+  tiny.output_tokens_details.image_tokens = 1;
+  cn.next('images', answer(tiny));
+  await images.generate({ count: 3 }, 'wide');
   await start();
   const { candidates } = await settled(images);
-  expect(candidates.map(({ costCents }) => costCents).toSorted((a, b) => a - b)).toEqual([18, 180]);
+  expect(candidates.map(({ costCents }) => costCents).toSorted((a, b) => a - b)).toEqual([
+    18, 18, 180,
+  ]);
+});
+
+test('照着改、换颜色里要求像真人的，不提交；太窄长的定稿图不带', async () => {
+  const { look, characterId } = await secondLook();
+  const images = clientOf(look);
+  await images.generate();
+  await start();
+  const [first] = (await settled(images)).candidates;
+  const revise = { jobId: first?.jobId, note: '改成长得像某明星的样子' };
+  const refused = await images.tryGenerate({ revise });
+  expect([refused.statusCode, refused.json().message]).toEqual([
+    400,
+    expect.stringContaining('只能画虚构的人物'),
+  ]);
+  expect(cn.drawn).toHaveLength(1);
+  // 官方不收比 4:1 更窄长的，最近定稿的那个造型只带得上脸。
+  const narrow = await me.newLook(characterId, '睡衣');
+  await me.upload(narrow, 'front', { bytes: await makeImage({ width: 260, height: 1200 }) });
+  await me.upload(narrow, 'side');
+  await me.approve(await me.upload(narrow, 'face'));
+  const third = clientOf(await me.newLook(characterId, '雨衣'));
+  expect((await third.read()).targets[0]?.references.map(({ label }) => label)).toEqual([
+    '“睡衣”定稿的脸部特写',
+  ]);
+});
+
+test('供应商画的长宽不对：看得到，但是放进图位时说明裁不成三格', async () => {
+  const wrong = await sharp({
+    create: { width: 2496, height: 1000, channels: 3, background: '#345' },
+  })
+    .png()
+    .toBuffer();
+  cn.next('images', () => ({
+    status: 200,
+    body: { data: [{ b64_json: wrong.toString('base64') }], usage: imageUsage(1) },
+  }));
+  const { look } = await secondLook();
+  const images = clientOf(look);
+  await images.generate();
+  await start();
+  const [candidate] = (await settled(images)).candidates;
+  const placed = await images.tryPlace(candidate?.jobId, [{ purpose: 'front' }]);
+  expect([placed.statusCode, placed.json().message]).toEqual([
+    409,
+    expect.stringContaining('裁不成三格'),
+  ]);
 });
 
 test('国际站：价格不一样；排队时换了站点，不照旧的价格交', async () => {
@@ -307,26 +367,4 @@ test('没有写描述、要求像真人的，都不提交', async () => {
   await save('墙上挂着长得像某明星本人的海报', 2);
   expect((await images.tryGenerate({}, 'wide')).json().message).toContain('只能画虚构的人物');
   expect(cn.drawn).toEqual([]);
-});
-
-test('以前给别的图片模型自己写的英文，换成 MiniMax 之后不接着用', async () => {
-  const { look } = await secondLook();
-  const images = clientOf(look);
-  const { purposes } = await call<ModelSettings>(owner, 'GET', '/api/model-settings');
-  const saved = purposes.find(({ purpose }) => purpose === 'look_image');
-  const choose = (image: object | null, version: number) =>
-    call<PurposeSettings>(owner, 'PATCH', '/api/purposes/look_image', {
-      ...{ version, saveId: crypto.randomUUID(), image },
-    });
-  // 先换成模拟的，自己写一份英文。
-  const { version } = await choose(null, saved?.version ?? 0);
-  await start();
-  await images.generate({ manual: MANUAL, scenario: 'success' });
-  expect((await settled(images)).draft.manual).toMatchObject(MANUAL);
-  await choose({ providerId: provider.id, modelId: 'minimax:h3-image' }, version);
-  const { draft, candidates } = await images.read();
-  expect(draft.manual).toBeNull();
-  expect(draft.auto?.description).toContain('造型：');
-  // 当时用的还看得到。
-  expect(candidates[0]).toMatchObject({ manual: true, avoid: MANUAL.avoid });
 });

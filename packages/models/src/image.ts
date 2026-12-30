@@ -247,11 +247,16 @@ export interface ImageVendor extends VendorIdentity {
 }
 export class NoImageError extends Error {}
 
-/** 照着画的图最大多大，长宽比最多多少。 */
-export const BASE_IMAGE_FIT = { maxSide: 8000, maxPixels: 9_437_184, maxBytes: 15 * 1024 * 1024 };
+/** 照着画的图，长宽比最多多少。再窄长的画出来会变形。 */
 export const BASE_IMAGE_MAX_RATIO = 2.5;
-/** 另外带的参考图不用太大：越大越贵，看得清长相就够。 */
-export const REFERENCE_FIT = { maxSide: 2048, maxPixels: 2_359_296, maxBytes: 8 * 1024 * 1024 };
+/**
+ * 按用量收费，照着画的图和参考图送 1K 的：官方参考价按 1K 写，越大越贵，看得清长相和版式就够。在一张
+ * 上改时送原来的大小，不然改完会变糊。报价按这两种大小算，改了要一起改。
+ */
+export const REFERENCE_FIT = { maxSide: 2048, maxPixels: 1024 * 1024, maxBytes: 8 * 1024 * 1024 };
+export const EDIT_FIT = { maxSide: 4096, maxPixels: 2048 * 2048, maxBytes: 15 * 1024 * 1024 };
+/** 官方不收更窄长的。 */
+export const REFERENCE_MAX_RATIO = 4;
 
 /**
  * 一张三视图按格子怎么裁。出图时分隔线会左右挪动一点（试过的偏了 20 像素），所以靠近线的一边往里收；

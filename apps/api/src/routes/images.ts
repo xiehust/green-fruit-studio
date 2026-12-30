@@ -28,6 +28,7 @@ import {
   type ReferenceKind,
   recolorSubmissionSchema,
   type Scenario,
+  SHEET_SIZE,
   type SheetChoice,
   TARGETS_OF,
 } from '@green-fruit/shared';
@@ -113,9 +114,11 @@ export function imageRoutes(
           scenario,
         };
         if (revise && from) {
+          const problems = promptProblems([revise.note]);
+          if (problems.length > 0) throw invalid(problems.join('；'));
           const images = imageJobs(
             context,
-            { target, count, endpoint },
+            { target, count, endpoint: quote.edit ?? endpoint },
             {
               ...common,
               operation: 'edit',
@@ -316,6 +319,11 @@ async function cutCell(
   { workId, mediaId, width, height }: FoundCandidate,
   purpose: ImagePurpose,
 ): Promise<string> {
+  // 供应商没有照要求的尺寸画，按固定的位置裁会裁错。
+  const ratio = SHEET_SIZE.width / SHEET_SIZE.height;
+  if (Math.abs(width / height / ratio - 1) > 0.05) {
+    throw notReady('这一套的长宽不对，裁不成三格。请再出一套，或者自己裁好再上传');
+  }
   const derivedAs = `sheet-${purpose}`;
   const find = () =>
     db

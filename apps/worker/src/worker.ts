@@ -6,6 +6,7 @@ import type { JobKind } from '@green-fruit/shared';
 import type pg from 'pg';
 import { splitScript } from './breakdown.ts';
 import { type Context, findRemoved, type JobRow, messageOf } from './context.ts';
+import { createExporter } from './exports.ts';
 import { generateImage, resumeImage } from './images.ts';
 import { backoff } from './results.ts';
 import { resumeSpeech, synthesize } from './speech.ts';
@@ -88,6 +89,7 @@ async function processJobs(context: Context, tickMs: number, waiting: Waiting): 
   const justFinished = new Set<string>();
   let recoverAt = Date.now() + RECOVER_INTERVAL_MS;
   const voiceChecks = createVoiceChecks(context);
+  const exporter = createExporter(context);
 
   const start = (job: JobRow) => {
     const submitting = isToSubmit(job);
@@ -139,13 +141,14 @@ async function processJobs(context: Context, tickMs: number, waiting: Waiting): 
           await askAboutHeld(context);
         }
         voiceChecks.next();
+        exporter.next();
       } catch (error) {
         console.error('读取任务失败，稍后再试', messageOf(error));
       }
       await sleep(tickMs, undefined, { signal }).catch(() => {});
     }
   } finally {
-    await Promise.all([...running.values(), voiceChecks.finished()]);
+    await Promise.all([...running.values(), voiceChecks.finished(), exporter.finished()]);
   }
 }
 
