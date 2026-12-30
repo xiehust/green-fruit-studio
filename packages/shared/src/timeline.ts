@@ -124,8 +124,12 @@ export interface RespokenLine extends TimeSpan {
   recordedMs: number;
   /** 音色的走势差多少，越小越像。同一段录音倒过来差多少当作 1。 */
   distance: number;
-  /** 连着最长有多久，只有一边在说：多出来的话，或者没有说的一截。 */
+  /** 视频里连着最长有多久，说的是录音里没有的。 */
   stuckMs: number;
+  /** 录音里连着最长有多久，视频里没有说。 */
+  missedMs: number;
+  /** 旁边另外响了一小截有多久，例如喘气，已经不算在上面里。 */
+  extraMs: number;
   /** 前后都有停顿，分得开。 */
   isApart: boolean;
 }
@@ -155,24 +159,27 @@ export function heardAs({
 }
 
 /*
- * 怎样才算照着重新说了一遍。用离线合成的中文语音量过（3 种音色，每种 14 句）：同一个音色重新说一遍，快慢差两成以内，
- * distance 在 0.34 到 0.56 之间，只有一两个字的短句到 0.9；说的是别的话，最小 0.86；换一个人说同样的字，多数在 0.72
- * 以上。认不出来时主人还可以自己选，把别的话当成台词就没有人发现了，所以拿不准的都不认。
+ * 怎样才算照着重新说了一遍。真的那一条，distance 是 0.22 和 0.32；拿它和别的话比，最小 0.72。离线合成的中文语音
+ * （3 种音色，每种 14 句）重新说一遍，平常不到 0.2，说的是别的话最小 0.61，所以界线放在中间。认不出来时主人还可以自己
+ * 选，把别的话当成台词就没有人发现了，所以拿不准的都不认。
  */
-const SAME_WORDS = 0.72;
+const SAME_WORDS = 0.45;
 const STUCK_TOO_LONG_MS = 300;
+/** 短一些：少的常常是最后一个字，被视频的结尾切掉了。 */
+const UNSAID_TOO_LONG_MS = 160;
 /** 快慢可以差多少。 */
 const RESPOKEN_LENGTH = { min: 0.75, max: 1.45 };
 
 /** 录音对不上，但是一句不少、一句不多，字也一样，只是快慢和停顿不同。 */
 export function isRespoken({ respoken }: HeardLine): boolean {
   if (!respoken) return false;
-  const { startMs, endMs, recordedMs, distance, stuckMs, isApart } = respoken;
+  const { startMs, endMs, recordedMs, distance, stuckMs, missedMs, isApart } = respoken;
   const length = (endMs - startMs) / recordedMs;
   return (
     isApart &&
     distance <= SAME_WORDS &&
     stuckMs <= STUCK_TOO_LONG_MS &&
+    missedMs <= UNSAID_TOO_LONG_MS &&
     length >= RESPOKEN_LENGTH.min &&
     length <= RESPOKEN_LENGTH.max
   );

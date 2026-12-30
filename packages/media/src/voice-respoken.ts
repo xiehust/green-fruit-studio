@@ -30,6 +30,18 @@ const SHORT_SOUND = 4;
 const SNAP = 22;
 /** 对齐时，一步只有一边往前走，要多算一点，不然会一直停着等。 */
 const WAITING = 1.2;
+/**
+ * 台词以外的声音，前后有停顿的，一共不到半秒的可以不管；太短的不找，可能是最后一个字的尾巴。单位是格。真的那一条响了
+ * 0.4 秒，其中在录音里有对应的只有 0.05，拿掉之后差距是原来的 0.79；合成的也都在 0.33 和 0.81 以下。
+ */
+const EXTRA_AT_LEAST = 10;
+const EXTRA_AT_MOST = 24;
+const HARDLY_MATCHED = 0.4;
+const CLEARLY_BETTER = 0.88;
+/** 比最响的地方轻三十分贝以下的，都当作一样轻：底噪不同，不算音色不同。 */
+const FLOOR = 0.001;
+/** 音色变得多快，看前后各几格。 */
+const AROUND = 2;
 /** 算这么多行就让一让，后台只有一个线程。 */
 const ROWS_AT_ONCE = 100;
 
@@ -51,11 +63,11 @@ export async function alignSpeech(
   clips: readonly Float32Array[],
   signal?: AbortSignal,
 ): Promise<RespokenLine[] | null> {
-  const video = describe(heard);
+  const whole = describe(heard);
   const spoken = clips.map(describe);
   const all = spoken.flatMap(({ frames }) => frames);
-  if (video.frames.length === 0 || spoken.some(({ frames }) => frames.length === 0)) return null;
-  const steps = await align(all, video.frames, signal);
+  if (whole.frames.length === 0 || spoken.some(({ frames }) => frames.length === 0)) return null;
+  const { video, steps, extras } = await leaveOutExtras(all, whole, signal);
   // 同一段录音倒过来，音色都一样，只是走势不对。拿它当尺子，换了人、换了麦克风也不用改界线。
   const backwards = averageOf(await align(all.toReversed(), video.frames, signal));
 
@@ -70,7 +82,8 @@ export async function alignSpeech(
       to: (video.at[last] ?? 0) + 1,
       recorded: (runs.at(-1)?.to ?? 0) - (runs[0]?.from ?? 0),
       distance: averageOf(own) / backwards,
-      stuck: longestStuck(own),
+      stuck: longestAlone(own, 'video'),
+      missed: longestAlone(own, 'clip'),
       /** 和下一句之间有停顿。 */
       isApart: true,
     };
@@ -83,14 +96,70 @@ export async function alignSpeech(
     now.isApart = pause !== null;
     if (pause) [now.to, next.from] = [pause.from, pause.to];
   }
-  return found.map((one, index) => ({
-    startMs: one.from * HOP_MS,
-    endMs: one.to * HOP_MS,
-    recordedMs: one.recorded * HOP_MS,
-    distance: Math.round(one.distance * 100) / 100,
-    stuckMs: one.stuck * HOP_MS,
-    isApart: video.isClear && one.isApart && found[index - 1]?.isApart !== false,
-  }));
+  return found.map((one, index) => {
+    // 记在它前面的那一句上；第一句之前的，记在第一句上。
+    const own = extras.filter(
+      ({ to }) => (index === 0 || to > one.from) && to <= (found[index + 1]?.from ?? to),
+    );
+    return {
+      startMs: one.from * HOP_MS,
+      endMs: one.to * HOP_MS,
+      recordedMs: one.recorded * HOP_MS,
+      distance: Math.round(one.distance * 100) / 100,
+      stuckMs: one.stuck * HOP_MS,
+      missedMs: one.missed * HOP_MS,
+      extraMs: lengthOf(own) * HOP_MS,
+      isApart: video.isClear && one.isApart && found[index - 1]?.isApart !== false,
+    };
+  });
+}
+
+/**
+ * 前后都有停顿、录音里没有的一小截，例如喘气，或者“咚”的一声：拿掉它再对齐，反而更像的就是，不算进台词。一共拿掉
+ * 的不超过 EXTRA_AT_MOST，再长就可能是多说了话。
+ */
+async function leaveOutExtras(all: readonly Float64Array[], whole: Speech, signal?: AbortSignal) {
+  let video = whole;
+  let steps = await align(all, video.frames, signal);
+  const extras: Span[] = [];
+  for (;;) {
+    const short = video.runs.filter(
+      (run) =>
+        lengthOf([run]) >= EXTRA_AT_LEAST &&
+        lengthOf([...extras, run]) <= EXTRA_AT_MOST &&
+        matchedIn(steps, video, run) < HARDLY_MATCHED,
+    );
+    let best: { video: Speech; steps: Step[]; run: Span } | null = null;
+    for (const run of short) {
+      const rest = without(video, run);
+      if (rest.frames.length === 0) continue;
+      const tried = await align(all, rest.frames, signal);
+      if (averageOf(tried) < averageOf(best?.steps ?? steps) * (best ? 1 : CLEARLY_BETTER)) {
+        best = { video: rest, steps: tried, run };
+      }
+    }
+    if (!best) return { video, steps, extras };
+    ({ video, steps } = best);
+    extras.push(best.run);
+  }
+}
+
+const lengthOf = (runs: readonly Span[]) => runs.reduce((sum, { from, to }) => sum + to - from, 0);
+
+/** 这一截里有多少是和录音一起往前走的。越少越可能是多出来的。 */
+function matchedIn(steps: readonly Step[], { at }: Speech, { from, to }: Span): number {
+  const own = steps.filter(({ j }) => (at[j] ?? 0) >= from && (at[j] ?? 0) < to);
+  return new Set(own.map(({ i }) => i)).size / (to - from);
+}
+
+function without({ frames, at, runs, isClear }: Speech, run: Span): Speech {
+  const keeps = at.map((one) => one < run.from || one >= run.to);
+  return {
+    frames: frames.filter((_, index) => keeps[index]),
+    at: at.filter((_, index) => keeps[index]),
+    runs: runs.filter((one) => one !== run),
+    isClear,
+  };
 }
 
 interface Span {
@@ -115,15 +184,13 @@ interface Step {
 const averageOf = (steps: readonly Step[]) =>
   steps.reduce((sum, { cost }) => sum + cost, 0) / Math.max(1, steps.length);
 
-/** 只有一边往前走，连着最多走了几格。 */
-function longestStuck(steps: readonly Step[]): number {
-  let [longest, count, side] = [0, 0, ''];
+/** 只有这一边往前走，连着最多走了几格。 */
+function longestAlone(steps: readonly Step[], side: 'video' | 'clip'): number {
+  let [longest, count] = [0, 0];
   for (const [index, { i, j }] of steps.entries()) {
     const before = steps[index - 1];
     if (!before) continue;
-    const now = before.i === i ? 'video' : before.j === j ? 'clip' : '';
-    count = now !== '' && now === side ? count + 1 : now === '' ? 0 : 1;
-    side = now;
+    count = (side === 'video' ? before.i === i : before.j === j) ? count + 1 : 0;
     longest = Math.max(longest, count);
   }
   return longest;
@@ -154,7 +221,9 @@ function describe(samples: Float32Array): Speech {
   const limit = Math.max(loud - SPEAKING_DB, quiet + Math.min(CLEAR_DB, loud - quiet) / 2);
   const runs = runsOf(levels.map((level) => level > limit));
   const at = runs.flatMap(({ from, to }) => Array.from({ length: to - from }, (_, i) => from + i));
-  const frames = normalize(at.map((index) => cepstrumOf(bands[index] as Float64Array)));
+  const floor = bands.reduce((most, own) => Math.max(most, ...own), 0) * FLOOR;
+  const shapes = bands.map((own) => cepstrumOf(own, floor));
+  const frames = normalize(at.map((index) => withChange(shapes, index))).map(toUnit);
   return { frames, at, runs, isClear: loud - quiet >= CLEAR_DB };
 }
 
@@ -198,8 +267,8 @@ function bandsAt(samples: Float32Array, from: number): Float64Array {
 }
 
 /** 只留频谱大概的形状，不管音高和响度。 */
-function cepstrumOf(bands: Float64Array): Float64Array {
-  const logs = bands.map((one) => Math.log(one + 1e-10));
+function cepstrumOf(bands: Float64Array, floor: number): Float64Array {
+  const logs = bands.map((one) => Math.log(one + floor + 1e-10));
   return Float64Array.from({ length: CEPSTRA }, (_, index) =>
     logs.reduce(
       (sum, one, band) => sum + one * Math.cos((Math.PI * (index + 1) * (band + 0.5)) / BANDS),
@@ -208,11 +277,32 @@ function cepstrumOf(bands: Float64Array): Float64Array {
   );
 }
 
+/** 后面接上它变得有多快。同一个字，不同的声音念，形状差一些，怎样变却差不多。 */
+function withChange(shapes: readonly Float64Array[], index: number): Float64Array {
+  const own = shapes[index] as Float64Array;
+  const at = (one: number, k: number) =>
+    shapes[Math.max(0, Math.min(shapes.length - 1, one))]?.[k] ?? 0;
+  const changes = own.map((_, k) => {
+    let sum = 0;
+    for (let away = 1; away <= AROUND; away += 1) {
+      sum += away * (at(index + away, k) - at(index - away, k));
+    }
+    return sum;
+  });
+  return Float64Array.from([...own, ...changes]);
+}
+
+/** 只比方向，不比大小：声音含糊一点、清楚一点都不要紧。 */
+function toUnit(frame: Float64Array): Float64Array {
+  const size = Math.sqrt(frame.reduce((sum, one) => sum + one * one, 0)) || 1;
+  return frame.map((one) => one / size);
+}
+
 /** 减去平均，再除以平常的起伏：麦克风、压缩和音色造成的差别就去掉了一大半。 */
 function normalize(frames: readonly Float64Array[]): Float64Array[] {
   const over = (value: (frame: Float64Array) => number) =>
     frames.reduce((sum, frame) => sum + value(frame), 0) / Math.max(1, frames.length);
-  const scales = Array.from({ length: CEPSTRA }, (_, k) => {
+  const scales = Array.from({ length: frames[0]?.length ?? 0 }, (_, k) => {
     const mean = over((frame) => frame[k] ?? 0);
     return { mean, spread: Math.sqrt(over((frame) => ((frame[k] ?? 0) - mean) ** 2)) || 1 };
   });
@@ -243,8 +333,8 @@ async function align(
     for (let j = 0; j < width; j += 1) {
       const y = b[j] as Float64Array;
       let sum = 0;
-      for (let k = 0; k < CEPSTRA; k += 1) sum += ((x[k] as number) - (y[k] as number)) ** 2;
-      const cost = Math.sqrt(sum / CEPSTRA);
+      for (let k = 0; k < x.length; k += 1) sum += (x[k] as number) * (y[k] as number);
+      const cost = 1 - sum;
       costs[i * width + j] = cost;
       if (i === 0 && j === 0) {
         now[0] = cost;

@@ -53,6 +53,21 @@ test('小声、有轻轻的杂音，照样认得出来', async () => {
   expect(found?.[1]).toMatchObject({ startMs: near(6050) });
 });
 
+/** 不是说话的一声，例如喘气，或者碰到了什么。 */
+const thud = worsen(new Float32Array(6400), { noise: 0.3 });
+
+test('话说完之后、开口之前，另外响了不到半秒：不算进台词，记下响了多久', async () => {
+  const after1 = await find(join(0.32, again, 0.2, thud, 0.7, other, 0.3), first, second);
+  expect(isFound(after1)).toBe(true);
+  expect(after1).toMatchObject([
+    { endMs: near((0.32 + slower) * 1000), extraMs: expect.closeTo(400, -2) },
+    { startMs: near((0.32 + slower + 1.3) * 1000), extraMs: 0 },
+  ]);
+  const before = await find(join(0.2, thud, 0.5, again, 1, other, 0.3), first, second);
+  expect(isFound(before)).toBe(true);
+  expect(before).toMatchObject([{ startMs: near(1100), extraMs: expect.closeTo(400, -2) }, {}]);
+});
+
 test.each([
   ['第二句说的是别的话', join(0.32, again, after, speak(30, { seconds: 1.8 }), 0.3)],
   ['少了第二句', join(0.32, again, 3)],
@@ -60,6 +75,7 @@ test.each([
   ['中间多说了一句', join(0.32, again, 0.4, speak(32, { seconds: 1.5 }), 0.4, other, 0.3)],
   ['先后反了', join(0.32, other, 1, again, 0.3)],
   ['第二句说到一半就完了', join(0.32, again, after, other.slice(0, 16_000))],
+  ['第二句最后一个字被切掉', join(0.32, again, after, other.slice(0, -0.35 * 16_000))],
 ])('不能认错：%s', async (_, heard) => {
   expect(isFound(await find(heard, first, second))).toBe(false);
 });

@@ -17,6 +17,7 @@ import {
   sceneLabel,
   type TimelineLine,
   type TimelinePicture,
+  type TimelineVoice,
   type TimeSpan,
   timelineStateOf,
   voiceOf,
@@ -141,8 +142,7 @@ export async function readTimelineIn(
         content,
       ),
       voice,
-      hasExtraSound:
-        voice === 'video' && (videos.get(row.segment_id)?.extraMs ?? 0) >= EXTRA_SOUND_MS,
+      hasExtraSound: hasExtra(voice, videos.get(row.segment_id)),
       lines: lines.map(
         ({ line, take }, at): TimelineLine => ({
           lineId: line.id,
@@ -254,6 +254,12 @@ async function readVideos(
     }),
   );
 }
+
+/** 放视频自己的声音时，里面有没有台词以外的声音。照着重新说的，多出来的一小截没有算进台词，但会听到。 */
+const hasExtra = (voice: TimelineVoice, video: SegmentVideo | undefined): boolean =>
+  voice === 'video'
+    ? (video?.extraMs ?? 0) >= EXTRA_SOUND_MS
+    : voice === 'respoken' && (video?.heard ?? []).some(({ respoken }) => respoken?.extraMs);
 
 /**
  * 每句台词在视频里大概几时说，主人自己选声音时从这里开始调。比过的用比出来的，别的照我们排的时间猜：从这个镜头在视频

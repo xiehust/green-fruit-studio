@@ -14,7 +14,7 @@ import { type HeardLine, heardAs } from '@green-fruit/shared';
 import { type Context, isDatabaseError, messageOf } from './context.ts';
 
 /** 算法改了，结果会不一样时加 1，以前的视频会重新比。 */
-const VERSION = 3;
+const VERSION = 4;
 /** 暂时做不成时，隔多久再试，例如磁盘满了。 */
 const RETRY_MS = 60_000;
 

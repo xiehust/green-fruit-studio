@@ -118,6 +118,9 @@ export function VoicePanel({
       <Segmented label="台词的声音" value={use} options={USES} onChange={choose} />
       <p className="hint">
         {use === 'auto' && FOUND[auto.voice]}
+        {use === 'auto' &&
+          auto.hasExtraSound &&
+          '里面还有一点别的声音，放一遍听听，不要的话选“只放录音”。'}
         {use === 'video' && '只放视频自己的声音，不再放配音。放一遍听听，字幕照下面的时间。'}
         {use === 'files' &&
           (playsVideo(auto.voice)

@@ -128,7 +128,7 @@ test('选了只放视频自己的声音：各处的整集预演、素材包和�
   const soundId = before?.lines[0]?.speech?.mediaId ?? '';
   // 模拟的视频不会比，所以照后台记下的样子写：第二句没有认出来，但估得出在哪里。
   const heard = { mediaId: null, startMs: 0, endMs: 0, alike: 0.3, missedMs: 900, foundAlike: 0 };
-  const again = { recordedMs: 1000, distance: 0.9, stuckMs: 0, isApart: true };
+  const again = { recordedMs: 1000, distance: 0.9, stuckMs: 0, missedMs: 0, isApart: true };
   await studio.db
     .insertInto('heard_voices')
     .values({

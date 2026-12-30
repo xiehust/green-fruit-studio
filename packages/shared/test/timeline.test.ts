@@ -205,7 +205,7 @@ test('视频里就是我们的录音：用视频的声音，台词按实际的�
 });
 
 test('照着录音重新说了一遍：字一样、快慢不一样，用视频的声音，按它实际开口的时间；有一句拿不准就都不算', () => {
-  // 真的那一条：计划 0.3～4.47 秒和 4.77～6.58 秒，视频里是 0.32～4.81 秒和 6.05～7.87 秒。
+  // 真的那一条：计划 0.3～4.47 秒和 4.77～6.58 秒，下面是在视频里比出来的。
   const { video, now } = made([8000, [462, 6166], [6063, 7668]]);
   const [one, two] = video.heard.map((line, index) => ({
     ...line,
@@ -213,28 +213,32 @@ test('照着录音重新说了一遍：字一样、快慢不一样，用视频�
       ? { alike: 0.32, missedMs: 2100, foundAlike: 0.74 }
       : { alike: 0.72, foundAlike: 0.72 }),
     respoken: {
-      ...(index === 0 ? { startMs: 320, endMs: 4810 } : { startMs: 6050, endMs: 7870 }),
-      ...{ recordedMs: index === 0 ? 3800 : 1800, distance: 0.45, stuckMs: 80, isApart: true },
+      ...(index === 0
+        ? { startMs: 460, endMs: 4220, recordedMs: 3300, distance: 0.22, extraMs: 400 }
+        : { startMs: 6060, endMs: 7680, recordedMs: 1520, distance: 0.32, extraMs: 0 }),
+      ...{ stuckMs: 20, missedMs: 20, isApart: true },
     },
   })) as [HeardLine, HeardLine];
   const { voice, spoken } = voiceOf({ ...video, heard: [one, two] }, now);
   expect(voice).toBe('respoken');
   expect(spoken.get('镜头1')).toEqual({
     lines: [
-      { startMs: 320, endMs: 4810 },
-      { startMs: 6050, endMs: 7870 },
+      { startMs: 460, endMs: 4220 },
+      { startMs: 6060, endMs: 7680 },
     ],
-    neededMs: 8070,
+    neededMs: 7880,
   });
   const why = (line: HeardLine, changes: Partial<RespokenLine>) => {
     const changed = { ...line, respoken: { ...(line.respoken as RespokenLine), ...changes } };
     return voiceOf({ ...video, heard: line === one ? [changed, two] : [one, changed] }, now).voice;
   };
-  expect(why(one, { distance: 0.8 })).toBe('unmatched');
+  expect(why(one, { distance: 0.6 })).toBe('unmatched');
   expect(why(one, { stuckMs: 400 })).toBe('unmatched');
+  // 最后一个字没有说完。
+  expect(why(one, { missedMs: 200 })).toBe('unmatched');
   expect(why(one, { isApart: false })).toBe('unmatched');
   expect(why(one, { endMs: 6000 })).toBe('unmatched');
-  expect(why(one, { endMs: 3000 })).toBe('unmatched');
+  expect(why(one, { endMs: 2800 })).toBe('unmatched');
   // 第二句的录音本身就对得上，只有一两个字时音色分不清也算；但是中间多说了话的不行。
   expect(why(two, { distance: 0.9 })).toBe('respoken');
   expect(why(two, { distance: 0.9, stuckMs: 400 })).toBe('unmatched');
