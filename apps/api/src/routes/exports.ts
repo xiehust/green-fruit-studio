@@ -16,7 +16,7 @@ import { type Kysely, sql } from 'kysely';
 import { currentUser } from '../access.ts';
 import { violatesForeignKey } from '../database-errors.ts';
 import { ApiError } from '../errors.ts';
-import { planOf, readExports, spaceFor } from '../exports.ts';
+import { cancelQueuedExports, planOf, readExports, spaceFor } from '../exports.ts';
 import { readFinalView } from '../final-cuts.ts';
 import { sendMedia } from './media.ts';
 import { idParamsSchema } from './settings.ts';
@@ -67,6 +67,7 @@ export function exportRoutes(
     const created = await db
       .transaction()
       .execute(async (trx) => {
+        if (request.agent) await refuseUnfinished(trx, episodeId);
         const row = await trx
           .insertInto('exports')
           .values({
@@ -107,17 +108,9 @@ export function exportRoutes(
     const { id } = idParamsSchema.parse(request.params);
     const now = sql<Date>`now()`;
     // 还没有开始的当场取消；正在做的由后台停下，一两秒之内。已经有结果的不变。
-    const waiting = await db.transaction().execute(async (trx) => {
-      const row = await trx
-        .updateTable('exports')
-        .set({ status: 'cancelled', finished_at: now, cancel_requested_at: now })
-        .where('id', '=', id)
-        .where('status', '=', 'queued')
-        .returning('id')
-        .executeTakeFirst();
-      if (row) await trx.deleteFrom('export_files').where('export_id', '=', id).execute();
-      return row;
-    });
+    const waiting = await db
+      .transaction()
+      .execute((trx) => cancelQueuedExports(trx, sql<boolean>`id = ${id}`));
     if (!waiting) {
       await db
         .updateTable('exports')
@@ -188,6 +181,27 @@ export function exportRoutes(
       saveAs: fileName(row),
     });
   });
+}
+
+/** agent 一次只能有一份，不然它反复提，会一直占着机器。先锁住这一集，同时来两次的也只有一份。 */
+async function refuseUnfinished(db: Kysely<Database>, episodeId: string): Promise<void> {
+  await db
+    .selectFrom('episodes')
+    .select('id')
+    .where('id', '=', episodeId)
+    .forNoKeyUpdate()
+    .execute();
+  const unfinished = await db
+    .selectFrom('exports')
+    .select('id')
+    .where('episode_id', '=', episodeId)
+    .where('status', 'in', ['queued', 'running'])
+    .limit(1)
+    .executeTakeFirst();
+  if (!unfinished) return;
+  const message =
+    '这一集还有一份导出没有做完，不能再导。用 read_final 看进度；主人不要那一份的话，请他在成片页取消';
+  throw new ApiError(409, 'not_ready', message);
 }
 
 /** 各个系统的文件名里都能用的写法。时间用服务器的时区，和主人的电脑一样。 */

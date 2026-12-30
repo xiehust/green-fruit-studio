@@ -32,6 +32,9 @@ export function agentRoutes(
     return reply.code(204).send();
   });
 
+  /** 停下的时候，它开始的导出取消了几份，还有哪几份正在做。 */
+  app.get('/api/agent/stopped-exports', () => agent.readExportsAfterStop());
+
   /** 停下、收回额度之后，还会照常交的有几个，和把它们一起取消。 */
   app.get('/api/agent/unfinished', async (request): Promise<AgentUnfinished> => {
     return readUnfinished(db, agentUnfinishedQuerySchema.parse(request.query).workId);

@@ -1,16 +1,23 @@
-import { AGENT_UNDO_DAYS, type AgentActivity, type AgentOverview } from '@green-fruit/shared';
+import {
+  AGENT_UNDO_DAYS,
+  type AgentActivity,
+  type AgentOverview,
+  type StoppedExports as StoppedExportsState,
+} from '@green-fruit/shared';
 import {
   Bot,
   CircleAlert,
   CircleCheck,
   Eye,
   FileText,
+  Film,
   Hand,
   Image as ImageIcon,
   Lock,
   type LucideIcon,
   Pencil,
   Play,
+  Scissors,
   Undo2,
   Video,
   X,
@@ -20,9 +27,10 @@ import { Link } from 'react-router';
 import { ago, useNow } from '../ago.ts';
 import { ApiFailure, api } from '../api.ts';
 import { describeTotal } from '../approvals/words.ts';
-import { agentPath, approvalPath } from '../links.ts';
+import { agentPath, approvalPath, finalPath } from '../links.ts';
 import { formatYuan } from '../money.ts';
 import { Problem } from '../Problems.tsx';
+import { useBackground } from '../shell/background.ts';
 import { NotLoaded } from '../shell/NotLoaded.tsx';
 import { Badge } from '../ui/Badge.tsx';
 import { Button, IconButton } from '../ui/Button.tsx';
@@ -31,6 +39,7 @@ import { useConfirm } from '../ui/Dialog.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { notify } from '../ui/Toast.tsx';
 import { useAction } from '../useAction.ts';
+import { changesOf } from '../useKeepFresh.ts';
 import { useAgent } from './AgentProvider.tsx';
 import { UnfinishedJobs } from './UnfinishedJobs.tsx';
 import './agent.css';
@@ -141,9 +150,32 @@ function Control({ overview: { connected, stopped } }: { overview: AgentOverview
           </p>
         </Notice>
       )}
+      {stopped && <StoppedExports />}
       {stopped && <UnfinishedJobs />}
       <Problem text={problem} />
     </>
+  );
+}
+
+/** 停下之后，它的导出怎么样了。不花钱，所以和还会扣费的任务分开说。 */
+function StoppedExports() {
+  const { data, failed, retry } = useBackground<StoppedExportsState>(
+    '/api/agent/stopped-exports',
+    changesOf('agent', 'exports'),
+  );
+  if (!data) return failed ? <NotLoaded what="它开始的导出" onRetry={retry} /> : null;
+  const { cancelled, running } = data;
+  if (cancelled === 0 && running.length === 0) return null;
+  return (
+    <Notice tone="info" label="它开始的导出">
+      {cancelled > 0 && <p>它排着还没开始的 {cancelled} 份导出，一起取消了。</p>}
+      {running.map(({ episodeId, name }) => (
+        <p key={episodeId}>
+          {name}的导出还在做，不花钱。不要的话，<Link to={finalPath(episodeId)}>去成片页取消</Link>
+          。
+        </p>
+      ))}
+    </Notice>
   );
 }
 
@@ -157,6 +189,8 @@ const ICONS: Record<string, LucideIcon> = {
   generate: Video,
   change_jobs: Video,
   choose_candidate: CircleCheck,
+  edit_final: Scissors,
+  export_final: Film,
 };
 
 function ActivityItem({ activity }: { activity: AgentActivity }) {

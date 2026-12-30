@@ -17,7 +17,7 @@ import {
   toPackPlan,
   ZIP_MAX_BYTES,
 } from '@green-fruit/shared';
-import type { Kysely } from 'kysely';
+import type { Expression, Kysely, SqlBool } from 'kysely';
 import { sql } from 'kysely';
 import { anyOf } from './any-of.ts';
 import { exportPlanOf, readFinalView } from './final-cuts.ts';
@@ -122,6 +122,24 @@ export async function readExports(
     isPackTooLarge: pack.isTooLarge,
     workerRunning: await isWorkerRunning(db),
   };
+}
+
+/** 取消还没有开始的，返回取消了几份。which 写明是哪些。要在事务里调用。 */
+export async function cancelQueuedExports(
+  db: Kysely<Database>,
+  which: Expression<SqlBool>,
+): Promise<number> {
+  const now = sql<Date>`now()`;
+  const rows = await db
+    .updateTable('exports')
+    .set({ status: 'cancelled', finished_at: now, cancel_requested_at: now })
+    .where('status', '=', 'queued')
+    .where(which)
+    .returning('id')
+    .execute();
+  const ids = rows.map(({ id }) => id);
+  await db.deleteFrom('export_files').where('export_id', '=', anyOf(ids)).execute();
+  return ids.length;
 }
 
 /** 当时这个镜头有什么要说明的。 */

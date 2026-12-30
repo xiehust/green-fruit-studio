@@ -134,6 +134,9 @@ export const shotTools: Tool[] = [
             '还没有预算上限，不能生成：用 show_owner 带主人去作品设置填。',
           count('to_select') > 0 &&
             `${count('to_select')} 个镜头有候选等着选：用 view_candidates 看，推荐一个，主人同意之后用 choose_candidate。`,
+          shots.length > 0 &&
+            progress.shots.every((shot) => shot.hasSelection) &&
+            '每个镜头都选用了，接着用 read_final 做成片。',
           '看一个镜头用 read_shot，生成之前先用 quote 报价。',
         ]
           .filter(Boolean)

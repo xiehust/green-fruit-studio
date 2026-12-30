@@ -31,6 +31,7 @@ export const agentTargetSchema = z.discriminatedUnion('page', [
   z.strictObject({ page: z.literal('location'), id: z.uuid() }),
   z.strictObject({ page: z.literal('episode'), episodeId: z.uuid(), shotId: z.uuid().optional() }),
   z.strictObject({ page: z.literal('shot'), shotId: z.uuid() }),
+  z.strictObject({ page: z.literal('final'), episodeId: z.uuid() }),
   z.strictObject({ page: z.literal('jobs'), workId: z.uuid() }),
   /** 等主人批准的一份。 */
   z.strictObject({ page: z.literal('approval'), id: z.uuid() }),
@@ -55,6 +56,13 @@ export interface AgentActivity {
   undo: UndoState;
   undoneBy: string | null;
   at: string;
+}
+
+/** 主人让 agent 停下的时候，它开始的导出：取消了几份还没开始的，还有哪几份正在做。 */
+export interface StoppedExports {
+  cancelled: number;
+  /** name 例如“《雨夜站台》第 1 集”。 */
+  running: { episodeId: string; name: string }[];
 }
 
 /** 右边“agent 在做什么”那一栏的全部内容。 */
