@@ -3,6 +3,7 @@ import type { Database } from '@green-fruit/db';
 import type { MediaStore } from '@green-fruit/media';
 import type { ImageVendor, SpeechVendor, TextModel, VideoVendor } from '@green-fruit/models';
 import type { ImageJobIdentity } from '@green-fruit/models/images';
+import type { SpeechJobIdentity } from '@green-fruit/models/minimax';
 import type { UnusableVendor, VideoJobIdentity } from '@green-fruit/models/sand-ai';
 import type { Kysely, Selectable } from 'kysely';
 import pg from 'pg';
@@ -13,11 +14,14 @@ export type OpenVideo = (job: VideoJobIdentity) => Promise<VideoVendor | Unusabl
 /** 打开任务自己的图片供应商。不能用时返回原因。 */
 export type OpenImage = (job: ImageJobIdentity) => Promise<ImageVendor | { problem: string }>;
 
+/** 打开任务自己的配音供应商。不能用时返回原因。 */
+export type OpenSpeech = (job: SpeechJobIdentity) => Promise<SpeechVendor | { problem: string }>;
+
 export interface Context {
   db: Kysely<Database>;
   media: MediaStore;
   openVideo: OpenVideo;
-  speech: SpeechVendor;
+  openSpeech: OpenSpeech;
   openImage: OpenImage;
   /** 失败之后，第一次隔多久再试。之后每次加倍。 */
   retryMs: number;

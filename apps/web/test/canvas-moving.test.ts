@@ -189,7 +189,11 @@ test('配音都好了，下一步换成接着生成视频，写着和报价框�
 
   // 有的没有配成，或者中途又加了有台词的：写补齐整集，不说配音好了，也不另写一行还没有配音。
   const unspoken = progress('4', { stage: 'no_speech', speech: { lines: 1, ready: 0 } });
-  const speech = { ...item('4'), speech: { simulated: true, lines: 1, cents: 1 }, video: null };
+  const speech = {
+    ...item('4'),
+    speech: { lines: 1, cents: 1, real: { lines: 0, cents: 0 } },
+    video: null,
+  };
   const mixed = { items: [item('1'), speech], blocked: [] } as unknown as BatchQuote;
   const [again, ...rest] = nextSteps(canvas, [shots[0] as ShotProgress, unspoken], mixed);
   expect(again).toMatchObject({

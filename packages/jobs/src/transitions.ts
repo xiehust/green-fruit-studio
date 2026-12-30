@@ -478,6 +478,37 @@ export const askToConfirm = (
   });
 };
 
+/** 供应商每分钟收的次数到了，先不交，过一会儿再来。没有联系过供应商，所以不算失败，也不写记录。 */
+export const waitForTurn = (db: Db, id: string, delayMs: number) =>
+  db
+    .updateTable('jobs')
+    .set({ next_attempt_at: after(delayMs) })
+    .where('id', '=', id)
+    .where('status', '=', 'queued')
+    .execute();
+
+/**
+ * 余额不足：同一个供应商还在排队的配音和试听都不再交，交上去结果也一样。确定没有执行，所以释放预算，充值之后由人
+ * 重新生成。不像视频那样停着等：配音只要几秒，重新点一次就好，也就不用再核对停下的内容变了没有。
+ */
+export async function failQueuedSpeech(db: Db, providerId: string, reason: string): Promise<void> {
+  await db.transaction().execute(async (trx) => {
+    const rows = await trx
+      .updateTable('jobs')
+      .set({ status: 'failed', problem: reason, provider_status: null, ...RELEASED })
+      .where('provider_id', '=', providerId)
+      .where('kind', 'in', ['speech', 'voice_sample'])
+      .where('status', '=', 'queued')
+      .returning(['id', 'work_id'])
+      .execute();
+    const message = `${reason}。没有提交，已释放预算`;
+    await recordEvents(
+      trx,
+      rows.map((row) => ({ id: row.id, workId: row.work_id, status: 'failed', message })),
+    );
+  });
+}
+
 /**
  * 同一个供应商其余还在排队的，也先等这么久再交：这时交上去结果一样，还会让供应商觉得太频繁。
  * paused 是要人先处理的原因，写在每一个上面；只是太频繁时不写。

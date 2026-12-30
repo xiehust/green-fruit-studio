@@ -23,6 +23,7 @@ import * as agentAllowances from './migrations/0020_agent_allowances.ts';
 import * as heardVoices from './migrations/0021_heard_voices.ts';
 import * as finalCuts from './migrations/0022_final_cuts.ts';
 import * as exports from './migrations/0023_exports.ts';
+import * as minimax from './migrations/0024_minimax.ts';
 import type { Database } from './schema.ts';
 
 // 只能追加。已经合并的迁移不要改，要调整就写新的一条。几个分支同时在做时，编号先分好，合并的先后不一定
@@ -51,6 +52,7 @@ const migrations: Record<string, Migration> = {
   '0021_heard_voices': heardVoices,
   '0022_final_cuts': finalCuts,
   '0023_exports': exports,
+  '0024_minimax': minimax,
 };
 
 /**
@@ -83,9 +85,12 @@ async function migrate(db: Kysely<Database>, chosen: Record<string, Migration>) 
 
 /** 数据库里执行过、这份程序却不认识的迁移：数据库被更新的程序升级过。空的数据库返回空数组。 */
 export async function findUnknownMigrations(db: Kysely<Database>): Promise<string[]> {
-  const applied = await readAppliedMigrations(db);
-  return applied.filter((name) => !(name in migrations));
+  return unknownAmong(await readAppliedMigrations(db));
 }
+
+/** 这几条里，这份程序不认识的。备份里只记了名字，还没有数据库可以问。 */
+export const unknownAmong = (names: string[]): string[] =>
+  names.filter((name) => !(name in migrations));
 
 /** 这个数据库执行过哪些迁移，按执行的先后。 */
 export async function readAppliedMigrations(db: Kysely<Database>): Promise<string[]> {

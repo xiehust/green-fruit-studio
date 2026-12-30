@@ -3,7 +3,7 @@ import {
   estimateUsage,
   maxBreakdownCents,
   modeOf,
-  SPEECH_MODEL,
+  SIMULATED_SPEECH,
   textCents,
 } from '@green-fruit/models';
 import { INTEGER_MAX } from '@green-fruit/shared';
@@ -21,8 +21,8 @@ test.each([
   ['字'.repeat(5000), 10_000, 350],
   ['a'.repeat(10_000), 10_000, 350],
 ])('配音按字符计费，汉字算 2 个，不足一分按一分算（%#）', (text, characters, cents) => {
-  expect(SPEECH_MODEL.characters(text)).toBe(characters);
-  expect(SPEECH_MODEL.cents(characters)).toBe(cents);
+  expect(SIMULATED_SPEECH.characters(text)).toBe(characters);
+  expect(SIMULATED_SPEECH.cents(characters)).toBe(cents);
 });
 
 test.each([

@@ -29,9 +29,15 @@ usage() {
   --package 文件    程序的压缩包，不写就用和 install.sh 放在一起的那一个，没有就下载
   --files 目录      已经下载好的 Node、PostgreSQL、FFmpeg 放在哪里，有的就不下载
   --urls            只列出这台机器要下载哪些文件，不安装。可以在别的电脑上下载
+  --download 目录 --for 系统
+                    把装一台电脑要用的全部文件下载到这个目录，不安装。整个拷过去，在那边执行里面的
+                    install.sh，不用联网。系统写 darwin-arm64（Apple 芯片的 Mac）、darwin-x64（Intel
+                    的 Mac）、linux-x64、linux-arm64，或者 all
   --username 名字   登录网页用的用户名，不写就问
   --from-docker 目录
                     从 Docker 版搬过来，写旧的代码目录。旧的要先停下，不会改动它
+  --from-backup 目录
+                    换电脑，或者重新装：直接用这份备份里的作品、账号和密钥
   --ignore-missing  搬过来时，旧的里面少了图片或视频、密钥解不开，也照样搬
   --yes             不再问，直接装。这时密码从标准输入读一行
   --older           已经装着更新的一版时，也换成这一版。不写就停下
@@ -46,17 +52,23 @@ yes=''
 username=''
 only_urls=''
 from_docker=''
+from_backup=''
+download_to=''
+wanted=''
 ignore_missing=''
 older=''
 while [ $# -gt 0 ]; do
   case $1 in
-    --package | --files | --username | --from-docker)
+    --package | --files | --username | --from-docker | --from-backup | --download | --for)
       [ $# -ge 2 ] || stop "$1 后面要写内容"
       case $1 in
         --package) package=$2 ;;
         --files) files=$2 ;;
         --username) username=$2 ;;
         --from-docker) from_docker=$2 ;;
+        --from-backup) from_backup=$2 ;;
+        --download) download_to=$2 ;;
+        --for) wanted=$2 ;;
       esac
       shift 2
       ;;
@@ -69,98 +81,17 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-# ── 这台机器能不能装 ─────────────────────────────────────────────
-
-if [ "$(id -u)" = 0 ]; then
-  stop '请不要用 root 或 sudo 执行。数据库程序不允许用 root 运行，而且 studio 只要放在自己的家目录里，不需要管理员权限。请换成平时用的账号，再执行一次。'
-fi
-
-machine=$(uname -m)
-case $(uname -s) in
-  Linux)
-    system=linux
-    glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null | sed 's/^glibc //') || glibc=''
-    major=${glibc%%.*}
-    minor=${glibc#*.}
-    minor=${minor%%.*}
-    case $major$minor in
-      '' | *[!0-9]*) stop '这个 Linux 不是用 glibc 的，例如 Alpine，studio 用的程序在上面不能运行。' ;;
-    esac
-    if [ "$major" -lt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -lt 28 ]; }; then
-      stop "这个 Linux 太旧：glibc 是 ${glibc}，至少要 2.28（例如 Ubuntu 20.04、Debian 10、Amazon Linux 2023）。"
-    fi
-    ;;
-  Darwin)
-    system=darwin
-    # 在 Apple 芯片上用转译的终端时，看起来会像 Intel 的。
-    [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ] && machine=arm64
-    macos=$(sw_vers -productVersion)
-    major=${macos%%.*}
-    minor=${macos#*.}
-    minor=${minor%%.*}
-    if [ "$major" -lt 13 ] || { [ "$major" -eq 13 ] && [ "$minor" -lt 5 ]; }; then
-      stop "macOS 太旧：现在是 ${macos}，至少要 13.5。"
-    fi
-    ;;
-  *) stop "studio 只支持 Mac 和 Linux，这台机器是 $(uname -s)。" ;;
-esac
-case $machine in
-  arm64 | aarch64) platform=$system-arm64 ;;
-  x86_64 | amd64) platform=$system-x64 ;;
-  *) stop "studio 不支持这种处理器：${machine}。" ;;
-esac
-
-package_file=''
-case $platform in
+# 每种系统要用哪些文件。没有这种系统的，package_file 是空的。
+choose() {
+  package_file=''
+  case $1 in
     @PLATFORMS@) ;;
-esac
-[ -n "$package_file" ] || stop "这一份是给别的系统用的，没有 $platform 的。请找给你的人要一份。"
+  esac
+}
 
-if [ -n "$only_urls" ]; then
-  for url in $package_url "$node_url" "$postgres_url" $ffmpeg_urls; do say "$url"; done
-  exit 0
-fi
+# ── 下载 ─────────────────────────────────────────────────────────
 
-for command in sed df; do
-  command -v "$command" >/dev/null 2>&1 || stop "这台机器上没有 ${command}，请先装好它。"
-done
-if [ $system = linux ]; then
-  # Node 要用的两个系统库，干净的 Ubuntu 和 Debian 常常没有第一个。
-  libraries=$(PATH=$PATH:/usr/sbin:/sbin ldconfig -p 2>/dev/null) || libraries=''
-  has_library() {
-    case $libraries in *"$1 "*) return 0 ;; esac
-    for path in /lib/*-linux-gnu/"$1" /usr/lib/*-linux-gnu/"$1" /lib64/"$1" /usr/lib64/"$1"; do
-      [ -n "$libraries" ] || [ ! -e "$path" ] || return 0
-    done
-    return 1
-  }
-  missing=''
-  debian=''
-  fedora=''
-  lack() {
-    missing="$missing${missing:+、}$1"
-    debian="$debian $2"
-    fedora="$fedora $3"
-  }
-  command -v tar >/dev/null 2>&1 || lack 'tar（用来解开压缩包）' tar tar
-  command -v xz >/dev/null 2>&1 || lack 'xz（用来解开压缩包）' xz-utils xz
-  has_library libatomic.so.1 || lack 'libatomic.so.1（Node 要用的系统库）' libatomic1 libatomic
-  has_library libstdc++.so.6 || lack 'libstdc++.so.6（Node 要用的系统库）' libstdc++6 libstdc++
-  if [ -n "$missing" ]; then
-    if command -v apt-get >/dev/null 2>&1; then
-      how="sudo apt update && sudo apt install$debian"
-    elif command -v dnf >/dev/null 2>&1; then
-      how="sudo dnf install$fedora"
-    else
-      how="Ubuntu、Debian：sudo apt install$debian
-Fedora、Amazon Linux、RHEL：sudo dnf install$fedora"
-    fi
-    stop "这台机器上缺 ${missing}。
-这几样要管理员来装，请自己执行下面这一条，装好之后再执行一次 install.sh：
-
-$how"
-  fi
-fi
+megabytes() { say "$((($1 + 1048575) / 1048576)) MB"; }
 if command -v sha256sum >/dev/null 2>&1; then
   sha256_of() { sha256sum <"$1" | cut -d' ' -f1; }
 elif command -v shasum >/dev/null 2>&1; then
@@ -168,39 +99,8 @@ elif command -v shasum >/dev/null 2>&1; then
 else
   stop '这台机器上没有 sha256sum，也没有 shasum，核对不了下载的内容。'
 fi
-
-# ── 装在哪里 ─────────────────────────────────────────────────────
-
-home=${GREEN_FRUIT_HOME:-${HOME:?}/.green-fruit}
-case $home in
-  /*) ;;
-  *) stop 'GREEN_FRUIT_HOME 要写完整的路径，以 / 开头。' ;;
-esac
-# 家目录可能是一个链接，换成真的位置，下面算长度和程序自己看到的才一样。还没有建的，从已经有的那一层算起。
-parent=$home
-rest=''
-while [ ! -d "$parent" ]; do
-  [ ! -L "$parent" ] || stop "$parent 是一个链接，指向的地方现在不在：$(readlink "$parent")。是外接的硬盘的话，请先插上，再装一次。"
-  rest=/$(basename -- "$parent")$rest
-  parent=$(dirname -- "$parent")
-done
-parent=$(cd -- "$parent" && pwd -P)
-home=${parent%/}$rest
-# 数据库要在里面放一个文件，系统规定了它的路径最多多长。
-limit=107
-[ $system = darwin ] && limit=103
-length=$(printf %s "$home/run/.s.PGSQL.5432" | wc -c | tr -d ' ')
-if [ "$length" -gt $limit ]; then
-  stop "安装目录的路径太长：$home
-数据库要在里面放一个文件，系统规定它的完整路径最多 $limit 个字节（一个汉字算 3 个），现在是 $length 个。请换一个短一些的，例如先执行 export GREEN_FRUIT_HOME=\"\$HOME/gf\"，再装一次。"
-fi
-if [ -d "$home" ] && [ ! -e "$home/.green-fruit-home" ] && [ -n "$(ls -A "$home")" ]; then
-  stop "$home 里已经有别的东西，不像是 studio 的。请换一个目录，例如先执行 export GREEN_FRUIT_HOME=\"\$HOME/green-fruit\"，再装一次。"
-fi
-
-# ── 下载 ─────────────────────────────────────────────────────────
-
-megabytes() { say "$((($1 + 1048575) / 1048576)) MB"; }
+# 下载到哪里，用之前先定好。
+downloads=''
 # http 是网站回答的状态码，只有 curl 说得出来。
 http=''
 # 从 $1 下载，接着上次的下。$2 不为空时后面还有地址可以换：太忙、太慢都不等。最后一个再慢也等。
@@ -221,7 +121,7 @@ get() {
 fetch() {
   name=${1%% *}
   name=${name##*/}
-  target=$home/downloads/$name
+  target=$downloads/$name
   is_right() { [ "$(sha256_of "$target.part" 2>/dev/null)" = "$1" ]; }
   if [ -n "$files" ] && [ -f "$files/$name" ]; then
     cp "$files/$name" "$target.part" || stop '复制不了，可能是磁盘满了。请腾出一些空间，再执行一次会接着装。'
@@ -287,6 +187,176 @@ $(printf '%s\n' $1)"
   mv "$target.part" "$target"
 }
 
+# ── 只下载，给另一台电脑用 ───────────────────────────────────────
+
+# 用法：download_for 系统 目录。把这种系统的全部文件下载到那里。
+download_for() {
+  choose "$1"
+  [ -n "$package_file" ] || stop "这个 install.sh 里没有给 $1 用的。"
+  downloads=$2
+  mkdir -p "$downloads"
+  # 压缩包就在旁边的，直接用。
+  files=$(dirname -- "$0")
+  [ -n "$package_url" ] || [ -f "$files/$package_file" ] ||
+    stop "找不到 ${package_file}。请把它和 install.sh 放在同一个目录，再执行一次。"
+  fetch "${package_url:-$package_file}" "$package_sha256" "$package_bytes"
+  fetch "$node_url $node_mirrors" "$node_sha256" "$node_bytes"
+  fetch "$postgres_url $postgres_mirrors" "$postgres_sha256" "$postgres_bytes"
+  set -- $ffmpeg_checks
+  for url in $ffmpeg_urls; do
+    fetch "$url" "$1" "$2"
+    shift 2
+  done
+  [ "$0" -ef "$downloads/install.sh" ] || cp "$0" "$downloads/install.sh"
+}
+
+if [ -n "$download_to$wanted" ]; then
+  [ -n "$download_to" ] || stop '--for 要和 --download 一起用。'
+  { [ -f "$0" ] && grep '^node_version=' "$0" >/dev/null 2>&1; } ||
+    stop '请先把 install.sh 下载成一个文件，再执行 sh install.sh --download …'
+  case $wanted in
+    darwin-arm64 | darwin-x64 | linux-arm64 | linux-x64) download_for "$wanted" "$download_to" ;;
+    all)
+      # Mac 两种芯片的 FFmpeg 文件名一样，所以分开放。
+      for one in darwin-arm64 darwin-x64 linux-arm64 linux-x64; do
+        say ''
+        say "$one"
+        download_for "$one" "$download_to/$one"
+      done
+      ;;
+    *) stop '请写明是给哪种电脑用的，例如 --for darwin-arm64。
+  darwin-arm64  Apple 芯片的 Mac（M1 以后的）
+  darwin-x64    Intel 的 Mac
+  linux-x64     Linux，Intel 或 AMD 的处理器
+  linux-arm64   Linux，ARM 的处理器
+  all           四种都要' ;;
+  esac
+  say ''
+  say "都下载好了，核对过：$download_to"
+  [ "$wanted" != all ] || say '里面每种系统一个目录，用哪种就拷哪个。'
+  say '把整个目录拷到那台电脑上，在终端里进入它，执行 sh install.sh，不用联网。'
+  exit 0
+fi
+
+# ── 这台机器能不能装 ─────────────────────────────────────────────
+
+if [ "$(id -u)" = 0 ]; then
+  stop '请不要用 root 或 sudo 执行。数据库程序不允许用 root 运行，而且 studio 只要放在自己的家目录里，不需要管理员权限。请换成平时用的账号，再执行一次。'
+fi
+
+machine=$(uname -m)
+case $(uname -s) in
+  Linux)
+    system=linux
+    glibc=$(getconf GNU_LIBC_VERSION 2>/dev/null | sed 's/^glibc //') || glibc=''
+    major=${glibc%%.*}
+    minor=${glibc#*.}
+    minor=${minor%%.*}
+    case $major$minor in
+      '' | *[!0-9]*) stop '这个 Linux 不是用 glibc 的，例如 Alpine，studio 用的程序在上面不能运行。' ;;
+    esac
+    if [ "$major" -lt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -lt 28 ]; }; then
+      stop "这个 Linux 太旧：glibc 是 ${glibc}，至少要 2.28（例如 Ubuntu 20.04、Debian 10、Amazon Linux 2023）。"
+    fi
+    ;;
+  Darwin)
+    system=darwin
+    # 在 Apple 芯片上用转译的终端时，看起来会像 Intel 的。
+    [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ] && machine=arm64
+    macos=$(sw_vers -productVersion)
+    major=${macos%%.*}
+    minor=${macos#*.}
+    minor=${minor%%.*}
+    if [ "$major" -lt 13 ] || { [ "$major" -eq 13 ] && [ "$minor" -lt 5 ]; }; then
+      stop "macOS 太旧：现在是 ${macos}，至少要 13.5。"
+    fi
+    ;;
+  *) stop "studio 只支持 Mac 和 Linux，这台机器是 $(uname -s)。" ;;
+esac
+case $machine in
+  arm64 | aarch64) platform=$system-arm64 ;;
+  x86_64 | amd64) platform=$system-x64 ;;
+  *) stop "studio 不支持这种处理器：${machine}。" ;;
+esac
+
+choose "$platform"
+[ -n "$package_file" ] || stop "这一份是给别的系统用的，没有 $platform 的。请找给你的人要一份。"
+
+if [ -n "$only_urls" ]; then
+  for url in $package_url "$node_url" "$postgres_url" $ffmpeg_urls; do say "$url"; done
+  exit 0
+fi
+
+for command in sed df; do
+  command -v "$command" >/dev/null 2>&1 || stop "这台机器上没有 ${command}，请先装好它。"
+done
+if [ $system = linux ]; then
+  # Node 要用的两个系统库，干净的 Ubuntu 和 Debian 常常没有第一个。
+  libraries=$(PATH=$PATH:/usr/sbin:/sbin ldconfig -p 2>/dev/null) || libraries=''
+  has_library() {
+    case $libraries in *"$1 "*) return 0 ;; esac
+    for path in /lib/*-linux-gnu/"$1" /usr/lib/*-linux-gnu/"$1" /lib64/"$1" /usr/lib64/"$1"; do
+      [ -n "$libraries" ] || [ ! -e "$path" ] || return 0
+    done
+    return 1
+  }
+  missing=''
+  debian=''
+  fedora=''
+  lack() {
+    missing="$missing${missing:+、}$1"
+    debian="$debian $2"
+    fedora="$fedora $3"
+  }
+  command -v tar >/dev/null 2>&1 || lack 'tar（用来解开压缩包）' tar tar
+  command -v xz >/dev/null 2>&1 || lack 'xz（用来解开压缩包）' xz-utils xz
+  has_library libatomic.so.1 || lack 'libatomic.so.1（Node 要用的系统库）' libatomic1 libatomic
+  has_library libstdc++.so.6 || lack 'libstdc++.so.6（Node 要用的系统库）' libstdc++6 libstdc++
+  if [ -n "$missing" ]; then
+    if command -v apt-get >/dev/null 2>&1; then
+      how="sudo apt update && sudo apt install$debian"
+    elif command -v dnf >/dev/null 2>&1; then
+      how="sudo dnf install$fedora"
+    else
+      how="Ubuntu、Debian：sudo apt install$debian
+Fedora、Amazon Linux、RHEL：sudo dnf install$fedora"
+    fi
+    stop "这台机器上缺 ${missing}。
+这几样要管理员来装，请自己执行下面这一条，装好之后再执行一次 install.sh：
+
+$how"
+  fi
+fi
+# ── 装在哪里 ─────────────────────────────────────────────────────
+
+home=${GREEN_FRUIT_HOME:-${HOME:?}/.green-fruit}
+case $home in
+  /*) ;;
+  *) stop 'GREEN_FRUIT_HOME 要写完整的路径，以 / 开头。' ;;
+esac
+# 家目录可能是一个链接，换成真的位置，下面算长度和程序自己看到的才一样。还没有建的，从已经有的那一层算起。
+parent=$home
+rest=''
+while [ ! -d "$parent" ]; do
+  [ ! -L "$parent" ] || stop "$parent 是一个链接，指向的地方现在不在：$(readlink "$parent")。是外接的硬盘的话，请先插上，再装一次。"
+  rest=/$(basename -- "$parent")$rest
+  parent=$(dirname -- "$parent")
+done
+parent=$(cd -- "$parent" && pwd -P)
+home=${parent%/}$rest
+# 数据库要在里面放一个文件，系统规定了它的路径最多多长。
+limit=107
+[ $system = darwin ] && limit=103
+length=$(printf %s "$home/run/.s.PGSQL.5432" | wc -c | tr -d ' ')
+if [ "$length" -gt $limit ]; then
+  stop "安装目录的路径太长：$home
+数据库要在里面放一个文件，系统规定它的完整路径最多 $limit 个字节（一个汉字算 3 个），现在是 $length 个。请换一个短一些的，例如先执行 export GREEN_FRUIT_HOME=\"\$HOME/gf\"，再装一次。"
+fi
+if [ -d "$home" ] && [ ! -e "$home/.green-fruit-home" ] && [ -n "$(ls -A "$home")" ]; then
+  stop "$home 里已经有别的东西，不像是 studio 的。请换一个目录，例如先执行 export GREEN_FRUIT_HOME=\"\$HOME/green-fruit\"，再装一次。"
+fi
+downloads=$home/downloads
+
 # ── 程序的压缩包 ─────────────────────────────────────────────────
 
 if [ -z "$package" ]; then
@@ -300,12 +370,24 @@ if [ ! -f "$package" ] && [ "$package" = "./$package_file" ] && [ -n "$package_u
   package=$home/downloads/$package_file
 fi
 [ -n "$from_web" ] || [ -f "$package" ] || stop "找不到程序的压缩包 ${package_file}。请把它和 install.sh 放在同一个目录，或者用 --package 写明在哪里。"
+# 旁边就有下载好的，例如用 --download 下载、整个拷过来的，不用另外写明。
+if [ -z "$files" ] && [ -f "$0" ]; then
+  beside=$(dirname -- "$0")
+  for url in "$node_url" "$postgres_url" $ffmpeg_urls; do
+    [ ! -f "$beside/${url##*/}" ] || files=$beside
+  done
+fi
 [ -z "$files" ] || [ -d "$files" ] || stop "没有 $files 这个目录。"
 [ -z "$ignore_missing" ] || [ -n "$from_docker" ] || stop '--ignore-missing 要和 --from-docker 一起用。'
 absolute() { (cd -- "$1" && pwd); }
 if [ -n "$from_docker" ]; then
   [ -f "$from_docker/.env" ] || stop "$from_docker 不像是 studio 的代码目录，里面没有 .env。请写原来执行 npm start 的那个目录。"
   from_docker=$(absolute "$from_docker")
+fi
+if [ -n "$from_backup" ]; then
+  [ -z "$from_docker" ] || stop '--from-backup 和 --from-docker 只能写一个。'
+  [ -f "$from_backup/backup.json" ] || stop "$from_backup 不像是 studio 的备份，里面没有 backup.json。请写 gfs move 或者 gfs backup 做好的那个目录。"
+  from_backup=$(absolute "$from_backup")
 fi
 
 # 已经装过：交给装好的那一份去更新或者搬家，它会先做备份，不成就换回来。
@@ -321,6 +403,12 @@ if [ -L "$home/programs/current" ]; then
   fi
 fi
 if [ -L "$home/programs/current" ] && [ -n "$gfs" ]; then
+  if [ -n "$from_backup" ]; then
+    set -- restore "$from_backup"
+    [ -z "$yes" ] || set -- "$@" --yes
+    if [ -z "$yes" ] && [ ! -t 0 ]; then exec "$gfs" "$@" </dev/tty; fi
+    exec "$gfs" "$@"
+  fi
   if [ -n "$from_docker" ]; then exec "$gfs" import "$from_docker" ${ignore_missing:+--ignore-missing}; fi
   if [ "$installed" = "$version" ]; then
     say "$home 里已经装好了，就是这一版。"
@@ -393,6 +481,10 @@ space=$((space + 102400))
 if [ -n "$from_docker" ]; then
   say ''
   say "装好之后，把 $from_docker 里的作品、图片、花费和密钥搬过来，再启动。那边只读，不会改动。图片和视频要另外占地方。"
+fi
+if [ -n "$from_backup" ]; then
+  say ''
+  say "装好之后，用 $from_backup 里的作品、账号和密钥，再启动。图片和视频要另外占地方。"
 fi
 say ''
 say "一共下载 $(megabytes $download)，装好之后占 $(megabytes $((space * 1024)))。你的作品以后也放在这个目录里。"
@@ -476,6 +568,7 @@ if [ -n "$files" ]; then
   set -- "$@" --files "$(absolute "$files")"
 fi
 [ -z "$from_docker" ] || set -- "$@" --from-docker "$from_docker"
+[ -z "$from_backup" ] || set -- "$@" --from-backup "$from_backup"
 [ -z "$ignore_missing" ] || set -- "$@" --ignore-missing
 # 上面已经说过要下载 FFmpeg 的，不再问一次。原来以为不用下载的，还是要问。
 if [ -n "$yes" ] || [ -z "$has_ffmpeg" ]; then set -- "$@" --yes; fi

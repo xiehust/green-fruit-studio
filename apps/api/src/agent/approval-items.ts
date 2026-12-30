@@ -4,6 +4,7 @@ import {
   findVideoModel,
   type ImageInput,
   imageConsoleOf,
+  MINIMAX,
   type SpeechInput,
   type VideoInput,
   type WaitingImageInput,
@@ -23,7 +24,7 @@ import {
   VIDEO_MODE_LABELS,
 } from '@green-fruit/shared';
 import type { Kysely, Selectable } from 'kysely';
-import { VOICES } from '../voices.ts';
+import { findVoice } from '../voices.ts';
 
 /** 试做一遍时建出来的一个任务，买的到底是什么都从这里读。 */
 export type RehearsedJob = Pick<
@@ -64,35 +65,41 @@ export function shotEntries(quote: BatchQuote, jobs: readonly RehearsedJob[]): E
       hasDetails: true,
     };
     return [
-      ...(item.speech ? [speechEntry(base, item, jobs)] : []),
+      ...speechEntries(base, item, jobs),
       ...(item.video ? [videoEntry(base, item, item.video, jobs)] : []),
     ];
   });
 }
 type Base = Pick<ApprovalItem, 'name' | 'note' | 'warnings' | 'target' | 'hasDetails'>;
 
-function speechEntry(base: Base, item: BatchItem, jobs: readonly RehearsedJob[]): Entry {
+/** 一段里可能有的人用模拟的音色，有的人用真实的，分开写。 */
+function speechEntries(base: Base, item: BatchItem, jobs: readonly RehearsedJob[]): Entry[] {
   const own = jobs.filter(
     ({ kind, shot_id }) => kind === 'speech' && item.shots.some(({ id }) => id === shot_id),
   );
-  const { lines, cents, simulated } = item.speech as NonNullable<BatchItem['speech']>;
+  const groups = [false, true].map((simulated) => own.filter((job) => job.simulated === simulated));
+  return groups.flatMap((group) => (group.length > 0 ? [speechEntry(base, group)] : []));
+}
+
+function speechEntry(base: Base, own: readonly RehearsedJob[]): Entry {
+  const site = (own[0]?.input as Partial<SpeechInput> | undefined)?.site;
   return [
     {
       ...base,
       modelLabel: own[0]?.model_label ?? '',
-      simulated,
+      simulated: own[0]?.simulated ?? true,
       free: false,
-      how: `${lines} 句配音`,
-      consoleUrl: null,
-      makes: { kind: 'speech', count: lines },
-      cents,
+      how: `${own.length} 句配音`,
+      consoleUrl: site ? MINIMAX[site].consoleUrl : null,
+      makes: { kind: 'speech', count: own.length },
+      cents: own.reduce((sum, job) => sum + job.estimated_cents, 0),
       isPriceUnknown: false,
     },
     {
       references: [],
       lines: own.map(({ input }) => {
         const { text, voiceId } = input as SpeechInput;
-        return { speaker: VOICES.find(({ id }) => id === voiceId)?.name ?? '', text };
+        return { speaker: findVoice(voiceId)?.name ?? '', text };
       }),
       prompt: '',
       notes: [],

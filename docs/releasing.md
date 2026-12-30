@@ -17,7 +17,7 @@
 
 ## 在真的 Mac 上检查
 
-改到安装包、`gfs` 或插件的 PR，GitHub 会自动在三台 Mac 上照朋友的做法用一遍（`.github/workflows/mac.yml`）：Apple 芯片的 macOS 15 和 26，Intel 的 macOS 15。检查安装、启动、被强行结束之后再启动、备份和恢复、更新、停止，还用真的 Claude Code 和 Codex 接假的模型，从剧本做到导出。不花钱。每台的结果是一个 `gfs-check-result.txt`，在那次运行的 Artifacts 里。
+改到安装包、`gfs` 或插件的 PR，GitHub 会自动在三台 Mac 上照朋友的做法用一遍（`.github/workflows/mac.yml`）：Apple 芯片的 macOS 15 和 26，Intel 的 macOS 15。检查安装、启动、被强行结束之后再启动、备份和恢复、更新、停止；打包的那台 Linux 上还做一份搬走的（`packaging/check/moved.test.ts`），在 Mac 上不联网装上，逐行、逐个文件核对。还用真的 Claude Code 和 Codex 接假的模型，从剧本做到导出。不花钱。每台的结果是一个 `gfs-check-result.txt`，在那次运行的 Artifacts 里。
 
 要在某一台自己的 Mac 上检查时，在 Linux 上打出检查包，拷过去执行一条命令，再把 `~/gfs-check-result.txt` 这一个文件拿回来：
 

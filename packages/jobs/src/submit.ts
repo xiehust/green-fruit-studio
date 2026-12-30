@@ -76,7 +76,13 @@ export interface NewImagePromptJob extends JobBase, ForReference {
   textModelId: string;
   input: ImagePromptInput;
 }
-export type NewJob = NewShotJob | NewBreakdownJob | NewImageJob | NewImagePromptJob;
+/** 做一个音色的试听。只属于作品，花的是它的预算。 */
+export interface NewVoiceSampleJob extends JobBase {
+  kind: 'voice_sample';
+  input: SpeechInput;
+}
+export type NewJob =
+  NewShotJob | NewBreakdownJob | NewImageJob | NewImagePromptJob | NewVoiceSampleJob;
 
 /** 因为预算，或者刚刚又提交过，不能提交。message 可以直接显示。 */
 export class SubmissionError extends Error {
@@ -301,6 +307,8 @@ function columnsOf(job: NewJob) {
         text_model_id: job.textModelId,
         ...ownerColumns(job.reference),
       };
+    case 'voice_sample':
+      return { shot_number: null };
     default:
       return {
         video_mode: job.videoMode ?? null,
