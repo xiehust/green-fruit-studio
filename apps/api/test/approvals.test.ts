@@ -10,6 +10,7 @@ import type {
   Shot,
   Work,
 } from '@green-fruit/shared';
+import { sql } from 'kysely';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { type AgentClient, connectAgent } from '../../../test/support/agent.ts';
 import { chooseImages, imageClient } from '../../../test/support/image-settings.ts';
@@ -426,6 +427,32 @@ test('主人选过底图的，agent 出图也用那一张；提了之后主人�
     ...{ basis: '底图：女，裙子，长发', base: { asset: 'sheets/woman-skirt-long.png' } },
     written: { sheet: skirt, picked: true },
   });
+});
+
+test('更新之前提的出图，造型和地点都不能批准，写明是因为更新', async () => {
+  await chooseImages(me);
+  const { look, location } = await me.newReadyShot();
+  for (const image of [{ lookId: look.id }, { locationId: location.id }]) {
+    const said = await agent.use('generate', { images: [image], ...WORDS });
+    const id = said.data.approvalId as string;
+    // 以前的请求里带着底图，指纹的算法也不一样。提了之后不能改，所以先停下触发器。
+    await studio.db.transaction().execute(async (trx) => {
+      await sql`set local session_replication_role = replica`.execute(trx);
+      await sql`
+        update agent_approvals set requests = jsonb_build_array(jsonb_set(
+          requests -> 0 #- '{seen,sheet}', '{body}',
+          requests -> 0 -> 'body' || '{"sheet": null, "fingerprint": "old"}'
+        )) where id = ${id}`.execute(trx);
+    });
+    expect((await read(id)).changes).toEqual([
+      expect.stringMatching(/：是更新之前提的，出图的做法改过了$/),
+    ]);
+    const response = await tryApprove(id);
+    expect(response.statusCode).toBe(409);
+    expect(response.json().message).toContain('是更新之前提的');
+    expect((await read(id)).status).toBe('void');
+  }
+  expect(await spent()).toEqual(NOTHING);
 });
 
 test('取消以前用 Bedrock 出的图：每一种模型名称，批准页都写明去哪里核对', async () => {

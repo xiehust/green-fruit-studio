@@ -734,7 +734,10 @@ function namesIn(answer: unknown): Set<string> {
 }
 const tidy = (name: string) => name.replaceAll('\0', '').replace(/\s+/g, ' ').trim().toWellFormed();
 
-test('不管模型怎么答，每个字都有去处，台词一字不差；角色和别名只来自它写明的', async () => {
+// 只是算得多：平时四五秒，GitHub 的机器忙时要二十秒左右。
+test('不管模型怎么答，每个字都有去处，台词一字不差；角色和别名只来自它写明的', {
+  timeout: 60_000,
+}, async () => {
   let accepted = 0;
   for (const [index, { paragraphs }] of RANDOM_EPISODES.entries()) {
     const source = readSource(paragraphs);
