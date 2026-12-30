@@ -118,6 +118,7 @@ export function assembleQuote(
         pending: NOTHING_PENDING.summary,
         simulatedSpeech: false,
         unrecorded: [],
+        silentWithoutVoice: false,
         quietSpeech: false,
         offers: [],
       },
@@ -128,8 +129,9 @@ export function assembleQuote(
     current && !current.expired ? [current] : [],
   );
   const hasSimulated = !simulated && inUse.some((take) => take.simulated);
-  // 模拟的提示音不能留在视频里，也听不出音色。自己会念台词的就不发给它。
-  const withoutSpeech = hasSimulated && videoModel.speaks;
+  // 模拟的提示音不能留在视频里，也听不出音色。
+  const { withoutVoice } = videoModel;
+  const withoutSpeech = hasSimulated && withoutVoice !== 'sent';
   const isMixed = withoutSpeech && inUse.some((take) => !take.simulated);
   const unrecorded = shots.flatMap(({ id, number, lines }) =>
     lines.flatMap((line) => {
@@ -139,6 +141,7 @@ export function assembleQuote(
         : [];
     }),
   );
+  const hasLines = shots.some(({ lines }) => lines.length > 0);
   const prepared = videoModel.prepare(snapshot, { withoutSpeech });
   const { prompt, durationSeconds, materials } = prepared.request;
   const imageIds = materials.flatMap((one) => (one.kind === 'image' ? [one.mediaId] : []));
@@ -186,21 +189,36 @@ export function assembleQuote(
       problems: allProblems,
       links,
       ...model,
-      notes: [...notes, ...(withoutSpeech && !isMixed ? [SPOKEN_BY_MODEL] : []), ...prepared.notes],
+      notes: [
+        ...notes,
+        ...(withoutSpeech && !isMixed ? [NOT_SENT[withoutVoice]] : []),
+        ...(withoutVoice === 'silent' && !hasLines ? [SILENT_SHOT] : []),
+        ...prepared.notes,
+      ],
       estimated: snapshot.shots.some((one) => one.lines.some((line) => line.speech === null)),
       quote: isReady ? { mode, cents, fingerprint, simulated } : null,
       pending: pending.summary,
       simulatedSpeech: hasSimulated && !withoutSpeech,
       unrecorded,
+      silentWithoutVoice: withoutVoice === 'silent',
       quietSpeech: inUse.some((take) => take.quiet),
       offers: isReady ? offers : [],
     },
   };
 }
 
-/** 自己会念台词的模型，配音只有提示音时怎么办。 */
-export const SPOKEN_BY_MODEL =
-  '配音只是模拟的提示音，这次不发给模型。台词由它自己念，不是角色的音色；整集预演里仍然是提示音';
+/** 不收提示音的模型，配音只有提示音时会怎样。 */
+const NOT_SENT = {
+  spoken:
+    '配音只是模拟的提示音，这次不发给模型。台词由它自己念，不是角色的音色；整集预演里仍然是提示音',
+  silent:
+    '配音只是模拟的提示音，这次不发给模型。做出来的没有声音，也没有环境声，人物可能不开口；要对口型，请先配好真的声音或者上传录音',
+};
+/** 总要锁一条声音的模型，没有台词时锁的是静音。 */
+const SILENT_SHOT = '没有台词，做出来的视频没有声音，雨声、脚步声这样的环境声也没有';
+/** 做出来的声音和想的不一样，单个生成和补齐都要提醒。 */
+export const isSoundNote = (note: string) =>
+  note === SILENT_SHOT || Object.values(NOT_SENT).includes(note);
 
 /** 声音怎么发。voices 和 locked 只有用得到时才写，别的模型的报价不会因此变。 */
 function describeAudio(materials: readonly RequestMaterial[]) {
@@ -210,6 +228,7 @@ function describeAudio(materials: readonly RequestMaterial[]) {
     audio: audios.length > 0,
     ...(voices.length > 0 ? { voices } : {}),
     ...(audios.some(({ locked }) => locked) ? { locked: true as const } : {}),
+    ...(audios.some(({ silent }) => silent) ? { silent: true as const } : {}),
   };
 }
 

@@ -2,6 +2,7 @@ import type { Database, ProvidersTable } from '@green-fruit/db';
 import type { MediaStore } from '@green-fruit/media';
 import {
   hasFixedUrl,
+  isSelfHosted,
   needsKey,
   PROTOCOL_LABELS,
   type VideoMode,
@@ -9,7 +10,7 @@ import {
 } from '@green-fruit/shared';
 import { type Kysely, type Selectable, sql } from 'kysely';
 import { videoModelOf } from '../registry.ts';
-import { createSelfHostedVendor } from '../self-hosted/vendor.ts';
+import { createSelfHostedVendor, findKit } from '../self-hosted/index.ts';
 import { openKey } from '../text/store.ts';
 import type { VendorIdentity, VideoVendor } from '../video.ts';
 import type { ModelRuntime } from './settings.ts';
@@ -24,7 +25,7 @@ export const accountOf = ({
   key_nonce,
 }: Pick<ProviderRow, 'id' | 'protocol' | 'key_nonce'>) =>
   // 自部署的没有账户：换了隧道的端口仍是同一台机器，换了机器就查不到，照“没有这个任务”处理。
-  protocol === 'self_hosted_magi' ? id : (key_nonce?.toString('hex') ?? '');
+  isSelfHosted(protocol) ? id : (key_nonce?.toString('hex') ?? '');
 
 /** 解开视频供应商的密钥，不用密钥的为 null。不能用时返回可以直接显示的原因。 */
 export function openVideoKey(
@@ -56,7 +57,7 @@ export async function checkVideoModel(
 ): Promise<{ providerId: string | null } | { problem: string }> {
   if (!protocol) return { providerId: null };
   const provider = await findProvider(db, protocol);
-  if (!provider && protocol === 'self_hosted_magi') {
+  if (!provider && isSelfHosted(protocol)) {
     return {
       problem: `还没有设置 ${label}。请管理员在“模型”页添加供应商“${PROTOCOL_LABELS[protocol]}”，填写地址`,
     };
@@ -109,11 +110,13 @@ export async function openVideoVendor(
     return { problem: `供应商“${provider.name}”已经停用` };
   }
   const opened = openVideoKey(provider, runtime);
-  if (protocol === 'self_hosted_magi') {
-    if ('problem' in opened) {
-      return { problem: opened.problem, giveUpAfterMs: runtime.selfHosted.giveUpAfterMs };
+  if (isSelfHosted(protocol)) {
+    const kit = findKit(job.model);
+    if (!kit || 'problem' in opened) {
+      const problem = 'problem' in opened ? opened.problem : `没有 ${job.model} 这个模型了`;
+      return { problem, giveUpAfterMs: runtime.selfHosted.giveUpAfterMs };
     }
-    return createSelfHostedVendor({
+    return createSelfHostedVendor(kit, {
       ...{ runtime, media, key: opened.key, account: accountOf(provider) },
       name: provider.name,
       baseUrl: provider.base_url ?? '',

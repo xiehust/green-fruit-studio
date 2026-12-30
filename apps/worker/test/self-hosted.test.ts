@@ -1,40 +1,15 @@
-import { writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { inspectAudioVideo } from '@green-fruit/media';
 import { findVideoModel, type VideoModel } from '@green-fruit/models';
-import type { Job, Shot } from '@green-fruit/shared';
+import type { Job } from '@green-fruit/shared';
 import { expect, test, vi } from 'vitest';
 import { prepareVideo } from '../../../packages/models/src/segment-video.ts';
 import { selfHostedPrompt } from '../../../packages/models/src/self-hosted-magi-2.ts';
-import { makeRecording } from '../../../test/support/recordings.ts';
 import type { OmniJob } from '../../../test/support/vllm-omni.ts';
 import { expectRecordsHaveFiles } from '../../api/test/support.ts';
 import { messages } from './magi-support.ts';
-import { FREE, MODEL, RELEASED, selfHostedForEachTest } from './self-hosted-support.ts';
+import { FREE, MODEL, RELEASED, secondsOf, selfHostedForEachTest } from './self-hosted-support.ts';
 import { costOf } from './support.ts';
 
-const { context, start, choose, wait, until, act } = selfHostedForEachTest();
-
-/** 给这个镜头的第一句台词上传录音。 */
-async function record(own: Shot, seconds = 1.5) {
-  const [line] = (await context.me.shotJobs(own.id)).lines;
-  if (!line) throw new Error('没有台词');
-  const query = new URLSearchParams({
-    requestId: crypto.randomUUID(),
-    fingerprint: line.fingerprint,
-  });
-  const response = await context.me.send('POST', `/api/lines/${line.lineId}/recordings?${query}`, {
-    body: await makeRecording({ seconds }),
-    headers: { 'content-type': 'application/octet-stream' },
-  });
-  expect(response.statusCode, response.body).toBe(204);
-}
-async function secondsOf(bytes: Buffer): Promise<number> {
-  const path = join(tmpdir(), `green-fruit-${crypto.randomUUID()}.wav`);
-  await writeFile(path, bytes);
-  return (await inspectAudioVideo(path)).durationMs / 1000;
-}
+const { context, start, choose, record, wait, until, act } = selfHostedForEachTest();
 
 test('从提交到保存：不收钱，每次换一个种子并记下来，成片长两帧也收下', async () => {
   expect(context.provider).toMatchObject({ baseUrl: context.omni.url, key: null });

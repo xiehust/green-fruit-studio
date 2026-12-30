@@ -1,6 +1,7 @@
 import { isIP } from 'node:net';
 import { parseEnv } from 'node:util';
 import type { Database } from '@green-fruit/db';
+import { isSelfHosted } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
 import { readIfExists } from './files.ts';
 import type { Home } from './home.ts';
@@ -60,7 +61,7 @@ export async function describeLeftBehind(db: Kysely<Database>, home: Home): Prom
   }
   for (const { name, protocol, base_url: url } of providers) {
     if (url === null) continue;
-    if (protocol === 'self_hosted_magi') {
+    if (isSelfHosted(protocol)) {
       lines.push(
         `${name}：是你自己部署的机器，地址是 ${url}。要在新电脑上也连得到它：用 SSH 转发到本机的，在新电脑上重新打开转发；只放行了原来那台电脑的，也放行新电脑。地址变了，到“模型”里改`,
       );

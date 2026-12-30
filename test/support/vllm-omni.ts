@@ -14,7 +14,15 @@ export interface OmniRequest {
   fps: string;
   steps: string;
   seed: string | null;
-  extra: { first_frame?: number | false; reference_groups?: Record<string, number>[] };
+  flowShift: string | null;
+  extra: {
+    first_frame?: number | false;
+    reference_groups?: Record<string, number>[];
+    task?: string;
+    duration?: number;
+    audio_flow_shift?: number;
+    audio_mode?: string;
+  };
   references: { name: string; type: string; bytes: Buffer }[];
   sourceAudio: Buffer | null;
   audioMask: unknown;
@@ -42,18 +50,37 @@ export const webPage =
     return null;
   };
 
+/** H3 两种权重平常的名称。 */
+export const FASTH3 = 'FastVideo/FastVideo-FastH3-Omni-8-Step-V1';
+export const FULL_H3 = 'MiniMaxAI/MiniMax-H3';
+/** H3 只能做 17 的倍数加 5 帧，往上取整。 */
+const h3Frames = (seconds: number) => {
+  let frames = Math.ceil(seconds * 24);
+  while (frames % 17 !== 5) frames += 1;
+  return frames;
+};
+/** 真的服务器用 Starlette 读表单，一个文字字段最多这么大。 */
+const TEXT_FIELD_MAX = 1024 * 1024;
+
 /**
  * 假的 vLLM-Omni，照它的文档和源码写，只监听本机。和真的一样：没有密钥，一次只做一条，别的排队；没有做完时下载是
  * 404 加 JSON；重新启动之后以前的编号都查不到；成片比请求的长两帧。
  */
-export async function startOmni({ port: wanted = 0 }: { port?: number } = {}) {
+export async function startOmni({
+  port: wanted = 0,
+  serves = 'magi',
+}: {
+  port?: number;
+  /** 上面是哪个模型。h3 的表单和回答都不一样，两种权重看 state.models。 */
+  serves?: 'magi' | 'h3';
+} = {}) {
   const jobs = new Map<string, OmniJob>();
   const requests: { endpoint: Endpoint; authorization: string | undefined }[] = [];
   const overrides = new Map<Endpoint, Override[]>();
   const broken = new Map<Endpoint, Override>();
   const directory = await mkdtemp(join(tmpdir(), 'green-fruit-omni-'));
   const state = {
-    models: ['/models/MAGI-2'],
+    models: serves === 'h3' ? [FASTH3] : ['/models/MAGI-2'],
     /** 做一条要多久。null 表示一直做不完。 */
     runMs: 50 as number | null,
     /** 做到的时候怎么样。 */
@@ -91,7 +118,10 @@ export async function startOmni({ port: wanted = 0 }: { port?: number } = {}) {
     const form = await new Response(request as never, { headers }).formData();
     const known = [
       ...['prompt', 'seconds', 'size', 'fps', 'seed', 'num_inference_steps', 'extra_params'],
-      ...['input_references', 'source_audio', 'audio_noise_mask', 'model'],
+      ...['input_references', 'model'],
+      ...(serves === 'h3'
+        ? ['flow_shift', 'audio_reference']
+        : ['source_audio', 'audio_noise_mask']),
     ];
     const unknown = [...form.keys()].find((name) => !known.includes(name));
     if (unknown) return invalid(unknown);
@@ -104,18 +134,14 @@ export async function startOmni({ port: wanted = 0 }: { port?: number } = {}) {
       return value instanceof File ? value : null;
     };
     const prompt = text('prompt');
+    if (serves === 'h3') return parseH3(form, text);
     const seconds = text('seconds') ?? '4';
     if (!prompt) return invalid('prompt');
     if (!/^[1-9]\d*$/.test(seconds)) return { status: 422, body: detail('seconds') };
     if (!['1280x720', '720x1280'].includes(text('size') ?? '')) return invalid('size');
     if (!['25', '12.5'].includes(text('fps') ?? '')) return invalid('fps');
 
-    const references = await Promise.all(
-      form.getAll('input_references').map(async (value) => {
-        const own = value as File;
-        return { name: own.name, type: own.type, bytes: Buffer.from(await own.arrayBuffer()) };
-      }),
-    );
+    const references = await readReferences(form);
     if (references.length > 12) return invalid('files');
     const extra = JSON.parse(text('extra_params') ?? '{}') as OmniRequest['extra'];
     // 每一份素材都要刚好用一次，编号按种类各数各的。
@@ -133,6 +159,7 @@ export async function startOmni({ port: wanted = 0 }: { port?: number } = {}) {
     return {
       ...{ prompt, seconds: Number(seconds), size: text('size') ?? '', fps: text('fps') ?? '' },
       steps: text('num_inference_steps') ?? '',
+      flowShift: null,
       seed: text('seed'),
       extra,
       references,
@@ -141,24 +168,70 @@ export async function startOmni({ port: wanted = 0 }: { port?: number } = {}) {
     };
   }
 
-  /** 锁住的录音原样留在成片里。成片比请求的长两帧。 */
+  const readReferences = (form: Awaited<ReturnType<Response['formData']>>) =>
+    Promise.all(
+      form.getAll('input_references').map(async (value) => {
+        const own = value as File;
+        return { name: own.name, type: own.type, bytes: Buffer.from(await own.arrayBuffer()) };
+      }),
+    );
+
+  /** H3 的 Ref2VA。时长写在 extra_params 里，录音是一个文字字段。 */
+  async function parseH3(
+    form: Awaited<ReturnType<Response['formData']>>,
+    text: (name: string) => string | null,
+  ): Promise<OmniRequest | Reply> {
+    const prompt = text('prompt');
+    if (!prompt) return invalid('prompt');
+    for (const name of form.keys()) {
+      if ((text(name)?.length ?? 0) > TEXT_FIELD_MAX) return invalid('Part exceeded maximum size');
+    }
+    const extra = JSON.parse(text('extra_params') ?? '{}') as OmniRequest['extra'];
+    const { task, duration = 0, audio_mode: mode, audio_flow_shift: shift } = extra;
+    if (task !== 'ref2va') return invalid('task');
+    if (!(duration >= 4 && duration <= 15)) return invalid('duration');
+    if (!['1344x768', '768x1344'].includes(text('size') ?? '')) return invalid('size');
+    if (text('fps') !== '24') return invalid('fps');
+    const steps = text('num_inference_steps') ?? '';
+    const flowShift = text('flow_shift');
+    // 蒸馏过的只收它自己的步数，也不能改 flow_shift。
+    const isFast = state.models.some((name) => /fasth3/i.test(name));
+    if (isFast && (steps !== '8' || flowShift !== null || shift !== 3)) return invalid('steps');
+    const references = await readReferences(form);
+    if (references.length < 1 || references.length > 9) return invalid('references');
+    if (!references.every(({ type }) => type.startsWith('image/'))) return invalid('image');
+    const sound = text('audio_reference');
+    if ((sound !== null) !== (mode === 'lock_source')) return invalid('audio_mode');
+    const url = sound && (JSON.parse(sound) as { audio_url?: string }).audio_url;
+    const [, encoded] = /^data:audio\/wav;base64,(.+)$/.exec(url || '') ?? [];
+    if (sound && !encoded) return invalid('audio_reference');
+    return {
+      ...{ prompt, seconds: duration, size: text('size') ?? '', fps: '24', steps, flowShift },
+      ...{ seed: text('seed'), extra, references, audioMask: null },
+      sourceAudio: encoded ? Buffer.from(encoded, 'base64') : null,
+    };
+  }
+
+  /** 锁住的录音原样留在成片里。成片比请求的长两帧，H3 的按它的帧数。 */
   async function makeVideo({ id, request }: OmniJob): Promise<Buffer> {
     // 同一个可能下载几次，各写各的。
     const output = join(directory, `${id}-${crypto.randomUUID()}.mp4`);
-    const length = String(request.seconds + 0.08);
-    const small = request.size === '720x1280' ? '180x320' : '320x180';
+    const isH3 = serves === 'h3';
+    const length = String(isH3 ? h3Frames(request.seconds) / 24 : request.seconds + 0.08);
+    const isTall = ['720x1280', '768x1344'].includes(request.size);
+    const small = isH3 ? (isTall ? '192x336' : '336x192') : isTall ? '180x320' : '320x180';
     const sound = join(directory, `${id}.wav`);
     const spoken = state.replaceSound ?? request.sourceAudio;
     if (spoken) await writeFile(sound, spoken);
     await runFfmpeg(
       [
         // 画面只有真的四分之一大，不用等它编码。
-        ...['-f', 'lavfi', '-i', `color=c=teal:s=${small}:r=25:d=${length}`],
+        ...['-f', 'lavfi', '-i', `color=c=teal:s=${small}:r=${isH3 ? 24 : 25}:d=${length}`],
         ...(spoken
-          ? ['-i', sound, '-af', `adelay=${state.delayMs}:all=1`]
+          ? ['-i', sound, '-af', `adelay=${state.delayMs}:all=1${isH3 ? ',apad' : ''}`]
           : ['-f', 'lavfi', '-i', `sine=frequency=300:duration=${length}`]),
         ...['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p'],
-        ...['-c:a', 'aac', '-ar', '44100', '-ac', '2', '-t', length],
+        ...['-c:a', 'aac', '-ar', isH3 ? '32000' : '44100', '-ac', '2', '-t', length],
       ],
       output,
     );
@@ -167,7 +240,11 @@ export async function startOmni({ port: wanted = 0 }: { port?: number } = {}) {
 
   const describe = ({ id, request, status }: OmniJob) => ({
     ...{ id, object: 'video', model: state.models[0], prompt: request.prompt, status },
-    ...{ progress: 0, seconds: String(request.seconds), size: request.size },
+    ...{ progress: 0, size: request.size },
+    // H3 的时长不写在 seconds 里，那里总是默认的 4。
+    ...(serves === 'h3'
+      ? { seconds: '4', duration_s: status === 'completed' ? h3Frames(request.seconds) / 24 : null }
+      : { seconds: String(request.seconds) }),
     error: status === 'failed' ? { code: 'internal_error', message: state.failure } : null,
   });
   const MISSING: Reply = { status: 404, body: { detail: 'Video not found' } };

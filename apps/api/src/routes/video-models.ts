@@ -1,16 +1,22 @@
 import type { Database } from '@green-fruit/db';
-import { MachineOffError, RejectedError } from '@green-fruit/models';
-import { checkMachine, type ModelRuntime, openVideoKey } from '@green-fruit/models/sand-ai';
+import { findVideoModel, MachineOffError, RejectedError } from '@green-fruit/models';
+import { checkReady, findKit, type ModelRuntime, openVideoKey } from '@green-fruit/models/sand-ai';
 import {
+  isSelfHosted,
   type MachineStatus,
   type VideoDefault,
   type VideoModelOption,
   videoDefaultChangesSchema,
+  videoModelSchema,
 } from '@green-fruit/shared';
 import type { FastifyInstance } from 'fastify';
 import type { Kysely } from 'kysely';
+import { z } from 'zod';
 import { ApiError } from '../errors.ts';
 import { readVideoDefault, readVideoModels, requireVideoModel } from '../video-models.ts';
+
+/** 看哪个模型的机器。以前的页面不带，那时只有 MAGI-2。 */
+const machineQuerySchema = z.object({ model: videoModelSchema.default('self-hosted-magi-2') });
 
 /** 能选哪些视频模型，以及新作品默认用哪个。 */
 export function videoModelRoutes(
@@ -22,11 +28,17 @@ export function videoModelRoutes(
     return readVideoModels(db, runtime);
   });
   // 自己部署的机器平时可能关着，提交之前先看看。登录的人都能看，只说能不能用，不说地址。
-  app.get('/api/video-models/self-hosted/status', async (): Promise<MachineStatus> => {
+  app.get('/api/video-models/self-hosted/status', async (request): Promise<MachineStatus> => {
+    const { model: id } = machineQuerySchema.parse(request.query);
+    const model = findVideoModel(id);
+    const kit = model && findKit(model.model);
+    if (!kit || !isSelfHosted(model.protocol)) {
+      throw new ApiError(400, 'invalid_input', '这不是自己部署的模型');
+    }
     const provider = await db
       .selectFrom('providers')
       .selectAll()
-      .where('protocol', '=', 'self_hosted_magi')
+      .where('protocol', '=', model.protocol)
       .where('disabled_at', 'is', null)
       .executeTakeFirst();
     const opened = provider && openVideoKey(provider, runtime);
@@ -35,7 +47,7 @@ export function videoModelRoutes(
     const { name, base_url: baseUrl } = provider;
     const machine = { name, baseUrl: baseUrl ?? '', key: opened.key };
     try {
-      await checkMachine(runtime, machine);
+      await checkReady(runtime, machine, kit);
       return { problem: null, waits: false };
     } catch (error) {
       if (error instanceof MachineOffError) return { problem: error.message, waits: true };

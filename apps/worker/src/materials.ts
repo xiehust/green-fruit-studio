@@ -116,24 +116,19 @@ export async function fitForModel(
   return (await findFitted())?.id ?? id;
 }
 
-/**
- * 录音原样留在视频里时，后面多补这么长的静音。成片比请求的长一两帧，录音不够长的地方会由模型自己编出声音。
- * 多出来的服务器会裁掉。
- */
-const LOCKED_TAIL_MS = 500;
-
-/** 把这一段的台词按时间排成一条和视频等长的音轨，两句之间是静音。 */
+/** 把这一段的台词按时间排成一条和视频等长的音轨，两句之间是静音。原样留在视频里的，照模型的要求准备。 */
 async function mixDialogue(context: Context, job: JobRow): Promise<string> {
   const { snapshot, request } = job.input as VideoInput;
   const { media } = context;
-  const clips = scheduleLines(snapshot.shots)
+  const clips = scheduleLines(request.silent ? [] : snapshot.shots)
     .flatMap(({ lines }) => lines)
     .map(({ speech, startMs, text }) => {
       if (!speech) throw new Error(`这句台词没有配音：${text}`);
       return { path: media.localPath(speech.mediaId), startMs };
     });
-  const tailMs = request.locked ? LOCKED_TAIL_MS : 0;
-  return mix(context, job, clips, request.durationSeconds * 1000 + tailMs);
+  const sound = request.locked ? videoModelOf(job)?.lockedSound : undefined;
+  const totalMs = request.durationSeconds * 1000 + (sound?.tailMs ?? 0);
+  return mix(context, job, clips, totalMs, sound?.sampleRate(totalMs / 1000));
 }
 
 /** 一段最多这么长，太长的截掉。 */
@@ -165,11 +160,12 @@ async function mix(
   job: JobRow,
   clips: Clip[],
   totalMs: number,
+  sampleRate?: number,
 ): Promise<string> {
   const directory = await media.createTemporary();
   try {
     const path = join(directory, 'dialogue.wav');
-    await mixSpeech(clips, totalMs, path, signal);
+    await mixSpeech(clips, totalMs, path, { signal, sampleRate });
     const info = await inspectAudioVideo(path);
     const id = crypto.randomUUID();
     await media.write(id, createReadStream(path));

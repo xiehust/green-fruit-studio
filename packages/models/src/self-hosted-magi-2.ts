@@ -52,7 +52,10 @@ export const SELF_HOSTED_MAGI_2: Omit<VideoModel, 'simulated'> = {
   submitsPerMinute: null,
   consoleUrl: null,
   free: true,
-  speaks: true,
+  picksSeed: true,
+  // 成片比请求的长一两帧，录音不够长的地方会由模型自己编出声音。多出来的服务器会裁掉。
+  lockedSound: { tailMs: 500, sampleRate: () => 48_000 },
+  withoutVoice: 'spoken',
   prepare: (segment, options) => prepareVideo(selfHostedPrompt(SPEECH), segment, options),
   modes: [
     {
@@ -164,6 +167,8 @@ export const selfHostedPrompt = (speech: 'locked' | 'voices'): PromptSpec => ({
   marks: { image: 'ref_', audio: 'ref_' },
   sharedNumbers: true,
   speech,
+  // 真的那一条推迟了 1.05 秒，所以多留 1.1 秒。
+  lateStartMs: 1100,
   processHeading: PROCESS_HEADING,
   shotTime: SHOT_TIME,
   write: writePrompt,

@@ -222,6 +222,19 @@ export function NewProvider({
           实名认证、充值，再新建一个按量付费的 API 密钥，粘贴到下面。
         </p>
       )}
+      {protocol === 'self_hosted_h3' && (
+        <p>
+          H3 的开源权重不授权在美国、欧盟、英国和韩国使用，见{' '}
+          <a
+            href="https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE"
+            target="_blank"
+            rel="noreferrer"
+          >
+            它的许可协议
+          </a>
+          。
+        </p>
+      )}
       <ProviderFields form={form} onChange={setForm} fixedProtocol />
       {same && (
         <Notice tone="warning" role="status">

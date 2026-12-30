@@ -37,7 +37,10 @@ const dialogue = segment({
 
 test('每个模型的编号都不同，模拟的和真实的分开', () => {
   const ids = VIDEO_MODELS.map(videoModelId);
-  expect(ids).toEqual(['simulated:MiniMax-H3', 'simulated:magi-2', 'magi-2', 'self-hosted-magi-2']);
+  expect(ids).toEqual([
+    ...['simulated:MiniMax-H3', 'simulated:magi-2', 'magi-2'],
+    ...['self-hosted-magi-2', 'self-hosted-fasth3', 'self-hosted-h3'],
+  ]);
   expect(MAGI).toMatchObject({ simulated: false, protocol: 'sand_ai', upscale: null });
   for (const model of VIDEO_MODELS) expect(model.simulated).toBe(model.protocol === null);
 });

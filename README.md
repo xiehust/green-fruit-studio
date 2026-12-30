@@ -200,6 +200,17 @@ npm run demo:create -- --username 用户名
 
 用[安装包](docs/install.md)装的和从代码启动的都是这样填，本机的地址不用在设置里放行。只有把整套都放在 Docker Compose 里运行的连不到：那里的 `127.0.0.1` 指的是容器自己。做法和限制见[调研](docs/research/magi-2-self-hosted.md)。
 
+## 用自己部署的 MiniMax H3
+
+和上面一样，供应商选“自部署 MiniMax H3”。机器上可以是两种权重里的一种，镜头里要选对应的那个，选错了提交之前会写明：
+
+- FastH3 Omni 选“自部署 H3（草稿）”：只走 8 步，快。
+- 原版 H3 的 Ref2VA 选“自部署 H3（定稿）”：走 50 步，慢得多，用来出定稿。
+
+一段 4 到 15 秒，最多 9 张参考图。有录音的，人物照着录音开口。没有录音的，出来的视频没有声音：它自己出声音时，会把画面的描述念出来。
+
+H3 的开源权重不授权在美国、欧盟、英国和韩国使用，见[它的许可协议](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE)。怎样在 AWS 上开机和部署见[部署说明](deploy/minimax-h3/README.md)，会产生 AWS 费用；怎样调用和实测的结果见[调研](docs/research/minimax-h3-self-hosted.md)。
+
 ## 语言模型
 
 **可以不设置。**[让 Claude Code 或 Codex 拆剧本](docs/install.md#接上-claude-code-或-codex)时，用的是它自己的模型。

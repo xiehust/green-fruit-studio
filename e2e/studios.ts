@@ -31,6 +31,8 @@ export const PICKING = studioAt('picking', 70);
 /** 用自己部署的视频模型，假的 vLLM-Omni 在测试进程里，见 self-hosted.test.ts。 */
 export const SELF_HOSTED = studioAt('self_hosted', 80);
 export const SELF_HOSTED_PROVIDER_PORT = port + 81;
+/** 同一套里的另一台机器，上面是 H3，见 self-hosted-h3.test.ts。 */
+export const SELF_HOSTED_H3_PORT = port + 82;
 /** 外面的 agent 连得上的一套：它一让停下，对整个 studio 都有效，所以不和别的共用。 */
 export const AGENT = studioAt('agent', 90);
 /** 只有这个用户能进的目录，由 server.ts 建好。 */

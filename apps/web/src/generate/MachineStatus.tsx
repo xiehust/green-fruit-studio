@@ -10,15 +10,21 @@ const INTERVAL_MS = 15_000;
  * 自己部署的机器现在开着没有。它平时是关着的，用的时候才开，所以提交之前就说清楚，不等交了才发现。只是提醒，
  * 不拦：先交了排着，开好会自动接着交。地址或密钥不对的，等也没有用，写法不同。没有问到就不说，免得说错。
  */
-export function MachineStatus() {
+export function MachineStatus({ model }: { model: string }) {
   const [status, setStatus] = useState<Status | null>(null);
-  const read = useCallback(async (signal: AbortSignal) => {
-    const latest = await api<Status>('GET', '/api/video-models/self-hosted/status', {
-      signal,
-    }).catch(() => null);
-    if (!signal.aborted) setStatus(latest);
-  }, []);
+  const read = useCallback(
+    async (signal: AbortSignal) => {
+      const query = new URLSearchParams({ model });
+      const latest = await api<Status>('GET', `/api/video-models/self-hosted/status?${query}`, {
+        signal,
+      }).catch(() => null);
+      if (!signal.aborted) setStatus(latest);
+    },
+    [model],
+  );
   useEffect(() => {
+    // 换了模型，上一台机器的情况就不算了。
+    setStatus(null);
     const controller = new AbortController();
     void read(controller.signal);
     const timer = setInterval(() => {

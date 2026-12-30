@@ -122,14 +122,28 @@ export interface VideoModel {
   consoleUrl: string | null;
   /** 会真的生成，但不收钱，例如自部署的。价格都是 0，不用付费的确认，但同样要防止重复提交。 */
   free: boolean;
-  /** 没有配音也能照提示词自己念台词。这样的模型，配音只是模拟的提示音时就不发。 */
-  speaks: boolean;
+  /** 每次提交要换一个随机种子，见 withSeed。 */
+  picksSeed?: true;
+  /** 成片实际多少秒，和请求的差得多时才写，例如只能做某些帧数的。检查收到的文件时用。 */
+  outputSeconds?(requested: number): number;
+  /** 整段配音原样留在成片里的模型，录音怎么准备。 */
+  lockedSound?: {
+    /** 后面多补多长的静音。 */
+    tailMs: number;
+    /** 每秒多少个采样。大小有限制的，长的用低一些的。seconds 是连同补的静音一共多长。 */
+    sampleRate(seconds: number): number;
+  };
+  /**
+   * 配音只有模拟的提示音时怎么办。sent：照样发给它。spoken：不发，它照提示词自己念台词。silent：不发，做出来的没有
+   * 声音，因为它自己念的时候会把画面的说明也念出来。
+   */
+  withoutVoice: 'sent' | 'spoken' | 'silent';
   prepare(segment: SegmentSnapshot, options?: PrepareOptions): PreparedVideo;
   /** 能用哪些生成方式，第一个是默认的。 */
   modes: readonly [VideoModeSpec, ...VideoModeSpec[]];
 }
 export interface PrepareOptions {
-  /** 不把配音发给模型，例如只是模拟的提示音。只有自己会念台词的模型才能这样，见 VideoModel.speaks。 */
+  /** 不把配音发给模型，例如只是模拟的提示音。见 VideoModel.withoutVoice。 */
   withoutSpeech?: boolean;
 }
 /** 一种生成方式的价格和等待情况。 */
