@@ -1,4 +1,8 @@
 import {
+  type Clip,
+  type Cue,
+  clipsOf,
+  cuesOf,
   type EpisodeTimeline,
   type FinalMusic,
   shotIndexAt,
@@ -6,8 +10,6 @@ import {
   type TimeSpan,
 } from '@green-fruit/shared';
 import { releaseSound, takeSound } from '../one-sound.ts';
-import { type Clip, clipsOf } from './clips.ts';
-import { type Cue, cuesOf } from './cues.ts';
 import { MusicTrack } from './music.ts';
 import { Slot } from './slot.ts';
 import { Sounds } from './sounds.ts';
@@ -117,7 +119,8 @@ export class PreviewPlayer {
   readonly #listeners = new Set<() => void>();
   readonly #tickListeners = new Set<(ms: number) => void>();
 
-  constructor(host: HTMLElement, timeline: EpisodeTimeline) {
+  /** isExact：和导出来的一模一样，没有视频的镜头只放图，不推近，也不写景别和动作。 */
+  constructor(host: HTMLElement, timeline: EpisodeTimeline, { isExact = false } = {}) {
     this.#slots = Array.from(
       { length: SLOTS },
       () =>
@@ -126,6 +129,7 @@ export class PreviewPlayer {
           (slot) => {
             if (slot === this.#awaited) this.#beginPatience();
           },
+          isExact,
         ),
     );
     host.replaceChildren(...this.#slots.map((slot) => slot.root));

@@ -161,6 +161,7 @@ function Loaded({
     ms: startMs,
     plays: isFull,
     revision,
+    isExact: plan !== undefined,
   });
   const music = plan?.music ?? null;
   useEffect(() => player?.setMusic(music), [player, music]);

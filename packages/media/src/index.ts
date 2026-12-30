@@ -13,8 +13,15 @@ export {
   UnsuitableMediaError,
 } from './audio-video.ts';
 export { drawCaption, drawLabel } from './caption.ts';
+export {
+  encodePiece,
+  joinPieces,
+  type PieceFiles,
+  requireFrames,
+} from './export-video.ts';
 export { cropImage, fitImage, inspectImage, UnsuitableImageError } from './image.ts';
 export { limitConcurrency } from './limit.ts';
+export { mixSound } from './mix.ts';
 export { composeSheet, type SheetRow } from './sheet.ts';
 export {
   type ByteRange,

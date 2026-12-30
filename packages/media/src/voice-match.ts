@@ -45,7 +45,7 @@ export async function findVoices(
   clips: readonly string[],
   signal?: AbortSignal,
 ): Promise<VoicePlace[]> {
-  const read = (path: string) => readSamples(path, RATE, signal);
+  const read = (path: string) => readSamples(path, RATE, { signal, cleans: true });
   const heard = await read(sound);
   const spoken: Float32Array[] = [];
   for (const path of clips) spoken.push(await read(path));

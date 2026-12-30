@@ -43,6 +43,7 @@ test('同时执行和重复执行迁移都安全，已有数据保留', async ()
     '0020_agent_allowances',
     '0021_heard_voices',
     '0022_final_cuts',
+    '0023_exports',
   ]);
 
   await db

@@ -12,7 +12,7 @@ const TIMEOUT_MS = 5 * 60 * 1000;
 
 /** 只传运行程序需要的环境变量，不把数据库密码和主密钥交给外部程序。 */
 const PASSED_VARIABLES = ['PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL', 'LD_LIBRARY_PATH'];
-const passedEnv = () =>
+export const passedEnv = () =>
   Object.fromEntries(PASSED_VARIABLES.map((name) => [name, process.env[name]]));
 
 /** 直接传参数，不经过 shell。只许读写本机文件，文件内容里写的网址不会被打开。 */
@@ -224,15 +224,20 @@ export async function extractSound(
   return true;
 }
 
-/** 读出声音的采样，合成一个声道。用来计算，不是用来听的，所以去掉很低的杂音。 */
+/** 读出声音的采样，几个声道的交错放。cleans 是用来计算、不是用来听的，去掉很低的杂音。 */
 export async function readSamples(
   path: string,
   rate: number,
-  signal?: AbortSignal,
+  {
+    signal,
+    channels = 1,
+    cleans = false,
+  }: { signal?: AbortSignal | undefined; channels?: 1 | 2; cleans?: boolean } = {},
 ): Promise<Float32Array> {
   const args = [
     ...['-hide_banner', '-nostdin', '-v', 'error', '-protocol_whitelist', 'file', '-i', path],
-    ...['-map', '0:a:0', '-af', 'highpass=f=80', '-ac', '1', '-ar', String(rate)],
+    ...['-map', '0:a:0', ...(cleans ? ['-af', 'highpass=f=80'] : [])],
+    ...['-ac', String(channels), '-ar', String(rate)],
     ...['-f', 'f32le', 'pipe:1'],
   ];
   const bytes = await new Promise<Buffer>((resolve, reject) => {
@@ -255,17 +260,45 @@ export async function readSamples(
 /** 比这还轻，就几乎听不到。平常说话在 -35 到 -15 之间，没有录上声音的手机录音在 -60 以下。 */
 const QUIET_LUFS = -50;
 
-/** 有没有听得到的声音。按人耳听到的响度算，中间停顿不影响。 */
-async function isQuiet(path: string): Promise<boolean> {
-  const output = await run('ffmpeg', [
-    ...['-hide_banner', '-nostdin', '-v', 'error', '-protocol_whitelist', 'file', '-i', path],
-    // 每 0.4 秒量一次，很短的录音要补足长度才量得到。
-    ...['-af', 'apad=whole_dur=1,ebur128=metadata=1,ametadata=mode=print:key=lavfi.r128.I:file=-'],
-    ...['-f', 'null', '-'],
-  ]);
+/**
+ * 整段有多响，单位是 LUFS，按人耳听到的响度算，中间停顿不影响。input 是 FFmpeg 的输入。完全没有声音时为 null。
+ */
+export async function measureLoudness(
+  input: readonly string[],
+  signal?: AbortSignal,
+): Promise<number | null> {
+  const output = await run(
+    'ffmpeg',
+    [
+      ...['-hide_banner', '-nostdin', '-v', 'error', ...input],
+      // 每 0.4 秒量一次，很短的录音要补足长度才量得到。
+      ...[
+        '-af',
+        'apad=whole_dur=1,ebur128=metadata=1,ametadata=mode=print:key=lavfi.r128.I:file=-',
+      ],
+      ...['-f', 'null', '-'],
+    ],
+    signal,
+  );
   const last = [...output.matchAll(/^lavfi\.r128\.I=(.+)$/gm)].at(-1);
   const loudness = Number(last?.[1]);
-  return !(loudness > QUIET_LUFS);
+  // 低于 -70 的一律算没有声音，这时量到的就是 -70。
+  return loudness > -70 ? loudness : null;
+}
+
+/** 有没有听得到的声音。 */
+async function isQuiet(path: string): Promise<boolean> {
+  const loudness = await measureLoudness(['-protocol_whitelist', 'file', '-i', path]);
+  return loudness === null || !(loudness > QUIET_LUFS);
+}
+
+/** 视频里一共有多少帧。 */
+export async function probeFrames(path: string): Promise<number> {
+  const output = await run('ffprobe', [
+    ...['-v', 'error', '-protocol_whitelist', 'file', '-select_streams', 'v:0', '-count_packets'],
+    ...['-show_entries', 'stream=nb_read_packets', '-of', 'csv=p=0', '-i', path],
+  ]);
+  return Number.parseInt(output, 10);
 }
 
 export type RecordingInfo = AudioVideoInfo & {

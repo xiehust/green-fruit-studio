@@ -12,6 +12,8 @@ import type {
   ConfirmReason,
   ConnectionTest,
   CostState,
+  ExportPlan,
+  ExportStatus,
   FinalSettings,
   FormatLevel,
   FormerParagraph,
@@ -399,6 +401,35 @@ export interface FinalCutsTable {
   updated_at: Generated<Date>;
 }
 
+/** 导出过的成片，和正在做的。 */
+export interface ExportsTable {
+  id: Generated<string>;
+  request_id: Fixed<string>;
+  work_id: Fixed<string>;
+  episode_id: Fixed<string>;
+  /** pack 是素材包。 */
+  kind: Fixed<'video' | 'pack'>;
+  plan: ColumnType<ExportPlan, string, never>;
+  status: Generated<ExportStatus>;
+  progress: Generated<number>;
+  remaining_ms: number | null;
+  /** 开始过几次还没有进展。 */
+  attempts: Generated<number>;
+  cancel_requested_at: Date | null;
+  problem: Generated<string>;
+  media_id: string | null;
+  created_by: Fixed<string>;
+  created_at: CreatedAt;
+  finished_at: Date | null;
+}
+
+/** 还没有做完的导出要用的文件。 */
+export interface ExportFilesTable {
+  export_id: Fixed<string>;
+  work_id: Fixed<string>;
+  media_id: Fixed<string>;
+}
+
 /** 撤回的定稿，只增不改。 */
 export interface WithdrawnApprovalsTable {
   approved_id: Fixed<string>;
@@ -754,6 +785,8 @@ export interface Database {
   heard_voices: HeardVoicesTable;
   musics: MusicsTable;
   final_cuts: FinalCutsTable;
+  exports: ExportsTable;
+  export_files: ExportFilesTable;
   selections: SelectionsTable;
   accepted_changes: AcceptedChangesTable;
   dismissed_reminders: DismissedRemindersTable;

@@ -1,0 +1,322 @@
+import { createReadStream, existsSync } from 'node:fs';
+import { rename, stat, writeFile } from 'node:fs/promises';
+import { availableParallelism } from 'node:os';
+import { join } from 'node:path';
+import {
+  drawCaption,
+  drawLabel,
+  encodePiece,
+  inspectAudioVideo,
+  joinPieces,
+  type MediaStore,
+  mixSound,
+  requireFrames,
+  StorageFullError,
+} from '@green-fruit/media';
+import {
+  captionBox,
+  type ExportPiece,
+  type ExportPlan,
+  FRAME_RATE,
+  frameAt,
+  neededBytes,
+  piecesOf,
+  SPACE_RESERVE,
+} from '@green-fruit/shared';
+import { sql } from 'kysely';
+import { type Context, isDatabaseError, messageOf } from './context.ts';
+
+/** 隔多久写一次进度，顺便看看有没有要取消。 */
+const REPORT_MS = 1000;
+/** 数据库断了之类的，隔多久再来。 */
+const RETRY_MS = 5000;
+/** 开始这么多次都没有一点进展，就不再重来。 */
+const MAX_ATTEMPTS = 3;
+/** 各做到哪里：画面占大头，之后混声音、接起来。 */
+const PIECES_SHARE = 0.95;
+const SOUND_SHARE = 0.02;
+/** 用一半的处理器，另一半留给网页和别的任务。 */
+const THREADS = Math.max(1, Math.floor(availableParallelism() / 2));
+
+type Exporting = Pick<Context, 'db' | 'media' | 'signal'>;
+interface ExportRow {
+  id: string;
+  work_id: string;
+  plan: ExportPlan;
+  attempts: number;
+}
+
+/** 主人取消了。 */
+class CancelledError extends Error {}
+
+/**
+ * 导出成片，一次做一份，在别的任务旁边做。不花钱，所以中断了就接着做：每个镜头编好的小段留在自己的目录里，重启
+ * 之后只补没有做完的。停止时马上放下，不用等它。
+ */
+export function createExporter(context: Exporting) {
+  let working: Promise<void> | null = null;
+  let retryAt = 0;
+  let isTidied = false;
+  const work = async () => {
+    if (!isTidied) await removeAbandoned(context);
+    isTidied = true;
+    await exportNext(context);
+  };
+  return {
+    /** 有等着的就开始做一份。正在做时什么都不做。 */
+    next() {
+      if (working || Date.now() < retryAt) return;
+      working = work()
+        .catch((error) => {
+          if (context.signal.aborted) return;
+          retryAt = Date.now() + RETRY_MS;
+          console.error('导出中断了，稍后接着做', messageOf(error));
+        })
+        .finally(() => {
+          working = null;
+        });
+    },
+    finished: async () => {
+      await working;
+    },
+  };
+}
+
+/** 做完了、取消了，却没来得及删的目录。 */
+async function removeAbandoned({ db, media }: Exporting) {
+  const names = await media.listWorkspaces();
+  if (names.length === 0) return;
+  const rows = await db
+    .selectFrom('exports')
+    .select('id')
+    .where('id', 'in', names)
+    .where('status', 'in', ['queued', 'running'])
+    .execute();
+  const kept = new Set(rows.map(({ id }) => id));
+  for (const name of names) if (!kept.has(name)) await media.removeWorkspace(name);
+}
+
+async function exportNext(context: Exporting): Promise<void> {
+  const { db, media, signal } = context;
+  const row = await db
+    .selectFrom('exports')
+    .select(['id', 'work_id', 'plan', 'attempts'])
+    .where('status', 'in', ['queued', 'running'])
+    .orderBy('created_at')
+    .orderBy('id')
+    .limit(1)
+    .executeTakeFirst();
+  if (!row || signal.aborted) return;
+  if (row.attempts >= MAX_ATTEMPTS) {
+    return finish(context, row, 'failed', '试了几次都在同一个地方中断，没有做成');
+  }
+  const started = await db
+    .updateTable('exports')
+    .set({ status: 'running', remaining_ms: null })
+    .set((eb) => ({ attempts: eb('attempts', '+', 1) }))
+    .where('id', '=', row.id)
+    .where('status', 'in', ['queued', 'running'])
+    .returning('cancel_requested_at')
+    .executeTakeFirst();
+  if (!started) return;
+  if (started.cancel_requested_at) return finish(context, row, 'cancelled');
+
+  const cancelled = new AbortController();
+  const progress = trackProgress(context, row, () => cancelled.abort(new CancelledError()));
+  try {
+    const output = await makeVideo(
+      { media, signal: AbortSignal.any([signal, cancelled.signal]) },
+      row,
+      progress.report,
+    );
+    await progress.stop();
+    await saveVideo(context, row, output);
+  } catch (error) {
+    await progress.stop();
+    // 停止时不算一次，下次启动接着做。
+    if (signal.aborted) {
+      await db.updateTable('exports').set({ attempts: 0 }).where('id', '=', row.id).execute();
+      throw error;
+    }
+    if (cancelled.signal.aborted) return finish(context, row, 'cancelled');
+    if (isDatabaseError(error)) throw error;
+    console.error(`导出 ${row.id} 没有做成`, messageOf(error));
+    return finish(context, row, 'failed', explain(error));
+  }
+}
+
+function explain(error: unknown): string {
+  const code = (error as NodeJS.ErrnoException | null)?.code ?? '';
+  const isFull =
+    error instanceof StorageFullError ||
+    ['ENOSPC', 'EDQUOT'].includes(code) ||
+    /No space left/i.test(messageOf(error));
+  if (isFull) return '磁盘空间不够，请腾出一些再导出';
+  // FFmpeg 的原文里有文件的位置，写在日志里就够了。
+  return '做视频时出错了。请再导出一次；还是不行的话，日志里有原因';
+}
+
+/** 每隔一会儿把进度写进数据库，按这一次的速度估计还要多久。主人要取消时说一声。 */
+function trackProgress({ db }: Exporting, { id }: ExportRow, onCancel: () => void) {
+  const startedAt = Date.now();
+  let first: number | null = null;
+  let now = 0;
+  let isMoving = false;
+  const write = async () => {
+    const done = first === null ? 0 : now - first;
+    // 刚开始时量不准，先不说。
+    const isKnown = done > 0.02 && Date.now() - startedAt > 2 * REPORT_MS;
+    const remaining = isKnown ? ((Date.now() - startedAt) / done) * (1 - now) : null;
+    const row = await db
+      .updateTable('exports')
+      .set({
+        progress: Math.min(1, now),
+        remaining_ms: remaining === null ? null : Math.round(remaining),
+        ...(isMoving ? { attempts: 0 } : {}),
+      })
+      .where('id', '=', id)
+      .where('status', '=', 'running')
+      .returning('cancel_requested_at')
+      .executeTakeFirst();
+    // 途中连同那一集一起删掉了，也不用再做。
+    if (!row || row.cancel_requested_at) onCancel();
+  };
+  let writing = Promise.resolve();
+  const timer = setInterval(() => {
+    // 写不进去时先不管，下一次再写。真的断了的话，最后保存时会知道。
+    writing = write().catch(() => {});
+  }, REPORT_MS);
+  return {
+    /** progress 是 0 到 1。isDone：又做好了一段，之后中断也不用重做。 */
+    report(progress: number, isDone = false) {
+      first ??= progress;
+      now = Math.max(now, progress);
+      isMoving ||= isDone;
+    },
+    async stop() {
+      clearInterval(timer);
+      await writing;
+    },
+  };
+}
+
+type Report = (progress: number, isDone?: boolean) => void;
+
+/** 做好的文件在哪里。做到一半中断时，已经做好的小段都留着。 */
+async function makeVideo(
+  { media, signal }: { media: MediaStore; signal: AbortSignal },
+  { id, plan }: ExportRow,
+  report: Report,
+): Promise<string> {
+  if ((await media.freeBytes()) < neededBytes(plan) + SPACE_RESERVE) throw new StorageFullError();
+  const directory = await media.openWorkspace(id);
+  const pieces = piecesOf(plan);
+  const total = frameAt(plan.durationMs);
+  const label = plan.labeled ? join(directory, 'label.png') : null;
+  if (label) await writeFile(label, await drawLabel(plan.aspectRatio));
+  report(0);
+  let done = 0;
+  const names: string[] = [];
+  for (const [index, piece] of pieces.entries()) {
+    signal.throwIfAborted();
+    const name = `piece-${index}.mp4`;
+    names.push(name);
+    const path = join(directory, name);
+    const progressAt = (frames: number) => ((done + frames) / total) * PIECES_SHARE;
+    // 名字对的都是完整的：没有编完的叫别的名字。
+    if (!existsSync(path)) {
+      const unfinished = `${path}.unfinished`;
+      const files = {
+        picture: piece.picture.kind === 'blank' ? null : media.localPath(piece.picture.mediaId),
+        captions: await drawCaptions(directory, index, piece, plan),
+        label,
+      };
+      await encodePiece(piece, files, plan, unfinished, {
+        signal,
+        threads: THREADS,
+        onFrame: (frame) => report(progressAt(frame)),
+      });
+      await rename(unfinished, path);
+    }
+    done += piece.endFrame - piece.startFrame;
+    report(progressAt(0), true);
+  }
+
+  const sound = join(directory, 'sound.f32');
+  await mixSound(plan, (mediaId) => media.localPath(mediaId), sound, signal);
+  report(PIECES_SHARE + SOUND_SHARE, true);
+  const list = join(directory, 'pieces.txt');
+  await writeFile(list, names.map((name) => `file '${name}'\n`).join(''));
+  const output = join(directory, 'final.mp4');
+  await joinPieces({ list, sound, output }, { signal });
+  await requireFrames(output, total);
+  report(1);
+  return output;
+}
+
+async function drawCaptions(
+  directory: string,
+  piece: number,
+  { captions }: ExportPiece,
+  { aspectRatio, captionStyle }: ExportPlan,
+) {
+  const drawn: { path: string; top: number }[] = [];
+  for (const [index, { lines }] of captions.entries()) {
+    const path = join(directory, `caption-${piece}-${index}.png`);
+    await writeFile(path, await drawCaption(lines, aspectRatio, captionStyle.size));
+    drawn.push({ path, top: captionBox(aspectRatio, captionStyle, lines.length).top });
+  }
+  return drawn;
+}
+
+/** 从头到尾检查一遍，存成媒体文件，标为做好。 */
+async function saveVideo(context: Exporting, row: ExportRow, path: string): Promise<void> {
+  const { db, media } = context;
+  const expectedMs = (frameAt(row.plan.durationMs) * 1000) / FRAME_RATE;
+  const info = await inspectAudioVideo(path, expectedMs, '计划里的');
+  const mediaId = crypto.randomUUID();
+  await media.write(mediaId, createReadStream(path));
+  const { size } = await stat(path);
+  await db.transaction().execute(async (trx) => {
+    await trx
+      .insertInto('media_files')
+      .values({
+        ...{ id: mediaId, request_id: crypto.randomUUID(), work_id: row.work_id },
+        ...{ content_type: info.contentType, byte_size: size, duration_ms: info.durationMs },
+        ...{ width: info.width, height: info.height },
+      })
+      .execute();
+    const { numUpdatedRows } = await trx
+      .updateTable('exports')
+      .set({
+        ...{ status: 'succeeded', progress: 1, remaining_ms: 0, problem: '', media_id: mediaId },
+        finished_at: sql<Date>`now()`,
+      })
+      .where('id', '=', row.id)
+      .where('status', '=', 'running')
+      .executeTakeFirst();
+    // 途中连同那一集一起删掉了：撤销，刚写的文件由 media:clean 清理。
+    if (numUpdatedRows === 0n) throw new CancelledError();
+    await trx.deleteFrom('export_files').where('export_id', '=', row.id).execute();
+  });
+  await media.removeWorkspace(row.id);
+}
+
+/** 不再做了。先改状态，再删做到一半的文件。 */
+async function finish(
+  { db, media }: Exporting,
+  { id }: Pick<ExportRow, 'id'>,
+  status: 'failed' | 'cancelled',
+  problem = '',
+): Promise<void> {
+  await db.transaction().execute(async (trx) => {
+    await trx
+      .updateTable('exports')
+      .set({ status, problem, remaining_ms: null, finished_at: sql<Date>`now()` })
+      .where('id', '=', id)
+      .where('status', 'in', ['queued', 'running'])
+      .execute();
+    await trx.deleteFrom('export_files').where('export_id', '=', id).execute();
+  });
+  await media.removeWorkspace(id);
+}

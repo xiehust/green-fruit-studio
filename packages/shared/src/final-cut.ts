@@ -129,6 +129,8 @@ export const musicUploadQuerySchema = z.strictObject({
 /** 成片页要的全部内容。timeline 没有裁过，页面照着正在改的设置算。 */
 export interface FinalView {
   cut: FinalCut;
+  /** 照保存好的设置，现在导出的会是哪一份。提交导出时带上，对不上就说明别处改过。 */
+  fingerprint: string;
   timeline: EpisodeTimeline;
   musics: Music[];
 }

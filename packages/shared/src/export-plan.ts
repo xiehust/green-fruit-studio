@@ -1,0 +1,265 @@
+import { z } from 'zod';
+import { type CaptionPlace, type CaptionSize, FRAME_SIZES } from './caption.ts';
+import { clipsOf } from './clips.ts';
+import { type Cue, cuesOf } from './cues.ts';
+import type { FinalCaption, FinalMusic, FinalPlan, LevelPoint } from './final-cut.ts';
+import type { TimelineShot, TimeSpan } from './timeline.ts';
+import type { AspectRatio } from './works.ts';
+
+/*
+ * 导出：把成片的计划固定下来，交给后台照着做。
+ *
+ * ExportPlan 只留做视频要用的，和镜头进度之类的无关，所以它没有变，导出来的就还和现在的一样。
+ */
+
+export const FRAME_RATE = 25;
+const FRAME_MS = 1000 / FRAME_RATE;
+/** 画面最多用这么多，单位是每秒多少位。平常用不到这么多，只用来估计要多少空间。 */
+export const VIDEO_MAX_BITRATE = 12_000_000;
+export const AUDIO_BITRATE = 192_000;
+/** 平台常用的响度，和不能超过的峰值。 */
+export const LOUDNESS_LUFS = -14;
+export const PEAK_DBTP = -1;
+
+export type ExportPicture =
+  | { kind: 'video'; jobId: string; mediaId: string; fromMs: number; toMs: number }
+  | { kind: 'still'; mediaId: string }
+  | { kind: 'blank' };
+
+export interface ExportShot extends TimeSpan {
+  shotId: string;
+  number: number;
+  picture: ExportPicture;
+  /** 导出的时候是什么样，写在记录里。 */
+  selected: boolean;
+  expired: boolean;
+  simulated: boolean;
+  lines: string[];
+}
+
+export interface ExportPlan {
+  aspectRatio: AspectRatio;
+  durationMs: number;
+  shots: ExportShot[];
+  cues: Cue[];
+  captions: FinalCaption[];
+  captionStyle: { size: CaptionSize; place: CaptionPlace };
+  music: FinalMusic | null;
+  brightness: LevelPoint[];
+  labeled: boolean;
+}
+
+export function toExportPlan(plan: FinalPlan): ExportPlan {
+  const { timeline, captions, captionStyle, music, brightness, labeled } = plan;
+  const { aspectRatio, durationMs, shots } = timeline;
+  return {
+    ...{ aspectRatio, durationMs, captions, captionStyle, music, brightness, labeled },
+    cues: cuesOf(shots, clipsOf(shots)),
+    shots: shots.map((shot) => ({
+      ...{ shotId: shot.shotId, number: shot.number, startMs: shot.startMs, endMs: shot.endMs },
+      picture: toPicture(shot),
+      selected: shot.picture.kind === 'video' && shot.picture.selected,
+      expired: shot.picture.kind === 'video' && shot.picture.expired,
+      simulated: shot.picture.kind === 'video' && shot.picture.simulated,
+      lines: shot.lines.map(({ text }) => text),
+    })),
+  };
+}
+
+function toPicture({ picture }: TimelineShot): ExportPicture {
+  switch (picture.kind) {
+    case 'video': {
+      const { kind, jobId, mediaId, fromMs, toMs } = picture;
+      return { kind, jobId, mediaId, fromMs, toMs };
+    }
+    case 'still':
+      return { kind: 'still', mediaId: picture.imageId };
+    case 'blank':
+      return { kind: 'blank' };
+  }
+}
+
+/** 做这一份要用的全部文件。 */
+export const mediaIdsOf = ({ shots, cues, music }: ExportPlan): string[] => [
+  ...new Set([
+    ...shots.flatMap(({ picture }) => (picture.kind === 'blank' ? [] : picture.mediaId)),
+    ...cues.map(({ mediaId }) => mediaId),
+    ...(music ? [music.mediaId] : []),
+  ]),
+];
+
+/** 第几帧。切点都按离整集开头多远来算，所以误差不会越积越多，最多差半帧。 */
+export const frameAt = (atMs: number) => Math.round(atMs / FRAME_MS);
+
+/** 单独编成一小段的一个镜头。帧数都从整集的开头数起，不含 endFrame。 */
+export interface ExportPiece {
+  startFrame: number;
+  endFrame: number;
+  picture: ExportPicture;
+  captions: { startFrame: number; endFrame: number; lines: string[] }[];
+}
+
+/** 一个镜头一小段，首尾相接。太短、一帧都轮不到的不要。 */
+export const piecesOf = ({ shots, captions }: ExportPlan): ExportPiece[] =>
+  shots.flatMap(({ startMs, endMs, picture }) => {
+    const [startFrame, endFrame] = [frameAt(startMs), frameAt(endMs)];
+    if (endFrame <= startFrame) return [];
+    const own = captions.flatMap((caption) => {
+      const from = Math.max(startFrame, frameAt(caption.startMs));
+      const to = Math.min(endFrame, frameAt(caption.endMs));
+      return to > from ? [{ startFrame: from, endFrame: to, lines: caption.lines }] : [];
+    });
+    return [{ startFrame, endFrame, picture, captions: own }];
+  });
+
+/** 做的途中最多要占多少空间：每个镜头的小段、接起来的一份，和没有压缩的声音。 */
+export function neededBytes({ durationMs }: Pick<ExportPlan, 'durationMs'>): number {
+  const seconds = durationMs / 1000;
+  const video = (seconds * (VIDEO_MAX_BITRATE + AUDIO_BITRATE)) / 8;
+  const sound = seconds * 48_000 * 2 * 4;
+  return Math.ceil(video * 2 + sound * 2);
+}
+/** 做完之后至少还要剩这么多，别的也要写。 */
+export const SPACE_RESERVE = 500 * 1024 * 1024;
+
+// ---- 和现在的有什么不一样 ----
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** before 是导出时的，now 是现在的。一样时是空的。 */
+export function compareExports(before: ExportPlan, now: ExportPlan): string[] {
+  const changes: string[] = [];
+  const old = new Map(before.shots.map((shot) => [shot.shotId, shot]));
+  const current = new Map(now.shots.map((shot) => [shot.shotId, shot]));
+  const named = (what: string, shots: readonly ExportShot[]) => {
+    if (shots.length === 0) return;
+    const numbers = shots.slice(0, 8).map(({ number }) => number);
+    changes.push(`${what}镜头 ${numbers.join('、')}${shots.length > 8 ? ' 等' : ''}`);
+  };
+  named(
+    '加了',
+    now.shots.filter(({ shotId }) => !old.has(shotId)),
+  );
+  named(
+    '去掉了',
+    before.shots.filter(({ shotId }) => !current.has(shotId)),
+  );
+  const kept = (shots: readonly ExportShot[], other: ReadonlyMap<string, unknown>) =>
+    shots.flatMap(({ shotId }) => (other.has(shotId) ? shotId : []));
+  if (!same(kept(before.shots, current), kept(now.shots, old))) changes.push('镜头的先后换过');
+  const pairs = now.shots.flatMap((shot) => {
+    const was = old.get(shot.shotId);
+    return was ? [{ was, shot }] : [];
+  });
+  /** 换了画面的，时间变了也不另外说。 */
+  const isNewPicture = ({ was, shot }: (typeof pairs)[number]) =>
+    !same(sourceOf(was.picture), sourceOf(shot.picture));
+  const lengthOf = ({ startMs, endMs }: TimeSpan) => endMs - startMs;
+  const cutOf = ({ picture }: ExportShot) =>
+    picture.kind === 'video' ? [picture.fromMs, picture.toMs] : null;
+  named(
+    '换了画面：',
+    pairs.filter(isNewPicture).map(({ shot }) => shot),
+  );
+  named(
+    '裁切或长短变了：',
+    pairs
+      .filter((pair) => !isNewPicture(pair))
+      .filter(({ was, shot }) => lengthOf(was) !== lengthOf(shot) || !same(cutOf(was), cutOf(shot)))
+      .map(({ shot }) => shot),
+  );
+  named(
+    '台词变了：',
+    pairs.filter(({ was, shot }) => !same(was.lines, shot.lines)).map(({ shot }) => shot),
+  );
+  const soundsOf = ({ cues, shots }: ExportPlan, shotId: string) => {
+    const startMs = shots.find((shot) => shot.shotId === shotId)?.startMs ?? 0;
+    return cues
+      .filter(({ shotIds }) => shotIds.includes(shotId))
+      .map((cue) => [cue.mediaId, cue.startMs - startMs, cue.offsetMs, cue.lengthMs]);
+  };
+  named(
+    '声音变了：',
+    pairs
+      .filter((pair) => !isNewPicture(pair) && same(pair.was.lines, pair.shot.lines))
+      .filter(({ was, shot }) => lengthOf(was) === lengthOf(shot))
+      .filter(({ shot: { shotId } }) => !same(soundsOf(before, shotId), soundsOf(now, shotId)))
+      .map(({ shot }) => shot),
+  );
+  const isShown = ({ captions }: ExportPlan) => captions.length > 0;
+  if (isShown(before) !== isShown(now) || !same(before.captionStyle, now.captionStyle)) {
+    changes.push('字幕的样子变了');
+  }
+  if (!same(musicOf(before), musicOf(now))) changes.push('背景音乐变了');
+  if (!same(fadesOf(before), fadesOf(now))) changes.push('开头结尾的渐变变了');
+  if (before.labeled !== now.labeled) changes.push('“AI 生成”的标识变了');
+  // 上面没有说到的，也不能当成一样。
+  if (changes.length === 0 && !same(contentOf(before), contentOf(now))) changes.push('内容改过');
+  return changes;
+}
+
+const sourceOf = (picture: ExportPicture) =>
+  picture.kind === 'blank' ? null : [picture.kind, picture.mediaId];
+/** 音量的折线跟着台词变，台词变了已经说过，所以只看最大有多响。 */
+const musicOf = ({ music }: ExportPlan) =>
+  music && [music.mediaId, music.fromMs, Math.max(...music.levels.map(({ level }) => level))];
+const fadesOf = ({ brightness }: ExportPlan) => [
+  brightness.at(0)?.level === 0,
+  brightness.at(-1)?.level === 0,
+];
+/** 选用、过期之类的变了，导出来还是一样的。 */
+const contentOf = ({ shots, ...plan }: ExportPlan) => ({
+  ...plan,
+  shots: shots.map(({ selected, expired, simulated, ...shot }) => shot),
+});
+/** 服务器用它算指纹：页面看到的和要导出的是不是同一份。 */
+export const exportContent = (plan: ExportPlan): string => JSON.stringify(contentOf(plan));
+
+// ---- 接口 ----
+
+export const EXPORT_STATUSES = ['queued', 'running', 'succeeded', 'failed', 'cancelled'] as const;
+export type ExportStatus = (typeof EXPORT_STATUSES)[number];
+
+export const newExportInputSchema = z.strictObject({
+  requestId: z.uuid(),
+  /** 页面看着的那一份的指纹。别处改过就对不上，要重新看过再导出。 */
+  fingerprint: z.string().max(100),
+});
+export type NewExportInput = z.input<typeof newExportInputSchema>;
+
+/** 导出过的一份，或者正在做的。 */
+export interface FinalExport {
+  id: string;
+  status: ExportStatus;
+  createdAt: string;
+  finishedAt: string | null;
+  /** 0 到 1。 */
+  progress: number;
+  /** 照这一次的速度还要多久，还不知道时为 null。 */
+  remainingMs: number | null;
+  isCancelling: boolean;
+  /** 没有做成的原因。 */
+  problem: string;
+  durationMs: number;
+  /** 做好的文件。 */
+  file: { mediaId: string; byteSize: number } | null;
+  /** 和现在的哪里不一样。一样时是空的。 */
+  changes: string[];
+  /** 当时每个镜头用的是什么，按先后。candidate 是候选的编号，没有视频时为 null。 */
+  shots: { shotId: string; number: number; candidate: number | null; note: string }[];
+}
+
+export interface EpisodeExports {
+  /** 新的在前。 */
+  exports: FinalExport[];
+  /** 现在导出要多少空间，磁盘上还有多少。 */
+  space: { neededBytes: number; freeBytes: number };
+  /** 后台有没有在运行。没有时导出会一直等着。 */
+  workerRunning: boolean;
+}
+
+/** 导出的画面多大，给人看。 */
+export const describeFrame = (aspectRatio: AspectRatio) => {
+  const { width, height } = FRAME_SIZES[aspectRatio];
+  return `${width}×${height}，${FRAME_RATE} 帧`;
+};

@@ -1,5 +1,8 @@
-import type { TimelineShot, TimeSpan } from '@green-fruit/shared';
 import type { Clip } from './clips.ts';
+import type { TimelineShot, TimeSpan } from './timeline.ts';
+
+/** 从中间切开的声音，两头用这么久渐入渐出。 */
+export const CUE_FADE_MS = 5;
 
 /** 要放的一段声音：一句配音，或者一截视频自己的声音。 */
 export interface Cue extends TimeSpan {

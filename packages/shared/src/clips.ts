@@ -1,4 +1,4 @@
-import type { TimelinePicture, TimelineShot, TimeSpan } from '@green-fruit/shared';
+import type { TimelinePicture, TimelineShot, TimeSpan } from './timeline.ts';
 
 /** 不用换画面、一口气放完的一截。同一个视频里前后相连的几个镜头是一截，其余的一个镜头一截。 */
 export interface Clip extends TimeSpan {
