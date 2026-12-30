@@ -191,14 +191,25 @@ function Loaded({
     };
   }
   /** 不是人在这里改出来的价格，付费按钮先停住。source 是照着哪一张改，没有时为 null。 */
-  const offer = (name: string, plan: Plan, source: string | null): Offer => {
+  const offer = (isRevising: boolean, plan: Plan, source: string | null): Offer => {
+    // 照着一张改时不带别的参考图。
+    const sent = isRevising ? [] : references;
     /** 人做了这些，就可能要重新整理英文，或者不用了。 */
     const writing = [Boolean(edited), edited === null, carried?.jobId, submissions, saves];
     return {
       text: isQuoted
         ? `${model.label}，${count} ${unit}${IMAGE_TARGET_LABELS[target]}，${formatPrice(plan.cents, !isReal)}`
         : null,
-      items: [name, model.where, target, count, plan.isToWrite, source, references, without],
+      items: [
+        isRevising,
+        model.where,
+        target,
+        count,
+        plan.isToWrite,
+        source,
+        sent,
+        isRevising ? [] : without,
+      ],
       isReal,
       // 用哪个图片模型不在这里选。
       isPicked: false,
@@ -212,11 +223,11 @@ function Loaded({
       ]),
       facts: {
         ...modelFacts(latest, target, plan.each),
-        ...(references.length > 0 && {
+        ...(sent.length > 0 && {
           [`references ${target}`]: {
             name: '带上的参考图',
-            value: references.map(({ label }) => label).join('、'),
-            basis: references.map(({ mediaId }) => mediaId).join(),
+            value: sent.map(({ label }) => label).join('、'),
+            basis: sent.map(({ mediaId }) => mediaId).join(),
           },
         }),
         [`writing ${JSON.stringify(writing)}`]: {
@@ -302,7 +313,7 @@ function Loaded({
         reference={reference}
         state={latest}
         plan={main}
-        offer={offer('出图', main, null)}
+        offer={offer(false, main, null)}
         {...{ target, count, scenario, manual, sheet }}
         ready={ready}
         isCarrying={carried !== null}
@@ -362,7 +373,7 @@ function Loaded({
           onView={setSelected}
           revising={revising}
           // 写好了要求，又出来了新的一张时，照着改的就换了一张，也要停住。
-          offer={offer('照着改', revising, note.trim() === '' ? null : (viewed?.jobId ?? null))}
+          offer={offer(true, revising, note.trim() === '' ? null : (viewed?.jobId ?? null))}
           onNote={setNote}
           onRevise={(jobId) => void generate({ jobId, note: note.trim() })}
           onChanged={async () => {
