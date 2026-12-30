@@ -81,6 +81,13 @@ function speechEntries(base: Base, item: BatchItem, jobs: readonly RehearsedJob[
   return groups.flatMap((group) => (group.length > 0 ? [speechEntry(base, group)] : []));
 }
 
+/** 真的配音写明用哪几个音色，模拟的不用写。 */
+function describeVoices(own: readonly RehearsedJob[]): string {
+  if (own[0]?.simulated !== false) return '';
+  const names = own.map(({ input }) => findVoice((input as SpeechInput).voiceId)?.name ?? '');
+  return `，音色：${[...new Set(names)].filter(Boolean).join('、')}`;
+}
+
 function speechEntry(base: Base, own: readonly RehearsedJob[]): Entry {
   const site = (own[0]?.input as Partial<SpeechInput> | undefined)?.site;
   return [
@@ -89,7 +96,7 @@ function speechEntry(base: Base, own: readonly RehearsedJob[]): Entry {
       modelLabel: own[0]?.model_label ?? '',
       simulated: own[0]?.simulated ?? true,
       free: false,
-      how: `${own.length} 句配音`,
+      how: `${own.length} 句配音${describeVoices(own)}`,
       consoleUrl: site ? MINIMAX[site].consoleUrl : null,
       makes: { kind: 'speech', count: own.length },
       cents: own.reduce((sum, job) => sum + job.estimated_cents, 0),

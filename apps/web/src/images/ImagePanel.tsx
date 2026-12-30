@@ -267,11 +267,12 @@ function Loaded({
     isRevision.current = revise !== null;
     await images.submit(body, { what, isReal });
   }
-  /** 手工写的英文换掉就找不回来，所以先问。 */
+  /** 手工写的换掉就找不回来，所以先问。 */
   async function automatic() {
+    const words = isDirect ? '提示词' : '英文';
     const agreed = await confirm({
-      title: '不用你改过的英文了？',
-      body: '改过的内容会去掉，以后出图用自动整理的。已经出好的图不受影响，“怎么画的”里还能看到当时用的英文。',
+      title: `不用你改过的${words}了？`,
+      body: `改过的内容会去掉，以后出图用自动${isDirect ? '拼好' : '整理'}的。已经出好的图不受影响，“怎么画的”里还能看到当时用的${words}。`,
       confirm: '改回自动的',
     });
     if (agreed) setEdited(null);

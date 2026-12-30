@@ -102,8 +102,8 @@ export interface BatchSpeech {
   lines: number;
   characters: number;
   cents: number;
-  /** 里面会真的花钱的。 */
-  real: { lines: number; cents: number };
+  /** 里面会真的花钱的。voices 是用哪几个音色，换了要让主人看到。 */
+  real: { lines: number; cents: number; voices: string[] };
 }
 
 /** 这一次能做的一段。 */

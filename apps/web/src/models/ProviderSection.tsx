@@ -1,7 +1,5 @@
 import {
   AUTH_METHOD_LABELS,
-  MINIMAX_SITE_LABELS,
-  type MinimaxSite,
   type ModelSettings,
   needsKey,
   PICTURE_PURPOSES,
@@ -30,7 +28,13 @@ import { notify } from '../ui/Toast.tsx';
 import { discardUnsaved } from '../unsaved.tsx';
 import { ignoreNotFound, useAction } from '../useAction.ts';
 import { Connection, describeKey } from './Connection.tsx';
-import { defaultModelId, describeProvider, latestTest, modelToTest } from './describe.ts';
+import {
+  defaultModelId,
+  describeAddress,
+  describeProvider,
+  latestTest,
+  modelToTest,
+} from './describe.ts';
 import { InView } from './InView.tsx';
 import { keepFocus } from './keepFocus.ts';
 import { allUses, KIND_LABELS, kindsOf, type ModelKind, type Uses, usesOf } from './kinds.ts';
@@ -99,15 +103,15 @@ export function ProviderSection({ kind, provider, settings, refresh, open, searc
   async function setDisabled(what: Item, disable: boolean) {
     const uses = allUses(what.uses);
     const isVideo = what.label === '供应商' && kind === 'video';
-    const isSpeech = what.label === '供应商' && kind === 'speech';
-    if (disable && (uses || isVideo || isSpeech)) {
+    const isMinimax = what.label === '供应商' && provider.protocol === 'minimax';
+    if (disable && (uses || isVideo || isMinimax)) {
       const confirmed = await confirm({
         title: `停用${what.label}“${what.name}”？`,
         body: [
           uses && `会影响：${uses}。停用后都不能用，直到恢复它或换一个；不会自动换成模拟模型。`,
           isVideo &&
             '单独选了它的镜头也不能再生成。还在排队、没有发给供应商的视频会马上结束，不花钱；已经提交的照常查询和下载。',
-          isSpeech && '还在排队、没有发给供应商的配音会马上结束，不花钱。做好的配音照样能用。',
+          isMinimax && '还在排队、没有发给供应商的配音和图会马上结束，不花钱。做好的照样能用。',
         ]
           .filter(Boolean)
           .join(''),
@@ -171,12 +175,14 @@ export function ProviderSection({ kind, provider, settings, refresh, open, searc
       : kind === 'text' && !testModel
         ? '先加一个模型，才能测试'
         : null;
+  // 图片模型没有不花钱的办法试，MiniMax 的可以查一次音色，看密钥能不能用。
+  const canTest = kind !== 'image' || provider.protocol === 'minimax';
   const testNote =
     kind === 'text'
       ? `测试会用“${testModel?.name}”发一到三次很短的请求，按供应商的价格收一点点钱，通常不到一分。`
       : provider.protocol === 'self_hosted_magi'
         ? '测试只看连不连得上、机器上有没有 MAGI-2，不生成。'
-        : kind === 'speech'
+        : provider.protocol === 'minimax'
           ? '测试只查一次有哪些音色，看密钥能不能用，不花钱。'
           : '测试只查一次账户余额，不花钱。';
   const test = (model: TextModelSettings) => {
@@ -219,7 +225,7 @@ export function ProviderSection({ kind, provider, settings, refresh, open, searc
             ].join(' · ')}
           </p>
         </div>
-        {kind !== 'image' && (
+        {canTest && (
           <Button
             icon={Plug}
             disabled={testing || busy || cannotTest !== null}
@@ -253,7 +259,7 @@ export function ProviderSection({ kind, provider, settings, refresh, open, searc
           onClick={() => void remove(providerItem)}
         />
       </header>
-      {kind !== 'image' && (open || cannotTest) && (
+      {canTest && (open || cannotTest) && (
         <p className="hint test-note" id={noteId}>
           {cannotTest ?? testNote}
         </p>
@@ -307,7 +313,7 @@ export function ProviderSection({ kind, provider, settings, refresh, open, searc
       {kind === 'text' && (
         <TestResult provider={provider.name} model={shown} testing={isHere(testingId)} now={now} />
       )}
-      {(kind === 'video' || kind === 'speech') && <BalanceResult {...balance} />}
+      {kind !== 'text' && canTest && <BalanceResult {...balance} />}
       {kind === 'text' && (
         <ModelTable
           provider={provider}
@@ -330,10 +336,6 @@ export function ProviderSection({ kind, provider, settings, refresh, open, searc
     </section>
   );
 }
-
-/** MiniMax 写站点，地址是固定的，不用看。 */
-const describeAddress = ({ protocol, baseUrl, region }: Provider) =>
-  protocol === 'minimax' ? MINIMAX_SITE_LABELS[region as MinimaxSite] : (baseUrl ?? region);
 
 /** 查一次模型固定的供应商，例如余额。结果不保存，换了密钥之后以前的不算。 */
 function useBalance(provider: Provider) {
@@ -447,7 +449,9 @@ function ImageModels({ provider, settings }: { provider: Provider; settings: Mod
         </tbody>
       </table>
       <p className="hint">
-        图片模型没有单独测试，第一次出图时才知道能不能用；用不了时会说明原因，不花钱。
+        {provider.protocol === 'minimax'
+          ? '“测试连接”只看密钥能不能用，账号能不能出图，第一次出图时才知道；用不了时会说明原因，不花钱。'
+          : '图片模型没有单独测试，第一次出图时才知道能不能用；用不了时会说明原因，不花钱。'}
         {provider.protocol === 'bedrock' && (
           <>
             它要的权限和语言模型不同，身份或密钥还要有 <code>bedrock:InvokeModel</code>。

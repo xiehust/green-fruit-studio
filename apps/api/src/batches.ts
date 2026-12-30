@@ -288,7 +288,10 @@ function describeSpeech(todo: readonly SpeechQuote[]): BatchSpeech {
       0,
     ),
     cents: centsOf(todo),
-    real: { lines: real.length, cents: centsOf(real) },
+    real: {
+      ...{ lines: real.length, cents: centsOf(real) },
+      voices: [...new Set(real.flatMap(({ voice }) => voice?.name ?? []))],
+    },
   };
 }
 

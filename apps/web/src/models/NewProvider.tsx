@@ -17,7 +17,7 @@ import { Button, ButtonLink } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { useCreate } from '../useCreate.ts';
 import { contains } from '../useVersionedForm.ts';
-import { PROTOCOL_GUIDES, suggestName } from './describe.ts';
+import { describeAddress, PROTOCOL_GUIDES, suggestName } from './describe.ts';
 import { KIND_LABELS, kindsOf, type ModelKind } from './kinds.ts';
 import {
   connectionOf,
@@ -35,7 +35,7 @@ const MINIMAX_PLATFORMS: Record<MinimaxSite, string> = {
 
 const LEADS: Record<ModelKind, string> = {
   text: '先选接口类型。不确定的话，看供应商的文档写的是兼容哪一种。',
-  image: '出图会真的花钱，按张收费。',
+  image: '出图会真的花钱，按张或者按用量收费。也可以不加，自己上传图片。',
   video: '官方的接口会真的花钱，按秒收费；自己部署的不另外收费。',
   speech: '真的声音会花钱，按字数收费。加好之后，在角色的页面选音色。',
 };
@@ -60,6 +60,8 @@ export function ChooseProtocol({
       kindsOf(protocol, settings).includes(kind) &&
       !(hasFixedModels(protocol) && existing.some((one) => one.protocol === protocol)),
   );
+  // 出图主要用 MiniMax，排在前面。
+  if (kind === 'image') available.sort((a) => (a === 'minimax' ? -1 : 0));
   return (
     <div className="group new-provider">
       <header className="group">
@@ -77,7 +79,7 @@ export function ChooseProtocol({
                   {provider.name}
                 </Link>
                 <span className="muted">
-                  {PROTOCOL_LABELS[provider.protocol]} · {provider.baseUrl ?? provider.region}
+                  {PROTOCOL_LABELS[provider.protocol]} · {describeAddress(provider)}
                 </span>
               </li>
             ))}
@@ -124,10 +126,13 @@ function Protocols({
   );
 }
 
+const IMAGE_FITS: Partial<Record<Protocol, string>> = {
+  minimax:
+    '用 MiniMax-H3-Image 给角色和地点出图，直接看中文描述，一张大约两毛钱。和配音是同一个密钥。',
+  bedrock: '已经有 AWS 账号，用 Amazon Bedrock 上的图片模型。',
+};
 const fitsOf = (protocol: Protocol, kind: ModelKind) =>
-  kind === 'image' && protocol === 'bedrock'
-    ? '已经有 AWS 账号，用 Amazon Bedrock 上的图片模型。'
-    : PROTOCOL_GUIDES[protocol].fits;
+  (kind === 'image' && IMAGE_FITS[protocol]) || PROTOCOL_GUIDES[protocol].fits;
 
 /** 正在填的和已经有的是同一家：地址或区域一样。 */
 function findSame(settings: ModelSettings, form: ProviderForm) {

@@ -9,7 +9,7 @@ export const shotsLabel = (shots: readonly { number: number }[]) =>
 /** 这一段要做什么。 */
 export function describeWork({ speech, video, videoLater }: BatchItem): string {
   const parts = [
-    speech && `配 ${speech.lines} 句台词`,
+    speech && `配 ${speech.lines} 句台词${describeVoices(speech.real.voices)}`,
     video && `${video.remake ? '再出' : '出'} ${video.candidates} 个视频候选`,
   ].filter(Boolean);
   const later = videoLater ? '。配音好了之后再出视频，到时要另外确认' : '';
@@ -48,6 +48,18 @@ export function describePrice({ speech, video }: BatchItem): string {
   }
   return parts.join('；');
 }
+
+/** 真的配音用哪几个音色，多的只写几个。 */
+const describeVoices = (voices: readonly string[]) =>
+  voices.length === 0
+    ? ''
+    : `（音色：${voices.slice(0, 3).join('、')}${voices.length > 3 ? `等 ${voices.length} 个` : ''}）`;
+export const voicesIn = ({ items }: BatchQuote): string =>
+  describeVoices([
+    ...new Set(
+      items.flatMap(({ included, speech }) => (included ? (speech?.real.voices ?? []) : [])),
+    ),
+  ]);
 
 /** 一共有什么，例如“5 句配音、12 个视频”。 */
 export function describeCount({ items }: BatchQuote): string {

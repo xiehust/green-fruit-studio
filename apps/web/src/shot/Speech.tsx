@@ -90,9 +90,12 @@ function priceOf(rows: readonly SpeechRow[]) {
 
 function describePrice(rows: readonly SpeechRow[]): string {
   const { real, simulated } = priceOf(rows);
-  if (!isReal(rows)) return formatPrice(simulated, true);
+  return isReal(rows) ? `${formatYuan(real)}${describeMix(rows)}` : formatPrice(simulated, true);
+}
+/** 一起做的里面有几句是模拟的。 */
+function describeMix(rows: readonly SpeechRow[]): string {
   const count = rows.filter(({ speech }) => speech.simulated).length;
-  return `${formatYuan(real)}${count > 0 ? `，另有 ${count} 句是模拟的` : ''}`;
+  return count > 0 ? `，其中 ${count} 句是模拟的` : '';
 }
 
 /**
@@ -100,7 +103,8 @@ function describePrice(rows: readonly SpeechRow[]): string {
  * 就一起停住。已经配好的也算，这样刚交上去、做好了都不算变。
  */
 function offerOf(rows: readonly SpeechRow[], quoted: number | null): Offer {
-  const real = rows.filter(({ speech }) => !speech.simulated);
+  // 现在做不了的没有按钮，不算。
+  const real = rows.filter(({ speech }) => !speech.simulated && !speech.problem);
   return {
     text:
       quoted === null
@@ -130,6 +134,7 @@ function SpeechButton({
   rows,
   speech,
   text,
+  before = '',
   plain,
   ...props
 }: {
@@ -137,6 +142,8 @@ function SpeechButton({
   speech: Speech;
   /** 做什么，例如“重做”。 */
   text: string;
+  /** 写在金额前面的，例如“有影响”。 */
+  before?: string;
   /** 模拟的怎样写。 */
   plain: string;
 } & Partial<Pick<ComponentProps<typeof Button>, 'size' | 'icon' | 'variant'>>) {
@@ -148,7 +155,9 @@ function SpeechButton({
       disabled={speech.blocked}
       onClick={() => void speech.speak(rows)}
     >
-      {real ? `花 ${describePrice(rows)}，${text}` : plain}
+      {real
+        ? `${before && `${before}，`}花 ${formatYuan(priceOf(rows).real)}${/^\d/.test(text) ? ' ' : ''}${text}${describeMix(rows)}`
+        : plain}
     </Button>
   );
 }
@@ -190,7 +199,8 @@ export function SpeechFooter({ speech }: { speech: Speech }) {
             rows={outdated}
             speech={speech}
             icon={RefreshCw}
-            text={`都有影响，${outdated.length} 句一起重做`}
+            before="都有影响"
+            text={`${outdated.length} 句一起重做`}
             plain={`都有影响，${outdated.length} 句一起重做，预计 ${describePrice(outdated)}`}
           />
         )}
@@ -257,7 +267,7 @@ export function LineSpeechView({
             onChanged={refresh}
           />
         }
-        redo={(label) =>
+        redo={(label, before) =>
           !speech.pending &&
           !speech.problem && (
             <SpeechButton
@@ -266,7 +276,8 @@ export function LineSpeechView({
               size="small"
               icon={RefreshCw}
               text={label}
-              plain={`${label}（${formatYuan(speech.cents)}）`}
+              {...(before ? { before } : {})}
+              plain={`${before ? `${before}，` : ''}${label}（${formatYuan(speech.cents)}）`}
             />
           )
         }
@@ -293,7 +304,7 @@ function Takes({
   color: string;
   onChanged: () => Promise<void>;
   /** 重做的按钮。现在不能重做时没有。 */
-  redo: (label: string) => ReactNode;
+  redo: (label: string, before?: string) => ReactNode;
   /** 上传录音的按钮，什么时候都有。 */
   upload: ReactNode;
 }) {
@@ -308,7 +319,7 @@ function Takes({
     if (fresh) return <span className="muted">有影响的话，选用上面新的配音</span>;
     if (speech.pending) return <span className="muted">上一次还没有结果，先等它</span>;
     return (
-      redo('有影响，重做') || <span className="muted">有影响的话，先解决上面的问题再重做</span>
+      redo('重做', '有影响') || <span className="muted">有影响的话，先解决上面的问题再重做</span>
     );
   };
   const show = (take: Take) => (
