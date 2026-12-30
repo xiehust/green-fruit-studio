@@ -10,4 +10,5 @@ export {
   TRACK_CONTENT_TYPE,
   type Track,
 } from './track.ts';
+export type { ShotViews, View } from './views.ts';
 export { type Beat, COLORS, type Color, FPS, type ShotSpan } from './vocabulary.ts';

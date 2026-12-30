@@ -6,7 +6,14 @@ import { correctAnswer, MARKED_SCRIPTS } from '../test/support/marked-scripts.ts
 import { checkAccessibility, THEMES, theme } from './accessibility.ts';
 import { SAND_AI_KEY, setStep } from './sand-ai.ts';
 import { AGENT, AGENT_SOCKET, inStudio } from './studios.ts';
-import { changeAnswer, clickPaid, loseNextResponse, openReadyShot, signIn } from './support.ts';
+import {
+  changeAnswer,
+  clickPaid,
+  loseNextResponse,
+  openReadyShot,
+  savePreviz,
+  signIn,
+} from './support.ts';
 
 test.use({ ...inStudio(AGENT), viewport: { width: 1680, height: 1000 } });
 // 让它停下，对整套 studio 都有效，所以一条一条来。
@@ -329,7 +336,12 @@ const toColor = async (page: Page, color: (typeof THEMES)[number]) => {
 test('agent 提一份要花真钱的：到处看得到，点开看得到买的是什么，点一下批准就提交，记录里查得到', async ({
   page,
 }) => {
-  const { workId, propose } = await readyToPropose(page, '等主人点头');
+  const { workId, shotId, propose } = await readyToPropose(page, '等主人点头');
+  await savePreviz(
+    page,
+    shotId,
+    "person('阿栀', { color: 'orange' }).walk([0, 2], [1, 0])\ncamera(1, { look: [0, 1, 0], distance: 3 })",
+  );
   const agent = connect();
   const proposed = await propose(agent);
   const invite = page.getByRole('region', { name: 'agent 想带你看' });
@@ -345,8 +357,14 @@ test('agent 提一份要花真钱的：到处看得到，点开看得到买的�
   await expect(page.getByRole('list', { name: '用的模型' })).toContainText('真的花钱，1.50 元');
   await expect(page.getByText('因为你说：“用真的做这一个”')).toBeVisible();
   await expect(page.getByText('还能花 298.50 元（上限 300.00 元）')).toBeVisible();
-  await page.getByRole('button', { name: /^看提示词、定稿和台词/ }).click();
   const items = page.getByRole('region', { name: '要做的' });
+  await expect(items).toContainText('照着白模第 1 版');
+  await page.getByRole('button', { name: /^看提示词、定稿、白模和台词/ }).click();
+  // 会发出去的白模，在这里就能放。
+  const previz = items.getByRole('region', { name: '白模第 1 版' });
+  await expect(previz.getByRole('img')).toHaveAttribute('data-frame', '0');
+  await previz.getByRole('button', { name: '白模前进一帧' }).click();
+  await expect(previz.getByRole('img')).toHaveAttribute('data-frame', '1');
   await expect(items).toContainText('发给模型的提示词');
   await expect(items.getByRole('list', { name: '参考的图' })).toContainText('阿栀 · 校服 · 正面');
   for (const color of THEMES) {

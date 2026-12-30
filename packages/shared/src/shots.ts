@@ -301,6 +301,8 @@ export const seconds = (ms: number) => String(Math.round(ms / 100) / 10);
 /** 发给视频模型的一份参考素材，按发送的顺序。整段配音在提交时才合成，所以没有编号。 */
 export type RequestMaterial =
   | { kind: 'image'; mediaId: string; label: string }
+  /** 白模画成的视频。提交之后才画好也不要紧，所以写的是哪一版。 */
+  | { kind: 'video'; previzId: string; label: string }
   /**
    * clips：只参考一个人的音色时，用他的哪几句配音接成一段。没有写的是按时间排好的整段配音。locked：整段配音
    * 原样留在视频里，不当作参考。
@@ -323,10 +325,10 @@ export interface NameReplacement {
   places: { where: string; sentence: string; positions: number[] }[];
 }
 
-/** 一条问题或提醒要去哪里处理。speech 是镜头页的配音，这时 id 是镜头的编号。 */
+/** 一条问题或提醒要去哪里处理。speech 是镜头页的配音，previz 是白模，这两种 id 是镜头的编号。 */
 export interface ProblemLink {
   text: string;
-  kind: 'look' | 'location' | 'speech';
+  kind: 'look' | 'location' | 'speech' | 'previz';
   id: string;
 }
 

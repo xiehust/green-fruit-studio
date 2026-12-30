@@ -34,6 +34,8 @@ test('存下的白模，后台画成 24 帧的视频，和网页上看到的一�
     });
     current = response.json<SegmentPreviz>().current;
   }
+  // 刚做的几版可能正等着主人批准，两天之后才清。
+  await studio.pool.query(`update previzes set created_at = now() - interval '3 days'`);
   const worker = await startWorker(studio);
   const read = async () => (await me.send('GET', url)).json<SegmentPreviz>();
   // 正在用的先画。
@@ -96,6 +98,12 @@ const choose = async (segmentId: string, previzId: string | null) => {
   const body = { previzId, replaces };
   return me.send('POST', `/api/segments/${segmentId}/previz/choice`, { body });
 };
+/** 三天之后再清：刚存下的可能正等着主人批准，不清。 */
+const age = () => studio.pool.query(`update previzes set created_at = now() - interval '3 days'`);
+const tidy = async () => {
+  await age();
+  await tidyPrevizes(studio);
+};
 const numbersOf = async (segmentId: string) =>
   (await read(segmentId)).versions.map(({ number }) => number);
 
@@ -142,7 +150,7 @@ test('主人看过的、自己换过的，和他每句话最后的一版都留�
   await choose(segmentId, fifth);
   await choose(segmentId, versions[0]?.id ?? '');
   await drafts(12, '镜头低一点');
-  await tidyPrevizes(studio);
+  await tidy();
   const recent = Array.from({ length: 12 }, (_, index) => 22 - index);
   // 3 是带主人看过的，5 是他换过的，7 和 10 是他前两句话最后的样子。
   expect(await numbersOf(segmentId)).toEqual([...recent, 10, 7, 5, 3]);
@@ -175,6 +183,7 @@ test('清的时候正好被主人换上的那一版，不会清掉', async () =>
   const { id: segmentId } = shot.segment;
   for (let index = 0; index < PREVIZ_VERSIONS_KEPT + 2; index += 1) await save(segmentId);
   const first = (await read(segmentId)).versions.at(-1)?.id ?? '';
+  await age();
   await slowly(studio.pool, 'update on previzes', () =>
     overlap(
       () => choose(segmentId, first),
@@ -184,13 +193,20 @@ test('清的时候正好被主人换上的那一版，不会清掉', async () =>
   expect((await read(segmentId)).current?.number).toBe(1);
 });
 
+test('刚存下的不清，免得正等着主人批准的那一份用不上', async () => {
+  const { shot } = await me.newStory();
+  for (let index = 0; index < PREVIZ_VERSIONS_KEPT + 2; index += 1) await save(shot.segment.id);
+  await tidyPrevizes(studio);
+  expect(await numbersOf(shot.segment.id)).toHaveLength(PREVIZ_VERSIONS_KEPT + 2);
+});
+
 test('镜头删掉之后，它的白模和文件也清掉', async () => {
   const { shot } = await me.newStory();
   await save(shot.segment.id);
   const { current } = await read(shot.segment.id);
   const { version } = await me.readShot(shot.id);
   await me.send('DELETE', `/api/shots/${shot.id}`, { body: { version } });
-  await tidyPrevizes(studio);
+  await tidy();
   const left = await studio.db
     .selectFrom('previzes')
     .select('id')

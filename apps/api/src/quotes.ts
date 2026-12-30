@@ -1,9 +1,11 @@
 import type { Database } from '@green-fruit/db';
 import { type NewShotJob, readPendingVideos } from '@green-fruit/jobs';
 import {
+  isPrevizProblem,
   MINIMAX,
   modeOf,
   type PreparedVideo,
+  previzOf,
   type SpeechInput,
   speechModelOf,
   type VideoInput,
@@ -156,6 +158,7 @@ export function assembleQuote(
       durationSeconds,
       aspectRatio: snapshot.aspectRatio,
       imageIds,
+      ...previzOf(materials),
       ...describeAudio(materials),
     },
   };
@@ -191,12 +194,18 @@ export function assembleQuote(
     preview: {
       ...prepared,
       problems: allProblems,
-      links,
+      links: [
+        ...links,
+        ...prepared.problems
+          .filter(isPrevizProblem)
+          .map((text) => ({ text, kind: 'previz' as const, id: shot.id })),
+      ],
       ...model,
       notes: [
         ...notes,
         ...(withoutSpeech && !isMixed ? [NOT_SENT[withoutVoice]] : []),
         ...describeOwnSound(ownSound),
+        ...(simulated && input.request.previzId ? [NOT_FOLLOWED] : []),
         ...prepared.notes,
       ],
       estimated: snapshot.shots.some((one) => one.lines.some((line) => line.speech === null)),
@@ -228,6 +237,8 @@ const describeOwnSound = (sound: PreparedVideo['ownSound']): string[] =>
     : sound.isHeard
       ? [HEARD_SHOT]
       : [`${SILENT_SHOT}。要拍出声音，还差：${sound.missing.join('；')}`];
+/** 模拟的只看得出流程走得通。 */
+const NOT_FOLLOWED = '用的是模拟的模型，画面不会照着白模动，换成真的才会';
 /** 做出来的声音是什么样，单个生成和补齐都要写明。 */
 export const isSoundNote = (note: string) =>
   note === HEARD_SHOT || note.startsWith(SILENT_SHOT) || Object.values(NOT_SENT).includes(note);

@@ -83,7 +83,9 @@ function WithLink({
   return (
     <>
       {text}{' '}
-      {link.kind === 'speech' && (shotId === undefined || link.id === shotId) ? (
+      {link.kind === 'previz' ? (
+        <JumpButton to="previz">去看白模</JumpButton>
+      ) : link.kind === 'speech' && (shotId === undefined || link.id === shotId) ? (
         <JumpButton to="speech">去看配音</JumpButton>
       ) : link.kind === 'speech' ? (
         <Link to={`/shots/${link.id}#speech`}>去那个镜头看配音</Link>
@@ -144,12 +146,12 @@ function Marked({
   );
 }
 
+const KIND_LABELS = { image: '图片', video: '视频', audio: '音频' } as const;
 function RequestDetails({ request, modelLabel }: { request: VideoRequest; modelLabel: string }) {
-  const counts = { image: 0, audio: 0 };
+  const counts = { image: 0, video: 0, audio: 0 };
   const materials = request.materials.map((material) => {
     counts[material.kind] += 1;
-    const name = material.kind === 'image' ? '图片' : '音频';
-    return { ref: `${name}${counts[material.kind]}`, label: material.label };
+    return { ref: `${KIND_LABELS[material.kind]}${counts[material.kind]}`, label: material.label };
   });
   return (
     <details>

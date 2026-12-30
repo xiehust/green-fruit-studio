@@ -6,6 +6,7 @@ import {
   type LineSpeechState,
   type NameEntry,
   type Origin,
+  type PrevizSnapshot,
   type SegmentSnapshot,
   type ShotSnapshot,
   type VideoModel,
@@ -274,7 +275,16 @@ async function loadSegments(
     cast: (castOf.get(row.id) ?? []).map(({ characterId, lookId }) => ({ characterId, lookId })),
     lines: (linesOf.get(row.id) ?? []).map(({ shot_id, ...line }) => line),
   });
+  const previzes = await db
+    .selectFrom('previzes')
+    .select(['segment_id', 'id', 'number', 'shots', 'people', 'beats', 'track_id as trackId'])
+    .where('segment_id', '=', anyOf(sources.map((source) => source.id)))
+    .where('in_use', '=', true)
+    .execute();
   const rows: SegmentRows = {
+    previzes: new Map(
+      previzes.map(({ segment_id, ...previz }) => [segment_id ?? '', previz] as const),
+    ),
     characters: characterOf,
     references: new Map([...looks, ...locations].map((one) => [one.id, one])),
     takes,
@@ -301,6 +311,8 @@ async function loadSegments(
 
 /** 各段共用的内容，按编号取。 */
 interface SegmentRows {
+  /** 用着的白模，按段。假如换一种分法时，新的那一段还没有。 */
+  previzes: ReadonlyMap<string, PrevizSnapshot>;
   characters: ReadonlyMap<string, CharacterRow>;
   references: ReadonlyMap<string, Reference>;
   takes: ReadonlyMap<string, LineTakes>;
@@ -419,6 +431,7 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
     characters.push({ characterId, name: nameOf(characterId), look: null });
   }
 
+  const previz = rows.previzes.get(source.id);
   const place = mustGet(rows.references, source.location_id);
   const location = approvedOf(place, `地点“${place.name}”`);
   const voiceOf = (id: string) => rows.characters.get(id)?.voice_id ?? null;
@@ -516,6 +529,7 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
         }),
       })),
       names: rows.names.get(source.work_id) ?? [],
+      ...(previz ? { previz } : {}),
     },
   };
 }

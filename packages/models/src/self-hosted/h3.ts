@@ -59,16 +59,17 @@ const kit = (weights: Weights): VideoKit => ({
 export const FASTH3_KIT = kit('fast');
 export const H3_KIT = kit('full');
 
-/** 建任务的表单。参考图的先后就是提示词里 <Picture 1>、<Picture 2> 的先后。 */
+/** 建任务的表单。参考图的先后就是提示词里 <Picture 1>、<Picture 2> 的先后，白模是 <Video 1>。 */
 async function toForm(
   media: MediaStore,
   { prompt, durationSeconds, aspectRatio, files, seed }: VideoSubmission,
   weights: Weights,
 ): Promise<Blob> {
   const images = files.filter(({ role }) => role === 'reference_image');
+  const videos = files.filter(({ role }) => role === 'reference_video');
   const [source, ...rest] = files.filter(({ role }) => role === 'source_audio');
-  if (images.length + (source ? 1 : 0) !== files.length || rest.length > 0) {
-    throw new RejectedError('自部署的 H3 现在只用参考图和配音');
+  if (images.length + videos.length + (source ? 1 : 0) !== files.length || rest.length > 0) {
+    throw new RejectedError('自部署的 H3 现在只用参考图、白模和配音');
   }
   if (images.length === 0) throw new RejectedError('自部署的 H3 至少要有一张参考图');
   // 录音是普通的文字字段，不是文件，最多 1 MB，见 self-hosted-h3.ts 的 sampleRate。
@@ -90,7 +91,8 @@ async function toForm(
       ? { audio_reference: JSON.stringify({ audio_url: `data:audio/wav;base64,${sound}` }) }
       : {}),
   };
-  const uploads = images.map(async (file, index) => ({
+  // 服务器按类型分开编号，各按上传的先后。
+  const uploads = [...images, ...videos].map(async (file, index) => ({
     field: 'input_references',
     name: imageName(index, file),
     blob: await openAsBlob(media.localPath(file.mediaId), { type: file.contentType }),

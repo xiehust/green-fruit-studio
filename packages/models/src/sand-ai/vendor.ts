@@ -69,6 +69,7 @@ const EXTENSIONS: Record<string, string> = {
   'image/webp': 'webp',
   'audio/wav': 'wav',
   'audio/mpeg': 'mp3',
+  'video/mp4': 'mp4',
 };
 
 /** MAGI-2 官方接口。依据见 docs/research/magi-2-api.md。 */

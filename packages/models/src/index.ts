@@ -81,12 +81,13 @@ export {
 export { billedSeconds, checkMerged } from './regroup.ts';
 export { PAUSED_FOR_CREDITS, resumesOnTopUp } from './sand-ai/paused.ts';
 export { scheduleLines } from './schedule.ts';
-export { isLateStartNote } from './segment-video.ts';
+export { isLateStartNote, isPrevizProblem, isPrevizWarning, previzOf } from './segment-video.ts';
 export {
   type ApprovedSnapshot,
   type CharacterSnapshot,
   type LineSnapshot,
   type NameEntry,
+  type PrevizSnapshot,
   type SegmentSnapshot,
   type ShotSnapshot,
   snapshotHash,

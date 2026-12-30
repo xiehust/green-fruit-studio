@@ -55,7 +55,16 @@ export type BatchSubmission = z.input<typeof batchSubmissionSchema>;
  * 页上，或者“模型”页。
  */
 export interface BatchPlace {
-  kind: 'shot' | 'speech' | 'job' | 'held' | 'look' | 'location' | 'character' | 'models';
+  kind:
+    | 'shot'
+    | 'speech'
+    | 'previz'
+    | 'job'
+    | 'held'
+    | 'look'
+    | 'location'
+    | 'character'
+    | 'models';
   id: string | null;
 }
 export interface BatchReason {
@@ -85,6 +94,8 @@ export interface BatchVideo {
   seconds: number;
   /** 参考图几张。 */
   images: number;
+  /** 照着第几版白模拍。不带的为 null。 */
+  previz: number | null;
   candidates: number;
   /** 一个候选的钱，等于 lengthCents 加 imageCents。 */
   cents: number;

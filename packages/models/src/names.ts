@@ -75,6 +75,17 @@ export function mapTexts(
           }
         : {}),
     })),
+    ...(segment.previz
+      ? {
+          previz: {
+            ...segment.previz,
+            beats: segment.previz.beats.map(({ text, ...time }) => ({
+              ...time,
+              text: map(text, `白模第 ${time.startMs / 1000}～${time.endMs / 1000} 秒的动作`),
+            })),
+          },
+        }
+      : {}),
   };
 }
 

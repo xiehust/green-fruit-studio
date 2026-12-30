@@ -34,6 +34,8 @@ export interface ComparedSegment {
   imageIds: ReadonlySet<string>;
   /** 模型看不看英文的拍摄说明。不看的，写没写、改没改都不影响结果。 */
   readsEnglish: boolean;
+  /** 发不发白模的画面。模型不收参考视频时不发，这时只有写进提示词的按秒动作算数。 */
+  followsPreviz: boolean;
   /** 每句台词的配音，按台词编号。 */
   speech: ReadonlyMap<string, LineSpeechState>;
 }
@@ -126,6 +128,7 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
   comparePlaces();
   compareLooks();
   compareShots();
+  comparePreviz();
   return changes;
 
   function comparePlaces() {
@@ -151,6 +154,25 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
       [{ 描述: a.location.description }, { 描述: b.location.description }],
       [{ 描述: old.segment.location.description }, { 描述: now.segment.location.description }],
     );
+  }
+
+  /** 白模存下之后不再变，所以换了一版才算改过。 */
+  function comparePreviz() {
+    const [was, is] = [a.previz, b.previz];
+    if (was?.id === is?.id) return;
+    const beatsOf = ({ segment }: { segment: SegmentSnapshot }) =>
+      JSON.stringify(segment.previz?.beats ?? []);
+    const beats = [old, now].map(beatsOf) as [string, string];
+    const follows = (was && before.followsPreviz) || (is && after.followsPreviz);
+    if (!follows && beats[0] === beats[1]) return;
+    const version = (one: SegmentSnapshot['previz']) => (one ? `第 ${one.number} 版` : '没有白模');
+    changes.push({
+      key: 'previz',
+      value: follows ? (is?.id ?? '') : beats[1],
+      what: !was ? '加上了白模' : !is ? '去掉了白模' : '白模改过了',
+      before: version(was),
+      after: version(is),
+    });
   }
 
   function compareLooks() {

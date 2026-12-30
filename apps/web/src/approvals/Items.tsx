@@ -4,6 +4,8 @@ import { useId, useState } from 'react';
 import { Link } from 'react-router';
 import { agentPath } from '../links.ts';
 import { Picture } from '../MediaPlayer.tsx';
+import { PrevizPeople } from '../previz/PrevizPeople.tsx';
+import { PrevizPlayer } from '../previz/PrevizPlayer.tsx';
 import { Button } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { describeItemCost } from './words.ts';
@@ -95,7 +97,7 @@ function Item({ item, details, kind }: Entry & { kind: Approval['kind'] }) {
               onClick={() => setOpen(!isOpen)}
             >
               <ChevronDown size={14} className={classes(isOpen && 'open')} aria-hidden />
-              {isOpen ? '收起' : '看提示词、定稿和台词'}
+              {isOpen ? '收起' : `看提示词、定稿${details?.previz ? '、白模' : ''}和台词`}
               <span className="visually-hidden">：{name}</span>
             </button>
           )}
@@ -114,9 +116,20 @@ const coverOf = (details: ApprovalDetails | null) =>
   (details?.references.find(({ label }) => label.endsWith('脸部特写')) ?? details?.references[0])
     ?.mediaId;
 
-function Details({ details: { references, lines, prompt, notes } }: { details: ApprovalDetails }) {
+function Details({
+  details: { references, lines, previz, prompt, notes },
+}: {
+  details: ApprovalDetails;
+}) {
   return (
     <div className="approval-details">
+      {previz && (
+        <div className="approval-previz">
+          <h3>照着拍的白模</h3>
+          <PrevizPlayer previz={previz} aspectRatio={previz.aspectRatio} />
+          <PrevizPeople people={previz.people} />
+        </div>
+      )}
       {references.length > 0 && (
         <ul className="approval-references" aria-label="参考的图">
           {references.map(({ mediaId, label }) => (

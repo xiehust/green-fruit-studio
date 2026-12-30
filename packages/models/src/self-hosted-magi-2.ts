@@ -72,7 +72,14 @@ export const SELF_HOSTED_MAGI_2: Omit<VideoModel, 'simulated'> = {
  * 和官方的写法相近，有两处不同：素材统一编成 ref_1、ref_2，图片在前；每句台词写明用哪种语言说，参考音色时还要写明
  * 照谁的声音，不写就念不出来或者乱念。录音留在视频里时也写上台词：模型要知道哪一句是谁说的。
  */
-function writePrompt({ segment, timeline, images, voices, hasLines }: PromptContent): string {
+function writePrompt({
+  segment,
+  timeline,
+  images,
+  voices,
+  previz,
+  hasLines,
+}: PromptContent): string {
   const identities = identitiesOf(segment);
   const identify = (characterId: string) => identities.get(characterId) ?? '身份不明的人';
   const refs = (owner: string | null) =>
@@ -121,7 +128,7 @@ function writePrompt({ segment, timeline, images, voices, hasLines }: PromptCont
     '',
     PROCESS_HEADING,
     ...timeline.flatMap((scheduled, index) =>
-      describeShot(scheduled, index, segment, identify, (line, peopleInFrame) =>
+      describeShot(scheduled, index, { segment, previz }, identify, (line, peopleInFrame) =>
         describeLine(
           line,
           peopleInFrame,

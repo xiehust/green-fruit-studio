@@ -177,6 +177,8 @@ export function batchReasonPath({ place, shotId }: BatchReason, from: string): s
       return heldPath(place.id ?? '');
     case 'speech':
       return `/shots/${shotId}#speech`;
+    case 'previz':
+      return `/shots/${shotId}#previz`;
     case 'shot':
       return `/shots/${shotId}`;
   }

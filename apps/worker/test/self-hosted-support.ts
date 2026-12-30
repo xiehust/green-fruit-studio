@@ -107,8 +107,8 @@ export function selfHostedForEachTest({
     stop,
     choose,
     record,
-    wait: (job: Pick<Job, 'id'>, status: Job['status']) =>
-      waitForJob(context.me.readJob, job.id, status),
+    wait: (job: Pick<Job, 'id'>, status: Job['status'], timeoutMs?: number) =>
+      waitForJob(context.me.readJob, job.id, status, timeoutMs),
     until: async (job: Pick<Job, 'id'>, isReady: (job: Job) => boolean) => {
       let latest = await context.me.readJob(job.id);
       await expect

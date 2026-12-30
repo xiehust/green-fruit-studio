@@ -1,15 +1,19 @@
 import {
+  describeMismatch,
   IMAGE_PURPOSE_LABELS,
   type ImagePurpose,
+  type PrevizBeat,
+  type RequestMaterial,
   SHOT_TEXT_FIELDS,
   SPEECH_TAIL_MS,
   seconds,
+  toPrevizShots,
   type VideoRequest,
 } from '@green-fruit/shared';
 import { findForeign, pickEnglish, withoutEnglish } from './english.ts';
 import { findNames, hideNames, mapTexts } from './names.ts';
 import { type ScheduledShot, scheduleLines } from './schedule.ts';
-import type { ApprovedSnapshot, SegmentSnapshot } from './snapshot.ts';
+import type { ApprovedSnapshot, PrevizSnapshot, SegmentSnapshot } from './snapshot.ts';
 import {
   checkMaterials,
   type PreparedVideo,
@@ -24,12 +28,20 @@ export interface PromptContent {
   images: ChosenImage[];
   /** 参考音色的声音样本，每人一段。只有 speech 是 voices 的才有。 */
   voices: VoiceSample[];
+  /** 用着的白模。没有时为 null。 */
+  previz: PromptPreviz | null;
   hasLines: boolean;
   /**
    * 整段没有台词，也不锁静音，由模型照英文的拍摄说明拍出声音。这时提示词里不能有中文：人物、地点和画风只靠参考图，
    * 光线和站位写在英文里。
    */
   isHeard: boolean;
+}
+
+/** 拼提示词时用的白模。 */
+export interface PromptPreviz extends Pick<PrevizSnapshot, 'shots' | 'people' | 'beats'> {
+  /** 提示词里怎样指这段视频，例如“<Video 1>”。模型不收参考视频时为 null，这时只写按秒动作。 */
+  ref: string | null;
 }
 
 /** 一个人的声音样本：把他这一段里的几句配音接在一起。 */
@@ -48,7 +60,13 @@ export interface PromptSpec {
   /** 参考图不超过这么多张时不另外收费。 */
   freeImages: number;
   /** 指代第几张图、第几段音频的写法，后面跟编号。end 是编号后面的，没有就不写。 */
-  marks: { image: string; audio: string; end?: string };
+  marks: {
+    image: string;
+    audio: string;
+    /** 能照着白模拍的才有。没有的只把按秒动作写进提示词。 */
+    video?: string;
+    end?: string;
+  };
   /** 图片和声音放在一起编号，图片在前。不写就各编各的。 */
   sharedNumbers?: true;
   /**
@@ -99,12 +117,23 @@ export function prepareVideo(
   const voices = withoutSpeech ? [] : chooseVoices(spec, segment);
   const hasLines = segment.shots.some((shot) => shot.lines.length > 0);
   const isHeard = !hasLines && english?.missing.length === 0;
+  const previz = describePreviz(spec, hidden);
   const isSilent = spec.locksSilence === true && !isHeard && (!hasLines || withoutSpeech);
+  const content = { segment: hidden, timeline, images, voices, previz, hasLines, isHeard };
   const request = {
     durationSeconds: (timeline.at(-1)?.endMs ?? 0) / 1000,
-    prompt: spec.write({ segment: hidden, timeline, images, voices, hasLines, isHeard }),
+    prompt: spec.write(content),
     materials: [
       ...images.map(({ mediaId, label }) => ({ kind: 'image' as const, mediaId, label })),
+      ...(segment.previz && previz?.ref
+        ? [
+            {
+              kind: 'video' as const,
+              previzId: segment.previz.id,
+              label: `白模第 ${segment.previz.number} 版，只照着动作、站位、时间和运镜`,
+            },
+          ]
+        : []),
       ...voices.map(({ name, clips }) => ({
         kind: 'audio' as const,
         label: `${name} 的声音样本，只参考音色`,
@@ -125,6 +154,7 @@ export function prepareVideo(
     request,
     problems: [
       ...checkContent(segment),
+      ...checkPreviz(segment),
       ...names.problems,
       ...checkSpeakers(segment),
       ...checkDuration(spec, segment, timeline),
@@ -142,6 +172,7 @@ export function prepareVideo(
       ...remindOfVoicesInAction(segment),
       ...(withoutSpeech ? [] : remindOfLateStart(spec, timeline)),
       ...remindOfStyle(segment),
+      ...remindOfPreviz(spec, segment),
       ...(omitted.length > 0
         ? [`参考图最多 ${spec.capabilities.maxImages} 张，这次没有带：${omitted.join('、')}`]
         : []),
@@ -260,6 +291,84 @@ export function quote(text: string): string {
   return `${open}${text}${close}`;
 }
 
+// ---- 白模 ----
+
+/** 白模里的称呼已经换成身份。hidden 是换过的那一份。 */
+const describePreviz = ({ marks }: PromptSpec, { previz }: SegmentSnapshot): PromptPreviz | null =>
+  previz
+    ? {
+        ref: marks.video ? `${marks.video}1${marks.end ?? ''}` : null,
+        shots: previz.shots,
+        people: previz.people,
+        beats: previz.beats,
+      }
+    : null;
+
+/** 带着哪一版白模，写进任务里。不带时什么都不写，别的报价和确认过的才不会因此变。 */
+export function previzOf(materials: readonly RequestMaterial[]): { previzId?: string } {
+  const video = materials.find((one) => one.kind === 'video');
+  return video ? { previzId: video.previzId } : {};
+}
+
+/** 这一个镜头里的按秒动作。跨过切镜的，两边各写自己的那一截。 */
+export function beatsIn(
+  previz: PromptPreviz | null,
+  { startMs, endMs }: Pick<ScheduledShot, 'startMs' | 'endMs'>,
+): PrevizBeat[] {
+  return (previz?.beats ?? []).flatMap((beat) => {
+    const [from, to] = [Math.max(beat.startMs, startMs), Math.min(beat.endMs, endMs)];
+    return beat.text !== '' && to - from >= BEAT_MIN_MS
+      ? [{ ...beat, startMs: from, endMs: to }]
+      : [];
+  });
+}
+/** 剩下不到这么久的一截不写，模型也做不出来。 */
+const BEAT_MIN_MS = 200;
+
+/** 时长或者分法改过之后，动作和切镜都对不上了，不能照着它拍。 */
+function checkPreviz({ previz, shots }: SegmentSnapshot): string[] {
+  if (!previz) return [];
+  const mismatch = describeMismatch(previz.shots, toPrevizShots(shots));
+  return mismatch ? [`${mismatch}。${FIX_PREVIZ}`] : [];
+}
+const FIX_PREVIZ = '请让 agent 照现在的时间改好白模，或者去掉白模';
+/** 界面和 agent 靠它认出要去白模那里处理的。 */
+export const isPrevizProblem = (problem: string) => problem.endsWith(FIX_PREVIZ);
+
+const WITH_PREVIZ = '带着白模：';
+/** 白模有要留意的，例如这一次不带，或者里面少了谁。一次做很多个、提出来等批准时也要写明。 */
+export const isPrevizWarning = (note: string) =>
+  note.includes('白模') && !note.startsWith(WITH_PREVIZ);
+
+function remindOfPreviz({ label, marks }: PromptSpec, segment: SegmentSnapshot): string[] {
+  const { previz, shots, characters } = segment;
+  if (!previz) return [];
+  if (!marks.video) {
+    const beats = previz.beats.length > 0 ? '只把里面写的按秒动作放进提示词' : '动作要靠文字写清楚';
+    return [`${label} 不收参考视频，这一次不带白模，${beats}`];
+  }
+  const cast = characters.filter(({ characterId }) =>
+    shots.some((shot) => shot.cast.includes(characterId)),
+  );
+  const missing = cast.filter(({ characterId }) =>
+    previz.people.every((one) => one.characterId !== characterId),
+  );
+  const extra = previz.people.filter(
+    ({ characterId }) => characterId && cast.every((one) => one.characterId !== characterId),
+  );
+  return [
+    `${WITH_PREVIZ}站位、景别、构图和运镜都照它，镜头里写的这几样这次不写进提示词`,
+    ...(missing.length > 0
+      ? [`白模里没有${missing.map(({ name }) => name).join('、')}，这几个人做什么由模型自己定`]
+      : []),
+    ...(extra.length > 0
+      ? [
+          `白模里有${extra.map(({ name }) => name).join('、')}，但这一段没有让他们出场，会拍成没有名字的路人`,
+        ]
+      : []),
+  ];
+}
+
 // ---- 提交前的检查 ----
 
 function checkLimits(
@@ -282,9 +391,12 @@ function checkLimits(
     ...materials.flatMap((material) =>
       material.kind === 'image'
         ? { role: 'reference_image' as const }
-        : material.clips || material.locked
-          ? []
-          : { role: 'reference_audio' as const, seconds: audioSeconds },
+        : material.kind === 'video'
+          ? // 白模和视频等长，和下面的配音一样由 checkDuration 说明。
+            { role: 'reference_video' as const, seconds: audioSeconds }
+          : material.clips || material.locked
+            ? []
+            : { role: 'reference_audio' as const, seconds: audioSeconds },
     ),
     ...voices.map(({ seconds: length }) => ({ role: 'reference_audio' as const, seconds: length })),
   ];
@@ -478,9 +590,17 @@ const REFERS_TO_PEOPLE =
  * 出场的人在这个镜头的文字和台词里都没提到，也没有说话，可能是写了别的称呼。
  * 画面文字用了“她”“两人”之类的词时不提醒：这种写法很常见，提醒多了，真正有用的反而没人看。
  */
-function remindOfForgottenCast({ shots, characters, names, blocking }: SegmentSnapshot): string[] {
+function remindOfForgottenCast({
+  shots,
+  characters,
+  names,
+  blocking,
+  previz,
+}: SegmentSnapshot): string[] {
+  // 做什么写在按秒动作里的，也算提到了。
+  const beats = previz?.beats.map(({ text }) => text) ?? [];
   return shots.flatMap((shot) => {
-    const picture = [blocking, ...SHOT_TEXT_FIELDS.map((field) => shot[field])];
+    const picture = [blocking, ...beats, ...SHOT_TEXT_FIELDS.map((field) => shot[field])];
     if (picture.some((text) => REFERS_TO_PEOPLE.test(text))) return [];
     const texts = [...picture, ...shot.lines.flatMap(({ text, tone }) => [text, tone])];
     const mentioned = new Set([
@@ -540,7 +660,7 @@ export function checkPrompt(
 
   const withoutLines = removeLines(spec, segment, prompt);
   // 原样留在成片里的录音没有编号。
-  const countOf = (kind: 'image' | 'audio') =>
+  const countOf = (kind: 'image' | 'audio' | 'video') =>
     materials.filter((one) => one.kind === kind && !(one.kind === 'audio' && one.locked)).length;
   const numbersOf = (mark: string) =>
     new Set(
@@ -552,7 +672,9 @@ export function checkPrompt(
           name: '素材',
           mark: spec.marks.image,
           others: spec.otherMarks?.image ?? [],
-          count: materials.filter((one) => one.kind === 'image' || one.clips).length,
+          count: materials.filter(
+            (one) => one.kind === 'image' || (one.kind === 'audio' && one.clips),
+          ).length,
         },
       ]
     : (['image', 'audio'] as const).map((kind) => ({
@@ -561,6 +683,9 @@ export function checkPrompt(
         others: spec.otherMarks?.[kind] ?? [],
         count: countOf(kind),
       }));
+  if (spec.marks.video) {
+    kinds.push({ name: '视频', mark: spec.marks.video, others: [], count: countOf('video') });
+  }
   for (const { others, count } of kinds) {
     // 系统只用一种写法。别的写法都是人写的，编号不存在时同样要说明。
     for (const mark of others) {
@@ -630,17 +755,15 @@ function findLeakedNames(
   const timeline = scheduleLines(blank.shots);
   const hasLines = segment.shots.some((shot) => shot.lines.length > 0);
   const { images } = chooseImages(spec, segment);
-  const isHeard = spec.readsEnglish === true && pickEnglish(segment).missing.length === 0;
+  const previz = describePreviz(spec, blank);
+  const isHeard =
+    !hasLines && spec.readsEnglish === true && pickEnglish(segment).missing.length === 0;
   const template = removeLines(
     spec,
     segment,
     spec.write({
-      segment: blank,
-      timeline,
-      images,
-      voices: [...voices],
-      hasLines,
-      isHeard: isHeard && !hasLines,
+      ...{ segment: blank, timeline, images, voices: [...voices] },
+      ...{ previz, hasLines, isHeard },
     }),
   );
   const present = new Set(segment.characters.map(({ characterId }) => characterId));

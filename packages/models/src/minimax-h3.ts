@@ -9,7 +9,14 @@ import {
 } from '@green-fruit/shared';
 import { identitiesOf } from './names.ts';
 import type { ScheduledLine, ScheduledShot } from './schedule.ts';
-import { type PromptContent, type PromptSpec, prepareVideo, quote, say } from './segment-video.ts';
+import {
+  beatsIn,
+  type PromptContent,
+  type PromptSpec,
+  prepareVideo,
+  quote,
+  say,
+} from './segment-video.ts';
 import type { CharacterSnapshot } from './snapshot.ts';
 import type { VideoCapabilities, VideoModel } from './video.ts';
 
@@ -92,7 +99,7 @@ export const CAMERA_PHRASES: Record<CameraMove, string> = {
 // ---- 提示词 ----
 
 /** 官方手册的三段式。 */
-function writePrompt({ segment, timeline, images, hasLines }: PromptContent): string {
+function writePrompt({ segment, timeline, images, previz, hasLines }: PromptContent): string {
   const identities = identitiesOf(segment);
   const identify = (characterId: string) => identities.get(characterId) ?? '身份不明的人';
   const refs = (owner: string | null) =>
@@ -134,7 +141,7 @@ function writePrompt({ segment, timeline, images, hasLines }: PromptContent): st
     '',
     PROCESS_HEADING,
     ...timeline.flatMap((scheduled, index) =>
-      describeShot(scheduled, index, identify, segment.characters),
+      describeShot(scheduled, index, identify, segment.characters, previz),
     ),
     '',
     `${hasLines ? '' : '没有对白，没有人开口说话。只有画面里动作和环境发出的声音。'}画面中不要出现任何字幕、文字或水印，不要出现没有说明的人。`,
@@ -159,6 +166,7 @@ function describeShot(
   index: number,
   identify: (characterId: string) => string,
   characters: CharacterSnapshot[],
+  previz: PromptContent['previz'],
 ): string[] {
   const detail = (field: 'cameraPosition' | 'lens' | 'composition' | 'eyeline' | 'focus') =>
     shot[field] && `${SHOT_TEXT_LABELS[field]}：${say(shot[field])}`;
@@ -173,6 +181,9 @@ function describeShot(
       ? `画面里有${cast.map(({ characterId }) => identify(characterId)).join('、')}。`
       : '画面里没有人。',
     say(shot.action),
+    ...beatsIn(previz, { startMs, endMs }).map(
+      (beat) => `${seconds(beat.startMs)} 秒到 ${seconds(beat.endMs)} 秒，${say(beat.text)}`,
+    ),
     detail('eyeline'),
     detail('focus'),
     shot.cameraMove && `${CAMERA_PHRASES[shot.cameraMove]}。`,
