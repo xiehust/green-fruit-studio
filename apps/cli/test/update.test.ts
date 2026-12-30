@@ -48,9 +48,16 @@ test('更新：先备份，升级数据库，内容都在；原来没有在运�
   expect(await own(home, 'update', archive, '--yes')).toContain('不用更新');
 
   // 用新的 install.sh 更新也一样。这里拿旧版的来试：数据库已经比它新，会自动换回来。
-  const back = await run('sh', [installer, '--yes'], {
-    env: { PATH: process.env.PATH, HOME: directory, GREEN_FRUIT_HOME: home.root },
-  }).catch((error: { stdout: string; stderr: string }) => error);
+  const runOld = (...args: string[]) =>
+    run('sh', [installer, '--yes', ...args], {
+      env: { PATH: process.env.PATH, HOME: directory, GREEN_FRUIT_HOME: home.root },
+    }).catch((error: { stdout: string; stderr: string }) => error);
+  // 更旧的不悄悄换上，要写明才行。
+  const refused = await runOld();
+  expect(refused.stderr).toContain(`这个安装包更旧：现在是 ${NEW}，它是 ${OLD}。没有换`);
+  expect(await own(home, 'status')).toContain(`正在运行，版本 ${NEW}`);
+  expect(readdirSync(home.backups)).toHaveLength(1);
+  const back = await runOld('--older');
   expect(back.stdout + back.stderr).toMatch(
     /已经换回 .*-new，正在运行。原因：.*数据库比这份程序新/s,
   );

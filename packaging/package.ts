@@ -18,6 +18,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { parseArgs, promisify } from 'node:util';
+import { assetUrl, type Latest } from '../apps/cli/src/releases.ts';
 import tools from '../apps/cli/src/tools.json' with { type: 'json' };
 import { currentPlatform, PLATFORMS, type Platform } from '../apps/cli/src/tools.ts';
 import { collectLicenses } from './licenses.ts';
@@ -36,6 +37,8 @@ const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     out: { type: 'string', default: join(ROOT, 'release') },
+    /** 发布用的标签，例如 v2026.12.30。写了，install.sh 就能自己从那里下载压缩包。 */
+    tag: { type: 'string' },
     /** 只在测试更新时用。 */
     version: { type: 'string' },
     /** 已经构建好的网页放在哪里，不写就现在构建。 */
@@ -74,7 +77,11 @@ async function show(command: string, args: string[], cwd: string): Promise<void>
 
 /** 运行时要的源码。测试、画插画的程序和界面的源码都不带。 */
 async function copySources(stage: string): Promise<void> {
-  const files = (await git('ls-files', 'apps', 'packages')).split('\n');
+  const files =
+    // 新写的、还没有提交的也算，不然打出来的缺文件，装好之后一启动就出错。
+    (await git('ls-files', '--cached', '--others', '--exclude-standard', 'apps', 'packages')).split(
+      '\n',
+    );
   const wanted = files.filter((path) =>
     /^(apps\/(api|worker|cli)|packages\/[^/]+)\/(src|assets)\//.test(path),
   );
@@ -203,8 +210,9 @@ function describe(platform: Platform, built: Built): string {
   const [node] = urls('node');
   const [postgres] = urls('postgres');
   const sum = urls('ffmpeg').reduce((total, one) => total + one.bytes, 0);
-  const values = {
+  const settings = {
     package_file: built.file,
+    package_url: values.tag ? assetUrl(values.tag, built.file) : '',
     package_sha256: built.sha256,
     package_bytes: built.bytes,
     package_kb: built.installedKb,
@@ -214,20 +222,30 @@ function describe(platform: Platform, built: Built): string {
     node_bytes: node?.bytes,
     node_kb: kb('node'),
     postgres_url: postgres?.url,
+    postgres_mirrors: tools.postgres.files[platform][0]?.mirrors.join(' '),
+    postgres_sha256: postgres?.sha256,
     postgres_bytes: postgres?.bytes,
     postgres_kb: kb('postgres'),
     ffmpeg_urls: urls('ffmpeg')
       .map((one) => one.url)
       .join(' '),
+    // 和 ffmpeg_urls 一一对应：校验值，大小。
+    ffmpeg_checks: urls('ffmpeg')
+      .map((one) => `${one.sha256} ${one.bytes}`)
+      .join(' '),
     ffmpeg_bytes: sum,
     ffmpeg_kb: kb('ffmpeg'),
   };
-  const lines = Object.entries(values).map(([name, value]) => `      ${name}='${value}'`);
+  const lines = Object.entries(settings).map(([name, value]) => `      ${name}='${value}'`);
   return [`    ${platform})`, ...lines, '      ;;'].join('\n');
 }
 
 const version = await readVersion();
 if (!/^[\w.-]+$/.test(version)) throw new Error('版本号只能有字母、数字、点和横线');
+const { tag } = values;
+if (tag !== undefined && !/^v\w[\w.-]*$/.test(tag)) {
+  throw new Error('标签要以 v 开头，后面只能有字母、数字、点和横线');
+}
 const platforms = chosenPlatforms();
 const out = resolve(values.out);
 await mkdir(out, { recursive: true });
@@ -247,6 +265,18 @@ const script = template
 if (/@[A-Z_]+@/.test(script)) throw new Error('install.sh 里还有没有换掉的内容');
 await writeFile(join(out, 'install.sh'), script);
 await chmod(join(out, 'install.sh'), 0o755);
+
+if (tag) {
+  const files = Object.fromEntries(
+    [...builtFor].map(([platform, { file, sha256, bytes }]) => [
+      platform,
+      { url: assetUrl(tag, file), sha256, bytes },
+    ]),
+  );
+  // gfs update 从这里得知有没有新的。
+  const latest: Latest = { version, files };
+  await writeFile(join(out, 'latest.json'), `${JSON.stringify(latest, null, 2)}\n`);
+}
 
 console.log(`\n打好了，版本 ${version}，放在 ${out}：`);
 for (const { file, bytes, sha256 } of builtFor.values()) {
