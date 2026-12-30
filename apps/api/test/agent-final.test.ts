@@ -67,7 +67,7 @@ async function select(shot: Shot) {
 test('读：还差什么、能裁多少；改：裁切、字幕、音乐，一步一步能改回去；主人之后改过的不动', async () => {
   const { episode, shot } = await film();
   const seen = await agent.use('read_final', { episodeId: episode.id });
-  expect(seen.text).toContain('还差：1 个镜头还没有选用');
+  expect(seen.text).toContain('要告诉主人：1 个镜头还没有选用');
   const [one] = seen.data.shots;
   expect(one).toMatchObject({ number: shot.number, seconds: 5, head: 0, tail: 0 });
   expect(one.headMax).toBeLessThan(1);
@@ -168,7 +168,7 @@ test('导出：要主人的原话；还差什么要先说；做好了读得到�
   await select(shot);
   const { text } = await read();
   // 模拟的画面也要先说。
-  expect(text).toContain('是模拟的画面');
+  expect(text).toContain('每个镜头都选好了。导出之前要告诉主人：1 个镜头是模拟的画面');
   expect(text).not.toContain('还没有选用');
   const changed = await agent.tryUse('export_final', {
     ...{ ...input, fingerprint: '旧的', withGaps: true, ...WORDS },

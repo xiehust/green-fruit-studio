@@ -242,7 +242,7 @@ export const finalTools: Tool[] = [
       withGaps: z
         .boolean()
         .default(false)
-        .describe('read_final 说还差什么时，先告诉主人，他说照样导出才填 true'),
+        .describe('read_final 写着要告诉主人的，说过了、他说照样导出，才填 true'),
     }),
     needsQuote: true,
     run: async ({ call }, { episodeId, kind, fingerprint, withGaps }) => {
@@ -250,7 +250,7 @@ export const finalTools: Tool[] = [
       const { cut: saved, timeline } = await call<FinalView>('GET', `${url}/final`);
       const gaps = describeGaps(timeline.shots, saved.shots);
       if (gaps && !withGaps) {
-        const message = `还有没处理好的：${gaps}。先告诉主人，他说照样导出，再填 withGaps: true`;
+        const message = `要先告诉主人：${gaps}。他说照样导出，再填 withGaps: true`;
         throw new ApiError(409, 'not_ready', message);
       }
       const { exports } = await call<EpisodeExports>('GET', `${url}/exports`);
@@ -315,7 +315,9 @@ function describeState(
         : '导出在等后台启动，请主人重新启动 studio。'),
     latest?.status === 'failed' && '最近一次导出没有做成，原因见 problem。',
     latest?.status === 'succeeded' && '最近一次导出做好了，用 show_owner 带主人去成片页下载。',
-    gaps ? `还差：${gaps}。` : '每个镜头都选好了。',
+    // 小的只是要主人知道，例如画面是模拟的，不能说成还没有做完。
+    gapsOf(shots, saved.shots).every(({ isMinor }) => isMinor) && '每个镜头都选好了。',
+    gaps && `导出之前要告诉主人：${gaps}。`,
     !saved.labeled && '主人关掉了“AI 生成”的标识，发布时要他自己在平台上声明。',
     '要改用 edit_final。请主人在成片页放一遍，他说可以导出，再用 export_final。',
   ]

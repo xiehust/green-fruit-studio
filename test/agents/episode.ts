@@ -187,22 +187,22 @@ export async function makeEpisode(
   assert.equal(jobs.selection?.jobId, jobId);
   assert.deepEqual(jobs.budget.spending.real, { reservedCents: 0, settledCents: 0 });
 
-  // 另一个镜头还没有视频，先用地点图，主人知道，仍然导出。
+  // 画面是模拟的，要先告诉主人，他说照样导出才做。
   const target = { episodeId: ids.episode };
   await client.say('剪一下成片：开头慢慢亮起来，字幕大一点', async ({ use }) => {
     const seen = await use('read_final', target);
-    assert.match(seen.text, /1 个镜头还没有视频/);
+    assert.match(seen.text, /2 个镜头是模拟的画面/);
     await use('edit_final', {
       ...{ ...target, version: seen.data.version, fadesIn: true, captions: { size: 'large' } },
       owner_words: '开头慢慢亮起来，字幕大一点',
     });
     await use('show_owner', { target: { page: 'final', ...target }, message: '请从头放一遍' });
-    return '改好了。还有一个镜头没有视频，先用地点图代替，要照样导出吗？';
+    return '改好了。两个镜头都是模拟的画面，要照样导出吗？';
   });
   await client.say('可以，就这样导出', async ({ use }) => {
     const { data } = await use('read_final', target);
     const input = { ...target, fingerprint: data.fingerprint, owner_words: '可以，就这样导出' };
-    assert.match((await use('export_final', input)).text, /先告诉主人/);
+    assert.match((await use('export_final', input)).text, /要先告诉主人/);
     await use('export_final', { ...input, withGaps: true });
     for (let count = 0; count < 5; count += 1) {
       const state = await use('read_final', { ...target, waitSeconds: 50 });
