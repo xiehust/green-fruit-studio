@@ -136,6 +136,13 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 一集的时间怎么排，只写在 `packages/shared/src/timeline.ts`：台词念不完时镜头延长，视频长了裁掉、短了停在最后一帧，合成一段的各用自己那一截。整集预演和成片用同一份，视频请求里台词的时间也由它的 `layOutLines` 排，不要在别处另算。没有选用时该看哪个候选，用 `stages.ts` 的 `pickCandidates`。
 - 视频里的人声是不是我们的配音，由后台比（`apps/worker/src/voices.ts`，算法在 `packages/media/src/voice-match.ts`），记在 `heard_voices`；以前的视频也由它自己补上（[ADR 0004](docs/adr/0004-voice-before-picture.md)）。改了算法就把 `VERSION` 加 1，全部重新比。声音用视频的还是用配音，只由 `timeline.ts` 的 `voiceOf` 决定，整段一起；别处看 `TimelineShot` 的 `voice`，不要另外判断；一句录音是完整的、只剩一部分，还是不是它，用 `heardAs`。候选上的 `soundNotes` 写明没有说完的。`voice` 是 `video` 时，放 `picture.soundId`，不再放台词的 `speech`；一句话可能说到下一个镜头里去。测试只用程序合成的声音（`test/support/voice.ts`），真人的录音不能放进仓库。
 - 整集预演用 `apps/web/src/preview` 的 `<EpisodePreview>`，放在换镜头时不会重建的地方，例如 `WorkspaceLayout` 的 `footer`。**播放不能换页面选中的镜头**：换了的话，手边的付费按钮会变成另一个镜头的，点下去就花错钱。`onShotChange` 只在人自己选的时候调用；页面要标出正在放哪个，用 `usePlayingShot`，样子要和选中分得清。播放器（`player.ts`）不依赖 React，以声卡的时钟为准；视频一直静音，配音和视频自己的声音都由 `cues.ts` 列出、`sounds.ts` 放。改了它，跑 `e2e/preview-playback.test.ts`，它从外面量换镜头晚了多少、声音和画面差多少，机器很忙时不准，要单独跑（GitHub 上带 `@单独跑` 标记的不和别的一起跑，再有这样的测试也加上）；再用 `PREVIEW_LONG=1` 跑 `e2e/preview-long.test.ts`，看 60 个镜头时内存会不会涨。别的页面要打开全屏的预演，用 `useFullPreview`，写明从哪个时间开始：顶栏的总是从头，窄条和抽屉放大时接着现在的位置。页面里有这一集的窄条或抽屉时，它会先让那里停下，关掉后让那里停在看到的地方。
+- 成片（[ADR 0024](docs/adr/0024-final-cut-follows-one-plan.md)）：
+  - 每一刻看到什么、听到什么，只由 `packages/shared/src/final-cut.ts` 的 `planFinal` 算，预览和导出都照它做，不要在别处另算。加了新的设置：写进 `finalFields` 和 `DEFAULT_FINAL_SETTINGS`，读以前存下的由 `completeSettings` 补上；再写进计划，两边都要做到。
+  - 裁切由 `applyCuts` 做，`/api/episodes/:id/timeline` 已经裁过，`/api/episodes/:id/final` 里的没有裁过，页面照着正在改的设置算。能裁多少用 `trimLimits`，不能裁到台词。
+  - 字幕断行在 `caption.ts`，字宽取自字体；不能用分词，也不能用别的各处可能不一样的东西。换了字体要重新取字宽。画图在 `packages/media/src/caption.ts`，网页用 `/api/captions` 拿到的和导出叠上去的是同一张。不要为了画图放开 SVG（`image.ts`）。
+  - 上传的音乐和录音都经过 `uploads.ts` 的 `storeUpload`。音乐的文件头正好 44 字节，网页的 `preview/music.ts` 靠它按位置读。
+  - 成片页改了什么，正在放的预览马上换上（`revision`）；别处改的仍然等人点，时长变了的先停下。字幕、音乐和渐变要和正在放的画面用同一份计划。停着时不盖黑，不然看不到裁在哪里。
+  - 裁切跟着候选走，换了候选就不用，用 `unusedCutOf` 写明；换回来还在。
 - 示例作品的内容和建法在 `apps/api/src/samples`，网页第一次打开时的按钮（`POST /api/samples`）和 `npm run demo:create` 用同一份，都走平常的接口，不直接写库。
 - 示例作品的插画和“模拟画面”的标记由 `apps/worker/art` 里的程序画出，画好的图片提交进仓库。不要直接改图片：改程序，再执行 `npm run demo:draw`（用 Playwright 的 Chromium），把图片一起提交。只用自己写的画法，不放第三方图片。
 - 模拟视频（`packages/models/src/simulated`）和真的供应商一样，只从提示词得知每张图是什么。改了提示词的拼法，`simulated-direction.test.ts` 会查出它看不懂的地方。

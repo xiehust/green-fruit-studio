@@ -13,7 +13,7 @@ import type { HeardLine } from '@green-fruit/shared';
 import { type Context, isDatabaseError, messageOf } from './context.ts';
 
 /** 算法改了，结果会不一样时加 1，以前的视频会重新比。 */
-const VERSION = 1;
+const VERSION = 2;
 /** 暂时做不成时，隔多久再试，例如磁盘满了。 */
 const RETRY_MS = 60_000;
 
@@ -102,6 +102,7 @@ const notHeard = ({ id, speech }: SentLine): HeardLine => ({
   endMs: 0,
   alike: 0,
   missedMs: 0,
+  foundAlike: 0,
 });
 
 interface Heard {

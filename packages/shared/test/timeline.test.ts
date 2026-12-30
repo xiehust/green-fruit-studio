@@ -152,7 +152,13 @@ function made(...plan: [number, ...[number, number][]][]) {
     problem: '',
     shots: shots.map(({ id, durationMs }) => ({ id, durationMs })),
     heard: shots.flatMap(({ lines }) =>
-      lines.map(({ id, ...line }) => ({ lineId: id, ...line, alike: 0.9, missedMs: 0 })),
+      lines.map(({ id, ...line }) => ({
+        lineId: id,
+        ...line,
+        alike: 0.9,
+        missedMs: 0,
+        foundAlike: 0.9,
+      })),
     ),
   };
   const now = shots.map(({ lines, ...shot }) => ({
@@ -195,6 +201,11 @@ test('不像、还没有比、模拟的、没有台词、没有视频，都用�
   expect(why({ heard: heard(1, { missedMs: 500 }) })).toBe('partial');
   expect(why({ heard: heard(1, { alike: 0.5, missedMs: 900 }) })).toBe('partial');
   expect(why({ heard: heard(1, { alike: 0.2, missedMs: 2000 }) })).toBe('unmatched');
+  // 同一个人重新念的，碰巧有几处像：不说是没有说完。
+  expect(why({ heard: heard(1, { alike: 0.5, missedMs: 900, foundAlike: 0.7 }) })).toBe(
+    'unmatched',
+  );
+  expect(why({ heard: heard(1, { missedMs: 900, foundAlike: undefined }) })).toBe('unmatched');
   expect(why({ heard: heard(1, { missedMs: 400 }) })).toBe('video');
   expect(why({ problem: '文件找不到' })).toBe('unknown');
   expect(why({ heard: null })).toBe('checking');

@@ -156,7 +156,7 @@ export const shotTools: Tool[] = [
     name: 'read_shot',
     title: '看一个镜头',
     description:
-      '看一个镜头的全部内容和 version、每句台词的配音、有哪些候选和它们过期没有、现在会发出去的提示词，以及不能生成的原因。改镜头和选候选之前先读。',
+      '看一个镜头的全部内容和 version、每句台词的配音、有哪些候选和它们过期没有、现在会发出去的提示词，不能生成的原因 problems，和生成之前要留意的 notes。改镜头和选候选之前先读。',
     input: z.strictObject({ shotId: z.uuid() }),
     run: async ({ call }, { shotId }) => {
       const shot = await call<Shot>('GET', `/api/shots/${shotId}`);
@@ -235,6 +235,9 @@ export const shotTools: Tool[] = [
             })),
           moreCandidates: Math.max(0, jobs.candidates.length - 8),
           problems: preview.problems.map((problem) => cut(problem, 200)),
+          ...(preview.notes.length > 0
+            ? { notes: preview.notes.slice(0, 6).map((note) => cut(note, 200)) }
+            : {}),
           videoModel: preview.modelLabel,
           prompt: preview.request && cut(preview.request.prompt, 1500),
         },

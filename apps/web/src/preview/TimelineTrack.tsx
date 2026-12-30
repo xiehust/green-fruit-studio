@@ -1,6 +1,7 @@
 import {
   type AspectRatio,
   type EpisodeTimeline,
+  type FinalMusic,
   SHOT_SIZE_LABELS,
   TIMELINE_STATE_LABELS,
   type TimelineShot,
@@ -30,6 +31,7 @@ export function TimelineTrack({
   isPlaying,
   detail,
   onSeek,
+  music,
 }: {
   timeline: EpisodeTimeline;
   /** 最新的进度，可能比正在放的清单新。 */
@@ -43,6 +45,8 @@ export function TimelineTrack({
   /** plain 只有颜色和场，全屏时用；shots 是镜头的画面；lines 还有场和台词。 */
   detail: 'plain' | 'shots' | 'lines';
   onSeek: (ms: number, isDragging: boolean) => void;
+  /** 背景音乐放到哪里，在最下面画一条。 */
+  music: FinalMusic | null;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const track = useRef<HTMLDivElement>(null);
@@ -97,7 +101,12 @@ export function TimelineTrack({
   };
   const shot = shots[shotIndex];
   return (
-    <div className="timeline" data-detail={detail} ref={scroller}>
+    <div
+      className="timeline"
+      data-detail={detail}
+      data-music={music !== null || undefined}
+      ref={scroller}
+    >
       <div
         ref={track}
         className="timeline-track"
@@ -144,6 +153,7 @@ export function TimelineTrack({
             style={place(one)}
           />
         ))}
+        {music && <div className="timeline-music" style={place(music)} title="背景音乐" />}
         <div ref={head} className="timeline-head" />
       </div>
     </div>
