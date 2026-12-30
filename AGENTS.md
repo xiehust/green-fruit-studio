@@ -152,6 +152,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 每一刻看到什么、听到什么，只由 `packages/shared/src/final-cut.ts` 的 `planFinal` 算，预览和导出都照它做，不要在别处另算。加了新的设置：写进 `finalFields` 和 `DEFAULT_FINAL_SETTINGS`，读以前存下的由 `completeSettings` 补上；再写进计划，两边都要做到。
   - 裁切由 `applyCuts` 做，`/api/episodes/:id/timeline` 已经裁过，`/api/episodes/:id/final` 里的没有裁过，页面照着正在改的设置算。能裁多少用 `trimLimits`，不能裁到台词。
   - 字幕断行在 `caption.ts`，字宽取自字体；不能用分词，也不能用别的各处可能不一样的东西。换了字体要重新取字宽。画图在 `packages/media/src/caption.ts`，网页用 `/api/captions` 拿到的和导出叠上去的是同一张。不要为了画图放开 SVG（`image.ts`）。
+  - agent 能放主人电脑上的一段音乐（`edit_final` 的 `music.file`）：文件由 `gfs mcp` 用 `owner-file.ts` 的 `readOwnerMusic` 读，和这一步一起经 `door.ts` 的 `/tools/:name/file` 交过来，再走网页上传的同一个接口，不另写核对的规矩。编号从内容算出（`final.ts` 的 `idOf`），所以同一个文件不会存两份。
   - 上传的音乐和录音都经过 `uploads.ts` 的 `storeUpload`。音乐的文件头正好 44 字节，网页的 `preview/music.ts` 靠它按位置读。
   - 成片页改了什么，正在放的预览马上换上（`revision`）；别处改的仍然等人点，时长变了的先停下。字幕、音乐和渐变要和正在放的画面用同一份计划。停着时不盖黑，不然看不到裁在哪里。
   - 导出：接口在 `routes/exports.ts`，活由后台的 `apps/worker/src/exports.ts` 做，编码在 `packages/media/src/export-video.ts`，混音在 `mix.ts`。不进 `jobs`，不花钱。只照 `exports.plan`（`ExportPlan`）做，不读现在的内容；计划里加了会影响画面和声音的，要让 `compareExports` 说得出哪里不一样。改了画面或声音的做法，跑 `e2e/final-export.test.ts`，它把导出来的和预览逐帧比。
@@ -188,8 +189,8 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 新加的表照别的表一样，在迁移里调用 `watch_changes`，类别用 `agent`；右边一栏和“去看”靠它马上更新，不定时读取。主人在看哪里由 `viewing.ts` 记在内存里，只在 `studio_status` 里给，而且只给主人自己的。
   - 插件在 `plugins/green-fruit`，Claude Code 和 Codex 用同一份。里面有两个 skill：`green-fruit-novel` 把小说改成剧本，到存进 studio 为止；`green-fruit-studio` 从剧本往后做。两份的 `description` 要分得清谁先谁后，改了其中一份就把另一份也看一遍。`SKILL.md` 只写怎样做、什么时候停下来等主人，细节放 `references`，怎样调用写在工具自己的说明里，不写两遍；每次改了插件，`plugin.json` 的 `version` 要加，不然更新不会生效。`.mcp.json` 里不写 `${…}`，Codex 不展开它；接不上时由那段 `sh` 自己回答为什么，靠 `apps/cli/src/mcp.ts` 在不在认出旧版，所以这个文件不能改名。Codex 只等 MCP 服务一秒，慢的电脑光启动 Node 就不止，所以 `gfs mcp` 先由 `mcp.sh` 应答 Codex 的头两问，再换成 Node：回答是打包时真的问一遍存下的，`mcp.sh` 里不拼别的内容，只认 Codex 的写法和一个协议版本。`test/agents` 里的 Codex 换了版本，写法或协议变了，那里的测试会不过，因为给它的 Node 故意慢 3 秒，要照新的改。Node 那边，`gfs mcp` 在 `main.ts` 里单独走，不加载别的命令；用旧协议的，`mcp.ts` 先自己应答“你好”和工具清单（读 `agent-tools.jsonl`），答完才加载 MCP 的程序库，由 `mcp-server.ts` 接手，所以 `mcp.ts` 里不能导入任何程序库；改了工具之后，用 `npx vitest run apps/cli/test/mcp.test.ts -u` 重新生成 `agent-tools.jsonl`。改了工具、插件或 `gfs mcp`，先 `npm ci --prefix test/agents`，再跑 `npm run test:agents`：它用真的两家接假的模型，从剧本做到导出。新的命令和设置也写进 `docs/install.md`，网页上的在 `AgentSetup.tsx`。
   - 不花钱、agent 也能做的事，网页上缺了条件时写明可以让它做，照着 `AgentCanSplit`；从代码启动的没有给它用的门（`canConnect`），就不写。
-  - `gfs mcp`（`apps/cli/src/mcp.ts` 和 `mcp-server.ts`）只转发，不放规矩；标准输出只能有 MCP 的内容。例外是启动 studio，和 `apps/cli/src/novel` 里读小说、核对笔记和剧本的四个工具（[ADR 0027](docs/adr/0027-novels-are-adapted-by-the-agent.md)），它们自己做：
-    - 都只读，不能加会写文件的。主人的文件只用 `owner-file.ts` 的 `readOwnerFile` 读，不要另外开文件；放宽它能读的位置和格式之前先问主人。
+  - `gfs mcp`（`apps/cli/src/mcp.ts` 和 `mcp-server.ts`）只转发，不放规矩；标准输出只能有 MCP 的内容。例外是启动 studio，和 `apps/cli/src/novel` 里读小说、核对笔记和剧本的四个工具（[ADR 0027](docs/adr/0027-novels-are-adapted-by-the-agent.md)），它们自己做；放进成片的音乐也由它读（`withMusic`），读完交给 studio，能不能放由 studio 决定：
+    - 都只读，不能加会写文件的。主人的文件只用 `owner-file.ts` 的 `readOwnerFile` 和 `readOwnerMusic` 读，不要另外开文件；放宽它能读的位置和格式之前先问主人。
     - 认章节的规则在 `headings.ts`（一行像不像标题）和 `chapters.ts`（前后接不接得上）。认不出一种新写法时，在 `novel-chapters.test.ts` 加一条再改；正则只看 60 个字以内的行。
     - skill 里教的剧本写法、笔记的写法，要和这里认的一样，`plugin.test.ts` 会把说明里的例子真的核对一遍。
     - 核对剧本用的是真的拆剧本的程序，不另写一份规则。只有多长是自己估的，依据写在 `script-check.ts`；改了要拿真的拆好、改好时长的几集重新量。

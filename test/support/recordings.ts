@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runFfmpeg } from '@green-fruit/media';
 
-type Format = 'wav' | 'mp3' | 'm4a';
+type Format = 'wav' | 'mp3' | 'm4a' | 'flac';
 
 /** 一段能听到声音的录音。默认和手机一样是立体声，带着地点信息。 */
 export async function makeRecording({

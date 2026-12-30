@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { Readable } from 'node:stream';
 import { expect } from 'vitest';
 import { readResult, type Said } from './agent-result.ts';
 import type { Studio } from './studio.ts';
@@ -10,8 +12,21 @@ export async function connectAgent({ app }: Studio, client = 'claude-code') {
     name: string,
     input: object = {},
     callId: string = crypto.randomUUID(),
+    /** 像插件一样，一起交一个文件。 */
+    file?: { name: string; content: Buffer },
   ): Promise<Said<T>> =>
-    readResult<T>(await app.agentService.runTool(session.id, { callId, name, input }));
+    readResult<T>(
+      await app.agentService.runTool(session.id, {
+        ...{ callId, name, input },
+        file: file
+          ? {
+              name: file.name,
+              sha256: createHash('sha256').update(file.content).digest('hex'),
+              content: Readable.from([file.content]),
+            }
+          : null,
+      }),
+    );
   // biome-ignore lint/suspicious/noExplicitAny: 同上。
   const use = async <T = any>(...args: Parameters<typeof tryUse>): Promise<Said<T>> => {
     const said = await tryUse<T>(...args);

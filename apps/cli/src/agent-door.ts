@@ -1,9 +1,16 @@
+import { createHash } from 'node:crypto';
 import { Agent, type IncomingMessage, request } from 'node:http';
 import { createInterface } from 'node:readline';
 import { text } from 'node:stream/consumers';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { ToolResult, ToolSpec } from '@green-fruit/api/agent';
 import type { AgentHello } from '@green-fruit/shared';
+
+/** 和一步一起交的文件。 */
+export interface AgentFile {
+  name: string;
+  content: Buffer;
+}
 
 /** studio 没有在运行，或者还没有打开给 agent 用的门。 */
 export class DoorClosedError extends Error {}
@@ -47,17 +54,19 @@ export class AgentDoor {
     client: { name: string; version: string },
     name: string,
     input: unknown,
+    file?: AgentFile,
   ): Promise<ToolResult> {
     const callId = crypto.randomUUID();
+    const path = `/tools/${encodeURIComponent(name)}${file ? '/file' : ''}`;
+    const about = file && {
+      file: { name: file.name, sha256: createHash('sha256').update(file.content).digest('hex') },
+    };
     const deadline = Date.now() + REOPEN_WITHIN_MS;
     for (let isFirst = true; ; isFirst = false) {
       try {
         const sessionId = await this.#open(client);
-        const { status, content } = await this.#send('POST', `/tools/${encodeURIComponent(name)}`, {
-          sessionId,
-          callId,
-          input,
-        });
+        const call = { sessionId, callId, input, ...about };
+        const { status, content } = await this.#send('POST', path, call, file?.content);
         if (status === 200) return content as ToolResult;
         // 门重新打开过，它不认识原来的连接了。
         if (status !== 404) throw new Error((content as { message?: string }).message);
@@ -108,15 +117,17 @@ export class AgentDoor {
     return sessionId;
   }
 
-  async #send(method: string, path: string, body?: object) {
-    const response = await this.#request(method, path, body);
+  async #send(method: string, path: string, body?: object, file?: Buffer) {
+    const response = await this.#request(method, path, body, file);
     return {
       status: response.statusCode ?? 0,
       content: JSON.parse(await text(response)) as unknown,
     };
   }
 
-  #request(method: string, path: string, body?: object): Promise<IncomingMessage> {
+  /** 带文件时，第一行是 body，换行之后是文件的内容，见接口服务的 door.ts。 */
+  #request(method: string, path: string, body?: object, file?: Buffer): Promise<IncomingMessage> {
+    const type = file ? 'application/octet-stream' : 'application/json';
     const { promise, resolve, reject } = Promise.withResolvers<IncomingMessage>();
     const sent = request(
       {
@@ -124,7 +135,7 @@ export class AgentDoor {
         method,
         path,
         agent,
-        headers: { host: 'studio', ...(body ? { 'content-type': 'application/json' } : {}) },
+        headers: { host: 'studio', ...(body ? { 'content-type': type } : {}) },
       },
       resolve,
     );
@@ -133,7 +144,9 @@ export class AgentDoor {
       if (path !== '/sessions') sent.destroy(new Error('等了太久没有回答'));
     });
     sent.on('error', reject);
-    sent.end(body ? JSON.stringify(body) : undefined);
+    const head = body && JSON.stringify(body);
+    if (file) sent.write(`${head}\n`);
+    sent.end(file ?? head);
     return promise;
   }
 }

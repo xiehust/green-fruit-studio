@@ -199,6 +199,73 @@ test('台词的声音：主人听过说对，agent 换成只放视频自己的�
   expect(await read()).toMatchObject({ voice: 'files', plays: 'files' });
 });
 
+test('放主人电脑上的音乐：要他说过；和他自己上传的一样；同一个文件不重复存；没做成时什么都不留', async () => {
+  const { episode, work } = await me.newReadyShot({ texts: ['走吧。'] });
+  const file = { name: '雨夜.flac', content: await makeRecording({ format: 'flac', seconds: 3 }) };
+  const put = async (music: object, { words = '用这段，可以放', given = file, more = {} } = {}) =>
+    agent.tryUse(
+      'edit_final',
+      {
+        ...{ episodeId: episode.id, version: (await view(episode.id)).cut.version },
+        ...{ owner_words: words, music: { file: given.name, ...music }, ...more },
+      },
+      crypto.randomUUID(),
+      given,
+    );
+  const refuse = async (said: ReturnType<typeof put>, why: string) => {
+    const { isError, text } = await said;
+    expect([isError, text]).toEqual([true, expect.stringContaining(why)]);
+    expect((await view(episode.id)).musics).toEqual([]);
+    expect((await view(episode.id)).cut.version).toBe(1);
+  };
+  await refuse(put({}, { words: '' }), '先问他');
+  await refuse(put({}, { words: '……' }), '先问他');
+  await refuse(put({ musicId: crypto.randomUUID() }), '只能填一个');
+  await refuse(put({}, { more: { version: 7 } }), '重新读一遍最新的');
+  // 不是声音的、太短的，和网页上传时一样不收；存进去之后才发现不行的，也退回去。
+  const bad = { name: 'a.mp3', content: Buffer.from('ID3 不是音乐') };
+  await refuse(put({}, { given: bad }), '不是能识别的音乐。请上传 WAV、MP3、M4A 或 FLAC');
+  const short = { name: 'a.wav', content: await makeRecording({ seconds: 0.4 }) };
+  await refuse(put({}, { given: short }), '音乐太短');
+  await refuse(put({ fromSeconds: 30 }), '这段音乐只有 3 秒');
+  // 旧的插件不会读文件。
+  const plain = {
+    episodeId: episode.id,
+    version: 1,
+    owner_words: '可以',
+    music: { file: '/a.mp3' },
+  };
+  await refuse(agent.tryUse('edit_final', plain), '没有收到音乐文件');
+
+  const done = await put({ volume: 25 });
+  expect([done.isError, done.text]).toEqual([false, expect.stringContaining('从哪里来')]);
+  const [music, ...others] = (await view(episode.id)).musics;
+  expect([music, others]).toMatchObject([{ name: '雨夜', durationMs: 3000 }, []]);
+  expect((await view(episode.id)).cut.music).toEqual({
+    ...{ musicId: music?.id, fromMs: 0, volume: 25, ducks: true, fadesOut: true },
+  });
+  const step = await last(work.id);
+  expect(step).toMatchObject({
+    ...{ summary: '改了成片的音乐，放进了你电脑上的“雨夜”', undo: 'yes', quote: '用这段，可以放' },
+  });
+  const sound = await me.send('GET', `/api/media/${music?.mediaId}`);
+  expect([sound.statusCode, sound.headers['content-type']]).toEqual([200, 'audio/wav']);
+
+  // 换个名字再交一次，还是那一段。换到别的集也是。
+  const renamed = await put({ volume: 60, ducks: false }, { given: { ...file, name: 'b.flac' } });
+  expect(renamed.isError).toBe(false);
+  expect((await view(episode.id)).musics).toEqual([music]);
+  expect((await view(episode.id)).cut.music).toMatchObject({ musicId: music?.id, ducks: false });
+  const latest = await last(work.id);
+  expect((await undo(latest.id)).statusCode).toBe(200);
+  expect((await undo(step.id)).statusCode).toBe(200);
+  expect((await view(episode.id)).cut.music).toBeNull();
+  // 和主人自己上传的一样能删，删了之后还能再放。
+  expect((await me.send('DELETE', `/api/musics/${music?.id}`)).statusCode).toBe(204);
+  expect((await put({})).isError).toBe(false);
+  expect((await view(episode.id)).musics).toHaveLength(1);
+});
+
 test('标识只能打开；没有音乐、版本对不上、没有要改的，都写明怎么办', async () => {
   const { episode } = await film();
   const edit = (fields: object, version = 1) =>
@@ -256,7 +323,9 @@ test('导出：要主人的原话；还差什么要先说；做好了读得到�
   expect(done.data.exports).toMatchObject([
     { kind: 'video', state: expect.stringContaining('做好了') },
   ]);
-  expect(done.text).toContain('带主人去成片页下载');
+  expect(done.text).toContain(
+    `成片页的“导出”里，点“下载”就能存下来看（studio 的网址后面加 /episodes/${episode.id}/final）`,
+  );
   const again = await agent.tryUse('export_final', ready);
   expect(again.text).toContain('已经导出过一样的一份');
 
@@ -266,7 +335,7 @@ test('导出：要主人的原话；还差什么要先说；做好了读得到�
   });
   const later = await read();
   expect(later.text).toContain('最近一次导出之后又改过，和现在的不一样：字幕的样子变了');
-  expect(later.text).not.toContain('带主人去成片页下载');
+  expect(later.text).not.toContain('点“下载”');
   await agent.use('show_owner', {
     target: { page: 'final', episodeId: episode.id },
     message: '导出好了，请下载',

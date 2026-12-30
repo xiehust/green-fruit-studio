@@ -4,10 +4,11 @@ import { join } from 'node:path';
 import type { ToolResult, ToolSpec } from '@green-fruit/api/agent';
 import { CLIENT_INFO_META_KEY, Server, type ServerContext } from '@modelcontextprotocol/server';
 import { StdioServerTransport, serveStdio } from '@modelcontextprotocol/server/stdio';
-import { AgentDoor, DoorClosedError } from './agent-door.ts';
+import { AgentDoor, type AgentFile, DoorClosedError } from './agent-door.ts';
 import { agentSocketOf, type Home, PROGRAM_ROOT } from './home.ts';
 import { introduce, type Opening } from './mcp.ts';
 import { readLocalTools, readOwnTools, START } from './mcp-tools.ts';
+import { Problem } from './problem.ts';
 
 const NOT_RUNNING =
   'studio 没有在运行，可能是主人停下了它。主人现在要用的话，用 start_studio 启动，再试一次；不确定就先问。';
@@ -22,7 +23,7 @@ const say = (text: string, isError = false): ToolResult => ({
  * 两问已经由 opening 应答，见 mcp.ts。
  *
  * 工具的清单由正在运行的 studio 给，没有在运行时用这一份程序里的，两份平常是同一版。只有启动 studio、和只读主人给的小说
- * 是它自己做的。
+ * 是它自己做的；主人电脑上的音乐也由它读，再和那一步一起交过去。
  */
 export async function serveMcp(home: Home, opening: Opening, ended: Promise<void>): Promise<void> {
   const door = new AgentDoor(agentSocketOf(home));
@@ -61,8 +62,10 @@ export async function serveMcp(home: Home, opening: Opening, ended: Promise<void
         return { ...(await runNovelTool(name, input, home.root)) };
       }
       try {
-        return { ...(await door.call(clientOf(server, context), name, input)) };
+        const given = await withMusic(home, name, input);
+        return { ...(await door.call(clientOf(server, context), name, ...given)) };
       } catch (error) {
+        if (error instanceof Problem) return { ...say(`没有做。${error.message}`, true) };
         if (error instanceof DoorClosedError) return { ...say(NOT_RUNNING, true) };
         console.error(`${name} 没有做成`, error);
         return {
@@ -80,6 +83,22 @@ export async function serveMcp(home: Home, opening: Opening, ended: Promise<void
   await Promise.race([ended, closed]);
   door.close();
   await handle.close().catch(() => {});
+}
+
+/**
+ * 放进成片的音乐在主人的电脑上，由这里读：它由 agent 启动，用的是主人已经给终端的权限，后台的网页服务多半没有。路径只在
+ * 这里用，交给 studio 的是文件名和内容。
+ */
+async function withMusic(
+  home: Home,
+  name: string,
+  input: unknown,
+): Promise<[input: unknown, file?: AgentFile]> {
+  const { music } = (input ?? {}) as { music?: { file?: unknown } | null };
+  if (name !== 'edit_final' || typeof music?.file !== 'string') return [input];
+  const { readOwnerMusic } = await import('./novel/owner-file.ts');
+  const file = await readOwnerMusic(music.file, home.root);
+  return [{ ...(input as object), music: { ...music, file: file.name } }, file];
 }
 
 /** 是哪一家的。只用来显示。新的协议每次请求都带着，旧的只在刚连上时说一次。 */

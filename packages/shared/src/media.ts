@@ -11,6 +11,10 @@ export const RECORDING_FORMATS = 'WAV、MP3 或 M4A';
 /** 选文件时先只列这些。服务器按内容判断，不看扩展名。 */
 export const RECORDING_ACCEPT = '.wav,.mp3,.m4a,audio/wav,audio/mpeg,audio/mp4,audio/x-m4a';
 
+/** 背景音乐另外收 FLAC，没有压坏的音乐多半是它。 */
+export const MUSIC_FORMATS = 'WAV、MP3、M4A 或 FLAC';
+export const MUSIC_ACCEPT = `${RECORDING_ACCEPT},.flac,audio/flac,audio/x-flac`;
+
 export const VIDEO_CONTENT_TYPES = ['video/mp4'] as const;
 export type VideoContentType = (typeof VIDEO_CONTENT_TYPES)[number];
 
