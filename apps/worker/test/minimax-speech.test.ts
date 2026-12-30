@@ -171,10 +171,10 @@ test('定了怎么念：只有这几句可能过期，重配时照着发；台�
     lines: [
       {
         ...at(first),
-        ...{ emotion: 'surprised', speed: 1.15, pitch: 3, volume: 1.4 },
+        ...{ emotion: '惊讶', speed: 1.15, pitch: 3, volume: 1.4 },
         say: '【倒吸一口气】你怎么在这里！',
       },
-      { ...at(second), emotion: 'calm', speed: 0.85 },
+      { ...at(second), emotion: '平静', speed: 0.85 },
     ],
   });
   const expired = await me.shotJobs(shot.id);

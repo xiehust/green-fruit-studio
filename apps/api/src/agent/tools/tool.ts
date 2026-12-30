@@ -92,13 +92,14 @@ export const readTool = <Input extends z.ZodObject>(tool: Omit<ReadTool<Input>, 
 export const writeTool = <Input extends z.ZodObject>(tool: Omit<WriteTool<Input>, 'kind'>): Tool =>
   ({ ...tool, kind: 'write' }) as unknown as Tool;
 
-const quoteText = textSchema().max(
-  AGENT_QUOTE_MAX_LENGTH,
+const quoteText = textSchema().refine(
+  // 不写成 max：每个工具都多写一遍，太占地方。说明里已经写了只抄一两句。
+  ({ length }) => length <= AGENT_QUOTE_MAX_LENGTH,
   `主人的原话最多 ${AGENT_QUOTE_MAX_LENGTH} 个字，只抄最要紧的一两句`,
 );
 const REQUIRED_QUOTE =
   '主人让你这样做的原话，逐字抄一两句，不要自己编。主人没有明确说过，就先去问，不要调用';
-const OPTIONAL_QUOTE = '主人让你这样做的原话，逐字抄。没有说过就不填';
+const OPTIONAL_QUOTE = '主人说要这样做的原话，逐字抄一两句；没有说过就不填';
 
 /** 实际收的参数。会改东西的都多一个“主人的原话”。 */
 export function inputOf(tool: Tool): z.ZodObject {
