@@ -1,5 +1,7 @@
 # Amazon Bedrock 上的图片模型
 
+**已经不用了**：主人 2026-12-30 决定换成 [MiniMax](minimax-api.md#图片定稿和画面稿)，代码也去掉了。留着是因为三视图的版式、底图和裁法都是照这里试出来的。
+
 查于 2026-12-29。结论：**角色用 Control Structure，地点用 Style Guide，换颜色用 Search and Recolor**，都是 Stability 的，0.07 美元一张，区域 us-west-2。它们都会在 **2027-05-09** 停用，在那之前要换别家。
 
 来源：Bedrock 官方文档的 [Stability 图片服务](https://docs.aws.amazon.com/bedrock/latest/userguide/stable-image-services.html)、各模型的介绍卡片、公开的价格表。标“实测”的是用真接口试出来的，一共花了约 2.8 美元，后两轮是用这个程序从界面上点的。

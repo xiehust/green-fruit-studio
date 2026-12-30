@@ -186,8 +186,8 @@ test.concurrent('包里有许可证和迁移，没有测试、密钥和打包的
   ]) {
     expect(licenses).toContain(text);
   }
-  // 词表是从 CLIP 拿来的，不是 npm 的包。
-  expect(licenses).toContain('Copyright (c) 2021 OpenAI');
+  // 字幕的字体是下载来的，不是 npm 的包。
+  expect(licenses).toContain('Copyright 2014-2021 Adobe');
 });
 
 test.concurrent('家目录是一个链接：照样装好，启动得了；删掉一部分能补上，别的一版不会混进来', async () => {
