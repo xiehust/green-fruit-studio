@@ -222,10 +222,16 @@ function describe(platform: Platform, built: Built): string {
     node_bytes: node?.bytes,
     node_kb: kb('node'),
     postgres_url: postgres?.url,
+    postgres_mirrors: tools.postgres.files[platform][0]?.mirrors.join(' '),
+    postgres_sha256: postgres?.sha256,
     postgres_bytes: postgres?.bytes,
     postgres_kb: kb('postgres'),
     ffmpeg_urls: urls('ffmpeg')
       .map((one) => one.url)
+      .join(' '),
+    // 和 ffmpeg_urls 一一对应：校验值，大小。
+    ffmpeg_checks: urls('ffmpeg')
+      .map((one) => `${one.sha256} ${one.bytes}`)
       .join(' '),
     ffmpeg_bytes: sum,
     ffmpeg_kb: kb('ffmpeg'),

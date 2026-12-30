@@ -7,6 +7,7 @@ import { type Home, PROGRAM_ROOT } from './home.ts';
 import { readLocal } from './local-web.ts';
 import { isStudioLocked, lockStudio } from './lock.ts';
 import { lastLines, logPath, openLog, readFrom, sizeOf } from './logs.ts';
+import { refuseIfMoved } from './moved.ts';
 import { checkSocketPath, hasPostgres } from './postgres.ts';
 import { messageOf, Problem } from './problem.ts';
 import { isAlive, waitForExit } from './processes.ts';
@@ -50,6 +51,7 @@ export async function start(
   } = {},
 ): Promise<State> {
   requireInstalled(home);
+  refuseIfMoved(home);
   checkSocketPath(home);
   if (!hasPostgres(home)) {
     throw new Problem(`${home.tools} 里缺了数据库的程序。执行 gfs setup 会补上，作品不受影响`);

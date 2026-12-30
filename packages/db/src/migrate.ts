@@ -83,9 +83,12 @@ async function migrate(db: Kysely<Database>, chosen: Record<string, Migration>) 
 
 /** 数据库里执行过、这份程序却不认识的迁移：数据库被更新的程序升级过。空的数据库返回空数组。 */
 export async function findUnknownMigrations(db: Kysely<Database>): Promise<string[]> {
-  const applied = await readAppliedMigrations(db);
-  return applied.filter((name) => !(name in migrations));
+  return unknownAmong(await readAppliedMigrations(db));
 }
+
+/** 这几条里，这份程序不认识的。备份里只记了名字，还没有数据库可以问。 */
+export const unknownAmong = (names: string[]): string[] =>
+  names.filter((name) => !(name in migrations));
 
 /** 这个数据库执行过哪些迁移，按执行的先后。 */
 export async function readAppliedMigrations(db: Kysely<Database>): Promise<string[]> {
