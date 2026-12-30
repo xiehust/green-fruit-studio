@@ -151,11 +151,15 @@ test('太频繁时回到排队，过一会儿自动再试，发的还是同一�
 
 test('限流一直不好，过了 10 分钟就结束，没有扣费', async () => {
   await chooseImages(me);
-  minimax.next('images', LIMITED, 2);
+  minimax.next('images', LIMITED, 100);
   const { images } = await newLook();
   const [job] = ofKind(await images.generate(), 'image');
   start();
-  await expect.poll(() => minimax.drawn.length).toBe(1);
+  // 等第一次拒绝记下来再改，不然会被它盖掉。
+  const since = async () =>
+    (await studio.db.selectFrom('jobs').select('refused_since').executeTakeFirstOrThrow())
+      .refused_since;
+  await expect.poll(since).not.toBeNull();
   await studio.pool.query(`update jobs set refused_since = now() - interval '11 minutes'`);
   const failed = await wait(job, 'failed');
   expect(failed).toMatchObject({ costState: 'released', costCents: 0 });
