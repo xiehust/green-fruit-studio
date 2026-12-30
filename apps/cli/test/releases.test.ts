@@ -34,9 +34,15 @@ globalThis.fetch = async (url, options) => {
   if (!String(url).startsWith('https://')) return real(url, options);
   console.log('问了 ' + url);
   const answer = answers[url];
-  if (answer === undefined) return new Response('', { status: 404 });
-  if (answer.file) return new Response((await openAsBlob(answer.file)).stream());
-  return Response.json(answer);
+  const said =
+    answer === undefined
+      ? new Response('', { status: 404 })
+      : answer.file
+        ? new Response((await openAsBlob(answer.file)).stream())
+        : answer.page
+          ? new Response(answer.page)
+          : Response.json(answer);
+  return Object.defineProperty(said, 'url', { value: answer?.movedTo ?? url });
 };`,
   );
   const program = join(home.programs, await versionOf(home), 'apps/cli/src/main.ts');
@@ -79,6 +85,16 @@ test('查有没有新版，下载，核对，更新；内容不对、不是从�
   const elsewhere = await updateFrom(home, latestOf(NEW, { url: 'https://example.com/a.tar' }));
   expect([elsewhere.code, elsewhere.output]).toEqual([1, expect.stringContaining('内容不对')]);
   expect(elsewhere.output).not.toContain('example.com');
+  const outside = `${assetUrl('v2', '')}../../../../../other/repo/releases/download/v2/a.tar`;
+  const climbed = await updateFrom(home, latestOf(NEW, { url: outside }));
+  expect([climbed.code, climbed.output]).toEqual([1, expect.stringContaining('内容不对')]);
+  const page = await updateFrom(home, { [LATEST]: { page: '<html>请先登录</html>' } });
+  expect([page.code, page.output]).toEqual([1, expect.stringContaining('网站给的内容不对')]);
+  expect(page.output).not.toContain('Unexpected token');
+  const moved = await updateFrom(home, {
+    [LATEST]: { ...latestOf(NEW)[LATEST], movedTo: 'http://example.com/latest.json' },
+  });
+  expect([moved.code, moved.output]).toEqual([1, expect.stringContaining('没有加密的地址')]);
   const wrong = await updateFrom(
     home,
     { ...latestOf(NEW, { sha256: '0'.repeat(64) }), [url]: { file: archive } },

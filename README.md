@@ -6,14 +6,14 @@
 
 ![一个镜头的两个候选并排比较，旁边是角色和地点的定稿](docs/images/shot.jpg)
 
-图里是示例作品，画面是模拟的，没有花钱。
+图里是示例作品，画面是模拟的，没有花钱。装好之后第一次打开，点“建两部示例作品”，一两分钟就有了。
 
 ## 装起来，说第一句话
 
 Mac（macOS 13.5 以上）和 Linux 都能装，不用 Docker，不用管理员密码。打开“终端”，执行：
 
 ```sh
-curl -fLO https://github.com/xiehust/green-fruit-studio/releases/latest/download/install.sh && sh install.sh
+d=$(mktemp -d) && curl -fL --proto '=https' -o $d/install.sh https://github.com/xiehust/green-fruit-studio/releases/latest/download/install.sh && sh $d/install.sh
 ```
 
 它先写明要装到哪里、下载多少，你同意了才动手，最后请你设一个登录网页的用户名和密码。然后接上 agent，用哪一家就执行哪两条：

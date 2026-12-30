@@ -213,6 +213,7 @@ async function main(args: string[]): Promise<number> {
         files: { type: 'string' },
         yes: { type: 'boolean', short: 'y' },
         check: { type: 'boolean' },
+        older: { type: 'boolean' },
       });
       refuseRoot();
       requireInstalled(home);
@@ -221,6 +222,7 @@ async function main(args: string[]): Promise<number> {
       const chosen = {
         files: values.files as string | undefined,
         yes: values.yes === true,
+        older: values.older === true,
         confirm: confirmer(values.yes),
         ...WAITING,
       };
@@ -329,7 +331,8 @@ const confirmer = (yes: unknown) => async (question: string) => {
 
 function reportUpdated(updated: Awaited<ReturnType<typeof update>>): number {
   if (!updated) return 0;
-  console.log(`\n更新好了，现在是 ${updated.version}。更新之前的备份在 ${updated.backup}\n`);
+  const done = updated.isOlder ? '换回旧的一版了' : '更新好了';
+  console.log(`\n${done}，现在是 ${updated.version}。换之前的备份在 ${updated.backup}\n`);
   if (updated.state) showAddress(updated.state);
   else console.log('启动：gfs start');
   return 0;

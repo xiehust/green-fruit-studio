@@ -34,6 +34,7 @@ usage() {
                     从 Docker 版搬过来，写旧的代码目录。旧的要先停下，不会改动它
   --ignore-missing  搬过来时，旧的里面少了图片或视频、密钥解不开，也照样搬
   --yes             不再问，直接装。这时密码从标准输入读一行
+  --older           已经装着更新的一版时，也换成这一版。不写就停下
 
 装在 ~/.green-fruit。要装在别处：export GREEN_FRUIT_HOME=/完整/路径
 HELP
@@ -46,6 +47,7 @@ username=''
 only_urls=''
 from_docker=''
 ignore_missing=''
+older=''
 while [ $# -gt 0 ]; do
   case $1 in
     --package | --files | --username | --from-docker)
@@ -59,6 +61,7 @@ while [ $# -gt 0 ]; do
       shift 2
       ;;
     --yes | -y) yes=1 && shift ;;
+    --older) older=1 && shift ;;
     --ignore-missing) ignore_missing=1 && shift ;;
     --urls) only_urls=1 && shift ;;
     --help | -h) usage && exit 0 ;;
@@ -198,12 +201,16 @@ fi
 # ── 下载 ─────────────────────────────────────────────────────────
 
 megabytes() { say "$((($1 + 1048575) / 1048576)) MB"; }
+# http 是网站回答的状态码，只有 curl 说得出来。
+http=''
 # 从 $1 下载，接着上次的下。$2 不为空时后面还有地址可以换：太忙、太慢都不等。最后一个再慢也等。
 get() {
   if command -v curl >/dev/null 2>&1; then
     if [ -n "$2" ]; then set -- "$1" 20000 0; else set -- "$1" 1 3; fi
-    curl -fL --proto '=https' --retry "$3" --retry-max-time 60 --connect-timeout 30 \
-      --speed-time 60 --speed-limit "$2" --progress-bar -C - -o "$target.part" "$1"
+    code=0
+    http=$(curl -fL --proto '=https' --retry "$3" --retry-max-time 60 --connect-timeout 30 \
+      --speed-time 60 --speed-limit "$2" --progress-bar -C - -w '%{http_code}' -o "$target.part" "$1") || code=$?
+    return $code
   elif command -v wget >/dev/null 2>&1; then
     wget --https-only --tries=2 -c -T 60 -O "$target.part" "$1"
   else
@@ -256,7 +263,10 @@ fetch() {
     # curl 的 22 和 wget 的 8 是网站回答了错误，curl 的 28 是超时或者太慢。
     case $failed in
       '') why='内容不对，已经删掉' ;;
-      8 | 22) why='网站没有给，可能是太忙' ;;
+      22 | 8)
+        why='网站没有给，可能是太忙'
+        [ "$http" != 404 ] || why='网站说没有这个文件，可能已经撤下了。请重新下载最新的 install.sh'
+        ;;
       28) why='太慢，或者太久没有收到内容' ;;
       *) why='连不上，或者中途断了' ;;
     esac
@@ -324,6 +334,7 @@ if [ -L "$home/programs/current" ] && [ -n "$gfs" ]; then
   set -- update "$package" --sha256 "$package_sha256"
   [ -z "$files" ] || set -- "$@" --files "$(absolute "$files")"
   [ -z "$yes" ] || set -- "$@" --yes
+  [ -z "$older" ] || set -- "$@" --older
   code=0
   if [ -z "$yes" ] && [ ! -t 0 ]; then "$gfs" "$@" </dev/tty || code=$?; else "$gfs" "$@" || code=$?; fi
   # 没有更新成的留着，下次不用再下载。

@@ -429,6 +429,13 @@ ${content} >"$out"`;
   const home = homeAt(join(user, '.green-fruit'));
   expect([readdirSync(home.downloads), readdirSync(home.programs)]).toEqual([[], []]);
 
+  const gone = await install(user, args, {
+    ...options,
+    bin: await brokenNetwork('gone-package-bin', 'printf 404; exit 22'),
+  });
+  expect([gone.code, gone.output]).toEqual([1, expect.stringContaining('网站说没有这个文件')]);
+  expect(gone.output).not.toContain('可能是太忙');
+
   const good = await install(user, args, {
     ...options,
     bin: await brokenNetwork('good-package-bin', fake(`cat "${built.archive}"`)),

@@ -27,10 +27,10 @@
 1. 打开终端，执行这一条：
 
    ```sh
-   curl -fLO https://github.com/xiehust/green-fruit-studio/releases/latest/download/install.sh && sh install.sh
+   d=$(mktemp -d) && curl -fL --proto '=https' -o $d/install.sh https://github.com/xiehust/green-fruit-studio/releases/latest/download/install.sh && sh $d/install.sh
    ```
 
-   前一半下载安装程序，后一半执行它。它认得出这台电脑，自己下载对应的安装包，核对之后再装。
+   它把安装程序下载到一个临时的目录再执行，不动你现在所在的目录。安装程序认得出这台电脑，自己下载对应的安装包，核对之后再装。
 
 2. 它先写明要装到哪里、下载什么、占多少地方，然后问“开始装吗？”。输入 `y` 再按回车才会动手，按别的就什么都不改：
 
@@ -51,7 +51,7 @@
 
 3. 最后请你设一个登录网页用的用户名和密码。密码至少 15 个字符，输入时屏幕上不显示，是正常的；要输入两遍。
 
-看到“装好了”就行了。接下来：[启动](#启动)，再[接上 Claude Code 或 Codex](#接上-claude-code-或-codex)。
+看到“装好了”就行了。接下来：[启动](#启动)，打开网页登录。想先看看做出来是什么样，点“建两部示例作品”，README 里的截图就是它们。然后[接上 Claude Code 或 Codex](#接上-claude-code-或-codex)。
 
 ### 别人给了你两个文件
 
@@ -255,13 +255,14 @@ export GREEN_FRUIT_HOME="$HOME/gf"
 提示“请写明新的安装包”的，是还不会自己下载的旧版。这时和第一次安装一样，再执行一次那一条，它看到已经装过，就会更新：
 
 ```sh
-curl -fLO https://github.com/xiehust/green-fruit-studio/releases/latest/download/install.sh && sh install.sh
+d=$(mktemp -d) && curl -fL --proto '=https' -o $d/install.sh https://github.com/xiehust/green-fruit-studio/releases/latest/download/install.sh && sh $d/install.sh
 ```
 
 别人给了你新的 `install.sh` 和压缩包的，放在同一个目录执行 `sh install.sh`，也一样。
 
 更新时它会核对安装包，停下，自动做一份备份，换成新的，检查网页能不能打开，再启动。一般一两分钟，中途不要关电脑。
 
+- 用以前留下的旧 `install.sh` 或旧安装包执行，会先写明它更旧，再单独问一次。写了 `--yes` 的直接停下，真的要换回旧的，加上 `--older`。
 - **哪一步不成，都会自动换回原来的程序和数据**，再启动，并写明原因。
 - 中途断电或者被强行关掉也没关系：下次 `gfs start` 时会接着做完，或者换回来。
 - 新的一版已经用起来之后，不会再自动换回去。想换回更新之前，自己恢复那份备份。

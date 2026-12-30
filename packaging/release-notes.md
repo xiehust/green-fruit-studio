@@ -3,7 +3,7 @@
 第一次安装和更新都是这一条，在终端里执行：
 
 ```sh
-curl -fLO https://github.com/xiehust/green-fruit-studio/releases/latest/download/install.sh && sh install.sh
+d=$(mktemp -d) && curl -fL --proto '=https' -o $d/install.sh https://github.com/xiehust/green-fruit-studio/releases/latest/download/install.sh && sh $d/install.sh
 ```
 
 它会认出这台电脑，自己下载对应的安装包，核对之后再装。更新之前会自动做一份备份，作品都留着。要准备什么、大约花多少钱、怎样卸掉，见[安装和使用](https://github.com/xiehust/green-fruit-studio/blob/main/docs/install.md)。
