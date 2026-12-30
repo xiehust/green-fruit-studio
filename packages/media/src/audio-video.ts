@@ -224,6 +224,29 @@ export async function extractSound(
   return true;
 }
 
+/** 取声音的一截，另存为 WAV。lengthMs 为 null 时到结尾。fadeMs 是两头渐入渐出多久，切在声音中间时用，不会“咔”一声。 */
+export async function cutSound(
+  path: string,
+  output: string,
+  { offsetMs, lengthMs, fadeMs }: { offsetMs: number; lengthMs: number | null; fadeMs: number },
+  signal?: AbortSignal,
+): Promise<void> {
+  const [fade, length] = [fadeMs / 1000, (lengthMs ?? 0) / 1000];
+  const edges =
+    fadeMs > 0 && lengthMs !== null
+      ? ['-af', `afade=t=in:d=${fade},afade=t=out:st=${Math.max(0, length - fade)}:d=${fade}`]
+      : [];
+  await runFfmpeg(
+    [
+      ...['-ss', String(offsetMs / 1000), ...(lengthMs === null ? [] : ['-t', String(length)])],
+      ...['-protocol_whitelist', 'file', '-i', path, '-map', '0:a:0', '-map_metadata', '-1'],
+      ...[...edges, '-c:a', 'pcm_s16le', '-fflags', '+bitexact', '-f', 'wav'],
+    ],
+    output,
+    signal,
+  );
+}
+
 /** 读出声音的采样，几个声道的交错放。cleans 是用来计算、不是用来听的，去掉很低的杂音。 */
 export async function readSamples(
   path: string,

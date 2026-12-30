@@ -513,7 +513,7 @@ test('主人导出过的一集，不会因为改回去就一起删掉', async ()
   const { id } = await last(workId);
   const url = `/api/episodes/${episodeId}`;
   const { fingerprint } = (await me.send('GET', `${url}/final`)).json();
-  const body = { requestId: crypto.randomUUID(), fingerprint };
+  const body = { requestId: crypto.randomUUID(), kind: 'video', fingerprint };
   expect((await me.send('POST', `${url}/exports`, { body })).statusCode).toBe(201);
   const refused = await undo(id);
   expect([refused.statusCode, refused.json().message]).toEqual([

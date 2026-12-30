@@ -2,6 +2,7 @@ export {
   type AudioVideoInfo,
   convertMusic,
   convertRecording,
+  cutSound,
   DURATION_TOLERANCE_MS,
   describeAudioVideo,
   extractSound,
@@ -18,6 +19,7 @@ export {
   joinPieces,
   type PieceFiles,
   requireFrames,
+  saveTrack,
 } from './export-video.ts';
 export { cropImage, fitImage, inspectImage, UnsuitableImageError } from './image.ts';
 export { limitConcurrency } from './limit.ts';
@@ -33,3 +35,4 @@ export {
 } from './store.ts';
 export { createThumbnails, NoPictureError } from './thumbnail.ts';
 export { type FoundVoices, findVoices, locate, type VoicePlace } from './voice-match.ts';
+export { writeZip, type ZipFile, ZipTooLargeError } from './zip.ts';

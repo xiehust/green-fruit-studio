@@ -211,3 +211,14 @@ export async function requireFrames(path: string, frames: number): Promise<void>
   const found = await probeFrames(path);
   if (found !== frames) throw new Error(`做好的视频有 ${found} 帧，应该是 ${frames} 帧`);
 }
+
+/** 整集的一条声音，存成 WAV。sound 的格式和 joinPieces 一样。大小不动，只压住会爆音的地方。 */
+export const saveTrack = (sound: string, output: string, options: RunOptions): Promise<void> =>
+  encode(
+    [
+      ...['-f', 'f32le', '-ar', '48000', '-ac', '2', '-protocol_whitelist', 'file', '-i', sound],
+      ...['-af', 'alimiter=limit=0.98:attack=5:release=80:level=disabled'],
+      ...['-c:a', 'pcm_s16le', '-f', 'wav', output],
+    ],
+    options,
+  );

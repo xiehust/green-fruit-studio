@@ -132,7 +132,8 @@ export interface MediaFilesTable {
   id: Fixed<string>;
   request_id: Fixed<string>;
   work_id: Fixed<string>;
-  content_type: Fixed<MediaContentType>;
+  /** zip 是导出的素材包。 */
+  content_type: Fixed<MediaContentType | 'application/zip'>;
   byte_size: Fixed<number>;
   /** 图片和视频才有。 */
   width: FixedNullable<number>;

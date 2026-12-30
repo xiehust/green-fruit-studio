@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { expect, type Page, test } from '@playwright/test';
 import sharp from 'sharp';
+import { openZip } from '../test/support/zip.ts';
 import { checkAccessibility, theme } from './accessibility.ts';
 import { buildEpisode } from './episode.ts';
 
@@ -12,7 +13,7 @@ const run = promisify(execFile);
 const preview = (page: Page) => page.getByRole('region', { name: '成片预览' });
 const settings = (page: Page) => page.getByRole('region', { name: '成片的设置' });
 const items = (page: Page) =>
-  settings(page).getByRole('list', { name: '导出过的' }).getByRole('listitem');
+  settings(page).getByRole('list', { name: '导出过的' }).locator('> li');
 
 test('导出 MP4：没有处理好的先问，看得到进度，下载来的和预览里停着的那一帧一样；改过之后写明', async ({
   page,
@@ -81,6 +82,22 @@ test('导出 MP4：没有处理好的先问，看得到进度，下载来的和�
   await settings(page).getByRole('button', { name: '保存' }).click();
   await settings(page).getByRole('tab', { name: '导出' }).click();
   await expect(items(page).first()).toContainText('和现在的不一样：字幕的样子变了');
+  // 再导出一份素材包，两份都在。
+  await settings(page).getByRole('button', { name: '导出素材包' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: '仍然导出' }).click();
+  await expect(items(page)).toHaveCount(2);
+  const pack = items(page).first();
+  await expect(pack).toContainText('素材包');
+  const packLink = pack.getByRole('link', { name: '下载' });
+  await expect(packLink).toBeVisible({ timeout: 120_000 });
+  const [packed] = await Promise.all([page.waitForEvent('download'), packLink.click()]);
+  expect(packed.suggestedFilename()).toMatch(/^导出成片 第1集 素材包 \d{8}-\d{4}\.zip$/);
+  const files = await openZip(await readFile(await packed.path()));
+  expect([...files.keys()].filter((name) => name.startsWith('镜头/')).length).toBeGreaterThan(1);
+  expect(files.has('字幕.srt')).toBe(true);
+  await pack.getByRole('button', { name: /^删掉/ }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: '删掉' }).click();
+  await expect(items(page)).toHaveCount(1);
   await items(page).first().getByRole('button', { name: /^删掉/ }).click();
   await page.getByRole('alertdialog').getByRole('button', { name: '删掉' }).click();
   await expect(items(page)).toHaveCount(0);

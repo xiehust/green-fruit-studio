@@ -1,25 +1,34 @@
 import { createReadStream, existsSync } from 'node:fs';
-import { rename, stat, writeFile } from 'node:fs/promises';
+import { rename, rm, stat, writeFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import {
+  cutSound,
   drawCaption,
   drawLabel,
   encodePiece,
   inspectAudioVideo,
   joinPieces,
-  type MediaStore,
   mixSound,
   requireFrames,
   StorageFullError,
+  saveTrack,
+  writeZip,
+  type ZipFile,
+  ZipTooLargeError,
 } from '@green-fruit/media';
 import {
+  CUE_FADE_MS,
   captionBox,
   type ExportPiece,
   type ExportPlan,
   FRAME_RATE,
   frameAt,
+  type MediaContentType,
+  mediaIdsOf,
   neededBytes,
+  type PackEntry,
+  packEntries,
   piecesOf,
   SPACE_RESERVE,
 } from '@green-fruit/shared';
@@ -32,7 +41,7 @@ const REPORT_MS = 1000;
 const RETRY_MS = 5000;
 /** 开始这么多次都没有一点进展，就不再重来。 */
 const MAX_ATTEMPTS = 3;
-/** 各做到哪里：画面占大头，之后混声音、接起来。 */
+/** 各做到哪里：画面占大头，之后混声音、接起来或者打包。 */
 const PIECES_SHARE = 0.95;
 const SOUND_SHARE = 0.02;
 /** 用一半的处理器，另一半留给网页和别的任务。 */
@@ -42,6 +51,8 @@ type Exporting = Pick<Context, 'db' | 'media' | 'signal'>;
 interface ExportRow {
   id: string;
   work_id: string;
+  kind: 'video' | 'pack';
+  created_at: Date;
   plan: ExportPlan;
   attempts: number;
 }
@@ -100,7 +111,7 @@ async function exportNext(context: Exporting): Promise<void> {
   const { db, media, signal } = context;
   const row = await db
     .selectFrom('exports')
-    .select(['id', 'work_id', 'plan', 'attempts'])
+    .select(['id', 'work_id', 'kind', 'created_at', 'plan', 'attempts'])
     .where('status', 'in', ['queued', 'running'])
     .orderBy('created_at')
     .orderBy('id')
@@ -124,13 +135,14 @@ async function exportNext(context: Exporting): Promise<void> {
   const cancelled = new AbortController();
   const progress = trackProgress(context, row, () => cancelled.abort(new CancelledError()));
   try {
-    const output = await makeVideo(
-      { media, signal: AbortSignal.any([signal, cancelled.signal]) },
+    const make = row.kind === 'pack' ? makePack : makeVideo;
+    const output = await make(
+      { db, media, signal: AbortSignal.any([signal, cancelled.signal]) },
       row,
       progress.report,
     );
     await progress.stop();
-    await saveVideo(context, row, output);
+    await saveResult(context, row, output);
   } catch (error) {
     await progress.stop();
     // 停止时不算一次，下次启动接着做。
@@ -151,6 +163,9 @@ function explain(error: unknown): string {
     error instanceof StorageFullError ||
     ['ENOSPC', 'EDQUOT'].includes(code) ||
     /No space left/i.test(messageOf(error));
+  if (error instanceof ZipTooLargeError) {
+    return '这一集的素材超过 4 GB，放不进一个包。可以先导出 MP4';
+  }
   if (isFull) return '磁盘空间不够，请腾出一些再导出';
   // FFmpeg 的原文里有文件的位置，写在日志里就够了。
   return '做视频时出错了。请再导出一次；还是不行的话，日志里有原因';
@@ -204,13 +219,113 @@ type Report = (progress: number, isDone?: boolean) => void;
 
 /** 做好的文件在哪里。做到一半中断时，已经做好的小段都留着。 */
 async function makeVideo(
-  { media, signal }: { media: MediaStore; signal: AbortSignal },
+  { media, signal }: Exporting,
   { id, plan }: ExportRow,
   report: Report,
 ): Promise<string> {
   if ((await media.freeBytes()) < neededBytes(plan) + SPACE_RESERVE) throw new StorageFullError();
   const directory = await media.openWorkspace(id);
-  const pieces = piecesOf(plan);
+  const names = await encodePieces({ media, signal }, directory, plan, piecesOf(plan), report);
+
+  const sound = join(directory, 'sound.f32');
+  await mixSound(plan, (mediaId) => media.localPath(mediaId), sound, signal);
+  report(PIECES_SHARE + SOUND_SHARE, true);
+  const list = join(directory, 'pieces.txt');
+  await writeFile(list, names.map((name) => `file '${name}'\n`).join(''));
+  const output = join(directory, 'final.mp4');
+  await joinPieces({ list, sound, output }, { signal });
+  await requireFrames(output, frameAt(plan.durationMs));
+  report(1);
+  return output;
+}
+
+/** 素材包：镜头裁好、统一好，什么都不盖；声音另外放。 */
+async function makePack(
+  { db, media, signal }: Exporting,
+  { id, plan, created_at: createdAt }: ExportRow,
+  report: Report,
+): Promise<string> {
+  const files = await db
+    .selectFrom('media_files')
+    .select(['id', 'content_type', 'byte_size'])
+    // 一个文件都不用时，列表也不能是空的。
+    .where('id', 'in', [...mediaIdsOf(plan), id])
+    .execute();
+  const fileOf = new Map(files.map((file) => [file.id, file]));
+  const entries = packEntries(plan, createdAt);
+  const originalBytes = entries.reduce(
+    (sum, { source }) =>
+      sum + (source.kind === 'media' ? (fileOf.get(source.mediaId)?.byte_size ?? 0) : 0),
+    0,
+  );
+  if ((await media.freeBytes()) < neededBytes(plan, originalBytes) + SPACE_RESERVE) {
+    throw new StorageFullError();
+  }
+  const directory = await media.openWorkspace(id);
+  const pieces = piecesOf({ ...plan, captions: [] });
+  const names = await encodePieces({ media, signal }, directory, plan, pieces, report);
+  for (const [index, { startFrame, endFrame }] of pieces.entries()) {
+    await requireFrames(join(directory, names[index] ?? ''), endFrame - startFrame);
+  }
+
+  const track = async (of: 'voices' | 'music') => {
+    const [raw, path] = [join(directory, `${of}.f32`), join(directory, `${of}.wav`)];
+    const own = of === 'voices' ? { ...plan, music: null } : { ...plan, cues: [] };
+    await mixSound(own, (mediaId) => media.localPath(mediaId), raw, signal);
+    await saveTrack(raw, path, { signal });
+    await rm(raw);
+    return path;
+  };
+  const voice = async (index: number) => {
+    const cue = plan.cues[index];
+    if (!cue) throw new Error('没有这段声音');
+    const path = join(directory, `voice-${index}.wav`);
+    const fadeMs = cue.isCut ? CUE_FADE_MS : 0;
+    await cutSound(media.localPath(cue.mediaId), path, { ...cue, fadeMs }, signal);
+    return path;
+  };
+  const open = async ({ name, source }: PackEntry): Promise<ZipFile> => {
+    switch (source.kind) {
+      case 'text':
+        return { name, from: source };
+      case 'clip':
+        return { name, from: { path: join(directory, names[source.piece] ?? '') } };
+      case 'track':
+        return { name, from: { path: await track(source.of) } };
+      case 'voice':
+        return { name, from: { path: await voice(source.cue) } };
+      case 'media': {
+        const type = fileOf.get(source.mediaId)?.content_type;
+        if (!type) throw new Error('要用的文件没有了');
+        const path = media.localPath(source.mediaId);
+        return { name: `${name}.${EXTENSIONS[type]}`, from: { path } };
+      }
+    }
+  };
+  const zipped: ZipFile[] = [];
+  for (const entry of entries) zipped.push(await open(entry));
+  report(PIECES_SHARE + SOUND_SHARE, true);
+
+  const output = join(directory, 'pack.zip');
+  await writeZip(output, zipped, { at: createdAt, signal });
+  report(1);
+  return output;
+}
+
+const EXTENSIONS: Record<MediaContentType | 'application/zip', string> = {
+  ...{ 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' },
+  ...{ 'audio/wav': 'wav', 'audio/mpeg': 'mp3', 'video/mp4': 'mp4' },
+  'application/zip': 'zip',
+};
+
+/** 每个镜头编成一小段，返回各自的文件名。已经编好的不再编。 */
+async function encodePieces(
+  { media, signal }: Pick<Exporting, 'media' | 'signal'>,
+  directory: string,
+  plan: ExportPlan,
+  pieces: readonly ExportPiece[],
+  report: Report,
+): Promise<string[]> {
   const total = frameAt(plan.durationMs);
   const label = plan.labeled ? join(directory, 'label.png') : null;
   if (label) await writeFile(label, await drawLabel(plan.aspectRatio));
@@ -241,17 +356,7 @@ async function makeVideo(
     done += piece.endFrame - piece.startFrame;
     report(progressAt(0), true);
   }
-
-  const sound = join(directory, 'sound.f32');
-  await mixSound(plan, (mediaId) => media.localPath(mediaId), sound, signal);
-  report(PIECES_SHARE + SOUND_SHARE, true);
-  const list = join(directory, 'pieces.txt');
-  await writeFile(list, names.map((name) => `file '${name}'\n`).join(''));
-  const output = join(directory, 'final.mp4');
-  await joinPieces({ list, sound, output }, { signal });
-  await requireFrames(output, total);
-  report(1);
-  return output;
+  return names;
 }
 
 async function drawCaptions(
@@ -269,11 +374,24 @@ async function drawCaptions(
   return drawn;
 }
 
-/** 从头到尾检查一遍，存成媒体文件，标为做好。 */
-async function saveVideo(context: Exporting, row: ExportRow, path: string): Promise<void> {
-  const { db, media } = context;
-  const expectedMs = (frameAt(row.plan.durationMs) * 1000) / FRAME_RATE;
+/** 做好的是什么样。视频从头到尾检查一遍；包里的每一样，放进去之前已经查过。 */
+async function describe({ kind, plan }: ExportRow, path: string) {
+  if (kind === 'pack') {
+    return {
+      ...{ content_type: 'application/zip' as const, duration_ms: null },
+      ...{ width: null, height: null },
+    };
+  }
+  const expectedMs = (frameAt(plan.durationMs) * 1000) / FRAME_RATE;
   const info = await inspectAudioVideo(path, expectedMs, '计划里的');
+  const { contentType, durationMs, width, height } = info;
+  return { content_type: contentType, duration_ms: durationMs, width, height };
+}
+
+/** 存成媒体文件，标为做好。 */
+async function saveResult(context: Exporting, row: ExportRow, path: string): Promise<void> {
+  const { db, media } = context;
+  const found = await describe(row, path);
   const mediaId = crypto.randomUUID();
   await media.write(mediaId, createReadStream(path));
   const { size } = await stat(path);
@@ -282,8 +400,7 @@ async function saveVideo(context: Exporting, row: ExportRow, path: string): Prom
       .insertInto('media_files')
       .values({
         ...{ id: mediaId, request_id: crypto.randomUUID(), work_id: row.work_id },
-        ...{ content_type: info.contentType, byte_size: size, duration_ms: info.durationMs },
-        ...{ width: info.width, height: info.height },
+        ...{ ...found, byte_size: size },
       })
       .execute();
     const { numUpdatedRows } = await trx

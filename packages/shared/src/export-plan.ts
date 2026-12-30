@@ -50,6 +50,20 @@ export interface ExportPlan {
   music: FinalMusic | null;
   brightness: LevelPoint[];
   labeled: boolean;
+  /** 只有素材包有。 */
+  pack?: PackDetails;
+}
+
+/** 素材包里的文件名和说明要用的文字。画面和声音都不看它。 */
+export interface PackDetails {
+  work: string;
+  episode: string;
+  /** 和 cues 一一对应：在哪几个镜头，谁说的什么。speaker 是空的，就不是台词。 */
+  voices: { shots: number[]; speaker: string; text: string }[];
+  /** 音乐的名字，没有音乐时为 null。 */
+  music: string | null;
+  /** 每个视频是第几个候选。 */
+  candidates: Record<string, number>;
 }
 
 export function toExportPlan(plan: FinalPlan): ExportPlan {
@@ -115,12 +129,19 @@ export const piecesOf = ({ shots, captions }: ExportPlan): ExportPiece[] =>
     return [{ startFrame, endFrame, picture, captions: own }];
   });
 
-/** 做的途中最多要占多少空间：每个镜头的小段、接起来的一份，和没有压缩的声音。 */
-export function neededBytes({ durationMs }: Pick<ExportPlan, 'durationMs'>): number {
+/**
+ * 做的途中最多要占多少空间：每个镜头的小段、接起来的一份，和没有压缩的声音。素材包还要放原片，originalBytes 是它们
+ * 一共多大；打好的包存进去时，会同时有两份。
+ */
+export function neededBytes(
+  { durationMs }: Pick<ExportPlan, 'durationMs'>,
+  originalBytes: number | null = null,
+): number {
   const seconds = durationMs / 1000;
   const video = (seconds * (VIDEO_MAX_BITRATE + AUDIO_BITRATE)) / 8;
   const sound = seconds * 48_000 * 2 * 4;
-  return Math.ceil(video * 2 + sound * 2);
+  if (originalBytes === null) return Math.ceil(video * 2 + sound * 2);
+  return Math.ceil(video * 3 + sound * 7 + originalBytes * 2);
 }
 /** 做完之后至少还要剩这么多，别的也要写。 */
 export const SPACE_RESERVE = 500 * 1024 * 1024;
@@ -218,7 +239,7 @@ const fadesOf = ({ brightness }: ExportPlan) => [
   brightness.at(-1)?.level === 0,
 ];
 /** 选用、过期之类的变了，导出来还是一样的。 */
-const contentOf = ({ shots, ...plan }: ExportPlan) => ({
+const contentOf = ({ shots, pack, ...plan }: ExportPlan) => ({
   ...plan,
   shots: shots.map(({ selected, expired, simulated, ...shot }) => shot),
 });
@@ -230,8 +251,13 @@ export const exportContent = (plan: ExportPlan): string => stable(contentOf(plan
 export const EXPORT_STATUSES = ['queued', 'running', 'succeeded', 'failed', 'cancelled'] as const;
 export type ExportStatus = (typeof EXPORT_STATUSES)[number];
 
+/** video 是能直接发布的 MP4，pack 是拿到剪映里接着改的素材包。 */
+export const EXPORT_KINDS = ['video', 'pack'] as const;
+export type ExportKind = (typeof EXPORT_KINDS)[number];
+
 export const newExportInputSchema = z.strictObject({
   requestId: z.uuid(),
+  kind: z.enum(EXPORT_KINDS),
   /** 页面看着的那一份的指纹。别处改过就对不上，要重新看过再导出。 */
   fingerprint: z.string().max(100),
 });
@@ -240,6 +266,7 @@ export type NewExportInput = z.input<typeof newExportInputSchema>;
 /** 导出过的一份，或者正在做的。 */
 export interface FinalExport {
   id: string;
+  kind: ExportKind;
   status: ExportStatus;
   createdAt: string;
   finishedAt: string | null;
@@ -263,7 +290,7 @@ export interface EpisodeExports {
   /** 新的在前。 */
   exports: FinalExport[];
   /** 现在导出要多少空间，磁盘上还有多少。 */
-  space: { neededBytes: number; freeBytes: number };
+  space: { neededBytes: Record<ExportKind, number>; freeBytes: number };
   /** 后台有没有在运行。没有时导出会一直等着。 */
   workerRunning: boolean;
 }

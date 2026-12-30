@@ -1,10 +1,13 @@
-import { readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { inspectAudioVideo } from '@green-fruit/media';
 import type { EpisodeExports, FinalExport, FinalView, Shot } from '@green-fruit/shared';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { makeRecording } from '../../../test/support/recordings.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { startWorker, type Worker } from '../../../test/support/worker.ts';
+import { openZip } from '../../../test/support/zip.ts';
 import { cleanMedia } from '../../api/src/clean-media.ts';
 import { expectRecordsHaveFiles, settingsClient } from '../../api/test/support.ts';
 
@@ -65,7 +68,7 @@ const view = async (episodeId: string): Promise<FinalView> =>
 const submit = async (episodeId: string, input: object = {}) =>
   me.send('POST', `/api/episodes/${episodeId}/exports`, {
     body: {
-      requestId: crypto.randomUUID(),
+      ...{ requestId: crypto.randomUUID(), kind: 'video' },
       fingerprint: (await view(episodeId)).fingerprint,
       ...input,
     },
@@ -130,7 +133,7 @@ test('导出一集：大小、长度都对，能下载；之后改过的写明�
   const { id } = await exportOf(episode.id);
   const waiting = await list(episode.id);
   expect(waiting.workerRunning).toBe(false);
-  expect(waiting.space.freeBytes).toBeGreaterThan(waiting.space.neededBytes);
+  expect(waiting.space.freeBytes).toBeGreaterThan(waiting.space.neededBytes.video);
   expect(waiting.exports).toMatchObject([{ id, status: 'queued', file: null, changes: [] }]);
   // 途中要用的，清理和删音乐都不会动。
   const later = new Date(Date.now() + 48 * 60 * 60 * 1000);
@@ -176,6 +179,103 @@ test('导出一集：大小、长度都对，能下载；之后改过的写明�
   expect((await list(episode.id)).exports).toEqual([]);
   expect((await me.send('GET', `/api/media/${done.file?.mediaId}`)).statusCode).toBe(404);
   await expectRecordsHaveFiles(studio);
+});
+
+test('素材包：镜头裁好、统一好，没有声音；每句配音和整集的声音都对得上；有字幕、原片和说明', async () => {
+  const { episode, shots } = await film(2);
+  const { cut, timeline } = await view(episode.id);
+  const [first] = timeline.shots;
+  if (first?.picture.kind !== 'video') throw new Error('没有视频');
+  const query = new URLSearchParams({ requestId: crypto.randomUUID(), name: '../雨夜.mp3' });
+  const music = await me.send('POST', `/api/works/${timeline.workId}/musics?${query}`, {
+    body: await makeRecording({ format: 'mp3', seconds: 4 }),
+    headers: { 'content-type': 'application/octet-stream' },
+  });
+  const saved = await me.send('PATCH', `/api/episodes/${episode.id}/final-cut`, {
+    body: {
+      ...{ version: cut.version, saveId: crypto.randomUUID() },
+      shots: [
+        {
+          ...{ shotId: shots[0]?.id, jobId: first.picture.jobId, headMs: 0, tailMs: 1000 },
+          ownSound: false,
+        },
+      ],
+      // 画面上不显示字幕，素材包里也要有。
+      captions: { ...cut.captions, shown: false },
+      music: {
+        ...{ musicId: music.json().id, fromMs: 1000, volume: 50 },
+        ducks: true,
+        fadesOut: true,
+      },
+    },
+  });
+  expect(saved.statusCode, saved.body).toBe(200);
+  const response = await submit(episode.id, { kind: 'pack' });
+  expect(response.statusCode, response.body).toBe(201);
+  const { id } = response.json();
+  await start();
+  const done = await until(episode.id, id, has('succeeded'));
+  expect(done).toMatchObject({ kind: 'pack', changes: [], problem: '' });
+  expect(await workspaces()).toEqual([]);
+
+  const download = await me.send('GET', `/api/exports/${id}/download`);
+  expect(download.headers['content-type']).toBe('application/zip');
+  expect(decodeURIComponent(String(download.headers['content-disposition']))).toMatch(
+    /第1集 素材包 \d{8}-\d{4}\.zip/,
+  );
+  const files = await openZip(download.rawPayload);
+  const [one, two] = timeline.shots.map(({ number }) => number);
+  const [line] = first.lines;
+  expect([...files.keys()]).toEqual([
+    '说明.txt',
+    `镜头/01 镜头${one}.mp4`,
+    `镜头/02 镜头${two}.mp4`,
+    '整集声音（没有音乐）.wav',
+    '整集音乐.wav',
+    '字幕.srt',
+    `配音/01 镜头${one} ${line?.character} 你来了。.wav`,
+    `原片/镜头${one} 候选1.mp4`,
+    `原片/镜头${two} 候选1.mp4`,
+    '原片/音乐 雨夜.wav',
+  ]);
+  expect(files.get('说明.txt')?.toString()).toContain(`${line?.character}：你来了。`);
+  expect(files.get('字幕.srt')?.toString()).toContain('00:00:00,300 --> ');
+
+  const directory = await mkdtemp(join(tmpdir(), 'green-fruit-pack-'));
+  try {
+    const save = async (name: string) => {
+      const path = join(directory, crypto.randomUUID());
+      await writeFile(path, files.get(name) ?? '');
+      return path;
+    };
+    const clip = await inspectAudioVideo(await save(`镜头/01 镜头${one}.mp4`), 4000, '裁好的');
+    expect(clip).toMatchObject({ width: 1080, height: 1920, durationMs: 4000 });
+    for (const name of ['整集声音（没有音乐）.wav', '整集音乐.wav']) {
+      expect(await inspectAudioVideo(await save(name))).toMatchObject({ durationMs: 9000 });
+    }
+    // 配音放在整集里的那一刻，和单独的那一个是同一段。
+    const whole = files.get('整集声音（没有音乐）.wav') ?? Buffer.alloc(0);
+    const loudest = (bytes: Buffer, fromMs: number, toMs: number) => {
+      let peak = 0;
+      const start = bytes.indexOf('data') + 8;
+      for (let at = fromMs * 48; at < toMs * 48; at += 1) {
+        peak = Math.max(peak, Math.abs(bytes.readInt16LE(start + at * 4)));
+      }
+      return peak;
+    };
+    const { startMs = 0, endMs = 0 } = line ?? {};
+    expect(loudest(whole, 0, startMs - 20)).toBeLessThan(50);
+    expect(loudest(whole, startMs, endMs)).toBeGreaterThan(1000);
+    expect(loudest(whole, endMs + 200, 8900)).toBeLessThan(50);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+  // 同一个编号换一种，不当成同一次。
+  const requestId = crypto.randomUUID();
+  expect((await submit(episode.id, { requestId, kind: 'pack' })).statusCode).toBe(201);
+  expect((await submit(episode.id, { requestId, kind: 'video' })).json().error).toBe(
+    'request_reused',
+  );
 });
 
 test('强行结束之后接着做：做好的小段不重做，最后和没有中断过的一样长', async () => {

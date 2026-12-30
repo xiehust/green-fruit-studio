@@ -5,14 +5,53 @@ import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   compareExports,
   type EpisodeExports,
+  type ExportKind,
+  type ExportPlan,
   type ExportShot,
   type FinalExport,
+  type FinalView,
+  mediaIdsOf,
   neededBytes,
+  toPackPlan,
 } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
 import { sql } from 'kysely';
 import { anyOf } from './any-of.ts';
 import { exportPlanOf, readFinalView } from './final-cuts.ts';
+
+/** 现在导出的话，照哪一份计划做。素材包还要写明每个视频是第几个候选。 */
+export async function planOf(
+  db: Kysely<Database>,
+  view: FinalView,
+  kind: ExportKind,
+): Promise<ExportPlan> {
+  if (kind === 'video') return exportPlanOf(view);
+  const work = await db
+    .selectFrom('works')
+    .select('name')
+    .where('id', '=', view.timeline.workId)
+    .executeTakeFirstOrThrow();
+  const jobIds = view.timeline.shots.flatMap(({ picture }) =>
+    picture.kind === 'video' ? picture.jobId : [],
+  );
+  const candidates = await readCandidateNumbers(db, jobIds);
+  return toPackPlan(view, { work: work.name, candidates: Object.fromEntries(candidates) });
+}
+
+/** 做这一份最多要多少空间。 */
+export async function spaceFor(
+  db: Kysely<Database>,
+  kind: ExportKind,
+  plan: ExportPlan,
+): Promise<number> {
+  if (kind === 'video') return neededBytes(plan);
+  const { bytes } = await db
+    .selectFrom('media_files')
+    .select((eb) => eb.fn.coalesce(eb.fn.sum<string>('byte_size'), sql<string>`0`).as('bytes'))
+    .where('id', '=', anyOf(mediaIdsOf(plan)))
+    .executeTakeFirstOrThrow();
+  return neededBytes(plan, Number(bytes));
+}
 
 /** 最多列出最近这么多份。 */
 const SHOWN = 50;
@@ -22,7 +61,8 @@ export async function readExports(
   { db, media, runtime }: { db: Kysely<Database>; media: MediaStore; runtime: ModelRuntime },
   episodeId: string,
 ): Promise<EpisodeExports> {
-  const now = exportPlanOf(await readFinalView(db, runtime, episodeId));
+  const view = await readFinalView(db, runtime, episodeId);
+  const now = { video: await planOf(db, view, 'video'), pack: await planOf(db, view, 'pack') };
   const rows = await db
     .selectFrom('exports')
     .leftJoin('media_files as media', 'media.id', 'exports.media_id')
@@ -43,6 +83,7 @@ export async function readExports(
     exports: rows.map(
       (row): FinalExport => ({
         id: row.id,
+        kind: row.kind,
         status: row.status,
         createdAt: row.created_at.toISOString(),
         finishedAt: row.finished_at?.toISOString() ?? null,
@@ -55,7 +96,7 @@ export async function readExports(
           row.media_id && row.byte_size !== null
             ? { mediaId: row.media_id, byteSize: row.byte_size }
             : null,
-        changes: compareExports(row.plan, now),
+        changes: compareExports(row.plan, now[row.kind]),
         shots: row.plan.shots.map((shot) => ({
           shotId: shot.shotId,
           number: shot.number,
@@ -65,7 +106,13 @@ export async function readExports(
         })),
       }),
     ),
-    space: { neededBytes: neededBytes(now), freeBytes: await media.freeBytes() },
+    space: {
+      neededBytes: {
+        video: await spaceFor(db, 'video', now.video),
+        pack: await spaceFor(db, 'pack', now.pack),
+      },
+      freeBytes: await media.freeBytes(),
+    },
     workerRunning: await isWorkerRunning(db),
   };
 }

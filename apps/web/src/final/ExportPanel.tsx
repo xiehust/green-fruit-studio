@@ -2,12 +2,14 @@ import {
   type AspectRatio,
   describeFrame,
   type EpisodeExports,
+  EXPORT_KINDS,
+  type ExportKind,
   type FinalExport,
   type ShotCut,
   SPACE_RESERVE,
   type TimelineShot,
 } from '@green-fruit/shared';
-import { Download, Film, RotateCw, Trash2, X } from 'lucide-react';
+import { Download, Film, Package, RotateCw, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 import { ago, useNow } from '../ago.ts';
 import { ApiFailure, api } from '../api.ts';
@@ -39,7 +41,7 @@ interface Props {
   isSaved: boolean;
 }
 
-/** 导出 MP4，和以前导出过的。 */
+/** 导出 MP4 或者素材包，和以前导出过的。 */
 export function ExportPanel(props: Props) {
   const url = `/api/episodes/${props.episodeId}/exports`;
   const { state, reload } = useLoad<EpisodeExports>(url);
@@ -49,6 +51,8 @@ export function ExportPanel(props: Props) {
     </LoadedView>
   );
 }
+
+const NAMES: Record<ExportKind, string> = { video: '导出 MP4', pack: '导出素材包' };
 
 const megabytes = (bytes: number) =>
   bytes < 1024 ** 3
@@ -86,7 +90,9 @@ function Loaded({
   /** 没收到回答的那一次。再发时用同一个编号，不会做两份。 */
   const [unconfirmed, setUnconfirmed] = useState<object | null>(null);
 
-  const lack = space.neededBytes + SPACE_RESERVE - space.freeBytes;
+  const lackOf = (kind: ExportKind) => space.neededBytes[kind] + SPACE_RESERVE - space.freeBytes;
+  const lacking = EXPORT_KINDS.filter((kind) => lackOf(kind) > 0);
+  const isReady = isSaved && fingerprint !== null && !busy && unconfirmed === null;
   async function send(body: object) {
     setBusy(true);
     setProblem('');
@@ -102,7 +108,7 @@ function Loaded({
       setBusy(false);
     }
   }
-  async function start() {
+  async function start(kind: ExportKind) {
     const gaps = gapsOf(shots, cuts);
     if (gaps.length > 0) {
       const isSure = await confirm({
@@ -112,7 +118,7 @@ function Loaded({
       });
       if (!isSure) return;
     }
-    await send({ requestId: crypto.randomUUID(), fingerprint });
+    await send({ requestId: crypto.randomUUID(), kind, fingerprint });
   }
 
   return (
@@ -121,21 +127,31 @@ function Loaded({
         <p>
           整集 {clock(durationMs)}，{describeFrame(aspectRatio)}，不花钱。
         </p>
-        <Button
-          variant="primary"
-          icon={Film}
-          disabled={!isSaved || fingerprint === null || busy || lack > 0 || unconfirmed !== null}
-          onClick={() => void start()}
-        >
-          导出 MP4
-        </Button>
+        <div className="actions">
+          <Button
+            variant="primary"
+            icon={Film}
+            disabled={!isReady || lacking.includes('video')}
+            onClick={() => void start('video')}
+          >
+            导出 MP4
+          </Button>
+          <Button
+            icon={Package}
+            disabled={!isReady || lacking.includes('pack')}
+            onClick={() => void start('pack')}
+          >
+            导出素材包
+          </Button>
+        </div>
         {!isSaved && <p className="hint warn">先保存下面的修改，再导出。</p>}
-        {lack > 0 && (
-          <p className="hint warn">
-            磁盘空间不够：做的时候最多要用 {megabytes(space.neededBytes + SPACE_RESERVE)}，现在只剩{' '}
-            {megabytes(space.freeBytes)}，还差 {megabytes(lack)}。
+        {lacking.map((kind) => (
+          <p key={kind} className="hint warn">
+            磁盘空间不够{NAMES[kind]}：做的时候最多要用{' '}
+            {megabytes(space.neededBytes[kind] + SPACE_RESERVE)}，现在只剩{' '}
+            {megabytes(space.freeBytes)}，还差 {megabytes(lackOf(kind))}。
           </p>
-        )}
+        ))}
         {problem && <Problem text={problem} />}
         {unconfirmed && (
           <div className="actions">
@@ -144,6 +160,11 @@ function Loaded({
             </Button>
           </div>
         )}
+        <p className="hint">
+          MP4 可以直接发布。素材包是一个
+          zip，拿到剪映里接着改：裁好、编了号的镜头，每句配音，音乐，字幕，没有裁过的原片，和一份说明。里面的画面没有字幕和“AI
+          生成”的标识。
+        </p>
         <p className="hint">
           整集的音量会一起调到平台常用的响度，配音和音乐的比例和预览里一样。导出途中可以离开这一页。
         </p>
@@ -190,7 +211,7 @@ function ExportItem({
   const now = useNow();
   const confirm = useConfirm();
   const [problem, setProblem] = useState('');
-  const { id, status, createdAt, durationMs, file, changes, shots } = item;
+  const { id, kind, status, createdAt, durationMs, file, changes, shots } = item;
   const isActive = status === 'queued' || status === 'running';
   const when = new Date(createdAt).toLocaleString('zh-CN', {
     dateStyle: 'medium',
@@ -232,6 +253,7 @@ function ExportItem({
               {file && `，${megabytes(file.byteSize)}`}
             </span>
           </p>
+          {kind === 'pack' && <Badge>素材包</Badge>}
           {status === 'failed' && <Badge tone="bad">没有做成</Badge>}
           {status === 'cancelled' && <Badge>已取消</Badge>}
         </div>

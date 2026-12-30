@@ -21,6 +21,7 @@ export * from './image-generation.ts';
 export * from './images.ts';
 export * from './jobs.ts';
 export * from './media.ts';
+export * from './pack.ts';
 export * from './providers.ts';
 export * from './regroup.ts';
 export * from './rescript.ts';

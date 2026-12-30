@@ -4,18 +4,19 @@ import type { MediaStore } from '@green-fruit/media';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   type EpisodeExports,
+  type ExportKind,
   mediaIdsOf,
-  neededBytes,
   newExportInputSchema,
   SPACE_RESERVE,
+  toFileName,
 } from '@green-fruit/shared';
 import type { FastifyInstance } from 'fastify';
 import { type Kysely, sql } from 'kysely';
 import { currentUser } from '../access.ts';
 import { violatesForeignKey } from '../database-errors.ts';
 import { ApiError } from '../errors.ts';
-import { readExports } from '../exports.ts';
-import { exportPlanOf, fingerprintOf, readFinalView } from '../final-cuts.ts';
+import { planOf, readExports, spaceFor } from '../exports.ts';
+import { readFinalView } from '../final-cuts.ts';
 import { sendMedia } from './media.ts';
 import { idParamsSchema } from './settings.ts';
 
@@ -33,15 +34,15 @@ export function exportRoutes(
 
   app.post('/api/episodes/:id/exports', async (request, reply): Promise<{ id: string }> => {
     const { id: episodeId } = idParamsSchema.parse(request.params);
-    const { requestId, fingerprint } = newExportInputSchema.parse(request.body);
+    const { requestId, kind, fingerprint } = newExportInputSchema.parse(request.body);
     const find = () =>
       db
         .selectFrom('exports')
-        .select(['id', 'episode_id'])
+        .select(['id', 'episode_id', 'kind'])
         .where('request_id', '=', requestId)
         .executeTakeFirst();
-    const same = (row: { id: string; episode_id: string }) => {
-      if (row.episode_id === episodeId) return { id: row.id };
+    const same = (row: { id: string; episode_id: string; kind: ExportKind }) => {
+      if (row.episode_id === episodeId && row.kind === kind) return { id: row.id };
       throw new ApiError(409, 'request_reused', '这个请求已经用过了，请刷新页面再试');
     };
     // 没收到回答又发了一次的，不再做第二份。
@@ -49,12 +50,13 @@ export function exportRoutes(
     if (before) return same(before);
 
     const view = await readFinalView(db, runtime, episodeId);
-    const plan = exportPlanOf(view);
+    const plan = await planOf(db, view, kind);
     if (plan.shots.length === 0) throw new ApiError(409, 'not_ready', '这一集还没有镜头');
     const changed = () =>
       new ApiError(409, 'quote_changed', '这一集的内容刚刚变了，没有导出。请看过最新的再导出');
-    if (fingerprintOf(plan) !== fingerprint) throw changed();
-    const lack = neededBytes(plan) + SPACE_RESERVE - (await media.freeBytes());
+    // 页面上只有一份指纹，两种都用它：素材包用的内容它都包括了。
+    if (view.fingerprint !== fingerprint) throw changed();
+    const lack = (await spaceFor(db, kind, plan)) + SPACE_RESERVE - (await media.freeBytes());
     if (lack > 0) {
       const message = `磁盘空间不够，还差 ${Math.ceil(lack / 1024 / 1024)} MB，没有导出`;
       throw new ApiError(413, 'storage_full', message);
@@ -66,7 +68,7 @@ export function exportRoutes(
           .insertInto('exports')
           .values({
             ...{ request_id: requestId, work_id: view.timeline.workId, episode_id: episodeId },
-            ...{ kind: 'video', plan: JSON.stringify(plan), created_by: currentUser(request).id },
+            ...{ kind, plan: JSON.stringify(plan), created_by: currentUser(request).id },
           })
           .onConflict((conflict) => conflict.column('request_id').doNothing())
           .returning('id')
@@ -159,7 +161,13 @@ export function exportRoutes(
       .innerJoin('media_files as file', 'file.id', 'exports.media_id')
       .innerJoin('works', 'works.id', 'exports.work_id')
       .innerJoin('episodes', 'episodes.id', 'exports.episode_id')
-      .select(['file.id', 'file.content_type', 'file.byte_size', 'exports.created_at'])
+      .select([
+        'file.id',
+        'file.content_type',
+        'file.byte_size',
+        'exports.created_at',
+        'exports.kind',
+      ])
       .select('works.name')
       .select(
         sql<number>`(
@@ -174,17 +182,27 @@ export function exportRoutes(
       id: row.id,
       contentType: row.content_type,
       byteSize: row.byte_size,
-      saveAs: fileName(row.name, row.order, row.created_at),
+      saveAs: fileName(row),
     });
   });
 }
 
 /** 各个系统的文件名里都能用的写法。时间用服务器的时区，和主人的电脑一样。 */
-function fileName(work: string, order: number, at: Date): string {
+function fileName({
+  name,
+  order,
+  kind,
+  created_at: at,
+}: {
+  name: string;
+  order: number;
+  kind: ExportKind;
+  created_at: Date;
+}): string {
   const pad = (value: number) => String(value).padStart(2, '0');
   const day = `${at.getFullYear()}${pad(at.getMonth() + 1)}${pad(at.getDate())}`;
   const time = `${pad(at.getHours())}${pad(at.getMinutes())}`;
-  // 控制字符也不行。
-  const title = work.replace(/[\\/:*?"<>|\p{C}]+/gu, ' ').trim();
-  return `${title || '成片'} 第${order}集 ${day}-${time}.mp4`;
+  const what = kind === 'pack' ? '素材包 ' : '';
+  const extension = kind === 'pack' ? 'zip' : 'mp4';
+  return `${toFileName(name, 80) || '成片'} 第${order}集 ${what}${day}-${time}.${extension}`;
 }
