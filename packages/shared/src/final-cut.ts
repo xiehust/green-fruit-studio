@@ -228,8 +228,8 @@ export function applyCuts(timeline: EpisodeTimeline, cuts: readonly ShotCut[]): 
   };
 }
 
-/** 至少留下一帧，后面停在它上面。 */
-const FRAME_MS = 40;
+/** 至少留下一帧，后面停在它上面。视频可能只有 12 帧，声音也可能比画面长一点，所以留得比一帧长。 */
+const LAST_FRAME_MS = 100;
 
 function cutPicture(
   { picture }: TimelineShot,
@@ -240,7 +240,7 @@ function cutPicture(
   if (picture.kind !== 'video') return picture;
   const fromMs = Math.min(
     picture.fromMs + headMs,
-    Math.max(picture.fromMs, picture.toMs - FRAME_MS),
+    Math.max(picture.fromMs, picture.toMs - LAST_FRAME_MS),
   );
   return {
     ...picture,

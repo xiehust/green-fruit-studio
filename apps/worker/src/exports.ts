@@ -3,14 +3,17 @@ import { rename, rm, stat, writeFile } from 'node:fs/promises';
 import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import {
+  CueError,
   cutSound,
   drawCaption,
   drawLabel,
   encodePiece,
   inspectAudioVideo,
   joinPieces,
+  type MediaStore,
   mixSound,
   requireFrames,
+  StalledError,
   StorageFullError,
   saveTrack,
   writeZip,
@@ -55,6 +58,15 @@ interface ExportRow {
   created_at: Date;
   plan: ExportPlan;
   attempts: number;
+}
+
+/** 有一个镜头做不出来。why 给主人看，写明怎么办。 */
+class ShotError extends Error {
+  readonly why: string;
+  constructor(numbers: readonly number[], why: string, cause: unknown) {
+    super(`镜头 ${numbers.join('、')} 没有做成：${messageOf(cause)}`, { cause });
+    this.why = `镜头 ${numbers.join('、')} ${why}`;
+  }
 }
 
 /** 主人取消了。 */
@@ -151,22 +163,27 @@ async function exportNext(context: Exporting): Promise<void> {
       throw error;
     }
     if (cancelled.signal.aborted) return finish(context, row, 'cancelled');
-    if (isDatabaseError(error)) throw error;
+    if (!(error instanceof ShotError) && isDatabaseError(error)) throw error;
     console.error(`导出 ${row.id} 没有做成`, messageOf(error));
     return finish(context, row, 'failed', explain(error));
   }
 }
 
+const STALLED = '做到一半一直没有进展，已经停下。请再导出一次';
+
 function explain(error: unknown): string {
-  const code = (error as NodeJS.ErrnoException | null)?.code ?? '';
+  const cause = error instanceof ShotError ? error.cause : error;
+  const code = (cause as NodeJS.ErrnoException | null)?.code ?? '';
   const isFull =
-    error instanceof StorageFullError ||
+    cause instanceof StorageFullError ||
     ['ENOSPC', 'EDQUOT'].includes(code) ||
-    /No space left/i.test(messageOf(error));
+    /No space left/i.test(messageOf(cause));
   if (error instanceof ZipTooLargeError) {
     return '这一集的素材超过 4 GB，放不进一个包。可以先导出 MP4';
   }
   if (isFull) return '磁盘空间不够，请腾出一些再导出';
+  if (error instanceof ShotError) return `没有做成：${error.why}`;
+  if (cause instanceof StalledError) return STALLED;
   // FFmpeg 的原文里有文件的位置，写在日志里就够了。
   return '做视频时出错了。请再导出一次；还是不行的话，日志里有原因';
 }
@@ -228,7 +245,7 @@ async function makeVideo(
   const names = await encodePieces({ media, signal }, directory, plan, piecesOf(plan), report);
 
   const sound = join(directory, 'sound.f32');
-  await mixSound(plan, (mediaId) => media.localPath(mediaId), sound, signal);
+  await mixVoices(media, plan, sound, signal);
   report(PIECES_SHARE + SOUND_SHARE, true);
   const list = join(directory, 'pieces.txt');
   await writeFile(list, names.map((name) => `file '${name}'\n`).join(''));
@@ -264,14 +281,11 @@ async function makePack(
   const directory = await media.openWorkspace(id);
   const pieces = piecesOf({ ...plan, captions: [] });
   const names = await encodePieces({ media, signal }, directory, plan, pieces, report);
-  for (const [index, { startFrame, endFrame }] of pieces.entries()) {
-    await requireFrames(join(directory, names[index] ?? ''), endFrame - startFrame);
-  }
 
   const track = async (of: 'voices' | 'music') => {
     const [raw, path] = [join(directory, `${of}.f32`), join(directory, `${of}.wav`)];
     const own = of === 'voices' ? { ...plan, music: null } : { ...plan, cues: [] };
-    await mixSound(own, (mediaId) => media.localPath(mediaId), raw, signal);
+    await mixVoices(media, own, raw, signal);
     await saveTrack(raw, path, { signal });
     await rm(raw);
     return path;
@@ -281,7 +295,11 @@ async function makePack(
     if (!cue) throw new Error('没有这段声音');
     const path = join(directory, `voice-${index}.wav`);
     const fadeMs = cue.isCut ? CUE_FADE_MS : 0;
-    await cutSound(media.localPath(cue.mediaId), path, { ...cue, fadeMs }, signal);
+    await cutSound(media.localPath(cue.mediaId), path, { ...cue, fadeMs }, signal).catch(
+      (error) => {
+        throw signal.aborted ? signal.reason : toShotError(plan, new CueError(cue, error));
+      },
+    );
     return path;
   };
   const open = async ({ name, source }: PackEntry): Promise<ZipFile> => {
@@ -338,25 +356,85 @@ async function encodePieces(
     names.push(name);
     const path = join(directory, name);
     const progressAt = (frames: number) => ((done + frames) / total) * PIECES_SHARE;
-    // 名字对的都是完整的：没有编完的叫别的名字。
-    if (!existsSync(path)) {
+    const frames = piece.endFrame - piece.startFrame;
+    // 没有编完的叫别的名字。断电之后，名字对的也可能只写进去一半，所以要数过。
+    const isMade = async () =>
+      existsSync(path) &&
+      (await requireFrames(path, frames).then(
+        () => true,
+        () => false,
+      ));
+    if (!(await isMade())) {
       const unfinished = `${path}.unfinished`;
       const files = {
         picture: piece.picture.kind === 'blank' ? null : media.localPath(piece.picture.mediaId),
         captions: await drawCaptions(directory, index, piece, plan),
         label,
       };
-      await encodePiece(piece, files, plan, unfinished, {
-        signal,
-        threads: THREADS,
-        onFrame: (frame) => report(progressAt(frame)),
-      });
+      const options = {
+        ...{ signal, threads: THREADS },
+        onFrame: (frame: number) => report(progressAt(frame)),
+      };
+      await encodePiece(piece, files, plan, unfinished, options)
+        .then(() => requireFrames(unfinished, frames))
+        .catch(async (error) => {
+          if (signal.aborted) throw error;
+          throw new ShotError(
+            [piece.number],
+            await whyNotPiece(piece, files.picture, error),
+            error,
+          );
+        });
       await rename(unfinished, path);
     }
-    done += piece.endFrame - piece.startFrame;
+    done += frames;
     report(progressAt(0), true);
   }
   return names;
+}
+
+/** 一个镜头的画面为什么做不出来，再看一遍它的文件就知道。 */
+async function whyNotPiece(
+  { picture }: ExportPiece,
+  path: string | null,
+  error: unknown,
+): Promise<string> {
+  if (error instanceof StalledError) return STALLED;
+  const isStill = picture.kind === 'still';
+  if (path && !existsSync(path)) {
+    return isStill
+      ? '用的地点图不见了。请到设定里换一张，再导出'
+      : '的视频文件不见了。请到分镜页换一个候选，或者重新生成，再导出';
+  }
+  if (path && !isStill) {
+    const isPlayable = await inspectAudioVideo(path).then(
+      () => true,
+      () => false,
+    );
+    if (!isPlayable) return '的视频读不出来，可能坏了。请到分镜页换一个候选，或者重新生成，再导出';
+  }
+  return '的画面做不出来，日志里有原因。请改一下它的裁切，或者到分镜页换一个候选，再导出';
+}
+
+/** 混成一条。有一段读不出来时，写明在哪个镜头。 */
+const mixVoices = (
+  media: MediaStore,
+  plan: ExportPlan,
+  output: string,
+  signal: AbortSignal,
+): Promise<void> =>
+  mixSound(plan, (mediaId) => media.localPath(mediaId), output, signal).catch((error) => {
+    throw error instanceof CueError ? toShotError(plan, error) : error;
+  });
+
+function toShotError({ shots }: ExportPlan, error: CueError): Error {
+  const own = shots.filter(({ shotId }) => error.cue.shotIds.includes(shotId));
+  const why = '有一段声音读不出来，可能坏了。请到分镜页重新配音，或者换一个候选，再导出';
+  return new ShotError(
+    own.map(({ number }) => number),
+    why,
+    error,
+  );
 }
 
 async function drawCaptions(

@@ -13,7 +13,7 @@ import {
   PEAK_DBTP,
   VIDEO_MAX_BITRATE,
 } from '@green-fruit/shared';
-import { measureLoudness, passedEnv, probeFrames, usesOldColors } from './audio-video.ts';
+import { measureLoudness, passedEnv, probeFrames, probePicture } from './audio-video.ts';
 
 /*
  * 把成片做成 MP4。每个镜头先单独编成一小段，字幕、标识和渐变都已经画上；最后直接接起来，配上混好的声音。画面只
@@ -23,14 +23,31 @@ import { measureLoudness, passedEnv, probeFrames, usesOldColors } from './audio-
 /** 比别的程序让一步，导出时网页和别的任务不会变卡。 */
 const NICE = 10;
 
+/** 这么久一帧都没有多编出来，就是卡住了，不会再好。中间看这么多次。 */
+const STALLED_MS = 120_000;
+const STALLED_LOOKS = 24;
+
 interface RunOptions {
   signal: AbortSignal;
   /** 编好了几帧。 */
   onFrame?: ((frame: number) => void) | undefined;
+  /** 多久没有进展就停下。 */
+  stalledMs?: number | undefined;
+}
+
+/** FFmpeg 一直没有进展，已经停下。 */
+export class StalledError extends Error {
+  constructor() {
+    super('ffmpeg 一直没有进展，已经停下');
+    this.name = 'StalledError';
+  }
 }
 
 /** 运行 FFmpeg，途中报告进度。不限时间：由调用的人决定什么时候中断。 */
-function encode(args: readonly string[], { signal, onFrame }: RunOptions): Promise<void> {
+function encode(
+  args: readonly string[],
+  { signal, onFrame, stalledMs = STALLED_MS }: RunOptions,
+): Promise<void> {
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
     const common = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-nostats'];
@@ -40,12 +57,27 @@ function encode(args: readonly string[], { signal, onFrame }: RunOptions): Promi
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let problem = '';
+    let isStalled = false;
+    let latest = '';
+    let still = 0;
+    // 数看了几次，不看过了多久：电脑睡着之后再醒来，不能算卡住。
+    const watch = setInterval(() => {
+      still += 1;
+      if (still < STALLED_LOOKS) return;
+      isStalled = true;
+      child.kill('SIGKILL');
+    }, stalledMs / STALLED_LOOKS);
     child.stderr.setEncoding('utf8').on('data', (text: string) => {
       problem = (problem + text).slice(-2000);
     });
     child.stdout.setEncoding('utf8').on('data', (text: string) => {
       const last = [...text.matchAll(/^frame=\s*(\d+)$/gm)].at(-1);
       if (last) onFrame?.(Number(last[1]));
+      // 只有声音的没有帧数，看做到了几时。
+      const now = [...text.matchAll(/^(?:frame|out_time_us)=.*$/gm)].at(-1)?.[0];
+      if (now === undefined || now === latest) return;
+      latest = now;
+      still = 0;
     });
     child.on('spawn', () => {
       try {
@@ -54,15 +86,23 @@ function encode(args: readonly string[], { signal, onFrame }: RunOptions): Promi
         // 让不了就算了，例如它已经结束。
       }
     });
-    child.on('error', reject);
+    child.on('error', (error) => {
+      clearInterval(watch);
+      reject(error);
+    });
     child.on('close', (code) => {
+      clearInterval(watch);
       if (code === 0) return resolve();
+      if (isStalled) return reject(new StalledError());
       reject(
         signal.aborted ? signal.reason : new Error(`ffmpeg 失败：${problem.trim().slice(-500)}`),
       );
     });
   });
 }
+
+/** 至少取这么长，才一定有一帧。 */
+const LAST_FRAME_MS = 100;
 
 export interface PieceFiles {
   /** 视频或图。全黑时为 null。 */
@@ -89,12 +129,15 @@ export async function encodePiece(
   const size = `${width}:${height}`;
   if (piece.picture.kind === 'video' && files.picture) {
     const { fromMs, toMs } = piece.picture;
-    inputs.push(...['-ss', String(fromMs / 1000), '-t', String((toMs - fromMs) / 1000)]);
+    const { durationMs, usesOldColors } = await probePicture(files.picture);
+    // 声音可能比画面长，裁到画面放完之后的，停在最后一帧。
+    const last = Math.max(0, (durationMs ?? Number.POSITIVE_INFINITY) - LAST_FRAME_MS);
+    const start = Math.min(fromMs, last);
+    const length = Math.max(LAST_FRAME_MS, toMs - start);
+    inputs.push(...['-ss', String(start / 1000), '-t', String(length / 1000)]);
     inputs.push(...local, '-i', files.picture);
-    // 导出的一律写成高清的算法，不换算的话颜色会偏。没有写明的不能说，FFmpeg 会当成标清。
-    const colors = (await usesOldColors(files.picture))
-      ? ':in_color_matrix=bt601:out_color_matrix=bt709'
-      : '';
+    // 导出的一律写成高清的算法，不换算的话颜色会偏。
+    const colors = usesOldColors ? ':in_color_matrix=bt601:out_color_matrix=bt709' : '';
     // 大小不一样的，整个放进去，四周补黑，和预览里一样。放完了停在最后一帧。
     steps.push(
       `[0:v]fps=${FRAME_RATE}:start_time=0,scale=${size}:force_original_aspect_ratio=decrease:flags=lanczos${colors},pad=${size}:-1:-1,setsar=1,tpad=stop_mode=clone:stop=-1`,
