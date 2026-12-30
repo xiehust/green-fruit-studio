@@ -36,4 +36,5 @@ export {
 } from './store.ts';
 export { createThumbnails, NoPictureError } from './thumbnail.ts';
 export { type FoundVoices, findVoices, locate, type VoicePlace } from './voice-match.ts';
+export { findRespoken } from './voice-respoken.ts';
 export { writeZip, type ZipFile, ZipTooLargeError } from './zip.ts';

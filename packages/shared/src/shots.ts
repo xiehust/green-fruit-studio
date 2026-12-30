@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { SpendingByMode } from './jobs.ts';
 import type { ApprovalStatus, ReferenceImage } from './settings.ts';
+import { SPEECH_PAUSE_MAX_MS, SPEECH_PAUSE_MS } from './speech-timing.ts';
 import { saveIdSchema, textSchema, versionSchema } from './text.ts';
 import { type VideoMode, type VideoModeOption, videoModelSchema } from './video-models.ts';
 
@@ -124,6 +125,12 @@ export const sceneChangesSchema = changesOf(sceneFields);
 /** 新建时是空的镜头，内容在它自己的页面上填。 */
 export const newShotInputSchema = z.strictObject({ requestId: z.uuid() });
 
+/** 说之前停多久。要等一拍的写长一点，抢话的写 0。 */
+export const pauseSchema = z
+  .int('停顿必须是数字')
+  .min(0, '停顿不能是负的')
+  .max(SPEECH_PAUSE_MAX_MS, `说之前最多停 ${SPEECH_PAUSE_MAX_MS / 1000} 秒`)
+  .multipleOf(100, '停顿最多一位小数');
 const lineSchema = z.strictObject({
   /** 由界面生成，永久不变。配音和字幕都指向它。 */
   id: z.uuid(),
@@ -135,6 +142,7 @@ const lineSchema = z.strictObject({
   tone: text('语气', LINE_TONE_MAX_LENGTH),
   /** 画外音：说话时嘴不动，或者人不在画面里。 */
   offscreen: z.boolean(),
+  pauseMs: pauseSchema.default(SPEECH_PAUSE_MS),
 });
 const castSchema = z.strictObject({
   characterId: z.uuid('请选择角色'),
@@ -205,6 +213,8 @@ export interface Line {
   text: string;
   tone: string;
   offscreen: boolean;
+  /** 说之前停多久。 */
+  pauseMs: number;
 }
 
 /** 镜头的画面内容。顺序和编号不在里面。 */
@@ -359,7 +369,9 @@ export function unrecordedWarning({
 }: Pick<SegmentPreview, 'unrecorded' | 'silentWithoutVoice'>): string {
   const shown = lines.slice(0, 3).map(({ shotNumber, text }) => `镜头 ${shotNumber} 的“${text}”`);
   const more = lines.length > shown.length ? ` 等 ${lines.length} 句` : '';
-  const result = silentWithoutVoice ? '这一段做出来没有声音' : '这一段的台词全部由模型自己念';
+  const result = silentWithoutVoice
+    ? '这一段做出来没有声音，也没有环境声'
+    : '这一段的台词全部由模型自己念';
   return `${shown.join('、')}${more}没有真的声音，只有模拟的提示音。这样提交，${result}，已经有的真的声音也用不上；都补上录音或真的配音，才会照着对口型`;
 }
 

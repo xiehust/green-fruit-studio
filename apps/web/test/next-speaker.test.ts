@@ -9,6 +9,7 @@ const lines = (...ids: string[]) =>
     text: '',
     tone: '',
     offscreen: false,
+    pauseMs: 300,
   }));
 
 test.each([

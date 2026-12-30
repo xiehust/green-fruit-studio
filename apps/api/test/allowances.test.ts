@@ -172,7 +172,7 @@ test('两个会话同时花，合起来不会超过额度', async () => {
   const { workId, shots } = await newShots(2);
   await give(workId, terms(EACH + 100));
   const other = await connectAgent(studio, 'codex-mcp-client');
-  const [one, two] = await slowly(studio.pool, 'insert on jobs', () =>
+  const [one, two] = await slowly(studio.pool, 'insert on agent_approvals', () =>
     overlap(
       () => generate(shots.slice(0, 1)),
       () => generate(shots.slice(1), {}, other),

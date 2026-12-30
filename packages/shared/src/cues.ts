@@ -1,5 +1,5 @@
 import type { Clip } from './clips.ts';
-import type { TimelineShot, TimeSpan } from './timeline.ts';
+import { playsVideo, type TimelineShot, type TimeSpan } from './timeline.ts';
 
 /** 从中间切开的声音，两头用这么久渐入渐出。 */
 export const CUE_FADE_MS = 5;
@@ -22,7 +22,7 @@ export interface Cue extends TimeSpan {
 }
 
 /**
- * 一集里全部要放的声音，按先后。视频里就是我们的配音的那一截，配音不另外放。clips 是同一份清单合好的画面：
+ * 一集里全部要放的声音，按先后。放视频自己的声音的那一截，配音不另外放。clips 是同一份清单合好的画面：
  * 接着放的几个镜头，声音也是连着的一段，换镜头时不会断。
  */
 export function cuesOf(shots: readonly TimelineShot[], clips: readonly Clip[]): Cue[] {
@@ -52,7 +52,7 @@ export function cuesOf(shots: readonly TimelineShot[], clips: readonly Clip[]): 
       );
     if (picture.kind !== 'video' || !picture.soundId) return spokenIn(own);
     // 视频里已经是这些话的，不再念一遍。只是要它的环境声的，配音照样放。
-    const heard = own.filter(({ voice }) => voice === 'video');
+    const heard = own.filter(({ voice }) => playsVideo(voice));
     const lengthMs = picture.toMs - picture.fromMs;
     return [
       {
@@ -67,7 +67,7 @@ export function cuesOf(shots: readonly TimelineShot[], clips: readonly Clip[]): 
         lineIds: heard.flatMap(({ lines }) => lines.map(({ lineId }) => lineId)),
         instead: spokenIn(heard),
       },
-      ...spokenIn(own.filter(({ voice }) => voice !== 'video')),
+      ...spokenIn(own.filter(({ voice }) => !playsVideo(voice))),
     ];
   });
 }

@@ -22,10 +22,7 @@ export function scheduleLines(shots: ShotSnapshot[]): ScheduledShot[] {
   return shots.map((shot) => {
     const startMs = shotStart;
     shotStart += shot.durationMs;
-    const { lines: spans, neededMs } = layOutLines(
-      startMs,
-      shot.lines.map((line) => line.durationMs),
-    );
+    const { lines: spans, neededMs } = layOutLines(startMs, shot.lines);
     const lines = shot.lines.map((line, index) => ({ ...line, ...(spans[index] as TimeSpan) }));
     return { shot, startMs, endMs: shotStart, lines, neededMs };
   });

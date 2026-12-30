@@ -2,18 +2,23 @@ import type { Database } from '@green-fruit/db';
 import type { VideoInput } from '@green-fruit/models';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
-  applyCuts,
+  applyFinal,
   cutOf,
   type EpisodeTimeline,
   EXTRA_SOUND_MS,
   episodeLabel,
   estimateSpeechMs,
   type HeardLine,
+  layOutLines,
   layOutShots,
+  likelyPlaceOf,
+  playsVideo,
   type ShotTiming,
   sceneLabel,
   type TimelineLine,
   type TimelinePicture,
+  type TimelineVoice,
+  type TimeSpan,
   timelineStateOf,
   voiceOf,
 } from '@green-fruit/shared';
@@ -26,7 +31,7 @@ import { readEpisodeProgressIn } from './progress.ts';
 import { readSegments, type SegmentContent } from './segments.ts';
 import { pickCandidates } from './stages.ts';
 
-/** 整集预演要的全部内容：每个镜头用什么画面，每句台词的声音和时间，照成片里裁过的来。查询次数不随镜头增加。 */
+/** 整集预演要的全部内容：每个镜头用什么画面，每句台词的声音和时间，照成片里裁过的、选过声音的来。查询次数不随镜头增加。 */
 export const readEpisodeTimeline = (
   db: Kysely<Database>,
   runtime: ModelRuntime,
@@ -34,11 +39,10 @@ export const readEpisodeTimeline = (
 ) =>
   readConsistently(db, async (snapshot) => {
     const timeline = await readTimelineIn(snapshot, runtime, episodeId);
-    const { shots } = await readFinalCut(snapshot, episodeId);
-    return applyCuts(timeline, shots);
+    return applyFinal(timeline, await readFinalCut(snapshot, episodeId));
   });
 
-/** 没有裁过的。 */
+/** 没有裁过的，声音也还没有照主人选的换。 */
 export async function readTimelineIn(
   db: Kysely<Database>,
   runtime: ModelRuntime,
@@ -106,12 +110,14 @@ export async function readTimelineIn(
       ),
     ]),
   );
+  const places = placesOf(contents, videos);
   const timings = layOutShots(
     shots.map(({ row, shot, lines }) => ({
       durationMs: shot.durationMs,
       spoken: voices.get(row.segment_id)?.spoken.get(shot.id),
       lines: lines.map(({ line, take }) => ({
         durationMs: take?.result.durationMs ?? estimateSpeechMs(line.text),
+        pauseMs: line.pauseMs,
       })),
     })),
   );
@@ -132,12 +138,11 @@ export async function readTimelineIn(
         shot.id,
         timing.endMs - timing.startMs,
         videos.get(row.segment_id),
-        voice === 'video',
+        playsVideo(voice),
         content,
       ),
       voice,
-      hasExtraSound:
-        voice === 'video' && (videos.get(row.segment_id)?.extraMs ?? 0) >= EXTRA_SOUND_MS,
+      hasExtraSound: hasExtra(voice, videos.get(row.segment_id)),
       lines: lines.map(
         ({ line, take }, at): TimelineLine => ({
           lineId: line.id,
@@ -152,6 +157,9 @@ export async function readTimelineIn(
             uploaded: take.uploaded,
             expired: take.expired,
           },
+          recordedMs: take?.result.durationMs ?? estimateSpeechMs(line.text),
+          pauseMs: line.pauseMs,
+          inVideo: places.get(line.id) ?? null,
         }),
       ),
       state: own ? timelineStateOf(own) : ('none' as const),
@@ -247,6 +255,36 @@ async function readVideos(
   );
 }
 
+/** 放视频自己的声音时，里面有没有台词以外的声音。照着重新说的，多出来的一小截没有算进台词，但会听到。 */
+const hasExtra = (voice: TimelineVoice, video: SegmentVideo | undefined): boolean =>
+  voice === 'video'
+    ? (video?.extraMs ?? 0) >= EXTRA_SOUND_MS
+    : voice === 'respoken' && (video?.heard ?? []).some(({ respoken }) => respoken?.extraMs);
+
+/**
+ * 每句台词在视频里大概几时说，主人自己选声音时从这里开始调。比过的用比出来的，别的照我们排的时间猜：从这个镜头在视频
+ * 里的那一截开头算起。
+ */
+function placesOf(
+  contents: ReadonlyMap<string, SegmentContent>,
+  videos: ReadonlyMap<string, SegmentVideo>,
+): Map<string, TimeSpan> {
+  const places = new Map<string, TimeSpan>();
+  for (const [segmentId, video] of videos) {
+    const heard = new Map(video.heard?.map((line) => [line.lineId, likelyPlaceOf(line)]));
+    for (const shot of contents.get(segmentId)?.snapshot.shots ?? []) {
+      const own = cutOf(video, shot.id, Number.POSITIVE_INFINITY);
+      if (!own) continue;
+      const guessed = layOutLines(own.fromMs, shot.lines).lines;
+      for (const [index, { id }] of shot.lines.entries()) {
+        const place = heard.get(id) ?? guessed[index];
+        if (place) places.set(id, place);
+      }
+    }
+  }
+  return places;
+}
+
 /** 一个镜头用什么画面：视频里它的那一截；没有就用地点的定稿；地点也没有定稿就是纯色。 */
 function pictureOf(
   shotId: string,
@@ -257,12 +295,14 @@ function pictureOf(
   { snapshot }: SegmentContent,
 ): TimelinePicture {
   const cut = video && cutOf(video, shotId, lengthMs);
-  if (cut) {
+  const whole = video && cutOf(video, shotId, Number.POSITIVE_INFINITY);
+  if (cut && whole) {
     const { jobId, mediaId, selected, simulated, expired } = video;
     const { soundId: ownSoundId } = video;
     const soundId = isHeard ? ownSoundId : null;
     const source = { jobId, mediaId, selected, simulated, expired, soundId, ownSoundId };
-    return { kind: 'video', ...source, ...cut };
+    const reach = { ownToMs: whole.toMs, videoMs: video.durationMs };
+    return { kind: 'video', ...source, ...cut, ...reach };
   }
   const { images, name } = snapshot.location;
   const image = images.find(({ purpose }) => purpose === 'wide') ?? images[0];

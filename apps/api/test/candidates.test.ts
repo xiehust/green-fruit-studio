@@ -273,6 +273,12 @@ const EXPIRING: [
     ({ shot }) => edit(shot, { lines: shot.lines }),
   ],
   [
+    '改说之前停多久',
+    ({ shot }) => edit(shot, { lines: [shot.lines[0], { ...shot.lines[1], pauseMs: 1500 }] }),
+    { what: '台词说之前停多久改了', before: '0.3 秒', after: '1.5 秒' },
+    ({ shot }) => edit(shot, { lines: shot.lines }),
+  ],
+  [
     '删一句台词',
     ({ shot }) => edit(shot, { lines: [shot.lines[0]] }),
     { what: '台词少了一句', before: '陆沉：我等了三年。' },
@@ -483,6 +489,10 @@ test.each(EXPIRING)(
 );
 
 test.each<[string, (story: Dialogue) => Promise<unknown>]>([
+  [
+    '把说之前停多久照平常的 0.3 秒再写一遍',
+    ({ shot }) => edit(shot, { lines: shot.lines.map((line) => ({ ...line, pauseMs: 300 })) }),
+  ],
   [
     '只加了别名',
     ({ character }) => patch(`/api/characters/${character.id}`, { aliases: ['小栀'] }),

@@ -294,12 +294,13 @@ async function replaceLines(trx: Transaction<Database>, shot: ShotRow, lines: Li
   const written = await trx
     .insertInto('lines')
     .values(
-      lines.map(({ id, characterId, ...line }, index) => ({
+      lines.map(({ id, characterId, pauseMs, ...line }, index) => ({
         ...line,
         id,
         work_id: shot.work_id,
         shot_id: shot.id,
         character_id: characterId,
+        pause_ms: pauseMs,
         position: index + 1,
       })),
     )
@@ -312,6 +313,7 @@ async function replaceLines(trx: Transaction<Database>, shot: ShotRow, lines: Li
           text: eb.ref('excluded.text'),
           tone: eb.ref('excluded.tone'),
           offscreen: eb.ref('excluded.offscreen'),
+          pause_ms: eb.ref('excluded.pause_ms'),
         }))
         // 编号由界面生成，不能借它改到别的镜头的台词。
         .whereRef('lines.shot_id', '=', 'excluded.shot_id'),

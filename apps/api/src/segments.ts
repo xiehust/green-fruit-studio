@@ -15,6 +15,7 @@ import {
   type Reference,
   type Segment,
   type ShotContent,
+  SPEECH_PAUSE_MS,
   type VideoMode,
 } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
@@ -221,6 +222,7 @@ async function loadSegments(
   const lines = await db
     .selectFrom('lines')
     .select(['shot_id', 'id', 'character_id as characterId', 'text', 'tone', 'offscreen'])
+    .select('pause_ms as pauseMs')
     .where('shot_id', '=', anyOf(shotIds))
     .orderBy('position')
     .execute();
@@ -493,10 +495,11 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
         eyeline: shot.eyeline,
         focus: shot.focus,
         cast: shot.cast.map((member) => member.characterId),
-        lines: shot.lines.map((line) => {
+        lines: shot.lines.map(({ pauseMs, ...line }) => {
           const take = usable(line.id);
           return {
             ...line,
+            ...(pauseMs === SPEECH_PAUSE_MS ? {} : { pauseMs }),
             // 还没有能用的配音时，时长按字数估计。
             durationMs: take?.result.durationMs ?? estimateSpeechMs(line.text),
             speech: take ? { jobId: take.jobId, mediaId: take.result.mediaId } : null,

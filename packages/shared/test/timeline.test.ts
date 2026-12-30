@@ -1,10 +1,11 @@
 import { expect, test } from 'vitest';
 import {
   cutOf,
+  type HeardLine,
   layOutLines,
   layOutShots,
-  SPEECH_GAP_MS,
-  SPEECH_LEAD_MS,
+  type RespokenLine,
+  SPEECH_PAUSE_MS,
   SPEECH_TAIL_MS,
   shotIndexAt,
   timelineStateOf,
@@ -41,7 +42,7 @@ test('台词念不完时，镜头延长到念完，后面的跟着往后移；�
 });
 
 test('刚好念得完时不延长', () => {
-  const exact = 4000 - SPEECH_LEAD_MS - SPEECH_TAIL_MS;
+  const exact = 4000 - SPEECH_PAUSE_MS - SPEECH_TAIL_MS;
   expect(layOutShots([shot(4000, exact)])[0]).toMatchObject({ endMs: 4000, extendedMs: 0 });
   expect(layOutShots([shot(4000, exact + 1)])[0]).toMatchObject({ endMs: 4100, extendedMs: 100 });
 });
@@ -61,15 +62,33 @@ test('随便多少个镜头：不重叠、没有空隙，每句台词都在自�
     for (const [index, { startMs, endMs, extendedMs, lines }] of timings.entries()) {
       expect(startMs).toBe(end);
       expect(endMs - startMs).toBe((shots[index]?.durationMs ?? 0) + extendedMs);
-      let from = startMs + SPEECH_LEAD_MS;
+      let from = startMs + SPEECH_PAUSE_MS;
       for (const line of lines) {
         expect(line.startMs).toBe(from);
-        from = line.endMs + SPEECH_GAP_MS;
+        from = line.endMs + SPEECH_PAUSE_MS;
         expect(line.endMs + SPEECH_TAIL_MS).toBeLessThanOrEqual(endMs);
       }
       end = endMs;
     }
   }
+});
+
+test('每句说之前停多久：第一句从镜头开头算，后面的从前一句说完算；说不完时镜头跟着延长', () => {
+  const lines = [
+    { durationMs: 1000, pauseMs: 0 },
+    { durationMs: 1000, pauseMs: 1500 },
+    { durationMs: 500 },
+  ];
+  const [timing, next] = layOutShots([{ durationMs: 4000, lines }, shot(2000)]);
+  expect(timing).toEqual({
+    lines: [
+      { startMs: 0, endMs: 1000 },
+      { startMs: 2500, endMs: 3500 },
+      { startMs: 3800, endMs: 4300 },
+    ],
+    ...{ startMs: 0, endMs: 4500, extendedMs: 500 },
+  });
+  expect(next?.startMs).toBe(4500);
 });
 
 test('没有台词时不需要时间', () => {
@@ -183,6 +202,55 @@ test('视频里就是我们的录音：用视频的声音，台词按实际的�
       { startMs: 2490, endMs: 4900 },
     ],
   });
+});
+
+test('照着录音重新说了一遍：字一样、快慢不一样，用视频的声音，按它实际开口的时间；有一句拿不准就都不算', () => {
+  // 真的那一条：计划 0.3～4.47 秒和 4.77～6.58 秒，下面是在视频里比出来的。
+  const { video, now } = made([8000, [462, 6166], [6063, 7668]]);
+  const [one, two] = video.heard.map((line, index) => ({
+    ...line,
+    ...(index === 0
+      ? { alike: 0.32, missedMs: 2100, foundAlike: 0.74 }
+      : { alike: 0.72, foundAlike: 0.72 }),
+    respoken: {
+      ...(index === 0
+        ? { startMs: 460, endMs: 4220, recordedMs: 3300, distance: 0.22, extraMs: 400 }
+        : { startMs: 6060, endMs: 7680, recordedMs: 1520, distance: 0.32, extraMs: 0 }),
+      ...{ stuckMs: 20, missedMs: 20, isApart: true },
+    },
+  })) as [HeardLine, HeardLine];
+  const { voice, spoken } = voiceOf({ ...video, heard: [one, two] }, now);
+  expect(voice).toBe('respoken');
+  expect(spoken.get('镜头1')).toEqual({
+    lines: [
+      { startMs: 460, endMs: 4220 },
+      { startMs: 6060, endMs: 7680 },
+    ],
+    neededMs: 7880,
+  });
+  const why = (line: HeardLine, changes: Partial<RespokenLine>) => {
+    const changed = { ...line, respoken: { ...(line.respoken as RespokenLine), ...changes } };
+    return voiceOf({ ...video, heard: line === one ? [changed, two] : [one, changed] }, now).voice;
+  };
+  expect(why(one, { distance: 0.6 })).toBe('unmatched');
+  expect(why(one, { stuckMs: 400 })).toBe('unmatched');
+  // 最后一个字没有说完。
+  expect(why(one, { missedMs: 200 })).toBe('unmatched');
+  expect(why(one, { isApart: false })).toBe('unmatched');
+  expect(why(one, { endMs: 6000 })).toBe('unmatched');
+  expect(why(one, { endMs: 2800 })).toBe('unmatched');
+  // 第二句的录音本身就对得上，只有一两个字时音色分不清也算；但是中间多说了话的不行。
+  expect(why(two, { distance: 0.9 })).toBe('respoken');
+  expect(why(two, { distance: 0.9, stuckMs: 400 })).toBe('unmatched');
+  // 以前比的没有找过，等后台重新比。
+  const { respoken, ...before } = one;
+  expect(voiceOf({ ...video, heard: [before, two] }, now).voice).toBe('unmatched');
+  // 之后换了配音的，视频里的就不是现在的了。
+  const changed = now.map((shot) => ({
+    ...shot,
+    lines: shot.lines.map((line) => ({ ...line, mediaId: '新的' })),
+  }));
+  expect(voiceOf({ ...video, heard: [one, two] }, changed).voice).toBe('changed');
 });
 
 test('不像、还没有比、模拟的、没有台词、没有视频，都用我们自己的配音，并写明为什么', () => {

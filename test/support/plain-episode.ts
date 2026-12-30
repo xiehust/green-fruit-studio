@@ -75,6 +75,7 @@ export function plainEpisode(all: readonly PlainParagraph[]): {
         text: text.slice(start, end),
         tone: '',
         offscreen: false,
+        pauseMs: 300,
       })),
       source: {
         paragraphs: [index + 1],

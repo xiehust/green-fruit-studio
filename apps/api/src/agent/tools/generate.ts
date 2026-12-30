@@ -78,9 +78,9 @@ const fields = {
     .describe('给造型和地点出图时填，每一项只填 lookId 或 locationId'),
 };
 type Options = z.output<z.ZodObject<typeof fields>>;
-/** 每次对话都要带着全部说明，同样的参数不写两遍。 */
+/** 每次对话都要带着全部说明，同样的参数不写两遍：generate 的说明里写了和 quote 一样。 */
 const sameFields = Object.fromEntries(
-  Object.entries(fields).map(([name, field]) => [name, field.describe('和 quote 一样')]),
+  Object.entries(fields).map(([name, field]) => [name, field.meta({ description: undefined })]),
 ) as unknown as typeof fields;
 
 export const generateTools: Tool[] = [

@@ -1,4 +1,15 @@
-import type { Episode, FinalCut, FinalView, Music, Shot } from '@green-fruit/shared';
+import {
+  type Episode,
+  type FinalCut,
+  type FinalView,
+  type Line,
+  type Music,
+  type SegmentPreview,
+  type Shot,
+  seconds,
+  suggestTimes,
+  type TimelineShot,
+} from '@green-fruit/shared';
 import sharp from 'sharp';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { makeRecording } from '../../../test/support/recordings.ts';
@@ -105,6 +116,69 @@ test('裁切对各处的整集预演都有效；成片页拿到的是没有裁�
   expect((await read(episode.id)).timeline.shots[0]).toMatchObject({ endMs: 5000 });
   await generate(shot);
   expect(await preview()).toMatchObject({ endMs: 5000, picture: { fromMs: 0, toMs: 5000 } });
+});
+
+test('选了只放视频自己的声音：各处的整集预演、素材包和导出都照它；改了台词就不用，改回去还在', async () => {
+  const { episode, shot } = await me.newReadyShot({ texts: ['你来了。', '走吧。'] });
+  await me.speak(shot.id);
+  await completeJobs(studio);
+  const job = await generate(await me.readShot(shot.id));
+  const { cut, timeline } = await read(episode.id);
+  const [before] = timeline.shots;
+  const soundId = before?.lines[0]?.speech?.mediaId ?? '';
+  // 模拟的视频不会比，所以照后台记下的样子写：第二句没有认出来，但估得出在哪里。
+  const heard = { mediaId: null, startMs: 0, endMs: 0, alike: 0.3, missedMs: 900, foundAlike: 0 };
+  const again = { recordedMs: 1000, distance: 0.9, stuckMs: 0, missedMs: 0, isApart: true };
+  await studio.db
+    .insertInto('heard_voices')
+    .values({
+      ...{ job_id: job.id, work_id: shot.work.id, version: 3, sound_id: soundId },
+      ...{ extra_ms: 0, problem: '' },
+      lines: JSON.stringify([
+        { ...heard, lineId: shot.lines[0]?.id, respoken: { ...again, startMs: 320, endMs: 1500 } },
+        { ...heard, lineId: shot.lines[1]?.id, respoken: { ...again, startMs: 2600, endMs: 5000 } },
+      ]),
+    })
+    .execute();
+  const own = async () => (await read(episode.id)).timeline.shots[0] as TimelineShot;
+  expect(await own()).toMatchObject({
+    ...{ voice: 'files', picture: { soundId: null, ownSoundId: soundId, videoMs: 5000 } },
+    lines: [{ inVideo: { startMs: 320, endMs: 1500 } }, { inVideo: { startMs: 2600 } }],
+  });
+  const lines = suggestTimes([await own()]);
+  await saved(cut, { voices: [{ jobId: job.id, use: 'video', lines }] });
+  const preview = async () =>
+    (await me.send('GET', `/api/episodes/${episode.id}/timeline`)).json().shots[0];
+  expect(await preview()).toMatchObject({
+    ...{ voice: 'chosen', endMs: 5200, picture: { soundId, toMs: 5000 } },
+    lines: [
+      { startMs: 320, endMs: 1500 },
+      { startMs: 2600, endMs: 5000 },
+    ],
+  });
+  expect((await own()).voice).toBe('files');
+
+  const now = await me.readShot(shot.id);
+  const [first, second] = now.lines as [Line, Line];
+  const changed = await me.saveShot(now, { lines: [{ ...first, text: '你怎么来了。' }, second] });
+  expect(await preview()).toMatchObject({ voice: 'files', picture: { soundId: null } });
+  await me.saveShot(changed, { lines: [first, second] });
+  expect((await preview()).voice).toBe('chosen');
+});
+
+test('台词说之前停多久：整集预演和发给模型的时间都跟着', async () => {
+  const { episode, shot } = await me.newReadyShot({ texts: ['你来了。', '走吧。'] });
+  const [first, second] = shot.lines as [Line, Line];
+  await me.saveShot(shot, { lines: [first, { ...second, pauseMs: 1500 }] });
+  await me.speak(shot.id);
+  await completeJobs(studio);
+  const [own] = (await read(episode.id)).timeline.shots;
+  const [one, two] = own?.lines ?? [];
+  expect(one?.startMs).toBe(300);
+  expect(two?.startMs).toBe((one?.endMs ?? 0) + 1500);
+  const url = `/api/segments/${shot.segment.id}/preview`;
+  const { request } = (await me.send('GET', url)).json<SegmentPreview>();
+  expect(request?.prompt).toContain(seconds(two?.startMs ?? 0));
 });
 
 test('上传音乐：转成立体声 WAV，能按位置读一段；重复的请求只有一段；用着的删不掉，换下来能删，文件也没有了', async () => {

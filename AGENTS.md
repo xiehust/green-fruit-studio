@@ -111,7 +111,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 不确定的写进 `problems`，不给“照新的改”，不要加认词的规则。没有做成要决定的一处，也要进 `unaffected`：`rescript-random.test.ts` 会查每一处不同都列了出来，没有动过的镜头一个字不变，换回旧剧本不再问。
   - `shot_sources` 的段落编号按 `episodes.script_episode_id` 那份剧本算。会过期多少只在事务里真的改一遍再比较，不另算；预览和确认用同一个 `apply`。
   - 确认和撤销都先用 `lockEpisode` 锁住，锁住之后再读和核对。合成的一段要分开时，由 `rescript-write.ts` 的 `SegmentSplitter` 处理，规则和 `regroup.ts` 一样。
-  - 撤销靠 `rescript-undo.ts` 存下的整行。场、段、镜头或台词的表加了换剧本会改的列时，要加进它的 `COLUMNS`；加了引用镜头、段或台词的表时，要在 `readLinks` 里记下，删掉的才接得回来；里面有花过钱的结果的，也要加进 `whyNotUndo`，它们挂在换剧本时新加的镜头、段或台词上时不能撤销。
+  - 撤销靠 `rescript-undo.ts` 存下的整行。场、段、镜头或台词的表加了换剧本会改的列时，要加进它的 `COLUMNS` 和 `ADDED_LATER`，以前换过的才照旧能撤销；加了引用镜头、段或台词的表时，要在 `readLinks` 里记下，删掉的才接得回来；里面有花过钱的结果的，也要加进 `whyNotUndo`，它们挂在换剧本时新加的镜头、段或台词上时不能撤销。
   - 镜头在哪一场由 `rescript-scenes.ts` 按标题算，一段里几个人的话由 `rescript-speech.ts` 只按引号和“称呼：”对，定不下来的不猜。没有冒号的称呼由 `rescript-names.ts` 照着旧的一段里认好的台词来认，不另加写法。改了它们，用 `SEEDS=2000` 跑 `rescript-follow.test.ts`：全部照新的改完，要和直接照新剧本做的一样。
   - 比较在接口服务里直接算，写满 8000 字的一集也要在一秒左右算完：一段拆给很多镜头时只逐字比一遍，按编号查表，不在循环里找。
   - 对照页在 `apps/web/src/rescript`：决定和写过的内容确认之前只在页面上（`useDecisions`），按 `key` 记，重新读取后仍然对得上；决定过的一处变了，就要重新决定，写过的留着，不退回默认的办法。会照着决定删掉或盖掉的内容，都要算进它的 `seenOf`。预览要带 `seen`，别处改过就先重新读。换掉主人写过的之前先问。新的一种差异要在 `words.ts` 和 `ChangeCard.tsx` 里写明，也加进 `collect`。
@@ -145,8 +145,8 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 是不是自己部署的看 `isSelfHosted`，不写某一种接口的名字。再加一个跑在 vLLM-Omni 上的，只写它的 `VideoKit`（表单、时长怎么读、机器上是不是它）和 `PromptSpec`，登记在 `self-hosted/index.ts` 和 `registry.ts`；连接、查询、取消和时限都在 `vendor.ts`、`server.ts`，不另写。
   - 出图也能用自己部署的（`self-hosted/h3-image.ts`）。会不会花钱看 `ImageModel.free`，任务看 `isFreeJob`，页面上用 `isPaidModel`，不看 `simulated`。它没有编号：断开、出错都算没有画成，不标成状态不明，也不自动再交。提示词里的“图1”用 `markPictures` 换成它认的写法，换好再存。
   - H3 的草稿和定稿是两个模型，接口和机器是同一个；提交之前用 `mismatch` 核对机器上是哪一种。成片的长度按 `outputSeconds` 核对，录音照 `lockedSound` 准备。它总要锁一条声音，没有录音就锁静音（`locksSilence`），不然会把提示词里的中文念出来。
-- 一集的时间怎么排，只写在 `packages/shared/src/timeline.ts`：台词念不完时镜头延长，视频长了裁掉、短了停在最后一帧，合成一段的各用自己那一截。整集预演和成片用同一份，视频请求里台词的时间也由它的 `layOutLines` 排，不要在别处另算。没有选用时该看哪个候选，用 `stages.ts` 的 `pickCandidates`。
-- 视频里的人声是不是我们的配音，由后台比（`apps/worker/src/voices.ts`，算法在 `packages/media/src/voice-match.ts`），记在 `heard_voices`；以前的视频也由它自己补上（[ADR 0004](docs/adr/0004-voice-before-picture.md)）。改了算法就把 `VERSION` 加 1，全部重新比。声音用视频的还是用配音，只由 `timeline.ts` 的 `voiceOf` 决定，整段一起；别处看 `TimelineShot` 的 `voice`，不要另外判断；一句录音是完整的、只剩一部分，还是不是它，用 `heardAs`。候选上的 `soundNotes` 写明没有说完的。`voice` 是 `video` 时，放 `picture.soundId`，不再放台词的 `speech`；一句话可能说到下一个镜头里去。测试只用程序合成的声音（`test/support/voice.ts`），真人的录音不能放进仓库。
+- 一集的时间怎么排，只写在 `packages/shared/src/timeline.ts`：每句说之前停多久由主人写（`pauseMs`，快照里和平常一样时不写），台词念不完时镜头延长，视频长了裁掉、短了停在最后一帧，合成一段的各用自己那一截。整集预演和成片用同一份，视频请求里台词的时间也由它的 `layOutLines` 排，不要在别处另算。没有选用时该看哪个候选，用 `stages.ts` 的 `pickCandidates`。
+- 视频里的人声是不是我们的配音，由后台比（`apps/worker/src/voices.ts`，算法在 `packages/media/src/voice-match.ts`），记在 `heard_voices`；以前的视频也由它自己补上（[ADR 0004](docs/adr/0004-voice-before-picture.md)）。改了算法就把 `VERSION` 加 1，全部重新比。波形对不上的，再由 `voice-respoken.ts` 当作照着重新说了一遍找一次，算不算由 `isRespoken` 决定，界线怎么量的写在 ADR 0004，改了要重新量。声音用视频的还是用配音，由 `timeline.ts` 的 `voiceOf` 认，整段一起；主人自己选的由 `final-cut.ts` 的 `applyVoices` 换上，看时间表之前都要先过它（`applyFinal` 连裁切一起做）。别处只用 `playsVideo(voice)` 看放的是不是视频的，不要另外判断；一句录音是完整的、只剩一部分，还是不是它，用 `heardAs`。候选上的 `soundNotes` 写明没有说完的。`playsVideo` 时，放 `picture.soundId`，不再放台词的 `speech`；一句话可能说到下一个镜头里去。测试只用程序合成的声音（`test/support/voice.ts`），真人的录音不能放进仓库。
 - 整集预演用 `apps/web/src/preview` 的 `<EpisodePreview>`，放在换镜头时不会重建的地方，例如 `WorkspaceLayout` 的 `footer`。**播放不能换页面选中的镜头**：换了的话，手边的付费按钮会变成另一个镜头的，点下去就花错钱。`onShotChange` 只在人自己选的时候调用；页面要标出正在放哪个，用 `usePlayingShot`，样子要和选中分得清。播放器（`player.ts`）不依赖 React，以声卡的时钟为准；视频一直静音，配音和视频自己的声音都由 `cues.ts` 列出、`sounds.ts` 放。改了它，跑 `e2e/preview-playback.test.ts`，它从外面量换镜头晚了多少、声音和画面差多少，机器很忙时不准，要单独跑（GitHub 上带 `@单独跑` 标记的不和别的一起跑，再有这样的测试也加上）；再用 `PREVIEW_LONG=1` 跑 `e2e/preview-long.test.ts`，看 60 个镜头时内存会不会涨。别的页面要打开全屏的预演，用 `useFullPreview`，写明从哪个时间开始：顶栏的总是从头，窄条和抽屉放大时接着现在的位置。页面里有这一集的窄条或抽屉时，它会先让那里停下，关掉后让那里停在看到的地方。
 - 成片（[ADR 0024](docs/adr/0024-final-cut-follows-one-plan.md)）：
   - 每一刻看到什么、听到什么，只由 `packages/shared/src/final-cut.ts` 的 `planFinal` 算，预览和导出都照它做，不要在别处另算。加了新的设置：写进 `finalFields` 和 `DEFAULT_FINAL_SETTINGS`，读以前存下的由 `completeSettings` 补上；再写进计划，两边都要做到。
@@ -208,6 +208,6 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - `install.sh` 只用 POSIX 的写法，Mac 和 Linux 自带的命令都要认。变量后面紧接着中文时写成 `${name}`：Mac 自带的 `sh` 会把中文当成名字的一部分。
   - 改到安装和 `gfs` 的，看 GitHub 上“Mac”那一项：它在真的 Mac 上用一遍（`packaging/check`）。主人会用到的新命令，在那里也加一步。
   - 发布见 [docs/releasing.md](docs/releasing.md)。能写仓库的权限只在 `release.yml` 的 `draft` 里，那一步不取代码、不装依赖，也不执行打好的包。`latest.json` 旧的程序也要读，只能加可选的内容；安装和更新的那一条命令写在好几处，`plugin.test.ts` 会检查一样不一样。
-- 测试写行为，用真实 PostgreSQL，不用内存替代品，也不模拟数据库。平常用 Docker 里的；`npm run test:bundled` 换成安装包自带的，两种都要通过，所以测试里连数据库用 `postgresEnv` 和 `addressOf`，不能假定有端口。
+- 测试写行为，用真实 PostgreSQL，不用内存替代品，也不模拟数据库。查两边同时发生时，用 `test/support/overlap.ts` 的 `slowly` 和 `overlap`，它等到一边真的被另一边挡住，不要靠等多少毫秒。平常用 Docker 里的；`npm run test:bundled` 换成安装包自带的，两种都要通过，所以测试里连数据库用 `postgresEnv` 和 `addressOf`，不能假定有端口。
 - 依赖写固定版本，提交 `package-lock.json`。
 - 不查看、不复制 moyin-creator 的代码和提示词（[ADR 0001](docs/adr/0001-independent-implementation.md)）。

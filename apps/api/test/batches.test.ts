@@ -542,6 +542,37 @@ async function record({ id }: Shot, index: number, seconds?: number) {
   expect(response.statusCode, response.body).toBe(204);
 }
 
+test('自部署 H3：没有台词的镜头，单个和补齐都写明做出来没有声音和环境声；有录音的、别的模型不提', async () => {
+  for (const [name, protocol] of [
+    ['我的机器', 'self_hosted_magi'],
+    ['H3', 'self_hosted_h3'],
+  ]) {
+    await me.post('/api/providers', {
+      ...{ requestId: crypto.randomUUID(), name, protocol },
+      ...{ auth: 'none', baseUrl: 'http://127.0.0.1:9' },
+    });
+  }
+  const { shots, scope } = await newScene([[], ['第一句。']]);
+  const [silent, spoken] = shots as [Shot, Shot];
+  for (const shot of shots) await pickModel(shot, 'self-hosted-fasth3');
+  await record(spoken, 0);
+  const said = async () => ({
+    single: (await me.preview(silent)).notes.filter((note) => note.includes('环境声')),
+    batch: (await readQuote(scope)).items.map(({ warnings }) => warnings),
+    spoken: (await me.preview(spoken)).notes.filter((note) => note.includes('环境声')),
+  });
+  const note = '没有台词，做出来的视频没有声音，雨声、脚步声这样的环境声也没有';
+  expect(await said()).toEqual({
+    single: [note],
+    batch: [[{ text: note, speechShotId: null }], []],
+    spoken: [],
+  });
+  await me.post(`/api/segments/${silent.segment.id}/video-model`, {
+    ...{ videoModel: 'self-hosted-magi-2', replaces: 'self-hosted-fasth3' },
+  });
+  expect(await said()).toEqual({ single: [], batch: [[], []], spoken: [] });
+});
+
 test('自己部署的：真录音和提示音混在一段时，单个和补齐都写明哪一句没有录音、去哪里补；补齐就不提', async () => {
   await me.post('/api/providers', {
     ...{ requestId: crypto.randomUUID(), name: '我的机器', protocol: 'self_hosted_magi' },

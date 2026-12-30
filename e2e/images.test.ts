@@ -367,7 +367,9 @@ test.describe('用真实的模型', () => {
     // 收起之后，还看着刚才那一套，不跳到最新的。
     await thumb(page, 1).click();
     await expect(recolor).toContainText('请选择');
-    await recolor.getByRole('button', { name: '收起' }).click();
+    await recolor.getByRole('button', { name: '收起' }).press('Enter');
+    await expect(recolor).toHaveCount(0);
+    await expect(button(page, '换颜色')).toBeFocused();
     await expect(thumb(page, 1)).toHaveAttribute('aria-pressed', 'true');
     await thumb(page, 2).click();
     await button(page, '换颜色').click();

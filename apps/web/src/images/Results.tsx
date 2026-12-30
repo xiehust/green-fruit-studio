@@ -16,7 +16,7 @@ import {
   type Reference,
 } from '@green-fruit/shared';
 import { Check, ChevronDown, ImagePlus, Images, Palette, Sparkles, Wallet, X } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { api } from '../api.ts';
 import { formatPrice, formatYuan } from '../money.ts';
 import { type Offer, PriceHold } from '../PriceHold.tsx';
@@ -82,6 +82,7 @@ export function Results({
   const { run, busy, problem } = useAction();
   const confirm = useConfirm();
   const [isRecoloring, setRecoloring] = useState(false);
+  const recolorButton = useRef<HTMLButtonElement>(null);
   const inSlot = (purpose: ImagePurpose) =>
     REQUIRED_PURPOSES[reference.kind].includes(purpose)
       ? reference.images.find((image) => image.purpose === purpose)
@@ -240,6 +241,7 @@ export function Results({
             )}
             {state.recolor && (
               <Button
+                ref={recolorButton}
                 icon={Palette}
                 aria-pressed={isRecoloring}
                 onClick={() => {
@@ -299,7 +301,11 @@ export function Results({
               workId={reference.work.id}
               stale={stale}
               read={read}
-              onClose={() => setRecoloring(false)}
+              onClose={() => {
+                setRecoloring(false);
+                // “收起”跟着表单一起没有了，只用键盘的要能接着往下按。
+                recolorButton.current?.focus({ preventScroll: true });
+              }}
               onAccepted={() => {
                 setRecoloring(false);
                 onView(null);

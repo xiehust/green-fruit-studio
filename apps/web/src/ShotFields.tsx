@@ -11,6 +11,7 @@ import {
   SHOT_TEXT_LABELS,
   type Shot,
   type ShotTextField,
+  SPEECH_PAUSE_MS,
   seconds,
 } from '@green-fruit/shared';
 import { Plus, X } from 'lucide-react';
@@ -87,8 +88,9 @@ export function describeShot(shot: Shot, characters: Character[]) {
     {
       label: '台词',
       value: shot.lines
-        .map(({ characterId, text, tone, offscreen }) => {
-          const notes = [offscreen && '画外音', tone].filter(Boolean).join('，');
+        .map(({ characterId, text, tone, offscreen, pauseMs }) => {
+          const pause = pauseMs !== SPEECH_PAUSE_MS && `先停 ${seconds(pauseMs)} 秒`;
+          const notes = [offscreen && '画外音', tone, pause].filter(Boolean).join('，');
           return `${nameOf(characterId)}${notes && `（${notes}）`}：${text}`;
         })
         .join('；'),
