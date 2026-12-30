@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Database } from '@green-fruit/db';
 import { describeRetirement, findImageModel, isRetired, TextModelError } from '@green-fruit/models';
+import { checkMinimaxKey, openMinimaxKey } from '@green-fruit/models/minimax';
 import {
   findSelfHostedModel,
   type ModelRuntime,
@@ -10,7 +11,7 @@ import {
 import { connectionOf, probeTextModel, recordObservation } from '@green-fruit/models/text';
 import {
   type ConnectionTest,
-  isVideoProtocol,
+  hasFixedModels,
   type ModelSettings,
   newProviderInputSchema,
   newTextModelInputSchema,
@@ -127,12 +128,12 @@ export function providerRoutes(
         .forUpdate()
         .executeTakeFirst();
       if (!before || before.version !== version) return false;
-      // 用过它的任务按接口类型找模型，所以这两类之间不能互相改，两种视频的也不能。
+      // 用过它的任务按接口类型找模型，所以模型固定的不能改成别的，别的也不能改成它。
       if (
         (changes.protocol ?? before.protocol) !== before.protocol &&
-        (isVideoProtocol(before.protocol) || isVideoProtocol(changes.protocol ?? before.protocol))
+        (hasFixedModels(before.protocol) || hasFixedModels(changes.protocol ?? before.protocol))
       ) {
-        const message = '视频供应商和别的不能互相改，请另外添加一个';
+        const message = '这种供应商和别的不能互相改，请另外添加一个';
         throw new ApiError(400, 'invalid_input', message);
       }
       const { name, ...connectionChanges } = changes;
@@ -172,8 +173,8 @@ export function providerRoutes(
   app.post('/api/providers/:id/models', adminOnly, async (request, reply) => {
     const { id } = idParamsSchema.parse(request.params);
     const input = newTextModelInputSchema.parse(request.body);
-    if (isVideoProtocol((await findProvider(id)).protocol)) {
-      const message = '视频供应商的模型是固定的，不用添加';
+    if (hasFixedModels((await findProvider(id)).protocol)) {
+      const message = '这个供应商的模型是固定的，不用添加';
       throw new ApiError(400, 'invalid_input', message);
     }
     const { row, created } = await createOnce(
@@ -291,7 +292,7 @@ export function providerRoutes(
     return latest;
   });
 
-  /** 测试视频供应商：官方的查一次余额，自部署的看有没有这个模型，都不花钱。文字供应商要测试具体的模型。 */
+  /** 测试模型固定的供应商：Sand.ai 查余额，自部署的看有没有这个模型，MiniMax 查音色，都不花钱。文字供应商要测试具体的模型。 */
   app.post('/api/providers/:id/test', adminOnly, async (request): Promise<VideoProviderTest> => {
     const { id } = idParamsSchema.parse(request.params);
     const row = await db
@@ -300,8 +301,15 @@ export function providerRoutes(
       .where('id', '=', id)
       .executeTakeFirst();
     if (!row) throw new ApiError(404, 'not_found', '没有这个供应商');
-    if (!isVideoProtocol(row.protocol)) {
+    if (!hasFixedModels(row.protocol)) {
       throw new ApiError(400, 'invalid_input', '请测试这个供应商下面的具体模型');
+    }
+    if (row.protocol === 'minimax') {
+      const account = openMinimaxKey(row, runtime);
+      if ('problem' in account) return { ok: false, message: account.problem, balanceCents: null };
+      const found = await checkMinimaxKey(runtime, account, closing.signal);
+      request.log.info({ provider: id, ok: found.ok }, '测试 MiniMax 供应商');
+      return { ...found, balanceCents: null };
     }
     const opened = openVideoKey(row, runtime);
     // 没有填密钥或解不开，还没有发出请求。
@@ -444,7 +452,7 @@ export function providerRoutes(
 }
 
 const onlyOne = () =>
-  new ApiError(409, 'name_taken', '已经有这种视频供应商了，请直接修改它，例如换密钥');
+  new ApiError(409, 'name_taken', '已经有这种供应商了，请直接修改它，例如换密钥');
 
 const versionConflict = (what: string, latest: object) =>
   new ApiError(409, 'version_conflict', `这个${what}刚被别人改过，你的修改还没有保存`, { latest });

@@ -2,6 +2,7 @@ import type { Database } from '@green-fruit/db';
 import { addRecording } from '@green-fruit/jobs';
 import { convertRecording, limitConcurrency, type MediaStore } from '@green-fruit/media';
 import type { SpeechInput } from '@green-fruit/models';
+import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import { RECORDING_LIMITS, recordingUploadQuerySchema } from '@green-fruit/shared';
 import type { FastifyInstance } from 'fastify';
 import type { Kysely } from 'kysely';
@@ -22,7 +23,7 @@ const MAX_UPLOADS = 12;
 /** 给一句台词上传自己的录音，成为它的一个配音候选。 */
 export function recordingRoutes(
   app: FastifyInstance,
-  { db, media }: { db: Kysely<Database>; media: MediaStore },
+  { db, media, runtime }: { db: Kysely<Database>; media: MediaStore; runtime: ModelRuntime },
 ) {
   const convert = limitConcurrency(MAX_CONVERTING);
   let uploading = 0;
@@ -62,7 +63,7 @@ export function recordingRoutes(
         .executeTakeFirst();
       if (!line) throw changed();
       const shot = await findShot(db, line.shot_id);
-      const quote = (await quoteSpeech(db, shot)).find((one) => one.lineId === lineId);
+      const quote = (await quoteSpeech(db, runtime, shot)).find((one) => one.lineId === lineId);
       const text = shot.lines.find((one) => one.id === lineId)?.text;
       if (!quote || text === undefined || quote.fingerprint !== fingerprint) throw changed();
 

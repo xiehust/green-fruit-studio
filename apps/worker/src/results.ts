@@ -145,6 +145,7 @@ export async function findReceived({ db, media }: Context, job: JobRow) {
 const TYPES: Partial<Record<JobKind, string>> = {
   video: 'video/',
   speech: 'audio/',
+  voice_sample: 'audio/',
   image: 'image/',
 };
 const isOfKind = (kind: JobKind, contentType: string) =>

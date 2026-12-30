@@ -1,6 +1,6 @@
 import {
   type ConnectionTest,
-  isVideoProtocol,
+  hasFixedModels,
   type ModelSettings,
   type Protocol,
   type Provider,
@@ -45,6 +45,14 @@ export const PROTOCOL_GUIDES: Record<
     name: '我的机器',
     baseUrl: '',
     address: '不带 /v1。127.0.0.1 和 localhost 可以直接用 http，例如 http://127.0.0.1:8000',
+    model: '',
+  },
+  minimax: {
+    fits: '用 MiniMax 官方的音色给角色配音，会真的花钱，按字数收费。',
+    prepare: '开放平台的 API 密钥，要按量付费的那种。先选好是国内站还是国际站',
+    name: 'MiniMax',
+    baseUrl: '',
+    address: '',
     model: '',
   },
   bedrock: {
@@ -92,8 +100,8 @@ export function describeProvider(
   if (provider.key && !provider.key.usable) {
     return { tone: 'bad', text: '密钥解不开，要重新填' };
   }
-  // 视频供应商每次现查，不留记录。
-  if (isVideoProtocol(provider.protocol)) {
+  // 模型固定的供应商每次现查，不留记录。
+  if (hasFixedModels(provider.protocol)) {
     return { tone: undefined, text: provider.key ? '已填密钥' : '已填地址' };
   }
   const latest = latestTest(provider);

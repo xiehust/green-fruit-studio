@@ -51,6 +51,7 @@ import { settingRoutes } from './routes/settings.ts';
 import { shotRoutes } from './routes/shots.ts';
 import { timelineRoutes } from './routes/timeline.ts';
 import { videoModelRoutes } from './routes/video-models.ts';
+import { voiceRoutes } from './routes/voices.ts';
 import { workRoutes } from './routes/works.ts';
 import { createSessionStore } from './session-store.ts';
 import { createViewing } from './viewing.ts';
@@ -242,7 +243,7 @@ function addRoutes(app: FastifyInstance, { db, pool, media, config }: RouteOptio
   homeRoutes(app, { db, runtime });
   workRoutes(app, { db, runtime });
   videoModelRoutes(app, { db, runtime });
-  settingRoutes(app, { db });
+  settingRoutes(app, { db, runtime });
   referenceRoutes(app, { db, media });
   imageRoutes(app, { db, media, runtime });
   episodeRoutes(app, { db });
@@ -254,7 +255,8 @@ function addRoutes(app: FastifyInstance, { db, pool, media, config }: RouteOptio
   batchRoutes(app, { db, runtime });
   regroupRoutes(app, { db });
   heldJobRoutes(app, { db });
-  recordingRoutes(app, { db, media });
+  voiceRoutes(app, { db, runtime });
+  recordingRoutes(app, { db, media, runtime });
   candidateRoutes(app, { db, runtime });
   contactSheetRoutes(app, { db, media, runtime });
   timelineRoutes(app, { db, runtime });
