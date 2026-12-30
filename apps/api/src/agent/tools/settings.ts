@@ -1,12 +1,15 @@
 import {
+  AUTO_LINE,
   type Character,
   characterChangesSchema,
+  describeDelivery,
   IMAGE_PURPOSE_LABELS,
   type Reference,
   type ReferenceSummary,
   referenceChangesSchema,
   VOICE_GROUP_LABELS,
   type Voice,
+  type VoiceDelivery,
   type WorkSettings,
 } from '@green-fruit/shared';
 import { z } from 'zod';
@@ -32,6 +35,7 @@ const CHARACTER_LABELS = {
   aliases: '别名',
   appearance: '关键外貌',
   voiceId: '音色',
+  delivery: '平常怎么念',
 };
 const REFERENCE_LABELS = { name: '名称', description: '描述' };
 
@@ -83,6 +87,7 @@ export const settingTools: Tool[] = [
             aliases: character.aliases,
             appearance: character.appearance,
             voiceId: character.voiceId,
+            delivery: character.delivery,
             looks: character.looks.slice(0, 20).map(describeReference),
             ...voices,
           },
@@ -159,6 +164,9 @@ export const settingTools: Tool[] = [
       appearance: characterFields.shape.appearance.describe('关键外貌，所有造型都一样的部分'),
       voiceId: characterFields.shape.voiceId.describe(
         '用 read_settings 的 withVoices 读到的编号，只写“｜”前面的部分。换音色不花钱；换成真的声音，以后给他配音要花钱，要主人批准',
+      ),
+      delivery: characterFields.shape.delivery.describe(
+        '平常怎么念，只对真的声音有用：speed 语速和 volume 音量是原来的百分之几，pitch 音高是高低几档，null 是自动。某一句要变的用 set_delivery',
       ),
       look: z
         .strictObject({
@@ -328,13 +336,13 @@ function describeVoices(voices: readonly Voice[]) {
   };
 }
 
-/** 记录里写音色的名字，不写编号。 */
-async function withVoiceNames<T extends { voiceId?: string | null | undefined }>(
-  call: Call,
-  ...characters: T[]
-): Promise<T[]> {
-  if (characters.every(({ voiceId }) => !voiceId)) return characters;
-  const voices = await call<Voice[]>('GET', '/api/voices');
+/** 记录里写音色的名字和怎么念，不写编号。 */
+async function withVoiceNames<
+  T extends { voiceId?: string | null | undefined; delivery?: VoiceDelivery | undefined },
+>(call: Call, ...characters: T[]): Promise<T[]> {
+  const voices = characters.some(({ voiceId }) => voiceId)
+    ? await call<Voice[]>('GET', '/api/voices')
+    : [];
   const nameOf = (id: string) => {
     const voice = voices.find((one) => one.id === id);
     return voice ? `${voice.name}${voice.simulated ? '（模拟）' : '（真的声音，配音要花钱）'}` : id;
@@ -342,6 +350,9 @@ async function withVoiceNames<T extends { voiceId?: string | null | undefined }>
   return characters.map((one) => ({
     ...one,
     ...(one.voiceId ? { voiceId: nameOf(one.voiceId) } : {}),
+    ...(one.delivery
+      ? { delivery: describeDelivery({ ...AUTO_LINE, ...one.delivery }) || '自动' }
+      : {}),
   }));
 }
 

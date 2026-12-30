@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { type VoiceDelivery, voiceDeliverySchema } from './delivery.ts';
 import type { ImageInfo } from './images.ts';
 import { saveIdSchema, textSchema, versionSchema } from './text.ts';
 
@@ -68,6 +69,8 @@ const characterFields = {
     .refine((aliases) => new Set(aliases).size === aliases.length, '别名重复了'),
   /** 音色列表里的编号。null 表示暂不选。 */
   voiceId: z.string().min(1).max(200).nullable(),
+  /** 平常怎么念。一句台词里设的优先。 */
+  delivery: voiceDeliverySchema,
 };
 export const newCharacterInputSchema = z.strictObject({
   requestId: z.uuid(),
@@ -170,6 +173,7 @@ export interface Character {
   aliases: string[];
   appearance: string;
   voiceId: string | null;
+  delivery: VoiceDelivery;
   version: number;
   saveId: string;
   disabledAt: string | null;

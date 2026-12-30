@@ -13,6 +13,7 @@ import {
 } from '@green-fruit/models';
 import {
   completeEnglish,
+  completeLineDelivery,
   ENGLISH_SOURCE_LABELS,
   englishSourceOf,
   estimateSpeechMs,
@@ -30,7 +31,7 @@ import { anyOf } from './any-of.ts';
 import { readConsistently } from './consistent-read.ts';
 import { ApiError } from './errors.ts';
 import { readReferences } from './references.ts';
-import { type LineTakes, readLineTakes, voiceName } from './takes.ts';
+import { type LineTakes, readLineTakes, toSpokenLine, voiceName } from './takes.ts';
 
 export async function findSegment(db: Kysely<Database>, id: string): Promise<Segment> {
   const segment = await db
@@ -230,13 +231,13 @@ async function loadSegments(
   const lines = await db
     .selectFrom('lines')
     .select(['shot_id', 'id', 'character_id as characterId', 'text', 'tone', 'offscreen'])
-    .select('pause_ms as pauseMs')
+    .select(['pause_ms as pauseMs', 'delivery'])
     .where('shot_id', '=', anyOf(shotIds))
     .orderBy('position')
     .execute();
   const characters = await db
     .selectFrom('characters')
-    .select(['id', 'work_id', 'name', 'aliases', 'voice_id', 'disabled_at'])
+    .select(['id', 'work_id', 'name', 'aliases', 'voice_id', 'delivery', 'disabled_at'])
     .where('work_id', '=', anyOf(workIds))
     .orderBy('id')
     .execute();
@@ -249,11 +250,7 @@ async function loadSegments(
   });
   const takes = await readLineTakes(
     db,
-    lines.map(({ id, text, characterId }) => ({
-      id,
-      text,
-      voiceId: characterOf.get(characterId)?.voice_id ?? null,
-    })),
+    lines.map((line) => toSpokenLine(line, characterOf.get(line.characterId))),
   );
 
   const shotsOf = Map.groupBy(sceneShots, (shot) => shot.scene_id);
@@ -273,7 +270,10 @@ async function loadSegments(
     focus: row.focus,
     english: completeEnglish(row.english),
     cast: (castOf.get(row.id) ?? []).map(({ characterId, lookId }) => ({ characterId, lookId })),
-    lines: (linesOf.get(row.id) ?? []).map(({ shot_id, ...line }) => line),
+    lines: (linesOf.get(row.id) ?? []).map(({ shot_id, ...line }) => ({
+      ...line,
+      delivery: completeLineDelivery(line.delivery),
+    })),
   });
   const previzes = await db
     .selectFrom('previzes')
@@ -517,7 +517,7 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
         focus: shot.focus,
         ...describeEnglish(shot, source, index === 0),
         cast: shot.cast.map((member) => member.characterId),
-        lines: shot.lines.map(({ pauseMs, ...line }) => {
+        lines: shot.lines.map(({ pauseMs, delivery, ...line }) => {
           const take = usable(line.id);
           return {
             ...line,

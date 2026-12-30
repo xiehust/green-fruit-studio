@@ -1,3 +1,4 @@
+import { AUTO_LINE } from '@green-fruit/shared';
 import { expect, test } from 'vitest';
 import { nextSpeaker } from '../src/ShotFields.tsx';
 
@@ -10,6 +11,7 @@ const lines = (...ids: string[]) =>
     tone: '',
     offscreen: false,
     pauseMs: 300,
+    delivery: AUTO_LINE,
   }));
 
 test.each([

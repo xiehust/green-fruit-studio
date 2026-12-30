@@ -2,6 +2,7 @@ import type { MinimaxSite } from '@green-fruit/shared';
 import type { ModelRuntime } from '../sand-ai/settings.ts';
 import { NoAudioError, SPEECH_28_HD, type SpeechVendor } from '../speech.ts';
 import { askMinimax, OUTPUT_BLOCKED } from './api.ts';
+import { minimaxText, minimaxVoiceSetting } from './delivery.ts';
 import { minimaxVoiceId } from './voice-id.ts';
 
 /** 最多等这么久。要比 compose.yaml 里停止时等的 3 分钟短，停止时才等得到结果。 */
@@ -22,7 +23,7 @@ export function createMinimaxSpeechVendor(options: MinimaxSpeechOptions): Speech
   return {
     model: SPEECH_28_HD.model,
     simulated: false,
-    async synthesize({ text, voiceId }) {
+    async synthesize({ text, voiceId, delivery = {} }) {
       const { body, code } = await askMinimax(
         runtime,
         { site, key },
@@ -33,10 +34,9 @@ export function createMinimaxSpeechVendor(options: MinimaxSpeechOptions): Speech
           maxBytes: ANSWER_MAX_BYTES,
           body: {
             model: SPEECH_28_HD.model,
-            text,
+            text: minimaxText(text, delivery.sounds),
             stream: false,
-            // 语速、音量和语调都用原来的，情绪由模型照台词自己配。
-            voice_setting: { voice_id: minimaxVoiceId(voiceId) },
+            voice_setting: { voice_id: minimaxVoiceId(voiceId), ...minimaxVoiceSetting(delivery) },
             audio_setting: { sample_rate: 44_100, format: 'wav', channel: 1 },
             output_format: 'hex',
             aigc_watermark: false,

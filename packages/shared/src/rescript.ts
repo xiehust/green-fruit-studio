@@ -133,7 +133,7 @@ interface ChangeBase {
   preset: RescriptChoice | null;
   problems: RescriptProblem[];
 }
-export type LineWords = Omit<Line, 'id' | 'pauseMs'>;
+export type LineWords = Omit<Line, 'id' | 'pauseMs' | 'delivery'>;
 export type TitleChange = ChangeBase & { kind: 'title'; before: string; after: string };
 export type SceneChange = ChangeBase & {
   kind: 'scene';

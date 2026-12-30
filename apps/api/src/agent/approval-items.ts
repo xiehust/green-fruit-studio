@@ -16,6 +16,7 @@ import {
   type ApprovalPreviz,
   type BatchItem,
   type BatchQuote,
+  describeDelivery,
   IMAGE_PURPOSE_LABELS,
   IMAGE_TARGET_LABELS,
   type ImageTarget,
@@ -107,8 +108,9 @@ function speechEntry(base: Base, own: readonly RehearsedJob[]): Entry {
     {
       references: [],
       lines: own.map(({ input }) => {
-        const { text, voiceId } = input as SpeechInput;
-        return { speaker: findVoice(voiceId)?.name ?? '', text };
+        const { text, voiceId, delivery } = input as SpeechInput;
+        const how = delivery ? `（${describeDelivery(delivery, text)}）` : '';
+        return { speaker: `${findVoice(voiceId)?.name ?? ''}${how}`, text };
       }),
       prompt: '',
       notes: [],

@@ -10,7 +10,7 @@ import {
   StorageFullError,
   type VoicePlace,
 } from '@green-fruit/media';
-import type { VideoInput } from '@green-fruit/models';
+import type { SpeechInput, VideoInput } from '@green-fruit/models';
 import { type HeardLine, heardAs } from '@green-fruit/shared';
 import { type Context, isDatabaseError, messageOf } from './context.ts';
 
@@ -144,7 +144,8 @@ async function listen(
     }
     const recorded = lines.flatMap(({ id, speech }) => (speech ? { id, ...speech } : []));
     const clips = recorded.map(({ mediaId }) => media.localPath(mediaId));
-    const { places, extraMs } = await findVoices(sound, clips, signal);
+    const sounds = await readSounds(context, recorded);
+    const { places, extraMs } = await findVoices(sound, clips, signal, sounds);
     const placeOf = new Map<string, VoicePlace | undefined>(
       recorded.map(({ id }, index) => [id, places[index]]),
     );
@@ -152,7 +153,7 @@ async function listen(
     // 都原样留着的，不用再找。
     const isWhole = found.every((line) => heardAs(line) === 'whole');
     const respoken =
-      isWhole || clips.length === 0 ? null : await findRespoken(sound, clips, signal);
+      isWhole || clips.length === 0 ? null : await findRespoken(sound, clips, signal, sounds);
     const againOf = new Map(recorded.map(({ id }, index) => [id, respoken?.[index]]));
     return {
       soundId: await keepSound(context, job, sound),
@@ -167,6 +168,27 @@ async function listen(
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+}
+
+/** 每句配音里另外加进去的声音各在几成的地方，例如最后笑一声是 1。视频里没有照着留下的，不能算话没有说完。 */
+async function readSounds({ db }: Checked, recorded: readonly { jobId: string }[]) {
+  if (recorded.length === 0) return [];
+  const jobs = await db
+    .selectFrom('jobs')
+    .select(['id', 'input'])
+    .where(
+      'id',
+      'in',
+      recorded.map(({ jobId }) => jobId),
+    )
+    .execute();
+  const placesOf = new Map(
+    jobs.map(({ id, input }) => {
+      const { text, delivery } = input as SpeechInput;
+      return [id, (delivery?.sounds ?? []).map(({ at }) => at / Math.max(1, text.length))];
+    }),
+  );
+  return recorded.map(({ jobId }) => placesOf.get(jobId) ?? []);
 }
 
 const DERIVED_AS = 'sound';

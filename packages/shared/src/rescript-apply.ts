@@ -241,7 +241,7 @@ class Application {
     const lines = order.flatMap((lineId): TargetLine[] => {
       const line = shot.lines.find(({ id }) => id === lineId);
       if (!line) return [];
-      const { characterId, pauseMs, ...words } = line;
+      const { characterId, pauseMs, delivery, ...words } = line;
       const kept: TargetLine = { ...words, character: { id: characterId }, place: null };
       const change = changes.get(lineId);
       const choice = change ? this.choiceOf(change.key) : 'keep';

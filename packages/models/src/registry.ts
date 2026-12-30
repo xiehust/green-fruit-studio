@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import type { KnownSettings, MinimaxSite, Scenario } from '@green-fruit/shared';
+import type { KnownSettings, MinimaxSite, Scenario, SpokenDelivery } from '@green-fruit/shared';
 import type { StoredTextRequest } from './breakdown-prompt.ts';
 import { MAGI_2 } from './magi-2.ts';
 import { MINIMAX_H3 } from './minimax-h3.ts';
@@ -93,6 +93,8 @@ export interface SpeechInput {
   characterId?: string;
   /** 真实的用了哪个站点。 */
   site?: MinimaxSite;
+  /** 怎么念。全都自动、或者这个声音用不上时没有。 */
+  delivery?: SpokenDelivery;
   scenario: Scenario;
 }
 

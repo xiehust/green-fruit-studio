@@ -1,11 +1,12 @@
-import type {
-  Candidate,
-  EpisodeProgress,
-  Freshness,
-  Reference,
-  SegmentPreviz,
-  Shot,
-  Take,
+import {
+  AUTO_LINE,
+  type Candidate,
+  type EpisodeProgress,
+  type Freshness,
+  type Reference,
+  type SegmentPreviz,
+  type Shot,
+  type Take,
 } from '@green-fruit/shared';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { makeImage } from '../../../test/support/images.ts';
@@ -524,6 +525,15 @@ test.each<[string, (story: Dialogue) => Promise<unknown>]>([
           },
         },
       }),
+  ],
+  [
+    // 模拟的声音用不上。真的在 minimax-speech.test.ts。
+    '用模拟声音的改了怎么念',
+    async ({ character, shot }) => {
+      const delivery = { ...AUTO_LINE, emotion: 'angry', sounds: [{ at: 0, sound: 'gasp' }] };
+      await edit(shot, { lines: shot.lines.map((line) => ({ ...line, delivery })) });
+      await patch(`/api/characters/${character.id}`, { delivery: { speed: 120 } });
+    },
   ],
   [
     '只加了别名',

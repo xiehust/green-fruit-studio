@@ -23,7 +23,13 @@ interface SpeechBody {
   model: string;
   text: string;
   stream: boolean;
-  voice_setting: { voice_id: string };
+  voice_setting: {
+    voice_id: string;
+    speed?: number;
+    vol?: number;
+    pitch?: number;
+    emotion?: string;
+  };
   audio_setting: { sample_rate: number; format: string; channel: number };
   output_format: string;
   aigc_watermark: boolean;
@@ -63,6 +69,28 @@ const SETTINGS = [
   ...['model', 'text', 'stream', 'voice_setting', 'audio_setting'],
   ...['output_format', 'aigc_watermark'],
 ];
+/** speech-2.8 认得的。whisper 只有 2.6 能用。 */
+const EMOTIONS = [
+  ...['happy', 'sad', 'angry', 'fearful', 'disgusted', 'surprised', 'calm', 'fluent'],
+];
+const TAGS = [
+  ...['laughs', 'chuckle', 'coughs', 'clear-throat', 'groans', 'breath', 'pant', 'inhale'],
+  ...['exhale', 'gasps', 'sniffs', 'sighs', 'snorts', 'burps', 'lip-smacking', 'humming'],
+  ...['hissing', 'emm', 'sneezes'],
+];
+function isRightVoice(setting: SpeechBody['voice_setting']): boolean {
+  const { voice_id, speed = 1, vol = 1, pitch = 0, emotion = 'calm', ...others } = setting;
+  return (
+    Object.keys(others).length === 0 &&
+    speed >= 0.5 &&
+    speed <= 2 &&
+    vol > 0 &&
+    vol <= 10 &&
+    Number.isInteger(pitch) &&
+    Math.abs(pitch) <= 12 &&
+    EMOTIONS.includes(emotion)
+  );
+}
 /** 每个计费字符念多久。 */
 const MS_PER_CHARACTER = 60;
 
@@ -143,11 +171,16 @@ export async function startMinimax({
     if (body.model !== 'speech-2.8-hd') return minimaxError(2022);
     if (!body.text) return minimaxError(2014);
     if (!voices.some(({ id }) => id === body.voice_setting.voice_id)) return minimaxError(2054);
+    if (!isRightVoice(body.voice_setting)) return minimaxError(2013);
+    // 官方的例子里，语气词好像没有算进计费的字符。不认识的会当成字念出来。
+    const plain = body.text.replaceAll(/\(([a-z-]+)\)/g, (all, tag) =>
+      TAGS.includes(tag) ? '' : all,
+    );
     const { sample_rate, format, channel } = body.audio_setting;
     if (format !== 'wav' || channel !== 1 || body.output_format !== 'hex' || body.stream) {
       return minimaxError(2013);
     }
-    const characters = [...body.text].reduce(
+    const characters = [...plain].reduce(
       (sum, one) => sum + (/\p{Script=Han}/u.test(one) ? 2 : 1),
       0,
     );

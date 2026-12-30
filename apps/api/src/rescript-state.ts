@@ -1,6 +1,7 @@
 import type { Database } from '@green-fruit/db';
 import { segmentLimitsOf } from '@green-fruit/models';
 import {
+  completeLineDelivery,
   type EpisodeText,
   type RescriptEpisode,
   type RescriptInput,
@@ -116,7 +117,7 @@ async function readEpisodeScenes(
   const lines = await db
     .selectFrom('lines')
     .select(['shot_id', 'id', 'character_id as characterId', 'text', 'tone', 'offscreen'])
-    .select('pause_ms as pauseMs')
+    .select(['pause_ms as pauseMs', 'delivery'])
     .where('shot_id', '=', anyOf(ids))
     .orderBy('position')
     .execute();
@@ -138,7 +139,10 @@ async function readEpisodeScenes(
     eyeline: row.eyeline,
     focus: row.focus,
     cast: (castOf.get(row.id) ?? []).map(({ shot_id, ...one }) => one),
-    lines: (linesOf.get(row.id) ?? []).map(({ shot_id, ...one }) => one),
+    lines: (linesOf.get(row.id) ?? []).map(({ shot_id, ...one }) => ({
+      ...one,
+      delivery: completeLineDelivery(one.delivery),
+    })),
     source: row.paragraphs && {
       paragraphs: row.paragraphs,
       lines: row.places ?? [],

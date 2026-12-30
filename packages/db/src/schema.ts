@@ -22,6 +22,7 @@ import type {
   ImageTarget,
   JobKind,
   JobStatus,
+  LineDelivery,
   MediaContentType,
   PrevizBeat,
   PrevizPerson,
@@ -39,6 +40,7 @@ import type {
   Stall,
   StyleType,
   VideoMode,
+  VoiceDelivery,
 } from '@green-fruit/shared';
 import type { ColumnType, Generated, JSONColumnType } from 'kysely';
 
@@ -101,6 +103,8 @@ export interface CharactersTable {
   aliases: ColumnType<string[], string[] | undefined, string[]>;
   appearance: string;
   voice_id: string | null;
+  /** 平常怎么念。只有设过的几项。 */
+  delivery: JSONColumnType<Partial<VoiceDelivery>, string | undefined, string>;
   disabled_at: ColumnType<Date | null, never, Date | null>;
   version: Generated<number>;
   save_id: string;
@@ -299,6 +303,8 @@ export interface LinesTable {
   offscreen: boolean;
   /** 说之前停多久。 */
   pause_ms: Generated<number>;
+  /** 怎么念。只有设过的几项。 */
+  delivery: JSONColumnType<Partial<LineDelivery>, string | undefined, string>;
   created_at: CreatedAt;
 }
 

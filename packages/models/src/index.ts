@@ -93,6 +93,8 @@ export {
   snapshotHash,
 } from './snapshot.ts';
 export {
+  deliveryFor,
+  followsDelivery,
   minimaxSpeech,
   NoAudioError,
   SIMULATED_SPEECH,

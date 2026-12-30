@@ -14,6 +14,7 @@ export * from './changes.ts';
 export * from './clips.ts';
 export * from './cues.ts';
 export * from './decode-text.ts';
+export * from './delivery.ts';
 export * from './english.ts';
 export * from './errors.ts';
 export * from './export-plan.ts';

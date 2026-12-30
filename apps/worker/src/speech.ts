@@ -35,10 +35,10 @@ export async function synthesize(
   }
   if (!(await transitions.startSubmitting(db, job.id))) return;
   const sent = { ...job, status: 'submitting' as const };
-  const { text, voiceId, scenario, site } = job.input as SpeechInput;
+  const { text, voiceId, scenario, site, delivery } = job.input as SpeechInput;
   let result: Awaited<ReturnType<SpeechVendor['synthesize']>>;
   try {
-    result = await vendor.synthesize({ jobId: job.id, text, voiceId, scenario });
+    result = await vendor.synthesize({ jobId: job.id, text, voiceId, scenario, delivery });
   } catch (error) {
     await persist(`任务 ${job.id} 的提交结果`, () => writeFailure(context, job, error));
     return;
@@ -46,7 +46,8 @@ export async function synthesize(
 
   const model = isMinimaxVoice(voiceId) ? minimaxSpeech(site ?? 'cn') : SIMULATED_SPEECH;
   // 供应商没有给用量时按提交的文字算，计费规则是公开的，不能因此丢掉结果。
-  const characters = result.characters > 0 ? result.characters : model.characters(text);
+  const characters =
+    result.characters > 0 ? result.characters : model.characters(text, delivery?.sounds);
   const received = await persist(`任务 ${job.id} 的配音`, () =>
     transitions.receiveResult(
       db,

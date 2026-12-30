@@ -742,7 +742,7 @@ class Comparison {
         this.unaffected.push({ old, next, reason: 'line_removed' });
         continue;
       }
-      const { id: lineId, pauseMs, ...before } = current;
+      const { id: lineId, pauseMs, delivery, ...before } = current;
       isAsked = true;
       this.add(
         {
@@ -896,7 +896,7 @@ class Comparison {
       }
       return false;
     }
-    const { id: lineId, pauseMs, ...before } = current;
+    const { id: lineId, pauseMs, delivery, ...before } = current;
     const base = { old: [old], next: [next], shotId: shot.id, lineId, before };
     if (now === null) {
       this.addLineGone(base, part, null);
@@ -1255,7 +1255,7 @@ class Comparison {
     for (const { lineId } of part.lines) {
       const current = shot.lines.find(({ id }) => id === lineId);
       if (!current) continue;
-      const { id, pauseMs, ...before } = current;
+      const { id, pauseMs, delivery, ...before } = current;
       this.addLineGone({ old: [old], next: [], shotId: shot.id, lineId: id, before }, part, 'keep');
     }
     const holes = part.lines.map((line, index) => {

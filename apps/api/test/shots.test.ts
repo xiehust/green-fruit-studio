@@ -1,4 +1,10 @@
-import type { Episode, Line, Shot, WorkEpisodes } from '@green-fruit/shared';
+import {
+  AUTO_LINE,
+  type Episode,
+  type Line,
+  type Shot,
+  type WorkEpisodes,
+} from '@green-fruit/shared';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { change, settingsClient } from './support.ts';
@@ -19,6 +25,7 @@ const lineOf = (characterId: string, changes: Partial<Line> = {}): Line => ({
   tone: '',
   offscreen: false,
   pauseMs: 300,
+  delivery: AUTO_LINE,
   ...changes,
 });
 const numbersOf = (episode: Episode) =>
