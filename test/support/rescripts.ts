@@ -84,6 +84,7 @@ export async function confirmedEpisode(paragraphs: string[]) {
             text: lineText(source, line),
             tone: line.tone,
             offscreen: line.offscreen,
+            pauseMs: 300,
           })),
           source: {
             paragraphs: shot.paragraphs,
@@ -155,6 +156,7 @@ export function toEpisode(
             lookId: lookId ?? uuid(),
           })),
           lines: lines.map(({ character, place, ...line }) => ({
+            pauseMs: 300,
             ...line,
             characterId: idOf(character),
           })),

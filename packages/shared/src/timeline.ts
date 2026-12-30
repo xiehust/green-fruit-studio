@@ -1,17 +1,18 @@
 import { type Activity, isIdle, type ShotProgress } from './jobs.ts';
 import type { ShotSize } from './shots.ts';
-import { SPEECH_GAP_MS, SPEECH_LEAD_MS, SPEECH_TAIL_MS } from './speech-timing.ts';
+import { SPEECH_PAUSE_MS, SPEECH_TAIL_MS } from './speech-timing.ts';
 import type { AspectRatio } from './works.ts';
 
 /*
  * 一集的时间怎么排。整集预演和成片用同一份规则，只写在这里：
  *
  * 1. 镜头首尾相接。每个镜头按写好的时长；台词念不完时，镜头延长到念完，不截断台词，也不改变语速。
- * 2. 台词从镜头开头依次排开，前后和两句之间留的空隙见 speech-timing.ts。没有配音的按字数估计。
+ * 2. 台词从镜头开头依次排开，每一句说之前停多久由主人写，平常的和说完之后的空隙见 speech-timing.ts。没有配音的按字数
+ *    估计。
  * 3. 视频比镜头长时，裁掉后面的；比镜头短时，停在最后一帧，不放慢，也不重复播放。
  * 4. 几个镜头合成一段生成的，各用同一个视频里自己的那一截，从哪里到哪里按生成时的时长算。
- * 5. 视频里就是我们那几段录音时，放视频自己的声音，台词的时间也以视频里实际的为准：模型会整体推迟，停顿也会变，
- *    嘴是跟着它动的。对不上的，照第 2 条放我们自己的配音。
+ * 5. 视频里就是我们那几段录音，或者照着重新说了一遍时，放视频自己的声音，台词的时间也以视频里实际的为准：模型会整体
+ *    推迟，停顿也会变，嘴是跟着它动的。对不上的，照第 2 条放我们自己的配音；主人听过之后可以自己选，见 applyVoices。
  */
 
 /** 时长最多一位小数，和镜头的时长一样。 */
@@ -22,15 +23,21 @@ export interface TimeSpan {
   endMs: number;
 }
 
+/** 要念多久，说之前停多久。不写停多久的照平常的。 */
+export interface LineTiming {
+  durationMs: number;
+  pauseMs?: number | undefined;
+}
+
 /** 把几句台词从镜头开头依次排开。neededMs 是念完至少要多长，没有台词时为 0。 */
 export function layOutLines(
   startMs: number,
-  durations: readonly number[],
+  timings: readonly LineTiming[],
 ): { lines: TimeSpan[]; neededMs: number } {
-  let next = startMs + SPEECH_LEAD_MS;
-  const lines = durations.map((durationMs) => {
-    const line = { startMs: next, endMs: next + durationMs };
-    next = line.endMs + SPEECH_GAP_MS;
+  let next = startMs;
+  const lines = timings.map(({ durationMs, pauseMs = SPEECH_PAUSE_MS }) => {
+    const line = { startMs: next + pauseMs, endMs: next + pauseMs + durationMs };
+    next = line.endMs;
     return line;
   });
   const last = lines.at(-1);
@@ -47,7 +54,7 @@ export interface ShotTiming extends TimeSpan {
 export function layOutShots(
   shots: readonly {
     durationMs: number;
-    lines: readonly { durationMs: number }[];
+    lines: readonly LineTiming[];
     spoken?: SpokenShot | undefined;
   }[],
 ): ShotTiming[] {
@@ -62,10 +69,7 @@ export function layOutShots(
           })),
           neededMs: shot.spoken.neededMs,
         }
-      : layOutLines(
-          startMs,
-          shot.lines.map((line) => line.durationMs),
-        );
+      : layOutLines(startMs, shot.lines);
     const extendedMs = Math.max(0, Math.ceil(neededMs / STEP_MS) * STEP_MS - shot.durationMs);
     next = startMs + shot.durationMs + extendedMs;
     return { startMs, endMs: next, lines, extendedMs };
@@ -110,6 +114,20 @@ export interface HeardLine extends TimeSpan {
   missedMs: number;
   /** 找到的那些地方有多像，一处也没有找到时为 0。以前比的没有记，会重新比。 */
   foundAlike?: number;
+  /** 当作照着重新说了一遍时，在视频的哪里。波形对得上的不用找；视频里没有人说话时也没有。 */
+  respoken?: RespokenLine;
+}
+
+/** 视频里的人照着重新说了一遍的一句话。时间从视频的开头算起。不管是不是真的同样的话，都给出最可能的地方。 */
+export interface RespokenLine extends TimeSpan {
+  /** 在录音里从开口到说完有多久。 */
+  recordedMs: number;
+  /** 音色的走势差多少，越小越像。同一段录音倒过来差多少当作 1。 */
+  distance: number;
+  /** 连着最长有多久，只有一边在说：多出来的话，或者没有说的一截。 */
+  stuckMs: number;
+  /** 前后都有停顿，分得开。 */
+  isApart: boolean;
 }
 /** 像到这个程度，才当作视频里就是那段录音。原样留下的在 0.8 以上，模型重新念的在 0.5 以下。 */
 export const ALIKE_ENOUGH = 0.65;
@@ -136,10 +154,61 @@ export function heardAs({
   return alike >= ALIKE_ENOUGH ? 'whole' : 'different';
 }
 
+/*
+ * 怎样才算照着重新说了一遍。用离线合成的中文语音量过（3 种音色，每种 14 句）：同一个音色重新说一遍，快慢差两成以内，
+ * distance 在 0.34 到 0.56 之间，只有一两个字的短句到 0.9；说的是别的话，最小 0.86；换一个人说同样的字，多数在 0.72
+ * 以上。认不出来时主人还可以自己选，把别的话当成台词就没有人发现了，所以拿不准的都不认。
+ */
+const SAME_WORDS = 0.72;
+const STUCK_TOO_LONG_MS = 300;
+/** 快慢可以差多少。 */
+const RESPOKEN_LENGTH = { min: 0.75, max: 1.45 };
+
+/** 录音对不上，但是一句不少、一句不多，字也一样，只是快慢和停顿不同。 */
+export function isRespoken({ respoken }: HeardLine): boolean {
+  if (!respoken) return false;
+  const { startMs, endMs, recordedMs, distance, stuckMs, isApart } = respoken;
+  const length = (endMs - startMs) / recordedMs;
+  return (
+    isApart &&
+    distance <= SAME_WORDS &&
+    stuckMs <= STUCK_TOO_LONG_MS &&
+    length >= RESPOKEN_LENGTH.min &&
+    length <= RESPOKEN_LENGTH.max
+  );
+}
+
+/**
+ * 一段里每一句在视频里几时说。全都对得上时才有：要么就是我们的录音，要么是照着重新说了一遍。只有一两个字的，重新
+ * 说的分不清，但录音对得上就算。
+ */
+function spansOf(heard: readonly HeardLine[]): { isAgain: boolean; spans: TimeSpan[] } | null {
+  const isWhole = (line: HeardLine) => heardAs(line) === 'whole';
+  if (heard.every(isWhole)) return { isAgain: false, spans: [...heard] };
+  const fits = (line: HeardLine) =>
+    isRespoken(line) || (isWhole(line) && (line.respoken?.stuckMs ?? 0) <= STUCK_TOO_LONG_MS);
+  if (!heard.every(fits)) return null;
+  return {
+    isAgain: true,
+    spans: heard.map((line) => (isRespoken(line) ? (line.respoken ?? line) : line)),
+  };
+}
+
+/** 这一句在视频里大概几时说，认不出来时也给最可能的地方。视频里没有人说话时为 null。 */
+export const likelyPlaceOf = (line: HeardLine): TimeSpan | null => {
+  const { startMs, endMs } = heardAs(line) === 'whole' ? line : (line.respoken ?? NOWHERE);
+  return endMs > startMs ? { startMs, endMs } : null;
+};
+const NOWHERE = { startMs: 0, endMs: 0 };
+
 /** 一个镜头的声音用哪里的，以及为什么。 */
 export type TimelineVoice =
   /** 视频自己的声音，它就是我们的录音，和嘴对得上。 */
   | 'video'
+  /** 视频自己的声音：模型照着录音重新说了一遍，字一样，快慢和停顿不一样。 */
+  | 'respoken'
+  /** 视频自己的声音，是主人听过之后选的。 */
+  | 'chosen'
   /** 我们自己的配音，没有口型的问题：没有台词、没有视频，或者画面是模拟的。 */
   | 'files'
   /** 视频刚做好，还没有比过，先用我们自己的配音。下面两种也用它，口型可能对不上。 */
@@ -155,6 +224,10 @@ export type TimelineVoice =
   /** 一句话说过了换镜头的地方，而镜头又改长了，接不上。 */
   | 'recut';
 
+/** 放的是视频自己的声音，不再另外放我们的配音。 */
+export const playsVideo = (voice: TimelineVoice) =>
+  voice === 'video' || voice === 'respoken' || voice === 'chosen';
+
 /** 一个镜头的台词在视频里实际的时间，从这个镜头在视频里的那一截算起。 */
 export interface SpokenShot {
   lines: TimeSpan[];
@@ -169,7 +242,7 @@ const OVERLAP_MS = 100;
  * 一段的声音用哪里的。整段一起决定：几个镜头用同一个视频，声音是连着的，不能有的用有的不用。
  *
  * video.shots 是生成时的镜头和时长，heard 是比出来的，还没有比时为 null。shots 是这一段现在的镜头，
- * 每句台词写现在用哪一段配音。voice 是 video 时，spoken 按镜头的编号给出台词的时间。
+ * 每句台词写现在用哪一段配音。放视频自己的声音时，spoken 按镜头的编号给出台词的时间。
  */
 export function voiceOf(
   video: {
@@ -197,13 +270,14 @@ export function voiceOf(
   const { heard, problem } = video;
   if (!heard) return without('checking');
   if (problem) return without('unknown');
-  const found = heard.map(heardAs);
-  if (found.includes('different')) return without('unmatched');
-  if (found.includes('partial')) return without('partial');
+  if (heard.some((line) => heardAs(line) === 'partial')) return without('partial');
+  const found = spansOf(heard);
+  if (!found) return without('unmatched');
   // 后一句要在前一句说完之后。落在前一句中间的，是碰巧有一点像。
-  const isInOrder = heard.every(
+  const { isAgain, spans } = found;
+  const isInOrder = spans.every(
     ({ startMs, endMs }, index) =>
-      endMs > startMs && startMs >= (heard[index - 1]?.endMs ?? 0) - OVERLAP_MS,
+      endMs > startMs && startMs >= (spans[index - 1]?.endMs ?? 0) - OVERLAP_MS,
   );
   if (!isInOrder) return without('unmatched');
   const isSame =
@@ -216,27 +290,50 @@ export function voiceOf(
     );
   if (!isSame) return without('changed');
 
+  let next = 0;
+  const spoken = placeSpoken(
+    shots.map((shot, index) => {
+      const isLast = index === shots.length - 1;
+      const fromMs = next;
+      next += isLast ? Number.POSITIVE_INFINITY : (video.shots[index]?.durationMs ?? 0);
+      return {
+        ...{ id: shot.id, durationMs: shot.durationMs, fromMs, toMs: next },
+        lines: spans.filter((_, at) => lines[at]?.index === index),
+      };
+    }),
+  );
+  return spoken ? { voice: isAgain ? 'respoken' : 'video', spoken } : without('recut');
+}
+
+/**
+ * 几个镜头用同一个视频，把每个镜头的台词从视频的时间换成从它自己那一截算起。fromMs 到 toMs 是它在视频里的那一截，
+ * durationMs 是镜头现在写好的时长。接不上时为 null。
+ */
+export function placeSpoken(
+  shots: readonly {
+    id: string;
+    durationMs: number;
+    fromMs: number;
+    toMs: number;
+    /** 从视频的开头算起。 */
+    lines: readonly TimeSpan[];
+  }[],
+): Map<string, SpokenShot> | null {
   const spoken = new Map<string, SpokenShot>();
-  let fromMs = 0;
-  for (const [index, shot] of shots.entries()) {
-    const isLast = index === shots.length - 1;
-    const lengthMs = isLast ? Number.POSITIVE_INFINITY : (video.shots[index]?.durationMs ?? 0);
-    const toMs = fromMs + lengthMs;
+  for (const [index, { id, durationMs, fromMs, toMs, lines }] of shots.entries()) {
+    const lengthMs = toMs - fromMs;
     // 有一句话跨过了换镜头的地方。这时前后两截要正好接着放，中间停一下，话就断了。
-    const isCrossed = heard.some(({ startMs, endMs }, at) =>
-      (lines[at]?.index ?? 0) <= index ? endMs > toMs : startMs < toMs,
+    const isCrossed = shots.some((shot, at) =>
+      shot.lines.some((line) => (at <= index ? line.endMs > toMs : line.startMs < toMs)),
     );
-    if (isCrossed && shot.durationMs > lengthMs) return without('recut');
-    const own = heard.filter((_, at) => lines[at]?.index === index);
-    const endMs = Math.max(0, ...own.map((line) => line.endMs + SPEECH_TAIL_MS - fromMs));
-    const start = fromMs;
-    spoken.set(shot.id, {
-      lines: own.map((line) => ({ startMs: line.startMs - start, endMs: line.endMs - start })),
+    if (isCrossed && durationMs > lengthMs) return null;
+    const endMs = Math.max(0, ...lines.map((line) => line.endMs + SPEECH_TAIL_MS - fromMs));
+    spoken.set(id, {
+      lines: lines.map((line) => ({ startMs: line.startMs - fromMs, endMs: line.endMs - fromMs })),
       neededMs: isCrossed ? lengthMs : Math.min(lengthMs, endMs),
     });
-    fromMs = toMs;
   }
-  return { voice: 'video', spoken };
+  return spoken;
 }
 
 /** 预演里一个镜头用什么画面。 */
@@ -254,6 +351,10 @@ export type TimelinePicture =
       soundId: string | null;
       /** 视频自己的声音，不管放不放。视频没有声音、是模拟的，或者还没有取出来时为 null。 */
       ownSoundId: string | null;
+      /** 这个镜头在视频里的那一截到哪里为止，不管现在放不放得到。 */
+      ownToMs: number;
+      /** 整个视频有多长。 */
+      videoMs: number;
     } & Cut)
   /** 还没有视频：地点定稿的图，缓慢推近。 */
   | { kind: 'still'; imageId: string; location: string }
@@ -272,6 +373,11 @@ export interface TimelineLine extends TimeSpan {
     uploaded: boolean;
     expired: boolean;
   } | null;
+  /** 念我们的配音要多久，说之前停多久。 */
+  recordedMs: number;
+  pauseMs: number;
+  /** 视频自己的声音里大概几时说这一句，从视频的开头算起。有没有认出来都给，主人自己选时从这里开始调。没有视频时为 null。 */
+  inVideo: TimeSpan | null;
 }
 
 /** 时间条上的颜色：已选用、要人处理、正在生成、还没有。 */
@@ -310,7 +416,7 @@ export interface TimelineShot extends TimeSpan {
   picture: TimelinePicture;
   /** 放视频自己的声音时，里面除了配音，还有差不多一样响的别的声音。 */
   hasExtraSound: boolean;
-  /** 是 video 时，放 picture.soundId，台词的 speech 只用来说明是哪一次配音，不再另外放。 */
+  /** playsVideo 时，放 picture.soundId，台词的 speech 只用来说明是哪一次配音，不再另外放。 */
   voice: TimelineVoice;
   lines: TimelineLine[];
   /** 为了念完台词，比写好的时长多出多少。 */

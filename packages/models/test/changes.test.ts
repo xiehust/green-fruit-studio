@@ -95,6 +95,7 @@ function build(choice: Choice, confirmed: Confirmed): ComparedSegment {
         id,
         tone: ['', '哽咽'][pick(`${id}语气`)] ?? '',
         offscreen: pick(`${id}画外`) === 1,
+        ...(pick(`${id}停顿`) === 1 ? { pauseMs: 2000 } : {}),
         speech: usable ? { jobId: take.jobId, mediaId: take.jobId } : null,
       };
     });

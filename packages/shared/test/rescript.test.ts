@@ -149,7 +149,7 @@ async function speakIn(
     {
       ...shot,
       action,
-      lines: lines.map(({ start, ...line }) => ({ ...line, offscreen: false })),
+      lines: lines.map(({ start, ...line }) => ({ ...line, offscreen: false, pauseMs: 300 })),
       source: {
         ...shot.source,
         paragraphs: [2],

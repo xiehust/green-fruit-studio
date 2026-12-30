@@ -116,6 +116,7 @@ async function readEpisodeScenes(
   const lines = await db
     .selectFrom('lines')
     .select(['shot_id', 'id', 'character_id as characterId', 'text', 'tone', 'offscreen'])
+    .select('pause_ms as pauseMs')
     .where('shot_id', '=', anyOf(ids))
     .orderBy('position')
     .execute();

@@ -3,6 +3,7 @@ import {
   planRescript,
   type RescriptInput,
   type RescriptShot,
+  rescriptDecisionSchema,
   splitEpisodes,
 } from '@green-fruit/shared';
 import { describe, expect, test } from 'vitest';
@@ -69,6 +70,9 @@ describe.each([SEEDS])('随便改剧本', (...seeds) => {
         changes.flatMap((one) => (one.kind === 'line_order' ? one.shotId : [])),
       );
       const decisions = decideAll(input, () => random.pick(['follow', 'keep', 'own'] as const));
+      // 照着建议原样填的，要能发给服务器，不能多出它不认识的字段。
+      for (const one of decisions)
+        expect(rescriptDecisionSchema.safeParse(one).error).toBeUndefined();
       const after = toEpisode(applyRescript(input, decisions), state.known);
       const now = new Map(shotsOf(inputOf(after, next, next)).map((shot) => [shot.id, shot]));
       for (const shot of shotsOf(input)) {

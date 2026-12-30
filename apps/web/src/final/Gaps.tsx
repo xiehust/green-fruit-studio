@@ -1,4 +1,4 @@
-import { gapsOf, type ShotCut, type TimelineShot } from '@green-fruit/shared';
+import { type FinalSettings, gapsOf, type TimelineShot } from '@green-fruit/shared';
 import { CircleCheck, TriangleAlert } from 'lucide-react';
 import { Link } from 'react-router';
 import { shotPagePath } from '../links.ts';
@@ -10,12 +10,12 @@ const SHOWN = 12;
 /** 预览上面的几行：一集还差什么，点编号就去那个镜头。都好了也写明。 */
 export function Gaps({
   shots,
-  cuts,
+  settings,
 }: {
   shots: readonly TimelineShot[];
-  cuts: readonly ShotCut[];
+  settings: FinalSettings;
 }) {
-  const gaps = gapsOf(shots, cuts);
+  const gaps = gapsOf(shots, settings);
   if (gaps.every(({ isMinor }) => isMinor)) {
     gaps.unshift({ text: '每个镜头都选好了', shots: [], isMinor: true });
   }

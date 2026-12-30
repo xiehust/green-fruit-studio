@@ -248,7 +248,7 @@ export async function restoreRows(
   await sql`
     delete from lines where shot_id = ${anyOf(shotIds)} and id <> all(${lineIds}::uuid[])
   `.execute(trx);
-  const lineColumns = ['character_id', 'position', 'text', 'tone', 'offscreen'];
+  const lineColumns = ['character_id', 'position', 'text', 'tone', 'offscreen', 'pause_ms'];
   await sql`
     insert into lines select * from jsonb_populate_recordset(null::lines, ${toJson(before.lines)})
     on conflict (id) do update set ${assign(lineColumns)}`.execute(trx);

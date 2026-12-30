@@ -18,6 +18,7 @@ const lineOf = (characterId: string, changes: Partial<Line> = {}): Line => ({
   text: '你说过会等我的。',
   tone: '',
   offscreen: false,
+  pauseMs: 300,
   ...changes,
 });
 const numbersOf = (episode: Episode) =>
@@ -58,7 +59,7 @@ test('新建集、场和空镜头，填写内容后能完整读回来', async ()
     cast: [{ characterId: character.id, lookId: look.id }],
     lines: [
       lineOf(character.id, { tone: '克制' }),
-      lineOf(character.id, { text: '我没有走。', offscreen: true }),
+      lineOf(character.id, { text: '我没有走。', offscreen: true, pauseMs: 1200 }),
     ],
   };
   const saved = await me.saveShot(shot, changes);

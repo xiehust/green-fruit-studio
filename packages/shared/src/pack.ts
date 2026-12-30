@@ -13,7 +13,7 @@ import {
   type Music,
   planFinal,
 } from './final-cut.ts';
-import type { TimelineLine, TimeSpan } from './timeline.ts';
+import { playsVideo, type TimelineLine, type TimeSpan } from './timeline.ts';
 
 /*
  * 素材包：拿到剪映里接着改的一个 zip。镜头已经裁好、统一好大小，没有声音、字幕和标识，按先后编号，拖进去接起来
@@ -30,9 +30,12 @@ export function toPackPlan(
     captions: { ...cut.captions, shown: true },
     ...{ fadesIn: false, fadesOut: false, labeled: false },
   };
-  const plan = toExportPlan(planFinal(timeline, settings, musics));
+  const final = planFinal(timeline, settings, musics);
+  const plan = toExportPlan(final);
+  // 主人可能另外选过声音，所以看排好之后的。
+  const { shots } = final.timeline;
   const lines = new Map(
-    timeline.shots.flatMap((shot) => shot.lines.map((line) => [line.lineId, { shot, line }])),
+    shots.flatMap((shot) => shot.lines.map((line) => [line.lineId, { shot, line }])),
   );
   const music = musics.find(({ id }) => plan.music && id === cut.music?.musicId);
   return {
@@ -46,8 +49,8 @@ export function toPackPlan(
           const { shot, line } = found;
           return { shots: [shot.number], speaker: line.character, text: line.text };
         }
-        const own = timeline.shots.filter(({ shotId }) => shotIds.includes(shotId));
-        const said = own.flatMap(({ voice, lines: spoken }) => (voice === 'video' ? spoken : []));
+        const own = shots.filter(({ shotId }) => shotIds.includes(shotId));
+        const said = own.flatMap(({ voice, lines: spoken }) => (playsVideo(voice) ? spoken : []));
         return {
           shots: own.map(({ number }) => number),
           speaker: '',

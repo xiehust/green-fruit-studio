@@ -81,6 +81,27 @@ test('视频里的录音推迟了、停顿变短了：台词用实际的时间�
   });
 });
 
+test('模型照着录音重新说了一遍，快慢不一样：认得出来，放视频自己的声音，台词照实际开口的时间', async () => {
+  const { omni } = context;
+  const second = speak(2, { seconds: 1, pitch: 0.97, pace: 1.02 });
+  omni.state.replaceSound = toWav(
+    join(0.32, speak(1, { seconds: 1.5, pace: 1.15, pause: 1.4, pitch: 1.04 }), 1, second, 1),
+  );
+  await start();
+  const { episode, job } = await film(speak(1, { seconds: 1.5 }), speak(2, { seconds: 1 }));
+  await wait(job, 'succeeded');
+  await compared();
+  const [row] = await heard();
+  expect(row?.lines[0]?.alike).toBeLessThan(0.65);
+  const starts =
+    320 + (speak(1, { seconds: 1.5, pace: 1.15, pause: 1.4 }).length / 16_000 + 1) * 1000;
+  expect(await firstShot(episode)).toMatchObject({
+    voice: 'respoken',
+    picture: { soundId: row?.sound_id },
+    lines: [{ startMs: near(320) }, { startMs: near(starts) }],
+  });
+});
+
 test('模型自己重新念了一遍：记下对不上，用我们自己的配音', async () => {
   const { omni } = context;
   omni.state.replaceSound = toWav(join(0.8, speak(5, { seconds: 1, pitch: 1.3 }), 3.2));

@@ -27,6 +27,7 @@ import * as minimax from './migrations/0024_minimax.ts';
 import * as revisedPrompt from './migrations/0025_revised_prompt.ts';
 import * as dropBedrockImages from './migrations/0026_drop_bedrock_images.ts';
 import * as pickedSheet from './migrations/0029_picked_sheet.ts';
+import * as linePauses from './migrations/0030_line_pauses.ts';
 import type { Database } from './schema.ts';
 
 // 只能追加。已经合并的迁移不要改，要调整就写新的一条。几个分支同时在做时，编号先分好，合并的先后不一定
@@ -59,6 +60,7 @@ const migrations: Record<string, Migration> = {
   '0025_revised_prompt': revisedPrompt,
   '0026_drop_bedrock_images': dropBedrockImages,
   '0029_picked_sheet': pickedSheet,
+  '0030_line_pauses': linePauses,
 };
 
 /**

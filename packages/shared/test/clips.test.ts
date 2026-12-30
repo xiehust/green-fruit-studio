@@ -12,6 +12,8 @@ const video = (mediaId: string, fromMs: number, toMs: number): TimelinePicture =
   ownSoundId: null,
   fromMs,
   toMs,
+  ownToMs: toMs,
+  videoMs: toMs,
 });
 const still: TimelinePicture = { kind: 'still', imageId: '站台', location: '旧站台' };
 

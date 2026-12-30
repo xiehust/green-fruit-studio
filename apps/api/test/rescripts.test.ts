@@ -139,6 +139,13 @@ const shotWith = (shots: Shot[], words: string): Shot => {
 test('只改一句台词：别的镜头连版本都不变，出处跟到新剧本，再比没有差异', async () => {
   const story = await newEpisode();
   const { episode } = story;
+  // 主人给这一句写过停多久，换了字还留着。
+  const paused = shotWith(await shotsOf(episode), '你怎么还站在这里');
+  await settings.saveShot(paused, {
+    lines: paused.lines.map((line) => ({ ...line, pauseMs: 1200 })),
+  });
+  const pausesOf = async () =>
+    (await settings.readShot(paused.id)).lines.map(({ pauseMs }) => pauseMs);
   const before = await shotsOf(episode);
   const nextId = await importNext(story, (text) => {
     text[3] = '阿栀：你怎么还站在雨里，不进去躲一躲？';
@@ -171,6 +178,10 @@ test('只改一句台词：别的镜头连版本都不变，出处跟到新剧�
   expect((await compare(story, nextId)).plan).toMatchObject({ changes: [], unaffected: [] });
   const again = await tryPreview(episode.id, nextId, []);
   expect([again.statusCode, again.json().message]).toEqual([409, '这一集已经在用这份剧本']);
+  expect(await pausesOf()).toEqual(paused.lines.map(() => 1200));
+  await undo(records[0]?.id ?? '');
+  const linesIn = (shots: Shot[]) => shots.map(({ id, lines }) => ({ id, lines }));
+  expect(linesIn(await shotsOf(episode))).toEqual(linesIn(before));
 });
 
 test('预览什么都不写；有没决定的、决定不成立的，都不接受', async () => {
