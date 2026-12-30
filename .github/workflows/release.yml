@@ -1,0 +1,63 @@
+name: 发布
+
+# 推送 v 开头的标签时，打出四种系统的安装包，放进一份草稿。草稿别人看不到，由主人检查之后自己点发布，见
+# docs/releasing.md。
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+jobs:
+  build:
+    name: 打安装包
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # 安装依赖和构建会执行别人写的代码，所以这里只能读。
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: 只发布已经合并的
+        run: git merge-base --is-ancestor HEAD origin/main
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - run: npm ci
+      - run: npm run package -- all --tag "$TAG"
+      - run: cp packaging/release-notes.md release/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release/
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 1
+
+  draft:
+    name: 放成草稿
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # 只有这里能写，所以不取代码，也不执行打好的包里的任何东西。
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - run: |
+          cd release
+          sha256sum --check *.sha256
+          gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes-file release-notes.md \
+            install.sh latest.json *.tar.xz *.tar.xz.sha256
+        env:
+          TAG: ${{ github.ref_name }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}

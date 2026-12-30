@@ -62,7 +62,7 @@ for (const name of ['claude', 'codex'] as const) {
     const client = await open(name, home);
     // 装着旧版时试过一次，更新之后新开对话就有全部工具，不会还记着旧的清单。
     await client.say('启动漫剧 studio', async (turn) => {
-      expect((await turn.use('start_studio')).text).toContain('sh install.sh');
+      expect((await turn.use('start_studio')).text).toContain('&& sh $d/install.sh 。');
       return '要先更新';
     });
     await rm(join(home.root, 'programs'), { recursive: true });
@@ -102,7 +102,7 @@ for (const name of ['claude', 'codex'] as const) {
 
     await addOldCommand(home);
     await client.say('再试一次', async (turn) => {
-      expect(await start(turn)).toContain('sh install.sh');
+      expect(await start(turn)).toContain('&& sh $d/install.sh 。');
       return '要先更新';
     });
   });

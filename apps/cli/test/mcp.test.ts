@@ -1,11 +1,17 @@
-import { readdirSync, statSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { mkdirSync, readdirSync, statSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { describeTools } from '@green-fruit/api/agent';
 import type { AgentOverview } from '@green-fruit/shared';
+import { SUPPORTED_PROTOCOL_VERSIONS } from '@modelcontextprotocol/server';
 import { vi } from 'vitest';
 import { browserOf, gfsOk, kill, pidsOf } from '../../../test/support/gfs.ts';
 import { test } from '../../../test/support/home-test.ts';
 import { startMcp } from '../../../test/support/mcp.ts';
 import { agentSocketOf } from '../src/home.ts';
+import { ANSWERED_VERSIONS } from '../src/mcp.ts';
 
 vi.setConfig({ testTimeout: 120_000 });
 
@@ -13,6 +19,56 @@ test('没有在运行时用的工具清单，和程序里的一样', async ({ ex
   const lines = describeTools().map((tool) => `${JSON.stringify(tool)}\n`);
   // 改了工具之后，加上 -u 执行这个文件，重新生成。
   await expect(lines.join('')).toMatchFileSnapshot('../src/agent-tools.jsonl');
+});
+
+test('先应答的那一部分不加载任何程序库，不然 Codex 等不及', async ({ expect }) => {
+  const mcp = join(import.meta.dirname, '../src/mcp.ts');
+  const { stdout } = await promisify(execFile)(process.execPath, [
+    '--input-type=module',
+    '--eval',
+    `import { registerHooks } from 'node:module';
+     registerHooks({ load: (url, context, next) => (console.log(url), next(url, context)) });
+     await import(${JSON.stringify(mcp)});`,
+  ]);
+  const loaded = stdout.trim().split('\n');
+  expect(loaded.join('\n')).toContain('/apps/cli/src/mcp.ts');
+  expect(loaded.filter((url) => /node_modules|packages\//.test(url))).toEqual([]);
+  expect(loaded.length).toBeLessThan(20);
+});
+
+test('先应答的“你好”，和程序库自己说的一样', async ({ emptyHome, expect }) => {
+  const { root } = await emptyHome();
+  expect(SUPPORTED_PROTOCOL_VERSIONS).toEqual(expect.arrayContaining(ANSWERED_VERSIONS));
+  // 不认识的版本不先答，由程序库商量出一个。
+  const { hello: own, ...unknown } = await startMcp(root, 'codex-mcp-client', '2099-01-01');
+  expect(SUPPORTED_PROTOCOL_VERSIONS).toContain(own.protocolVersion);
+  expect(await unknown.tools()).not.toEqual([]);
+  await unknown.leave();
+  for (const protocolVersion of ANSWERED_VERSIONS) {
+    const { hello, leave } = await startMcp(root, 'codex-mcp-client', protocolVersion);
+    expect(hello).toEqual({ ...own, protocolVersion });
+    await leave();
+  }
+});
+
+test('正在运行的 studio 是另一版、工具不一样时，请它重新读清单', async ({ emptyHome, expect }) => {
+  const home = await emptyHome();
+  const socket = agentSocketOf(home);
+  mkdirSync(home.run, { recursive: true, mode: 0o700 });
+  const other = { ...describeTools()[0], name: 'only_in_this_version' };
+  const server = createServer((_, response) => response.end(JSON.stringify({ tools: [other] })));
+  await new Promise<void>((resolve) => server.listen(socket, resolve));
+  try {
+    const agent = await startMcp(home.root);
+    expect((await agent.tools()).length).toBeGreaterThan(2);
+    await expect.poll(() => agent.notifications).toEqual(['notifications/tools/list_changed']);
+    const names = (await agent.tools()).map(({ name }) => name);
+    expect(names).toEqual(['start_studio', 'only_in_this_version']);
+    expect(await agent.leave()).toBe(0);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
 });
 
 test.concurrent('没有装过、没有在运行时，也列得出工具，并说明怎么办', async ({
