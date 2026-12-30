@@ -65,7 +65,8 @@ export function Results({
   candidates: ImageCandidate[];
   running: Job[];
   viewed: ImageCandidate | undefined;
-  onView: (jobId: string) => void;
+  /** null 是看最新的。 */
+  onView: (jobId: string | null) => void;
   /** 按要求再出要花多少。 */
   revising: Plan;
   offer: Offer;
@@ -237,7 +238,11 @@ export function Results({
               <Button
                 icon={Palette}
                 aria-pressed={isRecoloring}
-                onClick={() => setRecoloring(!isRecoloring)}
+                onClick={() => {
+                  // 停在这一套：别的刚好出好时，不能换成另一套、把选好的清掉。收起之后也还看着它。
+                  onView(viewed.jobId);
+                  setRecoloring(!isRecoloring);
+                }}
               >
                 换颜色
               </Button>
@@ -289,7 +294,11 @@ export function Results({
               workId={reference.work.id}
               stale={stale}
               read={read}
-              onDone={() => setRecoloring(false)}
+              onClose={() => setRecoloring(false)}
+              onAccepted={() => {
+                setRecoloring(false);
+                onView(null);
+              }}
             />
           )}
           <HowItWasDrawn candidate={viewed} />

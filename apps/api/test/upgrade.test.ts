@@ -8,6 +8,7 @@ import {
 } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import { expect, onTestFinished, test } from 'vitest';
+import { imageClient } from '../../../test/support/image-settings.ts';
 import { runBreakdowns, scriptClient } from '../../../test/support/script-client.ts';
 import { startStudio } from '../../../test/support/studio.ts';
 import { chooseTextModel } from '../../../test/support/text-settings.ts';
@@ -179,4 +180,39 @@ test('去掉 Bedrock 出图之后：以前选来整理英文的语言模型能�
   expect((await me.send('DELETE', `/api/providers/${text.providerId}`)).statusCode).toBe(204);
   const { rows } = await studio.pool.query('select status, reason from agent_approvals');
   expect(rows).toEqual([{ status: 'void', reason: expect.stringContaining('不能再试') }]);
+});
+
+test('以前出图时选过的底图，升级之后还在；自动选的、改回自动的不算；首页的先后不变', async () => {
+  const studio = await startStudio();
+  onTestFinished(() => studio.stop());
+  const me = settingsClient(await studio.signedIn('owner', 'admin'));
+  const work = await me.newWork();
+  await me.setBudget(work.id, 10_000);
+  const character = await me.newCharacter(work.id);
+  const coat = { figure: 'woman', outfit: 'coat', hair: 'long' };
+  const [picked, back, never] = [
+    await me.newLook(character.id, '选过'),
+    await me.newLook(character.id, '改回自动'),
+    await me.newLook(character.id, '没有出过'),
+  ];
+  for (const look of [picked, back]) {
+    const images = imageClient(me, look);
+    await images.pickSheet(coat);
+    await images.generate();
+  }
+  const images = imageClient(me, back);
+  await images.pickSheet(null);
+  await images.generate();
+  const times = async () =>
+    (await studio.pool.query('select id, updated_at from looks order by id')).rows;
+  await studio.pool.query(`
+    alter table looks drop column picked_sheet;
+    delete from kysely_migration where name = '0029_picked_sheet'`);
+  const before = await times();
+  expect(await migrateToLatest(studio.db)).toEqual(['0029_picked_sheet']);
+  expect(await times()).toEqual(before);
+  const sheets = [picked, back, never].map(
+    async (look) => (await imageClient(me, look).read()).draft.picked,
+  );
+  expect(await Promise.all(sheets)).toEqual([coat, null, null]);
 });

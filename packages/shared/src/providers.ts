@@ -360,6 +360,8 @@ export interface ImageModelOption {
   region: string;
   /** 每个用途一张多少分。为 null 是做不了这一种，不能选。 */
   cents: Record<PicturePurpose, number | null>;
+  /** 地点的其他角度一张多少分，和全景不一样。做不了时为 null。 */
+  otherCents: number | null;
   /** 是怎么换算的，例如“0.07 美元一张，按 1 美元 = 8 元算”。 */
   priceNote: string;
 }

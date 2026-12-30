@@ -33,6 +33,7 @@ import { Connection, describeKey } from './Connection.tsx';
 import {
   defaultModelId,
   describeAddress,
+  describeImagePrice,
   describeProvider,
   latestTest,
   modelToTest,
@@ -409,7 +410,7 @@ function ImageModels({ provider, settings }: { provider: Provider; settings: Mod
     );
   return (
     <section className="models-part" aria-label={`${provider.name} 的图片模型`}>
-      <PanelHeader heading="h4" title="图片模型" note="单价来自官方价目，不用自己填" />
+      <PanelHeader heading="h4" title="图片模型" note="价格是估的，结算按实际用量" />
       <table className="table models-table">
         <thead>
           <tr>
@@ -434,14 +435,11 @@ function ImageModels({ provider, settings }: { provider: Provider; settings: Mod
                   ))}
                 </span>
               </td>
-              {PICTURE_PURPOSES.map((purpose) => {
-                const cents = model.cents[purpose];
-                return (
-                  <td key={purpose} className="nowrap">
-                    {cents === null ? <span className="muted">画不了</span> : formatYuan(cents)}
-                  </td>
-                );
-              })}
+              {PICTURE_PURPOSES.map((purpose) => (
+                <td key={purpose} className="nowrap">
+                  {describeImagePrice(model, purpose) ?? <span className="muted">画不了</span>}
+                </td>
+              ))}
               <td className="muted">{model.priceNote}</td>
               <td className="nowrap">{model.region}</td>
             </tr>

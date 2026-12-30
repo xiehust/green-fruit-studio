@@ -126,6 +126,7 @@ test('未登录时，其他接口都返回 401，包括忘记配置权限的新�
           ['POST', `/api/${table}/${id}/chosen-images`],
         ] as const,
     ),
+    ['POST', `/api/looks/${id}/sheet`],
     ['GET', `/api/providers/${id}`],
     ...['providers', 'text-models'].flatMap(
       (table) =>
