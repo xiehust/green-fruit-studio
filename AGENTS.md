@@ -142,6 +142,8 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 字幕断行在 `caption.ts`，字宽取自字体；不能用分词，也不能用别的各处可能不一样的东西。换了字体要重新取字宽。画图在 `packages/media/src/caption.ts`，网页用 `/api/captions` 拿到的和导出叠上去的是同一张。不要为了画图放开 SVG（`image.ts`）。
   - 上传的音乐和录音都经过 `uploads.ts` 的 `storeUpload`。音乐的文件头正好 44 字节，网页的 `preview/music.ts` 靠它按位置读。
   - 成片页改了什么，正在放的预览马上换上（`revision`）；别处改的仍然等人点，时长变了的先停下。字幕、音乐和渐变要和正在放的画面用同一份计划。停着时不盖黑，不然看不到裁在哪里。
+  - 导出：接口在 `routes/exports.ts`，活由后台的 `apps/worker/src/exports.ts` 做，编码在 `packages/media/src/export-video.ts`，混音在 `mix.ts`。不进 `jobs`，不花钱。只照 `exports.plan`（`ExportPlan`）做，不读现在的内容；计划里加了会影响画面和声音的，要让 `compareExports` 说得出哪里不一样。改了画面或声音的做法，跑 `e2e/final-export.test.ts`，它把导出来的和预览逐帧比。
+  - 导出做到一半的放在媒体目录的 `.exports` 里，名字对的小段才是完整的。做完、取消、失败都要删掉。备份不带它，恢复之后从头做。
   - 裁切跟着候选走，换了候选就不用，用 `unusedCutOf` 写明；换回来还在。
 - 示例作品的插画和“模拟画面”的标记由 `apps/worker/art` 里的程序画出，画好的图片提交进仓库。不要直接改图片：改程序，再执行 `npm run demo:draw`（用 Playwright 的 Chromium），把图片一起提交。只用自己写的画法，不放第三方图片。
 - 模拟视频（`packages/models/src/simulated`）和真的供应商一样，只从提示词得知每张图是什么。改了提示词的拼法，`simulated-direction.test.ts` 会查出它看不懂的地方。
