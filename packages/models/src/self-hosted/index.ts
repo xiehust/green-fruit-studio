@@ -6,7 +6,8 @@ import { type Machine, testMachine } from './server.ts';
 import type { VideoKit } from './vendor.ts';
 
 export type { Machine } from './server.ts';
-export { checkReady, createSelfHostedVendor } from './vendor.ts';
+export { checkReady } from './server.ts';
+export { createSelfHostedVendor } from './vendor.ts';
 
 /** 自己部署的全部视频模型。要加一个：写好它的 VideoKit，加在这里和 registry.ts。 */
 const KITS: Record<SelfHostedProtocol, readonly [VideoKit, ...VideoKit[]]> = {
