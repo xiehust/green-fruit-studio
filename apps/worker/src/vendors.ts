@@ -2,6 +2,7 @@ import type { Database } from '@green-fruit/db';
 import type { MediaStore } from '@green-fruit/media';
 import { type VendorIdentity, type VideoVendor, videoModelOf } from '@green-fruit/models';
 import { openImageVendor } from '@green-fruit/models/images';
+import { openMinimaxSpeech } from '@green-fruit/models/minimax';
 import { type ModelRuntime, openVideoVendor } from '@green-fruit/models/sand-ai';
 import {
   createSimulatedImageVendor,
@@ -41,7 +42,7 @@ export const onlyVendors =
 export function createVendors(
   { db, media, stepMs }: SimulatedOptions & { db: Kysely<Database>; media: MediaStore },
   runtime: ModelRuntime,
-): Pick<Context, 'openVideo' | 'openImage' | 'speech' | 'retryMs'> {
+): Pick<Context, 'openVideo' | 'openImage' | 'openSpeech' | 'retryMs'> {
   const options = { db, media, stepMs };
   return {
     openVideo: async (job) => {
@@ -54,7 +55,10 @@ export function createVendors(
       job.simulated
         ? createSimulatedImageVendor(options, job.model)
         : openImageVendor(db, runtime, job),
-    speech: createSimulatedSpeechVendor(options),
+    openSpeech: async (job) =>
+      job.simulated
+        ? pickVendor([createSimulatedSpeechVendor(options)], job)
+        : openMinimaxSpeech(db, runtime, job),
     retryMs: Math.min(2000, stepMs),
   };
 }

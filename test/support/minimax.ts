@@ -1,0 +1,170 @@
+import { once } from 'node:events';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { MINIMAX_VOICES } from '@green-fruit/models';
+import type { MinimaxSite } from '@green-fruit/shared';
+
+type Endpoint = 'speech' | 'voices';
+interface SpeechBody {
+  model: string;
+  text: string;
+  stream: boolean;
+  voice_setting: { voice_id: string };
+  audio_setting: { sample_rate: number; format: string; channel: number };
+  output_format: string;
+  aigc_watermark: boolean;
+}
+type Answer = { status: number; body: unknown };
+/** 换掉一次回答。proceed 按平常的规则处理，返回它本来会回答的内容。 */
+type Override = (call: { response: ServerResponse; proceed: () => Answer }) => Answer | undefined;
+
+/** 官方格式的错误：HTTP 状态码仍然是 200。说明故意带上请求内容，真实的供应商也可能这样。 */
+export const minimaxError = (code: number): Answer => ({
+  status: 200,
+  body: { trace_id: 'secret-in-trace', base_resp: { status_code: code, status_msg: 'secret-in' } },
+});
+
+const SETTINGS = [
+  ...['model', 'text', 'stream', 'voice_setting', 'audio_setting'],
+  ...['output_format', 'aigc_watermark'],
+];
+/** 每个计费字符念多久。 */
+const MS_PER_CHARACTER = 60;
+
+/**
+ * 假的 MiniMax 开放平台的一个站点，按 docs/research/minimax-api.md 里的官方文档写，只监听本机。密钥只在自己的站点
+ * 能用，音色也只有这个站点有的。
+ */
+export async function startMinimax({ site, key }: { site: MinimaxSite; key: string }) {
+  const requests: { endpoint: Endpoint; authorization: string | undefined; body: SpeechBody }[] =
+    [];
+  const overrides = new Map<Endpoint, Override[]>();
+  const voices = MINIMAX_VOICES.filter(({ sites }) => sites.includes(site));
+
+  function answer(endpoint: Endpoint, authorization: string | undefined, body: SpeechBody): Answer {
+    if (authorization !== `Bearer ${key}`) return minimaxError(2049);
+    if (endpoint === 'voices') {
+      return {
+        status: 200,
+        body: {
+          system_voice: voices.map(({ id, name }) => ({ voice_id: id, voice_name: name })),
+          base_resp: { status_code: 0, status_msg: 'success' },
+        },
+      };
+    }
+    if (Object.keys(body).some((name) => !SETTINGS.includes(name))) return minimaxError(2013);
+    if (body.model !== 'speech-2.8-hd') return minimaxError(2022);
+    if (!body.text) return minimaxError(2014);
+    if (!voices.some(({ id }) => id === body.voice_setting.voice_id)) return minimaxError(2054);
+    const { sample_rate, format, channel } = body.audio_setting;
+    if (format !== 'wav' || channel !== 1 || body.output_format !== 'hex' || body.stream) {
+      return minimaxError(2013);
+    }
+    const characters = [...body.text].reduce(
+      (sum, one) => sum + (/\p{Script=Han}/u.test(one) ? 2 : 1),
+      0,
+    );
+    const durationMs = characters * MS_PER_CHARACTER;
+    const audio = toneWav(durationMs, sample_rate);
+    return {
+      status: 200,
+      body: {
+        data: { audio: audio.toString('hex'), status: 2 },
+        extra_info: {
+          audio_length: durationMs,
+          audio_sample_rate: sample_rate,
+          audio_size: audio.byteLength,
+          audio_format: format,
+          audio_channel: 1,
+          word_count: [...body.text].length,
+          usage_characters: characters,
+        },
+        trace_id: 'trace',
+        base_resp: { status_code: 0, status_msg: 'success' },
+      },
+    };
+  }
+
+  const server = createServer(async (request, response) => {
+    const endpoint = endpointOf(request);
+    if (!endpoint) return void response.writeHead(404).end();
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    const { authorization } = request.headers;
+    requests.push({ endpoint, authorization, body });
+    const proceed = () => answer(endpoint, authorization, body);
+    const override = overrides.get(endpoint)?.shift();
+    const said = override ? override({ response, proceed }) : proceed();
+    // 换掉的那一次可以一直不回答。
+    if (!said) return;
+    response.writeHead(said.status, { 'content-type': 'application/json' });
+    response.end(JSON.stringify(said.body));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return {
+    site,
+    key,
+    requests,
+    env: {
+      [`MINIMAX_${site.toUpperCase()}_BASE_URL`]: url,
+      MODEL_ALLOWED_HOSTS: new URL(url).host,
+    },
+    /** 收到过几次合成。 */
+    get spoken() {
+      return requests.filter(({ endpoint }) => endpoint === 'speech');
+    },
+    /** 接下来几次换成这样回答。返回 undefined 就是一直不回答。 */
+    next(endpoint: Endpoint, override: Override, times = 1) {
+      const own = overrides.get(endpoint) ?? [];
+      overrides.set(endpoint, [...own, ...Array.from({ length: times }, () => override)]);
+    },
+    reset() {
+      requests.length = 0;
+      overrides.clear();
+    },
+    async stop() {
+      server.closeAllConnections();
+      server.close();
+      await once(server, 'close');
+    },
+  };
+}
+export type Minimax = Awaited<ReturnType<typeof startMinimax>>;
+
+/** 两个站点一起用时，放行的地址要合在一起。 */
+export const minimaxEnv = (...sites: Minimax[]) =>
+  Object.assign({}, ...sites.map(({ env }) => env), {
+    MODEL_ALLOWED_HOSTS: sites.map(({ env }) => env.MODEL_ALLOWED_HOSTS).join(','),
+  }) as Record<string, string>;
+
+const endpointOf = ({ method, url }: IncomingMessage): Endpoint | null => {
+  if (method !== 'POST') return null;
+  if (url === '/v1/t2a_v2') return 'speech';
+  return url === '/v1/get_voice' ? 'voices' : null;
+};
+
+/** 单声道 16 位的 WAV，一个平稳的音。 */
+function toneWav(durationMs: number, rate: number): Buffer {
+  const samples = Math.round((durationMs * rate) / 1000);
+  const data = Buffer.alloc(samples * 2);
+  for (let at = 0; at < samples; at += 1) {
+    data.writeInt16LE(Math.round(8000 * Math.sin((2 * Math.PI * 220 * at) / rate)), at * 2);
+  }
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + data.byteLength, 4);
+  header.write('WAVEfmt ', 8);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(rate, 24);
+  header.writeUInt32LE(rate * 2, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(data.byteLength, 40);
+  return Buffer.concat([header, data]);
+}

@@ -14,7 +14,9 @@ import {
   type AuthMethod,
   completeConnectionTest,
   hasFixedUrl,
+  hasRegion,
   type ImageModelOption,
+  MINIMAX_SITES,
   type ModelSettings,
   needsKey,
   PROTOCOL_AUTH_METHODS,
@@ -145,14 +147,15 @@ export function mergeConnection(
   changes: { [Field in keyof ConnectionInput]?: ConnectionInput[Field] | undefined },
 ): ConnectionInput {
   const protocol = changes.protocol ?? before.protocol;
-  const isBedrock = protocol === 'bedrock';
   // 固定的地址由 checkConnection 填。
-  const hasNoUrl = isBedrock || hasFixedUrl(protocol);
+  const hasNoUrl = protocol === 'bedrock' || hasFixedUrl(protocol);
+  // 区域和站点的写法不同，换成另一种接口时要重新选。
+  const keepsRegion = hasRegion(protocol) && protocol === before.protocol;
   return {
     protocol,
     auth: changes.auth ?? before.auth,
     baseUrl: changes.baseUrl ?? (hasNoUrl ? null : before.base_url),
-    region: changes.region ?? (isBedrock ? before.region : null),
+    region: changes.region ?? (keepsRegion ? before.region : null),
   };
 }
 
@@ -165,7 +168,7 @@ export const isMoved = (before: ProviderRow, after: Omit<KeyDestination, 'id'>) 
 /** 核对连接方式，得到要保存的几列。地址会整理成统一的写法。 */
 export function checkConnection(
   { protocol, auth, baseUrl, region }: ConnectionInput,
-  { allowedHosts, sandAi }: ModelRuntime,
+  { allowedHosts, sandAi, minimax }: ModelRuntime,
 ) {
   const invalid = (message: string) => new ApiError(400, 'invalid_input', message);
   if (!PROTOCOL_AUTH_METHODS[protocol].includes(auth)) {
@@ -176,11 +179,17 @@ export function checkConnection(
     if (baseUrl) throw invalid('Amazon Bedrock 不用填接口地址，填区域就可以');
     return { protocol, auth, region, base_url: null };
   }
+  if (protocol === 'minimax') {
+    const site = MINIMAX_SITES.find((one) => one === region);
+    if (!site) throw invalid('请选择国内站还是国际站，两边的密钥不能混用');
+    if (baseUrl) throw invalid('这个供应商的接口地址是固定的，不用填');
+    return { protocol, auth, region: site, base_url: minimax.baseUrls[site] };
+  }
   if (hasFixedUrl(protocol)) {
     if (baseUrl || region) throw invalid('这个供应商的接口地址是固定的，不用填');
     return { protocol, auth, region: null, base_url: sandAi.baseUrl };
   }
-  if (region) throw invalid('只有 Amazon Bedrock 需要填区域');
+  if (region) throw invalid('这种接口不用填区域');
   if (!baseUrl) throw invalid('请填写接口地址');
   const checked = checkBaseUrl(baseUrl, protocol, allowedHosts);
   if ('problem' in checked) throw invalid(checked.problem);

@@ -74,13 +74,15 @@ export {
   type WrittenImagePrompt,
   writeImagePromptRequest,
 } from './image-prompt.ts';
+export { MINIMAX } from './minimax/sites.ts';
+export { isMinimaxVoice, toVoiceId } from './minimax/voice-id.ts';
+export { MINIMAX_VOICES, type MinimaxVoice } from './minimax/voices.ts';
 export {
   type AgentBreakdownInput,
   type BreakdownInput,
   DEFAULT_VIDEO_MODEL_ID,
   findVideoModel,
   RECORDING_MODEL,
-  SPEECH_MODEL,
   type SpeechInput,
   VIDEO_MODELS,
   type VideoInput,
@@ -100,7 +102,15 @@ export {
   type ShotSnapshot,
   snapshotHash,
 } from './snapshot.ts';
-export type { SpeechModel, SpeechRequest, SpeechVendor } from './speech.ts';
+export {
+  minimaxSpeech,
+  NoAudioError,
+  SIMULATED_SPEECH,
+  type SpeechModel,
+  type SpeechRequest,
+  type SpeechVendor,
+  speechModelOf,
+} from './speech.ts';
 export {
   type TextErrorCode,
   type TextModel,

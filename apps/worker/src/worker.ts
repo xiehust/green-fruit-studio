@@ -10,7 +10,6 @@ import { writeImagePrompt } from './image-prompt.ts';
 import { generateImage, resumeImage } from './images.ts';
 import { backoff } from './results.ts';
 import { resumeSpeech, synthesize } from './speech.ts';
-import { pickVendor } from './vendors.ts';
 import { downloadVideo, pollVideo, postponeQuery, submitVideo, waitForMachine } from './video.ts';
 
 /**
@@ -18,7 +17,7 @@ import { downloadVideo, pollVideo, postponeQuery, submitVideo, waitForMachine } 
  * 名额，否则一次拆很多集会挡住视频和配音；图片一张要半分钟左右，也一样。
  */
 const LANES: readonly { kinds: JobKind[]; max: number }[] = [
-  { kinds: ['video', 'speech'], max: 4 },
+  { kinds: ['video', 'speech', 'voice_sample'], max: 4 },
   { kinds: ['image'], max: 4 },
   { kinds: ['breakdown', 'image_prompt'], max: 4 },
 ];
@@ -204,10 +203,13 @@ async function handle(context: Context, job: JobRow): Promise<void> {
     await transitions.fail(context.db, job, `${model.hint}。没有提交`);
     return;
   }
-  if (job.kind === 'speech') {
-    const vendor = pickVendor([context.speech], job);
-    if ('problem' in vendor) return refuse(context, job, vendor.problem);
-    return job.status === 'queued' ? synthesize(context, job) : resumeSpeech(context, job);
+  if (job.kind === 'speech' || job.kind === 'voice_sample') {
+    // 声音已经拿到的，不用再连供应商，密钥删了也能保存好。
+    if (job.status !== 'queued') return resumeSpeech(context, job);
+    const vendor = await context.openSpeech(job);
+    return 'problem' in vendor
+      ? refuse(context, job, vendor.problem)
+      : synthesize(context, job, vendor);
   }
   if (job.kind === 'image') {
     if (job.status !== 'queued') return resumeImage(context, job);

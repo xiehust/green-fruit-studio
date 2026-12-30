@@ -24,6 +24,8 @@ export interface SandAiRequest {
   body?: FormData | object;
   headers?: Record<string, string>;
   timeoutMs: number;
+  /** 回答最多多大。不写就是几百字节的那种。 */
+  maxBytes?: number;
   signal?: AbortSignal;
 }
 
@@ -51,7 +53,7 @@ export const askSandAi = (runtime: ModelRuntime, key: string, request: SandAiReq
 export async function askServer(
   runtime: Pick<ModelRuntime, 'allowedHosts' | 'resolve'>,
   { baseUrl, key, allowsLoopback }: Server,
-  { method, path, body, headers, timeoutMs, signal }: SandAiRequest,
+  { method, path, body, headers, timeoutMs, maxBytes = MAX_BYTES, signal }: SandAiRequest,
 ): Promise<Answer> {
   const timeout = AbortSignal.timeout(timeoutMs);
   const isForm = body !== undefined && Symbol.toStringTag in body;
@@ -75,7 +77,7 @@ export async function askServer(
           ...(body ? { body: (isForm ? body : JSON.stringify(body)) as string } : {}),
           signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
         });
-        return toAnswer(response.status, await readText(response));
+        return toAnswer(response.status, await readText(response, maxBytes));
       },
     );
   } catch (error) {
@@ -86,13 +88,13 @@ export async function askServer(
   }
 }
 
-async function readText(response: Response): Promise<string> {
+async function readText(response: Response, maxBytes: number): Promise<string> {
   const decoder = new TextDecoder();
   let text = '';
   let bytes = 0;
   for await (const chunk of response.body ?? []) {
     bytes += chunk.byteLength;
-    if (bytes > MAX_BYTES) throw new Error('回答太长');
+    if (bytes > maxBytes) throw new Error('回答太长');
     text += decoder.decode(chunk, { stream: true });
   }
   return text + decoder.decode();

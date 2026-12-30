@@ -2,7 +2,7 @@ import type { Database } from '@green-fruit/db';
 import { isStuck, type NewJob, readBudget, readPendingVideosOf } from '@green-fruit/jobs';
 import {
   findVideoModel,
-  SPEECH_MODEL,
+  SIMULATED_SPEECH,
   VIDEO_MODELS,
   type VideoModel,
   videoModelId,
@@ -20,6 +20,7 @@ import {
   type BatchQuote,
   type BatchReason,
   type BatchScope,
+  type BatchSpeech,
   type BatchTotal,
   type BatchWarning,
   type Budget,
@@ -84,6 +85,7 @@ export async function planBatch(
   const contents = await readSegments(db, ids, { videoModel: options.videoModel });
   const lines = await quoteLines(
     db,
+    runtime,
     workId,
     [...contents.values()].flatMap(({ shots }) => shots),
   );
@@ -275,6 +277,20 @@ interface Planned {
   basis: unknown;
 }
 
+const centsOf = (lines: readonly SpeechQuote[]) => lines.reduce((sum, line) => sum + line.cents, 0);
+function describeSpeech(todo: readonly SpeechQuote[]): BatchSpeech {
+  const real = todo.filter((line) => !line.simulated);
+  return {
+    lines: todo.length,
+    characters: todo.reduce(
+      (sum, { job }) => sum + SIMULATED_SPEECH.characters(job?.input.text ?? ''),
+      0,
+    ),
+    cents: centsOf(todo),
+    real: { lines: real.length, cents: centsOf(real) },
+  };
+}
+
 class Planner {
   readonly #options: Options;
   readonly #excluded: ReadonlySet<string>;
@@ -297,25 +313,14 @@ class Planner {
     ];
     const { todo } = speech;
     const seen = this.#known.pending.get(content.id)?.seen ?? [];
-    const speechCents = todo.reduce((sum, line) => sum + line.cents, 0);
+    const speechCents = centsOf(todo);
     const videoCents = (video.item?.cents ?? 0) * this.#options.candidates;
     const item: BatchItem | null =
       todo.length > 0 || video.item
         ? {
             ...segment,
             included: !this.#excluded.has(segment.segmentId),
-            speech:
-              todo.length > 0
-                ? {
-                    lines: todo.length,
-                    characters: todo.reduce(
-                      (sum, { job }) => sum + SPEECH_MODEL.characters(job?.input.text ?? ''),
-                      0,
-                    ),
-                    cents: speechCents,
-                    simulated: SPEECH_MODEL.simulated,
-                  }
-                : null,
+            speech: todo.length > 0 ? describeSpeech(todo) : null,
             video: video.item,
             videoLater: video.isLater,
             cents: speechCents + videoCents,
@@ -349,7 +354,7 @@ class Planner {
         const canSpeak = [false, true].map(
           (remake) => this.#whyNotSpeak({ ...line, characterId }, remake) === null,
         );
-        return [[id, canSpeak, canSpeak.includes(true) && line.cents]];
+        return [[id, canSpeak, canSpeak.includes(true) && [line.cents, line.simulated]]];
       }),
     );
     const stage = this.#known.stages.get(content.id)?.stage;
@@ -669,9 +674,11 @@ function toJobs(chosen: readonly Planned[], candidates: number): NewJob[] {
 function toTotals(chosen: readonly Planned[], { limitCents, spending }: Budget) {
   const totalOf = (simulated: boolean): BatchTotal => {
     const items = chosen.flatMap(({ item }) => item ?? []);
-    const speech = items.flatMap((item) =>
-      item.speech?.simulated === simulated ? item.speech : [],
-    );
+    const speech = items.flatMap(({ speech: own }) => {
+      if (!own) return [];
+      const { lines, cents, real } = own;
+      return simulated ? { lines: lines - real.lines, cents: cents - real.cents } : real;
+    });
     const videos = items.flatMap((item) => (item.video?.simulated === simulated ? item.video : []));
     const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
     const speechCents = sum(speech.map(({ cents }) => cents));

@@ -5,11 +5,13 @@ import {
   type Reference,
   type ReferenceSummary,
   referenceChangesSchema,
+  VOICE_GROUP_LABELS,
   type Voice,
   type WorkSettings,
 } from '@green-fruit/shared';
 import { z } from 'zod';
 import { ApiError } from '../../errors.ts';
+import type { Call } from '../service.ts';
 import type { UndoDraft } from '../undo.ts';
 import { edit } from './edit.ts';
 import {
@@ -23,6 +25,8 @@ import {
   writeTool,
 } from './tool.ts';
 
+/** 音色列表最多占多少字。 */
+const VOICES_LENGTH = 4000;
 const CHARACTER_LABELS = {
   name: '称呼',
   aliases: '别名',
@@ -65,7 +69,7 @@ export const settingTools: Tool[] = [
     }),
     run: async ({ call }, { workId, characterId, lookId, locationId, withVoices, from }) => {
       const voices = withVoices
-        ? { voices: (await call<Voice[]>('GET', '/api/voices')).slice(0, 40) }
+        ? { voices: describeVoices(await call<Voice[]>('GET', '/api/voices')) }
         : {};
       if (characterId) {
         const character = await call<Character>('GET', `/api/characters/${characterId}`);
@@ -120,7 +124,11 @@ export const settingTools: Tool[] = [
           return { locationId: id, ...rest };
         }),
       ];
-      const { items, next } = pageOf(all, from, withVoices ? DATA_MAX_LENGTH - 2500 : undefined);
+      const { items, next } = pageOf(
+        all,
+        from,
+        withVoices ? DATA_MAX_LENGTH - VOICES_LENGTH : undefined,
+      );
       return {
         text:
           all.length === 0
@@ -149,7 +157,9 @@ export const settingTools: Tool[] = [
       name: characterFields.shape.name,
       aliases: characterFields.shape.aliases.describe('剧本里对同一个人的别的叫法，填完整的一份'),
       appearance: characterFields.shape.appearance.describe('关键外貌，所有造型都一样的部分'),
-      voiceId: characterFields.shape.voiceId.describe('用 read_settings 的 withVoices 读到的编号'),
+      voiceId: characterFields.shape.voiceId.describe(
+        '用 read_settings 的 withVoices 读到的编号，只写“｜”前面的部分。换音色不花钱；换成真的声音，以后给他配音要花钱，要主人批准',
+      ),
       look: z
         .strictObject({
           lookId: z.uuid().optional().describe('不填是给这个角色新建一套造型'),
@@ -182,13 +192,13 @@ export const settingTools: Tool[] = [
           });
         }
         undo.push({ kind: 'create', what: 'characters', id });
-        changes.push(...describeChanges(CHARACTER_LABELS, null, { ...fields }));
+        const [named] = await withVoiceNames(call, fields);
+        changes.push(...describeChanges(CHARACTER_LABELS, null, { ...named }));
       } else if (Object.values(fields).some((value) => value !== undefined)) {
         const edited = await edit<Character>(call, 'characters', id, version, fields);
         undo.push(edited.undo);
-        changes.push(
-          ...describeChanges(CHARACTER_LABELS, { ...edited.before }, { ...edited.after }),
-        );
+        const [before, after] = await withVoiceNames(call, edited.before, edited.after);
+        changes.push(...describeChanges(CHARACTER_LABELS, { ...before }, { ...after }));
       } else if (!look) {
         throw new ApiError(400, 'invalid_input', '没有要修改的内容');
       }
@@ -300,6 +310,42 @@ export const settingTools: Tool[] = [
     },
   }),
 ];
+
+/** 能用的音色，按男女分开，每个写“编号｜名字”。用不了的不列：选了也配不出来。 */
+function describeVoices(voices: readonly Voice[]) {
+  const list = (isSimulated: boolean) => {
+    const own = voices.filter((one) => one.problem === null && one.simulated === isSimulated);
+    return Object.fromEntries(
+      Map.groupBy(own, ({ group }) => VOICE_GROUP_LABELS[group])
+        .entries()
+        .map(([group, some]) => [group, some.map(({ id, name }) => `${id}｜${name}`)]),
+    );
+  };
+  const real = list(false);
+  return {
+    ...(Object.keys(real).length > 0 ? { 真的声音_配音要花钱: real } : {}),
+    模拟的提示音_不花钱: list(true),
+  };
+}
+
+/** 记录里写音色的名字，不写编号。 */
+async function withVoiceNames<T extends { voiceId?: string | null | undefined }>(
+  call: Call,
+  ...characters: T[]
+): Promise<T[]> {
+  if (characters.every(({ voiceId }) => voiceId === characters[0]?.voiceId && !voiceId)) {
+    return characters;
+  }
+  const voices = await call<Voice[]>('GET', '/api/voices');
+  const nameOf = (id: string) => {
+    const voice = voices.find((one) => one.id === id);
+    return voice ? `${voice.name}${voice.simulated ? '（模拟）' : '（真的声音，配音要花钱）'}` : id;
+  };
+  return characters.map((one) => ({
+    ...one,
+    ...(one.voiceId ? { voiceId: nameOf(one.voiceId) } : {}),
+  }));
+}
 
 const ofLook = <T extends { label: string }>(change: T): T => ({
   ...change,

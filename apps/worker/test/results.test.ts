@@ -57,7 +57,7 @@ function start(changes: Changes = {}) {
       openImage: async () => expect.fail('没有图片任务'),
       openVideo: onlyVendors({ ...video, ...changes.video?.(video) }),
       retryMs: 50,
-      speech: { ...speech, ...changes.speech?.(speech) },
+      openSpeech: async () => ({ ...speech, ...changes.speech?.(speech) }),
       openTextModel: async () => expect.fail('没有拆分任务'),
     },
     pool,

@@ -295,6 +295,7 @@ async function readMonth(db: Kysely<Database>, monthStart: Date): Promise<Home['
     image: noCost(),
     breakdown: noCost(),
     image_prompt: noCost(),
+    voice_sample: noCost(),
   });
   // 只记用量的，花费写的是 0，要另外说明，不然看起来像免费。
   const { unpriced } = await db
