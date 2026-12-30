@@ -11,7 +11,7 @@ import { openZip } from '../../../test/support/zip.ts';
 import { cleanMedia } from '../../api/src/clean-media.ts';
 import { expectRecordsHaveFiles, settingsClient } from '../../api/test/support.ts';
 
-vi.setConfig({ testTimeout: 90_000 });
+vi.setConfig({ testTimeout: 180_000 });
 let studio: Studio;
 let me: ReturnType<typeof settingsClient>;
 let worker: Worker | null = null;
@@ -28,8 +28,8 @@ const start = async () => {
   worker = await startWorker(studio);
 };
 
-/** 一集几个镜头，配音和视频都做好，每个都选用。返回第一个镜头。 */
-async function film(count: number, texts: string[] = ['你来了。']) {
+/** 一集几个镜头，配音和视频都做好，每个都选用。GitHub 的机器编 1080p 很慢，所以平常都裁到一两秒。 */
+async function film(count: number, { isShort = true, texts = ['你来了。'] } = {}) {
   const { episode, scene, shot, character, look } = await me.newReadyShot({ texts });
   const shots = [shot];
   for (let index = 1; index < count; index += 1) {
@@ -44,7 +44,22 @@ async function film(count: number, texts: string[] = ['你来了。']) {
   await idle();
   await maker.stop();
   for (const one of shots) await select(one);
+  if (isShort) await saveFinal(episode.id, { shots: trimmed(await view(episode.id)) });
   return { episode, shots };
+}
+/** 每个镜头结尾裁掉多少，没有写的裁到只剩一两秒。 */
+const trimmed = ({ timeline }: FinalView, ...tails: number[]) =>
+  timeline.shots.flatMap(({ shotId, picture }, index) =>
+    picture.kind === 'video'
+      ? { shotId, jobId: picture.jobId, headMs: 0, tailMs: tails[index] ?? 4000, ownSound: false }
+      : [],
+  );
+async function saveFinal(episodeId: string, changes: object) {
+  const { version } = (await view(episodeId)).cut;
+  const response = await me.send('PATCH', `/api/episodes/${episodeId}/final-cut`, {
+    body: { version, saveId: crypto.randomUUID(), ...changes },
+  });
+  expect(response.statusCode, response.body).toBe(200);
 }
 /** 全部任务都做完了。 */
 const idle = () =>
@@ -95,7 +110,7 @@ async function until(
         found = (await list(episodeId)).exports.find((one) => one.id === id);
         return found !== undefined && isReady(found);
       },
-      { timeout: 60_000, interval: 100 },
+      { timeout: 120_000, interval: 100 },
     )
     .toBe(true);
   return found as FinalExport;
@@ -110,27 +125,19 @@ const workspaces = () =>
 
 test('导出一集：大小、长度都对，能下载；之后改过的写明哪里不一样；删掉之后文件也没有了', async () => {
   const { episode, shots } = await film(2);
-  const { cut, timeline } = await view(episode.id);
+  const { timeline } = await view(episode.id);
   const query = new URLSearchParams({ requestId: crypto.randomUUID(), name: '雨夜' });
   const music = await me.send('POST', `/api/works/${timeline.workId}/musics?${query}`, {
     body: await makeRecording({ format: 'mp3', seconds: 12 }),
     headers: { 'content-type': 'application/octet-stream' },
   });
-  const [picture] = timeline.shots.map((one) => one.picture);
-  if (picture?.kind !== 'video') throw new Error('没有视频');
-  const save = (version: number, changes: object) =>
-    me.send('PATCH', `/api/episodes/${episode.id}/final-cut`, {
-      body: { version, saveId: crypto.randomUUID(), ...changes },
-    });
-  const trim = { shotId: shots[0]?.id, jobId: picture.jobId, headMs: 0, tailMs: 1000 };
-  const saved = await save(cut.version, {
-    shots: [{ ...trim, ownSound: false }],
+  await saveFinal(episode.id, {
+    shots: trimmed(await view(episode.id), 3000),
     music: {
       ...{ musicId: music.json().id, fromMs: 1000, volume: 50, ducks: true, fadesOut: true },
     },
     fadesIn: true,
   });
-  expect(saved.statusCode, saved.body).toBe(200);
   const { id } = await exportOf(episode.id);
   const waiting = await list(episode.id);
   expect(waiting.workerRunning).toBe(false);
@@ -143,7 +150,7 @@ test('导出一集：大小、长度都对，能下载；之后改过的写明�
   await start();
   const done = await until(episode.id, id, has('succeeded'));
   expect(done).toMatchObject({
-    ...{ progress: 1, durationMs: 9000, changes: [], problem: '' },
+    ...{ progress: 1, durationMs: 3000, changes: [], problem: '' },
     shots: [
       { number: 1, candidate: 1, note: '模拟的画面' },
       { number: 2, candidate: 1, note: '模拟的画面' },
@@ -156,7 +163,7 @@ test('导出一集：大小、长度都对，能下载；之后改过的写明�
     .where('id', '=', done.file?.mediaId ?? '')
     .executeTakeFirst();
   expect(file).toMatchObject({ width: 1080, height: 1920, content_type: 'video/mp4' });
-  expect(Math.abs((file?.duration_ms ?? 0) - 9000)).toBeLessThan(100);
+  expect(Math.abs((file?.duration_ms ?? 0) - 3000)).toBeLessThan(100);
 
   const download = await me.send('GET', `/api/exports/${id}/download`);
   expect(download.statusCode).toBe(200);
@@ -167,7 +174,7 @@ test('导出一集：大小、长度都对，能下载；之后改过的写明�
   expect(name).toMatch(/^.+ 第1集 \d{8}-\d{4}\.mp4$/);
   expect((await studio.browser().send('GET', `/api/exports/${id}/download`)).statusCode).toBe(401);
 
-  await save(saved.json().version, { music: null, labeled: false });
+  await saveFinal(episode.id, { music: null, labeled: false });
   await me.saveShot(await me.readShot(shots[1]?.id ?? ''), { durationMs: 4000 });
   expect((await list(episode.id)).exports[0]?.changes).toEqual([
     '裁切或长短变了：镜头 2',
@@ -183,7 +190,7 @@ test('导出一集：大小、长度都对，能下载；之后改过的写明�
 });
 
 test('素材包：镜头裁好、统一好，没有声音；每句配音和整集的声音都对得上；有字幕、原片和说明', async () => {
-  const { episode, shots } = await film(2);
+  const { episode } = await film(2);
   const { cut, timeline } = await view(episode.id);
   const [first] = timeline.shots;
   if (first?.picture.kind !== 'video') throw new Error('没有视频');
@@ -192,25 +199,14 @@ test('素材包：镜头裁好、统一好，没有声音；每句配音和整�
     body: await makeRecording({ format: 'mp3', seconds: 4 }),
     headers: { 'content-type': 'application/octet-stream' },
   });
-  const saved = await me.send('PATCH', `/api/episodes/${episode.id}/final-cut`, {
-    body: {
-      ...{ version: cut.version, saveId: crypto.randomUUID() },
-      shots: [
-        {
-          ...{ shotId: shots[0]?.id, jobId: first.picture.jobId, headMs: 0, tailMs: 1000 },
-          ownSound: false,
-        },
-      ],
-      // 画面上不显示字幕，素材包里也要有。
-      captions: { ...cut.captions, shown: false },
-      music: {
-        ...{ musicId: music.json().id, fromMs: 1000, volume: 50 },
-        ducks: true,
-        fadesOut: true,
-      },
+  await saveFinal(episode.id, {
+    shots: trimmed(await view(episode.id), 3000),
+    // 画面上不显示字幕，素材包里也要有。
+    captions: { ...cut.captions, shown: false },
+    music: {
+      ...{ musicId: music.json().id, fromMs: 1000, volume: 50, ducks: true, fadesOut: true },
     },
   });
-  expect(saved.statusCode, saved.body).toBe(200);
   const response = await submit(episode.id, { kind: 'pack' });
   expect(response.statusCode, response.body).toBe(201);
   const { id } = response.json();
@@ -254,10 +250,10 @@ test('素材包：镜头裁好、统一好，没有声音；每句配音和整�
       await writeFile(path, files.get(name) ?? '');
       return path;
     };
-    const clip = await inspectAudioVideo(await save(`镜头/01 镜头${one}.mp4`), 4000, '裁好的');
-    expect(clip).toMatchObject({ width: 1080, height: 1920, durationMs: 4000 });
+    const clip = await inspectAudioVideo(await save(`镜头/01 镜头${one}.mp4`), 2000, '裁好的');
+    expect(clip).toMatchObject({ width: 1080, height: 1920, durationMs: 2000 });
     for (const name of ['整集声音（没有音乐）.wav', '整集音乐.wav']) {
-      expect(await inspectAudioVideo(await save(name))).toMatchObject({ durationMs: 9000 });
+      expect(await inspectAudioVideo(await save(name))).toMatchObject({ durationMs: 3000 });
     }
     const voice = await save(`配音/01 镜头${one} ${line?.character} 你来了。.wav`);
     expect((await inspectAudioVideo(voice)).durationMs).toBeGreaterThan(500);
@@ -274,7 +270,7 @@ test('素材包：镜头裁好、统一好，没有声音；每句配音和整�
     const { startMs = 0, endMs = 0 } = line ?? {};
     expect(loudest(whole, 0, startMs - 20)).toBeLessThan(50);
     expect(loudest(whole, startMs, endMs)).toBeGreaterThan(1000);
-    expect(loudest(whole, endMs + 200, 8900)).toBeLessThan(50);
+    expect(loudest(whole, endMs + 200, 2900)).toBeLessThan(50);
   } finally {
     await rm(unpacked, { recursive: true, force: true });
   }
@@ -305,12 +301,12 @@ test('强行结束之后接着做：做好的小段不重做，最后和没有�
   await start();
   await expect.poll(() => isMade('piece-3.mp4'), { timeout: 30_000, interval: 10 }).toBeTruthy();
   const done = await until(episode.id, id, has('succeeded'));
-  expect(done.durationMs).toBe(20_000);
+  expect(done.durationMs).toBe(middle?.durationMs);
   await expect.poll(workspaces).toEqual([]);
 });
 
 test('取消：还没有开始的当场取消，正在做的很快停下，做到一半的文件都删掉；正在做的不能删', async () => {
-  const { episode } = await film(4);
+  const { episode } = await film(4, { isShort: false });
   const first = await exportOf(episode.id);
   const second = await exportOf(episode.id);
   expect((await me.send('POST', `/api/exports/${second.id}/cancel`)).statusCode).toBe(204);
@@ -333,22 +329,17 @@ test('取消：还没有开始的当场取消，正在做的很快停下，做�
 
 test('文件坏了、只剩一截、不见了：写明是哪个镜头还是音乐、怎么办，不带服务器上的路径，后面的照样做', async () => {
   const { episode, shots } = await film(2);
-  const { timeline, cut } = await view(episode.id);
+  const { timeline } = await view(episode.id);
   const query = new URLSearchParams({ requestId: crypto.randomUUID(), name: '雨夜' });
   const music = await me.send('POST', `/api/works/${timeline.workId}/musics?${query}`, {
     body: await makeRecording(),
     headers: { 'content-type': 'application/octet-stream' },
   });
-  const saved = await me.send('PATCH', `/api/episodes/${episode.id}/final-cut`, {
-    body: {
-      ...{ version: cut.version, saveId: crypto.randomUUID() },
-      music: {
-        ...{ musicId: music.json().id, fromMs: 0, volume: 50 },
-        ...{ ducks: true, fadesOut: true },
-      },
+  await saveFinal(episode.id, {
+    music: {
+      ...{ musicId: music.json().id, fromMs: 0, volume: 50, ducks: true, fadesOut: true },
     },
   });
-  expect(saved.statusCode, saved.body).toBe(200);
   const second = timeline.shots.find(({ shotId }) => shotId === shots[1]?.id);
   if (second?.picture.kind !== 'video') throw new Error('没有视频');
   const { number } = second;
