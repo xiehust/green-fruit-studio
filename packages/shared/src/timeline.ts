@@ -128,6 +128,8 @@ export interface RespokenLine extends TimeSpan {
   stuckMs: number;
   /** 录音里连着最长有多久，视频里没有说。 */
   missedMs: number;
+  /** 录音里任意 0.4 秒，最多有几成在视频里没有对应的，0 到 1。 */
+  gaps: number;
   /** 旁边另外响了一小截有多久，例如喘气，已经不算在上面里。 */
   extraMs: number;
   /** 前后都有停顿，分得开；最后一句说完之后视频还没有完。 */
@@ -167,19 +169,22 @@ const SAME_WORDS = 0.45;
 const STUCK_TOO_LONG_MS = 300;
 /** 短一些：少的常常是最后一个字，被视频的结尾切掉了。 */
 const UNSAID_TOO_LONG_MS = 160;
+/** 断断续续缺了这么多，就是中间少了字，或者换成了别的话。真的那一条是 0.15。 */
+const GAPS_AT_MOST = 0.55;
 /** 快慢可以差多少。 */
 const RESPOKEN_LENGTH = { min: 0.75, max: 1.45 };
 
-/** 录音对不上，但是一句不少、一句不多，字也一样，只是快慢和停顿不同。 */
+/** 录音对不上，但听起来是同样的话，只是快慢和停顿不同。只换掉一两个字的分不出来，所以导出之前请主人听一遍。 */
 export function isRespoken({ respoken }: HeardLine): boolean {
   if (!respoken) return false;
-  const { startMs, endMs, recordedMs, distance, stuckMs, missedMs, isApart } = respoken;
+  const { startMs, endMs, recordedMs, distance, stuckMs, missedMs, gaps, isApart } = respoken;
   const length = (endMs - startMs) / recordedMs;
   return (
     isApart &&
     distance <= SAME_WORDS &&
     stuckMs <= STUCK_TOO_LONG_MS &&
     missedMs <= UNSAID_TOO_LONG_MS &&
+    gaps <= GAPS_AT_MOST &&
     length >= RESPOKEN_LENGTH.min &&
     length <= RESPOKEN_LENGTH.max
   );
@@ -212,7 +217,7 @@ const NOWHERE = { startMs: 0, endMs: 0 };
 export type TimelineVoice =
   /** 视频自己的声音，它就是我们的录音，和嘴对得上。 */
   | 'video'
-  /** 视频自己的声音：模型照着录音重新说了一遍，字一样，快慢和停顿不一样。 */
+  /** 视频自己的声音：模型照着录音重新说了一遍，听起来是同样的话，快慢和停顿不一样。 */
   | 'respoken'
   /** 视频自己的声音，是主人听过之后选的。 */
   | 'chosen'
