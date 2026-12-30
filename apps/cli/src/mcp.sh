@@ -29,5 +29,8 @@ for method in server/discover tools/list; do
   line=''
 done
 
-# 读了、没有应答的那一句，由 Node 先应答，见 mcp.ts。
-GREEN_FRUIT_MCP_LINE=$line exec "$@"
+[ -n "$line" ] || exec "$@"
+# 读了、没有应答的那一句，由 Node 先应答，见 mcp.ts。它从 3 号输入读：放在环境变量里的话，太长了会启动不了。
+GREEN_FRUIT_MCP_LEFT=1 exec "$@" 3<<END
+$line
+END

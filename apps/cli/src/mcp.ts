@@ -1,3 +1,4 @@
+import { closeSync, readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { PassThrough, Writable } from 'node:stream';
 import type { ToolSpec } from '@green-fruit/api/agent';
@@ -63,10 +64,12 @@ class Opening {
     const hear = (line: string) => {
       if (this.#isOver || !this.#answer(parse(line))) this.input.write(`${line}\n`);
     };
-    // mcp.sh 读了、没有应答的那一句。
-    const { GREEN_FRUIT_MCP_LINE: first } = process.env;
-    delete process.env.GREEN_FRUIT_MCP_LINE;
-    if (first) hear(first);
+    // mcp.sh 读了、没有应答的那一句，在 3 号输入里。
+    if (process.env.GREEN_FRUIT_MCP_LEFT) {
+      delete process.env.GREEN_FRUIT_MCP_LEFT;
+      hear(readFileSync(3, 'utf8').trimEnd());
+      closeSync(3);
+    }
     for await (const line of createInterface({ input: process.stdin })) hear(line);
     this.#finish();
   }

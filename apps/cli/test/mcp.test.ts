@@ -73,7 +73,11 @@ test('Codex 的头两问由 mcp.sh 应答，和 Node 说的一字不差；别的
     return (await text(child.stdout)).split('\n').slice(0, -1);
   };
   // 代替 Node：写出交给它的是哪几句。
-  const handed = ['sh', '-c', 'printf "先看 %s\\n" "$GREEN_FRUIT_MCP_LINE"; exec cat'];
+  const handed = [
+    'sh',
+    '-c',
+    'printf "先看 "; if [ -n "$GREEN_FRUIT_MCP_LEFT" ]; then cat <&3; else echo; fi; exec cat',
+  ];
   const quick = (...lines: string[]) => say(['sh', join(root, 'mcp.sh'), ...handed], lines);
 
   const [discover, list] = [ask(7, 'server/discover'), ask(12, 'tools/list')];
@@ -107,6 +111,10 @@ test('Codex 的头两问由 mcp.sh 应答，和 Node 说的一字不差；别的
   const probe = discover.replace('"id":7', '"id":"probe"');
   const answers = await say(['sh', join(root, 'mcp.sh'), ...node], [probe, list]);
   expect(answers.map((line) => JSON.parse(line).id)).toEqual(['probe', 12]);
+  // 再长也交得过去。Linux 上一个环境变量最多 128 KB，超过就启动不了。
+  const long = probe.replace('codex-mcp-client', '长'.repeat(200_000));
+  const same = await say(['sh', join(root, 'mcp.sh'), ...node], [long, list]);
+  expect(same).toEqual(answers);
 });
 
 test('正在运行的 studio 是另一版、工具不一样时，请它重新读清单', async ({ emptyHome, expect }) => {
