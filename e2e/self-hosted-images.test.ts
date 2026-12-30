@@ -1,7 +1,7 @@
 import { expect, type Page, test } from '@playwright/test';
 import { type H3Image, startH3Image } from '../test/support/h3-image.ts';
 import { checkAccessibility, THEMES } from './accessibility.ts';
-import { inStudio, SELF_HOSTED, SELF_HOSTED_IMAGE_PORT } from './studios.ts';
+import { inStudio, SELF_HOSTED, SELF_HOSTED_IMAGE_PORT, SPEECH_KEY } from './studios.ts';
 import { answer, choose, fillBudget, openSecondLook, signIn } from './support.ts';
 
 /** 用自己部署的 H3-Image 给角色出图，机器是本机的假服务。第一条接好，后面的都要用它。 */
@@ -20,6 +20,31 @@ const results = (page: Page) => region(page, '出好的图');
 const thumb = (page: Page, number: number) =>
   results(page).getByRole('button', { name: new RegExp(`^第 ${number} [套张]`) });
 const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name });
+
+/** 像网页一样发一次请求。 */
+const send = (page: Page, method: string, url: string, body?: object) =>
+  page.evaluate(
+    async ([how, where, content]) => {
+      const response = await fetch(where, {
+        method: how,
+        ...(content && { headers: { 'content-type': 'application/json' }, body: content }),
+      });
+      if (!response.ok) throw new Error(await response.text());
+      return response.json();
+    },
+    [method, url, body ? JSON.stringify(body) : ''] as const,
+  );
+const lookImage = async (page: Page) =>
+  (await send(page, 'GET', '/api/model-settings')).purposes.find(
+    ({ purpose }: { purpose: string }) => purpose === 'look_image',
+  );
+const chosen = async (page: Page) => (await lookImage(page)).image;
+const choosePicture = async (page: Page, image: object) =>
+  send(page, 'PATCH', '/api/purposes/look_image', {
+    version: (await lookImage(page)).version,
+    saveId: crypto.randomUUID(),
+    image,
+  });
 
 test('接入：和官方的并列，只填地址；选给角色和地点，写明不另外计费', async ({ page }) => {
   await signIn(page);
@@ -114,6 +139,32 @@ test('机器没开：提交之前就说；提交了先排着，不转；开好�
     await expect(bar(page)).toContainText('机器没开，还有 1 套在排着', SLOW);
     await checkAccessibility(theme)(page, `图片机器没开，${theme}`);
   }
+  // 排着的时候把模型换成官方的，也不能把官方要等多久写在它上面。
+  const own = await chosen(page);
+  const official = await send(page, 'POST', '/api/providers', {
+    ...{ requestId: crypto.randomUUID(), name: 'MiniMax', protocol: 'minimax' },
+    ...{ auth: 'bearer', region: 'cn', key: SPEECH_KEY },
+  });
+  await choosePicture(page, { providerId: official.id, modelId: 'minimax:h3-image' });
+  await expect(button(page, /^花 .* 出/)).toBeVisible();
+  await expect(bar(page)).toContainText('开好就自动接着画');
+  await expect(bar(page)).not.toContainText('一般半分钟');
+  await choosePicture(page, own);
   await machine.reconnect();
   await expect(thumb(page, 1)).toBeVisible(SLOW);
+});
+
+test('给的不是图：没有保存下来，结束时不说会花钱', async ({ page }) => {
+  test.slow();
+  await openSecondLook(page, '给的不是图');
+  await fillBudget(bar(page), '100');
+  await bar(page).getByRole('radio', { name: '1 套' }).check();
+  const b64_json = Buffer.from('不是图片').toString('base64');
+  machine.next('edits', () => ({ status: 200, body: { data: [{ b64_json }] } }));
+  await button(page, '出 1 套（不另外计费）').click();
+  await button(page, '不等了，结束这个任务').click(SLOW);
+  const question = await answer(page, '确认不要这次的结果？', '不要，结束任务');
+  expect(question).toContain('之后可以重新生成。');
+  expect(question).not.toContain('花费');
+  await expect(button(page, '不等了，结束这个任务')).toHaveCount(0);
 });

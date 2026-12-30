@@ -99,6 +99,8 @@ export function GenerateBar({
   const isPaid = isPaidModel(model);
   /** 自己的机器没有开，或者查不到进展。 */
   const idle = running.every(({ stall }) => stall !== null);
+  /** 排着的里面有没有官方的。看任务，不看现在选的模型：交了之后可能换过。 */
+  const hasOfficial = running.some(isPaidModel);
   const unit = unitOf(target);
   const kinds = TARGETS_OF[reference.kind];
   const quote = targets.find((one) => one.target === target);
@@ -187,7 +189,7 @@ export function GenerateBar({
                   ? ''
                   : '，好了就显示在下面'
                 : '。后台任务进程没有在运行，要先启动它'}
-              。{isPaid && workerRunning && '一般半分钟，忙的时候要几分钟。'}
+              。{hasOfficial && workerRunning && '一般半分钟，忙的时候要几分钟。'}
             </p>
             {/* 例如供应商限流，不写出来只看得到一直在排队。 */}
             {[...new Set(running.map(({ problem }) => problem))].filter(Boolean).map((problem) => (

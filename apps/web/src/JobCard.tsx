@@ -558,11 +558,10 @@ function DecideReceived({ job, onChanged }: { job: Job; onChanged: () => Promise
             void decide(
               {
                 title: '确认不要这次的结果？',
-                body:
-                  job.kind === 'video'
-                    ? job.free
-                      ? '之后可以重新生成。'
-                      : `${cost}。之后又想要，可以回来重新下载，不会再花钱；重新生成会另外算一次花费。`
+                body: job.free
+                  ? '之后可以重新生成。'
+                  : job.kind === 'video'
+                    ? `${cost}。之后又想要，可以回来重新下载，不会再花钱；重新生成会另外算一次花费。`
                     : `${cost}，不能再改。之后可以重新生成，会另外算一次花费。`,
                 confirm: '不要，结束任务',
                 danger: true,
