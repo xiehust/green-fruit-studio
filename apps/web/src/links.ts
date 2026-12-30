@@ -149,6 +149,8 @@ export function agentPath(target: AgentTarget): string {
       return canvasPath(target.episodeId, target.shotId);
     case 'shot':
       return shotPagePath(target.shotId);
+    case 'final':
+      return finalPath(target.episodeId);
     case 'jobs':
       return `/works/${target.workId}/jobs`;
     case 'approval':

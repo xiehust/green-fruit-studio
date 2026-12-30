@@ -125,7 +125,7 @@ async function downloadClient(name: ClientName): Promise<string> {
   return stdout.trim();
 }
 
-/** 用真的一家，接假的模型，从剧本做到选用。 */
+/** 用真的一家，接假的模型，从剧本做到导出。 */
 async function tryClient(name: ClientName): Promise<string[]> {
   const program = await downloadClient(name);
   const { stdout: version } = await run(program, ['--version'], {
@@ -138,7 +138,7 @@ async function tryClient(name: ClientName): Promise<string[]> {
   try {
     const { workId } = await makeEpisode(client, owner);
     const { name: work } = await read<Work>(`/api/works/${workId}`);
-    return [version.trim(), `《${work}》从剧本做到了选用，图片送到了模型那里，没有花钱`];
+    return [version.trim(), `《${work}》从剧本做到了导出，图片送到了模型那里，没有花钱`];
   } finally {
     client.stop();
   }

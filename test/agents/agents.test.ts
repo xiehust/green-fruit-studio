@@ -11,7 +11,7 @@ import { makeEpisode } from './episode.ts';
 import type { Turn } from './fake-model.ts';
 
 /*
- * 用真的 Claude Code 和 Codex，接假的模型，照给主人的说明装上插件，从一段剧本做到选用。假的模型只照写好的
+ * 用真的 Claude Code 和 Codex，接假的模型，照给主人的说明装上插件，从一段剧本做到导出。假的模型只照写好的
  * 步骤调用工具，所以这里查的是插件装不装得上、说明读不读得到、工具和图片通不通，不是模型聪不聪明。
  */
 
@@ -52,7 +52,7 @@ async function addOldCommand({ root }: Home) {
 }
 
 for (const name of ['claude', 'codex'] as const) {
-  test.concurrent(`${name}：装上插件，读说明，从剧本做到选用；主人让它停下就停；不花钱`, async ({
+  test.concurrent(`${name}：装上插件，读说明，从剧本做到导出；主人让它停下就停；不花钱`, async ({
     installedHome,
     open,
     expect,

@@ -170,10 +170,11 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
     - 提的时候用 `rehearse` 真的做一遍再撤销，给人看的价格和内容都从建出来的任务里读，不另算。
     - 额度（`agent/allowances.ts`，[ADR 0023](docs/adr/0023-allowance-approves-on-the-spot.md)）是当场替主人批准那一份，不另走一条花钱的路。用掉多少只从任务加总，不存。给、改、收回和花之前都先 `lockWork`，锁住之后再读还剩多少。只管新的提交。
     - 批准、不批准、给额度、改和收回的接口只登记在网页那一份（`approvalRoutes` 和 `allowanceRoutes`），不要挪进 `addRoutes`。
+  - 成片的三个工具在 `tools/final.ts`：还差什么和改了什么的说法都在 `packages/shared/src/final-words.ts`，和网页同一份，只有编号和个数的才写进 `text`。关掉“AI 生成”由 `gate.ts` 拦，工具里没有这一项。
   - 看候选用 `contact-sheets.ts` 拼成一张图，图里不写字，哪一行是什么由文字说明。和候选有关的回答和参数都带网页上的编号，用 `numbered` 算（按生成的先后），选用时用 `requireNumber` 和 `jobId` 核对，不然主人说“用候选 2”会选错。
   - 改回去走 `undo.ts`：核对保存编号还是不是 agent 写完的那一次，不是就说明，不硬改。凡是会删掉东西的，先在 `lockUndone` 里把会动到的锁住，再看主人有没有在上面加过任何东西，加过就不删：能在上面加的新内容，都要算进 `readState`。自己建了哪些、改了什么，由写的那个接口返回，不比较前后两次读到的，中间可能有别人写的。那里的几种办法存在数据库里，只能加，不能改意思。
   - 新加的表照别的表一样，在迁移里调用 `watch_changes`，类别用 `agent`；右边一栏和“去看”靠它马上更新，不定时读取。主人在看哪里由 `viewing.ts` 记在内存里，只在 `studio_status` 里给，而且只给主人自己的。
-  - 插件在 `plugins/green-fruit`，Claude Code 和 Codex 用同一份。`SKILL.md` 只写怎样做一集、什么时候停下来等主人，细节放 `references`，怎样调用写在工具自己的说明里，不写两遍；每次改了插件，`plugin.json` 的 `version` 要加，不然更新不会生效。`.mcp.json` 里不写 `${…}`，Codex 不展开它；接不上时由那段 `sh` 自己回答为什么，靠 `apps/cli/src/mcp.ts` 在不在认出旧版，所以这个文件不能改名。Codex 不等启动慢的 MCP 服务，所以 `gfs mcp` 在 `main.ts` 里单独走，不加载别的命令；`mcp.ts` 先自己应答“你好”和工具清单（读 `agent-tools.jsonl`），答完才加载 MCP 的程序库，由 `mcp-server.ts` 接手，所以 `mcp.ts` 里不能导入任何程序库；改了工具之后，用 `npx vitest run apps/cli/test/mcp.test.ts -u` 重新生成它。改了工具、插件或 `gfs mcp`，先 `npm ci --prefix test/agents`，再跑 `npm run test:agents`：它用真的两家接假的模型，从剧本做到选用。新的命令和设置也写进 `docs/install.md`，网页上的在 `AgentSetup.tsx`。
+  - 插件在 `plugins/green-fruit`，Claude Code 和 Codex 用同一份。`SKILL.md` 只写怎样做一集、什么时候停下来等主人，细节放 `references`，怎样调用写在工具自己的说明里，不写两遍；每次改了插件，`plugin.json` 的 `version` 要加，不然更新不会生效。`.mcp.json` 里不写 `${…}`，Codex 不展开它；接不上时由那段 `sh` 自己回答为什么，靠 `apps/cli/src/mcp.ts` 在不在认出旧版，所以这个文件不能改名。Codex 不等启动慢的 MCP 服务，所以 `gfs mcp` 在 `main.ts` 里单独走，不加载别的命令；`mcp.ts` 先自己应答“你好”和工具清单（读 `agent-tools.jsonl`），答完才加载 MCP 的程序库，由 `mcp-server.ts` 接手，所以 `mcp.ts` 里不能导入任何程序库；改了工具之后，用 `npx vitest run apps/cli/test/mcp.test.ts -u` 重新生成它。改了工具、插件或 `gfs mcp`，先 `npm ci --prefix test/agents`，再跑 `npm run test:agents`：它用真的两家接假的模型，从剧本做到导出。新的命令和设置也写进 `docs/install.md`，网页上的在 `AgentSetup.tsx`。
   - 不花钱、agent 也能做的事，网页上缺了条件时写明可以让它做，照着 `AgentCanSplit`；从代码启动的没有给它用的门（`canConnect`），就不写。
   - `gfs mcp`（`apps/cli/src/mcp.ts` 和 `mcp-server.ts`）只转发，不放规矩；标准输出只能有 MCP 的内容。
 - 安装包（`apps/cli`，说明在 [docs/install.md](docs/install.md)）：

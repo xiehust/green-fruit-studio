@@ -39,6 +39,7 @@ const LABELS: Record<Editable, string> = {
  * - regroup：照原来的分法重新分，groups 是每段的镜头。现在的几段必须和 agent 刚分好时一样。
  * - select：换回原来选用的，现在必须还选用着 agent 选的那个。
  * - place：图位里换回原来的图，before 为 null 就是拿掉。
+ * - final：成片的几项设置换回原来的，现在必须还是 agent 写完的那一次保存。和 edit 一样，保存编号也用原来的。
  * - withdraw：撤回定稿，用它生成过的不行。
  */
 export type UndoStep =
@@ -82,6 +83,13 @@ export type UndoStep =
       purpose: ImagePurpose;
       mediaId: string;
       before: string | null;
+    }
+  | {
+      kind: 'final';
+      episodeId: string;
+      saveId: string;
+      before: Record<string, unknown>;
+      beforeSaveId: string;
     }
   | { kind: 'withdraw'; what: 'look' | 'location'; id: string; approvedId: string };
 
@@ -175,6 +183,9 @@ export async function applyUndo(
       case 'place':
         await undoPlace(db, step);
         break;
+      case 'final':
+        await undoFinal(db, call, step);
+        break;
       case 'withdraw':
         await withdraw(db, step, userId);
         break;
@@ -192,14 +203,27 @@ export async function applyUndo(
   return kept;
 }
 
+/** 还没有配过的，保存编号用集自己的（readFinalCut）。agent 改了又全部改回去的，也回到它，不算配过。 */
+const IS_CUT = sql<boolean>`save_id <> episode_id`;
+
 /** 新建的为什么不能删。成片页离得远，主人不一定想得到是那里，所以写明。 */
 async function whyKept(db: Kysely<Database>, what: Creatable, id: string): Promise<string> {
   if (what === 'episodes') {
-    const find = (table: 'exports' | 'final_cuts') =>
-      db.selectFrom(table).select('episode_id').where('episode_id', '=', id).limit(1).execute();
     const kept = '改回去会一起删掉';
-    if ((await find('exports')).length > 0) return `在成片页导出过，${kept}`;
-    if ((await find('final_cuts')).length > 0) return `在成片页配过裁切、字幕或音乐，${kept}`;
+    const exported = await db
+      .selectFrom('exports')
+      .select('id')
+      .where('episode_id', '=', id)
+      .limit(1)
+      .execute();
+    if (exported.length > 0) return `在成片页导出过，${kept}`;
+    const cut = await db
+      .selectFrom('final_cuts')
+      .select('save_id')
+      .where('episode_id', '=', id)
+      .where(IS_CUT)
+      .execute();
+    if (cut.length > 0) return `在成片页配过裁切、字幕或音乐，${kept}`;
   }
   return '建好之后又改过，或者已经用上了';
 }
@@ -248,6 +272,30 @@ async function undoEdit(
     version: now.version,
     saveId: beforeSaveId,
     ...before,
+  });
+}
+
+async function undoFinal(
+  db: Kysely<Database>,
+  call: Call,
+  { episodeId, saveId, before, beforeSaveId }: Step<'final'>,
+): Promise<void> {
+  const now = await db
+    .selectFrom('final_cuts')
+    .select(['version', 'save_id'])
+    .where('episode_id', '=', episodeId)
+    .executeTakeFirst();
+  if (now?.save_id !== saveId) {
+    throw new ApiError(409, 'version_conflict', '成片的设置之后又改过了，没有改回去');
+  }
+  await call('PATCH', `/api/episodes/${episodeId}/final-cut`, {
+    version: now.version,
+    saveId: beforeSaveId,
+    ...before,
+  }).catch((error) => {
+    // 例如原来用的音乐已经删掉了。
+    if (!(error instanceof ApiError)) throw error;
+    throw new ApiError(409, 'version_conflict', `没有改回去：${error.message}`);
   });
 }
 
@@ -643,6 +691,7 @@ async function readState(db: Kysely<Database>, what: Creatable, id: string) {
         .selectFrom('final_cuts')
         .select('save_id')
         .where('episode_id', '=', id)
+        .where(IS_CUT)
         .executeTakeFirst();
       const exports = await db
         .selectFrom('exports')

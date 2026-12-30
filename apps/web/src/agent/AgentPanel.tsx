@@ -5,12 +5,14 @@ import {
   CircleCheck,
   Eye,
   FileText,
+  Film,
   Hand,
   Image as ImageIcon,
   Lock,
   type LucideIcon,
   Pencil,
   Play,
+  Scissors,
   Undo2,
   Video,
   X,
@@ -157,6 +159,8 @@ const ICONS: Record<string, LucideIcon> = {
   generate: Video,
   change_jobs: Video,
   choose_candidate: CircleCheck,
+  edit_final: Scissors,
+  export_final: Film,
 };
 
 function ActivityItem({ activity }: { activity: AgentActivity }) {

@@ -1,0 +1,110 @@
+import { CAPTION_PLACE_LABELS, CAPTION_SIZE_LABELS } from './caption.ts';
+import {
+  type FinalSettings,
+  type Music,
+  type ShotCut,
+  shotCutOf,
+  unusedCutOf,
+} from './final-cut.ts';
+import type { EpisodeTimeline, TimelineShot, TimelineVoice } from './timeline.ts';
+
+/*
+ * 成片还差什么、现在的设置是什么，写成给人看的话。网页和 agent 用同一份，说法才一样。
+ */
+
+const videoOf = ({ picture }: TimelineShot) => (picture.kind === 'video' ? picture : null);
+
+/** 放的是配音，和视频里的嘴不一定对得上。 */
+const MISMATCHED: readonly TimelineVoice[] = [
+  'unmatched',
+  'partial',
+  'unknown',
+  'changed',
+  'recut',
+];
+
+/** 还差什么。isMinor 的不影响，只是告诉主人。 */
+const KINDS: readonly {
+  test: (shot: TimelineShot, cuts: readonly ShotCut[]) => boolean;
+  text: (count: number) => string;
+  isMinor?: true;
+}[] = [
+  {
+    test: (shot) => videoOf(shot) === null,
+    text: (count) => `${count} 个镜头还没有视频，先用地点图代替`,
+  },
+  {
+    test: (shot) => videoOf(shot)?.selected === false,
+    text: (count) => `${count} 个镜头还没有选用，先用最新的候选`,
+  },
+  {
+    test: (shot) => videoOf(shot)?.expired === true,
+    text: (count) => `${count} 个镜头的视频可能过期`,
+  },
+  {
+    test: ({ lines }) => lines.some(({ speech }) => speech === null),
+    text: (count) => `${count} 个镜头有台词还没有配音，没有声音`,
+  },
+  {
+    test: ({ voice }) => MISMATCHED.includes(voice),
+    text: (count) => `${count} 个镜头的口型可能对不上`,
+  },
+  {
+    test: (shot, cuts) => unusedCutOf(cuts, shot) !== undefined,
+    text: (count) => `${count} 个镜头换了候选，原来裁的没有用上`,
+    isMinor: true,
+  },
+  {
+    test: (shot) => videoOf(shot)?.simulated === true,
+    text: (count) => `${count} 个镜头是模拟的画面，角上带着标记`,
+    isMinor: true,
+  },
+];
+
+/** 一集还差什么。没有的不列。 */
+export const gapsOf = (shots: readonly TimelineShot[], cuts: readonly ShotCut[]) =>
+  KINDS.flatMap(({ test, text, isMinor }) => {
+    const own = shots.filter((shot) => test(shot, cuts));
+    return own.length > 0 ? [{ text: text(own.length), shots: own, isMinor }] : [];
+  });
+
+const onOff = (is: boolean) => (is ? '打开' : '关闭');
+/** 现在的设置，一项一句。用来说明冲突，和 agent 改了什么。shots 是没有裁过的。 */
+export function describeFinal(
+  cut: FinalSettings,
+  { shots }: Pick<EpisodeTimeline, 'shots'>,
+  musics: readonly Music[],
+): { label: string; value: string }[] {
+  const { captions, music, fadesIn, fadesOut, labeled } = cut;
+  const seconds = (ms: number) => `${ms / 1000} 秒`;
+  const cuts = shots.flatMap((shot) => {
+    const own = shotCutOf(cut.shots, shot);
+    if (!own || (own.headMs === 0 && own.tailMs === 0 && !own.ownSound)) return [];
+    const sound = own.ownSound ? '，放视频自己的声音' : '';
+    return `镜头 ${shot.number} 裁掉开头 ${seconds(own.headMs)}、结尾 ${seconds(own.tailMs)}${sound}`;
+  });
+  return [
+    { label: '裁切', value: cuts.join('；') || '没有' },
+    {
+      label: '字幕',
+      value: captions.shown
+        ? `${CAPTION_SIZE_LABELS[captions.size]}，${CAPTION_PLACE_LABELS[captions.place]}`
+        : '不显示',
+    },
+    {
+      label: '音乐',
+      value: music
+        ? `${musics.find((one) => one.id === music.musicId)?.name ?? '已经删掉的音乐'}，从 ${clock(music.fromMs)} 开始，音量 ${music.volume}%，说话时变小${onOff(music.ducks)}，结尾渐弱${onOff(music.fadesOut)}`
+        : '没有',
+    },
+    { label: '开头渐入', value: onOff(fadesIn) },
+    { label: '结尾渐出', value: onOff(fadesOut) },
+    { label: '标明“AI 生成”', value: onOff(labeled) },
+  ];
+}
+
+/** 例如 1:05。 */
+function clock(ms: number): string {
+  const total = Math.floor(ms / 1000);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
