@@ -94,12 +94,71 @@ test('字幕、“AI 生成”和渐变都盖在画面上，位置按导出的�
   await expect(settings(page)).toContainText('发布时要自己在平台上声明');
   await settings(page).getByText('开头从黑渐渐出来').click();
   await track(page).press('Home');
-  await expect(stage.locator('.final-black')).toHaveCSS('opacity', '1');
+  // 停着时看得到画面，放起来才从黑渐渐出来。
+  const black = stage.locator('.final-black');
+  await expect(black).toHaveCSS('opacity', '0');
+  const darkest = black.evaluate(
+    (element) =>
+      new Promise<number>((resolve) => {
+        let most = 0;
+        const start = performance.now();
+        const look = () => {
+          most = Math.max(most, Number(getComputedStyle(element).opacity));
+          if (performance.now() - start > 3000) resolve(most);
+          else requestAnimationFrame(look);
+        };
+        look();
+      }),
+  );
+  await preview(page).getByRole('button', { name: '播放', exact: true }).click();
+  expect(await darkest).toBeGreaterThan(0.8);
+  await expect(black).toHaveCSS('opacity', '0');
+  await preview(page).getByRole('button', { name: '暂停', exact: true }).click();
   await save(page);
   expect((await read(page, episodeId)).cut).toMatchObject({
     ...{ labeled: false, fadesIn: true, fadesOut: false },
     captions: { shown: false, size: 'medium', place: 'high' },
   });
+});
+
+test('放着时别处改了时长：停下来，换上新的，写明为什么；换了候选写明原来裁的没有用上', async ({
+  page,
+}) => {
+  test.slow();
+  const { episodeId, shotIds, submitVideo } = await buildEpisode(page, '成片别处改', [
+    { seconds: 20, text: '你来了。', video: 'none' },
+    { seconds: 4, video: 'latest' },
+  ]);
+  await page.goto(`/episodes/${episodeId}/final`);
+  await preview(page).getByRole('button', { name: '播放', exact: true }).click();
+  await expect(preview(page).locator('.final-caption:visible')).toHaveAttribute('alt', '你来了。');
+  const { version } = await (await page.request.get(`/api/shots/${shotIds[0]}`)).json();
+  const changed = await page.request.patch(`/api/shots/${shotIds[0]}`, {
+    data: { version, saveId: crypto.randomUUID(), durationMs: 15_000 },
+  });
+  expect(changed.ok(), await changed.text()).toBe(true);
+  await expect(preview(page).getByRole('status')).toContainText('别处刚改了时长，先停下来');
+  await expect(preview(page).getByRole('button', { name: '播放', exact: true })).toBeVisible();
+  await expect(preview(page).locator('.preview-time')).toContainText('/ 0:19');
+  await preview(page).getByRole('button', { name: '播放', exact: true }).click();
+  await expect(preview(page).getByRole('status')).toBeHidden();
+  await preview(page).getByRole('button', { name: '暂停', exact: true }).click();
+
+  await track(page).press('End');
+  const head = settings(page).getByRole('slider', { name: '开头裁掉' });
+  await head.press('ArrowRight');
+  await save(page);
+  await submitVideo(shotIds[1] ?? '');
+  await expect(settings(page)).toContainText('原来那个开头裁了 0.1 秒', { timeout: 30_000 });
+  await expect(page.getByRole('list', { name: '还差什么' })).toContainText(
+    '1 个镜头换了候选，原来裁的没有用上：镜头 2',
+  );
+  // 自己改的不会停下来。
+  await track(page).press('Home');
+  await preview(page).getByRole('button', { name: '播放', exact: true }).click();
+  await head.press('ArrowRight');
+  await expect(settings(page)).toContainText('裁完 3.9 秒');
+  await expect(preview(page).getByRole('button', { name: '暂停', exact: true })).toBeVisible();
 });
 
 test('上传音乐：马上用上，从选的地方开始放，和配音一起响；用着的不能删，换下来再删', async ({

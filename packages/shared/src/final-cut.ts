@@ -180,6 +180,14 @@ export const shotCutOf = (cuts: readonly ShotCut[], { shotId, picture }: Timelin
     ? cuts.find((one) => one.shotId === shotId && one.jobId === picture.jobId)
     : undefined;
 
+/**
+ * 换了候选，原来那个候选上的裁切就没有用上，要说一声。换回去还在，所以留着。已经给现在这个候选改过的不用说。
+ */
+export function unusedCutOf(cuts: readonly ShotCut[], shot: TimelineShot): ShotCut | undefined {
+  if (shot.picture.kind !== 'video' || shotCutOf(cuts, shot)) return undefined;
+  return cuts.findLast(({ shotId }) => shotId === shot.shotId);
+}
+
 /** 裁掉每个镜头的开头结尾，后面的跟着往前移；打开了视频自己的声音的，也在这里换上。 */
 export function applyCuts(timeline: EpisodeTimeline, cuts: readonly ShotCut[]): EpisodeTimeline {
   let removedMs = 0;

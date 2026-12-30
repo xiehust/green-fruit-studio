@@ -1,4 +1,9 @@
-import type { TimelineShot, TimelineVoice } from '@green-fruit/shared';
+import {
+  type ShotCut,
+  type TimelineShot,
+  type TimelineVoice,
+  unusedCutOf,
+} from '@green-fruit/shared';
 import { CircleCheck, TriangleAlert } from 'lucide-react';
 import { Link } from 'react-router';
 import { shotPagePath } from '../links.ts';
@@ -17,7 +22,7 @@ const MISMATCHED: readonly TimelineVoice[] = [
 
 /** 还差什么。isMinor 的不影响，只是告诉主人。 */
 const KINDS: readonly {
-  test: (shot: TimelineShot) => boolean;
+  test: (shot: TimelineShot, cuts: readonly ShotCut[]) => boolean;
   text: (count: number) => string;
   isMinor?: true;
 }[] = [
@@ -42,6 +47,11 @@ const KINDS: readonly {
     text: (count) => `${count} 个镜头的口型可能对不上`,
   },
   {
+    test: (shot, cuts) => unusedCutOf(cuts, shot) !== undefined,
+    text: (count) => `${count} 个镜头换了候选，原来裁的没有用上`,
+    isMinor: true,
+  },
+  {
     test: (shot) => videoOf(shot)?.simulated === true,
     text: (count) => `${count} 个镜头是模拟的画面，角上带着标记`,
     isMinor: true,
@@ -51,9 +61,15 @@ const KINDS: readonly {
 const SHOWN = 12;
 
 /** 预览上面的几行：一集还差什么，点编号就去那个镜头。都好了也写明。 */
-export function Gaps({ shots }: { shots: readonly TimelineShot[] }) {
+export function Gaps({
+  shots,
+  cuts,
+}: {
+  shots: readonly TimelineShot[];
+  cuts: readonly ShotCut[];
+}) {
   const gaps = KINDS.flatMap(({ test, text, isMinor }) => {
-    const own = shots.filter(test);
+    const own = shots.filter((shot) => test(shot, cuts));
     return own.length > 0 ? [{ text: text(own.length), shots: own, isMinor }] : [];
   });
   if (gaps.every(({ isMinor }) => isMinor)) {

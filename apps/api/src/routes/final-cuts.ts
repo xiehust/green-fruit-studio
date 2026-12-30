@@ -248,9 +248,11 @@ async function save(
           .set(values)
           .where('episode_id', '=', episodeId)
           .where('version', '=', version);
-  await written.execute().catch((error) => {
-    // 音乐刚被删掉，或者是别的作品的。
+  await written.execute().catch(async (error) => {
     if (!violatesForeignKey(error)) throw error;
+    // 这一集刚被删掉时，这里就说没有这一集。
+    await readFinalCut(db, episodeId);
+    // 音乐刚被删掉，或者是别的作品的。
     throw new ApiError(400, 'invalid_input', '这段音乐已经删掉了，请另选一段');
   });
 }

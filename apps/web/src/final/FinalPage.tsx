@@ -186,8 +186,9 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
             {timeline.shots.length} 个镜头，共 {clock(plan.timeline.durationMs)}
           </span>
         </header>
+        <p className="muted">现在可以看、可以调，还不能导出。导出成 MP4 做好之后，会放在这一页。</p>
         <RefreshProblem problem={problem} refresh={refresh} />
-        <Gaps shots={timeline.shots} />
+        <Gaps shots={timeline.shots} cuts={form.shots} />
         <EpisodePreview
           episodeId={episodeId}
           currentShotId={shot.shotId}

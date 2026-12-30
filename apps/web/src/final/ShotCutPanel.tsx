@@ -5,6 +5,7 @@ import {
   type TimelineShot,
   TRIM_STEP_MS,
   trimLimits,
+  unusedCutOf,
 } from '@green-fruit/shared';
 import { Clapperboard, Scissors } from 'lucide-react';
 import { type RefObject, useState } from 'react';
@@ -100,6 +101,7 @@ export function ShotCutPanel({
   };
   const hasLines = shot.lines.length > 0;
   const sound = soundOf(shot);
+  const unused = unusedCutOf(cuts, shot);
   return (
     <div className="inspector-section">
       {header}
@@ -107,6 +109,12 @@ export function ShotCutPanel({
         裁完 {seconds(fullMs - cut.headMs - cut.tailMs)}，原来 {seconds(fullMs)}
         {hasLines && '。不能裁到台词'}
       </p>
+      {unused && (
+        <p className="hint" role="status">
+          换过候选。原来那个{describeCut(unused)}
+          ，画面不一样了，所以没有用上；换回去还在。
+        </p>
+      )}
       <Trim
         label="开头裁掉"
         value={cut.headMs}
@@ -148,6 +156,15 @@ export function ShotCutPanel({
     </div>
   );
 }
+
+const describeCut = ({ headMs, tailMs, ownSound }: ShotCut) =>
+  [
+    headMs > 0 && `开头裁了 ${seconds(headMs)}`,
+    tailMs > 0 && `结尾裁了 ${seconds(tailMs)}`,
+    ownSound && '放着视频自己的声音',
+  ]
+    .filter(Boolean)
+    .join('、');
 
 /** 视频自己的声音现在放不放、能不能选，以及为什么。 */
 function soundOf({ picture, voice }: TimelineShot): {

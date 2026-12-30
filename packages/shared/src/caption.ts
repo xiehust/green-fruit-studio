@@ -176,6 +176,9 @@ function toLines(pieces: readonly Piece[], maxWidth: number): string[] | null {
   return best?.lines ?? null;
 }
 
+/** 不到这么多个字的，念的时间太短，看不清。 */
+const CAPTION_SHORT = 6;
+
 /** 一条字幕：几行，以及它的字占这句话的多少，用来分时间。 */
 export interface CaptionPart {
   lines: string[];
@@ -194,7 +197,8 @@ export function breakCaption(text: string, maxWidth: number): CaptionPart[] {
       groups.push({ lines: all, width: widthOfAll(rest) });
       break;
     }
-    // 放不完。在放得下的里面找一个最好的地方断开，太短的不好，会一闪而过。
+    // 放不完。在放得下的里面找一个最好的地方断开，太短的不好，会一闪而过；只剩最后几个字的也一样。
+    const total = widthOfAll(rest);
     let best: { at: number; lines: string[]; score: number } | null = null;
     for (let at = 1; at < rest.length; at += 1) {
       const head = rest.slice(0, at);
@@ -203,7 +207,9 @@ export function breakCaption(text: string, maxWidth: number): CaptionPart[] {
       const lines = toLines(head, maxWidth);
       if (!lines) continue;
       const fill = width / (maxWidth * CAPTION_LINES_MAX);
-      const score = fill + (fill > 0.35 ? breakScore(head.at(-1) as Piece) * 0.6 : 0);
+      const isTailShort = total - width < CAPTION_SHORT;
+      const score =
+        fill + (fill > 0.35 ? breakScore(head.at(-1) as Piece) * 0.6 : 0) - (isTailShort ? 1.5 : 0);
       if (!best || score >= best.score) best = { at, lines, score };
     }
     const at = best?.at ?? 1;

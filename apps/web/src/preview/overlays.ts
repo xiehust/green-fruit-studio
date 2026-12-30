@@ -27,6 +27,7 @@ export class Overlays {
   #plan: FinalPlan | null = null;
   #shown: HTMLImageElement | null = null;
   #at = 0;
+  #isPlaying = false;
 
   constructor() {
     this.root.className = 'final-overlays';
@@ -45,16 +46,17 @@ export class Overlays {
       if (this.#label.getAttribute('src') !== url) this.#label.src = url;
       place(this.#label, aspectRatio, labelBox(aspectRatio));
     }
-    this.move(this.#at);
+    this.move(this.#at, this.#isPlaying);
   }
 
-  /** 放到了哪里。 */
-  move(atMs: number) {
+  /** 放到了哪里。停着时不盖黑：开头结尾本来就是黑的，盖上就看不到裁在哪里，也像坏了。 */
+  move(atMs: number, isPlaying: boolean) {
     this.#at = atMs;
+    this.#isPlaying = isPlaying;
     const plan = this.#plan;
     if (!plan) return;
     const { captions, captionStyle, brightness, timeline } = plan;
-    this.#black.style.opacity = String(1 - levelAt(brightness, atMs));
+    this.#black.style.opacity = isPlaying ? String(1 - levelAt(brightness, atMs)) : '0';
     const near = captions.filter(
       ({ startMs, endMs }) => endMs > atMs - 1000 && startMs < atMs + AHEAD_MS,
     );

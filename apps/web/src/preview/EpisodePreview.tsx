@@ -156,13 +156,18 @@ function Loaded({
   onPlayer,
 }: Props & { latest: EpisodeTimeline }) {
   const isFull = variant === 'full';
-  const { host, player, state, shown, update } = usePreviewPlayer(latest, {
+  const { host, player, state, shown, update, isMoved } = usePreviewPlayer(latest, {
     shotId: currentShotId,
     ms: startMs,
     plays: isFull,
     revision,
   });
-  const music = plan?.music ?? null;
+  // 字幕、音乐和渐变要和正在放的画面用同一份，不然别处一改时长就错开。
+  const held = useRef(plan);
+  if (plan?.timeline === shown) held.current = plan;
+  const shownPlan = plan && held.current;
+  const isStopped = useStopWhenMoved(player, state.isPlaying, plan !== undefined && isMoved);
+  const music = shownPlan?.music ?? null;
   useEffect(() => player?.setMusic(music), [player, music]);
   const tellPlayer = useRef(onPlayer);
   tellPlayer.current = onPlayer;
@@ -266,11 +271,25 @@ function Loaded({
     </p>
   );
   const stage = (
-    <Stage timeline={shown} state={state} shot={shot} host={host} player={player} plan={plan} />
+    <Stage
+      timeline={shown}
+      state={state}
+      shot={shot}
+      host={host}
+      player={player}
+      plan={shownPlan}
+    />
   );
   const track = (
     <>
-      <Messages player={player} state={state} shots={shots} update={update} onDone={focusPlay} />
+      <Messages
+        player={player}
+        state={state}
+        shots={shots}
+        update={update}
+        isStopped={isStopped}
+        onDone={focusPlay}
+      />
       <TimelineTrack
         timeline={shown}
         states={new Map(latest.shots.map((one) => [one.shotId, one.state]))}
@@ -368,6 +387,20 @@ function Loaded({
   );
 }
 
+/** 成片页里，正在放的时候别处改了时长就停下，停着时会自动换上新的。返回是不是这样停下的。 */
+function useStopWhenMoved(player: PreviewPlayer | null, isPlaying: boolean, isMoved: boolean) {
+  const [isStopped, setStopped] = useState(false);
+  useEffect(() => {
+    if (isPlaying) setStopped(false);
+  }, [isPlaying]);
+  useEffect(() => {
+    if (!player || !isMoved) return;
+    player.pause();
+    setStopped(true);
+  }, [player, isMoved]);
+  return isStopped;
+}
+
 /**
  * 和页面选中的镜头对上：页面换了镜头，就移到它的开头；人在预演里选了，就告诉页面。返回的函数在人选了
  * 之后调用，把播放头所在的镜头告诉页面。
@@ -442,7 +475,7 @@ function Stage({
   return (
     <div className={classes('preview-stage', aspectRatio === '9:16' ? 'tall' : 'wide')}>
       <div ref={host} className="preview-slots" />
-      {plan && <FinalOverlays player={player} plan={plan} />}
+      {plan && <FinalOverlays player={player} plan={plan} isPlaying={state.isPlaying} />}
       {isFailed && <p className="preview-stage-note">这个镜头的视频没有读到</p>}
       {state.isWaiting && <p className="preview-stage-note">正在读取…</p>}
       {!plan && hasCaptions && line && <p className="preview-caption">{line.text}</p>}
@@ -451,12 +484,23 @@ function Stage({
 }
 
 /** 成片页里盖在画面上的字幕、“AI 生成”和渐变。 */
-function FinalOverlays({ player, plan }: { player: PreviewPlayer | null; plan: FinalPlan }) {
+function FinalOverlays({
+  player,
+  plan,
+  isPlaying,
+}: {
+  player: PreviewPlayer | null;
+  plan: FinalPlan;
+  isPlaying: boolean;
+}) {
   const host = useRef<HTMLDivElement>(null);
   const [overlays] = useState(() => new Overlays());
   useEffect(() => host.current?.replaceChildren(overlays.root), [overlays]);
   useEffect(() => overlays.setPlan(plan), [overlays, plan]);
-  useEffect(() => player?.onTick((ms) => overlays.move(ms)), [player, overlays]);
+  useEffect(
+    () => player?.onTick((ms) => overlays.move(ms, isPlaying)),
+    [player, overlays, isPlaying],
+  );
   return <div ref={host} />;
 }
 
@@ -555,12 +599,15 @@ function Messages({
   state: { failedShots, silentLines, isMusicLost },
   shots,
   update,
+  isStopped,
   onDone,
 }: {
   player: PreviewPlayer | null;
   state: PreviewState;
   shots: readonly TimelineShot[];
   update: { numbers: number[]; apply: () => void } | null;
+  /** 别处改了时长，已经停下、换上了新的。 */
+  isStopped: boolean;
   /** 点过之后按钮就没了，焦点要放到别处，不然快捷键收不到。 */
   onDone: () => void;
 }) {
@@ -571,9 +618,10 @@ function Messages({
       .join('、');
   const failed = numbersOf(({ shotId }) => failedShots.includes(shotId));
   const silent = numbersOf(({ lines }) => lines.some(({ lineId }) => silentLines.includes(lineId)));
-  if (!failed && !silent && !isMusicLost && !update) return null;
+  if (!failed && !silent && !isMusicLost && !update && !isStopped) return null;
   return (
     <div className="preview-messages" role="status">
+      {isStopped && <p>别处刚改了时长，先停下来，已经换上新的了。再点播放就接着放。</p>}
       {update && (
         <p>
           {update.numbers.length > 0
