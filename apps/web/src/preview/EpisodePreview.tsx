@@ -247,7 +247,7 @@ function Loaded({
   const source = shot && (
     <p className="preview-source">
       <strong>镜头 {shot.number}</strong>
-      {describeSource(shot).map(({ text, tone }) => (
+      {describeSource(shot, state.replacedShots.includes(shot.shotId)).map(({ text, tone }) => (
         <Badge key={text} tone={tone}>
           {text}
         </Badge>

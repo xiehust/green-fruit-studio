@@ -48,6 +48,8 @@ export interface PreviewState {
   failedShots: readonly string[];
   /** 声音没有读到的台词，放到时没有声音。 */
   silentLines: readonly string[];
+  /** 视频自己的声音没有读到，改放配音的镜头。 */
+  replacedShots: readonly string[];
   /** 背景音乐没有读到，先没有它。 */
   isMusicLost: boolean;
   /** 只在这一场里循环。 */
@@ -61,6 +63,7 @@ export const IDLE: PreviewState = {
   lineId: null,
   failedShots: [],
   silentLines: [],
+  replacedShots: [],
   isMusicLost: false,
   loopSceneId: null,
 };
@@ -640,15 +643,15 @@ export class PreviewPlayer {
       .slice(Math.max(0, shotIndex - 1), shotIndex + 1)
       .flatMap(({ lines }) => lines)
       .find(({ startMs, endMs }) => startMs <= at && at < endMs);
+    const failed = this.#cuesFrom(at).filter((one) => this.#sounds?.hasFailed(one));
     // 有配音代替的不算没有声音。
-    const silent = this.#cuesFrom(at).filter(
-      (one) => this.#sounds?.hasFailed(one) && one.instead.length === 0,
-    );
+    const silent = failed.filter(({ instead }) => instead.length === 0);
     this.#set({
       shotIndex,
       lineId: line?.lineId ?? null,
       failedShots: this.#failedShots,
       silentLines: silent.flatMap(({ lineIds }) => lineIds),
+      replacedShots: failed.flatMap(({ instead }) => instead.flatMap(({ shotIds }) => shotIds)),
       isMusicLost: this.#musicTrack?.hasFailed ?? false,
       loopSceneId: this.#loop,
     });
