@@ -119,6 +119,7 @@ test('数据库卡住、连接没有回应时，健康检查约 3 秒内返回 5
       sessionSecret: 's'.repeat(32),
       appOrigin: ORIGIN,
       trustedProxies: [],
+      needsSignIn: true,
       models: modelRuntimeFromEnv({}),
       hasAgentDoor: false,
     },

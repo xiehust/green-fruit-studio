@@ -15,6 +15,7 @@ import {
   AGENT_DOOR,
   AGENT_SOCKET,
   MAIN,
+  OPEN,
   SPEECH_KEY,
   SPEECH_PROVIDER_PORT,
   SPLITTING_PROVIDER_PORT,
@@ -66,6 +67,7 @@ const envOf = ({ name, port }: Studio): NodeJS.ProcessEnv & { MEDIA_DIR: string 
   SELF_HOSTED_POLL_MS: '300',
   SELF_HOSTED_GIVE_UP_MS: '60000',
   ...(name === AGENT.name ? { AGENT_SOCKET } : {}),
+  ...(name === OPEN.name ? { SIGN_IN: 'none' } : {}),
 });
 type Env = ReturnType<typeof envOf>;
 

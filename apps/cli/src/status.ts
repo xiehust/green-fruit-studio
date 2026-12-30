@@ -7,6 +7,7 @@ import { readMoved, STAY } from './moved.ts';
 import { readPending } from './pending.ts';
 import { messageOf } from './problem.ts';
 import { readSecrets, readSettings } from './settings.ts';
+import { describeSignIn } from './sign-in.ts';
 import { describeAddress } from './ssh.ts';
 import {
   describeLost,
@@ -121,7 +122,9 @@ export async function reportStatus(home: Home): Promise<StatusReport> {
   } else {
     lines.push('没有在运行。执行 gfs start 启动');
   }
-  if (!isLocked) lines.push(...findBrokenFiles(home));
+  const broken = findBrokenFiles(home);
+  if (!isLocked) lines.push(...broken);
+  if (broken.length === 0) lines.push('', describeSignIn(home));
   lines.push('', `数据在 ${home.data}，磁盘还剩 ${describeBytes(freeBytes(home.root))}`);
   lines.push(...warnAboutDisk(home));
   return { isRunning: isRunning && !isBroken, text: lines.join('\n') };

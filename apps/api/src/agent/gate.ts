@@ -179,16 +179,21 @@ export const callAs = <T>(caller: Caller, action: () => Promise<T>): Promise<T> 
   // inject 要等到有人等它才真的发出，所以在里面就等，不能把它带到外面去。
   callers.run(caller, async () => await action());
 
-/**
- * 只在进程里面用的那一份接口的检查。它不监听任何地址，是谁由调用它的程序写明，请求里写什么都改不了；没有写明的、
- * 没有列出来的，一律拒绝。
- */
-export function addAgentGate(app: FastifyInstance) {
+/** 记下之后登记的每一条接口，测试照着它逐条检查，新加的不会漏掉。 */
+export function noteRoutes(app: FastifyInstance) {
   const registered = new Set<string>();
   app.addHook('onRoute', ({ method, url }) => {
     for (const one of [method].flat()) registered.add(`${one} ${url}`);
   });
   app.decorate('registeredRoutes', registered);
+}
+
+/**
+ * 只在进程里面用的那一份接口的检查。它不监听任何地址，是谁由调用它的程序写明，请求里写什么都改不了；没有写明的、
+ * 没有列出来的，一律拒绝。
+ */
+export function addAgentGate(app: FastifyInstance) {
+  noteRoutes(app);
   app.decorateRequest('user', null);
   app.decorateRequest('agent', null);
   app.addHook('preHandler', async (request) => {

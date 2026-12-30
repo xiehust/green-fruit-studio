@@ -134,24 +134,14 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
     },
     strictTransportSecurity: https,
   });
-  await app.register(cookie);
-  await app.register(session, {
-    secret: config.sessionSecret,
-    store: createSessionStore(db),
-    // __Host- 前缀要求 Secure，只能在 https 下使用。
-    cookieName: https ? '__Host-studio' : 'studio',
-    saveUninitialized: false,
-    rolling: true,
-    cookie: {
-      httpOnly: true,
-      sameSite: 'strict',
-      secure: https,
-      path: '/',
-      maxAge: SESSION_MAX_AGE_MS,
-    },
-  });
+  // 不用登录时不发 Cookie，也不看它。
+  if (config.needsSignIn) await addSessions(app, { db, config });
 
-  addAccessControl(app, { db, appOrigin: config.appOrigin });
+  const { readSignedIn } = addAccessControl(app, {
+    db,
+    appOrigin: config.appOrigin,
+    needsSignIn: config.needsSignIn,
+  });
   app.addHook('onSend', async (request, reply) => {
     // 数据都不留在浏览器里。只有小图自己写明可以留，每次用之前仍要来核对。
     if (request.url.startsWith('/api/') && !reply.hasHeader('cache-control')) {
@@ -177,7 +167,7 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
   // 批准的接口只在网页这一份里登记，agent 的那一份里没有。
   approvalRoutes(app, { approvals });
   allowanceRoutes(app, { db });
-  changeRoutes(app, { db, feed: createChangeFeed(pool, app.log), viewing });
+  changeRoutes(app, { readSignedIn, feed: createChangeFeed(pool, app.log), viewing });
   // 未知接口也要先登录，并且不会落到下面的界面文件上。
   app.all('/api/*', async () => {
     throw new ApiError(404, 'not_found', '没有这个接口');
@@ -215,17 +205,42 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
   return app;
 }
 
+/** 登录记在数据库里，浏览器拿着签过名的编号。 */
+async function addSessions(
+  app: FastifyInstance,
+  { db, config }: { db: Kysely<Database>; config: AppConfig },
+) {
+  const https = config.appOrigin.startsWith('https:');
+  await app.register(cookie);
+  await app.register(session, {
+    secret: config.sessionSecret,
+    store: createSessionStore(db),
+    // __Host- 前缀要求 Secure，只能在 https 下使用。
+    cookieName: https ? '__Host-studio' : 'studio',
+    saveUninitialized: false,
+    rolling: true,
+    cookie: {
+      httpOnly: true,
+      sameSite: 'strict',
+      secure: https,
+      path: '/',
+      maxAge: SESSION_MAX_AGE_MS,
+    },
+  });
+}
+
 interface RouteOptions {
   db: Kysely<Database>;
   pool: Pool;
   media: MediaStore;
   config: AppConfig;
 }
-/** 全部接口。能不能用由各自的 app 检查：网页的看登录，agent 的看名单。 */
+/** 全部接口。能不能用由各自的 app 检查：网页的看登录（access.ts），agent 的看名单。 */
 function addRoutes(app: FastifyInstance, { db, pool, media, config }: RouteOptions) {
   const runtime = config.models;
-  sessionRoutes(app, { db, pool, appOrigin: config.appOrigin });
-  memberRoutes(app, { db });
+  sessionRoutes(app, { db, pool, config });
+  // 不用登录时只有主人一个人，没有成员。
+  if (config.needsSignIn) memberRoutes(app, { db });
   homeRoutes(app, { db, runtime });
   workRoutes(app, { db, runtime });
   videoModelRoutes(app, { db, runtime });

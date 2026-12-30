@@ -398,6 +398,6 @@ export function describeImported(imported: Imported): string[] {
       ? [`${locked.join('、')} 的密钥用旧的 SECRETS_KEY 解不开，原来就用不了，要重新填`]
       : []),
     ...notes,
-    '登录用原来的用户名和密码。旧的没有动过。以后只用新的，旧的不要再启动，否则两边会各改各的',
+    '照旧要登录，用原来的用户名和密码；只有你自己用这台电脑的，可以改成不用登录：gfs login off。旧的没有动过。以后只用新的，旧的不要再启动，否则两边会各改各的',
   ];
 }

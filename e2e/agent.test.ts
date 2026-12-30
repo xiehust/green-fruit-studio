@@ -336,6 +336,18 @@ test('agent 提一份要花真钱的：到处看得到，点开看得到买的�
     await checkAccessibility(color)(page, `等你批准，${color}`);
   }
 
+  // 不用登录时，照实说它也点得了。
+  await expect(page.getByText('批准之前什么都不会提交，它自己也点不了。')).toBeVisible();
+  await page.route('**/api/session', async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), needsSignIn: false } });
+  });
+  await page.reload();
+  await expect(page.getByText('现在网页不用登录，它不守规矩的话也点得了')).toBeVisible();
+  await expect(page.getByText('它自己也点不了')).toHaveCount(0);
+  // 正在处理的那一个也等它做完，不然会报错。
+  await page.unrouteAll({ behavior: 'wait' });
+
   await clickPaid(approveButton(page));
   await expect(page.getByText('admin 批准了，提交了 1 个')).toBeVisible();
   await expect(approveButton(page)).toHaveCount(0);

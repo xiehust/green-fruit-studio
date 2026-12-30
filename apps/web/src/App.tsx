@@ -1,4 +1,4 @@
-import type { CurrentUser } from '@green-fruit/shared';
+import type { SignedIn } from '@green-fruit/shared';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router';
 import { AgentInvite } from './agent/AgentInvite.tsx';
@@ -34,7 +34,7 @@ import {
 import { FullPreviewProvider } from './preview/FullPreview.tsx';
 import { ShotPreview } from './preview/ShotPreview.tsx';
 import { SettingsSide } from './SettingsSide.tsx';
-import { SessionContext } from './session.tsx';
+import { SessionContext, useSession } from './session.tsx';
 import { Page, WorkspaceLayout } from './shell/Page.tsx';
 import { PageBoundary } from './shell/PageBoundary.tsx';
 import { PlaceProvider, usePlace } from './shell/place.tsx';
@@ -65,12 +65,12 @@ export function App() {
   );
 }
 
-/** 先确认是谁在用，再决定显示登录页还是 studio。登录后留在原来的地址。 */
+/** 先确认是谁在用，再决定显示登录页还是 studio。登录后留在原来的地址。不用登录时没有登录页。 */
 function Entrance() {
-  const { state, reload } = useLoad<CurrentUser>('/api/session');
+  const { state, reload } = useLoad<SignedIn>('/api/session');
 
   if (state.status === 'loading') return <p className="loading">正在读取…</p>;
-  if (state.status === 'ready') return <Studio user={state.data} onSignedOut={reload} />;
+  if (state.status === 'ready') return <Studio signedIn={state.data} onSignedOut={reload} />;
   if (state.failure.code === 'not_signed_in') return <SignInPage onSignedIn={reload} />;
   return (
     <main className="page">
@@ -79,10 +79,13 @@ function Entrance() {
   );
 }
 
-function Studio({ user, onSignedOut }: { user: CurrentUser; onSignedOut: () => void }) {
+function Studio({ signedIn, onSignedOut }: { signedIn: SignedIn; onSignedOut: () => void }) {
   const confirmLeave = useConfirmLeave();
   const expire = useCallback(() => onSignedOut(), [onSignedOut]);
-  const session = useMemo(() => ({ user, expire }), [user, expire]);
+  const session = useMemo(
+    () => ({ user: signedIn, needsSignIn: signedIn.needsSignIn, expire }),
+    [signedIn, expire],
+  );
 
   // 要在页面开始读内容之前：读的时候变了的，才不会漏掉。
   useLayoutEffect(() => live.start(), []);
@@ -93,7 +96,9 @@ function Studio({ user, onSignedOut }: { user: CurrentUser; onSignedOut: () => v
       await api('DELETE', '/api/session');
     } catch (error) {
       if (!(error instanceof ApiFailure)) throw error;
-      if (error.code !== 'not_signed_in') return notify(`退出失败：${error.message}`, 'bad');
+      // 刚在命令行里改成了不用登录的，没有“退出”这一项了，重新读一次就好。
+      const isGone = error.code === 'not_signed_in' || error.code === 'not_found';
+      if (!isGone) return notify(`退出失败：${error.message}`, 'bad');
     }
     onSignedOut();
   }
@@ -104,7 +109,7 @@ function Studio({ user, onSignedOut }: { user: CurrentUser; onSignedOut: () => v
         <LeaveGuard />
         <FullPreviewProvider>
           <AgentProvider>
-            <Frame user={user} onSignOut={() => void signOut()} />
+            <Frame onSignOut={() => void signOut()} />
           </AgentProvider>
         </FullPreviewProvider>
       </PlaceProvider>
@@ -119,7 +124,8 @@ const FITS_PHONE = /^\/approvals(\/|$)/;
 const PRELOAD_AFTER_MS = 2000;
 
 /** 外壳：左边窄栏，作品里面还有顶栏，其余是页面自己的内容。 */
-function Frame({ user, onSignOut }: { user: CurrentUser; onSignOut: () => void }) {
+function Frame({ onSignOut }: { onSignOut: () => void }) {
+  const { user, needsSignIn } = useSession();
   const { isInWork } = usePlace();
   const { pathname } = useLocation();
   const main = useRef<HTMLElement>(null);
@@ -134,7 +140,7 @@ function Frame({ user, onSignOut }: { user: CurrentUser; onSignOut: () => void }
       <button type="button" className="skip button" onClick={() => main.current?.focus()}>
         跳到页面内容
       </button>
-      <Rail user={user} onSignOut={onSignOut} />
+      <Rail onSignOut={onSignOut} />
       <div className="shell-main">
         {isInWork && <TopBar />}
         <main ref={main} tabIndex={-1} className="content">
@@ -178,7 +184,9 @@ function Frame({ user, onSignOut }: { user: CurrentUser; onSignOut: () => void }
               <Route path="/about" element={<AboutPage />} />
               <Route path="/approvals" element={<ApprovalsPage />} />
               <Route path="/approvals/:id" element={<ApprovalPage />} />
-              {user.role === 'admin' && <Route path="/members" element={<MembersPage />} />}
+              {needsSignIn && user.role === 'admin' && (
+                <Route path="/members" element={<MembersPage />} />
+              )}
               {user.role === 'admin' && <Route path="/models/*" element={<ModelsPage />} />}
               <Route
                 path="*"

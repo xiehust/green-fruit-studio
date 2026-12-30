@@ -1,7 +1,8 @@
 import type { Database, UsersTable } from '@green-fruit/db';
-import type { Account, Role } from '@green-fruit/shared';
+import type { Account, CurrentUser, Role } from '@green-fruit/shared';
 import type { Kysely, Selectable } from 'kysely';
-import { hashPassword } from './passwords.ts';
+import { ApiError } from './errors.ts';
+import { hashPassword, NO_PASSWORD } from './passwords.ts';
 
 export function toAccount(user: Selectable<UsersTable>): Account {
   return {
@@ -13,14 +14,43 @@ export function toAccount(user: Selectable<UsersTable>): Account {
   };
 }
 
-/** 用户名已被使用时返回 null。 */
+/**
+ * 主人：最早的那个还在用的管理员。agent 用这个账号写；网页不用登录时，打开的也是这个账号。
+ */
+export async function readOwner(db: Kysely<Database>): Promise<CurrentUser> {
+  const owner = await db
+    .selectFrom('users')
+    .select(['id', 'username', 'role'])
+    .where('role', '=', 'admin')
+    .where('disabled_at', 'is', null)
+    .orderBy('created_at')
+    .executeTakeFirst();
+  if (!owner) throw new ApiError(409, 'not_ready', 'studio 里还没有主人的账号');
+  return owner;
+}
+
+/** 有没有设过密码。安装时选了不用登录的没有。 */
+export async function hasPassword(db: Kysely<Database>, userId: string): Promise<boolean> {
+  const { password_hash } = await db
+    .selectFrom('users')
+    .select('password_hash')
+    .where('id', '=', userId)
+    .executeTakeFirstOrThrow();
+  return password_hash !== NO_PASSWORD;
+}
+
+/** 用户名已被使用时返回 null。password 为 null 时没有密码，登录不了，要先设一个。 */
 export async function createAccount(
   db: Kysely<Database>,
-  { username, password, role }: { username: string; password: string; role: Role },
+  { username, password, role }: { username: string; password: string | null; role: Role },
 ): Promise<Account | null> {
   const user = await db
     .insertInto('users')
-    .values({ username, role, password_hash: await hashPassword(password) })
+    .values({
+      username,
+      role,
+      password_hash: password === null ? NO_PASSWORD : await hashPassword(password),
+    })
     .onConflict((conflict) => conflict.column('username').doNothing())
     .returningAll()
     .executeTakeFirst();

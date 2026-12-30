@@ -133,6 +133,9 @@ export async function supervise(home: Home, { check = false } = {}): Promise<num
       const env = serviceEnv(home, port).api;
       // 只检查时数据可能还要换回去，不能让 agent 这时进来改。
       if (check) delete env.AGENT_SOCKET;
+      // 网页也一律要登录。更新的命令可能是旧的一版，它看“没有登录读不到作品”才算能用。
+      if (check) env.SIGN_IN = 'required';
+      state.signIn = env.SIGN_IN !== 'none';
       const child = await node('apps/api/src/main.ts', env, 'api');
       child.once('message', () => listening.add(child));
       return child;

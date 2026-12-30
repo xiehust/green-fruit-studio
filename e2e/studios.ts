@@ -40,9 +40,11 @@ export const AGENT_SOCKET = join(AGENT_DOOR, 'agent.sock');
 export const SPEECH = studioAt('speech', 100);
 export const SPEECH_PROVIDER_PORT = port + 101;
 export const SPEECH_KEY = 'sk-minimax-e2e-only-7f3a';
+/** 网页不用登录的一套。 */
+export const OPEN = studioAt('no_sign_in', 110);
 export const STUDIOS = [
   ...[MAIN, MODELS, SPLITTING, HOME, IMAGES],
-  ...[PICKING, SELF_HOSTED, AGENT, SPEECH],
+  ...[PICKING, SELF_HOSTED, AGENT, SPEECH, OPEN],
 ];
 
 /** 测试文件用 test.use(inStudio(MODELS)) 换到另一套。 */

@@ -30,6 +30,8 @@ const stateSchema = z.object({
   port: z.number().nullable(),
   /** 端口和上次不一样时，写明为什么。 */
   portNote: z.string().nullable(),
+  /** 正在运行的网页要不要登录。改了设置要重新启动才变，所以可能和设置不一样。旧的程序写的没有这一项。 */
+  signIn: z.boolean().optional(),
   /** 正在等什么，所以还没有启动好。 */
   waiting: z.string().nullish(),
   parts: z.partialRecord(z.enum(PART_NAMES), partSchema),

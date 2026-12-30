@@ -13,6 +13,7 @@ import {
 } from '@green-fruit/shared';
 import type { FastifyInstance } from 'fastify';
 import { type Kysely, type Selectable, sql } from 'kysely';
+import { readOwner } from '../accounts.ts';
 import { ApiError } from '../errors.ts';
 import { readAllowance } from './allowances.ts';
 import { yuan } from './approval-items.ts';
@@ -141,7 +142,7 @@ export function createAgentService({
     if (!tool) return failure(`没有 ${name} 这个工具`);
     const parsed = inputOf(tool).safeParse(input ?? {});
     if (!parsed.success) return failure(`没有做。${describeProblems(parsed.error)}`);
-    const user = await findOwner(db);
+    const user = await readOwner(db);
     const caller = { kind: 'agent', user, activityId: callId, client: session.client } as const;
     const context: ToolContext = {
       call,
@@ -388,19 +389,6 @@ const problemsOf = (error: unknown): string[] =>
   error instanceof ApiError && Array.isArray(error.extra.problems)
     ? error.extra.problems.slice(0, PROBLEMS_MAX).map((problem) => cut(String(problem), 300))
     : [];
-
-/** agent 用主人的账号写。主人就是最早的那个管理员。 */
-async function findOwner(db: Kysely<Database>): Promise<CurrentUser> {
-  const owner = await db
-    .selectFrom('users')
-    .select(['id', 'username', 'role'])
-    .where('role', '=', 'admin')
-    .where('disabled_at', 'is', null)
-    .orderBy('created_at')
-    .executeTakeFirst();
-  if (!owner) throw new ApiError(409, 'not_ready', 'studio 里还没有主人的账号');
-  return owner;
-}
 
 const readControl = (db: Kysely<Database>) =>
   db

@@ -33,13 +33,15 @@ usage() {
                     把装一台电脑要用的全部文件下载到这个目录，不安装。整个拷过去，在那边执行里面的
                     install.sh，不用联网。系统写 darwin-arm64（Apple 芯片的 Mac）、darwin-x64（Intel
                     的 Mac）、linux-x64、linux-arm64，或者 all
-  --username 名字   登录网页用的用户名，不写就问
+  --with-login      打开网页要登录，会请你设用户名和密码。不写就不用登录：这台电脑上能运行程序的人和
+                    agent，都能用它、都能批准花钱。几个人共用的电脑请写上
+  --username 名字   登录用的用户名，不写就问。写了就是要登录
   --from-docker 目录
                     从 Docker 版搬过来，写旧的代码目录。旧的要先停下，不会改动它
   --from-backup 目录
                     换电脑，或者重新装：直接用这份备份里的作品、账号和密钥
   --ignore-missing  搬过来时，旧的里面少了图片或视频、密钥解不开，也照样搬
-  --yes             不再问，直接装。这时密码从标准输入读一行
+  --yes             不再问，直接装。要登录的，密码从标准输入读一行
   --older           已经装着更新的一版时，也换成这一版。不写就停下
 
 装在 ~/.green-fruit。要装在别处：export GREEN_FRUIT_HOME=/完整/路径
@@ -50,6 +52,7 @@ package=''
 files=''
 yes=''
 username=''
+with_login=''
 only_urls=''
 from_docker=''
 from_backup=''
@@ -64,7 +67,7 @@ while [ $# -gt 0 ]; do
       case $1 in
         --package) package=$2 ;;
         --files) files=$2 ;;
-        --username) username=$2 ;;
+        --username) username=$2 && with_login=1 ;;
         --from-docker) from_docker=$2 ;;
         --from-backup) from_backup=$2 ;;
         --download) download_to=$2 ;;
@@ -73,6 +76,7 @@ while [ $# -gt 0 ]; do
       shift 2
       ;;
     --yes | -y) yes=1 && shift ;;
+    --with-login) with_login=1 && shift ;;
     --older) older=1 && shift ;;
     --ignore-missing) ignore_missing=1 && shift ;;
     --urls) only_urls=1 && shift ;;
@@ -402,6 +406,14 @@ if [ -L "$home/programs/current" ]; then
     gfs=''
   fi
 fi
+# 装过的、装到一半断掉的，要不要登录都已经定了。
+[ -L "$home/programs/current" ] || ! grep -q '"signIn": true' "$home/data/settings.json" 2>/dev/null || with_login=1
+if [ -n "$with_login" ] && grep -q '"signIn": false' "$home/data/settings.json" 2>/dev/null; then
+  first=''
+  [ -L "$home/programs/current" ] || first='先去掉 --with-login 再执行一次，装好之后，'
+  stop "这里已经装过，网页不用登录，--with-login 没有起作用，什么都没有改。${first}要改成要登录，执行：
+\"$home/bin/gfs\" login on"
+fi
 if [ -L "$home/programs/current" ] && [ -n "$gfs" ]; then
   if [ -n "$from_backup" ]; then
     set -- restore "$from_backup"
@@ -481,10 +493,20 @@ space=$((space + 102400))
 if [ -n "$from_docker" ]; then
   say ''
   say "装好之后，把 $from_docker 里的作品、图片、花费和密钥搬过来，再启动。那边只读，不会改动。图片和视频要另外占地方。"
+  say '打开网页照旧要登录，用原来的用户名和密码。'
+elif [ -z "$from_backup" ]; then
+  say ''
+  if [ -n "$with_login" ]; then
+    say '打开网页要登录，最后请你设用户名和密码。上次已经设好的不再问。'
+  else
+    say '打开网页不用登录：这台电脑上能运行程序的人和 agent，都能用它、都能批准花钱。'
+    say '几个人共用的电脑，请选要登录：按 n 停下，在刚才那一条的最后加上 --with-login，再执行一次。'
+  fi
 fi
 if [ -n "$from_backup" ]; then
   say ''
   say "装好之后，用 $from_backup 里的作品、账号和密钥，再启动。图片和视频要另外占地方。"
+  say '打开网页要不要登录，和做这份备份的那台一样，装好之后会写明，也能再改。'
 fi
 say ''
 say "一共下载 $(megabytes $download)，装好之后占 $(megabytes $((space * 1024)))。你的作品以后也放在这个目录里。"
@@ -562,6 +584,7 @@ if [ ! -e "$program" ]; then
 fi
 
 set -- setup
+[ -z "$with_login" ] || set -- "$@" --with-login
 [ -z "$username" ] || set -- "$@" --username "$username"
 if [ -n "$files" ]; then
   # 后面要换目录执行，所以写成完整的路径。

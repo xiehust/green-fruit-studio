@@ -41,7 +41,16 @@ import {
   restore,
   restoreAside,
 } from './restore.ts';
+import { needsSignIn } from './settings.ts';
 import { askYes, claimHome, ensureTools, refuseRoot, setUp } from './setup.ts';
+import {
+  describeSignIn,
+  hintAfterOlder,
+  hintAfterUpdate,
+  hintWhilePreparing,
+  switchSignIn,
+  WHO_CAN_USE,
+} from './sign-in.ts';
 import { describeAddress } from './ssh.ts';
 import { requireInstalled, start, stop, whileStopped } from './start.ts';
 import type { State } from './state.ts';
@@ -58,6 +67,8 @@ const HELP = `用法：gfs 命令
   stop       停下，全部停好才返回
   status     看有没有在运行，网址是什么，有没有问题
   logs       看日志。logs api 只看一个，-f 一直显示新的
+  login      网页要不要登录。login off 改成不用登录，login on 改成要登录，
+             不写就看现在是哪种
   password   重设登录密码。有几个账号时写上用户名
   backup     做一份备份。后面可以写放在哪个目录。
              加上 --portable，做一份哪种电脑都能恢复的，例如从 Linux 到 Mac
@@ -133,7 +144,31 @@ async function main(args: string[]): Promise<number> {
       const name = await operate(home, '重设密码', () =>
         changePassword(home, positionals[0] as string | undefined),
       );
-      console.log(`${name} 的密码改好了。原来登录着的网页要重新登录`);
+      console.log(
+        needsSignIn(home)
+          ? `${name} 的密码改好了。原来登录着的网页要重新登录`
+          : `${name} 的密码改好了。现在网页不用登录，改成要登录之后才用得上：gfs login on`,
+      );
+      return 0;
+    }
+    case 'login': {
+      const { values, positionals } = options({ yes: { type: 'boolean', short: 'y' } });
+      const [wanted] = positionals;
+      refuseRoot();
+      requireInstalled(home);
+      if (wanted === undefined) {
+        console.log(describeSignIn(home));
+        return 0;
+      }
+      if (wanted !== 'on' && wanted !== 'off') {
+        throw new Problem('请写 gfs login on（要登录）或者 gfs login off（不用登录）');
+      }
+      const switched = await operate(home, '改要不要登录', () =>
+        switchSignIn(home, wanted === 'on', { confirm: confirmer(values.yes), ...WAITING }),
+      );
+      const now = wanted === 'on' ? '要登录' : '不用登录';
+      console.log(switched ? `改好了，网页现在${now}。\n` : `本来就${now}，没有改`);
+      if (switched?.state) showAddress(switched.state);
       return 0;
     }
     case 'setup': {
@@ -141,6 +176,7 @@ async function main(args: string[]): Promise<number> {
         files: { type: 'string' },
         yes: { type: 'boolean', short: 'y' },
         username: { type: 'string' },
+        'with-login': { type: 'boolean' },
         // 由 install.sh 传过来。
         'from-docker': { type: 'string' },
         'from-backup': { type: 'string' },
@@ -158,6 +194,7 @@ async function main(args: string[]): Promise<number> {
           files: values.files as string | undefined,
           yes: values.yes === true,
           username: values.username as string | undefined,
+          withLogin: values['with-login'] === true,
         }),
       );
       if (fromDocker !== undefined || fromBackup !== undefined) {
@@ -167,6 +204,9 @@ async function main(args: string[]): Promise<number> {
       }
       const command = isPackaged(home) ? `"${commandOf(home)}"` : 'gfs';
       console.log(`\n装好了。启动：\n  ${command} start`);
+      if (!needsSignIn(home)) {
+        console.log(`网页不用登录：${WHO_CAN_USE}：${command} login on`);
+      }
       if (command !== 'gfs') console.log(`以后写着 gfs 的地方，都是指 ${command}`);
       return 0;
     }
@@ -220,7 +260,7 @@ async function main(args: string[]): Promise<number> {
           '这里已经停下，不会再启动，网页也打不开了，作品都还留着。接下来：',
           '1. 把上面那个目录整个拷到新电脑上。里面有你保存的密钥，不要经过别人，也不要放进公开的网盘',
           `2. 在新电脑上安装 studio 时用它，例如放在“下载”里的：sh install.sh --from-backup ~/Downloads/${basename(backup.path)}`,
-          '3. 新电脑上打开网页、登录，看到作品都在，再把两边拷来拷去的那个目录删掉',
+          '3. 新电脑上打开网页，看到作品都在，再把两边拷来拷去的那个目录删掉',
           ...(left.length > 0
             ? [
                 '',
@@ -268,11 +308,10 @@ async function main(args: string[]): Promise<number> {
           ? { ...(await restoreAside(home, backup, restoring)), notes: [] }
           : restore(home, backup, restoring),
       );
-      console.log(
-        isBack
-          ? '\n换回来了，用那时的用户名和密码登录。'
-          : '\n恢复好了，用备份那时的用户名和密码登录。',
-      );
+      const how = needsSignIn(home)
+        ? `用${isBack ? '' : '备份'}那时的用户名和密码登录`
+        : '网页不用登录';
+      console.log(`\n${isBack ? '换回来了' : '恢复好了'}，${how}。`);
       if (aside) {
         console.log(
           `原来的数据在 ${aside}，里面也有密钥。恢复错了，执行 gfs restore "${aside}" 换回来；确定不用了再自己删掉。`,
@@ -322,7 +361,7 @@ async function main(args: string[]): Promise<number> {
           await rm(path, { force: true });
           return done;
         });
-        return reportUpdated(updated);
+        return reportUpdated(home, updated);
       }
       const updated = await operate(home, '更新', () =>
         update(home, {
@@ -331,7 +370,7 @@ async function main(args: string[]): Promise<number> {
           sha256: values.sha256 as string | undefined,
         }),
       );
-      return reportUpdated(updated);
+      return reportUpdated(home, updated);
     }
     case 'import': {
       const { values, positionals } = options({ 'ignore-missing': { type: 'boolean' } });
@@ -371,6 +410,8 @@ async function main(args: string[]): Promise<number> {
         files: values.files as string | undefined,
         yes: values.yes === true,
       });
+      const hint = hintWhilePreparing(home);
+      if (hint) console.log(hint);
       return 0;
     }
     case 'switch':
@@ -416,12 +457,14 @@ const confirmer = (yes: unknown) => async (question: string) => {
   return askYes(question);
 };
 
-function reportUpdated(updated: Awaited<ReturnType<typeof update>>): number {
+function reportUpdated(home: Home, updated: Awaited<ReturnType<typeof update>>): number {
   if (!updated) return 0;
   const done = updated.isOlder ? '换回旧的一版了' : '更新好了';
   console.log(`\n${done}，现在是 ${updated.version}。换之前的备份在 ${updated.backup}\n`);
   if (updated.state) showAddress(updated.state);
   else console.log('启动：gfs start');
+  const hint = updated.isOlder ? hintAfterOlder(home, updated.version) : hintAfterUpdate(home);
+  if (hint) console.log(`\n${hint}`);
   return 0;
 }
 

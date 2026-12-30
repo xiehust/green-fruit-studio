@@ -30,6 +30,7 @@ import { PASSWORD } from '../../../test/support/password.ts';
 import { freePort } from '../../../test/support/ports.ts';
 import { homeAt } from '../src/home.ts';
 import type { Latest } from '../src/releases.ts';
+import { readSettings, saveSettings } from '../src/settings.ts';
 import tools from '../src/tools.json' with { type: 'json' };
 import { currentPlatform } from '../src/tools.ts';
 
@@ -100,12 +101,16 @@ async function brokenNetwork(
   return bin;
 }
 
-test.concurrent('离线装好，路径里有空格和中文；用自带的程序启动、登录、停止，只动这一个目录', async () => {
+test.concurrent('离线装好，路径里有空格和中文；用自带的程序启动、打开、改成要登录、停止，只动这一个目录', async () => {
   const user = join(directory, '小 明');
   const bin = await brokenNetwork('offline-bin');
-  const args = ['--yes', '--files', files, '--username', 'owner'];
-  const { code, output } = await install(user, args, { input: `${PASSWORD}\n`, bin });
+  const args = ['--yes', '--files', files];
+  const { code, output } = await install(user, args, { bin });
   expect(code, output).toBe(0);
+  expect(output).toContain(
+    '打开网页不用登录：这台电脑上能运行程序的人和 agent，都能用它、都能批准花钱。',
+  );
+  expect(output).toContain('加上 --with-login，再执行一次');
   expect(output).toContain(`要把 studio 装到 ${user}/.green-fruit`);
   expect(output).toContain('许可是 PolyForm Strict 1.0.0：个人和其他非商业用途可以使用');
   expect(output).toMatch(/一共下载 0 MB，装好之后占 \d+ MB/);
@@ -141,7 +146,7 @@ test.concurrent('离线装好，路径里有空格和中文；用自带的程序
     expect(JSON.parse(list ?? '').result.tools).toHaveLength(describeTools().length + 1);
     const port = await freePort();
     expect(await gfs('start', '--port', String(port))).toContain(`http://127.0.0.1:${port}`);
-    expect((await browserOf(home).signIn()).statusCode).toBe(200);
+    expect((await browserOf(home).send('GET', '/api/works')).statusCode).toBe(200);
     // 网页也在包里。
     const page = await fetch(`http://127.0.0.1:${port}/`);
     expect([page.status, await page.text()]).toEqual([
@@ -149,6 +154,13 @@ test.concurrent('离线装好，路径里有空格和中文；用自带的程序
       expect.stringContaining('<div id="root"'),
     ]);
     expect(await gfs('status')).toContain(`版本 ${VERSION}`);
+    const switching = run('sh', ['-c', `printf '%s\\n' '${PASSWORD}' | "${link}" login on`], {
+      env,
+      cwd: '/',
+    });
+    expect((await switching).stdout).toContain('网页现在要登录');
+    expect((await browserOf(home).send('GET', '/api/works')).statusCode).toBe(401);
+    expect((await browserOf(home).signIn()).statusCode).toBe(200);
     for (const { command: line } of processesOf(home.root)) {
       expect(line).toMatch(/^(postgres: |\S.*\/\.green-fruit\/tools\/)/);
     }
@@ -158,8 +170,32 @@ test.concurrent('离线装好，路径里有空格和中文；用自带的程序
   expect(processesOf(home.root)).toEqual([]);
 
   // 装好之后再执行一次：什么都不改。
-  const again = await install(user, args, { bin });
+  const again = await install(user, [...args, '--with-login'], { bin });
   expect([again.code, again.output]).toEqual([0, expect.stringContaining('已经装好了')]);
+
+  // 不用登录的，再装时选了要登录：停下说明，不当作做成了。装到一半断掉、还没有 gfs 的也一样。
+  saveSettings(home, { ...readSettings(home), signIn: false });
+  const refused = await install(user, [...args, '--with-login'], { bin });
+  expect([refused.code, refused.output]).toEqual([
+    1,
+    expect.stringMatching(
+      /--with-login 没有起作用，什么都没有改。要改成要登录，执行：\n.*gfs" login on/,
+    ),
+  ]);
+  await rename(join(home.programs, 'current'), join(home.root, 'aside'));
+  const half = await install(user, [...args, '--with-login'], { bin });
+  expect([half.code, half.output]).toEqual([
+    1,
+    expect.stringContaining('先去掉 --with-login 再执行一次，装好之后，要改成要登录'),
+  ]);
+  // 上次选了要登录、这次忘了写：前面说的和后面做的一样。
+  saveSettings(home, { ...readSettings(home), signIn: true });
+  const forgotten = await install(user, args, { bin });
+  expect([forgotten.code, forgotten.output]).toEqual([
+    0,
+    expect.stringContaining('打开网页要登录，最后请你设用户名和密码'),
+  ]);
+  expect(forgotten.output).not.toContain('不用登录');
 });
 
 test.concurrent('包里有许可证和迁移，没有测试、密钥和打包的人的名字', async () => {

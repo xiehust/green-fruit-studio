@@ -33,7 +33,8 @@ import { freshPath, stampOf, swapData } from './pending.ts';
 import { connectionOf, createCluster, SPARE_SOCKET, stopOrphan, withPostgres } from './postgres.ts';
 import { Problem } from './problem.ts';
 import { currentVersion, isPackaged } from './programs.ts';
-import { readSecrets, readSettings } from './settings.ts';
+import { needsSignIn, readSecrets, readSettings } from './settings.ts';
+import { describeChange, WHO_CAN_USE } from './sign-in.ts';
 import { type OnWait, whileStopped } from './start.ts';
 import type { State } from './state.ts';
 import {
@@ -411,6 +412,7 @@ export async function restore(
             `在那之后做的内容、花的钱、改的设置和密码，恢复之后都看不到了。`,
             describeLater(later),
             ...describeSettled(prepared.settled),
+            ...describeChange(home, home.incoming),
             `现在的数据不删，挪到 ${aside}`,
           ]
         : describeSettled(prepared.settled)),
@@ -487,6 +489,7 @@ export async function restoreAside(
       '',
       `要换回 ${describeAsideTime(path)} 挪开的那一份数据。`,
       '在那之后做的内容、花的钱、改的设置和密码，换回之后都看不到了。',
+      ...describeChange(home, path),
       `现在的数据不删，挪到 ${aside}，以后还能再换过来`,
       '',
     ].join('\n'),
@@ -554,7 +557,11 @@ export async function restoreFresh(
     keepAside: true,
   });
   return [
-    `恢复好了，是 ${describeTime(takenAt)} 的样子，有 ${works} 部作品。每张表的条数和内容、每个文件都核对过。用原来的用户名和密码登录`,
+    `恢复好了，是 ${describeTime(takenAt)} 的样子，有 ${works} 部作品。每张表的条数和内容、每个文件都核对过。${
+      needsSignIn(home)
+        ? '用原来的用户名和密码登录'
+        : `和原来一样，网页不用登录：${WHO_CAN_USE}：gfs login on`
+    }`,
     ...describeSettled(settled),
     ...notes,
   ];

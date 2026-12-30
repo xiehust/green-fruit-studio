@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline/promises';
 import { migrateToLatest } from '@green-fruit/db';
 import { ensureAccount, refuseLeftovers, withKysely } from './accounts.ts';
 import { replaceFile } from './files.ts';
-import type { Home } from './home.ts';
+import { type Home, withData } from './home.ts';
 import { describeImported, importFrom } from './import.ts';
 import { lockStudio } from './lock.ts';
 import { refuseIfMoved } from './moved.ts';
@@ -13,7 +13,7 @@ import { checkSocketPath, createCluster, withPostgres } from './postgres.ts';
 import { Problem } from './problem.ts';
 import { isPackaged, switchToThisProgram } from './programs.ts';
 import { restoreFresh } from './restore.ts';
-import { ensureSecrets, OPTIONS_TEMPLATE } from './settings.ts';
+import { ensureSecrets, needsSignIn, OPTIONS_TEMPLATE } from './settings.ts';
 import { ensureFfmpeg, ensureNode, ensurePostgres } from './tools.ts';
 
 export interface SetupOptions {
@@ -22,6 +22,8 @@ export interface SetupOptions {
   /** 不用一个个问。 */
   yes: boolean;
   username?: string | undefined;
+  /** 打开网页要登录。 */
+  withLogin?: boolean;
   /** 不建新的数据，从这个旧的代码目录搬过来，见 import.ts。 */
   fromDocker?: string | undefined;
   /** 不建新的数据，用这份备份里的。换电脑时用。 */
@@ -67,7 +69,15 @@ export function claimHome(home: Home): void {
  */
 export async function setUp(
   home: Home,
-  { files, yes, username, fromDocker, fromBackup, ignoreMissing = false }: SetupOptions,
+  {
+    files,
+    yes,
+    username,
+    withLogin = false,
+    fromDocker,
+    fromBackup,
+    ignoreMissing = false,
+  }: SetupOptions,
 ): Promise<void> {
   refuseRoot();
   claimHome(home);
@@ -82,9 +92,14 @@ export async function setUp(
         describeImported(await importFrom(home, fromDocker, { ignoreMissing })).join('\n'),
       );
     } else if (fromBackup !== undefined) {
+      if (withLogin && !needsSignIn(withData(home, fromBackup))) {
+        throw new Problem(
+          '这份备份里网页不用登录，和 --with-login 对不上，没有装。请去掉 --with-login 再装，装好之后执行 gfs login on 改成要登录',
+        );
+      }
       console.log((await restoreFresh(home, fromBackup)).join('\n'));
     } else {
-      await createData(home, username);
+      await createData(home, { username, withLogin });
     }
     if (isPackaged(home)) await switchToThisProgram(home);
     await rm(home.downloads, { recursive: true, force: true });
@@ -109,7 +124,10 @@ export async function ensureTools(
   });
 }
 
-async function createData(home: Home, username: string | undefined): Promise<void> {
+async function createData(
+  home: Home,
+  account: { username: string | undefined; withLogin: boolean },
+): Promise<void> {
   mkdirSync(home.data, { recursive: true, mode: 0o700 });
   ensureSecrets(home);
   if (!existsSync(home.options)) replaceFile(home.options, OPTIONS_TEMPLATE);
@@ -119,7 +137,7 @@ async function createData(home: Home, username: string | undefined): Promise<voi
   await withPostgres(home, {}, (config) =>
     withKysely(config, async (db) => {
       await migrateToLatest(db);
-      await ensureAccount(db, username);
+      await ensureAccount(home, db, account);
     }),
   );
 }

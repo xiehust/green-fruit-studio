@@ -6,7 +6,11 @@
 d=$(mktemp -d) && curl -fL --proto '=https' -o $d/install.sh https://github.com/xiehust/green-fruit-studio/releases/latest/download/install.sh && sh $d/install.sh
 ```
 
-它会认出这台电脑，自己下载对应的安装包，核对之后再装。更新之前会自动做一份备份，作品都留着。要准备什么、大约花多少钱、怎样卸掉，见[安装和使用](https://github.com/xiehust/green-fruit-studio/blob/main/docs/install.md)。
+它会认出这台电脑，自己下载对应的安装包，核对之后再装。更新之前会自动做一份备份，作品都留着。
+
+新装的打开网页就能用，不用登录。以前装的更新之后照旧要登录；只有你自己用这台电脑的，更新好之后执行 `~/.green-fruit/bin/gfs login off` 就不用登录了。几个人共用的电脑请照旧要登录，见[要不要登录](https://github.com/xiehust/green-fruit-studio/blob/main/docs/install.md#要不要登录)。
+
+要准备什么、大约花多少钱、怎样卸掉，见[安装和使用](https://github.com/xiehust/green-fruit-studio/blob/main/docs/install.md)。
 
 许可是 PolyForm Strict 1.0.0：个人和其他非商业用途可以使用，不能商用，不能再分发。
 

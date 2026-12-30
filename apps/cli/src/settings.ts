@@ -14,6 +14,10 @@ export const DEFAULT_PORT = 4100;
 const settingsSchema = z.object({
   /** 网页的端口。第一次启动时选好，以后一直用它。 */
   port: z.number().int().min(1).max(65535).optional(),
+  /**
+   * 打开网页要不要登录。安装时就写下来；没有写的是有这个选项之前装的，照旧要登录。和作品一起备份、恢复。
+   */
+  signIn: z.boolean().optional(),
 });
 export type Settings = z.infer<typeof settingsSchema>;
 
@@ -37,6 +41,8 @@ function read<T>(path: string, schema: z.ZodType<T>): T | null {
 }
 
 export const readSettings = (home: Home): Settings => read(home.settings, settingsSchema) ?? {};
+
+export const needsSignIn = (home: Home): boolean => readSettings(home).signIn !== false;
 
 export const saveSettings = (home: Home, settings: Settings) =>
   replaceFile(home.settings, `${JSON.stringify(settings, null, 2)}\n`);
@@ -140,6 +146,7 @@ export function serviceEnv(
       HOST: '127.0.0.1',
       PORT: String(port),
       SESSION_SECRET: secrets.sessionSecret,
+      SIGN_IN: needsSignIn(home) ? 'required' : 'none',
       AGENT_SOCKET: agentSocketOf(home),
     },
     worker: shared,
