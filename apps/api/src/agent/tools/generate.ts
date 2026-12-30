@@ -45,12 +45,21 @@ const MODELS = VIDEO_MODELS.map(
   (model) =>
     `${videoModelId(model)}（${model.simulated ? '模拟，不花钱' : model.free ? '主人自己的机器，不收钱' : '真的花钱'}）`,
 );
+/** 按三种范围分开写太长，合成一种，收的时候照样逐种核对。 */
+const SHOWN_SCOPE = {
+  type: 'object',
+  properties: {
+    kind: { enum: batchScopeSchema.options.map(({ shape }) => shape.kind.value) },
+    id: { type: 'string' },
+    ids: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['kind'],
+  additionalProperties: false,
+};
+const SCOPE_TEXT =
+  '给镜头做时填：episode 一集、scene 一场，填 id；segments 选中的几段，填 ids（segmentId）';
 const fields = {
-  scope: batchScopeSchema
-    .optional()
-    .describe(
-      '给镜头做时填：episode 一集、scene 一场，填 id；segments 选中的几段，填 ids（segmentId）',
-    ),
+  scope: batchScopeSchema.optional(),
   speech: z.boolean().default(true).describe('补齐还没有的配音'),
   video: z.boolean().default(true).describe('补齐还没有的视频。台词要先有配音，所以可能要分两次'),
   remakeExpired: z.boolean().default(false).describe('可能过期的也再做一个'),
@@ -90,6 +99,7 @@ export const generateTools: Tool[] = [
     description:
       '生成之前先报价：能做几个、多少钱、是模拟的还是真的花钱、哪些还不能做和为什么。只算，不提交。给镜头报价填 scope，给造型和地点的图报价填 images，可以一起填。',
     input: z.strictObject(fields),
+    shown: { scope: { description: SCOPE_TEXT, ...SHOWN_SCOPE } },
     run: async ({ call }, options) => {
       const { shots, images } = await readQuotes(call, options);
       const texts = [
@@ -134,6 +144,7 @@ export const generateTools: Tool[] = [
     description:
       '提交配音、视频和图片，参数和 quote 时一样，先看过报价再用。模拟的直接提交。里面有真实的（花钱的，或者用主人自己机器的）时，主人给过额度、够付整笔的，直接从额度里花，回答写还剩多少；不然整份变成“等主人批准”：什么都还没有提交，你得到一个网址和金额，原样告诉主人，等他在网页上点。所以真实的尽量一次提全，让主人只批准一次。',
     input: z.strictObject(sameFields),
+    shown: { scope: SHOWN_SCOPE },
     run: async ({ call, quote: words }, options) => {
       const { shots, images } = await readQuotes(call, options);
       const isReal =

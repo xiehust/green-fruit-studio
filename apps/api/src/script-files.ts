@@ -1,4 +1,8 @@
-import { SCRIPT_FILE_MAX_BYTES, type ScriptFormat } from '@green-fruit/shared';
+import {
+  decodeText as decode,
+  SCRIPT_FILE_MAX_BYTES,
+  type ScriptFormat,
+} from '@green-fruit/shared';
 import { SaxesParser, type SaxesTagNS } from 'saxes';
 import { type Entry, fromBufferPromise, type ZipFile } from 'yauzl';
 
@@ -50,38 +54,10 @@ export async function readScriptFile(bytes: Buffer, fileName: string): Promise<S
 
 // ---- 纯文字 ----
 
-/** 认出编码。先看开头的标记，再试 UTF-8，都不是就在 GBK 和 Big5 里选更像的一个。 */
-export function decodeText(bytes: Buffer): string {
-  const [first, second, third] = bytes;
-  if (first === 0xff && second === 0xfe) return requireText(decode(bytes, 'utf-16le'));
-  if (first === 0xfe && second === 0xff) return requireText(decode(bytes, 'utf-16be'));
-  const utf8 = decode(bytes, 'utf-8');
-  if (utf8 !== null || (first === 0xef && second === 0xbb && third === 0xbf)) {
-    return requireText(utf8);
-  }
-  // GB18030 包含 GBK。Big5 的文件常常也能按它解开，但全是乱码，看常用标点就能分清。
-  const candidates = [decode(bytes, 'gb18030'), decode(bytes, 'big5')].filter(
-    (text) => text !== null,
-  );
-  const marks = (text: string) => text.match(/[，。：！？、；「」“”]/g)?.length ?? 0;
-  const [best = null] = candidates.sort((a, b) => marks(b) - marks(a));
-  return requireText(best);
-}
-
-function decode(bytes: Buffer, encoding: string): string | null {
-  try {
-    return new TextDecoder(encoding, { fatal: true }).decode(bytes);
-  } catch {
-    return null;
-  }
-}
-
-function requireText(text: string | null): string {
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: 文字文件里不该有控制字符
-  if (text === null || /[\0-\x08\x0e-\x1a\x7f]/.test(text)) {
-    throw new ScriptFileError('认不出这个文件的文字编码。请用 UTF-8 另存一次再导入');
-  }
-  return text;
+function decodeText(bytes: Buffer): string {
+  const decoded = decode(bytes);
+  if (decoded) return decoded.text;
+  throw new ScriptFileError('认不出这个文件的文字编码。请用 UTF-8 另存一次再导入');
 }
 
 // ---- docx ----

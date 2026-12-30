@@ -19,7 +19,6 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
-import { describeTools } from '@green-fruit/api/agent';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import { ask } from '../../../packaging/mcp-answers.ts';
 import { dumpFiles } from '../../../test/support/dump.ts';
@@ -29,6 +28,7 @@ import { buildPackage, buildWeb, downloadedFiles } from '../../../test/support/p
 import { PASSWORD } from '../../../test/support/password.ts';
 import { freePort } from '../../../test/support/ports.ts';
 import { homeAt } from '../src/home.ts';
+import { readOwnTools } from '../src/mcp-tools.ts';
 import type { Latest } from '../src/releases.ts';
 import { readSettings, saveSettings } from '../src/settings.ts';
 import tools from '../src/tools.json' with { type: 'json' };
@@ -144,7 +144,7 @@ test.concurrent('离线装好，路径里有空格和中文；用自带的程序
     const [hello, list] = said.trim().split('\n');
     expect(hello).toMatch(/^{"jsonrpc":"2.0","id":0,"result":{/);
     expect(hello).toContain(`"version":"${VERSION}"`);
-    expect(JSON.parse(list ?? '').result.tools).toHaveLength(describeTools().length + 1);
+    expect(JSON.parse(list ?? '').result.tools).toHaveLength(readOwnTools().length);
     const port = await freePort();
     expect(await gfs('start', '--port', String(port))).toContain(`http://127.0.0.1:${port}`);
     expect((await browserOf(home).send('GET', '/api/works')).statusCode).toBe(200);

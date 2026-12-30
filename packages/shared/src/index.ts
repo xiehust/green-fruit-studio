@@ -13,6 +13,7 @@ export * from './caption.ts';
 export * from './changes.ts';
 export * from './clips.ts';
 export * from './cues.ts';
+export * from './decode-text.ts';
 export * from './errors.ts';
 export * from './export-plan.ts';
 export * from './final-cut.ts';

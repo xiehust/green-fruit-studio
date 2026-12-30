@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from 'vitest';
 import { connectAgent } from '../../../test/support/agent.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { AGENT_ROUTES, APPROVAL_ROUTES, callAs, UNDO_ROUTES } from '../src/agent/gate.ts';
-import { describeTools, TOOLS } from '../src/agent/tools/index.ts';
+import { TOOLS } from '../src/agent/tools/index.ts';
 
 let studio: Studio;
 let owner: Awaited<ReturnType<Studio['signedIn']>>;
@@ -234,6 +234,4 @@ test('工具如实写明会不会改东西；要拍板的都要主人的原话',
     expect(said.text).toContain('owner_words');
   }
   await agent.leave();
-  // 每次对话都要带着全部说明，所以不能一直变长。成片的三个工具约 3300。
-  expect(JSON.stringify(describeTools()).length).toBeLessThan(32_000);
 });

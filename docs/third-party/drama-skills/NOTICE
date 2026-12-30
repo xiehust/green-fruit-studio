@@ -1,0 +1,6 @@
+drama-skills
+Copyright (c) 2026 drama-skills contributors，MIT 许可，原文见 LICENSE。
+https://github.com/zenstory-ai/drama-skills（提交 9d591ad）
+
+用途：把小说改成剧本的做法，借鉴了其中的 short-drama-novel-analyze、short-drama-develop 和 short-drama-write。程序和
+文字都是另写的，借鉴了什么、改了什么见 docs/adr/0027-novels-are-adapted-by-the-agent.md。

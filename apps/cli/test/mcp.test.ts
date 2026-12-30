@@ -1,8 +1,8 @@
 import { execFile, spawn } from 'node:child_process';
-import { copyFileSync, mkdirSync, readdirSync, statSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { promisify } from 'node:util';
 import { describeTools } from '@green-fruit/api/agent';
@@ -15,6 +15,8 @@ import { test } from '../../../test/support/home-test.ts';
 import { startMcp } from '../../../test/support/mcp.ts';
 import { agentSocketOf } from '../src/home.ts';
 import { ANSWERED_VERSIONS } from '../src/mcp.ts';
+import { readLocalTools, readOwnTools } from '../src/mcp-tools.ts';
+import { describeNovelTools } from '../src/novel/tools.ts';
 
 vi.setConfig({ testTimeout: 120_000 });
 
@@ -22,6 +24,10 @@ test('没有在运行时用的工具清单，和程序里的一样', async ({ ex
   const lines = describeTools().map((tool) => `${JSON.stringify(tool)}\n`);
   // 改了工具之后，加上 -u 执行这个文件，重新生成。
   await expect(lines.join('')).toMatchFileSnapshot('../src/agent-tools.jsonl');
+  const own = describeNovelTools().map((tool) => `${JSON.stringify(tool)}\n`);
+  await expect(own.join('')).toMatchFileSnapshot('../src/novel-tools.jsonl');
+  // 每次对话都要带着全部说明，所以不能一直变长。
+  expect(JSON.stringify(readOwnTools()).length).toBeLessThan(32_000);
 });
 
 test('先应答的那一部分不加载任何程序库，不然 Codex 等不及', async ({ expect }) => {
@@ -129,7 +135,8 @@ test('正在运行的 studio 是另一版、工具不一样时，请它重新读
     expect((await agent.tools()).length).toBeGreaterThan(2);
     await expect.poll(() => agent.notifications).toEqual(['notifications/tools/list_changed']);
     const names = (await agent.tools()).map(({ name }) => name);
-    expect(names).toEqual(['start_studio', 'only_in_this_version']);
+    const own = readLocalTools().map(({ name }) => name);
+    expect(names).toEqual([...own, 'only_in_this_version']);
     expect(await agent.leave()).toBe(0);
   } finally {
     server.closeAllConnections();
@@ -150,9 +157,18 @@ test.concurrent('没有装过、没有在运行时，也列得出工具，并说
   expect([missing.isError, missing.text]).toEqual([true, expect.stringContaining('install.md')]);
   expect(await nothing.leave()).toBe(0);
 
-  const stopped = await startMcp((await installedHome()).root);
+  const home = await installedHome();
+  const stopped = await startMcp(home.root);
   const refused = await stopped.use('list_works');
   expect([refused.isError, refused.text]).toEqual([true, expect.stringContaining('没有在运行')]);
+  // 读小说不用 studio 在运行；安装目录里的不读。
+  const novel = join(dirname(home.root), '小说.txt');
+  writeFileSync(novel, '第一章 甲\n雨停了。\n第二章 乙\n天亮了。');
+  const listed = await stopped.use('list_chapters', { path: novel });
+  expect([listed.isError, listed.text]).toEqual([false, expect.stringContaining('一共 2 章')]);
+  const own = join(home.data, '小说.txt');
+  writeFileSync(own, '第一章 甲');
+  expect((await stopped.use('list_chapters', { path: own })).text).toContain('这个位置不能读');
   expect(await stopped.leave()).toBe(0);
 });
 
