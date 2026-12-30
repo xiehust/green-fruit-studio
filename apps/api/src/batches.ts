@@ -355,7 +355,7 @@ class Planner {
         const canSpeak = [false, true].map(
           (remake) => this.#whyNotSpeak({ ...line, characterId }, remake) === null,
         );
-        return [[id, canSpeak, canSpeak.includes(true) && [line.cents, line.simulated]]];
+        return [[id, canSpeak, canSpeak.includes(true) && [line.cents, line.voice?.id]]];
       }),
     );
     const stage = this.#known.stages.get(content.id)?.stage;

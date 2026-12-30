@@ -2,6 +2,8 @@ import {
   AUTH_METHOD_LABELS,
   hasFixedUrl,
   isVideoProtocol,
+  MINIMAX_SITE_LABELS,
+  type MinimaxSite,
   PROTOCOL_LABELS,
   type Provider,
   type SavedKey,
@@ -16,7 +18,9 @@ const describe = (provider: Omit<Provider, 'key'> & { key: SavedKey | null | tru
   { label: '名称', value: provider.name },
   { label: '接口类型', value: PROTOCOL_LABELS[provider.protocol] },
   { label: '接口地址', value: provider.baseUrl ?? '' },
-  { label: '区域', value: provider.region ?? '' },
+  provider.protocol === 'minimax'
+    ? { label: '站点', value: MINIMAX_SITE_LABELS[provider.region as MinimaxSite] }
+    : { label: '区域', value: provider.region ?? '' },
   { label: '鉴权方式', value: AUTH_METHOD_LABELS[provider.auth] },
   { label: '密钥', value: describeKey(provider.key) },
 ];

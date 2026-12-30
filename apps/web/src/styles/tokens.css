@@ -79,6 +79,7 @@
   --mark-anthropic: linear-gradient(135deg, #b5452f, #7a3fc4);
   --mark-bedrock: linear-gradient(135deg, #a85208, #8a3412);
   --mark-sand-ai: linear-gradient(135deg, #1f6f8b, #3d4fb8);
+  --mark-minimax: linear-gradient(135deg, #e0457b, #8f1f5c);
   --mark-simulated: linear-gradient(135deg, #6d7683, #4d555f);
 
   /* 画布背景上的点。 */

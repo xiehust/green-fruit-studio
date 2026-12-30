@@ -2,8 +2,12 @@ import {
   AUTH_METHOD_LABELS,
   type AuthMethod,
   allowsLoopback,
+  hasFixedModels,
   hasFixedUrl,
-  isVideoProtocol,
+  MINIMAX_SITE_LABELS,
+  MINIMAX_SITE_NOTES,
+  MINIMAX_SITES,
+  type MinimaxSite,
   needsKey,
   normalizeBaseUrl,
   PROTOCOL_AUTH_METHODS,
@@ -14,7 +18,7 @@ import {
 } from '@green-fruit/shared';
 import { KeyRound, ShieldCheck } from 'lucide-react';
 import { Button } from '../ui/Button.tsx';
-import { TextField } from '../ui/Field.tsx';
+import { Segmented, TextField } from '../ui/Field.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { Select } from '../ui/Select.tsx';
 import { PROTOCOL_GUIDES } from './describe.ts';
@@ -37,7 +41,8 @@ export const emptyProvider = (protocol: Protocol): ProviderForm => ({
   protocol,
   auth: PROTOCOL_AUTH_METHODS[protocol][0] as AuthMethod,
   baseUrl: PROTOCOL_GUIDES[protocol].baseUrl,
-  region: '',
+  // 国内站在前，不用另外选。
+  region: protocol === 'minimax' ? MINIMAX_SITES[0] : '',
   newKey: 0,
 });
 
@@ -78,7 +83,8 @@ export function ProviderFields({
 }) {
   const guide = PROTOCOL_GUIDES[form.protocol];
   const auths = PROTOCOL_AUTH_METHODS[form.protocol];
-  const isVideo = isVideoProtocol(form.protocol);
+  // 模型固定的，用过之后不能改成别的接口。
+  const isOwnKind = hasFixedModels(form.protocol);
   const isFixed = hasFixedUrl(form.protocol);
   return (
     <div className="columns provider-fields">
@@ -91,7 +97,7 @@ export function ProviderFields({
         required
         onChange={(name) => onChange({ ...form, name })}
       />
-      {!fixedProtocol && !isVideo && (
+      {!fixedProtocol && !isOwnKind && (
         <Select
           label="接口类型"
           value={form.protocol}
@@ -104,6 +110,18 @@ export function ProviderFields({
             const next = protocol === original?.protocol ? original : emptyProvider(protocol);
             onChange({ ...next, name: form.name, newKey: form.newKey });
           }}
+        />
+      )}
+      {form.protocol === 'minimax' && (
+        <Segmented
+          label="站点"
+          value={form.region as MinimaxSite}
+          options={MINIMAX_SITES.map((site) => ({
+            value: site,
+            label: MINIMAX_SITE_LABELS[site],
+          }))}
+          hint={`${MINIMAX_SITE_NOTES[form.region as MinimaxSite]}两个站点的密钥不能混用。`}
+          onChange={(region) => onChange({ ...form, region })}
         />
       )}
       {isFixed ? null : form.protocol === 'bedrock' ? (

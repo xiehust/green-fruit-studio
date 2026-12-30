@@ -49,7 +49,7 @@ export const PROTOCOL_GUIDES: Record<
   },
   minimax: {
     fits: '用 MiniMax 官方的音色给角色配音，会真的花钱，按字数收费。',
-    prepare: '开放平台的 API 密钥，要按量付费的那种。先选好是国内站还是国际站',
+    prepare: '开放平台的 API 密钥，要按量付费的那种。先实名认证、充值',
     name: 'MiniMax',
     baseUrl: '',
     address: '',

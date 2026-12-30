@@ -1,5 +1,7 @@
 import {
-  isVideoProtocol,
+  hasFixedModels,
+  MINIMAX_SITE_LABELS,
+  type MinimaxSite,
   type ModelSettings,
   needsKey,
   PROTOCOL_LABELS,
@@ -26,10 +28,16 @@ import {
 } from './ProviderFields.tsx';
 import { ProviderMark } from './ProviderMark.tsx';
 
+const MINIMAX_PLATFORMS: Record<MinimaxSite, string> = {
+  cn: 'https://platform.minimax.cn',
+  intl: 'https://platform.minimax.io',
+};
+
 const LEADS: Record<ModelKind, string> = {
   text: '先选接口类型。不确定的话，看供应商的文档写的是兼容哪一种。',
   image: '出图会真的花钱，按张收费。',
   video: '官方的接口会真的花钱，按秒收费；自己部署的不另外收费。',
+  speech: '真的声音会花钱，按字数收费。加好之后，在角色的页面选音色。',
 };
 
 /** 这一类里先选接口类型。已经加过的列在前面，不要重复添加。 */
@@ -46,11 +54,11 @@ export function ChooseProtocol({
   const existing = settings.providers.filter(({ protocol }) =>
     kindsOf(protocol, settings).includes(kind),
   );
-  // 视频供应商每种只能有一个。
+  // 模型固定的，每种只能有一个。
   const available = PROTOCOLS.filter(
     (protocol) =>
       kindsOf(protocol, settings).includes(kind) &&
-      !(isVideoProtocol(protocol) && existing.some((one) => one.protocol === protocol)),
+      !(hasFixedModels(protocol) && existing.some((one) => one.protocol === protocol)),
   );
   return (
     <div className="group new-provider">
@@ -201,6 +209,15 @@ export function NewProvider({
             Sand.ai 开放平台
           </a>
           实名认证、充值，再新建一个 API 密钥，粘贴到下面。
+        </p>
+      )}
+      {protocol === 'minimax' && (
+        <p>
+          到{' '}
+          <a href={MINIMAX_PLATFORMS[form.region as MinimaxSite]} target="_blank" rel="noreferrer">
+            MiniMax 开放平台（{MINIMAX_SITE_LABELS[form.region as MinimaxSite]}）
+          </a>
+          实名认证、充值，再新建一个按量付费的 API 密钥，粘贴到下面。
         </p>
       )}
       <ProviderFields form={form} onChange={setForm} fixedProtocol />
