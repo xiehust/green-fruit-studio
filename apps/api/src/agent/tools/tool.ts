@@ -1,3 +1,4 @@
+import type { Readable } from 'node:stream';
 import {
   type ActivityChange,
   AGENT_DATA_MAX_LENGTH,
@@ -35,8 +36,18 @@ export interface ToolAnswer {
   image?: Pick<ContactSheet, 'contentType' | 'base64'>;
 }
 
+/** 插件从主人电脑上读来的一个文件，和这一步一起交上来，见 door.ts。 */
+export interface GivenFile {
+  name: string;
+  /** 内容的校验值，用来认出是不是同一个。 */
+  sha256: string;
+  content: Readable;
+}
+
 export interface ToolContext {
   call: Call;
+  /** 没有交文件时是 null。 */
+  file: GivenFile | null;
   /** 这一步的编号。没收到回答又来一次时是同一个。 */
   activityId: string;
   /** 主人的原话，没有填就是空的。只有一部分改动要拍板时，由工具自己检查。 */
@@ -87,7 +98,7 @@ const quoteText = textSchema().max(
 );
 const REQUIRED_QUOTE =
   '主人让你这样做的原话，逐字抄一两句，不要自己编。主人没有明确说过，就先去问，不要调用';
-const OPTIONAL_QUOTE = '主人让你这样做的原话，逐字抄，不要自己编。没有说过就不填';
+const OPTIONAL_QUOTE = '主人让你这样做的原话，逐字抄。没有说过就不填';
 
 /** 实际收的参数。会改东西的都多一个“主人的原话”。 */
 export function inputOf(tool: Tool): z.ZodObject {

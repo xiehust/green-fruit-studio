@@ -1,6 +1,7 @@
 import { chmod, lstat, rm } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import type { AgentHello } from '@green-fruit/shared';
+import { Readable } from 'node:stream';
+import { type AgentHello, MUSIC_LIMITS } from '@green-fruit/shared';
 import Fastify, { type FastifyBaseLogger } from 'fastify';
 import { z } from 'zod';
 import { ApiError, handleError } from '../errors.ts';
@@ -15,6 +16,12 @@ const callSchema = z.strictObject({
   sessionId: z.uuid(),
   callId: z.uuid(),
   input: z.unknown(),
+});
+const fileCallSchema = callSchema.extend({
+  file: z.strictObject({
+    name: z.string().min(1).max(1000),
+    sha256: z.string().regex(/^[0-9a-f]{64}$/),
+  }),
 });
 const paramsSchema = z.object({ name: z.string() });
 
@@ -65,6 +72,32 @@ export async function openDoor({
     const { sessionId, callId, input } = callSchema.parse(request.body);
     return agent.runTool(sessionId, { callId, name, input });
   });
+  /**
+   * 带着一个文件的一步：第一行是和上面一样的 JSON，换行之后是文件的内容。文件边收边交给工具，它像网页上传一样调用接口，
+   * 格式、大小和时长都由那个接口核对。
+   */
+  door.addContentTypeParser(
+    'application/octet-stream',
+    { bodyLimit: BODY_MAX_BYTES + MUSIC_LIMITS.maxBytes },
+    (_request, body, done) => done(null, body),
+  );
+  door.post('/tools/:name/file', async (request) => {
+    const { name } = paramsSchema.parse(request.params);
+    if (!(request.body instanceof Readable)) {
+      throw new ApiError(400, 'invalid_input', '没有收到文件');
+    }
+    const { head, content, drain } = await splitHead(request.body);
+    try {
+      const { sessionId, callId, input, file } = fileCallSchema.parse(JSON.parse(head));
+      return await agent.runTool(sessionId, {
+        ...{ callId, name, input },
+        file: { ...file, content },
+      });
+    } finally {
+      // 没有用上的也收完。对方还在写时就回答，它会当成断开了。
+      await drain();
+    }
+  });
   door.setNotFoundHandler(() => {
     throw new ApiError(404, 'not_found', '没有这个地址');
   });
@@ -74,6 +107,36 @@ export async function openDoor({
   await door.listen({ path });
   await chmod(path, 0o600);
   return { close: () => door.close() };
+}
+
+/** 把第一行和后面的内容分开。 */
+async function splitHead(body: Readable) {
+  const chunks: AsyncIterator<Buffer> = body[Symbol.asyncIterator]();
+  let head = Buffer.alloc(0);
+  let end = -1;
+  while (end === -1) {
+    const { value, done } = await chunks.next();
+    if (done || head.length > BODY_MAX_BYTES) {
+      throw new ApiError(400, 'invalid_input', '第一行不完整，或者太长');
+    }
+    head = Buffer.concat([head, value]);
+    end = head.indexOf('\n');
+  }
+  async function* rest() {
+    yield head.subarray(end + 1);
+    for (let next = await chunks.next(); !next.done; next = await chunks.next()) yield next.value;
+  }
+  const content = Readable.from(rest(), { objectMode: false });
+  // 没有人在读的时候断开了，不能让整个服务跟着出错。
+  content.on('error', () => {});
+  const drain = async () => {
+    try {
+      while (!(await chunks.next()).done);
+    } catch {
+      // 对方已经走了。
+    }
+  };
+  return { head: head.subarray(0, end).toString(), content, drain };
 }
 
 /** 目录是自己的，别人进不去，也不是一个链接。 */
