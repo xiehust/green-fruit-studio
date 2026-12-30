@@ -1,6 +1,8 @@
+import { imageConsoleOf } from '@green-fruit/models';
 import type { ImageGeneration, ModelSettings } from '@green-fruit/shared';
 import { expect, type Page, test } from '@playwright/test';
 import { makeImage } from '../test/support/images.ts';
+import { OLD_BILL, OLD_LABELS } from '../test/support/old-bedrock.ts';
 import { checkAccessibility, THEMES } from './accessibility.ts';
 import { DISCONNECTS, FILTERED, THROTTLED } from './image-cases.ts';
 import { IMAGES, inStudio, SPEECH_KEY } from './studios.ts';
@@ -185,12 +187,14 @@ test('以前用 Bedrock 的：要重新选模型时不写价格；没结清的�
   await bar(page).getByRole('radio', { name: '2 套' }).check();
   await button(page, /^出 2 套/).click();
   await expect(thumb(page, 2)).toBeVisible(SLOW);
-  // 那个图片模型已经没有了，照它留下的样子换掉回答：一张太忙停下，一张状态不明。
-  const bill = 'https://console.aws.amazon.com/billing/home';
+  // 那个图片模型已经没有了，照它留下的样子换掉回答：一张太忙停下，一张状态不明，名称是两种写法各一个。去哪里看账单照接口的
+  // 算法来，不直接写成对的。
+  const labels = [OLD_LABELS[0], OLD_LABELS[3]];
   await page.route('**/image-generation', async (route) => {
     const state: ImageGeneration = await (await route.fetch()).json();
     const problem = '以前选的图片模型已经不能用了，请在“模型”页重新选';
-    const old = { status: 'unknown', simulated: false, costState: 'reserved', consoleUrl: bill };
+    const old = { status: 'unknown', simulated: false, costState: 'reserved' };
+    const nameOf = (index: number) => labels[index % 2] as string;
     await route.fulfill({
       json: {
         ...state,
@@ -199,6 +203,8 @@ test('以前用 Bedrock 的：要重新选模型时不写价格；没结清的�
         jobs: state.jobs.map((job, index) => ({
           ...{ ...job, ...old, isBusy: index === 0 },
           costCents: index === 0 ? 168 : 56,
+          modelLabel: nameOf(index),
+          consoleUrl: imageConsoleOf(nameOf(index)),
         })),
       },
     });
@@ -209,7 +215,7 @@ test('以前用 Bedrock 的：要重新选模型时不写价格；没结清的�
   await expect(bar(page)).not.toContainText('模拟');
   for (const name of ['供应商太忙，等你决定', '处理状态不明']) {
     const link = page.getByRole('region', { name }).getByRole('link', { name: /看账单$/ });
-    await expect(link).toHaveAttribute('href', bill);
+    await expect(link).toHaveAttribute('href', OLD_BILL);
   }
   await expect(page.getByRole('region', { name: '供应商太忙，等你决定' })).toContainText('1.68 元');
 });

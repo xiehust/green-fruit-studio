@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { chooseImages, imageClient, MANUAL } from '../../../test/support/image-settings.ts';
 import { makeImage } from '../../../test/support/images.ts';
 import { imageError, type Minimax, startMinimax } from '../../../test/support/minimax.ts';
-import { addOldBedrock, OLD_LABEL } from '../../../test/support/old-bedrock.ts';
+import { addOldBedrock, OLD_BILL, OLD_LABELS } from '../../../test/support/old-bedrock.ts';
 import { scriptClient } from '../../../test/support/script-client.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { startTextProvider, type TextProvider } from '../../../test/support/text-provider.ts';
@@ -342,16 +342,21 @@ test('以前用 Bedrock 的：请主人重新选，图和花费都在，没做�
   expect((await images.tryGenerate()).statusCode).toBe(409);
   // 出好的图能看、能放进图位，也看得到当时的英文和去哪里核对。
   expect(before.candidates).toMatchObject([
-    { costCents: 56, prompt: 'young woman', avoid: 'belt', modelLabel: OLD_LABEL },
+    { costCents: 56, prompt: 'young woman', avoid: 'belt', modelLabel: OLD_LABELS[0] },
   ]);
   expect(before.draft.manual).toBeNull();
   expect((await images.tryPlace(old.done, [{ purpose: 'front' }])).statusCode).toBe(200);
-  expect((await me.readJob(old.done)).consoleUrl).toContain('aws.amazon.com');
+  for (const [index, id] of [old.done, ...old.queued].entries()) {
+    const { modelLabel, consoleUrl } = await me.readJob(id);
+    expect([modelLabel, consoleUrl]).toEqual([OLD_LABELS[Math.max(0, index - 1)], OLD_BILL]);
+  }
 
   start();
-  expect(await wait({ id: old.queued }, 'failed')).toMatchObject({
-    ...{ costState: 'released', problem: expect.stringContaining('已经不能用了') },
-  });
+  for (const id of old.queued) {
+    expect(await wait({ id }, 'failed')).toMatchObject({
+      ...{ costState: 'released', problem: expect.stringContaining('已经不能用了') },
+    });
+  }
   // 等着整理英文的，和它一起结束。
   expect(await wait({ id: old.writing }, 'failed')).toMatchObject({ costState: 'released' });
   expect(await wait({ id: old.waiting }, 'failed')).toMatchObject({
@@ -359,7 +364,7 @@ test('以前用 Bedrock 的：请主人重新选，图和花费都在，没做�
   });
   // 太忙停下的，照旧由人决定按不按扣费记。
   expect(await me.readJob(old.busy)).toMatchObject({
-    ...{ isBusy: true, costCents: 168, consoleUrl: expect.stringContaining('aws.amazon.com') },
+    ...{ isBusy: true, costCents: 168, consoleUrl: OLD_BILL },
   });
   await me.post(`/api/jobs/${old.busy}/resolve`, { action: 'charged' });
   const { budget } = await images.read();

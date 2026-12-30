@@ -71,8 +71,11 @@ export const SIMULATED_IMAGE_MODEL: ImageModel = {
 export const IMAGE_MODELS: readonly ImageModel[] = [minimaxImage('cn')];
 /** 有几个站点的，各站点的写法不一样，都在这里。 */
 const EVERY_IMAGE_MODEL = [...IMAGE_MODELS, minimaxImage('intl')];
-/** 以前用 Bedrock 上的 Stability 出过图。已经不能选，做过的任务还要写明去哪里核对。 */
-const isOldStability = (label: string) => label.startsWith('Stability 图片服务');
+/**
+ * 以前用 Bedrock 上的 Stability 出过图。已经不能选，做过的任务还要写明去哪里核对。名字前后有过两种写法，例如
+ * “Stability Style Guide”和“Stability 图片服务（Style Guide）”，存进任务的都在 test/support/old-bedrock.ts 里。
+ */
+const isOldStability = (label: string) => label.startsWith('Stability ');
 const AWS_BILLING = 'https://console.aws.amazon.com/billing/home';
 /** 图片任务记的是具体的接口叫什么，由它找到去哪里核对扣费。 */
 export const imageConsoleOf = (label: string): string | null =>

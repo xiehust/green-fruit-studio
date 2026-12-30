@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import { OLD_BILL, OLD_LABELS } from '../../../test/support/old-bedrock.ts';
 import {
   describeBasis,
   editPrompt,
@@ -76,9 +77,11 @@ test('换了站点不用重新选，名字和去哪里核对跟着站点', () =>
   expect(intl?.label).toBe('MiniMax-H3-Image（国际站）');
   expect(imageConsoleOf(intl?.label ?? '')).toContain('minimax.io');
   expect(imageConsoleOf('MiniMax-H3-Image')).toContain('minimax.cn');
-  // 以前用 Bedrock 出的，还要写明去哪里核对。
+});
+
+test.each(OLD_LABELS)('以前用 Bedrock 出的“%s”，已经不能选，还要写明去哪里核对', (label) => {
   expect(findImageModel('bedrock:stability')).toBeUndefined();
-  expect(imageConsoleOf('Stability 图片服务（Style Guide）')).toContain('aws.amazon.com');
+  expect(imageConsoleOf(label)).toBe(OLD_BILL);
 });
 
 test('自己改过的中文，只查有没有要求像真人', () => {
