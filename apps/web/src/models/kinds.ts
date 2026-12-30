@@ -14,15 +14,16 @@ import {
 } from '@green-fruit/shared';
 
 /**
- * 模型的类别，也是模型页的几个标签和地址。要加一类，例如配音：在这里加上，写明哪些供应商能提供，
+ * 模型的类别，也是模型页的几个标签和地址。要加一类：在这里加上，写明哪些供应商能提供，
  * 再给 PurposeCards 和 ProviderSection 加上它的卡片和表格。
  */
-export const MODEL_KINDS = ['text', 'image', 'video'] as const;
+export const MODEL_KINDS = ['text', 'image', 'video', 'speech'] as const;
 export type ModelKind = (typeof MODEL_KINDS)[number];
 export const KIND_LABELS: Record<ModelKind, string> = {
   text: '语言',
   image: '图片',
   video: '视频',
+  speech: '配音',
 };
 export const isModelKind = (value: string | undefined): value is ModelKind =>
   (MODEL_KINDS as readonly (string | undefined)[]).includes(value);
@@ -35,6 +36,7 @@ export function kindsOf(protocol: Protocol, { imageModels }: ImageModels): Model
     text: (TEXT_PROTOCOLS as readonly string[]).includes(protocol),
     image: imageModels.some((model) => model.protocol === protocol),
     video: isVideoProtocol(protocol),
+    speech: protocol === 'minimax',
   };
   return MODEL_KINDS.filter((kind) => offers[kind]);
 }
@@ -76,6 +78,10 @@ function troubleOf(settings: ModelSettings, { purpose, modelId, image }: Purpose
 
 /** 这一类里最要紧的一种情况，写在标签上，在别的类里也看得见。 */
 export function troubleIn(settings: ModelSettings, kind: ModelKind): Trouble {
+  if (kind === 'speech') {
+    const provider = speechProvider(settings);
+    return !provider ? 'simulated' : isSpeechBroken(provider) ? 'broken' : null;
+  }
   const model = defaultVideoModel(settings);
   const all =
     kind === 'video'
@@ -85,6 +91,12 @@ export function troubleIn(settings: ModelSettings, kind: ModelKind): Trouble {
           .map((one) => troubleOf(settings, one));
   return all.includes('broken') ? 'broken' : all.includes('simulated') ? 'simulated' : null;
 }
+
+/** 真的配音用哪个供应商。整个 studio 只有一个。 */
+export const speechProvider = ({ providers }: Pick<ModelSettings, 'providers'>) =>
+  providers.find(({ protocol }) => protocol === 'minimax');
+export const isSpeechBroken = ({ disabledAt, key }: Provider) =>
+  disabledAt !== null || key?.usable !== true;
 
 export const defaultVideoModel = ({ videoModels, videoDefault }: ModelSettings) =>
   videoModels.find(({ id }) => id === videoDefault.videoModel);
@@ -115,6 +127,9 @@ export function usesOf(settings: ModelSettings, provider: Provider, modelId?: st
     chosen: chosen.map(({ purpose }) => PURPOSE_LABELS[purpose]),
     others: followers.map(({ purpose }) => PURPOSE_LABELS[purpose]),
   };
+  if (provider.protocol === 'minimax' && settings.speech.characters > 0) {
+    uses.others.push(`${settings.speech.characters} 个角色的配音`);
+  }
   if (modelId || !isVideoProtocol(provider.protocol)) return uses;
   const own = settings.videoModels
     .filter(({ protocol }) => protocol === provider.protocol)

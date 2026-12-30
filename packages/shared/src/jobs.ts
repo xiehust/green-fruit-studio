@@ -524,6 +524,10 @@ export interface LineSpeech {
   cents: number;
   /** 按现在的音色再生成，是模拟的还是真的花钱。 */
   simulated: boolean;
+  /** 现在的音色。还没有选，或者已经不在列表里时为 null。 */
+  voice: { id: string; name: string } | null;
+  /** 真的花钱时怎么算的，例如“3.5 元一万字符”。模拟的为空。 */
+  priceNote: string;
   /** 不能生成的原因。 */
   problem: string | null;
   fingerprint: string;

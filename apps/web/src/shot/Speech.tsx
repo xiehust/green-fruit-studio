@@ -1,13 +1,15 @@
 import type { Line, LineSpeech, Scenario, Take } from '@green-fruit/shared';
 import { needsPerson, SPEECH_SCENARIOS } from '@green-fruit/shared';
-import { Check, History, Mic, RefreshCw, Upload } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import { Check, History, Mic, RefreshCw, Upload, Wallet } from 'lucide-react';
+import { type ComponentProps, type ReactNode, useState } from 'react';
 import { Link } from 'react-router';
 import { BudgetMissing } from '../BudgetSummary.tsx';
 import { FreshnessNotice } from '../FreshnessNotice.tsx';
+import { useRealModelConfirm } from '../generate/useRealModelConfirm.ts';
 import { JumpButton } from '../JumpButton.tsx';
 import { formatPrice, formatYuan } from '../money.ts';
 import { expiredCandidate } from '../NextSteps.tsx';
+import type { Offer } from '../PriceHold.tsx';
 import { Problem } from '../Problems.tsx';
 import { ScenarioSelect } from '../ScenarioSelect.tsx';
 import { describeSelection, SelectButton } from '../SelectButton.tsx';
@@ -29,7 +31,8 @@ export interface SpeechRow {
 
 /** 这个镜头的配音：每句的情况，以及提交。上面每一句和下面的按钮共用同一次提交。 */
 export function useSpeech() {
-  const { shot, characters, jobs, unsaved, stale, read } = useShot();
+  const { shot, characters, jobs, unsaved, stale, read, speechQuoted } = useShot();
+  const confirmReal = useRealModelConfirm(shot.work.id, jobs?.budget.limitCents ?? null);
   const [scenario, setScenario] = useState<Scenario>('success');
   const {
     submit,
@@ -44,17 +47,25 @@ export function useSpeech() {
     const name = characters.find((one) => one.id === line.characterId)?.name ?? '';
     return speech ? [{ line, speech, name }] : [];
   });
-  const speak = (chosen: readonly SpeechRow[]) =>
-    submit(
+  async function speak(chosen: readonly SpeechRow[]) {
+    const { real } = priceOf(chosen);
+    const pay = `花 ${formatYuan(real)} 配音`;
+    const model = { label: '真的音色', simulated: !isReal(chosen) };
+    const agree = await confirmReal(model, { risks: '', confirm: pay });
+    if (!agree) return;
+    agree.remember();
+    await submit(
       {
         scenario,
         lines: chosen.map(({ speech: { lineId, fingerprint } }) => ({ lineId, fingerprint })),
       },
-      { what: `${chosen.length} 句配音，${priceOf(chosen)}`, isReal: false },
+      { what: `${chosen.length} 句配音，${describePrice(chosen)}`, isReal: isReal(chosen) },
     );
+  }
   return {
     rows,
     speak,
+    offer: offerOf(rows, busy ? null : speechQuoted),
     blocked: busy || isUnclear || unsaved || stale !== '' || noBudget,
     busy,
     problem,
@@ -66,17 +77,87 @@ export function useSpeech() {
 }
 export type Speech = ReturnType<typeof useSpeech>;
 
-const priceOf = (rows: readonly SpeechRow[]) =>
-  formatPrice(
-    rows.reduce((sum, { speech }) => sum + speech.cents, 0),
-    true,
+const isReal = (rows: readonly SpeechRow[]) => rows.some(({ speech }) => !speech.simulated);
+
+/** 真的花钱的，和模拟的，各多少分。一个镜头里可能两种都有。 */
+function priceOf(rows: readonly SpeechRow[]) {
+  const sum = (simulated: boolean) =>
+    rows
+      .filter(({ speech }) => speech.simulated === simulated)
+      .reduce((total, { speech }) => total + speech.cents, 0);
+  return { real: sum(false), simulated: sum(true) };
+}
+
+function describePrice(rows: readonly SpeechRow[]): string {
+  const { real, simulated } = priceOf(rows);
+  if (!isReal(rows)) return formatPrice(simulated, true);
+  const count = rows.filter(({ speech }) => speech.simulated).length;
+  return `${formatYuan(real)}${count > 0 ? `，另有 ${count} 句是模拟的` : ''}`;
+}
+
+/**
+ * 这个镜头全部真的配音，现在各多少钱。每句的“重做”和下面的“生成”共用这一份：任何一句的价格不是人自己改出来的，
+ * 就一起停住。已经配好的也算，这样刚交上去、做好了都不算变。
+ */
+function offerOf(rows: readonly SpeechRow[], quoted: number | null): Offer {
+  const real = rows.filter(({ speech }) => !speech.simulated);
+  return {
+    text:
+      quoted === null
+        ? null
+        : real.length > 0
+          ? `${real.length} 句真的配音，全做一遍 ${formatYuan(priceOf(real).real)}`
+          : '没有要花钱的配音',
+    items: real.map(({ line, speech }) => [line.id, speech.voice?.id, speech.cents]),
+    isReal: real.length > 0,
+    // 音色在角色的页面选，不在这里。
+    isPicked: false,
+    choice: String(quoted),
+    facts: Object.fromEntries(
+      real.flatMap(({ line, speech, name }) => [
+        [
+          `${line.id} voice`,
+          { name: `${name}的音色`, value: speech.voice?.name ?? '', basis: speech.voice?.id ?? '' },
+        ],
+        [`${line.id} price`, { name: `${name}的配音单价`, value: speech.priceNote }],
+      ]),
+    ),
+  };
+}
+
+/** 会真的花钱的用付费的按钮，写清金额。 */
+function SpeechButton({
+  rows,
+  speech,
+  text,
+  plain,
+  ...props
+}: {
+  rows: readonly SpeechRow[];
+  speech: Speech;
+  /** 做什么，例如“重做”。 */
+  text: string;
+  /** 模拟的怎样写。 */
+  plain: string;
+} & Partial<Pick<ComponentProps<typeof Button>, 'size' | 'icon' | 'variant'>>) {
+  const real = isReal(rows);
+  return (
+    <Button
+      {...props}
+      {...(real ? { variant: 'paid', icon: Wallet } : {})}
+      disabled={speech.blocked}
+      onClick={() => void speech.speak(rows)}
+    >
+      {real ? `花 ${describePrice(rows)}，${text}` : plain}
+    </Button>
   );
+}
 
 /** 台词下面：一起生成、规则和提醒。 */
 export function SpeechFooter({ speech }: { speech: Speech }) {
   const { shot } = useShot();
   const jobs = useJobs();
-  const { rows, speak, blocked, busy, problem, unconfirmed, noBudget } = speech;
+  const { rows, busy, problem, unconfirmed, noBudget } = speech;
   const ready = rows.filter((row) => !row.speech.pending && !row.speech.problem);
   const missing = ready.filter((row) => row.speech.takes.length === 0);
   // 过期的在各自的提示里重做。有好几句时，才多给一个一起重做的。
@@ -95,29 +176,45 @@ export function SpeechFooter({ speech }: { speech: Speech }) {
       <UnconfirmedNotice unconfirmed={unconfirmed} busy={busy} />
       <div className="actions submit">
         {missing.length > 0 && (
-          <Button
+          <SpeechButton
+            rows={missing}
+            speech={speech}
             variant="primary"
             icon={Mic}
-            disabled={blocked}
-            onClick={() => void speak(missing)}
-          >
-            生成 {missing.length} 句配音，预计 {priceOf(missing)}
-          </Button>
+            text={`生成 ${missing.length} 句配音`}
+            plain={`生成 ${missing.length} 句配音，预计 ${describePrice(missing)}`}
+          />
         )}
         {outdated.length > 1 && (
-          <Button icon={RefreshCw} disabled={blocked} onClick={() => void speak(outdated)}>
-            都有影响，{outdated.length} 句一起重做，预计 {priceOf(outdated)}
-          </Button>
+          <SpeechButton
+            rows={outdated}
+            speech={speech}
+            icon={RefreshCw}
+            text={`都有影响，${outdated.length} 句一起重做`}
+            plain={`都有影响，${outdated.length} 句一起重做，预计 ${describePrice(outdated)}`}
+          />
         )}
-        <ScenarioSelect
-          options={SPEECH_SCENARIOS}
-          value={speech.scenario}
-          onChange={speech.setScenario}
-        />
+        {rows.some((row) => row.speech.simulated) && (
+          <ScenarioSelect
+            options={SPEECH_SCENARIOS}
+            value={speech.scenario}
+            onChange={speech.setScenario}
+          />
+        )}
       </div>
-      <p className="muted">
-        生成的是模拟配音：时长按字数算，声音是起伏的单音，不是说话。语气只写进视频提示词，不影响配音。
-      </p>
+      {isReal(rows) && (
+        <p className="muted">
+          真的声音由 MiniMax 生成，会真的花钱：
+          {rows.find((row) => !row.speech.simulated)?.speech.priceNote}
+          ，不足一分按一分算。还在排队的能取消，发出去之后不能。情绪由它照台词自己配，语气只写进视频提示词。
+        </p>
+      )}
+      {rows.some((row) => row.speech.simulated) && (
+        <p className="muted">
+          {isReal(rows) ? '用模拟音色的几句' : '生成的'}
+          是模拟配音：时长按字数算，声音是起伏的单音，不是说话。语气只写进视频提示词，不影响配音。想要真的声音，到角色的页面换一个音色。
+        </p>
+      )}
       <RecordingRules />
     </div>
   );
@@ -163,14 +260,14 @@ export function LineSpeechView({
         redo={(label) =>
           !speech.pending &&
           !speech.problem && (
-            <Button
+            <SpeechButton
+              rows={[{ line, speech, name }]}
+              speech={all}
               size="small"
               icon={RefreshCw}
-              disabled={all.blocked}
-              onClick={() => void all.speak([{ line, speech, name }])}
-            >
-              {label}（{formatYuan(speech.cents)}）
-            </Button>
+              text={label}
+              plain={`${label}（${formatYuan(speech.cents)}）`}
+            />
           )
         }
       />

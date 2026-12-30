@@ -1,6 +1,7 @@
 import type { Database } from '@green-fruit/db';
 import {
   isMinimaxVoice,
+  MINIMAX,
   MINIMAX_VOICES,
   type MinimaxVoice,
   minimaxSpeech,
@@ -14,6 +15,8 @@ import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   type JobStatus,
   MINIMAX_SITE_LABELS,
+  MINIMAX_SITES,
+  type SpeechModelOption,
   type Voice,
   type VoiceGroup,
   type VoiceSample,
@@ -21,7 +24,8 @@ import {
 import { type Kysely, sql } from 'kysely';
 import { fingerprintOf } from './freshness.ts';
 
-type ListedVoice = Omit<Voice, 'problem' | 'sample'> & Partial<Pick<MinimaxVoice, 'sites'>>;
+type ListedVoice = Omit<Voice, 'problem' | 'sample' | 'priceNote'> &
+  Partial<Pick<MinimaxVoice, 'sites'>>;
 
 const simulated = (id: string, name: string, description: string, group: VoiceGroup) => ({
   ...{ id: `simulated:${id}`, name, description, group },
@@ -87,57 +91,93 @@ export async function readVoices(db: Kysely<Database>, runtime: ModelRuntime): P
     ({ sites }) => !sites || (access.provider !== null && sites.includes(access.site)),
   ).map(({ sites: _, ...voice }) => ({
     ...voice,
+    priceNote: voice.simulated ? '' : MINIMAX[access.site].speechPriceNote,
     // 站点没有的上面已经去掉了。
     problem: voice.simulated ? null : access.problem,
     sample: voice.simulated ? null : describeSample(voice.id, access, samples.get(voice.id)),
   }));
 }
 
-type Made = Pick<VoiceSample, 'result' | 'pending'>;
+/** 模型页上写的资料，两个站点各一份。 */
+export const SPEECH_MODELS: SpeechModelOption[] = MINIMAX_SITES.map((site) => ({
+  ...{ protocol: 'minimax', site, label: minimaxSpeech(site).label },
+  priceNote: MINIMAX[site].speechPriceNote,
+  requestsPerMinute: MINIMAX[site].requestsPerMinute,
+  voices: MINIMAX_VOICES.filter(({ sites }) => sites.includes(site)).length,
+}));
 
-/** 每个音色做好的试听，和还没有结果的那一次。 */
+/** 有几个使用中的角色选了真的音色。 */
+export async function countRealVoices(db: Kysely<Database>): Promise<number> {
+  const { rows } = await sql<{ count: number }>`
+    select count(*)::int as count from characters
+    where starts_with(voice_id, ${toVoiceId('')}) and disabled_at is null`.execute(db);
+  return rows[0]?.count ?? 0;
+}
+
+type Made = Pick<VoiceSample, 'result' | 'pending' | 'problem'>;
+
+/** 每个音色做好的试听，还没有结果的那一次，和最近一次没有做成的原因。 */
 async function readSamples(db: Kysely<Database>): Promise<Map<string, Made>> {
   const { rows } = await sql<{
     id: string;
+    request_id: string;
     work_id: string;
+    problem: string;
     status: JobStatus;
     voice_id: string;
     media_id: string | null;
     duration_ms: number | null;
   }>`
-    select distinct on (voice_id, is_done) jobs.id, jobs.work_id, jobs.status, voice_id,
+    select distinct on (voice_id, state) jobs.id, jobs.request_id, jobs.work_id, jobs.problem,
+      jobs.status, voice_id,
       media.id as media_id, media.duration_ms
     from jobs
       cross join lateral (
-        select jobs.input ->> 'voiceId' as voice_id, jobs.status = 'succeeded' as is_done) as own
+        select jobs.input ->> 'voiceId' as voice_id, 
+          case jobs.status when 'succeeded' then 1 when 'failed' then 2 else 0 end as state) as own
       left join job_files as file on file.job_id = jobs.id and file.role = 'result'
       left join media_files as media on media.id = file.media_id
-    where jobs.kind = 'voice_sample' and jobs.status not in ('failed', 'cancelled')
-    order by voice_id, is_done, jobs.created_at desc, jobs.id desc`.execute(db);
+    where jobs.kind = 'voice_sample' and jobs.status <> 'cancelled'
+    order by voice_id, state, jobs.created_at desc, jobs.id desc`.execute(db);
   const samples = new Map<string, Made>();
   for (const row of rows) {
-    const made = samples.get(row.voice_id) ?? { result: null, pending: null };
-    if (row.status !== 'succeeded') {
-      made.pending = { jobId: row.id, workId: row.work_id, status: row.status };
-    } else if (row.media_id) {
-      made.result = { mediaId: row.media_id, durationMs: row.duration_ms ?? 0 };
+    const made = samples.get(row.voice_id) ?? NOT_MADE;
+    const { request_id: requestId, status } = row;
+    // 按做到哪里排好了：还没有结果的在最前，没有做成的在最后。
+    if (status === 'failed') {
+      if (!made.result && !made.pending)
+        samples.set(row.voice_id, { ...made, problem: row.problem });
+      continue;
     }
-    samples.set(row.voice_id, made);
+    if (status !== 'succeeded') {
+      samples.set(row.voice_id, {
+        ...made,
+        pending: { jobId: row.id, workId: row.work_id, status, requestId },
+      });
+    } else if (row.media_id) {
+      const { media_id: mediaId, duration_ms: durationMs } = row;
+      samples.set(row.voice_id, {
+        ...made,
+        result: { mediaId, durationMs: durationMs ?? 0, requestId },
+      });
+    }
   }
   return samples;
 }
 
+const NOT_MADE: Made = { result: null, pending: null, problem: '' };
+
 function describeSample(
   voiceId: string,
   { site, problem }: MinimaxAccess,
-  { result, pending }: Made = { result: null, pending: null },
+  { result, pending, problem: lastProblem }: Made = NOT_MADE,
 ): VoiceSample {
   const model = minimaxSpeech(site);
   const cents = model.cents(model.characters(SAMPLE_TEXT));
   // 做好过的不用再做，正在做的等它。
   const canMake = !problem && !result && !pending;
   return {
-    ...{ result, pending, cents },
+    ...{ result, pending, problem: lastProblem, cents },
     fingerprint: canMake
       ? fingerprintOf(['voice_sample', voiceId, model.model, site, SAMPLE_TEXT, cents])
       : null,

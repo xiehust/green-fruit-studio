@@ -483,12 +483,13 @@ function Footer({
   const confirm = useConfirm();
   const confirmReal = useRealModelConfirm(workId, budget.limitCents);
   const isReal = real.cents > 0;
+  const chosen = quote.items.filter(({ included }) => included);
+  const hasRealSpeech = chosen.some(({ speech }) => (speech?.real.lines ?? 0) > 0);
   /** 真的生成的全部用自己部署的模型。 */
   const isFree =
     real.jobs > 0 &&
-    quote.items.every(
-      ({ included, video }) => !included || !video || video.simulated || video.free,
-    );
+    !hasRealSpeech &&
+    chosen.every(({ video }) => !video || video.simulated || video.free);
   const isShort = [simulated, real].some(
     ({ leftCents, cents }) => cents > 0 && (leftCents ?? 0) < 0,
   );
@@ -500,7 +501,6 @@ function Footer({
   ]
     .filter(Boolean)
     .join('，另有 ');
-  const chosen = quote.items.filter(({ included }) => included);
   const edited = useEdited(quote.basis, chosen);
   const offer: Offer = {
     // 没有要做的时，不算看过一个价格。
@@ -509,8 +509,10 @@ function Footer({
     isReal,
     choice: JSON.stringify(options),
     // 第一步带过来的不算，那时多半还是模拟的。
+    // 真的配音由角色的音色决定，也不是在这里选的。
     isPicked:
       isModelPicked &&
+      !hasRealSpeech &&
       options.videoModel != null &&
       chosen.every(({ video }) => !video || video.simulated || video.model === options.videoModel),
     facts: factsOf(quote, options),
@@ -530,7 +532,8 @@ function Footer({
       ? `有 ${warned.length} 段要注意，例如镜头 ${first.shots[0]?.number}：${first.warnings[0]?.text}。`
       : '';
     const pay = `${risks ? '仍然' : ''}花 ${formatYuan(real.cents)} 生成`;
-    const model = models.find(({ id }) => id === realItem?.video?.model);
+    const video = models.find(({ id }) => id === realItem?.video?.model);
+    const model = video ?? (hasRealSpeech ? { label: '真的音色', simulated: false } : undefined);
     const agree = await confirmReal(model, { risks, confirm: pay });
     if (!agree) return;
     if (isReal && risks && !agree.asked) {

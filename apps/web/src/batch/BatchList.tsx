@@ -1,9 +1,8 @@
 import type { BatchBlocked, BatchItem, BatchQuote } from '@green-fruit/shared';
 import { Link, useLocation } from 'react-router';
 import { batchReasonPath } from '../links.ts';
-import { formatPrice } from '../money.ts';
 import { Checkbox } from '../ui/Field.tsx';
-import { describePrice, describeWork, shotsLabel } from './words.ts';
+import { describeCents, describePrice, describeWork, shotsLabel } from './words.ts';
 
 /** 逐段列出要做什么、多少钱，可以勾掉；不能做的另外列，写明原因和去哪里处理。 */
 export function BatchList({
@@ -51,15 +50,13 @@ export function BatchList({
                       {warning.text}
                       {warning.speechShotId && (
                         <>
-                          。<Link to={`/shots/${warning.speechShotId}#speech`}>去补录音</Link>
+                          。<Link to={`/shots/${warning.speechShotId}#speech`}>去补上真的声音</Link>
                         </>
                       )}
                     </p>
                   ))}
                 </div>
-                <span className="nowrap">
-                  {formatPrice(item.cents, isSimulated(item), isFree(item))}
-                </span>
+                <span className="nowrap">{describeCents(item)}</span>
               </li>
             ))}
           </ul>
@@ -86,9 +83,6 @@ export function BatchList({
   );
 }
 
-const isSimulated = ({ speech, video }: BatchItem) => video?.simulated ?? speech?.real.lines === 0;
-/** 配音也要做的，写配音的钱。 */
-const isFree = ({ speech, video }: BatchItem) => video?.free === true && !speech?.cents;
 const priceNote = ({ modelLabel, modeLabel, priceNote: note }: NonNullable<BatchItem['video']>) =>
   `${modelLabel}（${modeLabel}）：${note}`;
 

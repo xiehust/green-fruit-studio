@@ -37,9 +37,16 @@ export const AGENT = studioAt('agent', 90);
 /** 只有这个用户能进的目录，由 server.ts 建好。 */
 export const AGENT_DOOR = join(tmpdir(), `gf-e2e-door-${port}`);
 export const AGENT_SOCKET = join(AGENT_DOOR, 'agent.sock');
+/** 从还没有配音供应商开始，添加之后用真的音色，见 speech.test.ts。 */
+export const SPEECH = studioAt('speech', 100);
+export const SPEECH_PROVIDER_PORT = port + 101;
+export const SPEECH_KEY = 'sk-minimax-e2e-only-7f3a';
 /** 网页不用登录的一套。 */
-export const OPEN = studioAt('no_sign_in', 100);
-export const STUDIOS = [MAIN, MODELS, SPLITTING, HOME, IMAGES, PICKING, SELF_HOSTED, AGENT, OPEN];
+export const OPEN = studioAt('no_sign_in', 110);
+export const STUDIOS = [
+  ...[MAIN, MODELS, SPLITTING, HOME, IMAGES],
+  ...[PICKING, SELF_HOSTED, AGENT, SPEECH, OPEN],
+];
 
 /** 测试文件用 test.use(inStudio(MODELS)) 换到另一套。 */
 export const inStudio = ({ url, session }: (typeof STUDIOS)[number]) => ({

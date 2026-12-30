@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createPool } from '@green-fruit/db';
+import { startMinimax } from '../test/support/minimax.ts';
 import { postgresEnv, startPostgres } from '../test/support/postgres.ts';
 import { startImageProvider } from './image-provider.ts';
 import { startE2eSandAi } from './sand-ai.ts';
@@ -18,6 +19,8 @@ import {
   MAIN,
   OPEN,
   PICKING,
+  SPEECH_KEY,
+  SPEECH_PROVIDER_PORT,
   SPLITTING_PROVIDER_PORT,
   STUDIOS,
 } from './studios.ts';
@@ -37,6 +40,7 @@ const { connection, stop } = await startPostgres();
 const sandAi = await startE2eSandAi();
 const stopTextProviders = await startTextProviders();
 const imageProvider = await startImageProvider();
+const minimax = await startMinimax({ site: 'cn', key: SPEECH_KEY, port: SPEECH_PROVIDER_PORT });
 const mediaRoot = await mkdtemp(join(tmpdir(), 'green-fruit-media-'));
 
 // 上次被强行中断时可能留下。
@@ -54,7 +58,11 @@ const envOf = ({ name, port }: Studio): NodeJS.ProcessEnv & { MEDIA_DIR: string 
   SIMULATED_STEP_MS: '1000',
   SECRETS_KEY: randomBytes(32).toString('hex'),
   ...sandAi.env,
-  MODEL_ALLOWED_HOSTS: `${allowedHosts()},127.0.0.1:${SPLITTING_PROVIDER_PORT},${sandAi.host}`,
+  ...minimax.env,
+  MODEL_ALLOWED_HOSTS: [
+    ...[allowedHosts(), `127.0.0.1:${SPLITTING_PROVIDER_PORT}`],
+    ...[sandAi.host, minimax.env.MODEL_ALLOWED_HOSTS],
+  ].join(','),
   E2E_PORT: process.env.E2E_PORT,
   // 自部署的查得快一些，没有进展时也不用等平常那么久。
   SELF_HOSTED_POLL_MS: '300',
@@ -123,6 +131,7 @@ try {
   await sandAi.stop();
   await stopTextProviders();
   await imageProvider.stop();
+  await minimax.stop();
   await rm(mediaRoot, { recursive: true });
   await rm(AGENT_DOOR, { recursive: true, force: true });
 }

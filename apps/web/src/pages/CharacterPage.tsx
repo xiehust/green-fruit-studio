@@ -1,4 +1,4 @@
-import { ALIAS_SEPARATORS, type Character, type Voice } from '@green-fruit/shared';
+import { ACTIVE_STATUSES, ALIAS_SEPARATORS, type Character, type Voice } from '@green-fruit/shared';
 import { Plus, Shirt } from 'lucide-react';
 import { useEffect } from 'react';
 import { Link, useParams } from 'react-router';
@@ -15,11 +15,12 @@ import { ButtonLink } from '../ui/Button.tsx';
 import { EmptyState } from '../ui/EmptyState.tsx';
 import { Checkbox, TextField } from '../ui/Field.tsx';
 import { PanelHeader } from '../ui/Panel.tsx';
-import { Select } from '../ui/Select.tsx';
-import { changesInWork, useKeepFresh } from '../useKeepFresh.ts';
+import { changesInWork, changesOf, useKeepFresh } from '../useKeepFresh.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
+import { usePolling } from '../usePolling.ts';
 import { sameContent, useVersionedForm } from '../useVersionedForm.ts';
+import { VoiceField, voiceName } from '../voices/VoiceField.tsx';
 import { SettingTile } from './SettingsPage.tsx';
 
 export function CharacterPage() {
@@ -81,7 +82,22 @@ function toChanges(form: CharacterForm, saved: Character) {
   return { changes: Object.fromEntries(changed) };
 }
 
-function CharacterEditor({ loaded, voices }: { loaded: Character; voices: Voice[] }) {
+/** 能选的音色和试听。供应商改了、正在做的试听好了，都会变。 */
+function useVoices(loaded: Voice[]) {
+  const voices = useLatest(loaded, '/api/voices');
+  // 等人处理的不会自己变，在“生成记录”里处理完回来时会再读。
+  const isMaking = voices.latest.some(
+    ({ sample }) => sample?.pending && ACTIVE_STATUSES.includes(sample.pending.status),
+  );
+  usePolling(isMaking ? 'busy' : null, voices.refresh);
+  // 试听可能是在别的作品里点的，所以不看是哪一部。
+  const affects = changesOf('models', ...(isMaking ? (['jobs'] as const) : []));
+  useKeepFresh(voices.read, affects, { loaded });
+  return voices;
+}
+
+function CharacterEditor({ loaded, voices: list }: { loaded: Character; voices: Voice[] }) {
+  const voices = useVoices(list);
   const url = `/api/characters/${loaded.id}`;
   useEnterWork(loaded.work.id);
   // 称呼、外貌和音色以表单为准，造型和有没有停用以这里为准。
@@ -105,13 +121,6 @@ function CharacterEditor({ loaded, voices }: { loaded: Character; voices: Voice[
       renaming === renamed ? form.aliases : withAlias(form.aliases, saved.name, renaming);
     edit({ ...form, ...fields, aliases });
   }
-  const voiceName = (id: string | null) => {
-    if (!id) return '暂不选';
-    return voices.find((voice) => voice.id === id)?.name ?? '原来的音色已不在列表里，请重新选择';
-  };
-
-  const listed = voices.some((voice) => voice.id === form.voiceId);
-
   return (
     <Workspace
       title={saved.name}
@@ -148,32 +157,22 @@ function CharacterEditor({ loaded, voices }: { loaded: Character; voices: Voice[
               hint="写镜头时，别名和称呼一样会认成这个角色。"
             />
             <ShortNameHint names={splitAliases(form.aliases)} />
-            <Select
-              label="音色"
+            <VoiceField
+              workId={loaded.work.id}
+              voices={voices.latest}
               value={form.voiceId}
-              options={[
-                { value: '', label: '暂不选' },
-                ...(form.voiceId && !listed
-                  ? [{ value: form.voiceId, label: voiceName(form.voiceId) }]
-                  : []),
-                ...voices.map((voice) => ({
-                  value: voice.id,
-                  label: `${voice.simulated ? '［模拟］' : ''}${voice.name}：${voice.description}`,
-                })),
-              ]}
               onChange={(voiceId) => edit({ ...form, voiceId })}
-              hint={
-                voices.some((voice) => voice.simulated) &&
-                '标有“模拟”的音色只用来走通流程：能听出是不同的人，但只是起伏的单音，不是说话。换音色后，已有的配音要重做。'
-              }
+              read={voices.read}
+              from={`/characters/${loaded.id}`}
             />
+            <RefreshProblem problem={voices.problem} refresh={voices.refresh} />
             <SaveSection
               editor={editor}
               describe={(character) => [
                 { label: '固定称呼', value: character.name },
                 { label: '别名', value: character.aliases.join('、') },
                 { label: '关键外貌描述', value: character.appearance },
-                { label: '音色', value: voiceName(character.voiceId) },
+                { label: '音色', value: voiceName(voices.latest, character.voiceId) },
               ]}
             />
           </form>
