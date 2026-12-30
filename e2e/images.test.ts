@@ -77,6 +77,15 @@ test('模拟的：点一次就出三视图，整套放进图位，只换一格�
     'src',
     /woman-coat-long/,
   );
+  // 选了马上存下，还没有出图也在，agent 出图也用它。连着换几下，最后那一下算数。
+  await button(page, '换一个底图').click();
+  for (const name of ['裙子', '上衣和长裤', '长外套']) {
+    await page.getByRole('radio', { name }).check();
+  }
+  await page.keyboard.press('Escape');
+  await expect(button(page, /^出 3 套/)).toBeEnabled();
+  await page.reload();
+  await expect(bar(page)).toContainText(/长外套，长发你选的底图/);
   // 大约一半能直接用，所以默认多出几套来挑。
   await expect(button(page, '出 3 套，预计 0.66 元（模拟，没有花钱）')).toBeEnabled();
   await bar(page).getByRole('radio', { name: '2 套' }).check();
@@ -376,7 +385,7 @@ test.describe('用真实的模型', () => {
           headers: { origin: new URL(page.url()).origin },
           data: {
             ...{ requestId: crypto.randomUUID(), fingerprint: targets[0]?.fingerprint },
-            ...{ target: 'sheet', manual: null, revise: null, sheet: null, count: 1 },
+            ...{ target: 'sheet', manual: null, revise: null, count: 1 },
           },
         });
         expect(made.status(), await made.text()).toBe(201);

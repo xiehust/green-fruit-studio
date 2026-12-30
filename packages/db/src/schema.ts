@@ -29,6 +29,7 @@ import type {
   Role,
   Scenario,
   ScriptFormat,
+  SheetChoice,
   ShotSize,
   SourceLine,
   Stall,
@@ -125,6 +126,8 @@ export interface LocationsTable {
 
 export interface LooksTable extends LocationsTable {
   character_id: Fixed<string>;
+  /** 主人选的底图。没有选过、或者改回自动的为空。 */
+  picked_sheet: ColumnType<SheetChoice | null, never, string | null>;
 }
 
 export interface MediaFilesTable {

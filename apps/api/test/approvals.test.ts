@@ -12,7 +12,7 @@ import type {
 } from '@green-fruit/shared';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { type AgentClient, connectAgent } from '../../../test/support/agent.ts';
-import { chooseImages } from '../../../test/support/image-settings.ts';
+import { chooseImages, imageClient } from '../../../test/support/image-settings.ts';
 import { addOldBedrock, OLD_BILL, OLD_LABELS } from '../../../test/support/old-bedrock.ts';
 import { overlap, slowly } from '../../../test/support/overlap.ts';
 import { type SandAi, startSandAi } from '../../../test/support/sand-ai.ts';
@@ -366,7 +366,7 @@ test('出图和镜头放在同一份里，一起批准；写明带了哪几张�
   expect(approval.what).toBe('做 1 个视频、3 张图');
   const each = targets[0].cents;
   expect(approval.items.map(({ cents }) => cents)).toEqual([250, each * 2, expect.any(Number)]);
-  expect(approval.items[1]?.how).toBe('三视图 · 2 张 · 底图：女，上衣和长裤，长发');
+  expect(approval.items[1]?.how).toBe('三视图 · 2 张 · 底图：女，上衣和长裤，长发（自动选的）');
   await approve(approval.id);
   expect(await spent()).toEqual({ jobs: 4, cents: approval.cents });
 });
@@ -379,7 +379,7 @@ test('用 MiniMax 换造型出图：批准页列出会发出去的定稿图，�
   const { items, id } = await read(said.data.approvalId);
   expect(items[0]).toMatchObject({
     cents: 32,
-    how: '三视图 · 1 张 · 参考图 2 张 · 底图：女，上衣和长裤，长发',
+    how: '三视图 · 1 张 · 参考图 2 张 · 底图：女，上衣和长裤，长发（自动选的）',
     warnings: [expect.stringContaining('会随请求发给 MiniMax（国内站）')],
   });
   const response = await me.send('GET', `/api/approvals/${id}/details`);
@@ -388,6 +388,44 @@ test('用 MiniMax 换造型出图：批准页列出会发出去的定稿图，�
     '“校服”定稿的脸部特写',
     '“校服”定稿的正面',
   ]);
+});
+
+test('主人选过底图的，agent 出图也用那一张；提了之后主人又换了，那一份就不能批准', async () => {
+  await chooseImages(me);
+  const { look } = await me.newReadyShot();
+  const images = imageClient(me, look);
+  const [coat, skirt] = [
+    { figure: 'woman', outfit: 'coat', hair: 'short' },
+    { figure: 'woman', outfit: 'skirt', hair: 'long' },
+  ];
+  await images.pickSheet(coat);
+  const quote = await agent.use('quote', { images: [{ lookId: look.id }] });
+  expect(quote.text).toContain('用的是底图：女，长外套，短发（主人选的）');
+  const propose = async () => {
+    const said = await agent.use('generate', { images: [{ lookId: look.id }], ...WORDS });
+    return said.data.approvalId as string;
+  };
+  const first = await propose();
+  expect((await read(first)).items[0]?.how).toContain('底图：女，长外套，短发（你选的）');
+
+  await images.pickSheet(skirt);
+  expect((await read(first)).changes).toEqual([
+    expect.stringMatching(/底图从“女，长外套，短发（你选的）”换成“女，裙子，长发（你选的）”$/),
+  ]);
+  expect((await tryApprove(first)).statusCode).toBe(409);
+  // 改回自动的也算换了。
+  const second = await propose();
+  await images.pickSheet(null);
+  expect((await tryApprove(second)).statusCode).toBe(409);
+  expect((await images.read()).jobs).toEqual([]);
+
+  await images.pickSheet(skirt);
+  await approve(await propose());
+  const row = await studio.db.selectFrom('jobs').select('input').executeTakeFirstOrThrow();
+  expect(row.input).toMatchObject({
+    ...{ basis: '底图：女，裙子，长发', base: { asset: 'sheets/woman-skirt-long.png' } },
+    written: { sheet: skirt, picked: true },
+  });
 });
 
 test('取消以前用 Bedrock 出的图：每一种模型名称，批准页都写明去哪里核对', async () => {

@@ -189,7 +189,7 @@ export function imageEntry(
 ): Entry {
   const [image] = images;
   if (!image) throw new Error('试做的时候没有出图');
-  const { title, basis } = image.input as Pick<ImageInput, 'title' | 'basis'>;
+  const { title, basis, written } = image.input as ImageInput;
   const details = imageDetails(image);
   return [
     {
@@ -202,8 +202,8 @@ export function imageEntry(
         IMAGE_TARGET_LABELS[target],
         `${images.length} 张`,
         ...(details.references.length > 0 ? [`参考图 ${details.references.length} 张`] : []),
-        // 底图是按描述自动选的，可能选错，主人批准之前要看得到。
-        ...(target === 'sheet' ? [basis] : []),
+        // 自动选的可能选错，主人批准之前要看得到。
+        ...(target === 'sheet' ? [`${basis}（${written.picked ? '你选的' : '自动选的'}）`] : []),
       ].join(' · '),
       consoleUrl: image.simulated ? null : imageConsoleOf(image.model_label),
       makes: { kind: 'image', count: images.length },

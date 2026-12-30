@@ -99,7 +99,7 @@ export const generateTools: Tool[] = [
             ? `${name}现在不能出图：${problem}。`
             : state.model.simulated
               ? `${name}的 ${count} 张图是模拟的，不花钱。`
-              : `${name}的 ${count} 张图会真的花钱，每张 ${yuan(target.cents)}${sheetOf(state, target) ? `，用的是${sheetOf(state, target)}。和角色对不上的话先告诉主人，他能在网页上换了底图自己出` : ''}。`,
+              : `${name}的 ${count} 张图会真的花钱，每张 ${yuan(target.cents)}${describeBase(state, target)}。`,
         ),
       ];
       const isReal =
@@ -497,9 +497,17 @@ async function readQuotes(
     : null;
   return { shots, images };
 }
-/** 三视图照哪张底图画，按描述自动选的。地点没有。 */
+/** 三视图照哪张底图画，是谁选的。地点没有。 */
 const sheetOf = ({ draft }: ImageGeneration, { target }: ImageGeneration['targets'][number]) =>
-  target === 'sheet' ? describeSheet(draft.sheet) : undefined;
+  target === 'sheet'
+    ? `${describeSheet(draft.picked ?? draft.sheet)}（${draft.picked ? '主人选的' : '自动选的'}）`
+    : undefined;
+function describeBase(state: ImageGeneration, target: ImageGeneration['targets'][number]) {
+  const sheet = sheetOf(state, target);
+  if (!sheet) return '';
+  const check = '。和角色对不上的话先告诉主人，请他在网页上换一张底图，你再提';
+  return `，用的是${sheet}${state.draft.picked ? '' : check}`;
+}
 const imageUrl = (kind: ImageQuote['kind'], id: string) => `/api/${kind}s/${id}`;
 
 const submitShots = (call: Call, { images, ...options }: Options, quote: BatchQuote) =>
@@ -516,7 +524,7 @@ async function submitImage(call: Call, { kind, id, count, target }: ImageQuote):
     ...{ requestId, count },
     fingerprint: target.fingerprint,
     target: target.target,
-    ...{ manual: null, revise: null, sheet: null },
+    ...{ manual: null, revise: null },
   });
   return jobs.filter((job) => job.requestId === requestId).toReversed();
 }
