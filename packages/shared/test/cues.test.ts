@@ -1,7 +1,11 @@
-import type { TimelineLine, TimelinePicture, TimelineShot } from '@green-fruit/shared';
 import { expect, test } from 'vitest';
-import { clipsOf } from '../src/preview/clips.ts';
-import { cuesOf } from '../src/preview/cues.ts';
+import {
+  clipsOf,
+  cuesOf,
+  type TimelineLine,
+  type TimelinePicture,
+  type TimelineShot,
+} from '../src/index.ts';
 
 const video = (fromMs: number, toMs: number, soundId: string | null): TimelinePicture => ({
   kind: 'video',

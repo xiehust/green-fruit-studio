@@ -327,8 +327,26 @@ export interface ModelSettings {
   videoModels: VideoModelOption[];
   /** 新建和导入的作品用哪个视频模型。 */
   videoDefault: VideoDefault;
+  /** 角色的音色决定用不用真的配音，所以这里只有资料，没有要选的。 */
+  speech: {
+    models: SpeechModelOption[];
+    /** 有几个角色选了真的音色，停用供应商会影响它们。 */
+    characters: number;
+  };
   /** 已有的作品各自默认的视频模型，不跟着 videoDefault 变。最近改过的在前。 */
   works: Pick<Work, 'id' | 'name' | 'videoModel' | 'videoMode'>[];
+}
+
+/** 真的配音：哪个模型、在哪个站点、多少钱。 */
+export interface SpeechModelOption {
+  protocol: Protocol;
+  site: MinimaxSite;
+  label: string;
+  priceNote: string;
+  /** 每分钟最多合成几句。 */
+  requestsPerMinute: number;
+  /** 有几个能选的音色。 */
+  voices: number;
 }
 
 /** 一个图片模型：在哪种供应商下面能用，在哪里运行，多少钱。 */

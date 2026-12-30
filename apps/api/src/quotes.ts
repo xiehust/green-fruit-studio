@@ -1,6 +1,7 @@
 import type { Database } from '@green-fruit/db';
 import { type NewShotJob, readPendingVideos } from '@green-fruit/jobs';
 import {
+  MINIMAX,
   modeOf,
   type SpeechInput,
   speechModelOf,
@@ -333,6 +334,8 @@ export async function quoteLines(
       pending: pendingIds.has(id),
       cents,
       simulated: model.simulated,
+      voice: voice ? { id: voice.id, name: voice.name } : null,
+      priceNote: model.site ? MINIMAX[model.site].speechPriceNote : '',
       problem,
       fingerprint: fingerprintOf([
         model.model,

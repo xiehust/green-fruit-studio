@@ -99,6 +99,10 @@ test('名单就是这些，多一条都要在这里写明', () => {
       'POST /api/segments/:id/selection',
       'POST /api/lines/:id/selection',
       'POST /api/jobs/:id/accept-changes',
+      'GET /api/episodes/:id/final',
+      'PATCH /api/episodes/:id/final-cut',
+      'GET /api/episodes/:id/exports',
+      'POST /api/episodes/:id/exports',
     ].sort(),
   );
 });
@@ -138,6 +142,12 @@ test('密钥、供应商、预算、成员、花钱和状态不明的处理都�
     ['DELETE', '/api/shots/:id'],
     ['DELETE', '/api/episodes/:id'],
     ['DELETE', '/api/characters/:id'],
+    // 上传、删除音乐，取消、删掉和下载导出的，都由主人自己做。
+    ['POST', '/api/works/:id/musics'],
+    ['DELETE', '/api/musics/:id'],
+    ['POST', '/api/exports/:id/cancel'],
+    ['DELETE', '/api/exports/:id'],
+    ['GET', '/api/exports/:id/download'],
     ['POST', '/api/works/:id/held-jobs/confirm'],
     // 批准只能由主人在网页上点。
     ['POST', '/api/approvals/:id/approve'],
@@ -188,6 +198,18 @@ test('agent 不能设预算，也不能换成真的视频模型，直接调用�
   expect((await asAgent('POST', '/api/works', work)).statusCode).toBe(201);
 });
 
+test('“AI 生成”的标识，agent 只能打开，直接调用接口也关不掉', async () => {
+  const url = '/api/episodes/:id/final-cut';
+  const body = { version: 1, saveId: crypto.randomUUID() };
+  const off = await asAgent('PATCH', url, { ...body, labeled: false });
+  expect([off.statusCode, off.json().message]).toEqual([
+    403,
+    expect.stringContaining('只能由主人'),
+  ]);
+  // 打开的过得了这一关，没有这一集才不行。
+  expect((await asAgent('PATCH', url, { ...body, labeled: true })).statusCode).toBe(404);
+});
+
 test('只有连上来的 agent 能直接交拆好的结果，网页不能', async () => {
   const url = `/api/script-episodes/${crypto.randomUUID()}/agent-breakdowns`;
   const response = await owner.send('POST', url, { body: {} });
@@ -201,6 +223,7 @@ test('工具如实写明会不会改东西；要拍板的都要主人的原话',
     'confirm_breakdown',
     'approve_reference',
     'choose_candidate',
+    'export_final',
   ]);
   for (const owner_words of [undefined, '', '   ']) {
     const said = await agent.tryUse('confirm_breakdown', {
@@ -212,6 +235,6 @@ test('工具如实写明会不会改东西；要拍板的都要主人的原话',
     expect(said.text).toContain('owner_words');
   }
   await agent.leave();
-  // 每次对话都要带着全部说明，所以不能一直变长。
-  expect(JSON.stringify(describeTools()).length).toBeLessThan(29_000);
+  // 每次对话都要带着全部说明，所以不能一直变长。成片的三个工具约 3300。
+  expect(JSON.stringify(describeTools()).length).toBeLessThan(32_000);
 });

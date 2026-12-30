@@ -104,7 +104,9 @@ test('价格在别处变了：付费按钮马上停住，写明刚才和现在�
   await change(`/api/shots/${shotId}`, 2, { durationMs: 10_000 });
   await expect(page.getByRole('button', { name: '按现在的价格' })).toBeVisible(SOON);
   await expect(pay).toBeDisabled();
-  await expect(page.locator('.price-hold')).toContainText('价格或要做的内容刚刚变了');
+  await expect(page.getByRole('region', { name: '生成视频' }).locator('.price-hold')).toContainText(
+    '价格或要做的内容刚刚变了',
+  );
 });
 
 test('补齐的报价框开着时别处改了：付费按钮马上停住，写明变了什么；关掉再开照常', async ({

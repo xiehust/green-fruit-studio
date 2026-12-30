@@ -219,7 +219,7 @@ test('机器开着但一直出错：各处都写查不到进展，不转；可�
   await expect(page.getByRole('article', { name: '候选 1', exact: true })).toBeVisible(SLOW);
 });
 
-test('有的有录音、有的没有：生成和补齐之前都写明哪一句，带去补录音', async ({ page }) => {
+test('有的有录音、有的没有：生成和补齐之前都写明哪一句，带去补上', async ({ page }) => {
   test.slow();
   const story = await openReadyShot(page, { name: '混着录音', text: '你来了。' });
   const shot = await (await page.request.get(`/api/shots/${story.shotId}`)).json();
@@ -241,17 +241,17 @@ test('有的有录音、有的没有：生成和补齐之前都写明哪一句�
     .setInputFiles({ name: '录音.wav', mimeType: 'audio/wav', buffer: await makeRecording() });
   await expect(speech.getByText('自己上传', { exact: true })).toBeVisible(SLOW);
   await pick(page);
-  const warning = panel(page).getByRole('region', { name: '有的台词还没有录音' });
-  await expect(warning).toContainText('镜头 1 的“你来了。”还没有录音');
+  const warning = panel(page).getByRole('region', { name: '有的台词没有真的声音' });
+  await expect(warning).toContainText('镜头 1 的“你来了。”没有真的声音');
   await expect(warning).toContainText('全部由模型自己念');
-  await warning.getByRole('button', { name: '去补录音' }).click();
+  await warning.getByRole('button', { name: '去补上真的声音' }).click();
   await expect(speech).toBeFocused();
 
   await page.goto(`/episodes/${story.episodeId}/shots`);
   await page.getByRole('button', { name: '补齐整集' }).click();
   const dialog = page.getByRole('dialog', { name: '补齐整集' });
-  await expect(dialog).toContainText('镜头 1 的“你来了。”还没有录音');
-  await dialog.getByRole('link', { name: '去补录音' }).click();
+  await expect(dialog).toContainText('镜头 1 的“你来了。”没有真的声音');
+  await dialog.getByRole('link', { name: '去补上真的声音' }).click();
   await expect(page).toHaveURL(new RegExp(`/shots/${story.shotId}#speech$`));
 });
 

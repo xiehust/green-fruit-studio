@@ -2072,6 +2072,10 @@ details.inspector-section[open] > summary {
   background: var(--mark-sand-ai);
 }
 
+.provider-mark.minimax {
+  background: var(--mark-minimax);
+}
+
 .provider-mark.simulated {
   background: var(--mark-simulated);
 }
@@ -2611,4 +2615,10 @@ code {
 
 .protocol a:focus-visible {
   outline: none;
+}
+
+.voice-sample {
+  padding: 10px 12px;
+  background: var(--bg-card);
+  border-radius: 9px;
 }

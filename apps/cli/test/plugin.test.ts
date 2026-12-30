@@ -44,8 +44,13 @@ test('SKILL.md 够短，只用两家都认的字段，指的文件都在，写�
   // owner_words 是字段，不是工具。
   const unknown = written.filter((name) => name !== 'owner_words' && !tools.includes(name ?? ''));
   expect(unknown).toEqual([]);
-  // 要主人拍板的三件，写明怎么做。
-  for (const name of ['confirm_breakdown', 'approve_reference', 'choose_candidate']) {
+  // 要主人拍板的几件，写明怎么做。
+  for (const name of [
+    'confirm_breakdown',
+    'approve_reference',
+    'choose_candidate',
+    'export_final',
+  ]) {
     expect(body).toContain(`\`${name}\``);
   }
 });

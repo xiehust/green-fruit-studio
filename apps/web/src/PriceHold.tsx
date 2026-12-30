@@ -219,6 +219,8 @@ export function PriceHold({
         now={isHeld ? text : (agreed?.text ?? null)}
         changes={isHeld ? changes : (agreed?.changes ?? [])}
         accept={() => agree(agreed?.text ?? null, changes)}
+        // 全是模拟的，没有什么可说，不占一个状态区。
+        isQuiet={!isReal && !agreed?.wasReal}
       />
       <PaidPriceContext value={price}>{children}</PaidPriceContext>
     </>
@@ -240,8 +242,10 @@ function HoldNotice({
   now,
   changes,
   accept,
+  isQuiet,
 }: {
   isHeld: boolean;
+  isQuiet: boolean;
   before: string | null;
   now: string | null;
   changes: readonly string[];
@@ -275,7 +279,7 @@ function HoldNotice({
     return () => clearTimeout(timer);
   }, [isHeld, now]);
   return (
-    <div ref={place} role="status" className="price-hold">
+    <div ref={place} role={isQuiet ? undefined : 'status'} className="price-hold">
       {before !== null && (
         <Notice tone="warning">
           <p>
