@@ -291,6 +291,26 @@ test('删除有生成记录的镜头后，记录和花费仍在作品的生成�
   await expect(page.getByText('已花 2.50 元')).toBeVisible();
 });
 
+test('删掉唯一的镜头，左边的列表晚到时，也不会又打开刚删的那个', async ({ page }) => {
+  await openReadyShot(page, { name: '列表晚到' });
+  let [isDeleted, isHeld] = [false, false];
+  page.on('request', (request) => {
+    if (request.method() === 'DELETE') isDeleted = true;
+  });
+  await page.route(/\/api\/episodes\/[0-9a-f-]+$/, async (route) => {
+    // 删掉之后头一次读这一集的，是左边的列表。
+    if (isDeleted && !isHeld) {
+      isHeld = true;
+      await new Promise((done) => setTimeout(done, 1500));
+    }
+    await route.continue();
+  });
+  await fromShotMenu(page, 1, '删除');
+  await answer(page, '删除镜头 1？', '删除');
+  await expect(page.getByText('还没有镜头。在左边')).toBeVisible();
+  expect(isHeld).toBe(true);
+});
+
 test('视频通不过检查：看过后确认能用，照常完成；先问清楚，不同意就不处理', async ({ page }) => {
   test.slow();
   await openReadyShot(page, { name: '确认能用' });
