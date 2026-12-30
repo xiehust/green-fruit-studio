@@ -13,8 +13,8 @@ export type VideoProtocol = (typeof VIDEO_PROTOCOLS)[number];
 export const PROTOCOLS = [
   ...TEXT_PROTOCOLS,
   ...VIDEO_PROTOCOLS,
-  'self_hosted_h3_image',
   'minimax',
+  'self_hosted_h3_image',
 ] as const;
 export type Protocol = (typeof PROTOCOLS)[number];
 export const isVideoProtocol = (protocol: Protocol): protocol is VideoProtocol =>

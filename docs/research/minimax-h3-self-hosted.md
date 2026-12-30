@@ -7,7 +7,8 @@
 1. **锁住录音能真的对口型**【实测】：成片的声音和录音相关 0.98，延迟 0 毫秒，两句之间的停顿会闭嘴，动漫脸也行。
 2. **没有锁录音时，它会把提示词里的中文念出来**【实测】：一个没有台词的镜头，提示词写明没有人说话、中文不要念，它还是念了“二十四岁，黑色长直……”。所以 studio 总是锁一条声音：有录音就锁录音，没有就锁一段静音。
 3. **画面照着中文走**【实测】：站位、转头、推近、眼里有泪光都照做，两个人和地点都保持得住，所以不用翻译成英文。
-4. 草稿一条 5 秒的约 80 到 90 秒，一种尺寸的第一条约 165 秒；定稿一条 5 秒、4 张参考图的约 8 分钟，用两张卡【实测】。一次做一条。
+4. **H3-Image 出图可以直接用**【实测】：三视图照底图分成三格，换了衣服还是同一个人；照着改一处、换颜色，别的地方看不出变化；地点的全景照着作品的画风。一张 2K 的约 8 到 15 秒，带的参考图越多越慢。
+5. 草稿一条 5 秒的约 80 到 90 秒，一种尺寸的第一条约 165 秒；定稿一条 5 秒、4 张参考图的约 8 分钟，用两张卡【实测】。一次做一条。
 
 定稿只试过一条锁住录音的，口型、延迟和结尾都和草稿一样好，景别也更听话。别的都是用草稿试的。
 
@@ -67,6 +68,17 @@ H3 和 H3-Image 的开源权重**不授权在美国、欧盟、英国和韩国�
 
 台词的字不改，只理标点：省略号和破折号换成逗号，去掉波浪号和表情，因为官方说这些可能会念错。
 
+## 图片（H3-Image）
+
+和做视频的是**两个服务、两个端口**，可以只开一个，studio 里也是两个供应商，各填各的地址。
+
+- 没有任务编号，一次请求直接返回结果。studio 只用 `POST /v1/images/edits`：出图总是照着一张图画，三视图照着底图，地点照着画风，所以用不到只有文字的 `/v1/images/generations`。
+- 表单：重复的 `image` 文件 1 到 16 张、`prompt`、`size`、`seed`、`response_format=b64_json`，结果在 `data[0].b64_json`。步数固定 6，不收反向提示词，`n` 只能是 1，都不写。
+- 用的尺寸 2496x1664（三视图）、2720x1536、1536x2720 都在它建议的几种里，不会再缩放一次。
+- 提示词和官方的一样直接用中文拼，“不要出现的”也写在里面。只把“图1”换成开源权重认的 `<Picture 1>`，存下来的就是换好之后的。官方的接口会改写提示词，这个不会。
+- **画的时候断开就是没有了**：没有编号，找不回来。不收钱，所以直接算没有画成，请人再出一次，不标成“状态不明”让人去核对，也不自动再交。后台中途停了也一样。
+- 提交之前先看 `/health` 和 `/v1/models`。没有开的先排着，30 分钟之内开好就自动接着画。
+
 ## 没有验证的
 
 - 定稿在没有录音时的样子：照草稿的做法锁一段静音，没有单独试。
@@ -77,5 +89,5 @@ H3 和 H3-Image 的开源权重**不授权在美国、欧盟、英国和韩国�
 ## 来源
 
 - [MiniMax-H3 的部署和请求](https://github.com/vllm-project/vllm-omni/blob/main/recipes/MiniMaxAI/MiniMax-H3.md)、[FastH3 Omni](https://github.com/vllm-project/vllm-omni/blob/main/recipes/FastVideo/FastH3-Omni.md)
-- [Videos API](https://github.com/vllm-project/vllm-omni/blob/main/docs/serving/videos_api.md)
+- [Videos API](https://github.com/vllm-project/vllm-omni/blob/main/docs/serving/videos_api.md)、[Image Edit API](https://github.com/vllm-project/vllm-omni/blob/main/docs/serving/image_edit_api.md)、[H3-Image 的部署和请求](https://github.com/vllm-project/vllm-omni/blob/main/recipes/MiniMaxAI/MiniMax-H3-Image-H200.md)
 - 源码：`vllm_omni/diffusion/models/minimax_h3` 里的 `fasth3.py`、`time_request.py`，`vllm_omni/entrypoints/openai` 里的 `serving_video.py`、`protocol/videos.py` 和 `video/generation/helpers.py`

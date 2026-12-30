@@ -33,6 +33,8 @@ export const SELF_HOSTED = studioAt('self_hosted', 80);
 export const SELF_HOSTED_PROVIDER_PORT = port + 81;
 /** 同一套里的另一台机器，上面是 H3，见 self-hosted-h3.test.ts。 */
 export const SELF_HOSTED_H3_PORT = port + 82;
+/** 还有一台出图的，见 self-hosted-images.test.ts。 */
+export const SELF_HOSTED_IMAGE_PORT = port + 83;
 /** 外面的 agent 连得上的一套：它一让停下，对整个 studio 都有效，所以不和别的共用。 */
 export const AGENT = studioAt('agent', 90);
 /** 只有这个用户能进的目录，由 server.ts 建好。 */

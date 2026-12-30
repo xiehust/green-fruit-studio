@@ -12,7 +12,7 @@ import {
 } from '@green-fruit/shared';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { type AgentClient, connectAgent } from '../../../test/support/agent.ts';
-import { chooseImages } from '../../../test/support/image-settings.ts';
+import { chooseImages, chooseOwnImages } from '../../../test/support/image-settings.ts';
 import { overlap, slowly } from '../../../test/support/overlap.ts';
 import { type SandAi, startSandAi } from '../../../test/support/sand-ai.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
@@ -308,6 +308,20 @@ test('自己部署的不收钱，也要在额度里另外放开才不用问', as
   await give(workId, terms(0, { includesFree: true }));
   expect((await generate(shots, own)).text).toContain('用自己的机器，不另外收费');
   expect(await realJobs()).toMatchObject([{ model: 'self-hosted-magi-2', cost_cents: 0 }]);
+});
+
+test('用自己的机器出图也一样：没有放开就要批准，放开了就不用问，都不收钱', async () => {
+  await chooseOwnImages(me, 'http://127.0.0.1:9');
+  const { work, look } = await me.newReadyShot();
+  const draw = () => agent.use('generate', { images: [{ lookId: look.id }], ...WORDS });
+  const quote = await agent.use('quote', { images: [{ lookId: look.id }] });
+  expect(quote.text).toContain('用主人自己的机器画，不收钱，但要主人批准');
+  const asked = await draw();
+  const approval = await read(asked.data.approvalId);
+  expect(approval).toMatchObject({ free: true, cents: 0 });
+  expect(approval.items[0]).toMatchObject({ free: true, simulated: false, consoleUrl: null });
+  await give(work.id, terms(0, { includesFree: true }));
+  expect((await draw()).text).toContain('用自己的机器，不另外收费');
 });
 
 test('恢复备份之后额度全部收回；取消和再试不能从额度里花', async () => {

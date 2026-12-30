@@ -4,7 +4,9 @@ import {
   editPrompt,
   findImageModel,
   imageConsoleOf,
+  isFreeImage,
   joinPrompt,
+  markPictures,
   promptProblems,
   recipeOf,
   sheetCells,
@@ -84,4 +86,19 @@ test('换了站点不用重新选，名字和去哪里核对跟着站点', () =>
 test('自己改过的中文，只查有没有要求像真人', () => {
   expect(promptProblems(['黑色长发，穿 cape'])).toEqual([]);
   expect(promptProblems(['长得像某明星'])[0]).toContain('只能画虚构的人物');
+});
+
+test('自己部署的 H3-Image：图写成 <Picture 1>，只换真的有的几张；不收钱；官方的不变', () => {
+  const own = findImageModel('self-hosted:h3-image');
+  if (!own) throw new Error('没有自己部署的图片模型');
+  const text = '图1 只学画法，和图2、图3 一样。墙上挂着地图1，图12 不存在';
+  expect(markPictures(own, text, 3)).toBe(
+    '<Picture 1> 只学画法，和<Picture 2>、<Picture 3> 一样。墙上挂着地图1，图12 不存在',
+  );
+  const official = findImageModel('minimax:h3-image', 'cn');
+  expect(official && markPictures(official, text, 3)).toBe(text);
+  expect(own).toMatchObject({ free: true, simulated: false, consoleUrl: null });
+  expect(official?.free).toBe(false);
+  expect(isFreeImage({ model: 'self-hosted-h3-image', simulated: false })).toBe(true);
+  expect(isFreeImage({ model: 'MiniMax-H3-Image', simulated: false })).toBe(false);
 });

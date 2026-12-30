@@ -35,6 +35,7 @@ const SLOW_FILES: Record<string, number> = {
   'apps/worker/test/voices.test.ts': 63,
   'apps/worker/test/self-hosted.test.ts': 62,
   'apps/worker/test/self-hosted-h3.test.ts': 40,
+  'apps/worker/test/self-hosted-images.test.ts': 40,
   'packages/media/test/export-video.test.ts': 56,
   'apps/api/test/rescripts.test.ts': 55,
   'apps/api/test/script-files.test.ts': 50,

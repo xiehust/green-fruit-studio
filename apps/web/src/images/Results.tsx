@@ -1,4 +1,5 @@
 import {
+  describeStall,
   IMAGE_NOTE_MAX_LENGTH,
   IMAGE_PURPOSE_LABELS,
   type ImageCandidate,
@@ -155,7 +156,7 @@ export function Results({
           </a>
         ) : (
           <div className="image-waiting">
-            <span>{running[0] && jobStatusLabel(running[0])}</span>
+            <span>{running[0] && statusOf(running[0])}</span>
             <span className="muted">出好就显示在这里，关掉页面也不影响</span>
           </div>
         )}
@@ -164,8 +165,8 @@ export function Results({
         <ul className={classes('image-thumbs', target)} aria-label="全部">
           {running.map((job) => (
             <li key={job.id} className="image-thumb running">
-              <span>{jobStatusLabel(job)}</span>
-              <ProgressBar label={`${job.text}：${jobStatusLabel(job)}`} value={null} />
+              <span>{statusOf(job)}</span>
+              {!job.stall && <ProgressBar label={`${job.text}：${statusOf(job)}`} value={null} />}
               {job.canCancel && (
                 <IconButton
                   icon={X}
@@ -302,6 +303,9 @@ export function Results({
     </section>
   );
 }
+
+/** 自己的机器没开的，不能写成在做。 */
+const statusOf = (job: Job) => (job.stall ? describeStall(job.stall) : jobStatusLabel(job));
 
 const HowItWasDrawn = ({ candidate }: { candidate: ImageCandidate }) => (
   <details>
