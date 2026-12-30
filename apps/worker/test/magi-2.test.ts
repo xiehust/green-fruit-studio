@@ -34,6 +34,29 @@ test('从提交到保存：直接是 1080p，花费记在真实的一边', async
   await expectRecordsHaveFiles(context.studio);
 });
 
+test('带着白模：先上传视频，再写成 reference_video，价格不变', async () => {
+  const before = await context.me.preview(context.shot);
+  await context.me.post(`/api/segments/${context.shot.segment.id}/previz`, {
+    requestId: crypto.randomUUID(),
+    code: "camera(1, { look: [0, 1, 0] })\nbeat([0, 2], '起风')",
+    replaces: null,
+  });
+  const after = await context.me.preview(context.shot);
+  expect(after.quote?.cents).toBe(before.quote?.cents);
+  expect(after.quote?.fingerprint).not.toBe(before.quote?.fingerprint);
+  await start();
+  // 五秒的白模要先画成视频，核少的机器要十几秒。
+  await wait(await context.me.submitVideo(context.shot), 'succeeded', 60_000);
+  const [generation] = [...context.fake.generations.values()];
+  const { parts } = generation?.body ?? { parts: [] };
+  expect(parts.at(-1)).toEqual({
+    type: 'reference_video',
+    video: { assetId: expect.any(String) },
+  });
+  expect(parts[0]?.text).toContain('@视频1：灰色的 3D 动作预演');
+  await expectRecordsHaveFiles(context.studio);
+}, 90_000);
+
 test('模拟的和真实的任务同时进行，各找各的供应商', async () => {
   const real = await context.me.submitVideo(context.shot);
   await choose(context.shot, 'simulated:magi-2');

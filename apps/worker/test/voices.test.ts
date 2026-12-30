@@ -112,6 +112,30 @@ test('模型照着录音重新说了一遍，快慢不一样：认得出来，�
   });
 });
 
+test('配音里加了一声笑，视频里没有：台词都在，照样是我们的录音', async () => {
+  const talk = speak(1, { seconds: 2 });
+  const laugh = speak(70, { seconds: 0.7, pitch: 1.9 });
+  context.omni.state.replaceSound = toWav(join(0.8, talk, 2));
+  const { episode, shot, job } = await film(join(talk, 0.15, laugh));
+  // 上传的录音没有加的声音，改成生成的那种样子。比的时候只看这个。
+  const text = shot.lines[0]?.text ?? '';
+  const delivery = JSON.stringify({ sounds: [{ at: text.length, sound: 'laugh' }] });
+  const { pool } = context.studio;
+  await pool.query('alter table jobs disable trigger user');
+  await pool.query(
+    `update jobs set input = jsonb_set(input, '{delivery}', $1) where kind = 'speech'`,
+    [delivery],
+  );
+  await pool.query('alter table jobs enable trigger user');
+  await start();
+  await wait(job, 'succeeded');
+  await compared();
+  expect(await firstShot(episode)).toMatchObject({
+    voice: 'video',
+    lines: [{ startMs: near(800) }],
+  });
+});
+
 test('模型自己重新念了一遍：记下对不上，用我们自己的配音', async () => {
   const { omni } = context;
   omni.state.replaceSound = toWav(join(0.8, speak(5, { seconds: 1, pitch: 1.3 }), 3.2));

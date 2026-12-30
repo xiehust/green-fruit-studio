@@ -35,6 +35,7 @@ export {
   StorageFullError,
   type ThumbnailFrame,
 } from './store.ts';
+export { findTalking, type Talking } from './talking.ts';
 export { createThumbnails, NoPictureError } from './thumbnail.ts';
 export { type FoundVoices, findVoices, locate, type VoicePlace } from './voice-match.ts';
 export { findRespoken } from './voice-respoken.ts';

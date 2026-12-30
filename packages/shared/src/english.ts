@@ -1,0 +1,98 @@
+import { z } from 'zod';
+import {
+  BLOCKING_MAX_LENGTH,
+  SCENE_TIME_MAX_LENGTH,
+  SHOT_ACTION_MAX_LENGTH,
+  SHOT_DETAIL_MAX_LENGTH,
+  SHOT_TEXT_FIELDS,
+  SHOT_TEXT_LABELS,
+  type ShotTextField,
+} from './shot-texts.ts';
+import { textSchema } from './text.ts';
+
+/*
+ * 英文的拍摄说明：同一个镜头的画面和声音，用英文写一遍，给只认得准英文的模型看。中文的仍然是给人看的那一份，也以它
+ * 为准：英文是照着哪些中文写的，和英文一起存下，中文后来改了就知道英文对不上了，不会悄悄拿旧的去拍。
+ */
+
+export const ENGLISH_TEXT_MAX_LENGTH = 2000;
+export const ENGLISH_SOUND_MAX_LENGTH = 500;
+
+/** 英文替代的是哪几样中文：镜头的画面，和这一场的光线、这一段的站位。它们都写在同一段英文里。 */
+export type EnglishSourceField = ShotTextField | 'time' | 'blocking';
+export const ENGLISH_SOURCE_LABELS: Record<EnglishSourceField, string> = {
+  ...SHOT_TEXT_LABELS,
+  time: '时间和光线',
+  blocking: '开场站位',
+};
+export type EnglishSource = Record<EnglishSourceField, string>;
+
+export interface ShotEnglish {
+  /** 动作、站位、机位和光线，全部用英文写。提到角色时用他的称呼。 */
+  text: string;
+  /** 要有什么声音，例如脚步、兵器相碰。 */
+  sound: string;
+  /** 写的时候看着的中文。 */
+  source: EnglishSource;
+}
+
+const source = (label: string, max: number) => textSchema().max(max, `${label}最多 ${max} 个字符`);
+export const shotEnglishSchema = z
+  .strictObject({
+    text: textSchema()
+      .min(1, '英文的拍摄说明不能是空的')
+      .max(ENGLISH_TEXT_MAX_LENGTH, `英文的拍摄说明最多 ${ENGLISH_TEXT_MAX_LENGTH} 个字符`),
+    sound: textSchema().max(
+      ENGLISH_SOUND_MAX_LENGTH,
+      `要有的声音最多 ${ENGLISH_SOUND_MAX_LENGTH} 个字符`,
+    ),
+    source: z.strictObject({
+      action: source('动作', SHOT_ACTION_MAX_LENGTH),
+      cameraPosition: source('机位', SHOT_DETAIL_MAX_LENGTH),
+      lens: source('焦距和景深', SHOT_DETAIL_MAX_LENGTH),
+      composition: source('构图', SHOT_DETAIL_MAX_LENGTH),
+      eyeline: source('视线落点', SHOT_DETAIL_MAX_LENGTH),
+      focus: source('焦点', SHOT_DETAIL_MAX_LENGTH),
+      time: source('时间和光线', SCENE_TIME_MAX_LENGTH),
+      blocking: source('开场站位', BLOCKING_MAX_LENGTH),
+    }),
+  })
+  .nullable();
+
+/** 现在的中文，写英文时和它一起存下。 */
+export const englishSourceOf = (
+  shot: Record<ShotTextField, string>,
+  { time, blocking }: Pick<EnglishSource, 'time' | 'blocking'>,
+): EnglishSource => ({
+  action: shot.action.trim(),
+  cameraPosition: shot.cameraPosition.trim(),
+  lens: shot.lens.trim(),
+  composition: shot.composition.trim(),
+  eyeline: shot.eyeline.trim(),
+  focus: shot.focus.trim(),
+  time: time.trim(),
+  blocking: blocking.trim(),
+});
+
+/**
+ * 写好英文之后，中文又改了哪几样。空的就是对得上。站位只管一段的开头，所以只有第一个镜头要看它。
+ */
+export function staleSources(
+  { source: written }: ShotEnglish,
+  now: EnglishSource,
+  { isFirst }: { isFirst: boolean },
+): EnglishSourceField[] {
+  const fields: EnglishSourceField[] = [
+    ...SHOT_TEXT_FIELDS,
+    'time',
+    ...(isFirst ? (['blocking'] as const) : []),
+  ];
+  return fields.filter((field) => written[field] !== now[field]);
+}
+
+/** 数据库存 JSON 时会改字段的先后，读出来照固定的先后排好，比较时才不会以为改过。 */
+export function completeEnglish(saved: ShotEnglish | null): ShotEnglish | null {
+  if (!saved) return null;
+  const { text, sound, source: from } = saved;
+  return { text, sound, source: englishSourceOf(from, from) };
+}

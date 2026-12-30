@@ -221,8 +221,18 @@ async function removeOldVersions(context: Pick<Used, 'db' | 'media'>): Promise<v
     .execute();
   const old = [...Map.groupBy(rows, (row) => row.segment_id).values()].flatMap(pickOldDrafts);
   await remove(context, old, (query) =>
-    // 刚才还不是，现在正好被换上、被带去看的，留着。
-    query.where('in_use', '=', false).where('seen', '=', false),
+    // 刚才还不是，现在正好被换上、被带去看的，留着。照着它拍过的、正要拍的也留着，候选
+    // 上写着是第几版。提出来等主人批准的还没有任务，所以刚存下的都不清。
+    query
+      .where('in_use', '=', false)
+      .where('seen', '=', false)
+      .where('created_at', '<', sql<Date>`now() - interval '2 days'`)
+      .where(
+        sql<boolean>`not exists (
+          select from jobs where jobs.kind = 'video' and jobs.status not in ('failed', 'cancelled')
+            and jobs.input -> 'request' ->> 'previzId' = previzes.id::text
+        )`,
+      ),
   );
 }
 

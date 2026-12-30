@@ -26,7 +26,8 @@ export interface ToolSpec {
   title: string;
   description: string;
   inputSchema: { type: 'object'; [key: string]: unknown };
-  annotations: { readOnlyHint: boolean; destructiveHint: boolean; openWorldHint: boolean };
+  /** 和 MCP 规定的默认一样的不写：不写 readOnlyHint 是会改东西的，只读的不用写 destructiveHint。 */
+  annotations: { readOnlyHint?: boolean; destructiveHint?: boolean; openWorldHint: boolean };
 }
 
 /** 全部工具的说明。都只碰这台电脑上的 studio，所以 openWorldHint 都是 false。 */
@@ -43,8 +44,9 @@ export const describeTools = (): ToolSpec[] =>
         properties: { ...(schema.properties as object), ...tool.shown },
       },
       annotations: {
-        readOnlyHint: tool.kind === 'read',
-        destructiveHint: tool.kind === 'write' && tool.destructive === true,
+        ...(tool.kind === 'read'
+          ? { readOnlyHint: true }
+          : { destructiveHint: tool.destructive === true }),
         openWorldHint: false,
       },
     };

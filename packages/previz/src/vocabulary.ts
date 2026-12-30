@@ -208,6 +208,8 @@ export const COLORS = {
   pink: { hex: 0xe08fb0, label: '粉色' },
   brown: { hex: 0x7b5638, label: '棕色' },
   black: { hex: 0x33363b, label: '黑色' },
+  tan: { hex: 0xc9a56c, label: '卡其色' },
+  navy: { hex: 0x34466f, label: '藏青色' },
   grey: { hex: 0xa2a6ab, label: '灰色' },
   light: { hex: 0xc3c6ca, label: '浅灰' },
   dark: { hex: 0x6c7076, label: '深灰' },
@@ -227,6 +229,8 @@ const PERSON_COLORS = [
   'pink',
   'brown',
   'black',
+  'tan',
+  'navy',
 ] as const;
 
 // ---- 人和手里的东西 ----

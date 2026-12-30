@@ -1,8 +1,8 @@
-import type { SegmentPreviz, Shot } from '@green-fruit/shared';
-import { type APIRequestContext, expect, type Page, test } from '@playwright/test';
+import type { Shot } from '@green-fruit/shared';
+import { expect, type Page, test } from '@playwright/test';
 import { checkAccessibility, THEMES } from './accessibility.ts';
 import { MAIN } from './studios.ts';
-import { choose, openReadyShot, openTab } from './support.ts';
+import { choose, openReadyShot, openTab, savePreviz } from './support.ts';
 
 const CODE = (up: number) => `const a = person('阿栀', { color: 'orange', at: [-1.5, 0] })
 const b = person('黑衣人', { color: 'blue', at: [1.5, 0], face: a })
@@ -18,18 +18,6 @@ beat([0, 1.5], '阿栀提着长棍冲过去')
 beat([1.5, 2.6], '跃起，一棍砸下')
 beat([2.6, 4], '黑衣人被打飞')`;
 
-/** 像 agent 那样直接存一版，不经过页面。 */
-async function save(request: APIRequestContext, shotId: string, code: string) {
-  const headers = { origin: MAIN.url };
-  const shot = (await (await request.get(`/api/shots/${shotId}`)).json()) as Shot;
-  const url = `/api/segments/${shot.segment.id}/previz`;
-  const { current } = (await (await request.get(url)).json()) as SegmentPreviz;
-  const response = await request.post(url, {
-    headers,
-    data: { requestId: crypto.randomUUID(), code, replaces: current?.id ?? null },
-  });
-  expect([response.status(), await response.text()]).toEqual([200, expect.any(String)]);
-}
 const shotIdOf = (page: Page) => /\/shots\/([\da-f-]{36})/.exec(page.url())?.[1] ?? '';
 const tab = (page: Page) => page.getByRole('region', { name: '白模', exact: true });
 const canvas = (page: Page) => page.getByRole('img', { name: /白模的画面/ });
@@ -71,7 +59,7 @@ test('白模：没有时说明怎样让 agent 写；写好马上出现，能播�
   await openTab(page, '白模');
   await expect(tab(page).getByText('灰色的 3D 小人')).toBeVisible();
 
-  await save(page.request, shotIdOf(page), CODE(0.6));
+  await savePreviz(page, shotIdOf(page), CODE(0.6));
   await expect(tab(page).getByRole('region', { name: '白模第 1 版' })).toBeVisible();
   await expect.poll(async () => (await look(page)).orange).toBeGreaterThan(200);
   await expect(tab(page).getByRole('list', { name: '小人是谁' })).toContainText('黑衣人（蓝色）');
@@ -137,7 +125,7 @@ test('几个镜头合成一段的，从正在看的那个镜头开始放，写�
     data: { segments: [first.segment.id, second.segment.id], groups: [[first.id, second.id]] },
   });
   expect([merged.status(), await merged.text()]).toEqual([200, expect.any(String)]);
-  await save(page.request, id, `${CODE(0.6)}\ncamera(2, { look: b, angle: 60 })`);
+  await savePreviz(page, id, `${CODE(0.6)}\ncamera(2, { look: b, angle: 60 })`);
   await page.goto(`/shots/${second.id}#previz`);
   await expect(tab(page).getByText(`，镜头 ${second.number}`)).toBeVisible();
   const cut = first.durationMs / 1000;
@@ -163,11 +151,11 @@ test('agent 改了一版，打开着的页面马上换上；能换回上一版�
   test.setTimeout(90_000);
   await openReadyShot(page, { name: '白模的版本' });
   const id = shotIdOf(page);
-  await save(page.request, id, CODE(0.6));
+  await savePreviz(page, id, CODE(0.6));
   // agent 带主人去看，打开的就是这里。
   await page.goto(`/shots/${id}#previz`);
   await expect(tab(page).getByRole('region', { name: '白模第 1 版' })).toBeVisible();
-  await save(page.request, id, CODE(1.8));
+  await savePreviz(page, id, CODE(1.8));
   await expect(tab(page).getByRole('region', { name: '白模第 2 版' })).toBeVisible();
   await tab(page).getByRole('button', { name: '换回上一版（第 1 版）' }).click();
   await expect(tab(page).getByRole('region', { name: '白模第 1 版' })).toBeVisible();

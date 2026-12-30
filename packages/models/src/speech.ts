@@ -1,4 +1,12 @@
-import type { MinimaxSite } from '@green-fruit/shared';
+import {
+  type LineDelivery,
+  type MinimaxSite,
+  type PlacedSound,
+  type SpokenDelivery,
+  spokenDelivery,
+  type VoiceDelivery,
+} from '@green-fruit/shared';
+import { minimaxText } from './minimax/delivery.ts';
 import { MINIMAX } from './minimax/sites.ts';
 import { isMinimaxVoice } from './minimax/voice-id.ts';
 import type { VendorIdentity } from './video.ts';
@@ -11,8 +19,8 @@ export interface SpeechModel {
   /** 真实的用哪个站点，价格不一样。模拟的为 null。 */
   site: MinimaxSite | null;
   maxCharacters: number;
-  /** 计费的字符数。 */
-  characters(text: string): number;
+  /** 计费的字符数。插进去的声音也算上：官方的例子里好像没有收，但没有写明，宁可报高。 */
+  characters(text: string, sounds?: readonly PlacedSound[]): number;
   cents(characters: number): number;
 }
 
@@ -21,6 +29,7 @@ export interface SpeechRequest {
   text: string;
   voiceId: string;
   scenario: string;
+  delivery?: SpokenDelivery | undefined;
 }
 
 /**
@@ -44,8 +53,11 @@ export class NoAudioError extends Error {}
 export const SPEECH_28_HD: Pick<SpeechModel, 'model' | 'maxCharacters' | 'characters'> = {
   model: 'speech-2.8-hd',
   maxCharacters: 9999,
-  characters: (text) =>
-    [...text].reduce((sum, one) => sum + (/\p{Script=Han}/u.test(one) ? 2 : 1), 0),
+  characters: (text, sounds = []) =>
+    [...minimaxText(text, sounds)].reduce(
+      (sum, one) => sum + (/\p{Script=Han}/u.test(one) ? 2 : 1),
+      0,
+    ),
 };
 
 /** 模拟的一份：单价用国内站的，但不联网、不花钱。 */
@@ -69,3 +81,15 @@ export const minimaxSpeech = (site: MinimaxSite): SpeechModel => ({
 /** 用模拟的还是真实的，由音色决定。site 是现在的供应商在哪个站点。 */
 export const speechModelOf = (voiceId: string | null, site: MinimaxSite): SpeechModel =>
   voiceId !== null && isMinimaxVoice(voiceId) ? minimaxSpeech(site) : SIMULATED_SPEECH;
+
+/** 这个声音用不用得上怎么念。模拟的提示音用不上。 */
+export const followsDelivery = (voiceId: string | null) =>
+  voiceId !== null && isMinimaxVoice(voiceId);
+
+/** 用这个声音念这一句时，要告诉供应商怎么念。用不上时是空的。 */
+export const deliveryFor = (
+  voiceId: string | null,
+  text: string,
+  line: LineDelivery,
+  character: VoiceDelivery,
+): SpokenDelivery => (followsDelivery(voiceId) ? spokenDelivery(text, line, character) : {});

@@ -3,13 +3,18 @@ import {
   CAMERA_MOVES,
   type CastMember,
   type Character,
+  describeDelivery,
+  type EnglishSource,
   type Line,
+  type LineDelivery,
+  moveSounds,
   SHOT_ACTION_MAX_LENGTH,
   SHOT_DETAIL_MAX_LENGTH,
   SHOT_SIZE_LABELS,
   SHOT_SIZES,
   SHOT_TEXT_LABELS,
   type Shot,
+  type ShotEnglish,
   type ShotTextField,
   SPEECH_PAUSE_MS,
   seconds,
@@ -28,6 +33,8 @@ export interface ShotForm extends Record<ShotTextField, string> {
   cameraMove: string;
   cast: CastMember[];
   lines: Line[];
+  /** source 是写英文时看着的中文，还没有写过时为 null。 */
+  english: { text: string; sound: string; source: EnglishSource | null };
 }
 
 export const toShotForm = (shot: Shot): ShotForm => ({
@@ -42,6 +49,7 @@ export const toShotForm = (shot: Shot): ShotForm => ({
   focus: shot.focus,
   cast: shot.cast,
   lines: shot.lines,
+  english: shot.english ?? { text: '', sound: '', source: null },
 });
 
 /** 只提交改过的字段。 */
@@ -49,7 +57,10 @@ export function toShotChanges(form: ShotForm, saved: Shot) {
   if (!/^\d{1,3}(\.\d)?$/.test(form.durationSeconds.trim())) {
     return { problem: '时长请填写秒数，例如 5' };
   }
+  const english = toEnglish(form);
+  if (english === undefined) return { problem: '写了要有的声音，也要写英文的拍摄说明' };
   const next = {
+    english,
     durationMs: Math.round(Number(form.durationSeconds) * 1000),
     size: form.size || null,
     cameraMove: form.cameraMove || null,
@@ -60,17 +71,29 @@ export function toShotChanges(form: ShotForm, saved: Shot) {
     eyeline: form.eyeline.trim(),
     focus: form.focus.trim(),
     cast: form.cast,
-    lines: form.lines.map((line) => ({
-      ...line,
-      text: line.text.trim(),
-      tone: line.tone.trim(),
-    })),
+    lines: form.lines.map((line) => {
+      const text = line.text.trim();
+      return { ...line, text, tone: line.tone.trim(), delivery: withText(line, text) };
+    }),
   };
   const changed = Object.entries(next).filter(
     ([field, value]) => JSON.stringify(value) !== JSON.stringify(saved[field as keyof Shot]),
   );
   return { changes: Object.fromEntries(changed) };
 }
+
+/** 没有写时为 null，只写了声音时为 undefined。 */
+function toEnglish({ english }: ShotForm): ShotEnglish | null | undefined {
+  const [text, sound] = [english.text.trim(), english.sound.trim()];
+  if (text && english.source) return { text, sound, source: english.source };
+  return sound ? undefined : null;
+}
+
+/** 台词改了字之后的念法：插在里面的笑声之类，还在原来那几个字旁边。 */
+export const withText = ({ text, delivery }: Line, next: string): LineDelivery =>
+  delivery.sounds.length === 0 || text === next
+    ? delivery
+    : { ...delivery, sounds: moveSounds(text, next, delivery.sounds) };
 
 /** 按显示的样子列出镜头内容，用来说明别人改了什么。 */
 export function describeShot(shot: Shot, characters: Character[]) {
@@ -81,6 +104,8 @@ export function describeShot(shot: Shot, characters: Character[]) {
     { label: '景别', value: shot.size ? SHOT_SIZE_LABELS[shot.size] : '' },
     { label: '运镜', value: shot.cameraMove ? CAMERA_MOVE_LABELS[shot.cameraMove] : '' },
     ...texts.map(([field, label]) => ({ label, value: shot[field] })),
+    { label: '英文的拍摄说明', value: shot.english?.text ?? '' },
+    { label: '要有的声音', value: shot.english?.sound ?? '' },
     {
       label: '出场角色',
       value: shot.cast.map((member) => castLabel(member, characters)).join('、'),
@@ -88,9 +113,12 @@ export function describeShot(shot: Shot, characters: Character[]) {
     {
       label: '台词',
       value: shot.lines
-        .map(({ characterId, text, tone, offscreen, pauseMs }) => {
+        .map(({ characterId, text, tone, offscreen, pauseMs, delivery }) => {
           const pause = pauseMs !== SPEECH_PAUSE_MS && `先停 ${seconds(pauseMs)} 秒`;
-          const notes = [offscreen && '画外音', tone, pause].filter(Boolean).join('，');
+          const how = describeDelivery(delivery, text);
+          const notes = [offscreen && '画外音', tone, pause, how && `念的时候${how}`]
+            .filter(Boolean)
+            .join('，');
           return `${nameOf(characterId)}${notes && `（${notes}）`}：${text}`;
         })
         .join('；'),

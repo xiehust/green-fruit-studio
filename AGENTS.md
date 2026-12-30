@@ -89,7 +89,8 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 词都在 `vocabulary.ts`，解释器里外用同一份，所以它不能导入别的文件，`kit.ts` 只能导入它。加一个动作或选项：先写进 `vocabulary.ts`，再在 `acting.ts`、`routes.ts` 或 `items.ts` 里做，写进插件的 `references/previz.md`，`reference.test.ts` 会照着它一样一样地跑。兵器碰到人停在哪里在 `clashes.ts`。
   - `index.ts` 网页也用，不能导入 Node 的东西；要用线程和解释器的从 `@green-fruit/previz/node` 导入。
   - 画法只有 `render.ts` 一份，网页、拼图和后台的视频都用它，不要另外用 WebGL 画。改了它或者动作，以前存下的每一帧不会变，画出来的颜色和影子会变；`Track` 的写法只能加可选的内容，不然以前的打不开。
-  - 存下的一版不能改。用哪一版只由 `in_use` 决定，换、去掉和新存都用 `replaces` 核对，写法在 `apps/api/src/previzes.ts`。白模照着哪几个镜头、几秒切记在 `shots` 里，对不上时由 `describeMismatch` 说明。哪些草稿能清由后台的 `pickOldDrafts` 决定，主人看过的（`seen`）不清；新的让主人看到它的地方，也要记上。
+  - 存下的一版不能改。用哪一版只由 `in_use` 决定，换、去掉和新存都用 `replaces` 核对，写法在 `apps/api/src/previzes.ts`。白模照着哪几个镜头、几秒切记在 `shots` 里，对不上时由 `describeMismatch` 说明。哪些草稿能清由后台的 `pickOldDrafts` 决定，主人看过的（`seen`）、照着拍过的不清；新的让主人看到它的地方，也要记上。
+  - 拍的时候：快照里是 `snapshot.previz`，没有时不写这一项。能照着拍的模型在 `PromptSpec.marks.video` 里写明怎样指它，没有写的只把按秒动作（`beatsIn`）放进提示词，并提醒这一次不带。带着时，站位、景别、构图和运镜都不写镜头里的，免得和白模打架；加了这类字段，也要在这时去掉。任务里记的是哪一版（`request.previzId`），后台用到时由 `renderPreviz` 画成视频，排在参考图后面。
   - 跑代码和画拼图都排同一个队（`thread.ts` 的 `inTurn`）。agent 的一步占着数据库连接和停下用的锁，里面要算很久的，都要接上 `request.stopSignal`，不然“让它停下”停不下来。
   - 后台只画正在用的那一版的视频，换掉了就停。
 - 界面读取数据用 `useLoad` 和 `LoadedView`，分开显示“没有数据”和“读取失败”，读取失败时不显示表单。
@@ -99,7 +100,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 列全部作品、跨作品加总或者提醒的地方，都要去掉归档的（`works.archived_at is null`）；花过的钱照算，用 `home.ts` 的 `costs`，它连删掉的作品也算在内。
   - 后台不交归档的作品里还在排队的，收回结果不受影响。加了新的一种“等着交”，也要这样。
   - 网页上，归档的作品里 `ui/` 的按钮、输入框和菜单默认都不能用（`ui/locked.ts`）。只看不改的，例如播放、展开和重新读取，写 `unlocked`；不用 `ui/` 的，和拖动、快捷键，自己用 `useLocked`。`e2e/archive.test.ts` 会把每一页能点的都点一遍，看有没有发出写请求。
-  - 删除在 `deletion.ts`，有哪些表问数据库，加了表不用改它。会引用别的作品的文件、或者全部作品共用的内容，要在那里留下来。别处不能设 `studio.deleting`。删除的接口只登记在网页那一份，不要挪进 `addRoutes`。
+  - 删除在 `deletion.ts`，有哪些表问数据库，加了表不用改它。会引用别的作品的文件、或者全部作品共用的内容，要在那里留下来。别处不能设 `studio.deleting`。迁移里可以照常改归档的作品，`migrate.ts` 写明了是在升级。删除的接口只登记在网页那一份，不要挪进 `addRoutes`。
 - `version` 和 `saveId` 只管文字。参考图每次更换都是新的编号，换图时用 `replaces`、定稿时用 `imageIds` 核对，不改 `version`，所以换图不会和正在编辑的文字冲突。生成段另选的视频模型也一样，用 `replaces` 核对。
 - 镜头和场记录的是造型和地点的编号，生成时只读它们的当前定稿（`readSegmentSnapshot`），不读正在改的内容；生成任务和候选记录用到的那一版 `approved_references`。定稿写入后，数据库拒绝修改和删除。撤回另外记在 `withdrawn_approvals`，所以要“现在的定稿”时读 `standing_approvals`，不直接读 `approved_references`；用它生成过的不能撤回。
 - 集、场、镜头的 `id` 和镜头的 `number` 永久不变，先后只存在 `position` 里，用 `ordering.ts` 改，不动 `version`。引用它们时不要用位置。
@@ -150,6 +151,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 接新的模型时实现 `VideoVendor` 或 `SpeechVendor`，登记在 `packages/models/src/registry.ts`，`simulated` 填 `false`。视频按任务自己的模型、生成方式和供应商（`provider_id`）处理，用 `videoModelOf` 和 `modeOf` 找，不能假定只有一个模型。照着 `packages/models/src/sand-ai` 写，并在 `test/support` 加一个按官方文档写的假服务器。模拟的花费和真实的分开算，界面上凡是模拟的金额都要写明“模拟，没有花钱”。
 - MiniMax（`packages/models/src/minimax`，[调研](docs/research/minimax-api.md)）一家可以提供几类，整个 studio 只有一个，密钥只填一次；出图也用它，以后的视频也是。站点存在 `providers.region`，两个站点不一样的都写在 `sites.ts`，用到价格、音色的地方都要带上站点。错误码只在 `api.ts` 里分类：确定没有执行的才能释放或再试，不认识的一律当作不知道结果。
 - 配音用真的还是模拟的，由角色的音色决定（`speechModelOf`），所以一段里可能两种都有，报价、批准和说明都要分开写。音色的编号存在角色里，`voices.ts` 只加不删；现在能不能用由 `voiceProblem` 决定。配音没有“停着等”的状态：余额不足时，同一家排着队的一起结束并释放（`failQueuedOf`）。试听是 `voice_sample` 任务，全部作品共用，只有主人能做。
+  - 每句怎么念（念法）的取值、换算和说法都在 `packages/shared/src/delivery.ts`，写成供应商认得的在 `minimax/delivery.ts`。没有设的一律不写进请求、快照和指纹，这样以前的配音不会过期。它只影响配音：台词里不能混进加的声音，视频的快照和提示词里也不能有；加的声音在第几个字，改台词的字时用 `moveSounds` 跟着挪。用不用得上看 `followsDelivery`。视频里少了加的那一声，不能算话没有说完：`voices.ts` 把它大约在哪里交给比对的程序。
   - 网页上选音色用 `voices/VoiceField.tsx`。选项很多的下拉用 `ui/SearchSelect.tsx`，能打字找，打开时停在选中的那个。镜头里一句一句的“重做”和下面的“生成”是几个付费按钮，共用一个 `PriceHold`（`Speech.tsx` 的 `offerOf`，写的是这个镜头全部真的配音各多少钱），看过的价格记在 `ShotProvider` 的 `useSpeechMemory`，和生成视频的分开。
 - 自己部署的模型（`packages/models/src/self-hosted`，[MAGI-2 调研](docs/research/magi-2-self-hosted.md)，[H3 调研](docs/research/minimax-h3-self-hosted.md)）真的生成，但不收钱：`simulated` 是 `false`，`free` 是 `true`。要不要用付费的按钮和确认，看 `isPaidModel`，不看 `simulated`；防重复提交照旧。金额写“不另外计费”（`formatPrice`），由模型的 `free` 决定，不看金额是不是 0；分开合计时用 `billingOf`。换模型、改分法之后会从不花钱变成真的花钱的，包括撤销，都要先写明（`describeTurnsReal`）。机器平时是关着的，也可能一直出错：
   - 提交之前先用 `checkMachine`：没有开抛 `MachineOffError`，等它；地址或密钥不对抛 `RejectedError`，马上结束。`POST` 回答 5xx 是状态不明，不重交。
@@ -159,14 +161,16 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 没有设置过时，`readVideoModels` 不列出它。
   - 是不是自己部署的看 `isSelfHosted`，不写某一种接口的名字。再加一个跑在 vLLM-Omni 上的，只写它的 `VideoKit`（表单、时长怎么读、机器上是不是它）和 `PromptSpec`，登记在 `self-hosted/index.ts` 和 `registry.ts`；连接、查询、取消和时限都在 `vendor.ts`、`server.ts`，不另写。
   - 出图也能用自己部署的（`self-hosted/h3-image.ts`）。会不会花钱看 `ImageModel.free`，任务看 `isFreeJob`，页面上用 `isPaidModel`，不看 `simulated`。它没有编号：断开、出错都算没有画成，不标成状态不明，也不自动再交。提示词里的“图1”用 `markPictures` 换成它认的写法，换好再存。
-  - H3 的草稿和定稿是两个模型，接口和机器是同一个；提交之前用 `mismatch` 核对机器上是哪一种。成片的长度按 `outputSeconds` 核对，录音照 `lockedSound` 准备。它总要锁一条声音，没有录音就锁静音（`locksSilence`），不然会把提示词里的中文念出来。
+  - 英文的拍摄说明（`packages/shared/src/english.ts`，存在 `shots.english`）：和它一起存下写的时候看着的中文（`source`），中文改了就算对不上，由 `staleSources` 判断，别处不另外比。哪些能用、缺什么只由 `packages/models/src/english.ts` 的 `pickEnglish` 决定；看英文的模型写 `readsEnglish`，不看的用 `withoutEnglish` 去掉，报价和过期才不会跟着变。不锁声音时（`isHeard`）提示词里不能有英文以外的文字，加了会写进提示词的内容，要想好这时怎么办，`checkPrompt` 会拦。写了英文的镜头不写白模的按秒动作，画面照样照着白模。
+  - H3 的草稿和定稿是两个模型，接口和机器是同一个；提交之前用 `mismatch` 核对机器上是哪一种。成片的长度按 `outputSeconds` 核对，录音照 `lockedSound` 准备。它平常总要锁一条声音，没有录音就锁静音（`locksSilence`），不然会把提示词里的中文念出来；只有 `isHeard` 时不锁。
 - 一集的时间怎么排，只写在 `packages/shared/src/timeline.ts`：每句说之前停多久由主人写（`pauseMs`，快照里和平常一样时不写），台词念不完时镜头延长，视频长了裁掉、短了停在最后一帧，合成一段的各用自己那一截。整集预演和成片用同一份，视频请求里台词的时间也由它的 `layOutLines` 排，不要在别处另算。没有选用时该看哪个候选，用 `stages.ts` 的 `pickCandidates`。
-- 视频里的人声是不是我们的配音，由后台比（`apps/worker/src/voices.ts`，算法在 `packages/media/src/voice-match.ts`），记在 `heard_voices`；以前的视频也由它自己补上（[ADR 0004](docs/adr/0004-voice-before-picture.md)）。改了算法就把 `VERSION` 加 1，全部重新比。波形对不上的，再由 `voice-respoken.ts` 当作照着重新说了一遍找一次，算不算由 `isRespoken` 决定，界线怎么量的写在 ADR 0004，改了要重新量。声音用视频的还是用配音，由 `timeline.ts` 的 `voiceOf` 认，整段一起；主人自己选的由 `final-cut.ts` 的 `applyVoices` 换上，看时间表之前都要先过它（`applyFinal` 连裁切一起做）。别处只用 `playsVideo(voice)` 看放的是不是视频的，不要另外判断；一句录音是完整的、只剩一部分，还是不是它，用 `heardAs`。候选上的 `soundNotes` 写明没有说完的。`playsVideo` 时，放 `picture.soundId`，不再放台词的 `speech`；一句话可能说到下一个镜头里去。测试只用程序合成的声音（`test/support/voice.ts`），真人的录音不能放进仓库。
+- 视频里的人声是不是我们的配音，由后台比（`apps/worker/src/voices.ts`，算法在 `packages/media/src/voice-match.ts`），记在 `heard_voices`；以前的视频也由它自己补上（[ADR 0004](docs/adr/0004-voice-before-picture.md)）。改了算法就把 `VERSION` 加 1，全部重新比。波形对不上的，再由 `voice-respoken.ts` 当作照着重新说了一遍找一次，算不算由 `isRespoken` 决定，界线怎么量的写在 ADR 0004，改了要重新量。声音用视频的还是用配音，由 `timeline.ts` 的 `voiceOf` 认，整段一起；主人自己选的由 `final-cut.ts` 的 `applyVoices` 换上，看时间表之前都要先过它（`applyFinal` 连裁切一起做）。别处只用 `playsVideo(voice)` 看放的是不是视频的，不要另外判断；一句录音是完整的、只剩一部分，还是不是它，用 `heardAs`。候选上的 `soundNotes` 写明没有说完的。没有台词的视频由 `talking.ts` 听有没有人说话，记在 `talk_ms`，成片里放不放由 `playsOwnSound` 决定（`ambienceOf` 是 `clear` 的平常就放），别处不另外判断。`playsVideo` 时，放 `picture.soundId`，不再放台词的 `speech`；一句话可能说到下一个镜头里去。测试只用程序合成的声音（`test/support/voice.ts`），真人的录音不能放进仓库。
 - 整集预演用 `apps/web/src/preview` 的 `<EpisodePreview>`，放在换镜头时不会重建的地方，例如 `WorkspaceLayout` 的 `footer`。**播放不能换页面选中的镜头**：换了的话，手边的付费按钮会变成另一个镜头的，点下去就花错钱。`onShotChange` 只在人自己选的时候调用；页面要标出正在放哪个，用 `usePlayingShot`，样子要和选中分得清。播放器（`player.ts`）不依赖 React，以声卡的时钟为准；视频一直静音，配音和视频自己的声音都由 `cues.ts` 列出、`sounds.ts` 放。改了它，跑 `e2e/preview-playback.test.ts`，它从外面量换镜头晚了多少、声音和画面差多少，机器很忙时不准，要单独跑（GitHub 上带 `@单独跑` 标记的不和别的一起跑，再有这样的测试也加上）；再用 `PREVIEW_LONG=1` 跑 `e2e/preview-long.test.ts`，看 60 个镜头时内存会不会涨。别的页面要打开全屏的预演，用 `useFullPreview`，写明从哪个时间开始：顶栏的总是从头，窄条和抽屉放大时接着现在的位置。页面里有这一集的窄条或抽屉时，它会先让那里停下，关掉后让那里停在看到的地方。
 - 成片（[ADR 0024](docs/adr/0024-final-cut-follows-one-plan.md)）：
   - 每一刻看到什么、听到什么，只由 `packages/shared/src/final-cut.ts` 的 `planFinal` 算，预览和导出都照它做，不要在别处另算。加了新的设置：写进 `finalFields` 和 `DEFAULT_FINAL_SETTINGS`，读以前存下的由 `completeSettings` 补上；再写进计划，两边都要做到。
   - 裁切由 `applyCuts` 做，`/api/episodes/:id/timeline` 已经裁过，`/api/episodes/:id/final` 里的没有裁过，页面照着正在改的设置算。能裁多少用 `trimLimits`，不能裁到台词。
   - 字幕断行在 `caption.ts`，字宽取自字体；不能用分词，也不能用别的各处可能不一样的东西。换了字体要重新取字宽。画图在 `packages/media/src/caption.ts`，网页用 `/api/captions` 拿到的和导出叠上去的是同一张。不要为了画图放开 SVG（`image.ts`）。
+  - agent 能放主人电脑上的一段音乐（`edit_final` 的 `music.file`）：文件由 `gfs mcp` 用 `owner-file.ts` 的 `readOwnerMusic` 读，和这一步一起经 `door.ts` 的 `/tools/:name/file` 交过来，再走网页上传的同一个接口，不另写核对的规矩。编号从内容算出（`final.ts` 的 `idOf`），所以同一个文件不会存两份。
   - 上传的音乐和录音都经过 `uploads.ts` 的 `storeUpload`。音乐的文件头正好 44 字节，网页的 `preview/music.ts` 靠它按位置读。
   - 成片页改了什么，正在放的预览马上换上（`revision`）；别处改的仍然等人点，时长变了的先停下。字幕、音乐和渐变要和正在放的画面用同一份计划。停着时不盖黑，不然看不到裁在哪里。
   - 导出：接口在 `routes/exports.ts`，活由后台的 `apps/worker/src/exports.ts` 做，编码在 `packages/media/src/export-video.ts`，混音在 `mix.ts`。不进 `jobs`，不花钱。只照 `exports.plan`（`ExportPlan`）做，不读现在的内容；计划里加了会影响画面和声音的，要让 `compareExports` 说得出哪里不一样。改了画面或声音的做法，跑 `e2e/final-export.test.ts`，它把导出来的和预览逐帧比。
@@ -203,8 +207,8 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 新加的表照别的表一样，在迁移里调用 `watch_changes`，类别用 `agent`；右边一栏和“去看”靠它马上更新，不定时读取。主人在看哪里由 `viewing.ts` 记在内存里，只在 `studio_status` 里给，而且只给主人自己的。
   - 插件在 `plugins/green-fruit`，Claude Code 和 Codex 用同一份。里面有两个 skill：`green-fruit-novel` 把小说改成剧本，到存进 studio 为止；`green-fruit-studio` 从剧本往后做。两份的 `description` 要分得清谁先谁后，改了其中一份就把另一份也看一遍。`SKILL.md` 只写怎样做、什么时候停下来等主人，细节放 `references`，怎样调用写在工具自己的说明里，不写两遍；每次改了插件，`plugin.json` 的 `version` 要加，不然更新不会生效。`.mcp.json` 里不写 `${…}`，Codex 不展开它；接不上时由那段 `sh` 自己回答为什么，靠 `apps/cli/src/mcp.ts` 在不在认出旧版，所以这个文件不能改名。Codex 只等 MCP 服务一秒，慢的电脑光启动 Node 就不止，所以 `gfs mcp` 先由 `mcp.sh` 应答 Codex 的头两问，再换成 Node：回答是打包时真的问一遍存下的，`mcp.sh` 里不拼别的内容，只认 Codex 的写法和一个协议版本。`test/agents` 里的 Codex 换了版本，写法或协议变了，那里的测试会不过，因为给它的 Node 故意慢 3 秒，要照新的改。Node 那边，`gfs mcp` 在 `main.ts` 里单独走，不加载别的命令；用旧协议的，`mcp.ts` 先自己应答“你好”和工具清单（读 `agent-tools.jsonl`），答完才加载 MCP 的程序库，由 `mcp-server.ts` 接手，所以 `mcp.ts` 里不能导入任何程序库；改了工具之后，用 `npx vitest run apps/cli/test/mcp.test.ts -u` 重新生成 `agent-tools.jsonl`。改了工具、插件或 `gfs mcp`，先 `npm ci --prefix test/agents`，再跑 `npm run test:agents`：它用真的两家接假的模型，从剧本做到导出。新的命令和设置也写进 `docs/install.md`，网页上的在 `AgentSetup.tsx`。
   - 不花钱、agent 也能做的事，网页上缺了条件时写明可以让它做，照着 `AgentCanSplit`；从代码启动的没有给它用的门（`canConnect`），就不写。
-  - `gfs mcp`（`apps/cli/src/mcp.ts` 和 `mcp-server.ts`）只转发，不放规矩；标准输出只能有 MCP 的内容。例外是启动 studio，和 `apps/cli/src/novel` 里读小说、核对笔记和剧本的四个工具（[ADR 0027](docs/adr/0027-novels-are-adapted-by-the-agent.md)），它们自己做：
-    - 都只读，不能加会写文件的。主人的文件只用 `owner-file.ts` 的 `readOwnerFile` 读，不要另外开文件；放宽它能读的位置和格式之前先问主人。
+  - `gfs mcp`（`apps/cli/src/mcp.ts` 和 `mcp-server.ts`）只转发，不放规矩；标准输出只能有 MCP 的内容。例外是启动 studio，和 `apps/cli/src/novel` 里读小说、核对笔记和剧本的四个工具（[ADR 0027](docs/adr/0027-novels-are-adapted-by-the-agent.md)），它们自己做；放进成片的音乐也由它读（`withMusic`），读完交给 studio，能不能放由 studio 决定：
+    - 都只读，不能加会写文件的。主人的文件只用 `owner-file.ts` 的 `readOwnerFile` 和 `readOwnerMusic` 读，不要另外开文件；放宽它能读的位置和格式之前先问主人。
     - 认章节的规则在 `headings.ts`（一行像不像标题）和 `chapters.ts`（前后接不接得上）。认不出一种新写法时，在 `novel-chapters.test.ts` 加一条再改；正则只看 60 个字以内的行。
     - skill 里教的剧本写法、笔记的写法，要和这里认的一样，`plugin.test.ts` 会把说明里的例子真的核对一遍。
     - 核对剧本用的是真的拆剧本的程序，不另写一份规则。只有多长是自己估的，依据写在 `script-check.ts`；改了要拿真的拆好、改好时长的几集重新量。

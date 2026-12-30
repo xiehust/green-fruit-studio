@@ -1,4 +1,12 @@
-import { ACTIVE_STATUSES, ALIAS_SEPARATORS, type Character, type Voice } from '@green-fruit/shared';
+import {
+  ACTIVE_STATUSES,
+  ALIAS_SEPARATORS,
+  AUTO_LINE,
+  type Character,
+  describeDelivery,
+  type Voice,
+  type VoiceDelivery,
+} from '@green-fruit/shared';
 import { Plus, Shirt } from 'lucide-react';
 import { useEffect } from 'react';
 import { Link, useParams } from 'react-router';
@@ -20,6 +28,7 @@ import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { usePolling } from '../usePolling.ts';
 import { sameContent, useVersionedForm } from '../useVersionedForm.ts';
+import { UsualDelivery } from '../voices/DeliveryFields.tsx';
 import { VoiceField, voiceName } from '../voices/VoiceField.tsx';
 import { SettingTile } from './SettingsPage.tsx';
 
@@ -43,6 +52,7 @@ interface CharacterForm extends SettingForm {
   aliases: string;
   /** 空字符串表示暂不选。 */
   voiceId: string;
+  delivery: VoiceDelivery;
 }
 
 const toForm = (character: Character): CharacterForm => ({
@@ -50,6 +60,7 @@ const toForm = (character: Character): CharacterForm => ({
   description: character.appearance,
   aliases: character.aliases.join('、'),
   voiceId: character.voiceId ?? '',
+  delivery: character.delivery,
 });
 
 /** 拆开写在一起的别名，去掉空的和重复的。 */
@@ -75,6 +86,7 @@ function toChanges(form: CharacterForm, saved: Character) {
     aliases: splitAliases(form.aliases),
     appearance: form.description.trim(),
     voiceId: form.voiceId || null,
+    delivery: form.delivery,
   };
   const changed = Object.entries(next).filter(
     ([field, value]) => !sameContent(value, saved[field as keyof Character]),
@@ -165,6 +177,11 @@ function CharacterEditor({ loaded, voices: list }: { loaded: Character; voices: 
               read={voices.read}
               from={`/characters/${loaded.id}`}
             />
+            <UsualDelivery
+              value={form.delivery}
+              onChange={(delivery) => edit({ ...form, delivery })}
+              isUsed={voices.latest.some(({ id, simulated }) => id === form.voiceId && !simulated)}
+            />
             <RefreshProblem problem={voices.problem} refresh={voices.refresh} />
             <SaveSection
               editor={editor}
@@ -173,6 +190,10 @@ function CharacterEditor({ loaded, voices: list }: { loaded: Character; voices: 
                 { label: '别名', value: character.aliases.join('、') },
                 { label: '关键外貌描述', value: character.appearance },
                 { label: '音色', value: voiceName(voices.latest, character.voiceId) },
+                {
+                  label: '平常怎么念',
+                  value: describeDelivery({ ...AUTO_LINE, ...character.delivery }),
+                },
               ]}
             />
           </form>

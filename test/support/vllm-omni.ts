@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { runFfmpeg } from '@green-fruit/media';
+import { inspectAudioVideo, runFfmpeg } from '@green-fruit/media';
 
 /** 收到的一次请求。文件按先后放，名字和类型都照收到的。 */
 export interface OmniRequest {
@@ -49,6 +49,17 @@ export const webPage =
     response.end('<html>secret-in-page</html>');
     return null;
   };
+
+async function secondsOfVideo(bytes: Buffer): Promise<number> {
+  const directory = await mkdtemp(join(tmpdir(), 'green-fruit-reference-'));
+  try {
+    const path = join(directory, 'reference.mp4');
+    await writeFile(path, bytes);
+    return (await inspectAudioVideo(path)).durationMs / 1000;
+  } finally {
+    await rm(directory, { recursive: true });
+  }
+}
 
 /** H3 两种权重平常的名称。 */
 export const FASTH3 = 'FastVideo/FastVideo-FastH3-Omni-8-Step-V1';
@@ -198,8 +209,16 @@ export async function startOmni({
     const isFast = state.models.some((name) => /fasth3/i.test(name));
     if (isFast && (steps !== '8' || flowShift !== null || shift !== 3)) return invalid('steps');
     const references = await readReferences(form);
-    if (references.length < 1 || references.length > 9) return invalid('references');
-    if (!references.every(({ type }) => type.startsWith('image/'))) return invalid('image');
+    // 文档写的：最多 9 张图、3 段视频，一共不超过 12 份；视频每段和合计都是 2～15 秒。
+    const count = (kind: string) => references.filter(({ type }) => kindOf(type) === kind).length;
+    const [images, videos] = [count('image'), count('video')];
+    if (images < 1 || images > 9 || videos > 3) return invalid('references');
+    if (images + videos !== references.length) return invalid('image');
+    for (const { type, bytes } of references) {
+      if (kindOf(type) !== 'video') continue;
+      const length = await secondsOfVideo(bytes);
+      if (length < 2 || length > 15) return invalid('video');
+    }
     const sound = text('audio_reference');
     if ((sound !== null) !== (mode === 'lock_source')) return invalid('audio_mode');
     const url = sound && (JSON.parse(sound) as { audio_url?: string }).audio_url;

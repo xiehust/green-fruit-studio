@@ -3,7 +3,9 @@ import type { AgentTarget } from './agent.ts';
 import { type Allowance, allowanceInputSchema } from './allowances.ts';
 import { batchQuoteSchema } from './batch.ts';
 import { fingerprintSchema, type JobStatus } from './jobs.ts';
+import type { Previz } from './previz.ts';
 import { textSchema } from './text.ts';
+import type { AspectRatio } from './works.ts';
 
 /** 这么久没有批准就作废，和余额不足停下的一样。 */
 export const APPROVAL_HOURS = 24;
@@ -84,10 +86,17 @@ export interface ApprovalItem {
 }
 
 /** 点开一项看到的：买的到底是什么。提出来时就定下了，和提交的一样。 */
+/** 发出去的是哪一版白模，批准页上放得出来。 */
+export type ApprovalPreviz = Pick<
+  Previz,
+  'id' | 'number' | 'trackId' | 'durationMs' | 'beats' | 'people'
+> & { aspectRatio: AspectRatio };
 export interface ApprovalDetails {
   /** 参考的定稿图，按发出去的先后。 */
   references: { mediaId: string; label: string }[];
   lines: { speaker: string; text: string }[];
+  /** 会照着拍的白模。没有的不写，有白模之前提的也没有这一项。 */
+  previz?: ApprovalPreviz;
   /** 发给模型的提示词。要先请语言模型整理的图，这时还没有，为空。 */
   prompt: string;
   /** 用来写提示词的中文，或者别的说明。 */

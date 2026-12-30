@@ -10,6 +10,7 @@ import {
   videoModelOf,
 } from '@green-fruit/models';
 import type { Context, JobRow } from './context.ts';
+import { renderPreviz } from './previzes.ts';
 
 /**
  * 准备要发给供应商的文件，并记下实际用了哪些、什么顺序。中断后再来时，已经准备好的直接用。
@@ -27,6 +28,7 @@ export async function prepareMaterials(context: Context, job: JobRow): Promise<M
   for (const id of request.imageIds) {
     mediaIds.push(await fitForModel(context, job.work_id, id, image));
   }
+  if (request.previzId) mediaIds.push(await renderPreviz(context, request.previzId));
   for (const clips of request.voices ?? []) {
     mediaIds.push(await mixVoice(context, job, clips, model.capabilities.minClipSeconds));
   }
@@ -63,9 +65,11 @@ async function readMaterials({ db }: Context, job: JobRow): Promise<MaterialFile
   return rows.map((row) => ({
     role: row.content_type.startsWith('image/')
       ? 'reference_image'
-      : locked
-        ? 'source_audio'
-        : 'reference_audio',
+      : row.content_type.startsWith('video/')
+        ? 'reference_video'
+        : locked
+          ? 'source_audio'
+          : 'reference_audio',
     mediaId: row.id,
     contentType: row.content_type,
     ...(row.duration_ms === null ? {} : { seconds: row.duration_ms / 1000 }),

@@ -1,4 +1,5 @@
 import {
+  AUTO_LINE,
   type KnownSettings,
   type RescriptDecision,
   type RescriptEpisode,
@@ -76,6 +77,7 @@ export function plainEpisode(all: readonly PlainParagraph[]): {
         tone: '',
         offscreen: false,
         pauseMs: 300,
+        delivery: AUTO_LINE,
       })),
       source: {
         paragraphs: [index + 1],

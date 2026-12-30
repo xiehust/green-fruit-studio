@@ -1,3 +1,4 @@
+import type { Readable } from 'node:stream';
 import {
   type ActivityChange,
   AGENT_DATA_MAX_LENGTH,
@@ -35,8 +36,18 @@ export interface ToolAnswer {
   image?: Pick<ContactSheet, 'contentType' | 'base64'>;
 }
 
+/** 插件从主人电脑上读来的一个文件，和这一步一起交上来，见 door.ts。 */
+export interface GivenFile {
+  name: string;
+  /** 内容的校验值，用来认出是不是同一个。 */
+  sha256: string;
+  content: Readable;
+}
+
 export interface ToolContext {
   call: Call;
+  /** 没有交文件时是 null。 */
+  file: GivenFile | null;
   /** 这一步的编号。没收到回答又来一次时是同一个。 */
   activityId: string;
   /** 主人的原话，没有填就是空的。只有一部分改动要拍板时，由工具自己检查。 */
@@ -81,13 +92,14 @@ export const readTool = <Input extends z.ZodObject>(tool: Omit<ReadTool<Input>, 
 export const writeTool = <Input extends z.ZodObject>(tool: Omit<WriteTool<Input>, 'kind'>): Tool =>
   ({ ...tool, kind: 'write' }) as unknown as Tool;
 
-const quoteText = textSchema().max(
-  AGENT_QUOTE_MAX_LENGTH,
+const quoteText = textSchema().refine(
+  // 不写成 max：每个工具都多写一遍，太占地方。说明里已经写了只抄一两句。
+  ({ length }) => length <= AGENT_QUOTE_MAX_LENGTH,
   `主人的原话最多 ${AGENT_QUOTE_MAX_LENGTH} 个字，只抄最要紧的一两句`,
 );
 const REQUIRED_QUOTE =
-  '主人让你这样做的原话，逐字抄一两句，不要编。主人没有明确说过就先去问，不要调用';
-const OPTIONAL_QUOTE = '主人让你这样做的原话，逐字抄，不要编。没有说过就不填';
+  '主人让你这样做的原话，逐字抄一两句，不要编。没有明确说过就先去问，不要调用';
+const OPTIONAL_QUOTE = '主人说要这样做的原话，逐字抄一两句；没有说过就不填';
 
 /** 实际收的参数。会改东西的都多一个“主人的原话”。 */
 export function inputOf(tool: Tool): z.ZodObject {

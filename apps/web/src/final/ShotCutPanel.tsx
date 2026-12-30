@@ -1,5 +1,8 @@
 import {
+  type Ambience,
+  isPlainCut,
   limitTrim,
+  playsOwnSound,
   playsVideo,
   type ShotCut,
   shotCutOf,
@@ -61,7 +64,7 @@ export function ShotCutPanel({
   const limits = trimLimits(shots, index);
   const { jobId } = picture;
   const cut: ShotCut = {
-    ...{ shotId, jobId, ownSound: false },
+    ...{ shotId, jobId, ownSound: null },
     ...shotCutOf(cuts, shot),
     ...limitTrim(shotCutOf(cuts, shot) ?? { headMs: 0, tailMs: 0 }, limits),
   };
@@ -70,8 +73,7 @@ export function ShotCutPanel({
     setNote('');
     const next = { ...cut, ...changes };
     const rest = cuts.filter((one) => one.shotId !== shotId || one.jobId !== jobId);
-    const isPlain = next.headMs === 0 && next.tailMs === 0 && !next.ownSound;
-    onChange(isPlain ? rest : [...rest, next]);
+    onChange(isPlainCut(next) ? rest : [...rest, next]);
   };
   /** 看着裁：改开头就停在新的开头，改结尾就停在新的结尾。换上新的清单之后才移得过去。 */
   const look = (insideMs: number) => {
@@ -102,6 +104,7 @@ export function ShotCutPanel({
   };
   const hasLines = shot.lines.length > 0;
   const sound = soundOf(shot);
+  const isPlaying = playsOwnSound(shot, cut);
   const unused = unusedCutOf(cuts, shot);
   return (
     <div className="inspector-section">
@@ -145,14 +148,17 @@ export function ShotCutPanel({
       {!playsVideo(shot.voice) && (
         <div className="final-group">
           <Switch
-            checked={cut.ownSound}
+            checked={isPlaying}
             disabled={!sound.canChoose}
-            onChange={(ownSound) => change({ ownSound })}
+            // 选得和平常一样的不用记，以后听出别的来还照平常的。
+            onChange={(on) =>
+              change({ ownSound: on === playsOwnSound(shot, undefined) ? null : on })
+            }
           >
             {hasLines ? '再叠上视频自己的声音' : '放视频自己的声音'}
           </Switch>
           <p className="hint">{sound.text}</p>
-          {cut.ownSound && sound.canChoose && hasLines && (
+          {isPlaying && sound.canChoose && hasLines && (
             <p className="hint warn">
               这个镜头有台词，视频里要是也有人说话，会听到两遍。只要视频里的，在下面选。
             </p>
@@ -167,7 +173,7 @@ const describeCut = ({ headMs, tailMs, ownSound }: ShotCut) =>
   [
     headMs > 0 && `开头裁了 ${seconds(headMs)}`,
     tailMs > 0 && `结尾裁了 ${seconds(tailMs)}`,
-    ownSound && '叠着视频自己的声音',
+    ownSound !== null && (ownSound ? '放着视频自己的声音' : '关掉了视频自己的声音'),
   ]
     .filter(Boolean)
     .join('、');
@@ -178,8 +184,10 @@ function soundOf({ picture }: TimelineShot): {
   text: string;
 } {
   if (picture.kind === 'video' && picture.ownSoundId) {
-    const text = '例如雨声、脚步声。平常视频是静音的，只放配音。';
-    return { canChoose: true, text };
+    if (picture.ambience === 'silent') {
+      return { canChoose: false, text: '这个视频从头到尾没有声音。' };
+    }
+    return { canChoose: true, text: OWN_SOUNDS[picture.ambience ?? 'speech'] };
   }
   const isSimulated = picture.kind === 'video' && picture.simulated;
   const text = isSimulated
@@ -187,6 +195,15 @@ function soundOf({ picture }: TimelineShot): {
     : '这个视频没有声音，或者刚做好、还没有取出来。';
   return { canChoose: false, text };
 }
+
+const LOUDER = '放多响在“音乐”里调。';
+const OWN_SOUNDS: Record<Exclude<Ambience, 'silent'> | 'speech', string> = {
+  speech: `例如雨声、脚步声。有台词的平常只放配音。${LOUDER}`,
+  clear: `没有台词，里面也没有人说话，所以平常就放。${LOUDER}`,
+  talking: '里面像是有人在说话，可能是模型自己编的，所以先不放。打开听一遍，没有的话就留着。',
+  checking: '还在听里面有没有人说话，听完之前先不放。',
+  unknown: '没有听成里面有没有人说话，先不放。打开听一遍再决定。',
+};
 
 function Trim({
   label,

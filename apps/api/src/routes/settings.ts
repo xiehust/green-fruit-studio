@@ -4,11 +4,13 @@ import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   type Character,
   characterChangesSchema,
+  completeVoiceDelivery,
   newCharacterInputSchema,
   newReferenceInputSchema,
   type Reference,
   type ReferenceKind,
   referenceChangesSchema,
+  storedDelivery,
   type WorkSettings,
 } from '@green-fruit/shared';
 import type { FastifyInstance } from 'fastify';
@@ -128,7 +130,7 @@ export function settingRoutes(
     label: '角色',
     find: (id) => findCharacter(db, id),
     parseChanges: async (body) => {
-      const { version, saveId, voiceId, ...changes } = characterChangesSchema.parse(body);
+      const { version, saveId, voiceId, delivery, ...changes } = characterChangesSchema.parse(body);
       const voice = voiceId && findVoice(voiceId);
       if (voice === undefined && voiceId) {
         throw new ApiError(400, 'invalid_input', '音色列表里没有这个音色，请重新选择');
@@ -136,7 +138,15 @@ export function settingRoutes(
       // 现在用不了的不能选，不然要到生成配音时才知道。
       const problem = voice && voiceProblem(voice, await readMinimaxAccess(db, runtime));
       if (problem) throw new ApiError(409, 'not_ready', problem);
-      return { version, saveId, columns: { ...changes, voice_id: voiceId } };
+      return {
+        version,
+        saveId,
+        columns: {
+          ...changes,
+          voice_id: voiceId,
+          delivery: delivery && JSON.stringify(storedDelivery(delivery)),
+        },
+      };
     },
     explainNameTaken: async (id, body) => {
       const { name, aliases = [] } = characterChangesSchema.parse(body);
@@ -300,6 +310,7 @@ async function readCharacters(
     aliases: row.aliases,
     appearance: row.appearance,
     voiceId: row.voice_id,
+    delivery: completeVoiceDelivery(row.delivery),
     version: row.version,
     saveId: row.save_id,
     disabledAt: row.disabled_at?.toISOString() ?? null,

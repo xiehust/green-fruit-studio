@@ -8,6 +8,7 @@ import {
   type LineSnapshot,
   type LineSpeechState,
   type Origin,
+  type PrevizSnapshot,
   withoutSettled,
 } from '../src/index.ts';
 import { line, person, picture, prepare, segment, shot } from './fixtures.ts';
@@ -36,6 +37,8 @@ const OPTIONS: Choice = {
   placeImage: 2,
   /** 出场的先后反过来。不算改动，但图太多时，会影响带哪几张。 */
   reversed: 2,
+  /** 没有白模、第几版。第 1、2 版写的按秒动作一样。 */
+  previz: 4,
   /** 台词按哪种先后。 */
   order: ORDERS.length,
   ...Object.fromEntries(
@@ -71,6 +74,15 @@ const takeOf = (id: string, index: number) => ({
 type Confirmed = ReadonlySet<string>;
 const confirmationOf = (choice: Choice, id: string) =>
   [id, choice[`${id}配音`], choice[`${id}文字`], choice[`${id}音色`]].join();
+
+const previzOf = (number: number): PrevizSnapshot => ({
+  id: `白模${number}`,
+  number,
+  trackId: `每一帧${number}`,
+  shots: [{ id: '镜头1', startMs: 0, endMs: 5000 }],
+  people: [],
+  beats: [{ startMs: 0, endMs: 2000, text: number > 2 ? '转身' : '起身' }],
+});
 
 /** 按写法拼出一份内容。 */
 function build(choice: Choice, confirmed: Confirmed): ComparedSegment {
@@ -138,16 +150,19 @@ function build(choice: Choice, confirmed: Confirmed): ComparedSegment {
     },
     characters,
     shots: [shot(1, { action: `动作${pick('action')}`, cast, lines })],
+    ...(pick('previz') > 0 ? { previz: previzOf(pick('previz')) } : {}),
   });
   return {
     segment: content,
     location: { ownerId: place, number: 1 },
     looks,
+    readsEnglish: false,
     imageIds: new Set(
       prepare(content).request.materials.flatMap((one) =>
         one.kind === 'image' ? [one.mediaId] : [],
       ),
     ),
+    followsPreviz: false,
     speech,
   };
 }
@@ -172,6 +187,8 @@ function promptOf(choice: Choice): string {
   const all = new Set(LINES.map((id) => confirmationOf(choice, id)));
   return prepare(build({ ...choice, reversed: 0 }, all).segment).request.prompt;
 }
+const linesOf = ({ segment }: ComparedSegment) =>
+  segment.shots.flatMap(({ lines }) => lines.map(({ id }) => id)).join();
 const takesOf = ({ speech }: ComparedSegment) =>
   JSON.stringify([...speech].map(([id, { take }]) => [id, take?.jobId]).sort());
 /** 每个造型和地点：定稿的图没变，或者实际发送的没变，都算图没变。 */
@@ -239,7 +256,9 @@ test('随便怎么改、按什么顺序确认：内容变了一定提示，只�
       check(isSame || changes.length > 0, '内容变了却没有提示', where);
       // 配音过期、还没有确认时，也要提示：重新生成时声音还没有定。
       check(usable || changes.length > 0, '配音没有确认却没有提示', where);
-      check(!(isSame && usable) || changes.length === 0, '没有变却提示了', where);
+      // 两句的字和人都一样时，换了先后，提示词一个字不变；配音是两次不同的，照样要提示。
+      const isInOrder = linesOf(now) === linesOf(before);
+      check(!(isSame && usable && isInOrder) || changes.length === 0, '没有变却提示了', where);
 
       for (const accepted of acceptances) {
         const settled = withoutSettled(accepted.changes, changes, before, now);
@@ -280,3 +299,25 @@ test('随便怎么改、按什么顺序确认：内容变了一定提示，只�
   // 三种情况都真的出现过很多次。
   expect(Math.min(...Object.values(seen)), JSON.stringify(seen)).toBeGreaterThan(300);
 }, 60_000);
+
+test('英文的拍摄说明：看它的模型，加上、改了、去掉都算改过；不看的不算；中文改了只说中文', () => {
+  const place = { ownerId: '站台', number: 1 };
+  const compared = (english: object | null, readsEnglish = true, action = '起风') => ({
+    segment: segment({ shots: [shot(1, { action, ...(english ? { english } : {}) } as never)] }),
+    ...{ location: place, looks: new Map(), imageIds: new Set<string>(), speech: new Map() },
+    ...{ readsEnglish, followsPreviz: false },
+  });
+  const [one, two] = [
+    { text: 'Wind rises.', sound: 'wind' },
+    { text: 'Wind rises.', sound: 'thunder' },
+  ];
+  const whatOf = (...sides: [ComparedSegment, ComparedSegment]) =>
+    compareSegments(...sides).map(({ what }) => what);
+  expect(whatOf(compared(null), compared(one))).toEqual(['加上了英文的拍摄说明']);
+  expect(whatOf(compared(one), compared(two))).toEqual(['英文的拍摄说明改了']);
+  expect(whatOf(compared(one), compared(null))).toEqual(['去掉了英文的拍摄说明']);
+  expect(whatOf(compared(one), compared(one))).toEqual([]);
+  expect(whatOf(compared(one, false), compared(two, false))).toEqual([]);
+  const stale = compared({ ...one, stale: ['动作'] }, true, '下雨');
+  expect(whatOf(compared(one), stale)).toEqual(['动作改了']);
+});

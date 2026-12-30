@@ -5,6 +5,7 @@ import {
   type ImageInput,
   imageConsoleOf,
   MINIMAX,
+  type PrevizSnapshot,
   type SpeechInput,
   type VideoInput,
 } from '@green-fruit/models';
@@ -12,8 +13,10 @@ import {
   type ApprovalDetails,
   type ApprovalItem,
   type ApprovalKind,
+  type ApprovalPreviz,
   type BatchItem,
   type BatchQuote,
+  describeDelivery,
   IMAGE_PURPOSE_LABELS,
   IMAGE_TARGET_LABELS,
   type ImageTarget,
@@ -105,8 +108,9 @@ function speechEntry(base: Base, own: readonly RehearsedJob[]): Entry {
     {
       references: [],
       lines: own.map(({ input }) => {
-        const { text, voiceId } = input as SpeechInput;
-        return { speaker: findVoice(voiceId)?.name ?? '', text };
+        const { text, voiceId, delivery } = input as SpeechInput;
+        const how = delivery ? `（${describeDelivery(delivery, text)}）` : '';
+        return { speaker: `${findVoice(voiceId)?.name ?? ''}${how}`, text };
       }),
       prompt: '',
       notes: [],
@@ -130,6 +134,7 @@ function videoEntry(
         modeLabel,
         `${seconds} 秒`,
         images > 0 && `参考图 ${images} 张`,
+        video.previz !== null && `照着白模第 ${video.previz} 版`,
         `${candidates} 个候选`,
         video.remake && '原来的可能过期，重做',
       ]
@@ -165,10 +170,21 @@ function videoDetails({ snapshot, request }: VideoInput): ApprovalDetails {
     lines: snapshot.shots.flatMap(({ lines }) =>
       lines.map(({ characterId, text }) => ({ speaker: nameOf(characterId), text })),
     ),
+    ...(snapshot.previz && request.previzId
+      ? { previz: toApproved(snapshot.previz, snapshot) }
+      : {}),
     prompt: request.prompt,
     notes: request.audio ? ['带着配音一起发给模型'] : [],
   };
 }
+
+const toApproved = (
+  { id, number, trackId, beats, people, shots }: PrevizSnapshot,
+  { aspectRatio }: Pick<VideoInput['snapshot'], 'aspectRatio'>,
+): ApprovalPreviz => ({
+  ...{ id, number, trackId, beats, people, aspectRatio },
+  durationMs: shots.at(-1)?.endMs ?? 0,
+});
 
 /** 给一个造型或地点出的几张图。 */
 export function imageEntry(

@@ -228,6 +228,7 @@ export async function previewRegroup(
       costs.push(`以后有一处不满意，要整段一起重做${price}`);
     }
   }
+  costs.push(...(await describePrevizes(db, plan.groups, label)));
   return {
     before: inOrder.map(toPart),
     after: after.map(toPart),
@@ -239,6 +240,29 @@ export async function previewRegroup(
 }
 
 type LabelOf = (ids: readonly string[]) => string;
+
+/** 白模是照着整段的镜头做的，不能带到新的一段去。留在原来那一段，分回去就还在。 */
+async function describePrevizes(
+  db: Kysely<Database>,
+  groups: readonly Group[],
+  label: LabelOf,
+): Promise<string[]> {
+  const changed = groups.flatMap(({ from, earlier }) => (earlier ? [] : from));
+  if (changed.length === 0) return [];
+  const rows = await db
+    .selectFrom('previzes')
+    .select('segment_id')
+    .where('in_use', '=', true)
+    .where('segment_id', '=', anyOf(changed.map(({ id }) => id)))
+    .execute();
+  const made = new Set(rows.map((row) => row.segment_id));
+  const segments = new Map(changed.map((one) => [one.id, one]));
+  return [...segments.values()]
+    .filter(({ id }) => made.has(id))
+    .map(
+      ({ shotIds }) => `${label(shotIds)}的白模留在原来的分法上，改了之后要重新做；分回去就还在`,
+    );
+}
 
 /** 前面接中文时，英文的名称空一格。 */
 const named = ({ label }: { label: string }) => (/^[\x21-\x7e]/.test(label) ? ` ${label}` : label);

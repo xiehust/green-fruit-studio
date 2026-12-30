@@ -1,11 +1,11 @@
 import {
   DEFAULT_MUSIC,
   type FinalSettings,
+  MUSIC_ACCEPT,
+  MUSIC_FORMATS,
   MUSIC_LIMITS,
   MUSIC_NAME_MAX_LENGTH,
   type Music,
-  RECORDING_ACCEPT,
-  RECORDING_FORMATS,
 } from '@green-fruit/shared';
 import { RotateCw, Trash2, Upload } from 'lucide-react';
 import { useId, useState } from 'react';
@@ -116,7 +116,7 @@ export function MusicPanel({
         />
         {problem && <Problem text={problem} />}
         <p className="hint">
-          {RECORDING_FORMATS}，最长 {MUSIC_LIMITS.maxMs / 60_000} 分钟，不超过 {MAX_MB} MB。
+          {MUSIC_FORMATS}，最长 {MUSIC_LIMITS.maxMs / 60_000} 分钟，不超过 {MAX_MB} MB。
           <strong className="plain">只能用你有权使用的音乐。</strong>
         </p>
       </div>
@@ -218,7 +218,7 @@ function UploadMusic({
           type="file"
           className="visually-hidden"
           aria-label="上传音乐"
-          accept={RECORDING_ACCEPT}
+          accept={MUSIC_ACCEPT}
           disabled={isLocked}
           onClick={(event) => {
             if (busy) event.preventDefault();

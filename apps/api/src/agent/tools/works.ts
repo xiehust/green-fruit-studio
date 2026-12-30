@@ -61,7 +61,7 @@ const WORK_LABELS = {
 const fields = newWorkInputSchema.shape;
 
 const TARGETS =
-  '打开哪里，page 和要填的编号。work（workId）：作品设置，填预算；script（workId、scriptEpisodeId）：剧本页；settings（workId）：全部角色和地点；character、look、location（id）：其中一个；episode（episodeId，可以加 shotId）：一集的画布；shot（shotId）：分镜页；previz（shotId）：它的白模；final（episodeId）：成片页；jobs（workId）：生成记录；approval（id）：等他批准的一份';
+  '打开哪里和要填的编号。work（workId）：作品设置，填预算；script（workId、scriptEpisodeId）：剧本页；settings（workId）：角色和地点；character、look、location（id）：其中一个；episode（episodeId，可加 shotId）：画布；shot（shotId）：分镜页；previz（shotId）：它的白模；final（episodeId）：成片页；jobs（workId）：生成记录；approval（id）：等他批准的一份';
 
 /** 剧本页看的是哪一集剧本，只写在地址里。 */
 function describeViewing(viewing: Viewing | null) {
@@ -74,7 +74,7 @@ export const workTools: Tool[] = [
     name: 'studio_status',
     title: '看现在的情况',
     description:
-      '每次开始做事之前先调用。告诉你主人正在网页上看哪里（他说“这个镜头”“这一集”就是指它）、有什么等着处理、他刚把你做的哪几步改了回去，以及有没有让你停下。',
+      '每次做事之前先调用。告诉你主人正在网页上看哪里（他说“这个镜头”“这一集”就是指它）、有什么等着处理、他刚把你做的哪几步改了回去、有没有让你停下。',
     input: z.strictObject({}),
     run: async ({ call, readViewing, recentlyUndone }) => {
       const now = new Date();
@@ -215,7 +215,7 @@ export const workTools: Tool[] = [
     name: 'save_work',
     title: '新建或修改作品',
     description:
-      '不填 workId 是新建，先问清名称、横屏还是竖屏（建好后不能改）、动漫还是真人。填了是修改，version 用 read_work 读，只填要改的。预算上限和真实的视频模型只能由主人在网页上设。归档只填 archived。你不能删除作品，归档之后请主人自己在网页的“已归档”里删。',
+      '不填 workId 是新建，先问清名称、横屏还是竖屏（建好后不能改）、动漫还是真人。填了是修改，version 用 read_work 读，只填要改的。预算上限和真实的视频模型只能由主人在网页上设。归档只填 archived。删除只能由主人自己在网页的“已归档”里做。',
     input: z.strictObject({
       workId: z.uuid().optional(),
       version: z.int().positive().optional().describe('修改时必填'),
@@ -228,7 +228,7 @@ export const workTools: Tool[] = [
       archived: z
         .boolean()
         .optional()
-        .describe('true 归档，false 取回来。主人说过才能做，必填 owner_words'),
+        .describe('true 归档，false 取回来；主人说过才行，必填 owner_words'),
     }),
     destructive: true,
     run: async ({ call, quote }, { workId, version, aspectRatio, archived, ...changes }) => {

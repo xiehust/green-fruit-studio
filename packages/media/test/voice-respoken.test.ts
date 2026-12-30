@@ -95,3 +95,22 @@ test('没有声音、只有杂音：不出错，也不当成台词', async () =>
   expect(await find(video, new Float32Array(16_000))).toBeNull();
   expect(isFound(await find(worsen(new Float32Array(64_000), { noise: 0.1 }), first))).toBe(false);
 });
+
+/** 台词里没有写、配音时加进去的一声笑，视频里没有照着念出来。 */
+const laugh = speak(70, { seconds: 0.7, pitch: 1.9 });
+test.each([
+  ['开头，视频里没有', [0], join(laugh, 0.2, first), join(0.32, again, 0.5)],
+  ['最后，视频里没有', [1], join(first, 0.2, laugh), join(0.32, again, 0.5)],
+])('配音里加了一声笑，在%s：照样认得出是同样的话', async (_name, places, clip, heard) => {
+  const paths = [await save(clip), await save(second)];
+  const all = await save(join(heard, 0.5, other, 0.3));
+  const found = await findRespoken(all, paths, undefined, [places, []]);
+  expect(isFound(found)).toBe(true);
+  expect(found?.[0]).toMatchObject({ extraMs: 0 });
+});
+
+test('视频里说的是别的话，不因为配音里有笑声就放过', async () => {
+  const wrong = await save(join(0.32, speak(30, { seconds: 3.8 }), 0.5, other, 0.3));
+  const paths = [await save(join(first, 0.2, laugh)), await save(second)];
+  expect(isFound(await findRespoken(wrong, paths, undefined, [[1], []]))).toBe(false);
+});

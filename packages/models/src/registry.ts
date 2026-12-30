@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import type { KnownSettings, MinimaxSite, Scenario } from '@green-fruit/shared';
+import type { KnownSettings, MinimaxSite, Scenario, SpokenDelivery } from '@green-fruit/shared';
 import type { StoredTextRequest } from './breakdown-prompt.ts';
 import { MAGI_2 } from './magi-2.ts';
 import { MINIMAX_H3 } from './minimax-h3.ts';
@@ -51,6 +51,8 @@ export interface VideoInput {
   request: Pick<VideoSubmission, 'prompt' | 'durationSeconds' | 'aspectRatio'> & {
     /** 参考图的原图，按提示词里的编号排列。实际发送的是处理后的，另存在 job_files。 */
     imageIds: string[];
+    /** 带着哪一版白模，排在参考图后面。不带的不写。 */
+    previzId?: string;
     /** 有没有整段配音。 */
     audio: boolean;
     /** 整段配音要原样留在视频里，不是当作参考音频。 */
@@ -91,6 +93,8 @@ export interface SpeechInput {
   characterId?: string;
   /** 真实的用了哪个站点。 */
   site?: MinimaxSite;
+  /** 怎么念。全都自动、或者这个声音用不上时没有。 */
+  delivery?: SpokenDelivery;
   scenario: Scenario;
 }
 

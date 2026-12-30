@@ -52,7 +52,12 @@ function timelineOf(...plan: Plan[]): EpisodeTimeline {
               ...{ kind: 'video', jobId: `任务${index + 1}`, mediaId: `视频${index + 1}` },
               ...{ selected: true, simulated: false, expired: false },
               soundId: voice === 'video' ? `声音${index + 1}` : null,
-              ...{ ownSoundId: `声音${index + 1}`, fromMs: 0, toMs: seconds * 1000 },
+              ...{
+                ownSoundId: `声音${index + 1}`,
+                ambience: null,
+                fromMs: 0,
+                toMs: seconds * 1000,
+              },
               ...{ ownToMs: seconds * 1000, videoMs: seconds * 1000 },
             },
       lines: lines.map(([start, end], at) => ({
@@ -124,6 +129,37 @@ test('裁切只用在当时的候选上；没有视频的镜头不裁', () => {
   const timeline = timelineOf({ seconds: 5 }, { seconds: 5, picture: 'still' });
   const other = { ...cut(1, 1000, 0), jobId: '别的候选' };
   expect(applyCuts(timeline, [other, cut(2, 1000, 0)])).toEqual(timeline);
+});
+
+test('没有台词的镜头：听过没有人说话的平常就放，压低一些；关掉、调成 0 都不放；像有人说话的要主人打开', () => {
+  const timeline = timelineOf({ seconds: 5 }, { seconds: 5 }, { seconds: 5 }, { seconds: 5 });
+  const kinds = ['clear', 'talking', 'silent', 'checking'] as const;
+  const shots = timeline.shots.map((shot, index): TimelineShot => {
+    const { picture } = shot;
+    const ambience = kinds[index] ?? null;
+    return picture.kind === 'video' ? { ...shot, picture: { ...picture, ambience } } : shot;
+  });
+  const soundOf = (changes: Partial<FinalSettings>) =>
+    planFinal({ ...timeline, shots }, settings(changes), []).timeline.shots.map(({ picture }) =>
+      picture.kind === 'video' ? [picture.soundId, picture.soundLevel] : null,
+    );
+  const none = [null, undefined];
+  expect(soundOf({})).toEqual([['声音1', 0.6], none, none, none]);
+  expect(soundOf({ ownSoundVolume: 100 })[0]).toEqual(['声音1', undefined]);
+  expect(soundOf({ ownSoundVolume: 0 })[0]).toEqual(none);
+  expect(soundOf({ shots: [cut(1, 0, 0, false)] })[0]).toEqual(none);
+  // 只裁过、没有选过声音的，照平常的放。
+  expect(soundOf({ shots: [{ ...cut(1, 1000, 0), ownSound: null }] })[0]).toEqual(['声音1', 0.6]);
+  expect(soundOf({ shots: [cut(2, 0, 0, true)] })[1]).toEqual(['声音2', 0.6]);
+
+  const gaps = (cuts: FinalSettings['shots']) =>
+    gapsOf(shots, settings({ shots: cuts })).filter(({ text }) => text.includes('没有台词'));
+  expect(gaps([]).map(({ shots: own, isMinor }) => [own[0]?.number, isMinor])).toEqual([
+    [2, undefined],
+    [4, true],
+  ]);
+  // 主人听过、选过之后就不再提。
+  expect(gaps([cut(2, 0, 0, false)]).map(({ shots: own }) => own[0]?.number)).toEqual([4]);
 });
 
 test('打开视频自己的声音；已经在放的不受影响', () => {

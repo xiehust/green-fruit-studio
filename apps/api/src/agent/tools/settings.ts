@@ -1,18 +1,22 @@
 import {
+  AUTO_LINE,
   type Character,
   characterChangesSchema,
+  describeDelivery,
   IMAGE_PURPOSE_LABELS,
   type Reference,
   type ReferenceSummary,
   referenceChangesSchema,
   VOICE_GROUP_LABELS,
   type Voice,
+  type VoiceDelivery,
   type WorkSettings,
 } from '@green-fruit/shared';
 import { z } from 'zod';
 import { ApiError } from '../../errors.ts';
 import type { Call } from '../call.ts';
 import type { UndoDraft } from '../undo.ts';
+import { toVoiceDelivery, usualDeliverySchema } from './delivery.ts';
 import { edit } from './edit.ts';
 import {
   cut,
@@ -32,6 +36,7 @@ const CHARACTER_LABELS = {
   aliases: '别名',
   appearance: '关键外貌',
   voiceId: '音色',
+  delivery: '平常怎么念',
 };
 const REFERENCE_LABELS = { name: '名称', description: '描述' };
 
@@ -83,6 +88,7 @@ export const settingTools: Tool[] = [
             aliases: character.aliases,
             appearance: character.appearance,
             voiceId: character.voiceId,
+            delivery: describeDelivery({ ...AUTO_LINE, ...character.delivery }) || '自动',
             looks: character.looks.slice(0, 20).map(describeReference),
             ...voices,
           },
@@ -160,6 +166,9 @@ export const settingTools: Tool[] = [
       voiceId: characterFields.shape.voiceId.describe(
         '用 read_settings 的 withVoices 读到的编号，只写“｜”前面的部分。换音色不花钱；换成真的声音，以后给他配音要花钱，要主人批准',
       ),
+      delivery: usualDeliverySchema
+        .optional()
+        .describe('他平常怎么念，写法和 set_delivery 一样，没有填的是自动'),
       look: z
         .strictObject({
           lookId: z.uuid().optional().describe('不填是给这个角色新建一套造型'),
@@ -170,7 +179,8 @@ export const settingTools: Tool[] = [
         .optional(),
     }),
     destructive: true,
-    run: async ({ call }, { workId, characterId, version, look, ...fields }) => {
+    run: async ({ call }, { workId, characterId, version, look, delivery, ...others }) => {
+      const fields = { ...others, delivery: delivery && toVoiceDelivery(delivery) };
       const undo: UndoDraft[] = [];
       const changes = [];
       let id = characterId;
@@ -328,13 +338,13 @@ function describeVoices(voices: readonly Voice[]) {
   };
 }
 
-/** 记录里写音色的名字，不写编号。 */
-async function withVoiceNames<T extends { voiceId?: string | null | undefined }>(
-  call: Call,
-  ...characters: T[]
-): Promise<T[]> {
-  if (characters.every(({ voiceId }) => !voiceId)) return characters;
-  const voices = await call<Voice[]>('GET', '/api/voices');
+/** 记录里写音色的名字和怎么念，不写编号。 */
+async function withVoiceNames<
+  T extends { voiceId?: string | null | undefined; delivery?: VoiceDelivery | undefined },
+>(call: Call, ...characters: T[]): Promise<T[]> {
+  const voices = characters.some(({ voiceId }) => voiceId)
+    ? await call<Voice[]>('GET', '/api/voices')
+    : [];
   const nameOf = (id: string) => {
     const voice = voices.find((one) => one.id === id);
     return voice ? `${voice.name}${voice.simulated ? '（模拟）' : '（真的声音，配音要花钱）'}` : id;
@@ -342,6 +352,9 @@ async function withVoiceNames<T extends { voiceId?: string | null | undefined }>
   return characters.map((one) => ({
     ...one,
     ...(one.voiceId ? { voiceId: nameOf(one.voiceId) } : {}),
+    ...(one.delivery
+      ? { delivery: describeDelivery({ ...AUTO_LINE, ...one.delivery }) || '自动' }
+      : {}),
   }));
 }
 

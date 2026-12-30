@@ -1,17 +1,22 @@
 import type { Database } from '@green-fruit/db';
 import { type NewShotJob, readPendingVideos } from '@green-fruit/jobs';
 import {
+  isPrevizProblem,
   MINIMAX,
   modeOf,
+  type PreparedVideo,
+  previzOf,
   type SpeechInput,
   speechModelOf,
   type VideoInput,
   videoModelId,
   videoModelOf,
+  withoutEnglish,
 } from '@green-fruit/models';
 import { readMinimaxAccess } from '@green-fruit/models/minimax';
 import { checkVideoModel, type ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
+  isAutoDelivery,
   type LineSpeech,
   type RequestMaterial,
   type SegmentPreview,
@@ -24,7 +29,7 @@ import type { Kysely } from 'kysely';
 import { anyOf } from './any-of.ts';
 import { fingerprintOf } from './freshness.ts';
 import type { SegmentContent } from './segments.ts';
-import { readLineTakes } from './takes.ts';
+import { readLineTakes, toSpokenLine } from './takes.ts';
 import { describeMode } from './video-models.ts';
 import { findVoice, voiceProblem } from './voices.ts';
 
@@ -71,7 +76,7 @@ export function assembleQuote(
     modelChoice,
     videoMode,
     shots,
-    snapshot,
+    snapshot: written,
     location,
     looks,
     ready: approved,
@@ -92,12 +97,15 @@ export function assembleQuote(
   },
 ): VideoQuote {
   const { label: modelLabel, simulated } = videoModel;
+  // 不看英文的模型，英文改了也不影响报价和做出来的。
+  const snapshot = videoModel.readsEnglish ? written : withoutEnglish(written);
   const usual = modeOf(videoModel, videoMode);
   const model = {
     shots: shots.map(({ id, number, durationMs }) => ({ id, number, durationMs })),
     videoModel: videoModelId(videoModel),
     modelChoice: { ...modelChoice, usualMode: usual.mode },
     modelLabel,
+    readsEnglish: videoModel.readsEnglish === true,
     references: describeReferences({ snapshot, location, looks }),
   };
   const [shot] = shots;
@@ -141,8 +149,7 @@ export function assembleQuote(
         : [];
     }),
   );
-  const hasLines = shots.some(({ lines }) => lines.length > 0);
-  const prepared = videoModel.prepare(snapshot, { withoutSpeech });
+  const { ownSound, ...prepared } = videoModel.prepare(snapshot, { withoutSpeech });
   const { prompt, durationSeconds, materials } = prepared.request;
   const imageIds = materials.flatMap((one) => (one.kind === 'image' ? [one.mediaId] : []));
   const input = {
@@ -152,6 +159,7 @@ export function assembleQuote(
       durationSeconds,
       aspectRatio: snapshot.aspectRatio,
       imageIds,
+      ...previzOf(materials),
       ...describeAudio(materials),
     },
   };
@@ -187,12 +195,18 @@ export function assembleQuote(
     preview: {
       ...prepared,
       problems: allProblems,
-      links,
+      links: [
+        ...links,
+        ...prepared.problems
+          .filter(isPrevizProblem)
+          .map((text) => ({ text, kind: 'previz' as const, id: shot.id })),
+      ],
       ...model,
       notes: [
         ...notes,
         ...(withoutSpeech && !isMixed ? [NOT_SENT[withoutVoice]] : []),
-        ...(withoutVoice === 'silent' && !hasLines ? [SILENT_SHOT] : []),
+        ...describeOwnSound(ownSound),
+        ...(simulated && input.request.previzId ? [NOT_FOLLOWED] : []),
         ...prepared.notes,
       ],
       estimated: snapshot.shots.some((one) => one.lines.some((line) => line.speech === null)),
@@ -214,11 +228,21 @@ const NOT_SENT = {
   silent:
     '配音只是模拟的提示音，这次不发给模型。做出来的没有声音，也没有环境声，人物可能不开口；要对口型，请先配好真的声音或者上传录音',
 };
-/** 总要锁一条声音的模型，没有台词时锁的是静音。 */
+/** 总要锁一条声音的模型，没有台词时锁的是静音。写齐了英文的才不锁。 */
 const SILENT_SHOT = '没有台词，做出来的视频没有声音，雨声、脚步声这样的环境声也没有';
-/** 做出来的声音和想的不一样，单个生成和补齐都要提醒。 */
+const HEARD_SHOT =
+  '没有台词，会照英文的拍摄说明拍出动作声和环境声，不要人声和音乐。提示词全部用英文，人物、地点和画风只看参考图';
+const describeOwnSound = (sound: PreparedVideo['ownSound']): string[] =>
+  !sound
+    ? []
+    : sound.isHeard
+      ? [HEARD_SHOT]
+      : [`${SILENT_SHOT}。要拍出声音，还差：${sound.missing.join('；')}`];
+/** 模拟的只看得出流程走得通。 */
+const NOT_FOLLOWED = '用的是模拟的模型，画面不会照着白模动，换成真的才会';
+/** 做出来的声音是什么样，单个生成和补齐都要写明。 */
 export const isSoundNote = (note: string) =>
-  note === SILENT_SHOT || Object.values(NOT_SENT).includes(note);
+  note === HEARD_SHOT || note.startsWith(SILENT_SHOT) || Object.values(NOT_SENT).includes(note);
 
 /** 声音怎么发。voices 和 locked 只有用得到时才写，别的模型的报价不会因此变。 */
 function describeAudio(materials: readonly RequestMaterial[]) {
@@ -311,14 +335,14 @@ export async function quoteLines(
   if (shots.every((shot) => shot.lines.length === 0)) return [];
   const characters = await db
     .selectFrom('characters')
-    .select(['id', 'name', 'voice_id'])
+    .select(['id', 'name', 'voice_id', 'delivery'])
     .where('work_id', '=', workId)
     .execute();
   const characterOf = new Map(characters.map((character) => [character.id, character]));
   const lines = shots.flatMap((shot) =>
     shot.lines.map((line) => {
       const character = characterOf.get(line.characterId);
-      return { ...line, shot, name: character?.name ?? '', voiceId: character?.voice_id ?? null };
+      return { ...toSpokenLine(line, character), ...{ shot, name: character?.name ?? '' } };
     }),
   );
   const access = await readMinimaxAccess(db, runtime);
@@ -331,9 +355,9 @@ export async function quoteLines(
     .execute();
   const pendingIds = new Set(pending.map((job) => job.line_id));
 
-  return lines.map(({ id, text, name, voiceId, characterId, shot }) => {
+  return lines.map(({ id, text, name, voiceId, characterId, shot, delivery }) => {
     const model = speechModelOf(voiceId, access.site);
-    const characterCount = model.characters(text);
+    const characterCount = model.characters(text, delivery.sounds);
     const cents = model.cents(characterCount);
     const voice = findVoice(voiceId);
     const problem = !voiceId
@@ -366,6 +390,7 @@ export async function quoteLines(
         // 看到的时候最新的是哪一次。别的页面刚配好时，旧页面不会再花一次钱。不能看“现在用的”，
         // 因为选用之后再重做，用的还是原来那次。
         candidates[0]?.jobId ?? null,
+        ...(isAutoDelivery(delivery) ? [] : [delivery]),
       ]),
       job:
         voiceId && !problem
@@ -381,6 +406,7 @@ export async function quoteLines(
               input: {
                 ...{ text, voiceId, characterId },
                 ...(model.site ? { site: model.site } : {}),
+                ...(isAutoDelivery(delivery) ? {} : { delivery }),
               },
               estimatedCents: cents,
             }

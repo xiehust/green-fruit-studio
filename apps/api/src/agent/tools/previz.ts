@@ -106,7 +106,7 @@ export const previzTools: Tool[] = [
       const strangers = now?.people.filter(({ characterId }) => !characterId) ?? [];
       return {
         text: [
-          now ? `第 ${now.number} 版。${shown?.text}` : '去掉了。',
+          now ? `第 ${now.number} 版。${shown?.text}` : '去掉了，生成时不带白模。',
           after.notes.length > 0 && `要留意的见 notes。`,
           strangers.length > 0 &&
             '有小人的名字不是作品里的角色，见 unknown；是角色的要写他的称呼。',
@@ -191,4 +191,4 @@ const spansOf = ({ shots }: SegmentPreviz) =>
   }));
 const lengthOf = ({ shots }: SegmentPreviz) => (shots.at(-1)?.endMs ?? 0) / 1000;
 const mismatchOf = ({ mismatch }: SegmentPreviz) =>
-  mismatch ? `${mismatch}，要照现在的时间改好。` : '';
+  mismatch ? `${mismatch}，要照现在的时间改好才能用来生成。` : '';

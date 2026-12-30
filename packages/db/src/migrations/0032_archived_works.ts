@@ -26,6 +26,8 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       work record;
     begin
       if cardinality(touched) = 0 then return; end if;
+      -- 正在升级，见 migrate.ts。
+      if current_setting('studio.migrating', true) = 'on' then return; end if;
       for work in
         select id, archived_at, deleted_at from works where id = any(touched)
           order by id for key share
@@ -122,7 +124,9 @@ export async function up(db: Kysely<unknown>): Promise<void> {
   await sql`
     create function refuse_archived_work() returns trigger language plpgsql as $$
     begin
-      if old.id::text = current_setting('studio.deleting', true) then
+      if old.id::text = current_setting('studio.deleting', true)
+        or current_setting('studio.migrating', true) = 'on'
+      then
         return case when tg_op = 'DELETE' then old else new end;
       end if;
       if old.deleted_at is not null then

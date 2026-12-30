@@ -2,13 +2,16 @@ import type { Database } from '@green-fruit/db';
 import {
   type CharacterRef,
   chooseLook,
+  type Line,
   type LineWords,
+  moveSounds,
   type RescriptEpisode,
   type RescriptScene,
   type RescriptShot,
   type RescriptTarget,
   type ShotEdit,
   sourceLinesOf,
+  storedDelivery,
   type TargetLine,
   type TargetShot,
 } from '@green-fruit/shared';
@@ -428,7 +431,7 @@ async function updateShot(
       .where('shot_id', '=', old.id)
       .where('id', '<>', sql<string>`all(${kept}::uuid[])`)
       .execute();
-    await writeLines(trx, base.work_id, old.id, shot.lines);
+    await writeLines(trx, base.work_id, old.id, shot.lines, old.lines);
   }
   return { id: old.id, number: old.number, segmentId: shot.segmentId, edits };
 }
@@ -460,8 +463,16 @@ async function writeLines(
   workId: string,
   shotId: string,
   lines: Resolved['lines'],
+  before: readonly Line[] = [],
 ) {
   if (lines.length === 0) return;
+  // 怎么念照旧。台词改了字的，插在里面的声音跟着挪。
+  const deliveryOf = ({ id, text }: { id: string; text: string }) => {
+    const old = before.find((line) => line.id === id);
+    if (!old) return '{}';
+    const sounds = moveSounds(old.text, text, old.delivery.sounds);
+    return JSON.stringify(storedDelivery({ ...old.delivery, sounds }));
+  };
   await trx
     .insertInto('lines')
     .values(
@@ -474,6 +485,7 @@ async function writeLines(
         text,
         tone,
         offscreen,
+        delivery: deliveryOf({ id, text }),
       })),
     )
     .onConflict((conflict) =>
@@ -483,6 +495,7 @@ async function writeLines(
         text: eb.ref('excluded.text'),
         tone: eb.ref('excluded.tone'),
         offscreen: eb.ref('excluded.offscreen'),
+        delivery: eb.ref('excluded.delivery'),
       })),
     )
     .execute();

@@ -1,4 +1,5 @@
 import {
+  AUTO_LINE,
   type Character,
   LINE_TEXT_MAX_LENGTH,
   LINE_TONE_MAX_LENGTH,
@@ -17,7 +18,7 @@ import {
 } from 'lucide-react';
 import { ImageThumb } from '../MediaPlayer.tsx';
 import { PriceHold, PriceMemoryContext } from '../PriceHold.tsx';
-import { nextSpeaker } from '../ShotFields.tsx';
+import { nextSpeaker, withText } from '../ShotFields.tsx';
 import { markColor } from '../script/marks.ts';
 import { Badge } from '../ui/Badge.tsx';
 import { Button, IconButton } from '../ui/Button.tsx';
@@ -25,6 +26,7 @@ import { TextArea, TextField } from '../ui/Field.tsx';
 import { Menu, MenuItem } from '../ui/Menu.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { Select } from '../ui/Select.tsx';
+import { LineDeliveryFields } from '../voices/DeliveryFields.tsx';
 import { useShot, useSpeechMemory } from './ShotProvider.tsx';
 import { LineSpeechView, type Speech, SpeechFooter, useSpeech } from './Speech.tsx';
 
@@ -79,6 +81,7 @@ export function Lines() {
                       tone: '',
                       offscreen: false,
                       pauseMs: SPEECH_PAUSE_MS,
+                      delivery: AUTO_LINE,
                     },
                   ])
                 }
@@ -132,6 +135,9 @@ function LineCard({
   const name = `第 ${index + 1} 句`;
   // 没保存的这一句还没有配音；改过字的，配音还是原来那句的，保存之后会标出来。
   const row = speech.rows.find((one) => one.line.id === line.id);
+  const isRecording = row?.speech.takes.some(
+    ({ jobId, uploaded }) => uploaded && jobId === row.speech.currentId,
+  );
   return (
     <fieldset className="line" aria-label={`${name}台词`}>
       <div className="line-header">
@@ -190,7 +196,10 @@ function LineCard({
         hideLabel
         value={line.text}
         // 一句台词不能换行，粘贴进来的换行当作空格。
-        onChange={(text) => change({ text: text.replaceAll(/[\r\n]+/g, ' ') })}
+        onChange={(typed) => {
+          const text = typed.replaceAll(/[\r\n]+/g, ' ');
+          change({ text, delivery: withText(line, text) });
+        }}
         // 台词长了会折行显示，但回车仍然是保存。
         onKeyDown={(event) => {
           if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
@@ -208,6 +217,20 @@ function LineCard({
         value={String(line.pauseMs)}
         options={pausesFor(line.pauseMs)}
         onChange={(pauseMs) => change({ pauseMs: Number(pauseMs) })}
+      />
+      <LineDeliveryFields
+        name={name}
+        text={line.text}
+        value={line.delivery}
+        usual={characters[at]?.delivery}
+        note={
+          row?.speech.simulated
+            ? '现在是模拟的声音，用不上怎么念。换成真的音色之后才算数。'
+            : isRecording
+              ? '现在用的是自己上传的录音，怎么念只影响生成的配音。'
+              : ''
+        }
+        onChange={(delivery) => change({ delivery })}
       />
       {row ? (
         <LineSpeechView row={row} color={color} all={speech} />

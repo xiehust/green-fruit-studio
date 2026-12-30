@@ -28,9 +28,9 @@ interface Props {
   previz: Pick<Previz, 'id' | 'number' | 'trackId' | 'durationMs' | 'beats'>;
   aspectRatio: AspectRatio;
   /** 白模里的几个镜头各从什么时候开始。只有一个时不标。 */
-  shots: readonly { startMs: number; label: string }[];
+  shots?: readonly { startMs: number; label: string }[];
   /** 打开时先停在这里，例如正在看的那个镜头开始的地方。 */
-  startMs: number;
+  startMs?: number;
   /** 现在放到第几毫秒，用来标出这时候在做什么。 */
   onTime?: (ms: number) => void;
 }
@@ -48,7 +48,7 @@ export function PrevizPlayer(props: Props) {
   );
 }
 
-function Player({ previz, aspectRatio, shots, startMs, onTime }: Props) {
+function Player({ previz, aspectRatio, shots = [], startMs = 0, onTime }: Props) {
   const { trackId } = previz;
   const canvas = useRef<HTMLCanvasElement>(null);
   const [loaded, setLoaded] = useState<{ trackId: string; track: Track; drawing: Drawing } | null>(

@@ -17,12 +17,14 @@ import {
   EXTRA_SOUND_MS,
   type HeardLine,
   heardAs,
+  type RequestMaterial,
   type Selection,
   SHOT_SIZE_LABELS,
   SHOT_TEXT_FIELDS,
   SHOT_TEXT_LABELS,
   STYLE_TYPE_LABELS,
   seconds,
+  TALKING_MS,
 } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import { anyOf } from './any-of.ts';
@@ -119,6 +121,7 @@ export async function compareCandidates(
     .select([
       'heard.lines as heard_lines',
       'heard.extra_ms',
+      'heard.talk_ms',
 
       'jobs.id',
       'jobs.segment_id',
@@ -156,6 +159,8 @@ export async function compareCandidates(
         ),
       ),
       imageIds: new Set(request.imageIds),
+      readsEnglish: videoModelOf(row)?.readsEnglish === true,
+      followsPreviz: request.previzId !== undefined,
       speech: new Map(
         then.shots.flatMap((shot) =>
           shot.lines.flatMap(({ id, speech, durationMs }) => {
@@ -183,7 +188,7 @@ export async function compareCandidates(
       aspectRatio: then.aspectRatio,
       frameRate: model?.frameRate ?? DEFAULT_FRAME_RATE,
       ...describeTimes(then),
-      soundNotes: describeSound(then, row.heard_lines ?? [], row.extra_ms ?? 0),
+      soundNotes: describeSound(then, row.heard_lines ?? [], row.extra_ms ?? 0, row.talk_ms ?? 0),
       simulated: row.simulated,
       free: model?.free ?? false,
       costCents: row.cost_cents,
@@ -205,6 +210,7 @@ function describeSound(
   { shots }: SegmentSnapshot,
   heard: readonly HeardLine[],
   extraMs: number,
+  talkMs: number,
 ): string[] {
   const textOf = new Map(shots.flatMap(({ lines }) => lines.map(({ id, text }) => [id, text])));
   const unfinished = heard.filter((line) => heardAs(line) === 'partial');
@@ -212,6 +218,9 @@ function describeSound(
   return [
     ...unfinished.map(({ lineId }) => `视频里这句话没有说完：“${textOf.get(lineId) ?? ''}”`),
     ...(isWhole && extraMs >= EXTRA_SOUND_MS ? ['视频里除了配音，还有别的声音'] : []),
+    ...(talkMs >= TALKING_MS
+      ? ['没有台词，视频里却像是有人在说话，可能是模型自己编的，成片里先不放它的声音']
+      : []),
   ];
 }
 
@@ -232,25 +241,29 @@ function toCompared(
   { snapshot, location, looks, speech }: SegmentContent,
   model: VideoModel,
 ): ComparedSegment {
-  let imageIds: Set<string> | undefined;
+  let materials: RequestMaterial[] | undefined;
+  // 要拼一次提示词才知道会发送什么。内容没变时用不到，所以用到才算。
+  const sent = () => {
+    materials ??= model.prepare(snapshot).request.materials;
+    return materials;
+  };
   return {
     segment: snapshot,
     location,
     looks,
     speech,
-    // 要拼一次提示词才知道会发送哪几张图。内容没变时用不到，所以用到才算。
+    readsEnglish: model.readsEnglish === true,
     get imageIds() {
-      imageIds ??= imagesOf(model.prepare(snapshot).request.materials);
-      return imageIds;
+      return new Set(sent().flatMap((one) => (one.kind === 'image' ? one.mediaId : [])));
+    },
+    get followsPreviz() {
+      return sent().some(({ kind }) => kind === 'video');
     },
   };
 }
 
 /** 定稿不能删除，所以正常不会用到。 */
 const UNKNOWN: Origin = { ownerId: '', number: null };
-
-const imagesOf = (materials: { kind: string; mediaId?: string }[]) =>
-  new Set(materials.flatMap(({ mediaId }) => mediaId ?? []));
 
 /** 快照里只有定稿的编号，从定稿查出它是哪个造型或地点的第几版。 */
 async function readOrigins(
@@ -304,6 +317,7 @@ function describeApprovals({ segment, location, looks }: ComparedSegment): strin
       look ? [version(`${name}·${look.name}`, looks.get(characterId))] : [],
     ),
     version(segment.location.name, location),
+    ...(segment.previz ? [`白模 第 ${segment.previz.number} 版`] : []),
   ];
 }
 

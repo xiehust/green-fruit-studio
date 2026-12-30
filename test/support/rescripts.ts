@@ -1,4 +1,5 @@
 import {
+  AUTO_LINE,
   type BreakdownContent,
   type EpisodeText,
   type KnownSettings,
@@ -85,6 +86,7 @@ export async function confirmedEpisode(paragraphs: string[]) {
             tone: line.tone,
             offscreen: line.offscreen,
             pauseMs: 300,
+            delivery: AUTO_LINE,
           })),
           source: {
             paragraphs: shot.paragraphs,
@@ -157,6 +159,7 @@ export function toEpisode(
           })),
           lines: lines.map(({ character, place, ...line }) => ({
             pauseMs: 300,
+            delivery: AUTO_LINE,
             ...line,
             characterId: idOf(character),
           })),

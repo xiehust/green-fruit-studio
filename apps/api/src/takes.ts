@@ -1,6 +1,22 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { Database } from '@green-fruit/db';
-import type { DetectedChange, SpeechInput } from '@green-fruit/models';
-import type { Selection, Take } from '@green-fruit/shared';
+import {
+  type DetectedChange,
+  deliveryFor,
+  followsDelivery,
+  type SpeechInput,
+} from '@green-fruit/models';
+import {
+  completeLineDelivery,
+  completeVoiceDelivery,
+  describeDelivery,
+  type LineDelivery,
+  moveSounds,
+  type Selection,
+  type SpokenDelivery,
+  type Take,
+  type VoiceDelivery,
+} from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import { anyOf } from './any-of.ts';
 import { readAcceptances, readSelections, toFreshness } from './freshness.ts';
@@ -19,6 +35,25 @@ export const voiceOf = ({ uploaded, voiceId }: { uploaded: boolean; voiceId: str
 export const isTrue = <K extends 'uploaded' | 'quiet'>(field: K) =>
   sql<boolean>`coalesce((input->>${sql.lit(field)})::boolean, false)`.as(field);
 
+/** 配音看的几样：台词、音色和怎么念。 */
+export interface SpokenLine {
+  id: string;
+  text: string;
+  voiceId: string | null;
+  delivery: SpokenDelivery;
+}
+
+/** 一句台词用说话的人现在的音色会怎么念。 */
+export function toSpokenLine<T extends { text: string; delivery: Partial<LineDelivery> }>(
+  line: T,
+  speaker: { voice_id: string | null; delivery: Partial<VoiceDelivery> } | undefined,
+): Omit<T, 'delivery'> & { voiceId: string | null; delivery: SpokenDelivery } {
+  const voiceId = speaker?.voice_id ?? null;
+  const own = completeLineDelivery(line.delivery);
+  const usual = completeVoiceDelivery(speaker?.delivery ?? {});
+  return { ...line, voiceId, delivery: deliveryFor(voiceId, line.text, own, usual) };
+}
+
 export interface LineTakes {
   takes: Take[];
   selection: Selection | null;
@@ -34,7 +69,7 @@ export interface LineTakes {
  */
 export async function readLineTakes(
   db: Kysely<Database>,
-  lines: readonly { id: string; text: string; voiceId: string | null }[],
+  lines: readonly SpokenLine[],
 ): Promise<Map<string, LineTakes>> {
   if (lines.length === 0) return new Map();
   const ids = lines.map((line) => line.id);
@@ -49,6 +84,7 @@ export async function readLineTakes(
       'jobs.line_id',
       sql<string>`jobs.input->>'text'`.as('text'),
       sql<string>`jobs.input->>'voiceId'`.as('voice_id'),
+      sql<SpokenDelivery | null>`jobs.input->'delivery'`.as('delivery'),
       isTrue('uploaded'),
       isTrue('quiet'),
       'jobs.simulated',
@@ -75,7 +111,12 @@ export async function readLineTakes(
     lines.map((line) => {
       const detected = new Map<string, DetectedChange[]>();
       const takes = (rowsOf.get(line.id) ?? []).map((row): Take => {
-        const input = { text: row.text, voiceId: row.voice_id, uploaded: row.uploaded };
+        const input = {
+          text: row.text,
+          voiceId: row.voice_id,
+          delivery: row.delivery ?? {},
+          uploaded: row.uploaded,
+        };
         const changes = changesOfTake(input, line);
         detected.set(row.id, changes);
         return {
@@ -92,6 +133,7 @@ export async function readLineTakes(
           createdAt: row.created_at.toISOString(),
           text: input.text,
           voice: voiceOf(input),
+          delivery: input.delivery,
           ...toFreshness(changes, acceptances.get(row.id)),
         };
       });
@@ -106,10 +148,10 @@ export async function readLineTakes(
   );
 }
 
-/** 配音只取决于原文和音色。语气只写进视频提示词。 */
+/** 配音只取决于原文、音色和怎么念。语气只写进视频提示词。 */
 function changesOfTake(
-  input: Pick<SpeechInput, 'text' | 'voiceId'> & { uploaded: boolean },
-  line: { text: string; voiceId: string | null },
+  input: Pick<SpeechInput, 'text' | 'voiceId'> & { uploaded: boolean; delivery: SpokenDelivery },
+  line: SpokenLine,
 ): DetectedChange[] {
   const changes: DetectedChange[] = [];
   if (input.text !== line.text) {
@@ -130,6 +172,23 @@ function changesOfTake(
       before: voiceName(input.voiceId),
       after: voiceName(line.voiceId),
     });
+  }
+  // 有一边用不上怎么念时，换了音色已经说明了。
+  if (!input.uploaded && followsDelivery(input.voiceId) && followsDelivery(line.voiceId)) {
+    // 台词改了，插在里面的声音跟着挪了地方，不算改了怎么念。
+    const { sounds } = input.delivery;
+    const before = sounds
+      ? { ...input.delivery, sounds: moveSounds(input.text, line.text, sounds) }
+      : input.delivery;
+    if (!isDeepStrictEqual(before, line.delivery)) {
+      changes.push({
+        key: 'delivery',
+        value: JSON.stringify(line.delivery),
+        what: '怎么念改了',
+        before: describeDelivery(input.delivery, input.text) || '全部自动',
+        after: describeDelivery(line.delivery, line.text) || '全部自动',
+      });
+    }
   }
   return changes;
 }

@@ -222,7 +222,7 @@ export async function findUndoable(
 }
 
 /** 能换剧本之后才加的列。换之前表里一行都没有时，看不出当时有哪些列，靠它知道。以后再加列也写进来。 */
-const ADDED_LATER = ['pause_ms'];
+const ADDED_LATER = ['pause_ms', 'delivery', 'english'];
 const TABLES = ['scenes', 'segments', 'shots', 'cast', 'lines', 'sources'] as const;
 
 /**
@@ -305,7 +305,15 @@ export async function restoreRows(
   await sql`
     delete from lines where shot_id = ${anyOf(shotIds)} and id <> all(${lineIds}::uuid[])
   `.execute(trx);
-  const lineColumns = ['character_id', 'position', 'text', 'tone', 'offscreen', 'pause_ms'];
+  const lineColumns = [
+    'character_id',
+    'position',
+    'text',
+    'tone',
+    'offscreen',
+    'pause_ms',
+    'delivery',
+  ];
   await sql`
     ${insertRows('lines', before.lines)}
     on conflict (id) do update set ${assign(lineColumns, before.lines)}`.execute(trx);

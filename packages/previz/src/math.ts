@@ -12,6 +12,7 @@ export const cross = (a: Vec, b: Vec): Vec => [
   a[2] * b[0] - a[0] * b[2],
   a[0] * b[1] - a[1] * b[0],
 ];
+export const distance = (a: Vec, b: Vec): number => length(subtract(a, b));
 export const length = (a: Vec): number => Math.hypot(a[0], a[1], a[2]);
 /** 太短的没有方向，用 fallback。 */
 export function normalize(a: Vec, fallback: Vec = [0, 1, 0]): Vec {

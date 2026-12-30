@@ -25,7 +25,14 @@ import type { OneTransaction } from './one-transaction.ts';
 import { TOOLS } from './tools/index.ts';
 import { describeProblems } from './tools/problems.ts';
 import type { StagedAnswer } from './tools/scripts.ts';
-import { cut, inputOf, type Tool, type ToolAnswer, type ToolContext } from './tools/tool.ts';
+import {
+  cut,
+  type GivenFile,
+  inputOf,
+  type Tool,
+  type ToolAnswer,
+  type ToolContext,
+} from './tools/tool.ts';
 import { applyUndo, completeUndo, type UndoStep } from './undo.ts';
 import { readUnfinished } from './unsent.ts';
 
@@ -137,7 +144,12 @@ export function createAgentService({
    */
   async function runTool(
     sessionId: string,
-    { callId, name, input }: { callId: string; name: string; input: unknown },
+    {
+      callId,
+      name,
+      input,
+      file = null,
+    }: { callId: string; name: string; input: unknown; file?: GivenFile | null },
   ): Promise<ToolResult> {
     const session = sessions.get(sessionId);
     if (!session) throw new ApiError(404, 'not_found', '这个连接已经断开了');
@@ -151,6 +163,7 @@ export function createAgentService({
     const caller = { kind: 'agent', user, activityId: callId, client: session.client } as const;
     const context: ToolContext = {
       call,
+      file,
       activityId: callId,
       quote: (parsed.data as { owner_words?: string }).owner_words ?? '',
       staged: session.staged,

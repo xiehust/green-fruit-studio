@@ -6,16 +6,24 @@ import {
   type LineSpeechState,
   type NameEntry,
   type Origin,
+  type PrevizSnapshot,
   type SegmentSnapshot,
+  type ShotSnapshot,
   type VideoModel,
 } from '@green-fruit/models';
 import {
+  completeEnglish,
+  completeLineDelivery,
+  ENGLISH_SOURCE_LABELS,
+  englishSourceOf,
   estimateSpeechMs,
   type ProblemLink,
   type Reference,
   type Segment,
   type ShotContent,
+  type ShotEnglish,
   SPEECH_PAUSE_MS,
+  staleSources,
   type VideoMode,
 } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
@@ -23,7 +31,7 @@ import { anyOf } from './any-of.ts';
 import { readConsistently } from './consistent-read.ts';
 import { ApiError } from './errors.ts';
 import { readReferences } from './references.ts';
-import { type LineTakes, readLineTakes, voiceName } from './takes.ts';
+import { type LineTakes, readLineTakes, toSpokenLine, voiceName } from './takes.ts';
 
 export async function findSegment(db: Kysely<Database>, id: string): Promise<Segment> {
   const segment = await db
@@ -58,6 +66,7 @@ const RETIRED = '这几个镜头刚合成一段，或者拆开了，原来的那
 export interface SegmentShot extends ShotContent {
   id: string;
   number: number;
+  english: ShotEnglish | null;
 }
 
 export interface SegmentContent {
@@ -207,7 +216,7 @@ async function loadSegments(
   const sceneShots = await db
     .selectFrom('shots')
     .select(['id', 'scene_id', 'segment_id', 'number', 'duration_ms', 'size', 'camera_move'])
-    .select(['action', 'camera_position', 'lens', 'composition', 'eyeline', 'focus'])
+    .select(['action', 'camera_position', 'lens', 'composition', 'eyeline', 'focus', 'english'])
     .where('scene_id', '=', anyOf(unique(sources.map((source) => source.scene_id))))
     .orderBy('position')
     .execute();
@@ -222,13 +231,13 @@ async function loadSegments(
   const lines = await db
     .selectFrom('lines')
     .select(['shot_id', 'id', 'character_id as characterId', 'text', 'tone', 'offscreen'])
-    .select('pause_ms as pauseMs')
+    .select(['pause_ms as pauseMs', 'delivery'])
     .where('shot_id', '=', anyOf(shotIds))
     .orderBy('position')
     .execute();
   const characters = await db
     .selectFrom('characters')
-    .select(['id', 'work_id', 'name', 'aliases', 'voice_id', 'disabled_at'])
+    .select(['id', 'work_id', 'name', 'aliases', 'voice_id', 'delivery', 'disabled_at'])
     .where('work_id', '=', anyOf(workIds))
     .orderBy('id')
     .execute();
@@ -241,11 +250,7 @@ async function loadSegments(
   });
   const takes = await readLineTakes(
     db,
-    lines.map(({ id, text, characterId }) => ({
-      id,
-      text,
-      voiceId: characterOf.get(characterId)?.voice_id ?? null,
-    })),
+    lines.map((line) => toSpokenLine(line, characterOf.get(line.characterId))),
   );
 
   const shotsOf = Map.groupBy(sceneShots, (shot) => shot.scene_id);
@@ -263,10 +268,23 @@ async function loadSegments(
     composition: row.composition,
     eyeline: row.eyeline,
     focus: row.focus,
+    english: completeEnglish(row.english),
     cast: (castOf.get(row.id) ?? []).map(({ characterId, lookId }) => ({ characterId, lookId })),
-    lines: (linesOf.get(row.id) ?? []).map(({ shot_id, ...line }) => line),
+    lines: (linesOf.get(row.id) ?? []).map(({ shot_id, ...line }) => ({
+      ...line,
+      delivery: completeLineDelivery(line.delivery),
+    })),
   });
+  const previzes = await db
+    .selectFrom('previzes')
+    .select(['segment_id', 'id', 'number', 'shots', 'people', 'beats', 'track_id as trackId'])
+    .where('segment_id', '=', anyOf(sources.map((source) => source.id)))
+    .where('in_use', '=', true)
+    .execute();
   const rows: SegmentRows = {
+    previzes: new Map(
+      previzes.map(({ segment_id, ...previz }) => [segment_id ?? '', previz] as const),
+    ),
     characters: characterOf,
     references: new Map([...looks, ...locations].map((one) => [one.id, one])),
     takes,
@@ -293,6 +311,8 @@ async function loadSegments(
 
 /** 各段共用的内容，按编号取。 */
 interface SegmentRows {
+  /** 用着的白模，按段。假如换一种分法时，新的那一段还没有。 */
+  previzes: ReadonlyMap<string, PrevizSnapshot>;
   characters: ReadonlyMap<string, CharacterRow>;
   references: ReadonlyMap<string, Reference>;
   takes: ReadonlyMap<string, LineTakes>;
@@ -411,6 +431,7 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
     characters.push({ characterId, name: nameOf(characterId), look: null });
   }
 
+  const previz = rows.previzes.get(source.id);
   const place = mustGet(rows.references, source.location_id);
   const location = approvedOf(place, `地点“${place.name}”`);
   const voiceOf = (id: string) => rows.characters.get(id)?.voice_id ?? null;
@@ -482,7 +503,7 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
       blocking: source.blocking,
       location,
       characters,
-      shots: shots.map((shot) => ({
+      shots: shots.map((shot, index) => ({
         id: shot.id,
         number: shot.number,
         durationMs: shot.durationMs,
@@ -494,8 +515,9 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
         composition: shot.composition,
         eyeline: shot.eyeline,
         focus: shot.focus,
+        ...describeEnglish(shot, source, index === 0),
         cast: shot.cast.map((member) => member.characterId),
-        lines: shot.lines.map(({ pauseMs, ...line }) => {
+        lines: shot.lines.map(({ pauseMs, delivery, ...line }) => {
           const take = usable(line.id);
           return {
             ...line,
@@ -507,6 +529,24 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
         }),
       })),
       names: rows.names.get(source.work_id) ?? [],
+      ...(previz ? { previz } : {}),
+    },
+  };
+}
+
+/** 没有写英文的什么都不加，以前的快照和确认过的才不会变。 */
+function describeEnglish(
+  shot: SegmentShot,
+  { time, blocking }: SegmentSource,
+  isFirst: boolean,
+): Pick<ShotSnapshot, 'english'> {
+  if (!shot.english) return {};
+  const { text, sound } = shot.english;
+  const stale = staleSources(shot.english, englishSourceOf(shot, { time, blocking }), { isFirst });
+  return {
+    english: {
+      ...{ text, sound },
+      ...(stale.length > 0 ? { stale: stale.map((field) => ENGLISH_SOURCE_LABELS[field]) } : {}),
     },
   };
 }
