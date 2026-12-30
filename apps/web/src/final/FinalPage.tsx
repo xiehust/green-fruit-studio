@@ -1,4 +1,5 @@
 import {
+  applyVoices,
   describeFinal,
   type FinalCut,
   type FinalSettings,
@@ -26,6 +27,7 @@ import { ExportPanel } from './ExportPanel.tsx';
 import { Gaps } from './Gaps.tsx';
 import { MusicPanel } from './MusicPanel.tsx';
 import { ShotCutPanel } from './ShotCutPanel.tsx';
+import { VoicePanel } from './VoicePanel.tsx';
 import './final.css';
 
 /** 成片页：把一集从头看一遍，裁切、配上字幕和音乐。看到和听到的就是导出来的样子。 */
@@ -72,6 +74,8 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
   useEffect(() => editor.adopt(latest.cut));
   const { form, edit } = editor;
   const plan = useMemo(() => planFinal(timeline, form, musics), [timeline, form, musics]);
+  /** 照主人选的换过声音，还没有裁。能裁多少、还差什么都看它。 */
+  const voiced = useMemo(() => applyVoices(timeline, form.voices).shots, [timeline, form.voices]);
 
   const [tab, setTab] = useState<TabName>('shot');
   /** 打开过一次之后就一直留着，正在做的进度和没弄清的提交都还在。 */
@@ -117,13 +121,23 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
                   value: 'shot',
                   label: `镜头 ${shot.number}`,
                   children: (
-                    <ShotCutPanel
-                      shots={timeline.shots}
-                      index={shotIndex}
-                      cuts={form.shots}
-                      onChange={(shots) => change({ shots })}
-                      player={player}
-                    />
+                    <>
+                      <ShotCutPanel
+                        shots={voiced}
+                        index={shotIndex}
+                        cuts={form.shots}
+                        onChange={(shots) => change({ shots })}
+                        player={player}
+                      />
+                      <VoicePanel
+                        found={timeline.shots}
+                        shots={plan.timeline.shots}
+                        index={shotIndex}
+                        voices={form.voices}
+                        onChange={(voices) => change({ voices })}
+                        player={player}
+                      />
+                    </>
                   ),
                 },
                 {
@@ -153,8 +167,8 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
                       workId={workId}
                       episodeId={episodeId}
                       aspectRatio={timeline.aspectRatio}
-                      shots={timeline.shots}
-                      cuts={form.shots}
+                      shots={voiced}
+                      settings={form}
                       durationMs={plan.timeline.durationMs}
                       fingerprint={
                         latest.cut.version === editor.saved.version ? latest.fingerprint : null
@@ -176,7 +190,7 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
           </span>
         </header>
         <RefreshProblem problem={problem} refresh={refresh} />
-        <Gaps shots={timeline.shots} cuts={form.shots} />
+        <Gaps shots={voiced} settings={form} />
         <EpisodePreview
           episodeId={episodeId}
           currentShotId={shot.shotId}

@@ -157,6 +157,22 @@
   gap: 6px;
 }
 
+/* 一句台词在视频里几时开口、几时说完。 */
+.final-line {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 12px 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.final-line .final-range > .button {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+
 .final-musics {
   display: grid;
   gap: 6px;

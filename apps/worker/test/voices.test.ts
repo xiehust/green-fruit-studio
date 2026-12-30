@@ -1,7 +1,7 @@
 import { rm } from 'node:fs/promises';
 import type { EpisodeTimeline, Shot } from '@green-fruit/shared';
 import { expect, test } from 'vitest';
-import { join, speak, toWav } from '../../../test/support/voice.ts';
+import { join, speak, toWav, worsen } from '../../../test/support/voice.ts';
 import { cleanMedia } from '../../api/src/clean-media.ts';
 import { expectRecordsHaveFiles } from '../../api/test/support.ts';
 import { selfHostedForEachTest } from './self-hosted-support.ts';
@@ -78,6 +78,37 @@ test('视频里的录音推迟了、停顿变短了：台词用实际的时间�
     voice: 'changed',
     picture: { soundId: null },
     lines: [{ startMs: 300 }, {}],
+  });
+});
+
+test('模型照着录音重新说了一遍，快慢不一样：认得出来，放视频自己的声音，台词照实际开口的时间', async () => {
+  const { omni } = context;
+  const second = speak(2, { seconds: 1, pitch: 0.97, pace: 1.02 });
+  const thud = worsen(new Float32Array(5600), { noise: 0.3 });
+  omni.state.replaceSound = toWav(
+    // 说完之后另外响了一小截，不算台词，但要写明有别的声音。
+    join(
+      0.32,
+      speak(1, { seconds: 1.5, pace: 1.15, pause: 1.4, pitch: 1.04 }),
+      1,
+      second,
+      0.25,
+      thud,
+      1,
+    ),
+  );
+  await start();
+  const { episode, job } = await film(speak(1, { seconds: 1.5 }), speak(2, { seconds: 1 }));
+  await wait(job, 'succeeded');
+  await compared();
+  const [row] = await heard();
+  expect(row?.lines[0]?.alike).toBeLessThan(0.65);
+  const starts =
+    320 + (speak(1, { seconds: 1.5, pace: 1.15, pause: 1.4 }).length / 16_000 + 1) * 1000;
+  expect(await firstShot(episode)).toMatchObject({
+    ...{ voice: 'respoken', hasExtraSound: true },
+    picture: { soundId: row?.sound_id },
+    lines: [{ startMs: near(320) }, { startMs: near(starts) }],
   });
 });
 

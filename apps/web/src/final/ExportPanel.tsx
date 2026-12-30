@@ -5,9 +5,9 @@ import {
   EXPORT_KINDS,
   type ExportKind,
   type FinalExport,
+  type FinalSettings,
   gapsOf,
   PACK_TOO_LARGE,
-  type ShotCut,
   SPACE_RESERVE,
   type TimelineShot,
 } from '@green-fruit/shared';
@@ -34,7 +34,7 @@ interface Props {
   aspectRatio: AspectRatio;
   /** 没有裁过的，用来列出还差什么。 */
   shots: readonly TimelineShot[];
-  cuts: readonly ShotCut[];
+  settings: FinalSettings;
   durationMs: number;
   /** 照保存好的设置，现在导出的会是哪一份。刚保存、还没有读到新的时为 null。 */
   fingerprint: string | null;
@@ -65,7 +65,7 @@ function Loaded({
   episodeId,
   aspectRatio,
   shots,
-  cuts,
+  settings,
   durationMs,
   fingerprint,
   isSaved,
@@ -110,7 +110,7 @@ function Loaded({
     }
   }
   async function start(kind: ExportKind) {
-    const gaps = gapsOf(shots, cuts);
+    const gaps = gapsOf(shots, settings);
     if (gaps.length > 0) {
       const isSure = await confirm({
         title: '还有这些没有处理，仍然导出？',

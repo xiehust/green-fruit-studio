@@ -27,7 +27,7 @@ compatibility: 要先在这台电脑上装好 studio（Mac 或 Linux），并启
 5. **镜头。** 读 [references/shots.md](references/shots.md)，逐个补好画面和站位，做到 `read_episode` 里没有因为内容而不能生成的。
 6. **生成。** 先 `quote`，再 `generate`。模拟的直接提交，用来走通流程。真实的读 [references/spending.md](references/spending.md)：先把模型和金额告诉主人，他说要做，再提一份。**停**：等他在网页上批准；他给过额度、够付的，直接就提交了。
 7. **选用。** 用 `view_candidates` 看每个候选，说出哪里和定稿不像，推荐一个。**停**：主人说用哪个，再 `choose_candidate`。
-8. **成片。** 每个镜头都选用了，用 `read_final` 看还差什么、哪里能裁，把节奏上的意见告诉主人，他同意的用 `edit_final` 改。背景音乐由他在成片页上传。**停**：请他从头放一遍，说可以导出，再 `export_final`，做好了带他去成片页下载。
+8. **成片。** 每个镜头都选用了，用 `read_final` 看还差什么、哪里能裁，把节奏上的意见告诉主人，他同意的用 `edit_final` 改。它说口型可能对不上的，读 [references/shots.md](references/shots.md) 的“台词的声音”。背景音乐由他在成片页上传。**停**：请他从头放一遍，说可以导出，再 `export_final`，做好了带他去成片页下载。
 
 ## 要主人拍板的四件事
 

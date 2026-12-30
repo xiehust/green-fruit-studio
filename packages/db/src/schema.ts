@@ -268,6 +268,8 @@ export interface LinesTable {
   text: string;
   tone: string;
   offscreen: boolean;
+  /** 说之前停多久。 */
+  pause_ms: Generated<number>;
   created_at: CreatedAt;
 }
 

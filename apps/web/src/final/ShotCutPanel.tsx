@@ -1,5 +1,6 @@
 import {
   limitTrim,
+  playsVideo,
   type ShotCut,
   shotCutOf,
   type TimelineShot,
@@ -20,7 +21,7 @@ const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} 秒`;
 /** 停在结尾之前一点点，看得到裁完之后的最后一帧。 */
 const LAST_FRAME_MS = 60;
 
-/** 选中的镜头：开头结尾裁掉多少，放不放视频自己的声音。shots 是没有裁过的。 */
+/** 选中的镜头：开头结尾裁掉多少，放不放视频自己的声音。shots 是没有裁过的，已经照主人选的换过声音。 */
 export function ShotCutPanel({
   shots,
   index,
@@ -140,19 +141,24 @@ export function ShotCutPanel({
           {note}
         </p>
       )}
-      <div className="final-group">
-        <Switch
-          checked={sound.isPlaying || cut.ownSound}
-          disabled={!sound.canChoose}
-          onChange={(ownSound) => change({ ownSound })}
-        >
-          放视频自己的声音
-        </Switch>
-        <p className="hint">{sound.text}</p>
-        {cut.ownSound && sound.canChoose && hasLines && (
-          <p className="hint warn">这个镜头有台词，视频里要是也有人说话，会听到两遍。</p>
-        )}
-      </div>
+      {/* 台词放的就是视频自己的声音时，没有什么可以叠的，见下面的“台词的声音”。 */}
+      {!playsVideo(shot.voice) && (
+        <div className="final-group">
+          <Switch
+            checked={cut.ownSound}
+            disabled={!sound.canChoose}
+            onChange={(ownSound) => change({ ownSound })}
+          >
+            {hasLines ? '再叠上视频自己的声音' : '放视频自己的声音'}
+          </Switch>
+          <p className="hint">{sound.text}</p>
+          {cut.ownSound && sound.canChoose && hasLines && (
+            <p className="hint warn">
+              这个镜头有台词，视频里要是也有人说话，会听到两遍。只要视频里的，在下面选。
+            </p>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -161,30 +167,25 @@ const describeCut = ({ headMs, tailMs, ownSound }: ShotCut) =>
   [
     headMs > 0 && `开头裁了 ${seconds(headMs)}`,
     tailMs > 0 && `结尾裁了 ${seconds(tailMs)}`,
-    ownSound && '放着视频自己的声音',
+    ownSound && '叠着视频自己的声音',
   ]
     .filter(Boolean)
     .join('、');
 
-/** 视频自己的声音现在放不放、能不能选，以及为什么。 */
-function soundOf({ picture, voice }: TimelineShot): {
-  isPlaying: boolean;
+/** 能不能放视频自己的声音，以及为什么。 */
+function soundOf({ picture }: TimelineShot): {
   canChoose: boolean;
   text: string;
 } {
-  if (voice === 'video') {
-    const text = '视频里就是你的配音，和口型对得上，所以放的就是它自己的声音。';
-    return { isPlaying: true, canChoose: false, text };
-  }
   if (picture.kind === 'video' && picture.ownSoundId) {
     const text = '例如雨声、脚步声。平常视频是静音的，只放配音。';
-    return { isPlaying: false, canChoose: true, text };
+    return { canChoose: true, text };
   }
   const isSimulated = picture.kind === 'video' && picture.simulated;
   const text = isSimulated
     ? '模拟的视频没有自己的声音。'
     : '这个视频没有声音，或者刚做好、还没有取出来。';
-  return { isPlaying: false, canChoose: false, text };
+  return { canChoose: false, text };
 }
 
 function Trim({

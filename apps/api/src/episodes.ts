@@ -225,6 +225,7 @@ const readLines = (db: Kysely<Database>, shotId: string): Promise<Line[]> =>
   db
     .selectFrom('lines')
     .select(['id', 'character_id as characterId', 'text', 'tone', 'offscreen'])
+    .select('pause_ms as pauseMs')
     .where('shot_id', '=', shotId)
     .orderBy('position')
     .execute();

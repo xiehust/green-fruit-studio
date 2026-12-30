@@ -1,12 +1,18 @@
 import { CAPTION_PLACE_LABELS, CAPTION_SIZE_LABELS } from './caption.ts';
 import {
   type FinalSettings,
+  hasUnusedVoice,
   type Music,
-  type ShotCut,
+  sharingVideo,
   shotCutOf,
   unusedCutOf,
 } from './final-cut.ts';
-import type { EpisodeTimeline, TimelineShot, TimelineVoice } from './timeline.ts';
+import {
+  type EpisodeTimeline,
+  playsVideo,
+  type TimelineShot,
+  type TimelineVoice,
+} from './timeline.ts';
 
 /*
  * 成片还差什么、现在的设置是什么，写成给人看的话。网页和 agent 用同一份，说法才一样。
@@ -23,9 +29,11 @@ const MISMATCHED: readonly TimelineVoice[] = [
   'recut',
 ];
 
+type Chosen = Pick<FinalSettings, 'shots' | 'voices'>;
+
 /** 还差什么。isMinor 的不影响，只是告诉主人。 */
 const KINDS: readonly {
-  test: (shot: TimelineShot, cuts: readonly ShotCut[]) => boolean;
+  test: (shot: TimelineShot, settings: Chosen) => boolean;
   text: (count: number) => string;
   isMinor?: true;
 }[] = [
@@ -42,7 +50,7 @@ const KINDS: readonly {
     text: (count) => `${count} 个镜头的视频可能过期`,
   },
   {
-    test: ({ lines }) => lines.some(({ speech }) => speech === null),
+    test: ({ lines, voice }) => !playsVideo(voice) && lines.some(({ speech }) => speech === null),
     text: (count) => `${count} 个镜头有台词还没有配音，没有声音`,
   },
   {
@@ -50,8 +58,17 @@ const KINDS: readonly {
     text: (count) => `${count} 个镜头的口型可能对不上`,
   },
   {
-    test: (shot, cuts) => unusedCutOf(cuts, shot) !== undefined,
+    test: (shot, { voices }) => hasUnusedVoice(voices, shot),
+    text: (count) => `${count} 个镜头选过放视频自己的声音，之后台词或时长改了，没有用上`,
+  },
+  {
+    test: (shot, { shots }) => unusedCutOf(shots, shot) !== undefined,
     text: (count) => `${count} 个镜头换了候选，原来裁的没有用上`,
+    isMinor: true,
+  },
+  {
+    test: ({ voice }) => voice === 'respoken',
+    text: (count) => `${count} 个镜头的台词是视频里重新说的，导出之前听一遍`,
     isMinor: true,
   },
   {
@@ -61,10 +78,10 @@ const KINDS: readonly {
   },
 ];
 
-/** 一集还差什么。没有的不列。 */
-export const gapsOf = (shots: readonly TimelineShot[], cuts: readonly ShotCut[]) =>
+/** 一集还差什么。没有的不列。shots 是没有裁过的，已经照主人选的换过声音。 */
+export const gapsOf = (shots: readonly TimelineShot[], settings: Chosen) =>
   KINDS.flatMap(({ test, text, isMinor }) => {
-    const own = shots.filter((shot) => test(shot, cuts));
+    const own = shots.filter((shot) => test(shot, settings));
     return own.length > 0 ? [{ text: text(own.length), shots: own, isMinor }] : [];
   });
 
@@ -80,11 +97,21 @@ export function describeFinal(
   const cuts = shots.flatMap((shot) => {
     const own = shotCutOf(cut.shots, shot);
     if (!own || (own.headMs === 0 && own.tailMs === 0 && !own.ownSound)) return [];
-    const sound = own.ownSound ? '，放视频自己的声音' : '';
+    const sound = own.ownSound ? '，叠上视频自己的声音' : '';
     return `镜头 ${shot.number} 裁掉开头 ${seconds(own.headMs)}、结尾 ${seconds(own.tailMs)}${sound}`;
+  });
+  const voices = cut.voices.flatMap(({ jobId, use, lines }) => {
+    const own = sharingVideo(shots, jobId);
+    if (own.length === 0) return [];
+    const where = `镜头 ${own.map(({ number }) => number).join('、')} `;
+    const times = lines.map(({ startMs, endMs }) => `${startMs / 1000}–${endMs / 1000} 秒`);
+    return use === 'files'
+      ? `${where}放我们的录音`
+      : `${where}放视频自己的声音${times.length > 0 ? `，台词在视频的 ${times.join('、')}` : ''}`;
   });
   return [
     { label: '裁切', value: cuts.join('；') || '没有' },
+    { label: '台词的声音', value: voices.join('；') || '自动' },
     {
       label: '字幕',
       value: captions.shown

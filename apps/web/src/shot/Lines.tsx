@@ -3,6 +3,7 @@ import {
   LINE_TEXT_MAX_LENGTH,
   LINE_TONE_MAX_LENGTH,
   type Line,
+  SPEECH_PAUSE_MS,
 } from '@green-fruit/shared';
 import {
   ArrowDown,
@@ -26,6 +27,18 @@ import { Notice } from '../ui/Notice.tsx';
 import { Select } from '../ui/Select.tsx';
 import { useShot, useSpeechMemory } from './ShotProvider.tsx';
 import { LineSpeechView, type Speech, SpeechFooter, useSpeech } from './Speech.tsx';
+
+/** 常用的几种停顿，别处写了别的也列上。 */
+const PAUSES = [
+  0, 100, 200, 300, 400, 500, 600, 800, 1000, 1200, 1500, 2000, 2500, 3000, 4000, 5000,
+];
+const pausesFor = (now: number) =>
+  [...new Set([...PAUSES, now])]
+    .sort((a, b) => a - b)
+    .map((ms) => ({
+      value: String(ms),
+      label: `${ms / 1000} 秒${ms === SPEECH_PAUSE_MS ? '（平常）' : ms === 0 ? '（不停）' : ''}`,
+    }));
 
 /** 台词和配音，一句一条，按说话的先后。文字和画面一起保存；配音、录音和选用马上算数。 */
 export function Lines() {
@@ -65,6 +78,7 @@ export function Lines() {
                       text: '',
                       tone: '',
                       offscreen: false,
+                      pauseMs: SPEECH_PAUSE_MS,
                     },
                   ])
                 }
@@ -187,6 +201,13 @@ function LineCard({
         rows={1}
         required
         placeholder="台词原文，会一字不差地念出来"
+      />
+      <Select
+        className="line-pause"
+        label="说之前停"
+        value={String(line.pauseMs)}
+        options={pausesFor(line.pauseMs)}
+        onChange={(pauseMs) => change({ pauseMs: Number(pauseMs) })}
       />
       {row ? (
         <LineSpeechView row={row} color={color} all={speech} />

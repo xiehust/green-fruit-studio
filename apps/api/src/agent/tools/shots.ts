@@ -11,6 +11,8 @@ import {
   SHOT_TEXT_LABELS,
   type Shot,
   type ShotJobs,
+  SPEECH_PAUSE_MAX_MS,
+  SPEECH_PAUSE_MS,
   sceneLabel,
   shotChangesSchema,
   type WorkSettings,
@@ -192,7 +194,7 @@ export const shotTools: Tool[] = [
             name: names.get(member.characterId),
             look: names.get(member.lookId),
           })),
-          lines: shot.lines.map(({ id, characterId, text, tone, offscreen }) => {
+          lines: shot.lines.map(({ id, characterId, text, tone, offscreen, pauseMs }) => {
             const own = speech.get(id);
             return {
               lineId: id,
@@ -201,6 +203,7 @@ export const shotTools: Tool[] = [
               text,
               tone,
               offscreen,
+              pause: pauseMs / 1000,
               speech: own?.pending
                 ? '正在生成'
                 : own?.take
@@ -273,6 +276,12 @@ export const shotTools: Tool[] = [
             text: z.string(),
             tone: z.string().default(''),
             offscreen: z.boolean().default(false),
+            pause: z
+              .number()
+              .min(0)
+              .max(SPEECH_PAUSE_MAX_MS / 1000)
+              .optional()
+              .describe('说之前停几秒，一位小数。平常 0.3，要等一拍的写长一点。不填的不变'),
           }),
         )
         .optional()
@@ -285,9 +294,13 @@ export const shotTools: Tool[] = [
     destructive: true,
     run: async ({ call, quote }, { shotId, version, blocking, lines, ...rest }) => {
       const before = await call<Shot>('GET', `/api/shots/${shotId}`);
-      const newLines = lines?.map(({ lineId = crypto.randomUUID(), ...line }) => ({
+      const newLines = lines?.map(({ lineId = crypto.randomUUID(), pause, ...line }) => ({
         id: lineId,
         ...line,
+        pauseMs:
+          pause === undefined
+            ? (before.lines.find(({ id }) => id === lineId)?.pauseMs ?? SPEECH_PAUSE_MS)
+            : Math.round(pause * 10) * 100,
       }));
       if (newLines) await requireLineRules(call, before, newLines, quote);
       const content = { ...rest, lines: newLines };
@@ -434,8 +447,14 @@ const toWords = (shot: Shot, names: Map<string, string>): Record<string, unknown
     ({ characterId, lookId }) => `${names.get(characterId) ?? ''}·${names.get(lookId) ?? ''}`,
   ),
   lines: shot.lines
-    .map(({ characterId, tone, text, offscreen }) => {
-      const notes = [tone, offscreen && '画外音'].filter(Boolean).join('，');
+    .map(({ characterId, tone, text, offscreen, pauseMs }) => {
+      const notes = [
+        tone,
+        offscreen && '画外音',
+        pauseMs !== SPEECH_PAUSE_MS && `先停 ${pauseMs / 1000} 秒`,
+      ]
+        .filter(Boolean)
+        .join('，');
       return `${names.get(characterId) ?? ''}${notes && `（${notes}）`}：${text}`;
     })
     .join('\n'),
