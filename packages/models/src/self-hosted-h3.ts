@@ -83,11 +83,11 @@ const h3 = (
 });
 export const SELF_HOSTED_FASTH3 = h3('self-hosted-fasth3', {
   label: '自部署 H3（草稿）',
-  waitNote: '用 FastH3，只走 8 步，快，适合出草稿；一次只做一条，多的排队',
+  waitNote: '用 FastH3，只走 8 步，适合出草稿，5 秒的一两分钟；一次只做一条，多的排队',
 });
 export const SELF_HOSTED_H3 = h3('self-hosted-h3', {
   label: '自部署 H3（定稿）',
-  waitNote: '用原版 H3，走 50 步，慢，画质好，适合出定稿；一次只做一条，多的排队',
+  waitNote: '用原版 H3，走 50 步，比草稿慢得多，适合出定稿；一次只做一条，多的排队',
 });
 
 // ---- 提示词 ----
