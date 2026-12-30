@@ -10,11 +10,11 @@ H3 和 H3-Image 的开源权重**不授权在美国、欧盟、英国和韩国�
 
 ### 两种权重
 
-|                       | FastH3 Omni（草稿）    | 原版 H3 的 Ref2VA（定稿） |
-| --------------------- | ---------------------- | ------------------------- |
-| `num_inference_steps` | 8，写别的会被拒绝      | 50                        |
-| `flow_shift`          | 固定，写别的会被拒绝   | 12                        |
-| studio 里的模型       | “自部署 H3（草稿）”    | “自部署 H3（定稿）”       |
+|                       | FastH3 Omni（草稿）  | 原版 H3 的 Ref2VA（定稿） |
+| --------------------- | -------------------- | ------------------------- |
+| `num_inference_steps` | 8，写别的会被拒绝    | 50                        |
+| `flow_shift`          | 固定，写别的会被拒绝 | 12                        |
+| studio 里的模型       | “自部署 H3（草稿）”  | “自部署 H3（定稿）”       |
 
 接口一样，一台机器一次只能放一种。studio 把它们做成两个能分开选的模型，不自动换：快慢和画质差很多，候选、批准和生成记录上都要写明是哪一种。机器上是哪一种看 `GET /v1/models` 的名称，对不上时提交之前就说，而且不会交上去。名称是部署时的路径，可以随便起，认不出来时照选的来。
 
@@ -22,15 +22,15 @@ H3 和 H3-Image 的开源权重**不授权在美国、欧盟、英国和韩国�
 
 和 MAGI-2 一样直接连 vLLM-Omni：`GET /health`，`POST /v1/videos`，`GET /v1/videos/{id}`，`GET /v1/videos/{id}/content`，`DELETE /v1/videos/{id}`。建任务的表单：
 
-| 字段                                   | 填什么                                                                                                         |
-| -------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `prompt`                               | 见下面的“提示词”                                                                                               |
-| `size`、`fps`                          | `1344x768` 或 `768x1344`，24                                                                                   |
-| `num_inference_steps`、`flow_shift`    | 见上面。FastH3 不写 `flow_shift`                                                                               |
-| `seed`                                 | 每次换一个新的                                                                                                 |
-| `input_references`                     | 参考图，可以重复，1 到 9 张，先后就是 `<Picture 1>`、`<Picture 2>` 的先后                                      |
-| `extra_params`                         | `{"task":"ref2va","duration":秒数,"audio_flow_shift":3}`，锁录音时加 `"audio_mode":"lock_source"`              |
-| `audio_reference`                      | 锁录音时才有：`{"audio_url":"data:audio/wav;base64,…"}`，普通的文字字段，只收一段。提示词里不写 `<Audio 1>`    |
+| 字段                                | 填什么                                                                                                      |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `prompt`                            | 见下面的“提示词”                                                                                            |
+| `size`、`fps`                       | `1344x768` 或 `768x1344`，24                                                                                |
+| `num_inference_steps`、`flow_shift` | 见上面。FastH3 不写 `flow_shift`                                                                            |
+| `seed`                              | 每次换一个新的                                                                                              |
+| `input_references`                  | 参考图，可以重复，1 到 9 张，先后就是 `<Picture 1>`、`<Picture 2>` 的先后                                   |
+| `extra_params`                      | `{"task":"ref2va","duration":秒数,"audio_flow_shift":3}`，锁录音时加 `"audio_mode":"lock_source"`           |
+| `audio_reference`                   | 锁录音时才有：`{"audio_url":"data:audio/wav;base64,…"}`，普通的文字字段，只收一段。提示词里不写 `<Audio 1>` |
 
 要留意的：
 
