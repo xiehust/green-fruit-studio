@@ -22,6 +22,7 @@ import {
 } from './pending.ts';
 import { isDiskFull, messageOf, Problem } from './problem.ts';
 import { currentVersion, launcherOf, runProgram, thisProgram } from './programs.ts';
+import { isNewer } from './releases.ts';
 import {
   describeLater,
   describeSettled,
@@ -107,6 +108,8 @@ export interface UpdateOptions {
   sha256?: string | undefined;
   files?: string | undefined;
   yes: boolean;
+  /** 换成更旧的一版。没有写明就要单独问，--yes 不算同意。 */
+  older?: boolean;
   confirm(question: string): Promise<boolean>;
   say?: Say;
   onWait?: OnWait | undefined;
@@ -121,8 +124,8 @@ export interface UpdateOptions {
  */
 export async function update(
   home: Home,
-  { archive, sha256, files, yes, confirm, say = console.log, onWait }: UpdateOptions,
-): Promise<{ version: string; state: State | null; backup: string } | null> {
+  { archive, sha256, files, yes, older = false, confirm, say = console.log, onWait }: UpdateOptions,
+): Promise<{ version: string; state: State | null; backup: string; isOlder: boolean } | null> {
   const from = thisProgram(home);
   say('核对安装包');
   const version = await unpack(home, archive, sha256);
@@ -130,17 +133,32 @@ export async function update(
     say(`现在就是 ${version}，不用更新`);
     return null;
   }
+  const isOlder = isNewer(from.version, version);
+  if (isOlder && yes && !older) {
+    await removeUnusedPrograms(home, [from.version]);
+    throw new Problem(
+      `这个安装包更旧：现在是 ${from.version}，它是 ${version}。没有换，什么都没有改。真的要换回旧的，加上 --older；要更新，执行 gfs update`,
+    );
+  }
   const to = await prepareProgram(home, version, { files, yes });
   await checkBackupPlace(home, { automatic: true }).catch((error) => {
     throw new Problem(`备份没有做成，没有更新：${messageOf(error)}`, { cause: error });
   });
-  say(`从 ${from.version} 更新到 ${version}`);
-  if (!(await confirm('要先停下，自动做一份备份，再换成新的，一般一两分钟。现在开始吗？'))) {
+  say(
+    isOlder
+      ? `这个安装包更旧。现在是 ${from.version}，要换回 ${version}，之后新加的功能就没有了。`
+      : `从 ${from.version} 更新到 ${version}`,
+  );
+  const question = isOlder
+    ? '真的要换回旧的一版吗？'
+    : '要先停下，自动做一份备份，再换成新的，一般一两分钟。现在开始吗？';
+  if (!(older && isOlder) && !(await confirm(question))) {
     await removeUnusedPrograms(home, [from.version]);
     throw new Problem('没有更新，什么都没有改');
   }
 
-  return uninterrupted(() => replace(home, { from, to, say, onWait }));
+  const replaced = await uninterrupted(() => replace(home, { from, to, say, onWait }));
+  return { ...replaced, isOlder };
 }
 
 async function replace(

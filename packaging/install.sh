@@ -5,7 +5,7 @@
 # 不动系统里的 Node、数据库和 FFmpeg。先说清楚要下载什么、占多少，同意之后才动手。中途断了，再执行一次会
 # 接着装。
 #
-# 这个文件由 npm run package 生成，里面的校验值和压缩包是一对。
+# 这个文件由 npm run package 生成，里面的校验值和压缩包是一对。旁边没有压缩包时，从 GitHub 上发布的那一版下载。
 
 set -eu
 umask 077
@@ -26,7 +26,7 @@ usage() {
   cat <<'HELP'
 用法：sh install.sh [选项]
 
-  --package 文件    程序的压缩包，不写就用和 install.sh 放在一起的那一个
+  --package 文件    程序的压缩包，不写就用和 install.sh 放在一起的那一个，没有就下载
   --files 目录      已经下载好的 Node、PostgreSQL、FFmpeg 放在哪里，有的就不下载
   --urls            只列出这台机器要下载哪些文件，不安装。可以在别的电脑上下载
   --username 名字   登录网页用的用户名，不写就问
@@ -34,6 +34,7 @@ usage() {
                     从 Docker 版搬过来，写旧的代码目录。旧的要先停下，不会改动它
   --ignore-missing  搬过来时，旧的里面少了图片或视频、密钥解不开，也照样搬
   --yes             不再问，直接装。这时密码从标准输入读一行
+  --older           已经装着更新的一版时，也换成这一版。不写就停下
 
 装在 ~/.green-fruit。要装在别处：export GREEN_FRUIT_HOME=/完整/路径
 HELP
@@ -46,6 +47,7 @@ username=''
 only_urls=''
 from_docker=''
 ignore_missing=''
+older=''
 while [ $# -gt 0 ]; do
   case $1 in
     --package | --files | --username | --from-docker)
@@ -59,6 +61,7 @@ while [ $# -gt 0 ]; do
       shift 2
       ;;
     --yes | -y) yes=1 && shift ;;
+    --older) older=1 && shift ;;
     --ignore-missing) ignore_missing=1 && shift ;;
     --urls) only_urls=1 && shift ;;
     --help | -h) usage && exit 0 ;;
@@ -114,7 +117,7 @@ esac
 [ -n "$package_file" ] || stop "这一份是给别的系统用的，没有 $platform 的。请找给你的人要一份。"
 
 if [ -n "$only_urls" ]; then
-  for url in "$node_url" "$postgres_url" $ffmpeg_urls; do say "$url"; done
+  for url in $package_url "$node_url" "$postgres_url" $ffmpeg_urls; do say "$url"; done
   exit 0
 fi
 
@@ -195,11 +198,108 @@ if [ -d "$home" ] && [ ! -e "$home/.green-fruit-home" ] && [ -n "$(ls -A "$home"
   stop "$home 里已经有别的东西，不像是 studio 的。请换一个目录，例如先执行 export GREEN_FRUIT_HOME=\"\$HOME/green-fruit\"，再装一次。"
 fi
 
+# ── 下载 ─────────────────────────────────────────────────────────
+
+megabytes() { say "$((($1 + 1048575) / 1048576)) MB"; }
+# http 是网站回答的状态码，只有 curl 说得出来。
+http=''
+# 从 $1 下载，接着上次的下。$2 不为空时后面还有地址可以换：太忙、太慢都不等。最后一个再慢也等。
+get() {
+  if command -v curl >/dev/null 2>&1; then
+    if [ -n "$2" ]; then set -- "$1" 20000 0; else set -- "$1" 1 3; fi
+    code=0
+    http=$(curl -fL --proto '=https' --retry "$3" --retry-max-time 60 --connect-timeout 30 \
+      --speed-time 60 --speed-limit "$2" --progress-bar -C - -w '%{http_code}' -o "$target.part" "$1") || code=$?
+    return $code
+  elif command -v wget >/dev/null 2>&1; then
+    wget --https-only --tries=2 -c -T 60 -O "$target.part" "$1"
+  else
+    stop '这台机器上没有 curl，也没有 wget，下载不了。'
+  fi
+}
+# 用法：fetch '几个地址，先试前面的' 校验值 大小。下载到 .part，核对之后才改成正式的名字。
+fetch() {
+  name=${1%% *}
+  name=${name##*/}
+  target=$home/downloads/$name
+  is_right() { [ "$(sha256_of "$target.part" 2>/dev/null)" = "$1" ]; }
+  if [ -n "$files" ] && [ -f "$files/$name" ]; then
+    cp "$files/$name" "$target.part" || stop '复制不了，可能是磁盘满了。请腾出一些空间，再执行一次会接着装。'
+    if ! is_right "$2"; then
+      rm -f "$target.part"
+      stop "$files/$name 的内容不对，没有用它。请重新下载这个文件，放回去再试。"
+    fi
+    mv "$target.part" "$target"
+    return
+  fi
+  # 上次下载好了，还没有用上的。
+  [ ! -f "$target" ] || mv "$target" "$target.part"
+  if is_right "$2"; then
+    mv "$target.part" "$target"
+    return
+  fi
+  say "下载 ${name}（$(megabytes "$3")）"
+  left=$1
+  while :; do
+    url=${left%% *}
+    left=${left#"$url"}
+    left=${left# }
+    resumed=''
+    [ ! -s "$target.part" ] || resumed=1
+    failed=''
+    get "$url" "$left" || failed=$?
+    # 上次已经下完、只差核对时，有的网站会回答没有更多内容，所以以校验值为准。
+    if is_right "$2"; then break; fi
+    [ -z "$failed" ] || [ ! -f "$target.part" ] || [ "$(wc -c <"$target.part")" -lt "$3" ] || failed=''
+    if [ -z "$failed" ]; then
+      # 下完了但是不对。前面那一段可能是坏的，从头再来一次。
+      rm -f "$target.part"
+      if [ -n "$resumed" ]; then
+        get "$url" "$left" || failed=$?
+        if is_right "$2"; then break; fi
+        [ -n "$failed" ] || rm -f "$target.part"
+      fi
+    fi
+    # curl 的 22 和 wget 的 8 是网站回答了错误，curl 的 28 是超时或者太慢。
+    case $failed in
+      '') why='内容不对，已经删掉' ;;
+      22 | 8)
+        why='网站没有给，可能是太忙'
+        [ "$http" != 404 ] || why='网站说没有这个文件，可能已经撤下了。请重新下载最新的 install.sh'
+        ;;
+      28) why='太慢，或者太久没有收到内容' ;;
+      *) why='连不上，或者中途断了' ;;
+    esac
+    if [ -n "$left" ]; then
+      next=${left%% *}
+      next=${next#https://}
+      say "换一个地址下载：${next%%/*}（前一个${why}）"
+    elif [ -n "$failed" ]; then
+      again='再执行一次会重新下载'
+      [ ! -s "$target.part" ] || again='已经下载的留着，再执行一次会接着下'
+      stop "下载 $name 没有成功：${why}。${again}。
+一直连不上时，可以在别的电脑上下载好，放进一个目录，用 --files 指给它。几个地址都一样：
+$(printf '%s\n' $1)"
+    else
+      stop "$name 的内容不对，已经删掉，没有用它。请换个网络再试一次。"
+    fi
+  done
+  mv "$target.part" "$target"
+}
+
+# ── 程序的压缩包 ─────────────────────────────────────────────────
+
 if [ -z "$package" ]; then
   package=$(dirname -- "$0")/$package_file
   [ -f "$package" ] || package=./$package_file
 fi
-[ -f "$package" ] || stop "找不到程序的压缩包 ${package_file}。请把它和 install.sh 放在同一个目录，或者用 --package 写明在哪里。"
+# 只下载了 install.sh 的，自己去发布的地方下载和它一对的那一个。
+from_web=''
+if [ ! -f "$package" ] && [ "$package" = "./$package_file" ] && [ -n "$package_url" ]; then
+  from_web=1
+  package=$home/downloads/$package_file
+fi
+[ -n "$from_web" ] || [ -f "$package" ] || stop "找不到程序的压缩包 ${package_file}。请把它和 install.sh 放在同一个目录，或者用 --package 写明在哪里。"
 [ -z "$files" ] || [ -d "$files" ] || stop "没有 $files 这个目录。"
 [ -z "$ignore_missing" ] || [ -n "$from_docker" ] || stop '--ignore-missing 要和 --from-docker 一起用。'
 absolute() { (cd -- "$1" && pwd); }
@@ -227,11 +327,19 @@ if [ -L "$home/programs/current" ] && [ -n "$gfs" ]; then
     say "启动：\"$gfs\" start"
     exit 0
   fi
+  if [ -n "$from_web" ]; then
+    mkdir -p "$home/downloads"
+    fetch "$package_url" "$package_sha256" "$package_bytes"
+  fi
   set -- update "$package" --sha256 "$package_sha256"
   [ -z "$files" ] || set -- "$@" --files "$(absolute "$files")"
   [ -z "$yes" ] || set -- "$@" --yes
-  if [ -z "$yes" ] && [ ! -t 0 ]; then exec "$gfs" "$@" </dev/tty; fi
-  exec "$gfs" "$@"
+  [ -z "$older" ] || set -- "$@" --older
+  code=0
+  if [ -z "$yes" ] && [ ! -t 0 ]; then "$gfs" "$@" </dev/tty || code=$?; else "$gfs" "$@" || code=$?; fi
+  # 没有更新成的留着，下次不用再下载。
+  if [ -n "$from_web" ] && [ $code = 0 ]; then rm -f "$package"; fi
+  exit $code
 fi
 
 # ── 要做什么 ─────────────────────────────────────────────────────
@@ -240,7 +348,6 @@ node_home=$home/tools/node-$node_version
 program=$home/programs/$version
 download=0
 space=0
-megabytes() { say "$((($1 + 1048575) / 1048576)) MB"; }
 # 名字、来源、文件的地址、一共多大、解开后占多少 KB、装好之后的位置。
 plan() {
   if [ -e "$6" ]; then
@@ -262,8 +369,12 @@ say "要把 studio 装到 $home"
 say '不用管理员权限，不改终端的设置，不动系统里的 Node、数据库和 FFmpeg。'
 say '许可是 PolyForm Strict 1.0.0：个人和其他非商业用途可以使用，不能商用，不能再分发。全文装好后在 programs/current/LICENSE。'
 say ''
-printf '  %-20s 用 %s\n' studio "$package"
-[ -e "$program" ] || space=$((space + package_kb))
+if [ -n "$from_web" ]; then
+  plan studio GitHub "$package_url" "$package_bytes" "$package_kb" "$program"
+else
+  printf '  %-20s 用 %s\n' studio "$package"
+  [ -e "$program" ] || space=$((space + package_kb))
+fi
 plan "Node $node_version" nodejs.org "$node_url" "$node_bytes" "$node_kb" "$node_home"
 plan "PostgreSQL $postgres_version" 'Maven 中央仓库' "$postgres_url" "$postgres_bytes" "$postgres_kb" \
   "$home/tools/postgres-$postgres_version"
@@ -328,82 +439,13 @@ echo $$ >"$home/installing/pid"
 mkdir -p "$home/downloads" "$home/tools" "$home/programs"
 
 say ''
-say '核对程序的压缩包'
-[ "$(sha256_of "$package")" = "$package_sha256" ] ||
-  stop "$package 的校验值不对，没有用它。可能没有下载完，或者和这个 install.sh 不是一对。请重新下载这两个文件。"
-
-# 从 $1 下载，接着上次的下。$2 不为空时后面还有地址可以换：太忙、太慢都不等。最后一个再慢也等。
-get() {
-  if command -v curl >/dev/null 2>&1; then
-    if [ -n "$2" ]; then set -- "$1" 20000 0; else set -- "$1" 1 3; fi
-    curl -fL --proto '=https' --retry "$3" --retry-max-time 60 --connect-timeout 30 \
-      --speed-time 60 --speed-limit "$2" --progress-bar -C - -o "$target.part" "$1"
-  elif command -v wget >/dev/null 2>&1; then
-    wget --https-only --tries=2 -c -T 60 -O "$target.part" "$1"
-  else
-    stop '这台机器上没有 curl，也没有 wget，下载不了。'
-  fi
-}
-# 用法：fetch '几个地址，先试前面的' 校验值 大小。下载到 .part，核对之后才改成正式的名字。
-fetch() {
-  name=${1%% *}
-  name=${name##*/}
-  target=$home/downloads/$name
-  is_right() { [ "$(sha256_of "$target.part" 2>/dev/null)" = "$1" ]; }
-  if [ -n "$files" ] && [ -f "$files/$name" ]; then
-    cp "$files/$name" "$target.part" || stop '复制不了，可能是磁盘满了。请腾出一些空间，再执行一次会接着装。'
-    if ! is_right "$2"; then
-      rm -f "$target.part"
-      stop "$files/$name 的内容不对，没有用它。请重新下载这个文件，放回去再试。"
-    fi
-    mv "$target.part" "$target"
-    return
-  fi
-  say "下载 ${name}（$(megabytes "$3")）"
-  left=$1
-  while :; do
-    url=${left%% *}
-    left=${left#"$url"}
-    left=${left# }
-    resumed=''
-    [ ! -s "$target.part" ] || resumed=1
-    failed=''
-    get "$url" "$left" || failed=$?
-    # 上次已经下完、只差核对时，有的网站会回答没有更多内容，所以以校验值为准。
-    if is_right "$2"; then break; fi
-    [ -z "$failed" ] || [ ! -f "$target.part" ] || [ "$(wc -c <"$target.part")" -lt "$3" ] || failed=''
-    if [ -z "$failed" ]; then
-      # 下完了但是不对。前面那一段可能是坏的，从头再来一次。
-      rm -f "$target.part"
-      if [ -n "$resumed" ]; then
-        get "$url" "$left" || failed=$?
-        if is_right "$2"; then break; fi
-        [ -n "$failed" ] || rm -f "$target.part"
-      fi
-    fi
-    # curl 的 22 和 wget 的 8 是网站回答了错误，curl 的 28 是超时或者太慢。
-    case $failed in
-      '') why='内容不对，已经删掉' ;;
-      8 | 22) why='网站没有给，可能是太忙' ;;
-      28) why='太慢，或者太久没有收到内容' ;;
-      *) why='连不上，或者中途断了' ;;
-    esac
-    if [ -n "$left" ]; then
-      next=${left%% *}
-      next=${next#https://}
-      say "换一个地址下载：${next%%/*}（前一个${why}）"
-    elif [ -n "$failed" ]; then
-      again='再执行一次会重新下载'
-      [ ! -s "$target.part" ] || again='已经下载的留着，再执行一次会接着下'
-      stop "下载 $name 没有成功：${why}。${again}。
-一直连不上时，可以在别的电脑上下载好，放进一个目录，用 --files 指给它。几个地址都一样：
-$(printf '%s\n' $1)"
-    else
-      stop "$name 的内容不对，已经删掉，没有用它。请换个网络再试一次。"
-    fi
-  done
-  mv "$target.part" "$target"
-}
+if [ -z "$from_web" ]; then
+  say '核对程序的压缩包'
+  [ "$(sha256_of "$package")" = "$package_sha256" ] ||
+    stop "$package 的校验值不对，没有用它。可能没有下载完，或者和这个 install.sh 不是一对。请重新下载这两个文件。"
+elif [ ! -e "$program" ]; then
+  fetch "$package_url" "$package_sha256" "$package_bytes"
+fi
 
 # 先解到旁边，全部做好才改成正式的名字，中途断了不会把一半当成好的。
 if [ ! -e "$node_home" ]; then
@@ -424,6 +466,7 @@ if [ ! -e "$program" ]; then
   tar -xf "$package" -C "$program.unfinished" --strip-components 1 ||
     stop '解不开程序的压缩包，可能是磁盘满了。'
   mv "$program.unfinished" "$program"
+  [ -z "$from_web" ] || rm -f "$package"
 fi
 
 set -- setup

@@ -7,6 +7,10 @@ import {
   Upload,
   UsersRound,
 } from 'lucide-react';
+import { useState } from 'react';
+import { ApiFailure, api } from '../api.ts';
+import { Problem } from '../Problems.tsx';
+import { useSession } from '../session.tsx';
 import { Button, ButtonLink } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 
@@ -37,6 +41,39 @@ export function ImportZone({ isOver, onImport }: { isOver: boolean; onImport: ()
   );
 }
 
+/** 两部做到一半的示例作品，不用自己从头做就能看到成品是什么样。要设预算上限，所以只有管理员能建。 */
+function DemoWorks({ onCreated }: { onCreated: () => Promise<unknown> }) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  async function create() {
+    setBusy(true);
+    setProblem('');
+    try {
+      await api('POST', '/api/samples');
+      await onCreated();
+    } catch (error) {
+      if (!(error instanceof ApiFailure)) throw error;
+      setProblem(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="demo-works">
+      <p>
+        想先看看做出来是什么样？
+        <Button size="small" icon={Clapperboard} disabled={busy} onClick={() => void create()}>
+          {busy ? '正在建' : '建两部示例作品'}
+        </Button>
+      </p>
+      <p className="muted">
+        画面和声音都是模拟的，不联网，不花钱。镜头会在一两分钟里一个一个做好。
+      </p>
+      <Problem text={problem} />
+    </div>
+  );
+}
+
 function StepList() {
   return (
     <ol className="import-steps">
@@ -61,11 +98,15 @@ export function FirstImport({
   isOver,
   onImport,
   onSample,
+  onCreated,
 }: {
   isOver: boolean;
   onImport: () => void;
   onSample: () => void;
+  /** 建好了示例作品。 */
+  onCreated: () => Promise<unknown>;
 }) {
+  const { user } = useSession();
   return (
     <section className={classes('first-import', isOver && 'over')} aria-label="导入剧本">
       <span className="import-icon">
@@ -88,6 +129,7 @@ export function FirstImport({
           新建空白作品
         </ButtonLink>
       </div>
+      {user.role === 'admin' && <DemoWorks onCreated={onCreated} />}
       <StepList />
     </section>
   );

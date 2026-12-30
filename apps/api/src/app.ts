@@ -43,6 +43,7 @@ import { recordingRoutes } from './routes/recordings.ts';
 import { referenceRoutes } from './routes/references.ts';
 import { regroupRoutes } from './routes/regroup.ts';
 import { rescriptRoutes } from './routes/rescripts.ts';
+import { sampleRoutes } from './routes/samples.ts';
 import { scriptRoutes } from './routes/scripts.ts';
 import { sessionRoutes } from './routes/session.ts';
 import { settingRoutes } from './routes/settings.ts';
@@ -169,6 +170,7 @@ export async function buildApp({ pool, media, config, webRoot, logStream }: AppO
   });
   addRoutes(app, { db, pool, media, config });
   aboutRoutes(app, { webRoot });
+  sampleRoutes(app, { db });
   agentRoutes(app, { agent, db });
   // 批准的接口只在网页这一份里登记，agent 的那一份里没有。
   approvalRoutes(app, { approvals });

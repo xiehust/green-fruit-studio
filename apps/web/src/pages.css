@@ -437,6 +437,20 @@ form.inspector-section > .save-bar {
   text-align: center;
 }
 
+.demo-works {
+  display: grid;
+  gap: 4px;
+  justify-items: center;
+}
+
+.demo-works p:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+}
+
 .first-import .import-icon {
   width: 84px;
   height: 84px;

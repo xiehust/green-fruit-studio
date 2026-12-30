@@ -12,6 +12,7 @@ import { backoff } from './results.ts';
 import { resumeSpeech, synthesize } from './speech.ts';
 import { pickVendor } from './vendors.ts';
 import { downloadVideo, pollVideo, postponeQuery, submitVideo, waitForMachine } from './video.ts';
+import { createVoiceChecks } from './voices.ts';
 
 /**
  * 同时准备和提交几个任务。MiniMax 允许更多，一个人用不需要。拆剧本要一两分钟才有回答，所以另外给
@@ -87,6 +88,7 @@ async function processJobs(context: Context, tickMs: number, waiting: Waiting): 
   /** 读取任务的时候刚好处理完的。读到的可能是处理之前的样子，这一轮先跳过。 */
   const justFinished = new Set<string>();
   let recoverAt = Date.now() + RECOVER_INTERVAL_MS;
+  const voiceChecks = createVoiceChecks(context);
 
   const start = (job: JobRow) => {
     const submitting = isToSubmit(job);
@@ -137,13 +139,14 @@ async function processJobs(context: Context, tickMs: number, waiting: Waiting): 
           await recoverInterrupted(context.db, new Set(running.keys()));
           await askAboutHeld(context);
         }
+        voiceChecks.next();
       } catch (error) {
         console.error('读取任务失败，稍后再试', messageOf(error));
       }
       await sleep(tickMs, undefined, { signal }).catch(() => {});
     }
   } finally {
-    await Promise.all(running.values());
+    await Promise.all([...running.values(), voiceChecks.finished()]);
   }
 }
 

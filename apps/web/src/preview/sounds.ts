@@ -1,7 +1,8 @@
-import { mediaUrl, type TimelineLine } from '@green-fruit/shared';
+import { mediaUrl } from '@green-fruit/shared';
+import type { Cue } from './cues.ts';
 
 interface SoundEvents {
-  /** 有一句下载好了，或者确定读不到。 */
+  /** 有一段下载好了，或者确定读不到。 */
   onLoaded: () => void;
   /** 哪个文件又收到了一点。 */
   onProgress: (mediaId: string) => void;
@@ -12,8 +13,11 @@ interface Sound {
   failed: boolean;
 }
 
+/** 从中间切开的声音，两头用这么久渐入渐出。 */
+const FADE_S = 0.005;
+
 /**
- * 预演的配音。提前下载并解码附近几句，再按声卡的时钟排好开始的时间，所以和画面差多少只取决于画面。
+ * 预演的声音：配音，和视频自己的声音。提前下载并解码附近几段，再按声卡的时钟排好开始的时间，所以和画面差多少只取决于画面。
  * 用不到的马上放掉，不会越积越多。
  */
 export class Sounds {
@@ -22,7 +26,7 @@ export class Sounds {
   readonly #events: SoundEvents;
   /** 按媒体文件的编号。 */
   readonly #loaded = new Map<string, Sound & { controller: AbortController }>();
-  /** 已经排好的，按台词的编号。 */
+  /** 已经排好的，按 Cue 的 key。 */
   readonly #scheduled = new Map<string, AudioBufferSourceNode>();
 
   constructor(context: AudioContext, events: SoundEvents) {
@@ -37,9 +41,9 @@ export class Sounds {
     this.#output.gain.setTargetAtTime(volume, this.#context.currentTime, 0.015);
   }
 
-  /** 只留这几句，还没有的开始下载。 */
-  keep(lines: readonly TimelineLine[]) {
-    const wanted = new Set(lines.flatMap(({ speech }) => speech?.mediaId ?? []));
+  /** 只留这几段，还没有的开始下载。 */
+  keep(cues: readonly Cue[]) {
+    const wanted = new Set(cues.map(({ mediaId }) => mediaId));
     for (const [id, { controller }] of this.#loaded) {
       if (wanted.has(id)) continue;
       controller.abort();
@@ -77,22 +81,22 @@ export class Sounds {
     return new Blob(parts).arrayBuffer();
   }
 
-  /** 这几句都下载好了，或者确定读不到。 */
-  isSettled(lines: readonly TimelineLine[]): boolean {
-    return lines.every(({ speech }) => {
-      const sound = speech && this.#loaded.get(speech.mediaId);
-      return !speech || (sound && (sound.buffer !== null || sound.failed));
+  /** 这几段都下载好了，或者确定读不到。 */
+  isSettled(cues: readonly Cue[]): boolean {
+    return cues.every(({ mediaId }) => {
+      const sound = this.#loaded.get(mediaId);
+      return sound && (sound.buffer !== null || sound.failed);
     });
   }
 
-  hasFailed({ speech }: TimelineLine): boolean {
-    return speech !== null && this.#loaded.get(speech.mediaId)?.failed === true;
+  hasFailed({ mediaId }: Cue): boolean {
+    return this.#loaded.get(mediaId)?.failed === true;
   }
 
-  /** 等得太久，这几句里还没下载好的当作读不到。别的可能还在慢慢收，不动。 */
-  giveUp(lines: readonly TimelineLine[]) {
-    for (const { speech } of lines) {
-      const sound = speech && this.#loaded.get(speech.mediaId);
+  /** 等得太久，这几段里还没下载好的当作读不到。别的可能还在慢慢收，不动。 */
+  giveUp(cues: readonly Cue[]) {
+    for (const { mediaId } of cues) {
+      const sound = this.#loaded.get(mediaId);
       if (sound && !sound.buffer) sound.controller.abort();
     }
   }
@@ -106,24 +110,37 @@ export class Sounds {
    * 排好还没有排的。nowMs 是现在放到哪里，atContext 把整集里的时间换成声卡的时间。已经过了开头的，
    * 从中间接着放，仍然对得上。
    */
-  schedule(
-    lines: readonly TimelineLine[],
-    nowMs: number,
-    atContext: (episodeMs: number) => number,
-  ) {
-    for (const { lineId, speech, startMs, endMs } of lines) {
-      const buffer = speech && this.#loaded.get(speech.mediaId)?.buffer;
-      if (!buffer || this.#scheduled.has(lineId) || endMs <= nowMs) continue;
+  schedule(cues: readonly Cue[], nowMs: number, atContext: (episodeMs: number) => number) {
+    for (const { key, mediaId, startMs, endMs, offsetMs, lengthMs, isCut } of cues) {
+      const buffer = this.#loaded.get(mediaId)?.buffer;
+      if (!buffer || this.#scheduled.has(key) || endMs <= nowMs) continue;
       const source = this.#context.createBufferSource();
       source.buffer = buffer;
-      source.connect(this.#output);
       const missedMs = Math.max(0, nowMs - startMs);
-      source.start(
-        Math.max(this.#context.currentTime, atContext(startMs + missedMs)),
-        missedMs / 1000,
-      );
-      this.#scheduled.set(lineId, source);
+      const at = Math.max(this.#context.currentTime, atContext(startMs + missedMs));
+      const offsetS = (offsetMs + missedMs) / 1000;
+      if (lengthMs === null) {
+        source.connect(this.#output);
+        source.start(at, offsetS);
+      } else {
+        const lengthS = (lengthMs - missedMs) / 1000;
+        source.connect(isCut ? this.#fade(at, lengthS) : this.#output);
+        source.start(at, offsetS, lengthS);
+      }
+      this.#scheduled.set(key, source);
     }
+  }
+
+  /** 从 at 开始、放 lengthS 秒的声音，经过它两头就是渐入渐出的。 */
+  #fade(at: number, lengthS: number): GainNode {
+    const node = this.#context.createGain();
+    const end = at + lengthS;
+    node.gain.setValueAtTime(0, at);
+    node.gain.linearRampToValueAtTime(1, at + Math.min(FADE_S, lengthS / 2));
+    node.gain.setValueAtTime(1, Math.max(at + lengthS / 2, end - FADE_S));
+    node.gain.linearRampToValueAtTime(0, end);
+    node.connect(this.#output);
+    return node;
   }
 
   stop() {

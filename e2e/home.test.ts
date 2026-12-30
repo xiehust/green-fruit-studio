@@ -67,6 +67,16 @@ test('第一次用：突出导入剧本，也能用示例剧本，或者新建�
     await expect(start).toBeVisible();
     await checkAccessibility(theme)(page, '第一次用');
   }
+  // 示例作品是真的建在 apps/worker/test/demo.test.ts 里试的，这里只看没有做成时怎么说。
+  await page.route('**/api/samples', (route) =>
+    route.fulfill({
+      status: 409,
+      json: { error: 'not_ready', message: '示例作品正在建，等一会儿就好' },
+    }),
+  );
+  await start.getByRole('button', { name: '建两部示例作品' }).click();
+  await expect(start.getByRole('alert')).toContainText('正在建，等一会儿就好');
+  await page.unroute('**/api/samples');
   await start.getByRole('button', { name: '用示例剧本试试' }).click();
   await expect(importDialog(page)).toContainText('雨夜站台.txt');
   await page.keyboard.press('Escape');
