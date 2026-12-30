@@ -87,7 +87,7 @@ const quoteText = textSchema().max(
 );
 const REQUIRED_QUOTE =
   '主人让你这样做的原话，逐字抄一两句，不要自己编。主人没有明确说过，就先去问，不要调用';
-const OPTIONAL_QUOTE = '主人让你这样做的原话，逐字抄。没有说过就不填';
+const OPTIONAL_QUOTE = '主人让你这样做的原话，逐字抄，不要自己编。没有说过就不填';
 
 /** 实际收的参数。会改东西的都多一个“主人的原话”。 */
 export function inputOf(tool: Tool): z.ZodObject {

@@ -129,15 +129,21 @@ export const NOVEL_TOOLS = [
       }
       const range = rangeOf(index, wanted);
       const texts = files.map(({ text }) => text);
-      const { missing, quotes, wrongQuotes } = checkNotes(index, texts, range);
-      const isGood = missing.length + wrongQuotes.length === 0;
+      const { missing, quotes, wrongQuotes, unchecked } = checkNotes(index, texts, range);
+      const isGood = missing.length + wrongQuotes.length + unchecked.length === 0;
       return {
         text: isGood
-          ? `${range.from}–${range.to} 行都有笔记，${quotes} 处原话都对得上。`
-          : `${missing.length} 章没有写全，${quotes} 处原话里有 ${wrongQuotes.length} 处对不上。补读、改好之后再核对一次。`,
+          ? `${range.from}–${range.to} 行都有笔记，${quotes > 0 ? `${quotes} 处原话都对得上` : '没有摘原话'}。`
+          : `${missing.length} 章没有写全，${quotes} 处原话里有 ${wrongQuotes.length} 处对不上${unchecked.length > 0 ? `，还有 ${unchecked.length} 行原话前面没有写行号，没有核对，要写成“1234 行“……””` : ''}。补读、改好之后再核对一次。`,
         ...(isGood
           ? {}
-          : { data: { missing: fit(missing, 3000), wrongQuotes: fit(wrongQuotes, 3000) } }),
+          : {
+              data: {
+                missing: fit(missing, 2500),
+                wrongQuotes: fit(wrongQuotes, 2500),
+                unchecked: fit(unchecked, 1200),
+              },
+            }),
       };
     },
   }),
@@ -158,7 +164,7 @@ export const NOVEL_TOOLS = [
       const { scenes, seconds, spokenSeconds } = script;
       return {
         text: [
-          `${scenes.length} 场，大约 ${seconds} 秒，其中说话 ${spokenSeconds} 秒。`,
+          `${scenes.length} 场，大约 ${seconds} 秒，其中说话 ${spokenSeconds} 秒，按偏慢的语速算，配音多半会短一些。`,
           problems.length > 0
             ? `有 ${problems.length} 处认不准，改到没有为止。`
             : '没有认不准的地方。',

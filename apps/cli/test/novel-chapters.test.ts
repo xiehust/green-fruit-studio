@@ -181,6 +181,44 @@ test('页码、列出的几条，不当成章', () => {
   expect(indexChapters(list).kind).toBe('cut');
 });
 
+test('正文里列出的几条不当成章，也不打断后面的编号；目录也一样', () => {
+  const list = ['他要买三样东西。', '1、米', '2、面', '3、油'];
+  const text = book(
+    '1、来信',
+    prose(400),
+    ...list,
+    prose(400),
+    '2、回信',
+    prose(400),
+    '3、见面',
+    prose(400),
+  );
+  expect(titlesOf(text)).toEqual(['1、来信', '2、回信', '3、见面']);
+  const names = ['1、来信', '2、回信', '3、见面'];
+  const contents = book(...names, ...names.flatMap((name) => [name, prose(400)]));
+  expect(titlesOf(contents)).toEqual(['开头', ...names]);
+});
+
+test('没有换卷又从 1 数起的、只有几个字的，都提醒', () => {
+  const text = book(
+    ...['第1章', prose(), '第2章', prose(), '第1章', prose(), '第2章', '好。', '第3章', prose()],
+  );
+  expect(indexChapters(text).notes).toEqual([
+    '第 5 行：编号又从 1 开始，前面没有卷名',
+    '目录里的 4（5 字）只有几个字，可能不是一章',
+  ]);
+});
+
+test('幕间、感言、第 1.5 章各算一章，不影响编号；名字很长的也认得', () => {
+  const long = `第3章 ${'名字很长很长'.repeat(7)}`;
+  const text = book(
+    ...['第1章 甲', prose(), '第1.5章 补', prose(), '幕间', prose(), '第2章 乙', prose()],
+    ...['上架感言', prose(), long, prose()],
+  );
+  const { chapters, notes } = indexChapters(text);
+  expect([chapters.length, notes]).toEqual([6, []]);
+});
+
 test('Markdown 的标题，更粗的一级是卷', () => {
   const text = book('# 归鸟', '## 离家', prose(), '## 进城', prose());
   expect(indexChapters(text)).toMatchObject({
@@ -211,6 +249,16 @@ test('抽样：开头三章、最后一章，中间均匀；太短的往后挪',
   expect(picked).toHaveLength(10);
   expect([picked[0], picked[1], picked[2], picked.at(-1)]).toEqual([1, 2, 4, 340]);
   expect(pickSample(chapters.slice(0, 5))).toEqual([1, 2, 3, 4, 5]);
+});
+
+test('只有标题没有正文、每行都像一句话的怪文件，也不会卡住', () => {
+  const titles = Array.from({ length: 60_000 }, (_, index) => `第${index + 1}章 甲`);
+  const weak = Array.from({ length: 60_000 }, (_, index) => `第${index % 9}章里，他说。`);
+  const start = performance.now();
+  for (const lines of [titles, [...titles, ...titles], ['第1章 甲', '第2章 乙', ...weak]]) {
+    indexChapters(book(...lines));
+  }
+  expect(performance.now() - start).toBeLessThan(5000);
 });
 
 test('一千万字、五千章的，几秒内做完；特别长的行和空白不会卡住', () => {

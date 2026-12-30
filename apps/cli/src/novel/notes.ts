@@ -9,10 +9,15 @@ export interface NotesCheck {
   missing: { n: number; title: string; from: number; to: number; characters: number }[];
   quotes: number;
   wrongQuotes: { line: number; quote: string; problem: string }[];
+  /** 写着“原话”、有引号，前面却没有认得出的行号，所以没有核对的。 */
+  unchecked: string[];
 }
 
 const RANGE = /(\d{1,7})\s?[-–—~～至到]\s?(\d{1,7})\s?行/g;
 const QUOTE = /(\d{1,7})\s?行[^“「『"\d]{0,8}[“「『"]([^”」』"]{2,300})[”」』"]/g;
+const ANY_QUOTE = /[“「『"][^”」』"]{2,300}[”」』"]/g;
+/** 新的一章，或者“- 拍法：”这样的另一项。 */
+const OTHER_ITEM = /^\s*(?:#|[-*]\s*\*{0,2}[^\s\d“「『"：:*]{1,8}\*{0,2}\s*[：:])/;
 const LINE_MAX_LENGTH = 5000;
 /** 原话写的行号，差这么多行以内都算对：一句话可能跨几行。 */
 const NEAR = 10;
@@ -48,16 +53,24 @@ export function checkNotes(
   const search = new Search(book.lines);
   let quotes = 0;
   const wrongQuotes: NotesCheck['wrongQuotes'] = [];
-  for (const line of lines) {
+  const unchecked: string[] = [];
+  /** “原话：”下面分几行列出来的也算，到下一项为止。 */
+  let isQuoting = false;
+  for (const line of lines.map((one) => one.slice(0, LINE_MAX_LENGTH))) {
     // 别处的引号只是标出一个词。
-    if (!line.includes('原话')) continue;
-    for (const [, at, quote = ''] of line.slice(0, LINE_MAX_LENGTH).matchAll(QUOTE)) {
+    if (line.includes('原话')) isQuoting = true;
+    else if (line.trim() === '' || OTHER_ITEM.test(line)) isQuoting = false;
+    if (!isQuoting) continue;
+    const found = [...line.matchAll(QUOTE)];
+    for (const [, at, quote = ''] of found) {
       quotes += 1;
       const problem = search.problemOf(Number(at), quote);
       if (problem) wrongQuotes.push({ line: Number(at), quote, problem });
     }
+    if ((line.match(ANY_QUOTE)?.length ?? 0) > found.length)
+      unchecked.push(line.trim().slice(0, 100));
   }
-  return { missing, quotes, wrongQuotes };
+  return { missing, quotes, wrongQuotes, unchecked };
 }
 
 const lettersOf = (text: string) => text.replace(/[^\p{L}\p{N}]+/gu, '');

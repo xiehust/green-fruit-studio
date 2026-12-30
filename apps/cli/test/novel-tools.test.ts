@@ -206,6 +206,12 @@ test('内容像是有密钥的不给看', async () => {
     '-----BEGIN OPENSSH PRIVATE KEY-----',
     `aws_secret_access_key = ${'x'.repeat(40)}`,
     `AKIA${'A'.repeat(16)}`,
+    `ASIA${'A'.repeat(16)}`,
+    `github_pat_${'a1'.repeat(20)}`,
+    `xoxb-${'1'.repeat(12)}-abc`,
+    `eyJ${'a'.repeat(20)}.eyJ${'b'.repeat(20)}.c`,
+    'DB_PASSWORD=correcthorse',
+    'postgres://owner:hunter22@db.example/studio',
   ]) {
     const said = await use('read_chapters', {
       path: put('备忘.txt', `${NOVEL}\n${secret}`),
@@ -218,6 +224,29 @@ test('内容像是有密钥的不给看', async () => {
     ]);
     expect(said.text).not.toContain(secret);
   }
+});
+
+test('小说里提到密码、网址的，照样读', async () => {
+  const text = `${NOVEL}\n他说：“密码是八个八。”\n来源：https://www.example.com/book/1.html\ntoken: 一枚旧币`;
+  const said = await use('read_chapters', { path: put('谍战.txt', text), first: 2 });
+  expect(said.isError).toBe(false);
+});
+
+test('安装目录是一个链接时，从真的位置也读不进去；大小写不同的也不行', async () => {
+  const real = join(root, '真的安装');
+  mkdirSync(join(real, 'data'), { recursive: true });
+  put('真的安装/data/a.txt', NOVEL);
+  symlinkSync(real, join(root, '安装链接'));
+  const read = async (path: string, home: string) =>
+    readResult(await runNovelTool('list_chapters', { path }, home)).text;
+  expect(await read(join(real, 'data/a.txt'), join(root, '安装链接'))).toContain('这个位置不能读');
+  mkdirSync(join(root, 'Studio2'), { recursive: true });
+  put('Studio2/a.txt', NOVEL);
+  expect(await read(join(root, 'Studio2/a.txt'), join(root, 'studio2'))).toContain(
+    '这个位置不能读',
+  );
+  const library = join(homedir(), 'library/keychains/a.txt');
+  expect(await read(library, installed)).toContain('这个位置不能读');
 });
 
 test('什么都不写：读完之后，目录里还是原来那几个文件，内容不变', async () => {
@@ -292,6 +321,30 @@ test('核对笔记：漏读的章、没有读完的章、写错和编出来的�
   expect(part.data).toBeNull();
 });
 
+test('原话没有写成认得出的样子时，说没有核对，不当成对得上', async () => {
+  const path = put('原话.txt', CHAPTERS);
+  const check = async (...lines: string[]) =>
+    use('check_notes', {
+      path,
+      notes: [put('原话.md', ['## 1（1–4 行）', ...lines].join('\n'))],
+      first: 1,
+    });
+  for (const line of ['- 原话：“编出来的”（2 行）', '- 原话：L2“编出来的”']) {
+    const said = await check(line);
+    expect(said.text).toContain('还有 1 行原话前面没有写行号');
+    expect(said.data.unchecked).toEqual([line]);
+  }
+  // 分几行列出来的照样核对，到下一项为止。
+  const listed = await check(
+    '- 原话：',
+    '  - 2 行“我不走。”',
+    '  - 2 行“编的话”',
+    '- 看点：“装死”',
+  );
+  expect(listed.data).toMatchObject({ wrongQuotes: [{ quote: '编的话' }], unchecked: [] });
+  expect((await check('- 看点：“装死”')).text).toBe('1–4 行都有笔记，没有摘原话。');
+});
+
 const EPISODE = `第 1 集　借刀
 
 1-1　沈家正堂　夜　内
@@ -325,7 +378,7 @@ test('核对剧本：照现在认得最准的写法，几场、谁说了几句�
       { location: '后巷', time: '夜', setting: '外景', speakers: { 黑衣人: 1 } },
     ],
   });
-  expect(text).toMatch(/^2 场，大约 \d+ 秒，其中说话 \d+ 秒。没有认不准的地方。/);
+  expect(text).toMatch(/^2 场，大约 \d+ 秒，其中说话 \d+ 秒，.*没有认不准的地方。/);
   const sample = await use('check_script', { path: put('示例.md', SAMPLE_SCRIPT.text) });
   expect(sample.data.scenes.map((one: { speakers: object }) => one.speakers)).toEqual([
     { 陆沉: 2, 阿栀: 2 },

@@ -83,11 +83,10 @@ class Book {
 
   /** 从粗到细，用第一种编号接得上的。那样每章太长、更细的又多得多时，用更细的。 */
   #chooseUnit(headings: Heading[]): string | null {
-    const units = new Map<string, Heading[]>();
-    for (const one of headings) {
-      if (one.unit === 'special') continue;
-      units.set(one.unit, [...(units.get(one.unit) ?? []), one]);
-    }
+    const units = Map.groupBy(
+      headings.filter(({ unit }) => unit !== 'special'),
+      ({ unit }) => unit,
+    );
     const all = [...units].map(([unit, some]) => ({ unit, count: some.length, some }));
     const follows = ({ some }: { some: Heading[] }) =>
       some.some(({ number }, index) => some[index + 1]?.number === (number ?? 0) + 1);
@@ -116,8 +115,11 @@ class Book {
       let end = start;
       while (this.#isEmptyBetween(headings[end], headings[end + 1])) end += 1;
       const run = Array.from({ length: end - start + 1 }, (_, index) => start + index);
-      const isFirst = (index: number) => keys.indexOf(keys[index] ?? '', start) === index;
-      const listed = run.filter(isFirst);
+      const seen = new Set<string>();
+      const listed = run.filter((index) => {
+        const key = keys[index] ?? '';
+        return seen.size < seen.add(key).size;
+      });
       const chapters = listed.filter((index) => !isVolume(headings[index] as Heading));
       const repeated = listed.filter((index) => (lastAt.get(keys[index] ?? '') ?? 0) > index);
       if (chapters.length >= 3 && repeated.length >= listed.length * 0.4) {
@@ -134,7 +136,8 @@ class Book {
 
   /** 只有编号的标题，例如鲁迅小说里单独一行的“一”。先看单独一行的，再看后面有名字的。 */
   byNumbers(isLone: boolean): Found | null {
-    const all = this.#lines.flatMap((line, index) => parseBareNumber(line, index, isLone) ?? []);
+    const found = this.#lines.flatMap((line, index) => parseBareNumber(line, index, isLone) ?? []);
+    const all = isLone ? found : this.#dropLists(found);
     const kept: Heading[] = [];
     for (const one of all) {
       const expected = (kept.at(-1)?.number ?? 0) + 1;
@@ -156,6 +159,17 @@ class Book {
       return name ? [name, one] : [one];
     });
     return this.#build('numbers', named, ({ unit }) => unit === 'name', 0);
+  }
+  /**
+   * 正文里列出的几条：“1、米”“2、面”“3、油”，中间没有正文。开头的目录也是这样。后面紧接着第一章时，那一个从 1 重新
+   * 数起，留着。
+   */
+  #dropLists(headings: Heading[]): Heading[] {
+    return headings.filter((one, index) => {
+      const [before, after] = [headings[index - 1], headings[index + 1]];
+      const isListed = this.#isEmptyBetween(before, one) || this.#isEmptyBetween(one, after);
+      return !isListed || (index > 0 && one.number === 1 && !this.#isEmptyBetween(one, after));
+    });
   }
   #nameAbove(line: number): Heading | null {
     let at = line - 1;
@@ -260,24 +274,34 @@ const keyOf = (title: string) =>
 
 /** 像正文里的一句话的，只有编号正好是下一章、而真的下一章又找不到时，才当成标题。 */
 function dropWeak(headings: Heading[]): Heading[] {
+  /** 每一个后面，最近的不像一句话的标题是第几章。 */
+  const following: (number | null)[] = [];
+  let next: number | null = null;
+  for (const one of headings.toReversed()) {
+    following.push(next);
+    if (!one.isWeak && one.number) next = one.number;
+  }
+  following.reverse();
   let last = 0;
   return headings.filter((one, index) => {
-    if (one.isWeak) {
-      const next = headings.slice(index + 1).find((other) => !other.isWeak && other.number);
-      if (one.number !== last + 1 || next?.number === one.number) return false;
-    }
+    if (one.isWeak && (one.number !== last + 1 || following[index] === one.number)) return false;
     last = one.number ?? last;
     return true;
   });
 }
 
-/** 编号哪里接不上。换了卷、从 1 重新数起的不算。 */
+/** 编号哪里接不上。换了卷的不算；没有换卷又从 1 数起的也列出来，可能是把别的认成了章。 */
 function checkNumbers(chapters: (Heading & { volume: string })[]): string[] {
   const problems: string[] = [];
   let last: { number: number; volume: string } | null = null;
   for (const { number, volume, line } of chapters) {
-    if (number === null) continue;
-    const restarts = number <= 1 || (last !== null && last.volume !== volume);
+    // 第 1.5 章夹在中间，不影响前后。
+    if (number === null || !Number.isInteger(number)) continue;
+    const isNewVolume = last !== null && last.volume !== volume;
+    const restarts = number <= 1 || isNewVolume;
+    if (last && last.number > 1 && number === 1 && !isNewVolume) {
+      problems.push(`第 ${line + 1} 行：编号又从 1 开始，前面没有卷名`);
+    }
     if (last && !restarts && number !== last.number + 1) {
       const where = `第 ${line + 1} 行`;
       if (number === last.number) problems.push(`${where}：第 ${number} 章又出现一次`);
@@ -291,14 +315,27 @@ function checkNumbers(chapters: (Heading & { volume: string })[]): string[] {
   return more > 0 ? [...problems.slice(0, NOTES_MAX), `编号接不上的还有 ${more} 处`] : problems;
 }
 
-/** 特别长的一章，里面多半有没有认出来的标题。 */
+/** 特别长的里面多半有没认出来的标题；只有几个字的多半不是一章。 */
 function checkLengths(chapters: Chapter[]): string[] {
-  const sorted = chapters.map(({ characters }) => characters).sort((a, b) => a - b);
+  const all = chapters.filter(({ n }) => n > 0);
+  const sorted = all.map(({ characters }) => characters).sort((a, b) => a - b);
   const middle = sorted[Math.floor(sorted.length / 2)] ?? 0;
-  const long = chapters.filter(({ characters }) => characters > Math.max(15_000, middle * 5));
-  if (long.length === 0) return [];
-  const listed = long.slice(0, 5).map(({ n, characters }) => `${n}（${characters} 字）`);
-  return [`目录里的 ${listed.join('、')}特别长，里面可能有没认出来的标题`];
+  const describe = (some: Chapter[], what: string) => {
+    if (some.length === 0) return [];
+    const listed = some.slice(0, 5).map(({ n, characters }) => `${n}（${characters} 字）`);
+    const more = some.length > 5 ? `等 ${some.length} 项` : '';
+    return [`目录里的 ${listed.join('、')}${more}${what}`];
+  };
+  return [
+    ...describe(
+      chapters.filter(({ characters }) => characters > Math.max(15_000, middle * 5)),
+      '特别长，里面可能有没认出来的标题',
+    ),
+    ...describe(
+      all.filter(({ characters }) => characters <= EMPTY_BODY && middle > EMPTY_BODY * 5),
+      '只有几个字，可能不是一章',
+    ),
+  ];
 }
 
 function volumesOf(chapters: Chapter[]): Volume[] {
