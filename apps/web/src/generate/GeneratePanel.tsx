@@ -179,7 +179,7 @@ export function GeneratePanel({
       )}
       {preview.unrecorded[0] && (
         <Notice tone="warning" label="有的台词没有真的声音">
-          <p>{unrecordedWarning(preview.unrecorded)}。</p>
+          <p>{unrecordedWarning(preview)}。</p>
           <div className="actions">
             {preview.unrecorded.some((line) => line.shotId === shotId) || !shotId ? (
               <JumpButton to="speech">去补上真的声音</JumpButton>

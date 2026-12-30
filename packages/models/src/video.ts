@@ -133,14 +133,17 @@ export interface VideoModel {
     /** 每秒多少个采样。大小有限制的，长的用低一些的。 */
     sampleRate(seconds: number): number;
   };
-  /** 没有配音也能照提示词自己念台词。这样的模型，配音只是模拟的提示音时就不发。 */
-  speaks: boolean;
+  /**
+   * 配音只有模拟的提示音时怎么办。sent：照样发给它。spoken：不发，它照提示词自己念台词。silent：不发，做出来的没有
+   * 声音，因为它自己念的时候会把画面的说明也念出来。
+   */
+  withoutVoice: 'sent' | 'spoken' | 'silent';
   prepare(segment: SegmentSnapshot, options?: PrepareOptions): PreparedVideo;
   /** 能用哪些生成方式，第一个是默认的。 */
   modes: readonly [VideoModeSpec, ...VideoModeSpec[]];
 }
 export interface PrepareOptions {
-  /** 不把配音发给模型，例如只是模拟的提示音。只有自己会念台词的模型才能这样，见 VideoModel.speaks。 */
+  /** 不把配音发给模型，例如只是模拟的提示音。见 VideoModel.withoutVoice。 */
   withoutSpeech?: boolean;
 }
 /** 一种生成方式的价格和等待情况。 */

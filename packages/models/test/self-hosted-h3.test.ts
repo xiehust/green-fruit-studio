@@ -103,7 +103,12 @@ test('只有声音的人不编成 Subject；没有台词时写明没有人说话
   const silent = DRAFT.prepare(segment());
   expect(silent.problems).toEqual([]);
   expect(silent.request.prompt).toContain('No one speaks and there is no narration.');
-  expect(silent.request.materials.every(({ kind }) => kind === 'image')).toBe(true);
+  // 不锁一段静音的话，它会把人物的外貌念出来。
+  expect(silent.request.materials.at(-1)).toMatchObject({ locked: true, silent: true });
+  const untold = DRAFT.prepare(dialogue, { withoutSpeech: true });
+  expect(untold.problems).toEqual([]);
+  expect(untold.request.materials.at(-1)).toMatchObject({ silent: true });
+  expect(DRAFT.prepare(dialogue).request.materials.at(-1)).not.toHaveProperty('silent');
 });
 
 test.each([
@@ -150,7 +155,8 @@ test('4 到 15 秒，最多 9 张图；录音锁住不会推迟，不用提醒�
   });
   expect(FINAL.prepare(tight).notes.join()).not.toContain('才开口');
   const crowd = segment({ characters: ['甲', '乙', '丙', '丁'].map(person) });
-  expect(FINAL.prepare(crowd).request.materials).toHaveLength(9);
+  const { materials } = FINAL.prepare(crowd).request;
+  expect(materials.filter(({ kind }) => kind === 'image')).toHaveLength(9);
 });
 
 test('成片的帧数往上取整；录音写进表单不超过 1 MB', () => {

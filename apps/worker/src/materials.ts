@@ -120,7 +120,7 @@ export async function fitForModel(
 async function mixDialogue(context: Context, job: JobRow): Promise<string> {
   const { snapshot, request } = job.input as VideoInput;
   const { media } = context;
-  const clips = scheduleLines(snapshot.shots)
+  const clips = scheduleLines(request.silent ? [] : snapshot.shots)
     .flatMap(({ lines }) => lines)
     .map(({ speech, startMs, text }) => {
       if (!speech) throw new Error(`这句台词没有配音：${text}`);

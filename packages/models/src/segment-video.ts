@@ -54,6 +54,10 @@ export interface PromptSpec {
    */
   speech?: 'reference' | 'locked' | 'voices';
   maxVoiceSeconds?: number;
+  /**
+   * 没有录音可以锁时，锁一段静音。不锁的话，有的模型会自己编出话来，把提示词里的说明念出来。
+   */
+  locksSilence?: true;
   /** 录音留在成片里时，实际会推迟多久才开口。不推迟的不写。 */
   lateStartMs?: number;
   /** 模型也认得的别的写法。系统不用，但人可能写在动作里。 */
@@ -81,6 +85,7 @@ export function prepareVideo(
   const { images, omitted } = chooseImages(spec, segment);
   const voices = withoutSpeech ? [] : chooseVoices(spec, segment);
   const hasLines = segment.shots.some((shot) => shot.lines.length > 0);
+  const isSilent = spec.locksSilence === true && (!hasLines || withoutSpeech);
   const request = {
     durationSeconds: (timeline.at(-1)?.endMs ?? 0) / 1000,
     prompt: spec.write({ segment: hidden, timeline, images, voices, hasLines }),
@@ -97,7 +102,9 @@ export function prepareVideo(
               ? LOCKED_SPEECH
               : { kind: 'audio' as const, label: '按时间排好的整段配音' },
           ]
-        : []),
+        : isSilent
+          ? [LOCKED_SILENCE]
+          : []),
     ],
   };
   return {
@@ -190,6 +197,13 @@ const LOCKED_SPEECH = {
   kind: 'audio' as const,
   label: '按时间排好的整段配音，原样留在视频里，只照着它画口型',
   locked: true as const,
+};
+
+const LOCKED_SILENCE = {
+  kind: 'audio' as const,
+  label: '一段静音，不让模型自己编出声音',
+  locked: true as const,
+  silent: true as const,
 };
 
 /** 每个说话的人一段，按出场的先后。太长时用前面几句。 */

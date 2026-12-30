@@ -14,6 +14,16 @@ const { context, start, stop, choose, record, wait, until, act } = selfHostedFor
 });
 const sent = () => ([...context.omni.jobs.values()] as [OmniJob]).map(({ request }) => request);
 
+/** WAV 里最响的一个采样。静音是 0。 */
+function loudest(wav: Buffer | null | undefined): number {
+  if (!wav) throw new Error('没有发声音');
+  const data = wav.subarray(wav.indexOf('data') + 8);
+  let most = 0;
+  for (let at = 0; at + 1 < data.length; at += 2)
+    most = Math.max(most, Math.abs(data.readInt16LE(at)));
+  return most;
+}
+
 /** 把这个镜头改成几秒。 */
 async function last(seconds: number) {
   const { id, version } = context.shot;
@@ -32,7 +42,12 @@ test('草稿：8 步，不写 flow_shift，每次换一个种子；不收钱', a
   await wait(await context.me.submitVideo(context.shot), 'succeeded');
   const [first, second] = sent();
   expect(first).toMatchObject({ size: '768x1344', fps: '24', steps: '8', flowShift: null });
-  expect(first?.extra).toEqual({ task: 'ref2va', duration: 5, audio_flow_shift: 3 });
+  expect(first?.extra).toEqual({
+    ...{ task: 'ref2va', duration: 5, audio_flow_shift: 3 },
+    // 没有台词，锁一段静音，不然它会自己编出话来。
+    audio_mode: 'lock_source',
+  });
+  expect(loudest(first?.sourceAudio)).toBe(0);
   expect(first?.seed).not.toBe(second?.seed);
   // 换行没有被表单改掉。
   expect(first?.prompt).toContain('subject_definitions:\n');
@@ -62,6 +77,7 @@ test('有录音：锁住，写进一个表单字段，和视频一样长；台�
   const [request] = sent();
   expect(request?.extra.audio_mode).toBe('lock_source');
   expect(await secondsOf(request?.sourceAudio ?? Buffer.alloc(0))).toBeCloseTo(5, 1);
+  expect(loudest(request?.sourceAudio)).toBeGreaterThan(1000);
   expect(request?.prompt).toContain('<d>[Chinese] 你来了。</d>');
   expect(request?.prompt).not.toContain('<Audio');
 });
@@ -76,15 +92,17 @@ test('最长的 15 秒，录音也写得下', async () => {
   expect(await secondsOf(sent()[0]?.sourceAudio ?? Buffer.alloc(0))).toBeCloseTo(15, 1);
 });
 
-test('配音只是模拟的提示音：不发给机器', async () => {
+test('配音只是模拟的提示音：不发给机器，锁一段静音，提交之前写明没有声音', async () => {
   context.shot = (await context.me.newReadyShot({ texts: ['你来了。'] })).shot;
   await start();
   const [speech] = (await context.me.speak(context.shot.id)).jobs;
   await wait(speech as Job, 'succeeded');
   await choose(context.shot);
+  const preview = await context.me.preview(context.shot);
+  expect(preview.simulatedSpeech).toBe(false);
+  expect(preview.notes.join()).toContain('做出来的没有声音');
   await wait(await context.me.submitVideo(context.shot), 'succeeded');
-  expect(sent()[0]).toMatchObject({ sourceAudio: null });
-  expect(sent()[0]?.extra.audio_mode).toBeUndefined();
+  expect(loudest(sent()[0]?.sourceAudio)).toBe(0);
 });
 
 test('机器上是另一种权重：没有交上去就结束，写明该选哪个；认不出来的照选的交', async () => {

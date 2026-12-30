@@ -50,7 +50,7 @@ export const MAGI_2: Omit<VideoModel, 'simulated'> = {
   submitsPerMinute: 20,
   consoleUrl: 'https://platform.sandai.cn',
   free: false,
-  speaks: false,
+  withoutVoice: 'sent',
   prepare: (segment) => prepareVideo(MAGI_2_PROMPT, segment),
   modes: [
     {

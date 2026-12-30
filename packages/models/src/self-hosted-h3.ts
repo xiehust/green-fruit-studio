@@ -68,7 +68,7 @@ const h3 = (
   outputSeconds,
   // 录音不够长的，服务器自己补静音。
   lockedSound: { tailMs: 0, sampleRate },
-  speaks: true,
+  withoutVoice: 'silent',
   prepare: (segment, options) => prepareVideo(SELF_HOSTED_H3_PROMPT, segment, options),
   modes: [
     {
@@ -316,6 +316,8 @@ export const SELF_HOSTED_H3_PROMPT: PromptSpec = {
   freeImages: CAPABILITIES.maxImages,
   marks: { image: '<Picture ', audio: '<Audio ', end: '>' },
   speech: 'locked',
+  // 真的试过：提示词写明不要念，没有台词的镜头仍然把人物的外貌念了出来。
+  locksSilence: true,
   processHeading: PROCESS_HEADING,
   shotTime: readShotTimes,
   write: writePrompt,

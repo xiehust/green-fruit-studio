@@ -307,7 +307,7 @@ export type RequestMaterial =
    * clips：只参考一个人的音色时，用他的哪几句配音接成一段。没有写的是按时间排好的整段配音。locked：整段配音
    * 原样留在视频里，不当作参考。
    */
-  | { kind: 'audio'; label: string; clips?: string[]; locked?: true };
+  | { kind: 'audio'; label: string; clips?: string[]; locked?: true; silent?: true };
 
 /** 由程序拼好的一次视频请求。 */
 export interface VideoRequest {
@@ -353,10 +353,14 @@ export interface VideoOffer extends VideoModeOption {
 }
 
 /** 单个生成和补齐用同一句话。 */
-export function unrecordedWarning(lines: readonly UnrecordedLine[]): string {
+export function unrecordedWarning({
+  unrecorded: lines,
+  silentWithoutVoice,
+}: Pick<SegmentPreview, 'unrecorded' | 'silentWithoutVoice'>): string {
   const shown = lines.slice(0, 3).map(({ shotNumber, text }) => `镜头 ${shotNumber} 的“${text}”`);
   const more = lines.length > shown.length ? ` 等 ${lines.length} 句` : '';
-  return `${shown.join('、')}${more}没有真的声音，只有模拟的提示音。这样提交，这一段的台词全部由模型自己念，已经有的真的声音也用不上；都补上录音或真的配音，才会照着对口型`;
+  const result = silentWithoutVoice ? '这一段做出来没有声音' : '这一段的台词全部由模型自己念';
+  return `${shown.join('、')}${more}没有真的声音，只有模拟的提示音。这样提交，${result}，已经有的真的声音也用不上；都补上录音或真的配音，才会照着对口型`;
 }
 
 /** 只有模拟的提示音、还没有录音的一句台词。 */
@@ -402,10 +406,12 @@ export interface SegmentPreview {
   /** 会真的花钱，但配音只是模拟的提示音，对白和口型都不能用。 */
   simulatedSpeech: boolean;
   /**
-   * 有的台词是真的录音，有的只有模拟的提示音，而模型会自己念：整段都由它念，录音也用不上。写的是还没有录音的几句，
+   * 有的台词是真的录音，有的只有模拟的提示音，而这个模型不收提示音：整段的录音都用不上。写的是还没有录音的几句，
    * 补齐了才会用录音。没有这种情况时为空。
    */
   unrecorded: UnrecordedLine[];
+  /** 没有真的声音时，这个模型做出来的没有声音，不会自己念台词。 */
+  silentWithoutVoice: boolean;
   /** 用着的录音里，有几乎听不到声音的，可能没有录上。 */
   quietSpeech: boolean;
   /** 没有问题时，每种生成方式的报价，默认的在前。quote 是其中默认的那个。 */

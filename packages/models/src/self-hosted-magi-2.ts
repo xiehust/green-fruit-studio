@@ -55,7 +55,7 @@ export const SELF_HOSTED_MAGI_2: Omit<VideoModel, 'simulated'> = {
   picksSeed: true,
   // 成片比请求的长一两帧，录音不够长的地方会由模型自己编出声音。多出来的服务器会裁掉。
   lockedSound: { tailMs: 500, sampleRate: () => 48_000 },
-  speaks: true,
+  withoutVoice: 'spoken',
   prepare: (segment, options) => prepareVideo(selfHostedPrompt(SPEECH), segment, options),
   modes: [
     {

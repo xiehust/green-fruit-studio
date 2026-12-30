@@ -39,8 +39,8 @@ import { ApiError } from './errors.ts';
 import { fingerprintOf } from './freshness.ts';
 import {
   assembleQuote,
+  isNotSentNote,
   quoteLines,
-  SPOKEN_BY_MODEL,
   type SpeechQuote,
   summarizePending,
   type VideoQuote,
@@ -504,9 +504,9 @@ class Planner {
           ? [plainly('配音是模拟的提示音，不是人在说话。现在生成要花钱，但对白和口型都不能用')]
           : []),
         ...preview.notes
-          .filter((note) => note === SPOKEN_BY_MODEL || isLateStartNote(note))
+          .filter((note) => isNotSentNote(note) || isLateStartNote(note))
           .map(plainly),
-        ...describeUnrecorded(preview.unrecorded),
+        ...describeUnrecorded(preview),
         ...(preview.quietSpeech && !videoModel.simulated
           ? [plainly('用的录音里有几乎听不到声音的，可能没有录上，请先听一遍')]
           : []),
@@ -555,9 +555,9 @@ class Planner {
 const plainly = (text: string): BatchWarning => ({ text, speechShotId: null });
 
 /** 一段里有的有录音、有的没有时，录音也用不上。写明是哪几句，去哪里补。 */
-function describeUnrecorded(lines: SegmentPreview['unrecorded']): BatchWarning[] {
-  const [first] = lines;
-  return first ? [{ text: unrecordedWarning(lines), speechShotId: first.shotId }] : [];
+function describeUnrecorded(preview: SegmentPreview): BatchWarning[] {
+  const [first] = preview.unrecorded;
+  return first ? [{ text: unrecordedWarning(preview), speechShotId: first.shotId }] : [];
 }
 
 /** 主人写的内容。配音做好了、改了时长，不算改了画面和台词。 */

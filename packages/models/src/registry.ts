@@ -55,6 +55,8 @@ export interface VideoInput {
     audio: boolean;
     /** 整段配音要原样留在视频里，不是当作参考音频。 */
     locked?: true;
+    /** 没有录音，留在视频里的是一段静音，见 PromptSpec.locksSilence。 */
+    silent?: true;
     /** 每个人一段声音样本，各由他的哪几句配音接成，排在参考图后面。只有这样参考音色的模型才有。 */
     voices?: string[][];
     /** 这一次用的随机种子，每个候选都不同。只有自己选种子的模型才有。 */
