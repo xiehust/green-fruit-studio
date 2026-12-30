@@ -15,7 +15,7 @@
 | `apps/worker`     | 后台任务进程：提交、查询、下载，准备素材            |
 | `apps/web`        | React 界面                                          |
 | `apps/cli`        | 安装包里的 `gfs` 命令：安装、启停、备份、更新、搬家 |
-| `packaging`       | 打安装包，`install.sh`，补上的许可证原文            |
+| `packaging`       | 打安装包，`install.sh`，许可证原文，Mac 上的检查    |
 | `test/support`    | 测试用的临时 PostgreSQL 和接口服务                  |
 | `test/agents`     | 用真的 Claude Code 和 Codex 接假的模型来测插件      |
 | `plugins`         | 给 Claude Code 和 Codex 装的插件                    |
@@ -136,6 +136,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
 - 一集的时间怎么排，只写在 `packages/shared/src/timeline.ts`：台词念不完时镜头延长，视频长了裁掉、短了停在最后一帧，合成一段的各用自己那一截。整集预演和成片用同一份，视频请求里台词的时间也由它的 `layOutLines` 排，不要在别处另算。没有选用时该看哪个候选，用 `stages.ts` 的 `pickCandidates`。
 - 视频里的人声是不是我们的配音，由后台比（`apps/worker/src/voices.ts`，算法在 `packages/media/src/voice-match.ts`），记在 `heard_voices`；以前的视频也由它自己补上（[ADR 0004](docs/adr/0004-voice-before-picture.md)）。改了算法就把 `VERSION` 加 1，全部重新比。声音用视频的还是用配音，只由 `timeline.ts` 的 `voiceOf` 决定，整段一起；别处看 `TimelineShot` 的 `voice`，不要另外判断；一句录音是完整的、只剩一部分，还是不是它，用 `heardAs`。候选上的 `soundNotes` 写明没有说完的。`voice` 是 `video` 时，放 `picture.soundId`，不再放台词的 `speech`；一句话可能说到下一个镜头里去。测试只用程序合成的声音（`test/support/voice.ts`），真人的录音不能放进仓库。
 - 整集预演用 `apps/web/src/preview` 的 `<EpisodePreview>`，放在换镜头时不会重建的地方，例如 `WorkspaceLayout` 的 `footer`。**播放不能换页面选中的镜头**：换了的话，手边的付费按钮会变成另一个镜头的，点下去就花错钱。`onShotChange` 只在人自己选的时候调用；页面要标出正在放哪个，用 `usePlayingShot`，样子要和选中分得清。播放器（`player.ts`）不依赖 React，以声卡的时钟为准；视频一直静音，配音和视频自己的声音都由 `cues.ts` 列出、`sounds.ts` 放。改了它，跑 `e2e/preview-playback.test.ts`，它从外面量换镜头晚了多少、声音和画面差多少，机器很忙时不准，要单独跑（GitHub 上带 `@单独跑` 标记的不和别的一起跑，再有这样的测试也加上）；再用 `PREVIEW_LONG=1` 跑 `e2e/preview-long.test.ts`，看 60 个镜头时内存会不会涨。别的页面要打开全屏的预演，用 `useFullPreview`，写明从哪个时间开始：顶栏的总是从头，窄条和抽屉放大时接着现在的位置。页面里有这一集的窄条或抽屉时，它会先让那里停下，关掉后让那里停在看到的地方。
+- 示例作品的内容和建法在 `apps/api/src/samples`，网页第一次打开时的按钮（`POST /api/samples`）和 `npm run demo:create` 用同一份，都走平常的接口，不直接写库。
 - 示例作品的插画和“模拟画面”的标记由 `apps/worker/art` 里的程序画出，画好的图片提交进仓库。不要直接改图片：改程序，再执行 `npm run demo:draw`（用 Playwright 的 Chromium），把图片一起提交。只用自己写的画法，不放第三方图片。
 - 模拟视频（`packages/models/src/simulated`）和真的供应商一样，只从提示词得知每张图是什么。改了提示词的拼法，`simulated-direction.test.ts` 会查出它看不懂的地方。
 - 金额一律是以分为单位的整数，字段名以 `Cents` 结尾。
@@ -162,9 +163,9 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 看候选用 `contact-sheets.ts` 拼成一张图，图里不写字，哪一行是什么由文字说明。和候选有关的回答和参数都带网页上的编号，用 `numbered` 算（按生成的先后），选用时用 `requireNumber` 和 `jobId` 核对，不然主人说“用候选 2”会选错。
   - 改回去走 `undo.ts`：核对保存编号还是不是 agent 写完的那一次，不是就说明，不硬改。凡是会删掉东西的，先在 `lockUndone` 里把会动到的锁住，再看主人有没有在上面加过任何东西，加过就不删：能在上面加的新内容，都要算进 `readState`。自己建了哪些、改了什么，由写的那个接口返回，不比较前后两次读到的，中间可能有别人写的。那里的几种办法存在数据库里，只能加，不能改意思。
   - 新加的表照别的表一样，在迁移里调用 `watch_changes`，类别用 `agent`；右边一栏和“去看”靠它马上更新，不定时读取。主人在看哪里由 `viewing.ts` 记在内存里，只在 `studio_status` 里给，而且只给主人自己的。
-  - 插件在 `plugins/green-fruit`，Claude Code 和 Codex 用同一份。`SKILL.md` 只写怎样做一集、什么时候停下来等主人，细节放 `references`，怎样调用写在工具自己的说明里，不写两遍；每次改了插件，`plugin.json` 的 `version` 要加，不然更新不会生效。`.mcp.json` 里不写 `${…}`，Codex 不展开它；接不上时由那段 `sh` 自己回答为什么，靠 `apps/cli/src/mcp.ts` 在不在认出旧版，所以这个文件不能改名。Codex 不等启动慢的 MCP 服务，所以 `gfs mcp` 在 `main.ts` 里单独走，不加载别的命令，没有在运行时的工具清单读 `agent-tools.jsonl`；改了工具之后，用 `npx vitest run apps/cli/test/mcp.test.ts -u` 重新生成它。改了工具、插件或 `gfs mcp`，先 `npm ci --prefix test/agents`，再跑 `npm run test:agents`：它用真的两家接假的模型，从剧本做到选用。新的命令和设置也写进 `docs/install.md`，网页上的在 `AgentSetup.tsx`。
+  - 插件在 `plugins/green-fruit`，Claude Code 和 Codex 用同一份。`SKILL.md` 只写怎样做一集、什么时候停下来等主人，细节放 `references`，怎样调用写在工具自己的说明里，不写两遍；每次改了插件，`plugin.json` 的 `version` 要加，不然更新不会生效。`.mcp.json` 里不写 `${…}`，Codex 不展开它；接不上时由那段 `sh` 自己回答为什么，靠 `apps/cli/src/mcp.ts` 在不在认出旧版，所以这个文件不能改名。Codex 不等启动慢的 MCP 服务，所以 `gfs mcp` 在 `main.ts` 里单独走，不加载别的命令；`mcp.ts` 先自己应答“你好”和工具清单（读 `agent-tools.jsonl`），答完才加载 MCP 的程序库，由 `mcp-server.ts` 接手，所以 `mcp.ts` 里不能导入任何程序库；改了工具之后，用 `npx vitest run apps/cli/test/mcp.test.ts -u` 重新生成它。改了工具、插件或 `gfs mcp`，先 `npm ci --prefix test/agents`，再跑 `npm run test:agents`：它用真的两家接假的模型，从剧本做到选用。新的命令和设置也写进 `docs/install.md`，网页上的在 `AgentSetup.tsx`。
   - 不花钱、agent 也能做的事，网页上缺了条件时写明可以让它做，照着 `AgentCanSplit`；从代码启动的没有给它用的门（`canConnect`），就不写。
-  - `gfs mcp`（`apps/cli/src/mcp.ts`）只转发，不放规矩；标准输出只能有 MCP 的内容。
+  - `gfs mcp`（`apps/cli/src/mcp.ts` 和 `mcp-server.ts`）只转发，不放规矩；标准输出只能有 MCP 的内容。
 - 安装包（`apps/cli`，说明在 [docs/install.md](docs/install.md)）：
   - 只读写 `Home` 里列出的地方，测试用 `test/support/home-test.ts` 的临时目录，不碰真的 `~/.green-fruit`。给人看的错误抛 `Problem`，写明怎么办。
   - 会改变状态的命令都用 `withOperation` 排队；要独占数据的先 `lockStudio`。锁是系统的文件锁，进程一结束就放开，不要换成记编号的文件。
@@ -178,8 +179,10 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 读自己的网页用 `readLocal`，不用 `fetch`：设了代理时，`fetch` 连本机的也交给代理。
   - 更新时，管理进程在全部能用之后清掉 `pending.json`。从那时起新的一版可能已经有新做的内容，绝不能再自动换回去，换之前都要先看它还在不在。
   - 传给服务的环境变量由 `serviceEnv` 列出，新的设置加进 `OPTION_NAMES`；新的数据文件放在 `data` 里，备份才会带上。
-  - 下载的程序写死版本、大小和校验值，在 `tools.json`。运行时要用的文件放在各包的 `src` 或 `assets` 里，别处的不会打进包；新的依赖要有说得清的许可证，否则打包会停下。
-  - `install.sh` 只用 POSIX 的写法，Mac 和 Linux 自带的命令都要认。
+  - 下载的程序写死版本、大小和校验值，在 `tools.json`。运行时要用的文件放在各包的 `src` 或 `assets` 里，别处的不会打进包；新的依赖要有许可证原文，包里没有附的，从它的源码里找来放进 `packaging/licenses`，否则打包会停下。
+  - `install.sh` 只用 POSIX 的写法，Mac 和 Linux 自带的命令都要认。变量后面紧接着中文时写成 `${name}`：Mac 自带的 `sh` 会把中文当成名字的一部分。
+  - 改到安装和 `gfs` 的，看 GitHub 上“Mac”那一项：它在真的 Mac 上用一遍（`packaging/check`）。主人会用到的新命令，在那里也加一步。
+  - 发布见 [docs/releasing.md](docs/releasing.md)。能写仓库的权限只在 `release.yml` 的 `draft` 里，那一步不取代码、不装依赖，也不执行打好的包。`latest.json` 旧的程序也要读，只能加可选的内容；安装和更新的那一条命令写在好几处，`plugin.test.ts` 会检查一样不一样。
 - 测试写行为，用真实 PostgreSQL，不用内存替代品，也不模拟数据库。平常用 Docker 里的；`npm run test:bundled` 换成安装包自带的，两种都要通过，所以测试里连数据库用 `postgresEnv` 和 `addressOf`，不能假定有端口。
 - 依赖写固定版本，提交 `package-lock.json`。
 - 不查看、不复制 moyin-creator 的代码和提示词（[ADR 0001](docs/adr/0001-independent-implementation.md)）。

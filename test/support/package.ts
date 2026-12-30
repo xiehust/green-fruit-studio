@@ -10,11 +10,14 @@ import { currentPlatform } from '../../apps/cli/src/tools.ts';
 const run = promisify(execFile);
 const ROOT = resolve(import.meta.dirname, '../..');
 
-/** 打一份这种系统用的包，和 npm run package 一样。web 是构建好的网页，几份可以共用。 */
-export async function buildPackage(out: string, version: string, web: string) {
+/** 打一份这种系统用的包，和 npm run package 一样。web 是构建好的网页，几份可以共用。tag 是发布用的标签。 */
+export async function buildPackage(out: string, version: string, web: string, tag?: string) {
   await run(
     process.execPath,
-    ['packaging/package.ts', '--web', web, '--out', out, '--version', version],
+    [
+      ...['packaging/package.ts', '--web', web, '--out', out, '--version', version],
+      ...(tag ? ['--tag', tag] : []),
+    ],
     { cwd: ROOT, maxBuffer: 50 * 1024 * 1024 },
   );
   return {

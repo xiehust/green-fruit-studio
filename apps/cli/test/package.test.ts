@@ -1,4 +1,5 @@
 import { execFile, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import {
@@ -16,7 +17,7 @@ import {
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { basename, delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import { browserOf, processesOf } from '../../../test/support/gfs.ts';
@@ -25,6 +26,7 @@ import { buildPackage, buildWeb, downloadedFiles } from '../../../test/support/p
 import { PASSWORD } from '../../../test/support/password.ts';
 import { freePort } from '../../../test/support/ports.ts';
 import { homeAt } from '../src/home.ts';
+import type { Latest } from '../src/releases.ts';
 import tools from '../src/tools.json' with { type: 'json' };
 import { currentPlatform } from '../src/tools.ts';
 
@@ -40,7 +42,7 @@ beforeAll(async () => {
   directory = await mkdtemp(join(tmpdir(), 'gf-package-test-'));
   const web = await buildWeb(join(directory, 'web'));
   [built, files] = await Promise.all([
-    buildPackage(join(directory, 'release'), VERSION, web),
+    buildPackage(join(directory, 'release'), VERSION, web, 'v1-test'),
     downloadedFiles(),
   ]);
 }, 180_000);
@@ -397,6 +399,53 @@ case $1 in https://nodejs.org/*) echo bad >"$out" ;; *) exit 22 ;; esac`,
   expect([readdirSync(home.downloads), readdirSync(home.tools)]).toEqual([[], []]);
 });
 
+test.concurrent('只有 install.sh 时，自己下载和它一对的压缩包，核对过才用；latest.json 写的也是它', async () => {
+  const name = basename(built.archive);
+  const url = `https://github.com/xiehust/green-fruit-studio/releases/download/v1-test/${name}`;
+  const latest = JSON.parse(
+    await readFile(join(directory, 'release/latest.json'), 'utf8'),
+  ) as Latest;
+  const content = await readFile(built.archive);
+  const sha256 = createHash('sha256').update(content).digest('hex');
+  expect(latest).toEqual({
+    version: VERSION,
+    files: { [currentPlatform()]: { url, sha256, bytes: content.byteLength } },
+  });
+
+  const alone = join(directory, 'alone');
+  await mkdir(alone);
+  await copyFile(built.installer, join(alone, 'install.sh'));
+  const options = { installer: join(alone, 'install.sh'), input: `${PASSWORD}\n` };
+  const args = ['--yes', '--files', files, '--username', 'owner'];
+  const fake = (content: string) => `while [ $# -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done
+[ "$1" = "${url}" ] || exit 7
+${content} >"$out"`;
+  const user = join(directory, 'only-installer');
+  const bad = await install(user, args, {
+    ...options,
+    bin: await brokenNetwork('bad-package-bin', fake('echo bad')),
+  });
+  expect([bad.code, bad.output]).toEqual([1, expect.stringContaining('内容不对，已经删掉')]);
+  const home = homeAt(join(user, '.green-fruit'));
+  expect([readdirSync(home.downloads), readdirSync(home.programs)]).toEqual([[], []]);
+
+  const gone = await install(user, args, {
+    ...options,
+    bin: await brokenNetwork('gone-package-bin', 'printf 404; exit 22'),
+  });
+  expect([gone.code, gone.output]).toEqual([1, expect.stringContaining('网站说没有这个文件')]);
+  expect(gone.output).not.toContain('可能是太忙');
+
+  const good = await install(user, args, {
+    ...options,
+    bin: await brokenNetwork('good-package-bin', fake(`cat "${built.archive}"`)),
+  });
+  expect(good.code, good.output).toBe(0);
+  expect(good.output).toMatch(/studio +下载 \d+ MB +来自 GitHub/);
+  expect(readdirSync(home.programs).toSorted()).toEqual([VERSION, 'current']);
+  expect(existsSync(home.downloads)).toBe(false);
+});
+
 test.concurrent('下载来的内容不对时删掉，不用它', async () => {
   const user = join(directory, 'tampered');
   const bin = await brokenNetwork(
@@ -487,6 +536,8 @@ test.concurrent('列出要下载哪些文件，可以在别的电脑上下载', 
   const { code, output } = await install(user, ['--urls']);
   expect(code).toBe(0);
   const expected = Object.values(tools).flatMap((tool) => tool.files[currentPlatform()]);
-  expect(output.trim().split('\n')).toEqual(expected.map((file) => file.url));
+  const [own, ...others] = output.trim().split('\n');
+  expect(own).toMatch(/\/releases\/download\/v1-test\/green-fruit-studio-.*\.tar\.xz$/);
+  expect(others).toEqual(expected.map((file) => file.url));
   expect(readdirSync(user)).toEqual([]);
 });

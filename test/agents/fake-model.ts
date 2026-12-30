@@ -64,6 +64,10 @@ export async function startFakeModel(vendor: Vendor) {
         const said = readResult<never>({ isError, content: own });
         // Codex 不说有没有出错，所以要数据的地方拿不到时，把它说的写出来。
         calls.push(`${name}：${said.text.slice(0, 300)}`);
+        // 插件的服务启动得慢时，Codex 就当没有这些工具，也不说。
+        if (/^unsupported call/.test(said.text)) {
+          throw new Error(`这一句里 Codex 没有 ${name}，多半是 gfs mcp 应答得太晚`);
+        }
         return said;
       },
       own: async (name, input) =>
