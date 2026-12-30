@@ -33,6 +33,8 @@ import {
 const CHECK_EVERY_MS = 1000;
 /** 导出的历史最多列这么多份。 */
 const EXPORTS_SHOWN = 6;
+/** 音乐最多列这么多段，新传的在前。 */
+const MUSICS_SHOWN = 10;
 
 const seconds = z
   .number()
@@ -97,13 +99,14 @@ export const finalTools: Tool[] = [
         };
       });
       const page = pageOf(shots, from, 4500);
+      const moreMusics = Math.max(0, musics.length - MUSICS_SHOWN);
       const { captions, music, fadesIn, fadesOut, labeled } = saved;
       const cutMs = shots.reduce(
         (sum, one) => sum + ('head' in one ? (one.head + one.tail) * 1000 : 0),
         0,
       );
       return {
-        text: describeState(timeline.shots, saved, made, page.next),
+        text: describeState(timeline.shots, saved, made, { next: page.next, moreMusics }),
         data: {
           episodeId,
           workId: timeline.workId,
@@ -119,7 +122,7 @@ export const finalTools: Tool[] = [
             ducks: music.ducks,
             fadesOut: music.fadesOut,
           },
-          musics: musics.slice(0, 10).map(({ id, name, durationMs }) => ({
+          musics: musics.slice(0, MUSICS_SHOWN).map(({ id, name, durationMs }) => ({
             musicId: id,
             name: cut(name, 40),
             seconds: durationMs / 1000,
@@ -245,7 +248,7 @@ export const finalTools: Tool[] = [
         .describe('read_final 写着要告诉主人的，说过了、他说照样导出，才填 true'),
     }),
     needsQuote: true,
-    run: async ({ call }, { episodeId, kind, fingerprint, withGaps }) => {
+    run: async ({ call, activityId }, { episodeId, kind, fingerprint, withGaps }) => {
       const url = `/api/episodes/${episodeId}`;
       const { cut: saved, timeline } = await call<FinalView>('GET', `${url}/final`);
       const gaps = describeGaps(timeline.shots, saved.shots);
@@ -254,16 +257,12 @@ export const finalTools: Tool[] = [
         throw new ApiError(409, 'not_ready', message);
       }
       const { exports } = await call<EpisodeExports>('GET', `${url}/exports`);
-      const same = exports.find(
-        (one) => one.kind === kind && one.changes.length === 0 && (isActive(one) || one.file),
-      );
-      if (same) {
-        const message = isActive(same)
-          ? '一样的一份正在导出，用 read_final 看进度'
-          : '已经导出过一样的一份，用 show_owner 带主人去成片页下载';
+      if (exports.some((one) => one.kind === kind && one.changes.length === 0 && one.file)) {
+        const message = '已经导出过一样的一份，用 show_owner 带主人去成片页下载';
         throw new ApiError(409, 'not_ready', message);
       }
-      await call('POST', `${url}/exports`, { requestId: crypto.randomUUID(), kind, fingerprint });
+      // 用这一步的编号，之后才知道是 agent 开始的，让它停下时好一起取消。
+      await call('POST', `${url}/exports`, { requestId: activityId, kind, fingerprint });
       return {
         text: '开始导出了，用 read_final 填 waitSeconds 等结果。做好之后用 show_owner 带主人去成片页下载。',
         activity: {
@@ -281,7 +280,7 @@ const NAMES = { video: '成片（MP4）', pack: '素材包' };
 const STATES: Record<FinalExport['status'], string> = {
   queued: '在排队',
   running: '正在导出',
-  succeeded: '做好了，主人可以在成片页下载',
+  succeeded: '做好了',
   failed: '没有做成',
   cancelled: '已取消',
 };
@@ -302,19 +301,23 @@ function describeState(
   shots: FinalView['timeline']['shots'],
   saved: FinalCut,
   { exports, workerRunning }: EpisodeExports,
-  next: number | null,
+  { next, moreMusics }: { next: number | null; moreMusics: number },
 ): string {
   const gaps = describeGaps(shots, saved.shots);
   const [latest] = exports;
   const active = exports.some(isActive);
   return [
     next && `镜头没有列完，接着用 from: ${next} 读。`,
+    moreMusics > 0 && `音乐还有 ${moreMusics} 段没有列，要用时请主人在成片页选。`,
     active &&
       (workerRunning
         ? '还在导出，看 exports。时间长的先告诉主人还要多久，不用一直等。'
         : '导出在等后台启动，请主人重新启动 studio。'),
     latest?.status === 'failed' && '最近一次导出没有做成，原因见 problem。',
-    latest?.status === 'succeeded' && '最近一次导出做好了，用 show_owner 带主人去成片页下载。',
+    latest?.status === 'succeeded' &&
+      (latest.changes.length === 0
+        ? '最近一次导出做好了，用 show_owner 带主人去成片页下载。'
+        : `最近一次导出之后又改过，和现在的不一样：${latest.changes.join('；')}。要新的得再导出一次。`),
     // 小的只是要主人知道，例如画面是模拟的，不能说成还没有做完。
     gapsOf(shots, saved.shots).every(({ isMinor }) => isMinor) && '每个镜头都选好了。',
     gaps && `导出之前要告诉主人：${gaps}。`,

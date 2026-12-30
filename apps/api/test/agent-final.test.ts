@@ -199,8 +199,81 @@ test('导出：要主人的原话；还差什么要先说；做好了读得到�
   expect(done.text).toContain('带主人去成片页下载');
   const again = await agent.tryUse('export_final', ready);
   expect(again.text).toContain('已经导出过一样的一份');
+
+  // 之后又改过的，不能再让主人去下载那一份，要写明哪里不一样。
+  await agent.use('edit_final', {
+    ...{ episodeId: episode.id, version: done.data.version, captions: { size: 'large' } },
+  });
+  const later = await read();
+  expect(later.text).toContain('最近一次导出之后又改过，和现在的不一样：字幕的样子变了');
+  expect(later.text).not.toContain('带主人去成片页下载');
   await agent.use('show_owner', {
     target: { page: 'final', episodeId: episode.id },
     message: '导出好了，请下载',
   });
+});
+
+test('有一份没做完时不能再导；让它停下，排着的一起取消，主人自己的不动，正在做的写明', async () => {
+  const [one, two] = [await film(), await film()];
+  await worker?.stop();
+  worker = undefined;
+  const ask = async (episodeId: string, kind = 'video') => {
+    const { data } = await agent.use('read_final', { episodeId });
+    const { fingerprint } = data;
+    return agent.tryUse('export_final', {
+      ...{ episodeId, kind, fingerprint, withGaps: true, ...WORDS },
+    });
+  };
+  // 同时来两次，也只有一份。
+  const both = await Promise.all([ask(one.episode.id), ask(one.episode.id, 'pack')]);
+  expect(both.filter(({ isError }) => isError)).toHaveLength(1);
+  const refused = await ask(one.episode.id, 'pack');
+  expect([refused.isError, refused.text]).toEqual([
+    true,
+    expect.stringContaining('还有一份导出没有做完'),
+  ]);
+  expect((await ask(two.episode.id)).isError).toBe(false);
+  await studio.db
+    .updateTable('exports')
+    .set({ status: 'running' })
+    .where('episode_id', '=', two.episode.id)
+    .execute();
+  const body = {
+    ...{ requestId: crypto.randomUUID(), kind: 'pack' },
+    fingerprint: (await view(one.episode.id)).fingerprint,
+  };
+  const own = await me.send('POST', `/api/episodes/${one.episode.id}/exports`, { body });
+  expect(own.statusCode, own.body).toBe(201);
+
+  await me.send('POST', '/api/agent/stop');
+  const states = async ({ episode }: typeof one) =>
+    (await exportsOf(episode.id)).exports.map(({ id, status }) => [
+      id === own.json().id ? '主人' : 'agent',
+      status,
+    ]);
+  expect(await states(one)).toEqual([
+    ['主人', 'queued'],
+    ['agent', 'cancelled'],
+  ]);
+  expect(await states(two)).toEqual([['agent', 'running']]);
+  const after = await me.send('GET', '/api/agent/stopped-exports');
+  expect(after.json()).toEqual({
+    cancelled: 1,
+    running: [{ episodeId: two.episode.id, name: expect.stringMatching(/^《.+》第 1 集$/) }],
+  });
+  const stopped = await ask(one.episode.id);
+  expect(stopped.text).toContain('你排着还没开始的 1 份导出也一起取消了');
+  expect(stopped.text).toContain('还有 1 份正在做，会做完，不花钱；主人不要的话，可以在成片页取消');
+  await me.send('POST', '/api/agent/resume');
+  expect((await me.send('GET', '/api/agent/stopped-exports')).json()).toEqual({
+    ...{ cancelled: 0, running: [] },
+  });
+});
+
+test('音乐很多时，写明还有几段没有列', async () => {
+  const { episode, work } = await me.newReadyShot();
+  for (let count = 0; count < 12; count += 1) await uploadMusic(work.id);
+  const { text, data } = await agent.use('read_final', { episodeId: episode.id });
+  expect(data.musics).toHaveLength(10);
+  expect(text).toContain('音乐还有 2 段没有列');
 });

@@ -58,6 +58,13 @@ export interface AgentActivity {
   at: string;
 }
 
+/** 主人让 agent 停下的时候，它开始的导出：取消了几份还没开始的，还有哪几份正在做。 */
+export interface StoppedExports {
+  cancelled: number;
+  /** name 例如“《雨夜站台》第 1 集”。 */
+  running: { episodeId: string; name: string }[];
+}
+
 /** 右边“agent 在做什么”那一栏的全部内容。 */
 export interface AgentOverview {
   /** 这一份 studio 有没有给 agent 用的门。装好的都有，从代码启动的没有。 */
