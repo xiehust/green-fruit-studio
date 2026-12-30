@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import {
   ACTIVE_STATUSES,
   type AgentOverview,
+  type Approval,
+  type ApprovalList,
   type Episode,
   type Reference,
   type Shot,
@@ -12,6 +14,7 @@ import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from 'vitest';
 import { type AgentClient, connectAgent } from '../../../test/support/agent.ts';
 import { chooseImages, MANUAL } from '../../../test/support/image-settings.ts';
+import { makeRecording } from '../../../test/support/recordings.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { startWorker, type Worker } from '../../../test/support/worker.ts';
 import { callAs } from '../src/agent/gate.ts';
@@ -448,7 +451,11 @@ test('撤回定稿和提交视频同时来，只有一个成功', async () => {
 // ---- 候选的编号 ----
 
 test('候选的编号和网页一样，按生成的先后；编号和候选对不上时不选', async () => {
-  const { shot } = await me.newReadyShot();
+  const { shot } = await me.newReadyShot({ texts: ['末班车，还有七分钟。'] });
+  await me.speak(shot.id);
+  await expect
+    .poll(async () => (await jobsOf(shot.id)).lines[0]?.take ?? null, SLOW)
+    .not.toBeNull();
   await me.submitVideo(shot);
   await expect.poll(async () => (await jobsOf(shot.id)).candidates.length, SLOW).toBe(1);
   await me.submitVideo(shot);
@@ -464,6 +471,26 @@ test('候选的编号和网页一样，按生成的先后；编号和候选对�
   const one = await agent.use('view_candidates', { shotId: shot.id, numbers: [1] });
   expect(one.text).toContain(`候选 1（jobId ${older?.jobId}）`);
   expect(one.text).toContain('还有 1 个没有放进来：候选 2');
+  // 没有说完的是哪一句，只写在数据里：台词的原文不进给 agent 的文字。
+  const [line] = shot.lines;
+  await studio.db
+    .insertInto('heard_voices')
+    .values({
+      ...{ job_id: older?.jobId ?? '', work_id: shot.work.id, version: 2, problem: '' },
+      ...{ sound_id: null, extra_ms: 0 },
+      lines: JSON.stringify([
+        {
+          ...{ lineId: line?.id, mediaId: null, startMs: 0, endMs: 900 },
+          ...{ alike: 0.6, missedMs: 900, foundAlike: 0.9 },
+        },
+      ]),
+    })
+    .execute();
+  const heard = await agent.use('view_candidates', { shotId: shot.id, numbers: [1] });
+  expect(heard.text).toContain('候选 1 的声音有要留意的');
+  expect(heard.text).not.toContain(line?.text);
+  const again = await agent.use('read_shot', { shotId: shot.id });
+  expect(again.data.candidates[1].sound).toEqual([`视频里这句话没有说完：“${line?.text}”`]);
 
   const choose = (jobId: string | null | undefined, number: number) =>
     agent.tryUse('choose_candidate', { videos: [{ shotId: shot.id, jobId, number }], ...WORDS });
@@ -499,19 +526,38 @@ test('自己部署的视频模型不收钱，也不是模拟的：照样要主�
     ...{ requestId: crypto.randomUUID(), name: '我的机器', protocol: 'self_hosted_magi' },
     ...{ auth: 'none', baseUrl: 'http://127.0.0.1:9' },
   });
-  const { shot } = await me.newReadyShot();
+  const { shot } = await me.newReadyShot({ texts: ['末班车，还有七分钟。'] });
   const chosen = await me.send('POST', `/api/segments/${shot.segment.id}/video-model`, {
     body: { videoModel: 'self-hosted-magi-2', replaces: null },
   });
   expect(chosen.statusCode).toBe(200);
+  const [line] = (await jobsOf(shot.id)).lines;
+  const query = new URLSearchParams({
+    requestId: crypto.randomUUID(),
+    fingerprint: line?.fingerprint ?? '',
+  });
+  const recorded = await me.send('POST', `/api/lines/${line?.lineId}/recordings?${query}`, {
+    body: await makeRecording({ seconds: 4.4 }),
+    headers: { 'content-type': 'application/octet-stream' },
+  });
+  expect(recorded.statusCode, recorded.body).toBe(204);
   const scope = { kind: 'segments', ids: [shot.segment.id] };
   const quote = await agent.use('quote', { scope });
   expect(quote.data.real.jobs).toBe(1);
+  // 录音推迟之后装不下的，看镜头、报价和给主人批准的那一份里都写着。
+  const late = expect.stringMatching(/晚 1 秒左右才开口.*建议把时长改成 6/);
+  expect(quote.data.canDo[0].warnings).toEqual([late]);
+  expect((await agent.use('read_shot', { shotId: shot.id })).data.notes).toContainEqual(late);
   expect(quote.text).not.toContain('花钱，共');
   const asked = await agent.use('generate', { scope, ...WORDS });
   expect(asked.text).toContain('用自己的机器，不另外收费');
   expect(asked.text).toContain('现在什么都没有提交');
-  expect((await jobsOf(shot.id)).jobs).toEqual([]);
+  const { jobs } = await jobsOf(shot.id);
+  expect(jobs.filter(({ kind }) => kind === 'video')).toEqual([]);
+  const { pending } = (await me.send('GET', '/api/approvals')).json<ApprovalList>();
+  const asking = pending.find(({ work }) => work.id === shot.work.id);
+  const own = (await me.send('GET', `/api/approvals/${asking?.id}`)).json<Approval>();
+  expect(own.items.map(({ warnings }) => warnings)).toEqual([[late]]);
 });
 
 // ---- 真实的。这里换了整个 studio 的图片模型，所以放在最后 ----

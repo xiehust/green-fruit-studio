@@ -40,6 +40,7 @@ export type ApiErrorCode =
   | 'too_many_images'
   | 'unsuitable_image'
   | 'unsuitable_recording'
+  | 'unsuitable_music'
   | 'file_too_large'
   | 'storage_full'
   | 'busy'

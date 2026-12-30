@@ -1,0 +1,201 @@
+/* 成片页：中间是预览，占满剩下的高度；右边是设置，保存一直看得到。 */
+.workspace.final-workspace {
+  grid-template-columns: minmax(0, 1fr) 356px;
+}
+
+.final-workspace > .workspace-main {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 0 0;
+  overflow: hidden;
+}
+
+.final-workspace > .workspace-main > :not(.preview) {
+  margin-inline: 20px;
+}
+
+.final-header {
+  display: flex;
+  gap: 12px;
+  align-items: baseline;
+}
+
+.final-gaps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  padding: 0;
+  color: var(--text-2);
+  font-size: var(--size-small);
+  list-style: none;
+}
+
+.final-gaps li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.final-gaps .warn,
+.final-settings .hint.warn {
+  color: var(--warn);
+}
+
+.preview-final {
+  display: grid;
+  flex: 1;
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-height: 0;
+}
+
+.preview-final .preview-area {
+  padding: 12px;
+  background: var(--bg-page);
+}
+
+.preview-final .preview-stage.tall {
+  width: min(100cqw, 100cqh * 9 / 16);
+}
+
+.preview-final .preview-stage.wide {
+  width: min(100cqw, 100cqh * 16 / 9);
+}
+
+.preview-final .preview-controls {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+}
+
+.preview-final .preview-time {
+  order: -1;
+}
+
+.preview-final .preview-options {
+  justify-self: end;
+}
+
+/* 盖在画面上的，和导出时叠上去的是同一张图。 */
+.final-overlays {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+/* 还没有轮到的先藏着，图已经下载好、解码好，换上来时不会闪。 */
+.final-caption,
+.final-label {
+  position: absolute;
+  visibility: hidden;
+}
+
+.final-overlays > .shown {
+  visibility: visible;
+}
+
+/* 渐变把字幕也一起变黑，和导出时一样。 */
+.final-black {
+  position: absolute;
+  inset: 0;
+  background: var(--media-back);
+  opacity: 0;
+}
+
+/* 时间条最下面：背景音乐从哪里放到哪里。 */
+.timeline[data-music] .timeline-track {
+  height: 134px;
+}
+
+.timeline-music {
+  position: absolute;
+  bottom: 2px;
+  height: 7px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+}
+
+.final-settings {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.final-settings > .tabbed {
+  flex: 1;
+}
+
+.final-settings > .save-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  padding: 12px 18px;
+  background: var(--bg-panel);
+  border-top: 1px solid var(--line);
+}
+
+.final-shot {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.final-range {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 10px;
+}
+
+.final-range > :is(.slider, .hint) {
+  grid-column: 1 / -1;
+}
+
+.final-group {
+  display: grid;
+  gap: 6px;
+}
+
+.final-musics {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.final-music,
+.final-music > label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+}
+
+.final-music {
+  min-height: 40px;
+  padding: 4px 8px 4px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+}
+
+.final-music > label {
+  flex: 1;
+}
+
+.final-music .cut {
+  flex: 1;
+}
+
+.final-music:has(:checked) {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+@media (max-width: 1360px) {
+  .workspace.final-workspace {
+    grid-template-columns: minmax(0, 1fr) 324px;
+  }
+}

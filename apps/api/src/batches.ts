@@ -2,6 +2,7 @@ import type { Database } from '@green-fruit/db';
 import { isStuck, type NewJob, readBudget, readPendingVideosOf } from '@green-fruit/jobs';
 import {
   findVideoModel,
+  isLateStartNote,
   SIMULATED_SPEECH,
   VIDEO_MODELS,
   type VideoModel,
@@ -499,7 +500,9 @@ class Planner {
         ...(preview.simulatedSpeech
           ? [plainly('配音是模拟的提示音，不是人在说话。现在生成要花钱，但对白和口型都不能用')]
           : []),
-        ...(preview.notes.includes(SPOKEN_BY_MODEL) ? [plainly(SPOKEN_BY_MODEL)] : []),
+        ...preview.notes
+          .filter((note) => note === SPOKEN_BY_MODEL || isLateStartNote(note))
+          .map(plainly),
         ...describeUnrecorded(preview.unrecorded),
         ...(preview.quietSpeech && !videoModel.simulated
           ? [plainly('用的录音里有几乎听不到声音的，可能没有录上，请先听一遍')]

@@ -26,7 +26,11 @@ export const shotName = ({ number, size }: Pick<TimelineShot, 'number' | 'size'>
   `镜头 ${number}${size ? ` · ${SHOT_SIZE_LABELS[size]}` : ''}`;
 
 /** 眼前的画面和声音用的是什么。 */
-export function describeSource({ picture, lines, voice, hasExtraSound }: TimelineShot): {
+/** isReplaced：视频自己的声音没有读到，放的是配音。 */
+export function describeSource(
+  { picture, lines, voice, hasExtraSound }: TimelineShot,
+  isReplaced = false,
+): {
   text: string;
   tone: Tone | undefined;
 }[] {
@@ -36,8 +40,10 @@ export function describeSource({ picture, lines, voice, hasExtraSound }: Timelin
     ...(picture.kind === 'video' && picture.expired
       ? [{ text: '视频可能过期', tone: 'warn' as const }]
       : []),
-    ...(lines.length > 0 ? (VOICES[voice] ?? []) : []),
-    ...(hasExtraSound ? [{ text: '视频里还有别的声音', tone: 'warn' as const }] : []),
+    ...(lines.length > 0 ? (isReplaced ? REPLACED : (VOICES[voice] ?? [])) : []),
+    ...(hasExtraSound && !isReplaced
+      ? [{ text: '视频里还有别的声音', tone: 'warn' as const }]
+      : []),
     ...(spoken.length < lines.length
       ? [
           {
@@ -63,6 +69,8 @@ const VOICES: Partial<Record<TimelineVoice, { text: string; tone: Tone | undefin
   changed: [{ text: '配音和生成时不一样，口型可能对不上', tone: 'warn' }],
   recut: [{ text: '镜头改长了，视频里的话接不上，放的是配音', tone: 'warn' }],
 };
+
+const REPLACED = [{ text: '视频的声音没有读到，放的是配音', tone: 'warn' as const }];
 
 /** 模拟的都要写明，画面角上的标记在窄条里太小，看不清。 */
 const simulated = (made: { simulated: boolean }) => (made.simulated ? '（模拟）' : '');

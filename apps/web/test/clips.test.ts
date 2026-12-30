@@ -10,6 +10,7 @@ const video = (mediaId: string, fromMs: number, toMs: number): TimelinePicture =
   simulated: true,
   expired: false,
   soundId: null,
+  ownSoundId: null,
   fromMs,
   toMs,
 });

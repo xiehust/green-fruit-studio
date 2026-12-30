@@ -93,6 +93,7 @@ export {
 export { billedSeconds, checkMerged } from './regroup.ts';
 export { PAUSED_FOR_CREDITS, resumesOnTopUp } from './sand-ai/paused.ts';
 export { scheduleLines } from './schedule.ts';
+export { isLateStartNote } from './segment-video.ts';
 export {
   type ApprovedSnapshot,
   type CharacterSnapshot,
