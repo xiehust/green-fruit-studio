@@ -3,6 +3,9 @@ import { isStuck, type NewJob, readBudget, readPendingVideosOf } from '@green-fr
 import {
   findVideoModel,
   isLateStartNote,
+  isPrevizProblem,
+  isPrevizWarning,
+  previzOf,
   SIMULATED_SPEECH,
   VIDEO_MODELS,
   type VideoModel,
@@ -472,6 +475,7 @@ class Planner {
     const { preview, unfilled, unspoken } = quote;
     const toReason = (text: string): Reason => {
       const link = content.links.find((one) => one.text === text);
+      if (isPrevizProblem(text)) return { text, place: { kind: 'previz', id: null } };
       if (!link) return { text, place: { kind: 'shot', id: null } };
       // 台词在哪个镜头，就去哪个镜头，不一定是这一段的第一个。
       return link.kind === 'speech'
@@ -503,7 +507,9 @@ class Planner {
         ...(preview.simulatedSpeech
           ? [plainly('配音是模拟的提示音，不是人在说话。现在生成要花钱，但对白和口型都不能用')]
           : []),
-        ...preview.notes.filter((note) => isSoundNote(note) || isLateStartNote(note)).map(plainly),
+        ...preview.notes
+          .filter((note) => isSoundNote(note) || isLateStartNote(note) || isPrevizWarning(note))
+          .map(plainly),
         ...describeUnrecorded(preview),
         ...(preview.quietSpeech && !videoModel.simulated
           ? [plainly('用的录音里有几乎听不到声音的，可能没有录上，请先听一遍')]
@@ -518,6 +524,7 @@ class Planner {
         modeLabel: offer.label,
         seconds,
         images,
+        previz: previzOf(materials).previzId ? (content.snapshot.previz?.number ?? null) : null,
         candidates: this.#options.candidates,
         cents: offer.cents,
         lengthCents,

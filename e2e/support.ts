@@ -362,3 +362,16 @@ export async function openSecondLook(page: Page, work: string) {
   await page.getByRole('link', { name: '← 阿栀' }).click();
   await createItem(page, '新建造型', '冬装', '灰色长大衣，红围巾');
 }
+
+/** 像 agent 那样给一个镜头存一版白模，不经过页面上的按钮。 */
+export async function savePreviz(page: Page, shotId: string, code: string) {
+  const { request } = page;
+  const { segment } = await (await request.get(`/api/shots/${shotId}`)).json();
+  const url = `/api/segments/${segment.id}/previz`;
+  const { current } = await (await request.get(url)).json();
+  const response = await request.post(url, {
+    headers: { origin: new URL(page.url()).origin },
+    data: { requestId: crypto.randomUUID(), code, replaces: current?.id ?? null },
+  });
+  expect(response.ok(), await response.text()).toBe(true);
+}

@@ -1,5 +1,13 @@
 import { hash } from 'node:crypto';
-import type { AspectRatio, ReferenceImage, ShotContent, StyleType } from '@green-fruit/shared';
+import type {
+  AspectRatio,
+  PrevizBeat,
+  PrevizPerson,
+  PrevizShot,
+  ReferenceImage,
+  ShotContent,
+  StyleType,
+} from '@green-fruit/shared';
 
 /** 用到的那一版定稿。 */
 export interface ApprovedSnapshot {
@@ -54,6 +62,19 @@ export interface ShotSnapshot extends Omit<ShotContent, 'cast' | 'lines'> {
   lines: LineSnapshot[];
 }
 
+/** 这一段用着的白模。 */
+export interface PrevizSnapshot {
+  id: string;
+  /** 第几版。 */
+  number: number;
+  /** 照着哪几个镜头、各从几秒到几秒做的。 */
+  shots: PrevizShot[];
+  people: PrevizPerson[];
+  beats: PrevizBeat[];
+  /** 算好的每一帧，以后还放得出来。 */
+  trackId: string;
+}
+
 /** 生成一段视频所依据的全部内容，不依赖具体供应商。只取自定稿和已保存的镜头。 */
 export interface SegmentSnapshot {
   aspectRatio: AspectRatio;
@@ -64,6 +85,8 @@ export interface SegmentSnapshot {
   /** 出场和说话的全部角色。先后决定提示词里的“人物1”“人物2”。 */
   characters: CharacterSnapshot[];
   shots: ShotSnapshot[];
+  /** 没有白模时不写，所以以前的快照和现在的一样。 */
+  previz?: PrevizSnapshot;
   /** 作品里全部角色的称呼，包括没有出场的，以及定稿时用过的旧名。 */
   names: NameEntry[];
 }

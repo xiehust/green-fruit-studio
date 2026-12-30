@@ -1,4 +1,5 @@
 import { transitions } from '@green-fruit/jobs';
+import type { VideoInput } from '@green-fruit/models';
 import { modelRuntimeFromEnv } from '@green-fruit/models/sand-ai';
 import type {
   AgentOverview,
@@ -191,6 +192,39 @@ test('两个窗口同时点、没收到回答再点，都只提交一次', async
   expect(await spent()).toEqual({ jobs: 1, cents: 250 });
 });
 
+test('带着白模的：批准之前看得到会发出去哪一版；换了一版就不能照旧的提交，价格不变', async () => {
+  const { shot } = await me.newReadyShot();
+  const write = (height: number) =>
+    agent.use('save_previz', {
+      shotId: shot.id,
+      code: `person('甲')\ncamera(1, { look: [0, 1, 0], height: ${height} })`,
+    });
+  await write(1);
+  const { id } = await propose([shot]);
+  const seen = await read(id);
+  expect(seen).toMatchObject({
+    cents: 250,
+    items: [{ how: '实时 · 5 秒 · 参考图 4 张 · 照着白模第 1 版 · 1 个候选' }],
+  });
+  const details = await me.send('GET', `/api/approvals/${id}/details`);
+  expect(details.json()[0].previz).toMatchObject({
+    number: 1,
+    durationMs: 5000,
+    aspectRatio: '9:16',
+    trackId: expect.any(String),
+  });
+  await write(2);
+  expect((await read(id)).changes[0]).toBe('镜头 1：白模从第 1 版换成第 2 版');
+  expect((await tryApprove(id)).statusCode).toBe(409);
+  expect(await spent()).toEqual(NOTHING);
+  // 重新提的带着新的一版，批准之后任务里记的也是它。
+  const again = await propose([shot]);
+  await approve(again.id);
+  const job = await studio.db.selectFrom('jobs').select('input').executeTakeFirstOrThrow();
+  const { snapshot, request } = job.input as VideoInput;
+  expect([snapshot.previz?.number, request.previzId]).toEqual([2, snapshot.previz?.id]);
+});
+
 test('提出来之后内容变了：页面写明变了什么，点了也不提交，这一份作废；改回去之前没点过就还能批准', async () => {
   const story = await me.newReadyShot();
   const second = await addShot(story);
@@ -208,7 +242,7 @@ test('提出来之后内容变了：页面写明变了什么，点了也不提�
   const response = await tryApprove(id);
   expect(response.statusCode).toBe(409);
   expect(response.json()).toMatchObject({
-    message: expect.stringContaining('镜头 1：画面、台词或定稿改过'),
+    message: expect.stringContaining('镜头 1：画面、台词、定稿或白模改过'),
     latest: { status: 'void' },
   });
   expect(await spent()).toEqual(NOTHING);

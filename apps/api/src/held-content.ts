@@ -1,5 +1,5 @@
 import type { Database } from '@green-fruit/db';
-import { modeOf, type VideoInput, videoModelOf } from '@green-fruit/models';
+import { modeOf, previzOf, type VideoInput, videoModelOf } from '@green-fruit/models';
 import { type ConfirmReason, HELD_HOURS_MAX } from '@green-fruit/shared';
 import type { Kysely, Selectable } from 'kysely';
 import { anyOf } from './any-of.ts';
@@ -27,7 +27,11 @@ export interface HeldState {
 /** 真正会发给供应商的内容。只改了别名之类、发出去的没有变时，它也不变。 */
 const keyOf = ({ snapshot, request }: Pick<VideoInput, 'snapshot' | 'request'>) =>
   fingerprintOf([
-    [request.prompt, request.durationSeconds, request.aspectRatio, request.imageIds],
+    [
+      ...[request.prompt, request.durationSeconds, request.aspectRatio, request.imageIds],
+      // 没有白模的不写，以前确认过的才对得上。
+      ...(request.previzId ? [request.previzId] : []),
+    ],
     snapshot.shots.flatMap((shot) => shot.lines.map((line) => line.speech?.mediaId ?? null)),
   ]);
 /** 改了分法、定稿或配音没有了：现在拼不出能交的内容。 */
@@ -43,7 +47,7 @@ function keyNow(job: JobRow, content: SegmentContent | undefined): string {
   const imageIds = materials.flatMap((one) => (one.kind === 'image' ? [one.mediaId] : []));
   const audio = materials.some((one) => one.kind === 'audio');
   const request = {
-    ...{ prompt, durationSeconds, imageIds, audio },
+    ...{ prompt, durationSeconds, imageIds, audio, ...previzOf(materials) },
     aspectRatio: snapshot.aspectRatio,
   };
   return keyOf({ snapshot, request });

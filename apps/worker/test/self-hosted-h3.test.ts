@@ -1,4 +1,4 @@
-import type { Job } from '@green-fruit/shared';
+import type { Job, SegmentPreviz } from '@green-fruit/shared';
 import { expect, test } from 'vitest';
 import { FULL_H3, type OmniJob } from '../../../test/support/vllm-omni.ts';
 import { change, expectRecordsHaveFiles } from '../../api/test/support.ts';
@@ -81,6 +81,43 @@ test('有录音：锁住，写进一个表单字段，盖得住整条视频；�
   expect(request?.prompt).toContain('<d>[Chinese] 你来了。</d>');
   expect(request?.prompt).not.toContain('<Audio');
 });
+
+test('带着白模：画成视频排在参考图后面发过去，录音照样锁住；改了一版之后，旧的候选标可能过期', async () => {
+  context.shot = (await context.me.newReadyShot({ texts: ['你来了。'] })).shot;
+  await record(context.shot);
+  await choose(context.shot);
+  const url = `/api/segments/${context.shot.segment.id}/previz`;
+  const save = async (height: number, replaces: string | null) =>
+    (
+      await context.me.post<SegmentPreviz>(url, {
+        requestId: crypto.randomUUID(),
+        code: `person('阿栀').walk([0, 2], [1, 0])\ncamera(1, { look: [0, 1, 0], height: ${height} })`,
+        replaces,
+      })
+    ).current?.id ?? null;
+  const first = await save(1, null);
+  await start();
+  // 五秒的白模要先画成视频，核少的机器要十几秒。
+  await wait(await context.me.submitVideo(context.shot), 'succeeded', 60_000);
+  const [request] = sent();
+  const types = request?.references.map(({ type }) => type.split('/')[0]) ?? [];
+  expect(types.indexOf('video')).toBe(types.length - 1);
+  expect(types.filter((type) => type === 'video')).toHaveLength(1);
+  expect(request?.extra.audio_mode).toBe('lock_source');
+  expect(loudest(request?.sourceAudio)).toBeGreaterThan(1000);
+  expect(request?.prompt).toContain('mannequin in <Video 1>');
+  expect(request?.prompt).toContain('<d>[Chinese] 你来了。</d>');
+
+  const candidate = async () => (await context.me.shotJobs(context.shot.id)).candidates[0];
+  expect(await candidate()).toMatchObject({ expired: false });
+  expect((await candidate())?.approvals).toContain('白模 第 1 版');
+  await save(2, first);
+  expect(await candidate()).toMatchObject({
+    expired: true,
+    changes: [{ what: '白模改过了', before: '第 1 版', after: '第 2 版' }],
+  });
+  await expectRecordsHaveFiles(context.studio);
+}, 90_000);
 
 test('最长的 15 秒，录音也写得下', async () => {
   context.shot = (await context.me.newReadyShot({ texts: ['你来了。'] })).shot;

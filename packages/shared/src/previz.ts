@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { seconds } from './shots.ts';
 import { textSchema } from './text.ts';
 import type { AspectRatio } from './works.ts';
 
@@ -49,6 +50,14 @@ export interface PrevizShot {
   id: string;
   startMs: number;
   endMs: number;
+  /** 这个镜头怎样拍的，写进提示词。以前做的没有。 */
+  views?: PrevizViews;
+}
+/** 镜头开头和结尾：离地多高（米），从哪一边（度），画面从上到下装得下多少米；中间跟着走了几米。 */
+export interface PrevizViews {
+  start: { height: number; angle: number; span: number };
+  end: { height: number; angle: number; span: number };
+  travel: number;
 }
 
 export interface PrevizVersion {
@@ -88,4 +97,32 @@ export interface SegmentPreviz {
 export interface SavedPreviz extends SegmentPreviz {
   /** 看得出来的毛病，例如谁不在画面里。 */
   notes: string[];
+}
+
+/** 一段首尾相接的镜头，和拼提示词时排的一样。 */
+export function toPrevizShots(shots: readonly { id: string; durationMs: number }[]): PrevizShot[] {
+  let end = 0;
+  return shots.map(({ id, durationMs }) => {
+    const startMs = end;
+    end += durationMs;
+    return { id, startMs, endMs: end };
+  });
+}
+
+/** 白模照着做的镜头和现在的不一样时，说明哪里不一样。一样时为空。 */
+export function describeMismatch(made: readonly PrevizShot[], now: readonly PrevizShot[]): string {
+  const lengthOf = (shots: readonly PrevizShot[]) => shots.at(-1)?.endMs ?? 0;
+  const same =
+    made.length === now.length &&
+    made.every(
+      ({ id, startMs, endMs }, index) =>
+        id === now[index]?.id && startMs === now[index]?.startMs && endMs === now[index]?.endMs,
+    );
+  if (same) return '';
+  if (made.map(({ id }) => id).join() !== now.map(({ id }) => id).join()) {
+    return '做好白模之后，这一段的镜头变过';
+  }
+  return lengthOf(made) === lengthOf(now)
+    ? '做好白模之后，这一段切镜的时间变过'
+    : `白模是 ${seconds(lengthOf(made))} 秒，这一段现在是 ${seconds(lengthOf(now))} 秒`;
 }

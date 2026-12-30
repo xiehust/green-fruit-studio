@@ -17,6 +17,7 @@ import {
   EXTRA_SOUND_MS,
   type HeardLine,
   heardAs,
+  type RequestMaterial,
   type Selection,
   SHOT_SIZE_LABELS,
   SHOT_TEXT_FIELDS,
@@ -156,6 +157,7 @@ export async function compareCandidates(
         ),
       ),
       imageIds: new Set(request.imageIds),
+      followsPreviz: request.previzId !== undefined,
       speech: new Map(
         then.shots.flatMap((shot) =>
           shot.lines.flatMap(({ id, speech, durationMs }) => {
@@ -232,25 +234,28 @@ function toCompared(
   { snapshot, location, looks, speech }: SegmentContent,
   model: VideoModel,
 ): ComparedSegment {
-  let imageIds: Set<string> | undefined;
+  let materials: RequestMaterial[] | undefined;
+  // 要拼一次提示词才知道会发送什么。内容没变时用不到，所以用到才算。
+  const sent = () => {
+    materials ??= model.prepare(snapshot).request.materials;
+    return materials;
+  };
   return {
     segment: snapshot,
     location,
     looks,
     speech,
-    // 要拼一次提示词才知道会发送哪几张图。内容没变时用不到，所以用到才算。
     get imageIds() {
-      imageIds ??= imagesOf(model.prepare(snapshot).request.materials);
-      return imageIds;
+      return new Set(sent().flatMap((one) => (one.kind === 'image' ? one.mediaId : [])));
+    },
+    get followsPreviz() {
+      return sent().some(({ kind }) => kind === 'video');
     },
   };
 }
 
 /** 定稿不能删除，所以正常不会用到。 */
 const UNKNOWN: Origin = { ownerId: '', number: null };
-
-const imagesOf = (materials: { kind: string; mediaId?: string }[]) =>
-  new Set(materials.flatMap(({ mediaId }) => mediaId ?? []));
 
 /** 快照里只有定稿的编号，从定稿查出它是哪个造型或地点的第几版。 */
 async function readOrigins(
@@ -304,6 +309,7 @@ function describeApprovals({ segment, location, looks }: ComparedSegment): strin
       look ? [version(`${name}·${look.name}`, looks.get(characterId))] : [],
     ),
     version(segment.location.name, location),
+    ...(segment.previz ? [`白模 第 ${segment.previz.number} 版`] : []),
   ];
 }
 

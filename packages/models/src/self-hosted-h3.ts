@@ -1,7 +1,14 @@
 import type { CameraMove, ImagePurpose, ShotSize, StyleType } from '@green-fruit/shared';
 import { identitiesOf } from './names.ts';
+import { viewsInEnglish } from './previz-words.ts';
 import type { ScheduledLine, ScheduledShot } from './schedule.ts';
-import { type PromptContent, type PromptSpec, prepareVideo, say } from './segment-video.ts';
+import {
+  beatsIn,
+  type PromptContent,
+  type PromptSpec,
+  prepareVideo,
+  say,
+} from './segment-video.ts';
 import type { VideoCapabilities, VideoModel } from './video.ts';
 
 /** 数字的依据见 docs/research/minimax-h3-self-hosted.md。 */
@@ -11,13 +18,13 @@ const CAPABILITIES: VideoCapabilities = {
   // 文档没有写最多多少。官方接口是 7000 个字符，用一样的。
   maxPromptLength: 7000,
   maxImages: 9,
-  maxVideos: 0,
-  maxVideoSeconds: 0,
+  maxVideos: 3,
+  maxVideoSeconds: 15,
   // 录音只用来锁住，不当参考音频。
   maxAudios: 0,
   minClipSeconds: 2,
   maxAudioSeconds: 0,
-  maxFiles: 9,
+  maxFiles: 12,
   audioNeedsPicture: true,
   framesExcludeReferences: true,
   image: {
@@ -135,7 +142,51 @@ const PURPOSES: Record<ImagePurpose, string> = {
   other: 'another angle',
 };
 
-function writePrompt({ segment, timeline, images, hasLines }: PromptContent): string {
+/**
+ * 白模只给动作、站位、时间和运镜。谁是哪个颜色的小人写清楚，灰色的样子和方块写明不要，不然会带进成片里。
+ */
+function describePreviz(
+  previz: PromptContent['previz'],
+  labelOf: (id: string) => string | undefined,
+) {
+  const ref = previz?.ref ?? null;
+  const mannequin = (color: string) => `the ${color} mannequin in ${ref}`;
+  /** 一个人演的是哪个小人。 */
+  const roleOf = (characterId: string) => {
+    const own = previz?.people.find((one) => one.characterId === characterId);
+    return ref && own
+      ? `The body motion, position and timing come from ${mannequin(own.color)}, which is only a stand-in for this person: wherever it moves, show ${labelOf(characterId)} with the real face, hair and clothes instead.`
+      : '';
+  };
+  const extras = (previz?.people ?? []).filter(
+    ({ characterId }) => !characterId || !labelOf(characterId),
+  );
+  /** 只说一遍不够：有的小人会原样留在成片里。 */
+  const replaced = ref
+    ? `From the very first frame every person is fully drawn as described above, with a face, hair and clothes. No mannequin, faceless dummy or plain ${(previz?.people ?? []).map(({ color }) => color).join(' or ') || 'colored'} figure ever appears.`
+    : '';
+  return {
+    ref,
+    roleOf,
+    replaced,
+    definitions: ref
+      ? [
+          `${ref} is an untextured 3D previsualization. It only provides camera movement, framing, timing, positions and body motion. Never copy its plain grey look, mannequins, blocks or lighting: every mannequin is replaced by the person it stands in for, and the grey blocks by the real scenery of the location.`,
+          ...extras.map(
+            ({ color }) =>
+              `${mannequin(color)} is an unnamed extra who fits the location and the time of the story.`,
+          ),
+        ]
+      : [],
+    retention: ref
+      ? [
+          `${ref} (camera movement, body motion, timing): fully_preserved - follow the same camera path, staging and action timing.`,
+        ]
+      : [],
+  };
+}
+
+function writePrompt({ segment, timeline, images, previz, hasLines }: PromptContent): string {
   const people = segment.characters.filter(({ look }) => look !== null);
   const isSeen = (id: string) => people.some(({ characterId }) => characterId === id);
   const subjects = new Map(
@@ -165,18 +216,21 @@ function writePrompt({ segment, timeline, images, hasLines }: PromptContent): st
     if (!speakers.has(characterId)) speakers.set(characterId, `(S${speakers.size + 1})`);
   }
 
+  const { ref, roleOf, replaced, ...staging } = describePreviz(previz, (id) => subjects.get(id));
   const definitions = [
     ...people.map(({ characterId, look }) =>
       [
         `${labelOf(characterId)} is one person shown in ${pictures(characterId)}. Follow the face, hairstyle, outfit and body proportions; ignore the pose, background and framing of the pictures.`,
         own(look?.appearance ?? ''),
         own(look?.description ?? ''),
+        roleOf(characterId),
       ]
         .filter(Boolean)
         .join(' '),
     ),
     ...voices.map(({ characterId }) => `${labelOf(characterId)} is only heard and never appears.`),
     `${place} is the location shown in ${pictures(null)}. Follow its layout, furnishings and materials; ignore any people in the pictures. ${own(segment.location.description)}`.trim(),
+    ...staging.definitions,
   ];
   const shotsOf = (id: string) =>
     timeline
@@ -189,17 +243,19 @@ function writePrompt({ segment, timeline, images, hasLines }: PromptContent): st
       return `${labelOf(characterId)} (${where}): fully_preserved - the same face, hairstyle, outfit and body proportions throughout, including after turns, occlusion and cuts.`;
     }),
     `${place} (appears in ${timeline.map((_, index) => `[Shot ${index + 1}]`).join(', ')}): fully_preserved - the same layout, furnishings and materials throughout.`,
+    ...staging.retention,
   ];
 
   const total = secondsOf(timeline.at(-1)?.endMs ?? 0);
   const count = timeline.length;
   const orientation = segment.aspectRatio === '9:16' ? 'vertical' : 'horizontal';
-  const summary = `[reference generation] A ${orientation} ${segment.aspectRatio} video of ${people.length > 0 ? people.map(({ characterId }) => labelOf(characterId)).join(', ') : 'an empty scene'} in ${place}, ${count === 1 ? 'one continuous take without cuts' : `${count} shots with no other cuts`}.`;
+  const summary = `[reference generation] A ${orientation} ${segment.aspectRatio} video of ${people.length > 0 ? people.map(({ characterId }) => labelOf(characterId)).join(', ') : 'an empty scene'} in ${place}, ${count === 1 ? 'one continuous take without cuts' : `${count} shots with no other cuts`}${ref ? `, following the choreography and camera of ${ref}` : ''}.`;
   const opening = [
     `The target video is ${STYLES[segment.style.type]}.`,
     own(segment.style.description),
     segment.time && `Time and light: ${own(segment.time)}`,
-    segment.blocking && `Positions in the first frame: ${own(segment.blocking)}`,
+    !ref && segment.blocking && `Positions in the first frame: ${own(segment.blocking)}`,
+    replaced,
     `The video runs for exactly ${total} seconds.`,
     'Chinese text outside <d> is stage direction: follow it, never speak it and never show it.',
     'No subtitles, captions, on-screen text or watermarks, and no people who are not described.',
@@ -219,9 +275,15 @@ function writePrompt({ segment, timeline, images, hasLines }: PromptContent): st
     const others = peopleInFrame > 1 ? ' The others listen with their mouths closed.' : '';
     return `${when} ${who} says${tone}, ${speak(line.text)} The mouth is unobstructed and matches every word.${others}`;
   };
-  const describeShot = ({ shot, startMs, lines }: ScheduledShot, index: number) => {
+  const describeShot = ({ shot, startMs, endMs, lines }: ScheduledShot, index: number) => {
     const cast = people.filter(({ characterId }) => shot.cast.includes(characterId));
-    const size = shot.size ? SIZES[shot.size] : 'A shot';
+    const views = ref ? previz?.shots[index]?.views : undefined;
+    const words = views && viewsInEnglish(views, previz?.shots[index - 1]?.views);
+    const size = words
+      ? capitalize(words.framing)
+      : shot.size && !ref
+        ? SIZES[shot.size]
+        : 'A shot';
     const shown =
       cast.length > 0
         ? `${cast.map(({ characterId }) => labelOf(characterId)).join(' and ')} in ${place}`
@@ -230,14 +292,24 @@ function writePrompt({ segment, timeline, images, hasLines }: PromptContent): st
     return [
       index === 0
         ? `[Shot 1] ${size} shows ${shown}.`
-        : `[Shot ${index + 1}] At ${clock(startMs)}, the shot cuts to ${size.charAt(0).toLowerCase()}${size.slice(1)} of ${shown}.`,
+        : `[Shot ${index + 1}] At ${clock(startMs)}, the shot cuts to ${size.charAt(0).toLowerCase()}${size.slice(1)} of ${shown}.${words ? ` This is a hard cut to ${words.jump}, at the same moment ${ref} cuts.` : ''}`,
       detail('Action', shot.action),
-      detail('Camera position', shot.cameraPosition),
-      detail('Lens', shot.lens),
-      detail('Composition', shot.composition),
+      ...beatsIn(previz, { startMs, endMs }).map(
+        (beat) => `From ${clock(beat.startMs)} to ${clock(beat.endMs)}: ${own(beat.text)}`,
+      ),
+      ...(ref
+        ? [
+            words && `${words.move}.`,
+            `The camera path, framing and lens match ${ref} at the same moment.`,
+          ]
+        : [
+            detail('Camera position', shot.cameraPosition),
+            detail('Lens', shot.lens),
+            detail('Composition', shot.composition),
+          ]),
       detail('Eyeline', shot.eyeline),
       detail('Focus', shot.focus),
-      shot.cameraMove && `${CAMERA[shot.cameraMove]}.`,
+      !ref && shot.cameraMove && `${CAMERA[shot.cameraMove]}.`,
       ...lines.map((line) => describeLine(line, cast.length)),
     ]
       .filter(Boolean)
@@ -268,6 +340,7 @@ function writePrompt({ segment, timeline, images, hasLines }: PromptContent): st
   ].join('\n');
 }
 
+const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const secondsOf = (ms: number) => String(ms / 1000);
 /** 官方的时间写法，例如 00:03.500。 */
 const clock = (ms: number) =>
@@ -315,7 +388,7 @@ export const SELF_HOSTED_H3_PROMPT: PromptSpec = {
   capabilities: CAPABILITIES,
   // 都不收费，有空位就带上地点的其他角度。
   freeImages: CAPABILITIES.maxImages,
-  marks: { image: '<Picture ', audio: '<Audio ', end: '>' },
+  marks: { image: '<Picture ', audio: '<Audio ', video: '<Video ', end: '>' },
   speech: 'locked',
   // 真的试过：提示词写明不要念，没有台词的镜头仍然把人物的外貌念了出来。
   locksSilence: true,

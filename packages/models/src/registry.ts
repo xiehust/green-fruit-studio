@@ -51,6 +51,8 @@ export interface VideoInput {
   request: Pick<VideoSubmission, 'prompt' | 'durationSeconds' | 'aspectRatio'> & {
     /** 参考图的原图，按提示词里的编号排列。实际发送的是处理后的，另存在 job_files。 */
     imageIds: string[];
+    /** 带着哪一版白模，排在参考图后面。不带的不写。 */
+    previzId?: string;
     /** 有没有整段配音。 */
     audio: boolean;
     /** 整段配音要原样留在视频里，不是当作参考音频。 */

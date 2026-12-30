@@ -354,3 +354,8 @@
     min-height: 48px;
   }
 }
+
+/* 照着拍的白模：不用很大，看得清动作就行 */
+.approval-previz {
+  max-width: 520px;
+}

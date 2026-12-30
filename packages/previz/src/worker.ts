@@ -5,6 +5,7 @@ import { cameraMarks, orbitCamera, SIDES, type Side } from './orbit.ts';
 import { createRenderer, type Renderer } from './render.ts';
 import { CodeError, runCode } from './sandbox.ts';
 import { decodeTrack, encodeTrack, type Track } from './track.ts';
+import { type ShotViews, viewsOf } from './views.ts';
 import { type Beat, type ShotSpan, VocabularyError } from './vocabulary.ts';
 
 /** 由 thread.ts 启动。里面要跑外面来的代码，所以什么环境变量都没有，随时可能被结束。 */
@@ -24,6 +25,8 @@ export interface Made {
   track: Uint8Array;
   people: readonly { name: string; color: string }[];
   beats: readonly Beat[];
+  /** 每个镜头怎样拍的，写进提示词。 */
+  views: readonly ShotViews[];
   /** 看得出来的毛病，只是提醒。 */
   notes: string[];
 }
@@ -45,6 +48,7 @@ async function answer(request: Request): Promise<Reply> {
           track: encodeTrack(track),
           people: track.people,
           beats: track.beats,
+          views: viewsOf(track, shots),
           notes: [...checkFraming(track), ...notes],
         },
       };

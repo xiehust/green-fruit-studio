@@ -8,6 +8,7 @@ import {
   type LineSnapshot,
   type LineSpeechState,
   type Origin,
+  type PrevizSnapshot,
   withoutSettled,
 } from '../src/index.ts';
 import { line, person, picture, prepare, segment, shot } from './fixtures.ts';
@@ -36,6 +37,8 @@ const OPTIONS: Choice = {
   placeImage: 2,
   /** 出场的先后反过来。不算改动，但图太多时，会影响带哪几张。 */
   reversed: 2,
+  /** 没有白模、第几版。第 1、2 版写的按秒动作一样。 */
+  previz: 4,
   /** 台词按哪种先后。 */
   order: ORDERS.length,
   ...Object.fromEntries(
@@ -71,6 +74,15 @@ const takeOf = (id: string, index: number) => ({
 type Confirmed = ReadonlySet<string>;
 const confirmationOf = (choice: Choice, id: string) =>
   [id, choice[`${id}配音`], choice[`${id}文字`], choice[`${id}音色`]].join();
+
+const previzOf = (number: number): PrevizSnapshot => ({
+  id: `白模${number}`,
+  number,
+  trackId: `每一帧${number}`,
+  shots: [{ id: '镜头1', startMs: 0, endMs: 5000 }],
+  people: [],
+  beats: [{ startMs: 0, endMs: 2000, text: number > 2 ? '转身' : '起身' }],
+});
 
 /** 按写法拼出一份内容。 */
 function build(choice: Choice, confirmed: Confirmed): ComparedSegment {
@@ -138,6 +150,7 @@ function build(choice: Choice, confirmed: Confirmed): ComparedSegment {
     },
     characters,
     shots: [shot(1, { action: `动作${pick('action')}`, cast, lines })],
+    ...(pick('previz') > 0 ? { previz: previzOf(pick('previz')) } : {}),
   });
   return {
     segment: content,
@@ -148,6 +161,7 @@ function build(choice: Choice, confirmed: Confirmed): ComparedSegment {
         one.kind === 'image' ? [one.mediaId] : [],
       ),
     ),
+    followsPreviz: false,
     speech,
   };
 }
@@ -172,6 +186,8 @@ function promptOf(choice: Choice): string {
   const all = new Set(LINES.map((id) => confirmationOf(choice, id)));
   return prepare(build({ ...choice, reversed: 0 }, all).segment).request.prompt;
 }
+const linesOf = ({ segment }: ComparedSegment) =>
+  segment.shots.flatMap(({ lines }) => lines.map(({ id }) => id)).join();
 const takesOf = ({ speech }: ComparedSegment) =>
   JSON.stringify([...speech].map(([id, { take }]) => [id, take?.jobId]).sort());
 /** 每个造型和地点：定稿的图没变，或者实际发送的没变，都算图没变。 */
@@ -239,7 +255,9 @@ test('随便怎么改、按什么顺序确认：内容变了一定提示，只�
       check(isSame || changes.length > 0, '内容变了却没有提示', where);
       // 配音过期、还没有确认时，也要提示：重新生成时声音还没有定。
       check(usable || changes.length > 0, '配音没有确认却没有提示', where);
-      check(!(isSame && usable) || changes.length === 0, '没有变却提示了', where);
+      // 两句的字和人都一样时，换了先后，提示词一个字不变；配音是两次不同的，照样要提示。
+      const isInOrder = linesOf(now) === linesOf(before);
+      check(!(isSame && usable && isInOrder) || changes.length === 0, '没有变却提示了', where);
 
       for (const accepted of acceptances) {
         const settled = withoutSettled(accepted.changes, changes, before, now);

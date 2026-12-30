@@ -73,6 +73,7 @@ const MIME: Record<string, string> = {
   jpg: 'image/jpeg',
   webp: 'image/webp',
   wav: 'audio/wav',
+  mp4: 'video/mp4',
 };
 const RATIOS = ['16:9', '9:16'];
 const SETTINGS = [

@@ -1,8 +1,10 @@
 import type { Database } from '@green-fruit/db';
 import { type NewShotJob, readPendingVideos } from '@green-fruit/jobs';
 import {
+  isPrevizProblem,
   MINIMAX,
   modeOf,
+  previzOf,
   type SpeechInput,
   speechModelOf,
   type VideoInput,
@@ -152,6 +154,7 @@ export function assembleQuote(
       durationSeconds,
       aspectRatio: snapshot.aspectRatio,
       imageIds,
+      ...previzOf(materials),
       ...describeAudio(materials),
     },
   };
@@ -187,12 +190,18 @@ export function assembleQuote(
     preview: {
       ...prepared,
       problems: allProblems,
-      links,
+      links: [
+        ...links,
+        ...prepared.problems
+          .filter(isPrevizProblem)
+          .map((text) => ({ text, kind: 'previz' as const, id: shot.id })),
+      ],
       ...model,
       notes: [
         ...notes,
         ...(withoutSpeech && !isMixed ? [NOT_SENT[withoutVoice]] : []),
         ...(withoutVoice === 'silent' && !hasLines ? [SILENT_SHOT] : []),
+        ...(simulated && input.request.previzId ? [NOT_FOLLOWED] : []),
         ...prepared.notes,
       ],
       estimated: snapshot.shots.some((one) => one.lines.some((line) => line.speech === null)),
@@ -216,6 +225,8 @@ const NOT_SENT = {
 };
 /** 总要锁一条声音的模型，没有台词时锁的是静音。 */
 const SILENT_SHOT = '没有台词，做出来的视频没有声音，雨声、脚步声这样的环境声也没有';
+/** 模拟的只看得出流程走得通。 */
+const NOT_FOLLOWED = '用的是模拟的模型，画面不会照着白模动，换成真的才会';
 /** 做出来的声音和想的不一样，单个生成和补齐都要提醒。 */
 export const isSoundNote = (note: string) =>
   note === SILENT_SHOT || Object.values(NOT_SENT).includes(note);

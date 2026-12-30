@@ -66,6 +66,17 @@ export function mapTexts(
         tone: map(line.tone, `镜头 ${shot.number} 第 ${index + 1} 句台词的语气`),
       })),
     })),
+    ...(segment.previz
+      ? {
+          previz: {
+            ...segment.previz,
+            beats: segment.previz.beats.map(({ text, ...time }) => ({
+              ...time,
+              text: map(text, `白模第 ${time.startMs / 1000}～${time.endMs / 1000} 秒的动作`),
+            })),
+          },
+        }
+      : {}),
   };
 }
 
