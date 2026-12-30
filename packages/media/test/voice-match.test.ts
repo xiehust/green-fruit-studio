@@ -71,10 +71,14 @@ test('只剩前面一截，或者后面换成别人念的：说得出缺了多�
     const missing = 3000 - seconds * 1000;
     expect(cut?.missedMs, `只剩 ${seconds} 秒`).toBeGreaterThan(Math.max(500, missing - 300));
     expect(cut?.startMs).toEqual(near(whole?.startMs ?? 0));
+    expect(cut?.foundAlike).toBeGreaterThan(0.8);
   }
   const other = speak(8, { seconds: 1.2, pitch: 1.4 });
   const [replaced] = await find(join(1, part(1.8), other, 0.5), line);
   expect(replaced?.missedMs).toBeGreaterThan(500);
+  // 正好说到最后一刻的是说完了的。
+  const [last] = await find(join(1, line), line);
+  expect(last).toMatchObject({ missedMs: 0 });
 });
 
 test('录音之外还有别的声音：和说话差不多响的才算，很轻的不算', async () => {

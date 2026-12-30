@@ -45,6 +45,8 @@ export interface VoicePlace {
   alike: number;
   /** 录音里连着最长有多久，在视频里找不到：话没有说完，或者有一截换成了别人念的。 */
   missedMs: number;
+  /** 找到的那些块有多像。真的只剩一截的在 0.8 以上，重新念的碰巧像的到不了。 */
+  foundAlike: number;
 }
 
 export interface FoundVoices {
@@ -85,7 +87,10 @@ export async function locate(
   clips: readonly Float32Array[],
   signal?: AbortSignal,
 ): Promise<FoundVoices> {
-  const search = createSearch(heard);
+  // 话正好说到最后一刻的，结尾的几块会伸到外面去，补上一点静音才对得上。
+  const padded = new Float32Array(heard.length + BLOCK);
+  padded.set(heard);
+  const search = createSearch(padded);
   const blocks: Block[] = [];
   for (const [clip, samples] of clips.entries()) {
     for (const { from, weight } of cut(samples)) {
@@ -108,8 +113,6 @@ export async function locate(
   });
   const places = clips.map((samples, clip): VoicePlace => {
     const own = found.filter((block) => block.clip === clip);
-    const total = own.reduce((sum, { weight }) => sum + weight, 0);
-    const alike = total > 0 ? own.reduce((sum, one) => sum + one.score * one.weight, 0) / total : 0;
     const sure = own.filter(({ score }) => score >= SURE);
     const [first, last] = [sure[0] ?? own[0], sure.at(-1) ?? own.at(-1)];
     const { from, to } = edgesOf(samples);
@@ -117,11 +120,19 @@ export async function locate(
     return {
       startMs: ms(from + (first ? first.at - first.from : 0)),
       endMs: ms(to + (last ? last.at - last.from : 0)),
-      alike: Math.round(Math.max(0, alike) * 100) / 100,
+      alike: averageOf(own),
       missedMs: missedIn(own),
+      foundAlike: averageOf(own.filter(({ score }) => score >= ABSENT)),
     };
   });
   return { places, extraMs: extraIn(heard, places) };
+}
+
+/** 平均有多像，响的多算。 */
+function averageOf(blocks: readonly { score: number; weight: number }[]): number {
+  const total = blocks.reduce((sum, { weight }) => sum + weight, 0);
+  const sum = blocks.reduce((all, { score, weight }) => all + score * weight, 0);
+  return total > 0 ? Math.round(Math.max(0, sum / total) * 100) / 100 : 0;
 }
 
 /** 连着的几块都找不到，这一截就不在视频里。停顿的地方没有块，所以中间隔着停顿的也算连着。 */

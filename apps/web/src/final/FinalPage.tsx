@@ -189,6 +189,7 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
                       episodeId={episodeId}
                       aspectRatio={timeline.aspectRatio}
                       shots={timeline.shots}
+                      cuts={form.shots}
                       durationMs={plan.timeline.durationMs}
                       fingerprint={
                         latest.cut.version === editor.saved.version ? latest.fingerprint : null
@@ -210,7 +211,7 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
           </span>
         </header>
         <RefreshProblem problem={problem} refresh={refresh} />
-        <Gaps shots={timeline.shots} />
+        <Gaps shots={timeline.shots} cuts={form.shots} />
         <EpisodePreview
           episodeId={episodeId}
           currentShotId={shot.shotId}

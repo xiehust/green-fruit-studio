@@ -93,7 +93,10 @@ export function contactSheetRoutes(
       rows.push({ images: references, height: REFERENCE_HEIGHT, label });
     } else if (pictures.length > 0) notes.push('定稿的图读不出来，没有放进来');
     for (const [number, candidate] of chosen) {
-      notes.push(...candidate.soundNotes.map((note) => `候选 ${number}：${note}`));
+      // 说明里有台词的原文，不能放进给 agent 的文字里，所以只说去哪里看。
+      if (candidate.soundNotes.length > 0) {
+        notes.push(`候选 ${number} 的声音有要留意的，例如话没有说完，见 read_shot 里它的 sound`);
+      }
       const times = timesOf(candidate, shot.id);
       const { mediaId, contentType } = candidate.result;
       const images = await readRow(times.map((at) => () => frame(mediaId, contentType, at, 320)));

@@ -43,6 +43,21 @@ test('很长的一句分成前后几条，在句号、逗号的地方断开，�
   expect(parts[1]?.share).toBeGreaterThan(parts[2]?.share ?? 1);
 });
 
+test('最后不会只剩两三个字一闪而过', () => {
+  // 每次都比两行刚好多几个字。
+  for (let extra = 1; extra <= 6; extra += 1) {
+    const parts = breakCaption(
+      '那天晚上我在车站一直等到末班车开走也没有等来'.repeat(2).slice(0, 26 + extra),
+      13,
+    );
+    const last = parts.at(-1)?.lines.join('') ?? '';
+    expect(parts.length, last).toBe(2);
+    expect(last.length, last).toBeGreaterThanOrEqual(6);
+  }
+  const named = breakCaption('这就是我从小到大听过无数遍的那个故事，《雨夜》的结局。', 13);
+  expect(named.at(-1)?.lines.join('').length).toBeGreaterThanOrEqual(6);
+});
+
 test('表情、罕见的字、没有标点的长串，都不丢字，每行都不超宽', () => {
   const random = createRandom(5);
   const pool = [

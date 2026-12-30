@@ -29,6 +29,10 @@ function changedNumbers(before: EpisodeTimeline, after: EpisodeTimeline): number
   });
 }
 
+/** 每个镜头从几时放到几时。 */
+const spansOf = ({ shots }: EpisodeTimeline) =>
+  JSON.stringify(shots.map(({ shotId, startMs, endMs }) => [shotId, startMs, endMs]));
+
 const nothing = () => () => {};
 
 /** 正在放哪个镜头，没有在放时为 null。页面用它做个记号，不要用它换选中的镜头。 */
@@ -92,11 +96,14 @@ export function usePreviewPlayer(
     if (player && latest !== shown && (isOwnChange || !(state.isPlaying && isStale))) apply();
   }, [player, latest, shown, state.isPlaying, isStale, isOwnChange, apply]);
 
+  const isWaiting = isStale && state.isPlaying && !isOwnChange;
   return {
     host,
     player,
     state,
     shown,
-    update: isStale && state.isPlaying ? { numbers: changedNumbers(shown, latest), apply } : null,
+    update: isWaiting ? { numbers: changedNumbers(shown, latest), apply } : null,
+    /** 等着换上的那一份，每个镜头的时间也变了。 */
+    isMoved: isWaiting && spansOf(shown) !== spansOf(latest),
   };
 }
