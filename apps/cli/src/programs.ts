@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { chmodSync, existsSync, mkdirSync, readlinkSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readlinkSync, symlinkSync } from 'node:fs';
 import { rename, rm } from 'node:fs/promises';
 import { basename, dirname, join, relative } from 'node:path';
 import { replaceFile, syncDirectory } from './files.ts';
@@ -40,8 +40,8 @@ export async function switchToThisProgram(home: Home): Promise<void> {
   symlinkSync(basename(PROGRAM_ROOT), next);
   await rename(next, currentLink(home));
   syncDirectory(home.programs);
-  replaceFile(commandOf(home), commandScript(thisProgram(home).node));
-  chmodSync(commandOf(home), 0o700);
+  // 一换上就能执行：先换再改权限的话，中间被强行结束，gfs 就用不了了。
+  replaceFile(commandOf(home), commandScript(thisProgram(home).node), 0o700);
 }
 
 /** gfs 命令：找到自己在哪个目录，用那里的 Node 执行那里的程序，不看系统里装了什么。 */

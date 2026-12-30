@@ -22,6 +22,7 @@ const SLOW_FILES: Record<string, number> = {
   'apps/worker/test/self-hosted-errors.test.ts': 64,
   'apps/worker/test/held.test.ts': 51,
   'apps/api/test/rescripts.test.ts': 43,
+  'apps/cli/test/sign-in.test.ts': 45,
   'apps/worker/test/self-hosted-offline.test.ts': 40,
   'apps/worker/test/stop.test.ts': 39,
   'apps/worker/test/demo.test.ts': 38,

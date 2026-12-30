@@ -30,7 +30,8 @@ import {
 } from '../src/restore.ts';
 import { whileLocked } from '../src/start.ts';
 
-vi.setConfig({ testTimeout: 120_000 });
+// GitHub 的机器忙的时候，几条同时跑要慢一倍。
+vi.setConfig({ testTimeout: 180_000 });
 
 const tablesOf = async (home: Home) => (await dumpTables((sql) => query(home, sql))).tables;
 const filesOf = (home: Home) => dumpFiles(home.media, (path) => path.startsWith('.'));

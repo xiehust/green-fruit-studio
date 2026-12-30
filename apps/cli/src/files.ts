@@ -13,11 +13,11 @@ import {
 } from 'node:fs';
 import { dirname } from 'node:path';
 
-/** 整个换掉一个小文件：要么是旧的，要么是新的，断电也不会只剩一半。只有自己能读。 */
-export function replaceFile(path: string, content: string): void {
+/** 整个换掉一个小文件：要么是旧的，要么是新的，断电也不会只剩一半。只有自己能读，要能执行的写 0o700。 */
+export function replaceFile(path: string, content: string, mode = 0o600): void {
   const unfinished = `${path}.${randomUUID()}`;
   try {
-    const file = openSync(unfinished, 'wx', 0o600);
+    const file = openSync(unfinished, 'wx', mode);
     try {
       writeFileSync(file, content);
       fsyncSync(file);
