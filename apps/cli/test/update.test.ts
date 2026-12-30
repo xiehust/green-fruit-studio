@@ -77,7 +77,10 @@ test('更新：先备份，升级数据库，内容都在；原来没有在运�
   expect(processesOf(home.root)).toEqual([]);
 });
 
-test.concurrent('不用登录的更新之后还是不用登录，不再说可以改', async ({ oldHome, expect }) => {
+test.concurrent('不用登录的更新之后还是不用登录，不再说可以改；检查的那一会儿要登录，旧版的更新命令也认', async ({
+  oldHome,
+  expect,
+}) => {
   const home = await oldHome();
   await own(home, 'login', 'off', '--yes');
   const output = await own(home, 'update', await makeNew('no-sign-in'), '--yes');

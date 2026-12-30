@@ -34,7 +34,11 @@ export async function switchSignIn(
   signIn: boolean,
   { confirm, say = console.log, onWait }: SwitchOptions,
 ): Promise<{ state: State | null } | null> {
-  if (needsSignIn(home) === signIn) return null;
+  if (needsSignIn(home) === signIn) {
+    // 本来没有选过的，这就算选了，以后更新不再说可以改。
+    saveSettings(home, { ...readSettings(home), signIn });
+    return null;
+  }
   const { owner, others, isReady } = await withDatabase(home, async (db) => {
     const owner = await readOwner(db).catch(() => {
       throw new Problem('没有还在用的管理员账号，改不了');

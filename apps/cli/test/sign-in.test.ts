@@ -93,6 +93,10 @@ test.concurrent('原来就要登录的不悄悄改变；有几个账号时写明
   // 有这个选项之前装的，设置里没有这一项。
   saveSettings(home, { port: readSettings(home).port });
   expect(await gfsOk(home.root, ['setup'])).not.toContain(RISK);
+  expect(readSettings(home).signIn).toBeUndefined();
+  expect(await gfsOk(home.root, ['login', 'on'])).toContain('本来就要登录');
+  // 自己选过的，更新之后不再说可以改。
+  expect(readSettings(home).signIn).toBe(true);
   await gfsOk(home.root, ['start']);
   expect(await readWorks(home)).toBe(401);
   const owner = browserOf(home);

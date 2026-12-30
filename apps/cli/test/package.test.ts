@@ -106,7 +106,7 @@ test.concurrent('离线装好，路径里有空格和中文；用自带的程序
   expect(output).toContain(
     '打开网页不用登录：这台电脑上能运行程序的人和 agent，都能用它、都能批准花钱。',
   );
-  expect(output).toContain('加上 --with-login 再执行一次');
+  expect(output).toContain('加上 --with-login，再执行一次');
   expect(output).toContain(`要把 studio 装到 ${user}/.green-fruit`);
   expect(output).toContain('许可是 PolyForm Strict 1.0.0：个人和其他非商业用途可以使用');
   expect(output).toMatch(/一共下载 0 MB，装好之后占 \d+ MB/);
