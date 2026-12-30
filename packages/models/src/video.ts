@@ -130,7 +130,7 @@ export interface VideoModel {
   lockedSound?: {
     /** 后面多补多长的静音。 */
     tailMs: number;
-    /** 每秒多少个采样。大小有限制的，长的用低一些的。 */
+    /** 每秒多少个采样。大小有限制的，长的用低一些的。seconds 是连同补的静音一共多长。 */
     sampleRate(seconds: number): number;
   };
   /**

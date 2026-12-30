@@ -164,8 +164,11 @@ test('成片的帧数往上取整；录音写进表单不超过 1 MB', () => {
   expect(outputSeconds(6) * 24).toBeCloseTo(158);
   expect(outputSeconds(8) * 24).toBeCloseTo(192);
   for (let seconds = 4; seconds <= 15; seconds += 1) {
-    const rate = FINAL.lockedSound?.sampleRate(seconds) ?? 0;
-    expect(((seconds * rate * 2 + 100) * 4) / 3).toBeLessThan(1024 * 1024 - 1000);
+    const total = seconds + (FINAL.lockedSound?.tailMs ?? 0) / 1000;
+    // 盖得住多出来的几帧。
+    expect(total).toBeGreaterThan(outputSeconds(seconds));
+    const rate = FINAL.lockedSound?.sampleRate(total) ?? 0;
+    expect(((total * rate * 2 + 100) * 4) / 3).toBeLessThan(1024 * 1024 - 1000);
   }
   expect(FINAL.lockedSound?.sampleRate(5)).toBe(32_000);
 });

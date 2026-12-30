@@ -68,7 +68,7 @@ test('定稿：50 步，flow_shift 12；6 秒的成片有 6.58 秒，也收下',
   expect(sent()[0]).toMatchObject({ steps: '50', flowShift: '12', seconds: 6 });
 });
 
-test('有录音：锁住，写进一个表单字段，和视频一样长；台词照官方的写法，没有音频编号', async () => {
+test('有录音：锁住，写进一个表单字段，盖得住整条视频；台词照官方的写法，没有音频编号', async () => {
   context.shot = (await context.me.newReadyShot({ texts: ['你来了。'] })).shot;
   await record(context.shot);
   await choose(context.shot);
@@ -76,7 +76,7 @@ test('有录音：锁住，写进一个表单字段，和视频一样长；台�
   await wait(await context.me.submitVideo(context.shot), 'succeeded');
   const [request] = sent();
   expect(request?.extra.audio_mode).toBe('lock_source');
-  expect(await secondsOf(request?.sourceAudio ?? Buffer.alloc(0))).toBeCloseTo(5, 1);
+  expect(await secondsOf(request?.sourceAudio ?? Buffer.alloc(0))).toBeCloseTo(5.7, 1);
   expect(loudest(request?.sourceAudio)).toBeGreaterThan(1000);
   expect(request?.prompt).toContain('<d>[Chinese] 你来了。</d>');
   expect(request?.prompt).not.toContain('<Audio');
@@ -89,7 +89,7 @@ test('最长的 15 秒，录音也写得下', async () => {
   await choose(context.shot);
   await start();
   await wait(await context.me.submitVideo(context.shot), 'succeeded');
-  expect(await secondsOf(sent()[0]?.sourceAudio ?? Buffer.alloc(0))).toBeCloseTo(15, 1);
+  expect(await secondsOf(sent()[0]?.sourceAudio ?? Buffer.alloc(0))).toBeCloseTo(15.7, 1);
 });
 
 test('配音只是模拟的提示音：不发给机器，锁一段静音，提交之前写明没有声音', async () => {

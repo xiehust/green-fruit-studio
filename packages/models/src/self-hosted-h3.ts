@@ -42,6 +42,7 @@ const AUDIO_FIELD_MAX = 1_000_000;
 /** 成片的声音就是 32 kHz，装得下就用它。每个采样 2 字节，Base64 之后大三分之一。 */
 const SAMPLE_RATE = 32_000;
 const LOW_SAMPLE_RATE = 24_000;
+/** seconds 是连同补的静音一共多长。 */
 const sampleRate = (seconds: number) =>
   seconds * SAMPLE_RATE * 2 * (4 / 3) < AUDIO_FIELD_MAX ? SAMPLE_RATE : LOW_SAMPLE_RATE;
 
@@ -66,8 +67,8 @@ const h3 = (
   free: true,
   picksSeed: true,
   outputSeconds,
-  // 录音不够长的，服务器自己补静音。
-  lockedSound: { tailMs: 0, sampleRate },
+  // 帧数往上取整，成片最多长 0.67 秒。文档说录音不够长的由服务器补静音，真的试出来那一小段是杂音，所以自己补够。
+  lockedSound: { tailMs: 700, sampleRate },
   withoutVoice: 'silent',
   prepare: (segment, options) => prepareVideo(SELF_HOSTED_H3_PROMPT, segment, options),
   modes: [

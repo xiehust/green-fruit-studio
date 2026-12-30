@@ -126,15 +126,9 @@ async function mixDialogue(context: Context, job: JobRow): Promise<string> {
       if (!speech) throw new Error(`这句台词没有配音：${text}`);
       return { path: media.localPath(speech.mediaId), startMs };
     });
-  const { durationSeconds } = request;
   const sound = request.locked ? videoModelOf(job)?.lockedSound : undefined;
-  return mix(
-    context,
-    job,
-    clips,
-    durationSeconds * 1000 + (sound?.tailMs ?? 0),
-    sound?.sampleRate(durationSeconds),
-  );
+  const totalMs = request.durationSeconds * 1000 + (sound?.tailMs ?? 0);
+  return mix(context, job, clips, totalMs, sound?.sampleRate(totalMs / 1000));
 }
 
 /** 一段最多这么长，太长的截掉。 */
