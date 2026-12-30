@@ -7,6 +7,7 @@ import { confirmButton, FISH, heading, source } from './script.ts';
 import { HOME, inStudio } from './studios.ts';
 import {
   answer,
+  changeAnswer,
   choose,
   clickPaid,
   createWork,
@@ -212,9 +213,7 @@ for (const width of [1280, 1440]) {
   }) => {
     await page.setViewportSize({ width, height: 900 });
     await signInWithPassword(page);
-    await page.route('**/api/home?*', async (route) => {
-      const response = await route.fetch();
-      const home: Home = await response.json();
+    await changeAnswer(page, '**/api/home?*', (home: Home) => {
       const [shot] = home.latest?.shots ?? [];
       const [progress] = home.latest?.progress.shots ?? [];
       if (!home.latest || !shot || !progress) throw new Error('还没有镜头');
@@ -226,7 +225,7 @@ for (const width of [1280, 1440]) {
         failure: null,
         stage: number < 30 ? 'selected' : 'to_select',
       }));
-      await route.fulfill({ response, json: home });
+      return home;
     });
     await page.reload();
     const card = region(page, '接着上次做');
@@ -248,8 +247,6 @@ for (const width of [1280, 1440]) {
     });
     expect({ fits, clipped }).toEqual({ fits: true, clipped: 0 });
     await checkAccessibility('dark')(page, '40 个镜头');
-    // 首页还在定时刷新，结束时正好读到一半的不算失败。
-    await page.unrouteAll({ behavior: 'ignoreErrors' });
   });
 }
 

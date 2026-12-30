@@ -19,7 +19,7 @@ import {
   source,
   steps,
 } from './script.ts';
-import { answer, signIn, stayBehind, workCard } from './support.ts';
+import { answer, changeAnswer, signIn, stayBehind, workCard } from './support.ts';
 
 /** 剧本页：写的字不会悄悄丢掉，也不会盖掉别处的。每一种都是评审时真的丢过的。 */
 
@@ -653,17 +653,13 @@ test('网络慢时点作品，马上写明正在读取', async ({ page }) => {
 
 test('作品卡片上写明哪些是占用的', async ({ page }) => {
   await openScript(page, '占用的金额', FISH);
-  await page.route('**/api/home?*', async (route) => {
-    const response = await route.fetch();
-    const home: Home = await response.json();
+  await changeAnswer(page, '**/api/home?*', (home: Home) => {
     const work = home.works.find((one) => one.name === '占用的金额');
     if (work) work.spending.real = { reservedCents: 250, settledCents: 0 };
-    await route.fulfill({ response, json: home });
+    return home;
   });
   await page.goto('/works');
   await expect(workCard(page, '占用的金额')).toContainText('占用 2.50 元');
-  // 首页随时会再读一次，正好在读时结束，算出错。
-  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 test('标台词之后，还没有问清楚的字留在动作里，答不用念也不会少', async ({ page }) => {
