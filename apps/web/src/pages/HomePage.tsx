@@ -1,6 +1,7 @@
 import { CHANGE_KINDS, type Home, SAMPLE_SCRIPT } from '@green-fruit/shared';
 import { FilePlus2, Upload } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import { ArchivedLink, ArchivingNotice, useArchiving } from '../home/archiving.tsx';
 import { ContinueCard } from '../home/ContinueCard.tsx';
 import { FirstImport, ImportZone } from '../home/ImportZone.tsx';
 import { ActiveJobs, MonthSpending, Todos } from '../home/SidePanels.tsx';
@@ -128,16 +129,21 @@ function Content({
   usePolling(ACTIVITIES[home.active.changes], refresh, SLOW_POLL_MS);
   // 这里看的是全部作品，读一次要查的多，隔得久一点。
   useKeepFresh(read, ANYTHING, { loaded, every: HOME_EVERY_MS });
+  const archiving = useArchiving(refresh);
   if (isEmpty) {
     const sample = () =>
       onImport({ file: new File([SAMPLE_SCRIPT.text], `${SAMPLE_SCRIPT.name}.txt`) });
     return (
-      <FirstImport
-        isOver={isOver}
-        onImport={() => onImport({})}
-        onSample={sample}
-        onCreated={refresh}
-      />
+      <>
+        <ArchivingNotice archiving={archiving} />
+        <ArchivedLink count={home.archived} />
+        <FirstImport
+          isOver={isOver}
+          onImport={() => onImport({})}
+          onSample={sample}
+          onCreated={refresh}
+        />
+      </>
     );
   }
   const importInto = (workId: string) => onImport({ workId });
@@ -148,7 +154,12 @@ function Content({
         <div className="home-main">
           <ImportZone isOver={isOver} onImport={() => onImport({})} />
           {home.latest && <ContinueCard latest={home.latest} />}
-          <WorkList works={home.works} onImport={importInto} />
+          <WorkList
+            works={home.works}
+            archived={home.archived}
+            onImport={importInto}
+            archiving={archiving}
+          />
         </div>
         <aside className="home-side" aria-label="要处理的事和花费">
           <Todos todos={home.todos} onImport={importInto} refresh={refresh} />

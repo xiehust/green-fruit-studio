@@ -1,4 +1,5 @@
 import { type ReactNode, useId } from 'react';
+import { useLocked } from './locked.ts';
 
 export interface OptionCard<T extends string> {
   value: T;
@@ -23,8 +24,9 @@ export function OptionCards<T extends string>({
   onChange: (value: T) => void;
 }) {
   const name = useId();
+  const isLocked = useLocked(false);
   return (
-    <fieldset className="field">
+    <fieldset className="field" disabled={isLocked}>
       <legend>{label}</legend>
       <div className="option-cards">
         {options.map((option) => {

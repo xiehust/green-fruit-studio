@@ -18,6 +18,7 @@ import { Problem } from './Problems.tsx';
 import { Button } from './ui/Button.tsx';
 import { classes } from './ui/classes.ts';
 import { useConfirm } from './ui/Dialog.tsx';
+import { useLocked } from './ui/locked.ts';
 
 /** 一次上传。重试时用同一个编号，不会重复放上去。 */
 interface Upload {
@@ -90,6 +91,7 @@ function ImageSlot({
   url: string;
   onChanged: () => Promise<void>;
 }) {
+  const isLocked = useLocked(false);
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
   /** 不确定有没有成功的那一次，可以原样重试。 */
@@ -150,6 +152,7 @@ function ImageSlot({
             {label}
             <input
               type="file"
+              disabled={isLocked}
               className="visually-hidden"
               accept={IMAGE_CONTENT_TYPES.join(',')}
               onChange={(event) => {

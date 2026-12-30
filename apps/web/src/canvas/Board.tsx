@@ -12,6 +12,7 @@ import '@xyflow/react/dist/base.css';
 import { Zap } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '../ui/Button.tsx';
+import { useLocked } from '../ui/locked.ts';
 import { type BoardNode, buildNodes, useStableNodes } from './board-nodes.ts';
 import {
   type Box,
@@ -94,6 +95,7 @@ function Flow({
   onAttend,
   pane,
 }: Props & { pane: { width: number; height: number } }) {
+  const isLocked = useLocked(false);
   const flow = useReactFlow();
   const landscape = canvas.aspectRatio === '16:9';
   const selectedShot = target?.kind === 'shot' ? target.id : null;
@@ -113,8 +115,8 @@ function Flow({
   const [drag, setDrag] = useState<Drag | null>(null);
   const nodes = useStableNodes(
     useMemo(
-      () => buildNodes({ canvas, progress, layout, target, drag, playingShotId, quotes }),
-      [canvas, progress, layout, target, drag, playingShotId, quotes],
+      () => buildNodes({ canvas, progress, layout, target, drag, playingShotId, quotes, isLocked }),
+      [canvas, progress, layout, target, drag, playingShotId, quotes, isLocked],
     ),
   );
   const boxOf = (shotId: string) => layout.shots.find(({ id }) => id === shotId)?.box;

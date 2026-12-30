@@ -1,5 +1,7 @@
+import { WORK_ARCHIVED, WORK_DELETED } from '@green-fruit/db';
 import type { ApiErrorBody, ApiErrorCode } from '@green-fruit/shared';
 import type { FastifyError, FastifyReply, FastifyRequest } from 'fastify';
+import pg from 'pg';
 import { ZodError } from 'zod';
 
 /** 要告诉用户的错误。其他异常一律按 500 处理，不透露细节。 */
@@ -22,8 +24,21 @@ export class ApiError extends Error {
   }
 }
 
-export function handleError(error: unknown, request: FastifyRequest, reply: FastifyReply) {
+/** 数据库拦住的写入：作品已经归档或者删掉了，见迁移 0032。别的错误原样返回。 */
+export function explainRefusal(error: unknown): unknown {
+  if (!(error instanceof pg.DatabaseError)) return error;
+  if (error.code === WORK_ARCHIVED) {
+    return new ApiError(409, 'work_archived', '这部作品已归档，内容不能改。要改先取回来');
+  }
+  if (error.code === WORK_DELETED) {
+    return new ApiError(404, 'not_found', '这部作品已经删掉了');
+  }
+  return error;
+}
+
+export function handleError(thrown: unknown, request: FastifyRequest, reply: FastifyReply) {
   const send = (status: number, body: ApiErrorBody) => reply.code(status).send(body);
+  const error = explainRefusal(thrown);
 
   if (error instanceof ApiError) {
     return send(error.status, { error: error.code, message: error.message, ...error.extra });

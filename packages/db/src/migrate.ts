@@ -31,6 +31,7 @@ import * as selfHostedH3Image from './migrations/0028_self_hosted_h3_image.ts';
 import * as pickedSheet from './migrations/0029_picked_sheet.ts';
 import * as linePauses from './migrations/0030_line_pauses.ts';
 import * as previz from './migrations/0031_previz.ts';
+import * as archivedWorks from './migrations/0032_archived_works.ts';
 import * as lineDelivery from './migrations/0033_line_delivery.ts';
 import * as shotEnglish from './migrations/0034_shot_english.ts';
 import type { Database } from './schema.ts';
@@ -69,6 +70,7 @@ const migrations: Record<string, Migration> = {
   '0029_picked_sheet': pickedSheet,
   '0030_line_pauses': linePauses,
   '0031_previz': previz,
+  '0032_archived_works': archivedWorks,
   '0033_line_delivery': lineDelivery,
   '0034_shot_english': shotEnglish,
 };
@@ -92,7 +94,7 @@ export async function migrateExactly(db: Kysely<Database>, names: string[]): Pro
 async function migrate(db: Kysely<Database>, chosen: Record<string, Migration>) {
   const migrator = new Migrator({
     db,
-    provider: { getMigrations: async () => chosen },
+    provider: { getMigrations: async () => mapValues(chosen, throughGuard) },
     // 编号小的后合并时，已经执行过后面几条的数据库也要能升级。
     allowUnorderedMigrations: true,
   });
@@ -100,6 +102,18 @@ async function migrate(db: Kysely<Database>, chosen: Record<string, Migration>) 
   if (error) throw error;
   return (results ?? []).map((result) => result.migrationName);
 }
+
+/**
+ * 升级时要改全部作品的内容，归档的也一样，所以先写明是在升级，guard_work 就不拦。只在升级的那个事务里有效。
+ */
+const throughGuard = ({ up }: Migration): Migration => ({
+  up: async (db) => {
+    await sql`select set_config('studio.migrating', 'on', true)`.execute(db);
+    await up(db);
+  },
+});
+const mapValues = <T, R>(record: Record<string, T>, change: (value: T) => R): Record<string, R> =>
+  Object.fromEntries(Object.entries(record).map(([key, value]) => [key, change(value)]));
 
 /** 数据库里执行过、这份程序却不认识的迁移：数据库被更新的程序升级过。空的数据库返回空数组。 */
 export async function findUnknownMigrations(db: Kysely<Database>): Promise<string[]> {

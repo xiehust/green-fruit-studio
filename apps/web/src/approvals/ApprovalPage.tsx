@@ -7,11 +7,12 @@ import {
   type Approving,
   seenOf,
 } from '@green-fruit/shared';
-import { Check, Wallet } from 'lucide-react';
+import { Check, Undo2, Wallet } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { ago, useNow } from '../ago.ts';
 import { api } from '../api.ts';
+import { describeBack, restoreWorks } from '../archive/actions.ts';
 import { BudgetMissing } from '../BudgetSummary.tsx';
 import { LoadedView } from '../LoadedView.tsx';
 import { approvalPath } from '../links.ts';
@@ -26,10 +27,12 @@ import { Page } from '../shell/Page.tsx';
 import { Badge } from '../ui/Badge.tsx';
 import { Button, ButtonLink } from '../ui/Button.tsx';
 import { TextArea } from '../ui/Field.tsx';
+import { LockedContext } from '../ui/locked.ts';
 import { Modal } from '../ui/Modal.tsx';
 import { scrollByPage } from '../ui/movement.ts';
 import { Notice } from '../ui/Notice.tsx';
 import { Panel } from '../ui/Panel.tsx';
+import { notify } from '../ui/Toast.tsx';
 import { useUnsaved } from '../unsaved.tsx';
 import { useAction } from '../useAction.ts';
 import { changesInWork, useKeepFresh } from '../useKeepFresh.ts';
@@ -112,14 +115,40 @@ function Proposal({ loaded, url }: { loaded: Approval; url: string }) {
           </div>
           <Models approval={latest} />
           <Items approval={latest} details={details.status === 'ready' ? details.data : null} />
-          {isOpen && <Decision approval={latest} url={url} refresh={refresh} />}
+          {isOpen && latest.isArchived && <Shelved work={work} refresh={refresh} />}
+          {isOpen && !latest.isArchived && (
+            <Decision approval={latest} url={url} refresh={refresh} />
+          )}
         </div>
         <aside className="approval-side" aria-label="这部作品的额度和别的几份">
-          <Allowances work={work} />
+          <LockedContext value={latest.isArchived}>
+            <Allowances work={work} />
+          </LockedContext>
           <Recent workId={work.id} except={latest.id} />
         </aside>
       </div>
     </Page>
+  );
+}
+
+/** 作品归档了，取回来才能批准。这一份不作废，过了 24 小时照样作废。 */
+function Shelved({ work, refresh }: { work: Approval['work']; refresh: () => Promise<void> }) {
+  const { run, busy, problem } = useAction();
+  const restore = () =>
+    run('取回来', async () => {
+      notify(describeBack(await restoreWorks([work.id])));
+      await refresh();
+    });
+  return (
+    <Notice tone="warning" label="作品已归档">
+      <p>《{work.name}》已归档，现在不能批准。什么都没有提交，也没有花钱。</p>
+      <div className="actions">
+        <Button icon={Undo2} disabled={busy} onClick={() => void restore()}>
+          把作品取回来
+        </Button>
+      </div>
+      <Problem text={problem} />
+    </Notice>
   );
 }
 

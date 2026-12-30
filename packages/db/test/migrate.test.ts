@@ -53,6 +53,7 @@ test('同时执行和重复执行迁移都安全，已有数据保留', async ()
     '0029_picked_sheet',
     '0030_line_pauses',
     '0031_previz',
+    '0032_archived_works',
     '0033_line_delivery',
     '0034_shot_english',
   ]);
@@ -192,4 +193,29 @@ test('裁过的镜头以前总带着“不放视频自己的声音”，改成�
   } finally {
     await old.destroy();
   }
+});
+
+test('升级要改作品的内容时，归档的也照样改；升级完照样拦着', async () => {
+  const { pool: other } = await createTestDatabase({ migrated: false });
+  const upgraded = createDatabase(other);
+  await migrateToLatest(upgraded);
+  // 当作还没有执行过 0034：它会改成片的设置。
+  await other.query(`
+    delete from kysely_migration where name = '0034_shot_english';
+    alter table shots drop column english;
+    alter table heard_voices drop column talk_ms, drop column is_silent;
+    with work as (
+      insert into works (request_id, name, aspect_ratio, style_type, style_description, save_id)
+        values (uuidv7(), '旧作品', '9:16', 'anime', '', uuidv7()) returning id
+    ), episode as (
+      insert into episodes (request_id, work_id, position, title, save_id)
+        select uuidv7(), id, 1, '', uuidv7() from work returning id, work_id
+    ) insert into final_cuts (episode_id, work_id, settings, version, save_id)
+        select id, work_id, '{"shots": [{"ownSound": false}]}', 2, uuidv7() from episode;
+    update works set archived_at = now()`);
+  expect(await migrateToLatest(upgraded)).toEqual(['0034_shot_english']);
+  const { rows } = await other.query('select settings from final_cuts');
+  expect(rows).toEqual([{ settings: { shots: [{ ownSound: null }] } }]);
+  await expect(other.query('update final_cuts set version = 3')).rejects.toThrow('已归档');
+  await upgraded.destroy();
 });

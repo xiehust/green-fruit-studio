@@ -13,12 +13,12 @@ import { ApiError } from '../errors.ts';
 import { yuan } from './approval-items.ts';
 
 /**
- * 给的人被停用、不再是管理员之后，也不能用。时间用 clock_timestamp()：now() 是事务开始的时间，等锁等过了期的，
+ * 作品归档之后不能用，取回来又能用。给的人被停用、不再是管理员之后，也不能用。时间用 clock_timestamp()：now() 是事务开始的时间，等锁等过了期的，
  * 仍会当作没有过期。
  */
 const IS_ACTIVE = sql<boolean>`allowance.ended_at is null
   and (allowance.expires_at is null or allowance.expires_at > clock_timestamp())
-  and users.disabled_at is null and users.role = 'admin'`;
+  and users.disabled_at is null and users.role = 'admin' and works.archived_at is null`;
 
 /**
  * 现在能用的额度。用掉多少从任务加总：还没有结果的按占用算，失败退回的就加回来，“状态不明”和“太忙”的一直占着。
@@ -85,6 +85,7 @@ export async function lockWork(db: Kysely<Database>, workId: string): Promise<vo
     .selectFrom('works')
     .select('id')
     .where('id', '=', workId)
+    .where('deleted_at', 'is', null)
     .forNoKeyUpdate()
     .executeTakeFirst();
   if (!row) throw new ApiError(404, 'not_found', '没有这部作品');

@@ -43,6 +43,7 @@ const LABELS: Record<Editable, string> = {
  * - final：成片的几项设置换回原来的，现在必须还是 agent 写完的那一次保存。和 edit 一样，保存编号也用原来的。
  * - previz：白模换回之前的一版，before 为 null 就是去掉。现在必须还是 agent 存的那一版。
  * - withdraw：撤回定稿，用它生成过的不行。
+ * - archive：归档换回原来的样子，archived 是原来归档了没有。之后已经是那样了，就不用再做。
  */
 export type UndoStep =
   | {
@@ -94,7 +95,8 @@ export type UndoStep =
       beforeSaveId: string;
     }
   | { kind: 'previz'; segmentId: string; previzId: string | null; before: string | null }
-  | { kind: 'withdraw'; what: 'look' | 'location'; id: string; approvedId: string };
+  | { kind: 'withdraw'; what: 'look' | 'location'; id: string; approvedId: string }
+  | { kind: 'archive'; workId: string; archived: boolean };
 
 /** 工具写下的办法。新建的东西是什么样，由程序在这一步做完时记下。 */
 export type UndoDraft = Exclude<UndoStep, { seen: string }> | WithoutSeen<UndoStep>;
@@ -199,6 +201,11 @@ export async function applyUndo(
         }).catch((error) => {
           if (!(error instanceof ApiError)) throw error;
           throw new ApiError(409, 'version_conflict', `没有改回去：${error.message}`);
+        });
+        break;
+      case 'archive':
+        await call('POST', `/api/works/${step.archived ? 'archive' : 'restore'}`, {
+          workIds: [step.workId],
         });
         break;
       default: {

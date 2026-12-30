@@ -177,7 +177,7 @@ export function ConfirmBar({
         <p className="muted">只是按现在的镜头估计。之后每次生成前，都会先写明价格再让你点。</p>
       </Popover>
       {first ? (
-        <Button size="large" onClick={() => onShowIssue(first)}>
+        <Button unlocked size="large" onClick={() => onShowIssue(first)}>
           去处理
         </Button>
       ) : (
@@ -220,7 +220,7 @@ function Confirmed({ saved, usedBy }: { saved: Breakdown; usedBy: string | null 
           <ButtonLink size="large" to={comparePath(work.id, episodeId)}>
             看换了什么
           </ButtonLink>
-          <ButtonLink size="large" to={comparePath(work.id, episodeId, scriptEpisode.id)}>
+          <ButtonLink edits size="large" to={comparePath(work.id, episodeId, scriptEpisode.id)}>
             换回这一份
           </ButtonLink>
         </>

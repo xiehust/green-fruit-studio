@@ -64,6 +64,7 @@ export function ReferencePeek({
         <div className="canvas-uses">
           {shots.map((shot) => (
             <Button
+              unlocked
               key={shot.id}
               size="small"
               onClick={() => onSelect({ kind: 'shot', id: shot.id })}

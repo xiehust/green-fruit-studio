@@ -1,6 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { transitions } from '@green-fruit/jobs';
-import { readImageAsset } from '@green-fruit/models';
 import type { ImageGeneration, ModelSettings, Reference } from '@green-fruit/shared';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { chooseImages, imageClient, MANUAL } from '../../../test/support/image-settings.ts';
@@ -8,7 +7,7 @@ import { overlap, slowly } from '../../../test/support/overlap.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { chooseTextModel } from '../../../test/support/text-settings.ts';
 import { cleanMedia } from '../src/clean-media.ts';
-import { change, completeJobs, settingsClient } from './support.ts';
+import { change, completeImages, completeJobs, settingsClient } from './support.ts';
 
 let studio: Studio;
 let me: ReturnType<typeof settingsClient>;
@@ -26,35 +25,7 @@ async function newLook({ budgetCents = 10_000 as number | null } = {}) {
   return { work, character, look, images: imageClient(me, look) };
 }
 
-/** 不启动后台进程，让排队中的图都出好。走真实的状态变化，图是真的底图。 */
-async function finish() {
-  const jobs = await studio.db
-    .selectFrom('jobs')
-    .select(['id', 'estimated_cents', 'image_target'])
-    .where('status', '=', 'queued')
-    .where('kind', '=', 'image')
-    .execute();
-  for (const { id, estimated_cents: cents, image_target: target } of jobs) {
-    const isSheet = target === 'sheet';
-    const bytes = await readImageAsset(isSheet ? 'sheets/woman-top-long.png' : 'styles/anime.jpg');
-    const mediaId = crypto.randomUUID();
-    await studio.media.write(mediaId, bytes);
-    await transitions.startSubmitting(studio.db, id);
-    await transitions.receiveResult(studio.db, id, bytes, cents);
-    await transitions.saveResult(
-      studio.db,
-      { id, status: 'downloading', provider_job_id: null },
-      {
-        mediaId,
-        byteSize: bytes.length,
-        durationMs: null,
-        ...(isSheet
-          ? { contentType: 'image/png', width: 1800, height: 1200 }
-          : { contentType: 'image/jpeg', width: 1024, height: 1024 }),
-      },
-    );
-  }
-}
+const finish = () => completeImages(studio);
 const SLOTS = [{ purpose: 'front' }, { purpose: 'side' }, { purpose: 'face' }];
 const idsOf = ({ images }: Reference) =>
   Object.fromEntries(images.map(({ purpose, id }) => [purpose, id]));

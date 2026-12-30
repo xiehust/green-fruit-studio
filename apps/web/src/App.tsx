@@ -5,6 +5,7 @@ import { AgentInvite } from './agent/AgentInvite.tsx';
 import { AgentPanel } from './agent/AgentPanel.tsx';
 import { AgentProvider } from './agent/AgentProvider.tsx';
 import { ApiFailure, api } from './api.ts';
+import { ArchivedBar } from './archive/ArchivedBar.tsx';
 import { LoadFailure } from './LoadedView.tsx';
 import { live } from './live.ts';
 import { SignInPage } from './pages/SignInPage.tsx';
@@ -12,6 +13,7 @@ import {
   AboutPage,
   ApprovalPage,
   ApprovalsPage,
+  ArchivedPage,
   CanvasPage,
   CharacterPage,
   EditWorkPage,
@@ -44,6 +46,7 @@ import { useScrollKeys } from './shell/useScrollKeys.ts';
 import { EpisodeShotsProvider } from './shot/EpisodeShots.tsx';
 import { ShotList } from './shot/ShotList.tsx';
 import { classes } from './ui/classes.ts';
+import { LockedContext } from './ui/locked.ts';
 import { notify } from './ui/Toast.tsx';
 import { UiProvider } from './ui/UiProvider.tsx';
 import { LeaveGuard, useConfirmLeave } from './unsaved.tsx';
@@ -126,7 +129,8 @@ const PRELOAD_AFTER_MS = 2000;
 /** 外壳：左边窄栏，作品里面还有顶栏，其余是页面自己的内容。 */
 function Frame({ onSignOut }: { onSignOut: () => void }) {
   const { user, needsSignIn } = useSession();
-  const { isInWork } = usePlace();
+  const { isInWork, workId, summary } = usePlace();
+  const archived = summary?.archived ?? null;
   const { pathname } = useLocation();
   const main = useRef<HTMLElement>(null);
   useScrollKeys(main);
@@ -143,61 +147,69 @@ function Frame({ onSignOut }: { onSignOut: () => void }) {
       <Rail onSignOut={onSignOut} />
       <div className="shell-main">
         {isInWork && <TopBar />}
+        {workId && archived && <ArchivedBar workId={workId} archived={archived} />}
         <main ref={main} tabIndex={-1} className="content">
-          <PageBoundary resetKey={pathname}>
-            <Routes>
-              <Route path="/" element={<Navigate to="/works" replace />} />
-              <Route path="/works" element={<HomePage />} />
-              <Route path="/works/new" element={<NewWorkPage />} />
-              <Route path="/works/:id" element={<EditWorkPage />} />
-              <Route path="/works/:id/script" element={<ScriptPage />} />
-              <Route path="/works/:id/script/compare" element={<RescriptPage />} />
-              <Route path="/works/:id/settings" element={<SettingsPage />} />
-              <Route path="/works/:id/episodes" element={<EpisodesPage />} />
-              <Route path="/works/:id/jobs" element={<WorkJobsPage />} />
-              <Route path="/episodes/:id" element={<CanvasPage />} />
-              <Route path="/episodes/:id/final" element={<FinalPage />} />
-              <Route
-                element={
-                  <EpisodeShotsProvider>
-                    <WorkspaceLayout side={<ShotList />} footer={<ShotPreview />} />
-                  </EpisodeShotsProvider>
-                }
-              >
-                <Route path="/episodes/:id/shots" element={<EpisodeShotsPage />} />
-                <Route path="/shots/:id" element={<ShotPage />} />
-              </Route>
-              <Route
-                path="/works/:id/characters/new"
-                element={<NewSettingPage kind="character" />}
-              />
-              <Route path="/works/:id/locations/new" element={<NewSettingPage kind="location" />} />
-              <Route path="/characters/:id/looks/new" element={<NewSettingPage kind="look" />} />
-              <Route element={<WorkspaceLayout side={<SettingsSide />} />}>
-                <Route path="/characters/:id" element={<CharacterPage />} />
-                <Route path="/looks/:id" element={<ReferencePage kind="look" key="look" />} />
+          {/* 归档的作品只能看，里面的按钮和输入框都不能用，见 ui/locked.ts。 */}
+          <LockedContext value={archived !== null}>
+            <PageBoundary resetKey={pathname}>
+              <Routes>
+                <Route path="/" element={<Navigate to="/works" replace />} />
+                <Route path="/works" element={<HomePage />} />
+                <Route path="/works/new" element={<NewWorkPage />} />
+                <Route path="/works/archived" element={<ArchivedPage />} />
+                <Route path="/works/:id" element={<EditWorkPage />} />
+                <Route path="/works/:id/script" element={<ScriptPage />} />
+                <Route path="/works/:id/script/compare" element={<RescriptPage />} />
+                <Route path="/works/:id/settings" element={<SettingsPage />} />
+                <Route path="/works/:id/episodes" element={<EpisodesPage />} />
+                <Route path="/works/:id/jobs" element={<WorkJobsPage />} />
+                <Route path="/episodes/:id" element={<CanvasPage />} />
+                <Route path="/episodes/:id/final" element={<FinalPage />} />
                 <Route
-                  path="/locations/:id"
-                  element={<ReferencePage kind="location" key="location" />}
+                  element={
+                    <EpisodeShotsProvider>
+                      <WorkspaceLayout side={<ShotList />} footer={<ShotPreview />} />
+                    </EpisodeShotsProvider>
+                  }
+                >
+                  <Route path="/episodes/:id/shots" element={<EpisodeShotsPage />} />
+                  <Route path="/shots/:id" element={<ShotPage />} />
+                </Route>
+                <Route
+                  path="/works/:id/characters/new"
+                  element={<NewSettingPage kind="character" />}
                 />
-              </Route>
-              <Route path="/about" element={<AboutPage />} />
-              <Route path="/approvals" element={<ApprovalsPage />} />
-              <Route path="/approvals/:id" element={<ApprovalPage />} />
-              {needsSignIn && user.role === 'admin' && (
-                <Route path="/members" element={<MembersPage />} />
-              )}
-              {user.role === 'admin' && <Route path="/models/*" element={<ModelsPage />} />}
-              <Route
-                path="*"
-                element={
-                  <Page title="没有这个页面">
-                    <p>地址可能写错了，或者内容已经删除。</p>
-                  </Page>
-                }
-              />
-            </Routes>
-          </PageBoundary>
+                <Route
+                  path="/works/:id/locations/new"
+                  element={<NewSettingPage kind="location" />}
+                />
+                <Route path="/characters/:id/looks/new" element={<NewSettingPage kind="look" />} />
+                <Route element={<WorkspaceLayout side={<SettingsSide />} />}>
+                  <Route path="/characters/:id" element={<CharacterPage />} />
+                  <Route path="/looks/:id" element={<ReferencePage kind="look" key="look" />} />
+                  <Route
+                    path="/locations/:id"
+                    element={<ReferencePage kind="location" key="location" />}
+                  />
+                </Route>
+                <Route path="/about" element={<AboutPage />} />
+                <Route path="/approvals" element={<ApprovalsPage />} />
+                <Route path="/approvals/:id" element={<ApprovalPage />} />
+                {needsSignIn && user.role === 'admin' && (
+                  <Route path="/members" element={<MembersPage />} />
+                )}
+                {user.role === 'admin' && <Route path="/models/*" element={<ModelsPage />} />}
+                <Route
+                  path="*"
+                  element={
+                    <Page title="没有这个页面">
+                      <p>地址可能写错了，或者内容已经删除。</p>
+                    </Page>
+                  }
+                />
+              </Routes>
+            </PageBoundary>
+          </LockedContext>
         </main>
       </div>
       <AgentPanel />

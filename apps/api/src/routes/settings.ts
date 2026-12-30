@@ -264,6 +264,7 @@ export async function findWork(db: Kysely<Database>, id: string) {
     .selectFrom('works')
     .select(['id', 'name'])
     .where('id', '=', id)
+    .where('deleted_at', 'is', null)
     .executeTakeFirst();
   if (!work) throw new ApiError(404, 'not_found', '没有这部作品');
   return work;

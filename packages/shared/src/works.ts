@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { Archived } from './archive.ts';
 import type { Activity, Budget } from './jobs.ts';
 import { INTEGER_MAX, saveIdSchema, textSchema, versionSchema } from './text.ts';
 import { type VideoMode, videoModelSchema, videoModeSchema } from './video-models.ts';
@@ -82,6 +83,8 @@ export interface Work {
   saveId: string;
   createdAt: string;
   updatedAt: string;
+  /** 什么时候归档的，没有归档为 null。归档之后内容不能改。 */
+  archivedAt: string | null;
 }
 
 /** 剧本里的一集做到哪里了。 */
@@ -104,6 +107,8 @@ export interface ScriptStep {
 /** 顶栏要显示的内容：在哪部作品的哪一集，每一步做到哪里，预算还剩多少。 */
 export interface WorkSummary {
   work: { id: string; name: string };
+  /** 归档了的才有：只能看，不能改。 */
+  archived: Archived | null;
   /** 按先后排列。 */
   episodes: { id: string; title: string }[];
   /** 使用中的造型和地点里，有几个已经定稿。还没有造型的角色也算一个没做好的。 */

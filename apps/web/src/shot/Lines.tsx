@@ -99,7 +99,7 @@ export function Lines() {
         <Notice tone="error">
           <p>配音没有读到：{failure}。画面和台词照样能改。</p>
           <div className="actions">
-            <Button size="small" icon={RotateCw} onClick={() => void refresh()}>
+            <Button unlocked size="small" icon={RotateCw} onClick={() => void refresh()}>
               重试
             </Button>
           </div>

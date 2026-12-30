@@ -192,7 +192,7 @@ export function Compare({
           )}
         </div>
         {first ? (
-          <Button size="large" onClick={() => show(first.key)}>
+          <Button unlocked size="large" onClick={() => show(first.key)}>
             去看下一处
           </Button>
         ) : (
@@ -272,6 +272,7 @@ function ScriptPicker({ rescript, scripts }: { rescript: Rescript; scripts: Work
   if (options.length < 2) return <span className="muted">{scriptName(next)}</span>;
   return (
     <Select
+      unlocked
       label="和哪一份对照"
       hideLabel
       value={next.id}
@@ -412,7 +413,7 @@ const Same = memo(function Same({
   if (!isOpen) {
     return (
       <div className="rescript-fold">
-        <Button size="small" variant="quiet" onClick={() => setOpen(true)}>
+        <Button unlocked size="small" variant="quiet" onClick={() => setOpen(true)}>
           {rows.length} 段没有变，展开看
         </Button>
       </div>

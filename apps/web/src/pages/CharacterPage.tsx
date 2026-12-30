@@ -223,7 +223,7 @@ function CharacterEditor({ loaded, voices: list }: { loaded: Character; voices: 
         <PanelHeader
           title="造型"
           actions={
-            <ButtonLink to={`/characters/${loaded.id}/looks/new`} size="small" icon={Plus}>
+            <ButtonLink edits to={`/characters/${loaded.id}/looks/new`} size="small" icon={Plus}>
               新建造型
             </ButtonLink>
           }

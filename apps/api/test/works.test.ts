@@ -202,6 +202,7 @@ test('顶栏的摘要：集的先后、定稿进度和预算；停用的不算�
   const none = { reservedCents: 0, settledCents: 0 };
   expect(await summary()).toEqual({
     work: { id: work.id, name: '摘要' },
+    archived: null,
     episodes: [],
     references: { approved: 0, total: 0 },
     scripts: [],

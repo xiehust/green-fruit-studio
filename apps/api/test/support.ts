@@ -1,5 +1,6 @@
 import { readdir } from 'node:fs/promises';
 import { transitions } from '@green-fruit/jobs';
+import { readImageAsset } from '@green-fruit/models';
 import {
   type Character,
   type Episode,
@@ -280,6 +281,7 @@ export async function completeJobs({ db, media }: Studio) {
     .selectFrom('jobs')
     .selectAll()
     .where('status', '=', 'queued')
+    .where('kind', 'in', ['speech', 'video'])
     .orderBy('created_at')
     .execute();
   for (const { id, kind, input, estimated_cents: cents } of jobs) {
@@ -305,5 +307,35 @@ export async function completeJobs({ db, media }: Studio) {
     await transitions.saveProviderJobId(db, id, number);
     await transitions.startDownloading(db, at('submitted', number), cents);
     await transitions.saveResult(db, at('downloading', number), { ...file, ...video });
+  }
+}
+
+/** 不启动后台进程，让排队中的图都出好。走真实的状态变化，图是真的底图。 */
+export async function completeImages(studio: Studio) {
+  const jobs = await studio.db
+    .selectFrom('jobs')
+    .select(['id', 'estimated_cents', 'image_target'])
+    .where('status', '=', 'queued')
+    .where('kind', '=', 'image')
+    .execute();
+  for (const { id, estimated_cents: cents, image_target: target } of jobs) {
+    const isSheet = target === 'sheet';
+    const bytes = await readImageAsset(isSheet ? 'sheets/woman-top-long.png' : 'styles/anime.jpg');
+    const mediaId = crypto.randomUUID();
+    await studio.media.write(mediaId, bytes);
+    await transitions.startSubmitting(studio.db, id);
+    await transitions.receiveResult(studio.db, id, bytes, cents);
+    await transitions.saveResult(
+      studio.db,
+      { id, status: 'downloading', provider_job_id: null },
+      {
+        mediaId,
+        byteSize: bytes.length,
+        durationMs: null,
+        ...(isSheet
+          ? { contentType: 'image/png', width: 1800, height: 1200 }
+          : { contentType: 'image/jpeg', width: 1024, height: 1024 }),
+      },
+    );
   }
 }

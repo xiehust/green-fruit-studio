@@ -32,6 +32,9 @@ function page<P extends object>(load: () => Promise<ComponentType<P>>) {
 }
 
 export const HomePage = page(async () => (await import('./pages/HomePage.tsx')).HomePage);
+export const ArchivedPage = page(
+  async () => (await import('./pages/ArchivedPage.tsx')).ArchivedPage,
+);
 export const NewWorkPage = page(async () => (await import('./pages/NewWorkPage.tsx')).NewWorkPage);
 export const EditWorkPage = page(
   async () => (await import('./pages/EditWorkPage.tsx')).EditWorkPage,

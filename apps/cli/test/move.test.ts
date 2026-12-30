@@ -58,6 +58,13 @@ test.concurrent('搬到新电脑：每一行、每个文件都一样，密钥解
   ] as const) {
     await me.post('/api/providers', { requestId: crypto.randomUUID(), name, ...more });
   }
+  // 归档的和删掉了的也一起带走。
+  const [shelved, gone] = [await me.newWork(), await me.newWork()];
+  await me.post('/api/works/archive', { workIds: [shelved.id, gone.id] });
+  expect(
+    (await me.send('POST', `/api/works/${gone.id}/deletion`, { body: { name: gone.name } }))
+      .statusCode,
+  ).toBe(204);
   await appendFile(old.options, 'AWS_PROFILE=my-secret-profile\n');
   await voicesHeard(old, expect);
   await query(
@@ -95,7 +102,7 @@ test.concurrent('搬到新电脑：每一行、每个文件都一样，密钥解
     /为了不重复花钱，给 agent 的 1 笔额度会收回，要重新给；“等你批准”的 1 份会作废，要让 agent 重新提/;
   expect(output).toMatch(ended);
   expect(output).toMatch(/我的 Bedrock：是国外的服务。/);
-  expect(readRecord(moved)).toMatchObject({ format: 2, isMove: true, works: 3 });
+  expect(readRecord(moved)).toMatchObject({ format: 2, isMove: true, works: 4 });
   expect(readdirSync(moved)).not.toContain('db');
   for (const path of ['secrets.json', 'tables/providers.jsonl', 'backup.json']) {
     expect(statSync(join(moved, path)).mode & 0o077, path).toBe(0);
@@ -123,7 +130,7 @@ test.concurrent('搬到新电脑：每一行、每个文件都一样，密钥解
   await writeFile(join(copied, 'media/._x'), 'x');
   const fresh = await emptyHome('新 电脑');
   const installed = await gfsOk(fresh.root, ['setup', '--from-backup', copied]);
-  expect(installed).toContain('有 3 部作品。每张表的条数和内容、每个文件都核对过');
+  expect(installed).toContain('有 4 部作品。每张表的条数和内容、每个文件都核对过');
   expect(installed).toMatch(/我的 Bedrock：.*本机的小模型：.*自己的机器：/s);
   expect(installed).not.toContain('还能启动');
   expect(installed).toMatch(ended);
@@ -149,7 +156,7 @@ test.concurrent('搬到新电脑：每一行、每个文件都一样，密钥解
   // 都收回过了，不再说。
   expect(await gfsOk(old.root, ['restore', back, '--yes'])).not.toContain('不重复花钱');
   await gfsOk(old.root, ['start']);
-  expect((await tablesOf(old)).works).toHaveLength(4);
+  expect((await tablesOf(old)).works).toHaveLength(6);
   // 新电脑那边要是还用，要写明。
   expect((await gfs(fresh.root, ['start'])).code).toBe(1);
   expect(await gfsOk(fresh.root, ['start', '--use-this-one'])).toContain('以后还是用这一套');

@@ -92,6 +92,7 @@ export function Drawer({
       <header className="canvas-drawer-header">
         {tabs}
         <Button
+          unlocked
           variant="quiet"
           size="small"
           icon={isOpen ? ChevronDown : ChevronUp}

@@ -490,3 +490,25 @@ a.crumb:hover {
     display: none;
   }
 }
+
+/* 归档了的作品，每一页上面的一条。 */
+.archived-bar {
+  display: flex;
+  flex: none;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 20px;
+  background: var(--bg-card);
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.archived-bar > svg {
+  flex: none;
+  color: var(--text-2);
+}
+
+.archived-bar .archived-text p {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 10px;
+}

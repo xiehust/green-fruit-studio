@@ -64,7 +64,7 @@ function Actions({ onDismiss, children }: { onDismiss?: () => void; children?: R
     <div className="actions">
       {children}
       {onDismiss && (
-        <Button size="small" variant="quiet" onClick={onDismiss}>
+        <Button unlocked size="small" variant="quiet" onClick={onDismiss}>
           知道了
         </Button>
       )}

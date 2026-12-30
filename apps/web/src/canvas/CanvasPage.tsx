@@ -34,6 +34,7 @@ import { Button, ButtonLink, IconButton } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { useConfirm } from '../ui/Dialog.tsx';
 import { EmptyState } from '../ui/EmptyState.tsx';
+import { useLocked } from '../ui/locked.ts';
 import { Notice } from '../ui/Notice.tsx';
 import { notify } from '../ui/Toast.tsx';
 import { Tooltip } from '../ui/Tooltip.tsx';
@@ -165,6 +166,7 @@ function Canvas({ loaded, url }: { loaded: EpisodeCanvas; url: string }) {
         {!isPanelOpen && (
           <div className="canvas-reopen">
             <IconButton
+              unlocked
               icon={PanelRightOpen}
               label="展开右边一栏"
               variant={undefined}
@@ -230,10 +232,12 @@ function useProgress(episodeId: string, loaded: EpisodeProgress): EpisodeProgres
 
 /** 改一个镜头在这一场里的先后：说清楚会影响什么，确认之后才改。 */
 function useMove({ episode }: EpisodeCanvas) {
+  const isLocked = useLocked(false);
   const confirm = useConfirm();
   const { run, problem } = useAction();
   const [blocked, setBlocked] = useState<BlockedPlan | null>(null);
   const move = async (shotId: string, to: number) => {
+    if (isLocked) return;
     const scene = episode.scenes.find(({ shots }) => shots.some(({ id }) => id === shotId));
     const plan = scene && planMove(scene.shots, shotId, to);
     setBlocked(plan?.kind === 'blocked' ? plan : null);
@@ -371,6 +375,7 @@ function Side({
           </Tooltip>
         )}
         <IconButton
+          unlocked
           icon={PanelRightClose}
           label="收起右边一栏"
           size="small"

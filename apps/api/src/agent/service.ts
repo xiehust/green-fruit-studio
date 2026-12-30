@@ -15,9 +15,10 @@ import {
 import type { FastifyInstance } from 'fastify';
 import { type Kysely, type Selectable, sql } from 'kysely';
 import { readOwner } from '../accounts.ts';
-import { ApiError } from '../errors.ts';
+import { ApiError, explainRefusal } from '../errors.ts';
 import { readAllowance } from './allowances.ts';
 import { yuan } from './approval-items.ts';
+import { isAboutArchived } from './archived.ts';
 import { callerOf } from './call.ts';
 import { cancelWaitingExports, describeStoppedExports, readStoppedExports } from './exports.ts';
 import { callAs } from './gate.ts';
@@ -53,6 +54,9 @@ const STOPPED =
   '主人在网页上让你停下了，这一步没有做。不要重试，也不要换别的办法做。已经做好的都还在，提交了的任务会照常做完。';
 const STOPPED_NEXT = '告诉主人你停在哪里，等他放开；这时你仍然可以读和回答问题。';
 const STOPPED_NOTE = '（主人让你停下了，现在只能看，不能改。已经提交的任务照常做完、照常扣费。）';
+/** 每个读的工具都写着下一步做什么，作品归档之后都做不了。写在最前面，不让它先去问主人，问完再被拒绝。 */
+const ARCHIVED_NOTE =
+  '（这部作品已归档，只能看，不能改，也不能生成。下面写的下一步都不要做，也不用问主人选哪个。他说要接着做，再用 save_work 取回来：archived 填 false，owner_words 填他的原话。）';
 /** 停下之后还会花多少，照实告诉主人。 */
 function describeUnfinished({ unsent, sent }: AgentUnfinished): string {
   if (unsent.jobs + sent.jobs === 0) return '你提的真实任务都有结果了，不会再花钱。';
@@ -175,7 +179,11 @@ export function createAgentService({
       try {
         const answer = await callAs(caller, () => tool.run(context, parsed.data));
         const isStopped = (await readControl(db)).stopped_at !== null;
-        return success(answer, isStopped);
+        const isArchived = await isAboutArchived(db, parsed.data);
+        return success(answer, [
+          ...(isStopped ? [STOPPED_NOTE] : []),
+          ...(isArchived ? [ARCHIVED_NOTE] : []),
+        ]);
       } catch (error) {
         return failure(explain(error));
       }
@@ -203,7 +211,7 @@ export function createAgentService({
             .executeTakeFirst();
           if (!added) throw new RepeatedError();
           const { activity, ...answer } = await tool.run(context, fields);
-          const result = success(answer, false);
+          const result = success(answer);
           if (!activity) {
             await db.deleteFrom('agent_activities').where('id', '=', callId).execute();
             return result;
@@ -226,8 +234,9 @@ export function createAgentService({
           return result;
         }),
       );
-    } catch (error) {
-      if (error instanceof RepeatedError) return readAnswer(db, callId);
+    } catch (thrown) {
+      if (thrown instanceof RepeatedError) return readAnswer(db, callId);
+      const error = explainRefusal(thrown);
       // 算到一半被停下的，等停好了再说：排着的导出取消了几份，要那时才知道。
       if (signal.aborted) await current.stopped.promise;
       const isStopped = error instanceof StoppedError || signal.aborted;
@@ -384,12 +393,12 @@ export function createAgentService({
   };
 }
 
-function success({ text, data, image }: ToolAnswer, isStopped: boolean): ToolResult {
-  const said = isStopped ? `${STOPPED_NOTE}\n${text}` : text;
+/** notes 是要先知道的，写在说明前面。 */
+function success({ text, data, image }: ToolAnswer, notes: readonly string[] = []): ToolResult {
   return {
     isError: false,
     content: [
-      { type: 'text', text: said },
+      { type: 'text', text: [...notes, text].filter(Boolean).join('\n') },
       ...toData(data),
       ...(image
         ? [{ type: 'image' as const, data: image.base64, mimeType: image.contentType }]
@@ -414,6 +423,9 @@ function explain(error: unknown): string {
   const { code, message, extra } = error;
   if (code === 'version_conflict') {
     return '这里刚在别处改过，多半是主人在网页上改的。重新读一遍最新的，再决定还要不要改';
+  }
+  if (code === 'work_archived') {
+    return '这部作品已归档，只能看，不能改，也不能生成。告诉主人；他说要接着做，再用 save_work 取回来（archived: false，填他的原话）';
   }
   if (!Array.isArray(extra.problems)) return message;
   const more = extra.problems.length - PROBLEMS_MAX;
@@ -442,11 +454,17 @@ async function readAnswer(db: Kysely<Database>, id: string): Promise<ToolResult>
   return answer ? JSON.parse(answer) : failure('这一步早就做过了，用读的工具看现在的样子');
 }
 
-/** 没有做成的也要列在那部作品里。参数里的作品可能不存在。 */
+/** 没有做成的也要列在那部作品里。参数里的作品可能不存在，也可能已经删掉了。 */
 async function findWorkId(db: Kysely<Database>, fields: object): Promise<string | null> {
   const workId = 'workId' in fields ? fields.workId : undefined;
   if (typeof workId !== 'string') return null;
-  const row = await db.selectFrom('works').select('id').where('id', '=', workId).executeTakeFirst();
+  const row = await db
+    .selectFrom('works')
+    .select('id')
+    .where('id', '=', workId)
+    // 删掉的只剩名字，不能再往上面记，记成没有作品的。
+    .where('deleted_at', 'is', null)
+    .executeTakeFirst();
   return row?.id ?? null;
 }
 

@@ -16,6 +16,7 @@ import { useState } from 'react';
 import { ago, useNow } from '../ago.ts';
 import { ApiFailure, api } from '../api.ts';
 import { LoadedView } from '../LoadedView.tsx';
+import { formatBytes } from '../money.ts';
 import { Problem } from '../Problems.tsx';
 import { clock } from '../preview/words.ts';
 import { RefreshProblem } from '../RefreshProblem.tsx';
@@ -54,11 +55,6 @@ export function ExportPanel(props: Props) {
 }
 
 const NAMES: Record<ExportKind, string> = { video: '导出 MP4', pack: '导出素材包' };
-
-const megabytes = (bytes: number) =>
-  bytes < 1024 ** 3
-    ? `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`
-    : `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 
 function Loaded({
   workId,
@@ -150,8 +146,8 @@ function Loaded({
         {lacking.map((kind) => (
           <p key={kind} className="hint warn">
             磁盘空间不够{NAMES[kind]}：做的时候最多要用{' '}
-            {megabytes(space.neededBytes[kind] + SPACE_RESERVE)}，现在只剩{' '}
-            {megabytes(space.freeBytes)}，还差 {megabytes(lackOf(kind))}。
+            {formatBytes(space.neededBytes[kind] + SPACE_RESERVE)}，现在只剩{' '}
+            {formatBytes(space.freeBytes)}，还差 {formatBytes(lackOf(kind))}。
           </p>
         ))}
         {problem && <Problem text={problem} />}
@@ -252,7 +248,7 @@ function ExportItem({
             <strong>{ago(createdAt, now)}</strong>{' '}
             <span className="muted">
               {clock(durationMs)}
-              {file && `，${megabytes(file.byteSize)}`}
+              {file && `，${formatBytes(file.byteSize)}`}
             </span>
           </p>
           {kind === 'pack' && <Badge>素材包</Badge>}
@@ -268,6 +264,7 @@ function ExportItem({
           )}
           {isActive ? (
             <Button
+              unlocked
               size="small"
               icon={X}
               disabled={item.isCancelling}

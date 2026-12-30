@@ -106,10 +106,11 @@ export const SPEECH_MODELS: SpeechModelOption[] = MINIMAX_SITES.map((site) => ({
   voices: MINIMAX_VOICES.filter(({ sites }) => sites.includes(site)).length,
 }));
 
-/** 有几个使用中的角色选了真的音色。 */
+/** 有几个使用中的角色选了真的音色，归档的作品不算。 */
 export async function countRealVoices(db: Kysely<Database>): Promise<number> {
   const { rows } = await sql<{ count: number }>`
     select count(*)::int as count from characters
+    join works on works.id = characters.work_id and works.archived_at is null
     where starts_with(voice_id, ${toVoiceId('')}) and disabled_at is null`.execute(db);
   return rows[0]?.count ?? 0;
 }

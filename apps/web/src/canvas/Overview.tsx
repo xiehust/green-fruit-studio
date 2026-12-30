@@ -26,6 +26,7 @@ import { STAGE_LOOKS } from '../stages.ts';
 import { Badge, type Tone } from '../ui/Badge.tsx';
 import { ButtonLink } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
+import { useLocked } from '../ui/locked.ts';
 import type { FillQuote } from './prices.ts';
 import { secondStepOf } from './second-step.ts';
 import { countStates, describeRest, type Target } from './state.ts';
@@ -72,6 +73,8 @@ export function Overview({
   const { shots } = progress;
   const steps = nextSteps(canvas, shots, quote);
   const counts = countStates(shots);
+  // 作品归档了，没有下一步可做。
+  const isLocked = useLocked(false);
   return (
     <>
       {progress.budgetLimitCents === null && (
@@ -100,45 +103,47 @@ export function Overview({
           <span className="muted">。出图、拆剧本和已删除镜头的花费在作品的“生成记录”里</span>
         </p>
       </section>
-      <section className="inspector-section" aria-label="下一步">
-        {steps.length === 0 ? (
-          <>
-            <h3>下一步</h3>
-            <p>{describeRest(shots)}</p>
-          </>
-        ) : (
-          <div className="canvas-steps">
-            {steps.map((step, index) => (
-              <Fragment key={step.key}>
-                {index === 0 && <h3>下一步</h3>}
-                {index === 1 && <h3>还有</h3>}
-                <Step
-                  step={step}
-                  isFirst={index === 0}
-                  onDo={() => {
-                    if (step.fills) onFill('episode');
-                    else if (step.path) onAttend(step.path);
-                    else onSelect(step.target, step.expands);
-                  }}
-                />
-              </Fragment>
-            ))}
-          </div>
-        )}
-        <ButtonLink to={episodeShotsPath(episode.id)} icon={Clapperboard} size="small">
-          新建、删除场和镜头
-        </ButtonLink>
-        {canvas.script && (
-          <ButtonLink
-            to={comparePath(episode.work.id, episode.id)}
-            state={IMPORTING}
-            icon={FileUp}
-            size="small"
-          >
-            换剧本
+      {!isLocked && (
+        <section className="inspector-section" aria-label="下一步">
+          {steps.length === 0 ? (
+            <>
+              <h3>下一步</h3>
+              <p>{describeRest(shots)}</p>
+            </>
+          ) : (
+            <div className="canvas-steps">
+              {steps.map((step, index) => (
+                <Fragment key={step.key}>
+                  {index === 0 && <h3>下一步</h3>}
+                  {index === 1 && <h3>还有</h3>}
+                  <Step
+                    step={step}
+                    isFirst={index === 0}
+                    onDo={() => {
+                      if (step.fills) onFill('episode');
+                      else if (step.path) onAttend(step.path);
+                      else onSelect(step.target, step.expands);
+                    }}
+                  />
+                </Fragment>
+              ))}
+            </div>
+          )}
+          <ButtonLink to={episodeShotsPath(episode.id)} icon={Clapperboard} size="small">
+            新建、删除场和镜头
           </ButtonLink>
-        )}
-      </section>
+          {canvas.script && (
+            <ButtonLink
+              to={comparePath(episode.work.id, episode.id)}
+              state={IMPORTING}
+              icon={FileUp}
+              size="small"
+            >
+              换剧本
+            </ButtonLink>
+          )}
+        </section>
+      )}
     </>
   );
 }

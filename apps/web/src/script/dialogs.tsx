@@ -183,7 +183,9 @@ function Gone({
         )}
       </Notice>
       <div className="dialog-actions">
-        <Button onClick={onClose}>知道了</Button>
+        <Button unlocked onClick={onClose}>
+          知道了
+        </Button>
       </div>
     </div>
   );
@@ -257,7 +259,9 @@ function DialogForm({
       {edits?.clashes}
       <Failure problem={problem} onResend={onResend} onSolved={() => setProblem('')} />
       <div className="dialog-actions">
-        <Button onClick={onClose}>取消</Button>
+        <Button unlocked onClick={onClose}>
+          取消
+        </Button>
         <Button type="submit" variant="primary" disabled={disabled}>
           {submit}
         </Button>
@@ -306,7 +310,9 @@ function SplitForm({
       <div className="modal-body">
         <p>这个镜头只对应一小句原文，没有地方可以拆开。</p>
         <div className="dialog-actions">
-          <Button onClick={onClose}>知道了</Button>
+          <Button unlocked onClick={onClose}>
+            知道了
+          </Button>
         </div>
       </div>
     );

@@ -115,6 +115,7 @@ export function ShotList() {
           <span className="shot-list-title">{title}</span>
         )}
         <Button
+          unlocked
           size="small"
           icon={ListFilter}
           aria-pressed={onlyTodo}

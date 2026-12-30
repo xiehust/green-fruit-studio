@@ -32,6 +32,8 @@ export interface Home {
     unpriced: number;
   };
   workerRunning: boolean;
+  /** 归档了几部。归档的不在上面任何一处，只有本月花费照样算在内。 */
+  archived: number;
 }
 
 /** monthStart 是主人那里这个月开始的时刻，由界面给出，因为服务器不知道主人在哪个时区。 */

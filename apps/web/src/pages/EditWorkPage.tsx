@@ -6,16 +6,21 @@ import {
   type VideoModelOption,
   type Work,
 } from '@green-fruit/shared';
+import { Archive } from 'lucide-react';
 import { useEffect } from 'react';
 import { useParams } from 'react-router';
 import { api } from '../api.ts';
+import { archiveWorks } from '../archive/actions.ts';
 import { budgetToInput, formatBudget, parseBudget } from '../budget.ts';
 import { VideoDefaults } from '../generate/VideoDefaults.tsx';
 import { LoadedView } from '../LoadedView.tsx';
+import { Problem } from '../Problems.tsx';
 import { RefreshProblem } from '../RefreshProblem.tsx';
 import { SaveSection } from '../SaveSection.tsx';
 import { Page } from '../shell/Page.tsx';
+import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
+import { useAction } from '../useAction.ts';
 import { changesInWork, useKeepFresh } from '../useKeepFresh.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
@@ -102,7 +107,7 @@ function WorkEditor({ loaded, models }: { loaded: Work; models: VideoModelOption
     <Page title={editor.saved.name}>
       <WorkTabs workId={loaded.id} />
       <RefreshProblem problem={problem} refresh={refresh} />
-      {editor.saved.budgetLimitCents === null && (
+      {editor.saved.budgetLimitCents === null && editor.saved.archivedAt === null && (
         <Notice tone="warning">
           <p>
             还没有设置预算上限。现在可以先写内容，但要设置之后才能生成配音和视频。请在下面的“预算上限”里填写。
@@ -135,6 +140,30 @@ function WorkEditor({ loaded, models }: { loaded: Work; models: VideoModelOption
         />
         <SaveSection editor={editor} describe={(work) => describe(work, models)} />
       </form>
+      {editor.saved.archivedAt === null && <ArchiveSection workId={loaded.id} />}
     </Page>
+  );
+}
+
+/** 不做了的归档。随时能取回来，所以点了就归档，不再问。归档之后上面那一条写着还有什么没完，也在那里取回来。 */
+function ArchiveSection({ workId }: { workId: string }) {
+  const { run, busy, problem } = useAction();
+  return (
+    <section className="panel form" aria-label="归档">
+      <h2>归档</h2>
+      <p className="muted">
+        不做了就归档：首页不再出现，内容都留着，只能看不能改，随时能取回来。要删除，先归档。
+      </p>
+      <Problem text={problem} />
+      <div className="actions">
+        <Button
+          icon={Archive}
+          disabled={busy}
+          onClick={() => void run('归档', () => archiveWorks([workId]))}
+        >
+          归档这部作品
+        </Button>
+      </div>
+    </section>
   );
 }

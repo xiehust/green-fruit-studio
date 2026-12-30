@@ -37,6 +37,15 @@ async function signedIn(home: Home) {
   await browser.signIn();
   return settingsClient(browser as unknown as Parameters<typeof settingsClient>[0]);
 }
+/** 留下一部归档了的，和一部删掉了、只剩名字的。 */
+async function leaveArchivedAndDeleted(me: ReturnType<typeof settingsClient>) {
+  const [archived, deleted] = [await me.newWork(), await me.newWork()];
+  await me.post('/api/works/archive', { workIds: [archived.id, deleted.id] });
+  const response = await me.send('POST', `/api/works/${deleted.id}/deletion`, {
+    body: { name: deleted.name },
+  });
+  if (response.statusCode !== 204) throw new Error(response.body);
+}
 const backupIn = (output: string) => /^ {2}(\/.+)$/m.exec(output)?.[1] ?? '';
 
 test.concurrent('备份再恢复：每一行、每个文件都和备份时一样，之后做的挪到一边，不删', async ({
@@ -47,6 +56,7 @@ test.concurrent('备份再恢复：每一行、每个文件都和备份时一样
   await gfsOk(home.root, ['start']);
   const me = await signedIn(home);
   await me.newReadyShot({ texts: ['走吧。'] });
+  await leaveArchivedAndDeleted(me);
   const before = { tables: await tablesOf(home), files: await filesOf(home) };
   const secrets = readFileSync(home.secrets, 'utf8');
   expect(Object.keys(before.files).length).toBeGreaterThan(3);
@@ -60,7 +70,7 @@ test.concurrent('备份再恢复：每一行、每个文件都和备份时一样
   for (const path of [backup, join(backup, 'secrets.json'), join(backup, 'db/PG_VERSION')]) {
     expect(statSync(path).mode & 0o077, path).toBe(0);
   }
-  expect(await gfsOk(home.root, ['restore'])).toContain(`1 部作品  自己做的  ${backup}`);
+  expect(await gfsOk(home.root, ['restore'])).toContain(`2 部作品  自己做的  ${backup}`);
 
   await me.newReadyShot();
   await gfsOk(home.root, ['password'], { input: 'a later long password\n' });

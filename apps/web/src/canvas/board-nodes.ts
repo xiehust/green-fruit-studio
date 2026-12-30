@@ -97,6 +97,7 @@ export function buildNodes({
   drag,
   playingShotId,
   quotes,
+  isLocked,
 }: {
   canvas: EpisodeCanvas;
   progress: EpisodeProgress;
@@ -105,6 +106,8 @@ export function buildNodes({
   drag: { shotId: string; position: { x: number; y: number } } | null;
   playingShotId: string | null;
   quotes: FillQuotes;
+  /** 作品归档了，不能挪。 */
+  isLocked: boolean;
 }): BoardNode[] {
   const { episode, references, script } = canvas;
   const { scenes } = episode;
@@ -210,7 +213,7 @@ export function buildNodes({
         type: 'shot',
         className: `node-shot ${tone ?? ''} ${isSelected ? 'selected' : ''}`,
         // 只有一个镜头时没有地方可挪。
-        draggable: shots.length > 1,
+        draggable: shots.length > 1 && !isLocked,
         extent: [
           [placed.box.x, placed.box.y],
           [placed.box.x + placed.box.width, placed.box.y + placed.box.height],

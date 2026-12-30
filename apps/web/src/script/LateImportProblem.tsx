@@ -49,7 +49,7 @@ export function LateImportProblem() {
       <Notice tone="error">
         <p>{text}</p>
         <div className="actions">
-          <Button size="small" variant="quiet" onClick={clearLateImport}>
+          <Button unlocked size="small" variant="quiet" onClick={clearLateImport}>
             知道了
           </Button>
         </div>

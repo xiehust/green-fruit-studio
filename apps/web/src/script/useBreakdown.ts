@@ -1,10 +1,13 @@
 import type { Breakdown } from '@green-fruit/shared';
 import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useLocked } from '../ui/locked.ts';
 import { useUnsaved } from '../unsaved.tsx';
 import { BreakdownEditing } from './breakdown-editing.ts';
 
 /** 修改一份拆分稿。onGone：它读不到了，页面要重新读取。 */
 export function useBreakdown(loaded: Breakdown, onGone: () => void) {
+  // 作品归档了，和确认过的一样只能看。
+  const isLocked = useLocked(false);
   const [editing] = useState(() => new BreakdownEditing(loaded));
   const state = useSyncExternalStore(editing.subscribe, editing.getState);
   const { gone, queue, lost, saved } = state;
@@ -19,7 +22,7 @@ export function useBreakdown(loaded: Breakdown, onGone: () => void) {
   return {
     ...state,
     source,
-    readOnly: saved.confirmed !== null,
+    readOnly: saved.confirmed !== null || isLocked,
     isReverting,
     canUndo,
     canRedo,

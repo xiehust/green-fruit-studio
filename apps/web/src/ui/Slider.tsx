@@ -1,5 +1,6 @@
 import { Slider as Base } from '@base-ui/react/slider';
 import { classes } from './classes.ts';
+import { type Unlockable, useLocked } from './locked.ts';
 
 /** 横着拖的一条，例如音量。不写范围时从 0 到 1，左右键每次 5%。 */
 export function Slider({
@@ -11,7 +12,8 @@ export function Slider({
   step = 0.05,
   format = (current) => `${Math.round(current * 100)}%`,
   disabled = false,
-}: {
+  unlocked,
+}: Unlockable & {
   label: string;
   value: number;
   onChange: (value: number) => void;
@@ -23,6 +25,7 @@ export function Slider({
   format?: (value: number) => string;
   disabled?: boolean;
 }) {
+  const isLocked = useLocked(unlocked);
   return (
     <Base.Root
       className={classes('slider', className)}
@@ -30,7 +33,7 @@ export function Slider({
       min={0}
       max={max}
       step={step}
-      disabled={disabled}
+      disabled={disabled || isLocked}
       onValueChange={(next) => onChange(next)}
     >
       <Base.Control className="slider-control">

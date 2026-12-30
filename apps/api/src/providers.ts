@@ -43,6 +43,7 @@ export async function readModelSettings(
   const works = await db
     .selectFrom('works')
     .select(['id', 'name', 'video_model as videoModel', 'video_mode as videoMode'])
+    .where('archived_at', 'is', null)
     .orderBy('updated_at', 'desc')
     .execute();
   const minimax = providers.find(({ protocol }) => protocol === 'minimax');

@@ -39,7 +39,7 @@ export function LoadFailure({
       <Notice tone="error">
         <p>读取失败：{failure.message}</p>
         <div className="actions">
-          <Button size="small" icon={RotateCw} onClick={reload}>
+          <Button unlocked size="small" icon={RotateCw} onClick={reload}>
             重试
           </Button>
         </div>

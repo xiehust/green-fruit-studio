@@ -240,7 +240,7 @@ export function ShotForm({
         <Button type="submit" variant="primary" size="small">
           改好了
         </Button>
-        <Button size="small" variant="quiet" onClick={onClose}>
+        <Button unlocked size="small" variant="quiet" onClick={onClose}>
           取消
         </Button>
         {shot.lines.length > 0 && (

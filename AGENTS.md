@@ -95,6 +95,12 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 后台只画正在用的那一版的视频，换掉了就停。
 - 界面读取数据用 `useLoad` 和 `LoadedView`，分开显示“没有数据”和“读取失败”，读取失败时不显示表单。
 - 属于某部作品的表都带 `work_id`，并放进外键：`foreign key (work_id, xxx_id)`，由数据库拒绝跨作品引用。照着 `0002_characters_and_locations.ts` 写。
+- 归档和删除作品（[ADR 0029](docs/adr/0029-archived-works-are-guarded-by-the-database.md)）：
+  - 归档的不能改，由数据库在一处拦（迁移 0032 的 `guard_work`），接口里不用另外判断，`errors.ts` 统一回答 `work_archived`。加了属于作品的表，在自己的迁移里调用 `guard_work`；归档之后照样要写的，例如后台收回结果，写明是哪一种写，整张表都能写的再写进 `packages/db/src/archive.ts`。加了写的接口，在 `archive-writes.test.ts` 里写一个平常会成功的请求，或者写明为什么不用拦。
+  - 列全部作品、跨作品加总或者提醒的地方，都要去掉归档的（`works.archived_at is null`）；花过的钱照算，用 `home.ts` 的 `costs`，它连删掉的作品也算在内。
+  - 后台不交归档的作品里还在排队的，收回结果不受影响。加了新的一种“等着交”，也要这样。
+  - 网页上，归档的作品里 `ui/` 的按钮、输入框和菜单默认都不能用（`ui/locked.ts`）。只看不改的，例如播放、展开和重新读取，写 `unlocked`；不用 `ui/` 的，和拖动、快捷键，自己用 `useLocked`。`e2e/archive.test.ts` 会把每一页能点的都点一遍，看有没有发出写请求。
+  - 删除在 `deletion.ts`，有哪些表问数据库，加了表不用改它。会引用别的作品的文件、或者全部作品共用的内容，要在那里留下来。别处不能设 `studio.deleting`。迁移里可以照常改归档的作品，`migrate.ts` 写明了是在升级。删除的接口只登记在网页那一份，不要挪进 `addRoutes`。
 - `version` 和 `saveId` 只管文字。参考图每次更换都是新的编号，换图时用 `replaces`、定稿时用 `imageIds` 核对，不改 `version`，所以换图不会和正在编辑的文字冲突。生成段另选的视频模型也一样，用 `replaces` 核对。
 - 镜头和场记录的是造型和地点的编号，生成时只读它们的当前定稿（`readSegmentSnapshot`），不读正在改的内容；生成任务和候选记录用到的那一版 `approved_references`。定稿写入后，数据库拒绝修改和删除。撤回另外记在 `withdrawn_approvals`，所以要“现在的定稿”时读 `standing_approvals`，不直接读 `approved_references`；用它生成过的不能撤回。
 - 集、场、镜头的 `id` 和镜头的 `number` 永久不变，先后只存在 `position` 里，用 `ordering.ts` 改，不动 `version`。引用它们时不要用位置。

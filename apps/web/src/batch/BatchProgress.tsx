@@ -118,7 +118,13 @@ export function CancelBatch({
       )}
       {queued > 0 && (
         <div className="actions">
-          <Button size="small" icon={CircleX} disabled={busy} onClick={() => void cancel()}>
+          <Button
+            unlocked
+            size="small"
+            icon={CircleX}
+            disabled={busy}
+            onClick={() => void cancel()}
+          >
             取消还在排队的 {queued} 个
           </Button>
         </div>

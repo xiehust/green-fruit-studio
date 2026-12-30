@@ -15,6 +15,7 @@ import { SaveSection } from '../SaveSection.tsx';
 import { Button } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { TextArea } from '../ui/Field.tsx';
+import { useLocked } from '../ui/locked.ts';
 import { Notice } from '../ui/Notice.tsx';
 import { useShot } from './ShotProvider.tsx';
 
@@ -199,6 +200,7 @@ function Person({
 }) {
   const start = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const { name, place, isBack, facing } = spot;
+  const isLocked = useLocked(false);
   const turn = () => {
     const at = BLOCKING_FACINGS.indexOf(facing);
     onChange({ facing: BLOCKING_FACINGS[(at + 1) % BLOCKING_FACINGS.length] ?? facing });
@@ -231,6 +233,7 @@ function Person({
     <button
       type="button"
       role="slider"
+      disabled={isLocked}
       className={classes('blocking-person', isBack && 'back', isGuess && 'guess')}
       style={{ left: `calc(${xOf(place)}% + ${shift * 12}px)` }}
       aria-label={`${name}的位置`}

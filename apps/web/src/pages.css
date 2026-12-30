@@ -2624,3 +2624,141 @@ code {
   background: var(--bg-card);
   border-radius: 9px;
 }
+
+/* 归档 */
+.archived-link {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  align-self: center;
+  font-size: var(--size-small);
+}
+
+/* 往下滚时停在最上面，盖住下面的卡片。 */
+.works-sticky {
+  position: sticky;
+  top: 12px;
+  z-index: 3;
+  display: grid;
+  gap: 10px;
+}
+
+.works-sticky:empty {
+  display: none;
+}
+
+.works-picking {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--accent-line);
+  border-radius: var(--radius-panel);
+}
+
+.works-picking-end {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+/* 正在选的时候，整张卡片都是勾选框。 */
+label.work-name {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  cursor: pointer;
+}
+
+label.work-name input {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+
+.work.picked {
+  border-color: var(--accent-text);
+  box-shadow: 0 0 0 1px var(--accent-text);
+}
+
+.work:has(input:focus-visible) {
+  outline: 2px solid var(--accent-text);
+  outline-offset: 2px;
+}
+
+.just-archived {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.just-archived p {
+  flex: 1;
+}
+
+.archived-works {
+  display: grid;
+  gap: 10px;
+  padding: 0;
+  list-style: none;
+}
+
+.archived-work {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 10px 14px 10px 10px;
+  background: var(--bg-panel);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-panel);
+}
+
+.archived-cover {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 112px;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  color: var(--text-3);
+  background: var(--bg-card);
+  border-radius: var(--radius-small);
+}
+
+.archived-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.archived-text {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.archived-work .archived-text .muted,
+.archived-work .archived-text .tone-warn {
+  font-size: var(--size-small);
+}
+
+.delete-work {
+  display: grid;
+  gap: 14px;
+}
+
+.delete-work ul {
+  display: grid;
+  gap: 6px;
+  padding-left: 20px;
+}
+
+.cut-name {
+  overflow-wrap: anywhere;
+}

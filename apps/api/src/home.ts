@@ -45,7 +45,7 @@ const TODOS_SHOWN = 6;
 const ACTIVE_SHOWN = 5;
 
 /**
- * 首页的全部内容。查询的次数和作品多少无关；镜头做到哪一步，和集的页面用同一套规则算。
+ * 首页的全部内容，归档的都不算。查询的次数和作品多少无关；镜头做到哪一步，和集的页面用同一套规则算。
  * 要在 readConsistently 里调用，各处的数字才对得上。
  */
 export async function readHome(
@@ -56,6 +56,7 @@ export async function readHome(
   const rows = await db
     .selectFrom('works')
     .select(['id', 'name', 'aspect_ratio', 'style_type'])
+    .where('archived_at', 'is', null)
     .execute();
   const changedAt = await readChangedAt(db);
   const timeOf = (id: string) => changedAt.get(id)?.getTime() ?? 0;
@@ -121,6 +122,7 @@ export async function readHome(
     active: toActive(unfinished, names),
     month: await readMonth(db, monthStart),
     workerRunning: await isWorkerRunning(db),
+    archived: await countArchived(db),
   };
 
   async function readLatest(row: EpisodeRow): Promise<LatestEpisode | null> {
@@ -141,7 +143,17 @@ export async function readHome(
   }
 }
 
-const noSpending = (): SpendingByMode => ({ simulated: noCost(), real: noCost() });
+async function countArchived(db: Kysely<Database>): Promise<number> {
+  const { count } = await db
+    .selectFrom('works')
+    .select(sql<number>`count(*)::int`.as('count'))
+    .where('archived_at', 'is not', null)
+    .where('deleted_at', 'is', null)
+    .executeTakeFirstOrThrow();
+  return count;
+}
+
+export const noSpending = (): SpendingByMode => ({ simulated: noCost(), real: noCost() });
 const noCost = (): Spending => ({ reservedCents: 0, settledCents: 0 });
 
 interface EpisodeRow {
@@ -225,6 +237,7 @@ async function readEpisodes(db: Kysely<Database>): Promise<EpisodeRow[]> {
       row_number() over (partition by episodes.work_id order by episodes.position)::int as "order",
       latest.at as changed_at
     from episodes
+    join works on works.id = episodes.work_id and works.archived_at is null
     join (select episode_id, max(at) as at from changes group by episode_id) as latest
       on latest.episode_id = episodes.id
     order by episodes.work_id, episodes.position`.execute(db);
@@ -236,8 +249,10 @@ const readShots = (db: Kysely<Database>): Promise<ShotRow[]> =>
   db
     .selectFrom('shots')
     .innerJoin('scenes', 'scenes.id', 'shots.scene_id')
+    .innerJoin('works', 'works.id', 'shots.work_id')
     .select(['shots.id', 'shots.number', 'shots.segment_id', 'shots.duration_ms'])
     .select('scenes.episode_id')
+    .where('works.archived_at', 'is', null)
     .orderBy('scenes.episode_id')
     .orderBy('scenes.position')
     .orderBy('shots.position')
@@ -252,8 +267,10 @@ async function readStagesOfAll(
   const listed = await listFailures(db);
   const rows = await db
     .selectFrom('jobs')
+    .innerJoin('works', 'works.id', 'jobs.work_id')
     .select('segment_id')
     .distinct()
+    .where('works.archived_at', 'is', null)
     .where('kind', '=', 'video')
     .where('status', '=', 'succeeded')
     .where('segment_id', 'is not', null)
@@ -270,9 +287,24 @@ async function readStagesOfAll(
   };
 }
 
-async function readSpendingByWork(db: Kysely<Database>): Promise<Map<string, SpendingByMode>> {
-  const rows = await db
+/** 每一笔花费，包括已经删掉的作品的。 */
+const costs = (db: Kysely<Database>) =>
+  db
     .selectFrom('jobs')
+    .select(['work_id', 'kind', 'simulated', 'cost_state', 'cost_cents', 'created_at'])
+    .unionAll(
+      db
+        .selectFrom('deleted_costs')
+        .select(['work_id', 'kind', 'simulated', sql<'settled'>`'settled'`.as('cost_state')])
+        .select(['cents as cost_cents', 'created_at']),
+    )
+    .as('cost');
+
+export async function readSpendingByWork(
+  db: Kysely<Database>,
+): Promise<Map<string, SpendingByMode>> {
+  const rows = await db
+    .selectFrom(costs(db))
     .select([
       'work_id',
       'simulated',
@@ -297,7 +329,7 @@ function addCost(spending: Spending, state: string, cents: number) {
 
 async function readMonth(db: Kysely<Database>, monthStart: Date): Promise<Home['month']> {
   const rows = await db
-    .selectFrom('jobs')
+    .selectFrom(costs(db))
     .select(['kind', 'simulated', 'cost_state', sql<number>`sum(cost_cents)::float8`.as('cents')])
     .where('created_at', '>=', monthStart)
     .groupBy(['kind', 'simulated', 'cost_state'])
@@ -320,7 +352,13 @@ async function readMonth(db: Kysely<Database>, monthStart: Date): Promise<Home['
     .where('created_at', '>=', monthStart)
     .where(sql`input->>'price'`, 'is', null)
     .executeTakeFirstOrThrow();
-  const month = { simulated: byKind(), real: byKind(), unpriced };
+  const deleted = await db
+    .selectFrom('deleted_costs')
+    .select(sql<number>`count(*)::int`.as('unpriced'))
+    .where('unpriced', '=', true)
+    .where('created_at', '>=', monthStart)
+    .executeTakeFirstOrThrow();
+  const month = { simulated: byKind(), real: byKind(), unpriced: unpriced + deleted.unpriced };
   for (const { kind, simulated, cost_state, cents } of rows) {
     addCost((simulated ? month.simulated : month.real)[kind], cost_state, cents);
   }
@@ -328,7 +366,7 @@ async function readMonth(db: Kysely<Database>, monthStart: Date): Promise<Home['
 }
 
 /** 每部作品最近定稿的地点全景。 */
-async function readCovers(db: Kysely<Database>): Promise<Map<string, string>> {
+export async function readCovers(db: Kysely<Database>): Promise<Map<string, string>> {
   const rows = await db
     .selectFrom('approved_reference_images as image')
     .innerJoin('standing_approvals as approved', 'approved.id', 'image.approved_id')
@@ -349,6 +387,16 @@ async function readUnfinished(db: Kysely<Database>) {
     .select('stall')
     .select('confirm_reasons')
     .where('status', 'in', [...ACTIVE_STATUSES, ...ATTENTION_STATUSES])
+    .where(({ not, exists, selectFrom }) =>
+      not(
+        exists(
+          selectFrom('works')
+            .select('works.id')
+            .whereRef('works.id', '=', 'jobs.work_id')
+            .where('works.archived_at', 'is not', null),
+        ),
+      ),
+    )
     .orderBy('created_at', 'desc')
     .orderBy('id', 'desc')
     .execute();

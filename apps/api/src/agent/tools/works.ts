@@ -1,13 +1,17 @@
 import {
   type Allowance,
-  ASPECT_RATIO_LABELS,
+  type Archived,
+  type ArchivedWorks,
   ASPECT_RATIOS,
   agentTargetSchema,
+  describeRestored,
+  describeUnsettled,
   type Home,
   type HomeTodo,
+  isLongArchived,
   newWorkInputSchema,
+  type Restored,
   type Shot,
-  STYLE_TYPE_LABELS,
   STYLE_TYPES,
   spentCents,
   type Viewing,
@@ -16,6 +20,7 @@ import {
 } from '@green-fruit/shared';
 import { z } from 'zod';
 import { ApiError } from '../../errors.ts';
+import type { Call } from '../call.ts';
 import { edit } from './edit.ts';
 import {
   cut,
@@ -57,7 +62,7 @@ const WORK_LABELS = {
 const fields = newWorkInputSchema.shape;
 
 const TARGETS =
-  '打开哪里，page 和要填的编号。work（workId）：作品设置，填预算也在这里；script（workId、scriptEpisodeId）：剧本页；settings（workId）：全部角色和地点；character、look、location（id）：其中一个；episode（episodeId，可以加 shotId）：一集的画布；shot（shotId）：分镜页；previz（shotId）：它的白模；final（episodeId）：成片页，看和下载；jobs（workId）：生成记录；approval（id）：等他批准的一份';
+  '打开哪里和要填的编号。work（workId）：作品设置，填预算；script（workId、scriptEpisodeId）：剧本页；settings（workId）：角色和地点；character、look、location（id）：其中一个；episode（episodeId，可加 shotId）：画布；shot（shotId）：分镜页；previz（shotId）：它的白模；final（episodeId）：成片页；jobs（workId）：生成记录；approval（id）：等他批准的一份';
 
 /** 剧本页看的是哪一集剧本，只写在地址里。 */
 function describeViewing(viewing: Viewing | null) {
@@ -70,7 +75,7 @@ export const workTools: Tool[] = [
     name: 'studio_status',
     title: '看现在的情况',
     description:
-      '每次开始做事之前先调用。告诉你主人正在网页上看哪里（主人说“这个镜头”“这一集”时就是指它）、有什么等着处理、主人刚把你做的哪几步改了回去，以及有没有让你停下。',
+      '每次做事之前先调用。告诉你主人正在网页上看哪里（他说“这个镜头”“这一集”就是指它）、有什么等着处理、他刚把你做的哪几步改了回去、有没有让你停下。',
     input: z.strictObject({}),
     run: async ({ call, readViewing, recentlyUndone }) => {
       const now = new Date();
@@ -88,7 +93,7 @@ export const workTools: Tool[] = [
       const undone = await recentlyUndone();
       const next =
         home.works.length === 0
-          ? '还没有作品。问主人想做什么，再用 save_work 新建一部。'
+          ? `${home.archived > 0 ? '作品都归档了，用 list_works 看是哪几部' : '还没有作品'}。问主人想做什么，再用 save_work 新建一部。`
           : '用 list_works 找到要做的作品，或者直接用主人正在看的那一部，再用 read_work 看它做到哪里。';
       const back =
         undone.length > 0 ? '主人把你做的几步改了回去，见 undoneByOwner，不要照原样再做一次。' : '';
@@ -112,6 +117,7 @@ export const workTools: Tool[] = [
     input: z.strictObject({ from: fromSchema }),
     run: async ({ call }, { from }) => {
       const works = await call<Work[]>('GET', '/api/works');
+      const { works: archived } = await call<ArchivedWorks>('GET', '/api/works/archived');
       const { items, next } = pageOf(
         works.map(({ id, name, updatedAt }) => ({ workId: id, name, updatedAt })),
         from,
@@ -119,9 +125,22 @@ export const workTools: Tool[] = [
       return {
         text:
           works.length === 0
-            ? '还没有作品，用 save_work 新建。'
+            ? `${archived.length > 0 ? '作品都归档了' : '还没有作品'}，要做新的就用 save_work 新建。`
             : '用 read_work 看其中一部的详细情况。',
-        data: { total: works.length, works: items, next },
+        data: {
+          total: works.length,
+          works: items,
+          next,
+          ...(archived.length > 0
+            ? {
+                archived: pageOf(
+                  archived.map(({ id, name }) => ({ workId: id, name })),
+                  1,
+                  2000,
+                ).items,
+              }
+            : {}),
+        },
       };
     },
   }),
@@ -130,7 +149,7 @@ export const workTools: Tool[] = [
     name: 'read_work',
     title: '看一部作品',
     description:
-      '看一部作品的画风、预算、剧本里每一集拆到哪一步、已经建好的集。改作品之前也要先读，拿到 version。',
+      '看一部作品的画风、预算、剧本每一集拆到哪一步、建好的集。改作品之前先读，拿到 version。',
     input: z.strictObject({ workId: z.uuid() }),
     run: async ({ call }, { workId }) => {
       const work = await call<Work>('GET', `/api/works/${workId}`);
@@ -149,11 +168,17 @@ export const workTools: Tool[] = [
           episodeId,
         })),
       ];
-      const next = nextStepOf(summary);
+      const noBudget =
+        limitCents === null
+          ? '还没有预算上限，不能生成画面；要填时用 show_owner 带主人去作品设置，你不能填。'
+          : '';
       return {
-        text: `${next}${limitCents === null ? '还没有预算上限，不能生成画面；要填时用 show_owner 带主人去作品设置，你不能填。' : ''}`,
+        text: summary.archived
+          ? describeArchived(summary.archived)
+          : `${nextStepOf(summary)}${noBudget}`,
         data: {
           workId,
+          ...(summary.archived ? { archivedAt: summary.archived.at } : {}),
           name: work.name,
           aspectRatio: work.aspectRatio,
           styleType: work.styleType,
@@ -191,33 +216,30 @@ export const workTools: Tool[] = [
     name: 'save_work',
     title: '新建或修改作品',
     description:
-      '不填 workId 是新建，要先问清楚名称、横屏还是竖屏（建好后不能改）、动漫还是真人。填了 workId 是修改，version 用 read_work 读到的，只填要改的。预算上限和真实的视频模型只能由主人在网页上设。',
+      '不填 workId 是新建，先问清名称、横屏还是竖屏（建好后不能改）、动漫还是真人。填了是修改，version 用 read_work 读，只填要改的。预算上限和真实的视频模型只能由主人在网页上设。归档只填 archived。删除只能由主人自己在网页的“已归档”里做。',
     input: z.strictObject({
       workId: z.uuid().optional(),
       version: z.int().positive().optional().describe('修改时必填'),
       name: fields.name.optional(),
-      aspectRatio: z
-        .enum(ASPECT_RATIOS)
-        .optional()
-        .describe(
-          `新建时必填：${Object.entries(ASPECT_RATIO_LABELS)
-            .map(([value, label]) => `${value}（${label}）`)
-            .join('、')}`,
-        ),
-      styleType: z
-        .enum(STYLE_TYPES)
-        .optional()
-        .describe(
-          `新建时必填：${Object.entries(STYLE_TYPE_LABELS)
-            .map(([value, label]) => `${value}（${label}）`)
-            .join('、')}`,
-        ),
+      aspectRatio: z.enum(ASPECT_RATIOS).optional().describe('新建时必填，9:16 是竖屏'),
+      styleType: z.enum(STYLE_TYPES).optional().describe('新建时必填，realistic 是真人'),
       styleDescription: fields.styleDescription
         .optional()
-        .describe('整部作品统一的画风，例如“二维赛璐璐，线条干净，低饱和的夜景”'),
+        .describe('整部作品统一的画风，例如“二维赛璐璐，低饱和的夜景”'),
+      archived: z
+        .boolean()
+        .optional()
+        .describe('true 归档，false 取回来；主人说过才行，必填 owner_words'),
     }),
     destructive: true,
-    run: async ({ call }, { workId, version, aspectRatio, ...changes }) => {
+    run: async ({ call, quote }, { workId, version, aspectRatio, archived, ...changes }) => {
+      if (archived !== undefined) {
+        if (!workId || aspectRatio || Object.values(changes).some((one) => one !== undefined)) {
+          const message = '归档和取回来要单独做：只填 workId、archived 和 owner_words';
+          throw new ApiError(400, 'invalid_input', message);
+        }
+        return changeArchived(call, { workId, archived, quote });
+      }
       if (!workId) {
         const { name, styleType, styleDescription = '' } = changes;
         if (!name || !aspectRatio || !styleType) {
@@ -257,8 +279,7 @@ export const workTools: Tool[] = [
   writeTool({
     name: 'show_owner',
     title: '带主人去看',
-    description:
-      '主人的网页上弹出一条“去看”，点了才会打开，不会替主人换页。要主人看候选、填预算、在网页上确认时用。',
+    description: '主人的网页上弹出一条“去看”，他点了才打开。要他看候选、填预算、在网页上确认时用。',
     input: z.strictObject({
       target: agentTargetSchema,
       message: z.string().trim().min(1).max(100).describe('一句话说明请主人看什么'),
@@ -295,6 +316,40 @@ export const workTools: Tool[] = [
   }),
 ];
 
+/** 归档，或者取回来。都能改回去，但是会影响主人看到什么、还交不交，所以要他说过。 */
+async function changeArchived(
+  call: Call,
+  { workId, archived, quote }: { workId: string; archived: boolean; quote: string },
+) {
+  if (!/[\p{L}\p{N}]/u.test(quote)) {
+    const message = '归档和取回来要主人拍板。先问主人，再把他的原话填进 owner_words';
+    throw new ApiError(400, 'invalid_input', message);
+  }
+  const { name, archivedAt } = await call<Work>('GET', `/api/works/${workId}`);
+  if ((archivedAt !== null) === archived) {
+    return { text: archived ? '本来就归档了。' : '本来就没有归档。', activity: null };
+  }
+  const body = { workIds: [workId] };
+  const activity = {
+    workId,
+    summary: archived ? `归档了作品“${name}”` : `把作品“${name}”从归档里取回来了`,
+    target: { page: 'work' as const, workId },
+    undo: [{ kind: 'archive' as const, workId, archived: !archived }],
+  };
+  if (!archived) {
+    const restored = await call<Restored>('POST', '/api/works/restore', body);
+    return { text: ['取回来了', ...describeRestored(restored)].join('。'), activity };
+  }
+  const { works } = await call<{ works: { archived: Archived }[] }>(
+    'POST',
+    '/api/works/archive',
+    body,
+  );
+  const left = works.flatMap((work) => describeUnsettled(work.archived.unsettled));
+  const text = '归档好了，内容都在，只能看不能改。把下面的也告诉主人';
+  return { text: left.length > 0 ? [text, ...left].join('。') : '归档好了。', activity };
+}
+
 /** 这个地方真的在，并且属于哪部作品。 */
 async function workOf(
   call: Parameters<Tool['run']>[0]['call'],
@@ -310,6 +365,10 @@ async function workOf(
   // 角色、造型、地点和等批准的一份，返回的内容里都有属于哪部作品。
   return (await call<{ work: { id: string } }>('GET', url)).work.id;
 }
+
+/** 归档的作品还有什么没完，要照实告诉主人。只能看，由 service.ts 写在前面。 */
+const describeArchived = ({ at, unsettled }: Archived): string =>
+  describeUnsettled(unsettled, { isOld: isLongArchived(at, Date.now()) }).join('。');
 
 function nextStepOf({ scripts, episodes }: WorkSummary): string {
   const draft = scripts.find(({ state }) => state === 'draft');

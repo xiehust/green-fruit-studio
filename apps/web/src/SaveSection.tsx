@@ -50,10 +50,10 @@ export function SaveSection<T extends Versioned, F extends object>({
             </>
           )}
           <div className="actions">
-            <Button size="small" onClick={() => resolveConflict(true)}>
+            <Button unlocked size="small" onClick={() => resolveConflict(true)}>
               保留我的修改，继续编辑
             </Button>
-            <Button size="small" onClick={() => resolveConflict(false)}>
+            <Button unlocked size="small" onClick={() => resolveConflict(false)}>
               放弃我的修改，使用最新内容
             </Button>
           </div>

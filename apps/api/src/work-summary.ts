@@ -7,6 +7,7 @@ import {
   type WorkSummary,
 } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
+import { isNotShelved, readArchivedStates } from './archive.ts';
 import { readReferences } from './references.ts';
 import { findWork } from './routes/settings.ts';
 
@@ -25,9 +26,11 @@ export async function readWorkSummary(db: Kysely<Database>, id: string): Promise
     .distinct()
     .where('work_id', '=', id)
     .where('status', 'in', [...ACTIVE_STATUSES])
+    .where(isNotShelved)
     .execute();
   return {
     work,
+    archived: (await readArchivedStates(db, [id])).get(id) ?? null,
     episodes,
     references: await countReferences(db, id),
     scripts: await readScriptSteps(db, id),

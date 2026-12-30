@@ -138,7 +138,7 @@ function Current({
       {/* 放大时画面只在对话框里，不同时画两份。 */}
       {!isLarge && player}
       <div className="actions">
-        <Button size="small" icon={Maximize2} onClick={() => setLarge(true)}>
+        <Button unlocked size="small" icon={Maximize2} onClick={() => setLarge(true)}>
           放大看
         </Button>
         {previz.videoId ? (

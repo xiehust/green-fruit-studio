@@ -238,7 +238,7 @@ export function GeneratePanel({
         <Notice tone="warning">
           <p>没有读到最新的任务和报价，先不能提交，免得不知不觉再花一次。</p>
           <div className="actions">
-            <Button size="small" icon={RotateCw} onClick={() => void read()}>
+            <Button unlocked size="small" icon={RotateCw} onClick={() => void read()}>
               重新读取
             </Button>
           </div>

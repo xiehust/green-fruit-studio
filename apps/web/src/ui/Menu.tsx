@@ -3,6 +3,7 @@ import type { LucideIcon } from 'lucide-react';
 import type { ReactElement, ReactNode } from 'react';
 import { Link } from 'react-router';
 import { classes } from './classes.ts';
+import { type Unlockable, useLocked } from './locked.ts';
 
 /** 点一个按钮弹出的菜单。 */
 export function Menu({
@@ -50,10 +51,16 @@ const itemContent = ({ icon: Icon, note, children }: ItemProps) => (
 export function MenuItem({
   onSelect,
   danger = false,
+  unlocked,
   ...content
-}: ItemProps & { onSelect: () => void; danger?: boolean }) {
+}: ItemProps & Unlockable & { onSelect: () => void; danger?: boolean }) {
+  const isLocked = useLocked(unlocked);
   return (
-    <Base.Item className={classes('menu-item', danger && 'danger')} onClick={onSelect}>
+    <Base.Item
+      className={classes('menu-item', danger && 'danger')}
+      disabled={isLocked}
+      onClick={onSelect}
+    >
       {itemContent(content)}
     </Base.Item>
   );
