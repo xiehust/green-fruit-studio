@@ -5,14 +5,13 @@ import { fingerprintSchema } from './jobs.ts';
 import { SCRIPT_EPISODE_MAX_LENGTH, type Span } from './script.ts';
 import type { TextPiece } from './script-diff.ts';
 import { SETTING_NAME_MAX_LENGTH } from './settings.ts';
+import { SCENE_TIME_MAX_LENGTH, SHOT_ACTION_MAX_LENGTH } from './shot-texts.ts';
 import {
   CAMERA_MOVES,
   EPISODE_TITLE_MAX_LENGTH,
   LINE_TEXT_MAX_LENGTH,
   LINE_TONE_MAX_LENGTH,
   type Line,
-  SCENE_TIME_MAX_LENGTH,
-  SHOT_ACTION_MAX_LENGTH,
   SHOT_CAST_MAX,
   SHOT_DURATION_MAX_MS,
   SHOT_LINES_MAX,

@@ -18,6 +18,7 @@ export {
   toContentChange,
   withoutSettled,
 } from './changes.ts';
+export { withoutEnglish } from './english.ts';
 export { estimateEpisode, SEGMENT_LIMITS, segmentLimitsOf } from './estimate.ts';
 export { guessSheet } from './guess-sheet.ts';
 export {
@@ -129,6 +130,7 @@ export {
   modeOf,
   NeedsPersonError,
   NeedsTopUpError,
+  type PreparedVideo,
   type QueryContext,
   RateLimitedError,
   RejectedError,

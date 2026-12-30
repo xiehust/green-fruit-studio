@@ -12,7 +12,9 @@ import {
   type FinalSettings,
   type FinalView,
   gapsOf,
+  isPlainCut,
   limitTrim,
+  playsOwnSound,
   playsVideo,
   type ShotCut,
   SPOKEN_MIN_MS,
@@ -105,7 +107,7 @@ export const finalTools: Tool[] = [
           headMax: limits.headMs / 1000,
           tailMax: limits.tailMs / 1000,
           bothMax: limits.totalMs / 1000,
-          ownSound: soundOf(shot.picture, shot.voice, own),
+          ownSound: soundOf(shot, own),
           ...(shot.lines.length > 0 ? voiceIn(voiced, shot, saved.voices) : {}),
         };
       });
@@ -138,6 +140,7 @@ export const finalTools: Tool[] = [
             name: cut(name, 40),
             seconds: durationMs / 1000,
           })),
+          ownSoundVolume: saved.ownSoundVolume,
           ...{ fadesIn, fadesOut, labeled },
           shots: page.items,
           next: page.next,
@@ -172,7 +175,7 @@ export const finalTools: Tool[] = [
             jobId: z.uuid().describe('read_final 里的'),
             head: seconds.optional().describe('开头裁掉几秒，一位小数'),
             tail: seconds.optional(),
-            ownSound: z.boolean().optional().describe('配音照放，再叠上视频自己的声音'),
+            ownSound: z.boolean().optional().describe('放不放视频自己的声音，有台词的叠在配音上'),
             voice: z
               .enum(['auto', 'video', 'files'])
               .optional()
@@ -198,6 +201,7 @@ export const finalTools: Tool[] = [
         })
         .optional(),
       music: musicSchema.nullable().optional().describe('null 是不要音乐'),
+      ownSoundVolume: z.int().min(0).max(100).optional().describe('视频自己的声音，0 都不放'),
       fadesIn: z.boolean().optional().describe('开头从黑渐渐出来'),
       fadesOut: z.boolean().optional(),
       labeled: z.literal(true).optional(),
@@ -357,14 +361,16 @@ function describeState(
 }
 
 /** 视频自己的声音现在放不放，能不能由主人选。 */
-function soundOf(
-  picture: { ownSoundId: string | null },
-  voice: TimelineShot['voice'],
-  own: ShotCut | undefined,
-): string {
+function soundOf(shot: TimelineShot, own: ShotCut | undefined): string {
+  const { picture, voice } = shot;
   if (playsVideo(voice)) return '台词放的就是它，不用另外叠';
-  if (!picture.ownSoundId) return '没有';
-  return own?.ownSound ? '叠着' : '没有放，可以叠上';
+  if (picture.kind !== 'video' || !picture.ownSoundId || picture.ambience === 'silent') {
+    return '没有';
+  }
+  if (playsOwnSound(shot, own)) return '放着';
+  if (picture.ambience === 'talking') return '像是有人说话，没有放，要主人听过再决定';
+  if (picture.ambience === 'checking') return '还在听里面有没有人说话，先不放';
+  return '没有放，可以打开';
 }
 
 /** 有视频自己的声音可以选，现在放的却是配音，嘴又不一定对得上。 */
@@ -516,7 +522,7 @@ function withTrims(
       ...{ shotId, jobId },
       headMs: head === undefined ? now.headMs : toMs(head),
       tailMs: tail === undefined ? now.tailMs : toMs(tail),
-      ownSound: ownSound ?? old?.ownSound ?? false,
+      ownSound: ownSound ?? old?.ownSound ?? null,
     };
     const fits = limitTrim(next, limits);
     if (fits.headMs !== next.headMs || fits.tailMs !== next.tailMs) {
@@ -524,10 +530,9 @@ function withTrims(
       const message = `${where}裁得太多，会裁到台词或者太短。开头最多 ${headMs / 1000} 秒，结尾最多 ${tailMs / 1000} 秒，加起来最多 ${totalMs / 1000} 秒`;
       throw new ApiError(400, 'invalid_input', message);
     }
-    const isPlain = next.headMs === 0 && next.tailMs === 0 && !next.ownSound;
     cuts = [
       ...cuts.filter((one) => one.shotId !== shotId || one.jobId !== jobId),
-      ...(isPlain ? [] : [next]),
+      ...(isPlainCut(next) ? [] : [next]),
     ];
   }
   return cuts;

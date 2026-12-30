@@ -91,7 +91,7 @@ test('读：还差什么、能裁多少；改：裁切、字幕、音乐，一�
   await agent.use('edit_final', { ...edit, shots: [{ ...trim, tail: 1 }] });
   expect((await view(episode.id)).cut).toMatchObject({
     version: 2,
-    shots: [{ shotId: shot.id, headMs: 0, tailMs: 1000, ownSound: false }],
+    shots: [{ shotId: shot.id, headMs: 0, tailMs: 1000, ownSound: null }],
   });
   const first = await last(shot.work.id);
   expect(first).toMatchObject({

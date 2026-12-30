@@ -40,7 +40,7 @@ test('新建集、场和空镜头，填写内容后能完整读回来', async ()
     cast: [],
     lines: [],
     episode: { id: episode.id, label: '第 1 集 · 重逢' },
-    scene: { id: scene.id, label: '第 1 场 · 旧站台 · 雨夜' },
+    scene: { id: scene.id, label: '第 1 场 · 旧站台 · 雨夜', time: '雨夜' },
     segment: { blocking: '', version: 1 },
   });
 
@@ -90,6 +90,39 @@ test('新建集、场和空镜头，填写内容后能完整读回来', async ()
   expect(overview.episodes).toEqual([
     { id: episode.id, title: '重逢', scenes: 1, shots: 1, durationMs: 4500 },
   ]);
+});
+
+test('英文的拍摄说明：存下来原样读回，去掉就是没有写；空的和多写的不收', async () => {
+  const { shot } = await me.newStory();
+  expect(shot.english).toBeNull();
+  const empty = {
+    action: '',
+    cameraPosition: '',
+    lens: '',
+    composition: '',
+    eyeline: '',
+    focus: '',
+  };
+  const english = {
+    ...{ text: '阿栀 turns around.', sound: 'soft rain' },
+    source: { ...empty, action: shot.action, time: shot.scene.time, blocking: '' },
+  };
+  const saved = await me.saveShot(shot, { english });
+  expect(saved.english).toEqual(english);
+  // 字段的先后也一样，页面比较时才不会以为改过。
+  expect(JSON.stringify((await me.readShot(shot.id)).english)).toBe(JSON.stringify(english));
+  // 只改别的时不动它。
+  expect((await me.saveShot(saved, { action: '抬头' })).english).toEqual(english);
+  for (const wrong of [
+    { ...english, text: ' ' },
+    { ...english, source: { action: '' } },
+    { ...english, by: '主人' },
+  ]) {
+    const { version } = await me.readShot(shot.id);
+    const body = change(version, { english: wrong });
+    expect((await me.send('PATCH', `/api/shots/${shot.id}`, { body })).statusCode).toBe(400);
+  }
+  expect((await me.saveShot(await me.readShot(shot.id), { english: null })).english).toBeNull();
 });
 
 test('同一个请求重复新建，只有一个镜头，也不多占编号', async () => {

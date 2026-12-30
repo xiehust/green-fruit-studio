@@ -1,7 +1,9 @@
 import {
   CAMERA_MOVE_LABELS,
+  ENGLISH_SOURCE_LABELS,
   type Episode,
   type EpisodeProgress,
+  englishSourceOf,
   type Regrouped,
   type RegroupPreview,
   type Scene,
@@ -15,6 +17,7 @@ import {
   SPEECH_PAUSE_MS,
   sceneLabel,
   shotChangesSchema,
+  staleSources,
   type WorkSettings,
 } from '@green-fruit/shared';
 import { z } from 'zod';
@@ -38,6 +41,7 @@ const SHOT_LABELS = {
   durationMs: '时长（毫秒）',
   size: '景别',
   cameraMove: '运镜',
+  english: '英文的拍摄说明',
 };
 const fields = shotChangesSchema.shape;
 const choices = (labels: Record<string, string>) =>
@@ -189,6 +193,12 @@ export const shotTools: Tool[] = [
           ...Object.fromEntries(
             Object.keys(SHOT_TEXT_LABELS).map((field) => [field, shot[field as 'action']]),
           ),
+          ...(shot.english || preview.readsEnglish
+            ? { english: shot.english && { text: shot.english.text, sound: shot.english.sound } }
+            : {}),
+          ...(shot.english && staleOf(shot).length > 0
+            ? { englishStale: `写好之后改过${staleOf(shot).join('、')}，要重写 english` }
+            : {}),
           cast: shot.cast.map((member) => ({
             ...member,
             name: names.get(member.characterId),
@@ -267,6 +277,13 @@ export const shotTools: Tool[] = [
       composition: fields.composition,
       eyeline: fields.eyeline,
       focus: fields.focus,
+      english: z
+        .strictObject({ text: z.string(), sound: z.string() })
+        .nullable()
+        .optional()
+        .describe(
+          '给自部署 H3 看的英文，先写好中文再写。text 写全动作（几秒做什么，从这个镜头开头算）、站位、机位和光线，sound 写要有的声音。只有角色称呼能用中文，不要引号和对白。整段没有台词、每个镜头都有，才拍得出声音；中文改了要重写',
+        ),
       cast: fields.cast.describe('完整的一份'),
       lines: z
         .array(
@@ -292,7 +309,7 @@ export const shotTools: Tool[] = [
         .describe('这一段开头谁在左、谁在右、朝向和间距'),
     }),
     destructive: true,
-    run: async ({ call, quote }, { shotId, version, blocking, lines, ...rest }) => {
+    run: async ({ call, quote }, { shotId, version, blocking, lines, english, ...rest }) => {
       const before = await call<Shot>('GET', `/api/shots/${shotId}`);
       const newLines = lines?.map(({ lineId = crypto.randomUUID(), pause, ...line }) => ({
         id: lineId,
@@ -303,7 +320,12 @@ export const shotTools: Tool[] = [
             : Math.round(pause * 10) * 100,
       }));
       if (newLines) await requireLineRules(call, before, newLines, quote);
-      const content = { ...rest, lines: newLines };
+      // 照改好之后的中文记下，这一次一起改的动作和站位也算在里面。
+      const source = englishSourceOf(
+        { ...before, ...defined(rest) },
+        { time: before.scene.time, blocking: blocking?.text ?? before.segment.blocking },
+      );
+      const content = { ...rest, english: english && { ...english, source }, lines: newLines };
       const undo: UndoDraft[] = [];
       const names = await readNames(call, before.work.id);
       let changes: ReturnType<typeof describeChanges> = [];
@@ -343,7 +365,14 @@ export const shotTools: Tool[] = [
       if (undo.length === 0) throw new ApiError(400, 'invalid_input', '没有要修改的内容');
       const after = await call<Shot>('GET', `/api/shots/${shotId}`);
       return {
-        text: '改好了。原来的候选可能过期了，用 read_shot 看；要重新生成先用 quote 报价。',
+        text: [
+          '改好了。',
+          staleOf(after).length > 0 &&
+            '英文的拍摄说明和现在的中文对不上了，不会拿去拍，要重写 english。',
+          '原来的候选可能过期了，用 read_shot 看；要重新生成先用 quote 报价。',
+        ]
+          .filter(Boolean)
+          .join(''),
         data: { shotId, version: after.version, segmentVersion: after.segment.version },
         activity: {
           workId: after.work.id,
@@ -439,8 +468,23 @@ async function requireLineRules(
   }
 }
 
+/** 写好英文之后，中文又改了哪几样。没有写英文的为空。 */
+const staleOf = (shot: Shot): string[] =>
+  shot.english
+    ? staleSources(
+        shot.english,
+        englishSourceOf(shot, { time: shot.scene.time, blocking: shot.segment.blocking }),
+        { isFirst: shot.segment.shots[0]?.id === shot.id },
+      ).map((field) => ENGLISH_SOURCE_LABELS[field])
+    : [];
+const defined = <T extends object>(given: T) =>
+  Object.fromEntries(Object.entries(given).filter(([, value]) => value !== undefined)) as Partial<{
+    [Key in keyof T]: Exclude<T[Key], undefined>;
+  }>;
+
 const toWords = (shot: Shot, names: Map<string, string>): Record<string, unknown> => ({
   ...shot,
+  english: shot.english && `${shot.english.text}\n声音：${shot.english.sound || '（没有写）'}`,
   size: shot.size && SHOT_SIZE_LABELS[shot.size],
   cameraMove: shot.cameraMove && CAMERA_MOVE_LABELS[shot.cameraMove],
   cast: shot.cast.map(

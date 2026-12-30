@@ -59,8 +59,8 @@ export function shotRoutes(
 
   app.patch('/api/shots/:id', async (request): Promise<Shot> => {
     const { id } = idParamsSchema.parse(request.params);
-    const { version, saveId, cast, lines, durationMs, cameraMove, cameraPosition, ...fields } =
-      shotChangesSchema.parse(request.body);
+    const { version, saveId, cast, lines, english, ...own } = shotChangesSchema.parse(request.body);
+    const { durationMs, cameraMove, cameraPosition, ...fields } = own;
     const updated = await db
       .transaction()
       .execute(async (trx) => {
@@ -71,6 +71,7 @@ export function shotRoutes(
             duration_ms: durationMs,
             camera_move: cameraMove,
             camera_position: cameraPosition,
+            english: english && JSON.stringify(english),
             save_id: saveId,
           })
           .set((eb) => ({ version: eb('version', '+', 1) }))

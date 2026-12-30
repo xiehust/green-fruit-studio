@@ -6,6 +6,7 @@ import {
   seconds,
   type VideoRequest,
 } from '@green-fruit/shared';
+import { findForeign, pickEnglish, withoutEnglish } from './english.ts';
 import { findNames, hideNames, mapTexts } from './names.ts';
 import { type ScheduledShot, scheduleLines } from './schedule.ts';
 import type { ApprovedSnapshot, SegmentSnapshot } from './snapshot.ts';
@@ -24,6 +25,11 @@ export interface PromptContent {
   /** 参考音色的声音样本，每人一段。只有 speech 是 voices 的才有。 */
   voices: VoiceSample[];
   hasLines: boolean;
+  /**
+   * 整段没有台词，也不锁静音，由模型照英文的拍摄说明拍出声音。这时提示词里不能有中文：人物、地点和画风只靠参考图，
+   * 光线和站位写在英文里。
+   */
+  isHeard: boolean;
 }
 
 /** 一个人的声音样本：把他这一段里的几句配音接在一起。 */
@@ -58,6 +64,11 @@ export interface PromptSpec {
    * 没有录音可以锁时，锁一段静音。不锁的话，有的模型会自己编出话来，把提示词里的说明念出来。
    */
   locksSilence?: true;
+  /**
+   * 认得英文的拍摄说明：镜头写了就用它，不用中文的画面。整段没有台词、每个镜头又都写了英文和声音时，不锁静音，见
+   * PromptContent.isHeard。
+   */
+  readsEnglish?: true;
   /** 录音留在成片里时，实际会推迟多久才开口。不推迟的不写。 */
   lateStartMs?: number;
   /** 模型也认得的别的写法。系统不用，但人可能写在动作里。 */
@@ -77,18 +88,21 @@ export interface PromptSpec {
 /** 把生成段翻译成一次请求。提示词全部由程序拼出，拼好后逐项检查。problems 不为空时不能提交。 */
 export function prepareVideo(
   spec: PromptSpec,
-  segment: SegmentSnapshot,
+  written: SegmentSnapshot,
   { withoutSpeech = false }: PrepareOptions = {},
 ): PreparedVideo {
+  const english = spec.readsEnglish ? pickEnglish(written) : null;
+  const segment = english?.segment ?? withoutEnglish(written);
   const { segment: hidden, replacements, ...names } = hideNames(segment);
   const timeline = scheduleLines(hidden.shots);
   const { images, omitted } = chooseImages(spec, segment);
   const voices = withoutSpeech ? [] : chooseVoices(spec, segment);
   const hasLines = segment.shots.some((shot) => shot.lines.length > 0);
-  const isSilent = spec.locksSilence === true && (!hasLines || withoutSpeech);
+  const isHeard = !hasLines && english?.missing.length === 0;
+  const isSilent = spec.locksSilence === true && !isHeard && (!hasLines || withoutSpeech);
   const request = {
     durationSeconds: (timeline.at(-1)?.endMs ?? 0) / 1000,
-    prompt: spec.write({ segment: hidden, timeline, images, voices, hasLines }),
+    prompt: spec.write({ segment: hidden, timeline, images, voices, hasLines, isHeard }),
     materials: [
       ...images.map(({ mediaId, label }) => ({ kind: 'image' as const, mediaId, label })),
       ...voices.map(({ name, clips }) => ({
@@ -120,6 +134,9 @@ export function prepareVideo(
     ],
     notes: [
       ...names.notes,
+      // 没有台词的，缺什么由 ownSound 说。
+      ...(hasLines ? (english?.rejected ?? []).map((one) => `${one}。这一次用中文的`) : []),
+      ...(isHeard ? remindOfQuotesInEnglish(segment) : []),
       ...remindOfForgottenCast(segment),
       ...remindOfSpeechInAction(segment),
       ...remindOfVoicesInAction(segment),
@@ -130,6 +147,7 @@ export function prepareVideo(
         : []),
     ],
     replacements,
+    ownSound: english && !hasLines ? { isHeard, missing: english.missing } : null,
   };
 }
 
@@ -428,6 +446,15 @@ function remindOfSpeechInAction({ shots }: SegmentSnapshot): string[] {
     );
 }
 
+/** 没有台词的一段里，引号里的字多半会被念出来。 */
+const remindOfQuotesInEnglish = ({ shots }: SegmentSnapshot): string[] =>
+  shots
+    .filter(({ english }) => /["“”]/.test(`${english?.text}${english?.sound}`))
+    .map(
+      ({ number }) =>
+        `镜头 ${number} 的英文拍摄说明里有引号，模型可能会把里面的话念出来。没有要说的话，请去掉引号`,
+    );
+
 function remindOfVoicesInAction({ shots, characters, names }: SegmentSnapshot): string[] {
   const voices = new Set(
     characters.filter(({ look }) => !look).map(({ characterId }) => characterId),
@@ -556,6 +583,15 @@ export function checkPrompt(
     }
   }
 
+  // 没有锁住声音时，剩下的每一个中文字都会被念出来。
+  if (spec.locksSilence && !materials.some(({ kind }) => kind === 'audio')) {
+    const foreign = findForeign(prompt);
+    if (foreign.length > 0) {
+      const shown = foreign.slice(0, 3).join('”“');
+      problems.push(`提示词里还有英文以外的文字“${shown}”，模型会念出来。这是程序的问题，请反馈`);
+    }
+  }
+
   const leaked = findLeakedNames(spec, segment, withoutLines, voices);
   if (leaked.length > 0) problems.push(`提示词里漏进了角色名：${leaked.join('、')}`);
   return problems;
@@ -594,10 +630,18 @@ function findLeakedNames(
   const timeline = scheduleLines(blank.shots);
   const hasLines = segment.shots.some((shot) => shot.lines.length > 0);
   const { images } = chooseImages(spec, segment);
+  const isHeard = spec.readsEnglish === true && pickEnglish(segment).missing.length === 0;
   const template = removeLines(
     spec,
     segment,
-    spec.write({ segment: blank, timeline, images, voices: [...voices], hasLines }),
+    spec.write({
+      segment: blank,
+      timeline,
+      images,
+      voices: [...voices],
+      hasLines,
+      isHeard: isHeard && !hasLines,
+    }),
   );
   const present = new Set(segment.characters.map(({ characterId }) => characterId));
   const count = (text: string) => {

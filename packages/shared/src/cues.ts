@@ -14,6 +14,8 @@ export interface Cue extends TimeSpan {
   lengthMs: number | null;
   /** 从整段里切出来的，开头和结尾不是静音，要渐入渐出，不然会“咔”一声。 */
   isCut: boolean;
+  /** 放多响，0 到 1。照原来那么响时不写。 */
+  level?: number;
   shotIds: string[];
   /** 里面有哪几句台词。没有读到时，它们就没有声音。 */
   lineIds: string[];
@@ -50,24 +52,50 @@ export function cuesOf(shots: readonly TimelineShot[], clips: readonly Clip[]): 
             : [],
         ),
       );
-    if (picture.kind !== 'video' || !picture.soundId) return spokenIn(own);
-    // 视频里已经是这些话的，不再念一遍。只是要它的环境声的，配音照样放。
-    const heard = own.filter(({ voice }) => playsVideo(voice));
-    const lengthMs = picture.toMs - picture.fromMs;
-    return [
-      {
-        key: `${key}:${picture.soundId}`,
-        mediaId: picture.soundId,
-        startMs,
-        endMs: Math.min(endMs, startMs + lengthMs),
-        offsetMs: picture.fromMs,
-        lengthMs,
-        isCut: true,
-        shotIds,
-        lineIds: heard.flatMap(({ lines }) => lines.map(({ lineId }) => lineId)),
-        instead: spokenIn(heard),
-      },
-      ...spokenIn(own.filter(({ voice }) => !playsVideo(voice))),
-    ];
+    if (picture.kind !== 'video') return spokenIn(own);
+    const groups = groupBySound(own);
+    return groups.flatMap((group): Cue[] => {
+      const [first, last] = [group[0]?.picture, group.at(-1)?.picture];
+      if (first?.kind !== 'video' || last?.kind !== 'video' || !first.soundId) {
+        return spokenIn(group);
+      }
+      // 视频里已经是这些话的，不再念一遍。只是要它的环境声的，配音照样放。
+      const heard = group.filter(({ voice }) => playsVideo(voice));
+      const isWhole = groups.length === 1;
+      const starts = group[0]?.startMs ?? startMs;
+      const ends = isWhole ? endMs : (group.at(-1)?.endMs ?? endMs);
+      const lengthMs = last.toMs - first.fromMs;
+      const { soundLevel: level } = first;
+      const name = isWhole ? key : `${key}:${group[0]?.shotId}`;
+      return [
+        {
+          key: `${name}:${first.soundId}${level === undefined ? '' : `:${level}`}`,
+          mediaId: first.soundId,
+          startMs: starts,
+          endMs: Math.min(ends, starts + lengthMs),
+          offsetMs: first.fromMs,
+          lengthMs,
+          isCut: true,
+          ...(level === undefined ? {} : { level }),
+          shotIds: isWhole ? shotIds : group.map(({ shotId }) => shotId),
+          lineIds: heard.flatMap(({ lines }) => lines.map(({ lineId }) => lineId)),
+          instead: spokenIn(heard),
+        },
+        ...spokenIn(group.filter(({ voice }) => !playsVideo(voice))),
+      ];
+    });
   });
+}
+
+/** 接着放的几个镜头，有的可能关掉了视频自己的声音。放得一样的连成一段，不一样的分开。 */
+function groupBySound(shots: readonly TimelineShot[]): TimelineShot[][] {
+  const soundOf = ({ picture }: TimelineShot) =>
+    picture.kind === 'video' ? `${picture.soundId}:${picture.soundLevel}` : '';
+  const groups: TimelineShot[][] = [];
+  for (const shot of shots) {
+    const last = groups.at(-1);
+    if (last?.[0] && soundOf(last[0]) === soundOf(shot)) last.push(shot);
+    else groups.push([shot]);
+  }
+  return groups;
 }

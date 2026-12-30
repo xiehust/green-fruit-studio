@@ -70,6 +70,7 @@ const h3 = (
   // 帧数往上取整，成片最多长 0.67 秒。文档说录音不够长的由服务器补静音，真的试出来那一小段是杂音，所以自己补够。
   lockedSound: { tailMs: 700, sampleRate },
   withoutVoice: 'silent',
+  readsEnglish: true,
   prepare: (segment, options) => prepareVideo(SELF_HOSTED_H3_PROMPT, segment, options),
   modes: [
     {
@@ -92,6 +93,7 @@ export const SELF_HOSTED_H3 = h3('self-hosted-h3', {
 
 // ---- 提示词 ----
 // 照官方的六段格式写，说明和台词以外的话用英文。主人写的画面、外貌和语气直接用中文，不翻译，理由见调研。
+// 整段没有台词、又写了英文的拍摄说明时（isHeard），不锁静音，提示词里一个中文字也不能有，不然会被念出来。
 
 const PROCESS_HEADING = 'detailed_description:';
 
@@ -135,7 +137,7 @@ const PURPOSES: Record<ImagePurpose, string> = {
   other: 'another angle',
 };
 
-function writePrompt({ segment, timeline, images, hasLines }: PromptContent): string {
+function writePrompt({ segment, timeline, images, hasLines, isHeard }: PromptContent): string {
   const people = segment.characters.filter(({ look }) => look !== null);
   const isSeen = (id: string) => people.some(({ characterId }) => characterId === id);
   const subjects = new Map(
@@ -150,8 +152,11 @@ function writePrompt({ segment, timeline, images, hasLines }: PromptContent): st
   const labels = new Map(
     [...identitiesOf(segment)].map(([id, identity]) => [identity, labelOf(id)]),
   );
-  const own = (text: string) =>
-    say(text.replace(/人物\d+/g, (identity) => labels.get(identity) ?? identity));
+  const labeled = (text: string) =>
+    text.replace(/人物\d+/g, (identity) => labels.get(identity) ?? identity);
+  const own = (text: string) => say(labeled(text));
+  /** 主人用中文写的。要拍出声音时不写进去。 */
+  const chinese = (text: string) => (isHeard ? '' : own(text));
 
   const pictures = (owner: string | null) =>
     images
@@ -169,14 +174,14 @@ function writePrompt({ segment, timeline, images, hasLines }: PromptContent): st
     ...people.map(({ characterId, look }) =>
       [
         `${labelOf(characterId)} is one person shown in ${pictures(characterId)}. Follow the face, hairstyle, outfit and body proportions; ignore the pose, background and framing of the pictures.`,
-        own(look?.appearance ?? ''),
-        own(look?.description ?? ''),
+        chinese(look?.appearance ?? ''),
+        chinese(look?.description ?? ''),
       ]
         .filter(Boolean)
         .join(' '),
     ),
     ...voices.map(({ characterId }) => `${labelOf(characterId)} is only heard and never appears.`),
-    `${place} is the location shown in ${pictures(null)}. Follow its layout, furnishings and materials; ignore any people in the pictures. ${own(segment.location.description)}`.trim(),
+    `${place} is the location shown in ${pictures(null)}. Follow its layout, furnishings and materials; ignore any people in the pictures. ${chinese(segment.location.description)}`.trim(),
   ];
   const shotsOf = (id: string) =>
     timeline
@@ -197,11 +202,16 @@ function writePrompt({ segment, timeline, images, hasLines }: PromptContent): st
   const summary = `[reference generation] A ${orientation} ${segment.aspectRatio} video of ${people.length > 0 ? people.map(({ characterId }) => labelOf(characterId)).join(', ') : 'an empty scene'} in ${place}, ${count === 1 ? 'one continuous take without cuts' : `${count} shots with no other cuts`}.`;
   const opening = [
     `The target video is ${STYLES[segment.style.type]}.`,
-    own(segment.style.description),
-    segment.time && `Time and light: ${own(segment.time)}`,
-    segment.blocking && `Positions in the first frame: ${own(segment.blocking)}`,
+    ...(isHeard
+      ? ['Match the rendering style, colors and textures of the pictures.']
+      : [
+          own(segment.style.description),
+          segment.time && `Time and light: ${own(segment.time)}`,
+          segment.blocking && `Positions in the first frame: ${own(segment.blocking)}`,
+        ]),
     `The video runs for exactly ${total} seconds.`,
-    'Chinese text outside <d> is stage direction: follow it, never speak it and never show it.',
+    !isHeard &&
+      'Chinese text outside <d> is stage direction: follow it, never speak it and never show it.',
     'No subtitles, captions, on-screen text or watermarks, and no people who are not described.',
   ];
 
@@ -227,16 +237,23 @@ function writePrompt({ segment, timeline, images, hasLines }: PromptContent): st
         ? `${cast.map(({ characterId }) => labelOf(characterId)).join(' and ')} in ${place}`
         : `${place} with no people in frame`;
     const detail = (name: string, text: string) => text && `${name}: ${own(text)}`;
+    // 英文里的秒数从这个镜头开头算起，和写中文的动作一样。
+    const english = (text: string, at: number) =>
+      `${at > 0 && /\d/.test(text.replace(/人物\d+/g, '')) ? '(Seconds below count from the start of this shot.) ' : ''}${end(labeled(text))}`;
     return [
       index === 0
         ? `[Shot 1] ${size} shows ${shown}.`
         : `[Shot ${index + 1}] At ${clock(startMs)}, the shot cuts to ${size.charAt(0).toLowerCase()}${size.slice(1)} of ${shown}.`,
-      detail('Action', shot.action),
-      detail('Camera position', shot.cameraPosition),
-      detail('Lens', shot.lens),
-      detail('Composition', shot.composition),
-      detail('Eyeline', shot.eyeline),
-      detail('Focus', shot.focus),
+      ...(shot.english
+        ? [english(shot.english.text, index)]
+        : [
+            detail('Action', shot.action),
+            detail('Camera position', shot.cameraPosition),
+            detail('Lens', shot.lens),
+            detail('Composition', shot.composition),
+            detail('Eyeline', shot.eyeline),
+            detail('Focus', shot.focus),
+          ]),
       shot.cameraMove && `${CAMERA[shot.cameraMove]}.`,
       ...lines.map((line) => describeLine(line, cast.length)),
     ]
@@ -259,14 +276,27 @@ function writePrompt({ segment, timeline, images, hasLines }: PromptContent): st
     ...timeline.map(describeShot),
     '',
     'overall_soundscape:',
-    hasLines
-      ? 'Quiet ambience of the location and the physical sounds of the actions, always well below the dialogue. No speech other than the lines above.'
-      : 'Quiet ambience of the location and the physical sounds of the actions. No one speaks and there is no narration.',
+    isHeard
+      ? soundOf(timeline.map(({ shot }) => labeled(shot.english?.sound ?? '')))
+      : hasLines
+        ? 'Quiet ambience of the location and the physical sounds of the actions, always well below the dialogue. No speech other than the lines above.'
+        : 'Quiet ambience of the location and the physical sounds of the actions. No one speaks and there is no narration.',
     '',
     'non_diegetic_music:',
-    'N/A',
+    isHeard ? 'None.' : 'N/A',
   ].join('\n');
 }
+
+/** 补上英文的句号。 */
+const end = (text: string) => (/[.!?]["”)]?$/.test(text) ? text : `${text}.`);
+const soundOf = (sounds: readonly string[]) =>
+  [
+    'Clear, detailed sounds synchronized with the picture:',
+    ...sounds.map((sound, index) =>
+      sounds.length === 1 ? end(sound) : `[Shot ${index + 1}] ${end(sound)}`,
+    ),
+    'No speech, no voices, no singing and no narration.',
+  ].join(' ');
 
 const secondsOf = (ms: number) => String(ms / 1000);
 /** 官方的时间写法，例如 00:03.500。 */
@@ -319,6 +349,7 @@ export const SELF_HOSTED_H3_PROMPT: PromptSpec = {
   speech: 'locked',
   // 真的试过：提示词写明不要念，没有台词的镜头仍然把人物的外貌念了出来。
   locksSilence: true,
+  readsEnglish: true,
   processHeading: PROCESS_HEADING,
   shotTime: readShotTimes,
   write: writePrompt,

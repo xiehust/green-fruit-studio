@@ -32,6 +32,8 @@ export interface ComparedSegment {
   looks: ReadonlyMap<string, Origin>;
   /** 实际会发送的参考图。没有发送的图换了，不影响结果。 */
   imageIds: ReadonlySet<string>;
+  /** 模型看不看英文的拍摄说明。不看的，写没写、改没改都不影响结果。 */
+  readsEnglish: boolean;
   /** 每句台词的配音，按台词编号。 */
   speech: ReadonlyMap<string, LineSpeechState>;
 }
@@ -304,6 +306,7 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
         const content = {
           ...hidden,
           number: undefined,
+          english: after.readsEnglish ? englishOf(hidden) : undefined,
           cast: [...shot.cast].sort(),
           lines: hidden?.lines.map(({ durationMs, speech, ...line }) => line),
         };
@@ -357,6 +360,7 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
         [hidden[0][field], hidden[1][field]],
       );
     }
+    compareEnglish(shot, current, hidden, prefix, key);
     const castOf = (cast: string[]) => cast.map(nameOf).join('、') || '没有人';
     if (!same([...shot.cast].sort(), [...current.cast].sort())) {
       changes.push({
@@ -370,6 +374,26 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
       describeNewcomers(`${key}.cast`, added);
     }
     compareLines(shot.lines, current.lines, hidden, prefix, key);
+  }
+
+  /** 中文后来改了、英文对不上了的，只说中文改了什么。 */
+  function compareEnglish(
+    shot: ShotSnapshot,
+    current: ShotSnapshot,
+    hidden: [ShotSnapshot, ShotSnapshot],
+    prefix: string,
+    key: string,
+  ) {
+    if (!after.readsEnglish || current.english?.stale) return;
+    const [was, is] = [englishOf(shot), englishOf(current)];
+    const what = '英文的拍摄说明';
+    text(
+      `${key}.english`,
+      was && is ? `${prefix}${what}` : is ? `加上了${prefix}${what}` : `去掉了${prefix}${what}`,
+      [was, is],
+      [englishOf(hidden[0]), englishOf(hidden[1])],
+      was && is ? '改了' : '',
+    );
   }
 
   function compareLines(
@@ -573,6 +597,11 @@ function isUnchanged(before: ComparedSegment, after: ComparedSegment): boolean {
 
 /** 不属于哪一处看得见的改动，只记下来，确认之后又变了才说明。 */
 const NOT_SHOWN = 'not-shown';
+/** 用得上的英文，连同要有的声音。 */
+const englishOf = (shot: ShotSnapshot | undefined) =>
+  shot?.english && !shot.english.stale
+    ? `${shot.english.text}\n声音：${shot.english.sound || '（没有写）'}`
+    : '';
 const pauseOf = ({ pauseMs = SPEECH_PAUSE_MS }: LineSnapshot) => `${pauseMs / 1000} 秒`;
 const NO_SPEECH: LineSpeechState = { voice: '没有选音色', take: null };
 const describeTake = ({ voice, durationMs }: { voice: string; durationMs: number }) =>

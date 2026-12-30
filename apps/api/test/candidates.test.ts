@@ -494,6 +494,19 @@ test.each<[string, (story: Dialogue) => Promise<unknown>]>([
     ({ shot }) => edit(shot, { lines: shot.lines.map((line) => ({ ...line, pauseMs: 300 })) }),
   ],
   [
+    '写了英文的拍摄说明，但这个模型不看它',
+    ({ shot }) =>
+      edit(shot, {
+        english: {
+          ...{ text: '阿栀 turns.', sound: 'rain' },
+          source: {
+            ...{ action: shot.action, cameraPosition: '', lens: '', composition: '' },
+            ...{ eyeline: '', focus: '', time: '雨夜', blocking: '' },
+          },
+        },
+      }),
+  ],
+  [
     '只加了别名',
     ({ character }) => patch(`/api/characters/${character.id}`, { aliases: ['小栀'] }),
   ],

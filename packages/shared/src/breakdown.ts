@@ -8,13 +8,12 @@ import {
   type Span,
 } from './script.ts';
 import { SETTING_NAME_MAX_LENGTH } from './settings.ts';
+import { SCENE_TIME_MAX_LENGTH, SHOT_ACTION_MAX_LENGTH } from './shot-texts.ts';
 import {
   CAMERA_MOVES,
   type CameraMove,
   EPISODE_TITLE_MAX_LENGTH,
   LINE_TONE_MAX_LENGTH,
-  SCENE_TIME_MAX_LENGTH,
-  SHOT_ACTION_MAX_LENGTH,
   SHOT_DURATION_MAX_MS,
   SHOT_SIZES,
   type ShotSize,

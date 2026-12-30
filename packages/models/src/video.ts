@@ -138,6 +138,8 @@ export interface VideoModel {
    * 声音，因为它自己念的时候会把画面的说明也念出来。
    */
   withoutVoice: 'sent' | 'spoken' | 'silent';
+  /** 看英文的拍摄说明。不看的，写没写、改没改都不影响它。 */
+  readsEnglish?: true;
   prepare(segment: SegmentSnapshot, options?: PrepareOptions): PreparedVideo;
   /** 能用哪些生成方式，第一个是默认的。 */
   modes: readonly [VideoModeSpec, ...VideoModeSpec[]];
@@ -164,6 +166,11 @@ export const modeOf = ({ modes }: Pick<VideoModel, 'modes'>, mode: VideoMode | n
 
 export type PreparedVideo = Pick<SegmentPreview, 'problems' | 'notes' | 'replacements'> & {
   request: VideoRequest;
+  /**
+   * 整段没有台词，又只有写了英文才拍得出声音的模型：isHeard 是会不会有动作和环境的声音，missing 是没有时还缺什么。别的
+   * 情况为 null。
+   */
+  ownSound: { isHeard: boolean; missing: string[] } | null;
 };
 
 /** 已经处理好、要发给供应商的一份文件。 */

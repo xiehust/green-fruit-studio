@@ -1348,3 +1348,18 @@
     display: none;
   }
 }
+
+/* 写英文时对照的中文。 */
+.english-source {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  font-size: 0.875rem;
+}
+.english-source dt {
+  color: var(--text-3);
+}
+.english-source dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

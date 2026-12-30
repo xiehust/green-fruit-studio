@@ -46,12 +46,22 @@ export interface LineSnapshot {
   speech: { jobId: string; mediaId: string } | null;
 }
 
+/** 英文的拍摄说明，见 packages/shared 的 english.ts。 */
+export interface EnglishSnapshot {
+  text: string;
+  sound: string;
+  /** 写好之后中文又改了哪几样，写的是给人看的名称。对得上时不写；写了就不能用。 */
+  stale?: string[];
+}
+
 export interface ShotSnapshot extends Omit<ShotContent, 'cast' | 'lines'> {
   id: string;
   number: number;
   /** 出场角色的编号。 */
   cast: string[];
   lines: LineSnapshot[];
+  /** 没有写的时候没有这一项，所以以前的快照和现在的一样。 */
+  english?: EnglishSnapshot;
 }
 
 /** 生成一段视频所依据的全部内容，不依赖具体供应商。只取自定稿和已保存的镜头。 */

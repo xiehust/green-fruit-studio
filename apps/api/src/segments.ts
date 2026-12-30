@@ -7,15 +7,21 @@ import {
   type NameEntry,
   type Origin,
   type SegmentSnapshot,
+  type ShotSnapshot,
   type VideoModel,
 } from '@green-fruit/models';
 import {
+  completeEnglish,
+  ENGLISH_SOURCE_LABELS,
+  englishSourceOf,
   estimateSpeechMs,
   type ProblemLink,
   type Reference,
   type Segment,
   type ShotContent,
+  type ShotEnglish,
   SPEECH_PAUSE_MS,
+  staleSources,
   type VideoMode,
 } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
@@ -58,6 +64,7 @@ const RETIRED = '这几个镜头刚合成一段，或者拆开了，原来的那
 export interface SegmentShot extends ShotContent {
   id: string;
   number: number;
+  english: ShotEnglish | null;
 }
 
 export interface SegmentContent {
@@ -207,7 +214,7 @@ async function loadSegments(
   const sceneShots = await db
     .selectFrom('shots')
     .select(['id', 'scene_id', 'segment_id', 'number', 'duration_ms', 'size', 'camera_move'])
-    .select(['action', 'camera_position', 'lens', 'composition', 'eyeline', 'focus'])
+    .select(['action', 'camera_position', 'lens', 'composition', 'eyeline', 'focus', 'english'])
     .where('scene_id', '=', anyOf(unique(sources.map((source) => source.scene_id))))
     .orderBy('position')
     .execute();
@@ -263,6 +270,7 @@ async function loadSegments(
     composition: row.composition,
     eyeline: row.eyeline,
     focus: row.focus,
+    english: completeEnglish(row.english),
     cast: (castOf.get(row.id) ?? []).map(({ characterId, lookId }) => ({ characterId, lookId })),
     lines: (linesOf.get(row.id) ?? []).map(({ shot_id, ...line }) => line),
   });
@@ -482,7 +490,7 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
       blocking: source.blocking,
       location,
       characters,
-      shots: shots.map((shot) => ({
+      shots: shots.map((shot, index) => ({
         id: shot.id,
         number: shot.number,
         durationMs: shot.durationMs,
@@ -494,6 +502,7 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
         composition: shot.composition,
         eyeline: shot.eyeline,
         focus: shot.focus,
+        ...describeEnglish(shot, source, index === 0),
         cast: shot.cast.map((member) => member.characterId),
         lines: shot.lines.map(({ pauseMs, ...line }) => {
           const take = usable(line.id);
@@ -507,6 +516,23 @@ function assembleSegment(source: SegmentSource, rows: SegmentRows): SegmentConte
         }),
       })),
       names: rows.names.get(source.work_id) ?? [],
+    },
+  };
+}
+
+/** 没有写英文的什么都不加，以前的快照和确认过的才不会变。 */
+function describeEnglish(
+  shot: SegmentShot,
+  { time, blocking }: SegmentSource,
+  isFirst: boolean,
+): Pick<ShotSnapshot, 'english'> {
+  if (!shot.english) return {};
+  const { text, sound } = shot.english;
+  const stale = staleSources(shot.english, englishSourceOf(shot, { time, blocking }), { isFirst });
+  return {
+    english: {
+      ...{ text, sound },
+      ...(stale.length > 0 ? { stale: stale.map((field) => ENGLISH_SOURCE_LABELS[field]) } : {}),
     },
   };
 }

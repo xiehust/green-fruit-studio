@@ -3,6 +3,7 @@ import {
   CAMERA_MOVES,
   type CastMember,
   type Character,
+  type EnglishSource,
   type Line,
   SHOT_ACTION_MAX_LENGTH,
   SHOT_DETAIL_MAX_LENGTH,
@@ -10,6 +11,7 @@ import {
   SHOT_SIZES,
   SHOT_TEXT_LABELS,
   type Shot,
+  type ShotEnglish,
   type ShotTextField,
   SPEECH_PAUSE_MS,
   seconds,
@@ -28,6 +30,8 @@ export interface ShotForm extends Record<ShotTextField, string> {
   cameraMove: string;
   cast: CastMember[];
   lines: Line[];
+  /** source 是写英文时看着的中文，还没有写过时为 null。 */
+  english: { text: string; sound: string; source: EnglishSource | null };
 }
 
 export const toShotForm = (shot: Shot): ShotForm => ({
@@ -42,6 +46,7 @@ export const toShotForm = (shot: Shot): ShotForm => ({
   focus: shot.focus,
   cast: shot.cast,
   lines: shot.lines,
+  english: shot.english ?? { text: '', sound: '', source: null },
 });
 
 /** 只提交改过的字段。 */
@@ -49,7 +54,10 @@ export function toShotChanges(form: ShotForm, saved: Shot) {
   if (!/^\d{1,3}(\.\d)?$/.test(form.durationSeconds.trim())) {
     return { problem: '时长请填写秒数，例如 5' };
   }
+  const english = toEnglish(form);
+  if (english === undefined) return { problem: '写了要有的声音，也要写英文的拍摄说明' };
   const next = {
+    english,
     durationMs: Math.round(Number(form.durationSeconds) * 1000),
     size: form.size || null,
     cameraMove: form.cameraMove || null,
@@ -72,6 +80,13 @@ export function toShotChanges(form: ShotForm, saved: Shot) {
   return { changes: Object.fromEntries(changed) };
 }
 
+/** 没有写时为 null，只写了声音时为 undefined。 */
+function toEnglish({ english }: ShotForm): ShotEnglish | null | undefined {
+  const [text, sound] = [english.text.trim(), english.sound.trim()];
+  if (text && english.source) return { text, sound, source: english.source };
+  return sound ? undefined : null;
+}
+
 /** 按显示的样子列出镜头内容，用来说明别人改了什么。 */
 export function describeShot(shot: Shot, characters: Character[]) {
   const nameOf = (id: string) => characters.find((one) => one.id === id)?.name ?? '未知角色';
@@ -81,6 +96,8 @@ export function describeShot(shot: Shot, characters: Character[]) {
     { label: '景别', value: shot.size ? SHOT_SIZE_LABELS[shot.size] : '' },
     { label: '运镜', value: shot.cameraMove ? CAMERA_MOVE_LABELS[shot.cameraMove] : '' },
     ...texts.map(([field, label]) => ({ label, value: shot[field] })),
+    { label: '英文的拍摄说明', value: shot.english?.text ?? '' },
+    { label: '要有的声音', value: shot.english?.sound ?? '' },
     {
       label: '出场角色',
       value: shot.cast.map((member) => castLabel(member, characters)).join('、'),

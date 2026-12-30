@@ -143,6 +143,7 @@ function build(choice: Choice, confirmed: Confirmed): ComparedSegment {
     segment: content,
     location: { ownerId: place, number: 1 },
     looks,
+    readsEnglish: false,
     imageIds: new Set(
       prepare(content).request.materials.flatMap((one) =>
         one.kind === 'image' ? [one.mediaId] : [],
@@ -280,3 +281,25 @@ test('随便怎么改、按什么顺序确认：内容变了一定提示，只�
   // 三种情况都真的出现过很多次。
   expect(Math.min(...Object.values(seen)), JSON.stringify(seen)).toBeGreaterThan(300);
 }, 60_000);
+
+test('英文的拍摄说明：看它的模型，加上、改了、去掉都算改过；不看的不算；中文改了只说中文', () => {
+  const place = { ownerId: '站台', number: 1 };
+  const compared = (english: object | null, readsEnglish = true, action = '起风') => ({
+    segment: segment({ shots: [shot(1, { action, ...(english ? { english } : {}) } as never)] }),
+    ...{ location: place, looks: new Map(), imageIds: new Set<string>(), speech: new Map() },
+    readsEnglish,
+  });
+  const [one, two] = [
+    { text: 'Wind rises.', sound: 'wind' },
+    { text: 'Wind rises.', sound: 'thunder' },
+  ];
+  const whatOf = (...sides: [ComparedSegment, ComparedSegment]) =>
+    compareSegments(...sides).map(({ what }) => what);
+  expect(whatOf(compared(null), compared(one))).toEqual(['加上了英文的拍摄说明']);
+  expect(whatOf(compared(one), compared(two))).toEqual(['英文的拍摄说明改了']);
+  expect(whatOf(compared(one), compared(null))).toEqual(['去掉了英文的拍摄说明']);
+  expect(whatOf(compared(one), compared(one))).toEqual([]);
+  expect(whatOf(compared(one, false), compared(two, false))).toEqual([]);
+  const stale = compared({ ...one, stale: ['动作'] }, true, '下雨');
+  expect(whatOf(compared(one), stale)).toEqual(['动作改了']);
+});

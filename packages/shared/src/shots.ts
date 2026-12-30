@@ -1,6 +1,15 @@
 import { z } from 'zod';
+import { type ShotEnglish, shotEnglishSchema } from './english.ts';
 import type { SpendingByMode } from './jobs.ts';
 import type { ApprovalStatus, ReferenceImage } from './settings.ts';
+import {
+  BLOCKING_MAX_LENGTH,
+  SCENE_TIME_MAX_LENGTH,
+  SHOT_ACTION_MAX_LENGTH,
+  SHOT_DETAIL_MAX_LENGTH,
+  SHOT_TEXT_LABELS,
+  type ShotTextField,
+} from './shot-texts.ts';
 import { SPEECH_PAUSE_MAX_MS, SPEECH_PAUSE_MS } from './speech-timing.ts';
 import { saveIdSchema, textSchema, versionSchema } from './text.ts';
 import { type VideoMode, type VideoModeOption, videoModelSchema } from './video-models.ts';
@@ -65,31 +74,7 @@ export const CAMERA_MOVE_LABELS: Record<CameraMove, string> = {
   handheld: '手持微晃',
 };
 
-/** 镜头里用文字填写的画面字段，全部可以留空。 */
-export const SHOT_TEXT_FIELDS = [
-  'action',
-  'cameraPosition',
-  'lens',
-  'composition',
-  'eyeline',
-  'focus',
-] as const;
-export type ShotTextField = (typeof SHOT_TEXT_FIELDS)[number];
-export const SHOT_TEXT_LABELS: Record<ShotTextField, string> = {
-  action: '动作',
-  cameraPosition: '机位',
-  lens: '焦距和景深',
-  composition: '构图',
-  eyeline: '视线落点',
-  focus: '焦点',
-};
-
 export const EPISODE_TITLE_MAX_LENGTH = 100;
-export const SCENE_TIME_MAX_LENGTH = 100;
-export const SHOT_ACTION_MAX_LENGTH = 1000;
-/** 除动作外的画面字段。 */
-export const SHOT_DETAIL_MAX_LENGTH = 200;
-export const BLOCKING_MAX_LENGTH = 500;
 export const LINE_TEXT_MAX_LENGTH = 300;
 export const LINE_TONE_MAX_LENGTH = 100;
 export const SHOT_LINES_MAX = 20;
@@ -164,6 +149,8 @@ const shotFields = {
   composition: text(SHOT_TEXT_LABELS.composition, SHOT_DETAIL_MAX_LENGTH),
   eyeline: text(SHOT_TEXT_LABELS.eyeline, SHOT_DETAIL_MAX_LENGTH),
   focus: text(SHOT_TEXT_LABELS.focus, SHOT_DETAIL_MAX_LENGTH),
+  /** 给模型看的英文，见 english.ts。null 是没有写。 */
+  english: shotEnglishSchema,
   /** 出场角色和各自的造型，按顺序。 */
   cast: z
     .array(castSchema)
@@ -228,11 +215,12 @@ export interface ShotContent extends Record<ShotTextField, string> {
 
 export interface Shot extends ShotContent, Versioned {
   id: string;
+  english: ShotEnglish | null;
   /** 给人看的编号，作品内唯一，永久不变，删除后也不会再用。先后顺序另外保存。 */
   number: number;
   work: { id: string; name: string };
   episode: { id: string; label: string };
-  scene: { id: string; label: string };
+  scene: { id: string; label: string; time: string };
   /** 同一集里的上一个和下一个镜头，可以在别的场。 */
   previous: ShotLink | null;
   next: ShotLink | null;
@@ -424,6 +412,8 @@ export interface SegmentPreview {
   unrecorded: UnrecordedLine[];
   /** 没有真的声音时，这个模型做出来的没有声音，不会自己念台词。 */
   silentWithoutVoice: boolean;
+  /** 会用的模型看英文的拍摄说明，见 english.ts。 */
+  readsEnglish: boolean;
   /** 用着的录音里，有几乎听不到声音的，可能没有录上。 */
   quietSpeech: boolean;
   /** 没有问题时，每种生成方式的报价，默认的在前。quote 是其中默认的那个。 */

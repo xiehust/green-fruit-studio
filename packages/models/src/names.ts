@@ -65,6 +65,15 @@ export function mapTexts(
         ...line,
         tone: map(line.tone, `镜头 ${shot.number} 第 ${index + 1} 句台词的语气`),
       })),
+      ...(shot.english
+        ? {
+            english: {
+              ...shot.english,
+              text: map(shot.english.text, `镜头 ${shot.number} 的英文拍摄说明`),
+              sound: map(shot.english.sound, `镜头 ${shot.number} 要有的声音`),
+            },
+          }
+        : {}),
     })),
   };
 }

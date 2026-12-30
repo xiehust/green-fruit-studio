@@ -34,10 +34,10 @@ import {
   without,
 } from './script.ts';
 import { ALIAS_SEPARATORS, ALIASES_MAX, isSingleCharacter } from './settings.ts';
+import { SHOT_ACTION_MAX_LENGTH } from './shot-texts.ts';
 import {
   LINE_TEXT_MAX_LENGTH,
   LINE_TONE_MAX_LENGTH,
-  SHOT_ACTION_MAX_LENGTH,
   SHOT_CAST_MAX,
   SHOT_DURATION_MAX_MS,
   SHOT_LINES_MAX,
