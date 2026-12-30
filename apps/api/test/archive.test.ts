@@ -1,21 +1,25 @@
 import { WRITABLE_WHEN_ARCHIVED } from '@green-fruit/db';
 import { transitions } from '@green-fruit/jobs';
 import { modelRuntimeFromEnv } from '@green-fruit/models/sand-ai';
-import type {
-  AgentOverview,
-  Allowance,
-  Approval,
-  ApprovalList,
-  ArchivedWorks,
-  HeldJobs,
-  Home,
-  Job,
-  ModelSettings,
-  Provider,
-  Restored,
-  Shot,
-  Work,
-  WorkSummary,
+import {
+  type AgentOverview,
+  type Allowance,
+  type Approval,
+  type ApprovalList,
+  type Archived,
+  type ArchivedWorks,
+  describeRestored,
+  describeUnsettled,
+  type HeldJobs,
+  type Home,
+  isLongArchived,
+  type Job,
+  type ModelSettings,
+  type Provider,
+  type Restored,
+  type Shot,
+  type Work,
+  type WorkSummary,
 } from '@green-fruit/shared';
 import { sql } from 'kysely';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest';
@@ -116,6 +120,7 @@ test('归档之后哪里都不出现，也不算进数字；另外有一处看�
 
   expect(await restore(work.id)).toEqual({
     works: [{ id: work.id, name: work.name }],
+    ...{ resumed: 0, resumedCents: 0 },
     cancelled: 0,
     endedAllowances: 0,
   });
@@ -150,7 +155,9 @@ test('已经交出去的照常收回来；还没交出去的先不交，取回�
   const { works } = await me.post<{ works: { archived: unknown }[] }>('/api/works/archive', {
     workIds: [work.id],
   });
-  expect(works[0]?.archived).toMatchObject({ unsettled: { sent: 1, unsent: 1, waiting: 0 } });
+  expect(works[0]?.archived).toMatchObject({
+    unsettled: { sent: 1, unsent: 1, unsentCents: 150, waiting: 0 },
+  });
 
   // 后台走的就是这几步。
   expect(await transitions.startSubmitting(studio.db, unsent)).toBe(false);
@@ -169,7 +176,14 @@ test('已经交出去的照常收回来；还没交出去的先不交，取回�
   );
   expect(await me.readJob(sent)).toMatchObject({ status: 'succeeded', costCents: 250 });
 
-  expect(await restore(work.id)).toMatchObject({ cancelled: 0 });
+  // 取回来之前就说清楚会接着扣费。
+  const before = (await summary(work.id)).archived as Archived;
+  expect(describeUnsettled(before.unsettled).join()).toContain(
+    '一天之内取回来会接着交（照常扣费，约 1.50 元），过了一天就取消',
+  );
+  const back = await restore(work.id);
+  expect(back).toMatchObject({ resumed: 1, resumedCents: 150, cancelled: 0 });
+  expect(describeRestored(back)).toEqual(['没交出去的 1 个生成接着交（照常扣费，约 1.50 元）']);
   expect(await transitions.startSubmitting(studio.db, unsent)).toBe(true);
 });
 
@@ -194,7 +208,11 @@ test('归档超过一天才取回来：没交出去的取消，额度收回，�
   const id = await submitReal(shot);
   await archive(work.id);
   await pretendLongAgo(work.id);
-  expect(await restore(work.id)).toMatchObject({ cancelled: 1, endedAllowances: 1 });
+  const { at, unsettled } = (await summary(work.id)).archived as Archived;
+  expect(describeUnsettled(unsettled, { isOld: isLongArchived(at, Date.now()) }).join()).toContain(
+    '取回来就取消，不花钱',
+  );
+  expect(await restore(work.id)).toMatchObject({ resumed: 0, cancelled: 1, endedAllowances: 1 });
   expect(await me.readJob(id)).toMatchObject({ status: 'cancelled', costCents: 0 });
   expect(await get<Allowance[]>('/api/allowances')).toEqual([]);
 });
@@ -236,7 +254,10 @@ test('余额不足停下、要确认的，归档之后不能确认接着交', as
   );
   const url = `/api/works/${work.id}/held-jobs`;
   const { fingerprint } = await get<HeldJobs>(url);
+  await studio.pool.query(`update jobs set confirm_reasons = '{waited}' where id = $1`, [id]);
   await archive(work.id);
+  // 要先确认的，取回来也不会自己接着交。
+  expect((await summary(work.id)).archived?.unsettled).toMatchObject({ unsent: 0, waiting: 1 });
   const refused = await me.send('POST', `${url}/confirm`, { body: { fingerprint } });
   expect([refused.statusCode, refused.json().error]).toEqual([409, 'work_archived']);
   await restore(work.id);
@@ -261,8 +282,22 @@ test('agent：主人说过才能归档；归档之后读得到，写的都拒绝
   const read = await agent.use('read_work', { workId: work.id });
   expect(read.text).toContain('已归档');
   expect(read.data.archivedAt).toBeTruthy();
-  await agent.use('read_episode', { episodeId: episode.id });
-  await agent.use('read_shot', { shotId: shot.id });
+  // 每个读的都写在最前面，不让它照着下一步去问主人。
+  const reads = [
+    ['read_work', { workId: work.id }],
+    ['read_episode', { episodeId: episode.id }],
+    ['read_shot', { shotId: shot.id }],
+    ['read_final', { episodeId: episode.id }],
+    ['read_settings', { workId: work.id }],
+    ['view_previz', { shotId: shot.id }],
+    ['check_jobs', { workId: work.id }],
+    ['quote', { scope: { kind: 'segments', ids: [shot.segment.id] } }],
+  ] as const;
+  for (const [tool, input] of reads) {
+    const said = await agent.use(tool, input);
+    expect([tool, said.text]).toEqual([tool, expect.stringMatching(/^（这部作品已归档，只能看/)]);
+  }
+  expect((await agent.use('read_work', { workId: other.id })).text).not.toContain('已归档');
 
   for (const [tool, input] of [
     ['edit_shot', { shotId: shot.id, version: shot.version, action: '改一改' }],

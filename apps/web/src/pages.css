@@ -2634,6 +2634,19 @@ code {
   font-size: var(--size-small);
 }
 
+/* 往下滚时停在最上面，盖住下面的卡片。 */
+.works-sticky {
+  position: sticky;
+  top: 12px;
+  z-index: 3;
+  display: grid;
+  gap: 10px;
+}
+
+.works-sticky:empty {
+  display: none;
+}
+
 .works-picking {
   display: flex;
   gap: 10px;

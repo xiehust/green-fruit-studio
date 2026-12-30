@@ -3,6 +3,7 @@ import {
   type ArchivedWorks,
   ASPECT_RATIO_LABELS,
   describeUnsettled,
+  isLongArchived,
   thumbnailUrl,
 } from '@green-fruit/shared';
 import { Archive, Clapperboard, Trash2, Undo2 } from 'lucide-react';
@@ -118,7 +119,7 @@ function Row({
   onDelete: (() => void) | null;
 }) {
   const now = useNow();
-  const left = describeUnsettled(archived.unsettled);
+  const left = describeUnsettled(archived.unsettled, { isOld: isLongArchived(archived.at, now) });
   const facts = [
     ASPECT_RATIO_LABELS[aspectRatio],
     episodes > 0 ? `${episodes} 集，${shots} 个镜头` : '还没有集',

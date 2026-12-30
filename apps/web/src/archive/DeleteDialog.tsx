@@ -1,4 +1,4 @@
-import { WORK_NAME_MAX_LENGTH, type WorkContents } from '@green-fruit/shared';
+import { isSameWorkName, WORK_NAME_MAX_LENGTH, type WorkContents } from '@green-fruit/shared';
 import { Trash2 } from 'lucide-react';
 import { type FormEvent, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
@@ -75,6 +75,7 @@ function Confirm({
   const { run, busy, problem } = useAction();
   const { id, blocked, unsent, spending } = latest;
   const isBlocked = blocked.length > 0;
+  const isSame = isSameWorkName(name, latest.name);
   // 内容读到之后才有这个框，对话框打开时还没有。
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => field.current?.focus(), []);
@@ -126,6 +127,9 @@ function Confirm({
           onChange={setName}
           maxLength={WORK_NAME_MAX_LENGTH}
           autoComplete="off"
+          hint={
+            name.trim() && !isSame ? '和作品的名称还不一样，标点和全角半角也要一样。' : undefined
+          }
           ref={field}
         />
       )}
@@ -133,12 +137,7 @@ function Confirm({
       <div className="dialog-actions">
         <Button onClick={onClose}>不删了</Button>
         {!isBlocked && (
-          <Button
-            type="submit"
-            variant="danger"
-            icon={Trash2}
-            disabled={busy || name.trim() !== latest.name}
-          >
+          <Button type="submit" variant="danger" icon={Trash2} disabled={busy || !isSame}>
             永久删除
           </Button>
         )}

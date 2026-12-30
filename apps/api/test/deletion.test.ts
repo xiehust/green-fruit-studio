@@ -367,3 +367,25 @@ test('没有放行时，任务、定稿和剧本照样谁也删不掉', async ()
     await expect(studio.pool.query(`delete from ${table}`), table).rejects.toThrow('不可修改');
   }
 });
+
+test('名称里连着的几个空白当成一个：照着网页上看到的打，也能删', async () => {
+  const work = await me.post<Work>('/api/works', {
+    ...{ requestId: crypto.randomUUID(), name: '雨夜  站台', aspectRatio: '9:16' },
+    ...{ styleType: 'anime', styleDescription: '' },
+  });
+  expect(work.name).toBe('雨夜  站台');
+  await archive(work.id);
+  expect((await tryDelete({ id: work.id, name: '雨夜站台' })).statusCode).toBe(400);
+  expect((await tryDelete({ id: work.id, name: '雨夜 站台' })).statusCode).toBe(204);
+});
+
+test('agent 对删掉的作品做写的步骤：照常说没有做成，这一步也记得下来', async () => {
+  const work = await me.newWork();
+  await archive(work.id);
+  await tryDelete(work);
+  const agent = await connectAgent(studio);
+  const said = await agent.tryUse('save_character', { workId: work.id, name: '陆沉' });
+  expect([said.isError, said.text]).toEqual([true, expect.stringContaining('没有做成')]);
+  const { activities } = await get<AgentOverview>('/api/agent');
+  expect(activities[0]).toMatchObject({ status: 'failed', workId: null, tool: 'save_character' });
+});

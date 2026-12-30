@@ -1,4 +1,4 @@
-import { type Archived, describeUnsettled } from '@green-fruit/shared';
+import { type Archived, describeUnsettled, isLongArchived } from '@green-fruit/shared';
 import { Archive, Undo2 } from 'lucide-react';
 import { Link } from 'react-router';
 import { ago, useNow } from '../ago.ts';
@@ -18,7 +18,7 @@ export function ArchivedBar({
 }) {
   const { run, busy, problem } = useAction();
   const now = useNow();
-  const left = describeUnsettled(unsettled);
+  const left = describeUnsettled(unsettled, { isOld: isLongArchived(at, now) });
   const hasJobs = unsettled.sent + unsettled.unsent + unsettled.waiting > 0;
   const restore = () =>
     run('取回来', async () => {

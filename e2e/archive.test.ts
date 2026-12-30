@@ -72,6 +72,32 @@ test('首页：点一下就归档，不再问，马上能撤销；选几部一�
   await expect(workCard(page, '归档乙')).toHaveCount(0);
 });
 
+test('作品很多时，归档下面的一部：提示和“撤销”看得见，焦点在“撤销”上；选几部时那一条也看得见', async ({
+  page,
+}) => {
+  await signIn(page);
+  await newWork(page, '排在下面的');
+  for (let count = 0; count < 16; count += 1) await newWork(page, `排在上面 ${count}`);
+  const target = workCard(page, '排在下面的');
+  await expect(target).toHaveCount(1);
+  await target.scrollIntoViewIfNeeded();
+  await page.getByRole('button', { name: '选几部归档' }).click();
+  await page.getByRole('checkbox', { name: '排在下面的' }).check();
+  const tools = page.getByRole('toolbar', { name: '归档选中的作品' });
+  await expect(tools.getByRole('button', { name: '归档 1 部' })).toBeInViewport({ ratio: 1 });
+  await tools.getByRole('button', { name: '取消' }).click();
+
+  await target.scrollIntoViewIfNeeded();
+  await expect(page.getByRole('heading', { name: '全部作品' })).not.toBeInViewport();
+  await page.getByRole('button', { name: '排在下面的：更多' }).click();
+  await page.getByRole('menuitem', { name: '归档' }).click();
+  const undo = notice(page).getByRole('button', { name: '撤销' });
+  await expect(undo).toBeInViewport({ ratio: 1 });
+  await expect(undo).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(target).toHaveCount(1);
+});
+
 test('打开着的窗口：别处归档了，马上写明只能看，表单改不了；取回来又能改，写了一半的还在', async ({
   page,
 }) => {
@@ -199,6 +225,7 @@ test('删除：先归档；写清会删掉什么，名称打对了才能删；�
   await expect(remove).toBeDisabled();
   await name.fill('不要了');
   await expect(remove).toBeDisabled();
+  await expect(dialog).toContainText('和作品的名称还不一样');
   await name.fill('不要了的');
   for (const theme of THEMES) {
     await page.evaluate((value) => {

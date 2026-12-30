@@ -100,34 +100,37 @@ export function WorkList({
           </Button>
         )}
       </header>
-      {picked && (
-        <div className="works-picking" role="toolbar" aria-label="归档选中的作品">
-          <span role="status">已选 {wanted.length} 部</span>
-          <Button
-            size="small"
-            variant="quiet"
-            disabled={wanted.length === shown.length}
-            onClick={() => setPicked(new Set(shown.map(({ id }) => id)))}
-          >
-            全选
-          </Button>
-          <span className="works-picking-end">
-            <Button size="small" onClick={() => setPicked(null)}>
-              取消
-            </Button>
+      {/* 列表很长时，往下滚也一直看得见：不然归档了下面的，提示和“撤销”在屏幕外。 */}
+      <div className="works-sticky">
+        {picked && (
+          <div className="works-picking" role="toolbar" aria-label="归档选中的作品">
+            <span role="status">已选 {wanted.length} 部</span>
             <Button
               size="small"
-              variant="primary"
-              icon={Archive}
-              disabled={archiving.busy || wanted.length === 0}
-              onClick={() => void archive(wanted.map(({ id }) => id))}
+              variant="quiet"
+              disabled={wanted.length === shown.length}
+              onClick={() => setPicked(new Set(shown.map(({ id }) => id)))}
             >
-              {wanted.length > 0 ? `归档 ${wanted.length} 部` : '归档'}
+              全选
             </Button>
-          </span>
-        </div>
-      )}
-      <ArchivingNotice archiving={archiving} />
+            <span className="works-picking-end">
+              <Button size="small" onClick={() => setPicked(null)}>
+                取消
+              </Button>
+              <Button
+                size="small"
+                variant="primary"
+                icon={Archive}
+                disabled={archiving.busy || wanted.length === 0}
+                onClick={() => void archive(wanted.map(({ id }) => id))}
+              >
+                {wanted.length > 0 ? `归档 ${wanted.length} 部` : '归档'}
+              </Button>
+            </span>
+          </div>
+        )}
+        <ArchivingNotice archiving={archiving} />
+      </div>
       {shown.length === 0 ? (
         <p className="muted">没有{ratio === '9:16' ? '竖屏' : '横屏'}的作品。</p>
       ) : (

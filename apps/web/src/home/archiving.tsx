@@ -1,5 +1,5 @@
 import { Archive, Undo2, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import {
   archiveWorks,
@@ -14,6 +14,9 @@ import { Button, IconButton } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { notify } from '../ui/Toast.tsx';
 import { useAction } from '../useAction.ts';
+
+const FOCUS_CHECK_MS = 50;
+const FOCUS_SETTLED_MS = 800;
 
 export type Archiving = ReturnType<typeof useArchiving>;
 
@@ -55,6 +58,23 @@ export function ArchivingNotice({
   archiving: Archiving;
 }) {
   const left = describeLeft(recent);
+  const undoButton = useRef<HTMLButtonElement>(null);
+  // 刚点的菜单或者按钮跟着不见了，焦点会掉到页面最上面。放到“撤销”上，用键盘的人马上能反悔。
+  useEffect(() => {
+    if (recent.length === 0) return;
+    // 菜单要一会儿才收完，收完时才丢掉焦点，所以多看几次。
+    const check = () => {
+      const focused = document.activeElement;
+      const isLost = !focused || focused === document.body || focused.closest('[role=menu]');
+      if (isLost) undoButton.current?.focus({ preventScroll: true });
+    };
+    const timer = setInterval(check, FOCUS_CHECK_MS);
+    const stop = setTimeout(() => clearInterval(timer), FOCUS_SETTLED_MS);
+    return () => {
+      clearInterval(timer);
+      clearTimeout(stop);
+    };
+  }, [recent]);
   return (
     <>
       <Problem text={problem} />
@@ -64,7 +84,13 @@ export function ArchivingNotice({
             <p role="status">
               已归档{namesOf(recent)}。{left && `${left}。`}
             </p>
-            <Button size="small" icon={Undo2} disabled={busy} onClick={() => void undo()}>
+            <Button
+              ref={undoButton}
+              size="small"
+              icon={Undo2}
+              disabled={busy}
+              onClick={() => void undo()}
+            >
               撤销
             </Button>
             <IconButton size="small" icon={X} label="关闭" onClick={close} />

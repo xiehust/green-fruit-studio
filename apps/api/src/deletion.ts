@@ -1,7 +1,7 @@
 import type { Database } from '@green-fruit/db';
 import { removeIfUnreferenced } from '@green-fruit/jobs';
 import type { MediaStore } from '@green-fruit/media';
-import type { WorkContents } from '@green-fruit/shared';
+import { isSameWorkName, type WorkContents } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import { lockAlone } from './archive.ts';
 import { readConsistently } from './consistent-read.ts';
@@ -108,7 +108,7 @@ export async function deleteWork(
     if (work.archived_at === null) {
       throw new ApiError(409, 'not_ready', '这部作品没有归档，可能刚刚取回来了，没有删');
     }
-    if (name.trim() !== work.name) {
+    if (!isSameWorkName(name, work.name)) {
       throw new ApiError(400, 'invalid_input', '名称和作品的不一样，没有删');
     }
     const blocked = await readBlocked(trx, workId);
@@ -120,9 +120,12 @@ export async function deleteWork(
     await sql`select set_config('studio.deleting', ${workId}, true)`.execute(trx);
     await keepCosts(trx, workId);
     await noteFiles(trx, workId);
+    // 里面有提示词和台词。配音和图没有供应商编号，要按任务的编号找。
     await sql`
       delete from simulated_requests where id in (
-        select provider_job_id from jobs where work_id = ${workId} and simulated)`.execute(trx);
+          select provider_job_id from jobs where work_id = ${workId} and simulated)
+        or payload ->> 'jobId' in (
+          select id::text from jobs where work_id = ${workId} and simulated)`.execute(trx);
     await deleteRecords(trx, workId);
     await trx
       .updateTable('works')

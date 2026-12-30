@@ -8,6 +8,7 @@ import {
   describeUnsettled,
   type Home,
   type HomeTodo,
+  isLongArchived,
   newWorkInputSchema,
   type Restored,
   type Shot,
@@ -365,12 +366,9 @@ async function workOf(
   return (await call<{ work: { id: string } }>('GET', url)).work.id;
 }
 
-/** 归档的作品只能看。还有什么没完也要照实告诉主人。 */
-const describeArchived = ({ unsettled }: Archived): string =>
-  [
-    '这部作品已归档，只能看，不能改，也不能生成。主人说要接着做，再用 save_work 取回来',
-    ...describeUnsettled(unsettled),
-  ].join('。');
+/** 归档的作品还有什么没完，要照实告诉主人。只能看，由 service.ts 写在前面。 */
+const describeArchived = ({ at, unsettled }: Archived): string =>
+  describeUnsettled(unsettled, { isOld: isLongArchived(at, Date.now()) }).join('。');
 
 function nextStepOf({ scripts, episodes }: WorkSummary): string {
   const draft = scripts.find(({ state }) => state === 'draft');

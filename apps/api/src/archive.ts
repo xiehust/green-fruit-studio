@@ -111,12 +111,31 @@ export async function restoreWorks(
       .execute();
     return found.filter((row) => row.archived_at !== null);
   });
+  const states = await readUnsent(
+    db,
+    works.map(({ id }) => id),
+  );
   return {
     works: works.map(({ id, name }) => ({ id, name })),
+    resumed: states.length,
+    resumedCents: states.reduce((sum, job) => sum + centsOf(job), 0),
     cancelled,
     endedAllowances: ended.length,
   };
 }
+
+/** 还排着队、会自己接着交的真实任务。要主人先确认的不算。 */
+const readUnsent = (db: Kysely<Database>, workIds: readonly string[]) =>
+  db
+    .selectFrom('jobs')
+    .select(['model', 'simulated', 'cost_cents'])
+    .where('work_id', '=', anyOf(workIds))
+    .where('simulated', '=', false)
+    .where('status', '=', 'queued')
+    .where('confirm_reasons', 'is', null)
+    .execute();
+const centsOf = (job: { model: string; simulated: boolean; cost_cents: number }) =>
+  isFreeJob(job) ? 0 : job.cost_cents;
 
 /** 这几部里归档了的，什么时候归档的，还有什么没完。没有归档的不在里面。 */
 export async function readArchivedStates(
@@ -135,7 +154,7 @@ export async function readArchivedStates(
   const jobs = await db
     .selectFrom('jobs')
     .select(['work_id', 'status', 'attempts', 'overdue_at', 'stall', 'cost_cents'])
-    .select(['model', 'simulated', 'busy_refusals'])
+    .select(['model', 'simulated', 'confirm_reasons'])
     .where('work_id', '=', ids)
     .where('simulated', '=', false)
     .where('status', 'not in', ['succeeded', 'failed', 'cancelled'])
@@ -165,14 +184,19 @@ export async function readArchivedStates(
     works.map(({ id, archived_at }) => {
       const own = jobs.filter((job) => job.work_id === id);
       const isWaiting = (job: (typeof own)[number]) =>
-        job.status === 'unknown' || job.status === 'download_failed' || isStuck(job);
-      const isUnsent = (job: (typeof own)[number]) => job.status === 'queued';
+        job.status === 'unknown' ||
+        job.status === 'download_failed' ||
+        isStuck(job) ||
+        job.confirm_reasons !== null;
+      const isUnsent = (job: (typeof own)[number]) =>
+        job.status === 'queued' && job.confirm_reasons === null;
       const extra = extras.find((one) => one.id === id);
       const unsettled: Unsettled = {
         sent: own.filter((job) => !isUnsent(job) && !isWaiting(job)).length,
         unsent: own.filter(isUnsent).length,
+        unsentCents: own.filter(isUnsent).reduce((sum, job) => sum + centsOf(job), 0),
         waiting: own.filter((job) => !isUnsent(job) && isWaiting(job)).length,
-        cents: own.reduce((sum, job) => sum + (isFreeJob(job) ? 0 : job.cost_cents), 0),
+        cents: own.reduce((sum, job) => sum + centsOf(job), 0),
         approvals: extra?.approvals ?? 0,
         hasAllowance: extra?.has_allowance ?? false,
         exports: extra?.exports ?? 0,

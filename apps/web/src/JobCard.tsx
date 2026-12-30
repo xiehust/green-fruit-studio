@@ -55,8 +55,9 @@ const RESULT_PLACES: Partial<Record<Job['kind'], string>> = {
   image: '出好的图',
 };
 
-const SHELVED =
-  '还没有交出去。作品归档了，先不交；一天之内取回来就接着交，过了一天就取消，都不会多花钱。';
+/** 作品归档了，还没有交出去的。 */
+const explainShelved = ({ simulated, free }: Job) =>
+  `还没有交出去。作品归档了，先不交；一天之内取回来就接着交${simulated || free ? '' : '、照常扣费'}，过了一天就取消。`;
 
 /** 用一句话说明现在在做什么，或者为什么停下、接下来怎么办。 */
 function explain(job: Job, workerRunning: boolean): string {
@@ -239,7 +240,7 @@ function Card({
   const hiccup = isActive && !isPaused && job.problem;
   /** 作品归档了，还没有交出去的先不交。 */
   const isShelved = isArchived && job.status === 'queued';
-  const explanation = isShelved ? SHELVED : explain(job, workerRunning);
+  const explanation = isShelved ? explainShelved(job) : explain(job, workerRunning);
   const isFinal = job.status === 'submitted' && !job.canCancel && !job.cancelRequested;
 
   return (
