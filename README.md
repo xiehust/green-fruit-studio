@@ -207,7 +207,7 @@ npm run demo:create -- --username 用户名
 - FastH3 Omni 选“自部署 H3（草稿）”：只走 8 步，快。
 - 原版 H3 的 Ref2VA 选“自部署 H3（定稿）”：走 50 步，慢，画质好。
 
-一段 4 到 15 秒，最多 9 张参考图。有录音的，人物照着录音开口。
+一段 4 到 15 秒，最多 9 张参考图。有录音的，人物照着录音开口。没有录音的，出来的视频没有声音：它自己出声音时，会把画面的描述念出来。
 
 H3 的开源权重不授权在美国、欧盟、英国和韩国使用，见[它的许可协议](https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE)。怎样部署、怎样调用见[调研](docs/research/minimax-h3-self-hosted.md)。
 
