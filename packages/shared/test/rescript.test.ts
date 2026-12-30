@@ -1,4 +1,5 @@
 import {
+  AUTO_LINE,
   applyRescript,
   diffText,
   planRescript,
@@ -149,7 +150,12 @@ async function speakIn(
     {
       ...shot,
       action,
-      lines: lines.map(({ start, ...line }) => ({ ...line, offscreen: false, pauseMs: 300 })),
+      lines: lines.map(({ start, ...line }) => ({
+        ...line,
+        offscreen: false,
+        pauseMs: 300,
+        delivery: AUTO_LINE,
+      })),
       source: {
         ...shot.source,
         paragraphs: [2],

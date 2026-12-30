@@ -37,6 +37,12 @@ const ABSENT = 0.5;
 const EXTRA = 0.3;
 /** 开口前和说完之后这么近的不算，那是同一句的余音。 */
 const NEAR = 0.2 * RATE;
+/**
+ * 台词里没有写、配音时加进去的一声，例如笑，视频里可能没有照着留下，那不算话没有说完。它最长这么久（连同旁边被它
+ * 盖住的一点），和照字数估计的地方最多差这么远：字有长有短，估计不准。再长就可能是少了话，照旧要说出来。
+ */
+const SOUND_LONGEST = 1.5 * RATE;
+const SOUND_REACH = 0.8 * RATE;
 
 export interface VoicePlace {
   /** 在视频里实际几时开口、几时说完，不算录音前后的空白。 */
@@ -56,18 +62,22 @@ export interface FoundVoices {
   extraMs: number;
 }
 
-/** 依次找每一段录音。clips 按说话的先后。 */
+/** 依次找每一段录音。clips 按说话的先后。sounds 是每一段里另外加进去的声音各在哪里，见 locate。 */
 export async function findVoices(
   sound: string,
   clips: readonly string[],
   signal?: AbortSignal,
+  sounds?: AddedSounds,
 ): Promise<FoundVoices> {
   const read = (path: string) => readSamples(path, RATE, { signal, cleans: true });
   const heard = await read(sound);
   const spoken: Float32Array[] = [];
   for (const path of clips) spoken.push(await read(path));
-  return locate(heard, spoken, signal);
+  return locate(heard, spoken, signal, sounds);
 }
+
+/** 每一段录音里，台词之外的声音各在大约几成的地方，0 是开头，1 是最后。没有的写空的。 */
+export type AddedSounds = readonly (readonly number[])[];
 
 interface Block {
   clip: number;
@@ -87,6 +97,7 @@ export async function locate(
   heard: Float32Array,
   clips: readonly Float32Array[],
   signal?: AbortSignal,
+  sounds: AddedSounds = [],
 ): Promise<FoundVoices> {
   // 话正好说到最后一刻的，结尾的几块会伸到外面去，补上一点静音才对得上。
   const padded = new Float32Array(heard.length + BLOCK);
@@ -103,20 +114,26 @@ export async function locate(
     }
   }
   const path = pickPath(blocks);
+  const edges = clips.map(edgesOf);
+  const soundsAt = edges.map(({ from, to }, clip) =>
+    (sounds[clip] ?? []).map((place) => from + place * (to - from)),
+  );
   /** 前面的块已经放到了哪里。跑到它前面去的，只是碰巧有一点像，不算找到。 */
   let reached = -1;
   const found = blocks.map((block, index) => {
     const { at, score } = path[index] ?? { at: 0, score: 0 };
-    if (at <= reached) return { ...block, at, score: 0 };
+    // 另外加进去的笑声之类，碰巧有一点像的不算，不然后面真的找到的反而都不算了。
+    const isChance = score < SURE && soundsAt[block.clip]?.some((one) => isNear(block, one));
+    if (at <= reached || isChance) return { ...block, at, score: 0 };
     // 拿不准的不算数，不然它碰巧靠后时，后面真的找到的都不算了。
     if (score >= ABSENT) reached = at;
     return { ...block, at, score };
   });
-  const places = clips.map((samples, clip): VoicePlace => {
-    const own = found.filter((block) => block.clip === clip);
+  const places = edges.map((edge, clip): VoicePlace => {
+    const all = found.filter((block) => block.clip === clip);
+    const { own, from, to } = withoutSounds(all, edge, soundsAt[clip] ?? []);
     const sure = own.filter(({ score }) => score >= SURE);
     const [first, last] = [sure[0] ?? own[0], sure.at(-1) ?? own.at(-1)];
-    const { from, to } = edgesOf(samples);
     const ms = (at: number) => Math.round((Math.min(heard.length, Math.max(0, at)) / RATE) * 1000);
     return {
       startMs: ms(from + (first ? first.at - first.from : 0)),
@@ -137,16 +154,53 @@ function averageOf(blocks: readonly { score: number; weight: number }[]): number
 }
 
 /** 连着的几块都找不到，这一截就不在视频里。停顿的地方没有块，所以中间隔着停顿的也算连着。 */
-function missedIn(blocks: readonly { from: number; score: number }[]): number {
-  let [start, longest] = [-1, 0];
+function missingIn(blocks: readonly { from: number; score: number }[]) {
+  const missing: { from: number; to: number }[] = [];
+  let isMissing = false;
   for (const { from, score } of blocks) {
-    if (score >= ABSENT) start = -1;
+    const last = missing.at(-1);
+    if (score >= ABSENT) isMissing = false;
+    else if (isMissing && last) last.to = from + BLOCK;
     else {
-      if (start === -1) start = from;
-      longest = Math.max(longest, from + BLOCK - start);
+      missing.push({ from, to: from + BLOCK });
+      isMissing = true;
     }
   }
-  return Math.round((longest / RATE) * 1000);
+  return missing;
+}
+const missedIn = (blocks: Parameters<typeof missingIn>[0]) =>
+  Math.round((Math.max(0, ...missingIn(blocks).map(({ from, to }) => to - from)) / RATE) * 1000);
+
+const isNear = ({ from, length = BLOCK }: { from: number; length?: number }, at: number) =>
+  at >= from - SOUND_REACH && at <= from + length + SOUND_REACH;
+
+/** 去掉视频里没有照着留下的笑声之类，剩下的才是台词。去掉之后剩不到一半的，不像是只少了一声，照旧算。 */
+function withoutSounds<T extends { from: number; score: number }>(
+  blocks: readonly T[],
+  { from, to }: { from: number; to: number },
+  /** 各在第几个采样。 */
+  sounds: readonly number[],
+): { own: readonly T[]; from: number; to: number } {
+  const missing = missingIn(blocks);
+  // 同一个地方连着几声的，合起来算。
+  const gone = [...Map.groupBy(sounds, (at) => at)].flatMap(([at, own]) => {
+    const [longest] = missing
+      .filter((part) => isNear({ from: part.from, length: part.to - part.from }, at))
+      .filter((part) => part.to - part.from <= SOUND_LONGEST * own.length)
+      .sort((a, b) => b.to - b.from - (a.to - a.from));
+    return longest ?? [];
+  });
+  const isGone = (block: T) =>
+    gone.some((part) => block.from >= part.from && block.from + BLOCK <= part.to);
+  const own = blocks.filter((block) => !isGone(block));
+  if (gone.length === 0 || own.length < blocks.length / 2) return { own: blocks, from, to };
+  // 开头或最后的那一声没有了，话就从剩下的第一块开始，到最后一块为止。
+  const [first, last] = [own[0], own.at(-1)];
+  return {
+    own,
+    from: first && first !== blocks[0] ? Math.max(from, first.from) : from,
+    to: last && last !== blocks.at(-1) ? Math.min(to, last.from + BLOCK) : to,
+  };
 }
 
 function extraIn(heard: Float32Array, places: readonly VoicePlace[]): number {

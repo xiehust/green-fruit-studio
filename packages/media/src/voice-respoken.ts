@@ -2,6 +2,7 @@ import { setImmediate as breathe } from 'node:timers/promises';
 import type { RespokenLine } from '@green-fruit/shared';
 import { readSamples } from './audio-video.ts';
 import { createTransform } from './fourier.ts';
+import type { AddedSounds } from './voice-match.ts';
 
 /*
  * 视频里的人把台词照着重新说了一遍时，找出每一句几时开口、几时说完。字一样，快慢和停顿不一样，波形对不上，所以不
@@ -40,6 +41,12 @@ const EXTRA_AT_LEAST = 10;
 const EXTRA_AT_MOST = 24;
 const HARDLY_MATCHED = 0.4;
 const CLEARLY_BETTER = 0.88;
+/**
+ * 配音时在台词之外加进去的一声，例如笑，视频里可能没有。前后都有停顿、不超过这么长、和照字数估计的地方差不到这么远
+ * 的，才算是它。单位是格。
+ */
+const SOUND_LONGEST = 60;
+const SOUND_REACH = 40;
 /** 比最响的地方轻三十分贝以下的，都当作一样轻：底噪不同，不算音色不同。 */
 const FLOOR = 0.001;
 /** 音色变得多快，看前后各几格。 */
@@ -49,16 +56,17 @@ const NEARBY = 20;
 /** 算这么多行就让一让，后台只有一个线程。 */
 const ROWS_AT_ONCE = 100;
 
-/** 依次找每一段录音说的话。clips 按说话的先后。视频里没有人说话时为 null。 */
+/** 依次找每一段录音说的话。clips 按说话的先后，sounds 和 locate 的一样。视频里没有人说话时为 null。 */
 export async function findRespoken(
   sound: string,
   clips: readonly string[],
   signal?: AbortSignal,
+  sounds?: AddedSounds,
 ): Promise<RespokenLine[] | null> {
   const heard = await readSamples(sound, RATE, { signal });
   const spoken: Float32Array[] = [];
   for (const path of clips) spoken.push(await readSamples(path, RATE, { signal }));
-  return alignSpeech(heard, spoken, signal);
+  return alignSpeech(heard, spoken, signal, sounds);
 }
 
 /** 和 findRespoken 一样，用已经读出来的采样，每秒 8000 个。 */
@@ -66,17 +74,23 @@ export async function alignSpeech(
   heard: Float32Array,
   clips: readonly Float32Array[],
   signal?: AbortSignal,
+  sounds: AddedSounds = [],
 ): Promise<RespokenLine[] | null> {
   const whole = describe(heard);
-  const spoken = clips.map(describe);
-  const all = spoken.flatMap(({ frames }) => frames);
-  if (whole.frames.length === 0 || spoken.some(({ frames }) => frames.length === 0)) return null;
-  const { video, steps, extras } = await leaveOutExtras(all, whole, signal);
+  const all = clips.map(describe);
+  if (whole.frames.length === 0 || all.some(({ frames }) => frames.length === 0)) return null;
+  const spoken = await leaveOutSounds(all, whole, sounds, signal);
+  const frames = spoken.flatMap((one) => one.frames);
+  const { video, steps, extras } = await leaveOutExtras(frames, whole, signal);
   // 同一段录音倒过来，音色都一样，只是走势不对。拿它当尺子，换了人、换了麦克风也不用改界线。
-  const backwards = averageOf(await align(all.toReversed(), video.frames, signal));
+  const backwards = averageOf(await align(frames.toReversed(), video.frames, signal));
 
   let from = 0;
-  const found = spoken.map(({ frames, runs }) => {
+  const found = spoken.map(({ frames, runs }, index) => {
+    // 去掉的那一声夹在中间时，它的长度也要去掉。
+    const inside = (all[index]?.runs ?? []).filter(
+      (run) => !runs.includes(run) && run.from > (runs[0]?.from ?? 0) && run.to < endOf(runs),
+    );
     const to = from + frames.length;
     const own = steps.filter(({ i }) => i >= from && i < to);
     from = to;
@@ -84,7 +98,7 @@ export async function alignSpeech(
     return {
       from: video.at[first] ?? 0,
       to: (video.at[last] ?? 0) + 1,
-      recorded: (runs.at(-1)?.to ?? 0) - (runs[0]?.from ?? 0),
+      recorded: (runs.at(-1)?.to ?? 0) - (runs[0]?.from ?? 0) - lengthOf(inside),
       distance: averageOf(own) / backwards,
       stuck: longestAlone(own, 'video'),
       missed: longestAlone(own, 'clip'),
@@ -154,7 +168,62 @@ async function leaveOutExtras(all: readonly Float64Array[], whole: Speech, signa
   }
 }
 
+/** 视频里没有照着念出来的笑声之类，从录音里去掉再对齐，不然会算成话没有说完。 */
+async function leaveOutSounds(
+  clips: readonly Speech[],
+  whole: Speech,
+  sounds: AddedSounds,
+  signal?: AbortSignal,
+): Promise<readonly Speech[]> {
+  let spoken = clips;
+  const alignAll = (all: readonly Speech[]) =>
+    align(
+      all.flatMap(({ frames }) => frames),
+      whole.frames,
+      signal,
+    );
+  let steps = sounds.some((own) => own.length > 0) ? await alignAll(spoken) : [];
+  for (const { clip, at } of placesOf(clips, sounds)) {
+    const own = spoken[clip];
+    if (!own || own.runs.length < 2) continue;
+    const from = spoken.slice(0, clip).reduce((sum, { frames }) => sum + frames.length, 0);
+    const [run] = own.runs
+      .filter((one) => lengthOf([one]) <= SOUND_LONGEST && awayFrom(one, at) <= SOUND_REACH)
+      .filter((one) => followedIn(steps, own, from, one) < HARDLY_MATCHED)
+      .sort((a, b) => awayFrom(a, at) - awayFrom(b, at));
+    if (!run) continue;
+    const rested = without(own, run);
+    // 笑声和说话很不一样，平均要照剩下的重新算。
+    const rest = spoken.map((one, index) =>
+      index === clip ? { ...rested, frames: normalize(rested.shapes).map(toUnit) } : one,
+    );
+    const tried = await alignAll(rest);
+    if (averageOf(tried) < averageOf(steps)) [spoken, steps] = [rest, tried];
+  }
+  return spoken;
+}
+
+/** 每一声大约在第几段录音的第几格。 */
+const placesOf = (clips: readonly Speech[], sounds: AddedSounds) =>
+  clips.flatMap(({ at }, clip) =>
+    (sounds[clip] ?? []).map((place) => ({
+      clip,
+      at: at[Math.min(at.length - 1, Math.round(place * at.length))] ?? 0,
+    })),
+  );
+
 const lengthOf = (runs: readonly Span[]) => runs.reduce((sum, { from, to }) => sum + to - from, 0);
+const endOf = (runs: readonly Span[]) => runs.at(-1)?.to ?? 0;
+const awayFrom = ({ from, to }: Span, at: number) => Math.max(0, from - at, at - to);
+
+/** 录音里的这一截，有多少在视频里有自己的一格。from 是这段录音从第几格开始。 */
+function followedIn(steps: readonly Step[], { at }: Speech, from: number, run: Span): number {
+  const own = steps.filter(({ i }) => {
+    const place = at[i - from];
+    return place !== undefined && place >= run.from && place < run.to;
+  });
+  return new Set(own.map(({ j }) => j)).size / lengthOf([run]);
+}
 
 /** 这一截里有多少是和录音一起往前走的。越少越可能是多出来的。 */
 function matchedIn(steps: readonly Step[], { at }: Speech, { from, to }: Span): number {
@@ -162,10 +231,11 @@ function matchedIn(steps: readonly Step[], { at }: Speech, { from, to }: Span): 
   return new Set(own.map(({ i }) => i)).size / (to - from);
 }
 
-function without({ frames, at, runs, ...rest }: Speech, run: Span): Speech {
+function without({ frames, shapes, at, runs, ...rest }: Speech, run: Span): Speech {
   const keeps = at.map((one) => one < run.from || one >= run.to);
   return {
     frames: frames.filter((_, index) => keeps[index]),
+    shapes: shapes.filter((_, index) => keeps[index]),
     at: at.filter((_, index) => keeps[index]),
     runs: runs.filter((one) => one !== run),
     ...rest,
@@ -179,10 +249,9 @@ interface Span {
 
 function nearestPause(runs: readonly Span[], at: number): Span | null {
   const pauses = runs.slice(1).map((run, index) => ({ from: runs[index]?.to ?? 0, to: run.from }));
-  const awayFrom = ({ from, to }: Span) => Math.max(0, from - at, at - to);
   const near = pauses
-    .filter((pause) => awayFrom(pause) <= SNAP)
-    .sort((a, b) => awayFrom(a) - awayFrom(b));
+    .filter((pause) => awayFrom(pause, at) <= SNAP)
+    .sort((a, b) => awayFrom(a, at) - awayFrom(b, at));
   return near[0] ?? null;
 }
 
@@ -229,6 +298,8 @@ function longestAlone(steps: readonly Step[], side: 'video' | 'clip'): number {
 interface Speech {
   /** 有人说话的那几格的音色，停顿已经去掉。 */
   frames: Float64Array[];
+  /** 和 frames 一样，还没有去掉平均。 */
+  shapes: Float64Array[];
   /** 每一格在原来的声音里是第几格。 */
   at: number[];
   runs: Span[];
@@ -252,10 +323,17 @@ function describe(samples: Float32Array): Speech {
   const runs = runsOf(levels.map((level) => level > limit));
   const at = runs.flatMap(({ from, to }) => Array.from({ length: to - from }, (_, i) => from + i));
   const floor = bands.reduce((most, own) => Math.max(most, ...own), 0) * FLOOR;
-  const shapes = bands.map((own) => cepstrumOf(own, floor));
-  const frames = normalize(at.map((index) => withChange(shapes, index))).map(toUnit);
+  const all = bands.map((own) => cepstrumOf(own, floor));
+  const shapes = at.map((index) => withChange(all, index));
   const isCutOff = count - (runs.at(-1)?.to ?? 0) < AFTER_LAST;
-  return { frames, at, runs, isClear: loud - quiet >= CLEAR_DB, isCutOff };
+  return {
+    frames: normalize(shapes).map(toUnit),
+    shapes,
+    at,
+    runs,
+    isClear: loud - quiet >= CLEAR_DB,
+    isCutOff,
+  };
 }
 
 function runsOf(isSpeaking: readonly boolean[]): Span[] {

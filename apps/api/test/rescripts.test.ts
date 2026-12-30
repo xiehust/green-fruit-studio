@@ -1,16 +1,17 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import type {
-  Episode,
-  EpisodeCanvas,
-  EpisodeProgress,
-  EpisodeRescripts,
-  PartialQuote,
-  Rescript,
-  RescriptChange,
-  RescriptDecision,
-  RescriptPreview,
-  Shot,
-  WorkSummary,
+import {
+  AUTO_LINE,
+  type Episode,
+  type EpisodeCanvas,
+  type EpisodeProgress,
+  type EpisodeRescripts,
+  type PartialQuote,
+  type Rescript,
+  type RescriptChange,
+  type RescriptDecision,
+  type RescriptPreview,
+  type Shot,
+  type WorkSummary,
 } from '@green-fruit/shared';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { overlap, slowly } from '../../../test/support/overlap.ts';
@@ -145,13 +146,20 @@ const shotWith = (shots: Shot[], words: string): Shot => {
 test('只改一句台词：别的镜头连版本都不变，出处跟到新剧本，再比没有差异', async () => {
   const story = await newEpisode();
   const { episode } = story;
-  // 主人给这一句写过停多久，换了字还留着。
+  // 主人给这一句写过停多久、怎么念，换了字还留着，最后的那一声还在最后。
   const paused = shotWith(await shotsOf(episode), '你怎么还站在这里');
   await settings.saveShot(paused, {
-    lines: paused.lines.map((line) => ({ ...line, pauseMs: 1200 })),
+    lines: paused.lines.map((line) => ({
+      ...line,
+      pauseMs: 1200,
+      delivery: { ...AUTO_LINE, speed: 90, sounds: [{ at: line.text.length, sound: 'sigh' }] },
+    })),
   });
   const pausesOf = async () =>
-    (await settings.readShot(paused.id)).lines.map(({ pauseMs }) => pauseMs);
+    (await settings.readShot(paused.id)).lines.map(({ text, pauseMs, delivery }) => {
+      const isLast = delivery.sounds[0]?.at === text.length;
+      return isLast && delivery.speed === 90 ? pauseMs : delivery;
+    });
   const before = await shotsOf(episode);
   const nextId = await importNext(story, (text) => {
     text[3] = '阿栀：你怎么还站在雨里，不进去躲一躲？';
@@ -1181,7 +1189,9 @@ test('能设停顿之前换过的：更新之后能撤销，停顿都是平常�
     const now = await readRows(studio.db, episode.id);
     const old = <T extends object>(rows: T[]) =>
       rows.map((row) =>
-        Object.fromEntries(Object.entries(row).filter(([key]) => key !== 'pause_ms')),
+        Object.fromEntries(
+          Object.entries(row).filter(([key]) => !['pause_ms', 'delivery'].includes(key)),
+        ),
       );
     const { rows } = await studio.pool.query('select before from rescripts where id = $1', [id]);
     const saved = { ...rows[0].before, lines: old(rows[0].before.lines) };

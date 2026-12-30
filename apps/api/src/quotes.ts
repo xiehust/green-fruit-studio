@@ -12,6 +12,7 @@ import {
 import { readMinimaxAccess } from '@green-fruit/models/minimax';
 import { checkVideoModel, type ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
+  isAutoDelivery,
   type LineSpeech,
   type RequestMaterial,
   type SegmentPreview,
@@ -24,7 +25,7 @@ import type { Kysely } from 'kysely';
 import { anyOf } from './any-of.ts';
 import { fingerprintOf } from './freshness.ts';
 import type { SegmentContent } from './segments.ts';
-import { readLineTakes } from './takes.ts';
+import { readLineTakes, toSpokenLine } from './takes.ts';
 import { describeMode } from './video-models.ts';
 import { findVoice, voiceProblem } from './voices.ts';
 
@@ -311,14 +312,14 @@ export async function quoteLines(
   if (shots.every((shot) => shot.lines.length === 0)) return [];
   const characters = await db
     .selectFrom('characters')
-    .select(['id', 'name', 'voice_id'])
+    .select(['id', 'name', 'voice_id', 'delivery'])
     .where('work_id', '=', workId)
     .execute();
   const characterOf = new Map(characters.map((character) => [character.id, character]));
   const lines = shots.flatMap((shot) =>
     shot.lines.map((line) => {
       const character = characterOf.get(line.characterId);
-      return { ...line, shot, name: character?.name ?? '', voiceId: character?.voice_id ?? null };
+      return { ...toSpokenLine(line, character), ...{ shot, name: character?.name ?? '' } };
     }),
   );
   const access = await readMinimaxAccess(db, runtime);
@@ -331,9 +332,9 @@ export async function quoteLines(
     .execute();
   const pendingIds = new Set(pending.map((job) => job.line_id));
 
-  return lines.map(({ id, text, name, voiceId, characterId, shot }) => {
+  return lines.map(({ id, text, name, voiceId, characterId, shot, delivery }) => {
     const model = speechModelOf(voiceId, access.site);
-    const characterCount = model.characters(text);
+    const characterCount = model.characters(text, delivery.sounds);
     const cents = model.cents(characterCount);
     const voice = findVoice(voiceId);
     const problem = !voiceId
@@ -366,6 +367,7 @@ export async function quoteLines(
         // 看到的时候最新的是哪一次。别的页面刚配好时，旧页面不会再花一次钱。不能看“现在用的”，
         // 因为选用之后再重做，用的还是原来那次。
         candidates[0]?.jobId ?? null,
+        ...(isAutoDelivery(delivery) ? [] : [delivery]),
       ]),
       job:
         voiceId && !problem
@@ -381,6 +383,7 @@ export async function quoteLines(
               input: {
                 ...{ text, voiceId, characterId },
                 ...(model.site ? { site: model.site } : {}),
+                ...(isAutoDelivery(delivery) ? {} : { delivery }),
               },
               estimatedCents: cents,
             }

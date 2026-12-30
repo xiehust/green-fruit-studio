@@ -934,5 +934,5 @@ function describeShotChanges(before: readonly SeenSegment[], quote: BatchQuote):
       own.content !== old.content && `${old.name}：画面、台词或定稿改过`,
     ].filter((change) => change !== false);
   });
-  return changes.length > 0 ? changes : ['里面的镜头在别处又提交过，或者换过配音、音色'];
+  return changes.length > 0 ? changes : ['里面的镜头在别处又提交过，或者换过配音、音色、怎么念'];
 }

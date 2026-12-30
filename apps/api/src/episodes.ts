@@ -1,6 +1,7 @@
 import type { Database } from '@green-fruit/db';
 import { readSpendingByShotAndSegment } from '@green-fruit/jobs';
 import {
+  completeLineDelivery,
   type Episode,
   episodeLabel,
   type Line,
@@ -221,11 +222,13 @@ export async function findShot(db: Kysely<Database>, id: string): Promise<Shot> 
   };
 }
 
-const readLines = (db: Kysely<Database>, shotId: string): Promise<Line[]> =>
-  db
+async function readLines(db: Kysely<Database>, shotId: string): Promise<Line[]> {
+  const rows = await db
     .selectFrom('lines')
     .select(['id', 'character_id as characterId', 'text', 'tone', 'offscreen'])
-    .select('pause_ms as pauseMs')
+    .select(['pause_ms as pauseMs', 'delivery'])
     .where('shot_id', '=', shotId)
     .orderBy('position')
     .execute();
+  return rows.map((row) => ({ ...row, delivery: completeLineDelivery(row.delivery) }));
+}

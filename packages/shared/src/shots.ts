@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AUTO_LINE, type LineDelivery, lineDeliverySchema } from './delivery.ts';
 import type { SpendingByMode } from './jobs.ts';
 import type { ApprovalStatus, ReferenceImage } from './settings.ts';
 import { SPEECH_PAUSE_MAX_MS, SPEECH_PAUSE_MS } from './speech-timing.ts';
@@ -143,6 +144,7 @@ const lineSchema = z.strictObject({
   /** 画外音：说话时嘴不动，或者人不在画面里。 */
   offscreen: z.boolean(),
   pauseMs: pauseSchema.default(SPEECH_PAUSE_MS),
+  delivery: lineDeliverySchema.default(AUTO_LINE),
 });
 const castSchema = z.strictObject({
   characterId: z.uuid('请选择角色'),
@@ -215,6 +217,8 @@ export interface Line {
   offscreen: boolean;
   /** 说之前停多久。 */
   pauseMs: number;
+  /** 怎么念。只影响配音。 */
+  delivery: LineDelivery;
 }
 
 /** 镜头的画面内容。顺序和编号不在里面。 */

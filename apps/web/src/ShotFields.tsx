@@ -3,7 +3,10 @@ import {
   CAMERA_MOVES,
   type CastMember,
   type Character,
+  describeDelivery,
   type Line,
+  type LineDelivery,
+  moveSounds,
   SHOT_ACTION_MAX_LENGTH,
   SHOT_DETAIL_MAX_LENGTH,
   SHOT_SIZE_LABELS,
@@ -60,17 +63,22 @@ export function toShotChanges(form: ShotForm, saved: Shot) {
     eyeline: form.eyeline.trim(),
     focus: form.focus.trim(),
     cast: form.cast,
-    lines: form.lines.map((line) => ({
-      ...line,
-      text: line.text.trim(),
-      tone: line.tone.trim(),
-    })),
+    lines: form.lines.map((line) => {
+      const text = line.text.trim();
+      return { ...line, text, tone: line.tone.trim(), delivery: withText(line, text) };
+    }),
   };
   const changed = Object.entries(next).filter(
     ([field, value]) => JSON.stringify(value) !== JSON.stringify(saved[field as keyof Shot]),
   );
   return { changes: Object.fromEntries(changed) };
 }
+
+/** 台词改了字之后的念法：插在里面的笑声之类，还在原来那几个字旁边。 */
+export const withText = ({ text, delivery }: Line, next: string): LineDelivery =>
+  delivery.sounds.length === 0 || text === next
+    ? delivery
+    : { ...delivery, sounds: moveSounds(text, next, delivery.sounds) };
 
 /** 按显示的样子列出镜头内容，用来说明别人改了什么。 */
 export function describeShot(shot: Shot, characters: Character[]) {
@@ -88,9 +96,12 @@ export function describeShot(shot: Shot, characters: Character[]) {
     {
       label: '台词',
       value: shot.lines
-        .map(({ characterId, text, tone, offscreen, pauseMs }) => {
+        .map(({ characterId, text, tone, offscreen, pauseMs, delivery }) => {
           const pause = pauseMs !== SPEECH_PAUSE_MS && `先停 ${seconds(pauseMs)} 秒`;
-          const notes = [offscreen && '画外音', tone, pause].filter(Boolean).join('，');
+          const how = describeDelivery(delivery, text);
+          const notes = [offscreen && '画外音', tone, pause, how && `念的时候${how}`]
+            .filter(Boolean)
+            .join('，');
           return `${nameOf(characterId)}${notes && `（${notes}）`}：${text}`;
         })
         .join('；'),

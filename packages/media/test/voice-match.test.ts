@@ -1,7 +1,8 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join as pathOf } from 'node:path';
-import { afterAll, beforeAll, expect, test } from 'vitest';
+import { type HeardLine, heardAs } from '@green-fruit/shared';
+import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { join, speak, toWav, worsen } from '../../../test/support/voice.ts';
 import { extractSound, findVoices, runFfmpeg } from '../src/index.ts';
 
@@ -142,4 +143,49 @@ test('从视频里取声音：时间和画面一样，声音开始得晚的前�
   const mute = pathOf(directory, 'mute.mp4');
   await runFfmpeg([...picture, ...encode], mute);
   expect(await extractSound(mute, pathOf(directory, 'none.wav'))).toBe(false);
+});
+
+/** 台词里没有写、配音时加进去的一声笑。 */
+const laugh = speak(70, { seconds: 0.7, pitch: 1.9 });
+const talk = join(first, 0.1, second);
+describe('配音里加了一声笑', () => {
+  const search = async (heard: Float32Array, clip: Float32Array, places?: number[]) => {
+    const found = await findVoices(
+      await save(heard),
+      [await save(clip)],
+      undefined,
+      places && [places],
+    );
+    return { place: found.places[0], kind: heardAs({ ...found.places[0] } as HeardLine) };
+  };
+
+  test('视频原样留着：就是我们的录音，和没有加的一样', async () => {
+    const clip = join(talk, 0.15, laugh);
+    const { place, kind } = await search(join(0.8, clip, 0.5), clip, [1]);
+    expect(kind).toBe('whole');
+    expect(place).toMatchObject({ startMs: near(800), missedMs: 0 });
+  });
+
+  test.each([
+    ['开头', [0], join(laugh, 0.15, talk), join(0.8, talk, 0.5)],
+    ['中间', [0.43], join(first, 0.15, laugh, 0.15, second), join(0.8, first, 0.3, second, 0.5)],
+    ['最后', [1], join(talk, 0.15, laugh), join(0.8, talk, 0.5)],
+  ])('视频里没有%s那一声：台词都在，不算没有说完', async (_name, places, clip, heard) => {
+    expect((await search(heard, clip)).kind).not.toBe('whole');
+    const { place, kind } = await search(heard, clip, places);
+    expect(kind).toBe('whole');
+    // 块有 0.3 秒长，挨着那一声的停顿可能也算进来。
+    expect(place?.startMs).toSatisfy((ms: number) => ms >= 600 && ms <= 850);
+    const talking = (talk.length / 16_000) * 1000;
+    expect(place?.endMs).toEqual(expect.closeTo(800 + talking, -3));
+  });
+
+  test('少的是话，或者全都不一样，照旧说出来', async () => {
+    const clip = join(laugh, 0.15, talk);
+    const cut = join(0.8, laugh, 0.15, first);
+    expect((await search(cut, clip, [0])).kind).toBe('partial');
+    expect((await search(join(0.8, speak(40, { seconds: 3 })), clip, [0])).kind).toBe('different');
+    const short = speak(3, { seconds: 0.8 });
+    expect((await search(join(0.5, speak(41)), short, [1])).kind).toBe('different');
+  });
 });

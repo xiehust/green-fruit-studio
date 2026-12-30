@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { SpokenDelivery } from './delivery.ts';
 import type { ImageTarget } from './image-generation.ts';
 import type { ReferenceKind } from './settings.ts';
 import { textSchema } from './text.ts';
@@ -507,6 +508,8 @@ export interface Take extends Freshness {
   text: string;
   /** 音色的名字。自己上传的写明是录音。 */
   voice: string;
+  /** 当时怎么念的。全都自动、或者用不上时是空的。 */
+  delivery: SpokenDelivery;
 }
 
 /** 一句台词的配音情况。 */

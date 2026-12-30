@@ -1,5 +1,13 @@
-import type { Line, LineSpeech, Scenario, Take } from '@green-fruit/shared';
-import { needsPerson, SPEECH_SCENARIOS } from '@green-fruit/shared';
+import {
+  describeDelivery,
+  isAutoDelivery,
+  type Line,
+  type LineSpeech,
+  needsPerson,
+  type Scenario,
+  SPEECH_SCENARIOS,
+  type Take,
+} from '@green-fruit/shared';
 import { Check, History, Mic, RefreshCw, Upload, Wallet } from 'lucide-react';
 import { type ComponentProps, type ReactNode, useState } from 'react';
 import { Link } from 'react-router';
@@ -216,13 +224,13 @@ export function SpeechFooter({ speech }: { speech: Speech }) {
         <p className="muted">
           真的声音由 MiniMax 生成，会真的花钱：
           {rows.find((row) => !row.speech.simulated)?.speech.priceNote}
-          ，不足一分按一分算。还在排队的能取消，发出去之后不能。情绪由它照台词自己配，语气只写进视频提示词。
+          ，不足一分按一分算。还在排队的能取消，发出去之后不能。怎么念在每句台词下面设，没有设的由它照台词自己来；“语气”只写进视频提示词。
         </p>
       )}
       {rows.some((row) => row.speech.simulated) && (
         <p className="muted">
           {isReal(rows) ? '用模拟音色的几句' : '生成的'}
-          是模拟配音：时长按字数算，声音是起伏的单音，不是说话。语气只写进视频提示词，不影响配音。想要真的声音，到角色的页面换一个音色。
+          是模拟配音：时长按字数算，声音是起伏的单音，不是说话。语气只写进视频提示词，怎么念也用不上。想要真的声音，到角色的页面换一个音色。
         </p>
       )}
       <RecordingRules />
@@ -343,6 +351,7 @@ function Takes({
           )}
           <span className="muted">
             {nameOf(take)}，{!take.uploaded && `${take.voice}，`}
+            {!isAutoDelivery(take.delivery) && `${describeDelivery(take.delivery, take.text)}，`}
             {new Date(take.createdAt).toLocaleString('zh-CN')}，
             {take.uploaded ? '没有花费' : formatPrice(take.costCents, take.simulated)}
             {take === current && selection && `，${describeSelection(selection)}`}
