@@ -369,7 +369,9 @@ export function unrecordedWarning({
 }: Pick<SegmentPreview, 'unrecorded' | 'silentWithoutVoice'>): string {
   const shown = lines.slice(0, 3).map(({ shotNumber, text }) => `镜头 ${shotNumber} 的“${text}”`);
   const more = lines.length > shown.length ? ` 等 ${lines.length} 句` : '';
-  const result = silentWithoutVoice ? '这一段做出来没有声音' : '这一段的台词全部由模型自己念';
+  const result = silentWithoutVoice
+    ? '这一段做出来没有声音，也没有环境声'
+    : '这一段的台词全部由模型自己念';
   return `${shown.join('、')}${more}没有真的声音，只有模拟的提示音。这样提交，${result}，已经有的真的声音也用不上；都补上录音或真的配音，才会照着对口型`;
 }
 

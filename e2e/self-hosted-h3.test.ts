@@ -57,7 +57,7 @@ test('生成：选的和机器上的对不上时，提交之前就说；换过�
 }) => {
   test.slow();
   omni.state.models = [FASTH3];
-  await openReadyShot(page, { name: '自己的 H3' });
+  const story = await openReadyShot(page, { name: '自己的 H3' });
   await openTab(page, '生成');
   await choose(panel(page).getByLabel('视频模型'), FINAL);
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
@@ -66,7 +66,16 @@ test('生成：选的和机器上的对不上时，提交之前就说；换过�
   await choose(panel(page).getByLabel('视频模型'), DRAFT);
   await expect(panel(page)).not.toContainText('请改选');
   await expect(panel(page)).toContainText('适合出草稿');
+  const silent = '没有台词，做出来的视频没有声音，雨声、脚步声这样的环境声也没有';
+  await expect(panel(page).getByText(silent)).toBeVisible();
   await panel(page).getByRole('button', { name: '生成视频（不另外计费）', exact: true }).click();
   const candidate = page.getByRole('article', { name: '候选 1', exact: true });
   await expect(candidate).toContainText(/自部署 H3（草稿）.*不另外计费/, SLOW);
+  // 补齐里也写明，不用点开。
+  await story.addShot({ action: '转身' });
+  await page.goto(`/episodes/${story.episodeId}/shots`);
+  await page.getByRole('button', { name: '补齐整集' }).click();
+  const dialog = page.getByRole('dialog', { name: '补齐整集' });
+  await choose(dialog.getByLabel('视频模型'), DRAFT);
+  await expect(dialog.getByText(silent).first()).toBeVisible();
 });

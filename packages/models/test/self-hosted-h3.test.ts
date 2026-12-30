@@ -183,6 +183,15 @@ test.each([
   ['/m/H3-Image', 'image'],
   ['MiniMaxAI/MiniMax-H3-Image', 'image'],
   ['/models/MAGI-2', 'other'],
+  // 前面的目录里碰巧有这几个字，不算。
+  ['/mnt/fast/MiniMax-H3/Ref2VA', 'full'],
+  ['/mnt/fast-nvme/H3/Ref2VA', 'full'],
+  ['/home/fastuser/MiniMax-H3', 'full'],
+  ['/data/h3-image/MiniMax-H3', 'full'],
+  ['/mnt/fast/h3', null],
+  ['/mnt/fast/Ref2VA', null],
+  ['/data/wan/weights', null],
+  ['/opt/taiwan/ref2va', null],
   ['/models/h3', null],
   ['/data/weights', null],
 ])('从名称认出是哪一种权重：%s', (name, weights) => {
@@ -194,6 +203,7 @@ test('机器上的和选的对不上时说清该选哪个；认不出来的不�
     '机器上现在是 FastH3（草稿），这里选的是“自部署 H3（定稿）”。请改选“自部署 H3（草稿）”，或者在机器上换成原版 H3（定稿）',
   );
   expect(describeMismatch('full', ['MiniMaxAI/MiniMax-H3'])).toBeNull();
+  expect(describeMismatch('full', ['/mnt/fast/MiniMax-H3/Ref2VA'])).toBeNull();
   expect(describeMismatch('fast', ['/data/weights'])).toBeNull();
   expect(describeMismatch('fast', [])).toBeNull();
 });

@@ -39,7 +39,7 @@ import { ApiError } from './errors.ts';
 import { fingerprintOf } from './freshness.ts';
 import {
   assembleQuote,
-  isNotSentNote,
+  isSoundNote,
   quoteLines,
   type SpeechQuote,
   summarizePending,
@@ -503,9 +503,7 @@ class Planner {
         ...(preview.simulatedSpeech
           ? [plainly('配音是模拟的提示音，不是人在说话。现在生成要花钱，但对白和口型都不能用')]
           : []),
-        ...preview.notes
-          .filter((note) => isNotSentNote(note) || isLateStartNote(note))
-          .map(plainly),
+        ...preview.notes.filter((note) => isSoundNote(note) || isLateStartNote(note)).map(plainly),
         ...describeUnrecorded(preview),
         ...(preview.quietSpeech && !videoModel.simulated
           ? [plainly('用的录音里有几乎听不到声音的，可能没有录上，请先听一遍')]
