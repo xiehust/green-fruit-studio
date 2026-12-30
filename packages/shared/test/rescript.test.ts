@@ -530,7 +530,30 @@ test('逐字比较不会切开表情符号，零碎的字合成一处', () => {
   ]);
 });
 
-test('最长的一集，整份都改过，也不会算很久', async () => {
+/** 这一个线程真的算了多久，毫秒。等别的程序让出处理器的时间不算。 */
+function cpuMs(act: () => void): number {
+  const from = process.threadCpuUsage();
+  act();
+  const { user, system } = process.threadCpuUsage(from);
+  return (user + system) / 1000;
+}
+/** 当尺子用的一段固定的计算：和比较剧本一样逐格填表，一共 1600 万格。机器慢多少，它也慢多少。 */
+const SIDE = 4000;
+const RULER = Array.from({ length: SIDE }, (_, index) => (index * 7919) % 300);
+function fillTable() {
+  const width = SIDE + 1;
+  const best = new Float32Array(width * width);
+  const at = (index: number) => best[index] ?? 0;
+  for (let x = SIDE - 1; x >= 0; x -= 1) {
+    for (let y = SIDE - 1; y >= 0; y -= 1) {
+      const here = x * width + y;
+      const take = RULER[x] === RULER[SIDE - 1 - y] ? 1 + at(here + width + 1) : 0;
+      best[here] = Math.max(at(here + width), at(here + 1), take);
+    }
+  }
+}
+
+test('最长的一集，整份都改过，也不会算很久', { timeout: 60_000 }, async () => {
   const random = (seed: number) => {
     let state = seed;
     return () => {
@@ -549,9 +572,14 @@ test('最长的一集，整份都改过，也不会算很久', async () => {
   ] as const) {
     const old = texts(a, count, length);
     const next = texts(b, count, length);
-    const state = await confirmedEpisode(old.slice(0, 200));
-    const at = performance.now();
-    planRescript(inputOf(state, old, next));
-    expect([count, performance.now() - at < 1500]).toEqual([count, true]);
+    const input = inputOf(await confirmedEpisode(old.slice(0, 200)), old, next);
+    // 不看几秒，看是尺子的几倍，轮流各算三次，取最快的。平常最多 1.7 倍，机器忙不忙都一样；script-diff.ts 的
+    // 步数没有上限时是 8 到 17 倍。
+    const rounds = Array.from({ length: 3 }, () => ({
+      ruler: cpuMs(fillTable),
+      plan: cpuMs(() => planRescript(input)),
+    }));
+    const least = (what: 'ruler' | 'plan') => Math.min(...rounds.map((round) => round[what]));
+    expect(least('plan') / least('ruler'), `${count} 段，每段 ${length} 字`).toBeLessThan(4);
   }
 });
