@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { createSecretBox, openKey } from '@green-fruit/models/text';
 import type { Job } from '@green-fruit/shared';
 import { vi } from 'vitest';
+import { dumpFiles, dumpTables } from '../../../test/support/dump.ts';
 import {
   browserOf,
   gfs,
@@ -16,7 +17,7 @@ import {
 } from '../../../test/support/gfs.ts';
 import { test } from '../../../test/support/home-test.ts';
 import { KEY, readyToSubmit } from '../../../test/support/magi-home.ts';
-import { dumpFiles, dumpTables, makeStudio0010 } from '../../../test/support/old-studio.ts';
+import { makeStudio0010, voicesHeard } from '../../../test/support/old-studio.ts';
 import { startSandAi } from '../../../test/support/sand-ai.ts';
 import { settingsClient } from '../../api/test/support.ts';
 import type { PortableRecord } from '../src/backup.ts';
@@ -58,6 +59,7 @@ test.concurrent('搬到新电脑：每一行、每个文件都一样，密钥解
     await me.post('/api/providers', { requestId: crypto.randomUUID(), name, ...more });
   }
   await appendFile(old.options, 'AWS_PROFILE=my-secret-profile\n');
+  await voicesHeard(old, expect);
   const before = { tables: await tablesOf(old), files: await filesOf(old) };
 
   const usb = await mkdtemp(join(tmpdir(), 'gf-usb-'));
