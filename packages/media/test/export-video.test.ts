@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { type ExportPlan, frameAt, piecesOf } from '@green-fruit/shared';
 import sharp from 'sharp';
-import { afterAll, beforeAll, expect, test } from 'vitest';
+import { afterAll, beforeAll, expect, test, vi } from 'vitest';
 import {
   encodePiece,
   inspectAudioVideo,
@@ -17,6 +17,8 @@ import {
 } from '../src/index.ts';
 
 const run = promisify(execFile);
+// 真的编码好几段视频，GitHub 的机器忙的时候要慢好几倍。
+vi.setConfig({ testTimeout: 60_000 });
 let directory = '';
 beforeAll(async () => {
   directory = await mkdtemp(join(tmpdir(), 'green-fruit-export-'));

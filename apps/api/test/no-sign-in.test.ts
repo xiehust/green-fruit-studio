@@ -149,6 +149,18 @@ test('浏览器替人先打开网页可以，自己的页面这时发的请求�
 });
 
 test('自己的页面都能用：每一条接口都不再问是谁', async () => {
+  // 已经有作品，“建示例作品”就不会真的开始建，不然测试完了它还在后面写文件。
+  await studio.db
+    .insertInto('works')
+    .values({
+      name: '占位',
+      aspect_ratio: '9:16',
+      style_type: 'anime',
+      style_description: '',
+      request_id: crypto.randomUUID(),
+      save_id: crypto.randomUUID(),
+    })
+    .execute();
   for (const { route, method, url } of routesOf(studio)) {
     // 一直开着的那一条在下面用真的连接测。
     if (route === 'GET /api/changes') continue;
