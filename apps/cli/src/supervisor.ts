@@ -15,6 +15,7 @@ import { PROGRAM_ROOT } from './home.ts';
 import { readLocal } from './local-web.ts';
 import { lockStudio } from './lock.ts';
 import { type LogName, logPath, openLog, trimLogs } from './logs.ts';
+import { refuseIfMoved } from './moved.ts';
 import { Part } from './part.ts';
 import { finishUpdate } from './pending.ts';
 import { findPort, freePort, isPortTaken } from './ports.ts';
@@ -160,6 +161,8 @@ export async function supervise(home: Home, { check = false } = {}): Promise<num
 
   try {
     publish();
+    // 命令已经看过一次。这里再看，不管是怎样启动的都拦得住。
+    refuseIfMoved(home);
     if (!existsSync(home.database)) {
       giveUp('database', `找不到数据库 ${home.database}。可能还没有安装好，请再执行一次安装`);
     } else {

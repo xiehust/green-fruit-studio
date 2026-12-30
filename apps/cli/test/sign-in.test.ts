@@ -178,3 +178,22 @@ test.concurrent('备份带着要不要登录：恢复的和现在的不一样时
   // 一样的不多说。
   expect(await gfsOk(home.root, ['restore', without, '--yes'])).not.toContain('那一份');
 });
+
+test.concurrent('换电脑：带过来的那一份跟着旧电脑，不用登录的写明；和 --with-login 对不上的不装', async ({
+  installedHome,
+  emptyHome,
+  expect,
+}) => {
+  const old = await installedHome();
+  await gfsOk(old.root, ['login', 'off', '--yes']);
+  const said = await gfsOk(old.root, ['backup', '--portable']);
+  const copied = /^ {2}(\/.+)$/m.exec(said)?.[1] ?? '';
+  const home = await emptyHome();
+  const refused = await gfs(home.root, ['setup', '--from-backup', copied, '--with-login']);
+  expect([refused.code, refused.output]).toEqual([1, expect.stringContaining('对不上，没有装')]);
+  // 装好就自己启动。
+  const installed = await gfsOk(home.root, ['setup', '--from-backup', copied]);
+  expect(installed).toContain(`网页不用登录：${RISK}`);
+  expect(installed).not.toContain('用原来的用户名和密码登录');
+  expect(await readWorks(home)).toBe(200);
+});

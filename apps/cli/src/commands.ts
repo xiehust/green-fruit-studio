@@ -2,16 +2,26 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { basename, resolve } from 'node:path';
 import { type ParseArgsConfig, parseArgs } from 'node:util';
-import { changePassword } from './accounts.ts';
-import { checkBackupPlace, createBackup, describeBackup, listBackups } from './backup.ts';
+import { changePassword, withDatabase } from './accounts.ts';
+import { describeAgentMoney } from './agent-money.ts';
+import {
+  type Backup,
+  checkBackupPlace,
+  createBackup,
+  describeBackup,
+  listBackups,
+  refuseUnfinishedJobs,
+} from './backup.ts';
 import { download } from './download.ts';
 import { describeBytes } from './files.ts';
 import { type Home, homeFromEnv } from './home.ts';
 import { describeImported, importFrom } from './import.ts';
 import { withOperation } from './lock.ts';
 import { logNamesOf, showLogs } from './logs.ts';
+import { moveAway } from './move.ts';
+import { clearMoved, readMoved, refuseIfMoved, STAY } from './moved.ts';
 import { readPending } from './pending.ts';
 import { isAborted, isDiskFull, isForbidden, messageOf, Problem } from './problem.ts';
 import {
@@ -60,7 +70,10 @@ const HELP = `用法：gfs 命令
   login      网页要不要登录。login off 改成不用登录，login on 改成要登录，
              不写就看现在是哪种
   password   重设登录密码。有几个账号时写上用户名
-  backup     做一份备份。后面可以写放在哪个目录
+  backup     做一份备份。后面可以写放在哪个目录。
+             加上 --portable，做一份哪种电脑都能恢复的，例如从 Linux 到 Mac
+  move       换电脑：做一份哪种电脑都能恢复的，做好之后这里就不再启动。
+             后面写放在哪个目录，拷到新电脑上，安装时用它
   restore    恢复一份备份，后面写它的目录。不写就列出有哪些
   update     更新到 GitHub 上最新的一版。--check 只看有没有新的；也可以在后面
              写已经下载好的安装包
@@ -82,14 +95,23 @@ async function main(args: string[]): Promise<number> {
   };
   switch (command) {
     case 'start': {
-      const { values } = options({ port: { type: 'string' } });
+      const { values } = options({
+        port: { type: 'string' },
+        'use-this-one': { type: 'boolean' },
+      });
       const port = values.port === undefined ? undefined : Number(values.port);
       if (port !== undefined && !(Number.isInteger(port) && port >= 1024 && port <= 65_535)) {
         throw new Problem('端口要写 1024 到 65535 之间的整数');
       }
       refuseRoot();
       requireInstalled(home);
-      const state = await operate(home, '启动', () => start(home, { port, ...WAITING }));
+      const state = await operate(home, '启动', async () => {
+        if (values['use-this-one'] && readMoved(home)) {
+          await clearMoved(home);
+          console.log('以后还是用这一套。新电脑上要是已经恢复过，请不要再用那一套\n');
+        }
+        return start(home, { port, ...WAITING });
+      });
       showAddress(state);
       for (const line of warnAboutDisk(home)) console.log(`\n${line}`);
       return 0;
@@ -157,14 +179,17 @@ async function main(args: string[]): Promise<number> {
         'with-login': { type: 'boolean' },
         // 由 install.sh 传过来。
         'from-docker': { type: 'string' },
+        'from-backup': { type: 'string' },
         'ignore-missing': { type: 'boolean' },
       });
       refuseRoot();
       claimHome(home);
       const fromDocker = values['from-docker'] as string | undefined;
+      const fromBackup = values['from-backup'] as string | undefined;
       await operate(home, '安装', () =>
         setUp(home, {
           fromDocker,
+          fromBackup: fromBackup && resolve(fromBackup),
           ignoreMissing: values['ignore-missing'] === true,
           files: values.files as string | undefined,
           yes: values.yes === true,
@@ -172,7 +197,7 @@ async function main(args: string[]): Promise<number> {
           withLogin: values['with-login'] === true,
         }),
       );
-      if (fromDocker !== undefined) {
+      if (fromDocker !== undefined || fromBackup !== undefined) {
         const state = await withOperation(home, '启动', () => start(home));
         showAddress(state);
         return 0;
@@ -186,28 +211,74 @@ async function main(args: string[]): Promise<number> {
       return 0;
     }
     case 'backup': {
-      const { positionals } = options({});
+      const { values, positionals } = options({ portable: { type: 'boolean' } });
       refuseRoot();
       requireInstalled(home);
       const to = positionals[0] === undefined ? undefined : resolve(positionals[0]);
-      const { path, record, missing } = await operate(home, '备份', async () => {
+      const portable = values.portable ? ('copy' as const) : undefined;
+      let agent: string[] = [];
+      const backup = await operate(home, '备份', async () => {
         await checkBackupPlace(home, { to });
+        agent = await withDatabase(home, async (db) => {
+          if (portable) await refuseUnfinishedJobs(db);
+          return describeAgentMoney(db, '以后恢复时');
+        });
         console.log('要停下一会儿，做完再启动');
         return uninterrupted(
-          async () => (await whileStopped(home, () => createBackup(home, { to }), WAITING)).result,
+          async () =>
+            (await whileStopped(home, () => createBackup(home, { to, portable }), WAITING)).result,
         );
       });
-      const bytes = Object.values(record.files).reduce((sum, file) => sum + file.bytes, 0);
       console.log(
-        `备份好了，每个文件都核对过。里面有 ${record.works} 部作品，${describeBytes(bytes)}：\n  ${path}\n\n里面有你保存的密钥，不要发给别人。最好再复制一份到别的硬盘上。\n要恢复时执行：gfs restore "${path}"`,
+        `${describeMade(backup)}\n\n里面有你保存的密钥，不要发给别人。最好再复制一份到别的硬盘上。\n要恢复时执行：gfs restore "${backup.path}"`,
       );
-      if (missing > 0) {
-        console.log(`\n注意：有 ${missing} 个图片或视频早就找不到了，备份里也没有`);
+      for (const line of agent) console.log(line);
+      if (portable) {
+        console.log(
+          '哪种电脑都能恢复。这一套照常能用，所以只适合先试试；真的要换电脑，用 gfs move，做好之后这里就不再启动，不会两边各改各的',
+        );
       }
       return 0;
     }
-    case 'restore': {
+    case 'move': {
       const { values, positionals } = options({ yes: { type: 'boolean', short: 'y' } });
+      refuseRoot();
+      requireInstalled(home);
+      const to = positionals[0] === undefined ? undefined : resolve(positionals[0]);
+      if (readMoved(home)) {
+        throw new Problem(
+          `这一套已经搬走过了。那一份找不到了，要再做一份的，执行 gfs backup --portable`,
+        );
+      }
+      const { backup, left } = await operate(home, '搬家', () =>
+        moveAway(home, { to, confirm: confirmer(values.yes), ...WAITING }),
+      );
+      console.log(
+        [
+          `\n${describeMade(backup)}`,
+          '',
+          '这里已经停下，不会再启动，网页也打不开了，作品都还留着。接下来：',
+          '1. 把上面那个目录整个拷到新电脑上。里面有你保存的密钥，不要经过别人，也不要放进公开的网盘',
+          `2. 在新电脑上安装 studio 时用它，例如放在“下载”里的：sh install.sh --from-backup ~/Downloads/${basename(backup.path)}`,
+          '3. 新电脑上打开网页，看到作品都在，再把两边拷来拷去的那个目录删掉',
+          ...(left.length > 0
+            ? [
+                '',
+                '换了电脑，下面这些要重新设，恢复好之后也会再列一遍：',
+                ...left.map((one) => `- ${one}`),
+              ]
+            : []),
+          '',
+          `没有搬成、还是要用这里的：gfs start ${STAY}`,
+        ].join('\n'),
+      );
+      return 0;
+    }
+    case 'restore': {
+      const { values, positionals } = options({
+        yes: { type: 'boolean', short: 'y' },
+        'use-this-one': { type: 'boolean' },
+      });
       refuseRoot();
       if (positionals[0] === undefined) {
         const backups = listBackups(home).map(describeBackup);
@@ -227,11 +298,15 @@ async function main(args: string[]): Promise<number> {
       const backup = backupPathOf(home, positionals[0]);
       requireInstalled(home);
       const isBack = isAside(home, backup);
-      const { aside, state } = await operate(home, '恢复', () =>
-        (isBack ? restoreAside : restore)(home, backup, {
-          confirm: confirmer(values.yes),
-          ...WAITING,
-        }),
+      const restoring = {
+        confirm: confirmer(values.yes),
+        isStaying: values['use-this-one'] === true,
+        ...WAITING,
+      };
+      const { aside, state, notes } = await operate(home, '恢复', async () =>
+        isBack
+          ? { ...(await restoreAside(home, backup, restoring)), notes: [] }
+          : restore(home, backup, restoring),
       );
       const how = needsSignIn(home)
         ? `用${isBack ? '' : '备份'}那时的用户名和密码登录`
@@ -242,6 +317,7 @@ async function main(args: string[]): Promise<number> {
           `原来的数据在 ${aside}，里面也有密钥。恢复错了，执行 gfs restore "${aside}" 换回来；确定不用了再自己删掉。`,
         );
       }
+      if (notes.length > 0) console.log(`\n${notes.join('\n')}\n`);
       if (state) showAddress(state);
       else console.log('启动：gfs start');
       return 0;
@@ -257,6 +333,7 @@ async function main(args: string[]): Promise<number> {
       refuseRoot();
       requireInstalled(home);
       if (!isPackaged(home)) throw new Problem('直接从代码运行的，用 git 更新');
+      refuseIfMoved(home);
       const [archive] = positionals;
       const chosen = {
         files: values.files as string | undefined,
@@ -302,6 +379,7 @@ async function main(args: string[]): Promise<number> {
       const [directory] = positionals;
       if (directory === undefined)
         throw new Problem('请写明旧的代码目录，例如 gfs import ~/green-fruit-studio');
+      refuseIfMoved(home);
       const { result, state } = await operate(home, '搬家', () =>
         uninterrupted(() =>
           whileStopped(
@@ -357,6 +435,15 @@ async function main(args: string[]): Promise<number> {
       throw new Problem(`没有 ${command} 这个命令\n\n${HELP}`);
   }
 }
+
+const describeMade = ({ path, record, missing }: Backup): string => {
+  const bytes = Object.values(record.files).reduce((sum, file) => sum + file.bytes, 0);
+  return [
+    `备份好了，${record.format === 2 ? '每张表、' : ''}每个文件都核对过。里面有 ${record.works} 部作品，${describeBytes(bytes)}：`,
+    `  ${path}`,
+    ...(missing > 0 ? ['', `注意：有 ${missing} 个图片或视频早就找不到了，备份里也没有`] : []),
+  ].join('\n');
+};
 
 const WAITING = {
   onWait: (what: string, seconds: number) => console.log(`已经等了 ${seconds} 秒。${what}`),

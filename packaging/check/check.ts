@@ -18,6 +18,8 @@ import { type ClientName, openClient } from '../../test/agents/clients.ts';
 import { makeEpisode } from '../../test/agents/episode.ts';
 import lock from '../../test/agents/package-lock.json' with { type: 'json' };
 import { browserOf } from '../../test/support/gfs.ts';
+import { PASSWORD } from '../../test/support/password.ts';
+import { dumpHome, type Expected } from './moved.ts';
 
 /**
  * 检查已经由 check.sh 装好的一份，像主人一样用它，结果写进一个文件。一步不成，写明原因，接着做后面的。
@@ -264,6 +266,64 @@ await step('更新到新的一版', async () => {
   await signIn();
   assert.deepEqual(await contents(), before);
   return [`${old} → ${now}`, ...stdout.trim().split('\n').slice(-12)];
+});
+
+await step('换电脑：别的系统上做的，下载好全部文件，不联网装上，内容一样', async () => {
+  const expected = JSON.parse(
+    await readFile(join(here, 'moved/expected.json'), 'utf8'),
+  ) as Expected;
+  const files = join(root, '拷过来的');
+  await run('sh', [join(here, 'new/install.sh'), '--download', files, '--for', platform], {
+    timeout: 600_000,
+    maxBuffer: 2 ** 24,
+  });
+  const fresh = homeAt(join(root, 'moved/.green-fruit'));
+  const { stdout } = await run(
+    'sh',
+    [join(files, 'install.sh'), '--yes', '--from-backup', join(here, 'moved/backup')],
+    // 装的时候要是还去下载，就会因为连不上这个代理而不成。
+    {
+      env: { ...process.env, GREEN_FRUIT_HOME: fresh.root, https_proxy: 'http://127.0.0.1:9' },
+      timeout: 600_000,
+      maxBuffer: 2 ** 24,
+    },
+  );
+  try {
+    assert.match(stdout, /一共下载 0 MB/);
+    assert.match(stdout, /服务器身份的 Bedrock：/);
+    const { tables, files: media, keys } = await dumpHome(fresh);
+    assert.deepEqual(Object.keys(tables), Object.keys(expected.tables));
+    for (const [name, rows] of Object.entries(tables)) {
+      assert.deepEqual(rows, expected.tables[name], `${name} 这张表不一样`);
+    }
+    assert.deepEqual(media, expected.files);
+    assert.deepEqual(keys, expected.keys);
+    const visitor = browserOf(fresh);
+    assert.equal((await visitor.signIn('owner', PASSWORD)).statusCode, 200);
+    assert.match((await visitor.send('GET', '/')).body, /<div id="root">/);
+    const works = (await visitor.send('GET', '/api/works')).json<unknown[]>();
+    assert.equal(works.length, expected.tables.works?.length);
+    // 这种系统上也能搬走，搬走之后不再启动。
+    const command = (...args: string[]) =>
+      run(join(fresh.root, 'bin/gfs'), args, {
+        env: { ...process.env, GREEN_FRUIT_HOME: fresh.root },
+      });
+    const left = await command('move', join(root, '搬走'), '--yes');
+    const refused = await command('start').catch((error) => error as { stderr: string });
+    assert.match(refused.stderr, /已经搬到别的电脑去了/);
+    const rows = Object.values(tables).reduce((sum, { length }) => sum + length, 0);
+    return [
+      `在 ${expected.from} 上做的，这里是 ${platform}：${Object.keys(tables).length} 张表 ${rows} 行，${Object.keys(media).length} 个图片、视频文件，${Object.keys(keys).length} 把密钥，都一样`,
+      `打开了网页，登录进去有 ${works.length} 部作品`,
+      ...stdout.trim().split('\n').slice(-12),
+      '再从这里搬走：',
+      ...left.stdout.trim().split('\n'),
+    ];
+  } finally {
+    await run(join(fresh.root, 'bin/gfs'), ['stop'], {
+      env: { ...process.env, GREEN_FRUIT_HOME: fresh.root },
+    });
+  }
 });
 
 await step('接上 Codex', () => tryClient('codex'));

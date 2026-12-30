@@ -12,7 +12,7 @@ import {
   readAppliedMigrations,
 } from '@green-fruit/db';
 import { WORKER_LOCK } from '@green-fruit/jobs';
-import { createSecretBox, openKey } from '@green-fruit/models/text';
+import { createSecretBox } from '@green-fruit/models/text';
 import type { Kysely } from 'kysely';
 import pg from 'pg';
 import { withKysely } from './accounts.ts';
@@ -20,6 +20,8 @@ import { countWorks, findMissingMedia } from './backup.ts';
 import { copyAll, listFiles, requireSpace, sizeOfAll } from './copy.ts';
 import { describeBytes, readIfExists, replaceFile } from './files.ts';
 import { type Home, withData } from './home.ts';
+import { tryKeys } from './keys.ts';
+import { awsNames, providersOnAws } from './left-behind.ts';
 import { readLocal } from './local-web.ts';
 import { freshPath, stampOf, swapData } from './pending.ts';
 import { createCluster, SPARE_SOCKET, withPostgres } from './postgres.ts';
@@ -34,12 +36,15 @@ import {
   saveSecrets,
   saveSettings,
 } from './settings.ts';
-
-const quote = pg.escapeIdentifier;
-
-/** 两边都用同样的写法，写出来的文字才能直接比较，也才能原样写回去。 */
-const SAME_FORMAT = `set timezone = 'UTC'; set datestyle = 'ISO, YMD'; set intervalstyle = 'postgres';
-  set bytea_output = 'hex'; set extra_float_digits = 1; set search_path = public`;
+import {
+  differentTables,
+  digestOf,
+  fillTables,
+  readLines,
+  readTables,
+  refuseSequences,
+  SAME_FORMAT,
+} from './tables.ts';
 
 /** 旧的 studio：代码目录里的 .env 写着怎样连数据库、文件放在哪里。 */
 function readOld(directory: string) {
@@ -120,62 +125,6 @@ async function refuseUnfinished(client: pg.Client): Promise<void> {
   );
 }
 
-interface Table {
-  name: string;
-  /** 每一列的名字和类型，按先后。 */
-  columns: string;
-}
-
-async function readTables(client: pg.Client): Promise<Table[]> {
-  const { rows } = await client.query<Table>(`
-    select relation.relname as name,
-      string_agg(attribute.attname || ' ' || format_type(attribute.atttypid, attribute.atttypmod)
-        || case when attribute.attnotnull then ' not null' else '' end, ', '
-        order by attribute.attnum) as columns
-    from pg_class relation
-      join pg_attribute attribute on attribute.attrelid = relation.oid
-        and attribute.attnum > 0 and not attribute.attisdropped
-    where relation.relnamespace = 'public'::regnamespace and relation.relkind in ('r', 'p')
-      and relation.relname not in ('kysely_migration', 'kysely_migration_lock')
-    group by relation.relname order by relation.relname collate "C"`);
-  return rows;
-}
-
-/** 条数，和全部内容的校验值。行的先后不影响。 */
-export async function digestOf(client: pg.Client, table: string) {
-  const { rows } = await client.query<{ count: number; digest: string }>(`
-    select count(*)::int as count,
-      coalesce(md5(string_agg(line, '' order by line collate "C")), '') as digest
-    from (select md5(${quote(table)}::text) as line from ${quote(table)}) lines`);
-  return rows[0] as { count: number; digest: string };
-}
-
-/** 一次读这么多行。有的行里存着还没有保存好的整段配音，所以不能太多。 */
-const ROWS_AT_ONCE = 100;
-
-/** 把一张表的每一行原样写过去，用 PostgreSQL 自己的文字写法，每种类型都不会变样。 */
-async function copyTable(from: pg.Client, to: pg.Client, table: string): Promise<void> {
-  const name = quote(table);
-  // 自动算出来的列不能写，写进去时会照着别的列再算一遍。
-  const { rows: columns } = await to.query<{ name: string }>(
-    `select attname as name from pg_attribute
-     where attrelid = $1::regclass and attnum > 0 and not attisdropped and attgenerated = ''
-     order by attnum`,
-    [name],
-  );
-  const written = columns.map((column) => quote(column.name)).join(', ');
-  await from.query(`declare lines no scroll cursor for select ${name}::text as line from ${name}`);
-  while (true) {
-    const { rows } = await from.query<{ line: string }>(`fetch ${ROWS_AT_ONCE} from lines`);
-    if (rows.length === 0) break;
-    await to.query(
-      `insert into ${name} (${written}) select ${written} from unnest($1::${name}[])`,
-      [rows.map((row) => row.line)],
-    );
-  }
-  await from.query('close lines');
-}
-
 /** 搬了些什么，给人看。 */
 export interface Imported {
   works: number;
@@ -189,38 +138,24 @@ export interface Imported {
   notes: string[];
 }
 
-/** 逐表搬过去并核对，在一次事务里。旧的那边在只读的事务里读，看到的是同一刻的内容，也写不了。 */
+/** 逐表搬过去并核对。旧的那边在只读的事务里读，看到的是同一刻的内容，也写不了。 */
 async function copyDatabase(from: pg.Client, to: pg.Client) {
   const tables = await readTables(from);
-  const own = await readTables(to);
-  if (JSON.stringify(tables) !== JSON.stringify(own)) {
-    const find = (list: Table[], { name, columns }: Table) =>
-      list.some((one) => one.name === name && one.columns === columns);
-    const different = [
-      ...tables.filter((table) => !find(own, table)),
-      ...own.filter((table) => !find(tables, table)),
-    ];
+  const different = differentTables(tables, await readTables(to));
+  if (different.length > 0) {
     throw new Problem(
-      `旧的数据库和这一版程序认识的结构不一样（${[...new Set(different.map((table) => table.name))].join('、')}），可能手工改过，不能搬。旧的没有动过`,
+      `旧的数据库和这一版程序认识的结构不一样（${different.join('、')}），可能手工改过，不能搬。旧的没有动过`,
     );
   }
-  await to.query('begin');
-  // 照原样写进去：旧的那边已经检查过的，不再检查一遍，也不触发“写入后不能改”。只对这个连接有效。
-  await to.query('set local session_replication_role = replica');
-  // 建表时自带了几行，要换成旧的。
-  await to.query(`truncate ${tables.map((table) => quote(table.name)).join(', ')}`);
-  let rows = 0;
-  for (const { name } of tables) {
-    await copyTable(from, to, name);
-    const [before, after] = [await digestOf(from, name), await digestOf(to, name)];
-    if (before.count !== after.count || before.digest !== after.digest) {
-      throw new Problem(
-        `${name} 这张表搬过去之后和原来的不一样（原来 ${before.count} 行，现在 ${after.count} 行）。没有用它，旧的没有动过`,
-      );
-    }
-    rows += after.count;
-  }
-  await to.query('commit');
+  await refuseSequences(from);
+  const rows = await fillTables(to, tables, {
+    lines: (name) => readLines(from, name),
+    digest: (name) => digestOf(from, name),
+    onDifferent: (name, before, after) =>
+      new Problem(
+        `${name} 这张表搬过去之后和原来的不一样（原来 ${before} 行，现在 ${after} 行）。没有用它，旧的没有动过`,
+      ),
+  });
   return { tables: tables.length, rows };
 }
 
@@ -375,7 +310,7 @@ async function fillIncoming(
             hasOldKey: Boolean(old.env.SECRETS_KEY),
             ignoreMissing,
           })),
-          usesAws: await usesAwsIdentity(db),
+          usesAws: (await providersOnAws(db)).length > 0,
         };
       });
     },
@@ -431,19 +366,12 @@ function createSecretBoxOrNull(value: string) {
   }
 }
 
-/** 每个供应商的密钥都真的解开一次。解开的内容只在内存里，不留下。 */
 async function checkKeys(
   db: Kysely<Database>,
   incoming: Home,
   { hasOldKey, ignoreMissing }: { hasOldKey: boolean; ignoreMissing: boolean },
 ) {
-  const secrets = createSecretBox(readSecrets(incoming).secretsKey);
-  const rows = await db.selectFrom('providers').selectAll().execute();
-  const opened = rows.flatMap((row) => {
-    const key = openKey(row, secrets);
-    return key === null ? [] : [{ name: row.name, isLocked: 'problem' in key }];
-  });
-  const locked = opened.filter(({ isLocked }) => isLocked);
+  const { total, opened, locked } = await tryKeys(db, incoming);
   if (locked.length > 0 && !hasOldKey) {
     throw new Problem(
       '旧的 .env 里没有 SECRETS_KEY，可是数据库里有加密保存的供应商密钥，没有它就解不开。请把原来用的 SECRETS_KEY 写进旧的 .env，再搬',
@@ -455,22 +383,8 @@ async function checkKeys(
       `用旧的 .env 里的 SECRETS_KEY，${locked.length} 个供应商的密钥一个都解不开，多半是写错了。请找回原来用的那一个，写进旧的 .env 再搬。确定找不回来、照样要搬的话，加上 --ignore-missing 再执行一次，密钥以后重新填`,
     );
   }
-  return { providers: rows.length, locked: locked.map((row) => row.name) };
+  return { providers: total, locked: locked.map(({ name }) => name) };
 }
-
-/** 用这台机器自己的 AWS 身份连接、没有另外填密钥的。 */
-const usesAwsIdentity = async (db: Kysely<Database>): Promise<boolean> =>
-  (await db
-    .selectFrom('providers')
-    .select('id')
-    .where('auth', '=', 'aws')
-    .where('disabled_at', 'is', null)
-    .executeTakeFirst()) !== undefined;
-
-const awsNames = (env: Record<string, string | undefined>) =>
-  Object.keys(env)
-    .filter((name) => name.startsWith('AWS_') && env[name])
-    .toSorted();
 
 /** 只写名字，不写内容，里面可能有密钥。 */
 const describeAws = (where: string, names: string[], { options }: Home) =>

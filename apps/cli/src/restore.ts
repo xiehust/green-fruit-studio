@@ -1,21 +1,50 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { type Database, findUnknownMigrations, migrateToLatest } from '@green-fruit/db';
+import {
+  type Database,
+  findUnknownMigrations,
+  migrateExactly,
+  migrateToLatest,
+  unknownAmong,
+} from '@green-fruit/db';
 import { isFreeJob, transitions } from '@green-fruit/jobs';
 import { type Kysely, sql } from 'kysely';
-import type pg from 'pg';
+import pg from 'pg';
 import { withKysely } from './accounts.ts';
-import { describeTime, isDisposable, isMedia, postgresMajorOf, readBackup } from './backup.ts';
+import { describeAgentMoney } from './agent-money.ts';
+import {
+  type BackupRecord,
+  describeTime,
+  isDisposable,
+  isMedia,
+  type PortableRecord,
+  postgresMajorOf,
+  readBackup,
+  tableFile,
+} from './backup.ts';
 import { copyAll, removeAll, requireSpace } from './copy.ts';
+import { sha256Of } from './download.ts';
 import { type Home, withData } from './home.ts';
+import { tryKeys } from './keys.ts';
+import { describeLeftBehind } from './left-behind.ts';
 import { isStudioLocked, lockStudio } from './lock.ts';
+import { clearMoved, readMoved, STAY } from './moved.ts';
 import { freshPath, stampOf, swapData } from './pending.ts';
-import { connectionOf, SPARE_SOCKET, stopOrphan, withPostgres } from './postgres.ts';
+import { connectionOf, createCluster, SPARE_SOCKET, stopOrphan, withPostgres } from './postgres.ts';
 import { Problem } from './problem.ts';
-import { readSecrets, readSettings } from './settings.ts';
-import { describeChange } from './sign-in.ts';
+import { currentVersion, isPackaged } from './programs.ts';
+import { needsSignIn, readSecrets, readSettings } from './settings.ts';
+import { describeChange, WHO_CAN_USE } from './sign-in.ts';
 import { type OnWait, whileStopped } from './start.ts';
 import type { State } from './state.ts';
+import {
+  type Digest,
+  differentTables,
+  fillTables,
+  readLinesFrom,
+  readTables,
+  SAME_FORMAT,
+} from './tables.ts';
 import { currentPlatform, POSTGRES_MAJOR } from './tools.ts';
 import { uninterrupted } from './uninterrupted.ts';
 
@@ -93,6 +122,8 @@ export interface Prepared {
   upgraded: string[];
   works: number;
   takenAt: string;
+  /** 恢复之后还要主人做什么。 */
+  notes: string[];
 }
 
 /**
@@ -108,31 +139,11 @@ export async function prepareIncoming(
   { settle, upgrade = true }: { settle: boolean; upgrade?: boolean },
 ): Promise<Prepared> {
   const record = readBackup(backup);
-  if (record.platform !== currentPlatform()) {
-    throw new Problem(
-      `这份备份是在 ${record.platform} 上做的，这台机器是 ${currentPlatform()}。数据库的文件不能换一种系统用，所以恢复不了`,
-    );
-  }
-  // 自动做的备份本来就和数据共用图片和视频，不用再占一份。
-  const isShared = (path: string) => record.automatic && isMedia(path);
-  const total = Object.entries(record.files)
-    .filter(([path]) => !isShared(path))
-    .reduce((sum, [, file]) => sum + file.bytes, 0);
   await discardIncoming(home);
-  requireSpace(home.root, total, '恢复');
   const incoming = withData(home, home.incoming);
   try {
-    await copyAll(backup, home.incoming, {
-      skip: (path) => path === 'backup.json' || isDisposable(path),
-      share: isShared,
-      expected: record.files,
-    });
-    const major = await postgresMajorOf(incoming.database);
-    if (major !== POSTGRES_MAJOR) {
-      throw new Problem(
-        `备份里的数据库是 PostgreSQL ${major} 的，这一版 studio 用的是 ${POSTGRES_MAJOR}`,
-      );
-    }
+    if (record.format === 1) await copyData(home, backup, record);
+    else await rebuildData(home, backup, record);
     readSecrets(incoming);
     readSettings(incoming);
     return await withPostgres(
@@ -140,24 +151,149 @@ export async function prepareIncoming(
       { directory: incoming.database, socket: SPARE_SOCKET },
       (config) =>
         withKysely(config, async (db) => {
-          const unknown = await findUnknownMigrations(db);
-          if (unknown.length > 0) {
-            throw new Problem(
-              '这份备份比现在的程序新，恢复了也打不开。请先更新 studio，再恢复这份备份。现在的数据没有动过',
-            );
-          }
+          if ((await findUnknownMigrations(db)).length > 0) throw tooNew();
           const upgraded = upgrade ? await migrateToLatest(db) : [];
           const jobs = await readRealJobs(db);
+          // 下面就要收回了，先数好。
+          const agent = settle ? await describeAgentMoney(db, '恢复时') : [];
           const settled = settle
             ? await transitions.settleRestored(db, describeTime(record.takenAt))
             : { unknown: 0, onOwnMachine: 0, failed: 0, retried: 0 };
-          return { jobs, settled, upgraded, works: record.works, takenAt: record.takenAt };
+          return {
+            jobs,
+            settled,
+            upgraded,
+            works: record.works,
+            takenAt: record.takenAt,
+            notes: [
+              ...agent,
+              ...(record.format === 2 ? await describeArrival(db, incoming, record) : []),
+            ],
+          };
         }),
     );
   } catch (error) {
     await discardIncoming(home);
     throw error;
   }
+}
+
+const tooNew = () =>
+  new Problem(
+    '这份备份比现在的程序新，恢复了也打不开。请先更新 studio，再恢复这份备份。现在的数据没有动过',
+  );
+
+/** 直接复制数据库文件的那种备份。 */
+async function copyData(
+  home: Home,
+  backup: string,
+  record: Extract<BackupRecord, { format: 1 }>,
+): Promise<void> {
+  if (record.platform !== currentPlatform()) {
+    throw new Problem(
+      `这份备份是在 ${record.platform} 上做的，这台机器是 ${currentPlatform()}。数据库的文件不能换一种系统用，所以恢复不了。请到原来那台电脑上执行 gfs backup --portable，做一份哪种电脑都能用的`,
+    );
+  }
+  // 自动做的备份本来就和数据共用图片和视频，不用再占一份。
+  const isShared = (path: string) => record.automatic && isMedia(path);
+  requireSpace(
+    home.root,
+    sizeOf(record, (path) => !isShared(path)),
+    '恢复',
+  );
+  await copyAll(backup, home.incoming, {
+    skip: (path) => path === 'backup.json' || isDisposable(path),
+    share: isShared,
+    expected: record.files,
+  });
+  const major = await postgresMajorOf(withData(home, home.incoming).database);
+  if (major !== POSTGRES_MAJOR) {
+    throw new Problem(
+      `备份里的数据库是 PostgreSQL ${major} 的，这一版 studio 用的是 ${POSTGRES_MAJOR}`,
+    );
+  }
+}
+
+const sizeOf = ({ files }: BackupRecord, wanted: (path: string) => boolean) =>
+  Object.entries(files)
+    .filter(([path]) => wanted(path))
+    .reduce((sum, [, { bytes }]) => sum + bytes, 0);
+
+/** 按表写成文字的那种：建一个空的数据库，照备份执行过的迁移建表，写进去，逐表核对。 */
+async function rebuildData(home: Home, backup: string, record: PortableRecord): Promise<void> {
+  if (unknownAmong(record.migrations).length > 0) throw tooNew();
+  const isTable = (path: string) => path.startsWith('tables/');
+  // 写进数据库之后还有索引和日志，占的地方比文字多。
+  requireSpace(home.root, sizeOf(record, () => true) + 2 * sizeOf(record, isTable), '恢复');
+  for (const { name } of record.tables) {
+    const file = tableFile(name);
+    const path = join(backup, file);
+    const isRight = existsSync(path) && (await sha256Of(path)) === record.files[file]?.sha256;
+    if (!isRight) throw new Problem(`${path} 不见了，或者和备份时不一样，可能没有复制完整`);
+  }
+  const others = Object.fromEntries(
+    Object.entries(record.files).filter(([path]) => !isTable(path)),
+  );
+  // 拷来拷去时，Mac 会在里面放 .DS_Store 和 ._ 开头的文件，所以只看备份里记着的，和它们所在的目录。
+  const known = new Set(Object.keys(others));
+  for (const file of Object.keys(others)) {
+    for (let up = dirname(file); up !== '.'; up = dirname(up)) known.add(up);
+  }
+  await copyAll(backup, home.incoming, { skip: (path) => !known.has(path), expected: others });
+  const incoming = withData(home, home.incoming);
+  await createCluster(incoming, SPARE_SOCKET);
+  await withPostgres(
+    home,
+    { directory: incoming.database, socket: SPARE_SOCKET },
+    async (config) => {
+      await withKysely(config, (db) => migrateExactly(db, record.migrations));
+      const client = new pg.Client(config);
+      await client.connect();
+      try {
+        await client.query(SAME_FORMAT);
+        const different = differentTables(record.tables, await readTables(client));
+        if (different.length > 0) {
+          throw new Problem(
+            `备份里的数据库和这一版程序认识的结构不一样（${different.join('、')}），可能手工改过，恢复不了`,
+          );
+        }
+        const byName = new Map(record.tables.map((table) => [table.name, table]));
+        await fillTables(client, record.tables, {
+          lines: (name) => readLinesFrom(join(backup, tableFile(name))),
+          digest: (name) => byName.get(name) as Digest,
+          onDifferent: (name, before, after) =>
+            new Problem(
+              `${name} 这张表恢复之后和备份时的不一样（备份 ${before} 行，现在 ${after} 行），没有用它`,
+            ),
+        });
+      } finally {
+        await client.end();
+      }
+    },
+  );
+}
+
+/** 到了新电脑上要知道的：密钥解不解得开，哪些要重新设。 */
+async function describeArrival(
+  db: Kysely<Database>,
+  incoming: Home,
+  record: PortableRecord,
+): Promise<string[]> {
+  const { locked } = await tryKeys(db, incoming);
+  const left = await describeLeftBehind(db, incoming);
+  return [
+    ...(locked.length > 0
+      ? [
+          `${locked.map(({ name }) => name).join('、')} 的密钥用备份里的主密钥解不开，原来就用不了，要重新填`,
+        ]
+      : []),
+    ...(left.length > 0
+      ? ['换了电脑，下面这些要看一下：', ...left.map((line) => `- ${line}`)]
+      : []),
+    ...(record.isMove
+      ? []
+      : ['原来那台电脑上的 studio 还能启动。以后只用一边：两边都用，会各改各的，也会各花各的钱']),
+  ];
 }
 
 /** 现在的数据里，备份之后提交过的真实任务。读不出来返回 null，例如数据库坏了。 */
@@ -235,8 +371,21 @@ export function describeSettled({
 
 interface RestoreOptions {
   confirm(question: string): Promise<boolean>;
+  /** 这一套已经搬走了，主人写明了还是要用它。 */
+  isStaying?: boolean;
   say?: (text: string) => void;
   onWait?: OnWait;
+}
+
+/**
+ * 这一套搬走之后，恢复了就又能启动，两边会各改各的。恢复的是搬走之后做的那一份时可以：是从新电脑又搬回来了。
+ */
+function requireHere(home: Home, isStaying: boolean, takenAt?: string): void {
+  const moved = readMoved(home);
+  if (!moved || isStaying || (takenAt !== undefined && takenAt > moved.at)) return;
+  throw new Problem(
+    `这一套已经搬到别的电脑去了。恢复之后它又能启动，两边都用会各改各的，也会各花各的钱。确定以后用这一套、不用新电脑上的，加上 ${STAY} 再执行一次`,
+  );
 }
 
 /**
@@ -246,8 +395,9 @@ interface RestoreOptions {
 export async function restore(
   home: Home,
   backup: string,
-  { confirm, say = console.log, onWait }: RestoreOptions,
-): Promise<{ aside: string | null; state: State | null }> {
+  { confirm, isStaying = false, say = console.log, onWait }: RestoreOptions,
+): Promise<{ aside: string | null; state: State | null; notes: string[] }> {
+  requireHere(home, isStaying, readBackup(backup).takenAt);
   say('核对备份');
   const prepared = await prepareIncoming(home, backup, { settle: true });
   const hasData = existsSync(home.data);
@@ -286,6 +436,7 @@ export async function restore(
         if (last && later && (last.count !== later.count || last.free !== later.free))
           say(describeLater(last));
         await swapData(home, { aside, keepAside: true });
+        await clearMoved(home);
       },
       onWait ? { onWait } : undefined,
       async () => {
@@ -297,7 +448,7 @@ export async function restore(
         });
       },
     );
-    return { aside: hasData ? aside : null, state };
+    return { aside: hasData ? aside : null, state, notes: prepared.notes };
   });
 }
 
@@ -326,8 +477,9 @@ export const describeAside = (path: string) => `${describeAsideTime(path)} 挪�
 export async function restoreAside(
   home: Home,
   path: string,
-  { confirm, say = console.log, onWait }: RestoreOptions,
+  { confirm, isStaying = false, say = console.log, onWait }: RestoreOptions,
 ): Promise<{ aside: string; state: State | null }> {
+  requireHere(home, isStaying);
   if (!existsSync(withData(home, path).database) || !existsSync(withData(home, path).secrets)) {
     throw new Problem(`${path} 里没有完整的数据，换不回去`);
   }
@@ -351,12 +503,15 @@ export async function restoreAside(
         const later = await readLaterJobs(home, jobs, { holdsLock: true });
         if (hasLater(later)) {
           say(describeLater(later));
-          const settled = await withAside(home, path, (db) =>
-            transitions.settleRestored(db, describeAsideTime(path)),
-          );
-          for (const line of describeSettled(settled)) say(line);
+          const lines = await withAside(home, path, async (db) => {
+            const agent = await describeAgentMoney(db, '恢复时');
+            const settled = await transitions.settleRestored(db, describeAsideTime(path));
+            return [...describeSettled(settled), ...agent];
+          });
+          for (const line of lines) say(line);
         }
         await swapData(home, { aside, keepAside: true, from: path });
+        await clearMoved(home);
       },
       onWait ? { onWait } : undefined,
       // 换回的起不来，再换过来，两份都留着。
@@ -381,6 +536,36 @@ const readAside = (home: Home, path: string): Promise<RealJob[]> =>
     }
     return readRealJobs(db);
   });
+
+/** 刚装好、还没有数据时，直接用一份备份里的。安装时用，调用的人拿着锁。 */
+export async function restoreFresh(
+  home: Home,
+  backup: string,
+  { say = console.log }: { say?: (text: string) => void } = {},
+): Promise<string[]> {
+  if (existsSync(home.data)) {
+    throw new Problem(
+      isPackaged(home) && !currentVersion(home)
+        ? `${home.root} 里已经有数据了。多半是上次已经恢复好，只差最后一步就被打断：不加 --from-backup，再执行一次 sh install.sh 就行`
+        : `${home.root} 里已经有数据了。要换成备份里的，执行 gfs restore "${backup}"`,
+    );
+  }
+  say('核对备份，恢复作品');
+  const { takenAt, works, settled, notes } = await prepareIncoming(home, backup, { settle: true });
+  await swapData(home, {
+    aside: freshPath(join(home.root, `data-before-restore-${stampOf()}`)),
+    keepAside: true,
+  });
+  return [
+    `恢复好了，是 ${describeTime(takenAt)} 的样子，有 ${works} 部作品。每张表的条数和内容、每个文件都核对过。${
+      needsSignIn(home)
+        ? '用原来的用户名和密码登录'
+        : `和原来一样，网页不用登录：${WHO_CAN_USE}：gfs login on`
+    }`,
+    ...describeSettled(settled),
+    ...notes,
+  ];
+}
 
 /** 只写了名字的，先当作备份，再当作挪开的数据。 */
 export function backupPathOf(home: Home, given: string): string {
