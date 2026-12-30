@@ -3,7 +3,8 @@
 用到时开一台 2 卡 RTX PRO 6000（`g7e.12xlarge`，Spot），用完就停。模型和运行镜像放在私有 S3 里，再次开机不用重新下载。
 2026-12-30 在 ca-central-1 实际跑通，下面的数字都来自那一次。脚本整理好以后又从头开过一次机，下面这些都试过：
 
-- 试过：`setup.sh`（包括重复运行）、`up.sh`、从 S3 取模型和镜像、`status.sh`、`tunnel.sh`、`mode.sh final`、`down.sh`。
+- 试过：`setup.sh`（包括重复运行）、`up.sh --dry-run`（只检查权限和参数，不开机）、`up.sh`、从 S3 取模型和镜像、`status.sh`、`tunnel.sh`、`mode.sh final`、`down.sh`。
+- 从 `final` 切回 `draft`：在机器上直接运行 `serve.sh draft` 试过，两个服务都正常；没有通过 `./mode.sh draft` 这个命令试。
 - 没有试过：用整理后的脚本从 Hugging Face 第一次下载（当时是用等价的命令下载的）；失败后 30 分钟自动销毁。
 - 镜像改为解压到高速盘是最后加的，在开着的机器上试过，还没有随 `boot.sh` 从头跑过。
 
