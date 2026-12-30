@@ -50,12 +50,16 @@ const KINDS: readonly {
 /** 列出几个镜头，更多的只写个数。 */
 const SHOWN = 12;
 
-/** 预览上面的几行：一集还差什么，点编号就去那个镜头。都好了也写明。 */
-export function Gaps({ shots }: { shots: readonly TimelineShot[] }) {
-  const gaps = KINDS.flatMap(({ test, text, isMinor }) => {
+/** 一集还差什么。没有的不列。 */
+export const gapsOf = (shots: readonly TimelineShot[]) =>
+  KINDS.flatMap(({ test, text, isMinor }) => {
     const own = shots.filter(test);
     return own.length > 0 ? [{ text: text(own.length), shots: own, isMinor }] : [];
   });
+
+/** 预览上面的几行：一集还差什么，点编号就去那个镜头。都好了也写明。 */
+export function Gaps({ shots }: { shots: readonly TimelineShot[] }) {
+  const gaps = gapsOf(shots);
   if (gaps.every(({ isMinor }) => isMinor)) {
     gaps.unshift({ text: '每个镜头都选好了', shots: [], isMinor: true });
   }

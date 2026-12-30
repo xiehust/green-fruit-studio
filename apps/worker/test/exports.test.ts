@@ -1,0 +1,268 @@
+import { readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { EpisodeExports, FinalExport, FinalView, Shot } from '@green-fruit/shared';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { makeRecording } from '../../../test/support/recordings.ts';
+import { type Studio, startStudio } from '../../../test/support/studio.ts';
+import { startWorker, type Worker } from '../../../test/support/worker.ts';
+import { cleanMedia } from '../../api/src/clean-media.ts';
+import { expectRecordsHaveFiles, settingsClient } from '../../api/test/support.ts';
+
+vi.setConfig({ testTimeout: 90_000 });
+let studio: Studio;
+let me: ReturnType<typeof settingsClient>;
+let worker: Worker | null = null;
+beforeEach(async () => {
+  studio = await startStudio();
+  me = settingsClient(await studio.signedIn('owner', 'admin'));
+});
+afterEach(async () => {
+  await worker?.stop();
+  worker = null;
+  await studio.stop();
+});
+const start = async () => {
+  worker = await startWorker(studio);
+};
+
+/** 一集几个镜头，配音和视频都做好，每个都选用。返回第一个镜头。 */
+async function film(count: number, texts: string[] = ['你来了。']) {
+  const { episode, scene, shot, character, look } = await me.newReadyShot({ texts });
+  const shots = [shot];
+  for (let index = 1; index < count; index += 1) {
+    const cast = [{ characterId: character.id, lookId: look.id }];
+    shots.push(await me.saveShot(await me.newShot(scene.id), { cast, action: `第 ${index} 个` }));
+  }
+  // 要能真的解码的文件，所以由真的后台来做。
+  const maker = await startWorker(studio, { stepMs: 20 });
+  await me.speak(shot.id);
+  await idle();
+  for (const one of shots) await me.submitVideo(await me.readShot(one.id));
+  await idle();
+  await maker.stop();
+  for (const one of shots) await select(one);
+  return { episode, shots };
+}
+/** 全部任务都做完了。 */
+const idle = () =>
+  expect
+    .poll(
+      async () => {
+        const rows = await studio.db.selectFrom('jobs').select('status').execute();
+        return rows.every(({ status }) => status === 'succeeded');
+      },
+      { timeout: 60_000 },
+    )
+    .toBe(true);
+async function select(shot: Shot) {
+  const { candidates, selection } = await me.shotJobs(shot.id);
+  const body = { jobId: candidates[0]?.jobId, replaces: selection?.jobId ?? null };
+  const response = await me.send('POST', `/api/segments/${shot.segment.id}/selection`, { body });
+  expect(response.statusCode, response.body).toBeLessThan(300);
+}
+const view = async (episodeId: string): Promise<FinalView> =>
+  (await me.send('GET', `/api/episodes/${episodeId}/final`)).json();
+const submit = async (episodeId: string, input: object = {}) =>
+  me.send('POST', `/api/episodes/${episodeId}/exports`, {
+    body: {
+      requestId: crypto.randomUUID(),
+      fingerprint: (await view(episodeId)).fingerprint,
+      ...input,
+    },
+  });
+async function exportOf(episodeId: string): Promise<{ id: string }> {
+  const response = await submit(episodeId);
+  expect(response.statusCode, response.body).toBe(201);
+  return response.json();
+}
+const list = async (episodeId: string): Promise<EpisodeExports> => {
+  const response = await me.send('GET', `/api/episodes/${episodeId}/exports`);
+  expect(response.statusCode, response.body).toBe(200);
+  return response.json();
+};
+async function until(
+  episodeId: string,
+  id: string,
+  isReady: (one: FinalExport) => boolean,
+): Promise<FinalExport> {
+  let found: FinalExport | undefined;
+  await expect
+    .poll(
+      async () => {
+        found = (await list(episodeId)).exports.find((one) => one.id === id);
+        return found !== undefined && isReady(found);
+      },
+      { timeout: 60_000, interval: 100 },
+    )
+    .toBe(true);
+  return found as FinalExport;
+}
+const has = (status: FinalExport['status']) => (one: FinalExport) => {
+  if (one.status !== status) expect(['queued', 'running']).toContain(one.status);
+  return one.status === status;
+};
+const workspaces = () =>
+  readdir(join(studio.media.localPath(crypto.randomUUID()), '../.exports')).catch(() => []);
+
+test('导出一集：大小、长度都对，能下载；之后改过的写明哪里不一样；删掉之后文件也没有了', async () => {
+  const { episode, shots } = await film(2);
+  const { cut, timeline } = await view(episode.id);
+  const query = new URLSearchParams({ requestId: crypto.randomUUID(), name: '雨夜' });
+  const music = await me.send('POST', `/api/works/${timeline.workId}/musics?${query}`, {
+    body: await makeRecording({ format: 'mp3', seconds: 12 }),
+    headers: { 'content-type': 'application/octet-stream' },
+  });
+  const [picture] = timeline.shots.map((one) => one.picture);
+  if (picture?.kind !== 'video') throw new Error('没有视频');
+  const save = (version: number, changes: object) =>
+    me.send('PATCH', `/api/episodes/${episode.id}/final-cut`, {
+      body: { version, saveId: crypto.randomUUID(), ...changes },
+    });
+  const trim = { shotId: shots[0]?.id, jobId: picture.jobId, headMs: 0, tailMs: 1000 };
+  const saved = await save(cut.version, {
+    shots: [{ ...trim, ownSound: false }],
+    music: {
+      ...{ musicId: music.json().id, fromMs: 1000, volume: 50, ducks: true, fadesOut: true },
+    },
+    fadesIn: true,
+  });
+  expect(saved.statusCode, saved.body).toBe(200);
+  const { id } = await exportOf(episode.id);
+  const waiting = await list(episode.id);
+  expect(waiting.workerRunning).toBe(false);
+  expect(waiting.space.freeBytes).toBeGreaterThan(waiting.space.neededBytes);
+  expect(waiting.exports).toMatchObject([{ id, status: 'queued', file: null, changes: [] }]);
+  // 途中要用的，清理和删音乐都不会动。
+  const later = new Date(Date.now() + 48 * 60 * 60 * 1000);
+  await cleanMedia(studio.db, studio.media, { remove: true, now: later });
+
+  await start();
+  const done = await until(episode.id, id, has('succeeded'));
+  expect(done).toMatchObject({
+    ...{ progress: 1, durationMs: 9000, changes: [], problem: '' },
+    shots: [
+      { number: 1, candidate: 1, note: '模拟的画面' },
+      { number: 2, candidate: 1, note: '模拟的画面' },
+    ],
+  });
+  expect(await workspaces()).toEqual([]);
+  const file = await studio.db
+    .selectFrom('media_files')
+    .select(['width', 'height', 'duration_ms', 'content_type'])
+    .where('id', '=', done.file?.mediaId ?? '')
+    .executeTakeFirst();
+  expect(file).toMatchObject({ width: 1080, height: 1920, content_type: 'video/mp4' });
+  expect(Math.abs((file?.duration_ms ?? 0) - 9000)).toBeLessThan(100);
+
+  const download = await me.send('GET', `/api/exports/${id}/download`);
+  expect(download.statusCode).toBe(200);
+  expect(download.rawPayload.length).toBe(done.file?.byteSize);
+  const name = decodeURIComponent(
+    /filename\*=UTF-8''(.+)$/.exec(String(download.headers['content-disposition']))?.[1] ?? '',
+  );
+  expect(name).toMatch(/^.+ 第1集 \d{8}-\d{4}\.mp4$/);
+  expect((await studio.browser().send('GET', `/api/exports/${id}/download`)).statusCode).toBe(401);
+
+  await save(saved.json().version, { music: null, labeled: false });
+  await me.saveShot(await me.readShot(shots[1]?.id ?? ''), { durationMs: 4000 });
+  expect((await list(episode.id)).exports[0]?.changes).toEqual([
+    '裁切或长短变了：镜头 2',
+    '背景音乐变了',
+    '“AI 生成”的标识变了',
+  ]);
+  await cleanMedia(studio.db, studio.media, { remove: true, now: later });
+  await expectRecordsHaveFiles(studio);
+  expect((await me.send('DELETE', `/api/exports/${id}`)).statusCode).toBe(204);
+  expect((await list(episode.id)).exports).toEqual([]);
+  expect((await me.send('GET', `/api/media/${done.file?.mediaId}`)).statusCode).toBe(404);
+  await expectRecordsHaveFiles(studio);
+});
+
+test('强行结束之后接着做：做好的小段不重做，最后和没有中断过的一样长', async () => {
+  const { episode } = await film(4);
+  const { id } = await exportOf(episode.id);
+  await start();
+  const directory = join(studio.media.localPath(id), '../.exports', id);
+  const isMade = async (name: string) =>
+    (await stat(join(directory, name)).catch(() => null))?.mtimeMs;
+  await expect.poll(() => isMade('piece-0.mp4'), { timeout: 30_000, interval: 10 }).toBeTruthy();
+  await worker?.kill();
+  const made = await isMade('piece-0.mp4');
+  const middle = (await list(episode.id)).exports[0];
+  if (middle?.status === 'succeeded') return;
+  expect(middle?.status).toBe('running');
+
+  await start();
+  await expect.poll(() => isMade('piece-3.mp4'), { timeout: 30_000, interval: 10 }).toBeTruthy();
+  expect([made, undefined]).toContain(await isMade('piece-0.mp4'));
+  const done = await until(episode.id, id, has('succeeded'));
+  expect(done.durationMs).toBe(20_000);
+  expect(await workspaces()).toEqual([]);
+});
+
+test('取消：还没有开始的当场取消，正在做的很快停下，做到一半的文件都删掉；正在做的不能删', async () => {
+  const { episode } = await film(4);
+  const first = await exportOf(episode.id);
+  const second = await exportOf(episode.id);
+  expect((await me.send('POST', `/api/exports/${second.id}/cancel`)).statusCode).toBe(204);
+  expect((await list(episode.id)).exports[0]).toMatchObject({ status: 'cancelled' });
+  await start();
+  await until(episode.id, first.id, ({ status }) => status === 'running');
+  expect((await me.send('DELETE', `/api/exports/${first.id}`)).statusCode).toBe(409);
+  expect((await me.send('POST', `/api/exports/${first.id}/cancel`)).statusCode).toBe(204);
+  const asked = Date.now();
+  await until(episode.id, first.id, ({ status }) => status !== 'running');
+  expect(Date.now() - asked).toBeLessThan(5000);
+  const { exports } = await list(episode.id);
+  expect(exports.map(({ status }) => status)).toEqual(['cancelled', 'cancelled']);
+  expect(await workspaces()).toEqual([]);
+  expect(await studio.db.selectFrom('export_files').selectAll().execute()).toEqual([]);
+  for (const { id } of [first, second]) {
+    expect((await me.send('DELETE', `/api/exports/${id}`)).statusCode).toBe(204);
+  }
+});
+
+test('文件坏了：写明没有做成，不带服务器上的路径，后面的照样做', async () => {
+  const [bad, good] = [await film(1), await film(1)];
+  const { timeline } = await view(bad.episode.id);
+  const [shot] = timeline.shots;
+  if (shot?.picture.kind !== 'video') throw new Error('没有视频');
+  const path = studio.media.localPath(shot.picture.mediaId);
+  await rm(path);
+  await writeFile(path, '坏的');
+  const first = await exportOf(bad.episode.id);
+  const second = await exportOf(good.episode.id);
+  await start();
+  const failed = await until(bad.episode.id, first.id, has('failed'));
+  expect(failed.problem).toContain('做视频时出错了');
+  expect(failed.problem).not.toContain('/');
+  await until(good.episode.id, second.id, has('succeeded'));
+});
+
+test('要先登录；内容变了不导出；同一个请求只有一份；没有这一集、没有镜头时说明', async () => {
+  const { episode } = await film(1);
+  const stranger = studio.browser();
+  const id = crypto.randomUUID();
+  for (const [method, url] of [
+    ['GET', `/api/episodes/${episode.id}/exports`],
+    ['POST', `/api/episodes/${episode.id}/exports`],
+    ['POST', `/api/exports/${id}/cancel`],
+    ['DELETE', `/api/exports/${id}`],
+  ] as const) {
+    expect((await stranger.send(method, url, { body: {} })).statusCode, url).toBe(401);
+  }
+  const stale = await submit(episode.id, { fingerprint: '以前看的' });
+  expect([stale.statusCode, stale.json().error]).toEqual([409, 'quote_changed']);
+  const requestId = crypto.randomUUID();
+  const both = await Promise.all([
+    submit(episode.id, { requestId }),
+    submit(episode.id, { requestId }),
+  ]);
+  expect(new Set(both.map((one) => one.json().id)).size).toBe(1);
+  expect((await list(episode.id)).exports).toHaveLength(1);
+  const other = await film(1);
+  expect((await submit(other.episode.id, { requestId })).statusCode).toBe(409);
+  expect((await me.send('GET', `/api/episodes/${id}/exports`)).statusCode).toBe(404);
+  expect((await me.send('POST', `/api/exports/${id}/cancel`)).statusCode).toBe(404);
+  expect((await me.send('GET', `/api/exports/${id}/download`)).statusCode).toBe(404);
+});

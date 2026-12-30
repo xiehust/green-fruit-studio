@@ -127,7 +127,14 @@ export const SPACE_RESERVE = 500 * 1024 * 1024;
 
 // ---- 和现在的有什么不一样 ----
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** 数据库存 JSON 时会改字段的先后，所以按名字排好再比。 */
+const stable = (value: unknown): string =>
+  JSON.stringify(value, (_, one: unknown) =>
+    one !== null && typeof one === 'object' && !Array.isArray(one)
+      ? Object.fromEntries(Object.entries(one).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : one,
+  );
+const same = (a: unknown, b: unknown) => stable(a) === stable(b);
 
 /** before 是导出时的，now 是现在的。一样时是空的。 */
 export function compareExports(before: ExportPlan, now: ExportPlan): string[] {
@@ -216,7 +223,7 @@ const contentOf = ({ shots, ...plan }: ExportPlan) => ({
   shots: shots.map(({ selected, expired, simulated, ...shot }) => shot),
 });
 /** 服务器用它算指纹：页面看到的和要导出的是不是同一份。 */
-export const exportContent = (plan: ExportPlan): string => JSON.stringify(contentOf(plan));
+export const exportContent = (plan: ExportPlan): string => stable(contentOf(plan));
 
 // ---- 接口 ----
 
