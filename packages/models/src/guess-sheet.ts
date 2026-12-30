@@ -39,8 +39,26 @@ const OTHERS: readonly RegExp[] = [
   new RegExp(`(?<!看起来|看上去|外表)像${NOT_END}{0,3}(?:${YOUNG})`, 'g'),
   /孩子气|幼儿园|幼师|少年宫|少年感|少女感/g,
 ];
-const aboutSelf = (text: string) =>
+const withoutOthers = (text: string) =>
   OTHERS.reduce((left, pattern) => left.replace(pattern, OTHER), text);
+/** 写了是谁的什么人，或者“她”“他”。 */
+const WHO = new RegExp(`[她他]|妈|母亲|姥姥|阿姨|姑姑|${KIN}`);
+/** “……，儿子上小学三年级”，后面半句都在说儿子。只写了“……，儿子，……”分不清，不动。 */
+const LATER_KIN = new RegExp(
+  `(?<=[，,。；;、！!？?\\n]\\s*[她他${OTHER}]?的?[大小]?)(?:${YOUNG_KIN})(?![\\s/|·])${NOT_END}+`,
+  'g',
+);
+/**
+ * 只留下说这个人自己的。描述里先写了本人是谁，后面提到的儿子、弟弟才是别人：“弟弟穿着校服，八岁”说的就是本人。
+ * 标题那一行总是写在前面，不算。
+ */
+function aboutSelf(title: string, body: string): string {
+  const own = withoutOthers(body);
+  const who = own.search(WHO);
+  const isLater = (at: number) => who >= 0 && who < at;
+  const rest = own.replace(LATER_KIN, (found, at: number) => (isLater(at) ? OTHER : found));
+  return `${withoutOthers(title)}\n${rest}`;
+}
 
 const DIGITS = '零一二三四五六七八九';
 /** 几岁：“18”“十八”“二十几”“三四”。连着写几个数的取第一个，“几”算 5。 */
@@ -88,7 +106,19 @@ const CHILD =
   /孩子|小孩|男孩|女孩|儿童|孩童|男童|女童|幼童|幼儿|年幼|婴儿|婴孩|小朋友|小学生|小学[一二三四五六]?年级/;
 const GROWN = /初中|高中|中学|大学|成年|青年|中年|老年/;
 const MAN =
-  /男(?!友|朋友)|他(?!人|们)|先生|大叔|叔叔|伯伯|大伯|大爷|爷爷|外公|父亲|爸爸|哥哥|弟弟|儿子|丈夫|少年|小伙|老头|老汉|壮汉|汉子|帅哥|小哥|少爷|公子|王子|和尚/;
+  /男(?!友|朋友)|他(?!人|们)|先生|大叔|叔叔|伯伯|大伯|大爷|少年|小伙|老头|老汉|壮汉|汉子|帅哥|小哥|少爷|公子|王子|和尚/;
+/** 只写了是谁的什么人时，先写到的是本人。女的后面要断开或者接着年龄：“奶奶带大的”说的不是本人。 */
+const MAN_KIN = /爷爷|外公|父亲|爸爸|哥哥|弟弟|儿子|丈夫/;
+const WOMAN_KIN = new RegExp(
+  `她|(?:妈|母亲|奶奶|外婆|姥姥|姐|妹妹|阿姨|姑姑|妻子)(?=$|[\\s，,。；;、！!？?（(/|·]|(?:今年)?${AGE})`,
+);
+function isMan(own: string): boolean {
+  if (/女/.test(own)) return false;
+  if (MAN.test(own)) return true;
+  const man = own.search(MAN_KIN);
+  const woman = own.search(WOMAN_KIN);
+  return man >= 0 && (woman < 0 || man < woman);
+}
 
 /** “长”“短”和“发”之间可以隔着的字，例如“长直发”“短的卷发”。别的不算，“长裙，黑发”不是长发。 */
 const BETWEEN = '[直卷黑棕金银白红蓝绿紫粉灰褐栗茶青深浅亮碎微大波浪色的头]{0,5}';
@@ -104,12 +134,19 @@ const plainHair = (text: string) =>
     .replace(/不是长发|发不[太算很]{0,2}长/g, '短发')
     .replace(/不是短发|发不[太算很]{0,2}短/g, '长发');
 
-export function guessSheet(written: string): SheetChoice {
-  const text = written.normalize('NFKC');
-  const own = aboutSelf(text);
+/** title 是“角色 · 造型”，appearance 是角色的外貌，description 是这一身。 */
+export function guessSheet(written: {
+  title: string;
+  appearance: string | null;
+  description: string;
+}): SheetChoice {
+  const title = written.title.normalize('NFKC');
+  const body = `${written.appearance ?? ''}\n${written.description}`.normalize('NFKC').trim();
+  const text = `${title}\n${body}`;
+  const own = aboutSelf(title, body);
   const age = findAge(own);
   const isChild = age === null ? CHILD.test(own) && !GROWN.test(own) : age < GROWN_AGE;
-  const figure = isChild ? 'child' : MAN.test(own) && !/女/.test(own) ? 'man' : 'woman';
+  const figure = isChild ? 'child' : isMan(own) ? 'man' : 'woman';
   const outfit =
     /(?<!围)裙|旗袍/.test(text) && figure !== 'man'
       ? 'skirt'
