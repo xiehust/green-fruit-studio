@@ -1,0 +1,7 @@
+QuickJS（https://github.com/bellard/quickjs，2025-09-13，提交 f1139494）
+Copyright (c) 2017-2021 Fabrice Bellard、Charlie Gordon，MIT 许可，原文见 LICENSE。
+
+由 quickjs-emscripten 编译成 WASM，放在 npm 包 @jitl/quickjs-wasmfile-release-sync 里，没有改动；那几个包自己的许可（MIT）
+写在它们各自的那一项。编译时带进了 Emscripten 的运行库（MIT，或者 NCSA）和 musl（MIT），原文也在 LICENSE 里。
+
+用途：在隔离的解释器里跑 agent 写的白模，见 docs/adr/0028-previz-code-runs-in-an-interpreter.md。

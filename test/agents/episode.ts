@@ -149,6 +149,17 @@ export async function makeEpisode(
       owner_words: '可以定稿',
     });
     const { data: before } = await use('read_shot', { shotId: ids.shot });
+    // 先写一段白模：整份一次，再只改一个数，每次都看得到画面。
+    const code = [
+      "const a = person('阿栀', { at: [-1, 0] })",
+      'a.walk([0, 2], [1, 0])',
+      // 太短的镜头确认时合成了一段，几个镜头就写几个。
+      'shots.forEach((_, index) => camera(index + 1, { look: a, height: 1.4 }))',
+    ].join('\n');
+    for (const input of [{ code }, { edits: [{ from: 'height: 1.4', to: 'height: 0.6' }] }]) {
+      const drawn = await use('save_previz', { shotId: ids.shot, ...input });
+      assert.equal(drawn.image?.subarray(0, 3).toString('hex'), 'ffd8ff');
+    }
     const scope = { kind: 'segments', ids: [before.segment.segmentId] };
     for (const _ of ['配音', '视频']) {
       const quote = await use('quote', { scope });

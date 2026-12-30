@@ -41,6 +41,7 @@ const LABELS: Record<Editable, string> = {
  * - select：换回原来选用的，现在必须还选用着 agent 选的那个。
  * - place：图位里换回原来的图，before 为 null 就是拿掉。
  * - final：成片的几项设置换回原来的，现在必须还是 agent 写完的那一次保存。和 edit 一样，保存编号也用原来的。
+ * - previz：白模换回之前的一版，before 为 null 就是去掉。现在必须还是 agent 存的那一版。
  * - withdraw：撤回定稿，用它生成过的不行。
  */
 export type UndoStep =
@@ -92,6 +93,7 @@ export type UndoStep =
       before: Record<string, unknown>;
       beforeSaveId: string;
     }
+  | { kind: 'previz'; segmentId: string; previzId: string | null; before: string | null }
   | { kind: 'withdraw'; what: 'look' | 'location'; id: string; approvedId: string };
 
 /** 工具写下的办法。新建的东西是什么样，由程序在这一步做完时记下。 */
@@ -167,7 +169,7 @@ export async function applyUndo(
         // 站位和候选都挂在段上，换了分法就看不到了。
         if (digest(await readSegmentStates(db, step.segments)) !== step.seen) {
           const message =
-            '分好之后又写过站位、换过模型或者生成过，没有改回去。要换分法，请在分镜页上合成一段或者拆开';
+            '分好之后又写过站位、做过白模、换过模型或者生成过，没有改回去。要换分法，请在分镜页上合成一段或者拆开';
           throw new ApiError(409, 'version_conflict', message);
         }
         await undoRegroup(db, call, step, accepted);
@@ -189,6 +191,15 @@ export async function applyUndo(
         break;
       case 'withdraw':
         await withdraw(db, step, userId);
+        break;
+      case 'previz':
+        await call('POST', `/api/segments/${step.segmentId}/previz/choice`, {
+          previzId: step.before,
+          replaces: step.previzId,
+        }).catch((error) => {
+          if (!(error instanceof ApiError)) throw error;
+          throw new ApiError(409, 'version_conflict', `没有改回去：${error.message}`);
+        });
         break;
       default: {
         const { kind, what, id, seen } = step;
@@ -563,12 +574,15 @@ const digest = (state: unknown) =>
 
 /** 段上面的东西：站位、另选的模型和生成记录。不看保存编号：合起来又拆开的，内容一样就算没有动过。 */
 async function readSegmentStates(db: Kysely<Database>, ids: readonly string[]) {
-  const { rows } = await sql`
+  const { rows } = await sql<{ id: string; previzes: number }>`
     select id, blocking, video_model, (
         select count(*)::int from jobs where jobs.segment_id = segments.id
-      ) as jobs
+      ) as jobs, (
+        select count(*)::int from previzes where previzes.segment_id = segments.id
+      ) as previzes
       from segments where id = any(${ids}::uuid[]) order by id`.execute(db);
-  return rows;
+  // 没有白模的不写，以前存下的才对得上。
+  return rows.map(({ previzes, ...row }) => (previzes > 0 ? { ...row, previzes } : row));
 }
 
 async function readState(db: Kysely<Database>, what: Creatable, id: string) {
@@ -701,8 +715,16 @@ async function readState(db: Kysely<Database>, what: Creatable, id: string) {
         .select('id')
         .where('episode_id', '=', id)
         .execute();
+      const previzes = await db
+        .selectFrom('previzes')
+        .innerJoin('segments', 'segments.id', 'previzes.segment_id')
+        .innerJoin('scenes', 'scenes.id', 'segments.scene_id')
+        .select('previzes.id')
+        .where('scenes.episode_id', '=', id)
+        .execute();
       return {
         ...{ ...row, scenes, segments, shots, jobs: jobs.length },
+        ...(previzes.length > 0 ? { previzes: previzes.length } : {}),
         ...(cut ? { cut } : {}),
         ...(exports.length > 0 ? { exports: exports.length } : {}),
       };

@@ -90,6 +90,12 @@ export function createAgentService({
   const { db } = transaction;
   const call = callerOf(app);
   const sessions = new Map<string, AgentSession>();
+  /** 正在做的步骤都带着它。主人让它停下时响一声，换上新的一个。stopped 是停好了。 */
+  const newHalt = () => ({
+    controller: new AbortController(),
+    stopped: Promise.withResolvers<void>(),
+  });
+  let halt = newHalt();
 
   async function openSession(client: string, version: string): Promise<AgentSession> {
     const id = crypto.randomUUID();
@@ -140,6 +146,8 @@ export function createAgentService({
     const parsed = inputOf(tool).safeParse(input ?? {});
     if (!parsed.success) return failure(`没有做。${describeProblems(parsed.error)}`);
     const user = await readOwner(db);
+    const current = halt;
+    const { signal } = current.controller;
     const caller = { kind: 'agent', user, activityId: callId, client: session.client } as const;
     const context: ToolContext = {
       call,
@@ -164,7 +172,7 @@ export function createAgentService({
     const row = { id: callId, session_id: sessionId, tool: tool.name, quote };
     try {
       return await transaction.run(() =>
-        callAs(caller, async () => {
+        callAs({ ...caller, signal }, async () => {
           await LOCK_TIMEOUT.execute(db);
           // 几步可以同时做，但主人点了停下就排在前面，后来的都等它，所以最多再做完正在做的。
           await sql`select pg_advisory_xact_lock_shared(${AGENT_LOCK})`.execute(db);
@@ -197,7 +205,8 @@ export function createAgentService({
               target: activity.target ? JSON.stringify(activity.target) : null,
               changes: JSON.stringify(activity.changes ?? []),
               undo: undo ? JSON.stringify(undo) : null,
-              answer: JSON.stringify(result),
+              // 图很大，再来问的时候也用不着。
+              answer: JSON.stringify(withoutImages(result)),
             })
             .where('id', '=', callId)
             .execute();
@@ -206,7 +215,9 @@ export function createAgentService({
       );
     } catch (error) {
       if (error instanceof RepeatedError) return readAnswer(db, callId);
-      const isStopped = error instanceof StoppedError;
+      // 算到一半被停下的，等停好了再说：排着的导出取消了几份，要那时才知道。
+      if (signal.aborted) await current.stopped.promise;
+      const isStopped = error instanceof StoppedError || signal.aborted;
       const reason = isStopped
         ? `${STOPPED}${describeUnfinished(await readUnfinished(db))}${describeStoppedExports(await readExportsAfterStop())}${STOPPED_NEXT}`
         : explain(error);
@@ -246,17 +257,30 @@ export function createAgentService({
     return at ? readStoppedExports(db) : { cancelled: 0, running: [] };
   }
 
-  /** 正在做的那一步做完才返回；返回之后，一步都不会再做。它排着没开始的导出一起取消。 */
-  const stop = (user: CurrentUser) =>
-    db.transaction().execute(async (trx) => {
-      await sql`select pg_advisory_xact_lock(${AGENT_LOCK})`.execute(trx);
-      await trx
-        .updateTable('agent_control')
-        .set({ stopped_at: sql<Date>`now()`, stopped_by: user.id })
-        .where('stopped_at', 'is', null)
-        .execute();
-      await cancelWaitingExports(trx);
-    });
+  /**
+   * 正在做的那一步做完才返回；返回之后，一步都不会再做。要算很久的（写白模）不等它算完，马上停下，那一步什么都没有
+   * 改。它排着没开始的导出一起取消。
+   */
+  async function stop(user: CurrentUser): Promise<void> {
+    const current = halt;
+    // 先停下再去拿锁：正在做的每一步都共享着它。
+    current.controller.abort(new StoppedError());
+    try {
+      await db.transaction().execute(async (trx) => {
+        await sql`select pg_advisory_xact_lock(${AGENT_LOCK})`.execute(trx);
+        await trx
+          .updateTable('agent_control')
+          .set({ stopped_at: sql<Date>`now()`, stopped_by: user.id })
+          .where('stopped_at', 'is', null)
+          .execute();
+        await cancelWaitingExports(trx);
+      });
+    } finally {
+      // 从现在起开始的步骤，自己会看到已经停下。
+      if (halt === current) halt = newHalt();
+      current.stopped.resolve();
+    }
+  }
   const resume = () =>
     db.updateTable('agent_control').set({ stopped_at: null, stopped_by: null }).execute();
 
@@ -360,6 +384,10 @@ function success({ text, data, image }: ToolAnswer, isStopped: boolean): ToolRes
     ],
   };
 }
+const withoutImages = (result: ToolResult): ToolResult => ({
+  ...result,
+  content: result.content.filter(({ type }) => type !== 'image'),
+});
 const failure = (text: string, data?: unknown): ToolResult => ({
   isError: true,
   content: [{ type: 'text', text }, ...toData(data)],

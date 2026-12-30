@@ -8,6 +8,7 @@ import { splitScript } from './breakdown.ts';
 import { type Context, findRemoved, type JobRow, messageOf } from './context.ts';
 import { createExporter } from './exports.ts';
 import { generateImage, resumeImage } from './images.ts';
+import { createPrevizVideos } from './previzes.ts';
 import { backoff } from './results.ts';
 import { resumeSpeech, synthesize } from './speech.ts';
 import { pickVendor } from './vendors.ts';
@@ -90,6 +91,7 @@ async function processJobs(context: Context, tickMs: number, waiting: Waiting): 
   let recoverAt = Date.now() + RECOVER_INTERVAL_MS;
   const voiceChecks = createVoiceChecks(context);
   const exporter = createExporter(context);
+  const previzVideos = createPrevizVideos(context);
 
   const start = (job: JobRow) => {
     const submitting = isToSubmit(job);
@@ -142,13 +144,17 @@ async function processJobs(context: Context, tickMs: number, waiting: Waiting): 
         }
         voiceChecks.next();
         exporter.next();
+        previzVideos.next();
       } catch (error) {
         console.error('读取任务失败，稍后再试', messageOf(error));
       }
       await sleep(tickMs, undefined, { signal }).catch(() => {});
     }
   } finally {
-    await Promise.all([...running.values(), voiceChecks.finished(), exporter.finished()]);
+    await Promise.all([
+      ...running.values(),
+      ...[voiceChecks, exporter, previzVideos].map((one) => one.finished()),
+    ]);
   }
 }
 

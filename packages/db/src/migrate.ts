@@ -30,6 +30,7 @@ import * as selfHostedH3 from './migrations/0027_self_hosted_h3.ts';
 import * as selfHostedH3Image from './migrations/0028_self_hosted_h3_image.ts';
 import * as pickedSheet from './migrations/0029_picked_sheet.ts';
 import * as linePauses from './migrations/0030_line_pauses.ts';
+import * as previz from './migrations/0031_previz.ts';
 import * as shotEnglish from './migrations/0034_shot_english.ts';
 import type { Database } from './schema.ts';
 
@@ -66,6 +67,7 @@ const migrations: Record<string, Migration> = {
   '0028_self_hosted_h3_image': selfHostedH3Image,
   '0029_picked_sheet': pickedSheet,
   '0030_line_pauses': linePauses,
+  '0031_previz': previz,
   '0034_shot_english': shotEnglish,
 };
 

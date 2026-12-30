@@ -52,7 +52,7 @@ export type ChangesMessage =
 export const CHANGES_BEAT_MS = 5000;
 
 /** 镜头右边打开的是哪个标签。 */
-export const SHOT_TABS = ['content', 'generate', 'records'] as const;
+export const SHOT_TABS = ['content', 'previz', 'generate', 'records'] as const;
 export type ShotTab = (typeof SHOT_TABS)[number];
 
 const placeSchema = z.strictObject({

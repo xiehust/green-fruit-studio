@@ -915,8 +915,13 @@ export async function undoRescript(
       const place = why.place ? { place: why.place } : {};
       throw new ApiError(409, 'version_conflict', why.text, place);
     }
-    const { links, selections, ...before } = found.before as BeforeRescript;
-    await restoreRows(trx, episodeId, { ...before, links, selections });
+    const { links, selections, previzes, ...before } = found.before as BeforeRescript;
+    await restoreRows(trx, episodeId, {
+      ...before,
+      links,
+      selections,
+      ...(previzes ? { previzes } : {}),
+    });
     // 前一次换剧本之后没有改过的，现在又回到了那时的样子，仍然能接着撤销。
     const previous = all.find((row) => row.undone_at === null && row.id !== id);
     if (previous?.after_hash === hashOf(before)) {
