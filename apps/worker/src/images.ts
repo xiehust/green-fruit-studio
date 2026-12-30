@@ -5,7 +5,9 @@ import {
   BusyError,
   type ImageInput,
   type ImageVendor,
+  NeedsTopUpError,
   NoImageError,
+  REFERENCE_FIT,
   RejectedError,
   RetryLaterError,
   readImageAsset,
@@ -36,9 +38,9 @@ export async function generateImage(
   const input = imageInputOf(job);
   // 数据库不让没有整理好提示词的开始，所以一定有。
   if (!input) throw new Error('提示词还没有整理好');
-  let image: Uint8Array;
+  let images: Uint8Array[];
   try {
-    image = await readBase(context, job, input);
+    images = await readImages(context, job, input);
   } catch (error) {
     // 停止，或数据库暂时不可用：任务还在排队，之后再来。
     if (signal.aborted || isDatabaseError(error)) throw error;
@@ -49,11 +51,17 @@ export async function generateImage(
   const sent = { ...job, status: 'submitting' as const };
   let generated: Awaited<ReturnType<ImageVendor['generate']>>;
   try {
-    generated = await vendor.generate({ ...input, jobId: job.id, image });
+    generated = await vendor.generate({ ...input, jobId: job.id, images });
   } catch (error) {
     const reason = messageOf(error);
     await persist(`任务 ${job.id} 的提交结果`, async () => {
       if (error instanceof RejectedError) return transitions.fail(db, sent, reason);
+      if (error instanceof NeedsTopUpError) {
+        const problem = `${reason}，没有扣费。充值之后请重新出图`;
+        await transitions.fail(db, sent, problem);
+        if (job.provider_id) await transitions.failQueuedOf(db, job.provider_id, problem);
+        return;
+      }
       if (error instanceof BusyError) {
         // 由人决定再试的，重新从第一次数起。
         const wait = BUSY_RETRIES[job.busy_refusals % (BUSY_RETRIES.length + 1)];
@@ -77,9 +85,11 @@ export async function generateImage(
     });
     return;
   }
-  // 按张收费，就是提交时报的价。
+  // 按张收费的，就是提交时报的价。按用量收费的，供应商给的数字可能离谱，最多按报价的十倍记。
+  const cents = Math.min(generated.cents ?? job.estimated_cents, job.estimated_cents * 10);
+  const { revisedPrompt } = generated;
   const received = await persist(`任务 ${job.id} 的图片`, () =>
-    transitions.receiveResult(db, job.id, generated.image, job.estimated_cents),
+    transitions.receiveResult(db, job.id, generated.image, cents, { revisedPrompt }),
   );
   if (!received) return;
   await saveResult(
@@ -96,18 +106,40 @@ export async function resumeImage(context: Context, job: JobRow): Promise<void> 
   await transitions.failDownload(context.db, job, '收到的内容找不到了');
 }
 
-/** 要照着画的图。作品里的图记下实际发出去的是哪一份，太大的先缩小。 */
-async function readBase(context: Context, job: JobRow, { base }: ImageInput): Promise<Uint8Array> {
-  if ('asset' in base) return readImageAsset(base.asset);
+/** 要照着画的图，后面是另外的参考图，先后就是提示词里的编号。 */
+async function readImages(
+  context: Context,
+  job: JobRow,
+  { base, references = [] }: ImageInput,
+): Promise<Uint8Array[]> {
+  const images = [
+    'asset' in base
+      ? await readImageAsset(base.asset)
+      : await readMaterial(context, job, base.mediaId, 1, BASE_IMAGE_FIT),
+  ];
+  for (const { mediaId } of references) {
+    images.push(await readMaterial(context, job, mediaId, images.length + 1, REFERENCE_FIT));
+  }
+  return images;
+}
+
+/** 作品里的一张图。记下实际发出去的是哪一份，太大的先缩小。 */
+async function readMaterial(
+  context: Context,
+  job: JobRow,
+  original: string,
+  position: number,
+  fit: typeof BASE_IMAGE_FIT,
+): Promise<Uint8Array> {
   const { db, media } = context;
-  const mediaId = await fitForModel(context, job.work_id, base.mediaId, BASE_IMAGE_FIT);
+  const mediaId = await fitForModel(context, job.work_id, original, fit);
   await db
     .insertInto('job_files')
     .values({
       job_id: job.id,
       work_id: job.work_id,
       role: 'material',
-      position: 1,
+      position,
       media_id: mediaId,
     })
     .onConflict((conflict) => conflict.columns(['job_id', 'role', 'position']).doNothing())

@@ -4,6 +4,7 @@ import {
   IMAGE_TARGET_LABELS,
   type ImageGeneration,
   type ImageTarget,
+  type ImageTargetQuote,
   type Job,
   jobStatusLabel,
   type ManualPrompt,
@@ -11,6 +12,7 @@ import {
   type Scenario,
   type SheetChoice,
   TARGETS_OF,
+  thumbnailUrl,
 } from '@green-fruit/shared';
 import { Sparkles, Wallet } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -23,7 +25,7 @@ import { type Offer, PriceHold } from '../PriceHold.tsx';
 import { ScenarioSelect } from '../ScenarioSelect.tsx';
 import { useSession } from '../session.tsx';
 import { Button } from '../ui/Button.tsx';
-import { Segmented } from '../ui/Field.tsx';
+import { Checkbox, Segmented } from '../ui/Field.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { ProgressBar } from '../ui/Progress.tsx';
 import { SheetPicker } from './SheetPicker.tsx';
@@ -54,6 +56,8 @@ export function GenerateBar({
   ready,
   isCarrying,
   isPicked,
+  without,
+  onWithout,
   isFirst,
   running,
   isWriting,
@@ -82,6 +86,9 @@ export function GenerateBar({
   /** 带着上次说过的要求。 */
   isCarrying: boolean;
   isPicked: boolean;
+  /** 去掉的参考图。 */
+  without: readonly string[];
+  onWithout: (mediaIds: string[]) => void;
   /** 还没有出过。 */
   isFirst: boolean;
   /** 还没有出来的，不管是哪一种。 */
@@ -105,7 +112,9 @@ export function GenerateBar({
   const isReal = !model.simulated;
   const unit = unitOf(target);
   const kinds = TARGETS_OF[reference.kind];
-  const basis = targets.find((one) => one.target === target)?.basis;
+  const quote = targets.find((one) => one.target === target);
+  const basis = quote?.basis;
+  const isDirect = model.language === 'zh';
   return (
     <section className="image-bar" aria-label="出图">
       <header>
@@ -132,6 +141,9 @@ export function GenerateBar({
       ) : (
         basis && <p className="muted">{basis}画，全剧的画风才一致。</p>
       )}
+      {quote && quote.references.length > 0 && (
+        <References quote={quote} without={without} onChange={onWithout} />
+      )}
       <div className="image-count">
         <Segmented
           label={`一次出几${unit}`}
@@ -146,7 +158,8 @@ export function GenerateBar({
       </div>
       {manual && (
         <p className="image-manual">
-          用的是你改过的英文提示词{manual.outdated && '，描述后来改过，它没有跟着变'}。
+          用的是你改过的{isDirect ? '' : '英文'}提示词
+          {manual.outdated && '，描述后来改过，它没有跟着变'}。
           <Button size="small" variant="quiet" onClick={onAutomatic}>
             改回自动的
           </Button>
@@ -254,6 +267,36 @@ export function GenerateBar({
           <p className="hint">{model.notice.text}。</p>
         ))}
     </section>
+  );
+}
+
+/** 换造型时带上同一个人已经定稿的样子。写清楚是哪几张、多多少钱，能去掉。 */
+function References({
+  quote: { references, referenceCents },
+  without,
+  onChange,
+}: {
+  quote: ImageTargetQuote;
+  without: readonly string[];
+  onChange: (mediaIds: string[]) => void;
+}) {
+  return (
+    <fieldset className="image-references">
+      <legend>带上这几张，画出来才是同一个人</legend>
+      {references.map(({ mediaId, label }) => (
+        <Checkbox
+          key={mediaId}
+          checked={!without.includes(mediaId)}
+          onChange={(isWanted) =>
+            onChange(isWanted ? without.filter((id) => id !== mediaId) : [...without, mediaId])
+          }
+        >
+          <img src={thumbnailUrl(mediaId, 160)} alt="" />
+          <span>{label}</span>
+        </Checkbox>
+      ))}
+      <p className="hint">只照长相，不照衣服。每带一张，每套多 {formatYuan(referenceCents)}</p>
+    </fieldset>
   );
 }
 

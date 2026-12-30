@@ -1,10 +1,23 @@
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { MINIMAX_VOICES } from '@green-fruit/models';
 import type { MinimaxSite } from '@green-fruit/shared';
+import sharp from 'sharp';
 
-type Endpoint = 'speech' | 'voices';
+type Endpoint = 'speech' | 'voices' | 'images';
+/** 出图时送来的内容。 */
+interface ImageBody {
+  model: string;
+  prompt: string;
+  images: { image_url: string }[];
+  size: string;
+  n: number;
+  output_format: string;
+  response_format: string;
+  aigc_watermark: boolean;
+}
 interface SpeechBody {
   model: string;
   text: string;
@@ -22,6 +35,27 @@ type Override = (call: { response: ServerResponse; proceed: () => Answer }) => A
 export const minimaxError = (code: number): Answer => ({
   status: 200,
   body: { trace_id: 'secret-in-trace', base_resp: { status_code: code, status_msg: 'secret-in' } },
+});
+
+/** 出图的接口照 OpenAI 的写法报错，编号写在说明的最后。 */
+export const imageError = (status: number, code: number, usage?: object): Answer => ({
+  status,
+  body: {
+    type: 'error',
+    error: { type: 'x', message: `secret-in message (${code})`, http_code: String(status) },
+    ...(usage ? { usage } : {}),
+  },
+});
+const IMAGE_SETTINGS = [
+  ...['model', 'prompt', 'images', 'size', 'n', 'output_format', 'response_format'],
+  'aigc_watermark',
+];
+/** 官方例子里的写法，数字按 2K、一张参考图编的：一共 0.17 元。 */
+export const imageUsage = (images: number) => ({
+  generated_images: 1,
+  total_tokens: 0,
+  input_tokens_details: { text_tokens: 4000, image_tokens: 1000 * images },
+  output_tokens_details: { image_tokens: 4096 },
 });
 
 const SETTINGS = [
@@ -48,6 +82,46 @@ export async function startMinimax({
     [];
   const overrides = new Map<Endpoint, Override[]>();
   const voices = MINIMAX_VOICES.filter(({ sites }) => sites.includes(site));
+
+  async function draw(body: ImageBody): Promise<Answer> {
+    const [width = 0, height = 0] = (body.size ?? '').split('x').map(Number);
+    const isBad =
+      Object.keys(body).some((name) => !IMAGE_SETTINGS.includes(name)) ||
+      body.model !== 'MiniMax-H3-Image' ||
+      !body.prompt?.trim() ||
+      body.prompt.length > 32_000 ||
+      !(body.images?.length >= 1 && body.images.length <= 16) ||
+      body.images.some(
+        ({ image_url }) => !/^data:image\/(png|jpeg|webp);base64,/.test(image_url),
+      ) ||
+      width * height < 655_360 ||
+      width * height > 20_000_000 ||
+      Math.max(width, height) / Math.min(width, height) > 3;
+    if (isBad) return imageError(400, 2013);
+    // 底色跟着提示词变，看得出不是同一张；画得小一点，测试才快。
+    const [r = 0, g = 0, b = 0] = createHash('sha256').update(body.prompt).digest();
+    const image = await sharp({
+      create: { width, height, channels: 3, background: { r, g, b } },
+    })
+      .png({ compressionLevel: 1 })
+      .toBuffer();
+    return {
+      status: 200,
+      body: {
+        created: 1,
+        data: [
+          {
+            b64_json: image.toString('base64'),
+            size: body.size,
+            revised_prompt: `改写过：${body.prompt.slice(0, 40)}`,
+          },
+        ],
+        output_format: 'png',
+        usage: imageUsage(body.images.length),
+        request_id: 'secret-in-trace',
+      },
+    };
+  }
 
   function answer(endpoint: Endpoint, authorization: string | undefined, body: SpeechBody): Answer {
     if (authorization !== `Bearer ${key}`) return minimaxError(2049);
@@ -103,7 +177,14 @@ export async function startMinimax({
     requests.push({ endpoint, authorization, body });
     const proceed = () => answer(endpoint, authorization, body);
     const override = overrides.get(endpoint)?.shift();
-    const said = override ? override({ response, proceed }) : proceed();
+    const isDrawing = endpoint === 'images' && !override;
+    const said = isDrawing
+      ? authorization === `Bearer ${key}`
+        ? await draw(body)
+        : imageError(401, 1004)
+      : override
+        ? override({ response, proceed })
+        : proceed();
     // 换掉的那一次可以一直不回答。
     if (!said) return;
     response.writeHead(said.status, {
@@ -122,6 +203,12 @@ export async function startMinimax({
     env: {
       [`MINIMAX_${site.toUpperCase()}_BASE_URL`]: url,
       MODEL_ALLOWED_HOSTS: new URL(url).host,
+    },
+    /** 收到过几次出图，各送来什么。 */
+    get drawn() {
+      return requests
+        .filter(({ endpoint }) => endpoint === 'images')
+        .map(({ body }) => body as unknown as ImageBody);
     },
     /** 收到过几次合成。 */
     get spoken() {
@@ -154,6 +241,7 @@ export const minimaxEnv = (...sites: Minimax[]) =>
 const endpointOf = ({ method, url }: IncomingMessage): Endpoint | null => {
   if (method !== 'POST') return null;
   if (url === '/v1/t2a_v2') return 'speech';
+  if (url === '/v1/images/edits') return 'images';
   return url === '/v1/get_voice' ? 'voices' : null;
 };
 

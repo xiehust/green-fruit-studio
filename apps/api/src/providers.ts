@@ -1,5 +1,11 @@
 import type { Database, ProvidersTable, TextModelsTable } from '@green-fruit/db';
-import { describeRetirement, IMAGE_MODELS, type ImageModel, isRetired } from '@green-fruit/models';
+import {
+  describeRetirement,
+  findImageModel,
+  IMAGE_MODELS,
+  type ImageModel,
+  isRetired,
+} from '@green-fruit/models';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   checkBaseUrl,
@@ -39,20 +45,24 @@ export async function readModelSettings(
   runtime: ModelRuntime,
 ): Promise<ModelSettings> {
   const purposes = await db.selectFrom('purpose_models').selectAll().orderBy('purpose').execute();
+  const providers = await readProviders(db, runtime);
   const works = await db
     .selectFrom('works')
     .select(['id', 'name', 'video_model as videoModel', 'video_mode as videoMode'])
     .orderBy('updated_at', 'desc')
     .execute();
+  const minimax = providers.find(({ protocol }) => protocol === 'minimax');
   return {
     canSaveKeys: runtime.secrets !== null,
     keyProblem: runtime.secrets ? null : NO_SECRETS_KEY,
-    providers: await readProviders(db, runtime),
+    providers,
     // 拆剧本在前，和 PURPOSES 的先后一样。
     purposes: purposes
       .map(toPurpose)
       .sort((a, b) => PURPOSES.indexOf(a.purpose) - PURPOSES.indexOf(b.purpose)),
-    imageModels: IMAGE_MODELS.map(toImageModel),
+    imageModels: IMAGE_MODELS.map((model) =>
+      toImageModel(findImageModel(model.id, minimax?.region) ?? model),
+    ),
     videoModels: await readVideoModels(db, runtime),
     videoDefault: await readVideoDefault(db),
     speech: { models: SPEECH_MODELS, characters: await countRealVoices(db) },

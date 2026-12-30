@@ -28,6 +28,7 @@ export {
   completeImage,
   describeRetirement,
   describeSheet,
+  directProblems,
   type FixedAvoid,
   findImageModel,
   guessSheet,
@@ -37,6 +38,7 @@ export {
   type ImageInput,
   type ImageModel,
   type ImageOperation,
+  type ImageReference,
   type ImageRequest,
   type ImageVendor,
   imageConsoleOf,
@@ -47,6 +49,7 @@ export {
   NO_FIXED_AVOID,
   NoImageError,
   promptProblems,
+  REFERENCE_FIT,
   recipeOf,
   SEED_MAX,
   SIMULATED_IMAGE_MODEL,
@@ -61,6 +64,7 @@ export {
   withoutFixedAvoid,
 } from './image.ts';
 export { readImageAsset } from './image-assets.ts';
+export { describeBasis, directRecipe, directSize, editPrompt, joinDirect } from './image-direct.ts';
 export {
   type CurrentPrompt,
   checkImagePrompt,

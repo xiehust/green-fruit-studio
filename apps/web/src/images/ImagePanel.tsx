@@ -112,6 +112,8 @@ function Loaded({
   const [edited, setEdited] = useState<ManualPrompt | null>();
   const [picked, setPicked] = useState<SheetChoice | null>();
   const [note, setNote] = useState('');
+  /** 去掉的参考图。 */
+  const [without, setWithout] = useState<readonly string[]>([]);
   /** 接着带上哪一次说过的要求。默认不带，按描述画。 */
   const [carrying, setCarrying] = useState<string | null>(null);
   /** 正在看哪一张。没有选时看最新的。 */
@@ -147,7 +149,14 @@ function Loaded({
   const isWriting = jobs.some((job) => job.kind === 'image_prompt' && activityOf([job]) !== null);
 
   const isReal = !model.simulated;
+  const isDirect = model.language === 'zh';
   const unit = unitOf(target);
+  const references = quote?.references ?? [];
+  const removed = references.filter(({ mediaId }) => without.includes(mediaId));
+  /** 每张多少分。照着一张改时只带那一张。 */
+  const centsOf = (revising: boolean) =>
+    (quote?.cents ?? 0) -
+    (quote?.referenceCents ?? 0) * (revising && isDirect ? references.length : removed.length);
   // 正在提交、正在整理时按钮本来就停用，这时的价格不算人看过的。
   const isQuoted = quotedSaves === saves && !busy && !isWriting;
   /** 这样出图要花多少，要不要先整理英文，为什么现在不能。 */
@@ -155,10 +164,10 @@ function Loaded({
     const isToWrite = needsWriting({
       simulated: model.simulated,
       manual: manual !== null,
-      revising,
+      revising: revising && !isDirect,
       current: ready !== null,
     });
-    const imageCents = (quote?.cents ?? 0) * Number(count);
+    const imageCents = centsOf(revising) * Number(count);
     const writingCents = isToWrite ? (writer?.cents ?? 0) : 0;
     const isUnsaved = manual === null && unsaved && !revising;
     const obstacle =
@@ -186,13 +195,27 @@ function Loaded({
       text: isQuoted
         ? `${model.label}，${count} ${unit}${IMAGE_TARGET_LABELS[target]}，${formatPrice(plan.cents, !isReal)}`
         : null,
-      items: [name, model.where, target, count, plan.isToWrite, source],
+      items: [name, model.where, target, count, plan.isToWrite, source, references, without],
       isReal,
       // 用哪个图片模型不在这里选。
       isPicked: false,
-      choice: JSON.stringify([target, count, writing, source !== null, source && selected]),
+      choice: JSON.stringify([
+        target,
+        count,
+        writing,
+        source !== null,
+        source && selected,
+        without,
+      ]),
       facts: {
         ...modelFacts(latest, target, quote?.cents ?? 0),
+        ...(references.length > 0 && {
+          [`references ${target}`]: {
+            name: '带上的参考图',
+            value: references.map(({ label }) => label).join('、'),
+            basis: references.map(({ mediaId }) => mediaId).join(),
+          },
+        }),
         [`writing ${JSON.stringify(writing)}`]: {
           name: '先整理成英文这一步',
           value: plan.isToWrite ? '要做' : '不用做',
@@ -218,7 +241,7 @@ function Loaded({
       cents,
       what: '出图',
       notes: !isToWrite
-        ? []
+        ? [model.uploadNote].filter((text) => text !== null)
         : [
             writer?.cents == null
               ? '整理提示词的语言模型没有填单价，它的花费另算。'
@@ -237,6 +260,7 @@ function Loaded({
             },
       carry: revise ? null : (carried?.jobId ?? null),
       sheet: target === 'sheet' ? sheetPick : null,
+      without: revise ? [] : removed.map(({ mediaId }) => mediaId),
       ...(isReal ? {} : { scenario }),
     };
     const what = `${IMAGE_TARGET_LABELS[target]} ${count} ${unit}，${formatPrice(cents, !isReal)}`;
@@ -279,6 +303,8 @@ function Loaded({
         ready={ready}
         isCarrying={carried !== null}
         isPicked={sheetPick !== null}
+        without={without}
+        onWithout={setWithout}
         isFirst={shown.length === 0}
         running={jobs.filter((job) => job.kind === 'image' && activityOf([job]) !== null)}
         isWriting={isWriting}
@@ -341,8 +367,8 @@ function Loaded({
         />
         <PromptSection
           // 没有语言模型时要自己写，所以直接打开。
-          key={String(isReal && writer === null)}
-          open={isReal && writer === null}
+          key={String(isReal && !isDirect && writer === null)}
+          open={isReal && !isDirect && writer === null}
           reference={reference}
           state={latest}
           auto={carried ?? draft.auto}

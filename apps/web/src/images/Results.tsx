@@ -305,10 +305,14 @@ const HowItWasDrawn = ({ candidate }: { candidate: ImageCandidate }) => (
     <dl className="pairs">
       {candidate.note && <Pair label="你的要求">{candidate.note}</Pair>}
       <Pair label="照着">{candidate.basis}</Pair>
+      {candidate.references.length > 0 && (
+        <Pair label="带上的参考图">{candidate.references.join('、')}</Pair>
+      )}
       <Pair label="提示词">{`${candidate.prompt}${candidate.manual ? '（你改过的）' : ''}`}</Pair>
+      {candidate.revisedPrompt && <Pair label="图片模型改写成">{candidate.revisedPrompt}</Pair>}
       {candidate.avoid && <Pair label="不要出现">{candidate.avoid}</Pair>}
       <Pair label="模型">{candidate.modelLabel}</Pair>
-      <Pair label="种子">{candidate.seed}</Pair>
+      {!candidate.revisedPrompt && <Pair label="种子">{candidate.seed}</Pair>}
       <Pair label="花费">{formatPrice(candidate.costCents, candidate.simulated)}</Pair>
       <Pair label="时间">{new Date(candidate.createdAt).toLocaleString('zh-CN')}</Pair>
     </dl>

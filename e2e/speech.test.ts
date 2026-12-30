@@ -51,7 +51,7 @@ test('还没有供应商：配音那一类写明是模拟的，角色页写去�
   const card = region(page, '角色的配音');
   await expect(card).toContainText('现在只有模拟的提示音');
   await card.getByRole('link', { name: '添加配音供应商' }).click();
-  await page.getByRole('link', { name: 'MiniMax（配音）' }).click();
+  await page.getByRole('link', { name: 'MiniMax' }).click();
   await expect(page.getByRole('radio', { name: '国内站' })).toBeChecked();
   const form = page.locator('form');
   await expect(form).toContainText('要求在中国大陆境内使用');

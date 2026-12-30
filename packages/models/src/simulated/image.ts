@@ -43,7 +43,8 @@ const LOWERS: Color[] = [
  * 都标明是模拟的。提示词一样时颜色一样，种子只让它稍微不同，所以同一个角色几次出的图看得出是一个人。
  */
 export async function drawImage(request: ImageRequest): Promise<Buffer> {
-  const { operation, image, aspectRatio, prompt, seed } = request;
+  const { operation, images, aspectRatio, prompt, seed } = request;
+  const [image = Buffer.alloc(0)] = images;
   const digest = hash('sha256', prompt, 'buffer');
   const pick = <T>(list: readonly T[], at: number): T => list[(digest[at] ?? 0) % list.length] as T;
   if (operation === 'recolor') {

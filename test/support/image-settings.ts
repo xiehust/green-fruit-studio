@@ -1,6 +1,7 @@
 import type {
   ImageGeneration,
   ImageTarget,
+  MinimaxSite,
   ModelSettings,
   PicturePurpose,
   Provider,
@@ -24,14 +25,38 @@ export async function chooseImages(
     region: 'us-east-1',
   });
   const settings = await call<ModelSettings>(client, 'GET', '/api/model-settings');
+  await pickImages(client, settings, provider, purposes);
+  return provider;
+}
+
+/** 添加 MiniMax，并选它出图。 */
+export async function chooseMinimaxImages(
+  client: Client,
+  { site, key }: { site: MinimaxSite; key: string },
+): Promise<Provider> {
+  const provider = await call<Provider>(client, 'POST', '/api/providers', {
+    ...{ requestId: crypto.randomUUID(), name: 'MiniMax', protocol: 'minimax' },
+    ...{ auth: 'bearer', region: site, key },
+  });
+  const settings = await call<ModelSettings>(client, 'GET', '/api/model-settings');
+  await pickImages(client, settings, provider, ['look_image', 'location_image']);
+  return provider;
+}
+
+async function pickImages(
+  client: Client,
+  { purposes: saved, imageModels }: ModelSettings,
+  { id, protocol }: Provider,
+  purposes: readonly PicturePurpose[],
+) {
+  const modelId = imageModels.find((model) => model.protocol === protocol)?.id;
   for (const purpose of purposes) {
     await call(client, 'PATCH', `/api/purposes/${purpose}`, {
-      version: settings.purposes.find((one) => one.purpose === purpose)?.version,
+      version: saved.find((one) => one.purpose === purpose)?.version,
       saveId: crypto.randomUUID(),
-      image: { providerId: provider.id, modelId: settings.imageModels[0]?.id },
+      image: { providerId: id, modelId },
     });
   }
-  return provider;
 }
 
 async function call<T>(
