@@ -59,7 +59,7 @@ test('加 MiniMax、选给角色和地点，直接用中文描述出图，用中
   await expect(provider).toContainText('密钥可以用');
   for (const [name, price] of [
     ['角色定稿图', '0.22'],
-    ['地点定稿图', '0.20'],
+    ['地点定稿图', '0.20 元，其他角度 0.22'],
   ] as const) {
     const card = region(page, name);
     await choose(card.getByRole('combobox'), 'MiniMax · MiniMax-H3-Image');

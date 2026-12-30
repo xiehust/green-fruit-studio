@@ -366,7 +366,7 @@ test('出图和镜头放在同一份里，一起批准；写明带了哪几张�
   expect(approval.what).toBe('做 1 个视频、3 张图');
   const each = targets[0].cents;
   expect(approval.items.map(({ cents }) => cents)).toEqual([250, each * 2, expect.any(Number)]);
-  expect(approval.items[1]?.how).toBe('三视图 · 2 张');
+  expect(approval.items[1]?.how).toBe('三视图 · 2 张 · 底图：女，上衣和长裤，长发');
   await approve(approval.id);
   expect(await spent()).toEqual({ jobs: 4, cents: approval.cents });
 });
@@ -379,7 +379,7 @@ test('用 MiniMax 换造型出图：批准页列出会发出去的定稿图，�
   const { items, id } = await read(said.data.approvalId);
   expect(items[0]).toMatchObject({
     cents: 32,
-    how: '三视图 · 1 张 · 参考图 2 张',
+    how: '三视图 · 1 张 · 参考图 2 张 · 底图：女，上衣和长裤，长发',
     warnings: [expect.stringContaining('会随请求发给 MiniMax（国内站）')],
   });
   const response = await me.send('GET', `/api/approvals/${id}/details`);

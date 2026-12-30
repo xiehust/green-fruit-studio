@@ -355,6 +355,15 @@ test.describe('用真实的模型', () => {
     const recolor = page.getByRole('region', { name: '换颜色' });
     await choose(recolor.getByLabel('给什么换', { exact: true }), '头发');
     await choose(recolor.getByLabel('换成什么颜色', { exact: true }), '深蓝');
+    // 收起之后，还看着刚才那一套，不跳到最新的。
+    await thumb(page, 1).click();
+    await expect(recolor).toContainText('请选择');
+    await recolor.getByRole('button', { name: '收起' }).click();
+    await expect(thumb(page, 1)).toHaveAttribute('aria-pressed', 'true');
+    await thumb(page, 2).click();
+    await button(page, '换颜色').click();
+    await choose(recolor.getByLabel('给什么换', { exact: true }), '头发');
+    await choose(recolor.getByLabel('换成什么颜色', { exact: true }), '深蓝');
     // 点下去、还没有送到的时候，别处又出了一套。
     await page.route(
       '**/recolored-images',

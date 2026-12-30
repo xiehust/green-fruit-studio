@@ -31,6 +31,7 @@ import { Connection, describeKey } from './Connection.tsx';
 import {
   defaultModelId,
   describeAddress,
+  describeImagePrice,
   describeProvider,
   latestTest,
   modelToTest,
@@ -426,14 +427,11 @@ function ImageModels({ provider, settings }: { provider: Provider; settings: Mod
                   ))}
                 </span>
               </td>
-              {PICTURE_PURPOSES.map((purpose) => {
-                const cents = model.cents[purpose];
-                return (
-                  <td key={purpose} className="nowrap">
-                    {cents === null ? <span className="muted">画不了</span> : formatYuan(cents)}
-                  </td>
-                );
-              })}
+              {PICTURE_PURPOSES.map((purpose) => (
+                <td key={purpose} className="nowrap">
+                  {describeImagePrice(model, purpose) ?? <span className="muted">画不了</span>}
+                </td>
+              ))}
               <td className="muted">{model.priceNote}</td>
               <td className="nowrap">{model.region}</td>
             </tr>

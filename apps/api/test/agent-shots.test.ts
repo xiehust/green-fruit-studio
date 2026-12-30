@@ -571,6 +571,9 @@ test('真实的一律拒绝：工具、绕过工具直接调用、没有批准�
   const quote = await agent.use('quote', { images: [{ lookId: look.id }] });
   expect(quote.data.images[0].simulated).toBe(false);
   expect(quote.text).toContain('由他在网页上批准');
+  // 底图是自动选的，报价时就让它看得到。
+  expect(quote.text).toContain('用的是底图：女，上衣和长裤，长发');
+  expect(quote.data.images[0].sheet).toBe('底图：女，上衣和长裤，长发');
   const refused = await agent.tryUse('generate', { images: [{ lookId: look.id }] });
   expect([refused.isError, refused.text]).toEqual([true, expect.stringContaining('要主人先说')]);
 

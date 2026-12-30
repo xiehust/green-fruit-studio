@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { VIDEO_MODELS, videoModelId } from '@green-fruit/models';
+import { describeSheet, VIDEO_MODELS, videoModelId } from '@green-fruit/models';
 import {
   ACTIVE_STATUSES,
   type Allowance,
@@ -99,7 +99,7 @@ export const generateTools: Tool[] = [
             ? `${name}现在不能出图：${problem}。`
             : state.model.simulated
               ? `${name}的 ${count} 张图是模拟的，不花钱。`
-              : `${name}的 ${count} 张图会真的花钱，每张 ${yuan(target.cents)}。`,
+              : `${name}的 ${count} 张图会真的花钱，每张 ${yuan(target.cents)}${sheetOf(state, target) ? `，用的是${sheetOf(state, target)}。和角色对不上的话先告诉主人，他能在网页上换了底图自己出` : ''}。`,
         ),
       ];
       const isReal =
@@ -116,6 +116,7 @@ export const generateTools: Tool[] = [
                   model: state.model.label,
                   simulated: state.model.simulated,
                   each: yuan(target.cents),
+                  sheet: sheetOf(state, target),
                   existing: state.candidates.length,
                 })),
               }
@@ -496,6 +497,9 @@ async function readQuotes(
     : null;
   return { shots, images };
 }
+/** 三视图照哪张底图画，按描述自动选的。地点没有。 */
+const sheetOf = ({ draft }: ImageGeneration, { target }: ImageGeneration['targets'][number]) =>
+  target === 'sheet' ? describeSheet(draft.sheet) : undefined;
 const imageUrl = (kind: ImageQuote['kind'], id: string) => `/api/${kind}s/${id}`;
 
 const submitShots = (call: Call, { images, ...options }: Options, quote: BatchQuote) =>
