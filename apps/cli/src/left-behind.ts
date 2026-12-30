@@ -50,7 +50,7 @@ export async function describeLeftBehind(db: Kysely<Database>, home: Home): Prom
   const onAws = await providersOnAws(db);
   if (onAws.length > 0) {
     lines.push(
-      `${onAws.join('、')}：用原来那台电脑自己的 AWS 身份连接，没有保存密钥，所以带不过来。在新电脑上打开网页的“模型”，把它的鉴权方式改成密钥，填一个 Bedrock 的 API 密钥；或者在新电脑上设好 AWS，再把 AWS_PROFILE 写进新电脑的 ~/.green-fruit/data/options.env`,
+      `${onAws.join('、')}：用原来那台电脑自己的 AWS 身份连接，没有保存密钥，所以带不过来。在新电脑上打开网页的“模型”，把它的鉴权方式改成“Authorization: Bearer”，填一个 Bedrock 的 API 密钥；或者在新电脑上设好 AWS，再把 AWS_PROFILE 写进新电脑的 ~/.green-fruit/data/options.env`,
     );
   }
   for (const { name, protocol, base_url } of rows) {
