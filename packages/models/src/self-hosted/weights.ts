@@ -9,7 +9,8 @@ export function weightsOf(names: readonly string[]): Weights | 'image' | 'other'
   const is = (pattern: RegExp) => names.some((name) => pattern.test(name));
   if (is(/h3-?_?image/i)) return 'image';
   if (is(/fast.*h3|h3.*fast/i)) return 'fast';
-  if (is(/mini-?max-?_?h3/i)) return 'full';
+  // 原版的权重按任务分目录，做视频的这一份叫 Ref2VA。
+  if (is(/mini-?max-?_?h3|h3.*ref2va/i)) return 'full';
   if (names.length === 0 || is(/h3/i)) return null;
   return is(/magi|wan|qwen|hunyuan|ltx|flux/i) ? 'other' : null;
 }

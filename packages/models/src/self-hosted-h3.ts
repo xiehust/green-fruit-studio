@@ -87,7 +87,7 @@ export const SELF_HOSTED_FASTH3 = h3('self-hosted-fasth3', {
 });
 export const SELF_HOSTED_H3 = h3('self-hosted-h3', {
   label: '自部署 H3（定稿）',
-  waitNote: '用原版 H3，走 50 步，比草稿慢得多，适合出定稿；一次只做一条，多的排队',
+  waitNote: '用原版 H3，走 50 步，适合出定稿，5 秒的要七八分钟；一次只做一条，多的排队',
 });
 
 // ---- 提示词 ----
