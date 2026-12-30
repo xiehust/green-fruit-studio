@@ -1156,6 +1156,7 @@ const MINIMAX: Provider = {
 const imageModel = (id: string, look: number | null): ImageModelOption => ({
   id,
   label: `图片模型 ${id}`,
+  free: false,
   protocol: 'minimax',
   region: '国内站',
   cents: { look_image: look, location_image: 18 },

@@ -1,6 +1,12 @@
 import type { Database } from '@green-fruit/db';
-import { isBusy, isPartialSplit, isWorkerRunning, referenceOf, stallOf } from '@green-fruit/jobs';
-import { videoModelOf } from '@green-fruit/models';
+import {
+  isBusy,
+  isFreeJob,
+  isPartialSplit,
+  isWorkerRunning,
+  referenceOf,
+  stallOf,
+} from '@green-fruit/jobs';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   ACTIVE_STATUSES,
@@ -397,7 +403,7 @@ const toJob = (row: UnfinishedJob) => ({
   shotId: row.shot_id,
   shotNumber: row.shot_number,
   simulated: row.simulated,
-  free: videoModelOf(row)?.free ?? false,
+  free: isFreeJob(row),
   text: row.text,
   reference: referenceOf(row),
   isBusy: isBusy(row),

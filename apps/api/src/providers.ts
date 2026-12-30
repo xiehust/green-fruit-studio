@@ -123,9 +123,9 @@ export const toPurpose = (row: Selectable<Database['purpose_models']>): PurposeS
 });
 
 function toImageModel(model: ImageModel): ImageModelOption {
-  const { id, label, protocol, region, priceNote, operations } = model;
+  const { id, label, free, protocol, region, priceNote, operations } = model;
   return {
-    ...{ id, label, region, priceNote },
+    ...{ id, label, free, region, priceNote },
     protocol: protocol ?? 'minimax',
     cents: {
       look_image: operations.sheet?.cents ?? null,

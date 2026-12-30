@@ -1,6 +1,7 @@
 import {
   type ImageCandidate,
   type ImageGeneration,
+  isPaidModel,
   RECOLOR_COLORS,
   RECOLOR_THINGS,
   type RecolorSubmission,
@@ -50,12 +51,12 @@ export function RecolorForm({
     read,
   );
   const confirmPay = usePayConfirm(state, workId);
-  const price = formatPrice((recolor?.cents ?? 0) * Number(count), model.simulated);
+  const price = formatPrice((recolor?.cents ?? 0) * Number(count), model.simulated, model.free);
   const what = `${model.label}，换颜色 ${count} ${unitOf(candidate.target)}，${price}`;
   if (!recolor) return null;
   const { fingerprint } = recolor;
   const cents = recolor.cents * Number(count);
-  const isReal = !model.simulated;
+  const isPaid = isPaidModel(model);
 
   async function generate() {
     const agreed = await confirmPay({
@@ -71,7 +72,7 @@ export function RecolorForm({
       thing: thing.trim(),
       color: color.trim(),
     };
-    await submit(body, { what, isReal });
+    await submit(body, { what, isReal: isPaid });
   }
 
   return (
@@ -104,7 +105,7 @@ export function RecolorForm({
         offer={{
           text: busy ? null : what,
           items: [candidate.jobId, model.where],
-          isReal,
+          isReal: isPaid,
           // 用哪个图片模型不在这里选。
           isPicked: false,
           choice: count,
@@ -113,8 +114,8 @@ export function RecolorForm({
       >
         <div className="actions">
           <Button
-            icon={isReal ? Wallet : Palette}
-            variant={isReal ? 'paid' : 'primary'}
+            icon={isPaid ? Wallet : Palette}
+            variant={isPaid ? 'paid' : 'primary'}
             disabled={
               busy ||
               blocked ||
@@ -126,12 +127,16 @@ export function RecolorForm({
             }
             onClick={() => void generate()}
           >
-            {isReal ? `花 ${formatYuan(cents)} 换颜色` : `换颜色，预计 ${formatPrice(cents, true)}`}
+            {isPaid
+              ? `花 ${formatYuan(cents)} 换颜色`
+              : model.free
+                ? '换颜色（不另外计费）'
+                : `换颜色，预计 ${formatPrice(cents, true)}`}
           </Button>
           <Button icon={X} variant="quiet" onClick={onDone}>
             收起
           </Button>
-          {isReal && <span className="muted">还在排队的能取消，发出去之后不能</span>}
+          {isPaid && <span className="muted">还在排队的能取消，发出去之后不能</span>}
         </div>
       </PriceHold>
     </section>

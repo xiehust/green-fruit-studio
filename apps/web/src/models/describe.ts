@@ -57,6 +57,14 @@ export const PROTOCOL_GUIDES: Record<
     address: '不带 /v1。127.0.0.1 和 localhost 可以直接用 http，例如 http://127.0.0.1:8000',
     model: '',
   },
+  self_hosted_h3_image: {
+    fits: '自己在有 GPU 的机器上用 vLLM-Omni 部署的 MiniMax-H3-Image，给角色和地点出图。真的画，studio 不另外计费。',
+    prepare: '机器的地址。它和做视频的 H3 是两个服务，端口不一样',
+    name: 'H3 图片机器',
+    baseUrl: '',
+    address: '不带 /v1。127.0.0.1 和 localhost 可以直接用 http，例如 http://127.0.0.1:8001',
+    model: '',
+  },
   minimax: {
     fits: '用 MiniMax 官方的音色给角色配音，会真的花钱，按字数收费。',
     prepare: '开放平台的 API 密钥，要按量付费的那种。先实名认证、充值',

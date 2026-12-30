@@ -10,18 +10,29 @@ export type TextProtocol = (typeof TEXT_PROTOCOLS)[number];
 export const VIDEO_PROTOCOLS = ['sand_ai', 'self_hosted_magi', 'self_hosted_h3'] as const;
 export type VideoProtocol = (typeof VIDEO_PROTOCOLS)[number];
 /** 供应商用哪种接口。MiniMax 现在用来配音，以后出图、出视频也用同一个供应商和密钥。 */
-export const PROTOCOLS = [...TEXT_PROTOCOLS, ...VIDEO_PROTOCOLS, 'minimax'] as const;
+export const PROTOCOLS = [
+  ...TEXT_PROTOCOLS,
+  ...VIDEO_PROTOCOLS,
+  'self_hosted_h3_image',
+  'minimax',
+] as const;
 export type Protocol = (typeof PROTOCOLS)[number];
 export const isVideoProtocol = (protocol: Protocol): protocol is VideoProtocol =>
   (VIDEO_PROTOCOLS as readonly string[]).includes(protocol);
 /** 自己在有 GPU 的机器上部署的：地址由人填，密钥可以没有，不收钱，机器平时可能关着。 */
-export const SELF_HOSTED_PROTOCOLS = ['self_hosted_magi', 'self_hosted_h3'] as const;
+export const SELF_HOSTED_PROTOCOLS = [
+  'self_hosted_magi',
+  'self_hosted_h3',
+  'self_hosted_h3_image',
+] as const;
 export type SelfHostedProtocol = (typeof SELF_HOSTED_PROTOCOLS)[number];
 export const isSelfHosted = (protocol: Protocol | null): protocol is SelfHostedProtocol =>
   (SELF_HOSTED_PROTOCOLS as readonly (string | null)[]).includes(protocol);
 /** 模型写在程序里，不用另外添加。这样的供应商每种最多一个，也不能改成别的接口。 */
-export const hasFixedModels = (protocol: Protocol): protocol is VideoProtocol | 'minimax' =>
-  isVideoProtocol(protocol) || protocol === 'minimax';
+export const hasFixedModels = (
+  protocol: Protocol,
+): protocol is VideoProtocol | SelfHostedProtocol | 'minimax' =>
+  isVideoProtocol(protocol) || isSelfHosted(protocol) || protocol === 'minimax';
 /** 接口地址是固定的，由程序填，不发给界面填。 */
 export const hasFixedUrl = (protocol: Protocol) => protocol === 'sand_ai' || protocol === 'minimax';
 /** 要选区域或站点的。 */
@@ -43,6 +54,7 @@ export const PROTOCOL_LABELS: Record<Protocol, string> = {
   sand_ai: 'Sand.ai（MAGI-2 视频）',
   self_hosted_magi: '自部署 MAGI-2',
   self_hosted_h3: '自部署 MiniMax H3',
+  self_hosted_h3_image: '自部署 H3-Image',
   minimax: 'MiniMax',
 };
 
@@ -63,6 +75,7 @@ export const PROTOCOL_AUTH_METHODS: Record<Protocol, readonly AuthMethod[]> = {
   sand_ai: ['bearer'],
   self_hosted_magi: ['none', 'bearer'],
   self_hosted_h3: ['none', 'bearer'],
+  self_hosted_h3_image: ['none', 'bearer'],
   minimax: ['bearer'],
 };
 export const needsKey = (auth: AuthMethod) => auth === 'bearer' || auth === 'x_api_key';
@@ -73,6 +86,7 @@ const EXTRA_PATHS = {
   anthropic: /(\/v1)?(\/messages)?$/,
   self_hosted_magi: /\/v1(\/(videos|models))?$/,
   self_hosted_h3: /\/v1(\/(videos|models))?$/,
+  self_hosted_h3_image: /\/v1(\/(images(\/(edits|generations))?|models))?$/,
 };
 /** 地址由人填写的接口。 */
 export type AddressedProtocol = keyof typeof EXTRA_PATHS;
@@ -355,6 +369,8 @@ export interface SpeechModelOption {
 export interface ImageModelOption {
   id: string;
   label: string;
+  /** 不收钱，例如自部署的。 */
+  free: boolean;
   protocol: Protocol;
   /** 用哪个区域。和供应商填的区域无关。 */
   region: string;

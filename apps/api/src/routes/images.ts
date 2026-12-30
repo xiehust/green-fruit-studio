@@ -7,6 +7,7 @@ import {
   type ImageEndpoint,
   type ImageInput,
   joinPrompt,
+  markPictures,
   promptProblems,
   SEED_MAX,
   sheetBase,
@@ -257,6 +258,7 @@ function imageJobs(
   { target, count, endpoint }: { target: ImageTarget; count: number; endpoint: ImageEndpoint },
   input: Omit<ImageInput, 'seed'>,
 ): NewImageJob[] {
+  const prompt = markPictures(chosen.model, input.prompt, 1 + (input.references?.length ?? 0));
   return Array.from({ length: count }, (_, index) => ({
     item: String(index + 1),
     kind: 'image',
@@ -266,7 +268,7 @@ function imageJobs(
     target,
     seen,
     estimatedCents: endpoint.cents,
-    input: { ...input, seed: randomInt(1, SEED_MAX) },
+    input: { ...input, prompt, seed: randomInt(1, SEED_MAX) },
   }));
 }
 

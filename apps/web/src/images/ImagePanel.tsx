@@ -5,6 +5,7 @@ import {
   type ImageGeneration,
   type ImageSubmission,
   type ImageTarget,
+  isPaidModel,
   type Job,
   type ManualPrompt,
   needsPerson,
@@ -135,7 +136,9 @@ function Loaded({
   const blocked = stale !== '' || images.blocked;
   const { busy } = images;
 
+  /** 真的画。isPaid 是会花钱的：自己部署的也是真的画，但不收钱。 */
   const isReal = !model.simulated;
+  const isPaid = isPaidModel(model);
   const unit = unitOf(target);
   const references = quote?.references ?? [];
   const removed = references.filter(({ mediaId }) => without.includes(mediaId));
@@ -169,10 +172,10 @@ function Loaded({
     const sent = isRevising ? [] : references;
     return {
       text: isQuoted
-        ? `${model.label}，${count} ${unit}${IMAGE_TARGET_LABELS[target]}，${formatPrice(plan.cents, !isReal)}`
+        ? `${model.label}，${count} ${unit}${IMAGE_TARGET_LABELS[target]}，${formatPrice(plan.cents, !isReal, model.free)}`
         : null,
       items: [isRevising, model.where, target, count, source, sent, isRevising ? [] : without],
-      isReal,
+      isReal: isPaid,
       // 用哪个图片模型不在这里选。
       isPicked: false,
       choice: JSON.stringify([target, count, source !== null, source && selected, without]),
@@ -212,9 +215,9 @@ function Loaded({
       without: revise ? [] : removed.map(({ mediaId }) => mediaId),
       ...(isReal ? {} : { scenario }),
     };
-    const what = `${IMAGE_TARGET_LABELS[target]} ${count} ${unit}，${formatPrice(cents, !isReal)}`;
+    const what = `${IMAGE_TARGET_LABELS[target]} ${count} ${unit}，${formatPrice(cents, !isReal, model.free)}`;
     isRevision.current = revise !== null;
-    await images.submit(body, { what, isReal });
+    await images.submit(body, { what, isReal: isPaid });
   }
   /** 手工写的换掉就找不回来，所以先问。 */
   async function automatic() {
@@ -328,7 +331,7 @@ function LastFailure({ jobs }: { jobs: readonly Job[] }) {
       <p>
         {images.some(({ costState }) => costState === 'settled')
           ? '供应商没有写明这种情况收不收费，先按扣费记账，实际以账单为准。'
-          : '没有扣费。'}
+          : !images.every(({ free }) => free) && '没有扣费。'}
       </p>
     </Notice>
   );

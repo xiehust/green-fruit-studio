@@ -6,6 +6,7 @@ import {
   type ImageGeneration,
   type ImagePurpose,
   type ImageTarget,
+  isPaidModel,
   type Job,
   jobStatusLabel,
   mediaUrl,
@@ -13,7 +14,7 @@ import {
   REQUIRED_PURPOSES,
   type Reference,
 } from '@green-fruit/shared';
-import { Check, ChevronDown, ImagePlus, Images, Palette, Wallet, X } from 'lucide-react';
+import { Check, ChevronDown, ImagePlus, Images, Palette, Sparkles, Wallet, X } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../api.ts';
 import { formatPrice, formatYuan } from '../money.ts';
@@ -137,7 +138,9 @@ export function Results({
   const numberOf = (candidate: ImageCandidate) => candidates.length - candidates.indexOf(candidate);
   const isWhole = (candidate: ImageCandidate) =>
     slots.every((purpose) => candidate.placed.includes(purpose));
-  const isReal = !state.model.simulated;
+  const { model } = state;
+  const isReal = !model.simulated;
+  const isPaid = isPaidModel(model);
   return (
     <section className="image-results" aria-label="出好的图">
       <div className={classes('image-viewer', target)}>
@@ -265,12 +268,13 @@ export function Results({
                   }
                 />
                 <Button
-                  icon={Wallet}
-                  variant="paid"
+                  icon={isPaid ? Wallet : Sparkles}
+                  variant={isPaid ? 'paid' : 'primary'}
                   disabled={revising.disabled || note.trim() === ''}
                   onClick={() => onRevise(viewed.jobId)}
                 >
-                  花 {formatYuan(revising.cents)} 照着改，出 {count} {unit}
+                  {isPaid && `花 ${formatYuan(revising.cents)} `}照着改，出 {count} {unit}
+                  {isReal && !isPaid && '（不另外计费）'}
                 </Button>
                 {revising.obstacle && note.trim() !== '' && (
                   <p className="warning-text">{revising.obstacle}。</p>
@@ -313,7 +317,9 @@ const HowItWasDrawn = ({ candidate }: { candidate: ImageCandidate }) => (
       {candidate.avoid && <Pair label="不要出现">{candidate.avoid}</Pair>}
       <Pair label="模型">{candidate.modelLabel}</Pair>
       {!candidate.revisedPrompt && <Pair label="种子">{candidate.seed}</Pair>}
-      <Pair label="花费">{formatPrice(candidate.costCents, candidate.simulated)}</Pair>
+      <Pair label="花费">
+        {formatPrice(candidate.costCents, candidate.simulated, candidate.free)}
+      </Pair>
       <Pair label="时间">{new Date(candidate.createdAt).toLocaleString('zh-CN')}</Pair>
     </dl>
   </details>

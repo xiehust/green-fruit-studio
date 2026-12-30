@@ -72,7 +72,11 @@ function explain(job: Job, workerRunning: boolean): string {
       }
       if (job.kind === 'breakdown') return '模型正在拆这一集。关掉页面不影响。';
       if (job.kind === 'image_prompt') return '语言模型正在整理。关掉页面不影响。';
-      if (job.kind === 'image') return '供应商正在画，一般半分钟左右。关掉页面不影响。';
+      if (job.kind === 'image') {
+        return job.free
+          ? '你的机器正在画。它一次只画一张，几张一起交的轮着来。关掉页面不影响。'
+          : '供应商正在画，一般半分钟左右。关掉页面不影响。';
+      }
       if (job.free) {
         return job.stall ? '正在看你的机器开了没有。' : '机器开着，正在把素材传过去。';
       }

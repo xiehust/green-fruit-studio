@@ -11,7 +11,14 @@ import {
 } from '@green-fruit/models';
 import { readSource, shotsOf, type TextTokens } from '@green-fruit/shared';
 import type { Kysely, Selectable } from 'kysely';
-import { failBreakdown, finishBreakdown, markUnknown, postponeRecovery } from './transitions.ts';
+import {
+  fail,
+  failBreakdown,
+  finishBreakdown,
+  isFreeJob,
+  markUnknown,
+  postponeRecovery,
+} from './transitions.ts';
 
 /** 发出了、但没有留下回答的那一次请求。 */
 export interface UnansweredRequest {
@@ -136,7 +143,7 @@ export async function recoverInterrupted(
 ): Promise<number> {
   const rows = await db
     .selectFrom('jobs')
-    .select(['id', 'kind', 'estimated_cents'])
+    .select(['id', 'kind', 'estimated_cents', 'model', 'simulated'])
     .where('status', '=', 'submitting')
     // 供应商保证重复提交只算一次、还能放心再交的不算，后台会接着交。
     .where((eb) =>
@@ -159,12 +166,25 @@ export async function recoverInterrupted(
   return recovered;
 }
 
-type InterruptedJob = Pick<Selectable<Database['jobs']>, 'id' | 'kind' | 'estimated_cents'>;
+type InterruptedJob = Pick<
+  Selectable<Database['jobs']>,
+  'id' | 'kind' | 'estimated_cents' | 'model' | 'simulated'
+>;
 
-async function recover(db: Kysely<Database>, { id, kind, estimated_cents: cents }: InterruptedJob) {
+async function recover(db: Kysely<Database>, job: InterruptedJob) {
+  const { id, kind, estimated_cents: cents } = job;
   // 以前出图先整理英文。更新时正好在整理的，不再接着做。
   if (kind === 'image_prompt') {
     await failBreakdown(db, id, INTERRUPTED, cents);
+    return;
+  }
+  // 自己的机器画图没有编号，也不收钱：不用请人去核对，再出一次就行。
+  if (kind === 'image' && isFreeJob(job)) {
+    await fail(
+      db,
+      { id, status: 'submitting', provider_job_id: null },
+      '机器画图的时候后台停了，没有拿到。没有另外花钱，请再出一次',
+    );
     return;
   }
   if (kind !== 'breakdown') {

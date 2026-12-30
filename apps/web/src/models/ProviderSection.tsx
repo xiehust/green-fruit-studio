@@ -16,7 +16,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { ApiFailure, api } from '../api.ts';
 import { describeModel } from '../generate/VideoModels.tsx';
-import { formatYuan } from '../money.ts';
+import { formatPrice, formatYuan } from '../money.ts';
 import { Problem } from '../Problems.tsx';
 import { Badge } from '../ui/Badge.tsx';
 import { Button, ButtonLink, IconButton } from '../ui/Button.tsx';
@@ -49,6 +49,7 @@ import { startTest, useTesting } from './testing.ts';
 const SERVED: Record<SelfHostedProtocol, string> = {
   self_hosted_magi: '有没有 MAGI-2',
   self_hosted_h3: '是 FastH3（草稿）还是原版 H3（定稿）',
+  self_hosted_h3_image: '有没有 H3-Image',
 };
 
 interface Props {
@@ -112,7 +113,8 @@ export function ProviderSection({ kind, provider, settings, refresh, open, searc
     const uses = allUses(what.uses);
     const isVideo = what.label === '供应商' && kind === 'video';
     const isMinimax = what.label === '供应商' && provider.protocol === 'minimax';
-    if (disable && (uses || isVideo || isMinimax)) {
+    const isOwnImage = what.label === '供应商' && provider.protocol === 'self_hosted_h3_image';
+    if (disable && (uses || isVideo || isMinimax || isOwnImage)) {
       const confirmed = await confirm({
         title: `停用${what.label}“${what.name}”？`,
         body: [
@@ -120,6 +122,7 @@ export function ProviderSection({ kind, provider, settings, refresh, open, searc
           isVideo &&
             '单独选了它的镜头也不能再生成。还在排队、没有发给供应商的视频会马上结束，不花钱；已经提交的照常查询和下载。',
           isMinimax && '还在排队、没有发给供应商的配音和图会马上结束，不花钱。做好的照样能用。',
+          isOwnImage && '还在排队、没有交给机器的图会马上结束。画好的照样能用。',
         ]
           .filter(Boolean)
           .join(''),
@@ -403,13 +406,18 @@ function BalanceResult({
 /** 图片模型的列表写在程序里，不用另外添加。 */
 function ImageModels({ provider, settings }: { provider: Provider; settings: ModelSettings }) {
   const models = settings.imageModels.filter(({ protocol }) => protocol === provider.protocol);
+  const isFree = models.every(({ free }) => free);
   const usedFor = (id: string) =>
     settings.purposes.filter(
       ({ image }) => image?.providerId === provider.id && image.modelId === id,
     );
   return (
     <section className="models-part" aria-label={`${provider.name} 的图片模型`}>
-      <PanelHeader heading="h4" title="图片模型" note="单价来自官方价目，不用自己填" />
+      <PanelHeader
+        heading="h4"
+        title="图片模型"
+        note={isFree ? undefined : '单价来自官方价目，不用自己填'}
+      />
       <table className="table models-table">
         <thead>
           <tr>
@@ -418,7 +426,7 @@ function ImageModels({ provider, settings }: { provider: Provider; settings: Mod
               <th key={purpose}>{PURPOSE_LABELS[purpose]}，每张</th>
             ))}
             <th>怎么算的</th>
-            <th>在哪个区域</th>
+            <th>在哪里</th>
           </tr>
         </thead>
         <tbody>
@@ -438,7 +446,11 @@ function ImageModels({ provider, settings }: { provider: Provider; settings: Mod
                 const cents = model.cents[purpose];
                 return (
                   <td key={purpose} className="nowrap">
-                    {cents === null ? <span className="muted">画不了</span> : formatYuan(cents)}
+                    {cents === null ? (
+                      <span className="muted">画不了</span>
+                    ) : (
+                      formatPrice(cents, false, model.free)
+                    )}
                   </td>
                 );
               })}
@@ -448,9 +460,11 @@ function ImageModels({ provider, settings }: { provider: Provider; settings: Mod
           ))}
         </tbody>
       </table>
-      <p className="hint">
-        “测试连接”只看密钥能不能用，账号能不能出图，第一次出图时才知道；用不了时会说明原因，不花钱。
-      </p>
+      {!isFree && (
+        <p className="hint">
+          “测试连接”只看密钥能不能用，账号能不能出图，第一次出图时才知道；用不了时会说明原因，不花钱。
+        </p>
+      )}
     </section>
   );
 }

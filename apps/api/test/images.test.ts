@@ -412,6 +412,7 @@ test('两个图片用途各选各的；对不上、停用、用着的都说明',
   ]);
   expect(imageModels).toMatchObject([
     { protocol: 'minimax', region: '国内站', cents: { look_image: 18, location_image: 18 } },
+    { protocol: 'self_hosted_h3_image', free: true, cents: { look_image: 0, location_image: 0 } },
   ]);
   const { work, images } = await newLook();
   expect((await images.read()).model.simulated).toBe(false);

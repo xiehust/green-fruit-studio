@@ -99,7 +99,9 @@ export const generateTools: Tool[] = [
             ? `${name}现在不能出图：${problem}。`
             : state.model.simulated
               ? `${name}的 ${count} 张图是模拟的，不花钱。`
-              : `${name}的 ${count} 张图会真的花钱，每张 ${yuan(target.cents)}。`,
+              : state.model.free
+                ? `${name}的 ${count} 张图用主人自己的机器画，不收钱，但要主人批准。`
+                : `${name}的 ${count} 张图会真的花钱，每张 ${yuan(target.cents)}。`,
         ),
       ];
       const isReal =

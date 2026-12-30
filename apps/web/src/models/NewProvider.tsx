@@ -35,7 +35,7 @@ const MINIMAX_PLATFORMS: Record<MinimaxSite, string> = {
 
 const LEADS: Record<ModelKind, string> = {
   text: '先选接口类型。不确定的话，看供应商的文档写的是兼容哪一种。',
-  image: '出图会真的花钱，按用量收费。也可以不加，自己上传图片。',
+  image: '官方的接口会真的花钱，按用量收费；自己部署的不另外收费。也可以不加，自己上传图片。',
   video: '官方的接口会真的花钱，按秒收费；自己部署的不另外收费。',
   speech: '真的声音会花钱，按字数收费。加好之后，在角色的页面选音色。',
 };
@@ -123,6 +123,12 @@ function Protocols({
     </ul>
   );
 }
+
+/** 许可协议限制了地区的开源权重。 */
+const OPEN_WEIGHTS: Partial<Record<Protocol, string>> = {
+  self_hosted_h3: 'MiniMax-H3',
+  self_hosted_h3_image: 'MiniMax-H3-Image',
+};
 
 const IMAGE_FITS: Partial<Record<Protocol, string>> = {
   minimax:
@@ -222,11 +228,11 @@ export function NewProvider({
           实名认证、充值，再新建一个按量付费的 API 密钥，粘贴到下面。
         </p>
       )}
-      {protocol === 'self_hosted_h3' && (
+      {OPEN_WEIGHTS[protocol] && (
         <p>
-          H3 的开源权重不授权在美国、欧盟、英国和韩国使用，见{' '}
+          {OPEN_WEIGHTS[protocol]} 的开源权重不授权在美国、欧盟、英国和韩国使用，见{' '}
           <a
-            href="https://huggingface.co/MiniMaxAI/MiniMax-H3/blob/main/LICENSE"
+            href={`https://huggingface.co/MiniMaxAI/${OPEN_WEIGHTS[protocol]}/blob/main/LICENSE`}
             target="_blank"
             rel="noreferrer"
           >

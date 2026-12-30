@@ -55,6 +55,7 @@ export function minimaxImage(site: MinimaxSite): ImageModel {
     id: 'minimax:h3-image',
     label: labelOf(site),
     simulated: false,
+    free: false,
     protocol: 'minimax',
     referenceCents: PRICES[site].referenceCents,
     region: MINIMAX_SITE_LABELS[site],

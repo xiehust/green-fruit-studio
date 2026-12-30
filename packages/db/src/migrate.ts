@@ -27,6 +27,7 @@ import * as minimax from './migrations/0024_minimax.ts';
 import * as revisedPrompt from './migrations/0025_revised_prompt.ts';
 import * as dropBedrockImages from './migrations/0026_drop_bedrock_images.ts';
 import * as selfHostedH3 from './migrations/0027_self_hosted_h3.ts';
+import * as selfHostedH3Image from './migrations/0028_self_hosted_h3_image.ts';
 import type { Database } from './schema.ts';
 
 // 只能追加。已经合并的迁移不要改，要调整就写新的一条。几个分支同时在做时，编号先分好，合并的先后不一定
@@ -59,6 +60,7 @@ const migrations: Record<string, Migration> = {
   '0025_revised_prompt': revisedPrompt,
   '0026_drop_bedrock_images': dropBedrockImages,
   '0027_self_hosted_h3': selfHostedH3,
+  '0028_self_hosted_h3_image': selfHostedH3Image,
 };
 
 /**

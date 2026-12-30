@@ -1,6 +1,7 @@
 import type { Database } from '@green-fruit/db';
 import {
   imageInputOf,
+  isFreeJob,
   isWorkerRunning,
   readBudget,
   readJobs,
@@ -296,6 +297,7 @@ export async function readImageGeneration(
       'jobs.image_target',
       'jobs.prompt_job_id',
       'jobs.revised_prompt',
+      'jobs.model',
       'jobs.model_label',
       'jobs.simulated',
       'jobs.cost_cents',
@@ -332,6 +334,7 @@ export async function readImageGeneration(
         },
         modelLabel: row.model_label,
         simulated: row.simulated,
+        free: isFreeJob(row),
         costCents: row.cost_cents,
         createdAt: row.created_at.toISOString(),
         prompt: input.prompt,
@@ -366,8 +369,10 @@ export async function readImageGeneration(
   const recolor = quoteRecolor(context);
   return {
     model: {
+      id: model.id,
       label: model.label,
       simulated: model.simulated,
+      free: model.free,
       where: provider && `${provider.name} · ${model.region}`,
       priceNote: model.priceNote,
       uploadNote: model.uploadNote,
