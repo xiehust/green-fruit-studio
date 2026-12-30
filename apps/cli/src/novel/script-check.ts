@@ -28,7 +28,6 @@ export interface ScriptCheck {
     time: string;
     setting: string;
     seconds: number;
-    shots: number;
     /** 每个人几句。 */
     speakers: Record<string, number>;
   }[];
@@ -36,6 +35,14 @@ export interface ScriptCheck {
   problems: { line: number | null; problem: string }[];
 }
 
+/**
+ * 一集多长，照试过的几集最后定下来的算，差半成左右：每句台词另加停顿和凑整秒，没有台词的一行 3 秒；连着三行以上都没有
+ * 台词的多半是打斗、追赶，切得快，每行 2 秒。不用拆出来的时长，那是按动作的字数估的，偏长。
+ */
+const LINE_EXTRA_MS = 900;
+const ACTION_MS = 3000;
+const QUICK_ACTION_MS = 2000;
+const QUICK_RUN = 3;
 /** 一口气念这么久还没有停，画面就很难拍。 */
 const LONG_LINE_MS = 8000;
 /** 剧本自己的写法引起的。别的要懂剧情，或者是拆的时候才处理的。 */
@@ -93,15 +100,12 @@ export async function checkScript(text: string): Promise<ScriptCheck> {
   }
 
   const names = new Map(content.characters.map(({ id, name }) => [id, name]));
-  let spokenMs = 0;
-  for (const shot of shotsOf(content)) {
-    for (const line of shot.lines) spokenMs += estimateSpeechMs(lineText(source, line));
+  /** 每一段说多久。 */
+  const spoken = new Map<number, number>();
+  for (const line of shotsOf(content).flatMap((shot) => shot.lines)) {
+    const before = spoken.get(line.paragraph) ?? 0;
+    spoken.set(line.paragraph, before + estimateSpeechMs(lineText(source, line)));
   }
-  const spoken = new Set(
-    shotsOf(content)
-      .flatMap((shot) => shot.lines)
-      .map((one) => one.paragraph),
-  );
   checkParagraphs(episode.paragraphs, spoken, report);
 
   const scenes = content.scenes.map(({ location, time, setting, shots }) => {
@@ -114,22 +118,44 @@ export async function checkScript(text: string): Promise<ScriptCheck> {
       location,
       time,
       setting: setting ? SCENE_SETTING_LABELS[setting] : '',
-      seconds: secondsOf(shots),
-      shots: shots.length,
+      seconds: toSeconds(lengthOf(shots, spoken)),
       speakers: Object.fromEntries([...counts].map(([name, lines]) => [name, lines.size])),
     };
   });
   return {
     title: episode.title,
-    seconds: secondsOf(shotsOf(content)),
-    spokenSeconds: Math.round(spokenMs / 1000),
+    seconds: toSeconds(content.scenes.reduce((sum, one) => sum + lengthOf(one.shots, spoken), 0)),
+    spokenSeconds: toSeconds([...spoken.values()].reduce((sum, one) => sum + one, 0)),
     scenes,
     problems: problems.sort((a, b) => (a.line ?? 0) - (b.line ?? 0)),
   };
 }
 
-const secondsOf = (shots: readonly { durationMs: number }[]) =>
-  Math.round(shots.reduce((sum, { durationMs }) => sum + durationMs, 0) / 1000);
+const toSeconds = (milliseconds: number) => Math.round(milliseconds / 1000);
+
+/** 一场多长。 */
+function lengthOf(
+  shots: readonly { paragraphs: readonly number[] }[],
+  spoken: ReadonlyMap<number, number>,
+): number {
+  let total = 0;
+  /** 连着几行没有台词。 */
+  let run = 0;
+  const endRun = () => {
+    total += run * (run >= QUICK_RUN ? QUICK_ACTION_MS : ACTION_MS);
+    run = 0;
+  };
+  for (const paragraph of new Set(shots.flatMap((shot) => shot.paragraphs))) {
+    const speech = spoken.get(paragraph);
+    if (speech === undefined) run += 1;
+    else {
+      endRun();
+      total += Math.max(speech + LINE_EXTRA_MS, QUICK_ACTION_MS);
+    }
+  }
+  endRun();
+  return total;
+}
 
 /** 这一段往上，只隔着人物表，有没有写全的场次标题。 */
 function headingAbove(paragraphs: readonly string[], paragraph: number): boolean {
@@ -144,7 +170,7 @@ function headingAbove(paragraphs: readonly string[], paragraph: number): boolean
 /** 一段一段看：说话的人在不在人物表里，台词是不是太长，叙述里有没有混进台词。 */
 function checkParagraphs(
   paragraphs: readonly string[],
-  spoken: ReadonlySet<number>,
+  spoken: ReadonlyMap<number, number>,
   report: (paragraph: number, problem: string) => void,
 ) {
   const { shapes } = readSource(paragraphs);

@@ -148,6 +148,47 @@ test('没有配语言模型，也能存剧本、拆、改、确认，写好角�
   });
 });
 
+test('交拆好的剧本时，每个镜头几秒能自己写；没有写的照字数估，写错的退回来', async () => {
+  const workId = await newWork();
+  await agent.use('add_script', {
+    workId,
+    text: '1-1 站台 夜 外\n阿栀抬头。\n阿栀转身就跑，冲进雨里。',
+  });
+  const { scriptEpisodeId } = (await agent.use('read_script', { workId })).data.episodes[0];
+  const answerOf = (...seconds: unknown[]) => ({
+    scriptEpisodeId,
+    characters: [{ name: '阿栀', aliases: [] }],
+    scenes: [
+      {
+        ...{ location: '站台', time: '夜', setting: 'exterior' },
+        shots: seconds.map((one, index) => ({
+          paragraphs: [index + 2],
+          ...{ size: 'medium', camera: 'static', action: '阿栀转身就跑，冲进雨里，水花溅起来' },
+          ...{ cast: ['阿栀'], lines: [], ...(one === undefined ? {} : { seconds: one }) },
+        })),
+      },
+    ],
+    withoutShot: [{ paragraph: 1, why: 'heading' }],
+  });
+  const lengths = async (...seconds: unknown[]) => {
+    const { data, text } = await agent.use('submit_breakdown', answerOf(...seconds));
+    const { content } = await me.readBreakdown(data.breakdownId);
+    return [content.scenes[0]?.shots.map(({ durationMs }) => durationMs / 1000), text];
+  };
+  expect(await lengths(2, 3)).toEqual([[2, 3], expect.stringContaining('一共大约 5 秒')]);
+  expect(await lengths(2, undefined)).toEqual([[2, 4], expect.stringContaining('一共大约 6 秒')]);
+  for (const wrong of [2.5, 0, -1, 600, '3']) {
+    const said = await agent.tryUse('submit_breakdown', answerOf(2, wrong));
+    expect([wrong, said.isError, JSON.stringify(said.data)]).toEqual([
+      wrong,
+      true,
+      expect.stringContaining('seconds 要是 1 到'),
+    ]);
+  }
+  // 发给语言模型的格式里没有这一项。
+  expect((await agent.use('read_script', { rules: true })).text).not.toContain('seconds');
+});
+
 test('28 份标好答案的剧本，照同样的规矩核对，全部收得下', async () => {
   const workId = await newWork();
   for (const [name, script] of Object.entries(MARKED_SCRIPTS)) {

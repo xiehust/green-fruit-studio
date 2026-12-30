@@ -387,6 +387,15 @@ test('核对剧本：照现在认得最准的写法，几场、谁说了几句�
   ]);
 });
 
+test('核对剧本：打斗连着几行没有台词，切得快，不按平常的算', async () => {
+  const fight = (count: number) =>
+    `第 1 集　打\n\n1-1　山路　日　外\n人物：悟空\n\n${'悟空横棒架住骨爪，退了一步。\n'.repeat(count)}悟空：好快。\n`;
+  const seconds = async (count: number) =>
+    (await use('check_script', { path: put('打斗.md', fight(count)) })).data.seconds as number;
+  const [two, ten] = [await seconds(2), await seconds(10)];
+  expect([two, ten]).toEqual([8, 22]);
+});
+
 test.each([
   ['没有写第几集', (text: string) => text.replace('第 1 集　借刀\n', ''), '第一行要写'],
   ['标题没有写全', (text: string) => text.replace('　夜　内', ''), '没有写全的场次标题'],

@@ -1,7 +1,7 @@
 ---
 
 name: green-fruit-novel
-description: 把主人的一本小说改成一集集剧本，存进这台电脑的漫剧 studio：看目录，读原文，写分集大纲和剧本。主人给了小说、网文说要改成漫剧，或者要接着改没有做完的那一本时使用。已经有剧本、要拆镜头的，用 green-fruit-studio。
+description: 把主人的一本小说改成一集集剧本，存进这台电脑的漫剧 studio：看目录，读原文，写分集大纲和剧本。主人给了小说、网文说要改成漫剧时使用；当前文件夹里有 `漫剧改编/` 的，接着写下一集、改大纲、改台词也都用它。已经有剧本、要拆镜头的，用 green-fruit-studio。
 license: PolyForm-Strict-1.0.0
 compatibility: 要先在这台电脑上装好 studio（Mac 或 Linux），并启用插件里名叫 studio 的 MCP 服务；要能在主人的文件夹里写文件。
 ---
@@ -29,13 +29,13 @@ compatibility: 要先在这台电脑上装好 studio（Mac 或 Linux），并启
 
 1. **收下小说。** 要 `.txt` 或 `.md` 的完整路径，顺口说一句：只改他有权用的作品。没有 `list_chapters` 这个工具，是还没有装 studio 或者版本太旧，先用 `start_studio`，把它说的办法告诉主人。
 2. **看目录。** `list_chapters` 数好每一章的行号和字数。编号接不上的，读那几行看是漏认了还是书里就这样；它认错的，后面按行号读。
-3. **先看值不值得改。** 读 [references/survey.md](references/survey.md)：短的全读，长的照它给的 `sample` 抽几章读，写一页话。**停**：主人定改哪几章、几集、每集多长、动漫还是真人、横屏还是竖屏。
+3. **先看值不值得改。** 读 [references/survey.md](references/survey.md)：短的全读，长的照它给的 `sample` 抽几章读，写一页话。**停**：主人定改哪几章、几集、每集多长、动漫还是真人、横屏还是竖屏、画风和台词。
 4. **读完选定的范围。** 照 [references/notes.md](references/notes.md) 每章记一份笔记，用 `check_notes` 核对，直到没有漏读、原话都对得上。再把角色和地点合起来，写进 `角色和地点.md`。
 5. **分集大纲。** 读 [references/outline.md](references/outline.md)，按看点分集。**停**：主人改，说可以。
 6. **写一集剧本。** 读 [references/script.md](references/script.md)，写完用 `check_script` 核对，再对照大纲和原文自己查一遍，改到都过了。**停**：主人看这一集，说可以。
 7. **存进 studio，拆成镜头。** 读 [references/handoff.md](references/handoff.md)：建好作品、角色和地点，存进剧本，接着照 green-fruit-studio 拆镜头，到主人确认拆分稿为止。再问他：接着给这一集配图，还是先写下一集。
 
-主人说过一次写几集的，写完一起给他看。
+主人说过一次写几集的，写完一起给他看。做到一半他改主意的，例如改长短、加打斗、换横竖屏、少做几集，读 [references/changes.md](references/changes.md)。
 
 ## 分寸
 

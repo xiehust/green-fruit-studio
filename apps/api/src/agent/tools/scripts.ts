@@ -32,6 +32,22 @@ import {
   writeTool,
 } from './tool.ts';
 
+const { shape: answerShape } = breakdownAnswerSchema;
+const { shape: sceneShape } = answerShape.scenes.element;
+/** 发给语言模型的格式，加上每个镜头几秒。语言模型不写，它数不准。 */
+const agentAnswerShape = {
+  ...answerShape,
+  scenes: z.array(
+    answerShape.scenes.element.extend({
+      shots: z.array(
+        sceneShape.shots.element.extend({
+          seconds: z.int().positive().optional().describe('几秒，整数。不填按字数估，多半偏长'),
+        }),
+      ),
+    }),
+  ),
+};
+
 const versionSchema = z.int().positive().describe('用 read_breakdown 读到的 version');
 
 export const scriptTools: Tool[] = [
@@ -180,10 +196,7 @@ export const scriptTools: Tool[] = [
         .describe('改过还是对不上，而你确定原文就是这样时才填 true。问题会留着给主人看'),
     }),
     shown: Object.fromEntries(
-      Object.entries(breakdownAnswerSchema.shape).map(([field, schema]) => [
-        field,
-        describeInput(schema),
-      ]),
+      Object.entries(agentAnswerShape).map(([field, schema]) => [field, describeInput(schema)]),
     ),
     run: async ({ call, staged }, { scriptEpisodeId, more, acceptProblems, ...part }) => {
       const answer = stage(staged, scriptEpisodeId, part);

@@ -192,7 +192,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
     - 都只读，不能加会写文件的。主人的文件只用 `owner-file.ts` 的 `readOwnerFile` 读，不要另外开文件；放宽它能读的位置和格式之前先问主人。
     - 认章节的规则在 `headings.ts`（一行像不像标题）和 `chapters.ts`（前后接不接得上）。认不出一种新写法时，在 `novel-chapters.test.ts` 加一条再改；正则只看 60 个字以内的行。
     - skill 里教的剧本写法、笔记的写法，要和这里认的一样，`plugin.test.ts` 会把说明里的例子真的核对一遍。
-    - 核对剧本用的是真的拆剧本的程序，不另写一份规则。
+    - 核对剧本用的是真的拆剧本的程序，不另写一份规则。只有多长是自己估的，依据写在 `script-check.ts`；改了要拿真的拆好、改好时长的几集重新量。
     - 工具的格式改了之后，和 `agent-tools.jsonl` 一起用 `-u` 重新生成 `novel-tools.jsonl`。全部工具的说明合起来不能超过 32000 字，`mcp.test.ts` 会查；新的先想能不能并进已有的。参数的格式都经过 `describeInput`，它去掉对模型没有用的部分。
 - 安装包（`apps/cli`，说明在 [docs/install.md](docs/install.md)）：
   - 只读写 `Home` 里列出的地方，测试用 `test/support/home-test.ts` 的临时目录，不碰真的 `~/.green-fruit`。给人看的错误抛 `Problem`，写明怎么办。
