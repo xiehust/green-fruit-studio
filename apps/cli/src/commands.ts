@@ -5,6 +5,7 @@ import { rm } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import { type ParseArgsConfig, parseArgs } from 'node:util';
 import { changePassword, withDatabase } from './accounts.ts';
+import { describeAgentMoney } from './agent-money.ts';
 import {
   type Backup,
   checkBackupPlace,
@@ -175,9 +176,13 @@ async function main(args: string[]): Promise<number> {
       requireInstalled(home);
       const to = positionals[0] === undefined ? undefined : resolve(positionals[0]);
       const portable = values.portable ? ('copy' as const) : undefined;
+      let agent: string[] = [];
       const backup = await operate(home, '备份', async () => {
         await checkBackupPlace(home, { to });
-        if (portable) await withDatabase(home, refuseUnfinishedJobs);
+        agent = await withDatabase(home, async (db) => {
+          if (portable) await refuseUnfinishedJobs(db);
+          return describeAgentMoney(db, '以后恢复时');
+        });
         console.log('要停下一会儿，做完再启动');
         return uninterrupted(
           async () =>
@@ -187,6 +192,7 @@ async function main(args: string[]): Promise<number> {
       console.log(
         `${describeMade(backup)}\n\n里面有你保存的密钥，不要发给别人。最好再复制一份到别的硬盘上。\n要恢复时执行：gfs restore "${backup.path}"`,
       );
+      for (const line of agent) console.log(line);
       if (portable) {
         console.log(
           '哪种电脑都能恢复。这一套照常能用，所以只适合先试试；真的要换电脑，用 gfs move，做好之后这里就不再启动，不会两边各改各的',

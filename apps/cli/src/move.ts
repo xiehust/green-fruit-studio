@@ -1,4 +1,5 @@
 import { withDatabase } from './accounts.ts';
+import { describeAgentMoney } from './agent-money.ts';
 import { type Backup, checkBackupPlace, createBackup, refuseUnfinishedJobs } from './backup.ts';
 import type { Home } from './home.ts';
 import { describeLeftBehind } from './left-behind.ts';
@@ -29,7 +30,10 @@ export async function moveAway(
   await checkBackupPlace(home, { to });
   const left = await withDatabase(home, async (db) => {
     await refuseUnfinishedJobs(db);
-    return describeLeftBehind(db, home);
+    return [
+      ...(await describeLeftBehind(db, home)),
+      ...(await describeAgentMoney(db, '以后恢复时')),
+    ];
   });
   say(
     [

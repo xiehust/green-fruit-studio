@@ -11,6 +11,7 @@ import { isFreeJob, transitions } from '@green-fruit/jobs';
 import { type Kysely, sql } from 'kysely';
 import pg from 'pg';
 import { withKysely } from './accounts.ts';
+import { describeAgentMoney } from './agent-money.ts';
 import {
   type BackupRecord,
   describeTime,
@@ -120,7 +121,7 @@ export interface Prepared {
   upgraded: string[];
   works: number;
   takenAt: string;
-  /** 从别的电脑带过来的，还要主人做什么。 */
+  /** 恢复之后还要主人做什么。 */
   notes: string[];
 }
 
@@ -152,6 +153,8 @@ export async function prepareIncoming(
           if ((await findUnknownMigrations(db)).length > 0) throw tooNew();
           const upgraded = upgrade ? await migrateToLatest(db) : [];
           const jobs = await readRealJobs(db);
+          // 下面就要收回了，先数好。
+          const agent = settle ? await describeAgentMoney(db, '恢复时') : [];
           const settled = settle
             ? await transitions.settleRestored(db, describeTime(record.takenAt))
             : { unknown: 0, onOwnMachine: 0, failed: 0, retried: 0 };
@@ -161,7 +164,10 @@ export async function prepareIncoming(
             upgraded,
             works: record.works,
             takenAt: record.takenAt,
-            notes: record.format === 2 ? await describeArrival(db, incoming, record) : [],
+            notes: [
+              ...agent,
+              ...(record.format === 2 ? await describeArrival(db, incoming, record) : []),
+            ],
           };
         }),
     );
@@ -494,10 +500,12 @@ export async function restoreAside(
         const later = await readLaterJobs(home, jobs, { holdsLock: true });
         if (hasLater(later)) {
           say(describeLater(later));
-          const settled = await withAside(home, path, (db) =>
-            transitions.settleRestored(db, describeAsideTime(path)),
-          );
-          for (const line of describeSettled(settled)) say(line);
+          const lines = await withAside(home, path, async (db) => {
+            const agent = await describeAgentMoney(db, '恢复时');
+            const settled = await transitions.settleRestored(db, describeAsideTime(path));
+            return [...describeSettled(settled), ...agent];
+          });
+          for (const line of lines) say(line);
         }
         await swapData(home, { aside, keepAside: true, from: path });
         await clearMoved(home);

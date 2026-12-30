@@ -60,7 +60,23 @@ test.concurrent('搬到新电脑：每一行、每个文件都一样，密钥解
   }
   await appendFile(old.options, 'AWS_PROFILE=my-secret-profile\n');
   await voicesHeard(old, expect);
+  await query(
+    old,
+    `with work as (select id from works order by id limit 1),
+       session as (insert into agent_sessions (client, client_version, ended_at)
+         values ('claude-code', '1', now()) returning id),
+       step as (insert into agent_activities (id, session_id, tool, status, summary, quote, answer)
+         select uuidv7(), id, 'generate', 'done', '提了一份', '', '' from session returning id),
+       given as (insert into agent_allowances (work_id, limit_cents, includes_free, granted_by)
+         select work.id, 500, false, users.id from work, (select id from users limit 1) users)
+     insert into agent_approvals (work_id, activity_id, kind, requests, targets, items, details, cents, fingerprint)
+       select work.id, step.id, 'submit', '[]', '{segment:1}', '[]', '[]', 150, 'x' from work, step`,
+  );
   const before = { tables: await tablesOf(old), files: await filesOf(old) };
+  expect([before.tables.agent_allowances, before.tables.agent_approvals]).toMatchObject([
+    { length: 1 },
+    { length: 1 },
+  ]);
 
   const usb = await mkdtemp(join(tmpdir(), 'gf-usb-'));
   const asked = await gfs(old.root, ['move', usb]);
@@ -74,6 +90,11 @@ test.concurrent('搬到新电脑：每一行、每个文件都一样，密钥解
   expect(output).toMatch(/本机的小模型：地址是/);
   expect(output).toMatch(/AWS 的设置：AWS_PROFILE/);
   expect(output).not.toMatch(/my-secret-profile|sk-sand/);
+  // 恢复时会收回和作废的，两边都要说。
+  const ended =
+    /为了不重复花钱，给 agent 的 1 笔额度会收回，要重新给；“等你批准”的 1 份会作废，要让 agent 重新提/;
+  expect(output).toMatch(ended);
+  expect(output).toMatch(/我的 Bedrock：是国外的服务。/);
   expect(readRecord(moved)).toMatchObject({ format: 2, isMove: true, works: 3 });
   expect(readdirSync(moved)).not.toContain('db');
   for (const path of ['secrets.json', 'tables/providers.jsonl', 'backup.json']) {
@@ -105,7 +126,16 @@ test.concurrent('搬到新电脑：每一行、每个文件都一样，密钥解
   expect(installed).toContain('有 3 部作品。每张表的条数和内容、每个文件都核对过');
   expect(installed).toMatch(/我的 Bedrock：.*本机的小模型：.*自己的机器：/s);
   expect(installed).not.toContain('还能启动');
-  expect({ tables: await tablesOf(fresh), files: await filesOf(fresh) }).toEqual(before);
+  expect(installed).toMatch(ended);
+  // 除了刚才说的那两样，每一行都一样。
+  expect({ tables: await tablesOf(fresh), files: await filesOf(fresh) }).toEqual({
+    ...before,
+    tables: {
+      ...before.tables,
+      agent_allowances: [expect.not.stringContaining('"ended_at":null')],
+      agent_approvals: [expect.stringContaining('"status":"void"')],
+    },
+  });
   expect(readFileSync(fresh.options, 'utf8')).toBe(readFileSync(old.options, 'utf8'));
   const [provider] = await query(fresh, `select * from providers where protocol = 'sand_ai'`);
   const box = createSecretBox(readSecrets(fresh).secretsKey);
@@ -116,7 +146,8 @@ test.concurrent('搬到新电脑：每一行、每个文件都一样，密钥解
   // 用了几天，又搬回来：旧的上面不用写明。
   await (await signedIn(fresh)).newWork();
   const back = madeIn(await gfsOk(fresh.root, ['move', '--yes']));
-  await gfsOk(old.root, ['restore', back, '--yes']);
+  // 都收回过了，不再说。
+  expect(await gfsOk(old.root, ['restore', back, '--yes'])).not.toContain('不重复花钱');
   await gfsOk(old.root, ['start']);
   expect((await tablesOf(old)).works).toHaveLength(4);
   // 新电脑那边要是还用，要写明。

@@ -33,17 +33,22 @@ function isNearby(url: string, allowed: string[]): boolean {
   return isLoopback(hostname) || allowed.includes(full);
 }
 
+/** 在国内多半连不上的：国外的 Bedrock，和两家写着官方地址的。别的不猜。 */
+const isAbroad = (one: { protocol: string; region: string | null; base_url: string | null }) =>
+  one.protocol === 'bedrock'
+    ? !one.region?.startsWith('cn-')
+    : /^https:\/\/api\.(openai|anthropic)\.com(\/|$)/.test(one.base_url ?? '');
+
 /**
  * 换一台电脑就可能用不了的：靠这台电脑自己的身份，或者连着这台电脑、它旁边的机器的。搬走时和恢复好之后都要说。
  */
 export async function describeLeftBehind(db: Kysely<Database>, home: Home): Promise<string[]> {
   const options = parseEnv(readIfExists(home.options) ?? '') as Record<string, string>;
   const allowed = (options.MODEL_ALLOWED_HOSTS ?? '').split(',').map((one) => one.trim());
-  const rows = await db
+  const providers = await db
     .selectFrom('providers')
-    .select(['name', 'protocol', 'base_url'])
+    .select(['name', 'protocol', 'base_url', 'region'])
     .where('disabled_at', 'is', null)
-    .where('base_url', 'is not', null)
     .orderBy('name')
     .execute();
   const lines: string[] = [];
@@ -53,8 +58,8 @@ export async function describeLeftBehind(db: Kysely<Database>, home: Home): Prom
       `${onAws.join('、')}：用原来那台电脑自己的 AWS 身份连接，没有保存密钥，所以带不过来。在新电脑上打开网页的“模型”，把它的鉴权方式改成“Authorization: Bearer”，填一个 Bedrock 的 API 密钥；或者在新电脑上设好 AWS，再把 AWS_PROFILE 写进新电脑的 ~/.green-fruit/data/options.env`,
     );
   }
-  for (const { name, protocol, base_url } of rows) {
-    const url = base_url ?? '';
+  for (const { name, protocol, base_url: url } of providers) {
+    if (url === null) continue;
     if (protocol === 'self_hosted_magi') {
       lines.push(
         `${name}：是你自己部署的机器，地址是 ${url}。要在新电脑上也连得到它：用 SSH 转发到本机的，在新电脑上重新打开转发；只放行了原来那台电脑的，也放行新电脑。地址变了，到“模型”里改`,
@@ -64,6 +69,12 @@ export async function describeLeftBehind(db: Kysely<Database>, home: Home): Prom
         `${name}：地址是 ${url}，是原来那台电脑或者它旁边的机器上的。新电脑上没有的话，到“模型”里改地址或者停用`,
       );
     }
+  }
+  const abroad = providers.filter(isAbroad).map(({ name }) => name);
+  if (abroad.length > 0) {
+    lines.push(
+      `${abroad.join('、')}：是国外的服务。新电脑在国内的话可能连不上，而且 studio 连模型时不走代理。到了新电脑上先在“模型”里点“测试连接”。连不上也能接着做：剧本让 Claude Code 或 Codex 拆，不用配语言模型；图自己上传`,
+    );
   }
   const aws = awsNames(options);
   if (aws.length > 0) {
