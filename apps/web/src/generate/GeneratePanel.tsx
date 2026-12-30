@@ -169,7 +169,8 @@ export function GeneratePanel({
         <Notice tone="warning">
           <p>
             <strong>这一段的配音是模拟的提示音，不是人在说话。</strong>
-            {isPaid && '现在生成要花钱，但'}对白和口型都不能用。请先上传自己的录音。
+            {isPaid && '现在生成要花钱，但'}
+            对白和口型都不能用。请先给角色换成真的音色再配音，或者上传自己的录音。
           </p>
           <div className="actions">
             <JumpButton to="speech">去上传录音</JumpButton>
@@ -177,14 +178,14 @@ export function GeneratePanel({
         </Notice>
       )}
       {preview.unrecorded[0] && (
-        <Notice tone="warning" label="有的台词还没有录音">
+        <Notice tone="warning" label="有的台词没有真的声音">
           <p>{unrecordedWarning(preview.unrecorded)}。</p>
           <div className="actions">
             {preview.unrecorded.some((line) => line.shotId === shotId) || !shotId ? (
-              <JumpButton to="speech">去补录音</JumpButton>
+              <JumpButton to="speech">去补上真的声音</JumpButton>
             ) : (
               <Link to={`/shots/${preview.unrecorded[0].shotId}#speech`}>
-                去镜头 {preview.unrecorded[0].shotNumber} 补录音
+                去镜头 {preview.unrecorded[0].shotNumber} 补上真的声音
               </Link>
             )}
           </div>

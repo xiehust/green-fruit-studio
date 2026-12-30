@@ -568,7 +568,7 @@ test('自己部署的：真录音和提示音混在一段时，单个和补齐�
   const [warning, ...others] = (await warningsOf()) ?? [];
   expect(others).toEqual([]);
   expect(warning?.speechShotId).toBe(shot.id);
-  expect(warning?.text).toMatch(/镜头 1 的“第二句。”还没有录音.*全部由模型自己念/);
+  expect(warning?.text).toMatch(/镜头 1 的“第二句。”没有真的声音.*全部由模型自己念/);
 
   await record(shot, 1);
   expect(await me.preview(shot)).toMatchObject({

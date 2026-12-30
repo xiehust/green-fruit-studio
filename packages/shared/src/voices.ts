@@ -19,6 +19,8 @@ export interface Voice {
   group: VoiceGroup;
   /** 模拟的音色，没有对应的真实声音。 */
   simulated: boolean;
+  /** 真的花钱时怎么算的，例如“3.5 元一万字符”。模拟的为空。 */
+  priceNote: string;
   /** 选了它，现在能不能生成。不能时写明原因。 */
   problem: string | null;
   /** 试听。模拟的没有。 */

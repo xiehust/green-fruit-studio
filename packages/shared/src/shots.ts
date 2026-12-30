@@ -356,7 +356,7 @@ export interface VideoOffer extends VideoModeOption {
 export function unrecordedWarning(lines: readonly UnrecordedLine[]): string {
   const shown = lines.slice(0, 3).map(({ shotNumber, text }) => `镜头 ${shotNumber} 的“${text}”`);
   const more = lines.length > shown.length ? ` 等 ${lines.length} 句` : '';
-  return `${shown.join('、')}${more}还没有录音，只有模拟的提示音。这样提交，这一段的台词全部由模型自己念，已经录好的也用不上；补齐录音才会照着录音对口型`;
+  return `${shown.join('、')}${more}没有真的声音，只有模拟的提示音。这样提交，这一段的台词全部由模型自己念，已经有的真的声音也用不上；都补上录音或真的配音，才会照着对口型`;
 }
 
 /** 只有模拟的提示音、还没有录音的一句台词。 */

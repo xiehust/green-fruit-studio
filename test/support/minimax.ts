@@ -35,7 +35,15 @@ const MS_PER_CHARACTER = 60;
  * 假的 MiniMax 开放平台的一个站点，按 docs/research/minimax-api.md 里的官方文档写，只监听本机。密钥只在自己的站点
  * 能用，音色也只有这个站点有的。
  */
-export async function startMinimax({ site, key }: { site: MinimaxSite; key: string }) {
+export async function startMinimax({
+  site,
+  key,
+  port = 0,
+}: {
+  site: MinimaxSite;
+  key: string;
+  port?: number;
+}) {
   const requests: { endpoint: Endpoint; authorization: string | undefined; body: SpeechBody }[] =
     [];
   const overrides = new Map<Endpoint, Override[]>();
@@ -101,7 +109,7 @@ export async function startMinimax({ site, key }: { site: MinimaxSite; key: stri
     response.writeHead(said.status, { 'content-type': 'application/json' });
     response.end(JSON.stringify(said.body));
   });
-  server.listen(0, '127.0.0.1');
+  server.listen(port, '127.0.0.1');
   await once(server, 'listening');
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   return {

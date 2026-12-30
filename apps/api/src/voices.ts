@@ -24,7 +24,8 @@ import {
 import { type Kysely, sql } from 'kysely';
 import { fingerprintOf } from './freshness.ts';
 
-type ListedVoice = Omit<Voice, 'problem' | 'sample'> & Partial<Pick<MinimaxVoice, 'sites'>>;
+type ListedVoice = Omit<Voice, 'problem' | 'sample' | 'priceNote'> &
+  Partial<Pick<MinimaxVoice, 'sites'>>;
 
 const simulated = (id: string, name: string, description: string, group: VoiceGroup) => ({
   ...{ id: `simulated:${id}`, name, description, group },
@@ -90,6 +91,7 @@ export async function readVoices(db: Kysely<Database>, runtime: ModelRuntime): P
     ({ sites }) => !sites || (access.provider !== null && sites.includes(access.site)),
   ).map(({ sites: _, ...voice }) => ({
     ...voice,
+    priceNote: voice.simulated ? '' : MINIMAX[access.site].speechPriceNote,
     // 站点没有的上面已经去掉了。
     problem: voice.simulated ? null : access.problem,
     sample: voice.simulated ? null : describeSample(voice.id, access, samples.get(voice.id)),

@@ -98,6 +98,8 @@ interface ShotContext {
    * 还不能提交。
    */
   quoted: number | null;
+  /** 同上，说的是配音的报价。 */
+  speechQuoted: number | null;
   /** 现在的报价里，有多少是在这里改出来的。 */
   own: OwnChanges;
   /** 在这里换了视频模型，和保存内容一样，要重新算价格。 */
@@ -142,6 +144,10 @@ export function NotRead() {
   return <LoadFailure failure={{ message: failure }} reload={() => void refresh()} />;
 }
 
+/** 配音看过的价格。和生成视频的不是同一份，也记在不会重建的地方。 */
+const SpeechMemoryContext = createContext<PriceMemory | null>(null);
+export const useSpeechMemory = () => useContext(SpeechMemoryContext);
+
 interface Props {
   shotId: string;
   /** 现在打开的标签。换镜头时留着，所以由外面记。 */
@@ -164,6 +170,7 @@ interface Draft {
 export function ShotProvider({ shotId, ...props }: Props) {
   // 换镜头时下面整块重建，看过的价格记在这里：页面自己换的，付费按钮要停住；人自己换的，当成第一次看到。
   const price: PriceMemory = useRef(null);
+  const speechPrice: PriceMemory = useRef(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   // 换过来时没有读到，表单已经不在了，写的只剩这一份，离开之前也要问。
   useUnsaved(draft !== null);
@@ -172,7 +179,10 @@ export function ShotProvider({ shotId, ...props }: Props) {
     if (before.current === shotId) return;
     before.current = shotId;
     setDraft(null);
-    if (hasJustActed()) price.current = null;
+    if (hasJustActed()) {
+      price.current = null;
+      speechPrice.current = null;
+    }
   }, [shotId]);
   useViewedShot(shotId, props.tab);
   const { state, latest, reload } = useShotData(shotId);
@@ -198,22 +208,24 @@ export function ShotProvider({ shotId, ...props }: Props) {
   const data = isReady ? state.data : isLeaving ? latest : null;
   return (
     <PriceMemoryContext value={price}>
-      {data ? (
-        <Ready
-          // 合成一段或拆开之后，站位和候选都换了，重新来过。
-          key={`${data.shot.id} ${data.shot.segment.id}`}
-          {...props}
-          loaded={data}
-          draft={draft?.shotId === data.shot.id ? draft : null}
-          isLeaving={isLeaving}
-          reload={reloadByPerson}
-          renew={renew}
-        />
-      ) : (
-        <LoadedView state={state} reload={reload}>
-          {() => null}
-        </LoadedView>
-      )}
+      <SpeechMemoryContext value={speechPrice}>
+        {data ? (
+          <Ready
+            // 合成一段或拆开之后，站位和候选都换了，重新来过。
+            key={`${data.shot.id} ${data.shot.segment.id}`}
+            {...props}
+            loaded={data}
+            draft={draft?.shotId === data.shot.id ? draft : null}
+            isLeaving={isLeaving}
+            reload={reloadByPerson}
+            renew={renew}
+          />
+        ) : (
+          <LoadedView state={state} reload={reload}>
+            {() => null}
+          </LoadedView>
+        )}
+      </SpeechMemoryContext>
     </PriceMemoryContext>
   );
 }
@@ -292,8 +304,9 @@ function Ready({
   });
   const unsaved = editor.changed || blocking.changed;
 
-  const { read, refresh, stale, failure, quoted, own, jobs, preview, models, latest, characters } =
-    useProduction(loaded, saves);
+  const production = useProduction(loaded, saves);
+  const { read, refresh, stale, failure, quoted, speechQuoted, own } = production;
+  const { jobs, preview, models, latest, characters } = production;
   // 在别处改过、这里没有写到一半的，直接换成最新的。
   const isOutdated = latest.segment.id !== loaded.shot.segment.id;
   useEffect(() => {
@@ -334,6 +347,7 @@ function Ready({
     stale: isOutdated ? '这个镜头的分法在别处改过了' : stale,
     failure,
     quoted,
+    speechQuoted,
     own,
     onPicked,
     read,
@@ -417,7 +431,7 @@ function useProduction(loaded: ShotData, saves: Saves) {
   const models = useLatest(loaded.models.data, MODELS_URL, loaded.models.failure);
   const { read: readShot, problem: shotProblem } = shot;
   const { read: readSettings, problem: settingsProblem } = settings;
-  const { refresh: refreshJobs, read: readJobs } = jobs;
+  const { read: readLatestJobs } = jobs;
   const { read: readLatestPreview } = preview;
   const { read: readModels } = models;
   const hasModels = models.latest !== null;
@@ -439,9 +453,21 @@ function useProduction(loaded: ShotData, saves: Saves) {
     if (isRead) setQuote((before) => (saved.count >= before.count ? saved : before));
     return isRead;
   }, [readLatestPreview]);
+  /** 配音的报价是按第几次保存的内容算的。 */
+  const [speechQuote, setSpeechQuote] = useState(saves.count);
+  const readJobs = useCallback(async () => {
+    const { count } = now.current;
+    const isRead = await readLatestJobs();
+    if (isRead) setSpeechQuote((before) => Math.max(before, count));
+    return isRead;
+  }, [readLatestJobs]);
+  const refreshJobs = useCallback(async () => {
+    await readJobs();
+  }, [readJobs]);
   const requote = useCallback(async () => {
     await readPreview();
   }, [readPreview]);
+  useOnChange(String(saves.count), refreshJobs);
   useOnChange([saves.count, takes, unfinished].join(), requote);
   usePolling(activityOf(all), refreshJobs);
   const durationMs = preview.latest?.shots.find(({ id }) => id === loaded.shot.id)?.durationMs;
@@ -509,6 +535,7 @@ function useProduction(loaded: ShotData, saves: Saves) {
     preview: preview.latest,
     models: models.latest,
     quoted: quote.count === saves.count ? quote.count : null,
+    speechQuoted: speechQuote === saves.count ? speechQuote : null,
     own: {
       videoModel: hasPick ? (quote.pick?.videoModel ?? null) : null,
       durationMs: hasFilled ? (quote.filled?.durationMs ?? null) : null,

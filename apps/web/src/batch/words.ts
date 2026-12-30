@@ -1,5 +1,5 @@
 import type { BatchItem, BatchProgress, BatchQuote, BatchTotal } from '@green-fruit/shared';
-import { formatYuan } from '../money.ts';
+import { formatPrice, formatYuan } from '../money.ts';
 
 /** 报价框里的文字，都由报价算出。 */
 
@@ -16,10 +16,29 @@ export function describeWork({ speech, video, videoLater }: BatchItem): string {
   return `${parts.join('，')}${later}`;
 }
 
+/** 这一段的钱，真的和模拟的分开。自己部署的不收钱，写明。 */
+export function describeCents({ speech, video, cents }: BatchItem): string {
+  const real =
+    (speech?.real.cents ?? 0) + (video && !video.simulated ? video.cents * video.candidates : 0);
+  const isAnyReal = (speech?.real.lines ?? 0) > 0 || (video !== null && !video.simulated);
+  if (!isAnyReal) return formatPrice(cents, true);
+  if (real === 0 && video?.free) return formatPrice(0, false, true);
+  return cents > real
+    ? `${formatYuan(real)}，另有 ${formatPrice(cents - real, true)}`
+    : formatYuan(real);
+}
+
 /** 这一段的钱怎么算出来的。 */
 export function describePrice({ speech, video }: BatchItem): string {
   const parts: string[] = [];
-  if (speech) parts.push(`配音 ${speech.characters} 个计费字符，${formatYuan(speech.cents)}`);
+  if (speech) {
+    const { lines, characters, cents, real } = speech;
+    const isMixed = real.lines > 0 && real.lines < lines;
+    const own = isMixed
+      ? `${real.lines} 句真的 ${formatYuan(real.cents)}，另外 ${lines - real.lines} 句是模拟的`
+      : formatYuan(cents);
+    parts.push(`配音 ${characters} 个计费字符，${own}`);
+  }
   if (video) {
     const { seconds, images, candidates, lengthCents, imageCents, cents, free } = video;
     if (free) return [...parts, `${seconds} 秒，不另外计费`].join('；');
