@@ -35,7 +35,8 @@ import tools from '../src/tools.json' with { type: 'json' };
 import { currentPlatform } from '../src/tools.ts';
 
 const run = promisify(execFile);
-vi.setConfig({ testTimeout: 90_000 });
+// 几套一起装、一起启动。平常最长的要一分多钟，GitHub 上忙的时候整个慢到一倍半以上。
+vi.setConfig({ testTimeout: 180_000 });
 
 const PACKAGING = join(import.meta.dirname, '../../../packaging');
 const VERSION = '2000.01.01-0000-test';
