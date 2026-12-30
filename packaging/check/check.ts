@@ -177,6 +177,9 @@ await step('下载来的程序，系统让不让运行', async () => {
     const { stdout } = await run('xattr', ['-r', home.root], { maxBuffer: 2 ** 26 });
     const marked = stdout.split('\n').filter((line) => line.includes('com.apple.quarantine'));
     said.push(`带着“从网上下载”记号的文件：${marked.length} 个`);
+    // 关着的话，上面几个能运行说明不了别的 Mac 也能。
+    const gate = await run('spctl', ['--status']).catch((error) => error as { stdout: string });
+    said.push(`系统对下载来的程序的检查：${gate.stdout.trim()}`);
   }
   return said;
 });
