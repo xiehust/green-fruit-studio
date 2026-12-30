@@ -31,6 +31,7 @@ import { currentPlatform } from '../src/tools.ts';
 const run = promisify(execFile);
 vi.setConfig({ testTimeout: 90_000 });
 
+const PACKAGING = join(import.meta.dirname, '../../../packaging');
 const VERSION = '2000.01.01-0000-test';
 let directory: string;
 let files: string;
@@ -287,6 +288,13 @@ test.concurrent('一条命令从 Docker 版换过来：装好、搬好、启动�
   expect(await dumpFiles(old.directory)).toEqual(before);
   await old.pool.end();
   await rm(old.directory, { recursive: true });
+});
+
+test.concurrent('变量后面紧接着中文时都写成 ${…}：Mac 自带的 sh 会把中文当成名字的一部分', async () => {
+  for (const path of ['install.sh', 'check/check.sh']) {
+    const lines = (await readFile(join(PACKAGING, path), 'utf8')).split('\n');
+    expect(lines.filter((line) => /\$\w+[^\0-\x7f]/.test(line))).toEqual([]);
+  }
 });
 
 test.concurrent('没有同意就什么都不改', async () => {

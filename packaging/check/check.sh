@@ -33,7 +33,7 @@ cat <<EOF
 
 要下载：  约 450 MB：Node、PostgreSQL、FFmpeg，还有临时用的 Claude Code 和 Codex。
 要多久：  下载看网速，其余约三分钟。
-会动什么：只写 $root（最多约 3 GB），最后问你要不要删；另外有一个结果文件
+会动什么：只写 ${root}（最多约 3 GB），最后问你要不要删；另外有一个结果文件
           $result
 不会动：  正在用的 studio（~/.green-fruit），你的 Claude Code 和 Codex 的登录和设置。不用 sudo。
 
@@ -53,7 +53,7 @@ free=$(df -Pk "$HOME" | awk 'NR == 2 { print int($4 / 1048576) }')
 [ ! -x "$root/home/.green-fruit/bin/gfs" ] ||
   GREEN_FRUIT_HOME="$root/home/.green-fruit" "$root/home/.green-fruit/bin/gfs" stop >/dev/null 2>&1
 rm -rf "$root"
-mkdir -p "$root/home" || stop "写不了 $root。"
+mkdir -p "$root/home" || stop "写不了 ${root}。"
 : >"$root/.made-by-gfs-check"
 
 # 电脑里自己装的 FFmpeg 和 Node 都不用，这样才查得到下载来的能不能用。
@@ -81,7 +81,7 @@ if [ "$(cat "$root/installed")" != 0 ]; then
   {
     echo 'studio 检查：没有装上'
     echo "$(uname -srm) $(sw_vers -productVersion 2>/dev/null)"
-    tail -n 40 "$root/install.log" | sed "s|$HOME|~|g"
+    tail -n 40 "$root/install.log" | LC_ALL=C sed "s|$HOME|~|g"
   } >"$result"
   stop "没有装上，后面的都没有检查。请把 $result 发回来。"
 fi
