@@ -1,5 +1,5 @@
 import type { FinalView } from '@green-fruit/shared';
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Locator, type Page, test } from '@playwright/test';
 import { makeRecording } from '../test/support/recordings.ts';
 import { checkAccessibility, THEMES } from './accessibility.ts';
 import { buildEpisode, type PlannedShot } from './episode.ts';
@@ -211,6 +211,70 @@ test('上传音乐：马上用上，从选的地方开始放，和配音一起�
   await page.getByRole('alertdialog').getByRole('button', { name: '删掉' }).click();
   await expect(settings(page).getByRole('radio', { name: /雨夜/ })).toHaveCount(0);
   expect((await read(page, episodeId)).musics).toEqual([]);
+});
+
+test('台词的声音认不准时：听一遍，选只放视频的，配音不再放，字幕照估出来的时间，能拖着调', async ({
+  page,
+}) => {
+  await watchPlayback(page);
+  const { episodeId } = await buildEpisode(page, '成片选声音', PLAN);
+  // 模拟的视频没有自己的声音，所以照接口的样子改：第一个镜头有，没有认出来，估在第 2 秒开口。
+  await page.route(`**/api/episodes/${episodeId}/final`, async (route) => {
+    const final: FinalView = await (await route.fetch()).json();
+    const [shot, ...rest] = final.timeline.shots;
+    const [line] = shot?.lines ?? [];
+    if (shot?.picture.kind !== 'video' || !line?.speech) throw new Error('没有做好');
+    const picture = { ...shot.picture, simulated: false, ownSoundId: line.speech.mediaId };
+    const lines = [{ ...line, inVideo: { startMs: 2000, endMs: 3400 } }];
+    final.timeline.shots = [{ ...shot, voice: 'unmatched', picture, lines }, ...rest];
+    await route.fulfill({ json: final });
+  });
+  await page.goto(`/episodes/${episodeId}/final`);
+  const gaps = page.getByRole('list', { name: '还差什么' });
+  await expect(gaps).toContainText('1 个镜头的口型可能对不上：镜头 1');
+  await expect(settings(page)).toContainText('没有认出视频里说的是不是这几句');
+  await settings(page).getByText('只放视频的', { exact: true }).click();
+  await expect(gaps).not.toContainText('口型');
+  const line = settings(page).getByRole('group', { name: '第 1 句' });
+  const [start, end] = ['开口', '说完'].map((name) =>
+    line.getByRole('slider', { name: `第 1 句${name}` }),
+  ) as [Locator, Locator];
+  await expect(line).toContainText('2.00 秒');
+  await start.press('ArrowRight');
+  await expect(line).toContainText('2.02 秒');
+  // 画面跟着停在开口的地方。
+  await expect(preview(page).locator('.preview-time b')).toHaveText('0:02');
+  await end.press('ArrowLeft');
+  await expect(line).toContainText('3.38 秒');
+  await checkAccessibility('dark')(page, '成片：台词的声音');
+
+  // 只响视频自己的那一段，字幕到第 2 秒才出来。
+  await line.getByRole('button', { name: '听这一句' }).click();
+  const caption = preview(page).locator('.final-caption:visible');
+  await expect(caption).toHaveAttribute('alt', '你来了。');
+  await preview(page).getByRole('button', { name: '暂停', exact: true }).click();
+  const { sounds } = await page.evaluate(() => window.playback);
+  // 从开口之前半秒放起。提前排好的下一句在后面的镜头里，不算。
+  const [video, later] = sounds;
+  expect(Math.abs((video?.offsetMs ?? 0) - 1520)).toBeLessThan(150);
+  expect((later?.contextMs ?? Number.POSITIVE_INFINITY) - (video?.contextMs ?? 0)).toBeGreaterThan(
+    2400,
+  );
+  await line.getByRole('button', { name: '用播放头停着的时间' }).first().click();
+  await expect(line).not.toContainText('2.02 秒');
+  // 不能拖到说完之后。
+  await start.press('End');
+  await expect(line).toContainText('3.28 秒');
+  await save(page);
+  expect((await read(page, episodeId)).cut.voices).toMatchObject([
+    { use: 'video', lines: [{ text: '你来了。', endMs: 3380 }] },
+  ]);
+
+  await settings(page).getByText('自动', { exact: true }).click();
+  await expect(gaps).toContainText('口型可能对不上');
+  await save(page);
+  expect((await read(page, episodeId)).cut.voices).toEqual([]);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
 });
 
 for (const theme of THEMES) {

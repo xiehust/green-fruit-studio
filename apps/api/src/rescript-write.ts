@@ -2,6 +2,7 @@ import type { Database } from '@green-fruit/db';
 import {
   type CharacterRef,
   chooseLook,
+  type LineWords,
   type RescriptEpisode,
   type RescriptScene,
   type RescriptShot,
@@ -389,7 +390,7 @@ async function updateShot(
   shot: Resolved,
   sceneId: string,
 ): Promise<WrittenShot> {
-  const toWords = ({ id, characterId, text, tone, offscreen }: RescriptShot['lines'][number]) => [
+  const toWords = ({ id, characterId, text, tone, offscreen }: LineWords & { id: string }) => [
     ...[id, characterId, text, tone, offscreen],
   ];
   const toLook = ({ characterId, lookId }: CastMember) => [characterId, lookId];

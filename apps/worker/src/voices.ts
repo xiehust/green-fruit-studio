@@ -3,25 +3,26 @@ import { rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   extractSound,
+  findRespoken,
   findVoices,
   inspectAudioVideo,
   StorageFullError,
   type VoicePlace,
 } from '@green-fruit/media';
 import type { VideoInput } from '@green-fruit/models';
-import type { HeardLine } from '@green-fruit/shared';
+import { type HeardLine, heardAs } from '@green-fruit/shared';
 import { type Context, isDatabaseError, messageOf } from './context.ts';
 
 /** 算法改了，结果会不一样时加 1，以前的视频会重新比。 */
-const VERSION = 2;
+const VERSION = 4;
 /** 暂时做不成时，隔多久再试，例如磁盘满了。 */
 const RETRY_MS = 60_000;
 
 type Checked = Pick<Context, 'db' | 'media' | 'signal'>;
 
 /**
- * 真的生成的视频做好之后，把它的声音取出来，和发出去的录音比，记下每句台词实际几时说（heard_voices）。以前的视频
- * 也一样，所以没有另外的补做。比不成也不影响视频本身。
+ * 真的生成的视频做好之后，把它的声音取出来，和发出去的录音比，记下每句台词实际几时说（heard_voices）。波形对不上的，
+ * 再当作照着重新说了一遍找一次。以前的视频也一样，所以没有另外的补做。比不成也不影响视频本身。
  *
  * 一次只比一个，在别的任务旁边慢慢做。
  */
@@ -130,17 +131,23 @@ async function listen(
       return nothing(lines);
     }
     const recorded = lines.flatMap(({ id, speech }) => (speech ? { id, ...speech } : []));
-    const { places, extraMs } = await findVoices(
-      sound,
-      recorded.map(({ mediaId }) => media.localPath(mediaId)),
-      signal,
-    );
+    const clips = recorded.map(({ mediaId }) => media.localPath(mediaId));
+    const { places, extraMs } = await findVoices(sound, clips, signal);
     const placeOf = new Map<string, VoicePlace | undefined>(
       recorded.map(({ id }, index) => [id, places[index]]),
     );
+    const found = lines.map((line): HeardLine => ({ ...notHeard(line), ...placeOf.get(line.id) }));
+    // 都原样留着的，不用再找。
+    const isWhole = found.every((line) => heardAs(line) === 'whole');
+    const respoken =
+      isWhole || clips.length === 0 ? null : await findRespoken(sound, clips, signal);
+    const againOf = new Map(recorded.map(({ id }, index) => [id, respoken?.[index]]));
     return {
       soundId: await keepSound(context, job, sound),
-      lines: lines.map((line) => ({ ...notHeard(line), ...placeOf.get(line.id) })),
+      lines: found.map((line) => {
+        const again = againOf.get(line.lineId);
+        return again ? { ...line, respoken: again } : line;
+      }),
       extraMs,
     };
   } finally {

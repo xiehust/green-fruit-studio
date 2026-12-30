@@ -139,6 +139,66 @@ test('读：还差什么、能裁多少；改：裁切、字幕、音乐，一�
   expect((await view(episode.id)).cut).toMatchObject({ fadesOut: true });
 });
 
+test('台词的声音：主人听过说对，agent 换成只放视频自己的，能调每一句的时间；不合适的写明为什么；能改回去', async () => {
+  const { episode, shot } = await film();
+  const [candidate] = (await me.shotJobs(shot.id)).candidates;
+  const [line] = shot.lines;
+  if (!candidate || !line) throw new Error('没有做好');
+  const base = { shotId: shot.id, jobId: candidate.jobId };
+  const edit = async (fields: object) =>
+    agent.tryUse('edit_final', {
+      ...{ episodeId: episode.id, version: (await view(episode.id)).cut.version },
+      shots: [{ ...base, ...fields }],
+    });
+  expect((await edit({ voice: 'video' })).text).toContain('没有自己的声音');
+  // 模拟的视频没有自己的声音，也不会比，照后台记下的样子写。
+  const place = { startMs: 900, endMs: 3400, recordedMs: 2500, distance: 0.8, stuckMs: 0 };
+  const heard = { mediaId: null, startMs: 0, endMs: 0, alike: 0.3, missedMs: 900 };
+  await studio.db
+    .insertInto('heard_voices')
+    .values({
+      ...{ job_id: candidate.jobId, work_id: shot.work.id, version: 3 },
+      ...{ sound_id: candidate.result.mediaId, extra_ms: 0, problem: '' },
+      lines: JSON.stringify([{ ...heard, lineId: line.id, respoken: { ...place, isApart: true } }]),
+    })
+    .execute();
+  const read = async () => (await agent.use('read_final', { episodeId: episode.id })).data.shots[0];
+  expect(await read()).toMatchObject({ voice: 'auto', plays: 'files' });
+
+  expect((await edit({ voice: 'video' })).isError).toBe(false);
+  expect(await read()).toMatchObject({
+    ...{ voice: 'video', plays: 'video', headMax: 0.9 },
+    lines: [{ lineId: line.id, start: 0.9, end: 3.4 }],
+  });
+  const done = await last(shot.work.id);
+  expect(done).toMatchObject({
+    ...{ summary: '改了成片的台词的声音', undo: 'yes' },
+    changes: [{ before: '自动', after: expect.stringContaining('0.9–3.4 秒') }],
+  });
+  // 只调时间，不用再说一遍 voice。
+  await edit({ lines: [{ lineId: line.id, start: 1.05, end: 3.62 }] });
+  expect((await view(episode.id)).cut.voices[0]?.lines).toMatchObject([
+    { startMs: 1050, endMs: 3620 },
+  ]);
+  const tuned = await last(shot.work.id);
+  for (const [fields, why] of [
+    [{ lines: [{ lineId: line.id, start: 3, end: 2 }] }, '先开口再说完'],
+    [{ lines: [{ lineId: line.id, start: 3, end: 60 }] }, '不超过视频的'],
+    [{ lines: [{ lineId: crypto.randomUUID(), start: 1, end: 2 }] }, '没有这句台词'],
+    [{ voice: 'files', lines: [{ lineId: line.id, start: 1, end: 2 }] }, 'voice 要是 video'],
+    [{ ownSound: true }, '本来就在放自己的声音'],
+  ] as const) {
+    const refused = await edit(fields);
+    expect([refused.isError, refused.text]).toEqual([true, expect.stringContaining(why)]);
+  }
+  expect((await undo(tuned.id)).statusCode).toBe(200);
+  expect((await undo(done.id)).statusCode).toBe(200);
+  expect((await view(episode.id)).cut.voices).toEqual([]);
+  // 台词是作品里的内容，不写进说明。
+  expect((await edit({ voice: 'files' })).text).not.toContain(line.text);
+  expect(await read()).toMatchObject({ voice: 'files', plays: 'files' });
+});
+
 test('标识只能打开；没有音乐、版本对不上、没有要改的，都写明怎么办', async () => {
   const { episode } = await film();
   const edit = (fields: object, version = 1) =>

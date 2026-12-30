@@ -76,6 +76,8 @@ test('从定稿到镜头：写画面和台词，说明还缺配音，看到拼�
   await page.getByRole('button', { name: '加一句台词' }).click();
   await page.getByLabel('台词原文').fill('你说过会等我的。');
   await page.getByLabel('语气').fill('克制');
+  await page.getByRole('combobox', { name: '说之前停' }).click();
+  await page.getByRole('option', { name: '1.5 秒' }).click();
   await page.getByText('更多画面设置').click();
   await page.getByLabel('焦距和景深').fill('85mm，浅景深');
   await save(page);
@@ -97,6 +99,8 @@ test('从定稿到镜头：写画面和台词，说明还缺配音，看到拼�
   await page.getByText('查看将要发给 模拟 MiniMax H3 的内容').click();
   const prompt = page.locator('.prompt');
   await expect(prompt).toContainText('人物1开口说：“你说过会等我的。”语气：克制。');
+  // 发给模型的时间，从停过之后算起。
+  await expect(prompt).toContainText('1.5 秒到 3.3 秒，人物1开口说');
   await expect(prompt).toContainText('近景。焦距和景深：85mm，浅景深。');
   await expect(prompt).not.toContainText('阿栀');
   await expect(page.getByRole('definition').first()).toHaveText('阿栀·校服 正面');

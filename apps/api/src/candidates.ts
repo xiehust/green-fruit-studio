@@ -342,8 +342,9 @@ function describeContent(segment: SegmentSnapshot): Candidate['content'] {
       {
         label: '台词',
         value: shot.lines
-          .map(({ characterId, text, tone, offscreen }) => {
-            const notes = [offscreen && '画外音', tone].filter(Boolean).join('，');
+          .map(({ characterId, text, tone, offscreen, pauseMs }) => {
+            const pause = pauseMs !== undefined && `先停 ${seconds(pauseMs)} 秒`;
+            const notes = [offscreen && '画外音', tone, pause].filter(Boolean).join('，');
             return `${nameOf(characterId)}${notes && `（${notes}）`}：${text}`;
           })
           .join('\n'),

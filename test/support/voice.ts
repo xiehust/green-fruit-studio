@@ -7,23 +7,31 @@ import { createRandom } from './random.ts';
 
 const RATE = 16_000;
 
-/** 说一段话。同一个 seed 每次都一样；pitch 不同就像换了一个人，或者重新念了一遍。 */
+/**
+ * 说一段话。同一个 seed 每次都一样；pitch 不同就像换了一个人，或者重新念了一遍。pace 是照着重新说一遍时每个音节拉长
+ * 几倍，pause 是中间的停顿拉长几倍：音节和先后都一样，只是快慢不同，所以波形对不上。seconds 是照平常说有多长。
+ */
 export function speak(
   seed: number,
-  { seconds = 2, pitch = 1 }: { seconds?: number; pitch?: number } = {},
+  { seconds = 2, pitch = 1, pace = 1, pause = 1 } = {},
 ): Float32Array {
   const random = createRandom(seed);
-  const samples = new Float32Array(Math.round(seconds * RATE));
+  const more = createRandom(seed + 1);
+  const total = Math.round(seconds * RATE);
+  const parts: Float32Array[] = [];
   let at = 0;
-  while (at < samples.length) {
-    const length = Math.min(samples.length - at, Math.round((0.12 + random.next() * 0.14) * RATE));
+  while (at < total) {
+    const length = Math.min(total - at, Math.round((0.12 + random.next() * 0.14) * RATE));
     const from = (120 + random.next() * 120) * pitch;
     const to = from * (0.8 + random.next() * 0.4);
     const formants = [300 + random.next() * 500, 900 + random.next() * 1200, 2600];
     const loud = 0.15 + random.next() * 0.25;
     let phase = 0;
-    for (let index = 0; index < length; index += 1) {
-      const progress = index / length;
+    const samples = new Float32Array(Math.round(length * pace));
+    for (let index = 0; index < Math.max(length, samples.length); index += 1) {
+      const breath = ((index < length ? random : more).next() - 0.5) * 0.1;
+      if (index >= samples.length) continue;
+      const progress = index / samples.length;
       const base = from + (to - from) * progress;
       phase += (2 * Math.PI * base) / RATE;
       let value = 0;
@@ -34,14 +42,14 @@ export function speak(
         );
         value += near * Math.sin(harmonic * phase);
       }
-      const breath = (random.next() - 0.5) * 0.1;
-      samples[at + index] = (loud *
-        (value * 0.4 + breath) *
-        Math.sin(Math.PI * progress)) as number;
+      samples[index] = loud * (value * 0.4 + breath) * Math.sin(Math.PI * progress);
     }
-    at += length + Math.round((random.chance(0.25) ? 0.25 : 0.03) * RATE);
+    const silence = Math.round((random.chance(0.25) ? 0.25 : 0.03) * RATE);
+    at += length + silence;
+    const left = at >= total ? Math.max(0, total - (at - silence)) : silence;
+    parts.push(samples, new Float32Array(Math.round(left * pause)));
   }
-  return samples;
+  return join(...parts);
 }
 
 /** 依次接起来，数字是几秒的静音。 */

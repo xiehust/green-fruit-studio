@@ -1070,6 +1070,20 @@
   font-size: var(--size-small);
 }
 
+.line .line-pause {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: var(--size-small);
+}
+
+.line-pause .input {
+  width: auto;
+  min-height: 28px;
+  padding: 3px 8px;
+  font-size: var(--size-small);
+}
+
 .speech-line {
   gap: 8px;
   padding: 0;

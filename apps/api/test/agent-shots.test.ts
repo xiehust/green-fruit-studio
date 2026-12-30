@@ -270,6 +270,23 @@ test('台词的字要主人说过才能改；有录音的台词不能去掉；�
   await agent.use('edit_shot', { ...base, lines: [{ ...lines[0], tone: '低声' }, lines[1]] });
   await undoLast(work.id);
   expect((await shotOf(shot.id)).lines).toEqual(shot.lines);
+  // 说之前停多久也不用；没有填的不变。
+  const pauseAt = async (pause: number | undefined, tone = '') => {
+    const { version } = await shotOf(shot.id);
+    const second = { ...lines[1], tone, ...(pause === undefined ? {} : { pause }) };
+    await agent.use('edit_shot', { shotId: shot.id, version, lines: [lines[0], second] });
+    return (await shotOf(shot.id)).lines.map(({ pauseMs }) => pauseMs);
+  };
+  expect(await pauseAt(1.2)).toEqual([300, 1200]);
+  const paused = await last(work.id);
+  expect(await pauseAt(undefined, '低声')).toEqual([300, 1200]);
+  expect((await agent.use('read_shot', { shotId: shot.id })).data.lines).toMatchObject([
+    { pause: 0.3 },
+    { pause: 1.2 },
+  ]);
+  await undoLast(work.id);
+  expect((await undo(paused.id)).statusCode).toBe(200);
+  expect((await shotOf(shot.id)).lines).toEqual(shot.lines);
 
   await me.speak(shot.id);
   await expect

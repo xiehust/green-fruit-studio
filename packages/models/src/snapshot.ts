@@ -38,6 +38,8 @@ export interface LineSnapshot {
   text: string;
   tone: string;
   offscreen: boolean;
+  /** 说之前停多久。和平常一样时不写，所以以前的快照和现在的一样。 */
+  pauseMs?: number;
   /** 说完这句要多久。有配音时是真实时长，没有时按字数估计。 */
   durationMs: number;
   /** 用哪一次配音。还没有能用的配音时为 null。 */

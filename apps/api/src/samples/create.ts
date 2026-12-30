@@ -13,6 +13,7 @@ import {
   type SegmentPreview,
   type Shot,
   type ShotJobs,
+  SPEECH_PAUSE_MS,
   type Work,
 } from '@green-fruit/shared';
 import type { Call } from '../agent/call.ts';
@@ -119,6 +120,7 @@ async function createStory(call: Call, work: Work, story: DemoStory) {
       text,
       tone,
       offscreen: false,
+      pauseMs: SPEECH_PAUSE_MS,
     }));
     const shot = await change<Shot>(`/api/shots/${empty.id}`, empty.version, {
       durationMs: (plan.seconds ?? 5) * 1000,

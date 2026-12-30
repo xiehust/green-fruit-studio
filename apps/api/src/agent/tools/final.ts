@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import {
+  applyVoices,
   CAPTION_PLACES,
   CAPTION_SIZES,
   DEFAULT_MUSIC,
@@ -12,10 +13,17 @@ import {
   type FinalView,
   gapsOf,
   limitTrim,
+  playsVideo,
   type ShotCut,
+  SPOKEN_MIN_MS,
+  sharingVideo,
   shotCutOf,
+  suggestTimes,
+  type TimelineShot,
   TRIM_STEP_MS,
   trimLimits,
+  type VoiceChoice,
+  voiceChoiceOf,
 } from '@green-fruit/shared';
 import { z } from 'zod';
 import { ApiError } from '../../errors.ts';
@@ -40,6 +48,7 @@ const seconds = z
   .number()
   .min(0)
   .max(24 * 60 * 60);
+const lineTime = z.number().min(0).max(600);
 const toMs = (value: number) => Math.round((value * 1000) / TRIM_STEP_MS) * TRIM_STEP_MS;
 const musicSchema = z.strictObject({
   musicId: z.uuid().optional().describe('换成主人上传过的另一段'),
@@ -54,7 +63,7 @@ export const finalTools: Tool[] = [
     name: 'read_final',
     title: '看成片和导出',
     description:
-      '看一集的成片：还差什么，每个镜头多长、最多能裁多少，字幕、音乐、渐变，导出过的和正在导出的。改和导出之前先读。等导出时填 waitSeconds，最多 50，有结果马上回来。',
+      '看一集的成片：还差什么，每个镜头多长、最多能裁多少、台词放哪里的声音，字幕、音乐、渐变，导出过的和正在导出的。改和导出之前先读。等导出时填 waitSeconds，最多 50，有结果马上回来。',
     input: z.strictObject({
       episodeId: z.uuid(),
       from: fromSchema,
@@ -77,9 +86,10 @@ export const finalTools: Tool[] = [
       if (timeline.shots.length === 0) {
         throw new ApiError(409, 'not_ready', '这一集还没有镜头，先拆剧本或者加镜头');
       }
-      const shots = timeline.shots.map((shot, index) => {
+      const voiced = applyVoices(timeline, saved.voices).shots;
+      const shots = voiced.map((shot, index) => {
         const own = shotCutOf(saved.shots, shot);
-        const limits = trimLimits(timeline.shots, index);
+        const limits = trimLimits(voiced, index);
         const now = limitTrim(own ?? { headMs: 0, tailMs: 0 }, limits);
         const base = {
           shotId: shot.shotId,
@@ -96,6 +106,7 @@ export const finalTools: Tool[] = [
           tailMax: limits.tailMs / 1000,
           bothMax: limits.totalMs / 1000,
           ownSound: soundOf(shot.picture, shot.voice, own),
+          ...(shot.lines.length > 0 ? voiceIn(voiced, shot, saved.voices) : {}),
         };
       });
       const page = pageOf(shots, from, 4500);
@@ -106,14 +117,14 @@ export const finalTools: Tool[] = [
         0,
       );
       return {
-        text: describeState(timeline.shots, saved, made, { next: page.next, moreMusics }),
+        text: describeState(voiced, saved, made, { next: page.next, moreMusics }),
         data: {
           episodeId,
           workId: timeline.workId,
           title: timeline.label,
           version: saved.version,
           fingerprint,
-          seconds: (timeline.durationMs - cutMs) / 1000,
+          seconds: ((voiced.at(-1)?.endMs ?? 0) - cutMs) / 1000,
           captions,
           music: music && {
             musicId: music.musicId,
@@ -150,7 +161,7 @@ export const finalTools: Tool[] = [
     name: 'edit_final',
     title: '改成片',
     description:
-      '改裁切、字幕、音乐和渐变，只填要改的。不能裁到台词，最多裁多少见 headMax、tailMax、bothMax。上传音乐由主人在成片页做；“AI 生成”的标识只能打开，要关请主人自己关。',
+      '改裁切、台词的声音、字幕、音乐和渐变，只填要改的。不能裁到台词，最多裁多少见 headMax、tailMax、bothMax。上传音乐由主人在成片页做；“AI 生成”的标识只能打开，要关请主人自己关。',
     input: z.strictObject({
       episodeId: z.uuid(),
       version: z.int().positive().describe('read_final 读到的'),
@@ -161,7 +172,20 @@ export const finalTools: Tool[] = [
             jobId: z.uuid().describe('read_final 里的'),
             head: seconds.optional().describe('开头裁掉几秒，一位小数'),
             tail: seconds.optional(),
-            ownSound: z.boolean().optional().describe('放视频自己的声音'),
+            ownSound: z.boolean().optional().describe('配音照放，再叠上视频自己的声音'),
+            voice: z
+              .enum(['auto', 'video', 'files'])
+              .optional()
+              .describe(
+                '台词放哪里的声音：video 只放视频自己的，要主人听过说对；files 只放配音。同一个视频的镜头一起换',
+              ),
+            lines: z
+              .array(z.strictObject({ lineId: z.uuid(), start: lineTime, end: lineTime }))
+              .max(20)
+              .optional()
+              .describe(
+                'voice 是 video 时，这几句在视频的第几秒开口、说完，字幕照着它。不填用估的',
+              ),
           }),
         )
         .max(200)
@@ -182,8 +206,10 @@ export const finalTools: Tool[] = [
     run: async ({ call }, { episodeId, version, shots, captions, music, ...rest }) => {
       const url = `/api/episodes/${episodeId}`;
       const before = await call<FinalView>('GET', `${url}/final`);
+      const voices = shots ? withVoices(before, shots) : before.cut.voices;
       const wanted: Partial<FinalSettings> = {
-        ...(shots ? { shots: withTrims(before, shots) } : {}),
+        ...(shots ? { shots: withTrims(before, voices, shots) } : {}),
+        ...(voices === before.cut.voices ? {} : { voices }),
         ...(captions ? { captions: { ...before.cut.captions, ...defined(captions) } } : {}),
         ...(music === undefined ? {} : { music: musicOf(before, music) }),
         ...defined(rest),
@@ -251,7 +277,7 @@ export const finalTools: Tool[] = [
     run: async ({ call, activityId }, { episodeId, kind, fingerprint, withGaps }) => {
       const url = `/api/episodes/${episodeId}`;
       const { cut: saved, timeline } = await call<FinalView>('GET', `${url}/final`);
-      const gaps = describeGaps(timeline.shots, saved.shots);
+      const gaps = describeGaps(applyVoices(timeline, saved.voices).shots, saved);
       if (gaps && !withGaps) {
         const message = `要先告诉主人：${gaps}。他说照样导出，再填 withGaps: true`;
         throw new ApiError(409, 'not_ready', message);
@@ -289,8 +315,8 @@ const leftOf = ({ remainingMs }: FinalExport) =>
   remainingMs === null ? null : Math.round(remainingMs / 1000);
 
 /** 只有编号和个数，没有作品里的内容，所以能写进说明。都好了时是空的。 */
-const describeGaps = (shots: FinalView['timeline']['shots'], cuts: readonly ShotCut[]) =>
-  gapsOf(shots, cuts)
+const describeGaps = (shots: readonly TimelineShot[], saved: FinalCut) =>
+  gapsOf(shots, saved)
     .map(({ text, shots: own }) => {
       const numbers = own.slice(0, 12).map(({ number }) => number);
       return `${text}（镜头 ${numbers.join('、')}${own.length > 12 ? ' 等' : ''}）`;
@@ -298,12 +324,12 @@ const describeGaps = (shots: FinalView['timeline']['shots'], cuts: readonly Shot
     .join('；');
 
 function describeState(
-  shots: FinalView['timeline']['shots'],
+  shots: readonly TimelineShot[],
   saved: FinalCut,
   { exports, workerRunning }: EpisodeExports,
   { next, moreMusics }: { next: number | null; moreMusics: number },
 ): string {
-  const gaps = describeGaps(shots, saved.shots);
+  const gaps = describeGaps(shots, saved);
   const [latest] = exports;
   const active = exports.some(isActive);
   return [
@@ -319,8 +345,10 @@ function describeState(
         ? '最近一次导出做好了，用 show_owner 带主人去成片页下载。'
         : `最近一次导出之后又改过，和现在的不一样：${latest.changes.join('；')}。要新的得再导出一次。`),
     // 小的只是要主人知道，例如画面是模拟的，不能说成还没有做完。
-    gapsOf(shots, saved.shots).every(({ isMinor }) => isMinor) && '每个镜头都选好了。',
+    gapsOf(shots, saved).every(({ isMinor }) => isMinor) && '每个镜头都选好了。',
     gaps && `导出之前要告诉主人：${gaps}。`,
+    shots.some(isUnsure) &&
+      '口型可能对不上的，请主人在成片页听一遍。他说视频里说的就是这几句，再用 edit_final 把 voice 改成 video。',
     !saved.labeled && '主人关掉了“AI 生成”的标识，发布时要他自己在平台上声明。',
     '要改用 edit_final。请主人在成片页放一遍，他说可以导出，再用 export_final。',
   ]
@@ -331,12 +359,41 @@ function describeState(
 /** 视频自己的声音现在放不放，能不能由主人选。 */
 function soundOf(
   picture: { ownSoundId: string | null },
-  voice: string,
+  voice: TimelineShot['voice'],
   own: ShotCut | undefined,
 ): string {
-  if (voice === 'video') return '在放，它就是配音，不能关';
+  if (playsVideo(voice)) return '台词放的就是它，不用另外叠';
   if (!picture.ownSoundId) return '没有';
-  return own?.ownSound ? '在放' : '没有放，可以打开';
+  return own?.ownSound ? '叠着' : '没有放，可以叠上';
+}
+
+/** 有视频自己的声音可以选，现在放的却是配音，嘴又不一定对得上。 */
+const isUnsure = ({ voice, picture }: TimelineShot) =>
+  picture.kind === 'video' &&
+  picture.ownSoundId !== null &&
+  ['unmatched', 'partial', 'unknown', 'changed'].includes(voice);
+
+/** 台词现在放哪里的声音。认不准的和主人选过的，写明每一句大概在视频的第几秒，改的时候从它开始。 */
+function voiceIn(
+  shots: readonly TimelineShot[],
+  shot: TimelineShot,
+  voices: readonly VoiceChoice[],
+): object {
+  const choice = voiceChoiceOf(voices, shot);
+  const base = {
+    voice: choice?.use ?? 'auto',
+    plays: playsVideo(shot.voice) ? 'video' : 'files',
+  };
+  if (shot.picture.kind !== 'video' || !(isUnsure(shot) || choice?.use === 'video')) return base;
+  const times =
+    choice?.use === 'video' ? choice.lines : suggestTimes(sharingVideo(shots, shot.picture.jobId));
+  const own = times.filter(({ lineId }) => shot.lines.some((line) => line.lineId === lineId));
+  return {
+    ...base,
+    lines: own.map(({ lineId, startMs, endMs }) => ({
+      ...{ lineId, start: startMs / 1000, end: endMs / 1000 },
+    })),
+  };
 }
 
 const defined = <T extends object>(fields: T) =>
@@ -344,38 +401,116 @@ const defined = <T extends object>(fields: T) =>
     [Key in keyof T]: Exclude<T[Key], undefined>;
   };
 
+interface GivenShot {
+  shotId: string;
+  jobId: string;
+  head?: number | undefined;
+  tail?: number | undefined;
+  ownSound?: boolean | undefined;
+  voice?: 'auto' | VoiceChoice['use'] | undefined;
+  lines?: { lineId: string; start: number; end: number }[] | undefined;
+}
+
+/** 有视频、候选也没有换过的那个镜头，和它的位置。 */
+function findShot(shots: readonly TimelineShot[], { shotId, jobId }: GivenShot) {
+  const index = shots.findIndex((shot) => shot.shotId === shotId);
+  const shot = shots[index];
+  if (!shot) throw new ApiError(404, 'not_found', `这一集没有镜头 ${shotId}`);
+  const where = `镜头 ${shot.number} `;
+  const { picture } = shot;
+  if (picture.kind !== 'video') {
+    throw new ApiError(409, 'not_ready', `${where}还没有视频，不能裁，也不能选声音`);
+  }
+  if (picture.jobId !== jobId) {
+    throw new ApiError(409, 'version_conflict', `${where}用的候选刚换过，先用 read_final 重新读`);
+  }
+  return { index, shot, picture, where };
+}
+
+/** 换台词的声音，没有填的不动。时间不合适的不悄悄改，写明哪里不对。 */
+function withVoices(
+  { cut: saved, timeline }: FinalView,
+  given: readonly GivenShot[],
+): VoiceChoice[] {
+  let voices = saved.voices;
+  for (const one of given) {
+    const { voice, lines } = one;
+    if (voice === undefined && lines === undefined) continue;
+    const { shot, picture, where } = findShot(timeline.shots, one);
+    const { jobId } = picture;
+    const old = voiceChoiceOf(voices, shot);
+    const use = voice ?? old?.use ?? 'auto';
+    if (lines && use !== 'video') {
+      throw new ApiError(400, 'invalid_input', `${where}填 lines 时，voice 要是 video`);
+    }
+    const rest = voices.filter((choice) => choice.jobId !== jobId);
+    if (use !== 'video') {
+      voices = use === 'files' ? [...rest, { jobId, use, lines: [] }] : rest;
+      continue;
+    }
+    if (shot.lines.length === 0) {
+      throw new ApiError(409, 'not_ready', `${where}没有台词，只要环境声就用 ownSound`);
+    }
+    if (!picture.ownSoundId) {
+      throw new ApiError(409, 'not_ready', `${where}的视频没有自己的声音，或者还没有取出来`);
+    }
+    const suggested = suggestTimes(sharingVideo(timeline.shots, jobId));
+    // 台词改过之后，以前调的就不算了。
+    const isSame = suggested.every(
+      ({ lineId, text }, index) =>
+        old?.lines[index]?.lineId === lineId && old.lines[index]?.text === text,
+    );
+    const times = (old?.use === 'video' && isSame ? old.lines : suggested).map((line) => {
+      const wanted = lines?.find(({ lineId }) => lineId === line.lineId);
+      return wanted
+        ? { ...line, startMs: exactMs(wanted.start), endMs: exactMs(wanted.end) }
+        : line;
+    });
+    const unknown = lines?.find(({ lineId }) => times.every((line) => line.lineId !== lineId));
+    if (unknown) {
+      throw new ApiError(404, 'not_found', `${where}的视频里没有这句台词：${unknown.lineId}`);
+    }
+    const isInOrder = times.every(
+      ({ startMs, endMs }, index) =>
+        endMs - startMs >= SPOKEN_MIN_MS &&
+        startMs >= (times[index - 1]?.endMs ?? 0) &&
+        endMs <= picture.videoMs,
+    );
+    if (!isInOrder) {
+      const message = `${where}的台词时间不对：每一句要先开口再说完，后一句在前一句说完之后，都不超过视频的 ${picture.videoMs / 1000} 秒`;
+      throw new ApiError(400, 'invalid_input', message);
+    }
+    voices = [...rest, { jobId, use, lines: times }];
+    const now = applyVoices(timeline, voices).shots.find(({ shotId }) => shotId === one.shotId);
+    if (now?.voice !== 'chosen') {
+      const message = `${where}改长了，台词又说过了换镜头的地方，视频的声音接不上。先把时长改回去，或者重新生成`;
+      throw new ApiError(409, 'not_ready', message);
+    }
+  }
+  return voices;
+}
+const exactMs = (value: number) => Math.round(value * 1000);
+
 /** 把这几个镜头的裁切换成新的，别的不动。裁得太多的不悄悄收紧，写明最多能裁多少。 */
 function withTrims(
   { cut: saved, timeline }: FinalView,
-  given: readonly {
-    shotId: string;
-    jobId: string;
-    head?: number | undefined;
-    tail?: number | undefined;
-    ownSound?: boolean | undefined;
-  }[],
+  voices: readonly VoiceChoice[],
+  given: readonly GivenShot[],
 ): ShotCut[] {
+  const { shots } = applyVoices(timeline, voices);
   let cuts = saved.shots;
-  for (const { shotId, jobId, head, tail, ownSound } of given) {
-    const index = timeline.shots.findIndex((shot) => shot.shotId === shotId);
-    const shot = timeline.shots[index];
-    if (!shot) throw new ApiError(404, 'not_found', `这一集没有镜头 ${shotId}`);
-    const where = `镜头 ${shot.number} `;
-    if (shot.picture.kind !== 'video') {
-      throw new ApiError(409, 'not_ready', `${where}还没有视频，不能裁`);
-    }
-    if (shot.picture.jobId !== jobId) {
-      throw new ApiError(409, 'version_conflict', `${where}用的候选刚换过，先用 read_final 重新读`);
-    }
-    if (ownSound && (shot.voice === 'video' || !shot.picture.ownSoundId)) {
+  for (const one of given) {
+    const { shotId, jobId, head, tail, ownSound } = one;
+    const { index, shot, picture, where } = findShot(shots, one);
+    if (ownSound && (playsVideo(shot.voice) || !picture.ownSoundId)) {
       throw new ApiError(
         409,
         'not_ready',
-        `${where}的视频${shot.voice === 'video' ? '本来就在放自己的声音' : '没有自己的声音'}`,
+        `${where}的视频${playsVideo(shot.voice) ? '本来就在放自己的声音' : '没有自己的声音'}`,
       );
     }
     const old = shotCutOf(cuts, shot);
-    const limits = trimLimits(timeline.shots, index);
+    const limits = trimLimits(shots, index);
     const now = limitTrim(old ?? { headMs: 0, tailMs: 0 }, limits);
     const next: ShotCut = {
       ...{ shotId, jobId },

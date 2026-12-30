@@ -62,6 +62,8 @@ export function describeSource(
 /** 有台词的镜头，声音用的是哪里的。 */
 const VOICES: Partial<Record<TimelineVoice, { text: string; tone: Tone | undefined }[]>> = {
   video: [{ text: '声音用视频里的配音', tone: 'ok' }],
+  respoken: [{ text: '声音用视频里的，它照着配音重新说了一遍', tone: 'ok' }],
+  chosen: [{ text: '声音用视频里的，是你选的', tone: 'ok' }],
   checking: [{ text: '正在核对口型', tone: undefined }],
   unmatched: [{ text: '视频里不是这段配音，口型可能对不上', tone: 'warn' }],
   partial: [{ text: '视频里有话没说完，放的是配音，口型可能对不上', tone: 'warn' }],

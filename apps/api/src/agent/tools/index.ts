@@ -40,6 +40,9 @@ export const describeTools = (): ToolSpec[] =>
       override: ({ jsonSchema }) => {
         // 编号的写法很长，对模型没有用。
         if (jsonSchema.format === 'uuid') delete jsonSchema.pattern;
+        // 没有写上限的整数，写出来是最大的安全整数，也没有用。
+        if (jsonSchema.maximum === Number.MAX_SAFE_INTEGER) delete jsonSchema.maximum;
+        if (jsonSchema.minimum === Number.MIN_SAFE_INTEGER) delete jsonSchema.minimum;
       },
     });
     return {

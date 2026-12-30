@@ -18,6 +18,8 @@ const video = (fromMs: number, toMs: number, soundId: string | null): TimelinePi
   ownSoundId: soundId,
   fromMs,
   toMs,
+  ownToMs: toMs,
+  videoMs: toMs,
 });
 const line = (lineId: string, startMs: number, endMs: number, hasSpeech = true): TimelineLine => ({
   lineId,
@@ -28,6 +30,9 @@ const line = (lineId: string, startMs: number, endMs: number, hasSpeech = true):
   speech: hasSpeech
     ? { jobId: '', mediaId: `${lineId}的配音`, simulated: false, uploaded: true, expired: false }
     : null,
+  recordedMs: endMs - startMs,
+  pauseMs: 300,
+  inVideo: null,
 });
 const shot = (
   shotId: string,

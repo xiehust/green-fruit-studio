@@ -5,6 +5,7 @@ import {
   SHOT_SIZE_LABELS,
   SHOT_TEXT_FIELDS,
   SHOT_TEXT_LABELS,
+  SPEECH_PAUSE_MS,
   STYLE_TYPE_LABELS,
   seconds,
 } from '@green-fruit/shared';
@@ -386,7 +387,13 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
     for (const next of current) {
       if (lines.some(({ id }) => id === next.id)) continue;
       const contentOf = (line: LineSnapshot, side: ShotSnapshot) =>
-        JSON.stringify([line.characterId, line.text, toneOf(side, line.id), line.offscreen]);
+        JSON.stringify([
+          line.characterId,
+          line.text,
+          toneOf(side, line.id),
+          line.offscreen,
+          pauseOf(line),
+        ]);
       const twin = removed.find(
         (line) =>
           ![...again.values()].includes(line) &&
@@ -432,6 +439,7 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
         line.offscreen ? '画外音' : '画面里说',
         next.offscreen ? '画外音' : '画面里说',
       ]);
+      plain(`${key}.pause`, `${prefix}台词说之前停多久改了`, [pauseOf(line), pauseOf(next)]);
       compareSpeech(line, next, prefix);
     }
     for (const line of current) {
@@ -447,7 +455,15 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
         after: twin ? `${spoken(line)}${note}` : spoken(line),
       });
       const it = `${prefix}“${line.text}”`;
-      within(key, `${key}.content`, `${it}改了`, [line.characterId, line.text], spoken(line));
+      // 停多久和字记在一起，和平常一样时不写：这样以前确认过的，不会因为多了一项又要确认。
+      const { characterId, text: words, pauseMs } = line;
+      within(
+        key,
+        `${key}.content`,
+        `${it}${pauseMs === undefined ? '' : '或者说之前停多久'}改了`,
+        [characterId, words, ...(pauseMs === undefined ? [] : [pauseMs])],
+        pauseMs === undefined ? spoken(line) : `${spoken(line)}（说之前停 ${pauseOf(line)}）`,
+      );
       within(key, `${key}.tone`, `${it}的语气改了`, toneOf(hidden[1], line.id), line.tone);
       within(
         key,
@@ -557,6 +573,7 @@ function isUnchanged(before: ComparedSegment, after: ComparedSegment): boolean {
 
 /** 不属于哪一处看得见的改动，只记下来，确认之后又变了才说明。 */
 const NOT_SHOWN = 'not-shown';
+const pauseOf = ({ pauseMs = SPEECH_PAUSE_MS }: LineSnapshot) => `${pauseMs / 1000} 秒`;
 const NO_SPEECH: LineSpeechState = { voice: '没有选音色', take: null };
 const describeTake = ({ voice, durationMs }: { voice: string; durationMs: number }) =>
   `${voice}，${seconds(durationMs)} 秒`;
