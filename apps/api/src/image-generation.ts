@@ -87,7 +87,7 @@ export async function readImageContext(
     title,
     sheet: {
       picked: reference.kind === 'look' ? await readPickedSheet(db, reference.id) : null,
-      guessed: guessSheet([title, basis.appearance, basis.description].join('\n')),
+      guessed: guessSheet({ title, ...basis }),
     },
     style,
     aspectRatio: work.aspect_ratio,

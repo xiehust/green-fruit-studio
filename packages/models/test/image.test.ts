@@ -92,6 +92,26 @@ test.each([
   ['教八岁孩子弹琴的女老师', 'woman-top-long'],
   ['单亲妈妈，带着可爱的孩子，长发', 'woman-top-long'],
   ['退休教师，男，六十岁，有个五岁孙子', 'man-top-short'],
+  // 没有写性别的，先写到的称呼是本人，后面提到的儿子、弟弟不是。
+  ['妈妈，三十二岁，儿子上小学三年级，长发', 'woman-top-long'],
+  ['妈妈，儿子上小学三年级，围裙，短发', 'woman-top-short'],
+  ['母亲，四十岁，丈夫早逝，长发', 'woman-top-long'],
+  ['奶奶，七十岁，儿子在外地打工，短发', 'woman-top-short'],
+  ['姐姐，二十岁，弟弟还在上小学，马尾', 'woman-top-long'],
+  ['姐姐今年二十岁，她弟弟很调皮', 'woman-top-long'],
+  ['她，三十岁，哥哥是警察', 'woman-top-long'],
+  ['爸爸，四十岁，女儿上小学，寸头', 'man-top-short'],
+  ['爷爷，七十岁，奶奶，短发', 'man-top-short'],
+  ['弟弟，十八岁，姐姐，卫衣', 'man-top-short'],
+  // 开头就是儿子、弟弟的，说的是本人。
+  ['弟弟穿着校服，八岁，短发', 'child-top-short'],
+  ['弟弟穿着校服，十八岁', 'man-top-short'],
+  ['儿子上小学三年级，短发', 'child-top-short'],
+  ['儿子是警察，三十岁，短发', 'man-top-short'],
+  ['妹妹很调皮，五岁，双马尾', 'child-top-long'],
+  ['短发，弟弟穿着校服，八岁', 'child-top-short'],
+  ['奶奶带大的少年，黑色碎发', 'man-top-short'],
+  ['男，二十岁，奶奶，妈妈', 'man-top-short'],
   // 评审 #86 时写的。
   ['十八岁的女孩，黑色长直发，白衬衫牛仔裤', 'woman-top-long'],
   ['18岁少女，双马尾，水手服百褶裙', 'woman-skirt-long'],
@@ -144,13 +164,44 @@ test.each([
   ['半大小子，十来岁，短发', 'child-top-short'],
   ['外婆，80岁，银白短发，对襟衫', 'woman-top-short'],
 ])('按描述先选底图：%s', (text, name) => {
-  expect(sheetAsset(guessSheet(text))).toBe(`sheets/${name}.png`);
+  // 前面总有“角色 · 造型”那一行。写在外貌里和写在这一身里都一样，分开写在两处也一样。
+  const title = '小满 · 日常';
+  const [first = '', ...rest] = text.split('，');
+  for (const [appearance, description] of [
+    [null, text],
+    ['', text],
+    [text, ''],
+    [first, rest.join('，')],
+  ] as const) {
+    const sheet = guessSheet({ title, appearance, description });
+    expect(sheetAsset(sheet), `${appearance} / ${description}`).toBe(`sheets/${name}.png`);
+  }
+});
+
+test('标题里写着是谁的，也认得，但是不当作描述里已经写了本人', () => {
+  const guess = (title: string, description: string) =>
+    guessSheet({ title, appearance: '', description }).figure;
+  expect(guess('单亲妈妈 · 日常', '三十二岁，儿子刚上小学')).toBe('woman');
+  expect(guess('弟弟 · 校服', '弟弟穿着校服，八岁')).toBe('child');
+  expect(guess('妈妈的儿子 · 校服', '儿子上小学三年级')).toBe('child');
 });
 
 test('描述写得特别长、特别怪，也很快选好', () => {
   const started = performance.now();
-  for (const text of ['有', '照顾带着', '一', '三岁', '有一个', '像孩子', '长直发']) {
-    guessSheet(text.repeat(Math.ceil(8000 / text.length)));
+  for (const text of [
+    '有',
+    '，儿子',
+    '，儿子上学',
+    '妈妈',
+    '照顾带着',
+    '一',
+    '三岁',
+    '有一个',
+    '像孩子',
+    '长直发',
+  ]) {
+    const description = text.repeat(Math.ceil(8000 / text.length));
+    guessSheet({ title: '小满 · 日常', appearance: '妈妈', description });
   }
   expect(performance.now() - started).toBeLessThan(1000);
 });

@@ -15,6 +15,15 @@ interface Sound {
 const FADE_S = CUE_FADE_MS / 1000;
 
 /**
+ * 该在 due 开始的声音，最早什么时候能开始，晚了多少。机器忙时，算好再排的这一会儿声卡又往前走了几毫秒，晚的也要
+ * 跳过去，不然这一段从头到尾都和别的差这么多。
+ */
+export function startAt({ currentTime }: AudioContext, due: number) {
+  const at = Math.max(currentTime, due);
+  return { at, lateMs: (at - due) * 1000 };
+}
+
+/**
  * 预演的声音：配音，和视频自己的声音。提前下载并解码附近几段，再按声卡的时钟排好开始的时间，所以和画面差多少只取决于画面。
  * 用不到的马上放掉，不会越积越多。
  */
@@ -117,10 +126,12 @@ export class Sounds {
     for (const { key, mediaId, startMs, endMs, offsetMs, lengthMs, isCut } of cues) {
       const buffer = this.#loaded.get(mediaId)?.buffer;
       if (!buffer || this.#scheduled.has(key) || endMs <= nowMs) continue;
+      const fromMs = Math.max(nowMs, startMs);
+      const { at, lateMs } = startAt(this.#context, atContext(fromMs));
+      const missedMs = fromMs - startMs + lateMs;
+      if (lengthMs !== null && lengthMs <= missedMs) continue;
       const source = this.#context.createBufferSource();
       source.buffer = buffer;
-      const missedMs = Math.max(0, nowMs - startMs);
-      const at = Math.max(this.#context.currentTime, atContext(startMs + missedMs));
       const offsetS = (offsetMs + missedMs) / 1000;
       if (lengthMs === null) {
         source.connect(this.#output);

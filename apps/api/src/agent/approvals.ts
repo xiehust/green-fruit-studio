@@ -710,7 +710,7 @@ export function createApprovals({
     const changes: string[] = [];
     for (const { body, seen } of row.requests as ApprovedRequest[]) {
       changes.push(
-        ...(await changesOf(seen, String(body.fingerprint)).catch((error) => {
+        ...(await changesOf(seen, body).catch((error) => {
           // 例如镜头已经删掉了。
           if (error instanceof ApiError && error.status < 500) return [error.message];
           throw error;
@@ -736,7 +736,8 @@ export function createApprovals({
     });
   }
 
-  async function changesOf(seen: Seen, fingerprint: string): Promise<string[]> {
+  async function changesOf(seen: Seen, body: ApprovedRequest['body']): Promise<string[]> {
+    const fingerprint = String(body.fingerprint);
     switch (seen.kind) {
       case 'shots': {
         const missing = await describeMissing(seen.segments);
@@ -768,6 +769,8 @@ export function createApprovals({
         if (cents !== seen.cents) {
           return [`${seen.name}：出图要的钱从 ${yuan(seen.cents)}变成 ${yuan(cents)}`];
         }
+        // 那时底图还跟着请求一起发，现在的接口不认，地点的也要重新提。
+        if ('sheet' in body) return [`${seen.name}：是更新之前提的，出图的做法改过了`];
         return now.fingerprint === fingerprint
           ? []
           : [`${seen.name}：图片模型或参考图改过，或者刚刚又出过图`];
