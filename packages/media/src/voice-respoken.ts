@@ -44,6 +44,8 @@ const CLEARLY_BETTER = 0.88;
 const FLOOR = 0.001;
 /** 音色变得多快，看前后各几格。 */
 const AROUND = 2;
+/** 看录音里任意 0.4 秒。单位是格。 */
+const NEARBY = 20;
 /** 算这么多行就让一让，后台只有一个线程。 */
 const ROWS_AT_ONCE = 100;
 
@@ -86,6 +88,7 @@ export async function alignSpeech(
       distance: averageOf(own) / backwards,
       stuck: longestAlone(own, 'video'),
       missed: longestAlone(own, 'clip'),
+      gaps: mostMissedIn(own),
       /** 和下一句之间有停顿。 */
       isApart: true,
     };
@@ -110,6 +113,7 @@ export async function alignSpeech(
       distance: Math.round(one.distance * 100) / 100,
       stuckMs: one.stuck * HOP_MS,
       missedMs: one.missed * HOP_MS,
+      gaps: one.gaps,
       extraMs: lengthOf(own) * HOP_MS,
       isApart:
         video.isClear &&
@@ -189,6 +193,24 @@ interface Step {
 }
 const averageOf = (steps: readonly Step[]) =>
   steps.reduce((sum, { cost }) => sum + cost, 0) / Math.max(1, steps.length);
+
+/**
+ * 录音里任意连着 NEARBY 格，最多有几成在视频里没有自己的一格。少了几个字时，前后的字会拉长补上，所以连着缺的不长，但是
+ * 断断续续缺了很多。
+ */
+function mostMissedIn(steps: readonly Step[]): number {
+  const isMissed = steps.flatMap(({ i, j }, index) => {
+    const before = steps[index - 1];
+    return !before || before.i === i ? [] : [before.j === j];
+  });
+  let [most, count] = [0, 0];
+  for (const [index, is] of isMissed.entries()) {
+    count += Number(is) - Number(isMissed[index - NEARBY] ?? false);
+    // 不够长的一句，看连着缺了多久就够了。
+    if (index >= NEARBY - 1) most = Math.max(most, count);
+  }
+  return most / NEARBY;
+}
 
 /** 只有这一边往前走，连着最多走了几格。 */
 function longestAlone(steps: readonly Step[], side: 'video' | 'clip'): number {

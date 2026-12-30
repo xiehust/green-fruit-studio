@@ -30,7 +30,8 @@ const USES: readonly { value: Use; label: string }[] = [
 /** 自动时用的是哪里的，为什么。 */
 const FOUND: Record<TimelineVoice, string> = {
   video: '视频里就是你的配音，和口型对得上，所以放视频自己的声音。',
-  respoken: '视频里照着你的配音重新说了一遍，字一样，快慢不一样，所以放视频自己的声音。',
+  respoken:
+    '视频里照着你的配音重新说了一遍，听起来是同样的话，所以放视频自己的声音。个别字换了认不出来，导出之前请听一遍。',
   chosen: '放视频自己的声音。',
   files: '放的是你的配音。',
   checking: '还在比视频里的声音和你的配音，先放配音。',

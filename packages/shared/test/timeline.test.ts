@@ -204,7 +204,7 @@ test('视频里就是我们的录音：用视频的声音，台词按实际的�
   });
 });
 
-test('照着录音重新说了一遍：字一样、快慢不一样，用视频的声音，按它实际开口的时间；有一句拿不准就都不算', () => {
+test('照着录音重新说了一遍：同样的话、快慢不一样，用视频的声音，按它实际开口的时间；有一句拿不准就都不算', () => {
   // 真的那一条：计划 0.3～4.47 秒和 4.77～6.58 秒，下面是在视频里比出来的。
   const { video, now } = made([8000, [462, 6166], [6063, 7668]]);
   const [one, two] = video.heard.map((line, index) => ({
@@ -216,7 +216,7 @@ test('照着录音重新说了一遍：字一样、快慢不一样，用视频�
       ...(index === 0
         ? { startMs: 460, endMs: 4220, recordedMs: 3300, distance: 0.22, extraMs: 400 }
         : { startMs: 6060, endMs: 7680, recordedMs: 1520, distance: 0.32, extraMs: 0 }),
-      ...{ stuckMs: 20, missedMs: 20, isApart: true },
+      ...{ stuckMs: 20, missedMs: 20, gaps: 0.15, isApart: true },
     },
   })) as [HeardLine, HeardLine];
   const { voice, spoken } = voiceOf({ ...video, heard: [one, two] }, now);
@@ -236,6 +236,9 @@ test('照着录音重新说了一遍：字一样、快慢不一样，用视频�
   expect(why(one, { stuckMs: 400 })).toBe('unmatched');
   // 最后一个字没有说完。
   expect(why(one, { missedMs: 200 })).toBe('unmatched');
+  // 中间少了几个字，前后的字拉长补上了。
+  expect(why(one, { gaps: 0.55 })).toBe('respoken');
+  expect(why(one, { gaps: 0.6 })).toBe('unmatched');
   expect(why(one, { isApart: false })).toBe('unmatched');
   expect(why(one, { endMs: 6000 })).toBe('unmatched');
   expect(why(one, { endMs: 2800 })).toBe('unmatched');

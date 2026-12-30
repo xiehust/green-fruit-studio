@@ -73,12 +73,16 @@ test('话说完之后、开口之前，另外响了不到半秒：不算进台�
   expect(before).toMatchObject([{ startMs: near(1100), extraMs: expect.closeTo(400, -2) }, {}]);
 });
 
+/** 从第一句的中间剪掉 0.4 秒。连着缺的不长，要看断断续续缺了多少。 */
+const short = join(again.slice(0, 0.8 * 16_000), again.slice(1.2 * 16_000));
+
 test.each([
   ['第二句说的是别的话', join(0.32, again, after, speak(30, { seconds: 1.8 }), 0.3)],
   ['少了第二句', join(0.32, again, 3)],
   ['后面多说了一句', join(video, 0.5, speak(31, { seconds: 1.5 }), 0.3)],
   ['中间多说了一句', join(0.32, again, 0.4, speak(32, { seconds: 1.5 }), 0.4, other, 0.3)],
   ['先后反了', join(0.32, other, 1, again, 0.3)],
+  ['第一句中间少了几个字', join(0.32, short, 1.2, other, 0.3)],
   ['第二句说到一半就完了', join(0.32, again, after, other.slice(0, 16_000))],
   ['第二句最后一个字被切掉', join(0.32, again, after, other.slice(0, -0.35 * 16_000))],
   ['一直说到视频最后一刻，不知道说完没有', join(0.32, again, after, untilEnd)],
