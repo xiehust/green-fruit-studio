@@ -5,15 +5,11 @@ import { join } from 'node:path';
 import type { Job } from '@green-fruit/shared';
 import pg from 'pg';
 import { vi } from 'vitest';
+import { dumpFiles, dumpTables } from '../../../test/support/dump.ts';
 import { browserOf, gfs, gfsOk, pidsOf, processesOf, query } from '../../../test/support/gfs.ts';
 import { test } from '../../../test/support/home-test.ts';
 import { KEY, readyToSubmit } from '../../../test/support/magi-home.ts';
-import {
-  dumpFiles,
-  dumpTables,
-  makeStudio0010,
-  readDump,
-} from '../../../test/support/old-studio.ts';
+import { makeStudio0010, readDump } from '../../../test/support/old-studio.ts';
 import { freePort } from '../../../test/support/ports.ts';
 import { startSandAi } from '../../../test/support/sand-ai.ts';
 import { settingsClient } from '../../api/test/support.ts';
@@ -308,7 +304,7 @@ test.concurrent('旧版本的备份恢复之后自动升级；比程序新的、
     await writeFile(recordPath, record);
   };
   await withRecord({ platform: 'darwin-arm64' }, '是在 darwin-arm64 上做的');
-  await withRecord({ format: 2 }, '请先更新 studio，再恢复');
+  await withRecord({ format: 9 }, '请先更新 studio，再恢复');
   await writeFile(recordPath, '{');
   await refuse('坏了，读不出来');
   await writeFile(recordPath, record);

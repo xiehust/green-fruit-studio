@@ -7,11 +7,10 @@ import { createSecretBox, openKey } from '@green-fruit/models/text';
 import type { Music, Work } from '@green-fruit/shared';
 import pg from 'pg';
 import { expect, vi } from 'vitest';
+import { dumpFiles, dumpTables } from '../../../test/support/dump.ts';
 import { browserOf, gfs, gfsOk, processesOf, query, startGfs } from '../../../test/support/gfs.ts';
 import { test } from '../../../test/support/home-test.ts';
 import {
-  dumpFiles,
-  dumpTables,
   makeOldDirectory,
   makeStudio0010,
   type OldStudio,

@@ -123,7 +123,7 @@ async function tryLink(source: string, target: string): Promise<boolean> {
   );
 }
 
-async function sync(path: string): Promise<void> {
+export async function sync(path: string): Promise<void> {
   const file = await open(path, 'r+');
   try {
     await file.sync();
