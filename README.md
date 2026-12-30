@@ -1,8 +1,47 @@
 # 漫剧创作 studio
 
-把剧本做成一集集可发布的漫剧。用词见 [GLOSSARY.md](GLOSSARY.md)，设计见 [docs/design.md](docs/design.md)。
+在自己的电脑上，把一段剧本做成一集漫剧：拆成镜头，定好角色和地点的样子，一个镜头一个镜头地生成视频，挑出最好的，连着放一遍。可以自己在网页上做，也可以在 Claude Code 或 Codex 里说着话，让它做，你来拍板。
 
-目前能做的：
+![画布上是一集的全部镜头，右边是 agent 刚做了什么](docs/images/agent.jpg)
+
+![一个镜头的两个候选并排比较，旁边是角色和地点的定稿](docs/images/shot.jpg)
+
+图里是示例作品，画面是模拟的，没有花钱。
+
+## 装起来，说第一句话
+
+Mac（macOS 13.5 以上）和 Linux 都能装，不用 Docker，不用管理员密码。打开“终端”，执行：
+
+```sh
+curl -fLO https://github.com/xiehust/green-fruit-studio/releases/latest/download/install.sh && sh install.sh
+```
+
+它先写明要装到哪里、下载多少，你同意了才动手，最后请你设一个登录网页的用户名和密码。然后接上 agent，用哪一家就执行哪两条：
+
+```sh
+claude plugin marketplace add xiehust/green-fruit-studio
+claude plugin install green-fruit@green-fruit
+```
+
+```sh
+codex plugin marketplace add xiehust/green-fruit-studio
+codex plugin add green-fruit@green-fruit
+```
+
+新开一个对话，说：**“启动漫剧 studio”**。照它给的网址打开网页，放在旁边，再把剧本发给它，说“拆成镜头”。不用 agent 的，执行 `~/.green-fruit/bin/gfs start`，全部在网页上做。
+
+| 想知道的       | 简单说                                                                                                                                                                                                                  |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 准备什么账号   | 先试用什么都不用准备，画面和声音用模拟的。让 agent 做，要有 Claude Code 或 Codex。真的出视频，要 [Sand.ai 开放平台](https://platform.sandai.cn)的账号，实名认证并充值；真的出图，要 AWS 账号                            |
+| 大约花多少钱   | studio 本身不收钱。MAGI-2 出视频每秒 0.3 元（慢慢排队）或 0.5 元（马上排），一个 5 秒的镜头 1.5 到 2.5 元；常常要出两三次才挑得到。出图一张约 0.5 元。花真钱之前都写明多少钱，要你点了才花，或者你先给过 agent 一笔额度 |
+| 数据在哪里     | 全在这台电脑的 `~/.green-fruit` 里，网页只有这台电脑自己能打开。生成时，用到的文字、图片和录音会发给你选的那家模型                                                                                                      |
+| 怎样更新、备份 | `~/.green-fruit/bin/gfs update`，会先自动备份；自己备份用 `gfs backup`                                                                                                                                                  |
+| 怎样卸掉       | 先 `~/.green-fruit/bin/gfs stop`，再删掉 `~/.green-fruit`。**作品也在里面**。装过插件的，先照[说明](docs/install.md#卸掉)去掉插件                                                                                       |
+| 现在还不行的   | 还不能把选好的镜头合成一个成片文件；角色的配音还是模拟的提示音，真的声音要自己录了上传；真的 MAGI-2 接口还没有用付费的账号试过                                                                                          |
+
+一步一步的说明、出错怎么办，见[安装和使用](docs/install.md)。只能自己用，不能商用，见[许可](#许可)。
+
+## 能做什么
 
 - **让 agent 来做**：装好插件，在 Claude Code 或 Codex 里说着话拆剧本、写角色和地点、改镜头、选候选，网页马上跟着变，看得到它做了什么，能改回去，也能让它停下。要花真钱时，它提一份，你在网页上看清楚、点批准才会提交；也可以先给一笔额度，以内的它直接花。见[接上 Claude Code 或 Codex](docs/install.md#接上-claude-code-或-codex)。
 - **管理**：登录和成员，接入自己的语言模型和视频模型，每个用途分别选。
@@ -13,15 +52,14 @@
 - **分镜**：写画面和台词，查看拼好的视频提示词和生成前检查；生成配音，或者上传自己的录音；看报价、生成视频，比较候选、选用；改动之后标出可能过期的。
 - **整集预演**：点右上角的“整集预演”，从头连着放一集，不花钱；画布和分镜页下面也有一条，从选中的镜头开始，放大时接着放到的地方。还没有视频的镜头用地点图和文字代替，声音用配音。空格播放或暂停，左右键换镜头，F 占满屏幕。
 
-视频可以用模拟的模型，不花钱；也可以选真实的 MAGI-2，会真的花钱（还没有用真实密钥试过）。还不能把选好的镜头合成一集成片。
+## 给开发者
 
-## 安装
-
-只是想用，不改代码的，照[安装和使用](docs/install.md)做：一条命令装好，不需要 Docker。备份、恢复、更新，以及从下面这种 Docker 版搬过来，也各是一条命令。安装包这样打，结果在 `release/` 里，把 `install.sh` 和压缩包一起给对方：
+下面是改代码、从代码启动用的。用词见 [GLOSSARY.md](GLOSSARY.md)，设计见 [docs/design.md](docs/design.md)，怎样发布一版见 [docs/releasing.md](docs/releasing.md)。安装包这样打，结果在 `release/` 里，把 `install.sh` 和压缩包一起给对方：
 
 ```sh
 npm run package                      # 现在这种系统用的
 npm run package -- darwin-arm64      # 别的系统用的，要在 Linux 上打；写 all 是全部四种
+npm run package:check                # 在一台 Mac 上检查安装包用的，见 docs/releasing.md
 ```
 
 ## 从代码启动
@@ -266,4 +304,4 @@ docker compose run --rm api node apps/api/src/cli/create-admin.ts --username 用
 
 Copyright (c) 2026 xiehust。用的是 [PolyForm Strict 1.0.0](LICENSE)：个人和其他非商业用途可以使用，不能商用，不能再分发，也不能改了再用。以英文原文为准。
 
-用到的第三方内容按各自的许可，见 [docs/third-party](docs/third-party)。
+用到的第三方程序按各自的许可，在网页的“关于”里能打开（左下角的账号菜单）；拿进代码里的见 [docs/third-party](docs/third-party)。

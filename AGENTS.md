@@ -15,7 +15,7 @@
 | `apps/worker`     | 后台任务进程：提交、查询、下载，准备素材            |
 | `apps/web`        | React 界面                                          |
 | `apps/cli`        | 安装包里的 `gfs` 命令：安装、启停、备份、更新、搬家 |
-| `packaging`       | 打安装包，`install.sh`，补上的许可证原文            |
+| `packaging`       | 打安装包，`install.sh`，许可证原文，Mac 上的检查    |
 | `test/support`    | 测试用的临时 PostgreSQL 和接口服务                  |
 | `test/agents`     | 用真的 Claude Code 和 Codex 接假的模型来测插件      |
 | `plugins`         | 给 Claude Code 和 Codex 装的插件                    |
@@ -177,8 +177,10 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 读自己的网页用 `readLocal`，不用 `fetch`：设了代理时，`fetch` 连本机的也交给代理。
   - 更新时，管理进程在全部能用之后清掉 `pending.json`。从那时起新的一版可能已经有新做的内容，绝不能再自动换回去，换之前都要先看它还在不在。
   - 传给服务的环境变量由 `serviceEnv` 列出，新的设置加进 `OPTION_NAMES`；新的数据文件放在 `data` 里，备份才会带上。
-  - 下载的程序写死版本、大小和校验值，在 `tools.json`。运行时要用的文件放在各包的 `src` 或 `assets` 里，别处的不会打进包；新的依赖要有说得清的许可证，否则打包会停下。
-  - `install.sh` 只用 POSIX 的写法，Mac 和 Linux 自带的命令都要认。
+  - 下载的程序写死版本、大小和校验值，在 `tools.json`。运行时要用的文件放在各包的 `src` 或 `assets` 里，别处的不会打进包；新的依赖要有许可证原文，包里没有附的，从它的源码里找来放进 `packaging/licenses`，否则打包会停下。
+  - `install.sh` 只用 POSIX 的写法，Mac 和 Linux 自带的命令都要认。变量后面紧接着中文时写成 `${name}`：Mac 自带的 `sh` 会把中文当成名字的一部分。
+  - 改到安装和 `gfs` 的，看 GitHub 上“Mac”那一项：它在真的 Mac 上用一遍（`packaging/check`）。主人会用到的新命令，在那里也加一步。
+  - 发布见 [docs/releasing.md](docs/releasing.md)。能写仓库的权限只在 `release.yml` 的 `draft` 里，那一步不取代码、不装依赖，也不执行打好的包。`latest.json` 旧的程序也要读，只能加可选的内容；安装和更新的那一条命令写在好几处，`plugin.test.ts` 会检查一样不一样。
 - 测试写行为，用真实 PostgreSQL，不用内存替代品，也不模拟数据库。平常用 Docker 里的；`npm run test:bundled` 换成安装包自带的，两种都要通过，所以测试里连数据库用 `postgresEnv` 和 `addressOf`，不能假定有端口。
 - 依赖写固定版本，提交 `package-lock.json`。
 - 不查看、不复制 moyin-creator 的代码和提示词（[ADR 0001](docs/adr/0001-independent-implementation.md)）。

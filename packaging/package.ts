@@ -77,7 +77,11 @@ async function show(command: string, args: string[], cwd: string): Promise<void>
 
 /** 运行时要的源码。测试、画插画的程序和界面的源码都不带。 */
 async function copySources(stage: string): Promise<void> {
-  const files = (await git('ls-files', 'apps', 'packages')).split('\n');
+  const files =
+    // 新写的、还没有提交的也算，不然打出来的缺文件，装好之后一启动就出错。
+    (await git('ls-files', '--cached', '--others', '--exclude-standard', 'apps', 'packages')).split(
+      '\n',
+    );
   const wanted = files.filter((path) =>
     /^(apps\/(api|worker|cli)|packages\/[^/]+)\/(src|assets)\//.test(path),
   );
