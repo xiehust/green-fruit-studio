@@ -125,7 +125,7 @@ test('放着时别处改了时长：停下来，换上新的，写明为什么�
   page,
 }) => {
   test.slow();
-  const { episodeId, shotIds, submitVideo } = await buildEpisode(page, '成片别处改', [
+  const { episodeId, shotIds, submitVideo, change } = await buildEpisode(page, '成片别处改', [
     { seconds: 20, text: '你来了。', video: 'none' },
     { seconds: 4, video: 'latest' },
   ]);
@@ -133,10 +133,7 @@ test('放着时别处改了时长：停下来，换上新的，写明为什么�
   await preview(page).getByRole('button', { name: '播放', exact: true }).click();
   await expect(preview(page).locator('.final-caption:visible')).toHaveAttribute('alt', '你来了。');
   const { version } = await (await page.request.get(`/api/shots/${shotIds[0]}`)).json();
-  const changed = await page.request.patch(`/api/shots/${shotIds[0]}`, {
-    data: { version, saveId: crypto.randomUUID(), durationMs: 15_000 },
-  });
-  expect(changed.ok(), await changed.text()).toBe(true);
+  await change(`/api/shots/${shotIds[0]}`, version, { durationMs: 15_000 });
   await expect(preview(page).getByRole('status')).toContainText('别处刚改了时长，先停下来');
   await expect(preview(page).getByRole('button', { name: '播放', exact: true })).toBeVisible();
   await expect(preview(page).locator('.preview-time')).toContainText('/ 0:19');
@@ -154,7 +151,7 @@ test('放着时别处改了时长：停下来，换上新的，写明为什么�
     '1 个镜头换了候选，原来裁的没有用上：镜头 2',
   );
   // 自己改的不会停下来。
-  await track(page).press('Home');
+  await track(page).press('End');
   await preview(page).getByRole('button', { name: '播放', exact: true }).click();
   await head.press('ArrowRight');
   await expect(settings(page)).toContainText('裁完 3.9 秒');
