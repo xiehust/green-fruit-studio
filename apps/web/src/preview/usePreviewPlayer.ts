@@ -46,6 +46,8 @@ export function usePreviewPlayer(
     ms: number | undefined;
     /** 马上开始放。 */
     plays: boolean;
+    /** 主人在这一页改了什么。它变了，正在放也马上换上。 */
+    revision?: string | undefined;
   },
 ) {
   const host = useRef<HTMLDivElement>(null);
@@ -74,16 +76,19 @@ export function usePreviewPlayer(
   const { volume, isMuted } = usePreferences();
   useEffect(() => player?.setVolume(isMuted ? 0 : volume), [player, volume, isMuted]);
 
+  const shownRevision = useRef(start.revision);
+  const isOwnChange = start.revision !== shownRevision.current;
   const isStale = latest !== shown && contentOf(latest) !== contentOf(shown);
   const apply = useCallback(() => {
     // 只是进度变了时，不用动播放器。
     if (isStale) player?.setTimeline(latest);
     first.current = { ...first.current, timeline: latest };
+    shownRevision.current = start.revision;
     setShown(latest);
-  }, [player, latest, isStale]);
+  }, [player, latest, isStale, start.revision]);
   useEffect(() => {
-    if (player && latest !== shown && !(state.isPlaying && isStale)) apply();
-  }, [player, latest, shown, state.isPlaying, isStale, apply]);
+    if (player && latest !== shown && (isOwnChange || !(state.isPlaying && isStale))) apply();
+  }, [player, latest, shown, state.isPlaying, isStale, isOwnChange, apply]);
 
   return {
     host,

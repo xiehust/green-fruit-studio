@@ -204,6 +204,8 @@ export type TimelinePicture =
       expired: boolean;
       /** 放视频自己的声音时，是哪个声音文件，时间和视频一样。为 null 时视频静音。 */
       soundId: string | null;
+      /** 视频自己的声音，不管放不放。视频没有声音、是模拟的，或者还没有取出来时为 null。 */
+      ownSoundId: string | null;
     } & Cut)
   /** 还没有视频：地点定稿的图，缓慢推近。 */
   | { kind: 'still'; imageId: string; location: string }

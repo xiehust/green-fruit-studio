@@ -1,5 +1,6 @@
 import {
   type EpisodeTimeline,
+  type FinalPlan,
   TIMELINE_STATE_LABELS,
   TIMELINE_STATES,
   type TimelineShot,
@@ -23,7 +24,14 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useRef } from 'react';
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import { useBackground } from '../shell/background.ts';
 import { NotLoaded } from '../shell/NotLoaded.tsx';
 import { usePlace } from '../shell/place.tsx';
@@ -35,6 +43,7 @@ import { Slider } from '../ui/Slider.tsx';
 import { changesInEpisode } from '../useKeepFresh.ts';
 import { busiest } from '../usePolling.ts';
 import { useAttachedPreview, useFullPreview } from './FullPreview.tsx';
+import { Overlays } from './overlays.ts';
 import type { PreviewPlayer, PreviewState, ShotPlace } from './player.ts';
 import { setPreferences, usePreferences } from './preferences.ts';
 import { TimelineTrack } from './TimelineTrack.tsx';
@@ -52,8 +61,11 @@ interface Props {
    * 要知道正在放哪个，用 usePlayingShot。
    */
   onShotChange: (shotId: string) => void;
-  /** strip 是窄条，drawer 是画布下面的抽屉，多了场和台词。full 占满窗口，只由 useFullPreview 打开。 */
-  variant: 'strip' | 'drawer' | 'full';
+  /**
+   * strip 是窄条，drawer 是画布下面的抽屉，多了场和台词。full 占满窗口，只由 useFullPreview 打开。final 是成片页中间
+   * 那一块，画面尽量大。
+   */
+  variant: 'strip' | 'drawer' | 'full' | 'final';
   /** 换掉左上角的“整集预演”，例如放标签页。 */
   heading?: ReactNode | undefined;
   /** 有的话，右上角有“收起”，占满窗口时是“关闭”。 */
@@ -62,18 +74,36 @@ interface Props {
   startMs?: number | undefined;
   /** 放到哪里了，每一帧都会说。 */
   onPosition?: ((place: ShotPlace) => void) | undefined;
+  /**
+   * 照成片的计划放：导出来是什么样，这里就是什么样。内容用它里面的，不另外读。不写就是平常的预演，没有音乐，
+   * 字幕由看的人自己开关。
+   */
+  plan?: FinalPlan | undefined;
+  /** 主人自己正在改的内容，变了就马上换上，正在放也一样。别处改的仍然等人点。 */
+  revision?: string | undefined;
+  /** 播放器建好了，页面可以用它移到要看的地方。 */
+  onPlayer?: ((player: PreviewPlayer | null) => void) | undefined;
 }
 
 /**
  * 整集预演：按先后连着放一集。不花钱。放在换镜头时不会重建的地方，否则一换镜头就停了。
  */
 export function EpisodePreview(props: Props) {
+  const { plan, ...rest } = props;
+  return plan ? (
+    <Loaded key={props.episodeId} latest={plan.timeline} {...props} />
+  ) : (
+    <LivePreview {...rest} />
+  );
+}
+
+function LivePreview(props: Omit<Props, 'plan'>) {
   const { episodeId, variant, heading, onCollapse } = props;
   const isFull = variant === 'full';
   const { workId } = usePlace();
   const { data, failed, retry } = useBackground<EpisodeTimeline>(
     `/api/episodes/${encodeURIComponent(episodeId)}/timeline`,
-    changesInEpisode(workId, episodeId, 'works', 'settings', 'shots', 'jobs', 'choices'),
+    changesInEpisode(workId, episodeId, 'works', 'settings', 'shots', 'jobs', 'choices', 'final'),
     ({ shots }) => busiest(shots),
   );
   if (data && data.shots.length > 0) return <Loaded key={episodeId} latest={data} {...props} />;
@@ -121,13 +151,22 @@ function Loaded({
   onCollapse,
   startMs,
   onPosition,
+  plan,
+  revision,
+  onPlayer,
 }: Props & { latest: EpisodeTimeline }) {
   const isFull = variant === 'full';
   const { host, player, state, shown, update } = usePreviewPlayer(latest, {
     shotId: currentShotId,
     ms: startMs,
     plays: isFull,
+    revision,
   });
+  const music = plan?.music ?? null;
+  useEffect(() => player?.setMusic(music), [player, music]);
+  const tellPlayer = useRef(onPlayer);
+  tellPlayer.current = onPlayer;
+  useEffect(() => tellPlayer.current?.(player), [player]);
   const tellPosition = useRef(onPosition);
   tellPosition.current = onPosition;
   useEffect(
@@ -187,6 +226,7 @@ function Loaded({
       sceneId={shot?.sceneId ?? null}
       sceneCount={scenes.length}
       durationMs={shown.durationMs}
+      hasOwnCaptions={plan !== undefined}
       onStep={step}
       full={
         isFull
@@ -199,7 +239,7 @@ function Loaded({
               label: '全屏看',
               icon: Maximize2,
               onClick: () =>
-                openFull({ episodeId: shown.episodeId, startMs: player?.position ?? 0 }),
+                openFull({ episodeId: shown.episodeId, startMs: player?.position ?? 0, plan }),
             }
       }
     />
@@ -225,7 +265,9 @@ function Loaded({
       )}
     </p>
   );
-  const stage = <Stage timeline={shown} state={state} shot={shot} host={host} />;
+  const stage = (
+    <Stage timeline={shown} state={state} shot={shot} host={host} player={player} plan={plan} />
+  );
   const track = (
     <>
       <Messages player={player} state={state} shots={shots} update={update} onDone={focusPlay} />
@@ -236,8 +278,11 @@ function Loaded({
         shotIndex={state.shotIndex}
         currentShotId={isFull ? null : currentShotId}
         isPlaying={state.isPlaying}
-        detail={({ strip: 'shots', drawer: 'lines', full: 'plain' } as const)[variant]}
+        detail={
+          ({ strip: 'shots', drawer: 'lines', full: 'plain', final: 'lines' } as const)[variant]
+        }
         onSeek={seek}
+        music={music}
       />
     </>
   );
@@ -273,6 +318,23 @@ function Loaded({
             <span className="preview-note">{PREVIEW_NOTE}</span>
             <Legend />
           </div>
+        </footer>
+      </section>
+    );
+  }
+  if (variant === 'final') {
+    return (
+      <section
+        ref={section}
+        className="preview preview-final"
+        aria-label="成片预览"
+        onKeyDown={onKeyDown}
+      >
+        <div className="preview-area">{stage}</div>
+        <footer className="preview-footer">
+          {controls}
+          {track}
+          {source}
         </footer>
       </section>
     );
@@ -363,11 +425,15 @@ function Stage({
   state,
   shot,
   host,
+  player,
+  plan,
 }: {
   timeline: EpisodeTimeline;
   state: PreviewState;
   shot: TimelineShot | undefined;
   host: React.RefObject<HTMLDivElement | null>;
+  player: PreviewPlayer | null;
+  plan: FinalPlan | undefined;
 }) {
   const { hasCaptions } = usePreferences();
   // 可能是前一个镜头的，说到这里还没有说完。
@@ -376,11 +442,22 @@ function Stage({
   return (
     <div className={classes('preview-stage', aspectRatio === '9:16' ? 'tall' : 'wide')}>
       <div ref={host} className="preview-slots" />
+      {plan && <FinalOverlays player={player} plan={plan} />}
       {isFailed && <p className="preview-stage-note">这个镜头的视频没有读到</p>}
       {state.isWaiting && <p className="preview-stage-note">正在读取…</p>}
-      {hasCaptions && line && <p className="preview-caption">{line.text}</p>}
+      {!plan && hasCaptions && line && <p className="preview-caption">{line.text}</p>}
     </div>
   );
+}
+
+/** 成片页里盖在画面上的字幕、“AI 生成”和渐变。 */
+function FinalOverlays({ player, plan }: { player: PreviewPlayer | null; plan: FinalPlan }) {
+  const host = useRef<HTMLDivElement>(null);
+  const [overlays] = useState(() => new Overlays());
+  useEffect(() => host.current?.replaceChildren(overlays.root), [overlays]);
+  useEffect(() => overlays.setPlan(plan), [overlays, plan]);
+  useEffect(() => player?.onTick((ms) => overlays.move(ms)), [player, overlays]);
+  return <div ref={host} />;
 }
 
 function Controls({
@@ -389,6 +466,7 @@ function Controls({
   sceneId,
   sceneCount,
   durationMs,
+  hasOwnCaptions,
   onStep,
   full,
 }: {
@@ -397,6 +475,8 @@ function Controls({
   sceneId: string | null;
   sceneCount: number;
   durationMs: number;
+  /** 字幕由成片的设置决定，这里不能开关。 */
+  hasOwnCaptions: boolean;
   onStep: (by: 1 | -1) => void;
   /** 最后那个按钮：打开全屏，或者占满屏幕。 */
   full: { label: string; icon: LucideIcon; onClick: () => void };
@@ -430,13 +510,15 @@ function Controls({
         <b ref={time}>0:00</b> / {clock(durationMs)}
       </span>
       <div className="preview-options">
-        <IconButton
-          icon={hasCaptions ? Captions : CaptionsOff}
-          label="字幕"
-          size="small"
-          aria-pressed={hasCaptions}
-          onClick={() => setPreferences({ hasCaptions: !hasCaptions })}
-        />
+        {!hasOwnCaptions && (
+          <IconButton
+            icon={hasCaptions ? Captions : CaptionsOff}
+            label="字幕"
+            size="small"
+            aria-pressed={hasCaptions}
+            onClick={() => setPreferences({ hasCaptions: !hasCaptions })}
+          />
+        )}
         {sceneCount > 0 && (
           <IconButton
             icon={Repeat}
@@ -470,7 +552,7 @@ function Controls({
 /** 不打断播放、但要让人知道的事。 */
 function Messages({
   player,
-  state: { failedShots, silentLines },
+  state: { failedShots, silentLines, isMusicLost },
   shots,
   update,
   onDone,
@@ -489,7 +571,7 @@ function Messages({
       .join('、');
   const failed = numbersOf(({ shotId }) => failedShots.includes(shotId));
   const silent = numbersOf(({ lines }) => lines.some(({ lineId }) => silentLines.includes(lineId)));
-  if (!failed && !silent && !update) return null;
+  if (!failed && !silent && !isMusicLost && !update) return null;
   return (
     <div className="preview-messages" role="status">
       {update && (
@@ -508,10 +590,11 @@ function Messages({
           </Button>
         </p>
       )}
-      {(failed || silent) && (
+      {(failed || silent || isMusicLost) && (
         <p>
           {failed && `镜头 ${failed} 的视频没有读到，会跳过。`}
           {silent && `镜头 ${silent} 的配音没有读到，先没有声音。`}
+          {isMusicLost && '背景音乐没有读到，先没有音乐。'}
           <Button
             size="small"
             icon={RotateCw}

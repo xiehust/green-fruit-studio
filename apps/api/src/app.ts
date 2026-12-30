@@ -31,6 +31,7 @@ import { canvasRoutes } from './routes/canvas.ts';
 import { changeRoutes } from './routes/changes.ts';
 import { contactSheetRoutes } from './routes/contact-sheets.ts';
 import { episodeRoutes } from './routes/episodes.ts';
+import { finalCutRoutes } from './routes/final-cuts.ts';
 import { heldJobRoutes } from './routes/held-jobs.ts';
 import { homeRoutes } from './routes/home.ts';
 import { imageRoutes } from './routes/images.ts';
@@ -238,6 +239,7 @@ function addRoutes(app: FastifyInstance, { db, pool, media, config }: RouteOptio
   candidateRoutes(app, { db, runtime });
   contactSheetRoutes(app, { db, media, runtime });
   timelineRoutes(app, { db, runtime });
+  finalCutRoutes(app, { db, media, runtime });
   providerRoutes(app, { db, runtime });
   mediaRoutes(app, { db, media });
 }

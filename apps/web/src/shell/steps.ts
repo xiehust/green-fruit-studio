@@ -4,8 +4,8 @@ import {
   timelineStateOf,
   type WorkSummary,
 } from '@green-fruit/shared';
-import { Clapperboard, FileText, type LucideIcon, UsersRound, Workflow } from 'lucide-react';
-import { canvasPath, episodeShotsPath, scriptPath, shotPagePath } from '../links.ts';
+import { Clapperboard, FileText, Film, type LucideIcon, UsersRound, Workflow } from 'lucide-react';
+import { canvasPath, episodeShotsPath, finalPath, scriptPath, shotPagePath } from '../links.ts';
 
 export interface StepContext {
   workId: string;
@@ -102,5 +102,20 @@ export const STEPS: readonly Step[] = [
       const note = `${total} 个镜头里有 ${selected} 个选用过${again > 0 ? `，其中 ${again} 个又在重做，或者等你处理` : ''}`;
       return { kind: 'count', text: `${selected} / ${total}`, note };
     },
+  },
+  {
+    label: '成片',
+    icon: Film,
+    to: ({ workId, episodeId }) => (episodeId ? finalPath(episodeId) : `/works/${workId}/episodes`),
+    owns: /^\/episodes\/[^/]+\/final(\/|$)/,
+    // 没有全部选用也能进：可以先看效果，页面上写明还差哪几个。
+    locked: (context) =>
+      needsConfirm(context) ??
+      (context.episodeId === null
+        ? '这部作品还没有集'
+        : context.progress?.shots.length === 0
+          ? '这一集还没有镜头'
+          : null),
+    mark: () => null,
   },
 ];

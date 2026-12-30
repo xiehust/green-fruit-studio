@@ -17,44 +17,49 @@ export interface Cue extends TimeSpan {
 }
 
 /**
- * 一集里全部要放的声音，按先后。放视频自己的声音的那一截，里面的配音就不放。clips 是同一份清单合好的画面：
+ * 一集里全部要放的声音，按先后。视频里就是我们的配音的那一截，配音不另外放。clips 是同一份清单合好的画面：
  * 接着放的几个镜头，声音也是连着的一段，换镜头时不会断。
  */
 export function cuesOf(shots: readonly TimelineShot[], clips: readonly Clip[]): Cue[] {
   const shotOf = new Map(shots.map((shot) => [shot.shotId, shot]));
   return clips.flatMap(({ key, picture, startMs, endMs, shotIds }): Cue[] => {
     const own = shotIds.flatMap((id) => shotOf.get(id) ?? []);
+    const sound: Cue[] = [];
     if (picture.kind === 'video' && picture.soundId) {
       const lengthMs = picture.toMs - picture.fromMs;
-      return [
-        {
-          key: `${key}:${picture.soundId}`,
-          mediaId: picture.soundId,
-          startMs,
-          endMs: Math.min(endMs, startMs + lengthMs),
-          offsetMs: picture.fromMs,
-          lengthMs,
-          isCut: true,
-          shotIds,
-          lineIds: own.flatMap(({ lines }) => lines.map(({ lineId }) => lineId)),
-        },
-      ];
+      sound.push({
+        key: `${key}:${picture.soundId}`,
+        mediaId: picture.soundId,
+        startMs,
+        endMs: Math.min(endMs, startMs + lengthMs),
+        offsetMs: picture.fromMs,
+        lengthMs,
+        isCut: true,
+        shotIds,
+        lineIds: own.flatMap(({ voice, lines }) =>
+          voice === 'video' ? lines.map(({ lineId }) => lineId) : [],
+        ),
+      });
     }
-    return own.flatMap(({ shotId, lines }) =>
-      lines.flatMap(({ lineId, speech, startMs: from, endMs: to }) =>
-        speech
-          ? {
-              key: lineId,
-              mediaId: speech.mediaId,
-              startMs: from,
-              endMs: to,
-              offsetMs: 0,
-              lengthMs: null,
-              isCut: false,
-              shotIds: [shotId],
-              lineIds: [lineId],
-            }
-          : [],
+    // 视频里已经是这些话的，不再念一遍。只是要它的环境声的，配音照样放。
+    const spoken = own.filter(({ voice }) => sound.length === 0 || voice !== 'video');
+    return sound.concat(
+      spoken.flatMap(({ shotId, lines }) =>
+        lines.flatMap(({ lineId, speech, startMs: from, endMs: to }) =>
+          speech
+            ? {
+                key: lineId,
+                mediaId: speech.mediaId,
+                startMs: from,
+                endMs: to,
+                offsetMs: 0,
+                lengthMs: null,
+                isCut: false,
+                shotIds: [shotId],
+                lineIds: [lineId],
+              }
+            : [],
+        ),
       ),
     );
   });
