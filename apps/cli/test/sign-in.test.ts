@@ -113,6 +113,16 @@ test.concurrent('原来就要登录的不悄悄改变；有几个账号时写明
   expect(await gfsOk(home.root, ['status']).catch((error) => String(error))).toContain(
     '没有在运行',
   );
+  expect(off).not.toContain('不是你平时用的话');
+  // 选了要登录，对不上就停下，不能当作做成了。
+  const mismatched = await gfs(home.root, ['setup', '--with-login']);
+  expect([mismatched.code, mismatched.output]).toEqual([
+    1,
+    expect.stringContaining(
+      '--with-login 没有起作用，什么都没有改。要改成要登录，执行：gfs login on',
+    ),
+  ]);
+  expect(readSettings(home).signIn).toBe(false);
   await gfsOk(home.root, ['start']);
   // 原来登录着的网页接着用，不会被当成别人。
   expect((await owner.send('GET', '/api/session')).json()).toMatchObject({
@@ -123,6 +133,17 @@ test.concurrent('原来就要登录的不悄悄改变；有几个账号时写明
     { username: 'owner' },
     { username: 'helper' },
   ]);
+  // 手工改了设置，正在运行的还没有变：照实说，再执行一次真的改过来。
+  saveSettings(home, { ...readSettings(home), signIn: true });
+  expect(await gfsOk(home.root, ['status'])).toContain(
+    '正在运行的网页不用登录，但是设置里写的是要登录，重新启动才变',
+  );
+  expect(await gfsOk(home.root, ['login'])).toContain('正在运行的网页不用登录');
+  expect(await gfsOk(home.root, ['login', 'on'])).toContain('改好了，网页现在要登录');
+  expect(await readWorks(home)).toBe(401);
+  // 又多了一个管理员：写明怎样换成平时用的那个。
+  await query(home, "update users set role = 'admin' where username = 'helper'");
+  expect(await gfsOk(home.root, ['login', 'off', '--yes'])).toContain('owner 不是你平时用的话');
   // 设了密码也说清楚现在用不上。
   const said = await gfsOk(home.root, ['password', 'helper'], { input: `${PASSWORD}\n` });
   expect(said).toContain('现在网页不用登录');

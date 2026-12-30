@@ -22,8 +22,18 @@ export function isFromOwnPage(
   return isOwnHost(host) && origin === `http://${host}`;
 }
 
-/** 反向代理和“把本机的网页开给别人”的工具会加的。SSH 转发不加。 */
-const FORWARDED = ['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto'];
+/**
+ * 反向代理和“把本机的网页开给别人”的工具会加的。SSH 转发不加。有的代理什么都不加，这里认不出来，所以说明里写着不要
+ * 这样开给别人。
+ */
+const FORWARDED = [
+  'forwarded',
+  'via',
+  'x-forwarded-for',
+  'x-forwarded-host',
+  'x-forwarded-proto',
+  'x-real-ip',
+];
 
 /**
  * 不用登录时，读和写的每一个请求都先过这里（ADR 0026）。返回为什么不行，可以就返回 null。
@@ -42,7 +52,8 @@ export function whyNotLocal(request: FastifyRequest): string | null {
   }
   if (!isOwnHost(headers.host)) return '打开的地址不对';
   const site = headers['sec-fetch-site'];
-  if (site === 'same-origin' || site === 'none') return null;
+  if (site === 'same-origin') return null;
+  if (site === 'none' && !isPreloadedByOthers(request)) return null;
   if (site !== undefined) return isOpeningPage(request) ? null : FROM_OTHER_SITE;
   // 没有这一项的不是浏览器，或者是很旧的浏览器。旧的浏览器说得出从哪里来时照样核对；它不说的，跨站时
   // 也读不到内容，因为这里从不允许别的网站读。
@@ -51,6 +62,15 @@ export function whyNotLocal(request: FastifyRequest): string | null {
     ? null
     : FROM_OTHER_SITE;
 }
+
+/**
+ * 别的网站可以让浏览器先把这里的内容读好（speculation rules），那时写的也是 none，和人自己输入网址一样。对方看不到
+ * 读到了什么，但不能让它想读就读。预加载的写着 Sec-Purpose，从别处来的写着 Referer。
+ */
+const isPreloadedByOthers = ({ headers }: FastifyRequest): boolean =>
+  headers['sec-purpose'] !== undefined ||
+  (headers.referer !== undefined && originOf(headers.referer) !== `http://${headers.host}`);
+
 const FROM_OTHER_SITE = '这个请求是从别的网站发来的，没有执行';
 
 /** 从别处点链接打开网页，不是读接口，也不是嵌在别的网页里。 */

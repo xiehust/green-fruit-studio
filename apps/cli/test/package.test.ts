@@ -30,6 +30,7 @@ import { PASSWORD } from '../../../test/support/password.ts';
 import { freePort } from '../../../test/support/ports.ts';
 import { homeAt } from '../src/home.ts';
 import type { Latest } from '../src/releases.ts';
+import { readSettings, saveSettings } from '../src/settings.ts';
 import tools from '../src/tools.json' with { type: 'json' };
 import { currentPlatform } from '../src/tools.ts';
 
@@ -171,7 +172,30 @@ test.concurrent('离线装好，路径里有空格和中文；用自带的程序
   // 装好之后再执行一次：什么都不改。
   const again = await install(user, [...args, '--with-login'], { bin });
   expect([again.code, again.output]).toEqual([0, expect.stringContaining('已经装好了')]);
-  expect(again.output).toContain('要不要登录照旧不变');
+
+  // 不用登录的，再装时选了要登录：停下说明，不当作做成了。装到一半断掉、还没有 gfs 的也一样。
+  saveSettings(home, { ...readSettings(home), signIn: false });
+  const refused = await install(user, [...args, '--with-login'], { bin });
+  expect([refused.code, refused.output]).toEqual([
+    1,
+    expect.stringMatching(
+      /--with-login 没有起作用，什么都没有改。要改成要登录，执行：\n.*gfs" login on/,
+    ),
+  ]);
+  await rename(join(home.programs, 'current'), join(home.root, 'aside'));
+  const half = await install(user, [...args, '--with-login'], { bin });
+  expect([half.code, half.output]).toEqual([
+    1,
+    expect.stringContaining('先去掉 --with-login 再执行一次，装好之后，要改成要登录'),
+  ]);
+  // 上次选了要登录、这次忘了写：前面说的和后面做的一样。
+  saveSettings(home, { ...readSettings(home), signIn: true });
+  const forgotten = await install(user, args, { bin });
+  expect([forgotten.code, forgotten.output]).toEqual([
+    0,
+    expect.stringContaining('打开网页要登录，最后请你设用户名和密码'),
+  ]);
+  expect(forgotten.output).not.toContain('不用登录');
 });
 
 test.concurrent('包里有许可证和迁移，没有测试、密钥和打包的人的名字', async () => {

@@ -44,6 +44,24 @@ test('打开就能用：没有登录页、退出和成员，做的都存得下',
   expect(await page.context().cookies()).toEqual([]);
 });
 
+test('命令行里改成不用登录之前就开着的网页，点“退出”之后也变成不用登录的样子', async ({ page }) => {
+  await page.route(
+    '**/api/session',
+    async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...(await response.json()), needsSignIn: true } });
+    },
+    { times: 1 },
+  );
+  await page.goto('/');
+  const rail = page.getByRole('navigation', { name: '主导航' });
+  await rail.getByRole('button', { name: /^账号/ }).click();
+  await page.getByRole('menuitem', { name: '退出' }).click();
+  await expect(rail.getByRole('link', { name: '关于' })).toBeVisible();
+  await expect(rail.getByRole('button', { name: /^账号/ })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: '作品', exact: true })).toBeVisible();
+});
+
 /** 别的网站的网页，放在这台电脑的另一个端口上。 */
 async function serveEvilPage() {
   const server = createServer((_request, response) =>

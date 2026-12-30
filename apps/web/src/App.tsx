@@ -96,7 +96,9 @@ function Studio({ signedIn, onSignedOut }: { signedIn: SignedIn; onSignedOut: ()
       await api('DELETE', '/api/session');
     } catch (error) {
       if (!(error instanceof ApiFailure)) throw error;
-      if (error.code !== 'not_signed_in') return notify(`退出失败：${error.message}`, 'bad');
+      // 刚在命令行里改成了不用登录的，没有“退出”这一项了，重新读一次就好。
+      const isGone = error.code === 'not_signed_in' || error.code === 'not_found';
+      if (!isGone) return notify(`退出失败：${error.message}`, 'bad');
     }
     onSignedOut();
   }

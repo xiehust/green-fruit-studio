@@ -74,6 +74,24 @@ const FOREIGN: Record<string, { headers: Record<string, string>; ip?: string }> 
   很旧的浏览器只说来源: { headers: { host, origin: 'http://127.0.0.1:3000' } },
   很旧的浏览器只说从哪页来: { headers: { host, referer: 'https://evil.example/page' } },
   不肯说来源的页面: { headers: { host, origin: 'null' } },
+  别的网站让浏览器先读好: {
+    headers: {
+      host,
+      'sec-fetch-site': 'none',
+      'sec-fetch-mode': 'navigate',
+      'sec-purpose': 'prefetch',
+    },
+  },
+  '别的网站让浏览器先读好，只看得出从哪页来': {
+    headers: {
+      host,
+      'sec-fetch-site': 'none',
+      'sec-fetch-mode': 'navigate',
+      referer: 'https://evil.example/',
+    },
+  },
+  反向代理只写了对方的地址: { headers: { ...OWN, origin: ORIGIN, 'x-real-ip': '10.0.0.8' } },
+  反向代理只写了自己: { headers: { ...OWN, origin: ORIGIN, via: '1.1 proxy' } },
   经过反向代理: { headers: { ...OWN, origin: ORIGIN, 'x-forwarded-for': '10.0.0.8' } },
   经过把网页开给别人的工具: { headers: { ...OWN, 'x-forwarded-host': 'someone.example' } },
   别的机器连过来: { headers: { ...OWN, origin: ORIGIN }, ip: '192.168.1.9' },
@@ -114,6 +132,19 @@ test('从别处点链接过来，只能打开网页，读不到接口和图片',
   for (const { route, method, url } of routesOf(studio)) {
     const { statusCode } = await studio.app.inject({ method, url, headers });
     expect([route, statusCode]).toEqual([route, route === 'GET /*' ? 200 : 403]);
+  }
+});
+
+test('浏览器替人先打开网页可以，自己的页面这时发的请求也可以', async () => {
+  const page = { host, 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' };
+  const ahead = { 'sec-purpose': 'prefetch;prerender' };
+  const works = { ...OWN, ...ahead };
+  for (const [url, headers] of [
+    ['/support.ts', { ...page, ...ahead, 'sec-fetch-site': 'none' }],
+    ['/api/works', works],
+  ] as const) {
+    const { statusCode } = await studio.app.inject({ url, headers });
+    expect([url, statusCode]).toEqual([url, 200]);
   }
 });
 

@@ -406,8 +406,15 @@ if [ -L "$home/programs/current" ]; then
     gfs=''
   fi
 fi
+# 装过的、装到一半断掉的，要不要登录都已经定了。
+[ -L "$home/programs/current" ] || ! grep -q '"signIn": true' "$home/data/settings.json" 2>/dev/null || with_login=1
+if [ -n "$with_login" ] && grep -q '"signIn": false' "$home/data/settings.json" 2>/dev/null; then
+  first=''
+  [ -L "$home/programs/current" ] || first='先去掉 --with-login 再执行一次，装好之后，'
+  stop "这里已经装过，网页不用登录，--with-login 没有起作用，什么都没有改。${first}要改成要登录，执行：
+\"$home/bin/gfs\" login on"
+fi
 if [ -L "$home/programs/current" ] && [ -n "$gfs" ]; then
-  [ -z "$with_login" ] || say "已经装过了，要不要登录照旧不变。要改成要登录，执行：\"$gfs\" login on"
   if [ -n "$from_backup" ]; then
     set -- restore "$from_backup"
     [ -z "$yes" ] || set -- "$@" --yes
@@ -490,7 +497,7 @@ if [ -n "$from_docker" ]; then
 elif [ -z "$from_backup" ]; then
   say ''
   if [ -n "$with_login" ]; then
-    say '打开网页要登录，最后请你设用户名和密码。'
+    say '打开网页要登录，最后请你设用户名和密码。上次已经设好的不再问。'
   else
     say '打开网页不用登录：这台电脑上能运行程序的人和 agent，都能用它、都能批准花钱。'
     say '几个人共用的电脑，请选要登录：按 n 停下，在刚才那一条的最后加上 --with-login，再执行一次。'

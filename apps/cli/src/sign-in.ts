@@ -3,21 +3,32 @@ import { join } from 'node:path';
 import { hasPassword, readOwner, resetPassword } from '@green-fruit/api/accounts';
 import { askNewPassword, withDatabase } from './accounts.ts';
 import { type Home, withData } from './home.ts';
+import { isStudioLocked } from './lock.ts';
 import { Problem } from './problem.ts';
 import { currentVersion, isPackaged, thisProgram } from './programs.ts';
 import { needsSignIn, readSettings, saveSettings } from './settings.ts';
 import { type OnWait, whileStopped } from './start.ts';
-import type { State } from './state.ts';
+import { readState, type State } from './state.ts';
 
 /** 不用登录时，谁能用、谁能花钱。安装时和改的时候都要说。 */
 export const WHO_CAN_USE =
   '这台电脑上能运行程序的人和 agent，都能用它、都能批准花钱。几个人共用的电脑，请选要登录';
 
+/** 正在运行的那一个和设置里写的不一样，多半是手工改了设置文件。 */
+function runningOtherwise(home: Home): boolean {
+  if (!isStudioLocked(home)) return false;
+  const signIn = readState(home)?.signIn;
+  return signIn !== undefined && signIn !== needsSignIn(home);
+}
+const wordOf = (signIn: boolean) => (signIn ? '要登录' : '不用登录');
+
 /** 现在是哪种，怎样改。 */
 export const describeSignIn = (home: Home): string =>
-  needsSignIn(home)
-    ? '网页要登录。只有你自己用这台电脑的，可以改成不用登录：gfs login off'
-    : `网页不用登录：${WHO_CAN_USE}：gfs login on`;
+  runningOtherwise(home)
+    ? `正在运行的网页${wordOf(!needsSignIn(home))}，但是设置里写的是${wordOf(needsSignIn(home))}，重新启动才变：先 gfs stop，再 gfs start`
+    : needsSignIn(home)
+      ? '网页要登录。只有你自己用这台电脑的，可以改成不用登录：gfs login off'
+      : `网页不用登录：${WHO_CAN_USE}：gfs login on`;
 
 interface SwitchOptions {
   confirm(question: string): Promise<boolean>;
@@ -27,14 +38,14 @@ interface SwitchOptions {
 
 /**
  * 改成要登录，或者不用登录。用的一直是同一个账号，作品和记录不变。原来在运行的会停一下再启动。本来就是这样的
- * 返回 null。
+ * 返回 null；设置已经是了、正在运行的还不是，照样重新启动。
  */
 export async function switchSignIn(
   home: Home,
   signIn: boolean,
   { confirm, say = console.log, onWait }: SwitchOptions,
 ): Promise<{ state: State | null } | null> {
-  if (needsSignIn(home) === signIn) {
+  if (needsSignIn(home) === signIn && !runningOtherwise(home)) {
     // 本来没有选过的，这就算选了，以后更新不再说可以改。
     saveSettings(home, { ...readSettings(home), signIn });
     return null;
@@ -45,7 +56,7 @@ export async function switchSignIn(
     });
     const others = await db
       .selectFrom('users')
-      .select('username')
+      .select(['username', 'role'])
       .where('id', '!=', owner.id)
       .where('disabled_at', 'is', null)
       .orderBy('created_at')
@@ -66,6 +77,11 @@ export async function switchSignIn(
         ...(others.length > 0
           ? [
               `别的账号（${others.map(({ username }) => username).join('、')}）留着，改回要登录才能再用`,
+            ]
+          : []),
+        ...(others.some(({ role }) => role === 'admin')
+          ? [
+              `${owner.username} 不是你平时用的话，先不要改：用平时的账号登录，在“成员”里停用它，再执行 gfs login off，就都算是你平时用的那个`,
             ]
           : []),
         `${WHO_CAN_USE}。`,
