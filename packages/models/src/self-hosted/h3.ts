@@ -10,8 +10,9 @@ import { type Weights, weightsOf } from './weights.ts';
 
 const SIZES: Record<AspectRatio, string> = { '16:9': '1344x768', '9:16': '768x1344' };
 
+/** 接在中文后面写。 */
 const NAMES: Record<Weights, string> = {
-  fast: 'FastH3（草稿）',
+  fast: ' FastH3（草稿）',
   full: '原版 H3（定稿）',
 };
 const CHOICES: Record<Weights, string> = {
@@ -29,7 +30,7 @@ export function describeMismatch(wanted: Weights, names: readonly string[]): str
   const found = weightsOf(names);
   if (found === null || found === wanted) return null;
   if (found === 'image' || found === 'other') return WRONG[found];
-  return `机器上现在是 ${NAMES[found]}，这里选的是“${CHOICES[wanted]}”。请改选“${CHOICES[found]}”，或者在机器上换成 ${NAMES[wanted]}`;
+  return `机器上现在是${NAMES[found]}，这里选的是“${CHOICES[wanted]}”。请改选“${CHOICES[found]}”，或者在机器上换成${NAMES[wanted]}`;
 }
 
 const judge: VideoKit['judge'] = (names) => {
@@ -42,7 +43,7 @@ const judge: VideoKit['judge'] = (names) => {
       message: `能连上，但从名称看不出是哪一种权重。生成时按机器上实际的选：FastH3 选“${CHOICES.fast}”，原版选“${CHOICES.full}”`,
     };
   }
-  return { ok: true, message: `能连上，机器上是 ${NAMES[found]}，生成时选“${CHOICES[found]}”` };
+  return { ok: true, message: `能连上，机器上是${NAMES[found]}，生成时选“${CHOICES[found]}”` };
 };
 
 const kit = (weights: Weights): VideoKit => ({

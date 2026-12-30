@@ -179,7 +179,7 @@ test.each([
 
 test('机器上的和选的对不上时说清该选哪个；认不出来的不拦', () => {
   expect(describeMismatch('full', ['FastVideo/FastH3'])).toBe(
-    '机器上现在是 FastH3（草稿），这里选的是“自部署 H3（定稿）”。请改选“自部署 H3（草稿）”，或者在机器上换成 原版 H3（定稿）',
+    '机器上现在是 FastH3（草稿），这里选的是“自部署 H3（定稿）”。请改选“自部署 H3（草稿）”，或者在机器上换成原版 H3（定稿）',
   );
   expect(describeMismatch('full', ['MiniMaxAI/MiniMax-H3'])).toBeNull();
   expect(describeMismatch('fast', ['/data/weights'])).toBeNull();

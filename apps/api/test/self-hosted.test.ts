@@ -4,7 +4,7 @@ import type {
   VideoModelOption,
   VideoProviderTest,
 } from '@green-fruit/shared';
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, onTestFinished, test } from 'vitest';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { type Omni, startOmni, webPage } from '../../../test/support/vllm-omni.ts';
 import { change, settingsClient } from './support.ts';
@@ -105,6 +105,31 @@ test('只能有一个；要填地址；不能改成别的接口', async () => {
   // 没有密钥，换端口不用重新填什么。
   const moved = await patch({ baseUrl: 'http://127.0.0.1:8001' });
   expect(moved.json()).toMatchObject({ baseUrl: 'http://127.0.0.1:8001', version: 2 });
+});
+
+test('H3：有自己的地址，两种权重一起列出来；提交之前就能看出机器上是另一种', async () => {
+  const h3 = await startOmni({ serves: 'h3' });
+  onTestFinished(() => h3.stop());
+  const list = async () =>
+    (await me.send('GET', '/api/video-models')).json<VideoModelOption[]>().map(({ id }) => id);
+  await add();
+  expect(await list()).not.toContain('self-hosted-h3');
+  await add({ name: 'H3', protocol: 'self_hosted_h3', baseUrl: `${h3.url}/v1` });
+  expect((await list()).slice(-3)).toEqual([
+    ...['self-hosted-magi-2', 'self-hosted-fasth3', 'self-hosted-h3'],
+  ]);
+  const read = async (model: string) =>
+    (await me.send('GET', `/api/video-models/self-hosted/status?model=${model}`)).json();
+  expect(await read('self-hosted-fasth3')).toEqual({ problem: null, waits: false });
+  expect(await read('self-hosted-h3')).toEqual({
+    problem: expect.stringContaining('请改选“自部署 H3（草稿）”'),
+    waits: false,
+  });
+  // 只问自己的那一台，另一台关着也不影响。
+  h3.state.isGone = true;
+  expect(await read('self-hosted-h3')).toMatchObject({ waits: true });
+  expect(await read('self-hosted-magi-2')).toEqual({ problem: null, waits: false });
+  expect((await read('magi-2')).message).toContain('不是自己部署的模型');
 });
 
 test('测试连接：分清连不上、不是 MAGI-2；不生成', async () => {
