@@ -58,6 +58,7 @@
 - **启动名称对不上**：文档写 `Magi2VideoPipeline`，但 `vllm/vllm-omni:magi-2`（12 月 28 日的镜像）里叫 `Magi2BasePipeline`，照文档启动会报 `not found in diffusion model registry`。`boot-b200.sh` 会自己从镜像里查。12 月 29 日的 nightly 已改成新名称，没有实际启动过。镜像按摘要固定，换镜像后要重新跑一遍验证。
 - **区域要先开通**：ap-south-2 默认关闭。没开通时，所有请求都报凭证无效，看起来像登录过期。
 - **机型只在部分可用区有**：脚本会自己找一个，但只试这一个；那里没有空闲的机器就报错退出，过一会儿再试。
+- **镜像可能还是解压在系统盘**：Docker 实际解压在 containerd 的目录里，只改 `data-root` 不够，做法见 [`deploy/minimax-h3/boot.sh`](../minimax-h3/boot.sh)。这里的脚本还没有改，下次开 B200 时再验证。
 - **机器上没有 ffmpeg**：素材在本机处理好再传。
 - **Spot 会被收回**：通常提前 2 分钟通知。机器一没，未完成和没下载的任务都没了，旧任务编号也查不到。
 
