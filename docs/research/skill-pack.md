@@ -87,6 +87,8 @@ codex  plugin marketplace add <所有者>/<发布仓库> && codex  plugin add   
 
 ## 在 Mac 上检查
 
+> 这是小试时的做法，没有在 Mac 上跑过。现在检查的是真的安装包，见[发布一版](../releasing.md#在真的-mac-上检查)。
+
 主人在自己的 Mac 上执行：
 
 ```sh

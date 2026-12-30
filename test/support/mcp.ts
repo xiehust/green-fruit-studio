@@ -8,7 +8,11 @@ import { readResult } from './agent-result.ts';
 const MAIN = resolve(import.meta.dirname, '../../apps/cli/src/main.ts');
 
 /** 像 Claude Code 一样启动 gfs mcp，经过标准输入输出说话。 */
-export async function startMcp(root: string, client = 'claude-code') {
+export async function startMcp(
+  root: string,
+  client = 'claude-code',
+  protocolVersion = '2025-06-18',
+) {
   const child = spawn(process.execPath, [MAIN, 'mcp'], {
     env: { PATH: process.env.PATH, HOME: process.env.HOME, GREEN_FRUIT_HOME: root },
     stdio: ['pipe', 'pipe', 'inherit'],
@@ -19,7 +23,13 @@ export async function startMcp(root: string, client = 'claude-code') {
   createInterface({ input: child.stdout }).on('line', (line) => {
     const message = JSON.parse(line);
     if (message.id === undefined) notifications.push(message.method);
-    else waiting.get(message.id)?.(message);
+    else {
+      const answer = waiting.get(message.id);
+      // 一问只能有一答。
+      if (!answer) throw new Error(`多出来的回答：${line}`);
+      waiting.delete(message.id);
+      answer(message);
+    }
   });
   let lastId = 0;
   const write = (message: object) =>
@@ -38,7 +48,7 @@ export async function startMcp(root: string, client = 'claude-code') {
     return result as T;
   }
   const hello = await send<{ instructions: string; protocolVersion: string }>('initialize', {
-    protocolVersion: '2025-06-18',
+    protocolVersion,
     capabilities: {},
     clientInfo: { name: client, version: '2.0.0' },
   });
