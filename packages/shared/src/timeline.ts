@@ -10,6 +10,8 @@ import type { AspectRatio } from './works.ts';
  * 2. 台词从镜头开头依次排开，前后和两句之间留的空隙见 speech-timing.ts。没有配音的按字数估计。
  * 3. 视频比镜头长时，裁掉后面的；比镜头短时，停在最后一帧，不放慢，也不重复播放。
  * 4. 几个镜头合成一段生成的，各用同一个视频里自己的那一截，从哪里到哪里按生成时的时长算。
+ * 5. 视频里就是我们那几段录音时，放视频自己的声音，台词的时间也以视频里实际的为准：模型会整体推迟，停顿也会变，
+ *    嘴是跟着它动的。对不上的，照第 2 条放我们自己的配音。
  */
 
 /** 时长最多一位小数，和镜头的时长一样。 */
@@ -41,17 +43,29 @@ export interface ShotTiming extends TimeSpan {
   extendedMs: number;
 }
 
-/** 把一集的镜头首尾相接，台词念不完的镜头延长。 */
+/** 把一集的镜头首尾相接，台词念不完的镜头延长。spoken 是台词在视频里实际的时间，有它就不按配音的长短排。 */
 export function layOutShots(
-  shots: readonly { durationMs: number; lines: readonly { durationMs: number }[] }[],
+  shots: readonly {
+    durationMs: number;
+    lines: readonly { durationMs: number }[];
+    spoken?: SpokenShot | undefined;
+  }[],
 ): ShotTiming[] {
   let next = 0;
   return shots.map((shot) => {
     const startMs = next;
-    const { lines, neededMs } = layOutLines(
-      startMs,
-      shot.lines.map((line) => line.durationMs),
-    );
+    const { lines, neededMs } = shot.spoken
+      ? {
+          lines: shot.spoken.lines.map((line) => ({
+            startMs: startMs + line.startMs,
+            endMs: startMs + line.endMs,
+          })),
+          neededMs: shot.spoken.neededMs,
+        }
+      : layOutLines(
+          startMs,
+          shot.lines.map((line) => line.durationMs),
+        );
     const extendedMs = Math.max(0, Math.ceil(neededMs / STEP_MS) * STEP_MS - shot.durationMs);
     next = startMs + shot.durationMs + extendedMs;
     return { startMs, endMs: next, lines, extendedMs };
@@ -85,6 +99,134 @@ export function cutOf(
   return toMs > fromMs ? { fromMs, toMs } : null;
 }
 
+/** 一句台词的录音在视频里实际几时开口、几时说完，由后台在视频做好之后比出来。时间从视频的开头算起。 */
+export interface HeardLine extends TimeSpan {
+  lineId: string;
+  /** 比的是哪一段录音。生成时还没有录音的为 null。 */
+  mediaId: string | null;
+  /** 有多像，0 到 1。 */
+  alike: number;
+  /** 录音里连着最长有多久在视频里找不到。 */
+  missedMs: number;
+}
+/** 像到这个程度，才当作视频里就是那段录音。原样留下的在 0.8 以上，模型重新念的在 0.5 以下。 */
+export const ALIKE_ENOUGH = 0.65;
+/** 缺了这么久，就是话没有说完，或者有一截换成了别人念的。更短的分不清，可能只是杂音盖住了。 */
+export const MISSED_TOO_MUCH_MS = 500;
+/** 缺了一截、但其余的像到这个程度，说得出是没有说完；再低就是整句都对不上。 */
+const PARTLY_ALIKE = 0.4;
+/** 录音之外，另外的声音有这么久才提醒。 */
+export const EXTRA_SOUND_MS = 500;
+
+/** 这句录音在视频里怎么样：完整、只有一部分，还是不是它。 */
+export function heardAs({ alike, missedMs }: HeardLine): 'whole' | 'partial' | 'different' {
+  if (alike >= PARTLY_ALIKE && missedMs >= MISSED_TOO_MUCH_MS) return 'partial';
+  return alike >= ALIKE_ENOUGH ? 'whole' : 'different';
+}
+
+/** 一个镜头的声音用哪里的，以及为什么。 */
+export type TimelineVoice =
+  /** 视频自己的声音，它就是我们的录音，和嘴对得上。 */
+  | 'video'
+  /** 我们自己的配音，没有口型的问题：没有台词、没有视频，或者画面是模拟的。 */
+  | 'files'
+  /** 视频刚做好，还没有比过，先用我们自己的配音。下面两种也用它，口型可能对不上。 */
+  | 'checking'
+  /** 视频里的声音不像我们的录音，例如模型自己重新念的。 */
+  | 'unmatched'
+  /** 视频里有一句没有说完：到结尾被切掉了，或者后面换成了别人念的。 */
+  | 'partial'
+  /** 没有比成，例如录音找不到了。不知道对不对得上。 */
+  | 'unknown'
+  /** 视频里是以前的录音，之后台词或配音又换过。 */
+  | 'changed'
+  /** 一句话说过了换镜头的地方，而镜头又改长了，接不上。 */
+  | 'recut';
+
+/** 一个镜头的台词在视频里实际的时间，从这个镜头在视频里的那一截算起。 */
+export interface SpokenShot {
+  lines: TimeSpan[];
+  /** 镜头至少要放多久，才不会切掉说到一半的话。 */
+  neededMs: number;
+}
+
+/** 量出来的开口和说完会差一点，前后两句重叠这么多以内的不管。 */
+const OVERLAP_MS = 100;
+
+/**
+ * 一段的声音用哪里的。整段一起决定：几个镜头用同一个视频，声音是连着的，不能有的用有的不用。
+ *
+ * video.shots 是生成时的镜头和时长，heard 是比出来的，还没有比时为 null。shots 是这一段现在的镜头，
+ * 每句台词写现在用哪一段配音。voice 是 video 时，spoken 按镜头的编号给出台词的时间。
+ */
+export function voiceOf(
+  video: {
+    durationMs: number;
+    simulated: boolean;
+    shots: readonly { id: string; durationMs: number }[];
+    heard: readonly HeardLine[] | null;
+    /** 没有比成的原因。比成时为空。 */
+    problem: string;
+  } | null,
+  shots: readonly {
+    id: string;
+    durationMs: number;
+    lines: readonly { id: string; mediaId: string | null; offscreen: boolean }[];
+  }[],
+): { voice: TimelineVoice; spoken: ReadonlyMap<string, SpokenShot> } {
+  const lines = shots.flatMap((shot, index) => shot.lines.map((line) => ({ ...line, index })));
+  // 都是画外音时没有嘴，不用说口型对不对得上。
+  const hasLips = lines.some(({ offscreen }) => !offscreen);
+  const without = (voice: TimelineVoice) => ({
+    voice: hasLips ? voice : ('files' as const),
+    spoken: new Map<string, SpokenShot>(),
+  });
+  if (!video || video.simulated || lines.length === 0) return without('files');
+  const { heard, problem } = video;
+  if (!heard) return without('checking');
+  if (problem) return without('unknown');
+  const found = heard.map(heardAs);
+  if (found.includes('different')) return without('unmatched');
+  if (found.includes('partial')) return without('partial');
+  // 后一句要在前一句说完之后。落在前一句中间的，是碰巧有一点像。
+  const isInOrder = heard.every(
+    ({ startMs, endMs }, index) =>
+      endMs > startMs && startMs >= (heard[index - 1]?.endMs ?? 0) - OVERLAP_MS,
+  );
+  if (!isInOrder) return without('unmatched');
+  const isSame =
+    video.shots.length === shots.length &&
+    video.shots.every(({ id }, index) => id === shots[index]?.id) &&
+    heard.length === lines.length &&
+    heard.every(
+      ({ lineId, mediaId }, index) =>
+        lineId === lines[index]?.id && mediaId === lines[index]?.mediaId,
+    );
+  if (!isSame) return without('changed');
+
+  const spoken = new Map<string, SpokenShot>();
+  let fromMs = 0;
+  for (const [index, shot] of shots.entries()) {
+    const isLast = index === shots.length - 1;
+    const lengthMs = isLast ? Number.POSITIVE_INFINITY : (video.shots[index]?.durationMs ?? 0);
+    const toMs = fromMs + lengthMs;
+    // 有一句话跨过了换镜头的地方。这时前后两截要正好接着放，中间停一下，话就断了。
+    const isCrossed = heard.some(({ startMs, endMs }, at) =>
+      (lines[at]?.index ?? 0) <= index ? endMs > toMs : startMs < toMs,
+    );
+    if (isCrossed && shot.durationMs > lengthMs) return without('recut');
+    const own = heard.filter((_, at) => lines[at]?.index === index);
+    const endMs = Math.max(0, ...own.map((line) => line.endMs + SPEECH_TAIL_MS - fromMs));
+    const start = fromMs;
+    spoken.set(shot.id, {
+      lines: own.map((line) => ({ startMs: line.startMs - start, endMs: line.endMs - start })),
+      neededMs: isCrossed ? lengthMs : Math.min(lengthMs, endMs),
+    });
+    fromMs = toMs;
+  }
+  return { voice: 'video', spoken };
+}
+
 /** 预演里一个镜头用什么画面。 */
 export type TimelinePicture =
   | ({
@@ -96,6 +238,8 @@ export type TimelinePicture =
       simulated: boolean;
       /** 生成之后内容又改过，还没有人确认。 */
       expired: boolean;
+      /** 放视频自己的声音时，是哪个声音文件，时间和视频一样。为 null 时视频静音。 */
+      soundId: string | null;
     } & Cut)
   /** 还没有视频：地点定稿的图，缓慢推近。 */
   | { kind: 'still'; imageId: string; location: string }
@@ -150,6 +294,10 @@ export interface TimelineShot extends TimeSpan {
   size: ShotSize | null;
   action: string;
   picture: TimelinePicture;
+  /** 放视频自己的声音时，里面除了配音，还有差不多一样响的别的声音。 */
+  hasExtraSound: boolean;
+  /** 是 video 时，放 picture.soundId，台词的 speech 只用来说明是哪一次配音，不再另外放。 */
+  voice: TimelineVoice;
   lines: TimelineLine[];
   /** 为了念完台词，比写好的时长多出多少。 */
   extendedMs: number;

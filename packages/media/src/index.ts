@@ -3,6 +3,7 @@ export {
   convertRecording,
   DURATION_TOLERANCE_MS,
   describeAudioVideo,
+  extractSound,
   inspectAudioVideo,
   mixSpeech,
   type RecordingInfo,
@@ -22,3 +23,4 @@ export {
   type ThumbnailFrame,
 } from './store.ts';
 export { createThumbnails, NoPictureError } from './thumbnail.ts';
+export { type FoundVoices, findVoices, locate, type VoicePlace } from './voice-match.ts';

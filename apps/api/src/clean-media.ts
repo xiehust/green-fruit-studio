@@ -52,6 +52,16 @@ export async function cleanMedia(
         ),
       ),
     )
+    // 从视频里取出来的声音，预演和成片要放。
+    .where(({ not, exists, selectFrom }) =>
+      not(
+        exists(
+          selectFrom('heard_voices as heard')
+            .select('heard.sound_id')
+            .whereRef('heard.sound_id', '=', 'media.id'),
+        ),
+      ),
+    )
     .execute();
   let unused = 0;
   for (const { id } of candidates) {

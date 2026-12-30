@@ -203,6 +203,54 @@ export async function mixSpeech(
   );
 }
 
+/** 只取声音，另存为双声道的 WAV。从视频时间的 0 开始，声音开始得晚的前面补静音，所以两边的时间一样。没有声音时返回 false。 */
+export async function extractSound(
+  video: string,
+  output: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const { tracks } = await readInfo(video);
+  if (!tracks.some(({ type }) => type === 'a')) return false;
+  await runFfmpeg(
+    [
+      ...['-protocol_whitelist', 'file', '-i', video, '-map', '0:a:0', '-map_metadata', '-1'],
+      ...['-af', 'aresample=48000:async=1:first_pts=0', '-ac', '2'],
+      ...['-c:a', 'pcm_s16le', '-fflags', '+bitexact', '-f', 'wav'],
+    ],
+    output,
+    signal,
+  );
+  return true;
+}
+
+/** 读出声音的采样，合成一个声道。用来计算，不是用来听的，所以去掉很低的杂音。 */
+export async function readSamples(
+  path: string,
+  rate: number,
+  signal?: AbortSignal,
+): Promise<Float32Array> {
+  const args = [
+    ...['-hide_banner', '-nostdin', '-v', 'error', '-protocol_whitelist', 'file', '-i', path],
+    ...['-map', '0:a:0', '-af', 'highpass=f=80', '-ac', '1', '-ar', String(rate)],
+    ...['-f', 'f32le', 'pipe:1'],
+  ];
+  const bytes = await new Promise<Buffer>((resolve, reject) => {
+    const options = {
+      timeout: TIMEOUT_MS,
+      maxBuffer: 64 * 1024 * 1024,
+      env: passedEnv(),
+      encoding: 'buffer' as const,
+      ...(signal ? { signal } : {}),
+    };
+    execFile('ffmpeg', args, options, (error, stdout, stderr) => {
+      if (!error) return resolve(stdout);
+      const reason = stderr.toString().trim().slice(-500);
+      reject(new Error(`ffmpeg 失败：${reason}`, { cause: error }));
+    });
+  });
+  return new Float32Array(Uint8Array.from(bytes).buffer, 0, Math.floor(bytes.length / 4));
+}
+
 /** 比这还轻，就几乎听不到。平常说话在 -35 到 -15 之间，没有录上声音的手机录音在 -60 以下。 */
 const QUIET_LUFS = -50;
 
