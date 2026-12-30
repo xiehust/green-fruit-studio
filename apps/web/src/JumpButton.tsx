@@ -6,7 +6,7 @@ import { Button } from './ui/Button.tsx';
 export function JumpButton({ to, children }: { to: string; children: ReactNode }) {
   const jump = useJump();
   return (
-    <Button size="small" onClick={() => jump(to)}>
+    <Button unlocked size="small" onClick={() => jump(to)}>
       {children}
     </Button>
   );

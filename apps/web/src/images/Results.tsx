@@ -171,6 +171,7 @@ export function Results({
               {!job.stall && <ProgressBar label={`${job.text}：${statusOf(job)}`} value={null} />}
               {job.canCancel && (
                 <IconButton
+                  unlocked
                   icon={X}
                   size="small"
                   label={`取消这一${unit}`}

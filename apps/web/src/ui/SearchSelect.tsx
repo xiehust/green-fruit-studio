@@ -2,6 +2,7 @@ import { Combobox as Base } from '@base-ui/react/combobox';
 import { Check, ChevronDown, Search } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { classes } from './classes.ts';
+import { useLocked } from './locked.ts';
 import type { SelectOption } from './Select.tsx';
 
 /** 选项很多时用的下拉：打开就能打字找，停在现在选的那个。用法和 Select 一样。 */
@@ -21,6 +22,7 @@ export function SearchSelect({
   /** 找什么，写在输入框里，例如“找音色”。 */
   searchLabel: string;
 }) {
+  const isLocked = useLocked(false);
   const groups = [...Map.groupBy(options, ({ group = '' }) => group)].map(([name, items]) => ({
     value: name,
     items,
@@ -36,6 +38,7 @@ export function SearchSelect({
           if (next) onChange(next.value);
         }}
         autoHighlight
+        disabled={isLocked}
       >
         <Base.Label className="field-label">{label}</Base.Label>
         <Base.Trigger className={classes('input', 'select', value === '' && 'unset')}>

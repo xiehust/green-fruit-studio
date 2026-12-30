@@ -173,6 +173,16 @@ function findDue(
             eb.and([
               eb('status', '=', 'queued'),
               eb('confirm_reasons', 'is', null),
+              // 归档的作品，还没交出去的先不交，取回来再说。
+              eb.not(
+                eb.exists(
+                  eb
+                    .selectFrom('works')
+                    .select('works.id')
+                    .whereRef('works.id', '=', 'jobs.work_id')
+                    .where('works.archived_at', 'is not', null),
+                ),
+              ),
               // 等着提示词整理好的图片还不能开始。
               eb.or([eb('prompt_job_id', 'is', null), eb('final_input', 'is not', null)]),
             ]),

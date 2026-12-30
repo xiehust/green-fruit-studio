@@ -13,6 +13,7 @@ import {
 } from 'react';
 import { Link, type LinkProps } from 'react-router';
 import { classes } from './classes.ts';
+import { LOCKED_NOTE, type Unlockable, useLocked } from './locked.ts';
 import { usePaidGuard } from './paid.ts';
 import { Tooltip } from './Tooltip.tsx';
 
@@ -110,8 +111,11 @@ export function Button({
   onKeyDown,
   onPointerDown,
   onClick,
-  ...props
-}: Look & ComponentProps<'button'>) {
+  unlocked,
+  ...given
+}: Look & Unlockable & ComponentProps<'button'>) {
+  const isLocked = useLocked(unlocked);
+  const props = isLocked ? { ...given, disabled: true, title: LOCKED_NOTE } : given;
   const element = useRef<HTMLButtonElement>(null);
   const isPaid = variant === 'paid';
   /** 这一下是什么时候按下去的。用读屏软件点的没有按下去这一步，为 null。 */
@@ -153,15 +157,18 @@ export function Button({
   );
 }
 
-/** 样子是按钮的链接，用来去别的页面。 */
+/** 样子是按钮的链接，用来去别的页面。edits：去那里是为了新建或者修改，作品归档之后不显示。 */
 export function ButtonLink({
   variant,
   size,
   icon,
   children,
   className,
+  edits = false,
   ...props
-}: FreeLook & Omit<LinkProps, 'className' | 'children'> & { className?: string }) {
+}: FreeLook & Omit<LinkProps, 'className' | 'children'> & { className?: string; edits?: boolean }) {
+  const isHidden = useLocked(!edits);
+  if (isHidden) return null;
   return (
     <Link {...props} className={classes('button', variant, size, className)}>
       {content({ size, icon, children })}
@@ -176,11 +183,12 @@ export function IconButton({
   variant = 'quiet',
   size,
   className,
-  ...props
-}: Omit<FreeLook, 'children' | 'icon'> & { icon: LucideIcon; label: string } & Omit<
-    ComponentProps<'button'>,
-    'children'
-  >) {
+  unlocked,
+  ...given
+}: Omit<FreeLook, 'children' | 'icon'> &
+  Unlockable & { icon: LucideIcon; label: string } & Omit<ComponentProps<'button'>, 'children'>) {
+  const isLocked = useLocked(unlocked);
+  const props = isLocked ? { ...given, disabled: true } : given;
   return (
     <Tooltip text={label}>
       <button

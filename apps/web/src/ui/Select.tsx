@@ -2,6 +2,7 @@ import { Select as Base } from '@base-ui/react/select';
 import { Check, ChevronDown } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { classes } from './classes.ts';
+import { type Unlockable, useLocked } from './locked.ts';
 
 export interface SelectOption<T extends string> {
   value: T;
@@ -21,7 +22,8 @@ export function Select<T extends string>({
   required = false,
   hideLabel = false,
   className,
-}: {
+  unlocked,
+}: Unlockable & {
   label: string;
   hint?: ReactNode;
   value: T;
@@ -33,12 +35,14 @@ export function Select<T extends string>({
   hideLabel?: boolean;
   className?: string;
 }) {
+  const isLocked = useLocked(unlocked);
   return (
     <div className={classes('field', className)}>
       <Base.Root
         items={options}
         value={value}
         required={required}
+        disabled={isLocked}
         onValueChange={(next) => {
           if (next !== null) onChange(next);
         }}

@@ -137,7 +137,7 @@ export function HeldJobsPanel({
                   <Button variant="paid" icon={Wallet} disabled={busy} onClick={confirm}>
                     花 {formatYuan(confirmCents)}，接着交 {toConfirm.length} 个
                   </Button>
-                  <Button icon={X} disabled={busy} onClick={() => cancel(toConfirm)}>
+                  <Button unlocked icon={X} disabled={busy} onClick={() => cancel(toConfirm)}>
                     都不要了，取消 {toConfirm.length} 个
                   </Button>
                 </div>
@@ -151,7 +151,7 @@ export function HeldJobsPanel({
             <p>做出来也没有镜头能选用，所以充值了也不会交。取消之后，占用的预算就释放。</p>
             <HeldList jobs={deleted} />
             <div className="actions">
-              <Button icon={X} disabled={busy} onClick={() => cancel(deleted)}>
+              <Button unlocked icon={X} disabled={busy} onClick={() => cancel(deleted)}>
                 取消镜头已经删掉的 {deleted.length} 个
               </Button>
               <span className="muted">一共占用 {formatYuan(reservedOf(deleted))}</span>
@@ -167,7 +167,7 @@ export function HeldJobsPanel({
             </p>
             <HeldList jobs={waiting} />
             <div className="actions">
-              <Button icon={X} disabled={busy} onClick={() => cancel(waiting)}>
+              <Button unlocked icon={X} disabled={busy} onClick={() => cancel(waiting)}>
                 取消这 {waiting.length} 个
               </Button>
               <span className="muted">一共占用 {formatYuan(reservedOf(waiting))}</span>

@@ -18,7 +18,14 @@ export function sampleRoutes(app: FastifyInstance, { db }: { db: Kysely<Database
     if (isCreating) throw new ApiError(409, 'not_ready', '示例作品正在建，等一会儿就好');
     isCreating = true;
     try {
-      if (await db.selectFrom('works').select('id').limit(1).executeTakeFirst()) {
+      // 归档的不在首页，混不到一起。
+      const existing = await db
+        .selectFrom('works')
+        .select('id')
+        .where('archived_at', 'is', null)
+        .limit(1)
+        .executeTakeFirst();
+      if (existing) {
         throw new ApiError(409, 'not_ready', '已经有作品了。为了不混在一起，没有建示例作品');
       }
       const { works, filling } = await createSamples(callAs(app, request));

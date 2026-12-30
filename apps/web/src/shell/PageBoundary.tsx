@@ -55,7 +55,7 @@ function Crash({ onRetry }: { onRetry: () => void }) {
         <p>页面出错了。已经保存的内容没有受影响，还没保存的可能已经丢失。</p>
         <p>可以先重试；还是不行的话，刷新网页，或者先去别的页面。</p>
         <div className="actions">
-          <Button size="small" icon={RotateCw} onClick={onRetry}>
+          <Button unlocked size="small" icon={RotateCw} onClick={onRetry}>
             重试
           </Button>
         </div>
@@ -69,7 +69,7 @@ const NotDownloaded = () => (
     <Notice tone="error">
       <p>这一页没有打开。可能是网络断了一下，或者刚刚更新过版本，刷新一般就好。</p>
       <div className="actions">
-        <Button size="small" icon={RotateCw} onClick={() => window.location.reload()}>
+        <Button unlocked size="small" icon={RotateCw} onClick={() => window.location.reload()}>
           刷新
         </Button>
       </div>

@@ -1,3 +1,4 @@
+export { WORK_ARCHIVED, WORK_DELETED, WRITABLE_WHEN_ARCHIVED } from './archive.ts';
 export { CHANGES_CHANNEL, NOT_WATCHED } from './changes.ts';
 export { createDatabase, createPool, postgresConfigFromEnv } from './connection.ts';
 export {

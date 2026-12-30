@@ -30,6 +30,7 @@ function toWork(row: Selectable<WorksTable>): Work {
     saveId: row.save_id,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
+    archivedAt: row.archived_at?.toISOString() ?? null,
   };
 }
 
@@ -44,13 +45,24 @@ export function workRoutes(
   { db, runtime }: { db: Kysely<Database>; runtime: ModelRuntime },
 ) {
   const findWork = async (id: string): Promise<Work> => {
-    const row = await db.selectFrom('works').selectAll().where('id', '=', id).executeTakeFirst();
+    const row = await db
+      .selectFrom('works')
+      .selectAll()
+      .where('id', '=', id)
+      .where('deleted_at', 'is', null)
+      .executeTakeFirst();
     if (!row) throw new ApiError(404, 'not_found', '没有这部作品');
     return toWork(row);
   };
 
+  /** 没有归档的作品。归档的另外列，见 archive.ts。 */
   app.get('/api/works', async (): Promise<Work[]> => {
-    const rows = await db.selectFrom('works').selectAll().orderBy('updated_at', 'desc').execute();
+    const rows = await db
+      .selectFrom('works')
+      .selectAll()
+      .where('archived_at', 'is', null)
+      .orderBy('updated_at', 'desc')
+      .execute();
     return rows.map(toWork);
   });
 
@@ -65,6 +77,8 @@ export function workRoutes(
         .where('request_id', '=', input.requestId)
         .executeTakeFirst();
     const before = await findExisting();
+    // 没收到回答的那一次又来了，不能把删掉的再建出来。
+    if (before?.deleted_at) throw new ApiError(404, 'not_found', '这部作品已经删掉了');
     if (before) return toWork(before);
     if (input.videoModel) await requireVideoModel(db, runtime, input.videoModel);
     // 没有写明时照整个 studio 的默认。它现在用不了也照样记下，生成时会说明原因，不悄悄换成模拟的。

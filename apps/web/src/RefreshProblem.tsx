@@ -15,7 +15,7 @@ export function RefreshProblem({
     <Notice tone="error">
       <p>没有读到最新内容，下面显示的可能不是最新的：{problem}</p>
       <div className="actions">
-        <Button size="small" icon={RotateCw} onClick={() => void refresh()}>
+        <Button unlocked size="small" icon={RotateCw} onClick={() => void refresh()}>
           重新读取
         </Button>
       </div>

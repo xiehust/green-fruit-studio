@@ -1,4 +1,5 @@
 import { api } from '../api.ts';
+import { useLocked } from '../ui/locked.ts';
 import { useAction } from '../useAction.ts';
 import { useJobs, useShot } from './ShotProvider.tsx';
 
@@ -7,8 +8,11 @@ export function useSelect() {
   const { shot, refresh } = useShot();
   const jobs = useJobs();
   const { run, busy, problem } = useAction();
-  const choose = (jobId: string | null) =>
-    run(jobId ? '选用' : '取消选用', async () => {
+  // 按数字键也会走到这里。
+  const isLocked = useLocked(false);
+  const choose = async (jobId: string | null) => {
+    if (isLocked) return;
+    await run(jobId ? '选用' : '取消选用', async () => {
       try {
         await api('POST', `/api/segments/${shot.segment.id}/selection`, {
           // 带上看到的现在选用的，别处刚换过时不会覆盖。
@@ -18,5 +22,6 @@ export function useSelect() {
         await refresh();
       }
     });
+  };
   return { choose, busy, problem };
 }

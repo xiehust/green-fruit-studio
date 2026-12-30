@@ -203,6 +203,7 @@ function Drafts({
       <MenuHeading>每次重新拆都是新的一份</MenuHeading>
       {breakdowns.map((draft, index) => (
         <MenuItem
+          unlocked
           key={draft.id}
           note={draft.id === currentId ? '现在' : draft.episodeId ? '已确认' : undefined}
           onSelect={() => {

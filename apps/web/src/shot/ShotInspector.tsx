@@ -113,11 +113,11 @@ function Outdated() {
         {unsaved && '你写的还没有保存，可以带到新的分法里接着改。'}
       </p>
       <div className="actions">
-        <Button size="small" icon={RotateCw} onClick={unsaved ? renewWithDraft : renew}>
+        <Button unlocked size="small" icon={RotateCw} onClick={unsaved ? renewWithDraft : renew}>
           {unsaved ? '换成最新的，写的都留着' : '换成最新的'}
         </Button>
         {unsaved && (
-          <Button size="small" onClick={renew}>
+          <Button unlocked size="small" onClick={renew}>
             放弃没保存的，换成最新的
           </Button>
         )}

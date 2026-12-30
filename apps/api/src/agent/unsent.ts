@@ -2,6 +2,7 @@ import type { Database } from '@green-fruit/db';
 import { isFreeJob, transitions } from '@green-fruit/jobs';
 import type { AgentCancellation, AgentUnfinished } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
+import { isNotShelved } from '../archive.ts';
 
 /**
  * agent 提的、还没有做完的真实任务。“让它停下”和收回额度只管以后的：已经提交的照常交、照常扣费，所以要告诉主人
@@ -14,6 +15,8 @@ const readUnfinishedJobs = (db: Kysely<Database>, workId: string | undefined) =>
     .where('agent_activity_id', 'is not', null)
     .where('simulated', '=', false)
     .where('status', 'in', ['queued', 'submitting', 'submitted'])
+    // 归档的作品，还没交出去的不会再交。
+    .where(isNotShelved)
     .$if(workId !== undefined, (query) => query.where('work_id', '=', workId as string))
     .orderBy('id')
     .execute();

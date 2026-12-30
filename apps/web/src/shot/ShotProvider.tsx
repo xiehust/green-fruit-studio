@@ -1,7 +1,6 @@
 import {
   ACTIVE_STATUSES,
   ATTENTION_STATUSES,
-  activityOf,
   type Character,
   isPaused,
   type Job,
@@ -33,6 +32,7 @@ import { type ShotForm, toShotChanges, toShotForm } from '../ShotFields.tsx';
 import { usePlace } from '../shell/place.tsx';
 import { hasJustActed } from '../ui/movement.ts';
 import { useUnsaved } from '../unsaved.tsx';
+import { useActivity } from '../useActivity.ts';
 import { changesInEpisode, changesInWork, changesOf, useKeepFresh } from '../useKeepFresh.ts';
 import { useLatest } from '../useLatest.ts';
 import { usePolling } from '../usePolling.ts';
@@ -469,7 +469,8 @@ function useProduction(loaded: ShotData, saves: Saves) {
   }, [readPreview]);
   useOnChange(String(saves.count), refreshJobs);
   useOnChange([saves.count, takes, unfinished].join(), requote);
-  usePolling(activityOf(all), refreshJobs);
+  const activity = useActivity(all);
+  usePolling(activity, refreshJobs);
   const durationMs = preview.latest?.shots.find(({ id }) => id === loaded.shot.id)?.durationMs;
   const hasPick = useStillMine(
     quote.pick,
@@ -509,7 +510,7 @@ function useProduction(loaded: ShotData, saves: Saves) {
   useKeepFresh(readSettings, changesInWork(place[0], 'settings'), from);
   useKeepFresh(readModels, changesOf('models'), { ...from, onlyChanges: true });
   // 同一集里别的镜头做完了也会说一声，所以只在这个镜头有任务时读；没有的，由左边的列表变了来定。
-  const isWaiting = activityOf(all) !== null;
+  const isWaiting = activity !== null;
   useKeepFresh(readJobs, (change) => isWaiting && changesInEpisode(...place, 'jobs')(change), {
     ...from,
     onlyChanges: true,

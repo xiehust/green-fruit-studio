@@ -61,7 +61,7 @@ export function ShotProcess({
     >
       <header className="canvas-process-header">
         <h3>镜头 {shot.number} 的制作过程</h3>
-        <IconButton icon={X} label="收起制作过程" size="small" onClick={onClose} />
+        <IconButton unlocked icon={X} label="收起制作过程" size="small" onClick={onClose} />
       </header>
       {jobs ? <Steps landscape={landscape} onShowPanel={onShowPanel} /> : <NotRead />}
     </div>
@@ -244,6 +244,7 @@ function Line({
     <li ref={place}>
       {current ? (
         <IconButton
+          unlocked
           icon={isPlaying ? Pause : Play}
           size="small"
           label={`${isPlaying ? '停下' : '播放'}：${text}`}

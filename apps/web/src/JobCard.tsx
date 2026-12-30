@@ -19,7 +19,7 @@ import {
   VIDEO_MODE_LABELS,
 } from '@green-fruit/shared';
 import { Check, RotateCw, X } from 'lucide-react';
-import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { type FormEvent, useContext, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { api } from './api.ts';
 import { formatDeadline } from './generate/ModeCards.tsx';
@@ -32,6 +32,7 @@ import { Badge, type Tone } from './ui/Badge.tsx';
 import { Button } from './ui/Button.tsx';
 import { type Question, useConfirm } from './ui/Dialog.tsx';
 import { TextField } from './ui/Field.tsx';
+import { LockedContext } from './ui/locked.ts';
 import { scrollByPage } from './ui/movement.ts';
 import { Notice } from './ui/Notice.tsx';
 import { ProgressBar } from './ui/Progress.tsx';
@@ -53,6 +54,9 @@ const RESULT_PLACES: Partial<Record<Job['kind'], string>> = {
   speech: '配音',
   image: '出好的图',
 };
+
+const SHELVED =
+  '还没有交出去。作品归档了，先不交；一天之内取回来就接着交，过了一天就取消，都不会多花钱。';
 
 /** 用一句话说明现在在做什么，或者为什么停下、接下来怎么办。 */
 function explain(job: Job, workerRunning: boolean): string {
@@ -165,14 +169,20 @@ function Origin({
   );
 }
 
-/** 一个生成任务：进展、费用、结果，以及需要人做的事。 */
-export function JobCard({
-  job,
-  workerRunning,
-  showShot = false,
-  showResult = true,
-  onChanged,
-}: {
+/**
+ * 一个生成任务：进展、费用、结果，以及需要人做的事。能做的都是取消、结清和收回已经付过钱的，所以作品归档之后照样
+ * 能用。
+ */
+export function JobCard(props: JobCardProps) {
+  const isArchived = useContext(LockedContext);
+  return (
+    <LockedContext value={false}>
+      <Card {...props} isArchived={isArchived} />
+    </LockedContext>
+  );
+}
+
+interface JobCardProps {
   job: Job;
   workerRunning: boolean;
   /** 在作品的总表里，要说明是哪个镜头。 */
@@ -180,7 +190,16 @@ export function JobCard({
   /** 镜头页的结果在候选里看，这里不重复。 */
   showResult?: boolean;
   onChanged: () => Promise<void>;
-}) {
+}
+
+function Card({
+  job,
+  workerRunning,
+  showShot = false,
+  showResult = true,
+  onChanged,
+  isArchived,
+}: JobCardProps & { isArchived: boolean }) {
   const { run, busy, problem } = useAction();
   // 从别处点“有任务等你处理”过来时，直接移到这一个。在标签里的由 ShotProvider 先打开标签。
   const id = `job-${job.id}`;
@@ -218,6 +237,9 @@ export function JobCard({
   /** 由人结束的，不是供应商说失败。 */
   const isStopped = job.stopped && job.status === 'failed';
   const hiccup = isActive && !isPaused && job.problem;
+  /** 作品归档了，还没有交出去的先不交。 */
+  const isShelved = isArchived && job.status === 'queued';
+  const explanation = isShelved ? SHELVED : explain(job, workerRunning);
   const isFinal = job.status === 'submitted' && !job.canCancel && !job.cancelRequested;
 
   return (
@@ -257,6 +279,7 @@ export function JobCard({
         <span className="muted job-time">{new Date(job.createdAt).toLocaleString('zh-CN')}</span>
       </header>
       {isActive &&
+        !isShelved &&
         !isPaused &&
         !job.canStopWaiting &&
         !job.stall &&
@@ -269,7 +292,7 @@ export function JobCard({
         {isFinal && '。提交之后不能取消'}
       </p>
       {job.origin && <Origin origin={job.origin} by={job.createdBy} />}
-      {explain(job, workerRunning) && <p>{explain(job, workerRunning)}</p>}
+      {explanation && <p>{explanation}</p>}
       {hiccup && <p className="warning-text">{job.problem}</p>}
       {isPaused && (
         <Notice tone="warning">

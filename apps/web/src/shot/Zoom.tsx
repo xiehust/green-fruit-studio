@@ -127,12 +127,14 @@ export function Zoom({
             </label>
             <div className="order-buttons">
               <IconButton
+                unlocked
                 icon={StepBack}
                 size="small"
                 label="后退一帧"
                 onClick={() => player.step(-1, frameRate)}
               />
               <IconButton
+                unlocked
                 icon={StepForward}
                 size="small"
                 label="前进一帧"

@@ -184,6 +184,7 @@ export function VoicePanel({
               />
               <div className="actions">
                 <Button
+                  unlocked
                   size="small"
                   icon={Play}
                   onClick={() => {

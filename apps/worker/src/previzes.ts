@@ -262,7 +262,22 @@ async function remove(
   still: (query: DeleteQueryBuilder<Database, 'previzes', DeleteResult>) => typeof query,
 ): Promise<void> {
   if (ids.length === 0) return;
-  const rows = await still(db.deleteFrom('previzes').where('id', 'in', ids))
+  const rows = await still(
+    db
+      .deleteFrom('previzes')
+      .where('id', 'in', ids)
+      // 作品归档了，里面什么都不动，取回来再清。
+      .where(({ not, exists, selectFrom }) =>
+        not(
+          exists(
+            selectFrom('works')
+              .select('works.id')
+              .whereRef('works.id', '=', 'previzes.work_id')
+              .where('works.archived_at', 'is not', null),
+          ),
+        ),
+      ),
+  )
     .returning(['track_id', 'video_id'])
     .execute();
   for (const id of rows.flatMap((row) => [row.track_id, row.video_id ?? []].flat())) {

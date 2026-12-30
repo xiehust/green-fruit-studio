@@ -111,6 +111,7 @@ test('一部作品都没有时，各项都是空的', async () => {
     active: { total: 0, changes: 'never', items: [] },
     month: { simulated: none, real: none, unpriced: 0 },
     workerRunning: false,
+    archived: 0,
   });
   const wrong = await me.send('GET', '/api/home?monthStart=这个月');
   expect(wrong.statusCode).toBe(400);

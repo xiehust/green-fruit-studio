@@ -69,10 +69,22 @@ async function readRealJobs(db: Kysely<Database>): Promise<RealJob[]> {
         and not (kind = 'breakdown' and to_jsonb(jobs) ->> 'agent_activity_id' is not null)`.execute(
     db,
   );
-  return rows.map(({ model, ...row }) => ({
+  return [...rows, ...(await readDeletedJobs(db))].map(({ model, ...row }) => ({
     ...row,
     is_free: isFreeJob({ model, simulated: false }),
   }));
+}
+
+/** 作品删掉了的，花过的钱还记着。旧的数据库没有这张表。 */
+async function readDeletedJobs(db: Kysely<Database>) {
+  const { rows } = await sql<{ name: string | null }>`
+    select to_regclass('deleted_costs')::text as name`.execute(db);
+  if (!rows[0]?.name) return [];
+  const deleted = await sql<Omit<RealJob, 'is_free'> & { model: string }>`
+    select job_id as id, 'succeeded' as status, cents as cost_cents, 'settled' as cost_state,
+        model, 0 as busy_refusals
+      from deleted_costs where not simulated and model not like 'agent:%'`.execute(db);
+  return deleted.rows;
 }
 
 /** 备份之后交出去过的真实任务。 */

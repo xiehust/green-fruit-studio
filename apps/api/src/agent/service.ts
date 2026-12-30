@@ -15,7 +15,7 @@ import {
 import type { FastifyInstance } from 'fastify';
 import { type Kysely, type Selectable, sql } from 'kysely';
 import { readOwner } from '../accounts.ts';
-import { ApiError } from '../errors.ts';
+import { ApiError, explainRefusal } from '../errors.ts';
 import { readAllowance } from './allowances.ts';
 import { yuan } from './approval-items.ts';
 import { callerOf } from './call.ts';
@@ -213,8 +213,9 @@ export function createAgentService({
           return result;
         }),
       );
-    } catch (error) {
-      if (error instanceof RepeatedError) return readAnswer(db, callId);
+    } catch (thrown) {
+      if (thrown instanceof RepeatedError) return readAnswer(db, callId);
+      const error = explainRefusal(thrown);
       // 算到一半被停下的，等停好了再说：排着的导出取消了几份，要那时才知道。
       if (signal.aborted) await current.stopped.promise;
       const isStopped = error instanceof StoppedError || signal.aborted;
@@ -401,6 +402,9 @@ function explain(error: unknown): string {
   const { code, message, extra } = error;
   if (code === 'version_conflict') {
     return '这里刚在别处改过，多半是主人在网页上改的。重新读一遍最新的，再决定还要不要改';
+  }
+  if (code === 'work_archived') {
+    return '这部作品已归档，只能看，不能改，也不能生成。告诉主人；他说要接着做，再用 save_work 取回来（archived: false，填他的原话）';
   }
   if (!Array.isArray(extra.problems)) return message;
   const more = extra.problems.length - PROBLEMS_MAX;

@@ -39,6 +39,7 @@ import { Badge } from '../ui/Badge.tsx';
 import { Button, ButtonLink, IconButton } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
 import { EmptyState } from '../ui/EmptyState.tsx';
+import { LockedContext } from '../ui/locked.ts';
 import { Slider } from '../ui/Slider.tsx';
 import { changesInEpisode } from '../useKeepFresh.ts';
 import { busiest } from '../usePolling.ts';
@@ -90,10 +91,15 @@ interface Props {
  */
 export function EpisodePreview(props: Props) {
   const { plan, ...rest } = props;
-  return plan ? (
-    <Loaded key={props.episodeId} latest={plan.timeline} {...props} />
-  ) : (
-    <LivePreview {...rest} />
+  // 预演只看不改，作品归档之后照样能用。
+  return (
+    <LockedContext value={false}>
+      {plan ? (
+        <Loaded key={props.episodeId} latest={plan.timeline} {...props} />
+      ) : (
+        <LivePreview {...rest} />
+      )}
+    </LockedContext>
   );
 }
 

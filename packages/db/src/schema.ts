@@ -90,6 +90,29 @@ export interface WorksTable {
   save_id: string;
   created_at: CreatedAt;
   updated_at: ColumnType<Date, never, Date>;
+  /** 什么时候归档的。归档之后内容不能改，由数据库拦住，见迁移 0032。没有归档的为 null。 */
+  archived_at: ColumnType<Date | null, never, Date | null>;
+  /** 什么时候删掉的。只剩这一行和 deleted_costs，别的内容都没有了。 */
+  deleted_at: ColumnType<Date | null, never, Date>;
+}
+
+/** 已经删掉的作品花过的每一笔，没有内容。 */
+export interface DeletedCostsTable {
+  job_id: Fixed<string>;
+  work_id: Fixed<string>;
+  kind: Fixed<JobKind>;
+  model: Fixed<string>;
+  simulated: Fixed<boolean>;
+  cents: Fixed<number>;
+  /** 花了钱、但模型没有填单价，算不出多少。 */
+  unpriced: Fixed<boolean>;
+  created_at: Fixed<Date>;
+}
+
+/** 记录已经删掉、文件还没有删完的。 */
+export interface FilesToRemoveTable {
+  media_id: Fixed<string>;
+  created_at: CreatedAt;
 }
 
 export interface CharactersTable {
@@ -798,6 +821,8 @@ export interface Database {
   sessions: SessionsTable;
   sign_in_attempts: SignInAttemptsTable;
   works: WorksTable;
+  deleted_costs: DeletedCostsTable;
+  files_to_remove: FilesToRemoveTable;
   characters: CharactersTable;
   character_names: CharacterNamesTable;
   looks: LooksTable;

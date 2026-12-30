@@ -187,7 +187,7 @@ function FoldedGroup({
         </strong>
       </div>
       <div className="script-issue-options">
-        <Button size="small" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
+        <Button unlocked size="small" aria-expanded={isOpen} onClick={() => setOpen(!isOpen)}>
           {isOpen ? '收起' : '逐个看'}
         </Button>
         {all && (
@@ -293,6 +293,7 @@ function Issue({
         )}
         {issue.items && issue.items.length > 0 && (
           <Button
+            unlocked
             size="small"
             variant="quiet"
             aria-expanded={isOpen}

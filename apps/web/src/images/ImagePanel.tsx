@@ -29,6 +29,7 @@ import { useConfirm } from '../ui/Dialog.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { useUnsaved } from '../unsaved.tsx';
 import { useAction } from '../useAction.ts';
+import { useActivity } from '../useActivity.ts';
 import { changesOf, plainJobsIn, useKeepFresh } from '../useKeepFresh.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
@@ -100,7 +101,7 @@ function Loaded({
   useEffect(() => {
     void refresh();
   }, [refresh, revision, saves]);
-  usePolling(activityOf(jobs), refresh);
+  usePolling(useActivity(jobs), refresh);
   const isJob = plainJobsIn(reference.work.id);
   const isPrice = changesOf('works', 'models', 'settings');
   // 在别的窗口设好了预算、换了模型、选了底图，也要看到。图位和描述变了的，上面跟着 reference 重新读。
@@ -271,7 +272,7 @@ function Loaded({
           <Notice tone="warning">
             <p>没有读到最新的情况，先不能提交，免得不知不觉再花一次。</p>
             <div className="actions">
-              <Button size="small" icon={RotateCw} onClick={() => void read()}>
+              <Button unlocked size="small" icon={RotateCw} onClick={() => void read()}>
                 重新读取
               </Button>
             </div>

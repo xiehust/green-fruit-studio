@@ -77,7 +77,7 @@ function Characters({ settings: { work, characters } }: { settings: WorkSettings
         title="角色"
         note={characters.length > 0 && `${characters.length} 个`}
         actions={
-          <ButtonLink to={`/works/${work.id}/characters/new`} size="small" icon={Plus}>
+          <ButtonLink edits to={`/works/${work.id}/characters/new`} size="small" icon={Plus}>
             新建角色
           </ButtonLink>
         }
@@ -144,7 +144,7 @@ function Locations({ settings: { work, locations } }: { settings: WorkSettings }
         title="地点"
         note={locations.length > 0 && `${locations.length} 个`}
         actions={
-          <ButtonLink to={`/works/${work.id}/locations/new`} size="small" icon={Plus}>
+          <ButtonLink edits to={`/works/${work.id}/locations/new`} size="small" icon={Plus}>
             新建地点
           </ButtonLink>
         }

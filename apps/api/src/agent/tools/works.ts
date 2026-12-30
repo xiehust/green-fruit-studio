@@ -1,11 +1,16 @@
 import {
   type Allowance,
+  type Archived,
+  type ArchivedWorks,
   ASPECT_RATIO_LABELS,
   ASPECT_RATIOS,
   agentTargetSchema,
+  describeRestored,
+  describeUnsettled,
   type Home,
   type HomeTodo,
   newWorkInputSchema,
+  type Restored,
   type Shot,
   STYLE_TYPE_LABELS,
   STYLE_TYPES,
@@ -16,6 +21,7 @@ import {
 } from '@green-fruit/shared';
 import { z } from 'zod';
 import { ApiError } from '../../errors.ts';
+import type { Call } from '../call.ts';
 import { edit } from './edit.ts';
 import {
   cut,
@@ -88,7 +94,7 @@ export const workTools: Tool[] = [
       const undone = await recentlyUndone();
       const next =
         home.works.length === 0
-          ? '还没有作品。问主人想做什么，再用 save_work 新建一部。'
+          ? `${home.archived > 0 ? '作品都归档了，用 list_works 看是哪几部' : '还没有作品'}。问主人想做什么，再用 save_work 新建一部。`
           : '用 list_works 找到要做的作品，或者直接用主人正在看的那一部，再用 read_work 看它做到哪里。';
       const back =
         undone.length > 0 ? '主人把你做的几步改了回去，见 undoneByOwner，不要照原样再做一次。' : '';
@@ -108,10 +114,11 @@ export const workTools: Tool[] = [
   readTool({
     name: 'list_works',
     title: '列出作品',
-    description: '列出全部作品，最近改过的在前。',
+    description: '列出全部作品，最近改过的在前，和归档了的。',
     input: z.strictObject({ from: fromSchema }),
     run: async ({ call }, { from }) => {
       const works = await call<Work[]>('GET', '/api/works');
+      const { works: archived } = await call<ArchivedWorks>('GET', '/api/works/archived');
       const { items, next } = pageOf(
         works.map(({ id, name, updatedAt }) => ({ workId: id, name, updatedAt })),
         from,
@@ -119,9 +126,22 @@ export const workTools: Tool[] = [
       return {
         text:
           works.length === 0
-            ? '还没有作品，用 save_work 新建。'
+            ? `${archived.length > 0 ? '作品都归档了' : '还没有作品'}，要做新的就用 save_work 新建。`
             : '用 read_work 看其中一部的详细情况。',
-        data: { total: works.length, works: items, next },
+        data: {
+          total: works.length,
+          works: items,
+          next,
+          ...(archived.length > 0
+            ? {
+                archived: pageOf(
+                  archived.map(({ id, name }) => ({ workId: id, name })),
+                  1,
+                  2000,
+                ).items,
+              }
+            : {}),
+        },
       };
     },
   }),
@@ -149,11 +169,17 @@ export const workTools: Tool[] = [
           episodeId,
         })),
       ];
-      const next = nextStepOf(summary);
+      const noBudget =
+        limitCents === null
+          ? '还没有预算上限，不能生成画面；要填时用 show_owner 带主人去作品设置，你不能填。'
+          : '';
       return {
-        text: `${next}${limitCents === null ? '还没有预算上限，不能生成画面；要填时用 show_owner 带主人去作品设置，你不能填。' : ''}`,
+        text: summary.archived
+          ? describeArchived(summary.archived)
+          : `${nextStepOf(summary)}${noBudget}`,
         data: {
           workId,
+          ...(summary.archived ? { archivedAt: summary.archived.at } : {}),
           name: work.name,
           aspectRatio: work.aspectRatio,
           styleType: work.styleType,
@@ -191,7 +217,7 @@ export const workTools: Tool[] = [
     name: 'save_work',
     title: '新建或修改作品',
     description:
-      '不填 workId 是新建，要先问清楚名称、横屏还是竖屏（建好后不能改）、动漫还是真人。填了 workId 是修改，version 用 read_work 读到的，只填要改的。预算上限和真实的视频模型只能由主人在网页上设。',
+      '不填 workId 是新建，要先问清楚名称、横屏还是竖屏（建好后不能改）、动漫还是真人。填了 workId 是修改，version 用 read_work 读到的，只填要改的。预算上限和真实的视频模型只能由主人在网页上设。归档用 archived，只填它，不用 version。你不能删除作品，请主人先归档，再自己在网页的“已归档”里删。',
     input: z.strictObject({
       workId: z.uuid().optional(),
       version: z.int().positive().optional().describe('修改时必填'),
@@ -215,9 +241,20 @@ export const workTools: Tool[] = [
       styleDescription: fields.styleDescription
         .optional()
         .describe('整部作品统一的画风，例如“二维赛璐璐，线条干净，低饱和的夜景”'),
+      archived: z
+        .boolean()
+        .optional()
+        .describe('true 归档，false 取回来。主人明确说过才能做，必须填 owner_words'),
     }),
     destructive: true,
-    run: async ({ call }, { workId, version, aspectRatio, ...changes }) => {
+    run: async ({ call, quote }, { workId, version, aspectRatio, archived, ...changes }) => {
+      if (archived !== undefined) {
+        if (!workId || aspectRatio || Object.values(changes).some((one) => one !== undefined)) {
+          const message = '归档和取回来要单独做：只填 workId、archived 和 owner_words';
+          throw new ApiError(400, 'invalid_input', message);
+        }
+        return changeArchived(call, { workId, archived, quote });
+      }
       if (!workId) {
         const { name, styleType, styleDescription = '' } = changes;
         if (!name || !aspectRatio || !styleType) {
@@ -295,6 +332,40 @@ export const workTools: Tool[] = [
   }),
 ];
 
+/** 归档，或者取回来。都能改回去，但是会影响主人看到什么、还交不交，所以要他说过。 */
+async function changeArchived(
+  call: Call,
+  { workId, archived, quote }: { workId: string; archived: boolean; quote: string },
+) {
+  if (!/[\p{L}\p{N}]/u.test(quote)) {
+    const message = '归档和取回来要主人拍板。先问主人，再把他的原话填进 owner_words';
+    throw new ApiError(400, 'invalid_input', message);
+  }
+  const { name, archivedAt } = await call<Work>('GET', `/api/works/${workId}`);
+  if ((archivedAt !== null) === archived) {
+    return { text: archived ? '本来就归档了。' : '本来就没有归档。', activity: null };
+  }
+  const body = { workIds: [workId] };
+  const activity = {
+    workId,
+    summary: archived ? `归档了作品“${name}”` : `把作品“${name}”从归档里取回来了`,
+    target: { page: 'work' as const, workId },
+    undo: [{ kind: 'archive' as const, workId, archived: !archived }],
+  };
+  if (!archived) {
+    const restored = await call<Restored>('POST', '/api/works/restore', body);
+    return { text: ['取回来了', ...describeRestored(restored)].join('。'), activity };
+  }
+  const { works } = await call<{ works: { archived: Archived }[] }>(
+    'POST',
+    '/api/works/archive',
+    body,
+  );
+  const left = works.flatMap((work) => describeUnsettled(work.archived.unsettled));
+  const text = '归档好了，内容都在，只能看不能改。把下面的也告诉主人';
+  return { text: left.length > 0 ? [text, ...left].join('。') : '归档好了。', activity };
+}
+
 /** 这个地方真的在，并且属于哪部作品。 */
 async function workOf(
   call: Parameters<Tool['run']>[0]['call'],
@@ -310,6 +381,13 @@ async function workOf(
   // 角色、造型、地点和等批准的一份，返回的内容里都有属于哪部作品。
   return (await call<{ work: { id: string } }>('GET', url)).work.id;
 }
+
+/** 归档的作品只能看。还有什么没完也要照实告诉主人。 */
+const describeArchived = ({ unsettled }: Archived): string =>
+  [
+    '这部作品已归档，只能看，不能改，也不能生成。主人说要接着做，再用 save_work 取回来',
+    ...describeUnsettled(unsettled),
+  ].join('。');
 
 function nextStepOf({ scripts, episodes }: WorkSummary): string {
   const draft = scripts.find(({ state }) => state === 'draft');

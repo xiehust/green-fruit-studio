@@ -4,6 +4,12 @@ import { spentCents } from '@green-fruit/shared';
 /** 金额，总是两位小数，方便比较。 */
 export const formatYuan = (cents: number) => `${(cents / 100).toFixed(2)} 元`;
 
+/** 文件多大，只要个大概。 */
+export const formatBytes = (bytes: number) =>
+  bytes < 1024 ** 3
+    ? `${Math.max(1, Math.round(bytes / 1024 ** 2))} MB`
+    : `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+
 /** 凡是显示模拟的金额，都要带上这句。 */
 export const SIMULATED_NOTE = '模拟，没有花钱';
 

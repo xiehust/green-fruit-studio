@@ -142,6 +142,7 @@ function Splitting({
       {job.status === 'queued' && (
         <div className="actions">
           <Button
+            unlocked
             icon={X}
             disabled={busy}
             onClick={() =>
@@ -191,7 +192,7 @@ export function ResplitNotice({
           重新拆没有成功：{job.problem}。{describeSplitCost(job)}。现在这份没有变。
         </p>
         <div className="actions">
-          <Button size="small" onClick={() => setSeen(job.id)}>
+          <Button unlocked size="small" onClick={() => setSeen(job.id)}>
             知道了
           </Button>
         </div>
@@ -205,7 +206,7 @@ export function ResplitNotice({
           有更新的一份拆分稿：{newest.scenes} 场、{newest.shots} 个镜头。现在看的是原来的一份。
         </p>
         <div className="actions">
-          <Button size="small" onClick={() => onShow(newest.id)}>
+          <Button unlocked size="small" onClick={() => onShow(newest.id)}>
             看新的一份
           </Button>
         </div>

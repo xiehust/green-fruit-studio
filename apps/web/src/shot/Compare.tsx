@@ -183,6 +183,7 @@ export function Compare({
           </span>
           {candidates.length > 1 && (
             <Segmented<View>
+              unlocked
               label="怎么看"
               hideLabel
               value={view}

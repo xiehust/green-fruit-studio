@@ -96,6 +96,7 @@ export interface Proposer {
 type Row = Omit<Selectable<AgentApprovalsTable>, 'details' | 'decided_by'>;
 type NamedRow = Row & {
   work_name: string;
+  archived_at: Date | null;
   client: string;
   quote: string;
   decided_name: string | null;
@@ -590,7 +591,7 @@ export function createApprovals({
       .select('approval.allowance_id')
       .select('approval.maybe_done')
       .select(['approval.decided_at', 'approval.created_at', 'approval.expires_at'])
-      .select(['works.name as work_name', 'session.client', 'activity.quote'])
+      .select(['works.name as work_name', 'works.archived_at', 'session.client', 'activity.quote'])
       .select('users.username as decided_name');
 
   async function find(id: string): Promise<NamedRow> {
@@ -685,7 +686,11 @@ export function createApprovals({
 
   /** 还能批准的，先提的在前。 */
   async function readPending(): Promise<ApprovalSummary[]> {
-    const rows = await query().where(IS_OPEN).orderBy('approval.created_at').execute();
+    const rows = await query()
+      .where(IS_OPEN)
+      .where('works.archived_at', 'is', null)
+      .orderBy('approval.created_at')
+      .execute();
     return rows.map(toSummary);
   }
 
@@ -694,7 +699,11 @@ export function createApprovals({
       query().$if(workId !== undefined, (inner) =>
         inner.where('approval.work_id', '=', workId as string),
       );
-    const pending = await own().where(IS_OPEN).orderBy('approval.created_at').execute();
+    const pending = await own()
+      .where(IS_OPEN)
+      .where('works.archived_at', 'is', null)
+      .orderBy('approval.created_at')
+      .execute();
     const recent = await own()
       .where(sql<boolean>`not (${IS_OPEN})`)
       .orderBy(sql`coalesce(approval.decided_at, approval.expires_at)`, 'desc')
@@ -805,6 +814,8 @@ export function createApprovals({
 const isOutdated = (error: unknown): error is ApiError =>
   error instanceof ApiError &&
   error.status < 500 &&
+  // 取回来就又能批准，不算作废。
+  error.code !== 'work_archived' &&
   error.code !== 'over_budget' &&
   error.code !== 'no_budget';
 
@@ -829,6 +840,7 @@ function toSummary(row: NamedRow): ApprovalSummary {
   return {
     id: row.id,
     work: { id: row.work_id, name: row.work_name },
+    isArchived: row.archived_at !== null,
     agent: agentName(row.client),
     quote: row.quote,
     kind: row.kind,

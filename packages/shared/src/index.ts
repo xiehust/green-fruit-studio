@@ -3,6 +3,7 @@ export * from './accounts.ts';
 export * from './agent.ts';
 export * from './allowances.ts';
 export * from './approvals.ts';
+export * from './archive.ts';
 export * from './batch.ts';
 export * from './blocking.ts';
 export * from './breakdown.ts';

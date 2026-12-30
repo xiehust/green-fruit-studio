@@ -169,8 +169,10 @@ export const startSubmitting = (
   move(db, id, {
     from: ['queued'],
     to: 'submitting',
-    // 等着人确认的、已经要取消的，不能交。
-    onlyIf: sql<boolean>`confirm_reasons is null and cancel_requested_at is null`,
+    // 等着人确认的、已经要取消的、作品归档了的，不能交。
+    onlyIf: sql<boolean>`confirm_reasons is null and cancel_requested_at is null
+      and not exists (
+        select from works where works.id = jobs.work_id and archived_at is not null)`,
     message: '正在提交给供应商',
     set: {
       problem: '',
@@ -1233,12 +1235,17 @@ export const failBreakdown = (db: Db, id: string, problem: string, cents: number
 // ---- 人的操作 ----
 
 /** 还没有提交的直接取消。 */
-export const cancelQueued = async (db: Db, id: string, userId: string): Promise<boolean> =>
+export const cancelQueued = async (
+  db: Db,
+  id: string,
+  userId: string,
+  why = '提交前取消',
+): Promise<boolean> =>
   (await stopAfterBusy(db, { id, from: ['queued'], why: '不再自动试了', userId })) ||
   move(db, id, {
     from: ['queued'],
     to: 'cancelled',
-    message: '提交前取消，已释放预算',
+    message: `${why}，已释放预算`,
     set: { ...RELEASED, provider_status: null, confirm_reasons: null },
     userId,
   });

@@ -78,8 +78,10 @@ export const isMedia = (path: string) => path.startsWith('media/');
 export const postgresMajorOf = async (database: string) =>
   (await readFile(join(database, 'PG_VERSION'), 'utf8')).trim();
 
+/** 归档的也算，删掉了、只剩名字的不算。旧的数据库没有这一列，所以这样读。 */
 export async function countWorks(db: Kysely<Database>): Promise<number> {
-  const { rows } = await sql<{ count: number }>`select count(*)::int as count from works`.execute(
+  const { rows } = await sql<{ count: number }>`
+    select count(*)::int as count from works where to_jsonb(works) ->> 'deleted_at' is null`.execute(
     db,
   );
   return rows[0]?.count ?? 0;
@@ -137,22 +139,31 @@ export async function checkBackupPlace(
 
 /** 还没有做完的真实任务：没有交上去的，和供应商或者自己部署的机器正在做的。 */
 export async function countUnfinished(db: Kysely<Database>) {
-  const { rows } = await sql<{ waiting: number; sent: number }>`
+  const { rows } = await sql<{ waiting: number; sent: number; shelved: number }>`
     select count(*) filter (where status = 'queued')::int as waiting,
-      count(*) filter (where status <> 'queued')::int as sent
+      count(*) filter (where status <> 'queued')::int as sent,
+      -- 作品归档了，不会自己交上去。
+      count(*) filter (where status = 'queued' and exists (
+        select from works where works.id = jobs.work_id
+          and to_jsonb(works) ->> 'archived_at' is not null))::int as shelved
     from jobs where not simulated and status in ('queued', 'submitting', 'submitted', 'downloading')
   `.execute(db);
-  return rows[0] ?? { waiting: 0, sent: 0 };
+  return rows[0] ?? { waiting: 0, sent: 0, shelved: 0 };
 }
 
 /** 带到别的电脑上之后，两边都可能去交、去取，所以有没做完的就不能做。 */
 export async function refuseUnfinishedJobs(db: Kysely<Database>): Promise<void> {
-  const { waiting, sent } = await countUnfinished(db);
+  const { waiting, sent, shelved } = await countUnfinished(db);
   if (waiting + sent === 0) return;
   throw new Problem(
     [
       `还有 ${waiting + sent} 个真实任务没有做完，现在不能带到别的电脑上：两边都会去交、去取结果，可能重复花钱。请先打开网页，在“生成记录”里处理：`,
       ...(waiting > 0 ? [`- ${waiting} 个还没有交上去：取消，或者等它们交上去、做完`] : []),
+      ...(shelved > 0
+        ? [
+            `  其中 ${shelved} 个在归档了的作品里，不会自己交上去。在“已归档”里打开那部作品，到“生成记录”里取消`,
+          ]
+        : []),
       ...(sent > 0 ? [`- ${sent} 个已经交上去了：等它们做完。批量的最多要等 72 小时`] : []),
     ].join('\n'),
   );

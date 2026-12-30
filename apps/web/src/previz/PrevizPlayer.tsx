@@ -12,6 +12,7 @@ import { Pause, Play, Repeat, StepBack, StepForward } from 'lucide-react';
 import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } from 'react';
 import { Problem } from '../Problems.tsx';
 import { Button, IconButton } from '../ui/Button.tsx';
+import { LockedContext } from '../ui/locked.ts';
 import { Select } from '../ui/Select.tsx';
 import { Slider } from '../ui/Slider.tsx';
 import { Drawing } from './drawing.ts';
@@ -23,17 +24,7 @@ const SETTLE_MS = 140;
 /** 转着看时，拖一个像素转多少度。 */
 const TURN = 0.45;
 
-/**
- * 放一份白模：播放、拖时间、一帧一帧看，从镜头里看，或者自己转着看。画的和发给视频模型的那段视频是同一份程序，停下来
- * 时一个点都不差。
- */
-export function PrevizPlayer({
-  previz,
-  aspectRatio,
-  shots,
-  startMs,
-  onTime,
-}: {
+interface Props {
   previz: Pick<Previz, 'id' | 'number' | 'trackId' | 'durationMs' | 'beats'>;
   aspectRatio: AspectRatio;
   /** 白模里的几个镜头各从什么时候开始。只有一个时不标。 */
@@ -42,7 +33,22 @@ export function PrevizPlayer({
   startMs: number;
   /** 现在放到第几毫秒，用来标出这时候在做什么。 */
   onTime?: (ms: number) => void;
-}) {
+}
+
+/**
+ * 放一份白模：播放、拖时间、一帧一帧看，从镜头里看，或者自己转着看。画的和发给视频模型的那段视频是同一份程序，停下来
+ * 时一个点都不差。
+ */
+export function PrevizPlayer(props: Props) {
+  // 只看不改，作品归档之后照样能用。
+  return (
+    <LockedContext value={false}>
+      <Player {...props} />
+    </LockedContext>
+  );
+}
+
+function Player({ previz, aspectRatio, shots, startMs, onTime }: Props) {
   const { trackId } = previz;
   const canvas = useRef<HTMLCanvasElement>(null);
   const [loaded, setLoaded] = useState<{ trackId: string; track: Track; drawing: Drawing } | null>(

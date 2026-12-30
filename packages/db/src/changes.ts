@@ -9,4 +9,6 @@ export const NOT_WATCHED: Readonly<Record<string, string>> = {
   export_files: '导出途中要用的文件，做完就删，网页上看不到',
   simulated_requests: '模拟供应商自己的记录',
   vendor_assets: '上传给供应商的素材，只是缓存',
+  deleted_costs: '和删掉作品在同一个事务里写，works 那边已经发过',
+  files_to_remove: '还没有删完的文件，网页上看不到',
 };

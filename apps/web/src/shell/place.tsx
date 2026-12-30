@@ -64,7 +64,8 @@ export function useEnterScript(workId: string, scriptEpisodeId: string | null) {
 const PROGRESS = ['shots', 'jobs', 'choices', 'models'] as const;
 
 /** 属于某部作品的页面。 */
-const IN_WORK = /^\/(works\/(?!new(\/|$))[^/]+|episodes|shots|characters|looks|locations)(\/|$)/;
+const IN_WORK =
+  /^\/(works\/(?!(new|archived)(\/|$))[^/]+|episodes|shots|characters|looks|locations)(\/|$)/;
 
 export function PlaceProvider({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();

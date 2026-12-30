@@ -98,6 +98,8 @@ export interface ApprovalDetails {
 export interface ApprovalSummary {
   id: string;
   work: { id: string; name: string };
+  /** 作品归档了，取回来才能批准。 */
+  isArchived: boolean;
   /** 是哪一家提的，例如“Claude Code”。 */
   agent: string;
   /** 因为主人的哪句话。没有填就是空的。 */

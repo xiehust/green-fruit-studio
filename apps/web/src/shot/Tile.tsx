@@ -61,6 +61,7 @@ export function Tile({
         </span>
         <div className="tile-tools">
           <IconButton
+            unlocked
             icon={sound ? Volume2 : VolumeX}
             size="small"
             label={sound ? `关掉${name}的声音` : `放${name}的声音`}
@@ -68,6 +69,7 @@ export function Tile({
             onClick={onSound}
           />
           <IconButton
+            unlocked
             icon={Maximize2}
             size="small"
             label={`放大${name}，和定稿对照`}
@@ -124,7 +126,7 @@ export function VideoProblem({
           : `候选 ${number}的视频没有读到`}
       </p>
       {state === 'failed' && (
-        <Button size="small" icon={RotateCw} onClick={() => player.retry(jobId)}>
+        <Button unlocked size="small" icon={RotateCw} onClick={() => player.retry(jobId)}>
           重试
         </Button>
       )}
@@ -247,6 +249,7 @@ function Basis({ candidate, children }: { candidate: NamedCandidate; children: R
   return (
     <>
       <IconButton
+        unlocked
         icon={FileText}
         size="small"
         label={`候选 ${number}生成时的内容和提示词`}

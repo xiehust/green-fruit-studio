@@ -8,6 +8,7 @@ import { Problem } from './Problems.tsx';
 import { useSession } from './session.tsx';
 import { Button } from './ui/Button.tsx';
 import { TextField } from './ui/Field.tsx';
+import { useLocked } from './ui/locked.ts';
 import { Notice } from './ui/Notice.tsx';
 import { Meter } from './ui/Progress.tsx';
 import { notify } from './ui/Toast.tsx';
@@ -27,6 +28,9 @@ export function BudgetMissing({
   onSaved?: (() => unknown) | undefined;
 }) {
   const isAdmin = useSession().user.role === 'admin';
+  // 作品归档了，反正不能生成。
+  const isLocked = useLocked(false);
+  if (isLocked) return null;
   if (isAdmin) return <BudgetField workId={workId} onSaved={onSaved} />;
   return (
     <Notice tone="warning">

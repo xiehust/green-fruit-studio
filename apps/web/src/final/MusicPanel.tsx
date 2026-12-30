@@ -15,6 +15,7 @@ import { clock } from '../preview/words.ts';
 import { Button, IconButton } from '../ui/Button.tsx';
 import { useConfirm } from '../ui/Dialog.tsx';
 import { Switch } from '../ui/Field.tsx';
+import { useLocked } from '../ui/locked.ts';
 import { Slider } from '../ui/Slider.tsx';
 import { notify } from '../ui/Toast.tsx';
 
@@ -41,6 +42,7 @@ export function MusicPanel({
   onChange: (music: Chosen) => void;
   refresh: () => Promise<void>;
 }) {
+  const isLocked = useLocked(false);
   const name = useId();
   const confirm = useConfirm();
   const [problem, setProblem] = useState('');
@@ -69,7 +71,7 @@ export function MusicPanel({
   return (
     <>
       <div className="inspector-section">
-        <fieldset className="final-musics">
+        <fieldset className="final-musics" disabled={isLocked}>
           <legend className="visually-hidden">用哪一段音乐</legend>
           <label className="final-music">
             <input
@@ -177,6 +179,7 @@ function UploadMusic({
   workId: string;
   onUploaded: (id: string) => Promise<void>;
 }) {
+  const isLocked = useLocked(false);
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState<Attempt | null>(null);
@@ -208,7 +211,7 @@ function UploadMusic({
 
   return (
     <div className="actions">
-      <label className="button small" aria-disabled={busy || undefined}>
+      <label className="button small" aria-disabled={busy || isLocked || undefined}>
         <Upload size={14} aria-hidden />
         {busy ? '正在上传并检查…' : '上传音乐'}
         <input
@@ -216,6 +219,7 @@ function UploadMusic({
           className="visually-hidden"
           aria-label="上传音乐"
           accept={RECORDING_ACCEPT}
+          disabled={isLocked}
           onClick={(event) => {
             if (busy) event.preventDefault();
           }}

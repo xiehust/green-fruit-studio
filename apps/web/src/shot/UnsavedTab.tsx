@@ -69,10 +69,10 @@ export function UnsavedTab({
             检查、报价和生成用的都是上次保存的内容。先不保存的话，写的内容会留着，回来可以接着改。
           </AlertDialog.Description>
           <div className="dialog-actions">
-            <Button disabled={saving} onClick={() => settle(false)}>
+            <Button unlocked disabled={saving} onClick={() => settle(false)}>
               留在这里
             </Button>
-            <Button disabled={saving} onClick={() => settle(true)}>
+            <Button unlocked disabled={saving} onClick={() => settle(true)}>
               先不保存
             </Button>
             <Button variant="primary" disabled={saving} onClick={() => void save()}>

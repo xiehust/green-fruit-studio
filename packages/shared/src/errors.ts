@@ -30,6 +30,7 @@ export type ApiErrorCode =
   | 'quote_changed'
   | 'not_ready'
   | 'job_moved_on'
+  | 'work_archived'
   | 'already_confirmed'
   | 'request_reused'
   | 'unreadable_file'

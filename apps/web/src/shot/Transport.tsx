@@ -39,12 +39,14 @@ export function Transport({
     <div className="transport">
       <div className="transport-row">
         <IconButton
+          unlocked
           icon={StepBack}
           size="small"
           label="后退一帧"
           onClick={() => player.step(-1, frameRate)}
         />
         <Button
+          unlocked
           variant="primary"
           icon={isOn ? Pause : Play}
           aria-label={isOn ? '暂停' : count > 1 ? '同步播放' : '播放'}
@@ -54,6 +56,7 @@ export function Transport({
           {isOn ? '暂停' : count > 1 ? '同步播放' : '播放'}
         </Button>
         <IconButton
+          unlocked
           icon={StepForward}
           size="small"
           label="前进一帧"
@@ -61,6 +64,7 @@ export function Transport({
         />
         <Scrubber player={player} duration={duration} shots={shots} />
         <IconButton
+          unlocked
           icon={Repeat}
           size="small"
           label="循环"
@@ -70,6 +74,7 @@ export function Transport({
         />
         {hasCaptions && (
           <IconButton
+            unlocked
             icon={Captions}
             size="small"
             label="字幕"

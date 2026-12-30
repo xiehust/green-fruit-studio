@@ -9,6 +9,7 @@ import { useState } from 'react';
 import { ApiFailure, api } from './api.ts';
 import { Problem } from './Problems.tsx';
 import { Button } from './ui/Button.tsx';
+import { useLocked } from './ui/locked.ts';
 import { notify } from './ui/Toast.tsx';
 
 const MAX_MB = RECORDING_LIMITS.maxBytes / 1024 / 1024;
@@ -44,6 +45,7 @@ export function UploadRecording({
   disabled: boolean;
   onChanged: () => Promise<void>;
 }) {
+  const isLocked = useLocked(false);
   const [problem, setProblem] = useState('');
   const [busy, setBusy] = useState(false);
   const [unconfirmed, setUnconfirmed] = useState<Attempt | null>(null);
@@ -74,7 +76,7 @@ export function UploadRecording({
   return (
     <>
       {/* 上传途中也留着，只换文字。拿掉的话，用键盘的人会丢掉焦点，要从页面开头走回来。 */}
-      <label className="button small" aria-disabled={disabled || busy || undefined}>
+      <label className="button small" aria-disabled={disabled || isLocked || busy || undefined}>
         <Upload size={14} aria-hidden />
         {busy ? '正在上传并检查录音…' : '上传录音'}
         <input
@@ -82,7 +84,7 @@ export function UploadRecording({
           className="visually-hidden"
           aria-label={`给“${text}”上传录音`}
           accept={RECORDING_ACCEPT}
-          disabled={disabled}
+          disabled={disabled || isLocked}
           onClick={(event) => {
             if (busy) event.preventDefault();
           }}

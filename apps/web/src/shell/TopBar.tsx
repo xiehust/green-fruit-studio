@@ -20,6 +20,7 @@ import { useFullPreview } from '../preview/FullPreview.tsx';
 import { Badge } from '../ui/Badge.tsx';
 import { Button, ButtonLink } from '../ui/Button.tsx';
 import { classes } from '../ui/classes.ts';
+import { LockedContext } from '../ui/locked.ts';
 import { Menu, MenuFooter, MenuHeading, MenuLink } from '../ui/Menu.tsx';
 import { Popover } from '../ui/Popover.tsx';
 import { Meter } from '../ui/Progress.tsx';
@@ -235,7 +236,9 @@ function BudgetPill() {
         </button>
       }
     >
-      <BudgetSummary budget={budget} workId={workId} />
+      <LockedContext value={summary.archived !== null}>
+        <BudgetSummary budget={budget} workId={workId} />
+      </LockedContext>
       <ButtonLink to={`/works/${workId}/jobs`} size="small">
         看每一笔花费
       </ButtonLink>

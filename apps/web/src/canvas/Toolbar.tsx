@@ -28,6 +28,7 @@ export function Toolbar({
   return (
     <div className="canvas-toolbar">
       <IconButton
+        unlocked
         icon={LocateFixed}
         size="small"
         label="回到选中的镜头"
@@ -35,8 +36,15 @@ export function Toolbar({
         onClick={onLocate}
       />
       <span className="canvas-toolbar-line" />
-      <IconButton icon={Minus} size="small" label="缩小" onClick={() => void flow.zoomOut()} />
+      <IconButton
+        unlocked
+        icon={Minus}
+        size="small"
+        label="缩小"
+        onClick={() => void flow.zoomOut()}
+      />
       <Button
+        unlocked
         variant="quiet"
         size="small"
         aria-label={`现在是 ${Math.round(zoom * 100)}%，恢复到 100%`}
@@ -44,8 +52,14 @@ export function Toolbar({
       >
         {Math.round(zoom * 100)}%
       </Button>
-      <IconButton icon={Plus} size="small" label="放大" onClick={() => void flow.zoomIn()} />
-      <IconButton icon={Maximize} size="small" label="看全部" onClick={onFit} />
+      <IconButton
+        unlocked
+        icon={Plus}
+        size="small"
+        label="放大"
+        onClick={() => void flow.zoomIn()}
+      />
+      <IconButton unlocked icon={Maximize} size="small" label="看全部" onClick={onFit} />
       <span className="canvas-toolbar-line" />
       <Popover
         title="操作方法"

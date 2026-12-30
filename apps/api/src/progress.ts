@@ -11,6 +11,7 @@ import {
 } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
 import { anyOf } from './any-of.ts';
+import { isNotShelved } from './archive.ts';
 import { needsPerson } from './attention.ts';
 import { readConsistently } from './consistent-read.ts';
 import { listFailures, stillFails, toShotFailure } from './failures.ts';
@@ -168,6 +169,7 @@ async function readUnfinished(db: Kysely<Database>, shots: { id: string; segment
       'stall',
     ])
     .where('status', 'in', [...ACTIVE_STATUSES, ...ATTENTION_STATUSES])
+    .where(isNotShelved)
     .where((eb) =>
       eb.or([
         eb(

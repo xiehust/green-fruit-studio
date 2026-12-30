@@ -35,6 +35,10 @@ export const AGENT_ROUTES: ReadonlyMap<string, Guard> = new Map([
   ['GET /api/works/:id', ANY],
   ['PATCH /api/works/:id', noMoney],
   ['GET /api/works/:id/summary', ANY],
+  // 归档和取回来随时能反过来做，要主人说过，由 save_work 检查。删除只有网页有。
+  ['GET /api/works/archived', ANY],
+  ['POST /api/works/archive', ANY],
+  ['POST /api/works/restore', ANY],
 
   ['GET /api/works/:id/scripts', ANY],
   ['POST /api/works/:id/scripts', ANY],
@@ -124,6 +128,8 @@ export const AGENT_ROUTES: ReadonlyMap<string, Guard> = new Map([
 /** 主人点“改回去”时，程序替他调用的接口。也是只能用列出来的。 */
 export const UNDO_ROUTES: ReadonlyMap<string, Guard> = new Map([
   ['PATCH /api/works/:id', noMoney],
+  ['POST /api/works/archive', ANY],
+  ['POST /api/works/restore', ANY],
   ['GET /api/characters/:id', ANY],
   ['GET /api/breakdowns/:id', ANY],
   ['POST /api/breakdowns/:id/revert', ANY],
