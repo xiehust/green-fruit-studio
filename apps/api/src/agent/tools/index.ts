@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { candidateTools } from './candidates.ts';
+import { finalTools } from './final.ts';
 import { generateTools } from './generate.ts';
 import { scriptTools } from './scripts.ts';
 import { settingTools } from './settings.ts';
@@ -14,6 +15,7 @@ export const TOOLS: readonly Tool[] = [
   ...shotTools,
   ...generateTools,
   ...candidateTools,
+  ...finalTools,
 ];
 
 /** 给连接的那一头看的一个工具，写法照 MCP 的规定。 */

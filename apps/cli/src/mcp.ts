@@ -1,3 +1,4 @@
+import { closeSync, readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { PassThrough, Writable } from 'node:stream';
 import type { ToolSpec } from '@green-fruit/api/agent';
@@ -25,9 +26,9 @@ interface Message {
 }
 
 /**
- * Codex 每说一句话都重新启动这个服务，而且只等一秒，晚了这一句就用不上工具，它也不说。加载 MCP 的程序库是最慢的
- * 一步，在忙着的旧电脑上就要一秒多。所以这里先自己应答最开始的两问：你好，和有哪些工具。答完再加载程序库，由它
- * 接手，它以为从头到尾都是自己在说。
+ * Codex 每说一句话都重新启动这个服务，而且只等一秒，晚了这一句就用不上工具，它也不说。现在的 Codex 用新的协议，最开始的
+ * 两问由 mcp.sh 应答，那时这里还没有启动。这里管的是还在用旧协议（initialize）的：加载 MCP 的程序库是最慢的一步，所以先
+ * 自己应答你好和有哪些工具，答完再加载，由它接手，它以为从头到尾都是自己在说。
  */
 class Opening {
   /** 程序库从这里读、往这里写，不直接碰标准输入输出。 */
@@ -60,9 +61,16 @@ class Opening {
 
   /** 读标准输入，直到它关掉。 */
   async listen(): Promise<void> {
-    for await (const line of createInterface({ input: process.stdin })) {
+    const hear = (line: string) => {
       if (this.#isOver || !this.#answer(parse(line))) this.input.write(`${line}\n`);
+    };
+    // mcp.sh 读了、没有应答的那一句，在 3 号输入里。
+    if (process.env.GREEN_FRUIT_MCP_LEFT) {
+      delete process.env.GREEN_FRUIT_MCP_LEFT;
+      hear(readFileSync(3, 'utf8').trimEnd());
+      closeSync(3);
     }
+    for await (const line of createInterface({ input: process.stdin })) hear(line);
     this.#finish();
   }
 

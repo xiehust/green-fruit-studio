@@ -20,6 +20,10 @@ const noMoney: Guard = ({ budgetLimitCents, videoModel }) => {
   return `真实的视频模型${why}，作品默认用哪个只能由主人在网页的作品设置里选。只这一次要用，可以在 generate 里填 videoModel，等他批准`;
 };
 
+/** 平台要求标明是 AI 生成的，要不要去掉由主人自己担着。 */
+const keepsLabel: Guard = ({ labeled }) =>
+  labeled === false ? '“AI 生成”的标识只能由主人在成片页关掉' : null;
+
 /**
  * agent 能用的接口，全部列在这里，没有列的一律拒绝。加一条之前先想清楚：它会不会花钱，会不会碰到密钥、供应商的
  * 地址、预算、额度、成员，会不会把“状态不明”算成没有扣费。有一样就不能加。
@@ -103,6 +107,12 @@ export const AGENT_ROUTES: ReadonlyMap<string, Guard> = new Map([
   ['POST /api/segments/:id/selection', ANY],
   ['POST /api/lines/:id/selection', ANY],
   ['POST /api/jobs/:id/accept-changes', ANY],
+
+  // 导出不花钱。上传、删除音乐，取消、删掉和下载导出的，都由主人在网页上做。
+  ['GET /api/episodes/:id/final', ANY],
+  ['PATCH /api/episodes/:id/final-cut', keepsLabel],
+  ['GET /api/episodes/:id/exports', ANY],
+  ['POST /api/episodes/:id/exports', ANY],
 ]);
 
 /** 主人点“改回去”时，程序替他调用的接口。也是只能用列出来的。 */
@@ -116,6 +126,7 @@ export const UNDO_ROUTES: ReadonlyMap<string, Guard> = new Map([
     [`DELETE /api/${table}/:id`, ANY] as const,
   ]),
   ['PATCH /api/segments/:id', ANY],
+  ['PATCH /api/episodes/:id/final-cut', ANY],
   ['GET /api/shots/:id/jobs', ANY],
   ['POST /api/scenes/:id/move', ANY],
   ['POST /api/shots/:id/move', ANY],

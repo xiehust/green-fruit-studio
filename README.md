@@ -262,7 +262,7 @@ npm run demo:create -- --username 用户名
 npm run typecheck
 npm run lint                      # npm run format 可以自动修正
 npm test                          # 接口、迁移、媒体、后台任务进程和安装包，包括强行结束各个进程
-npm run test:agents               # 用真的 Claude Code 和 Codex 接假的模型，从剧本做到选用；先执行 npm ci --prefix test/agents
+npm run test:agents               # 用真的 Claude Code 和 Codex 接假的模型，从剧本做到导出；先执行 npm ci --prefix test/agents
 npm run test:bundled              # 同一份测试，数据库换成安装包自带的那种，不用 Docker
 npx playwright install chromium   # 只需要第一次执行
 npm run test:e2e                  # 在浏览器里走完整流程

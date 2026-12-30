@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import type { AgentOverview, ShotJobs, Work } from '@green-fruit/shared';
+import type { AgentOverview, EpisodeExports, ShotJobs, Work } from '@green-fruit/shared';
 import type { browserOf } from '../support/gfs.ts';
 import type { openClient } from './clients.ts';
 import type { Turn } from './fake-model.ts';
@@ -35,7 +35,7 @@ const breakdownOf = (quote: string) => ({
 });
 
 /**
- * 一位主人和 agent 从一段剧本做到选用，全部用模拟的，不花钱。装好的包的检查（packaging/check）也走这一遍，
+ * 一位主人和 agent 从一段剧本做到导出成片，全部用模拟的，不花钱。装好的包的检查（packaging/check）也走这一遍，
  * 那里没有 Vitest，所以用 node:assert。
  */
 export async function makeEpisode(
@@ -43,7 +43,10 @@ export async function makeEpisode(
   owner: ReturnType<typeof browserOf>,
   onFirstTurn: (turn: Turn) => void = () => {},
 ) {
-  const ids = { work: '', scriptEpisode: '', breakdown: '', look: '', location: '', shot: '' };
+  const ids = {
+    ...{ work: '', scriptEpisode: '', breakdown: '', look: '', location: '' },
+    ...{ episode: '', shot: '' },
+  };
 
   const first = await client.say('启动漫剧 studio，把这一集拆成镜头', async (turn) => {
     assert.match(turn.request, /green-fruit:green-fruit-studio/);
@@ -133,7 +136,8 @@ export async function makeEpisode(
       assert.equal(seen.image?.subarray(0, 3).toString('hex'), 'ffd8ff');
       await use('use_image', { ...target, jobId: batch.jobIds[0], number: 1 });
     }
-    const episode = await use('read_episode', { episodeId: done.data.episodeId });
+    ids.episode = done.data.episodeId;
+    const episode = await use('read_episode', { episodeId: ids.episode });
     ids.shot = episode.data.items.findLast((one: { shotId?: string }) => one.shotId).shotId;
     return '角色和地点都写好了，可以定稿吗？';
   });
@@ -182,5 +186,33 @@ export async function makeEpisode(
   const jobs = (await owner.send('GET', `/api/shots/${ids.shot}/jobs`)).json<ShotJobs>();
   assert.equal(jobs.selection?.jobId, jobId);
   assert.deepEqual(jobs.budget.spending.real, { reservedCents: 0, settledCents: 0 });
+
+  // 画面是模拟的，要先告诉主人，他说照样导出才做。
+  const target = { episodeId: ids.episode };
+  await client.say('剪一下成片：开头慢慢亮起来，字幕大一点', async ({ use }) => {
+    const seen = await use('read_final', target);
+    assert.match(seen.text, /2 个镜头是模拟的画面/);
+    await use('edit_final', {
+      ...{ ...target, version: seen.data.version, fadesIn: true, captions: { size: 'large' } },
+      owner_words: '开头慢慢亮起来，字幕大一点',
+    });
+    await use('show_owner', { target: { page: 'final', ...target }, message: '请从头放一遍' });
+    return '改好了。两个镜头都是模拟的画面，要照样导出吗？';
+  });
+  await client.say('可以，就这样导出', async ({ use }) => {
+    const { data } = await use('read_final', target);
+    const input = { ...target, fingerprint: data.fingerprint, owner_words: '可以，就这样导出' };
+    assert.match((await use('export_final', input)).text, /要先告诉主人/);
+    await use('export_final', { ...input, withGaps: true });
+    for (let count = 0; count < 5; count += 1) {
+      const state = await use('read_final', { ...target, waitSeconds: 50 });
+      if (state.data.exports[0].percent === undefined) break;
+    }
+    return '导出好了，请到成片页下载';
+  });
+  const { exports } = (
+    await owner.send('GET', `/api/episodes/${ids.episode}/exports`)
+  ).json<EpisodeExports>();
+  assert.partialDeepStrictEqual(exports, [{ kind: 'video', status: 'succeeded', changes: [] }]);
   return { workId: ids.work, shotId: ids.shot, jobId };
 }
