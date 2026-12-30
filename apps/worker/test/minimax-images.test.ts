@@ -226,6 +226,13 @@ test.each([
     '没有扣费',
     0,
   ],
+  [
+    '只有半截回答',
+    () => ({ status: 200, body: '{"created":1,"da', type: 'application/json' }),
+    'unknown',
+    '读不出来',
+    18,
+  ],
   ['说画好了，没有图', () => ({ status: 200, body: { data: [{}] } }), 'failed', '没有给图', 18],
 ] as const)('%s：只交一次，按官方写的记钱', async (_what, answer, status, reason, cents) => {
   cn.next('images', answer);
