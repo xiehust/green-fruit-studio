@@ -137,6 +137,55 @@ test('每一帧都是计划里的那一帧：裁切的地方准，放完停在�
   );
 });
 
+/** 画面中间一块的颜色，视频里存的三个数。 */
+async function yuvOf(path: string): Promise<number[]> {
+  const { stdout } = await run(
+    'ffmpeg',
+    [
+      ...[
+        '-v',
+        'error',
+        '-i',
+        path,
+        '-frames:v',
+        '1',
+        '-vf',
+        'crop=iw/8:ih/8,scale=2:2:flags=area',
+      ],
+      ...['-f', 'rawvideo', '-pix_fmt', 'yuv420p', '-'],
+    ],
+    { encoding: 'buffer' },
+  );
+  return [stdout[0] ?? 0, stdout[4] ?? 0, stdout[5] ?? 0];
+}
+
+test('颜色不变：高清的和没有写明的原样，写明是标清算法的换算过来', async () => {
+  // 同一种绿，高清的算法存成 105、98、103，标清的存成 99、102、106。
+  const [hd, sd] = [
+    [105, 98, 103],
+    [99, 102, 106],
+  ] as const;
+  for (const [name, [y, u, v], tags] of [
+    ['hd', hd, ['-colorspace', 'bt709']],
+    ['plain', hd, []],
+    ['sd', sd, ['-colorspace', 'smpte170m']],
+  ] as const) {
+    await runFfmpeg(
+      [
+        ...['-f', 'lavfi', '-i', 'color=c=black:s=640x360:r=25:d=1'],
+        ...['-vf', `geq=lum=${y}:cb=${u}:cr=${v}`, ...tags, '-c:v', 'libx264', '-crf', '4'],
+      ],
+      at(`${name}.mp4`),
+    );
+    const picture = { kind: 'video', jobId: '', mediaId: name, fromMs: 0, toMs: 1000 } as const;
+    const plan = { ...base, durationMs: 1000, shots: [shot(0, 1000, picture)] };
+    const seen = await yuvOf(await make(`color-${name}`, plan, { [name]: `${name}.mp4` }));
+    for (const [index, wanted] of hd.entries()) {
+      expect(Math.abs((seen[index] ?? 0) - wanted), `${name}：${seen}`).toBeLessThanOrEqual(2);
+    }
+  }
+});
+
 test('渐入渐出跨过几个镜头也是一条直线，字幕跟着一起变暗', async () => {
   await runFfmpeg(
     [
@@ -297,5 +346,5 @@ test('中断时马上停下；坏的文件说明没有做成', async () => {
   const attempt = encodePiece(bad, { ...files, picture: at('bad.mp4') }, plan, at('bad-out.mp4'), {
     ...{ signal, threads: 2 },
   });
-  await expect(attempt).rejects.toThrow('ffmpeg 失败');
+  await expect(attempt).rejects.toThrow('失败');
 });

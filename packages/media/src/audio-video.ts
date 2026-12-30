@@ -292,6 +292,15 @@ async function isQuiet(path: string): Promise<boolean> {
   return loudness === null || !(loudness > QUIET_LUFS);
 }
 
+/** 视频写明了用标清的颜色算法。没有写的按高清的算，浏览器也是这样。 */
+export async function usesOldColors(path: string): Promise<boolean> {
+  const output = await run('ffprobe', [
+    ...['-v', 'error', '-protocol_whitelist', 'file', '-select_streams', 'v:0'],
+    ...['-show_entries', 'stream=color_space', '-of', 'csv=p=0', '-i', path],
+  ]);
+  return /smpte170m|bt470bg/.test(output);
+}
+
 /** 视频里一共有多少帧。 */
 export async function probeFrames(path: string): Promise<number> {
   const output = await run('ffprobe', [

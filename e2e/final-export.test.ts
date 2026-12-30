@@ -67,11 +67,11 @@ test('导出 MP4：没有处理好的先问，看得到进度，下载来的和�
     const shot = join(directory, 'preview.png');
     await writeFile(shot, await stage.screenshot());
     const frame = join(directory, 'frame.png');
-    await run('ffmpeg', ['-v', 'error', '-ss', String(at), '-i', file, '-frames:v', '1', frame]);
-    expect(await difference(shot, frame)).toBeLessThan(6);
+    await saveFrame(file, at, frame);
+    expect(await difference(shot, frame)).toBeLessThan(5);
     // 字幕那一块另外比，那里全是字的边缘，差一点就看得出来。
     const words = { top: 0.44, height: 0.12 };
-    expect(await difference(shot, frame, words)).toBeLessThan(10);
+    expect(await difference(shot, frame, words)).toBeLessThan(6);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -85,6 +85,33 @@ test('导出 MP4：没有处理好的先问，看得到进度，下载来的和�
   await page.getByRole('alertdialog').getByRole('button', { name: '删掉' }).click();
   await expect(items(page)).toHaveCount(0);
 });
+
+/** 取出一帧存成图。颜色照高清的算法自己换算：有的 FFmpeg 存成图时用的是标清的，会偏一点。 */
+async function saveFrame(video: string, seconds: number, output: string) {
+  const { width, height } = { width: 1080, height: 1920 };
+  const { stdout } = await run(
+    'ffmpeg',
+    [
+      ...['-v', 'error', '-ss', String(seconds), '-i', video, '-frames:v', '1'],
+      ...['-f', 'rawvideo', '-pix_fmt', 'yuv444p', '-'],
+    ],
+    { encoding: 'buffer', maxBuffer: 32 * 1024 * 1024 },
+  );
+  const size = width * height;
+  const pixels = Buffer.alloc(size * 3);
+  const clamp = (value: number) => Math.max(0, Math.min(255, Math.round(value)));
+  for (let index = 0; index < size; index += 1) {
+    const y = 1.1644 * ((stdout[index] ?? 0) - 16);
+    const u = (stdout[index + size] ?? 0) - 128;
+    const v = (stdout[index + size * 2] ?? 0) - 128;
+    pixels[index * 3] = clamp(y + 1.7927 * v);
+    pixels[index * 3 + 1] = clamp(y - 0.2132 * u - 0.5329 * v);
+    pixels[index * 3 + 2] = clamp(y + 2.1124 * u);
+  }
+  await sharp(pixels, { raw: { width, height, channels: 3 } })
+    .png()
+    .toFile(output);
+}
 
 /** 两张图平均每个像素差多少，0 到 255。都缩成一样大。part 只比其中一条。 */
 async function difference(first: string, second: string, part = { top: 0.02, height: 0.96 }) {

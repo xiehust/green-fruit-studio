@@ -13,7 +13,7 @@ import {
   PEAK_DBTP,
   VIDEO_MAX_BITRATE,
 } from '@green-fruit/shared';
-import { measureLoudness, passedEnv, probeFrames } from './audio-video.ts';
+import { measureLoudness, passedEnv, probeFrames, usesOldColors } from './audio-video.ts';
 
 /*
  * 把成片做成 MP4。每个镜头先单独编成一小段，字幕、标识和渐变都已经画上；最后直接接起来，配上混好的声音。画面只
@@ -91,9 +91,13 @@ export async function encodePiece(
     const { fromMs, toMs } = piece.picture;
     inputs.push(...['-ss', String(fromMs / 1000), '-t', String((toMs - fromMs) / 1000)]);
     inputs.push(...local, '-i', files.picture);
+    // 导出的一律写成高清的算法，不换算的话颜色会偏。没有写明的不能说，FFmpeg 会当成标清。
+    const colors = (await usesOldColors(files.picture))
+      ? ':in_color_matrix=bt601:out_color_matrix=bt709'
+      : '';
     // 大小不一样的，整个放进去，四周补黑，和预览里一样。放完了停在最后一帧。
     steps.push(
-      `[0:v]fps=${FRAME_RATE}:start_time=0,scale=${size}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${size}:-1:-1,setsar=1,tpad=stop_mode=clone:stop=-1`,
+      `[0:v]fps=${FRAME_RATE}:start_time=0,scale=${size}:force_original_aspect_ratio=decrease:flags=lanczos${colors},pad=${size}:-1:-1,setsar=1,tpad=stop_mode=clone:stop=-1`,
     );
   } else if (piece.picture.kind === 'still' && files.picture) {
     inputs.push(...local, '-i', files.picture);
