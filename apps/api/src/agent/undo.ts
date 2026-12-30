@@ -4,6 +4,7 @@ import type { Breakdown, Character, ImagePurpose, ShotJobs } from '@green-fruit/
 import { type Kysely, sql } from 'kysely';
 import { violatesForeignKey } from '../database-errors.ts';
 import { ApiError } from '../errors.ts';
+import { readPickedSheet } from '../image-generation.ts';
 import { OWNER_COLUMNS } from '../references.ts';
 import { previewRegroup } from '../regroup.ts';
 import { lockReference, placeImage } from '../routes/references.ts';
@@ -607,7 +608,9 @@ async function readState(db: Kysely<Database>, what: Creatable, id: string) {
         .orderBy('media_id')
         .execute();
       const jobs = await db.selectFrom('jobs').select('id').where(owner, '=', id).execute();
-      return { ...row, images, jobs: jobs.length };
+      // 没有选过的不写，以前存下的才对得上。
+      const sheet = what === 'looks' ? await readPickedSheet(db, id) : null;
+      return { ...row, images, jobs: jobs.length, ...(sheet && { sheet }) };
     }
     case 'shots': {
       const row = await db

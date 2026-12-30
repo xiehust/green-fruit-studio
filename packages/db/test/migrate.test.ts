@@ -49,6 +49,7 @@ test('同时执行和重复执行迁移都安全，已有数据保留', async ()
     '0026_drop_bedrock_images',
     '0027_self_hosted_h3',
     '0028_self_hosted_h3_image',
+    '0029_picked_sheet',
   ]);
 
   await db

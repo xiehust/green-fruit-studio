@@ -43,13 +43,16 @@ test('加 MiniMax、选给角色和地点，直接用中文描述出图，用中
   await button(page, /^保存/).click();
   const provider = region(page, 'MiniMax');
   await expect(provider).toContainText('也用在配音里');
-  await expect(provider).toContainText('按用量收费，2K 一张约 0.18 元');
+  await expect(provider).toContainText('按用量收费，照实际花过的估');
   await provider.getByRole('button', { name: '测试连接' }).click();
   await expect(provider).toContainText('密钥可以用');
-  for (const name of ['角色定稿图', '地点定稿图']) {
+  for (const [name, price] of [
+    ['角色定稿图', '0.22'],
+    ['地点定稿图', '0.20 元，其他角度 0.22'],
+  ] as const) {
     const card = region(page, name);
     await choose(card.getByRole('combobox'), 'MiniMax · MiniMax-H3-Image');
-    await expect(card).toContainText('每张 0.18 元');
+    await expect(card).toContainText(`每张 ${price} 元`);
   }
   await provider.getByRole('switch').click();
   await answer(page, '会影响：角色定稿图、地点定稿图', '取消');
@@ -61,8 +64,8 @@ test('加 MiniMax、选给角色和地点，直接用中文描述出图，用中
   // 直接看中文，不用先整理，也不用语言模型。
   await expect(bar(page)).toContainText('真实花费，发出去之后不能取消');
   await expect(bar(page).getByRole('group', { name: /^带上这几张/ })).toHaveCount(0);
-  await clickPaid(button(page, '花 0.36 元 出 2 套'));
-  const question = await answer(page, '会真的花钱', '花 0.36 元 出图');
+  await clickPaid(button(page, '花 0.44 元 出 2 套'));
+  const question = await answer(page, '会真的花钱', '花 0.44 元 出图');
   expect(question).toContain('描述和参考图会随请求发给 MiniMax（国内站）');
   expect(question).toContain('官方没有写保留多久');
   await expect(thumb(page, 2)).toBeVisible(SLOW);
@@ -71,7 +74,7 @@ test('加 MiniMax、选给角色和地点，直接用中文描述出图，用中
   await expect(results(page)).toContainText('图片模型改写成');
 
   await results(page).getByLabel('想改这一套的哪里，用中文写').fill('袖子放下来');
-  await clickPaid(button(page, /^花 0\.66 元 照着改，出 2 套$/));
+  await clickPaid(button(page, /^花 0\.50 元 照着改，出 2 套$/));
   await expect(thumb(page, 4)).toBeVisible(SLOW);
   await expect(results(page)).toContainText('只改图1 里的这一处：袖子放下来');
 
@@ -79,7 +82,7 @@ test('加 MiniMax、选给角色和地点，直接用中文描述出图，用中
   const recolor = region(page, '换颜色');
   await choose(recolor.getByLabel('给什么换', { exact: true }), '头发');
   await choose(recolor.getByLabel('换成什么颜色', { exact: true }), '深蓝');
-  await clickPaid(recolor.getByRole('button', { name: '花 0.33 元 换颜色' }));
+  await clickPaid(recolor.getByRole('button', { name: '花 0.25 元 换颜色' }));
   await expect(thumb(page, 5)).toBeVisible(SLOW);
   await button(page, '放进图位').click();
   await expect(slot(page, '脸部特写')).toBeVisible();
@@ -89,7 +92,7 @@ test('加 MiniMax、选给角色和地点，直接用中文描述出图，用中
   await openStep(page, '设定');
   await createItem(page, '新建地点', '旧站台', '雨后，只有一盏灯');
   await bar(page).getByRole('radio', { name: '1 张' }).check();
-  await clickPaid(button(page, '花 0.18 元 出 1 张'));
+  await clickPaid(button(page, '花 0.20 元 出 1 张'));
   await expect(thumb(page, 1)).toBeVisible(SLOW);
 });
 
@@ -104,11 +107,11 @@ test('换造型默认带上已经定稿的脸和正面，写清楚是哪几张�
   await expect(face).toBeChecked();
   await expect(front).toBeChecked();
   await expect(references).toContainText('每带一张，每套多 0.05 元');
-  await expect(button(page, '花 0.28 元 出 1 套')).toBeEnabled();
+  await expect(button(page, '花 0.32 元 出 1 套')).toBeEnabled();
   await front.uncheck();
   // 自己去掉的，价格变了不用先停住。
-  await clickPaid(button(page, '花 0.23 元 出 1 套'));
-  await answer(page, '会真的花钱', '花 0.23 元 出图');
+  await clickPaid(button(page, '花 0.27 元 出 1 套'));
+  await answer(page, '会真的花钱', '花 0.27 元 出图');
   await expect(thumb(page, 1)).toBeVisible(SLOW);
   await results(page).getByText('怎么画的').click();
   await expect(results(page)).toContainText('“校服”定稿的脸部特写');
@@ -121,12 +124,12 @@ test('换造型默认带上已经定稿的脸和正面，写清楚是哪几张�
       if (key.startsWith('images-sent-to:')) localStorage.removeItem(key);
     }
   });
-  await clickPaid(button(page, '花 0.23 元 出 1 套'));
+  await clickPaid(button(page, '花 0.27 元 出 1 套'));
   const sends = '第一次用 MiniMax-H3-Image，把描述和图发给它吗？';
-  expect(await answer(page, sends, '花 0.23 元 出图')).toContain('发给 MiniMax（国内站）');
+  expect(await answer(page, sends, '花 0.27 元 出图')).toContain('发给 MiniMax（国内站）');
   await expect(thumb(page, 2)).toBeVisible(SLOW);
   // 说过一次就不再问。
-  await clickPaid(button(page, '花 0.23 元 出 1 套'));
+  await clickPaid(button(page, '花 0.27 元 出 1 套'));
   await expect(thumb(page, 3)).toBeVisible(SLOW);
 });
 

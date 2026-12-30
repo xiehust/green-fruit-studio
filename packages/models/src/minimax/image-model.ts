@@ -8,36 +8,44 @@ import { MINIMAX } from './sites.ts';
  */
 export const H3_IMAGE = 'MiniMax-H3-Image';
 
-interface Price {
-  /** 送一张 1K 的图（REFERENCE_FIT）、出一张 2K 的图，多少分。官方按用量收费，这是照官方参考价往上取整的。 */
-  cents: number;
-  /** 每多带一张 1K 的参考图，多多少分。 */
-  referenceCents: number;
-  /**
-   * 在一张 2K 的图上改，送去的就是那张 2K 的（EDIT_FIT），是 1K 的四倍大。官方没有写大图怎么算，按大小成比例估，
-   * 宁可报高，结算按实际用量。
-   */
-  editCents: number;
-  /** 每百万个 token 多少分：文字、送去的图、画出来的图。 */
-  tokens: { text: number; input: number; output: number };
-  note: string;
+/** 每百万个 token 多少分：文字、送去的图、画出来的图。 */
+interface Prices {
+  text: number;
+  input: number;
+  output: number;
 }
-const PRICES: Record<MinimaxSite, Price> = {
-  cn: {
-    ...{ cents: 18, referenceCents: 5, editCents: 18 + 3 * 5 },
-    tokens: { text: 1500, input: 1000, output: 2500 },
-    note: '按用量收费，2K 一张约 0.18 元，每多带一张参考图约多 0.05 元，在一张上改约 0.33 元',
-  },
+const PRICES: Record<MinimaxSite, Prices> = {
+  cn: { text: 1500, input: 1000, output: 2500 },
   intl: {
-    ...{ cents: usdCentsToCents(2.7), referenceCents: usdCentsToCents(0.8) },
-    editCents: usdCentsToCents(2.7 + 3 * 0.8),
-    tokens: {
-      text: usdCentsToCents(230),
-      input: usdCentsToCents(150),
-      output: usdCentsToCents(380),
-    },
-    note: '按用量收费，2K 一张约 0.027 美元，每多带一张参考图约多 0.008 美元，在一张上改约 0.051 美元，按 1 美元 = 8 元算',
+    text: usdCentsToCents(230),
+    input: usdCentsToCents(150),
+    output: usdCentsToCents(380),
   },
+};
+const centsOf = (site: MinimaxSite, { text, input, output }: Prices) => {
+  const prices = PRICES[site];
+  return Math.ceil(
+    (text * prices.text + input * prices.input + output * prices.output) / 1_000_000,
+  );
+};
+
+/** 画一张 2K 的图，送一张 1K 的图，各是多少个 token。官方例子里是 4080；1K 的从官方参考价的差价算出，正好和大小成比例。 */
+const PICTURE = { input: 5350, output: 4080 };
+/**
+ * 报价按这么多 token 算，两个站点同一份。文字的包括模型自己改写提示词用掉的，占得不少，官方没有写怎么算，所以照
+ * 2026-12-30 在国内站真的花掉的倒推，再多留一两分，宁可报高：三视图 0.19 到 0.20 元，全景 0.18 元，其他角度 0.20 元，
+ * 在一张 2K 的图上改（EDIT_FIT）0.23 元，每多带一张 1K 的参考图（REFERENCE_FIT）0.05 元。结算按实际用量。
+ */
+const ESTIMATES = {
+  sheet: { ...PICTURE, text: 4250 },
+  wide: { ...PICTURE, text: 2900 },
+  other: { ...PICTURE, text: 4250 },
+  edit: { ...PICTURE, input: 10_000, text: 3150 },
+  reference: { text: 0, input: 5000, output: 0 },
+};
+const PRICE_NOTES: Record<MinimaxSite, string> = {
+  cn: '按用量收费，照实际花过的估，多带一张参考图另加约 0.05 元',
+  intl: '按用量收费，照国内站实际花过的估，按 1 美元 = 8 元算',
 };
 
 const labelOf = (site: MinimaxSite) =>
@@ -45,24 +53,26 @@ const labelOf = (site: MinimaxSite) =>
 
 /** 两个站点的编号一样，换了站点不用重新选；名字不一样，任务才分得清是在哪里花的钱。 */
 export function minimaxImage(site: MinimaxSite): ImageModel {
-  const endpoint: ImageEndpoint = {
+  const endpoint = (kind: keyof typeof ESTIMATES): ImageEndpoint => ({
     model: H3_IMAGE,
     label: labelOf(site),
-    cents: PRICES[site].cents,
-  };
-  const edit = { ...endpoint, cents: PRICES[site].editCents };
+    cents: centsOf(site, ESTIMATES[kind]),
+  });
   return {
     id: 'minimax:h3-image',
     label: labelOf(site),
     simulated: false,
     free: false,
     protocol: 'minimax',
-    referenceCents: PRICES[site].referenceCents,
+    referenceCents: centsOf(site, ESTIMATES.reference),
     region: MINIMAX_SITE_LABELS[site],
-    priceNote: PRICES[site].note,
+    priceNote: PRICE_NOTES[site],
     consoleUrl: MINIMAX[site].consoleUrl,
     uploadNote: `描述和参考图会随请求发给 MiniMax（${MINIMAX_SITE_LABELS[site]}）。官方没有写保留多久；它的协议写着，可以用送去的和画出来的内容改进服务。`,
-    operations: { sheet: endpoint, place: endpoint, recolor: edit, edit },
+    operations: {
+      ...{ sheet: endpoint('sheet'), place: endpoint('wide'), angle: endpoint('other') },
+      ...{ recolor: endpoint('edit'), edit: endpoint('edit') },
+    },
   };
 }
 
@@ -78,7 +88,6 @@ export function imageCents(site: MinimaxSite, usage: unknown): number | null {
   const counts = [sent?.text_tokens, sent?.image_tokens, made?.image_tokens];
   if (!counts.every((count) => Number.isSafeInteger(count) && (count as number) >= 0)) return null;
   const [text = 0, input = 0, output = 0] = counts as number[];
-  const { tokens } = PRICES[site];
-  const cents = (text * tokens.text + input * tokens.input + output * tokens.output) / 1_000_000;
-  return output >= OUTPUT_TOKENS_MIN && input > 0 ? Math.ceil(cents) : null;
+  if (output < OUTPUT_TOKENS_MIN || input === 0) return null;
+  return centsOf(site, { text, input, output });
 }

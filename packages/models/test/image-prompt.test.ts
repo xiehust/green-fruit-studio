@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import { OLD_BILL, OLD_LABELS } from '../../../test/support/old-bedrock.ts';
 import {
   describeBasis,
   editPrompt,
@@ -21,7 +22,7 @@ const basis = {
 };
 
 test('提示词：先写画什么、图1 只管什么，再是同一个人的图，然后是主人写的中文，空的不写', () => {
-  const { layouts, finish, avoid } = recipeOf('sheet', 'anime');
+  const { layouts, finish, avoid } = recipeOf('sheet', basis.style);
   const text = joinPrompt(
     {
       ...{ layout: layouts.man, description: describeBasis(basis) },
@@ -34,10 +35,29 @@ test('提示词：先写画什么、图1 只管什么，再是同一个人的图
     expect.stringMatching(/^图2、图3 是这个人已经定稿的样子/),
     '长相：深蓝长发',
     '造型：米色大衣',
-    expect.stringContaining('赛璐璐'),
+    expect.stringMatching(/^现代日本动画电影的精致画面：.*图1 是粗糙的草图.*背景是纯浅灰色$/),
     expect.stringMatching(/^画面里不要出现：多出来的人/),
   ]);
   expect(describeBasis({ ...basis, appearance: null })).toBe('地方：米色大衣');
+});
+
+test('主人写了画风的，动漫的默认画法写明排在它后面；没有写的、写实的照旧', () => {
+  const finishOf = (type: 'anime' | 'realistic', description: string) =>
+    recipeOf('sheet', { type, description }).finish;
+  expect(finishOf('anime', '水墨')).toMatch(/^画风以上面写的“画风”为准，.*：现代日本动画电影/);
+  expect(finishOf('anime', ' ')).toMatch(/^现代日本动画电影/);
+  expect(finishOf('realistic', '胶片感')).toMatch(/^真人写实照片/);
+});
+
+test('报价不比真的花掉的少，也只多几分；国际站按同样的用量推', () => {
+  const centsOf = (site: 'cn' | 'intl') => {
+    const { operations, referenceCents } = findImageModel('minimax:h3-image', site) ?? {};
+    const names = ['sheet', 'place', 'angle', 'edit', 'recolor'] as const;
+    return [...names.map((name) => operations?.[name]?.cents), referenceCents];
+  };
+  // 2026-12-30 国内站实际：0.19～0.20、0.18、0.20、0.23、0.23 元；三视图带两张参考图 0.30 元。
+  expect(centsOf('cn')).toEqual([22, 20, 22, 25, 25, 5]);
+  expect(centsOf('intl')).toEqual([27, 25, 27, 31, 31, 6]);
 });
 
 test('只改一处：三视图要三格一起改，地点不提三格', () => {
@@ -78,9 +98,11 @@ test('换了站点不用重新选，名字和去哪里核对跟着站点', () =>
   expect(intl?.label).toBe('MiniMax-H3-Image（国际站）');
   expect(imageConsoleOf(intl?.label ?? '')).toContain('minimax.io');
   expect(imageConsoleOf('MiniMax-H3-Image')).toContain('minimax.cn');
-  // 以前用 Bedrock 出的，还要写明去哪里核对。
+});
+
+test.each(OLD_LABELS)('以前用 Bedrock 出的“%s”，已经不能选，还要写明去哪里核对', (label) => {
   expect(findImageModel('bedrock:stability')).toBeUndefined();
-  expect(imageConsoleOf('Stability 图片服务（Style Guide）')).toContain('aws.amazon.com');
+  expect(imageConsoleOf(label)).toBe(OLD_BILL);
 });
 
 test('自己改过的中文，只查有没有要求像真人', () => {

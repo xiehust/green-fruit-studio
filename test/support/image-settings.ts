@@ -98,7 +98,6 @@ export function imageClient(client: Client, { kind, id }: Pick<Reference, 'kind'
         target: quote?.target,
         manual: null,
         revise: null,
-        sheet: null,
         count: 1,
         ...changes,
       },
@@ -128,6 +127,7 @@ export function imageClient(client: Client, { kind, id }: Pick<Reference, 'kind'
         },
       });
     },
+    pickSheet: (sheet: object | null) => client.send('POST', `${url}/sheet`, { body: { sheet } }),
     tryPlace: (jobId: string | undefined, slots: { purpose: string; replaces?: string }[]) =>
       client.send('POST', `${url}/chosen-images`, { body: { jobId, slots } }),
   };

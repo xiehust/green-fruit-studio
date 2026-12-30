@@ -131,6 +131,7 @@ function toImageModel(model: ImageModel): ImageModelOption {
       look_image: operations.sheet?.cents ?? null,
       location_image: operations.place?.cents ?? null,
     },
+    otherCents: operations.angle?.cents ?? null,
   };
 }
 

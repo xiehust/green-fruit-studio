@@ -19,12 +19,12 @@ export {
   withoutSettled,
 } from './changes.ts';
 export { estimateEpisode, SEGMENT_LIMITS, segmentLimitsOf } from './estimate.ts';
+export { guessSheet } from './guess-sheet.ts';
 export {
   BASE_IMAGE_MAX_RATIO,
   describeSheet,
   EDIT_FIT,
   findImageModel,
-  guessSheet,
   IMAGE_MODELS,
   type ImageBase,
   type ImageEndpoint,

@@ -1,6 +1,5 @@
 import {
   type AspectRatio,
-  hasSheet,
   type ImagePurpose,
   type Protocol,
   type ReferenceKind,
@@ -55,8 +54,8 @@ export interface ImageModel {
   uploadNote: string | null;
   /** 提示词里怎样说第几张图。不写就是“图1”。 */
   markOf?(number: number): string;
-  /** 不能做的为 null。 */
-  operations: Record<ImageOperation, ImageEndpoint | null>;
+  /** 不能做的为 null。angle 是照着自己的全景画其他角度，做法和 place 一样，价格不同。 */
+  operations: Record<ImageOperation | 'angle', ImageEndpoint | null>;
 }
 
 /** 还没有选图片模型时用它：接口和价格照真的，画面由程序画。 */
@@ -76,8 +75,11 @@ export const SIMULATED_IMAGE_MODEL: ImageModel = {
 export const IMAGE_MODELS: readonly ImageModel[] = [minimaxImage('cn'), SELF_HOSTED_H3_IMAGE];
 /** 有几个站点的，各站点的写法不一样，都在这里。 */
 const EVERY_IMAGE_MODEL = [...IMAGE_MODELS, minimaxImage('intl')];
-/** 以前用 Bedrock 上的 Stability 出过图。已经不能选，做过的任务还要写明去哪里核对。 */
-const isOldStability = (label: string) => label.startsWith('Stability 图片服务');
+/**
+ * 以前用 Bedrock 上的 Stability 出过图。已经不能选，做过的任务还要写明去哪里核对。名字前后有过两种写法，例如
+ * “Stability Style Guide”和“Stability 图片服务（Style Guide）”，存进任务的都在 test/support/old-bedrock.ts 里。
+ */
+const isOldStability = (label: string) => label.startsWith('Stability ');
 const AWS_BILLING = 'https://console.aws.amazon.com/billing/home';
 /** 图片任务记的是具体的接口叫什么，由它找到去哪里核对扣费。 */
 export const imageConsoleOf = (label: string): string | null =>
@@ -123,30 +125,6 @@ export const sheetAsset = ({ figure, outfit, hair }: SheetChoice): string =>
   `sheets/${figure}-${outfit}-${hair}.png`;
 export const describeSheet = ({ figure, outfit, hair }: SheetChoice) =>
   `底图：${SHEET_LABELS.figure[figure]}，${SHEET_LABELS.outfit[outfit]}，${SHEET_LABELS.hair[hair]}`;
-
-/** 按中文的描述先选一张底图。只是起点，主人能换。 */
-export function guessSheet(text: string): SheetChoice {
-  const figure = /孩子|儿童|小孩|男孩|女孩|小朋友|幼|[3-9１-９]\s*岁(?!数)/.test(
-    text.replace(/\d{2,}\s*岁/g, ''),
-  )
-    ? 'child'
-    : /男(?!友|朋友)|他(?!人|们)|先生|大叔|爷爷|父亲|爸爸/.test(text) && !/女/.test(text)
-      ? 'man'
-      : 'woman';
-  const outfit =
-    /裙|旗袍/.test(text) && figure !== 'man'
-      ? 'skirt'
-      : /大衣|风衣|长外套|长袍|长衫|斗篷|披风|白大褂|雨衣|袍/.test(text)
-        ? 'coat'
-        : 'top';
-  const hair = /短发|寸头|光头|平头|齐耳|板寸/.test(text)
-    ? 'short'
-    : /长发|马尾|辫|披肩|及腰|发髻/.test(text) || figure === 'woman'
-      ? 'long'
-      : 'short';
-  const choice = { figure, outfit, hair } as const;
-  return hasSheet(choice) ? choice : { ...choice, outfit: 'coat' };
-}
 
 // ---- 检查 ----
 

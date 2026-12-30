@@ -115,6 +115,31 @@ test('真实的图不照着模拟的图画：全景跳过它，其他角度要�
   expect((await one.read()).targets[1]?.problem).toContain('是模拟的图');
 });
 
+test('自己选的底图马上存下，不用等出图；看过报价之后换了，旧的报价不能再用；能改回自动的', async () => {
+  const { look, images } = await newLook();
+  const before = await images.read();
+  expect(before.draft).toMatchObject({ picked: null, sheet: { figure: 'woman', outfit: 'top' } });
+  const coat = { figure: 'man', outfit: 'coat', hair: 'short' };
+  const picked = (await images.pickSheet(coat)).json<ImageGeneration>();
+  expect(picked.draft).toMatchObject({ picked: coat, sheet: before.draft.sheet });
+  // 不算改了造型的内容，正在写的不会冲突。
+  expect((await me.read(look)).version).toBe(look.version);
+  const old = before.targets[0]?.fingerprint;
+  expect((await images.tryGenerate({ fingerprint: old })).json().error).toBe('quote_changed');
+  await images.generate();
+  await finish();
+  expect((await images.read()).candidates[0]?.basis).toBe('底图：男，长外套，短发');
+  await images.pickSheet(null);
+  await images.generate();
+  await finish();
+  const after = await images.read();
+  expect(after.draft.picked).toBeNull();
+  expect(after.candidates[0]?.basis).toBe('底图：女，上衣和长裤，长发');
+
+  const skirt = await images.pickSheet({ ...coat, outfit: 'skirt' });
+  expect([skirt.statusCode, skirt.json().message]).toEqual([400, expect.stringContaining('裙子')]);
+});
+
 test('同时提交两次，只有一次成功', async () => {
   const { images } = await newLook();
   const fingerprint = (await images.read()).targets[0]?.fingerprint;
@@ -176,12 +201,19 @@ test('出图和配音、视频、定稿、改描述、放进图位一起来：�
     const { candidates } = await images.read();
     return images.tryPlace(candidates.at(-1)?.jobId, slots);
   };
+  // 描述刚好被改掉的，报价就作废。和主人一样，重新读一次再点，这样才真的和别的碰到一起。
+  const draw = async (client: typeof images) => {
+    for (let times = 1; ; times += 1) {
+      const response = await client.tryGenerate();
+      if (response.statusCode !== 409 || times === 5) return response;
+    }
+  };
   const statuses: number[] = [];
   let made = 0;
   for (let round = 0; round < 8; round += 1) {
     const acts = [
-      () => images.tryGenerate(),
-      () => places.tryGenerate(),
+      () => draw(images),
+      () => draw(places),
       () => me.trySpeak(shot.id),
       () => me.trySubmitVideo(shot),
       () => approve(images.url, round),
@@ -252,8 +284,7 @@ test('提示词或者描述要求像真人，或者对不上的，都不提交',
     [{ manual: { ...MANUAL, description: '长得像某某明星' } }, '某某明星'],
     [{ manual: { ...MANUAL, layout: 'looks like a famous actress' } }, '虚构'],
     [{ manual: { ...MANUAL, description: ' ' } }, '请写要画什么'],
-    [{ sheet: { figure: 'man', outfit: 'skirt', hair: 'long' } }, '裙子'],
-    [{ target: 'wide', sheet: null }, '不能'],
+    [{ target: 'wide' }, '不能'],
     [{ scenario: 'link_expired' }, '不能模拟'],
   ] as const) {
     const response = await images.tryGenerate(changes);
@@ -375,7 +406,7 @@ test('删掉造型之后，任务和花费都留着', async () => {
   expect((await me.send('DELETE', me.urlOf(look))).statusCode).toBe(204);
   const { jobs } = (await me.send('GET', `/api/works/${work.id}/jobs`)).json();
   expect(jobs).toMatchObject([
-    { kind: 'image', text: '阿栀 · 校服 · 三视图', reference: null, costCents: 18 },
+    { kind: 'image', text: '阿栀 · 校服 · 三视图', reference: null, costCents: 22 },
   ]);
 });
 
@@ -411,7 +442,7 @@ test('两个图片用途各选各的；对不上、停用、用着的都说明',
     ['location_image', null],
   ]);
   expect(imageModels).toMatchObject([
-    { protocol: 'minimax', region: '国内站', cents: { look_image: 18, location_image: 18 } },
+    { protocol: 'minimax', region: '国内站', cents: { look_image: 22, location_image: 20 } },
     { protocol: 'self_hosted_h3_image', free: true, cents: { look_image: 0, location_image: 0 } },
   ]);
   const { work, images } = await newLook();

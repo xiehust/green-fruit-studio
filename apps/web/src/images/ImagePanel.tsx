@@ -12,10 +12,12 @@ import {
   type Reference,
   type Scenario,
   type SheetChoice,
+  type SheetPick,
   TARGETS_OF,
 } from '@green-fruit/shared';
 import { RotateCw } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { api } from '../api.ts';
 import { JobCard } from '../JobCard.tsx';
 import { LoadedView } from '../LoadedView.tsx';
 import { formatPrice } from '../money.ts';
@@ -26,6 +28,7 @@ import { Button } from '../ui/Button.tsx';
 import { useConfirm } from '../ui/Dialog.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { useUnsaved } from '../unsaved.tsx';
+import { useAction } from '../useAction.ts';
 import { changesOf, plainJobsIn, useKeepFresh } from '../useKeepFresh.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
@@ -99,8 +102,8 @@ function Loaded({
   }, [refresh, revision, saves]);
   usePolling(activityOf(jobs), refresh);
   const isJob = plainJobsIn(reference.work.id);
-  const isPrice = changesOf('works', 'models');
-  // 在别的窗口设好了预算、换了模型，也要看到。图位和描述变了的，上面跟着 reference 重新读。
+  const isPrice = changesOf('works', 'models', 'settings');
+  // 在别的窗口设好了预算、换了模型、选了底图，也要看到。图位和描述变了的，上面跟着 reference 重新读。
   useKeepFresh(read, (change) => isJob(change) || isPrice(change), { loaded });
 
   const [target, setTarget] = useState<ImageTarget>(TARGETS_OF[reference.kind][0] ?? 'sheet');
@@ -110,14 +113,14 @@ function Loaded({
 
   // undefined 表示没有动过，用服务器上最近一次用的；null 表示改回自动的。
   const [edited, setEdited] = useState<ManualPrompt | null>();
-  const [picked, setPicked] = useState<SheetChoice | null>();
   const [note, setNote] = useState('');
   /** 去掉的参考图。 */
   const [without, setWithout] = useState<readonly string[]>([]);
   /** 正在看哪一张。没有选时看最新的。 */
   const [selected, setSelected] = useState<string | null>(null);
   const manual = edited === undefined ? draft.manual : edited;
-  const sheetPick = picked === undefined ? draft.picked : picked;
+  const picking = usePickSheet(url, read);
+  const sheetPick = picking.next === undefined ? draft.picked : picking.next;
   const sheet = sheetPick ?? draft.sheet;
   useUnsaved(Boolean(edited) || note !== '');
 
@@ -130,7 +133,6 @@ function Loaded({
     setSelected(null);
     if (isRevision.current) return setNote('');
     setEdited(undefined);
-    setPicked(undefined);
   };
   const images = useSubmission(`${url}/generated-images`, jobs, read, onImages, budgetKey);
   const blocked = stale !== '' || images.blocked;
@@ -148,7 +150,7 @@ function Loaded({
       ? (quote?.reviseCents ?? 0)
       : (quote?.cents ?? 0) - (quote?.referenceCents ?? 0) * removed.length;
   // 正在提交时按钮本来就停用，这时的价格不算人看过的。
-  const isQuoted = quotedSaves === saves && !busy;
+  const isQuoted = quotedSaves === saves && !busy && picking.next === undefined;
   /** 这样出图要花多少，为什么现在不能。 */
   function plan(revising: boolean): Plan {
     // 去掉参考图是人自己改的，不算单价变了。
@@ -211,7 +213,6 @@ function Loaded({
               ...{ description: manual.description, layout: manual.layout },
               ...{ finish: manual.finish, avoid: manual.avoid },
             },
-      sheet: target === 'sheet' ? sheetPick : null,
       without: revise ? [] : removed.map(({ mediaId }) => mediaId),
       ...(isReal ? {} : { scenario }),
     };
@@ -256,12 +257,12 @@ function Loaded({
         }}
         onCount={setCount}
         onScenario={setScenario}
-        onPick={setPicked}
+        onPick={picking.pick}
         onAutomatic={() => void automatic()}
         onGenerate={() => void generate(null)}
         onBudget={read}
       >
-        <Problem text={images.problem} />
+        <Problem text={picking.problem || images.problem} />
         <LastFailure jobs={jobs} />
       </GenerateBar>
       <div className="image-rest">
@@ -314,6 +315,31 @@ function Loaded({
       </div>
     </>
   );
+}
+
+/**
+ * 选底图马上存下来，agent 出图也用它。存好、重新读过报价之前，next 是正要换成的那张，这时不能出图。连着换几次的，
+ * 一次一次按先后存。
+ */
+function usePickSheet(url: string, read: () => Promise<boolean>) {
+  const [next, setNext] = useState<SheetChoice | null>();
+  const { run, problem } = useAction();
+  const queue = useRef(Promise.resolve());
+  const waiting = useRef(0);
+  const pick = (sheet: SheetChoice | null) => {
+    setNext(sheet);
+    waiting.current += 1;
+    queue.current = queue.current.then(async () => {
+      const body: SheetPick = { sheet };
+      await run('换底图', () => api('POST', `${url}/sheet`, { body }));
+      waiting.current -= 1;
+      if (waiting.current > 0) return;
+      // 没有存上的，也照服务器上的显示。
+      await read();
+      if (waiting.current === 0) setNext(undefined);
+    });
+  };
+  return { next, pick, problem };
 }
 
 /** 最近一次提交没有做成的。之后又提交过，就不再提。 */

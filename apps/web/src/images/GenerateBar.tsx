@@ -187,7 +187,7 @@ export function GenerateBar({
                   ? ''
                   : '，好了就显示在下面'
                 : '。后台任务进程没有在运行，要先启动它'}
-              。
+              。{isPaid && workerRunning && '一般半分钟，忙的时候要几分钟。'}
             </p>
             {/* 例如供应商限流，不写出来只看得到一直在排队。 */}
             {[...new Set(running.map(({ problem }) => problem))].filter(Boolean).map((problem) => (

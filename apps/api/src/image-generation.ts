@@ -33,6 +33,7 @@ import {
   type ImagePurpose,
   type ImageTarget,
   type Reference,
+  type SheetChoice,
   type StyleType,
   TARGETS_OF,
 } from '@green-fruit/shared';
@@ -48,6 +49,8 @@ export interface ImageContext {
   aspectRatio: AspectRatio;
   chosen: ChosenImageModel;
   basis: ImagePromptBasis;
+  /** 照哪张底图。picked 是主人选的，没有选过为 null，这时用按描述选的 guessed。 */
+  sheet: { picked: SheetChoice | null; guessed: SheetChoice };
   /** 照现在的描述拼好的内容。 */
   description: string;
   /** 看过哪些出图任务，写进指纹：别处又出过，或者有了结果之后，旧页面不能再提交。 */
@@ -79,9 +82,14 @@ export async function readImageContext(
     description: reference.description,
     style,
   };
+  const title = [reference.characterName, reference.name].filter(Boolean).join(' · ');
   return {
     reference,
-    title: [reference.characterName, reference.name].filter(Boolean).join(' · '),
+    title,
+    sheet: {
+      picked: reference.kind === 'look' ? await readPickedSheet(db, reference.id) : null,
+      guessed: guessSheet([title, basis.appearance, basis.description].join('\n')),
+    },
     style,
     aspectRatio: work.aspect_ratio,
     chosen,
@@ -100,7 +108,7 @@ export async function readImageContext(
 /** 用哪个接口，要多少钱。这个图片模型做不了时为 null。 */
 export function endpointOf(
   { chosen: { model } }: ImageContext,
-  operation: ImageOperation,
+  operation: ImageOperation | 'angle',
 ): ImageEndpoint | null {
   const endpoint = model.operations[operation];
   return endpoint && model.simulated ? { ...endpoint, label: `模拟 ${endpoint.label}` } : endpoint;
@@ -224,8 +232,8 @@ export async function quoteTarget(
   target: ImageTarget,
 ) {
   const { reference, basis } = context;
-  const recipe = recipeOf(target, context.style.type);
-  const endpoint = endpointOf(context, recipe.operation);
+  const recipe = recipeOf(target, context.style);
+  const endpoint = endpointOf(context, target === 'other' ? 'angle' : recipe.operation);
   const based = target === 'sheet' ? null : await findStyleBase(db, context, target);
   const references = target === 'sheet' ? await findPeople(db, context) : [];
   const problem =
@@ -253,6 +261,7 @@ export async function quoteTarget(
     fingerprint: fingerprintOf([
       ...[target, endpoint?.model, endpoint?.label, model.simulated, provider?.id, cents, based],
       ...[basis, references, model.referenceCents, edit?.cents, context.seen],
+      target === 'sheet' ? context.sheet : null,
     ]),
   };
 }
@@ -273,9 +282,18 @@ export function quoteRecolor(context: ImageContext) {
   };
 }
 
-/** 按描述选的底图。 */
-export const guessedSheet = ({ title, basis }: Pick<ImageContext, 'title' | 'basis'>) =>
-  guessSheet([title, basis.appearance, basis.description].join('\n'));
+/** 主人给这个造型选的底图。 */
+export async function readPickedSheet(
+  db: Kysely<Database>,
+  lookId: string,
+): Promise<SheetChoice | null> {
+  const look = await db
+    .selectFrom('looks')
+    .select('picked_sheet')
+    .where('id', '=', lookId)
+    .executeTakeFirst();
+  return look?.picked_sheet ?? null;
+}
 
 export async function readImageGeneration(
   db: Kysely<Database>,
@@ -283,7 +301,7 @@ export async function readImageGeneration(
   reference: Reference,
 ): Promise<ImageGeneration> {
   const context = await readImageContext(db, runtime, reference);
-  const { chosen, basis, description } = context;
+  const { chosen, basis, description, sheet } = context;
   const { model, provider } = chosen;
   const owner = OWNER_COLUMNS[reference.kind];
   const rows = await db
@@ -410,9 +428,9 @@ export async function readImageGeneration(
             outdated: !isSameBasis(last.source, basis),
           }
         : null,
-      sheet: guessedSheet(context),
-      picked: drawn[0]?.written.picked ? drawn[0].written.sheet : null,
-      avoid: recipeOf(TARGETS_OF[reference.kind][0] ?? 'wide', context.style.type).avoid,
+      sheet: sheet.guessed,
+      picked: sheet.picked,
+      avoid: recipeOf(TARGETS_OF[reference.kind][0] ?? 'wide', context.style).avoid,
     };
   }
 }

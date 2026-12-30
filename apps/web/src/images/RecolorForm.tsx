@@ -31,7 +31,8 @@ export function RecolorForm({
   workId,
   stale,
   read,
-  onDone,
+  onClose,
+  onAccepted,
 }: {
   candidate: ImageCandidate;
   state: ImageGeneration;
@@ -39,7 +40,9 @@ export function RecolorForm({
   workId: string;
   stale: string;
   read: () => Promise<boolean>;
-  onDone: () => void;
+  onClose: () => void;
+  /** 已经交上去了。 */
+  onAccepted: () => void;
 }) {
   const { model, recolor, budget, jobs } = state;
   const [thing, setThing] = useState('');
@@ -49,6 +52,7 @@ export function RecolorForm({
     `${url}/recolored-images`,
     jobs,
     read,
+    onAccepted,
   );
   const confirmPay = usePayConfirm(state, workId);
   const price = formatPrice((recolor?.cents ?? 0) * Number(count), model.simulated, model.free);
@@ -133,7 +137,7 @@ export function RecolorForm({
                 ? '换颜色（不另外计费）'
                 : `换颜色，预计 ${formatPrice(cents, true)}`}
           </Button>
-          <Button icon={X} variant="quiet" onClick={onDone}>
+          <Button icon={X} variant="quiet" onClick={onClose}>
             收起
           </Button>
           {isPaid && <span className="muted">还在排队的能取消，发出去之后不能</span>}

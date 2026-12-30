@@ -1,5 +1,6 @@
 import type { AgentApprovalsTable, Database } from '@green-fruit/db';
 import { readBudget, readJobs, recordEvents } from '@green-fruit/jobs';
+import { describeSheet } from '@green-fruit/models';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
   type Approval,
@@ -74,6 +75,8 @@ type Seen =
       cents: number;
       /** 照着写提示词的描述、外貌和画风的指纹。 */
       content: string;
+      /** 用哪张底图，写给人看的。地点没有，以前提的没有记。 */
+      sheet?: string | undefined;
     }
   | { kind: 'job'; jobId: string; name: string; state: string }
   | { kind: 'held'; workId: string; jobIds: string[] };
@@ -313,7 +316,7 @@ export function createApprovals({
     const requestId = crypto.randomUUID();
     const body: ImageSubmission = {
       ...{ requestId, fingerprint, target, count },
-      ...{ manual: null, revise: null, sheet: null },
+      ...{ manual: null, revise: null },
       scenario: 'success',
     };
     const cents = targetOf(state, kind).cents * count;
@@ -327,6 +330,7 @@ export function createApprovals({
             ...{ kind: 'image', reference: { kind, id }, target, count, cents },
             name: nameOfReference(reference),
             content: fingerprintOf((await readImageContext(db, runtime, reference)).basis),
+            sheet: sheetText(state, kind),
           },
         },
       ],
@@ -757,6 +761,10 @@ export function createApprovals({
         if (fingerprintOf(basis) !== seen.content) {
           return [`${seen.name}：描述、外貌或画风改过`];
         }
+        const sheet = sheetText(state, kind);
+        if (seen.sheet && sheet && sheet !== seen.sheet) {
+          return [`${seen.name}：底图从“${seen.sheet}”换成“${sheet}”`];
+        }
         if (cents !== seen.cents) {
           return [`${seen.name}：出图要的钱从 ${yuan(seen.cents)}变成 ${yuan(cents)}`];
         }
@@ -871,6 +879,13 @@ const stateOf = ({ status, isBusy, costCents, cancelRequested }: Job) =>
 
 const nameOfReference = ({ characterName, name }: Pick<Reference, 'characterName' | 'name'>) =>
   `“${[characterName, name].filter(Boolean).join(' · ')}”`;
+
+/** 用哪张底图，是谁选的，例如“女，长外套，长发（你选的）”。 */
+function sheetText({ draft }: ImageGeneration, kind: ReferenceKind): string | undefined {
+  if (kind !== 'look') return undefined;
+  const name = describeSheet(draft.picked ?? draft.sheet).replace('底图：', '');
+  return `${name}（${draft.picked ? '你选的' : '自动选的'}）`;
+}
 
 /** agent 出的图只有两种：造型的三视图，地点的全景。 */
 function targetOf(state: ImageGeneration, kind: ReferenceKind) {

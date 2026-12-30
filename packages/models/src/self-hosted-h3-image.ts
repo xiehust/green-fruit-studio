@@ -27,5 +27,8 @@ export const SELF_HOSTED_H3_IMAGE: ImageModel = {
   consoleUrl: null,
   uploadNote: null,
   markOf,
-  operations: { sheet: ENDPOINT, place: ENDPOINT, recolor: ENDPOINT, edit: ENDPOINT },
+  operations: {
+    ...{ sheet: ENDPOINT, place: ENDPOINT, angle: ENDPOINT },
+    ...{ recolor: ENDPOINT, edit: ENDPOINT },
+  },
 };

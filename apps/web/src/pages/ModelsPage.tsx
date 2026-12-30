@@ -79,10 +79,7 @@ function Models({ loaded }: { loaded: ModelSettings }) {
           <Routes>
             <Route path=":kind/new/:protocol?" element={<Adding {...{ settings, refresh }} />} />
             <Route path=":kind/:id?" element={<Viewing {...{ settings, refresh }} />} />
-            <Route
-              path="*"
-              element={<Navigate to={{ pathname: '/models/text', search }} replace />}
-            />
+            <Route path="*" element={<ToFirst />} />
           </Routes>
         </PageBoundary>
       </div>
@@ -107,9 +104,10 @@ function useKind(settings: ModelSettings): ModelKind | null {
   const { kind } = useParams();
   return isModelKind(kind) && visibleKinds(settings).includes(kind) ? kind : null;
 }
+/** 正要跳的时候又点了一次“模型”，地址没有变，要重新跳一次，不然页面一直空着。所以 key 跟着每一次变。 */
 const ToFirst = () => {
-  const { search } = useLocation();
-  return <Navigate to={{ pathname: '/models/text', search }} replace />;
+  const { search, key } = useLocation();
+  return <Navigate key={key} to={{ pathname: '/models/text', search }} replace />;
 };
 
 function Viewing({ settings, refresh }: Loaded) {

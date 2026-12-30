@@ -26,7 +26,7 @@ import { AgentCanSplit } from '../agent/AgentSetup.tsx';
 import { ApiFailure, api } from '../api.ts';
 import { ModeChoice, videoOption } from '../generate/VideoDefaults.tsx';
 import { JumpButton } from '../JumpButton.tsx';
-import { FREE_NOTE, formatYuan } from '../money.ts';
+import { FREE_NOTE } from '../money.ts';
 import { Problem } from '../Problems.tsx';
 import { Badge, type Tone } from '../ui/Badge.tsx';
 import { ButtonLink } from '../ui/Button.tsx';
@@ -34,6 +34,7 @@ import { useConfirm } from '../ui/Dialog.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { Select } from '../ui/Select.tsx';
 import { notify } from '../ui/Toast.tsx';
+import { describeImagePrice } from './describe.ts';
 import {
   defaultVideoModel,
   isImageBroken,
@@ -409,7 +410,7 @@ function PictureCard({
         <p className="hint">
           {used.model.free
             ? `${FREE_NOTE}。`
-            : `每张 ${formatYuan(used.model.cents[purpose] ?? 0)}（${used.model.priceNote}）。`}
+            : `每张 ${describeImagePrice(used.model, purpose)}（${used.model.priceNote}）。`}
         </p>
       )}
     </Card>

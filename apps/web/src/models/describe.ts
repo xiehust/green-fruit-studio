@@ -1,13 +1,16 @@
 import {
   type ConnectionTest,
   hasFixedModels,
+  type ImageModelOption,
   MINIMAX_SITE_LABELS,
   type MinimaxSite,
   type ModelSettings,
+  type PicturePurpose,
   type Protocol,
   type Provider,
 } from '@green-fruit/shared';
 import { ago } from '../ago.ts';
+import { formatPrice, formatYuan } from '../money.ts';
 import type { Tone } from '../ui/Badge.tsx';
 import { purposeOf } from './kinds.ts';
 
@@ -146,6 +149,18 @@ export function describeReturn(path: string): string {
   if (path.startsWith('/shots/')) return '回到镜头';
   if (/^\/(looks|locations|characters)\/|\/settings$/.test(path)) return '回到设定';
   return '回到刚才的页面';
+}
+
+/** 一个用途每张多少钱。地点的全景和其他角度不一样时都写。 */
+export function describeImagePrice(
+  { cents, otherCents, free }: Pick<ImageModelOption, 'cents' | 'otherCents' | 'free'>,
+  purpose: PicturePurpose,
+): string | null {
+  const own = cents[purpose];
+  if (own === null) return null;
+  if (free) return formatPrice(own, false, free);
+  const isSame = purpose !== 'location_image' || otherCents === null || otherCents === own;
+  return isSame ? formatYuan(own) : `${formatYuan(own)}，其他角度 ${formatYuan(otherCents)}`;
 }
 
 /** 连到哪里。MiniMax 的地址是固定的，写站点。 */

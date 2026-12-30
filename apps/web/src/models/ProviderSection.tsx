@@ -16,7 +16,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { ApiFailure, api } from '../api.ts';
 import { describeModel } from '../generate/VideoModels.tsx';
-import { formatPrice, formatYuan } from '../money.ts';
+import { formatYuan } from '../money.ts';
 import { Problem } from '../Problems.tsx';
 import { Badge } from '../ui/Badge.tsx';
 import { Button, ButtonLink, IconButton } from '../ui/Button.tsx';
@@ -33,6 +33,7 @@ import { Connection, describeKey } from './Connection.tsx';
 import {
   defaultModelId,
   describeAddress,
+  describeImagePrice,
   describeProvider,
   latestTest,
   modelToTest,
@@ -416,7 +417,7 @@ function ImageModels({ provider, settings }: { provider: Provider; settings: Mod
       <PanelHeader
         heading="h4"
         title="图片模型"
-        note={isFree ? undefined : '单价来自官方价目，不用自己填'}
+        note={isFree ? undefined : '价格是估的，结算按实际用量'}
       />
       <table className="table models-table">
         <thead>
@@ -442,18 +443,11 @@ function ImageModels({ provider, settings }: { provider: Provider; settings: Mod
                   ))}
                 </span>
               </td>
-              {PICTURE_PURPOSES.map((purpose) => {
-                const cents = model.cents[purpose];
-                return (
-                  <td key={purpose} className="nowrap">
-                    {cents === null ? (
-                      <span className="muted">画不了</span>
-                    ) : (
-                      formatPrice(cents, false, model.free)
-                    )}
-                  </td>
-                );
-              })}
+              {PICTURE_PURPOSES.map((purpose) => (
+                <td key={purpose} className="nowrap">
+                  {describeImagePrice(model, purpose) ?? <span className="muted">画不了</span>}
+                </td>
+              ))}
               <td className="muted">{model.priceNote}</td>
               <td className="nowrap">{model.region}</td>
             </tr>

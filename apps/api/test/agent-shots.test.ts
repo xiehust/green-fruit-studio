@@ -389,6 +389,20 @@ test('加的镜头和场，主人写过站位、换过模型就不删；什么�
   expect((await me.readEpisode(episode.id)).scenes.at(-1)?.shots).toHaveLength(1);
 });
 
+test('加的造型，主人选过底图就不删；改回自动的能删', async () => {
+  const { work } = await me.newStory();
+  await agent.use('save_character', { workId: work.id, name: '老许', look: { name: '长衫' } });
+  const { id } = await last(work.id);
+  const { characters } = (await me.send('GET', `/api/works/${work.id}/settings`)).json();
+  const [look] = characters.find(({ name }: { name: string }) => name === '老许').looks;
+  const pick = (sheet: object | null) =>
+    me.send('POST', `/api/looks/${look.id}/sheet`, { body: { sheet } });
+  expect((await pick({ figure: 'man', outfit: 'coat', hair: 'short' })).statusCode).toBe(200);
+  expect((await undo(id)).statusCode).toBe(409);
+  await pick(null);
+  expect((await undo(id)).statusCode).toBe(200);
+});
+
 test('合成一段之后写过站位的，不换回原来的分法', async () => {
   const { work, scene, shot, episode } = await me.newStory();
   const second = await me.newShot(scene.id);
@@ -571,6 +585,9 @@ test('真实的一律拒绝：工具、绕过工具直接调用、没有批准�
   const quote = await agent.use('quote', { images: [{ lookId: look.id }] });
   expect(quote.data.images[0].simulated).toBe(false);
   expect(quote.text).toContain('由他在网页上批准');
+  // 底图是自动选的，报价时就让它看得到。
+  expect(quote.text).toContain('用的是底图：女，上衣和长裤，长发（自动选的）');
+  expect(quote.data.images[0].sheet).toBe('底图：女，上衣和长裤，长发（自动选的）');
   const refused = await agent.tryUse('generate', { images: [{ lookId: look.id }] });
   expect([refused.isError, refused.text]).toEqual([true, expect.stringContaining('要主人先说')]);
 
@@ -581,7 +598,6 @@ test('真实的一律拒绝：工具、绕过工具直接调用、没有批准�
     target: 'sheet',
     manual: MANUAL,
     revise: null,
-    sheet: null,
     count: 1,
   };
   const { id: activityId } = await last(work.id);

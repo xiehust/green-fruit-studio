@@ -110,7 +110,7 @@ test('三视图：直接发中文，只带底图，按实际用量结算，存�
     where: 'MiniMax · 国内站',
     uploadNote: expect.stringContaining('没有写保留多久'),
   });
-  expect(before.targets[0]).toMatchObject({ cents: 18, problem: null, references: [] });
+  expect(before.targets[0]).toMatchObject({ cents: 22, problem: null, references: [] });
   await images.generate();
   await start();
   const { candidates, jobs } = await settled(images);
@@ -137,7 +137,7 @@ test('换造型：默认带上同一个人已经定稿的脸和正面，写明�
   const { look } = await secondLook();
   const images = clientOf(look);
   const [quote] = (await images.read()).targets;
-  expect(quote).toMatchObject({ cents: 28, referenceCents: 5 });
+  expect(quote).toMatchObject({ cents: 32, referenceCents: 5 });
   expect(quote?.references.map(({ label }) => label)).toEqual([
     '“校服”定稿的脸部特写',
     '“校服”定稿的正面',
@@ -147,7 +147,7 @@ test('换造型：默认带上同一个人已经定稿的脸和正面，写明�
   await start();
   const { candidates, jobs } = await settled(images);
   expect(cn.drawn.map(({ images: own }) => own.length).toSorted()).toEqual([2, 3]);
-  expect(jobs.map(({ estimatedCents }) => estimatedCents)).toEqual([23, 28]);
+  expect(jobs.map(({ estimatedCents }) => estimatedCents)).toEqual([27, 32]);
   expect(candidates.map(({ references }) => references.length).toSorted()).toEqual([1, 2]);
   const full = cn.drawn.find(({ images: own }) => own.length === 3);
   expect(full?.prompt).toContain('图2、图3 是这个人已经定稿的样子');
@@ -176,8 +176,8 @@ test('照着一张改、换颜色：都在那一张上改，其余不变', async
   expect((await sizeOf(drawn?.images[0]?.image_url)).pixels).toBeLessThanOrEqual(1024 * 1024);
   expect(await sizeOf(edits[0]?.images[0]?.image_url)).toMatchObject({ width: 2496, height: 1664 });
   const { jobs, targets, recolor } = await images.read();
-  expect(jobs.map(({ estimatedCents }) => estimatedCents)).toEqual([33, 33, 28]);
-  expect([targets[0]?.reviseCents, recolor?.cents]).toEqual([33, 33]);
+  expect(jobs.map(({ estimatedCents }) => estimatedCents)).toEqual([25, 25, 32]);
+  expect([targets[0]?.reviseCents, recolor?.cents]).toEqual([25, 25]);
   expect(edits.map(({ images: own }) => own.length)).toEqual([1, 1]);
   const texts = edits.map(({ prompt }) => prompt).join('\n');
   expect(texts).toContain('只改图1 里的这一处：毛衣换成黑色');
@@ -217,8 +217,8 @@ test.each([
     '没有扣费',
     0,
   ],
-  ['出错了，没有写画没画成', () => imageError(500, 1000), 'unknown', '供应商出错了', 18],
-  ['回答是网页', () => ({ status: 200, body: '<html>', type: 'text/html' }), 'unknown', '网页', 18],
+  ['出错了，没有写画没画成', () => imageError(500, 1000), 'unknown', '供应商出错了', 20],
+  ['回答是网页', () => ({ status: 200, body: '<html>', type: 'text/html' }), 'unknown', '网页', 20],
   [
     '写着画了 0 张',
     () => ({ status: 200, body: { data: [], usage: { generated_images: 0 } } }),
@@ -231,9 +231,9 @@ test.each([
     () => ({ status: 200, body: '{"created":1,"da', type: 'application/json' }),
     'unknown',
     '读不出来',
-    18,
+    20,
   ],
-  ['说画好了，没有图', () => ({ status: 200, body: { data: [{}] } }), 'failed', '没有给图', 18],
+  ['说画好了，没有图', () => ({ status: 200, body: { data: [{}] } }), 'failed', '没有给图', 20],
 ] as const)('%s：只交一次，按官方写的记钱', async (_what, answer, status, reason, cents) => {
   cn.next('images', answer);
   const { work } = await me.newReadyShot();
@@ -291,7 +291,7 @@ test('用量离谱或者没有给：最多记报价的十倍，没有或者太�
   await start();
   const { candidates } = await settled(images);
   expect(candidates.map(({ costCents }) => costCents).toSorted((a, b) => a - b)).toEqual([
-    18, 18, 180,
+    20, 20, 200,
   ]);
 });
 
@@ -354,7 +354,7 @@ test('国际站：价格不一样；排队时换了站点，不照旧的价格�
   const { jobs, model, targets } = await settled(images);
   expect(jobs[0]).toMatchObject({ status: 'failed', problem: expect.stringContaining('国际站') });
   expect(model.label).toBe('MiniMax-H3-Image（国际站）');
-  expect(targets[0]?.cents).toBe(22);
+  expect(targets[0]?.cents).toBe(25);
   await images.generate({}, 'wide');
   const [job] = (await settled(images)).jobs;
   expect(job?.status).toBe('succeeded');
