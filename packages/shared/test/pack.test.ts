@@ -1,5 +1,13 @@
 import { expect, test } from 'vitest';
-import { type ExportPlan, type ExportShot, packEntries, toFileName, toSrt } from '../src/index.ts';
+import {
+  type ExportPlan,
+  type ExportShot,
+  packBytes,
+  packEntries,
+  toFileName,
+  toSrt,
+  ZIP_MAX_BYTES,
+} from '../src/index.ts';
 
 const shot = (number: number, startMs: number, endMs: number, mediaId?: string): ExportShot => ({
   ...{ shotId: `镜头${number}`, number, startMs, endMs, lines: [] },
@@ -67,6 +75,20 @@ test('镜头照先后编号，写着自己的编号；同一个原片只放一�
   expect(text).toContain('04  1:00.00–1:05.30  镜头 1，没有视频，用地点图代替');
   expect(text).toContain('01  0:00.30 开始  镜头 5  阿栀：末班车？../还有: 七分钟');
   expect(text).toContain('雨 夜，从它的 0:12.00 开始放');
+});
+
+test('没有图也没有视频的镜头照实写；说明里写明声音没有调过响度；很长的一集算得出放不下', () => {
+  const blank = { ...plan, shots: [{ ...shot(1, 0, 4000), picture: { kind: 'blank' as const } }] };
+  const [about] = packEntries(blank, new Date());
+  const text = JSON.stringify(about);
+  expect(text).toContain('镜头 1，没有视频，也没有地点图，是黑的');
+  expect(text).not.toContain('用地点图代替');
+  expect(text).toContain('声音没有调到平台常用的响度');
+
+  const minutes = (count: number) => ({ durationMs: count * 60_000 });
+  expect(packBytes(minutes(5), 500_000_000)).toBeLessThan(ZIP_MAX_BYTES);
+  expect(packBytes(minutes(5), 4_000_000_000)).toBeGreaterThan(ZIP_MAX_BYTES);
+  expect(packBytes(minutes(60), 0)).toBeGreaterThan(ZIP_MAX_BYTES);
 });
 
 test('没有音乐、没有台词时，包里和说明里都不提', () => {

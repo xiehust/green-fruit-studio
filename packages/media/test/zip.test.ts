@@ -1,6 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { crc32 } from 'node:zlib';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { openZip } from '../../../test/support/zip.ts';
 import { writeZip } from '../src/index.ts';
@@ -32,6 +33,17 @@ test('别的程序打得开，中文名字和内容都对，空的和分几次�
   expect(files.get('说明.txt')?.toString()).toBe('你来了。\r\n');
   expect(files.get('镜头/01 镜头3.mp4')?.equals(big)).toBe(true);
   expect(files.get('空的')).toHaveLength(0);
+  // 大小和校验值写在文件头里：从头往后读的解压（手机、Java）只认这种。
+  const header = await readFile(output);
+  let position = 0;
+  for (const [name, content] of files) {
+    expect(header.readUInt32LE(position), name).toBe(0x04034b50);
+    expect(header.readUInt16LE(position + 6) & 0x08).toBe(0);
+    expect(header.readUInt32LE(position + 14)).toBe(crc32(content));
+    expect(header.readUInt32LE(position + 18)).toBe(content.length);
+    expect(header.readUInt32LE(position + 22)).toBe(content.length);
+    position += 30 + header.readUInt16LE(position + 26) + content.length;
+  }
   // 写成 Unix 上做的，不然 Linux 的 unzip 解出来的中文名字是乱码。
   const bytes = await readFile(output);
   expect(bytes[bytes.indexOf('PK\u0001\u0002') + 5]).toBe(3);

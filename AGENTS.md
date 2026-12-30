@@ -144,7 +144,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 成片页改了什么，正在放的预览马上换上（`revision`）；别处改的仍然等人点，时长变了的先停下。字幕、音乐和渐变要和正在放的画面用同一份计划。停着时不盖黑，不然看不到裁在哪里。
   - 导出：接口在 `routes/exports.ts`，活由后台的 `apps/worker/src/exports.ts` 做，编码在 `packages/media/src/export-video.ts`，混音在 `mix.ts`。不进 `jobs`，不花钱。只照 `exports.plan`（`ExportPlan`）做，不读现在的内容；计划里加了会影响画面和声音的，要让 `compareExports` 说得出哪里不一样。改了画面或声音的做法，跑 `e2e/final-export.test.ts`，它把导出来的和预览逐帧比。
   - 素材包里有哪些文件、叫什么、说明写什么，都在 `packages/shared/src/pack.ts`，名字一律过 `toFileName`；`writeZip` 会拒绝跑到别的目录去的和重名的。
-  - 导出做到一半的放在媒体目录的 `.exports` 里，名字对、帧数也对的小段才能接着用。有一个镜头做不出来时抛 `ShotError`，写明是哪个镜头、为什么、怎么办。做完、取消、失败都要删掉。备份不带它，恢复之后从头做。
+  - 导出做到一半的放在媒体目录的 `.exports` 里，名字对、帧数也对的小段才能接着用。有一个镜头或者音乐做不出来时抛 `SourceError`，写明是哪个、为什么、怎么办；先试过 FFmpeg 自己是好的，才怪到镜头上，不然主人会白花钱重新生成。重启之后除了小段，别的都删掉重做。做完、取消、失败都要删掉。备份不带它，恢复之后从头做。
   - 裁切跟着候选走，换了候选就不用，用 `unusedCutOf` 写明；换回来还在。
 - 示例作品的内容和建法在 `apps/api/src/samples`，网页第一次打开时的按钮（`POST /api/samples`）和 `npm run demo:create` 用同一份，都走平常的接口，不直接写库。
 - 示例作品的插画和“模拟画面”的标记由 `apps/worker/art` 里的程序画出，画好的图片提交进仓库。不要直接改图片：改程序，再执行 `npm run demo:draw`（用 Playwright 的 Chromium），把图片一起提交。只用自己写的画法，不放第三方图片。

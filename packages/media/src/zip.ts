@@ -1,6 +1,7 @@
 import { createReadStream } from 'node:fs';
 import { type FileHandle, open } from 'node:fs/promises';
 import { crc32 } from 'node:zlib';
+import { ZIP_MAX_BYTES } from '@green-fruit/shared';
 
 /*
  * 写 zip。视频和声音已经压过，再压也小不了多少，所以原样放进去，几乎不花时间。只写最普通的格式，各个系统双击都能
@@ -21,11 +22,11 @@ export class ZipTooLargeError extends Error {
     this.name = 'ZipTooLargeError';
   }
 }
-const MAX_BYTES = 0xffff_ffff;
+const MAX_BYTES = ZIP_MAX_BYTES;
 const MAX_FILES = 0xffff;
 
-/** 名字是 UTF-8，大小写在内容后面。 */
-const FLAGS = 0x0808;
+/** 名字是 UTF-8。 */
+const FLAGS = 0x0800;
 /** 2.0 版的读得了。 */
 const VERSION = 20;
 /** 写成 Unix 上做的。不然 Linux 的 unzip 不管名字是不是 UTF-8，解出来的中文是乱码。 */
@@ -62,7 +63,7 @@ export async function writeZip(
     let position = 0;
     const write = async (bytes: Uint8Array) => {
       if (position + bytes.byteLength > MAX_BYTES) throw new ZipTooLargeError();
-      await writeAll(file, bytes);
+      await writeAll(file, bytes, position);
       position += bytes.byteLength;
     };
     const stamp = dosTime(at);
@@ -87,13 +88,12 @@ export async function writeZip(
         await write(chunk);
         onBytes?.(chunk.byteLength);
       }
+      // 写完才知道有多大，回头补在文件头里。写在内容后面也合规矩，但手机和 Java 的解压不认。
       const sizes = Buffer.alloc(12);
       sizes.writeUInt32LE(check, 0);
       sizes.writeUInt32LE(size, 4);
       sizes.writeUInt32LE(size, 8);
-      const mark = Buffer.alloc(4);
-      mark.writeUInt32LE(0x08074b50, 0);
-      await write(Buffer.concat([mark, sizes]));
+      await writeAll(file, sizes, start + 14);
 
       const entry = Buffer.alloc(46);
       entry.writeUInt32LE(0x02014b50, 0);
@@ -120,10 +120,10 @@ export async function writeZip(
   }
 }
 
-async function writeAll(file: FileHandle, bytes: Uint8Array): Promise<void> {
+async function writeAll(file: FileHandle, bytes: Uint8Array, position: number): Promise<void> {
   let done = 0;
   while (done < bytes.byteLength) {
-    done += (await file.write(bytes, done)).bytesWritten;
+    done += (await file.write(bytes, done, bytes.byteLength - done, position + done)).bytesWritten;
   }
 }
 

@@ -60,6 +60,9 @@ export function toPackPlan(
 const sayOf = ({ character, text }: TimelineLine) => `${character}：${text}`;
 const nameOfMusic = ({ name }: Music) => name.replace(/\.[a-z0-9]{2,4}$/i, '');
 
+/** 一个镜头什么画面都没有。 */
+export const NO_PICTURE = '没有视频，也没有地点图，是黑的';
+
 /** 各个系统的文件名里都能用的写法，也不会跑到别的目录去。 */
 export function toFileName(text: string, maxLength = 40): string {
   const safe = text
@@ -199,6 +202,9 @@ function describePack(plan: ExportPlan, pack: PackDetails, createdAt: Date): str
     [
       '要接着改时',
       '“配音”里每句一个文件，可以单独换掉或者挪动，下面写着各自从几时开始。',
+      ...(cues.length > 0 || music
+        ? ['声音没有调到平台常用的响度，和 MP4 里的不一样响。改完之后，请在剪映里自己调好音量。']
+        : []),
       '“原片”里是没有裁过的，想多留一点开头结尾时用它。',
     ],
     ['发布之前', '画面是 AI 生成的，请照平台的要求声明，或者自己加上标识。'],
@@ -231,6 +237,7 @@ function describePack(plan: ExportPlan, pack: PackDetails, createdAt: Date): str
 }
 
 function candidateOf({ picture }: ExportShot, { candidates }: PackDetails): string {
+  if (picture.kind === 'blank') return NO_PICTURE;
   if (picture.kind !== 'video') return '没有视频，用地点图代替';
   const number = candidates[picture.jobId];
   return number === undefined ? '视频' : `候选 ${number}`;

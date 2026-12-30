@@ -161,10 +161,10 @@ async function yuvOf(path: string): Promise<number[]> {
 }
 
 test('裁到画面放完之后的，停在最后一帧：24 帧的视频只剩最后一点，或者声音比画面长', async () => {
-  await countingVideo('counting.mp4', 4);
+  await countingVideo('short.mp4', 4);
   await runFfmpeg(
     [
-      ...['-i', at('counting.mp4'), '-f', 'lavfi', '-i', 'sine=duration=6'],
+      ...['-i', at('short.mp4'), '-f', 'lavfi', '-i', 'sine=duration=6'],
       ...['-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'aac'],
     ],
     at('longer.mp4'),
@@ -179,7 +179,7 @@ test('裁到画面放完之后的，停在最后一帧：24 帧的视频只剩�
       shot(2000, 3000, picture('longer', 4000, 5000)),
     ],
   };
-  const sources = { counting: 'counting.mp4', longer: 'longer.mp4' };
+  const sources = { counting: 'short.mp4', longer: 'longer.mp4' };
   const seen = await grays(await make('past', plan, sources), '200:200:800:300');
   expect(seen).toHaveLength(75);
   // 最后一帧是第 95 帧，前面最多带上两帧。
@@ -406,6 +406,9 @@ test('中断时马上停下；坏的文件说明没有做成', async () => {
     ...{ signal, threads: 2 },
   });
   await expect(attempt).rejects.toThrow('失败');
+
+  // 已经有的文件不写，也不能说做好了：可能是上次留下的半截。
+  await expect(tone('mono.wav', 1)).rejects.toThrow('已经有了');
 
   // 一直没有进展的停下，不会永远等着。
   const fake = at('fake');

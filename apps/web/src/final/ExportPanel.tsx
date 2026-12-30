@@ -5,6 +5,7 @@ import {
   EXPORT_KINDS,
   type ExportKind,
   type FinalExport,
+  PACK_TOO_LARGE,
   type ShotCut,
   SPACE_RESERVE,
   type TimelineShot,
@@ -72,7 +73,7 @@ function Loaded({
   url,
 }: Props & { loaded: EpisodeExports; url: string }) {
   const { latest, read, refresh, problem: readProblem } = useLatest(loaded, url);
-  const { exports, space, workerRunning } = latest;
+  const { exports, space, isPackTooLarge, workerRunning } = latest;
   useKeepFresh(
     read,
     changesInEpisode(
@@ -138,13 +139,14 @@ function Loaded({
           </Button>
           <Button
             icon={Package}
-            disabled={!isReady || lacking.includes('pack')}
+            disabled={!isReady || isPackTooLarge || lacking.includes('pack')}
             onClick={() => void start('pack')}
           >
             导出素材包
           </Button>
         </div>
         {!isSaved && <p className="hint warn">先保存下面的修改，再导出。</p>}
+        {isPackTooLarge && <p className="hint warn">{PACK_TOO_LARGE}。</p>}
         {lacking.map((kind) => (
           <p key={kind} className="hint warn">
             磁盘空间不够{NAMES[kind]}：做的时候最多要用{' '}

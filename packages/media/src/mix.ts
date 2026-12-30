@@ -35,6 +35,9 @@ export class CueError extends Error {
   }
 }
 
+/** 背景音乐读不出来。 */
+export class MusicError extends Error {}
+
 /** 混好的声音写进 output：48000 赫兹、立体声、32 位浮点，没有文件头，长度和画面的帧数正好对上。 */
 export async function mixSound(
   plan: Pick<ExportPlan, 'cues' | 'music' | 'durationMs'>,
@@ -70,7 +73,11 @@ export async function mixSound(
         addCue(chunk, from, cue, samples);
         await breathe();
       }
-      if (plan.music) await addMusic(chunk, from, plan.music, pathOf(plan.music.mediaId));
+      if (plan.music) {
+        await addMusic(chunk, from, plan.music, pathOf(plan.music.mediaId)).catch((error) => {
+          throw new MusicError('背景音乐读不出来', { cause: error });
+        });
+      }
       signal.throwIfAborted();
       await file.write(new Uint8Array(chunk.buffer));
     }

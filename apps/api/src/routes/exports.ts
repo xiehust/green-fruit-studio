@@ -7,6 +7,7 @@ import {
   type ExportKind,
   mediaIdsOf,
   newExportInputSchema,
+  PACK_TOO_LARGE,
   SPACE_RESERVE,
   toFileName,
 } from '@green-fruit/shared';
@@ -56,7 +57,9 @@ export function exportRoutes(
       new ApiError(409, 'quote_changed', '这一集的内容刚刚变了，没有导出。请看过最新的再导出');
     // 页面上只有一份指纹，两种都用它：素材包用的内容它都包括了。
     if (view.fingerprint !== fingerprint) throw changed();
-    const lack = (await spaceFor(db, kind, plan)) + SPACE_RESERVE - (await media.freeBytes());
+    const { bytes, isTooLarge } = await spaceFor(db, kind, plan);
+    if (isTooLarge) throw new ApiError(409, 'not_ready', PACK_TOO_LARGE);
+    const lack = bytes + SPACE_RESERVE - (await media.freeBytes());
     if (lack > 0) {
       const message = `磁盘空间不够，还差 ${Math.ceil(lack / 1024 / 1024)} MB，没有导出`;
       throw new ApiError(413, 'storage_full', message);

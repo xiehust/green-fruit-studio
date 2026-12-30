@@ -24,7 +24,7 @@ export {
 } from './export-video.ts';
 export { cropImage, fitImage, inspectImage, UnsuitableImageError } from './image.ts';
 export { limitConcurrency } from './limit.ts';
-export { CueError, mixSound } from './mix.ts';
+export { CueError, MusicError, mixSound } from './mix.ts';
 export { composeSheet, type SheetRow } from './sheet.ts';
 export {
   type ByteRange,

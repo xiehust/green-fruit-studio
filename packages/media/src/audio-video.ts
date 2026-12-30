@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import {
   type AudioContentType,
   MUSIC_LIMITS,
@@ -35,12 +36,13 @@ function run(command: 'ffmpeg' | 'ffprobe', args: string[], signal?: AbortSignal
   });
 }
 
-/** 写出一个新文件。output 不能已经存在。 */
+/** 写出一个新文件。output 不能已经存在：FFmpeg 遇到时什么都不写，却说做好了，留下的可能是上次的半截，所以自己先查。 */
 export async function runFfmpeg(
   args: string[],
   output: string,
   signal?: AbortSignal,
 ): Promise<void> {
+  if (existsSync(output)) throw new Error('要写的文件已经有了');
   const common = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-n'];
   await run('ffmpeg', [...common, ...args, output], signal);
 }

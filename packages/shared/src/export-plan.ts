@@ -136,15 +136,29 @@ export const piecesOf = ({ shots, captions }: ExportPlan): ExportPiece[] =>
  * 一共多大；打好的包存进去时，会同时有两份。
  */
 export function neededBytes(
-  { durationMs }: Pick<ExportPlan, 'durationMs'>,
+  plan: Pick<ExportPlan, 'durationMs'>,
   originalBytes: number | null = null,
 ): number {
+  const { durationMs } = plan;
   const seconds = durationMs / 1000;
   const video = (seconds * (VIDEO_MAX_BITRATE + AUDIO_BITRATE)) / 8;
   const sound = seconds * 48_000 * 2 * 4;
   if (originalBytes === null) return Math.ceil(video * 2 + sound * 2);
-  return Math.ceil(video * 3 + sound * 7 + originalBytes * 2);
+  // 小段和声音各一份，打好的包和存进去的各一份；混声音时另外还有两条没有压缩的。
+  return Math.ceil(video + sound * 4 + packBytes(plan, originalBytes) * 2);
 }
+
+/** 普通的 zip 最多这么大。 */
+export const ZIP_MAX_BYTES = 0xffff_ffff;
+/** 素材包最多会有多大：镜头、原片，和整集声音、整集音乐、每句配音。平常小得多。 */
+export function packBytes(
+  { durationMs }: Pick<ExportPlan, 'durationMs'>,
+  originalBytes: number,
+): number {
+  const seconds = durationMs / 1000;
+  return Math.ceil((seconds * VIDEO_MAX_BITRATE) / 8 + seconds * 48_000 * 4 * 3 + originalBytes);
+}
+export const PACK_TOO_LARGE = '这一集太长，素材包可能超过 4 GB，放不进一个 zip。可以导出 MP4';
 /** 做完之后至少还要剩这么多，别的也要写。 */
 export const SPACE_RESERVE = 500 * 1024 * 1024;
 
@@ -293,6 +307,8 @@ export interface EpisodeExports {
   exports: FinalExport[];
   /** 现在导出要多少空间，磁盘上还有多少。 */
   space: { neededBytes: Record<ExportKind, number>; freeBytes: number };
+  /** 素材包可能太大，做不了。 */
+  isPackTooLarge: boolean;
   /** 后台有没有在运行。没有时导出会一直等着。 */
   workerRunning: boolean;
 }

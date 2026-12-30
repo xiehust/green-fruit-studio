@@ -214,6 +214,11 @@ test('素材包：镜头裁好、统一好，没有声音；每句配音和整�
   const response = await submit(episode.id, { kind: 'pack' });
   expect(response.statusCode, response.body).toBe(201);
   const { id } = response.json();
+  // 上次断在存配音的途中：只写了一半的要重做，不能放进去。
+  const directory = await studio.media.openWorkspace(id);
+  for (const name of ['voice-0.wav', 'voices.wav', 'pack.zip', 'piece-0.mp4']) {
+    await writeFile(join(directory, name), '半截');
+  }
   await start();
   const done = await until(episode.id, id, has('succeeded'));
   expect(done).toMatchObject({ kind: 'pack', changes: [], problem: '' });
@@ -242,10 +247,10 @@ test('素材包：镜头裁好、统一好，没有声音；每句配音和整�
   expect(files.get('说明.txt')?.toString()).toContain(`${line?.character}：你来了。`);
   expect(files.get('字幕.srt')?.toString()).toContain('00:00:00,300 --> ');
 
-  const directory = await mkdtemp(join(tmpdir(), 'green-fruit-pack-'));
+  const unpacked = await mkdtemp(join(tmpdir(), 'green-fruit-pack-'));
   try {
     const save = async (name: string) => {
-      const path = join(directory, crypto.randomUUID());
+      const path = join(unpacked, crypto.randomUUID());
       await writeFile(path, files.get(name) ?? '');
       return path;
     };
@@ -254,6 +259,8 @@ test('素材包：镜头裁好、统一好，没有声音；每句配音和整�
     for (const name of ['整集声音（没有音乐）.wav', '整集音乐.wav']) {
       expect(await inspectAudioVideo(await save(name))).toMatchObject({ durationMs: 9000 });
     }
+    const voice = await save(`配音/01 镜头${one} ${line?.character} 你来了。.wav`);
+    expect((await inspectAudioVideo(voice)).durationMs).toBeGreaterThan(500);
     // 配音放在整集里的那一刻，和单独的那一个是同一段。
     const whole = files.get('整集声音（没有音乐）.wav') ?? Buffer.alloc(0);
     const loudest = (bytes: Buffer, fromMs: number, toMs: number) => {
@@ -269,7 +276,7 @@ test('素材包：镜头裁好、统一好，没有声音；每句配音和整�
     expect(loudest(whole, startMs, endMs)).toBeGreaterThan(1000);
     expect(loudest(whole, endMs + 200, 8900)).toBeLessThan(50);
   } finally {
-    await rm(directory, { recursive: true, force: true });
+    await rm(unpacked, { recursive: true, force: true });
   }
   // 同一个编号换一种，不当成同一次。
   const requestId = crypto.randomUUID();
@@ -324,21 +331,73 @@ test('取消：还没有开始的当场取消，正在做的很快停下，做�
   }
 });
 
-test('文件坏了：写明是哪个镜头、为什么、怎么办，不带服务器上的路径，后面的照样做', async () => {
-  const [bad, good] = [await film(1), await film(1)];
-  const { timeline } = await view(bad.episode.id);
-  const [shot] = timeline.shots;
-  if (shot?.picture.kind !== 'video') throw new Error('没有视频');
-  const path = studio.media.localPath(shot.picture.mediaId);
-  await rm(path);
-  await writeFile(path, '坏的');
-  const first = await exportOf(bad.episode.id);
-  const second = await exportOf(good.episode.id);
+test('文件坏了、只剩一截、不见了：写明是哪个镜头还是音乐、怎么办，不带服务器上的路径，后面的照样做', async () => {
+  const { episode, shots } = await film(2);
+  const { timeline, cut } = await view(episode.id);
+  const query = new URLSearchParams({ requestId: crypto.randomUUID(), name: '雨夜' });
+  const music = await me.send('POST', `/api/works/${timeline.workId}/musics?${query}`, {
+    body: await makeRecording(),
+    headers: { 'content-type': 'application/octet-stream' },
+  });
+  const saved = await me.send('PATCH', `/api/episodes/${episode.id}/final-cut`, {
+    body: {
+      ...{ version: cut.version, saveId: crypto.randomUUID() },
+      music: {
+        ...{ musicId: music.json().id, fromMs: 0, volume: 50 },
+        ...{ ducks: true, fadesOut: true },
+      },
+    },
+  });
+  expect(saved.statusCode, saved.body).toBe(200);
+  const second = timeline.shots.find(({ shotId }) => shotId === shots[1]?.id);
+  if (second?.picture.kind !== 'video') throw new Error('没有视频');
+  const { number } = second;
+  const voice = timeline.shots.flatMap(({ lines }) => lines)[0]?.speech?.mediaId ?? '';
   await start();
-  const failed = await until(bad.episode.id, first.id, has('failed'));
-  expect(failed.problem).toContain('镜头 1 的视频读不出来，可能坏了');
-  expect(failed.problem).not.toContain('/');
-  await until(good.episode.id, second.id, has('succeeded'));
+
+  /** 把一个文件弄坏，导出一次，再换回来，返回写了什么。 */
+  const spoil = async (mediaId: string, change: (bytes: Buffer) => Buffer | null) => {
+    const path = studio.media.localPath(mediaId);
+    const bytes = await readFile(path);
+    await rm(path);
+    const changed = change(bytes);
+    if (changed) await writeFile(path, changed);
+    const { id } = await exportOf(episode.id);
+    const { problem } = await until(episode.id, id, has('failed'));
+    await rm(path, { force: true });
+    await writeFile(path, bytes);
+    expect(problem).not.toContain('/');
+    return problem;
+  };
+  const video = second.picture.mediaId;
+  expect(await spoil(video, (bytes) => Buffer.alloc(bytes.length, '坏'))).toContain(
+    `镜头 ${number} 的视频读不出来，可能坏了。请到分镜页换一个候选`,
+  );
+  // 只剩一截的照样放得出来，所以要先查。
+  expect(await spoil(video, (bytes) => bytes.subarray(0, bytes.length / 2))).toContain(
+    `镜头 ${number} 的视频文件不完整`,
+  );
+  expect(await spoil(video, () => null)).toContain(`镜头 ${number} 的视频文件不见了`);
+  expect(await spoil(voice, () => null)).toContain('镜头 1 有一段声音的文件不见了');
+  expect(await spoil(music.json().mediaId, () => null)).toContain('背景音乐的文件不见了');
+  await until(episode.id, (await exportOf(episode.id)).id, has('succeeded'));
+});
+
+test('FFmpeg 自己坏了：不怪镜头，也不让人重新生成', async () => {
+  const { episode } = await film(1);
+  const { id } = await exportOf(episode.id);
+  const directory = await mkdtemp(join(tmpdir(), 'green-fruit-ffmpeg-'));
+  try {
+    // 启动时只看版本，看不出来。
+    const script = '#!/bin/sh\n[ "$1" = -version ] && exit 0\necho 坏了 >&2\nexit 1\n';
+    await writeFile(join(directory, 'ffmpeg'), script, { mode: 0o755 });
+    worker = await startWorker(studio, { env: { PATH: `${directory}:${process.env.PATH}` } });
+    const { problem } = await until(episode.id, id, has('failed'));
+    expect(problem).toContain('FFmpeg 用不了，和镜头没有关系');
+    expect(problem).not.toContain('镜头 1');
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 test('要先登录；内容变了不导出；同一个请求只有一份；没有这一集、没有镜头时说明', async () => {

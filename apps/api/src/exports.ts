@@ -11,8 +11,11 @@ import {
   type FinalExport,
   type FinalView,
   mediaIdsOf,
+  NO_PICTURE,
   neededBytes,
+  packBytes,
   toPackPlan,
+  ZIP_MAX_BYTES,
 } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
 import { sql } from 'kysely';
@@ -38,19 +41,23 @@ export async function planOf(
   return toPackPlan(view, { work: work.name, candidates: Object.fromEntries(candidates) });
 }
 
-/** 做这一份最多要多少空间。 */
+/** 做这一份最多要多少空间，会不会太大。 */
 export async function spaceFor(
   db: Kysely<Database>,
   kind: ExportKind,
   plan: ExportPlan,
-): Promise<number> {
-  if (kind === 'video') return neededBytes(plan);
+): Promise<{ bytes: number; isTooLarge: boolean }> {
+  if (kind === 'video') return { bytes: neededBytes(plan), isTooLarge: false };
   const { bytes } = await db
     .selectFrom('media_files')
     .select((eb) => eb.fn.coalesce(eb.fn.sum<string>('byte_size'), sql<string>`0`).as('bytes'))
     .where('id', '=', anyOf(mediaIdsOf(plan)))
     .executeTakeFirstOrThrow();
-  return neededBytes(plan, Number(bytes));
+  const original = Number(bytes);
+  return {
+    bytes: neededBytes(plan, original),
+    isTooLarge: packBytes(plan, original) > ZIP_MAX_BYTES,
+  };
 }
 
 /** 最多列出最近这么多份。 */
@@ -79,6 +86,8 @@ export async function readExports(
       plan.shots.flatMap(({ picture }) => (picture.kind === 'video' ? picture.jobId : [])),
     ),
   );
+  const video = await spaceFor(db, 'video', now.video);
+  const pack = await spaceFor(db, 'pack', now.pack);
   return {
     exports: rows.map(
       (row): FinalExport => ({
@@ -107,18 +116,17 @@ export async function readExports(
       }),
     ),
     space: {
-      neededBytes: {
-        video: await spaceFor(db, 'video', now.video),
-        pack: await spaceFor(db, 'pack', now.pack),
-      },
+      neededBytes: { video: video.bytes, pack: pack.bytes },
       freeBytes: await media.freeBytes(),
     },
+    isPackTooLarge: pack.isTooLarge,
     workerRunning: await isWorkerRunning(db),
   };
 }
 
 /** 当时这个镜头有什么要说明的。 */
 function noteOf({ picture, selected, expired, simulated }: ExportShot): string {
+  if (picture.kind === 'blank') return NO_PICTURE;
   if (picture.kind !== 'video') return '没有视频，用地点图代替';
   const notes = [
     ...(selected ? [] : ['没有选用']),
