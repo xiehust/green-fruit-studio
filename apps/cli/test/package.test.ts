@@ -290,7 +290,7 @@ test.concurrent('一条命令从 Docker 版换过来：装好、搬好、启动�
   await rm(old.directory, { recursive: true });
 });
 
-test.concurrent('变量后面紧接着中文时都写成 ${…}：Mac 自带的 sh 会把中文当成名字的一部分', async () => {
+test.concurrent('变量后面紧接着中文时都加上花括号：Mac 自带的 sh 会把中文当成名字的一部分', async () => {
   for (const path of ['install.sh', 'check/check.sh']) {
     const lines = (await readFile(join(PACKAGING, path), 'utf8')).split('\n');
     expect(lines.filter((line) => /\$\w+[^\0-\x7f]/.test(line))).toEqual([]);
