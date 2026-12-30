@@ -88,7 +88,21 @@ test.each(['self-hosted-fasth3', 'self-hosted-h3'])(
       { text: '阿栀 charges at 陆沉 and swings; 陆沉 sidesteps at 1.5 seconds.', sound: 'running' },
       { text: 'Both stop and glare at each other.', sound: 'panting wind' },
     ];
-    const plain = fight();
+    const views = (angle: number) => ({
+      start: { height: 1.6, angle, span: 4 },
+      end: { height: 1.6, angle, span: 2 },
+      travel: 0,
+    });
+    const [one, two] = previz().shots as [
+      PrevizSnapshot['shots'][number],
+      PrevizSnapshot['shots'][number],
+    ];
+    const plain = fight({
+      shots: [
+        { ...one, views: views(0) },
+        { ...two, views: views(90) },
+      ] as never,
+    });
     const content = {
       ...plain,
       shots: plain.shots.map((one, index) => ({ ...one, english: english[index] as never })),
@@ -104,6 +118,17 @@ test.each(['self-hosted-fasth3', 'self-hosted-h3'])(
     expect(prompt).toContain('<Subject 1> charges at <Subject 2> and swings');
     expect(prompt).toContain('come from the orange mannequin in <Video 1>');
     expect(prompt).toContain('The camera path, framing and lens match <Video 1>');
+    // 少了这几句，小人会留在成片里，或者不照白模切镜。
+    for (const text of [
+      'which is only a stand-in for this person',
+      'No mannequin, faceless dummy or plain orange or blue or green figure ever appears.',
+      'every mannequin is replaced by the person it stands in for',
+      '[Shot 2] At 00:03.000, the shot cuts to',
+      'This is a hard cut to a clearly different camera angle, about 90 degrees around the subjects, at the same moment <Video 1> cuts.',
+      'The camera pushes in',
+    ]) {
+      expect(prompt).toContain(text);
+    }
     expect(prompt).toContain('[Shot 1] running. [Shot 2] panting wind.');
     // 缺一个镜头的英文，就照旧锁静音，按秒动作仍然写进那个镜头。
     const [first, second] = content.shots;
