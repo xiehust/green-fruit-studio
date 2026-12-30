@@ -22,6 +22,7 @@ import { assetUrl, type Latest } from '../apps/cli/src/releases.ts';
 import tools from '../apps/cli/src/tools.json' with { type: 'json' };
 import { currentPlatform, PLATFORMS, type Platform } from '../apps/cli/src/tools.ts';
 import { collectLicenses } from './licenses.ts';
+import { writeMcpAnswers } from './mcp-answers.ts';
 
 /**
  * 打出发给别人的包：npm run package。
@@ -180,6 +181,8 @@ async function build(platform: Platform, version: string, out: string): Promise<
       join(stage, 'release.json'),
       `${JSON.stringify({ version, platform }, null, 2)}\n`,
     );
+    // 要在写好版本号之后。
+    await writeMcpAnswers(stage, join(stage, 'apps/cli/src/mcp-answers'));
     const file = `${NAME}-${version}-${platform}.tar.xz`;
     const target = join(out, file);
     // 不带打包的人的用户名。

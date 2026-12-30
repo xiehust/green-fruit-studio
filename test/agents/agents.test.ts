@@ -1,9 +1,10 @@
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { describeTools } from '../../apps/api/src/agent/index.ts';
 import type { Home } from '../../apps/cli/src/home.ts';
+import { writeMcpAnswers } from '../../packaging/mcp-answers.ts';
 import { browserOf } from '../support/gfs.ts';
 import { test as base } from '../support/home-test.ts';
 import { type ClientName, openClient } from './clients.ts';
@@ -14,8 +15,6 @@ import type { Turn } from './fake-model.ts';
  * 用真的 Claude Code 和 Codex，接假的模型，照给主人的说明装上插件，从一段剧本做到导出。假的模型只照写好的
  * 步骤调用工具，所以这里查的是插件装不装得上、说明读不读得到、工具和图片通不通，不是模型聪不聪明。
  */
-
-const MAIN = resolve(import.meta.dirname, '../../apps/cli/src/main.ts');
 
 interface Fixtures {
   open: (name: ClientName, home: Home) => ReturnType<typeof openClient>;
@@ -37,10 +36,21 @@ const test = base.extend<Fixtures>({
   },
 });
 
-/** 直接从仓库运行的，没有安装程序写的那个命令。 */
-async function addCommand({ root }: Home) {
-  const command = `#!/bin/sh\nGREEN_FRUIT_HOME='${root}' exec '${process.execPath}' '${MAIN}' "$@"\n`;
+/**
+ * 直接从仓库运行的，没有安装程序写的那个命令，和它一样先经过 mcp.sh。isSlow：插件的服务用的 Node 慢 3 秒才启动，旧的 Mac
+ * 上忙的时候就会这样。
+ */
+async function addCommand({ root }: Home, { isSlow = false } = {}) {
+  const source = resolve(import.meta.dirname, '../../apps/cli/src');
   await mkdir(join(root, 'bin'), { recursive: true });
+  await copyFile(join(source, 'mcp.sh'), join(root, 'bin/mcp.sh'));
+  await writeMcpAnswers(resolve(source, '../../..'), join(root, 'bin/mcp-answers'));
+  const command = `#!/bin/sh
+export GREEN_FRUIT_HOME='${root}'
+set -- '${process.execPath}' '${join(source, 'main.ts')}' "$@"
+if [ "$3" = mcp ]; then exec sh '${root}/bin/mcp.sh' sh -c '${isSlow ? 'sleep 3; ' : ''}exec "$@"' node "$@"; fi
+exec "$@"
+`;
   await writeFile(join(root, 'bin/gfs'), command, { mode: 0o700 });
 }
 
@@ -66,7 +76,8 @@ for (const name of ['claude', 'codex'] as const) {
       return '要先更新';
     });
     await rm(join(home.root, 'programs'), { recursive: true });
-    await addCommand(home);
+    // Codex 只等一秒，照样要在第一句话里就有全部工具。Claude Code 等两秒。
+    await addCommand(home, { isSlow: name === 'codex' });
     client.startOver();
     const owner = browserOf(home);
     await makeEpisode(client, owner, (turn) => {
