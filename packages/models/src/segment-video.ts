@@ -297,6 +297,10 @@ function checkContent({ shots }: SegmentSnapshot): string[] {
  * 录音原样留在视频里的模型，实际会推迟一点才开口。真的那一条推迟了 1.05 秒，所以多留 1.1 秒。
  */
 const LATE_START_MS = 1100;
+/** 提醒的开头。一次做很多个时也要看得到，靠它认出来。 */
+const LATE_START = '视频里的人可能会晚 1 秒左右才开口';
+/** 是不是在提醒录音推迟之后装不下。 */
+export const isLateStartNote = (note: string) => note.startsWith(LATE_START);
 
 /** 推迟之后，最后一句说完要到什么时候，从这一段的开头算起。不会推迟的模型为 0。 */
 function lateEndOf({ speech }: PromptSpec, timeline: readonly ScheduledShot[]): number {
@@ -318,9 +322,7 @@ function remindOfLateStart(spec: PromptSpec, timeline: readonly ScheduledShot[])
   const total = target * 1000 + last.startMs;
   const advice =
     total <= maxSeconds * 1000 ? `建议把时长改成 ${target}` : '建议减少台词，或把它们分到几段里';
-  return [
-    `视频里的人可能会晚 1 秒左右才开口，镜头 ${last.shot.number} 的结尾留得不够，最后几个字会被切掉。${advice}`,
-  ];
+  return [`${LATE_START}，镜头 ${last.shot.number} 的结尾留得不够，最后几个字会被切掉。${advice}`];
 }
 
 /** 总时长是模型能生成的整数秒。 */

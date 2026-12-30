@@ -108,19 +108,31 @@ export interface HeardLine extends TimeSpan {
   alike: number;
   /** 录音里连着最长有多久在视频里找不到。 */
   missedMs: number;
+  /** 找到的那些地方有多像，一处也没有找到时为 0。以前比的没有记，会重新比。 */
+  foundAlike?: number;
 }
 /** 像到这个程度，才当作视频里就是那段录音。原样留下的在 0.8 以上，模型重新念的在 0.5 以下。 */
 export const ALIKE_ENOUGH = 0.65;
 /** 缺了这么久，就是话没有说完，或者有一截换成了别人念的。更短的分不清，可能只是杂音盖住了。 */
 export const MISSED_TOO_MUCH_MS = 500;
-/** 缺了一截、但其余的像到这个程度，说得出是没有说完；再低就是整句都对不上。 */
+/**
+ * 缺了一截时，整句和找到的那部分都像到这个程度，才说得出是没有说完。原样留下的一截在 0.8 以上，同一个人重新念的碰巧
+ * 也有几处像，但到不了。
+ */
 const PARTLY_ALIKE = 0.4;
+const PART_ALIKE = 0.8;
 /** 录音之外，另外的声音有这么久才提醒。 */
 export const EXTRA_SOUND_MS = 500;
 
 /** 这句录音在视频里怎么样：完整、只有一部分，还是不是它。 */
-export function heardAs({ alike, missedMs }: HeardLine): 'whole' | 'partial' | 'different' {
-  if (alike >= PARTLY_ALIKE && missedMs >= MISSED_TOO_MUCH_MS) return 'partial';
+export function heardAs({
+  alike,
+  missedMs,
+  foundAlike = 0,
+}: HeardLine): 'whole' | 'partial' | 'different' {
+  if (missedMs >= MISSED_TOO_MUCH_MS) {
+    return alike >= PARTLY_ALIKE && foundAlike >= PART_ALIKE ? 'partial' : 'different';
+  }
   return alike >= ALIKE_ENOUGH ? 'whole' : 'different';
 }
 
@@ -240,6 +252,8 @@ export type TimelinePicture =
       expired: boolean;
       /** 放视频自己的声音时，是哪个声音文件，时间和视频一样。为 null 时视频静音。 */
       soundId: string | null;
+      /** 视频自己的声音，不管放不放。视频没有声音、是模拟的，或者还没有取出来时为 null。 */
+      ownSoundId: string | null;
     } & Cut)
   /** 还没有视频：地点定稿的图，缓慢推近。 */
   | { kind: 'still'; imageId: string; location: string }

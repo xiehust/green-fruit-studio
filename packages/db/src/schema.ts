@@ -12,6 +12,7 @@ import type {
   ConfirmReason,
   ConnectionTest,
   CostState,
+  FinalSettings,
   FormatLevel,
   FormerParagraph,
   HeardLine,
@@ -377,6 +378,29 @@ export interface HeardVoicesTable {
   created_at: CreatedAt;
 }
 
+/** 主人上传的背景音乐。 */
+export interface MusicsTable {
+  id: Generated<string>;
+  request_id: Fixed<string>;
+  work_id: Fixed<string>;
+  name: Fixed<string>;
+  media_id: Fixed<string>;
+  created_by: Fixed<string>;
+  created_at: CreatedAt;
+}
+
+/** 一集的成片设置。没有改过的集没有这一行。 */
+export interface FinalCutsTable {
+  episode_id: Fixed<string>;
+  work_id: Fixed<string>;
+  settings: JSONColumnType<Partial<FinalSettings>>;
+  /** 数据库从 settings 里算出来的。 */
+  music_id: ColumnType<string | null, never, never>;
+  version: number;
+  save_id: string;
+  updated_at: Generated<Date>;
+}
+
 /** 撤回的定稿，只增不改。 */
 export interface WithdrawnApprovalsTable {
   approved_id: Fixed<string>;
@@ -730,6 +754,8 @@ export interface Database {
   job_events: JobEventsTable;
   job_files: JobFilesTable;
   heard_voices: HeardVoicesTable;
+  musics: MusicsTable;
+  final_cuts: FinalCutsTable;
   selections: SelectionsTable;
   accepted_changes: AcceptedChangesTable;
   dismissed_reminders: DismissedRemindersTable;

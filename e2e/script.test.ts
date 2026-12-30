@@ -54,7 +54,7 @@ test('导入示例剧本，拆开，处理问题，确认一，接着做设定',
   const locked = steps(page).getByRole('button', { name: /设定.*先在“剧本”里确认/ });
   await expect(locked).toHaveAttribute('aria-disabled', 'true');
   await page.getByRole('link', { name: '作品', exact: true }).click();
-  await page.getByRole('link', { name: '从剧本开始' }).click();
+  await page.getByRole('link', { name: '从剧本开始', exact: true }).click();
   await steps(page).getByRole('link', { name: '剧本' }).click();
   await expect(heading(page)).toBeVisible(SLOW);
 

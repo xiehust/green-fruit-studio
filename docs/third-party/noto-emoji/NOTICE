@@ -1,0 +1,5 @@
+Noto Emoji（https://github.com/google/fonts，ofl/notoemoji/NotoEmoji[wght].ttf，2026-12-29 下载，
+SHA-256 de6c18832938afc99caf132b39d6a30a19bac7f2e812e28db2535b4608d27551），
+Copyright 2013 Google LLC，SIL Open Font License 1.1，见同一目录的 LICENSE。
+
+原样放在 packages/media/assets/fonts/NotoEmoji.ttf，用来画字幕里的表情，只有黑白。彩色的那一份有 10 MB，太大。

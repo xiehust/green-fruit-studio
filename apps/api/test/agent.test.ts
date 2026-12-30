@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, expect, test } from 'vitest';
 import { type AgentClient, connectAgent } from '../../../test/support/agent.ts';
 import type { Said } from '../../../test/support/agent-result.ts';
 import { correctAnswer, MARKED_SCRIPTS } from '../../../test/support/marked-scripts.ts';
+import { makeRecording } from '../../../test/support/recordings.ts';
 import { type ScriptClient, scriptClient } from '../../../test/support/script-client.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { change } from './support.ts';
@@ -505,6 +506,32 @@ test('确认之后镜头已经改过，就不能把整集改回去', async () =>
   expect((await me.send('GET', `/api/episodes/${episodeId}`)).json().scenes).toHaveLength(
     episode.scenes.length,
   );
+});
+
+test('主人配过字幕的一集、放过音乐的作品，不会因为改回去就一起删掉', async () => {
+  const { workId, episodeId } = await confirmed();
+  const { id } = await last(workId);
+  const body = { version: 1, saveId: crypto.randomUUID(), fadesIn: true };
+  const url = `/api/episodes/${episodeId}/final`;
+  expect((await me.send('PATCH', `${url}-cut`, { body })).statusCode).toBe(200);
+  const refused = await undo(id);
+  expect([refused.statusCode, refused.json().message]).toEqual([
+    409,
+    expect.stringContaining('没有改回去'),
+  ]);
+  expect((await me.send('GET', url)).json().cut).toMatchObject({ version: 2, fadesIn: true });
+
+  const { data } = await agent.use('save_work', {
+    ...{ name: '放过音乐的', aspectRatio: '9:16', styleType: 'realistic' },
+  });
+  const created = await last(data.workId);
+  const query = new URLSearchParams({ requestId: crypto.randomUUID(), name: '雨夜' });
+  const uploaded = await me.send('POST', `/api/works/${data.workId}/musics?${query}`, {
+    body: await makeRecording(),
+    headers: { 'content-type': 'application/octet-stream' },
+  });
+  expect(uploaded.statusCode, uploaded.body).toBe(201);
+  expect((await undo(created.id)).statusCode).toBe(409);
 });
 
 test('拆分稿改了两次，也能一次一次改回去', async () => {

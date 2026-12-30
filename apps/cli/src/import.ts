@@ -156,13 +156,22 @@ const ROWS_AT_ONCE = 100;
 /** 把一张表的每一行原样写过去，用 PostgreSQL 自己的文字写法，每种类型都不会变样。 */
 async function copyTable(from: pg.Client, to: pg.Client, table: string): Promise<void> {
   const name = quote(table);
+  // 自动算出来的列不能写，写进去时会照着别的列再算一遍。
+  const { rows: columns } = await to.query<{ name: string }>(
+    `select attname as name from pg_attribute
+     where attrelid = $1::regclass and attnum > 0 and not attisdropped and attgenerated = ''
+     order by attnum`,
+    [name],
+  );
+  const written = columns.map((column) => quote(column.name)).join(', ');
   await from.query(`declare lines no scroll cursor for select ${name}::text as line from ${name}`);
   while (true) {
     const { rows } = await from.query<{ line: string }>(`fetch ${ROWS_AT_ONCE} from lines`);
     if (rows.length === 0) break;
-    await to.query(`insert into ${name} select * from unnest($1::${name}[])`, [
-      rows.map((row) => row.line),
-    ]);
+    await to.query(
+      `insert into ${name} (${written}) select ${written} from unnest($1::${name}[])`,
+      [rows.map((row) => row.line)],
+    );
   }
   await from.query('close lines');
 }

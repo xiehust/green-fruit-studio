@@ -14,6 +14,9 @@ import type { ModelKind } from './models/kinds.ts';
 export const canvasPath = (episodeId: string, shotId?: string) =>
   `/episodes/${episodeId}${shotId ? `?shot=${shotId}` : ''}`;
 
+/** 一集的成片页。 */
+export const finalPath = (episodeId: string) => `/episodes/${episodeId}/final`;
+
 /** 一个镜头的分镜页。 */
 export const shotPagePath = (shotId: string) => `/shots/${shotId}`;
 

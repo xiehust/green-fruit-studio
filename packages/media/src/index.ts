@@ -1,5 +1,6 @@
 export {
   type AudioVideoInfo,
+  convertMusic,
   convertRecording,
   DURATION_TOLERANCE_MS,
   describeAudioVideo,
@@ -11,6 +12,7 @@ export {
   runFfmpeg,
   UnsuitableMediaError,
 } from './audio-video.ts';
+export { drawCaption, drawLabel } from './caption.ts';
 export { cropImage, fitImage, inspectImage, UnsuitableImageError } from './image.ts';
 export { limitConcurrency } from './limit.ts';
 export { composeSheet, type SheetRow } from './sheet.ts';

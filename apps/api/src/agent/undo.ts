@@ -626,7 +626,14 @@ async function readState(db: Kysely<Database>, what: Creatable, id: string) {
         .select('jobs.id')
         .where('scenes.episode_id', '=', id)
         .execute();
-      return { ...row, scenes, segments, shots, jobs: jobs.length };
+      // 主人配好的字幕、音乐和裁切，删掉这一集时会一起没有。没有时不写进来：以前记下的办法里没有这一项，加了就对不上。
+      const cut = await db
+        .selectFrom('final_cuts')
+        .select('save_id')
+        .where('episode_id', '=', id)
+        .executeTakeFirst();
+      const state = { ...row, scenes, segments, shots, jobs: jobs.length };
+      return cut ? { ...state, cut } : state;
     }
   }
 }

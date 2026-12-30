@@ -11,6 +11,7 @@ const video = (fromMs: number, toMs: number, soundId: string | null): TimelinePi
   simulated: false,
   expired: false,
   soundId,
+  ownSoundId: soundId,
   fromMs,
   toMs,
 });
@@ -33,7 +34,7 @@ const shot = (
 ): TimelineShot => ({
   ...{ shotId, number: 1, sceneId: '场', size: null, action: '', picture, lines },
   ...{
-    voice: 'files',
+    voice: picture.kind === 'video' && picture.soundId ? 'video' : 'files',
     hasExtraSound: false,
     extendedMs: 0,
     state: 'none',
@@ -84,5 +85,13 @@ test('接着放的几个镜头，声音是连着的一段；中间断开的各�
   expect(cues(...apart)).toEqual([
     ['声音', 0, 2000, 0, 2000, ''],
     ['声音', 2000, 6000, 3000, 4000, ''],
+  ]);
+});
+
+test('打开了视频自己的环境声：配音照样放', () => {
+  const own = shot('甲', 0, 5000, video(0, 5000, '声音'), line('一', 300, 1300));
+  expect(cues({ ...own, voice: 'unmatched' })).toEqual([
+    ['声音', 0, 5000, 0, 5000, ''],
+    ['一的配音', 300, 1300, 0, null, '一'],
   ]);
 });

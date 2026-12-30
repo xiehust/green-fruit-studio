@@ -36,6 +36,11 @@ export class Sounds {
     this.#events = events;
   }
 
+  /** 背景音乐也从这里出去，音量一起变。 */
+  get output(): AudioNode {
+    return this.#output;
+  }
+
   setVolume(volume: number) {
     // 直接改会有“咔”的一声。
     this.#output.gain.setTargetAtTime(volume, this.#context.currentTime, 0.015);

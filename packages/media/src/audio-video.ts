@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import {
   type AudioContentType,
+  MUSIC_LIMITS,
   RECORDING_FORMATS,
   RECORDING_LIMITS,
   type VideoContentType,
@@ -272,17 +273,57 @@ export type RecordingInfo = AudioVideoInfo & {
   quiet: boolean;
 };
 
-/** 录音能用的容器。别的格式连试都不试，例如会去读别的文件的播放列表。 */
+/** 上传的声音能用的容器。别的格式连试都不试，例如会去读别的文件的播放列表。 */
 const RECORDING_DEMUXERS = 'wav,mp3,mov';
-const WRONG_FORMAT = `不是能识别的录音。请上传 ${RECORDING_FORMATS}`;
-/** 有的录音自己听着是好的，只是文件写得不规范，所以要写明怎么办。 */
-const RECORD_AGAIN = '请用手机的录音功能重新录，或者另存为 M4A 再传';
+
+/** 人上传的一种声音：叫什么、几个声道、多长，以及不能用时怎么说。 */
+interface UploadKind {
+  name: string;
+  channels: 1 | 2;
+  limits: { minMs: number; maxMs: number };
+  tooLong: string;
+  /** 中间有一点损坏就不收。网上下载的 MP3 常常开头夹着别的内容，听不出来，所以音乐只看是不是差不多一样长。 */
+  isStrict: boolean;
+  /** 有的文件自己听着是好的，只是写得不规范，所以要写明怎么办。 */
+  again: string;
+}
+const RECORDING: UploadKind = {
+  name: '录音',
+  channels: 1,
+  limits: RECORDING_LIMITS,
+  isStrict: true,
+  tooLong: `录音太长，一句台词最多 ${RECORDING_LIMITS.maxMs / 1000} 秒`,
+  again: '请用手机的录音功能重新录，或者另存为 M4A 再传',
+};
+const MUSIC: UploadKind = {
+  name: '音乐',
+  channels: 2,
+  limits: MUSIC_LIMITS,
+  isStrict: false,
+  tooLong: `音乐太长，最多 ${MUSIC_LIMITS.maxMs / 60_000} 分钟`,
+  again: '请重新下载，或者另存为 MP3 再传',
+};
+
+/** 把人上传的录音转成一段干净的单声道 WAV。 */
+export async function convertRecording(path: string, output: string): Promise<RecordingInfo> {
+  const info = await convertUpload(path, output, RECORDING);
+  return { ...info, quiet: await isQuiet(output) };
+}
+
+/** 把人上传的音乐转成一段干净的立体声 WAV，每秒 48000 个采样。文件头正好 44 字节，网页按位置读其中一段。 */
+export const convertMusic = (path: string, output: string): Promise<AudioVideoInfo> =>
+  convertUpload(path, output, MUSIC);
 
 /**
- * 把人上传的录音转成一段干净的 WAV：只取声音，去掉封面、位置等附带信息。返回转好之后的真实时长。
- * 转换时从头到尾解码一遍，中间有损坏就不收。
+ * 把人上传的声音转成一段干净的 WAV：只取声音，去掉封面、位置等附带信息。返回转好之后的真实时长。
+ * 转换时从头到尾解码一遍，不完整的不收。
  */
-export async function convertRecording(path: string, output: string): Promise<RecordingInfo> {
+async function convertUpload(
+  path: string,
+  output: string,
+  { name, channels, limits: { minMs, maxMs }, isStrict, tooLong, again }: UploadKind,
+): Promise<AudioVideoInfo> {
+  const wrongFormat = `不是能识别的${name}。请上传 ${RECORDING_FORMATS}`;
   const input = [
     '-protocol_whitelist',
     'file',
@@ -296,7 +337,7 @@ export async function convertRecording(path: string, output: string): Promise<Re
     'format=format_name,duration:stream=codec_type:stream_disposition=attached_pic',
     ...input,
   ]).catch((error) => {
-    throw new UnsuitableMediaError(WRONG_FORMAT, { cause: error });
+    throw new UnsuitableMediaError(wrongFormat, { cause: error });
   });
   const { format, streams = [] } = JSON.parse(probed) as {
     format?: { format_name?: string; duration?: string };
@@ -306,38 +347,37 @@ export async function convertRecording(path: string, output: string): Promise<Re
   const isVideo = streams.some(
     ({ codec_type, disposition }) => codec_type === 'video' && !disposition?.attached_pic,
   );
-  if (isVideo) throw new UnsuitableMediaError(`这是视频，不是录音。请上传 ${RECORDING_FORMATS}`);
+  if (isVideo) throw new UnsuitableMediaError(`这是视频，不是${name}。请上传 ${RECORDING_FORMATS}`);
   if (!streams.some(({ codec_type }) => codec_type === 'audio')) {
-    throw new UnsuitableMediaError(WRONG_FORMAT);
+    throw new UnsuitableMediaError(wrongFormat);
   }
 
-  const { minMs, maxMs } = RECORDING_LIMITS;
   await runFfmpeg(
     [
-      ...['-xerror', '-err_detect', 'explode'],
+      ...(isStrict ? ['-xerror', '-err_detect', 'explode'] : []),
       ...input,
       ...['-map', '0:a:0', '-map_metadata', '-1', '-fflags', '+bitexact'],
       // 很小的文件也可能写着几个小时，多解一点就够判断太长了。
       ...['-t', String(maxMs / 1000 + 1)],
-      ...['-ac', '1', '-ar', '48000', '-c:a', 'pcm_s16le', '-f', 'wav'],
+      ...['-ac', String(channels), '-ar', '48000', '-c:a', 'pcm_s16le', '-f', 'wav'],
     ],
     output,
   ).catch((error) => {
-    throw new UnsuitableMediaError(`录音不完整或已损坏，不能从头播放到尾。${RECORD_AGAIN}`, {
+    throw new UnsuitableMediaError(`${name}不完整或已损坏，不能从头播放到尾。${again}`, {
       cause: error,
     });
   });
   const info = await inspectAudioVideo(output);
   if (info.durationMs > maxMs) {
-    throw new UnsuitableMediaError(`录音太长，一句台词最多 ${maxMs / 1000} 秒`);
+    throw new UnsuitableMediaError(tooLong);
   }
-  if (info.durationMs < minMs) throw new UnsuitableMediaError('录音太短，里面几乎没有内容');
+  if (info.durationMs < minMs) throw new UnsuitableMediaError(`${name}太短，里面几乎没有内容`);
   // MP3 没有写总长时，读到的是按码率估的，不能拿来比较。
   const declaredMs = Number(format?.duration ?? 0) * 1000;
   const isExact = !format?.format_name?.split(',').includes('mp3');
   if (isExact && declaredMs - info.durationMs > DURATION_TOLERANCE_MS) {
     const { message } = incomplete('文件自己写的', Math.round(declaredMs), info.durationMs);
-    throw new UnsuitableMediaError(`${message}。${RECORD_AGAIN}`);
+    throw new UnsuitableMediaError(`${message}。${again}`);
   }
-  return { ...info, quiet: await isQuiet(output) };
+  return info;
 }

@@ -17,6 +17,7 @@ import {
   EditWorkPage,
   EpisodeShotsPage,
   EpisodesPage,
+  FinalPage,
   HomePage,
   MembersPage,
   ModelsPage,
@@ -153,6 +154,7 @@ function Frame({ onSignOut }: { onSignOut: () => void }) {
               <Route path="/works/:id/episodes" element={<EpisodesPage />} />
               <Route path="/works/:id/jobs" element={<WorkJobsPage />} />
               <Route path="/episodes/:id" element={<CanvasPage />} />
+              <Route path="/episodes/:id/final" element={<FinalPage />} />
               <Route
                 element={
                   <EpisodeShotsProvider>
