@@ -30,6 +30,7 @@ import {
   prepareIncoming,
   readLaterJobs,
 } from './restore.ts';
+import { needsSignIn } from './settings.ts';
 import { type OnWait, start, stop, whileLocked } from './start.ts';
 import type { State } from './state.ts';
 import { currentPlatform } from './tools.ts';
@@ -226,13 +227,15 @@ async function change(home: Home, to: Program): Promise<void> {
     throw new Problem(`换不了程序：${switched.output.trim()}`);
   }
   const { port } = await start(home, { launcher, check: true });
-  await checkWeb(port ?? 0);
+  await checkWeb(home, port ?? 0);
   await stop(home);
 }
 
-/** 网页打得开，里面引用的脚本都在，没有登录的读不到内容。 */
-async function checkWeb(port: number): Promise<void> {
-  const get = (path: string) => readLocal(port, path, 30_000);
+/**
+ * 网页打得开，里面引用的脚本都在。要登录的，没有登录读不到内容；不用登录的，用别的域名打开也读不到。
+ */
+async function checkWeb(home: Home, port: number): Promise<void> {
+  const get = (path: string, host?: string) => readLocal(port, path, 30_000, host);
   const page = await get('/');
   const scripts = [...page.text.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map((one) => one[1]);
   if (page.status !== 200 || scripts.length === 0) {
@@ -242,8 +245,10 @@ async function checkWeb(port: number): Promise<void> {
     const { status } = await get(path ?? '');
     if (status !== 200) throw new Problem(`网页里的 ${path} 打不开，回答 ${status}`);
   }
-  const { status } = await get('/api/works');
-  if (status !== 401) throw new Problem(`没有登录时应该读不到作品，接口却回答 ${status}`);
+  const { status } = await get('/api/works', needsSignIn(home) ? undefined : 'studio.invalid');
+  // 换回更旧的一版时，它不认得“不用登录”，回答的是要登录。
+  if (status !== 401 && (needsSignIn(home) || status !== 403))
+    throw new Problem(`应该读不到作品的时候，接口却回答 ${status}`);
 }
 
 /** 换回原来的程序和数据。可以重复做，做到一半断电也能接着做。返回要告诉主人的话。 */

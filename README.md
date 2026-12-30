@@ -16,7 +16,7 @@ Mac（macOS 13.5 以上）和 Linux 都能装，不用 Docker，不用管理员�
 d=$(mktemp -d) && curl -fL --proto '=https' -o $d/install.sh https://github.com/xiehust/green-fruit-studio/releases/latest/download/install.sh && sh $d/install.sh
 ```
 
-它先写明要装到哪里、下载多少，你同意了才动手，最后请你设一个登录网页的用户名和密码。然后接上 agent，用哪一家就执行哪两条：
+它先写明要装到哪里、下载多少，你同意了才动手。装好之后打开网页就能用，不用登录：这台电脑上能运行程序的人和 agent，都能用它、都能批准花钱，所以几个人共用的电脑请[选要登录](docs/install.md#要不要登录)。然后接上 agent，用哪一家就执行哪两条：
 
 ```sh
 claude plugin marketplace add xiehust/green-fruit-studio
@@ -44,7 +44,7 @@ codex plugin add green-fruit@green-fruit
 ## 能做什么
 
 - **让 agent 来做**：装好插件，在 Claude Code 或 Codex 里说着话拆剧本、写角色和地点、改镜头、选候选，网页马上跟着变，看得到它做了什么，能改回去，也能让它停下。要花真钱时，它提一份，你在网页上看清楚、点批准才会提交；也可以先给一笔额度，以内的它直接花。见[接上 Claude Code 或 Codex](docs/install.md#接上-claude-code-或-codex)。
-- **管理**：登录和成员，接入自己的语言模型和视频模型，每个用途分别选。
+- **管理**：接入自己的语言模型和视频模型，每个用途分别选。
 - **首页**：从导入剧本开始；汇总要你处理的事、正在生成的任务、花费，以及上次做到哪里。
 - **剧本**：导入 Word、文本文件或粘贴的文字，用语言模型拆成场和镜头，台词一个字不改；对照原文修改，确认之后自动建好集、场和镜头。剧本又改了时，用“换剧本”逐处对照，只改要改的镜头，还能整个撤销。也可以让 agent 拆，不用设置语言模型。都没有时，只按格式拆，不花钱。
 - **设定**：建角色、造型和地点，上传参考图并定稿，为角色选音色（目前是模拟的）。
@@ -281,7 +281,7 @@ docker compose run --rm api node apps/api/src/cli/create-admin.ts --username 用
 
 ## 媒体文件
 
-- 上传的图片、生成的配音和视频存在 `MEDIA_DIR`（默认是仓库里的 `media/`，Compose 里是 `media` 卷），文件名是系统生成的编号，类型和尺寸记在数据库里。读取要先登录。
+- 上传的图片、生成的配音和视频存在 `MEDIA_DIR`（默认是仓库里的 `media/`，Compose 里是 `media` 卷），文件名是系统生成的编号，类型和尺寸记在数据库里。读取要先登录；不用登录时，只有这台电脑自己的 studio 网页读得到。
 - 先写文件，再写数据库，所以有记录就一定有文件。上传或下载中断可能留下没有记录的文件；换下来、又没有进过定稿的图片也会留着。它们不影响使用，想腾出空间时清理：
 
   ```sh
@@ -295,6 +295,8 @@ docker compose run --rm api node apps/api/src/cli/create-admin.ts --username 用
 
 ## 账号
 
+从代码启动的默认要登录。只在自己的电脑上用时，可以在 `.env` 里写 `SIGN_IN=none`，打开就是最早的那个管理员，下面这些就都没有了；监听别的地址、设了 `APP_ORIGIN` 对外提供，或者用 Compose 运行时，写了它会拒绝启动。安装包装的默认不用登录，见[要不要登录](docs/install.md#要不要登录)。
+
 - 管理员管理成员和预算上限，成员负责创作。网页上只能新增成员；要再加一个管理员，用上面的命令行。
 - 停用后，对方已登录的会话立即失效。不能停用自己，所以总会有至少一个管理员。目前没有恢复账号的功能，网页上也不能改密码；用安装包装好的，可以用 [`gfs password`](docs/install.md#忘了密码) 重设。
 - 同一账号 15 分钟内登录失败 10 次，或同一地址（IPv6 按 /64 网段）失败 30 次，要等这 15 分钟过去才能再试。
@@ -304,4 +306,4 @@ docker compose run --rm api node apps/api/src/cli/create-admin.ts --username 用
 
 Copyright (c) 2026 xiehust。用的是 [PolyForm Strict 1.0.0](LICENSE)：个人和其他非商业用途可以使用，不能商用，不能再分发，也不能改了再用。以英文原文为准。
 
-用到的第三方程序按各自的许可，在网页的“关于”里能打开（左下角的账号菜单）；拿进代码里的见 [docs/third-party](docs/third-party)。
+用到的第三方程序按各自的许可，在网页的“关于”里能打开（左下角；要登录的在账号菜单里）；拿进代码里的见 [docs/third-party](docs/third-party)。

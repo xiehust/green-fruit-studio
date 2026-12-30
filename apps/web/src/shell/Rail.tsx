@@ -13,6 +13,7 @@ import {
 import { Link, useLocation } from 'react-router';
 import { AgentButton } from '../agent/AgentButton.tsx';
 import { useAgent } from '../agent/AgentProvider.tsx';
+import { useSession } from '../session.tsx';
 import { useTheme } from '../theme.ts';
 import { classes } from '../ui/classes.ts';
 import { Menu, MenuHeading, MenuItem, MenuLink } from '../ui/Menu.tsx';
@@ -26,6 +27,8 @@ interface RailItem {
   /** 哪些页面属于这一项。 */
   owns: RegExp;
   adminOnly?: boolean;
+  /** 要登录时才有，或者不用登录时才有。 */
+  signIn?: boolean;
   /** 连过 agent 的人才看得到。 */
   agentOnly?: boolean;
   /** 有几件等着处理，写在图标角上。 */
@@ -52,15 +55,26 @@ const TOP: readonly RailItem[] = [
 ];
 /** 靠下的入口，不常用。 */
 const BOTTOM: readonly RailItem[] = [
-  { to: '/members', label: '成员', icon: UsersRound, owns: /^\/members(\/|$)/, adminOnly: true },
+  {
+    to: '/members',
+    label: '成员',
+    icon: UsersRound,
+    owns: /^\/members(\/|$)/,
+    adminOnly: true,
+    signIn: true,
+  },
+  // 要登录时在账号的菜单里。
+  { to: '/about', label: '关于', icon: Info, owns: /^\/about(\/|$)/, signIn: false },
 ];
 
-export function Rail({ user, onSignOut }: { user: CurrentUser; onSignOut: () => void }) {
+export function Rail({ onSignOut }: { onSignOut: () => void }) {
+  const { user, needsSignIn } = useSession();
   const { data: agent } = useAgent();
   const show = (items: readonly RailItem[]) =>
     items
       .filter((item) => !item.adminOnly || user.role === 'admin')
       .filter((item) => !item.agentOnly || agent?.hasConnected)
+      .filter((item) => item.signIn === undefined || item.signIn === needsSignIn)
       .map((item) => (
         <RailLink key={item.to} {...item} count={agent && item.countOf ? item.countOf(agent) : 0} />
       ));
@@ -72,30 +86,36 @@ export function Rail({ user, onSignOut }: { user: CurrentUser; onSignOut: () => 
       <AgentButton />
       {show(BOTTOM)}
       <ThemeButton />
-      <Menu
-        side="right"
-        align="end"
-        trigger={
-          <button
-            type="button"
-            className="avatar"
-            aria-label={`账号：${user.username}（${ROLE_LABELS[user.role]}）`}
-          >
-            <span aria-hidden="true">{user.username.slice(0, 1).toUpperCase()}</span>
-          </button>
-        }
-      >
-        <MenuHeading>
-          {user.username}（{ROLE_LABELS[user.role]}）
-        </MenuHeading>
-        <MenuLink icon={Info} to="/about">
-          关于
-        </MenuLink>
-        <MenuItem icon={LogOut} onSelect={onSignOut}>
-          退出
-        </MenuItem>
-      </Menu>
+      {needsSignIn && <AccountMenu user={user} onSignOut={onSignOut} />}
     </nav>
+  );
+}
+
+function AccountMenu({ user, onSignOut }: { user: CurrentUser; onSignOut: () => void }) {
+  return (
+    <Menu
+      side="right"
+      align="end"
+      trigger={
+        <button
+          type="button"
+          className="avatar"
+          aria-label={`账号：${user.username}（${ROLE_LABELS[user.role]}）`}
+        >
+          <span aria-hidden="true">{user.username.slice(0, 1).toUpperCase()}</span>
+        </button>
+      }
+    >
+      <MenuHeading>
+        {user.username}（{ROLE_LABELS[user.role]}）
+      </MenuHeading>
+      <MenuLink icon={Info} to="/about">
+        关于
+      </MenuLink>
+      <MenuItem icon={LogOut} onSelect={onSignOut}>
+        退出
+      </MenuItem>
+    </Menu>
   );
 }
 

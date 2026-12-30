@@ -13,6 +13,7 @@ import { freshPath, stampOf, swapData } from './pending.ts';
 import { connectionOf, SPARE_SOCKET, stopOrphan, withPostgres } from './postgres.ts';
 import { Problem } from './problem.ts';
 import { readSecrets, readSettings } from './settings.ts';
+import { describeChange } from './sign-in.ts';
 import { type OnWait, whileStopped } from './start.ts';
 import type { State } from './state.ts';
 import { currentPlatform, POSTGRES_MAJOR } from './tools.ts';
@@ -261,6 +262,7 @@ export async function restore(
             `在那之后做的内容、花的钱、改的设置和密码，恢复之后都看不到了。`,
             describeLater(later),
             ...describeSettled(prepared.settled),
+            ...describeChange(home, home.incoming),
             `现在的数据不删，挪到 ${aside}`,
           ]
         : describeSettled(prepared.settled)),
@@ -335,6 +337,7 @@ export async function restoreAside(
       '',
       `要换回 ${describeAsideTime(path)} 挪开的那一份数据。`,
       '在那之后做的内容、花的钱、改的设置和密码，换回之后都看不到了。',
+      ...describeChange(home, path),
       `现在的数据不删，挪到 ${aside}，以后还能再换过来`,
       '',
     ].join('\n'),

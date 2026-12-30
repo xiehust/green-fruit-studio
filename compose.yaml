@@ -50,6 +50,8 @@ services:
       SESSION_SECRET: ${SESSION_SECRET:?请在 .env 里设置}
       APP_ORIGIN: ${APP_ORIGIN:-http://127.0.0.1:${PORT:-4100}}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      # 在 Docker 里一定要登录：写了 none 会拒绝启动，并说明原因。
+      SIGN_IN: ${SIGN_IN:-}
     ports: ["127.0.0.1:${PORT:-4100}:4100"]
     volumes: ["media:/data/media"]
     depends_on:

@@ -1,9 +1,10 @@
 import type { Database } from '@green-fruit/db';
-import { type CurrentUser, signInInputSchema } from '@green-fruit/shared';
+import { type CurrentUser, type SignedIn, signInInputSchema } from '@green-fruit/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Kysely } from 'kysely';
 import type { Pool } from 'pg';
 import { currentUser } from '../access.ts';
+import type { AppConfig } from '../config.ts';
 import { ApiError } from '../errors.ts';
 import { checkPassword } from '../passwords.ts';
 import { createProxyCheck } from '../proxy.ts';
@@ -11,8 +12,18 @@ import { createSignInLimit } from '../sign-in-limit.ts';
 
 export function sessionRoutes(
   app: FastifyInstance,
-  { db, pool, appOrigin }: { db: Kysely<Database>; pool: Pool; appOrigin: string },
+  {
+    db,
+    pool,
+    config: { appOrigin, needsSignIn },
+  }: { db: Kysely<Database>; pool: Pool; config: AppConfig },
 ) {
+  app.get(
+    '/api/session',
+    async (request): Promise<SignedIn> => ({ ...currentUser(request), needsSignIn }),
+  );
+  if (!needsSignIn) return;
+
   const limit = createSignInLimit(pool);
   const checkProxy = createProxyCheck(appOrigin);
 
@@ -49,8 +60,6 @@ export function sessionRoutes(
     await request.session.save();
     return { id: user.id, username: user.username, role: user.role };
   });
-
-  app.get('/api/session', async (request): Promise<CurrentUser> => currentUser(request));
 
   app.delete('/api/session', async (request, reply) => {
     await request.session.destroy();

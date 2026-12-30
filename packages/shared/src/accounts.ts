@@ -39,6 +39,12 @@ export interface CurrentUser {
   role: Role;
 }
 
+/** 打开网页时先问的：是谁在用，要不要登录。 */
+export interface SignedIn extends CurrentUser {
+  /** 不用登录时没有退出和成员，也没有登录页。 */
+  needsSignIn: boolean;
+}
+
 /** 管理员在成员列表里看到的账号。 */
 export interface Account extends CurrentUser {
   createdAt: string;

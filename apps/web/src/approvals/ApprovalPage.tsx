@@ -61,7 +61,13 @@ export function ApprovalPage() {
   );
 }
 
+const ASKING = '批准之前什么都不会提交，它自己也点不了。';
+/** 不用登录时，什么程序都打得开网页，不能再说它点不了。 */
+const ASKING_WITHOUT_SIGN_IN =
+  '批准之前什么都不会提交。规矩是只能由你来点，但是现在网页不用登录，它不守规矩的话也点得了。';
+
 function Proposal({ loaded, url }: { loaded: Approval; url: string }) {
+  const { needsSignIn } = useSession();
   const { latest, read, refresh, problem } = useLatest(loaded, url);
   const { work, status, isExpired, agent, quote, createdAt } = latest;
   // 镜头、定稿、价格和预算变了，都可能不能再批准。
@@ -98,7 +104,7 @@ function Proposal({ loaded, url }: { loaded: Approval; url: string }) {
             {agent} {ago(createdAt, now)}提的，在{' '}
             <Link to={`/works/${work.id}`}>《{work.name}》</Link>
             里。{quote && <>因为你说：“{quote}”。</>}
-            {isOpen && '批准之前什么都不会提交，它自己也点不了。'}
+            {isOpen && (needsSignIn ? ASKING : ASKING_WITHOUT_SIGN_IN)}
           </p>
           <RefreshProblem problem={problem} refresh={refresh} />
           <div ref={outcome} tabIndex={-1} className="approval-outcome">

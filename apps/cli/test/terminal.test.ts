@@ -29,7 +29,7 @@ test('在终端里设账号：输错了会再问；输入时不显示密码', as
   const home = await emptyHome();
   const { code, output } = await inTerminal(
     home.root,
-    ['setup'],
+    ['setup', '--with-login'],
     [
       ['用户名（', 'Bad Name\n'],
       ['用户名（', 'xiaohe\n'],
@@ -58,13 +58,17 @@ test('设账号时按 Ctrl+C、关掉窗口、被强行结束：不留进程，�
     [atPassword, ['密码（', CTRL_C]],
     [atPassword, ['密码（', `${PASSWORD}\n`], ['再输入一次', CTRL_C]],
   ] as [string, string][][]) {
-    const { code, output } = await inTerminal(home.root, ['setup'], steps);
+    const { code, output } = await inTerminal(home.root, ['setup', '--with-login'], steps);
     expect([code, output]).toEqual([130, expect.stringContaining('没有装完。再执行一次会接着装')]);
     expect(output).not.toMatch(/Aborted|请重新输入/);
     expect(processesOf(home.root)).toEqual([]);
   }
 
-  const closed = await inTerminal(home.root, ['setup'], [atPassword, ['密码（', null]]);
+  const closed = await inTerminal(
+    home.root,
+    ['setup', '--with-login'],
+    [atPassword, ['密码（', null]],
+  );
   expect(closed.closed).toBe(true);
   await expect.poll(() => processesOf(home.root), { timeout: 10_000 }).toEqual([]);
 

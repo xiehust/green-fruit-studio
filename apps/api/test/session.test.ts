@@ -17,6 +17,7 @@ test('登录后能读到自己是谁，退出后原来的 Cookie 不能再用', 
   expect((await member.send('GET', '/api/session')).json()).toEqual({
     id: member.account.id,
     username: 'leaver',
+    needsSignIn: true,
     role: 'member',
   });
 

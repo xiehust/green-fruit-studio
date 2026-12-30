@@ -9,6 +9,7 @@ import type { Home } from './home.ts';
 import { isStudioLocked, lockStudio } from './lock.ts';
 import { connectionOf, withPostgres } from './postgres.ts';
 import { isAborted, Problem } from './problem.ts';
+import { readSettings, saveSettings } from './settings.ts';
 import { requireInstalled } from './start.ts';
 import { readState } from './state.ts';
 import { findServices } from './supervisor.ts';
@@ -66,7 +67,7 @@ async function askUsername(given: string | undefined): Promise<string> {
   }
 }
 
-async function askNewPassword(): Promise<string> {
+export async function askNewPassword(): Promise<string> {
   while (true) {
     let problem: string | undefined;
     try {
@@ -82,13 +83,26 @@ async function askNewPassword(): Promise<string> {
   }
 }
 
-/** 还没有账号时，建第一个管理员。已经有了就不问。 */
+/** 不用登录时也要有一个账号，作品和记录都记在它名下。 */
+const OWNER = 'owner';
+
+/**
+ * 还没有账号时，建第一个管理员，并记下要不要登录。已经有了就不问，也不改原来的设置。写了用户名的就是要登录。
+ */
 export async function ensureAccount(
+  home: Home,
   db: Kysely<Database>,
-  username: string | undefined,
+  { username, withLogin }: { username: string | undefined; withLogin: boolean },
 ): Promise<void> {
   const existing = await db.selectFrom('users').select('id').limit(1).executeTakeFirst();
   if (existing) return;
+  // 上次选了要登录、设密码时断掉的，再执行一次时忘了写，也还是要登录。
+  const signIn = withLogin || username !== undefined || readSettings(home).signIn === true;
+  saveSettings(home, { ...readSettings(home), signIn });
+  if (!signIn) {
+    await createAccount(db, { username: OWNER, password: null, role: 'admin' });
+    return;
+  }
   console.log('\n给自己设一个登录网页用的账号。');
   const name = await askUsername(username);
   const password = await askNewPassword();

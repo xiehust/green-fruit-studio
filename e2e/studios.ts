@@ -37,7 +37,9 @@ export const AGENT = studioAt('agent', 90);
 /** 只有这个用户能进的目录，由 server.ts 建好。 */
 export const AGENT_DOOR = join(tmpdir(), `gf-e2e-door-${port}`);
 export const AGENT_SOCKET = join(AGENT_DOOR, 'agent.sock');
-export const STUDIOS = [MAIN, MODELS, SPLITTING, HOME, IMAGES, PICKING, SELF_HOSTED, AGENT];
+/** 网页不用登录的一套。 */
+export const OPEN = studioAt('no_sign_in', 100);
+export const STUDIOS = [MAIN, MODELS, SPLITTING, HOME, IMAGES, PICKING, SELF_HOSTED, AGENT, OPEN];
 
 /** 测试文件用 test.use(inStudio(MODELS)) 换到另一套。 */
 export const inStudio = ({ url, session }: (typeof STUDIOS)[number]) => ({

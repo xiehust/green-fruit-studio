@@ -1,6 +1,6 @@
 import { expect, type Page, test } from '@playwright/test';
 import { SAND_AI_KEY } from './sand-ai.ts';
-import { MAIN, STUDIOS } from './studios.ts';
+import { MAIN, OPEN, STUDIOS } from './studios.ts';
 import { signInWithPassword } from './support.ts';
 
 /**
@@ -47,7 +47,7 @@ async function addSandAi(page: Page) {
   await expect(page.getByRole('link', { name: 'Sand.ai（MAGI-2 视频）' })).toHaveCount(0);
 }
 
-for (const { name, url, session } of STUDIOS) {
+for (const { name, url, session } of STUDIOS.filter((studio) => studio !== OPEN)) {
   test.describe(name, () => {
     test.use({ baseURL: url });
     test('管理员登录一次，会话给其他用例共用', async ({ page }) => {

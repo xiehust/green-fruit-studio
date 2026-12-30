@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
-import { rm, writeFile } from 'node:fs/promises';
+import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { vi } from 'vitest';
@@ -22,6 +22,7 @@ import {
   versionOf,
 } from '../../../test/support/update-home.ts';
 import { sha256Of } from '../src/download.ts';
+import { readSettings } from '../src/settings.ts';
 
 const run = promisify(execFile);
 vi.setConfig({ testTimeout: 180_000 });
@@ -36,6 +37,11 @@ test('更新：先备份，升级数据库，内容都在；原来没有在运�
   const archive = await makeNew('good');
   const output = await own(home, 'update', archive, '--yes');
   expect(output).toContain(`更新好了，现在是 ${NEW}`);
+  // 以前装的照旧要登录，只说一句可以改。
+  expect(output).toContain('网页照旧要登录');
+  expect(output).toContain('gfs login off');
+  const { status } = await fetch(`http://127.0.0.1:${readSettings(home).port}/api/works`);
+  expect(status).toBe(401);
   expect(await versionOf(home)).toBe(NEW);
   expect(await own(home, 'status')).toContain(`正在运行，版本 ${NEW}`);
   expect(await query(home, 'select name, added_by_new from works')).toEqual([
@@ -69,6 +75,36 @@ test('更新：先备份，升级数据库，内容都在；原来没有在运�
   expect(await query(home, 'select name from works')).toEqual([{ name: '青果' }]);
   await own(home, 'stop');
   expect(processesOf(home.root)).toEqual([]);
+});
+
+test.concurrent('不用登录的更新之后还是不用登录，不再说可以改', async ({ oldHome, expect }) => {
+  const home = await oldHome();
+  await own(home, 'login', 'off', '--yes');
+  const output = await own(home, 'update', await makeNew('no-sign-in'), '--yes');
+  expect(output).toContain(`更新好了，现在是 ${NEW}`);
+  expect(output).not.toContain('gfs login off');
+  const { status } = await fetch(`http://127.0.0.1:${readSettings(home).port}/api/works`);
+  expect(status).toBe(200);
+});
+
+test.concurrent('更新的命令是还没有这个设置的旧版时，由新的一版在准备时说可以改', async ({
+  oldHome,
+  expect,
+}) => {
+  const home = await oldHome();
+  await own(home, 'stop');
+  // 旧版的更新命令这样叫新的一版准备。
+  const prepare = () =>
+    run(process.execPath, [join(home.programs, OLD, 'apps/cli/src/main.ts'), 'tools', '--yes'], {
+      env: { PATH: process.env.PATH, HOME: '/nonexistent', GREEN_FRUIT_HOME: home.root },
+    });
+  expect((await prepare()).stdout).not.toContain('gfs login off');
+  await mkdir(join(home.programs, 'ancient/apps/cli/src'), { recursive: true });
+  await rm(join(home.programs, 'current'));
+  await symlink('ancient', join(home.programs, 'current'));
+  expect((await prepare()).stdout).toContain('gfs login off（更新好之后再执行）');
+  await rm(join(home.programs, 'current'));
+  await symlink(OLD, join(home.programs, 'current'));
 });
 
 test.concurrent('还没有动手就发现不行的：一直在运行，什么都没有改', async ({ oldHome, expect }) => {

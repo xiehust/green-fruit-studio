@@ -20,6 +20,8 @@ export interface SetupOptions {
   /** 不用一个个问。 */
   yes: boolean;
   username?: string | undefined;
+  /** 打开网页要登录。 */
+  withLogin?: boolean;
   /** 不建新的数据，从这个旧的代码目录搬过来，见 import.ts。 */
   fromDocker?: string | undefined;
   /** 旧的里面少了文件、密钥解不开，也照样搬。 */
@@ -63,7 +65,7 @@ export function claimHome(home: Home): void {
  */
 export async function setUp(
   home: Home,
-  { files, yes, username, fromDocker, ignoreMissing = false }: SetupOptions,
+  { files, yes, username, withLogin = false, fromDocker, ignoreMissing = false }: SetupOptions,
 ): Promise<void> {
   refuseRoot();
   claimHome(home);
@@ -77,7 +79,7 @@ export async function setUp(
         describeImported(await importFrom(home, fromDocker, { ignoreMissing })).join('\n'),
       );
     } else {
-      await createData(home, username);
+      await createData(home, { username, withLogin });
     }
     if (isPackaged(home)) await switchToThisProgram(home);
     await rm(home.downloads, { recursive: true, force: true });
@@ -102,7 +104,10 @@ export async function ensureTools(
   });
 }
 
-async function createData(home: Home, username: string | undefined): Promise<void> {
+async function createData(
+  home: Home,
+  account: { username: string | undefined; withLogin: boolean },
+): Promise<void> {
   mkdirSync(home.data, { recursive: true, mode: 0o700 });
   ensureSecrets(home);
   if (!existsSync(home.options)) replaceFile(home.options, OPTIONS_TEMPLATE);
@@ -112,7 +117,7 @@ async function createData(home: Home, username: string | undefined): Promise<voi
   await withPostgres(home, {}, (config) =>
     withKysely(config, async (db) => {
       await migrateToLatest(db);
-      await ensureAccount(db, username);
+      await ensureAccount(home, db, account);
     }),
   );
 }

@@ -22,6 +22,8 @@ export function SignInPage({ onSignedIn }: { onSignedIn: () => void }) {
       onSignedIn();
     } catch (error) {
       if (!(error instanceof ApiFailure)) throw error;
+      // 刚在命令行里改成了不用登录。
+      if (error.code === 'not_found') return onSignedIn();
       setProblem(error.message);
       setBusy(false);
     }

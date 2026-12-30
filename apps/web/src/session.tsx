@@ -3,6 +3,8 @@ import { createContext, useContext } from 'react';
 
 interface SessionValue {
   user: CurrentUser;
+  /** 为 false 时没有退出和成员，见 docs/adr/0026。 */
+  needsSignIn: boolean;
   /** 会话已经失效，回到登录页。 */
   expire: () => void;
 }

@@ -77,6 +77,7 @@ async function main() {
         sessionSecret: randomBytes(32).toString('hex'),
         appOrigin: ORIGIN,
         trustedProxies: [],
+        needsSignIn: true,
         models: modelRuntimeFromEnv({}),
         hasAgentDoor: false,
       },

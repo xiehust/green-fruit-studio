@@ -29,11 +29,13 @@ usage() {
   --package 文件    程序的压缩包，不写就用和 install.sh 放在一起的那一个，没有就下载
   --files 目录      已经下载好的 Node、PostgreSQL、FFmpeg 放在哪里，有的就不下载
   --urls            只列出这台机器要下载哪些文件，不安装。可以在别的电脑上下载
-  --username 名字   登录网页用的用户名，不写就问
+  --with-login      打开网页要登录，会请你设用户名和密码。不写就不用登录：这台电脑上能运行程序的人和
+                    agent，都能用它、都能批准花钱。几个人共用的电脑请写上
+  --username 名字   登录用的用户名，不写就问。写了就是要登录
   --from-docker 目录
                     从 Docker 版搬过来，写旧的代码目录。旧的要先停下，不会改动它
   --ignore-missing  搬过来时，旧的里面少了图片或视频、密钥解不开，也照样搬
-  --yes             不再问，直接装。这时密码从标准输入读一行
+  --yes             不再问，直接装。要登录的，密码从标准输入读一行
   --older           已经装着更新的一版时，也换成这一版。不写就停下
 
 装在 ~/.green-fruit。要装在别处：export GREEN_FRUIT_HOME=/完整/路径
@@ -44,6 +46,7 @@ package=''
 files=''
 yes=''
 username=''
+with_login=''
 only_urls=''
 from_docker=''
 ignore_missing=''
@@ -55,12 +58,13 @@ while [ $# -gt 0 ]; do
       case $1 in
         --package) package=$2 ;;
         --files) files=$2 ;;
-        --username) username=$2 ;;
+        --username) username=$2 && with_login=1 ;;
         --from-docker) from_docker=$2 ;;
       esac
       shift 2
       ;;
     --yes | -y) yes=1 && shift ;;
+    --with-login) with_login=1 && shift ;;
     --older) older=1 && shift ;;
     --ignore-missing) ignore_missing=1 && shift ;;
     --urls) only_urls=1 && shift ;;
@@ -321,6 +325,7 @@ if [ -L "$home/programs/current" ]; then
   fi
 fi
 if [ -L "$home/programs/current" ] && [ -n "$gfs" ]; then
+  [ -z "$with_login" ] || say "已经装过了，要不要登录照旧不变。要改成要登录，执行：\"$gfs\" login on"
   if [ -n "$from_docker" ]; then exec "$gfs" import "$from_docker" ${ignore_missing:+--ignore-missing}; fi
   if [ "$installed" = "$version" ]; then
     say "$home 里已经装好了，就是这一版。"
@@ -393,6 +398,15 @@ space=$((space + 102400))
 if [ -n "$from_docker" ]; then
   say ''
   say "装好之后，把 $from_docker 里的作品、图片、花费和密钥搬过来，再启动。那边只读，不会改动。图片和视频要另外占地方。"
+  say '打开网页照旧要登录，用原来的用户名和密码。'
+else
+  say ''
+  if [ -n "$with_login" ]; then
+    say '打开网页要登录，最后请你设用户名和密码。'
+  else
+    say '打开网页不用登录：这台电脑上能运行程序的人和 agent，都能用它、都能批准花钱。'
+    say '几个人共用的电脑，请选要登录：按 n 停下，加上 --with-login 再执行一次。'
+  fi
 fi
 say ''
 say "一共下载 $(megabytes $download)，装好之后占 $(megabytes $((space * 1024)))。你的作品以后也放在这个目录里。"
@@ -470,6 +484,7 @@ if [ ! -e "$program" ]; then
 fi
 
 set -- setup
+[ -z "$with_login" ] || set -- "$@" --with-login
 [ -z "$username" ] || set -- "$@" --username "$username"
 if [ -n "$files" ]; then
   # 后面要换目录执行，所以写成完整的路径。

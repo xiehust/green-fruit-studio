@@ -16,6 +16,7 @@ import {
   IMAGE_PROVIDER_PORT,
   IMAGES,
   MAIN,
+  OPEN,
   PICKING,
   SPLITTING_PROVIDER_PORT,
   STUDIOS,
@@ -62,6 +63,7 @@ const envOf = ({ name, port }: Studio): NodeJS.ProcessEnv & { MEDIA_DIR: string 
     ? { E2E_BEDROCK: `http://127.0.0.1:${IMAGE_PROVIDER_PORT}` }
     : {}),
   ...(name === AGENT.name ? { AGENT_SOCKET } : {}),
+  ...(name === OPEN.name ? { SIGN_IN: 'none' } : {}),
 });
 type Env = ReturnType<typeof envOf>;
 

@@ -10,6 +10,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import type { About, Work } from '@green-fruit/shared';
 import { homeAt } from '../../apps/cli/src/home.ts';
+import { readLocal } from '../../apps/cli/src/local-web.ts';
 import { readSettings } from '../../apps/cli/src/settings.ts';
 import { readState } from '../../apps/cli/src/state.ts';
 import { currentPlatform } from '../../apps/cli/src/tools.ts';
@@ -208,6 +209,18 @@ await step('网页只有这台电脑自己能打开', async () => {
     assert.equal(await canConnect(address, port), false, '从别的地址也打得开');
   }
   return [`另外 ${others.length} 个地址都连不上`];
+});
+
+await step('改成不用登录，再改回要登录', async () => {
+  const { port = 0 } = readSettings(home);
+  const works = async (host?: string) => (await readLocal(port, '/api/works', 10_000, host)).status;
+  assert.equal(await works(), 401);
+  const off = await gfs('login', 'off', '--yes');
+  assert.equal(await works(), 200);
+  assert.equal(await works(`evil.example:${port}`), 403, '别人的域名也读得到');
+  const on = await gfs('login', 'on');
+  assert.equal(await works(), 401);
+  return [...off.split('\n'), ...on.split('\n')];
 });
 
 await step('接上 Claude Code', () => tryClient('claude'));

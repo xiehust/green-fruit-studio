@@ -119,7 +119,9 @@ async function startStudio(home: Home, door: AgentDoor): Promise<ToolResult> {
       true,
     );
   }
+  const { needsSignIn } = await import('./settings.ts');
+  const open = needsSignIn(home) ? '打开、登录' : '打开';
   return say(
-    `${output.trim()}\n\n把上面的网址原样告诉主人，请他打开、登录，放在旁边看着。你不要打开网页，也不要替他登录。下一步用 studio_status。`,
+    `${output.trim()}\n\n把上面的网址原样告诉主人，请他${open}，放在旁边看着。你不要打开网页，也不要自己调用网页的接口。下一步用 studio_status。`,
   );
 }

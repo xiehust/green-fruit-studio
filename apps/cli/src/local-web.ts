@@ -12,6 +12,8 @@ export function readLocal(
   port: number,
   path: string,
   timeoutMs = 5000,
+  /** 假装是用这个域名打开的。 */
+  host?: string,
 ): Promise<{ status: number; text: string }> {
   const { promise, resolve, reject } = Promise.withResolvers<{ status: number; text: string }>();
   request(
@@ -20,6 +22,7 @@ export function readLocal(
       port,
       path,
       agent: direct,
+      ...(host === undefined ? {} : { headers: { host } }),
       signal: AbortSignal.timeout(timeoutMs),
     },
     (response) => {

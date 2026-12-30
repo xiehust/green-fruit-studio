@@ -1,5 +1,4 @@
 import { PassThrough } from 'node:stream';
-import type { Database } from '@green-fruit/db';
 import {
   CHANGES_BEAT_MS,
   type Change,
@@ -8,9 +7,8 @@ import {
   viewingInputSchema,
 } from '@green-fruit/shared';
 import type { FastifyInstance } from 'fastify';
-import type { Kysely } from 'kysely';
 import { z } from 'zod';
-import { currentUser, readSignedIn } from '../access.ts';
+import { type Access, currentUser } from '../access.ts';
 import type { ChangeFeed, TimedChange } from '../change-feed.ts';
 import { onClosed } from '../on-closed.ts';
 import type { ViewingRecord } from '../viewing.ts';
@@ -39,7 +37,11 @@ function canSee({ role }: CurrentUser, { kind }: Change): boolean {
 /** 哪里变了就告诉打开着的网页，以及网页告诉这里主人在看哪里。 */
 export function changeRoutes(
   app: FastifyInstance,
-  { db, feed, viewing }: { db: Kysely<Database>; feed: ChangeFeed; viewing: ViewingRecord },
+  {
+    readSignedIn,
+    feed,
+    viewing,
+  }: Pick<Access, 'readSignedIn'> & { feed: ChangeFeed; viewing: ViewingRecord },
 ) {
   const streams = new Set<Stream>();
 
@@ -68,7 +70,7 @@ export function changeRoutes(
     ]);
     let signedIn: Map<string, CurrentUser>;
     try {
-      signedIn = await readSignedIn(db, [...sessionIds]);
+      signedIn = await readSignedIn([...sessionIds]);
     } catch (error) {
       app.log.warn({ err: error }, '查不了登录是不是还有效，先断开网页的连接');
       for (const stream of checked) drop(stream);
@@ -120,7 +122,7 @@ export function changeRoutes(
     const { ago } = querySchema.parse(request.query);
     const stream: Stream = {
       body: new PassThrough(),
-      sessionId: request.session.sessionId,
+      sessionId: request.sessionId,
       user: currentUser(request),
     };
     streams.add(stream);
@@ -148,7 +150,7 @@ export function changeRoutes(
   app.post('/api/viewing', async (request, reply) => {
     const { windowId, place } = viewingInputSchema.parse(request.body);
     const { id } = currentUser(request);
-    viewing.report({ id, sessionId: request.session.sessionId }, windowId, place);
+    viewing.report({ id, sessionId: request.sessionId }, windowId, place);
     return reply.code(204).send();
   });
 }
