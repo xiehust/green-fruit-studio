@@ -382,7 +382,7 @@ test('删掉造型之后，任务和花费都留着', async () => {
   expect((await me.send('DELETE', me.urlOf(look))).statusCode).toBe(204);
   const { jobs } = (await me.send('GET', `/api/works/${work.id}/jobs`)).json();
   expect(jobs).toMatchObject([
-    { kind: 'image', text: '阿栀 · 校服 · 三视图', reference: null, costCents: 18 },
+    { kind: 'image', text: '阿栀 · 校服 · 三视图', reference: null, costCents: 22 },
   ]);
 });
 
@@ -418,7 +418,7 @@ test('两个图片用途各选各的；对不上、停用、用着的都说明',
     ['location_image', null],
   ]);
   expect(imageModels).toMatchObject([
-    { protocol: 'minimax', region: '国内站', cents: { look_image: 18, location_image: 18 } },
+    { protocol: 'minimax', region: '国内站', cents: { look_image: 22, location_image: 20 } },
   ]);
   const { work, images } = await newLook();
   expect((await images.read()).model.simulated).toBe(false);

@@ -93,7 +93,7 @@ test('没有选图片模型时用模拟的：不联网，出一套三视图，�
     placed: [],
   });
   expect(budget.spending).toEqual({
-    simulated: { reservedCents: 0, settledCents: 36 },
+    simulated: { reservedCents: 0, settledCents: 44 },
     real: { reservedCents: 0, settledCents: 0 },
   });
   expect(minimax.drawn).toHaveLength(0);
@@ -126,13 +126,13 @@ test('断开之后不知道有没有扣费：标为状态不明，占着预算�
   start();
   const { images } = await newLook();
   const job = await wait(ofKind(await images.generate(), 'image')[0], 'unknown');
-  expect(job).toMatchObject({ costCents: 18, costState: 'reserved' });
+  expect(job).toMatchObject({ costCents: 22, costState: 'reserved' });
   await new Promise((resolve) => setTimeout(resolve, 300));
   expect(minimax.drawn).toHaveLength(1);
   const resolved = await me.post<Job>(`/api/jobs/${job.id}/resolve`, { action: 'charged' });
-  expect(resolved).toMatchObject({ status: 'failed', costState: 'settled', costCents: 18 });
+  expect(resolved).toMatchObject({ status: 'failed', costState: 'settled', costCents: 22 });
   const { budget } = await images.read();
-  expect(budget.spending.real).toEqual({ reservedCents: 0, settledCents: 18 });
+  expect(budget.spending.real).toEqual({ reservedCents: 0, settledCents: 22 });
   const wrong = await me.send('POST', `/api/jobs/${job.id}/resolve`, {
     body: { action: 'provider_id', providerJobId: 'x' },
   });
@@ -201,7 +201,7 @@ test('收到的图坏了：内容留着，试几次还不行就等人，可以�
   const job = await wait(ofKind(await images.generate(), 'image')[0], 'download_failed');
   expect(job).toMatchObject({ costState: 'settled', received: null, canDownloadAgain: true });
   const ended = await me.post<Job>(`/api/jobs/${job.id}/received`, { action: 'give_up' });
-  expect(ended).toMatchObject({ status: 'failed', costCents: 18 });
+  expect(ended).toMatchObject({ status: 'failed', costCents: 22 });
   expect(minimax.drawn).toHaveLength(1);
 });
 
@@ -237,7 +237,7 @@ test('恢复备份之后：还没有交上去的真实任务都不自动再交�
   await wait(simulated, 'succeeded');
   const problem = expect.stringContaining(`恢复了 ${takenAt} 的备份`);
   expect(await me.readJob(image?.id ?? '')).toMatchObject({
-    ...{ status: 'unknown', costState: 'reserved', costCents: 18, problem },
+    ...{ status: 'unknown', costState: 'reserved', costCents: 22, problem },
   });
   const now = await me.readJob(breakdown?.id ?? '');
   expect(now).toMatchObject({ status: 'failed', costState: 'settled', problem });

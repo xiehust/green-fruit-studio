@@ -378,7 +378,7 @@ test('用 MiniMax 换造型出图：批准页列出会发出去的定稿图，�
   const said = await agent.use('generate', { images: [{ lookId: look.id }], ...WORDS });
   const { items, id } = await read(said.data.approvalId);
   expect(items[0]).toMatchObject({
-    cents: 28,
+    cents: 32,
     how: '三视图 · 1 张 · 参考图 2 张',
     warnings: [expect.stringContaining('会随请求发给 MiniMax（国内站）')],
   });

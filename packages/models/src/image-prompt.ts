@@ -27,7 +27,9 @@ export const isSameBasis = (one: ImagePromptBasis, other: ImagePromptBasis) =>
 
 const VIEWS = '左边是正面全身，中间是侧面全身，右边是脸部特写';
 const PAINTING: Record<StyleType, string> = {
-  anime: '二维动漫插画，赛璐璐上色，线条干净',
+  // 试出来的：只写“赛璐璐，线条干净”，会画成底图那种粗线稿。
+  anime:
+    '现代日本动画电影的精致画面：五官细腻有神，头发一缕一缕有柔和的高光，衣服有自然的褶皱和细腻的明暗，线条细而有轻重变化。图1 是粗糙的草图，不要照它的画法',
   realistic: '真人写实照片，皮肤质感自然，人体比例真实，光线柔和',
 };
 const PLACE_PAINTING: Record<StyleType, string> = {
@@ -41,18 +43,25 @@ const PLACE_LAYOUTS: Record<Exclude<ImageTarget, 'sheet'>, string> = {
   other:
     '图1 是这个地方的全景。换一个角度画同一个地方：建筑、摆设、颜色和光线都和图1 一样，画面里没有人',
 };
+const OWN_STYLE_FIRST = '画风以上面写的“画风”为准，它没有写到的才照这样画：';
 const SHEET_FINISH = '三格里是同一个人、同一套衣服，背景是纯浅灰色';
 const SHEET_AVOID = '多出来的人、背面、文字、水印、标志';
 const PLACE_AVOID = '人、文字、水印、标志、虚化的背景';
 
-/** 一种要画的图默认的写法。 */
-export function recipeOf(target: ImageTarget, style: StyleType) {
+/** 一种要画的图默认的写法。style 是作品的画风，主人自己写了的比默认的重要。 */
+export function recipeOf(
+  target: ImageTarget,
+  { type: style, description }: ImagePromptBasis['style'],
+) {
   const isSheet = target === 'sheet';
+  // 默认的动漫画法写得很具体，可能和主人写的画风冲突，所以写明先听谁的。
+  const isSecond = style === 'anime' && description.trim() !== '';
+  const painting = `${isSecond ? OWN_STYLE_FIRST : ''}${PAINTING[style]}`;
   const layoutFor = (figure: Figure) => (isSheet ? SHEET_LAYOUT(figure) : PLACE_LAYOUTS[target]);
   return {
     operation: isSheet ? ('sheet' as const) : ('place' as const),
     layouts: { woman: layoutFor('woman'), man: layoutFor('man'), child: layoutFor('child') },
-    finish: isSheet ? `${PAINTING[style]}。${SHEET_FINISH}` : PLACE_PAINTING[style],
+    finish: isSheet ? `${painting}。${SHEET_FINISH}` : PLACE_PAINTING[style],
     avoid: isSheet ? SHEET_AVOID : PLACE_AVOID,
   };
 }

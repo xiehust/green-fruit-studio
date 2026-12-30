@@ -401,7 +401,7 @@ function ImageModels({ provider, settings }: { provider: Provider; settings: Mod
     );
   return (
     <section className="models-part" aria-label={`${provider.name} 的图片模型`}>
-      <PanelHeader heading="h4" title="图片模型" note="单价来自官方价目，不用自己填" />
+      <PanelHeader heading="h4" title="图片模型" note="价格是估的，结算按实际用量" />
       <table className="table models-table">
         <thead>
           <tr>
