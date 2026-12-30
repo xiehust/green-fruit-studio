@@ -1,4 +1,5 @@
 import { type FinalMusic, levelAt, mediaUrl } from '@green-fruit/shared';
+import { startAt } from './sounds.ts';
 
 /** 一次下载这么长。整段放进内存的话，10 分钟的音乐要 200 多 MB。 */
 const CHUNK_MS = 5000;
@@ -134,12 +135,12 @@ export class MusicTrack {
       const startMs = index * CHUNK_MS - music.fromMs;
       const fromMs = Math.max(nowMs, startMs, 0);
       const lengthMs = Math.min(startMs + buffer.duration * 1000, music.endMs) - fromMs;
-      if (lengthMs <= 0) continue;
+      const { at, lateMs } = startAt(this.#context, atContext(fromMs));
+      if (lengthMs <= lateMs) continue;
       const source = this.#context.createBufferSource();
       source.buffer = buffer;
       source.connect(this.#gain);
-      const at = Math.max(this.#context.currentTime, atContext(fromMs));
-      source.start(at, (fromMs - startMs) / 1000, lengthMs / 1000);
+      source.start(at, (fromMs - startMs + lateMs) / 1000, (lengthMs - lateMs) / 1000);
       this.#scheduled.set(index, source);
     }
   }

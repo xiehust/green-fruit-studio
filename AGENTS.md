@@ -205,6 +205,6 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - `install.sh` 只用 POSIX 的写法，Mac 和 Linux 自带的命令都要认。变量后面紧接着中文时写成 `${name}`：Mac 自带的 `sh` 会把中文当成名字的一部分。
   - 改到安装和 `gfs` 的，看 GitHub 上“Mac”那一项：它在真的 Mac 上用一遍（`packaging/check`）。主人会用到的新命令，在那里也加一步。
   - 发布见 [docs/releasing.md](docs/releasing.md)。能写仓库的权限只在 `release.yml` 的 `draft` 里，那一步不取代码、不装依赖，也不执行打好的包。`latest.json` 旧的程序也要读，只能加可选的内容；安装和更新的那一条命令写在好几处，`plugin.test.ts` 会检查一样不一样。
-- 测试写行为，用真实 PostgreSQL，不用内存替代品，也不模拟数据库。平常用 Docker 里的；`npm run test:bundled` 换成安装包自带的，两种都要通过，所以测试里连数据库用 `postgresEnv` 和 `addressOf`，不能假定有端口。
+- 测试写行为，用真实 PostgreSQL，不用内存替代品，也不模拟数据库。查两边同时发生时，用 `test/support/overlap.ts` 的 `slowly` 和 `overlap`，它等到一边真的被另一边挡住，不要靠等多少毫秒。平常用 Docker 里的；`npm run test:bundled` 换成安装包自带的，两种都要通过，所以测试里连数据库用 `postgresEnv` 和 `addressOf`，不能假定有端口。
 - 依赖写固定版本，提交 `package-lock.json`。
 - 不查看、不复制 moyin-creator 的代码和提示词（[ADR 0001](docs/adr/0001-independent-implementation.md)）。
