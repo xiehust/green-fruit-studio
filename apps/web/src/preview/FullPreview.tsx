@@ -1,4 +1,5 @@
 import { Dialog } from '@base-ui/react/dialog';
+import type { FinalPlan } from '@green-fruit/shared';
 import {
   createContext,
   type KeyboardEvent,
@@ -19,6 +20,8 @@ interface FullRequest {
   episodeId: string;
   /** 从整集里的哪个时间开始放。 */
   startMs: number;
+  /** 从成片页打开的，照成片的计划放。 */
+  plan?: FinalPlan | undefined;
 }
 /** 页面里的窄条或抽屉。 */
 interface PagePreview {
@@ -115,6 +118,7 @@ export function FullPreviewProvider({ children }: { children: ReactNode }) {
                   episodeId={request.episodeId}
                   currentShotId={null}
                   startMs={request.startMs}
+                  plan={request.plan}
                   onShotChange={() => {}}
                   onPosition={(place) => {
                     seen.current = place;

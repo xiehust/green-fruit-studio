@@ -528,7 +528,7 @@ test('怎么换选项，各段的指纹都不变；别处的改动会影响能�
 });
 
 /** 给一句台词上传录音。 */
-async function record({ id }: Shot, index: number) {
+async function record({ id }: Shot, index: number, seconds?: number) {
   const line = (await me.shotJobs(id)).lines[index];
   if (!line) throw new Error('没有台词');
   const query = new URLSearchParams({
@@ -536,7 +536,7 @@ async function record({ id }: Shot, index: number) {
     fingerprint: line.fingerprint,
   });
   const response = await me.send('POST', `/api/lines/${line.lineId}/recordings?${query}`, {
-    body: await makeRecording(),
+    body: await makeRecording({ seconds }),
     headers: { 'content-type': 'application/octet-stream' },
   });
   expect(response.statusCode, response.body).toBe(204);
@@ -575,6 +575,24 @@ test('自己部署的：真录音和提示音混在一段时，单个和补齐�
     unrecorded: [],
     request: { materials: expect.arrayContaining([expect.objectContaining({ locked: true })]) },
   });
+  expect(await warningsOf()).toEqual([]);
+});
+
+test('录音推迟之后装不下的，补齐里也提醒改成几秒；改长了就不提', async () => {
+  await me.post('/api/providers', {
+    ...{ requestId: crypto.randomUUID(), name: '我的机器', protocol: 'self_hosted_magi' },
+    ...{ auth: 'none', baseUrl: 'http://127.0.0.1:9' },
+  });
+  const { shots, scope } = await newScene([['末班车，还有七分钟。']]);
+  const [shot] = shots as [Shot];
+  await pickModel(shot, 'self-hosted-magi-2');
+  // 0.3 + 4.4 + 0.2 秒，5 秒的镜头正好装得下，推迟 1 秒左右就不行。
+  await record(shot, 0, 4.4);
+  const warningsOf = async () => (await readQuote(scope)).items[0]?.warnings;
+  expect(await warningsOf()).toEqual([
+    { text: expect.stringMatching(/晚 1 秒左右才开口.*建议把时长改成 6/), speechShotId: null },
+  ]);
+  await me.saveShot(await me.readShot(shot.id), { durationMs: 6000 });
   expect(await warningsOf()).toEqual([]);
 });
 

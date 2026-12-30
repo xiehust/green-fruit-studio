@@ -1,0 +1,6 @@
+Noto Sans SC Bold（https://github.com/notofonts/noto-cjk，Sans/SubsetOTF/SC/NotoSansSC-Bold.otf，
+2026-12-29 下载，SHA-256 c6cb5a93abaa9edc8ee7463b7ebb7f42d618d40e6ed2f7a5371c97b0b64767c0），
+Copyright 2014-2021 Adobe (http://www.adobe.com/)，SIL Open Font License 1.1，见同一目录的 LICENSE。
+
+原样放在 packages/media/assets/fonts/NotoSansSC-Bold.otf，用来画成片的字幕。这份许可证允许把字印在视频里。
+网页自己用的那一份拆成了一百多个小文件，服务器画字幕时读不了，所以另带一份完整的。

@@ -52,6 +52,15 @@ export async function cleanMedia(
         ),
       ),
     )
+    .where(({ not, exists, selectFrom }) =>
+      not(
+        exists(
+          selectFrom('musics as music')
+            .select('music.media_id')
+            .whereRef('music.media_id', '=', 'media.id'),
+        ),
+      ),
+    )
     // 从视频里取出来的声音，预演和成片要放。
     .where(({ not, exists, selectFrom }) =>
       not(

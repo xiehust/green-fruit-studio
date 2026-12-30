@@ -15,6 +15,8 @@ export const CHANGE_KINDS = [
   'choices',
   /** 剧本、拆分稿和换剧本。 */
   'scripts',
+  /** 成片的裁切、字幕和音乐。 */
+  'final',
   /** 首页收起的提醒。 */
   'reminders',
   'models',

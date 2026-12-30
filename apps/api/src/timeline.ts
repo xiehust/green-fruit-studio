@@ -2,6 +2,7 @@ import type { Database } from '@green-fruit/db';
 import type { VideoInput } from '@green-fruit/models';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import {
+  applyCuts,
   cutOf,
   type EpisodeTimeline,
   EXTRA_SOUND_MS,
@@ -20,18 +21,25 @@ import { type Kysely, sql } from 'kysely';
 import { anyOf } from './any-of.ts';
 import { readConsistently } from './consistent-read.ts';
 import { ApiError } from './errors.ts';
+import { readFinalCut } from './final-cuts.ts';
 import { readEpisodeProgressIn } from './progress.ts';
 import { readSegments, type SegmentContent } from './segments.ts';
 import { pickCandidates } from './stages.ts';
 
-/** 整集预演要的全部内容：每个镜头用什么画面，每句台词的声音和时间。查询次数不随镜头增加。 */
+/** 整集预演要的全部内容：每个镜头用什么画面，每句台词的声音和时间，照成片里裁过的来。查询次数不随镜头增加。 */
 export const readEpisodeTimeline = (
   db: Kysely<Database>,
   runtime: ModelRuntime,
   episodeId: string,
-) => readConsistently(db, (snapshot) => readTimelineIn(snapshot, runtime, episodeId));
+) =>
+  readConsistently(db, async (snapshot) => {
+    const timeline = await readTimelineIn(snapshot, runtime, episodeId);
+    const { shots } = await readFinalCut(snapshot, episodeId);
+    return applyCuts(timeline, shots);
+  });
 
-async function readTimelineIn(
+/** 没有裁过的。 */
+export async function readTimelineIn(
   db: Kysely<Database>,
   runtime: ModelRuntime,
   episodeId: string,
@@ -251,8 +259,10 @@ function pictureOf(
   const cut = video && cutOf(video, shotId, lengthMs);
   if (cut) {
     const { jobId, mediaId, selected, simulated, expired } = video;
-    const soundId = isHeard ? video.soundId : null;
-    return { kind: 'video', jobId, mediaId, selected, simulated, expired, soundId, ...cut };
+    const { soundId: ownSoundId } = video;
+    const soundId = isHeard ? ownSoundId : null;
+    const source = { jobId, mediaId, selected, simulated, expired, soundId, ownSoundId };
+    return { kind: 'video', ...source, ...cut };
   }
   const { images, name } = snapshot.location;
   const image = images.find(({ purpose }) => purpose === 'wide') ?? images[0];
