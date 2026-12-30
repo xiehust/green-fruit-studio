@@ -7,12 +7,17 @@ import { defineConfig, type Plugin } from 'vite';
 
 const FONTS = ['inter', 'noto-sans-sc'];
 
-/** 字体随界面一起发出去，许可要求附上原文。 */
-function fontLicenses(): Plugin {
+/** studio 自己的许可证，“关于”里要能打开；字体随界面一起发出去，它们的许可要求附上原文。 */
+function licenses(): Plugin {
   return {
-    name: 'font-licenses',
+    name: 'licenses',
     apply: 'build',
     async generateBundle() {
+      this.emitFile({
+        type: 'asset',
+        fileName: 'licenses/studio.txt',
+        source: await readFile(new URL('../../LICENSE', import.meta.url)),
+      });
       for (const font of FONTS) {
         const file = new URL(import.meta.resolve(`@fontsource-variable/${font}/LICENSE`));
         this.emitFile({
@@ -53,11 +58,11 @@ function precompress(): Plugin {
 }
 
 export default defineConfig({
-  plugins: [react(), fontLicenses(), precompress()],
+  plugins: [react(), licenses(), precompress()],
   build: {
     // 小文件也不写进样式里：内容安全策略不允许 data: 形式的字体，最小的几个字体分片会加载不出来。
     assetsInlineLimit: 0,
-    license: { fileName: 'licenses/scripts.md' },
+    license: { fileName: 'licenses/scripts.txt' },
     // 第三方库很少变，单独成一个文件，改了界面之后浏览器里缓存的它仍然能用。
     rolldownOptions: {
       output: { codeSplitting: { groups: [{ name: 'vendor', test: /node_modules/ }] } },

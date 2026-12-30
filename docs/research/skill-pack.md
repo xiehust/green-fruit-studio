@@ -310,13 +310,14 @@ plugins/green-fruit/skills/green-fruit-studio/SKILL.md
 | PostgreSQL                  | PostgreSQL 许可证                                              | 写明来源         | 附版权声明。zonky 的包里**没有**，要自己补，连同 OpenSSL、ICU、libxml2 等                                                             |
 | Node                        | MIT，另含很多第三方                                            | 写明来源         | 附它自带的 `LICENSE`                                                                                                                  |
 | 运行依赖，138 个包          | MIT 87，Apache 2.0 30，ISC 8，BlueOak 6，BSD 4，LGPL 1，其他 2 | —                | 附每个包的许可证，Apache 的还要保留 `NOTICE`。有 10 个包里没有原文，要手工补                                                          |
-| 界面里的依赖                | 主要是 MIT 和 ISC                                              | —                | 构建时已经写进 `licenses/scripts.md`                                                                                                  |
+| 界面里的依赖                | 主要是 MIT 和 ISC                                              | —                | 构建时已经写进 `licenses/scripts.txt`                                                                                                 |
 | Inter、Noto Sans SC         | OFL 1.1                                                        | —                | 已经带了许可证全文，不能单独卖字体                                                                                                    |
 | 示例插画                    | 自己画的                                                       | —                | 没有要求                                                                                                                              |
 
 - 我们的程序是另起一个进程调用 FFmpeg，没有链接它，通常不会因此变成 GPL。
 - **studio 自己还没有写许可证。** 没有写就是保留全部权利，朋友在法律上连使用都没有写明。发布前请主人决定，至少写一句“可以自己使用，不能再分发”。
-- 建议在发布包里放一份 `THIRD_PARTY_LICENSES`，由脚本生成，在网页的“关于”里能打开。
+- 发布包里有一份 `THIRD_PARTY_LICENSES`，由 `packaging/licenses.ts` 生成，网页的“关于”里能打开。没有原文的 10 个包、libvips 里的 28 个库、PostgreSQL 带着的库，原文都从各自的源码里找来，放在 `packaging/licenses`；多了没有找过的，打包会停下。
+- 还没有逐个列出的：librsvg 里编进去的 Rust 库，只写明名单在它的 `Cargo.lock`。
 
 ### 7. 安全
 
