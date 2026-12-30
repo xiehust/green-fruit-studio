@@ -1,7 +1,7 @@
 # 在 AWS 上部署 MiniMax H3（视频）和 H3-Image（图片）
 
 用到时开一台 2 卡 RTX PRO 6000（`g7e.12xlarge`，Spot），用完就停。模型和运行镜像放在私有 S3 里，再次开机不用重新下载。
-2026-12-30 在 ca-central-1 实际跑通，下面的数字都来自那一次。脚本整理好以后又从头开过一次机，下面这些都试过：
+2026-12-30 在 ca-central-1 实际跑通，下面的数字都来自那一次。脚本整理好以后又从头开过一次机，试到什么程度如下：
 
 - 试过：`setup.sh`（包括重复运行）、`up.sh --dry-run`（只检查权限和参数，不开机）、`up.sh`、从 S3 取模型和镜像、`status.sh`、`tunnel.sh`、`mode.sh final`、`down.sh`。
 - 从 `final` 切回 `draft`：在机器上直接运行 `serve.sh draft` 试过，两个服务都正常；没有通过 `./mode.sh draft` 这个命令试。
