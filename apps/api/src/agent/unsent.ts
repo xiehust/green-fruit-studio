@@ -48,8 +48,14 @@ export async function cancelUnsent(
   // 图片一个一个来：太忙被拒绝过的可能已经扣费，取消之后仍要占着；提示词等它的图都取消了才跟着取消。
   const images = rows.filter((row) => !isShot(row));
   images.sort((a, b) => Number(a.kind === 'image_prompt') - Number(b.kind === 'image_prompt'));
-  const { submitting } = await transitions.cancelMany(db, shots, userId);
-  for (const { id } of images) await transitions.cancelQueued(db, id, userId);
+  await transitions.cancelMany(db, shots, userId);
+  for (const { id } of images) {
+    const isDone =
+      (await transitions.cancelQueued(db, id, userId)) ||
+      (await transitions.cancelSendingImage(db, id, userId));
+    // 两步中间刚好没有交成、又回到了排队。
+    if (!isDone) await transitions.cancelQueued(db, id, userId);
+  }
 
   const now = await db
     .selectFrom('jobs')
@@ -60,17 +66,13 @@ export async function cancelUnsent(
   const unknown = now.filter(({ status }) => status === 'unknown').length;
   const cancelled = now.filter(({ status }) => status === 'cancelled').length;
   // 记下要取消的单独说，其余的都已经交出去了。
-  const asked = Math.min(
-    submitting,
-    now.filter((row) => row.status === 'submitting' && row.cancel_requested_at !== null).length,
-  );
+  const isAsked = ({ status, cancel_requested_at }: (typeof now)[number]) =>
+    status === 'submitting' && cancel_requested_at !== null;
   const submitted = now.filter(
-    ({ status, cancel_requested_at }) =>
-      !['failed', 'unknown', 'cancelled'].includes(status) &&
-      !(status === 'submitting' && cancel_requested_at !== null),
+    (row) => !['failed', 'unknown', 'cancelled'].includes(row.status) && !isAsked(row),
   );
   return {
-    ...{ cancelled, submitting: asked, unknown, ended },
+    ...{ cancelled, submitting: now.filter(isAsked).length, unknown, ended },
     submitted: submitted.length,
     submittedCents: submitted.reduce((sum, row) => sum + row.cost_cents, 0),
   };
