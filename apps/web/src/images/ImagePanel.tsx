@@ -155,8 +155,9 @@ function Loaded({
   const removed = references.filter(({ mediaId }) => without.includes(mediaId));
   /** 每张多少分。照着一张改时只带那一张。 */
   const centsOf = (revising: boolean) =>
-    (quote?.cents ?? 0) -
-    (quote?.referenceCents ?? 0) * (revising && isDirect ? references.length : removed.length);
+    revising
+      ? (quote?.reviseCents ?? 0)
+      : (quote?.cents ?? 0) - (quote?.referenceCents ?? 0) * removed.length;
   // 正在提交、正在整理时按钮本来就停用，这时的价格不算人看过的。
   const isQuoted = quotedSaves === saves && !busy && !isWriting;
   /** 这样出图要花多少，要不要先整理英文，为什么现在不能。 */
@@ -167,6 +168,8 @@ function Loaded({
       revising: revising && !isDirect,
       current: ready !== null,
     });
+    // 去掉参考图是人自己改的，不算单价变了。
+    const each = (revising ? quote?.reviseCents : quote?.cents) ?? 0;
     const imageCents = centsOf(revising) * Number(count);
     const writingCents = isToWrite ? (writer?.cents ?? 0) : 0;
     const isUnsaved = manual === null && unsaved && !revising;
@@ -182,7 +185,7 @@ function Loaded({
           : '还没有选语言模型，不能自动整理成英文'
         : null);
     return {
-      ...{ isToWrite, imageCents, writingCents, obstacle },
+      ...{ each, isToWrite, imageCents, writingCents, obstacle },
       cents: imageCents + writingCents,
       disabled: obstacle !== null || blocked || busy || !isQuoted || budget.limitCents === null,
     };
@@ -208,7 +211,7 @@ function Loaded({
         without,
       ]),
       facts: {
-        ...modelFacts(latest, target, quote?.cents ?? 0),
+        ...modelFacts(latest, target, plan.each),
         ...(references.length > 0 && {
           [`references ${target}`]: {
             name: '带上的参考图',
@@ -241,7 +244,7 @@ function Loaded({
       cents,
       what: '出图',
       notes: !isToWrite
-        ? [model.uploadNote].filter((text) => text !== null)
+        ? []
         : [
             writer?.cents == null
               ? '整理提示词的语言模型没有填单价，它的花费另算。'

@@ -1,10 +1,13 @@
 import { readFile } from 'node:fs/promises';
 import { imageInputOf, transitions } from '@green-fruit/jobs';
+import { fitImage } from '@green-fruit/media';
 import {
   BASE_IMAGE_FIT,
   BusyError,
+  EDIT_FIT,
   type ImageInput,
   type ImageVendor,
+  imageAssetPath,
   NeedsTopUpError,
   NoImageError,
   REFERENCE_FIT,
@@ -110,12 +113,18 @@ export async function resumeImage(context: Context, job: JobRow): Promise<void> 
 async function readImages(
   context: Context,
   job: JobRow,
-  { base, references = [] }: ImageInput,
+  { base, references = [], operation, size }: ImageInput,
 ): Promise<Uint8Array[]> {
-  const images = [
+  // 写明尺寸的按用量收费，送多大的图和报价要对得上。
+  const fit = !size
+    ? BASE_IMAGE_FIT
+    : operation === 'edit' || operation === 'recolor'
+      ? EDIT_FIT
+      : REFERENCE_FIT;
+  const images: Uint8Array[] = [
     'asset' in base
-      ? await readImageAsset(base.asset)
-      : await readMaterial(context, job, base.mediaId, 1, BASE_IMAGE_FIT),
+      ? ((await fitImage(imageAssetPath(base.asset), fit)) ?? (await readImageAsset(base.asset)))
+      : await readMaterial(context, job, base.mediaId, 1, fit),
   ];
   for (const { mediaId } of references) {
     images.push(await readMaterial(context, job, mediaId, images.length + 1, REFERENCE_FIT));

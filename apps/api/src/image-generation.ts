@@ -26,6 +26,7 @@ import {
   isSameBasis,
   mergeAvoid,
   type NameEntry,
+  REFERENCE_MAX_RATIO,
   readImagePrompt,
   recipeOf,
   restBeyond,
@@ -284,6 +285,7 @@ export async function findPeople(
     .innerJoin('approved_reference_images as image', 'image.approved_id', 'approved.id')
     .innerJoin('media_files as media', 'media.id', 'image.media_id')
     .select(['approved.id', 'looks.name', 'image.purpose', 'image.media_id'])
+    .select(['media.width', 'media.height'])
     .where('looks.character_id', '=', reference.character.id)
     .where('looks.id', '<>', reference.id)
     .where('looks.disabled_at', 'is', null)
@@ -298,7 +300,7 @@ export async function findPeople(
   const [latest] = rows;
   return (['face', 'front'] as const).flatMap((purpose) => {
     const found = rows.find((row) => row.id === latest?.id && row.purpose === purpose);
-    return found
+    return found && !isTooNarrow(found, REFERENCE_MAX_RATIO)
       ? [
           {
             mediaId: found.media_id,
@@ -320,8 +322,10 @@ const simulatedJobOf = (db: Kysely<Database>, mediaId: Expression<unknown>) =>
     .where(sql<boolean>`made.media_id = ${mediaId}`);
 const isSimulated = async (db: Kysely<Database>, mediaId: string) =>
   (await simulatedJobOf(db, sql`${mediaId}::uuid`).executeTakeFirst()) !== undefined;
-const isTooNarrow = ({ width, height }: { width: number | null; height: number | null }) =>
-  Math.max(width ?? 0, height ?? 0) > Math.min(width ?? 1, height ?? 1) * BASE_IMAGE_MAX_RATIO;
+const isTooNarrow = (
+  { width, height }: { width: number | null; height: number | null },
+  maxRatio = BASE_IMAGE_MAX_RATIO,
+) => Math.max(width ?? 0, height ?? 0) > Math.min(width ?? 1, height ?? 1) * maxRatio;
 
 /** 一种要画的图现在的报价，以及提交时要用的内容。整理提示词的钱和依据也写进指纹，因为是一起提交的。 */
 export async function quoteTarget(
@@ -345,6 +349,8 @@ export async function quoteTarget(
       : null);
   const { model, provider } = context.chosen;
   const cents = (endpoint?.cents ?? 0) + (model.referenceCents ?? 0) * references.length;
+  // 不能直接在图上改的，是照着那一张的提示词重新画。
+  const edit = endpointOf(context, 'edit');
   return {
     recipe,
     endpoint,
@@ -353,10 +359,14 @@ export async function quoteTarget(
     based: based && 'base' in based ? based : null,
     problem,
     cents,
+    edit,
+    reviseCents: (edit ?? endpoint)?.cents ?? 0,
     fingerprint: fingerprintOf([
       ...[target, endpoint?.model, model.simulated, provider?.id, cents, based],
       // 直接用中文的，描述改过就是另一份。
-      ...(context.isDirect ? [endpoint?.label, basis, references, model.referenceCents] : []),
+      ...(context.isDirect
+        ? [endpoint?.label, basis, references, model.referenceCents, edit?.cents]
+        : []),
       ...[context.seen, context.auto?.jobId, context.requested?.jobId],
       quoteWriter(context)?.fingerprint,
     ]),
@@ -511,9 +521,10 @@ export async function readImageGeneration(
   const targets = await Promise.all(
     TARGETS_OF[reference.kind].map(async (target) => {
       const quote = await quoteTarget(db, context, target);
-      const { recipe, based, problem, cents, fingerprint, references, referenceCents } = quote;
+      const { recipe, based, problem, fingerprint, references } = quote;
+      const { cents, reviseCents, referenceCents } = quote;
       return {
-        ...{ target, problem, cents, fingerprint },
+        ...{ target, problem, cents, reviseCents, fingerprint },
         layouts: recipe.layouts,
         finish: recipe.finish,
         basis: based?.basis ?? null,

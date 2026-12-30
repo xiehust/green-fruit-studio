@@ -245,6 +245,8 @@ export interface ImageTargetQuote {
   problem: string | null;
   /** 每张多少分，参考图全部带上的价格。 */
   cents: number;
+  /** 照着出好的一张改，每张多少分。 */
+  reviseCents: number;
   fingerprint: string;
   /** 默认排在最前面的。写法随底图画的是谁而不同；地点的三种都一样。 */
   layouts: Record<SheetChoice['figure'], string>;

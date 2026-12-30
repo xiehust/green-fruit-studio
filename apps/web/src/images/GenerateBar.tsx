@@ -33,6 +33,8 @@ import { countsOf, unitOf } from './words.ts';
 
 /** 这样出图要花多少，为什么现在不能。 */
 export interface Plan {
+  /** 每张多少分，参考图全部带上的，不算整理。 */
+  each: number;
   /** 要先把描述整理成英文。 */
   isToWrite: boolean;
   imageCents: number;
