@@ -14,6 +14,7 @@ import { checkVideoModel, type ModelRuntime } from '@green-fruit/models/sand-ai'
 import {
   ACTIVE_STATUSES,
   type BatchPlace,
+  isSoundPending,
   isTalking,
   type SoundItem,
   type SoundQuote,
@@ -26,6 +27,7 @@ import type { z } from 'zod';
 import { anyOf } from './any-of.ts';
 import { readScope } from './batches.ts';
 import { fingerprintOf } from './freshness.ts';
+import { draftVoices, readRespokenVideos } from './revoicing.ts';
 import { readSegments, type SegmentContent } from './segments.ts';
 import { pickCandidates } from './stages.ts';
 
@@ -78,6 +80,8 @@ async function readMade(
     .select('media.duration_ms')
     .select(sql<string[]>`jobs.input->'sounds'`.as('sounds'))
     .where('jobs.kind', '=', 'sound')
+    // 照标准音重说的也记着是哪个视频，见 revoicing.ts。
+    .where('jobs.speaker_id', 'is', null)
     .where('jobs.status', '<>', 'cancelled')
     .where(`jobs.${column}`, '=', anyOf(owners))
     .orderBy('jobs.created_at', 'desc')
@@ -141,7 +145,7 @@ export async function readBeds(
 }
 
 /** 用哪个模型做。现在只有原版 H3 能。 */
-const [MODEL] = VIDEO_MODELS.filter(({ sound }) => sound) as [
+export const [MODEL] = VIDEO_MODELS.filter(({ sound }) => sound) as [
   VideoModel & Required<Pick<VideoModel, 'sound'>>,
 ];
 
@@ -152,6 +156,8 @@ export interface PlannedSounds {
 
 type Draft = Omit<SoundItem, 'included' | 'mediaId' | 'jobId' | 'state'> & {
   made: Made[];
+  /** 放着重说的台词，里面已经有现场声。 */
+  isCovered?: boolean;
   /** 能做时要建的任务。 */
   job: NewJob | null;
 };
@@ -170,21 +176,35 @@ export async function planSounds(
   const access = await checkVideoModel(db, runtime, MODEL);
   const problem = 'problem' in access ? access.problem : null;
   const providerId = 'providerId' in access ? access.providerId : null;
+  const videoOf =
+    options.fields || options.voices ? await readSourceVideos(db, contents) : new Map();
   const drafts = [
-    ...(options.fields ? await draftFields(db, segments, contents, providerId) : []),
+    ...(options.fields ? await draftFields(db, segments, contents, { videoOf, providerId }) : []),
     ...(options.beds ? await draftBeds(db, segments, contents, providerId) : []),
   ];
+  const voices = options.voices
+    ? await draftVoices(db, segments, contents, { videoOf, whyNotRedo, providerId })
+    : [];
   const excluded = new Set(options.exclude);
-  const planned = drafts.map(({ made, job, ...item }) => {
+  const canMake = (item: Pick<SoundItem, 'id' | 'place'>) =>
+    problem === null && !item.place && !excluded.has(item.id);
+  const spoken = voices.map(({ item, toMake, toRemake }) => {
+    const isWanted = options.remake
+      ? !isSoundPending(item.state) && item.state !== 'checking'
+      : toMake.length > 0 && !isSoundPending(item.state) && item.state !== 'checking';
+    const own = isWanted && canMake(item) ? (options.remake ? toRemake : toMake) : [];
+    return { jobs: own, item: { ...item, included: own.length > 0 } satisfies SoundItem };
+  });
+  const added = drafts.map(({ made, job, isCovered = false, ...item }) => {
     const [latest] = made;
-    const state = stateOf(made, item);
+    const state = isCovered ? 'covered' : stateOf(made, item);
     const isUsed = state === 'done' || state === 'stale' || state === 'fallback';
     const isWanted =
       ['none', 'failed', 'talking', 'silent'].includes(state) || (options.remake && isUsed);
     const included =
       isWanted && job !== null && !item.problem && problem === null && !excluded.has(item.id);
     return {
-      job: included ? job : null,
+      jobs: included && job ? [job] : [],
       item: {
         ...item,
         state,
@@ -195,7 +215,8 @@ export async function planSounds(
       } satisfies SoundItem,
     };
   });
-  const jobs = planned.flatMap(({ job }) => job ?? []);
+  const planned = [...added, ...spoken];
+  const jobs = planned.flatMap((one) => one.jobs);
   const { waitNote, priceNote } = MODEL.modes[0];
   return {
     jobs: jobs.map(
@@ -209,7 +230,9 @@ export async function planSounds(
         jobs.length === 0
           ? null
           : fingerprintOf(
-              planned.flatMap(({ job, item }) => (job ? [[item.id, item.jobId, job.input]] : [])),
+              planned.flatMap(({ jobs: own, item }) =>
+                own.map(({ input }) => [item.id, item.jobId, input]),
+              ),
             ),
     },
   };
@@ -230,7 +253,7 @@ function stateOf(
   return latest.heard === 'talking' || latest.heard === 'silent' ? latest.heard : 'failed';
 }
 /** 交上去了还没有结果的现在怎么样。状态不明、没有下载成的也要先处理，不能再做一条。 */
-function pendingOf(
+export function pendingOf(
   row: Pick<Selectable<Database['jobs']>, 'status' | 'attempts' | 'overdue_at' | 'problem'> &
     Pick<Selectable<Database['jobs']>, 'provider_status' | 'stall'>,
 ): Made['pending'] {
@@ -253,26 +276,33 @@ function explain(state: SoundState, latest: Made | undefined): string | undefine
   return state === 'failed' || state === 'busy' || latest.pending ? latest.problem : undefined;
 }
 
-type ScopeSegments = Awaited<ReturnType<typeof readScope>>['segments'];
-interface Trouble {
+export type ScopeSegments = Awaited<ReturnType<typeof readScope>>['segments'];
+export interface Trouble {
   problem: string;
   place: BatchPlace;
 }
 
-/** 有台词的段，各能不能补。没有台词的不列：它拍的时候就有自己的声音。 */
-async function draftFields(
+/** 每一段现在该看的视频，重做声音要看的那几样。键是段的编号。 */
+export type SourceVideo = Awaited<ReturnType<typeof readVideos>>[number];
+async function readSourceVideos(
   db: Kysely<Database>,
-  segments: ScopeSegments,
   contents: ReadonlyMap<string, SegmentContent>,
-  providerId: string | null,
-): Promise<Draft[]> {
-  const own = segments.flatMap((segment) => {
-    const content = contents.get(segment.segmentId);
-    return content?.shots.some(({ lines }) => lines.length > 0) ? [{ segment, content }] : [];
-  });
+): Promise<Map<string, SourceVideo>> {
   const picked = await pickCandidates(db, contents);
-  const jobIds = own.flatMap(({ segment }) => picked.get(segment.segmentId)?.jobId ?? []);
-  const videos = await db
+  const videos = await readVideos(
+    db,
+    [...picked.values()].map(({ jobId }) => jobId),
+  );
+  const own = new Map(videos.map((video) => [video.id, video]));
+  return new Map(
+    [...picked].flatMap(([segmentId, { jobId }]) => {
+      const video = own.get(jobId);
+      return video ? [[segmentId, video] as const] : [];
+    }),
+  );
+}
+const readVideos = (db: Kysely<Database>, jobIds: readonly string[]) =>
+  db
     .selectFrom('jobs')
     .innerJoin('job_files as file', (join) =>
       join.onRef('file.job_id', '=', 'jobs.id').on('file.role', '=', 'result'),
@@ -283,10 +313,23 @@ async function draftFields(
     .select(sql<VideoInput['request']>`jobs.input->'request'`.as('request'))
     .where('jobs.id', '=', anyOf(jobIds))
     .execute();
-  const videoOf = new Map(videos.map((video) => [video.id, video]));
+
+/** 有台词的段，各能不能补。没有台词的不列：它拍的时候就有自己的声音。 */
+async function draftFields(
+  db: Kysely<Database>,
+  segments: ScopeSegments,
+  contents: ReadonlyMap<string, SegmentContent>,
+  { videoOf, providerId }: { videoOf: ReadonlyMap<string, SourceVideo>; providerId: string | null },
+): Promise<Draft[]> {
+  const own = segments.flatMap((segment) => {
+    const content = contents.get(segment.segmentId);
+    return content?.shots.some(({ lines }) => lines.length > 0) ? [{ segment, content }] : [];
+  });
+  const jobIds = own.flatMap(({ segment }) => videoOf.get(segment.segmentId)?.id ?? []);
   const made = await readMade(db, 'source_job_id', jobIds);
+  const respoken = await readRespokenVideos(db, jobIds);
   return own.map(({ segment, content }) => {
-    const video = videoOf.get(picked.get(segment.segmentId)?.jobId ?? '');
+    const video = videoOf.get(segment.segmentId);
     const { style, aspectRatio, shots } = content.snapshot;
     const sounds = shots.map(({ english }) => english?.sound.trim() ?? '');
     const trouble = whyNotField(video, shots, sounds);
@@ -298,6 +341,7 @@ async function draftFields(
       ...{ kind: 'field', id: segment.segmentId, name: '', shots: segment.shots, sounds },
       ...{ problem: trouble?.problem ?? '', place: trouble?.place ?? null },
       made: video ? (made.get(video.id) ?? []) : [],
+      isCovered: respoken.has(video?.id ?? ''),
       job:
         source && first && !trouble
           ? {
@@ -328,22 +372,28 @@ const isOfSameKind = (video: { model: string; simulated: boolean }) =>
 const isLocked = ({ request }: { request: VideoInput['request'] }) =>
   request.locked === true && !request.silent;
 
+/** 重做声音都要的：有拍好的视频，是这个模型拍的，锁着配音。 */
+function whyNotRedo(video: SourceVideo | undefined): Trouble | null {
+  const place: BatchPlace = { kind: 'shot', id: null };
+  if (!video) return { problem: '还没有视频，先拍好、选用', place };
+  if (!isOfSameKind(video)) {
+    const problem = `视频是用“${video.model_label}”拍的，只有自部署 H3 拍的能做`;
+    return { problem, place };
+  }
+  if (!isLocked(video)) {
+    return { problem: '拍的时候没有用配音，分不清哪里在说话。配好音再拍一条', place };
+  }
+  return null;
+}
+
 function whyNotField(
-  video:
-    | { model: string; simulated: boolean; model_label: string; request: VideoInput['request'] }
-    | undefined,
+  video: SourceVideo | undefined,
   shots: SegmentContent['snapshot']['shots'],
   sounds: readonly string[],
 ): Trouble | null {
+  const trouble = whyNotRedo(video);
+  if (trouble) return trouble;
   const shot: BatchPlace = { kind: 'shot', id: null };
-  if (!video) return { problem: '还没有视频，先拍好、选用', place: shot };
-  if (!isOfSameKind(video)) {
-    const problem = `视频是用“${video.model_label}”拍的，只有自部署 H3 拍的能补`;
-    return { problem, place: shot };
-  }
-  if (!isLocked(video)) {
-    return { problem: '拍的时候没有用配音，分不清哪里在说话。配好音再拍一条', place: shot };
-  }
   const missing = shots.filter((_, at) => sounds[at] === '').map(({ number }) => number);
   if (missing.length > 0) {
     const problem = `镜头 ${missing.join('、')} 没有用英文写要有什么声音，写在英文的拍摄说明里`;

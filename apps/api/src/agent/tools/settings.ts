@@ -7,6 +7,7 @@ import {
   locationChangesSchema,
   type Reference,
   type ReferenceSummary,
+  type ReferenceVoices,
   referenceChangesSchema,
   VOICE_GROUP_LABELS,
   type Voice,
@@ -80,7 +81,9 @@ export const settingTools: Tool[] = [
         ? { voices: describeVoices(await call<Voice[]>('GET', '/api/voices')) }
         : {};
       if (characterId) {
-        const character = await call<Character>('GET', `/api/characters/${characterId}`);
+        const url = `/api/characters/${characterId}`;
+        const character = await call<Character>('GET', url);
+        const { approved, draft } = await call<ReferenceVoices>('GET', `${url}/reference-voice`);
         return {
           text: '要改的用 save_character，带上 version。',
           data: {
@@ -91,6 +94,9 @@ export const settingTools: Tool[] = [
             aliases: character.aliases,
             appearance: character.appearance,
             voiceId: character.voiceId,
+            standardVoice: approved
+              ? '标准音定稿了'
+              : `标准音${draft ? '做好了，等主人听过定稿' : '还没有，由主人在角色页上做'}`,
             delivery: describeDelivery({ ...AUTO_LINE, ...character.delivery }) || '自动',
             looks: character.looks.slice(0, 20).map(describeReference),
             ...voices,

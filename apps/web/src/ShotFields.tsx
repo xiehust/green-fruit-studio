@@ -34,7 +34,7 @@ export interface ShotForm extends Record<ShotTextField, string> {
   cast: CastMember[];
   lines: Line[];
   /** source 是写英文时看着的中文，还没有写过时为 null。 */
-  english: { text: string; sound: string; source: EnglishSource | null };
+  english: Pick<ShotEnglish, 'text' | 'sound' | 'tones'> & { source: EnglishSource | null };
 }
 
 export const toShotForm = (shot: Shot): ShotForm => ({
@@ -80,10 +80,15 @@ export function toShotChanges(form: ShotForm, saved: Shot) {
   return { changes: Object.fromEntries(changed) };
 }
 
-/** 都没有写时为 null。可以只写声音，补现场声时用。 */
-function toEnglish({ english }: ShotForm): ShotEnglish | null {
+/** 都没有写时为 null。可以只写声音和语气，补现场声、重说台词时用。 */
+function toEnglish({ english, lines }: ShotForm): ShotEnglish | null {
   const [text, sound] = [english.text.trim(), english.sound.trim()];
-  return (text || sound) && english.source ? { text, sound, source: english.source } : null;
+  // 已经去掉的台词，它的语气也不要。
+  const tones = (english.tones ?? []).flatMap(({ lineId, tone }) =>
+    tone.trim() && lines.some(({ id }) => id === lineId) ? [{ lineId, tone: tone.trim() }] : [],
+  );
+  if (!english.source || !(text || sound || tones.length > 0)) return null;
+  return { text, sound, ...(tones.length > 0 ? { tones } : {}), source: english.source };
 }
 
 /** 台词改了字之后的念法：插在里面的笑声之类，还在原来那几个字旁边。 */
@@ -103,6 +108,10 @@ export function describeShot(shot: Shot, characters: Character[]) {
     ...texts.map(([field, label]) => ({ label, value: shot[field] })),
     { label: '英文的拍摄说明', value: shot.english?.text ?? '' },
     { label: '要有的声音', value: shot.english?.sound ?? '' },
+    {
+      label: '台词的语气（英文）',
+      value: (shot.english?.tones ?? []).map(({ tone }) => tone).join('；'),
+    },
     {
       label: '出场角色',
       value: shot.cast.map((member) => castLabel(member, characters)).join('、'),

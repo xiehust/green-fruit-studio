@@ -1,0 +1,54 @@
+import { expect, test } from 'vitest';
+import { type CheckedLine, judgeSpeech, splitBySpeaker, worstOf } from '../src/index.ts';
+
+const line = (changes: Partial<CheckedLine> = {}): CheckedLine => ({
+  ...{ lineId: 'a', said: '末班车还有七分钟', missed: '', startMs: 0, endMs: 2000 },
+  ...{ total: 8, wrong: 0, wrongInRow: 0, ...changes },
+});
+const judge = (check: Partial<Parameters<typeof judgeSpeech>[0]> = {}) =>
+  judgeSpeech({ lines: [line()], extra: '', alike: 0.78, ...check }, () => '镜头 3 第 1 句');
+
+test('字对得上、像本人才算好；听错一个字不算，连着错两个、多说了话、不像本人的说清楚', () => {
+  expect(judge()).toEqual({ verdict: 'ok', problems: [], details: [] });
+  expect(judge({ lines: [line({ wrong: 1, wrongInRow: 1, missed: '七' })] }).verdict).toBe('ok');
+  expect(judge({ extra: '嗯' }).verdict).toBe('ok');
+  // 说得太短、量不准的不算不像。
+  expect(judge({ alike: null }).verdict).toBe('ok');
+
+  const missed = judge({
+    lines: [line({ said: '末班车还有', missed: '七分钟', wrong: 3, wrongInRow: 3 })],
+  });
+  expect(missed.problems).toEqual(['镜头 3 第 1 句像是漏了字或者说错了']);
+  // 台词的内容只写在 details 里。
+  expect(missed.problems.join()).not.toContain('七');
+  expect(missed.details[0]).toContain('七分钟');
+  const scattered = line({ total: 20, wrong: 4, wrongInRow: 1 });
+  expect(judge({ lines: [scattered] }).verdict).toBe('bad');
+  expect(judge({ extra: '再见了' }).problems).toEqual(['像是多说了台词里没有的话']);
+  expect(judge({ alike: 0.649 }).problems[0]).toContain('相似度 0.64，低于 0.65');
+  expect(judge({ alike: 0.65 }).verdict).toBe('ok');
+  expect(judgeSpeech(null, () => '').verdict).toBe('unchecked');
+  expect(worstOf(['ok', 'unchecked', 'bad'])).toBe('bad');
+  expect(worstOf(['ok', 'unchecked'])).toBe('unchecked');
+});
+
+test('几个人的声音在两句之间的空隙中间换；同一个人接着说的不换；没有空隙的从后一句开口换', () => {
+  const said = (speakerId: string, startMs: number, endMs: number) => ({
+    speakerId,
+    startMs,
+    endMs,
+  });
+  expect(
+    splitBySpeaker(
+      [
+        said('甲', 500, 1500),
+        said('甲', 1800, 2000),
+        said('乙', 3000, 4000),
+        said('甲', 4000, 5000),
+      ],
+      6000,
+    ),
+  ).toEqual([said('甲', 0, 2500), said('乙', 2500, 4000), said('甲', 4000, 6000)]);
+  expect(splitBySpeaker([said('甲', 500, 1500)], 3000)).toEqual([said('甲', 0, 3000)]);
+  expect(splitBySpeaker([], 3000)).toEqual([]);
+});

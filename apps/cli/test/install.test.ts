@@ -28,7 +28,7 @@ import { checkSocketPath } from '../src/postgres.ts';
 import { isDiskFull } from '../src/problem.ts';
 import { refuseRoot } from '../src/setup.ts';
 import tools from '../src/tools.json' with { type: 'json' };
-import { ensurePostgres, PLATFORMS } from '../src/tools.ts';
+import { ensurePostgres, ensureSpeechModels, PLATFORMS, speechModelsOf } from '../src/tools.ts';
 
 const run = promisify(execFile);
 vi.setConfig({ testTimeout: 90_000 });
@@ -202,7 +202,7 @@ plain('四种系统都写明了从哪里下载、多大、校验值', () => {
     for (const file of Object.values(tool.files).flat()) {
       expect(file.url).toMatch(/^https:\/\//);
       expect(file.sha256).toMatch(/^[0-9a-f]{64}$/);
-      expect(file.bytes).toBeGreaterThan(1_000_000);
+      expect(file.bytes).toBeGreaterThan(10_000);
       // 离线安装按文件名找，换了地址也要是同一个名字。
       for (const mirror of (file as Download).mirrors ?? []) {
         expect(mirror).toMatch(/^https:\/\//);
@@ -245,6 +245,45 @@ const canPretendRoot = await run('unshare', ['-Ur', 'true']).then(
   () => true,
   () => false,
 );
+plain(
+  '听写的模型：下载不了只说一声，不算失败；下次接着来，放好之后不再下载；只想离线装的不联网',
+  async () => {
+    const home = homeAt(join(directory, 'speech-home'));
+    const names = ['model.int8.onnx', 'tokens.txt', 'speaker.onnx'];
+    let isBroken = true;
+    const site = await website((request, response) => {
+      if (isBroken && !request.url?.endsWith(names[0] ?? '')) response.writeHead(503).end();
+      else response.end(content);
+    });
+    try {
+      const files: Download[] = names.map((name) => ({
+        ...{ ...site.file, url: site.file.url.replace('tool.tar.xz', name) },
+      }));
+      const said: string[] = [];
+      const ensure = (options: { offline?: string } = {}) =>
+        ensureSpeechModels(home, { files, say: (text) => said.push(text), ...options });
+      expect(await ensure({ offline: directory })).toBe(false);
+      expect(site.ranges).toHaveLength(0);
+      expect(await ensure()).toBe(false);
+      expect(said.at(-1)).toMatch(/听写用的模型没有下载好：.*503.*别的都不影响/);
+      expect(existsSync(speechModelsOf(home))).toBe(false);
+      isBroken = false;
+      const asked = site.ranges.length;
+      expect(await ensure()).toBe(true);
+      // 第一个上次已经下好。
+      expect(site.ranges.length - asked).toBe(2);
+      expect(readdirSync(speechModelsOf(home)).toSorted()).toEqual([
+        ...['voice.onnx', 'words-tokens.txt', 'words.onnx'],
+      ]);
+      expect(await ensure()).toBe(true);
+      expect(site.ranges.length - asked).toBe(2);
+      expect(readdirSync(home.tools)).toHaveLength(1);
+    } finally {
+      site.stop();
+    }
+  },
+);
+
 test.skipIf(!canPretendRoot)('真的用 root 执行：什么都不改', async ({ installedHome }) => {
   const home = await installedHome();
   for (const command of ['setup', 'start', 'password']) {

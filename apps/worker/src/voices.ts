@@ -16,13 +16,14 @@ import {
 import { keptSpans, type SoundInput, type SpeechInput, type VideoInput } from '@green-fruit/models';
 import { type HeardLine, heardAs } from '@green-fruit/shared';
 import { type Context, isDatabaseError, messageOf } from './context.ts';
+import { checkTake, combineTakes, type RevoicedJob } from './revoicing.ts';
 
 /** 算法改了，结果会不一样时加 1，以前的视频会重新比。 */
 const VERSION = 7;
 /** 暂时做不成时，隔多久再试，例如磁盘满了。 */
 const RETRY_MS = 60_000;
 
-type Checked = Pick<Context, 'db' | 'media' | 'signal'>;
+type Checked = Pick<Context, 'db' | 'media' | 'signal' | 'openEars'>;
 
 /**
  * 真的生成的视频做好之后，把它的声音取出来，和发出去的录音比，记下每句台词实际几时说（heard_voices）。波形对不上的，
@@ -62,16 +63,55 @@ async function checkNext(context: Checked): Promise<void> {
     )
     .leftJoin('heard_voices as heard', 'heard.job_id', 'jobs.id')
     .select(['jobs.id', 'jobs.work_id', 'jobs.kind', 'jobs.input', 'file.media_id'])
+    .select(['jobs.source_job_id', 'jobs.speaker_id'])
     .where('jobs.kind', 'in', ['video', 'sound'])
     .where('jobs.status', '=', 'succeeded')
     // 模拟的画面里没有口型，声音又正好是我们放进去的，比了也没有意义。
     .where('jobs.simulated', '=', false)
-    .where((eb) => eb.or([eb('heard.version', 'is', null), eb('heard.version', '<', VERSION)]))
+    .where((eb) =>
+      eb.or([
+        eb('heard.version', 'is', null),
+        eb('heard.version', '<', VERSION),
+        // 那时还没有听写的模型，现在有了。听过、没有做成的不再试。
+        ...(context.openEars?.()
+          ? [
+              eb.and([
+                eb('jobs.speaker_id', 'is not', null),
+                eb('heard.speech', 'is', null),
+                eb('heard.sound_id', 'is not', null),
+                eb('heard.problem', '=', ''),
+              ]),
+            ]
+          : []),
+      ]),
+    )
     // 新做好的先比，主人正在等着看。
     .orderBy('jobs.created_at', 'desc')
     .limit(1)
     .executeTakeFirst();
   if (!job || signal.aborted) return;
+
+  const { source_job_id: sourceJobId, speaker_id: speakerId } = job;
+  if (sourceJobId && speakerId) {
+    try {
+      return await checkRevoiced(context, { ...job, sourceJobId, speakerId });
+    } catch (error) {
+      if (signal.aborted || isDatabaseError(error) || error instanceof StorageFullError) {
+        throw error;
+      }
+      console.error(`任务 ${job.id} 重说的声音没有处理成`, messageOf(error));
+      const values = { version: VERSION, problem: messageOf(error).slice(0, 500) };
+      await db
+        .insertInto('heard_voices')
+        .values({
+          ...{ job_id: job.id, work_id: job.work_id, ...values },
+          ...{ sound_id: null, lines: '[]', extra_ms: 0, talk_ms: null },
+        })
+        .onConflict((conflict) => conflict.column('job_id').doUpdateSet(values))
+        .execute();
+      return;
+    }
+  }
 
   const isSound = job.kind === 'sound';
   const lines = isSound
@@ -103,6 +143,41 @@ async function checkNext(context: Checked): Promise<void> {
     .values({ job_id: job.id, work_id: job.work_id, ...values })
     .onConflict((conflict) => conflict.column('job_id').doUpdateSet(values))
     .execute();
+}
+
+/** 照标准音重说的一条：听写、核对，再和别人的接成一条，见 revoicing.ts。两样一起写，断在中间的下次重来。 */
+async function checkRevoiced(context: Checked, job: RevoicedJob & { media_id: string }) {
+  const { db, media, signal } = context;
+  const directory = await media.createTemporary();
+  try {
+    const sound = join(directory, 'sound.wav');
+    if (!(await extractSound(media.localPath(job.media_id), sound, signal))) {
+      throw new Error('做出来的没有声音');
+    }
+    const soundId = await keepSound(context, job, sound);
+    const { speech, problem } = await checkTake(context, job, sound);
+    const made = await combineTakes(context, job, { soundId, speech });
+    const values = { version: VERSION, sound_id: soundId, lines: '[]', problem };
+    const checked = { ...values, speech: speech && JSON.stringify(speech) };
+    await db.transaction().execute(async (trx) => {
+      if (made) {
+        await trx
+          .insertInto('revoicings')
+          .values(made)
+          .onConflict((conflict) =>
+            conflict.columns(['source_job_id', 'take_ids']).doUpdateSet({ lines: made.lines }),
+          )
+          .execute();
+      }
+      await trx
+        .insertInto('heard_voices')
+        .values({ job_id: job.id, work_id: job.work_id, extra_ms: 0, talk_ms: null, ...checked })
+        .onConflict((conflict) => conflict.column('job_id').doUpdateSet(checked))
+        .execute();
+    });
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 }
 
 type SentLine = Pick<VideoInput['snapshot']['shots'][number]['lines'][number], 'id' | 'speech'>;

@@ -90,6 +90,25 @@ export async function cleanMedia(
         ),
       ),
     )
+    // 角色的标准音，和照它重说之后接成的。
+    .where(({ not, exists, selectFrom }) =>
+      not(
+        exists(
+          selectFrom('reference_voices as voice')
+            .select('voice.id')
+            .whereRef('voice.media_id', '=', 'media.id'),
+        ),
+      ),
+    )
+    .where(({ not, exists, selectFrom }) =>
+      not(
+        exists(
+          selectFrom('revoicings as revoiced')
+            .select('revoiced.id')
+            .whereRef('revoiced.media_id', '=', 'media.id'),
+        ),
+      ),
+    )
     // 白模和画好的视频。
     .where(({ not, exists, selectFrom }) =>
       not(

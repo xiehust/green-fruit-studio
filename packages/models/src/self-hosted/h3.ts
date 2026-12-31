@@ -114,16 +114,20 @@ async function toForm(
 
 /** 重做声音走 30 步：真的比过，和 50 步听不出差别，少用约四成的时间。 */
 const REDO_STEPS = 30;
+/** 照标准音重说台词走满 50 步：台词要念得清楚，少走的还没有比过。 */
+const SPEAK_STEPS = 50;
 /** 声音的格子，每秒这么多格。 */
 const SOUND_STEPS_PER_SECOND = 40;
 
 /**
  * 给拍好的视频重做声音。遮罩里 0 是保留、1 是重做，都要当成文件传。不能和锁录音一起用。
+ *
+ * 照标准音重说时整条都重做，标准音和锁录音时放在同一个字段里，只是不写 audio_mode。
  */
 async function toRedoForm(
   media: MediaStore,
   { prompt, aspectRatio, files, seed }: VideoSubmission,
-  { video, frames, kept }: NonNullable<VideoSubmission['redo']>,
+  { video, frames, kept, voice }: NonNullable<VideoSubmission['redo']>,
   weights: Weights,
 ): Promise<Blob> {
   if (weights === 'fast') throw new RejectedError('草稿的 H3 还不能补现场声，请换成原版');
@@ -132,15 +136,22 @@ async function toRedoForm(
     const atMs = ((index + 0.5) * 1000) / SOUND_STEPS_PER_SECOND;
     return kept.some(({ startMs, endMs }) => startMs <= atMs && atMs <= endMs) ? 0 : 1;
   });
+  // 标准音是普通的文字字段，最多 1 MB：32 kHz 的 10 秒约 0.85 MB。
+  const reference = voice && (await readFile(media.localPath(voice.mediaId), 'base64'));
   const json = (value: unknown) => new Blob([JSON.stringify(value)], { type: 'application/json' });
   const open = ({ mediaId, contentType: type }: VideoSubmission['files'][number]) =>
     openAsBlob(media.localPath(mediaId), { type });
   return toMultipart(
     {
       ...{ prompt, size: SIZES[aspectRatio], fps: String(FRAME_RATE), num_frames: String(frames) },
-      ...{ num_inference_steps: String(REDO_STEPS), flow_shift: '12' },
+      ...{ num_inference_steps: String(voice ? SPEAK_STEPS : REDO_STEPS), flow_shift: '12' },
       ...(seed === undefined ? {} : { seed: String(seed) }),
       extra_params: JSON.stringify({ task: 'ref2va', audio_flow_shift: 3 }),
+      ...(reference
+        ? {
+            audio_reference: JSON.stringify({ audio_url: `data:audio/wav;base64,${reference}` }),
+          }
+        : {}),
     },
     [
       ...(await Promise.all(
@@ -152,7 +163,7 @@ async function toRedoForm(
       )),
       { field: 'source_video', name: 'source.mp4', blob: await open(video) },
       { field: 'video_noise_mask', name: 'video-mask.json', blob: json(0) },
-      { field: 'audio_noise_mask', name: 'audio-mask.json', blob: json(sound) },
+      { field: 'audio_noise_mask', name: 'audio-mask.json', blob: json(voice ? 1 : sound) },
     ],
   );
 }

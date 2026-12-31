@@ -230,6 +230,46 @@ test('补声音的提示词只有英文，写明没有人声、没有音乐；�
   expect(['风声', 'wind 風', 'ветер'].map(isEnglish)).toEqual([false, false, false]);
 });
 
+test('照标准音重说的提示词：台词以外只有英文；本人的几句才照标准音，别人的只写谁在说；画外音写明没有动嘴', () => {
+  const { sound } = FINAL;
+  if (!sound) throw new Error('没有');
+  const line = { tone: '', offscreen: false, startMs: 560, endMs: 3970 };
+  const lines = [
+    { ...line, lineId: 'a', characterId: '甲', text: '你来了……', tone: 'quiet, relieved.' },
+    {
+      ...{ ...line, lineId: 'b', characterId: '乙', text: '嗯。', offscreen: true },
+      ...{ startMs: 4500, endMs: 5200 },
+    },
+  ];
+  const write = (speakerId: string) =>
+    sound.writeVoice({
+      ...{ sounds: ['boots on gravel. ', ''], speakerId, lines },
+      ...{ styleType: 'realistic', aspectRatio: '9:16' },
+    });
+  const own = write('甲');
+  expect(own).toContain(
+    'From 00:00.560 to 00:03.970, <Subject 2> (S1) says (quiet, relieved), using the voice timbre of <Audio 1>, <d>[Chinese] 你来了。</d>',
+  );
+  expect(own).toContain(
+    'From 00:04.500 to 00:05.200, a different person with a clearly different voice (S2) says as a voice heard over the picture while no lips move, <d>[Chinese] 嗯。</d>',
+  );
+  expect(own).toContain('<Subject 2> is the speaking person in <Picture 1>.');
+  expect(own).toContain('without copying its words');
+  expect(own).toContain('natural sound: boots on gravel.');
+  const other = write('乙');
+  expect(other).toContain('never seen speaking');
+  expect(other.match(/timbre of <Audio 1>, <d>/g)).toHaveLength(1);
+  for (const prompt of [own, other]) {
+    expect(isEnglish(prompt.replace(/<d>.*?<\/d>/g, ''))).toBe(true);
+    expect(prompt).toContain('No music');
+  }
+  // 没有写要有什么声音的也能做。
+  const plain = sound.writeVoice({
+    ...{ sounds: ['', ''], speakerId: '甲', lines, styleType: 'anime', aspectRatio: '16:9' },
+  });
+  expect(plain).toContain('footsteps, cloth');
+});
+
 test('说话的前后各多留一点，挨着的连成一段；空的地方算得出有多少', () => {
   const spoken = [
     { startMs: 50, endMs: 1000 },

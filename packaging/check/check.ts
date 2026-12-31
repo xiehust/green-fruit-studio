@@ -13,7 +13,7 @@ import { homeAt } from '../../apps/cli/src/home.ts';
 import { readLocal } from '../../apps/cli/src/local-web.ts';
 import { readSettings } from '../../apps/cli/src/settings.ts';
 import { readState } from '../../apps/cli/src/state.ts';
-import { currentPlatform } from '../../apps/cli/src/tools.ts';
+import { currentPlatform, speechModelsOf } from '../../apps/cli/src/tools.ts';
 import { type ClientName, openClient } from '../../test/agents/clients.ts';
 import { makeEpisode } from '../../test/agents/episode.ts';
 import { adaptNovel } from '../../test/agents/novel.ts';
@@ -204,6 +204,23 @@ await step('下载来的程序，系统让不让运行', async () => {
     said.push(`系统对下载来的程序的检查：${gate.stdout.trim()}`);
   }
   return said;
+});
+
+await step('听写和认声音的模型能用', async () => {
+  const models = speechModelsOf(home);
+  const child = await run('find', [`${home.programs}/current/`, '-name', 'ears-child.ts']);
+  const sound = join(root, 'tone.wav');
+  await run(join(home.tools, 'ffmpeg/ffmpeg'), [
+    ...['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=300:duration=2', '-ar', '16000', sound],
+  ]);
+  const ask = { path: sound, reference: sound, spans: [{ startMs: 0, endMs: 2000 }] };
+  const args = [child.stdout.trim(), '--models', models, '--ask', JSON.stringify(ask)];
+  const env = { ...process.env, PATH: `${join(home.tools, 'ffmpeg')}:${process.env.PATH}` };
+  const { stdout } = await run(process.execPath, args, { env });
+  const heard = JSON.parse(stdout) as { words: unknown[]; alike: number };
+  assert.ok(Array.isArray(heard.words));
+  assert.ok(heard.alike > 0.99, '同一段声音，应该一样');
+  return ['在这台电脑上能听写，也能比两段声音像不像'];
 });
 
 await step('启动，登录，打开网页和“关于”', async () => {

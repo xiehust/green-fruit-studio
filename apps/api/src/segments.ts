@@ -540,7 +540,8 @@ function describeEnglish(
   { time, blocking }: SegmentSource,
   isFirst: boolean,
 ): Pick<ShotSnapshot, 'english'> {
-  if (!shot.english) return {};
+  // 只写了语气的也一样：它只在重说台词时用。
+  if (!shot.english || (!shot.english.text && !shot.english.sound)) return {};
   const { text, sound } = shot.english;
   const stale = staleSources(shot.english, englishSourceOf(shot, { time, blocking }), { isFirst });
   return {

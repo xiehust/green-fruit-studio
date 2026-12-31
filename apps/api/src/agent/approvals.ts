@@ -329,7 +329,7 @@ export function createApprovals({
     if (wanted.length === 0) {
       const stuck = first.items.find(({ problem }) => problem);
       const why = first.problem ?? (stuck ? `${soundName(stuck)}：${stuck.problem}` : '都已经有了');
-      throw NOT_READY(`没有能补的。${why}`);
+      throw NOT_READY(`${input.voices ? '没有能重说的' : '没有能补的'}。${why}`);
     }
     const rows = await db
       .selectFrom('shots')
@@ -835,7 +835,7 @@ export function createApprovals({
           return [`${name}：${item.problem || SOUND_STATE_LABELS[item.state]}`];
         });
         if (quote.problem) return [quote.problem];
-        return stuck.length > 0 ? stuck : ['换过候选，或者写的声音、参考图改过'];
+        return stuck.length > 0 ? stuck : ['换过候选，或者写的声音、标准音、参考图改过'];
       }
       case 'image': {
         const { kind, id } = seen.reference;
@@ -948,7 +948,7 @@ function targetsOf({ seen }: ApprovedRequest): string[] {
     case 'shots':
       return seen.segments.map(({ segmentId }) => `segment:${segmentId}`);
     case 'sounds':
-      return seen.items.map(({ id }) => `sound:${id}`);
+      return seen.items.map(({ kind, id }) => `${kind === 'voice' ? 'voice' : 'sound'}:${id}`);
     case 'image':
       return [`${seen.reference.kind}:${seen.reference.id}`];
     case 'job':

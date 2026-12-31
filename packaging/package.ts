@@ -138,6 +138,10 @@ async function checkNativePackages(modules: string, platform: Platform): Promise
     `@img/sharp-libvips-${platform}`,
     `@node-rs/argon2-${platform}${libc}`,
   ];
+  const sherpa = (await readdir(modules)).filter((name) => /^sherpa-onnx-(?!node$)/.test(name));
+  if (sherpa.join() !== `sherpa-onnx-${platform}`) {
+    throw new Error(`${platform} 的听写程序库不对，实际是 ${sherpa}`);
+  }
   const present = (
     await Promise.all(
       ['@img', '@node-rs'].map(async (scope) =>
@@ -238,6 +242,15 @@ function describe(platform: Platform, built: Built): string {
       .join(' '),
     ffmpeg_bytes: sum,
     ffmpeg_kb: kb('ffmpeg'),
+    // 听写的模型：没有下载成也照样装好，由装好的程序去下载。
+    speech_urls: urls('speech')
+      .map((one) => one.url)
+      .join(' '),
+    speech_checks: urls('speech')
+      .map((one) => `${one.sha256} ${one.bytes}`)
+      .join(' '),
+    speech_bytes: urls('speech').reduce((total, one) => total + one.bytes, 0),
+    speech_kb: kb('speech'),
   };
   const lines = Object.entries(settings).map(([name, value]) => `      ${name}='${value}'`);
   return [`    ${platform})`, ...lines, '      ;;'].join('\n');
@@ -264,6 +277,7 @@ const script = template
   .replace('@VERSION@', () => version)
   .replace('@NODE_VERSION@', () => tools.node.version)
   .replace('@POSTGRES_VERSION@', () => tools.postgres.version)
+  .replace('@SPEECH_VERSION@', () => tools.speech.version)
   .replace('    @PLATFORMS@) ;;', () => cases);
 if (/@[A-Z_]+@/.test(script)) throw new Error('install.sh 里还有没有换掉的内容');
 await writeFile(join(out, 'install.sh'), script);

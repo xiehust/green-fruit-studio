@@ -102,6 +102,9 @@ const ALLOWED: Record<string, string> = {
 /** 要先有 agent 提的、停下来的，才发得出去，在 archive.test.ts 里查；要真的机器拍过视频的，在 location-sound.test.ts 里。 */
 const ELSEWHERE = [
   'POST /api/sounds',
+  // 要有真的配音，在 revoicing.test.ts 里。
+  'POST /api/characters/:id/reference-voices',
+  'POST /api/characters/:id/reference-voices/:voiceId/approve',
   'POST /api/approvals/:id/approve',
   'POST /api/works/:id/held-jobs/confirm',
   'POST /api/script-episodes/:id/agent-breakdowns',

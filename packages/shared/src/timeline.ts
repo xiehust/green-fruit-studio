@@ -1,5 +1,6 @@
 import { asksForVoices } from './english.ts';
 import { type Activity, isIdle, type ShotProgress } from './jobs.ts';
+import type { RevoicedLine, SpeechVerdict } from './revoice.ts';
 import type { ShotSize } from './shots.ts';
 import { SPEECH_PAUSE_MS, SPEECH_TAIL_MS } from './speech-timing.ts';
 import type { AspectRatio } from './works.ts';
@@ -222,6 +223,8 @@ export type TimelineVoice =
   | 'respoken'
   /** 视频自己的声音，是主人听过之后选的。 */
   | 'chosen'
+  /** 照角色的标准音重说的那一条，里面连现场声都有，见 ADR 0031。 */
+  | 'revoiced'
   /** 我们自己的配音，没有口型的问题：没有台词、没有视频，或者画面是模拟的。 */
   | 'files'
   /** 视频刚做好，还没有比过，先用我们自己的配音。下面两种也用它，口型可能对不上。 */
@@ -239,7 +242,7 @@ export type TimelineVoice =
 
 /** 放的是视频自己的声音，不再另外放我们的配音。 */
 export const playsVideo = (voice: TimelineVoice) =>
-  voice === 'video' || voice === 'respoken' || voice === 'chosen';
+  voice === 'video' || voice === 'respoken' || voice === 'chosen' || voice === 'revoiced';
 
 /** 整段没有台词的视频，它自己的声音怎么样，由后台听出来。 */
 export type Ambience =
@@ -384,6 +387,20 @@ export function placeSpoken(
   return spoken;
 }
 
+/** 一个视频照标准音重说之后的声音，时间和视频一样。 */
+export interface Revoiced {
+  soundId: string;
+  /** 每一句几时说，字幕照它。整个视频的台词都在里面。 */
+  lines: RevoicedLine[];
+  /** 不是 ok 的，主人听过说对才放。 */
+  verdict: SpeechVerdict;
+  /** 核对出来哪里不对。details 里有台词的内容。 */
+  problems: string[];
+  details: string[];
+  /** 照的是以前的标准音。 */
+  isOld?: true;
+}
+
 /** 预演里一个镜头用什么画面。 */
 export type TimelinePicture =
   | ({
@@ -403,6 +420,8 @@ export type TimelinePicture =
       ambience: Ambience | null;
       /** soundId 放多响，0 到 1。照原来那么响时不写。 */
       soundLevel?: number;
+      /** 照角色的标准音重说的那一条。没有的不写。放不放由 applyVoices 决定。 */
+      revoiced?: Revoiced;
       /** 给这个视频补的现场声，时间和视频一样，见 ADR 0030。没有补过的不写；照设置算过之后，不放的也不写。 */
       fieldId?: string;
       /** 补出来的里面像是有人在说话，主人听过、打开了才放。没有的不写。 */

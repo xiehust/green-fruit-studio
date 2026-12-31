@@ -77,6 +77,8 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
   const plan = useMemo(() => planFinal(timeline, form, musics), [timeline, form, musics]);
   /** 照主人选的换过声音，还没有裁。能裁多少、还差什么都看它。 */
   const voiced = useMemo(() => applyVoices(timeline, form.voices).shots, [timeline, form.voices]);
+  /** 主人什么都没有选时放哪里的声音。 */
+  const automatic = useMemo(() => applyVoices(timeline, []).shots, [timeline]);
 
   const [tab, setTab] = useState<TabName>('shot');
   /** 打开过一次之后就一直留着，正在做的进度和没弄清的提交都还在。 */
@@ -134,7 +136,7 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
                         player={player}
                       />
                       <VoicePanel
-                        found={timeline.shots}
+                        found={automatic}
                         shots={plan.timeline.shots}
                         index={shotIndex}
                         voices={form.voices}
@@ -167,7 +169,7 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
                 },
                 {
                   value: 'sound',
-                  label: '现场声',
+                  label: '声音',
                   children: hasOpenedSound && (
                     <SoundPanel
                       workId={workId}

@@ -15,6 +15,7 @@ import {
   levelAt,
   planFinal,
   playSounds,
+  type Revoiced,
   sharingVideo,
   suggestTimes,
   type TimelineShot,
@@ -298,6 +299,72 @@ test('主人选了只放视频自己的声音：同一个视频的镜头一起�
   expect(gapsWith('files')).toMatchObject([{ text: expect.stringContaining('还没有配音') }]);
   // 配音不再另外放。
   expect(toExportPlan(plan).cues.map(({ mediaId }) => mediaId)).toEqual(['声音']);
+});
+
+test('照标准音重说的：核对过的自动放，现场声不再叠；有问题的听过才放，重新说了一条要另外听；随时换得回去', () => {
+  const lines = chosen([500, 3700], [4400, 7800]).lines;
+  const withRevoice = (changes: Partial<Revoiced> = {}): EpisodeTimeline => {
+    const timeline = shared([320, 3600], [4500, 7950]);
+    const revoiced: Revoiced = {
+      ...{ soundId: '重说', lines, verdict: 'ok', problems: [], details: [] },
+    };
+    return {
+      ...timeline,
+      shots: timeline.shots.map((shot, index) =>
+        shot.picture.kind === 'video' && index < 2
+          ? {
+              ...shot,
+              picture: {
+                ...{ ...shot.picture, fieldId: '现场声', canAddField: true as const },
+                revoiced: { ...revoiced, ...changes },
+              },
+            }
+          : shot,
+      ),
+    };
+  };
+  const plan = (voices: VoiceChoice[] = [], timeline = withRevoice()) =>
+    planFinal(timeline, settings({ voices }), []);
+  const automatic = plan();
+  expect(automatic.timeline.shots.map(({ voice }) => voice)).toEqual([
+    'revoiced',
+    'revoiced',
+    'files',
+  ]);
+  expect(automatic.timeline.shots[0]).toMatchObject({
+    ...{ picture: { soundId: '重说' }, lines: [{ startMs: 500, endMs: 3700 }] },
+  });
+  expect(automatic.captions[1]).toMatchObject({ startMs: 4400, endMs: 7800 });
+  // 台词和现场声都在里面，配音和另外补的都不再放。
+  expect(toExportPlan(automatic).cues.map(({ mediaId }) => mediaId)).toEqual(['重说']);
+  expect(gapsOf(applyVoices(withRevoice(), []).shots.slice(0, 2), settings())).toEqual([]);
+
+  const files: VoiceChoice = { jobId: '任务', use: 'files', lines: [] };
+  expect(plan([files]).timeline.shots[0]).toMatchObject({ picture: { soundId: null } });
+  const own = plan([chosen([320, 3600], [4500, 7950])]).timeline.shots[0];
+  expect(own).toMatchObject({ voice: 'chosen', picture: { soundId: '声音', fieldId: '现场声' } });
+
+  for (const verdict of ['bad', 'unchecked'] as const) {
+    const doubtful = withRevoice({ verdict });
+    const { shots } = applyVoices(doubtful, []);
+    expect(shots[0]?.voice).toBe('unmatched');
+    expect(gapsOf(shots, settings()).map(({ text }) => text)).toContain(
+      '2 个镜头照角色的声音重说过，核对没有过或者没有核对，先不放，请听一遍',
+    );
+    const heard: VoiceChoice = { jobId: '任务', use: 'revoiced', soundId: '重说', lines: [] };
+    expect(applyVoices(doubtful, [heard]).shots[0]?.voice).toBe('revoiced');
+    // 听的是以前那一条，不算听过现在的。
+    expect(applyVoices(doubtful, [{ ...heard, soundId: '以前的' }]).shots[0]?.voice).toBe(
+      'unmatched',
+    );
+  }
+  // 台词改过，说的就不是它了。
+  const edited = withRevoice({ lines: lines.map((line) => ({ ...line, text: '别的话' })) });
+  expect(applyVoices(edited, []).shots[0]?.voice).toBe('unmatched');
+  const old = applyVoices(withRevoice({ isOld: true }), []).shots.slice(0, 2);
+  expect(gapsOf(old, settings())).toMatchObject([
+    { text: '2 个镜头的台词照的是以前的标准音', isMinor: true },
+  ]);
 });
 
 test('认出来了又不想用：换回我们的录音，照台词的长短和停顿排', () => {

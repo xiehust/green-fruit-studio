@@ -45,10 +45,14 @@ const CHECK_EVERY_MS = 1000;
 const waitSchema = z.int().min(0).max(WAIT_MAX_SECONDS).default(0);
 
 /** 例如“magi-2（MAGI-2，真的花钱）”。 */
-const MODELS = VIDEO_MODELS.map(
-  (model) =>
-    `${videoModelId(model)}（${model.simulated ? '模拟，不花钱' : model.free ? '主人自己的机器，不收钱' : '真的花钱'}）`,
-);
+const MODELS = [
+  ...VIDEO_MODELS.filter(({ free }) => !free).map(
+    (model) => `${videoModelId(model)}（${model.simulated ? '模拟，不花钱' : '真的花钱'}）`,
+  ),
+  `用主人自己的机器、不收钱的 ${VIDEO_MODELS.filter(({ free }) => free)
+    .map(videoModelId)
+    .join('、')}`,
+];
 /** 按三种范围分开写太长，合成一种，收的时候照样逐种核对。 */
 const SHOWN_SCOPE = {
   type: 'object',
@@ -90,9 +94,11 @@ const fields = {
     .default([])
     .describe('给造型和地点出图时填，每一项只填 lookId 或 locationId'),
   sound: z
-    .enum(['missing', 'remake'])
+    .enum(['missing', 'remake', 'revoice', 'revoice_all'])
     .optional()
-    .describe('补现场声和地点的环境声，别的不做。missing 做没有的，remake 全部重做'),
+    .describe(
+      '只补声音：missing 做没有的现场声和环境声，remake 全部重做；revoice 照角色的标准音重说拍好的台词，revoice_all 全部重说',
+    ),
 };
 type Options = z.output<z.ZodObject<typeof fields>>;
 /** 每次对话都要带着全部说明，同样的参数不写两遍：generate 的说明里写了和 quote 一样。 */
@@ -339,12 +345,17 @@ const readSounds = async (call: Call, options: Options): Promise<SoundQuote | nu
   options.sound ? call('POST', '/api/sounds/quote', toSoundOptions(options)) : null;
 function toSoundOptions({ scope, sound }: Options) {
   if (!scope) throw new ApiError(400, 'invalid_input', '补声音要填 scope');
-  return { scope, remake: sound === 'remake' };
+  const voices = sound === 'revoice' || sound === 'revoice_all';
+  return {
+    ...{ scope, voices, fields: !voices, beds: !voices },
+    remake: sound === 'remake' || sound === 'revoice_all',
+  };
 }
 const describeSound = (item: SoundItem) => ({
   ...{ id: item.id, name: soundName(item), state: SOUND_STATE_LABELS[item.state] },
   ...(item.included ? { willMake: true } : {}),
   ...(item.problem ? { why: item.problem } : {}),
+  ...(item.details ? { heard: item.details.map((one) => cut(one, 200)) } : {}),
 });
 /** 地点的名称是作品里的内容，所以只写个数，哪几条在 data 里。 */
 function describeSounds({ items, problem, modelLabel }: SoundQuote): string {
@@ -355,12 +366,21 @@ function describeSounds({ items, problem, modelLabel }: SoundQuote): string {
     count('field') > 0 && `${count('field')} 段的现场声`,
     count('bed') > 0 && `${count('bed')} 个地点的环境声`,
   ].filter(Boolean);
+  const voices = count('voice');
+  const isSpeech = items.some(({ kind }) => kind === 'voice');
+  const unsure = items.filter(({ state }) => state === 'doubtful' || state === 'unchecked').length;
   const stuck = items.filter((item) => item.state === 'blocked').length;
   return [
     what.length > 0
       ? `能补${what.join('、')}，用${modelLabel}，每条比拍一段快一些，不收钱，但要主人批准。`
-      : '没有要补的。',
-    stuck > 0 && `有 ${stuck} 条做不了，原因见 why，能补的先补好。`,
+      : voices > 0
+        ? `能把 ${voices} 段的台词照角色的标准音重说，用${modelLabel}，一段里几个人说话就做几条，每条和拍一段差不多久，不收钱，但要主人批准。`
+        : isSpeech
+          ? '没有要重说的。'
+          : '没有要补的。',
+    unsure > 0 &&
+      `有 ${unsure} 段说好了还没有用，请主人在成片页放一遍，他说对，用 edit_final 把 voice 改成 revoiced；不对就再说一遍。`,
+    stuck > 0 && `有 ${stuck} 条做不了，原因见 why，能做的先做。`,
   ]
     .filter(Boolean)
     .join('');
@@ -715,7 +735,7 @@ interface JobsState {
 
 const VIEW_NEXT = '都做好了。用 view_candidates 看候选，或者用 read_episode 看整集。';
 const SOUNDS_DONE =
-  '都做好了，成片里自动用上，不用选。过一会儿再用 quote 的 sound 看有没有听出有人在说话、没有用的，再请主人在成片页放一遍。';
+  '都做好了，听过没有问题的，成片里自动用上，不用选。过一会儿再用 quote 的 sound（和刚才一样）看有没有问题、没有用的，再请主人在成片页放一遍。';
 
 async function readJobs(
   call: Call,

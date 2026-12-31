@@ -11,6 +11,7 @@ import {
   sharingVideo,
   shotCutOf,
   unusedCutOf,
+  voiceChoiceOf,
   withOwnSound,
 } from './final-cut.ts';
 import {
@@ -76,7 +77,16 @@ const KINDS: readonly {
   },
   {
     test: (shot, { voices }) => hasUnusedVoice(voices, shot),
-    text: (count) => `${count} 个镜头选过放视频自己的声音，之后台词或时长改了，没有用上`,
+    text: (count) => `${count} 个镜头选过台词放哪里的声音，之后台词或时长改了，没有用上`,
+  },
+  {
+    // 他自己选过别的，就是听过了。
+    test: (shot, { voices }) =>
+      shot.voice !== 'revoiced' &&
+      (videoOf(shot)?.revoiced?.verdict ?? 'ok') !== 'ok' &&
+      (voiceChoiceOf(voices, shot)?.use ?? 'revoiced') === 'revoiced' &&
+      !hasUnusedVoice(voices, shot),
+    text: (count) => `${count} 个镜头照角色的声音重说过，核对没有过或者没有核对，先不放，请听一遍`,
   },
   {
     test: isHeldBack,
@@ -97,6 +107,7 @@ const KINDS: readonly {
     test: (shot, { shots, music, fieldSoundVolume, bedVolume }) =>
       music === null &&
       shot.lines.length > 0 &&
+      shot.voice !== 'revoiced' &&
       videoOf(shot)?.canAddField === true &&
       // 他自己关掉的，不用再劝他补。
       fieldChoiceOf(shot, shotCutOf(shots, shot)) !== false &&
@@ -120,6 +131,11 @@ const KINDS: readonly {
   {
     test: ({ voice }) => voice === 'respoken',
     text: (count) => `${count} 个镜头的台词是视频里重新说的，导出之前听一遍`,
+    isMinor: true,
+  },
+  {
+    test: (shot) => shot.voice === 'revoiced' && videoOf(shot)?.revoiced?.isOld === true,
+    text: (count) => `${count} 个镜头的台词照的是以前的标准音`,
     isMinor: true,
   },
   {
@@ -172,9 +188,10 @@ export function describeFinal(
     if (own.length === 0) return [];
     const where = `镜头 ${own.map(({ number }) => number).join('、')} `;
     const times = lines.map(({ startMs, endMs }) => `${startMs / 1000}–${endMs / 1000} 秒`);
-    return use === 'files'
-      ? `${where}放我们的录音`
-      : `${where}放视频自己的声音${times.length > 0 ? `，台词在视频的 ${times.join('、')}` : ''}`;
+    if (use !== 'video') {
+      return `${where}放${use === 'files' ? '我们的录音' : '照角色声音重说的'}`;
+    }
+    return `${where}放视频自己的声音${times.length > 0 ? `，台词在视频的 ${times.join('、')}` : ''}`;
   });
   return [
     { label: '裁切', value: cuts.join('；') || '没有' },

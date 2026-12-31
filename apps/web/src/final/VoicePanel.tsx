@@ -26,9 +26,17 @@ const USES: readonly { value: Use; label: string }[] = [
   { value: 'video', label: '只放视频的' },
   { value: 'files', label: '只放录音' },
 ];
+/** 有重说的时候是四样，写短一些才放得下。 */
+const WITH_REVOICED: typeof USES = [
+  { value: 'auto', label: '自动' },
+  { value: 'video', label: '视频的' },
+  { value: 'files', label: '录音' },
+  { value: 'revoiced', label: '重说的' },
+];
 
 /** 自动时用的是哪里的，为什么。 */
 const FOUND: Record<TimelineVoice, string> = {
+  revoiced: '照角色的标准音重说过，听写核对没有问题，所以放重说的，里面连现场声都有。',
   video: '视频里就是你的配音，和口型对得上，所以放视频自己的声音。',
   respoken:
     '视频里照着你的配音重新说了一遍，听起来是同样的话，所以放视频自己的声音。个别字换了认不出来，导出之前请听一遍。',
@@ -66,11 +74,16 @@ export function VoicePanel({
   const auto = found[index];
   const shot = shots[index];
   if (!auto || shot?.picture.kind !== 'video' || shot.lines.length === 0) return null;
-  const { jobId, ownSoundId, videoMs, fromMs } = shot.picture;
-  if (!ownSoundId) return null;
+  const { jobId, ownSoundId, videoMs, fromMs, revoiced } = shot.picture;
+  if (!ownSoundId && !revoiced) return null;
   const sharing = sharingVideo(found, jobId);
   const choice = voiceChoiceOf(voices, shot);
-  const use: Use = choice?.use ?? 'auto';
+  // 选的是以前重说的那一条，就和没有选过一样。
+  const isOldRevoice = choice?.use === 'revoiced' && choice.soundId !== revoiced?.soundId;
+  const use: Use = isOldRevoice ? 'auto' : (choice?.use ?? 'auto');
+  const options = (revoiced ? WITH_REVOICED : USES).filter(
+    ({ value }) => value !== 'video' || ownSoundId,
+  );
 
   const change = (next: VoiceChoice | null) => {
     setNote('');
@@ -81,7 +94,10 @@ export function VoicePanel({
     change(
       next === 'auto'
         ? null
-        : { jobId, use: next, lines: next === 'video' ? suggestTimes(sharing) : [] },
+        : {
+            ...{ jobId, use: next, lines: next === 'video' ? suggestTimes(sharing) : [] },
+            ...(next === 'revoiced' ? { soundId: revoiced?.soundId } : {}),
+          },
     );
   const setTime = (lineId: string, times: { startMs?: number; endMs?: number }) =>
     choice &&
@@ -116,19 +132,42 @@ export function VoicePanel({
   const numbers = sharing.map(({ number }) => number).join('、');
   return (
     <div className="inspector-section">
-      <Segmented label="台词的声音" value={use} options={USES} onChange={choose} />
+      <Segmented label="台词的声音" value={use} options={options} onChange={choose} />
       <p className="hint">
         {use === 'auto' && FOUND[auto.voice]}
         {use === 'auto' &&
           auto.hasExtraSound &&
           '里面还有一点别的声音，放一遍听听，不要的话选“只放录音”。'}
         {use === 'video' && '只放视频自己的声音，不再放配音。放一遍听听，字幕照下面的时间。'}
+        {use === 'revoiced' && '放照角色的标准音重说的，里面连现场声都有。字幕照它说的时间。'}
         {use === 'files' &&
           (playsVideo(auto.voice)
             ? '只放你的配音，照台词的长短依次排，口型可能对不上。'
             : '只放你的配音。')}
         {sharing.length > 1 && ` 镜头 ${numbers} 是同一个视频，一起换。`}
       </p>
+      {revoiced && revoiced.verdict !== 'ok' && use !== 'revoiced' && (
+        <div className="final-group">
+          <p className="hint warn" role="status">
+            {revoiced.verdict === 'unchecked'
+              ? '重说的那一条没有核对过，选“重说的”听一遍，对的话留着。'
+              : `重说的那一条${revoiced.problems.join('；')}。也可能是听写听错了，选“重说的”听一遍，对的话留着。`}
+          </p>
+          {revoiced.details.map((detail) => (
+            <p key={detail} className="hint">
+              {detail}
+            </p>
+          ))}
+        </div>
+      )}
+      {revoiced?.isOld && (
+        <p className="hint warn">重说之后，标准音又换过。要照新的再说一遍，在“声音”里重做。</p>
+      )}
+      {use === 'revoiced' && shot.voice !== 'revoiced' && (
+        <p className="hint warn" role="status">
+          重说之后，台词或者镜头的时长改了，没有用上。
+        </p>
+      )}
       {use === 'video' && !isUsed && (
         <div className="final-group">
           <p className="hint warn" role="status">

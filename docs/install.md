@@ -46,16 +46,17 @@
    不用管理员权限，不改终端的设置，不动系统里的 Node、数据库和 FFmpeg。
    许可是 PolyForm Strict 1.0.0：个人和其他非商业用途可以使用，不能商用，不能再分发。……
 
-     studio               下载 27 MB    来自 GitHub
+     studio               下载 44 MB    来自 GitHub
      Node 26.15.1         下载 32 MB    来自 nodejs.org
      PostgreSQL 18.7      下载 14 MB    来自 Maven 中央仓库
      FFmpeg               用机器上已有的 /usr/bin/ffmpeg
-     Node 和 PostgreSQL 连不上或者太慢时，自动换国内的镜像下载（npmmirror、阿里云、华为云），内容照样核对。
+     听写的模型           下载 87 MB    来自 Hugging Face
+     Node、PostgreSQL 和听写的模型连不上或者太慢时，自动换国内的镜像下载（npmmirror、阿里云、华为云、hf-mirror），内容照样核对。
 
    打开网页不用登录：这台电脑上能运行程序的人和 agent，都能用它、都能批准花钱。
    几个人共用的电脑，请选要登录：按 n 停下，在刚才那一条的最后加上 --with-login，再执行一次。
 
-   一共下载 73 MB，装好之后占 402 MB。你的作品以后也放在这个目录里。
+   一共下载 177 MB，装好之后占 532 MB。你的作品以后也放在这个目录里。
    开始装吗？[y/N]
    ```
 
@@ -93,7 +94,9 @@ sh install.sh
 
 ### 下载太慢，或者连不上
 
-Node 和 PostgreSQL 会自己换国内的镜像：官方的网站连不上、说太忙，或者一分钟里平均每秒不到 20 KB，就换下一个，已经下载的接着用。FFmpeg 没有合适的镜像，机器上先装好 FFmpeg 就不用下载它。
+Node、PostgreSQL 和听写的模型会自己换国内的镜像：官方的网站连不上、说太忙，或者一分钟里平均每秒不到 20 KB，就换下一个，已经下载的接着用。FFmpeg 没有合适的镜像，机器上先装好 FFmpeg 就不用下载它。
+
+听写的模型只用来核对照角色声音重说的台词，要有自己部署的 H3 才用得上。它没有下载成也照样装好，下次启动或者更新时再试；没有它，重说的台词写成“没有核对”，自己听过再用。不想下载的，安装时在前面写上 `SPEECH_MODELS=none`，或者以后写进 `~/.green-fruit/data/options.env`。
 
 studio 自己的安装包和 FFmpeg 只在 GitHub 和国外的网站上有。都不行时，找一台能连上的 Mac 或 Linux 电脑，把要用的全部下载好，拷过来，**装的时候就不用联网**。
 
@@ -573,4 +576,4 @@ studio 的许可是 [PolyForm Strict 1.0.0](../LICENSE)：个人和其他非商�
 
 ## 用到的程序
 
-安装时从官方地址下载，不行时换镜像，都核对写死的校验值：[Node.js](https://nodejs.org)（MIT 等）、[PostgreSQL](https://www.postgresql.org)（PostgreSQL 许可证，由 [zonky](https://github.com/zonkyio/embedded-postgres-binaries) 编译）、FFmpeg（GPL 3；Linux 的来自 [FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds)，Mac 的来自 [Martin Riedl](https://ffmpeg.martin-riedl.de)，只在机器上没有合适的时候下载）。别的第三方程序和许可证在网页的“关于”里能打开（左下角；要登录的在账号菜单里），也在 `programs/current/THIRD_PARTY_LICENSES`。
+安装时从官方地址下载，不行时换镜像，都核对写死的校验值：[Node.js](https://nodejs.org)（MIT 等）、[PostgreSQL](https://www.postgresql.org)（PostgreSQL 许可证，由 [zonky](https://github.com/zonkyio/embedded-postgres-binaries) 编译）、FFmpeg（GPL 3；Linux 的来自 [FFmpeg-Builds](https://github.com/FFmpeg-Builds/FFmpeg-Builds)，Mac 的来自 [Martin Riedl](https://ffmpeg.martin-riedl.de)，只在机器上没有合适的时候下载）、听写和认声音的模型（都是 Apache 2.0：[sherpa-onnx 的中文小模型](https://huggingface.co/csukuangfj/sherpa-onnx-zipformer-ctc-small-zh-int8-2025-07-16)，和阿里巴巴 [3D-Speaker 的 CAM++](https://modelscope.cn/models/iic/speech_campplus_sv_zh_en_16k-common_advanced)）。别的第三方程序和许可证在网页的“关于”里能打开（左下角；要登录的在账号菜单里），也在 `programs/current/THIRD_PARTY_LICENSES`。

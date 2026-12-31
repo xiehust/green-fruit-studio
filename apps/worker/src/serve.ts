@@ -4,7 +4,12 @@ import {
   postgresConfigFromEnv,
   waitForDatabase,
 } from '@green-fruit/db';
-import { createDiskMediaStore, mediaDirectoryFromEnv, requireFfmpeg } from '@green-fruit/media';
+import {
+  createDiskMediaStore,
+  mediaDirectoryFromEnv,
+  openEars,
+  requireFfmpeg,
+} from '@green-fruit/media';
 import type { ModelRuntime } from '@green-fruit/models/sand-ai';
 import { unsaved } from './context.ts';
 import { textModelOpener } from './text-model.ts';
@@ -69,6 +74,7 @@ export async function serve(runtime: ModelRuntime): Promise<void> {
       {
         db,
         media,
+        openEars: () => openEars(),
         ...createVendors({ db, media, stepMs }, runtime),
         openTextModel: textModelOpener({ db, runtime, simulatedDelayMs: stepMs }),
       },

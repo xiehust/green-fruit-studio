@@ -212,7 +212,11 @@ function Card({
     card.current?.focus({ preventScroll: true });
   }, [wanted]);
   const part = job.paragraphs ? `，只拆新加的 ${job.paragraphs.length} 段` : '';
-  const title = `${JOB_KIND_LABELS[job.kind]}${job.text && `“${job.text}”`}${part}`;
+  // 环境声和重说台词的名称已经写全了。
+  const title =
+    job.kind === 'sound' && job.text
+      ? job.text
+      : `${JOB_KIND_LABELS[job.kind]}${job.text && `“${job.text}”`}${part}`;
   const act = (what: string, path: string) =>
     run(what, async () => {
       try {

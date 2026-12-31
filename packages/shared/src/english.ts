@@ -39,6 +39,12 @@ export const ENGLISH_SOURCE_LABELS: Record<EnglishSourceField, string> = {
 export type EnglishSource = Record<Exclude<EnglishSourceField, ChosenField>, string> &
   Partial<Record<ChosenField, string>>;
 
+export interface EnglishTone {
+  lineId: string;
+  tone: string;
+}
+export const ENGLISH_TONE_MAX_LENGTH = 200;
+
 export interface ShotEnglish {
   /**
    * 动作、站位、景别、机位、镜头怎样动和光线，全部用英文写。提到角色时用他的称呼。只写了声音时是空的：拍的时候照旧用
@@ -47,6 +53,8 @@ export interface ShotEnglish {
   text: string;
   /** 要有什么声音，例如脚步、兵器相碰。 */
   sound: string;
+  /** 每句台词用什么语气说，照角色的声音重说时用。没有写的句子不列，一句都没有写时没有这一项。 */
+  tones?: EnglishTone[];
   /** 写的时候看着的中文。 */
   source: EnglishSource;
 }
@@ -63,6 +71,18 @@ export const shotEnglishSchema = z
       ENGLISH_SOUND_MAX_LENGTH,
       `要有的声音最多 ${ENGLISH_SOUND_MAX_LENGTH} 个字符`,
     ),
+    tones: z
+      .array(
+        z.strictObject({
+          lineId: z.uuid(),
+          tone: textSchema()
+            .min(1)
+            .max(ENGLISH_TONE_MAX_LENGTH, `语气最多 ${ENGLISH_TONE_MAX_LENGTH} 个字符`),
+        }),
+      )
+      .min(1)
+      .max(200)
+      .optional(),
     source: z.strictObject({
       action: source('动作', SHOT_ACTION_MAX_LENGTH),
       cameraPosition: source('机位', SHOT_DETAIL_MAX_LENGTH),
@@ -77,7 +97,10 @@ export const shotEnglishSchema = z
       cameraMove: source('运镜', CHOICE_MAX_LENGTH).optional(),
     }),
   })
-  .refine(({ text, sound }) => text !== '' || sound !== '', '英文的拍摄说明和声音不能都是空的')
+  .refine(
+    ({ text, sound, tones }) => text !== '' || sound !== '' || tones,
+    '英文的拍摄说明、声音和语气不能都是空的',
+  )
   .nullable();
 
 /** 现在的中文，写英文时和它一起存下。 */
@@ -120,6 +143,11 @@ export function staleSources(
 /** 数据库存 JSON 时会改字段的先后，读出来照固定的先后排好，比较时才不会以为改过。 */
 export function completeEnglish(saved: ShotEnglish | null): ShotEnglish | null {
   if (!saved) return null;
-  const { text, sound, source: from } = saved;
-  return { text, sound, source: englishSourceOf(from, from) };
+  const { text, sound, tones, source: from } = saved;
+  return {
+    text,
+    sound,
+    ...(tones ? { tones: tones.map(({ lineId, tone }) => ({ lineId, tone })) } : {}),
+    source: englishSourceOf(from, from),
+  };
 }

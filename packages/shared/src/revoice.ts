@@ -1,0 +1,168 @@
+import { z } from 'zod';
+import type { TimeSpan } from './timeline.ts';
+
+/*
+ * 照角色的声音重说，见 ADR 0031。一个角色有一段定稿的标准音，拍好的台词视频照它把话重新说一遍，画面不变，现场声一起
+ * 出来。
+ */
+
+/** 标准音多长。太短听不准音色，太长要传的太大。 */
+export const REFERENCE_VOICE_MS = { min: 4000, max: 10_000 };
+/** 几句配音接成标准音时，最多用几句。 */
+export const REFERENCE_VOICE_TAKES_MAX = 6;
+
+/** 标准音从哪里来：选好的音色的试听，或者主人挑的几句配音，按先后。 */
+export const referenceVoiceSourceSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('sample') }),
+  z.strictObject({
+    kind: z.literal('takes'),
+    jobIds: z
+      .array(z.uuid())
+      .min(1, '请至少选一句配音')
+      .max(REFERENCE_VOICE_TAKES_MAX, `最多选 ${REFERENCE_VOICE_TAKES_MAX} 句`),
+  }),
+]);
+export type ReferenceVoiceSource = z.infer<typeof referenceVoiceSourceSchema>;
+export const newReferenceVoiceSchema = z.strictObject({
+  requestId: z.uuid(),
+  source: referenceVoiceSourceSchema,
+});
+
+/** 一段做好的标准音。没有定稿的只能听，不能用。 */
+export interface ReferenceVoice {
+  id: string;
+  mediaId: string;
+  durationMs: number;
+  source: ReferenceVoiceSource['kind'];
+  createdAt: string;
+  approvedAt: string | null;
+}
+/** 能拿来做标准音的一句配音。 */
+export interface ReferenceVoiceTake {
+  jobId: string;
+  mediaId: string;
+  durationMs: number;
+  text: string;
+  shotNumber: number | null;
+}
+export interface ReferenceVoices {
+  characterId: string;
+  /** 现在用着的。 */
+  approved: ReferenceVoice | null;
+  /** 刚做好、还没有定稿的。 */
+  draft: ReferenceVoice | null;
+  /** 选好的音色有没有试听能用，没有时写明为什么。 */
+  sample: { mediaId: string; durationMs: number } | null;
+  sampleProblem: string;
+  /** 主人后来换过音色，标准音还是以前那个的。 */
+  isVoiceChanged: boolean;
+  takes: ReferenceVoiceTake[];
+}
+
+// ---- 自动核对 ----
+
+/** 一句台词听写出来怎么样。时间从视频的开头算起，是实际说的时候。 */
+export interface CheckedLine extends TimeSpan {
+  lineId: string;
+  /** 听写出来的字。 */
+  said: string;
+  /** 漏掉的、说错的字，照台词的先后。 */
+  missed: string;
+  /** 这一句一共几个字，错了几个，连着最多错几个。 */
+  total: number;
+  wrong: number;
+  wrongInRow: number;
+}
+/** 对一条重说的声音听写、量相似度的结果。只有这个人自己的几句。 */
+export interface SpeechCheck {
+  lines: CheckedLine[];
+  /** 台词以外多说的话。 */
+  extra: string;
+  /** 和标准音有多像，-1 到 1。话太短、量不准时为 null。 */
+  alike: number | null;
+}
+
+/** 像到这个程度才算同一个人。照标准音重说的在 0.75 以上，换一个角色到不了 0.45。 */
+export const SAME_VOICE = 0.65;
+/** 听写自己也会错，所以错这么多以内的不算，但是连着错两个字的算。 */
+const WRONG_SHARE = 0.15;
+const WRONG_IN_ROW = 2;
+/** 多出一个字，多半是把别的声音听成了字。 */
+const EXTRA_MAX = 1;
+
+/** ok：自动放进成片。bad：有不对的地方，主人听过说对才用。unchecked：没有核对，也要主人听过。 */
+export type SpeechVerdict = 'ok' | 'bad' | 'unchecked';
+export interface JudgedSpeech {
+  verdict: SpeechVerdict;
+  /** 哪里不对，只有编号和数字，没有台词的内容。 */
+  problems: string[];
+  /** 和台词有关的内容，给人看，或者放进 agent 的 data。 */
+  details: string[];
+}
+
+const isLineWrong = ({ total, wrong, wrongInRow }: CheckedLine) =>
+  wrongInRow >= WRONG_IN_ROW || wrong > Math.max(1, total * WRONG_SHARE);
+
+/** numberOf 给出一句台词怎么称呼，例如“镜头 3 第 1 句”。 */
+export function judgeSpeech(
+  check: SpeechCheck | null,
+  numberOf: (lineId: string) => string,
+): JudgedSpeech {
+  if (!check) return { verdict: 'unchecked', problems: [], details: [] };
+  const { lines, extra, alike } = check;
+  const wrong = lines.filter(isLineWrong);
+  const hasExtra = [...extra].length > EXTRA_MAX;
+  const isOther = alike !== null && alike < SAME_VOICE;
+  const problems = [
+    ...wrong.map(({ lineId }) => `${numberOf(lineId)}像是漏了字或者说错了`),
+    ...(hasExtra ? ['像是多说了台词里没有的话'] : []),
+    ...(isOther
+      ? [
+          `听起来不像标准音，相似度 ${(Math.floor(alike * 100) / 100).toFixed(2)}，低于 ${SAME_VOICE}`,
+        ]
+      : []),
+  ];
+  const details = [
+    ...wrong.map(
+      ({ lineId, said, missed }) =>
+        `${numberOf(lineId)}听写出来是“${said || '（没有听到）'}”${missed ? `，没有对上的字：${missed}` : ''}`,
+    ),
+    ...(hasExtra ? [`多出来的话：“${extra}”`] : []),
+  ];
+  return { verdict: problems.length > 0 ? 'bad' : 'ok', problems, details };
+}
+
+/** 几个人的合在一起：有一个不行就是不行。 */
+export const worstOf = (verdicts: readonly SpeechVerdict[]): SpeechVerdict =>
+  verdicts.includes('bad') ? 'bad' : verdicts.includes('unchecked') ? 'unchecked' : 'ok';
+
+// ---- 接成一条 ----
+
+/** 重说之后，一句台词几时说。 */
+export interface RevoicedLine extends TimeSpan {
+  lineId: string;
+  /** 说的是哪几个字。之后改了台词，就不再用。 */
+  text: string;
+}
+
+/**
+ * 整条声音里哪一段用谁的：在两句之间的空隙中间换人。lines 要按先后，返回的首尾相接，从 0 到 totalMs。
+ */
+export function splitBySpeaker(
+  lines: readonly (TimeSpan & { speakerId: string })[],
+  totalMs: number,
+): (TimeSpan & { speakerId: string })[] {
+  const parts: (TimeSpan & { speakerId: string })[] = [];
+  let lastEndMs = 0;
+  for (const { speakerId, startMs, endMs } of lines) {
+    const last = parts.at(-1);
+    if (!last) parts.push({ speakerId, startMs: 0, endMs: totalMs });
+    else if (last.speakerId !== speakerId) {
+      const atMs = Math.round((lastEndMs + Math.max(startMs, lastEndMs)) / 2);
+      last.endMs = atMs;
+      parts.push({ speakerId, startMs: atMs, endMs: totalMs });
+    }
+    lastEndMs = Math.max(lastEndMs, endMs);
+  }
+  return parts.filter(({ startMs, endMs }) => endMs > startMs);
+}

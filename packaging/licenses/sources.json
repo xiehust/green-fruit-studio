@@ -1,5 +1,24 @@
 {
   "npm": {
+    "sherpa-onnx-node": {
+      "license": "Apache-2.0",
+      "texts": ["speech/sherpa-onnx.txt"],
+      "from": "https://github.com/k2-fsa/sherpa-onnx"
+    },
+    "sherpa-onnx-*": {
+      "license": "Apache-2.0",
+      "texts": [
+        "speech/sherpa-onnx.txt",
+        "speech/onnxruntime.txt",
+        "speech/onnxruntime-third-party.txt",
+        "speech/kissfft.txt",
+        "speech/hclust-cpp.txt",
+        "speech/nlohmann-json.txt",
+        "speech/eigen-MPL-2.0.txt"
+      ],
+      "from": "https://github.com/k2-fsa/sherpa-onnx",
+      "note": "里面还有 ONNX Runtime（MIT，https://github.com/microsoft/onnxruntime）、kaldi-native-fbank、kaldi-decoder、kaldifst、OpenFst、simple-sentencepiece（都是 Apache 2.0）、KISS FFT（BSD 3，https://github.com/mborgerding/kissfft）、hclust-cpp（BSD 2，https://github.com/csukuangfj/hclust-cpp）、JSON for Modern C++（MIT，https://github.com/nlohmann/json）和 Eigen（MPL 2，源码在 https://gitlab.com/libeigen/eigen）。各自的原文在下面。"
+    },
     "standardwebhooks": {
       "license": "MIT",
       "texts": ["npm/standardwebhooks.txt"],
@@ -278,6 +297,20 @@
       "license": "BSD 3-Clause",
       "texts": ["postgres/zstd.txt"],
       "from": "https://github.com/facebook/zstd"
+    }
+  },
+  "speech": {
+    "听写的模型 sherpa-onnx-zipformer-ctc-small-zh-int8-2025-07-16": {
+      "license": "Apache-2.0",
+      "texts": ["speech/sherpa-onnx.txt"],
+      "from": "https://huggingface.co/csukuangfj/sherpa-onnx-zipformer-ctc-small-zh-int8-2025-07-16",
+      "note": "新一代 Kaldi 的团队训练，那一页写明许可证是 Apache 2.0。原样使用，只改了文件名。"
+    },
+    "认声音的模型 3D-Speaker CAM++（speech_campplus_sv_zh_en_16k-common_advanced）": {
+      "license": "Apache-2.0",
+      "texts": ["speech/3D-Speaker.txt"],
+      "from": "https://modelscope.cn/models/iic/speech_campplus_sv_zh_en_16k-common_advanced",
+      "note": "阿里巴巴达摩院 3D-Speaker 项目训练，那一页写明许可证是 Apache License 2.0；转成 ONNX 的来自 https://huggingface.co/csukuangfj/speaker-embedding-models。原样使用，只改了文件名。"
     }
   }
 }

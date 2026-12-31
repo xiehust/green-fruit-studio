@@ -4,6 +4,7 @@ import {
   ENGLISH_SOUND_MAX_LENGTH,
   ENGLISH_SOURCE_LABELS,
   ENGLISH_TEXT_MAX_LENGTH,
+  ENGLISH_TONE_MAX_LENGTH,
   type EnglishSourceField,
   englishSourceOf,
   SHOT_SIZE_LABELS,
@@ -16,7 +17,7 @@ import { ENGLISH_ID } from '../links.ts';
 import type { ShotForm } from '../ShotFields.tsx';
 import { Badge } from '../ui/Badge.tsx';
 import { Button } from '../ui/Button.tsx';
-import { TextArea } from '../ui/Field.tsx';
+import { TextArea, TextField } from '../ui/Field.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { useShot } from './ShotProvider.tsx';
 
@@ -67,9 +68,10 @@ export function EnglishFields() {
   const { editor, preview } = useShot();
   const { form, edit } = editor;
   const { english, now, isFirst, stale } = useEnglish();
-  /** 从成片页的“现场声”过来写声音。 */
+  /** 从成片页的“声音”过来写声音。 */
   const isWanted = useLocation().hash === `#${ENGLISH_ID}`;
-  const isWritten = english.text !== '' || english.sound !== '';
+  const tones = english.tones ?? [];
+  const isWritten = english.text !== '' || english.sound !== '' || tones.length > 0;
   // 只有认得它的模型才用得上。写过的总要看得到。
   if (!preview?.readsEnglish && !isWritten && !isWanted) return null;
   const change = (changes: Partial<ShotForm['english']>) =>
@@ -86,7 +88,7 @@ export function EnglishFields() {
         <p className="hint">
           自部署的 H3 用英文拍得更准，景别和镜头怎样动也只照英文，不再另外加。
           {form.lines.length > 0
-            ? '这个镜头有台词，拍出来只有配音；要有的声音在成片页补现场声时用，可以只写它，拍好的视频不会过期。'
+            ? '这个镜头有台词，拍出来只有配音；要有的声音和语气在成片页补现场声、重说台词时用，可以只写这两样，拍好的视频不会过期。'
             : '整段没有台词、每个镜头都写齐了英文和声音时，会拍出打斗声、环境声；缺一样就没有声音。'}
           可以让 agent 写。
         </p>
@@ -131,6 +133,22 @@ export function EnglishFields() {
           lang="en"
           placeholder="fast footsteps on gravel, a sharp whoosh, a heavy metallic clang"
         />
+        {form.lines.map(({ id, text }, index) => (
+          <TextField
+            key={id}
+            label={`第 ${index + 1} 句的语气（英文）`}
+            value={tones.find(({ lineId }) => lineId === id)?.tone ?? ''}
+            onChange={(tone) =>
+              change({
+                tones: [...tones.filter(({ lineId }) => lineId !== id), { lineId: id, tone }],
+                ...(english.source ? {} : { source: now }),
+              })
+            }
+            maxLength={ENGLISH_TONE_MAX_LENGTH}
+            placeholder="quiet, holding back anger"
+            hint={`“${text}”照角色的声音重说时用。`}
+          />
+        ))}
       </div>
     </details>
   );

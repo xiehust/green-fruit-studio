@@ -172,6 +172,13 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 环境声怎样铺、怎样渐变只在 `packages/shared/src/bed.ts`，写成音量的折线（`Cue.levels`），预览的 `sounds.ts` 和导出的 `mix.ts` 都照着它放，不另外算渐变。叠在配音下面的 `Cue` 写 `layer`。
   - 英文的拍摄说明可以只有 `sound`，这时拍的时候当作没有写英文（`pickEnglish`）。锁着配音的视频，`sound` 不影响它过没过期，见 `changes.ts` 的 `englishOf`。
   - 读任务表时，`segment_id` 和 `location_id` 上现在也有 `sound` 的，只要视频或图片的，写明 `kind`。
+- 照角色的标准音重说台词（[ADR 0031](docs/adr/0031-lines-are-respoken-in-the-characters-voice.md)）也是 `sound` 任务，多一列 `speaker_id`，一个人一条：
+  - 只要现场声的，写明 `speaker_id is null`，不然会把重说的算进去。现在怎么样、能不能做由 `apps/api/src/revoicing.ts` 的 `draftVoices` 算，接在 `planSounds` 里；报价和提交时 `voices` 不能和 `fields`、`beds` 一起写。
+  - 台词、几时说都照拍好的那条视频的快照，不读现在的；现在的改过就不让做。提示词里 `<d>` 以外只能有英文，语气用 `english.tones`，它不进视频的快照，所以不会让视频过期。
+  - 听写和相似度由后台在 `apps/worker/src/revoicing.ts` 做，结果存 `heard_voices.speech`，**存的是量出来的，算不算有问题每次由 `judgeSpeech` 判断**，改界线不用重新听。`problems` 只有编号和数字，能写进给 agent 的说明；有台词内容的在 `details`，只放进 `data`。
+  - 几个人的接成一条存在 `revoicings`，选哪几条在 `combineTakes`，成片用哪一条在 `readRevoiced`。放不放由 `final-cut.ts` 的 `applyVoices` 决定，主人选过的跟着 `soundId` 走，别处不另外判断。
+  - 听写在单独的进程里（`packages/media/src/ears-child.ts`），用 `openEars` 打开，没有模型时是 `null`，要写成“没有核对”，不能当成核对过了。测试给假的 `openEars`，不用真的模型；换了模型或者对字的办法（`speech-check.ts`），拿真的片子重新量，数字写进 ADR。
+  - 标准音做一段、定稿都只有主人能做（`apps/api/src/reference-voices.ts`），agent 只能看。
 - 整集预演用 `apps/web/src/preview` 的 `<EpisodePreview>`，放在换镜头时不会重建的地方，例如 `WorkspaceLayout` 的 `footer`。**播放不能换页面选中的镜头**：换了的话，手边的付费按钮会变成另一个镜头的，点下去就花错钱。`onShotChange` 只在人自己选的时候调用；页面要标出正在放哪个，用 `usePlayingShot`，样子要和选中分得清。播放器（`player.ts`）不依赖 React，以声卡的时钟为准；视频一直静音，配音和视频自己的声音都由 `cues.ts` 列出、`sounds.ts` 放。改了它，跑 `e2e/preview-playback.test.ts`，它从外面量换镜头晚了多少、声音和画面差多少，机器很忙时不准，要单独跑（GitHub 上带 `@单独跑` 标记的不和别的一起跑，再有这样的测试也加上）；再用 `PREVIEW_LONG=1` 跑 `e2e/preview-long.test.ts`，看 60 个镜头时内存会不会涨。别的页面要打开全屏的预演，用 `useFullPreview`，写明从哪个时间开始：顶栏的总是从头，窄条和抽屉放大时接着现在的位置。页面里有这一集的窄条或抽屉时，它会先让那里停下，关掉后让那里停在看到的地方。
 - 成片（[ADR 0024](docs/adr/0024-final-cut-follows-one-plan.md)）：
   - 每一刻看到什么、听到什么，只由 `packages/shared/src/final-cut.ts` 的 `planFinal` 算，预览和导出都照它做，不要在别处另算。加了新的设置：写进 `finalFields` 和 `DEFAULT_FINAL_SETTINGS`，读以前存下的由 `completeSettings` 补上；再写进计划，两边都要做到。
@@ -235,6 +242,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 读自己的网页用 `readLocal`，不用 `fetch`：设了代理时，`fetch` 连本机的也交给代理。
   - 更新时，管理进程在全部能用之后清掉 `pending.json`。从那时起新的一版可能已经有新做的内容，绝不能再自动换回去，换之前都要先看它还在不在。
   - 传给服务的环境变量由 `serviceEnv` 列出，新的设置加进 `OPTION_NAMES`；新的数据文件放在 `data` 里，备份才会带上。
+  - 听写的模型不是非要不可：没有下载成只说一声，不能让安装、更新和启动失败（`ensureSpeechModels`）。测试里写 `SPEECH_MODELS=none`，不然会真的去下载。
   - 下载的程序写死版本、大小和校验值，在 `tools.json`。运行时要用的文件放在各包的 `src` 或 `assets` 里，别处的不会打进包；新的依赖要有许可证原文，包里没有附的，从它的源码里找来放进 `packaging/licenses`，否则打包会停下。
   - `install.sh` 只用 POSIX 的写法，Mac 和 Linux 自带的命令都要认。变量后面紧接着中文时写成 `${name}`：Mac 自带的 `sh` 会把中文当成名字的一部分。
   - 改到安装和 `gfs` 的，看 GitHub 上“Mac”那一项：它在真的 Mac 上用一遍（`packaging/check`）。主人会用到的新命令，在那里也加一步。

@@ -15,6 +15,7 @@ unset NODE_OPTIONS NODE_PATH CDPATH
 version='@VERSION@'
 node_version='@NODE_VERSION@'
 postgres_version='@POSTGRES_VERSION@'
+speech_version='@SPEECH_VERSION@'
 
 say() { printf '%s\n' "$*"; }
 stop() {
@@ -191,6 +192,11 @@ $(printf '%s\n' $1)"
   mv "$target.part" "$target"
 }
 
+# 听写的模型不想要时，写 SPEECH_MODELS=none。
+wanted_speech() { [ "${SPEECH_MODELS:-}" = none ] || printf '%s' "$speech_urls"; }
+# 国内连不上官方的，换这个镜像。
+speech_mirror() { printf 'https://hf-mirror.com/%s' "${1#https://huggingface.co/}"; }
+
 # ── 只下载，给另一台电脑用 ───────────────────────────────────────
 
 # 用法：download_for 系统 目录。把这种系统的全部文件下载到那里。
@@ -209,6 +215,13 @@ download_for() {
   set -- $ffmpeg_checks
   for url in $ffmpeg_urls; do
     fetch "$url" "$1" "$2"
+    shift 2
+  done
+  # 听写的模型不是非要不可，没有下载成也能装。
+  set -- $speech_checks
+  for url in $(wanted_speech); do
+    (fetch "$url $(speech_mirror "$url")" "$1" "$2") ||
+      say '听写的模型没有下载好，不影响安装，装好之后会再下载。'
     shift 2
   done
   [ "$0" -ef "$downloads/install.sh" ] || cp "$0" "$downloads/install.sh"
@@ -287,7 +300,7 @@ choose "$platform"
 [ -n "$package_file" ] || stop "这一份是给别的系统用的，没有 $platform 的。请找给你的人要一份。"
 
 if [ -n "$only_urls" ]; then
-  for url in $package_url "$node_url" "$postgres_url" $ffmpeg_urls; do say "$url"; done
+  for url in $package_url "$node_url" "$postgres_url" $ffmpeg_urls $(wanted_speech); do say "$url"; done
   exit 0
 fi
 
@@ -486,8 +499,13 @@ else
   has_ffmpeg=''
   plan FFmpeg 'GitHub 等，见 --urls' "$ffmpeg_urls" "$ffmpeg_bytes" "$ffmpeg_kb" "$home/tools/ffmpeg"
 fi
+# 不是非要不可：没有下载成也照样装好。给了 --files、里面又没有的，不去下载。
+if [ -n "$(wanted_speech)" ] && { [ -z "$files" ] || [ -f "$files/tokens.txt" ]; }; then
+  plan '听写的模型' 'Hugging Face' "$speech_urls" "$speech_bytes" "$speech_kb" \
+    "$home/tools/speech-$speech_version"
+fi
 [ $download = 0 ] ||
-  say '  Node 和 PostgreSQL 连不上或者太慢时，自动换国内的镜像下载（npmmirror、阿里云、华为云），内容照样核对。'
+  say '  Node、PostgreSQL 和听写的模型连不上或者太慢时，自动换国内的镜像下载（npmmirror、阿里云、华为云、hf-mirror），内容照样核对。'
 # 空的数据库，加上它写日志要用的。
 space=$((space + 102400))
 if [ -n "$from_docker" ]; then

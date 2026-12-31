@@ -81,6 +81,24 @@ H3 和 H3-Image 的开源权重**不授权在美国、欧盟、英国和韩国�
 
 怎样存、怎样叠进成片见 [ADR 0030](../adr/0030-location-sound-is-another-job.md)。
 
+### 照参考音重说台词
+
+同一个接口还能把整条声音照一段参考音重说，画面不变，现场声一起出来【实测，原版 H3】。和上面不一样的：
+
+| 字段               | 填什么                                                                       |
+| ------------------ | ---------------------------------------------------------------------------- |
+| `audio_noise_mask` | 文件，内容是 `1`：整条重做                                                   |
+| `audio_reference`  | `{"audio_url":"data:audio/wav;base64,…"}`，和锁录音时同一个字段，不写 `audio_mode` |
+| `input_references` | 说话的人正在说话的那一帧                                                     |
+| 步数               | 50。30 步还没有比过                                                          |
+
+- **一次只能带一段参考音**，提示词里是 `<Audio 1>`。一段里有几个人说话，每人各做一遍，再在两句之间的空隙里接起来。
+- `subject_definitions` 写 `<Audio 1> is the voice-timbre reference for <Subject 2> (S1)`，`retention_analysis` 写 `reference - the speaker keeps exactly the vocal timbre and pitch range of <Audio 1> without copying its words`，本人的每一句写 `using the voice timbre of <Audio 1>`。
+- 台词照写成 `From 00:00.560 to 00:03.970, <Subject 2> (S1) says (语气), …, <d>[Chinese] …</d>`，时间用原来那条里开口和说完的时候。实际开口会晚一点，最多晚了一秒，说完的时候差不多，所以字幕照听写出来的时间。
+- 两句真的比过：和参考音的相似度都是 0.78，原来锁着录音拍的是 0.24 和 0.53；听写出来的字也对。
+
+怎样存、怎样核对见 [ADR 0031](../adr/0031-lines-are-respoken-in-the-characters-voice.md)。
+
 - **别的没有录音的锁一段静音**，代价是没有环境声。台词只有模拟的提示音时也一样，出来的没有声音，人物基本不开口【实测】，提交之前写明。
 
 ### 提示词

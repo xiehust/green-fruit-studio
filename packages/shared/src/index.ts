@@ -39,6 +39,7 @@ export { compareScripts, planRescript } from './rescript-plan.ts';
 export { isHeading } from './rescript-scenes.ts';
 export * from './rescript-split.ts';
 export * from './rescript-views.ts';
+export * from './revoice.ts';
 export * from './sample-script.ts';
 export * from './scene-heading.ts';
 export * from './script.ts';

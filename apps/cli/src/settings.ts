@@ -7,7 +7,7 @@ import { readIfExists, replaceFile } from './files.ts';
 import { agentSocketOf, type Home } from './home.ts';
 import { DATABASE, DATABASE_USER } from './postgres.ts';
 import { Problem } from './problem.ts';
-import { ffmpegOf } from './tools.ts';
+import { ffmpegOf, speechModelsOf } from './tools.ts';
 
 export const DEFAULT_PORT = 4100;
 
@@ -74,6 +74,7 @@ export const OPTION_NAMES = [
   'SAND_AI_DOWNLOAD_DOMAINS',
   'MINIMAX_REQUESTS_PER_MINUTE',
   'SIMULATED_STEP_MS',
+  'SPEECH_MODELS',
   // 只在测试里用：指向假的供应商服务器。
   'SAND_AI_BASE_URL',
   'SAND_AI_POLL_MS',
@@ -98,6 +99,9 @@ export const OPTIONS_TEMPLATE = `# studio 的可选设置，改完执行 gfs sto
 # MiniMax 每分钟最多合成几句。不填照官方给充值用户的：国内站 20，国际站 60。
 # MINIMAX_REQUESTS_PER_MINUTE=20
 
+# 核对重说的台词要用听写的模型，约 90 MB，安装、更新和启动时自动下载。不想要时去掉前面的 #。
+# SPEECH_MODELS=none
+
 # 用这台机器的 AWS 身份连接模型时，AWS 开头的设置也可以写在这里，从哪个窗口启动都会带上。
 # AWS_PROFILE=
 
@@ -114,11 +118,16 @@ function readOptions(home: Home): Record<string, string> {
   );
 }
 
+/** 要不要听写的模型。安装时还没有设置的文件，看终端里写的。 */
+export const wantsSpeechModels = (home: Home): boolean =>
+  (process.env.SPEECH_MODELS || readOptions(home).SPEECH_MODELS) !== 'none';
+
 /**
  * 从执行命令的终端里带过去的变量，其余的都不带：里面可能有别的数据库的密码。AWS 开头的要带，用服务器自己
  * 的 AWS 身份连接模型时靠它。
  */
-const PASSED = /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_\w+|TZ|TMPDIR|LD_LIBRARY_PATH|AWS_\w+)$/;
+const PASSED =
+  /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_\w+|TZ|TMPDIR|LD_LIBRARY_PATH|SPEECH_MODELS|AWS_\w+)$/;
 export const passedEnv = (env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv =>
   Object.fromEntries(Object.entries(env).filter(([name]) => PASSED.test(name)));
 
@@ -149,6 +158,6 @@ export function serviceEnv(
       SIGN_IN: needsSignIn(home) ? 'required' : 'none',
       AGENT_SOCKET: agentSocketOf(home),
     },
-    worker: shared,
+    worker: { ...shared, SPEECH_MODELS_DIR: speechModelsOf(home) },
   };
 }
