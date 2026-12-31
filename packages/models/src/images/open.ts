@@ -1,6 +1,6 @@
 import type { Database } from '@green-fruit/db';
 import type { PicturePurpose } from '@green-fruit/shared';
-import type { Kysely } from 'kysely';
+import { type Kysely, sql } from 'kysely';
 import {
   findImageModel,
   IMAGE_MODELS,
@@ -84,7 +84,7 @@ export async function chooseImageModel(
 
 /**
  * 出空景和开场图的机器：接上了的自己部署的图片机器，有几台就用先接上的。它要照着站位图一点不动地换人，现在只试过这一种
- * （ADR 0034），所以不跟着“造型和地点用哪个图片模型”走。没有时说明原因。
+ * （ADR 0034），所以不跟着“造型和地点用哪个图片模型”走。没有时说明原因，后面还能接着写。
  */
 export async function findOpeningMachine(
   db: Kysely<Database>,
@@ -92,22 +92,27 @@ export async function findOpeningMachine(
 ): Promise<{ model: ImageModel; provider: { id: string; name: string } } | { problem: string }> {
   const rows = await db
     .selectFrom('providers')
-    .select('id')
+    .select(['id', 'name', 'disabled_at'])
     .where('protocol', '=', 'self_hosted_h3_image')
-    .where('disabled_at', 'is', null)
+    // 停用的排在后面：都停用了，才说停用。
+    .orderBy(sql`disabled_at is not null`)
     .orderBy('created_at')
     .orderBy('id')
     .execute();
-  let problem = '还没有接上自己部署的图片机器（H3-Image），现在只能看站位图，照以前的办法拍';
-  for (const { id } of rows) {
+  let problem: string | null = null;
+  for (const { id, name, disabled_at } of rows) {
+    if (disabled_at) {
+      problem ??= `图片机器“${name}”停用了`;
+      continue;
+    }
     const opened = await openProvider(db, runtime, id);
     if (!('problem' in opened)) {
       const { provider } = opened;
       return { model: SELF_HOSTED_H3_IMAGE, provider: { id: provider.id, name: provider.name } };
     }
-    problem = opened.problem ?? problem;
+    problem ??= opened.problem ?? null;
   }
-  return { problem };
+  return { problem: problem ?? '还没有接上自己部署的图片机器（H3-Image）' };
 }
 
 /** 任务里和供应商有关的部分。 */

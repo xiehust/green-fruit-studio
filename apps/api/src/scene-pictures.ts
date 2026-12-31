@@ -122,6 +122,12 @@ export async function planPictures(
   const choices = await readChoices(db, sceneId, shotIds);
   const found = await findOpeningMachine(db, runtime);
   const machine = 'problem' in found ? null : found;
+  const isMade = rows.some(({ media_id }) => media_id !== null);
+  /** 没有机器时为什么不能出，和现在还能做什么。 */
+  const noMachine =
+    'problem' in found
+      ? `${found.problem}，${isMade ? '不能再出。已经出好的照样能看、能选' : '现在只能看站位图，照以前的办法拍'}`
+      : null;
   const place = location?.approved[0]?.images.find(({ purpose }) => purpose === 'wide');
   const simulated = await findSimulated(db, [
     ...(place ? [place.id] : []),
@@ -159,7 +165,7 @@ export async function planPictures(
     if (isReady) recipes.set(key, recipe);
     const chosen = choice?.job_id ?? null;
     return {
-      problem: ('problem' in found ? found.problem : null) ?? problem,
+      problem: noMachine ?? problem,
       fingerprint: fingerprintOf(
         isReady
           ? [
@@ -313,12 +319,7 @@ export async function planPictures(
           size: videoSize(stage),
           aspectRatio: stage.aspectRatio,
           opening: snapshot,
-          still: {
-            people: visible.flatMap(
-              (id) => stage.people.find(({ characterId }) => characterId === id) ?? [],
-            ),
-            shot,
-          },
+          still: { people: stage.people, shot, shows: visible },
         },
         style: common.style,
       };
@@ -340,7 +341,7 @@ export async function planPictures(
         ...{ id: machine.model.id, label: machine.model.label },
         where: machine.provider.name,
       },
-      problem: 'problem' in found ? found.problem : null,
+      problem: noMachine,
       ...{ plates, openings },
     },
     ...{ stage, machine, recipes, now, inputs },

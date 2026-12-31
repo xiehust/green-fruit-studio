@@ -1,3 +1,6 @@
+import { composeStill } from '@green-fruit/media';
+import { encodeTrack, stageTrack } from '@green-fruit/previz';
+import { drawStills } from '@green-fruit/previz/node';
 import type {
   AgentOverview,
   Approval,
@@ -217,6 +220,87 @@ test('照站位拍得到、没有写出场的人也画进去，造型照离得�
   expect(machine.drawn[0]?.prompt).toContain('Exactly two people');
   expect(machine.drawn[0]?.prompt).toContain('Also: 手里的伞是收着的');
 });
+
+test('图片机器停用之后：说明是停用了，不能再出；出好的照样能看、能选', async () => {
+  const story = await tell();
+  await connect();
+  await draw(story, { shots: [0] });
+  await start();
+  await settled(story);
+  const { providers } = (await me.send('GET', '/api/model-settings')).json();
+  const { id } = providers.find(
+    ({ protocol }: { protocol: string }) => protocol === 'self_hosted_h3_image',
+  );
+  await me.post(`/api/providers/${id}/disable`, {});
+  const { problem, model, openings } = await read(story);
+  expect([model, problem]).toEqual([
+    null,
+    '图片机器“我的图片机器”停用了，不能再出。已经出好的照样能看、能选',
+  ]);
+  const [first] = openings;
+  const own = { kind: 'opening', shotId: first?.shotId };
+  const chosen = await choose(story, {
+    ...own,
+    ...{ jobId: first?.candidates[0]?.jobId, replaces: null },
+  });
+  expect(chosen.statusCode).toBe(200);
+  expect((await read(story)).openings[0]?.chosen).toBe(first?.candidates[0]?.jobId);
+});
+
+test('对着两个人、只拍得到一个的：送去的站位图和页面上的是同一个机位', async () => {
+  const story = await tell();
+  await connect();
+  const stage = await readStage(story);
+  const [first] = stage.shots;
+  if (!first) throw new Error('要有镜头');
+  const camera = {
+    ...first.camera,
+    angle: 60,
+    distance: 1.1,
+    aimHeight: 1.35,
+    height: 1.5,
+    lens: 50,
+  };
+  const saved = await arrange(story, { shots: [{ ...first, camera }] });
+  const [own] = saved.shots;
+  if (!own) throw new Error('要有镜头');
+  expect(own.camera.aims).toHaveLength(2);
+  const { openings } = await read(story);
+  expect(openings[0]?.people).toHaveLength(1);
+  await draw(story, { shots: [0] });
+  await start();
+  await settled(story);
+
+  const sent = await readPixels(machine.drawn[0]?.images[0]?.bytes);
+  // 网页上画的：全场的人都给，机位照大家的中间。
+  const { width, height } = sent.info;
+  const [figures] = await drawStills(
+    [encodeTrack(stageTrack(saved.people, own, saved.aspectRatio))],
+    { width, height, isCutout: true },
+  );
+  const plate = openings[0]?.plate;
+  if (!figures || !plate) throw new Error('没有画出来');
+  const shown = await readPixels(
+    await composeStill(
+      studio.media.localPath(plate.mediaId),
+      plate.crop,
+      { width, height },
+      {
+        ...{ data: figures, width, height },
+      },
+    ),
+  );
+  // 藏起来的人只差一点边和影子，别的地方一样。
+  const different = sent.data.filter(
+    (value, index) => Math.abs(value - (shown.data[index] ?? 0)) > 24,
+  ).length;
+  expect(different / sent.data.length).toBeLessThan(0.02);
+});
+const readPixels = (bytes: Uint8Array | undefined) =>
+  sharp(bytes ?? Buffer.alloc(0))
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
 
 test('哪样变了说哪样，旧的都留着；再选一次就是看过了；只动不在画面里的人不算', async () => {
   const story = await tell();

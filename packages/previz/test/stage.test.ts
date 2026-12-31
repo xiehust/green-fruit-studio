@@ -84,6 +84,50 @@ test('画面里有谁：从左到右，近景只拍一个人时后面的人照�
   expect(namesIn(shot('1', {}, moved))).toEqual(['乙', '甲']);
 });
 
+test('离镜头很近的人，身上各处的中间都在画面外，照样占着一大块，也算看得到', () => {
+  const size = { width: 168, height: 96 };
+  /** 真的画出来，他占画面的几成。影子也算在里面，所以只拿来看“占得多的都认出来了”。 */
+  const shareOf = (one: StageShot, name: string) => {
+    const track = stageTrack(PAIR, one, '16:9', { shows: [name] });
+    const pixels = createRenderer(track, { ...size, isCutout: true }).draw(0);
+    let on = 0;
+    for (let index = 3; index < pixels.length; index += 4) if ((pixels[index] ?? 0) > 128) on += 1;
+    return on / (size.width * size.height);
+  };
+  let found = 0;
+  for (const angle of [-110, -75, -70, -65, -55]) {
+    for (const distance of [1.3, 1.5, 1.7, 1.9]) {
+      for (const lens of [28, 50]) {
+        const one = shot('1', { aims: ['乙'], angle, distance, lens, aimHeight: 1.4, height: 1.5 });
+        const share = shareOf(one, '甲');
+        if (share > 0.05) {
+          found += 1;
+          expect(namesIn(one), `${angle} ${distance} ${lens} ${share}`).toContain('甲');
+        }
+        // 一点都没有拍到的，不能说看得到。
+        if (share === 0) expect(namesIn(one), `${angle} ${distance} ${lens}`).not.toContain('甲');
+      }
+    }
+  }
+  expect(found).toBeGreaterThan(3);
+});
+
+test('只画其中几个人时，机位还是照全场的人算，不画的人手里的东西也不画', () => {
+  const actors = [{ characterId: '甲', pose: 'stand' as const, item: STAGE_ITEMS[0] }];
+  const all = stageTrack(PAIR, shot('1', {}, actors), '16:9');
+  const only = stageTrack(PAIR, shot('1', {}, actors), '16:9', { shows: ['乙'] });
+  expect(only.camera).toEqual(all.camera);
+  const movingOf = ({ parts }: typeof all) => parts.filter(({ fixed }) => !fixed);
+  const kept = movingOf(all).flatMap(({ person: own }, index) => (own === 1 ? index : []));
+  expect(movingOf(only).map(({ person: own }) => own)).toEqual(kept.map(() => 1));
+  // 剩下的部件都在原来的地方。
+  expect([...only.motion]).toEqual(
+    kept.flatMap((index) => [...all.motion.subarray(index * 8, index * 8 + 8)]),
+  );
+  // 少给一个人，机位就跟着变了，所以不能这样做。
+  expect(stageTrack(PAIR.slice(1), shot('1', {}, []), '16:9').camera).not.toEqual(all.camera);
+});
+
 test('换成“开场站位”的写法：左右、远近、朝向都照画面，不照舞台', () => {
   const read = (one: StageShot) =>
     spotsOf(seenIn(stageTrack(PAIR, one, '16:9'), PAIR, one), (id) => id);

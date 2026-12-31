@@ -102,7 +102,7 @@ npm run typecheck && npm run lint && npm test && npm run test:e2e
   - 舞台页（`apps/web/src/stage`）的表单里一个人、一个镜头各是一项（`form.ts`），显示的由 `contentOf` 合出来。改什么都用 `useSteps` 的 `change`，才能撤回。选中的镜头不写进地址，不然没保存时换镜头也会先问。
 - 空景和开场图（[ADR 0034](docs/adr/0034-openings-are-drawn-over-the-stage.md)）是任务表里的图片，`image_target` 是 `plate` 和 `opening`：
   - 现在怎么样、能不能出、照着什么出，都由 `apps/api/src/scene-pictures.ts` 的 `planPictures` 算，网页、提交、批准和 agent 用同一份。属于哪个镜头写在 `opening_shot_id`；读 `shot_id` 的地方说的是配音和视频，看不到它。
-  - 图1 由后台照任务里写定的 `still` 贴（`apps/worker/src/images.ts` 的 `drawStill`），不读舞台现在的样子。只画人、别的透明，用 `createRenderer` 的 `isCutout`。
+  - 图1 由后台照任务里写定的 `still` 贴（`apps/worker/src/images.ts` 的 `drawStill`），不读舞台现在的样子。只画人、别的透明，用 `createRenderer` 的 `isCutout`。摆的时候永远给全场的人，只画看得到的写在 `shows` 里：机位对着的是大家的中间，少给一个就偏了。
   - 过期靠 `OpeningSnapshot` 和 `compareOpenings`。开场图用到了新的东西，要加进这两处，说得出是哪样变了。选用（`picture_choices`）只增不改，记着选的时候是什么样。
   - 从数据库读出来的 JSON，字段的先后会变：要比较、要算指纹的先用 `toStable`。
   - 背景取哪一块用 `framePlate`，用到空景的地方都带着 `view`。提示词在 `packages/models/src/opening-prompt.ts`，骨架的英文是试出来的，改了要拿真的机器重新看。

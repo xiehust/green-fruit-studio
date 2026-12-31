@@ -131,6 +131,8 @@ export function lookOfOpening(
   if (chosen) {
     return changes.length > 0 ? { text: '可能过期', tone: 'warn' } : { text: '选好了', tone: 'ok' };
   }
-  if (candidates.length > 0) return { text: `${candidates.length} 张等你选`, tone: 'warn' };
+  const fresh = candidates.filter((one) => one.changes.length === 0).length;
+  if (fresh > 0) return { text: `${fresh} 张等你选`, tone: 'warn' };
+  if (candidates.length > 0) return { text: '出过的对不上了', tone: 'warn' };
   return { text: '还没有出', tone: undefined };
 }

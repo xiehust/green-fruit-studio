@@ -13,9 +13,9 @@ import type {
 } from '@green-fruit/shared';
 import { evaluate } from './evaluate.ts';
 import { axesOf } from './filming.ts';
-import { dot, radians, subtract, type Vec } from './math.ts';
+import { add, dot, radians, rotate, scale, subtract, type Vec } from './math.ts';
 import { cameraOf } from './render.ts';
-import { NUMBERS, type Track } from './track.ts';
+import { NUMBERS, type Part, type Track } from './track.ts';
 import { type Action, type Joints, readJoints, type Scene } from './vocabulary.ts';
 
 /*
@@ -119,12 +119,18 @@ export function aimOf({ aims, aimHeight }: StageCamera, standing: readonly Stand
   return [middle(({ x }) => x), aimHeight, middle(({ z }) => z)];
 }
 
-/** 这个镜头开场的那一帧。里面只有一帧。joints 写错时抛出 VocabularyError。 */
+/**
+ * 这个镜头开场的那一帧。里面只有一帧。joints 写错时抛出 VocabularyError。
+ *
+ * people 永远给全场的人：机位对着的是他们的中间，少给一个，机位就变了。只想画其中几个的写在 shows 里。
+ */
 export function stageTrack(
   people: readonly StagePerson[],
   shot: StageShot,
   aspectRatio: AspectRatio,
+  { shows }: { shows?: readonly string[] | undefined } = {},
 ): Track {
+  const isShown = ({ characterId }: Standing) => !shows || shows.includes(characterId);
   const standing = standingIn(people, shot);
   const actorOf = ({ characterId }: Standing) =>
     shot.actors.find((one) => one.characterId === characterId);
@@ -139,7 +145,7 @@ export function stageTrack(
       face: { angle: one.facing },
     })),
     items: standing.flatMap((one, holder) => {
-      const kind = actorOf(one)?.item;
+      const kind = isShown(one) && actorOf(one)?.item;
       return kind
         ? [
             {
@@ -169,10 +175,21 @@ export function stageTrack(
     aspect: ASPECTS[aspectRatio],
   });
   const own = track.motion.length / track.frames;
+  const isDrawn = ({ person }: Part) => {
+    const one = person === undefined ? undefined : standing[person];
+    return !one || isShown(one);
+  };
+  const last = track.motion.slice(-own);
+  const moving = track.parts.filter(({ fixed }) => !fixed);
   return {
     ...track,
     frames: 1,
-    motion: track.motion.slice(-own),
+    parts: track.parts.filter(isDrawn),
+    motion: Float32Array.from(
+      moving.flatMap((part, index) =>
+        isDrawn(part) ? [...last.subarray(index * NUMBERS, (index + 1) * NUMBERS)] : [],
+      ),
+    ),
     camera: track.camera.slice(-NUMBERS),
   };
 }
@@ -192,6 +209,58 @@ export interface SeenPerson {
   facing: BlockingFacing;
 }
 
+/** 离镜头比这更近的不画，米。和 render.ts 的一样。 */
+const NEAR = 0.05;
+/** 把画面分成这么多格来量一个人占了多少。 */
+const GRID = { across: 32, down: 18 };
+/** 占到画面的一百分之一才算看得到。再少的只是一条边。 */
+const SHOWN = (GRID.across * GRID.down) / 100;
+
+/** 看过去，碰到的地方有多远。line 往前走 1 米时，far 正好是 1。 */
+type Hit = (line: Vec) => number | null;
+/**
+ * 从 at 往外看，碰不碰得到一个部件。头和身子当成椭圆的，胳膊和腿当成方的，差一点不要紧。整个都在画面外的是 null，不用一格一格去量。
+ */
+function hitterOf(
+  { shape, size: [width, height, depth] }: Part,
+  numbers: Float32Array,
+  at: Vec,
+  isNearFrame: (middle: Vec, radius: number) => boolean,
+): Hit | null {
+  const [x = 0, y = 0, z = 0, a = 0, b = 0, c = 0, d = 1, long = 1] = numbers;
+  const half: Vec = [width / 2, (height * long) / 2, (depth || width) / 2];
+  if (!isNearFrame([x, y, z], Math.hypot(...half))) return null;
+  const isBox = shape !== 'ball';
+  const [across, upward, deep] = ([0, 1, 2] as const).map((axis) =>
+    scale(
+      rotate([a, b, c, d], [axis === 0 ? 1 : 0, axis === 1 ? 1 : 0, axis === 2 ? 1 : 0]),
+      1 / half[axis],
+    ),
+  ) as [Vec, Vec, Vec];
+  const inside = (one: Vec): Vec => [dot(one, across), dot(one, upward), dot(one, deep)];
+  const start = inside(subtract(at, [x, y, z]));
+  return (line) => {
+    const way = inside(line);
+    let [enter, leave] = [Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY];
+    if (isBox) {
+      for (const axis of [0, 1, 2] as const) {
+        const by = way[axis] || 1e-9;
+        const [one, other] = [(-1 - start[axis]) / by, (1 - start[axis]) / by];
+        enter = Math.max(enter, Math.min(one, other));
+        leave = Math.min(leave, Math.max(one, other));
+      }
+      if (enter > leave) return null;
+    } else {
+      const [p, q] = [dot(way, way), dot(start, way)];
+      const rest = q * q - p * (dot(start, start) - 1);
+      if (rest < 0) return null;
+      enter = (-q - Math.sqrt(rest)) / p;
+      leave = (-q + Math.sqrt(rest)) / p;
+    }
+    return leave < NEAR ? null : Math.max(NEAR, enter);
+  };
+}
+
 /** 按小人的身体各处看，露出一点就算。从画面左边数起。 */
 export function seenIn(
   track: Track,
@@ -204,6 +273,35 @@ export function seenIn(
   const [wide, tall] =
     track.aspect >= 1 ? [half, half / track.aspect] : [half * track.aspect, half];
   const moving = track.parts.filter(({ fixed }) => !fixed);
+  /** 部件外面套一个球，球碰得到画面，或者就在镜头边上。 */
+  const isNearFrame = (middle: Vec, radius: number) => {
+    const line = subtract(middle, camera.at);
+    const far = dot(line, front);
+    const isWithin = (value: number, edge: number) =>
+      Math.abs(value) - Math.max(0, far) * edge < radius * Math.hypot(1, edge);
+    return far > NEAR - radius && isWithin(dot(line, right), wide) && isWithin(dot(line, up), tall);
+  };
+  /** 一个人占着的那几格的中间在哪里、有多远。占得太少的是 null。 */
+  const measure = (person: number) => {
+    const own = moving.flatMap((part, index) => {
+      if (part.person !== person) return [];
+      const numbers = track.motion.subarray(index * NUMBERS, (index + 1) * NUMBERS);
+      return hitterOf(part, numbers, camera.at, isNearFrame) ?? [];
+    });
+    if (own.length === 0) return null;
+    const hits: { x: number; far: number }[] = [];
+    for (let cell = 0; cell < GRID.across * GRID.down; cell += 1) {
+      const x = (((cell % GRID.across) + 0.5) / GRID.across) * 2 - 1;
+      const y = ((Math.floor(cell / GRID.across) + 0.5) / GRID.down) * 2 - 1;
+      const line = add(front, add(scale(right, x * wide), scale(up, y * tall)));
+      const depths = own.flatMap((hit) => hit(line) ?? []);
+      if (depths.length > 0) hits.push({ x, far: Math.min(...depths) });
+    }
+    if (hits.length < SHOWN) return null;
+    const middle = (pick: (one: { x: number; far: number }) => number) =>
+      hits.reduce((sum, one) => sum + pick(one), 0) / hits.length;
+    return { x: middle(({ x }) => x), far: middle(({ far }) => far) };
+  };
   return standingIn(people, shot)
     .flatMap((one, person): SeenPerson[] => {
       const places = moving.flatMap((part, index) => {
@@ -214,10 +312,13 @@ export function seenIn(
         return [{ far, x: dot(line, right) / far / wide, y: dot(line, up) / far / tall }];
       });
       const isIn = (at: (typeof places)[number] | undefined) =>
-        at !== undefined && at.far > 0.1 && Math.abs(at.x) < 1 && Math.abs(at.y) < 1;
+        at !== undefined && at.far > NEAR && Math.abs(at.x) < 1 && Math.abs(at.y) < 1;
       // 头是第一个部件，胸口是第四个，先后见 evaluate.ts。
-      const [face, , , chest] = places;
-      if (!chest || !places.some(isIn)) return [];
+      const [face, , , body] = places;
+      // 离镜头很近的，各处的中间都在画面外，仍然占着一大块，要一格一格地量。
+      const isPlain = places.some(isIn) && body !== undefined && body.far > NEAR;
+      const chest = isPlain ? body : measure(person);
+      if (!chest) return [];
       const way: Vec = [Math.cos(radians(one.facing)), 0, -Math.sin(radians(one.facing))];
       const [across, away] = [dot(way, right), dot(way, front)];
       const facing: BlockingFacing =

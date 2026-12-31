@@ -168,7 +168,7 @@ async function drawStill(
   if (known) return readFile(media.localPath(known.media_id));
   const size = PREVIZ_SIZES[aspectRatio];
   const [figures] = await drawStills(
-    [encodeTrack(stageTrack(still.people, still.shot, aspectRatio))],
+    [encodeTrack(stageTrack(still.people, still.shot, aspectRatio, { shows: still.shows }))],
     { ...size, isCutout: true },
     signal,
   );

@@ -207,6 +207,9 @@ test('开场图：整场一起出，选了才算；挪了人写明变了什么�
   await expect(own).toContainText('先保存再出');
   await save(page);
   await expect(own).toContainText('选的这一张之后，阿栀的站位改过');
+  // 镜头 2 出过、没有选，也对不上了，不能还说等着选。
+  await page.getByRole('group', { name: '整场看哪一种' }).getByText('开场图').click();
+  await expect(strip.getByRole('button', { name: /^镜头 2 .*出过的对不上了$/ })).toBeVisible();
   await own.getByRole('button', { name: '看过了，还用它' }).click();
   await expect(own).not.toContainText('可能对不上了');
 
@@ -231,6 +234,45 @@ test('开场图：整场一起出，选了才算；挪了人写明变了什么�
       document.documentElement.dataset.theme = value;
     }, theme);
     await checkAccessibility(theme)(page, `开场图，${theme}`);
+  }
+});
+
+test('开场图：先挪人再出整场，马上看得到画到哪里；机器停用之后，出过的照样能看、能选', async ({
+  page,
+}) => {
+  test.slow();
+  const { sceneId, addShot } = await openReadyShot(page, { name: '开场图停用' });
+  await addShot({ action: '转身' });
+  await page.goto(`/scenes/${sceneId}/stage`);
+  const own = region(page, '镜头 1 的开场图');
+  const strip = page.getByRole('list', { name: '整场的开场图' });
+  await page.getByRole('slider', { name: '阿栀的位置' }).focus();
+  await page.keyboard.press('Shift+ArrowLeft');
+  await save(page);
+  await button(page, '出没有的 2 张').click();
+  await expect(strip).toBeVisible();
+  await expect(strip.getByRole('button', { name: /^镜头 2 .*1 张等你选$/ })).toBeVisible(SLOW);
+  await expect(own.getByRole('button', { name: '选它' })).toBeVisible(SLOW);
+
+  const { providers } = await send(page, 'GET', '/api/model-settings');
+  const { id } = providers.find(
+    ({ protocol }: { protocol: string }) => protocol === 'self_hosted_h3_image',
+  );
+  await send(page, 'POST', `/api/providers/${id}/disable`, {});
+  try {
+    await page.reload();
+    await expect(
+      page.getByText(/图片机器“.+”停用了，不能再出。已经出好的照样能看、能选/),
+    ).toBeVisible();
+    await expect(own.getByRole('button', { name: '改一处' })).toBeDisabled();
+    await expect(own.getByRole('button', { name: /出开场图$/ })).toHaveCount(0);
+    await expect(button(page, /^出没有的/)).toHaveCount(0);
+    // 没有出过的空景不用占地方。
+    await expect(region(page, '正面的空景')).toHaveCount(0);
+    await own.getByRole('button', { name: '选它' }).click();
+    await expect(strip.getByRole('button', { name: /^镜头 1 .*选好了$/ })).toBeVisible();
+  } finally {
+    await send(page, 'POST', `/api/providers/${id}/restore`, {});
   }
 });
 

@@ -36,11 +36,11 @@ import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
 import { useVersionedForm } from '../useVersionedForm.ts';
 import { contentOf, describeStage, type StageForm, toChanges, toForm } from './form.ts';
-import { PicturePanel, PictureProblems, PlatePanels } from './PicturePanel.tsx';
+import { isWorthShowing, PicturePanel, PictureProblems, PlatePanels } from './PicturePanel.tsx';
 import { ShotStand } from './ShotStand.tsx';
 import { Still, StillsProvider } from './Still.tsx';
 import { colorOf, TopView } from './TopView.tsx';
-import { type Behind, chosenOf, lookOfOpening, usePictures } from './usePictures.ts';
+import { type Behind, chosenOf, isOf, lookOfOpening, usePictures } from './usePictures.ts';
 import { useSteps, useUndoKey } from './useSteps.ts';
 import '../previz/previz.css';
 import './stage.css';
@@ -106,9 +106,20 @@ function Opened({ loaded }: { loaded: Stage }) {
     steps.change(what, { ...form, [what]: value });
   const pictures = usePictures(loaded.sceneId, loaded.workId, loaded.episodeId);
   const { data } = pictures;
+  /** 出开场图，顺便换过来看：刚挪过人的还停在站位图上，看不到画到哪里。 */
+  const drawOpenings: typeof pictures.draw = (...wanted) => {
+    setView('opening');
+    pictures.draw(...wanted);
+  };
   /** 看站位图还是开场图。出过开场图的，一打开就看它。 */
   const [view, setView] = useState<'stand' | 'opening' | null>(null);
-  const hasOpenings = data?.openings.some(({ candidates }) => candidates.length > 0) ?? false;
+  /** 出过，或者正在出。第一次出的时候，下面一排要看得到画到哪里。 */
+  const hasOpenings =
+    data?.openings.some(
+      ({ candidates, shotId }) =>
+        candidates.length > 0 ||
+        pictureActivity(data.jobs.filter((job) => isOf({ kind: 'opening', shotId }, job))),
+    ) ?? false;
   const isOpening = hasOpenings && (view ?? 'opening') === 'opening';
   /** 大图里看的是哪一张，不写就看选中的，没有选过就看最新的。 */
   const [looking, setLooking] = useState<string | null>(null);
@@ -378,13 +389,13 @@ function Opened({ loaded }: { loaded: Stage }) {
           onShot={setShot}
         />
         <PictureProblems pictures={pictures} />
-        {data && !data.problem && opening && (
+        {data && opening && isWorthShowing(data)(opening) && (
           <PicturePanel
             key={info.shotId}
             pictureKey={{ kind: 'opening', shotId: info.shotId }}
             title={`镜头 ${info.number} 的开场图`}
             about={<WhoIsIn opening={opening} />}
-            pictures={pictures}
+            pictures={{ ...pictures, draw: drawOpenings }}
             data={data}
             isUnsaved={editor.changed}
             shown={isOpening ? (opened?.jobId ?? null) : null}
@@ -428,7 +439,7 @@ function Opened({ loaded }: { loaded: Stage }) {
                   }
                   title={editor.changed ? '舞台有没保存的修改，先保存再出' : undefined}
                   onClick={() =>
-                    pictures.draw(
+                    drawOpenings(
                       lacking.map(({ shotId }) => ({ kind: 'opening', shotId })),
                       { count: 1 },
                       `${lacking.length} 个镜头的开场图`,
@@ -443,7 +454,7 @@ function Opened({ loaded }: { loaded: Stage }) {
         >
           {strip}
         </Panel>
-        {data && !data.problem && <PlatePanels pictures={pictures} data={data} />}
+        {data?.plates.some(isWorthShowing(data)) && <PlatePanels pictures={pictures} data={data} />}
         <Modal
           open={isStripLarge}
           onClose={() => setStripLarge(false)}

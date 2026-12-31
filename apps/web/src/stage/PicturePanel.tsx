@@ -3,6 +3,7 @@ import {
   PICTURE_NOTE_MAX_LENGTH,
   PICTURES_AT_ONCE_MAX,
   type Picture,
+  type PictureSlot,
   PLATE_SIDE_LABELS,
   pictureActivity,
   type ScenePictures,
@@ -42,7 +43,7 @@ export function PictureProblems({ pictures }: { pictures: Pictures }) {
         <Notice tone="info">
           <p>
             {data.problem}。
-            {isAdmin && <Link to={modelSettingsPath('image', pathname)}>去“模型”页接上</Link>}
+            {isAdmin && <Link to={modelSettingsPath('image', pathname)}>去“模型”页处理</Link>}
           </p>
         </Notice>
       )}
@@ -96,7 +97,7 @@ export function PicturePanel({
         <Notice tone="warning">
           <p>
             选的这一张之后，{changes.join('、')}
-            ，可能对不上了。再出一张，或者看过没有问题，就再选它一次。
+            ，可能对不上了。{data.problem ? '' : '再出一张，或者'}看过没有问题，就再选它一次。
           </p>
         </Notice>
       )}
@@ -113,7 +114,7 @@ export function PicturePanel({
               onShow={onShow && (() => onShow(one.jobId))}
               onChoose={(jobId) => void pictures.choose(pictureKey, jobId)}
               needsAgain={one.jobId === chosen && changes.length > 0}
-              onRevise={() => setRevising(one)}
+              onRevise={data.problem ? null : () => setRevising(one)}
             />
           ))}
         </ul>
@@ -204,7 +205,8 @@ function Candidate({
   busy: boolean;
   onShow: (() => void) | undefined;
   onChoose: (jobId: string | null) => void;
-  onRevise: () => void;
+  /** 没有机器的不能改，为 null。 */
+  onRevise: (() => void) | null;
 }) {
   const name = `第 ${number} 张${what}`;
   const image = <Thumbnail id={mediaId} width={320} />;
@@ -241,7 +243,13 @@ function Candidate({
             不用了
           </Button>
         )}
-        <Button size="small" variant="quiet" icon={PencilLine} disabled={busy} onClick={onRevise}>
+        <Button
+          size="small"
+          variant="quiet"
+          icon={PencilLine}
+          disabled={busy || !onRevise}
+          onClick={onRevise ?? undefined}
+        >
           改一处
         </Button>
       </div>
@@ -298,11 +306,17 @@ function Revise({
   );
 }
 
+/** 没有机器的时候，出过的照样能看、能选，没有出过的不用占地方。 */
+export const isWorthShowing =
+  ({ problem }: ScenePictures) =>
+  ({ candidates }: Pick<PictureSlot, 'candidates'>) =>
+    !problem || candidates.length > 0;
+
 /** 两面空景，放在最下面：先有正面的，正反打才用得上反方向的。 */
 export function PlatePanels({ pictures, data }: { pictures: Pictures; data: ScenePictures }) {
   return (
     <div className="stand-plates">
-      {data.plates.map(({ side, current }) => (
+      {data.plates.filter(isWorthShowing(data)).map(({ side, current }) => (
         <PicturePanel
           key={side}
           pictureKey={{ kind: 'plate', side }}

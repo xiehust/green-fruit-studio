@@ -203,7 +203,13 @@ export interface ImageInput {
   /** 开场图才有：出的时候是什么样，以后变了哪样和它比。 */
   opening?: OpeningSnapshot;
   /** 要先把舞台上的小人贴到 base 上，贴好的才是图1。照着出好的一张改时没有。 */
-  still?: { people: StagePerson[]; shot: StageShot };
+  still?: {
+    /** 舞台上全部的人，包括画面里看不到的：机位对着的是大家的中间，少一个就偏了。以前的任务只有看得到的。 */
+    people: StagePerson[];
+    shot: StageShot;
+    /** 画哪几个，就是画面里看得到的。以前的任务没有，全都画。 */
+    shows?: string[];
+  };
   /** 空景才有：照着哪张图、什么时间画的。 */
   plate?: PlateBasis;
 }
