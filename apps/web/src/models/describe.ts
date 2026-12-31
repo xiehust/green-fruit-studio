@@ -37,7 +37,7 @@ export const PROTOCOL_GUIDES: Record<
     model: '照供应商文档里的写法，例如 claude-opus-5-6',
   },
   sand_ai: {
-    fits: '用 MAGI-2 生成视频，会真的花钱。用的是 Sand.ai 国内站，按秒收费。',
+    fits: '用 MAGI-2 或 MAGI-2.5 生成视频，会真的花钱。用的是 Sand.ai 国内站，按秒收费。',
     prepare: '开放平台的 API 密钥。要先在它的网站实名认证、充值',
     name: 'Sand.ai',
     baseUrl: '',

@@ -1,4 +1,3 @@
-import { MAGI_2 } from '../magi-2.ts';
 import { NotConnectedError, RefusedError } from '../text/connection.ts';
 import {
   type MaterialFile,
@@ -35,7 +34,7 @@ export class RedirectedError extends Error {}
 const HINTS: Record<string, string> = {
   invalid_api_key: '密钥无效或已经停用，请管理员重新填写',
   organization_banned: '这个 Sand.ai 账户已经停用，请到官方控制台查看',
-  permission_denied: '这个账户还没有开通 MAGI-2，请到官方控制台查看',
+  permission_denied: '这个账户还没有开通这个视频模型，请到 Sand.ai 开放平台的控制台开通',
   insufficient_credits: 'Sand.ai 账户余额不足，请充值后再提交',
   content_policy_violation: '内容审核不通过，请修改描述或参考图。认为误判可以到官方控制台申请复核',
   model_not_supported: '供应商说不支持这个模型',
@@ -85,17 +84,13 @@ export function describe({
 }
 
 /** 建任务的参数。实时和批量相同。 */
-export const toBody = ({
-  jobId,
-  prompt,
-  durationSeconds,
-  aspectRatio,
-  files,
-  uploads = [],
-}: VideoSubmission) => {
+export const toBody = (
+  model: string,
+  { jobId, prompt, durationSeconds, aspectRatio, files, uploads = [] }: VideoSubmission,
+) => {
   if (uploads.length !== files.length) throw new RejectedError('素材没有全部上传');
   return {
-    model: MAGI_2.model,
+    model,
     parts: [
       { type: 'text', text: prompt },
       ...files.map(({ role }, index) => toPart(role, uploads[index] ?? '')),
@@ -115,7 +110,7 @@ const toPart = (role: MaterialFile['role'], assetId: string) => {
   if (role === 'reference_image') return { type: role, image: { assetId } };
   if (role === 'reference_audio') return { type: role, audio: { assetId } };
   if (role === 'reference_video') return { type: role, video: { assetId } };
-  throw new RejectedError('MAGI-2 的这个接口不支持首帧和尾帧');
+  throw new RejectedError('Sand.ai 的这个接口不支持首帧和尾帧');
 };
 
 const TOP_UP =
@@ -192,11 +187,18 @@ export function toStatus(body: Record<string, unknown>): VideoStatus {
     }
     case 'succeeded': {
       const output = (body.output ?? {}) as { videoUrl?: unknown; duration?: unknown };
+      const { details } = (body.usage ?? {}) as { details?: { inputVideoDuration?: unknown } };
+      const videoSeconds = details?.inputVideoDuration;
       return {
         status: 'succeeded',
         resultUrl: typeof output.videoUrl === 'string' ? output.videoUrl : null,
         // 按生成的整数秒计费。没有给时不能当成 0，由后台按请求的时长结算。
-        usage: { seconds: Number(output.duration ?? 0), images: 0 },
+        usage: {
+          seconds: Number(output.duration ?? 0),
+          images: 0,
+          // 按参考视频收费的模型才给。没有给时，由后台按请求的结算。
+          ...(typeof videoSeconds === 'number' ? { videoSeconds } : {}),
+        },
       };
     }
     default:

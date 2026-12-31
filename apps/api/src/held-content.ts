@@ -1,5 +1,11 @@
 import type { Database } from '@green-fruit/db';
-import { modeOf, previzOf, type VideoInput, videoModelOf } from '@green-fruit/models';
+import {
+  modeOf,
+  previzOf,
+  requestedUsage,
+  type VideoInput,
+  videoModelOf,
+} from '@green-fruit/models';
 import { type ConfirmReason, HELD_HOURS_MAX } from '@green-fruit/shared';
 import type { Kysely, Selectable } from 'kysely';
 import { anyOf } from './any-of.ts';
@@ -79,10 +85,9 @@ export async function readHeldStates(
     jobs.map((job) => {
       const input = job.input as VideoInput;
       const deleted = shotsOf(job).filter(({ id }) => !leftIds.has(id));
-      const { durationSeconds, imageIds } = input.request;
       const model = videoModelOf(job);
       const cents = model
-        ? modeOf(model, job.video_mode).cents({ seconds: durationSeconds, images: imageIds.length })
+        ? modeOf(model, job.video_mode).cents(requestedUsage(input.request))
         : job.cost_cents;
       const key = deleted.length > 0 ? DELETED : keyNow(job, contents.get(job.segment_id ?? ''));
       const waitedMs = Date.now() - (job.paused_at?.getTime() ?? Date.now());

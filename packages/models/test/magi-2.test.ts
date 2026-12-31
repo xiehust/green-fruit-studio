@@ -12,6 +12,7 @@ import { checkPrompt } from '../src/segment-video.ts';
 import { line, person, picture, segment, shot } from './fixtures.ts';
 
 const MAGI = findVideoModel('magi-2') as VideoModel;
+const MAGI_2_5 = findVideoModel('magi-2-5') as VideoModel;
 const prepare = (snapshot: SegmentSnapshot) => MAGI.prepare(snapshot);
 
 const dialogue = segment({
@@ -38,7 +39,7 @@ const dialogue = segment({
 test('每个模型的编号都不同，模拟的和真实的分开', () => {
   const ids = VIDEO_MODELS.map(videoModelId);
   expect(ids).toEqual([
-    ...['simulated:MiniMax-H3', 'simulated:magi-2', 'magi-2'],
+    ...['simulated:MiniMax-H3', 'simulated:magi-2', 'magi-2', 'magi-2-5'],
     ...['self-hosted-magi-2', 'self-hosted-fasth3', 'self-hosted-h3'],
   ]);
   expect(MAGI).toMatchObject({ simulated: false, protocol: 'sand_ai', upscale: null });
@@ -54,6 +55,41 @@ test.each([
   expect(modeOf(MAGI, null).mode).toBe('batch');
   expect(modeOf(MAGI, 'batch').cents(usage)).toBe(batch);
   expect(modeOf(MAGI, 'realtime').cents(usage)).toBe(realtime);
+});
+
+test.each([
+  [5, 0, 150, 250],
+  [5, 5, 240, 400],
+  // 供应商给的秒数带小数时，不足一分按一分算，正好整数的不多算。
+  [5, 5.004, 241, 401],
+  [5, 1.1, 170, 283],
+])(
+  'MAGI-2.5 出 %d 秒、参考视频 %d 秒：批量 %d 分，实时 %d 分，参考图不收费',
+  (seconds, videoSeconds, batch, realtime) => {
+    const usage = { seconds, images: 50, videoSeconds };
+    expect(modeOf(MAGI_2_5, null).mode).toBe('batch');
+    expect(modeOf(MAGI_2_5, 'batch').cents(usage)).toBe(batch);
+    expect(modeOf(MAGI_2_5, 'realtime').cents(usage)).toBe(realtime);
+    // MAGI-2 的参考视频仍然免费。
+    expect(modeOf(MAGI, 'realtime').cents(usage)).toBe(250);
+  },
+);
+
+test('MAGI-2.5 的提示词和 MAGI-2 一个字不差；最多 50 张图，提示词最多 20,000 个字符', () => {
+  expect(MAGI_2_5).toMatchObject({ simulated: false, protocol: 'sand_ai', free: false });
+  expect(MAGI_2_5.prepare(dialogue)).toEqual(prepare(dialogue));
+
+  const { location } = segment();
+  const others = Array.from({ length: 60 }, (_, index) => picture(`角度${index}`, 'other'));
+  const crowded = segment({ location: { ...location, images: [...location.images, ...others] } });
+  const { request, problems } = MAGI_2_5.prepare(crowded);
+  expect(problems).toEqual([]);
+  expect(request.materials.filter(({ kind }) => kind === 'image')).toHaveLength(50);
+
+  const wordy = (length: number) => segment({ shots: [shot(1, { action: '风'.repeat(length) })] });
+  expect(prepare(wordy(16_000)).problems.join()).toContain('MAGI-2 最多 15000 个');
+  expect(MAGI_2_5.prepare(wordy(16_000)).problems).toEqual([]);
+  expect(MAGI_2_5.prepare(wordy(20_000)).problems.join()).toContain('MAGI-2.5 最多 20000 个');
 });
 
 test('双人两个镜头：按官方指南的写法，台词逐字，角色名换成固定身份，切点写明', () => {

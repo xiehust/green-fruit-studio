@@ -125,6 +125,7 @@ export async function openVideoVendor(
   if ('problem' in opened) return opened;
   return createSandAiVendor({
     ...{ runtime, media, key: opened.key ?? '', account: accountOf(provider) },
+    model: job.model,
     mode: job.video_mode ?? 'realtime',
     assets: createAssetCache(db, provider),
   });
