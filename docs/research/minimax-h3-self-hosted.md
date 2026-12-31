@@ -85,12 +85,12 @@ H3 和 H3-Image 的开源权重**不授权在美国、欧盟、英国和韩国�
 
 同一个接口还能把整条声音照一段参考音重说，画面不变，现场声一起出来【实测，原版 H3】。和上面不一样的：
 
-| 字段               | 填什么                                                                       |
-| ------------------ | ---------------------------------------------------------------------------- |
-| `audio_noise_mask` | 文件，内容是 `1`：整条重做                                                   |
+| 字段               | 填什么                                                                             |
+| ------------------ | ---------------------------------------------------------------------------------- |
+| `audio_noise_mask` | 文件，内容是 `1`：整条重做                                                         |
 | `audio_reference`  | `{"audio_url":"data:audio/wav;base64,…"}`，和锁录音时同一个字段，不写 `audio_mode` |
-| `input_references` | 说话的人正在说话的那一帧                                                     |
-| 步数               | 50。30 步还没有比过                                                          |
+| `input_references` | 说话的人正在说话的那一帧                                                           |
+| 步数               | 50。30 步还没有比过                                                                |
 
 - **一次只能带一段参考音**，提示词里是 `<Audio 1>`。一段里有几个人说话，每人各做一遍，再在两句之间的空隙里接起来。
 - `subject_definitions` 写 `<Audio 1> is the voice-timbre reference for <Subject 2> (S1)`，`retention_analysis` 写 `reference - the speaker keeps exactly the vocal timbre and pitch range of <Audio 1> without copying its words`，本人的每一句写 `using the voice timbre of <Audio 1>`。
