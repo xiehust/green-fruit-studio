@@ -86,9 +86,7 @@ test('对不上的英文不会拿去拍，也不会拦住别的', () => {
 
 test('英文里提到没有出场的角色，换不成编号，要先加进来', () => {
   const { ownSound } = DRAFT.prepare(fight([{ ...strike, text: '林晚 runs.' }, strike]));
-  expect(ownSound?.missing.join()).toContain(
-    '镜头 1 的英文拍摄说明提到了没有出场的角色“林晚”，先加进出场角色',
-  );
+  expect(ownSound?.missing.join()).toContain('镜头 1 的英文拍摄说明提到了没有出场的角色“林晚”');
 });
 
 test('提交前再查一遍：不锁声音时剩下中文就不能交', () => {
@@ -180,7 +178,7 @@ test('英文提到同一段里有、这个镜头却没有出场的人：说清�
   expect(ownSound?.isHeard).toBe(true);
   const about = (list: string[]) => list.filter((note) => note.includes('没有在这个镜头出场'));
   expect(about(notes)).toEqual([
-    '镜头 2 的英文拍摄说明提到了“陆沉”，但没有在这个镜头出场。先加进出场角色，或者改写这一处',
+    '镜头 2 的英文拍摄说明提到了“陆沉”，但没有在这个镜头出场。人在画面里的，先加进出场角色；不在画面里的，改写成不提名字',
   ]);
   const [first, second] = content.shots as [ShotSnapshot, ShotSnapshot];
   const added = { ...content, shots: [first, { ...second, cast: ['陆沉'] }] };
@@ -190,7 +188,41 @@ test('英文提到同一段里有、这个镜头却没有出场的人：说清�
 test('英文里既有没出场的角色，又夹着中文：分开说，名字不当成别的文字', () => {
   const mixed = { ...strike, text: '林晚 lifts the 铁棒.' };
   expect(DRAFT.prepare(fight([mixed, strike])).ownSound?.missing).toEqual([
-    '镜头 1 的英文拍摄说明提到了没有出场的角色“林晚”，先加进出场角色，或者改写这一处',
+    '镜头 1 的英文拍摄说明提到了没有出场的角色“林晚”，人在画面里的，先加进出场角色；不在画面里的，改写成不提名字',
     '镜头 1 的英文拍摄说明里还有别的文字“铁棒”，要换成英文',
   ]);
+});
+
+test('画外说话的人：提到他的声音是对的，不提醒，提示词里也没有把他写进画面', () => {
+  const english = { text: '阿栀 turns toward the voice of 陆沉.', sound: 'rain' };
+  const said = (offscreen: boolean) =>
+    segment({
+      characters: [person('阿栀'), { ...person('陆沉'), look: null }],
+      shots: [shot(1, { cast: ['阿栀'], english, lines: [line('陆沉', '是我。', { offscreen })] })],
+    });
+  const { request, notes, problems } = DRAFT.prepare(said(true));
+  expect(problems).toEqual([]);
+  expect(notes.join()).not.toContain('没有在这个镜头出场');
+  expect(request.prompt).toContain('A shot shows <Subject 1> in <Subject 2>.');
+  expect(request.prompt).toContain('turns toward the voice of the unseen speaker 1.');
+  // 写成在画面里说的，人就该出场，仍然要提。
+  expect(DRAFT.prepare(said(false)).notes.join()).toContain('提到了“陆沉”');
+});
+
+test('分不清是谁的、整段没有出场的，都不用英文；英文名字没有出场的先拦下，不当成别的文字', () => {
+  const shared = ['陆沉', '林晚'].map((id) => ({ name: '老周', characterId: id, current: true }));
+  const will = { name: 'Will', characterId: 'Will', current: true };
+  const prepare = (text: string) => {
+    const content = fight([{ ...strike, text }, strike]);
+    return DRAFT.prepare({ ...content, names: [...content.names, ...shared, will] });
+  };
+  const unsure = prepare('老周 waves both hands.');
+  expect(unsure.ownSound?.missing.join()).not.toContain('没有出场');
+  expect(unsure.ownSound?.missing.join()).toContain('还有别的文字“老周”');
+  expect(unsure.request.prompt).not.toContain('waves both hands');
+  expect(prepare('林晚 waves both hands.').request.prompt).not.toContain('waves both hands');
+  const named = prepare('Will waves both hands.');
+  expect(named.ownSound).toEqual({ isHeard: true, missing: [] });
+  expect(named.request.prompt).toContain('waves both hands');
+  expect(named.problems.join()).toContain('提到了没有出场的角色“Will”');
 });

@@ -300,7 +300,7 @@ export const shotTools: Tool[] = [
         .nullable()
         .optional()
         .describe(
-          '给自部署 H3 看的英文，先写好中文再写。text 写全动作（几秒做什么，从这个镜头开头算）、站位、光线、景别和镜头怎样动（写了就只照它，size 和 cameraMove 不再加），sound 写要有的声音。提到的人都要在 cast 里；只有他们的称呼能用中文，不要引号和对白。整段没有台词、每个镜头都有，才拍得出声音；中文改了要重写',
+          '给自部署 H3 看的英文，先写好中文再写。text 写全动作（几秒做什么，从这个镜头开头算）、站位、光线、景别和镜头怎样动（写了就只照它，size 和 cameraMove 不再加），sound 写要有的声音。提到的人要在 cast 里，或者这个镜头有他的画外音；只有称呼能用中文，不要引号和对白。整段没有台词、每个镜头都有，才拍得出声音；中文改了要重写',
         ),
       cast: fields.cast.describe('完整的一份'),
       lines: z
@@ -389,9 +389,10 @@ export const shotTools: Tool[] = [
       const after = await call<Shot>('GET', `/api/shots/${shotId}`);
       // 名字是作品里的，只放进 data。
       const notInCast =
-        english || rest.cast
+        english || rest.cast || newLines
           ? findAbsent(after.english?.text ?? '', {
               cast: after.cast.map(({ characterId }) => characterId),
+              lines: after.lines,
               names: settings.characters.flatMap(({ id, name, aliases }) =>
                 [name, ...aliases].map((one) => ({ name: one, characterId: id, current: true })),
               ),
@@ -401,7 +402,7 @@ export const shotTools: Tool[] = [
         text: [
           '改好了。',
           notInCast.length > 0 &&
-            'english 提到了没有在这个镜头出场的角色，见 notInCast：先把他们加进 cast，或者改写，再去拍。',
+            'english 提到了没有在这个镜头出场的角色，见 notInCast：在画面里的，先加进 cast；不在画面里的，改写成不提名字，不要加进 cast。',
           staleOf(after).length > 0 &&
             '英文的拍摄说明和现在的中文对不上了，不会拿去拍，要重写 english。',
           '原来的候选可能过期了，用 read_shot 看；要重新生成先用 quote 报价。',

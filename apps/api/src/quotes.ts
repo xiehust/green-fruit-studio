@@ -126,6 +126,7 @@ export function assembleQuote(
         pending: NOTHING_PENDING.summary,
         simulatedSpeech: false,
         unrecorded: [],
+        inEnglish: [],
         silentWithoutVoice: false,
         quietSpeech: false,
         offers: [],

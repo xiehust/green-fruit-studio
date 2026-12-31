@@ -102,7 +102,10 @@ test('写齐了英文：提交之前写明会有声音；中文改了就标成�
   await expect(panel(page)).toContainText('会照英文的拍摄说明拍出动作声和环境声', SLOW);
 
   await openTab(page, '画面和台词');
+  await expect(cameraNote).toBeVisible();
   await page.getByLabel('动作', { exact: true }).fill('阿栀慢慢坐下');
+  // 对不上的不会拿去拍，这时选的景别和运镜算数。
+  await expect(cameraNote).toHaveCount(0);
   await expect(english.getByText('和现在的中文对不上')).toBeVisible();
   await save.click();
   await openTab(page, '生成');
@@ -118,4 +121,11 @@ test('写齐了英文：提交之前写明会有声音；中文改了就标成�
   await save.click();
   await openTab(page, '生成');
   await expect(panel(page)).toContainText('会照英文的拍摄说明拍出动作声和环境声', SLOW);
+
+  // 夹着中文的存得下，但是不能用，也不说只照英文。
+  await openTab(page, '画面和台词');
+  await expect(cameraNote).toBeVisible();
+  await english.getByLabel('英文的拍摄说明').fill('阿栀 drops the 雨伞.');
+  await save.click();
+  await expect(cameraNote).toHaveCount(0, SLOW);
 });

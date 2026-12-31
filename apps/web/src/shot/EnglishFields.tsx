@@ -26,22 +26,11 @@ const show = (field: EnglishSourceField, value: string) =>
       ? CAMERA_MOVE_LABELS[value as CameraMove]
       : value;
 
-/** 写了英文，选的景别和运镜就不再加进提示词。照着白模拍的，本来就只照白模。 */
-export function useCameraNote(): string {
-  const { editor, preview } = useShot();
-  const hasPreviz = preview?.request?.materials.some(({ kind }) => kind === 'video');
-  return preview?.readsEnglish && !hasPreviz && editor.form.english.text.trim()
-    ? '写了英文，拍的时候景别和运镜只照英文，看看那里写了没有。在这里改了，英文也要跟着改。'
-    : '';
-}
-
-/** 给模型看的英文：动作、光线、站位写成一段，再写要有什么声音。旁边放着中文原文，中文改了就标成对不上。 */
-export function EnglishFields() {
-  const { shot, editor, blocking, preview } = useShot();
-  const { form, edit } = editor;
+/** 正在写的英文，和现在的中文哪几样对不上。 */
+function useEnglish() {
+  const { shot, editor, blocking } = useShot();
+  const { form } = editor;
   const { english } = form;
-  // 只有认得它的模型才用得上。写过的总要看得到。
-  if (!preview?.readsEnglish && !english.text && !english.sound) return null;
   const now = englishSourceOf(form, {
     time: shot.scene.time,
     blocking: blocking.form.blocking,
@@ -51,6 +40,33 @@ export function EnglishFields() {
     english.text.trim() && english.source
       ? staleSources({ ...english, source: english.source }, now, { isFirst })
       : [];
+  return { english, now, isFirst, stale };
+}
+
+/**
+ * 用着英文时，选的景别和运镜就不再加进提示词。英文对不上、不能用的，提示词照选的写；照着白模拍的，本来就只照白模。这时
+ * 都不说。
+ */
+export function useCameraNote(): string {
+  const { shot, editor, preview } = useShot();
+  const { english, stale } = useEnglish();
+  const text = english.text.trim();
+  if (!preview?.readsEnglish || !text || stale.length > 0) return '';
+  if (preview.request?.materials.some(({ kind }) => kind === 'video')) return '';
+  // 刚写的还没有存，不知道能不能用，先照能用的说。
+  const isSaved = text === editor.saved.english?.text;
+  return !isSaved || preview.inEnglish.includes(shot.id)
+    ? '写了英文，拍的时候景别和运镜只照英文，看看那里写了没有。在这里改了，英文也要跟着改。'
+    : '';
+}
+
+/** 给模型看的英文：动作、光线、站位写成一段，再写要有什么声音。旁边放着中文原文，中文改了就标成对不上。 */
+export function EnglishFields() {
+  const { editor, preview } = useShot();
+  const { form, edit } = editor;
+  const { english, now, isFirst, stale } = useEnglish();
+  // 只有认得它的模型才用得上。写过的总要看得到。
+  if (!preview?.readsEnglish && !english.text && !english.sound) return null;
   const change = (changes: Partial<ShotForm['english']>) =>
     edit({ ...form, english: { ...english, ...changes } });
   const originals = (Object.keys(now) as EnglishSourceField[]).filter(

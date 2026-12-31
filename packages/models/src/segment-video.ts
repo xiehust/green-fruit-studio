@@ -180,6 +180,7 @@ export function prepareVideo(
     ],
     replacements,
     ownSound: english && !hasLines ? { isHeard, missing: english.missing } : null,
+    inEnglish: segment.shots.flatMap((shot) => (shot.english ? shot.id : [])),
   };
 }
 
