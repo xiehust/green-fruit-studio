@@ -24,7 +24,7 @@ compatibility: 要先在这台电脑上装好 studio（Mac 或 Linux），并启
 2. **剧本。** 主人给的文字原样用 `add_script` 存，错字也不改。没有剧本时，先陪他写好、他说行，再存；给的是小说，先照 green-fruit-novel 改成剧本。
 3. **拆成镜头。** 读 [references/breakdown.md](references/breakdown.md)，读完整集，拆好交上去，处理到没有必须处理的问题。**停**：请主人看拆分稿，他说可以，再 `confirm_breakdown`。
 4. **角色和地点。** 读 [references/settings.md](references/settings.md)，给这一集出场的每个造型、每个地点写好描述，配上图。**停**：请主人看，他说可以，再 `approve_reference`。
-5. **镜头。** 读 [references/shots.md](references/shots.md)，逐个补好画面和站位，做到 `read_episode` 里没有因为内容而不能生成的。打斗、走位和复杂运镜的，先读 [references/previz.md](references/previz.md)，写一份白模请主人看。有角色用真的声音时，读 [references/voices.md](references/voices.md)，照剧情定好每句怎么念；主人说声音太平、没有情绪，也看它。
+5. **镜头。** 读 [references/shots.md](references/shots.md)，照“把镜头写活”逐个补好画面和站位，做到 `read_episode` 里没有因为内容而不能生成的。打斗、走位和复杂运镜的，先读 [references/previz.md](references/previz.md)，写一份白模请主人看。有角色用真的声音时，读 [references/voices.md](references/voices.md)，照剧情定好每句怎么念；主人说声音太平、没有情绪，也看它。
 6. **生成。** 先 `quote`，再 `generate`。模拟的直接提交，用来走通流程。真实的读 [references/spending.md](references/spending.md)：先把模型和金额告诉主人，他说要做，再提一份。**停**：等他在网页上批准；他给过额度、够付的，直接就提交了。
 7. **选用。** 用 `view_candidates` 看每个候选，说出哪里和定稿不像，推荐一个。**停**：主人说用哪个，再 `choose_candidate`。
 8. **成片。** 每个镜头都选用了，用 `read_final` 看还差什么、哪里能裁，把节奏上的意见告诉主人，他同意的用 `edit_final` 改。它说口型可能对不上的，读 [references/shots.md](references/shots.md) 的“台词的声音”。背景音乐由他在成片页上传；他说过可以，才用 `edit_final` 的 `music.file` 放他电脑上的一段，并告诉他这段音乐从哪里来：谁做的、用什么模型生成的，或者在哪里下载的。**停**：请他从头放一遍，说可以导出，再 `export_final`，做好了告诉他在哪里看，带他去成片页下载。

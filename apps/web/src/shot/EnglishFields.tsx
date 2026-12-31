@@ -1,9 +1,13 @@
 import {
+  CAMERA_MOVE_LABELS,
+  type CameraMove,
   ENGLISH_SOUND_MAX_LENGTH,
   ENGLISH_SOURCE_LABELS,
   ENGLISH_TEXT_MAX_LENGTH,
   type EnglishSourceField,
   englishSourceOf,
+  SHOT_SIZE_LABELS,
+  type ShotSize,
   staleSources,
 } from '@green-fruit/shared';
 import { Check } from 'lucide-react';
@@ -13,6 +17,14 @@ import { Button } from '../ui/Button.tsx';
 import { TextArea } from '../ui/Field.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { useShot } from './ShotProvider.tsx';
+
+/** 景别和运镜存的是编号，换成给人看的名称。 */
+const show = (field: EnglishSourceField, value: string) =>
+  field === 'size'
+    ? SHOT_SIZE_LABELS[value as ShotSize]
+    : field === 'cameraMove'
+      ? CAMERA_MOVE_LABELS[value as CameraMove]
+      : value;
 
 /** 给模型看的英文：动作、光线、站位写成一段，再写要有什么声音。旁边放着中文原文，中文改了就标成对不上。 */
 export function EnglishFields() {
@@ -44,14 +56,14 @@ export function EnglishFields() {
         <p className="hint">
           自部署的 H3
           用英文拍得更准。整段没有台词、每个镜头都写齐了英文和声音时，会拍出打斗声、环境声；缺一样就没有声音。可以让
-          agent 写。
+          agent 写。景别和镜头怎样动也只照英文，不再另外加。
         </p>
         {originals.length > 0 && (
           <dl className="english-source">
             {originals.map((field) => (
               <div key={field}>
                 <dt>{ENGLISH_SOURCE_LABELS[field]}</dt>
-                <dd>{now[field]}</dd>
+                <dd>{show(field, now[field] ?? '')}</dd>
               </div>
             ))}
           </dl>

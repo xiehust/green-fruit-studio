@@ -116,25 +116,25 @@ const SIZES: Record<ShotSize, string> = {
   close: 'A close-up',
   extreme_close: 'An extreme close-up',
 };
-/** 幅度和速度统一写成小而慢，要更快、更大时写在动作里。 */
+/** 只写怎样动，不写快慢和幅度，由动作里写的决定。写了英文的镜头不加这一句，见 describeShot。 */
 const CAMERA: Record<CameraMove, string> = {
-  static: 'The camera is locked off and the framing does not change',
-  push_in: 'The camera slowly pushes in a little',
-  pull_out: 'The camera slowly pulls back a little',
-  zoom_in: 'The camera stays in place and the lens slowly zooms in',
-  zoom_out: 'The camera stays in place and the lens slowly zooms out',
-  pan_left: 'The camera slowly pans left from a fixed position',
-  pan_right: 'The camera slowly pans right from a fixed position',
-  tilt_up: 'The camera slowly tilts up from a fixed position',
-  tilt_down: 'The camera slowly tilts down from a fixed position',
-  truck_left: 'The camera slowly trucks left',
-  truck_right: 'The camera slowly trucks right',
-  pedestal_up: 'The camera slowly rises straight up',
-  pedestal_down: 'The camera slowly lowers straight down',
+  static: 'The camera holds its position',
+  push_in: 'The camera pushes in',
+  pull_out: 'The camera pulls back',
+  zoom_in: 'The camera stays in place and the lens zooms in',
+  zoom_out: 'The camera stays in place and the lens zooms out',
+  pan_left: 'The camera pans left from a fixed position',
+  pan_right: 'The camera pans right from a fixed position',
+  tilt_up: 'The camera tilts up from a fixed position',
+  tilt_down: 'The camera tilts down from a fixed position',
+  truck_left: 'The camera trucks left',
+  truck_right: 'The camera trucks right',
+  pedestal_up: 'The camera rises straight up',
+  pedestal_down: 'The camera lowers straight down',
   tracking: 'The camera follows the subject at a constant distance',
-  arc_left: 'The camera slowly arcs left around the subject, who does not turn',
-  arc_right: 'The camera slowly arcs right around the subject, who does not turn',
-  handheld: 'The camera is handheld with a slight sway',
+  arc_left: 'The camera arcs left around the subject, who does not turn',
+  arc_right: 'The camera arcs right around the subject, who does not turn',
+  handheld: 'The camera is handheld',
 };
 const PURPOSES: Record<ImagePurpose, string> = {
   front: 'full-body front view',
@@ -298,7 +298,8 @@ function writePrompt({
     const words = views && viewsInEnglish(views, previz?.shots[index - 1]?.views);
     const size = words
       ? capitalize(words.framing)
-      : shot.size && !ref
+      : // 英文里常常写先特写、再拉开，前面再定一个景别就打架了。
+        shot.size && !ref && !shot.english
         ? SIZES[shot.size]
         : 'A shot';
     const shown =
@@ -336,7 +337,8 @@ function writePrompt({
             words && `${words.move}.`,
             `The camera path, framing and lens match ${ref} at the same moment.`,
           ]
-        : [shot.cameraMove && `${CAMERA[shot.cameraMove]}.`]),
+        : // 机位和快慢以英文为准。
+          [!shot.english && shot.cameraMove && `${CAMERA[shot.cameraMove]}.`]),
       ...lines.map((line) => describeLine(line, cast.length)),
     ]
       .filter(Boolean)

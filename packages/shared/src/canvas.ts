@@ -30,6 +30,13 @@ export interface EpisodeCanvas {
   /** 这一集的剧本，写开头几句。手工建的集没有剧本，为 null。 */
   script: { id: string; excerpt: string } | null;
   progress: EpisodeProgress;
+  /** 有正在用的白模的段。只说有没有、能不能用，内容去那一段的“白模”看。 */
+  previzes: CanvasPreviz[];
+}
+export interface CanvasPreviz {
+  segmentId: string;
+  /** 和现在的镜头对不上的说明，这时不能用。对得上时为空。 */
+  mismatch: string;
 }
 
 /** 一集里还没有结束、或者等人处理的任务，新的在前。 */

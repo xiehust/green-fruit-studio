@@ -67,6 +67,8 @@ export type ShotNode = Node<
     playing: boolean;
     /** 有任务等人处理时，去哪里处理。 */
     attend: string | null;
+    /** 这一段正在用的白模，没有时为 null。标记只放在一段的第一个镜头上，免得一样的写好几遍。 */
+    previz: { mismatch: string; isFirst: boolean } | null;
   },
   'shot'
 >;
@@ -116,6 +118,7 @@ export function buildNodes({
   const progressOf = new Map(progress.shots.map((shot) => [shot.shotId, shot]));
   const selection = findSelection(canvas, target);
   const allShots = scenes.flatMap(({ shots }) => shots);
+  const mismatchOf = new Map(canvas.previzes.map((one) => [one.segmentId, one.mismatch]));
   const lit =
     selection?.kind === 'reference'
       ? new Set(shotsUsing(canvas, selection.reference).map(({ id }) => id))
@@ -205,6 +208,7 @@ export function buildNodes({
       const own = progressOf.get(shot.id);
       const isDragged = drag?.shotId === shot.id;
       const tone: Tone | undefined = own && lookOfShot(own).tone;
+      const mismatch = mismatchOf.get(shot.segmentId);
       const isSelected = selection?.kind === 'shot' && selection.shot === shot;
       nodes.push({
         ...place(box),
@@ -231,6 +235,13 @@ export function buildNodes({
           landscape,
           playing: shot.id === playingShotId,
           attend: (own && attentionPath(episode.work.id, own, episode.id)) ?? null,
+          previz:
+            mismatch === undefined
+              ? null
+              : {
+                  mismatch,
+                  isFirst: shots.find(({ segmentId }) => segmentId === shot.segmentId) === shot,
+                },
         },
       });
       // 紧跟在镜头后面，按 Tab 就能从镜头走进来。

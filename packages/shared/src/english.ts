@@ -18,17 +18,23 @@ import { textSchema } from './text.ts';
 export const ENGLISH_TEXT_MAX_LENGTH = 2000;
 export const ENGLISH_SOUND_MAX_LENGTH = 500;
 
+/** 从选项里选的两样。写了英文，它们也只照英文，所以改了一样要重写。 */
+type ChosenField = 'size' | 'cameraMove';
 /** 英文替代的是哪几样中文：镜头的画面，和这一场的光线、这一段的站位。它们都写在同一段英文里。 */
-export type EnglishSourceField = ShotTextField | 'time' | 'blocking';
+export type EnglishSourceField = ShotTextField | ChosenField | 'time' | 'blocking';
 export const ENGLISH_SOURCE_LABELS: Record<EnglishSourceField, string> = {
   ...SHOT_TEXT_LABELS,
+  size: '景别',
+  cameraMove: '运镜',
   time: '时间和光线',
   blocking: '开场站位',
 };
-export type EnglishSource = Record<EnglishSourceField, string>;
+/** 景别和运镜存的是选项的编号，没有选时是空的。早先写的英文没有记这两样，就不知道对不对得上，照旧能用。 */
+export type EnglishSource = Record<Exclude<EnglishSourceField, ChosenField>, string> &
+  Partial<Record<ChosenField, string>>;
 
 export interface ShotEnglish {
-  /** 动作、站位、机位和光线，全部用英文写。提到角色时用他的称呼。 */
+  /** 动作、站位、景别、机位、镜头怎样动和光线，全部用英文写。提到角色时用他的称呼。 */
   text: string;
   /** 要有什么声音，例如脚步、兵器相碰。 */
   sound: string;
@@ -36,6 +42,7 @@ export interface ShotEnglish {
   source: EnglishSource;
 }
 
+const CHOICE_MAX_LENGTH = 30;
 const source = (label: string, max: number) => textSchema().max(max, `${label}最多 ${max} 个字符`);
 export const shotEnglishSchema = z
   .strictObject({
@@ -55,13 +62,16 @@ export const shotEnglishSchema = z
       focus: source('焦点', SHOT_DETAIL_MAX_LENGTH),
       time: source('时间和光线', SCENE_TIME_MAX_LENGTH),
       blocking: source('开场站位', BLOCKING_MAX_LENGTH),
+      // 更新之前打开的页面不会发这两样。
+      size: source('景别', CHOICE_MAX_LENGTH).optional(),
+      cameraMove: source('运镜', CHOICE_MAX_LENGTH).optional(),
     }),
   })
   .nullable();
 
 /** 现在的中文，写英文时和它一起存下。 */
 export const englishSourceOf = (
-  shot: Record<ShotTextField, string>,
+  shot: Record<ShotTextField, string> & Partial<Record<ChosenField, string | null>>,
   { time, blocking }: Pick<EnglishSource, 'time' | 'blocking'>,
 ): EnglishSource => ({
   action: shot.action.trim(),
@@ -72,6 +82,8 @@ export const englishSourceOf = (
   focus: shot.focus.trim(),
   time: time.trim(),
   blocking: blocking.trim(),
+  ...(shot.size === undefined ? {} : { size: shot.size ?? '' }),
+  ...(shot.cameraMove === undefined ? {} : { cameraMove: shot.cameraMove ?? '' }),
 });
 
 /**
@@ -84,10 +96,12 @@ export function staleSources(
 ): EnglishSourceField[] {
   const fields: EnglishSourceField[] = [
     ...SHOT_TEXT_FIELDS,
+    'size',
+    'cameraMove',
     'time',
     ...(isFirst ? (['blocking'] as const) : []),
   ];
-  return fields.filter((field) => written[field] !== now[field]);
+  return fields.filter((field) => written[field] !== undefined && written[field] !== now[field]);
 }
 
 /** 数据库存 JSON 时会改字段的先后，读出来照固定的先后排好，比较时才不会以为改过。 */
