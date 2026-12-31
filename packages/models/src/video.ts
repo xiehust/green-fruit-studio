@@ -49,7 +49,9 @@ export interface Material {
     | 'reference_video'
     | 'reference_audio'
     /** 原样留在成片里的声音，模型只画画面。 */
-    | 'source_audio';
+    | 'source_audio'
+    /** 开场图做成的静止视频，第一帧照它，后面由模型接着画。 */
+    | 'source_video';
   seconds?: number;
 }
 
@@ -159,6 +161,11 @@ export interface VideoModel {
   withoutVoice: 'sent' | 'spoken' | 'silent';
   /** 看英文的拍摄说明。不看的，写没写、改没改都不影响它。 */
   readsEnglish?: true;
+  /**
+   * 能从选好的开场图开始拍，见 ADR 0035。不能的没有，whyNoOpenings 写着为什么。
+   */
+  opensFrom?: true;
+  whyNoOpenings?: string;
   /** 不用配音，照一段标准音把台词和画面一次拍出来，见 ADR 0032。不能的没有。 */
   speaks?: true;
   /** 能给拍好的视频补现场声，也能给地点做环境声。不能的没有。 */

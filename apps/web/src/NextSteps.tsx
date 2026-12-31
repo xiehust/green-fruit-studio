@@ -19,6 +19,7 @@ export function expiredCandidate({ candidates, selection }: ShotJobs): Candidate
 export function NextSteps({
   jobs,
   speaking,
+  isOpened,
   generating,
   paused,
   unsettled,
@@ -26,6 +27,8 @@ export function NextSteps({
   jobs: ShotJobs;
   /** 有台词的怎么拍。照标准音说的不用配音，不能请他花这份钱。 */
   speaking: SegmentPreview['speaking'];
+  /** 从开场图开始拍：台词只能照标准音说，不能让人去配音。 */
+  isOpened: boolean;
   generating: boolean;
   /** 上一次的停着，等不到结果。 */
   paused: Job | undefined;
@@ -41,7 +44,14 @@ export function NextSteps({
   const isUnspoken = lines.some((line) => !line.take);
   const wantsOwn = speaking !== null && (speaking.own ?? speaking.workDefault) === 'own';
   /** 想照标准音说，还差东西，配音又用不上：先补齐，不是去配音。 */
-  const lacks = wantsOwn && !speaking.isUsed && isUnspoken ? speaking.missing : [];
+  const lacks =
+    speaking === null || speaking.isUsed || !(isUnspoken || isOpened)
+      ? []
+      : wantsOwn
+        ? speaking.missing
+        : isOpened
+          ? ['在“台词怎么拍”里换成照标准音说']
+          : [];
   const isDubbed = lines.length > 0 && !speaking?.isUsed && lacks.length === 0;
   const steps = [
     ...(lacks.length > 0

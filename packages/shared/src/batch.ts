@@ -26,6 +26,10 @@ const batchFields = {
   speech: z.boolean().default(true),
   /** 补齐视频：还没有候选的段。 */
   video: z.boolean().default(true),
+  /**
+   * 只拍选好开场图的，从它开始（ADR 0035），没有选的不管。照别的图、照老办法拍过的也再拍一个，照现在这张拍过的不拍。
+   */
+  fromOpenings: z.boolean().default(false),
   /** 可能过期的也再做一个。不勾的话只列出来，不做。 */
   remakeExpired: z.boolean().default(false),
   /** 每段出几个候选。 */
@@ -96,6 +100,8 @@ export interface BatchVideo {
   images: number;
   /** 照着第几版白模拍。不带的为 null。 */
   previz: number | null;
+  /** 从第几张开场图开始拍，选了之后变了什么。不是这样拍的为 null。 */
+  opening: { number: number; changes: string[] } | null;
   candidates: number;
   /** 一个候选的钱，等于 lengthCents、previzCents 和 imageCents 相加。 */
   cents: number;

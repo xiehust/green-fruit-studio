@@ -55,6 +55,8 @@ export interface VideoInput {
     imageIds: string[];
     /** 带着哪一版白模，排在参考图后面。不带的不写。 */
     previzId?: string;
+    /** 从哪张开场图开始拍，也是 imageIds 的第一张。不从开场图开始的不写。 */
+    openingId?: string;
     /** 有没有整段配音。 */
     audio: boolean;
     /** 整段配音要原样留在视频里，不是当作参考音频。 */

@@ -6,6 +6,8 @@ import {
   type Line,
   moveInputSchema,
   newShotInputSchema,
+  type OpeningUse,
+  openingUseSchema,
   type Segment,
   type SegmentPreview,
   type Shot,
@@ -195,6 +197,38 @@ export function shotRoutes(
     const latest = await findSegment(db, id);
     if (numUpdatedRows === 0n) {
       const message = '拍的方式刚在别处换过，没有更换。请看过现在选的再决定';
+      throw new ApiError(409, 'version_conflict', message, { latest });
+    }
+    return latest;
+  });
+
+  // 和选视频模型一样，不改 version：拍的方式不是镜头的内容。
+  app.post('/api/shots/:id/opening-use', async (request): Promise<OpeningUse> => {
+    const { id } = idParamsSchema.parse(request.params);
+    const { replaces, ...wanted } = openingUseSchema.parse(request.body);
+    const { numUpdatedRows } = await db
+      .updateTable('shots')
+      .set({ from_opening: wanted.fromOpening, opening_plate: wanted.withPlate })
+      .where('id', '=', id)
+      .where((eb) =>
+        eb.or(
+          [replaces, wanted].map(({ fromOpening, withPlate }) =>
+            eb.and([
+              eb('from_opening', '=', fromOpening),
+              eb('opening_plate', 'is not distinct from', withPlate),
+            ]),
+          ),
+        ),
+      )
+      .executeTakeFirst();
+    const latest = await db
+      .selectFrom('shots')
+      .select(['from_opening as fromOpening', 'opening_plate as withPlate'])
+      .where('id', '=', id)
+      .executeTakeFirst();
+    if (!latest) throw new ApiError(404, 'not_found', '没有这个镜头');
+    if (numUpdatedRows === 0n) {
+      const message = '怎么用开场图刚在别处改过，没有更换。请看过现在选的再决定';
       throw new ApiError(409, 'version_conflict', message, { latest });
     }
     return latest;

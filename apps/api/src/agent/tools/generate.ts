@@ -32,7 +32,7 @@ import {
 } from '@green-fruit/shared';
 import { z } from 'zod';
 import { ApiError } from '../../errors.ts';
-import { describePreviz } from '../approval-items.ts';
+import { describePreviz, describeStart } from '../approval-items.ts';
 import type { Call } from '../call.ts';
 import { type PictureQuote, quotePictures } from './pictures.ts';
 import {
@@ -74,6 +74,10 @@ const fields = {
   scope: batchScopeSchema.optional(),
   speech: z.boolean().default(true).describe('补齐还没有的配音'),
   video: z.boolean().default(true).describe('补齐还没有的视频。照配音拍的要先有配音，可能要分两次'),
+  fromOpenings: z
+    .boolean()
+    .default(false)
+    .describe('只拍选好开场图的，从它开始；照别的办法拍过的也再拍'),
   remakeExpired: z.boolean().default(false).describe('可能过期的也再做一个'),
   candidates: z.int().min(1).max(BATCH_CANDIDATES_MAX).default(1).describe('每段出几个候选'),
   videoModel: z
@@ -707,6 +711,7 @@ function summarize(quote: BatchQuote) {
       videos: item.video?.candidates ?? 0,
       model: item.video?.modelLabel,
       ...(item.video?.previz ? { previz: describePreviz(item.video) } : {}),
+      ...(item.video?.opening ? { start: describeStart(item.video) } : {}),
       ...(item.videoLater ? { videoLater: true } : {}),
       ...(item.warnings.length > 0
         ? { warnings: item.warnings.map(({ text }) => cut(text, 100)) }

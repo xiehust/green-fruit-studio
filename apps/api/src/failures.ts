@@ -1,9 +1,8 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { Database } from '@green-fruit/db';
-import { snapshotHash } from '@green-fruit/models';
 import type { LineDelivery, ShotFailure, SpokenDelivery, VoiceDelivery } from '@green-fruit/shared';
 import { type Kysely, sql } from 'kysely';
-import type { SegmentContent } from './segments.ts';
+import { isSameContent, type SegmentContent } from './segments.ts';
 import { toSpokenLine } from './takes.ts';
 
 /** 没有结果，之后也没有再试过。 */
@@ -126,9 +125,5 @@ export const stillFails = (
 ): boolean => {
   const content = contents.get(segmentId);
   if (kind === 'speech' || stopped || hash === null || !content) return true;
-  return (
-    snapshotHash(content.snapshot) === hash ||
-    // 照标准音拍的，提交的是另一份。
-    (content.spoken !== null && snapshotHash(content.spoken) === hash)
-  );
+  return isSameContent(content, hash);
 };

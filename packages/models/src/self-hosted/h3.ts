@@ -2,7 +2,7 @@ import { openAsBlob } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import type { MediaStore } from '@green-fruit/media';
 import type { AspectRatio } from '@green-fruit/shared';
-import { FRAME_RATE, SELF_HOSTED_FASTH3, SELF_HOSTED_H3 } from '../self-hosted-h3.ts';
+import { FRAME_RATE, filmedFrames, SELF_HOSTED_FASTH3, SELF_HOSTED_H3 } from '../self-hosted-h3.ts';
 import { RejectedError, type VideoSubmission } from '../video.ts';
 import { imageName, toMultipart } from './files.ts';
 import type { VideoKit } from './vendor.ts';
@@ -69,6 +69,21 @@ const kit = (weights: Weights): VideoKit => ({
 export const FASTH3_KIT = kit('fast');
 export const H3_KIT = kit('full');
 
+/** 遮罩的一格管这么多像素。 */
+const MASK_CELL = 64;
+/**
+ * 锁住第一帧的遮罩：0 是保留，1 是重做。分两片，第一片管开头那一帧，第二片管后面全部，每片是画面的几行几格。只在横屏的机器
+ * 上试过，竖屏照同样的道理换了行和格。
+ */
+function holdFirst(aspectRatio: AspectRatio): number[][][] {
+  const [width = 0, height = 0] = SIZES[aspectRatio].split('x').map(Number);
+  return [0, 1].map((value) =>
+    Array.from({ length: height / MASK_CELL }, () =>
+      Array.from({ length: width / MASK_CELL }, () => value),
+    ),
+  );
+}
+
 /** 建任务的表单。参考图的先后就是提示词里 <Picture 1>、<Picture 2> 的先后，白模是 <Video 1>。 */
 async function toForm(
   media: MediaStore,
@@ -79,12 +94,17 @@ async function toForm(
   const { prompt, durationSeconds, aspectRatio, files, seed } = submission;
   const images = files.filter(({ role }) => role === 'reference_image');
   const videos = files.filter(({ role }) => role === 'reference_video');
+  const [start] = files.filter(({ role }) => role === 'source_video');
   // 锁住的配音，或者只照着音色说的标准音，放在同一个字段里，靠写不写 audio_mode 分开。
   const [source, ...rest] = files.filter(({ role }) => role.endsWith('_audio'));
-  if (images.length + videos.length + (source ? 1 : 0) !== files.length || rest.length > 0) {
+  const count = images.length + videos.length + (source ? 1 : 0) + (start ? 1 : 0);
+  if (count !== files.length || rest.length > 0) {
     throw new RejectedError('自部署的 H3 现在只用参考图、白模和一段声音');
   }
   if (images.length === 0) throw new RejectedError('自部署的 H3 至少要有一张参考图');
+  if (start && weights === 'fast') {
+    throw new RejectedError('草稿的 H3 还不能从开场图开始拍，请换成原版');
+  }
   // 录音是普通的文字字段，不是文件，最多 1 MB，见 self-hosted-h3.ts 的 sampleRate。
   const sound = source && (await readFile(media.localPath(source.mediaId), 'base64'));
   const fields: Record<string, string> = {
@@ -96,8 +116,10 @@ async function toForm(
       ? { num_inference_steps: '8' }
       : { num_inference_steps: '50', flow_shift: '12' }),
     ...(seed === undefined ? {} : { seed: String(seed) }),
+    // 静止视频有几帧，就要做几帧，所以直接写帧数。
+    ...(start ? { num_frames: String(filmedFrames(durationSeconds).frames) } : {}),
     extra_params: JSON.stringify({
-      ...{ task: 'ref2va', duration: durationSeconds, audio_flow_shift: 3 },
+      ...{ task: 'ref2va', ...(start ? {} : { duration: durationSeconds }), audio_flow_shift: 3 },
       ...(source?.role === 'source_audio' ? { audio_mode: 'lock_source' } : {}),
     }),
     ...(sound
@@ -105,12 +127,26 @@ async function toForm(
       : {}),
   };
   // 服务器按类型分开编号，各按上传的先后。
+  const open = ({ mediaId, contentType: type }: VideoSubmission['files'][number]) =>
+    openAsBlob(media.localPath(mediaId), { type });
   const uploads = [...images, ...videos].map(async (file, index) => ({
     field: 'input_references',
     name: imageName(index, file),
-    blob: await openAsBlob(media.localPath(file.mediaId), { type: file.contentType }),
+    blob: await open(file),
   }));
-  return toMultipart(fields, await Promise.all(uploads));
+  return toMultipart(fields, [
+    ...(await Promise.all(uploads)),
+    ...(start
+      ? [
+          { field: 'source_video', name: 'source.mp4', blob: await open(start) },
+          {
+            field: 'video_noise_mask',
+            name: 'video-mask.json',
+            blob: new Blob([JSON.stringify(holdFirst(aspectRatio))], { type: 'application/json' }),
+          },
+        ]
+      : []),
+  ]);
 }
 
 /** 重做声音、照标准音重说都走 30 步：真的比过，现场声听不出差别，台词的字和音色也够准，少用约四成的时间。 */

@@ -75,6 +75,8 @@ interface SeenSegment {
   realLines?: number;
   /** 照着第几版白模拍，不带的为 null。以前提的没有记。 */
   previz?: number | null;
+  /** 从哪张开场图开始，那时候对不对得上。不是这样拍的为 null，以前提的没有记。 */
+  opening?: NonNullable<BatchQuote['items'][number]['video']>['opening'];
 }
 /** 提出来时看到的，读的时候照着它核对现在变了没有。 */
 type Seen =
@@ -1090,6 +1092,7 @@ const toSegments = (quote: BatchQuote): SeenSegment[] =>
       content: quote.basis.find((basis) => basis.segmentId === segmentId)?.contentFingerprint ?? '',
       realLines: speech?.real.lines ?? 0,
       previz: video?.previz ?? null,
+      opening: video?.opening ?? null,
     }));
 
 /** 有的人的音色在模拟的和真的之间换过。 */
@@ -1107,6 +1110,22 @@ const describePrevizChange = (old: number | null, now: number | null) =>
     : now === null
       ? '这一次不带白模了'
       : `白模从第 ${old} 版换成第 ${now} 版`;
+
+/** 开场图换过、不用了，或者又对不上了。 */
+function describeOpeningChange(
+  { name, opening: old }: SeenSegment,
+  { opening: now }: SeenSegment,
+): string | false {
+  if (old === undefined || (!old && !now)) return false;
+  if (!old) return `${name}：改成从开场图第 ${now?.number} 张开始拍`;
+  if (!now) return `${name}：不从开场图开始拍了`;
+  if (old.number !== now.number) {
+    return `${name}：开场图从第 ${old.number} 张换成第 ${now.number} 张`;
+  }
+  const added = now.changes.filter((change) => !old.changes.includes(change));
+  if (added.length > 0) return `${name}：舞台又变了，开场图对不上：${added.join('、')}`;
+  return old.changes.length !== now.changes.length && `${name}：开场图重新看过`;
+}
 
 function describeShotChanges(before: readonly SeenSegment[], quote: BatchQuote): string[] {
   const now = new Map(toSegments(quote).map((segment) => [segment.segmentId, segment]));
@@ -1126,6 +1145,7 @@ function describeShotChanges(before: readonly SeenSegment[], quote: BatchQuote):
       old.previz !== undefined &&
         own.previz !== old.previz &&
         `${old.name}：${describePrevizChange(old.previz, own.previz ?? null)}`,
+      describeOpeningChange(old, own),
       own.content !== old.content && `${old.name}：画面、台词、定稿或白模改过`,
     ].filter((change) => change !== false);
   });

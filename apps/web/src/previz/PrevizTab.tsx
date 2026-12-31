@@ -95,7 +95,7 @@ function Ready({ loaded }: { loaded: SegmentPreviz }) {
           {isSent
             ? (preview.notes.find((note) => note.includes('不会照着白模动')) ??
               `生成视频时带着它：${preview.modelLabel} 照着它的动作、站位、时间和运镜拍，不要它的灰色样子。`)
-            : (preview.notes.find((note) => note.includes('不收参考视频')) ??
+            : (preview.notes.find((note) => /不收参考视频|不带白模/.test(note)) ??
               '正在核对生成时怎么用它…')}
         </p>
       )}

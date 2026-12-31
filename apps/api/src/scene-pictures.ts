@@ -170,7 +170,7 @@ export async function planPictures(
         isReady
           ? [
               key,
-              toStable(recipe.input),
+              toStable(withoutUnseen(recipe.input)),
               recipe.write(''),
               machine.model.id,
               machine.provider.id,
@@ -345,6 +345,24 @@ export async function planPictures(
       ...{ plates, openings },
     },
     ...{ stage, machine, recipes, now, inputs },
+  };
+}
+
+/**
+ * 只留画面里看得到的人，算指纹用。别的人虽然也要给后台摆机位，可是怎样动都不影响这一张；机位真的跟着变了的，写在 opening
+ * 里。
+ */
+function withoutUnseen({ still, ...input }: Recipe['input']): object {
+  if (!still) return input;
+  const isSeen = ({ characterId }: { characterId: string }) =>
+    still.shows?.includes(characterId) ?? true;
+  const { people, shot } = still;
+  return {
+    ...input,
+    still: {
+      people: people.filter(isSeen),
+      shot: { ...shot, actors: shot.actors.filter(isSeen) },
+    },
   };
 }
 

@@ -10,6 +10,7 @@ import {
 } from '@green-fruit/shared';
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { makeImage } from '../../../test/support/images.ts';
+import { giveOpening } from '../../../test/support/openings.ts';
 import { type Studio, startStudio } from '../../../test/support/studio.ts';
 import { change, completeJobs, settingsClient } from './support.ts';
 
@@ -505,6 +506,8 @@ test.each(EXPIRING)(
 );
 
 test.each<[string, (story: Dialogue) => Promise<unknown>]>([
+  // 从开场图开始拍出来的，在 apps/worker/test/first-frame.test.ts。
+  ['后来选好了开场图，当时不是从它开始拍的', ({ shot }) => giveOpening(studio, shot)],
   [
     '写了白模，但是模型不收参考视频，里面又没有按秒动作',
     ({ shot }) => savePreviz(shot, 'camera(1, { look: [0, 1, 0] })'),

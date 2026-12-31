@@ -394,6 +394,13 @@ const WRITES: Record<string, (story: Story) => Promise<Attempt> | Attempt> = {
       body: versioned(segment, { blocking: '阿栀在左' }),
     };
   },
+  'POST /api/shots/:id/opening-use': ({ shot }) => ({
+    url: `/api/shots/${shot.id}/opening-use`,
+    body: {
+      ...{ fromOpening: false, withPlate: null },
+      replaces: { fromOpening: true, withPlate: null },
+    },
+  }),
   'POST /api/segments/:id/speaking': ({ shot }) => ({
     url: `/api/segments/${shot.segment.id}/speaking`,
     body: { speaking: 'dubbed', replaces: null },

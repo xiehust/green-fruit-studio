@@ -2,6 +2,9 @@ import { z } from 'zod';
 import type { VideoProtocol } from './providers.ts';
 import { saveIdSchema, textSchema, versionSchema } from './text.ts';
 
+/** 能从选好的开场图开始拍的视频模型，现在只有这一个，见 ADR 0035。 */
+export const FIRST_FRAME_MODEL = 'self-hosted-h3';
+
 /** 生成方式。批量便宜，用供应商闲时的算力，不保证什么时候好。 */
 export const VIDEO_MODES = ['batch', 'realtime'] as const;
 export type VideoMode = (typeof VIDEO_MODES)[number];

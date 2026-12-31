@@ -1,11 +1,11 @@
 import type { Database } from '@green-fruit/db';
-import { snapshotHash, type VideoModel } from '@green-fruit/models';
+import type { VideoModel } from '@green-fruit/models';
 import { checkVideoModel, type ModelRuntime } from '@green-fruit/models/sand-ai';
 import type { Candidate, ShotProgress, ShotStage } from '@green-fruit/shared';
 import type { Kysely } from 'kysely';
 import { compareCandidates, listCandidates } from './candidates.ts';
 import { assembleQuote, type VideoQuote } from './quotes.ts';
-import type { SegmentContent } from './segments.ts';
+import { isSameContent, type SegmentContent } from './segments.ts';
 
 /** 一段做到了哪一步。同一段里的镜头都一样。 */
 export type SegmentStage = Pick<
@@ -89,9 +89,7 @@ export async function pickCandidates(
       const first = selected ?? jobIds[0];
       if (!content || !first) return [];
       const hash = hashes.get(first);
-      const isUnchanged =
-        snapshotHash(content.snapshot) === hash ||
-        (content.spoken !== null && snapshotHash(content.spoken) === hash);
+      const isUnchanged = isSameContent(content, hash);
       const isSelected = selected !== undefined;
       return [{ id, jobIds, first, isSelected, isWithdrawn, isUnchanged, mediaIds }];
     },

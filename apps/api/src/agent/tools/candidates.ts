@@ -286,7 +286,11 @@ export const candidateTools: Tool[] = [
       const shot = last as Shot | null;
       const own = stage as Stage | null;
       return {
-        text: `记下了。${keep.length > 0 ? '“继续用”不能改回去。' : ''}用 read_episode 看还有哪些镜头等着选。`,
+        text: `记下了。${keep.length > 0 ? '“继续用”不能改回去。' : ''}${
+          shot || !own
+            ? '用 read_episode 看还有哪些镜头等着选。'
+            : '选好的都能从那张图开始拍：先用 quote 填 fromOpenings 报价，写法见 references/stage.md。'
+        }`,
         activity: {
           workId: shot?.work.id ?? own?.workId ?? null,
           episodeId: shot?.episode.id ?? own?.episodeId ?? null,

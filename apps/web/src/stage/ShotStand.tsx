@@ -65,6 +65,7 @@ export function ShotStand({
   onShot,
   onPerson,
   plates,
+  canDraw,
   aspectRatio,
 }: {
   info: StageShotInfo;
@@ -74,6 +75,8 @@ export function ShotStand({
   onShot: (shot: StageShot) => void;
   onPerson: (person: StagePerson) => void;
   plates: readonly ScenePlate[];
+  /** 图片机器现在能用，下面有地方出空景。 */
+  canDraw: boolean;
   aspectRatio: AspectRatio;
 }) {
   const setCamera = (next: Partial<StageCamera>) =>
@@ -106,7 +109,13 @@ export function ShotStand({
           </div>
         ))}
       </section>
-      <PlateFields shot={shot} plates={plates} aspectRatio={aspectRatio} onShot={onShot} />
+      <PlateFields
+        shot={shot}
+        plates={plates}
+        canDraw={canDraw}
+        aspectRatio={aspectRatio}
+        onShot={onShot}
+      />
       {people.map((person) => (
         <Actor
           key={person.characterId}
@@ -125,17 +134,21 @@ export function ShotStand({
 function PlateFields({
   shot,
   plates,
+  canDraw,
   aspectRatio,
   onShot,
 }: {
   shot: StageShot;
   plates: readonly ScenePlate[];
+  /** 图片机器现在能用，下面有地方出空景。 */
+  canDraw: boolean;
   aspectRatio: AspectRatio;
   onShot: (shot: StageShot) => void;
 }) {
   if (plates.every(({ current }) => current === null)) return null;
   const { side } = framePlate(shot, aspectRatio);
-  const current = plates.find((one) => one.side === side)?.current;
+  const plate = plates.find((one) => one.side === side);
+  const current = plate?.current;
   const ratio = current ? current.width / current.height : undefined;
   const { crop } = framePlate(shot, aspectRatio, ratio);
   const own = shot.plate ?? {};
@@ -183,7 +196,13 @@ function PlateFields({
           ))}
         </details>
       ) : (
-        <p className="hint">这一面还没有空景，在下面出一张。</p>
+        <p className="hint">
+          {plate && plate.candidates.length > 0
+            ? '这一面出过空景，还没有选，在下面选一张。'
+            : canDraw
+              ? '这一面还没有空景，在下面出一张。'
+              : '这一面还没有空景，图片机器现在用不了，还不能出。先换成另一面，或者等机器能用了再出。'}
+        </p>
       )}
       {own.crop && (
         <div>

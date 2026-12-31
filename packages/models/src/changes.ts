@@ -10,6 +10,8 @@ import {
   seconds,
 } from '@green-fruit/shared';
 import { hideNames } from './names.ts';
+import { filmedSeconds } from './segment-video.ts';
+import { filmedFrames } from './self-hosted-h3.ts';
 import type {
   ApprovedSnapshot,
   CharacterSnapshot,
@@ -133,6 +135,7 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
   compareShots();
   comparePreviz();
   compareVoice();
+  compareOpening();
   return changes;
 
   function compareVoice() {
@@ -145,6 +148,21 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
       what: isSame ? `${nameOf(was.characterId)}的标准音换了` : '拍的时候照谁的标准音说变了',
       before: nameOf(was.characterId),
       after: is ? nameOf(is.characterId) : '',
+    });
+  }
+
+  /** 只有照开场图拍的才看。图是照定稿和舞台画的，那些变了由开场图自己说，这里只看换没换。 */
+  function compareOpening() {
+    const [was, is] = [a.opening, b.opening];
+    if (!was || was.mediaId === is?.mediaId) return;
+    changes.push({
+      key: 'opening',
+      value: is?.mediaId ?? '',
+      what: is ? '换了开场图' : '选好的开场图不用了',
+      before: `第 ${was.number} 张`,
+      after: is ? `第 ${is.number} 张` : '没有选',
+      beforeImages: [was.mediaId],
+      ...(is ? { afterImages: [is.mediaId] } : {}),
     });
   }
 
@@ -379,10 +397,16 @@ export function compareSegments(before: ComparedSegment, after: ComparedSegment)
     prefix: string,
   ) {
     const key = `shot:${shot.id}`;
-    plain(`${key}.duration`, `${prefix}时长改了`, [
-      `${seconds(shot.durationMs)} 秒`,
-      `${seconds(current.durationMs)} 秒`,
-    ]);
+    // 从开场图开始拍的，短的也照 4 秒拍。拍好的够长，改了时长不用重拍，成片里多用或者少用一点就行。
+    const isCovered =
+      a.opening !== undefined &&
+      current.durationMs <= filmedFrames(filmedSeconds(shot.durationMs)).seconds * 1000;
+    if (!isCovered) {
+      plain(`${key}.duration`, `${prefix}时长改了`, [
+        `${seconds(shot.durationMs)} 秒`,
+        `${seconds(current.durationMs)} 秒`,
+      ]);
+    }
     plain(`${key}.size`, `${prefix}景别改了`, [
       shot.size ? SHOT_SIZE_LABELS[shot.size] : '不指定',
       current.size ? SHOT_SIZE_LABELS[current.size] : '不指定',

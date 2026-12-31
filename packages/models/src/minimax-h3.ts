@@ -53,6 +53,7 @@ export const MINIMAX_H3: Omit<VideoModel, 'simulated'> = {
   submitsPerMinute: null,
   consoleUrl: null,
   free: false,
+  whyNoOpenings: '官方接口的首帧不能和参考图、标准音一起用',
   withoutVoice: 'sent',
   prepare: (segment) => prepareVideo(H3_PROMPT, segment),
   modes: [

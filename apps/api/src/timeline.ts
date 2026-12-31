@@ -230,6 +230,8 @@ interface SegmentVideo {
   canAddField: boolean;
   /** 拍的时候就照标准音说，不用配音。 */
   isNative: boolean;
+  /** 从开场图开始拍的，见 ADR 0035。 */
+  isOpened: boolean;
   /** 照角色的标准音重说的。没有的为 undefined。 */
   revoiced: Revoiced | undefined;
 }
@@ -290,6 +292,7 @@ async function readVideos(
         soundId: row.sound_id,
         canAddField: canAddField(row),
         isNative: row.request.voice !== undefined,
+        isOpened: row.request.openingId !== undefined,
         field: fields.get(jobId) ?? {},
         revoiced: revoiced.get(jobId),
         ambience:
@@ -358,6 +361,7 @@ function pictureOf(
     const source = {
       ...{ jobId, mediaId, selected, simulated, expired, soundId, ownSoundId, ambience },
       ...(video.isNative ? { isNative: true as const } : {}),
+      ...(video.isOpened ? { isOpened: true as const } : {}),
       ...(video.revoiced ? { revoiced: video.revoiced } : {}),
       ...video.field,
       ...(video.canAddField ? { canAddField: true as const } : {}),

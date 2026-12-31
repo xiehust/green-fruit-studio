@@ -13,6 +13,7 @@ import type {
   WorkJobs,
 } from '@green-fruit/shared';
 import { expect, test } from 'vitest';
+import { giveOpening } from '../../../test/support/openings.ts';
 import { sandAiError } from '../../../test/support/sand-ai.ts';
 import { findHeldToAsk } from '../../api/src/held-content.ts';
 import { magiForEachTest, messages } from './magi-support.ts';
@@ -198,6 +199,24 @@ test('后台正要标成等你确认时，主人刚好确认了：确认算数�
   expect((await confirm((await readHeld()).fingerprint)).statusCode).toBe(200);
   expect(await transitions.askToConfirm(studio.db, found.job, found.reasons)).toBe(false);
   expect(await jobOf(shot)).toMatchObject({ confirm_reasons: null, paused_at: null });
+});
+
+test('停着的时候选好了开场图、又换了模型：给原来那个模型的照样核对，不会出错，也不算内容变了', async () => {
+  const { me, shot, studio } = context;
+  account();
+  await holdMany(1);
+  await giveOpening(studio, shot);
+  const { id } = shot.segment;
+  await me.post(`/api/segments/${id}/video-model`, {
+    ...{ videoModel: null, replaces: 'magi-2' },
+  });
+  // 能不能选那个模型要看机器，这里只看核对，所以直接换。
+  await studio.db
+    .updateTable('segments')
+    .set({ video_model: 'self-hosted-h3' })
+    .where('id', '=', id)
+    .execute();
+  expect(reasonsOf(await readHeld())).toEqual({ 1: [] });
 });
 
 test('一直没有充值，也很久才轮到它时，照样马上标出来，首页提醒', async () => {

@@ -251,7 +251,14 @@ export async function findUndoable(
 }
 
 /** 能换剧本之后才加的列。换之前表里一行都没有时，看不出当时有哪些列，靠它知道。以后再加列也写进来。 */
-const ADDED_LATER = ['pause_ms', 'delivery', 'english', 'speaking'];
+const ADDED_LATER = [
+  'pause_ms',
+  'delivery',
+  'english',
+  'speaking',
+  'from_opening',
+  'opening_plate',
+];
 const TABLES = ['scenes', 'segments', 'shots', 'cast', 'lines', 'sources'] as const;
 
 /**

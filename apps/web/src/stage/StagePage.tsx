@@ -1,5 +1,6 @@
 import { framePlate, reviewStage, type SeenPerson, type StageNotes } from '@green-fruit/previz';
 import {
+  FIRST_FRAME_MODEL,
   mediaUrl,
   pictureActivity,
   type SavedStage,
@@ -11,11 +12,12 @@ import {
   type StageShot,
   thumbnailUrl,
 } from '@green-fruit/shared';
-import { ImagePlus, Maximize2, TriangleAlert, Undo2, UsersRound } from 'lucide-react';
+import { Clapperboard, ImagePlus, Maximize2, TriangleAlert, Undo2, UsersRound } from 'lucide-react';
 import { type ReactNode, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { AgentCanStage } from '../agent/AgentSetup.tsx';
 import { api } from '../api.ts';
+import { BatchDialog } from '../batch/BatchDialog.tsx';
 import { LoadedView } from '../LoadedView.tsx';
 import { previzPath, shotPagePath } from '../links.ts';
 import { Problem } from '../Problems.tsx';
@@ -44,6 +46,11 @@ import { type Behind, chosenOf, isOf, lookOfOpening, usePictures } from './usePi
 import { useSteps, useUndoKey } from './useSteps.ts';
 import '../previz/previz.css';
 import './stage.css';
+
+/** 从开场图开始拍的只能照标准音说，不用先配音；现在只有这个模型能这样拍，所以先替主人选好，看得见，也能改。 */
+const FROM_OPENINGS = { fromOpenings: true, speech: false, videoModel: FIRST_FRAME_MODEL };
+/** 有写操作时，舞台页自己会重新读。 */
+const ignore = () => {};
 
 /** 一场戏的舞台：人站哪里全场共用，每个镜头定自己的机位和姿势，站位图马上跟着变。 */
 export function StagePage() {
@@ -124,6 +131,8 @@ function Opened({ loaded }: { loaded: Stage }) {
   /** 大图里看的是哪一张，不写就看选中的，没有选过就看最新的。 */
   const [looking, setLooking] = useState<string | null>(null);
   const [isStripLarge, setStripLarge] = useState(false);
+  /** 正在把哪几段送去拍，编号用逗号连着。 */
+  const [filming, setFilming] = useState<{ key: string; open: boolean } | null>(null);
   const [hidesPlate, setHidesPlate] = useState(false);
   const setPerson = (person: StagePerson) => {
     // 一动手就换回站位图，看得到在变。
@@ -189,6 +198,14 @@ function Opened({ loaded }: { loaded: Stage }) {
       why === null &&
       !pictureActivity((data?.jobs ?? []).filter((job) => job.stage?.shotId === shotId)),
   );
+  /** 选好了开场图的几段。合成一段的也列进去，由报价说明要先拆开。 */
+  const picked = [
+    ...new Set(
+      (data?.openings ?? []).flatMap(({ chosen, shotId }) =>
+        chosen ? (infos.find((one) => one.shotId === shotId)?.segmentId ?? []) : [],
+      ),
+    ),
+  ];
   const strip = (
     <ol
       className="stand-strip"
@@ -266,6 +283,7 @@ function Opened({ loaded }: { loaded: Stage }) {
               onShot={setShot}
               onPerson={setPerson}
               plates={data?.plates ?? []}
+              canDraw={data !== null && !data.problem}
               aspectRatio={aspectRatio}
             />
             <section className="stand-group" aria-label="想怎么站">
@@ -361,8 +379,8 @@ function Opened({ loaded }: { loaded: Stage }) {
         {info.hasPreviz && (
           <Notice tone="info">
             <p>
-              这个镜头有白模，拍的时候照<Link to={previzPath(info.shotId)}>白模</Link>
-              的站位和机位，不照舞台。这里怎样摆都不影响它，要改请改白模。
+              这个镜头有白模，照老办法拍的时候照<Link to={previzPath(info.shotId)}>白模</Link>
+              的站位和机位，不照舞台，要改请改白模。选好开场图、从它开始拍的，照开场图，不带白模。
             </p>
           </Notice>
         )}
@@ -426,6 +444,17 @@ function Opened({ loaded }: { loaded: Stage }) {
               <Button unlocked size="small" icon={Maximize2} onClick={() => setStripLarge(true)}>
                 放大看
               </Button>
+              {picked.length > 0 && (
+                <Button
+                  size="small"
+                  icon={Clapperboard}
+                  disabled={editor.changed}
+                  title={editor.changed ? '舞台有没保存的修改，先保存再拍' : undefined}
+                  onClick={() => setFilming({ key: picked.join(), open: true })}
+                >
+                  拍选好的 {picked.length} 个
+                </Button>
+              )}
               {lacking.length > 0 && (
                 <Button
                   size="small"
@@ -454,6 +483,18 @@ function Opened({ loaded }: { loaded: Stage }) {
         >
           {strip}
         </Panel>
+        {/* 一直放在页面里：没收到回答时关掉再打开，仍然记得上次那一份。换了镜头才是新的一份。 */}
+        {filming && (
+          <BatchDialog
+            key={filming.key}
+            open={filming.open}
+            title={`从开场图开始拍：${label}`}
+            scope={{ kind: 'segments', ids: filming.key.split(',') }}
+            initial={FROM_OPENINGS}
+            onClose={() => setFilming({ ...filming, open: false })}
+            onChanged={ignore}
+          />
+        )}
         {data?.plates.some(isWorthShowing(data)) && <PlatePanels pictures={pictures} data={data} />}
         <Modal
           open={isStripLarge}
@@ -473,7 +514,7 @@ function WhoIsIn({ opening: { people } }: { opening: ShotOpening }) {
   const extra = people.filter(({ isExtra }) => isExtra);
   return (
     <p>
-      先看拍出来大概是什么样、前后接不接得上。现在拍视频还用不上它，从选好的这张开始拍以后才有。
+      先看拍出来大概是什么样、前后接不接得上。选好之后，用自部署的原版 H3 拍，就从这一张开始。
       {people.length === 0
         ? '画面里没有人。'
         : `会画进去：${people.map(({ name }) => name).join('、')}。`}

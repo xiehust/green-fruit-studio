@@ -426,6 +426,8 @@ export type TimelinePicture =
       soundLevel?: number;
       /** 拍的时候就照标准音说，嘴形照的不是配音，见 ADR 0032。 */
       isNative?: true;
+      /** 从开场图开始拍的，常常比镜头长：把镜头的时长改长，不用重拍就能用上后面的。 */
+      isOpened?: true;
       /** 照角色的标准音重说的那一条。没有的不写。放不放由 applyVoices 决定。 */
       revoiced?: Revoiced;
       /** 给这个视频补的现场声，时间和视频一样，见 ADR 0030。没有补过的不写；照设置算过之后，不放的也不写。 */
