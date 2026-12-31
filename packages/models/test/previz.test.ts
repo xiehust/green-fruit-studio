@@ -69,7 +69,13 @@ test('H3：带上白模的视频，写明只要动作和运镜、谁是哪个小
   expect(prompt).toContain('the green mannequin in <Video 1> is an unnamed extra');
   expect(prompt).toContain('Never copy its plain grey look');
   expect(prompt).toContain('following the choreography and camera of <Video 1>');
-  for (const text of ['A close-up', 'locked off', '长焦', '阿栀', 'Positions in the first frame']) {
+  for (const text of [
+    'A close-up',
+    'The camera holds',
+    '长焦',
+    '阿栀',
+    'Positions in the first frame',
+  ]) {
     expect(prompt).not.toContain(text);
   }
   // 跨过切镜的，两边各写自己的那一截。

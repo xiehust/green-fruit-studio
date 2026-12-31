@@ -1,7 +1,9 @@
+import { CAMERA_MOVES } from '@green-fruit/shared';
 import { expect, test } from 'vitest';
 import {
   findVideoModel,
   type SegmentSnapshot,
+  type ShotSnapshot,
   VIDEO_MODELS,
   type VideoModel,
 } from '../src/index.ts';
@@ -131,4 +133,35 @@ test('没有写英文时，自部署 H3 的提示词和以前一样', () => {
   const plain = segment();
   expect(promptOf(plain)).toContain('Chinese text outside <d>');
   expect(DRAFT.prepare(plain).ownSound?.missing).toEqual(['镜头 1 还没有英文的拍摄说明']);
+});
+
+test.each([DRAFT, FINAL])(
+  '$label：写了英文的镜头，景别和运镜只照英文；没有写的照选的加',
+  (model) => {
+    const both = fight([{ ...strike, text: 'Close on 阿栀, then the camera whips back.' }]);
+    const [first, second] = both.shots as [ShotSnapshot, ShotSnapshot];
+    const chosen = { size: 'close', cameraMove: 'static' } as const;
+    const { prompt } = model.prepare({
+      ...both,
+      shots: [
+        { ...first, ...chosen },
+        { ...second, ...chosen },
+      ],
+    }).request;
+    const [one = '', two = ''] = prompt.split('\n').filter((text) => /^\[Shot \d\]/.test(text));
+    expect(one).toBe(
+      '[Shot 1] A shot shows <Subject 1> and <Subject 2> in <Subject 3>. Close on <Subject 1>, then the camera whips back.',
+    );
+    expect(two).toContain('the shot cuts to a close-up of');
+    expect(two).toContain('The camera holds its position.');
+  },
+);
+
+test('没有写英文的，每种运镜都只说怎样动，不限定快慢和幅度', () => {
+  for (const cameraMove of CAMERA_MOVES) {
+    const { prompt } = DRAFT.prepare(segment({ shots: [shot(1, { cameraMove })] })).request;
+    const line = prompt.split('\n').find((text) => text.startsWith('[Shot 1]')) ?? '';
+    expect(line, cameraMove).toMatch(/The camera [a-z]/);
+    expect(line, cameraMove).not.toMatch(/slow|little|slight|locked|does not change/);
+  }
 });
