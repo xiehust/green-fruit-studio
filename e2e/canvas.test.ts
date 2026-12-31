@@ -7,6 +7,7 @@ import {
   createWork,
   openReadyShot,
   openStep,
+  savePreviz,
   signIn,
   stayBehind,
 } from './support.ts';
@@ -900,6 +901,89 @@ test('收起右边一栏后画布更宽，刷新后还是收起的；1280 宽时
   await expect.poll(width).toBe(before);
 });
 
+const PREVIZ = `const a = person('阿栀', { color: 'orange' })
+a.walk([0, 2], [1, 0])
+camera(1, { look: a })`;
+/** 卡片上白模的标记，编号是这一段的全部镜头。 */
+const previzMark = (page: Page, numbers: string) =>
+  board(page).getByRole('link', { name: new RegExp(`^镜头 ${numbers} 的白模`) });
+
+test('有白模的镜头上有标记，agent 写好、去掉时跟着变；点它直接打开白模，不选中也不拖动镜头', async ({
+  page,
+}) => {
+  const { url, shots, send } = await openCanvas(page, '画布上的白模', 2);
+  const marks = board(page).locator('.canvas-shot-previz');
+  await expect(marks).toHaveCount(0);
+  const { height } = (await card(page, 2).boundingBox()) ?? {};
+  await savePreviz(page, shots[1].id, PREVIZ);
+  await expect(previzMark(page, '2')).toHaveText('白模');
+  await expect(marks).toHaveCount(1);
+  await expect(card(page, 2)).toHaveAccessibleName(/有白模/);
+  expect((await card(page, 2).boundingBox())?.height).toBe(height);
+
+  // 按住它拖，镜头不动，也不问要不要移动。
+  const box = await previzMark(page, '2').boundingBox();
+  if (!box) throw new Error('没有标记');
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 260, box.y + 20, { steps: 6 });
+  await page.mouse.up();
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  expect(await order(page)).toBe('1 2 3');
+  await expect(selected(page)).toHaveCount(0);
+
+  await previzMark(page, '2').click();
+  await expect(page).toHaveURL(new RegExp(`/shots/${shots[1].id}#previz$`));
+  await expect(page.getByRole('region', { name: '白模第 1 版' })).toBeVisible();
+  await page.goBack();
+  await expect(previzMark(page, '2')).toBeVisible();
+  await expect(selected(page)).toHaveCount(0);
+
+  // 时长改过之后不能用，写明原因。
+  const { version } = await (await page.request.get(`/api/shots/${shots[1].id}`)).json();
+  const saveId = crypto.randomUUID();
+  await send('patch', `/api/shots/${shots[1].id}`, { version, saveId, durationMs: 7000 });
+  await expect(previzMark(page, '2')).toHaveText('白模对不上');
+  await expect(previzMark(page, '2')).toHaveAccessibleName(/白模是 5 秒，这一段现在是 7 秒/);
+  await previzMark(page, '2').hover();
+  await expect(page.locator('.tooltip')).toContainText('白模是 5 秒，这一段现在是 7 秒');
+
+  // 只用键盘：走到这个镜头，再按 Tab。
+  await card(page, 1).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(card(page, 2)).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(previzMark(page, '2')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/#previz$/);
+
+  await page.goto(url);
+  await expect(previzMark(page, '2')).toBeVisible();
+  const { segment } = await (await page.request.get(`/api/shots/${shots[1].id}`)).json();
+  const { current } = await (await page.request.get(`/api/segments/${segment.id}/previz`)).json();
+  await send('post', `/api/segments/${segment.id}/previz/choice`, {
+    previzId: null,
+    replaces: current.id,
+  });
+  await expect(marks).toHaveCount(0);
+});
+
+test('合成一段的镜头，白模的标记只放一个，写明是哪几个镜头的', async ({ page }) => {
+  const { shots, send } = await openCanvas(page, '画布上整段的白模', 2);
+  const [first, second] = shots;
+  await send('post', '/api/segments/regroup', {
+    segments: [first.segment.id, second.segment.id],
+    groups: [[first.id, second.id]],
+  });
+  await savePreviz(page, first.id, `${PREVIZ}\ncamera(2, { look: a, angle: 60 })`);
+  await expect(previzMark(page, '1、2')).toBeVisible();
+  await expect(board(page).locator('.canvas-shot-previz')).toHaveCount(1);
+  await expect(card(page, 2)).toHaveAccessibleName(/和镜头 1 合成一段.*有白模/);
+  await expect(card(page, 3)).not.toHaveAccessibleName(/白模/);
+  await previzMark(page, '1、2').click();
+  await expect(page.getByText('镜头 1、2 合成了一段，白模是整段的')).toBeVisible();
+});
+
 test('画布没有读到时写明，能重试；操作之后没有读到，也写在看得见的地方', async ({ page }) => {
   const { url } = await openCanvas(page, '读不到画布', 1);
   await page.route('**/canvas', (route) => route.abort());
@@ -922,8 +1006,18 @@ for (const color of THEMES) {
     await page.addInitScript((value) => localStorage.setItem('theme', value), color);
     const canvas = await openCanvas(page, `检查画布${color}`, 5);
     await submitVideo(page, canvas);
+    // 一个在画面上，一个还没有画面、又对不上。
+    await savePreviz(page, canvas.shots[0].id, PREVIZ);
+    await savePreviz(page, canvas.shots[1].id, PREVIZ);
+    const { version } = await (await page.request.get(`/api/shots/${canvas.shots[1].id}`)).json();
+    await canvas.send('patch', `/api/shots/${canvas.shots[1].id}`, {
+      version,
+      saveId: crypto.randomUUID(),
+      durationMs: 7000,
+    });
     await page.reload();
-    await expect(card(page, 1)).toHaveAccessibleName(/1 个候选，待选用/, SLOW);
+    await expect(previzMark(page, '2')).toHaveText('白模对不上');
+    await expect(card(page, 1)).toHaveAccessibleName(/1 个候选/, SLOW);
     await expect(card(page, 1).locator('img')).toHaveJSProperty('complete', true);
     await check(page, '总览');
     await card(page, 1).click();

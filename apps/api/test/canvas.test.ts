@@ -1,4 +1,10 @@
-import type { EpisodeCanvas, EpisodeJobs } from '@green-fruit/shared';
+import {
+  type EpisodeCanvas,
+  type EpisodeJobs,
+  PREVIZ_CODE_MAX_LENGTH,
+  type SegmentPreviz,
+} from '@green-fruit/shared';
+import { sql } from 'kysely';
 import pg from 'pg';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { createManyWorks } from '../../../test/support/many-works.ts';
@@ -115,6 +121,56 @@ test('合成一段的镜头，各写明自己从那个视频的哪里开始，�
   ]);
 });
 
+const PREVIZ = "person('阿栀')\ncamera(1, { look: [0, 1, 0] })";
+const savePreviz = async (segmentId: string, code: string, replaces: string | null = null) => {
+  const response = await me.send('POST', `/api/segments/${segmentId}/previz`, {
+    body: { requestId: crypto.randomUUID(), code, replaces },
+  });
+  expect(response.statusCode).toBe(200);
+  return response.json<SegmentPreviz>().current?.id ?? null;
+};
+
+test('写明哪几段有正在用的白模；改了时长就说明对不上，去掉之后不再列；不带代码', async () => {
+  const { episode, scene, shot } = await me.newStory();
+  const other = await me.newShot(scene.id);
+  const previzes = async () => (await readCanvas(episode.id)).previzes;
+  expect(await previzes()).toEqual([]);
+  const id = await savePreviz(shot.segment.id, PREVIZ);
+  expect(await previzes()).toEqual([{ segmentId: shot.segment.id, mismatch: '' }]);
+
+  await me.saveShot(await me.readShot(shot.id), { durationMs: 4000 });
+  expect(await previzes()).toEqual([
+    { segmentId: shot.segment.id, mismatch: '白模是 5 秒，这一段现在是 4 秒' },
+  ]);
+  // 别的段不受影响，也没有列出来。
+  await me.saveShot(await me.readShot(other.id), { durationMs: 8000 });
+  expect(await previzes()).toHaveLength(1);
+
+  const body = { previzId: null, replaces: id };
+  await me.send('POST', `/api/segments/${shot.segment.id}/previz/choice`, { body });
+  expect(await previzes()).toEqual([]);
+});
+
+test('合成一段的只列一份，按整段的切法比；拆开之后就没有了', async () => {
+  const { episode, scene, shot } = await me.newStory();
+  const next = await me.newShot(scene.id);
+  const regroup = (segments: string[], groups: string[][]) =>
+    me.send('POST', '/api/segments/regroup', { body: { segments, groups } });
+  await regroup([shot.segment.id, next.segment.id], [[shot.id, next.id]]);
+  const { segment } = await me.readShot(shot.id);
+  await savePreviz(segment.id, `${PREVIZ}\ncamera(2, { look: [0, 1, 0] })`);
+  const previzes = async () => (await readCanvas(episode.id)).previzes;
+  expect(await previzes()).toEqual([{ segmentId: segment.id, mismatch: '' }]);
+  // 总长没有变，切镜的时间变了，一样不能用。
+  await me.saveShot(await me.readShot(shot.id), { durationMs: 4000 });
+  await me.saveShot(await me.readShot(next.id), { durationMs: 6000 });
+  expect(await previzes()).toEqual([
+    { segmentId: segment.id, mismatch: '做好白模之后，这一段切镜的时间变过' },
+  ]);
+  await regroup([segment.id], [[shot.id], [next.id]]);
+  expect(await previzes()).toEqual([]);
+});
+
 test('由剧本建好的集，写上剧本开头的几句，和是剧本里的哪一集', async () => {
   const script = scriptClient(me);
   const work = await script.newWork();
@@ -178,9 +234,21 @@ async function measure(episodeId: string) {
   }
 }
 
+/** 每一段都放一份写到最长的白模。 */
+const addPrevizes = () =>
+  sql`
+    with files as (
+      insert into media_files (id, request_id, work_id, content_type, byte_size)
+      select id, uuidv7(), work_id, 'application/x-previz', 1 from segments returning id, work_id
+    )
+    insert into previzes (request_id, work_id, segment_id, number, code, shots, people, beats, track_id)
+    select uuidv7(), work_id, id, 1, repeat('长', ${PREVIZ_CODE_MAX_LENGTH}), '[]', '[]', '[]', id
+    from files`.execute(studio.db);
+
 test('60 个镜头和 4 个镜头，打开画布查询的次数一样', async () => {
   await createManyWorks(studio.db, { works: 1, episodes: 1, shots: 4 });
   const small = await studio.db.selectFrom('episodes').select('id').executeTakeFirstOrThrow();
+  await addPrevizes();
   const few = await measure(small.id);
   expect(few.canvas.progress.shots).toHaveLength(4);
   await studio.stop();
@@ -189,9 +257,13 @@ test('60 个镜头和 4 个镜头，打开画布查询的次数一样', async ()
   me = settingsClient(await studio.signedIn('owner', 'admin'));
   await createManyWorks(studio.db, { works: 1, episodes: 1, shots: 60 });
   const large = await studio.db.selectFrom('episodes').select('id').executeTakeFirstOrThrow();
+  await addPrevizes();
   await measure(large.id);
   const many = await measure(large.id);
   expect(many.canvas.progress.shots).toHaveLength(60);
+  expect(many.canvas.previzes).toHaveLength(60);
+  // 代码不读出来。
+  expect(JSON.stringify(many.canvas)).not.toContain('长长');
   expect(many.queries).toBe(few.queries);
   // 开发机上约 50 毫秒，CI 慢得多，所以放宽。真正防止变慢的是上面的查询次数。
   expect(many.ms).toBeLessThan(1000);
