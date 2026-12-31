@@ -25,7 +25,10 @@ export function secondStepOf(
   const silent = progress.filter(({ stage }) => stage === 'no_speech');
   if (silent.some(({ active }) => active === 'busy')) return null;
   const spoken = new Set(
-    progress.filter(({ speech }) => speech.lines > 0).map(({ shotId }) => shotId),
+    // 照标准音说的一步就好，没有“接着”。
+    progress
+      .filter(({ speech }) => speech.lines > 0 && !speech.isSpoken)
+      .map(({ shotId }) => shotId),
   );
   const isReady = items.some(
     ({ speech, video, shots }) => video && !speech && shots.some(({ id }) => spoken.has(id)),

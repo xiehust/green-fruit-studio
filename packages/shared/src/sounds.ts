@@ -85,10 +85,19 @@ export const SOUND_STATE_LABELS: Record<SoundState, string> = {
   failed: '上一次没有做成',
 };
 /** 现在怎么样。重说的台词，过期的多半是换过标准音。 */
-export const soundStateLabel = ({ kind, state }: Pick<SoundItem, 'kind' | 'state'>): string =>
-  kind === 'voice' && state === 'stale'
-    ? '用着，标准音、语气或者写的声音后来换过'
-    : SOUND_STATE_LABELS[state];
+export function soundStateLabel({
+  kind,
+  state,
+  isPlaying,
+  isPartial,
+}: Pick<SoundItem, 'kind' | 'state' | 'isPlaying' | 'isPartial'>): string {
+  if (kind === 'voice' && state === 'stale') return '用着，标准音、语气或者写的声音后来换过';
+  if (isPartial && state === 'none') return '还有人没有照标准音说';
+  // 没有别的声音能放。
+  if (isPlaying && state === 'doubtful') return '核对没有过，先放着，请听一遍';
+  if (isPlaying && state === 'unchecked') return '没有核对，先放着，请听一遍';
+  return SOUND_STATE_LABELS[state];
+}
 /** 交上去了，还没有结果。 */
 export const isSoundPending = (state: SoundState) =>
   state === 'busy' ||
@@ -118,6 +127,12 @@ export interface SoundItem {
   jobId: string | null;
   /** 用着的声音文件。 */
   mediaId: string | null;
+  /** 重说的台词：成片里正在放它。没有别的声音能放时，核对没有过的也先放着。 */
+  isPlaying?: true;
+  /** 不是重说的，拍的时候就照标准音说，放的是视频自己的声音。 */
+  isNative?: true;
+  /** 拍的时候照了标准音，里面还有人没有照自己的标准音说过。 */
+  isPartial?: true;
   /** 这一次会做。 */
   included: boolean;
 }

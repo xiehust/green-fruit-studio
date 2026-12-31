@@ -58,7 +58,18 @@ async function film() {
     expect(response.statusCode, response.body).toBe(204);
   }
   await start();
-  return wait(await me.submitVideo(await me.readShot(shot.id)), 'succeeded');
+  const video = await wait(await me.submitVideo(await me.readShot(shot.id)), 'succeeded');
+  // 等它的声音也听过：台词几时说这时才定下来，不然报价之后又变。
+  await expect
+    .poll(
+      async () => {
+        const text = 'select from heard_voices where job_id = $1';
+        return (await context.studio.pool.query(text, [video.id])).rowCount;
+      },
+      { timeout: 20_000 },
+    )
+    .toBe(1);
+  return video;
 }
 const voiceUrl = (characterId: string) => `/api/characters/${characterId}/reference-voice`;
 const readVoice = async (characterId: string) =>
@@ -207,7 +218,10 @@ test('先要有定稿的标准音：用配音接成，太短的说清；听过�
   expect((await approve(next.draft?.id)).statusCode).toBe(200);
 });
 
-test('一个人一条，照各自的标准音说；接成一条，核对过才自动放进成片；换得回去，标准音换了标成过期', async () => {
+// 前后做五回，GitHub 上忙的时候要一分钟。
+test('一个人一条，照各自的标准音说；接成一条，核对过才自动放进成片；换得回去，标准音换了标成过期', {
+  timeout: 120_000,
+}, async () => {
   const video = await film();
   await giveVoice(speakers.first);
   await giveVoice(speakers.second);

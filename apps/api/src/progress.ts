@@ -136,7 +136,12 @@ async function readVideoStarts(
 /** 一段里可以有几个镜头，只数这个镜头自己的台词。过期又没有确认的配音不能用。 */
 function countSpeech(content: SegmentContent | undefined, shotId: string): ShotProgress['speech'] {
   const lines = content?.snapshot.shots.find(({ id }) => id === shotId)?.lines ?? [];
-  return { lines: lines.length, ready: lines.filter(({ speech }) => speech !== null).length };
+  // 照标准音说的不用配音，不能写成还没有配好。
+  const ready = content?.speaking.isUsed ? lines : lines.filter(({ speech }) => speech !== null);
+  return {
+    ...{ lines: lines.length, ready: ready.length },
+    ...(lines.length > 0 && content?.speaking.isUsed ? { isSpoken: true as const } : {}),
+  };
 }
 
 /** 一集里还没有结束、或者等人处理的任务的编号。 */

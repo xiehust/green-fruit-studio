@@ -27,6 +27,7 @@ function toWork(row: Selectable<WorksTable>): Work {
     videoModel: row.video_model,
     videoMode: row.video_mode,
     fillsSound: row.fills_sound_since !== null,
+    speaking: row.speaking,
     version: row.version,
     saveId: row.save_id,
     createdAt: row.created_at.toISOString(),
@@ -96,6 +97,7 @@ export function workRoutes(
         video_model: video.videoModel,
         video_mode: input.videoMode ?? video.videoMode,
         fills_sound_since: input.fillsSound ? new Date() : null,
+        ...(input.speaking ? { speaking: input.speaking } : {}),
         save_id: input.requestId,
       })
       .onConflict((conflict) => conflict.column('request_id').doNothing())
@@ -133,6 +135,7 @@ export function workRoutes(
         budget_limit_cents: changes.budgetLimitCents,
         video_model: changes.videoModel,
         video_mode: changes.videoMode,
+        speaking: changes.speaking,
         // 本来就开着的，还是从那时算起。
         fills_sound_since:
           changes.fillsSound === undefined

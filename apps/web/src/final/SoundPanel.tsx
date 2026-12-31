@@ -295,7 +295,9 @@ function SoundList({
             )}
             {(item.state === 'doubtful' || item.state === 'unchecked') && (
               <p className="hint">
-                在“镜头”里把台词的声音选成“重说的”，听一遍，对的话留着就用上了。
+                {item.isPlaying ? '没有别的声音能放，成片里先放着它。' : ''}
+                在“镜头”里把台词的声音选成“{item.isNative ? '视频的' : '重说的'}
+                ”，听一遍，对的话留着{item.isPlaying ? '，不对就再说一遍。' : '就用上了。'}
               </p>
             )}
             {item.details?.map((detail) => (

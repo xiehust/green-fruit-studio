@@ -192,7 +192,11 @@ function writePrompt({
   previz,
   hasLines,
   isHeard,
+  isSpoken,
 }: PromptContent): string {
+  /** 声音不锁，写进来的中文都会被念出来：除了台词全用英文。 */
+  const isOpen = isHeard || isSpoken;
+  const leadId = segment.voice?.characterId;
   const people = segment.characters.filter(({ look }) => look !== null);
   const isSeen = (id: string) => people.some(({ characterId }) => characterId === id);
   const subjects = new Map(
@@ -211,7 +215,7 @@ function writePrompt({
     text.replace(/人物\d+/g, (identity) => labels.get(identity) ?? identity);
   const own = (text: string) => say(labeled(text));
   /** 主人用中文写的。要拍出声音时不写进去。 */
-  const chinese = (text: string) => (isHeard ? '' : own(text));
+  const chinese = (text: string) => (isOpen ? '' : own(text));
 
   const pictures = (owner: string | null) =>
     images
@@ -240,6 +244,11 @@ function writePrompt({
     ...voices.map(({ characterId }) => `${labelOf(characterId)} is only heard and never appears.`),
     `${place} is the location shown in ${pictures(null)}. Follow its layout, furnishings and materials; ignore any people in the pictures. ${chinese(segment.location.description)}`.trim(),
     ...staging.definitions,
+    ...(isSpoken && leadId
+      ? [
+          `<Audio 1> is the voice-timbre reference for ${labelOf(leadId)} ${speakers.get(leadId)}, containing a spoken vocal layer.`,
+        ]
+      : []),
   ];
   const shotsOf = (id: string) =>
     timeline
@@ -253,15 +262,21 @@ function writePrompt({
     }),
     `${place} (appears in ${timeline.map((_, index) => `[Shot ${index + 1}]`).join(', ')}): fully_preserved - the same layout, furnishings and materials throughout.`,
     ...staging.retention,
+    ...(isSpoken
+      ? [
+          '<Audio 1>: reference - the speaker keeps exactly the vocal timbre and pitch range of <Audio 1> without copying its words.',
+        ]
+      : []),
   ];
 
   const total = secondsOf(timeline.at(-1)?.endMs ?? 0);
   const count = timeline.length;
   const orientation = segment.aspectRatio === '9:16' ? 'vertical' : 'horizontal';
-  const summary = `[reference generation] A ${orientation} ${segment.aspectRatio} video of ${people.length > 0 ? people.map(({ characterId }) => labelOf(characterId)).join(', ') : 'an empty scene'} in ${place}, ${count === 1 ? 'one continuous take without cuts' : `${count} shots with no other cuts`}${ref ? `, following the choreography and camera of ${ref}` : ''}.`;
+  const summary = `[reference generation${isSpoken ? ' + audio reference' : ''}] A ${orientation} ${segment.aspectRatio} video of ${people.length > 0 ? people.map(({ characterId }) => labelOf(characterId)).join(', ') : 'an empty scene'} in ${place}, ${count === 1 ? 'one continuous take without cuts' : `${count} shots with no other cuts`}${ref ? `, following the choreography and camera of ${ref}` : ''}.${isSpoken && leadId ? ` <Audio 1> is the voice-timbre reference for ${labelOf(leadId)}.` : ''}`;
   const opening = [
     `The target video is ${STYLES[segment.style.type]}.`,
-    ...(isHeard
+    isSpoken && 'The soundtrack is natural production sound recorded on location.',
+    ...(isOpen
       ? ['Match the rendering style, colors and textures of the pictures.']
       : [
           own(segment.style.description),
@@ -270,7 +285,7 @@ function writePrompt({
         ]),
     replaced,
     `The video runs for exactly ${total} seconds.`,
-    !isHeard &&
+    !isOpen &&
       'Chinese text outside <d> is stage direction: follow it, never speak it and never show it.',
     'No subtitles, captions, on-screen text or watermarks, and no people who are not described.',
   ];
@@ -278,16 +293,22 @@ function writePrompt({
   const describeLine = (line: ScheduledLine, peopleInFrame: number) => {
     const who = `${labelOf(line.characterId)} ${speakers.get(line.characterId)}`;
     const when = `From ${clock(line.startMs)} to ${clock(line.endMs)},`;
-    const tone = line.tone ? ` (delivery: ${own(line.tone).replace(/。$/, '')})` : '';
+    const delivery = isSpoken ? line.tone.trim().replace(/[.,;\s]+$/, '') : own(line.tone);
+    const tone = delivery ? ` (delivery: ${delivery.replace(/。$/, '')})` : '';
+    const voice = !isSpoken
+      ? ''
+      : line.characterId === leadId
+        ? ', using the voice timbre of <Audio 1>'
+        : ', in a clearly different voice of their own';
     if (line.offscreen) {
       const how = isSeen(line.characterId)
         ? 'is heard as an off-screen voice-over'
         : 'is heard off-screen';
       const closed = peopleInFrame > 0 ? ' Everyone in frame keeps their mouth closed.' : '';
-      return `${when} ${who} ${how}${tone}, ${speak(line.text)}${closed}`;
+      return `${when} ${who} ${how}${tone}${voice}, ${speak(line.text)}${closed}`;
     }
     const others = peopleInFrame > 1 ? ' The others listen with their mouths closed.' : '';
-    return `${when} ${who} says${tone}, ${speak(line.text)} The mouth is unobstructed and matches every word.${others}`;
+    return `${when} ${who} says${tone}${voice}, ${speak(line.text)} The mouth is unobstructed and matches every word.${others}`;
   };
   const describeShot = ({ shot, startMs, endMs, lines }: ScheduledShot, index: number) => {
     const cast = people.filter(({ characterId }) => shot.cast.includes(characterId));
@@ -359,12 +380,14 @@ function writePrompt({
     'overall_soundscape:',
     isHeard
       ? soundOf(timeline.map(({ shot }) => labeled(shot.english?.sound ?? '')))
-      : hasLines
-        ? 'Quiet ambience of the location and the physical sounds of the actions, always well below the dialogue. No speech other than the lines above.'
-        : 'Quiet ambience of the location and the physical sounds of the actions. No one speaks and there is no narration.',
+      : isSpoken
+        ? spokenSoundOf(timeline.map(({ shot }) => labeled(shot.english?.sound ?? '')))
+        : hasLines
+          ? 'Quiet ambience of the location and the physical sounds of the actions, always well below the dialogue. No speech other than the lines above.'
+          : 'Quiet ambience of the location and the physical sounds of the actions. No one speaks and there is no narration.',
     '',
     'non_diegetic_music:',
-    isHeard ? 'None.' : 'N/A',
+    isHeard ? 'None.' : isSpoken ? 'None. No music, no score, no instruments.' : 'N/A',
   ].join('\n');
 }
 
@@ -379,6 +402,18 @@ const soundOf = (sounds: readonly string[]) =>
     ),
     'No speech, no voices, no singing and no narration.',
   ].join(' ');
+
+/** 连着台词一起拍的：现场声在台词底下和前后。没有写要有什么声音的也行。 */
+const spokenSoundOf = (sounds: readonly string[]) => {
+  const all = sounds.flatMap((sound, index) =>
+    sound.trim() ? [sounds.length === 1 ? end(sound) : `[Shot ${index + 1}] ${end(sound)}`] : [],
+  );
+  return [
+    'Clear, realistic location sound synchronized with the picture under and around the dialogue, never dropping to silence:',
+    all.length > 0 ? all.join(' ') : 'footsteps, cloth and the place itself, exactly as seen.',
+    'No speech other than the lines above, no singing and no narration.',
+  ].join(' ');
+};
 
 const secondsOf = (ms: number) => String(ms / 1000);
 /** 官方的时间写法，例如 00:03.500。 */
@@ -551,5 +586,6 @@ export const SELF_HOSTED_H3: Omit<VideoModel, 'simulated'> = {
     label: '自部署 H3（定稿）',
     waitNote: '用原版 H3，走 50 步，适合出定稿，5 秒的要七八分钟；一次只做一条，多的排队',
   }),
+  speaks: true,
   sound: SOUND,
 };

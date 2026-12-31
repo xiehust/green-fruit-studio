@@ -183,6 +183,22 @@ export const videoModelChoiceSchema = z.strictObject({
   replaces: videoModelSchema.nullable(),
 });
 
+/**
+ * 有台词的镜头怎么拍，见 ADR 0032。own：不用先配音，画面和声音一次拍出来，照角色的标准音说。dubbed：先配好音，视频照着它
+ * 对口型。
+ */
+export const SPEAKINGS = ['own', 'dubbed'] as const;
+export type Speaking = (typeof SPEAKINGS)[number];
+export const SPEAKING_LABELS: Record<Speaking, string> = {
+  own: '照标准音说',
+  dubbed: '照配音拍',
+};
+/** 一段另选怎么拍，null 表示照作品的。和选模型一样，不改 version。 */
+export const speakingChoiceSchema = z.strictObject({
+  speaking: z.enum(SPEAKINGS).nullable(),
+  replaces: z.enum(SPEAKINGS).nullable(),
+});
+
 /** 移到同一级的哪一个后面。null 表示移到最前。重复执行结果不变。 */
 export const moveInputSchema = z.strictObject({ after: z.uuid().nullable() });
 
@@ -241,6 +257,8 @@ export interface Segment extends Versioned {
   blocking: string;
   /** 单独选的视频模型。null 表示用作品的默认模型。 */
   videoModel: string | null;
+  /** 单独选的拍法。null 表示照作品的。 */
+  speaking: Speaking | null;
   /** 这一段的镜头，按先后。多于一个时一起生成。 */
   shots: ShotLink[];
 }
@@ -311,7 +329,15 @@ export type RequestMaterial =
    * clips：只参考一个人的音色时，用他的哪几句配音接成一段。没有写的是按时间排好的整段配音。locked：整段配音
    * 原样留在视频里，不当作参考。
    */
-  | { kind: 'audio'; label: string; clips?: string[]; locked?: true; silent?: true };
+  | {
+      kind: 'audio';
+      label: string;
+      clips?: string[];
+      locked?: true;
+      silent?: true;
+      /** 角色的标准音，只照它的音色说。 */
+      voice?: true;
+    };
 
 /** 由程序拼好的一次视频请求。 */
 export interface VideoRequest {
@@ -329,10 +355,12 @@ export interface NameReplacement {
   places: { where: string; sentence: string; positions: number[] }[];
 }
 
-/** 一条问题或提醒要去哪里处理。speech 是镜头页的配音，previz 是白模，这两种 id 是镜头的编号。 */
+/**
+ * 一条问题或提醒要去哪里处理。speech 是镜头页的配音，previz 是白模，english 是给模型看的英文，这几种 id 是镜头的编号。
+ */
 export interface ProblemLink {
   text: string;
-  kind: 'look' | 'location' | 'speech' | 'previz';
+  kind: 'look' | 'location' | 'speech' | 'previz' | 'character' | 'english';
   id: string;
 }
 
@@ -422,6 +450,16 @@ export interface SegmentPreview {
   readsEnglish: boolean;
   /** 现在的提示词里，哪几个镜头用的是英文。写了但是对不上、不能用的不在里面。 */
   inEnglish: string[];
+  /**
+   * 有台词、用的模型又能照标准音说时才有：选的哪一种，own 是这一段另选的；isUsed 是这一次真的照标准音说。选了却做不到
+   * 时，missing 写明还差什么。
+   */
+  speaking: {
+    own: Speaking | null;
+    workDefault: Speaking;
+    isUsed: boolean;
+    missing: string[];
+  } | null;
   /** 用着的录音里，有几乎听不到声音的，可能没有录上。 */
   quietSpeech: boolean;
   /** 没有问题时，每种生成方式的报价，默认的在前。quote 是其中默认的那个。 */

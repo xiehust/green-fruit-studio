@@ -165,6 +165,7 @@ export async function findShot(db: Kysely<Database>, id: string): Promise<Shot> 
       'scenes.episode_id',
       'segments.blocking',
       'segments.video_model',
+      'segments.speaking',
       'segments.version as segment_version',
       'segments.save_id as segment_save_id',
     ])
@@ -206,6 +207,7 @@ export async function findShot(db: Kysely<Database>, id: string): Promise<Shot> 
       id: row.segment_id,
       blocking: row.blocking,
       videoModel: row.video_model,
+      speaking: row.speaking,
       version: row.segment_version,
       saveId: row.segment_save_id,
       shots: segments[own]?.shots ?? [],

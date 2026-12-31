@@ -73,6 +73,13 @@ export interface ShotSnapshot extends Omit<ShotContent, 'cast' | 'lines'> {
   english?: EnglishSnapshot;
 }
 
+/** 拍的时候带着的那一段标准音。一次只能带一个人的。 */
+export interface SnapshotVoice {
+  characterId: string;
+  referenceId: string;
+  mediaId: string;
+}
+
 /** 这一段用着的白模。 */
 export interface PrevizSnapshot {
   id: string;
@@ -96,6 +103,11 @@ export interface SegmentSnapshot {
   /** 出场和说话的全部角色。先后决定提示词里的“人物1”“人物2”。 */
   characters: CharacterSnapshot[];
   shots: ShotSnapshot[];
+  /**
+   * 不用配音，画面和声音一次拍出来，照谁的标准音说，见 ADR 0032。照配音拍的没有这一项，所以以前的快照不变。有它时，台词
+   * 都没有配音，时长按字数估计，语气是英文的那一句。
+   */
+  voice?: SnapshotVoice;
   /** 没有白模时不写，所以以前的快照和现在的一样。 */
   previz?: PrevizSnapshot;
   /** 作品里全部角色的称呼，包括没有出场的，以及定稿时用过的旧名。 */
