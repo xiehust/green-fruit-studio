@@ -354,6 +354,7 @@ function voiceEntry(item: SoundItem, jobs: readonly RehearsedJob[]): Entry {
       prompt: inputs.map(({ request }) => request.prompt).join('\n\n----\n\n'),
       notes: [
         `把拍好的视频交给机器，画面不动，${lines.length} 句台词照角色定稿的标准音重说一遍，现场声一起做出来。原来的配音和声音都留着`,
+        '做完自动听写核对，没有过的会换一个种子自动再做一次，最多一次',
       ],
     },
   ];

@@ -13,6 +13,7 @@ import {
   type BatchPlace,
   completeEnglish,
   type HeardLine,
+  isShortLine,
   isSoundPending,
   judgeSpeech,
   likelyPlaceOf,
@@ -453,18 +454,23 @@ function linesOf(
 ): VoiceLine[] {
   const places = new Map(heard?.map((line) => [line.lineId, likelyPlaceOf(line)]));
   let lastEndMs = 0;
-  return scheduleLines(shots)
-    .flatMap(({ lines }) => lines)
-    .map(({ id, characterId, text, offscreen, startMs, endMs }) => {
-      const place = places.get(id) ?? { startMs, endMs };
-      const from = Math.max(lastEndMs, Math.round(place.startMs));
-      lastEndMs = Math.min(durationMs, Math.max(from, Math.round(place.endMs)));
-      return {
-        ...{ lineId: id, characterId, text, offscreen, tone: tones.get(id)?.trim() ?? '' },
-        ...{ startMs: from, endMs: lastEndMs },
-      };
-    });
+  const said = scheduleLines(shots).flatMap(({ lines, endMs: shotEndMs }) =>
+    lines.map((line) => ({ ...line, ...(places.get(line.id) ?? {}), shotEndMs })),
+  );
+  return said.map(({ id, characterId, text, offscreen, startMs, endMs, shotEndMs }, index) => {
+    const from = Math.max(lastEndMs, Math.round(startMs));
+    // 吼一两个字，配音常常只有 0.3 秒，画面里的嘴张得久得多，所以往后放宽，不碰到下一句和下一个镜头。
+    const roomMs = Math.min(shotEndMs, durationMs, said[index + 1]?.startMs ?? Infinity) - 200;
+    const until = isShortLine(text) ? Math.max(endMs, Math.min(from + SHOUT_MS, roomMs)) : endMs;
+    lastEndMs = Math.min(durationMs, Math.max(from, Math.round(until)));
+    return {
+      ...{ lineId: id, characterId, text, offscreen, tone: tones.get(id)?.trim() ?? '' },
+      ...{ startMs: from, endMs: lastEndMs },
+    };
+  });
 }
+/** 只有一两个字的，请它最多说这么久。 */
+const SHOUT_MS = 1500;
 
 function whyNotVoice({
   content,

@@ -112,10 +112,8 @@ async function toForm(
   return toMultipart(fields, await Promise.all(uploads));
 }
 
-/** 重做声音走 30 步：真的比过，和 50 步听不出差别，少用约四成的时间。 */
+/** 重做声音、照标准音重说都走 30 步：真的比过，现场声听不出差别，台词的字和音色也够准，少用约四成的时间。 */
 const REDO_STEPS = 30;
-/** 照标准音重说台词走满 50 步：台词要念得清楚，少走的还没有比过。 */
-const SPEAK_STEPS = 50;
 /** 声音的格子，每秒这么多格。 */
 const SOUND_STEPS_PER_SECOND = 40;
 
@@ -144,7 +142,7 @@ async function toRedoForm(
   return toMultipart(
     {
       ...{ prompt, size: SIZES[aspectRatio], fps: String(FRAME_RATE), num_frames: String(frames) },
-      ...{ num_inference_steps: String(voice ? SPEAK_STEPS : REDO_STEPS), flow_shift: '12' },
+      ...{ num_inference_steps: String(REDO_STEPS), flow_shift: '12' },
       ...(seed === undefined ? {} : { seed: String(seed) }),
       extra_params: JSON.stringify({ task: 'ref2va', audio_flow_shift: 3 }),
       ...(reference

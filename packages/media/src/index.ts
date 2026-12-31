@@ -12,6 +12,7 @@ export {
   type RecordingInfo,
   requireFfmpeg,
   runFfmpeg,
+  shrinkVideo,
   takeFrame,
   UnsuitableMediaError,
 } from './audio-video.ts';

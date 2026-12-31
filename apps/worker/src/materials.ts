@@ -8,6 +8,7 @@ import {
   inspectImage,
   mixSpeech,
   probeFrames,
+  shrinkVideo,
   takeFrame,
 } from '@green-fruit/media';
 import {
@@ -39,7 +40,10 @@ export async function prepareMaterials(context: Context, job: JobRow): Promise<M
   const { image } = model.capabilities;
   const mediaIds: string[] = [];
   const { source, voice } = job.input as Partial<SoundInput>;
-  if (source) mediaIds.push(await frameOf(context, job.work_id, source), source.mediaId);
+  if (source) {
+    const video = await shrink(context, job.work_id, source.mediaId);
+    mediaIds.push(await frameOf(context, job.work_id, source), video);
+  }
   if (voice) mediaIds.push(voice.mediaId);
   for (const id of request.imageIds) {
     mediaIds.push(await fitForModel(context, job.work_id, id, image));
@@ -206,6 +210,48 @@ async function mix(
   }
 }
 
+/**
+ * 要传给机器重做声音的视频，画面压小：只给它看动作和口型，成片用的还是原来的，传的时间省一大半。声音原样留着。压了不
+ * 比原来小的用原来的。同一个视频只压一次。
+ */
+async function shrink(
+  { db, media, signal }: Context,
+  workId: string,
+  mediaId: string,
+): Promise<string> {
+  const find = () =>
+    db
+      .selectFrom('media_files')
+      .select('id')
+      .where('derived_from', '=', mediaId)
+      .where('derived_as', '=', 'small')
+      .executeTakeFirst();
+  const existing = await find();
+  if (existing) return existing.id;
+  const directory = await media.createTemporary();
+  try {
+    const [from, path] = [media.localPath(mediaId), join(directory, 'small.mp4')];
+    await shrinkVideo(from, path, signal);
+    const { size } = await stat(path);
+    if (size >= (await stat(from)).size) return mediaId;
+    const { contentType, durationMs, width, height } = await inspectAudioVideo(path);
+    const id = crypto.randomUUID();
+    await media.write(id, createReadStream(path));
+    await db
+      .insertInto('media_files')
+      .values({
+        ...{ id, request_id: crypto.randomUUID(), work_id: workId, content_type: contentType },
+        ...{ byte_size: size, duration_ms: durationMs, width, height },
+        ...{ derived_from: mediaId, derived_as: 'small' },
+      })
+      .onConflict((conflict) => conflict.constraint('media_files_derived_unique').doNothing())
+      .execute();
+    return (await find())?.id ?? id;
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
 /** 拿哪一刻的画面给模型认人和地方。太短的取中间。 */
 const FRAME_AT_MS = 1000;
 
@@ -253,7 +299,7 @@ export async function readRedo(
   files: readonly MaterialFile[],
 ): Promise<VideoSubmission['redo']> {
   const { source, voice } = job.input as Partial<SoundInput>;
-  const video = source && files.find(({ mediaId }) => mediaId === source.mediaId);
+  const video = source && files.find(({ role }) => role === 'reference_video');
   if (!video) return undefined;
   const path = media.localPath(video.mediaId);
   if (voice) {

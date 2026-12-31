@@ -1,5 +1,11 @@
 import { expect, test } from 'vitest';
-import { type CheckedLine, judgeSpeech, splitBySpeaker, worstOf } from '../src/index.ts';
+import {
+  type CheckedLine,
+  isShortLine,
+  judgeSpeech,
+  splitBySpeaker,
+  worstOf,
+} from '../src/index.ts';
 
 const line = (changes: Partial<CheckedLine> = {}): CheckedLine => ({
   ...{ lineId: 'a', said: '末班车还有七分钟', missed: '', startMs: 0, endMs: 2000 },
@@ -22,6 +28,15 @@ test('字对得上、像本人才算好；听错一个字不算，连着错两�
   // 台词的内容只写在 details 里。
   expect(missed.problems.join()).not.toContain('七');
   expect(missed.details[0]).toContain('七分钟');
+  const shout = line({ said: '', missed: '长', total: 1, wrong: 1, wrongInRow: 1 });
+  expect(judge({ lines: [shout] }).verdict).toBe('bad');
+  expect(judge({ lines: [{ ...shout, said: '常' }], alike: null }).verdict).toBe('ok');
+  expect(['长！', '小', '罢，罢！', '别过去！'].map(isShortLine)).toEqual([
+    true,
+    true,
+    true,
+    false,
+  ]);
   const scattered = line({ total: 20, wrong: 4, wrongInRow: 1 });
   expect(judge({ lines: [scattered] }).verdict).toBe('bad');
   expect(judge({ extra: '再见了' }).problems).toEqual(['像是多说了台词里没有的话']);

@@ -16,7 +16,7 @@ import {
 import { keptSpans, type SoundInput, type SpeechInput, type VideoInput } from '@green-fruit/models';
 import { type HeardLine, heardAs } from '@green-fruit/shared';
 import { type Context, isDatabaseError, messageOf } from './context.ts';
-import { checkTake, combineTakes, type RevoicedJob } from './revoicing.ts';
+import { checkTake, combineTakes, type RevoicedJob, retryOnce } from './revoicing.ts';
 
 /** 算法改了，结果会不一样时加 1，以前的视频会重新比。 */
 const VERSION = 7;
@@ -94,7 +94,13 @@ async function checkNext(context: Checked): Promise<void> {
   const { source_job_id: sourceJobId, speaker_id: speakerId } = job;
   if (sourceJobId && speakerId) {
     try {
-      return await checkRevoiced(context, { ...job, sourceJobId, speakerId });
+      const own = { ...job, sourceJobId, speakerId };
+      await checkRevoiced(context, own);
+      // 没有交成的，例如作品归档了，主人还能自己再点。
+      await retryOnce(context, own).catch((error) => {
+        console.error(`任务 ${job.id} 没有自动再说一遍`, messageOf(error));
+      });
+      return;
     } catch (error) {
       if (signal.aborted || isDatabaseError(error) || error instanceof StorageFullError) {
         throw error;

@@ -85,17 +85,22 @@ H3 和 H3-Image 的开源权重**不授权在美国、欧盟、英国和韩国�
 
 同一个接口还能把整条声音照一段参考音重说，画面不变，现场声一起出来【实测，原版 H3】。和上面不一样的：
 
-| 字段               | 填什么                                                                             |
-| ------------------ | ---------------------------------------------------------------------------------- |
-| `audio_noise_mask` | 文件，内容是 `1`：整条重做                                                         |
-| `audio_reference`  | `{"audio_url":"data:audio/wav;base64,…"}`，和锁录音时同一个字段，不写 `audio_mode` |
-| `input_references` | 说话的人正在说话的那一帧                                                           |
-| 步数               | 50。30 步还没有比过                                                                |
+| 字段               | 填什么                                                                                   |
+| ------------------ | ---------------------------------------------------------------------------------------- |
+| `audio_noise_mask` | 文件，内容是 `1`：整条重做                                                               |
+| `audio_reference`  | `{"audio_url":"data:audio/wav;base64,…"}`，和锁录音时同一个字段，不写 `audio_mode`       |
+| `input_references` | 说话的人正在说话的那一帧                                                                 |
+| 步数               | 30。二十来句比过，字绝大多数全对，和参考音的相似度多在 0.6 到 0.85，时间少约四成【实测】 |
 
 - **一次只能带一段参考音**，提示词里是 `<Audio 1>`。一段里有几个人说话，每人各做一遍，再在两句之间的空隙里接起来。
 - `subject_definitions` 写 `<Audio 1> is the voice-timbre reference for <Subject 2> (S1)`，`retention_analysis` 写 `reference - the speaker keeps exactly the vocal timbre and pitch range of <Audio 1> without copying its words`，本人的每一句写 `using the voice timbre of <Audio 1>`。
 - 台词照写成 `From 00:00.560 to 00:03.970, <Subject 2> (S1) says (语气), …, <d>[Chinese] …</d>`，时间用原来那条里开口和说完的时候。实际开口会晚一点，最多晚了一秒，说完的时候差不多，所以字幕照听写出来的时间。
 - 两句真的比过：和参考音的相似度都是 0.78，原来锁着录音拍的是 0.24 和 0.53；听写出来的字也对。
+
+- 提示词里给别人的台词也写上，时间更准【实测】。
+- 只有一个字的大吼，相似度只有 0.34 到 0.4，听着没问题，所以这么短的不看相似度；配音的 0.3 秒也太短，要按画面里张嘴的时间写长。
+- 二十句里有一句完全说成了别人的声音（相似度 0.07），换一个种子重做就好。
+- `source_video` 压到 crf 24 再传，省一大半时间，音轨要留着。
 
 怎样存、怎样核对见 [ADR 0031](../adr/0031-lines-are-respoken-in-the-characters-voice.md)。
 

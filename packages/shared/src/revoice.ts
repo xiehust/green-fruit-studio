@@ -82,6 +82,11 @@ export interface SpeechCheck {
   alike: number | null;
 }
 
+/** 只有这么一两个字的，例如大吼一声，和平常说话差得多，相似度不准：真的听着没问题的也只有 0.34 到 0.4。 */
+const SHORT_LINE = 2;
+export const isShortLine = (text: string): boolean =>
+  (text.match(/[\p{L}\p{N}]/gu)?.length ?? 0) <= SHORT_LINE;
+
 /** 像到这个程度才算同一个人。照标准音重说的在 0.75 以上，换一个角色到不了 0.45。 */
 export const SAME_VOICE = 0.65;
 /** 听写自己也会错，所以错这么多以内的不算，但是连着错两个字的算。 */
@@ -100,8 +105,11 @@ export interface JudgedSpeech {
   details: string[];
 }
 
-const isLineWrong = ({ total, wrong, wrongInRow }: CheckedLine) =>
-  wrongInRow >= WRONG_IN_ROW || wrong > Math.max(1, total * WRONG_SHARE);
+const isLineWrong = ({ said, total, wrong, wrongInRow }: CheckedLine) =>
+  // 一个字都没有听到的，再短也算。
+  (total > 0 && said === '') ||
+  wrongInRow >= WRONG_IN_ROW ||
+  wrong > Math.max(1, total * WRONG_SHARE);
 
 /** numberOf 给出一句台词怎么称呼，例如“镜头 3 第 1 句”。 */
 export function judgeSpeech(

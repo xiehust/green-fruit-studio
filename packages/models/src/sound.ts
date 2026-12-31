@@ -51,6 +51,8 @@ export interface VoiceInput {
   mediaId: string;
   /** 视频里的全部台词，不只是这个人的：模型要知道别人几时说话。 */
   lines: VoiceLine[];
+  /** 上一条核对没有过，程序自己换了种子再做的。只自动做一次。 */
+  isRetry?: true;
 }
 
 /** 能做现场声的模型怎样写提示词。不能做的模型没有这一项。 */

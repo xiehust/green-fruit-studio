@@ -198,9 +198,11 @@ test('一个人一条，照各自的标准音说；接成一条，核对过才�
   const requests = voiceRequests();
   expect(requests).toHaveLength(2);
   for (const request of requests) {
-    expect(request).toMatchObject({ steps: '50', flowShift: '12', sourceAudio: null });
+    expect(request).toMatchObject({ steps: '30', flowShift: '12', sourceAudio: null });
     expect(request.extra).toEqual({ task: 'ref2va', audio_flow_shift: 3 });
     expect(request.redo?.videoMask).toBe(0);
+    // 传过去的画面压小过，声音还在。
+    expect(request.redo?.video.length).toBeGreaterThan(1000);
     expect(request.references).toHaveLength(1);
     // 台词以外没有中文，不然会被念出来。
     expect(request.prompt.replace(/<d>.*?<\/d>/g, '')).not.toMatch(/\p{Script=Han}/u);
@@ -233,12 +235,22 @@ test('一个人一条，照各自的标准音说；接成一条，核对过才�
   expect((await readItem())?.state).toBe('unchecked');
 
   // 有了模型就补着核对。漏了字、又不像的标出来，不放。
-  await stop();
-  await check(async (request) => ({
+  const bad: Ears = async (request) => ({
     ...(await good(request)),
     words: [...words('末班车还有', 600), ...words(SECOND, 4600)],
     alike: 0.4,
-  }));
+  });
+  await stop();
+  await check(bad);
+  // 自动换个种子再做一次，每人一条。
+  expect((await readItem())?.state).toBe('busy');
+  await start();
+  await becomes('unchecked');
+  await stop();
+  const seeds = voiceRequests().map(({ seed }) => seed);
+  expect([seeds.length, new Set(seeds).size]).toEqual([4, 4]);
+  await check(bad);
+  // 还是不行，就不再自动做，等主人听。
   expect(await readItem()).toMatchObject({
     ...{ state: 'doubtful', included: true },
     problem: expect.stringContaining('不像标准音，相似度 0.40'),

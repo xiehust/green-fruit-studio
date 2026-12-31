@@ -2,9 +2,11 @@ import { createReadStream } from 'node:fs';
 import { rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { RevoicingsTable } from '@green-fruit/db';
+import { submitJobs } from '@green-fruit/jobs';
 import { checkSpeech, composeVoices, inspectAudioVideo } from '@green-fruit/media';
-import type { SoundInput, VoiceInput } from '@green-fruit/models';
+import { type SoundInput, type VoiceInput, withSeed } from '@green-fruit/models';
 import {
+  isShortLine,
   judgeSpeech,
   type RevoicedLine,
   type SpeechCheck,
@@ -43,7 +45,8 @@ export async function checkTake(
         path: sound,
         reference: media.localPath(mediaId),
         spans: lines
-          .filter(({ characterId }) => characterId === speakerId)
+          // 太短的不拿来比。一句长的都没有时是空的，就不看像不像。
+          .filter(({ characterId, text }) => characterId === speakerId && !isShortLine(text))
           .map(({ startMs, endMs }) => ({ startMs, endMs })),
       },
       signal,
@@ -70,6 +73,64 @@ interface Take {
   speakerId: string;
   soundId: string;
   speech: SpeechCheck | null;
+}
+
+/**
+ * 核对没有过的，换一个种子自动再做一次：真的机器上，二十句里有一句会完全说成别人的声音，换个种子就好。只再做一次，还不行
+ * 就等主人听。已经有好的、标准音换过、别处又做过的都不做。
+ */
+export async function retryOnce({ db }: Pick<Own, 'db'>, job: RevoicedJob): Promise<void> {
+  const row = await db
+    .selectFrom('jobs')
+    .innerJoin('heard_voices as heard', 'heard.job_id', 'jobs.id')
+    .select(['jobs.model', 'jobs.model_label', 'jobs.simulated', 'jobs.provider_id'])
+    .select(['jobs.segment_id', 'jobs.shot_id', 'jobs.shot_number', 'jobs.created_by'])
+    .select(['jobs.kind', 'heard.speech'])
+    .where('jobs.id', '=', job.id)
+    .executeTakeFirst();
+  const input = job.input as SoundInput;
+  const { voice } = input;
+  if (row?.kind !== 'sound' || !voice || voice.isRetry) return;
+  if (judgeSpeech(row.speech, () => '').verdict !== 'bad') return;
+  const others = await db
+    .selectFrom('jobs')
+    .leftJoin('heard_voices as heard', 'heard.job_id', 'jobs.id')
+    .select(['jobs.id', 'heard.speech'])
+    .where('jobs.source_job_id', '=', job.sourceJobId)
+    .where('jobs.speaker_id', '=', job.speakerId)
+    .where('jobs.id', '<>', job.id)
+    .execute();
+  const isDone = others.some(
+    ({ id, speech }) => id > job.id || judgeSpeech(speech, () => '').verdict === 'ok',
+  );
+  const approved = await db
+    .selectFrom('reference_voices')
+    .select('id')
+    .where('character_id', '=', job.speakerId)
+    .where('approved_at', 'is not', null)
+    .orderBy('approved_at', 'desc')
+    .orderBy('id', 'desc')
+    .limit(1)
+    .executeTakeFirst();
+  const { segment_id: segmentId, shot_id: shotId, shot_number: number } = row;
+  if (isDone || approved?.id !== voice.referenceId || !segmentId || !shotId || number === null) {
+    return;
+  }
+  const { model, model_label: label, simulated } = row;
+  await submitJobs(db, {
+    ...{ requestId: crypto.randomUUID(), workId: job.work_id, userId: row.created_by, agent: null },
+    jobs: [
+      {
+        ...{ kind: 'sound', item: `voice:${segmentId}:${job.speakerId}`, estimatedCents: 0 },
+        ...{ model: { model, label, simulated }, providerId: row.provider_id, locationId: null },
+        field: {
+          ...{ sourceJobId: job.sourceJobId, segmentId, shot: { id: shotId, number } },
+          speakerId: job.speakerId,
+        },
+        input: withSeed(row, { ...input, voice: { ...voice, isRetry: true as const } }),
+      },
+    ],
+  });
 }
 
 /**
