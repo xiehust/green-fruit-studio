@@ -1,7 +1,7 @@
 import type { EpisodeTimeline, ShotJobs } from '@green-fruit/shared';
 import { expect, test } from '@playwright/test';
 import { buildEpisode } from './episode.ts';
-import { watchPlayback } from './playback.ts';
+import { advanceBeforeStart, watchPlayback } from './playback.ts';
 import { play, strip } from './preview.ts';
 import { changeAnswer } from './support.ts';
 
@@ -9,6 +9,7 @@ test('放视频自己的声音：台词晚开口，字幕跟着晚，配音不�
   page,
 }) => {
   await watchPlayback(page);
+  await advanceBeforeStart(page);
   const { shotIds, timeline } = await buildEpisode(page, '视频自己的声音', [
     { seconds: 4, text: '你来了。', video: 'selected' },
     { seconds: 4, text: '末班车，还有七分钟。', video: 'selected' },

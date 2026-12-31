@@ -14,12 +14,17 @@ interface Sound {
 
 const FADE_S = CUE_FADE_MS / 1000;
 
+/** 算好时间再到真的排上，页面自己最多用这么久。 */
+const BUSY_S = 0.01;
+
 /**
- * 该在 due 开始的声音，最早什么时候能开始，晚了多少。机器忙时，算好再排的这一会儿声卡又往前走了几毫秒，晚的也要
- * 跳过去，不然这一段从头到尾都和别的差这么多。
+ * 该在 due 开始的声音，最早什么时候能开始，晚了多少。晚的那一段要跳过去，不然从头到尾都和别的差这么多。
+ *
+ * 不能马上就开始：声卡一次取走一截声音（baseLatency），正好在算好之后、排上之前取的话，算的时间就已经过去了，它会从那里
+ * 照样放，整段晚一截。所以总是排在下一截的后面。代价是按下播放、移动位置时，开头多跳过约二十毫秒。
  */
-export function startAt({ currentTime }: AudioContext, due: number) {
-  const at = Math.max(currentTime, due);
+export function startAt({ currentTime, baseLatency }: AudioContext, due: number) {
+  const at = Math.max(currentTime + (baseLatency || BUSY_S) + BUSY_S, due);
   return { at, lateMs: (at - due) * 1000 };
 }
 

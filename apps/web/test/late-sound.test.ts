@@ -3,9 +3,13 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { MusicTrack } from '../src/preview/music.ts';
 import { Sounds } from '../src/preview/sounds.ts';
 
-/** 假的声卡，只记下什么时候开始、从哪里放、放多久。 */
+/**
+ * 假的声卡，记下真的从什么时候开始、从哪里放、放多久。每次排的时候都正好又取走一截，时间已经过去的就马上从写的位置放，和真的
+ * 浏览器一样。
+ */
 class FakeContext {
   currentTime = 0;
+  readonly baseLatency = 0.01;
   readonly starts: { at: number; offset: number; length: number | undefined }[] = [];
   readonly destination = {};
   createGain() {
@@ -17,8 +21,10 @@ class FakeContext {
     return { gain, connect: change };
   }
   createBufferSource() {
-    const start = (at: number, offset: number, length?: number) =>
-      this.starts.push({ at, offset, length });
+    const start = (at: number, offset: number, length?: number) => {
+      this.currentTime += this.baseLatency;
+      this.starts.push({ at: Math.max(at, this.currentTime), offset, length });
+    };
     return { buffer: null, connect: () => {}, stop: () => {}, start };
   }
   createBuffer(_channels: number, frames: number, rate: number) {
@@ -35,6 +41,7 @@ afterEach(() => vi.unstubAllGlobals());
 /** 声卡在 10 秒的时候算好从整集的第 0 秒放起，真的排的时候已经又走了 12 毫秒。 */
 const COUNTED_AT = 10;
 const LATE_S = 0.012;
+const near = (value: number) => expect.closeTo(value, 6);
 const atContext = (episodeMs: number) => COUNTED_AT + episodeMs / 1000;
 
 test('算好再排的时候声卡又走了几毫秒，配音跳过这几毫秒，和画面照样对得上', async () => {
@@ -58,11 +65,18 @@ test('算好再排的时候声卡又走了几毫秒，配音跳过这几毫秒�
   await loaded.promise;
   context.currentTime = COUNTED_AT + LATE_S;
   sounds.schedule(cues, 0, atContext);
-  expect(context.starts).toEqual([
-    { at: COUNTED_AT + LATE_S, offset: expect.closeTo(0.512, 6), length: undefined },
-    { at: COUNTED_AT + LATE_S, offset: expect.closeTo(0.512, 6), length: expect.closeTo(1.988, 6) },
-    { at: 11, offset: 0.5, length: undefined },
-  ]);
+  expect(context.starts).toHaveLength(3);
+  const [whole, part, later] = context.starts;
+  if (!whole || !part) throw new Error('没有排');
+  for (const { at, offset } of [whole, part]) {
+    expect(at).toBeGreaterThan(COUNTED_AT + LATE_S);
+    // 跳过太多的话，开头听不到。
+    expect(at).toBeLessThan(COUNTED_AT + LATE_S + 0.05);
+    expect(offset).toEqual(near(0.5 + at - COUNTED_AT));
+  }
+  expect(whole.length).toBeUndefined();
+  expect(part.length).toEqual(near(2 - (part.at - COUNTED_AT)));
+  expect(later).toEqual({ at: 11, offset: 0.5, length: undefined });
 });
 
 test('音乐也一样，第一截晚了几毫秒，第二截仍然正好接上', async () => {
@@ -76,9 +90,8 @@ test('音乐也一样，第一截晚了几毫秒，第二截仍然正好接上',
   context.currentTime = COUNTED_AT + LATE_S;
   track.schedule(0, atContext);
   const [first, second] = context.starts;
-  expect(first).toEqual({
-    ...{ at: COUNTED_AT + LATE_S, offset: expect.closeTo(2.012, 6) },
-    length: expect.closeTo(2.988, 6),
-  });
+  if (!first) throw new Error('没有排');
+  expect(first.offset).toEqual(near(2 + first.at - COUNTED_AT));
+  expect(first.length).toEqual(near(3 - (first.at - COUNTED_AT)));
   expect(second).toMatchObject({ at: 13, offset: 0 });
 });
