@@ -2,11 +2,13 @@ import {
   type AspectRatio,
   type EpisodeTimeline,
   type FinalMusic,
+  isQuiet,
   SHOT_SIZE_LABELS,
   TIMELINE_STATE_LABELS,
   type TimelineShot,
   type TimelineState,
 } from '@green-fruit/shared';
+import { VolumeX } from 'lucide-react';
 import { type PointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { classes } from '../ui/classes.ts';
 import { Poster } from './Poster.tsx';
@@ -178,13 +180,15 @@ function Cell({
   style: { left: number; width: number };
 }) {
   const isBlank = shot.picture.kind === 'blank';
+  /** 放到这里会突然安静下来，要一眼看得到。 */
+  const quiet = detail === 'lines' && isQuiet(shot);
   return (
     <div
       className="timeline-cell"
       data-selected={isSelected || undefined}
       data-head={isAtHead || undefined}
       style={style}
-      title={`${shotName(shot)}：${TIMELINE_STATE_LABELS[state]}`}
+      title={`${shotName(shot)}：${TIMELINE_STATE_LABELS[state]}${quiet ? '，没有声音' : ''}`}
     >
       {detail !== 'plain' && (
         <div className={classes('timeline-picture', isBlank && 'blank')}>
@@ -196,6 +200,7 @@ function Cell({
             />
           )}
           <b>{shot.number}</b>
+          {quiet && <VolumeX className="timeline-quiet" size={18} aria-hidden />}
           {shot.picture.kind !== 'video' && shot.size && (
             <span className="cut">{SHOT_SIZE_LABELS[shot.size]}</span>
           )}

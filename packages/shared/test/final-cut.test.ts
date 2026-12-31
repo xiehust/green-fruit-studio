@@ -1,15 +1,20 @@
 import { expect, test } from 'vitest';
 import { createRandom } from '../../../test/support/random.ts';
 import {
+  ambienceOf,
   applyCuts,
   applyVoices,
   DEFAULT_FINAL_SETTINGS,
+  describeGaps,
   type EpisodeTimeline,
   type FinalSettings,
   finalCutChangesSchema,
   gapsOf,
+  isHeldBack,
+  isQuiet,
   levelAt,
   planFinal,
+  playSounds,
   sharingVideo,
   suggestTimes,
   type TimelineShot,
@@ -155,11 +160,57 @@ test('没有台词的镜头：听过没有人说话的平常就放，压低一�
   const gaps = (cuts: FinalSettings['shots']) =>
     gapsOf(shots, settings({ shots: cuts })).filter(({ text }) => text.includes('没有台词'));
   expect(gaps([]).map(({ shots: own, isMinor }) => [own[0]?.number, isMinor])).toEqual([
-    [2, undefined],
+    [2, false],
+    [3, false],
     [4, true],
   ]);
-  // 主人听过、选过之后就不再提。
-  expect(gaps([cut(2, 0, 0, false)]).map(({ shots: own }) => own[0]?.number)).toEqual([4]);
+  // 主人听过、选过不放的，不再问他，但是仍然写明没有声音。
+  expect(gaps([cut(2, 0, 0, false)]).map(({ shots: own }) => own.map((one) => one.number))).toEqual(
+    [[2, 3], [4]],
+  );
+});
+
+test('没有放出来的声音一下都放出来，裁过的还是那样裁；哪些镜头没有声音写得出编号', () => {
+  const timeline = timelineOf({ seconds: 5 }, { seconds: 5 }, { seconds: 5 }, { seconds: 5 });
+  const kinds = ['talking', 'talking', 'clear', 'silent'] as const;
+  const shots = timeline.shots.map((shot, index): TimelineShot => {
+    const { picture } = shot;
+    const ambience = kinds[index] ?? null;
+    return picture.kind === 'video' ? { ...shot, picture: { ...picture, ambience } } : shot;
+  });
+  const before = settings({
+    shots: [
+      { ...cut(1, 1000, 0), ownSound: null },
+      { ...cut(3, 0, 500), ownSound: null },
+    ],
+  });
+  const held = shots.filter((shot) => isHeldBack(shot, before));
+  expect(held.map(({ number }) => number)).toEqual([1, 2]);
+  expect(describeGaps(shots, before)).toBe(
+    '2 个没有台词的镜头，视频里像是有人在说话，没有放它的声音（镜头 1、2）；1 个没有台词的镜头没有声音（镜头 4）',
+  );
+  const after = settings({ shots: playSounds(before.shots, held) });
+  expect(after.shots).toHaveLength(3);
+  expect(after.shots.find(({ shotId }) => shotId === shots[0]?.shotId)).toMatchObject({
+    ...{ headMs: 1000, ownSound: true },
+  });
+  const played = planFinal({ ...timeline, shots }, after, []).timeline.shots;
+  expect(played.map(isQuiet)).toEqual([false, false, false, true]);
+  expect(describeGaps(shots, after)).toBe('1 个没有台词的镜头没有声音（镜头 4）');
+  // 都调成 0 时，每个都没有声音；有音乐时只是告诉一声。
+  const mute = gapsOf(shots, { ...after, ownSoundVolume: 0 });
+  expect(mute.map(({ shots: own, isMinor }) => [own.length, isMinor])).toEqual([[4, false]]);
+  const music = { musicId: '音乐', fromMs: 0, volume: 50, ducks: true, fadesOut: true };
+  expect(gapsOf(shots, { ...after, music })[0]).toMatchObject({ isMinor: true });
+});
+
+test('写明要他吼叫、喘气、哭笑的，更像说话才算；说的是别的声音的不变', () => {
+  const heard = { hasSound: true, isSilent: false, talkMs: 700, problem: '' };
+  for (const sound of ['a furious roar', 'She screams and sobs.', 'heavy breathing', 'he laughs'])
+    expect(ambienceOf(heard, ['', sound])).toBe('clear');
+  for (const sound of ['', 'wind and crystal chimes', 'cloth pants rustling', 'fast footsteps'])
+    expect(ambienceOf(heard, [sound])).toBe('talking');
+  expect(ambienceOf({ ...heard, talkMs: 1200 }, ['a furious roar'])).toBe('talking');
 });
 
 test('打开视频自己的声音；已经在放的不受影响', () => {

@@ -367,6 +367,16 @@
   font-weight: 700;
 }
 
+.timeline-quiet {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  padding: 2px;
+  color: var(--on-media-warn);
+  background: var(--media-shade);
+  border-radius: 4px;
+}
+
 .timeline-picture.blank :is(b, span) {
   color: var(--text-2);
   background: var(--bg-card);

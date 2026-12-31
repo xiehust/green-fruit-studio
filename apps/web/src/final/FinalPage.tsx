@@ -210,7 +210,7 @@ function FinalEditor({ loaded, url }: { loaded: FinalView; url: string }) {
           </span>
         </header>
         <RefreshProblem problem={problem} refresh={refresh} />
-        <Gaps shots={voiced} settings={form} />
+        <Gaps shots={voiced} settings={form} onChange={(shots) => change({ shots })} />
         <EpisodePreview
           episodeId={episodeId}
           currentShotId={shot.shotId}

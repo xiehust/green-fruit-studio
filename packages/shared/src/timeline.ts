@@ -1,3 +1,4 @@
+import { asksForVoices } from './english.ts';
 import { type Activity, isIdle, type ShotProgress } from './jobs.ts';
 import type { ShotSize } from './shots.ts';
 import { SPEECH_PAUSE_MS, SPEECH_TAIL_MS } from './speech-timing.ts';
@@ -252,18 +253,27 @@ export type Ambience =
   | 'checking'
   /** 没有听成，不知道里面有什么。 */
   | 'unknown';
-/** 像是有人说话的有这么久，就算有。真的打斗声量出来是 0，被它盖着的一句话最少也有这么多。 */
-export const TALKING_MS = 200;
+/** 像是有人说话的有这么久，就算有。 */
+const TALKING_MS = 200;
+/**
+ * 本来就要他吼叫、哭笑的，要有这么久才算。真的把动作念出来的都比这长；认错的哭声和笑声，一半以上比这短。
+ */
+const VOICED_TALKING_MS = 1000;
 
-/** heard 是后台听出来的，还没有听过时为 null。 */
+/** 没有台词的视频里是不是有人在说话。sounds 是拍的时候写明要有的声音，每个镜头一段，没有写就是空的。 */
+export const isTalking = (talkMs: number, sounds: readonly string[]): boolean =>
+  talkMs >= (sounds.some(asksForVoices) ? VOICED_TALKING_MS : TALKING_MS);
+
+/** heard 是后台听出来的，还没有听过时为 null。sounds 见 isTalking。 */
 export function ambienceOf(
   heard: { hasSound: boolean; isSilent: boolean; talkMs: number | null; problem: string } | null,
+  sounds: readonly string[],
 ): Ambience {
   if (!heard) return 'checking';
   if (heard.problem) return 'unknown';
   if (!heard.hasSound || heard.isSilent) return 'silent';
   if (heard.talkMs === null) return 'checking';
-  return heard.talkMs >= TALKING_MS ? 'talking' : 'clear';
+  return isTalking(heard.talkMs, sounds) ? 'talking' : 'clear';
 }
 
 /** 一个镜头的台词在视频里实际的时间，从这个镜头在视频里的那一截算起。 */

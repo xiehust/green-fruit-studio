@@ -234,7 +234,7 @@ async function readVideos(
       'heard.talk_ms',
       'heard.is_silent',
     ])
-    // 快照里还有提示词用的全部文字，这里只要镜头的编号和时长。
+    // 快照里还有提示词用的全部文字，这里只要镜头的编号、时长和要有的声音。
     .select(sql<VideoInput['snapshot']['shots']>`jobs.input->'snapshot'->'shots'`.as('shots'))
     .where('jobs.id', '=', anyOf([...picked.values()].map(({ jobId }) => jobId)))
     .execute();
@@ -266,6 +266,7 @@ async function readVideos(
                   talkMs: row.talk_ms,
                   problem: row.problem ?? '',
                 },
+                row.shots.map(({ english }) => english?.sound ?? ''),
               ),
       };
       return [[segmentId, video] as const];
