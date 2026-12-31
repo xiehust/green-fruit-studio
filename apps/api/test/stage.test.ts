@@ -99,6 +99,132 @@ test('没有摆过的先排好；拖一个人只存他，开场站位跟着写�
   expect(await blockingOf(first)).toMatch(/^陆沉在/);
 });
 
+/** 开场站位写成这样，和在镜头页保存一样。 */
+async function write(shot: Shot, blocking: string) {
+  const { segment } = await me.readShot(shot.id);
+  const response = await me.send('PATCH', `/api/segments/${segment.id}`, {
+    body: { version: segment.version, saveId: crypto.randomUUID(), blocking },
+  });
+  expect(response.statusCode).toBe(200);
+}
+const nudge = ({ people }: Stage, x = 0.05) => {
+  const [one] = people;
+  if (!one) throw new Error('要有人');
+  return { people: [{ ...one, x: one.x + x }] };
+};
+
+test('只写出场里有的人：拍得到的别人不写，本来能生成的不会变成不能生成', async () => {
+  const { scene, shots, a } = await tell();
+  const before = await read(scene.id);
+  // 从一个人的肩后拍另一个，两个人都看得到，出场只写了一个。
+  const third = before.shots[2];
+  if (!third) throw new Error('要有镜头');
+  const saved = await save(scene.id, 1, {
+    ...nudge(before),
+    shots: [{ ...third, camera: { ...third.camera, angle: 70, distance: 3, lens: 35, aims: [a] } }],
+  });
+  expect(saved.wrote.map((one) => one.shots)).toEqual([[1], [2], [3]]);
+  expect(await blockingOf(shots[1])).toMatch(/^阿栀在[^；]+。$/);
+  expect(await blockingOf(shots[2])).toMatch(/^陆沉在[^；]+。$/);
+  for (const shot of shots) {
+    const { segment } = await me.readShot(shot.id);
+    const { body } = await me.send('GET', `/api/segments/${segment.id}/preview`);
+    expect(body).not.toContain('没有出场的角色');
+  }
+});
+
+test('在镜头页的图上拖好的、照同样写法写的，都不换；清空之后又跟着舞台走', async () => {
+  const { scene, shots } = await tell();
+  const own = '阿栀在最右边，面向镜头。';
+  await write(shots[1], own);
+  const first = await save(scene.id, 1, nudge(await read(scene.id)));
+  expect(first.kept).toEqual([{ shots: [2], why: 'written' }]);
+  // 舞台写过的，主人又在图上拖过，也算主人的。
+  await write(shots[2], '陆沉在最左边，朝右。');
+  await save(scene.id, 2, nudge(first, -1.5));
+  expect(await blockingOf(shots[1])).toBe(own);
+  expect(await blockingOf(shots[2])).toBe('陆沉在最左边，朝右。');
+  await write(shots[1], '');
+  expect((await read(scene.id)).unwritten).toEqual([2]);
+  await save(scene.id, 3, {});
+  expect(await blockingOf(shots[1])).toMatch(/^阿栀在/);
+});
+
+test('标成都不在的、空镜头，舞台写过的旧站位清掉，主人写的留着', async () => {
+  const { scene, shots, a } = await tell();
+  const saved = await save(scene.id, 1, nudge(await read(scene.id)));
+  expect(await blockingOf(shots[1])).toContain('阿栀');
+  const second = saved.shots[1];
+  const away = { ...second, actors: [{ characterId: a, pose: 'stand', away: true }] };
+  const after = await save(scene.id, 2, { shots: [away] });
+  expect(after.wrote).toMatchObject([{ shots: [2], after: '' }]);
+  expect(await blockingOf(shots[1])).toBe('');
+});
+
+test('摆过之后新加的镜头：看得出还没有写，再存一次就写好', async () => {
+  const { scene, cast } = await tell();
+  await save(scene.id, 1, nudge(await read(scene.id)));
+  expect((await read(scene.id)).unwritten).toEqual([]);
+  const added = await me.saveShot(await me.newShot(scene.id), { cast });
+  expect((await read(scene.id)).unwritten).toEqual([4]);
+  const saved = await save(scene.id, 2, {});
+  expect(saved).toMatchObject({ unwritten: [], wrote: [{ shots: [4] }] });
+  expect(await blockingOf(added)).toMatch(/^阿栀在.+；陆沉在/);
+});
+
+test('只存摆过的：没有碰过的镜头跟着景别变；暂时去掉的人回来还在原来的地方；改了名字照样跟着换', async () => {
+  const { scene, shots, cast, a, b } = await tell();
+  const before = await read(scene.id);
+  const [, person] = before.people;
+  const saved = await save(scene.id, 1, {
+    people: [{ ...person, x: 2.2, height: 1.9, color: 'red' }],
+    shots: [{ ...before.shots[0], actors: [{ characterId: b, pose: 'sit' }] }],
+  });
+  expect(saved.placed).toEqual([shots[0].id]);
+  await me.saveShot(await me.readShot(shots[1].id), { size: 'extreme_wide' });
+  expect((await read(scene.id)).shots[1]?.camera.distance).toBeGreaterThan(
+    saved.shots[1]?.camera.distance ?? 0,
+  );
+
+  // 陆沉先从这一场去掉，别人又存了一次，再加回来。
+  for (const [index, own] of [cast.slice(0, 1), [], []].entries()) {
+    if (index === 1) continue;
+    const shot = shots[index];
+    if (shot) await me.saveShot(await me.readShot(shot.id), { cast: own });
+  }
+  expect((await read(scene.id)).people).toHaveLength(1);
+  await save(scene.id, 2, { note: '换个想法' });
+  await me.saveShot(await me.readShot(shots[0].id), { cast });
+  const back = await read(scene.id);
+  expect(back.people.find((one) => one.characterId === b)).toMatchObject({
+    ...{ x: 2.2, height: 1.9, color: 'red' },
+  });
+  expect(back.shots[0]?.actors).toEqual([{ characterId: b, pose: 'sit' }]);
+
+  const { version } = (await me.send('GET', `/api/characters/${a}`)).json();
+  const renamed = await me.send('PATCH', `/api/characters/${a}`, {
+    body: { version, saveId: crypto.randomUUID(), name: '小栀' },
+  });
+  expect(renamed.statusCode).toBe(200);
+  const next = await save(scene.id, 3, nudge(back));
+  expect(next.kept).toEqual([]);
+  expect(await blockingOf(shots[0])).toMatch(/^小栀在/);
+});
+
+test('合成一段之前拍过的也不换：以后拆开，原来的候选不会过期', async () => {
+  const ready = await me.newReadyShot({ texts: [] });
+  const second = await me.saveShot(await me.newShot(ready.scene.id), { cast: ready.shot.cast });
+  await me.submitVideo(ready.shot);
+  await completeJobs(studio);
+  const { segment } = await me.readShot(ready.shot.id);
+  const merged = await me.send('POST', '/api/segments/regroup', {
+    body: { segments: [segment.id, second.segment.id], groups: [[ready.shot.id, second.id]] },
+  });
+  expect([merged.statusCode, merged.body]).toEqual([200, expect.anything()]);
+  const saved = await save(ready.scene.id, 1, nudge(await read(ready.scene.id)));
+  expect([saved.wrote, saved.kept]).toEqual([[], [{ shots: [1, 2], why: 'filmed' }]]);
+});
+
 test('只写“想怎么站”不算摆过，也不写开场站位', async () => {
   const { scene, shots } = await tell();
   const saved = await save(scene.id, 1, { note: '面对面站着' });
@@ -221,6 +347,8 @@ test('agent 用名字和镜头编号摆：看得到拼图和要留意的，主�
   const back = await read(scene.id);
   expect(back).toMatchObject({ version: 4, note: '陆沉坐着，阿栀站着看他' });
   expect(back.shots[0]?.actors).toEqual([]);
+  // 原来只写了“想怎么站”，改回去也还是没有摆过。
+  expect(back.arranged).toBe(false);
 
   await agent.use('save_previz', {
     stage: { sceneId: scene.id, version: 4, people: [{ who: '阿栀', facing: 90 }] },

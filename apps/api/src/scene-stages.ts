@@ -9,11 +9,12 @@ import {
 } from '@green-fruit/previz';
 import {
   BLOCKING_MAX_LENGTH,
-  readBlocking,
   type SavedStage,
   type Stage,
   type StageContent,
+  type StagePerson,
   type StageShot,
+  type StoredStage,
   sceneLabel,
   type stageChangesSchema,
   writeBlocking,
@@ -31,19 +32,26 @@ const noScene = () => new ApiError(404, 'not_found', '没有这一场');
 /** 存过没有。改回去之后，编号就是场自己的，见迁移 0038。 */
 const isSaved = (row: { save_id: string | null }, sceneId: string) =>
   row.save_id !== null && row.save_id !== sceneId;
+const NOTHING: StoredStage = { note: '', people: [], shots: [], blockings: {} };
 
 export const readStage = (db: Kysely<Database>, sceneId: string): Promise<Stage> =>
   readConsistently(db, (snapshot) => readStageIn(snapshot, sceneId));
 
 /** 一场戏的舞台，连同这一场现在有哪些镜头和人。没有摆过的，是程序先排的。 */
-async function readStageIn(db: Kysely<Database>, sceneId: string): Promise<Stage> {
+export async function readStageIn(db: Kysely<Database>, sceneId: string): Promise<Stage> {
+  return (await readWhole(db, sceneId)).stage;
+}
+
+/** 连同存着的那一份，和各段的开场站位照舞台该怎样写。 */
+async function readWhole(db: Kysely<Database>, sceneId: string) {
   const scene = await db
     .selectFrom('scenes')
     .innerJoin('works', 'works.id', 'scenes.work_id')
     .innerJoin('locations', 'locations.id', 'scenes.location_id')
     .leftJoin('stages', 'stages.scene_id', 'scenes.id')
     .select(['scenes.work_id', 'scenes.episode_id', 'scenes.time', 'works.aspect_ratio'])
-    .select(['locations.name as place', 'stages.content', 'stages.version', 'stages.save_id'])
+    .select(['locations.name as place', 'stages.content', 'stages.blockings'])
+    .select(['stages.version', 'stages.save_id'])
     .select(
       sql<number>`(select count(*)::int from scenes as earlier
         where earlier.episode_id = scenes.episode_id and earlier.position <= scenes.position)`.as(
@@ -56,6 +64,17 @@ async function readStageIn(db: Kysely<Database>, sceneId: string): Promise<Stage
   const shots = await db
     .selectFrom('shots')
     .select(['id', 'segment_id', 'number', 'duration_ms', 'size', 'action'])
+    .select((eb) =>
+      eb
+        .exists(
+          eb
+            .selectFrom('previzes')
+            .select('previzes.id')
+            .whereRef('previzes.segment_id', '=', 'shots.segment_id')
+            .where('previzes.in_use', '=', true),
+        )
+        .as('has_previz'),
+    )
     .where('scene_id', '=', sceneId)
     .orderBy('position')
     .execute();
@@ -73,15 +92,19 @@ async function readStageIn(db: Kysely<Database>, sceneId: string): Promise<Stage
     ...{ shotId: shot.id, segmentId: shot.segment_id, number: shot.number },
     ...{ durationMs: shot.duration_ms, size: shot.size, action: shot.action },
     cast: cast.flatMap((member) => (member.shot_id === shot.id ? member.id : [])),
+    hasPreviz: Boolean(shot.has_previz),
   }));
-  const saved = isSaved(scene, sceneId) ? scene.content : null;
+  const stored: StoredStage =
+    isSaved(scene, sceneId) && scene.content
+      ? { ...scene.content, blockings: scene.blockings ?? {} }
+      : NOTHING;
   // 只写了“想怎么站”、还没有摆的，人和机位都是空的，照样由程序先排。
-  const isPlaced = saved !== null && saved.people.length > 0;
-  const { people, shots: placed } = completeStage(isPlaced ? saved : null, {
+  const arranged = stored.people.length > 0;
+  const { people, shots: placed } = completeStage(arranged ? stored : null, {
     shots: infos,
     aspectRatio: scene.aspect_ratio,
   });
-  return {
+  const stage: Stage = {
     sceneId,
     workId: scene.work_id,
     episodeId: scene.episode_id,
@@ -89,8 +112,12 @@ async function readStageIn(db: Kysely<Database>, sceneId: string): Promise<Stage
     aspectRatio: scene.aspect_ratio,
     version: scene.version ?? 1,
     saveId: scene.save_id ?? sceneId,
-    arranged: isPlaced,
-    note: saved?.note ?? '',
+    arranged,
+    placed: stored.shots.flatMap(({ shotId }) =>
+      infos.some((info) => info.shotId === shotId) ? shotId : [],
+    ),
+    unwritten: [],
+    note: stored.note,
     people,
     shots: placed,
     characters: people.map(({ characterId }) => {
@@ -101,6 +128,9 @@ async function readStageIn(db: Kysely<Database>, sceneId: string): Promise<Stage
     }),
     infos,
   };
+  const spots = arranged ? await planSpots(db, stage, stored.blockings) : [];
+  stage.unwritten = spots.flatMap(({ shots: own, why }) => (why ? [] : own));
+  return { stage, stored, spots };
 }
 
 type Changes = z.output<typeof stageChangesSchema>;
@@ -112,14 +142,14 @@ type Changes = z.output<typeof stageChangesSchema>;
 export async function saveStage(
   db: Kysely<Database>,
   sceneId: string,
-  { version, saveId, keepsBlocking, ...given }: Changes,
+  { version, saveId, restores, ...given }: Changes,
 ): Promise<SavedStage> {
   return db.transaction().execute(async (trx) => {
     await lockSegments(trx, sceneId);
-    const before = await readStageIn(trx, sceneId);
+    const { stage: before, stored, spots: old } = await readWhole(trx, sceneId);
     // 没收到回答又发了一次的，已经存好了。
     if (before.saveId === saveId && before.version === version + 1) {
-      return { ...before, wrote: [], kept: [] };
+      return { ...before, before: stored, wrote: [], kept: [] };
     }
     if (before.version !== version) {
       throw new ApiError(409, 'version_conflict', '这一场的舞台刚被别人改过，你的修改还没有保存', {
@@ -127,35 +157,58 @@ export async function saveStage(
       });
     }
     checkChanges(before, given);
-    const isPlaced = before.arranged || given.people !== undefined || given.shots !== undefined;
-    const content: StageContent = {
-      note: given.note ?? before.note,
-      people: !isPlaced ? [] : merge(before.people, given.people, ({ characterId }) => characterId),
-      shots: !isPlaced ? [] : merge(before.shots, given.shots, ({ shotId }) => shotId),
+    const content = (restores as StoredStage | undefined) ?? merge(before, stored, given);
+    const { blockings, ...rest } = content;
+    const row = {
+      ...{ content: JSON.stringify(rest), blockings: JSON.stringify(blockings) },
+      ...{ version: version + 1, save_id: saveId },
     };
-    const stored = JSON.stringify(content);
     await trx
       .insertInto('stages')
-      .values({
-        ...{ scene_id: sceneId, work_id: before.workId, content: stored },
-        ...{ version: version + 1, save_id: saveId },
-      })
+      .values({ scene_id: sceneId, work_id: before.workId, ...row })
       .onConflict((conflict) =>
-        conflict.column('scene_id').doUpdateSet({
-          ...{ content: stored, version: version + 1, save_id: saveId },
-          updated_at: sql<Date>`now()`,
-        }),
+        conflict.column('scene_id').doUpdateSet({ ...row, updated_at: sql<Date>`now()` }),
       )
       .execute();
-    const after = await readStageIn(trx, sceneId);
-    const written =
-      keepsBlocking || !isPlaced ? { wrote: [], kept: [] } : await writeSpots(trx, before, after);
-    return { ...after, ...written };
+    const { stage: after, spots } = await readWhole(trx, sceneId);
+    if (restores) return { ...after, before: stored, wrote: [], kept: [] };
+    const { wrote, kept, written } = await writeSpots(trx, spots, blockings);
+    await trx
+      .updateTable('stages')
+      .set({ blockings: JSON.stringify(written) })
+      .where('scene_id', '=', sceneId)
+      .execute();
+    // 不换的每次都说一遍会很吵，只在这一次本来该换的时候说。
+    const wanted = new Map(old.map(({ segmentId, text }) => [segmentId, text]));
+    return {
+      ...{ ...after, unwritten: [], before: stored, wrote },
+      kept: kept.flatMap(({ segmentId, text, ...one }) =>
+        wanted.get(segmentId) === text ? [] : one,
+      ),
+    };
   });
 }
 
-const merge = <T>(old: readonly T[], given: readonly T[] | undefined, key: (one: T) => string) =>
-  old.map((one) => given?.find((next) => key(next) === key(one)) ?? one);
+/**
+ * 只存摆过的：镜头是哪个摆过存哪个，别的以后照景别现排。人要一起存，他们站的地方是互相比着看的。现在不在这一场的人和镜头
+ * 留着，不然暂时去掉一下，回来就要重摆。
+ */
+function merge(before: Stage, stored: StoredStage, given: Pick<Changes, keyof StageContent>) {
+  const isPlaced = before.arranged || given.people !== undefined || given.shots !== undefined;
+  /** 编号一样的换掉，先后不变；新的在后面。 */
+  const join = <T>(base: readonly T[], next: readonly T[], key: (one: T) => string) => [
+    ...base.map((one) => next.find((other) => key(other) === key(one)) ?? one),
+    ...next.filter((one) => base.every((other) => key(other) !== key(one))),
+  ];
+  const personOf = ({ characterId }: StagePerson) => characterId;
+  const people = join(before.people, given.people ?? [], personOf);
+  return {
+    note: given.note ?? stored.note,
+    people: isPlaced ? join(stored.people, people, personOf) : [],
+    shots: join(stored.shots, given.shots ?? [], ({ shotId }) => shotId),
+    blockings: stored.blockings,
+  };
+}
 
 /** 写的人和镜头都要在这一场里，关节要写对。 */
 function checkChanges(
@@ -191,74 +244,100 @@ function checkChanges(
 
 // ---- 开场站位 ----
 
-/** 舞台上的样子写成“开场站位”，只看每一段的第一个镜头。写不下的不写。 */
-function spotsBySegment(stage: Stage): Map<string, string> {
+/** 一段的开场站位和舞台上的样子不一样。why 是不能跟着换的原因，能换的为 null。 */
+interface Spot {
+  segmentId: string;
+  shots: number[];
+  now: string;
+  saveId: string;
+  /** 照舞台该写成这样。画面里没有出场的人时是空的。 */
+  text: string;
+  why: SavedStage['kept'][number]['why'] | null;
+}
+
+/**
+ * 照舞台看，哪几段的开场站位该换。只看每一段的第一个镜头，只写它的出场里有的人：站位里提到没有出场的，就不能生成了。
+ *
+ * 能换的只有空的，和上一次由舞台写的（blockings，一字不差）。主人在镜头页的图上拖出来的，写法和程序的一样，靠格式分不出来。
+ */
+async function planSpots(
+  db: Kysely<Database>,
+  stage: Stage,
+  blockings: Readonly<Record<string, string>>,
+): Promise<Spot[]> {
   const { seen } = reviewStage(stage, stage.aspectRatio);
   const nameOf = (id: string) =>
     stage.characters.find(({ characterId }) => characterId === id)?.name ?? '';
-  const first = new Map<string, string>();
-  for (const { segmentId, shotId } of stage.infos) {
-    if (first.has(segmentId)) continue;
-    const text = writeBlocking(spotsOf(seen.get(shotId) ?? [], nameOf));
-    first.set(segmentId, text.length <= BLOCKING_MAX_LENGTH ? text : '');
-  }
-  return first;
-}
-
-async function writeSpots(
-  trx: Transaction<Database>,
-  before: Stage,
-  after: Stage,
-): Promise<Pick<SavedStage, 'wrote' | 'kept'>> {
-  const old = before.arranged ? spotsBySegment(before) : new Map<string, string>();
-  const next = spotsBySegment(after);
-  const changed = [...next].filter(([id, text]) => text !== '' && text !== old.get(id));
-  if (changed.length === 0) return { wrote: [], kept: [] };
-  const ids = changed.map(([id]) => id);
-  const rows = await trx
+  const segments = Map.groupBy(stage.infos, ({ segmentId }) => segmentId);
+  const rows = await db
     .selectFrom('segments')
     .select(['id', 'blocking', 'save_id'])
-    .select((eb) =>
-      eb
-        .exists(
-          eb
-            .selectFrom('jobs')
-            .select('jobs.id')
-            .whereRef('jobs.segment_id', '=', 'segments.id')
-            .where('jobs.kind', '=', 'video')
-            .where('jobs.status', 'not in', ['failed', 'cancelled']),
-        )
-        .as('filmed'),
+    .select(
+      // 合成一段、拆开之前拍过的也算：以后换回那时的分法，站位会跟着第一个镜头走，拍好的就过期了。
+      sql<boolean>`exists (
+        select from jobs join segments as own on own.id = jobs.segment_id
+        where jobs.kind = 'video' and jobs.status not in ('failed', 'cancelled')
+          and (own.id = segments.id or own.retired_shots &&
+            array(select shots.id from shots where shots.segment_id = segments.id))
+      )`.as('filmed'),
     )
-    .where('id', '=', anyOf(ids))
+    .where('id', '=', anyOf([...segments.keys()]))
     .execute();
-  const names = (
-    await trx.selectFrom('characters').select('name').where('work_id', '=', after.workId).execute()
-  ).map(({ name }) => name);
-  const english = await trx
+  const english = await db
     .selectFrom('shots')
     .select('id')
-    .where('id', '=', anyOf(after.infos.map(({ shotId }) => shotId)))
+    .where('id', '=', anyOf(stage.infos.map(({ shotId }) => shotId)))
     .where(sql<boolean>`coalesce(english ->> 'text', '') <> ''`)
     .execute();
-  const numbersOf = (segmentId: string) =>
-    after.infos.flatMap((one) => (one.segmentId === segmentId ? one.number : []));
-  const result: Pick<SavedStage, 'wrote' | 'kept'> = { wrote: [], kept: [] };
-  for (const [segmentId, text] of changed) {
+  return [...segments].flatMap(([segmentId, infos]): Spot[] => {
+    const [first] = infos;
     const row = rows.find(({ id }) => id === segmentId);
-    if (!row || row.blocking === text) continue;
-    const shots = numbersOf(segmentId);
-    const first = after.infos.find((one) => one.segmentId === segmentId)?.shotId;
-    // 改了站位，拍好的会标过期，写好的英文也会对不上，所以都不动。
-    const why = row.filmed
-      ? 'filmed'
-      : english.some(({ id }) => id === first)
-        ? 'english'
-        : row.blocking !== '' && !readBlocking(row.blocking, names)
+    if (!first || !row) return [];
+    const people = (seen.get(first.shotId) ?? []).filter(({ characterId }) =>
+      first.cast.includes(characterId),
+    );
+    const text = writeBlocking(spotsOf(people, nameOf));
+    if (text === row.blocking || text.length > BLOCKING_MAX_LENGTH) return [];
+    // 分法变过的段没有记过，这一场别的段记过同样的字，也是程序写的。
+    const known = blockings[segmentId];
+    const isOurs =
+      row.blocking === '' ||
+      (known === undefined
+        ? Object.values(blockings).includes(row.blocking)
+        : known === row.blocking);
+    return [
+      {
+        ...{ segmentId, text, now: row.blocking, saveId: row.save_id },
+        shots: infos.map(({ number }) => number),
+        // 改了站位，拍好的会标过期，写好的英文也会对不上，所以都不动。
+        why: !isOurs
           ? 'written'
-          : null;
+          : row.filmed
+            ? 'filmed'
+            : english.some(({ id }) => id === first.shotId)
+              ? 'english'
+              : null,
+      },
+    ];
+  });
+}
+
+/** 能换的都换好，返回换了哪几段、没有换哪几段，和现在哪些是程序写的。 */
+async function writeSpots(
+  trx: Transaction<Database>,
+  spots: readonly Spot[],
+  blockings: Readonly<Record<string, string>>,
+): Promise<{
+  wrote: SavedStage['wrote'];
+  kept: (SavedStage['kept'][number] & Pick<Spot, 'segmentId' | 'text'>)[];
+  written: Record<string, string>;
+}> {
+  const written = { ...blockings };
+  const wrote: SavedStage['wrote'] = [];
+  const kept: Awaited<ReturnType<typeof writeSpots>>['kept'] = [];
+  for (const { segmentId, shots, now, text, why, saveId: beforeSaveId } of spots) {
     if (why) {
-      result.kept.push({ shots, why });
+      kept.push({ segmentId, text, shots, why });
       continue;
     }
     const saveId = crypto.randomUUID();
@@ -268,12 +347,10 @@ async function writeSpots(
       .set((eb) => ({ version: eb('version', '+', 1) }))
       .where('id', '=', segmentId)
       .execute();
-    result.wrote.push({
-      ...{ segmentId, shots, before: row.blocking, after: text },
-      ...{ saveId, beforeSaveId: row.save_id },
-    });
+    written[segmentId] = text;
+    wrote.push({ ...{ segmentId, shots, before: now, after: text }, ...{ saveId, beforeSaveId } });
   }
-  return result;
+  return { wrote, kept, written };
 }
 
 /** 几个镜头的站位图，各是白模里的一帧。 */

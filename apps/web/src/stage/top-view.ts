@@ -1,4 +1,12 @@
-import { aimOf, type Standing, standingIn } from '@green-fruit/previz';
+import {
+  aimOf,
+  cameraSpot,
+  isLeftOf,
+  pairOf,
+  type StageNotes,
+  type Standing,
+  standingIn,
+} from '@green-fruit/previz';
 import {
   type AspectRatio,
   STAGE_CAMERA_LIMITS,
@@ -29,12 +37,6 @@ export const round = (value: number, step = 0.05) =>
 export const clamp = (value: number, { min, max }: { min: number; max: number }) =>
   Math.min(max, Math.max(min, value));
 
-/** 机位在哪里。 */
-export function cameraSpot(camera: StageCamera, standing: readonly Standing[]): Spot {
-  const [x, , z] = aimOf(camera, standing);
-  const angle = turn(camera.angle);
-  return { x: x + Math.sin(angle) * camera.distance, z: z + Math.cos(angle) * camera.distance };
-}
 /** 机位拖到这里，是从哪一边、多远。 */
 export function cameraAt(
   spot: Spot,
@@ -111,42 +113,45 @@ export const insideOf = ({ x, z }: Spot, { left, top, width, height }: Bounds): 
 });
 
 /**
- * 两个人的连线叫轴线。机位都在它的同一边，谁在左谁在右才不会变。先出现的镜头在哪一边，哪一边就是对的；不对的那一边画成
- * 红的。没有两个人时没有轴线。
+ * 两个人的连线叫轴线。机位都在它的同一边，谁在左谁在右才不会变。照最早看得清他们的那个镜头，左右会反过来的那一边画成红的，
+ * 和提醒用的是同一个镜头（reviewStage 的 sides）。没有两个人，或者没有一个镜头看得清谁左谁右时没有。
  */
 export interface Axis {
   /** 两头，画到图的外面去。 */
   line: [Spot, Spot];
-  /** 不对的那一边。 */
+  /** 左右会反的那一边。 */
   wrong: Spot[];
 }
 export function axisOf(
-  { people, shots }: StageContent,
+  people: StageContent['people'],
   shot: StageShot,
+  { flips, sides }: StageNotes,
   bounds: Bounds,
 ): Axis | null {
   const standing = standingIn(people, shot);
+  const find = (id: string) => standing.find(({ characterId }) => characterId === id);
+  const flip = flips.find(({ flipped }) => flipped === shot.shotId);
   const aimed = standing.filter(({ characterId }) => shot.camera.aims.includes(characterId));
-  const [a, b] = aimed.length >= 2 ? aimed : standing;
-  if (!a || !b) return null;
+  // 已经反了的，画反了的那两个人。
+  const [one, other] = flip ? [find(flip.a), find(flip.b)] : aimed.length >= 2 ? aimed : standing;
+  const side = one && other && sides.get(pairOf(one.characterId, other.characterId));
+  if (!one || !other || !side) return null;
+  const [a, b] = side.left === one.characterId ? [one, other] : [other, one];
   const [x, z] = [b.x - a.x, b.z - a.z];
   const long = Math.hypot(x, z);
   if (long < 0.05) return null;
-  const isBoth = (one: StageShot) => {
-    const own = standingIn(people, one).map(({ characterId }) => characterId);
-    return own.includes(a.characterId) && own.includes(b.characterId);
-  };
-  const first = shots.find(isBoth) ?? shot;
-  const camera = cameraSpot(first.camera, standingIn(people, first));
-  const isRight = (camera.x - a.x) * z - (camera.z - a.z) * x > 0;
-  // 从连线往不对的那一边推出去。
-  const away = isRight ? { x: -z / long, z: x / long } : { x: z / long, z: -x / long };
   const far = bounds.width + bounds.height + STAGE_FAR;
-  const end = (side: number) => ({
-    x: a.x + (x / long) * far * side,
-    z: a.z + (z / long) * far * side,
+  const end = (to: number) => ({
+    x: a.x + (x / long) * far * to,
+    z: a.z + (z / long) * far * to,
   });
   const line: [Spot, Spot] = [end(-1), end(1)];
-  const push = (spot: Spot) => ({ x: spot.x + away.x * far, z: spot.z + away.z * far });
-  return { line, wrong: [line[0], line[1], push(line[1]), push(line[0])] };
+  /** 从连线的一边推出去。 */
+  const push = ({ x: left, z: top }: Spot, to: number) => ({
+    x: left - (z / long) * far * to,
+    z: top + (x / long) * far * to,
+  });
+  const middle = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
+  const to = isLeftOf(a, b, push(middle, 1)) ? -1 : 1;
+  return { line, wrong: [line[0], line[1], push(line[1], to), push(line[0], to)] };
 }

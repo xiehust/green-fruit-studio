@@ -100,7 +100,8 @@ export type UndoStep =
       kind: 'stage';
       sceneId: string;
       saveId: string;
-      before: Record<string, unknown>;
+      /** 存着的整份，见 StoredStage。 */
+      before: object;
       beforeSaveId: string;
     }
   | { kind: 'withdraw'; what: 'look' | 'location'; id: string; approvedId: string }
@@ -346,10 +347,8 @@ async function undoStage(
     throw new ApiError(409, 'version_conflict', '这一场的舞台之后又摆过了，没有改回去');
   }
   await call('PATCH', `/api/scenes/${sceneId}/stage`, {
-    ...{ version: now.version, saveId: beforeSaveId, keepsBlocking: true },
-    ...before,
+    ...{ version: now.version, saveId: beforeSaveId, restores: before },
   }).catch((error) => {
-    // 例如原来站着的人已经不出场了。
     if (!(error instanceof ApiError)) throw error;
     throw new ApiError(409, 'version_conflict', `没有改回去：${error.message}`);
   });

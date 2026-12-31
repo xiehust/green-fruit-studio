@@ -7,13 +7,14 @@ import {
   type StagePerson,
   type StageShot,
 } from '@green-fruit/shared';
-import { TriangleAlert, UsersRound } from 'lucide-react';
+import { TriangleAlert, Undo2, UsersRound } from 'lucide-react';
 import { type ReactNode, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { AgentCanStage } from '../agent/AgentSetup.tsx';
 import { api } from '../api.ts';
 import { LoadedView } from '../LoadedView.tsx';
-import { shotPagePath } from '../links.ts';
+import { previzPath, shotPagePath } from '../links.ts';
+import { Problem } from '../Problems.tsx';
 import { RefreshProblem } from '../RefreshProblem.tsx';
 import { SaveSection } from '../SaveSection.tsx';
 import { Workspace } from '../shell/Page.tsx';
@@ -24,6 +25,7 @@ import { EmptyState } from '../ui/EmptyState.tsx';
 import { TextArea } from '../ui/Field.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { Panel } from '../ui/Panel.tsx';
+import { useAction } from '../useAction.ts';
 import { changesInEpisode, useKeepFresh } from '../useKeepFresh.ts';
 import { useLatest } from '../useLatest.ts';
 import { useLoad } from '../useLoad.ts';
@@ -32,6 +34,7 @@ import { contentOf, describeStage, type StageForm, toChanges, toForm } from './f
 import { ShotStand } from './ShotStand.tsx';
 import { Still, StillsProvider } from './Still.tsx';
 import { colorOf, TopView } from './TopView.tsx';
+import { useSteps, useUndoKey } from './useSteps.ts';
 import '../previz/previz.css';
 import './stage.css';
 
@@ -91,9 +94,20 @@ function Opened({ loaded }: { loaded: Stage }) {
   const info = infos[index];
   const shot = content.shots[index];
 
-  const setPerson = (person: StagePerson) =>
-    editor.edit({ ...form, [`person:${person.characterId}`]: person });
-  const setShot = (next: StageShot) => editor.edit({ ...form, [`shot:${next.shotId}`]: next });
+  const steps = useSteps(form, saved.version, editor.edit);
+  const set = <K extends keyof StageForm>(what: K, value: StageForm[K]) =>
+    steps.change(what, { ...form, [what]: value });
+  const setPerson = (person: StagePerson) => set(`person:${person.characterId}`, person);
+  const setShot = (next: StageShot) => set(`shot:${next.shotId}`, next);
+  useUndoKey(steps.canUndo ? steps.undo : null);
+  const { run, busy, problem: failure } = useAction();
+  /** 舞台没有变，只把后来加的镜头的开场站位照着写好。 */
+  const writeRest = () =>
+    run('写好', async () => {
+      const body = { version: newest.version, saveId: crypto.randomUUID() };
+      setWritten(await api<SavedStage>('PATCH', url, { body }));
+      await read();
+    });
   const nameOf = (id: string) =>
     characters.find(({ characterId }) => characterId === id)?.name ?? '';
   const numberOf = (id: string) => infos.find(({ shotId }) => shotId === id)?.number ?? 0;
@@ -145,7 +159,7 @@ function Opened({ loaded }: { loaded: Stage }) {
               <TextArea
                 label="想怎么站（整场，可以不写）"
                 value={content.note}
-                onChange={(note) => editor.edit({ ...form, note })}
+                onChange={(note) => set('note', note)}
                 maxLength={STAGE_NOTE_MAX_LENGTH}
                 rows={3}
                 placeholder="例如：两个人隔着长椅面对面，阿栀在左边，后来坐下"
@@ -159,6 +173,16 @@ function Opened({ loaded }: { loaded: Stage }) {
       >
         <header className="stand-title">
           <h1>{label}的舞台</h1>
+          <div className="stand-undo">
+            <Button size="small" icon={Undo2} disabled={!steps.canUndo} onClick={steps.undo}>
+              撤回上一步
+            </Button>
+            {editor.changed && !editor.uncertain && (
+              <Button size="small" variant="quiet" onClick={() => steps.change('', toForm(saved))}>
+                放弃没保存的
+              </Button>
+            )}
+          </div>
           <p className="muted">
             人站在哪里全场共用，镜头只管机位和姿势。
             {!newest.arranged && '现在是程序先排的，拖一下、保存，就是你的。'}
@@ -173,7 +197,7 @@ function Opened({ loaded }: { loaded: Stage }) {
               aspectRatio={aspectRatio}
               numberOf={numberOf}
               nameOf={nameOf}
-              flipped={flipped}
+              review={review}
               onPerson={setPerson}
               onShot={setShot}
               onSelect={setWanted}
@@ -194,6 +218,28 @@ function Opened({ loaded }: { loaded: Stage }) {
             />
           </Panel>
         </div>
+        {info.hasPreviz && (
+          <Notice tone="info">
+            <p>
+              这个镜头有白模，拍的时候照<Link to={previzPath(info.shotId)}>白模</Link>
+              的站位和机位，不照舞台。这里怎样摆都不影响它，要改请改白模。
+            </p>
+          </Notice>
+        )}
+        {newest.unwritten.length > 0 && !editor.changed && (
+          <Notice tone="warning">
+            <p>
+              镜头 {newest.unwritten.join('、')}{' '}
+              的“开场站位”和舞台对不上：可能是摆过之后才加的，或者改过出场。
+            </p>
+            <div className="actions">
+              <Button size="small" disabled={busy} onClick={() => void writeRest()}>
+                照舞台写好
+              </Button>
+            </div>
+          </Notice>
+        )}
+        <Problem text={failure} />
         <Odd
           info={info}
           shot={shot}
@@ -286,12 +332,17 @@ function Odd({
   const extra = visible.filter((id) => !info.cast.includes(id));
   const own = flips.filter(({ flipped }) => flipped === info.shotId);
   const notes: { key: string; body: ReactNode }[] = [
-    ...own.map(({ a, b, shotId }) => ({
+    ...own.map(({ a, b, shotId, byCamera }) => ({
       key: `${a} ${b}`,
-      body: (
+      body: byCamera ? (
         <p>
           机位过了轴线：镜头 {numberOf(shotId)} 里{nameOf(a)}在{nameOf(b)}
           左边，这个镜头里反了，接起来像换了位置。把机位拖出红的那一边，除非是故意的。
+        </p>
+      ) : (
+        <p>
+          他们在这个镜头里换了边：镜头 {numberOf(shotId)} 里{nameOf(a)}在{nameOf(b)}
+          左边，这里反了。要让观众看到谁走过去，不然接起来像突然换了位置。
         </p>
       ),
     })),
@@ -351,7 +402,7 @@ function Odd({
 }
 
 const KEPT: Record<SavedStage['kept'][number]['why'], string> = {
-  written: '是你自己写的',
+  written: '是你自己写的。想跟着舞台，就去镜头里把它清空，再来保存',
   filmed: '已经拍过，换了会标过期',
   english: '写好了英文的拍摄说明，换了就对不上',
 };

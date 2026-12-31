@@ -146,15 +146,22 @@ export interface StageContent {
   people: StagePerson[];
   shots: StageShot[];
 }
-/** 只写改了的。people 和 shots 按编号对，没有写到的不变。 */
+/** 数据库里存的：只有摆过的。暂时不出场的人、不在这一场的镜头也留着，回来时还是原来的样子。 */
+export interface StoredStage extends StageContent {
+  /** 上一次给各段写的开场站位。 */
+  blockings: Record<string, string>;
+}
+/** 只写改了的。people 和 shots 按编号对，没有写到的不变。什么都不写，就只是照现在的舞台写好开场站位。 */
 export const stageChangesSchema = z.strictObject({
   version: versionSchema,
   saveId: saveIdSchema,
   note: stageFields.note.optional(),
   people: stageFields.people.optional(),
   shots: stageFields.shots.optional(),
-  /** 改回去的时候用：开场站位的文字另外改回去，这里不写。 */
-  keepsBlocking: z.literal(true).optional(),
+  /** 改回去的时候用：整份换成以前存的，不按编号合。开场站位的文字另外改回去，这里不写。 */
+  restores: z
+    .strictObject({ ...stageFields, blockings: z.record(z.uuid(), z.string()) })
+    .optional(),
 });
 
 /** 舞台上的一个人，加上给人看的。 */
@@ -173,6 +180,8 @@ export interface StageShotInfo {
   action: string;
   /** 镜头里写着出场的人。 */
   cast: string[];
+  /** 所在的一段有白模。拍的时候照白模，不照舞台。 */
+  hasPreviz: boolean;
 }
 /** 一场戏的舞台。没有摆过时，内容是程序先排的，arranged 为 false。 */
 export interface Stage extends StageContent {
@@ -185,6 +194,10 @@ export interface Stage extends StageContent {
   version: number;
   saveId: string;
   arranged: boolean;
+  /** 自己摆过机位或者姿势的镜头。别的照景别现排，景别改了、人挪了就跟着变。 */
+  placed: string[];
+  /** 摆过之后加的、改过出场的镜头：开场站位还没有照舞台写，再存一次就写好。镜头的编号。 */
+  unwritten: number[];
   /** 这一场出场的全部人，先后和 people 一样。 */
   characters: StageCharacter[];
   /** 这一场的全部镜头，先后和 shots 一样。 */
@@ -192,6 +205,8 @@ export interface Stage extends StageContent {
 }
 /** 存好之后，顺带写了哪几段的开场站位。before 和两个编号给“改回去”用。 */
 export interface SavedStage extends Stage {
+  /** 存之前的整份。 */
+  before: StoredStage;
   wrote: {
     segmentId: string;
     shots: number[];

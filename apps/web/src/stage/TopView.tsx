@@ -1,4 +1,4 @@
-import { COLORS, standingIn } from '@green-fruit/previz';
+import { COLORS, cameraSpot, type StageNotes, standingIn } from '@green-fruit/previz';
 import type { AspectRatio, StageContent, StagePerson, StageShot } from '@green-fruit/shared';
 import {
   type CSSProperties,
@@ -16,7 +16,6 @@ import {
   type Bounds,
   boundsOf,
   cameraAt,
-  cameraSpot,
   facingTo,
   insideOf,
   moveIn,
@@ -52,7 +51,7 @@ export function TopView({
   aspectRatio,
   numberOf,
   nameOf,
-  flipped,
+  review,
   onPerson,
   onShot,
   onSelect,
@@ -63,8 +62,8 @@ export function TopView({
   aspectRatio: AspectRatio;
   numberOf: (shotId: string) => number;
   nameOf: (characterId: string) => string;
-  /** 左右反了的镜头。 */
-  flipped: ReadonlySet<string>;
+  /** 谁在谁左边，哪个镜头里反了。 */
+  review: StageNotes;
   onPerson: (person: StagePerson) => void;
   onShot: (shot: StageShot) => void;
   onSelect: (shotId: string) => void;
@@ -74,7 +73,8 @@ export function TopView({
   const [held, setHeld] = useState<Bounds | null>(null);
   const bounds = held ?? boundsOf(content.people, shot, RATIO);
   const standing = standingIn(content.people, shot);
-  const axis = axisOf(content, shot, bounds);
+  const flipped = new Set(review.flips.flatMap((one) => (one.byCamera ? one.flipped : [])));
+  const axis = axisOf(content.people, shot, review, bounds);
   const place = ({ x, z }: Spot): CSSProperties => ({
     left: `${((x - bounds.left) / bounds.width) * 100}%`,
     top: `${((z - bounds.top) / bounds.height) * 100}%`,
@@ -101,106 +101,114 @@ export function TopView({
   const others = content.shots.filter(({ shotId }) => shotId !== shot.shotId);
 
   return (
-    <div ref={box} className="stand-top">
-      <svg viewBox={`0 0 ${bounds.width} ${bounds.height}`} aria-hidden="true">
-        <Grid bounds={bounds} />
-        {axis && (
-          <>
-            <polygon className="stand-wrong" points={points(axis.wrong)} />
-            <polyline className="stand-axis" points={points(axis.line)} />
-          </>
-        )}
-        <polygon
-          className={classes('stand-view', flipped.has(shot.shotId) && 'flipped')}
-          points={points(viewOf(shot.camera, standing, aspectRatio))}
-        />
-      </svg>
-      <span className="stand-back">背景在这一边</span>
-      {others.map((other) => (
-        <CameraMark
-          key={other.shotId}
-          number={numberOf(other.shotId)}
-          style={place(
-            insideOf(cameraSpot(other.camera, standingIn(content.people, other)), bounds),
+    <>
+      <div ref={box} className="stand-top">
+        <svg viewBox={`0 0 ${bounds.width} ${bounds.height}`} aria-hidden="true">
+          <Grid bounds={bounds} />
+          {axis && (
+            <>
+              <polygon className="stand-wrong" points={points(axis.wrong)} />
+              <polyline className="stand-axis" points={points(axis.line)} />
+            </>
           )}
-          angle={other.camera.angle}
-          isFlipped={flipped.has(other.shotId)}
-          onSelect={() => onSelect(other.shotId)}
-        />
-      ))}
-      {content.people.map((person) => {
-        const { characterId, color } = person;
-        const own = standing.find((one) => one.characterId === characterId);
-        const name = nameOf(characterId);
-        if (!own) {
-          return (
-            <span key={characterId} className="stand-person gone" style={place(person)}>
-              <i style={{ backgroundColor: colorOf(color) }} />
-              <b>{name}（不在）</b>
-            </span>
-          );
-        }
-        return (
-          <Dragged
-            key={characterId}
-            {...hold}
-            className="stand-person"
-            style={place(own)}
-            label={`${name}的位置`}
-            amount={own.x}
-            value={`左右 ${own.x} 米，前后 ${own.z} 米`}
-            onDrag={(spot) => change(person, placeAt(spot))}
-            onStep={(x, z, isBig) => {
-              const step = isBig ? BIG_STEP : STEP;
-              change(person, placeAt({ x: own.x + x * step, z: own.z + z * step }));
-            }}
-          >
-            <i style={{ backgroundColor: colorOf(color) }} />
-            <b>{name}</b>
-          </Dragged>
-        );
-      })}
-      {content.people.map((person) => {
-        const own = standing.find(({ characterId }) => characterId === person.characterId);
-        if (!own) return null;
-        return (
-          <Dragged
-            key={person.characterId}
-            {...hold}
-            // 只给鼠标用。用键盘的在右边有“朝向”，离得再近也选得到。
-            isExtra
-            className="stand-arrow"
-            style={{ ...place(own), ...arrowAt(own.facing) }}
-            label={`${nameOf(person.characterId)}的朝向`}
-            amount={own.facing}
-            value={`${own.facing} 度，${describeFacing(own.facing)}`}
-            onDrag={(spot) => change(person, { facing: facingTo(own, spot) })}
-            onStep={(x, z, isBig) => {
-              const step = (isBig ? 45 : 5) * (x + z);
-              change(person, { facing: (own.facing - step + 360) % 360 });
-            }}
+          <polygon
+            className={classes('stand-view', flipped.has(shot.shotId) && 'flipped')}
+            points={points(viewOf(shot.camera, standing, aspectRatio))}
           />
-        );
-      })}
-      <Dragged
-        {...hold}
-        className={classes('stand-camera', 'current', flipped.has(shot.shotId) && 'flipped')}
-        style={place(cameraSpot(shot.camera, standing))}
-        label={`镜头 ${numberOf(shot.shotId)} 的机位`}
-        amount={shot.camera.angle}
-        value={`${describeAngle(shot.camera.angle)}，${shot.camera.distance} 米远`}
-        onDrag={(spot) => onShot({ ...shot, camera: cameraAt(spot, shot.camera, standing) })}
-        onStep={(x, z, isBig) => {
-          const at = cameraSpot(shot.camera, standing);
-          const step = isBig ? BIG_STEP : STEP;
-          const next = { x: at.x + x * step, z: at.z + z * step };
-          onShot({ ...shot, camera: cameraAt(next, shot.camera, standing) });
-        }}
-      >
-        <i style={{ rotate: `${-shot.camera.angle}deg` }} />
-        <b>{numberOf(shot.shotId)}</b>
-      </Dragged>
-    </div>
+        </svg>
+        <span className="stand-back">背景在这一边</span>
+        {others.map((other) => (
+          <CameraMark
+            key={other.shotId}
+            number={numberOf(other.shotId)}
+            style={place(
+              insideOf(cameraSpot(other.camera, standingIn(content.people, other)), bounds),
+            )}
+            angle={other.camera.angle}
+            isFlipped={flipped.has(other.shotId)}
+            onSelect={() => onSelect(other.shotId)}
+          />
+        ))}
+        {content.people.map((person) => {
+          const { characterId, color } = person;
+          const own = standing.find((one) => one.characterId === characterId);
+          const name = nameOf(characterId);
+          if (!own) {
+            return (
+              <span key={characterId} className="stand-person gone" style={place(person)}>
+                <i style={{ backgroundColor: colorOf(color) }} />
+                <b>{name}（不在）</b>
+              </span>
+            );
+          }
+          return (
+            <Dragged
+              key={characterId}
+              {...hold}
+              className="stand-person"
+              style={place(own)}
+              label={`${name}的位置`}
+              amount={own.x}
+              value={`左右 ${own.x} 米，前后 ${own.z} 米`}
+              // 拖出图外的停在边上，不会一下子跑到很远。
+              onDrag={(spot) => change(person, placeAt(insideOf(spot, bounds)))}
+              onStep={(x, z, isBig) => {
+                const step = isBig ? BIG_STEP : STEP;
+                change(person, placeAt({ x: own.x + x * step, z: own.z + z * step }));
+              }}
+            >
+              <i style={{ backgroundColor: colorOf(color) }} />
+              <b>{name}</b>
+            </Dragged>
+          );
+        })}
+        {content.people.map((person) => {
+          const own = standing.find(({ characterId }) => characterId === person.characterId);
+          if (!own) return null;
+          return (
+            <Dragged
+              key={person.characterId}
+              {...hold}
+              // 只给鼠标用。用键盘的在右边有“朝向”，离得再近也选得到。
+              isExtra
+              className="stand-arrow"
+              style={{ ...place(own), ...arrowAt(own.facing) }}
+              label={`${nameOf(person.characterId)}的朝向`}
+              amount={own.facing}
+              value={`${own.facing} 度，${describeFacing(own.facing)}`}
+              onDrag={(spot) => change(person, { facing: facingTo(own, spot) })}
+              onStep={(x, z, isBig) => {
+                const step = (isBig ? 45 : 5) * (x + z);
+                change(person, { facing: (own.facing - step + 360) % 360 });
+              }}
+            />
+          );
+        })}
+        <Dragged
+          {...hold}
+          className={classes('stand-camera', 'current', flipped.has(shot.shotId) && 'flipped')}
+          style={place(cameraSpot(shot.camera, standing))}
+          label={`镜头 ${numberOf(shot.shotId)} 的机位`}
+          amount={shot.camera.angle}
+          value={`${describeAngle(shot.camera.angle)}，${shot.camera.distance} 米远`}
+          onDrag={(spot) =>
+            onShot({ ...shot, camera: cameraAt(insideOf(spot, bounds), shot.camera, standing) })
+          }
+          onStep={(x, z, isBig) => {
+            const at = cameraSpot(shot.camera, standing);
+            const step = isBig ? BIG_STEP : STEP;
+            const next = { x: at.x + x * step, z: at.z + z * step };
+            onShot({ ...shot, camera: cameraAt(next, shot.camera, standing) });
+          }}
+        >
+          <i style={{ rotate: `${-shot.camera.angle}deg` }} />
+          <b>{numberOf(shot.shotId)}</b>
+        </Dragged>
+      </div>
+      {axis && (
+        <p className="hint">虚线是两个人的连线。机位到了红的那一边，左右就和别的镜头反了。</p>
+      )}
+    </>
   );
 }
 

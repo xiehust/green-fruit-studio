@@ -102,7 +102,12 @@ test('换成“开场站位”的写法：左右、远近、朝向都照画面�
 test('左右反了的写明是和哪个镜头比；叠在一起分不出左右的不算', () => {
   const shots = [shot('1'), shot('2', { angle: 40 }), shot('3', { angle: 170 })];
   expect(reviewStage({ people: PAIR, shots }, '16:9').flips).toEqual([
-    { a: '甲', b: '乙', shotId: '1', flipped: '3' },
+    { a: '甲', b: '乙', shotId: '1', flipped: '3', byCamera: true },
+  ]);
+  // 机位没有动，是人自己走到了另一边。
+  const walked = shot('2', {}, [{ characterId: '甲', pose: 'stand', x: 1.6, z: 0, facing: 180 }]);
+  expect(reviewStage({ people: PAIR, shots: [shot('1'), walked] }, '16:9').flips).toMatchObject([
+    { flipped: '2', byCamera: false },
   ]);
   const side = [shot('1'), shot('2', { angle: 90 })];
   expect(reviewStage({ people: PAIR, shots: side }, '16:9').flips).toEqual([]);

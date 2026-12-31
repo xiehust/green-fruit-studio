@@ -3,7 +3,10 @@ export { cameraMarks, type Orbit, orbitCamera, SIDES, type Side } from './orbit.
 export { cameraOf, createRenderer, type Extra, type Renderer } from './render.ts';
 export {
   aimOf,
+  cameraSpot,
   completeStage,
+  isLeftOf,
+  pairOf,
   reviewStage,
   type SceneToStage,
   type SeenPerson,

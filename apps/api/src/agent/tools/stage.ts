@@ -111,6 +111,8 @@ async function describe(call: Call, stage: Stage, from: number) {
     return {
       number: info?.number,
       action: cut(info?.action ?? '', 40),
+      // 拍的时候照白模，舞台管不到。
+      ...(info?.hasPreviz ? { hasPreviz: true } : {}),
       camera: { aims: aims.map(nameOf), ...camera },
       ...(shot.actors.length > 0
         ? {
@@ -160,8 +162,8 @@ function notesOf(stage: Stage, nameOf: (id: string) => string): string[] {
   const numberOf = (id: string) => stage.infos.find(({ shotId }) => shotId === id)?.number;
   return [
     ...flips.map(
-      ({ a, b, shotId, flipped }) =>
-        `镜头 ${numberOf(shotId)} 里${nameOf(a)}在${nameOf(b)}左边，镜头 ${numberOf(flipped)} 里反了：机位过了轴线`,
+      ({ a, b, shotId, flipped, byCamera }) =>
+        `镜头 ${numberOf(shotId)} 里${nameOf(a)}在${nameOf(b)}左边，镜头 ${numberOf(flipped)} 里反了：${byCamera ? '机位过了轴线' : '人在这个镜头里换了边，要让观众看到他走过去，不然挪回来'}`,
     ),
     ...stage.infos.flatMap(({ shotId, number, cast }) => {
       const visible = (seen.get(shotId) ?? []).map(({ characterId }) => characterId);
@@ -260,7 +262,7 @@ export async function saveStage(
         })),
         {
           ...{ kind: 'stage' as const, sceneId, saveId: activityId },
-          before: { note: before.note, people: before.people, shots: before.shots },
+          before: saved.before,
           beforeSaveId: before.saveId,
         },
       ],
