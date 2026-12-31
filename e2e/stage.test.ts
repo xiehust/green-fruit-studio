@@ -219,6 +219,20 @@ test('拖错了能一步步撤回，也能全部放弃；拖出图外停在边�
   expect((await read()).version).toBe(before.version);
 });
 
+test('正面的机位往外拖，越拖越远', async ({ page }) => {
+  await openStage(page, '舞台机位');
+  const camera = page.getByRole('slider', { name: '镜头 1 的机位' });
+  const far = async () =>
+    Number(/([\d.]+) 米远/.exec((await camera.getAttribute('aria-valuetext')) ?? '')?.[1]);
+  let last = await far();
+  for (let round = 0; round < 3; round += 1) {
+    await drag(page, camera, 0, 25);
+    const now = await far();
+    expect(now).toBeGreaterThan(last + 0.2);
+    last = now;
+  }
+});
+
 test('镜头页上拖好的站位不换；后来加的镜头提醒一声，点一下写好；有白模的写明照白模拍', async ({
   page,
 }) => {

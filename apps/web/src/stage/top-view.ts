@@ -106,7 +106,18 @@ export function boundsOf(people: StageContent['people'], shot: StageShot, ratio:
   };
 }
 
-/** 在图外面的，挪到最近的边上。 */
+/**
+ * 拖的时候最远到哪里：图的边上，机位还能再出去一点。图的四边总在人和机位外面（boundsOf），所以总能往外拖；松手之后图会跟
+ * 着放大，可以接着拖。不限制的话，一下子就拖到十几米外了。
+ */
+export const dragTo = ({ x, z }: Spot, { left, top, width, height }: Bounds, beyond = 0): Spot => ({
+  x: clamp(x, { min: left - beyond, max: left + width + beyond }),
+  z: clamp(z, { min: top - beyond, max: top + height + beyond }),
+});
+/** 机位能拖出图外几米。 */
+export const CAMERA_BEYOND = 1.5;
+
+/** 在图外面的，挪到最近的边上。只用来画别的镜头的机位，不能用来拖。 */
 export const insideOf = ({ x, z }: Spot, { left, top, width, height }: Bounds): Spot => ({
   x: clamp(x, { min: left + width * 0.04, max: left + width * 0.96 }),
   z: clamp(z, { min: top + height * 0.05, max: top + height * 0.9 }),

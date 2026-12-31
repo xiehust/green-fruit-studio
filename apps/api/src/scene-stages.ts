@@ -309,14 +309,15 @@ async function planSpots(
       {
         ...{ segmentId, text, now: row.blocking, saveId: row.save_id },
         shots: infos.map(({ number }) => number),
-        // 改了站位，拍好的会标过期，写好的英文也会对不上，所以都不动。
-        why: !isOurs
-          ? 'written'
-          : row.filmed
-            ? 'filmed'
-            : english.some(({ id }) => id === first.shotId)
-              ? 'english'
-              : null,
+        // 改了站位，拍好的会标过期，写好的英文也会对不上，所以都不动。先看这两样：自己写的，页面会告诉主人清空了就能
+        // 换，这两样清空了反而会过期。
+        why: row.filmed
+          ? 'filmed'
+          : english.some(({ id }) => id === first.shotId)
+            ? 'english'
+            : isOurs
+              ? null
+              : 'written',
       },
     ];
   });
